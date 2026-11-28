@@ -1,0 +1,172 @@
+diff --git a/libs/video/rsx_d3d12_backend.c b/libs/video/rsx_d3d12_backend.c
+index 53be93c6..608e408d 100644
+--- a/libs/video/rsx_d3d12_backend.c
++++ b/libs/video/rsx_d3d12_backend.c
+@@ -405,6 +405,7 @@ static void interp_budget_note_denied(void);
+ static const char* interp_ab_label(void);
+ static void interp_set_sig(int kind);
+ static void interp_sig_restore(void);
++static void interp_sig_reset(void);
+ 
+ static int vp_interp_cfg(void);
+ static int vp_interp_mode(void);
+@@ -1443,6 +1444,82 @@ static void frame_copy_submit(void)
+     frame_copy_part(s_copy_early ? 2 : 0);
+     s_copy_early = 0;
+ }
++/* RSX_REPLAY_SPLIT=<n> (default 1; =0 one submission, as before): the replay submits
++ * its command list once mid-frame, at the first render-target switch from
++ * draw n on (1: half the frame's draws), and records the rest into the same
++ * list reopened on a second allocator. The GPU then starts on the first part
++ * while this thread records the second, instead of after the whole replay.
++ * Needs RSX_FRAME_COPY_EARLY (everything but the fragment constants is in
++ * video memory before the first part runs); the fragment constants written
++ * so far go first in a list of their own (s_copy_list3), and the end-of-frame
++ * copy still covers the rest. A target switch rebinds the targets anyway, and
++ * the replay loop puts back the state it set before the loop. Monza, 3
++ * interleaved pairs (2026-11-29): the walker's GPU wait 1.5-1.7 -> 0.5-0.7 ms
++ * a frame, 48.5-50.1 -> 49.4-50.7 FPS; High Speed Ring 59.9 both. Every
++ * frame's GPU work has finished before its replay starts (wait_for_gpu), so
++ * the extra allocators are free by then. s_cl_epoch tells statics that diff
++ * command-list state (the blend factor) that the list was reopened. */
++static void cmd_check_rehook(ID3D12GraphicsCommandList* cl);
++static ID3D12CommandAllocator* s_copy_alloc3;
++static ID3D12GraphicsCommandList* s_copy_list3;
++static ID3D12CommandAllocator* s_split_alloc;
++static u32 s_cl_epoch;
++static u64 s_replay_splits;
++static int replay_split_cfg(void)
++{
++    static int v = -2;
++    if (v == -2) { const char* e = getenv("RSX_REPLAY_SPLIT"); v = e ? atoi(e) : 1; if (v < 0) v = 0; }
++    return v;
++}
++static int replay_split_submit(void)
++{
++    if (s_device_lost || !s_copy_early || !s_vram_on) return 0;
++    if (!s_copy_list3) {
++        if (FAILED(s_d3d.device->lpVtbl->CreateCommandAllocator(s_d3d.device,
++                D3D12_COMMAND_LIST_TYPE_DIRECT, &IID_ID3D12CommandAllocator, (void**)&s_copy_alloc3)) ||
++            FAILED(s_d3d.device->lpVtbl->CreateCommandList(s_d3d.device, 0,
++                D3D12_COMMAND_LIST_TYPE_DIRECT, s_copy_alloc3, NULL,
++                &IID_ID3D12GraphicsCommandList, (void**)&s_copy_list3)) ||
++            FAILED(s_d3d.device->lpVtbl->CreateCommandAllocator(s_d3d.device,
++                D3D12_COMMAND_LIST_TYPE_DIRECT, &IID_ID3D12CommandAllocator, (void**)&s_split_alloc))) {
++            fprintf(stderr, "[D3D12] RSX_REPLAY_SPLIT: no extra command lists; not splitting%c", 10);
++            if (s_copy_list3) { s_copy_list3->lpVtbl->Release(s_copy_list3); s_copy_list3 = NULL; }
++            if (s_copy_alloc3) { s_copy_alloc3->lpVtbl->Release(s_copy_alloc3); s_copy_alloc3 = NULL; }
++            if (s_split_alloc) { s_split_alloc->lpVtbl->Release(s_split_alloc); s_split_alloc = NULL; }
++            s_copy_early = 0;   /* not again this frame; frame_copy_early sets it next frame */
++            return 0;
++        }
++        s_copy_list3->lpVtbl->Close(s_copy_list3);
++        fprintf(stderr, "[D3D12] RSX_REPLAY_SPLIT=%d: replay submits mid-frame%c", replay_split_cfg(), 10);
++    }
++    /* The fragment constants as they stand, ahead of the first part. */
++    FrameSet* f = FR;
++    if (FAILED(s_copy_alloc3->lpVtbl->Reset(s_copy_alloc3)) ||
++        FAILED(s_copy_list3->lpVtbl->Reset(s_copy_list3, s_copy_alloc3, NULL))) return 0;
++    { ID3D12GraphicsCommandList* const keep = s_copy_list;
++      s_copy_list = s_copy_list3;
++      const u64 p = (u64)f->parity;
++      const u64 n = f->draw_count < s_draw_cap ? f->draw_count : s_draw_cap;
++      frame_copy_range(s_fpcb_gpu, s_d3d.vp_fpcb, p * s_draw_cap * VP_FPCB_STRIDE, n * VP_FPCB_STRIDE,
++                       (p + 1) * s_draw_cap * VP_FPCB_STRIDE);
++      s_copy_list = keep; }
++    HRESULT hr = s_copy_list3->lpVtbl->Close(s_copy_list3);
++    if (FAILED(hr)) { renderer_fail("split copy list Close", hr); return 0; }
++    hr = s_d3d.cmd_list->lpVtbl->Close(s_d3d.cmd_list);
++    if (FAILED(hr)) { renderer_fail("split command list Close", hr); return 0; }
++    ID3D12CommandList* cl[] = { (ID3D12CommandList*)s_copy_list3, (ID3D12CommandList*)s_d3d.cmd_list };
++    if (!s_device_lost) s_d3d.cmd_queue->lpVtbl->ExecuteCommandLists(s_d3d.cmd_queue, 1, &cl[0]);
++    if (!s_device_lost) s_d3d.cmd_queue->lpVtbl->ExecuteCommandLists(s_d3d.cmd_queue, 1, &cl[1]);
++    if (FAILED(s_split_alloc->lpVtbl->Reset(s_split_alloc)) ||
++        FAILED(s_d3d.cmd_list->lpVtbl->Reset(s_d3d.cmd_list, s_split_alloc, NULL))) {
++        renderer_fail("split command list Reset", E_FAIL);
++        return 0;
++    }
++    cmd_check_rehook(s_d3d.cmd_list);
++    s_cl_epoch++;
++    s_replay_splits++;
++    return 1;
++}
+ static int s_gf_tail = -1;
+ static u32 s_gf_age;
+ static int vc_on(void)
+@@ -8662,7 +8739,7 @@ static int fplk_env_ignored(const char* name)
+     static const char* const skip[] = { "RSX_PSO_FAST_LOOKUP", "RSX_PSO_TIMING", "RSX_HITCH_LOG", "RSX_TEXUPSTAT",
+         "RSX_TEX_", "RSX_SHADER_CACHE", "RSX_SHADER_WARMUP", "RSX_SHADER_PACK", "RSX_RACE_", "RSX_PSO_ASYNC",
+         "RSX_PSO_RESIDENT", "RSX_PSO_RECIPE", "RSX_PSO_HITCH", "RSX_PSO_RACE", "RSX_PSO_MENU", "RSX_DXBC_",
+-        "RSX_SHADER_INDICATOR", "RSX_DRAWPROF", "RSX_REPLAYPROF", "RSX_VCB_RANGE", "RSX_FRAME_COPY_EARLY", "RSX_GPU_TIME", "RSX_CAP", "RSX_RDOC", "RSX_WINDOW",
++        "RSX_SHADER_INDICATOR", "RSX_DRAWPROF", "RSX_REPLAYPROF", "RSX_VCB_RANGE", "RSX_FRAME_COPY_EARLY", "RSX_REPLAY_SPLIT", "RSX_GPU_TIME", "RSX_CAP", "RSX_RDOC", "RSX_WINDOW",
+         "RSX_OUTPUT_", "RSX_PRESENT_", "RSX_HOT_METHODS", "RSX_OVERLAY", "RSX_FP_CATALOG", "FP_DUMP_DIR", NULL };
+     for (int i = 0; skip[i]; i++) if (!strncmp(name, skip[i], strlen(skip[i]))) return 1;
+     return 0;
+@@ -20145,6 +20222,10 @@ static void render_frame_body_inner(void)
+             /* RSX_REPLAYPROF: the lap clock and the open same-pipeline run. */
+             unsigned long long rp_t = rp_on() ? __rdtsc() : 0ull;
+             const ID3D12PipelineState* rp_run_pso = NULL; unsigned rp_run = 0;
++            /* RSX_REPLAY_SPLIT: where this frame's list is submitted early. */
++            u32 split_at = 0;
++            if (replay_split_cfg() && s_copy_early && FR->draw_count >= 64)
++                split_at = replay_split_cfg() == 1 ? FR->draw_count / 2 : (u32)replay_split_cfg();
+             for (u32 d = 0; d < FR->draw_count && d < MAX_DRAWS; d++) {
+                 RP_LAP(RP_REST, rp_t);
+                 const D3D12DrawRecord* dr = &FR->draws[d];
+@@ -20221,6 +20302,33 @@ static void render_frame_body_inner(void)
+                     wantm[1] != cur_m[1] || wantm[2] != cur_m[2] || wantz != cur_z || wantrz != cur_rtz ||
+                     (depth_keep_on() && cur_has_dsv && wantz < 0 && dr->zeta_off && !same_depth)) {
+                   if (rp_on()) s_rp_rt_switches++;
++                  /* RSX_REPLAY_SPLIT: submit what is recorded, reopen, and
++                   * put back the state set once before the loop; the switch
++                   * below rebinds the targets, and D3D_SD_RESET makes the
++                   * next draw set its pipeline, root arguments, viewport,
++                   * stencil reference and vertex buffer. */
++                  if (split_at && d >= split_at) {
++                    split_at = 0;
++                    if (replay_split_submit()) {
++                      interp_sig_reset();
++                      s_d3d.cmd_list->lpVtbl->SetGraphicsRootSignature(s_d3d.cmd_list, s_d3d.vp_root_sig);
++                      last_sig = 0;
++                      rsx_set_desc_heaps(s_d3d.cmd_list);
++                      s_d3d.cmd_list->lpVtbl->IASetPrimitiveTopology(s_d3d.cmd_list, D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
++                      s_d3d.cmd_list->lpVtbl->SetGraphicsRootConstantBufferView(s_d3d.cmd_list, 0, frame_gva(s_d3d.vp_cb));
++                      s_d3d.cmd_list->lpVtbl->SetGraphicsRootDescriptorTable(s_d3d.cmd_list, 1, gh);
++                      s_d3d.cmd_list->lpVtbl->IASetVertexBuffers(s_d3d.cmd_list, 0, 1, &vbv);
++                      if (s_vp_ib) {
++                          D3D12_INDEX_BUFFER_VIEW sibv;
++                          sibv.BufferLocation = frame_gva(s_vp_ib) + (u64)FR->parity * VP_IB_INDICES * 4u;
++                          sibv.SizeInBytes    = (UINT)(VP_IB_INDICES * 4u);
++                          sibv.Format         = DXGI_FORMAT_R32_UINT;
++                          s_d3d.cmd_list->lpVtbl->IASetIndexBuffer(s_d3d.cmd_list, &sibv);
++                      }
++                      D3D_SD_RESET();
++                    }
++                    if (s_device_lost) return;
++                  }
+                   if (wantz >= 0) {
+                     /* A depth-only pass: its own depth buffer, no colour target. */
+                     if (s_dz_want && cur_zeta == s_dz_want &&
+@@ -20665,9 +20773,10 @@ static void render_frame_body_inner(void)
+                  * RSX_BLEND_COLOR=0: leave it unset. */
+                 {
+                     static int bc_on = -1; static u32 bc_last = 0xFFFFFFFFu; static u8 bc_cfa = 2;
+-                    static u64 bc_frame = ~0ull;
++                    static u64 bc_frame = ~0ull; static u32 bc_epoch;
+                     if (bc_on < 0) { const char* e = getenv("RSX_BLEND_COLOR"); bc_on = !(e && e[0] == '0'); }
+-                    if (bc_frame != s_d3d.frame_count) { bc_frame = s_d3d.frame_count; bc_last = 0xFFFFFFFFu; bc_cfa = 2; }
++                    if (bc_frame != s_d3d.frame_count || bc_epoch != s_cl_epoch) {
++                        bc_frame = s_d3d.frame_count; bc_epoch = s_cl_epoch; bc_last = 0xFFFFFFFFu; bc_cfa = 2; }
+                     if (bc_on && dr->blend && (dr->blend_color != bc_last || dr->blend_cfa != bc_cfa)) {
+                         u32 c = dr->blend_color;
+                         float a = (float)((c >> 24) & 0xFFu) / 255.0f;
+@@ -24919,6 +25028,9 @@ void rsx_d3d12_backend_shutdown(void)
+       if (s_copy_alloc) { s_copy_alloc->lpVtbl->Release(s_copy_alloc); s_copy_alloc = NULL; } }
+       if (s_copy_list2) { s_copy_list2->lpVtbl->Release(s_copy_list2); s_copy_list2 = NULL; }
+       if (s_copy_alloc2) { s_copy_alloc2->lpVtbl->Release(s_copy_alloc2); s_copy_alloc2 = NULL; }
++      if (s_copy_list3) { s_copy_list3->lpVtbl->Release(s_copy_list3); s_copy_list3 = NULL; }
++      if (s_copy_alloc3) { s_copy_alloc3->lpVtbl->Release(s_copy_alloc3); s_copy_alloc3 = NULL; }
++      if (s_split_alloc) { s_split_alloc->lpVtbl->Release(s_split_alloc); s_split_alloc = NULL; }
+ 
+     /* Release D3D12 resources */
+     if (s_d3d.vertex_buffer) {

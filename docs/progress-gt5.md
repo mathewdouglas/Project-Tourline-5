@@ -92,15 +92,53 @@ and last of four shots 30.30 s apart the HUD timer advanced 30.300 s (0:04.683 -
   cap; `RSX_PSO_RESIDENT_MAX` stays available on its own. The walker's GPU wait on `FF` is now
   0.7-1.0 ms (3.7 before early copy).
 
+### Second pass (same day): replay split, vertex write watch, where the time goes now
+
+- **Mid-frame submit (`RSX_REPLAY_SPLIT`, runtime, now on; `=0` one submission; `=<n>` from draw
+  n).** With the copy early, the GPU still began the frame's draws only when the replay closed its
+  list. The replay now submits at the first render-target switch past half the frame's draws and
+  carries on in the same list reopened on a second allocator: the switch rebinds the targets, and the
+  loop puts back what it set before the loop (root signature, heaps, root CBV and table, vertex and
+  index buffers, topology) and resets its state diff (pipeline, root arguments, viewport, stencil
+  reference; the blend factor's static cache now also keys on a list epoch, `s_cl_epoch`). The
+  fragment constants the replay has rewritten so far go to video memory first, in a list of their own;
+  the end-of-frame copy still covers the rest. Only with `RSX_FRAME_COPY_EARLY` (everything else is
+  already in video memory). Monza, three interleaved pairs: walker's GPU wait 1.49 / 1.67 / 1.51 ->
+  0.68 / 0.57 / 0.53 ms, FPS 50.1 / 49.9 / 48.5 -> 50.6 / 50.7 / 49.4, late frames down 0.2-1.3
+  points. High Speed Ring: base 51.3 (one 403 ms hitch) and 59.9, split 58.6 and 59.9; the matched
+  pair is identical (59.9 FPS, 0.4% late). Race, mirror and car-list shots draw as before. On 4
+  threads (`55`) it is neutral or better: 29.9 / 31.1 FPS off, 30.1 / 32.9 on (all lower than earlier in the day; the
+  machine's state varies run to run). Incremental: `patches/incremental/replay-split.patch`.
+- **Vertex cache write watch (`RSX_VTXCACHE_WRITE_WATCH`, existing, "off pending live A/B"):
+  measured, stays off.** `=2` (verify every skipped compare) printed no mismatch at Monza. `=1`
+  against base, three pairs: upload stage 2.50 -> 4.78-4.99 ms a frame, FPS 48.6 / 49.9 / 50.3 ->
+  48.0 / 48.6 / 48.5: the write-watch queries cost more than the compares they save.
+- **Where Monza's frame goes now (full CPU, both on).** Walker: walk 11.5 ms, waiting for the
+  replay 0.3-1 ms and for the GPU 0.5-0.8 ms of an 18-20 ms frame, so about 6 ms a frame it waits
+  for the guest's commands: the renderer is no longer the limit. The busiest thread is one SPU lane
+  at 82% of a core (`-Cpu`), mostly the car render body `b0196FF40`. Lane samples over 40 s
+  (`GT5P_SAMPLE=all`, resolved with a `/MAP` relink of `build/gt5.exe`), leaving out the idle wait
+  in `spurs_pool_lane` (51% of samples): `spu_wrch` 14% (most of it inside the DLL it calls, the
+  CRT `memcpy` of the DMA data itself, which is why inlining the field writes gained nothing),
+  `spu_drain_call_impl` 8%, `spu_indirect_branch` 5%, `b0196FF40` code 31%, its native hooks
+  (`nc_decide`, `gt5p_cull_*`) 9%. The SPU-side levers left are the lifter's call/return dispatch
+  and fewer, larger DMAs, both architectural.
+- **4 threads with the 30 fps cap and no Low-end:** 26.1 FPS (151 frames per 5 s outside the heavy
+  stretches, 88-118 inside), race clock 27.717 s in 30.30 s (0.91, against 0.85 uncapped). The
+  four CPUs are saturated (3.7 cores busy; the walker's 11.7 ms walk used 8.2 ms of CPU), spread
+  over a dozen threads; no single waster. So a 4-thread PC gains only from cheaper frames overall.
+- Tools: `scratch/cpu55.ps1` passed `-Vars a,b` through `powershell -File` as one string, so its
+  sampling runs never set `GT5P_SAMPLE`; pass extra variables to `gt5boot.ps1` instead. A
+  map file needs `-DCMAKE_EXE_LINKER_FLAGS="/machine:x64 /MAP"` (link only).
+
 ### Still open
 
 - A 4-thread PC races in slow motion (0.85) and once froze at the car list. Next: `-Cpu` on `55` to see
   which threads fill the CPUs (the vblank thread's spin, lanes, shader helpers), then whether
   `SPURS_LANE_PIN=0`, fewer shader workers or a lower `RSX_PSO_DEMAND_THREADS` gives the game thread
   room.
-- The replay's remaining cost is D3D12 driver work per pipeline change (about 800 a frame); a
-  mid-frame `ExecuteCommandLists` would let the GPU start before the replay ends, and grouping draws by
-  pipeline is the lever for draw packets.
+- The replay's remaining cost is D3D12 driver work per pipeline change (about 800 a frame); grouping
+  draws by pipeline is the lever for draw packets. (The mid-frame submit is done, above.)
 - PGO: refresh with `pgo.py play --routes hsr,rome,eiger,carlist,monza` before any 0.3.4 release.
 
 ## 0.3.4 first pass: profiling, cheaper constants and DMA setup, low-end options (`0.3.4`, 2026-11-29)

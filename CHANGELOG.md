@@ -16,7 +16,7 @@ Work in progress.
 - **PCs with four CPU threads stopped at the opening movie:** guest thread priorities are no longer mapped there (`GT5P_FEW_CPUS=0` old). Races on such PCs still run below real speed.
 
 ### Changed
-- **Full-field races:** the GPU starts copying a frame's geometry and constants while its draws are still being recorded (`RSX_FRAME_COPY_EARLY=0` old); Monza about +1 FPS, with half the wait for the GPU.
+- **Full-field races:** the GPU starts copying a frame's geometry and constants while its draws are still being recorded (`RSX_FRAME_COPY_EARLY=0` old), and starts drawing the first half of the frame while the second is recorded (`RSX_REPLAY_SPLIT=0` old); Monza about +1.5 FPS, the wait for the GPU down from about 4 ms to 0.6 ms a frame.
 - **Experimental, opt-in, no measurable gain:** copy only the vertex constants a program reads (`RSX_VCB_RANGE=1`); inline SPU DMA setup writes (`SPU_WRCH_INLINE=1`).
 - **Thread placement** keeps to the CPUs the process may use (`PS3_CORES_PROCESS_MASK=0` old); no change when the whole PC is allowed.
 

@@ -75,7 +75,10 @@ Never upgrade the 01.04 RPCS3 install in place or carry v104 addresses across.
 start (`RSX_FRAME_COPY_EARLY`, on; `=0` old): the walker's wait for the GPU halved at Monza
 (3.7-4.5 -> 2 ms), +1 FPS there, High Speed Ring unchanged at 59.9. The 30 fps cap
 (`GT5P_FLIP_INTERVAL=2`) now holds the walker at a flip until its vblank, as hardware does (GT5 does
-not pace by flip status): 30 fps, race clock real time. With four logical CPUs or fewer guest
+not pace by flip status): 30 fps, race clock real time. The replay also submits mid-frame, at the
+first target switch past half the draws (`RSX_REPLAY_SPLIT`, on; `=0` old): GPU wait 1.5 -> 0.6 ms,
++0.7 FPS at Monza; the walker now mostly waits on the game's SPU work (one lane at 82%, car body
+`b0196FF40`). `RSX_VTXCACHE_WRITE_WATCH=1` measured slower (upload 2.5 -> 4.9 ms), stays off. With four logical CPUs or fewer guest
 priorities are not mapped (`GT5P_FEW_CPUS=0` maps them): with the mapping, `GT5P_CPU_MASK=55`/`0F`
 stopped at the opening movie 9 of 9 times. A 4-thread race still runs at 0.85 speed (open).
 `RSX_VCB_RANGE` and `SPU_WRCH_INLINE` measured no gain and stay off; Low-end PC no longer lowers
