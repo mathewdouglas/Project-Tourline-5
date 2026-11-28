@@ -71,6 +71,19 @@ update; 2.17 is refused). One launcher and one ZIP carry both engines; owned
 DLC offline support remains acceptance work. Private 2.11 inputs are present.
 Never upgrade the 01.04 RPCS3 install in place or carry v104 addresses across.
 
+**0.3.4 measured (`0.3.4`, 2026-11-29).** The replay now submits the frame's buffer copy at its
+start (`RSX_FRAME_COPY_EARLY`, on; `=0` old): the walker's wait for the GPU halved at Monza
+(3.7-4.5 -> 2 ms), +1 FPS there, High Speed Ring unchanged at 59.9. The 30 fps cap
+(`GT5P_FLIP_INTERVAL=2`) now holds the walker at a flip until its vblank, as hardware does (GT5 does
+not pace by flip status): 30 fps, race clock real time. With four logical CPUs or fewer guest
+priorities are not mapped (`GT5P_FEW_CPUS=0` maps them): with the mapping, `GT5P_CPU_MASK=55`/`0F`
+stopped at the opening movie 9 of 9 times. A 4-thread race still runs at 0.85 speed (open).
+`RSX_VCB_RANGE` and `SPU_WRCH_INLINE` measured no gain and stay off; Low-end PC no longer lowers
+`RSX_PSO_RESIDENT_MAX` (it cost 7 FPS). Compare only within the 0.3.4 build (stale PGO); refresh
+PGO with a `monza` route before release. Patch sections are regenerated per file from
+`scratch/runtime` (`git diff --binary 5244db9 -- <file>`, which reproduces the old section first).
+See progress-gt5.md, newest entry.
+
 **0.3.4 first pass (`0.3.4`, 2026-11-29, unmeasured).** Builds use a private copy of the 0.3.3
 runtime: `PS3RECOMP_DIR=<worktree>/scratch/runtime` (0.3.3 itself built against `../ps3recomp-v031-fix`,
 not the manifest's `ps3recomp-tourline5`). New, all off by default until measured: `gt5boot.ps1 -Monza`

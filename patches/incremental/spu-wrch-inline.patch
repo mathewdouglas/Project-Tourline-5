@@ -35,10 +35,10 @@ index 3ea718e6..9957025e 100644
  #include <stdio.h>
 diff --git a/runtime/spu/spu_wrch_inline.h b/runtime/spu/spu_wrch_inline.h
 new file mode 100644
-index 00000000..eb5f04f3
+index 00000000..f84cd9eb
 --- /dev/null
 +++ b/runtime/spu/spu_wrch_inline.h
-@@ -0,0 +1,68 @@
+@@ -0,0 +1,75 @@
 +/*
 + * Inline MFC field writes for lifted SPU code (SPU_WRCH_INLINE).
 + *
@@ -60,7 +60,9 @@ index 00000000..eb5f04f3
 + * it may use the macro: spu_channels.c and spu_interp.c define
 + * SPU_WRCH_NO_MACRO first. The lifted spu_recomp.c files include their
 + * spu_recomp.h (which declares spu_wrch) before spu_helpers.h, so the
-+ * prototype is not affected. A parenthesised (spu_wrch)(...) is the function.
++ * prototype is not affected; a unit that includes spu_helpers.h first (the
++ * force-included audio math header) gets no macro. A parenthesised
++ * (spu_wrch)(...) is the function.
 + */
 +#ifndef SPU_WRCH_INLINE_H
 +#define SPU_WRCH_INLINE_H
@@ -102,8 +104,13 @@ index 00000000..eb5f04f3
 +
 +#define SPU_WRCH_IS_FIELD(ch) ((ch) == MFC_LSA || (ch) == MFC_EAH || (ch) == MFC_EAL || \
 +                               (ch) == MFC_Size || (ch) == MFC_TagID || (ch) == MFC_WrTagMask)
++/* Only once the lifted image's spu_recomp.h (which defines SPU_TAILCALL) has
++ * declared spu_wrch: audio images force-include spu_helpers.h before it, and
++ * the macro would break that declaration. Those images keep the call. */
++#if defined(SPU_TAILCALL)
 +#define spu_wrch(ctx, ch, v) \
 +    (SPU_WRCH_IS_FIELD(ch) ? spu_wrch_field((ctx), (ch), (v)) : (spu_wrch)((ctx), (ch), (v)))
++#endif
 +#endif /* SPU_WRCH_NO_MACRO */
 +
 +#endif /* SPU_WRCH_INLINE_H */

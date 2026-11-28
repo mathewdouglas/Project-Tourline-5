@@ -854,8 +854,10 @@ static int locate_project_root(void)
  *   by default, not yet measured on a weak PC): the port's own extras that
  *   no setting on the page covers, set lower for machines short of RAM,
  *   cores or GPU:
- *   - RSX_PSO_RESIDENT_MAX=4096: about 1.2 GB less heap in a Monza race
- *     (2026-11-27; 7 pipeline hitches over 50 ms against 2);
+ *   (Not RSX_PSO_RESIDENT_MAX=4096 any more: it saves about 1.2 GB of heap in
+ *   a Monza race but evicts pipelines the race keeps using; on 4 cores / 8
+ *   threads, Low-end with it ran 40.8 FPS against 47.4 without, replay
+ *   13 -> 18 ms a frame, 2026-11-29.)
  *   - RSX_RACE_PREWARM_THREADS=2 (4): race-loading pipeline helpers;
  *   - RSX_SHADER_WORKERS_RACE=1 (2): concurrent compiles during a race;
  *   - RSX_SHADOW_SOFT=0: the console's shadow compare alone, not four.
@@ -874,8 +876,23 @@ static void apply_env_defaults()
     const bool auto_install = !(ai && ai[0] == '0');
     const char* le = getenv("GT5P_LOW_END");
     const bool low_end = le && le[0] == '1';
+    /* GT5P_FEW_CPUS (on; =0 off): with four logical CPUs or fewer for this
+     * process, guest threads keep normal host priority (PS3_PPU_PRIO_SCHED=0).
+     * Measured 2026-11-29 with GT5P_CPU_MASK=55 (4 cores) and =0F (2 cores,
+     * 4 threads): with the priority mapping the boot stops at the opening
+     * movie's first picture in 9 of 9 runs, three host threads spinning (two
+     * spu-async workloads and the loader retrying its movie tasks) while the
+     * lowered guest thread they wait for never runs; PS3_PPU_CORES,
+     * SPURS_LANE_PIN=0 and PS3_PPU_PRIO_LOW_MAX=0 did not help. Without the
+     * mapping 4 of 4 boots reached the menu and a Monza race. */
+    int ncpu = 0;
+    { DWORD_PTR pm = 0, sm = 0;
+      if (GetProcessAffinityMask(GetCurrentProcess(), &pm, &sm)) for (; pm; pm &= pm - 1) ncpu++; }
+    const char* fc = getenv("GT5P_FEW_CPUS");
+    const bool few_cpus = ncpu > 0 && ncpu <= 4 && !(fc && fc[0] == '0');
+    if (few_cpus) fprintf(stderr, "[GT5P] %d logical CPUs: guest thread priorities not mapped (GT5P_FEW_CPUS=0 maps them)\n", ncpu);
     const struct { const char* name; const char* value; bool when; } defaults[] = {
-        {"PS3_PPU_PRIO_SCHED",   "2",                true},
+        {"PS3_PPU_PRIO_SCHED",   few_cpus ? "0" : "2", true},
         {"PS3_PPU_CORES",        "topo-ht",          true},
         {"PS3_PPU_PRIO_LOW",     "lowest",           gt5},
         {"PS3_PPU_PRIO_LOW_MAX", "2240",             gt5},
@@ -907,7 +924,6 @@ static void apply_env_defaults()
         {"RSX_SHADER_INTERP_VP", "1",                gt5},
         {"RSX_SHADER_INTERP_PSO_ASYNC", "1",         gt5},
         {"RSX_SHADER_INTERP_PSO_DISK",  "1",         gt5},
-        {"RSX_PSO_RESIDENT_MAX", "4096",             low_end},
         {"RSX_RACE_PREWARM_THREADS", "2",            low_end},
         {"RSX_SHADER_WORKERS_RACE",  "1",            low_end},
         {"RSX_SHADOW_SOFT",      "0",                low_end},

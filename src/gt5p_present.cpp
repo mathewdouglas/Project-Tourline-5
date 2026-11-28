@@ -839,14 +839,38 @@ extern "C" volatile LONG g_gt5p_game_speed = 1;
  * with a vsync interval of n would. The vblank clock and its handlers still
  * run at every vblank, so the game's own timing is unchanged; it sees its
  * flips complete at 30 a second and holds an even 30 instead of swinging
- * between 40 and 55 on a PC that cannot hold 60. Hypothesis until measured:
- * that GT5's races keep real time with every frame two vblanks long (check
- * with race.ps1 -RaceShots and the HUD timer), as its 30 fps scenes do. */
+ * between 40 and 55 on a PC that cannot hold 60. Measured at Monza
+ * (2026-11-29, with flip_gate below): 151 frames per 5 s, and the HUD race
+ * timer advanced 30.300 s over 30.30 s of wall time between window shots. */
 static unsigned flip_interval(void)
 {
     static int n = -1;
     if (n < 0) { const char* e = getenv("GT5P_FLIP_INTERVAL"); n = e ? atoi(e) : 1; if (n < 1) n = 1; if (n > 4) n = 4; }
     return (unsigned)n;
+}
+
+/* GT5 does not pace itself by flip completion (measured 2026-11-29: with only
+ * the flip status held to every second vblank, Monza still presented 301
+ * frames per 5 s). On hardware a flip with a vsync interval also holds the
+ * RSX's command processing until its vblank, and that is what throttles a
+ * title. So with an interval above 1 a flip the walker reached is held, and
+ * the FIFO is not walked past it, until n vblanks have passed since the last
+ * present. s_vbl_total counts every vblank (the vblank thread or the loop). */
+static volatile LONG s_vbl_total = 0;
+static int s_flip_held = 0;
+static LONG s_flip_last_vbl = 0;
+/* 1: a held or newly reached flip may be presented now (it is taken). 0: no
+ * flip is waiting, or it waits for its vblank (then the FIFO must not be
+ * walked). *hold tells the two apart. */
+static int flip_gate(int* hold)
+{
+    *hold = 0;
+    if (!s_flip_held && !cellGcm_take_flip_pending()) return 0;
+    const unsigned n = flip_interval();
+    if (n > 1 && (LONG)(s_vbl_total - s_flip_last_vbl) < (LONG)n) { s_flip_held = 1; *hold = 1; return 0; }
+    s_flip_held = 0;
+    s_flip_last_vbl = s_vbl_total;
+    return 1;
 }
 
 static DWORD WINAPI vblank_thread(LPVOID p)
@@ -881,6 +905,7 @@ static DWORD WINAPI vblank_thread(LPVOID p)
         cellGcmTickVBlank();
         if (++vbl_n % flip_every == 0) cellGcmTickFlip();
         InterlockedIncrement(&s_vbl_ticks);
+        InterlockedIncrement(&s_vbl_total);
         ps3_tl('V', 0, 0);
         const LONG speed = g_gt5p_game_speed;
         next += speed > 1 && speed <= 3 ? period / speed : period;
@@ -1029,11 +1054,13 @@ static DWORD WINAPI present_thread(LPVOID)
         while (!vbl_thread && now_q - next_tick >= 0 && fired < 240) {
             PROF_T(p_vbl, cellGcmTickVBlank());
             { static unsigned long long n_; if (++n_ % flip_interval() == 0) PROF_T(p_flip, cellGcmTickFlip()); }
-            if (rsx_ok && cellGcm_take_flip_pending()) {
+            InterlockedIncrement(&s_vbl_total);
+            int held = 0;
+            if (rsx_ok && flip_gate(&held)) {
                 PROF_T(p_pres, backend_present()); p_pres_n++; p_pres_total++; log_frame();
                 gt5p_pv_frame(c_p_fifo, c_p_pres, c_p_pump, c_p_vbl, c_p_flip, c_p_wait);
             }
-            if (drain)
+            if (drain && !held)
                 walk_fifo();
             next_tick += g_gt5p_game_speed > 1 && g_gt5p_game_speed <= 3 ? vbl_period / g_gt5p_game_speed : vbl_period;
             fired++; p_ticks++;
@@ -1051,11 +1078,12 @@ static DWORD WINAPI present_thread(LPVOID)
          * an RSX label the drain writes, and waiting a full 16 ms per fence
          * paces the guest to single-digit fps. */
         if (drain) {
-            if (cellGcm_take_flip_pending() && rsx_ok) {
+            int held = 0;
+            if (flip_gate(&held) && rsx_ok) {
                 PROF_T(p_pres, backend_present()); p_pres_n++; p_pres_total++; log_frame();
                 gt5p_pv_frame(c_p_fifo, c_p_pres, c_p_pump, c_p_vbl, c_p_flip, c_p_wait);
             }
-            walk_fifo();
+            if (!held) walk_fifo();
         }
         if (rsx_ok) {
             int closed = 0;

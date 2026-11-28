@@ -1,0 +1,158 @@
+diff --git a/libs/video/rsx_d3d12_backend.c b/libs/video/rsx_d3d12_backend.c
+index 24f1bccb..53be93c6 100644
+--- a/libs/video/rsx_d3d12_backend.c
++++ b/libs/video/rsx_d3d12_backend.c
+@@ -1346,44 +1346,102 @@ static void frame_copy_range(ID3D12Resource* dst, ID3D12Resource* src, u64 off,
+  * mirrors. A separate submission: buffers decay to COMMON when it completes
+  * and the draws then promote them to read states implicitly. The caller has
+  * waited for the GPU, so the one allocator is free. */
+-static void frame_copy_submit(void)
++/* RSX_FRAME_COPY_EARLY (on; =0 the old single copy at the end): the replay thread
++ * submits the copy at the start of the frame's replay instead of after the
++ * whole frame is recorded. Everything but the fragment constants is final by
++ * then: the walker wrote it before handing the frame over. So the GPU copies
++ * while the CPU records the draws, instead of in the tail the walker waits
++ * for (rt_submit's fence wait). Monza, 3 interleaved pairs (2026-11-29): that
++ * wait 3.7-4.5 -> 1.95-2.1 ms a frame, 48.3-49.1 -> 49.5-49.9 FPS. The fragment
++ * constants are rewritten during replay (texel scales of units 0-3), so
++ * they still go last, in a list of their own (s_copy_list2). */
++static ID3D12CommandAllocator* s_copy_alloc2;
++static ID3D12GraphicsCommandList* s_copy_list2;
++static int s_copy_early;   /* replay thread: this frame's early part was submitted */
++static int frame_copy_early_on(void)
++{
++    static int on = -1;
++    if (on < 0) { const char* e = getenv("RSX_FRAME_COPY_EARLY"); on = !(e && e[0] == '0'); }
++    return on;
++}
++/* part 0: everything (the old single copy); 1: all but the fragment
++ * constants (early); 2: the fragment constants only (late, second list). */
++static void frame_copy_part(int part)
+ {
+     if (s_device_lost) return;
+     if (!s_vram_on) return;
+     FrameSet* f = FR;
+-    if (!f->ext_set) {   /* rendered on the recording thread: live cursors */
+-        f->ext_vb = s_d3d.vp_vb_offset; f->ext_ib = s_vp_ib_off; f->ext_vraw = s_vraw_off;
+-        f->vper_lo = s_vper_dirty_lo; f->vper_hi = s_vper_dirty_hi;
+-        s_vper_dirty_lo = ~0u; s_vper_dirty_hi = 0;
+-    }
+-    f->ext_set = 0;
+-    if (FAILED(s_copy_alloc->lpVtbl->Reset(s_copy_alloc)) ||
+-        FAILED(s_copy_list->lpVtbl->Reset(s_copy_list, s_copy_alloc, NULL))) {
++    if (part != 2) {
++        if (!f->ext_set) {   /* rendered on the recording thread: live cursors */
++            f->ext_vb = s_d3d.vp_vb_offset; f->ext_ib = s_vp_ib_off; f->ext_vraw = s_vraw_off;
++            f->vper_lo = s_vper_dirty_lo; f->vper_hi = s_vper_dirty_hi;
++            s_vper_dirty_lo = ~0u; s_vper_dirty_hi = 0;
++        }
++    }
++    if (part != 1) f->ext_set = 0;
++    ID3D12CommandAllocator* al = part == 2 ? s_copy_alloc2 : s_copy_alloc;
++    ID3D12GraphicsCommandList* li = part == 2 ? s_copy_list2 : s_copy_list;
++    if (FAILED(al->lpVtbl->Reset(al)) || FAILED(li->lpVtbl->Reset(li, al, NULL))) {
+         fprintf(stderr, "[D3D12] frame copy list reset failed; drawing from system memory%c", 10);
+         s_vram_on = 0;
+         return;
+     }
++    ID3D12GraphicsCommandList* const keep = s_copy_list;
++    s_copy_list = li;   /* frame_copy_range records into s_copy_list */
+     const u64 p = (u64)f->parity;
+     const u64 n = f->draw_count < s_draw_cap ? f->draw_count : s_draw_cap;
+-    if (f->ext_vb > s_peak_vb) s_peak_vb = f->ext_vb;
+-    if (f->ext_ib > s_peak_ib) s_peak_ib = f->ext_ib;
+-    if (f->ext_vraw > s_peak_vraw) s_peak_vraw = f->ext_vraw;
+-    if (n > s_peak_draws) s_peak_draws = (u32)n;
+-    frame_copy_range(s_vb_gpu, s_d3d.vp_vb, p * VP_VB_BYTES, f->ext_vb, (p + 1) * VP_VB_BYTES);
+-    frame_copy_range(s_ib_gpu, s_vp_ib, p * VP_IB_INDICES * 4u, (u64)f->ext_ib * 4u, (p + 1) * VP_IB_INDICES * 4u);
+-    frame_copy_range(s_cb_gpu, s_d3d.vp_cb, p * s_draw_cap * VP_CB_STRIDE, n * VP_CB_STRIDE, (p + 1) * s_draw_cap * VP_CB_STRIDE);
+-    frame_copy_range(s_fpcb_gpu, s_d3d.vp_fpcb, p * s_draw_cap * VP_FPCB_STRIDE, n * VP_FPCB_STRIDE, (p + 1) * s_draw_cap * VP_FPCB_STRIDE);
+-    frame_copy_range(s_vfcb_gpu, s_vfcb, p * s_draw_cap * VFCB_STRIDE, n * VFCB_STRIDE, (p + 1) * s_draw_cap * VFCB_STRIDE);
+-    frame_copy_range(s_vraw_gpu, s_vraw, p * VRAW_BYTES, f->ext_vraw, (p + 1) * (u64)VRAW_BYTES);
+-    if (f->vper_hi > f->vper_lo)
+-        frame_copy_range(s_vraw_gpu, s_vraw, (u64)2 * VRAW_BYTES + f->vper_lo, f->vper_hi - f->vper_lo,
+-                         (u64)2 * VRAW_BYTES + VPER_BYTES);
+-    HRESULT close_hr = s_copy_list->lpVtbl->Close(s_copy_list);
++    if (part != 2) {
++        if (f->ext_vb > s_peak_vb) s_peak_vb = f->ext_vb;
++        if (f->ext_ib > s_peak_ib) s_peak_ib = f->ext_ib;
++        if (f->ext_vraw > s_peak_vraw) s_peak_vraw = f->ext_vraw;
++        if (n > s_peak_draws) s_peak_draws = (u32)n;
++        frame_copy_range(s_vb_gpu, s_d3d.vp_vb, p * VP_VB_BYTES, f->ext_vb, (p + 1) * VP_VB_BYTES);
++        frame_copy_range(s_ib_gpu, s_vp_ib, p * VP_IB_INDICES * 4u, (u64)f->ext_ib * 4u, (p + 1) * VP_IB_INDICES * 4u);
++        frame_copy_range(s_cb_gpu, s_d3d.vp_cb, p * s_draw_cap * VP_CB_STRIDE, n * VP_CB_STRIDE, (p + 1) * s_draw_cap * VP_CB_STRIDE);
++    }
++    if (part != 1)
++        frame_copy_range(s_fpcb_gpu, s_d3d.vp_fpcb, p * s_draw_cap * VP_FPCB_STRIDE, n * VP_FPCB_STRIDE, (p + 1) * s_draw_cap * VP_FPCB_STRIDE);
++    if (part != 2) {
++        frame_copy_range(s_vfcb_gpu, s_vfcb, p * s_draw_cap * VFCB_STRIDE, n * VFCB_STRIDE, (p + 1) * s_draw_cap * VFCB_STRIDE);
++        frame_copy_range(s_vraw_gpu, s_vraw, p * VRAW_BYTES, f->ext_vraw, (p + 1) * (u64)VRAW_BYTES);
++        if (f->vper_hi > f->vper_lo)
++            frame_copy_range(s_vraw_gpu, s_vraw, (u64)2 * VRAW_BYTES + f->vper_lo, f->vper_hi - f->vper_lo,
++                             (u64)2 * VRAW_BYTES + VPER_BYTES);
++    }
++    s_copy_list = keep;
++    HRESULT close_hr = li->lpVtbl->Close(li);
+     if (FAILED(close_hr)) { renderer_fail("upload command list Close", close_hr); return; }
+     if (s_device_lost) return;
+-    ID3D12CommandList* cl[] = { (ID3D12CommandList*)s_copy_list };
++    ID3D12CommandList* cl[] = { (ID3D12CommandList*)li };
+     if (!s_device_lost) s_d3d.cmd_queue->lpVtbl->ExecuteCommandLists(s_d3d.cmd_queue, 1, cl);
+-    s_vram_copy_frames++;
++    if (part != 1) s_vram_copy_frames++;
++}
++/* At the start of a frame's replay, after its GPU wait (the frame before has
++ * finished with both copy allocators). Only for frames the walker handed to
++ * the present thread (ext_set): their cursors are final. */
++static void frame_copy_early(void)
++{
++    s_copy_early = 0;
++    if (!frame_copy_early_on() || !s_vram_on || s_device_lost || !FR->ext_set) return;
++    if (!s_copy_list2) {
++        if (FAILED(s_d3d.device->lpVtbl->CreateCommandAllocator(s_d3d.device,
++                D3D12_COMMAND_LIST_TYPE_DIRECT, &IID_ID3D12CommandAllocator, (void**)&s_copy_alloc2)) ||
++            FAILED(s_d3d.device->lpVtbl->CreateCommandList(s_d3d.device, 0,
++                D3D12_COMMAND_LIST_TYPE_DIRECT, s_copy_alloc2, NULL,
++                &IID_ID3D12GraphicsCommandList, (void**)&s_copy_list2))) {
++            if (s_copy_alloc2) { s_copy_alloc2->lpVtbl->Release(s_copy_alloc2); s_copy_alloc2 = NULL; }
++            fprintf(stderr, "[D3D12] RSX_FRAME_COPY_EARLY: no second copy list; copying at the end%c", 10);
++            return;
++        }
++        s_copy_list2->lpVtbl->Close(s_copy_list2);
++    }
++    frame_copy_part(1);
++    s_copy_early = s_vram_on && !s_device_lost;
++}
++static void frame_copy_submit(void)
++{
++    frame_copy_part(s_copy_early ? 2 : 0);
++    s_copy_early = 0;
+ }
+ static int s_gf_tail = -1;
+ static u32 s_gf_age;
+@@ -8604,7 +8662,7 @@ static int fplk_env_ignored(const char* name)
+     static const char* const skip[] = { "RSX_PSO_FAST_LOOKUP", "RSX_PSO_TIMING", "RSX_HITCH_LOG", "RSX_TEXUPSTAT",
+         "RSX_TEX_", "RSX_SHADER_CACHE", "RSX_SHADER_WARMUP", "RSX_SHADER_PACK", "RSX_RACE_", "RSX_PSO_ASYNC",
+         "RSX_PSO_RESIDENT", "RSX_PSO_RECIPE", "RSX_PSO_HITCH", "RSX_PSO_RACE", "RSX_PSO_MENU", "RSX_DXBC_",
+-        "RSX_SHADER_INDICATOR", "RSX_DRAWPROF", "RSX_REPLAYPROF", "RSX_VCB_RANGE", "RSX_GPU_TIME", "RSX_CAP", "RSX_RDOC", "RSX_WINDOW",
++        "RSX_SHADER_INDICATOR", "RSX_DRAWPROF", "RSX_REPLAYPROF", "RSX_VCB_RANGE", "RSX_FRAME_COPY_EARLY", "RSX_GPU_TIME", "RSX_CAP", "RSX_RDOC", "RSX_WINDOW",
+         "RSX_OUTPUT_", "RSX_PRESENT_", "RSX_HOT_METHODS", "RSX_OVERLAY", "RSX_FP_CATALOG", "FP_DUMP_DIR", NULL };
+     for (int i = 0; skip[i]; i++) if (!strncmp(name, skip[i], strlen(skip[i]))) return 1;
+     return 0;
+@@ -18755,6 +18813,7 @@ static void render_frame_body_inner(void)
+     { double _w0 = perf_on() ? perf_now() : 0.0;
+       wait_for_gpu();
+       if (perf_on()) s_perf_wait += perf_now() - _w0; }
++    frame_copy_early();   /* RSX_FRAME_COPY_EARLY: the GPU copies while this thread records */
+     if (hitch_on()) s_hitch_mark = perf_now();
+     /* RSX_HITCH_LOG: a frame setup over 100 ms prints where it went ([hitch-setup]). */
+     double _su[10] = {0}; int _sn = 0; const int _sut = hitch_on();
+@@ -24858,6 +24917,8 @@ void rsx_d3d12_backend_shutdown(void)
+       for (int i = 0; i < 6; i++) if (*m[i]) { (*m[i])->lpVtbl->Release(*m[i]); *m[i] = NULL; }
+       if (s_copy_list) { s_copy_list->lpVtbl->Release(s_copy_list); s_copy_list = NULL; }
+       if (s_copy_alloc) { s_copy_alloc->lpVtbl->Release(s_copy_alloc); s_copy_alloc = NULL; } }
++      if (s_copy_list2) { s_copy_list2->lpVtbl->Release(s_copy_list2); s_copy_list2 = NULL; }
++      if (s_copy_alloc2) { s_copy_alloc2->lpVtbl->Release(s_copy_alloc2); s_copy_alloc2 = NULL; }
+ 
+     /* Release D3D12 resources */
+     if (s_d3d.vertex_buffer) {

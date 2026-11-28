@@ -4,6 +4,105 @@ This log records measurements for the retail US disc build of Gran Turismo 5,
 separately from both GT5 Prologue targets. The working branch is `gt5`.
 Machine-specific dump and RPCS3 paths are in the ignored `AGENTS.local.md`.
 
+## 0.3.4 measured: early frame copy, a real 30 fps cap, 4-thread CPUs boot (`0.3.4`, 2026-11-29)
+
+The first pass below, built and run after 0.3.3 shipped. `build/gt5.exe` against the private runtime
+(`PS3RECOMP_DIR=scratch/runtime`) with the 0.3.3 PGO profile copied in: 3,513 functions lost their
+counts, almost all in lifted SPU code, whose control flow the inline `spu_wrch` macro changes. So
+compare within this build only, never with 0.3.3's numbers; refresh PGO before a release. Shader
+cache: a copy of the 0.3.3 worktree's. The first two Monza runs (41.2 and 43.1 FPS) were warm-up
+(the pipeline table's tag changed) and are left out below. Logs and shots: `scratch/pv/m34-*`.
+
+**Build fix.** The audio images force-include `gt5p_spu_audio_math.h`, which includes
+`spu_helpers.h` before the image's `spu_recomp.h`, so the new `spu_wrch` macro broke that file's
+prototype (`j9804ABA8`). The macro is now defined only once `spu_recomp.h` has been seen
+(`SPU_TAILCALL` defined); those images keep the plain call.
+
+**Monza split (`gt5boot.ps1 -Monza`, steady runs, per frame).** 46-49 FPS, about 1,750-1,800 draws:
+
+| Where | ms | Notes |
+| --- | ---: | --- |
+| Walk (recording) | 11.0-11.6 | `draw_indexed` 6.3-6.7 (upload 2.5, ix_end 1.9, vgpu_finish 1.9), constants 1.1-1.2 |
+| Replay draw loop | 2.9-3.2 | pipeline 1.75-1.9 (lookup + SetPipelineState), textures 0.45, bind 0.2, draw 0.13 |
+| Replay thread in all | 11.5-13 | the rest is D3D12 driver calls, as at Rome (2026-11-23) |
+| Walker waiting for the GPU | 2.9-4.5 | at hand-off, for the frame before (rt_submit) |
+
+- Pipeline changes: 790-860 per frame. Same-pipeline runs: about 600 draws in runs of 1, 300 in 2-3,
+  280 in 4-7, 280 in 8-15, 250 in 16-63, and fewer than 15 in 64+. An ExecuteIndirect batch cannot
+  change pipeline, so draw packets would cover runs of 2-63 at best: the pipeline count, not the call
+  count, is the replay's cost.
+- One SPU lane ran at 79% of a core (`-Cpu`), the replay thread at 56% and the walker at 56%.
+- `RSX_PRESENT_SYNC=0` changed nothing (48.4 FPS): the display does not pace these frames.
+
+**RSX_VCB_RANGE=1 and SPU_WRCH_INLINE=1: no measurable gain, both stay off.** Steady Monza runs: base
+48.9 / 48.7, VCB 47.4, WRCH 48.3 / 46.2, both 49.0 / 48.2 / 48.5 FPS; the run-to-run spread is about
+2 FPS. Constant bytes fell only 8.1 -> 6.7 MB a frame (most race programs read their bank relatively,
+so they keep the whole bank), constants stage 1.16 -> 1.13 ms.
+
+**Early frame copy (`RSX_FRAME_COPY_EARLY`, runtime, now on; `=0` old).** The frame's vertex, index,
+vertex-constant, raw-vertex and fetch-descriptor buffers were copied into video memory by one copy
+list submitted after the whole replay was recorded, so the GPU began only after the replay thread's
+11-13 ms. The walker wrote all of them before handing the frame over; only the fragment constants are
+rewritten during replay (texel scales of units 0-3, `render_frame_body_inner`). So the replay thread
+now submits everything but the fragment constants at its start, after its GPU wait (both copy
+allocators are then free), and the fragment constants alone at the end from a second list. Monza,
+three interleaved pairs: walker's GPU wait 3.7 / 4.2 / 4.45 -> 1.95 / 1.95 / 2.1 ms, FPS 48.3 / 49.1
+(and a 45.7 first run) -> 49.5 / 49.9 / 49.7, late frames 38-40% -> 35-37%. High Speed Ring stays at
+its ceiling (59.9 FPS both, late 0.7% -> 0.2%). Race and car-list shots draw as before (the car list's
+car appears a few seconds after the screen, with or without). Incremental:
+`patches/incremental/frame-copy-early.patch`.
+
+**Frame rate cap now holds (`GT5P_FLIP_INTERVAL=2`).** As first written, completing the flip only on
+every second vblank changed nothing: Monza still presented 301 frames per 5 s, because GT5 does not
+pace itself by flip status. On hardware a flip with a vsync interval also stops the RSX taking
+commands until that vblank. `src/gt5p_present.cpp` now holds a flip the walker reached, and does not
+walk the FIFO past it, until n vblanks have passed since the last present (`flip_gate`; with n = 1
+exactly the old order). Measured: 151 frames per 5 s, and the race keeps real time: between the first
+and last of four shots 30.30 s apart the HUD timer advanced 30.300 s (0:04.683 -> 0:34.983).
+
+**Smaller CPUs (`GT5P_CPU_MASK`, Monza, 40 s windows).**
+
+| Mask | Result |
+| --- | --- |
+| whole CPU (6 cores / 12 threads) | 51.2 FPS, 29% late |
+| `FF` (4 cores / 8 threads) | 47.4 FPS, 40.5% late |
+| `FF` + `GT5P_LOW_END=1` | 40.8 FPS, 42.5% late, replay 18 ms: worse |
+| `55` (4 / 4) or `0F` (2 / 4) | **boot stops at the opening movie, 9 of 9 runs** |
+
+- *4-thread boot hang, fixed by default.* The opening movie stays on its first picture (the GT logo);
+  two or three `spu-async` workload threads and the loader thread (`PDI`, re-creating the movie's
+  YUV-to-RGB tasks) spin at 80-92% of a core each, and only 14 task contexts are ever built. Neither
+  `PS3_CORES_PROCESS_MASK=0`, `SPURS_LANE_PIN=0`, `PS3_PPU_CORES=55` nor `PS3_PPU_PRIO_LOW_MAX=0`
+  helped; `PS3_PPU_PRIO_SCHED=0` (guest threads at normal host priority) reached the menu. So the
+  guest thread the spinners wait for is starved at its lowered priority once spinners fill every CPU.
+  `src/main.cpp` now defaults `PS3_PPU_PRIO_SCHED=0` when the process has four logical CPUs or fewer
+  (`GT5P_FEW_CPUS=0` keeps the mapping); `GT5P_CPU_MASK=55` with nothing else then boots (28.3 s to the
+  menu). Not verified on a real 4-thread PC: there the topology also has fewer cores, so placement
+  differs.
+- *4 threads in a race (`55`, mapping off):* 32.7 FPS, 56% late, and **slow motion**: the HUD timer
+  advanced 25.883 s in 30.31 s of wall time (0.85), Phase 102's symptom. With the 30 fps cap and
+  Low-end PC on: 19.1 FPS (median 40 ms: a frame that misses its vblank waits two more). With the cap
+  alone the run froze at the car list (presents stopped after 1,701 frames; workload 0's lanes
+  spinning at 0BB18), once; the uncapped and cap + Low-end runs passed the car list, so it is not yet
+  known whether the cap matters.
+- **Low-end PC as first defined hurt:** `RSX_PSO_RESIDENT_MAX=4096` evicts pipelines a Monza race
+  keeps using (replay 13 -> 18 ms a frame on `FF`). It is no longer part of the preset
+  (`src/main.cpp`). Rebuilt (with early copy on), `FF` Monza: 47.9 FPS without Low-end, 47.5 with it,
+  late 39.1% / 39.3%: the rest of the preset costs nothing measurable. Its RAM saving went with the
+  cap; `RSX_PSO_RESIDENT_MAX` stays available on its own. The walker's GPU wait on `FF` is now
+  0.7-1.0 ms (3.7 before early copy).
+
+### Still open
+
+- A 4-thread PC races in slow motion (0.85) and once froze at the car list. Next: `-Cpu` on `55` to see
+  which threads fill the CPUs (the vblank thread's spin, lanes, shader helpers), then whether
+  `SPURS_LANE_PIN=0`, fewer shader workers or a lower `RSX_PSO_DEMAND_THREADS` gives the game thread
+  room.
+- The replay's remaining cost is D3D12 driver work per pipeline change (about 800 a frame); a
+  mid-frame `ExecuteCommandLists` would let the GPU start before the replay ends, and grouping draws by
+  pipeline is the lever for draw packets.
+- PGO: refresh with `pgo.py play --routes hsr,rome,eiger,carlist,monza` before any 0.3.4 release.
+
 ## 0.3.4 first pass: profiling, cheaper constants and DMA setup, low-end options (`0.3.4`, 2026-11-29)
 
 The non-architectural items from the 2026-11-28/29 review of Codex's suggestions, written while
