@@ -1026,19 +1026,106 @@ runtime counter, `SPURS_LANE_CYC` "w4 pass", times each pass from dispatch to it
 | off | 268k / 268k | 29.38 / 29.42 | 7.41 / 7.42 | 3.39 / 3.42 | 6.34 / 6.40 | 50.88 / 50.44 | 31.4 / 31.8 |
 | on | 128k / 144k | 25.60 / 27.86 | 6.46 / 7.02 | 3.33 / 3.31 | 6.26 / 6.30 | 50.28 / 50.96 | 31.5 / 31.6 |
 
-Halving the transfers removes ~9% of workload 4's lane time (~2.7 ms a frame) and ~0.67 ms of summed
-pass time a frame, and the frame rate and pacing do not move; process CPU falls ~0.09 cores. At full CPU
-the workload-4 pass is therefore not what limits the frame (the earlier stretched-timeline chain
-analysis put it on the serial chain; this run does not support that at normal speed). Removing the
-remaining ~136,000 transfers a frame (a generated region over the loop heads, registers in locals)
-could at best repeat this: neither ~1 ms of frame-chain time nor material CPU at full CPU. **Stopped
-before a prototype**, as the coordinator's rule requires. On four logical CPUs `SPU_IB_DIRECT` is
-already on by default (+8-12% FPS measured earlier), so there the transfers matter and are already cut.
+Halving the transfers removed ~9% of workload 4's lane time (~2.7 ms a frame) and ~0.67 ms of summed
+pass time a frame, and the frame rate and pacing did not move; process CPU fell ~0.09 cores. That is a
+measured negative result for this reduction in this configuration, not proof that every workload-4
+pass is off the critical path: there are 1.4-1.7 passes a frame (one "on" run had 1.38, the others
+~1.7), they overlap other work, and timing varies between runs; how the frame depends on them is
+unknown. Nor is it a linear bound on what register or region fusion could do. All four runs are in the
+table. With no evidence that further transfer removal reaches ~1 ms of frame time or material CPU,
+the experiment **stopped before a prototype**, as the coordinator's rule requires. On four logical
+CPUs `SPU_IB_DIRECT` is already on by default (+8-12% FPS measured earlier).
+
+On the profile correction: the old bucket mixed other routines, its parser charged one table to the
+wrong thread, and its binaries are gone, so its 20% cannot be re-derived; 1.9% is one sampled share
+with sampling error, consistent with the skin A/B but not a precise proof of the offline saving.
 
 **Open (the architecture decision).** What gates the Monza frame at ~50 FPS is not established at
-normal speed: the pass is off the critical path; the PPU build (`gFKsE`), the FIFO walker or
+normal speed: the workload-4 reduction did not help; the PPU build (`gFKsE`), the FIFO walker or
 present, or the job ring's release order are candidates. A frame-linked release/completion record
 (not pass averages) is needed before choosing the next target.
+
+### The Monza frame chain at normal speed (`GT5P_FRAMEREC`, measured)
+
+**The record** (`src/gt5p_framerec.cpp`, runtime hooks `include/ps3emu/framerec.h`, analyzer
+`scripts/diag/framerec.py`). `GT5P_FRAMEREC=<start s>,<length s>` arms a NULL-unless-armed hook
+(off: one load and a predicted branch per site). Each event is one QueryPerformanceCounter read and a
+store into the calling thread's own preallocated buffer (`GT5P_FRAMEREC_MAX` events a thread,
+default 262,144, 24 bytes; 256 thread slots allocated on first use while armed): no lock, formatting
+or disk until the window closes; overflow is counted per thread and the analyzer cuts the analysis at
+the first full buffer. No per-walk thread-cycle queries (unlike `PS3_TIMELINE`/`GT5P_FRAME_LOG`), no
+per-draw or per-DMA events. Events: PPU syscalls/HLE calls over 20 us (number, first argument),
+SPURS ready-count stores (PPU and SPU), pool passes (dispatch, last lane), lane runs, joins, user
+commands raised/delivered, flip requests, the walker's idle waits (with its FIFO offset and `put`),
+frame-set submits (replay wait, GPU fence wanted/completed, go), replay start/end (fence value),
+Present entry/return (sync interval, HRESULT), vblank. The file carries the QPC rate, the window,
+thread names and the relevant environment; exe and map are copied by hash beside it
+(`scratch/prof/m68`, `m69`). A cycle is the walker's arrival at user command 0 to the next: the
+title's frame thread `gFKsE` blocks (syscall 107 on object 5) until that command is delivered.
+Edges are matched by thread and order (fence values, command values), not by nearest timestamp;
+unmatched ones are counted.
+
+**Configuration** (same exe for all runs, sha256 `d2178d96ffb313c0` in `scratch/prof/m69`; race route
+Tab 1 / Track 2 / Car 37 with the throttle held, no frame test or renderer profilers; window
+129-149 s after launch, RaceStart+~4 s, the heavy full-field phase): vblank 59.940 Hz, Present sync
+interval 1 (vsync), no frame generation, speed 1. Game clock against wall: the HUD timer advanced
+10.084 and 10.100 s between window shots 10.107 and 10.103 s apart (file times): 0.998, 1.000.
+
+**Observer cost.** Same exe, race phase 5-s present counts summed over the same windows: unarmed
+1,369 frames, armed 1,366 (process CPU 6.43 vs 6.33 cores over 30 s). ~1 million events in 20 s
+(~1,200 a frame, mostly ready-count stores); `gFKsE` and one lane filled their buffers ~0.7 s before
+the window's end (cut).
+
+**Chain, Monza heavy phase** (`m69-B`, 892 cycles, 46.1 a second, ib_direct off; ms per cycle,
+mean / median / p90):
+
+| | all | late (>20 ms, 555) | others |
+|---|---|---|---|
+| cycle | 21.67 / 20.97 / 26.74 | 23.94 / 22.92 / 28.14 | 17.93 / 18.04 / 19.66 |
+| walker busy (recording, walking) | 14.74 / 14.45 / 18.44 | 16.16 | 12.40 |
+| walker waits in SPU job rings | 3.68 / 3.82 / 7.06 | 4.45 | 2.40 |
+| walker waits in the main ring | 1.46 | 1.23 | 1.84 |
+| walker waits for new commands (after `u`) | 0.84 | 0.83 | 0.86 |
+| walker waits for the GPU fence / the replay | 0.71 / 0.25 | 0.89 / 0.38 | 0.40 / 0.02 |
+| replay start to Present (parallel) | 14.34 / 13.53 / 19.12 | 15.61 | 12.26 |
+| `gFKsE` blocked > 2 ms (slack) | 11.68 | 13.99 | 7.87 |
+
+- The walker (`present` thread) is the chain: the frame thread spends over half of each cycle blocked
+  waiting for the walker to reach the user command, the replay runs behind it, the GPU fence and
+  replay waits are small. The walker's busy time is CPU: its thread used ~63% of a core in a
+  sampled run, ~14.8 ms of a 23.5 ms cycle there.
+- SPU-ring waits co-occur with w6's lanes (running at the end of 15,620 of 15,719 waits, 3.7 ms a
+  cycle); with w4 for only ~1.4 ms a cycle, although w4 runs ~40 ms of lane time a cycle. A
+  co-occurrence, not a proven dependency.
+- First record (`m68`, an earlier build, 42.6 a second): the same shape (walker busy 15.4, SPU-ring
+  waits 3.6, GPU fence 1.2, replay wait 0.9).
+
+**The perturbation** (`m69-C`, same exe and window, `SPU_IB_DIRECT=1`, 900 cycles): w4 lane time
+40.0 -> 37.2 ms a cycle (-7%), cycle 21.67 -> 21.59 ms, walker busy 14.74 -> 14.77, SPU-ring waits
+3.68 -> 3.51 (those coinciding with w4 1.38 -> 1.13). The saved car-pass work became slack: the walker
+seldom waits for it. That is why the frame rate did not move in the `m67` A/B.
+
+**Car-list control** (`m69-D2`, 898 cycles): display-bound, 59.93 presents a second (vblank 59.94):
+cycle 16.69 ms, walker busy 7.23, SPU-ring waits 5.44 (co-occurring with w4, 5.39), no GPU or replay
+wait. There the walker does wait on the car pass, but the display caps the rate.
+
+**What the walker's busy time is.** The renderer profilers of the `m67` runs (profilers on, so
+inflated; proportions only): recording at ~1,800 draws a frame, `draw_indexed` 7.7 ms a frame
+(upload 3.1), index finish 2.0, GPU vertex finish 1.9, constants 1.2, record 0.7; the rest walking
+and method decode.
+
+**The next boundary (an architecture decision, not prototyped).** Move per-draw recording off the
+walker: the walker decodes the FIFO and captures each draw's state; workers turn draws into the
+frame set's records (vertex/index/constant copies and uploads, pipeline lookups) in parallel,
+appended in FIFO order. Contract: every guest byte a draw reads must be copied before the walker
+lets the producer reuse it, i.e. before the walker passes the next semaphore release, label or
+report write, flip or ring wrap that the guest or an SPU job could be waiting on (the walker drains
+its workers at those points, and at frame-set submit); render-target and texture state stays on the
+walker; caches shared by workers (vertex cache, pipeline tables) need ownership or locking. Expected
+removable time: most of the walker's ~10-12 ms of recording a cycle, until the next bound, the replay
+thread (~14.3 ms a cycle, ~84% inside D3D12 calls by an earlier profile) plus the GPU, at roughly
+15-16 ms (vsync caps at 16.7). Unknown: how many such drain points a frame has (labels and reports
+are not in the record), which decides how much recording can overlap.
 
 ### Still open
 

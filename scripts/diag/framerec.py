@@ -1,0 +1,204 @@
+"""Per-frame chain from a GT5P_FRAMEREC record (src/gt5p_framerec.cpp, include/ps3emu/framerec.h).
+
+    python scripts/diag/framerec.py <rec.csv> <run.err> [--exe EXE] [--frames N] [--late MS]
+
+A frame here is one cycle of the FIFO walker (the "present" thread) between its arrivals at the
+title's user command 0 (event 'u'): the title's frame thread (gFKsE) waits on a condition the
+delivered command signals, so the walker's arrival gates the next build. Within a cycle:
+
+  walker start wait   'u' -> the first 'I' (the walker waiting for the title's new commands);
+                      split at the user command's delivery ('U') and gFKsE's wake (its blocking
+                      syscall/HLE ending after 'U')
+  walker ring waits   other 'i'..'I' spans: parked in an SPU job ring (offset outside the main
+                      ring) or the main ring (put == get), by where the walker stood
+  walker submit       'S' 0..3: waiting for the replay thread (S0->S1) and the GPU fence (S1->S2)
+  walker busy         the rest of the cycle (recording draws, walking)
+  replay              'R' 0 -> the next Present return; Present 'P' 0 -> 1
+  gFKsE               its blocking waits inside the cycle (from 'Y'/'H' durations)
+
+Edges are matched by thread and order, not by timestamp proximity: S3 -> the next R0 on the replay
+thread (fence value), R0 -> P0 -> P1 -> R1 on that thread, 'u' -> the next 'U' (command value).
+Unmatched or ambiguous edges are counted and listed, not dropped. Durations are wall time; the
+walker's busy time is CPU-bound work or preemption (thread CPU is not recorded per span).
+"""
+import argparse, bisect, collections, hashlib, re, statistics, sys
+
+ap = argparse.ArgumentParser()
+ap.add_argument("rec"); ap.add_argument("err")
+ap.add_argument("--exe", default="")
+ap.add_argument("--frames", type=int, default=0, help="print this many frames in full")
+ap.add_argument("--late", type=float, default=20.0, help="a late frame interval (ms)")
+ap.add_argument("--main-ring", type=lambda x: int(x, 0), default=0x1000000,
+                help="walker offsets below this are the main command ring (default 16 MB)")
+a = ap.parse_args()
+
+err = open(a.err, errors="replace").read()
+host2g, gname = {}, {}
+for m in re.finditer(r"\[THREAD (\d+)\].*?hosttid=(\d+)", err): host2g[m.group(2)] = "g" + m.group(1)
+for m in re.finditer(r'sys_ppu_thread_create tid=(\d+) name="([^"]*)"', err): gname["g" + m.group(1)] = m.group(2)
+for m in re.finditer(r"\[hostthread\] (\S+) hosttid=(\d+)", err): host2g.setdefault(m.group(2), m.group(1))
+
+meta, names, ev = {}, {}, []
+for line in open(a.rec):
+    if line.startswith("#"):
+        p = line.split()
+        if p[0] == "#thread":
+            g = host2g.get(p[1]); names[p[1]] = gname.get(g, g) if g else p[2]
+            meta.setdefault("threads", []).append((p[1], names[p[1]], int(p[3]), int(p[4])))
+        elif p[0] == "#env": meta.setdefault("env", []).append(p[1])
+        else: meta[p[0][1:]] = p[1:]
+        continue
+    q, tid, seq, k, x, y, z = line.rstrip("\n").split(",")
+    ev.append((int(q), tid, int(seq), k, int(x), int(y), int(z)))
+hz = int(meta["qpc_hz"][0])
+ms = lambda d: d * 1000.0 / hz
+ev.sort(key=lambda e: (e[0], e[1], e[2]))
+dropped = sum(t[3] for t in meta.get("threads", []))
+# A thread whose buffer filled lost every later event: analyse only up to the first such moment.
+full = [t[0] for t in meta.get("threads", []) if t[3] > 0]
+if full:
+    last = {}
+    for e in ev:
+        if e[1] in full: last[e[1]] = e[0]
+    cut = min(last.values())
+    n0 = len(ev); ev = [e for e in ev if e[0] <= cut]
+    print(f"buffers filled on {len(full)} thread(s) ({', '.join(names.get(t, t) for t in full)}): "
+          f"analysis cut {ms(int(meta['armed'][1]) - cut) / 1000:.1f} s before the window's end ({n0 - len(ev)} events after it ignored)")
+print(f"record: {len(ev)} events, {len(meta.get('threads', []))} threads, {dropped} dropped, "
+      f"{meta.get('noslot', ['?'])[0]} without a slot; window {ms(int(meta['armed'][1]) - int(meta['armed'][0])):.0f} ms")
+if a.exe:
+    print(f"exe {a.exe}: sha256 {hashlib.sha256(open(a.exe, 'rb').read()).hexdigest()[:16]}")
+env = dict(x.split("=", 1) for x in meta.get("env", []) if "=" in x)
+print("settings: " + ", ".join(f"{k}={env[k]}" for k in sorted(env) if k.split("_")[0] in ("GT5P", "RSX", "SPU", "SPURS")
+                                   and not k.startswith(("GT5P_FRAMEREC", "PAD_"))))
+
+by = collections.defaultdict(list)
+for e in ev: by[(e[3], names.get(e[1], e[1]))].append(e)
+th = lambda k: collections.Counter(names.get(e[1], e[1]) for e in ev if e[3] == k)
+walker = th("u").most_common(1)[0][0]
+replay = th("R").most_common(1)[0][0]
+print(f"walker thread: {walker}; replay thread: {replay}")
+
+# clocks: vblank rate, presents, flips
+V = [e for e in ev if e[3] == "V"]
+if len(V) > 2:
+    print(f"vblank: {(len(V) - 1) / ms(V[-1][0] - V[0][0]) * 1000:.3f} Hz over {ms(V[-1][0] - V[0][0]) / 1000:.1f} s")
+P1 = [e for e in ev if e[3] == "P" and e[4] == 1]
+Fq = [e for e in ev if e[3] == "F"]
+fl = [e for e in ev if e[3] == "f"]
+span = ms(ev[-1][0] - ev[0][0]) / 1000
+print(f"presents {len(P1)} ({len(P1) / span:.2f}/s), flip requests {len(Fq)}, walker flips {len(fl)}; "
+      f"Present sync interval(s): {sorted(set(e[5] for e in P1))}; HRESULTs: {sorted(set(e[6] for e in P1))}")
+
+# walker cycles
+W = [e for e in ev if names.get(e[1]) == walker]
+us = [i for i, e in enumerate(W) if e[3] == "u" and e[4] == 0]
+U = sorted(e[0] for e in ev if e[3] == "U" and e[4] == 0)
+gf = sorted((e[0] - int(e[6] * hz / 1e6), e[0], e[3], e[4], e[5]) for e in ev
+            if names.get(e[1]) == "gFKsE" and e[3] in "YH")       # (start, end, kind, num, arg)
+R0 = [e for e in ev if names.get(e[1]) == replay and e[3] == "R" and e[4] == 0]
+R1 = [e for e in ev if names.get(e[1]) == replay and e[3] == "R" and e[4] == 1]
+P0 = [e for e in ev if names.get(e[1]) == replay and e[3] == "P" and e[4] == 0]
+P1r = [e for e in ev if names.get(e[1]) == replay and e[3] == "P" and e[4] == 1]
+unmatched = collections.Counter()
+rows = []
+for k in range(len(us) - 1):
+    i0, i1 = us[k], us[k + 1]
+    tu, tn = W[i0][0], W[i1][0]
+    seg = W[i0:i1]
+    # the start wait: 'u' .. first 'I'
+    firstI = next((e for e in seg[1:] if e[3] == "I"), None)
+    if not firstI: unmatched["no walker wake after u"] += 1; continue
+    jU = bisect.bisect_left(U, tu)
+    tU = U[jU] if jU < len(U) and U[jU] < firstI[0] + int(hz) else None
+    if tU is None: unmatched["u without a delivery U"] += 1
+    # gFKsE: its blocking call that ends first after the delivery (its wake)
+    wake = next((g for g in gf if tU is not None and g[1] >= tU and g[0] <= tU), None)
+    if tU is not None and not wake: unmatched["no gFKsE wait spanning U"] += 1
+    ring_main = ring_spu = 0.0; nwait = 0
+    open_i = None
+    for e in seg[1:]:
+        if e[3] == "i": open_i = e
+        elif e[3] == "I" and open_i is not None:
+            if e is not firstI:
+                d = ms(e[0] - open_i[0]); nwait += 1
+                if open_i[4] < a.main_ring: ring_main += d
+                else: ring_spu += d
+            open_i = None
+    S = {e[4]: e for e in seg if e[3] == "S"}
+    sub_replay = ms(S[1][0] - S[0][0]) if 0 in S and 1 in S else None
+    sub_fence = ms(S[2][0] - S[1][0]) if 1 in S and 2 in S else None
+    if 3 not in S: unmatched["cycle without a submit"] += 1
+    # the replay this cycle started (by fence value), and its Present
+    rr = next((r for r in R0 if 3 in S and r[5] == S[3][6] and r[0] >= S[3][0]), None)
+    if 3 in S and not rr: unmatched["submit without its replay"] += 1
+    rp0 = next((p for p in P0 if rr and p[0] >= rr[0]), None) if rr else None
+    rp1 = next((p for p in P1r if rp0 and p[0] >= rp0[0]), None) if rp0 else None
+    gwait = sum(min(g[1], tn) - max(g[0], tu) for g in gf if g[1] > tu and g[0] < tn and g[1] - g[0] > 2 * hz / 1000)
+    start_wait = ms(firstI[0] - tu)
+    sub = (sub_replay or 0) + (sub_fence or 0)
+    cyc = ms(tn - tu)
+    rows.append(dict(t=ms(tu - ev[0][0]), cycle=cyc, start_wait=start_wait,
+                     to_U=ms(tU - tu) if tU else None, U_to_wake=ms(wake[1] - tU) if wake else None,
+                     ring_spu=ring_spu, ring_main=ring_main, waits=nwait, sub_replay=sub_replay, sub_fence=sub_fence,
+                     busy=cyc - start_wait - ring_spu - ring_main - sub,
+                     replay=ms(rp0[0] - rr[0]) if rp0 else None, present=ms(rp1[0] - rp0[0]) if rp1 else None,
+                     g_wait=ms(gwait), g_busy=cyc - ms(gwait)))
+
+def stat(key, sel):
+    v = sorted(r[key] for r in sel if r.get(key) is not None)
+    if not v: return "-"
+    return f"{statistics.mean(v):6.2f} {v[len(v) // 2]:6.2f} {v[min(len(v) - 1, int(.9 * len(v)))]:6.2f}"
+late = [r for r in rows if r["cycle"] > a.late]
+ok = [r for r in rows if r["cycle"] <= a.late]
+print(f"\n{len(rows)} walker cycles ({statistics.mean(r['cycle'] for r in rows):.2f} ms mean = "
+      f"{1000 / statistics.mean(r['cycle'] for r in rows):.1f} per s), {len(late)} over {a.late} ms")
+print(f"{'ms per cycle (mean median p90)':34s} {'all':>20s} {'late':>20s} {'others':>20s}")
+for key, label in [("cycle", "cycle (u -> u)"), ("start_wait", "walker: wait for new commands"),
+                   ("to_U", "  u -> delivery U"), ("U_to_wake", "  U -> gFKsE wake"),
+                   ("ring_spu", "walker: waits in SPU rings"), ("ring_main", "walker: waits in main ring"),
+                   ("waits", "  wait count"), ("sub_replay", "walker: wait for replay (submit)"),
+                   ("sub_fence", "walker: wait for GPU fence"), ("busy", "walker: busy (rest)"),
+                   ("replay", "replay: start -> Present"), ("present", "Present call"),
+                   ("g_wait", "gFKsE: blocked >2 ms in cycle"), ("g_busy", "gFKsE: the rest")]:
+    print(f"{label:34s} {stat(key, rows):>20s} {stat(key, late):>20s} {stat(key, ok):>20s}")
+# SPU-ring waits against the workloads' lane runs: for each wait (outside the main ring), the
+# workloads with a lane run in progress when it ended, or one that ended within 0.1 ms before
+# (a co-occurrence, not a proven dependency: several workloads overlap).
+runs = collections.defaultdict(list)   # wid -> sorted (start, end)
+openr = {}
+for e in ev:
+    if e[3] == "l": openr[(e[1], e[4])] = e[0]
+    elif e[3] == "L" and (e[1], e[4]) in openr:
+        runs[e[4] >> 8].append((openr.pop((e[1], e[4])), e[0]))
+for w in runs: runs[w].sort()
+tol = int(hz * 0.0001)
+att, att_ms, nw, none_ms = collections.Counter(), collections.Counter(), 0, 0.0
+open_i = None
+for e in W:
+    if e[3] == "i": open_i = e
+    elif e[3] == "I" and open_i is not None:
+        if open_i[4] >= a.main_ring:
+            nw += 1; d = ms(e[0] - open_i[0]); hit = False
+            for w, rl in runs.items():
+                k = bisect.bisect_right(rl, (e[0] + 1,)) - 1
+                while k >= 0 and rl[k][1] >= e[0] - tol:
+                    if rl[k][0] <= e[0]: att[w] += 1; att_ms[w] += d; hit = True; break
+                    k -= 1
+            if not hit: none_ms += d
+        open_i = None
+print(f"\nSPU-ring waits: {nw}; workloads running at (or ending just before) the wait's end "
+      f"(waits, wait ms per cycle; a wait can count under several):")
+for w, n in att.most_common():
+    print(f"  w{w}: {n} waits, {att_ms[w] / max(1, len(rows)):.2f} ms per cycle")
+print(f"  no workload: {none_ms / max(1, len(rows)):.2f} ms per cycle")
+# workload passes per cycle (dispatch 'D' to pass end 'E'), all kept
+for w in sorted(runs):
+    D = sorted(e[0] for e in ev if e[3] == "D" and e[4] == w)
+    E_ = sorted(e[0] for e in ev if e[3] == "E" and e[4] == w)
+    if D: print(f"  w{w}: {len(D) / max(1, len(rows)):.2f} passes per cycle, {len(E_)} pass ends; "
+                f"lane run time {sum(ms(b - a_) for a_, b in runs[w]) / max(1, len(rows)):.2f} ms per cycle")
+if unmatched: print("unmatched edges: " + ", ".join(f"{k} {v}" for k, v in unmatched.items()))
+else: print("unmatched edges: none")
+for r in rows[:a.frames]:
+    print("  " + ", ".join(f"{k} {v:.2f}" if isinstance(v, float) else f"{k} {v}" for k, v in r.items()))
