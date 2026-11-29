@@ -349,6 +349,64 @@ A correct PC draw record needs all three, so no bridge was written. Next: tag th
 command blocks per batch (DMA `PUT` targets inside the FIFO ring, from the helpers at `0xDF80`) and
 the walker's draws that read them, to measure that contract before implementing against it.
 
+### Producer-to-renderer contract (`GT5P_GEOTRACE`, measured)
+
+**Instrument.** `GT5P_GEOTRACE=<start s>,<length s>` (`src/gt5p_geotrace.cpp`; runtime hooks in
+`include/ps3emu/geotrace.h`, one pointer load when off) records, out of band, every SPU DMA put
+(`P`: SPU context, the image owning the putting pc via the resident code spans, EA, size, LSA, pc),
+the walker's FIFO jumps, calls and returns, flips, label writes, every draw call (FIFO position,
+index array EA, first vertex array EA and stride), and the car body's batch entries (`B`, the
+`0xAB00` hook: list, triangle and vertex counts, input) and kept counts (`K`, a new plain hook at
+`0xB4E0` that every batch reaches, native or lifted). Preallocated (default 3 M events, 36 bytes
+each), written when the window closes with the IO-to-EA map of the pages it touched; nothing goes
+into guest memory. `scripts/diag/geotrace.py` links each draw to the latest put that wrote (a) the
+FIFO bytes of its command, (b) its index array, (c) its first vertex array, and each put to the
+latest car batch on the same SPU context. A 2 s window records ~1.4-1.6 M events (~780k/s); frames
+inside it are slower, so no frame time here comes from a traced window. Evidence:
+`scratch/pv/m40-gt.bin` (Monza, 140-142 s) and `scratch/pv/m40-gtcl.bin` (car list, 55-57 s).
+
+**Monza (2 s, ~49 FPS).** 197,739 draw calls (184,639 indexed). 183,314 read command bytes an SPU
+put wrote, from two images only:
+- *Image 51, the car body `b0196FF40`* (four SPU contexts, its four lanes): 57,195 draws (~580 a
+  frame). For every one of them the command bytes, the index array and the first vertex array were
+  all written by this body's puts, issued from LS `0x4128`-`0x4170` (the interrupt-guarded DMA issue
+  of the helper the batch loop calls at `0x4040`), command and index on the same SPU context.
+  Put-to-draw lag: median 2.2 ms, p90 7.1 ms: streamed and drawn in the same frame, which is what
+  the walker waits on. Each linked draw maps to exactly one batch (0 draws link to two or more);
+  48,422 of 56,049 batch entries link to a draw, 44,040 of them to one draw and the rest to 2-11
+  (the walker's 256-index packets of one batch), 3,051 kept nothing, and 227 with kept > 0 are
+  unlinked (window edges). So the contract is one car batch -> one command block (+ its index and
+  vertex data) -> one draw, split into packets.
+- *Image 36* (one SPU context and thread; the putting pc lies in body `b0173BF00`'s range, so most
+  likely that body, the always-busy one-SPU workload): 126,119 draws (~63%). Only their command
+  bytes come from SPU puts; their indices and vertices are static data no SPU writes (track and
+  scenery). Lag median 19.7 ms, p10 16.5 ms: it builds the next frame's command blocks a frame
+  ahead, off the walker's critical path, while using most of a core.
+- The rest (14,425 draws) read PPU-written commands.
+
+**Car list (2 s).** 204,803 draw calls; the car body makes 109,537 (54%) with the same contract
+(command, index and vertex puts from `0x4128`/`0x4170`); image 42 (34,463, its own vertices) and
+image 36 (15,151) make the rest.
+
+**What a bridge could bypass, and why it is not built.** For a car draw the renderer could take the
+batch's indices and vertices straight from the batch (they are in its local store) instead of
+the SPU putting them to guest memory, the walker decoding the command block, and its upload
+re-reading and copying them. That removes walker work for ~580 draws a frame at Monza (about a
+third of the draws, so very roughly a third of the 11-12 ms walk), plus the put copies on the car
+lanes. It would not shorten the frame: with every draw dropped (`RSX_VTX_SKIP=1`) the walk fell from
+~12 to 4.4 ms with the frame rate unchanged (measured earlier in this branch's walker work), and
+the car pass ran only ~10% shorter. It would also
+need the vertex format and the state the rest of the command stream sets (shader programs, textures,
+constants), which this trace does not decode, and skipping the guest-memory writes would change
+guest-visible memory, which needs proof that nothing else reads it. So the bridge would buy CPU
+capacity, not throughput, at a high correctness cost; not built.
+
+**Where the frame's time is.** The frame is the PPU frame build (`gFKsE`/`9qstY`, ~45% of a core
+each, code not attributable with the in-process sampler) followed by the car pass, whose output the
+walker consumes ~2 ms after each put. The next measurable lever is the PPU frame build, which needs
+an ETW (WPR) CPU profile from an elevated session, or call counting on the lifted PPU code; the
+second is what the car lanes wait for inside their pass (about half of each pass is not compute).
+
 ### Still open
 
 - A 4-thread PC races in slow motion (0.85) and once froze at the car list. Next: `-Cpu` on `55` to see

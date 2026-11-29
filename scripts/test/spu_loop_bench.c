@@ -68,6 +68,11 @@ void* volatile g_pm_flow_ctx;
 SPU_THREAD_LOCAL uint32_t g_spu_recent[256];
 SPU_THREAD_LOCAL uint32_t g_spu_recent_n;
 int spu_ib_direct_init(void) { return g_spu_ib_direct = 0; }
+/* GT5P_GEOTRACE (src/gt5p_geotrace.cpp) is never armed here. */
+#include "ps3emu/geotrace.h"
+ps3_geotrace_fn volatile g_ps3_geotrace;
+void gt5p_geotrace_batch(const void* ctx, int kind, uint32_t a, uint32_t b, uint32_t c, uint32_t d)
+{ (void)ctx; (void)kind; (void)a; (void)b; (void)c; (void)d; }
 #include "../../src/gt5p_spu_native.c"
 #include "../../src/gt5p_native_cull.c"
 #ifdef BENCH_COUNT

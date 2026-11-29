@@ -94,7 +94,7 @@ for v in variants:
     cmd = ('"C:\\Program Files\\LLVM\\bin\\clang-cl.exe" /nologo /O2 /Ob2 /MD /std:c17 /W0 -msse4.1 '
            '/D_CRT_SECURE_NO_WARNINGS /DSPU_LS_NO_PROBES '
            f'/DBENCH_LIFTED="\\"{src_v.as_posix()}\\"" /DBENCH_REGISTER=gt5p_{a.image}_spu_recomp_register '
-           + ("/DBENCH_COUNT " if a.count else "") + " ".join(defs) + f' /I"{rt}/runtime/spu" /I"{root / "generated" / "spu_lifted" / a.image}" /Fo"{out}/" /Fe"{out}/bench.exe" '
+           + ("/DBENCH_COUNT " if a.count else "") + " ".join(defs) + f' /I"{rt}/runtime/spu" /I"{rt}/include" /I"{root / "generated" / "spu_lifted" / a.image}" /Fo"{out}/" /Fe"{out}/bench.exe" '
            f'"{root}/scripts/test/spu_loop_bench.c"\n')
     (out / "build.cmd").write_text(VC + cmd, encoding="ascii")
     b = subprocess.run(["cmd", "/c", str(out / "build.cmd")], capture_output=True, text=True)

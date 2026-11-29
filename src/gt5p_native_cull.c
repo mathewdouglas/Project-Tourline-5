@@ -54,10 +54,32 @@ static inline uint32_t nc_be32(const uint8_t* ls, uint32_t a) { uint32_t v; memc
 #endif
 static NC_TLS const spu_context* t_nc_ctx;
 static NC_TLS uint32_t t_nc_pat;
+/* GT5P_GEOTRACE (src/gt5p_geotrace.cpp): the batch's entry and its kept count, out of band. */
+void gt5p_geotrace_batch(const void* ctx, int kind, uint32_t a, uint32_t b, uint32_t c, uint32_t d);
+uint16_t gt5p_geotrace_image_of(const void* ctx, uint32_t pc)
+{
+    const spu_context* c = (const spu_context*)ctx;
+    for (unsigned s = 0; s < 4; ++s)
+        if (c->resident_code[s].image_id && pc - c->resident_code[s].lsa < c->resident_code[s].size)
+            return (uint16_t)c->resident_code[s].image_id;
+    return (uint16_t)(c->resident_ovl ? c->resident_ovl : c->image_id);
+}
+#include "ps3emu/geotrace.h"
 void gt5p_cull_ab00(spu_context* ctx)
 {
     t_nc_ctx = ctx;
     t_nc_pat = ctx->ls[ctx->gpr[5]._u32[0] & SPU_LS_MASK & ~15u];
+    if (__builtin_expect(g_ps3_geotrace != 0, 0)) {
+        const uint32_t line = ctx->gpr[4]._u32[0] & SPU_LS_MASK & ~15u;
+        gt5p_geotrace_batch(ctx, 'B', ctx->gpr[3]._u32[0], nc_be32(ctx->ls, line), nc_be32(ctx->ls, line + 4), ctx->gpr[10]._u32[0]);
+    }
+}
+/* A plain hook at 0xB4E0, which every batch reaches (natively or lifted): r13 is the
+ * packed list's write position, 8 bytes a kept triangle. Trace only. */
+void gt5p_cull_b4e0(spu_context* ctx)
+{
+    if (__builtin_expect(g_ps3_geotrace != 0, 0))
+        gt5p_geotrace_batch(ctx, 'K', ctx->gpr[3]._u32[0], ctx->gpr[13]._u32[0] / 8u, t_nc_pat, 0);
 }
 
 /* GT5P_NATIVE_CULL (read once) and the CPU check: AVX2, FMA and the OS saving YMM state */
