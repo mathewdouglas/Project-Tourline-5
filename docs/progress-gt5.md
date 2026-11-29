@@ -372,8 +372,9 @@ analyzer output `scratch/pv/m40-gt-v2.txt`, `m40-gtcl-v2.txt`.
   all 197,739 / 204,803 draws pair, with 0 unpaired records. (Pairing by file adjacency missed 7,378
   and 5,522.)
 - Provenance is by address. The command check is one address (the draw command's FIFO position). The
-  index check covers the whole index range (EA + first*2, count*2 bytes; the index type is not
-  recorded, 2 assumed) at its start, end and every page boundary. The vertex check is one address
+  index check samples the index range (EA + first*2, count*2 bytes; the index type is not
+  recorded, 2 assumed) at its start, end and every page boundary: *sampled* coverage, since a
+  later sub-page write could replace an unsampled middle. The vertex check is one address
   (attribute 0 at the draw's base); the vertex range a draw reads needs the index values, which the
   trace does not have. So a match means the last write seen at that address came from that put, not
   that every byte the draw reads did. "No SPU put seen" in a 2 s window does not prove static or
@@ -386,7 +387,7 @@ analyzer output `scratch/pv/m40-gt-v2.txt`, `m40-gtcl-v2.txt`.
 **Monza (2 s).** 197,739 draw calls (184,639 indexed). 183,314 have their command address last
 written by an SPU put, from two images:
 - *Image 51, the car body `b0196FF40`* (four SPU contexts, its lanes): 57,195 draws. For each, the
-  command address and the whole index range were last written by one put of this body, issued from
+  command address and the sampled index range were last written by one put of this body, issued from
   LS `0x4170` (16752) or `0x4128` (16680), on the same context as the command put; the vertex address
   is written by the same body (57,273 draws). Candidate links: every car put looked up follows its
   candidate batch's kept count (169,332), or the candidate has no kept count (2,331, window edges);
@@ -403,7 +404,7 @@ written by an SPU put, from two images:
   measured.
 - 14,425 draws have no SPU write at their command address in the window.
 
-**Car list (2 s).** 204,803 draw calls: car body 109,537 with the same pattern (the whole index range
+**Car list (2 s).** 204,803 draw calls: car body 109,537 with the same pattern (the sampled index range
 from one put, lag median 0.07 ms); image 42 34,463 (command lag median 26.6 ms, its own vertices);
 image 36 15,151.
 
@@ -441,12 +442,29 @@ read by `scripts/diag/pprof.py --log <run.err>`):
   recursion (8 of 8 pass).
 - Probe cost is calibrated at arming: 72-82 ticks a probed call, ~31 inside the span and ~41-49
   charged to the caller; `pprof.py` subtracts both. Reconciliation against each thread's
-  `QueryThreadCycleTime` over the window: `9qstY` 804 ms/s of CPU = 160 probes + 640 lifted
-  exclusive + 32 HLE CPU, -27 unaccounted; `gFKsE` 486 = 75 + 422 + 18, -29. So at most ~3.5% of a
-  thread's CPU is unattributed. Stale frames: 0.
+  `QueryThreadCycleTime` over the window: `9qstY` 804 ms/s of CPU against 160 probes + 640 lifted
+  exclusive + 32 HLE = 832, and `gFKsE` 486 against 75 + 422 + 18 = 515. So the spans attribute
+  *more* than the threads ran: ~6% over on `gFKsE` (m42); in m44, with dispatch spans added,
+  `9qstY` -87 of 878 (~10% over). (This entry first called that "at most ~3.5% unattributed",
+  which was wrong.) A small total also cannot bound per-function errors: over- and
+  under-estimates cancel. Stale frames: 0.
+- Corrections after review, for the m42-m44 dumps:
+  - The thread CPU there is `QueryThreadCycleTime` cycles read as TSC ticks. Microsoft documents
+    that those cycles must not be converted to elapsed time, so that equivalence is unvalidated.
+    The same goes for the CPU/blocked split of HLE, syscall and ready-count spans, which subtracts
+    such cycles from TSC deltas: those splits are indicative only.
+  - Calibration set the shared probe flag while the guest ran, so guest threads could record before
+    the window.
+  - The end snapshot was read after a 300 ms wait while spans still completed.
+  - The profiler now calibrates without the flag, closes the accounting at disarm, snapshots each
+    thread then, and reports thread CPU from `GetThreadTimes`; `pprof.py` labels which source it
+    used. This is not yet re-run live.
+- The wrapped, non-inlined, non-PGO build changes code shape even when unarmed: this wide profile
+  locates candidates. Its percentages are approximate (inclusive shares of recursive ancestors
+  overlap and must not be added), and a candidate needs confirming in a normal build.
 - The instrumented build is slower even unarmed (no PGO, every wrapped body a separate function):
-  45.0-45.7 FPS over the 30 s Monza frame test against 48.7 for `build/` (`m46-ref`). Shares are
-  meaningful; absolute times are inflated.
+  45.0-45.7 FPS over the 30 s Monza frame test against 48.7 for `build/` (`m46-ref`). Absolute
+  times are inflated, and shares carry the error above.
 
 Evidence: `scratch/pv/m42-pp.csv`, `m43-pp.csv` (ready-count sub-spans), `m44-pp.csv` (dispatch
 spans), each with `.report.txt`; Monza 140-143 s.
@@ -457,7 +475,7 @@ spans), each with `.report.txt`; Monza 140-143 s.
   functions, the top one 3.6%, the top 10 20%, the top 200 66%. Inclusive, from its frame loop
   `func_009AE104`: `func_0099BB38` ~68% of its CPU -> ... `func_00DE02F4` ~47% -> `func_004CD73C`
   ~39%. The latter is a recursive dispatcher: `func_009F90E4` -> `func_009FA988` / `func_009FA7CC` /
-  `func_009FA8CC` -> ... -> `func_009F90E4` (the shape of an interpreter or a scene/task-graph walk),
+  `func_009FA8CC` -> ... -> `func_009F90E4` (the scene renderer's passes, identified in the next entry),
   with its time spread over many nodes. A second branch `func_009AC4C0` -> ... `func_0027A660` is
   ~17%; `func_00782D2C` ~13%.
 - `9qstY`: 798-878 ms/s; 2,413 functions, top 10 16%, top 200 61%; from `func_0099BA64`:
@@ -466,11 +484,11 @@ spans), each with `.report.txt`; Monza 140-143 s.
 
 **Concentrated costs, checked one by one.**
 - *Ready-count stores* (`cellSpursReadyCountStore`) on `gFKsE`: 7,200-8,000 a second. Wall 29.6 ms/s
-  (CPU 19.6, blocked 10.2). Split: the kick of a running workload's lanes (`spurs_group_kick`,
-  `SetEvent`) 11.1 wall, of which 6.8 is blocked; line end 3.2; lock-line lock 1.4 (not contended);
-  kernel wake 0.3. So about 0.3 ms of blocking a frame, probably `gFKsE` (lowest priority) being
-  preempted by the lane it woke (hypothesis, not measured); the probe reads inflate the CPU part.
-  Small; not changed.
+  (a QTC-derived split, unvalidated: "CPU 19.6, blocked 10.2"). Wall times of its parts: the kick
+  of a running workload's lanes (`spurs_group_kick`, `SetEvent`) 11.1, line end 3.2, lock-line lock
+  1.4 (so not contended), kernel wake 0.3. The whole store is under ~0.9 ms of wall a frame,
+  probes included. Whether the kick's extra wall time is `gFKsE` (lowest priority) being preempted
+  by the lane it wakes is a hypothesis. Small; not changed.
 - *Indirect-call dispatch* (`ps3_indirect_call`): 534,000 a second on `gFKsE`, 1.34 million on
   `9qstY`. The span's own time (223 and 168 ticks a call) is only an upper bound: 45-53% of the
   targets are unwrapped leaves whose bodies count in it. Measured directly (a registered trivial
@@ -506,6 +524,85 @@ lifted PPU code in general, and the car pass's SPU compute.
 - HLE/syscall probes read the cycle count twice, and that cost lands on the calling function (the
   lwmutex wrappers `func_01174764`/`84` look heavier than they are).
 - The instrumented build is ~7% slower, and the timeline stretches frames.
+
+### The recursive subtree is the scene renderer; native block copy (`GT5P_PPU_MEMMOVE`, measured)
+
+**What the subtree is.** RTTI names its nodes (`scripts/rtti.py`).
+- `func_009FA988`, `func_009FA7CC`, `func_009FA8CC` and `func_009FAAD8` are slot `+0x08` of
+  `PDIScene::PassScene`, `PDIScene::Pass`, `PDIScene::PassSortable` and
+  `PDIScene::GlobalEnvironmentList`.
+- Below them are renderers: `GTRender::CarGraphics::Impl::CallShadowRender` / `CallNormalRender` /
+  `CallNormalRenderWithWheels`, `GTRender::CarDriverRenderObj`, the course `WorldRendererBase`,
+  `PDIScene::ModelSetRender`, `GTEngineVFX::VarietyParticleRenderer`, `GTCourse::AudienceManager`,
+  `GTRender::AsyncCourseGadgetRenderer`, `PDIScene::PassShadowLV` and `PDIScene::DynamicEnvMapRender`.
+- So `func_004CD73C` -> `func_009F90E4` is the PPU side of scene rendering: passes walking their
+  renderers through virtual calls. It is not a script interpreter. Its time is spread over many
+  renderer types with guest-visible side effects (command and job data, SPU kicks), so no single
+  native boundary for the walk itself is justified by this evidence. Disassembly stays in
+  `scratch/re/` (private).
+
+**The coherent operation inside it.** The hottest leaves include the game's block copy
+`func_00D42090` (`r3` destination, `r4` source, `r5` length, returns the destination), which is
+`gFKsE`'s top exclusive function in the wide profile, called ~20,000 times a second there.
+- Its own behaviour: 0-7 bytes are copied forward a byte at a time; longer copies choose their
+  direction from the page offsets of source and destination, not their addresses. So for
+  overlapping ranges it is not C `memmove`, and the result depends on its own order.
+- It is self-contained: one entry, no calls, 64-bit and byte loads, and stores through the inline
+  helpers (1,642 direct call sites, 5 tail sites).
+- Next to it, `func_00D3121C` is an allocator wrapper. It is left alone: it touches guest heap state.
+
+**Native path** (`src/gt5p_ppu_native.cpp`, hooked by the new required post-lift step
+`scripts/ppu_native_patch.py` from `ppu_native_hooks` in `config/targets.json`, 01.04 only):
+- It copies natively only what it can reproduce exactly: 0-7 bytes the same forward byte copy
+  (overlap included), and longer copies only when the ranges do not overlap (then every order gives
+  the same bytes).
+- It also requires both ranges inside the inline span and no SPU-coherent line in the destination,
+  since those stores go through `vm_write` and the lock line.
+- Everything else runs the lifted body.
+- Guest page faults are served by the same handler either way (it does not depend on the faulting
+  code). One difference by design: some lifted paths read whole doublewords past the end of the
+  source, and the native copy does not.
+- `GT5P_PPU_MEMMOVE=0` runs the lifted body only, `1` (default) native, `2` native plus a report
+  every 5 s.
+
+**Tests.** `scripts/test/ppu_memmove.py` builds the real lifted function from `generated/` beside the
+native one, over simulated guest memory. The cases:
+- every length 0-300 at the source/destination alignments;
+- short overlapping copies;
+- long overlapping copies, which must be declined;
+- 20,000 random copies up to 64 KB;
+- span edges and coherent lines.
+
+Result: 51,495 native and identical (memory and `r3`), 792 declined with memory unchanged,
+0 failures.
+
+**Live** (`GT5P_PPU_MEMMOVE=2`, Monza, `m47-mm2`):
+- 29,000-41,000 copies a second go native (17-22 MB/s): 0-7 B ~660, 8-64 B ~14,000-22,000,
+  65-512 B ~11,000-15,000, 513 B-4 KB ~3,000, 4-64 KB ~1,900-2,900, over 64 KB ~50.
+- Lifted fallbacks: 1,250-2,550 a second for coherent destination lines, and none for overlap or
+  span.
+- The race is visually normal.
+
+**A/B** (same exe, interleaved, `GetThreadTimes`-based per-thread CPU from `gt5boot -Cpu` over the
+30 s frame test; profile still the stale 0.3.3 one, so this is a same-exe experiment, not a release
+figure):
+
+| Route (pairs) | Setting | FPS | median ms | p99 ms | late | `gFKsE` | `9qstY` |
+|---|---|---|---|---|---|---|---|
+| Monza (3) | lifted | 48.77 (48.3-49.2) | 18.70 | 35.2 | 41.1% | 42.2% (41.8-42.5) | 45.7% (44.6-46.9) |
+| Monza (3) | native | 48.97 (48.7-49.4) | 18.63 | 34.8 | 40.0% | 41.3% (40.6-41.9) | 44.5% (44.4-44.5) |
+| HSR (2) | lifted | 55.85 | 16.75 | 34.7 | 7.7% | 46.2% | 44.4% |
+| HSR (2) | native | 55.85 | 16.80 | 34.5 | 7.7% | 45.4% | 43.0% |
+
+So both frame threads use 0.75-1.45 points of a core less (about 2-3% of their CPU), and frame rate
+and pacing are unchanged within run-to-run noise. On the frame chain that is roughly 0.2 ms of
+`gFKsE`'s ~9 ms build phase, too small to see in FPS. Process CPU did not move measurably. Race
+clock: not measured (screenshot HUD times differ by run-to-run shot jitter only). Default on: it
+is exact where it acts, has a rollback, and saves CPU; it is not a frame-rate gain.
+
+**Not done.** Narrow, near-production root timing of `func_004CD73C`'s subtree (outermost spans
+only) was not built. The frame-chain conclusions rest on the timeline and the wide profile, with
+the error stated above.
 
 ### Still open
 

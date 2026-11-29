@@ -71,13 +71,24 @@ struct Thr {
     uint32_t serial;
     uint32_t host;
     char guest[64];
-    uint64_t tsc0, q0;           /* at registration */
+    uint64_t tsc0, q0, ft0;      /* at registration: TSC, cycle count, GetThreadTimes (100 ns) */
+    uint64_t tsc1, q1, ft1;      /* at the window's close */
     uint64_t stale, overflow, lost_fn, lost_edge;
     Thr* next;
 };
 
 std::atomic<Thr*> s_threads{nullptr};
 thread_local Thr* t_thr;
+
+uint64_t thread_times(HANDLE h)
+{
+    FILETIME c, x, k, u;
+    if (!GetThreadTimes(h, &c, &x, &k, &u)) return 0;
+    return (((uint64_t)k.dwHighDateTime << 32) | k.dwLowDateTime) + (((uint64_t)u.dwHighDateTime << 32) | u.dwLowDateTime);
+}
+/* Set when the window closes: spans still open then are not accounted, so the tables
+ * stop changing at the moment each thread's end snapshot is taken. */
+volatile int s_closed;
 
 uint64_t qtc_self()
 {
@@ -93,6 +104,7 @@ Thr* thr()
     t->host = GetCurrentThreadId();
     t->tsc0 = __rdtsc();
     t->q0 = qtc_self();
+    t->ft0 = thread_times(GetCurrentThread());
     if (const uint64_t* c = (const uint64_t*)g_active_ctx)   /* gpr[1] is the guest sp */
         if (!ppu_thread_stack_owner((uint32_t)c[1], t->guest, sizeof t->guest)) t->guest[0] = 0;
     Thr* h = s_threads.load();
@@ -152,6 +164,7 @@ inline uint32_t push(Thr* t, uint64_t key, void* sp, bool cyc)
 inline void pop(Thr* t, uint32_t tok, bool cyc)
 {
     const uint64_t t1 = __rdtsc();
+    if (s_closed) return;
     const int d = (int)(tok & 0x7FFu);
     if (!tok || d > t->depth || t->st[d - 1].serial != (tok >> 11)) return;   /* already discarded */
     while (t->depth > d) {                    /* deeper frames whose exits were skipped */
@@ -204,7 +217,9 @@ __declspec(noinline) void disp_target(void*) { s_disp_hits = s_disp_hits + 1; }
 
 /* Calibration: the same probe pattern the patch emits, on the armer thread. */
 __declspec(noinline) void cal_body() { __nop(); }
-__declspec(noinline) void cal_leaf() { if (g_gt5p_pp_on) { const uint32_t k = gt5p_pp_enter(0xFFFFFF01u); cal_body(); gt5p_pp_exit(k); } else cal_body(); }
+/* (the probes are called directly: calibration never sets the shared g_gt5p_pp_on flag,
+ * so no guest thread records anything before the window opens) */
+__declspec(noinline) void cal_leaf() { const uint32_t k = gt5p_pp_enter(0xFFFFFF01u); cal_body(); gt5p_pp_exit(k); }
 __declspec(noinline) void cal_parent(int n) { const uint32_t k = gt5p_pp_enter(0xFFFFFF02u); for (int i = 0; i < n; i++) cal_leaf(); gt5p_pp_exit(k); }
 
 void dump(const char* path, double cal_self, double cal_parent_cost, double cal_total, double cal_plain,
@@ -216,10 +231,10 @@ void dump(const char* path, double cal_self, double cal_parent_cost, double cal_
     fprintf(f, "C,%.2f,%.2f,%.2f,%.2f,%.6f,%llu\n", cal_self, cal_parent_cost, cal_total, cal_plain,
             secs, (unsigned long long)tsc_win);
     for (Thr* t = s_threads.load(); t; t = t->next) {
+        if (!t->host) continue;
         HANDLE h = OpenThread(THREAD_QUERY_LIMITED_INFORMATION, FALSE, t->host);
-        ULONG64 q1 = 0; char name[96] = "";
+        const ULONG64 q1 = t->q1; char name[96] = "";
         if (h) {
-            QueryThreadCycleTime(h, &q1);
             PWSTR w = nullptr;
             if (SUCCEEDED(GetThreadDescription(h, &w)) && w) {
                 WideCharToMultiByte(CP_UTF8, 0, w, -1, name, sizeof name, nullptr, nullptr);
@@ -230,10 +245,11 @@ void dump(const char* path, double cal_self, double cal_parent_cost, double cal_
         for (char* c = name; *c; c++) if (*c == ',' || *c == '\n') *c = ' ';
         if (t->guest[0]) { strncat(name, name[0] ? "/" : "", sizeof name - strlen(name) - 1); strncat(name, t->guest, sizeof name - strlen(name) - 1); }
         for (char* c = name; *c; c++) if (*c == ',' || *c == 10) *c = ' ';
-        fprintf(f, "T,%u,%s,%llu,%llu,%llu,%llu,%llu,%llu,%llu,%llu\n", t->host, name,
+        fprintf(f, "T,%u,%s,%llu,%llu,%llu,%llu,%llu,%llu,%llu,%llu,%llu,%llu\n", t->host, name,
                 (unsigned long long)t->tsc0, (unsigned long long)tsc_end, (unsigned long long)t->q0,
                 (unsigned long long)q1, (unsigned long long)t->stale, (unsigned long long)t->overflow,
-                (unsigned long long)t->lost_fn, (unsigned long long)t->lost_edge);
+                (unsigned long long)t->lost_fn, (unsigned long long)t->lost_edge,
+                (unsigned long long)t->ft0, (unsigned long long)t->ft1);
         for (uint32_t i = 0; i < TN; i++) {
             const Fn& x = t->fn[i];
             if (!x.key || !x.calls) continue;
@@ -286,11 +302,9 @@ DWORD WINAPI armer(LPVOID)
     uint64_t a = __rdtsc();
     for (int i = 0; i < N; i++) cal_body();
     const double plain = (double)(__rdtsc() - a) / N;
-    g_gt5p_pp_on = 1;
     a = __rdtsc();
     cal_parent(N);
     const double total = (double)(__rdtsc() - a) / N;
-    g_gt5p_pp_on = 0;
     double self = 0, parent = 0;
     if (Thr* t = t_thr) {
         const Fn& l = t->fn[slot_of(t, 0xFFFFFF01u)];
@@ -299,6 +313,7 @@ DWORD WINAPI armer(LPVOID)
         parent = (double)p.excl / N;    /* includes the loop and the plain call */
         memset(t->fn, 0, sizeof t->fn); memset(t->edge, 0, sizeof t->edge);
         t->depth = 0;
+        t->host = 0;                    /* the armer thread: left out of the report */
     }
     fprintf(stderr, "[pprof] calibration: probed call %.1f ticks (plain %.1f): %.1f in the span, %.1f charged to the caller\n",
             total, plain, self, parent);
@@ -311,8 +326,19 @@ DWORD WINAPI armer(LPVOID)
     Sleep((DWORD)(len * 1000.0));
     g_gt5p_pp_on = 0;
     g_ps3_pprof = nullptr;
+    s_closed = 1;
     const uint64_t tsc_b = __rdtsc(); QueryPerformanceCounter(&qb);
-    Sleep(300);
+    /* each thread's end snapshot, now (not after the dump's wait) */
+    for (Thr* t = s_threads.load(); t; t = t->next) {
+        t->tsc1 = tsc_b;
+        if (!t->host) continue;
+        if (HANDLE h = OpenThread(THREAD_QUERY_LIMITED_INFORMATION, FALSE, t->host)) {
+            ULONG64 q = 0; QueryThreadCycleTime(h, &q); t->q1 = q;
+            t->ft1 = thread_times(h);
+            CloseHandle(h);
+        }
+    }
+    Sleep(300);   /* lets probes that read the flags just before they were cleared finish */
     const char* out = getenv("GT5P_PPROF_OUT");
     dump(out && *out ? out : "scratch/pv/pprof.csv", self, parent, total, plain, tsc_b,
          (double)(qb.QuadPart - qa.QuadPart) / (double)hz.QuadPart, tsc_b - tsc_a);

@@ -65,7 +65,8 @@ for line in open(a.csv, encoding="utf-8", errors="replace"):
                    secs=float(r[5]), tsc_win=int(r[6]))
     elif r[0] == "T":
         threads[int(r[1])] = dict(name=r[2], tsc0=int(r[3]), tsc_end=int(r[4]), q0=int(r[5]), q1=int(r[6]),
-                                  stale=int(r[7]), overflow=int(r[8]), lost_fn=int(r[9]), lost_edge=int(r[10]))
+                                  stale=int(r[7]), overflow=int(r[8]), lost_fn=int(r[9]), lost_edge=int(r[10]),
+                                  ft0=int(r[11]) if len(r) > 12 else None, ft1=int(r[12]) if len(r) > 12 else None)
     elif r[0] == "F":
         h, k, i = int(r[1]), int(r[2]), int(r[3], 16)
         fns[h][(k, i)] = dict(calls=int(r[4]), incl=int(r[5]), excl=int(r[6]), blocked=int(r[7]), cpu=int(r[8]),
@@ -95,8 +96,16 @@ print(f"window {cal['secs']:.2f} s, TSC {hz / 1e9:.3f} GHz; probe: {cal['total']
 def ms(t): return t * 1000.0 / hz / cal["secs"]      # ticks -> ms per second of window
 
 arm = next(iter(threads.values()))["tsc_end"] - cal["tsc_win"] if threads else 0
-for h, t in sorted(threads.items(), key=lambda kv: -(kv[1]["q1"] - kv[1]["q0"])):
-    cpu = t["q1"] - t["q0"]
+def thread_cpu(t):
+    """The thread's CPU over its part of the window, in TSC ticks for the tables. From
+    GetThreadTimes when the dump has it (newer dumps, snapshotted at the window's close);
+    older dumps only have QueryThreadCycleTime cycles, which are not guaranteed to be TSC
+    ticks (Microsoft documents that they must not be converted to time): marked '(QTC)'."""
+    if t["ft0"] is not None and t["ft1"]:
+        return (t["ft1"] - t["ft0"]) * 1e-7 * hz, "GetThreadTimes"
+    return t["q1"] - t["q0"], "QTC cycles read as ticks, unvalidated"
+for h, t in sorted(threads.items(), key=lambda kv: -thread_cpu(kv[1])[0]):
+    cpu, cpu_src = thread_cpu(t)
     if a.thread and a.thread not in (t["name"], str(h)):
         continue
     if not a.thread and ms(cpu) < a.min_cpu * 10:
@@ -110,10 +119,11 @@ for h, t in sorted(threads.items(), key=lambda kv: -(kv[1]["q1"] - kv[1]["q0"]))
     hle_block = sum(v["blocked"] for v in hle.values())
     wall = t["tsc_end"] - max(t["tsc0"], arm)
     print(f"\n=== host {h} \"{t['name']}\": CPU {ms(cpu):.0f} ms/s ({100 * cpu / max(1, wall):.0f}% of its "
-          f"{ms(wall):.0f} ms/s in the window)")
+          f"{ms(wall):.0f} ms/s in the window; {cpu_src})")
     print(f"  probes ~{ms(probe):.0f} ms/s; lifted exclusive (corrected) {ms(lif_ex):.0f}; HLE/syscall CPU "
-          f"{ms(hle_ex_cpu):.0f}, blocked {ms(hle_block):.0f}; CPU not in any span "
-          f"{ms(cpu - probe - lif_ex - hle_ex_cpu):.0f} (negative: preemption inside lifted spans)")
+          f"{ms(hle_ex_cpu):.0f}, blocked {ms(hle_block):.0f} (QTC-derived split, unvalidated); thread CPU minus "
+          f"all of these {ms(cpu - probe - lif_ex - hle_ex_cpu):+.0f} (negative: more attributed than the thread ran: "
+          f"preemption inside lifted spans or probe-cost error; a small total does not bound per-function errors)")
     print(f"  stale frames {t['stale']}, depth overflows {t['overflow']}, lost functions {t['lost_fn']}, lost edges {t['lost_edge']}")
     def row(k, v, val):
         return (f"    {ms(val):7.2f}  {100 * val / max(1, cpu):5.1f}%  calls/s {v['calls'] / cal['secs']:9.0f}  "
@@ -128,7 +138,7 @@ for h, t in sorted(threads.items(), key=lambda kv: -(kv[1]["q1"] - kv[1]["q0"]))
         val = max(0, v["incl"] - v["blocked"] - v["desc"] * (probe_in + probe_out) - v["calls"] * probe_in)
         print(row(k, v, val) + f"  [blocked {ms(v['blocked']):.1f}, wall {ms(v['incl']):.1f}]")
     hl = sorted(hle.items(), key=lambda kv: -kv[1]["incl"])
-    print("  HLE and syscall spans by wall (ms/s: wall, CPU, blocked):")
+    print("  HLE and syscall spans by wall (ms/s: wall, then a QTC-derived CPU/blocked split that is not validated):")
     for k, v in hl[:a.top]:
         print(f"    wall {ms(v['incl']):7.2f}  cpu {ms(v['cpu']):6.2f}  blocked {ms(v['blocked']):7.2f}  "
               f"calls/s {v['calls'] / cal['secs']:8.0f}  {label(*k)}")

@@ -214,7 +214,7 @@ def main():
     run(py, tools / 'ppu_lifter.py', *lift_args, cwd=src, env=env)
     run(py, 'scripts/setjmp_patch.py', cwd=src, env=env)
     run(py, 'scripts/lift_spu_jobs.py', cwd=src, env=env)
-    for script in ('spin_patch.py', 'ui_mask_patch.py', 'script_error_patch.py', 'guest_eh_patch.py', 'spu_native_patch.py', 'spu_regpromo.py', 'spu_region.py', 'spu_ib_direct.py'):
+    for script in ('spin_patch.py', 'ppu_native_patch.py', 'ui_mask_patch.py', 'script_error_patch.py', 'guest_eh_patch.py', 'spu_native_patch.py', 'spu_regpromo.py', 'spu_region.py', 'spu_ib_direct.py'):
         run(py, f'scripts/{script}', cwd=src, env=env)
     run(py, tools / 'gen_hle_nids.py', '--all', '--out', 'src/gen/ppu_hle_nids.cpp', cwd=src, env=env)
     changed = subprocess.check_output(['git', 'status', '--porcelain', '--untracked-files=no'], cwd=src, text=True)

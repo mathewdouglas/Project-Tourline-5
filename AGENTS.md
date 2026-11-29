@@ -94,9 +94,15 @@ batch -> one command block + indices (puts at LS `0x4128`/`0x4170`) -> one draw.
 `GT5P_PPROF=<start>,<len>` (`src/gt5p_pprof.cpp`, `scripts/diag/pprof.py`) attributes PPU threads' CPU by
 instrumented spans: build `build_pprof` from `scripts/diag/pprof_patch.py`'s copy of `generated/`
 (`--restore`/`--reapply` keep timestamps; never into `build/`); test `scripts/test/pprof_probe.cmd`.
-Monza: `gFKsE`'s build phase is its own CPU, flat (top 10 functions 20%; recursive `func_009F90E4` family
-~35-39%); the car pass is SPU compute with no mid-pass waits; ready-count stores and indirect dispatch
-are each ~1%, not worth changing. `scripts/diag/tl_wid.py` breaks a workload's passes down from `PS3_TIMELINE`. With four logical CPUs or fewer guest
+Monza: `gFKsE`'s build phase is its own CPU, flat; its largest subtree is the PDIScene render passes
+(`func_009F90E4`, RTTI-named); the car pass is SPU compute with no mid-pass waits; ready-count stores and
+indirect dispatch are ~1% each. The wide profile over-attributes 6-10% and is a locator only
+(see progress-gt5.md). `scripts/diag/tl_wid.py` breaks a workload's passes down from `PS3_TIMELINE`.
+Native block copy (`GT5P_PPU_MEMMOVE`, default 1, `=0` lifted, `=2` stats): the game's copy
+`func_00D42090` runs natively when exact (0-7 B forward, longer only without overlap, inline span,
+no SPU-coherent line), hooked by the required post-lift step `scripts/ppu_native_patch.py`
+(`ppu_native_hooks`, 01.04 only); test `scripts/test/ppu_memmove.py`. Frame threads -0.75 to -1.45
+points of a core, FPS unchanged. With four logical CPUs or fewer guest
 priorities are not mapped (`GT5P_FEW_CPUS=0` maps them): with the mapping, `GT5P_CPU_MASK=55`/`0F`
 stopped at the opening movie 9 of 9 times. A 4-thread race still runs at 0.85 speed (open).
 `RSX_VCB_RANGE` and `SPU_WRCH_INLINE` measured no gain and stay off; Low-end PC no longer lowers
@@ -2309,6 +2315,7 @@ Run Python through the repo's virtual environment: `.venv\Scripts\python`.
 | `scripts/self_metainfo.py`, `scripts/decrypt_self.py` | SELF decryption helpers; need a `data/keys` file that is not in the repo |
 | `scripts/setjmp_patch.py` | Post-lift patch, required after every lift |
 | `scripts/spin_patch.py` | Post-lift patch, required after every lift: guest spin waits on SPU progress yield (`spin_waits` in `config/targets.json`) |
+| `scripts/ppu_native_patch.py` | Post-lift patch, required after every lift (after `spin_patch.py`): native replacements at the entry of listed lifted PPU functions (`ppu_native_hooks`; `src/gt5p_ppu_native.cpp`); 01.04: the block copy (`GT5P_PPU_MEMMOVE=0` off) |
 | `scripts/ui_mask_patch.py` | Post-lift patch, required after every lift: text fade/clip masks centred in ultrawide (`ui_mask_sites`, Prologue's `ui_label_mask_func`; `GT5P_UI_MASK_FIX=0` off) |
 | `scripts/script_error_patch.py` | Post-lift patch, required after every lift: logs the game's script errors at `script_error_func` before they throw (`GT5P_SCRIPT_ERROR_LOG=0` off) |
 | `scripts/guest_eh_patch.py` | Post-lift patch, required for targets with `guest_eh` (2.11): delivers guest C++ exceptions to armed catch sites (`src/gt5p_guest_eh.cpp`); `GT5P_GUEST_EH=0` off |

@@ -11,9 +11,11 @@ What the trace can and cannot show (read this before quoting a result):
   host thread; other threads' events can land between them. Each draw is paired with the
   next V of its own thread; unpaired draws are counted.
 * Provenance is by address, not by byte ownership. The command bytes are checked at the
-  draw command's FIFO address only. Indices are checked over the draw's whole index range
-  (index EA + first*size, count*size; the trace has no index type, so --index-size, default
-  2), reporting whether one put, several puts or no put cover it. The vertex check is one
+  draw command's FIFO address only. Index ranges (index EA + first*size, count*size; the
+  trace has no index type, so --index-size, default 2) are *sampled* at their start, end and
+  every page boundary, reporting whether one put, several puts or no put was the last writer
+  there; a later sub-page write could replace an unsampled middle, so this is sampled
+  coverage, not proof that one put wrote every byte. The vertex check is one
   address (attribute 0 at the draw's base); the referenced vertex range needs the index
   values, which are not recorded. A match says the last write seen at that address came
   from that put, not that every byte the draw reads did; "no SPU put seen" in a short
