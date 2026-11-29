@@ -26,6 +26,11 @@ ap.add_argument("--reps", type=int, default=5)
 ap.add_argument("--expand", action="store_true", help="also replay smaller batches and both facing signs from each captured input")
 ap.add_argument("--table-only", action="store_true", help="compare the new coverage-table path with the existing native cull enabled on both sides")
 ap.add_argument("--batch", action="store_true", help="compare the car geometry batch (GT5P_CAR_BATCH) with the lifted code")
+ap.add_argument("--patterns", default="", help="with --expand: also each case with the batch's sample pattern set to each "
+                "of these (comma list): 5 selects the coverage-table cull (0xB210) from the same captured input and "
+                "table, 1 makes the plain native cull decline (the lifted loop finishes the batch)")
+ap.add_argument("--irq", action="store_true", help="run every state with an SPU interrupt pending (every native stage "
+                "must stand aside, as at a drain hop)")
 a = ap.parse_args()
 if a.expand:
     raw = Path(a.states).read_bytes()
@@ -46,17 +51,22 @@ if a.expand:
             ntri = struct.unpack_from(">I", record, ls + line)[0]
             for n in sorted({v for v in (1, 2, 3, 4, 5, 7, 8, 15, 16, ntri // 2, ntri - 1, ntri) if 0 < v <= ntri}):
                 for flip in (False, True):
-                    case = bytearray(record)
-                    struct.pack_into(">I", case, ls + line, n)
-                    case[ls + view + 1] = 0x01 if flip else 0xFF
-                    out.write(case)
-                    count += 1
+                    for pat in [None] + [int(p) for p in a.patterns.split(",") if p]:
+                        case = bytearray(record)
+                        struct.pack_into(">I", case, ls + line, n)
+                        case[ls + view + 1] = 0x01 if flip else 0xFF
+                        if pat is not None:
+                            case[ls + view] = pat  # the batch's sample pattern (the 0xAB00 hook reads it)
+                        out.write(case)
+                        count += 1
     a.states = str(expanded)
     print(f"expanded to {count} captured-input cases", flush=True)
 lifted_src = (root / "generated/spu_lifted/b0196FF40/spu_recomp.c").read_text(encoding="utf-8")
 if "gt5p_cull_af88" not in lifted_src or (a.batch and "gt5p_carbatch_ad30" not in lifted_src):
     sys.exit("the hook is not in generated/: run scripts/spu_native_patch.py")
 env = dict(os.environ, BENCH_IGNORE_REGS="2-79")
+if a.irq:
+    env["BENCH_IRQ_PENDING"] = "1"
 if a.table_only:
     env["GT5P_NATIVE_CULL_TABLE"] = "1"
 rc = 0

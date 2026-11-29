@@ -655,12 +655,15 @@ static __attribute__((noinline)) int nv_init(void)
     return on;
 }
 
-int gt5p_cull_ad30(spu_context* ctx, int fused)
+/* irq_ok: the caller keeps the next interrupt point itself (the car batch leaves through
+ * the trampoline at 0xAF14's computed branch, the first drain hop after this code in the
+ * lifted flow), so a pending interrupt need not stop the transform. */
+static int nc_ad30_run(spu_context* ctx, int fused, int irq_ok)
 {
     int on = g_nv_on;
     if (__builtin_expect(on < 0, 0)) on = nv_init();
     if (!on) return 0;
-    if (__builtin_expect(ctx->int_enable && (ctx->event_status & ctx->event_mask), 0)) return 0;
+    if (!irq_ok && __builtin_expect(ctx->int_enable && (ctx->event_status & ctx->event_mask), 0)) return 0;
 
     const int32_t neg_bytes = (int32_t)ctx->gpr[33]._u32[0];
     if (neg_bytes >= 0 || ((-neg_bytes) & 63) != 0) return 0;
@@ -739,6 +742,7 @@ int gt5p_cull_ad30(spu_context* ctx, int fused)
     ctx->gpr[51] = r51; ctx->gpr[52] = r52; ctx->gpr[53] = r53; ctx->gpr[56] = r56;
     return 1;
 }
+int gt5p_cull_ad30(spu_context* ctx, int fused) { return nc_ad30_run(ctx, fused, 0); }
 
 static int g_nf970_on = -1;
 static __attribute__((noinline)) int nf970_init(void)
@@ -1052,9 +1056,13 @@ int gt5p_cull_c440(spu_context* ctx, int fused)
  * completion come after this function returns, as before.
  *
  * gt5p_carbatch_ad30 (hook at 0xAD30, before the 0xAD30 transform hook) runs the
- * transform kernel and its exact tail (gt5p_cull_ad30), the 0xAEB4..0xAF14 glue with the
+ * transform kernel and its exact tail (gt5p_cull_ad30's, without its interrupt check: no
+ * interrupt can be taken between 0xAD30 and 0xAF14's computed branch in the lifted flow,
+ * whose loop is local and whose blocks chain by direct tail calls, and this function leaves
+ * through the trampoline there when one is pending), the 0xAEB4..0xAF14 glue with the
  * registers in locals and one write-back, the frame stores, and the cull kernel for the
- * variant r56 names. Returns:
+ * variant r56 names. At Monza every transform decline had been an interrupt pending at
+ * 0xAD30 (6-11% of batches). Returns:
  *   0  nothing written (switch off, transform declined): the lifted 0xAD30 runs
  *   1  done up to 0xB4E0
  *   2  transform and glue done, the plain cull declined: the lifted loop at 0xAFC0
@@ -1085,9 +1093,9 @@ typedef struct {
 } gt5p_car_batch_out;
 
 static int g_cb_on = -1, g_cb_stats = -1;
-static volatile long long s_cb_n[8];   /* calls, hits, vtx declines, cull declines, verts, tris, kept, skipped dispatches */
+static volatile long long s_cb_n[14];   /* calls, hits, vtx declines, cull declines, verts, tris, kept, skipped dispatches, coverage hits */
 #ifdef NC_CAR_BATCH_TEST
-static long long s_cb_test[8];   /* scripts/test/spu_loop_bench.c: never reset by the report */
+static long long s_cb_test[14];   /* scripts/test/spu_loop_bench.c: never reset by the report */
 static void cb_note(int i, long long v) { __atomic_fetch_add(&s_cb_n[i], v, __ATOMIC_RELAXED); s_cb_test[i] += v; }
 #else
 static void cb_note(int i, long long v) { __atomic_fetch_add(&s_cb_n[i], v, __ATOMIC_RELAXED); }
@@ -1112,11 +1120,13 @@ static void cb_report(void)
     const unsigned long long now = __rdtsc() >> 32, was = last;   /* ~1.7 s units at 2.5 GHz */
     if (!was) { __atomic_compare_exchange_n(&last, (unsigned long long*)&was, now, 0, __ATOMIC_RELAXED, __ATOMIC_RELAXED); return; }
     if (now - was < 6 || !__atomic_compare_exchange_n(&last, (unsigned long long*)&was, now, 0, __ATOMIC_RELAXED, __ATOMIC_RELAXED)) return;
-    long long v[8];
-    for (int i = 0; i < 8; i++) v[i] = __atomic_exchange_n(&s_cb_n[i], 0, __ATOMIC_RELAXED);
-    fprintf(stderr, "[car-batch] %lld batches: %lld done natively, %lld transform declined, %lld cull left to the lifted loop; "
-            "%lld vertices, %lld triangles, %lld kept; %lld lifted block dispatches skipped\n",
-            v[0], v[1], v[2], v[3], v[4], v[5], v[6], v[7]);
+    long long v[14];
+    for (int i = 0; i < 14; i++) v[i] = __atomic_exchange_n(&s_cb_n[i], 0, __ATOMIC_RELAXED);
+    fprintf(stderr, "[car-batch] %lld batches: %lld done natively (%lld with the coverage table), %lld transform declined, "
+            "%lld cull left to the lifted loop; %lld vertices, %lld triangles, %lld kept; %lld lifted block dispatches skipped\n",
+            v[0], v[1], v[8], v[2], v[3], v[4], v[5], v[6], v[7]);
+    fprintf(stderr, "[car-batch]   transform declines: %lld interrupt pending, %lld count shape, %lld over 4096 vertices, "
+            "%lld alignment/bounds/overlap, %lld step registers or kernel\n", v[9], v[10], v[11], v[12], v[13]);
 }
 
 int gt5p_carbatch_ad30(spu_context* ctx, int fused)
@@ -1133,8 +1143,26 @@ int gt5p_carbatch_ad30(spu_context* ctx, int fused)
         in.ntri = nc_be32(ctx->ls, line); in.nvert = nc_be32(ctx->ls, line + 4);
         in.pattern = t_nc_ctx == ctx ? t_nc_pat : 0xFFFFFFFFu;
     }
-    /* Stage 1: the transform and its tail; it writes nothing when it declines. */
-    if (!gt5p_cull_ad30(ctx, fused)) { if (g_cb_stats) cb_note(2, 1); return 0; }
+    /* Stage 1: the transform and its tail; it writes nothing when it declines. With the
+     * stats on, a decline is put down to the first of gt5p_cull_ad30's conditions it fails. */
+    if (!nc_ad30_run(ctx, fused, 1)) {
+        if (g_cb_stats) {
+            cb_note(2, 1);
+            const int32_t nb = (int32_t)ctx->gpr[33]._u32[0];
+            const uint32_t src = (ctx->gpr[10]._u32[0] + (uint32_t)nb) & SPU_LS_MASK, dst = (ctx->gpr[30]._u32[0] + (uint32_t)nb) & SPU_LS_MASK;
+            const uint32_t bytes = nb < 0 ? (uint32_t)-nb : 0;
+            int why = 9;                                                     /* interrupt pending */
+            if (!(ctx->int_enable && (ctx->event_status & ctx->event_mask))) {
+                if (nb >= 0 || (bytes & 63)) why = 10;                       /* vertex count's shape */
+                else if ((bytes >> 4) > 4096u) why = 11;                     /* over 4096 vertices */
+                else if ((src & 15u) || (dst & 15u) || src + bytes > SPU_LS_SIZE || dst + bytes > SPU_LS_SIZE ||
+                         (src < dst + bytes && dst < src + bytes)) why = 12;   /* alignment, bounds, overlap */
+                else why = 13;                                               /* step registers, or the kernel */
+            }
+            cb_note(why, 1);
+        }
+        return 0;
+    }
 
     /* Stage 2: 0xAEB4..0xAF14, registers in locals (inputs as the 0xAD30 tail left them). */
     const u128 r0 = ctx->gpr[0], r1 = ctx->gpr[1], r3 = ctx->gpr[3], r9 = ctx->gpr[9], r12 = ctx->gpr[12];
@@ -1216,7 +1244,7 @@ int gt5p_carbatch_ad30(spu_context* ctx, int fused)
     out.kept = (ctx->gpr[13]._u32[0] - pos0) / 8u;
     out.stage = 1;
     if (g_cb_stats) {
-        cb_note(1, 1); cb_note(4, in.nvert); cb_note(5, in.ntri); cb_note(6, out.kept);
+        cb_note(1, 1); cb_note(4, in.nvert); cb_note(5, in.ntri); cb_note(6, out.kept); if (in.coverage) cb_note(8, 1);
         cb_note(7, 7);   /* 0xAEB4, 0xAECC, 0xAEE4, 0xAEFC, 0xAF14, its computed branch, 0xAF88/0xB210 */
     }
     return 1;

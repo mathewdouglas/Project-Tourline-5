@@ -118,7 +118,7 @@ for v in variants:
     if a.count:
         print(r.stdout[r.stdout.find("counts"):])
     for line in r.stdout.splitlines():
-        if line.startswith("coverage-table native calls:"):
+        if line.startswith(("coverage-table native calls:", "car batch:")):
             print(line)
     rows = re.findall(r"entry ([0-9A-F]+) calls +\d+: +([\d.]+) us  hash ([0-9A-F]{16})", r.stdout)
     times = [float(t) for _, t, _ in rows]

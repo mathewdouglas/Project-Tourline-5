@@ -290,6 +290,65 @@ milestone (producing PC draw records directly instead of PS3 commands) needs.
   reads (it declines there: the bench has no resident code span), without which the lifted body no
   longer links in it.
 
+### Car geometry batch, validated and measured (testing allowed)
+
+**Differential (`scripts/test/native_cull.py`, the 37 saved Rome `0xAB00` states, both arithmetic
+policies, local store and every register outside `r2`-`r79` at the function's return):**
+
+| Run | Cases | Done natively (coverage) | Cull left to lifted | Result |
+| --- | ---: | ---: | ---: | --- |
+| existing natives (harness change check) | 37 | n/a | n/a | identical |
+| `--batch` | 37 | 37 | 0 | identical |
+| `--batch --expand` (counts 1..n, both facings) | 854 | 854 | 0 | identical |
+| `--batch --expand --patterns 1,5` | 2,562 | 1,708 (1,204) | 854 (pattern 1) | identical |
+| `--batch --irq` | 37 | 0 | 37 (trampoline exit) | identical |
+| `--batch --expand --patterns 1,5 --irq` | 2,562 | 0 | 2,562 | identical |
+
+`--patterns` sets the batch's sample pattern in copies of the captured input: 5 selects the
+coverage-table cull from the same captured table (the old `b210cap.bin` states start at `0xB210`
+and cannot drive the batch), 1 makes the plain native cull decline (return 2: the lifted loop
+finishes from `0xAFC0`). `--irq` (bench `BENCH_IRQ_PENDING=1`) runs every state with an interrupt
+pending. The bench now echoes the batch's counts and fails if the batch never ran (or, with
+`--irq`, if it did not leave at the interrupt hop).
+
+**Fix found live: interrupt-pending batches.** With `GT5P_CAR_BATCH_STATS=1` at Monza, 6-11% of
+batches were declined, every one for an interrupt pending at `0xAD30` (new per-reason decline
+counters). In the lifted flow nothing between `0xAD30` and `0xAF14`'s computed branch can take
+an interrupt (a local loop and direct tail calls); that branch is the first drain hop. So the batch
+now runs the transform without the standalone hook's interrupt check (`nc_ad30_run`, `irq_ok`) and
+leaves through the trampoline at `0xAF14` (-1), where the drain takes the interrupt and the cull's
+own hook then runs. Live after the fix: 0 transform declines; ~25k batches a second, about 90%
+done natively (about 75% of those with the coverage table), the rest leaving at the interrupt hop;
+~150k lifted block dispatches skipped a second.
+
+**Live correctness.** Monza and the car list with `GT5P_CAR_BATCH=1 RSX_CMD_CHECK=1`: 0 command-check
+reports (14,400 list closes checked), race and car-list shots draw as without it (the car list uses
+only the plain cull: 6,269 of 6,270 batches natively).
+
+**A/B, Monza, same exe (stale PGO for both sides; interleaved; `-Cpu`; HUD shots ~30.3 s apart):**
+- Full CPU, three pairs: 52.0 / 51.9 / 52.5 FPS off, 52.6 / 52.2 / 52.3 on; process 5.87 -> 5.82
+  cores; the four car-render lanes 29.7-30.0% -> 28.9% of a core each (about 3% less lane CPU);
+  race clock 30.27-30.35 s of HUD time per 30.3 s either way. No FPS or pacing change.
+- 4 threads (`GT5P_CPU_MASK=55`), five pairs: off 32.4 / 35.6 / 33.3 / 30.2 / 32.7 (mean 32.8), on
+  29.2 / 32.8 / 36.0 / 29.4 / 33.7 (mean 32.2); differences -3.2..+2.7 FPS: neutral within the
+  4-thread noise. Race clock in the first two pairs 0.86 / 0.90 off, 0.80 / 0.86 on, within the
+  same spread.
+- So the batch stays off by default: exact, but its saving (the glue around kernels that were
+  already native) is too small to see in frame time. Its value is the boundary for the next step.
+
+**The output path after the unit (static map, for the draw-record bridge).** The cull function
+returns at `0xB8B8` (or earlier, at `0xB4E0`, with nothing kept); `0xB5D8`..`0xB8B8` is post-cull
+work inside it. Its callers are the per-batch loop blocks `0x78A8` (which also calls `0x102E4` and
+`0x4040` around it) and `0x7A44` (`0x4040`); a sibling path `0x7B10` calls `0x4040` and the `0xF6C0`
+block next to the native `0xF970` transform. DMA puts (`MFC_Cmd` with `EAL`/`EAH`/`Size`/`LSA`/`TagID`)
+are in shared helpers from `0xDF80` on. Not yet established: which code assembles the RSX command
+words for a batch (the blocks the walker reads), how a batch's kept triangles map to draws (one
+draw per batch is plausible: ~500 batches a frame against ~1,750 draws, but unmeasured), and
+where the vertex/index data lands in main memory. Indirect calls do not show in this static view.
+A correct PC draw record needs all three, so no bridge was written. Next: tag the SPU-written
+command blocks per batch (DMA `PUT` targets inside the FIFO ring, from the helpers at `0xDF80`) and
+the walker's draws that read them, to measure that contract before implementing against it.
+
 ### Still open
 
 - A 4-thread PC races in slow motion (0.85) and once froze at the car list. Next: `-Cpu` on `55` to see

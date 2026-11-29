@@ -28,6 +28,7 @@ static void (*lookup(uint32_t pc))(spu_context*)
     return NULL;
 }
 static int s_bench_bad, s_bench_left;
+static int s_irq_pending;   /* BENCH_IRQ_PENDING, read in main */
 static uint32_t s_lo, s_hi = 0x40000;   /* the routine's address range (argv[3]) */
 static uint32_t s_ret;                   /* the call's return address (r0 on entry) */
 static uint32_t s_chain[16]; static int s_chain_n;   /* BENCH_CHAIN */
@@ -101,6 +102,7 @@ int main(int argc, char** argv)
     _putenv("GT5P_SPU_REGPROMO=0");
 #endif
     BENCH_REGISTER();
+    s_irq_pending = getenv("BENCH_IRQ_PENDING") != NULL;
     FILE* f = fopen(argv[1], "rb");
     if (!f) { perror(argv[1]); return 2; }
     for (const char* q = getenv("BENCH_CHAIN"); q && *q && s_chain_n < 16; ) {
@@ -137,6 +139,9 @@ int main(int argc, char** argv)
             memcpy(&s_ctx, &s_init, sizeof s_ctx);
             s_ctx.ls = s_ctx.ls_store;
             s_ctx.pc = h.addr; s_ctx.image_id = (int)h.image; s_ctx.host_depth = 1; s_ctx.int_enable = 0;
+            /* BENCH_IRQ_PENDING=1: an interrupt enabled and pending for the whole call, so
+             * every native stage that checks for one must stand aside. */
+            if (s_irq_pending) { s_ctx.int_enable = 1; s_ctx.event_mask = 1; s_ctx.event_status = 1; }
             g_spu_trampoline_fn = NULL; s_bench_bad = 0; s_bench_left = 0;
             LARGE_INTEGER t0, t1; QueryPerformanceCounter(&t0);
             entry(&s_ctx);
@@ -189,9 +194,11 @@ int main(int argc, char** argv)
     printf("total %.1f us over %d states\n", total, k);
 #ifdef NC_CAR_BATCH_TEST
     /* the car geometry batch (GT5P_CAR_BATCH): it must have taken whole batches */
-    if (!s_cb_test[1]) { fprintf(stderr, "car batch never completed a batch natively\n"); return 4; }
-    printf("car batch: %lld calls, %lld done natively, %lld transform declined, %lld cull left to the lifted loop\n",
-           s_cb_test[0], s_cb_test[1], s_cb_test[2], s_cb_test[3]);
+    if (s_irq_pending) {   /* with an interrupt pending: transform and glue, then out through the 0xAF14 hop */
+        if (s_cb_test[1] || s_cb_test[3] != s_cb_test[0]) { fprintf(stderr, "car batch did not leave at the interrupt hop\n"); return 4; }
+    } else if (!s_cb_test[1]) { fprintf(stderr, "car batch never completed a batch natively\n"); return 4; }
+    printf("car batch: %lld calls, %lld done natively (%lld with the coverage table), %lld transform declined, %lld cull left to the lifted loop\n",
+           s_cb_test[0], s_cb_test[1], s_cb_test[8], s_cb_test[2], s_cb_test[3]);
 #endif
 #ifdef NC_TABLE_TEST
     if (!s_nc_table_hits) { fprintf(stderr, "coverage-table native path never exercised\n"); return 4; }
