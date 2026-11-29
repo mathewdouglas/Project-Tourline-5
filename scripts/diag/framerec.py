@@ -28,6 +28,7 @@ import argparse, bisect, collections, hashlib, re, statistics, sys
 ap = argparse.ArgumentParser()
 ap.add_argument("rec"); ap.add_argument("err")
 ap.add_argument("--exe", default="")
+ap.add_argument("--map", default="", help="the exe's map: names SPU image ids (from the record's #image lines)")
 ap.add_argument("--frames", type=int, default=0, help="print this many frames in full")
 ap.add_argument("--late", type=float, default=20.0, help="a late frame interval (ms)")
 ap.add_argument("--main-ring", type=lambda x: int(x, 0), default=0x1000000,
@@ -48,6 +49,7 @@ for line in open(a.rec):
             g = host2g.get(p[1]); names[p[1]] = gname.get(g, g) if g else p[2]
             meta.setdefault("threads", []).append((p[1], names[p[1]], int(p[3]), int(p[4])))
         elif p[0] == "#env": meta.setdefault("env", []).append(p[1])
+        elif p[0] == "#image": meta.setdefault("images", {})[int(p[1])] = int(p[2], 16)
         else: meta[p[0][1:]] = p[1:]
         continue
     q, tid, seq, k, x, y, z = line.rstrip("\n").split(",")
@@ -219,12 +221,132 @@ print(f"\nSPU-ring waits: {nw}; workloads running at (or ending just before) the
 for w, n in att.most_common():
     print(f"  w{w}: {n} waits, {att_ms[w] / max(1, len(rows)):.2f} ms per cycle")
 print(f"  no workload: {none_ms / max(1, len(rows)):.2f} ms per cycle")
+# DMA totals per lane run ('M' gets n / bytes, puts n; 'N' put bytes), right after its 'L'
+dma = collections.defaultdict(lambda: [0, 0, 0, 0])
+_bt = collections.defaultdict(list)
+for e in ev: _bt[e[1]].append(e)
+for tid, lst in _bt.items():
+    lst.sort(key=lambda e: e[2])
+    for j, e in enumerate(lst):
+        if e[3] == "M" and j > 0 and lst[j - 1][3] == "L":
+            w = lst[j - 1][4] >> 8
+            n = lst[j + 1] if j + 1 < len(lst) and lst[j + 1][3] == "N" else None
+            d = dma[w]; d[0] += e[4]; d[1] += e[5]; d[2] += e[6]; d[3] += n[4] if n else 0
+if dma:
+    print("DMA per cycle by workload (from its lane runs): GETs / KiB, PUTs / KiB, mean bytes a transfer")
+    for w in sorted(dma):
+        d = dma[w]; nc = max(1, len(rows))
+        print(f"  w{w}: {d[0] / nc:9.0f} GETs {d[1] / nc / 1024:8.0f} KiB, {d[2] / nc:9.0f} PUTs {d[3] / nc / 1024:8.0f} KiB, "
+              f"{(d[1] + d[3]) / max(1, d[0] + d[2]):6.0f} B")
 # workload passes per cycle (dispatch 'D' to pass end 'E'), all kept
 for w in sorted(runs):
     D = sorted(e[0] for e in ev if e[3] == "D" and e[4] == w)
     E_ = sorted(e[0] for e in ev if e[3] == "E" and e[4] == w)
     if D: print(f"  w{w}: {len(D) / max(1, len(rows)):.2f} passes per cycle, {len(E_)} pass ends; "
                 f"lane run time {sum(ms(b - a_) for a_, b in runs[w]) / max(1, len(rows)):.2f} ms per cycle")
+# Producer edges ('k' parks, 'w' the covering PUT with the same park number, 'x' its writer):
+# per idle wait at IO >= 16 MB, the park it followed, the PUT that covered the parked word and
+# who wrote it (thread, image, pc; workload and pass from the lane run around it on that thread).
+K = {e[6] >> 2: e for e in W if e[3] == "k"}
+wake = {}
+bythr = collections.defaultdict(list)
+for e in ev: bythr[e[1]].append(e)
+for tid, lst in bythr.items():
+    lst.sort(key=lambda e: e[2])
+    for j, e in enumerate(lst):
+        if e[3] in "wW":    # 'w' a covering PUT (wakes the walker), 'W' an atomic line store (record only)
+            x = lst[j + 1] if j + 1 < len(lst) and lst[j + 1][3] == "x" else None
+            # the lane run on this thread around the PUT
+            run = None
+            for b in range(j, -1, -1):
+                if lst[b][3] == "L": break
+                if lst[b][3] == "l": run = lst[b]; break
+            if e[6] in wake and wake[e[6]][0][3] == e[3]: unmatched["two writes of one kind for one park"] += 1
+            if e[6] not in wake or wake[e[6]][0][0] > e[0]: wake[e[6]] = (e, x, run, tid)
+imgname = {}
+if a.map and meta.get("images"):
+    syms = {}
+    for line in open(a.map, errors="replace"):
+        m = re.match(r"\s*[0-9a-f]{4}:[0-9a-f]{8}\s+(\S+)\s+([0-9a-f]{16})\s", line)
+        if m: syms[int(m.group(2), 16) - 0x140000000] = m.group(1)
+    for iid, rva in meta["images"].items():
+        n = syms.get(rva, "?")
+        m = re.match(r"gt5p_(?:audio_)?([bj][0-9A-F]{8})", n)
+        imgname[iid] = m.group(1) if m else n
+if K:
+    cls = collections.Counter(); lat = collections.defaultdict(list); gap = []
+    who = collections.Counter(); who_ms = collections.Counter()
+    open_i = None; last_k = None
+    for e in W:
+        if e[3] == "k": last_k = e
+        elif e[3] == "i": open_i = e
+        elif e[3] == "I" and open_i is not None:
+            if open_i[4] >= a.main_ring:
+                d = ms(e[0] - open_i[0])
+                if last_k is None or last_k[4] != open_i[4]:
+                    cls["no park at this offset"] += 1; who_ms["(no park)"] += d
+                else:
+                    seq = last_k[6] >> 2
+                    w = wake.get(seq)
+                    if w and w[0][0] <= e[0]:
+                        cls["covered by an SPU PUT (wakes the walker)" if w[0][3] == "w" else
+                            "covered by an SPU atomic store (wakes nothing)"] += 1
+                        img = w[1][4] if w[1] else -1
+                        wid = (w[2][4] >> 8) if w[2] else -1
+                        key = (f"{'PUT' if w[0][3] == 'w' else 'atomic'} w{wid} img {img} {imgname.get(img, '')} pc {w[1][5]:05X}" if w[1]
+                               else f"w{wid} (no writer event)")
+                        who[key] += 1; who_ms[key] += d
+                        lat["park -> PUT"].append(ms(w[0][0] - last_k[0])); gap.append(ms(e[0] - w[0][0]))
+                    else:
+                        cls["ended without the covering PUT (timeout or another kick)"] += 1; who_ms["(no covering PUT)"] += d
+            open_i = None
+    nwt = sum(cls.values())
+    print(f"\nproducer edges: {len(K)} parks, {len(wake)} covering PUTs; idle waits at IO >= 16 MB: {nwt}")
+    for k, v in cls.most_common(): print(f"  {v:7d}  {k}")
+    if gap:
+        g = sorted(gap); l = sorted(lat["park -> PUT"])
+        print(f"  park -> covering PUT ms: median {l[len(l) // 2]:.3f}, p90 {l[int(.9 * len(l))]:.3f}; "
+              f"PUT -> walker resumes ms: median {g[len(g) // 2]:.3f}, p90 {g[int(.9 * len(g))]:.3f}, max {g[-1]:.3f}")
+    print("  writers of the covering PUTs (waits, wait ms per cycle):")
+    for k, v in who.most_common(12): print(f"    {k}: {v}, {who_ms[k] / max(1, len(rows)):.2f}")
+    for k in ("(no park)", "(no covering PUT)"):
+        if who_ms[k]: print(f"    {k}: {who_ms[k] / max(1, len(rows)):.2f} ms per cycle")
+    # Episode grouping: consecutive parks at the same (io, ea) are 1 ms timeout retries of one stall.
+    eps = []; cur = None
+    open_i = None; last_k = None
+    for e in W:
+        if e[3] == "k": last_k = e
+        elif e[3] == "i": open_i = e
+        elif e[3] == "I" and open_i is not None:
+            if open_i[4] >= a.main_ring and last_k is not None and last_k[4] == open_i[4]:
+                seq = last_k[6] >> 2
+                w = wake.get(seq)
+                cov = (w is not None and w[0][0] <= e[0])
+                d = ms(e[0] - open_i[0])
+                addr = (open_i[4], last_k[5])
+                if cur is None or cur["addr"] != addr or cur["cov"]:
+                    if cur is not None: eps.append(cur)
+                    cur = {"addr": addr, "ms": d, "n": 1, "cov": cov, "w": w if cov else None}
+                else:
+                    cur["ms"] += d; cur["n"] += 1
+                    if cov: cur["cov"] = True; cur["w"] = w
+            open_i = None
+    if cur is not None: eps.append(cur)
+    if eps:
+        ep_cov = [x for x in eps if x["cov"]]
+        ep_unc = [x for x in eps if not x["cov"]]
+        ew = collections.Counter(); ew_ms = collections.Counter()
+        for x in ep_cov:
+            w = x["w"]
+            img = w[1][4] if w[1] else -1
+            wid = (w[2][4] >> 8) if w[2] else -1
+            key = f"w{wid} {imgname.get(img, f'img{img}')} pc {w[1][5]:05X}" if w[1] else f"w{wid}"
+            ew[key] += 1; ew_ms[key] += x["ms"]
+        print(f"  stall episodes (same io/ea grouped): {len(eps)} total, {len(ep_cov)} covered by PUT "
+              f"({100.0 * len(ep_cov) / len(eps):.1f}%, {sum(x['ms'] for x in ep_cov) / max(1, len(rows)):.2f} ms/cyc), "
+              f"{len(ep_unc)} uncovered ({sum(x['ms'] for x in ep_unc) / max(1, len(rows)):.2f} ms/cyc)")
+        for k, v in ew.most_common(6):
+            print(f"    ep {k}: {v} eps, {ew_ms[k] / max(1, len(rows)):.2f} ms/cyc")
 if unmatched: print("unmatched edges: " + ", ".join(f"{k} {v}" for k, v in unmatched.items()))
 else: print("unmatched edges: none")
 for r in rows[:a.frames]:

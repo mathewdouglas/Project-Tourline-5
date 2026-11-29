@@ -69,6 +69,7 @@ SPU_THREAD_LOCAL uint32_t g_spu_recent[256];
 SPU_THREAD_LOCAL uint32_t g_spu_recent_n;
 SPU_THREAD_LOCAL unsigned g_spu_irq_takes;   /* spu_drain.c: interrupts taken (never here) */
 SPU_THREAD_LOCAL unsigned long long g_spu_hops;   /* spu_drain.c: trampoline transfers */
+SPU_THREAD_LOCAL unsigned long long g_frec_dma[4];   /* spu_drain.c: GT5P_FRAMEREC DMA totals */
 int spu_ib_direct_init(void) { return g_spu_ib_direct = 0; }
 /* GT5P_GEOTRACE (src/gt5p_geotrace.cpp) is never armed here. */
 #include "ps3emu/geotrace.h"

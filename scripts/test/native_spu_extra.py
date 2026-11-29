@@ -83,6 +83,7 @@ static void gt5p_b016B5B00_spu_func_0000A2AC(spu_context* ctx);
 ps3_geotrace_fn volatile g_ps3_geotrace;
 SPU_THREAD_LOCAL unsigned g_spu_irq_takes;   /* spu_drain.c: interrupts taken (never here) */
 SPU_THREAD_LOCAL unsigned long long g_spu_hops;   /* spu_drain.c: trampoline transfers */
+SPU_THREAD_LOCAL unsigned long long g_frec_dma[4];   /* spu_drain.c: GT5P_FRAMEREC DMA totals */
 void gt5p_geotrace_batch(const void* ctx, int kind, uint32_t a, uint32_t b, uint32_t c, uint32_t d)
 { (void)ctx; (void)kind; (void)a; (void)b; (void)c; (void)d; }
 #include "gt5p_native_cull.c"

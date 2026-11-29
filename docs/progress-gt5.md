@@ -1183,6 +1183,17 @@ still moves the cycle only 0.4 ms. So in this phase the walker's draw preparatio
 older `RSX_VTX_SKIP` results were other phases and titles (High Speed Ring near the vsync cap; the
 Prologue dealer bound by its own threads), not this one.
 
+**Scope of these readings (coordinator review).** The skip delta is an observed envelope for this
+configuration, not a strict ceiling: skipping also removes the replay, Present and GPU work and
+changes synchronisation and competition, and it says nothing about what a producer-side change, or a
+combined producer and walker change, could expose. The label count does not prove every label needs
+worker completion; dependencies and lifetimes decide that, and the pipeline is parked for its cost and
+risk, not by a no-overlap proof. Earlier `RSX_VTX_SKIP` evidence also exists from GT5 itself (Monza,
+`m36`, a different build, phase and configuration; its provenance is not fully recorded). `gFKsE`'s
+spans over 2 ms are elapsed calls, not proven blocking unless the call is a known wait, so its "slack"
+is an upper estimate. If the recorder's close ever times out with writers still busy, the capture is
+not dumped as valid (the two runs above closed cleanly).
+
 **Decision.** The bounded owned-input draw-preparation pipeline is not built: its ceiling here is ~2.5 ms
 a cycle for removing everything, and an owned-input worker could move only the post-copy part
 (~3-4 ms of the ~7.7 ms, profiler-inflated) with a label every ~3.6 draws, so a realistic gain is a
@@ -1191,6 +1202,64 @@ preparation in place (the index decode, `vgpu_finish`'s scan and rebase, constan
 bounded by the same 2.5 ms. The larger lever is the next bound itself: the SPU command-ring production
 (w6, with w4 and w5 co-running), which a faster walker exposes. That needs its own frame-linked
 dependency record (which job lists w6 produces, what releases them) before any change.
+
+### Producer-to-walker contract and scene-job DMA (`b0173BF00 0x23340`)
+
+**Causal matching (`GT5P_FRAMEREC` parks, covering PUTs and episodes).** Each walker park (`k`: IO
+offset, blocked-word EA, monotonic park sequence and kind) is matched to the SPU PUT (`w`) or atomic
+store (`W`) covering that EA, and the writer thread emits `x` (resident image id, SPU PC, LSA).
+Consecutive parks at the same `(io, ea)` are grouped into one stall episode (removing 1 ms timeout
+retries from uncovered counts). On `m76-base` (929 cycles, 21.50 ms mean = 46.5/s):
+- **99.1%** of SPU-ring stall episodes are causally matched to their covering PUT (`11,162 / 11,267`,
+  `2.84 / 2.93 ms/cyc`; `105` uncovered, `0.09 ms/cyc`): `w4` (`b0196FF40 pc 04170`) accounts for
+  `11,157` episodes (`2.83 ms/cyc`) and `w6` (`b0173BF00 pc 196C0`) for `5` (`0.01 ms/cyc`). Median
+  `park -> covering PUT` is `0.028 ms`, `PUT -> walker resumes` is `0.008 ms`.
+- **Serial floor is `w6` (`b0173BF00`).** Although `w6` rotates across lanes 0..3, its union wall time
+  is `19.93 ms/cyc` against `19.99 ms/cyc` summed (`92.7%` of wall clock, 1.003x parallelism): `w6`
+  drives `w5` (67 passes/cyc, `4.23 ms/cyc`), which releases `w4` (1.91 passes/cyc, `40.9 ms` summed /
+  `10.29 ms` union across 4 lanes).
+- **Where `w6`'s time goes (`m72-w6prof`, `m77-pchist-w6` with `SPU_DMA_PCHIST=w6`).** `w6` issues
+  ~38.5k GETs (`10.5 MiB`) and ~2.6k PUTs (`1.2 MiB`) per cycle (mean `276-292 B`). `74%` of its
+  samples were in SPU runtime + `b0173BF00 0x23340..0x23380`. By PC histogram (5 s): `0x23370` (the
+  `wrch MFC_Cmd` inside `0x23340`) alone issues **6.63M GETs** (`80.3%` of w6 GETs, mean `64.7 B`) and
+  **169k PUTs** (`40%` of w6 PUTs, mean `71.8 B`). Each call to `0x23340` paid four trampoline hops
+  (`brsl` + `bid` `spu_idisable` + `spu_indirect_branch` + `bie` `SPU_RET`), 14 one-instruction lifted
+  functions, and out-of-line MFC channel/tag-wait calls.
+
+**`SPU_WRCH_INLINE` default on (`=0` rollback).** Interleaved Monza A/B (`m74`, 3 pairs, uninstrumented):
+`48.90 -> 49.57 FPS` (`48.7/48.9/49.1 -> 49.4/49.7/49.6`), late frames `40.2% -> 36.2%` (-4.0 pp),
+median `18.6 -> 18.3 ms`.
+
+**Native `b0173BF00 0x23340` (`gt5p_scene_23340`, `src/gt5p_native_scene.c` + `spu_mfc_blocking_xfer_fast`
+in `runtime/spu/spu_channels.c`, default on, `GT5P_NATIVE_SCENE_DMA=0` rollback).** Guarded `"RET"`
+hook preserving exact GPRs (`r2/r3/r8/r9/r10`), `mfc_*` fields, `mfc->tag_completed`, `int_enable`,
+`spu_overlay_note_get`, lockline coherence, `g_spu_put_hook`, and Cell BE size/sub-16B alignment rules;
+falls back to lifted `0x23340` on diagnostics, `geotrace`, pending entry IRQ, `event_mask & 1`, list/atomic
+cmds, `tag >= 32`, `mfc_eah != 0`, or malformed size/alignment. Differential test:
+`scripts/test/native_scene_dma.py` (`500` randomized GET/PUT states bit-identical across all 128 GPRs,
+MFC fields, LS and guest EA + `7` fallback checks).
+- **Normal-rendering interleaved Monza A/B (`m80`, 3 pairs `0,1,1,0,0,1`, same exe `C7F5F8D7B17AF3F0`,
+  uninstrumented, on top of `SPU_WRCH_INLINE=1`):**
+  - `sdma=0`: `48.6 / 48.7 / 48.4` -> mean **48.57 FPS**, median `18.76 ms`, p99 `35.01 ms`, late `41.4%`,
+    process `6.52` cores (`134.2 ms CPU/frame`), top `spurs-lane` (`w6`) `17.21 ms CPU/frame`.
+  - `sdma=1`: `50.1 / 49.3 / 50.3` -> mean **49.86 FPS (+2.7%)**, median `18.14 ms (-0.62 ms)`, p99
+    `35.14 ms`, late `34.1% (-7.3 pp)`, process `6.71` cores (`134.6 ms CPU/frame`), top `spurs-lane`
+    (`w6`) `14.85 ms CPU/frame (-13.7%)`.
+- **Frame record (`m78`, same exe `C7F5F8D7B17AF3F0`):** cycles `43.2 -> 47.7 / s` (`23.15 -> 20.97 ms`),
+  walker SPU-ring idle waits halved (`3.49 -> 1.75 ms/cyc`, median `3.53 -> 0.88 ms`), stall episodes
+  covered `99.0%` in both (`3.40 -> 1.68 ms/cyc`), `w6` lane time `21.37 -> 18.40 ms/cyc` and passes
+  `5.28 -> 10.91/cyc` (now idling between kicks).
+- **`RSX_VTX_SKIP=1` diagnostic control (`m79-skip-sdma1`, same exe):** moved from `49.1/s` (`20.35 ms`,
+  `11.62 ms/cyc` SPU-ring waits in `m70-vtxskip`) to **56.7/s (`17.65 ms`, median `17.16 ms`,
+  `6.63 ms/cyc` SPU-ring waits, `99.3%` of `105,788` episodes covered)**, confirming the coupled
+  producer+walker ceiling is now open.
+- **Remaining `w6` active CPU (`m79-w6prof-sdma1`):** `spu_wrch` dropped `17.3% -> 0.46%`; remaining
+  active CPU is `spu_mfc_blocking_xfer_fast` (`43.1%`, cold 65 B guest-RAM copies), `spu_drain_call_impl`
+  + `spu_indirect_branch` (`22.0%`, from the remaining 52 `spu_idisable`/`spu_ienable` pairs such as
+  `0x11050..0x110DC`'s 4.6k/cyc 16-byte sparse constant gather loop), and `spu_lockline_lock`/`spu_coh_*`
+  (`19.7%`). Next concrete step: fold `spu_idisable`/`spu_ienable` (`brsl+ai+8+bid/bie`) + native
+  `0x11050` sparse gather (and `0x23298` multi-chunk DMA), then pair with walker draw-prep savings once
+  `w6` is well below the walker's ~14 ms.
 
 ### Still open
 

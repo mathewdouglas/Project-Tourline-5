@@ -33,6 +33,7 @@
 
 extern "C" {
 #include "ps3emu/framerec.h"
+void* spu_image_fn(int image_id);   /* runtime/spu/spu_channels.c */
 }
 
 namespace {
@@ -120,6 +121,10 @@ void dump(const char* path, uint64_t q0, uint64_t q1, double quiesce_ms, int sti
             for (const char* x : pre) if (!strncmp(p, x, strlen(x))) { fprintf(f, "#env %s\n", p); break; }
         FreeEnvironmentStringsA(env);
     }
+    /* SPU image ids, by one lifted function's address in this exe (the map names the image) */
+    { const uintptr_t base = (uintptr_t)GetModuleHandleW(nullptr);
+      for (int id = 0; id < 256; id++)
+          if (void* p = spu_image_fn(id)) fprintf(f, "#image %d %llx\n", id, (unsigned long long)((uintptr_t)p - base)); }
     const int ns = s_nslot.load() < kSlots ? s_nslot.load() : kSlots;
     uint64_t total = 0, dropped = 0;
     for (int i = 0; i < ns; i++) {
