@@ -599,6 +599,26 @@ static int nc_pack(spu_context* ctx, const uint8_t* keep, uint32_t ntri, int cov
     return 1;
 }
 
+/* GT5P_NATIVE_IRQ_DEFER=1 (experimental, off by default): the car body's native kernels
+ * run even when an SPU interrupt is pending at their entry, and the interrupt is taken at
+ * the next trampoline hop of the lifted code that follows, instead of the kernel declining
+ * so that the lifted loop takes it at its first hop. DMA completes at once here, so the
+ * tag-update event is usually pending when a kernel starts: with the check, the 0xF970
+ * kernel ran for under 1% of its calls on the car list. Deferring is a legal timing (on
+ * hardware the interrupt arrives asynchronously, so the job must be correct for it arriving
+ * just after the kernel's work) and the kernels never read interrupt state. =0: decline
+ * as before. */
+static int g_nc_irq_defer = -1;
+static inline int nc_irq_blocks(const spu_context* ctx)
+{
+    if (!(ctx->int_enable && (ctx->event_status & ctx->event_mask))) return 0;
+    if (__builtin_expect(g_nc_irq_defer < 0, 0)) {
+        const char* e = getenv("GT5P_NATIVE_IRQ_DEFER");
+        g_nc_irq_defer = e && e[0] == '1';
+    }
+    return !g_nc_irq_defer;
+}
+
 /* The jump hook at 0xAF88: 1 = the loop is done (r13, r40 and the list written), go on at 0xB4E0;
  * 0 = nothing changed, the lifted loop runs. */
 static int nc_try_cull(spu_context* ctx, int fused, int coverage)
@@ -607,7 +627,7 @@ static int nc_try_cull(spu_context* ctx, int fused, int coverage)
     int on = g_nc_on;
     if (__builtin_expect(on < 0, 0)) on = nc_init();
     if (!on) return 0;
-    if (ctx->int_enable && (ctx->event_status & ctx->event_mask)) return 0;
+    if (nc_irq_blocks(ctx)) return 0;
     if (t_nc_ctx != ctx || (!coverage && (t_nc_pat == 1u || t_nc_pat == 5u))) return 0;
     if (coverage && t_nc_pat != 5u) return 0; /* captured/verified table pattern */
     const uint8_t* ls = ctx->ls;
@@ -685,7 +705,7 @@ static int nc_ad30_run(spu_context* ctx, int fused, int irq_ok)
     int on = g_nv_on;
     if (__builtin_expect(on < 0, 0)) on = nv_init();
     if (!on) return 0;
-    if (!irq_ok && __builtin_expect(ctx->int_enable && (ctx->event_status & ctx->event_mask), 0)) return 0;
+    if (!irq_ok && nc_irq_blocks(ctx)) return 0;
 
     const int32_t neg_bytes = (int32_t)ctx->gpr[33]._u32[0];
     if (neg_bytes >= 0 || ((-neg_bytes) & 63) != 0) return 0;
@@ -779,33 +799,55 @@ static __attribute__((noinline)) int nf970_init(void)
     return on;
 }
 
+/* GT5P_NATIVE_F970_STATS=1: every ~10 s, calls of the 0xF970 hook and why the lifted
+ * loop ran instead ([native-f970]). Off by default. */
+static int g_nf970_stats = -1;
+static volatile long long s_nf970_n[11];
+static void nf970_note(int i)
+{
+    if (g_nf970_stats < 0) { const char* e = getenv("GT5P_NATIVE_F970_STATS"); g_nf970_stats = e && e[0] == '1'; }
+    if (!g_nf970_stats) return;
+    __atomic_fetch_add(&s_nf970_n[i], 1, __ATOMIC_RELAXED);
+    static volatile unsigned long long last;
+    const unsigned long long now = __rdtsc() >> 32, was = last;
+    if (!was) { __atomic_compare_exchange_n(&last, (unsigned long long*)&was, now, 0, __ATOMIC_RELAXED, __ATOMIC_RELAXED); return; }
+    if (now - was < 6 || !__atomic_compare_exchange_n(&last, (unsigned long long*)&was, now, 0, __ATOMIC_RELAXED, __ATOMIC_RELAXED)) return;
+    long long v[11];
+    for (int k = 0; k < 11; k++) v[k] = __atomic_exchange_n(&s_nf970_n[k], 0, __ATOMIC_RELAXED);
+    fprintf(stderr, "[native-f970] %lld native (+%lld with an interrupt deferred); lifted: %lld interrupt pending, %lld byte count shape, %lld vertex count "
+            "(0 or over 2048), %lld alignment, %lld bounds, %lld overlap (%lld of them in place), %lld step registers, %lld kernel\n",
+            v[0], v[9], v[1], v[2], v[3], v[4], v[5], v[6], v[10], v[7], v[8]);
+}
+
 int gt5p_cull_f970(spu_context* ctx, int fused)
 {
     int on = g_nf970_on;
     if (__builtin_expect(on < 0, 0)) on = nf970_init();
     if (!on) return 0;
-    if (__builtin_expect(ctx->int_enable && (ctx->event_status & ctx->event_mask), 0)) return 0;
+    if (nc_irq_blocks(ctx)) { nf970_note(1); return 0; }
+    const int irq_pending = ctx->int_enable && (ctx->event_status & ctx->event_mask);
 
     const int32_t neg_bytes = (int32_t)ctx->gpr[31]._u32[0];
-    if (neg_bytes >= 0 || neg_bytes <= -32768 || ((-neg_bytes) & 63) != 0) return 0;
+    if (neg_bytes >= 0 || neg_bytes <= -32768 || ((-neg_bytes) & 63) != 0) { nf970_note(2); return 0; }
     const uint32_t bytes = (uint32_t)(-neg_bytes);
     const uint32_t nv4 = bytes >> 4;
-    if (nv4 == 0 || nv4 > 2048u) return 0;
+    if (nv4 == 0 || nv4 > 2048u) { nf970_note(3); return 0; }
 
     const uint32_t src_base = (ctx->gpr[8]._u32[0] + (uint32_t)neg_bytes) & SPU_LS_MASK;
     const uint32_t dst_base = (ctx->gpr[41]._u32[0] + (uint32_t)neg_bytes) & SPU_LS_MASK;
-    if ((src_base & 15u) || (dst_base & 15u)) return 0;
-    if (src_base + bytes > SPU_LS_SIZE || dst_base + bytes > SPU_LS_SIZE) return 0;
-    if (src_base < dst_base + bytes && dst_base < src_base + bytes) return 0;
+    if ((src_base & 15u) || (dst_base & 15u)) { nf970_note(4); return 0; }
+    if (src_base + bytes > SPU_LS_SIZE || dst_base + bytes > SPU_LS_SIZE) { nf970_note(5); return 0; }
+    if (src_base < dst_base + bytes && dst_base < src_base + bytes) { if (src_base == dst_base) nf970_note(10); nf970_note(6); return 0; }
     if (ctx->gpr[53]._u32[0] != ctx->gpr[8]._u32[0] + 16u ||
         ctx->gpr[54]._u32[0] != ctx->gpr[8]._u32[0] + 32u ||
         ctx->gpr[55]._u32[0] != ctx->gpr[8]._u32[0] + 48u ||
         ctx->gpr[43]._u32[0] != ctx->gpr[41]._u32[0] + 16u ||
         ctx->gpr[49]._u32[0] != ctx->gpr[41]._u32[0] + 32u ||
         ctx->gpr[51]._u32[0] != ctx->gpr[41]._u32[0] + 48u ||
-        ctx->gpr[16]._u32[0] != 0u) return 0;
+        ctx->gpr[16]._u32[0] != 0u) { nf970_note(7); return 0; }
 
-    if (!nc_f970_transform(ctx->ls, src_base, dst_base, nv4, ctx, fused)) return 0;
+    if (!nc_f970_transform(ctx->ls, src_base, dst_base, nv4, ctx, fused)) { nf970_note(8); return 0; }
+    nf970_note(irq_pending ? 9 : 0);
 
     /* Exact epilogue of 0xF970 before 0xFA78. */
     const u128 r7 = ctx->gpr[7], r9_in = ctx->gpr[9], r12_in = ctx->gpr[12];
@@ -907,7 +949,7 @@ int gt5p_cull_a3c0(spu_context* ctx, int fused)
     int on = g_na3c0_on;
     if (__builtin_expect(on < 0, 0)) on = na3c0_init();
     if (!on) return 0;
-    if (__builtin_expect(ctx->int_enable && (ctx->event_status & ctx->event_mask), 0)) return 0;
+    if (nc_irq_blocks(ctx)) return 0;
 
     const int32_t r6_in = (int32_t)ctx->gpr[6]._u32[0];
     if (r6_in <= 0 || r6_in > 32768) return 0;
@@ -1007,7 +1049,7 @@ int gt5p_cull_c440(spu_context* ctx, int fused)
     int on = g_nc440_on;
     if (__builtin_expect(on < 0, 0)) on = nc440_init();
     if (!on) return 0;
-    if (__builtin_expect(ctx->int_enable && (ctx->event_status & ctx->event_mask), 0)) return 0;
+    if (nc_irq_blocks(ctx)) return 0;
 
     const uint32_t count = ctx->gpr[8]._u32[0];
     if (count == 0u) return 1;

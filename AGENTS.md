@@ -107,7 +107,14 @@ per frame thread, FPS unchanged; off because store order/overread cannot be made
 Narrow attribution (`GT5P_PPROF_NARROW=1`, `scripts/diag/pprof_narrow.py`, ~40 wrapped entries in a
 PGO build): Monza build 8.7 ms CPU, scene passes 4.35, per-car renderers ~2.7 in 8 categories; car list
 UI walk 3.1 of 6.5; nothing above ~10% of the build. Lifted vector code is already SIMD; locals for VRs
-gave 1.00x (dropped). See progress-gt5.md. With four logical CPUs or fewer guest
+gave 1.00x (dropped). See progress-gt5.md.
+Car SPU pass (workload 4, normal play): ~8 ms per lane a frame, busy time 50% lifted body (clusters
+LS 0x9400-0xA400 unpacking ~12%, 0xB800-0xD400 skinning/normals/packing ~20%), dispatch 11%, natives
+10%, DMA 9%, interrupt path ~8% (interpreted save/restore stub), lock line 4%, polling ~2%
+(`scripts/diag/lanecomp.py`). The car-body natives decline whenever an SPU interrupt is pending,
+which here is usually: `GT5P_NATIVE_IRQ_DEFER=1` (experimental, off) runs them and takes it at the
+next hop (0xF970 native 0.7% -> 100% of calls; lane time -4-5%, FPS unchanged);
+`GT5P_NATIVE_F970_STATS=1` counts declines. With four logical CPUs or fewer guest
 priorities are not mapped (`GT5P_FEW_CPUS=0` maps them): with the mapping, `GT5P_CPU_MASK=55`/`0F`
 stopped at the opening movie 9 of 9 times. A 4-thread race still runs at 0.85 speed (open).
 `RSX_VCB_RANGE` and `SPU_WRCH_INLINE` measured no gain and stay off; Low-end PC no longer lowers

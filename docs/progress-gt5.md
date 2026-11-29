@@ -689,6 +689,111 @@ is already SIMD. The common cost is the lifter's representation: big-endian vect
 per-op swaps and spills, and registers in memory. That is a lifter-wide change, not a
 per-function native boundary.
 
+### The car SPU pass in normal play: composition, and the natives' interrupt check (measured)
+
+**Configuration.** `build/` (0.3.4, stale 0.3.3 PGO profile). Car batch off, copy hook off, all other
+defaults. Lane CPU and composition come from `GT5P_SAMPLE=8 GT5P_SAMPLE_GRAIN=16` (per-thread tables;
+the sampler only suspends threads, it does not change the SPU execution path) plus
+`SPURS_LANE_CYC=1`. Diagnostic switches that change execution (`SPU_IBHIST`, regpromo check modes,
+...) were not used. New analyzer `scripts/diag/lanecomp.py` groups a workload's lane samples into
+classes:
+- car-body lifted code, by local-store region;
+- native kernels;
+- DMA and copies (including the CRT memcpy charged to its caller);
+- lifted call/return dispatch;
+- lock-line and atomics;
+- scheduling and waits;
+- other.
+
+**Sampler check.** At Monza (`m53-samp`, 48.8 FPS, so the observer cost is small) workload 4's four
+lanes measured 40% CPU each, against 37% of their samples outside waits.
+
+**Size.** Workload 4's lane time is 31-33 ms per frame summed over its four lanes, ~8 ms per lane, in
+runs of 2.4-12 ms. Wall exceeds CPU by 2-4%, so a run is not blocked. At Monza that is about 40% of
+a 20.5 ms frame, and with the frame build the pass is on the serial chain.
+
+**Monza: composition of the lanes' busy time** (rounds 14-16 of `m53-samp`):
+
+| Class | Share |
+|---|---|
+| Lifted car-body code | 50% |
+| Lifted call/return dispatch | 11% |
+| Native kernels | 10% |
+| DMA and copies (`mfc_do_transfer` 5.7%) | 9.3% |
+| Interrupt path (`spu_smc_microstep` interpreting the job manager's generated register save/restore stub 2.0%, `spu_irq_regs_maybe_restore` 2.1%, the policy module ~3%) | ~7-8% |
+| Lock line and atomics | 4.4% |
+| Other images | 2% |
+
+- The lifted body is spread over ~40 functions in two main clusters.
+- **Cluster A**, LS `0x9400`-`0xA400`, ~12%: integer and shuffle heavy (unpacking).
+- **Cluster B**, LS `0xB800`-`0xD400`, ~20%: a software-pipelined multiply-add loop over indexed
+  matrix loads (`0xCC00`-`0xCD2C`, skinning-like), then cross products with reciprocal square root
+  (`0xCD30`-, normals/tangents), and loads/stores with shuffles (packing).
+
+**Guest waiting.** The body has a 2,400-iteration decrementer back-off (`0x45F8`-`0x4610`) followed by
+a DMA re-fetch and re-check, plus GETLLAR/PUTLLC retry sequences (`0x4258`/`0x4290`). The back-off and
+`rdch` together are ~2% of busy time; atomics are within the 4.4% lock-line class. So polling is
+small: the lanes compute.
+
+**Car list** (`m54-sampcl`, lanes ~75% busy):
+
+| Class | Share |
+|---|---|
+| Lifted body | 55% |
+| Native kernels | 17% |
+| Dispatch | 9% |
+| DMA | 7% |
+| Other | 9% |
+
+Cluster A is 17%, cluster B ~13%, and the lifted `0xF970` function **8.8%**, although a native
+kernel covers it.
+
+**Why the kernels stand aside: the interrupt check.**
+- Every car-body kernel (`0xAF88`/`0xB210` cull, `0xAD30` transform, `0xF970`, `0xA3C0`, `0xC440`)
+  declined whenever an SPU interrupt was pending at its entry.
+- DMA completes at once here, so the tag-update event is usually pending.
+- `GT5P_NATIVE_F970_STATS=1` (new, off by default) counted 34,000 declines a second for
+  "interrupt pending" against ~230 native calls on the car list (`m55-f970cl`): the kernel ran for
+  0.7% of its calls.
+
+**Prototype: `GT5P_NATIVE_IRQ_DEFER=1`** (experimental, off by default; `src/gt5p_native_cull.c`
+`nc_irq_blocks`).
+- The kernels run with an interrupt pending, and it is taken at the next trampoline hop of the lifted
+  code that follows (as the car batch's interrupt exit does).
+- On hardware the interrupt is asynchronous, so the job must be correct for it arriving just after a
+  kernel's work. The kernels never read interrupt state apart from this check.
+- Tests:
+  - `native_cull.py --expand --irq` with deferral on: the natives run (1.94x / 2.89x) and results
+    are identical to the lifted code.
+  - `native_spu_extra.py` (`0xF970`/`0xA3C0`/`0xC440`): all bit-exact. This test needed the runtime
+    include path and geotrace stubs, a regression since the geotrace commit, now fixed.
+- Live: `0xF970` runs natively for 100% of calls (`m56-defercl`, 0 declines). The race and the car
+  list render normally, and the race HUD time at the same screenshot is within its usual jitter.
+
+**A/B** (same exe, interleaved, three pairs each, `m57-*`, `scratch/ab_irq.py`):
+
+| Route | Deferral | FPS | p99 ms | late | workload 4 lane ms/frame | mean run ms |
+|---|---|---|---|---|---|---|
+| Monza | off | 48.87 | 37.7 | 40.0% | 32.96 | 4.97 |
+| Monza | on | 49.05 | 34.8 | 39.2% | 31.55 | 4.71 |
+| car list | off | 54.68 | 34.6 | 9.2% | 31.20 | 10.66 |
+| car list | on | 54.56 | 34.8 | 9.0% | 31.66 (29.6-29.9 without one 35.5 outlier) | 10.73 |
+
+So workload 4's lane time is ~4-5% lower (~0.35 ms of each lane's ~8 ms a frame). The frame threads'
+CPU and the frame rate are unchanged within noise. That is a real, exact-where-it-acts saving, but
+not the ~1 ms target. It stays off pending a longer stability soak.
+
+**What a ~1 ms saving would take.** Shared runtime classes:
+- dispatch 11%;
+- DMA 9%;
+- interrupt path ~8%. Its generated save/restore stub is interpreted on every interrupt, so a native
+  replay of recognised stubs is a contained runtime change, worth ~2-3%.
+
+Each is a few percent and architectural; dispatch has already been worked twice. The only single
+target near 1 ms is cluster B (~20% of busy time: skinning-like blending, normal generation,
+packing) as native kernels with the established capture-and-bench workflow. That is about 1,800 SPU
+instructions over several functions, i.e. a multi-kernel project.
+
 ### Still open
 
 - A 4-thread PC races in slow motion (0.85) and once froze at the car list. Next: `-Cpu` on `55` to see
