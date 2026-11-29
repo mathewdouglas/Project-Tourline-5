@@ -90,7 +90,13 @@ Car geometry batch (`GT5P_CAR_BATCH=1`, experimental, built but not run): `0xAD3
 `GT5P_GEOTRACE=<start s>,<len s>` (`src/gt5p_geotrace.cpp`, `scripts/diag/geotrace.py`) traces SPU puts,
 FIFO jumps, labels, draws and car batches out of band. Address-level evidence (not byte ownership,
 no generation ids, no frame boundaries: the `F` hook never fires on GT5) is consistent with one car
-batch -> one command block + indices (puts at LS `0x4128`/`0x4170`) -> one draw. Draw bridge not built. With four logical CPUs or fewer guest
+batch -> one command block + indices (puts at LS `0x4128`/`0x4170`) -> one draw. Draw bridge not built.
+`GT5P_PPROF=<start>,<len>` (`src/gt5p_pprof.cpp`, `scripts/diag/pprof.py`) attributes PPU threads' CPU by
+instrumented spans: build `build_pprof` from `scripts/diag/pprof_patch.py`'s copy of `generated/`
+(`--restore`/`--reapply` keep timestamps; never into `build/`); test `scripts/test/pprof_probe.cmd`.
+Monza: `gFKsE`'s build phase is its own CPU, flat (top 10 functions 20%; recursive `func_009F90E4` family
+~35-39%); the car pass is SPU compute with no mid-pass waits; ready-count stores and indirect dispatch
+are each ~1%, not worth changing. `scripts/diag/tl_wid.py` breaks a workload's passes down from `PS3_TIMELINE`. With four logical CPUs or fewer guest
 priorities are not mapped (`GT5P_FEW_CPUS=0` maps them): with the mapping, `GT5P_CPU_MASK=55`/`0F`
 stopped at the opening movie 9 of 9 times. A 4-thread race still runs at 0.85 speed (open).
 `RSX_VCB_RANGE` and `SPU_WRCH_INLINE` measured no gain and stay off; Low-end PC no longer lowers

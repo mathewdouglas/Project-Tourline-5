@@ -274,6 +274,7 @@ add_executable(gt5p
     src/gt5p_audio_native.cpp
     src/gt5p_spin.cpp
     src/gt5p_geotrace.cpp
+    src/gt5p_pprof.cpp
     src/gt5p_script_error.cpp
     src/gt5p_uifix.cpp
     src/gt5p_spu_native.c

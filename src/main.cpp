@@ -948,6 +948,7 @@ static void apply_env_defaults()
  * whole machine, as before. Not a full emulation: cache sizes, clocks and
  * the other programs on the PC stay as they are. */
 extern "C" void gt5p_geotrace_start(void);
+extern "C" void gt5p_pprof_start(void);
 static void apply_cpu_mask()
 {
     const char* e = getenv("GT5P_CPU_MASK");
@@ -992,6 +993,7 @@ int main(int argc, char* argv[])
     gt5p_settings_load();
     apply_cpu_mask();   /* GT5P_CPU_MASK, before any thread starts */
     gt5p_geotrace_start();   /* GT5P_GEOTRACE (src/gt5p_geotrace.cpp) */
+    gt5p_pprof_start();      /* GT5P_PPROF (src/gt5p_pprof.cpp) */
     /* Real pixels at any Windows display scale (#97), before any window. */
     gt5p_dpi::make_process_aware();
 

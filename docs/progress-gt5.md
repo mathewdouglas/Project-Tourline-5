@@ -416,6 +416,97 @@ renderer work alone gains; it does not show that a combined producer and rendere
 help. Building one needs the vertex formats and state the command stream sets, proof that nothing
 else reads the skipped guest writes, and the generation identity this trace lacks.
 
+### The PPU frame build, attributed (`GT5P_PPROF`), and the frame chain (measured)
+
+**Why not ETW.** This session is not elevated and has no `SeSystemProfilePrivilege`, so a WPR kernel
+CPU profile cannot be taken. The in-process sampler is not used as evidence (it under-reads these
+threads). Instead:
+
+**Instrument.** `GT5P_PPROF=<start s>,<length s>` (`src/gt5p_pprof.cpp`; output `GT5P_PPROF_OUT`,
+read by `scripts/diag/pprof.py --log <run.err>`):
+- A diagnostic build wraps lifted PPU functions with entry/exit probes: `scripts/diag/pprof_patch.py`
+  rewrites `generated/` (55,332 of 84,810 functions: every one that calls something or has 30+
+  lines; small call-free leaves count in their caller). Build it into `build_pprof`
+  (`scratch/build_pprof.cmd`, PGO off), never `build/`. `--restore` moves the originals back with
+  their own timestamps, so `build/` does not recompile; `--reapply` swaps the patched copies back in
+  for runtime-only changes, so `build_pprof` does not either.
+- The runtime's `include/ps3emu/pprof.h` hook adds spans for HLE imports (kind 1), lv2 syscalls (2),
+  the SPURS ready-count store's parts (3) and indirect-call dispatch (4). Kinds 1-3 also read the
+  thread's own cycle count, so their wall time splits into CPU and blocked. Unset, each costs one
+  pointer load.
+- Per host thread: inclusive and exclusive TSC ticks, calls, instrumented descendants, caller ->
+  callee edges. Frames pair by a depth token, not a stack address: the exit probe becomes a tail jump
+  once optimized, and the first, address-based version discarded nearly every span (stale).
+  `scripts/test/pprof_probe.cmd` checks nesting, a `longjmp` that skips exits, blocking HLE spans and
+  recursion (8 of 8 pass).
+- Probe cost is calibrated at arming: 72-82 ticks a probed call, ~31 inside the span and ~41-49
+  charged to the caller; `pprof.py` subtracts both. Reconciliation against each thread's
+  `QueryThreadCycleTime` over the window: `9qstY` 804 ms/s of CPU = 160 probes + 640 lifted
+  exclusive + 32 HLE CPU, -27 unaccounted; `gFKsE` 486 = 75 + 422 + 18, -29. So at most ~3.5% of a
+  thread's CPU is unattributed. Stale frames: 0.
+- The instrumented build is slower even unarmed (no PGO, every wrapped body a separate function):
+  45.0-45.7 FPS over the 30 s Monza frame test against 48.7 for `build/` (`m46-ref`). Shares are
+  meaningful; absolute times are inflated.
+
+Evidence: `scratch/pv/m42-pp.csv`, `m43-pp.csv` (ready-count sub-spans), `m44-pp.csv` (dispatch
+spans), each with `.report.txt`; Monza 140-143 s.
+
+**What the two frame threads run (Monza).**
+- `gFKsE` (the frame-build thread): 486-512 ms/s of CPU; blocked 466-487 ms/s in `sys_cond_wait`
+  (waiting for the walker to reach the frame's user command). Its exclusive time is flat: 1,815
+  functions, the top one 3.6%, the top 10 20%, the top 200 66%. Inclusive, from its frame loop
+  `func_009AE104`: `func_0099BB38` ~68% of its CPU -> ... `func_00DE02F4` ~47% -> `func_004CD73C`
+  ~39%. The latter is a recursive dispatcher: `func_009F90E4` -> `func_009FA988` / `func_009FA7CC` /
+  `func_009FA8CC` -> ... -> `func_009F90E4` (the shape of an interpreter or a scene/task-graph walk),
+  with its time spread over many nodes. A second branch `func_009AC4C0` -> ... `func_0027A660` is
+  ~17%; `func_00782D2C` ~13%.
+- `9qstY`: 798-878 ms/s; 2,413 functions, top 10 16%, top 200 61%; from `func_0099BA64`:
+  `func_001868EC` ~76% -> `func_00183994` ~45%. It makes ~46,000 `sys_lwmutex_lock`/`unlock` pairs a
+  second and kicks only workload 2.
+
+**Concentrated costs, checked one by one.**
+- *Ready-count stores* (`cellSpursReadyCountStore`) on `gFKsE`: 7,200-8,000 a second. Wall 29.6 ms/s
+  (CPU 19.6, blocked 10.2). Split: the kick of a running workload's lanes (`spurs_group_kick`,
+  `SetEvent`) 11.1 wall, of which 6.8 is blocked; line end 3.2; lock-line lock 1.4 (not contended);
+  kernel wake 0.3. So about 0.3 ms of blocking a frame, probably `gFKsE` (lowest priority) being
+  preempted by the lane it woke (hypothesis, not measured); the probe reads inflate the CPU part.
+  Small; not changed.
+- *Indirect-call dispatch* (`ps3_indirect_call`): 534,000 a second on `gFKsE`, 1.34 million on
+  `9qstY`. The span's own time (223 and 168 ticks a call) is only an upper bound: 45-53% of the
+  targets are unwrapped leaves whose bodies count in it. Measured directly (a registered trivial
+  target, unprobed), dispatch costs 25.3 ticks against 5.3 for a direct call: 20 ticks of overhead,
+  about 4 ms/s or ~1% of `gFKsE`'s CPU. Not worth a fast path.
+
+**The frame chain** (`scripts/diag/tl_wid.py` on the existing Monza timeline `m36-tl.csv`; the
+timeline stretches frames to ~26 ms):
+1. The walker reaches the user command; `gFKsE` wakes 16 us later.
+2. Build, 10.6 ms (median). `gFKsE` kicks workload 5 at its start, then workloads 0, 6 and 1 throughout.
+   The car pass is released by a workload-5 job's ready-count write (133 of 146 passes), a median
+   ~1.0 ms after `gFKsE`'s last kick (workload 1 in 109 of 147). Some SPU lane runs for 8.2 ms of
+   the 10.6.
+3. The car pass (workload 4), 14.3 ms. Its lanes run from dispatch to end (busy share 100%, no gaps),
+   and their runs are on-CPU (`SPURS_LANE_CYC`: wall exceeds CPU by 2-4%). The lanes do not wait
+   mid-pass at the scheduling level; any waiting inside the SPU code would be spinning, which shows
+   as CPU.
+4. The walker reaches the next user command 1.1 ms after the pass ends.
+
+So the build phase is gated by `gFKsE`'s own CPU (workload 5 trails its kicks by ~1 ms), and the
+car pass by SPU compute. In this window `gFKsE` never waits for `9qstY`. Whether workload 2, which
+`9qstY` kicks, feeds the chain is not measured.
+
+**No optimization prototype.** No single safe, substantial hotspot: the largest concentrated items
+are ready-count stores (~0.3 ms of blocking a frame) and dispatch (~1% of `gFKsE`). The levers left
+are broad: the recursive `func_009F90E4` family (~35-39% of `gFKsE`'s CPU, spread over many nodes),
+lifted PPU code in general, and the car pass's SPU compute.
+
+**Remaining attribution error.**
+- Probes are 16-20% of a thread's CPU; they are subtracted by calibration, leaving up to ~3.5% residual.
+- Exclusive time includes preemption outside HLE/syscall spans.
+- Cross-fragment trampoline code counts under the caller.
+- HLE/syscall probes read the cycle count twice, and that cost lands on the calling function (the
+  lwmutex wrappers `func_01174764`/`84` look heavier than they are).
+- The instrumented build is ~7% slower, and the timeline stretches frames.
+
 ### Still open
 
 - A 4-thread PC races in slow motion (0.85) and once froze at the car list. Next: `-Cpu` on `55` to see
