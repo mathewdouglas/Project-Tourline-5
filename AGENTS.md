@@ -112,9 +112,11 @@ Car SPU pass (workload 4, normal play): ~8 ms per lane a frame, busy time 50% li
 LS 0x9400-0xA400 unpacking ~12%, 0xB800-0xD400 skinning/normals/packing ~20%), dispatch 11%, natives
 10%, DMA 9%, interrupt path ~8% (interpreted save/restore stub), lock line 4%, polling ~2%
 (`scripts/diag/lanecomp.py`). The car-body natives decline whenever an SPU interrupt is pending,
-which here is usually: `GT5P_NATIVE_IRQ_DEFER=1` (experimental, off) runs them and takes it at the
-next hop (0xF970 native 0.7% -> 100% of calls; lane time -4-5%, FPS unchanged);
-`GT5P_NATIVE_F970_STATS=1` counts declines. With four logical CPUs or fewer guest
+which here is usually: a stall-and-notify the runtime holds for `SPU_SN_DEFER` (4) hops.
+`GT5P_NATIVE_IRQ_SERVICE=1` (experimental, off) re-enters the kernel through hops at its entry until the
+runtime delivers it (4 hops), then runs native (0xF970 0.7% -> 100%; lane time ~-3%, FPS unchanged).
+`GT5P_NATIVE_IRQ_DEFER=1` (experimental, off) moves the handler after the kernel instead (unproven).
+`GT5P_NATIVE_IRQ_STATS=1`, `GT5P_NATIVE_F970_STATS=1` count; runtime `g_spu_irq_takes` counts takes. With four logical CPUs or fewer guest
 priorities are not mapped (`GT5P_FEW_CPUS=0` maps them): with the mapping, `GT5P_CPU_MASK=55`/`0F`
 stopped at the opening movie 9 of 9 times. A 4-thread race still runs at 0.85 speed (open).
 `RSX_VCB_RANGE` and `SPU_WRCH_INLINE` measured no gain and stay off; Low-end PC no longer lowers

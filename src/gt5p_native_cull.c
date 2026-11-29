@@ -599,25 +599,88 @@ static int nc_pack(spu_context* ctx, const uint8_t* keep, uint32_t ntri, int cov
     return 1;
 }
 
-/* GT5P_NATIVE_IRQ_DEFER=1 (experimental, off by default): the car body's native kernels
- * run even when an SPU interrupt is pending at their entry, and the interrupt is taken at
- * the next trampoline hop of the lifted code that follows, instead of the kernel declining
- * so that the lifted loop takes it at its first hop. DMA completes at once here, so the
- * tag-update event is usually pending when a kernel starts: with the check, the 0xF970
- * kernel ran for under 1% of its calls on the car list. Deferring is a legal timing (on
- * hardware the interrupt arrives asynchronously, so the job must be correct for it arriving
- * just after the kernel's work) and the kernels never read interrupt state. =0: decline
- * as before. */
-static int g_nc_irq_defer = -1;
-static inline int nc_irq_blocks(const spu_context* ctx)
+/* What a car-body kernel does when an SPU interrupt is pending (enabled and an event
+ * raised) at its entry. DMA completes at once here, so the tag-update event usually is:
+ * with the plain check the 0xF970 kernel ran for under 1% of its calls on the car list.
+ *
+ *  - default: decline; the lifted code runs and takes the interrupt at its first hop.
+ *  - GT5P_NATIVE_IRQ_SERVICE=1 (experimental, off): leave through a hop at the kernel's own
+ *    entry (ctx->pc = entry, return -1: the hook takes the trampoline, as a guest branch to
+ *    that address would). The runtime delivers the interrupt there through its normal path
+ *    (handler, acknowledgement, iret with SRR0 = the entry), and the kernel runs natively
+ *    when it is entered again. The interrupt is taken one instruction boundary earlier than
+ *    the lifted code would take it (at the entry rather than its first internal hop); no
+ *    work is reordered after it. If the interrupt is still pending on that re-entry, the
+ *    kernel declines (no loop).
+ *  - GT5P_NATIVE_IRQ_DEFER=1 (experimental, off): run anyway and let the interrupt be taken
+ *    at the next hop after the kernel. This moves the handler after the kernel's work;
+ *    whether the manager's handler is unaffected by that has not been established.
+ *
+ * GT5P_NATIVE_IRQ_STATS=1: every ~10 s, service requests, re-entries with the interrupt
+ * handled, re-entries still pending (declined), deferrals ([native-irq]). */
+static int g_nc_irq_mode = -1, g_nc_irq_stats;        /* 0 decline, 1 service, 2 defer */
+static NC_TLS const spu_context* t_svc_ctx;
+static NC_TLS uint32_t t_svc_pc;
+static NC_TLS unsigned t_svc_takes, t_svc_tries;
+static volatile long long s_irq_n[8];      /* see nc_irq_note's report */
+static volatile long long s_irq_bits[4];   /* pending events at a kernel entry: tag update only, stall notify, other, mixed */
+static __attribute__((noinline)) void nc_irq_init(void)
 {
-    if (!(ctx->int_enable && (ctx->event_status & ctx->event_mask))) return 0;
-    if (__builtin_expect(g_nc_irq_defer < 0, 0)) {
-        const char* e = getenv("GT5P_NATIVE_IRQ_DEFER");
-        g_nc_irq_defer = e && e[0] == '1';
-    }
-    return !g_nc_irq_defer;
+    const char* sv = getenv("GT5P_NATIVE_IRQ_SERVICE");
+    const char* df = getenv("GT5P_NATIVE_IRQ_DEFER");
+    const char* st = getenv("GT5P_NATIVE_IRQ_STATS");
+    g_nc_irq_stats = st && st[0] == '1';
+    g_nc_irq_mode = (sv && sv[0] == '1') ? 1 : (df && df[0] == '1') ? 2 : 0;
 }
+static void nc_irq_note(int i)
+{
+    if (!g_nc_irq_stats) return;
+    __atomic_fetch_add(&s_irq_n[i], 1, __ATOMIC_RELAXED);
+    static volatile unsigned long long last;
+    const unsigned long long now = __rdtsc() >> 32, was = last;
+    if (!was) { __atomic_compare_exchange_n(&last, (unsigned long long*)&was, now, 0, __ATOMIC_RELAXED, __ATOMIC_RELAXED); return; }
+    if (now - was < 6 || !__atomic_compare_exchange_n(&last, (unsigned long long*)&was, now, 0, __ATOMIC_RELAXED, __ATOMIC_RELAXED)) return;
+    long long v[8], b[4];
+    for (int k = 0; k < 8; k++) v[k] = __atomic_exchange_n(&s_irq_n[k], 0, __ATOMIC_RELAXED);
+    for (int k = 0; k < 4; k++) b[k] = __atomic_exchange_n(&s_irq_bits[k], 0, __ATOMIC_RELAXED);
+    fprintf(stderr, "[native-irq] %lld service requests (+%lld further hops while the runtime held the interrupt); "
+            "re-entered: %lld delivered and clear (native), "
+            "%lld delivered with a new event pending (declined), %lld not delivered after 8 hops (declined); %lld deferred; "
+            "pending at entry: %lld tag update only, %lld stall-notify only, %lld other, %lld mixed%c",
+            v[0], v[5], v[1], v[4], v[2], v[3], b[0], b[1], b[2], b[3], 10);
+}
+/* 0: run the kernel; 1: decline (the lifted code runs); -1: leave through a hop at entry. */
+static inline int nc_irq_gate(spu_context* ctx, uint32_t entry)
+{
+    const int pending = ctx->int_enable && (ctx->event_status & ctx->event_mask);
+    if (__builtin_expect(t_svc_ctx == ctx, 0) && t_svc_pc == entry) {     /* the re-entry after a service hop */
+        const int delivered = g_spu_irq_takes != t_svc_takes;
+        if (!pending) { t_svc_ctx = NULL; nc_irq_note(1); return 0; }
+        /* Not delivered yet: the runtime holds a stall-notify interrupt for a few drain
+         * hops (SPU_SN_DEFER, GT5 default 4); each hop here counts one down, as the lifted
+         * code's own hops would. Ask again, up to 8 hops, so it is delivered before any
+         * of the kernel's work; if it never is, run the lifted code. */
+        if (!delivered && ++t_svc_tries < 8) { ctx->pc = entry; nc_irq_note(5); return -1; }
+        t_svc_ctx = NULL;
+        nc_irq_note(delivered ? 4 : 2);
+        return 1;
+    }
+    if (!pending) return 0;
+    if (__builtin_expect(g_nc_irq_mode < 0, 0)) nc_irq_init();
+    if (g_nc_irq_stats) {
+        const uint32_t ev = ctx->event_status & ctx->event_mask;   /* bit 0x1 tag update, 0x2 stall-notify */
+        __atomic_fetch_add(&s_irq_bits[ev == 0x1u ? 0 : ev == 0x2u ? 1 : (ev & 0x3u) == 0 ? 2 : 3], 1, __ATOMIC_RELAXED);
+    }
+    if (g_nc_irq_mode == 1) {
+        t_svc_ctx = ctx; t_svc_pc = entry; t_svc_takes = g_spu_irq_takes; t_svc_tries = 0;
+        ctx->pc = entry;
+        nc_irq_note(0);
+        return -1;
+    }
+    if (g_nc_irq_mode == 2) { nc_irq_note(3); return 0; }
+    return 1;
+}
+#define NC_IRQ_GATE(ctx, entry) do { const int _g = nc_irq_gate((ctx), (entry)); if (_g) return _g < 0 ? -1 : 0; } while (0)
 
 /* The jump hook at 0xAF88: 1 = the loop is done (r13, r40 and the list written), go on at 0xB4E0;
  * 0 = nothing changed, the lifted loop runs. */
@@ -627,7 +690,7 @@ static int nc_try_cull(spu_context* ctx, int fused, int coverage)
     int on = g_nc_on;
     if (__builtin_expect(on < 0, 0)) on = nc_init();
     if (!on) return 0;
-    if (nc_irq_blocks(ctx)) return 0;
+    NC_IRQ_GATE(ctx, coverage ? 0xB210u : 0xAF88u);
     if (t_nc_ctx != ctx || (!coverage && (t_nc_pat == 1u || t_nc_pat == 5u))) return 0;
     if (coverage && t_nc_pat != 5u) return 0; /* captured/verified table pattern */
     const uint8_t* ls = ctx->ls;
@@ -705,7 +768,7 @@ static int nc_ad30_run(spu_context* ctx, int fused, int irq_ok)
     int on = g_nv_on;
     if (__builtin_expect(on < 0, 0)) on = nv_init();
     if (!on) return 0;
-    if (!irq_ok && nc_irq_blocks(ctx)) return 0;
+    if (!irq_ok) NC_IRQ_GATE(ctx, 0xAD30u);
 
     const int32_t neg_bytes = (int32_t)ctx->gpr[33]._u32[0];
     if (neg_bytes >= 0 || ((-neg_bytes) & 63) != 0) return 0;
@@ -824,7 +887,7 @@ int gt5p_cull_f970(spu_context* ctx, int fused)
     int on = g_nf970_on;
     if (__builtin_expect(on < 0, 0)) on = nf970_init();
     if (!on) return 0;
-    if (nc_irq_blocks(ctx)) { nf970_note(1); return 0; }
+    { const int g = nc_irq_gate(ctx, 0xF970u); if (g) { if (g > 0) nf970_note(1); return g < 0 ? -1 : 0; } }
     const int irq_pending = ctx->int_enable && (ctx->event_status & ctx->event_mask);
 
     const int32_t neg_bytes = (int32_t)ctx->gpr[31]._u32[0];
@@ -949,7 +1012,7 @@ int gt5p_cull_a3c0(spu_context* ctx, int fused)
     int on = g_na3c0_on;
     if (__builtin_expect(on < 0, 0)) on = na3c0_init();
     if (!on) return 0;
-    if (nc_irq_blocks(ctx)) return 0;
+    NC_IRQ_GATE(ctx, 0xA3C0u);
 
     const int32_t r6_in = (int32_t)ctx->gpr[6]._u32[0];
     if (r6_in <= 0 || r6_in > 32768) return 0;
@@ -1049,7 +1112,7 @@ int gt5p_cull_c440(spu_context* ctx, int fused)
     int on = g_nc440_on;
     if (__builtin_expect(on < 0, 0)) on = nc440_init();
     if (!on) return 0;
-    if (nc_irq_blocks(ctx)) return 0;
+    NC_IRQ_GATE(ctx, 0xC440u);
 
     const uint32_t count = ctx->gpr[8]._u32[0];
     if (count == 0u) return 1;

@@ -69810,7 +69810,7 @@ index ca76ccd1..2d9d9380 100644
 +
 +#endif /* SPU_COHERENCY_H */
 diff --git a/runtime/spu/spu_context.h b/runtime/spu/spu_context.h
-index 8d8e4aac..0186e865 100644
+index 8d8e4aac..55a82fc0 100644
 --- a/runtime/spu/spu_context.h
 +++ b/runtime/spu/spu_context.h
 @@ -1,43 +1,43 @@
@@ -70996,7 +70996,7 @@ index 8d8e4aac..0186e865 100644
      uint32_t w0 = SPU_BSWAP32(val._u32[0]), w1 = SPU_BSWAP32(val._u32[1]);
      uint32_t w2 = SPU_BSWAP32(val._u32[2]), w3 = SPU_BSWAP32(val._u32[3]);
      memcpy(p,      &w0, 4); memcpy(p + 4,  &w1, 4);
-@@ -635,269 +659,379 @@ static inline void spu_ls_write128(spu_context* ctx, uint32_t lsa, u128 val)
+@@ -635,269 +659,380 @@ static inline void spu_ls_write128(spu_context* ctx, uint32_t lsa, u128 val)
          p[i*4 + 3] = (uint8_t)w;
      }
  #endif
@@ -71453,6 +71453,7 @@ index 8d8e4aac..0186e865 100644
 + * decode the guest-planted branch at LS 0 into ctx->pc, and return the
 + * dispatcher to run instead of the interrupted transfer. Returns `tf`
 + * unchanged (interrupt not taken) if LS 0 holds no branch instruction. */
++extern SPU_THREAD_LOCAL unsigned g_spu_irq_takes;   /* interrupts taken on this host thread (spu_drain.c) */
 +void (*spu_take_interrupt(spu_context* ctx,
 +                          void (*tf)(spu_context*)))(spu_context*);
 +
@@ -72462,10 +72463,10 @@ index 90f3221e..28b46122 100644
                        spu->image_id, value, spu->mfc_tag_mask, mfc->tag_completed,
                        spu->mfc_tag_status,
 diff --git a/runtime/spu/spu_drain.c b/runtime/spu/spu_drain.c
-index 931d3b34..7492490a 100644
+index 931d3b34..19aefd1a 100644
 --- a/runtime/spu/spu_drain.c
 +++ b/runtime/spu/spu_drain.c
-@@ -1,471 +1,684 @@
+@@ -1,471 +1,688 @@
 -/* SPU_DRAIN trampoline model -- runtime state + stub hooks (faithful-adopt).
 - *
 - * Milestone 1 lands the execution-model plumbing; the per-transfer hooks
@@ -73017,6 +73018,9 @@ index 931d3b34..7492490a 100644
 + * overwrite each other's pending stall (GT5 runs five render lanes). */
 +SPU_THREAD_LOCAL void*    g_sn_defer_ctx = 0;
 +SPU_THREAD_LOCAL unsigned g_sn_defer     = 0;
++/* Interrupts taken on this host thread (spu_take_interrupt); read by native hooks that
++ * leave through a hop to let a pending interrupt be delivered (GT5P_NATIVE_IRQ_SERVICE). */
++SPU_THREAD_LOCAL unsigned g_spu_irq_takes = 0;
 +
 +/* Gran Turismo 5 (Phase 19): with the notify immediate, its render job
 + * manager sometimes idled for good with two jobs queued (the Arcade car list
@@ -73328,6 +73332,7 @@ index 931d3b34..7492490a 100644
 +    ctx->srr0 = ctx->pc;             /* resume point for iret */
 +    ctx->int_enable = 0;
 +    SPU_IRQSTAT(SPU_IST_TAKE);
++    g_spu_irq_takes++;               /* per host thread: interrupts taken (natives' service hops) */
 +    SPU_IRQMARK(0);
 +    spu_irq_regs_save(ctx);          /* hardware contract: handler preserves regs */
 +    { static int s_it = -1; if (s_it < 0) s_it = getenv("SPU_IRQTRACE") ? 1 : 0;

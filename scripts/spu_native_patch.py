@@ -18,7 +18,8 @@ this copy of the image computes fma/fms/fnms fused (an FMA copy) or through doub
 A list as the fourth element makes a multi-target hook: [image, block, int fn(ctx, fused),
 [t1, t2, ...]]. fn returns k >= 1 to go on at the k-th block, 0 to run the lifted block, or
 a negative value when it has set ctx->pc for a computed branch (taken through the
-trampoline). Several hooks may sit on one block; they run in the order listed.
+trampoline; every hook form, so a native can also leave through a hop at its own entry,
+where the runtime delivers a pending interrupt, as GT5P_NATIVE_IRQ_SERVICE does). Several hooks may sit on one block; they run in the order listed.
 
 Run after every SPU lift or --chain, with spin_patch.py; generated/ is not in
 the repo.
@@ -125,11 +126,13 @@ def main():
                         out.append(f"        {{ const int _r = {fn}(ctx, GT5P_HOOK_FUSED); {arms} "
                                    f"if (_r < 0) {{ g_spu_trampoline_fn = spu_indirect_branch; return; }} }} {MARK}")
                     elif to == "RET":
-                        out.append(f"        if ({fn}(ctx, GT5P_HOOK_FUSED)) {{ SPU_RET(ctx); }} {MARK}")
+                        out.append(f"        {{ const int _r = {fn}(ctx, GT5P_HOOK_FUSED); if (_r > 0) {{ SPU_RET(ctx); }} "
+                                   f"if (_r < 0) {{ g_spu_trampoline_fn = spu_indirect_branch; return; }} }} {MARK}")
                     else:
                         tgt = f"gt5p_{image}_spu_func_{to:08X}"
-                        out.append(f"        if ({fn}(ctx, GT5P_HOOK_FUSED)) {{ ctx->pc = 0x{to:X}u; "
-                                   f"__attribute__((musttail)) return {tgt}(ctx); }} {MARK}")
+                        out.append(f"        {{ const int _r = {fn}(ctx, GT5P_HOOK_FUSED); if (_r > 0) {{ ctx->pc = 0x{to:X}u; "
+                                   f"__attribute__((musttail)) return {tgt}(ctx); }} "
+                                   f"if (_r < 0) {{ g_spu_trampoline_fn = spu_indirect_branch; return; }} }} {MARK}")
                     done.add(block)
         missing = [hex(b) for b, _ in want if b not in done]
         out, round_missing = wrap_audio_round_calls(out, image, want_round)

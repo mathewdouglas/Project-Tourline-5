@@ -67,6 +67,7 @@ volatile int g_spu_tlc_fast = 1;
 void* volatile g_pm_flow_ctx;
 SPU_THREAD_LOCAL uint32_t g_spu_recent[256];
 SPU_THREAD_LOCAL uint32_t g_spu_recent_n;
+SPU_THREAD_LOCAL unsigned g_spu_irq_takes;   /* spu_drain.c: interrupts taken (never here) */
 int spu_ib_direct_init(void) { return g_spu_ib_direct = 0; }
 /* GT5P_GEOTRACE (src/gt5p_geotrace.cpp) is never armed here. */
 #include "ps3emu/geotrace.h"

@@ -760,8 +760,8 @@ kernel covers it.
 `nc_irq_blocks`).
 - The kernels run with an interrupt pending, and it is taken at the next trampoline hop of the lifted
   code that follows (as the car batch's interrupt exit does).
-- On hardware the interrupt is asynchronous, so the job must be correct for it arriving just after a
-  kernel's work. The kernels never read interrupt state apart from this check.
+- The kernels never read interrupt state apart from this check. Whether moving the handler after a
+  kernel's work is equivalent was argued from hardware asynchrony, not measured (see the next entry).
 - Tests:
   - `native_cull.py --expand --irq` with deferral on: the natives run (1.94x / 2.89x) and results
     are identical to the lifted code.
@@ -780,8 +780,9 @@ kernel covers it.
 | car list | on | 54.56 | 34.8 | 9.0% | 31.66 (29.6-29.9 without one 35.5 outlier) | 10.73 |
 
 So workload 4's lane time is ~4-5% lower (~0.35 ms of each lane's ~8 ms a frame). The frame threads'
-CPU and the frame rate are unchanged within noise. That is a real, exact-where-it-acts saving, but
-not the ~1 ms target. It stays off pending a longer stability soak.
+CPU and the frame rate are unchanged within noise. That is not the ~1 ms target. It stays off. (Since
+corrected: with matched intervals the reduction is -3.2% at Monza and none on the car list, and the
+equivalence of moving the handler after a kernel is not established; see the next entry.)
 
 **What a ~1 ms saving would take.** Shared runtime classes:
 - dispatch 11%;
@@ -793,6 +794,70 @@ Each is a few percent and architectural; dispatch has already been worked twice.
 target near 1 ms is cluster B (~20% of busy time: skinning-like blending, normal generation,
 packing) as native kernels with the established capture-and-bench workflow. That is about 1,800 SPU
 instructions over several functions, i.e. a multi-kernel project.
+
+### The pending interrupt at the car kernels: what it is, and delivering it first (measured)
+
+**Correction to the previous entry.**
+- `GT5P_NATIVE_IRQ_DEFER` moves the interrupt handler after a kernel's work. Its offline checks
+  (`native_cull.py --irq`, `native_spu_extra.py`) used a stub dispatcher with no handler, so they
+  show only that the kernels' arithmetic and outputs do not depend on the interrupt state. They do
+  not show that the handler's order relative to the kernel is equivalent.
+- The "legal timing" argument for deferral is therefore unproven for an already-pending event. The
+  switch stays experimental and off.
+- Re-summarised with lane intervals wholly inside each run's CPU/frame window (`scratch/ab_irq.py`,
+  real interval lengths), the deferral A/B is smaller than first reported:
+  - Monza workload-4 lane time: 30.74 -> 29.75 ms a frame (-3.2%);
+  - car list: 34.57 -> 34.92 (no reduction; the outlier run is kept).
+
+**What is pending.** New gate counters (`GT5P_NATIVE_IRQ_STATS=1`) and a per-thread count of
+interrupts taken in the runtime (`g_spu_irq_takes`, `spu_drain.c`) show the following on the car
+list:
+- the event pending at every kernel entry is **stall-and-notify (0x2) only**, never tag update;
+- it is pending because the runtime deliberately holds stall-and-notify interrupts for a few drain
+  hops (`SPU_SN_DEFER`, GT5 default 4). That models the MFC's asynchronous list processing; Phase 19
+  found immediate delivery froze the car list.
+
+So the lifted code takes it at its own fourth hop, a few iterations into the kernel's loop.
+
+**`GT5P_NATIVE_IRQ_SERVICE=1`** (experimental, off by default; `nc_irq_gate`, `src/gt5p_native_cull.c`;
+`scripts/spu_native_patch.py` now lets every hook form leave through the trampoline):
+- A kernel that finds an interrupt pending sets `ctx->pc` to its own entry and returns -1. That is
+  a branch to itself through the trampoline: a hop, where the runtime's normal path runs
+  (`spu_take_interrupt`, the job manager's handler, the register save, SRR0 = the entry, and the
+  unwind back).
+- It repeats that hop while the runtime still holds the interrupt (up to 8), then runs natively once
+  re-entered with nothing pending.
+- If the interrupt is not delivered in 8 hops, or a new one is pending, it runs the lifted code.
+
+Live, car list (`m61-svc1`):
+- all 347,965 requests a 5 s window were delivered after exactly 3 further hops (4 in all, matching
+  `SPU_SN_DEFER`) and re-entered clear;
+- `0xF970` ran natively for 100% of calls;
+- interrupts taken: 205,542 a 5 s window, against 203,000-204,000 with the switch off, so the
+  aggregate shows none lost or doubled.
+
+**What this does and does not establish.**
+- The interrupt is delivered by the runtime's own mechanism, after the runtime's own hop count,
+  before any of the kernel's work, instead of after a few loop iterations. The handler therefore
+  runs a little earlier relative to the kernel; nothing is moved after it.
+- Not established: the handler's LS read/write sets against the kernels' ranges, and per-event
+  (rather than aggregate) delivery accounting under scheduled mid-kernel events. The offline
+  benches have no handler.
+- It stays off by default until those are measured.
+
+**A/B** (`GT5P_NATIVE_IRQ_SERVICE=0/1`, same exe, interleaved, three pairs each, `m62-*`; lane
+intervals matched to the CPU/frame window, outliers kept):
+
+| Route | Service | FPS | p99 ms | workload 4 lane ms/frame | mean run ms |
+|---|---|---|---|---|---|
+| Monza | off | 48.60 | 38.8 | 30.70 | 4.23 |
+| Monza | on | 48.90 | 35.2 | 29.88 | 4.19 |
+| car list | off | 54.72 | 34.8 | 33.89 | 10.65 |
+| car list | on | 54.73 | 40.0 | 32.69 (one run 35.47, with a 50.5 ms p99) | 10.18 |
+
+Lane time is ~3% lower and frame rate, frame-thread and process CPU are unchanged within noise. The
+existing kernels now run, but they were never a large share. The new cluster-B kernels (previous
+entry) still need writing; with this switch they would actually be entered.
 
 ### Still open
 
