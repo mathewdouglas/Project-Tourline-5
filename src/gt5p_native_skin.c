@@ -39,7 +39,9 @@
  * stage loop it returns to (0x5548 -> 0x53D8) write each of them before any read;
  * r3, r80-r127 and r1 are left as the routine leaves them (unchanged).
  *
- * GT5P_NATIVE_SKIN=0: the lifted routine always. GT5P_NATIVE_SKIN_STATS=1: every
+ * GT5P_NATIVE_SKIN=1 enables it (default off: at Monza it runs ~95% of its native calls through
+ * the resume path, but the A/B showed no measurable workload-4 or FPS change; the car list barely
+ * reaches it). GT5P_NATIVE_SKIN_STATS=1: every
  * ~10 s, calls done natively per entry, groups, and declines by reason ([native-skin]).
  * Test: scripts/test/native_skin.py (captured states and expansions, both modes:
  * local store and every register but r2 and r4-r79 the same as the lifted run).
@@ -129,7 +131,10 @@ static __attribute__((noinline)) int sk_init(void)
 {
     const char* e = getenv("GT5P_NATIVE_SKIN");
     const char* st = getenv("GT5P_NATIVE_SKIN_STATS");
-    int on = !(e && e[0] == '0');
+    int on = e && e[0] == '1';   /* default off: no measured gain yet (progress-gt5.md, 2026-11-30) */
+#ifdef NC_SKIN_TEST
+    if (!e) on = 1;              /* the offline test runs it unless told otherwise */
+#endif
 #if defined(NC_FORCE_OFF) || defined(NC_SKIN_FORCE_OFF)
     on = 0;
 #endif

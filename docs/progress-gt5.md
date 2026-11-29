@@ -862,6 +862,105 @@ Lane time is ~3% lower and frame rate, frame-thread and process CPU are unchange
 existing kernels now run, but they were never a large share. The new cluster-B kernels (previous
 entry) still need writing; with this switch they would actually be entered.
 
+### The car skinning routine as a native kernel (`GT5P_NATIVE_SKIN`, measured; default off)
+
+**What the routine is.** Body b0196FF40's stage at 0x8E80 calls, with `bisl`, one of three
+entries chosen by the batch's mode: 0xC740 (positions only), 0xC760 (positions and normals) or
+0xC778 (a third table variant, never entered at Monza: left lifted). The setup (0xC790) picks each
+group's blocks through code-address rows at 0x116F0-0x117A0. Derived with a new tool,
+`scripts/diag/spu_symbolic.py`: it replays a captured call concretely but carries every float lane
+as an expression, so a software-pipelined block reads in its exact operation order (`--let`,
+`--summary`, `--blocks`, `--model`).
+- Inputs: r3 bone table (a bone is three row quads of a 3x4 matrix), r4 weight quads (one weight
+  per vertex of a group per bone or step), r5 halfword stream (a bone's byte offset; bit 2 =
+  another follows), r6 4-halfword steps (one bone per vertex; vertex j takes halfword 1, 0, 3, 2;
+  lane 3's bit 2 = another step), r7 one control byte per group of four vertices, r8/r9 positions
+  and normals, rewritten in place.
+- Control (low four bits): 6 a weighted blend of shared bones, 10 of a bone per vertex, 4 one
+  shared bone, 2 one bone per vertex, 0 the previous one-bone group again, 8/12/14 the end.
+- Blend: `fm` with the first weight, then `fma` per bone, per row quad. Position: x' = (w + m0x
+  px) + m0z pz + m0y py, each a fused step. Normal: rows' cross products dotted with n, length
+  x^2 + y^2 + z^2, `fi(l2, frsqest(l2))`, n.w passed through. One-bone groups round the other
+  product of each cofactor and add the z term first. The stored p.w lanes are pipeline leftovers
+  (v3.x', v3.y', v0.y', +0; the positions-only entry stores each vertex's z' except in its last
+  group). An address word carries the neighbouring halfword's two low bits into bits 16-17.
+- `--model` reproduces every output word of all 47 Monza captures (24 + 24 states; the one
+  exception is the declined case below).
+
+**The kernel** (`src/gt5p_native_skin.c`, `src/gt5p_native_skin_kernel.h`, RET hooks at 0xC740 and
+0xC760): typed SSE, matrices as row quads per vertex, then transposed so the transform, cofactors
+and normalisation run one vertex per lane; built twice, for the plain copy's double-rounded fma and
+the FMA copy's fused one. It plans the whole call first and writes nothing unless it can do all of
+it. Declined (lifted code runs):
+- an odd control or flag value: the lifted routine would branch to a computed address;
+- a repeat (0) after a blended group: the lifted CF38 then reads leftovers of another layout
+  (seen once in 47 captures, a 2-group call);
+- r6 not on a quad: the setup primes the first per-vertex step from the unrotated quad at r6
+  (found by the rebase expansion; every captured call starts on a quad);
+- unaligned or wrapping ranges, any overlap of outputs/stack frame with what is read, more than
+  64 bones in a group;
+- a NaN result. A NaN's sign and payload depend on operand order and instruction form, which the
+  lifted copy leaves to the compiler (the SPU has no NaN), and `frsqest`/`fi` read a NaN length's
+  bits. The outputs are backed up and put back; every non-NaN result is the same in either order.
+
+Live-outs: the routine restores r80-r127, r1 and r0 and never writes r3; the 50 frame quads it saves
+are written identically. r2 and r4-r79 are not reproduced: the wrapper at 0x8EE8 and the stage
+loop it returns to (0x5548 -> 0x53D8) write each before reading it.
+
+**Interrupt pending at entry: resume after the lifted delivery.** A stall-and-notify is pending at
+~99.5% of Monza entries (the runtime's `SPU_SN_DEFER` hold). The entry hook then arms: it saves the
+entry registers and copies what the routine can read in its first hops (stream heads, the first 12
+weight quads, groups 0 and 1's positions and normals, the bones of the first 12 entries and steps),
+and the lifted routine runs, taking the interrupt at its own hop through the runtime's own path.
+Jump hooks at the accumulation and post blocks (`gt5p_skin_blk`, `gt5p_skin_post`) resume natively
+from the saved registers once the take has happened (`g_spu_irq_takes`), nothing new is pending,
+at most 8 blocks and one post block have run, and the copied inputs are unchanged. The first post
+block stores only pipeline leftovers, into group 0's slot (group 0's real values come with the
+second): that slot is put back as copied before the kernel. Otherwise it disarms and the lifted
+routine goes on. So the handler runs at the same point after the same guest work as without the
+kernel; what was read before it is checked unchanged after it, and the rest is read after it in
+both. `GT5P_NATIVE_SKIN_RESUME=0` declines instead. Not covered by the checks: the handler's
+writes to anything the lifted routine read before the take but the copy misses (argued from the
+blocks' loads, not measured: the copy is sized for the first 8 blocks), and events other than
+stall-and-notify (never armed).
+
+**Offline checks** (`scripts/test/native_skin.py`, lifted reference `-DNC_SKIN_FORCE_OFF`, both
+arithmetic modes, local store and every register but r2/r4-r79): bit-identical on
+- 816 states (seed 1) and 1,584 (seed 2): the captures plus count/tail cuts, rebased starts (any
+  kind first), bone indices with address bits, LS-wrapping bones, aliased outputs, NaN, infinity,
+  denormal, zero and large inputs; 413 and 773 native calls (55,856 / 102,901 groups);
+- an interrupt pending throughout: all declined;
+- a simulated stall-and-notify taken at hop 1, 2, 3, 4 and 6 (`BENCH_SN_HOPS`): 47, 47, 30, 23 and
+  19 of 48 armed calls resumed; with the handler flipping a word (`BENCH_SN_POKE`) of group 0's
+  positions or normals or the first weights, the change is caught and the lifted code goes on;
+  a later group's word is read after the handler in both.
+Offline speed: 0xC760 1.76x (double) / 1.92x (fused), 0xC740 3.1-3.3x.
+`native_spu_extra.py` and `native_cull.py` still pass.
+
+**Measured** (`scratch/ab_skin.ps1` / `.py`, prefix m65; same exe, built with the stale 01.04 PGO
+profile, so no claim against a release; `GT5P_NATIVE_SKIN=0/1` interleaved, interrupt policy
+decline; FPS, pacing and workload-4 time over the same union of `[lane-cyc]` intervals; a new
+runtime counter, `SPURS_LANE_CYC` "w4 pass", times each pass from dispatch to its last lane):
+
+| route | skin | FPS | p99 ms | late % | W4 lane ms/frame | W4 pass ms | cores |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Monza | off | 46.72 / 51.08 / 51.00 | 35.2 / 30.5 / 30.7 | 51.4 / 37.7 / 36.5 | 34.37 / 28.90 / 28.88 | 4.77 / 4.14 / 4.16 | 6.26 / 6.25 / 6.38 |
+| Monza | on | 50.84 / 50.36 / 51.12 | 30.5 / 31.6 / 32.0 | 37.1 / 41.0 / 36.1 | 28.95 / 29.20 / 28.82 | 4.25 / 4.26 / 4.19 | 6.41 / 6.40 / 6.44 |
+| car list | off | 56.49 / 55.76 / 55.99 | 34.5 / 35.2 / 34.5 | 6.4 / 6.9 / 6.7 | 32.86 / 32.18 / 31.72 | 8.37 / 8.47 / 8.24 | 3.73 / 3.51 / 3.47 |
+| car list | on | 55.62 / 56.40 / 55.41 | 35.5 / 34.6 / 44.6 | 7.1 / 6.6 / 7.3 | 32.23 / 32.21 / 32.58 | 8.54 / 8.28 / 8.65 | 3.54 / 3.47 / 3.57 |
+
+- Monza on: ~35,000 native calls a run (5.8M groups), ~95% of them resumed after the take; no
+  "inputs changed", "new event" or kernel declines live. Off run 1 is an outlier (kept); against
+  the other two, workload-4 lane time, pass time, FPS and pacing are unchanged within noise.
+- Car list: the routine runs ~60 times a second there, and every armed call met a second post
+  block before the take: 0-459 native calls a run, no resumes. No change.
+- Why so little: from the offline per-group times (~0.37 -> ~0.21 us) and ~100,000 native groups a
+  second, the saving is ~0.3 ms of workload-4 lane time a frame at Monza (~1%), inside run-to-run
+  noise, and each resumed call still runs the lifted setup and first group. The routine is a much
+  smaller share of the live pass than the earlier cluster-B estimate suggested.
+- Default off (`GT5P_NATIVE_SKIN=1` enables it). Open: the third variant (0xC778); 2.11's body
+  (b017BD780) not checked; a fresh PGO profile was not made (no gain to claim).
+
 ### Still open
 
 - A 4-thread PC races in slow motion (0.85) and once froze at the car list. Next: `-Cpu` on `55` to see
