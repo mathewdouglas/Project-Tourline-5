@@ -21,8 +21,10 @@ Verifies:
   6. Real IRQ entry delivery (srr0 match), disabled-with-pending-event completion, and host_depth==0
      tail-return trampoline behavior.
 """
+import argparse
 import os
 import re
+import struct
 import subprocess
 import sys
 import tempfile
@@ -33,11 +35,24 @@ RT = Path(os.environ.get("PS3RECOMP_DIR", str(ROOT / "scratch" / "runtime")))
 LIFTED = ROOT / "generated" / "spu_lifted" / "b0173BF00" / "spu_recomp.c"
 
 
-def extract_lifted_slice(start_fn: str, end_fn: str) -> str:
-    """Extract real lifted functions [start_fn, end_fn) from b0173BF00/spu_recomp.c."""
-    if not LIFTED.exists():
-        raise FileNotFoundError(f"Missing lifted file: {LIFTED}")
-    lines = LIFTED.read_text(encoding="utf-8", errors="replace").splitlines()
+def load_elf_vaddr(elf_path: Path, vaddr: int, size: int) -> bytes:
+    data = elf_path.read_bytes()
+    e_phoff = struct.unpack_from(">Q", data, 0x20)[0]
+    e_phentsize, e_phnum = struct.unpack_from(">HH", data, 0x36)
+    for i in range(e_phnum):
+        off = e_phoff + i * e_phentsize
+        p_type, _flags, p_offset, p_vaddr, _paddr, p_filesz, _memsz, _align = struct.unpack_from(">IIQQQQQQ", data, off)
+        if p_type == 1 and p_vaddr <= vaddr and vaddr + size <= p_vaddr + p_filesz:
+            foff = p_offset + (vaddr - p_vaddr)
+            return data[foff:foff + size]
+    raise RuntimeError(f"vaddr {hex(vaddr)} not found in {elf_path}")
+
+
+def extract_lifted_slice(lifted_path: Path, prefix: str, start_fn: str, end_fn: str):
+    """Extract real lifted functions [start_fn, end_fn) from spu_recomp.c."""
+    if not lifted_path.exists():
+        raise FileNotFoundError(f"Missing lifted file: {lifted_path}")
+    lines = lifted_path.read_text(encoding="utf-8", errors="replace").splitlines()
     start = next(i for i, l in enumerate(lines) if l.startswith(f"void {start_fn}("))
     end = next(i for i in range(start, len(lines)) if l_startswith(lines[i], f"void {end_fn}("))
     block = [l for l in lines[start:end] if "/* spu_native_patch */" not in l]
@@ -47,14 +62,35 @@ def extract_lifted_slice(start_fn: str, end_fn: str) -> str:
         r"ctx->pc = ctx->gpr[\1]._u32[0]; g_spu_trampoline_fn = spu_indirect_branch; return;",
         text,
     )
-    fns = re.findall(r"^void (gt5p_b0173BF00_spu_func_[0-9A-F]{8})\(spu_context\* ctx\) \{", text, re.M)
+    # Deterministic mid-batch IRQ injection in lifted gather wrch $MFC_Cmd (test-only)
+    text = text.replace(
+        "spu_wrch(ctx, MFC_Cmd, ctx->gpr[11]);",
+        "spu_wrch(ctx, MFC_Cmd, ctx->gpr[11]); if (g_spu_test_irq_after && ++s_ref_110a8_count == g_spu_test_irq_after) ctx->event_status |= g_spu_test_irq_bits;",
+    )
+    fns = re.findall(rf"^void ({re.escape(prefix)}spu_func_[0-9A-F]{{8}})\(spu_context\* ctx\) \{{", text, re.M)
     decls = [f"void {f}(spu_context* ctx);" for f in fns]
     return "\n".join(decls) + "\n\n" + text + "\n", fns
 
 
 def extract_lifted_23340():
-    c1, f1 = extract_lifted_slice("gt5p_b0173BF00_spu_func_00023340", "gt5p_b0173BF00_spu_func_00023384")
-    c2, f2 = extract_lifted_slice("gt5p_b0173BF00_spu_func_0001105C", "gt5p_b0173BF00_spu_func_000110FC")
+    c1, f1 = extract_lifted_slice(LIFTED, "gt5p_b0173BF00_", "gt5p_b0173BF00_spu_func_00023340", "gt5p_b0173BF00_spu_func_00023384")
+    c2, f2 = extract_lifted_slice(LIFTED, "gt5p_b0173BF00_", "gt5p_b0173BF00_spu_func_0001105C", "gt5p_b0173BF00_spu_func_000110FC")
+    return c1 + "\n" + c2, f1 + f2
+
+
+def extract_lifted_v211(elf_path: Path, td: Path):
+    sys.path.insert(0, str(ROOT / "scripts"))
+    import lift_spu_jobs as lsj
+    blob = td / "b01599C80.bin"
+    raw = load_elf_vaddr(elf_path, 0x01599C80, 146080)
+    blob.write_bytes(raw)
+    outdir = td / "b01599C80"
+    outdir.mkdir()
+    extra = ",".join(map(hex, sorted(lsj.abs_tables(raw, 0x4000) | lsj.linked_seeds(raw, 0x4000))))
+    lsj.lift(blob, "gt5p_b01599C80_", outdir, base=0x4000, extra=extra, gap_seeds=True)
+    lifted = outdir / "spu_recomp.c"
+    c1, f1 = extract_lifted_slice(lifted, "gt5p_b01599C80_", "gt5p_b01599C80_spu_func_000238F0", "gt5p_b01599C80_spu_func_00023934")
+    c2, f2 = extract_lifted_slice(lifted, "gt5p_b01599C80_", "gt5p_b01599C80_spu_func_00011114", "gt5p_b01599C80_spu_func_000111B4")
     return c1 + "\n" + c2, f1 + f2
 
 
@@ -129,6 +165,9 @@ int gcm_frec_check_park(uint32_t ea, uint32_t size) { (void)ea; (void)size; retu
 int g_tl_on = 0;
 void ps3_tl_rec(int k, uint32_t a, uint32_t b) { (void)k; (void)a; (void)b; }
 
+extern uint32_t g_spu_test_irq_after;
+extern uint32_t g_spu_test_irq_bits;
+static uint32_t s_ref_110a8_count;
 /* Real lifted b0173BF00 0x23340..0x23380 */
 LIFTED_CODE_HERE
 
@@ -136,6 +175,9 @@ LIFTED_CODE_HERE
 static int s_irq_handler_hits = 0;
 static uint32_t s_irq_handler_srr0 = 0;
 static uint32_t s_irq_mutate_ea = 0;
+uint32_t g_spu_test_irq_after = 0;
+uint32_t g_spu_test_irq_bits = 0;
+static uint32_t s_ref_110a8_count = 0;
 typedef struct {
     u128 gpr[128];
     uint32_t srr0, mfc_lsa, mfc_eal, mfc_size, mfc_tag, mfc_tag_mask, mfc_tag_status;
@@ -159,6 +201,7 @@ static void test_irq_handler_0100(spu_context* ctx) {
     s_irq_snap.int_enable = ctx->int_enable;
     if (s_irq_mutate_ea && vm_base)
         memset(vm_base + s_irq_mutate_ea, 0xA5, 16);
+    g_spu_test_irq_after = 0;
     ctx->event_status = 0;
     ctx->int_enable = 0;
     /* Return to srr0 so the call finishes cleanly */
@@ -562,6 +605,84 @@ int main(void) {
             fprintf(stderr, "FAIL gather IRQ final parity (ic=%d) bytes=(%02X,%02X)\n", ic, ls_b[s31], ls_b[s30]);
             return 1;
         }
+        /* case 3: deterministic mid-batch IRQ after element #2 in same word (w=0, done_before=16, ie=1, clear at entry)
+         * case 4: deterministic mid-batch IRQ after element #4 across mask-word transition (w=0 has 2 bits, w=2 has 3 bits -> fires on w=2 bit #2, done_before=48) */
+    }
+    for (int ic = 0; ic < 2; ic++) {
+        uint32_t br_0100 = 0x32002000u;
+        uint8_t be[4] = { (uint8_t)(br_0100 >> 24), (uint8_t)(br_0100 >> 16), (uint8_t)(br_0100 >> 8), (uint8_t)br_0100 };
+        memset(&a, 0, sizeof a); memset(&b, 0, sizeof b);
+        memset(ls_a, 0, SPU_LS_SIZE); memset(ls_b, 0, SPU_LS_SIZE);
+        memcpy(ls_a, be, 4); memcpy(ls_b, be, 4);
+        a.ls = ls_a; b.ls = ls_b; a.image_id = b.image_id = 0;
+        for (int r = 0; r < 128; r++) {
+            for (int k = 0; k < 4; k++) a.gpr[r]._u32[k] = rng();
+            b.gpr[r] = a.gpr[r];
+        }
+        uint32_t sp = 0x3E000u, m_lsa = 0x10008u, dst = 0x12000u, ea = 0x10000u;
+        if (ic == 0) {
+            /* w=0 has 4 bits: 31, 30, 1, 0; fire IRQ after element #2 (slot 30), mutate element #3 (ea+48+32) */
+            uint8_t m0[4] = { 0xC0, 0x00, 0x00, 0x03 };
+            memcpy(ls_a + m_lsa, m0, 4); memcpy(ls_b + m_lsa, m0, 4);
+            g_spu_test_irq_after = 2; s_irq_mutate_ea = ea + 48 + 32;
+        } else {
+            /* w=0 has 2 bits (31, 0), w=2 has 3 bits (31, 30, 0); fire IRQ after element #4 (w=2 slot 30), mutate element #5 (ea+48+64) */
+            uint8_t m0[4] = { 0x80, 0x00, 0x00, 0x01 };
+            uint8_t m2[4] = { 0xC0, 0x00, 0x00, 0x01 };
+            memcpy(ls_a + m_lsa, m0, 4); memcpy(ls_b + m_lsa, m0, 4);
+            memcpy(ls_a + m_lsa + 8, m2, 4); memcpy(ls_b + m_lsa + 8, m2, 4);
+            g_spu_test_irq_after = 4; s_irq_mutate_ea = ea + 48 + 64;
+        }
+        uint8_t tbe[16] = { 0, 0, 0, 4, 0x12, 0x34, 0x56, 0x78, 0x9A, 0xBC, 0xDE, 0xF0, 0x11, 0x22, 0x33, 0x44 };
+        memcpy(ls_a + 0x273A0, tbe, 16); memcpy(ls_b + 0x273A0, tbe, 16);
+        u128 lr = spu_link(0x4DD4u);
+        spu_ls_write128(&a, sp + 0x70, lr); spu_ls_write128(&b, sp + 0x70, lr);
+        a.gpr[1]._u32[0] = b.gpr[1]._u32[0] = sp;
+        a.gpr[80]._u32[0] = b.gpr[80]._u32[0] = m_lsa;
+        a.gpr[81]._u32[0] = b.gpr[81]._u32[0] = ea;
+        a.gpr[82]._u32[0] = b.gpr[82]._u32[0] = dst;
+        a.gpr[7] = b.gpr[7] = spu_ai(a.gpr[81], 48);
+        a.gpr[9] = b.gpr[9] = spu_fsmbi(0x0);
+        a.gpr[10] = b.gpr[10] = spu_ai(a.gpr[80], 24);
+        a.gpr[11] = b.gpr[11] = spu_il(64);
+        a.gpr[12] = b.gpr[12] = spu_il(16);
+        a.int_enable = b.int_enable = 1;
+        a.event_mask = b.event_mask = 0x20;
+        a.event_status = b.event_status = 0; /* clear at entry! */
+        for (int e = 0; e < 6; e++) {
+            memset(vm_ref + ea + 48 + e * 16, 0x20 + e, 16);
+            memset(vm_nat + ea + 48 + e * 16, 0x20 + e, 16);
+        }
+        g_spu_test_irq_bits = 0x20;
+
+        s_ref_110a8_count = 0; s_irq_handler_hits = 0; s_irq_handler_srr0 = 0; memset(&s_irq_snap, 0, sizeof s_irq_snap);
+        vm_base = vm_ref; g_spu_trampoline_fn = NULL; a.pc = 0x1105Cu; a.host_depth = 1;
+        gt5p_b0173BF00_spu_func_0001105C(&a); spu_drain_call(&a, 0x4DD4u); a.host_depth = 0;
+        int gh_ref = s_irq_handler_hits; irq_entry_snap snap_ref = s_irq_snap;
+
+        s_ref_110a8_count = 0; s_irq_handler_hits = 0; s_irq_handler_srr0 = 0; memset(&s_irq_snap, 0, sizeof s_irq_snap);
+        g_spu_test_irq_after = (ic == 0) ? 2 : 4;
+        vm_base = vm_nat; g_spu_trampoline_fn = NULL; b.pc = 0x1105Cu; b.host_depth = 1;
+        patched_1105c(&b); spu_drain_call(&b, 0x4DD4u); b.host_depth = 0;
+        g_spu_test_irq_after = 0; g_spu_test_irq_bits = 0; s_irq_mutate_ea = 0;
+
+        if (gh_ref != 1 || s_irq_handler_hits != 1 || snap_ref.srr0 != 0x110B8u ||
+            memcmp(&snap_ref, &s_irq_snap, sizeof snap_ref) != 0) {
+            fprintf(stderr, "FAIL gather mid-batch IRQ handler-entry mismatch (ic=%d, ref_h=%d/%X, nat_h=%d/%X)\n",
+                    ic, gh_ref, snap_ref.srr0, s_irq_handler_hits, s_irq_snap.srr0);
+            for (int r = 0; r < 128; r++) {
+                if (memcmp(&snap_ref.gpr[r], &s_irq_snap.gpr[r], 16) != 0)
+                    fprintf(stderr, "  r%d ref=%08X,%08X,%08X,%08X nat=%08X,%08X,%08X,%08X\n", r,
+                            snap_ref.gpr[r]._u32[0], snap_ref.gpr[r]._u32[1], snap_ref.gpr[r]._u32[2], snap_ref.gpr[r]._u32[3],
+                            s_irq_snap.gpr[r]._u32[0], s_irq_snap.gpr[r]._u32[1], s_irq_snap.gpr[r]._u32[2], s_irq_snap.gpr[r]._u32[3]);
+            }
+            return 1;
+        }
+        uint32_t mut_slot = (ic == 0) ? (dst + 1 * 16) : (dst + (2 * 32 + 0) * 16);
+        if (ls_b[mut_slot] != 0xA5 || memcmp(&a.gpr[3], &b.gpr[3], 16) != 0 || memcmp(ls_a, ls_b, SPU_LS_SIZE) != 0) {
+            fprintf(stderr, "FAIL gather mid-batch IRQ final parity (ic=%d) byte=%02X\n", ic, ls_b[mut_slot]);
+            return 1;
+        }
         spu_mfc_release(&a); spu_mfc_release(&b);
         gather_fb++;
     }
@@ -575,20 +696,42 @@ int main(void) {
 
 
 def main():
-    lifted_code, fns = extract_lifted_23340()
-    table_entries = "\n    ".join(
-        f"{{ 0x{f.rsplit('_', 1)[-1]}u, {f} }}," for f in fns
-    )
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--v211-elf", type=Path, default=None,
+                    help="Test 02.11 b01599C80 (0x238F0 & 0x11114) lifted directly from 02.11 EMAIN.ELF")
+    args = ap.parse_args()
     with tempfile.TemporaryDirectory() as td:
-        src = Path(td) / "test_scene_dma.c"
-        exe = Path(td) / "test_scene_dma.exe"
-        bat = Path(td) / "build.cmd"
+        td_p = Path(td)
+        if args.v211_elf:
+            lifted_code, fns = extract_lifted_v211(args.v211_elf, td_p)
+        else:
+            lifted_code, fns = extract_lifted_23340()
+        table_entries = "\n    ".join(
+            f"{{ 0x{f.rsplit('_', 1)[-1]}u, {f} }}," for f in fns
+        )
+        src = td_p / "test_scene_dma.c"
+        exe = td_p / "test_scene_dma.exe"
+        bat = td_p / "build.cmd"
         code = HARNESS.replace("LIFTED_CODE_HERE", lifted_code).replace("TABLE_ENTRIES_HERE", table_entries)
+        if args.v211_elf:
+            for old, new in (
+                ("gt5p_scene_23340", "gt5p_scene_238f0"),
+                ("gt5p_scene_gather_1105c", "gt5p_scene_gather_11114"),
+                ("gt5p_b0173BF00_spu_func_00023340", "gt5p_b01599C80_spu_func_000238F0"),
+                ("gt5p_b0173BF00_spu_func_0001105C", "gt5p_b01599C80_spu_func_00011114"),
+                ("gt5p_b0173BF00_spu_func_000110DC", "gt5p_b01599C80_spu_func_00011194"),
+                ("0x23340", "0x238F0"),
+                ("0x1105C", "0x11114"),
+                ("0x110DC", "0x11194"),
+                ("0x110B8", "0x11170"),
+                ("0x273A0", "0x27AA0"),
+            ):
+                code = code.replace(old, new)
         src.write_text(code, encoding="utf-8")
         bat.write_text(
             '@echo off\n'
             'call "C:\\Program Files\\Microsoft Visual Studio\\2022\\Community\\VC\\Auxiliary\\Build\\vcvars64.bat" >nul\n'
-            f'"C:\\Program Files\\LLVM\\bin\\clang-cl.exe" /nologo /O2 /MD /D_CRT_SECURE_NO_WARNINGS '
+            f'"C:\\Program Files\\LLVM\\bin\\clang-cl.exe" /nologo /O2 /MD /D_CRT_SECURE_NO_WARNINGS /DSPU_TEST_SPARSE_IRQ_INJECT '
             f'/I"{ROOT}" /I"{RT}" /I"{RT / "include"}" /I"{RT / "runtime" / "spu"}" '
             f'"{src}" "{ROOT / "src" / "gt5p_native_scene.c"}" '
             f'"{RT / "runtime" / "spu" / "spu_channels.c"}" '

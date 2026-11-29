@@ -16,8 +16,10 @@ Work in progress.
 - **PCs with four CPU threads stopped at the opening movie:** guest thread priorities are no longer mapped there (`GT5P_FEW_CPUS=0` old). Such PCs also take a cheaper path for the SPU code's computed branches (`SPU_IB_DIRECT`; about +10% in a full-field race on four threads). Races there still run below real speed.
 
 ### Changed
-- **Full-field races:** the GPU starts copying a frame's geometry and constants while its draws are still being recorded (`RSX_FRAME_COPY_EARLY=0` old), and starts drawing the first half of the frame while the second is recorded (`RSX_REPLAY_SPLIT=0` old); Monza about +1.5 FPS, the wait for the GPU down from about 4 ms to 0.6 ms a frame.
-- **Experimental, opt-in, no measurable gain:** copy only the vertex constants a program reads (`RSX_VCB_RANGE=1`); inline SPU DMA setup writes (`SPU_WRCH_INLINE=1`).
+- **Full-field races (both 01.04 and 02.11):**
+  - The GPU starts copying a frame's geometry and constants while its draws are still being recorded (`RSX_FRAME_COPY_EARLY=0` old), and starts drawing the first half of the frame while the second is recorded (`RSX_REPLAY_SPLIT=0` old); Monza about +1.5 FPS, the wait for the GPU down from about 4 ms to 0.6 ms a frame.
+  - SPU DMA setup writes are inlined (`SPU_WRCH_INLINE=0` old) and the scene command producer's hot blocking DMA helper and sparse 16-byte gather run natively (`GT5P_NATIVE_SCENE_DMA=0`, `GT5P_NATIVE_SCENE_GATHER=0` old; 01.04 `b0173BF00 0x23340`/`0x1105C` and 02.11 `b01599C80 0x238F0`/`0x11114`). On 01.04 fresh-PGO Monza (within-exe A/B): `48.90 -> 52.26 FPS` (+6.9%), late frames `39.4% -> 26.0%`, process CPU/frame `-3.6%`, scene SPU `-15.5%`.
+- **Experimental, opt-in (off by default):** copy only the vertex constants a program reads (`RSX_VCB_RANGE=1`); car geometry batch (`GT5P_CAR_BATCH=1`), integer bulk fill (`GT5P_NATIVE_FILL=1`), car skinning (`GT5P_NATIVE_SKIN=1`), PPU native memmove (`GT5P_PPU_MEMMOVE=1`), and car-kernel IRQ service/defer (`GT5P_NATIVE_IRQ_SERVICE=1`, `GT5P_NATIVE_IRQ_DEFER=1`).
 - **Thread placement** keeps to the CPUs the process may use (`PS3_CORES_PROCESS_MASK=0` old); no change when the whole PC is allowed.
 
 ## [0.3.3] - 2026-11-28

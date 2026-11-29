@@ -63392,7 +63392,7 @@ index 9cc36701..5ca4416a 100644
          if (s_export_reg[i].nid == nid) {
              s_export_reg[i].guest_addr = guest_addr;
 diff --git a/runtime/spu/spu_channels.c b/runtime/spu/spu_channels.c
-index 0b235d02..094d4ef0 100644
+index 0b235d02..447e48bf 100644
 --- a/runtime/spu/spu_channels.c
 +++ b/runtime/spu/spu_channels.c
 @@ -12,6 +12,7 @@
@@ -64400,7 +64400,7 @@ index 0b235d02..094d4ef0 100644
 +                        break;
 +                    }
 +                }
-+            }
+             }
 +        }
 +        if (best_i < s_ovl_src_count) hit_o = &s_ovl_src[best_i];
 +    } else {
@@ -64423,7 +64423,7 @@ index 0b235d02..094d4ef0 100644
 +                ctx->resident_code[slot].source_ea = ea;
 +                ctx->resident_code[slot].image_id = o->image_id;
 +                return;
-             }
++            }
 +            fprintf(stderr, "[spu-ovl] no free resident code span for image %d\n", o->image_id);
              return;
          }
@@ -64852,7 +64852,7 @@ index 0b235d02..094d4ef0 100644
          fprintf(stderr, "[SPU] branch-to-0 lr=0x%05X r1=0x%05X\n",
                  ctx->gpr[0]._u32[0] & SPU_LS_MASK, ctx->gpr[1]._u32[0] & SPU_LS_MASK);
  #ifdef _WIN32
-@@ -2766,6 +3400,274 @@ void spu_trace_rt(spu_context* ctx, uint32_t rt)
+@@ -2766,6 +3400,281 @@ void spu_trace_rt(spu_context* ctx, uint32_t rt)
              (unsigned long long)v._u64[1]);
  }
  
@@ -64963,7 +64963,7 @@ index 0b235d02..094d4ef0 100644
 +
 +int spu_mfc_sparse_get16_batch(spu_context* ctx, uint32_t mask_lsa, uint32_t dst_base_lsa,
 +                               uint32_t ea_start, uint32_t tag_lsa, uint32_t issue_pc,
-+                               uint32_t* out_count)
++                               uint32_t resume_pc, uint32_t* out_count)
 +{
 +    if (!g_spu_fast || g_yz_lockstep_on || g_spu_tlc_fast <= 0 || g_spu_stack_reset_n ||
 +        g_pm_flow_ctx == (void*)ctx || ctx->irq_saved || g_spu_task_any ||
@@ -65052,6 +65052,13 @@ index 0b235d02..094d4ef0 100644
 +            last_dst = dst;
 +            last_ea = ea;
 +            done++;
++#ifdef SPU_TEST_SPARSE_IRQ_INJECT
++            {
++                extern uint32_t g_spu_test_irq_after, g_spu_test_irq_bits;
++                if (g_spu_test_irq_after && done == g_spu_test_irq_after)
++                    ctx->event_status |= g_spu_test_irq_bits;
++            }
++#endif
 +            /* Preserve the exact per-element interrupt-enable boundary at 0x110B4->0x110B8:
 +             * if an enabled event is now pending, reconstruct full guest register state
 +             * (all 4 lanes of r2..r9, r13..r15, r17, r80) using the exact lifted SPU ops
@@ -65066,7 +65073,7 @@ index 0b235d02..094d4ef0 100644
 +                ctx->mfc_eal = last_ea;
 +                ctx->mfc_size = 16u;
 +                ctx->mfc_tag = tag;
-+                ctx->pc = 0x110B8u;
++                ctx->pc = resume_pc;
 +                mfc->tag_completed |= tmask;
 +                ctx->int_enable = 1;
 +                const uint32_t done_before = (done - 1u) * 16u;
@@ -65099,7 +65106,7 @@ index 0b235d02..094d4ef0 100644
 +                ctx->gpr[15] = r15v;
 +                ctx->gpr[14] = r14v;
 +                ctx->gpr[13] = spu_a(ctx->gpr[82], r14v);
-+                ctx->gpr[2]  = spu_ai(spu_link(0x110B0u), 8);
++                ctx->gpr[2]  = spu_ai(spu_link(resume_pc - 8u), 8);
 +                *out_count = done;
 +                return 2;
 +            }
@@ -65756,7 +65763,7 @@ index ca76ccd1..2d9d9380 100644
 +
 +#endif /* SPU_COHERENCY_H */
 diff --git a/runtime/spu/spu_context.h b/runtime/spu/spu_context.h
-index 8d8e4aac..0177e09e 100644
+index 8d8e4aac..cb88f05c 100644
 --- a/runtime/spu/spu_context.h
 +++ b/runtime/spu/spu_context.h
 @@ -1,43 +1,43 @@
@@ -67409,11 +67416,11 @@ index 8d8e4aac..0177e09e 100644
 +int spu_mfc_blocking_xfer_fast(spu_context* ctx, uint32_t lsa, uint32_t eal,
 +                               uint32_t size, uint32_t tag, uint32_t cmd,
 +                               uint32_t issue_pc);
-+/* Fast sparse 16-byte GET batch for b0173BF00 0x1105C..0x110DC:
-+ * returns >0 (number of 16B transfers + 1) on success, 0 to fall back to lifted. */
++/* Fast sparse 16-byte GET batch for scene producer gather (01.04 0x1105C, 2.11 0x11114):
++ * returns 1 on full completion, 2 on per-element IRQ bounce (ctx->pc == resume_pc), 0 to fall back. */
 +int spu_mfc_sparse_get16_batch(spu_context* ctx, uint32_t mask_lsa, uint32_t dst_base_lsa,
 +                               uint32_t ea_start, uint32_t tag_lsa, uint32_t issue_pc,
-+                               uint32_t* out_count);
++                               uint32_t resume_pc, uint32_t* out_count);
 +void (*spu_take_interrupt(spu_context* ctx,
 +                          void (*tf)(spu_context*)))(spu_context*);
 +

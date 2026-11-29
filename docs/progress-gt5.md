@@ -1234,29 +1234,45 @@ cycles, 21.50 ms mean = 46.5/s):
 `48.90 -> 49.57 FPS` (`48.7/48.9/49.1 -> 49.4/49.7/49.6`), late frames `40.2% -> 36.2%` (-4.0 pp),
 median `18.6 -> 18.3 ms`.
 
-**Native `b0173BF00 0x23340` (`gt5p_scene_23340`) and sparse 16B gather `0x1105C..0x110DC`
-(`gt5p_scene_gather_1105c`, `src/gt5p_native_scene.c` + `spu_mfc_blocking_xfer_fast` /
-`spu_mfc_sparse_get16_batch` in `runtime/spu/spu_channels.c`; both default on, `GT5P_NATIVE_SCENE_DMA=0`
-and `GT5P_NATIVE_SCENE_GATHER=0` roll back; 01.04 only, never mapped to 2.11).**
+**Native scene-producer DMA and sparse 16B gather (`src/gt5p_native_scene.c` +
+`spu_mfc_blocking_xfer_fast` / `spu_mfc_sparse_get16_batch` in `runtime/spu/spu_channels.c`; both
+default on, `GT5P_NATIVE_SCENE_DMA=0` and `GT5P_NATIVE_SCENE_GATHER=0` roll back; ported to both
+01.04 and 02.11):**
+- **Target mapping (measured from private 01.04 and 02.11 `EMAIN.ELF`):**
+  - **01.04 (`b0173BF00`, 144,288 B):** `0x23340` (`gt5p_scene_23340`, issue `0x23370`, `RET`) and
+    `0x1105C..0x110DC` (`gt5p_scene_gather_1105c`, tag LS `0x273A0`, issue `0x110A8`, resume `0x110B8`,
+    exit `0x110DC`).
+  - **02.11 (`b01599C80`, 146,080 B):** `0x238F0` (`gt5p_scene_238f0`, issue `0x23920`, `RET`; **100%
+    byte-identical** to 01.04 `0x23340` across `+00..+44`) and `0x11114..0x11194`
+    (`gt5p_scene_gather_11114`, tag LS `0x27AA0`, issue `0x11160`, resume `0x11170`, exit `0x11194`;
+    **33/34 words byte-identical** to 01.04 `0x1105C`, only differing word is `+0x18` `lqr r3` tag LS
+    relocation `0x273A0 -> 0x27AA0`). Shared runtime/renderer changes (`SPU_WRCH_INLINE`,
+    `RSX_FRAME_COPY_EARLY`, `RSX_REPLAY_SPLIT`, `GT5P_FEW_CPUS`, `GT5P_FLIP_INTERVAL`, `SPU_IB_DIRECT`
+    on `<=4` CPUs) apply to both 01.04 and 02.11; only `ppu_native_hooks` (off by default) and
+    `b0196FF40` experimental car-batch/skin hooks (off by default) remain 01.04-only.
 - **Contracts closed:** exact externally observable ordering (`int_enable=0`, latch `mfc_*` + `pc`,
   clear `mfc->tag_completed &= ~mask`, copy + overlay/lockguard/coherence/`g_spu_put_hook`, then set
   `tag_completed |= mask`, `mfc_tag_mask`/`mfc_tag_status`, then `int_enable=1`); `list_stall_mask`
   guard; full dispatcher/diagnostic guards (`g_spu_fast`, `g_yz_lockstep_on`, `g_spu_tlc_fast`,
   `g_spu_stack_reset_n`, `g_pm_flow_ctx`, `ctx->irq_saved`, `g_spu_task_any`, `spu_dma_diag()`,
-  `spu_rd_diag_on()`, `g_ps3_geotrace`); race-free `_InterlockedExchange` config init; `0x1105C`
+  `spu_rd_diag_on()`, `g_ps3_geotrace`); race-free `_InterlockedExchange` config init; gather
   non-aliasing, `resident_code`, overlay-EA, and **per-element `(ctx->event_status & ctx->event_mask)`
-  IRQ resume at `0x110B8`** (when an enabled event is pending after element `k`, `spu_mfc_sparse_get16_batch`
-  reconstructs exact guest state for `0x110B8` and returns `2` -> hook returns `-1`, bouncing through the
-  trampoline so the real dispatcher delivers the IRQ at `srr0 = 0x110B8` and resumes the lifted loop for
-  remaining elements; guarding `0x1105C` to `event_mask == 0` yielded `0 / 193,822` live hits in
-  `m83-gather-elig` because `w6` runs with `event_mask != 0`).
+  IRQ resume at `resume_pc` (`0x110B8` / `0x11170`)** (when an enabled event is pending after element
+  `k`, `spu_mfc_sparse_get16_batch` reconstructs full 128-GPR guest state for `resume_pc` and returns
+  `2` -> hook returns `-1`, bouncing through the trampoline so the real dispatcher delivers the IRQ at
+  `srr0 = resume_pc` and resumes the lifted loop for remaining elements; guarding gather to
+  `event_mask == 0` yielded `0 / 193,822` live hits in `m83-gather-elig` because `w6` runs with
+  `event_mask != 0`).
 - **Real-production differential test (`scripts/test/native_scene_dma.py`):** compiles and links the
   actual `spu_channels.c`, `spu_coherency.c`, `spu_drain.c`, `gt5p_native_scene.c`, and real lifted
-  `b0173BF00 0x23340..0x23380` & `0x1105C..0x110F8`. Passes: `0x23340` `500` randomized GET/PUT states
-  (incl. hook-time ordering, real peer `SPU_EVENT_LR` coherence, real overlay eviction) + `15` unchanged-state
-  fallbacks + `3` real IRQ/tail checks; `0x1105C` `200` randomized bitmask states + `4` unchanged-state
-  (ctx + full 256 KB LS) fallbacks + `2` real IRQ-mutation checks (entry `srr0=0x1106C` and mid-batch
-  per-element resume `srr0=0x110B8` where the handler mutates element #1 in guest RAM to `0xA5`).
+  bodies for both **01.04 (`b0173BF00 0x23340` & `0x1105C`)** and **02.11 (`--v211-elf`, `b01599C80
+  0x238F0` & `0x11114`)**. Passes both targets: DMA `500` randomized GET/PUT states (incl. hook-time
+  ordering, real peer `SPU_EVENT_LR` coherence, real overlay eviction) + `15` unchanged-state
+  fallbacks + `3` real IRQ/tail checks; gather `200` randomized bitmask states + `4` unchanged-state
+  (ctx + full 256 KB LS) fallbacks + `5` real IRQ-mutation checks (entry IRQ, `w=0`/`w=5` first-element
+  `ie=0` IRQ, and 2 deterministic mid-batch IRQ cases starting with `event_status=0, int_enable=1`:
+  after element #2 in `w=0` (`done_before=16`) and after element #4 across `w=0 -> w=2` (`done_before=48`),
+  verifying all 128 GPRs + MFC/event/control state at handler entry and mutated `0xA5` final LS).
 - **Live hit/bail coverage (`m82-stats`, `GT5P_SCENE_STATS=1`, exe `58322D4B9A234A91`):** `0x23340`:
   **46,137,344 hits, 0 bails (100%)**; `0x1105C`: **172,669 hits, 0 bails (100%)**, `3,987,649` 16B
   elements gathered (mean `23.1` elements/call).
@@ -1282,11 +1298,12 @@ and `GT5P_NATIVE_SCENE_GATHER=0` roll back; 01.04 only, never mapped to 2.11).**
     `4.28 -> 4.27` cores.
   - **4 physical cores / 4 threads Monza (`GT5P_CPU_MASK=55`, 30 s):** `m85-4c4t-0` `36.0 FPS` (`1,725`
     draws/f) vs `m85-4c4t-1b` `23.5 FPS` (`1,925` draws/f, `5.66 ms` walker preemption). Follow-up on
-    final `631d5838` exe `A7D0F9E0B4E592CA` (`m87`): `s0a (0,0)` `22.4 FPS` (med `38.8 ms`, `s0b` missed
+    `631d5838` exe `A7D0F9E0B4E592CA` (`m87`): `s0a (0,0)` `22.4 FPS` (med `38.8 ms`, `s0b` missed
     `MusicDecode`) vs `s1a/s1b (1,1)` `22.5 / 29.5 FPS` (med `37.1 / 25.4 ms`), alongside `m86-4c4t-b0`
-    `27.3 / 29.2 FPS` (`1,1`). No low-core regression from `0x23340` + `0x1105C`; `55` remains
-    oversubscribed/noisy (`3.76-3.82 / 4.00` cores pegged) and slow-motion on 4 threads remains an
-    existing documented limitation.
+    `27.3 / 29.2 FPS` (`1,1`). Earlier low-core regression was not reproduced in this limited follow-up;
+    low-core performance remains uncertain (`55` is oversubscribed/noisy with `3.76-3.82 / 4.00` cores
+    pegged, and slow-motion on 4 threads remains an existing documented limitation; bounded 3-pair
+    interleaved check owed on the final source-fit build).
   - **Combined CPU-efficiency bundle (`m86`, same exe `9A3D9FA42E582ACF`, warm DXC, `B0` = new defaults
     `0x23340`+`0x1105C` vs `B1` = `B0 + SPU_IB_DIRECT=1 + GT5P_CAR_BATCH=1 + GT5P_NATIVE_FILL=1`):**
     - Monza (`6c/12t`, 2 pairs): `B0` `48.3 / 51.8` (`6.69 / 6.62` cores) vs `B1` `51.8 / 51.8`

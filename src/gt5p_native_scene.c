@@ -1,13 +1,16 @@
 /*
- * Native SPU hooks for the GT5 01.04 scene command producer (b0173BF00, workload 6).
+ * Native SPU hooks for the GT5 scene command producer (workload 6):
+ *   - 01.04 b0173BF00: 0x23340..0x23380 (DMA) and 0x1105C..0x110DC (sparse gather)
+ *   - 02.11 b01599C80: 0x238F0..0x23930 (DMA) and 0x11114..0x11194 (sparse gather)
  *
- * b0173BF00 0x23340..0x23380 is the blocking single-DMA helper called ~39,500 times
- * per Monza frame (80% of w6's GETs, 40% of its PUTs, mean ~65 bytes). In lifted
- * form each call pays four trampoline hops (brsl + bid spu_idisable + spu_indirect_branch
- * + bie SPU_RET), 14 one-instruction functions, and out-of-line MFC_Cmd / WrTagUpdate /
- * RdTagStat calls.
+ * The blocking single-DMA helper is called ~39,500 times per Monza frame
+ * (80% of w6's GETs, 40% of its PUTs, mean ~65 bytes). In lifted form each call
+ * pays four trampoline hops (brsl + bid spu_idisable + spu_indirect_branch +
+ * bie SPU_RET), 14 one-instruction functions, and out-of-line MFC_Cmd /
+ * WrTagUpdate / RdTagStat calls.
  *
- * GT5P_NATIVE_SCENE_DMA=0 rolls back to the lifted path (default on, 01.04 only).
+ * GT5P_NATIVE_SCENE_DMA=0 and GT5P_NATIVE_SCENE_GATHER=0 roll back to lifted
+ * (both default on for 01.04 and 02.11).
  */
 #include <stdlib.h>
 #include <stdint.h>
@@ -22,7 +25,7 @@ static volatile long long s_gat_hits, s_gat_bails, s_gat_elems;
 
 static void scene_stats_dump(void)
 {
-    fprintf(stderr, "[scene-native] 0x23340: hits=%lld bails=%lld; 0x1105C: hits=%lld bails=%lld elems=%lld\n",
+    fprintf(stderr, "[scene-native] dma: hits=%lld bails=%lld; gather: hits=%lld bails=%lld elems=%lld\n",
             s_dma_hits, s_dma_bails, s_gat_hits, s_gat_bails, s_gat_elems);
     fflush(stderr);
 }
@@ -52,9 +55,8 @@ static int scene_dma_enabled(void)
     return (int)v;
 }
 
-int gt5p_scene_23340(spu_context* ctx, int fused)
+static int scene_dma_common(spu_context* ctx, uint32_t issue_pc)
 {
-    (void)fused;
     if (!scene_dma_enabled()) return 0;
 
     const uint32_t lsa  = ctx->gpr[3]._u32[0];
@@ -63,7 +65,7 @@ int gt5p_scene_23340(spu_context* ctx, int fused)
     const uint32_t tag  = ctx->gpr[6]._u32[0];
     const uint32_t cmd  = ctx->gpr[7]._u32[0];
 
-    if (!spu_mfc_blocking_xfer_fast(ctx, lsa, eal, size, tag, cmd, 0x23370u)) {
+    if (!spu_mfc_blocking_xfer_fast(ctx, lsa, eal, size, tag, cmd, issue_pc)) {
         if (__builtin_expect(scene_stats_enabled(), 0)) _InterlockedIncrement64(&s_dma_bails);
         return 0;
     }
@@ -86,12 +88,28 @@ int gt5p_scene_23340(spu_context* ctx, int fused)
     return 1;
 }
 
+/* 01.04 b0173BF00 0x23340 (wrch $MFC_Cmd at 0x23370) */
+int gt5p_scene_23340(spu_context* ctx, int fused)
+{
+    (void)fused;
+    return scene_dma_common(ctx, 0x23370u);
+}
+
+/* 02.11 b01599C80 0x238F0 (wrch $MFC_Cmd at 0x23920; byte-identical to 01.04 0x23340) */
+int gt5p_scene_238f0(spu_context* ctx, int fused)
+{
+    (void)fused;
+    return scene_dma_common(ctx, 0x23920u);
+}
+
 /*
- * b0173BF00 0x1105C..0x110DC: sparse 192-slot 16-byte constant/matrix gather.
+ * Sparse 192-slot 16-byte constant/matrix gather:
+ *   - 01.04 b0173BF00 0x1105C..0x110DC (tag @ LS 0x273A0, issue 0x110A8, resume 0x110B8)
+ *   - 02.11 b01599C80 0x11114..0x11194 (tag @ LS 0x27AA0, issue 0x11160, resume 0x11170)
  * Walks 6 big-endian 32-bit bitmask words at LS[r80..r80+24), issuing a 16-byte
  * MFC_GET_CMD from sequential EA (r7 += 16) into LS[r82 + slot*16] for each set bit.
  *
- * GT5P_NATIVE_SCENE_GATHER=0 rolls back to the lifted path (default on, 01.04 only).
+ * GT5P_NATIVE_SCENE_GATHER=0 rolls back to the lifted path (default on).
  */
 static volatile long s_scene_gather_on = -1;
 
@@ -106,9 +124,9 @@ static int scene_gather_enabled(void)
     return (int)v;
 }
 
-int gt5p_scene_gather_1105c(spu_context* ctx, int fused)
+static int scene_gather_common(spu_context* ctx, uint32_t tag_lsa,
+                               uint32_t issue_pc, uint32_t resume_pc)
 {
-    (void)fused;
     if (!scene_gather_enabled()) return 0;
 
     /* Guard that r10 == r80 + 24, r9 == 0, r11 == 64 (MFC_GET_CMD), r12 == 16 */
@@ -123,7 +141,8 @@ int gt5p_scene_gather_1105c(spu_context* ctx, int fused)
     const uint32_t ea_start = ctx->gpr[7]._u32[0];
     uint32_t count = 0;
 
-    const int rc = spu_mfc_sparse_get16_batch(ctx, mask_lsa, dst_base, ea_start, 0x273A0u, 0x110A8u, &count);
+    const int rc = spu_mfc_sparse_get16_batch(ctx, mask_lsa, dst_base, ea_start,
+                                              tag_lsa, issue_pc, resume_pc, &count);
     if (!rc) {
         if (__builtin_expect(scene_stats_enabled(), 0)) _InterlockedIncrement64(&s_gat_bails);
         return 0;
@@ -133,8 +152,8 @@ int gt5p_scene_gather_1105c(spu_context* ctx, int fused)
         _InterlockedExchangeAdd64(&s_gat_elems, (long long)count);
     }
     if (rc == 2) {
-        /* Interrupted at per-element boundary: ctx->pc == 0x110B8u and registers
-         * are reconstructed for 0x110B8; trampoline delivers IRQ then resumes lifted. */
+        /* Interrupted at per-element boundary: ctx->pc == resume_pc and registers
+         * are reconstructed for resume_pc; trampoline delivers IRQ then resumes lifted. */
         return -1;
     }
 
@@ -145,4 +164,16 @@ int gt5p_scene_gather_1105c(spu_context* ctx, int fused)
         ctx->gpr[9]._u32[w]  += 192u;
     }
     return 1;
+}
+
+int gt5p_scene_gather_1105c(spu_context* ctx, int fused)
+{
+    (void)fused;
+    return scene_gather_common(ctx, 0x273A0u, 0x110A8u, 0x110B8u);
+}
+
+int gt5p_scene_gather_11114(spu_context* ctx, int fused)
+{
+    (void)fused;
+    return scene_gather_common(ctx, 0x27AA0u, 0x11160u, 0x11170u);
 }
