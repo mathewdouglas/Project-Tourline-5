@@ -1281,9 +1281,27 @@ and `GT5P_NATIVE_SCENE_GATHER=0` roll back; 01.04 only, never mapped to 2.11).**
   - **Rome (60 s):** `59.3 -> 59.8 FPS (+0.5 FPS)`, p99 `21.4 -> 19.4 ms (-2.0 ms)`, late `2.2% -> 0.7%`,
     `4.28 -> 4.27` cores.
   - **4 physical cores / 4 threads Monza (`GT5P_CPU_MASK=55`, 30 s):** `m85-4c4t-0` `36.0 FPS` (`1,725`
-    draws/f, `walk 10.60 ms / 9.83 CPU`) vs `m85-4c4t-1b` `23.5 FPS` (`1,925` draws/f, `walk 16.18 ms /
-    10.52 CPU`, `5.66 ms` walker preemption; `m85-4c4t-1` missed `MusicDecode`). Inconclusive on a single
-    oversubscribed pair (`3.81/4.00` cores pegged).
+    draws/f) vs `m85-4c4t-1b` `23.5 FPS` (`1,925` draws/f, `5.66 ms` walker preemption). Follow-up on
+    final `631d5838` exe `A7D0F9E0B4E592CA` (`m87`): `s0a (0,0)` `22.4 FPS` (med `38.8 ms`, `s0b` missed
+    `MusicDecode`) vs `s1a/s1b (1,1)` `22.5 / 29.5 FPS` (med `37.1 / 25.4 ms`), alongside `m86-4c4t-b0`
+    `27.3 / 29.2 FPS` (`1,1`). No low-core regression from `0x23340` + `0x1105C`; `55` remains
+    oversubscribed/noisy (`3.76-3.82 / 4.00` cores pegged) and slow-motion on 4 threads remains an
+    existing documented limitation.
+  - **Combined CPU-efficiency bundle (`m86`, same exe `9A3D9FA42E582ACF`, warm DXC, `B0` = new defaults
+    `0x23340`+`0x1105C` vs `B1` = `B0 + SPU_IB_DIRECT=1 + GT5P_CAR_BATCH=1 + GT5P_NATIVE_FILL=1`):**
+    - Monza (`6c/12t`, 2 pairs): `B0` `48.3 / 51.8` (`6.69 / 6.62` cores) vs `B1` `51.8 / 51.8`
+      (`6.58 / 6.62` cores) — flat.
+    - HSR (`6c/12t`, 2 pairs, capped `59.9 FPS`): `B0` `4.615` cores (`77.0 ms CPU/f`) vs `B1` `4.560`
+      cores (`76.1 ms CPU/f`, `-1.2%`, noise).
+    - Car list (`6c/12t`, 1 pair, capped `59.8 FPS`): `B0` `5.14` cores vs `B1` `5.04` cores (`-1.9%`).
+    - 4c/4t Monza (`GT5P_CPU_MASK=55`, 2 pairs; `SPU_IB_DIRECT` already auto-on in `B0`): `B0`
+      `27.3 / 29.2` (`28.25 FPS`) vs `B1` `26.8 / 27.1` (`26.95 FPS`, `-1.3 FPS`).
+    - **Decision:** Keep `SPU_IB_DIRECT` (desktop off / `<=4` CPUs on), `GT5P_CAR_BATCH=0`, and
+      `GT5P_NATIVE_FILL=0` off by default for `0.3.4`; excluded unresolved-contract switches
+      (`GT5P_NATIVE_IRQ_SERVICE`/`DEFER`, `GT5P_PPU_MEMMOVE`, `GT5P_NATIVE_SKIN`) remain off.
+  - **Final-source build (`2f595bf` + runtime `631d5838`, `A7D0F9E0B4E592CA`):** `m87-monza-smoke`
+    `50.4 FPS` (med `17.8 ms`, late `30.3%`, `6.61` cores); `2 function(s) the profile no longer fits`
+    from `631d5838`'s cold IRQ-branch edit — refresh PGO once before final `0.3.4` release packaging.
   - **HUD game-clock check:** `PrintWindow` captured 221-byte blank PNGs while the session display was
     locked/asleep; explicit HUD timer-interval verification remains owed once the desktop is awake.
 - **Older stale-PGO A/Bs (`m80`, `m81`, `m82`):** retained in `scratch/pv/` as pre-PGO evidence (`m80`
