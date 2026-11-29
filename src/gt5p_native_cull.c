@@ -600,24 +600,27 @@ static int nc_pack(spu_context* ctx, const uint8_t* keep, uint32_t ntri, int cov
 }
 
 /* What a car-body kernel does when an SPU interrupt is pending (enabled and an event
- * raised) at its entry. DMA completes at once here, so the tag-update event usually is:
- * with the plain check the 0xF970 kernel ran for under 1% of its calls on the car list.
+ * raised) at its entry. Measured (GT5P_NATIVE_IRQ_STATS=1, car list): the pending event is
+ * always a stall-and-notify (0x2) that the runtime holds for SPU_SN_DEFER drain hops (GT5
+ * default 4), so the lifted code takes it at its own fourth hop, a few loop iterations
+ * into the work; with the plain check the 0xF970 kernel ran for under 1% of its calls.
  *
- *  - default: decline; the lifted code runs and takes the interrupt at its first hop.
- *  - GT5P_NATIVE_IRQ_SERVICE=1 (experimental, off): leave through a hop at the kernel's own
- *    entry (ctx->pc = entry, return -1: the hook takes the trampoline, as a guest branch to
- *    that address would). The runtime delivers the interrupt there through its normal path
- *    (handler, acknowledgement, iret with SRR0 = the entry), and the kernel runs natively
- *    when it is entered again. The interrupt is taken one instruction boundary earlier than
- *    the lifted code would take it (at the entry rather than its first internal hop); no
- *    work is reordered after it. If the interrupt is still pending on that re-entry, the
- *    kernel declines (no loop).
+ *  - default: decline; the lifted code runs and takes the interrupt at its fourth hop.
+ *  - GT5P_NATIVE_IRQ_SERVICE=1 (experimental, off): leave through hops at the kernel's own
+ *    entry (ctx->pc = entry, return -1: a branch to itself through the trampoline), up to
+ *    8, while the runtime holds the interrupt; its normal path delivers it there (handler,
+ *    register save, SRR0 = the entry). Run natively once re-entered with nothing pending.
+ *    NOT the original timing: the hops consume the hold without the guest work that
+ *    normally runs during it, so that work moves from before the handler to after it.
+ *    Opt-in; handler/kernel commutation is not established.
  *  - GT5P_NATIVE_IRQ_DEFER=1 (experimental, off): run anyway and let the interrupt be taken
- *    at the next hop after the kernel. This moves the handler after the kernel's work;
- *    whether the manager's handler is unaffected by that has not been established.
+ *    at the next hop after the kernel (the handler moves after all of its work). Not
+ *    established either.
  *
- * GT5P_NATIVE_IRQ_STATS=1: every ~10 s, service requests, re-entries with the interrupt
- * handled, re-entries still pending (declined), deferrals ([native-irq]). */
+ * GT5P_NATIVE_IRQ_STATS=1: every ~10 s, service requests and hops, re-entries by outcome
+ * (clear after an observed take on this thread, clear without one, a new event pending,
+ * never delivered), deferrals, and the pending event bits ([native-irq]). The take count is
+ * per host thread; it does not identify the context or the event. */
 static int g_nc_irq_mode = -1, g_nc_irq_stats;        /* 0 decline, 1 service, 2 defer */
 static NC_TLS const spu_context* t_svc_ctx;
 static NC_TLS uint32_t t_svc_pc;
@@ -644,10 +647,10 @@ static void nc_irq_note(int i)
     for (int k = 0; k < 8; k++) v[k] = __atomic_exchange_n(&s_irq_n[k], 0, __ATOMIC_RELAXED);
     for (int k = 0; k < 4; k++) b[k] = __atomic_exchange_n(&s_irq_bits[k], 0, __ATOMIC_RELAXED);
     fprintf(stderr, "[native-irq] %lld service requests (+%lld further hops while the runtime held the interrupt); "
-            "re-entered: %lld delivered and clear (native), "
+            "re-entered: %lld clear after a take on this thread (native), %lld clear without one (native), "
             "%lld delivered with a new event pending (declined), %lld not delivered after 8 hops (declined); %lld deferred; "
             "pending at entry: %lld tag update only, %lld stall-notify only, %lld other, %lld mixed%c",
-            v[0], v[5], v[1], v[4], v[2], v[3], b[0], b[1], b[2], b[3], 10);
+            v[0], v[5], v[1], v[6], v[4], v[2], v[3], b[0], b[1], b[2], b[3], 10);
 }
 /* 0: run the kernel; 1: decline (the lifted code runs); -1: leave through a hop at entry. */
 static inline int nc_irq_gate(spu_context* ctx, uint32_t entry)
@@ -655,7 +658,7 @@ static inline int nc_irq_gate(spu_context* ctx, uint32_t entry)
     const int pending = ctx->int_enable && (ctx->event_status & ctx->event_mask);
     if (__builtin_expect(t_svc_ctx == ctx, 0) && t_svc_pc == entry) {     /* the re-entry after a service hop */
         const int delivered = g_spu_irq_takes != t_svc_takes;
-        if (!pending) { t_svc_ctx = NULL; nc_irq_note(1); return 0; }
+        if (!pending) { t_svc_ctx = NULL; nc_irq_note(delivered ? 1 : 6); return 0; }
         /* Not delivered yet: the runtime holds a stall-notify interrupt for a few drain
          * hops (SPU_SN_DEFER, GT5 default 4); each hop here counts one down, as the lifted
          * code's own hops would. Ask again, up to 8 hops, so it is delivered before any
@@ -1376,3 +1379,6 @@ int gt5p_carbatch_ad30(spu_context* ctx, int fused)
     }
     return 1;
 }
+
+/* The vertex skinning routine (0xC740 / 0xC760); see that file. */
+#include "gt5p_native_skin.c"

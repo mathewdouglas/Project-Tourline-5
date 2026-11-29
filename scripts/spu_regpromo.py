@@ -229,6 +229,18 @@ def strip(lines):
     return out
 
 
+IB_MARK = "/* spu_ib_direct */"
+IB_PATCHED = re.compile(r"\{ const uint32_t _ibt = ctx->gpr\[(\d+)\]\._u32\[0\] & 0x3FFFCu; .*? "
+                        r"g_spu_trampoline_fn = spu_indirect_branch; return; \} " + re.escape(IB_MARK))
+
+
+def without_ib_direct(text):
+    """The text as it was before spu_ib_direct.py (its --restore transformation)."""
+    return "\n".join(IB_PATCHED.sub(lambda m: f"ctx->pc = ctx->gpr[{m.group(1)}]._u32[0]; "
+                                             "g_spu_trampoline_fn = spu_indirect_branch; return;", l)
+                     if IB_MARK in l else l for l in text.split("\n"))
+
+
 def main():
     mode = sys.argv[1] if len(sys.argv) > 1 else ""
     want = {image: [int(b, 16) for b in blocks] for image, blocks in target.TARGET.get("spu_regpromo", [])}
@@ -256,7 +268,12 @@ def main():
         if any("not found" in r or "skipped" in r for r in report):
             bad += 1
         if mode == "--check":
-            print(f"  {image}: {'patched' if new == text else 'needs patching'}")
+            # spu_ib_direct.py runs after this step and rewrites computed-branch tails,
+            # including inside the promoted copies: compare with those rewrites undone, so
+            # the check validates this step's output in the post-lift order.
+            base = without_ib_direct(text)
+            new_base, _ = patch_image(image, want[image], base) if base != text else (new, None)
+            print(f"  {image}: {'patched' if new_base == base else 'needs patching'}")
             continue
         if new != text:
             src.write_text(new, encoding="utf-8", newline="\n")

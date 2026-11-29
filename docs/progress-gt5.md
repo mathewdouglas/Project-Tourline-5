@@ -833,13 +833,16 @@ Live, car list (`m61-svc1`):
 - all 347,965 requests a 5 s window were delivered after exactly 3 further hops (4 in all, matching
   `SPU_SN_DEFER`) and re-entered clear;
 - `0xF970` ran natively for 100% of calls;
-- interrupts taken: 205,542 a 5 s window, against 203,000-204,000 with the switch off, so the
-  aggregate shows none lost or doubled.
+- interrupts taken: 205,542 a 5 s window, against 203,000-204,000 with the switch off. Aggregate
+  counts cannot show that no event was lost or duplicated (that inference is withdrawn); the take
+  counter is per host thread and does not identify the context or the event.
 
 **What this does and does not establish.**
-- The interrupt is delivered by the runtime's own mechanism, after the runtime's own hop count,
-  before any of the kernel's work, instead of after a few loop iterations. The handler therefore
-  runs a little earlier relative to the kernel; nothing is moved after it.
+- The interrupt is delivered by the runtime's own mechanism, but the self-branch hops consume the
+  hold without the guest work that normally runs during it. So the kernel's first iterations move
+  from before the handler to after it: a reordering, not the original timing (immediate delivery
+  froze GT5 before). The preferred route is to keep the original delivery boundary: run the lifted
+  prefix to its hop and handler, and continue natively from the post-handler state.
 - Not established: the handler's LS read/write sets against the kernels' ranges, and per-event
   (rather than aggregate) delivery accounting under scheduled mid-kernel events. The offline
   benches have no handler.
