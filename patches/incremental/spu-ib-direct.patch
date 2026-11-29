@@ -1,0 +1,90 @@
+diff --git a/runtime/spu/spu_channels.c b/runtime/spu/spu_channels.c
+index 768a8f6c..bb90fc1a 100644
+--- a/runtime/spu/spu_channels.c
++++ b/runtime/spu/spu_channels.c
+@@ -1886,6 +1886,26 @@ void spu_check_stack_reset(spu_context* ctx, void (*fn)(spu_context*))
+  * registered under its own real image id instead of the id-0 wildcard, so a
+  * dormant co-resident task can no longer shadow the one the policy launched. */
+ #define SPU_TASK_ENTRY_MAX 16
++/* spu_ib_direct_ok (spu_context.h): spu_indirect_branch's fast path is off
++ * once any taskset task is registered, and so is the direct one. */
++volatile int g_spu_task_any = 0;
++int g_spu_ib_direct = -1;
++/* SPU_IB_DIRECT=1, and none of the diagnostics spu_indirect_branch's fast
++ * path stands aside for (they need every indirect branch to reach it). */
++int spu_ib_direct_init(void)
++{
++    const char* e = getenv("SPU_IB_DIRECT");
++    int on = e && e[0] == '1';
++    static const char* const diag[] = { "SPU_IBCOV", "SPU_POLLTRACE", "YDKJ_POLTRACE", "SPU_JOBTRACE",
++        "LBP_HLE_JOBDONE", "SPU_JOBEXEC", "YDKJ_CRI_CHAIN", "SPU_IRQTRACE", "SPU_IB_SLOW",
++        "SPU_IBHIST", "SPU_INTERP_OVL", "SPU_PCHIST" };
++    for (unsigned i = 0; on && i < sizeof diag / sizeof diag[0]; i++) if (getenv(diag[i])) on = 0;
++    const char* lb = getenv("SPU_BI_LOWBITS");
++    if (lb && lb[0] == '1') on = 0;
++    if (on) fprintf(stderr, "[spu] SPU_IB_DIRECT=1: patched computed branches jump straight to their targets\n");
++    g_spu_ib_direct = on;
++    return on;
++}
+ static struct { uint32_t entry; int image_id; } s_task_entry[SPU_TASK_ENTRY_MAX];
+ static int s_task_entry_count = 0;
+ void spu_taskset_register_task_entry(uint32_t entry, int image_id)
+@@ -1894,6 +1914,7 @@ void spu_taskset_register_task_entry(uint32_t entry, int image_id)
+         s_task_entry[s_task_entry_count].entry = entry & SPU_LS_MASK;
+         s_task_entry[s_task_entry_count].image_id = image_id;
+         s_task_entry_count++;
++        g_spu_task_any = 1;
+     }
+ }
+ static int spu_taskset_task_image(uint32_t entry)
+@@ -1913,6 +1934,7 @@ void spu_taskset_register_task_elf(uint32_t elf_ea, int image_id, int policy_ima
+         s_task_elf[s_task_elf_count].elf_ea = elf_ea & ~7u;
+         s_task_elf[s_task_elf_count].image_id = image_id;
+         s_task_elf[s_task_elf_count++].policy_image_id = policy_image_id;
++        g_spu_task_any = 1;
+     }
+ }
+ static int spu_taskset_resident_image(const spu_context* ctx)
+diff --git a/runtime/spu/spu_context.h b/runtime/spu/spu_context.h
+index e8211b31..0186e865 100644
+--- a/runtime/spu/spu_context.h
++++ b/runtime/spu/spu_context.h
+@@ -885,6 +885,38 @@ static inline void spu_drain_call(spu_context* ctx, uint32_t return_pc)
+     }
+     spu_drain_call_impl(ctx, return_pc);
+ }
++/* SPU_IB_DIRECT=1 (off by default until measured): computed branches that
++ * scripts/spu_ib_direct.py rewrote (`switch` over the function entries the
++ * body loads with ila near the branch) jump straight to the target instead
++ * of returning to the drain loop for spu_indirect_branch. This is that
++ * function's fast path, done in place: same conditions, and no pending
++ * interrupt (the drain takes one at every hop), the target in the same
++ * resident code span as the branch (so the body that owns it is this one),
++ * and the same side effects (resident_task below the taskset range, the
++ * recent-pc ring). Anything else takes the trampoline as before. */
++extern int g_spu_ib_direct;            /* -1 until read, then 0/1 (spu_channels.c) */
++extern volatile int g_spu_task_any;    /* a taskset task ELF or entry was registered */
++int spu_ib_direct_init(void);
++static inline int spu_ib_direct_ok(spu_context* ctx, uint32_t site, uint32_t target)
++{
++    int on = g_spu_ib_direct;
++    if (__builtin_expect(on < 0, 0)) on = spu_ib_direct_init();
++    if (!on || !g_spu_fast || g_yz_lockstep_on || g_spu_tlc_fast <= 0 || g_spu_stack_reset_n ||
++        g_pm_flow_ctx == (void*)ctx || ctx->irq_saved || g_spu_task_any ||
++        (ctx->int_enable && (ctx->event_status & ctx->event_mask)))
++        return 0;
++    for (unsigned s = 0; s < 4; ++s) {
++        const uint32_t lo = ctx->resident_code[s].lsa, n = ctx->resident_code[s].size;
++        if (ctx->resident_code[s].image_id && site - lo < n) {
++            if (target - lo >= n) return 0;
++            if (target < 0x3000u) ctx->resident_task = 0;   /* SPU_TASKSET_TASK_LO */
++            g_spu_recent[g_spu_recent_n++ & 255] = target;
++            ctx->steps++;
++            return 1;
++        }
++    }
++    return 0;
++}
+ /* SPU_PCHIST=1: bucket SPU execution by the GPU module's own symbols.
+  *
+  * SPU_VRAMPC showed 3.7M VRAM writes from Host2Local_Body and ZERO from

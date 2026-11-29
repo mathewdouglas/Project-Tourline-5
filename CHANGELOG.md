@@ -13,7 +13,7 @@ Work in progress.
 - **Diagnostics:** replay-stage profile (`RSX_REPLAYPROF=1`), a Monza full-field benchmark (`scripts/test/gt5boot.ps1 -Monza`) and PGO route, and `GT5P_CPU_MASK=<hex>` to run on fewer CPUs.
 
 ### Fixed
-- **PCs with four CPU threads stopped at the opening movie:** guest thread priorities are no longer mapped there (`GT5P_FEW_CPUS=0` old). Races on such PCs still run below real speed.
+- **PCs with four CPU threads stopped at the opening movie:** guest thread priorities are no longer mapped there (`GT5P_FEW_CPUS=0` old). Such PCs also take a cheaper path for the SPU code's computed branches (`SPU_IB_DIRECT`; about +10% in a full-field race on four threads). Races there still run below real speed.
 
 ### Changed
 - **Full-field races:** the GPU starts copying a frame's geometry and constants while its draws are still being recorded (`RSX_FRAME_COPY_EARLY=0` old), and starts drawing the first half of the frame while the second is recorded (`RSX_REPLAY_SPLIT=0` old); Monza about +1.5 FPS, the wait for the GPU down from about 4 ms to 0.6 ms a frame.

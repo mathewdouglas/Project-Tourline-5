@@ -78,7 +78,12 @@ start (`RSX_FRAME_COPY_EARLY`, on; `=0` old): the walker's wait for the GPU halv
 not pace by flip status): 30 fps, race clock real time. The replay also submits mid-frame, at the
 first target switch past half the draws (`RSX_REPLAY_SPLIT`, on; `=0` old): GPU wait 1.5 -> 0.6 ms,
 +0.7 FPS at Monza; the walker now mostly waits on the game's SPU work (one lane at 82%, car body
-`b0196FF40`). `RSX_VTXCACHE_WRITE_WATCH=1` measured slower (upload 2.5 -> 4.9 ms), stays off. With four logical CPUs or fewer guest
+`b0196FF40`). `RSX_VTXCACHE_WRITE_WATCH=1` measured slower (upload 2.5 -> 4.9 ms), stays off.
+The walker's idle time is the game's own serial chain (PPU frame build, then the car pass), not the
+walker: dropping all draws left Monza's FPS unchanged. Computed SPU branches can dispatch directly
+(`SPU_IB_DIRECT`, post-lift `scripts/spu_ib_direct.py`, required): render lanes -10% CPU, no FPS on 12
+threads, +8-12% on 4, so on only with four CPUs or fewer. The in-process sampler under-reads busy
+non-lane threads (game thread, walker); use cycle counts, not its per-thread tables. With four logical CPUs or fewer guest
 priorities are not mapped (`GT5P_FEW_CPUS=0` maps them): with the mapping, `GT5P_CPU_MASK=55`/`0F`
 stopped at the opening movie 9 of 9 times. A 4-thread race still runs at 0.85 speed (open).
 `RSX_VCB_RANGE` and `SPU_WRCH_INLINE` measured no gain and stay off; Low-end PC no longer lowers
@@ -2297,6 +2302,7 @@ Run Python through the repo's virtual environment: `.venv\Scripts\python`.
 | `scripts/spu_native_patch.py` | Post-SPU-lift patch, required: hooks native replacements (`src/gt5p_spu_native.c`) into lifted SPU blocks (`spu_native_hooks`); `GT5P_SPU_NATIVE=0` off, `=2` check |
 | `scripts/spu_regpromo.py` | Post-SPU-lift patch, after `spu_native_patch.py`: copies of hot lifted SPU functions with registers in locals (`spu_regpromo`); `GT5P_SPU_REGPROMO=0` off (default), `1` on, `2` check, `3` A/B; measured slower (Phase 44) |
 | `scripts/spu_region.py` | Post-SPU-lift patch, required, after `spu_regpromo.py`: merges listed loops of lifted SPU functions into one with registers as `__m128i` locals (`spu_regions`); `GT5P_SPU_REGION=1` default, `0` off, `3` A/B; Eiger frames 7.5-8% shorter (Phase 45) |
+| `scripts/spu_ib_direct.py` | Post-SPU-lift patch, required, after `spu_region.py`: computed branches in the job bodies dispatch straight to nearby `ila`-loaded entries (`switch`, trampoline fallback); runtime `SPU_IB_DIRECT=1` (on by default with 4 or fewer CPUs, `GT5P_FEW_CPUS`) |
 | `scripts/test/spu_loop_bench.py`, `scripts/diag/spu_capture_patch.py` | Offline timing and exact comparison of a lifted SPU routine on captured real states (`GT5P_SPU_CAPTURE`; Phase 45) |
 | `scripts/lift_spu_jobs.py` | Lift the policy module, the captured job images and the job bodies; writes `src/gen/spu_workloads_bcus98158.c` |
 | `scripts/soak.sh`, `soak.py`, `boot.py` | Repeated or single headless boots with a summary |

@@ -893,6 +893,11 @@ static void apply_env_defaults()
     if (few_cpus) fprintf(stderr, "[GT5P] %d logical CPUs: guest thread priorities not mapped (GT5P_FEW_CPUS=0 maps them)\n", ncpu);
     const struct { const char* name; const char* value; bool when; } defaults[] = {
         {"PS3_PPU_PRIO_SCHED",   few_cpus ? "0" : "2", true},
+        /* SPU_IB_DIRECT (runtime + post-lift scripts/spu_ib_direct.py): computed
+         * SPU branches jump straight to their target. Monza 2026-11-29: render lanes
+         * ~10% less CPU (0.34 cores); 4 threads 27.9 / 28.8 -> 30.0 / 32.3 FPS, the
+         * full 12 threads 49.6-49.7 -> 49.3-49.5. So on where CPUs are short. */
+        {"SPU_IB_DIRECT",        "1",                few_cpus},
         {"PS3_PPU_CORES",        "topo-ht",          true},
         {"PS3_PPU_PRIO_LOW",     "lowest",           gt5},
         {"PS3_PPU_PRIO_LOW_MAX", "2240",             gt5},

@@ -269,11 +269,17 @@ static int backend_pump(void)
  * called it. `scratch/maplook.py build/gt5p.map <log>` names the buckets; the
  * thread ids match the [hostthread] and [THREAD] lines. Lifted guest code is
  * in the executable, so a guest thread's buckets are func_XXXXXXXX names. */
+/* Per round: samples that failed, and where the raw instruction pointer was
+ * (the executable or a DLL) before any unwinding, for judging the sampler. */
+static unsigned s_sr_fail, s_sr_exe, s_sr_dll;
 static int sample_rip(HANDLE th, unsigned long long base, unsigned long long* rva)
 {
-    if (SuspendThread(th) == (DWORD)-1) return 0;
+    if (SuspendThread(th) == (DWORD)-1) { s_sr_fail++; return 0; }
     CONTEXT c; memset(&c, 0, sizeof c); c.ContextFlags = CONTEXT_FULL;
     BOOL ok = GetThreadContext(th, &c);
+    if (!ok) s_sr_fail++;
+    else if (c.Rip >= base && c.Rip < base + 0x10000000ull) s_sr_exe++;
+    else s_sr_dll++;
     unsigned long long tag = 0;
     /* GT5P_SAMPLE_DLL=1: keep a sample that lands in a DLL where it is
      * (module+offset) instead of unwinding to the executable: frames without
@@ -330,6 +336,38 @@ static DWORD s_samp_force_tid;
  * tid=w<wid>). Lanes of a pool take passes in turn, so no one thread holds a
  * workload's profile. */
 extern "C" volatile signed char g_spurs_tid_wid[4096];
+/* GT5P_SAMPLE_JITTER=1 (off by default): wait 0.6-1.4 ms between
+ * samples on a high-resolution timer instead of Sleep(1). Sleep(1) wakes on
+ * the 1 ms system tick (timeBeginPeriod(1)), the same tick that wakes the
+ * guest threads from their timed waits, so it caught them just woken and
+ * still in the wait stub: the game thread gFKsE sampled 96% in
+ * NtWaitForAlertByThreadId while its own cycle count (PS3_LWC_PROF) put it
+ * at 54% of a core (Monza, 2026-11-29). Measured: with either or both, the game
+ * thread and the walker still sampled mostly in their waits while their cycle
+ * counts put them at 45% and 60% of a core, so neither is the cause; kept
+ * opt-in. The sampler under-reads busy non-lane threads; see progress-gt5.md. */
+static void samp_wait(void)
+{
+    /* GT5P_SAMPLE_PRIO=1 (off by default): the sampler at time-critical priority,
+     * so it runs when a sample is due, not only when the busy threads have
+     * just left their CPUs (which put its samples in their waits). */
+    static thread_local int prio_set = 0;
+    if (!prio_set) {
+        prio_set = 1;
+        const char* e = getenv("GT5P_SAMPLE_PRIO");
+        if (e && e[0] == '1') SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL);
+    }
+    static int on = -1;
+    if (on < 0) { const char* e = getenv("GT5P_SAMPLE_JITTER"); on = e && e[0] == '1'; }
+    static thread_local HANDLE timer = nullptr;
+    if (on && !timer) timer = CreateWaitableTimerExW(nullptr, nullptr, 0x00000002 /* HIGH_RESOLUTION */, TIMER_ALL_ACCESS);
+    if (!on || !timer) { Sleep(1); return; }
+    static thread_local uint32_t x = 2463534242u ^ GetCurrentThreadId();
+    x ^= x << 13; x ^= x >> 17; x ^= x << 5;
+    LARGE_INTEGER due; due.QuadPart = -(LONGLONG)(6000 + x % 8000);   /* 100 ns units */
+    SetWaitableTimer(timer, &due, 0, nullptr, nullptr, FALSE);
+    WaitForSingleObject(timer, INFINITE);
+}
 static int s_samp_wid = -1;
 static struct { unsigned long long rva; unsigned n; } s_wid_b[4096];
 static unsigned s_wid_nb, s_wid_total, s_wid_seen[32];
@@ -343,7 +381,7 @@ static DWORD WINAPI sampler_thread(LPVOID p)
     int ns = 0, nprev = 0, round = 0;
     ULONGLONG t0 = GetTickCount64();
     for (;;) {
-        Sleep(1);
+        samp_wait();
         for (int i = 0; i < ns; i++) {
             unsigned long long rva;
             if (!sample_rip(s[i].h, base, &rva)) continue;
@@ -367,6 +405,8 @@ static DWORD WINAPI sampler_thread(LPVOID p)
             const double pct = 100.0 * (double)(thread_cpu_100ns(t->h) - t->cpu0) / 1e7 / secs;
             fprintf(stderr, "[ps-sample] round=%d tid=%lu cpu=%.0f%% %u samples, %u buckets, base 0x%llX\n",
                     round, (unsigned long)t->tid, pct, t->total, t->nb, base);
+            if (i == 0) { fprintf(stderr, "[ps-sample] round=%d raw: %u failed, %u in the executable, %u in DLLs\n",
+                                  round, s_sr_fail, s_sr_exe, s_sr_dll); s_sr_fail = s_sr_exe = s_sr_dll = 0; }
             static int s_ptop = -1;   /* GT5P_SAMPLE_TOP=<n>: buckets printed per thread (60) */
             if (s_ptop < 0) { const char* e = getenv("GT5P_SAMPLE_TOP"); s_ptop = e && atoi(e) > 0 ? atoi(e) : 60; }
             for (int r = 0; r < s_ptop; r++) {
@@ -506,7 +546,7 @@ static DWORD WINAPI sampler_all_thread(LPVOID)
     unsigned nbt[2] = { 0, 0 }, tot[2] = { 0, 0 }; int round = 0;
     ULONGLONG t0 = GetTickCount64(), tl = 0;
     for (;;) {
-        Sleep(1);
+        samp_wait();
         const ULONGLONG now = GetTickCount64();
         if (now - tl >= 250) {
             tl = now;

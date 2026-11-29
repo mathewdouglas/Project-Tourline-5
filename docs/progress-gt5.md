@@ -161,6 +161,48 @@ game's own work shorter: workload 4's pass, or the frame-build phase.
 - `GT5P_SPU_FMA=1` (FMA copies of the render bodies): Monza 49.8 / 48.6 -> 49.8 / 49.0 FPS. No gain;
   stays opt-in.
 
+### The game threads, and direct SPU branches (same day)
+
+**What the game threads do in the build phase.** Cycle-accurate (`QueryThreadCycleTime` from outside,
+`scratch/cyccpu.ps1`) and Windows' tick-charged times agree at Monza: `gFKsE` 45% of a core, `9qstY`
+46%, almost all user mode. The spin-waits are not it (`GT5P_SPIN_PROF=1`, `src/gt5p_spin.cpp`: a few
+hundred calls per 5 s, no measurable cycles). In the timeline `gFKsE` is blocked 55% of the window
+(`cond_wait` for the frame's user command) and makes ~240 workload kicks a frame; `9qstY` is in one
+long lwcond wait during workload 4's pass. Which game code they run could not be measured here:
+- The in-process sampler (`GT5P_SAMPLE`) under-reads busy non-lane threads badly: `gFKsE` 93-97% of
+  samples in `NtWaitForAlertByThreadId`, 2-4% in its own code, against 45% CPU; the walker 15% in its
+  own code against 60%. Sampling off the 1 ms tick (`GT5P_SAMPLE_JITTER=1`) and a time-critical
+  sampler (`GT5P_SAMPLE_PRIO=1`) did not change it; both stay opt-in, and `[ps-sample] round=N raw:`
+  now counts failed/executable/DLL samples. Lane tables look plausible; per-thread tables of the
+  game and walker threads should not be trusted. ETW (WPR) would answer it but needs an elevated
+  session.
+- `PS3_LWC_PROF=1` (runtime, `ppu_sysprx.cpp`): per-thread wall and cycles inside `sys_lwcond_wait`,
+  every 5 s. Its thread number is the runtime's `thread_id & 255`, which need not be the guest
+  thread number.
+- So the build phase is two PPU threads running game code half the time each; speeding it up needs
+  a profile that can see them (ETW) or call counting on the lifted PPU code.
+
+**Direct dispatch for computed SPU branches (`SPU_IB_DIRECT`, runtime + new required post-SPU-lift
+step `scripts/spu_ib_direct.py`).** `SPU_IBHIST=1` at Monza: ~17 million indirect branches a second,
+the top targets the car body's own blocks (`0x9500`, `0xBB18`, `0xC318`, `0xBAE0`, `0xBD98`, ...) and
+`0x2334C` in `b0173BF00`. The body closes its software-pipelined loops with `selb` between two `ila`
+constants and `bi` to the result (`0x9418`-`0x9500`), which the lifter emits as a return to the drain
+loop and a lookup. The script rewrites each such tail in the job bodies (1,245 of 2,087 sites have
+candidates) into a `switch` over the entries the body loads with `ila` within 0x800 bytes, falling
+back to the trampoline; the runtime guard `spu_ib_direct_ok` takes the direct path only under the
+same conditions as `spu_indirect_branch`'s fast path, with no interrupt pending, the target in the same
+resident code span, and the same side effects. `0x2334C` (entry into an unrolled run of one-instruction
+blocks, address computed) is not covered. This worktree's `generated/` is now its own copy (it was a
+junction to the deployed 0.3.3 lift).
+- Full CPU, Monza, three pairs: 49.6 / 49.7 / 49.7 -> 49.3 / 49.4 / 49.5 FPS; render lanes 39.1% ->
+  35.0% of a core each, process 6.45 -> 6.11 cores. The lanes' CPU is not the frame's limit: in a
+  traced frame they run ~13 ms and use about half of it, and the pass is started by an SPU write to
+  workload 4's ready count, not by the PPU.
+- 4 threads (`GT5P_CPU_MASK=55`), two pairs: 27.9 / 28.8 -> 30.0 / 32.3 FPS. On by default with four
+  logical CPUs or fewer (`src/main.cpp`, with `GT5P_FEW_CPUS`); with it, the 4-thread Monza run
+  reached 32.6 FPS with no switches set. `SPU_IB_DIRECT=0` off. Incremental:
+  `patches/incremental/spu-ib-direct.patch`.
+
 ### Still open
 
 - A 4-thread PC races in slow motion (0.85) and once froze at the car list. Next: `-Cpu` on `55` to see
