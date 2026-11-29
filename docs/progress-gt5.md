@@ -961,6 +961,85 @@ runtime counter, `SPURS_LANE_CYC` "w4 pass", times each pass from dispatch to it
 - Default off (`GT5P_NATIVE_SKIN=1` enables it). Open: the third variant (0xC778); 2.11's body
   (b017BD780) not checked; a fresh PGO profile was not made (no gain to claim).
 
+**Limits of the above (coordinator review, same day).** Parked off; not extended.
+- The resume path is not established equivalent in production. After a first post block,
+  `sk_block` exempts group 0's whole output slot from the change check, restores it as copied at
+  entry, and replays: a real handler's write to that slot after the pipeline's store would be
+  ignored and erased. The poke tests use a synthetic handler (clear the event, count a take), not the
+  job manager's. And the kernel rewinds to the saved entry state rather than continuing from the
+  post-handler state, so "bit-exact" holds for the offline harness, qualified by that read-set
+  argument and the handler's effects.
+- At Monza workload 4 is dispatched ~1.7-1.8 times per presented frame (`w4_pass_per_f`); the mean
+  pass (~4.2 ms) is one dispatch, not the frame's workload-4 critical tail (`w4_pass_ms_f`, ~7.3 ms a
+  frame, is the sum). A critical-path claim needs frame-linked release and completion, not a pass
+  average.
+- The skin hit and group counts in `scratch/ab_skin.py` total the whole log (the stats lines carry no
+  time), while the timing uses the interval union, so they are not aligned: do not project live
+  savings from them. The runtime's pass report exchanges the count and the sum separately while
+  lanes may report concurrently, so small differences in it are not precise.
+
+### Workload 4 re-attributed, and what removing SPU block transfers buys (measured; stopped)
+
+**Attribution fixes** (`scripts/diag/lanecomp.py`):
+- `--exe`: function extents from the exe's `.pdata`; it refuses a map whose timestamp is not the
+  exe's and prints the exe's hash. A sample inside an unwind range with no map symbol is
+  `unknown@`, outside every range `nounwind@` (labelled, not charged to the function before it).
+  Folded functions (~1,900 map addresses carry several names) are reported as alias groups.
+- `--wid 4`: the `GT5P_SAMPLE_WID` table (samples of whichever lane is running workload 4).
+- `--entries lo-hi`: every lifted body function with an LS start in a range, each by its own extent.
+- Bug fixed: a sampler header of another form (`tid=w4 cpu=lanes`, `raw:`) left `cur` on the thread
+  before it, so the workload table's samples were charged to that thread.
+- The earlier cluster-B figures cannot be re-resolved: their exe and map were overwritten by later
+  builds (the new check would refuse them).
+
+**Capture** (`m66-prof`, default policy: skin, interrupt service and deferral off; exe sha256
+`1bef9cc11f9d7e76`, commit a392651, copied with its map to `scratch/prof/m66/`; Monza race rounds
+14-15, `GT5P_SAMPLE=8 GT5P_SAMPLE_GRAIN=16 GT5P_SAMPLE_WID=4`), workload 4:
+
+| Class | Share |
+|---|---|
+| Dispatch: `spu_indirect_branch` 13.4%, `spu_drain_call_impl` 8.9%, `spu_ib_direct_ok` 1.3% | 23.7% |
+| Lifted body | 22.3% |
+| DMA and copies (`mfc_do_transfer` 11.6%, `spu_rdch` 5.5%, `spu_wrch` 1.9%) | 19.0% |
+| Native kernels | 12.2% |
+| Interrupt path (`spu_irq_regs_maybe_restore` 5.6%, `spu_smc_microstep` 3.7%) and other | 12.3% |
+| Lock line | 6.9% |
+| Unattributed (no unwind data / no symbol) | 2.5% |
+
+- **Profile versus skin.** The LS bucket 0xB800-0xD400 is 9.5%, of which the skinning routine's blocks
+  (0xCAB0-0xD290) are ~1.9%; the rest is 0xBB18 (4.3%), 0xC318/0xC35C (2.2%), 0xBD98 (1.1%). The
+  earlier "cluster B ~20%" (and "the routine ~9%") was a bucket by start address with nearest-symbol
+  resolution over other code, not this routine: the ~1% A/B result above is what 1.9% predicts.
+- **Transfers.** A new runtime count (`SPURS_LANE_CYC`, per-thread `g_spu_hops` from `spu_tlc`,
+  attributed per lane run): ~268,000 trampoline transfers per frame in workload 4, ~430 interrupt takes.
+  `SPU_IBHIST` (changes timing, not counts): the top targets are the body's software-pipelined loop
+  heads (0x9500 alone 18.8M in a ~10 s window, then 0xBB18, 0xC318, 0xBAE0, 0xBD98, 0xCD30, 0x9138,
+  0xCAB0, 0xCF38). 0x9500's loop closes with `binz $r31, $r23` (r23 = `selb` of two `ila` constants),
+  each iteration ~25 instructions plus a full transfer and lookup. `scripts/spu_ib_direct.py` already
+  emits a guarded `switch` for exactly these sites; its runtime switch is off above four CPUs.
+
+**What the transfers cost the frame** (`m67`, same exe, `SPU_IB_DIRECT=0/1`, two interleaved pairs,
+`scratch/ab_env.py`, matched lane intervals, CPU from thread times):
+
+| ib_direct | W4 transfers/frame | W4 lane ms/frame | W4 pass ms/frame | lane cores | process cores | FPS | p99 ms |
+|---|---|---|---|---|---|---|---|
+| off | 268k / 268k | 29.38 / 29.42 | 7.41 / 7.42 | 3.39 / 3.42 | 6.34 / 6.40 | 50.88 / 50.44 | 31.4 / 31.8 |
+| on | 128k / 144k | 25.60 / 27.86 | 6.46 / 7.02 | 3.33 / 3.31 | 6.26 / 6.30 | 50.28 / 50.96 | 31.5 / 31.6 |
+
+Halving the transfers removes ~9% of workload 4's lane time (~2.7 ms a frame) and ~0.67 ms of summed
+pass time a frame, and the frame rate and pacing do not move; process CPU falls ~0.09 cores. At full CPU
+the workload-4 pass is therefore not what limits the frame (the earlier stretched-timeline chain
+analysis put it on the serial chain; this run does not support that at normal speed). Removing the
+remaining ~136,000 transfers a frame (a generated region over the loop heads, registers in locals)
+could at best repeat this: neither ~1 ms of frame-chain time nor material CPU at full CPU. **Stopped
+before a prototype**, as the coordinator's rule requires. On four logical CPUs `SPU_IB_DIRECT` is
+already on by default (+8-12% FPS measured earlier), so there the transfers matter and are already cut.
+
+**Open (the architecture decision).** What gates the Monza frame at ~50 FPS is not established at
+normal speed: the pass is off the critical path; the PPU build (`gFKsE`), the FIFO walker or
+present, or the job ring's release order are candidates. A frame-linked release/completion record
+(not pass averages) is needed before choosing the next target.
+
 ### Still open
 
 - A 4-thread PC races in slow motion (0.85) and once froze at the car list. Next: `-Cpu` on `55` to see
