@@ -88,9 +88,9 @@ Car geometry batch (`GT5P_CAR_BATCH=1`, experimental, built but not run): `0xAD3
 `b0196FF40` (transform, glue and frame, cull) as one host call, a multi-target hook from
 `spu_native_patch.py`; validated exact (`native_cull.py --batch`), no FPS gain, stays off.
 `GT5P_GEOTRACE=<start s>,<len s>` (`src/gt5p_geotrace.cpp`, `scripts/diag/geotrace.py`) traces SPU puts,
-FIFO jumps, labels, draws and car batches out of band: one car batch -> one command block + its
-indices/vertices (puts at LS `0x4128`/`0x4170`) -> one draw, drawn ~2 ms later; image 36 builds
-static-geometry commands a frame ahead. A draw-record bridge would save walker CPU only; not built. With four logical CPUs or fewer guest
+FIFO jumps, labels, draws and car batches out of band. Address-level evidence (not byte ownership,
+no generation ids, no frame boundaries: the `F` hook never fires on GT5) is consistent with one car
+batch -> one command block + indices (puts at LS `0x4128`/`0x4170`) -> one draw. Draw bridge not built. With four logical CPUs or fewer guest
 priorities are not mapped (`GT5P_FEW_CPUS=0` maps them): with the mapping, `GT5P_CPU_MASK=55`/`0F`
 stopped at the opening movie 9 of 9 times. A 4-thread race still runs at 0.85 speed (open).
 `RSX_VCB_RANGE` and `SPU_WRCH_INLINE` measured no gain and stay off; Low-end PC no longer lowers
