@@ -131,6 +131,36 @@ and last of four shots 30.30 s apart the HUD timer advanced 30.300 s (0:04.683 -
   sampling runs never set `GT5P_SAMPLE`; pass extra variables to `gt5boot.ps1` instead. A
   map file needs `-DCMAKE_EXE_LINKER_FLAGS="/machine:x64 /MAP"` (link only).
 
+### What the walker's idle time at Monza is (same day)
+
+The walker is idle about 6 ms of an 18-20 ms frame. Measured with `PS3_TIMELINE=140,4`
+(`scratch/pv/m36-tl.csv`; the timeline itself stretches frames to ~27 ms), each frame is a serial
+chain in the game:
+
+1. The game thread `gFKsE` waits in `sys_cond_wait` until the walker reaches the frame's user command
+   (`U`), ~15 ms into a traced frame.
+2. It then builds the next frame: dozens of kicks of workload 0, workloads 1, 5 and 6, waits on PPU
+   workers (`sys_lwcond_wait` is 78% of its samples, `sys_cond_wait` 13%; lifted game code is a few
+   percent), and prepares the flip.
+3. Workload 4 (car render body `b0196FF40`, four lanes) then runs one long pass (13-16 ms traced)
+   writing command blocks; the walker walks each block as it lands (`B` events) and reaches `U` about
+   2 ms after the pass ends.
+
+The walker's own work is not on that chain: dropping every draw (`RSX_VTX_SKIP=1`) cut the walk from
+~12 to 4.35 ms a frame and left Monza at 48.8 FPS, and workload 4's passes went only 15.3 -> 13.6 ms
+a frame (traced), so ring space is a small factor. The idle time can only shrink by making the
+game's own work shorter: workload 4's pass, or the frame-build phase.
+
+- Lane samples at 16-byte grain (`GT5P_SAMPLE=all GT5P_SAMPLE_GRAIN=16`, `scratch/pv/m36-grain.err`):
+  the busiest `spu_wrch` spot (5.8% of active lane time) is its call to the CRT `memcpy` (the DMA data);
+  `spu_wrch`'s own logic is ~5%, `spu_drain_call_impl` (lifted call/return dispatch) 8%,
+  `spu_indirect_branch` 5%. Workload 4's own functions are flat (the top one 1.8%); its natives are
+  already in place for `AD30`, `F970`, `C440`, `A3C0`, `B210`.
+- The busiest single thread, a `spu-async` lane at 61% (body `b0173BF00`, probably workload 6, whose
+  ready count flips 8 -> 0 -> 8 all frame), is 40% `spu_wrch` of its active time.
+- `GT5P_SPU_FMA=1` (FMA copies of the render bodies): Monza 49.8 / 48.6 -> 49.8 / 49.0 FPS. No gain;
+  stays opt-in.
+
 ### Still open
 
 - A 4-thread PC races in slow motion (0.85) and once froze at the car list. Next: `-Cpu` on `55` to see
