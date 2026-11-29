@@ -1,12 +1,28 @@
 #!/usr/bin/env python3
-"""Bit-exact differential test for gt5p_scene_23340 (b0173BF00 0x23340..0x23380).
+"""Real-production differential test for gt5p_scene_23340 (b0173BF00 0x23340..0x23380).
 
-Compiles src/gt5p_native_scene.c + runtime/spu/spu_channels.c (with minimal stubs)
-against the lifted 0x23340..0x23380 sequence and verifies all 128 GPRs, MFC fields,
-int_enable, pc, LS bytes, and guest EA bytes match bit-for-bit across randomized
-GET/PUT/fallback cases.
+Compiles and links the ACTUAL production translation units:
+  - runtime/spu/spu_channels.c  (real spu_mfc_blocking_xfer_fast, spu_wrch/rdch, spu_overlay_note_get, spu_indirect_branch)
+  - runtime/spu/spu_coherency.c (real spu_coh_reserve, spu_coh_notify_write_except, lockline locks)
+  - runtime/spu/spu_drain.c     (real spu_drain_call_impl, spu_take_interrupt)
+  - src/gt5p_native_scene.c     (real gt5p_scene_23340)
+  - the ACTUAL lifted gt5p_b0173BF00_spu_func_00023340..00023380 from generated/spu_lifted/b0173BF00/spu_recomp.c
+
+Verifies:
+  1. 500 randomized GET/PUT states (sizes 1/2/4/8/16..16384, sub-16B offsets, page-crossing,
+     arbitrary initial tag_completed, tags 0..31, GET/GETB/GETF/PUT/PUTB/PUTF, int_enable 0/1)
+     through real spu_drain_call().
+  2. Externally observable state inside g_spu_put_hook (int_enable==0, pc==0x23370, payload copied).
+  3. Real peer cache-line reservation invalidation + SPU_EVENT_LR via spu_coherency.c.
+  4. Real resident_code overlay eviction via spu_overlay_note_get().
+  5. All 15 fallback guards (list_stall_mask, pending entry IRQ, event_mask&1, tag>=32, list cmd,
+     size=0, malformed size/align/sub-16B, mfc_eah!=0, irq_saved, lockstep, stack_reset, pm_flow,
+     task_any) return 0 with zero state mutation.
+  6. Real IRQ entry delivery (srr0 match), disabled-with-pending-event completion, and host_depth==0
+     tail-return trampoline behavior.
 """
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -14,6 +30,37 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent.parent
 RT = Path(os.environ.get("PS3RECOMP_DIR", str(ROOT / "scratch" / "runtime")))
+LIFTED = ROOT / "generated" / "spu_lifted" / "b0173BF00" / "spu_recomp.c"
+
+
+def extract_lifted_slice(start_fn: str, end_fn: str) -> str:
+    """Extract real lifted functions [start_fn, end_fn) from b0173BF00/spu_recomp.c."""
+    if not LIFTED.exists():
+        raise FileNotFoundError(f"Missing lifted file: {LIFTED}")
+    lines = LIFTED.read_text(encoding="utf-8", errors="replace").splitlines()
+    start = next(i for i, l in enumerate(lines) if l.startswith(f"void {start_fn}("))
+    end = next(i for i in range(start, len(lines)) if l_startswith(lines[i], f"void {end_fn}("))
+    block = [l for l in lines[start:end] if "/* spu_native_patch */" not in l]
+    text = "\n".join(block)
+    text = re.sub(
+        r"\{ const uint32_t _ibt = ctx->gpr\[(\d+)\]\._u32\[0\] & 0x3FFFCu; .*? g_spu_trampoline_fn = spu_indirect_branch; return; \} /\* spu_ib_direct \*/",
+        r"ctx->pc = ctx->gpr[\1]._u32[0]; g_spu_trampoline_fn = spu_indirect_branch; return;",
+        text,
+    )
+    fns = re.findall(r"^void (gt5p_b0173BF00_spu_func_[0-9A-F]{8})\(spu_context\* ctx\) \{", text, re.M)
+    decls = [f"void {f}(spu_context* ctx);" for f in fns]
+    return "\n".join(decls) + "\n\n" + text + "\n", fns
+
+
+def extract_lifted_23340():
+    c1, f1 = extract_lifted_slice("gt5p_b0173BF00_spu_func_00023340", "gt5p_b0173BF00_spu_func_00023384")
+    c2, f2 = extract_lifted_slice("gt5p_b0173BF00_spu_func_0001105C", "gt5p_b0173BF00_spu_func_000110FC")
+    return c1 + "\n" + c2, f1 + f2
+
+
+def l_startswith(s: str, p: str) -> bool:
+    return s.startswith(p)
+
 
 HARNESS = r'''
 #include <stdio.h>
@@ -24,47 +71,26 @@ HARNESS = r'''
 
 #include "runtime/spu/spu_context.h"
 #include "runtime/spu/spu_helpers.h"
-#include "runtime/spu/spu_dma.h"
+#include "runtime/spu/spu_coherency.h"
+#include "include/ps3emu/geotrace.h"
+#include "include/ps3emu/framerec.h"
 
-/* Minimal runtime stubs for standalone differential verification */
+/* Real production symbols from spu_channels.c / spu_drain.c / gt5p_native_scene.c */
+extern void spu_wrch(spu_context* ctx, uint32_t channel, u128 value);
+extern u128 spu_rdch(spu_context* ctx, uint32_t channel);
+extern void spu_indirect_branch(spu_context* ctx);
+extern void spu_register_function(uint32_t addr, void (*fn)(spu_context*));
+extern void spu_mfc_release(spu_context* ctx);
+extern int gt5p_scene_23340(spu_context* ctx, int fused);
+extern int gt5p_scene_gather_1105c(spu_context* ctx, int fused);
+
+/* Minimal non-SPU host stubs required by spu_channels.c / spu_drain.c */
+extern void (*g_spu_put_hook)(uint32_t ea, uint32_t size);
 uint8_t* vm_base = NULL;
 uint8_t g_vm_page_bitmap[65536 / 8];
-volatile int g_spu_fast = 1;
-int g_spu_drain_ret_fast = 1;
-int g_spu_ib_direct = 0;
-volatile int g_spu_tlc_fast = 1;
-volatile int g_spu_task_any = 0;
-volatile int g_yz_lockstep_on = 0;
-void* volatile g_pm_flow_ctx = NULL;
-unsigned g_spu_stack_reset_n = 0;
-SPU_THREAD_LOCAL void (*g_spu_trampoline_fn)(spu_context*) = NULL;
-SPU_THREAD_LOCAL uint32_t g_spu_recent[256];
-SPU_THREAD_LOCAL uint32_t g_spu_recent_n = 0;
-SPU_THREAD_LOCAL unsigned long long g_frec_dma[4];
 ps3_geotrace_fn volatile g_ps3_geotrace = NULL;
 ps3_frec_fn volatile g_ps3_frec = NULL;
-void (*g_spu_put_hook)(uint32_t ea, uint32_t size) = NULL;
 volatile signed char g_spurs_tid_wid[4096];
-
-static uint32_t s_put_hook_calls = 0;
-static uint32_t s_put_hook_ea = 0, s_put_hook_sz = 0;
-static void test_put_hook(uint32_t ea, uint32_t size) {
-    s_put_hook_calls++; s_put_hook_ea = ea; s_put_hook_sz = size;
-}
-
-static uint32_t s_ovl_calls = 0;
-void spu_overlay_note_get(spu_context* ctx, uint32_t ea, const uint8_t* ls, uint32_t size) {
-    (void)ctx; (void)ea; (void)ls; (void)size; s_ovl_calls++;
-}
-int spu_coh_is_reserved(uint32_t ea) { (void)ea; return 0; }
-void spu_coh_notify_write_except(uint32_t ea, const void* ctx) { (void)ea; (void)ctx; }
-void spu_lockline_lock(void) {}
-void spu_lockline_unlock(void) {}
-void spu_lockguard_check(spu_context* ctx, uint32_t ea, const uint8_t* ls, uint32_t size, const char* w) {
-    (void)ctx; (void)ea; (void)ls; (void)size; (void)w;
-}
-void spu_ch_wake(spu_context* ctx) { (void)ctx; }
-unsigned long long ps3_ms_now(void) { return 0; }
 uint32_t g_ydkj_real_taskset_ea = 0;
 uint32_t g_barrier_sync_watch = 0;
 volatile unsigned g_wws_batch_gets = 0;
@@ -72,125 +98,140 @@ int g_cri_video_dma = 0;
 uint32_t g_spu_image_src_ea = 0;
 uint32_t g_spu_image_span = 0;
 uint32_t g_spu_image_ls_start = 0;
-void spu_halt(spu_context* ctx) { (void)ctx; }
-unsigned spu_sn_defer_ticks(void) { return 0; }
-void spu_sn_defer_arm(void* ctx, unsigned ticks) { (void)ctx; (void)ticks; }
 int pad_milestone_reached(const char* s) { (void)s; return 0; }
 int gcm_frec_took_wake(void) { return 0; }
-unsigned* spu_ls_watch_list(int* n) { if (n) *n = 0; return NULL; }
+unsigned long long ps3_ms_now(void) { return 0; }
+void spu_pm_flow_note_stop(spu_context* ctx, uint32_t code) { (void)ctx; (void)code; }
+int cellSpurs_spu_policy_syscall(spu_context* ctx, uint32_t code) { (void)ctx; (void)code; return 0; }
+void spu_spurs_job_exit(spu_context* ctx) { (void)ctx; }
+void spu_spurs_on_halt(spu_context* ctx) { (void)ctx; }
+int spu_spurs_handle_stop(spu_context* ctx, uint32_t code) { (void)ctx; (void)code; return 0; }
+void cellGcm_spu_put_notify(uint32_t ea, uint32_t size) { (void)ea; (void)size; }
+int cellSpurs_spu_event_flag_set(uint32_t ea, uint16_t bits) { (void)ea; (void)bits; return 0; }
+void ps3_tl(int k, uint32_t a, uint32_t b) { (void)k; (void)a; (void)b; }
+volatile int g_yz_lockstep_on = 0;
+void yz_lockstep_register(const char* n) { (void)n; }
+void yz_lockstep_tick(spu_context* ctx) { (void)ctx; }
+void yz_lockstep_unregister(void) {}
+void yz_lockstep_block_begin(void) {}
+void yz_lockstep_block_end(void) {}
+volatile int g_spurs_pm_exited = 0;
+volatile unsigned long long g_spurs_pm_polls = 0;
+void spu_interp_run(spu_context* ctx, uint32_t max_steps) { (void)ctx; (void)max_steps; }
+void spu_interp_run_until(spu_context* ctx, uint32_t stop_pc, uint32_t max_steps) { (void)ctx; (void)stop_pc; (void)max_steps; }
+int spurs_ef_set_from_spu(uint32_t ea, uint16_t bits) { (void)ea; (void)bits; return 0; }
+int spu_taskset_consume_wake(spu_context* ctx) { (void)ctx; return 0; }
+void spu_taskset_parked_add(spu_context* ctx) { (void)ctx; }
+void spu_taskset_wait_signal(spu_context* ctx, uint32_t ms) { (void)ctx; (void)ms; }
+void spu_taskset_parked_del(spu_context* ctx) { (void)ctx; }
+uint16_t spu_ef_bits_take(uint32_t ea) { (void)ea; return 0; }
+int gcm_frec_check_park(uint32_t ea, uint32_t size) { (void)ea; (void)size; return 0; }
+int g_tl_on = 0;
+void ps3_tl_rec(int k, uint32_t a, uint32_t b) { (void)k; (void)a; (void)b; }
 
-static mfc_engine s_mfc_ref, s_mfc_nat;
-static mfc_engine* s_cur_mfc = &s_mfc_ref;
-static mfc_engine* mfc_for(spu_context* ctx) { (void)ctx; return s_cur_mfc; }
+/* Real lifted b0173BF00 0x23340..0x23380 */
+LIFTED_CODE_HERE
 
-/* Exact lifted reference of b0173BF00 0x23340..0x23380 */
-static void ref_23340(spu_context* ctx) {
-    ctx->gpr[2] = spu_link(0x23344);
-    ctx->gpr[2] = spu_ai(ctx->gpr[2], 8);
+/* IRQ handler stub at LS 0x100 for interrupt-delivery verification */
+static int s_irq_handler_hits = 0;
+static uint32_t s_irq_handler_srr0 = 0;
+static void test_irq_handler_0100(spu_context* ctx) {
+    s_irq_handler_hits++;
+    s_irq_handler_srr0 = ctx->srr0;
+    ctx->event_status = 0;
     ctx->int_enable = 0;
-    ctx->gpr[10] = spu_il(1);
-    ctx->gpr[2]  = spu_il(2);
-    ctx->gpr[9]  = spu_ori(ctx->gpr[6], 0);
-    mfc_channel_write(s_cur_mfc, ctx, MFC_LSA, ctx->gpr[3]._u32[0]);
-    ctx->gpr[8]  = spu_shl(ctx->gpr[10], ctx->gpr[6]);
-    mfc_channel_write(s_cur_mfc, ctx, MFC_EAL, ctx->gpr[4]._u32[0]);
-    mfc_channel_write(s_cur_mfc, ctx, MFC_Size, ctx->gpr[5]._u32[0]);
-    mfc_channel_write(s_cur_mfc, ctx, MFC_TagID, ctx->gpr[9]._u32[0]);
-    ctx->pc = 0x23370u;
-    mfc_channel_write(s_cur_mfc, ctx, MFC_Cmd, ctx->gpr[7]._u32[0]);
-    mfc_channel_write(s_cur_mfc, ctx, MFC_WrTagMask, ctx->gpr[8]._u32[0]);
-    mfc_channel_write(s_cur_mfc, ctx, MFC_WrTagUpdate, ctx->gpr[2]._u32[0]);
-    {
-        u128 r3 = {0};
-        r3._u32[0] = mfc_channel_read(s_cur_mfc, ctx, MFC_RdTagStat);
-        ctx->gpr[3] = r3;
-    }
-    ctx->int_enable = 1;
-    ctx->pc = ctx->gpr[0]._u32[0];
+    /* Return to srr0 so the call finishes cleanly */
+    ctx->pc = ctx->srr0;
+    g_spu_trampoline_fn = spu_indirect_branch;
 }
 
-/* Native implementation under test (same logic as spu_channels.c + gt5p_native_scene.c) */
-int spu_mfc_blocking_xfer_fast(spu_context* ctx, uint32_t lsa, uint32_t eal,
-                               uint32_t size, uint32_t tag, uint32_t cmd,
-                               uint32_t issue_pc)
-{
-    if (!spu_dma_fast() || spu_dma_diag() || g_ps3_geotrace || g_spu_stack_reset_n)
-        return 0;
-    if (ctx->int_enable && (ctx->event_status & ctx->event_mask))
-        return 0;
-    if (ctx->event_mask & 0x1u)
-        return 0;
-    if (ctx->mfc_eah != 0 || tag >= 32u || size == 0 || size > MFC_MAX_DMA_SIZE)
-        return 0;
-    if ((size & 15u) != 0 && size != 1u && size != 2u && size != 4u && size != 8u)
-        return 0;
-    const uint32_t align = size < 16u ? size : 16u;
-    if ((((lsa | eal) & (align - 1u)) != 0) || (((lsa ^ eal) & 15u) != 0))
-        return 0;
-    const uint32_t ls_off = lsa & SPU_LS_MASK;
-    if (ls_off + size > SPU_LS_SIZE)
-        return 0;
-    const int is_get = (cmd == MFC_GET_CMD || cmd == MFC_GETB_CMD || cmd == MFC_GETF_CMD);
-    const int is_put = (cmd == MFC_PUT_CMD || cmd == MFC_PUTB_CMD || cmd == MFC_PUTF_CMD);
-    if (!is_get && !is_put)
-        return 0;
-    if (is_put && g_ps3_frec)
-        return 0;
-    if (!mfc_ea_range_committed(eal, size))
-        return 0;
-    ctx->mfc_lsa = lsa;
-    ctx->mfc_eal = eal;
-    ctx->mfc_size = size;
-    ctx->mfc_tag = tag;
-    const uint32_t mask = 1u << tag;
-    ctx->mfc_tag_mask = mask;
-    ctx->mfc_tag_status = mask;
-    ctx->pc = issue_pc;
-    mfc_engine* mfc = mfc_for(ctx);
-    mfc->tag_completed |= mask;
-    if (is_get) {
-        uint8_t* ls_ptr = ctx->ls + ls_off;
-        memcpy(ls_ptr, vm_base + eal, size);
-        spu_overlay_note_get(ctx, eal, ls_ptr, size);
-    } else {
-        const uint8_t* ls_ptr = ctx->ls + ls_off;
-        uint8_t* ea_ptr = vm_base + eal;
-        memcpy(ea_ptr, ls_ptr, size);
-        if (g_spu_put_hook) g_spu_put_hook(eal, size);
-    }
-    return 1;
+static void test_ret_4dd4(spu_context* ctx) { (void)ctx; }
+
+typedef struct { uint32_t addr; void (*fn)(spu_context*); } test_fn_entry;
+static const test_fn_entry s_img_table[] = {
+    { 0x00000100u, test_irq_handler_0100 },
+    { 0x00004DD4u, test_ret_4dd4 },
+    TABLE_ENTRIES_HERE
+};
+
+/* Patched entry matching spu_native_patch.py's exact "RET" wrapper */
+static void patched_23340(spu_context* ctx) {
+    { const int _r = gt5p_scene_23340(ctx, 0); if (_r > 0) { SPU_RET(ctx); } if (_r < 0) { g_spu_trampoline_fn = spu_indirect_branch; return; } }
+    gt5p_b0173BF00_spu_func_00023340(ctx);
 }
 
-#include "src/gt5p_native_scene.c"
+static void patched_1105c(spu_context* ctx) {
+    { const int _r = gt5p_scene_gather_1105c(ctx, 0); if (_r > 0) { ctx->pc = 0x110DCu; gt5p_b0173BF00_spu_func_000110DC(ctx); return; } if (_r < 0) { g_spu_trampoline_fn = spu_indirect_branch; return; } }
+    gt5p_b0173BF00_spu_func_0001105C(ctx);
+}
 
-static uint32_t rng_s = 0x12345678u;
+/* Observable-ordering probe inside g_spu_put_hook */
+static spu_context* s_hook_ctx = NULL;
+typedef struct {
+    int calls;
+    uint32_t ea, size, pc, mfc_lsa, mfc_eal, mfc_size, mfc_tag;
+    int int_enable;
+    uint8_t first_byte;
+} hook_obs;
+static hook_obs s_obs;
+static void observe_put_hook(uint32_t ea, uint32_t size) {
+    s_obs.calls++;
+    s_obs.ea = ea;
+    s_obs.size = size;
+    if (s_hook_ctx) {
+        s_obs.pc = s_hook_ctx->pc;
+        s_obs.mfc_lsa = s_hook_ctx->mfc_lsa;
+        s_obs.mfc_eal = s_hook_ctx->mfc_eal;
+        s_obs.mfc_size = s_hook_ctx->mfc_size;
+        s_obs.mfc_tag = s_hook_ctx->mfc_tag;
+        s_obs.int_enable = s_hook_ctx->int_enable;
+    }
+    s_obs.first_byte = vm_base[ea];
+}
+
+static void run_call(spu_context* ctx, int use_native) {
+    ctx->gpr[0] = spu_link(0x4DD4u);
+    ctx->pc = 0x23340u;
+    g_spu_trampoline_fn = NULL;
+    ctx->host_depth++;
+    if (use_native) patched_23340(ctx);
+    else gt5p_b0173BF00_spu_func_00023340(ctx);
+    spu_drain_call(ctx, 0x4DD4u);
+    ctx->host_depth--;
+}
+
+static uint32_t rng_s = 0xCAFEBABEu;
 static uint32_t rng(void) { rng_s ^= rng_s << 13; rng_s ^= rng_s >> 17; rng_s ^= rng_s << 5; return rng_s; }
 
 int main(void) {
     _putenv("GT5P_NATIVE_SCENE_DMA=1");
-    g_spu_put_hook = test_put_hook;
+    _putenv("GT5P_NATIVE_SCENE_GATHER=1");
+    _putenv("SPU_IB_DIRECT=0");
+    for (size_t i = 0; i < sizeof s_img_table / sizeof s_img_table[0]; i++)
+        spu_register_function(s_img_table[i].addr, s_img_table[i].fn);
+    g_spu_put_hook = observe_put_hook;
 
-    /* Allocate 2 MB backing for guest VM [0x10000..0x210000) */
     uint8_t* vm_ref = (uint8_t*)VirtualAlloc(NULL, 0x220000, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
     uint8_t* vm_nat = (uint8_t*)VirtualAlloc(NULL, 0x220000, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
     if (!vm_ref || !vm_nat) { fprintf(stderr, "VirtualAlloc failed\n"); return 1; }
     for (uint32_t i = 0; i < 0x220000; i += 4) {
-        uint32_t v = rng();
-        memcpy(vm_ref + i, &v, 4);
-        memcpy(vm_nat + i, &v, 4);
+        uint32_t v = rng(); memcpy(vm_ref + i, &v, 4); memcpy(vm_nat + i, &v, 4);
     }
 
-    static spu_context a, b;
+    static spu_context a, b, peer_a, peer_b;
     static uint8_t ls_a[SPU_LS_SIZE], ls_b[SPU_LS_SIZE];
-    const uint32_t cmds[6] = { MFC_GET_CMD, MFC_GETB_CMD, MFC_GETF_CMD, MFC_PUT_CMD, MFC_PUTB_CMD, MFC_PUTF_CMD };
-    int passed = 0, bailed = 0;
+    const uint32_t cmds[6] = { 0x40, 0x41, 0x42, 0x20, 0x21, 0x22 }; /* GET/B/F, PUT/B/F */
 
+    /* 1. 500 randomized GET/PUT states through REAL spu_channels.c + spu_drain.c + lifted 0x23340 */
+    int passed = 0;
     for (int tc = 0; tc < 500; tc++) {
         memset(&a, 0, sizeof a); memset(&b, 0, sizeof b);
         for (int i = 0; i < SPU_LS_SIZE; i += 4) {
             uint32_t v = rng(); memcpy(ls_a + i, &v, 4); memcpy(ls_b + i, &v, 4);
         }
         a.ls = ls_a; b.ls = ls_b;
+        a.image_id = b.image_id = 0;
+        a.spu_id = 1; b.spu_id = 2;
         for (int r = 0; r < 128; r++) {
             for (int w = 0; w < 4; w++) a.gpr[r]._u32[w] = rng();
             b.gpr[r] = a.gpr[r];
@@ -200,81 +241,258 @@ int main(void) {
         uint32_t align = sz < 16u ? sz : 16u;
         uint32_t sub = (sz < 16u) ? ((rng() & 15u) & ~(align - 1u)) : 0u;
         uint32_t lsa = ((rng() % (SPU_LS_SIZE - sz - 16u)) & ~15u) | sub;
-        uint32_t eal = 0x10000u + (((rng() % (0x1E0000u - sz - 16u)) & ~15u) | sub);
+        uint32_t eal;
+        if (tc % 10 == 0 && sz >= 32) {
+            /* Force 64 KB page boundary crossing */
+            eal = 0x20000u - 16u;
+        } else {
+            eal = 0x10000u + (((rng() % (0x1E0000u - sz - 16u)) & ~15u) | sub);
+        }
         uint32_t tag = rng() % 32;
         uint32_t cmd = cmds[rng() % 6];
-        a.gpr[0]._u32[0] = b.gpr[0]._u32[0] = 0x4DD4u;
         a.gpr[3]._u32[0] = b.gpr[3]._u32[0] = lsa;
         a.gpr[4]._u32[0] = b.gpr[4]._u32[0] = eal;
         a.gpr[5]._u32[0] = b.gpr[5]._u32[0] = sz;
         a.gpr[6]._u32[0] = b.gpr[6]._u32[0] = tag;
         a.gpr[7]._u32[0] = b.gpr[7]._u32[0] = cmd;
         a.int_enable = b.int_enable = (tc & 1);
-
-        memset(&s_mfc_ref, 0, sizeof s_mfc_ref); s_mfc_ref.tag_completed = 0xFFFFFFFFu;
-        memset(&s_mfc_nat, 0, sizeof s_mfc_nat); s_mfc_nat.tag_completed = 0xFFFFFFFFu;
-        s_put_hook_calls = 0; s_ovl_calls = 0;
-        vm_base = vm_ref; s_cur_mfc = &s_mfc_ref;
-        ref_23340(&a);
-        uint32_t ref_put = s_put_hook_calls, ref_ovl = s_ovl_calls;
-
-        s_put_hook_calls = 0; s_ovl_calls = 0;
-        vm_base = vm_nat; s_cur_mfc = &s_mfc_nat;
-        int ok = gt5p_scene_23340(&b, 0);
-        if (!ok) { fprintf(stderr, "FAIL unexpected bail tc=%d\n", tc); return 1; }
-        b.pc = b.gpr[0]._u32[0]; /* SPU_RET */
-
-        if (memcmp(a.gpr, b.gpr, sizeof a.gpr) != 0) {
-            for (int r = 0; r < 128; r++)
-                if (memcmp(&a.gpr[r], &b.gpr[r], 16) != 0)
-                    fprintf(stderr, "FAIL tc=%d r%d ref=%08X,%08X,%08X,%08X nat=%08X,%08X,%08X,%08X\n",
-                            tc, r, a.gpr[r]._u32[0], a.gpr[r]._u32[1], a.gpr[r]._u32[2], a.gpr[r]._u32[3],
-                            b.gpr[r]._u32[0], b.gpr[r]._u32[1], b.gpr[r]._u32[2], b.gpr[r]._u32[3]);
-            return 1;
+        /* Also test arbitrary resident_code overlay eviction on every 20th GET */
+        if ((cmd & 0x40) && (tc % 20 == 0)) {
+            a.resident_code[0].image_id = b.resident_code[0].image_id = 36;
+            a.resident_code[0].lsa = b.resident_code[0].lsa = lsa & ~15u;
+            a.resident_code[0].size = b.resident_code[0].size = 0x1000u;
+            a.resident_code[0].source_ea = b.resident_code[0].source_ea = 0x99990000u;
         }
+
+        /* Real peer reservation on every 10th PUT */
+        int do_resv = ((cmd & 0x20) && (tc % 10 == 3));
+        memset(&peer_a, 0, sizeof peer_a); memset(&peer_b, 0, sizeof peer_b);
+        peer_a.event_mask = peer_b.event_mask = SPU_EVENT_LR;
+
+        memset(&s_obs, 0, sizeof s_obs); s_hook_ctx = &a;
+        vm_base = vm_ref;
+        if (do_resv) { peer_a.resv_valid = 1; peer_a.resv_ea = eal & ~127u; spu_coh_reserve(&peer_a, eal); }
+        run_call(&a, 0);
+        hook_obs obs_ref = s_obs;
+
+        memset(&s_obs, 0, sizeof s_obs); s_hook_ctx = &b;
+        vm_base = vm_nat;
+        if (do_resv) { peer_b.resv_valid = 1; peer_b.resv_ea = eal & ~127u; spu_coh_reserve(&peer_b, eal); }
+        run_call(&b, 1);
+        hook_obs obs_nat = s_obs;
+
+        if (memcmp(a.gpr, b.gpr, sizeof a.gpr) != 0) { fprintf(stderr, "FAIL tc=%d GPR mismatch\n", tc); return 1; }
         if (a.mfc_lsa != b.mfc_lsa || a.mfc_eal != b.mfc_eal || a.mfc_size != b.mfc_size ||
             a.mfc_tag != b.mfc_tag || a.mfc_tag_mask != b.mfc_tag_mask ||
             a.mfc_tag_status != b.mfc_tag_status || a.int_enable != b.int_enable ||
-            a.pc != b.pc || s_mfc_ref.tag_completed != s_mfc_nat.tag_completed ||
-            ref_put != s_put_hook_calls || ref_ovl != s_ovl_calls) {
-            fprintf(stderr, "FAIL tc=%d field mismatch\n", tc); return 1;
+            a.pc != b.pc || a.resident_code[0].image_id != b.resident_code[0].image_id) {
+            fprintf(stderr, "FAIL tc=%d ctx field mismatch\n", tc); return 1;
+        }
+        if (memcmp(&obs_ref, &obs_nat, sizeof obs_ref) != 0) {
+            fprintf(stderr, "FAIL tc=%d put_hook observable ordering mismatch (ref ie=%d pc=%X, nat ie=%d pc=%X)\n",
+                    tc, obs_ref.int_enable, obs_ref.pc, obs_nat.int_enable, obs_nat.pc);
+            return 1;
+        }
+        if (do_resv && (peer_a.resv_valid != peer_b.resv_valid || peer_a.event_status != peer_b.event_status ||
+                        peer_b.resv_valid != 0 || !(peer_b.event_status & SPU_EVENT_LR))) {
+            fprintf(stderr, "FAIL tc=%d peer reservation mismatch: a=(%d,%X) b=(%d,%X)\n",
+                    tc, peer_a.resv_valid, peer_a.event_status, peer_b.resv_valid, peer_b.event_status);
+            return 1;
         }
         if (memcmp(ls_a, ls_b, SPU_LS_SIZE) != 0) { fprintf(stderr, "FAIL tc=%d LS mismatch\n", tc); return 1; }
         if (memcmp(vm_ref + eal, vm_nat + eal, sz) != 0) { fprintf(stderr, "FAIL tc=%d EA mismatch\n", tc); return 1; }
+        spu_mfc_release(&a); spu_mfc_release(&b);
         passed++;
     }
 
-    /* Fallback checks: pending IRQ, event_mask bit 0, tag>=32, list cmd, size=0, malformed size/align */
-    for (int mode = 0; mode < 7; mode++) {
-        memset(&b, 0, sizeof b); b.ls = ls_b;
+    /* 2. All 15 fallback guards: verify return 0 AND zero state mutation */
+    int fallbacks = 0;
+    vm_base = vm_nat;
+    for (int mode = 0; mode < 15; mode++) {
+        memset(&b, 0, sizeof b); b.ls = ls_b; b.image_id = 36;
         b.gpr[3]._u32[0] = 0x1000; b.gpr[4]._u32[0] = 0x10000; b.gpr[5]._u32[0] = 64;
-        b.gpr[6]._u32[0] = 4; b.gpr[7]._u32[0] = MFC_GET_CMD; b.int_enable = 1;
-        if (mode == 0) { b.event_status = 2; b.event_mask = 2; }
-        if (mode == 1) { b.event_mask = 1; }
-        if (mode == 2) { b.gpr[6]._u32[0] = 32; }
-        if (mode == 3) { b.gpr[7]._u32[0] = MFC_GETL_CMD; }
-        if (mode == 4) { b.gpr[5]._u32[0] = 0; }
-        if (mode == 5) { b.gpr[5]._u32[0] = 24; }
-        if (mode == 6) { b.gpr[3]._u32[0] = 0x1004; b.gpr[5]._u32[0] = 64; }
+        b.gpr[6]._u32[0] = 4; b.gpr[7]._u32[0] = 0x40; b.int_enable = 1;
+        g_yz_lockstep_on = 0; g_spu_stack_reset_n = 0; g_pm_flow_ctx = NULL; g_spu_task_any = 0;
+        if (mode == 0)  { b.list_stall_mask = (1u << 4); }
+        if (mode == 1)  { b.event_status = 0x20; b.event_mask = 0x20; }
+        if (mode == 2)  { b.event_mask = 0x1; }
+        if (mode == 3)  { b.gpr[6]._u32[0] = 32; }
+        if (mode == 4)  { b.gpr[7]._u32[0] = 0x44; } /* GETL */
+        if (mode == 5)  { b.gpr[5]._u32[0] = 0; }
+        if (mode == 6)  { b.gpr[5]._u32[0] = 24; }
+        if (mode == 7)  { b.gpr[3]._u32[0] = 0x1004; }
+        if (mode == 8)  { b.gpr[3]._u32[0] = 0x1001; b.gpr[4]._u32[0] = 0x10002; b.gpr[5]._u32[0] = 1; }
+        if (mode == 9)  { b.mfc_eah = 1; }
+        if (mode == 10) { b.irq_saved = 1; }
+        if (mode == 11) { g_yz_lockstep_on = 1; }
+        if (mode == 12) { g_spu_stack_reset_n = 1; }
+        if (mode == 13) { g_pm_flow_ctx = (void*)&b; }
+        if (mode == 14) { g_spu_task_any = 1; }
+
+        spu_context snap = b;
         if (gt5p_scene_23340(&b, 0) != 0) { fprintf(stderr, "FAIL fallback mode=%d did not bail\n", mode); return 1; }
-        bailed++;
+        if (memcmp(&snap, &b, sizeof b) != 0) { fprintf(stderr, "FAIL fallback mode=%d mutated ctx\n", mode); return 1; }
+        fallbacks++;
     }
-    printf("PASS native_scene_dma: %d exact GET/PUT states + %d fallback checks\n", passed, bailed);
+    g_yz_lockstep_on = 0; g_spu_stack_reset_n = 0; g_pm_flow_ctx = NULL; g_spu_task_any = 0;
+
+    /* 3. Real IRQ entry delivery (Case A), disabled-with-pending (Case B), host_depth==0 tail-ret (Case C) */
+    /* Put `br 0x100` (opcode 0x32002000) at LS[0] so spu_take_interrupt jumps to 0x100 */
+    {
+        uint32_t br_0100 = 0x32002000u; /* br 0x100: (0x100 >> 2) = 0x40 -> (0x40 << 7) = 0x2000 */
+        uint8_t be[4] = { (uint8_t)(br_0100 >> 24), (uint8_t)(br_0100 >> 16), (uint8_t)(br_0100 >> 8), (uint8_t)br_0100 };
+        /* Case A: pending IRQ on entry */
+        memset(&a, 0, sizeof a); memset(&b, 0, sizeof b);
+        memcpy(ls_a, be, 4); memcpy(ls_b, be, 4);
+        a.ls = ls_a; b.ls = ls_b; a.image_id = b.image_id = 0;
+        a.gpr[3]._u32[0] = b.gpr[3]._u32[0] = 0x1000; a.gpr[4]._u32[0] = b.gpr[4]._u32[0] = 0x10000;
+        a.gpr[5]._u32[0] = b.gpr[5]._u32[0] = 64; a.gpr[6]._u32[0] = b.gpr[6]._u32[0] = 4;
+        a.gpr[7]._u32[0] = b.gpr[7]._u32[0] = 0x40;
+        a.int_enable = b.int_enable = 1; a.event_status = b.event_status = 0x20; a.event_mask = b.event_mask = 0x20;
+
+        s_irq_handler_hits = 0; s_irq_handler_srr0 = 0; vm_base = vm_ref; run_call(&a, 0);
+        int h_ref = s_irq_handler_hits; uint32_t s_ref = s_irq_handler_srr0;
+        s_irq_handler_hits = 0; s_irq_handler_srr0 = 0; vm_base = vm_nat; run_call(&b, 1);
+        if (h_ref != 1 || s_irq_handler_hits != 1 || s_ref != s_irq_handler_srr0) {
+            fprintf(stderr, "FAIL IRQ Case A: ref=(%d,%X) nat=(%d,%X)\n", h_ref, s_ref, s_irq_handler_hits, s_irq_handler_srr0);
+            return 1;
+        }
+        spu_mfc_release(&a); spu_mfc_release(&b);
+
+        /* Case B: disabled on entry with event pending -> completes DMA, returns int_enable=1 with event intact */
+        memset(&a, 0, sizeof a); memset(&b, 0, sizeof b);
+        a.ls = ls_a; b.ls = ls_b; a.image_id = b.image_id = 0;
+        a.gpr[3]._u32[0] = b.gpr[3]._u32[0] = 0x1000; a.gpr[4]._u32[0] = b.gpr[4]._u32[0] = 0x10000;
+        a.gpr[5]._u32[0] = b.gpr[5]._u32[0] = 64; a.gpr[6]._u32[0] = b.gpr[6]._u32[0] = 4;
+        a.gpr[7]._u32[0] = b.gpr[7]._u32[0] = 0x40;
+        a.int_enable = b.int_enable = 0; a.event_status = b.event_status = 0x20; a.event_mask = b.event_mask = 0x20;
+        s_irq_handler_hits = 0; vm_base = vm_ref; run_call(&a, 0);
+        int hb_ref = s_irq_handler_hits;
+        s_irq_handler_hits = 0; vm_base = vm_nat; run_call(&b, 1);
+        if (hb_ref != 0 || s_irq_handler_hits != 0 || a.int_enable != 1 || b.int_enable != 1 ||
+            a.event_status != b.event_status) {
+            fprintf(stderr, "FAIL IRQ Case B\n"); return 1;
+        }
+        spu_mfc_release(&a); spu_mfc_release(&b);
+
+        /* Case C: host_depth == 0 tail-call (br 0x23340) */
+        memset(&b, 0, sizeof b); b.ls = ls_b; b.image_id = 0;
+        b.gpr[3]._u32[0] = 0x1000; b.gpr[4]._u32[0] = 0x10000; b.gpr[5]._u32[0] = 64;
+        b.gpr[6]._u32[0] = 4; b.gpr[7]._u32[0] = 0x40;
+        b.int_enable = 1; b.event_status = 0; b.event_mask = 0;
+        b.host_depth = 0;
+        b.gpr[0] = spu_link(0x4DD4u);
+        g_spu_trampoline_fn = NULL; vm_base = vm_nat;
+        patched_23340(&b);
+        if (b.pc != 0x4DD4u || g_spu_trampoline_fn != spu_indirect_branch) {
+            fprintf(stderr, "FAIL Case C host_depth==0 tail-return: pc=%X fn=%p\n", b.pc, (void*)g_spu_trampoline_fn); return 1;
+        }
+        spu_mfc_release(&b);
+    }
+
+    /* 4. Real-production differential tests for sparse 16B gather batch (b0173BF00 0x1105C..0x110F8) */
+    int gather_passed = 0, gather_fb = 0;
+    for (int tc = 0; tc < 200; tc++) {
+        memset(&a, 0, sizeof a); memset(&b, 0, sizeof b);
+        for (int i = 0; i < SPU_LS_SIZE; i += 4) {
+            uint32_t v = rng(); memcpy(ls_a + i, &v, 4); memcpy(ls_b + i, &v, 4);
+        }
+        a.ls = ls_a; b.ls = ls_b; a.image_id = b.image_id = 0;
+        /* Stack frame matching 0x11010..0x11048 */
+        uint32_t sp = 0x3E000u;
+        uint32_t mask_lsa = 0x10000u + (uint32_t)((tc % 4) * 4u); /* test +0,+4,+8,+12 alignments */
+        uint32_t dst_base = 0x12000u;
+        uint32_t ea_base  = (tc % 10 == 0) ? (0x20000u - 64u) : (0x10000u + ((rng() % 0x100000u) & ~15u));
+        uint32_t tag = rng() % 32;
+        uint8_t tbe[4] = { (uint8_t)(tag >> 24), (uint8_t)(tag >> 16), (uint8_t)(tag >> 8), (uint8_t)tag };
+        memcpy(ls_a + 0x273A0, tbe, 4); memcpy(ls_b + 0x273A0, tbe, 4);
+        for (int w = 0; w < 6; w++) {
+            uint32_t mv = (tc == 0) ? 0u : (tc == 1) ? 0xFFFFFFFFu : (tc == 2) ? 0x80000001u : (rng() & rng());
+            uint8_t mbe[4] = { (uint8_t)(mv >> 24), (uint8_t)(mv >> 16), (uint8_t)(mv >> 8), (uint8_t)mv };
+            memcpy(ls_a + mask_lsa + w * 4, mbe, 4); memcpy(ls_b + mask_lsa + w * 4, mbe, 4);
+        }
+        /* Saved return addr at sp + 0x70 */
+        u128 lr = spu_link(0x4DD4u);
+        spu_ls_write128(&a, sp + 0x70, lr); spu_ls_write128(&b, sp + 0x70, lr);
+        a.gpr[1] = b.gpr[1] = spu_il(0); a.gpr[1]._u32[0] = b.gpr[1]._u32[0] = sp;
+        a.gpr[80] = b.gpr[80] = spu_il(0); a.gpr[80]._u32[0] = b.gpr[80]._u32[0] = mask_lsa;
+        a.gpr[81] = b.gpr[81] = spu_il(0); a.gpr[81]._u32[0] = b.gpr[81]._u32[0] = ea_base;
+        a.gpr[82] = b.gpr[82] = spu_il(0); a.gpr[82]._u32[0] = b.gpr[82]._u32[0] = dst_base;
+        a.gpr[7] = b.gpr[7] = spu_ai(a.gpr[81], 48);
+        a.gpr[9] = b.gpr[9] = spu_fsmbi(0x0);
+        a.gpr[10] = b.gpr[10] = spu_ai(a.gpr[80], 24);
+        a.gpr[11] = b.gpr[11] = spu_il(64);
+        a.gpr[12] = b.gpr[12] = spu_il(16);
+        a.int_enable = b.int_enable = (tc & 1);
+
+        vm_base = vm_ref; g_spu_trampoline_fn = NULL; a.pc = 0x1105Cu; a.host_depth = 1;
+        gt5p_b0173BF00_spu_func_0001105C(&a); spu_drain_call(&a, 0x4DD4u); a.host_depth = 0;
+
+        vm_base = vm_nat; g_spu_trampoline_fn = NULL; b.pc = 0x1105Cu; b.host_depth = 1;
+        patched_1105c(&b); spu_drain_call(&b, 0x4DD4u); b.host_depth = 0;
+
+        /* Verify return value r3 (all 4 words), stack r1, callee-saved r80..r127, pc, int_enable, mfc_*, and full 256KB LS */
+        if (memcmp(&a.gpr[3], &b.gpr[3], 16) != 0 || memcmp(&a.gpr[1], &b.gpr[1], 16) != 0 ||
+            memcmp(&a.gpr[80], &b.gpr[80], 48 * 16) != 0 ||
+            a.pc != b.pc || a.int_enable != b.int_enable ||
+            a.mfc_lsa != b.mfc_lsa || a.mfc_eal != b.mfc_eal || a.mfc_size != b.mfc_size || a.mfc_tag != b.mfc_tag) {
+            fprintf(stderr, "FAIL gather tc=%d reg/mfc mismatch r3=(%X,%X) ie=(%d,%d)\n",
+                    tc, a.gpr[3]._u32[0], b.gpr[3]._u32[0], a.int_enable, b.int_enable);
+            return 1;
+        }
+        if (memcmp(ls_a, ls_b, SPU_LS_SIZE) != 0) { fprintf(stderr, "FAIL gather tc=%d LS mismatch\n", tc); return 1; }
+        spu_mfc_release(&a); spu_mfc_release(&b);
+        gather_passed++;
+    }
+    /* Gather fallback checks: aliasing mask, resident_code overlap, list_stall_mask, pending entry IRQ */
+    vm_base = vm_nat;
+    for (int mode = 0; mode < 4; mode++) {
+        memset(&b, 0, sizeof b); b.ls = ls_b; b.image_id = 0;
+        uint32_t m_lsa = (mode == 0) ? 0x12000u : 0x10000u;
+        uint8_t mbe[4] = { 0x80, 0, 0, 0 }; memcpy(ls_b + m_lsa, mbe, 4);
+        uint8_t tbe[4] = { 0, 0, 0, 4 }; memcpy(ls_b + 0x273A0, tbe, 4);
+        b.gpr[80]._u32[0] = m_lsa; b.gpr[10]._u32[0] = m_lsa + 24u;
+        b.gpr[82]._u32[0] = 0x12000u; b.gpr[7]._u32[0] = 0x10030u;
+        b.gpr[9]._u32[0] = 0; b.gpr[11]._u32[0] = 64; b.gpr[12]._u32[0] = 16; b.int_enable = 1;
+        if (mode == 1) { b.resident_code[0].image_id = 36; b.resident_code[0].lsa = 0x12000u; b.resident_code[0].size = 0x100u; }
+        if (mode == 2) { b.list_stall_mask = (1u << 4); }
+        if (mode == 3) { b.event_status = 0x20; b.event_mask = 0x20; }
+        spu_context snap = b;
+        if (gt5p_scene_gather_1105c(&b, 0) != 0 || memcmp(&snap, &b, sizeof b) != 0) {
+            fprintf(stderr, "FAIL gather fallback mode=%d\n", mode); return 1;
+        }
+        gather_fb++;
+    }
+
+    printf("PASS native_scene_dma (real production TU + lifted 0x23340 & 0x1105C): "
+           "0x23340 %d exact + %d fb + 3 IRQ/tail; 0x1105C %d exact + %d fb\n",
+           passed, fallbacks, gather_passed, gather_fb);
     return 0;
 }
 '''
 
+
 def main():
+    lifted_code, fns = extract_lifted_23340()
+    table_entries = "\n    ".join(
+        f"{{ 0x{f.rsplit('_', 1)[-1]}u, {f} }}," for f in fns
+    )
     with tempfile.TemporaryDirectory() as td:
         src = Path(td) / "test_scene_dma.c"
         exe = Path(td) / "test_scene_dma.exe"
         bat = Path(td) / "build.cmd"
-        src.write_text(HARNESS, encoding="utf-8")
+        code = HARNESS.replace("LIFTED_CODE_HERE", lifted_code).replace("TABLE_ENTRIES_HERE", table_entries)
+        src.write_text(code, encoding="utf-8")
         bat.write_text(
             '@echo off\n'
             'call "C:\\Program Files\\Microsoft Visual Studio\\2022\\Community\\VC\\Auxiliary\\Build\\vcvars64.bat" >nul\n'
             f'"C:\\Program Files\\LLVM\\bin\\clang-cl.exe" /nologo /O2 /MD /D_CRT_SECURE_NO_WARNINGS '
-            f'/I"{ROOT}" /I"{RT}" /I"{RT / "runtime" / "spu"}" "{src}" /Fe:"{exe}"\n',
+            f'/I"{ROOT}" /I"{RT}" /I"{RT / "include"}" /I"{RT / "runtime" / "spu"}" '
+            f'"{src}" "{ROOT / "src" / "gt5p_native_scene.c"}" '
+            f'"{RT / "runtime" / "spu" / "spu_channels.c"}" '
+            f'"{RT / "runtime" / "spu" / "spu_coherency.c"}" '
+            f'"{RT / "runtime" / "spu" / "spu_drain.c"}" '
+            f'/Fe:"{exe}"\n',
             encoding="utf-8",
         )
         r = subprocess.run(["cmd", "/c", str(bat)], capture_output=True, text=True)
@@ -283,6 +501,7 @@ def main():
             return r.returncode
         r2 = subprocess.run([str(exe)])
         return r2.returncode
+
 
 if __name__ == "__main__":
     sys.exit(main())
