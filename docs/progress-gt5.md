@@ -562,8 +562,8 @@ lifted PPU code in general, and the car pass's SPU compute.
 - Guest page faults are served by the same handler either way (it does not depend on the faulting
   code). One difference by design: some lifted paths read whole doublewords past the end of the
   source, and the native copy does not.
-- `GT5P_PPU_MEMMOVE=0` runs the lifted body only, `1` (default) native, `2` native plus a report
-  every 5 s.
+- `GT5P_PPU_MEMMOVE=0` runs the lifted body only, `1` native, `2` native plus a report every 5 s.
+  The default was 1 here and is 0 since the next entry.
 
 **Tests.** `scripts/test/ppu_memmove.py` builds the real lifted function from `generated/` beside the
 native one, over simulated guest memory. The cases:
@@ -598,11 +598,96 @@ So both frame threads use 0.75-1.45 points of a core less (about 2-3% of their C
 and pacing are unchanged within run-to-run noise. On the frame chain that is roughly 0.2 ms of
 `gFKsE`'s ~9 ms build phase, too small to see in FPS. Process CPU did not move measurably. Race
 clock: not measured (screenshot HUD times differ by run-to-run shot jitter only). Default on: it
-is exact where it acts, has a rollback, and saves CPU; it is not a frame-rate gain.
+is exact where it acts, has a rollback, and saves CPU; it is not a frame-rate gain. (Since changed:
+off by default after review; see the next entry.)
 
 **Not done.** Narrow, near-production root timing of `func_004CD73C`'s subtree (outermost spans
 only) was not built. The frame-chain conclusions rest on the timeline and the wide profile, with
 the error stated above.
+
+### Frame-build attribution in a near-production build (`GT5P_PPROF_NARROW`, measured)
+
+**Copy hook follow-up first.**
+- The native block copy now reads each destination line's SPU-coherence bit just before writing
+  that line. A line an SPU reserved meanwhile is written through the runtime's `vm_write8` (lock
+  line, lost-reservation event), as the lifted per-store checks would route it. Mode initialisation
+  is thread-safe.
+- `scripts/test/ppu_memmove.py` adds deterministic interleavings (a line reserved between two pieces
+  of a copy; a short copy whose second line is reserved as it is reached): 51,503 identical,
+  792 declined unchanged, 0 failures.
+- New `scripts/test/ppu_native_abi.py` follows every return point after the 1,287 `bl` call sites
+  (both ways at branches, up to 400 instructions per path). It looks for reads of a register the
+  native code leaves different (`r0`, `r4`-`r12`, `ctr`, `xer`, `cr0`/`cr1`/`cr5`-`cr7`):
+  1,286 clean, 1 unresolved at the limit, 0 reads.
+- One OPD (`0x018E0920`) makes the copy reachable through a pointer. Such callers cannot assume
+  anything about volatile registers.
+- What is not reproduced: the lifted code's store order and widths (a concurrent reader can see
+  a different partial copy), and its doubleword reads past the source end (a fault there is not
+  taken).
+- So the hook is now **experimental and off by default** (`GT5P_PPU_MEMMOVE=1` enables it): the
+  saving is about a point of a core with no frame-rate change.
+
+**Method.**
+- Only 40 lifted functions are wrapped (`scripts/diag/pprof_patch.py --all --range ...`:
+  `009AE104`, `004CD73C`, `00DE02F4`, `009AC4C0`, `00782D2C`, `0027640C`, `00277A58`, `009F90E4`, `009FA988`, `009FA7CC`, `009FA8CC`, `009FAAD8`, `00A1920C`, `009FA66C`, `009FA5F0`, `0030ECF4`, `0030E690`, `00309740`, `002CE5B8`, `0031D010`, `0031D5BC`, `0031DF34`, `0044A260`, `00A15370`, `004A7B54`, `00F04560`, `00F04004`, `00F03D1C`, `00F03980`, `00EFCA30`, `0048EE34`, `00496EDC`, `00A030BC`, `0048EB78`, `0067E764`, `006801D0`, `00185E20`, `009BB004`, `001868EC`, `00183994`): the frame loop, the frame organizer's slots, the
+  scene root and its passes, the renderer entries (car, driver, course/world, model sets,
+  particles, environment maps, audience, gadgets, glare), the UI contexts and `9qstY`'s two largest
+  subtrees.
+- Everything else stays in its normal optimized, profile-guided form (`build_narrow`, PGO auto on,
+  as `build/`).
+- `GT5P_PPROF_NARROW=1`:
+  - spans use QPC for elapsed time and read the thread's cycle count;
+  - the cycles are converted to CPU time only with that thread's own cycles per CPU-second over
+    the same window, from `GetThreadTimes` (tick error ~1.6-1.8% of the window CPU);
+  - import, syscall and dispatch spans are off;
+  - frames come from the producing thread's own `sys_cond_wait` returns (the build waits there for
+    the walker to reach the frame's user command);
+  - root spans are logged per thread, so each root is placed inside its frame's build phase.
+  `scripts/diag/pprof_narrow.py` reports it.
+- Self time = inclusive minus wrapped children, so it includes all unwrapped code below. Self
+  times add up; nested inclusive times do not.
+- Probe cost ~0.42 us a call, 0.06-0.15 ms a frame. Over the 30 s Monza frame test the armed run
+  measured 48.6 FPS and an unarmed run of the same exe 47.1 (run-to-run spread).
+
+**Monza** (`scratch/pv/m50-nar.csv`, `.report.txt`; 5 s, 194 frames, frame period median 24.8 ms
+in this heavy stretch):
+- `gFKsE` build phase: median wall 10.2 ms, CPU 8.67 ms (p10-p90 7.5-10.0).
+- Scene root `func_004CD73C`: wall 4.86, CPU 4.35 ms a frame, a median 48% of the build, starting
+  3.7 ms into it.
+- Per-car rendering spreads over several categories (self CPU per frame): `CarDriverRenderObj`
+  0.68 (51 calls), `CallNormalRenderWithWheels` 0.59 (30.5), `CarRenderer` +0x20 0.65 and +0x1C
+  0.34 (16.2 each, once per car), `CallShadowRender` 0.32 (45.7), `CallNormalRender` 0.14. About
+  2.7 ms in all, the largest group.
+- Then particles 0.58, the frame organizer slot +0x30 0.88, UI render context 0.75, model sets 0.41,
+  environment parameters 0.39, course 0.29, gadgets 0.26, audience 0.17.
+- No category exceeds ~0.9 ms self (~10% of the build).
+
+**Car list** (`m50-narcl`; 297 frames, period 16.8 ms):
+- Build wall 8.85, CPU 6.47 ms.
+- The scene root is only 1.58 ms CPU (19% of the build).
+- The UI render context (`mRenderContextPS3` +0x190, inside `MENU::MenuGameObject`) has 3.14 ms of
+  self CPU, about half the build. A wide locator capture (`m51-ppcl`, older instrumented build)
+  shows it is another polymorphic walk (`func_005BD5B8` -> indirect calls into widget functions),
+  flat beneath: the thread's top exclusive function is 1.9% of its CPU.
+
+**Candidate checked: driver bone composition.**
+- `func_002FD96C`, a call-free leaf under `CarDriverRenderObj` (4x4 matrix compositions over 128-byte
+  records, AltiVec), is the largest compute leaf found: about 0.46 ms a frame at Monza (wide-profile
+  share of the narrow self time).
+- Its lifted code is already SIMD (`mulps`/`addps`). What remains is per-operation byte-swaps and
+  spills of the big-endian vector registers.
+- A transform holding the vector registers in locals (written back around calls and returns) was
+  exact: 3,000 randomized runs, 2,796 executing the loop, 0 differences. But it compiled to more
+  spills (984 memory moves against 713, 283 swaps against 278) and timed 1.00x, so it was dropped.
+- A hand-written kernel could save at most ~0.4 ms a frame (~2% of a frame), with a full semantic
+  re-derivation of the function. Not done.
+
+**Conclusion.** In both scenes the frame build is the main thread's own CPU, spread over many
+renderer or widget categories, none above ~10% of the build. The concentrated items found (block
+copy, ready-count stores, dispatch, the bone leaf) are each 1-5% of it, and the lifted vector code
+is already SIMD. The common cost is the lifter's representation: big-endian vector registers with
+per-op swaps and spills, and registers in memory. That is a lifter-wide change, not a
+per-function native boundary.
 
 ### Still open
 

@@ -98,11 +98,16 @@ Monza: `gFKsE`'s build phase is its own CPU, flat; its largest subtree is the PD
 (`func_009F90E4`, RTTI-named); the car pass is SPU compute with no mid-pass waits; ready-count stores and
 indirect dispatch are ~1% each. The wide profile over-attributes 6-10% and is a locator only
 (see progress-gt5.md). `scripts/diag/tl_wid.py` breaks a workload's passes down from `PS3_TIMELINE`.
-Native block copy (`GT5P_PPU_MEMMOVE`, default 1, `=0` lifted, `=2` stats): the game's copy
-`func_00D42090` runs natively when exact (0-7 B forward, longer only without overlap, inline span,
-no SPU-coherent line), hooked by the required post-lift step `scripts/ppu_native_patch.py`
-(`ppu_native_hooks`, 01.04 only); test `scripts/test/ppu_memmove.py`. Frame threads -0.75 to -1.45
-points of a core, FPS unchanged. With four logical CPUs or fewer guest
+Native block copy (`GT5P_PPU_MEMMOVE`, experimental, default 0, `=1` on, `=2` stats): the game's copy
+`func_00D42090` natively when exact (0-7 B forward, longer only without overlap, inline span; lines an
+SPU reserves mid-copy go through `vm_write8`), hooked by the required post-lift step
+`scripts/ppu_native_patch.py` (`ppu_native_hooks`, 01.04 only); tests `scripts/test/ppu_memmove.py`,
+`scripts/test/ppu_native_abi.py` (no caller reads the registers it leaves different). -1 point of a core
+per frame thread, FPS unchanged; off because store order/overread cannot be made identical.
+Narrow attribution (`GT5P_PPROF_NARROW=1`, `scripts/diag/pprof_narrow.py`, ~40 wrapped entries in a
+PGO build): Monza build 8.7 ms CPU, scene passes 4.35, per-car renderers ~2.7 in 8 categories; car list
+UI walk 3.1 of 6.5; nothing above ~10% of the build. Lifted vector code is already SIMD; locals for VRs
+gave 1.00x (dropped). See progress-gt5.md. With four logical CPUs or fewer guest
 priorities are not mapped (`GT5P_FEW_CPUS=0` maps them): with the mapping, `GT5P_CPU_MASK=55`/`0F`
 stopped at the opening movie 9 of 9 times. A 4-thread race still runs at 0.85 speed (open).
 `RSX_VCB_RANGE` and `SPU_WRCH_INLINE` measured no gain and stay off; Low-end PC no longer lowers

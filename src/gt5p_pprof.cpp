@@ -50,7 +50,8 @@ constexpr int DEPTH = 1024;
 
 struct Fn {
     uint64_t key;               /* kind << 32 | id, 0 = empty */
-    uint64_t calls, incl, excl, blocked, cpu;   /* cpu, blocked: HLE/syscall spans */
+    uint64_t calls, incl, excl, blocked, cpu;   /* cpu: cycles of outermost calls (cycle-reading spans) */
+    uint64_t cpux;              /* cycles minus those of wrapped children */
     uint64_t desc;              /* instrumented spans below it (for probe-cost correction) */
     uint64_t kids;              /* direct instrumented children */
     uint32_t active, pad;
@@ -59,12 +60,18 @@ struct Edge { uint32_t parent, child; uint64_t calls, incl; };
 struct Frame {
     uint32_t slot;
     uint32_t pad;
-    uint64_t t0, child, blocked, desc, kids, q0;
+    uint64_t t0, child, blocked, desc, kids, q0, childq;
     void* sp;
     uint32_t serial;
 };
+/* Narrow mode's per-thread log of frame markers and root spans, in the thread's own
+ * order: 'W' entering sys_cond_wait, 'F' leaving it, 'B'/'E' a root span begins/ends. */
+struct LogEv { uint64_t qpc, qtc; uint32_t type, id; };
+constexpr uint32_t LOGN = 1u << 16;
 struct Thr {
     Fn fn[TN];
+    LogEv log[LOGN];
+    uint32_t nlog, lost_log;
     Edge edge[EN];
     Frame st[DEPTH];
     int depth;
@@ -90,6 +97,25 @@ uint64_t thread_times(HANDLE h)
  * stop changing at the moment each thread's end snapshot is taken. */
 volatile int s_closed;
 
+/* GT5P_PPROF_NARROW=1 (narrow mode, for a build with only a few wrapped functions):
+ * spans use QueryPerformanceCounter for elapsed time and read the thread's cycle count
+ * (kept in cycles: the report converts them with the thread's own cycles per CPU second
+ * over the window, from GetThreadTimes); HLE, syscall and dispatch spans are off, and
+ * sys_cond_wait entries/exits and the spans of GT5P_PPROF_ROOTS (hex addresses, default
+ * 004CD73C,009AE104) go to the per-thread log. */
+int s_narrow;
+uint32_t s_roots[16]; int s_nroots;
+inline uint64_t now()
+{
+    if (s_narrow) { LARGE_INTEGER q; QueryPerformanceCounter(&q); return (uint64_t)q.QuadPart; }
+    return __rdtsc();
+}
+inline bool is_root(uint64_t key)
+{
+    for (int i = 0; i < s_nroots; i++) if (key == s_roots[i]) return true;
+    return false;
+}
+
 uint64_t qtc_self()
 {
     ULONG64 c = 0; QueryThreadCycleTime(GetCurrentThread(), &c); return c;
@@ -102,7 +128,7 @@ Thr* thr()
     t = (Thr*)VirtualAlloc(nullptr, sizeof(Thr), MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
     if (!t) return nullptr;
     t->host = GetCurrentThreadId();
-    t->tsc0 = __rdtsc();
+    t->tsc0 = now();
     t->q0 = qtc_self();
     t->ft0 = thread_times(GetCurrentThread());
     if (const uint64_t* c = (const uint64_t*)g_active_ctx)   /* gpr[1] is the guest sp */
@@ -140,6 +166,13 @@ void add_edge(Thr* t, uint32_t p, uint32_t c, uint64_t incl)
 /* A span's token is its stack index + 1 with a serial above it, so an exit always closes
  * its own frame: comparing host stack addresses at exit fails when the compiler turns the
  * exit probe into a tail jump. */
+inline void log_ev(Thr* t, uint32_t type, uint32_t id, uint64_t qpc, uint64_t qtc)
+{
+    if (t->nlog >= LOGN) { t->lost_log++; return; }
+    LogEv& e = t->log[t->nlog++];
+    e.qpc = qpc; e.qtc = qtc; e.type = type; e.id = id;
+}
+
 inline uint32_t push(Thr* t, uint64_t key, void* sp, bool cyc)
 {
     /* Frames at or below this one's host stack position are not its ancestors: their
@@ -153,17 +186,18 @@ inline uint32_t push(Thr* t, uint64_t key, void* sp, bool cyc)
     Frame& f = t->st[t->depth++];
     f.slot = slot_of(t, key);
     t->fn[f.slot].active++;
-    f.child = f.blocked = f.desc = f.kids = 0;
+    f.child = f.blocked = f.desc = f.kids = f.childq = 0;
     f.sp = sp;
     f.serial = ++t->serial & 0xFFFFFu;
     f.q0 = cyc ? qtc_self() : 0;
-    f.t0 = __rdtsc();
+    f.t0 = now();
+    if (s_narrow && is_root(key) && !s_closed) log_ev(t, 'B', (uint32_t)key, f.t0, f.q0);
     return (f.serial << 11) | (uint32_t)t->depth;
 }
 
 inline void pop(Thr* t, uint32_t tok, bool cyc)
 {
-    const uint64_t t1 = __rdtsc();
+    const uint64_t t1 = now();
     if (s_closed) return;
     const int d = (int)(tok & 0x7FFu);
     if (!tok || d > t->depth || t->st[d - 1].serial != (tok >> 11)) return;   /* already discarded */
@@ -176,12 +210,17 @@ inline void pop(Thr* t, uint32_t tok, bool cyc)
     Fn& fn = t->fn[f.slot];
     const uint64_t incl = t1 - f.t0;
     uint64_t blocked = f.blocked;
+    uint64_t c = 0;
     if (cyc) {
-        const uint64_t c = qtc_self() - f.q0;
-        fn.cpu += c;
+        const uint64_t q1 = qtc_self();
+        c = q1 - f.q0;
+        if (s_narrow && is_root(fn.key)) log_ev(t, 'E', (uint32_t)fn.key, t1, q1);
+        if (fn.active == 1) fn.cpu += c;          /* outermost call only, as incl */
+        fn.cpux += c > f.childq ? c - f.childq : 0;
         /* wall - cpu of an HLE/syscall span is its blocked time (callbacks inside it
-         * are inside both) */
-        blocked = incl > c ? incl - c : 0;
+         * are inside both); in narrow mode wall and cycles are different units and the
+         * report does this with a measured conversion instead */
+        blocked = !s_narrow && incl > c ? incl - c : 0;
     }
     fn.calls++;
     fn.active--;
@@ -191,6 +230,7 @@ inline void pop(Thr* t, uint32_t tok, bool cyc)
     if (t->depth > 0) {
         Frame& p = t->st[t->depth - 1];
         p.child += incl;
+        p.childq += c;
         p.blocked += blocked;
         p.desc += f.desc + 1;
         p.kids++;
@@ -202,6 +242,11 @@ int hle_hook(int phase, uint32_t kind, uint32_t id, int tok)
 {
     Thr* t = thr();
     if (!t) return 0;
+    if (s_narrow) {
+        /* frame markers only: entering and leaving sys_cond_wait */
+        if (kind == 2 && id == 107 && !s_closed) log_ev(t, (phase & 1) ? 'W' : 'F', id, now(), qtc_self());
+        return 0;
+    }
     /* phases 1/0: with the thread's cycle count (CPU vs blocked); 3/2: TSC only */
     if (phase & 1) return (int)push(t, ((uint64_t)kind << 32) | id, _AddressOfReturnAddress(), phase == 1);
     pop(t, (uint32_t)tok, phase == 0);
@@ -228,6 +273,8 @@ void dump(const char* path, double cal_self, double cal_parent_cost, double cal_
     FILE* f = fopen(path, "w");
     if (!f) { fprintf(stderr, "[pprof] cannot write %s\n", path); return; }
     fprintf(f, "D,%.2f,%.2f\n", s_disp_via, s_disp_direct);
+    { LARGE_INTEGER qf; QueryPerformanceFrequency(&qf);
+      fprintf(f, "N,%d,%llu\n", s_narrow, (unsigned long long)qf.QuadPart); }
     fprintf(f, "C,%.2f,%.2f,%.2f,%.2f,%.6f,%llu\n", cal_self, cal_parent_cost, cal_total, cal_plain,
             secs, (unsigned long long)tsc_win);
     for (Thr* t = s_threads.load(); t; t = t->next) {
@@ -253,10 +300,10 @@ void dump(const char* path, double cal_self, double cal_parent_cost, double cal_
         for (uint32_t i = 0; i < TN; i++) {
             const Fn& x = t->fn[i];
             if (!x.key || !x.calls) continue;
-            fprintf(f, "F,%u,%u,%X,%llu,%llu,%llu,%llu,%llu,%llu,%llu\n", t->host, (unsigned)(x.key >> 32),
+            fprintf(f, "F,%u,%u,%X,%llu,%llu,%llu,%llu,%llu,%llu,%llu,%llu\n", t->host, (unsigned)(x.key >> 32),
                     (unsigned)x.key, (unsigned long long)x.calls, (unsigned long long)x.incl,
                     (unsigned long long)x.excl, (unsigned long long)x.blocked, (unsigned long long)x.cpu,
-                    (unsigned long long)x.desc, (unsigned long long)x.kids);
+                    (unsigned long long)x.desc, (unsigned long long)x.kids, (unsigned long long)x.cpux);
         }
         for (uint32_t i = 0; i < EN; i++) {
             const Edge& e = t->edge[i];
@@ -265,6 +312,12 @@ void dump(const char* path, double cal_self, double cal_parent_cost, double cal_
             fprintf(f, "E,%u,%u,%X,%u,%X,%llu,%llu\n", t->host, (unsigned)(p.key >> 32), (unsigned)p.key,
                     (unsigned)(c.key >> 32), (unsigned)c.key, (unsigned long long)e.calls, (unsigned long long)e.incl);
         }
+        for (uint32_t i = 0; i < t->nlog; i++) {
+            const LogEv& e = t->log[i];
+            fprintf(f, "L,%u,%c,%X,%llu,%llu\n", t->host, (char)e.type, e.id,
+                    (unsigned long long)e.qpc, (unsigned long long)e.qtc);
+        }
+        if (t->lost_log) fprintf(f, "X,%u,%u\n", t->host, t->lost_log);
     }
     fclose(f);
     fprintf(stderr, "[pprof] wrote %s\n", path);
@@ -275,6 +328,11 @@ DWORD WINAPI armer(LPVOID)
     const char* e = getenv("GT5P_PPROF");
     double start = 0, len = 0;
     if (!e || sscanf(e, "%lf,%lf", &start, &len) != 2 || len <= 0) return 0;
+    { const char* nm = getenv("GT5P_PPROF_NARROW"); s_narrow = nm && *nm == '1'; }
+    { const char* r = getenv("GT5P_PPROF_ROOTS");
+      char buf[256]; snprintf(buf, sizeof buf, "%s", r && *r ? r : "004CD73C,009AE104");
+      for (char* tok = strtok(buf, ","); tok && s_nroots < 16; tok = strtok(nullptr, ","))
+          s_roots[s_nroots++] = (uint32_t)strtoul(tok, nullptr, 16); }
     Sleep((DWORD)(start * 1000.0));
 
     /* The runtime's indirect-call dispatch on its own, unprobed: a trivial target
@@ -299,12 +357,12 @@ DWORD WINAPI armer(LPVOID)
 
     /* Calibrate on this thread: plain calls, then the probed pattern. */
     const int N = 200000;
-    uint64_t a = __rdtsc();
+    uint64_t a = now();
     for (int i = 0; i < N; i++) cal_body();
-    const double plain = (double)(__rdtsc() - a) / N;
-    a = __rdtsc();
+    const double plain = (double)(now() - a) / N;
+    a = now();
     cal_parent(N);
-    const double total = (double)(__rdtsc() - a) / N;
+    const double total = (double)(now() - a) / N;
     double self = 0, parent = 0;
     if (Thr* t = t_thr) {
         const Fn& l = t->fn[slot_of(t, 0xFFFFFF01u)];
@@ -319,7 +377,7 @@ DWORD WINAPI armer(LPVOID)
             total, plain, self, parent);
 
     LARGE_INTEGER qa, qb, hz; QueryPerformanceFrequency(&hz);
-    const uint64_t tsc_a = __rdtsc(); QueryPerformanceCounter(&qa);
+    const uint64_t tsc_a = now(); QueryPerformanceCounter(&qa);
     g_ps3_pprof = hle_hook;
     g_gt5p_pp_on = 1;
     fprintf(stderr, "[pprof] armed for %.1f s\n", len);
@@ -327,7 +385,7 @@ DWORD WINAPI armer(LPVOID)
     g_gt5p_pp_on = 0;
     g_ps3_pprof = nullptr;
     s_closed = 1;
-    const uint64_t tsc_b = __rdtsc(); QueryPerformanceCounter(&qb);
+    const uint64_t tsc_b = now(); QueryPerformanceCounter(&qb);
     /* each thread's end snapshot, now (not after the dump's wait) */
     for (Thr* t = s_threads.load(); t; t = t->next) {
         t->tsc1 = tsc_b;
@@ -349,11 +407,11 @@ DWORD WINAPI armer(LPVOID)
 extern "C" uint32_t gt5p_pp_enter(uint32_t addr)
 {
     Thr* t = thr();
-    return t ? push(t, addr, _AddressOfReturnAddress(), false) : 0;
+    return t ? push(t, addr, _AddressOfReturnAddress(), s_narrow != 0) : 0;
 }
 extern "C" void gt5p_pp_exit(uint32_t tok)
 {
-    if (Thr* t = t_thr) pop(t, tok, false);
+    if (Thr* t = t_thr) pop(t, tok, s_narrow != 0);
 }
 
 /* From main(), before the guest starts. */

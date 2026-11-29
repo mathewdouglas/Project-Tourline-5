@@ -11,15 +11,28 @@
  *   - 0-7 bytes: the same forward byte copy (overlap included);
  *   - longer, non-overlapping copies: any order gives the same bytes;
  * and only when both ranges lie in the span the lifted code accesses inline
- * (g_vm_inline_span) and no destination line is armed for SPU coherence (those stores
- * go through vm_write and the lock line). Everything else, overlapping copies of 8 bytes
- * or more and lengths over 64 MB included, runs the lifted body. Faults in guest memory
- * are served by the same handler either way (it does not depend on the faulting code).
- * One difference by design: some lifted paths read whole doublewords past the end of
- * the source; the native copy reads only the source range.
+ * (g_vm_inline_span) and no destination line is armed for SPU coherence at entry.
+ * Everything else, overlapping copies of 8 bytes or more and lengths over 64 MB included,
+ * runs the lifted body. During the copy each destination line's coherence bit is read
+ * again just before the line is written, and a line an SPU reserved meanwhile is written
+ * through the runtime's vm_write8 (lock line, lost-reservation event), as the lifted
+ * stores would be (copy_lines below).
  *
- * GT5P_PPU_MEMMOVE=0 lifted only (rollback), 1 native (default), 2 native with a
- * report every 5 s of calls, bytes and fallbacks by reason. Test: scripts/test/ppu_memmove.py. */
+ * What this does not reproduce, by design: the lifted code's exact store order, widths
+ * and transient states (a concurrent reader of the destination may see a different
+ * partial copy); its reads of whole doublewords past the end of the source on some paths
+ * (the native copy reads only the source range, so a fault the lifted code would take
+ * just past the source is not taken); and the final values of the volatile registers it
+ * clobbers (r0, r4-r12, ctr, cr fields): only r3 (the destination, zero-extended) and r4
+ * are set. Faults inside the ranges are served by the same handler either way.
+ *
+ * GT5P_PPU_MEMMOVE=0 lifted only (default), 1 native, 2 native with a report every 5 s
+ * of calls, bytes and fallbacks by reason. Experimental: off by default, because the
+ * differences above cannot be made identical and the measured saving is small (about a
+ * point of a core per frame thread, no frame-rate change). Tests:
+ * scripts/test/ppu_memmove.py (results against the lifted function, mid-copy
+ * reservations), scripts/test/ppu_native_abi.py (no caller reads a register the native
+ * code leaves different). */
 #include <atomic>
 #include <cstdint>
 #include <cstdio>
@@ -42,8 +55,8 @@ struct Ctx { uint64_t gpr[32]; };
 
 int mm_mode()
 {
-    static int m = -1;
-    if (m < 0) { const char* e = getenv("GT5P_PPU_MEMMOVE"); m = e && *e ? atoi(e) : 1; }
+    /* a function-local static: initialised once, thread-safely, by the first caller */
+    static const int m = [] { const char* e = getenv("GT5P_PPU_MEMMOVE"); return e && *e ? atoi(e) : 0; }();
     return m;
 }
 
@@ -88,14 +101,56 @@ inline bool in_span(uint32_t ea, uint64_t n)
     return ea >= 0x10000u && (uint64_t)(ea - 0x10000u) + n <= (uint64_t)g_vm_inline_span;
 }
 
+inline bool line_armed(uint32_t line)
+{
+    return g_spu_coh_armed && ((g_spu_coh_bitmap[line >> 3] >> (line & 7)) & 1u);
+}
+
 inline bool coherent_line_in(uint32_t ea, uint64_t n)
 {
     if (!g_spu_coh_armed || !n) return false;
     for (uint32_t line = ea >> 7, last = (uint32_t)((ea + n - 1) >> 7); line <= last; line++)
-        if ((g_spu_coh_bitmap[line >> 3] >> (line & 7)) & 1u) return true;
+        if (line_armed(line)) return true;
     return false;
 }
 } // namespace
+
+extern "C" void vm_write8(uint64_t addr, uint8_t val);   /* the runtime's out-of-line store */
+#ifdef GT5P_PPU_NATIVE_TEST
+/* scripts/test/ppu_memmove.py: lets the harness arm a line between two of the copy's
+ * line-sized pieces, as an SPU's GETLLAR could */
+extern "C" void gt5p_ppu_native_test_before_line(uint32_t line);
+#define BEFORE_LINE(l) gt5p_ppu_native_test_before_line(l)
+#else
+#define BEFORE_LINE(l) ((void)0)
+#endif
+
+/* Store [d, d + n) from [s, s + n) (not overlapping, or n <= 7 copied forward) the way the
+ * lifted stores would reach memory: a destination line an SPU has reserved (its bit in the
+ * coherence bitmap, set at GETLLAR and never cleared) is written through vm_write8, which
+ * takes the lock line and raises the lost-reservation event; any other line is copied
+ * directly. Each line's bit is read just before that line is written, as the lifted code
+ * reads it before each store; the window between the check and the stores is one line
+ * here against one store there (an SPU arming the line inside that window is missed by
+ * both alike, until its own data check). */
+static void copy_lines(uint32_t d, uint32_t s, uint64_t n)
+{
+    uint64_t done = 0;
+    while (done < n) {
+        const uint32_t at = d + (uint32_t)done;
+        const uint64_t room = 128u - (at & 127u);
+        const uint64_t len = n - done < room ? n - done : room;
+        BEFORE_LINE(at >> 7);
+        if (line_armed(at >> 7)) {
+            for (uint64_t i = 0; i < len; i++) vm_write8(at + i, vm_base[s + done + i]);
+        } else if (n <= 7) {
+            for (uint64_t i = 0; i < len; i++) vm_base[at + i] = vm_base[s + done + i];   /* forward, byte by byte */
+        } else {
+            memcpy(vm_base + at, vm_base + s + done, (size_t)len);
+        }
+        done += len;
+    }
+}
 
 extern "C" int gt5p_ppu_memmove(void* vctx)
 {
@@ -105,18 +160,14 @@ extern "C" int gt5p_ppu_memmove(void* vctx)
     const uint32_t d = (uint32_t)ctx->gpr[3], s = (uint32_t)ctx->gpr[4];
     const uint64_t n = ctx->gpr[5];
     if (n > (64ull << 20)) { count(m, S_BIG, n); return 0; }
+    /* outside the span the lifted accesses take vm_read/vm_write, which may do more than a
+     * plain access: leave those to it */
     if (n && (!in_span(d, n) || !in_span(s, n))) { count(m, S_SPAN, n); return 0; }
+    /* a destination line already reserved at entry: the lifted body, as before */
     if (coherent_line_in(d, n)) { count(m, S_COH, n); return 0; }
-    if (n <= 7) {
-        /* the guest's short path: forward, a byte at a time */
-        uint8_t* dp = vm_base + d; const uint8_t* sp = vm_base + s;
-        for (uint64_t i = 0; i < n; i++) dp[i] = sp[i];
-        count(m, n ? S_SMALL : S_ZERO, n);
-    } else {
-        if ((uint64_t)d < (uint64_t)s + n && (uint64_t)s < (uint64_t)d + n) { count(m, S_OVERLAP, n); return 0; }
-        memcpy(vm_base + d, vm_base + s, (size_t)n);
-        count(m, S_NATIVE, n);
-    }
+    if (n > 7 && (uint64_t)d < (uint64_t)s + n && (uint64_t)s < (uint64_t)d + n) { count(m, S_OVERLAP, n); return 0; }
+    copy_lines(d, s, n);
+    count(m, n == 0 ? S_ZERO : n <= 7 ? S_SMALL : S_NATIVE, n);
     ctx->gpr[3] = d;   /* the guest zero-extends both pointers; r3 is its return value */
     ctx->gpr[4] = s;
     return 1;
