@@ -1236,45 +1236,68 @@ median `18.6 -> 18.3 ms`.
 
 **Native `b0173BF00 0x23340` (`gt5p_scene_23340`) and sparse 16B gather `0x1105C..0x110DC`
 (`gt5p_scene_gather_1105c`, `src/gt5p_native_scene.c` + `spu_mfc_blocking_xfer_fast` /
-`spu_mfc_sparse_get16_batch` in `runtime/spu/spu_channels.c`; both opt-in via `GT5P_NATIVE_SCENE_DMA=1`
-and `GT5P_NATIVE_SCENE_GATHER=1` until fresh source-fit PGO).**
+`spu_mfc_sparse_get16_batch` in `runtime/spu/spu_channels.c`; both default on, `GT5P_NATIVE_SCENE_DMA=0`
+and `GT5P_NATIVE_SCENE_GATHER=0` roll back; 01.04 only, never mapped to 2.11).**
 - **Contracts closed:** exact externally observable ordering (`int_enable=0`, latch `mfc_*` + `pc`,
   clear `mfc->tag_completed &= ~mask`, copy + overlay/lockguard/coherence/`g_spu_put_hook`, then set
   `tag_completed |= mask`, `mfc_tag_mask`/`mfc_tag_status`, then `int_enable=1`); `list_stall_mask`
   guard; full dispatcher/diagnostic guards (`g_spu_fast`, `g_yz_lockstep_on`, `g_spu_tlc_fast`,
   `g_spu_stack_reset_n`, `g_pm_flow_ctx`, `ctx->irq_saved`, `g_spu_task_any`, `spu_dma_diag()`,
   `spu_rd_diag_on()`, `g_ps3_geotrace`); race-free `_InterlockedExchange` config init; `0x1105C`
-  non-aliasing, `resident_code`, overlay-EA, and trampoline IRQ-bounce guards.
+  non-aliasing, `resident_code`, overlay-EA, and **per-element `(ctx->event_status & ctx->event_mask)`
+  IRQ resume at `0x110B8`** (when an enabled event is pending after element `k`, `spu_mfc_sparse_get16_batch`
+  reconstructs exact guest state for `0x110B8` and returns `2` -> hook returns `-1`, bouncing through the
+  trampoline so the real dispatcher delivers the IRQ at `srr0 = 0x110B8` and resumes the lifted loop for
+  remaining elements; guarding `0x1105C` to `event_mask == 0` yielded `0 / 193,822` live hits in
+  `m83-gather-elig` because `w6` runs with `event_mask != 0`).
 - **Real-production differential test (`scripts/test/native_scene_dma.py`):** compiles and links the
   actual `spu_channels.c`, `spu_coherency.c`, `spu_drain.c`, `gt5p_native_scene.c`, and real lifted
   `b0173BF00 0x23340..0x23380` & `0x1105C..0x110F8`. Passes: `0x23340` `500` randomized GET/PUT states
   (incl. hook-time ordering, real peer `SPU_EVENT_LR` coherence, real overlay eviction) + `15` unchanged-state
-  fallbacks + `3` real IRQ/tail checks; `0x1105C` `200` randomized bitmask states + `4` fallbacks.
+  fallbacks + `3` real IRQ/tail checks; `0x1105C` `200` randomized bitmask states + `4` unchanged-state
+  (ctx + full 256 KB LS) fallbacks + `2` real IRQ-mutation checks (entry `srr0=0x1106C` and mid-batch
+  per-element resume `srr0=0x110B8` where the handler mutates element #1 in guest RAM to `0xA5`).
 - **Live hit/bail coverage (`m82-stats`, `GT5P_SCENE_STATS=1`, exe `58322D4B9A234A91`):** `0x23340`:
   **46,137,344 hits, 0 bails (100%)**; `0x1105C`: **172,669 hits, 0 bails (100%)**, `3,987,649` 16B
   elements gathered (mean `23.1` elements/call).
-- **Normal-rendering interleaved Monza A/Bs (uninstrumented, on top of `SPU_WRCH_INLINE=1`):**
-  - `m80` (`0x23340` only, 3 pairs `0,1,1,0,0,1`, exe `C7F5F8D7B17AF3F0`): `48.57 -> 49.86 FPS (+2.7%)`,
-    median `18.76 -> 18.14 ms`, p99 `35.01 -> 35.14 ms` (unchanged), late `41.4% -> 34.1% (-7.3 pp)`,
-    process `134.2 -> 134.6 ms CPU/frame` (unchanged), top `spurs-lane` (`w6`) `17.21 -> 14.85 ms CPU/frame (-13.7%)`.
-  - `m81` (`0x23340` + `0x1105C`, 3 pairs `base/both` + adjacent `dmaonly1`, exe `71D35B933EF205F7`):
-    `base` (`0,0`) `47.08 FPS` (`47.7/46.1/47.4`), med `19.03 ms`, late `42.9%`, `w6` `17.47 ms CPU/frame` ->
-    `both` (`1,1`) **48.84 FPS (+3.7%, `50.0/48.9/47.7`)**, med `18.52 ms`, late `37.7% (-5.2 pp)`, `w6`
-    `15.32 ms CPU/frame (-12.3%)`. Adjacent `dmaonly1` vs `both3`: `47.09 -> 47.69 FPS`, late `47.2% -> 39.3%`,
-    `w6` `16.36 -> 15.59 ms CPU/frame (-0.77 ms)`.
-- **Additional route & small-CPU controls (`m82`, exe `58322D4B9A234A91`, `0,0` -> `1,1`):**
-  - **Car list (60 s):** `55.5 -> 59.6 FPS (+4.1 FPS)`, med `17.0 -> 16.6 ms`, p99 `32.9 -> 19.9 ms (-13.0 ms)`,
-    late `11.3% -> 0.9% (-10.4 pp)`, process `5.48 -> 5.40` cores (`98.7 -> 90.6 ms CPU/frame`, `-8.2%`).
-  - **High Speed Ring (60 s):** `59.9 -> 59.9 FPS`, p99 `19.3 -> 18.9 ms`, late `0.6% -> 0.2%`, `4.89 -> 4.84` cores.
-  - **4-CPU Monza (`GT5P_CPU_MASK=0F`, 30 s):** `13.5 -> 13.8 FPS`, med `70.8 -> 68.3 ms`, p99 `149.1 -> 137.0 ms`,
-    `walk 31.33 -> 30.09 ms (cpu 17.55 -> 16.99)`.
+- **Fresh 5-route source-fit PGO (`build_pgo_use/gt5.exe`, `9A3D9FA42E582ACF`, routes
+  `hsr,rome,eiger,carlist,monza`):** `0 function(s) the profile no longer fits, 21 it has no record of`.
+  *(Note: `m84` ran a standalone copy in `scratch/prof/m84/` without `dxcompiler.dll` + `dxil.dll` beside
+  it, triggering cold FXC SM 5.0 fallback and 6 compile workers; invalidated as a benchmark.)*
+- **Clean warm-DXC fresh-PGO validation (`m85`, `build_pgo_use/gt5.exe` `9A3D9FA42E582ACF`, all runs
+  confirmed `DXC v1.8.2502 SM 6.0`, uninstrumented):**
+  - **Monza interleaved (2 triples `base1, dma1, both1, both2, dma2, base2`):**
+    - `base` (`0,0`): `47.91 / 49.89` -> mean **48.90 FPS**, med `18.47 ms`, late `39.4%`, `132.3 ms CPU/f`,
+      `w6` `16.75 ms CPU/f` (`81.9%` core).
+    - `dma` (`1,0`, `0x23340` only): `51.45 / 52.15` -> mean **51.80 FPS (+5.9%)**, med `17.61 ms (-0.86 ms)`,
+      late `27.8% (-11.6 pp)`, `129.0 ms CPU/f (-2.5%)`, `w6` `14.82 ms CPU/f (-11.5%)`.
+    - `both` (`1,1`, `0x23340` + `0x1105C`): `52.28 / 52.23` -> mean **52.26 FPS (+6.9%)**, med `17.43 ms
+      (-1.04 ms)`, p99 `34.56 ms`, late `26.0% (-13.4 pp)`, `127.6 ms CPU/f (-3.6%)`, `w6` `14.15 ms CPU/f
+      (-15.5%, 73.9% core)`.
+  - **Car list interleaved (2 pairs `0a, 1a, 1b, 0b`, 60 s):** `59.75` vs `59.60 FPS` (both display-capped
+    at 60 FPS with fresh PGO; `5.15 -> 5.10` cores, p99 `19.2 -> 19.55 ms`, late `0.55% -> 0.80%`).
+  - **High Speed Ring (60 s):** `59.9 -> 59.9 FPS`, p99 `18.8 -> 18.9 ms`, late `0.2% -> 0.1%`,
+    `4.72 -> 4.61` cores (`-2.3%` CPU).
+  - **Rome (60 s):** `59.3 -> 59.8 FPS (+0.5 FPS)`, p99 `21.4 -> 19.4 ms (-2.0 ms)`, late `2.2% -> 0.7%`,
+    `4.28 -> 4.27` cores.
+  - **4 physical cores / 4 threads Monza (`GT5P_CPU_MASK=55`, 30 s):** `m85-4c4t-0` `36.0 FPS` (`1,725`
+    draws/f, `walk 10.60 ms / 9.83 CPU`) vs `m85-4c4t-1b` `23.5 FPS` (`1,925` draws/f, `walk 16.18 ms /
+    10.52 CPU`, `5.66 ms` walker preemption; `m85-4c4t-1` missed `MusicDecode`). Inconclusive on a single
+    oversubscribed pair (`3.81/4.00` cores pegged).
+  - **HUD game-clock check:** `PrintWindow` captured 221-byte blank PNGs while the session display was
+    locked/asleep; explicit HUD timer-interval verification remains owed once the desktop is awake.
+- **Older stale-PGO A/Bs (`m80`, `m81`, `m82`):** retained in `scratch/pv/` as pre-PGO evidence (`m80`
+  `48.57 -> 49.86`, `m81` `47.08 -> 48.84`, `m82` carlist `55.5 -> 59.6` on stale PGO, `0F` 2c/4t SMT
+  `13.5 -> 13.8`).
 - **Diagnostics (not release claims):** `m78` framerec (`43.2 -> 47.7 / s`, SPU-ring idle waits `3.49 -> 1.75 ms/cyc`;
   note `framerec` forces native PUT fallback while armed, so it does not exactly match uninstrumented `m80`);
   `m79-skip-sdma1` (`RSX_VTX_SKIP=1`, `56.7/s`, `17.65 ms`, `6.63 ms/cyc` SPU-ring waits; cross-build vs `m70-vtxskip`
   `49.1/s`, diagnostic only).
-- **Next paired opportunity:** With `w6` now down to ~15 ms CPU/frame (and `carlist` locked at 59.6 FPS),
-  refreshing source-fit PGO + pairing in-place walker index/constant preparation (removing 2-3 ms from the
-  walker's ~14 ms busy time) is the highest-leverage next step.
+- **Next paired opportunity (fresh-PGO walker exclusive profile, `m85-monza-both1.prof.txt`):** `draw_indexed`
+  `7.20 ms/f` (`upload 2.76` incl. `vgpu_finish 2.07` + ~0.50 index decode, `constants 1.28`, `record 0.66`,
+  `vs_lookup 0.53`, `tex_snap 0.53`), `replay 12.71 ms`, `gpu avg 4.66 ms/f`. Target in-place index
+  decode/scan/rebase (`vgpu_finish`) or constant-bank staging now that `w6` (`14.15 ms`) and the walker
+  (`12.50 ms`) are balanced.
 
 ### Still open
 

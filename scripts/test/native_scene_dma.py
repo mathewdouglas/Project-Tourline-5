@@ -135,9 +135,12 @@ LIFTED_CODE_HERE
 /* IRQ handler stub at LS 0x100 for interrupt-delivery verification */
 static int s_irq_handler_hits = 0;
 static uint32_t s_irq_handler_srr0 = 0;
+static uint32_t s_irq_mutate_ea = 0;
 static void test_irq_handler_0100(spu_context* ctx) {
     s_irq_handler_hits++;
     s_irq_handler_srr0 = ctx->srr0;
+    if (s_irq_mutate_ea && vm_base)
+        memset(vm_base + s_irq_mutate_ea, 0xA5, 16);
     ctx->event_status = 0;
     ctx->int_enable = 0;
     /* Return to srr0 so the call finishes cleanly */
@@ -431,12 +434,16 @@ int main(void) {
         vm_base = vm_nat; g_spu_trampoline_fn = NULL; b.pc = 0x1105Cu; b.host_depth = 1;
         patched_1105c(&b); spu_drain_call(&b, 0x4DD4u); b.host_depth = 0;
 
-        /* Verify return value r3 (all 4 words), stack r1, callee-saved r80..r127, pc, int_enable, mfc_*, and full 256KB LS */
+        /* Verify return value r3 (all 4 words), stack r1, callee-saved r80..r127, pc, int_enable,
+         * event fields, all mfc_* fields (incl. tag_mask/tag_status), and full 256KB LS */
         if (memcmp(&a.gpr[3], &b.gpr[3], 16) != 0 || memcmp(&a.gpr[1], &b.gpr[1], 16) != 0 ||
             memcmp(&a.gpr[80], &b.gpr[80], 48 * 16) != 0 ||
             a.pc != b.pc || a.int_enable != b.int_enable ||
-            a.mfc_lsa != b.mfc_lsa || a.mfc_eal != b.mfc_eal || a.mfc_size != b.mfc_size || a.mfc_tag != b.mfc_tag) {
-            fprintf(stderr, "FAIL gather tc=%d reg/mfc mismatch r3=(%X,%X) ie=(%d,%d)\n",
+            a.event_status != b.event_status || a.event_mask != b.event_mask ||
+            a.mfc_lsa != b.mfc_lsa || a.mfc_eal != b.mfc_eal || a.mfc_size != b.mfc_size ||
+            a.mfc_tag != b.mfc_tag || a.mfc_tag_mask != b.mfc_tag_mask ||
+            a.mfc_tag_status != b.mfc_tag_status) {
+            fprintf(stderr, "FAIL gather tc=%d reg/mfc/event mismatch r3=(%X,%X) ie=(%d,%d)\n",
                     tc, a.gpr[3]._u32[0], b.gpr[3]._u32[0], a.int_enable, b.int_enable);
             return 1;
         }
@@ -444,23 +451,83 @@ int main(void) {
         spu_mfc_release(&a); spu_mfc_release(&b);
         gather_passed++;
     }
-    /* Gather fallback checks: aliasing mask, resident_code overlap, list_stall_mask, pending entry IRQ */
+    /* Gather fallback checks: aliasing mask, resident_code overlap, list_stall_mask,
+     * pending entry IRQ, verifying ctx AND full 256KB LS remain byte-for-byte unchanged. */
     vm_base = vm_nat;
+    static uint8_t ls_snap[SPU_LS_SIZE];
     for (int mode = 0; mode < 4; mode++) {
         memset(&b, 0, sizeof b); b.ls = ls_b; b.image_id = 0;
         uint32_t m_lsa = (mode == 0) ? 0x12000u : 0x10000u;
-        uint8_t mbe[4] = { 0x80, 0, 0, 0 }; memcpy(ls_b + m_lsa, mbe, 4);
+        uint8_t mbe[4] = { 0x80, 0, 0, 0 };
+        memset(ls_b + m_lsa, 0, 24);
+        memcpy(ls_b + m_lsa, mbe, 4);
         uint8_t tbe[4] = { 0, 0, 0, 4 }; memcpy(ls_b + 0x273A0, tbe, 4);
         b.gpr[80]._u32[0] = m_lsa; b.gpr[10]._u32[0] = m_lsa + 24u;
         b.gpr[82]._u32[0] = 0x12000u; b.gpr[7]._u32[0] = 0x10030u;
         b.gpr[9]._u32[0] = 0; b.gpr[11]._u32[0] = 64; b.gpr[12]._u32[0] = 16; b.int_enable = 1;
         if (mode == 1) { b.resident_code[0].image_id = 36; b.resident_code[0].lsa = 0x12000u; b.resident_code[0].size = 0x100u; }
         if (mode == 2) { b.list_stall_mask = (1u << 4); }
-        if (mode == 3) { b.event_status = 0x20; b.event_mask = 0x20; }
+        if (mode == 3) { b.event_mask = 0x20; b.event_status = 0x20; }
         spu_context snap = b;
-        if (gt5p_scene_gather_1105c(&b, 0) != 0 || memcmp(&snap, &b, sizeof b) != 0) {
+        memcpy(ls_snap, ls_b, SPU_LS_SIZE);
+        if (gt5p_scene_gather_1105c(&b, 0) != 0 || memcmp(&snap, &b, sizeof b) != 0 ||
+            memcmp(ls_snap, ls_b, SPU_LS_SIZE) != 0) {
             fprintf(stderr, "FAIL gather fallback mode=%d\n", mode); return 1;
         }
+        gather_fb++;
+    }
+    /* Gather IRQ-mutation parity checks:
+     *   ie=1: pending on entry -> bails, takes IRQ at srr0=0x1106C, handler mutates elem #1
+     *   ie=0: disabled on entry with pending event -> executes elem #0 natively, bounces via
+     *         rc==2 at exact per-element boundary srr0=0x110B8, handler mutates elem #1,
+     *         lifted loop resumes at 0x110B8 and reads mutated 0xA5 payload. */
+    for (int ie = 1; ie >= 0; ie--) {
+        uint32_t br_0100 = 0x32002000u;
+        uint8_t be[4] = { (uint8_t)(br_0100 >> 24), (uint8_t)(br_0100 >> 16), (uint8_t)(br_0100 >> 8), (uint8_t)br_0100 };
+        memset(&a, 0, sizeof a); memset(&b, 0, sizeof b);
+        memset(ls_a, 0, SPU_LS_SIZE); memset(ls_b, 0, SPU_LS_SIZE);
+        memcpy(ls_a, be, 4); memcpy(ls_b, be, 4);
+        a.ls = ls_a; b.ls = ls_b; a.image_id = b.image_id = 0;
+        uint32_t sp = 0x3E000u, m_lsa = 0x10000u, dst = 0x12000u, ea = 0x10000u;
+        uint8_t mbe[4] = { 0xC0, 0, 0, 0 }; /* 2 bits set: slots 31 and 30 */
+        memcpy(ls_a + m_lsa, mbe, 4); memcpy(ls_b + m_lsa, mbe, 4);
+        uint8_t tbe[4] = { 0, 0, 0, 4 };
+        memcpy(ls_a + 0x273A0, tbe, 4); memcpy(ls_b + 0x273A0, tbe, 4);
+        u128 lr = spu_link(0x4DD4u);
+        spu_ls_write128(&a, sp + 0x70, lr); spu_ls_write128(&b, sp + 0x70, lr);
+        a.gpr[1]._u32[0] = b.gpr[1]._u32[0] = sp;
+        a.gpr[80]._u32[0] = b.gpr[80]._u32[0] = m_lsa;
+        a.gpr[81]._u32[0] = b.gpr[81]._u32[0] = ea;
+        a.gpr[82]._u32[0] = b.gpr[82]._u32[0] = dst;
+        a.gpr[7] = b.gpr[7] = spu_ai(a.gpr[81], 48);
+        a.gpr[9] = b.gpr[9] = spu_fsmbi(0x0);
+        a.gpr[10] = b.gpr[10] = spu_ai(a.gpr[80], 24);
+        a.gpr[11] = b.gpr[11] = spu_il(64);
+        a.gpr[12] = b.gpr[12] = spu_il(16);
+        a.int_enable = b.int_enable = ie;
+        a.event_mask = b.event_mask = 0x20;
+        a.event_status = b.event_status = 0x20;
+        memset(vm_ref + ea + 48, 0x33, 16); memset(vm_nat + ea + 48, 0x33, 16);
+        memset(vm_ref + ea + 64, 0x11, 16); memset(vm_nat + ea + 64, 0x11, 16);
+        s_irq_mutate_ea = ea + 64;
+        s_irq_handler_hits = 0; s_irq_handler_srr0 = 0;
+        vm_base = vm_ref; g_spu_trampoline_fn = NULL; a.pc = 0x1105Cu; a.host_depth = 1;
+        gt5p_b0173BF00_spu_func_0001105C(&a); spu_drain_call(&a, 0x4DD4u); a.host_depth = 0;
+        int gh_ref = s_irq_handler_hits; uint32_t gs_ref = s_irq_handler_srr0;
+
+        s_irq_handler_hits = 0; s_irq_handler_srr0 = 0;
+        vm_base = vm_nat; g_spu_trampoline_fn = NULL; b.pc = 0x1105Cu; b.host_depth = 1;
+        patched_1105c(&b); spu_drain_call(&b, 0x4DD4u); b.host_depth = 0;
+        s_irq_mutate_ea = 0;
+        if (gh_ref != 1 || s_irq_handler_hits != 1 || gs_ref != s_irq_handler_srr0 ||
+            ls_b[dst + 31 * 16] != 0x33 || ls_b[dst + 30 * 16] != 0xA5 ||
+            memcmp(&a.gpr[3], &b.gpr[3], 16) != 0 || memcmp(ls_a, ls_b, SPU_LS_SIZE) != 0) {
+            fprintf(stderr, "FAIL gather IRQ parity (ie=%d): ref=(%d,%X) nat=(%d,%X) bytes=(%02X,%02X)\n",
+                    ie, gh_ref, gs_ref, s_irq_handler_hits, s_irq_handler_srr0,
+                    ls_b[dst + 31 * 16], ls_b[dst + 30 * 16]);
+            return 1;
+        }
+        spu_mfc_release(&a); spu_mfc_release(&b);
         gather_fb++;
     }
 

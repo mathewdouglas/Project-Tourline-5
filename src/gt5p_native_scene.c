@@ -47,7 +47,7 @@ static int scene_dma_enabled(void)
     long v = s_scene_dma_on;
     if (__builtin_expect(v < 0, 0)) {
         const char* e = getenv("GT5P_NATIVE_SCENE_DMA");
-        v = (e && e[0] == '1') ? 1 : 0;
+        v = !(e && e[0] == '0') ? 1 : 0;   /* default on; =0 rolls back */
         _InterlockedExchange(&s_scene_dma_on, v);
     }
     return (int)v;
@@ -101,7 +101,7 @@ static int scene_gather_enabled(void)
     long v = s_scene_gather_on;
     if (__builtin_expect(v < 0, 0)) {
         const char* e = getenv("GT5P_NATIVE_SCENE_GATHER");
-        v = (e && e[0] == '1') ? 1 : 0;
+        v = !(e && e[0] == '0') ? 1 : 0;   /* default on; =0 rolls back */
         _InterlockedExchange(&s_scene_gather_on, v);
     }
     return (int)v;
@@ -124,7 +124,8 @@ int gt5p_scene_gather_1105c(spu_context* ctx, int fused)
     const uint32_t ea_start = ctx->gpr[7]._u32[0];
     uint32_t count = 0;
 
-    if (!spu_mfc_sparse_get16_batch(ctx, mask_lsa, dst_base, ea_start, 0x273A0u, 0x110A8u, &count)) {
+    const int rc = spu_mfc_sparse_get16_batch(ctx, mask_lsa, dst_base, ea_start, 0x273A0u, 0x110A8u, &count);
+    if (!rc) {
         if (__builtin_expect(scene_stats_enabled(), 0)) _InterlockedIncrement64(&s_gat_bails);
         return 0;
     }
@@ -132,18 +133,17 @@ int gt5p_scene_gather_1105c(spu_context* ctx, int fused)
         _InterlockedIncrement64(&s_gat_hits);
         _InterlockedExchangeAdd64(&s_gat_elems, (long long)count);
     }
+    if (rc == 2) {
+        /* Interrupted at per-element boundary: ctx->pc == 0x110B8u and registers
+         * are reconstructed for 0x110B8; trampoline delivers IRQ then resumes lifted. */
+        return -1;
+    }
 
     const uint32_t delta = count * 16u;
     for (int w = 0; w < 4; ++w) {
         ctx->gpr[7]._u32[w]  += delta;
         ctx->gpr[80]._u32[w] += 24u;
         ctx->gpr[9]._u32[w]  += 192u;
-    }
-    /* If an event arrived during the batch while interrupts were disabled, bounce
-     * through the trampoline at 0x110DC so the runtime delivers it immediately. */
-    if (count > 0 && (ctx->event_status & ctx->event_mask)) {
-        ctx->pc = 0x110DCu;
-        return -1;
     }
     return 1;
 }
