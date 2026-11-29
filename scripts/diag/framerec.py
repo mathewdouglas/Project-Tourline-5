@@ -9,10 +9,12 @@ delivered command signals, so the walker's arrival gates the next build. Within 
   walker start wait   'u' -> the first 'I' (the walker waiting for the title's new commands);
                       split at the user command's delivery ('U') and gFKsE's wake (its blocking
                       syscall/HLE ending after 'U')
-  walker ring waits   other 'i'..'I' spans: parked in an SPU job ring (offset outside the main
-                      ring) or the main ring (put == get), by where the walker stood
+  walker idle waits   other 'i'..'I' spans: the walker's outer kick-event waits, split by where it
+                      stood (IO >= 16 MB: an SPU-written ring; below: the main ring). An idle wait is
+                      the walker finding nothing to do, not a proven stall on a producer's data
   walker submit       'S' 0..3: waiting for the replay thread (S0->S1) and the GPU fence (S1->S2)
-  walker busy         the rest of the cycle (recording draws, walking)
+  walker residual     the rest of the cycle: recording draws and walking, but also message pumping,
+                      waits the record does not log, and preemption (wall time, not thread CPU)
   replay              'R' 0 -> the next Present return; Present 'P' 0 -> 1
   gFKsE               its blocking waits inside the cycle (from 'Y'/'H' durations)
 
@@ -125,7 +127,10 @@ for k in range(len(us) - 1):
                 if open_i[4] < a.main_ring: ring_main += d
                 else: ring_spu += d
             open_i = None
-    S = {e[4]: e for e in seg if e[3] == "S"}
+    Sl = [e for e in seg if e[3] == "S"]
+    if [e[4] for e in Sl] not in ([], [0, 1, 2, 3]):
+        unmatched["submit stages not exactly 0,1,2,3 once"] += 1
+    S = {e[4]: e for e in Sl}
     sub_replay = ms(S[1][0] - S[0][0]) if 0 in S and 1 in S else None
     sub_fence = ms(S[2][0] - S[1][0]) if 1 in S and 2 in S else None
     if 3 not in S: unmatched["cycle without a submit"] += 1
@@ -134,7 +139,20 @@ for k in range(len(us) - 1):
     if 3 in S and not rr: unmatched["submit without its replay"] += 1
     rp0 = next((p for p in P0 if rr and p[0] >= rr[0]), None) if rr else None
     rp1 = next((p for p in P1r if rp0 and p[0] >= rp0[0]), None) if rp0 else None
-    gwait = sum(min(g[1], tn) - max(g[0], tu) for g in gf if g[1] > tu and g[0] < tn and g[1] - g[0] > 2 * hz / 1000)
+    # gFKsE's blocking spans can nest (an HLE call making syscalls): their union, clipped to the cycle
+    iv = sorted((max(g[0], tu), min(g[1], tn)) for g in gf if g[1] > tu and g[0] < tn and g[1] - g[0] > 2 * hz / 1000)
+    gwait, cur = 0, None
+    for s0, s1 in iv:
+        if cur and s0 <= cur[1]: cur[1] = max(cur[1], s1)
+        else:
+            if cur: gwait += cur[1] - cur[0]
+            cur = [s0, s1]
+    if cur: gwait += cur[1] - cur[0]
+    # the walker's drain-point counts for this cycle ('C' events emitted at the next 'u')
+    cnt = collections.Counter()
+    for e in W[i1 + 1:i1 + 1 + 20]:
+        if e[3] != "C": break
+        cnt[e[4]] += e[5]
     start_wait = ms(firstI[0] - tu)
     sub = (sub_replay or 0) + (sub_fence or 0)
     cyc = ms(tn - tu)
@@ -143,7 +161,8 @@ for k in range(len(us) - 1):
                      ring_spu=ring_spu, ring_main=ring_main, waits=nwait, sub_replay=sub_replay, sub_fence=sub_fence,
                      busy=cyc - start_wait - ring_spu - ring_main - sub,
                      replay=ms(rp0[0] - rr[0]) if rp0 else None, present=ms(rp1[0] - rp0[0]) if rp1 else None,
-                     g_wait=ms(gwait), g_busy=cyc - ms(gwait)))
+                     g_wait=ms(gwait), g_busy=cyc - ms(gwait),
+                     **{f"c{k}": cnt.get(k, 0) for k in range(11)}))
 
 def stat(key, sel):
     v = sorted(r[key] for r in sel if r.get(key) is not None)
@@ -156,12 +175,20 @@ print(f"\n{len(rows)} walker cycles ({statistics.mean(r['cycle'] for r in rows):
 print(f"{'ms per cycle (mean median p90)':34s} {'all':>20s} {'late':>20s} {'others':>20s}")
 for key, label in [("cycle", "cycle (u -> u)"), ("start_wait", "walker: wait for new commands"),
                    ("to_U", "  u -> delivery U"), ("U_to_wake", "  U -> gFKsE wake"),
-                   ("ring_spu", "walker: waits in SPU rings"), ("ring_main", "walker: waits in main ring"),
+                   ("ring_spu", "walker: idle waits at IO >= 16 MB"), ("ring_main", "walker: idle waits in the main ring"),
                    ("waits", "  wait count"), ("sub_replay", "walker: wait for replay (submit)"),
-                   ("sub_fence", "walker: wait for GPU fence"), ("busy", "walker: busy (rest)"),
+                   ("sub_fence", "walker: wait for GPU fence"), ("busy", "walker: residual (busy, unlogged)"),
                    ("replay", "replay: start -> Present"), ("present", "Present call"),
-                   ("g_wait", "gFKsE: blocked >2 ms in cycle"), ("g_busy", "gFKsE: the rest")]:
+                   ("g_wait", "gFKsE: blocked >2 ms (union)"), ("g_busy", "gFKsE: the rest")]:
     print(f"{label:34s} {stat(key, rows):>20s} {stat(key, late):>20s} {stat(key, ok):>20s}")
+CN = ["get publications", "label writes", "reports", "reference writes", "guest copies", "main-ring wraps",
+      "jumps into IO >= 16 MB", "calls", "indexed draws", "array draws", "surface setups"]
+print()
+print("drain points per cycle (mean median p90 max):")
+for k, nm in enumerate(CN):
+    v = sorted(r[f"c{k}"] for r in rows)
+    if v and v[-1]:
+        print(f"  {nm:24s} {statistics.mean(v):8.1f} {v[len(v) // 2]:6d} {v[int(.9 * len(v))]:6d} {v[-1]:6d}")
 # SPU-ring waits against the workloads' lane runs: for each wait (outside the main ring), the
 # workloads with a lane run in progress when it ended, or one that ended within 0.1 ms before
 # (a co-occurrence, not a proven dependency: several workloads overlap).

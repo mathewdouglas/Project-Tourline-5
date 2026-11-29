@@ -1127,6 +1127,71 @@ thread (~14.3 ms a cycle, ~84% inside D3D12 calls by an earlier profile) plus th
 15-16 ms (vsync caps at 16.7). Unknown: how many such drain points a frame has (labels and reports
 are not in the record), which decides how much recording can overlap.
 
+### How much the walker's draw preparation can buy, and drain points (measured; prototype not built)
+
+**Recorder and analyzer corrections** (coordinator review):
+- The pool is allocated and touched 3 s before the window, threads take 32k-event chunks with one
+  atomic add (no per-thread cap), and closing uses a writer protocol instead of a sleep: each writer
+  marks its own slot busy before it checks the window is open; the closer clears "open" and waits for
+  every slot to be idle before reading (`#quiesce` in the file: 0.0 ms, 0 writers busy in both runs
+  below; 0 dropped; 95-103 of 128 chunks used).
+- New drain-point counts, incremented only while armed by the walker's thread and emitted once per
+  user command (`C` events): get publications, label writes (0x1D70/0x1D74), reports, reference
+  writes, guest copies, main-ring wraps, jumps into IO >= 16 MB, calls, indexed and array draws,
+  surface setups.
+- The analyzer now names what it measures: "idle waits at IO >= 16 MB" are the walker's outer
+  kick-event waits while it stands in an SPU-written ring, not proven stalls on a producer's data;
+  "residual" is wall time left after the logged waits (recording and walking, but also pumping,
+  unlogged waits and preemption). `gFKsE`'s blocking spans are unioned (they can nest); a cycle whose
+  submit stages are not exactly 0,1,2,3 is counted as unmatched; command value 0 repeats, so edges are
+  matched by order, not by a unique token.
+
+**Exclusive cost of the walker's indexed draws** (renderer profilers of the `m67` runs, profilers on,
+proportions only; ms a frame; `draw_indexed` 7.66 is the inclusive parent): texture snapshots 0.59,
+index decode and the rest of the upload 1.01, `ix_begin` 0.13, `vgpu_finish` 1.94 (index min/max, vertex
+streams placed from the cache or copied from guest memory into the raw ring, index rebase), the rest
+of `ix_end` 0.04, merge 0.33, record fields 0.72, vertex-shader lookup 0.51, surface 0.34, constant banks
+1.23, descriptors 0.06, unaccounted 0.76; array draws 0.30 more. The vertex range a draw needs is known
+only after its indices are scanned, and the copy writes straight into the GPU-visible ring, so an
+owned-input worker could take only what follows the copies (rebase and index write, constant-bank
+building, record fields) unless the copies themselves move (a second copy).
+
+**Drain points per cycle** (`m70-base`, 875 cycles, heavy Monza phase; mean / median / p90): indexed draws
+2,269 / 2,221 / 2,647; label writes 625 / 536 / 913 (one per ~3.6 draws); calls 842; jumps into SPU-written
+rings 428; get publications 21 / 15 / 44; surface setups 124; array draws 164; reports 7; guest copies 2.3;
+main-ring wraps 0.9.
+
+**Upper bound: `RSX_VTX_SKIP=1`** (`m70-vtxskip`, same exe `6924830c1a411c53` in `scratch/prof/m70`, same
+window). `vp_room` returns 0, so every draw's upload emits nothing and no record is made: the index decode,
+`vgpu_finish`, record, constants and the replay, Present and GPU work all go; the FIFO walk, method
+decode, texture snapshots and state handling remain. Ms per cycle (mean), normal -> skip:
+
+| | normal (875 cycles) | skip (981) | skip + `SPU_IB_DIRECT=1` (1,001) |
+|---|---|---|---|
+| cycle | 22.82 (43.8/s) | 20.35 (49.1/s) | 19.94 (50.1/s) |
+| walker residual | 14.89 | 5.30 | 5.21 |
+| idle waits at IO >= 16 MB | 4.17 | 11.62 | 11.35 |
+| idle waits in the main ring | 1.70 | 2.57 | 2.54 |
+| waits for replay / GPU fence | 0.68 / 0.55 | 0.03 / 0.00 | - |
+| w4 lane time | - | - | 34.22 |
+
+Removing all draw preparation frees ~9.6 ms of the walker's cycle but shortens the cycle by only
+~2.5 ms: the freed time becomes idle waits in the SPU-written command rings (w6's lanes running at the
+end of 109,588 of 110,130 such waits). With the walker unburdened, cutting w4's work (`SPU_IB_DIRECT`)
+still moves the cycle only 0.4 ms. So in this phase the walker's draw preparation is worth at most
+~2.5 ms a cycle (11%), after which the SPU command-ring production (chiefly w6) gates the frame. The
+older `RSX_VTX_SKIP` results were other phases and titles (High Speed Ring near the vsync cap; the
+Prologue dealer bound by its own threads), not this one.
+
+**Decision.** The bounded owned-input draw-preparation pipeline is not built: its ceiling here is ~2.5 ms
+a cycle for removing everything, and an owned-input worker could move only the post-copy part
+(~3-4 ms of the ~7.7 ms, profiler-inflated) with a label every ~3.6 draws, so a realistic gain is a
+fraction of that ceiling. The narrower replacement on the walker, if wanted: cheaper indexed-draw
+preparation in place (the index decode, `vgpu_finish`'s scan and rebase, constant banks), each
+bounded by the same 2.5 ms. The larger lever is the next bound itself: the SPU command-ring production
+(w6, with w4 and w5 co-running), which a faster walker exposes. That needs its own frame-linked
+dependency record (which job lists w6 produces, what releases them) before any change.
+
 ### Still open
 
 - A 4-thread PC races in slow motion (0.85) and once froze at the car list. Next: `-Cpu` on `55` to see
