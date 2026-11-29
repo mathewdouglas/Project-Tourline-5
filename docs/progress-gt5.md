@@ -203,6 +203,93 @@ junction to the deployed 0.3.3 lift).
   reached 32.6 FPS with no switches set. `SPU_IB_DIRECT=0` off. Incremental:
   `patches/incremental/spu-ib-direct.patch`.
 
+### Car geometry batch, first milestone (`GT5P_CAR_BATCH`, experimental, not yet run)
+
+Asked for (relayed from another T3 thread, at the user's request): a bounded native unit of the
+car-render body `b0196FF40` beyond single-instruction helpers and inner-loop hooks, with an
+explicit interface, guarded selection and prepared differential validation; no new runs yet.
+Everything below is built (it compiles in the game and in the bench harness, both arithmetic
+policies) but has not been executed.
+
+**The unit mapped** (01.04 only; from the lifted code and the existing hooks):
+- *Callers.* The cull function at `0xAB00` is called (`brsl`) from two sites of a per-batch loop,
+  blocks `0x78A8` (returns to `0x79B0`) and `0x7A44` (returns to `0x7AB0`). Arguments are taken per
+  batch from table registers rotated by `r81`: `r3` triangle list, `r4` the batch header line
+  (triangle count, vertex count; the kept count is written back into it), `r5` view/projection
+  rows (its first byte is the sample pattern the `0xAB00` hook records), `r6`/`r7` flags and
+  per-batch constants, `r8` the scratch for transformed vertices, `r9`, `r10` the input vertices.
+- *Stages.* `0xAB00` prologue (straight-line, LS constants at `0x110F0`/`0x11520`/`0x11380`/
+  `0x11580`/`0x112F0`); `0xAD30` vertex transform loop [native kernel `nc_vtx_transform`] and its
+  tail (more constants: `0x113A0`/`0x11070`/`0x11650`/`0x11060`, the variant selector `r56`);
+  `0xAEB4`..`0xAF14` counters and masks, a 320-byte stack frame (back chain, `r0` at `+0x150`,
+  `r80`-`r97` at `+0x20`..`+0x130`) and a computed branch to `r56`; `0xAF88` plain or `0xB210`
+  coverage-table triangle cull [native kernels `nc_decide` + `nc_pack`]; `0xB4E0` frame restore and
+  kept-count store, then return or more of the same function at `0xB5D8`.
+- *Guest-visible effects of `0xAD30`..`0xB4E0`:* local store only: the scratch vertex lines, the
+  stack frame, the in-place packed triangle list. No channel, DMA, label, interrupt or completion
+  activity occurs inside it; the job's output DMAs and completion come after the function returns
+  and keep their order. Inputs are the registers the prologue leaves and local store.
+- *Variants.* Cull plain or coverage table (`r56`); sample patterns 1 and 5 and float exponent 255
+  stay lifted inside the cull kernel (existing rules); the coverage variant only for pattern 5.
+- *Arithmetic.* The kernels' policy: fused in the FMA copy, through doubles otherwise (the hook's
+  `fused`); the glue is integer/shuffle work and one `fs`.
+
+**What was built.** `gt5p_carbatch_ad30` (`src/gt5p_native_cull.c`), a multi-target jump hook at
+`0xAD30` ahead of the existing transform hook (new hook form in `scripts/spu_native_patch.py`: a
+list of targets, the function's return picks one; `config/targets.json`, 01.04 only):
+1. the transform kernel and its exact tail (the existing, validated `gt5p_cull_ad30`), which
+   declines before writing anything (then 0: the lifted `0xAD30` runs);
+2. `0xAEB4`..`0xAF14` with the registers in locals and one write-back, and the frame stores;
+3. a pending interrupt now leaves through the trampoline at `r56` (-1), as the lifted branch at
+   `0xAF14` is a drain hop where it would be taken; otherwise the cull kernel for the variant
+   `r56` names; done: 1 (lifted `0xB4E0`); declined: 2 (lifted loop at `0xAFC0`, the `0xAF88`
+   block being only its hook) or 3 (`0xB240`, the `0xB210` block being its hook and nops).
+- Explicit interface: `gt5p_car_batch_in` (list, scratch, header, triangle and vertex counts,
+  pattern, variant) and `gt5p_car_batch_out` (kept, stage). For now they carry the batch's
+  description and result; the kernels still take part of their state from `ctx->gpr` (the
+  cull's packer reads its carried quadwords and fill registers there).
+- Registers: every one the lifted `0xAD30`..`0xAF14` writes is written, except the transform
+  loop's own temporaries, which the existing `0xAD30` hook already leaves unset and the
+  whole-function comparison holds dead.
+- Switches: `GT5P_CAR_BATCH=1` on (off by default); `GT5P_CAR_BATCH_STATS=1` prints
+  `[car-batch]` every ~10 s (batches, done natively, transform declined, cull left to the lifted
+  loop, vertices, triangles in and kept, lifted block dispatches skipped). It defers to
+  `GT5P_NATIVE_VTX`, `GT5P_NATIVE_CULL` and `GT5P_NATIVE_CULL_TABLE`. Rollback: unset (or `=0`),
+  or `scripts/spu_native_patch.py --restore` for every hook.
+- Identity: selected by the body's directory and lifted entry table (01.04 `b0196FF40`, lifted
+  from that body's bytes); the 2.11 body (`b017BD780`) has no batch entry and no claim is made
+  for it. The FMA copy gets the hook with `fused` = 1.
+
+**What it eliminates, and what remains (honest scope).** The heavy work was already native
+(transform, cull, pack). Per batch the new path removes: the dispatch of five lifted blocks
+(`0xAEB4`, `0xAECC`, `0xAEE4`, `0xAEFC`, `0xAF14`), the computed branch at `0xAF14` (a drain hop
+or, with `SPU_IB_DIRECT`, a guarded switch), the `0xAF88`/`0xB210` block entry, and about 35 glue
+operations through `ctx->gpr`. It does not remove the `0xAB00` prologue (lifted; a hand
+reimplementation would be a large transcription of lifted code for one block a batch), the
+`0xB4E0` epilogue, the transform and cull kernels' own `ctx` traffic, the caller's per-batch loop,
+or anything after `0xB5D8` (index compaction and the later stages up to the command blocks,
+including the `0xC440` normal packer, are separate calls). So the expected saving is small: a few
+hundred host instructions per batch. It is not expected to raise full-CPU FPS: at Monza the car
+lanes are not the frame's limit (direct SPU branches cut their CPU 10% with no FPS change, above).
+Its value is the boundary: one host call that knows a batch's inputs and outputs, which the next
+milestone (producing PC draw records directly instead of PS3 commands) needs.
+
+**Prepared validation (not run).**
+- Whole-function differential on the saved `0xAB00` captures (60 Rome states,
+  `GT5-work/scratch/pv/cullcap.bin`; copy into this worktree's `scratch/pv/` first):
+  `.venv\Scripts\python scripts\test\native_cull.py --batch [--expand]`: the lifted reference
+  (`NC_FORCE_OFF`) against the batch forced on (`NC_CAR_BATCH_TEST`), each state run from `0xAB00`
+  to the function's return, local store and every register outside `r2`-`r79` equal, in both
+  arithmetic policies; fails unless batches completed natively (`car batch: N calls, ...`).
+  `--expand` adds smaller batch counts and both facing signs. Not covered by these captures: the
+  coverage-table variant (it needs pattern 5 states, `scratch/pv/b210cap.bin` holds some at
+  `0xB210`, not at `0xAB00`), and interrupt-pending exits.
+- Live: `GT5P_CAR_BATCH=1 GT5P_CAR_BATCH_STATS=1` on Monza and the car list: hit and decline counts,
+  shots, then an A/B with `-Cpu` (car lanes' CPU), and `RSX_CMD_CHECK=1`.
+- The bench harness (`scripts/test/spu_loop_bench.c`) gained the globals the `SPU_IB_DIRECT` guard
+  reads (it declines there: the bench has no resident code span), without which the lifted body no
+  longer links in it.
+
 ### Still open
 
 - A 4-thread PC races in slow motion (0.85) and once froze at the car list. Next: `-Cpu` on `55` to see

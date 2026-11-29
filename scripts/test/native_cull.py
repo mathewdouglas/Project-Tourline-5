@@ -11,6 +11,11 @@ Capture first (game-derived data: keep it in scratch/):
     .venv\\Scripts\\python scripts\\diag\\spu_capture_patch.py --restore b0196FF40
 Then (generated/ with spu_native_patch.py applied):
     .venv\\Scripts\\python scripts\\test\\native_cull.py [--states scratch\\pv\\cullcap.bin]
+
+--batch compares the car geometry batch (GT5P_CAR_BATCH, gt5p_carbatch_ad30: 0xAD30 -> 0xB4E0
+as one host call) with the lifted code, on the same 0xAB00 states run to the function's
+return, and fails unless the batch completed batches natively. With --expand it also covers
+smaller batches and both facing signs.
 """
 from pathlib import Path
 import argparse, os, struct, subprocess, sys, tempfile
@@ -20,6 +25,7 @@ ap.add_argument("--states", default=str(root / "scratch" / "pv" / "cullcap.bin")
 ap.add_argument("--reps", type=int, default=5)
 ap.add_argument("--expand", action="store_true", help="also replay smaller batches and both facing signs from each captured input")
 ap.add_argument("--table-only", action="store_true", help="compare the new coverage-table path with the existing native cull enabled on both sides")
+ap.add_argument("--batch", action="store_true", help="compare the car geometry batch (GT5P_CAR_BATCH) with the lifted code")
 a = ap.parse_args()
 if a.expand:
     raw = Path(a.states).read_bytes()
@@ -47,7 +53,8 @@ if a.expand:
                     count += 1
     a.states = str(expanded)
     print(f"expanded to {count} captured-input cases", flush=True)
-if "gt5p_cull_af88" not in (root / "generated/spu_lifted/b0196FF40/spu_recomp.c").read_text(encoding="utf-8"):
+lifted_src = (root / "generated/spu_lifted/b0196FF40/spu_recomp.c").read_text(encoding="utf-8")
+if "gt5p_cull_af88" not in lifted_src or (a.batch and "gt5p_carbatch_ad30" not in lifted_src):
     sys.exit("the hook is not in generated/: run scripts/spu_native_patch.py")
 env = dict(os.environ, BENCH_IGNORE_REGS="2-79")
 if a.table_only:
@@ -58,6 +65,6 @@ for fma in ("", "-mfma,"):
     r = subprocess.run([sys.executable, str(root / "scripts/test/spu_loop_bench.py"), "--image", "b0196FF40",
                         "--states", a.states, "--reps", str(a.reps),
                         "--variant", f"lifted={fma}/D{'NC_TABLE_FORCE_OFF' if a.table_only else 'NC_FORCE_OFF'}",
-                        "--variant", f"native={fma}/D{'NC_TABLE_TEST' if a.table_only else 'SPU_DUMMY'}"], env=env)
+                        "--variant", f"native={fma}/D{'NC_CAR_BATCH_TEST' if a.batch else 'NC_TABLE_TEST' if a.table_only else 'SPU_DUMMY'}"], env=env)
     rc |= r.returncode
 sys.exit(rc)

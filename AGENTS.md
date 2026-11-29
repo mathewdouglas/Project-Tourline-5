@@ -83,7 +83,10 @@ The walker's idle time is the game's own serial chain (PPU frame build, then the
 walker: dropping all draws left Monza's FPS unchanged. Computed SPU branches can dispatch directly
 (`SPU_IB_DIRECT`, post-lift `scripts/spu_ib_direct.py`, required): render lanes -10% CPU, no FPS on 12
 threads, +8-12% on 4, so on only with four CPUs or fewer. The in-process sampler under-reads busy
-non-lane threads (game thread, walker); use cycle counts, not its per-thread tables. With four logical CPUs or fewer guest
+non-lane threads (game thread, walker); use cycle counts, not its per-thread tables.
+Car geometry batch (`GT5P_CAR_BATCH=1`, experimental, built but not run): `0xAD30`..`0xB4E0` of
+`b0196FF40` (transform, glue and frame, cull) as one host call, a multi-target hook from
+`spu_native_patch.py`; validate with `scripts/test/native_cull.py --batch` before enabling. With four logical CPUs or fewer guest
 priorities are not mapped (`GT5P_FEW_CPUS=0` maps them): with the mapping, `GT5P_CPU_MASK=55`/`0F`
 stopped at the opening movie 9 of 9 times. A 4-thread race still runs at 0.85 speed (open).
 `RSX_VCB_RANGE` and `SPU_WRCH_INLINE` measured no gain and stay off; Low-end PC no longer lowers

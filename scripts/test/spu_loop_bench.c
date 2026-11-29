@@ -57,6 +57,16 @@ void spu_stop(spu_context* ctx) { (void)ctx; unreached("spu_stop"); }
  * the game builds them. main() sets the regions and register promotion off
  * unless this variant is built to test them. */
 volatile int g_spu_exp;
+/* scripts/spu_ib_direct.py's guard (runtime/spu/spu_context.h) reads these.
+ * The bench has no resident code span, so the guard always declines and
+ * computed branches go through spu_indirect_branch above, as before. */
+int g_spu_ib_direct = 0;
+volatile int g_spu_task_any;
+volatile int g_spu_tlc_fast = 1;
+void* volatile g_pm_flow_ctx;
+SPU_THREAD_LOCAL uint32_t g_spu_recent[256];
+SPU_THREAD_LOCAL uint32_t g_spu_recent_n;
+int spu_ib_direct_init(void) { return g_spu_ib_direct = 0; }
 #include "../../src/gt5p_spu_native.c"
 #include "../../src/gt5p_native_cull.c"
 #ifdef BENCH_COUNT
@@ -177,6 +187,12 @@ int main(int argc, char** argv)
         total += best[nb / 2]; k++;
     }
     printf("total %.1f us over %d states\n", total, k);
+#ifdef NC_CAR_BATCH_TEST
+    /* the car geometry batch (GT5P_CAR_BATCH): it must have taken whole batches */
+    if (!s_cb_test[1]) { fprintf(stderr, "car batch never completed a batch natively\n"); return 4; }
+    printf("car batch: %lld calls, %lld done natively, %lld transform declined, %lld cull left to the lifted loop\n",
+           s_cb_test[0], s_cb_test[1], s_cb_test[2], s_cb_test[3]);
+#endif
 #ifdef NC_TABLE_TEST
     if (!s_nc_table_hits) { fprintf(stderr, "coverage-table native path never exercised\n"); return 4; }
     printf("coverage-table native calls: %u\n", s_nc_table_hits);
