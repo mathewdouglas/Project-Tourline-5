@@ -7,8 +7,7 @@
  * + bie SPU_RET), 14 one-instruction functions, and out-of-line MFC_Cmd / WrTagUpdate /
  * RdTagStat calls.
  *
- * GT5P_NATIVE_SCENE_DMA=1 enables the native hook (default off until real-production
- * parity and PGO refresh are complete).
+ * GT5P_NATIVE_SCENE_DMA=0 rolls back to the lifted path (default on, 01.04 only).
  */
 #include <stdlib.h>
 #include <stdint.h>
@@ -92,7 +91,7 @@ int gt5p_scene_23340(spu_context* ctx, int fused)
  * Walks 6 big-endian 32-bit bitmask words at LS[r80..r80+24), issuing a 16-byte
  * MFC_GET_CMD from sequential EA (r7 += 16) into LS[r82 + slot*16] for each set bit.
  *
- * GT5P_NATIVE_SCENE_GATHER=1 enables the batch (default off until verified & A/B'd).
+ * GT5P_NATIVE_SCENE_GATHER=0 rolls back to the lifted path (default on, 01.04 only).
  */
 static volatile long s_scene_gather_on = -1;
 

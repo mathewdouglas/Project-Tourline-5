@@ -136,9 +136,27 @@ LIFTED_CODE_HERE
 static int s_irq_handler_hits = 0;
 static uint32_t s_irq_handler_srr0 = 0;
 static uint32_t s_irq_mutate_ea = 0;
+typedef struct {
+    u128 gpr[128];
+    uint32_t srr0, mfc_lsa, mfc_eal, mfc_size, mfc_tag, mfc_tag_mask, mfc_tag_status;
+    uint32_t event_status, event_mask;
+    int int_enable;
+} irq_entry_snap;
+static irq_entry_snap s_irq_snap;
 static void test_irq_handler_0100(spu_context* ctx) {
     s_irq_handler_hits++;
     s_irq_handler_srr0 = ctx->srr0;
+    memcpy(s_irq_snap.gpr, ctx->gpr, sizeof s_irq_snap.gpr);
+    s_irq_snap.srr0 = ctx->srr0;
+    s_irq_snap.mfc_lsa = ctx->mfc_lsa;
+    s_irq_snap.mfc_eal = ctx->mfc_eal;
+    s_irq_snap.mfc_size = ctx->mfc_size;
+    s_irq_snap.mfc_tag = ctx->mfc_tag;
+    s_irq_snap.mfc_tag_mask = ctx->mfc_tag_mask;
+    s_irq_snap.mfc_tag_status = ctx->mfc_tag_status;
+    s_irq_snap.event_status = ctx->event_status;
+    s_irq_snap.event_mask = ctx->event_mask;
+    s_irq_snap.int_enable = ctx->int_enable;
     if (s_irq_mutate_ea && vm_base)
         memset(vm_base + s_irq_mutate_ea, 0xA5, 16);
     ctx->event_status = 0;
@@ -476,23 +494,28 @@ int main(void) {
         }
         gather_fb++;
     }
-    /* Gather IRQ-mutation parity checks:
-     *   ie=1: pending on entry -> bails, takes IRQ at srr0=0x1106C, handler mutates elem #1
-     *   ie=0: disabled on entry with pending event -> executes elem #0 natively, bounces via
-     *         rc==2 at exact per-element boundary srr0=0x110B8, handler mutates elem #1,
-     *         lifted loop resumes at 0x110B8 and reads mutated 0xA5 payload. */
-    for (int ie = 1; ie >= 0; ie--) {
+    /* Gather IRQ-mutation + full 128-GPR handler-entry capture checks:
+     *   case 0: w=0, ie=1 (entry IRQ at srr0=0x1106C)
+     *   case 1: w=0, ie=0 (per-element resume at srr0=0x110B8, multi-bit mask, random upper lanes)
+     *   case 2: w=5, ie=0 (late mask word w=5, per-element resume at srr0=0x110B8, random upper lanes) */
+    for (int ic = 0; ic < 3; ic++) {
+        int ie = (ic == 0) ? 1 : 0;
+        int w_idx = (ic == 2) ? 5 : 0;
         uint32_t br_0100 = 0x32002000u;
         uint8_t be[4] = { (uint8_t)(br_0100 >> 24), (uint8_t)(br_0100 >> 16), (uint8_t)(br_0100 >> 8), (uint8_t)br_0100 };
         memset(&a, 0, sizeof a); memset(&b, 0, sizeof b);
         memset(ls_a, 0, SPU_LS_SIZE); memset(ls_b, 0, SPU_LS_SIZE);
         memcpy(ls_a, be, 4); memcpy(ls_b, be, 4);
         a.ls = ls_a; b.ls = ls_b; a.image_id = b.image_id = 0;
-        uint32_t sp = 0x3E000u, m_lsa = 0x10000u, dst = 0x12000u, ea = 0x10000u;
-        uint8_t mbe[4] = { 0xC0, 0, 0, 0 }; /* 2 bits set: slots 31 and 30 */
-        memcpy(ls_a + m_lsa, mbe, 4); memcpy(ls_b + m_lsa, mbe, 4);
-        uint8_t tbe[4] = { 0, 0, 0, 4 };
-        memcpy(ls_a + 0x273A0, tbe, 4); memcpy(ls_b + 0x273A0, tbe, 4);
+        for (int r = 0; r < 128; r++) {
+            for (int k = 0; k < 4; k++) a.gpr[r]._u32[k] = rng();
+            b.gpr[r] = a.gpr[r];
+        }
+        uint32_t sp = 0x3E000u, m_lsa = 0x10004u, dst = 0x12000u, ea = 0x10000u;
+        uint8_t mbe[4] = { 0xC0, 0x00, 0x00, 0x03 }; /* 4 bits set: 31, 30, 1, 0 */
+        memcpy(ls_a + m_lsa + w_idx * 4, mbe, 4); memcpy(ls_b + m_lsa + w_idx * 4, mbe, 4);
+        uint8_t tbe[16] = { 0, 0, 0, 4, 0x12, 0x34, 0x56, 0x78, 0x9A, 0xBC, 0xDE, 0xF0, 0x11, 0x22, 0x33, 0x44 };
+        memcpy(ls_a + 0x273A0, tbe, 16); memcpy(ls_b + 0x273A0, tbe, 16);
         u128 lr = spu_link(0x4DD4u);
         spu_ls_write128(&a, sp + 0x70, lr); spu_ls_write128(&b, sp + 0x70, lr);
         a.gpr[1]._u32[0] = b.gpr[1]._u32[0] = sp;
@@ -510,21 +533,33 @@ int main(void) {
         memset(vm_ref + ea + 48, 0x33, 16); memset(vm_nat + ea + 48, 0x33, 16);
         memset(vm_ref + ea + 64, 0x11, 16); memset(vm_nat + ea + 64, 0x11, 16);
         s_irq_mutate_ea = ea + 64;
-        s_irq_handler_hits = 0; s_irq_handler_srr0 = 0;
+
+        s_irq_handler_hits = 0; s_irq_handler_srr0 = 0; memset(&s_irq_snap, 0, sizeof s_irq_snap);
         vm_base = vm_ref; g_spu_trampoline_fn = NULL; a.pc = 0x1105Cu; a.host_depth = 1;
         gt5p_b0173BF00_spu_func_0001105C(&a); spu_drain_call(&a, 0x4DD4u); a.host_depth = 0;
-        int gh_ref = s_irq_handler_hits; uint32_t gs_ref = s_irq_handler_srr0;
+        int gh_ref = s_irq_handler_hits; irq_entry_snap snap_ref = s_irq_snap;
 
-        s_irq_handler_hits = 0; s_irq_handler_srr0 = 0;
+        s_irq_handler_hits = 0; s_irq_handler_srr0 = 0; memset(&s_irq_snap, 0, sizeof s_irq_snap);
         vm_base = vm_nat; g_spu_trampoline_fn = NULL; b.pc = 0x1105Cu; b.host_depth = 1;
         patched_1105c(&b); spu_drain_call(&b, 0x4DD4u); b.host_depth = 0;
         s_irq_mutate_ea = 0;
-        if (gh_ref != 1 || s_irq_handler_hits != 1 || gs_ref != s_irq_handler_srr0 ||
-            ls_b[dst + 31 * 16] != 0x33 || ls_b[dst + 30 * 16] != 0xA5 ||
+
+        if (gh_ref != 1 || s_irq_handler_hits != 1 || memcmp(&snap_ref, &s_irq_snap, sizeof snap_ref) != 0) {
+            fprintf(stderr, "FAIL gather IRQ handler-entry 128-GPR/MFC mismatch (ic=%d, ref_srr0=%X, nat_srr0=%X)\n",
+                    ic, snap_ref.srr0, s_irq_snap.srr0);
+            for (int r = 0; r < 128; r++) {
+                if (memcmp(&snap_ref.gpr[r], &s_irq_snap.gpr[r], 16) != 0)
+                    fprintf(stderr, "  r%d ref=%08X,%08X,%08X,%08X nat=%08X,%08X,%08X,%08X\n", r,
+                            snap_ref.gpr[r]._u32[0], snap_ref.gpr[r]._u32[1], snap_ref.gpr[r]._u32[2], snap_ref.gpr[r]._u32[3],
+                            s_irq_snap.gpr[r]._u32[0], s_irq_snap.gpr[r]._u32[1], s_irq_snap.gpr[r]._u32[2], s_irq_snap.gpr[r]._u32[3]);
+            }
+            return 1;
+        }
+        uint32_t s31 = dst + (w_idx * 32 + 31) * 16;
+        uint32_t s30 = dst + (w_idx * 32 + 30) * 16;
+        if (ls_b[s31] != 0x33 || ls_b[s30] != 0xA5 ||
             memcmp(&a.gpr[3], &b.gpr[3], 16) != 0 || memcmp(ls_a, ls_b, SPU_LS_SIZE) != 0) {
-            fprintf(stderr, "FAIL gather IRQ parity (ie=%d): ref=(%d,%X) nat=(%d,%X) bytes=(%02X,%02X)\n",
-                    ie, gh_ref, gs_ref, s_irq_handler_hits, s_irq_handler_srr0,
-                    ls_b[dst + 31 * 16], ls_b[dst + 30 * 16]);
+            fprintf(stderr, "FAIL gather IRQ final parity (ic=%d) bytes=(%02X,%02X)\n", ic, ls_b[s31], ls_b[s30]);
             return 1;
         }
         spu_mfc_release(&a); spu_mfc_release(&b);
