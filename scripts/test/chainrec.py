@@ -12,6 +12,7 @@ Compiles the actual production header in a TemporaryDirectory and verifies:
 """
 from __future__ import annotations
 
+import importlib.util
 import os
 import subprocess
 import sys
@@ -258,6 +259,25 @@ def find_clang_cl() -> str:
 
 
 def main() -> int:
+    # Exercise the actual analyzer gate, including the invalid identity emitted
+    # by the m99 live hook. A nearby J must never repair unknown P metadata.
+    spec = importlib.util.spec_from_file_location("chainrec_analyzer", ROOT / "scripts/diag/chainrec.py")
+    analyzer = importlib.util.module_from_spec(spec)
+    previous = sys.dont_write_bytecode
+    try:
+        sys.dont_write_bytecode = True
+        spec.loader.exec_module(analyzer)
+    finally:
+        sys.dont_write_bytecode = previous
+    hd = {0x01AC0C80: 4}
+    def pub(active_slot, hd_q, wid=4):
+        return (100, 77, "P", (wid << 16) | active_slot, 0x41220000, hd_q, 4, 0)
+    assert not analyzer.valid_publication_identity(pub(0xFFFF, 0), hd)
+    assert not analyzer.valid_publication_identity(pub(0, 0), hd)
+    assert not analyzer.valid_publication_identity(pub(0, 0x01AC0C84), hd)
+    assert not analyzer.valid_publication_identity(pub(0, 0x01AC0C80, wid=5), hd)
+    assert analyzer.valid_publication_identity(pub(2, 0x01AC0C81), hd)
+    print("Analyzer publication-identity gate: 5/5 PASS")
     with tempfile.TemporaryDirectory(prefix="chainrec_test_") as td:
         td_path = Path(td)
         cpp = td_path / "harness.cpp"
