@@ -201,6 +201,8 @@ struct CtxBodyState {
     uint32_t last_done_job_idx = 0u;
     /* Pending dependency EA inside 0x2560..0x25E8 (cleared at 0x25E8) */
     uint32_t pending_dep_ea    = 0u;
+    /* Per-slot job_desc_ea captured at wwsjob 0x3080 (LS 0x1424 for slot LS 0x12C0) */
+    uint32_t slot_desc_ea[3]   = { 0u, 0u, 0u };
 };
 
 struct CtxBodyTable {
@@ -224,6 +226,9 @@ struct CtxBodyTable {
             entries[i].last_done_hd_q = 0u;
             entries[i].last_done_job_idx = 0u;
             entries[i].pending_dep_ea = 0u;
+            entries[i].slot_desc_ea[0] = 0u;
+            entries[i].slot_desc_ea[1] = 0u;
+            entries[i].slot_desc_ea[2] = 0u;
         }
         next_tok.store(1u, std::memory_order_relaxed);
     }
@@ -355,6 +360,22 @@ struct CtxBodyTable {
     void on_dep_exit(uintptr_t ctx_key) {
         CtxBodyState* st = get_or_alloc(ctx_key);
         if (st) st->pending_dep_ea = 0u;
+    }
+
+    void on_slot_claim_desc(uintptr_t ctx_key, uint32_t slot, uint32_t desc_ea) {
+        if (slot >= 3u) return;
+        CtxBodyState* st = get_or_alloc(ctx_key);
+        if (st) st->slot_desc_ea[slot] = desc_ea;
+    }
+
+    uint32_t get_slot_desc_ea(uintptr_t ctx_key, uint32_t slot) const {
+        if (ctx_key == 0 || slot >= 3u) return 0u;
+        for (int i = 0; i < kMaxCtxs; ++i) {
+            if (entries[i].ctx_key.load(std::memory_order_acquire) == ctx_key) {
+                return entries[i].slot_desc_ea[slot];
+            }
+        }
+        return 0u;
     }
 };
 

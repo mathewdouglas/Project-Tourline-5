@@ -434,7 +434,9 @@ static DWORD WINAPI sampler_thread(LPVOID p)
             fprintf(stderr, "[ps-sample] samples by running workload:");
             for (int k = 0; k < 32; k++) if (s_wid_seen[k]) fprintf(stderr, " %s%d=%u", k ? "w" : "none", k ? k - 1 : 0, s_wid_seen[k]);
             fprintf(stderr, "\n"); memset(s_wid_seen, 0, sizeof s_wid_seen);
-            for (int r = 0; r < 300; r++) {
+            static int s_wtop = -1;   /* GT5P_SAMPLE_WID_TOP=<n>: buckets printed for WID table (300) */
+            if (s_wtop < 0) { const char* e = getenv("GT5P_SAMPLE_WID_TOP"); s_wtop = e && atoi(e) > 0 ? atoi(e) : 300; }
+            for (int r = 0; r < s_wtop; r++) {
                 unsigned best = 0;
                 for (unsigned q = 1; q < s_wid_nb; q++) if (s_wid_b[q].n > s_wid_b[best].n) best = q;
                 if (!s_wid_nb || !s_wid_b[best].n) break;

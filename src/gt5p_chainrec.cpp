@@ -286,8 +286,25 @@ void gt5p_chainrec_start(void) {
 
 /* --- SPU void observer hooks (01.04 only; zero guest writes, zero control flow changes) --- */
 
+/* wwsjob 0x3080: record job_desc_ea (LS 0x1424) for the claimed slot (LS 0x12C0). */
+void gt5p_chain_slot_claim(spu_context* ctx) {
+    if (__builtin_expect(!g_ps3_chainrec, 1)) return;
+    const int cur_wid = cellSpurs_cur_tid_wid();
+    if (!wid_wanted(cur_wid)) return;
+    const int slot = get_slot();
+    if (!s_ring.enter(slot)) return;
+    const uint32_t w0 = ls_u32(ctx, 0x1420u);
+    if ((w0 >> 16) == 1u) {
+        const uint32_t wws_slot = ls_u32(ctx, 0x12C0u);
+        const uint32_t desc_ea = ls_u32(ctx, 0x1424u);
+        s_bodies.on_slot_claim_desc((uintptr_t)ctx, wws_slot, desc_ea);
+    }
+    s_ring.leave(slot);
+}
+
 /* wwsjob 0x31B0: real manager-to-body launch.
  * At entry: LS 0x12D0 = slot (0..2) about to be copied to LS 0x12E0;
+ * LS 0x1320 = loaded body LS base (lookup in ctx->resident_code for real body image_id/source_ea);
  * LS 0x1440 + slot*32 = { hd_q, ..., job_idx, dep_ea[0..3] }. */
 void gt5p_chain_body_start(spu_context* ctx) {
     if (__builtin_expect(!g_ps3_chainrec, 1)) return;
@@ -300,10 +317,30 @@ void gt5p_chain_body_start(spu_context* ctx) {
         const uint32_t base = 0x1440u + wws_slot * 32u;
         const uint32_t hd_q = ls_u32(ctx, base + 0u);
         const uint32_t job_idx = ls_u32(ctx, base + 8u);
+        const uint32_t body_lsa = ls_u32(ctx, 0x1320u) & 0x3FFFFu;
+        int32_t body_img = 0;
+        uint32_t body_src_ea = 0u;
+        for (unsigned r = 0; r < 4u; ++r) {
+            if (ctx->resident_code[r].image_id &&
+                body_lsa >= ctx->resident_code[r].lsa &&
+                body_lsa < ctx->resident_code[r].lsa + ctx->resident_code[r].size) {
+                body_img = ctx->resident_code[r].image_id;
+                body_src_ea = ctx->resident_code[r].source_ea;
+                break;
+            }
+        }
         const uint32_t tok = s_bodies.on_body_start(
-            (uintptr_t)ctx, cur_wid, wws_slot, hd_q, job_idx, (int32_t)ctx->image_id);
+            (uintptr_t)ctx, cur_wid, wws_slot, hd_q, job_idx, body_img);
         const uint32_t a = ((uint32_t)(cur_wid & 0xFF) << 16) | (wws_slot & 0xFFFFu);
-        s_ring.emit_locked(slot, qpc_now(), 's', a, hd_q, job_idx, (uint32_t)ctx->image_id, tok);
+        const uint64_t now = qpc_now();
+        s_ring.emit_locked(slot, now, 's', a, hd_q, job_idx, (uint32_t)body_img, tok);
+        if (cur_wid == 5) {
+            const uint32_t desc_ea = s_bodies.get_slot_desc_ea((uintptr_t)ctx, wws_slot);
+            /* First 8-byte DMA descriptor entry in LS 0xEB0 + slot*256: word 1 = guest EA */
+            const uint32_t dma0_ea = ls_u32(ctx, 0xEB0u + wws_slot * 256u + 4u);
+            const uint32_t ma = ((uint32_t)(body_img & 0xFFFF) << 16) | (wws_slot & 0xFFFFu);
+            s_ring.emit_locked(slot, now, 'm', ma, desc_ea, body_src_ea, dma0_ea, tok);
+        }
     }
     s_ring.leave(slot);
 }

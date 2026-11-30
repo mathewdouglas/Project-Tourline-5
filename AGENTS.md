@@ -169,6 +169,22 @@ a measured 0.9-1.5 ms/frame saving. See the newest coordinator decision in
 no overlay bypass, reservation-check change or lock striping. The updated
 `lanecomp.py` includes omitted buckets in its denominator explicitly.
 
+**W6/W5 coherent-unit architecture check — HONEST STOP (2026-12-01).** With zero runtime changes
+(`scratch/runtime` stays `42884383`), added opt-in `GT5P_SAMPLE_WID_TOP` (`src/gt5p_present.cpp`,
+default `300`) and real loaded body-image resolution at `wwsjob 0x31B0` in default-OFF `GT5P_CHAIN_REC`
+(`scripts/test/chainrec.py` PASS, `spu_native_patch.py --check` PASS). `m102-w5id` (`PREFLIGHT: PASS`,
+`INVALID=0`, `0` W6 bails) established that **100% of `W5` jobs (`1,486/1,486`, including all `15/15`
+committed `W5 -> W4` releasing jobs) run `b01968CC0` (`image_id=50`, 29 KB, 6 C functions)**. Full-bucket
+`m102-w6full` (`GT5P_SAMPLE_WID_TOP=4096`, `6,708/6,708` W6 samples classified, **`0` unprinted**, `0`
+W6 bails, `15.08 ms CPU/f` on W6 lane) showed lifted `b0173BF00` body is **`57.1%`** of W6, **flat across
+`176` active C functions** (`cfn_10BA8` #1 at `2.8%`, top 5 `12.6%`, top 10 `20.5%`, top 20 `29.3%`, top
+80 `50.8%`), plus `18.0%` `dma/copy`, `8.7%` `dispatch`, `6.5%` `other`, `5.2%` `lockline`. **Stop /
+exact blockers:** (1) no single bounded ~1 ms/f coherent W6 sub-unit exists inside the flat 176-function
+`b0173BF00` scene compiler; (2) `W6 -> W5` (`b0173BF00` -> `b01968CC0`) produced/consumed input EA linkage
+is not established (`b0173BF00` `0x19528`/`0x196C0` publishes via 6-slot atomic ring + 4 B PUT, with
+`gcm_note_spu_put`/`spurs_ready_line_written` in `m102-w6full`, while `m102-w5id` recorded code DMA
+`0x01968CC0` and `desc_ea=0`). See `docs/progress-gt5.md`.
+
 **`SPU_MFC_FASTCOPY` copy-only screen — DROPPED (2026-12-01).** Disassembly of `build\gt5.exe`
 (`73E69819...`) confirmed `spu_mfc_blocking_xfer_fast + 0x390` and `spu_wrch + 0x790` call
 imported `VCRUNTIME140.dll!memcpy`. Inline SSE2 `16/32/48/64` B copy passed `native_scene_dma.py`
