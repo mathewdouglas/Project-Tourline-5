@@ -4,6 +4,29 @@ This log records measurements for the retail US disc build of Gran Turismo 5,
 separately from both GT5 Prologue targets. The working branch is `gt5`.
 Machine-specific dump and RPCS3 paths are in the ignored `AGENTS.local.md`.
 
+## 0.3.5 `SPU_LS_DIRECT` Stage A assembly gate + Stage B offline parity (`perf/v0.3.5-draw-prep`, 2026-12-01)
+
+- **Scope (default OFF, zero game build / zero live runs / zero PGO retrain; `build\gt5.exe` `4CEFF838FEF4F033...` and `build\gt5.map` preserved untouched):**
+  - Runtime (`scratch/runtime` commit `dda36da5`, `patches/ps3recomp-5244db9-local.patch` refreshed and fresh-apply raw-byte-verified `2/2 PASS`):
+    - `runtime/spu/spu_context.h`: opt-in `-DSPU_LS_DIRECT=1` (default OFF, rollback `=0`) addresses `&ctx->ls_store[lsa]` directly inside `spu_ls_read128`/`spu_ls_write128`, preserving `lsa &= SPU_LS_MASK & ~0xFu`, big-endian `SPU_LS_VEC` (`pshufb`), and all probe/watch/SMC paths; redirects `spu_register_function` to `spu_register_function_direct_ls`.
+    - `runtime/spu/spu_channels.c`: release-enforced dispatch eligibility guard (`spu_enforce_direct_ls` at `spu_run_with_halt`, `spu_indirect_branch` fast path, and `spu_indirect_branch` slow path; plus `spu_direct_ls_eligible`). Generic runtime and pointer-backed images (e.g. `spu_raw.c` RAW SPU) remain pointer-backed and unaffected; entering or re-entering a `SPU_LS_DIRECT=1` image with `ctx->ls != ctx->ls_store` aborts loudly in Release builds.
+- **Stage A Assembly Gate (`scripts/test/spu_ls_direct.py`, real `generated/spu_lifted/b0173BF00/spu_recomp.c` functions with exact production flags `/O2 /Ob2 /DNDEBUG /std:c17 -MD -msse4.1 -DSPU_CODEGEN_HELPERS -DSPU_LS_NO_PROBES`; static counts are mechanism evidence only, not predicted live savings):**
+  - Per-access fallback variants were screened and **rejected**: ternary (`ctx->ls == ctx->ls_store ? &ctx->ls_store[lsa] : &ctx->ls[lsa]`) eliminated `0` `ls_ptr`/`ctx_ld` loads and added `+12–20%` instructions (`+14..35` branches); out-of-line cold-call fallback inflated `00017C38` `+57%` (`350->549`) and `00023AB0` `+117%` (`1,474->3,203`, frame `168->776 B`).
+  - Direct member addressing (`SPU_LS_DIRECT=1` vs `=0`) **PASSED**:
+    - `00017C38`: `343 -> 317` insns (`-7.6%`), `ls_ptr` `14 -> 0`, `ctx_ld` `47 -> 29` (`-38.3%`), `ctx_st` `33 -> 32`, frame `40 -> 40 B`, `xmm_sv` `0 -> 0`, body `rsp_ld/st` `0/0 -> 0/0`, `jcc` `5 -> 5`.
+    - `00023AB0`: `1,475 -> 1,154` insns (`-21.8%`), `ls_ptr` `34 -> 0`, `ctx_ld` `214 -> 54` (`-74.8%`), `ctx_st` `190 -> 183`, `jcc` `33 -> 33`. **Honest spill tradeoff:** promoting more loop values increased frame `168 -> 296 B`, `xmm_sv` `9 -> 11`, and body stack spills `0/0 -> 46 ld / 27 st` (net `-128` memory ops in body: `438 -> 310`).
+    - `00010BA8`: `147 -> 143` insns (`-2.7%`), `ls_ptr` `3 -> 0`, `ctx_ld` `10 -> 8`, frame `32 -> 32 B`, `xmm_sv` `0 -> 0`, `jcc` `9 -> 9`.
+    - `0001E9E0`: `1,021 -> 1,000` insns (`-2.1%`), `ls_ptr` `10 -> 0`, `ctx_ld` `30 -> 20`, `ctx_st` `81 -> 79`, frame `544 -> 544 B`, `xmm_sv` `12 -> 12`, body `rsp_ld/st` `30/23 -> 30/23`, `jcc` `16 -> 16`.
+- **Stage B Strict Offline Differential Parity & Guard Verification (`scripts/test/spu_ls_direct.py` — ALL PASS):**
+  - Separate OFF (`-DSPU_LS_DIRECT=0`) and ON (`-DSPU_LS_DIRECT=1`) TUs compiling the same actual production function bodies with real production headers; strict bit-exact equality on all 128 GPRs, full 256 KB LS, `pc`/control/event/`host_depth`/`drain_ret_pc`/trampoline, external callback caller-visible state hashes, and `0` NaN bit differences:
+    - `ls_corners`: `6/6` edge-address & intra-LS alias cases (`0x0`, `0x3FFF0`, `0x40000` wrap, `0xFFFFFFFD` unaligned, overlapping LS stores/reads).
+    - `w6_prod_funcs`: `4 x 64 = 256` states across `b0173BF00` `0x17C38`, `0x23AB0` (wrapping/overlapping 1..4 loop iterations), `0x10BA8`, and `0x1E9E0` (NaN/Inf/denormal bit patterns + callback mutations to `ctx->gpr`/`ctx->ls_store`/`ctx->image_id`).
+    - `real_8EE8`: `20/20` real captured game states (`scratch/pv/blendstates/v0/state-*.bin`) on actual `b0196FF40` `0x00008EE8`.
+    - `probe_enabled_direct_ls`: `SPU_LS_DIRECT=1` with `SPU_LS_NO_PROBES` undefined passes `&ctx->ls_store[0x3FFF0]` to `spu_ls_watch_slow`.
+    - Release-enforced dispatch guard (real `spu_channels.c` + `spu_coherency.c` + `spu_drain.c`): `spu_direct_ls_eligible` + `spu_run_with_halt` allow direct image on default `ls`, allow pointer-backed image on alternate `ls`, and **abort loudly (`FATAL: SPU_LS_DIRECT`)** on both `spu_run_with_halt` and `spu_indirect_branch` when entering a direct-LS image with `ctx->ls != ctx->ls_store`.
+  - Default-OFF regression checks on updated runtime: `scripts/test/native_scene_dma.py`, `audio_math.py`, `audio_extended.py`, `audio_coefficients.py` all PASS.
+  - **Honest test boundary:** Offline parity covers 4 representative W6 functions (with mocked external callees), 20 real W4 `0x8EE8` states, LS corners, probes, and release dispatch guards; full-job/IRQ live parity and any live performance impact remain unmeasured until an approved build + paired A/B.
+
 ## 0.3.5 W6/W5 coherent-unit architecture check — HONEST STOP (`perf/v0.3.5-draw-prep`, 2026-12-01)
 
 - **Scope & instrumentation (zero runtime changes — `scratch/runtime` stays at `42884383`, patch untouched; `build\gt5.exe` `4CEFF838FEF4F033...` + matching `build\gt5.map`, timestamp `6b0db59b`):**

@@ -169,6 +169,22 @@ a measured 0.9-1.5 ms/frame saving. See the newest coordinator decision in
 no overlay bypass, reservation-check change or lock striping. The updated
 `lanecomp.py` includes omitted buckets in its denominator explicitly.
 
+**`SPU_LS_DIRECT` Stage A/B prototype — PASS (default OFF, 2026-12-01).** Runtime (`scratch/runtime`
+`dda36da5`, `patches/ps3recomp-5244db9-local.patch` refreshed + fresh-apply verified `2/2 PASS`) adds
+opt-in `-DSPU_LS_DIRECT=1` (`=0` default/rollback) addressing `&ctx->ls_store[lsa]` directly in
+`spu_ls_read128`/`spu_ls_write128` (preserving `SPU_LS_VEC`, `0x3FFF0` wrap, and probes) plus a
+release-enforced dispatch guard (`spu_enforce_direct_ls` at `spu_run_with_halt` and
+`spu_indirect_branch` fast/slow paths) that aborts loudly if a direct-LS image is entered with
+`ctx->ls != ctx->ls_store` while keeping pointer-backed/raw-SPU images unchanged. `scripts/test/spu_ls_direct.py`
+PASS: Stage A assembly gate on real `b0173BF00` functions (`17C38` `ls_ptr 14->0`, `ctx_ld 47->29`,
+0 spill delta; `23AB0` `1,475->1,154` insns, `ls_ptr 34->0`, `ctx_ld 214->54`, honest tradeoff `+46/+27`
+body stack spills & frame `168->296 B`, net `-128` mem ops; per-access fallback branches rejected);
+Stage B strict bit-exact OFF-vs-ON parity (`6` LS corner/alias cases, `256` real W6 function states
+including NaNs & callback mutations, `20` real captured W4 `0x8EE8` states, probe-enabled compile,
+and Release dispatch-guard abort tests). Default-OFF runtime checks (`native_scene_dma.py`,
+`audio_math.py`, `audio_extended.py`, `audio_coefficients.py`) PASS. No game build or live A/B yet;
+`build\gt5.exe` (`4CEFF838FEF4F033...`) unchanged. See `docs/progress-gt5.md`.
+
 **W6/W5 coherent-unit architecture check — HONEST STOP (2026-12-01).** With zero runtime changes
 (`scratch/runtime` stays `42884383`), added opt-in `GT5P_SAMPLE_WID_TOP` (`src/gt5p_present.cpp`,
 default `300`) and real loaded body-image resolution at `wwsjob 0x31B0` in default-OFF `GT5P_CHAIN_REC`
