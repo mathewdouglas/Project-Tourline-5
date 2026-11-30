@@ -94,11 +94,18 @@ hashes) combined same-exe A/B (BOTH OFF vs BOTH ON, `0` profilers): Monza 2 pair
 walk CPU `11.83 -> 10.93 ms/f` (`-0.90 ms/f`, `-7.6%`, 2/2) and `present` CPU `11.95 -> 11.10 ms/f`
 (`-7.1%`, 2/2), FPS `51.50 -> 52.15` (2/2), exact process CPU split 1/2 (`128.74 -> 127.83 ms/f`);
 capped HSR 1 pair (`m96-hsr-*`) cut walk CPU `7.34 -> 6.61 ms/f` (`-9.9%`) and `present` `7.41 -> 6.77
-ms/f` (`-8.6%`), exact process CPU `94.57 -> 95.61 ms/f`; exploratory 4c/4t pair (`m96-55-*`) was noisy
-(`27.8 -> 22.4 FPS`, no low-core claim). Both-target visual smokes (`RSX_CMD_CHECK=1`, real GPU backbuffer
-`CELLMARK_DUMP`): 01.04 (`37A03222...`) & 02.11 (`0E507061...`) both `0` `CMD_CHECK`, `0` `PSO FAIL`,
-clean 3D race frames. `RSX_VRAW_DIRECT` was **rejected & dropped** from production runtime. See
-`progress-gt5.md`.
+ms/f` (`-8.6%`), exact process CPU `94.57 -> 95.61 ms/f`. On 4c/4t (`GT5P_CPU_MASK=55`), **2 of 2 matched
+pairs** (`m96-55-0a/1a` `27.8 -> 22.4 FPS`, and reverse-order HUD-clock pair `m97-55-1c/0c` `28.1 -> 26.1
+FPS`, HUD clock `0.7335x -> 0.7018x`, exact proc CPU/f `133.81 -> 145.93 ms/f`; `m97-55-1b` stalled at
+opening movie before indexed draws) were adverse despite lower `walk`/`present` CPU/f — kept as an
+**unresolved adverse/contradictory 4c/4t result** (no all-topology default-on claim). Both-target visual
+smokes (`RSX_CMD_CHECK=1`, real GPU backbuffer `CELLMARK_DUMP`): 01.04 (`37A03222...`) & 02.11
+(`0E507061...`) both `0` `CMD_CHECK`, `0` `PSO FAIL`, clean 3D race frames. `RSX_VRAW_DIRECT` was
+**rejected & dropped** from production runtime. Refreshed Monza `framerec.py` capture (`m97-frec-race`,
+`195` cycles) showed `w4 img51` (`b0196FF40`) `pc 0x04170` owns `99.6%` (`4.63 ms/cyc`) of walker
+`IO >= 16 MB` stalls and `36.50 ms/cyc` SPU lane CPU, while `w6` (`b0173BF00`) owns `0` stall episodes
+(`18.29 ms/cyc`); architectural contract (design only) is in [docs/v035-scene-producer-contract.md](docs/v035-scene-producer-contract.md).
+See `progress-gt5.md`.
 
 **Release 0.3.4 (`v0.3.4`, 2026-11-30).** Tagged at `583714fc` (runtime `7cb1e775`, unified ZIP
 `9C0EB8DB...`, 5-route PGO `43C57300...` with `0` stale hashes). Ports `SPU_WRCH_INLINE=1` (`=0` old),
