@@ -4,6 +4,14 @@ This log records measurements for the retail US disc build of Gran Turismo 5,
 separately from both GT5 Prologue targets. The working branch is `gt5`.
 Machine-specific dump and RPCS3 paths are in the ignored `AGENTS.local.md`.
 
+## 0.3.5 coordinator acceptance of v2 body identity (2026-12-01)
+
+- Source review confirms the active-slot distinction at WWS `0x31B0`/`0x3298`, and the post-successful-PUTLLC notification path through `0x3820` with LR `0x25E8`. The repaired body-token result is useful; the v1 full-chain claim remains withdrawn.
+- The `c` event identifies the completing W5 source body and its committed dependency decrement/notification path. The analyzer lists such notifications in the interval before W4 starts; it does not record the particular destination item consuming that dependency generation. Treat that downstream association as a candidate, not a fully established item edge. W6-to-W5 input/output identity is still unknown.
+- The covering PUT event does not itself carry a body token. Its association uses command EA, publisher thread and time within a verified body. Tightened the analyzer to reject a future P and a PUT after the observed body return; focused correlator tests PASS and the saved m100 preflight still matches all 252 covering PUTs.
+- Same executable and `-Settle 20` make the unarmed run a useful control attempt, not a phase-matched estimate of observer overhead: RaceStart differs and the 20 s performance summary is broader than the 400 ms capture. Keep the recorder OFF for performance comparisons. Body-launch image ID here is the manager image, not an identified body binary.
+- Next priority is a bounded W6 cost classification with causal recorders OFF, using existing sampling and exact exe/map identity. Separate native DMA/gather, copies/coherence, dispatch/manager, arithmetic and host scheduling; native hit rate does not establish arithmetic as the remaining bottleneck. No performance optimization or gain is established by this checkpoint.
+
 ## 0.3.5 `GT5P_CHAIN_REC` v2 active-body token repair & Monza preflight (`perf/v0.3.5-draw-prep`, 2026-12-01)
 
 - **Root cause of invalid v1 `P` identities (verified from lifted `generated/spu_lifted/wwsjob/spu_recomp.c`):**

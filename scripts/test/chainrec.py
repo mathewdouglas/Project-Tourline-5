@@ -334,6 +334,14 @@ def test_analyzer() -> None:
     assert res["id_mismatch_P"] == 1
     assert res["order_viol_P"] == 1
     assert res["window_edge_P"] == 1
+    matched = res["valid_P"][0]
+    def put_at(t, tid=7, ea=0x41A00000):
+        return ev(t, tid, "w", ea, 112, 1, ea, 0, 0)
+    assert an.publication_matches_put(matched, put_at(115), 10000000)
+    assert not an.publication_matches_put(matched, put_at(109), 10000000)
+    assert not an.publication_matches_put(matched, put_at(131), 10000000)
+    assert not an.publication_matches_put(matched, put_at(115, tid=9), 10000000)
+    assert not an.publication_matches_put(matched, put_at(115, ea=0x41A00100), 10000000)
     print("Analyzer publication-identity & correlator tests: PASS")
 
 

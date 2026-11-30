@@ -201,6 +201,22 @@ def correlate_body_tokens(events, hd_to_wid, version: int):
     }
 
 
+def publication_matches_put(item, we, freq) -> bool:
+    """A synchronous covering PUT must follow publication preparation within its body.
+
+    Same EA/thread/time remains a candidate association: w does not carry tok.
+    Never accept a future P or a PUT after the matched body's observed return.
+    """
+    pe, se, ee, je = item
+    return (
+        pe[4] == we[3]
+        and pe[1] == we[1]
+        and pe[0] <= we[0]
+        and we[0] - pe[0] <= int(0.002 * freq)
+        and (ee is None or we[0] <= ee[0])
+    )
+
+
 def analyze(path: Path, show_chains: int = 3, preflight: bool = False) -> int:
     meta, hd_to_wid, events = parse_trace(path)
     version = int(meta.get("_version", "1"))
@@ -333,7 +349,7 @@ def analyze(path: Path, show_chains: int = 3, preflight: bool = False) -> int:
         wait_ms = qpc_to_ms(we[0] - ke[0], freq)
         cands = [
             it for it in P_by_cmd.get(put_ea, [])
-            if it[0][1] == we[1] and it[0][0] <= we[0] + int(0.0002 * freq) and (we[0] - it[0][0]) <= int(0.002 * freq)
+            if publication_matches_put(it, we, freq)
         ]
         pe = se = ee = je = None
         if len(cands) == 1:
@@ -451,7 +467,8 @@ def analyze(path: Path, show_chains: int = 3, preflight: bool = False) -> int:
         print(f"  max(k0, 's') -> 'w' (W4 body):   {in_body_ms:.2f} ms ({100.0*in_body_ms/ep_sum:.1f}%, {in_body_ms/n_cyc:.2f} ms/cyc)")
         print(f"  unmatched (no verified 'P'/'s'): {unm_ms:.2f} ms ({100.0*unm_ms/ep_sum:.1f}%, count={unm_n})")
 
-    # Dump top verified coalesced episodes with immediate committed W5->W4 'c' predecessor
+    # Show committed outgoing notifications occurring before W4 starts. Their source body
+    # token is direct; destination item/counter generation is not recorded as consumed.
     top_eps = sorted(ep_res, key=lambda ep: -(ep["we"][0] - ep["first_k"][0]))
     for idx, ep in enumerate(top_eps[:show_chains]):
         ch = ep["ch"]
@@ -482,7 +499,7 @@ def analyze(path: Path, show_chains: int = 3, preflight: bool = False) -> int:
                             f"body_tok={ce[8]} (s=+{qpc_to_ms(w5_s[0]-t0, freq):.3f}ms, dur={qpc_to_ms(w5_e[0]-w5_s[0], freq):.3f}ms, job_idx={w5_s[5]})"
                             if (w5_s and w5_e) else f"body_tok={ce[8]}"
                         )
-                        print(f"  [+{qpc_to_ms(ce[0]-t0, freq):7.3f} ms] c(COMMITTED w{sw}->w4) dep_ea=0x{ce[4]:08X} rdy={ce[5]} from {w5_txt} -> W4 's' +{qpc_to_ms(se[0]-ce[0], freq):.3f} ms later")
+                        print(f"  [+{qpc_to_ms(ce[0]-t0, freq):7.3f} ms] c(COMMITTED w{sw}->w4) dep_ea=0x{ce[4]:08X} rdy={ce[5]} from {w5_txt}; W4 's' +{qpc_to_ms(se[0]-ce[0], freq):.3f} ms later (destination-item link unproven)")
                 else:
                     print("  [   UNKNOWN ] No committed 'c' (->w4) inside [first_k .. 's']; checking W4 dispatches/PPU K:")
                     for de in D_evs:
