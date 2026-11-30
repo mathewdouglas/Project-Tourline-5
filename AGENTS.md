@@ -72,17 +72,21 @@ DLC offline support remains acceptance work. Private 2.11 inputs are present.
 Never upgrade the 01.04 RPCS3 install in place or carry v104 addresses across.
 
 **0.3.5 draw-prep (`perf/v0.3.5-draw-prep`, 2026-11-30).** `RSX_IX_FAST` (`libs/video/rsx_ix_fast.h`,
-`libs/video/rsx_d3d12_backend.c`, **OFF by default**, `=1` opt-in pending default-on approval; test
-`scripts/test/rsx_ix_fast.py` compiles actual production upload/finish/write routines with a hand-copied
-`commit_draw` helper omitting `FR->ix_slot_*` metadata/merge eligibility, 8-stage mixed sequence + 160
-SIMD edge cases bit-exact on final buffer/state, live `RSX_CMD_CHECK=1` `0` reports): fuses SSE4.1 BE
-index decode + bias + min/max and defers `vb` subtraction into 128-bit WC stores in `ix_write_range()`.
-Genuine uninstrumented 2-pair Monza A/B (`m93-uninst-*`, `54D07CA1...` 6-run PGO `0` stale hashes, via
-fixed `gt5boot.ps1` `639589e`, `0` `[drawprof]`/`[replayprof]`/`[present-prof]`): **2/2 pairs** better
-across all metrics — FPS `50.15 -> 51.10` (`+0.95`), walk wall `12.87 -> 12.27 ms/f`, walk CPU
-`12.46 -> 11.98 ms/f` (`-3.9%`), `present` `64.28% -> 62.05%`, process `6.72 -> 6.66 cores`
-(`134.03 -> 130.24 ms/f`, `-2.8%`), late `33.85% -> 29.55%`. Earlier `m90`/`m91`/`m92` runs before
-`639589e` were symmetrically instrumented due to `=0` enabling presence-checked profilers. See
+`libs/video/rsx_d3d12_backend.c`, **default ON**, `=0` rollback; test `scripts/test/rsx_ix_fast.py`
+compiles actual production upload/finish/write routines with a hand-copied `commit_draw` helper omitting
+`FR->ix_slot_*` metadata/merge eligibility, 8-stage mixed sequence + 160 SIMD edge cases bit-exact on
+final buffer/state, live `RSX_CMD_CHECK=1` `0` reports): fuses SSE4.1 BE index decode + bias + min/max
+and defers `vb` subtraction into 128-bit WC stores in `ix_write_range()`. Genuine uninstrumented 2-pair
+Monza A/B (`m93-uninst-*`, `54D07CA1...` 6-run PGO `0` stale hashes, via fixed `gt5boot.ps1` `639589e`,
+`0` `[drawprof]`/`[replayprof]`/`[present-prof]`): **2/2 pairs** better on FPS (`50.15 -> 51.10`, weaker
+second OFF run drives much of the mean), walk wall (`12.87 -> 12.27 ms/f`), walk CPU (`12.46 -> 11.98 ms/f`,
+`-3.9%`), `present` (`64.28% -> 62.05%`), direct process CPU/actual frames (`~133.77 -> 130.11 ms/f`),
+and late (`33.85% -> 29.55%`); max frame time was slightly higher in pair A. Earlier `m90`/`m91`/`m92`
+runs before `639589e` were symmetrically instrumented due to `=0` enabling presence-checked profilers.
+Experimental `RSX_VRAW_DIRECT` (**OFF by default**, parked / recommended drop; `scripts/test/rsx_vraw_direct.py`
+PASS): direct WC copy under `RSX_VTXGPU_REUSE=0` saved only `~0.26 ms/f` walk CPU vs `REUSE=0+mirror`
+while disabling reuse cost `+8.34–9.18 ms/f` exact process CPU (`130.30 -> 138.64/139.48 ms/f`) and
+`-3.6 to -4.2 FPS` (`m94-screen-A/B/C`) due to lost region reuse/extension/draw merging. See
 `progress-gt5.md`.
 
 **Release 0.3.4 (`v0.3.4`, 2026-11-30).** Tagged at `583714fc` (runtime `7cb1e775`, unified ZIP
