@@ -1300,11 +1300,6 @@ int main(int argc, char* argv[])
     spu_sn_defer_set_default(GT5P_SPU_SN_DEFER);
     gt5p_spu_register_all();   /* after the ELF load: fingerprints the loaded image */
     gt5p_audio_select_native(); /* before any SPU job or lookup cache can run */
-#if defined(GT5P_SPU_LS_DIRECT_W6_COMPILED) && GT5P_SPU_LS_DIRECT_W6_COMPILED
-    fprintf(stderr, "[spu] build: SPU_LS_DIRECT_W6=1 (portable b0173BF00 only)\n");
-#else
-    fprintf(stderr, "[spu] build: SPU_LS_DIRECT_W6=0\n");
-#endif
 
     uint32_t entry_addr = (uint32_t)elf.func_addr;
     auto entry_func = dispatch_lookup(entry_addr);

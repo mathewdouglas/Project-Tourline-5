@@ -169,36 +169,21 @@ a measured 0.9-1.5 ms/frame saving. See the newest coordinator decision in
 no overlay bypass, reservation-check change or lock striping. The updated
 `lanecomp.py` includes omitted buckets in its denominator explicitly.
 
-**`SPU_LS_DIRECT` guard/build integration — PASS (default OFF, 2026-12-01).** Runtime (`scratch/runtime`
-`0c2b3e68`, `patches/ps3recomp-5244db9-local.patch` refreshed + fresh-apply verified `3/3 PASS`) adds
-opt-in `-DSPU_LS_DIRECT=1` (`=0` default/rollback) addressing `&ctx->ls_store[lsa]` directly in
-`spu_ls_read128`/`spu_ls_write128` (preserving `SPU_LS_VEC`, `0x3FFF0` wrap, and probes; compile-time
-`#error` if combined with a custom `spu_register_function` macro such as FMA/audio wrappers) plus an
-inline-fast-path release dispatch guard (`spu_enforce_direct_ls`, zero registry scan on normal hops)
-covering `spu_run_with_halt`, `spu_indirect_branch` (fast/slow), `spu_drain_call_impl` (`fn`/`vf` IRQ),
-and `SPU_DRAIN` (`_tf`). Image-level tracking conservatively rejects mixed images on alternate `ctx->ls`;
-audited `->ls =` assignments confirm no callee reachable from `b0173BF00` modifies `ctx->ls`. CMake adds
-default-OFF `GT5P_SPU_LS_DIRECT_W6` scoped **only** to portable 01.04 `b0173BF00/spu_recomp.c` (startup
-log in `src/main.cpp`). `scripts/test/spu_ls_direct.py` PASS: Stage A heuristic static assembly gate
-(`17C38` `ls_ptr 14->0`, `ctx_ld 47->29`; `23AB0` `1,475->1,154` insns, `ls_ptr 34->0`, `ctx_ld 214->54`,
-honest tradeoff `+46/+27` body stack spills & frame `168->296 B`); Stage B strict bit-exact parity
-(logical trampoline IDs, `6` LS corners, `256` W6 states, `20` real W4 `0x8EE8` states, probes, FMA
-macro `#error`, and **5/5** Release abort paths using a real `-DSPU_LS_DIRECT=1` TU); `native_scene_dma.py`
-PASS. **Non-PGO live W6 screen — INCONCLUSIVE / STOP (2026-12-01):** Paired non-PGO 01.04 builds (`OFF 3F5FFD3B...`
-vs `ON 397AC229...`, `GT5P_PGO_AUTO=OFF`) passed ON smoke (`0` `CMD_CHECK`/`PSO FAIL`/`FATAL`, HUD clock
-`0.9940x` vs OFF `1.0007x`), but 2 balanced uninstrumented Monza AB/BA pairs showed only **`-0.13` to
-`-0.31 ms/f` (`-0.8%` to `-1.5%`)** on the top `spurs-lane` (`16.58->16.45` in Pair A `47.9->48.2 FPS`,
-`20.33->20.02` in Pair B `38.1->40.7 FPS` amid a `~20%` between-pair host regime shift, later noted as
-potentially affected by a concurrent user game; preserved unchanged). **Quiet-host retest (`m104`,
-3 balanced Monza AB/BA/AB pairs, 2026-12-01) — FLAT / NO MATERIAL GAIN:** Rebuilt identical non-PGO
-candidates (`OFF 129511D3...` vs `ON A4E9A621...`, kept on `D:` pending review) under verified quiet
-host (`HostCPU 8.3–14.6%`, `GPU3D 0.22–0.28%`, `0` profiler lines) gave 3-pair means of **FPS `47.40 -> 47.40`
-(`+0.00`, pair deltas `[-1.00, +0.50, +0.50]`)**, `ProcCPU/f 144.74 -> 144.53 ms (-0.14%)`, `TopLane/f
-17.16 -> 17.25 ms (+0.09 ms)`, `SumLane/f 75.14 -> 75.48 ms (+0.33 ms)`, Late `44.80 -> 43.87%`.
-Top host-lane CPU is not exclusive W6 CPU, and unchanged code in other lanes does not exclude propagated
-scheduling effects. Keep `GT5P_SPU_LS_DIRECT_W6` default OFF; await coordinator review for deferred
-archive/compile-gate closeout so OFF adds no dispatch/drain guard work. No further live campaign or PGO
-training. `build\gt5.exe` (`4CEFF838FEF4F033...`) unchanged. See `docs/progress-gt5.md`.
+**`SPU_LS_DIRECT` W6 experiment — ARCHIVED / REMOVED FROM PRODUCTION (zero-cost closeout, 2026-12-01).**
+Opt-in direct-LS addressing (`&ctx->ls_store[lsa]`, release dispatch/drain/IRQ guards, `GT5P_SPU_LS_DIRECT_W6`
+on portable 01.04 `b0173BF00`) passed static assembly (`ls_ptr 48->0` in `17C38+23AB0`) and Stage B offline
+parity/guard checks, but paired non-PGO Monza screens showed no repeatable material gain: earlier `m103`
+(2 pairs, potentially affected by concurrent user game; preserved unchanged) and quiet-host `m104`
+(3 balanced AB/BA/AB pairs, short pre/post checks `HostCPU 8.3–14.6%`, `GPU3D 0.22–0.28%`): 3-pair means
+**FPS `47.40 -> 47.40` (`+0.00`, pair deltas `[-1.00, +0.50, +0.50]`)**, `ProcCPU/f 144.74 -> 144.53 ms
+(-0.14%)`, `TopLane/f 17.16 -> 17.25 ms (+0.09 ms)`, `SumLane/f 75.14 -> 75.48 ms (+0.33 ms)`, Late
+`44.80 -> 43.87%` (no all-image impossibility claim; short checks do not prove zero external load).
+Archived as optional, non-auto-applied patches under `patches/experiments/spu-ls-direct/` (`runtime.patch`,
+`repo.patch`, `README.md`) and removed completely from normal production sources (`scratch/runtime`
+reverted to `42884383`, canonical `patches/ps3recomp-5244db9-local.patch` restored to `1AAA8770...` and
+fresh-apply verified, `0` active code hits, obsolete `D:` staging dirs recycled). Retained 0.3.5 desktop
+renderer defaults (`RSX_IX_FAST`, `RSX_VCB_WB`), `933dfa9` `<=4`-CPU startup policy, default-OFF
+diagnostics, and reference `build\gt5.exe` (`4CEFF838FEF4F033...`) unchanged. See `docs/progress-gt5.md`.
 
 **W6/W5 coherent-unit architecture check — HONEST STOP (2026-12-01).** With zero runtime changes
 (`scratch/runtime` stays `42884383`), added opt-in `GT5P_SAMPLE_WID_TOP` (`src/gt5p_present.cpp`,
