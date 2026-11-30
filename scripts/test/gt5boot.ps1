@@ -30,6 +30,8 @@
 #   GT5P_PRESENT_PROF, RSX_DRAWPROF and RSX_REPLAYPROF on. Besides the frame
 #   test it averages their lines printed inside the window (recording stages,
 #   replay stages, same-pipeline runs, walk/GPU) into scratch\pv\<t>.prof.txt.
+#   Pass GT5P_PRESENT_PROF=0 RSX_DRAWPROF=0 RSX_REPLAYPROF=0 to disable those
+#   profilers; the runner unsets them because the engine tests their presence.
 #   -> scratch\pv\<t>.out/.err, <t>.menu<N>.png
 [CmdletBinding(PositionalBinding = $false)]
 param([string]$Tag = "gt5", [int]$Settle = 60, [int]$Gap = 10, [switch]$Fresh, [switch]$FreshSave, [switch]$Movie,
@@ -81,6 +83,15 @@ if ($FrameTest) { $set.GT5P_FRAME_LOG = "$dir\$Tag.frames.csv"; $set.PAD_HOLD +=
 if ($ExtraHold) { $set.PAD_HOLD += ",$ExtraHold" }
 if ($Monza) { $set.GT5P_PRESENT_PROF = "1"; $set.RSX_DRAWPROF = "1"; $set.RSX_REPLAYPROF = "1" }
 foreach ($v in $Vars) { if (-not $v) { continue }; $k, $val = "$v" -split "=", 2; $set[$k] = $val }
+# These legacy diagnostics enable on getenv() presence, including value "0".
+# An explicit zero must remove the inherited variable as well as -Monza's
+# default, so the child genuinely runs without per-draw profiling.
+foreach ($k in @("GT5P_PRESENT_PROF", "RSX_DRAWPROF", "RSX_REPLAYPROF")) {
+    if ($set.ContainsKey($k) -and $set[$k] -eq "0") {
+        $set.Remove($k)
+        Remove-Item "Env:$k" -ErrorAction SilentlyContinue
+    }
+}
 $p = $null
 function Stop-GT5 {
     # Only this script's child belongs to us. Another test session may be
