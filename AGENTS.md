@@ -83,18 +83,22 @@ second OFF run drives much of the mean), walk wall (`12.87 -> 12.27 ms/f`), walk
 `-3.9%`), `present` (`64.28% -> 62.05%`), direct process CPU/actual frames (`~133.77 -> 130.11 ms/f`),
 and late (`33.85% -> 29.55%`); max frame time was slightly higher in pair A. Earlier `m90`/`m91`/`m92`
 runs before `639589e` were symmetrically instrumented due to `=0` enabling presence-checked profilers.
-Experimental `RSX_VCB_WB` (**OFF by default**, `=1` opt-in pending review; `scripts/test/rsx_vcb_wb.py`
-compiles actual production `vp_record_cb`, 8-draw bit-exact parity): eliminates uncached WC upload-buffer
-reads (`expansion[0]`, `c[0..15]`, `vpx` jitter, `mvt` unjitter) by preparing `b1`/`vpx` in WB locals and
-classifying garbage projection from CPU `rsx_state` on the normal full-bank path. Narrow `RSX_VCB_PROF=1`
-Monza attribution: `b0_vpx_fb` `0.882 -> 0.092 ms/f` (-9.6x), `b1_meta` `0.821 -> 0.579 ms/f` (-29%).
-Genuine uninstrumented 2-pair Monza AB/BA (`m95-vcb-*`, `09087C0D...`, `1` PGO hash mismatch in
-`vp_record_cb`): **2/2 pairs** cut walk CPU `11.66 -> 10.92 ms/f` (`-0.74 ms/f`, `-6.3%`) and `present`
-CPU `11.81 -> 11.07 ms/f` (`-6.3%`), exact process CPU `129.59 -> 129.41 ms/f` (2/2 lower); capped HSR
-60 FPS control (`m95-hsr-*`): walk CPU `7.23 -> 6.58 ms/f` (`-9.0%`), `present` `7.40 -> 6.86 ms/f`
-(`-7.3%`), exact process CPU `95.74 -> 94.43 ms/f` (`-1.4%`). `RSX_VRAW_DIRECT` was **rejected & dropped**
-from production runtime after `m94-screen-A/B/C` showed disabling reuse cost `+8.34–9.18 ms/f` exact
-process CPU and `-3.6 to -4.2 FPS`. See `progress-gt5.md`.
+Experimental `RSX_VCB_WB` is now **default ON** (`=0` rollback, temporary `RSX_VCB_PROF` removed;
+`scripts/test/rsx_vcb_wb.py` compiles actual production `vp_record_cb` with `-msse4.1 -ffp-contract=off
+-fno-strict-aliasing`, 12-draw bit-exact parity including null `dr`, absent `b1`, partial-range fallback,
+and ultrawide; stubs unrelated fragment-constant/remap helpers and covers CPU prep only): eliminates
+uncached WC upload-buffer reads (`expansion[0]`, `c[0..15]`, `vpx` jitter, `mvt` unjitter) by preparing
+`b1`/`vpx` in WB locals and classifying garbage projection from CPU `rsx_state` on the normal full-bank
+path. Consolidated source-fit 6-run PGO (`9B0A3BEF...`, `build_pgo_use\gt5.exe` `37A03222...`, `0` stale
+hashes) combined same-exe A/B (BOTH OFF vs BOTH ON, `0` profilers): Monza 2 pairs (`m96-comb-*`) cut
+walk CPU `11.83 -> 10.93 ms/f` (`-0.90 ms/f`, `-7.6%`, 2/2) and `present` CPU `11.95 -> 11.10 ms/f`
+(`-7.1%`, 2/2), FPS `51.50 -> 52.15` (2/2), exact process CPU split 1/2 (`128.74 -> 127.83 ms/f`);
+capped HSR 1 pair (`m96-hsr-*`) cut walk CPU `7.34 -> 6.61 ms/f` (`-9.9%`) and `present` `7.41 -> 6.77
+ms/f` (`-8.6%`), exact process CPU `94.57 -> 95.61 ms/f`; exploratory 4c/4t pair (`m96-55-*`) was noisy
+(`27.8 -> 22.4 FPS`, no low-core claim). Both-target visual smokes (`RSX_CMD_CHECK=1`, real GPU backbuffer
+`CELLMARK_DUMP`): 01.04 (`37A03222...`) & 02.11 (`0E507061...`) both `0` `CMD_CHECK`, `0` `PSO FAIL`,
+clean 3D race frames. `RSX_VRAW_DIRECT` was **rejected & dropped** from production runtime. See
+`progress-gt5.md`.
 
 **Release 0.3.4 (`v0.3.4`, 2026-11-30).** Tagged at `583714fc` (runtime `7cb1e775`, unified ZIP
 `9C0EB8DB...`, 5-route PGO `43C57300...` with `0` stale hashes). Ports `SPU_WRCH_INLINE=1` (`=0` old),
