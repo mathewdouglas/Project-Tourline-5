@@ -4,6 +4,24 @@ This log records measurements for the retail US disc build of Gran Turismo 5,
 separately from both GT5 Prologue targets. The working branch is `gt5`.
 Machine-specific dump and RPCS3 paths are in the ignored `AGENTS.local.md`.
 
+## 0.3.5 `SPU_LS_DIRECT` W6 non-PGO live screen — FLAT / STOP (`perf/v0.3.5-draw-prep`, 2026-12-01)
+
+- **Paired non-PGO 01.04 builds (staged on `D:`, cleaned after screen; reference `build\gt5.exe` `4CEFF838FEF4F033...` and `build\gt5.map` untouched; fixed `CMakeLists.txt` `GT5P_MAIN_DEFS` ordering so `GT5P_SPU_LS_DIRECT_W6_COMPILED=1` reaches `src/main.cpp`):**
+  - Identical Release non-PGO toolchain (`-DGT5P_TARGET=BCUS98114-v104 -DGT5P_PGO_AUTO=OFF`, `clang-cl 23.1.3`, `scratch/runtime` `0c2b3e68`, paired DXC DLLs beside each EXE, `GT5P_SPU_FMA` unset), differing **ONLY** in `GT5P_SPU_LS_DIRECT_W6=OFF` (`3F5FFD3BCC73DADB...`) vs `=ON` (`397AC2299227EF5A...`).
+  - Verified in `build.ninja` & linked `.obj`: `SPU_LS_DIRECT=1` on portable `b0173BF00/spu_recomp.c` only (`0` other files, `0` PGO launchers); `b0173BF00` `ls_ptr(17C38+23AB0)` `48 -> 0`; `spu_register_function_direct_ls` & `spu_enforce_direct_ls_slow` linked.
+- **Functional smoke ON & normal-speed HUD clock controls (separate from perf runs; sparse real GPU backbuffer `CELLMARK_DUMP`):**
+  - `m103-on-smoke` (`ON`, `RSX_CMD_CHECK=1`): `[spu] build: SPU_LS_DIRECT_W6=1 (portable b0173BF00 only)`, `0` `CMD_CHECK`, `0` `PSO FAIL`, `0` `FATAL`, `0` audio NaNs/underruns; inspected BMPs show clean 3D rendering/HUD; HUD elapsed `0:15.966 -> 0:23.083` (`7.117 s` over `7.160 s` wall = **`0.9940x`** real time).
+  - `m103-off-hud` (`OFF`, uninstrumented): `[spu] build: SPU_LS_DIRECT_W6=0`; HUD elapsed `0:17.216 -> 0:24.000` (`6.784 s` over `6.779 s` wall = **`1.0007x`** real time).
+- **Two balanced uninstrumented Monza AB/BA pairs (`-Monza -Cpu -Settle 30`, `0` `[drawprof]`/`[replayprof]`/`[present-prof]`/`[sample]` lines verified in all 4 `.err` logs; non-PGO screening experiment, not compared to PGO release):**
+  - `m103-off-a` (`OFF`): `47.93 FPS` (`1,449` f, med `18.9`, p99 `44.5`, max `120.2`, late `41.6%`), `walk 13.03/12.66 ms/f`, `ProcCPU/f 142.34 ms`, `TopLane/f 16.58 ms`, `SumLane/f 74.17 ms`, `Pres/f 12.57`, `Rep/f 13.14`.
+  - `m103-on-a` (`ON`): `48.17 FPS` (`1,454` f, med `18.5`, p99 `41.2`, max `125.4`, late `40.5%`), `walk 12.87/12.53 ms/f`, `ProcCPU/f 140.21 ms`, `TopLane/f 16.45 ms`, `SumLane/f 72.12 ms`, `Pres/f 12.78`, `Rep/f 12.96`.
+  - `m103-on-b` (`ON`): `40.73 FPS` (`1,231` f, med `23.5`, p99 `52.5`, max `76.0`, late `69.8%`), `walk 14.52/13.89 ms/f`, `ProcCPU/f 162.79 ms`, `TopLane/f 20.02 ms`, `SumLane/f 83.25 ms`, `Pres/f 13.75`, `Rep/f 13.62`.
+  - `m103-off-b` (`OFF`): `38.11 FPS` (`1,156` f, med `25.1`, p99 `46.6`, max `82.8`, late `82.8%`), `walk 15.14/14.35 ms/f`, `ProcCPU/f 170.75 ms`, `TopLane/f 20.33 ms`, `SumLane/f 85.37 ms`, `Pres/f 14.71`, `Rep/f 14.40` (also `pso-worker 1.55 s`).
+  - **Paired deltas (`ON - OFF`):**
+    - Pair A (clean ~48 FPS regime): FPS `+0.25`, `ProcCPU/f -2.13 ms (-1.5%)`, **`TopLane/f -0.13 ms (-0.8%)`**, `SumLane/f -2.05 ms`.
+    - Pair B (~20% slower host/regime shift across all threads on both runs): FPS `+2.62`, `ProcCPU/f -7.97 ms (-4.7%)`, **`TopLane/f -0.31 ms (-1.5%)`**, `SumLane/f -2.12 ms`.
+- **Decision (STOP — keep `GT5P_SPU_LS_DIRECT_W6` default OFF; no HSR or 4c/4t campaigns):** Because `SPU_LS_DIRECT=1` only changed `b0173BF00` (which runs on the single top `spurs-lane`), the actual W6-lane delta is only **`-0.13` to `-0.31 ms/frame` (`-0.8%` to `-1.5%`)**, dwarfed by the `+3.7 ms/f` (`+22%`) between-pair host regime shift; the larger `SumLane/f` / `ProcCPU/f` deltas come from identical-code non-W6 lanes and `pso-worker` variance. No material repeatable W6 saving is established; keep default OFF and do not broaden to other images or PGO retrain.
+
 ## 0.3.5 `SPU_LS_DIRECT` guard/build integration (`perf/v0.3.5-draw-prep`, 2026-12-01)
 
 - **Runtime guard completion (`scratch/runtime` `0c2b3e68`, `patches/ps3recomp-5244db9-local.patch` refreshed `+545 B` and fresh-apply verified `3/3 PASS`):**

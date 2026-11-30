@@ -184,8 +184,13 @@ log in `src/main.cpp`). `scripts/test/spu_ls_direct.py` PASS: Stage A heuristic 
 honest tradeoff `+46/+27` body stack spills & frame `168->296 B`); Stage B strict bit-exact parity
 (logical trampoline IDs, `6` LS corners, `256` W6 states, `20` real W4 `0x8EE8` states, probes, FMA
 macro `#error`, and **5/5** Release abort paths using a real `-DSPU_LS_DIRECT=1` TU); `native_scene_dma.py`
-PASS. Representative offline coverage only; no game build or live A/B yet (`build\gt5.exe` `4CEFF838FEF4F033...`
-unchanged). See `docs/progress-gt5.md`.
+PASS. **Non-PGO live W6 screen — FLAT / STOP (2026-12-01):** Paired non-PGO 01.04 builds (`OFF 3F5FFD3B...`
+vs `ON 397AC229...`, `GT5P_PGO_AUTO=OFF`) passed ON smoke (`0` `CMD_CHECK`/`PSO FAIL`/`FATAL`, HUD clock
+`0.9940x` vs OFF `1.0007x`), but 2 balanced uninstrumented Monza AB/BA pairs showed only **`-0.13` to
+`-0.31 ms/f` (`-0.8%` to `-1.5%`)** on the top `spurs-lane` (`16.58->16.45` in Pair A `47.9->48.2 FPS`,
+`20.33->20.02` in Pair B `38.1->40.7 FPS` amid a `~20%` between-pair host regime shift); no material
+repeatable W6 saving established. Keep `GT5P_SPU_LS_DIRECT_W6` default OFF; `build\gt5.exe` (`4CEFF838FEF4F033...`)
+unchanged. See `docs/progress-gt5.md`.
 
 **W6/W5 coherent-unit architecture check — HONEST STOP (2026-12-01).** With zero runtime changes
 (`scratch/runtime` stays `42884383`), added opt-in `GT5P_SAMPLE_WID_TOP` (`src/gt5p_present.cpp`,
