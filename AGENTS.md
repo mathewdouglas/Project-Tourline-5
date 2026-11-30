@@ -162,6 +162,19 @@ zero arbitrary guest EA reads, explicit `slot_gen` invalidation on list/epoch/`>
 tokens. `W6->W5` item identity and W6 function-level costs remain unmeasured; matched
 unarmed control (`m100-unarmed`) keeps observer overhead unexcluded. See `progress-gt5.md`.
 
+**W6 (`b0173BF00`) CPU cost classification (2026-12-01).** Monza `-Cpu` `m101-w6prof` vs unarmed
+`m101-w6ctrl` (`build\gt5.exe` `73E69819...` / matching `build\gt5.map`, all recorders/broad
+profilers OFF, `0` W6 native bails): W6 runs on one dedicated `spurs-lane` at `75.7–76.8%` of a
+core (`15.38–15.50 ms CPU/frame`; unarmed `50.0 FPS` / `6.58 cores`, sampled `48.9 FPS` /
+`6.79 cores`). Across `4,839` W6 samples (`2,355` in top-200, `2,484` unprinted flat tail):
+lifted `b0173BF00` is completely flat (top fn `10BA8` only `1.3%` of ALL W6, `~0.20 ms/f`).
+Host runtime dominates: `spu_mfc_blocking_xfer_fast` + `gt5p_scene_23340` (`11.7%` ALL, `~1.81 ms/f`,
+`268` samples in DLL `memcpy`), `spu_wrch` + MFC (`6.2%` ALL, `~0.96 ms/f`, `153` DLL `memcpy`),
+dispatch (`spu_drain_call_impl` + `spu_indirect_branch` `8.3%` ALL, `~1.28 ms/f`), lock-line/coh
+(`5.7%` ALL, `~0.88 ms/f`, `213` in `spu_lockline_lock`). Ranked #1 shared target (01.04 & 02.11):
+MFC fast-path small-copy + inline coherence/overlay guard (`~0.9–1.5 ms/f` W6 screening bound +
+whole-process W4/W5/W1/W0 savings); #2: lock-line striping / dispatch. See `progress-gt5.md`.
+
 **Release 0.3.4 (`v0.3.4`, 2026-11-30).** Tagged at `583714fc` (runtime `7cb1e775`, unified ZIP
 `9C0EB8DB...`, 5-route PGO `43C57300...` with `0` stale hashes). Ports `SPU_WRCH_INLINE=1` (`=0` old),
 `RSX_FRAME_COPY_EARLY=1`, `RSX_REPLAY_SPLIT=1`, `GT5P_FEW_CPUS=1`, and native scene-producer DMA/gather
