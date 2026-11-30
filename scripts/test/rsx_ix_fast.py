@@ -111,7 +111,6 @@ static u32 s_test_vc_base = 0;
 static int ix_fast_on(void) { return s_test_ix_fast; }
 static int vgpu_on(void) { return 1; }
 static int vgpu_check_on(void) { return s_test_vgpu_check; }
-static int vgpu_floatin_mode(void) { return 0; }
 static int vc_on(void) { return s_test_vc_hit; }
 static int xfstat_on(void) { return 0; }
 static int perf_on(void) { return 0; }

@@ -83,11 +83,18 @@ second OFF run drives much of the mean), walk wall (`12.87 -> 12.27 ms/f`), walk
 `-3.9%`), `present` (`64.28% -> 62.05%`), direct process CPU/actual frames (`~133.77 -> 130.11 ms/f`),
 and late (`33.85% -> 29.55%`); max frame time was slightly higher in pair A. Earlier `m90`/`m91`/`m92`
 runs before `639589e` were symmetrically instrumented due to `=0` enabling presence-checked profilers.
-Experimental `RSX_VRAW_DIRECT` (**OFF by default**, parked / recommended drop; `scripts/test/rsx_vraw_direct.py`
-PASS): direct WC copy under `RSX_VTXGPU_REUSE=0` saved only `~0.26 ms/f` walk CPU vs `REUSE=0+mirror`
-while disabling reuse cost `+8.34–9.18 ms/f` exact process CPU (`130.30 -> 138.64/139.48 ms/f`) and
-`-3.6 to -4.2 FPS` (`m94-screen-A/B/C`) due to lost region reuse/extension/draw merging. See
-`progress-gt5.md`.
+Experimental `RSX_VCB_WB` (**OFF by default**, `=1` opt-in pending review; `scripts/test/rsx_vcb_wb.py`
+compiles actual production `vp_record_cb`, 8-draw bit-exact parity): eliminates uncached WC upload-buffer
+reads (`expansion[0]`, `c[0..15]`, `vpx` jitter, `mvt` unjitter) by preparing `b1`/`vpx` in WB locals and
+classifying garbage projection from CPU `rsx_state` on the normal full-bank path. Narrow `RSX_VCB_PROF=1`
+Monza attribution: `b0_vpx_fb` `0.882 -> 0.092 ms/f` (-9.6x), `b1_meta` `0.821 -> 0.579 ms/f` (-29%).
+Genuine uninstrumented 2-pair Monza AB/BA (`m95-vcb-*`, `09087C0D...`, `1` PGO hash mismatch in
+`vp_record_cb`): **2/2 pairs** cut walk CPU `11.66 -> 10.92 ms/f` (`-0.74 ms/f`, `-6.3%`) and `present`
+CPU `11.81 -> 11.07 ms/f` (`-6.3%`), exact process CPU `129.59 -> 129.41 ms/f` (2/2 lower); capped HSR
+60 FPS control (`m95-hsr-*`): walk CPU `7.23 -> 6.58 ms/f` (`-9.0%`), `present` `7.40 -> 6.86 ms/f`
+(`-7.3%`), exact process CPU `95.74 -> 94.43 ms/f` (`-1.4%`). `RSX_VRAW_DIRECT` was **rejected & dropped**
+from production runtime after `m94-screen-A/B/C` showed disabling reuse cost `+8.34–9.18 ms/f` exact
+process CPU and `-3.6 to -4.2 FPS`. See `progress-gt5.md`.
 
 **Release 0.3.4 (`v0.3.4`, 2026-11-30).** Tagged at `583714fc` (runtime `7cb1e775`, unified ZIP
 `9C0EB8DB...`, 5-route PGO `43C57300...` with `0` stale hashes). Ports `SPU_WRCH_INLINE=1` (`=0` old),
