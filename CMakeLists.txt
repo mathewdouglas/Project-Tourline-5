@@ -277,6 +277,7 @@ add_executable(gt5p
     src/gt5p_spin.cpp
     src/gt5p_geotrace.cpp
     src/gt5p_framerec.cpp
+    src/gt5p_w4_pub_shadow.cpp
     src/gt5p_pprof.cpp
     src/gt5p_ppu_native.cpp
     src/gt5p_script_error.cpp

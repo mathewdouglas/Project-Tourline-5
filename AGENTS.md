@@ -109,9 +109,16 @@ Sequence-linked causal decomposition of `m97-frec-race.csv` showed **`3.61 ms/cy
 walker wait (`5.54` late vs `1.66` normal, `95.8%` of the late-frame spike) occurs **before W4 is released**
 (`gFKsE/w1 -> w6 -> w5 -> w4`, exact split unknown), while W4 in-flight exec wait is `0.72 ms/cyc`.
 [docs/v035-scene-producer-contract.md](docs/v035-scene-producer-contract.md) now documents the concrete
-`b0196FF40` `func_0001036C` (`0x1040C`/`0x10754`) publication-boundary contract and recommends a
-diagnostic-only shadow (`GT5P_W4_PUB_SHADOW=0`, pending review) rather than a broad W4 arithmetic rewrite.
-The m97 pair is the only new low-core HUD-clock
+`b0196FF40` `func_0001036C` publication-boundary contract (`scripts/diag/framerec.py --w4-decomp`
+reproduces the decomposition with matched/ambiguous/unmatched counts). Diagnostic-only
+`GT5P_W4_PUB_SHADOW=<start_s>,<len_s>` (default OFF, 01.04 only; `src/gt5p_w4_pub_shadow_core.h`,
+`src/gt5p_w4_pub_shadow.cpp`, runtime `5f27d1d9`, test `scripts/test/w4_pub_shadow.py` 10/10 PASS)
+captures pre-copy LS snapshots at `0x4128`/`0x4170` into a bounded `<=128 MiB` append-only CPU arena
+and verifies WB walker bytes (`s_vraw_mirror` / index decode): Monza `500 ms` (`84.93/99.69 MiB`, `0`
+drops, `12,902` uniquely matched draws, `8.24 MiB` idx + `65.68 MiB` vtx `0` mismatches, `7.15 MiB`
+cache-hit unobserved) and HSR `351 ms` (`RSX_CMD_CHECK=1`, `0` `CMD_CHECK`, `0` `PSO FAIL`, `0`
+mismatches). Relinked `build\gt5.exe` (`244546A4...`) verified `933dfa9` `<=4`-CPU defaults (`0/0`
+default, `1/1` override). The m97 pair is the only new low-core HUD-clock
 comparison; m96 measured FPS/CPU only. Following coordinator review, GT5 startup now defaults both
 renderer switches OFF for process affinity masks containing at most four logical CPUs; explicit
 values still override. Desktop runtime defaults remain ON. Rebuild to use this startup policy.

@@ -33,6 +33,8 @@ ap.add_argument("--frames", type=int, default=0, help="print this many frames in
 ap.add_argument("--late", type=float, default=20.0, help="a late frame interval (ms)")
 ap.add_argument("--main-ring", type=lambda x: int(x, 0), default=0x1000000,
                 help="walker offsets below this are the main command ring (default 16 MB)")
+ap.add_argument("--w4-decomp", action="store_true",
+                help="decompose covered W4 IO>=16MB walker stalls into pre-release / dispatch / W4-exec / wake")
 a = ap.parse_args()
 
 err = open(a.err, errors="replace").read()
@@ -347,6 +349,102 @@ if K:
               f"{len(ep_unc)} uncovered ({sum(x['ms'] for x in ep_unc) / max(1, len(rows)):.2f} ms/cyc)")
         for k, v in ew.most_common(6):
             print(f"    ep {k}: {v} eps, {ew_ms[k] / max(1, len(rows)):.2f} ms/cyc")
+if a.w4_decomp and K:
+    # Exact sequence-linked W4 stall decomposition: park 'k' -> covering PUT 'w' -> lane 'l' (wid=4, pass)
+    # -> dispatch 'D' (wid=4, pass) -> immediately preceding release 'r'/'K' on wid=4.
+    # Never invents job identity from nearest events; counts matched, ambiguous, and unmatched explicitly.
+    D_map, D_amb = {}, set()
+    for e in ev:
+        if e[3] == "D":
+            key = (e[4], e[5])
+            if key in D_map: D_amb.add(key)
+            else: D_map[key] = e
+    def _enclosing_run(tid, seq):
+        lst = bythr[tid]
+        lo, hi, idx = 0, len(lst) - 1, -1
+        while lo <= hi:
+            mid = (lo + hi) // 2
+            if lst[mid][2] <= seq: idx = mid; lo = mid + 1
+            else: hi = mid - 1
+        for b in range(idx, -1, -1):
+            if lst[b][3] == "L": return None
+            if lst[b][3] == "l": return lst[b]
+        return None
+    rel4 = []
+    for e in ev:
+        if e[3] == "K" and e[4] == 4 and e[5] > 0:
+            rel4.append((e[0], "K", names.get(e[1], e[1])))
+        elif e[3] == "r" and e[4] == 4 and (e[5] & 0xFF) > (e[5] >> 8):
+            r0 = _enclosing_run(e[1], e[2])
+            rel4.append((e[0], "r", f"SPU w{r0[4] >> 8}" if r0 else f"SPU({names.get(e[1], e[1])})"))
+    rel4.sort(key=lambda x: x[0])
+    rel4_ts = [x[0] for x in rel4]
+    dc = {b: collections.Counter() for b in ("all", "late", "ok")}
+    dnc = collections.Counter()
+    dm = collections.Counter()
+    rel_src = collections.Counter()
+    seen_p = set()
+    for ci in range(len(us) - 1):
+        i0, i1 = us[ci], us[ci + 1]
+        tu, tn = W[i0][0], W[i1][0]
+        seg = W[i0:i1]
+        firstI = next((e for e in seg[1:] if e[3] == "I"), None)
+        if not firstI: continue
+        b = "late" if ms(tn - tu) > a.late else "ok"
+        dnc["all"] += 1; dnc[b] += 1
+        ceps, cur, open_i, last_k = [], None, None, None
+        for e in seg[1:]:
+            if e[3] == "k": last_k = e
+            elif e[3] == "i": open_i = e
+            elif e[3] == "I" and open_i is not None:
+                if e is not firstI and open_i[4] >= a.main_ring and last_k is not None and last_k[4] == open_i[4]:
+                    seq = last_k[6] >> 2; w = wake.get(seq)
+                    cov = (w is not None and w[0][0] <= e[0])
+                    d = ms(e[0] - open_i[0]); addr = (open_i[4], last_k[5])
+                    if cur is None or cur["addr"] != addr or cur["cov"]:
+                        if cur is not None: ceps.append(cur)
+                        cur = {"addr": addr, "t0": open_i[0], "t1": e[0], "ms": d, "cov": cov, "w": w if cov else None}
+                    else:
+                        cur["ms"] += d; cur["t1"] = e[0]
+                        if cov: cur["cov"] = True; cur["w"] = w
+                open_i = None
+        if cur is not None: ceps.append(cur)
+        for ep in ceps:
+            if not ep["cov"]: dm["unmatched:uncovered"] += 1; continue
+            we, xe, run, _ = ep["w"]
+            if not run: dm["unmatched:no_lane_run"] += 1; continue
+            if (run[4] >> 8) != 4: dm["unmatched:non_w4"] += 1; continue
+            pno = run[5]
+            if (4, pno) in D_amb: dm["ambiguous:dup_dispatch"] += 1; continue
+            D = D_map.get((4, pno))
+            if not D: dm["unmatched:no_dispatch"] += 1; continue
+            idx = bisect.bisect_right(rel4_ts, D[0]) - 1
+            if idx < 0: dm["unmatched:no_release_in_window"] += 1; continue
+            # Flag ambiguous if two releases share the exact same QPC timestamp before D
+            if idx > 0 and rel4_ts[idx - 1] == rel4_ts[idx]:
+                dm["ambiguous:tied_release_qpc"] += 1; continue
+            rel = rel4[idx]
+            dm["matched"] += 1
+            if pno not in seen_p:
+                seen_p.add(pno); rel_src[f"{rel[1]}:{rel[2]}"] += 1
+            t_park, t_end, t_rel, t_l, t_w = ep["t0"], ep["t1"], rel[0], run[0], we[0]
+            span = max(1, t_end - t_park)
+            sc = ep["ms"] / ms(span)
+            pre = ms(max(0, min(t_rel, t_end) - t_park)) * sc
+            dsp = ms(max(0, min(t_l, t_end) - max(t_park, t_rel))) * sc
+            ex_ = ms(max(0, min(t_w, t_end) - max(t_park, t_l))) * sc
+            wk_ = ms(max(0, t_end - max(t_park, t_w))) * sc
+            for grp in ("all", b):
+                dc[grp]["tot"] += ep["ms"]; dc[grp]["pre"] += pre; dc[grp]["dsp"] += dsp
+                dc[grp]["exec"] += ex_; dc[grp]["wake"] += wk_
+                dc[grp]["n_pre" if t_rel > t_park else "n_inf"] += 1
+    print("\nW4 covered stall decomposition (--w4-decomp; workload-level release edges, not per-item job IDs):")
+    print("  counts: " + ", ".join(f"{k}={v}" for k, v in sorted(dm.items())))
+    print("  unique W4 pass release sources: " + ", ".join(f"{k}={v}" for k, v in rel_src.most_common()))
+    for grp in ("all", "late", "ok"):
+        n = max(1, dnc[grp]); t = dc[grp]
+        print(f"  [{grp:4s} n={dnc[grp]:3d}] total={t['tot']/n:5.2f} ms/c | pre_rel={t['pre']/n:5.2f} ({t['n_pre']:.0f} eps) | "
+              f"disp={t['dsp']/n:4.2f} | w4_exec={t['exec']/n:5.2f} ({t['n_inf']:.0f} eps) | wake={t['wake']/n:4.2f}")
 if unmatched: print("unmatched edges: " + ", ".join(f"{k} {v}" for k, v in unmatched.items()))
 else: print("unmatched edges: none")
 for r in rows[:a.frames]:

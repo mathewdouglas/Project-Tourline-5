@@ -11,6 +11,27 @@ Machine-specific dump and RPCS3 paths are in the ignored `AGENTS.local.md`.
 - Equal snapshots demonstrate observed byte agreement, not sole writership, global immutability or absence of other readers. Repeated reads need not be separate passes. Associated pre-release/in-flight wait intervals are not counterfactual speedup ceilings; the upstream item-level dependency remains unknown. Save the decomposition calculation with unmatched/ambiguous counts for reproducibility.
 - The measured `37A03222...` engine predates `933dfa9`; verify the conservative small-CPU startup policy at the next ordinary relink. No new game runs or builds were performed for this review.
 
+## 0.3.5 `GT5P_W4_PUB_SHADOW` diagnostic observer & `933dfa9` relink verification (`perf/v0.3.5-draw-prep`, 2026-12-01)
+
+- **Reproducible W4 stall decomposition (`scripts/diag/framerec.py --w4-decomp`):**
+  - Command: `.venv\Scripts\python scripts/diag/framerec.py scratch/pv/m97-frec-race.csv scratch/pv/m97-frec-race.err --w4-decomp`
+  - Counts: `matched=2626`, `unmatched:uncovered=11`, `ambiguous=0`; unique W4 pass release sources `r:SPU w5=169, r:SPU w6=9, K:gFKsE=1` (workload-level release edges, not per-item job IDs; armed `w6` PUT fallback remains an unquantified observer effect).
+- **Implementation (`GT5P_W4_PUB_SHADOW=<start_s>,<len_s>`, default OFF, 01.04 only; runtime `5f27d1d9`, patch SHA-256 `3A04022F0088FBA95AF27642CD4F380FB22FC6EEA48AADEEEA9C7A8BA4249768`, clean `git apply --check` on `5244db9`):**
+  - Core & hooks: `src/gt5p_w4_pub_shadow_core.h`, `src/gt5p_w4_pub_shadow.cpp`, `include/ps3emu/w4_pub_shadow.h`, 6 guarded hot-path hooks in `rsx_d3d12_backend.c` (zero WC upload readback; compares WB `s_vraw_mirror` and WB index bytes), 8 `void` observer hooks on `b0196FF40` (`0x4128`, `0x4170`, `0x41A0`, `0x4330`, `0x1036C`, `0x10754`, `0x10764`, `0x1078C`) in `config/targets.json`.
+  - Preserves 100% of guest writes, RSX commands, barriers, labels, IRQ semantics, and renderer defaults. CPU-only preallocated append-only arena (`104 MiB` default `<= 128 MiB` hard cap; `99.69 MiB` payload + `4.31 MiB` metadata), zero recycling during window, bounded 2 s CPU quiesce before reporting/freeing.
+  - **Synthetic unit tests (`scripts/test/w4_pub_shadow.py`, compiles actual `gt5p_w4_pub_shadow_core.h`):** **PASS** (10/10 cases: basic+repeated reads, split `>16 KiB` 3-chunk stitching, pre-`1036C` spill adoption, reused cmd-slot ABA disambiguation, overlapping identical-generation ambiguity, post-publish mutation mismatch, partial/incomplete span + cache-hit unobserved + unsupported draw, abort/nested/image-change/wrapping extents, arena exhaustion, 4-producer+1-walker concurrent quiesce).
+- **Relinked `build\gt5.exe` (`244546A4E94DE307B6E5905CCE4B861653CA0243AA11821E410C614BDB717CD8`, no PGO retraining):**
+  - **`933dfa9` startup policy verified live:** `GT5P_CPU_MASK=55` default -> `RSX_IX_FAST=0`, `RSX_VCB_WB=0`; `GT5P_CPU_MASK=55` with explicit `RSX_IX_FAST=1 RSX_VCB_WB=1` -> `1` and `1`.
+- **Live diagnostic observations (`build\gt5.exe` `244546A4...`, `104 MiB` total cap):**
+
+| Run / Window | Peak Mem (Drops) | Invocations (`pub`/`tot`, split16k) | Walker Draws (`unique`/`seen`, `amb`/`race`/`unm`/`unsup`) | Index Cmp (`eq` / `mis` / `inc`) | Vertex Cmp (`eq` / `mis` / `inc` / `cache_unobs`) | Repeated Reads (`same` / `later`) | Observer Cost (`spu` / `walker`, `quiesce`) |
+|---|---|---|---|---|---|---|---|
+| **Monza** (`m98-monza-shadow`, `132,0.5`, `500.2 ms`) | `84.93/99.69 MiB` + `4.31 MiB` (`0/0/0`) | `13,780 / 13,780` (`1,119` split, `83.54 MiB` geom) | `12,902 / 64,021` (`12,111` invs; `0`/`6`/`46,619`/`4,494`) | **`12,909`** (`8.24 MiB`) / **`0`** / `0` | **`12,649`** (`65.68 MiB`) / **`0`** / `0` / `795` (`7.15 MiB`) | `12,309` / `1,138` | `18.21 ms` / `16.88 ms` (`0.000 ms`, `busy=0`) |
+| **HSR race** (`m98-hsr-shadow`, `92,0.35`, `351.3 ms`, `RSX_CMD_CHECK=1`) | `25.83/99.69 MiB` + `4.31 MiB` (`0/0/0`) | `4,832 / 4,832` (`522` split, `25.36 MiB` geom) | `4,506 / 36,601` (`4,237` invs; `3`/`0`/`27,553`/`4,539`) | **`4,506`** (`2.55 MiB`) / **`0`** / `0` | **`4,432`** (`19.73 MiB`) / **`0`** / `0` / `199` (`1.78 MiB`) | `4,348` / `386` | `6.11 ms` / `6.64 ms` (`0.000 ms`, `busy=0`) |
+
+  - **HSR functional control:** `59.8 FPS` (`1.2%` late), `0` `CMD_CHECK`, `0` `PSO FAIL`, clean real GPU BMP (`m98-hsr-shadow-bmp\frame_001.bmp`). Earlier `58,0.5` window also exercised live arena exhaustion cleanly (`99.69/99.69 MiB`, `11,058` arena drops, `0` mismatches on `6,276` published invs, `0.000 ms` quiesce).
+  - **Honest interpretation:** Observed byte agreement is `100%` (`0` mismatches across `96.20 MiB` of compared index+vertex WB bytes across Monza+HSR, with `0` incomplete spans). This establishes sampled byte agreement for generation-matched W4 draws (`~20%` of Monza draws, `~12%` of HSR draws; `~97%` of W4-published Monza bytes accounted for including `7.15 MiB` cache-hit unobserved). It does NOT prove sole writership, absence of intervening change-and-restore writes, global immutability, or absence of non-renderer readers, and does NOT authorize skipping guest writes or command encoding.
+
 ## 0.3.5 low-core follow-up & native producer architectural contract (`perf/v0.3.5-draw-prep`, 2026-12-01)
 
 - **Output A — 4c/4t (`GT5P_CPU_MASK=55`) follow-up on existing consolidated source-fit PGO binary (`build_pgo_use\gt5.exe` `37A03222...`, `0` `[drawprof]`/`[replayprof]`/`[present-prof]`):**
