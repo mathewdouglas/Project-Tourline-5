@@ -1497,6 +1497,21 @@ defaults to `GT5P_VM_INLINE=ON`. Phase 79 records the earlier observations.
 - **`shadercache/`**: never move or delete it. For a cold test, use
   `RSX_SHADER_CACHE=<empty dir>`.
 - **`scratch/`** is gitignored working space:
+  - **Per-run cleanup is required (user instruction, 2026-11-30).** Every build,
+    test and benchmark must finish with scoped housekeeping, including failures
+    and cancellations. Track files created by that run; clean disposable harness
+    outputs and duplicate fixtures in `finally`/exit handling. Keep the current
+    executable/map once per hash, compact results/configuration metadata, selected
+    visual evidence and unresolved repros required for review. Never sweep a whole
+    `scratch/pv/`, shared cache or runtime directory as disposable.
+  - Check actual free space before and after runs on the system, temp and output
+    drives. Do not start a large run below 15 GiB free or if its estimated peak
+    would cross that reserve; use the roomier drive or report the shortage.
+    Recycle obsolete retained artifacts as the user requested; never empty the
+    Recycle Bin automatically or claim recycling freed disk space. Ordinary
+    short-lived test fixtures should retain their self-cleaning lifecycle.
+    Include retained artifacts, cleanup performed and actual free space in each
+    checkpoint. See [scratch maintenance](docs/scratch-maintenance.md).
   - Cleanup on 2026-10-19 sent 14.38 GiB of redundant output/backups to the
     Recycle Bin. Some historical capture paths no longer exist; see
     [docs/scratch-maintenance.md](docs/scratch-maintenance.md). Reusable RPCS3
