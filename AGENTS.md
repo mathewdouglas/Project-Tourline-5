@@ -105,8 +105,13 @@ smokes (`RSX_CMD_CHECK=1`, real GPU backbuffer `CELLMARK_DUMP`): 01.04 (`37A0322
 `195` cycles) matched `w4 img51` (`b0196FF40`) `pc 0x04170` as the immediate covering PUT for `99.6%`
 of matched walker stalls. This does not exclude upstream W6/W5 release dependencies or prove W4 compute
 causes the waits. The `36.50`/`18.29 ms/cyc` lane-run sums are wall intervals, not CPU accounting.
-The candidate study in [docs/v035-scene-producer-contract.md](docs/v035-scene-producer-contract.md)
-is not an implementation-ready ownership contract. The m97 pair is the only new low-core HUD-clock
+Sequence-linked causal decomposition of `m97-frec-race.csv` showed **`3.61 ms/cyc` (`78.5%`)** of W4-covered
+walker wait (`5.54` late vs `1.66` normal, `95.8%` of the late-frame spike) occurs **before W4 is released**
+(`gFKsE/w1 -> w6 -> w5 -> w4`, exact split unknown), while W4 in-flight exec wait is `0.72 ms/cyc`.
+[docs/v035-scene-producer-contract.md](docs/v035-scene-producer-contract.md) now documents the concrete
+`b0196FF40` `func_0001036C` (`0x1040C`/`0x10754`) publication-boundary contract and recommends a
+diagnostic-only shadow (`GT5P_W4_PUB_SHADOW=0`, pending review) rather than a broad W4 arithmetic rewrite.
+The m97 pair is the only new low-core HUD-clock
 comparison; m96 measured FPS/CPU only. Following coordinator review, GT5 startup now defaults both
 renderer switches OFF for process affinity masks containing at most four logical CPUs; explicit
 values still override. Desktop runtime defaults remain ON. Rebuild to use this startup policy.

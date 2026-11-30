@@ -1,125 +1,156 @@
-# v0.3.5 Architecture Study: Native Scene/Geometry Producer Contract
+# v0.3.5 Native Producer Boundary & Ownership Contract (01.04)
 
 Date: 2026-12-01  
 Branch: `perf/v0.3.5-draw-prep`  
-Measured binary: `build_pgo_use\gt5.exe` (`37A03222...`, 01.04 consolidated source-fit PGO, `0` stale hashes, `RSX_IX_FAST=1`, `RSX_VCB_WB=1`, `RSX_VTXGPU_REUSE=1`, paired DXC).
-
-This document is a **design and measurement contract only** (no bypass, draw bridge, GPU compute, task graph, or lifter change implemented).
-
-**Coordinator review (2026-12-01): this is a candidate study, not an implementation-ready contract.** Covering PUTs identify the immediate publishing producer, not the upstream cause of its lateness. W6 can feed W5/W4 while publishing none of the bytes at which the walker parks. The current recording also changes W6 PUT execution, and its overhead has not been bounded for a matched race phase. W4 is a candidate; selecting it or implementing Stage 1 requires tracing the awaited publication back through job release, dispatch, computation and publication. Descriptor fields, supported variants, actual read/write ranges, generations and non-renderer readers remain to be established. No broad W4 producer rewrite is approved by this document.
-
-The per-run lane durations below are QPC wall intervals from the frame record, not measured thread CPU time. They may include preemption and cannot be treated as CPU capacity or summed frame-chain latency. The arming audit identifies explicit fast-path guards; it does not establish zero overhead from other diagnostics.
+Measured binary: `build_pgo_use\gt5.exe` (`37A03222...`, 01.04 consolidated source-fit 6-run PGO, `0` stale hashes, runtime `9bd1b201` + `933dfa9` startup policy).  
+Scope: **Design and measurement contract only** (no producer bypass, draw bridge, diagnostic shadow, GPU compute, task graph, lifter change, or 02.11 address mapping implemented).
 
 ---
 
-## 1. Arming-Guard Audit & Refreshed Desktop Dependency Picture
+## 1. Upstream Causal Chain for Awaited W4 Publications (`m97-frec-race.csv`)
 
-### 1.1 Diagnostic Perturbation Audit (`scratch/runtime/runtime/spu/spu_channels.c`)
-- **`g_ps3_geotrace`** (`spu_channels.c:3411, 3514`): forces both `spu_mfc_blocking_xfer_fast` (`0x23340`) and `spu_mfc_sparse_get16_batch` (`0x1105C`) to bail (`return 0;`). Not used for timing.
-- **`g_ps3_frec` (`GT5P_FRAMEREC`)**:
-  - `spu_mfc_sparse_get16_batch` (`0x1105C`, `spu_channels.c:3662`): stays **100% native** (`0` bails), incrementing `g_frec_dma[0..1]` inline.
-  - `spu_mfc_blocking_xfer_fast` (`0x23340`, `spu_channels.c:3436`): **GETs (~97.5% of calls) stay native**; only **PUTs (~2.5% of calls) intentionally bail** (`if (is_put && g_ps3_frec) return 0;`) so covering-PUT attribution (`w`/`x`) runs in `mfc_do_transfer`.
-- **Live confirmation (`m97-frec-race`, `GT5P_FRAMEREC=132,4`, `GT5P_SCENE_STATS=1`, 15 s Monza):**
-  - `dma: hits=41,943,040 bails=216,876` (bails occurred exclusively during the 4 s armed window; `0` bails outside it; `0` gather bails across `154,700` hits / `3,340,851` elements).
-  - Unarmed 15 s control (`m97-tl-ctrl`): `48.0 FPS` (`walk 13.42 ms/f, cpu 13.07`) vs armed (`m97-frec-race`): `46.0 FPS` (`walk 13.40 ms/f, cpu 13.18`; during the 4 s window `framerec.py` measured `49.1 cycles/s`, `0` dropped events across `235,652` events / `72` threads).
+### 1.1 Guard & Observer Qualification
+- Audited `scratch/runtime/runtime/spu/spu_channels.c` (lines 3403–3676):
+  - `g_ps3_geotrace` (`GT5P_GEOTRACE`) bails both `0x23340` (`gt5p_scene_23340`) and `0x1105C` (`gt5p_scene_gather_1105c`).
+  - `g_ps3_frec` (`GT5P_FRAMEREC`) keeps GETs (~97.5% of `0x23340`) and all `0x1105C` gathers native, while intentionally bailing `0x23340` PUTs (~2.5%, `216,876` bails in the 4 s armed window; `41.94M` native GET hits, `154,700` native gather hits / `0` bails) so covering-PUT attribution (`'w'`/`'x'`) is recorded.
+  - Because `w6` (`b0173BF00`) PUTs fall back to lifted code during the armed window, armed `w6` wall duration is perturbed by an unquantified amount; phase-matched unarmed `w6` duration is not established here.
+  - Per-run lane durations in `framerec.py` are QPC **wall** intervals, not measured thread CPU time.
 
-### 1.2 Refreshed Monza Critical-Path Breakdown (`m97-frec-race.csv`, 195 cycles)
-| Stage / Metric | All (mean / med / p90 ms) | Late >20 ms (98 cyc) | Others (97 cyc) | Notes |
-|---|---:|---:|---:|---|
-| Cycle (`u -> u`) | `20.35 / 20.08 / 25.50` | `23.50` | `17.17` | `49.1 cycles/s` |
-| `walker: residual (busy)` | `12.98 / 13.23 / 15.13` | `13.95` | `11.99` | Decoding `2,146` indexed + `171` array draws, `868` calls, `398` IO>=16MB jumps, `542` labels |
-| `walker: idle waits at IO >= 16 MB` | **`4.66 / 4.34 / 8.86`** | **`6.69`** | **`2.61`** | **`+4.08 ms` late-frame driver** (`3,229` SPU-ring waits) |
-| `walker: idle waits in main ring` | `1.13 / 0.00 / 3.02` | `1.48` | `0.77` | `17.16` waits/cyc |
-| `walker: wait for GPU fence` | `0.64 / 0.00 / 2.71` | `0.40` | `0.87` | Replay wait `0.08 ms` |
-| `replay: start -> Present` | `13.85 / 13.33 / 17.13` | `14.91` | `12.78` | Overlapped with walker |
-| `gFKsE` (main PPU) | `14.71` active + `5.64` blocked | `17.35` + `6.15` | `12.05` + `5.12` | |
+### 1.2 Exact Decomposition of Covered W4 Walker Stalls (`195` Monza Cycles)
+In `m97-frec-race.csv` (`GT5P_FRAMEREC=132,4`, `235,652` events, `0` dropped, `195` walker cycles: `98` late `>20 ms`, `97` normal `<=20 ms`), `framerec.py` logs exact sequence-linked edges:
+- Walker park `'k'` (`park_num`, `park_kind`: `2,667 / 2,667` = `100%` `kind=2` park-jump) -> covering PUT `'w'`/`'x'` (`park_num`, `ea`, `size`, `img`, `pc`, `ls_addr`) -> enclosing W4 lane run `'l'` (`wid=4`, `pass_num`) -> W4 dispatch `'D'` (`wid=4`, `pass_num`) -> preceding ready-count release `'r'` (SPU write on the releasing thread's enclosing workload/pass) or `'K'` (PPU store on `gFKsE`).
 
-### 1.3 SPU Workload CPU, DMA Volume, and Exact Covering-PUT Attribution
-| Workload | Passes/cyc | Lane run ms/cyc | GETs / KiB per cyc | PUTs / KiB per cyc | Mean DMA | Covering PUT stall episodes (`IO >= 16 MB`) |
-|---|---:|---:|---:|---:|---:|---|
-| **`w4` (`b0196FF40`, car geometry/cull/skin)** | `2.01` | **`36.50 ms`** | `12,557 / 4,541` | `2,229 / 3,337` | `546 B` | **`2,660 / 2,672` (`99.6%`, `4.63 ms/cyc`) at `pc 0x04170`** |
-| **`w6` (`b0173BF00`, scene commands)** | `6.87` | **`18.29 ms`** | **`37,710 / 9,460`** | `2,438 / 1,173` | `271 B` | **`0` episodes (`0.00 ms/cyc`)** |
-| `w0` | `2.19` | `8.94 ms` | `2,332 / 3,692` | `578 / 1,386` | `1,787 B` | `0` |
-| `w1` | `6.15` | `5.11 ms` | `977 / 4,730` | `185 / 309` | `4,442 B` | `0` |
-| `w5` | `55.89` | `4.37 ms` | `3,523 / 1,928` | `1,622 / 265` | `437 B` | `0` |
-| `w3` / `w2` | `1.02 / 2.57` | `3.50 / 1.68 ms` | `266 / 583` | `181 / 184` | — | `0` |
+Decomposing every covered W4 `IO >= 16 MB` stall episode by where the walker wait actually falls relative to W4's release (`t_rel`), lane start (`t_l`), covering PUT (`t_w`), and walker resume (`t_end`):
 
----
+| Cycle Bucket (`N`) | Total W4-Covered Wait | **Pre-Release (`t_park -> t_rel`)** | Dispatch (`t_rel -> t_l`) | **In-Flight W4 Exec (`max(t_park,t_l) -> t_w`)** | Wake (`t_w -> t_end`) |
+|---|---:|---:|---:|---:|---:|
+| **All (`195`)** | `4.60 ms/c` | **`3.61 ms/c`** (`78.5%`, `167` eps) | `0.02 ms/c` | **`0.72 ms/c`** (`15.7%`, `2,459` eps) | `0.24 ms/c` |
+| **Late `>20 ms` (`98`)** | `6.61 ms/c` | **`5.54 ms/c`** (`83.8%`, `95` eps) | `0.03 ms/c` | **`0.78 ms/c`** (`11.8%`, `1,206` eps) | `0.26 ms/c` |
+| **Normal `<=20 ms` (`97`)** | `2.56 ms/c` | **`1.66 ms/c`** (`64.8%`, `72` eps) | `0.02 ms/c` | **`0.67 ms/c`** (`26.2%`, `1,253` eps) | `0.21 ms/c` |
+| **Late − Normal delta** | `+4.05 ms/c` | **`+3.88 ms/c` (`95.8%`)** | `+0.01 ms/c` | **`+0.11 ms/c` (`2.7%`)** | `+0.05 ms/c` |
 
-## 2. Candidate Selection: W6 (`b0173BF00`) vs W4 (`b0196FF40`)
+**Key causal finding:**
+1. **`78.5%` (`3.61 ms/cycle`) of W4-associated walker waiting — and `95.8%` (`+3.88 / +4.05 ms`) of the late-frame spike — occurs BEFORE W4 is even released.**
+2. Actual in-flight waiting while W4 is executing is only **`0.72 ms/cycle`** (`0.78` late vs `0.67` normal), spread across `2,459` brief mid-pass waits (median `0.04 ms`).
+3. **Exact upstream release sources for the `179` covered W4 passes:**
+   - **`SPU w5` (`spurs-lane`)**: **`169 / 179`** (`94.4%`) via `r(0->4)`
+   - **`SPU w6` (`spu-async`/`spurs-lane`)**: **`9 / 179`** (`5.0%`) via `r(0->4)`
+   - **`PPU (gFKsE)`**: **`1 / 179`** (`0.6%`) via `K(val=4)`
+4. **Who releases `w5`?** Across the 4 s capture, `w5` receives `13,227` `r(0->4)` releases: **`12,477` (`94.3%`) from `SPU w6`** (`12,463` on `spu-async`, `14` on `spurs-lane`), `583` self-re-arms from `w5`, and `167` from `gFKsE` (plus `199` `K(val=4)` from `gFKsE`). Meanwhile `gFKsE` issues `12,670` `K` stores to `w6` (and `w1` issues `679` `r(0->8)` releases to `w6`).
 
-Starting from **W6 (`b0173BF00`)** as requested:
-- **What W6 does:** `144,288`-byte SPU job body (`52,050` lifted C lines, entry `0x04030` loading job params from LS `0x27380` -> `+0x20`). Runs `6.87` passes/cycle (`18.29 ms` lane time), performing `37,710` tiny scattered GETs (`271 B` mean, `9,460 KiB`) via `0x23340` (`gt5p_scene_23340`) and `0x1105C` (`gt5p_scene_gather_1105c`), and `2,438` PUTs (`1,173 KiB`).
-- **What the W6 evidence does and does not establish:**
-  1. **No directly covering W6 PUT:** Stall-episode grouping attributes **`0 / 2,672`** immediate covering PUTs to W6 in this capture. This does not measure its upstream contribution through release dependencies. Its `4.33 ms` in the overlap table is co-execution, not proof of a dependency or its absence.
-  2. **Poorly bounded / high-surface-area:** W6 is a large scene producer with many small GETs. Concrete descriptor/node semantics and an owned-output unit have not been established here. This is a scoping difficulty, not proof that no bounded W6 unit can help the frame chain.
+### 1.3 Representative Normal and Late Cycles (Exact Sequence-Linked Traces)
 
-**Candidate Unit (selection unconfirmed): W4 (`b0196FF40`) Car-Geometry Batch Producer (`0x04000` -> `0x04128`/`0x04170` publication)**
-- **Why W4 merits further boundary investigation:**
-  1. Its PUTs immediately cover **`99.6%`** (`2,660` of `2,672`) of the matched SPU-ring stall episodes, associated with `4.63 ms/cycle` of waits. The upstream source of that delay and the frame-time effect of accelerating W4 remain unproven. The late/other difference is an association, not a removable-time measurement.
-  2. **Has the largest summed lane-run wall budget (`36.50 ms/cycle`, `2x` W6)** and largest PUT volume (`3,337 KiB/cycle`, `~2.8x` W6). This motivates investigation, not a CPU or critical-path percentage.
-  3. **Already tightly bounded and heavily mapped:** `55,488`-byte body whose core math/packing stages (`0xA3C0` strip index decode, `0xAD30` vertex transform, `0xB240` coverage-table cull, `0xC440` CMP normal pack, `0xC740..0xDEA0` skinning, `0xF970` signed transform) are already individually verified bit-exact, and whose RSX output publication funnels through a single chunked PUT helper (`0x04120`/`0x04128` 16 KB chunks + `0x04164`/`0x04170` tail PUT, `MFC_PUT_CMD = 32`).
+| Cycle | Total / SPU Wait | Awaited W4 Publication (`park_num`, `pass`, `ea`, `sz`) | Exact Causal Chain (relative to cycle start `u`) |
+|---|---|---|---|
+| **Normal #145** | `16.86 ms` / `3.66 ms` | `park=2352` (`kind=2`), `w4 pass=7208 lane=3`, `ea=0x41247800`, `sz=112 B`, `ls=0x33500`, `pc=0x04170` | `park @ u+4.28 ms` -> `[2.61 ms pre-release: gFKsE 39 K->w6, w6 15 r->w5]` -> `w6 pass=13238 r->w5 @ u+6.83 ms` -> `D5(34632) @ u+6.84 ms` -> `w5 r(0->4)->w4 @ u+6.89 ms` -> `D4(7208) @ u+6.90 ms` -> `l4 @ u+6.91 ms` -> **`w4 PUT @ u+7.11 ms` (`0.20 ms` exec)** -> `I @ u+7.18 ms`. Subsequent mid-pass `park=2367/2368`: `0.087 / 0.079 ms`. |
+| **Normal #176** | `17.05 ms` / `3.84 ms` | `park=2794` (`kind=2`), `w4 pass=7270 lane=1`, `ea=0x41B0D780`, `sz=112 B`, `ls=0x33500`, `pc=0x04170` | `park @ u+3.65 ms` -> `[1.83 ms pre-release: gFKsE 27 K->w6, w6 12 r->w5]` -> `w6 pass=13588 r->w5 @ u+5.41 ms` -> `D5(36306) @ u+5.42 ms` -> `w5 r(0->4)->w4 @ u+5.48 ms` -> `D4(7270) @ u+5.48 ms` -> `l4 @ u+5.49 ms` -> **`w4 PUT @ u+5.73 ms` (`0.24 ms` exec)** -> `I @ u+5.76 ms`. |
+| **Late #61** | `29.24 ms` / `15.29 ms` | `park=998` (`kind=2`), `w4 pass=7042 lane=1`, `ea=0x41231700`, `sz=112 B`, `ls=0x33580`, `pc=0x04170` | `park @ u+4.07 ms` -> **`[13.52 ms pre-release: gFKsE 64 K->w6, 54 K->w1, 22 K->w0; w6 37 r->w5]`** -> `w6 pass=12822 r->w5 @ u+17.50 ms` -> `D5(29903) @ u+17.52 ms` -> `w5 r(0->4)->w4 @ u+17.59 ms` -> `D4(7042) @ u+17.61 ms` -> `l4 @ u+17.62 ms` -> **`w4 PUT @ u+17.80 ms` (`0.18 ms` exec)** -> `I @ u+17.81 ms`. |
+| **Late #19** | `37.81 ms` / `13.59 ms` | `park=331` (`kind=2`), `w4 pass=6958 lane=0`, `ea=0x41233C00`, `sz=112 B`, `ls=0x33500`, `pc=0x04170` | `park @ u+10.29 ms` -> **`[13.15 ms pre-release: gFKsE 64 K->w6, 55 K->w1, 68 K->w0; w6 37 r->w5]`** -> `w6 pass=12590 r->w5 @ u+23.31 ms` -> `D5(27587) @ u+23.31 ms` -> `w5 r(0->4)->w4 @ u+23.44 ms` -> `D4(6958) @ u+23.45 ms` -> `l4 @ u+23.46 ms` -> **`w4 PUT @ u+23.73 ms` (`0.27 ms` exec)** -> `I @ u+23.74 ms`. |
+| **Late #75** | `29.59 ms` / `12.59 ms` | `park=1247` (`kind=2`), `w4 pass=7069 lane=0`, `ea=0x4122FE00`, `sz=112 B`, `ls=0x33580`, `pc=0x04170` | `park @ u+7.32 ms` -> **`[11.47 ms pre-release: gFKsE 47 K->w6, 38 K->w1, 16 K->w0; w6 35 r->w5]`** -> `w6 pass=12892 r->w5 @ u+18.68 ms` -> `D5(30695) @ u+18.70 ms` -> `w5 r(0->4)->w4 @ u+18.79 ms` -> `D4(7069) @ u+18.80 ms` -> `l4 @ u+18.81 ms` -> **`w4 PUT @ u+19.05 ms` (`0.24 ms` exec)** -> `I @ u+19.06 ms`. |
+
+### 1.4 Explicitly Unknown Upstream Edges
+- `m97-frec-race.csv` establishes the workload-level release chain **`gFKsE / w1 -> w6 (spu-async) -> w5 (spurs-lane) -> w4 (spurs-lane) -> walker`**, and proves the releasing `w5` pass itself takes only `0.05–0.13 ms` while `w4`'s first publication takes `0.18–0.27 ms`.
+- **Unknown:** Because `w6` runs as a long-lived `spu-async` pass (spanning multiple frames) and `m97-frec-race.csv` lacks per-item job IDs inside `gFKsE -> w6 -> w5`, the exact split of the `11.5–13.5 ms` late pre-release gap between `gFKsE` PPU scene-build submission, `w1` completion, `w6` scene processing (including armed `w6` PUT-bail overhead), and `w5` batching is **not established**. Neither `w6` nor `gFKsE` can be excluded.
 
 ---
 
-## 3. Proposed W4 Boundary: Measured Facts and Unclosed Contract
+## 2. Concrete Source/Disassembly Contract: One Bounded Publication Invocation (`b0196FF40` `func_0001036C`)
 
-### 3.1 Entry, Job Descriptors & Supported Variants
-- **SPURS job entry:** `b0196FF40` (`0x0196FF40`, `55,488` B, loaded at LS `0x4000`, image `51` on 01.04; 02.11 mapping is **out of scope** until 01.04 contract is proven and 02.11 `b017BD780` addresses are independently measured).
-- **Execution unit:** One car-mesh sub-batch dispatched via SPURS job descriptor (PPU `gFKsE` builds per-car draw descriptors during `func_009F90E4` scene passes and kicks W4; `2.01` passes/cycle across SPU lanes).
-- **Supported variants (Phase 1 bounded scope):** Standard car-body indexed triangle/strip mesh batches whose pipeline is: (1) input vertex/index/bone-matrix GETs -> (2) skinning (`0xC740..0xDEA0`) + vertex transform/cull (`0xAD30..0xB4E0` / `0xF970`) + index decompress (`0xA3C0`) + normal pack (`0xC440`) -> (3) chunked PUT of packed vertex/index + RSX command block (`0x04128`/`0x04170`). Any unknown job opcode, non-standard attribute layout, or diagnostic mode (`RSX_VTX_GPU=check`, `GT5P_GEOTRACE`, `GT5P_FRAMEREC`) **falls back** to lifted `b0196FF40`.
+Instead of rewriting W4's geometry arithmetic, the cleanest, smallest, completely concrete publication boundary in `b0196FF40` (`generated/spu_lifted/b0196FF40/spu_recomp.c`) is **`func_0001036C` (`0x1036C`..`0x107D0`)**, reached through a single tail-call stub `func_00007608` (`L4044`) and calling the single DMA PUT helper `func_000040A0` (`0x40A0`..`0x41A0`, containing `pc 0x04128` 16 KB loop and `pc 0x04170` tail PUT).
 
-### 3.2 Input Ranges & Overwrite Lifetimes
-- **Guest inputs:** Static/semi-static mesh vertex streams, compressed strip index buffers, bone/transform matrices, and per-batch header/descriptor structs in Main RAM (read via W4 GETs: `12,557` GETs / `4,541 KiB` per cycle).
-- **Overwrite lifetime hazard:** Actual per-range ownership and reuse conditions remain unproven. Reading inputs before job completion alone does not preserve the original sequence of GET snapshots if a peer can modify a range during the job. A native producer needs either a proven immutable input interval or the same relevant read/publication ordering; it must not retain guest pointers past the established lifetime.
+### 2.1 Concrete Struct & Descriptor Layout (01.04 `b0196FF40`)
+Entry register: `r3` = `w4_ctx_ls` (saved in `r82`); `job_desc_ls = *(u32*)(w4_ctx_ls + 0x1D0)` (saved in `r80`).
 
-### 3.3 Output Ranges, Command/State Bytes & CPU Readers
-- **Guest outputs (`0x04128`/`0x04170`):** `2,229` PUTs / `3,337 KiB` per cycle into RSX IO >= 16 MB ring memory:
-  1. **Packed vertex & rebased index payload blocks** (big-endian RSX vertex formats + BE u16/u32 indices).
-  2. **RSX FIFO command sub-blocks** (`NV4097` vertex-array/index-array setup + `DRAW_INDEX_ARRAY` + trailing `JUMP`/return word) that the main FIFO jumps into (`398` IO >= 16 MB jumps/cycle).
-- **CPU readers:**
-  - Primary consumer: FIFO walker (`present` thread -> `cellGcm_rsx_process_fifo`) which parks on the jump target until the covering `0x04170` PUT lands, then decodes the RSX commands, calls `d3d12_draw_indexed` -> `upload_tris_vp_indexed` -> `vraw_put` -> `vp_record_cb`.
-  - Guest PPU/SPU readers of packed geometry/command bytes: **not established**. Completion, allocation, sentinel, label and report state must be preserved; guest payload writes cannot be skipped until relevant non-renderer readers and aliases are ruled out. Per-cycle label/report counts do not establish ownership by one batch.
+| Struct / Offset | Size | Meaning (Verified from `spu_recomp.c`) |
+|---|---:|---|
+| `job_desc_ls + 0x10` | `4 B` | `ring_alloc_ea`: EA of shared 128-byte atomic ring-allocator line in guest RAM (`0x41E8` `GETLLAR`/`PUTLLC`, also base for `0x10454` 16 B write). |
+| `job_desc_ls + 0x14` | `4 B` | `io_base_ea`: RSX IO window base EA (`0x4380` computes `rsx_offset = dst_ea - io_base_ea`). |
+| `job_desc_ls + 0x18` | `4 B` | `poll_ea`: optional pre-publish poll EA (`0x103BC` -> `0x1025C`). If non-zero, spins DMA-GETting 16 B into `w4_ctx + 0x480` while `word[2] == -1`; if `word[2] == 0`, sets abort flag `w4_ctx + 0x420 = -1`. |
+| `job_desc_ls + 0x20` | `4 B` | **`cmd_slot_ea`**: exact pre-reserved guest RAM EA in `IO >= 16 MB` (`0x40A4E8AC..0x41B912F0`) holding the RSX park-jump (`0x20000000 \| self_io`). |
+| `job_desc_ls + 0x24` | `4 B` | **`cmd_slot_size`**: exact reserved byte size of the RSX command block (`64..176 B`, 16 B aligned; observed: `160` x1015, `112` x995, `176` x193, `128` x165, `144` x133, `96` x123, `80` x22, `64` x16). |
+| `job_desc_ls + 0x28` | `4 B` | `aux_sem_ea` (in `0x103FC`) / ring-allocator mode flag (in `0x4460`): if `0`, uses atomic `GETLLAR`/`PUTLLC` allocator (`0x41E8`); if non-zero, uses per-lane ring (`w4_ctx + 0x80..0x8C`) + emits optional 16 B semaphore release (`0x10454`/`0x104B4`) + `0x1710` vertex-cache invalidate. |
+| `w4_ctx + 0x80..0x8C` | `16 B` | Per-lane ring base (`+0x80`), limit (`+0x84`), cursor (`+0x88`), RSX `GET` label EA (`+0x8C`, polled at `0x4550`). |
+| `w4_ctx + 0x90`, `+0xC0/+0xC4` | `4 B` | Active MFC DMA tag IDs (`poll` tag at `+0x90` word 2; output tag byte at `w4_ctx + (slot & ~3) + 0xC4`). |
+| `w4_ctx + 0xD0`, `+0xE0` | `4 B` ea | **`ls_cur`** (`+0xD0`) and **`ls_start`** (`+0xE0`): staged geometry output span `[ls_start .. ls_cur)` in Local Store (vertices + indices written before `0x1036C`). |
+| `w4_ctx + 0x100`, `+0x340` | `16 B` | Default sequential index-buffer generator state (`0x102E4` fills u16 `0,1,2,...` if `+0x340 == 0`). |
+| `w4_ctx + 0x110` | `16 B` | Index buffer descriptor: word 1/2 = index start/end (`index_count = end - start`), word 3 = `idx_rsx_offset` (bit 31 = MAIN/VRAM location, bits `0..30` = offset). |
+| `w4_ctx + 0x1A0`, `+0x1B0` | `16 B` | Optional FP patch flag (`+0x1A0 != 0` -> `0x107A0` calls `0x7410`/`0x8F40` to stage shader bytes, then emits `0x000408E4` = `+0x1B0`). |
+| `w4_ctx + 0x2D0`, `+0x300/+0x310` | `16 B` ea | Vertex-attribute table LS ptr (`+0x2D0`) and active attribute bitmasks/base offsets (`+0x300`, `+0x310`) driving `0x1680 + 4*attr` emission (`0x105E8..0x1062C`). |
+| `w4_ctx + 0x410` | `4 B` | Indexed-draw present flag (`!= 0` emits `0x181C`, `0x1820`, `0x1808(5)`, `0x1824` batches, `0x1808(0)`). |
+| `w4_ctx + 0x420` | `4 B` | **Abort/overflow flag** (`!= 0` jumps to `0x1078C` -> `0x10080`, which PUTs a 4-byte `0x00000000` `NOP` at `cmd_slot_ea` to unpark the walker with no draw). |
+| `w4_ctx + 0x430`, `+0x440` | `64 B` | Up to 16 LS fixup pointers (`+0x440[0..15]`) patched with `geom_ea - io_base_ea` during `0x4330` (`0x43A8..0x43F0`), then cleared (`+0x430 = 0`). |
 
-### 3.4 Ring Generation Identity, Reuse & Publication / Label Semantics
-- **Publication ordering:** On hardware and in `ps3recomp`, the walker only advances past a parked `IO >= 16 MB` FIFO slot once the covering PUT (`0x04170`) writes the valid RSX command/jump words (`spu_coh_notify_write_except` / `g_spu_put_hook` wakes the walker; median wake latency `0.008 ms`).
-- **Ring generation & reuse:** Guest ring wrap cadence and a per-publication generation token remain to be established. Host `FR->parity`, a semaphore epoch and byte comparisons do not by themselves prove the guest ring's allocation generation or lifetime.
-- **Mandatory invariant:** All guest-visible SPURS job completion counters, lock-line reservations, RSX labels (`542`/cyc), reports (`7`/cyc), and main-ring `GET` publications (`18.2`/cyc) MUST remain byte-identical and ordered identically.
+### 2.2 Exact Input Reads, Emitted Byte Ranges, Side Effects & Ordering
+1. **Input / snapshot conditions:**
+   - Local Store geometry span `[ls_start .. ls_cur)` is already complete before `0x1036C` entry (no further vertex/index arithmetic occurs inside `0x1036C`, except optional sequential u16 index fill `0x102E4` and optional FP patch `0x107A0`).
+   - External guest-RAM reads inside `0x1036C`: (a) optional 16 B poll at `poll_ea` (`0x1025C`); (b) atomic `GETLLAR`/`PUTLLC` on `ring_alloc_ea` (`0x41E8`) OR 4 B `GET` of RSX `GET` label at `w4_ctx+0x8C` (`0x4550`).
+2. **Emitted byte ranges & side effects (exact order):**
+   - **Write 1 — Geometry payload (`0x1040C -> 0x4330 -> 0x40A0 -> 0x4128/0x4170`):** allocates `geom_sz = ls_cur - ls_start` bytes at `geom_ea` in `IO >= 16 MB`, patches up to 16 LS fixup words (`w4_ctx+0x440`) with `geom_ea - io_base_ea`, and issues `MFC_PUT` (`16 KB` chunks at `0x4128` + tail at `0x4170`) to `[geom_ea .. geom_ea + geom_sz)`. Format: big-endian PS3 vertex attributes + big-endian `u16` indices (matching GPU-fetch).
+   - **Write 2 — Optional semaphore/ring metadata (`0x10454`, `0x104B4`, only when `aux_sem_ea != 0`):** 16 B `MFC_PUT` to `ring_alloc_ea + (idx << 4)` + 16 B `MFC_PUT` of `(0x00041D6C, off, 0x00041D74, val)` (`NV4097_SET_SEMAPHORE_OFFSET` + `BACK_END_WRITE_SEMAPHORE_RELEASE`) to `aux_sem_ea`.
+   - **Barrier (`0x104D4`):** `MFC_Cmd = 0xC0` (`MFC_BARRIER_CMD`) on active tag — orders Write 1 and Write 2 globally visible before Write 3.
+   - **Write 3 — Command-block publication (`0x10754 -> 0x40A0 -> 0x4170`, THE WAKE POINT):** `MFC_PUT` of exact `cmd_slot_size` (`64..176 B`) to `cmd_slot_ea`, overwriting the park-jump (`0x20000000 | self_io`) with big-endian RSX methods:
+     1. Optional `0x00041710, 0x00000000` (`NV4097_INVALIDATE_VERTEX_CACHE_FILE`, when `aux_sem_ea != 0`)
+     2. Optional `0x000408E4, *(u32*)(w4_ctx+0x1B0)` (`M_FP_ACTIVE_PROGRAM`, when `w4_ctx+0x1A0 != 0`)
+     3. `N` pairs `(0x00041680 + 4*attr, vtx_rsx_off)` (`VTXBUF_OFFSET[attr]`)
+     4. When `w4_ctx+0x410 != 0`: `0x0004181C` (`IDXBUF_OFFSET`), `0x00041820` (`IDXBUF_FORMAT`, `0x10 | loc`), `0x00041808, 5` (`VERTEX_BEGIN_END(TRIANGLES)`), one or more `0x1824` (`VB_INDEX_BATCH`, emitted via `0x1011C` -> `0x72A8` respecting 128 B alignment), `0x00041808, 0` (`VERTEX_BEGIN_END(END)`)
+     5. `0x00000000` (`NOP`) pad to exact `cmd_slot_size`.
+   - **Abort path (`0x1078C -> 0x10080 -> 0x100D8`):** when `w4_ctx+0x420 != 0`, emits a 4-byte `0x00000000` (`NOP`) `MFC_PUT` at `cmd_slot_ea` and returns cleanly.
 
-### 3.5 Current Walker Consumption vs Owned/Versioned PC Buffer Lifetime
-- **Today (double-encode/double-copy):**
-  1. W4 SPU transforms/packs vertices + indices into **big-endian PS3 formats** in 256 KB LS.
-  2. W4 PUTs `3,337 KiB/cyc` from LS -> guest Main RAM (`IO >= 16 MB`).
-  3. Walker (`present`) wakes, parses RSX FIFO commands, reads guest RAM -> `s_ix_tmp` (BE->LE decode + rebase) + `vraw_put` (`s_vraw_mirror` -> WC `s_vraw_mapped`), and records a `D3D12DrawRecord`.
-  4. `present-replay` submits to D3D12; GPU reads `s_vraw` / `s_vp_ib` until the frame's GPU fence retires.
-- **Owned/versioned PC buffer lifetime (required before removing any snapshot copy):**
-  - Allocate a **host-owned, monotonically versioned ring/arena** (`PcBatchBuf { uint64_t gen; uint64_t fence_val; ... }`) partitioned by frame/GPU fence (not by guest ring address!).
-  - A possible future producer writes an owned PC buffer and publishes a generation-tagged token only for the exact command/data publication. Vertex layout must match the actual GPU-fetch program; changing bytes to LE is not automatically compatible. Preserve the original guest commands and their state effects until a complete bridge proves which can be replaced; a minimal sentinel is not yet a valid substitute.
-  - **Lifetime guarantee:** `PcBatchBuf` slots are NEVER recycled until **both** (a) the walker has finished recording the frame AND (b) `s_d3d.fence->GetCompletedValue() >= slot.fence_val` (GPU completion). Snapshot copies (`s_vraw_mirror` / `vraw_put`) for a native batch may ONLY be skipped when the walker verifies `token.gen` matches the exact published batch; any mismatch, wrap, or non-native producer falls back to the ordinary guest-RAM `vraw_put` / `ix` path.
+### 2.3 Link to Actual RSX Walker Consumption
+- **Park & Wake (`scratch/runtime/libs/video/cellGcmSys.c:2238–2280`):** walker parks on `0x20000000 | self_io` at `cmd_slot_ea`; Write 3 (or Abort `NOP`) overwrites that word and wakes the walker (`s_walk_park_ea`).
+- **State & Draw Dispatch (`cellGcmSys.c:2522–2544`, `rsx_commands.c`, `rsx_dispatch.c`):**
+  - `0x1710` -> vertex cache invalidate; `0x08E4` -> `M_FP_ACTIVE_PROGRAM`; `0x1680+4*attr` -> `VTXBUF_OFFSET[attr]` (bit 31 = loc, bits `0..30` = offset); `0x181C`/`0x1820` -> `IDXBUF_OFFSET`/`FORMAT`; `0x1808(5)` -> begin triangles.
+  - `0x1824` -> `rsx_process_draw_index_run` (`cellGcmSys.c:2533`) -> `upload_tris_vp_indexed` (`rsx_d3d12_backend.c:23926`) reads the BE `u16` indices from `[geom_ea + idx_rel ..)` and calls `vraw_put` (`:22850`) / `vgpu_finish_impl` (`:22861`) to read the BE vertex attribute ranges from `[geom_ea + attr_rel ..)` into `s_vraw_mirror` + `s_vraw_mapped` (using `RSX_IX_FAST` + `RSX_VCB_WB` on desktop).
+  - `0x1808(0)` -> end; remaining words are `NOP`s up to `cmd_slot_ea + cmd_slot_size`.
+- **Unknown CPU/SPU readers/aliases (MUST remain explicit):**
+  - It is **not yet proven** whether any PPU thread, other SPU workload, or a second RSX pass (e.g., shadow map / reflection / motion-vector pass) re-reads `[geom_ea .. geom_ea + geom_sz)` or `[cmd_slot_ea .. cmd_slot_ea + cmd_slot_size)` after Write 3, or whether any guest writer mutates those bytes before the walker consumes them.
+  - Therefore, **all guest writes (Writes 1, 2, 3, and Abort) MUST remain intact** until a diagnostic shadow proves zero mutations and maps all readers.
+
+### 2.4 Safe Entry/Exit & Fallback Rule
+- **Safe hook points:** `0x1036C` entry (or the two exact `0x40A0` PUT call sites `0x1040C` and `0x10754` inside `0x1036C`).
+- **Fallback before side effects:** Any unrecognized variant (e.g., `w4_ctx+0x1A0 != 0` FP patch, `aux_sem_ea != 0` semaphore emit, `w4_ctx+0x420 != 0` abort, `geom_sz == 0`, or non-`0x1824` draw) falls through to unmodified lifted execution with zero partial side effects.
 
 ---
 
-## 4. Proposed Incremental Native Boundary, Fallback, Validation & Ceiling
+## 3. Ready-to-Implement Boundary Plan: Publication-Boundary Diagnostic Shadow (Decoupled from Arithmetic Rewrite)
 
-### 4.1 Incremental Boundary (Two-Stage Rollout)
-- **Stage 1 (Exact Native Producer, Guest-Compatible Output — Zero Renderer Changes):**
-  - Replace one bounded W4 car-mesh batch loop (job entry -> skinning/transform/cull/pack -> `0x04128`/`0x04170` PUT) with a single native C++ batch producer (`GT5P_NATIVE_W4_BATCH=0` default OFF during bring-up) that emits **byte-identical** guest RSX command/geometry blocks to `IO >= 16 MB`.
-  - **Prerequisite, not approved implementation:** A bounded unit with concrete descriptor fields, full side effects and safe entry/exit/fallback is needed first. Existing native kernels and an exact guest-output oracle are useful, but do not establish that half of lane CPU or a large fraction of walker waiting can be removed. Stage 1's removable cost and upstream dependence remain unmeasured.
-- **Stage 2 (Owned PC Buffer Handoff — Only After Stage 1 Is Proven Exact):**
-  - Have the Stage 1 native W4 producer also populate an owned, fence-retired `PcBatchBuf` (LE indices + vertex payload), allowing the walker to bind the owned PC buffer directly and skip BE->LE index decode, `vraw_put` mirror+WC copy, and `vraw_cmp` for W4 car batches (while preserving `RSX_VTXGPU_REUSE=1` and guest RAM fallback for W6/all other draws).
+Rather than rewriting W4 geometry arithmetic, ownership can be learned and proven **first** at the `func_0001036C` publication boundary with a **diagnostic-only shadow** (`GT5P_W4_PUB_SHADOW=0`, default OFF).
 
-### 4.2 Reliable Fallback & Complete Verification Strategy
-- **Fallback:** Runtime toggle (`GT5P_NATIVE_W4_BATCH=0`) + per-batch guard: any unrecognized descriptor flags, vertex format, skinning mode, or diagnostic mode (`RSX_VTX_GPU=check`, `GT5P_FRAMEREC`, `GT5P_GEOTRACE`) returns `0` at entry and runs lifted `b0196FF40` untouched.
-- **Verification (complete outputs/state, not only arithmetic):**
-  1. **Offline captured-batch differential oracle:** Capture 50–100 live Monza W4 job invocations (full input guest ranges + LS + GPRs at entry) and verify bit-exact parity of **all** emitted `0x04128`/`0x04170` PUT byte ranges, guest completion words, and exit GPR/LS state against lifted `b0196FF40`.
-  2. **Live `RSX_CMD_CHECK=1` + GPU backbuffer diff (`CELLMARK_DUMP`):** `0` `CMD_CHECK` reports, `0` `PSO FAIL`, clean car/scene visual parity on Monza and High Speed Ring.
-  3. **Stage 2 ownership stress check:** Verify zero use-after-free / fence violations under ring wrap and `RSX_VTX_GPU=check` parity before removing any snapshot copy.
+### 3.1 Exact Scope (Correctness & Ownership Proof — NOT a Performance Claim)
+- **What the shadow does:** Temporarily **adds** a small host-side copy + check while leaving **100% of guest RAM writes, RSX commands, and walker behavior unchanged**.
+- **Two exact capture hooks (inside `b0196FF40` `0x1036C` / `0x40A0`):**
+  1. **On Write 1 (Geometry PUT via `0x1040C -> 0x4330 -> 0x40A0`):** atomically increment a monotonic host generation counter `uint64_t pub_gen = ++g_w4_pub_gen` (NOT host frame parity!), copy the exact `[ls_start .. ls_cur)` bytes (`geom_sz`) into a host-owned shadow arena slot tagged with `{ pub_gen, geom_ea, geom_sz, spu_wid=4, pass_id, last_walk_fence=0 }`, and insert `(geom_ea, geom_sz, pub_gen)` into a lock-free / sharded range index.
+  2. **On Write 3 (Command-block PUT via `0x10754 -> 0x40A0`):** assign `cmd_gen = ++g_w4_pub_gen`, record `{ cmd_gen, cmd_slot_ea, cmd_slot_size, geom_pub_gen, copy_of_cmd_bytes }`, and link `cmd_slot_ea` to the exact `geom_pub_gen` emitted by the same invocation.
+- **Explicit lifetime & retirement rule:**
+  - Every shadow slot records `last_walk_fence` whenever the walker reads it (`s_d3d.fence_val` of the active frame submission).
+  - A shadow slot is **never** recycled while `s_d3d.fence->GetCompletedValue() < slot.last_walk_fence` (or while unconsumed and younger than a bounded ring depth; if the diagnostic ring fills, increment `shadow_drop_full` and fall back — never silently overwrite live bytes).
+- **Exact walker-side verification oracle (`cellGcmSys.c` & `rsx_d3d12_backend.c`):**
+  - When the walker consumes `cmd_slot_ea` (`0x1824` draw) and reads vertex/index spans `(ea, len)` from `vm_base + ea`:
+    1. Look up the newest shadow slot covering `[ea, ea + len)` with `pub_gen` published before this walk.
+    2. Run `memcmp(slot.bytes + (ea - slot.geom_ea), vm_base + ea, len)`.
+    3. Record exact counters:
+       - `matched_bytes` / `matched_draws` (100% bit-identical -> proves W4 was sole publisher and no guest mutation occurred between publish and walk),
+       - `mutated_after_publish` (any byte mismatch -> proves another writer or premature guest ring reuse!),
+       - `multi_consume_count` (same `pub_gen` consumed >1 time -> reveals shadow/reflection/multi-pass reuse!),
+       - `non_w4_draws` (draws whose vertex/index EA is outside any W4 shadow slot -> measures exact W4 share of walker draw-prep!).
+- **Gate to any future consumer optimization:** Only AFTER `GT5P_W4_PUB_SHADOW=1` records **`0` `mutated_after_publish`** across Monza, HSR, Eiger, and Car List (and quantifies `matched_draws` and `multi_consume_count`) can a separate, guarded consumer step be designed (e.g., skipping `vraw_cmp` / guest-RAM re-read for verified immutable shadow spans, while keeping guest writes until non-renderer readers are ruled out). Removing guest command encoding (`0x1680`/`0x181C`/`0x1824`) remains out of scope without its own full RSX-state equivalence contract.
 
-### 4.3 Explicit Work Removed vs Preserved & Measurement-Backed Ceiling
-- **Removed (Stage 1):** Lifted SPU dispatch/trampoline/IRQ-stub overhead, 256 KB LS staging/unpacking, and per-kernel native-hook transitions inside W4 (`b0196FF40`).
-- **Removed (Stage 2, gated on owned PC buffers):** BE vertex/index encoding in W4 + BE->LE index decode + `vraw_put` mirror/WC copy + `vraw_cmp` in walker for W4 car batches (`<= 3.3 MB/cycle` of PUTs).
-- **Must remain guest-visible:** SPURS job completion/ready counts, lock-line reservations, RSX FIFO jump/label/report words (`542` labels, `7` reports, `18.2` `GET` pubs/cyc), and exact fallback parity.
-- **Measurement-backed ceiling (Monza, 01.04):**
-  - **Observed local wait budget:** `4.63 ms/cycle` associated with covering W4 PUTs in the armed capture. This is not an achievable frame-time saving or a prediction of the effect of native W4 compute. Upstream work, overlap and shifted bottlenecks must be accounted for; the `+4.08 ms` late/other difference is not a demonstrated removable tail.
-  - **SPU CPU capacity:** not established by this wall-duration sum. Thread CPU attribution and the cost actually removed by a selected unit are required before predicting lower-core relief.
-  - **Walker decode ceiling (Stage 2):** fraction of the walker's **`12.98 ms/cycle`** busy time attributable to W4 car batches (to be measured before Stage 2 starts).
+---
+
+## 4. Comparison: Publication-Boundary Route vs Full W4 Native Batch Rewrite
+
+| Dimension | Option A: `func_0001036C` Publication-Boundary Shadow -> Gated Consumer | Option B: Full W4 (`b0196FF40`) Native Car-Geometry Batch Rewrite |
+|---|---|---|
+| **Smallest safe first step** | **Yes:** ~150–250 LOC diagnostic shadow at 2 already-understood PUT sites (`0x1040C`, `0x10754`), zero guest-math rewrite. | **No:** requires lifting/re-proving ~50% of `b0196FF40` (unpack `0x9400–0xA400`, skin/pack `0xB800–0xD400`, culling, and all variants). |
+| **Snapshot & ownership proof** | Directly measures post-publish mutations, multi-pass re-reads, and exact W4 share of walker `vraw_put` / `ix` bytes on live races. | Does not by itself prove absence of guest readers or post-publish mutations unless paired with the same publication-boundary oracle. |
+| **IRQ / SPURS / variant risk** | **Minimal:** leaves all SPU IRQ/manager/stall-and-notify semantics and every unsupported car-mesh variant untouched in lifted code. | **High:** must preserve exact SPU IRQ delivery, DMA tag barriers, `poll_ea` aborts, FP patch (`0x107A0`), and all mesh/skinning variants. |
+| **Incremental work removed** | **Stage 1 (shadow):** adds diagnostic overhead (proof only). **Stage 2 (gated consumer):** targets only the verified W4 fraction of walker `vraw_put`/`vraw_cmp`/index decode (fraction to be measured by Stage 1). | Targets lifted SPU compute inside `b0196FF40` (already partially native via `0xA3C0`/`0xAD30`/`0xB210`/`0xC440`/`0xF970`). |
+| **Frame-chain / late-tail ceiling (Monza)** | **Bounded:** cannot remove the **`3.61 ms/c`** (`5.54 ms/c` late) pre-release wait (`gFKsE -> w6 -> w5 -> w4`). Can only act on the walker's `12.98 ms/c` busy time (W4-covered share TBD by shadow). | **Bounded:** cannot remove the **`3.61 ms/c`** (`5.54 ms/c` late) pre-release wait; at most acts on the **`0.72 ms/c`** (`0.78` late vs `0.67` normal) in-flight W4 execution wait + unmeasured W4 thread CPU. |
+| **Total-CPU effect** | Stage 1 neutral/slightly negative (diagnostic OFF by default). Stage 2 removes redundant walker copies/compares only if Stage 1 shows a meaningful W4 byte share. | Potentially reduces SPU lane CPU (unmeasured as thread CPU; wall-interval sums do not establish CPU savings), with high maintenance/parity cost. |
+
+### Recommendation
+1. **Do NOT pursue a broad W4 arithmetic rewrite.** The causal trace proves **`78.5%` (`3.61 ms/c`)** of W4-associated walker waiting — and **`95.8%` (`+3.88 ms/c`)** of the Monza late-frame spike — occurs **before W4 is even released**, while W4 in-flight execution wait is only **`0.72 ms/c`**.
+2. **Recommended next bounded step (pending coordinator approval):** Implement **Option A, Stage 1 (`GT5P_W4_PUB_SHADOW=0`, 01.04 only)** at the `func_0001036C` (`0x1040C` / `0x10754`) publication boundary to:
+   - Prove whether W4 geometry/command publications are 100% immutable between publish and walker consumption (`0` `mutated_after_publish`),
+   - Measure exact W4 share of walker vertex/index bytes and multi-pass reuse frequency (`multi_consume_count`), giving a real measurement-backed ceiling before any consumer bypass is written.
+3. **Parallel frame-chain priority (separate decision):** Because `3.61 ms/c` (`5.54 ms/c` late) of Monza's walker wait is **pre-release (`gFKsE / w1 -> w6 -> w5 -> w4`)**, any future effort aimed at **Monza FPS / late-frame tail** rather than walker CPU efficiency should first isolate whether `gFKsE` build CPU, `w1`, or `w6` (`b0173BF00`) gates the late `w5 -> w4` release.
