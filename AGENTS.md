@@ -175,12 +175,14 @@ default `300`) and real loaded body-image resolution at `wwsjob 0x31B0` in defau
 (`scripts/test/chainrec.py` PASS, `spu_native_patch.py --check` PASS). `m102-w5id` (`PREFLIGHT: PASS`,
 `INVALID=0`, `0` W6 bails) established that **100% of `W5` jobs (`1,486/1,486`, including all `15/15`
 committed `W5 -> W4` releasing jobs) run `b01968CC0` (`image_id=50`, 29 KB, 6 C functions)**. Full-bucket
-`m102-w6full` (`GT5P_SAMPLE_WID_TOP=4096`, `6,708/6,708` W6 samples classified, **`0` unprinted**, `0`
+`m102-w6full` (`GT5P_SAMPLE_WID_TOP=4096`, `6,708/6,708` W6 samples printed, **`0` unprinted**, `0`
 W6 bails, `15.08 ms CPU/f` on W6 lane) showed lifted `b0173BF00` body is **`57.1%`** of W6, **flat across
 `176` active C functions** (`cfn_10BA8` #1 at `2.8%`, top 5 `12.6%`, top 10 `20.5%`, top 20 `29.3%`, top
 80 `50.8%`), plus `18.0%` `dma/copy`, `8.7%` `dispatch`, `6.5%` `other`, `5.2%` `lockline`. **Stop /
-exact blockers:** (1) no single bounded ~1 ms/f coherent W6 sub-unit exists inside the flat 176-function
-`b0173BF00` scene compiler; (2) `W6 -> W5` (`b0173BF00` -> `b01968CC0`) produced/consumed input EA linkage
+exact blockers:** (1) no qualifying bounded W6 sub-unit was identified in this study of the 176-function
+`b0173BF00` scene compiler; exclusive function shares do not rule out a larger inclusive operation.
+The sample readout still has 1.7% unattributed and 0.2% aliases; derived milliseconds are screening
+estimates from different sample/CPU populations. (2) `W6 -> W5` (`b0173BF00` -> `b01968CC0`) produced/consumed input EA linkage
 is not established (`b0173BF00` `0x19528`/`0x196C0` publishes via 6-slot atomic ring + 4 B PUT, with
 `gcm_note_spu_put`/`spurs_ready_line_written` in `m102-w6full`, while `m102-w5id` recorded code DMA
 `0x01968CC0` and `desc_ea=0`). See `docs/progress-gt5.md`.
@@ -194,10 +196,12 @@ saved only `~0.94–1.04 ns/op` (`3.13 -> 2.09 ns` warm, `10.19 -> 9.25 ns` cold
 the game's cache/memory-latency share were not measured by this screen.
 Reverted cleanly (runtime stays `42884383`, patch/exe unchanged); no live campaign run.
 
-Next bounded architecture investigation: one coherent W6 scene-processing operation feeding
-a W5 input, with source-backed snapshot/publication and whole-operation cost. No more isolated
-copy substitutions, lock striping, overlay bypass or new broad recorder. Keep guest writes and
-queue/IRQ behavior. If a meaningful unit cannot be established, report that limit.
+The coherent W6/W5 investigation has stopped at that limit. Next is a source/disassembly-only
+code-generation audit against prior rejected experiments in `docs/spu-codegen.md`: identify one
+recurring removable pattern and its semantic boundary, or report no candidate. No new runs,
+recorders, builds, re-lifts, PGO or prototype in this pass. No isolated copy substitutions,
+lock striping, overlay bypass or queue/IRQ changes. Retained renderer defaults and <=4-CPU
+protection remain unchanged.
 
 **W6 (`b0173BF00`) CPU cost classification (2026-12-01).** Monza `-Cpu` `m101-w6prof` vs unarmed
 `m101-w6ctrl` (`build\gt5.exe` `73E69819...` / matching `build\gt5.map`, all recorders/broad
