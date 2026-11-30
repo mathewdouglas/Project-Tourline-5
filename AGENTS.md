@@ -73,13 +73,17 @@ Never upgrade the 01.04 RPCS3 install in place or carry v104 addresses across.
 
 **0.3.5 draw-prep (`perf/v0.3.5-draw-prep`, 2026-11-30).** `RSX_IX_FAST` (`libs/video/rsx_ix_fast.h`,
 `libs/video/rsx_d3d12_backend.c`, **OFF by default**, `=1` opt-in pending default-on approval; test
-`scripts/test/rsx_ix_fast.py` compiles actual production functions, 8-stage mixed sequence + 160 SIMD
-edge cases bit-exact, live `RSX_CMD_CHECK=1` `0` reports): fuses SSE4.1 BE index decode + bias +
-min/max and defers `vb` subtraction into 128-bit WC stores in `ix_write_range()`. Source-fit 6-run PGO
-(`0` stale hashes) 3-pair uninstrumented Monza A/B: **3/3 pairs** better on FPS (`51.10 -> 51.33`),
-walk wall (`12.69 -> 12.51 ms/f`), walk CPU (`12.34 -> 12.12 ms/f`, `-1.8%`), `fifo` (`3.24 -> 3.01 s/5s`),
-late (`29.47% -> 27.77%`), zero adverse dips (non-PGO `m90-ix-1a/1c` dips did not reproduce). Non-PGO
-capped HSR walk CPU `-0.29 ms/f` (`-3.4%`), 4c/4t Monza walk CPU `-1.22 ms/f` (`-8.9%`). See `progress-gt5.md`.
+`scripts/test/rsx_ix_fast.py` compiles actual production upload/finish/write routines with a hand-copied
+`commit_draw` helper omitting `FR->ix_slot_*` metadata/merge eligibility, 8-stage mixed sequence + 160
+SIMD edge cases bit-exact on final buffer/state, live `RSX_CMD_CHECK=1` `0` reports): fuses SSE4.1 BE
+index decode + bias + min/max and defers `vb` subtraction into 128-bit WC stores in `ix_write_range()`.
+Genuine uninstrumented 2-pair Monza A/B (`m93-uninst-*`, `54D07CA1...` 6-run PGO `0` stale hashes, via
+fixed `gt5boot.ps1` `639589e`, `0` `[drawprof]`/`[replayprof]`/`[present-prof]`): **2/2 pairs** better
+across all metrics — FPS `50.15 -> 51.10` (`+0.95`), walk wall `12.87 -> 12.27 ms/f`, walk CPU
+`12.46 -> 11.98 ms/f` (`-3.9%`), `present` `64.28% -> 62.05%`, process `6.72 -> 6.66 cores`
+(`134.03 -> 130.24 ms/f`, `-2.8%`), late `33.85% -> 29.55%`. Earlier `m90`/`m91`/`m92` runs before
+`639589e` were symmetrically instrumented due to `=0` enabling presence-checked profilers. See
+`progress-gt5.md`.
 
 **Release 0.3.4 (`v0.3.4`, 2026-11-30).** Tagged at `583714fc` (runtime `7cb1e775`, unified ZIP
 `9C0EB8DB...`, 5-route PGO `43C57300...` with `0` stale hashes). Ports `SPU_WRCH_INLINE=1` (`=0` old),

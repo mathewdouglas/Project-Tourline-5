@@ -7,12 +7,13 @@ ix_end_body, ix_write_range, ix_write, ix_src, ix_read, upload_tris_vp_indexed,
 upload_strip_vp_indexed) and compiles them with -msse4.1 in a single
 self-cleaning TemporaryDirectory.
 
-Verifies bit-exact parity of final GPU index buffer bytes (s_vp_ib_mapped),
-s_vp_ib_off, s_ix_n, s_ix_nv, s_gf_desc, and s_gf_check_vb between
-RSX_IX_FAST=0 and RSX_IX_FAST=1 across:
-  1. 354 header-level SIMD cases (u16/u32 BE decode+minmax, carry-trim rebase).
+Verifies bit-exact parity of final GPU index buffer bytes (s_vp_ib_mapped) and
+final post-sequence s_vp_ib_off, s_ix_n, s_ix_nv, s_gf_desc, and s_gf_check_vb
+between RSX_IX_FAST=0 and RSX_IX_FAST=1 across:
+  1. 160 header-level SIMD cases (u16/u32 BE decode+minmax, carry-trim rebase).
   2. Real upload_tris_vp_indexed: BE u16/u32, vertex_base_index, carry prefix
-     0/1/2 with both merged and separate records.
+     0/1/2 with both merged and separate records (using a hand-copied
+     commit_draw helper; FR->ix_slot_* metadata/merge eligibility is not covered).
   3. Real upload_strip_vp_indexed: strip & fan, BE u16/u32, primitive restart
      (0xFFFF / 0xFFFFFFFF), odd/even winding swap, batch continuation, empty.
   4. Real GPU-fetch failure (range > 1<<20 and gf_ring_place fail) -> CPU
