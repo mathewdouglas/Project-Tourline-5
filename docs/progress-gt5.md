@@ -4,6 +4,22 @@ This log records measurements for the retail US disc build of Gran Turismo 5,
 separately from both GT5 Prologue targets. The working branch is `gt5`.
 Machine-specific dump and RPCS3 paths are in the ignored `AGENTS.local.md`.
 
+## 0.3.5 `SPU_LS_DIRECT` guard/build integration (`perf/v0.3.5-draw-prep`, 2026-12-01)
+
+- **Runtime guard completion (`scratch/runtime` `0c2b3e68`, `patches/ps3recomp-5244db9-local.patch` refreshed `+545 B` and fresh-apply verified `3/3 PASS`):**
+  - Inline fast-path `spu_enforce_direct_ls` in `runtime/spu/spu_context.h` (`if (__builtin_expect(!g_spu_any_direct_ls || !ctx || ctx->ls == ctx->ls_store, 1)) return;`, zero registry scan on normal hops) now guards **all 5 runtime dispatch/drain/IRQ call sites**: `spu_run_with_halt`, `spu_indirect_branch` (fast & slow paths), `spu_drain_call_impl` (`fn(ctx)` and IRQ vector `vf(ctx)`), and `SPU_DRAIN` macro (`_tf(ctx)`).
+  - Audited all `->ls =` assignments across runtime & `src/`: no callee reachable during `b0173BF00` execution modifies `ctx->ls` (only `spu_context_init`, `spurs_job.c:215`, and `spu_raw.c:311` at raw-SPU creation), so straight direct calls/tail calls/`spu_ib_direct` continuations preserve `ctx->ls == ctx->ls_store` once guarded at entry/re-entry. Image-level tracking (`s_direct_ls_img[]`) conservatively rejects any image sharing an `image_id` with a direct-LS TU on alternate `ctx->ls`.
+  - Added compile-time `#error` in `spu_context.h` if `SPU_LS_DIRECT=1` is combined with a pre-existing `#define spu_register_function` (protecting FMA/audio wrappers).
+- **Scoped default-OFF CMake integration (`CMakeLists.txt`, `src/main.cpp`; zero full build / zero live runs / `build\gt5.exe` `4CEFF838FEF4F033...` untouched):**
+  - Added `GT5P_SPU_LS_DIRECT_W6` (default **OFF**), scoped **ONLY** to portable `${GT5P_SPU_GENERATED_DIR}/b0173BF00/spu_recomp.c` (fails loudly if absent; never applied to runtime, FMA/audio/native wrappers, other images, or 02.11).
+  - `src/main.cpp` logs explicit startup build identity (`[spu] build: SPU_LS_DIRECT_W6=1 (portable b0173BF00 only)` vs `0`).
+- **Strengthened offline verification (`scripts/test/spu_ls_direct.py` + `scripts/test/native_scene_dma.py` — ALL PASS):**
+  - Stage A assembly gate counters are explicitly labelled as **heuristic static regex estimates** (body `rsp_ld/st` trims 25 prologue/epilogue insns; not exact runtime memory-op counts).
+  - Stage B parity now compares **exact logical trampoline target IDs** (`off_*`/`on_*`/`spu_indirect_branch`/`NULL`) in addition to 128 GPRs, 256 KB LS, control/event state, callbacks, and 0 NaN bit diffs (`6` LS corners + `256` W6 function states + `20` real W4 `0x8EE8` states).
+  - Added negative compile test for FMA `#define spu_register_function` conflict (`PASS`).
+  - Guard suite now compiles a **real `-DSPU_LS_DIRECT=1` TU** (`direct_tu.c`) and verifies all **5/5** alternate-`ctx->ls` rejection paths before direct code executes: `spu_run_with_halt`, `spu_indirect_branch`, nested `spu_drain_call` -> `spu_drain_call_impl`, inline `SPU_DRAIN` macro, and `spu_drain_call_irq` (`bra 0x100` IRQ vector).
+  - **Honest coverage boundary:** Offline parity covers 4 representative W6 functions (with mocked external callees), 20 real W4 `0x8EE8` states, LS corners, probes, macro guard, and all 5 dispatch/drain/IRQ guard paths; full-job/IRQ live parity and live performance remain unmeasured until an approved build + paired A/B.
+
 ## 0.3.5 `SPU_LS_DIRECT` Stage A assembly gate + Stage B offline parity (`perf/v0.3.5-draw-prep`, 2026-12-01)
 
 - **Scope (default OFF, zero game build / zero live runs / zero PGO retrain; `build\gt5.exe` `4CEFF838FEF4F033...` and `build\gt5.map` preserved untouched):**

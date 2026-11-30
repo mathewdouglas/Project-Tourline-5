@@ -1,4 +1,4 @@
-"""Stage A assembly gate + Stage B strict offline differential test for SPU_LS_DIRECT.
+"""Stage A assembly gate + Stage B strict offline differential & guard tests for SPU_LS_DIRECT.
 
 Compiles actual production lifted SPU functions (b0173BF00 0x17C38, 0x23AB0, 0x10BA8,
 0x1E9E0; plus b0196FF40 0x08EE8 when captured real states exist) with real production
@@ -6,22 +6,28 @@ headers (spu_context.h, spu_helpers.h, spu_codegen_helpers.h) and exact producti
 in separate SPU_LS_DIRECT=0 (OFF) and SPU_LS_DIRECT=1 (ON) translation units.
 
 Verifies:
-  1. Stage A assembly gate: ls_ptr (0x40800) loads drop to 0, ctx_ld decreases on all 4
-     representative W6 functions; reports exact Insns, Frame, xmm_sv, body_rsp_ld/st, jcc.
+  1. Stage A assembly gate: ls_ptr (0x40800) loads drop to 0, heuristic ctx_ld decreases
+     on all 4 representative W6 functions; reports heuristic static estimates (Insns,
+     Frame, ls_ptr, ctx_ld/st, xmm_sv, body rsp_ld/st [25-insn trim], jcc).
   2. LS addressing & aliasing corner cases: wrapped/masked/unaligned/last-quad (0x3FFF0)
      addresses, store-then-register-use, and intra-LS aliasing (lsa vs lsa + 0x40000).
   3. Strict bit-exact differential parity (OFF vs ON): all 128 GPRs, full 256 KB LS,
      pc/status/stop_code/image_id/int_enable/event_status/event_mask/host_depth/
-     drain_ret_pc/trampoline, external callback state (including callback mutations to
-     ctx->gpr and ctx->ls_store), and 0 NaN bit differences.
+     drain_ret_pc, logical trampoline target ID, external callback caller-visible state
+     hashes (including callback mutations), and 0 NaN bit differences.
   4. Real captured game states (scratch/pv/blendstates/v0/state-*.bin on b0196FF40
      0x00008EE8) if present on disk.
-  5. Release-enforced dispatch eligibility guard: direct-LS image executes when
-     ctx->ls == ctx->ls_store, pointer-backed image executes with alternate ctx->ls,
-     and entering/re-entering a direct-LS image via spu_run_with_halt or
-     spu_indirect_branch with ctx->ls != ctx->ls_store aborts loudly in Release mode.
-  6. Probe-enabled (SPU_LS_NO_PROBES undefined) compile + watch-hook check under
+  5. Probe-enabled (SPU_LS_NO_PROBES undefined) compile + watch-hook check under
      SPU_LS_DIRECT=1.
+  6. Negative compile check: #define spu_register_function ... + -DSPU_LS_DIRECT=1
+     fails at compile time with #error (protects FMA/audio wrappers).
+  7. Release-enforced dispatch eligibility guard using a REAL SPU_LS_DIRECT=1 compiled
+     TU + real spu_channels.c + spu_drain.c + spu_coherency.c:
+       - eligible on default ctx->ls == ctx->ls_store (direct TU reads/writes ls_store),
+       - pointer-backed image still runs on alternate ctx->ls != ctx->ls_store,
+       - rejects BEFORE direct code executes on alternate ctx->ls across ALL 5 paths:
+         spu_run_with_halt, spu_indirect_branch, nested spu_drain_call -> spu_drain_call_impl,
+         inline SPU_DRAIN macro, and IRQ vector transition in spu_drain_call_impl.
 """
 import os
 import re
@@ -82,6 +88,7 @@ def parse_objdump_fns(dis: str) -> dict[str, list[str]]:
 
 
 def asm_stats(insns: list[str]) -> dict[str, int]:
+    """Heuristic static regex estimates (NOT exact runtime memory-op counts)."""
     frame = 0
     for l in insns[:25]:
         mf = re.search(r"subq\t\$(0x[0-9a-f]+|\d+),\s*%rsp", l)
@@ -106,18 +113,14 @@ def asm_stats(insns: list[str]) -> dict[str, int]:
 
 
 def make_tu_source(prefix: str, bodies: list[str], extra_callees: list[str], real_8ee8_body: str | None) -> str:
-    # Rename only the 4+1 exported entry symbols and external callee stubs per TU so OFF and ON link side by side.
-    # The function bodies themselves are verbatim production lifted C.
     lines = [
         '#include "spu_context.h"',
         '#include "spu_helpers.h"',
         "",
-        "/* External callee hooks implemented in harness_main.c (record caller-visible state + optional mutation) */",
         "extern void test_callee_hook(spu_context* ctx, uint32_t tag);",
         "",
     ]
-    # Declare all functions in this TU with TU-local names via #define before bodies
-    all_local = [f for f in W6_FUNCS]
+    all_local = list(W6_FUNCS)
     if real_8ee8_body:
         all_local.append("gt5p_b0196FF40_spu_func_00008EE8")
     for fn in all_local:
@@ -126,26 +129,32 @@ def make_tu_source(prefix: str, bodies: list[str], extra_callees: list[str], rea
         lines.append(f"static void {prefix}_ext_{i}(spu_context* ctx) {{ test_callee_hook(ctx, {i+1}u); }}")
         lines.append(f"#define {c} {prefix}_ext_{i}")
     lines.append("")
-    # Declare prototypes for all local functions
     for fn in all_local:
         lines.append(f"void {fn}(spu_context* ctx);")
     lines.append("")
-    # Add corner-case helper exercised under the TU's exact SPU_LS_DIRECT setting
+    # Map any TU-local/stub trampoline pointer back to a logical target ID for OFF-vs-ON equality
+    lines.append(f"int {prefix}_logical_tramp_id(void (*fn)(spu_context*)) {{")
+    lines.append("    if (!fn) return 0;")
+    lines.append("    if (fn == spu_indirect_branch) return 1;")
+    for i, fn in enumerate(all_local):
+        lines.append(f"    if (fn == {prefix}_{fn}) return {100 + i};")
+    for i in range(len(extra_callees)):
+        lines.append(f"    if (fn == {prefix}_ext_{i}) return {200 + i};")
+    lines.append("    return -1;")
+    lines.append("}")
+    lines.append("")
     lines.append(f"""
 void {prefix}_ls_corner_cases(spu_context* ctx, uint32_t a0, uint32_t a1, uint32_t a2) {{
-    /* 1. Write to a0, modify GPR, read back from a0 + 0x40000 (wrapped alias within LS) */
     u128 v0 = ctx->gpr[3];
     spu_ls_write128(ctx, a0, v0);
     ctx->gpr[4] = spu_ai(ctx->gpr[4], 7);
     u128 r0 = spu_ls_read128(ctx, a0 + 0x40000u);
     ctx->gpr[5] = spu_xor(r0, ctx->gpr[4]);
 
-    /* 2. Last-quad 0x3FFF0 + unaligned low bits (0x3FFF7 / 0xFFFFFFFD) */
     spu_ls_write128(ctx, 0x3FFF7u, ctx->gpr[6]);
     u128 r_last = spu_ls_read128(ctx, 0xFFFFFFFDu);
     ctx->gpr[7] = spu_a(r_last, ctx->gpr[5]);
 
-    /* 3. Store-then-overwrite-alias within LS (a1 and a2 may alias modulo 0x3FFF0) */
     spu_ls_write128(ctx, a1, ctx->gpr[8]);
     spu_ls_write128(ctx, a2, ctx->gpr[9]);
     ctx->gpr[10] = spu_ls_read128(ctx, a1);
@@ -168,7 +177,6 @@ HARNESS_C = r"""
 #include <string.h>
 #include "spu_context.h"
 
-/* Minimal runtime stubs for standalone parity harness */
 SPU_THREAD_LOCAL void (*g_spu_trampoline_fn)(spu_context*) = NULL;
 SPU_THREAD_LOCAL uint32_t g_spu_pch[8];
 SPU_THREAD_LOCAL unsigned g_spu_pch_n = 0;
@@ -178,6 +186,7 @@ SPU_THREAD_LOCAL uint32_t g_spu_recent_n = 0;
 volatile int g_yz_lockstep_on = 0;
 volatile int g_spu_tlc_fast = 0;
 volatile int g_spu_fast = 1;
+volatile int g_spu_any_direct_ls = 0;
 int g_spu_drain_ret_fast = 1;
 volatile int g_spu_chain_back = 1;
 unsigned g_spu_stack_reset_n = 0;
@@ -186,13 +195,15 @@ int g_spu_ls_watch_n = 0;
 
 void yz_lockstep_tick(spu_context* ctx) { (void)ctx; }
 void spu_task_launch_check(spu_context* ctx, void* fn) { (void)ctx; (void)fn; }
+void spu_enforce_direct_ls_slow(const spu_context* ctx, void (*fn)(spu_context*), const char* where) {
+    (void)ctx; (void)fn; (void)where;
+}
 void spu_ls_watch_slow(uint32_t lsa, int is_write, const uint8_t* p, uint32_t pc, uint32_t lr) {
     (void)lsa; (void)is_write; (void)p; (void)pc; (void)lr;
 }
 
-/* Record every external call/trampoline/drain event with full caller-visible state hash */
 typedef struct {
-    uint32_t kind; /* 1=callee, 2=indirect, 3=drain_impl */
+    uint32_t kind;
     uint32_t tag;
     uint32_t pc;
     uint32_t host_depth;
@@ -229,7 +240,6 @@ static void record_evt(spu_context* ctx, uint32_t kind, uint32_t tag) {
 
 void test_callee_hook(spu_context* ctx, uint32_t tag) {
     record_evt(ctx, 1u, tag);
-    /* Return cleanly to lr (r0) when called via spu_link, or mutate ctx to test caller reload */
     if (s_mutate_mode) {
         ctx->gpr[3]._u32[0] ^= 0xA55A1234u ^ tag;
         ctx->gpr[3]._u32[1] += 0x11111111u;
@@ -242,14 +252,8 @@ void test_callee_hook(spu_context* ctx, uint32_t tag) {
     ctx->pc = ctx->gpr[0]._u32[0];
 }
 
-void spu_indirect_branch(spu_context* ctx) {
-    record_evt(ctx, 2u, ctx->pc);
-}
-
-void spu_halt(spu_context* ctx) {
-    record_evt(ctx, 4u, ctx->pc);
-}
-
+void spu_indirect_branch(spu_context* ctx) { record_evt(ctx, 2u, ctx->pc); }
+void spu_halt(spu_context* ctx) { record_evt(ctx, 4u, ctx->pc); }
 void spu_drain_call_impl(spu_context* ctx, uint32_t return_pc) {
     record_evt(ctx, 3u, return_pc);
     g_spu_trampoline_fn = NULL;
@@ -257,7 +261,8 @@ void spu_drain_call_impl(spu_context* ctx, uint32_t return_pc) {
     ctx->drain_ret_pc = 0;
 }
 
-/* OFF and ON TU exports */
+extern int  off_logical_tramp_id(void (*)(spu_context*));
+extern int  on_logical_tramp_id(void (*)(spu_context*));
 extern void off_ls_corner_cases(spu_context*, uint32_t, uint32_t, uint32_t);
 extern void on_ls_corner_cases(spu_context*, uint32_t, uint32_t, uint32_t);
 extern void off_gt5p_b0173BF00_spu_func_00017C38(spu_context*);
@@ -299,7 +304,6 @@ static void init_random_ctx(spu_context* ctx, int inject_nan) {
                 ctx->gpr[i]._u32[w] = xrand32();
         }
     }
-    /* Keep stack pointer r1 and base pointers inside LS */
     ctx->gpr[1]._u32[0] = (0x2000u + (xrand32() & 0x38000u)) & 0x3FFF0u;
     for (size_t i = 0; i < SPU_LS_SIZE; i += 4) {
         uint32_t v = xrand32();
@@ -308,7 +312,7 @@ static void init_random_ctx(spu_context* ctx, int inject_nan) {
 }
 
 static int compare_ctx(const char* name, int idx, const spu_context* a, const spu_context* b,
-                       void (*ta)(spu_context*), void (*tb)(spu_context*)) {
+                       int tid_a, int tid_b) {
     if (memcmp(a->gpr, b->gpr, sizeof(a->gpr)) != 0) {
         for (int r = 0; r < 128; ++r) {
             if (memcmp(&a->gpr[r], &b->gpr[r], 16) != 0) {
@@ -337,8 +341,8 @@ static int compare_ctx(const char* name, int idx, const spu_context* a, const sp
                 name, idx, a->pc, b->pc, a->image_id, b->image_id, a->host_depth, b->host_depth);
         return 0;
     }
-    if ((ta != NULL) != (tb != NULL)) {
-        fprintf(stderr, "FAIL %s #%d: trampoline mismatch %p vs %p\n", name, idx, (void*)ta, (void*)tb);
+    if (tid_a != tid_b || tid_a < 0) {
+        fprintf(stderr, "FAIL %s #%d: logical trampoline ID mismatch %d vs %d\n", name, idx, tid_a, tid_b);
         return 0;
     }
     if (s_log_n[0] != s_log_n[1]) {
@@ -347,11 +351,8 @@ static int compare_ctx(const char* name, int idx, const spu_context* a, const sp
     }
     for (int i = 0; i < s_log_n[0]; ++i) {
         if (memcmp(&s_log[0][i], &s_log[1][i], sizeof(call_evt)) != 0) {
-            fprintf(stderr, "FAIL %s #%d: callback[%d] mismatch kind=%u/%u tag=%u/%u gpr=%llX/%llX ls=%llX/%llX\n",
-                    name, idx, i, s_log[0][i].kind, s_log[1][i].kind,
-                    s_log[0][i].tag, s_log[1][i].tag,
-                    (unsigned long long)s_log[0][i].gpr_hash, (unsigned long long)s_log[1][i].gpr_hash,
-                    (unsigned long long)s_log[0][i].ls_hash, (unsigned long long)s_log[1][i].ls_hash);
+            fprintf(stderr, "FAIL %s #%d: callback[%d] mismatch kind=%u/%u tag=%u/%u\n",
+                    name, idx, i, s_log[0][i].kind, s_log[1][i].kind, s_log[0][i].tag, s_log[1][i].tag);
             return 0;
         }
     }
@@ -367,19 +368,17 @@ static int run_pair(const char* name, int idx, spu_context* base,
 
     s_cur_side = 0; s_log_n[0] = 0; g_spu_trampoline_fn = NULL;
     f_off(&ca);
-    void (*ta)(spu_context*) = g_spu_trampoline_fn;
+    int tid_a = off_logical_tramp_id(g_spu_trampoline_fn);
 
     s_cur_side = 1; s_log_n[1] = 0; g_spu_trampoline_fn = NULL;
     f_on(&cb);
-    void (*tb)(spu_context*) = g_spu_trampoline_fn;
+    int tid_b = on_logical_tramp_id(g_spu_trampoline_fn);
 
-    return compare_ctx(name, idx, &ca, &cb, ta, tb);
+    return compare_ctx(name, idx, &ca, &cb, tid_a, tid_b);
 }
 
 int main(int argc, char** argv) {
     static spu_context base;
-
-    /* 1. LS addressing & intra-LS aliasing corner cases */
     const uint32_t corner_addrs[][3] = {
         { 0x00000u, 0x00100u, 0x00100u },
         { 0x3FFF0u, 0x3FFF0u, 0x7FFF0u },
@@ -396,19 +395,16 @@ int main(int argc, char** argv) {
         s_log_n[0] = s_log_n[1] = 0;
         off_ls_corner_cases(&ca, corner_addrs[i][0], corner_addrs[i][1], corner_addrs[i][2]);
         on_ls_corner_cases(&cb, corner_addrs[i][0], corner_addrs[i][1], corner_addrs[i][2]);
-        if (!compare_ctx("ls_corners", i, &ca, &cb, NULL, NULL)) return 1;
+        if (!compare_ctx("ls_corners", i, &ca, &cb, 0, 0)) return 1;
     }
     printf("PASS ls_corners (6 edge-address & intra-LS alias cases)\n");
 
-    /* 2. Real production W6 functions (0x17C38, 0x23AB0, 0x10BA8, 0x1E9E0) */
     for (int i = 0; i < 64; ++i) {
         init_random_ctx(&base, 1);
-        /* 0x17C38: both normal and callback-mutating */
         if (!run_pair("w6_17C38", i, &base,
                       off_gt5p_b0173BF00_spu_func_00017C38,
                       on_gt5p_b0173BF00_spu_func_00017C38, i & 1)) return 1;
 
-        /* 0x10BA8: exercise both branch sides and callback mutation */
         init_random_ctx(&base, 1);
         base.gpr[3]._u32[0] = (xrand32() & 0x3F000u);
         uint32_t flg = (base.gpr[3]._u32[0] + 0x850u) & 0x3FFF0u;
@@ -417,7 +413,6 @@ int main(int argc, char** argv) {
                       off_gt5p_b0173BF00_spu_func_00010BA8,
                       on_gt5p_b0173BF00_spu_func_00010BA8, (i >> 1) & 1)) return 1;
 
-        /* 0x23AB0: tight 40-store loop (r55=idx, r56=trip count -> 1..4 iters + wraps/overlaps!) */
         init_random_ctx(&base, 0);
         uint32_t dst = (i < 8) ? (0x3FF80u + (i * 3u)) : (xrand32() & 0x3FC00u);
         uint32_t src = (i & 1) ? (dst + ((i * 5u) & 0x3Fu)) : (xrand32() & 0x3FC00u);
@@ -429,17 +424,15 @@ int main(int argc, char** argv) {
                       off_gt5p_b0173BF00_spu_func_00023AB0,
                       on_gt5p_b0173BF00_spu_func_00023AB0, 0)) return 1;
 
-        /* 0x1E9E0: FP-heavy with NaN/Inf/denormal bit patterns */
         init_random_ctx(&base, 1);
         base.gpr[3]._u32[0] = (xrand32() & 0x3D000u);
         if (!run_pair("w6_1E9E0", i, &base,
                       off_gt5p_b0173BF00_spu_func_0001E9E0,
                       on_gt5p_b0173BF00_spu_func_0001E9E0, i & 1)) return 1;
     }
-    printf("PASS w6_prod_funcs (4 x 64 = 256 strict bit-exact states, 0 NaN diffs)\n");
+    printf("PASS w6_prod_funcs (4 x 64 = 256 strict bit-exact states, logical trampoline IDs, 0 NaN diffs)\n");
 
 #ifdef HAVE_REAL_8EE8
-    /* 3. Real captured game states on b0196FF40 0x00008EE8 */
     int real_n = 0;
     for (int a = 1; a < argc; ++a) {
         FILE* f = fopen(argv[a], "rb");
@@ -470,6 +463,40 @@ int main(int argc, char** argv) {
 }
 """
 
+# Real SPU_LS_DIRECT=1 TU used by guard_test.exe: compiles with -DSPU_LS_DIRECT=1,
+# uses real spu_ls_read128/spu_ls_write128, and registers via spu_register_function macro!
+DIRECT_TU_C = r"""
+#include "spu_context.h"
+#include "spu_helpers.h"
+
+extern void spu_begin_image(int image_id);
+extern void spu_register_function(uint32_t addr, void (*fn)(spu_context*));
+extern volatile int g_direct_tu_executed;
+
+void real_direct_ls_entry(spu_context* ctx) {
+    g_direct_tu_executed++;
+    u128 v = spu_ls_read128(ctx, 0x200u);
+    v._u32[0] ^= 0x12345678u;
+    spu_ls_write128(ctx, 0x200u, v);
+    ctx->gpr[3] = v;
+    ctx->pc = 0u;
+}
+
+void real_direct_ls_irq(spu_context* ctx) {
+    g_direct_tu_executed++;
+    u128 v = spu_ls_read128(ctx, 0x210u);
+    v._u32[0] ^= 0xCAFEBABEu;
+    spu_ls_write128(ctx, 0x210u, v);
+    ctx->pc = 0u;
+}
+
+void register_real_direct_tu(int image_id) {
+    spu_begin_image(image_id);
+    spu_register_function(0x4000u, real_direct_ls_entry);
+    spu_register_function(0x0100u, real_direct_ls_irq);
+}
+"""
+
 GUARD_TEST_C = r"""
 #include <stdio.h>
 #include <stdlib.h>
@@ -482,6 +509,11 @@ GUARD_TEST_C = r"""
 extern void spu_begin_image(int image_id);
 extern void spu_register_function(uint32_t addr, void (*fn)(spu_context*));
 extern int  spu_run_with_halt(void (*entry)(spu_context*), spu_context* ctx);
+extern void register_real_direct_tu(int image_id);
+extern void real_direct_ls_entry(spu_context* ctx);
+extern void real_direct_ls_irq(spu_context* ctx);
+
+volatile int g_direct_tu_executed = 0;
 
 /* Minimal non-SPU host stubs required by standalone spu_channels.c / spu_drain.c / spu_coherency.c */
 uint8_t* vm_base = NULL;
@@ -529,27 +561,32 @@ int gcm_frec_check_park(uint32_t ea, uint32_t size) { (void)ea; (void)size; retu
 void spurs_ready_line_written(uint32_t ea, uint32_t sz) { (void)ea; (void)sz; }
 void gcm_note_spu_put(uint32_t ea, uint32_t sz) { (void)ea; (void)sz; }
 
-static void direct_fn(spu_context* ctx) {
-    /* Simulated SPU_LS_DIRECT=1 image function */
-    ctx->gpr[3]._u32[0] = 0x12345678u;
-    ctx->pc = 0;
-}
 static void ptr_fn(spu_context* ctx) {
-    /* Pointer-backed image function (e.g. RAW SPU) */
     u128 v = spu_ls_read128(ctx, 0x100u);
     v._u32[0] ^= 0x55AA55AAu;
     spu_ls_write128(ctx, 0x100u, v);
-    ctx->pc = 0;
+    ctx->pc = 0x4100u;
+}
+
+static void ptr_queues_direct_for_drain(spu_context* ctx) {
+    /* Pointer-backed caller (img 52) queues real direct-LS target (img 51) onto trampoline */
+    ctx->pc = 0x4000u;
+    g_spu_trampoline_fn = real_direct_ls_entry;
+}
+
+static void ptr_noop(spu_context* ctx) {
+    ctx->pc = 0x4100u;
 }
 
 int main(int argc, char** argv) {
     const char* mode = (argc > 1) ? argv[1] : "eligible";
 
-    /* Image 51 registered as SPU_LS_DIRECT=1; Image 52 registered as pointer-backed */
-    spu_begin_image(51);
-    spu_register_function_direct_ls(0x4000u, direct_fn);
+    /* Image 51: REAL SPU_LS_DIRECT=1 TU; Image 52: pointer-backed (e.g. RAW SPU) */
+    register_real_direct_tu(51);
     spu_begin_image(52);
     spu_register_function(0x4000u, ptr_fn);
+    spu_register_function(0x4040u, ptr_queues_direct_for_drain);
+    spu_register_function(0x4080u, ptr_noop);
 
     static spu_context ctx;
     static uint8_t alt_ls[SPU_LS_SIZE];
@@ -557,43 +594,62 @@ int main(int argc, char** argv) {
     memset(alt_ls, 0, sizeof(alt_ls));
 
     if (strcmp(mode, "eligible") == 0) {
-        /* 1. Default ls == ls_store: direct image 51 allowed and executes */
+        /* 1. Default ls == ls_store: real direct-LS TU runs and modifies ls_store[0x200] */
         ctx.image_id = 51; ctx.pc = 0x4000u;
-        if (!spu_direct_ls_eligible(&ctx, direct_fn)) { fprintf(stderr, "FAIL: img 51 default ineligible\n"); return 1; }
-        spu_run_with_halt(direct_fn, &ctx);
-        if (ctx.gpr[3]._u32[0] != 0x12345678u) { fprintf(stderr, "FAIL: img 51 did not run\n"); return 1; }
+        ctx.ls_store[0x200] = 0x10; ctx.ls_store[0x201] = 0x20;
+        ctx.ls_store[0x202] = 0x30; ctx.ls_store[0x203] = 0x40;
+        if (!spu_direct_ls_eligible(&ctx, real_direct_ls_entry)) return 1;
+        spu_run_with_halt(real_direct_ls_entry, &ctx);
+        if (g_direct_tu_executed != 1 || ctx.ls_store[0x200] != (0x10 ^ 0x12)) return 1;
 
-        /* 2. Alternate ls != ls_store: pointer-backed image 52 STILL allowed and writes alt_ls! */
+        /* 2. Alternate ls != ls_store: pointer-backed img 52 STILL runs and writes alt_ls */
         ctx.ls = alt_ls;
         ctx.image_id = 52; ctx.pc = 0x4000u;
         alt_ls[0x100] = 0x11; alt_ls[0x101] = 0x22; alt_ls[0x102] = 0x33; alt_ls[0x103] = 0x44;
-        if (!spu_direct_ls_eligible(&ctx, ptr_fn)) { fprintf(stderr, "FAIL: img 52 alt_ls ineligible\n"); return 1; }
+        if (!spu_direct_ls_eligible(&ctx, ptr_fn)) return 1;
         spu_run_with_halt(ptr_fn, &ctx);
-        if (alt_ls[0x100] != (0x11 ^ 0x55) || alt_ls[0x101] != (0x22 ^ 0xAA)) {
-            fprintf(stderr, "FAIL: img 52 did not write alt_ls\n"); return 1;
-        }
+        if (alt_ls[0x100] != (0x11 ^ 0x55) || alt_ls[0x101] != (0x22 ^ 0xAA)) return 1;
 
-        /* 3. Alternate ls != ls_store: direct image 51 reported INELIGIBLE */
+        /* 3. Alternate ls != ls_store: direct-LS img 51 reported INELIGIBLE */
         ctx.image_id = 51;
-        if (spu_direct_ls_eligible(&ctx, direct_fn)) { fprintf(stderr, "FAIL: img 51 alt_ls reported eligible\n"); return 1; }
-        printf("PASS dispatch_guard_eligibility\n");
+        if (spu_direct_ls_eligible(&ctx, real_direct_ls_entry)) return 1;
+        printf("PASS dispatch_guard_eligibility (real SPU_LS_DIRECT=1 TU + pointer-backed coexistence)\n");
         return 0;
     }
+
+    ctx.ls = alt_ls;
+    g_direct_tu_executed = 0;
+
     if (strcmp(mode, "abort_rwh") == 0) {
-        ctx.ls = alt_ls;
-        ctx.image_id = 51;
-        ctx.pc = 0x4000u;
-        spu_run_with_halt(direct_fn, &ctx); /* MUST abort! */
-        return 0;
+        ctx.image_id = 51; ctx.pc = 0x4000u;
+        spu_run_with_halt(real_direct_ls_entry, &ctx);
+    } else if (strcmp(mode, "abort_ib") == 0) {
+        ctx.image_id = 51; ctx.pc = 0x4000u;
+        spu_indirect_branch(&ctx);
+    } else if (strcmp(mode, "abort_nested_drain") == 0) {
+        /* Pointer-backed caller (img 52) queues direct-LS target (img 51) through spu_drain_call */
+        ctx.image_id = 52; ctx.host_depth = 1; ctx.pc = 0x4040u;
+        ptr_queues_direct_for_drain(&ctx);
+        spu_drain_call(&ctx, 0x4100u);
+    } else if (strcmp(mode, "abort_inline_drain") == 0) {
+        /* Pointer-backed caller (img 52) queues direct-LS target (img 51) through SPU_DRAIN macro */
+        ctx.image_id = 52; ctx.host_depth = 0; ctx.pc = 0x4040u;
+        ptr_queues_direct_for_drain(&ctx);
+        SPU_DRAIN(&ctx);
+    } else if (strcmp(mode, "abort_irq_drain") == 0) {
+        /* Pending IRQ on alternate LS: LS[0] = SPU `bra 0x00100` (0x30002000 BE) so
+         * spu_take_interrupt actually takes the interrupt and resolves vector 0x100
+         * to direct-LS image 51 -> spu_drain_call_irq aborts BEFORE vf(ctx) runs! */
+        alt_ls[0] = 0x30; alt_ls[1] = 0x00; alt_ls[2] = 0x20; alt_ls[3] = 0x00;
+        ctx.image_id = 51; ctx.host_depth = 1; ctx.pc = 0x4080u;
+        ctx.int_enable = 1; ctx.event_status = 0x20u; ctx.event_mask = 0x20u;
+        g_spu_trampoline_fn = ptr_noop;
+        spu_drain_call(&ctx, 0x4100u);
+    } else {
+        return 2;
     }
-    if (strcmp(mode, "abort_ib") == 0) {
-        ctx.ls = alt_ls;
-        ctx.image_id = 51;
-        ctx.pc = 0x4000u;
-        spu_indirect_branch(&ctx); /* MUST abort! */
-        return 0;
-    }
-    return 2;
+    fprintf(stderr, "ERROR: expected abort did not occur (executed=%d)\n", g_direct_tu_executed);
+    return 0;
 }
 """
 
@@ -632,12 +688,17 @@ int main(void) {
 }
 """
 
+MACRO_CONFLICT_C = r"""
+#define spu_register_function gt5p_audio_register_function
+#include "spu_context.h"
+int dummy(void) { return 0; }
+"""
+
 
 def main() -> int:
     w6_src = (ROOT / "generated/spu_lifted/b0173BF00/spu_recomp.c").read_text(encoding="utf-8", errors="replace")
     bodies = [extract_fn(w6_src, fn) for fn in W6_FUNCS]
 
-    # Optional real captured states on b0196FF40 0x00008EE8
     state_files = sorted((ROOT / "scratch/pv/blendstates/v0").glob("state-*.bin"))[:20]
     real_8ee8_body = None
     if state_files:
@@ -657,8 +718,10 @@ def main() -> int:
         (tmp / "tu_off.c").write_text(make_tu_source("off", bodies, extra_callees, real_8ee8_body), encoding="utf-8")
         (tmp / "tu_on.c").write_text(make_tu_source("on", bodies, extra_callees, real_8ee8_body), encoding="utf-8")
         (tmp / "harness.c").write_text(HARNESS_C, encoding="utf-8")
+        (tmp / "direct_tu.c").write_text(DIRECT_TU_C, encoding="utf-8")
         (tmp / "guard_test.c").write_text(GUARD_TEST_C, encoding="utf-8")
         (tmp / "probe_test.c").write_text(PROBE_TEST_C, encoding="utf-8")
+        (tmp / "macro_conflict.c").write_text(MACRO_CONFLICT_C, encoding="utf-8")
 
         inc_flags = [f"-I{SPU_DIR}", f"-I{INC_DIR}"]
         extra_def = ["-DHAVE_REAL_8EE8"] if real_8ee8_body else []
@@ -672,12 +735,12 @@ def main() -> int:
                 print(f"COMPILE tu_{tag} FAILED:\n{r.stderr}", file=sys.stderr)
                 return 1
 
-        # 2. Stage A Assembly Gate
+        # 2. Stage A Assembly Gate (heuristic static regex estimates)
         dis_off = parse_objdump_fns(subprocess.run([OBJDUMP, "-d", str(tmp / "tu_off.obj")],
                                                    check=True, capture_output=True, text=True).stdout)
         dis_on = parse_objdump_fns(subprocess.run([OBJDUMP, "-d", str(tmp / "tu_on.obj")],
                                                   check=True, capture_output=True, text=True).stdout)
-        print("=== Stage A Assembly Gate (production flags, real b0173BF00 functions) ===")
+        print("=== Stage A Assembly Gate (heuristic static regex estimates; body rsp trims 25 insns) ===")
         print(f"{'Fn':10s} {'Mode':6s} {'Insns':>6s} {'Frame':>6s} {'ls_ptr':>6s} {'ctx_ld':>6s} {'ctx_st':>6s} {'xmm_sv':>6s} {'rsp_ld':>6s} {'rsp_st':>6s} {'jcc':>5s}")
         for fn in W6_FUNCS:
             short = fn.split("_")[-1]
@@ -721,11 +784,26 @@ def main() -> int:
             print(f"PROBE TEST FAILED:\n{r.stderr}", file=sys.stderr)
             return 1
 
-        # 5. Release-enforced dispatch eligibility guard (real spu_channels.c + guard_test.c!)
-        # Link against build/ps3recomp/ps3recomp_runtime.lib? No — rebuild ONLY spu_channels.c?
-        # Even cleaner: compile guard_test.c with the real spu_channels.c? spu_channels.c has other runtime deps,
-        # so compile a thin TU that includes ONLY spu_channels.c's actual guard functions OR link spu_channels.obj!
-        # Wait: let's check if spu_channels.c compiles cleanly on its own (verifies no syntax/warning regressions in runtime!)
+        # 5. Negative compile test: FMA wrapper macro conflict must fail loudly at compile time
+        r_neg = subprocess.run([
+            CLANG, "/c", *PROD_CFLAGS, "-DSPU_LS_DIRECT=1", *inc_flags,
+            f"/Fo{tmp/'macro_conflict.obj'}", str(tmp / "macro_conflict.c"),
+        ], capture_output=True, text=True)
+        if r_neg.returncode == 0 or "cannot be combined with a custom spu_register_function wrapper" not in r_neg.stderr:
+            print(f"MACRO CONFLICT GUARD FAILED: rc={r_neg.returncode} stderr={r_neg.stderr[:400]}", file=sys.stderr)
+            return 1
+        print("PASS fma_macro_conflict_guard (#error blocks SPU_LS_DIRECT=1 with custom spu_register_function)")
+
+        # 6. Release-enforced dispatch guard across ALL 5 entry/re-entry/drain/IRQ paths with REAL SPU_LS_DIRECT=1 TU
+        direct_obj = tmp / "direct_tu.obj"
+        r = subprocess.run([
+            CLANG, "/c", *PROD_CFLAGS, "-DSPU_LS_DIRECT=1", *inc_flags,
+            f"/Fo{direct_obj}", str(tmp / "direct_tu.c"),
+        ], capture_output=True, text=True)
+        if r.returncode != 0:
+            print(f"COMPILE direct_tu.c FAILED:\n{r.stderr}", file=sys.stderr)
+            return 1
+
         ch_obj = tmp / "spu_channels.obj"
         r = subprocess.run([
             CLANG, "/c", "/DWIN32", "/D_WINDOWS", "/O2", "/Ob2", "/DNDEBUG", "/std:c17", "-MD",
@@ -738,32 +816,40 @@ def main() -> int:
         if r.returncode != 0:
             print(f"COMPILE real spu_channels.c FAILED:\n{r.stderr[:1200]}", file=sys.stderr)
             return 1
-        print("PASS real spu_channels.c Release compile (0 errors)")
 
-        # Link guard_test.c + fresh spu_channels.obj + spu_coherency.c + spu_drain.c standalone
         guard_exe = tmp / "guard_test.exe"
         r = subprocess.run([
             CLANG, "/DWIN32", "/D_WINDOWS", "/O2", "/Ob2", "/DNDEBUG", "/std:c17", "-MD",
             "/utf-8", "-msse4.1", "-D_CRT_SECURE_NO_WARNINGS", *inc_flags,
             f"-I{SPU_DIR.parent / 'ppu'}", f"-I{SPU_DIR.parent / 'memory'}", f"-I{SPU_DIR.parent / 'syscalls'}",
-            str(tmp / "guard_test.c"), str(ch_obj),
+            str(tmp / "guard_test.c"), str(direct_obj), str(ch_obj),
             str(SPU_DIR / "spu_coherency.c"), str(SPU_DIR / "spu_drain.c"),
             f"/Fe{guard_exe}",
         ], capture_output=True, text=True)
         if r.returncode != 0:
             print(f"LINK guard_test.exe FAILED:\n{r.stderr[:1200]}", file=sys.stderr)
             return 1
+
         r_ok = subprocess.run([str(guard_exe), "eligible"], capture_output=True, text=True)
         print(r_ok.stdout.strip())
         if r_ok.returncode != 0:
             print(f"GUARD ELIGIBLE FAILED:\n{r_ok.stderr}", file=sys.stderr)
             return 1
-        for abort_mode in ("abort_rwh", "abort_ib"):
-            r_ab = subprocess.run([str(guard_exe), abort_mode], capture_output=True, text=True)
-            if r_ab.returncode == 0 or "FATAL: SPU_LS_DIRECT" not in r_ab.stderr:
-                print(f"GUARD {abort_mode} FAILED: rc={r_ab.returncode} stderr={r_ab.stderr!r}", file=sys.stderr)
+
+        abort_cases = [
+            ("abort_rwh", "spu_run_with_halt"),
+            ("abort_ib", "spu_indirect_branch"),
+            ("abort_nested_drain", "spu_drain_call"),
+            ("abort_inline_drain", "spu_drain"),
+            ("abort_irq_drain", "spu_drain_call_irq"),
+        ]
+        for mode_arg, expected_where in abort_cases:
+            r_ab = subprocess.run([str(guard_exe), mode_arg], capture_output=True, text=True)
+            if r_ab.returncode == 0 or "FATAL: SPU_LS_DIRECT" not in r_ab.stderr or expected_where not in r_ab.stderr:
+                print(f"GUARD {mode_arg} FAILED: rc={r_ab.returncode} stderr={r_ab.stderr!r}", file=sys.stderr)
                 return 1
-        print("PASS release-enforced dispatch guard (spu_run_with_halt & spu_indirect_branch abort loudly on alt ctx->ls)")
+        print(f"PASS release-enforced dispatch guard ({len(abort_cases)}/5 paths reject before direct code executes: "
+              + ", ".join(w for _, w in abort_cases) + ")")
 
         print("ALL SPU_LS_DIRECT STAGE A + STAGE B TESTS PASS")
         return 0
