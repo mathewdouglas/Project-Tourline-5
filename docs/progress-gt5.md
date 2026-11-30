@@ -4,7 +4,7 @@ This log records measurements for the retail US disc build of Gran Turismo 5,
 separately from both GT5 Prologue targets. The working branch is `gt5`.
 Machine-specific dump and RPCS3 paths are in the ignored `AGENTS.local.md`.
 
-## 0.3.5 `SPU_LS_DIRECT` W6 non-PGO live screen — FLAT / STOP (`perf/v0.3.5-draw-prep`, 2026-12-01)
+## 0.3.5 `SPU_LS_DIRECT` W6 non-PGO live screen — INCONCLUSIVE / STOP (`perf/v0.3.5-draw-prep`, 2026-12-01)
 
 - **Paired non-PGO 01.04 builds (staged on `D:`, cleaned after screen; reference `build\gt5.exe` `4CEFF838FEF4F033...` and `build\gt5.map` untouched; fixed `CMakeLists.txt` `GT5P_MAIN_DEFS` ordering so `GT5P_SPU_LS_DIRECT_W6_COMPILED=1` reaches `src/main.cpp`):**
   - Identical Release non-PGO toolchain (`-DGT5P_TARGET=BCUS98114-v104 -DGT5P_PGO_AUTO=OFF`, `clang-cl 23.1.3`, `scratch/runtime` `0c2b3e68`, paired DXC DLLs beside each EXE, `GT5P_SPU_FMA` unset), differing **ONLY** in `GT5P_SPU_LS_DIRECT_W6=OFF` (`3F5FFD3BCC73DADB...`) vs `=ON` (`397AC2299227EF5A...`).
@@ -20,7 +20,9 @@ Machine-specific dump and RPCS3 paths are in the ignored `AGENTS.local.md`.
   - **Paired deltas (`ON - OFF`):**
     - Pair A (clean ~48 FPS regime): FPS `+0.25`, `ProcCPU/f -2.13 ms (-1.5%)`, **`TopLane/f -0.13 ms (-0.8%)`**, `SumLane/f -2.05 ms`.
     - Pair B (~20% slower host/regime shift across all threads on both runs): FPS `+2.62`, `ProcCPU/f -7.97 ms (-4.7%)`, **`TopLane/f -0.31 ms (-1.5%)`**, `SumLane/f -2.12 ms`.
-- **Decision (STOP — keep `GT5P_SPU_LS_DIRECT_W6` default OFF; no HSR or 4c/4t campaigns):** Because `SPU_LS_DIRECT=1` only changed `b0173BF00` (which runs on the single top `spurs-lane`), the actual W6-lane delta is only **`-0.13` to `-0.31 ms/frame` (`-0.8%` to `-1.5%`)**, dwarfed by the `+3.7 ms/f` (`+22%`) between-pair host regime shift; the larger `SumLane/f` / `ProcCPU/f` deltas come from identical-code non-W6 lanes and `pso-worker` variance. No material repeatable W6 saving is established; keep default OFF and do not broaden to other images or PGO retrain.
+- **Decision (STOP — keep `GT5P_SPU_LS_DIRECT_W6` default OFF; no HSR or 4c/4t campaigns):** Both pairs favor ON for FPS and process/lane CPU per frame, but substantial variation between pairs prevents a confident attribution or a release gain claim. The top host-lane delta is **`-0.13` to `-0.31 ms/frame` (`-0.8%` to `-1.5%`)**; it is not an exclusive W6 measurement. Identical code in other lanes does not prove their changed costs are unrelated: scheduling and producer/consumer effects can propagate. The data also do not establish the cause of the slower second pair, so "host/regime shift" is descriptive, not a diagnosis. No sufficiently isolated saving is established for promotion. Keep the option off; do not broaden images or retrain PGO to chase this result.
+
+Coordinator closeout: preserve this reproducible experiment and compact evidence, but remove its unconditional guard checks from the normal build before treating it as parked. The current OFF build still reads `g_spu_any_direct_ls` on dispatch/drain paths. Archive the experiment separately or gate its whole implementation at compile time; disabled must produce no new hot-path checks. No further game runs or builds are needed for this closeout. Retained renderer improvements and <=4-CPU protection stay unchanged.
 
 ## 0.3.5 `SPU_LS_DIRECT` guard/build integration (`perf/v0.3.5-draw-prep`, 2026-12-01)
 
