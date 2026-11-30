@@ -16,7 +16,9 @@ Machine-specific dump and RPCS3 paths are in the ignored `AGENTS.local.md`.
   - `warm_small` (16/32/48/64 B, 32 KB working set): `3.13 -> 2.09 ns/op` (`-1.04 ns/op`).
   - `warm_mix` (75% small, 25% 128/256 B): `3.39 -> 2.41 ns/op` (`-0.98 ns/op`).
   - `cold16M_small` (16 MiB random RAM -> LS): `10.19 -> 9.25 ns/op` (`-0.94 ns/op`).
-- **Decision (DROP — no live Monza/HSR campaign):** At `~1.0 ns/op` saved, even 100% hit rate on W6's `~40–50K` DMAs/frame is **`~0.04–0.05 ms CPU/frame`** on W6 (`~0.20 ms/frame` across the whole process). The sampled `memcpy` cost (`+0x390` / `+0x790`) is dominated by cache-miss/memory-transfer latency (~90% of `cold16M_small`), not CRT call overhead. Dropped cleanly with zero runtime/patch churn.
+- **Decision (DROP — no live Monza/HSR campaign):** At `~1.0 ns/op` saved, applying the screen delta to the historical `~40–50K` W6 DMAs/frame projects only **`~0.04–0.05 ms CPU/frame`** at 100% hit rate. This is a screening projection, not a live measurement; the earlier `~0.20 ms/frame` whole-process projection has no current measured eligible-call total. The cold synthetic case retains most elapsed time, but it does not isolate cache misses or establish that 90% of the game's sampled memcpy time is memory latency. The low measured per-copy saving supports dropping this experiment without a live campaign. Runtime/patch/exe remain unchanged.
+
+Coordinator next direction: stop individual copy and helper substitutions. Investigate one coherent W6 scene-processing operation feeding a W5 input, using the repaired body tokens only where necessary. Establish source-backed input snapshots, output publication and candidate whole-operation cost before a broader native implementation. A pure DMA wrapper or a speculative lock/overlay shortcut is not that boundary. Keep all guest writes and existing scheduling intact; no consumer bypass is approved. If a bounded pass cannot identify a meaningful unit, report that limit rather than expand diagnostics indefinitely.
 
 ## 0.3.5 coordinator acceptance of v2 body identity (2026-12-01)
 

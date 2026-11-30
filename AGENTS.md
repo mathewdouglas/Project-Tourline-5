@@ -174,8 +174,14 @@ no overlay bypass, reservation-check change or lock striping. The updated
 imported `VCRUNTIME140.dll!memcpy`. Inline SSE2 `16/32/48/64` B copy passed `native_scene_dma.py`
 (`=1`/`=0`), `PAGE_NOACCESS` guarded-page tests, and assembly check, but actual-path timing
 saved only `~0.94–1.04 ns/op` (`3.13 -> 2.09 ns` warm, `10.19 -> 9.25 ns` cold 16 MiB) —
-`~0.05 ms/frame` on W6 (`~0.20 ms/f` whole-process) because memory/cache latency dominates.
+`~0.05 ms/frame` projected on W6 using historical call counts. Whole-process saving and
+the game's cache/memory-latency share were not measured by this screen.
 Reverted cleanly (runtime stays `42884383`, patch/exe unchanged); no live campaign run.
+
+Next bounded architecture investigation: one coherent W6 scene-processing operation feeding
+a W5 input, with source-backed snapshot/publication and whole-operation cost. No more isolated
+copy substitutions, lock striping, overlay bypass or new broad recorder. Keep guest writes and
+queue/IRQ behavior. If a meaningful unit cannot be established, report that limit.
 
 **W6 (`b0173BF00`) CPU cost classification (2026-12-01).** Monza `-Cpu` `m101-w6prof` vs unarmed
 `m101-w6ctrl` (`build\gt5.exe` `73E69819...` / matching `build\gt5.map`, all recorders/broad
