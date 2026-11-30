@@ -162,6 +162,13 @@ zero arbitrary guest EA reads, explicit `slot_gen` invalidation on list/epoch/`>
 tokens. `W6->W5` item identity and W6 function-level costs remain unmeasured; matched
 unarmed control (`m100-unarmed`) keeps observer overhead unexcluded. See `progress-gt5.md`.
 
+**W6 review qualification (2026-12-01).** The m101 profile below is a locator with
+over half of samples unprinted/unclassified, not proof of a flat complete body or
+a measured 0.9-1.5 ms/frame saving. See the newest coordinator decision in
+`docs/progress-gt5.md`. Only a default-off small-copy experiment is approved;
+no overlay bypass, reservation-check change or lock striping. The updated
+`lanecomp.py` includes omitted buckets in its denominator explicitly.
+
 **W6 (`b0173BF00`) CPU cost classification (2026-12-01).** Monza `-Cpu` `m101-w6prof` vs unarmed
 `m101-w6ctrl` (`build\gt5.exe` `73E69819...` / matching `build\gt5.map`, all recorders/broad
 profilers OFF, `0` W6 native bails): W6 runs on one dedicated `spurs-lane` at `75.7–76.8%` of a

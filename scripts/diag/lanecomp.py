@@ -146,18 +146,28 @@ def summarize(t, d):
 
 lanes = []
 for t, d in per.items():
-    tot = sum(d["b"].values())
-    if not tot: continue
+    listed = sum(d["b"].values())
+    if not listed: continue
     c, fine = summarize(t, d)
     body = sum(v for k, v in c.items() if k.startswith("body:"))
-    if body > 0.1 * tot: lanes.append((t, d, c, fine, tot))
+    # Header totals include buckets omitted by the sampler's printed top list.
+    # Those samples cannot be silently discarded or assigned to lifted bodies.
+    tot = max(d["samples"], listed)
+    missing = tot - listed
+    if missing:
+        c["unprinted/unclassified"] += missing
+        fine["unprinted/unclassified"] += missing
+    if body > 0.1 * listed: lanes.append((t, d, c, fine, tot))
 if not lanes: sys.exit(f"no thread with >10% of its samples in {a.image}")
 agg = collections.Counter(); aggf = collections.Counter(); atot = 0
 for t, d, c, fine, tot in lanes:
     busy = tot - sum(v for k, v in c.items() if k.startswith("sched/wait"))
-    print(f"tid {t}: CPU {sum(d['cpu'])/len(d['cpu']):.0f}% (sampler), samples {tot}, not waiting {100*busy/tot:.0f}%")
+    cpu = "n/a (workload aggregate)" if a.wid else f"{sum(d['cpu'])/len(d['cpu']):.0f}% (sampler)"
+    print(f"tid {t}: CPU {cpu}, reported samples {tot}, printed {sum(d['b'].values())}; "
+          f"unprinted/unclassified {c.get('unprinted/unclassified', 0)}")
     agg.update(c); aggf.update(fine); atot += tot
-print(f"\n{len(lanes)} lane threads, {atot} samples; composition (% of all samples, then % of non-wait samples):")
+print(f"\n{len(lanes)} lane threads, {atot} reported samples; composition "
+      "(% of reported samples, then % excluding known waits; unprinted samples remain unclassified):")
 busy = atot - sum(v for k, v in agg.items() if k.startswith("sched/wait"))
 groups = collections.Counter()
 for k, v in agg.items():
