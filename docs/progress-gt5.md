@@ -4,6 +4,32 @@ This log records measurements for the retail US disc build of Gran Turismo 5,
 separately from both GT5 Prologue targets. The working branch is `gt5`.
 Machine-specific dump and RPCS3 paths are in the ignored `AGENTS.local.md`.
 
+## 0.3.5 draw-prep: `RSX_IX_FAST` indexed upload/rebase (`perf/v0.3.5-draw-prep`, 2026-11-30)
+
+- **Default disposition:** **OFF by default** (`RSX_IX_FAST=1` opt-in; pending coordinator approval for default-on). Shared runtime (`libs/video/rsx_ix_fast.h`, `libs/video/rsx_d3d12_backend.c`, runtime `3ec92e46`, patch `patches/ps3recomp-5244db9-local.patch` SHA-256 `3FA5F6712915B591BA74FAA4E529BDD50333FC5BE62C1F25F95EFEBFAB357D6F`, `0` byte mismatches on fresh `5244db9`).
+- **What it does:** Fuses SSE4.1 BE `u16`/`u32` decode + `bias` + unsigned `min`/`max` in `upload_tris_vp_indexed` (and inline strip/fan `min`/`max` in `upload_strip_vp_indexed`), eliminating `vgpu_finish_impl()`'s min/max rescan and dead FNV hash loop; defers `vb` subtraction (`s_ix_sub`, preserving in-place subtract under `vgpu_check_on()`) into 128-bit SSE4.1 write-combined stores in `ix_write_range()`, eliminating merge-carry `memmove` (and preserving `s_ix_n = n` on fast merge).
+- **Correctness:** `scripts/test/rsx_ix_fast.py` compiles the **actual production functions** extracted from `rsx_d3d12_backend.c` (`ix_begin_body`, `ix_vertex`, `vgpu_finish_impl`, `ix_end_body`, `ix_write_range`, `ix_write`, `ix_src`, `ix_read`, `upload_tris_vp_indexed`, `upload_strip_vp_indexed` + exact `d3d12_draw_indexed` merge/record commit) with `-msse4.1`: **PASS** (8-stage mixed sequence, `839` GPU indices + state structs bit-exact between `RSX_IX_FAST=0/1` + `160` SIMD edge cases). Live `RSX_CMD_CHECK=1` (`m90-ix-chk`): `0` reports, `0` `PSO FAIL`.
+- **Source-fit PGO 3-pair uninstrumented Monza A/B (`build_pgo_use\gt5.exe` `54D07CA1...`, 6-run PGO `EC768538...` covering all 5 routes `=0` + Monza `=1`, `0` stale hashes, paired DXC, `-Monza -FrameTest -Settle 30 -Cpu`, `RSX_DRAWPROF=0`, `RSX_REPLAYPROF=0`, `GT5P_PRESENT_PROF=0`):**
+
+| Run | `RSX_IX_FAST` | FPS | Med ms | p99 ms | Max ms | Late % | Walk wall | Walk CPU | `present` % | `replay` % | `fifo` s/5s | Proc cores | Proc ms/f |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| `m92-pgo-0a` | 0 | 50.70 | 17.7 | 43.7 | 116.7 | 29.5 | 12.71 | 12.28 | 62.66 | 59.25 | 3.20 | 6.51 | 128.40 |
+| `m92-pgo-1a` | 1 | 51.20 | 17.6 | 38.9 | 117.2 | 25.3 | 12.57 | 12.16 | 64.21 | 63.13 | 2.90 | 6.75 | 131.84 |
+| `m92-pgo-1b` | 1 | 51.30 | 17.7 | 34.7 | 55.3 | 30.2 | 12.45 | 12.08 | 64.72 | 59.34 | 2.89 | 6.64 | 129.43 |
+| `m92-pgo-0b` | 0 | 51.20 | 17.7 | 34.6 | 55.4 | 29.2 | 12.65 | 12.44 | 63.22 | 59.50 | 3.25 | 6.64 | 129.69 |
+| `m92-pgo-0c` | 0 | 51.40 | 17.8 | 34.6 | 52.7 | 29.7 | 12.70 | 12.31 | 64.33 | 59.93 | 3.26 | 6.66 | 129.57 |
+| `m92-pgo-1c` | 1 | 51.50 | 17.5 | 35.1 | 59.2 | 27.8 | 12.52 | 12.13 | 64.17 | 60.49 | 3.23 | 6.72 | 130.49 |
+| **Mean OFF** | **0** | **51.10** | **17.73** | **37.63** | **74.93** | **29.47** | **12.69** | **12.34** | **63.40** | **59.56** | **3.24** | **6.60** | **129.22** |
+| **Mean ON** | **1** | **51.33** | **17.60** | **36.23** | **77.23** | **27.77** | **12.51** | **12.12** | **64.37** | **60.99** | **3.01** | **6.70** | **130.59** |
+
+  - **3 of 3 pairs** improved on FPS (`+0.23`), walk wall (`-0.18 ms/f`), walk CPU (`-0.22 ms/f`, `-1.8%`), and `fifo` active time (`-0.23 s/5s`), with zero adverse dips. Whole-process CPU/f was within ~1% (`+1.37 ms/f`, driven by `1a` replay thread variance; `1b` was lower than `0b`).
+- **Earlier non-PGO measurements (`build/gt5.exe` `7D76F3C8...`, warm DXC):**
+  - `RSX_DRAWPROF=1` Monza (`m90-ix-dp0/dp1`): `vgpu_finish` `2.31 -> 1.89 ms/f` (`-0.42`), `draw_indexed` `8.37 -> 7.80 ms/f` (`-0.57`).
+  - Capped HSR 60 FPS (2 pairs `m91-hsr-0a/1a/1b/0b`, 40 s): `present` `49.72% -> 48.52%`, walk CPU `8.45 -> 8.16 ms/f` (`-0.29 ms/f`, `-3.4%`), late `2.80% -> 2.30%`.
+  - 4c/4t Monza (`GT5P_CPU_MASK=55`, 2 pairs `m91-55-0a/1a/1b/0b`, 30 s): `19.25 -> 22.20 FPS`, walk CPU `13.72 -> 12.50 ms/f` (`-1.22 ms/f`, `-8.9%`).
+  - Uninstrumented non-PGO Monza (3 pairs `m90-ix-0a/b/c` vs `1a/b/c`): `47.30` vs `44.97 FPS` (`1a`/`1c` dipped to `43.5 FPS` with identical PSO counts/DXC and no concrete error cause — **unresolved** in non-PGO, did **not** reproduce on the source-fit PGO build above).
+- **Read-only `s_vraw_mirror` audit (no prototype written):** Only 4 consumers in `rsx_d3d12_backend.c`: `vraw_put` (write mirror then `memcpy` to `s_vraw_mapped`), `gf_ring_place` (`vraw_cmp` against 8 recent `GF_REGIONS` when `RSX_VTXGPU_REUSE=1`), `vgpu_cpu_decode` (`RSX_VTX_GPU=check` diagnostic only), and `RSX_VTXGPU_FLOATIN=1` (diagnostic only). (`s_vper_mirror` is separate for persistent cross-frame cache.) `RSX_VTXSTAT=1` on Monza showed `vraw_put` copies `608–849 MB`/5s with only `4.9%–7.9%` ring reuse.
+
 ## Release 0.3.4 build, verification and AV record (`v0.3.4`, 2026-11-30)
 
 - **Tag / commit:** `v0.3.4` at `583714fcc168db10cd14df9030b9b807b45908a2` (runtime `7cb1e775`, tracked

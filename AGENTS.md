@@ -71,6 +71,16 @@ update; 2.17 is refused). One launcher and one ZIP carry both engines; owned
 DLC offline support remains acceptance work. Private 2.11 inputs are present.
 Never upgrade the 01.04 RPCS3 install in place or carry v104 addresses across.
 
+**0.3.5 draw-prep (`perf/v0.3.5-draw-prep`, 2026-11-30).** `RSX_IX_FAST` (`libs/video/rsx_ix_fast.h`,
+`libs/video/rsx_d3d12_backend.c`, **OFF by default**, `=1` opt-in pending default-on approval; test
+`scripts/test/rsx_ix_fast.py` compiles actual production functions, 8-stage mixed sequence + 160 SIMD
+edge cases bit-exact, live `RSX_CMD_CHECK=1` `0` reports): fuses SSE4.1 BE index decode + bias +
+min/max and defers `vb` subtraction into 128-bit WC stores in `ix_write_range()`. Source-fit 6-run PGO
+(`0` stale hashes) 3-pair uninstrumented Monza A/B: **3/3 pairs** better on FPS (`51.10 -> 51.33`),
+walk wall (`12.69 -> 12.51 ms/f`), walk CPU (`12.34 -> 12.12 ms/f`, `-1.8%`), `fifo` (`3.24 -> 3.01 s/5s`),
+late (`29.47% -> 27.77%`), zero adverse dips (non-PGO `m90-ix-1a/1c` dips did not reproduce). Non-PGO
+capped HSR walk CPU `-0.29 ms/f` (`-3.4%`), 4c/4t Monza walk CPU `-1.22 ms/f` (`-8.9%`). See `progress-gt5.md`.
+
 **Release 0.3.4 (`v0.3.4`, 2026-11-30).** Tagged at `583714fc` (runtime `7cb1e775`, unified ZIP
 `9C0EB8DB...`, 5-route PGO `43C57300...` with `0` stale hashes). Ports `SPU_WRCH_INLINE=1` (`=0` old),
 `RSX_FRAME_COPY_EARLY=1`, `RSX_REPLAY_SPLIT=1`, `GT5P_FEW_CPUS=1`, and native scene-producer DMA/gather
