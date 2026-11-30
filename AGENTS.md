@@ -134,6 +134,20 @@ approved. The 12-case core suite passes, but its concurrent test joins before di
 exercise production close-during-callback/timeout. The next investigation targets upstream item
 identity rather than a broad W4 rewrite. See the newest diagnostic audit in `docs/progress-gt5.md`.
 
+**Upstream item-level gate isolation (`GT5P_CHAIN_REC`, 2026-12-01).** Default-OFF sparse causal
+recorder (`src/gt5p_chainrec_core.h`, `src/gt5p_chainrec.cpp`, runtime `17a1df6b`, 01.04 only,
+independent of `GT5P_FRAMEREC` so W6 `0x23340`/`0x1105C` natives stay 100% active; test
+`scripts/test/chainrec.py` PASS including real close-during-callback + quiesce timeout; analyzer
+`scripts/diag/chainrec.py`). On steady-state Monza (`m99-chain2.csv`, 59 cycles, 507,539 events,
+`0` drops, `0` W6 native bails across `57.7M` DMA / `217.6K` gather hits), exact item-level binding
+matched `4,925 / 4,925` (`100%`) of covering PUT wakes to W4 `(wid, q, slot, slot_gen)`. Half
+(`50.0%`, `3.02 ms/cyc`) of all coalesced walker stall time comes from `44` pre-enqueue `W4 slot=4`
+episodes peaking at `10.1–13.4 ms`, during which **single-lane `W6` (`b0173BF00`) is `99.9–100.0%`
+busy inside `A -> C` job execution** (`16–28` jobs, slowest `1.3–2.0 ms` each), dripping 48 tiny
+jobs to `W5` (`25–38%` busy) until the final `W5` job fires `dep=0x01AC1080 (1->0, rdy=4)` to release
+`W4` (`+34–41 µs` to acquire, `+163–187 µs` to publish). Ranked #1 target: non-DMA/non-gather hot
+SPU code inside `W6` (`b0173BF00`). See `docs/progress-gt5.md`.
+
 **Release 0.3.4 (`v0.3.4`, 2026-11-30).** Tagged at `583714fc` (runtime `7cb1e775`, unified ZIP
 `9C0EB8DB...`, 5-route PGO `43C57300...` with `0` stale hashes). Ports `SPU_WRCH_INLINE=1` (`=0` old),
 `RSX_FRAME_COPY_EARLY=1`, `RSX_REPLAY_SPLIT=1`, `GT5P_FEW_CPUS=1`, and native scene-producer DMA/gather

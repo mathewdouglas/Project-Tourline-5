@@ -20,9 +20,11 @@
 #include "../spu/spu_context.h"
 
 extern "C" {
+#include "ps3emu/chainrec.h"
 #include "ps3emu/w4_pub_shadow.h"
 extern uint8_t* vm_base;
 extern uint32_t cellGcmResolveLocated(int local, uint32_t offset);
+extern void gt5p_chain_w4_pub(spu_context* ctx);
 }
 
 #include "gt5p_w4_pub_shadow_core.h"
@@ -348,6 +350,7 @@ void gt5p_w4_pub_enter(spu_context* ctx) {
 }
 
 void gt5p_w4_pub_cmd_prep(spu_context* ctx) {
+    if (__builtin_expect(g_ps3_chainrec != nullptr, 0)) gt5p_chain_w4_pub(ctx);
     if (__builtin_expect(!g_ps3_w4_pub_shadow_open, 1)) return;
     SlotGuard g;
     if (!g.active) return;
