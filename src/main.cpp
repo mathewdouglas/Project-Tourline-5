@@ -898,6 +898,12 @@ static void apply_env_defaults()
          * ~10% less CPU (0.34 cores); 4 threads 27.9 / 28.8 -> 30.0 / 32.3 FPS, the
          * full 12 threads 49.6-49.7 -> 49.3-49.5. So on where CPUs are short. */
         {"SPU_IB_DIRECT",        "1",                few_cpus},
+        /* The paired renderer fast paths saved renderer CPU but regressed
+         * FPS/work per frame in both four-thread comparisons. Preserve the
+         * old paths on small process masks until the cause is understood.
+         * Explicit environment/settings values still win in the loop below. */
+        {"RSX_IX_FAST",          "0",                gt5 && ncpu > 0 && ncpu <= 4},
+        {"RSX_VCB_WB",           "0",                gt5 && ncpu > 0 && ncpu <= 4},
         {"PS3_PPU_CORES",        "topo-ht",          true},
         {"PS3_PPU_PRIO_LOW",     "lowest",           gt5},
         {"PS3_PPU_PRIO_LOW_MAX", "2240",             gt5},

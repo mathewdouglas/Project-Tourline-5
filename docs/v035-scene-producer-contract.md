@@ -6,6 +6,10 @@ Measured binary: `build_pgo_use\gt5.exe` (`37A03222...`, 01.04 consolidated sour
 
 This document is a **design and measurement contract only** (no bypass, draw bridge, GPU compute, task graph, or lifter change implemented).
 
+**Coordinator review (2026-12-01): this is a candidate study, not an implementation-ready contract.** Covering PUTs identify the immediate publishing producer, not the upstream cause of its lateness. W6 can feed W5/W4 while publishing none of the bytes at which the walker parks. The current recording also changes W6 PUT execution, and its overhead has not been bounded for a matched race phase. W4 is a candidate; selecting it or implementing Stage 1 requires tracing the awaited publication back through job release, dispatch, computation and publication. Descriptor fields, supported variants, actual read/write ranges, generations and non-renderer readers remain to be established. No broad W4 producer rewrite is approved by this document.
+
+The per-run lane durations below are QPC wall intervals from the frame record, not measured thread CPU time. They may include preemption and cannot be treated as CPU capacity or summed frame-chain latency. The arming audit identifies explicit fast-path guards; it does not establish zero overhead from other diagnostics.
+
 ---
 
 ## 1. Arming-Guard Audit & Refreshed Desktop Dependency Picture
@@ -46,19 +50,19 @@ This document is a **design and measurement contract only** (no bypass, draw bri
 
 Starting from **W6 (`b0173BF00`)** as requested:
 - **What W6 does:** `144,288`-byte SPU job body (`52,050` lifted C lines, entry `0x04030` loading job params from LS `0x27380` -> `+0x20`). Runs `6.87` passes/cycle (`18.29 ms` lane time), performing `37,710` tiny scattered GETs (`271 B` mean, `9,460 KiB`) via `0x23340` (`gt5p_scene_23340`) and `0x1105C` (`gt5p_scene_gather_1105c`), and `2,438` PUTs (`1,173 KiB`).
-- **Why W6 is NOT the best first native producer unit:**
-  1. **Zero walker-stall critical-path attribution:** Exact stall-episode grouping proves W6 accounts for **`0 / 2,672` (`0.00 ms/cycle`)** of the walker's `4.66 ms/cycle` SPU-ring stalls. (Its `4.33 ms` in the overlap table is co-execution while the walker is blocked on W4.)
-  2. **Poorly bounded / high-surface-area:** W6 is a `144 KB` general scene-graph/material/shader-parameter traversal engine with `37,710` scattered pointer-chasing GETs per frame across many heterogeneous scene node types; replacing a bounded unit inside W6 without rewriting the scene graph yields neither critical-path stall relief nor clean whole-output ownership.
+- **What the W6 evidence does and does not establish:**
+  1. **No directly covering W6 PUT:** Stall-episode grouping attributes **`0 / 2,672`** immediate covering PUTs to W6 in this capture. This does not measure its upstream contribution through release dependencies. Its `4.33 ms` in the overlap table is co-execution, not proof of a dependency or its absence.
+  2. **Poorly bounded / high-surface-area:** W6 is a large scene producer with many small GETs. Concrete descriptor/node semantics and an owned-output unit have not been established here. This is a scoping difficulty, not proof that no bounded W6 unit can help the frame chain.
 
-**Selected Candidate Unit: W4 (`b0196FF40`) Car-Geometry Batch Producer (`0x04000` -> `0x04128`/`0x04170` publication)**
-- **Why W4 wins on measured evidence:**
-  1. **Owns `99.6%` (`4.63 ms/cycle`) of the walker's SPU-ring stall critical path** (`2,660` of `2,672` stall episodes, `pc 0x04170`, directly explaining the `+4.08 ms` late-frame spike on Monza).
-  2. **Owns the largest SPU CPU share (`36.50 ms/cycle`, `2x` W6)** and largest PUT volume (`3,337 KiB/cycle`, `~2.8x` W6).
+**Candidate Unit (selection unconfirmed): W4 (`b0196FF40`) Car-Geometry Batch Producer (`0x04000` -> `0x04128`/`0x04170` publication)**
+- **Why W4 merits further boundary investigation:**
+  1. Its PUTs immediately cover **`99.6%`** (`2,660` of `2,672`) of the matched SPU-ring stall episodes, associated with `4.63 ms/cycle` of waits. The upstream source of that delay and the frame-time effect of accelerating W4 remain unproven. The late/other difference is an association, not a removable-time measurement.
+  2. **Has the largest summed lane-run wall budget (`36.50 ms/cycle`, `2x` W6)** and largest PUT volume (`3,337 KiB/cycle`, `~2.8x` W6). This motivates investigation, not a CPU or critical-path percentage.
   3. **Already tightly bounded and heavily mapped:** `55,488`-byte body whose core math/packing stages (`0xA3C0` strip index decode, `0xAD30` vertex transform, `0xB240` coverage-table cull, `0xC440` CMP normal pack, `0xC740..0xDEA0` skinning, `0xF970` signed transform) are already individually verified bit-exact, and whose RSX output publication funnels through a single chunked PUT helper (`0x04120`/`0x04128` 16 KB chunks + `0x04164`/`0x04170` tail PUT, `MFC_PUT_CMD = 32`).
 
 ---
 
-## 3. Measured Contract for W4 (`b0196FF40`) Car-Geometry Batch Producer
+## 3. Proposed W4 Boundary: Measured Facts and Unclosed Contract
 
 ### 3.1 Entry, Job Descriptors & Supported Variants
 - **SPURS job entry:** `b0196FF40` (`0x0196FF40`, `55,488` B, loaded at LS `0x4000`, image `51` on 01.04; 02.11 mapping is **out of scope** until 01.04 contract is proven and 02.11 `b017BD780` addresses are independently measured).
@@ -67,7 +71,7 @@ Starting from **W6 (`b0173BF00`)** as requested:
 
 ### 3.2 Input Ranges & Overwrite Lifetimes
 - **Guest inputs:** Static/semi-static mesh vertex streams, compressed strip index buffers, bone/transform matrices, and per-batch header/descriptor structs in Main RAM (read via W4 GETs: `12,557` GETs / `4,541 KiB` per cycle).
-- **Overwrite lifetime hazard:** PPU `gFKsE` and peer SPU jobs reuse per-frame dynamic matrix/descriptor rings once the previous frame's RSX label/flip completes. Point-address provenance alone does **not** prove whole-range immutability. Therefore, any native producer MUST read/consume all guest input ranges synchronously **before** marking the SPURS job complete (preserving the exact guest-memory snapshot semantics of the SPU's GETs), and NEVER retain raw guest pointers past job completion.
+- **Overwrite lifetime hazard:** Actual per-range ownership and reuse conditions remain unproven. Reading inputs before job completion alone does not preserve the original sequence of GET snapshots if a peer can modify a range during the job. A native producer needs either a proven immutable input interval or the same relevant read/publication ordering; it must not retain guest pointers past the established lifetime.
 
 ### 3.3 Output Ranges, Command/State Bytes & CPU Readers
 - **Guest outputs (`0x04128`/`0x04170`):** `2,229` PUTs / `3,337 KiB` per cycle into RSX IO >= 16 MB ring memory:
@@ -75,11 +79,11 @@ Starting from **W6 (`b0173BF00`)** as requested:
   2. **RSX FIFO command sub-blocks** (`NV4097` vertex-array/index-array setup + `DRAW_INDEX_ARRAY` + trailing `JUMP`/return word) that the main FIFO jumps into (`398` IO >= 16 MB jumps/cycle).
 - **CPU readers:**
   - Primary consumer: FIFO walker (`present` thread -> `cellGcm_rsx_process_fifo`) which parks on the jump target until the covering `0x04170` PUT lands, then decodes the RSX commands, calls `d3d12_draw_indexed` -> `upload_tris_vp_indexed` -> `vraw_put` -> `vp_record_cb`.
-  - Guest PPU/SPU readers: PPU `gFKsE` reads SPURS workload completion / ready counts and RSX label/report values (`542` label writes, `7` reports/cycle); it does **not** read back the packed RSX geometry bytes, **except** any ring-allocation head/tail or completion/sentinel words written by W4 outside `0x04128`/`0x04170` (which MUST still be written to guest RAM verbatim!).
+  - Guest PPU/SPU readers of packed geometry/command bytes: **not established**. Completion, allocation, sentinel, label and report state must be preserved; guest payload writes cannot be skipped until relevant non-renderer readers and aliases are ruled out. Per-cycle label/report counts do not establish ownership by one batch.
 
 ### 3.4 Ring Generation Identity, Reuse & Publication / Label Semantics
 - **Publication ordering:** On hardware and in `ps3recomp`, the walker only advances past a parked `IO >= 16 MB` FIFO slot once the covering PUT (`0x04170`) writes the valid RSX command/jump words (`spu_coh_notify_write_except` / `g_spu_put_hook` wakes the walker; median wake latency `0.008 ms`).
-- **Ring generation & reuse:** Guest RSX IO rings wrap every 1–2 frames; `FR->parity` (double-buffered upload rings) and `g_rsx_sema_epoch` / `s_gf_reg[]` (`RSX_VTXGPU_REUSE=1`) currently identify reused byte ranges via `vraw_cmp` against `s_vraw_mirror`.
+- **Ring generation & reuse:** Guest ring wrap cadence and a per-publication generation token remain to be established. Host `FR->parity`, a semaphore epoch and byte comparisons do not by themselves prove the guest ring's allocation generation or lifetime.
 - **Mandatory invariant:** All guest-visible SPURS job completion counters, lock-line reservations, RSX labels (`542`/cyc), reports (`7`/cyc), and main-ring `GET` publications (`18.2`/cyc) MUST remain byte-identical and ordered identically.
 
 ### 3.5 Current Walker Consumption vs Owned/Versioned PC Buffer Lifetime
@@ -90,7 +94,7 @@ Starting from **W6 (`b0173BF00`)** as requested:
   4. `present-replay` submits to D3D12; GPU reads `s_vraw` / `s_vp_ib` until the frame's GPU fence retires.
 - **Owned/versioned PC buffer lifetime (required before removing any snapshot copy):**
   - Allocate a **host-owned, monotonically versioned ring/arena** (`PcBatchBuf { uint64_t gen; uint64_t fence_val; ... }`) partitioned by frame/GPU fence (not by guest ring address!).
-  - A native W4 producer writes **native LE indices + LE/GPU-ready vertex bytes** directly into a freshly claimed `PcBatchBuf` slot (sized per batch), stamps a compact **versioned token** (e.g., `(gen, slot_id)`) in a side table keyed by `(io_ea, ring_epoch)` **only for that exact publication**, and writes a minimal valid RSX command stub/sentinel to the guest FIFO slot so the walker wakes through the exact same `0x04170` wake mechanism.
+  - A possible future producer writes an owned PC buffer and publishes a generation-tagged token only for the exact command/data publication. Vertex layout must match the actual GPU-fetch program; changing bytes to LE is not automatically compatible. Preserve the original guest commands and their state effects until a complete bridge proves which can be replaced; a minimal sentinel is not yet a valid substitute.
   - **Lifetime guarantee:** `PcBatchBuf` slots are NEVER recycled until **both** (a) the walker has finished recording the frame AND (b) `s_d3d.fence->GetCompletedValue() >= slot.fence_val` (GPU completion). Snapshot copies (`s_vraw_mirror` / `vraw_put`) for a native batch may ONLY be skipped when the walker verifies `token.gen` matches the exact published batch; any mismatch, wrap, or non-native producer falls back to the ordinary guest-RAM `vraw_put` / `ix` path.
 
 ---
@@ -100,7 +104,7 @@ Starting from **W6 (`b0173BF00`)** as requested:
 ### 4.1 Incremental Boundary (Two-Stage Rollout)
 - **Stage 1 (Exact Native Producer, Guest-Compatible Output — Zero Renderer Changes):**
   - Replace one bounded W4 car-mesh batch loop (job entry -> skinning/transform/cull/pack -> `0x04128`/`0x04170` PUT) with a single native C++ batch producer (`GT5P_NATIVE_W4_BATCH=0` default OFF during bring-up) that emits **byte-identical** guest RSX command/geometry blocks to `IO >= 16 MB`.
-  - **Why Stage 1 first:** Proves complete input/output/descriptor/state ownership and eliminates SPU trampoline/LS-staging/dispatch/IRQ-stub overhead (~50% of W4's `36.50 ms/cycle` lane CPU and a large fraction of the `4.63 ms/cycle` walker stall) with a **bit-exact byte-diff oracle** against lifted `b0196FF40` before touching walker consumption!
+  - **Prerequisite, not approved implementation:** A bounded unit with concrete descriptor fields, full side effects and safe entry/exit/fallback is needed first. Existing native kernels and an exact guest-output oracle are useful, but do not establish that half of lane CPU or a large fraction of walker waiting can be removed. Stage 1's removable cost and upstream dependence remain unmeasured.
 - **Stage 2 (Owned PC Buffer Handoff — Only After Stage 1 Is Proven Exact):**
   - Have the Stage 1 native W4 producer also populate an owned, fence-retired `PcBatchBuf` (LE indices + vertex payload), allowing the walker to bind the owned PC buffer directly and skip BE->LE index decode, `vraw_put` mirror+WC copy, and `vraw_cmp` for W4 car batches (while preserving `RSX_VTXGPU_REUSE=1` and guest RAM fallback for W6/all other draws).
 
@@ -116,6 +120,6 @@ Starting from **W6 (`b0173BF00`)** as requested:
 - **Removed (Stage 2, gated on owned PC buffers):** BE vertex/index encoding in W4 + BE->LE index decode + `vraw_put` mirror/WC copy + `vraw_cmp` in walker for W4 car batches (`<= 3.3 MB/cycle` of PUTs).
 - **Must remain guest-visible:** SPURS job completion/ready counts, lock-line reservations, RSX FIFO jump/label/report words (`542` labels, `7` reports, `18.2` `GET` pubs/cyc), and exact fallback parity.
 - **Measurement-backed ceiling (Monza, 01.04):**
-  - **Critical-path walker stall ceiling:** up to **`4.63 ms/cycle`** (`99.6%` of `IO >= 16 MB` stalls; `6.69 ms` on late frames -> up to `+4.08 ms` late-frame tail reduction).
-  - **SPU CPU capacity ceiling:** fraction of W4's **`36.50 ms/cycle`** lane time (`~1.8` host cores on desktop; major relief for 4c/4t saturation).
+  - **Observed local wait budget:** `4.63 ms/cycle` associated with covering W4 PUTs in the armed capture. This is not an achievable frame-time saving or a prediction of the effect of native W4 compute. Upstream work, overlap and shifted bottlenecks must be accounted for; the `+4.08 ms` late/other difference is not a demonstrated removable tail.
+  - **SPU CPU capacity:** not established by this wall-duration sum. Thread CPU attribution and the cost actually removed by a selected unit are required before predicting lower-core relief.
   - **Walker decode ceiling (Stage 2):** fraction of the walker's **`12.98 ms/cycle`** busy time attributable to W4 car batches (to be measured before Stage 2 starts).

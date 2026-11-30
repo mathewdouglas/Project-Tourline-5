@@ -102,9 +102,14 @@ opening movie before indexed draws) were adverse despite lower `walk`/`present` 
 smokes (`RSX_CMD_CHECK=1`, real GPU backbuffer `CELLMARK_DUMP`): 01.04 (`37A03222...`) & 02.11
 (`0E507061...`) both `0` `CMD_CHECK`, `0` `PSO FAIL`, clean 3D race frames. `RSX_VRAW_DIRECT` was
 **rejected & dropped** from production runtime. Refreshed Monza `framerec.py` capture (`m97-frec-race`,
-`195` cycles) showed `w4 img51` (`b0196FF40`) `pc 0x04170` owns `99.6%` (`4.63 ms/cyc`) of walker
-`IO >= 16 MB` stalls and `36.50 ms/cyc` SPU lane CPU, while `w6` (`b0173BF00`) owns `0` stall episodes
-(`18.29 ms/cyc`); architectural contract (design only) is in [docs/v035-scene-producer-contract.md](docs/v035-scene-producer-contract.md).
+`195` cycles) matched `w4 img51` (`b0196FF40`) `pc 0x04170` as the immediate covering PUT for `99.6%`
+of matched walker stalls. This does not exclude upstream W6/W5 release dependencies or prove W4 compute
+causes the waits. The `36.50`/`18.29 ms/cyc` lane-run sums are wall intervals, not CPU accounting.
+The candidate study in [docs/v035-scene-producer-contract.md](docs/v035-scene-producer-contract.md)
+is not an implementation-ready ownership contract. The m97 pair is the only new low-core HUD-clock
+comparison; m96 measured FPS/CPU only. Following coordinator review, GT5 startup now defaults both
+renderer switches OFF for process affinity masks containing at most four logical CPUs; explicit
+values still override. Desktop runtime defaults remain ON. Rebuild to use this startup policy.
 See `progress-gt5.md`.
 
 **Release 0.3.4 (`v0.3.4`, 2026-11-30).** Tagged at `583714fc` (runtime `7cb1e775`, unified ZIP
