@@ -1,18 +1,19 @@
 #!/usr/bin/env python3
-"""Reproducible causal chain analyzer for GT5P_CHAIN_REC CSV traces.
+"""Reproducible causal chain analyzer for GT5P_CHAIN_REC CSV traces (v1 & v2).
 
-Reconstructs exact item-level chains across:
-  RSX walker ('u','k','w','i','I')
-  <-> W4 command-block publication ('P' -> immediate 'J' on same tid -> (w4_hd_q, job_idx))
-  <-> WWS queue slot lifecycle ('E','B','A','C' keyed by (wid, q, slot, slot_gen))
-  <-> WWS job completion & dependency fan-in ('J','j','d','R' keyed by dep_ea)
-  <-> SPURS ready-count / dispatch / lane runs ('K','r','D','l','L')
+v2 traces carry an explicit per-spu_context monotonic execution token (`tok`)
+minted at wwsjob 0x31B0 (body launch, LS 0x12D0 -> 0x12E0), cross-checked
+directly at W4 publication ('P' at b0196FF40 0x10754 via LS 0x12E0), closed at
+wwsjob 0x3298 ('e', body return), retired at wwsjob 0x342C ('J'), and linked to
+post-PUTLLC committed 1->0 dependency releases ('c' at wwsjob 0x3820, lr=0x25E8).
 
-Reports matched, ambiguous, dropped, and window-edge/missing counts honestly;
-P/J/A associations require a valid direct publication identity. Temporal matching
-is still a candidate association, not proof of a complete upstream dependency.
-Legacy 'E' means a WWS claim-cursor advance, NOT producer enqueue. A/C delimit
-inflight progress occupancy, including manager/DMA/preemption, not body-only CPU.
+Strict invariants:
+- Never repairs an invalid/missing 'P' identity from a later same-tid 'J'.
+- Enforces causal order (s.qpc <= P.qpc <= e.qpc <= J.qpc) and exact (hd_q, job_idx)
+  equality across 's'/'P'/'e'/'J' sharing a token.
+- Legacy 'E' = WWS claim-cursor advance (NOT producer enqueue).
+- 'A'/'C' = inflight progress occupancy WALL (NOT body-only CPU); 's'->'e' = active
+  body WALL interval (still WALL, not host CPU).
 """
 from __future__ import annotations
 
@@ -27,13 +28,20 @@ def parse_trace(path: Path):
     meta = {}
     hd_to_wid = {}
     events = []
+    version = 1
     with path.open("r", encoding="utf-8", errors="replace") as f:
         for line in f:
             line = line.strip()
             if not line:
                 continue
             if line.startswith("# chainrec "):
-                for tok in line.split()[3:]:
+                toks = line.split()
+                if len(toks) >= 3 and toks[2].startswith("v"):
+                    try:
+                        version = int(toks[2][1:])
+                    except ValueError:
+                        pass
+                for tok in toks[3:]:
                     if "=" in tok:
                         k, v = tok.split("=", 1)
                         meta[k] = v
@@ -50,6 +58,7 @@ def parse_trace(path: Path):
             parts = line.split(",")
             if len(parts) < 7:
                 continue
+            tok_val = int(parts[7]) if len(parts) >= 8 else 0
             events.append((
                 int(parts[0]),
                 int(parts[1]),
@@ -59,8 +68,10 @@ def parse_trace(path: Path):
                 int(parts[5], 16),
                 int(parts[6], 16),
                 len(events),
+                tok_val,
             ))
     events.sort(key=lambda e: (e[0], e[7]))
+    meta["_version"] = str(version)
     return meta, hd_to_wid, events
 
 
@@ -78,25 +89,133 @@ def fmt_stats(vals: list[float]) -> str:
     return f"n={n} med={med:.3f} p90={p90:.3f} max={s[-1]:.3f} mean={statistics.mean(s):.3f} ms"
 
 
-def valid_publication_identity(pe, hd_to_wid) -> bool:
-    """Reject unknown active slots; a nearby completion cannot replace missing identity."""
+def valid_publication_identity(pe, hd_to_wid, require_tok: bool = False) -> bool:
+    """Reject unknown active slots or mismatched header/wid; never repair via nearby J."""
     wid = (pe[3] >> 16) & 0xFF
     active_slot = pe[3] & 0xFFFF
     hd_q = pe[5]
-    return active_slot < 3 and hd_to_wid.get(hd_q & ~127) == wid and (hd_q & 127) < 4
+    tok = pe[8] if len(pe) >= 9 else 0
+    if active_slot >= 3:
+        return False
+    if hd_to_wid.get(hd_q & ~127) != wid or (hd_q & 127) >= 4:
+        return False
+    if require_tok and tok == 0:
+        return False
+    return True
 
 
-def analyze(path: Path, show_chains: int = 3) -> int:
+def correlate_body_tokens(events, hd_to_wid, version: int):
+    """Validate and correlate 's' (body start), 'P' (W4 pub), 'e' (body end), 'J' (retire)
+    strictly by monotonic exec_token (v2) or strict direct P identity (v1).
+    Returns a summary dict with exact verified bodies and violation counts."""
+    s_by_tok = {}
+    e_by_tok = {}
+    j_by_tok = {}
+    p_by_tok = defaultdict(list)
+    dup_s = dup_e = dup_j = 0
+
+    P_evs = []
+    for ev in events:
+        k = ev[2]
+        tok = ev[8]
+        if k == "s" and tok:
+            if tok in s_by_tok:
+                dup_s += 1
+            else:
+                s_by_tok[tok] = ev
+        elif k == "e" and tok:
+            if tok in e_by_tok:
+                dup_e += 1
+            else:
+                e_by_tok[tok] = ev
+        elif k == "J" and tok:
+            if tok in j_by_tok:
+                dup_j += 1
+            else:
+                j_by_tok[tok] = ev
+        elif k == "P":
+            P_evs.append(ev)
+
+    valid_P = []
+    invalid_P = 0
+    window_edge_P = 0
+    id_mismatch_P = 0
+    order_viol_P = 0
+
+    for pe in P_evs:
+        if not valid_publication_identity(pe, hd_to_wid, require_tok=(version >= 2)):
+            # Distinguish window-edge (valid LS 0x12E0/hd_q but tok==0 because body started pre-window)
+            if version >= 2 and valid_publication_identity(pe, hd_to_wid, require_tok=False) and pe[8] == 0:
+                window_edge_P += 1
+            else:
+                invalid_P += 1
+            continue
+        tok = pe[8]
+        if version >= 2:
+            se = s_by_tok.get(tok)
+            ee = e_by_tok.get(tok)
+            je = j_by_tok.get(tok)
+            if se is None:
+                window_edge_P += 1
+                continue
+            # Check exact (hd_q, job_idx) equality across s, P, and (if present) e, J
+            p_id = (pe[5], pe[6])
+            if (se[4], se[5]) != p_id:
+                id_mismatch_P += 1
+                continue
+            if ee is not None and (ee[4], ee[5]) != p_id:
+                id_mismatch_P += 1
+                continue
+            if je is not None and (je[4], je[5]) != p_id:
+                id_mismatch_P += 1
+                continue
+            # Enforce causal ordering: s.qpc <= P.qpc <= e.qpc <= J.qpc
+            if not (se[0] <= pe[0]):
+                order_viol_P += 1
+                continue
+            if ee is not None and not (pe[0] <= ee[0]):
+                order_viol_P += 1
+                continue
+            if ee is not None and je is not None and not (ee[0] <= je[0]):
+                order_viol_P += 1
+                continue
+            p_by_tok[tok].append(pe)
+            valid_P.append((pe, se, ee, je))
+        else:
+            valid_P.append((pe, None, None, None))
+
+    multi_p_bodies = sum(1 for plist in p_by_tok.values() if len(plist) > 1)
+    return {
+        "total_P": len(P_evs),
+        "valid_P": valid_P,
+        "invalid_P": invalid_P,
+        "window_edge_P": window_edge_P,
+        "id_mismatch_P": id_mismatch_P,
+        "order_viol_P": order_viol_P,
+        "dup_tokens": dup_s + dup_e + dup_j,
+        "s_by_tok": s_by_tok,
+        "e_by_tok": e_by_tok,
+        "j_by_tok": j_by_tok,
+        "p_by_tok": p_by_tok,
+        "multi_p_bodies": multi_p_bodies,
+    }
+
+
+def analyze(path: Path, show_chains: int = 3, preflight: bool = False) -> int:
     meta, hd_to_wid, events = parse_trace(path)
+    version = int(meta.get("_version", "1"))
     freq = float(meta.get("qpc_freq", "10000000"))
     q0 = int(meta.get("qpc_start", str(events[0][0] if events else 0)))
+    win_ms = float(meta.get("win_ms", "0") or "0")
+    dropped = int(meta.get("dropped", "0") or "0")
+    ev_per_s = (len(events) * 1000.0 / win_ms) if win_ms > 0 else 0.0
 
-    print(f"=== CHAINREC ANALYSIS: {path.name} ===")
-    print("CAUTION: E=claim-cursor advance, not enqueue; A/C=progress occupancy WALL, not compute CPU.")
+    print(f"=== CHAINREC ANALYSIS (v{version}): {path.name} ===")
+    print("CAUTION: E=claim-cursor advance, not enqueue; A/C=progress occupancy WALL, not compute CPU; s->e=active body WALL.")
     print(
         f"Window: {meta.get('win_ms', '?')} ms | Quiesce: {meta.get('quiesce_ms', '?')} ms | "
-        f"Proc CPU: {meta.get('proc_cpu_ms', '?')} ms | Watched wids: {meta.get('watched_wids', '?')} | "
-        f"Events: {len(events)} | Dropped: {meta.get('dropped', '?')}"
+        f"Proc CPU: {meta.get('proc_cpu_ms', '?')} ms | wid_mask: {meta.get('wid_mask', 'all')} | "
+        f"Watched wids: {meta.get('watched_wids', '?')} | Events: {len(events)} ({ev_per_s:,.0f}/s) | Dropped: {dropped}"
     )
     if hd_to_wid:
         print("WWS hd_ea map:", " ".join(f"w{w}=0x{ea:08X}" for ea, w in sorted(hd_to_wid.items(), key=lambda x: x[1])))
@@ -104,56 +223,56 @@ def analyze(path: Path, show_chains: int = 3) -> int:
     counts = Counter(e[2] for e in events)
     print("Event counts:", " ".join(f"{k}={v}" for k, v in sorted(counts.items())))
 
-    # Index events by type and per-thread sequence for exact P -> J binding
+    tok_res = correlate_body_tokens(events, hd_to_wid, version)
+    print(
+        f"\nDirect W4 publication ('P') token verification (v{version}):\n"
+        f"  total_P={tok_res['total_P']} | valid={len(tok_res['valid_P'])} | "
+        f"INVALID={tok_res['invalid_P']} | window_edge={tok_res['window_edge_P']} | "
+        f"id_mismatch={tok_res['id_mismatch_P']} | order_viol={tok_res['order_viol_P']} | "
+        f"dup_tokens={tok_res['dup_tokens']} | multi_P_bodies={tok_res['multi_p_bodies']}"
+    )
+
+    if preflight:
+        ok = (
+            dropped == 0
+            and len(tok_res["valid_P"]) > 0
+            and tok_res["invalid_P"] == 0
+            and tok_res["id_mismatch_P"] == 0
+            and tok_res["order_viol_P"] == 0
+            and tok_res["dup_tokens"] == 0
+        )
+        print(f"PREFLIGHT: {'PASS' if ok else 'FAIL'}")
+        return 0 if ok else 2
+
+    # Index remaining events
     u_evs = []
-    k_by_seq = defaultdict(list)  # seq = e[5] (c)
-    w_by_seq = defaultdict(list)  # seq = e[5] (c)
-    E_by_key = {}                 # (wid, q, slot, gen) -> ev
-    A_by_wqs = defaultdict(list)  # (wid, q, slot) -> [ev]
-    C_by_wqs = defaultdict(list)  # (wid, q, slot) -> [ev]
-    P_evs = []
-    J_by_tid = defaultdict(list)
-    d_evs = []
+    k_by_seq = defaultdict(list)
+    w_by_seq = defaultdict(list)
+    E_by_key = {}
+    A_by_wqs = defaultdict(list)
+    B_evs = []
+    c_evs = []
     R_evs = []
     K_evs = []
     r_evs = []
     D_evs = []
-    l_evs = []
-    L_evs = []
-    B_evs = []
 
     for e in events:
-        qpc, tid, k, a, b, c, d, idx = e
+        k = e[2]
         if k == "u":
             u_evs.append(e)
         elif k == "k":
-            k_by_seq[c].append(e)
+            k_by_seq[e[5]].append(e)
         elif k == "w":
-            w_by_seq[c].append(e)
+            w_by_seq[e[5]].append(e)
         elif k == "E":
-            wid = (a >> 16) & 0xFF
-            q = (a >> 8) & 0xFF
-            slot = b & 0xFFFF
-            gen = d
-            E_by_key[(wid, q, slot, gen)] = e
+            E_by_key[((e[3] >> 16) & 0xFF, (e[3] >> 8) & 0xFF, e[4] & 0xFFFF, e[6])] = e
         elif k == "B":
             B_evs.append(e)
         elif k == "A":
-            wid = (a >> 16) & 0xFF
-            q = (a >> 8) & 0xFF
-            slot = b & 0xFFFF
-            A_by_wqs[(wid, q, slot)].append(e)
-        elif k == "C":
-            wid = (a >> 16) & 0xFF
-            q = (a >> 8) & 0xFF
-            slot = b & 0xFFFF
-            C_by_wqs[(wid, q, slot)].append(e)
-        elif k == "P":
-            P_evs.append(e)
-        elif k == "J":
-            J_by_tid[tid].append(e)
-        elif k == "d":
-            d_evs.append(e)
+            A_by_wqs[((e[3] >> 16) & 0xFF, (e[3] >> 8) & 0xFF, e[4] & 0xFFFF)].append(e)
+        elif k == "c":
+            c_evs.append(e)
         elif k == "R":
             R_evs.append(e)
         elif k == "K":
@@ -162,53 +281,24 @@ def analyze(path: Path, show_chains: int = 3) -> int:
             r_evs.append(e)
         elif k == "D":
             D_evs.append(e)
-        elif k == "l":
-            l_evs.append(e)
-        elif k == "L":
-            L_evs.append(e)
 
-    # Bind each 'P' to its immediate subsequent 'J' on the EXACT same thread (within 1 ms)
-    J_qpc_by_tid = {tid: [je[0] for je in jlist] for tid, jlist in J_by_tid.items()}
-    P_bound = []  # (pe, je_or_none)
-    P_by_cmd = defaultdict(list)
-    pj_ok = pj_miss = pj_invalid = pj_identity_mismatch = 0
-    for pe in P_evs:
-        if not valid_publication_identity(pe, hd_to_wid):
-            pj_invalid += 1
-            continue
-        tid = pe[1]
-        jlist = J_by_tid.get(tid, [])
-        jq = J_qpc_by_tid.get(tid, [])
-        pos = bisect.bisect_left(jq, pe[0])
-        je = None
-        if pos < len(jlist) and (jlist[pos][0] - pe[0]) <= int(0.002 * freq):
-            if (jlist[pos][4], jlist[pos][5]) != (pe[5], pe[6]):
-                pj_identity_mismatch += 1
-                continue
-            je = jlist[pos]
-            pj_ok += 1
-        else:
-            pj_miss += 1
-        P_bound.append((pe, je))
-        P_by_cmd[pe[4]].append((pe, je))
-
-    # 1. Cycle segmentation from 'u'
+    # Cycles from 'u'
     cycles = []
     for ci in range(len(u_evs) - 1):
-        t0 = u_evs[ci][0]
-        t1 = u_evs[ci + 1][0]
-        dur_ms = qpc_to_ms(t1 - t0, freq)
-        cycles.append((ci, t0, t1, dur_ms))
+        t0, t1 = u_evs[ci][0], u_evs[ci + 1][0]
+        cycles.append((ci, t0, t1, qpc_to_ms(t1 - t0, freq)))
     norm_cycs = [c for c in cycles if c[3] <= 20.0]
     late_cycs = [c for c in cycles if c[3] > 20.0]
-    print(f"\nCycles (from 'u'): total={len(cycles)}, normal(<=20ms)={len(norm_cycs)}, late(>20ms)={len(late_cycs)}")
+    print(f"\nCycles (from 'u'): total={len(cycles)}, <=20ms={len(norm_cycs)}, >20ms={len(late_cycs)}")
     if cycles:
         print("  Cycle wall:", fmt_stats([c[3] for c in cycles]))
+    if len(norm_cycs) < 5 or len(late_cycs) < 5:
+        print("  NOTE: Fewer than 5 cycles in <=20ms or >20ms bucket; no normal-vs-late comparison claimed.")
     if B_evs:
         b_wids = Counter(((e[3] >> 16) & 0xFF) for e in B_evs)
-        print(f"  Queue bursts ('B', delta>64): {len(B_evs)} (" + ", ".join(f"w{w}:{c}" for w, c in sorted(b_wids.items())) + ")")
+        print("  Header resets/jumps ('B'): " + f"{len(B_evs)} (" + ", ".join(f"w{w}:{c}" for w, c in sorted(b_wids.items())) + ")")
 
-    # 2. Match 'k' -> 'w' by exact park_seq (field c = e[5])
+    # Match 'k' -> 'w' by exact park_seq
     all_seqs = sorted(set(k_by_seq.keys()) | set(w_by_seq.keys()))
     kw_matched = []
     kw_missing_k = kw_missing_w = kw_ambig = 0
@@ -225,88 +315,66 @@ def analyze(path: Path, show_chains: int = 3) -> int:
             kw_ambig += 1
     print(f"\nWalker park-jump -> covering-PUT ('k'->'w' by exact park_seq):")
     print(f"  matched={len(kw_matched)}, missing_k={kw_missing_k}, missing_w={kw_missing_w}, ambiguous={kw_ambig}")
-    print(f"  P identity: valid={len(P_evs)-pj_invalid}, INVALID={pj_invalid}; invalid records excluded from item chains")
-    print(f"  P -> same-tid J candidates: matched={pj_ok}, missing={pj_miss}, identity_mismatch={pj_identity_mismatch}")
 
-    # 3. Correlate each (k, w) to exact 'P' (cmd_slot_ea == w.a == put_ea) -> 'J' -> 'A' -> 'E'
-    p_matched = p_ambig = p_missing = 0
-    e_matched = e_window_edge = e_missing = 0
-    w4_chains = []
+    # Index valid 'P' by cmd_slot_ea
+    P_by_cmd = defaultdict(list)
+    for item in tok_res["valid_P"]:
+        P_by_cmd[item[0][4]].append(item)
+
     u_starts = [c[1] for c in cycles]
-
+    p_matched = p_ambig = p_missing = 0
+    w4_chains = []
     for seq, ke, we in kw_matched:
         ci = bisect.bisect_right(u_starts, we[0]) - 1
-        is_late = False
-        cyc_dur = 0.0
-        cyc_t0 = q0
-        if 0 <= ci < len(cycles) and cycles[ci][1] <= we[0] <= cycles[ci][2]:
-            cyc_t0 = cycles[ci][1]
-            cyc_dur = cycles[ci][3]
-            is_late = cyc_dur > 20.0
-        else:
+        cyc_t0, cyc_dur = (cycles[ci][1], cycles[ci][3]) if (0 <= ci < len(cycles) and cycles[ci][1] <= we[0] <= cycles[ci][2]) else (q0, 0.0)
+        if not (0 <= ci < len(cycles) and cycles[ci][1] <= we[0] <= cycles[ci][2]):
             ci = -1
-
-        put_ea = we[3]  # w.a = covering PUT EA
-        park_ea = ke[4] # k.b = parked EA
+        put_ea = we[3]
         wait_ms = qpc_to_ms(we[0] - ke[0], freq)
-        # Match P where P.b == put_ea (or park_ea) and P.tid == w.tid within +-2ms
         cands = [
-            (pe, je)
-            for (pe, je) in P_by_cmd.get(put_ea, [])
-            if pe[1] == we[1] and abs(we[0] - pe[0]) <= int(0.002 * freq)
+            it for it in P_by_cmd.get(put_ea, [])
+            if it[0][1] == we[1] and it[0][0] <= we[0] + int(0.0002 * freq) and (we[0] - it[0][0]) <= int(0.002 * freq)
         ]
-        pe = je = None
+        pe = se = ee = je = None
         if len(cands) == 1:
-            pe, je = cands[0]
+            pe, se, ee, je = cands[0]
             p_matched += 1
         elif len(cands) > 1:
-            before = [(p, j) for (p, j) in cands if p[0] <= we[0]]
-            if len(before) == 1:
-                pe, je = before[0]
-                p_matched += 1
-            else:
-                p_ambig += 1
+            p_ambig += 1
         else:
             p_missing += 1
 
-        enq_ev = acq_ev = comp_ev = None
-        w4_wid = w4_q = w4_slot = w4_gen = None
-        if pe is not None and je is not None:
-            hd_q = je[4]
-            w4_hd = hd_q & ~127
-            w4_q = hd_q & 3
-            w4_slot = je[5] & 0xFFFF
-            w4_wid = hd_to_wid.get(w4_hd)
-            if w4_wid is not None:
-                # Find the exact 'A' event for (w4_wid, w4_q, w4_slot) immediately preceding pe[0]
-                a_list = [ae for ae in A_by_wqs.get((w4_wid, w4_q, w4_slot), []) if ae[0] <= pe[0]]
-                if a_list:
-                    acq_ev = a_list[-1]
-                    w4_gen = acq_ev[6]
-                    if w4_gen == 0:
-                        e_window_edge += 1
-                    else:
-                        enq_ev = E_by_key.get((w4_wid, w4_q, w4_slot, w4_gen))
-                        if enq_ev is not None:
-                            e_matched += 1
-                        else:
-                            e_missing += 1
-                else:
-                    e_window_edge += 1
-
         w4_chains.append({
-            "seq": seq, "ci": ci, "is_late": is_late, "cyc_t0": cyc_t0, "cyc_dur": cyc_dur,
-            "ke": ke, "we": we, "pe": pe, "je": je, "acq": acq_ev, "enq": enq_ev,
-            "w4_wid": w4_wid, "w4_q": w4_q, "w4_slot": w4_slot, "w4_gen": w4_gen,
-            "wait_ms": wait_ms, "put_ea": put_ea, "park_ea": park_ea,
+            "seq": seq, "ci": ci, "cyc_t0": cyc_t0, "cyc_dur": cyc_dur,
+            "ke": ke, "we": we, "pe": pe, "se": se, "ee": ee, "je": je,
+            "wait_ms": wait_ms, "put_ea": put_ea, "park_ea": ke[4],
         })
 
-    print(f"\nW4 covering-PUT -> valid 'P' -> 'J' -> ('A', 'E') candidate association:")
-    print(f"  'P' matched={p_matched}, ambiguous={p_ambig}, missing={p_missing}")
-    print(f"  'E' matched={e_matched}, window_edge(gen=0/pre-window)={e_window_edge}, missing={e_missing}")
+    print(f"\nW4 covering-PUT -> verified 'P' (direct body token) binding:")
+    print(f"  matched={p_matched}, ambiguous={p_ambig}, missing={p_missing}")
 
-    # 4. Walker idle ('i' -> 'I') decomposition: park-jump vs non-park (GET==PUT) waits!
-    idle_intervals = []  # (t0, t1, dur_ms, get_ea, seq, is_park, ci)
+    # Active body WALL ('s' -> 'e') stats for W4 and W5
+    for wid_label, wid_val in [("W4", 4), ("W5", 5)]:
+        body_durs = []
+        for tok, se in tok_res["s_by_tok"].items():
+            if ((se[3] >> 16) & 0xFF) != wid_val:
+                continue
+            ee = tok_res["e_by_tok"].get(tok)
+            if ee is not None and ee[0] >= se[0]:
+                body_durs.append(qpc_to_ms(ee[0] - se[0], freq))
+        if body_durs:
+            print(f"  {wid_label} active body WALL ('s'->'e'): {fmt_stats(body_durs)} (sum={sum(body_durs):.2f} ms)")
+
+    # Committed 1->0 dependency releases ('c', post-PUTLLC commit at 0x3820 lr=0x25E8)
+    if c_evs:
+        by_pair = Counter((((e[3] >> 16) & 0xFF), e[3] & 0xFFFF, e[4]) for e in c_evs)
+        print(f"\nCommitted 1->0 dependency releases ('c', post-PUTLLC commit, total={len(c_evs)}):")
+        for (sw, tw, dep_ea), cnt in by_pair.most_common(12):
+            tok_linked = sum(1 for e in c_evs if ((e[3] >> 16) & 0xFF) == sw and (e[3] & 0xFFFF) == tw and e[4] == dep_ea and e[8] in tok_res["s_by_tok"])
+            print(f"  w{sw} -> w{tw} dep_ea=0x{dep_ea:08X}: {cnt} committed releases ({tok_linked} linked to exact completing body token)")
+
+    # Walker idle ('i' -> 'I') breakdown
+    idle_intervals = []
     open_i = None
     for e in events:
         if e[2] == "i":
@@ -315,134 +383,26 @@ def analyze(path: Path, show_chains: int = 3) -> int:
             t0, t1 = open_i[0], e[0]
             dur = qpc_to_ms(t1 - t0, freq)
             seq = open_i[5]
-            # Is this idle interval inside a k->w park-jump for this seq?
             ks = k_by_seq.get(seq, [])
             is_park = bool(ks and ks[0][0] <= t0 and abs(ks[0][4] - open_i[4]) < 256)
-            ci = bisect.bisect_right(u_starts, t1) - 1
-            if not (0 <= ci < len(cycles) and cycles[ci][1] <= t1 <= cycles[ci][2]):
-                ci = -1
-            idle_intervals.append((t0, t1, dur, open_i[4], seq, is_park, ci))
+            idle_intervals.append((t0, t1, dur, open_i[4], seq, is_park))
             open_i = None
-
+    n_cyc = max(1, len(cycles))
     park_idles = [x for x in idle_intervals if x[5]]
     nonpark_idles = [x for x in idle_intervals if not x[5]]
     park_with_w = [x for x in park_idles if x[4] in w_by_seq]
     park_no_w = [x for x in park_idles if x[4] not in w_by_seq]
-    w_to_I_ms = []
-    for t0, t1, dur, ea, seq, _, ci in park_with_w:
-        we = w_by_seq[seq][0]
-        if t1 >= we[0]:
-            w_to_I_ms.append(qpc_to_ms(t1 - we[0], freq))
-    n_cyc = max(1, len(cycles))
-    print(f"\nWalker idle ('i' -> 'I') breakdown (total={len(idle_intervals)}, sum={sum(x[2] for x in idle_intervals):.2f} ms, {sum(x[2] for x in idle_intervals)/n_cyc:.2f} ms/cyc):")
-    print(f"  Park-jump idle:       sum={sum(x[2] for x in park_idles):.2f} ms ({sum(x[2] for x in park_idles)/n_cyc:.2f} ms/cyc) | {fmt_stats([x[2] for x in park_idles])}")
-    print(f"    with 'w' wake:      sum={sum(x[2] for x in park_with_w):.2f} ms ({sum(x[2] for x in park_with_w)/n_cyc:.2f} ms/cyc) | {fmt_stats([x[2] for x in park_with_w])}")
-    print(f"    'w' -> 'I' OS wake: sum={sum(w_to_I_ms):.2f} ms ({sum(w_to_I_ms)/n_cyc:.2f} ms/cyc) | {fmt_stats(w_to_I_ms)}")
-    print(f"    NO 'w' (timeout!):  sum={sum(x[2] for x in park_no_w):.2f} ms ({sum(x[2] for x in park_no_w)/n_cyc:.2f} ms/cyc) | {fmt_stats([x[2] for x in park_no_w])}")
-    print(f"  Non-park (GET=PUT):   sum={sum(x[2] for x in nonpark_idles):.2f} ms ({sum(x[2] for x in nonpark_idles)/n_cyc:.2f} ms/cyc) | {fmt_stats([x[2] for x in nonpark_idles])}")
-    if park_no_w:
-        top_nw = sorted(park_no_w, key=lambda x: -x[2])[:5]
-        print("  Top 5 park-jump NO-'w' waits (timeout or non-covering wake):")
-        for t0, t1, dur, ea, seq, _, ci in top_nw:
-            print(f"    cyc={ci} seq={seq} dur={dur:.3f} ms park_ea=0x{ea:08X}")
-    if nonpark_idles:
-        top_np = sorted(nonpark_idles, key=lambda x: -x[2])[:5]
-        print("  Top 5 non-park idle waits:")
-        for t0, t1, dur, ea, seq, _, ci in top_np:
-            # Find which workloads were running/dispatched during [t0..t1]
-            d_wids = Counter(e[3] for e in D_evs if t0 <= e[0] <= t1)
-            k_wids = Counter(e[3] for e in K_evs if t0 <= e[0] <= t1)
-            j_wids = Counter(((e[3] >> 16) & 0xFF) for e in events if e[2] == "J" and t0 <= e[0] <= t1)
-            print(f"    cyc={ci} dur={dur:.3f} ms ea=0x{ea:08X} | during wait: D={dict(sorted(d_wids.items()))} K={dict(sorted(k_wids.items()))} J={dict(sorted(j_wids.items()))}")
+    print(f"\nWalker idle ('i'->'I') WALL (total={len(idle_intervals)}, sum={sum(x[2] for x in idle_intervals):.2f} ms, {sum(x[2] for x in idle_intervals)/n_cyc:.2f} ms/cyc):")
+    print(f"  Park-jump idle:     sum={sum(x[2] for x in park_idles):.2f} ms ({sum(x[2] for x in park_idles)/n_cyc:.2f} ms/cyc) | with_w={len(park_with_w)}, no_w_timeout={len(park_no_w)} ({sum(x[2] for x in park_no_w):.2f} ms)")
+    print(f"  Non-park (GET=PUT): sum={sum(x[2] for x in nonpark_idles):.2f} ms ({sum(x[2] for x in nonpark_idles)/n_cyc:.2f} ms/cyc) | {fmt_stats([x[2] for x in nonpark_idles])}")
 
-    # 5. Dependency counter & ready-store summary
-    dep_fires = defaultdict(list)
-    for de in d_evs:
-        qpc, tid, _, a, dep_ea, dep_word, hd_q, _ = de
-        src_wid = (a >> 16) & 0xFF
-        if src_wid == 0xFF:
-            src_wid = -1
-        old_cnt = (dep_word >> 16) & 0xFFFF
-        tgt_wid = (dep_word >> 8) & 0xFF
-        rdy_val = dep_word & 0xFF
-        if old_cnt == 1 and rdy_val != 0:
-            dep_fires[tgt_wid].append((qpc, src_wid, dep_ea, old_cnt, rdy_val, hd_q))
-
-    print("\nWWS dependency counter triggers ('d' with old_cnt==1 && ready_val!=0):")
-    for tw in sorted(dep_fires.keys()):
-        srcs = Counter(x[1] for x in dep_fires[tw])
-        src_str = ", ".join(f"w{sw}:{cnt}" for sw, cnt in srcs.most_common())
-        print(f"  -> target w{tw}: {len(dep_fires[tw])} triggers (by src_wid: {src_str})")
-
-    # 5. Stage QPC WALL gaps
-    for label, filt in [
-        ("ALL", lambda x: True),
-        ("NORMAL (<=20ms)", lambda x: x["ci"] >= 0 and not x["is_late"]),
-        ("LATE (>20ms)", lambda x: x["ci"] >= 0 and x["is_late"]),
-    ]:
-        sub = [x for x in w4_chains if filt(x)]
-        if not sub:
-            continue
-        park_to_wake = [x["wait_ms"] for x in sub]
-        enq_to_acq = [qpc_to_ms(x["acq"][0] - x["enq"][0], freq) for x in sub if x["enq"] and x["acq"]]
-        acq_to_pub = [qpc_to_ms(x["pe"][0] - x["acq"][0], freq) for x in sub if x["acq"] and x["pe"]]
-        pub_to_wake = [qpc_to_ms(x["we"][0] - x["pe"][0], freq) for x in sub if x["pe"]]
-        enq_to_wake = [qpc_to_ms(x["we"][0] - x["enq"][0], freq) for x in sub if x["enq"]]
-        enq_after_park = [qpc_to_ms(x["enq"][0] - x["ke"][0], freq) for x in sub if x["enq"] and x["enq"][0] > x["ke"][0]]
-        enq_before_park = [qpc_to_ms(x["ke"][0] - x["enq"][0], freq) for x in sub if x["enq"] and x["enq"][0] <= x["ke"][0]]
-        print(f"\nStage QPC WALL gaps [{label}] (waits={len(sub)}, sum_wait={sum(park_to_wake):.2f} ms):")
-        print(f"  k -> w (walker park->wake):     {fmt_stats(park_to_wake)}")
-        print(f"  E -> A (W4 claim-cursor->inflight):   {fmt_stats(enq_to_acq)}")
-        print(f"  A -> P (W4 acquire->publish):   {fmt_stats(acq_to_pub)}")
-        print(f"  P -> w (publish->covering PUT): {fmt_stats(pub_to_wake)}")
-        print(f"  E -> w (W4 claim-cursor->wake):      {fmt_stats(enq_to_wake)}")
-        print(f"  E AFTER k (wait before E!):     {fmt_stats(enq_after_park)}")
-        print(f"  E BEFORE k (claim-cursor already advanced):    {fmt_stats(enq_before_park)}")
-
-    # 6. Per-cycle breakdown of long waits (> 1.0 ms): how much happens BEFORE E vs E->A vs A->w!
-    big_waits = [x for x in w4_chains if x["wait_ms"] >= 0.5]
-    if big_waits:
-        pre_e_sum = 0.0
-        e_to_a_sum = 0.0
-        a_to_w_sum = 0.0
-        unmatched_sum = 0.0
-        n_pre_e = n_e_before_k = n_unm = 0
-        for x in big_waits:
-            k_t, w_t = x["ke"][0], x["we"][0]
-            if x["enq"] and x["acq"]:
-                e_t, a_t = x["enq"][0], x["acq"][0]
-                if e_t > k_t:
-                    n_pre_e += 1
-                    pre_e_sum += qpc_to_ms(e_t - k_t, freq)
-                    e_to_a_sum += qpc_to_ms(max(a_t, e_t) - e_t, freq)
-                    a_to_w_sum += qpc_to_ms(w_t - max(a_t, e_t), freq)
-                else:
-                    n_e_before_k += 1
-                    if a_t > k_t:
-                        e_to_a_sum += qpc_to_ms(a_t - k_t, freq)
-                        a_to_w_sum += qpc_to_ms(w_t - a_t, freq)
-                    else:
-                        a_to_w_sum += qpc_to_ms(w_t - k_t, freq)
-            else:
-                n_unm += 1
-                unmatched_sum += x["wait_ms"]
-        tot = pre_e_sum + e_to_a_sum + a_to_w_sum + unmatched_sum
-        print(f"\nLong walker waits (>=0.5 ms, n={len(big_waits)}, total={tot:.2f} ms):")
-        print(f"  k -> E (before observed W4 claim-cursor advance): {pre_e_sum:.2f} ms ({100.0*pre_e_sum/tot:.1f}%, count={n_pre_e})")
-        print(f"  max(k,E) -> A (claim-cursor to inflight marker): {e_to_a_sum:.2f} ms ({100.0*e_to_a_sum/tot:.1f}%)")
-        print(f"  max(k,A) -> w (W4 inflight progress interval):     {a_to_w_sum:.2f} ms ({100.0*a_to_w_sum/tot:.1f}%)")
-        print(f"  unmatched (no E/A):                    {unmatched_sum:.2f} ms ({100.0*unmatched_sum/tot:.1f}%, count={n_unm})")
-
-    # 7. Coalesce consecutive parks on the SAME park_ea into logical stall episodes!
-    # When WaitForSingleObject times out (no 'w'), the walker re-parks on the SAME park_ea
-    # with seq+1, seq+2, ... until the covering 'w' finally lands.
+    # Coalesce consecutive parks on the SAME park_ea -> link to verified body start ('s') and committed 'c' predecessor!
     k_sorted = sorted([e for e in events if e[2] == "k"], key=lambda e: e[0])
-    episodes = []  # list of dicts: park_ea, first_k, last_k, we, pe, je, acq, enq, n_parks, total_ms, ...
-    cur_ep = None
     chain_by_seq = {ch["seq"]: ch for ch in w4_chains}
+    episodes = []
+    cur_ep = None
     for ke in k_sorted:
-        seq = ke[5]
-        ea = ke[4]
+        seq, ea = ke[5], ke[4]
         ch = chain_by_seq.get(seq)
         if cur_ep is not None and cur_ep["park_ea"] == ea and cur_ep["we"] is None:
             cur_ep["last_k"] = ke
@@ -457,13 +417,8 @@ def analyze(path: Path, show_chains: int = 3) -> int:
             if cur_ep is not None:
                 episodes.append(cur_ep)
             cur_ep = {
-                "park_ea": ea,
-                "first_k": ke,
-                "last_k": ke,
-                "n_parks": 1,
-                "seqs": [seq],
-                "we": ch["we"] if ch is not None else None,
-                "ch": ch,
+                "park_ea": ea, "first_k": ke, "last_k": ke, "n_parks": 1,
+                "seqs": [seq], "we": ch["we"] if ch is not None else None, "ch": ch,
             }
             if cur_ep["we"] is not None:
                 episodes.append(cur_ep)
@@ -471,211 +426,84 @@ def analyze(path: Path, show_chains: int = 3) -> int:
     if cur_ep is not None:
         episodes.append(cur_ep)
 
-    ep_resolved = [ep for ep in episodes if ep["we"] is not None]
-    ep_multi = [ep for ep in ep_resolved if ep["n_parks"] > 1]
-    ep_tot_ms = [qpc_to_ms(ep["we"][0] - ep["first_k"][0], freq) for ep in ep_resolved]
-    ep_pre_e_ms = 0.0
-    ep_e_to_a_ms = 0.0
-    ep_a_to_w_ms = 0.0
-    ep_unm_ms = 0.0
-    ep_pre_e_n = 0
-    for ep in ep_resolved:
-        k0 = ep["first_k"][0]
-        w_t = ep["we"][0]
+    ep_res = [ep for ep in episodes if ep["we"] is not None]
+    pre_s_ms = in_body_ms = unm_ms = 0.0
+    pre_s_n = in_body_n = unm_n = 0
+    for ep in ep_res:
+        k0, w_t = ep["first_k"][0], ep["we"][0]
         ch = ep["ch"]
-        if ch and ch["enq"] and ch["acq"]:
-            e_t, a_t = ch["enq"][0], ch["acq"][0]
-            if e_t > k0:
-                ep_pre_e_n += 1
-                ep_pre_e_ms += qpc_to_ms(e_t - k0, freq)
-                ep_e_to_a_ms += qpc_to_ms(max(a_t, e_t) - e_t, freq)
-                ep_a_to_w_ms += qpc_to_ms(w_t - max(a_t, e_t), freq)
+        if ch and ch["se"] is not None:
+            s_t = ch["se"][0]
+            if s_t > k0:
+                pre_s_n += 1
+                pre_s_ms += qpc_to_ms(s_t - k0, freq)
+                in_body_ms += qpc_to_ms(w_t - s_t, freq)
             else:
-                if a_t > k0:
-                    ep_e_to_a_ms += qpc_to_ms(a_t - k0, freq)
-                    ep_a_to_w_ms += qpc_to_ms(w_t - a_t, freq)
-                else:
-                    ep_a_to_w_ms += qpc_to_ms(w_t - k0, freq)
+                in_body_n += 1
+                in_body_ms += qpc_to_ms(w_t - k0, freq)
         else:
-            ep_unm_ms += qpc_to_ms(w_t - k0, freq)
-    ep_sum = ep_pre_e_ms + ep_e_to_a_ms + ep_a_to_w_ms + ep_unm_ms
-    print(f"\nCoalesced same-park_ea stall episodes (resolved={len(ep_resolved)}, multi-park/timeout={len(ep_multi)}, sum={ep_sum:.2f} ms, {ep_sum/n_cyc:.2f} ms/cyc):")
-    print(f"  Episode first_k -> w:                 {fmt_stats(ep_tot_ms)}")
+            unm_n += 1
+            unm_ms += qpc_to_ms(w_t - k0, freq)
+    ep_sum = pre_s_ms + in_body_ms + unm_ms
+    print(f"\nCoalesced same-park_ea stall episodes (resolved={len(ep_res)}, sum={ep_sum:.2f} ms, {ep_sum/n_cyc:.2f} ms/cyc):")
     if ep_sum > 0:
-        print(f"  first_k -> E (before observed W4 claim-cursor advance): {ep_pre_e_ms:.2f} ms ({100.0*ep_pre_e_ms/ep_sum:.1f}%, {ep_pre_e_ms/n_cyc:.2f} ms/cyc, count={ep_pre_e_n})")
-        print(f"  max(k0,E) -> A (claim-cursor to inflight marker):        {ep_e_to_a_ms:.2f} ms ({100.0*ep_e_to_a_ms/ep_sum:.1f}%, {ep_e_to_a_ms/n_cyc:.2f} ms/cyc)")
-        print(f"  max(k0,A) -> w (W4 inflight progress interval):   {ep_a_to_w_ms:.2f} ms ({100.0*ep_a_to_w_ms/ep_sum:.1f}%, {ep_a_to_w_ms/n_cyc:.2f} ms/cyc)")
-        print(f"  unmatched (no E/A):                   {ep_unm_ms:.2f} ms ({100.0*ep_unm_ms/ep_sum:.1f}%)")
+        print(f"  first_k -> body_start ('s'):     {pre_s_ms:.2f} ms ({100.0*pre_s_ms/ep_sum:.1f}%, {pre_s_ms/n_cyc:.2f} ms/cyc, count={pre_s_n})")
+        print(f"  max(k0, 's') -> 'w' (W4 body):   {in_body_ms:.2f} ms ({100.0*in_body_ms/ep_sum:.1f}%, {in_body_ms/n_cyc:.2f} ms/cyc)")
+        print(f"  unmatched (no verified 'P'/'s'): {unm_ms:.2f} ms ({100.0*unm_ms/ep_sum:.1f}%, count={unm_n})")
 
-    # Dump top coalesced episodes with full upstream W5/W6/W1/PPU activity!
-    top_eps = sorted(ep_resolved, key=lambda ep: -(ep["we"][0] - ep["first_k"][0]))
+    # Dump top verified coalesced episodes with immediate committed W5->W4 'c' predecessor
+    top_eps = sorted(ep_res, key=lambda ep: -(ep["we"][0] - ep["first_k"][0]))
     for idx, ep in enumerate(top_eps[:show_chains]):
         ch = ep["ch"]
         t0 = ch["cyc_t0"]
-        k0 = ep["first_k"][0]
-        w_t = ep["we"][0]
+        k0, w_t = ep["first_k"][0], ep["we"][0]
         dur = qpc_to_ms(w_t - k0, freq)
-        enq, acq, pe, je = ch["enq"], ch["acq"], ch["pe"], ch["je"]
-        print(f"\n=== TOP COALESCED STALL EPISODE #{idx+1}: seqs={ep['seqs']} ({ep['n_parks']} parks) cyc={ch['ci']} ({ch['cyc_dur']:.2f} ms) total_wait={dur:.3f} ms ea=0x{ep['park_ea']:08X} ===")
+        se, pe, ee, je = ch["se"], ch["pe"], ch["ee"], ch["je"]
+        print(f"\n=== TOP STALL EPISODE #{idx+1}: seqs={ep['seqs']} ({ep['n_parks']} parks) cyc={ch['ci']} ({ch['cyc_dur']:.2f} ms) total_wait={dur:.3f} ms ea=0x{ep['park_ea']:08X} ===")
         print(f"  [+{qpc_to_ms(k0-t0, freq):7.3f} ms] first_k(seq={ep['seqs'][0]}) walker parked on 0x{ep['park_ea']:08X}")
-        if enq:
-            sw = enq[3] & 0xFF
-            sw_s = "PPU" if sw == 0xFF else f"w{sw}"
-            print(f"  [+{qpc_to_ms(enq[0]-t0, freq):7.3f} ms] E(w{ch['w4_wid']},q{ch['w4_q']},slot={ch['w4_slot']},gen={ch['w4_gen']}) by {sw_s} (pre-E wait={qpc_to_ms(enq[0]-k0, freq):.3f} ms)")
-        if acq:
-            print(f"  [+{qpc_to_ms(acq[0]-t0, freq):7.3f} ms] A(w{ch['w4_wid']},q{ch['w4_q']},slot={ch['w4_slot']},gen={ch['w4_gen']}) on spu={acq[3]&0xFF}")
-        if pe and je:
-            print(f"  [+{qpc_to_ms(pe[0]-t0, freq):7.3f} ms] P/w(w{ch['w4_wid']},tid={pe[1]}) cmd_slot_ea=0x{pe[4]:08X} job_idx={je[5]}")
-        # Summarize what ran on EVERY workload during [k0 .. E or w_t]
-        end_t = enq[0] if (enq and enq[0] > k0) else w_t
-        j_cnt = Counter(((e[3] >> 16) & 0xFF) for e in events if e[2] == "J" and k0 <= e[0] <= end_t)
-        d_cnt = Counter(e[3] for e in D_evs if k0 <= e[0] <= end_t)
-        k_cnt = Counter(e[3] for e in K_evs if k0 <= e[0] <= end_t)
-        dep_trig = []
-        for de in d_evs:
-            if k0 <= de[0] <= end_t:
-                oc = (de[5] >> 16) & 0xFFFF
-                tw = (de[5] >> 8) & 0xFF
-                rv = de[5] & 0xFF
-                sw = (de[3] >> 16) & 0xFF
-                if oc == 1 and rv != 0:
-                    dep_trig.append((de[0], sw, tw, de[4], rv))
-        print(f"  Activity during [first_k .. E] ({qpc_to_ms(end_t-k0, freq):.3f} ms):")
-        print(f"    Jobs completed ('J'): {dict(sorted(j_cnt.items()))}")
-        print(f"    SPURS dispatches ('D'): {dict(sorted(d_cnt.items()))}")
-        print(f"    PPU ready stores ('K'): {dict(sorted(k_cnt.items()))}")
-        if dep_trig:
-            w4_trigs = [x for x in dep_trig if x[2] == 4]
-            other_trigs = Counter((x[1], x[2]) for x in dep_trig if x[2] != 4)
-            print(f"    Dep triggers -> w4: {[(f'+{qpc_to_ms(x[0]-t0, freq):.3f}ms', f'w{x[1]}->w{x[2]}', f'dep=0x{x[3]:08X}', f'rdy={x[4]}') for x in w4_trigs]}")
-            print(f"    Dep triggers -> other: {dict(other_trigs)}")
-        # Lane occupancy (l -> L) and W6 A -> C inflight progress occupancy during [k0 .. end_t]
-        ep_dur = max(1e-9, qpc_to_ms(end_t - k0, freq))
-        occ_parts = []
-        for wid in (1, 4, 5, 6):
-            active = 0
-            b_st = None
-            b_q = 0
-            l_q = 0
-            l_st = {}
-            for e in events:
-                if e[0] > end_t:
-                    break
-                if e[2] == "l" and (e[3] >> 8) == wid:
-                    if active == 0:
-                        b_st = e[0]
-                    active += 1
-                    l_st[e[1]] = e[0]
-                elif e[2] == "L" and (e[3] >> 8) == wid:
-                    if active > 0:
-                        active -= 1
-                        if active == 0 and b_st is not None:
-                            s = max(b_st, k0); en = min(e[0], end_t)
-                            if en > s:
-                                b_q += (en - s)
-                            b_st = None
-                    st = l_st.pop(e[1], None)
-                    if st is not None:
-                        s = max(st, k0); en = min(e[0], end_t)
-                        if en > s:
-                            l_q += (en - s)
-            if active > 0 and b_st is not None and end_t > max(b_st, k0):
-                b_q += (end_t - max(b_st, k0))
-            for st in l_st.values():
-                if end_t > max(st, k0):
-                    l_q += (end_t - max(st, k0))
-            occ_parts.append(f"w{wid}={qpc_to_ms(b_q, freq):.2f}ms({100.0*qpc_to_ms(b_q, freq)/ep_dur:.1f}%,lane={qpc_to_ms(l_q, freq):.2f}ms)")
-        print("    Lane-run wall occupancy ('l'->'L'): " + " ".join(occ_parts))
-        # W6 A -> C inflight progress occupancy inside [k0 .. end_t]
-        in_w6 = {}
-        w6_q = 0
-        w6_jobs = []
-        for e in events:
-            if e[0] > end_t:
-                break
-            if e[2] == "A" and ((e[3] >> 16) & 0xFF) == 6:
-                in_w6[((e[3] >> 8) & 0xFF, e[3] & 0xFF)] = (e[0], e[4])
-            elif e[2] == "C" and ((e[3] >> 16) & 0xFF) == 6:
-                st = in_w6.pop(((e[3] >> 8) & 0xFF, e[3] & 0xFF), None)
-                if st is not None:
-                    s = max(st[0], k0); en = min(e[0], end_t)
-                    if en > s:
-                        w6_q += (en - s)
-                        w6_jobs.append((qpc_to_ms(en - s, freq), st[1]))
-        for st in in_w6.values():
-            s = max(st[0], k0)
-            if end_t > s:
-                w6_q += (end_t - s)
-                w6_jobs.append((qpc_to_ms(end_t - s, freq), st[1]))
-        w6_jobs.sort(reverse=True)
-        w6_ms = qpc_to_ms(w6_q, freq)
-        top_w6 = ", ".join(f"slot{sl}:{d:.2f}ms" for d, sl in w6_jobs[:4])
-        print(f"    W6 A->C progress occupancy WALL: {w6_ms:.2f}ms ({100.0*w6_ms/ep_dur:.1f}%, n={len(w6_jobs)}; top4: {top_w6})")
-
-    # 8. Dump representative chains
-    def dump_chain(title: str, ch: dict):
-        t0 = ch["cyc_t0"]
-        ke, we, pe, je, acq, enq = ch["ke"], ch["we"], ch["pe"], ch["je"], ch["acq"], ch["enq"]
-        print(f"\n--- {title}: seq={ch['seq']} cycle={ch['ci']} ({ch['cyc_dur']:.2f} ms) wait={ch['wait_ms']:.3f} ms put_ea=0x{ch['put_ea']:08X} ---")
-        print(f"  [+{qpc_to_ms(ke[0]-t0, freq):7.3f} ms] k(seq={ch['seq']}) walker parked io=0x{ke[3]:08X} ea=0x{ke[4]:08X}")
-        if enq:
-            sw = enq[3] & 0xFF
-            sw_s = "PPU" if sw == 0xFF else f"w{sw}"
-            print(f"  [+{qpc_to_ms(enq[0]-t0, freq):7.3f} ms] E(w{ch['w4_wid']},q{ch['w4_q']},slot={ch['w4_slot']},gen={ch['w4_gen']}) by {sw_s} (tid={enq[1]}) entry_w0=0x{enq[5]:08X}")
+        if se and pe:
+            tok = pe[8]
+            print(f"  [+{qpc_to_ms(se[0]-t0, freq):7.3f} ms] s(tok={tok}) W4 body start slot={se[3]&0xFFFF} hd_q=0x{se[4]:08X} job_idx={se[5]} img={se[6]}")
+            print(f"  [+{qpc_to_ms(pe[0]-t0, freq):7.3f} ms] P(tok={tok}) W4 pub slot={pe[3]&0xFFFF} cmd_ea=0x{pe[4]:08X} hd_q=0x{pe[5]:08X} job_idx={pe[6]}")
+            print(f"  [+{qpc_to_ms(w_t-t0, freq):7.3f} ms] w(seq={ep['seqs'][-1]}) covering PUT ea=0x{ep['we'][3]:08X} len=0x{ep['we'][4]:X}")
+            if ee:
+                print(f"  [+{qpc_to_ms(ee[0]-t0, freq):7.3f} ms] e(tok={tok}) W4 body return (body WALL={qpc_to_ms(ee[0]-se[0], freq):.3f} ms)")
+            if je:
+                print(f"  [+{qpc_to_ms(je[0]-t0, freq):7.3f} ms] J(tok={tok}) W4 job retire hd_q=0x{je[4]:08X} job_idx={je[5]}")
+            # Show committed w5->w4 'c' releases in [k0 .. se[0]]
+            if se[0] > k0:
+                c_in = [e for e in c_evs if k0 <= e[0] <= se[0] and (e[3] & 0xFFFF) == 4]
+                if c_in:
+                    for ce in c_in:
+                        sw = (ce[3] >> 16) & 0xFF
+                        w5_s = tok_res["s_by_tok"].get(ce[8])
+                        w5_e = tok_res["e_by_tok"].get(ce[8])
+                        w5_txt = (
+                            f"body_tok={ce[8]} (s=+{qpc_to_ms(w5_s[0]-t0, freq):.3f}ms, dur={qpc_to_ms(w5_e[0]-w5_s[0], freq):.3f}ms, job_idx={w5_s[5]})"
+                            if (w5_s and w5_e) else f"body_tok={ce[8]}"
+                        )
+                        print(f"  [+{qpc_to_ms(ce[0]-t0, freq):7.3f} ms] c(COMMITTED w{sw}->w4) dep_ea=0x{ce[4]:08X} rdy={ce[5]} from {w5_txt} -> W4 's' +{qpc_to_ms(se[0]-ce[0], freq):.3f} ms later")
+                else:
+                    print("  [   UNKNOWN ] No committed 'c' (->w4) inside [first_k .. 's']; checking W4 dispatches/PPU K:")
+                    for de in D_evs:
+                        if k0 <= de[0] <= se[0] and de[3] == 4:
+                            print(f"    [+{qpc_to_ms(de[0]-t0, freq):7.3f} ms] D(dispatch w4) rdy={de[4]}")
+                    for ke_ppu in K_evs:
+                        if k0 <= ke_ppu[0] <= se[0] and ke_ppu[3] == 4:
+                            print(f"    [+{qpc_to_ms(ke_ppu[0]-t0, freq):7.3f} ms] K(PPU->w4) val={ke_ppu[4]} old_r={ke_ppu[5]}")
         else:
-            print("  [   UNKNOWN ] E(w4): missing or pre-window")
-        if acq:
-            spu = acq[3] & 0xFF
-            print(f"  [+{qpc_to_ms(acq[0]-t0, freq):7.3f} ms] A(w{ch['w4_wid']},q{ch['w4_q']},slot={ch['w4_slot']},gen={ch['w4_gen']}) on spu={spu}")
-        if pe:
-            print(f"  [+{qpc_to_ms(pe[0]-t0, freq):7.3f} ms] P(w{ch['w4_wid']},tid={pe[1]}) cmd_slot_ea=0x{pe[4]:08X}")
-        if je:
-            print(f"  [+{qpc_to_ms(je[0]-t0, freq):7.3f} ms] J(w{ch['w4_wid']},tid={je[1]}) hd_q=0x{je[4]:08X} job_idx={je[5]} dep0=0x{je[6]:08X}")
-        print(f"  [+{qpc_to_ms(we[0]-t0, freq):7.3f} ms] w(seq={ch['seq']},tid={we[1]}) covering PUT ea=0x{we[3]:08X} len=0x{we[4]:X}")
-
-        # Show SPURS / WWS activity during [ke[0] - 1ms .. we[0]]
-        win_lo = min(ke[0], enq[0] if enq else ke[0]) - int(0.001 * freq)
-        win_hi = we[0]
-        rel = []
-        for e in K_evs:
-            if win_lo <= e[0] <= win_hi and e[3] in (1, 4, 5, 6):
-                rel.append((e[0], f"K(PPU->w{e[3]}) val={e[4]} old_r={e[5]} busy={e[6]}"))
-        for e in d_evs:
-            if win_lo <= e[0] <= win_hi:
-                oc = (e[5] >> 16) & 0xFFFF
-                tw = (e[5] >> 8) & 0xFF
-                rv = e[5] & 0xFF
-                sw = (e[3] >> 16) & 0xFF
-                if oc == 1 and rv != 0 and tw in (1, 4, 5, 6):
-                    rel.append((e[0], f"d(w{sw}->w{tw}) dep=0x{e[4]:08X} 1->0 rdy={rv}"))
-        for e in R_evs:
-            if win_lo <= e[0] <= win_hi and (e[3] & 0xFFFF) in (4, 5, 6):
-                sw = (e[3] >> 16) & 0xFF
-                tw = e[3] & 0xFFFF
-                rel.append((e[0], f"R(w{sw}->w{tw}) val={e[4]} lr=0x{e[6]:X}"))
-        for e in D_evs:
-            if win_lo <= e[0] <= win_hi and e[3] in (4, 5, 6):
-                rel.append((e[0], f"D(dispatch w{e[3]}) rdy={e[4]}"))
-        rel.sort(key=lambda x: x[0])
-        if rel:
-            print(f"  Upstream triggers in [min(k,E)-1ms .. w] ({len(rel)} total, showing up to 25):")
-            for q, txt in rel[:25]:
-                print(f"    [+{qpc_to_ms(q-t0, freq):7.3f} ms] {txt}")
-
-    # Pick top longest waits (with matched E)
-    top_waits = sorted([x for x in w4_chains if x["ci"] >= 0], key=lambda x: -x["wait_ms"])
-    for idx, ch in enumerate(top_waits[:show_chains]):
-        dump_chain(f"LONGEST WAIT #{idx+1}", ch)
+            print("  [   UNKNOWN ] No verified direct 'P'/'s' body token for this covering PUT")
 
     return 0
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser(description="Analyze GT5P_CHAIN_REC CSV traces")
+    ap = argparse.ArgumentParser(description="Analyze GT5P_CHAIN_REC CSV traces (v1 & v2)")
     ap.add_argument("csv", type=Path)
     ap.add_argument("--chains", type=int, default=3)
+    ap.add_argument("--preflight", action="store_true", help="Exit non-zero if any direct P identity/token invariant fails")
     args = ap.parse_args()
-    return analyze(args.csv, show_chains=args.chains)
+    return analyze(args.csv, show_chains=args.chains, preflight=args.preflight)
 
 
 if __name__ == "__main__":

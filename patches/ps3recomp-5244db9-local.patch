@@ -65573,10 +65573,10 @@ index 00000000..60ee5fe0
 +#endif
 +#endif
 diff --git a/runtime/spu/spu_coherency.c b/runtime/spu/spu_coherency.c
-index 7ac619f3..275678f3 100644
+index 7ac619f3..3c5f27cf 100644
 --- a/runtime/spu/spu_coherency.c
 +++ b/runtime/spu/spu_coherency.c
-@@ -1,219 +1,459 @@
+@@ -1,219 +1,476 @@
 -/*
 - * ps3recomp - PPU <-> SPU lock-line coherence
 - *
@@ -66198,6 +66198,23 @@ index 7ac619f3..275678f3 100644
 +    s_wl_line[s_wl_n] = line; s_wl_fn[s_wl_n] = fn;
 +    s_wl_n = s_wl_n + 1;
 +}
++void spu_coh_unwatch_line(uint32_t line, void (*fn)(uint32_t))
++{
++    line &= ~127u;
++    int n = s_wl_n;
++    for (int i = 0; i < n; i++) {
++        if (s_wl_line[i] == line && s_wl_fn[i] == fn) {
++            for (int j = i + 1; j < n; j++) {
++                s_wl_line[j - 1] = s_wl_line[j];
++                s_wl_fn[j - 1] = s_wl_fn[j];
++            }
++            s_wl_line[n - 1] = 0;
++            s_wl_fn[n - 1] = 0;
++            s_wl_n = n - 1;
++            return;
++        }
++    }
++}
 +static inline void wl_note(uint32_t line)
 +{
 +    for (int i = 0; i < s_wl_n; i++) if (s_wl_line[i] == line && s_wl_fn[i]) s_wl_fn[i](line);
@@ -66256,10 +66273,10 @@ index 7ac619f3..275678f3 100644
 +}
 +#endif
 diff --git a/runtime/spu/spu_coherency.h b/runtime/spu/spu_coherency.h
-index ca76ccd1..2d9d9380 100644
+index ca76ccd1..b85f681e 100644
 --- a/runtime/spu/spu_coherency.h
 +++ b/runtime/spu/spu_coherency.h
-@@ -1,81 +1,94 @@
+@@ -1,81 +1,96 @@
 -/*
 - * ps3recomp - PPU <-> SPU lock-line coherence
 - *
@@ -66402,8 +66419,10 @@ index ca76ccd1..2d9d9380 100644
 +void spu_coh_notify_write(uint32_t ea);
 +/* Call fn(line) after every write to a 128-byte line that reaches the
 + * notify functions (PPU coherent stores, PUTLLC commits, DMA PUTs), under
-+ * the lock-line lock: fn must be short. Up to 8 lines. */
++ * the lock-line lock: fn must be short. Up to 24 lines. Unregister with
++ * spu_coh_unwatch_line under the lock-line lock when done. */
 +void spu_coh_watch_line(uint32_t line, void (*fn)(uint32_t line));
++void spu_coh_unwatch_line(uint32_t line, void (*fn)(uint32_t line));
 +/* Remove a context from the reserving set. MUST be called before a
 + * transient (stack-allocated) spu_context goes out of scope. */
 +void spu_coh_unregister(spu_context* ctx);

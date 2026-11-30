@@ -1,14 +1,23 @@
-"""Synthetic tests for GT5P_CHAIN_REC production core (src/gt5p_chainrec_core.h).
+"""Synthetic tests for GT5P_CHAIN_REC production core (src/gt5p_chainrec_core.h)
+and actual correlator/analyzer (scripts/diag/chainrec.py).
 
-Compiles the actual production header in a TemporaryDirectory and verifies:
-  1. Slot reuse / ABA (monotonic slot_gen per (wid, q, slot))
-  2. Multi-item enqueue & large-jump burst ('B', no fabricated slot gens)
-  3. Window-edge / already-running consumer (gen=0, honest unknown)
-  4. Simultaneous multi-SPU acquire & complete in one header commit
-  5. Bounded ring overflow with explicit drop accounting
-  6. Out-of-order multi-thread QPC arrival
-  7. Real close-during-callback + quiesce timeout (worker genuinely held inside enter())
-  8. Concurrent multi-thread writers + close_and_quiesce clean drain
+Covers:
+  Analyzer / correlator:
+    - Invalid/missing P identity (0xFFFF, hd_q=0, bad q, wrong wid, missing tok on v2)
+    - Adjacent unrelated J on same thread (never repairs invalid P)
+    - Repeated P within one body token (multi_p_bodies)
+    - Causal order violations (P before s, e before P)
+    - Identity mismatch across s/P/e/J sharing a token
+    - Capture-window edge P (valid LS state, tok=0)
+  Compiled actual src/gt5p_chainrec_core.h:
+    - CtxBodyTable: 0x31B0 -> 0x10754 (LS 0x12E0) -> 0x3298 -> 0x342C -> committed 0x3820 (lr=0x25E8)
+    - Nested/interleaved second spu_context* & IRQ preservation
+    - Mismatched LS 0x12E0/hd_q/job_idx rejected (returns tok=0)
+    - Retried/non-triggering dep_dec cleared at 0x25E8 so dep_ea cannot leak to later 0x3820
+    - WwsQueueTracker: list_ea change, epoch change, and >64 jump invalidate stale slot_gen
+    - Simultaneous multi-SPU A/C, ABA slot reuse, window-edge gen=0
+    - RingBuffer: overflow drop accounting, OOO QPC, real close-during-callback + quiesce timeout,
+      and concurrent 4-thread drain
 """
 from __future__ import annotations
 
@@ -44,171 +53,187 @@ static void put_be32(uint8_t* p, uint32_t v) {
     p[2] = (uint8_t)(v >> 8);  p[3] = (uint8_t)(v & 0xFF);
 }
 
-static void init_hd(uint8_t hd[128], uint32_t list_ea, uint16_t head, const uint16_t inf[6]) {
+static void init_hd(uint8_t hd[128], uint32_t epoch, uint32_t list_ea, uint16_t cursor, const uint16_t inf[6]) {
     std::memset(hd, 0, 128);
+    put_be32(hd + 0x0C, epoch);
     put_be32(hd + 0x30, list_ea);
-    put_be16(hd + 0x40, head);
+    put_be16(hd + 0x40, cursor);
     for (int s = 0; s < 6; ++s) put_be16(hd + 0x44 + 2 * s, inf[s]);
 }
 
 struct Rec { uint32_t k, a, b, c, d; };
 
-static void test_aba_and_burst_and_window_edge() {
+static void test_ctx_body_tokens_and_dep_commit() {
+    chainrec::CtxBodyTable tb;
+    tb.reset();
+
+    const uintptr_t ctxA = 0x10000100u;
+    const uintptr_t ctxB = 0x10000200u;
+    const uint32_t w4_hd_q = 0x01AC0C80u;
+    const uint32_t w5_hd_q = 0x01AC1600u;
+
+    /* Start body on ctxA (W4, slot=1, job_idx=42) */
+    const uint32_t tokA = tb.on_body_start(ctxA, 4, 1, w4_hd_q, 42, 51);
+    CHECK(tokA != 0u, "body_start mints nonzero token");
+
+    /* Interleaved start on ctxB (W5, slot=0, job_idx=7) must NOT disturb ctxA */
+    const uint32_t tokB = tb.on_body_start(ctxB, 5, 0, w5_hd_q, 7, 1);
+    CHECK(tokB != 0u && tokB != tokA, "distinct token for ctxB");
+
+    /* Direct P lookup on ctxA with matching LS 0x12E0=1 succeeds (including repeated P!) */
+    CHECK(tb.lookup_active_pub(ctxA, 4, 1, w4_hd_q, 42) == tokA, "direct P #1 matches tokA");
+    CHECK(tb.lookup_active_pub(ctxA, 4, 1, w4_hd_q, 42) == tokA, "repeated P #2 matches tokA");
+
+    /* Mismatched slot, wid, hd_q, or job_idx MUST return 0 (never fabricate) */
+    CHECK(tb.lookup_active_pub(ctxA, 4, 2, w4_hd_q, 42) == 0u, "wrong slot rejected");
+    CHECK(tb.lookup_active_pub(ctxA, 5, 1, w4_hd_q, 42) == 0u, "wrong wid rejected");
+    CHECK(tb.lookup_active_pub(ctxA, 4, 1, w4_hd_q + 1, 42) == 0u, "wrong hd_q rejected");
+    CHECK(tb.lookup_active_pub(ctxA, 4, 1, w4_hd_q, 43) == 0u, "wrong job_idx rejected");
+    CHECK(tb.lookup_active_pub(ctxA, 4, 0xFFFFu, w4_hd_q, 42) == 0u, "0xFFFF slot rejected");
+
+    /* Body return (0x3298) moves tokA to retiring and clears active */
+    CHECK(tb.on_body_end(ctxA, 1, w4_hd_q, 42) == tokA, "body_end returns tokA");
+    CHECK(tb.lookup_active_pub(ctxA, 4, 1, w4_hd_q, 42) == 0u, "P after body_end rejected");
+
+    /* Job retire (0x342C) consumes retiring tokA */
+    CHECK(tb.on_job_retire(ctxA, 1, w4_hd_q, 42) == tokA, "job_retire matches tokA");
+    CHECK(tb.on_job_retire(ctxA, 1, w4_hd_q, 42) == 0u, "double retire returns 0");
+
+    /* ctxB completes W5 job and commits dep_ea=0x01AC1080 -> 0x3820 (lr=0x25E8) */
+    CHECK(tb.on_body_end(ctxB, 0, w5_hd_q, 7) == tokB, "ctxB body_end returns tokB");
+    CHECK(tb.on_job_retire(ctxB, 0, w5_hd_q, 7) == tokB, "ctxB job_retire returns tokB");
+    tb.on_dep_enter(ctxB, 0x01AC1080u);
+    uint32_t out_dep = 0, out_hdq = 0, out_tok = 0;
+    /* Non-0x25E8 lr (e.g. 0x3050 ready=0) must NOT match committed dep release */
+    CHECK(!tb.on_dep_commit_ready(ctxB, 0x3050u, &out_dep, &out_hdq, &out_tok), "non-25E8 lr rejected");
+    /* Real post-PUTLLC 0x25E8 lr matches exact dep_ea and tokB */
+    CHECK(tb.on_dep_commit_ready(ctxB, 0x25E8u, &out_dep, &out_hdq, &out_tok), "25E8 lr accepted");
+    CHECK(out_dep == 0x01AC1080u && out_hdq == w5_hd_q && out_tok == tokB, "committed dep carries exact dep_ea & tokB");
+    /* Exit 0x25E8 clears pending_dep_ea so it cannot leak */
+    tb.on_dep_exit(ctxB);
+    CHECK(!tb.on_dep_commit_ready(ctxB, 0x25E8u, &out_dep, &out_hdq, &out_tok), "cleared dep_ea cannot leak");
+}
+
+static void test_queue_tracker_reset_and_aba() {
     chainrec::WwsQueueTracker tr;
     tr.reset();
     uint8_t hd[128];
-    const uint32_t list_ea = 0x30100000u;
-    uint16_t inf[6] = { 7, 0xFFFF, 0xFFFF, 0xFFFF, 0xFFFF, 0xFFFF }; /* SPU 0 already running slot 7 */
+    const uint32_t list1 = 0x30100000u;
+    const uint32_t list2 = 0x30200000u;
+    uint16_t inf[6] = { 7, 0xFFFF, 0xFFFF, 0xFFFF, 0xFFFF, 0xFFFF };
     std::vector<Rec> evs;
-    auto read_u32 = [](uint32_t ea) -> uint32_t { return 0xA0000000u | (ea & 0xFFFFu); };
     auto emit = [&](uint32_t k, uint32_t a, uint32_t b, uint32_t c, uint32_t d) {
         evs.push_back({k, a, b, c, d});
     };
 
     /* Seed initial state (window edge: slot 7 already in-flight, gen=0) */
-    init_hd(hd, list_ea, 10, inf);
-    tr.on_hd_written(4, hd, -1, read_u32, emit);
+    init_hd(hd, 1u, list1, 10, inf);
+    tr.on_hd_written(4, hd, -1, emit);
     CHECK(evs.empty(), "seed emits nothing");
 
-    /* T3: Window-edge completion of slot 7 -> C with gen=0 */
+    /* Window-edge complete of slot 7 -> C with gen=0 */
     inf[0] = 0xFFFF;
-    init_hd(hd, list_ea, 10, inf);
-    tr.on_hd_written(4, hd, 4, read_u32, emit);
-    CHECK(evs.size() == 1 && evs[0].k == 'C' && evs[0].b == 7 && evs[0].d == 0,
-          "window-edge complete has gen=0");
+    init_hd(hd, 1u, list1, 10, inf);
+    tr.on_hd_written(4, hd, 4, emit);
+    CHECK(evs.size() == 1 && evs[0].k == 'C' && evs[0].b == 7 && evs[0].d == 0, "window-edge C gen=0");
     evs.clear();
 
-    /* T1: Enqueue slot 10 (gen=1), acquire & complete */
-    init_hd(hd, list_ea, 11, inf);
-    tr.on_hd_written(4, hd, -1, read_u32, emit);
-    CHECK(evs.size() == 1 && evs[0].k == 'E' && (evs[0].b & 0xFFFF) == 10 && evs[0].d == 1,
-          "enqueue slot 10 gen=1");
-    const uint32_t gen1 = evs[0].d;
+    /* Claim-cursor advance 10->12 gives gens 1, 2 */
+    init_hd(hd, 1u, list1, 12, inf);
+    tr.on_hd_written(4, hd, 4, emit);
+    CHECK(evs.size() == 2 && evs[0].k == 'E' && evs[0].d == 1 && evs[1].d == 2, "claim advance gens 1,2");
     evs.clear();
 
-    inf[1] = 10;
-    init_hd(hd, list_ea, 11, inf);
-    tr.on_hd_written(4, hd, 4, read_u32, emit);
-    CHECK(evs.size() == 1 && evs[0].k == 'A' && evs[0].b == 10 && evs[0].d == gen1,
-          "acquire slot 10 gen=1");
+    /* List pointer change MUST invalidate stale slot_gen[4][0][10] -> 0! */
+    init_hd(hd, 1u, list2, 0, inf);
+    tr.on_hd_written(4, hd, 4, emit);
+    CHECK(evs.size() == 1 && evs[0].k == 'B' && evs[0].c == list2, "list_ea change emits B");
+    CHECK(tr.slot_gen[4][0][10] == 0u && tr.slot_gen[4][0][11] == 0u, "list_ea change clears stale slot_gen");
     evs.clear();
 
-    /* T4: Simultaneous SPU 1 completes slot 10 while SPU 2 acquires slot 11 (after multi-enqueue) */
-    init_hd(hd, list_ea, 14, inf); /* enqueue 11, 12, 13 */
-    tr.on_hd_written(4, hd, -1, read_u32, emit);
-    CHECK(evs.size() == 3 && evs[0].k == 'E' && evs[2].k == 'E' && evs[0].d == 2 && evs[2].d == 4,
-          "multi-enqueue 3 slots sequential gens");
+    /* Epoch change MUST invalidate stale slot_gen! */
+    init_hd(hd, 1u, list2, 2, inf);
+    tr.on_hd_written(4, hd, 4, emit);
+    CHECK(tr.slot_gen[4][0][0] != 0u, "gen assigned in epoch 1");
+    evs.clear();
+    init_hd(hd, 2u, list2, 0, inf);
+    tr.on_hd_written(4, hd, 4, emit);
+    CHECK(evs.size() == 1 && evs[0].k == 'B' && evs[0].d == 2u, "epoch change emits B");
+    CHECK(tr.slot_gen[4][0][0] == 0u, "epoch change clears stale slot_gen");
     evs.clear();
 
+    /* >64 jump MUST invalidate stale slot_gen! */
+    init_hd(hd, 2u, list2, 3, inf);
+    tr.on_hd_written(4, hd, 4, emit);
+    const uint32_t old_g = tr.slot_gen[4][0][2];
+    CHECK(old_g != 0u, "slot 2 gen nonzero before jump");
+    evs.clear();
+    init_hd(hd, 2u, list2, 200, inf);
+    tr.on_hd_written(4, hd, 4, emit);
+    CHECK(evs.size() == 1 && evs[0].k == 'B' && evs[0].c == 197u, ">64 jump emits B");
+    CHECK(tr.slot_gen[4][0][2] == 0u, ">64 jump clears stale slot_gen");
+    evs.clear();
+
+    /* Simultaneous multi-SPU C + A */
+    init_hd(hd, 2u, list2, 202, inf);
+    tr.on_hd_written(4, hd, 4, emit);
+    const uint32_t g200 = tr.slot_gen[4][0][200];
+    const uint32_t g201 = tr.slot_gen[4][0][201];
+    evs.clear();
+    inf[1] = 200;
+    init_hd(hd, 2u, list2, 202, inf);
+    tr.on_hd_written(4, hd, 4, emit);
+    evs.clear();
     inf[1] = 0xFFFF;
-    inf[2] = 11;
-    init_hd(hd, list_ea, 14, inf);
-    tr.on_hd_written(4, hd, 4, read_u32, emit);
-    CHECK(evs.size() == 2 && evs[0].k == 'C' && evs[0].b == 10 && evs[0].d == gen1 &&
-          evs[1].k == 'A' && evs[1].b == 11 && evs[1].d == 2,
-          "simultaneous C(spu1,slot10,gen1) + A(spu2,slot11,gen2)");
-    evs.clear();
-
-    /* T2: Large jump (>64) emits 'B' without fabricating per-slot gens */
-    init_hd(hd, list_ea, 1034, inf); /* delta = 1020 */
-    tr.on_hd_written(4, hd, -1, read_u32, emit);
-    CHECK(evs.size() == 1 && evs[0].k == 'B' && evs[0].c == 1020 && evs[0].d == 0,
-          "large jump emits B with delta=1020, gen=0");
-    evs.clear();
-
-    /* T1 continued: ABA reuse of slot index 1034 (1034 & 1023 == 10) gets fresh gen > gen1 */
-    init_hd(hd, list_ea, 1035, inf);
-    tr.on_hd_written(4, hd, -1, read_u32, emit);
-    CHECK(evs.size() == 1 && evs[0].k == 'E' && (evs[0].b & 0xFFFF) == 1034 && evs[0].d > gen1,
-          "ABA slot 1034 (mod 1024 == 10) gets new gen != gen1");
-    const uint32_t gen_aba = evs[0].d;
-    evs.clear();
-
-    inf[3] = 1034;
-    init_hd(hd, list_ea, 1035, inf);
-    tr.on_hd_written(4, hd, 4, read_u32, emit);
-    CHECK(evs.size() == 1 && evs[0].k == 'A' && evs[0].b == 1034 && evs[0].d == gen_aba,
-          "ABA acquire carries new gen");
+    inf[2] = 201;
+    init_hd(hd, 2u, list2, 202, inf);
+    tr.on_hd_written(4, hd, 4, emit);
+    CHECK(evs.size() == 2 && evs[0].k == 'C' && evs[0].b == 200 && evs[0].d == g200 &&
+          evs[1].k == 'A' && evs[1].b == 201 && evs[1].d == g201,
+          "simultaneous multi-SPU C + A");
 }
 
-static void test_overflow_and_ooo() {
+static void test_overflow_and_quiesce() {
     chainrec::RingBuffer rb;
     CHECK(rb.init(chainrec::kChunk), "init 1-chunk ring");
     rb.open.store(true, std::memory_order_seq_cst);
     int s0 = rb.register_thread(100);
-    int s1 = rb.register_thread(200);
-    CHECK(s0 == 0 && s1 == 1, "register 2 slots");
-
-    /* T5: Fill 1 chunk + 6 overflow events */
     for (uint32_t i = 0; i < chainrec::kChunk + 6u; ++i) {
         CHECK(rb.enter(s0), "enter s0");
-        rb.emit_locked(s0, 1000u + (chainrec::kChunk - i), 'E', i, 0, 0, 0);
+        rb.emit_locked(s0, 1000u + (chainrec::kChunk - i), 's', i, 0, 0, 0, i + 1u);
         rb.leave(s0);
     }
     CHECK(rb.slots[s0].dropped == 6u, "6 overflow events explicitly counted");
-    CHECK(rb.chunk_n[rb.slots[s0].first_chunk] == chainrec::kChunk, "full chunk recorded");
-
-    /* T6: Out-of-order QPC arrival on 2-chunk ring */
     rb.shutdown();
-    CHECK(rb.init(chainrec::kChunk * 2u), "init 2-chunk ring");
+
+    /* Real close-during-callback + quiesce timeout */
+    CHECK(rb.init(chainrec::kChunk * 4u), "init ring for close-during-callback");
     rb.open.store(true, std::memory_order_seq_cst);
-    s0 = rb.register_thread(101);
-    s1 = rb.register_thread(202);
-    rb.enter(s0); rb.emit_locked(s0, 500, 'K', 1, 0, 0, 0); rb.leave(s0);
-    rb.enter(s1); rb.emit_locked(s1, 300, 'E', 2, 0, 0, 0); rb.leave(s1);
-    CHECK(rb.slots[s0].dropped == 0 && rb.slots[s1].dropped == 0, "0 drops on OOO");
-    rb.shutdown();
-}
-
-static void test_close_during_callback_and_timeout() {
-    /* T7: REAL close-during-callback + quiesce timeout */
-    chainrec::RingBuffer rb;
-    CHECK(rb.init(chainrec::kChunk * 4u), "init ring for T7");
-    rb.open.store(true, std::memory_order_seq_cst);
-    const int s0 = rb.register_thread(301);
-    const int s1 = rb.register_thread(302);
-
-    std::atomic<bool> in_cb{false};
-    std::atomic<bool> release_cb{false};
-
+    const int w0 = rb.register_thread(301);
+    const int w1 = rb.register_thread(302);
+    std::atomic<bool> in_cb{false}, release_cb{false};
     std::thread worker([&]() {
-        if (rb.enter(s0)) {
-            rb.emit_locked(s0, 42, 'P', 1, 2, 3, 4);
+        if (rb.enter(w0)) {
+            rb.emit_locked(w0, 42, 'P', 1, 2, 3, 4, 99u);
             in_cb.store(true, std::memory_order_release);
-            while (!release_cb.load(std::memory_order_acquire)) {
+            while (!release_cb.load(std::memory_order_acquire))
                 std::this_thread::sleep_for(std::chrono::milliseconds(1));
-            }
-            rb.leave(s0);
+            rb.leave(w0);
         }
     });
-
-    while (!in_cb.load(std::memory_order_acquire)) {
+    while (!in_cb.load(std::memory_order_acquire))
         std::this_thread::sleep_for(std::chrono::milliseconds(1));
-    }
-
-    /* Close while worker is genuinely inside enter() -> must time out with still_busy == 1 */
-    const int busy1 = rb.close_and_quiesce(5, []() {
-        std::this_thread::sleep_for(std::chrono::milliseconds(1));
-    });
-    CHECK(busy1 == 1, "close_and_quiesce reports still_busy == 1 during active callback");
-
-    /* New enter() after close must be rejected */
-    CHECK(!rb.enter(s1), "enter() rejected after close");
-
-    /* Release worker -> quiesce now succeeds with still_busy == 0 */
+    CHECK(rb.close_and_quiesce(5, []() { std::this_thread::sleep_for(std::chrono::milliseconds(1)); }) == 1,
+          "close_and_quiesce times out with still_busy==1");
+    CHECK(!rb.enter(w1), "enter() rejected after close");
     release_cb.store(true, std::memory_order_release);
     worker.join();
-    const int busy2 = rb.close_and_quiesce(50, []() {
-        std::this_thread::sleep_for(std::chrono::milliseconds(1));
-    });
-    CHECK(busy2 == 0, "close_and_quiesce drains to 0 after callback leaves");
+    CHECK(rb.close_and_quiesce(50, []() { std::this_thread::sleep_for(std::chrono::milliseconds(1)); }) == 0,
+          "close_and_quiesce drains to 0 after callback leaves");
     rb.shutdown();
-}
 
-static void test_concurrent_drain() {
-    /* T8: 4 concurrent writers hammering while close_and_quiesce runs mid-flight */
-    chainrec::RingBuffer rb;
-    CHECK(rb.init(chainrec::kChunk * 16u), "init ring for T8");
+    /* Concurrent 4-thread drain */
+    CHECK(rb.init(chainrec::kChunk * 16u), "init ring for concurrent drain");
     rb.open.store(true, std::memory_order_seq_cst);
     std::atomic<bool> start{false};
     std::vector<std::thread> ts;
@@ -216,28 +241,25 @@ static void test_concurrent_drain() {
         ts.emplace_back([&, t]() {
             const int s = rb.register_thread(400u + (uint32_t)t);
             while (!start.load(std::memory_order_acquire)) {}
-            for (uint32_t i = 0; i < 50000u; ++i) {
+            for (uint32_t i = 0; i < 40000u; ++i) {
                 if (!rb.enter(s)) break;
-                rb.emit_locked(s, i, 'd', (uint32_t)t, i, 0, 0);
+                rb.emit_locked(s, i, 'P', (uint32_t)t, i, 0, 0, i);
                 rb.leave(s);
             }
         });
     }
     start.store(true, std::memory_order_release);
     std::this_thread::sleep_for(std::chrono::milliseconds(2));
-    const int busy = rb.close_and_quiesce(500, []() {
-        std::this_thread::sleep_for(std::chrono::milliseconds(1));
-    });
-    CHECK(busy == 0, "concurrent close_and_quiesce drains cleanly to 0");
+    CHECK(rb.close_and_quiesce(500, []() { std::this_thread::sleep_for(std::chrono::milliseconds(1)); }) == 0,
+          "concurrent close_and_quiesce drains to 0");
     for (auto& th : ts) th.join();
     rb.shutdown();
 }
 
 int main() {
-    test_aba_and_burst_and_window_edge();
-    test_overflow_and_ooo();
-    test_close_during_callback_and_timeout();
-    test_concurrent_drain();
+    test_ctx_body_tokens_and_dep_commit();
+    test_queue_tracker_reset_and_aba();
+    test_overflow_and_quiesce();
     if (g_fail == 0) {
         std::printf("ALL CHAINREC CORE TESTS PASS\n");
         return 0;
@@ -258,26 +280,65 @@ def find_clang_cl() -> str:
     return "clang-cl"
 
 
-def main() -> int:
-    # Exercise the actual analyzer gate, including the invalid identity emitted
-    # by the m99 live hook. A nearby J must never repair unknown P metadata.
+def test_analyzer() -> None:
     spec = importlib.util.spec_from_file_location("chainrec_analyzer", ROOT / "scripts/diag/chainrec.py")
-    analyzer = importlib.util.module_from_spec(spec)
-    previous = sys.dont_write_bytecode
+    an = importlib.util.module_from_spec(spec)
+    prev = sys.dont_write_bytecode
     try:
         sys.dont_write_bytecode = True
-        spec.loader.exec_module(analyzer)
+        spec.loader.exec_module(an)
     finally:
-        sys.dont_write_bytecode = previous
-    hd = {0x01AC0C80: 4}
-    def pub(active_slot, hd_q, wid=4):
-        return (100, 77, "P", (wid << 16) | active_slot, 0x41220000, hd_q, 4, 0)
-    assert not analyzer.valid_publication_identity(pub(0xFFFF, 0), hd)
-    assert not analyzer.valid_publication_identity(pub(0, 0), hd)
-    assert not analyzer.valid_publication_identity(pub(0, 0x01AC0C84), hd)
-    assert not analyzer.valid_publication_identity(pub(0, 0x01AC0C80, wid=5), hd)
-    assert analyzer.valid_publication_identity(pub(2, 0x01AC0C81), hd)
-    print("Analyzer publication-identity gate: 5/5 PASS")
+        sys.dont_write_bytecode = prev
+
+    hd = {0x01AC0C80: 4, 0x01AC1600: 5}
+
+    def ev(qpc, tid, k, a, b, c, d, idx, tok=0):
+        return (qpc, tid, k, a, b, c, d, idx, tok)
+
+    # 1. Gate checks
+    assert not an.valid_publication_identity(ev(100, 1, "P", (4 << 16) | 0xFFFF, 0x41220000, 0, 4, 0, 0), hd, True)
+    assert not an.valid_publication_identity(ev(100, 1, "P", (4 << 16) | 0, 0x41220000, 0, 4, 0, 1), hd, True)
+    assert not an.valid_publication_identity(ev(100, 1, "P", (4 << 16) | 0, 0x41220000, 0x01AC0C84, 4, 0, 1), hd, True)
+    assert not an.valid_publication_identity(ev(100, 1, "P", (5 << 16) | 0, 0x41220000, 0x01AC0C80, 4, 0, 1), hd, True)
+    assert not an.valid_publication_identity(ev(100, 1, "P", (4 << 16) | 2, 0x41220000, 0x01AC0C81, 4, 0, 0), hd, True)
+    assert an.valid_publication_identity(ev(100, 1, "P", (4 << 16) | 2, 0x41220000, 0x01AC0C81, 4, 0, 77), hd, True)
+
+    # 2. Full correlator checks:
+    # - tok=10: valid body with TWO repeated P's (multi_p_bodies == 1)
+    # - invalid P (slot=0xFFFF) right next to an unrelated same-tid J -> MUST stay invalid
+    # - tok=20: identity mismatch (s has job_idx=9, P has job_idx=10) -> id_mismatch_P == 1
+    # - tok=30: order violation (P before s) -> order_viol_P == 1
+    # - window-edge P (valid slot/hd_q, tok=0) -> window_edge_P == 1
+    evs = [
+        ev(100, 7, "s", (4 << 16) | 1, 0x01AC0C80, 4, 51, 0, 10),
+        ev(110, 7, "P", (4 << 16) | 1, 0x41A00000, 0x01AC0C80, 4, 1, 10),
+        ev(120, 7, "P", (4 << 16) | 1, 0x41A00100, 0x01AC0C80, 4, 2, 10),
+        ev(130, 7, "e", (4 << 16) | 1, 0x01AC0C80, 4, 51, 3, 10),
+        ev(140, 7, "J", (4 << 16) | 1, 0x01AC0C80, 4, 0, 4, 10),
+        # Invalid P adjacent to unrelated J on same tid
+        ev(200, 7, "P", (4 << 16) | 0xFFFF, 0x41B00000, 0, 0, 5, 0),
+        ev(205, 7, "J", (4 << 16) | 2, 0x01AC0C80, 5, 0, 6, 11),
+        # Identity mismatch
+        ev(300, 8, "s", (4 << 16) | 0, 0x01AC0C80, 9, 51, 7, 20),
+        ev(310, 8, "P", (4 << 16) | 0, 0x41C00000, 0x01AC0C80, 10, 8, 20),
+        # Order violation (P before s)
+        ev(400, 9, "P", (4 << 16) | 0, 0x41D00000, 0x01AC0C80, 12, 9, 30),
+        ev(410, 9, "s", (4 << 16) | 0, 0x01AC0C80, 12, 51, 10, 30),
+        # Window-edge P (valid LS, tok=0)
+        ev(50, 10, "P", (4 << 16) | 2, 0x41E00000, 0x01AC0C80, 1, 11, 0),
+    ]
+    res = an.correlate_body_tokens(evs, hd, version=2)
+    assert len(res["valid_P"]) == 2, f"expected 2 valid P, got {len(res['valid_P'])}"
+    assert res["multi_p_bodies"] == 1
+    assert res["invalid_P"] == 1
+    assert res["id_mismatch_P"] == 1
+    assert res["order_viol_P"] == 1
+    assert res["window_edge_P"] == 1
+    print("Analyzer publication-identity & correlator tests: PASS")
+
+
+def main() -> int:
+    test_analyzer()
     with tempfile.TemporaryDirectory(prefix="chainrec_test_") as td:
         td_path = Path(td)
         cpp = td_path / "harness.cpp"

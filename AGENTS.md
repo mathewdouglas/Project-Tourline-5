@@ -147,6 +147,21 @@ See the newest coordinator audit in `docs/progress-gt5.md`; validate active-job 
 queue semantics and observer effect before optimizing. Core-buffer and analyzer-gate tests
 are in `scripts/test/chainrec.py`. No consumer bypass is authorized.
 
+**`GT5P_CHAIN_REC` v2 active-body token repair (2026-12-01).** Default OFF, 01.04 only
+(`src/gt5p_chainrec_core.h`, `src/gt5p_chainrec.cpp`, runtime `42884383` adding
+`spu_coh_unwatch_line` for disarm cleanup; fresh-apply raw byte identity `5/5 PASS`).
+Active body slot is LS `0x12E0` (set at `wwsjob 0x31B0`, moved to `0x12F0` after return at
+`0x3298`); `CtxBodyTable` (keyed by `spu_context*`) mints monotonic `tok` across `s/P/e/J`
+and links post-`PUTLLC` committed `1->0` dep releases (`c` at `0x3820` with `lr==0x25E8`,
+cleared at `0x25E8`). Scoped by default to `W4+W5` (`wid_mask=0x30`, 2 watched lines),
+zero arbitrary guest EA reads, explicit `slot_gen` invalidation on list/epoch/`>64` reset.
+`m100-preflight` (`400 ms` Monza, `build\gt5.exe` `73E69819...`): `PREFLIGHT: PASS`
+(`valid=11,379`, `INVALID=0`, `window_edge=4`, `id_mismatch=0`, `order_viol=0`, `dropped=0`,
+`0` W6 bails), `252/252` covering PUTs bound to verified W4 body tokens, `13/13` committed
+`W5->W4` dep releases (`0x01AC1080` / `0x01AC1400`) linked to exact completing `W5` body
+tokens. `W6->W5` item identity and W6 function-level costs remain unmeasured; matched
+unarmed control (`m100-unarmed`) keeps observer overhead unexcluded. See `progress-gt5.md`.
+
 **Release 0.3.4 (`v0.3.4`, 2026-11-30).** Tagged at `583714fc` (runtime `7cb1e775`, unified ZIP
 `9C0EB8DB...`, 5-route PGO `43C57300...` with `0` stale hashes). Ports `SPU_WRCH_INLINE=1` (`=0` old),
 `RSX_FRAME_COPY_EARLY=1`, `RSX_REPLAY_SPLIT=1`, `GT5P_FEW_CPUS=1`, and native scene-producer DMA/gather
