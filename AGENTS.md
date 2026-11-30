@@ -169,6 +169,14 @@ a measured 0.9-1.5 ms/frame saving. See the newest coordinator decision in
 no overlay bypass, reservation-check change or lock striping. The updated
 `lanecomp.py` includes omitted buckets in its denominator explicitly.
 
+**`SPU_MFC_FASTCOPY` copy-only screen — DROPPED (2026-12-01).** Disassembly of `build\gt5.exe`
+(`73E69819...`) confirmed `spu_mfc_blocking_xfer_fast + 0x390` and `spu_wrch + 0x790` call
+imported `VCRUNTIME140.dll!memcpy`. Inline SSE2 `16/32/48/64` B copy passed `native_scene_dma.py`
+(`=1`/`=0`), `PAGE_NOACCESS` guarded-page tests, and assembly check, but actual-path timing
+saved only `~0.94–1.04 ns/op` (`3.13 -> 2.09 ns` warm, `10.19 -> 9.25 ns` cold 16 MiB) —
+`~0.05 ms/frame` on W6 (`~0.20 ms/f` whole-process) because memory/cache latency dominates.
+Reverted cleanly (runtime stays `42884383`, patch/exe unchanged); no live campaign run.
+
 **W6 (`b0173BF00`) CPU cost classification (2026-12-01).** Monza `-Cpu` `m101-w6prof` vs unarmed
 `m101-w6ctrl` (`build\gt5.exe` `73E69819...` / matching `build\gt5.map`, all recorders/broad
 profilers OFF, `0` W6 native bails): W6 runs on one dedicated `spurs-lane` at `75.7–76.8%` of a

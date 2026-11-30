@@ -4,6 +4,20 @@ This log records measurements for the retail US disc build of Gran Turismo 5,
 separately from both GT5 Prologue targets. The working branch is `gt5`.
 Machine-specific dump and RPCS3 paths are in the ignored `AGENTS.local.md`.
 
+## 0.3.5 `SPU_MFC_FASTCOPY` copy-only screen — DROPPED (`perf/v0.3.5-draw-prep`, 2026-12-01)
+
+- **Exact binary disassembly verification (`build\gt5.exe` `73E69819...`):**
+  - `spu_mfc_blocking_xfer_fast + 0x390` (`0x144805515: callq 0x14e243390`) and `spu_wrch + 0x790` (`0x1447dcc92: callq 0x14e243390`) are both confirmed direct calls to imported `VCRUNTIME140.dll!memcpy`.
+- **Prototype & verification (reverted cleanly after screen; runtime stays at `42884383`, patch & `build\gt5.exe` unchanged):**
+  - Tested inline SSE2 exact `16/32/48/64`-byte `spu_mfc_copy_bytes()` (`SPU_MFC_FASTCOPY=1` opt-in, `=0` old CRT `memcpy`) at the dynamic-size GET/PUT sites in `spu_dma.h` (`mfc_do_transfer`) and `spu_channels.c` (`spu_mfc_blocking_xfer_fast`), preserving all existing guards, locks, pre/post reservation checks, `spu_overlay_note_get`, notifications, and IRQ semantics.
+  - **Assembly verified (`clang-cl /O2 /MD` + `llvm-objdump -d`):** `=1` lowered `16/32/48/64` to a 4-case jump table of pure `movups` loads/stores (zero CRT `memcpy` call); `=0` tail-called `VCRUNTIME140.dll!memcpy`.
+  - **Correctness verified:** `scripts/test/native_scene_dma.py` PASS on both `=1` and `=0` (`0x23340` 500 exact + 15 fb + 3 IRQ/tail; `0x1105C` 200 exact + 6 fb); `VirtualAlloc` + `PAGE_NOACCESS` guarded-page & pre-sentinel tests PASS across `1, 2, 4, 8, 16, 32, 48, 64, 80, 128, 256` bytes.
+- **Actual-path timing screen (16M runtime-sized ops, warmed CRT, interleaved OFF/ON/ON/OFF):**
+  - `warm_small` (16/32/48/64 B, 32 KB working set): `3.13 -> 2.09 ns/op` (`-1.04 ns/op`).
+  - `warm_mix` (75% small, 25% 128/256 B): `3.39 -> 2.41 ns/op` (`-0.98 ns/op`).
+  - `cold16M_small` (16 MiB random RAM -> LS): `10.19 -> 9.25 ns/op` (`-0.94 ns/op`).
+- **Decision (DROP — no live Monza/HSR campaign):** At `~1.0 ns/op` saved, even 100% hit rate on W6's `~40–50K` DMAs/frame is **`~0.04–0.05 ms CPU/frame`** on W6 (`~0.20 ms/frame` across the whole process). The sampled `memcpy` cost (`+0x390` / `+0x790`) is dominated by cache-miss/memory-transfer latency (~90% of `cold16M_small`), not CRT call overhead. Dropped cleanly with zero runtime/patch churn.
+
 ## 0.3.5 coordinator acceptance of v2 body identity (2026-12-01)
 
 - Source review confirms the active-slot distinction at WWS `0x31B0`/`0x3298`, and the post-successful-PUTLLC notification path through `0x3820` with LR `0x25E8`. The repaired body-token result is useful; the v1 full-chain claim remains withdrawn.
