@@ -291,7 +291,7 @@ def main() -> int:
         bat.write_text(
             '@echo off\n'
             'call "C:\\Program Files\\Microsoft Visual Studio\\2022\\Community\\VC\\Auxiliary\\Build\\vcvars64.bat" >nul\n'
-            f'"C:\\Program Files\\LLVM\\bin\\clang-cl.exe" /nologo /O2 /MD /W3 /D_CRT_SECURE_NO_WARNINGS '
+            f'"C:\\Program Files\\LLVM\\bin\\clang-cl.exe" /nologo /O2 /MD /W3 -msse4.1 -ffp-contract=off -fno-strict-aliasing /D_CRT_SECURE_NO_WARNINGS '
             f'"{cfile}" /Fe:"{exe}"\n',
             encoding="utf-8",
         )
