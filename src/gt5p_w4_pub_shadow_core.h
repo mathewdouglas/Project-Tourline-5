@@ -487,8 +487,8 @@ struct ShadowEngine {
             else stats.vtx_vram_or_unmapped.fetch_add(1, std::memory_order_relaxed);
             return;
         }
-        uint32_t cur = ea;
-        const uint32_t end = ea + len;
+        uint64_t cur = ea;
+        const uint64_t end = (uint64_t)ea + len;
         bool mismatch = false;
         uint32_t first_diff = 0;
         uint8_t snap_b = 0, live_b = 0;
@@ -498,7 +498,7 @@ struct ShadowEngine {
             uint32_t ei = v.first_ext;
             while (ei != kInvalidIdx) {
                 GeomExtent& e = exts[ei];
-                if (cur >= e.ea && cur < e.ea + e.len) {
+                if (cur >= e.ea && cur < (uint64_t)e.ea + e.len) {
                     hit = &e;
                     break;
                 }
@@ -509,8 +509,8 @@ struct ShadowEngine {
                 else stats.vtx_incomplete_spans.fetch_add(1, std::memory_order_relaxed);
                 return;
             }
-            const uint32_t avail = (hit->ea + hit->len) - cur;
-            const uint32_t step = (end - cur) < avail ? (end - cur) : avail;
+            const uint64_t avail = (uint64_t)hit->ea + hit->len - cur;
+            const uint32_t step = (uint32_t)((end - cur) < avail ? (end - cur) : avail);
             const uint8_t* snap = arena + hit->arena_off + (cur - hit->ea);
             const uint8_t* live = wb + (cur - ea);
 
@@ -638,7 +638,9 @@ struct ShadowEngine {
         }
         lock.unlock_shared(lock.ctx);
 
-        if (match_count == 1u) {
+        /* A covering in-progress publication can replace identical command bytes.
+         * Do not attribute the draw to an older completed candidate in that race. */
+        if (match_count == 1u && !saw_in_progress) {
             active_inv_idx = matched_idx;
             active_draw_seq++;
             invs[matched_idx].draw_match_count++;
@@ -653,7 +655,7 @@ struct ShadowEngine {
             } else {
                 stats.idx_vram_or_unmapped.fetch_add(1, std::memory_order_relaxed);
             }
-        } else if (match_count > 1u) {
+        } else if (match_count > 1u || (match_count != 0u && saw_in_progress)) {
             stats.draws_ambiguous_gen.fetch_add(1, std::memory_order_relaxed);
         } else if (saw_in_progress) {
             stats.draws_metadata_race.fetch_add(1, std::memory_order_relaxed);

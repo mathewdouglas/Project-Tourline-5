@@ -22,6 +22,10 @@ Edges are matched by thread and order, not by timestamp proximity: S3 -> the nex
 thread (fence value), R0 -> P0 -> P1 -> R1 on that thread, 'u' -> the next 'U' (command value).
 Unmatched or ambiguous edges are counted and listed, not dropped. Durations are wall time; the
 walker's busy time is CPU-bound work or preemption (thread CPU is not recorded per span).
+
+Exception: --w4-decomp selects the most recent preceding positive ready event for each W4
+dispatch by timestamp. This is a candidate association, not a recorded release/dispatch token
+or per-item dependency. Its ambiguity counters do not establish causal uniqueness.
 """
 import argparse, bisect, collections, hashlib, re, statistics, sys
 
@@ -34,7 +38,7 @@ ap.add_argument("--late", type=float, default=20.0, help="a late frame interval 
 ap.add_argument("--main-ring", type=lambda x: int(x, 0), default=0x1000000,
                 help="walker offsets below this are the main command ring (default 16 MB)")
 ap.add_argument("--w4-decomp", action="store_true",
-                help="decompose covered W4 IO>=16MB walker stalls into pre-release / dispatch / W4-exec / wake")
+                help="heuristic decomposition using the latest preceding ready event (not proven release identity)")
 a = ap.parse_args()
 
 err = open(a.err, errors="replace").read()
@@ -438,9 +442,10 @@ if a.w4_decomp and K:
                 dc[grp]["tot"] += ep["ms"]; dc[grp]["pre"] += pre; dc[grp]["dsp"] += dsp
                 dc[grp]["exec"] += ex_; dc[grp]["wake"] += wk_
                 dc[grp]["n_pre" if t_rel > t_park else "n_inf"] += 1
-    print("\nW4 covered stall decomposition (--w4-decomp; workload-level release edges, not per-item job IDs):")
+    print("\nW4 candidate stall decomposition (--w4-decomp; latest preceding ready event, NOT a proven release edge):")
+    print("  WARNING: no ready-to-dispatch token or per-item job ID; ambiguous=0 does not establish uniqueness.")
     print("  counts: " + ", ".join(f"{k}={v}" for k, v in sorted(dm.items())))
-    print("  unique W4 pass release sources: " + ", ".join(f"{k}={v}" for k, v in rel_src.most_common()))
+    print("  prior ready-event sources for unique W4 passes (candidates): " + ", ".join(f"{k}={v}" for k, v in rel_src.most_common()))
     for grp in ("all", "late", "ok"):
         n = max(1, dnc[grp]); t = dc[grp]
         print(f"  [{grp:4s} n={dnc[grp]:3d}] total={t['tot']/n:5.2f} ms/c | pre_rel={t['pre']/n:5.2f} ({t['n_pre']:.0f} eps) | "

@@ -98,7 +98,27 @@ int read_guest_checked(uint32_t ea, uint32_t len, uint8_t* dst) {
         (uint64_t)ea + len > 0xE0000000ull) {
         return 0;
     }
-    std::memcpy(dst, vm_base + ea, len);
+    const uint8_t* cur = vm_base + ea;
+    const uint8_t* end = cur + len;
+    while (cur < end) {
+        MEMORY_BASIC_INFORMATION mi{};
+        if (!VirtualQuery(cur, &mi, sizeof(mi)) || mi.State != MEM_COMMIT ||
+            (mi.Protect & (PAGE_NOACCESS | PAGE_GUARD))) return 0;
+        const DWORD access = mi.Protect & 0xFFu;
+        if (access != PAGE_READONLY && access != PAGE_READWRITE &&
+            access != PAGE_WRITECOPY && access != PAGE_EXECUTE_READ &&
+            access != PAGE_EXECUTE_READWRITE && access != PAGE_EXECUTE_WRITECOPY) return 0;
+        const uint8_t* next = (const uint8_t*)mi.BaseAddress + mi.RegionSize;
+        if (next <= cur) return 0;
+        cur = next < end ? next : end;
+    }
+    /* Mapping can change after VirtualQuery; decline a subsequent access fault. */
+    __try {
+        std::memcpy(dst, vm_base + ea, len);
+    } __except (GetExceptionCode() == EXCEPTION_ACCESS_VIOLATION ?
+                    EXCEPTION_EXECUTE_HANDLER : EXCEPTION_CONTINUE_SEARCH) {
+        return 0;
+    }
     return 1;
 }
 
@@ -254,6 +274,12 @@ DWORD WINAPI arm_thread(LPVOID) {
     const double quiesce_ms = (double)(qpc_now() - q_start) * s_qpc_ns_per_tick / 1e6;
     const double win_ms = (double)(q1 - q0) * s_qpc_ns_per_tick / 1e6;
 
+    if (still_busy != 0) {
+        /* Detailed report walks non-atomic invocation fields. A timeout is not
+         * quiescence, so retain the arena and skip both reporting and freeing. */
+        fprintf(stderr, "[w4-pub-shadow] INVALID incomplete window: quiesce timed out with %d busy slot(s); retaining arena, no detailed report\n", still_busy);
+        return 0;
+    }
     write_report(stderr, win_ms, quiesce_ms, still_busy);
     if (s_out_path[0]) {
         if (FILE* f = fopen(s_out_path, "w")) {
@@ -261,11 +287,7 @@ DWORD WINAPI arm_thread(LPVOID) {
             fclose(f);
         }
     }
-    if (still_busy == 0) {
-        s_eng.shutdown();
-    } else {
-        fprintf(stderr, "[w4-pub-shadow] quiesce timed out with %d busy slot(s); retaining arena to avoid UAF\n", still_busy);
-    }
+    s_eng.shutdown();
     return 0;
 }
 

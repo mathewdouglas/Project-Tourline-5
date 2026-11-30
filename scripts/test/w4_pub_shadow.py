@@ -13,6 +13,8 @@ Covers:
   8. Abort, nested re-entry, image change, invalid/wrapping extents
   9. Bounded arena exhaustion -> drops counted, earlier snapshots uncorrupted
  10. Concurrent 4-producer + 1-walker threads + disarm quiescence
+ 11. Pending replacement cannot match an older completed command generation
+ 12. Exact 4 GiB exclusive extent end is compared without uint32 wrap
 
 Uses TemporaryDirectory so all build/temp outputs self-clean in finally.
 """
@@ -426,6 +428,49 @@ static void test_concurrent_quiesce() {
                 (unsigned long long)eng.stats.draws_unmatched.load());
 }
 
+static void test_pending_replacement() {
+    ShadowEngine eng;
+    assert(eng.init(16, sim_resolve, sim_read, make_lock()));
+    ThreadInvState ts{};
+    uint8_t geom[128], cmd[64];
+    std::memset(geom, 0x43, sizeof(geom));
+    const uint32_t gi = kGuestBaseIO + 0xC0000u, ge = kGuestBaseEA + 0xC0000u;
+    const uint32_t ci = kGuestBaseIO + 0xD0000u, ce = kGuestBaseEA + 0xD0000u;
+    make_cmd_block(cmd, gi | 0x80000000u, gi + 64, 1);
+    eng.on_pub_enter(ts, 0x8000, 51, 1, 0x36000, ce, 64, 0, 0);
+    eng.on_geom_flush_begin(ts, 0x8000, 51, 1, 0x36000, ce, 64, 0, 0);
+    eng.on_put_before(ts, geom, ge, 128, 0); write_guest(ge, geom, 128); eng.on_put_done(ts);
+    eng.on_cmd_prep(ts);
+    eng.on_put_before(ts, cmd, ce, 64, 0); write_guest(ce, cmd, 64); eng.on_put_done(ts);
+    eng.on_pub_exit(ts);
+    /* Replacement may have made identical guest bytes visible before metadata completion. */
+    eng.on_pub_enter(ts, 0x8000, 51, 2, 0x36000, ce, 64, 0, 0);
+    eng.on_draw_begin(ci + 32, gi + 64, 0x11u, gi | 0x80000000u, 0, 8, 2, geom + 64);
+    assert(eng.stats.draws_matched_unique == 0 && eng.stats.draws_ambiguous_gen == 1);
+    eng.on_draw_end();
+    eng.on_pub_exit(ts);
+    eng.shutdown();
+    std::printf("  [PASS] 11. pending_replacement\n");
+}
+
+static void test_exact_address_limit() {
+    ShadowEngine eng;
+    assert(eng.init(16, sim_resolve, sim_read, make_lock()));
+    ThreadInvState ts{};
+    uint8_t geom[32]; std::memset(geom, 0x51, sizeof(geom));
+    eng.on_pub_enter(ts, 0x9000, 51, 1, 0x36000, 0, 0, 0, 0);
+    eng.on_geom_flush_begin(ts, 0x9000, 51, 1, 0x36000, 0, 0, 0, 0);
+    eng.on_put_before(ts, geom, 0xFFFFFFE0u, sizeof(geom), 0);
+    eng.compare_span(eng.invs[ts.inv_idx], 0xFFFFFFE0u, sizeof(geom), geom, false);
+    assert(eng.stats.vtx_eq_spans == 1 && eng.stats.vtx_eq_bytes == sizeof(geom));
+    geom[31] ^= 1;
+    eng.compare_span(eng.invs[ts.inv_idx], 0xFFFFFFE0u, sizeof(geom), geom, false);
+    assert(eng.stats.vtx_mismatch_spans == 1 && eng.mismatches[0].diff_off == 31);
+    eng.on_pub_exit(ts);
+    eng.shutdown();
+    std::printf("  [PASS] 12. exact_address_limit\n");
+}
+
 int main() {
     g_ram.assign(kGuestSize, 0);
     test_basic_and_repeated();
@@ -436,7 +481,9 @@ int main() {
     test_abort_nested_invalid();
     test_arena_exhaustion();
     test_concurrent_quiesce();
-    std::printf("ALL 10 W4_PUB_SHADOW TESTS PASSED\n");
+    test_pending_replacement();
+    test_exact_address_limit();
+    std::printf("ALL 12 W4_PUB_SHADOW TESTS PASSED\n");
     return 0;
 }
 """

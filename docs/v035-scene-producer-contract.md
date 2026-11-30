@@ -5,6 +5,10 @@ Branch: `perf/v0.3.5-draw-prep`
 Measured binary: `build_pgo_use\gt5.exe` (`37A03222...`, 01.04 consolidated source-fit 6-run PGO, `0` stale hashes, runtime `9bd1b201`). This binary predates the `933dfa9` startup policy; that policy is source-only until the next relink.
 Scope: **Design and measurement contract only** (no producer bypass, draw bridge, diagnostic shadow, GPU compute, task graph, lifter change, or 02.11 address mapping implemented).
 
+Coordinator follow-up after `a2c485b` (2026-12-01): a default-off diagnostic now exists; Section 3 below records its intended contract, not proof that implementation satisfies every condition. Its live comparisons are candidate matches. Command association re-reads guest command bytes; the index hook re-reads the original guest pointer after decode rather than a retained raw decode snapshot. Only the WB vertex mirror comparison observes the copied vertex bytes. Matching identical command bytes is not a consumer generation token, and live callbacks currently record pass `0`. Repeated byte counts plus unobserved cache-hit bytes cannot establish unique publication-byte coverage; the reported approximately 97% coverage claim is withdrawn. No consumer bypass is approved.
+
+The saved `--w4-decomp` implementation chooses the latest preceding positive ready event using timestamp order. It does not record which release caused a dispatch. Its zero ambiguity count covers only its implemented duplicate/tie checks, not causal uniqueness. Consequently the source counts, pre-release proportions and representative upstream chains below are candidate associations, not established causal edges. Isolate the upstream item identity before assigning the delay to a particular workload.
+
 ---
 
 ## 1. Upstream Causal Chain for Awaited W4 Publications (`m97-frec-race.csv`)

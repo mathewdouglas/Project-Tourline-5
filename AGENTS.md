@@ -124,6 +124,16 @@ renderer switches OFF for process affinity masks containing at most four logical
 values still override. Desktop runtime defaults remain ON. Rebuild to use this startup policy.
 See `progress-gt5.md`.
 
+Coordinator audit after `a2c485b`: `--w4-decomp` uses the latest preceding ready event,
+not a release token consumed by dispatch; the quoted upstream source shares and before-release
+proportions are candidate associations. The publication observer also supplies candidate matches:
+it re-reads commands and index source bytes after decode; vertex WB copies are observed directly.
+Repeated comparisons plus unobserved cache-hit bytes do not establish unique publication coverage
+(the approximately 97% claim is withdrawn). Keep the observer default OFF; no consumer bypass is
+approved. The 12-case core suite passes, but its concurrent test joins before disarm and does not
+exercise production close-during-callback/timeout. The next investigation targets upstream item
+identity rather than a broad W4 rewrite. See the newest diagnostic audit in `docs/progress-gt5.md`.
+
 **Release 0.3.4 (`v0.3.4`, 2026-11-30).** Tagged at `583714fc` (runtime `7cb1e775`, unified ZIP
 `9C0EB8DB...`, 5-route PGO `43C57300...` with `0` stale hashes). Ports `SPU_WRCH_INLINE=1` (`=0` old),
 `RSX_FRAME_COPY_EARLY=1`, `RSX_REPLAY_SPLIT=1`, `GT5P_FEW_CPUS=1`, and native scene-producer DMA/gather
