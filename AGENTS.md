@@ -188,11 +188,17 @@ PASS. **Non-PGO live W6 screen — INCONCLUSIVE / STOP (2026-12-01):** Paired no
 vs `ON 397AC229...`, `GT5P_PGO_AUTO=OFF`) passed ON smoke (`0` `CMD_CHECK`/`PSO FAIL`/`FATAL`, HUD clock
 `0.9940x` vs OFF `1.0007x`), but 2 balanced uninstrumented Monza AB/BA pairs showed only **`-0.13` to
 `-0.31 ms/f` (`-0.8%` to `-1.5%`)** on the top `spurs-lane` (`16.58->16.45` in Pair A `47.9->48.2 FPS`,
-`20.33->20.02` in Pair B `38.1->40.7 FPS` amid a `~20%` between-pair host regime shift); no material
-isolated W6 saving established. Top host-lane CPU is not exclusive W6 CPU, and unchanged code in other
-lanes does not exclude propagated scheduling effects. Keep `GT5P_SPU_LS_DIRECT_W6` default OFF;
-archive or compile-gate the experiment so OFF adds no dispatch/drain guard work. No further live
-campaign or PGO training. `build\gt5.exe` (`4CEFF838FEF4F033...`) unchanged. See `docs/progress-gt5.md`.
+`20.33->20.02` in Pair B `38.1->40.7 FPS` amid a `~20%` between-pair host regime shift, later noted as
+potentially affected by a concurrent user game; preserved unchanged). **Quiet-host retest (`m104`,
+3 balanced Monza AB/BA/AB pairs, 2026-12-01) — FLAT / NO MATERIAL GAIN:** Rebuilt identical non-PGO
+candidates (`OFF 129511D3...` vs `ON A4E9A621...`, kept on `D:` pending review) under verified quiet
+host (`HostCPU 8.3–14.6%`, `GPU3D 0.22–0.28%`, `0` profiler lines) gave 3-pair means of **FPS `47.40 -> 47.40`
+(`+0.00`, pair deltas `[-1.00, +0.50, +0.50]`)**, `ProcCPU/f 144.74 -> 144.53 ms (-0.14%)`, `TopLane/f
+17.16 -> 17.25 ms (+0.09 ms)`, `SumLane/f 75.14 -> 75.48 ms (+0.33 ms)`, Late `44.80 -> 43.87%`.
+Top host-lane CPU is not exclusive W6 CPU, and unchanged code in other lanes does not exclude propagated
+scheduling effects. Keep `GT5P_SPU_LS_DIRECT_W6` default OFF; await coordinator review for deferred
+archive/compile-gate closeout so OFF adds no dispatch/drain guard work. No further live campaign or PGO
+training. `build\gt5.exe` (`4CEFF838FEF4F033...`) unchanged. See `docs/progress-gt5.md`.
 
 **W6/W5 coherent-unit architecture check — HONEST STOP (2026-12-01).** With zero runtime changes
 (`scratch/runtime` stays `42884383`), added opt-in `GT5P_SAMPLE_WID_TOP` (`src/gt5p_present.cpp`,
