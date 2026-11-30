@@ -14,6 +14,12 @@ RSX_VCB_WB=0 and RSX_VCB_WB=1 across:
     plus all-zero with uses_c03=0 (must NOT trigger fallback)
   - Viewport vs_[2]==0 vs !=0, jit_xy_on=1, MV unjitter (s_mv_draw_t + jit_cur_px),
     shader_window, texture expansion/remap, unnormalized tex scales, fog, alphatest.
+  - Null draw (dr == NULL), absent b1 mapping (vp_fpcb_mapped == NULL),
+    partial-range fallback (vcb_range_on()==1, c_lo=8..16 preserving prior c[0..3]),
+    and ultrawide narrow 2D edge stretch (rsx_ultrawide()==1, uw_edge in vpx[7]).
+
+Coverage limits: stubs unrelated fragment-constant extraction and component-remap
+helpers; verifies CPU upload preparation only (not full GPU/replay parity).
 """
 import os
 import subprocess
@@ -109,15 +115,16 @@ static float s_lock_x = 0, s_lock_y = 0;
 static const float* s_mv_draw_t = NULL;
 
 static int s_test_wb = 0;
+static int s_test_range = 0;
+static int s_test_uw = 0;
 static int s_test_jit_on = 0;
 static float s_test_jit_xy[2] = {{ 0.0f, 0.0f }};
 static float s_test_jit_px[2] = {{ 0.0f, 0.0f }};
 
 static int vcb_wb_on(void) {{ return s_test_wb; }}
-static int vcb_prof_on(void) {{ return 0; }}
-static int vcb_range_on(void) {{ return 0; }}
-static int rsx_ultrawide(void) {{ return 0; }}
-static float uw_frac(void) {{ return 0.0f; }}
+static int vcb_range_on(void) {{ return s_test_range; }}
+static int rsx_ultrawide(void) {{ return s_test_uw; }}
+static float uw_frac(void) {{ return s_test_uw ? 0.75f : 0.0f; }}
 static int rs_on(void) {{ return 1; }}
 static u32 uw_host_w(u32 gw, u32 gh) {{ (void)gh; return gw * 2u; }}
 static u32 uw_host_h(u32 gw, u32 gh) {{ (void)gw; return gh * 2u; }}
@@ -153,8 +160,9 @@ static u8 s_cb_buf[2u * TEST_DRAW_CAP * VP_CB_STRIDE];
 static u8 s_fp_buf[2u * TEST_DRAW_CAP * VP_FPCB_STRIDE];
 
 typedef struct {{
-    u32 ret[10];
+    u32 ret[12];
     u32 copies;
+    int uw_flag;
     u8 cb[sizeof s_cb_buf];
     u8 fp[sizeof s_fp_buf];
 }} Snap;
@@ -162,14 +170,17 @@ typedef struct {{
 static void run_seq(int wb, Snap* out)
 {{
     s_test_wb = wb;
+    s_test_range = 0;
+    s_test_uw = 1; /* enable RSX_ULTRAWIDE_EDGES static init before first call */
     memset(s_cb_buf, 0xCC, sizeof s_cb_buf);
     memset(s_fp_buf, 0xDD, sizeof s_fp_buf);
     memset(&s_d3d, 0, sizeof s_d3d);
     s_d3d.vp_cb_mapped = s_cb_buf;
     s_d3d.vp_fpcb_mapped = s_fp_buf;
-    s_d3d.vp_vs_n = 2;
+    s_d3d.vp_vs_n = 3;
     s_d3d.vp_vs[0].uses_c03 = 1;
     s_d3d.vp_vs[1].uses_c03 = 0;
+    s_d3d.vp_vs[2].uses_c03 = 1; s_d3d.vp_vs[2].c_known = 1; s_d3d.vp_vs[2].c_lo = 8; s_d3d.vp_vs[2].c_hi = 16;
     s_d3d.width = 2560; s_d3d.height = 1440;
     s_fr.parity = 0; s_fr.ix_gen = 100 + (u32)wb * 50u; /* distinct ix_gen so reuse cache starts fresh */
     s_vcb_copies = 0;
@@ -177,6 +188,7 @@ static void run_seq(int wb, Snap* out)
     static rsx_state st;
     memset(&st, 0, sizeof st);
     st.vc_gen = 1;
+    st.depth_test_enable = 1; /* normal 3D draws: no ultrawide edge stretch */
     st.viewport_scale[2] = 0.5f;
     st.viewport_offset[2] = 0.5f;
     st.shader_window = 0x12345u;
@@ -231,6 +243,32 @@ static void run_seq(int wb, Snap* out)
     st.vertex_constants[2][1] = 0.5f;
     s_test_jit_on = 0; s_mv_draw_t = NULL;
     out->ret[7] = vp_record_cb(0, 0, &dr);
+    /* 8: Null draw record (dr == NULL) */
+    st.vc_gen = 7;
+    out->ret[8] = vp_record_cb(1, 0, NULL);
+    /* 9: Absent b1 mapping (vp_fpcb_mapped == NULL) */
+    st.vc_gen = 8;
+    s_d3d.vp_fpcb_mapped = NULL;
+    out->ret[9] = vp_record_cb(2, 0, &dr);
+    s_d3d.vp_fpcb_mapped = s_fp_buf;
+    /* 10: Partial-range fallback (c_lo=8, c_hi=16 -> must take old path and inspect prior slot c[0..3]) */
+    st.vc_gen = 9;
+    s_test_range = 1;
+    {{
+        float* pre = (float*)(s_cb_buf + ((u64)s_fr.parity * TEST_DRAW_CAP + 3u) * VP_CB_STRIDE);
+        for (int i = 0; i < 16; i++) pre[i] = 1.0f; /* valid prior slot c[0..3] */
+        memset(st.vertex_constants[0], 0, 16 * sizeof(float)); /* CPU c[0..3] is zero, must NOT override prior slot */
+    }}
+    out->ret[10] = vp_record_cb(3, 2, &dr);
+    s_test_range = 0;
+    st.vertex_constants[0][0] = 1.0f;
+    /* 11: Ultrawide narrow 2D draw (depth_test=0, rt_off=0, cmask=0xF, stencil=0, tex0 w=16) */
+    st.vc_gen = 10;
+    st.depth_test_enable = 0;
+    dr.rt_off = 0; dr.cmask = 0xFu; dr.stencil = 0;
+    dr.tex[0].w = 16; dr.tex[0].h = 16; dr.tex[5].set = 0;
+    out->ret[11] = vp_record_cb(4, 0, &dr);
+    out->uw_flag = dr.uw_edge;
 
     out->copies = s_vcb_copies;
     memcpy(out->cb, s_cb_buf, sizeof s_cb_buf);
@@ -247,7 +285,11 @@ int main(void)
         fprintf(stderr, "FAIL copy count mismatch: %u vs %u\\n", a.copies, b.copies);
         return 1;
     }}
-    for (int i = 0; i < 8; i++) {{
+    if (a.uw_flag != 1 || b.uw_flag != 1) {{
+        fprintf(stderr, "FAIL ultrawide flag mismatch: a=%d b=%d\\n", a.uw_flag, b.uw_flag);
+        return 1;
+    }}
+    for (int i = 0; i < 12; i++) {{
         if (a.ret[i] != b.ret[i]) {{
             fprintf(stderr, "FAIL step %d returned slot mismatch: %u vs %u\\n", i, a.ret[i], b.ret[i]);
             return 1;
@@ -273,7 +315,7 @@ int main(void)
             }}
         }}
     }}
-    printf("PASS rsx_vcb_wb: production vp_record_cb bit-exact across 8 draws (b0+vpx+b1, -0.0f/NaN/1e30/zero fallback, c03=0/1, reuse, parity/gen, jitter, MV unjitter, shader_window)\\n");
+    printf("PASS rsx_vcb_wb: production vp_record_cb bit-exact across 12 draws (b0+vpx+b1, -0.0f/NaN/1e30/zero fallback, c03=0/1, reuse, parity/gen, jitter, MV unjitter, shader_window, null dr, absent b1, range fallback, ultrawide)\\n");
     return 0;
 }}
 """
