@@ -4,6 +4,35 @@ This log records measurements for the retail US disc build of Gran Turismo 5,
 separately from both GT5 Prologue targets. The working branch is `gt5`.
 Machine-specific dump and RPCS3 paths are in the ignored `AGENTS.local.md`.
 
+## Release 0.3.4 build, verification and AV record (`v0.3.4`, 2026-11-30)
+
+- **Tag / commit:** `v0.3.4` at `583714fcc168db10cd14df9030b9b807b45908a2` (runtime `7cb1e775`, tracked
+  `patches/ps3recomp-5244db9-local.patch` SHA-256 `CAC9C08DA185452E048AF2837973C765D64A364D3F62801F03A70C63694FD819`,
+  `0` byte mismatches on fresh `5244db9`).
+- **5-route PGO profile (`hsr,rome,eiger,carlist,monza`):** `43C573002331CD907F968733594EB9B54675B14FD9F27630C3153A7AAB72D2DC`
+  (`0` compiled function(s) lost their counts in the clean build, `951` no record).
+- **Unified player ZIP (`project-tourline-5-v0.3.4-windows-x64.zip`, `134` files, no game data):**
+  SHA-256 `9C0EB8DBB0F2B2DE24FC9B0BA06AFA117E376AF04A03B5384FDFA4B71050F275` (`gt5.exe` `F9E7FD2C...`,
+  `gt5_211.exe` `6B3D577F...`, `tourline5.exe` `8E718C18...`, `pt5_upscale_dlss.dll` `958E0FE7...`).
+- **4c/4t (`GT5P_CPU_MASK=55`) disposition (3 interleaved Monza `-Cpu` pairs on final 5-route PGO, warm DXC, `0` boot failures):**
+  OFF `23.8 / 20.7 / 21.2` (mean `21.90 FPS`, med `40.97 ms`, late `90.73%`) -> ON `26.3 / 25.5 / 27.0`
+  (mean **`26.27 FPS`, `+20.0%`**, med `30.77 ms`, late `82.43%`, CPU/frame `-16.7%`). Scene natives kept
+  default-on for all CPU topologies.
+- **Packaged smokes (warm `DXC v1.8.2502 SM 6.0`):**
+  - 01.04 HSR 30 s (`RSX_CMD_CHECK=1`, `GT5P_SCENE_STATS=1`): **59.6 FPS** (med `16.7 ms`, p99 `21.9 ms`,
+    late `1.7%`), `0` `RSX_CMD_CHECK` reports, `0` `PSO FAIL`, `53.48M` DMA / `280.7k` gather hits (`0` bails).
+  - 01.04 Monza HUD clock (`CELLMARK_DUMP=4` GPU readback, `RSX_REPLAYPROF=0`): **52.6–52.7 FPS**
+    (med `17.3–17.4 ms`, p99 `34.2–34.3 ms`, late `24.7–25.1%`); HUD `Total Time` advanced `24.800 s` in
+    `24.807 s` wall time (`0.9997x`, real time).
+  - 02.11 race 15 s (`GT5P_SCENE_STATS=1`): clean boot to `RaceStart +49.1 s`, `0` `PSO FAIL`, `7.34M` DMA /
+    `26.5k` gather hits (`0` bails).
+- **AV (accepted & documented by user):** Windows Defender `0` threats on ZIP and extracted folder.
+  VirusTotal (`D:\pt5-release\0.3.4-rc\virustotal-scan.log`, `vt.py` exit `1` / `FLAGGED`): ZIP `1/63`,
+  `gt5.exe` `1/66`, `gt5_211.exe` `1/66` (`Webroot=W32.Malware.gen`), `tourline5.exe` `1/66`
+  (`APEX=Malicious`), `pt5_upscale_dlss.dll` `0/0` (incomplete coverage), other 11 DLLs `0/66–72`; `0` on
+  Bitdefender and Microsoft Defender. User explicitly accepted and documented these flags for 0.3.4 without
+  weakening `ALLOWED`.
+
 ## 0.3.4 measured: early frame copy, a real 30 fps cap, 4-thread CPUs boot (`0.3.4`, 2026-11-29)
 
 The first pass below, built and run after 0.3.3 shipped. `build/gt5.exe` against the private runtime

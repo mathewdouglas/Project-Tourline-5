@@ -3,9 +3,9 @@
 All notable changes to this port. Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/);
 versions follow [SemVer](https://semver.org/).
 
-## [Unreleased] - 0.3.4
+## [0.3.4] - 2026-11-30
 
-Work in progress.
+Full-field race throughput and CPU efficiency (both 01.04 and 02.11), 30 fps frame cap, Low-end PC preset, and 4-thread CPU boot fix.
 
 ### Added
 - **F1 > SYSTEM > Frame rate cap:** 60 or 30 fps (`performance.frame_cap`, `GT5P_FLIP_INTERVAL=2`), for an even 30 on PCs that cannot hold 60; races keep real time.

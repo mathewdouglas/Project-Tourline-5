@@ -71,6 +71,14 @@ update; 2.17 is refused). One launcher and one ZIP carry both engines; owned
 DLC offline support remains acceptance work. Private 2.11 inputs are present.
 Never upgrade the 01.04 RPCS3 install in place or carry v104 addresses across.
 
+**Release 0.3.4 (`v0.3.4`, 2026-11-30).** Tagged at `583714fc` (runtime `7cb1e775`, unified ZIP
+`9C0EB8DB...`, 5-route PGO `43C57300...` with `0` stale hashes). Ports `SPU_WRCH_INLINE=1` (`=0` old),
+`RSX_FRAME_COPY_EARLY=1`, `RSX_REPLAY_SPLIT=1`, `GT5P_FEW_CPUS=1`, and native scene-producer DMA/gather
+(`GT5P_NATIVE_SCENE_DMA=1`, `GT5P_NATIVE_SCENE_GATHER=1`; `=0` old) to both **01.04** (`b0173BF00`
+`0x23340`/`0x1105C`) and **02.11** (`b01599C80` `0x238F0`/`0x11114`). Packaged Monza HUD clock `0.9997x`
+real time (`52.6–52.7 FPS`), 4c/4t (`55`) `21.90 -> 26.27 FPS` (`+20.0%`), Defender `0` threats, VT
+single-engine `Webroot`/`APEX` flags accepted and documented by user (strict `ALLOWED` unchanged).
+
 **0.3.4 measured (`0.3.4`, 2026-11-29).** The replay now submits the frame's buffer copy at its
 start (`RSX_FRAME_COPY_EARLY`, on; `=0` old): the walker's wait for the GPU halved at Monza
 (3.7-4.5 -> 2 ms), +1 FPS there, High Speed Ring unchanged at 59.9. The 30 fps cap
