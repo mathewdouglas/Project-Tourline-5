@@ -108,7 +108,7 @@ if ($Fresh -or $FreshSave) {
 }
 foreach ($k in $set.Keys) { Set-Item "Env:$k" $set[$k] }
 if (-not $Exe) { $Exe = "$root\build\gt5.exe" }
-while ($other = @(Get-Process gt5 -ErrorAction SilentlyContinue)) {
+while ($other = @(Get-Process gt5, gt5_211 -ErrorAction SilentlyContinue)) {
     "waiting for gt5.exe pid $(($other | ForEach-Object { $_.Id }) -join ', ')"
     Start-Sleep -Seconds 2
 }

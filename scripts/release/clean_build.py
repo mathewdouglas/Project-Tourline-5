@@ -130,6 +130,10 @@ def main():
         with profile.open('rb') as f:
             if f.read(8) != b'\xfflprofi\x81':
                 raise ValueError(f'Not an indexed LLVM profile (llvm-profdata merge output): {profile}')
+        # A profile's record (pgo.py merge) names its target. 2.11 needs one; older 01.04 profiles have none.
+        sys.path.insert(0, str(HERE / 'scripts/pgo'))
+        import provenance
+        provenance.check_profile(profile, args.target, required=args.target != 'BCUS98114-v104')
     if work.exists() and any(work.iterdir()):
         raise ValueError(f'Work folder must be new or empty: {work}')
     if work == private or private in work.parents or work in private.parents or HERE in work.parents or work in HERE.parents:
