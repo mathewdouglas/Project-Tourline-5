@@ -99,7 +99,7 @@ extern "C" int gt5p_w6_pass_5158(spu_context* ctx) {
 
 /* Continuation study: the native prefix up to list entry `stop_at`, then the lifted pass from its registered entry.
  * 3 = the caller must leave through the trampoline set here, to the drain loop of the pass's call site. */
-extern "C" int gt5p_w6_pass_5158_handoff(spu_context* ctx, uint32_t stop_at, uint32_t stop_visit, uint32_t stop_index) {
+extern "C" int gt5p_w6_pass_5158_handoff(spu_context* ctx, uint32_t stop_at, uint32_t stop_visit, uint32_t stop_index, uint32_t stop_material) {
     if (!entry_supported(ctx)) return 0;
     GuestMem mem;
     MfcSink sink(ctx);
@@ -112,6 +112,7 @@ extern "C" int gt5p_w6_pass_5158_handoff(spu_context* ctx, uint32_t stop_at, uin
     ho.stop_at = stop_at;
     ho.stop_visit = stop_visit;
     ho.stop_index = stop_index;
+    ho.stop_material = stop_material;
     std::memcpy(ho.gpr, ctx->gpr, sizeof ho.gpr);
     s_last = gt5p_native_w6_pass_handoff(ctx->ls, en, mem, sink, ho, &s_stats);
     if (s_last != W6Status::kOk) return s_stats.effects_started ? -1 : 0;

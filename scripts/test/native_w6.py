@@ -1786,10 +1786,10 @@ def main() -> int:
 # (what is wrong, text in the native source, replacement): each must be caught by a check of its own kind.
 PLANTED = [
     ("a changed submesh record is ignored", "const bool changed = std::memcmp(sub, v.rec, 48) != 0;", "const bool changed = false;"),
-    ("only the values of a changed record are taken", "const ListDraw& d = changed ? fresh : v.draw;", "ListDraw d = v.draw; if (changed) { d.idx_count = fresh.idx_count; d.vtx_rsx_off = fresh.vtx_rsx_off; d.idx_rsx_off = fresh.idx_rsx_off; d.vtx_count = fresh.vtx_count; }"),
-    ("a record that became visible stays hidden", "if (!drawn) continue;", "if (!drawn || !v.drawn) continue;"),
+    ("only the values of a changed record are taken", "const ListDraw& d = *cur;", "ListDraw d = v.draw; if (changed) { d.idx_count = fresh.idx_count; d.vtx_rsx_off = fresh.vtx_rsx_off; d.idx_rsx_off = fresh.idx_rsx_off; d.vtx_count = fresh.vtx_count; }"),
+    ("a record that became visible stays hidden", "if (!drawn) { ++visit_no; continue; }", "if (!drawn || !v.drawn) { ++visit_no; continue; }"),
     ("an unindexed draw is dropped", "else emit_arrays(rsx, d.vtx_count);", ""),
-    ("an unsupported late record is skipped", "return done(W6Status::kErrorLateInputUnsupported);", "continue;"),
+    ("an unsupported late record is skipped", "hand_off_inside(i, node, v, sub);\n                return done(W6Status::kErrorLateInputUnsupported);", "hand_off_inside(i, node, v, sub);\n                continue;"),
     ("a jump that is not taken forgets the shader pass", "if (sel < n) select = true;", "select = true;"),
     ("a select keeps the shader pass", "if (v.select) have_spass = false;", ""),
     ("reads after the last draw are ignored", "if (node.tail_read) mfc.touch(kAsset);", ""),

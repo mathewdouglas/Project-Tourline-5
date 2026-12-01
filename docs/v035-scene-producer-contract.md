@@ -144,6 +144,64 @@ The saved `--w4-decomp` implementation chooses the latest preceding positive rea
 
 ---
 
+## Milestone 4, one-read material record, offline (2026-12-02)
+
+**Result: the material record is read once, where the lifted code reads it, and drawn from those bytes; values this shape does not support are handed over at `0x17DA8` with them.** `trk_05`, offline.
+`src/gt5p_native_w6.{h,cpp}`, `..._adapter.cpp`, test `scripts/test/native_w6_material.py`. Not in the build, never live.
+
+### The read (source)
+
+| | |
+|---|---|
+| address | get of `(EA & ~15, (EA & 15) + 67 & F0)`, 64 or 80 bytes, returning to `0x17DA8` (registered); called through `0x116F8`, `0x17C28` |
+| when | only for a visible alpha-tested draw: 17 of the 23 submesh operations; after the submesh record, the flags halfword, the cull and the vertex format record; before the shader pass, state, texture and program reads. No ordered effect lies between the submesh read and this one |
+| staged | `2B220 + (EA & 15)`; used until the texture loop `0x17418` returns, then dead. Read again for every draw, also when the same material follows |
+| used | shader pass index `+4`, state index `+6`, sixteen texture indices `+10..+2F`: `>= 0` a texture, `-1..-255` unit left alone, `<= -256` another path. Nothing else of the copy |
+| flags `+8` | **another read** (2 bytes, `0x18190`, every operation, before the cull); the copy's own `+8` is not used |
+| behind it | shader pass at `0x17E08`, state at `0x17E9C` (skipped when its address is the bound one), texture at `0xF4A0` (the same), programs. Each is a read of its own after this one |
+
+### What changed
+
+Recognition still inspects the material. The pass now issues the same get (same range, tag 8) at that point and compares the used bytes with the recognised ones: equal, the prepared draw; different, or a changed submesh record,
+the draw is made from the bytes just read. A changed submesh record no longer reads the material ahead. Supported late: another texture index, any value in the unused bytes, any `-1..-255` in units 1 to 15. Unsupported: another state or shader pass,
+a texture on units 1 to 15, none or the other path on unit 0, a texture record the shape refuses. Eligibility is unchanged.
+
+### The hand-off at `0x17DA8`
+
+The state of the `0x11F40` hand-off, plus: in `0x11E88`'s frame the alternate record 0, the vertex format record (the recognised bytes) and its pointer; `0x17C38`'s frame with its eleven saved registers; `r80`, `r81`, `r86..r90`, `r126`; the bytes read at `2B220`. 7,565 to 7,761 bytes, 128 registers.
+The frame stands 32 bytes higher than in the lifted code because the wrapper `0x116F8` is left out. Return address `0x121D0` (registered) for `0x1174C` and `0x12178` (not): those two only test the result, which is always 1 here. With technique 0, which the
+shape requires in the pass header (read once), `0x16F90` returns 0 without a read, so the one path that returns 0 is closed whatever the later records hold; `0x12188` goes to `0x121D0` because the kept submesh record's `+C` is not 0.
+
+### Results
+
+| Test | Result |
+|---|---|
+| forced hand-off after every material read, captured and repeated list | 17 and 102, all exact; with poisoned dead state 1,428 |
+| state against the lifted checkpoint, outside the dead ranges | 17 of 17, 102 of 102 |
+| written programs; counts and allocator room; cache state | 581 (19 reference failed); 600; 300 (100 reference failed) |
+| real drain, channels and coherency, alone and with a peer | 34 of 34 |
+| supported values, effect-scheduled (kept, restored, back) | exact 21,420, wrong 0 (as recognised: 7,056 wrong) |
+| unsupported values, effect-scheduled | exact 7,650, wrong 0, terminal 0; 3,920 handed over (without a hand-off 3,920 terminal; as recognised 3,136 wrong) |
+| supported, read-scheduled (from a read on, one read, third value, only before) | exact 3,360, wrong 0 (as recognised: 2,025 wrong) |
+| unsupported, read-scheduled | exact 1,200, wrong 0 (as recognised: 876 wrong); 1,090 handed over, the kept bytes are the ones read in all |
+| with late submesh records, indices and written programs | exact 3,000, wrong 0, terminal 0 |
+| planted: material as recognised; kept record read again after the decision | 2,901 wrong (read-scheduled); 629 of 802 wrong |
+| planted at the boundary | 20 of 20 (the stream index and the kept flags have no effect on this shape) |
+| texture index whose record the capture lacks | 784 reference failed: not parity, not recovered (terminal without a hand-off) |
+
+"Another shader pass" is a copy of the one in use at a new address, "another state record" a copy with another alpha reference, both written beside the originals; the first changes reads, not the output.
+A run that says *as recognised* is this test's own copy of the source with the old behaviour.
+
+Regressions: hand-offs at `157E0`, `15334`, `11F40` and the interrupt study pass unchanged; ten fixtures exact, 39 of 39 native planted faults, adapter 10 of 10. `--fuzz` was not run (input reads before effects are unchanged).
+
+### Open, not closed here
+
+Read once at recognition as before, and not covered by this result: **texture record** (120 of 120 one-word changes differ), **state record** (2 of 12 differ), shader pass and programs, vertex format (the hand-off carries the recognised bytes), node, box,
+node program. **Flags halfword at +8**: the coverage bit has no effect on an alpha-tested draw (120 exact); the opaque bit needs the depth pair, which this capture lacks (120 reference failed), so it is untested and still recognised once.
+For a late texture index the texture record is read just after the material, before the state's commands, not at `0xF4A0`: its own timing stays open. No hand-off exists once an opaque draw was made, or with the
+program's generation record outside the model's local store: an unsupported material there is terminal, as before. Interrupts: the accepted restriction (event mask 2, nothing parked or pending, synchronous own lists, no list command) is unchanged, and
+no interrupt was delivered at `17DA8`. Readability, unknown commits, real concurrency and anything live are as before.
+
 ## Milestone 4, interrupt and list-stall feasibility, offline (2026-12-02)
 
 **Result: one proof and one blocker.** Proof: the three hand-off states take the job's own real stall-and-notify with the real handler, and return, exactly like the lifted code (172 of 172 points). Blocker: a delivery the

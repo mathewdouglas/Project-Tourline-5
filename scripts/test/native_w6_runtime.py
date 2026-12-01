@@ -57,7 +57,7 @@ extern void (*g_spu_put_hook)(uint32_t ea, uint32_t size);
 extern void gt5p_wwsjob_spu_recomp_register(void);
 extern void gt5p_b0173BF00_spu_recomp_register(void);
 extern int gt5p_w6_pass_5158(spu_context* ctx);
-extern int gt5p_w6_pass_5158_handoff(spu_context* ctx, uint32_t stop_at, uint32_t stop_visit, uint32_t stop_index);
+extern int gt5p_w6_pass_5158_handoff(spu_context* ctx, uint32_t stop_at, uint32_t stop_visit, uint32_t stop_index, uint32_t stop_material);
 extern const char* gt5p_w6_last_status(void);
 extern uint32_t gt5p_w6_last_reads(uint32_t* bytes);
 ''' + STUBS + r'''
@@ -90,7 +90,7 @@ int gt5p_w6_ea_readable(uint32_t ea, uint32_t n) {
 
 u128 w6_test_dec(void) { u128 v; memset(&v, 0, sizeof v); v._u32[0] = 0x12345678u; return v; }
 
-static int s_mode, s_taken, s_stopped, s_stop_at = -1, s_stop_visit = -1, s_stop_index = -1, s_lifted_lr;
+static int s_mode, s_taken, s_stopped, s_stop_at = -1, s_stop_visit = -1, s_stop_index = -1, s_stop_material = -1, s_lifted_lr;
 static uint32_t s_inject; /* event raised exactly at the pass's entry */
 static LARGE_INTEGER s_t0, s_t1;
 static uint32_t s_x_int, s_x_mask, s_x_stat, s_x_tag, s_x_resv, s_x_resv_ea, s_x_atom;
@@ -99,7 +99,7 @@ int w6_entry_hook(spu_context* ctx) {
     ctx->event_status |= s_inject;
     QueryPerformanceCounter(&s_t0);
     if (!s_mode) return 0;
-    const int r = s_stop_at < 0 && s_stop_visit < 0 && s_stop_index < 0 ? gt5p_w6_pass_5158(ctx) : gt5p_w6_pass_5158_handoff(ctx, (uint32_t)s_stop_at, (uint32_t)s_stop_visit, (uint32_t)s_stop_index);
+    const int r = s_stop_at < 0 && s_stop_visit < 0 && s_stop_index < 0 && s_stop_material < 0 ? gt5p_w6_pass_5158(ctx) : gt5p_w6_pass_5158_handoff(ctx, (uint32_t)s_stop_at, (uint32_t)s_stop_visit, (uint32_t)s_stop_index, (uint32_t)s_stop_material);
     if (r == 3 && s_lifted_lr) { ctx->ls[ctx->gpr[1]._u32[0] + 0x282] = 0x54; ctx->ls[ctx->gpr[1]._u32[0] + 0x283] = 0x50; } /* 0x5450: no entry */
     s_taken = r;
     if (r < 0) { s_stopped = 1; longjmp(s_end, 2); }
@@ -313,6 +313,23 @@ static int handoff(int count) {
         s_stop_index = -1;
         printf("[%s] after each index read: %d of %d identical (alone and with the peer)\n", ibad || !isame ? "FAIL" : "PASS", isame, isame + ibad);
         bad += ibad + !isame;
+    }
+    {
+        int tbad = 0, tsame = 0;
+        for (int peer = 0; peer < 2; ++peer)
+            for (int v = 0; v < 64; ++v) {
+                s_stop_material = -1;
+                const int ra = one(0, 0, s_hdr.init_event_mask, peer ? alloc : 0, &a);
+                s_stop_material = v;
+                const int rb = one(1, 0, s_hdr.init_event_mask, peer ? alloc : 0, &b);
+                if (b.taken == 1) continue; /* this operation reads no material */
+                const int ok = ra == 1 && rb == 1 && b.taken == 3 && !diff(&a, &b, why);
+                if (!ok && tbad++ < 5) printf("    material %d: job end %d/%d, hook %d, %s\n", v, ra, rb, b.taken, ra == 1 && rb == 1 ? why : "");
+                tsame += ok;
+            }
+        s_stop_material = -1;
+        printf("[%s] after each material read: %d of %d identical (alone and with the peer)\n", tbad || !tsame ? "FAIL" : "PASS", tsame, tsame + tbad);
+        bad += tbad + !tsame;
     }
     {
         int mbad = 0, msame = 0;

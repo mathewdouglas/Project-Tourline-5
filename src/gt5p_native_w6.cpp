@@ -1110,8 +1110,11 @@ struct ListDraw {
     uint32_t vtx_rsx_off = 0, idx_rsx_off = 0, idx_count = 0, vtx_count = 0;
     uint8_t  attr_n = 0;
     VAttrSlot attrs[16]{};
+    uint8_t  vf[0x78]{};     /* the vertex format record */
     bool     opaque = false; /* material bit 15: the pass's own depth program, no texture */
     uint32_t coverage = 0;   /* material bit 14 */
+    uint32_t mat_ea = 0;
+    uint8_t  mat[52]{};      /* as recognised; what is drawn comes from the body's own read of it */
     uint32_t tex_ea = 0, tex_words[13]{};
 };
 
@@ -1380,6 +1383,7 @@ W6Status prepare_list_vfmt(CheckedGuestMem& cm, uint32_t vfmt_ea, ListDraw& d) {
     if (rd_be32(ext) != 0 || rd_be32(ext + 4) != 1u || rd_be32(ext + 8) != 0 || rd_be32(ext + 12) != 0x00100000u)
         return W6Status::kDeclinedSubmesh;
     d.vfmt_ea = vfmt_ea;
+    std::memcpy(d.vf, vf, sizeof vf);
     d.call_rsx_off = rd_be32(vf + 0x10);
     for (uint8_t slot = 0; slot < 16; ++slot) {
         const uint8_t k = vf[0x1C + slot];
@@ -1447,11 +1451,11 @@ W6Status prepare_depth_programs(const uint8_t* ls, CheckedGuestMem& cm, Plan& pl
 /* The largest draw one buffer can hold after a flush carries up to 12 bytes: 500 batch words (499 unindexed). */
 constexpr uint32_t kMaxIndices = 500u * 256u, kMaxVertices = 499u * 256u;
 
-/* What one submesh record leads to. Every further record is read here too; `drawn` is false when it is not this level of
- * detail or not in view. */
-W6Status prepare_list_draw(const uint8_t* ls, CheckedGuestMem& cm, Plan& pl, const uint8_t sub[48], ListDraw& d, bool& drawn) {
+/* What one submesh record leads to, up to the material record: box, vertex format, material flags. `drawn` is false when
+ * it is not this level of detail or not in view. */
+W6Status prepare_list_shape(const uint8_t* ls, CheckedGuestMem& cm, Plan& pl, const uint8_t sub[48], ListDraw& d, bool& drawn) {
     const Mdl3Tables& mdl = pl.mdl;
-    uint8_t mat[52], sp[40], rec[16], tex[52];
+    uint8_t flags[2];
     d = ListDraw{};
     drawn = false;
     /* Flags: 0x4000 and 0x1000 are not consulted by this pass. +6 is the level of detail, here 1. */
@@ -1477,20 +1481,30 @@ W6Status prepare_list_draw(const uint8_t* ls, CheckedGuestMem& cm, Plan& pl, con
     const W6Status vs = prepare_list_vfmt(cm, mdl.vfmt_table_ea + rd_be16(sub + 2) * 0x78u, d);
     if (vs != W6Status::kOk) return vs;
 
-    const uint32_t mat_ea = mdl.mat_table_ea + rd_be16(sub + 4) * 52u;
-    if (!cm.read(mat_ea + 8u, mat, 2)) return W6Status::kDeclinedGuestReadFailed;
-    d.coverage = (mat[0] >> 6) & 1u;
-    if (mat[0] & 0x80u) {
+    d.mat_ea = mdl.mat_table_ea + rd_be16(sub + 4) * 52u;
+    if (!cm.read(d.mat_ea + 8u, flags, 2)) return W6Status::kDeclinedGuestReadFailed;
+    d.coverage = (flags[0] >> 6) & 1u;
+    drawn = true;
+    if (flags[0] & 0x80u) {
         d.opaque = true;
-        const W6Status ds = prepare_depth_programs(ls, cm, pl);
-        drawn = ds == W6Status::kOk;
-        return ds;
+        return prepare_depth_programs(ls, cm, pl);
     }
-    /* Alpha-tested: one texture, no parameter animation */
-    if (!cm.read(mat_ea, mat, 52)) return W6Status::kDeclinedGuestReadFailed;
-    if (rd_be32(mat + 8) != 0x40010001u || (mat[0x10] & 0x80u)) return W6Status::kDeclinedMaterial;
-    for (int k = 0x12; k < 0x30; ++k)
-        if (mat[k] != 0xFF) return W6Status::kDeclinedMaterial;
+    return W6Status::kOk;
+}
+
+/* What the lifted code uses of its copy of the material record (0x17DA8): the shader pass at +4, the state at +6, and
+ * sixteen texture indices at +10. The flags at +8 are a read of their own (0x18190); the rest is not used. */
+bool same_material(const uint8_t* a, const uint8_t* b) {
+    return std::memcmp(a + 4, b + 4, 4) == 0 && std::memcmp(a + 0x10, b + 0x10, 32) == 0;
+}
+
+/* An alpha-tested draw's material: one texture, the pass's one shader pass and state. The records behind it are read here. */
+W6Status prepare_list_material(CheckedGuestMem& cm, Plan& pl, const uint8_t mat[52], ListDraw& d) {
+    const Mdl3Tables& mdl = pl.mdl;
+    uint8_t sp[40], rec[16], tex[52];
+    if (mat[0x10] & 0x80u) return W6Status::kDeclinedMaterial;
+    for (int k = 0x12; k < 0x30; k += 2) /* -1..-255: the unit is left alone */
+        if (mat[k] != 0xFF || mat[k + 1] == 0) return W6Status::kDeclinedMaterial;
     const uint32_t spass_ea = mdl.spass_table_ea + rd_be16(mat + 4) * 40u;
     const uint32_t state_ea = mdl.state_table_ea + rd_be16(mat + 6) * 160u;
     if (!pl.have_state) {
@@ -1516,8 +1530,18 @@ W6Status prepare_list_draw(const uint8_t* ls, CheckedGuestMem& cm, Plan& pl, con
     if (!cm.read(d.tex_ea, tex, 52)) return W6Status::kDeclinedGuestReadFailed;
     if (!tex_record_ok(tex)) return W6Status::kDeclinedMaterial;
     for (int k = 0; k < 13; ++k) d.tex_words[k] = rd_be32(tex + k * 4);
-    drawn = true;
     return W6Status::kOk;
+}
+
+/* Recognition: the whole operation. */
+W6Status prepare_list_draw(const uint8_t* ls, CheckedGuestMem& cm, Plan& pl, const uint8_t sub[48], ListDraw& d, bool& drawn) {
+    const W6Status st = prepare_list_shape(ls, cm, pl, sub, d, drawn);
+    if (st != W6Status::kOk || !drawn || d.opaque) return st;
+    if (!cm.read(d.mat_ea, d.mat, 52)) return W6Status::kDeclinedGuestReadFailed;
+    if (rd_be32(d.mat + 8) != 0x40010001u) return W6Status::kDeclinedMaterial;
+    for (int k = 0x12; k < 0x30; ++k)
+        if (d.mat[k] != 0xFF) return W6Status::kDeclinedMaterial;
+    return prepare_list_material(cm, pl, d.mat, d);
 }
 
 /* Byte-coded node program, for this pass (technique 0, level of detail 1..1):
@@ -1739,8 +1763,11 @@ struct ListMid {
     const ListNode& node;
     const ListVisit& visit;
     const uint8_t* rec;
-    uint32_t rec_ea, index;
+    uint32_t index;
     bool have_spass;
+    const ListDraw* draw; /* after the material read: the operation so far, and the bytes of that read */
+    const uint8_t* mat;
+    uint32_t mat_size;
 };
 
 /* The lifted pass's state at 0x157E0 with r97 = entry, from the registers at 0x5158, the bytes this pass read and
@@ -1918,6 +1945,34 @@ void materialize_list_handoff(Ls L, const W6PassEntry& en, const Plan& pl, const
     set(93, each(sp3, 112));
     set(126, base4);
     ho.pc = W6Handoff::kMidPc;
+    if (!mid->mat) return;
+
+    /* After the material read. Locals of 0x11E88's frame: no alternate record, the vertex format record and its pointer */
+    const ListDraw& d = *mid->draw;
+    const uint32_t vf = f4 + 0x70 + (d.vfmt_ea & 15u);
+    word(f4 + 0x60, 0);
+    word(f4 + 0x100, vf);
+    bytes(vf, d.vf, sizeof d.vf);
+    /* Frame of 0x17C38 (256 bytes), as if 0x11E88 had called it: the wrapper 0x116F8 only passes the result on, and with
+     * technique 0 (header +20 of this shape) 0x16F90 returns 0 without a read, so 0x17C38 returns 1 whatever the records
+     * say. From there 0x1174C and 0x12178, no entries, go to 0x121D0, which is one (the submesh record's +0C is not 0). */
+    const R sp5 = each(sp4, (uint32_t)-256);
+    const R saved4[11] = { splat(0x29E70u), drawn_mode, model, splat(d.vfmt_ea), pass, splat(0), splat(0), splat(0), splat(0), splat(vf), splat(0) };
+    put(f4 + 0x10, R{{0x121D0u, 0, 0, 0}});
+    for (int r = 80; r <= 90; ++r) put(f4 - 0x10u * (uint32_t)(r - 79), saved4[r - 80]);
+    put(f4 - 0xC0, base4);
+    put(sp5.w[0], sp4);
+    bytes(0x2B220, mid->mat, mid->mat_size);
+    set(0, R{{0x17DA8u, 0, 0, 0}});
+    set(1, sp5);
+    for (int r = 80; r <= 90; ++r) set(r, splat(0));
+    set(81, splat(L.r(mls + 0x44)));
+    set(86, splat(0x2B220u + (d.mat_ea & 15u)));
+    set(87, splat(L.r(mls + 0x78)));
+    set(88, pass);
+    set(90, splat(L.r(mls + 0x4C)));
+    set(126, R{{0, (uint32_t)-0x17C38, (uint32_t)-0x17C38, (uint32_t)-0x17C38}});
+    ho.pc = W6Handoff::kMaterialPc;
 }
 
 W6Status run_list_plan(Ls L, W6PassEntry& en, Plan& pl, W6GuestMem& mem, W6EffectSink& sink, W6CompileStats& stats, W6Handoff* ho = nullptr) {
@@ -1993,8 +2048,9 @@ W6Status run_list_plan(Ls L, W6PassEntry& en, Plan& pl, W6GuestMem& mem, W6Effec
         return done(W6Status::kOk);
     };
     uint32_t visit_no = 0;
-    auto hand_off_inside = [&](uint32_t i, const ListNode& node, const ListVisit& v, const uint8_t* rec, uint32_t rec_ea) {
-        const ListMid mid{node, v, rec, rec_ea, pl.list[i], have_spass};
+    auto hand_off_inside = [&](uint32_t i, const ListNode& node, const ListVisit& v, const uint8_t* rec,
+                               const ListDraw* d = nullptr, const uint8_t* mat = nullptr, uint32_t mat_size = 0) {
+        const ListMid mid{node, v, rec, pl.list[i], have_spass, d, mat, mat_size};
         materialize_list_handoff(L, en, pl, ListResume{cur_tex_ea, cur_vfmt_ea, have_state, sent_1ff8, gen}, i, nullptr, &mid, *ho);
         ho->visit = visit_no;
         return done(W6Status::kOk);
@@ -2041,17 +2097,35 @@ W6Status run_list_plan(Ls L, W6PassEntry& en, Plan& pl, W6GuestMem& mem, W6Effec
             const uint32_t sub_ea = pl.mdl.submesh_table_ea + v.submesh * 48u;
             if (!mfc.read(sub_ea, sub, 48, kAsset)) return done(W6Status::kErrorEffectSinkFailed);
             const bool inside_ok = ho && (sub_ea & 15u) == 0 && state_known();
-            if (inside_ok && visit_no == ho->stop_visit) return hand_off_inside(i, node, v, sub, sub_ea);
+            if (inside_ok && visit_no == ho->stop_visit) return hand_off_inside(i, node, v, sub);
             ListDraw fresh;
             bool drawn = v.drawn;
             const bool changed = std::memcmp(sub, v.rec, 48) != 0;
-            if (changed && prepare_list_draw(ls, late, pl, sub, fresh, drawn) != W6Status::kOk) {
-                if (inside_ok && ho->mid_entry) return hand_off_inside(i, node, v, sub, sub_ea);
+            if (changed && prepare_list_shape(ls, late, pl, sub, fresh, drawn) != W6Status::kOk) {
+                if (inside_ok && ho->mid_entry) return hand_off_inside(i, node, v, sub);
                 return done(W6Status::kErrorLateInputUnsupported);
             }
+            if (!drawn) { ++visit_no; continue; }
+            const ListDraw* cur = changed ? &fresh : &v.draw;
+            if (!cur->opaque) {
+                /* The material record, where the body reads it: after the vertex format, before the state, into a buffer it keeps
+                 * until the textures are bound. One read; a changed one is taken as it is, or handed over with these bytes. */
+                uint8_t raw[80];
+                const uint32_t at = cur->mat_ea & 15u, size = (at + 67u) & 240u;
+                if (!mfc.read(cur->mat_ea - at, raw, size, kAsset)) return done(W6Status::kErrorEffectSinkFailed);
+                const uint8_t* mat = raw + at;
+                if (inside_ok && visit_no == ho->stop_material) return hand_off_inside(i, node, v, sub, cur, raw, size);
+                if (changed || !same_material(mat, cur->mat)) {
+                    if (!changed) fresh = v.draw;
+                    cur = &fresh;
+                    if (prepare_list_material(late, pl, mat, fresh) != W6Status::kOk) {
+                        if (inside_ok && ho->mid_entry) return hand_off_inside(i, node, v, sub, cur, raw, size);
+                        return done(W6Status::kErrorLateInputUnsupported);
+                    }
+                }
+            }
             ++visit_no;
-            if (!drawn) continue;
-            const ListDraw& d = changed ? fresh : v.draw;
+            const ListDraw& d = *cur;
             opaque_drawn |= d.opaque;
             if (d.opaque) {
                 if (!depth_mode) {

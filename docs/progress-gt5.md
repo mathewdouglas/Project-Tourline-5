@@ -12,6 +12,11 @@ This log records measurements for the retail US disc build of Gran Turismo 5,
 separately from both GT5 Prologue targets. The working branch is `gt5`.
 Machine-specific dump and RPCS3 paths are in the ignored `AGENTS.local.md`.
 
+## Native W6: one-read material record, offline (`perf/v0.3.5-draw-prep`, 2026-12-02)
+
+The depth pass reads each alpha-tested draw's material record once, at the lifted read point (get returning to `17DA8`), and draws from it; unsupported values continue in the lifted code there with the same bytes. `trk_05`: supported changes 24,780 exact, unsupported 8,850 exact (5,010 handed over),
+wrong 0; the old behaviour is wrong in 9,081 and 4,012 of the same runs. A second read is rejected (629 of 802). Real runtime 34 of 34. Texture, state, shader pass, vertex format, node and flags-halfword reads stay open. Test: `native_w6_material.py`. See the contract document.
+
 ## Native W6: interrupt and list-stall feasibility, offline (`perf/v0.3.5-draw-prep`, 2026-12-02)
 
 The job's own stall-and-notify and the real handler, delivered at each hand-off state with SRR0 there: 172 of 172 identical to the lifted job, 12 of 12 negative controls, pending at entry still declines. Only that event is enabled and the pass issues no list, so in this runtime none can become

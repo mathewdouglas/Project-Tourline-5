@@ -34,7 +34,7 @@ GLUE_EXTRA = r'''
 uint8_t g_entry_gpr[2048], g_resume_gpr[2048];
 int g_watch = -1, g_visits, g_resumed, g_visits_at_resume, g_cut;
 uint32_t g_resume_pc = 0x157E0u;
-int g_mid_watch = -1, g_mid_visits, g_index_watch = -1, g_index_visits;
+int g_mid_watch = -1, g_mid_visits, g_index_watch = -1, g_index_visits, g_mat_watch = -1, g_mat_visits;
 uint8_t g_seen_ls[262144], g_seen_gpr[2048];
 uint32_t g_seen_latch;
 static void observe(spu_context* ctx) {
@@ -55,9 +55,14 @@ void w6_index_hook(spu_context* ctx) {
     else if (g_index_visits == g_index_watch) observe(ctx);
     g_index_visits++;
 }
+void w6_material_hook(spu_context* ctx) {
+    if (g_resumed == 1) { g_resumed = 2; observe(ctx); if (g_cut) { memcpy(s_r->end_ls, ctx->ls, 1); longjmp(s_out, 3); } }
+    else if (g_mat_visits == g_mat_watch) observe(ctx);
+    g_mat_visits++;
+}
 static int resume(spu_context* ctx) {
     memcpy(ctx->gpr, g_resume_gpr, 2048);
-    g_visits_at_resume = g_visits + g_mid_visits + g_index_visits;
+    g_visits_at_resume = g_visits + g_mid_visits + g_index_visits + g_mat_visits;
     g_resumed = 1;
     ctx->pc = g_resume_pc;
     g_spu_trampoline_fn = lookup_fn(ctx->pc);
@@ -71,8 +76,8 @@ extern "C" {
 extern uint8_t g_entry_gpr[2048], g_resume_gpr[2048], g_seen_ls[262144], g_seen_gpr[2048];
 extern int g_watch, g_visits, g_resumed, g_visits_at_resume, g_cut;
 extern uint32_t g_seen_latch, g_resume_pc;
-extern int g_mid_watch, g_mid_visits, g_index_watch, g_index_visits;
-extern int g_w6_semantic, g_w6_running, g_w6_lookahead, g_w6_reread_index; /* in the test's copy of the native source */
+extern int g_mid_watch, g_mid_visits, g_index_watch, g_index_visits, g_mat_watch, g_mat_visits;
+extern int g_w6_semantic, g_w6_running, g_w6_lookahead, g_w6_reread_index, g_w6_stale_material, g_w6_reread_material; /* in the test's copy of the native source */
 }
 
 /* Reads are told apart by what they are for, in both arms:
@@ -101,6 +106,9 @@ struct Bridge {
     uint32_t index = 0xFFFFFFFFu;                      /* forced hand-off after this entry's index read */
     uint32_t pc = 0;                                   /* planted: another resume entry */
     uint32_t visit = 0xFFFFFFFFu;                      /* forced hand-off at this submesh operation */
+    uint32_t material = 0xFFFFFFFFu;                   /* forced hand-off after this operation's material read */
+    bool stale_material = false;                       /* historical: the material as recognised, whatever was read since */
+    bool reread_material = false;                      /* planted: the kept material is read again after the decision */
     bool mid = false;                                  /* hand off at an unsupported submesh record or a changed index */
     uint32_t poison_in = 0, poison_out = 0;            /* seeds: irrelevant state at the pass's entry, at the resume */
     std::vector<Change> ls;                            /* applied after the state was built (planted faults) */
@@ -141,6 +149,7 @@ static bool dead_mid(uint32_t a) {
     if (((a >= 0x3F400 && a < 0x3F480) || (a >= 0x3F220 && a < 0x3F230)) && (a & 15u) >= 4) return true; /* preferred words only: saved r86..r93, the node flag */
     return a >= 0x2AC00 + s_window_bytes && a < 0x2AE00;
 }
+static uint8_t s_vf_ptr[4];
 static uint32_t s_seed;
 static uint32_t mix() { s_seed = s_seed * 1664525u + 1013904223u; return s_seed >> 7; }
 
@@ -178,10 +187,41 @@ static void poison_mid(uint8_t* ls, W6Handoff& ho) {
     for (uint32_t a = 0; a < 262144; ++a) if (dead_mid(a)) ls[a] = (uint8_t)mix();
 }
 
+/* After the material read: 0x11E88's locals hold the vertex format, 0x17C38's frame is there, the record is staged. */
+static bool dead_material(uint32_t a) {
+    const uint32_t mat = s_ho.gpr[86][0];
+    if (a >= 0x2B200u && a < 0x2B340u) return !((a >= mat + 4 && a < mat + 8) || (a >= mat + 0x10 && a < mat + 0x30));
+    if (a >= 0x3F110u && a < 0x3F210u) {
+        const uint32_t q = a & ~15u, vf = be32(s_vf_ptr);
+        if (q == 0x3F110u || q == 0x3F160u || q == 0x3F200u) return (a & 15u) >= 4u; /* return address, alternate record, format pointer */
+        return !(a >= vf && a < vf + 0x78u);
+    }
+    if (a >= 0x3F040u && a < 0x3F100u) {
+        const uint32_t r = 80u + (0x3F0FFu - a) / 16u;
+        if (r == 80u || r == 83u || r == 88u || r == 89u) return (a & 15u) >= 4u; /* what 0x121D0 uses of 0x11E88's registers */
+        return r != 91u; /* r81, r82, r84..r87, r90: written or dropped; the last slot is r126 */
+    }
+    return dead_mid(a);
+}
+static void poison_material(uint8_t* ls, W6Handoff& ho) {
+    s_seed = s_br.poison_out;
+    auto junk = [&](int g, int from) { for (int i = from; i < 4; ++i) ho.gpr[g][i] = mix() * 2654435761u; };
+    for (int g = 0; g < 128; ++g) {
+        if (g == 0 || (g >= 2 && g <= 79) || (g >= 82 && g <= 85) || g == 91 || g == 96 || g == 98) junk(g, 0);
+        else if (g == 80 || g == 81 || (g >= 86 && g <= 90) || g == 92 || g == 94 || g == 95 || g == 97 || g == 100) junk(g, 1);
+    }
+    const uint32_t have = (uint32_t)be32(ls + 0x3F374) > 512u ? 512u : be32(ls + 0x3F374);
+    s_window_bytes = have;
+    std::memcpy(s_vf_ptr, ls + 0x3F200, 4);
+    for (uint32_t a = 0; a < 262144; ++a) if (dead_material(a)) ls[a] = (uint8_t)mix();
+}
+
 static W6Status bridge_pass(uint8_t* ls, W6PassEntry& en, W6GuestMem& mem, W6EffectSink& sink, W6CompileStats* st) {
     g_w6_lookahead = s_br.look_ahead;
     g_w6_reread_index = s_br.index_again;
-    if (s_br.index == 0xFFFFFFFFu && s_br.stop == 0xFFFFFFFFu && !s_br.look_ahead && s_br.visit == 0xFFFFFFFFu && !s_br.mid) { s_ho.taken = false; return gt5p_native_w6_pass(ls, en, mem, sink, st); }
+    g_w6_stale_material = s_br.stale_material;
+    g_w6_reread_material = s_br.reread_material;
+    if (s_br.index == 0xFFFFFFFFu && s_br.stop == 0xFFFFFFFFu && !s_br.look_ahead && s_br.visit == 0xFFFFFFFFu && s_br.material == 0xFFFFFFFFu && !s_br.mid) { s_ho.taken = false; return gt5p_native_w6_pass(ls, en, mem, sink, st); }
     static uint8_t at_entry[262144];
     std::memcpy(at_entry, ls, sizeof at_entry);
     if (s_br.poison_in) poison_entry(ls);
@@ -189,6 +229,7 @@ static W6Status bridge_pass(uint8_t* ls, W6PassEntry& en, W6GuestMem& mem, W6Eff
     s_ho.stop_at = s_br.stop;
     s_ho.stop_index = s_br.index;
     s_ho.stop_visit = s_br.visit;
+    s_ho.stop_material = s_br.material;
     s_ho.mid_entry = s_br.mid;
     std::memcpy(s_ho.gpr, g_entry_gpr, 2048);
     const W6Status rc = gt5p_native_w6_pass_handoff(ls, en, mem, sink, s_ho, st);
@@ -196,7 +237,7 @@ static W6Status bridge_pass(uint8_t* ls, W6PassEntry& en, W6GuestMem& mem, W6Eff
         if (!st->effects_started && s_br.poison_in) std::memcpy(ls, at_entry, sizeof at_entry);
         return rc;
     }
-    if (s_br.poison_out) { if (s_ho.pc == W6Handoff::kMidPc) poison_mid(ls, s_ho); else poison_resume(ls, s_ho); }
+    if (s_br.poison_out) { if (s_ho.pc == W6Handoff::kMidPc) poison_mid(ls, s_ho); else if (s_ho.pc == W6Handoff::kMaterialPc) poison_material(ls, s_ho); else poison_resume(ls, s_ho); }
     if (s_br.reread) mem.read(s_br.reread, ls + 0x29E70, 48);
     if (s_br.extra) {
         const uint32_t ea = s_br.extra == 1 ? be32(ls + 0x39BCC) : s_br.vis_ea & ~127u;
@@ -216,10 +257,10 @@ static W6Status bridge_pass(uint8_t* ls, W6PassEntry& en, W6GuestMem& mem, W6Eff
 static int cont_check(const Job& j, const Bridge& br, std::string& why, Run* ref_in = nullptr) {
     static Run own, nat;
     Run& ref = ref_in ? *ref_in : own;
-    g_resumed = 0; g_cut = 0; g_watch = -1; g_mid_watch = -1; g_index_watch = -1; g_visits = 0; g_mid_visits = 0; g_index_visits = 0;
+    g_resumed = 0; g_cut = 0; g_watch = -1; g_mid_watch = -1; g_index_watch = -1; g_mat_watch = -1; g_visits = 0; g_mid_visits = 0; g_index_visits = 0; g_mat_visits = 0;
     if (s_reads.trace) std::printf("    all-lifted run\n");
     if (!ref_in) { s_reads.reset(false); execute(j, false, ref); }
-    g_resumed = 0; g_visits = 0; g_mid_visits = 0; g_index_visits = 0;
+    g_resumed = 0; g_visits = 0; g_mid_visits = 0; g_index_visits = 0; g_mat_visits = 0;
     if (s_reads.trace) std::printf("    bridged run\n");
     s_reads.reset(true);
     s_br = br;
@@ -547,14 +588,17 @@ def build(tdir: pathlib.Path, main_text: str | None = None) -> pathlib.Path:
 
 
 def instrumented_native() -> str:
-    """The native source with its reads marked, and two retired behaviours added back behind switches that only the negative
-    controls set: look-ahead at an entry's index and submesh records, and handing a changed index over to be read again."""
+    """The native source with its reads marked, and retired or faulty behaviours behind switches that only the negative controls
+    set: look-ahead at an entry's index and submesh records, handing a changed index over to be read again, using the
+    material as recognised, and reading a kept material again after the decision."""
     t = base.NATIVE_W6_CPP.read_text(encoding='utf-8')
-    t = 'extern "C" { int g_w6_semantic, g_w6_running, g_w6_lookahead, g_w6_reread_index; }\n' + t
+    t = 'extern "C" { int g_w6_semantic, g_w6_running, g_w6_lookahead, g_w6_reread_index, g_w6_stale_material, g_w6_reread_material; }\n' + t
     t = swap(t, '        return mem_.read(ea, dst, n);\n', '        g_w6_semantic = 1;\n        const bool got = mem_.read(ea, dst, n);\n        g_w6_semantic = 0;\n        return got;\n')
     t = swap(t, '        st.effects_started = true;\n        st.status = pl.list_pass', '        st.effects_started = true;\n        g_w6_running = 1;\n        st.status = pl.list_pass')
     t = swap(t, '    if (out) *out = st;\n    return st.status;\n}\n} // namespace', '    g_w6_running = 0;\n    if (out) *out = st;\n    return st.status;\n}\n} // namespace')
     t = swap(t, '    for (uint32_t i = 0; i < pl.list.size(); ++i) {\n        if (ho && i == ho->stop_at && state_known()) return hand_off(i, nullptr);\n', LOOK_AHEAD)
+    t = swap(t, 'if (changed || !same_material(mat, cur->mat)) {', 'if (changed || (!same_material(mat, cur->mat) && !g_w6_stale_material)) {')
+    t = swap(t, 'if (inside_ok && ho->mid_entry) return hand_off_inside(i, node, v, sub, cur, raw, size);', 'if (inside_ok && ho->mid_entry) { if (g_w6_reread_material) late.raw(cur->mat_ea - at, raw, size); return hand_off_inside(i, node, v, sub, cur, raw, size); }')
     return swap(t, 'return hand_off(i, w); /* with the bytes', 'return hand_off(i, g_w6_reread_index ? nullptr : w); /* with the bytes')
 
 
@@ -587,6 +631,9 @@ def observed_body() -> str:
     b = swap(b, n, n + '        w6_index_hook(ctx);\n')
     m = 'void gt5p_b0173BF00_spu_func_00011F40(spu_context* ctx) {\n'
     b = swap(b, m, m + '        w6_mid_hook(ctx);\n')
+    q = 'void gt5p_b0173BF00_spu_func_00017DA8(spu_context* ctx) {\n'
+    b = swap(b, q, q + '        w6_material_hook(ctx);\n')
+    b = b.replace('int w6_entry_hook(spu_context*);', 'void w6_material_hook(spu_context*); int w6_entry_hook(spu_context*);', 1)
     return swap(b, 'int w6_entry_hook(spu_context*);', 'int w6_entry_hook(spu_context*); void w6_boundary_hook(spu_context*); void w6_mid_hook(spu_context*); void w6_index_hook(spu_context*);')
 
 
