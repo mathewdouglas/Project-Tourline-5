@@ -73,8 +73,12 @@ extern "C" uint32_t gt5p_w6_last_reads(uint32_t* bytes) { *bytes = s_stats.guest
  * -1 = stopped after effects. Declines, with no state changed, whenever the lifted
  * code could take an interrupt or a trace is watching its transfers. */
 static bool entry_supported(const spu_context* ctx) {
+    /* This offline adapter relies on the current synchronous-list runtime:
+     * only stall-and-notify is enabled, no list is parked, and the native pass
+     * issues no list commands. In particular, a peer may raise reservation-loss
+     * while this pass runs, so accepting a mask that enables it is not safe. */
     return !((ctx->gpr[0]._u32[0] & 0x3FFFCu) != 0x42FCu || ctx->irq_saved || ctx->mfc_eah != 0 ||
-        ctx->list_stall_mask != 0 || (ctx->event_status & ctx->event_mask) != 0);
+        ctx->event_mask != 0x2u || ctx->list_stall_mask != 0 || (ctx->event_status & ctx->event_mask) != 0);
 }
 
 extern "C" int gt5p_w6_pass_5158(spu_context* ctx) {

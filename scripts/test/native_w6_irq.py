@@ -200,13 +200,15 @@ static int irq(void) {
     {   /* pending at entry: event and parked list are the job's own, not yet taken */
         s_when = kNatural; s_kind = -1;
         s_keep_pending = 1;
-        for (int which = 0; which < 2; ++which) {
-            s_keep_pending = 1 + which; /* 1: pending and parked; 2: parked only (notify masked) */
+        static const char* names[] = { "list parked and event pending", "list parked, event acknowledged elsewhere",
+            "reservation-loss enabled, nothing pending", "tag-update enabled, nothing pending", "event mask zero" };
+        for (int which = 0; which < 5; ++which) {
+            s_keep_pending = 1 + which; /* 1/2: parked; 3/4/5: unsupported event mask, no pending event */
             s_decline_changed = -1;
             const int r = one(1, 0, s_hdr.init_event_mask, 0, &b);
             const int ok = s_taken == 0 && s_decline_changed == 0 && s_entry_state_ok;
             printf("[%s] %s: job end %d, native %s, local store, registers and effects at the decline %s\n", ok ? "PASS" : "FAIL",
-                   which ? "list parked, event acknowledged elsewhere" : "list parked and event pending", r, s_taken == 0 ? "declined" : "taken", s_decline_changed ? "changed" : "unchanged");
+                   names[which], r, s_taken == 0 ? "declined" : "taken", s_decline_changed ? "changed" : "unchanged");
             bad += !ok;
         }
         s_keep_pending = 0;
@@ -374,14 +376,16 @@ def build(t: pathlib.Path) -> pathlib.Path:
     ev(T_PASS, (uint32_t)ctx->int_enable, ctx->event_status, ctx->event_mask, ctx->list_stall_mask);
     s_in_pass = 1;
     memcpy(s_pass_ls, ctx->ls, 262144);
-    if (s_keep_pending && !ctx->list_stall_mask) { /* the job's own list as it was parked before the body */
+    if (s_keep_pending >= 3) {
+        ctx->event_mask = s_keep_pending == 3 ? 0x402u : s_keep_pending == 4 ? 0x3u : 0u;
+    } else if (s_keep_pending && !ctx->list_stall_mask) { /* the job's own list as it was parked before the body */
         ctx->list_stall_mask = 1u; if (s_keep_pending == 1) { ctx->list_stall_stat = 1u; ctx->event_status |= 2u; }
     }
-    static uint8_t w6_ls0[262144], w6_g0[2048]; const int w6_n0 = s_nev;
-    memcpy(w6_ls0, ctx->ls, 262144); memcpy(w6_g0, ctx->gpr, 2048);
+    static uint8_t w6_ls0[262144]; static spu_context w6_ctx0; const int w6_n0 = s_nev;
+    memcpy(w6_ls0, ctx->ls, 262144); memcpy(&w6_ctx0, ctx, sizeof *ctx);
 ''')
     m = swap(m, '    s_taken = r;\n', '''    s_taken = r;
-    if (r == 0) { s_decline_changed = memcmp(w6_ls0, ctx->ls, 262144) != 0 || memcmp(w6_g0, ctx->gpr, 2048) != 0 || s_nev != w6_n0; s_entry_state_ok = ctx->list_stall_mask == 1u; if (s_keep_pending) longjmp(s_end, 4); }
+    if (r == 0) { s_decline_changed = memcmp(w6_ls0, ctx->ls, 262144) != 0 || memcmp(&w6_ctx0, ctx, sizeof *ctx) != 0 || s_nev != w6_n0; s_entry_state_ok = s_keep_pending >= 3 ? ctx->list_stall_mask == 0u : ctx->list_stall_mask == 1u; if (s_keep_pending) longjmp(s_end, 4); }
     if (r == 3) { ev(T_HANDOFF, ctx->pc & 0x3FFFFu, 0, 0, 0); if (s_when == kAtBoundary && s_plant != 1) reach(ctx); if (s_plant == 5) ctx->pc = 0x157BCu; }
 ''')
     m = swap(m, '    QueryPerformanceCounter(&s_t1);\n', '    QueryPerformanceCounter(&s_t1);\n    ev(T_LEAVE, 0, 0, 0, 0); s_in_pass = 0;\n')
