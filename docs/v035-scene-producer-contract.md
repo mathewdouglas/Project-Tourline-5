@@ -148,6 +148,16 @@ The saved `--w4-decomp` implementation chooses the latest preceding positive rea
 
 Supersedes the M2 parity wording. Nothing here is in the build, has a switch or has run natively in the game.
 
+Continuation qualification (2026-12-01): targeted mutation helpers used the fixture's
+initial LS `0xC40`, which can be the previous job's pass pointer. They now use r3
+observed at `0x5158`; the corrected job-5 suite passes. The old targeted counts do
+not establish that the named active inputs were mutated. The broad byte sweep and
+separate real-runtime adapter use different paths, so this finding does not by
+itself invalidate them. The partial M4 expression/schema work is preserved but
+paused for the [read-only W6 scheduling audit](w6-concurrency-audit.md). It adds no
+new eligible track fixture, coverage result or cost measurement; the M3 timing
+table is historical, not a timing of the changed compiler.
+
 ### Boundary
 
 The native operation is the pass function at local store `0x5158`, not the whole body. It has one caller

@@ -29,6 +29,13 @@ const char* gt5p_native_w6_status_str(W6Status st) {
         case W6Status::kErrorAllocatorFailed:      return "ERROR_ALLOCATOR_FAILED";
         case W6Status::kErrorInputChanged:         return "ERROR_INPUT_CHANGED";
         case W6Status::kErrorEffectSinkFailed:     return "ERROR_EFFECT_SINK_FAILED";
+        case W6Status::kDeclinedModelSignature:    return "DECLINED_MODEL_SIGNATURE";
+        case W6Status::kDeclinedModelRelocation:   return "DECLINED_MODEL_RELOCATION";
+        case W6Status::kDeclinedModelOptionalTables: return "DECLINED_MODEL_OPTIONAL_TABLES";
+        case W6Status::kDeclinedModelTableLayout:  return "DECLINED_MODEL_TABLE_LAYOUT";
+        case W6Status::kDeclinedModelExpressionShape: return "DECLINED_MODEL_EXPRESSION_SHAPE";
+        case W6Status::kDeclinedModelExpressionProgram: return "DECLINED_MODEL_EXPRESSION_PROGRAM";
+        case W6Status::kDeclinedModelPointers:     return "DECLINED_MODEL_POINTERS";
     }
     return "UNKNOWN";
 }
@@ -281,6 +288,9 @@ private:
  * Typed MDL3 / Variant-A descriptors
  * -------------------------------------------------------------------------- */
 struct Mdl3Tables {
+    enum class ExprKind { kSceneScale, kMaterialColour, kNegate, kAdd, kSubtract, kMultiply };
+    struct ExprOp { ExprKind kind; };
+    std::vector<ExprOp> expression;
     uint32_t self_ea = 0;
     uint32_t node_table_ea = 0;
     uint32_t submesh_table_ea = 0;
@@ -585,12 +595,12 @@ private:
  * -------------------------------------------------------------------------- */
 /* The lifted init has relocated the header's own pointers to local store and kept
  * the difference (model LS - model EA) at 0x273C0. */
-bool parse_mdl3(const uint8_t* ls, uint32_t mls, Mdl3Tables& out) {
+W6Status parse_mdl3(const uint8_t* ls, uint32_t mls, Mdl3Tables& out, uint32_t& gates) {
     const uint8_t* mh = ls + mls;
-    if (rd_be32(mh + 0x0) != 0x4D444C33u) return false; /* "MDL3" */
-    if (rd_be32(mh + 0xFC) != 0x73484453u) return false; /* "sHDS" */
+    gates = 0;
+    if (rd_be32(mh + 0x0) != 0x4D444C33u || rd_be32(mh + 0xFC) != 0x73484453u) gates |= 1u;
     out.self_ea           = mls - rd_be32(ls + 0x273C0);
-    if (rd_be32(mh + 0x8) != mls) return false;
+    if (rd_be32(mh + 0x8) != mls) gates |= 2u;
     out.node_table_ea     = rd_be32(mh + 0x30);
     out.submesh_table_ea  = rd_be32(mh + 0x38);
     out.vfmt_table_ea     = rd_be32(mh + 0x40);
@@ -599,20 +609,59 @@ bool parse_mdl3(const uint8_t* ls, uint32_t mls, Mdl3Tables& out) {
     out.tex_table_ea      = rd_be32(mh + 0xF8);
     out.state_table_ea    = rd_be32(mh + 0xF4);
     out.node_count        = rd_be16(mh + 0x10);
-    /* Material parameter expression: one program, "constant.xyz * scale.xyz".
-     * Its tables sit in the cached header, so they are checked by position. */
+    /* One material expression with the existing scene-scale dependency and
+     * material-colour binding. The data program is compiled to typed operations,
+     * not SPU instructions (AF00/B174, operands B328/B4CC, arithmetic BA34/BB5C).
+     * Its tables sit in the first 512 header bytes delivered by the model DMA. */
     auto h = [mh](uint32_t o) { return rd_be32(mh + o); };
-    static const uint8_t kExpr[12] = { 0x85, 0x2C, 0x86, 0x00, 0x93, 0, 0, 0, 0x00, 0x01, 0x00, 0x2C };
-    if (h(0x20) != 0 || h(0x24) != 0 || h(0x44) != mls + 0xE4u || h(0x4C) != mls + 0xFCu ||
-        h(0x104) != mls + 0xFCu || h(0x78) != 0 || h(0x7C) != 0 || h(0x12C) != 0x00010003u || h(0x130) != 0x00030000u ||
+    /* These are recognizer restrictions, not assertions that all nonzero tables
+     * are animation or that rejected jobs execute the expression evaluator. */
+    if (h(0x20) != 0 || h(0x24) != 0 || h(0x78) != 0 || h(0x7C) != 0) gates |= 4u;
+    if (h(0x44) != mls + 0xE4u || h(0x4C) != mls + 0xFCu || h(0x104) != mls + 0xFCu) gates |= 8u;
+    if (h(0x12C) != 0x00010003u || h(0x130) != 0x00030000u ||
         h(0x134) != mls + 0x160u || h(0x13C) != mls + 0x18Cu ||
-        h(0x160) != 0x00010001u || h(0x168) != mls + 0x170u || h(0x170) != 0x00030006u ||
-        h(0x174) != mls + 0x180u || h(0x178) != mls + 0x188u ||
-        std::memcmp(mh + 0x180, kExpr, sizeof(kExpr)) != 0)
-        return false;
-    return out.self_ea != 0 && (out.self_ea & 15u) == 0 && out.node_table_ea != 0 && out.submesh_table_ea != 0 &&
+        h(0x160) != 0x00010001u || h(0x168) != mls + 0x170u || rd_be16(mh + 0x170) != 3u ||
+        rd_be16(mh + 0x172) < 6u || rd_be16(mh + 0x172) > 8u ||
+        h(0x174) != mls + 0x180u || h(0x178) != mls + 0x188u) gates |= 16u;
+    /* Dependencies are a separate list, not trailing expression instructions. */
+    bool expr_ok = h(0x188) == 0x0001002Cu;
+    uint32_t depth = 0, operands = 0;
+    const uint32_t code_bytes = rd_be16(mh + 0x172);
+    out.expression.clear();
+    if (code_bytes < 6u || code_bytes > 8u) expr_ok = false;
+    else for (uint32_t pc = 0; pc < code_bytes && expr_ok;) {
+        const uint8_t op = mh[0x180u + pc++];
+        if (op == 0) { expr_ok = pc == code_bytes && depth == 1u && operands == 2u; break; }
+        using K = Mdl3Tables::ExprKind;
+        K kind;
+        switch (op) {
+            case 0x85: /* xyz scene semantic 0x2C, before the material value */
+                if (pc == code_bytes || mh[0x180u + pc++] != 0x2Cu || operands != 0u) { expr_ok = false; continue; }
+                kind = K::kSceneScale; ++depth; ++operands; break;
+            case 0x86: /* xyz material constant 0 */
+                if (pc == code_bytes || mh[0x180u + pc++] != 0u || operands != 1u) { expr_ok = false; continue; }
+                kind = K::kMaterialColour; ++depth; ++operands; break;
+            case 0x90:
+                if (depth == 0u) { expr_ok = false; continue; }
+                kind = K::kNegate; break;
+            case 0x91: case 0x92: case 0x93:
+                if (depth != 2u) { expr_ok = false; continue; }
+                --depth;
+                kind = op == 0x91 ? K::kAdd : op == 0x92 ? K::kSubtract : K::kMultiply;
+                break;
+            default: expr_ok = false; continue;
+        }
+        out.expression.push_back({kind});
+        /* A declared program must terminate explicitly. */
+        if (pc == code_bytes) expr_ok = false;
+    }
+    if (!expr_ok) gates |= 32u;
+    if (!(out.self_ea != 0 && (out.self_ea & 15u) == 0 && out.node_table_ea != 0 && out.submesh_table_ea != 0 &&
            out.vfmt_table_ea != 0 && out.mat_table_ea != 0 && out.spass_table_ea != 0 &&
-           out.tex_table_ea != 0 && out.state_table_ea != 0;
+           out.tex_table_ea != 0 && out.state_table_ea != 0)) gates |= 64u;
+    for (uint32_t i = 0; i < 7; ++i)
+        if (gates & (1u << i)) return static_cast<W6Status>(static_cast<int>(W6Status::kDeclinedModelSignature) + i);
+    return W6Status::kOk;
 }
 
 bool load_vp_desc(CheckedGuestMem& cmem, uint32_t vp_ea, VpDesc& out) {
@@ -797,13 +846,40 @@ bool fp_uniforms_supported(const FpDesc& fp) {
     return true;
 }
 
+/* The expression evaluator's stack holds packed scalars. Each operand copies
+ * four words but advances by three; binary arithmetic changes three words only.
+ * Keeping the fourth word is necessary for byte-exact fragment-constant PUTs. */
+void evaluate_material_expression(const Mdl3Tables& mdl, const uint8_t cam[2784],
+                                  const uint8_t mat_rgb[16], uint32_t out[4]) {
+    uint32_t stack[8]{};
+    uint32_t top = 0;
+    using K = Mdl3Tables::ExprKind;
+    for (const auto& op : mdl.expression) {
+        if (op.kind == K::kSceneScale || op.kind == K::kMaterialColour) {
+            const uint8_t* p = op.kind == K::kSceneScale ? cam + 0x30 : mat_rgb;
+            for (uint32_t i = 0; i < 4; ++i) stack[top + i] = rd_be32(p + i * 4u);
+            top += 3;
+        } else if (op.kind == K::kNegate) {
+            for (uint32_t i = top - 3u; i < top; ++i) stack[i] ^= 0x80000000u;
+        } else {
+            top -= 3;
+            for (uint32_t i = 0; i < 3; ++i) {
+                float a, b;
+                std::memcpy(&a, &stack[top - 3u + i], 4);
+                std::memcpy(&b, &stack[top + i], 4);
+                const float v = op.kind == K::kAdd ? a + b : op.kind == K::kSubtract ? a - b : a * b;
+                stack[top - 3u + i] = f32_bits(v);
+            }
+        }
+    }
+    std::memcpy(out, stack, 16);
+}
+
 bool resolve_fp_uniform(uint32_t sem, const uint8_t cam[2784],
-                        const uint8_t mat_rgb[16], const Mat4& Vinv, uint32_t out_w[4]) {
+                        const uint32_t material_value[4], const Mat4& Vinv, uint32_t out_w[4]) {
     switch (sem) {
-        case 0xFFFFu: /* material colour times the camera's scale (see kExpr) */
-            for (int i = 0; i < 3; ++i)
-                out_w[i] = f32_bits(rd_bef32(mat_rgb + i * 4) * rd_bef32(cam + 0x30 + i * 4));
-            out_w[3] = rd_be32(mat_rgb); /* the expression stack's leftover: the constant's x */
+        case 0xFFFFu:
+            std::memcpy(out_w, material_value, 16);
             return true;
         case 0x0055u:
             for (int i = 0; i < 4; ++i) out_w[i] = rd_be32(cam + 0x7A0 + i * 4);
@@ -940,8 +1016,10 @@ struct Plan {
     uint8_t cam[2784];
     uint8_t st[1280];
     uint8_t mat_rgb[16];
+    uint32_t material_value[4];
     uint8_t state[160];
     bool have_state = false;
+    uint32_t model_gate_mask = 0;
     uint32_t vfmt_ea = 0;
     Mdl3Tables mdl;
     VpDesc vp;
@@ -1101,7 +1179,8 @@ W6Status make_plan(const uint8_t* ls, const W6PassEntry& en, CheckedGuestMem& cm
     const uint32_t mls = en.model_ls;
     if ((mls & 15u) || mls < 0x28000u || mls > 0x36000u) return W6Status::kDeclinedContext;
     if (rd_be32(ls + mls) != 0x4D444C33u) return W6Status::kDeclinedNotMdl3;
-    if (!parse_mdl3(ls, mls, pl.mdl)) return W6Status::kDeclinedModelTables;
+    const W6Status model_status = parse_mdl3(ls, mls, pl.mdl, pl.model_gate_mask);
+    if (model_status != W6Status::kOk) return model_status;
     if (!context_supported(ls)) return W6Status::kDeclinedContext;
     if (!resources_supported(ls)) return W6Status::kDeclinedResources;
     const Mdl3Tables& mdl = pl.mdl;
@@ -1196,6 +1275,7 @@ W6Status make_plan(const uint8_t* ls, const W6PassEntry& en, CheckedGuestMem& cm
     const uint32_t rec_ea = rd_be32(pr);
     if (!cm.read(rec_ea, rec, 8) || rd_be32(rec) != rec_ea + 4u || rd_be32(rec + 4) != 0x00010000u)
         return W6Status::kDeclinedMaterial;
+    evaluate_material_expression(mdl, cam, pl.mat_rgb, pl.material_value);
 
     /* Generations: every fragment constant is newer than the last upload, and none
      * is newer than the pass, so the set is uploaded once, at the first draw. The
@@ -1213,7 +1293,7 @@ W6Status make_plan(const uint8_t* ls, const W6PassEntry& en, CheckedGuestMem& cm
     const Mat4 zero{};
     for (const auto& u : pl.fp.uniforms) {
         uint32_t vals[4];
-        if (!resolve_fp_uniform(u.semantic, cam, pl.mat_rgb, zero, vals) || u.reg >= pl.fp.patches.size())
+        if (!resolve_fp_uniform(u.semantic, cam, pl.material_value, zero, vals) || u.reg >= pl.fp.patches.size())
             return W6Status::kDeclinedProgram;
     }
 
@@ -1379,7 +1459,7 @@ W6Status run_plan(Ls L, W6PassEntry& en, const Plan& pl, W6GuestMem& mem, W6Effe
                 const uint32_t slot = fp0.patches[u.reg];
                 scmd(0xA304u, { ((slot >> 8) << 16) | (slot & 0xFFu) * 4u, 0x00010004u, 0x00010004u });
                 uint32_t v[4];
-                resolve_fp_uniform(u.semantic, cam, pl.mat_rgb, Vinv, v);
+                resolve_fp_uniform(u.semantic, cam, pl.material_value, Vinv, v);
                 scmd(0xA400u, { hw_swap32(v[0]), hw_swap32(v[1]), hw_swap32(v[2]), hw_swap32(v[3]) });
             }
             push(ret_jmp);
@@ -1444,6 +1524,7 @@ W6Status gt5p_native_w6_recognize(const uint8_t* ls, const W6PassEntry& entry, W
     pl = Plan{};
     CheckedGuestMem cm(mem, st, pl.inputs);
     st.status = make_plan(ls, entry, cm, pl);
+    st.model_gate_mask = pl.model_gate_mask;
     st.instances_total = (uint32_t)pl.items.size();
     if (out) *out = st;
     return st.status;
@@ -1455,6 +1536,7 @@ W6Status gt5p_native_w6_pass(uint8_t* ls, W6PassEntry& entry, W6GuestMem& mem, W
     pl = Plan{};
     CheckedGuestMem cm(mem, st, pl.inputs);
     st.status = make_plan(ls, entry, cm, pl);
+    st.model_gate_mask = pl.model_gate_mask;
     st.instances_total = (uint32_t)pl.items.size();
     if (st.status == W6Status::kOk) {
         st.effects_started = true;
@@ -1463,5 +1545,3 @@ W6Status gt5p_native_w6_pass(uint8_t* ls, W6PassEntry& entry, W6GuestMem& mem, W
     if (out) *out = st;
     return st.status;
 }
-
-

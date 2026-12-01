@@ -40,6 +40,15 @@ enum class W6Status : int {
     kErrorAllocatorFailed,
     kErrorInputChanged,
     kErrorEffectSinkFailed,
+    /* Structural subdivisions of the historical compound model-table gate.
+     * Appended so private observation tools retain the old numeric values. */
+    kDeclinedModelSignature,
+    kDeclinedModelRelocation,
+    kDeclinedModelOptionalTables,
+    kDeclinedModelTableLayout,
+    kDeclinedModelExpressionShape,
+    kDeclinedModelExpressionProgram,
+    kDeclinedModelPointers,
 };
 
 const char* gt5p_native_w6_status_str(W6Status st);
@@ -77,6 +86,9 @@ struct W6CompileStats {
     uint32_t visibility_atomics = 0;
     uint32_t guest_reads = 0;
     uint32_t guest_read_bytes = 0;
+    /* All failed structural groups, not time attribution or later eligibility.
+     * Bit order follows the seven structural statuses appended above. */
+    uint32_t model_gate_mask = 0;
     bool     effects_started = false;
     W6Status status = W6Status::kOk;
 };

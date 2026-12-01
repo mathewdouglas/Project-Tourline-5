@@ -236,6 +236,7 @@ struct Run {
     bool use_native = false, stop_on_decline = false;
     W6Status rc = W6Status::kDeclinedNotMdl3;
     W6CompileStats st{};
+    W6PassEntry entry{};
     JobResult res{};
     size_t events_at_pass = 0, events_after_pass = 0;
 };
@@ -271,6 +272,7 @@ static void h_log(void* u, int kind, uint32_t ea, uint32_t tag, uint32_t size, c
 }
 static int h_pass(void* u, uint8_t* ls, uint32_t pass_ea, uint32_t model_ls, uint32_t* tag) {
     Run* r = (Run*)u;
+    r->entry = W6PassEntry{pass_ea, model_ls, *tag};
     r->events_at_pass = r->ev.size();
     if (!r->use_native) return 0;
     W6PassEntry en{pass_ea, model_ls, *tag};
@@ -435,8 +437,8 @@ static uint32_t s_rng = 12345;
 static uint32_t rnd() { s_rng ^= s_rng << 13; s_rng ^= s_rng >> 17; s_rng ^= s_rng << 5; return s_rng; }
 static float rndf(float lo, float hi) { return lo + (hi - lo) * (float)(rnd() & 0xFFFFFF) / 16777216.0f; }
 
-static std::vector<uint32_t> instance_matrices(Job& j) {
-    const uint32_t ph = j.l32(0xC40), ov = j.rd32(ph + 0x9C);
+static std::vector<uint32_t> instance_matrices(Job& j, uint32_t ph) {
+    const uint32_t ov = j.rd32(ph + 0x9C);
     uint32_t n = 0;
     for (int i = 0; i < 6; ++i) for (uint32_t b = j.rd32(ov + i * 4); b; b &= b - 1) n++;
     std::vector<uint32_t> v{ov + 48 + n * 16};
@@ -498,11 +500,45 @@ static int run_suite(int n, char** f) {
 
         const Job base = j;
         Job b2 = j;
-        const uint32_t alloc = j.l32(0x39BCC), ph = j.l32(0xC40);
-        const auto mats = instance_matrices(b2);
+        /* The body re-GETs its descriptor at C00. The fixture's initial C40
+         * belongs to the previous job, not this pass. Use the actual argument
+         * observed at 5158, and prove it before targeting any mutations. */
+        const uint32_t alloc = be32(ref.res.exit_ls + 0x39BCC), ph = ref.entry.pass_ea;
+        const auto mats = instance_matrices(b2, ph);
         const auto nodes = nodes_of(b2);
         const uint32_t n_ord = (uint32_t)ref.ev.size();
         char tag[96];
+        {   /* Complete passes using typed material expressions, not leaf-only
+             * comparisons. The source's packed stack leaves a fourth word in
+             * the fragment PUT, so compare that padding too. */
+            Tally t;
+            const uint32_t saved_rng = s_rng;
+            /* The manager delivered the model header before capture started;
+             * it is an LS input, not a GET found later in the transcript. */
+            constexpr uint32_t model = 0x2C400u;
+            for (uint8_t bin : {0x91, 0x92, 0x93})
+                for (uint32_t neg = 0; neg < 4; ++neg)
+                    for (uint32_t sample = 0; sample < 12; ++sample) {
+                        j = base;
+                        std::vector<uint8_t> code{0x85, 0x2C};
+                        if (neg & 1u) code.push_back(0x90);
+                        code.push_back(0x86); code.push_back(0);
+                        if (neg & 2u) code.push_back(0x90);
+                        code.push_back(bin); code.push_back(0);
+                        put_be32(j.ls.data() + model + 0x170, 0x00030000u | (uint32_t)code.size());
+                        std::memcpy(j.ls.data() + model + 0x180, code.data(), code.size());
+                        const uint32_t camera = j.rd32(ph + 0x70);
+                        for (uint32_t v = 0; v < 3; ++v) {
+                            const float x = sample == 0 ? 0.0f : sample == 1 ? -0.0f :
+                                (float)((int)(rnd() % 20001u) - 10000) / 64.0f;
+                            j.wrf(camera + 0x30 + v * 4u, x);
+                        }
+                        std::snprintf(tag, sizeof tag, "expression %02X neg %u sample %u", bin, neg, sample);
+                        note(t, check(j, why), tag, why);
+                    }
+            ok &= report("material-expression complete passes", t, 144);
+            s_rng = saved_rng;
+        }
         {   /* First slab size: moves every flush and slab-chain boundary. */
             Tally t;
             for (uint32_t sz = 32; sz <= 0x4000; sz += 16) {

@@ -12,6 +12,61 @@ This log records measurements for the retail US disc build of Gran Turismo 5,
 separately from both GT5 Prologue targets. The working branch is `gt5`.
 Machine-specific dump and RPCS3 paths are in the ignored `AGENTS.local.md`.
 
+## 0.3.5 W6 scheduling audit checkpoint; native expansion paused (`perf/v0.3.5-draw-prep`, 2026-12-01)
+
+Coordinator direction changed at the safe boundary: preserve model-family work,
+audit W6 concurrency read-only, then stop for direction. No new live native hook,
+game run, concurrency override, whole-game build, second-target build or PGO work
+in this continuation. Runtime HEAD `04e4ee20` and its clean working tree retained.
+The coordinator's runtime check establishes source equivalence after line-ending
+normalization, not raw-byte identity; the pinned-HEAD warning was not silenced.
+
+- **Scheduling lead:** saved startup registers W6 `MdlSetJobArray` with min/max
+  contention 1/4 on PDI's five-SPU instance, with four host lane threads. Saved
+  `m105-w6w5.csv` has 835 body starts on one thread, 108 dispatches sending one
+  lane and one sending four, all with ready 8. In that four-lane pass, all lanes
+  leave empty by 35 us; next body starts at +879.1 us. Host idle pruning and joins
+  restricted to `lane_in` are a concrete re-entry lead. They do not prove cause,
+  guest-intended parallelism or job independence. Actual W6 priority bytes and
+  complete WWS queue/publication ordering remain missing. Reproducer:
+  `scripts/diag/w6_dispatch_audit.py`; evidence `scratch/pv/m109-*`.
+- **Preserved partial M4:** split the model rejection into seven structural
+  reasons, retaining all checks. `w6_model_inventory.py` inspects manager-delivered
+  initial LS headers: 38/42 fixtures have the 230-node family and the same two
+  expression groups, with three short colour/scale programs. This is not 175
+  expression programs and the 96.3% M3 number is first rejection at a compound
+  gate, not expression-evaluation cost. Node-list rendering and bindings remain
+  separate unsupported operations. No complete track pass is newly eligible.
+- The offline compiler now compiles a bounded material-expression form to typed
+  arithmetic (add/subtract/multiply and negation), keeping the packed stack's
+  fourth output word. 144 changed-program/value **complete passes** are exact
+  against lifted execution. This is a preparation step for the common family,
+  not completion of M4, new live coverage or a new cost/speed-up result. No new
+  byte-fuzz campaign or real-runtime-adapter check was run on this extension.
+- **Oracle correction:** mutation helpers had read initial LS `0xC40`, a previous
+  job's pass pointer, before the body's descriptor GET. They now target the actual
+  r3 observed at pass entry `0x5158`. Job 5 has initial `0x41B4FBF0`, actual
+  `0x41B4C0F0`. Earlier M2/M3 targeted-mutation counts do not prove the named active
+  inputs were changed. The corrected suite passes (`m108-correct-pass-suite.txt`):
+  144 expressions, 1,021 slab sizes, 229 allocator states (95 declined, 33 reference
+  failures), 256 tag masks, 32 relocations, 45 chains, 400 matrix sets, 300 camera
+  sets, 200 visibility sets; no wrong results. Writer and input-changed/terminal
+  cases remain separate. Broad byte mutation, unmodified-fixture matches and
+  the separate adapter test are not automatically invalidated by this address bug;
+  the one-fixture live-out and ownership limitations remain.
+- All 32 track fixtures captured by Opus pass transcript+handoff replay
+  (`m108-track-replay.txt`); private raw inputs and the bounded header-size capture
+  filter are preserved. The earlier 42-fixture structural suite had one exact
+  original shape and 41 no-effect declines. Current complete-pass validation uses
+  job 5; remaining native track expansion is paused.
+- Future candidates inventoried only: isolated source-fit 02.11 PGO (current
+  helper paths are 01.04-centric; verify exact Master Mod overlay/routes), and
+  optional VRR (current swapchain/Present paths have no tearing support). Other
+  proposed optimizations retain the coordinator's qualifications.
+
+Details, missing evidence and the next bounded observation:
+[W6 concurrency audit](w6-concurrency-audit.md).
+
 ## 0.3.5 Native Scene-Processing Milestone 3: integration candidate, offline; 1.9% coverage (`perf/v0.3.5-draw-prep`, 2026-12-01)
 
 - The tag mismatch the coordinator found is resolved: lock-line commands ignore the tag, the traced value is the last `MFC_TagID` write, and native now models that latch. All tags are compared; 256 other manager tag masks are exact.

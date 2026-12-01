@@ -84,6 +84,7 @@ uint32_t s_target_count = 0;
 uint32_t s_captured_count = 0;
 uint64_t s_total_bytes_written = 0;
 int      s_w5_only = 0;
+uint32_t s_hdr_size = 0;
 char     s_out_dir[512] = "scratch/pv/w6_fixtures";
 
 struct JobCapture {
@@ -288,6 +289,8 @@ void gt5p_w6_fixture_init(void) {
     s_target_count = cnt;
     const char* w5o = std::getenv("GT5P_W6_FIXTURE_W5_ONLY");
     s_w5_only = (w5o && w5o[0] == '1') ? 1 : 0;
+    const char* hs = std::getenv("GT5P_W6_FIXTURE_HDR"); /* hex bytes, e.g. C00 */
+    s_hdr_size = hs ? (uint32_t)std::strtoul(hs, nullptr, 16) : 0u;
     if (n >= 3 && dir[0]) {
         std::snprintf(s_out_dir, sizeof(s_out_dir), "%s", dir);
     }
@@ -302,6 +305,10 @@ void gt5p_w6_fixture_on_body_start(spu_context* ctx, int cur_wid,
                                    uint32_t body_src_ea, uint32_t tok) {
     if (__builtin_expect(s_armed.load(std::memory_order_acquire) == 0, 1)) return;
     if (cur_wid != 6 || body_src_ea != kW6SourceEa) return;
+    if (s_hdr_size) { /* only jobs whose model-header input DMA has this size */
+        const uint32_t eb = 0xEB0u + wws_slot * 256u;
+        if (wws_slot >= 3u || ((ls_u32_be(ctx->ls, eb + 8u) >> 4) & 0xFFF00u) != s_hdr_size) return;
+    }
     void* expected = nullptr;
     if (!s_active_ctx.compare_exchange_strong(expected, ctx, std::memory_order_acq_rel)) return;
     if (s_captured_count >= s_target_count || s_total_bytes_written >= kMaxTotalBytes) {

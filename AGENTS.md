@@ -169,6 +169,19 @@ a measured 0.9-1.5 ms/frame saving. See the newest coordinator decision in
 no overlay bypass, reservation-check change or lock striping. The updated
 `lanecomp.py` includes omitted buckets in its denominator explicitly.
 
+**W6 audit checkpoint / native expansion paused (2026-12-01).** Current direction is
+the bounded read-only concurrency audit in [docs/w6-concurrency-audit.md](docs/w6-concurrency-audit.md).
+W6 registers min/max contention 1/4, ready 8; the saved chain window has 108 one-lane
+dispatches and one four-lane empty pass, with 835 bodies on lane 0. Host pruning and
+joins restricted to selected lanes are a re-entry lead, not proof of guest-intended
+parallelism or independent publications. Actual W6 priority bytes and complete WWS
+ordering remain unproved. No global `SPURS_FORCE_SPUS`, concurrency override, live native
+hook or new build campaign. Partial M4 schema/expression work is preserved offline;
+no track fixture newly eligible. Mutation helpers now target actual pass-entry r3
+instead of previous-job initial LS `0xC40`; corrected suite passes, earlier targeted
+mutation counts need that qualification. See newest progress entry. Separate 02.11
+PGO and optional VRR are inventoried only. Stop at the coordinator checkpoint.
+
 **Native scene-processing Milestone 3 — offline integration candidate (2026-12-01).** Supersedes M2's
 parity wording. Boundary: pass function LS `0x5158` of `b0173BF00` (returns to `0x42FC`); lifted setup,
 finish and manager stay. Lock-line commands ignore tags (the traced tag is the last `MFC_TagID` write, now
