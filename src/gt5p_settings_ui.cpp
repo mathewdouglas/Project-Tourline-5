@@ -372,8 +372,8 @@ const std::vector<Item>& items()
           [](UiSettings& s, int v) { s.frame_gen = v; },
           [](int v) { rsx_d3d12_set_fg_mode(v); } },
         { L"VIDEO", L"Vsync",
-          L"Wait for the monitor's refresh when showing a frame. Off does not wait, so it never "
-          L"holds the game back.",
+          L"Synchronize presentation with the monitor's refresh. Off requests unsynchronized "
+          L"presentation; other frame limits still apply.",
           "RSX_PRESENT_SYNC", kOnOff,
           [](const UiSettings& s) { return s.vsync ? 1 : 0; },
           [](UiSettings& s, int v) { s.vsync = v != 0; },
