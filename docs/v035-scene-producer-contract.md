@@ -144,6 +144,84 @@ The saved `--w4-decomp` implementation chooses the latest preceding positive rea
 
 ---
 
+## Milestone 4, interrupt and list-stall feasibility, offline (2026-12-02)
+
+**Result: one proof and one blocker.** Proof: the three hand-off states take the job's own real stall-and-notify with the real handler, and return, exactly like the lifted code (172 of 172 points). Blocker: a delivery the
+lifted code makes between the ordered effects of one submesh operation has no boundary to stand on. `trk_05`, offline; test only (`scripts/test/native_w6_irq.py`), no source, runtime or policy change. Interrupts are **not** closed.
+
+### What the interrupt is here (source)
+
+- **Enabled events.** The manager writes event mask 2 (stall-and-notify). The body writes neither the event mask nor any list or list-stall channel, and its pass issues no list. Event bits are set in the runtime by: a list
+  that reaches a stall element (`mfc_run_list`, the SPU's own issue or acknowledge), lost reservations (`400h`, masked), a tag update (`1`, masked). So **in this runtime no enabled event can become pending inside a native
+  segment**: it issues only GETs, PUTs and lock-line commands. An event pending at the pass's entry is a decline. A hardware-like MFC, or a runtime that ran lists asynchronously, could make one pending at any time.
+- **The event.** Just before each body the manager reads the next job's descriptor (`C00`, tag 0) and issues a fenced list (`45h`) at LS `1520` whose first element is a size-0 sentinel with the notify bit. The runtime runs it inline, parks one element, and
+  `SPU_SN_DEFER=4` lets four hops pass: taken at `4200` in all 42 fixtures, before the pass. That policy is untouched; the test sets the counter aside and places the event itself.
+- **The take** (`spu_take_interrupt`): at a drain hop with interrupts enabled. SRR0 = pc, interrupts off, all 128 registers saved by the runtime, then the vector at LS 0. **The return** (`0xAAC`) sets interrupts on and pc = SRR0; the first enabled
+  dispatch at SRR0 restores the registers and drops the host frames below the taking drain loop.
+- **The handler** (`A2C`, `22F0`): spills r78 to `1530`, saves every register through a stub it writes at `3FEC0` to fixed slots `3F9C0..3FEBF`, sets its stack 2,032 bytes below the interrupted one, reads and acknowledges
+  the event and the stalled tags (each acknowledge resumes the parked list), then by tag: 0 with job state 1 makes it 2 and runs the loader (`2DA0`, `1B08`) over the descriptor; 3 and 5 wait and finish a load or store; 6 publishes a finished
+  store (`3350`: dependency counts and ready counts by lock line). The loader can issue list GETs.
+- **SRR0 and returns.** At a hand-off hop SRR0 is the hand-off entry. The taking loop is the drain of the call at `0x42F8`, or of the enclosing call in the lifted code; the return dispatches the entry by lookup, as the hand-off does.
+
+### Handler footprint on this job
+
+| | Quadwords |
+|---|---|
+| reads (lifted handler) | `A40`, `AD0`, `C00..C2F`, `DF0`, `11B0`, `1270..128F`, `12A0`, `12D0`, `13B0..13CF`, `1440..145F`, `1530`, `1580`, `1620..163F`, `16A0`, save area |
+| writes | `C20`, `12A0` (state 1 to 2), `1440..145F`, `1530`, `1580`, `3F9C0..3FFFF` |
+| MFC commands | none, only the acknowledge |
+| shared with the pass (572 read, 812 written, DMA and stack included) | **none** |
+
+The loader stops because every buffer mask at `1270`/`1280` is full, and no finished store is waiting (`12F0` = -1). In all 42 fixtures the handler issues no command and leaves state 2.
+
+### Deliveries tested
+
+The parked list and the event are held as "not reached yet" at issue and reached at one named point, the same in both arms. The lifted arm leaves its boundary through a hop to itself, so the same drain loop delivers with the same SRR0.
+
+| Test | Result |
+|---|---|
+| pending and parked at the pass's entry; parked only | native declines, local store, registers and effects unchanged |
+| at `157E0` before each entry 0..74 | 75 of 75: SRR0 equal and exact, one take, one return, list drained, handler inputs below `4000` equal, final memory, manager and registers equal |
+| at `15334` after each index read | 74 of 74, the same, kept index in the saved r98 |
+| at `11F40` at each submesh operation | 23 of 23, the same, kept record bytes unchanged across the handler |
+| negative controls (event lost, twice, kept record changed, live register changed, another resume entry) | 12 of 12 rejected |
+| reached after each of the 5 effects, native segment, then hand-off or pass end | final state equal in all 20; the native take is at another place in 11 of the 15 with a hand-off, and after the pass in the 5 without one |
+
+One value differs and is excluded: `1530` holds the interrupted r78, a scratch register with no value at these points (written by the handler's first instruction, read only by its last).
+The trace of each run gives issue, hold, reach, TAKE with SRR0 and stack pointer, the commands of the handler, IRET with the parked mask and event status, hand-off and effects.
+
+### Skipped opportunities
+
+The lifted pass makes 1,231 drain hops, 763 with interrupts enabled; the native prefix has none, and a hand-off adds one. For this event the order does not matter: the handler and the pass share no local store and
+the handler issues no command, so it commutes with any part of the pass. **That is a fact about this event on this job**, not a licence to defer: a handler that loads, stores or publishes does not commute in general, and the
+captured inputs cannot produce one. Missing for it: free buffer masks for the next job, a parked list on tag 3 or 5, or a finished store with its tag 6 list. None was made up. For the same reason no handler write to an input the pass reads later exists here (footprints are disjoint), so that case
+and its difference from a write to a kept record were not tested beyond the planted ones.
+
+### The first counter-example
+
+Event reached after the visibility pair of a node whose stream buffer then chains (captured job, first slab `100h`): the lifted code can take it at `22040`, after the allocator pair and before the IO-table get and the stream PUT.
+
+| Effect | Command | Boundary after it |
+|---|---|---|
+| 1 | visibility put | yes |
+| 2, 3 | allocator get, put | **no; the lifted take at `22040` is here** |
+| 4 | IO-table get | no |
+| 5 | stream PUT | yes |
+
+Over 69 slab sizes, 106 such deliveries. The native prefix can be at 1 or at 5, so a handler whose effects are ordered against the allocator or the stream would be misplaced. On the unmodified fixture no such gap exists: after each of its five effects the first boundary
+(`15334` or `11F40`) has exactly the effects the lifted take has.
+
+### The smallest finer design
+
+A cooperative yield, not a delayed delivery: test `int_enable && (event_status & event_mask)` where the lifted code can take, and hand off there. The three boundaries already give one between operations. The gap needs a fourth, inside
+the stream's reservation after the allocator pair (the lifted return `22040`), with the frames of `11E88`, its callee chain and the reservation's own registers; and the same at the IO-table get. Not built. Without it the only exact statement is: a native segment may run only
+while no enabled event can become pending, which holds in this runtime and not in general.
+
+### Limits
+
+Harness stubs and the fixed decrementer as before; one event class, one job, one take per run; peer reservations not combined; other event bits (masked here) not tried; the interpreted save stub and the runtime's own register save are both in the path, so
+a handler that failed to restore would be hidden by the runtime (planted register changes are applied after it). Open as before: other read-once classes, unknown commits, readability, real concurrency, live use.
+
 ## Milestone 4, one-read list index and look-ahead retired, offline (2026-12-02)
 
 **Result: a changed list index is handed over after its one read, with the bytes that were read; look-ahead is out of the native source.** Offline, `trk_05` only, no live use, no FPS claim.
