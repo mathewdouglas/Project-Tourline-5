@@ -55,7 +55,26 @@ try {
     if ($route -match ':SELECT|@RaceStart|:START' -or $route -notmatch '!ReplayDetails:CROSS') { throw 'Route must stop at details, before verified Play/camera.' }
     if (($route -split ',').Count -gt 256) { throw 'Route exceeds the engine input table.' }
     $checks++
-    "PASS: $checks replay fixture/route checks"
+    $inputFile = Join-Path $temp ('test.replay-pad-' + [guid]::NewGuid().ToString('N') + '.txt')
+    Set-Content -LiteralPath $inputFile -Value 'synthetic controller input'
+    Remove-GT5ReplayInput $inputFile
+    if (Test-Path -LiteralPath $inputFile) { throw 'Owned input was not removed.' }; $checks++
+    Remove-GT5ReplayInput $inputFile; $checks++ # already absent is harmless
+    $locked = [IO.File]::Open($inputFile, [IO.FileMode]::Create, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
+    try {
+        $original = ''
+        try { try { throw 'original route failure' } finally { Remove-GT5ReplayInput $inputFile } }
+        catch { $original = $_.Exception.Message }
+        if ($original -ne 'original route failure' -or -not (Test-Path -LiteralPath $inputFile)) {
+            throw 'Locked cleanup hid the route failure or removed an open file.'
+        }; $checks++
+    } finally { $locked.Dispose() }
+    Remove-GT5ReplayInput $inputFile
+    if (Test-Path -LiteralPath $inputFile) { throw 'Released input was not removed.' }; $checks++
+    $unrelated = Join-Path $temp 'keep.txt'; Set-Content -LiteralPath $unrelated -Value 'keep'
+    Remove-GT5ReplayInput $unrelated
+    if (-not (Test-Path -LiteralPath $unrelated)) { throw 'Cleanup removed an unrelated file.' }; $checks++
+    "PASS: $checks replay fixture/route/cleanup checks"
 } finally {
     # The resolved target is the exact uniquely created test directory.
     $resolved = [IO.Path]::GetFullPath($temp)

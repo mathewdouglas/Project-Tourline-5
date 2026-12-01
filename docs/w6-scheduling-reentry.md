@@ -46,7 +46,18 @@ What it says about the contention reading: keeping all free lanes off the guest 
 
 The setting alone (A against C): replay clock +0.045 and +0.069, CPU per replay second -4 and -9%, FPS -0.4 and -0.9; live, one C, is inside A's own spread. Two pairs, one machine, drifting clock: **information, not a case for a default.**
 
+Coordinator review: the replay's first B already crossed the declared -0.015
+stop line. Continuing B/A/C exceeded that set's stop rule; those runs remain
+reported, but the extra pair was not needed to reject re-entry. No further
+game tests were run during coordinator review. The deleted engine stdout/stderr
+cannot be independently re-audited for diagnostics; retained clock, frame,
+CPU and affinity records support the endpoint and placement checks above.
+
 Known route fault: in the failed C2 run the runner's `finally` hit "file in use" on its controller file and hid the original error.
+The coordinator subsequently added bounded, non-throwing cleanup of only the
+runner's uniquely named input file. A locked-file regression verifies that
+the original route exception survives; after unlocking, cleanup removes it.
+This does not recover the original C2 error or change any performance result.
 
 # W6 re-entry with one extra lane: pilot failed, park the prototype (2026-12-01)
 

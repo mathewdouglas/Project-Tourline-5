@@ -116,3 +116,10 @@ files were created. A separate cleanup command for six probe helper/empty
 files (about 2 KB total) was rejected by automatic approval, so those remain
 in the private session folder. No Recycle Bin contents were changed. Free
 space after validation: C: 35.32 GiB, D: 155.56 GiB.
+
+The subsequent `m127` campaign exposed an input-file cleanup failure that
+masked a route exception. Cleanup now retries three times, warns on a remaining
+lock, and preserves the original exception. It accepts only the runner's unique
+`.replay-pad-<GUID>.txt` names. `replay_fixture.ps1` now passes 17 checks,
+including a real exclusive file lock, original-error preservation, cleanup after
+unlock and refusal to remove an unrelated file. No game rerun was needed.

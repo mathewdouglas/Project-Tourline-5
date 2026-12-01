@@ -304,7 +304,7 @@ else {
     if ($replayClock) { $replayClock.Dispose() }
     if ($Route -eq 'replay') {
         if ($clockRows.Count) { $clockRows | Set-Content "$dir\$Tag.clock.csv" }
-        if ($padFile -and (Test-Path -LiteralPath $padFile)) { Remove-Item -LiteralPath $padFile -Force }
+        Remove-GT5ReplayInput $padFile
     }
 }
 # Screen milestones, in seconds after the menu (MusicDecode).

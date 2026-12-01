@@ -97,6 +97,29 @@ public sealed class GT5ReplayClock : IDisposable {
     return [GT5ReplayClock]::new($Proc.Id, [Convert]::ToInt64($Matches[1], 16))
 }
 
+function Remove-GT5ReplayInput([string]$Path) {
+    if (-not $Path) { return }
+    # Only the runner's unique controller command file; never a save or replay.
+    if ([IO.Path]::GetFileName($Path) -notmatch '^.+\.replay-pad-[0-9a-fA-F]{32}\.txt$') {
+        Write-Warning "Replay input cleanup refused an unexpected filename: $Path" -WarningAction Continue
+        return
+    }
+    for ($attempt = 0; $attempt -lt 3; $attempt++) {
+        try {
+            if (Test-Path -LiteralPath $Path -ErrorAction Stop) {
+                Remove-Item -LiteralPath $Path -Force -ErrorAction Stop
+            }
+            return
+        } catch {
+            if ($attempt -lt 2) { Start-Sleep -Milliseconds 100 }
+            else {
+                # Cleanup must not replace the route's original exception.
+                Write-Warning "Replay input cleanup left '$Path': $($_.Exception.Message)" -WarningAction Continue
+            }
+        }
+    }
+}
+
 function Wait-GT5ReplayClock($Proc, $Clock, [uint32]$At, [int]$Timeout = 120) {
     $sw = [Diagnostics.Stopwatch]::StartNew(); $last = $Clock.Read()
     while ($sw.Elapsed.TotalSeconds -lt $Timeout) {
