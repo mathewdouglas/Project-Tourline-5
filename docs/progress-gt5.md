@@ -1,5 +1,12 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+Coordinator M2 review: the native Variant-A compiler computes scene outputs,
+but the strict effect checker initially omitted atomic tags. Comparing those
+tags now rejects job 5's first allocator operation (reference 7, native 0).
+The historical M2 output/order matches remain useful; full effect parity,
+live input ownership, runtime tags and manager/IRQ handoff remain open.
+See the reviewed Milestone 2 section in `docs/v035-scene-producer-contract.md`.
+
 This log records measurements for the retail US disc build of Gran Turismo 5,
 separately from both GT5 Prologue targets. The working branch is `gt5`.
 Machine-specific dump and RPCS3 paths are in the ignored `AGENTS.local.md`.

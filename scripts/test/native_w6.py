@@ -253,9 +253,9 @@ static bool same_effects(const EffectLog& r, const EffectLog& n, std::string& wh
                 }
         } else if (k == 'A') {
             const AtomicEvent &a = r.atomics[x], &c = n.atomics[x];
-            if (a.ea != c.ea || a.is_rmw != c.is_rmw || std::memcmp(a.after, c.after, 128)) {
-                std::snprintf(b, sizeof b, "event %zu ATOMIC %u: ref %08X rmw=%d, native %08X rmw=%d%s", i, x, a.ea, a.is_rmw,
-                              c.ea, c.is_rmw, a.ea == c.ea ? " (line differs)" : "");
+            if (a.ea != c.ea || a.tag != c.tag || a.is_rmw != c.is_rmw || std::memcmp(a.after, c.after, 128)) {
+                std::snprintf(b, sizeof b, "event %zu ATOMIC %u: ref %08X tag=%u rmw=%d, native %08X tag=%u rmw=%d%s", i, x, a.ea, a.tag, a.is_rmw,
+                              c.ea, c.tag, c.is_rmw, a.ea == c.ea ? " (tag, mode or line differs)" : "");
                 why = b; return false;
             }
         } else if (r.barriers[x] != n.barriers[x]) {
@@ -446,6 +446,21 @@ static std::vector<uint32_t> instance_matrices(Job& j) {
 }
 
 static int run_suite(int n, char** f) {
+    {   /* A wrong atomic tag must not pass an otherwise identical effect log. */
+        EffectLog ref, changed;
+        AtomicEvent event{};
+        event.ea = 0x1000u; event.tag = 8u;
+        ref.atomics.push_back(event);
+        ref.order.push_back(ref.seq('A', 0));
+        changed = ref;
+        changed.atomics[0].tag = 9u;
+        std::string why;
+        if (same_effects(ref, changed, why)) {
+            std::printf("[FAIL] effect oracle accepted an atomic-tag mismatch\n");
+            return 2;
+        }
+        std::printf("[PASS] effect oracle rejects an atomic-tag mismatch\n");
+    }
     bool ok = true;
     int eligible = 0;
     for (int i = 0; i < n; ++i) {

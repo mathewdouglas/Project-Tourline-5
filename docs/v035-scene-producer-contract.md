@@ -146,6 +146,30 @@ The saved `--w4-decomp` implementation chooses the latest preceding positive rea
 
 ## Milestone 2: offline native Variant-A operation (2026-12-01)
 
+Coordinator review after `bb99b9c`: the semantic implementation is real and
+the supplied tests reproduce its output bytes and effect ordering in isolated
+memory. The native effect comparator recorded but did not compare atomic tags.
+Adding that check plus a negative oracle case exposes an initial allocator
+mismatch on job 5: reference tag 7, native tag 0. The stronger suite currently
+fails, so the earlier unqualified strict-effect result below is superseded for
+that field. Resolve actual tag semantics and resource initialization rather
+than copying a fixture constant or silently dropping the comparison. The
+reproduction logs are private under `scratch/pv/m106-coordinator-native-w6*`.
+
+The native harness reads scene inputs from a separate initial memory copy;
+the lifted reference reads its evolving effect memory. Mutations and relocation
+tests are useful within that isolated model, not evidence of live read/write
+ordering or ownership. Cases where both executions stop are unvalidated terminal
+cases unless their error behavior and effect prefix are also compared.
+
+Next scope: correct the effect/resource contract, measure complete-operation
+cost offline, and establish the read/ownership and manager-handoff contracts
+needed for integration. A bounded observation-only coverage probe may measure
+structural eligibility; it must not execute native guest effects or be called
+proof of safe live eligibility. Do not broaden pass support merely to increase
+coverage before the current supported operation is understood. No live native
+substitution or allocator batching is approved yet.
+
 `src/gt5p_native_w6.{h,cpp}` compiles one complete W6 operation from guest descriptors. It calls no lifted
 code, plays back no recorded PUTs and interprets no SPU instructions. It is **not** in the build, has no
 switch and has never run in the game. Test: `scripts/test/native_w6.py <fixture dirs> [--fuzz N]`, which runs
