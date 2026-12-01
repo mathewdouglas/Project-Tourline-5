@@ -4,6 +4,15 @@ This log records measurements for the retail US disc build of Gran Turismo 5,
 separately from both GT5 Prologue targets. The working branch is `gt5`.
 Machine-specific dump and RPCS3 paths are in the ignored `AGENTS.local.md`.
 
+## 0.3.5 Native Scene-Processing Milestone 2: offline Variant-A operation, strict effect parity (`perf/v0.3.5-draw-prep`, 2026-12-01)
+
+- `src/gt5p_native_w6.{h,cpp}` (offline only: not in the build, no switch, no live run) compiles one complete W6 operation, an instanced static-mesh MDL3 pass, from descriptors. `scripts/test/native_w6.py` compares it with the real lifted `b0173BF00` + `wwsjob` in isolated memory: all 68 ordered external effects of `w6_job_05` are identical, bytes and padding included. 1 of 10 fixtures is eligible; 9 decline with no effects.
+- Changed-input comparison, all exact: 1,021 slab sizes, 382 allocator states, 32 relocations, 45 chain lengths, 400 matrix sets (6,842 instances culled), 300 camera sets, 200 visibility sets. Byte mutations (all inputs, three edits each): 80,106 exact, 5,900 declined without effects, **0 wrong** (22 more put the allocator outside the captured table and both stop).
+- Corrections to the first draft, found by disassembly and by the mutation run: the free list is a count and stack, not a mask; EA to IO goes through the guest table; the instance list is chained 31-entry blocks; the node program is byte-coded; material/pass/texture/vertex-format strides are 52/40/68/120; `LS 0x39640` etc. are the previous job's leftovers; culling, visibility bits and fragment-constant generations exist; its 43-word comparison was vacuous.
+- The pass context and model header are per-job input DMA, so their exit local store is dead.
+- `w6_replay.py` hardened (LSA, tag, exact IRQ-prefetch identity, hand-off check, explicit unhandled channels): 10/10 match, 8/8 tampered fixtures rejected. `GT5P_W6_FIXTURE` bounds file bytes before writing and removes partial files; the scene DMA/gather natives decline while the MFC trace is armed (syntax-checked, not run in game).
+- Not measured: timing, live coverage, contention. See the Milestone 2 limits in [v035-scene-producer-contract.md](v035-scene-producer-contract.md).
+
 ## 0.3.5 Native Scene-Processing Milestone 1: W6 (`b0173BF00`) -> W5 (`b01968CC0`) Boundary Contract & Executable Replay (`perf/v0.3.5-draw-prep`, 2026-12-01)
 
 Coordinator qualification (`d453919`): the results below establish useful address/order

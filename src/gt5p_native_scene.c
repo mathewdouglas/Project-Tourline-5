@@ -18,6 +18,7 @@
 #include <intrin.h>
 #include "spu_context.h"
 #include "spu_helpers.h"
+#include "ps3emu/chainrec.h"
 
 static volatile long s_scene_stats_on = -1;
 static volatile long long s_dma_hits, s_dma_bails;
@@ -57,7 +58,7 @@ static int scene_dma_enabled(void)
 
 static int scene_dma_common(spu_context* ctx, uint32_t issue_pc)
 {
-    if (!scene_dma_enabled()) return 0;
+    if (!scene_dma_enabled() || __builtin_expect(g_ps3_mfc_trace != NULL, 0)) return 0;
 
     const uint32_t lsa  = ctx->gpr[3]._u32[0];
     const uint32_t eal  = ctx->gpr[4]._u32[0];
@@ -127,7 +128,7 @@ static int scene_gather_enabled(void)
 static int scene_gather_common(spu_context* ctx, uint32_t tag_lsa,
                                uint32_t issue_pc, uint32_t resume_pc)
 {
-    if (!scene_gather_enabled()) return 0;
+    if (!scene_gather_enabled() || __builtin_expect(g_ps3_mfc_trace != NULL, 0)) return 0;
 
     /* Guard that r10 == r80 + 24, r9 == 0, r11 == 64 (MFC_GET_CMD), r12 == 16 */
     const uint32_t mask_lsa = ctx->gpr[80]._u32[0];

@@ -360,24 +360,42 @@ void gt5p_w6_fixture_on_body_end(spu_context* ctx, int cur_wid,
     std::memcpy(cap->final_ls, ctx->ls, 262144);
     std::memcpy(cap->final_gpr, ctx->gpr, 128 * 16);
 
+    const uint64_t fbytes = (uint64_t)sizeof(cap->hdr) + sizeof(cap->init_ls) +
+                            sizeof(cap->init_gpr) + cap->ops_blob.size() +
+                            sizeof(cap->final_ls) + sizeof(cap->final_gpr);
+    if (s_total_bytes_written + fbytes > kMaxTotalBytes) {
+        fprintf(stderr,
+                "[w6-fixture] budget reached before write (%llu + %llu > %llu B); disarming without overshoot\n",
+                (unsigned long long)s_total_bytes_written, (unsigned long long)fbytes,
+                (unsigned long long)kMaxTotalBytes);
+        s_armed.store(0, std::memory_order_release);
+        g_ps3_mfc_trace = nullptr;
+        write_manifest();
+        s_active_ctx.store(nullptr, std::memory_order_release);
+        return;
+    }
+
     char path[600];
     std::snprintf(path, sizeof(path), "%s/w6_job_%02u.bin", s_out_dir, cap->hdr.job_seq);
     FILE* f = std::fopen(path, "wb");
-    uint64_t fbytes = 0;
+    bool io_ok = false;
     if (f) {
-        std::fwrite(&cap->hdr, 1, sizeof(cap->hdr), f);
-        std::fwrite(cap->init_ls, 1, sizeof(cap->init_ls), f);
-        std::fwrite(cap->init_gpr, 1, sizeof(cap->init_gpr), f);
-        if (!cap->ops_blob.empty()) {
-            std::fwrite(cap->ops_blob.data(), 1, cap->ops_blob.size(), f);
-        }
-        std::fwrite(cap->final_ls, 1, sizeof(cap->final_ls), f);
-        std::fwrite(cap->final_gpr, 1, sizeof(cap->final_gpr), f);
-        std::fclose(f);
-        fbytes = sizeof(cap->hdr) + sizeof(cap->init_ls) + sizeof(cap->init_gpr) +
-                 cap->ops_blob.size() + sizeof(cap->final_ls) + sizeof(cap->final_gpr);
-        s_total_bytes_written += fbytes;
+        io_ok = (std::fwrite(&cap->hdr, 1, sizeof(cap->hdr), f) == sizeof(cap->hdr)) &&
+                (std::fwrite(cap->init_ls, 1, sizeof(cap->init_ls), f) == sizeof(cap->init_ls)) &&
+                (std::fwrite(cap->init_gpr, 1, sizeof(cap->init_gpr), f) == sizeof(cap->init_gpr)) &&
+                (cap->ops_blob.empty() || std::fwrite(cap->ops_blob.data(), 1, cap->ops_blob.size(), f) == cap->ops_blob.size()) &&
+                (std::fwrite(cap->final_ls, 1, sizeof(cap->final_ls), f) == sizeof(cap->final_ls)) &&
+                (std::fwrite(cap->final_gpr, 1, sizeof(cap->final_gpr), f) == sizeof(cap->final_gpr)) &&
+                (std::fflush(f) == 0);
+        if (std::fclose(f) != 0) io_ok = false;
     }
+    if (!io_ok) {
+        std::remove(path);
+        fprintf(stderr, "[w6-fixture] IO ERROR writing %s (removed partial file)\n", path);
+        s_active_ctx.store(nullptr, std::memory_order_release);
+        return;
+    }
+    s_total_bytes_written += fbytes;
 
     const double wall_us = (double)(cap->hdr.qpc_end - cap->hdr.qpc_start) * 1e6 / (double)cap->hdr.qpc_freq;
     fprintf(stderr,

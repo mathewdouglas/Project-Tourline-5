@@ -144,6 +144,69 @@ The saved `--w4-decomp` implementation chooses the latest preceding positive rea
 
 ---
 
+## Milestone 2: offline native Variant-A operation (2026-12-01)
+
+`src/gt5p_native_w6.{h,cpp}` compiles one complete W6 operation from guest descriptors. It calls no lifted
+code, plays back no recorded PUTs and interprets no SPU instructions. It is **not** in the build, has no
+switch and has never run in the game. Test: `scripts/test/native_w6.py <fixture dirs> [--fuzz N]`, which runs
+the real lifted `b0173BF00` + `wwsjob` against isolated sparse memory (inputs only, never recorded outputs)
+and compares every external effect in one ordered log: each PUT's address, size, tag and bytes (DMA padding
+included), each lock-line result, the barrier and the final jump.
+
+### Supported schema
+
+An instanced static-mesh MDL3 pass: one override block, then a chain of 256-byte instance blocks (31 entries
+each); every node program is a single submesh; one shader pass, vertex format, state record and VP/FP pair;
+one texture per material; opaque state. Anything else declines before any effect. Of the ten fixtures one is
+eligible (`w6_fixtures/w6_job_05`, 45 instances); the other five Variant-A and all four Variant-B decline.
+The guard is deliberately narrow and includes the one pass-context matrix-binding set measured, so live
+coverage is **unknown and probably small** until more pass shapes are added.
+
+### What the job does (recovered, and reproduced)
+
+- **Job input, not carried state.** The pass context (`0x38000`, 0x1C00 bytes) and the model header
+  (`0x2C400`) are the job's own input DMA: list sizes match and the matrix-stack pointers are in EA form at
+  every entry although the body relocates them. Their exit values are dead. `0x39640`, `0x39C00`, `0x39C24`
+  and `0x39C9C` are previous-job leftovers the body recomputes; they must not be read.
+- **Allocator line.** Two top-down arenas (the second preferred) and a free list that is a **count plus a
+  stack** of six `{ea,size}` pairs, not a bitmask. The tail above 31 bytes is pushed at the end, or dropped
+  (read only, no PUTLLC) when the list is full.
+- **Command stream.** Two 2048-byte buffers used in turn; a reserve that does not fit flushes the 16-byte
+  aligned part and carries the rest, or chains a new 16 KiB slab with a jump. Reservations cover whole command
+  groups (vertex program header 28+24n, surface 120, viewport 60, fragment program 60, texture 52, draw 36).
+- **EA to IO.** Through the guest table (one halfword per MiB), one read-only lock-line get per line per job.
+- **Math.** Modelview from the instance, projection and view from the pass context, two 4x4 inverses per
+  instance (reciprocal estimate plus one Newton step). Clip-code culling of node and submesh boxes.
+- **Visibility.** A lock-line OR into the node flag word; a node another SPU has marked 0x2000 is skipped.
+- **Fragment constants.** Generation-gated upload; one is a small material expression program.
+
+### Evidence
+
+Job 5: 68 ordered effects identical (16 PUTs, 51 lock lines, barrier). The same comparison over changed
+inputs: 1,021 first-slab sizes; 382 allocator states (55 more make the lifted body halt or leave the captured
+translation table, where native also stops); 32 relocations; 45 chain lengths; 400 random matrix/view/projection
+sets (11,158 drawn, 6,842 culled); 300 camera/override sets; 200 visibility-bit sets. Byte mutation, every
+byte the job reads from memory plus its entry local store (job constants excluded), three edits each: 80,106 exact, 5,900 declined without effects, **0 wrong** (22 more put the allocator outside the captured table and both stop).
+The mutation run found and closed dozens of holes (wrong table strides, ignored registers, unguarded state)
+that the single matching fixture had hidden.
+
+The first draft's own "logical RSX word" comparison followed a jump-like data word and compared 43 words; it
+is removed. The replay oracle (`w6_replay.py`) now checks LSA, tag, exact IRQ-prefetch identities and the
+`0x3298` hand-off, and rejects 8 of 8 tampered fixtures; 10 of 10 fixtures match.
+
+### Limits before any live use
+
+- One captured pass shape from one scene. Mutations change one byte at a time around it; they do not prove
+  the guard complete for other content.
+- All reads happen before the first effect. The body reads each instance as it goes, so a writer running
+  concurrently with the job could be seen differently. Ownership of these records is not established.
+- The DMA tags (29, 26) are what the manager handed out in all fixtures; a live version must obtain them.
+- The manager side (slot, dependency decrement, queue, next-job prefetch, IRQ) is untouched and untested.
+- Exit local store and registers are not reproduced. The pass context is dead at exit (above); the manager
+  hand-off cells the replay oracle checks are not written by this code.
+- Lock-line retries and contention are not modelled. NaN payloads follow the portable lifted arithmetic.
+- **No timing was measured.** Nothing here shows a speed-up.
+
 ## 1. Upstream Causal Chain for Awaited W4 Publications (`m97-frec-race.csv`)
 
 ### 1.1 Guard & Observer Qualification

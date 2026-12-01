@@ -169,6 +169,16 @@ a measured 0.9-1.5 ms/frame saving. See the newest coordinator decision in
 no overlay bypass, reservation-check change or lock striping. The updated
 `lanecomp.py` includes omitted buckets in its denominator explicitly.
 
+**Native scene-processing Milestone 2 — offline Variant-A operation (2026-12-01).**
+`src/gt5p_native_w6.{h,cpp}` (not in the build, no switch, never run live) compiles one complete W6
+operation, an instanced static-mesh MDL3 pass. `scripts/test/native_w6.py <fixtures> [--fuzz N]` compares
+every ordered external effect with the real lifted body in isolated memory: `w6_job_05` is exact (68
+effects, padding included), 9 of 10 fixtures decline cleanly, and slab-size, allocator, relocation, chain,
+matrix/cull, camera, visibility and byte-mutation sweeps have 0 wrong results. The guard covers one pass
+shape; live coverage and timing are unmeasured and no speed-up is claimed. Pass context (`LS 0x38000`) and
+model header (`0x2C400`) are per-job input DMA. Do not accept a matching fixture alone: the mutation run
+found dozens of holes one had hidden. Limits: Milestone 2 in `docs/v035-scene-producer-contract.md`.
+
 **Native scene-processing Milestone 1 — W6 (`b0173BF00`) -> W5 (`b01968CC0`) executable boundary contract & replay (2026-12-01).**
 Added default-OFF `g_ps3_mfc_trace` in `spu_wrch` (`scratch/runtime` `04e4ee20`, cumulative patch
 `B88F3097...` fresh-apply verified), fixed `wwsjob 0x3080` `desc_ea` halfword mask (`(w0 & 0xFFFF)==1`),
