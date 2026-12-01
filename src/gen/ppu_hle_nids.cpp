@@ -731,6 +731,8 @@ extern "C" {
     void cellSpursWorkloadAttributeSetName(void);
     void cellSpursRemoveWorkload(void);
     void cellSpursWorkloadAttributeInitialize(void);
+    void cellSpurs_wkl_hd_ea(void);
+    void cellSpurs_cur_tid_wid(void);
     void cellSpurs_debug_dump_to(void);
     void cellSpurs_debug_dump(void);
     void cellSpursReadyCountStore(void);
@@ -1985,6 +1987,8 @@ extern "C" void ppu_hle_register_all(void) {
     ps3_hle_register(0x4A5EAB63u, "cellSpursWorkloadAttributeSetName", (void*)cellSpursWorkloadAttributeSetName);
     ps3_hle_register(0x57E4DEC3u, "cellSpursRemoveWorkload", (void*)cellSpursRemoveWorkload);
     ps3_hle_register(0xFD4204D7u, "cellSpursWorkloadAttributeInitialize", (void*)cellSpursWorkloadAttributeInitialize);
+    ps3_hle_register(0x31C45F01u, "cellSpurs_wkl_hd_ea", (void*)cellSpurs_wkl_hd_ea);
+    ps3_hle_register(0xCC40D847u, "cellSpurs_cur_tid_wid", (void*)cellSpurs_cur_tid_wid);
     ps3_hle_register(0x36D2531Du, "cellSpurs_debug_dump_to", (void*)cellSpurs_debug_dump_to);
     ps3_hle_register(0xC2F6C916u, "cellSpurs_debug_dump", (void*)cellSpurs_debug_dump);
     ps3_hle_register(0xF843818Du, "cellSpursReadyCountStore", (void*)cellSpursReadyCountStore);
