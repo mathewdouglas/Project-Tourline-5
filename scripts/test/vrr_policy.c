@@ -60,7 +60,7 @@ static RsxVrr make(int on)
 
 /* ---- the shipped frame, taken from the backend source ---- */
 static RsxVrr s_vrr;
-static volatile LONG s_vrr_fg_idle;
+static volatile LONG s_vrr_status;
 static struct { IDXGISwapChain3* swap_chain; unsigned long long frame_count; } s_d3d = { &g_sc, 0 };
 static struct { void* out[3]; void* real_copy; float last_dt_ms; } s_fg;
 static int s_device_lost, s_psync;
@@ -69,7 +69,7 @@ enum { FAIL_TEST_PRESENT = 2, FAIL_TEST_TEARING = 4 };
 static int g_test_tearing, g_test_asked;      /* RSX_FAIL_TEST=tearing is armed; fires once */
 static int fail_test_due(int op) { if (op != FAIL_TEST_TEARING) return 0; g_test_asked++; if (!g_test_tearing) return 0; g_test_tearing = 0; return 1; }
 static void fg_present_resource(void* src, UINT sync_interval, int fg_gen);
-#include "gen_backend.inc"     /* swap_present, rsx_d3d12_vrr_status, fg_present_extra, first_present, resource_present */
+#include "gen_backend.inc"     /* vrr_publish, rsx_d3d12_vrr_status, swap_present, fg_present_extra, first_present, resource_present */
 static void fg_present_resource(void* src, UINT sync_interval, int fg_gen) { (void)src; resource_present(sync_interval, fg_gen); }
 static HRESULT frame(int fg_gen)
 {
@@ -81,7 +81,7 @@ static HRESULT frame(int fg_gen)
 static int run(RsxVrr* v, int gen, Call* out)
 {
     g_n = 0;
-    if (v) { s_vrr = *v; frame(gen); *v = s_vrr; }
+    if (v) { s_vrr = *v; vrr_publish(0); frame(gen); *v = s_vrr; }   /* publish: as creation does */
     else {
         g_sc.lpVtbl->Present(&g_sc, gen > 0 ? 0u : (UINT)s_psync, 0);
         for (int k = 1; k < gen; k++) g_sc.lpVtbl->Present(&g_sc, 0, 0);
@@ -226,12 +226,45 @@ static void t_integrated(void)
     }
 }
 
+/* The export worker reads the status while the presentation path changes it. Only published values, and 5 is final. */
+static volatile LONG g_stop, g_bad, g_seen[6], g_reads;
+static DWORD WINAPI reader(LPVOID p)
+{
+    int last = -1; (void)p;
+    while (!g_stop) {
+        const int s = rsx_d3d12_vrr_status();
+        if (s < 3 || s > 5 || (last == 5 && s != 5)) InterlockedIncrement(&g_bad);
+        else InterlockedExchange(&g_seen[s], 1);
+        last = s; InterlockedIncrement(&g_reads);
+    }
+    return 0;
+}
+static void t_status(void)
+{
+    HANDLE h[3]; RsxVrr v = make(1);
+    s_psync = 1; s_vrr = v; vrr_publish(0);
+    CHECK(rsx_d3d12_vrr_status() == 3);
+    for (int i = 0; i < 3; i++) h[i] = CreateThread(NULL, 0, reader, NULL, 0, NULL);
+    while (g_reads < 100) Sleep(0);
+    for (int i = 0; i < 200000; i++) { g_n = 0; g_present_i = 8; frame(i & 1); }
+    g_n = 0; g_present_i = 0; g_present_hr[0] = DXGI_ERROR_INVALID_CALL; frame(0);
+    CHECK(rsx_d3d12_vrr_status() == 5);
+    for (int i = 0; i < 1000; i++) { g_n = 0; g_present_i = 8; frame(i & 1); }
+    Sleep(20); g_stop = 1; WaitForMultipleObjects(3, h, TRUE, 5000); for (int i = 0; i < 3; i++) CloseHandle(h[i]);
+    CHECK(!g_bad && g_seen[3] && g_seen[4] && g_seen[5] && rsx_d3d12_vrr_status() == 5);
+    /* a new chain starts over; off, unsupported and refused publish at creation */
+    v = make(1); s_vrr = v; vrr_publish(0); CHECK(rsx_d3d12_vrr_status() == 3);
+    v = make(0); s_vrr = v; vrr_publish(0); CHECK(rsx_d3d12_vrr_status() == 0); g_n = 0; frame(2); CHECK(rsx_d3d12_vrr_status() == 0);
+    v = make(1); v.flagged = 0; s_vrr = v; vrr_publish(0); CHECK(rsx_d3d12_vrr_status() == 2); g_n = 0; frame(0); CHECK(rsx_d3d12_vrr_status() == 2);
+    v.supported = 0; s_vrr = v; vrr_publish(0); CHECK(rsx_d3d12_vrr_status() == 1);
+}
+
 int main(void)
 {
     g_scv.Present = f_present; g_scv.GetFullscreenState = f_full;
     g_f5v.Release = f5_release; g_f5v.CheckFeatureSupport = f5_check;
     g_f4v.QueryInterface = f4_qi; g_f4v.CreateSwapChainForHwnd = f4_create;
-    t_parity(); t_query(); t_create(); t_present(); t_integrated();
+    t_parity(); t_query(); t_create(); t_present(); t_integrated(); t_status();
     printf("%s: %d checks, %d failed\n", g_fail ? "FAIL" : "PASS", g_checks, g_fail);
     return g_fail != 0;
 }

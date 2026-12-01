@@ -43,7 +43,10 @@ def backend_cut(source):
     assert len(re.findall(r'fg_present_resource\([^;]*, fg_gen\);', extra)) == 2 == source.count('fg_present_resource(s_fg.'), 'generated frames must carry their count'
     assert 'lpVtbl->Present(' not in source and source.count('swap_present(') == 3, 'a Present outside swap_present'
     assert source.count('CreateSwapChainForHwnd(') == 0 and source.count('rsx_vrr_create_chain(&s_vrr') == 1, 'swap chain creation'
-    return (func('static HRESULT swap_present(UINT sync, int fg_gen)\n') + func('int rsx_d3d12_vrr_status(void)\n{') + extra +
+    publish, status = func('static void vrr_publish(int fg_gen)\n'), func('int rsx_d3d12_vrr_status(void)\n{')
+    assert 's_vrr.' not in status, 'other threads must not read the presentation state'
+    assert source.count('    vrr_publish(0);\n    if (s_vrr.requested)') == 1 and source.count('vrr_publish(') == 3 and source.count('s_vrr_status') == 4
+    return (publish + status + func('static HRESULT swap_present(UINT sync, int fg_gen)\n') + extra +
             'static HRESULT first_present(int fg_gen) { const UINT first_sync = (fg_gen > 0) ? 0u : (UINT)s_psync; return ' + first[1] + ' }\n'
             'static HRESULT resource_present(UINT sync_interval, int fg_gen) { ' + line[0] + ' return hr; }\n')
 

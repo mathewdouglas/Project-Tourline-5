@@ -139,6 +139,8 @@ Race clock / wall over 10 s intervals from the clock's start:
 - Frame generation really generated (hundreds of evaluations; one `[vrr] idle` line) with the refresh guard off; that run is a test only. With the guard on, 100 Hz gives 0 frames and the tearing path stays selected. The fallback injected at frame 3000 fell back once, the race went on.
 - Borderless and windowed both run. Presents' acceptance is the only display-side evidence: no statement about the monitor.
 
+Status for the F8 report (after these runs): the export worker read the presentation state directly. `rsx_d3d12_vrr_status()` now reads an interlocked copy that the presentation path writes at creation and on a change only (runtime `82e0bb00`, patch `c232377f`). The live engines above predate it. `vrr_policy.py`: 852 checks, with three reader threads during 200,000 frames and a fallback; 5 of 5 planted faults caught.
+
 Not covered: an active VRR display, exclusive fullscreen, HDR chain, other GPUs, 3x/4x FG, game speed above 1 or Unlock FPS with it, overlay windows and independent flip, PGO engines (2.11's retained candidate is unchanged, patch `0cc2d897`), packaged builds, the launcher's own UI. No performance claim.
 
 Risk order: windowed/borderless mode interaction with overlays and HDR (compositor path), frame generation wording, then the fallback. Order of work: helper and synthetic test, device test, settings, one game pass per engine.
