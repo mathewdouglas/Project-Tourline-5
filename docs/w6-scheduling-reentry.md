@@ -1,3 +1,63 @@
+# W6 re-entry with one extra lane: pilot failed, park the prototype (2026-12-01)
+
+`GT5P_W6_REENTER_MAX_EXTRA=<0..7>` (only with `GT5P_W6_REENTER=1`, still default OFF) caps how many pruned lanes one
+pass may **newly** take: 1 when unset, 3 reproduces the first prototype as an explicit control, anything else that is
+not one digit 0-7 means 0. It does not cap W6 concurrency: lanes the pass already had and ordinary joins are not
+counted, and a lane that found work is no longer pruned in later passes. Generation, live limits, priorities, queue mask,
+coalescing, one burst a pass and wake accounting are unchanged. No affinity, priority or timer change.
+
+Tests: `w6_reentry.py` runs the production routines in one process per value: unset switch, rollbacks, budget 3 (the previous
+suite), budgets 0 and 1, empty, `9`, `-1`, `1x`; each covers repeated and stale notices, next-pass reuse, failed wake and an
+already-running lane (neither uses the budget), live limit reductions, a join afterwards and 300 last-return races.
+`w6_wws_multilane.py` unchanged. All PASS. The suite was not run against a budget of 2 or 4-7.
+
+## Functional pair (`m122-f-off`, `m122-f-one`: 400 ms recorder, `RSX_CMD_CHECK=1`)
+
+| | OFF | One extra |
+|---|---|---|
+| W6 job launches by lane 0/1/2/3 | 886/0/0/0 | 470/423/111/20 |
+| Launches on lanes this pass newly took | 0 | 317 |
+| Unique committed claims; committed retirements | 886; 886 | 1,024; 1,023 |
+| Peak overlapping launch-to-return spans (setup included, not CPU) | 1 | **4** |
+| Dispatches that start with more than lane 0 | 2 of 162 | 173 of 511 |
+| Dropped records; CMD_CHECK/PSO/FATAL lines | 0; 0 | 0; 0 |
+
+Real work moves and no claim is duplicated (two claims are still open at each window's end; a retirement without an observed
+claim is a window edge). The overlap reached four lanes: this is not a two-lane mode. Windows are 400 ms at different moments, so
+the counts are not rates. Scene-output publication and consumer lifetime between parallel bodies are still not covered.
+
+## Clock pilot (`m122-off-p`, `m122-one-p`)
+
+One executable (`D:\pt5-one\gt5.exe` `c7ac9837`), non-PGO, Monza. Light recorder: one clock read per vblank, and every half second
+process CPU and the clock in one record, so **CPU, clock and frames share endpoints**. Onset is the first vblank whose clock word
+moves. 1 kHz sampler off. Host before the runs 8.4 and 9.9% (9 s mean, limit 18%, no retries).
+
+| Interval after the clock starts | | Clock / wall | Steps short | Cores | CPU ms / frame | CPU s / simulated s | FPS | Frames / simulated s | p99, max ms | Late |
+|---|---|---|---|---|---|---|---|---|---|---|
+| 0-10 s | OFF | 0.9924 | 4 | 7.45 | 175.1 | 7.51 | 42.6 | 42.9 | 48.3, 83.9 | 71.5% |
+| | one | **0.9524** | **27** | 7.78 | 177.7 | **8.17** | 43.8 | 45.9 | 37.1, 52.8 | 63.2% |
+| 10-20 s | OFF | 0.9990 | 0 | 6.78 | 126.0 | 6.79 | 53.9 | 53.9 | 29.5, 37.0 | 24.5% |
+| | one | 0.9956 | 2 | 7.20 | 133.3 | 7.23 | 54.1 | 54.3 | 29.8, 34.0 | 24.6% |
+| 20-30 s | OFF | 0.9990 | 0 | 5.21 | 87.0 | 5.22 | 59.9 | 60.0 | 19.9, 22.6 | 1.0% |
+| | one | 0.9990 | 0 | 5.50 | 91.7 | 5.50 | 59.9 | 60.0 | 19.0, 20.8 | 0.2% |
+
+- The race runs about 4% slow in the heavy first 10 s, the same order as three lanes did (0.947-0.976). CPU per simulated second
+  is +8.7%, +6.6% and +5.5% by interval; per wall second +4.4%, +6.2%, +5.5%.
+- Pacing is better early (p99 48 to 37 ms, late 72 to 63%), FPS +1.2 in the first 10 s and unchanged after. The pacing gain
+  does not survive the clock: the game does less simulation in that time.
+- One pair, one route. The OFF run's 4 steps short matches the earlier OFF runs (1-5), and 27 is far outside them.
+
+**Stopped by the pilot's own rule: it clearly slows the race clock, so no AB/BA pairs and no more values were run.**
+
+## Recommendation
+
+Park the W6 re-entry prototype, switched off and tested, and go to the isolated 02.11 PGO work. What a later attempt would need:
+a context-switch trace (elevated WPR; this account has no `SeSystemProfilePrivilege`) to name what holds CPUs 2-5, and a decision
+on keeping all free lanes off them. Residual "not running, not waiting" time in the earlier section is not ready-queue evidence.
+
+Source identity: runtime commit of this step, `spurs_w6_reentry.h` `5b4df7fa`; tracked patch `0cc2d897`. Fresh apply on 5244db9 equals
+the runtime tree after CRLF normalisation, not byte for byte. Functional build `D:\pt5-onef\gt5.exe`, its hash in `m122-onef-build.txt`.
+
 # W6 re-entry: the race-clock loss (2026-12-01)
 
 **The early race-clock loss is reproduced in the post-fix recorder runs. Increased CPU contention is a

@@ -3,7 +3,8 @@
 
 build OUT [--base BUILD]  compile checked private copies of cellGcmSys.c and sys_timer.c, the current
                           cellSpurs.c and main.cpp, and scripts/diag/clock_rec_probe.cpp; relink into OUT.
-read CSV                  summarise one window (GT5P_CLOCKREC=<csv> arms it at RaceStart+1.5 s for 45 s).
+windows CSV FRAMES.csv     clock, CPU and frame pacing over the same endpoints (onset-10, 10-20, 20-30 s)
+read CSV                  (GT5P_CLOCKREC_FULL=1 runs) summarise one window (GT5P_CLOCKREC=<csv> arms it at RaceStart+1.5 s for 45 s).
 
 Normal sources, runtime and build directories are only read.
 """
@@ -178,8 +179,43 @@ def read(path):
     print(f"process {sum(v['end'][0] - v['start'][0] for v in both.values()) / wall / 1e6:.2f} cores over the window (threads alive at both ends)")
 
 
+def windows(path, frames):
+    """Aligned: CPU, clock and frames all between the same two C records."""
+    text = path.read_text(encoding="utf-8", errors="replace").splitlines()
+    i = next(k for k, l in enumerate(text) if l.startswith("k,tid"))
+    meta = next(l for l in text[:i] if l.startswith("# qpc")).split()
+    f, dropped = int(meta[2]), int(meta[6])
+    T, C = [], []
+    for x in csv.reader(text[i + 1:]):
+        if x[0] == "T":
+            T.append((int(x[2]), int(x[5]), int(x[6])))
+        elif x[0] == "C":
+            C.append((int(x[2]), int(x[3]) / 1e7, int(x[4]), int(x[5]) / 1e4))  # qpc, cpu s, clock ms, unix ms
+    # onset: the first vblank whose clock word moved to a small positive value
+    on = next(k for k in range(1, len(T)) if T[k][1] != T[k - 1][1] and 0 < T[k][1] < 60000)
+    q0 = T[on][0]
+    fr = [float(r[0]) for r in csv.reader(frames.open()) if len(r) == 3]
+    out = {"dropped": dropped, "onset_after_arm_s": round((q0 - T[0][0]) / f, 3), "vblanks": len(T)}
+    for lo, hi in ((0, 10), (10, 20), (20, 30)):
+        a = min((c for c in C if (c[0] - q0) / f >= lo), key=lambda c: c[0])
+        b = min((c for c in C if (c[0] - q0) / f >= hi), key=lambda c: c[0])
+        wall, sim, cpu = (b[0] - a[0]) / f, (b[2] - a[2]) / 1000, b[1] - a[1]
+        w = [x for x in fr if a[3] <= x < b[3]]
+        d = sorted(y - x for x, y in zip(w, w[1:]))
+        tk = [t for t in T if a[0] <= t[0] < b[0]]
+        out[f"{lo}-{hi}"] = {"wall_s": round(wall, 3), "clock_ratio": round(sim / wall, 4),
+                             "steps_short": round(len(tk) - 1 - (tk[-1][2] - tk[0][2])),
+                             "cores": round(cpu / wall, 3), "cpu_ms_per_frame": round(1000 * cpu / len(w), 2),
+                             "cpu_s_per_sim_s": round(cpu / sim, 3), "fps": round(len(w) / wall, 2), "frames_per_sim_s": round(len(w) / sim, 2),
+                             "median_ms": round(d[len(d) // 2], 2), "p99_ms": round(d[int(.99 * (len(d) - 1))], 1), "max_ms": round(d[-1], 1),
+                             "late_pct": round(100 * sum(x > 20 for x in d) / len(d), 1)}
+    return out
+
+
 if __name__ == "__main__":
     if sys.argv[1] == "build":
         build(pathlib.Path(sys.argv[2]), pathlib.Path(sys.argv[sys.argv.index("--base") + 1]) if "--base" in sys.argv else pathlib.Path(r"D:\pt5-w6cap"))
+    elif sys.argv[1] == "windows":
+        print(json.dumps(windows(pathlib.Path(sys.argv[2]), pathlib.Path(sys.argv[3])), indent=1))
     else:
         read(pathlib.Path(sys.argv[2]))

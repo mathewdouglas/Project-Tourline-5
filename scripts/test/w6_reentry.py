@@ -91,12 +91,64 @@ static DWORD WINAPI notifier(LPVOID p) {
 static DWORD WINAPI returner(LPVOID p) {finish(p,0);return 0;}
 static DWORD WINAPI consumer(LPVOID p) {spurs_w6_consume(p);return 0;}
 static DWORD WINAPI configurer(LPVOID p) {cellSpurs_w6_reentry_configure((int)(uintptr_t)p);return 0;}
+/* Budgets 0 and 1 (and what a bad value means), on the same production routines. */
+static int budget_main(struct spurs_wkl_group* g,int want) {
+    CHECK(s_w6_max_extra==want);
+    while(g->busy) CHECK(finish(g,0));
+    setup(g);CHECK(spurs_pool_dispatch(g));u64 t=spurs_w6_capture(g->a.ea,6);
+    spurs_w6_notify(t,8);spurs_w6_notify(t,8);                 /* repeated notices coalesce */
+    CHECK(spurs_w6_consume(g)==want && g->remaining==1+want && g->w6_burst==1);
+    CHECK(!!g->lane_in[1]==want && !g->lane_in[2] && !g->lane_in[3] && wakes[2]==0 && wakes[3]==0);
+    spurs_w6_notify(t,8);CHECK(!spurs_w6_consume(g));          /* one burst: the budget is not refilled */
+    CHECK(g->remaining==1+want);
+    if(want) CHECK(finish(g,1));
+    spurs_w6_notify(t,8);CHECK(!spurs_w6_consume(g));          /* nor by a lane that came back */
+    if(want) { spurs_group_join_locked(g,8);CHECK(g->lane_run[1] && !g->lane_run[2] && !g->lane_run[3]); /* a join re-takes only lanes of the pass */
+               CHECK(finish(g,1)); }
+    CHECK(finish(g,0) && ends==1 && !g->remaining && !g->w6_token && !bad);
+    spurs_w6_notify(t,8);CHECK(!g->w6_token);                  /* stale notice after the end */
+    g->busy=1;CHECK(spurs_pool_dispatch(g));spurs_w6_notify(t,8);CHECK(!spurs_w6_consume(g)); /* and in the next pass */
+    t=spurs_w6_capture(g->a.ea,6);spurs_w6_notify(t,8);CHECK(spurs_w6_consume(g)==want);      /* which has its own budget */
+    for(unsigned i=0;i<4;i++) if(g->lane_run[i]) CHECK(finish(g,i));
+    CHECK(ends==2 && !g->remaining && !bad);
+    /* a wake that fails, and a lane already running, do not use the budget */
+    setup(g);CHECK(spurs_pool_dispatch(g));fail_event=1;spurs_w6_notify(spurs_w6_capture(g->a.ea,6),8);
+    CHECK(spurs_w6_consume(g)==want && !g->lane_in[1] && !g->lane_run[1] && !!g->lane_in[2]==want && g->remaining==1+want);
+    for(unsigned i=0;i<4;i++) if(g->lane_run[i]) CHECK(finish(g,i));
+    CHECK(ends==1 && !g->remaining && !bad);
+    setup(g);CHECK(spurs_pool_dispatch(g));g->lane_run[1]=1;g->remaining++;pending[1]=wakes[1]=1;
+    spurs_w6_notify(spurs_w6_capture(g->a.ea,6),8);
+    CHECK(spurs_w6_consume(g)==want && wakes[1]==1 && g->remaining==2+want && !!g->lane_in[2]==want && !g->lane_in[3]);
+    for(unsigned i=0;i<4;i++) if(g->lane_run[i]) CHECK(finish(g,i));
+    CHECK(ends==1 && !g->remaining && !bad);
+    /* live reductions still win over the budget */
+    for(unsigned which=0;which<4;which++) {
+        setup(g);CHECK(spurs_pool_dispatch(g));
+        if(which==0) vm_base[g->a.ea+SPURS_WKL_MAXCONT+6]=1;
+        if(which==1) vm_base[g->a.ea+SPURS_NSPUS]=1;
+        if(which==2) vm_base[g->a.ea+SPURS_WKL_READY1+6]=1;
+        if(which==3) for(unsigned i=1;i<4;i++) vm_base[g->a.ea+SPURS_WKL_INFO1+6*32+24+i]=0;
+        spurs_w6_notify(spurs_w6_capture(g->a.ea,6),8);CHECK(!spurs_w6_consume(g) && g->remaining==1);
+        CHECK(finish(g,0) && ends==1 && !bad);
+    }
+    for(unsigned k=0;k<300;k++) {
+        setup(g);CHECK(spurs_pool_dispatch(g));u64 n=spurs_w6_capture(g->a.ea,6);
+        HANDLE hs[3]={CreateThread(NULL,0,notifier,&n,0,NULL),CreateThread(NULL,0,returner,g,0,NULL),CreateThread(NULL,0,consumer,g,0,NULL)};
+        WaitForMultipleObjects(3,hs,TRUE,INFINITE);for(unsigned i=0;i<3;i++) CloseHandle(hs[i]);
+        unsigned in=0;for(unsigned i=1;i<4;i++) { in+=g->lane_in[i]; if(g->lane_run[i]) CHECK(finish(g,i)); }
+        CHECK((int)in<=want && !g->remaining && !g->busy && ends==1 && !g->w6_token && !bad);
+    }
+    printf("PASS budget %d: one burst, coalesced and stale notices, failed wake and CAS, live limits, joins, 300 last-return races\n",want);
+    return 0;
+}
 int main(int argc,char** argv) {
     const int on=argc>1 && !strcmp(argv[1],"on");
     const int rollback=argc>1 && !strcmp(argv[1],"rollback");
     const int cohrollback=argc>1 && !strcmp(argv[1],"cohrollback");
     _putenv(cohrollback?"SPURS_CONT_COH=0":"SPURS_CONT_COH=1");
     _putenv(rollback?"GT5P_W6_REENTER=0":"GT5P_W6_REENTER=1");
+    /* the budget is read once, with the switch: one process per value */
+    if(argc>2) { char e[64];snprintf(e,sizeof e,"GT5P_W6_REENTER_MAX_EXTRA=%s",argv[2]);_putenv(e); }
     HANDLE cfg[8];for(unsigned i=0;i<8;i++) cfg[i]=CreateThread(NULL,0,configurer,(void*)(uintptr_t)(on||rollback||cohrollback),0,NULL);
     WaitForMultipleObjects(8,cfg,TRUE,INFINITE);for(unsigned i=0;i<8;i++)CloseHandle(cfg[i]);
     vm_base=VirtualAlloc(NULL,0x100000000ull,MEM_RESERVE,PAGE_NOACCESS);CHECK(vm_base);
@@ -110,6 +162,7 @@ int main(int argc,char** argv) {
         CHECK(finish(g,0) && ends==1 && !g->busy && !bad);
         puts("PASS disabled/wrong target: original selection/args/wakes retained");return 0;
     }
+    if(argc>2) { if(atoi(argv[3])<3) return budget_main(g,atoi(argv[3])); CHECK(s_w6_max_extra==atoi(argv[3])); }
     for(unsigned i=0;i<4;i++) CHECK(g->lane_a[i].arg==g->a.arg && g->lane_a[i].spu_num==i &&
         g->w6_lane_gen[i]==g->dispatch_n && g->lane_a[i].did_work==&g->lane_work[i]);
     CHECK(!spurs_w6_capture(g->a.ea,5));CHECK(!spurs_w6_capture(g->a.ea+128,6));
@@ -190,8 +243,11 @@ def main():
         bat=d/'b.cmd';bat.write_text(f'@echo off\ncall "{native_w6.find_vs_vcvars()}" >nul 2>&1\n"C:\\Program Files\\LLVM\\bin\\clang-cl.exe" /nologo /O2 /MD /W0 /std:c17 /D_CRT_SECURE_NO_WARNINGS "{d / "test.c"}" /Fo"{d / "test.obj"}" /Fe"{d / "test.exe"}"\n')
         r=subprocess.run(['cmd','/c',str(bat)],capture_output=True,text=True)
         if r.returncode: print(r.stdout[-3000:],r.stderr[-3000:]);return r.returncode
-        for mode in ('off','rollback','cohrollback','on'):
-            r=subprocess.run([str(d/'test.exe'),mode],capture_output=True,text=True,timeout=30)
+        # mode, GT5P_W6_REENTER_MAX_EXTRA (None = unset) and the budget it must give
+        for mode,env,want in (('off',None,0),('rollback',None,0),('cohrollback',None,0),('on','3',3),
+                              ('on','0',0),('on','1',1),('on','',1),('on','9',0),('on','-1',0),('on','1x',0)):
+            args=[mode] if env is None else [mode,env,str(want)]
+            r=subprocess.run([str(d/'test.exe'),*args],capture_output=True,text=True,timeout=30)
             print(r.stdout,end='')
             if r.returncode:return r.returncode
     return 0

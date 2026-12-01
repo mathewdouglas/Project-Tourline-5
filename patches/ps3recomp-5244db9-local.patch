@@ -80538,16 +80538,21 @@ index 447e48bf..b7474f25 100644
          if (channel == MFC_Cmd && spu_mfc_atomic(ctx, v))
 diff --git a/libs/spurs/spurs_w6_reentry.h b/libs/spurs/spurs_w6_reentry.h
 new file mode 100644
-index 00000000..e94fadb4
+index 00000000..67f93a9e
 --- /dev/null
 +++ b/libs/spurs/spurs_w6_reentry.h
-@@ -0,0 +1,146 @@
+@@ -0,0 +1,155 @@
 +/* Bounded GT5 01.04 experiment, OFF by default. Included after group definition.
 + * Tests compile this exact implementation and the real group/argument types.
 + * No observer-owned pointers: group and callback storage have process lifetime.
 + */
 +static INIT_ONCE s_w6_once = INIT_ONCE_STATIC_INIT;
 +static volatile LONG s_w6_enabled;
++/* GT5P_W6_REENTER_MAX_EXTRA=<0..7>: how many pruned lanes one pass may newly
++ * take (1 by default; 3 reproduces the first prototype). It caps only this
++ * expansion: lanes the pass already had, and ordinary joins, are not counted.
++ * Anything that is not a single digit 0..7 means 0. */
++static volatile LONG s_w6_max_extra;
 +static BOOL CALLBACK spurs_w6_config_once(PINIT_ONCE once, PVOID arg, PVOID* ctx)
 +{
 +    const char* e = getenv("GT5P_W6_REENTER");
@@ -80556,7 +80561,10 @@ index 00000000..e94fadb4
 +    (void)once; (void)ctx;
 +    InterlockedExchange(&s_w6_enabled, arg && e && !strcmp(e, "1") &&
 +        !(abi && *abi=='0') && !(cont && *cont=='0'));
-+    if (s_w6_enabled) fprintf(stderr,"[w6-reentry] opt-in configured for verified 01.04 registration; one burst/pass\n");
++    { const char* mx = getenv("GT5P_W6_REENTER_MAX_EXTRA");
++      InterlockedExchange(&s_w6_max_extra, !mx || !*mx ? 1 : (mx[0]>='0' && mx[0]<='7' && !mx[1]) ? mx[0]-'0' : 0); }
++    if (s_w6_enabled) fprintf(stderr,"[w6-reentry] opt-in configured for verified 01.04 registration; one burst/pass, at most %ld newly taken lane(s)\n",
++                              (long)s_w6_max_extra);
 +    return TRUE;
 +}
 +void cellSpurs_w6_reentry_configure(int verified_v104)
@@ -80665,10 +80673,11 @@ index 00000000..e94fadb4
 +    if (!candidates) goto out;
 +    g->w6_burst=1; /* one attempted expansion burst per pass, including empty results */
 +    const u32 limit=spurs_w6_limit(g);
++    const int budget=(int)s_w6_max_extra; /* lanes actually woken; a failed wake does not use it */
 +    u32 running=0;
 +    for (u32 i=0;i<8;i++) running+=g->lane_run[i] ? 1u : 0u;
 +    for (u32 i=0;i<8;i++) if (candidates&(1u<<i)) {
-+        if (running>=limit) break;
++        if (running>=limit || sent>=budget) break;
 +        LONG r;
 +        do { r=g->remaining; if (r<=0) goto out; }
 +        while (InterlockedCompareExchange(&g->remaining,r+1,r)!=r);

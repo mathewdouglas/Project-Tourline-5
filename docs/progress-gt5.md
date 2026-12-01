@@ -12,6 +12,13 @@ This log records measurements for the retail US disc build of Gran Turismo 5,
 separately from both GT5 Prologue targets. The working branch is `gt5`.
 Machine-specific dump and RPCS3 paths are in the ignored `AGENTS.local.md`.
 
+## 0.3.5 W6 re-entry with one extra lane: pilot failed, recommend parking (`perf/v0.3.5-draw-prep`, 2026-12-01)
+
+- `GT5P_W6_REENTER_MAX_EXTRA` (default 1, only with the still-off `GT5P_W6_REENTER`) caps newly taken lanes per pass; tests pass for 0, 1 and 3.
+- Functional run clean: 1,024 unique claims, work spread over four lanes (peak overlap 4: not a two-lane mode).
+- Clock pilot with CPU and clock on the same endpoints, first 10 s: clock/wall 0.992 OFF, 0.952 one extra; 4 against 27 steps short; CPU per simulated second +8.7%. Early pacing better (p99 48 to 37 ms), FPS +1.2 then none.
+- Stopped by its own rule. Park the prototype and go to the isolated 02.11 PGO. See [w6-scheduling-reentry.md](w6-scheduling-reentry.md).
+
 ## 0.3.5 W6 re-entry race-clock loss diagnosed: simulation thread starved, not timers or vblanks (`perf/v0.3.5-draw-prep`, 2026-12-01)
 
 - Race clock read from guest memory at each vblank (`scripts/diag/clock_rec.py`). Four OFF/ON pairs: first 10 s 0.991-0.997 OFF against 0.947-0.983 ON; 1-5 steps lost OFF, 14-43 ON; 6-9% more CPU per simulated second. Vblanks and timers are not lost or late.

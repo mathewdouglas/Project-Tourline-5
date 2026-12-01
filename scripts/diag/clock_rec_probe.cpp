@@ -1,5 +1,7 @@
 // Race-clock recorder for a private relink (scripts/diag/clock_rec.py); never in the normal build.
 // GT5P_CLOCKREC=<output csv>: from RaceStart+1.5 s for 45 s. Unset: every hook returns at once.
+// Light by default: the clock words at each vblank, and every 30th vblank process CPU and the clock together
+// (one endpoint for both). GT5P_CLOCKREC_FULL=1 adds deliveries, timers, per-thread and per-CPU rows and the 1 kHz sampler.
 // Guest words are read plainly on the vblank thread; nothing is written or delayed.
 #include <windows.h>
 #include <winternl.h>
@@ -32,6 +34,8 @@ long long g_f;
 const char* g_path;
 int g_state = -1;                       // vblank thread only: -1 unread, 0 off, 1 waiting, 2 armed, 3 closed
 long long g_end;
+bool g_full;
+uint32_t g_ticks;
 uint32_t g_addr[3] = {0x421850BCu, 0x421B40C0u, 0x019AEF14u};
 
 long long now() { LARGE_INTEGER q; QueryPerformanceCounter(&q); return q.QuadPart; }
@@ -136,14 +140,24 @@ void clockrec_tick(uint32_t vcount, int merged) {
     if (g_state == 0 || g_state == 3) return;
     if (g_state == 1) {
         if (pad_milestone_age_ms("RaceStart") < 1500) return;
+        g_full = getenv("GT5P_CLOCKREC_FULL") && *getenv("GT5P_CLOCKREC_FULL") == '1';
         g_state = 2; g_end = now() + 45 * g_f;
         check_words();
         find_threads(nullptr);
         InterlockedExchange(&clockrec_on, 1);
         CloseHandle(CreateThread(nullptr, 0, writer, nullptr, 0, nullptr));
-        CloseHandle(CreateThread(nullptr, 0, sampler, nullptr, 0, nullptr));
+        if (g_full) CloseHandle(CreateThread(nullptr, 0, sampler, nullptr, 0, nullptr));
     }
     put('T', vcount, merged, word(0), word(1), word(2));
+    if (g_ticks++ % 30 == 0) {
+        FILETIME c, e, k, u, n; ULONG64 cyc = 0;
+        GetProcessTimes(GetCurrentProcess(), &c, &e, &k, &u);
+        QueryProcessCycleTime(GetCurrentProcess(), &cyc);
+        GetSystemTimePreciseAsFileTime(&n);
+        auto v = [](const FILETIME& f) { return (long long)(((uint64_t)f.dwHighDateTime << 32) | f.dwLowDateTime); };
+        put('C', v(k) + v(u), word(0), v(n) - 116444736000000000ll, (long long)cyc, 0);
+    }
+    if (!g_full) { if (now() > g_end) { g_state = 3; InterlockedExchange(&clockrec_on, 0); } return; }
     ULONG64 idle[64]; ULONG len = sizeof idle;
     if (QueryIdleProcessorCycleTime(&len, idle)) { // idle cycles so far: CPUs 2-5 (the guest PPU set) and the others
         long long in = 0, out = 0;
@@ -158,6 +172,6 @@ void clockrec_tick(uint32_t vcount, int merged) {
     }
     if (now() > g_end) { g_state = 3; InterlockedExchange(&clockrec_on, 0); }
 }
-void clockrec_deliver(uint32_t vcount, long bits, long long q0, long long q1, long long q2) { put('D', vcount, bits, q0, q1, q2); }
+void clockrec_deliver(uint32_t vcount, long bits, long long q0, long long q1, long long q2) { if (g_full) put('D', vcount, bits, q0, q1, q2); }
 void clockrec_refused(void) { if (clockrec_on) g_refused++; }
-void clockrec_timer(uint32_t id, uint32_t queue, uint64_t due, uint64_t nw, int rc) { put('R', id, queue, (long long)due, (long long)nw, rc); }
+void clockrec_timer(uint32_t id, uint32_t queue, uint64_t due, uint64_t nw, int rc) { if (g_full) put('R', id, queue, (long long)due, (long long)nw, rc); }

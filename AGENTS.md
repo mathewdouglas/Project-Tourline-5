@@ -169,6 +169,12 @@ a measured 0.9-1.5 ms/frame saving. See the newest coordinator decision in
 no overlay bypass, reservation-check change or lock striping. The updated
 `lanecomp.py` includes omitted buckets in its denominator explicitly.
 
+**W6 re-entry, one extra lane (2026-12-01): failed its pilot, parked.** `GT5P_W6_REENTER_MAX_EXTRA` (default 1, only
+with the still-off `GT5P_W6_REENTER`) caps newly taken lanes per pass, not total W6 concurrency (peak overlap still
+4). First 10 s at Monza: race clock 0.992 OFF, 0.952 ON, CPU per simulated second +8.7% on the same endpoints.
+Recorder for aligned CPU/clock/frame windows: `scripts/diag/clock_rec.py windows`. Next recommended: isolated
+02.11 PGO, not more scheduler tuning. See [docs/w6-scheduling-reentry.md](docs/w6-scheduling-reentry.md).
+
 **W6 re-entry race clock (2026-12-01).** The clock loss is real (first 10 s 0.991-0.997 OFF, 0.947-0.983 ON, four
 pairs) and is starvation of the simulation thread `9qstY`: same work, ready 19% to 38% of the time, guest CPUs 16%
 to 4% idle; vblanks and timers are fine (`scripts/diag/clock_rec.py`, race clock word `0x421850BC` on this route
