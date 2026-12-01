@@ -7,7 +7,7 @@ the list read of entry k).
     python scripts/test/native_w6_cont.py scratch/pv/w6_fixtures_trk/w6_job_05.bin
 
 The native prefix runs its own entries and writes the state itself (gt5p_native_w6_pass_handoff); the lifted suffix is
-the generated code, unmodified except for an observer at 0x157E0 in a temporary copy. The lifted prefix is never run in
+the generated code, unmodified except for observers at 0x157E0 and 0x11F40 in a temporary copy. The lifted prefix is never run in
 the bridge, and no lifted checkpoint is copied into it: checkpoints are only compared with.
 
 The resume goes through a trampoline to 0x157E0 from the pass's own call site (0x42F8), so the drain loop of that call
@@ -34,6 +34,7 @@ GLUE_EXTRA = r'''
 uint8_t g_entry_gpr[2048], g_resume_gpr[2048];
 int g_watch = -1, g_visits, g_resumed, g_visits_at_resume, g_cut;
 uint32_t g_resume_pc = 0x157E0u;
+int g_mid_watch = -1, g_mid_visits;
 uint8_t g_seen_ls[262144], g_seen_gpr[2048];
 uint32_t g_seen_latch;
 static void observe(spu_context* ctx) {
@@ -44,9 +45,14 @@ void w6_boundary_hook(spu_context* ctx) {
     else if (g_visits == g_watch) observe(ctx);
     g_visits++;
 }
+void w6_mid_hook(spu_context* ctx) {
+    if (g_resumed == 1) { g_resumed = 2; observe(ctx); if (g_cut) { memcpy(s_r->end_ls, ctx->ls, 1); longjmp(s_out, 3); } }
+    else if (g_mid_visits == g_mid_watch) observe(ctx);
+    g_mid_visits++;
+}
 static int resume(spu_context* ctx) {
     memcpy(ctx->gpr, g_resume_gpr, 2048);
-    g_visits_at_resume = g_visits;
+    g_visits_at_resume = g_visits + g_mid_visits;
     g_resumed = 1;
     ctx->pc = g_resume_pc;
     g_spu_trampoline_fn = lookup_fn(ctx->pc);
@@ -59,20 +65,35 @@ MAIN = r'''
 extern "C" {
 extern uint8_t g_entry_gpr[2048], g_resume_gpr[2048], g_seen_ls[262144], g_seen_gpr[2048];
 extern int g_watch, g_visits, g_resumed, g_visits_at_resume, g_cut;
-extern uint32_t g_seen_latch;
+extern uint32_t g_seen_latch, g_resume_pc;
+extern int g_mid_watch, g_mid_visits;
 }
 
+/* Writers scheduled by the reads of one submesh record: applied right after its nth read by the pass. The native pass
+ * reads it `skip` times more, at recognition, which are not the operation's reads. */
+struct ReadSchedule {
+    uint32_t ea = 0, skip = 0, n = 0;
+    struct W { uint32_t after, ea, value; };
+    std::vector<W> writes;
+    Run* run = nullptr;
+    void reset(bool native) { n = 0; left = native ? skip : 0; }
+    uint32_t left = 0;
+};
+static ReadSchedule s_reads;
 /* ---- one bridged run ---- */
 struct Change { uint32_t a; std::vector<uint8_t> b; };
 struct Bridge {
     uint32_t stop = 0xFFFFFFFFu;
     bool look_ahead = false;
+    uint32_t visit = 0xFFFFFFFFu;                      /* forced hand-off at this submesh operation */
+    bool mid = false;                                  /* hand off at an unsupported submesh record or a changed index */
     uint32_t poison_in = 0, poison_out = 0;            /* seeds: irrelevant state at the pass's entry, at the resume */
     std::vector<Change> ls;                            /* applied after the state was built (planted faults) */
     std::vector<std::pair<int, std::array<uint32_t, 4>>> regs;
     int extra = 0;                                     /* 1: one more allocator pair, 2: one more visibility pair */
     uint32_t vis_ea = 0;
     int latch_xor = 0;
+    uint32_t reread = 0;                               /* planted: the kept record is read again, from this EA */
     uint32_t stale_q = 0;                              /* quadword put back to its value at the pass's entry */
 };
 static Bridge s_br;
@@ -90,6 +111,21 @@ static const Span kDead[] = {
     {0x3F4F0, 0x3F5C0},                     /* locals of the list frame */
 };
 static bool dead(uint32_t a) { for (const auto& s : kDead) if (a >= s.lo && a < s.hi) return true; return false; }
+/* The same for the boundary inside an entry: the caches are live, and two more frames. */
+static const Span kDeadMid[] = {
+    {0x00080, 0x00100}, {0x27480, 0x27580}, {0x27960, 0x27A60}, {0x29ED0, 0x29F30}, {0x2AB40, 0x2AB80}, {0x2B200, 0x2B340},
+    {0x3E800, 0x3F100}, {0x3F110, 0x3F210}, /* below and inside 0x11E88's frame */
+    {0x3F260, 0x3F2F0},                     /* saved r80..r88 of the interpreter: written before read by every handler */
+    {0x3F310, 0x3F360}, {0x3F369, 0x3F370}, {0x3F380, 0x3F3F0}, /* locals of 0x129E0 */
+    {0x3F480, 0x3F4E0},                     /* saved r80..r85 of the list loop */
+    {0x3F500, 0x3F5C0},                     /* locals of the list frame */
+};
+static uint32_t s_window_bytes = 512; /* of the program window, what holds the program */
+static bool dead_mid(uint32_t a) {
+    for (const auto& s : kDeadMid) if (a >= s.lo && a < s.hi) return true;
+    if (((a >= 0x3F400 && a < 0x3F480) || (a >= 0x3F220 && a < 0x3F230)) && (a & 15u) >= 4) return true; /* preferred words only: saved r86..r93, the node flag */
+    return a >= 0x2AC00 + s_window_bytes && a < 0x2AE00;
+}
 static uint32_t s_seed;
 static uint32_t mix() { s_seed = s_seed * 1664525u + 1013904223u; return s_seed >> 7; }
 
@@ -114,21 +150,36 @@ static void poison_resume(uint8_t* ls, W6Handoff& ho) {
     for (const auto& s : kDead) for (uint32_t a = s.lo; a < s.hi; ++a) ls[a] = (uint8_t)mix();
 }
 
+static void poison_mid(uint8_t* ls, W6Handoff& ho) {
+    s_seed = s_br.poison_out;
+    auto junk = [&](int g, int from) { for (int i = from; i < 4; ++i) ho.gpr[g][i] = mix() * 2654435761u; };
+    for (int g = 0; g < 128; ++g) {
+        if (g == 0 || (g >= 2 && g <= 79) || (g >= 85 && g <= 89) || g == 96 || g == 98) junk(g, 0);
+        else if (g == 80 || (g >= 82 && g <= 84) || (g >= 90 && g <= 92) || g == 94 || g == 95 || g == 97 || g == 100) junk(g, 1);
+    }
+    const uint32_t have = (uint32_t)be32(ls + 0x3F374) > 512u ? 512u : be32(ls + 0x3F374);
+    s_window_bytes = have;
+    for (uint32_t a = 0; a < 262144; ++a) if (dead_mid(a)) ls[a] = (uint8_t)mix();
+}
+
 static W6Status bridge_pass(uint8_t* ls, W6PassEntry& en, W6GuestMem& mem, W6EffectSink& sink, W6CompileStats* st) {
-    if (s_br.stop == 0xFFFFFFFFu && !s_br.look_ahead) { s_ho.taken = false; return gt5p_native_w6_pass(ls, en, mem, sink, st); }
+    if (s_br.stop == 0xFFFFFFFFu && !s_br.look_ahead && s_br.visit == 0xFFFFFFFFu && !s_br.mid) { s_ho.taken = false; return gt5p_native_w6_pass(ls, en, mem, sink, st); }
     static uint8_t at_entry[262144];
     std::memcpy(at_entry, ls, sizeof at_entry);
     if (s_br.poison_in) poison_entry(ls);
     s_ho = W6Handoff{};
     s_ho.stop_at = s_br.stop;
     s_ho.look_ahead = s_br.look_ahead;
+    s_ho.stop_visit = s_br.visit;
+    s_ho.mid_entry = s_br.mid;
     std::memcpy(s_ho.gpr, g_entry_gpr, 2048);
     const W6Status rc = gt5p_native_w6_pass_handoff(ls, en, mem, sink, s_ho, st);
     if (rc != W6Status::kOk || !s_ho.taken) {
         if (!st->effects_started && s_br.poison_in) std::memcpy(ls, at_entry, sizeof at_entry);
         return rc;
     }
-    if (s_br.poison_out) poison_resume(ls, s_ho);
+    if (s_br.poison_out) { if (s_ho.pc == W6Handoff::kMidPc) poison_mid(ls, s_ho); else poison_resume(ls, s_ho); }
+    if (s_br.reread) mem.read(s_br.reread, ls + 0x29E70, 48);
     if (s_br.extra) {
         const uint32_t ea = s_br.extra == 1 ? be32(ls + 0x39BCC) : s_br.vis_ea & ~127u;
         sink.getllar(0x80, ea, en.mfc_tag);
@@ -140,15 +191,17 @@ static W6Status bridge_pass(uint8_t* ls, W6PassEntry& en, W6GuestMem& mem, W6Eff
     for (const auto& r : s_br.regs) std::memcpy(s_ho.gpr[r.first], r.second.data(), 16);
     en.mfc_tag ^= (uint32_t)s_br.latch_xor;
     std::memcpy(g_resume_gpr, s_ho.gpr, 2048);
+    g_resume_pc = s_ho.pc;
     return rc;
 }
 
 static int cont_check(const Job& j, const Bridge& br, std::string& why, Run* ref_in = nullptr) {
     static Run own, nat;
     Run& ref = ref_in ? *ref_in : own;
-    g_resumed = 0; g_cut = 0; g_watch = -1; g_visits = 0;
-    if (!ref_in) execute(j, false, ref);
-    g_resumed = 0; g_visits = 0;
+    g_resumed = 0; g_cut = 0; g_watch = -1; g_mid_watch = -1; g_visits = 0; g_mid_visits = 0;
+    if (!ref_in) { s_reads.reset(false); execute(j, false, ref); }
+    g_resumed = 0; g_visits = 0; g_mid_visits = 0;
+    s_reads.reset(true);
     s_br = br;
     s_ho.taken = false;
     execute(j, true, nat);
@@ -160,9 +213,17 @@ static int cont_check(const Job& j, const Bridge& br, std::string& why, Run* ref
     }
     if (!ref.res.done) { why = "reference failed"; return kRefFailed; }
     if (nat.rc != W6Status::kOk) { why = gt5p_native_w6_status_str(nat.rc); return kDeclined; }
-    if (s_ho.taken && (g_resumed != 2 || g_visits_at_resume != 0)) { why = "lifted code ran before the resume, or the resume did not reach 0x157E0"; return kWrong; }
+    if (s_ho.taken && (g_resumed != 2 || g_visits_at_resume != 0)) { why = "lifted code ran before the resume, or the resume did not reach its entry"; return kWrong; }
     if (!nat.res.done) { why = "bridged run did not finish"; return kWrong; }
     return same_events(ref, nat, (size_t)-1, why) && same_handoff(ref, nat, why) && same_matrix_state(ref, nat, why) ? kExact : kWrong;
+}
+
+static void note_read(Run* r, uint32_t ea, uint32_t size) {
+    if (!s_reads.ea || ea != s_reads.ea || size != 48) return;
+    if (s_reads.left) { --s_reads.left; return; }
+    ++s_reads.n;
+    for (const auto& w : s_reads.writes)
+        if (w.after == s_reads.n) { uint8_t b[4]; put_be32(b, w.value); r->mem.write_region(w.ea, b, 4); }
 }
 
 /* The built state against the lifted one at the same boundary: everything but kDead must be the same bytes. */
@@ -441,13 +502,21 @@ int main(int argc, char** argv) {
 '''
 
 
-def build(tdir: pathlib.Path) -> pathlib.Path:
+def build(tdir: pathlib.Path, main_text: str | None = None) -> pathlib.Path:
     h = base.HARNESS_CPP
+    h = swap(h, 'static int  h_rd(void* u, uint32_t ea, void* d, uint32_t n) { return ((Run*)u)->mem.read(ea, d, n); }',
+             'static void note_read(Run* r, uint32_t ea, uint32_t size);\nstatic int  h_rd(void* u, uint32_t ea, void* d, uint32_t n) { const int ok = ((Run*)u)->mem.read(ea, d, n); note_read((Run*)u, ea, n); return ok; }')
+    h = swap(h, 'explicit Reader(SparseGuestMem& mm) : m(mm) {}', 'Run* run = nullptr;\n    explicit Reader(SparseGuestMem& mm, Run* r = nullptr) : m(mm), run(r) {}')
+    h = swap(h, 'bool read(uint32_t ea, void* dst, uint32_t n) override { return m.read(ea, dst, n); }',
+             'bool read(uint32_t ea, void* dst, uint32_t n) override;')
+    h = swap(h, 'Reader rd(r->mem);', 'Reader rd(r->mem, r);')
+    h = swap(h, 'static int  h_rd(', 'bool Reader::read(uint32_t ea, void* dst, uint32_t n) { const bool ok = m.read(ea, dst, n); if (run) note_read(run, ea, n); return ok; }\nstatic int  h_rd(')
+    main_text = main_text or MAIN
     h = swap(h, '#include <algorithm>', '#include <algorithm>\n#include <array>')
     h = swap(h, 'r->rc = gt5p_native_w6_pass(ls, en, rd, sink, &r->st);', 'r->rc = bridge_pass(ls, en, rd, sink, &r->st);')
     h = swap(h, 'if (r->rc == W6Status::kOk) return 1;', 'if (r->rc == W6Status::kOk) return bridge_taken() ? 3 : 1;')
     h = swap(h, 'struct Reader : W6GuestMem {', 'static W6Status bridge_pass(uint8_t*, W6PassEntry&, W6GuestMem&, W6EffectSink&, W6CompileStats*);\nstatic bool bridge_taken();\nstruct Reader : W6GuestMem {')
-    h = h[:h.rindex('int main(')] + swap(MAIN, 'static int cont_check(', 'static bool bridge_taken() { return s_ho.taken; }\n\nstatic int cont_check(')
+    h = h[:h.rindex('int main(')] + swap(main_text, 'static int cont_check(', 'static bool bridge_taken() { return s_ho.taken; }\n\nstatic int cont_check(')
     g = base.REF_GLUE_C.replace('exit(2);', 'longjmp(s_out, 1);').replace('exit(4);', 'longjmp(s_out, 1);')
     g = '#include <setjmp.h>\nstatic jmp_buf s_out;\n' + swap(g, 'static jmp_buf s_out;', '')
     g = swap(g, 'int w6_entry_hook(spu_context* ctx) {', GLUE_EXTRA + 'int w6_entry_hook(spu_context* ctx) {\n    memcpy(g_entry_gpr, ctx->gpr, 2048);')
@@ -481,7 +550,9 @@ def observed_body() -> str:
     b = swap(b, 'if (w6_entry_hook(ctx)) { SPU_RET(ctx); }', '{ int _h = w6_entry_hook(ctx); if (_h == 3) return; if (_h) { SPU_RET(ctx); } }')
     e = 'void gt5p_b0173BF00_spu_func_000157E0(spu_context* ctx) {\n'
     b = swap(b, e, e + '        w6_boundary_hook(ctx);\n')
-    return swap(b, 'int w6_entry_hook(spu_context*);', 'int w6_entry_hook(spu_context*); void w6_boundary_hook(spu_context*);')
+    m = 'void gt5p_b0173BF00_spu_func_00011F40(spu_context* ctx) {\n'
+    b = swap(b, m, m + '        w6_mid_hook(ctx);\n')
+    return swap(b, 'int w6_entry_hook(spu_context*);', 'int w6_entry_hook(spu_context*); void w6_boundary_hook(spu_context*); void w6_mid_hook(spu_context*);')
 
 
 def main() -> int:

@@ -144,9 +144,104 @@ The saved `--w4-decomp` implementation chooses the latest preceding positive rea
 
 ---
 
+## Milestone 4, continuation inside an entry, offline (2026-12-02)
+
+**Result: go, offline, on `trk_05`.** The native prefix can also stop inside a list entry, at the registered entry `0x11F40`, and the unmodified lifted code
+finishes the operation, entry, list and job identically. The five late unsupported submesh kinds have **no terminal run left**. This closes the
+last section's counter-example and nothing else: no live use, no new shape, no FPS claim.
+
+### The boundary, and why not `0x12CA0` or `0x15108`
+
+| Entry | Place | Verdict |
+|---|---|---|
+| `0x12CA0` | after the visibility pair, before the program's first read | no record read yet, but covers only an entry's first submesh |
+| `0x15108`, `0x12CDC` | after an opcode, before the next | the unsupported record is only known once read; resuming here reads it **again** and may see a second version |
+| **`0x11F40`** | inside the submesh operation `0x11E88`, just after its 48-byte record get and before the first use of it | **used.** One read: its bytes stay in `29E70` and the lifted code takes them from there. Covers first and later operations alike |
+
+Before it: the entry's list read, node, culling, visibility pair, every earlier operation of the entry with its uploads, flushes and slab chains, the window refill before this
+opcode, and this record's get. After it: level of detail, culling, caches and draw of this operation, the rest of the node program, the rest of the list.
+The records behind it (material, format, texture) are read by the lifted code at its own points; the native pass read them only to classify.
+
+### Return entries
+
+| Frame | Lifted return | Built | Why they are the same |
+|---|---|---|---|
+| `0x11E88` | `0x12F6C`, not registered | `0x15108`, registered | `0x12F6C` is one branch to `0x15108` (opcodes `3B` and `3C` share the call at `0x12F68`) |
+| `0x129E0` | `0x157A8`, not registered | `0x157BC`, registered | `0x157A8..B8` does five things: r80 = r3; r3 and r98 = tests of r99; branch to `0x157BC` when r99 is 0; otherwise the call `0x1E048`. **r99 = 0** is guarded: the list record's stream words `+08..+4B` must be 0 or the pass declines. r3 and r98 are written again before any read. r80 is read once, at `0x157C4`, into r96 |
+| `0x15160` | `0x5450`, not registered | `0x549C`, registered | one branch to `0x549C` |
+
+r96 only becomes r3 at `0x157F4`, and `0x549C` writes r3 first. `scripts/diag/w6_live.py` computes this over the disassembly: at `0x157BC` the live registers of the list loop are r80 and r86..r103 but r98.
+Any of the three lifted addresses in its frame, or `0x15794` for the node, is a planted fault, and each is caught.
+On the real runtime the drain loop of the pass's call dispatched `0x15108`, `0x157BC` and `0x549C` (its `drain-resume` lines), with no restart or interpreter line.
+
+### State added to the previous table
+
+7,149 to 7,345 bytes of local store in all, 128 registers. Time not measured.
+
+| State | Value |
+|---|---|
+| frame of `0x129E0` (496 bytes, sp - 496) | r86..r93 of the list loop, r126, return `0x157BC`, back chain; r80..r85 dead |
+| its `+70` | draw mode, level blend 0 (`0x122F0` returns 0 when node `+12` is 0, which the pass requires), byte 0 |
+| its `+80`, the program reader | {program EA + window, bytes left, `2AC00` + cursor, program EA}; the cursor is past this opcode's operands |
+| `2AC00` | the 512-byte window; refills `0x16C60` (past 384: 128 kept; past 511: read again from there) |
+| frame of `0x11E88` (496 bytes) | interpreter r89 (pass struct), r90 (model), r91 (mode), r92 (node flag 12), r126; return `0x15108`; back chain |
+| registers | r80 = `29E70`, r81/r92 = draw mode, r82 = model, r83 = submesh, r84 = struct, r90 = 0, r91 = flag, r93 = `+70`'s address, r94..r103 the list loop's with the entry not advanced, r100 = stride |
+| `29E70`, `29EA0` | the record read; the node (no reader left) |
+| `275C8`, `275D4`, `275D8` | live here: shader pass, fragment key, vertex program, or 0 after a node start or a taken select |
+
+**Dead here, from the liveness over the disassembly:** interpreter r80..r88 (no opcode the pass takes reads them before writing; r85 is written by the fetch); every local of `0x129E0` but `+70`, `+80` and the saved area;
+at `0x11F40` every register but r1, r80..r84, r90..r92, r93.. up; staging `29ED0`, `2AB40`, `2B200..`, each filled by the one function that reads it. Programs with other opcodes are declined at recognition;
+for them the slots `+20..+60`, `+A0`, `+F0` would also have to be considered.
+
+### Whole operations
+
+`scripts/test/native_w6_mid.py`, same comparison (ordered effects, tags, sizes and bytes, live-outs, matrix state, manager hand-off).
+
+| Test | Exact | Wrong | Not parity |
+|---|---|---|---|
+| hand-off at each submesh operation: captured list (23), drawing nodes repeated (138) | 161 | 0 | |
+| state against the lifted checkpoint, every byte outside the dead ranges, registers, tag | 161 of 161 | 0 | three return-address words differ by design |
+| irrelevant registers and local store poisoned, 12 ways each | 1,932 | 0 | |
+| node programs written from scratch, opcodes `05 09 0A 3B 3C`: selects, jumps, refills (317 handed over in a refilled window) | 1,169 | 0 | 31 without a reference operation |
+| state compared in them | 144 of 144 | 0 | |
+| index counts (0 included) and allocator room | 800 | 0 | |
+| matrix, binding, group, flag-byte state | 450 | 0 | 150 reference failed |
+| culling, visibility flag set | 246 | 0 | 354 reference failed |
+| operations that draw nothing | 400 | 0 | |
+| real `spu_drain`/`spu_channels`/`spu_coherency`, each operation, alone and with a peer | 46 | 0 | |
+
+Captured-list hand-offs follow 4, 6 and 7 of the 13 events. **Planted faults: 27 of 27 caught** (duplicate visibility and allocator pairs, the whole entry again, an operation twice, one skipped, cursor, window contents, its guest address,
+its offset and length, return addresses, frames, registers, caches). Three more change nothing here and are held by the byte comparison only: cold shader-pass cache, cold
+program caches (binding again finds the programs the context holds; together with a context that holds none it is caught), and the tag channel (a record read follows before a command shows it).
+
+### Late submesh records
+
+| Kind, each | Terminal without | With the boundary between entries | Inside |
+|---|---|---|---|
+| primitive type 7, primitive type 1, index size bit, two hiding bits; captured list, 276 runs | 70 | 50 | **0** (276 exact, 70 handed over, 55 with changed output) |
+| the same, repeated list, 897 runs | 729 | 345 | **0** (897 exact, 729 handed over, 541 with changed output) |
+
+The same kinds one to three at a time, in written programs and repeated lists, with list indices changing as well: 1,500 exact, 759 handed over, nothing else.
+
+**Read schedule.** Effect-boundary writers cannot separate reads with no effect between them, so this class also has writers placed right after the nth read of one record: changed from the next read on, for one read only, and for one read followed by
+a different unsupported value. 2,070 exact, 1,725 handed over. Reading the kept record again at the resume is rejected in 850 of 1,150. The older look-ahead boundary is not comparable under this schedule
+(175 exact, 345 terminal, 170 different): its look-ahead reads the record once more, so the schedule fires at another read (inferred, not traced run by run). That boundary still reads a changed **list index** twice, once natively and once lifted; it is a legal later read, but not the same read.
+
+### What this does not cover
+
+The five kinds are the late submesh values demonstrated. The mechanism does not look at the value, but malformed records and records the capture lacks are not claimed. Still open: opaque prefix (refused), a program without a generation record (refused),
+a submesh table not on 16 bytes (refused), interrupts and list stalls (in the prefix and at the three resume hops), every other read-once class (node, box, program, material,
+format, texture, state: a change in them is not looked at, before or after the hand-off), readability, sink and allocator errors with unknown commit, real concurrency, other fixtures' shapes, any live use.
+
+### Ranked live contracts that remain
+
+1. Interrupts and list stalls at the two boundaries and their resume hops.
+2. The other read-once classes by measured differences. With this boundary their unsupported values have a place to go, when found at the operation's own read.
+3. Sink and allocator errors with unknown commit. 4. Readability at each read's time. 5. Real concurrency.
+
 ## Milestone 4, continuation study: one boundary, offline (2026-12-02)
 
-**Result: go for one boundary, with a concrete limit.** A native prefix of the node-list pass can hand the operation to the unmodified
+**Result: go for one boundary, with a concrete limit (closed by the section above).** A native prefix of the node-list pass can hand the operation to the unmodified
 lifted suffix between two list entries, at the registered entry `0x157E0`, and the whole job is identical. The boundary does **not** recover
 a value found unsupported inside an entry; the finer boundary that would need is named below and not built. Offline only, `trk_05` only:
 no switch, not in the build, no live hook. "After-effect recovery" stays open.

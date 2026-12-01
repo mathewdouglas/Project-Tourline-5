@@ -57,7 +57,7 @@ extern void (*g_spu_put_hook)(uint32_t ea, uint32_t size);
 extern void gt5p_wwsjob_spu_recomp_register(void);
 extern void gt5p_b0173BF00_spu_recomp_register(void);
 extern int gt5p_w6_pass_5158(spu_context* ctx);
-extern int gt5p_w6_pass_5158_handoff(spu_context* ctx, uint32_t stop_at);
+extern int gt5p_w6_pass_5158_handoff(spu_context* ctx, uint32_t stop_at, uint32_t stop_visit);
 extern const char* gt5p_w6_last_status(void);
 extern uint32_t gt5p_w6_last_reads(uint32_t* bytes);
 ''' + STUBS + r'''
@@ -90,7 +90,7 @@ int gt5p_w6_ea_readable(uint32_t ea, uint32_t n) {
 
 u128 w6_test_dec(void) { u128 v; memset(&v, 0, sizeof v); v._u32[0] = 0x12345678u; return v; }
 
-static int s_mode, s_taken, s_stopped, s_stop_at = -1, s_lifted_lr;
+static int s_mode, s_taken, s_stopped, s_stop_at = -1, s_stop_visit = -1, s_lifted_lr;
 static uint32_t s_inject; /* event raised exactly at the pass's entry */
 static LARGE_INTEGER s_t0, s_t1;
 static uint32_t s_x_int, s_x_mask, s_x_stat, s_x_tag, s_x_resv, s_x_resv_ea, s_x_atom;
@@ -99,7 +99,7 @@ int w6_entry_hook(spu_context* ctx) {
     ctx->event_status |= s_inject;
     QueryPerformanceCounter(&s_t0);
     if (!s_mode) return 0;
-    const int r = s_stop_at < 0 ? gt5p_w6_pass_5158(ctx) : gt5p_w6_pass_5158_handoff(ctx, (uint32_t)s_stop_at);
+    const int r = s_stop_at < 0 && s_stop_visit < 0 ? gt5p_w6_pass_5158(ctx) : gt5p_w6_pass_5158_handoff(ctx, (uint32_t)s_stop_at, (uint32_t)s_stop_visit);
     if (r == 3 && s_lifted_lr) { ctx->ls[ctx->gpr[1]._u32[0] + 0x282] = 0x54; ctx->ls[ctx->gpr[1]._u32[0] + 0x283] = 0x50; } /* 0x5450: no entry */
     s_taken = r;
     if (r < 0) { s_stopped = 1; longjmp(s_end, 2); }
@@ -297,6 +297,24 @@ static int handoff(int count) {
         }
     printf("[%s] prefix and lifted suffix on the real runtime: %d of %d identical (alone and with a peer reserving the allocator line)\n", bad ? "FAIL" : "PASS", same, same + bad);
     fflush(stdout);
+    s_stop_at = -1;
+    {
+        int mbad = 0, msame = 0;
+        for (int peer = 0; peer < 2; ++peer)
+            for (int v = 0; v < 4096; ++v) {
+                s_stop_visit = -1;
+                const int ra = one(0, 0, s_hdr.init_event_mask, peer ? alloc : 0, &a);
+                s_stop_visit = v;
+                const int rb = one(1, 0, s_hdr.init_event_mask, peer ? alloc : 0, &b);
+                if (b.taken == 1) break; /* past the last operation: the native pass ran to its end */
+                const int ok = ra == 1 && rb == 1 && b.taken == 3 && !diff(&a, &b, why);
+                if (!ok && mbad++ < 5) printf("    operation %d: job end %d/%d, hook %d, %s\n", v, ra, rb, b.taken, ra == 1 && rb == 1 ? why : "");
+                msame += ok;
+            }
+        s_stop_visit = -1;
+        printf("[%s] inside an entry, at each submesh operation: %d of %d identical (alone and with the peer)\n", mbad || !msame ? "FAIL" : "PASS", msame, msame + mbad);
+        bad += mbad + !msame;
+    }
     /* the lifted return address in the built frame: no registered entry, so the runtime cannot come back this way */
     s_lifted_lr = 1; s_stop_at = 0;
     one(0, 0, s_hdr.init_event_mask, 0, &a);

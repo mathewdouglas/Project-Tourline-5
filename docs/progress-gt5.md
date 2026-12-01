@@ -12,6 +12,12 @@ This log records measurements for the retail US disc build of Gran Turismo 5,
 separately from both GT5 Prologue targets. The working branch is `gt5`.
 Machine-specific dump and RPCS3 paths are in the ignored `AGENTS.local.md`.
 
+## Native W6: continuation inside a list entry, offline (`perf/v0.3.5-draw-prep`, 2026-12-02)
+
+The native prefix can also resume the lifted pass inside an entry, at `0x11F40`, right after the one read of a submesh record whose bytes it keeps. `trk_05` only: 161 of 161
+operations exact with byte-identical state outside justified dead ranges, 46 of 46 on the real drain code, 27 of 27 planted faults, and the five late submesh kinds go from 70 and 729 terminal (50 and 345
+with the boundary between entries) to 0. Return addresses become `0x15108`, `0x157BC` and `0x549C`, each shown equivalent. Offline, no live use; interrupts, other read-once classes, unknown commits and concurrency stay open. See the contract document.
+
 ## Native W6: continuation study, one boundary works, mid-entry does not (`perf/v0.3.5-draw-prep`, 2026-12-02)
 
 Offline, `trk_05` only. A native prefix now hands the node-list pass to the unmodified lifted suffix at the registered entry `0x157E0` (between two list

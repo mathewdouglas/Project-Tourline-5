@@ -174,8 +174,8 @@ no overlay bypass, reservation-check change or lock striping. The updated
 live; Milestone 3's live contracts stay open. Earlier errors found and fixed: cull switch at header `+0x5C`, texture byte 9,
 surface words, line-cache way numbers, half-float surfaces, MFC tag after a node's last draw. Submesh records are read where the
 body reads them (third step); other model records are still read once. **Continuation (offline, `trk_05`):** a native prefix can resume the
-lifted pass at `0x157E0` between list entries (`gt5p_native_w6_pass_handoff`, `scripts/test/native_w6_cont.py`, `native_w6_runtime.py --handoff 74`); a record
-found unsupported inside an entry is still terminal (finer boundary `0x15108`/`0x12CA0` not built). Test: `scripts/test/native_w6.py <fixtures> --planted`. See Milestone 4 in
+lifted pass at `0x157E0` between list entries (`gt5p_native_w6_pass_handoff`, `scripts/test/native_w6_cont.py`, `native_w6_runtime.py --handoff 74`); a late
+unsupported submesh record resumes inside its entry at `0x11F40` with the bytes already read (`native_w6_mid.py`, `scripts/diag/w6_live.py`). Offline only; IRQ, other read-once classes and concurrency stay open. Test: `scripts/test/native_w6.py <fixtures> --planted`. See Milestone 4 in
 [docs/v035-scene-producer-contract.md](docs/v035-scene-producer-contract.md).
 
 **VRR / allow tearing (2026-12-02, opt-in, default off).** `video.vrr` / `RSX_VRR=1` (strict), restart: `libs/video/rsx_vrr.h` and `swap_present()` in the D3D12 backend; frames with generated frames keep the plain path; a refused tearing Present falls back once for the session (`RSX_FAIL_TEST=tearing[:frame]` tests it). It cannot tell whether a monitor runs VRR, which was not established here. Tests: `scripts/test/vrr_policy.py [--device]`. Short live checks on both engines; see [docs/plan-vrr.md](docs/plan-vrr.md).

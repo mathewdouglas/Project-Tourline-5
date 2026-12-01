@@ -1119,6 +1119,9 @@ struct ListNode {
     bool     skipped = false; /* not this level of detail, or outside the view */
     bool     tail_read = false; /* the program is refilled after its last submesh */
     uint32_t ea = 0;
+    uint8_t  raw[48]{};
+    uint32_t prog_ea = 0;
+    std::vector<uint8_t> prog; /* what the body's program window has held, by program offset */
     std::vector<struct ListVisit> visits;
 };
 
@@ -1127,6 +1130,7 @@ struct ListVisit {
     uint32_t submesh = 0;
     bool     select = false; /* a program select came before: the body forgets the shader pass it has bound */
     bool     drawn = false;
+    uint32_t window = 0, next = 0; /* program offsets: the window's start, and past this operation's operands */
     uint8_t  rec[48]{};      /* as recognised */
     ListDraw draw;
 };
@@ -1526,13 +1530,19 @@ W6Status prepare_list_program(const uint8_t* ls, CheckedGuestMem& cm, Plan& pl, 
     uint32_t base = 0;
     const uint32_t total = (size + 15u) & ~15u;
     if (!cm.read(ea, win, std::min(total, 512u))) return W6Status::kDeclinedGuestReadFailed;
+    node.prog_ea = ea;
+    node.prog.assign(total, 0);
+    auto keep = [&] { std::memcpy(node.prog.data() + base, win, std::min(total - base, 512u)); };
+    keep();
     auto u8 = [&win, &base](uint32_t o) { return win[o - base]; };
     auto u16 = [&win, &base](uint32_t o) { return rd_be16(win + (o - base)); };
     auto s16 = [&u16](uint32_t o) { return (int32_t)(int16_t)u16(o); };
     bool select = false;
-    auto draw = [&](uint32_t submesh) {
+    auto draw = [&](uint32_t submesh, uint32_t next_op) {
         ListVisit v;
         v.submesh = submesh;
+        v.window = base;
+        v.next = next_op;
         v.select = select;
         if (!cm.read(pl.mdl.submesh_table_ea + submesh * 48u, v.rec, 48)) return W6Status::kDeclinedGuestReadFailed;
         const W6Status st = prepare_list_draw(ls, cm, pl, v.rec, v.draw, v.drawn);
@@ -1545,12 +1555,14 @@ W6Status prepare_list_program(const uint8_t* ls, CheckedGuestMem& cm, Plan& pl, 
         if (off > 384u) node.tail_read = true;
         if (off >= 512u) {
             base += off & ~15u;
-            if (!cm.read(ea + base, win, std::min(total - base, 512u))) return W6Status::kDeclinedGuestReadFailed;
+            if (base >= total || !cm.read(ea + base, win, std::min(total - base, 512u))) return W6Status::kDeclinedGuestReadFailed;
+            keep();
         } else if (off > 384u) {
             std::memmove(win, win + 384, 128);
             base += 384u;
             const uint32_t left = total - base; /* the body asks for this much past the 128 kept bytes; the program ends sooner */
             if (left > 128u && !cm.read(ea + base + 128u, win + 128, std::min(left - 128u, 384u))) return W6Status::kDeclinedGuestReadFailed;
+            keep();
         }
         const uint8_t op = u8(pc++);
         int64_t next;
@@ -1577,14 +1589,14 @@ W6Status prepare_list_program(const uint8_t* ls, CheckedGuestMem& cm, Plan& pl, 
                 break;
             case 0x3B: { /* draw, byte operands */
                 if (pc + 2u > size || u8(pc + 1) != 0) return W6Status::kDeclinedNode;
-                const W6Status st = draw(u8(pc));
+                const W6Status st = draw(u8(pc), pc + 2u);
                 if (st != W6Status::kOk) return st;
                 next = (int64_t)pc + 2;
                 break;
             }
             case 0x3C: {
                 if (pc + 4u > size || u16(pc + 2) != 0) return W6Status::kDeclinedNode;
-                const W6Status st = draw(u16(pc));
+                const W6Status st = draw(u16(pc), pc + 4u);
                 if (st != W6Status::kOk) return st;
                 next = (int64_t)pc + 4;
                 break;
@@ -1601,6 +1613,7 @@ W6Status prepare_list_node(const uint8_t* ls, CheckedGuestMem& cm, Plan& pl, uin
     uint8_t n[48];
     node.ea = pl.mdl.node_table_ea + idx * 48u;
     if (!cm.read(node.ea, n, 48)) return W6Status::kDeclinedGuestReadFailed;
+    std::memcpy(node.raw, n, 48);
     /* Level of detail: only nodes whose range holds 1 */
     if (n[0x11] < 1u || n[0x10] > 1u) { node.skipped = true; return W6Status::kOk; }
     if (n[0x12] != 0 || (rd_be16(n + 0x2E) & 0x1000u)) return W6Status::kDeclinedNode;
@@ -1721,10 +1734,19 @@ struct ListResume {
     uint32_t gen; /* local-store record of the fragment program's generation, once it was bound */
 };
 
+/* The submesh operation the prefix stops at, with the bytes of its one record read. */
+struct ListMid {
+    const ListNode& node;
+    const ListVisit& visit;
+    const uint8_t* rec;
+    uint32_t rec_ea, index;
+    bool have_spass;
+};
+
 /* The lifted pass's state at 0x157E0 with r97 = entry, from the registers at 0x5158, the bytes this pass read and
  * the prefix's own caches. The values and the code that leaves each are in the contract document. Volatile registers,
  * staging buffers and stack below the list frame are left alone: all are written before they are read again. */
-void materialize_list_handoff(Ls L, const W6PassEntry& en, const Plan& pl, const ListResume& s, uint32_t entry, W6Handoff& ho) {
+void materialize_list_handoff(Ls L, const W6PassEntry& en, const Plan& pl, const ListResume& s, uint32_t entry, const ListMid* mid, W6Handoff& ho) {
     uint8_t* ls = L.b;
     struct R { uint32_t w[4]; };
     auto reg = [&ho](int r) { R v; std::memcpy(v.w, ho.gpr[r], 16); return v; };
@@ -1764,11 +1786,11 @@ void materialize_list_handoff(Ls L, const W6PassEntry& en, const Plan& pl, const
     ls[st + 0x40] = (uint8_t)(((ls[st + 0x40] & 0x3Fu) | 0x82u) & ~0x19u);
     ls[st + 0x41] &= 0x7Fu;
     ho.ls_bytes += 2;
-    word(st + 0x48, 0);
+    word(st + 0x48, mid && mid->have_spass ? pl.spass_ea : 0u);
     word(st + 0x4C, s.have_state ? pl.state_ea : 0u);
     word(st + 0x50, s.vfmt_ea);
-    word(st + 0x54, 0);
-    word(st + 0x58, 0);
+    word(st + 0x54, mid && mid->have_spass ? pl.fp.reg_08e4 : 0u);
+    word(st + 0x58, mid && mid->have_spass ? pl.vp.vp_ea : 0u);
     word(st + 0x5C, s.drew ? rd_be32(pl.cam + 0xAD0) : rd_be32(pl.cam + 0xAD0) - 1u);
     word(st + 0x60, 0);
     for (uint32_t i = 0; i < 48; ++i) word(st + 0xF0 + i * 4, 0);
@@ -1842,6 +1864,52 @@ void materialize_list_handoff(Ls L, const W6PassEntry& en, const Plan& pl, const
     set(126, base2);
     ho.taken = true;
     ho.entry = entry;
+    ho.pc = W6Handoff::kResumePc;
+    if (!mid) return;
+
+    /* Inside the entry. Frame of 0x129E0 (496 bytes): the list loop's registers; r80..r85 are written there before they
+     * are read. Its return address 0x157A8 is no entry: with no per-node streams (r99 = 0) it goes to 0x157BC, and the only
+     * other thing it passes on, r80, ends in r96 and then in r3, which 0x549C overwrites. */
+    const R sp3 = each(sp2, (uint32_t)-496), sp4 = each(sp3, (uint32_t)-496);
+    const uint32_t f3 = sp3.w[0], f4 = sp4.w[0];
+    const R base3{{0, (uint32_t)-0x12A10, (uint32_t)-0x12A10, (uint32_t)-0x12A10}};
+    const R base4{{0, (uint32_t)-0x11EE0, (uint32_t)-0x11EE0, (uint32_t)-0x11EE0}};
+    set(98, splat(mid->index));
+    set(100, rot(q0, 1));
+    put(f2 + 0x10, R{{0x157BCu, 0, 0, 0}});
+    for (int r = 80; r <= 93; ++r) put(f2 - 0x10u * (uint32_t)(r - 79), r < 86 ? splat(0) : reg(r));
+    put(f2 - 0xF0, base2);
+    put(f3, sp2);
+    /* Its locals: the draw mode (the level blend 0x122F0 computes is 0 for nodes with no fade), and the program reader */
+    word(f3 + 0x70, mode.w[0]);
+    word(f3 + 0x74, 0);
+    ls[f3 + 0x78] = 0;
+    const uint32_t total = (uint32_t)mid->node.prog.size(), at_win = mid->visit.window;
+    put(f3 + 0x80, R{{mid->node.prog_ea + at_win, total - at_win, 0x2AC00u + (mid->visit.next - at_win), mid->node.prog_ea}});
+    bytes(0x2AC00, mid->node.prog.data() + at_win, std::min(total - at_win, 512u));
+    bytes(0x29EA0, mid->node.raw, 48);
+
+    /* Frame of 0x11E88 (496 bytes), called from 0x12F68 whose return, 0x12F6C, is one branch to 0x15108 */
+    const R pass = each(sp1, 80), drawn_mode = quad(ls + f3 + 0x70);
+    const R blend{{drawn_mode.w[1], drawn_mode.w[2], drawn_mode.w[3], drawn_mode.w[0]}};
+    const R inner[13] = { splat(0), splat(0), splat(0), splat(0), splat(0), splat(0), splat(0), splat(0), splat(0), pass, model, mode, splat(0) };
+    put(f3 + 0x10, R{{0x15108u, 0, 0, 0}});
+    for (int r = 80; r <= 92; ++r) put(f3 - 0x10u * (uint32_t)(r - 79), inner[r - 80]);
+    put(f3 - 0xE0, base3);
+    put(f4, sp3);
+    bytes(0x29E70, mid->rec, 48);
+    set(0, R{{0x11F40u, 0, 0, 0}});
+    set(1, sp4);
+    for (int r = 80; r <= 92; ++r) set(r, splat(0));
+    set(80, splat(0x29E70u));
+    set(81, drawn_mode);
+    set(82, model);
+    set(83, splat(mid->visit.submesh));
+    set(84, pass);
+    set(92, blend);
+    set(93, each(sp3, 112));
+    set(126, base4);
+    ho.pc = W6Handoff::kMidPc;
 }
 
 W6Status run_list_plan(Ls L, W6PassEntry& en, Plan& pl, W6GuestMem& mem, W6EffectSink& sink, W6CompileStats& stats, W6Handoff* ho = nullptr) {
@@ -1908,7 +1976,14 @@ W6Status run_list_plan(Ls L, W6PassEntry& en, Plan& pl, W6GuestMem& mem, W6Effec
     bool opaque_drawn = false, fp_bound = false;
     if (ho && (pl.fp.gen_ea == 0 || (gen & 3u) || gen < en.model_ls || gen > 0x38000u - 8u)) ho = nullptr;
     auto hand_off = [&](uint32_t i) {
-        materialize_list_handoff(L, en, pl, ListResume{cur_tex_ea, cur_vfmt_ea, have_state, sent_1ff8, fp_bound ? gen : 0u}, i, *ho);
+        materialize_list_handoff(L, en, pl, ListResume{cur_tex_ea, cur_vfmt_ea, have_state, sent_1ff8, fp_bound ? gen : 0u}, i, nullptr, *ho);
+        return done(W6Status::kOk);
+    };
+    uint32_t visit_no = 0;
+    auto hand_off_inside = [&](uint32_t i, const ListNode& node, const ListVisit& v, const uint8_t* rec, uint32_t rec_ea) {
+        const ListMid mid{node, v, rec, rec_ea, pl.list[i], have_spass};
+        materialize_list_handoff(L, en, pl, ListResume{cur_tex_ea, cur_vfmt_ea, have_state, sent_1ff8, fp_bound ? gen : 0u}, i, &mid, *ho);
+        ho->visit = visit_no;
         return done(W6Status::kOk);
     };
     auto unsupported_ahead = [&](uint32_t i) {
@@ -1930,7 +2005,7 @@ W6Status run_list_plan(Ls L, W6PassEntry& en, Plan& pl, W6GuestMem& mem, W6Effec
         uint8_t w[4]; /* the body reads each index as it reaches it */
         if (!mfc.read(pl.list_ea + i * 4u, w, 4, kAsset)) return done(W6Status::kErrorEffectSinkFailed);
         if (rd_be32(w) != pl.list[i]) {
-            if (ho && ho->look_ahead && !opaque_drawn) return hand_off(i); /* nothing of this entry has begun */
+            if (ho && (ho->look_ahead || ho->mid_entry) && !opaque_drawn) return hand_off(i); /* nothing of this entry has begun */
             return done(W6Status::kErrorInputChanged);
         }
         if (pl.list[i] >= pl.nodes.size()) continue;
@@ -1962,12 +2037,18 @@ W6Status run_list_plan(Ls L, W6PassEntry& en, Plan& pl, W6GuestMem& mem, W6Effec
             /* The submesh record, where the body reads it: after the last draw's emission, into a buffer it keeps for this
              * draw. A changed one is taken as it is, with whatever it now leads to. */
             uint8_t sub[48];
-            if (!mfc.read(pl.mdl.submesh_table_ea + v.submesh * 48u, sub, 48, kAsset)) return done(W6Status::kErrorEffectSinkFailed);
+            const uint32_t sub_ea = pl.mdl.submesh_table_ea + v.submesh * 48u;
+            if (!mfc.read(sub_ea, sub, 48, kAsset)) return done(W6Status::kErrorEffectSinkFailed);
+            const bool inside_ok = ho && !opaque_drawn && (sub_ea & 15u) == 0;
+            if (inside_ok && visit_no == ho->stop_visit) return hand_off_inside(i, node, v, sub, sub_ea);
             ListDraw fresh;
             bool drawn = v.drawn;
             const bool changed = std::memcmp(sub, v.rec, 48) != 0;
-            if (changed && prepare_list_draw(ls, late, pl, sub, fresh, drawn) != W6Status::kOk)
+            if (changed && prepare_list_draw(ls, late, pl, sub, fresh, drawn) != W6Status::kOk) {
+                if (inside_ok && ho->mid_entry) return hand_off_inside(i, node, v, sub, sub_ea);
                 return done(W6Status::kErrorLateInputUnsupported);
+            }
+            ++visit_no;
             if (!drawn) continue;
             const ListDraw& d = changed ? fresh : v.draw;
             opaque_drawn |= d.opaque;
