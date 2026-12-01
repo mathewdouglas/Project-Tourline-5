@@ -6,6 +6,19 @@ Machine-specific dump and RPCS3 paths are in the ignored `AGENTS.local.md`.
 
 ## 0.3.5 Native Scene-Processing Milestone 1: W6 (`b0173BF00`) -> W5 (`b01968CC0`) Boundary Contract & Executable Replay (`perf/v0.3.5-draw-prep`, 2026-12-01)
 
+Coordinator qualification (`d453919`): the results below establish useful address/order
+associations and captured-span output transcripts. They do not establish committed queue
+generations, input immutability or full-state/IRQ/concurrency parity. Q fires before push
+commit; the analyzer pairs descriptor EA chronology. Replay injects recorded read/atomic
+responses and skips selected manager-prefetch-classified events. Independently replaying
+the six Variant-A fixtures reproduced their transcript matches, but all six have 36 final
+GPR differences and 224–731 differing LS bytes, excluded from current acceptance. The
+"immutability proof" and unqualified full-contract claims below are superseded by these
+limits and the reviewed M1 section in `docs/v035-scene-producer-contract.md`. Proceed with
+an offline native Variant-A semantic implementation while hardening the oracle; retain
+original allocator operations/publication order. No live allocator batching, cached input
+snapshot or native job substitution yet.
+
 - **Targeted instrumentation (default OFF; `scratch/runtime` `04e4ee20` adding default-OFF `g_ps3_mfc_trace` in `spu_wrch`, cumulative patch `B88F3097...` fresh-apply verified onto `5244db9`; `D:\pt5-w6cap\gt5.exe` non-PGO scratch build, reference `build\gt5.exe` `4CEFF838...` untouched):**
   - Fixed `wwsjob 0x3080` `desc_ea` halfword mask (`(w0 & 0xFFFF) == 1`), added `'M'`/`'U'` (`dma1`/`dma2`/`userData`) at `wwsjob 0x31B0` for W5+W6, added void observer `gt5p_chain_w6_push` (`'Q'`) at `b0173BF00 0x1B668`, and added bounded `GT5P_W6_FIXTURE` capturer (`src/gt5p_w6_fixture.cpp`, `32 MiB` hard cap).
 - **Exact `W6 -> W5` producer-consumer identity (`m105-w6w5.csv`, `scripts/diag/w6w5_link.py`, 400.5 ms Monza, `0` drops, `0` W6 bails):**

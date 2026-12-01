@@ -179,7 +179,12 @@ into `W5` `hd_ea = 0x01AC1600` (`0` overwrites; `W6` 835 jobs = `346.70 ms` wall
 Captured 10 real complete `W6` operations (`7.68 MiB`: `6` Variant-A RSX-only + `4` Variant-B `W6 -> W5`
 emitting up to `9,923` ops, `14` W5 jobs, `284` allocator atomic pairs/job); `scripts/test/w6_replay.py`
 (linking real `b0173BF00` + `wwsjob`) passed **`10/10` (`0` mismatches across `20,701` MFC ops & `571,704 B`
-of outputs)** and proved scene inputs immutable (`0` external mutations; up to `2,427` redundant re-reads/job).
+of outputs)** under a supplied MFC transcript. This is not full-state/IRQ/concurrency parity:
+final GPR/LS differences are currently reported but excluded from acceptance, and selected manager
+prefetch events are skipped. Repeated equal exact-range GETs are observations, not immutability proof.
+The Q hook is push-entry intent; descriptor chronology is a candidate association, not a verified
+committed queue-slot generation. Proceed with offline native Variant-A development and oracle
+hardening, retaining original allocation/publication order; no live batching/substitution yet.
 Full contract and native host design in `docs/v035-scene-producer-contract.md` (Milestone 1). Reference
 `build\gt5.exe` (`4CEFF838FEF4F033...`) untouched.
 
