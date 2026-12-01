@@ -1,8 +1,7 @@
 # W6 re-entry: the race-clock loss (2026-12-01)
 
-**Real, and its cause is identified as far as this data goes: with the re-entry on, the simulation thread is
-ready but not scheduled for twice as long, on a nearly full machine, and the game drops steps it cannot finish
-in a vblank.** `GT5P_W6_REENTER` stays OFF. One narrow mitigation was tried, did not work and was removed.
+**The early race-clock loss is reproduced in the post-fix recorder runs. Increased CPU contention is a
+supported explanation, but OS ready-queue state and the exact blocking/preemption edge are not established.** `GT5P_W6_REENTER` stays OFF. One narrow mitigation was tried, did not work and was removed.
 
 ## Measurement
 
@@ -16,7 +15,7 @@ reading could be off by a frame plus the save. The clock starts about 7.8 s afte
 really 4.2 to 14.1 s after the start. No pause or different start: the recorder sees the clock start at 6.3-6.4 s in
 every run. The m115 loss (0.57-0.67 s in that interval) is at the top of the range below, so it was exploratory but right in sign.
 
-## Four OFF/ON pairs, same protocol
+## Three post-fix OFF/ON pairs, plus one observer-confounded pilot
 
 Non-PGO, Monza, one executable per pair; before each run the host mean over 9 s had to be at most 18% (all passed on
 the first try, 7.5-11.4%); total CPU logged every 2 s throughout. Load outside the game was about 15-16% of the
@@ -29,24 +28,26 @@ machine in OFF and ON alike (17.0% in m121 ON, the highest).
 | m120 | 0.991, 0.976 | 0.999, 0.997 | 0.999, 0.999 | 5, 15 | 5.00, 5.32 |
 | m121 | 0.994, 0.947 | 0.999, 0.979 | 0.999, 0.999 | 3, 43 | 4.92, 5.33 |
 
-Process CPU is over the 94 s sample (`-Settle 48 -Gap 47` takes two gaps), the clock over the recorder window. **6 to 9% more
-CPU per simulated second ON in every pair.** FPS in this longer sample is flat (55.8-56.6 either way): the earlier
-gain is confined to the heavy first 20 s.
+Process CPU is over the 94 s sample (`-Settle 48 -Gap 47` takes two gaps), while the clock is measured over the
+recorder window. The reported CPU-per-simulated-second figures therefore mix windows and do not establish an
+aligned whole-operation efficiency delta. Future comparisons must use CPU and clock endpoints from the same
+interval. m117 is an observer-confounded pilot, not an independent confirmation. FPS over the longer sample is
+flat (55.8-56.6 either way); the earlier screen found its improvement in the heavy opening.
 
 ## What it is not
 
 - **Not lost vblanks:** 2,699 raised, none merged, 2,697-2,699 delivered, in every run, about 0.1-0.5 ms after the tick.
 - **Not the timer service:** 2,064-2,119 one-shot fires a run, no rejected pushes, median 5 us late; p99 1.0 ms at
   worst, single maximum 10.5 ms (m117 ON only).
-- **Not longer work:** the simulation thread `9qstY` (guest priority 2240, host LOWEST, CPUs 2-5) runs the same share
+- **Similar running-time share, not proof of equal work per simulation step:** the simulation thread `9qstY` (guest priority 2240, host LOWEST, CPUs 2-5) runs the same share
   of each vblank, 53.2% OFF and 53.6% ON.
 
-## What it is (m121, 4-12 s after the start, 1 kHz samples)
+## Contention evidence (m121, 4-12 s after the start, 1 kHz samples)
 
 | Share of time | OFF | ON |
 |---|---|---|
 | `9qstY` running | 53.2% | 53.6% |
-| `9qstY` **ready: not running, in no lv2/HLE call, not in the port's spin wait** | 19.3% | **38.5%** |
+| `9qstY` **inferred unscheduled residual: not running, in no lv2/HLE call, not in the port's spin wait** | 19.3% | **38.5%** |
 | `9qstY` waiting in its own `lwcond` (slack before the next vblank) | 26.7% | 5.6% |
 | `gFKsE` ready / waiting in `sys_cond_wait` (107) / running | 18.4 / 36.5 / 41.8% | 38.0 / 2.6 / 48.1% |
 | `gFKsE` not running inside `cellSpursReadyCountStore` | 3.2% | 11.0% |
@@ -64,8 +65,8 @@ does not make it up. Why the game does not catch up, and which thread occupies t
 ## Mitigation tried, removed
 
 `GT5P_W6_REENTER_AVOID=1` kept lanes woken by the re-entry off CPUs 2-5 (unit-tested; two lanes were on mask `FC3` at
-the end). m120: 22 steps lost against 15 ON without it and 5 OFF; `9qstY` ready 32.3% against 33.1%. It does not help, so
-preemption by those particular lanes is not the cause. Reverted from the runtime; diff kept privately in
+the end). m120: 22 steps lost against 15 ON without it and 5 OFF; `9qstY` ready 32.3% against 33.1%. This single run did not demonstrate a mitigation; it does not rule out those lanes contributing to
+contention or establish that placement never matters. Reverted from the runtime; diff kept privately in
 `scratch/pv/m120-avoid-rejected.patch`.
 
 ## Missing edge and the smallest next test
