@@ -169,7 +169,7 @@ a measured 0.9-1.5 ms/frame saving. See the newest coordinator decision in
 no overlay bypass, reservation-check change or lock striping. The updated
 `lanecomp.py` includes omitted buckets in its denominator explicitly.
 
-**VRR (2026-12-02, policy helper only).** [docs/plan-vrr.md](docs/plan-vrr.md): the policy helper (`libs/video/rsx_vrr.h`, test `scripts/test/vrr_policy.py [--device]`) exists but nothing uses it yet; VRR was not established on this PC.
+**VRR / allow tearing (2026-12-02, opt-in, default off).** `video.vrr` / `RSX_VRR=1` (strict), restart: `libs/video/rsx_vrr.h` and `swap_present()` in the D3D12 backend; frames with generated frames keep the plain path; a refused tearing Present falls back once for the session (`RSX_FAIL_TEST=tearing[:frame]` tests it). It cannot tell whether a monitor runs VRR, which was not established here. Tests: `scripts/test/vrr_policy.py [--device]`. Short live checks on both engines; see [docs/plan-vrr.md](docs/plan-vrr.md).
 
 **02.11 PGO build (2026-12-02, measured, not default, not released).** `scripts/pgo/pgo.py` follows the checkout's target: any
 target but 01.04 uses `scratch/pgo/<target>/`, `build_pgo_{gen,use}_<target>/`, its own exe, the pinned ELF, and a

@@ -1,6 +1,6 @@
 # Optional VRR (variable refresh) present path: audit and plan (2026-12-02)
 
-Steps 1-2 (policy helper, synthetic and device tests) are done; the game backend, settings and UI are not touched and nothing uses the helper yet. No display or driver setting was changed.
+Implemented, default off; see "Integration and live checks". The audit text below describes the code before it. No display or driver setting was changed.
 Line numbers are runtime `f843ec7e` (`libs/video/rsx_d3d12_backend.c` unless named) and this repo at `c10d8b7`.
 
 **Verdict:** small and contained (one swap-chain flag, two Present calls, one fallback, one setting). The benefit is even frame display on a VRR monitor and
@@ -106,5 +106,39 @@ Covered: 0/1/2/3 generated frames x Vsync 0/1 x off, unsupported, unflagged, lat
 | Real refusal: plain chain presented as tearing by the helper | `0x887A0001`, retry (1,0) S_OK, index +1 once, latched; later frames plain | same |
 
 Limits: exclusive fullscreen is tested only on fakes; no game, no FG feature, no HDR swap chain, one GPU and driver; S_OK proves API acceptance, not VRR; the debug layer's zero has no positive control.
+
+## Integration and live checks (2026-12-02)
+
+Runtime `056dd634`, repo `f33e241`, patch `68ccc37f` (fresh apply: 690 files raw-identical, 13 by line endings only, 0 different). Every backend Present goes through `swap_present(sync, fg_gen)`;
+generated-frame sites pass the frame's own count. Off: no query, no fullscreen check, today's arguments. `video.vrr = false`, `RSX_VRR` strictly `1`, F1 row, launcher entry, F8 line and one-time `[vrr]` logs (selected / unsupported / refused / idle / fell back).
+`RSX_FAIL_TEST=tearing[:frame]` refuses one tearing Present unpresented, to run the fallback.
+
+Tests: `vrr_policy.py` now runs the built backend's own code (832 checks; 16 of 16 helper faults and 11 of 11 wiring faults caught; `--device` PASS again); `debug_export.ps1` 10 file/environment cases with read-back; `recomplauncher_manifest.py`; `settings_test.ps1` (its stale page order was fixed) on both engines,
+plus save, Restart from the page, a fresh process reading it, rollback, and `RSX_VRR=0` over a file that says on. Vsync stays as saved.
+
+Live, one executable per target, non-PGO, `D:\pt5-vrr` (01.04 `7e6a7145`, 2.11 `3bf11e5c`), Monza with car 37, profilers off, DXC 1.8.2502 pair, 720p, disposable data copies (originals' names, sizes and times unchanged). Clock words match each HUD (01.04: shot 16.400, word 16533 when the file was written; 2.11: 10.850 and 11316, a 3440x1440 shot).
+0 CMD_CHECK reports, PSO FAIL or script errors in all 14 runs.
+
+Race clock / wall over 10 s intervals from the clock's start:
+
+| Run | 0-10 | 10-20 | 20-30 |
+|---|---|---|---|
+| 01.04 windowed, VRR 0 | 0.970 | 0.992 | 1.000 |
+| 01.04 windowed, VRR 1 | 0.992 | 0.998 | 0.999 |
+| 01.04 borderless, VRR 1 | 0.982 | 0.999 | - |
+| 2.11 borderless, VRR 0 (first, cold shader cache) | 0.992 | 0.956 | 0.980 |
+| 2.11 borderless, VRR 1 (first) | 0.942 | 0.984 | 0.995 |
+| 2.11 borderless, VRR 1 (repeat, warm) | 0.998 | 0.997 | 0.987 |
+| 2.11 borderless, VRR 0 (repeat, warm) | 0.999 | 1.000 | 0.993 |
+| 2.11 windowed, VRR 1, injected refusal | 0.998 | 0.999 | - |
+| 01.04 FG 2x + DLAA, guarded to 0, VRR 1 / VRR 0 | 0.987 / 0.983 | 0.996 / 0.988 | - |
+| 01.04 FG 2x + DLAA, generating, VRR 1 / VRR 0 | 0.983 / 0.997 | 0.991 / 0.996 | - |
+
+- The first 2.11 pair compiled shaders throughout and is not usable either way; the repeat was declared before it ran. Two earlier VRR 1 FG runs (0.897 and 0.880 in the first 10 s) had `RSX_CMD_CHECK=1` and were the first DLAA runs; the matched repeats above, without it, do not show that. Cause of the slow ones not established. No clock regression is shown by the matched pairs, but the runs differ by more than the intervals' 0.2% and opponents differ each boot.
+- FPS, CPU and pacing are not compared: one run a side, different fields, and the display is fixed at 100 Hz.
+- Frame generation really generated (hundreds of evaluations; one `[vrr] idle` line) with the refresh guard off; that run is a test only. With the guard on, 100 Hz gives 0 frames and the tearing path stays selected. The fallback injected at frame 3000 fell back once, the race went on.
+- Borderless and windowed both run. Presents' acceptance is the only display-side evidence: no statement about the monitor.
+
+Not covered: an active VRR display, exclusive fullscreen, HDR chain, other GPUs, 3x/4x FG, game speed above 1 or Unlock FPS with it, overlay windows and independent flip, PGO engines (2.11's retained candidate is unchanged, patch `0cc2d897`), packaged builds, the launcher's own UI. No performance claim.
 
 Risk order: windowed/borderless mode interaction with overlays and HDR (compositor path), frame generation wording, then the fallback. Order of work: helper and synthetic test, device test, settings, one game pass per engine.

@@ -12,6 +12,10 @@ This log records measurements for the retail US disc build of Gran Turismo 5,
 separately from both GT5 Prologue targets. The working branch is `gt5`.
 Machine-specific dump and RPCS3 paths are in the ignored `AGENTS.local.md`.
 
+## VRR / allow-tearing setting integrated, default off (`perf/v0.3.5-draw-prep`, 2026-12-02)
+
+- `video.vrr` / `RSX_VRR=1`, F1 VIDEO "Variable refresh / allow tearing" (restart). Runtime `056dd634`, patch `68ccc37f`. 832 policy checks, settings and manifest tests pass; 14 short races on 01.04 and 2.11 without errors, clock kept in matched pairs. Nothing about the monitor is proved. See [plan-vrr.md](plan-vrr.md).
+
 ## VRR policy helper and its tests, not wired in (`perf/v0.3.5-draw-prep`, 2026-12-02)
 
 - Runtime `31ea37e5` adds `libs/video/rsx_vrr.h` (opt-in `RSX_VRR=1`, unused by the backend); patch `9109ce2f` (fresh apply: 690 files raw-identical, 13 by line endings only, 0 different).

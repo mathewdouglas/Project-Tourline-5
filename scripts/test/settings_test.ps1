@@ -98,16 +98,16 @@ try {
     key 0x26 5; key 0x0D          # up to Background shader compilation; Enter opens its list
     Start-Sleep -Milliseconds 300; cap "list_open"
     key 0x1B                      # Esc closes the list
-    key 0x22 2                    # Input, Controls
-    key 0x28 2; key 0x27           # past Modern controls and Trigger dead zone: Trigger response linear -> gentle
+    key 0x22                      # Controllers
+    key 0x28 5; key 0x27           # down to Trigger response: linear -> gentle
     if (-not (Select-String -LiteralPath $toml -Pattern '^trigger_curve = 1$' -Quiet)) { throw 'Trigger response not saved' }
-    cap 'controls'; key 0x22       # Feedback
+    cap 'controls'; key 0x28       # DualSense fixed resistance
     key 0x27
     if (-not (Select-String -LiteralPath $toml -Pattern '^adaptive_triggers = true$' -Quiet)) { throw 'Adaptive triggers not saved' }
     key 0x27; key 0x28 2; key 0x27
     if (-not (Select-String -LiteralPath $toml -Pattern '^sdl_rumble = true$' -Quiet)) { throw 'SDL rumble not saved' }
     cap 'feedback'; key 0x27       # Restore opt-in feedback off before quitting
-    key 0x22 4; cap 'debug'        # Keyboard, Game, Performance, Debug
+    key 0x22 6; cap 'debug'        # Wheel, Wheel map, Keyboard, Game, Patches, System
     key 0x1B                      # Esc: close
     Start-Sleep -Milliseconds 500; cap "closed"
 } finally {
