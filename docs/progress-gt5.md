@@ -12,6 +12,50 @@ This log records measurements for the retail US disc build of Gran Turismo 5,
 separately from both GT5 Prologue targets. The working branch is `gt5`.
 Machine-specific dump and RPCS3 paths are in the ignored `AGENTS.local.md`.
 
+## 0.3.5 W6 pruning/re-entry diagnostic checkpoint (`perf/v0.3.5-draw-prep`, 2026-12-01)
+
+One default-off private diagnostic relink, one rendered Monza window (401.4142 ms)
+and a same-executable unarmed control; no concurrency override or native model
+expansion. New `scripts/diag/w6_sched.py` / `w6_sched_probe.cpp` record bounded
+host selection/join snapshots and sparse WWS queue decisions; neither is in the
+production build. Actual-recorder and conservative-correlator tests are in
+`scripts/test/w6_sched.py`. Full source contract, causal sequences, observer
+limits and next fix design: [W6 re-entry](w6-scheduling-reentry.md).
+
+**Confirmed host re-entry exclusion, not universal serial W6:** actual guest
+priorities `07 07 07 07 07 07 00 00` at `0x4FFC2BD8`, max 4, ready 8, nSpus 5,
+dispatch allow FF. Of 192 dispatches, 144 select lane 0 only; 626 launches split
+532/38/1/55 across lanes 0/1/2/3. 591 successful type-1 claims in 31 complete
+passes follow a failed join and a new claim decision while otherwise priority/
+host-mask-eligible lanes remain pruned. These are scheduling opportunities,
+not independent jobs or saved milliseconds. Full-lane retries show both real
+multi-lane work and early exits at zero entries/nonzero dependency barriers.
+
+Evidence `scratch/pv/m111-*`: 15,184 records, zero drops/quiesce waits; 191 complete
+passes plus two edges. Three host snapshots detect changes; the snapshots are
+not globally consistent even when before/after fields agree. Ready notification
+associations are time candidates, not verified producer enqueue generations.
+Private engine `78F9AC6F...` is a non-PGO two-unit relink of `D:\pt5-w6cap`.
+Armed/control 43.4/42.0 FPS, 6.65/6.71 process cores; armed max interval is worse
+(170.3/87.3 ms). One pair and a 400 ms observer in a 30 s mean cannot exclude
+overhead or support a performance claim. The m110 headless pilot skipped the
+backend and is not accepted as the rendered race/control result.
+
+Next design only: initialize excluded lanes' arguments before pass publication,
+coalesce committed ready notifications, and permit at most one W6-only pruned
+lane reconsideration burst per pass under existing join_lock/remaining/CAS/event
+accounting and guest bounds. Continuous readyCount polling has different wake
+storm behavior. First validate unique queue claims, lane progress/retirement,
+barriers, publication lifetimes and exactly-once host accounting in a bounded
+harness; a live scheduling experiment requires the next review decision.
+Existing lifted IRQ/body behavior remains; native M4's full ownership/partial-
+effect blockers are not imposed wholesale on this scheduling investigation.
+
+Production runtime remains clean at `04e4ee20`; cumulative patch, reference
+exe/map, profile, partial M4 and private fixtures are retained. No PGO/02.11/VRR
+campaign or live native activation. The actual-pass-argument oracle correction
+and historical qualifications in the previous checkpoint remain in force.
+
 ## 0.3.5 W6 scheduling audit checkpoint; native expansion paused (`perf/v0.3.5-draw-prep`, 2026-12-01)
 
 Coordinator direction changed at the safe boundary: preserve model-family work,

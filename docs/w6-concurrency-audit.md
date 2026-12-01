@@ -1,5 +1,10 @@
 # W6 concurrency audit, 2026-12-01
 
+Follow-up: the bounded diagnostic milestone is recorded in
+[W6 scheduling re-entry](w6-scheduling-reentry.md). It recovers actual priorities
+and distinguishes empty/barrier exits, multi-lane work and host pruning. The
+read-only evidence and missing measurements below describe the earlier checkpoint.
+
 Read-only audit of existing 01.04 source, logs and captures, after the coordinator
 paused native model-family expansion. No new game run, recorder, runtime edit,
 whole-game build, PGO training or concurrency override. Native execution stays off.

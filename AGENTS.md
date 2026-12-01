@@ -169,6 +169,21 @@ a measured 0.9-1.5 ms/frame saving. See the newest coordinator decision in
 no overlay bypass, reservation-check change or lock striping. The updated
 `lanecomp.py` includes omitted buckets in its denominator explicitly.
 
+**W6 re-entry diagnostic checkpoint (2026-12-01).** Supersedes the read-only audit
+below: [docs/w6-scheduling-reentry.md](docs/w6-scheduling-reentry.md). Default-off private
+two-unit relink, one rendered Monza window plus matched unarmed control (`m111-*`),
+no scheduler override. Actual W6 priorities are `07 07 07 07 07 07 00 00`, max 4,
+ready 8; 144/192 dispatches select lane 0, but jobs also launch on lanes 1-3.
+591 committed claims in 31 complete passes follow failed joins while other
+priority-eligible lanes remain pruned. Barrier/zero-entry exits are separate;
+this confirms host re-entry exclusion, not independent effects or a saving.
+Recorder tests pass, zero drops/quiesce waits; snapshots are not globally atomic.
+Next fix design initializes excluded arguments and coalesces ready notifications
+with at most one W6 expansion burst per pass, preserving guest bounds, join_lock,
+remaining and exactly-once wake/teardown. Design only: stop for coordinator review.
+Partial M4 and the actual-pass-argument oracle qualification remain preserved.
+Production runtime/reference exe/map/profile/patch unchanged; no PGO/02.11/VRR.
+
 **W6 audit checkpoint / native expansion paused (2026-12-01).** Current direction is
 the bounded read-only concurrency audit in [docs/w6-concurrency-audit.md](docs/w6-concurrency-audit.md).
 W6 registers min/max contention 1/4, ready 8; the saved chain window has 108 one-lane
