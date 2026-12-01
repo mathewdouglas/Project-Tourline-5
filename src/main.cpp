@@ -67,6 +67,7 @@ unsigned int ps3_hle_count(void);
 void cellfs_set_root_path(const char* root);
 void cellfs_add_path_mapping(const char* ps3_prefix, const char* host_path);
 void cellGame_init_from_paramsfo(const char* sfo_path);
+void cellSpurs_w6_reentry_configure(int verified_v104);
 void cellVideoOut_set_resolution(uint8_t resolutionId);   /* cellVideoOut.c */
 void vm_write32(uint64_t addr, uint32_t val);   /* big-endian guest store */
 uint32_t vm_read32(uint64_t addr);
@@ -866,6 +867,8 @@ static int locate_project_root(void)
  * The settings file, loaded earlier, has already set any it covers. */
 static void apply_env_defaults()
 {
+    /* Default-off scheduler experiment. Runtime also verifies the registration. */
+    cellSpurs_w6_reentry_configure(!strcmp(GT5P_TARGET_KEY,"BCUS98114-v104"));
     const bool gt5 = !strcmp(GT5P_TITLE_ID, "BCUS98114");
     const char* pad = getenv("GT5P_PACER_PAD");
     const bool pacer = !(pad && pad[0] == '1');

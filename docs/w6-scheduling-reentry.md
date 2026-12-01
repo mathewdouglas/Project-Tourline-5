@@ -1,4 +1,57 @@
-# W6 pruning and re-entry diagnostic checkpoint (2026-12-01)
+# W6 re-entry prototype: result (2026-12-01)
+
+`GT5P_W6_REENTER=1` (**default OFF**, unset or any other value keeps the old scheduler; 01.04 only).
+Runtime `libs/spurs/spurs_w6_reentry.h` and `cellSpurs.c`, enabled from `src/main.cpp` only for
+`BCUS98114-v104` and only for the exact registration (instance `0x4FFC2000`, workload 6, PM
+`0x0182C400`/12032, queue `0x019E1700`, queue header byte +2F zero). It also needs
+`SPURS_PM_ARG64` and `SPURS_CONT_COH` not `0`.
+
+What it does: every eligible lane's arguments are prepared before the pass is published; a committed
+ready store sets one pending bit bound to that pass's generation, with no lock taken in the coherence
+callback; the kernel consumes it under the existing join lock and wakes pruned, eligible lanes **at most
+once per pass**, within live max/ready/nSpus and priorities. Ready-count polling never expands.
+
+## Gates
+
+- `scripts/test/w6_reentry.py` compiles the actual dispatch/join/end routines: disabled and wrong target
+  unchanged, excluded arguments, stale token, live reductions, coalescing, budget and reset, event
+  failure rollback, 300 notifier/last-return races. PASS.
+- `scripts/test/w6_wws_multilane.py` runs the real lifted manager on the real channel/coherence runtime with
+  synthetic queues: 400 unique claims by four contexts, type-2 barrier, type-4 switch, list reuse,
+  retirement order, forced reservation loss, concurrent retirement, attach/exit rows. PASS.
+- Functional run `m112-functional` (400 ms recorder, `RSX_CMD_CHECK=1`): **221 launches on lanes expanded by the
+  switch, launches 168/107/108/107 on lanes 0-3** (532/38/1/55 before), 490 unique claims, 490 committed
+  retirements, 0 dropped records, 0 CMD_CHECK/PSO/FATAL, intact race frames. Window edges and producer or
+  consumer commits are not observed. The header then gained one configure-time guard (`SPURS_CONT_COH`);
+  the screen below is the first run of that exact source.
+- Not covered: scene-output publication and consumer lifetime between parallel W6 bodies beyond the guest's
+  own dependencies; only one route; no long soak.
+
+## Monza screen (same executable `D:\pt5-w6reenter3\gt5.exe` `A461024D...`, non-PGO, diagnostics off, 30 s each)
+
+| Run (in order) | FPS | Median / p99 / max ms | Late | Process CPU/frame | Lanes CPU/frame (sum; busiest) | Walk / CPU ms | Race clock / real |
+|---|---|---|---|---|---|---|---|
+| OFF a | 44.46 | 20.6 / 49.9 / 134.0 | 51.8% | 153.3 ms | 80.3; 18.2 | 13.35 / 13.11 | 0.991 |
+| ON a | 47.23 | 19.1 / 35.7 / 65.9 | 44.1% | 156.1 ms | 85.3; 9.9 | 14.54 / 13.89 | 0.968 |
+| ON b | 48.39 | 18.9 / 35.0 / 52.1 | 41.6% | 154.8 ms | 84.0; 9.8 | 14.08 / 13.17 | 0.971 |
+| OFF b | 46.44 | 19.8 / 37.0 / 68.8 | 49.0% | 147.4 ms | 77.0; 18.1 | 13.39 / 12.88 | 0.988 |
+
+- **2 of 2 pairs better on FPS** (+2.77, +1.95) and late frames (-7.7, -7.4 points). In the slow first 20 s:
+  36.4/36.7 to 41.4/42.1 and 40.0/40.1 to 42.3/43.4 FPS per 10 s.
+- **Total CPU rises**: +1.8% and +5.0% per frame, about +0.6 core. Latency is bought with CPU, as expected.
+- **Adverse: the race clock ran about 2% slower ON in both pairs** (HUD between the first and last shot over
+  20.2 s; 0.934 and 0.944 in ON's first 10 s against 0.982 and 0.972 OFF). Cause not found; CPU contention with the
+  guest's timer threads is a hypothesis. FPS alone overstates the gain until that is explained.
+- The OFF runs differ by 2.0 FPS from each other, as much as the second pair's gain. Two pairs do not exclude noise.
+- Host checks: before 15.4/16.4/13.4/14.4% total CPU, after 25.4/24.5/13.9/14.7% (a single 1 s sample in pair a, which includes
+  the checking script itself; other desktop programs were open). Between the two halves of the screen the check
+  refused to start ON b once (20.6%); it was replaced by a 9 s mean with the same 18% limit. Pair a and b are therefore
+  not checked identically. `m113`/`m114` are incomplete controls and are not used.
+- Not measured: W6 body overlap or walker wait during these runs; other routes; four or fewer CPUs; PGO.
+
+Decision needed: whether the clock effect is worth isolating before any wider test. The switch stays off.
+
+# W6 pruning and re-entry diagnostic checkpoint (2026-12-01, before the prototype)
 
 **Confirmed: host pruning can exclude otherwise priority-eligible W6 lanes after
 fresh type-1 work becomes claimable.** This is a scheduling opportunity, not a

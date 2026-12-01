@@ -90,7 +90,7 @@ def host_source(s):
 def manager_source(s):
     s = 'extern volatile long w6sched_on;\nstruct spu_context;\nvoid w6sched_manager(struct spu_context*, unsigned);\n' + s
     # Sparse semantic decisions; no hook on a DMA or instruction loop.
-    for pc in ('250C','2518','3080','31B0','3298','342C','2CF0'):
+    for pc in ('250C','2518','3080','31B0','3298','342C','2CF0','2560','25E8','355C'):
         key = f'void gt5p_wwsjob_spu_func_0000{pc}(spu_context* ctx) {{'
         s = replace(s, key, key+f'\n        if (w6sched_on) w6sched_manager(ctx,0x{pc});')
     key = '        if (ctx->gpr[3]._u16[0] == 0) { ctx->pc = 0x250C;'
@@ -101,25 +101,31 @@ def manager_source(s):
     # First occurrence is the SUCCESSFUL type-1 claim after PUTLLC stat==0.
     assert s.count(key)==2
     s = s.replace(key, '        if (w6sched_on) w6sched_manager(ctx,0x24B8);\n'+key, 1)
+    key='        ctx->gpr[0] = spu_ila(0x3520);'
+    s=replace(s,key,'        if (w6sched_on) w6sched_manager(ctx,0x34B9); /* committed retirement site ID */\n'+key)
     return s
 
 
-def build(out, base):
+def build(out, base, reentry=False):
     assert out.resolve() not in (base.resolve(), ROOT / 'build')
     assert not (out/'gt5.exe').exists(), 'use a new staging directory'
     out.mkdir(parents=True, exist_ok=True)
     cmds = subprocess.check_output(['ninja','-t','commands','gt5.exe'], cwd=base, text=True).splitlines()
     extra=[]; swaps={}; evidence={}
-    for suffix, source, patch in [
+    jobs=[
         (r'libs\spurs\cellSpurs.c', RT/'libs/spurs/cellSpurs.c', host_source),
-        (r'spu_lifted\wwsjob\spu_recomp.c',ROOT/'generated/spu_lifted/wwsjob/spu_recomp.c',manager_source)]:
+        (r'spu_lifted\wwsjob\spu_recomp.c',ROOT/'generated/spu_lifted/wwsjob/spu_recomp.c',manager_source)]
+    if reentry:
+        assert 'GT5P_TARGET:STRING=BCUS98114-v104' in (base/'CMakeCache.txt').read_text()
+        jobs.append((r'src\main.cpp',ROOT/'src/main.cpp',lambda s:s))
+    for suffix, source, patch in jobs:
         original=source.read_text(); modified=patch(original)
         # Resolve source-local includes before moving the translation unit.
         def inc(m):
             target=source.parent/m[1]
             return '#include "'+target.resolve().as_posix()+'"' if target.exists() else m[0]
         modified=re.sub(r'#include "([^"]+)"',inc,modified)
-        target=out/(source.stem+'.c'); target.write_text(modified)
+        target=out/(source.stem+source.suffix); target.write_text(modified)
         line=next(c for c in cmds if c.rstrip().endswith(suffix))
         # Use this base's real compile flags, retaining any profile wrapper.
         line=re.sub(r'-clang:-M[DTF]\S*','',line)
@@ -127,9 +133,10 @@ def build(out, base):
         oldobj=re.search(r'/Fo(\S+)',line)[1]
         line=line[:line.index(' -c -- ')]
         line=line.replace('/Fo'+oldobj,'/Fo'+str(obj))
+        if suffix==r'src\main.cpp': line+=r' -DGT5P_TARGET_KEY=\"BCUS98114-v104\"'
         with (out/(source.stem+'.compile.log')).open('w') as log:
             subprocess.run(line+' -c -- "'+str(target)+'"',cwd=base,check=True,stdout=log,stderr=subprocess.STDOUT)
-        if suffix.startswith('spu_lifted'): swaps[oldobj]=str(obj)
+        if suffix.startswith('spu_lifted') or suffix==r'src\main.cpp': swaps[oldobj]=str(obj)
         else: extra.append(str(obj)) # supplies every cellSpurs symbol before static lib extraction
         evidence[str(source.relative_to(ROOT))]=hashlib.sha256(source.read_bytes()).hexdigest()
     probe=ROOT/'scripts/diag/w6_sched_probe.cpp'; obj=out/'probe.obj'
@@ -138,7 +145,7 @@ def build(out, base):
     lines=(base/'build.ninja').read_text().splitlines(); ix=next(i for i,l in enumerate(lines) if l.startswith('build gt5.exe: '))
     inputs=lines[ix].split(': ',1)[1].split('|')[0].split()[1:]
     libs=next(l for l in lines[ix:] if l.strip().startswith('LINK_LIBRARIES')).split('=',1)[1].split()
-    objs=[swaps.get(x,x) for x in inputs]; assert sum(x in swaps for x in inputs)==1
+    objs=[swaps.get(x,x) for x in inputs]; assert sum(x in swaps for x in inputs)==1+int(reentry)
     rsp=out/'link.rsp'; rsp.write_text('\n'.join(objs+extra+libs))
     import sys
     sys.path.insert(0,str(ROOT/'scripts/test')); import native_w6
@@ -146,6 +153,8 @@ def build(out, base):
     subprocess.run(['cmd','/c',str(bat)],cwd=base,check=True)
     for f in base.glob('*.dll'): shutil.copy2(f,out)
     evidence['base']=str(base); evidence['exe_sha256']=hashlib.sha256((out/'gt5.exe').read_bytes()).hexdigest()
+    for src in (probe,RT/'libs/spurs/spurs_w6_reentry.h'):
+        if src.exists():evidence[str(src.relative_to(ROOT))]=hashlib.sha256(src.read_bytes()).hexdigest()
     (out/'provenance.json').write_text(json.dumps(evidence,indent=2))
     print(json.dumps(evidence,indent=2))
 
@@ -188,7 +197,45 @@ def read(path):
                                'claim_after_us':(later['q']-r['q'])*1e6/h[1]})
     result['refused_then_later_claim_same_pass']=len(candidates); result['representatives']=candidates[:8]
     result.update(causal_summary(rows,h[1]))
+    result.update(claim_checks(rows))
     dest=path.with_suffix('.json');dest.write_text(json.dumps(result,indent=2));print(json.dumps(result,indent=2))
+
+
+def claim_checks(rows):
+    """Sparse live invariants. Unmatched window edges stay separate from errors.
+    Retirement site 34B9 is reached only AFTER its PUTLLC succeeded. Saved
+    per-context retirement identity carries its claim epoch across list switches.
+    """
+    counts=collections.Counter();claims=set();pending={}; retired=set();dispatch={};expanded=set()
+    for r in rows:
+        p=r['p'];ctx=(r['tid'],p[0],p[2]) # persistent lane context may span dispatches
+        if r['k']=='D':dispatch[tuple(p[:2])]=p[18]
+        if r['k']=='l':
+            initial=dispatch.get(tuple(p[:2]))
+            if initial is not None and not (initial & (1<<p[3])):expanded.add((p[0],p[1],p[3]))
+        if r['k']!='M':continue
+        site=p[3]
+        if site==0x24B8:
+            q=p[8];idx=p[39]&65535;hd=p[41]
+            key=(hd,q,p[9],p[18+q],idx)
+            if key in claims:counts['duplicate_committed_claim_keys']+=1
+            claims.add(key)
+            live=(hd,q,idx)
+            if live in pending:counts['reused_unretired_queue_index']+=1
+            pending[live]=(ctx,key)
+        if site==0x31B0 and (p[0],p[1],p[2]) in expanded:counts['expanded_lane_launches']+=1
+        if site==0x34B9:
+            key=(p[52]&~127,p[52]&127,p[53]&65535)
+            old=pending.pop(key,None)
+            if old is None:counts['retirement_without_observed_claim_window_edge']+=1
+            elif old[0]!=ctx:counts['retirement_context_mismatch']+=1
+            retired.add((ctx,*key));counts['committed_retirements']+=1
+        if site==0x2560 and p[52]:
+            key=(p[52]&~127,p[52]&127,p[53]&65535)
+            if (ctx,*key) not in retired:counts['dependency_before_observed_retirement_or_window_edge']+=1
+    return {'claim_checks':dict(counts),'unique_committed_claims':len(claims),
+            'unretired_claims_at_window_end':len(pending),'expanded_lanes_by_pass':sorted(expanded),
+            'claim_check_limits':'Window edges and unobserved producer/consumer commits are not complete publication verification.'}
 
 
 def causal_summary(rows, freq):
@@ -281,7 +328,7 @@ def causal_summary(rows, freq):
 
 if __name__=='__main__':
     ap=argparse.ArgumentParser(); sub=ap.add_subparsers(dest='cmd',required=True)
-    b=sub.add_parser('build'); b.add_argument('out',type=pathlib.Path); b.add_argument('--base',type=pathlib.Path,default=ROOT/'build')
+    b=sub.add_parser('build'); b.add_argument('out',type=pathlib.Path); b.add_argument('--base',type=pathlib.Path,default=ROOT/'build');b.add_argument('--reentry',action='store_true')
     b=sub.add_parser('read'); b.add_argument('path',type=pathlib.Path)
     a=ap.parse_args()
-    build(a.out.resolve(),a.base.resolve()) if a.cmd=='build' else read(a.path)
+    build(a.out.resolve(),a.base.resolve(),a.reentry) if a.cmd=='build' else read(a.path)

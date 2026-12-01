@@ -352,6 +352,7 @@ set_source_files_properties(src/gt5p_debug_export.cpp src/gt5p_present.cpp PROPE
 # change to one of these recompiles every lifted chunk -- ten files of ~35 MB
 # each, enough at once to exhaust memory.
 set(GT5P_MAIN_DEFS
+    "GT5P_TARGET_KEY=\"${GT5P_TARGET}\""
     "GT5P_TITLE_ID=\"${GT5P_TITLE}\""
     "GT5P_CODE_END=${GT5P_CODE_END}u"
     "GT5P_BOOT_FROM=\"${GT5P_BOOT_FROM}\""

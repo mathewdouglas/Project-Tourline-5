@@ -23,6 +23,7 @@ constexpr unsigned cap = 65536; // 15.5 MiB, private until process exit
 Record* rows;
 std::atomic<unsigned> used{0}, dropped{0}, active{0};
 thread_local uint32_t tls_ea, tls_gen, tls_lane = ~0u;
+thread_local uint32_t retire_key[4];
 char prefix[MAX_PATH];
 uint64_t now() { LARGE_INTEGER q; QueryPerformanceCounter(&q); return q.QuadPart; }
 DWORD WINAPI timer(void*) {
@@ -91,5 +92,16 @@ void w6sched_manager(spu_context* c, uint32_t pc) {
     for (unsigned i=0;i<14;i++) p[38+i]=c->gpr[regs[i]]._u32[0];
     p[52]=c->gpr[3]._u32[1]; p[53]=c->gpr[3]._u32[2]; p[54]=c->gpr[3]._u32[3];
     p[55]=be(c,0x12A0);
+    if (pc==0x342C) {
+        const uint32_t a=c->gpr[81]._u32[0]+c->gpr[0]._u32[0];
+        memset(retire_key,0,sizeof retire_key);
+        if (a>=0x1440 && a<=0x1480 && !(a&31)) {
+            retire_key[0]=be(c,a);retire_key[1]=be(c,a+8);
+            retire_key[2]=be(c,a+12);retire_key[3]=c->gpr[0]._u32[0]/32;
+        }
+    }
+    if (pc==0x342C || pc==0x34B9 || pc==0x2560 || pc==0x25E8 || pc==0x355C)
+        memcpy(p+52,retire_key,sizeof retire_key);
     w6sched_emit('M',p,56);
+    if (pc==0x355C) memset(retire_key,0,sizeof retire_key);
 }

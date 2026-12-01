@@ -169,6 +169,13 @@ a measured 0.9-1.5 ms/frame saving. See the newest coordinator decision in
 no overlay bypass, reservation-check change or lock striping. The updated
 `lanecomp.py` includes omitted buckets in its denominator explicitly.
 
+**W6 re-entry prototype (2026-12-01, default OFF).** `GT5P_W6_REENTER=1` (01.04, exact W6 registration;
+`libs/spurs/spurs_w6_reentry.h`): a committed ready store may wake pruned eligible lanes once per pass. Tests
+`w6_reentry.py`, `w6_wws_multilane.py` pass; one functional run clean. Monza non-PGO 2 pairs: +2.8/+2.0 FPS, late
+-7.7/-7.4 points, busiest lane 18 -> 10 ms, but process CPU +1.8/+5.0% a frame and the **race clock about 2% slower
+in both pairs (unexplained)**. Do not enable or widen it before that is understood. See
+[docs/w6-scheduling-reentry.md](docs/w6-scheduling-reentry.md).
+
 **W6 re-entry diagnostic checkpoint (2026-12-01).** Supersedes the read-only audit
 below: [docs/w6-scheduling-reentry.md](docs/w6-scheduling-reentry.md). Default-off private
 two-unit relink, one rendered Monza window plus matched unarmed control (`m111-*`),
