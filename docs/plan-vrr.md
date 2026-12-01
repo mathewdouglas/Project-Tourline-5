@@ -1,6 +1,6 @@
 # Optional VRR (variable refresh) present path: audit and plan (2026-12-02)
 
-Source and capability audit only. Nothing is implemented, no runtime was rebuilt, no display or driver setting was changed.
+Steps 1-2 (policy helper, synthetic and device tests) are done; the game backend, settings and UI are not touched and nothing uses the helper yet. No display or driver setting was changed.
 Line numbers are runtime `f843ec7e` (`libs/video/rsx_d3d12_backend.c` unless named) and this repo at `c10d8b7`.
 
 **Verdict:** small and contained (one swap-chain flag, two Present calls, one fallback, one setting). The benefit is even frame display on a VRR monitor and
@@ -23,15 +23,16 @@ nothing else. It cannot be confirmed on this machine today: the monitor and driv
 
 **Settings:** F1 VIDEO > Vsync (`video.vsync`, `RSX_PRESENT_SYNC`, live through `rsx_d3d12_set_present_sync`), NVIDIA Frame Generation (`video.frame_gen`,
 live), Window (restart), PERFORMANCE > frame cap (restart); `launcher/recomplauncher.json:184` mirrors Vsync. Vsync Off is documented as "can tear"; with
-`Flags = 0` Microsoft's documents say tearing is not enabled, so that text is probably wrong (frames are replaced, not torn) and, by the same
-documents, **neither Vsync value satisfies the VRR requirement** today. Both engines share all of this.
+`Flags = 0` Microsoft's documents say tearing is not enabled, so that text is probably wrong and, by the same
+documents, **neither Vsync value meets the documented requirement** today. That does not establish what the compositor or a driver override does with
+these presents; Vsync without the flag is not proof that VRR never runs. Both engines share all of this.
 
 ## What Microsoft documents
 
 - VRR displays "require tearing to be enabled, this is also known as 'vsync-off' support" ([VRR displays](https://learn.microsoft.com/en-us/windows/win32/direct3ddxgi/variable-refresh-rate-displays)).
 - Check `IDXGIFactory5::CheckFeatureSupport(DXGI_FEATURE_PRESENT_ALLOW_TEARING)`; needs Windows 10 1607 or KB3156421; works with `FLIP_*` effects (same page).
 - `DXGI_PRESENT_ALLOW_TEARING` needs the chain's `DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING`, **sync interval 0**, and no exclusive fullscreen; otherwise `DXGI_ERROR_INVALID_CALL` ([DXGI_PRESENT](https://learn.microsoft.com/en-us/windows/win32/direct3ddxgi/dxgi-present)). Borderless plus `NO_ALT_ENTER` is the recommended fullscreen, which is what this port does.
-- `ResizeBuffers` cannot add or remove the flag and must pass it again ([DXGI_SWAP_CHAIN_FLAG](https://learn.microsoft.com/en-us/windows/win32/api/dxgi/ne-dxgi-dxgi_swap_chain_flag)). The port never calls it: the flag is decided at creation, so the setting needs a restart.
+- `ResizeBuffers` cannot add or remove the flag and must pass it again ([DXGI_SWAP_CHAIN_FLAG](https://learn.microsoft.com/en-us/windows/win32/api/dxgi/ne-dxgi-dxgi_swap_chain_flag)). The port never calls it: the flag is decided at creation, so this first version decides it at creation and needs a restart (an app could recreate its chain; live switching is not impossible).
 - Interval 0 "cancels the remaining time on the previously presented frame and discards this frame if a newer one is queued" ([Present1](https://learn.microsoft.com/en-us/windows/win32/api/dxgi1_2/nf-dxgi1_2-idxgiswapchain1-present1)). "Disabling vsync does not necessarily uncap" the rate.
 - **Tearing support is not proof of VRR.** It is an OS/GPU capability. Whether the panel runs variable depends on panel, cable, on-screen menu, driver and whether the window reaches independent flip. None of these pages cover those; an app cannot turn it on.
 
@@ -47,15 +48,17 @@ documents, **neither Vsync value satisfies the VRR requirement** today. Both eng
 | Windows | `DirectXUserGlobalSettings = AutoHDREnable=1;SwapEffectUpgradeEnable=1` (no `VRROptimizeEnable` value) |
 
 Capability on this PC is therefore "tearing supported, VRR not reported". The panel may have an Adaptive-Sync option in its on-screen menu that was not checked, and
-a menu change alters EDID. **VRR status: not established, and nothing found indicates it is on.** NVAPI and EDID are hints, read without a game running.
+a menu change alters EDID. **VRR was not established here.** NVAPI and EDID are hints, read without a game running, and do not show that this monitor could never support it.
 
 ## Design
 
-New, default off: `video.vrr` / `RSX_VRR=1`, F1 VIDEO > Variable refresh, restart required. Vsync keeps its meaning and is what is used when VRR is not.
+New, default off: `video.vrr` / `RSX_VRR=1`, F1 VIDEO > "Variable refresh / allow tearing" (it enables the application's path; it cannot confirm the monitor), restart required. Vsync keeps its meaning and is what is used when VRR is not.
 
-1. **Create (2403, 2468).** If `RSX_VRR=1`: query `IDXGIFactory5` from the existing factory and check the feature; only if both succeed set `sc_desc.Flags = ALLOW_TEARING`. If creation with the flag fails, retry once with 0. Off or unsupported: exactly today's description.
-2. **Decide per Present**, one pure function: `vrr_present(active, fg_gen, s_psync, &sync, &flags)`. Active = the chain has the flag and no latched failure. Real frame with `fg_gen == 0`: `sync 0, ALLOW_TEARING`. Anything else: today's values and flags 0.
-3. **Call sites:** 21912 and 16578 (the latter always flags 0 in this version, kept for one shared helper). Exclusive fullscreen cannot arise (never set).
+**Done as `libs/video/rsx_vrr.h` (runtime `31ea37e5`); wiring is not.** Integration is one `RsxVrr` beside `s_d3d`, `rsx_vrr_init`/`rsx_vrr_create_chain` at creation and `rsx_vrr_present` at the two Present sites.
+
+1. **Create (2403, 2468).** If `RSX_VRR=1`: query `IDXGIFactory5` from the existing factory and check the feature; only if both succeed set `sc_desc.Flags = ALLOW_TEARING`. If creation with the flag is refused (INVALID_CALL, E_INVALIDARG, UNSUPPORTED), retry once with 0; device loss and other errors are returned at once. Off or unsupported: exactly today's description.
+2. **Decide per Present**, one pure function: `rsx_vrr_present(v, chain, sync, fg_gen, info)`. Active = the chain has the flag, no latched failure, no frame actually generated for this real frame, and the chain is not exclusive (asked per tearing frame; unknown counts as exclusive). Then `sync 0, ALLOW_TEARING`. Anything else: today's values and flags 0.
+3. **Call sites:** 21912 and 16578 (the latter always flags 0 in this version, kept for one shared helper). The port never sets exclusive fullscreen; the helper still refuses it. When the FG guard yields no generated frame, the frame is a plain real frame and the policy applies.
 4. **Fallback.** A tearing Present returning `DXGI_ERROR_INVALID_CALL` is retried once with today's values, then latched off for the session with one log line; only a failure of the retry reaches `renderer_fail`. Other errors stay fatal, occlusion handling stays.
 5. **Status.** Log `[vrr] on|off|unsupported|fell back` at start and on fallback; F8 report line; F1 help says it needs a VRR monitor and driver setting, that Windows may not enter it under overlays, and that frame generation is not covered.
 6. **Not touched:** vblank thread, flip gate, FIFO, timers, affinity, present thread, FG guard, resize, live-draw and Vulkan.
@@ -63,7 +66,7 @@ New, default off: `video.vrr` / `RSX_VRR=1`, F1 VIDEO > Variable refresh, restar
 **Frame generation.** With FG producing frames, presents stay on the non-tearing path; FG is neither disabled nor changed, and F1/log say "VRR idle while frame generation is on". The FG guard must stay: VRR does not raise the panel's maximum, and
 two unpaced back-to-back tearing presents would show the generated frame for an instant. Paced FG under VRR is a separate project.
 
-**Rates.** Normal game 59.94 and the 30 cap are inside or below this panel's 50-100 range. Below the range, doubling is the driver's job. Above the maximum (game speed F2 at 2x/3x, 2.11 Unlock FPS) tearing is possible; version 1 says so in the help text and does not cap.
+**Rates.** Normal game 59.94 and the 30 cap are inside or below this panel's 50-100 range. Below the range, frame multiplication (LFC) depends on the panel and driver and is not guaranteed. Above the maximum (game speed F2 at 2x/3x, 2.11 Unlock FPS) tearing is possible; version 1 says so in the help text and does not cap.
 
 ## What it can and cannot give
 
@@ -78,10 +81,30 @@ Runtime (both engines, one patch section): `rsx_d3d12_backend.c` (creation, two 
 
 ## Verification, smallest useful
 
+0. **Done 2026-12-02** (`scripts/test/vrr_policy.py`, `--device`): see Results.
 1. **Synthetic (no GPU):** the decision function and fallback state machine, compiled from the real source like `fg_refresh_guard.py`: all of off/unsupported/on x `fg_gen` 0/1/3 x psync 0/1; one INVALID_CALL falls back and stays off; a second failure is fatal; OCCLUDED unchanged; unset env gives today's exact arguments.
 2. **Real device, tiny window (no game):** create with the flag, `Present(0, ALLOW_TEARING)` S_OK, `Present(1, ALLOW_TEARING)` INVALID_CALL, plain `Present(1, 0)` on the same chain S_OK; borderless and windowed. Uses the installed GPU, seconds.
 3. **Settings:** TOML round trip and restart, `settings_test.ps1`; manifest test.
 4. **Game, 01.04 and 02.11, off and on:** boot, menu, 30 s race, F1 page, F3 profiler; windowed and borderless; `RSX_CMD_CHECK=1`; FG on and off where it runs; `RSX_FAIL_TEST`-style injected INVALID_CALL. Clock on the same samples (`ext_clock.py`; 01.04 needs its own word). Pass: race clock ratio and steps unchanged, no new errors, frame log unchanged within run spread. One pair per version, no long campaign.
 5. **On a real VRR display only:** the monitor's refresh readout or NVAPI VRR-mode flag while racing. Not possible here until VRR is found on; otherwise say "not verified on hardware".
+
+## Results of steps 1-2 (2026-12-02)
+
+`vrr_policy.py` compiles the runtime's header on fake COM objects; the baseline interval expression and `fg_present_extra` are cut from the backend source. **736 checks pass; 16 of 16 hand-made faults in the header are caught.**
+Covered: 0/1/2/3 generated frames x Vsync 0/1 x off, unsupported, unflagged, latched, exclusive, unknown and on (every case but "on, none generated" equals the shipped calls exactly, in order); query and creation failures; retry success, retry failure, device loss and occlusion unchanged, nothing after a fallback; off makes no query.
+
+`--device` on the RTX 4060, real window, queue, cleared backbuffers with barriers and messages pumped, D3D12 debug layer on with 0 messages; about 5 s, no setting changed, no exclusive fullscreen:
+
+| | Windowed | Borderless |
+|---|---|---|
+| Feature query | 0x00000000, supported 1 | same |
+| Off: chain flags; Present(1,0) | 0x0; S_OK | same |
+| Legal Present(0, ALLOW_TEARING), flagged chain (0x800) | 60 of 60 S_OK | 60 of 60 S_OK |
+| Illegal Present(1, ALLOW_TEARING) | `0x887A0001` INVALID_CALL, buffer index unchanged | same |
+| Present(1,0) on that same buffer | S_OK, index +1 | same |
+| Present(0 or 1, 0) on the flagged chain | S_OK | same |
+| Real refusal: plain chain presented as tearing by the helper | `0x887A0001`, retry (1,0) S_OK, index +1 once, latched; later frames plain | same |
+
+Limits: exclusive fullscreen is tested only on fakes; no game, no FG feature, no HDR swap chain, one GPU and driver; S_OK proves API acceptance, not VRR; the debug layer's zero has no positive control.
 
 Risk order: windowed/borderless mode interaction with overlays and HDR (compositor path), frame generation wording, then the fallback. Order of work: helper and synthetic test, device test, settings, one game pass per engine.

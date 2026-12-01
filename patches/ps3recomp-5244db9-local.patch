@@ -80697,3 +80697,111 @@ index 00000000..67f93a9e
 +    ReleaseSRWLockExclusive(&g->join_lock);
 +    return sent;
 +}
+diff --git a/libs/video/rsx_vrr.h b/libs/video/rsx_vrr.h
+new file mode 100644
+index 00000000..b8604831
+--- /dev/null
++++ b/libs/video/rsx_vrr.h
+@@ -0,0 +1,102 @@
++/* Optional "variable refresh / allow tearing" presentation (RSX_VRR=1, off by default).
++ *
++ * DXGI contract (Microsoft Learn: variable-refresh-rate-displays, dxgi-present, DXGI_SWAP_CHAIN_FLAG): a Present may
++ * carry DXGI_PRESENT_ALLOW_TEARING only with sync interval 0, on a flip-model chain created with
++ * DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING, and not in exclusive fullscreen; otherwise it returns DXGI_ERROR_INVALID_CALL.
++ * ResizeBuffers cannot add the flag, so the choice is made when the chain is created.
++ *
++ * This only lets a variable refresh display work; it cannot tell whether the monitor is running one, and without one it
++ * tears. It changes nothing about guest timing. Off, unsupported, with generated frames, in exclusive fullscreen or after
++ * a fallback, every call gets exactly the arguments the caller passed.
++ *
++ * C, dxgi1_5.h; included after <dxgi1_5.h> or later. Not thread-safe: creation and Present are each one thread's. */
++#ifndef RSX_VRR_H
++#define RSX_VRR_H
++
++#include <stdlib.h>
++
++typedef struct RsxVrr {
++    int     requested;     /* RSX_VRR=1 */
++    int     supported;     /* the feature query succeeded and said yes */
++    int     flagged;       /* the chain exists with the tearing flag */
++    int     latched_off;   /* a tearing Present was refused: no more this session */
++    HRESULT query_hr, create_hr, refused_hr;
++} RsxVrr;
++
++/* What one rsx_vrr_present did, for logs and tests. */
++typedef struct RsxVrrPresent { UINT sync, flags; int retried; HRESULT first_hr; } RsxVrrPresent;
++
++static int rsx_vrr_requested(void) { const char* e = getenv("RSX_VRR"); return e && e[0] == '1' && !e[1]; }
++
++static void rsx_vrr_init(RsxVrr* v, IDXGIFactory4* factory)
++{
++    RsxVrr z = {0};
++    IDXGIFactory5* f5 = NULL;
++    BOOL allow = FALSE;
++    *v = z;
++    v->requested = rsx_vrr_requested();
++    if (!v->requested) return;                       /* no query at all when off */
++    v->query_hr = factory->lpVtbl->QueryInterface(factory, &IID_IDXGIFactory5, (void**)&f5);
++    if (FAILED(v->query_hr) || !f5) return;
++    v->query_hr = f5->lpVtbl->CheckFeatureSupport(f5, DXGI_FEATURE_PRESENT_ALLOW_TEARING, &allow, sizeof allow);
++    v->supported = SUCCEEDED(v->query_hr) && allow;
++    f5->lpVtbl->Release(f5);
++}
++
++/* Creation errors that can come from the flag itself. Anything else, device loss included, is the caller's to see at once. */
++static int rsx_vrr_flag_error(HRESULT hr)
++{
++    return hr == DXGI_ERROR_INVALID_CALL || hr == E_INVALIDARG || hr == DXGI_ERROR_UNSUPPORTED;
++}
++
++/* CreateSwapChainForHwnd with the tearing flag when wanted, supported and a flip model; plain otherwise. The caller's
++ * description is not changed. A refusal of the flag is retried once, plain. */
++static HRESULT rsx_vrr_create_chain(RsxVrr* v, IDXGIFactory4* factory, IUnknown* queue, HWND hwnd,
++                                    const DXGI_SWAP_CHAIN_DESC1* desc, IDXGISwapChain1** out)
++{
++    DXGI_SWAP_CHAIN_DESC1 d = *desc;
++    const int flip = d.SwapEffect == DXGI_SWAP_EFFECT_FLIP_DISCARD || d.SwapEffect == DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL;
++    HRESULT hr;
++    v->flagged = 0;
++    if (v->requested && v->supported && flip) {
++        d.Flags |= DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING;
++        hr = factory->lpVtbl->CreateSwapChainForHwnd(factory, queue, hwnd, &d, NULL, NULL, out);
++        v->create_hr = hr;
++        if (SUCCEEDED(hr)) { v->flagged = 1; return hr; }
++        if (!rsx_vrr_flag_error(hr)) return hr;
++        d = *desc;
++    }
++    return factory->lpVtbl->CreateSwapChainForHwnd(factory, queue, hwnd, &d, NULL, NULL, out);
++}
++
++/* May this frame tear? fg_gen: frames actually generated for it, not the setting. */
++static int rsx_vrr_active(const RsxVrr* v, int fg_gen, int exclusive)
++{
++    return v->flagged && !v->latched_off && fg_gen <= 0 && !exclusive;
++}
++
++/* Present. `sync` is the interval the caller would use without this. A refused tearing Present (INVALID_CALL only) is
++ * retried once with the caller's own arguments and the session stays plain; any other result is returned as it is, so
++ * device loss is never retried. The caller's frame index and fences are not touched. */
++static HRESULT rsx_vrr_present(RsxVrr* v, IDXGISwapChain3* chain, UINT sync, int fg_gen, RsxVrrPresent* info)
++{
++    RsxVrrPresent p = { sync, 0, 0, S_OK };
++    HRESULT hr;
++    if (rsx_vrr_active(v, fg_gen, 0)) {
++        BOOL full = FALSE;                           /* asked only for a frame that would tear */
++        const HRESULT fr = chain->lpVtbl->GetFullscreenState(chain, &full, NULL);
++        if (rsx_vrr_active(v, fg_gen, FAILED(fr) || full)) { p.sync = 0; p.flags = DXGI_PRESENT_ALLOW_TEARING; }
++    }
++    hr = chain->lpVtbl->Present(chain, p.sync, p.flags);
++    p.first_hr = hr;
++    if (p.flags && hr == DXGI_ERROR_INVALID_CALL) {
++        v->latched_off = 1;
++        v->refused_hr = hr;
++        p.retried = 1; p.sync = sync; p.flags = 0;
++        hr = chain->lpVtbl->Present(chain, sync, 0);
++    }
++    if (info) *info = p;
++    return hr;
++}
++
++#endif

@@ -12,6 +12,11 @@ This log records measurements for the retail US disc build of Gran Turismo 5,
 separately from both GT5 Prologue targets. The working branch is `gt5`.
 Machine-specific dump and RPCS3 paths are in the ignored `AGENTS.local.md`.
 
+## VRR policy helper and its tests, not wired in (`perf/v0.3.5-draw-prep`, 2026-12-02)
+
+- Runtime `31ea37e5` adds `libs/video/rsx_vrr.h` (opt-in `RSX_VRR=1`, unused by the backend); patch `9109ce2f` (fresh apply: 690 files raw-identical, 13 by line endings only, 0 different).
+- `scripts/test/vrr_policy.py`: 736 checks; with `--device` a real window on the RTX 4060: legal tearing S_OK, interval 1 + tearing INVALID_CALL, one real fallback. Results and limits: [plan-vrr.md](plan-vrr.md).
+
 ## 02.11 PGO retained; packaging checks the 2.11 profile; VRR audit (`perf/v0.3.5-draw-prep`, 2026-12-02)
 
 - `--profile-211`/`--pgo-profile-211` validated nothing before; now target, hash and "used by this build" (`scripts/test/player_package.py`, `pgo_target.py` 27 checks). Identity manifest saved beside the profile; `D:\pt5-211oot` and `shadercache` recycled.
