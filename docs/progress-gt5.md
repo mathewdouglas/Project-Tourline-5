@@ -12,6 +12,13 @@ This log records measurements for the retail US disc build of Gran Turismo 5,
 separately from both GT5 Prologue targets. The working branch is `gt5`.
 Machine-specific dump and RPCS3 paths are in the ignored `AGENTS.local.md`.
 
+## 0.3.5 W6 re-entry race-clock loss diagnosed: simulation thread starved, not timers or vblanks (`perf/v0.3.5-draw-prep`, 2026-12-01)
+
+- Race clock read from guest memory at each vblank (`scripts/diag/clock_rec.py`). Four OFF/ON pairs: first 10 s 0.991-0.997 OFF against 0.947-0.983 ON; 1-5 steps lost OFF, 14-43 ON; 6-9% more CPU per simulated second. Vblanks and timers are not lost or late.
+- The simulation thread does the same work but waits ready 19% to 38% of the heavy phase, its slack falls from 27% to 6%, and the guest CPUs go from 16% to 4% idle.
+- A placement change for the woken lanes (`GT5P_W6_REENTER_AVOID`) did not help (22 steps lost against 15) and was removed.
+- Missing edge: which threads occupy the guest CPUs. Details and next test: [w6-scheduling-reentry.md](w6-scheduling-reentry.md). `GT5P_W6_REENTER` stays off.
+
 ## 0.3.5 W6 re-entry prototype (`GT5P_W6_REENTER`, default OFF): faster pacing, more CPU, slower race clock (`perf/v0.3.5-draw-prep`, 2026-12-01)
 
 - A committed ready store may wake W6 lanes pruned from the running pass, once per pass, within the guest's limits (01.04 registration only). Both gate tests pass; a 400 ms functional run had 221 launches on expanded lanes, 490 unique claims and retirements, 0 render errors.

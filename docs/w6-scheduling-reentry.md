@@ -1,3 +1,87 @@
+# W6 re-entry: the race-clock loss (2026-12-01)
+
+**Real, and its cause is identified as far as this data goes: with the re-entry on, the simulation thread is
+ready but not scheduled for twice as long, on a nearly full machine, and the game drops steps it cannot finish
+in a vblank.** `GT5P_W6_REENTER` stays OFF. One narrow mitigation was tried, did not work and was removed.
+
+## Measurement
+
+`scripts/diag/clock_rec.py` relinks private copies of `cellGcmSys.c`, `sys_timer.c`, `gt5p_spin.cpp` with the current
+`cellSpurs.c`/`main.cpp` and a recorder (`GT5P_CLOCKREC=<csv>`, from RaceStart+1.5 s for 45 s; unset = nothing). It
+reads the race clock from guest memory at every vblank, found by three memory snapshots: `0x421850BC` is the car's
+time in ms, `0x421B40C0` its 60 Hz step count. Both are heap addresses measured on this route only.
+
+**m115 audit.** Its shots came from `PrintWindow` at RaceStart+2 s, then every 10 s, dated by the PNG's write time, so a
+reading could be off by a frame plus the save. The clock starts about 7.8 s after the RaceStart marker, so its "first 10 s" was
+really 4.2 to 14.1 s after the start. No pause or different start: the recorder sees the clock start at 6.3-6.4 s in
+every run. The m115 loss (0.57-0.67 s in that interval) is at the top of the range below, so it was exploratory but right in sign.
+
+## Four OFF/ON pairs, same protocol
+
+Non-PGO, Monza, one executable per pair; before each run the host mean over 9 s had to be at most 18% (all passed on
+the first try, 7.5-11.4%); total CPU logged every 2 s throughout. Load outside the game was about 15-16% of the
+machine in OFF and ON alike (17.0% in m121 ON, the highest).
+
+| Set | Race clock / wall, first 10 s: OFF, ON | 10-20 s | 20-38 s | Steps lost in 38.6 s | CPU s per simulated s |
+|---|---|---|---|---|---|
+| m117 (recorder itself cost ~4 ms a vblank in ON) | 0.997, 0.983 | 0.999, 0.996 | 0.999, 0.996 | 2, 14 | 4.96, 5.35 |
+| m119 | 0.997, 0.976 | 0.999, 0.989 | 0.999, 0.998 | 1, 21 | 4.90, 5.32 |
+| m120 | 0.991, 0.976 | 0.999, 0.997 | 0.999, 0.999 | 5, 15 | 5.00, 5.32 |
+| m121 | 0.994, 0.947 | 0.999, 0.979 | 0.999, 0.999 | 3, 43 | 4.92, 5.33 |
+
+Process CPU is over the 94 s sample (`-Settle 48 -Gap 47` takes two gaps), the clock over the recorder window. **6 to 9% more
+CPU per simulated second ON in every pair.** FPS in this longer sample is flat (55.8-56.6 either way): the earlier
+gain is confined to the heavy first 20 s.
+
+## What it is not
+
+- **Not lost vblanks:** 2,699 raised, none merged, 2,697-2,699 delivered, in every run, about 0.1-0.5 ms after the tick.
+- **Not the timer service:** 2,064-2,119 one-shot fires a run, no rejected pushes, median 5 us late; p99 1.0 ms at
+  worst, single maximum 10.5 ms (m117 ON only).
+- **Not longer work:** the simulation thread `9qstY` (guest priority 2240, host LOWEST, CPUs 2-5) runs the same share
+  of each vblank, 53.2% OFF and 53.6% ON.
+
+## What it is (m121, 4-12 s after the start, 1 kHz samples)
+
+| Share of time | OFF | ON |
+|---|---|---|
+| `9qstY` running | 53.2% | 53.6% |
+| `9qstY` **ready: not running, in no lv2/HLE call, not in the port's spin wait** | 19.3% | **38.5%** |
+| `9qstY` waiting in its own `lwcond` (slack before the next vblank) | 26.7% | 5.6% |
+| `gFKsE` ready / waiting in `sys_cond_wait` (107) / running | 18.4 / 36.5 / 41.8% | 38.0 / 2.6 / 48.1% |
+| `gFKsE` not running inside `cellSpursReadyCountStore` | 3.2% | 11.0% |
+| Idle, CPUs 2-5 / the other eight | 16.2 / 23.6% | 4.3 / 14.7% |
+| Vblanks with CPUs 2-5 under 2% idle | 44 of 479 | 175 of 479 |
+
+From 20 s on (lighter scene) the two runs look alike and no steps are lost. Ready time is inferred: what is left
+after running cycles, calls in flight and spin waits. `sys_cond_wait` is 107; 97 and others count as lv2 waits.
+
+Reading: the faster W6 pass removes most of `gFKsE`'s wait, so the frame thread and the rest of the chain run at the same
+time as the simulation thread. Both are LOWEST on four CPUs that every free lane (NORMAL) and the host threads may also
+use, and those fill up. A step that overruns its vblank is dropped (patterns `0` then `1`, 20 or so a run); the next step
+does not make it up. Why the game does not catch up, and which thread occupies the CPU at each lost step, are not traced.
+
+## Mitigation tried, removed
+
+`GT5P_W6_REENTER_AVOID=1` kept lanes woken by the re-entry off CPUs 2-5 (unit-tested; two lanes were on mask `FC3` at
+the end). m120: 22 steps lost against 15 ON without it and 5 OFF; `9qstY` ready 32.3% against 33.1%. It does not help, so
+preemption by those particular lanes is not the cause. Reverted from the runtime; diff kept privately in
+`scratch/pv/m120-avoid-rejected.patch`.
+
+## Missing edge and the smallest next test
+
+Which threads hold CPUs 2-5 while `9qstY` is ready is unknown (no context-switch trace). Smallest test: an elevated
+context-switch trace (WPR) of 2 s in the 4-12 s window, OFF and ON, naming the running thread on CPUs 2-5 at each ready interval.
+If it is the NORMAL-priority lanes as a group, the fitting model is that guest SPUs are separate processors, so **all**
+free lanes should stay off the guest CPUs in both OFF and ON. The existing `PS3_HOST_AVOID_PPU` is meant to do this but the lane
+pinning code resets the mask for free lanes, so it does not now. That is scheduler-wide and needs its own decision.
+Limiting the burst to one extra lane is the cheaper alternative, at the cost of part of the FPS effect.
+
+Source identity: runtime `c2c6b2fe` (`spurs_w6_reentry.h` `b53942e5`, `cellSpurs.c` `0d6c3f66`), tracked patch `4ee764f7`. Fresh apply of the patch
+on 5244db9 equals that tree after CRLF normalisation (664 files differ by line ending only). Recorder builds: `D:\pt5-clk4\gt5.exe`
+`9f4758a7` (m121; contains the removed placement code, off), `clk3` `fc2bea84` (m120), `clk2` `5394b2a0` (m119), `clk` `e01250d8`
+(m117). Raw: `scratch/pv/m117-*` to `m121-*`.
+
 # W6 re-entry prototype: result (2026-12-01)
 
 `GT5P_W6_REENTER=1` (**default OFF**, unset or any other value keeps the old scheduler; 01.04 only).
