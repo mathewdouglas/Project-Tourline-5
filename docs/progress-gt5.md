@@ -12,6 +12,13 @@ This log records measurements for the retail US disc build of Gran Turismo 5,
 separately from both GT5 Prologue targets. The working branch is `gt5`.
 Machine-specific dump and RPCS3 paths are in the ignored `AGENTS.local.md`.
 
+## Native W6 Milestone 4, second step: shadow cascades, offline (`perf/v0.3.5-draw-prep`, 2026-12-02)
+
+The context's matrix cache and register-binding words are decoded, and the complete depth pass (opaque draws, long node
+programs) is exact on 10 of 42 fixtures (3 before). 34 of 34 planted faults rejected, runtime adapter 10/10 on all ten, 0 wrong. `res_03`
+whole pass 79 -> 20 us median (PGO). Four earlier errors were found and fixed. Offline only, no coverage or FPS claim, live
+contracts unchanged. See the contract document.
+
 ## Native W6 Milestone 4: first real track pass, offline (`perf/v0.3.5-draw-prep`, 2026-12-02)
 
 A second pass shape (node-list depth pass, flags `0x0453`) is exact on two captured track fixtures

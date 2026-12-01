@@ -144,6 +144,89 @@ The saved `--w4-decomp` implementation chooses the latest preceding positive rea
 
 ---
 
+## Milestone 4, second step: the shadow cascades' complete depth pass, offline (2026-12-02)
+
+The six depth passes behind `39A88 = 1FF31FB2` (`trk_06`/`07`/`21`/`22`, `res_03`/`04`) are now exact, and so is
+`res_02`. **Eligible fixtures: 3 of 42 before, 10 of 42 now** (nine node-list depth passes and job 5). Still offline:
+not in the build, no switch, never run live. The numbers in the first step's section below are that step's.
+
+### Matrix state, decoded
+
+The context at LS `0x38880` (the body's `0x1E3E0`, `0x22C10`, `0x229A0`, `0x1C618`, `0x1C730`):
+
+| Word | Meaning in this pass |
+|---|---|
+| `39A48`, `39A58` | tops of the model and projection stacks: the product's only sources |
+| `39A8C` bit 4 | the product cached at `39400` is out of date. Set: computed from the sources, stored, bit cleared. Clear: **the cache is used as it is**, whatever the sources hold. The other low bits are other products, the high half the inverses |
+| `39A88` high half | changes not yet merged. Merged into both halves of `39B00`/`39B04` and cleared at the next register update |
+| `39A88` low half (`39A8A`) | generation counters of fragment-program matrices (`0x1C530`, counters from `39AAC`). Only reached by a program with such constants. **This is where 1FF3 and 1FB2 differ, and this pass never reads or writes it** |
+| `39B08` | active vertex registers, bit n = register n |
+| `39B0C` + n, `39B2C` + n | what register n is bound to (4 = the product), and what was last sent (`FF` = nothing) |
+| `39B04` bit 4 | the product changed since it was last sent |
+| `38010` | context groups to send: 1 registers, 2 viewport, 4 scissor, 8 multisampling, `10` surface, `20` a counter |
+
+Register 0 is sent when the product's dirty bit is set or the last sent kind is not 4; a new binding forces it. A clean
+binding with a clean dirty bit sends nothing. `39A90..39ABC`, `39B0D..39B2B`, `39B2D..39B4F` and the other cached
+matrices are not read. Another active register declines. The native pass writes the same post-update state, and the
+test compares it (`38010`, `39400`, `39A80..`, `39B00..39B8F`).
+
+### What else the cascades needed
+
+The matrix word was only the first guard. Each of these was read from the disassembly, then tested:
+
+- **Longer node programs.** The 512-byte window and its two refills, reading only what control flow reaches. Draw opcode `3B`.
+- **Opaque submeshes** (material bit 15). No texture or state record; the program pair comes from a table (`39BE0`)
+  through the lock-line cache (an ordered effect on a miss), drops all register bindings and forces the state record
+  and shader pass again at the next alpha-tested draw. Only `res_03` draws any.
+- Programs the context already holds (`3885C`, `38860`, byte `38868`), vertex formats with other attribute counts,
+  submesh flags `4000`/`1000`, submesh level of detail.
+
+### Corrections this step found
+
+- **Milestone 3 (line cache):** a refilled way keeps its number; the old code cleared it. Wrong as soon as two lines share a set.
+- **Milestones 2 to 4 (surface formats 11 and 12):** the alpha reference is sent as a half float. Now declined in both shapes.
+- **First step:** reads after a node's last draw (culled submeshes, window refills), and the shader pass being forgotten at a node
+  or a taken select, move the MFC tag seen by a later lock-line command. Also programs already held by the context.
+
+### Evidence
+
+Per fixture (nine depth passes, raw counts; all sets wrong 0, `scripts/test/native_w6.py`): whole operation identical, 13 to 23 ordered
+events with tags, live-outs and manager hand-off; product cache stale and clean against different sources, each source alone
+(`trk_05` 357 exact, 43 not parity); register binding and groups (1,152 combinations, 850 to 1,148 exact, the rest not parity);
+bytes decoded as unread randomised; NaN, infinity, signed zero, denormals (`trk_05` 583 exact, payloads included); node programs written
+from scratch 1,200; programs the context holds 128; draw kinds mixed, table across lines (`res_03`) 600; table changed under
+the job 16 input changed. Live-outs: each of the 423 to 499 quadwords the lifted pass wrote outside the compared ranges was
+changed at its return; none matters later. Planted faults 34 of 34 rejected (stale cache used, clean cache recomputed, wrong
+half, wrong source, bit not cleared, whole word cleared, pending dropped and others). Byte sample, 1 in 11 of `res_03` and `trk_06`: 18,424
+exact, 1,365 declined, 18 reference failures (4 crash in the lifted init, 13 read records the capture lacks, 1 both sides).
+Runtime adapter 10 of 10 on all ten fixtures. **Not parity, and not counted:** runs whose reference reads records that were not captured
+(up to 617 in one set), input-changed errors, declines.
+
+### Cost, offline
+
+`res_03` (36 draws, the largest), 1,000 runs each, recognition, planning, adapter and every command inside, three runs: release
+flags 86.4, 86.4, 86.0 us lifted against 19.9, 19.9, 19.8 native (0.23); PGO 79.1, 78.8, 78.9 against 19.9, 19.7, 19.6 (0.25). 552 guest
+reads (30,842 bytes) against 618 in the lifted job. One warm fixture, nothing else running on the lanes: no FPS figure.
+
+### Remaining blockers, by structure
+
+| Rank | Fixtures | What is missing |
+|---|---|---|
+| 1 | `0453` with `38010 = 1`, 6 (`trk_00`/`01`/`15`/`16`/`30`/`31`) | header `+24` (level of detail 0), `+74` and `+A4` set: further records after the list one, and other models' passes in them; up to 10 fragment programs and 11 secondary lists |
+| 2 | `0412`, 3 (`trk_04`/`19`, `res_01`) | header mode 0 (the body's other state and selection path), 3 shader passes and states, 3 secondary constant lists; smallest of the rest (260 to 270 reads) |
+| 3 | `0411` without further records, 2 (`trk_03`/`18`) | the same mode with material constants: 47 shader passes, 10 states, 23 fragment programs |
+| 4 | `0411` with further records, 15 | as 3 plus 16-bit lists, chained records and other models; `trk_08`..`13` are small, `trk_02`/`w5_03` very large |
+| 5 | `0413`, 3 (`trk_14`/`29`, `w5_02`) | as 1, 31 to 50 states, up to 468 lock-line gets |
+| 6 | `0011`, `0050`, 3 | not studied |
+
+Nothing here recovers the 96.3% of Milestone 3: that is the body time of every declined job.
+
+### Not established
+
+Unchanged and blocking for anything live: live input order, interrupts and list stalls during the pass, recovery after effects, real
+concurrent SPUs, `ea_readable`. Model records are read once; changing one under the job differed in 0 to 13 runs per fixture
+(information only). Fixture parity proves no ownership or immutability. The live share of this shape is unmeasured.
+
 ## Milestone 4: first real track pass, offline (2026-12-02)
 
 `src/gt5p_native_w6.cpp` now recognises a second pass shape of the same pass function: the **node-list depth
@@ -218,8 +301,7 @@ whole lifted job. One warm fixture: not an FPS figure, and no live coverage is c
 2. Model records are read once. A record changed under the job gave a different result in 7 of 36 runs (reported as
    information). Nodes the body would have skipped for the `0x2000` bit are read anyway, and an unreadable one declines.
 3. Live share of this shape is unmeasured. It needs `w6_cov` on a route, which needs review first.
-4. Next bounded step, if wanted: the six `39A88 = 1FF31FB2` passes (`trk_06`/`07`/`21`/`22`, `res_03`/`04`), by working out what
-   that word's bits select in the matrix update (`0x22C10`/`0x229A0`), not by accepting the value.
+4. The six `39A88 = 1FF31FB2` passes: done, see the second step above.
 
 ## Milestone 3: integration candidate, offline (2026-12-01)
 

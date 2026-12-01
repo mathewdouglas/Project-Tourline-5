@@ -49,6 +49,7 @@ struct JobHooks {
     void (*tick)(void*);                                        /* before each command with an effect */
     void (*log)(void*, int kind, uint32_t ea, uint32_t tag, uint32_t size, const uint8_t* data, int ok);
     int  (*pass)(void*, uint8_t* ls, uint32_t pass_ea, uint32_t model_ls, uint32_t* tag); /* 0 not taken, 1 done, 2 stop */
+    void (*leave)(void*, uint8_t* ls);                          /* at the lifted pass's return, after it was recorded */
 };
 struct JobResult {
     int done, pass_rc;
@@ -239,6 +240,8 @@ struct Run {
     W6PassEntry entry{};
     JobResult res{};
     size_t events_at_pass = 0, events_after_pass = 0;
+    uint32_t poison = 0;                       /* a quadword changed at the lifted pass's return */
+    std::vector<uint8_t> entry_ls;
 };
 
 struct Reader : W6GuestMem {
@@ -270,10 +273,15 @@ static void h_log(void* u, int kind, uint32_t ea, uint32_t tag, uint32_t size, c
     if (data) e.data.assign(data, data + size);
     ((Run*)u)->ev.push_back(std::move(e));
 }
+static void h_leave(void* u, uint8_t* ls) {
+    Run* r = (Run*)u;
+    if (r->poison) for (uint32_t i = 0; i < 16; ++i) ls[r->poison + i] ^= 0x5A;
+}
 static int h_pass(void* u, uint8_t* ls, uint32_t pass_ea, uint32_t model_ls, uint32_t* tag) {
     Run* r = (Run*)u;
     r->entry = W6PassEntry{pass_ea, model_ls, *tag};
     r->events_at_pass = r->ev.size();
+    r->entry_ls.assign(ls, ls + 262144);
     if (!r->use_native) return 0;
     W6PassEntry en{pass_ea, model_ls, *tag};
     Reader rd(r->mem);
@@ -326,7 +334,7 @@ static void execute(const Job& j, bool native, Run& r) {
     r.use_native = native;
     r.rc = W6Status::kDeclinedNotMdl3;
     r.st = W6CompileStats{};
-    JobHooks h{&r, h_rd, h_wr, h_tick, h_log, h_pass};
+    JobHooks h{&r, h_rd, h_wr, h_tick, h_log, h_pass, h_leave};
     ref_run_job(j.ls.data(), j.fx.init_gpr.data(), j.fx.hdr.init_image_id, j.fx.hdr.init_int_enable,
                 j.fx.hdr.init_event_mask, &h, &r.res);
 }
@@ -359,6 +367,19 @@ static const Span kLiveOut[] = {
     {0x27378, 0x27388}, {0x273A0, 0x273B0}, {0x38000, 0x3800C}, {0x39BC0, 0x39C30}, {0x39C80, 0x3A000},
     {0x3AE00, 0x3BE00}, {0x3F8D0, 0x3F9B0},
 };
+/* What the list pass's matrix update leaves behind (not read again by the job; see the live-out test). */
+static const Span kMatrixState[] = { {0x38010, 0x38014}, {0x39400, 0x39440}, {0x39A80, 0x39AC0}, {0x39B00, 0x39B90} };
+static bool same_matrix_state(const Run& r, const Run& n, std::string& why) {
+    char t[160];
+    for (const auto& sp : kMatrixState)
+        for (uint32_t a = sp.lo; a < sp.hi; ++a)
+            if (r.res.exit_ls[a] != n.res.exit_ls[a]) {
+                std::snprintf(t, sizeof t, "exit matrix state %05X: ref %02X native %02X", a, r.res.exit_ls[a], n.res.exit_ls[a]);
+                why = t;
+                return false;
+            }
+    return true;
+}
 static bool same_handoff(const Run& r, const Run& n, std::string& why) {
     char t[160];
     for (const auto& sp : kLiveOut)
@@ -418,6 +439,8 @@ static int check(const Job& j, std::string& why, W6CompileStats* out = nullptr, 
     if (!nat.res.done) { why = std::string("native run did not finish: ") + gt5p_native_w6_status_str(nat.rc); return kWrong; }
     if (!same_events(ref, nat, (size_t)-1, why) || !same_handoff(ref, nat, why)) return kWrong;
     if (nat.rc != W6Status::kOk) { why = gt5p_native_w6_status_str(nat.rc); return kDeclined; }
+    uint8_t fl[2];
+    if (nat.mem.read(nat.entry.pass_ea + 0xA0u, fl, 2) && fl[0] == 0x04 && fl[1] == 0x53 && !same_matrix_state(ref, nat, why)) return kWrong;
     return kExact;
 }
 
@@ -490,8 +513,127 @@ static std::vector<uint32_t> reads_at(const Job& j, uint32_t lsa, uint32_t size)
         if (o.h.cmd == 0x40u && o.h.lsa == lsa && o.h.size == size && std::find(v.begin(), v.end(), o.h.ea) == v.end()) v.push_back(o.h.ea);
     return v;
 }
-static bool run_list_suite(const Job& base, uint32_t ph, uint32_t n_ord, uint32_t alloc) {
+static bool run_matrix_suite(const Job& base) {
+    /* The product cache (0x39400, stale bit 0x39A8C.4) and the register binding (0x39A88, 0x39B00..0x39B2C, 0x38010).
+     * The cache never equals the product of the sources here, so using either for the other is visible. */
     bool ok = true;
+    Job j = base;
+    std::string why;
+    char tag[96];
+    auto pf = [&](uint32_t at, float f) { uint32_t u; std::memcpy(&u, &f, 4); put_be32(j.ls.data() + at, u); };
+    auto gf = [&](uint32_t at) { uint32_t u = base.ls.empty() ? 0 : be32(base.ls.data() + at); float f; std::memcpy(&f, &u, 4); return f; };
+    float prod[16];
+    for (int r = 0; r < 4; ++r)
+        for (int c = 0; c < 4; ++c) {
+            float v = 0;
+            for (int k = 0; k < 4; ++k) v += gf(0x388C0 + (r * 4 + k) * 4) * gf(0x390C0 + (k * 4 + c) * 4);
+            prod[r * 4 + c] = v;
+        }
+    /* a usable cache that is not the product: scaled, or jittered, so culling still keeps captured nodes */
+    auto cache = [&](int mode) {
+        for (int i = 0; i < 16; ++i)
+            pf(0x39400 + i * 4, mode == 0 ? prod[i] * 1.001f : mode == 1 ? prod[i] * (1.0f + rndf(-0.02f, 0.02f)) : mode == 2 ? rndf(-30, 30) : prod[i] * -1.0f);
+    };
+    auto put8 = [&](uint32_t at, uint8_t v) { j.ls[at] = v; };
+    auto stale = [&](bool on) { put_be32(j.ls.data() + 0x39A8C, (j.l32(0x39A8C) & ~0x10u) | (on ? 0x10u : 0u)); };
+    {
+        Tally t; uint32_t drawn[2] = {};
+        for (int it = 0; it < 400; ++it) {
+            j = base;
+            cache(it % 4); stale(it & 1);
+            if (it & 8) for (int i = 0; i < 16; ++i) pf(0x388C0 + i * 4, gf(0x388C0 + i * 4) * (1.0f + rndf(-0.02f, 0.02f)));  /* each source alone */
+            if (it & 16) for (int i = 0; i < 16; ++i) pf(0x390C0 + i * 4, gf(0x390C0 + i * 4) * (1.0f + rndf(-0.02f, 0.02f)));
+            W6CompileStats ms{};
+            std::snprintf(tag, sizeof tag, "cache mode %d stale %d", it % 4, it & 1);
+            note(t, check(j, why, &ms), tag, why);
+            drawn[it & 1] += ms.instances_drawn;
+        }
+        std::printf("    submeshes drawn from the cache %u, from the sources %u\n", drawn[0], drawn[1]);
+        ok &= report("product cache: stale and clean, against different sources", t, 150) && drawn[0] > 100 && drawn[1] > 100;
+    }
+    {   /* Every combination of what decides the register update, and every set of context groups. */
+        Tally t;
+        for (uint32_t m = 0; m < 1024; ++m) {
+            j = base;
+            cache(1); stale(m & 1);
+            put_be32(j.ls.data() + 0x39A88, (j.l32(0x39A88) & 0x0000FFFFu) | ((m & 2) ? 0x00100000u : 0xA5E20000u & ~0x00100000u));
+            put_be32(j.ls.data() + 0x39B04, (m & 4) ? 0xFFFFFFFFu : 0xFFFFFFEFu);
+            put_be32(j.ls.data() + 0x39B00, rnd());
+            put_be32(j.ls.data() + 0x39B08, (m & 8) ? 1u : 0u);
+            put8(0x39B0C, (m & 16) ? 4 : 9);
+            put8(0x39B2C, (m & 32) ? 4 : (m & 64) ? 0xFF : 9);
+            put_be32(j.ls.data() + 0x38010, (m & 128) ? 0x3Fu : (m & 256) ? 0u : (m & 512) ? 1u : 0x3Eu);
+            std::snprintf(tag, sizeof tag, "binding state %03X", m);
+            note(t, check(j, why), tag, why);
+        }
+        for (uint32_t g = 0; g < 64; ++g)
+            for (uint32_t clean = 0; clean < 2; ++clean) {
+                j = base; put_be32(j.ls.data() + 0x38010, g);
+                if (clean) { put_be32(j.ls.data() + 0x39B08, 1); put8(0x39B0C, 4); put8(0x39B2C, 4); put_be32(j.ls.data() + 0x39B04, 0); put_be32(j.ls.data() + 0x39A88, 0x1FB2); }
+                std::snprintf(tag, sizeof tag, "groups %02X clean %u", g, clean);
+                note(t, check(j, why), tag, why);
+            }
+        ok &= report("register binding and context groups", t, 800);
+    }
+    {   /* Bytes the decode says do not matter, and other registers active (must decline). */
+        Tally t, u;
+        for (int it = 0; it < 300; ++it) {
+            j = base; cache(1); stale(it & 1);
+            put_be32(j.ls.data() + 0x39A88, (j.l32(0x39A88) & 0xFFFF0000u) | (rnd() & 0xFFFFu));
+            put_be32(j.ls.data() + 0x39A8C, (rnd() & ~0x10u) | ((it & 1) ? 0x10u : 0u));
+            for (uint32_t a = 0x39A90; a < 0x39AC0; a += 4) put_be32(j.ls.data() + a, rnd());
+            for (uint32_t a = 0x39B0D; a < 0x39B2C; ++a) put8(a, uint8_t(rnd()));
+            for (uint32_t a = 0x39B2D; a < 0x39B90; ++a) put8(a, uint8_t(rnd()));
+            for (uint32_t a = 0x39440; a < 0x39A40; a += 4) put_be32(j.ls.data() + a, rnd()); /* the other cached matrices */
+            note(t, check(j, why), "don't-care bytes", why);
+            j = base; put_be32(j.ls.data() + 0x39B08, 1u | (2u << (rnd() % 31u)));
+            u.n[check(j, why)]++;
+        }
+        ok &= report("state the pass does not read", t, 200);
+        ok &= report("another active register declines", u, 0) && u.n[kDeclined] == 300;
+    }
+    {   /* Special values, in the sources and in the cache. Everything the comparison covers, NaN payloads included. */
+        static const uint32_t sp[] = {0x7FC00000u, 0xFFC00000u, 0x7F812345u, 0x7FFFFFFFu, 0x7F800000u, 0xFF800000u, 0x80000000u, 0x00000000u,
+                                      0x00000001u, 0x807FFFFFu, 0x00800000u, 0x7F7FFFFFu, 0xFF7FFFFFu};
+        Tally t;
+        for (int it = 0; it < 1200; ++it) {
+            j = base;
+            const bool s = (it & 1) != 0;
+            cache(1); stale(s);
+            for (int k = 0, n = 1 + it % 4; k < n; ++k) {
+                const uint32_t at = s ? ((rnd() & 1) ? 0x388C0u : 0x390C0u) : 0x39400u;
+                put_be32(j.ls.data() + at + (rnd() & 15u) * 4u, sp[rnd() % (sizeof sp / 4)]);
+            }
+            std::snprintf(tag, sizeof tag, "special values %d stale %d", it, s);
+            note(t, check(j, why), tag, why);
+        }
+        ok &= report("NaN, infinity, signed zero, denormal and largest values", t, 300);
+    }
+    {   /* Live-outs: change each quadword the lifted pass wrote and this comparison does not cover, at its return. */
+        static Run a, b;
+        a.poison = b.poison = 0;
+        execute(base, false, a);
+        uint32_t tried = 0, live = 0;
+        for (uint32_t q = 0; q < 262144; q += 16) {
+            bool covered = q >= 0x80 && q < 0x100;
+            for (const auto& s : kLiveOut) covered |= q + 16 > s.lo && q < s.hi;
+            if (covered || !std::memcmp(a.entry_ls.data() + q, a.res.exit_ls + q, 16)) continue;
+            b.poison = q;
+            execute(base, false, b);
+            std::string w;
+            tried++;
+            /* the poisoned words themselves are inside the recorded exit only for later runs */
+            if (!b.res.done || !same_events(a, b, (size_t)-1, w) || !same_handoff(a, b, w)) { live++; if (live <= 5) std::printf("    LIVE-OUT %05X: %s\n", q, w.c_str()); }
+        }
+        b.poison = 0;
+        std::printf("[%s] live-outs: %u quadwords the pass wrote outside the compared ranges, %u matter later\n", live ? "FAIL" : "PASS", tried, live);
+        ok &= live == 0 && tried > 50;
+    }
+    return ok;
+}
+
+static bool run_list_suite(const Job& base, uint32_t ph, uint32_t n_ord, uint32_t alloc) {
+    bool ok = run_matrix_suite(base);
     Job j = base, b2 = base;
     std::string why;
     char tag[96];
@@ -501,6 +643,7 @@ static bool run_list_suite(const Job& base, uint32_t ph, uint32_t n_ord, uint32_
     const auto states = reads_at(b2, 0x2B2A0u, 160), passes = reads_at(b2, 0x2B260u, 48);
     const uint32_t mat_tab = be32(base.ls.data() + 0x2C400 + 0xEC);
     auto mat_of = [&](uint32_t sub) { return mat_tab + (b2.rd32(sub + 4) >> 16) * 52u; };
+    std::vector<uint32_t> drawing; /* list entries whose node draws */
     std::printf("    list of %u nodes, %zu submeshes read, %zu state records\n", lp.count, subs.size(), states.size());
     {
         Tally t;
@@ -515,13 +658,30 @@ static bool run_list_suite(const Job& base, uint32_t ph, uint32_t n_ord, uint32_
         }
         /* one node, then an entry that only reads its index: the last flush may be the node's */
         for (uint32_t i = 0; i < lp.count; ++i)
-            for (int k = 0; k < 24; ++k) {
+            for (int k = 0; k < 48; ++k) {
                 j = base;
-                j.wr32(lp.list, b2.rd32(lp.list + i * 4)); j.wr32(lp.list + 4, 0xFFFFFFFFu); j.wr32(lp.rec + 0x50, 2);
-                for (uint32_t s : subs) j.wr32(s + 0x14, 1u + rnd() % 30000u);
+                const uint32_t times = 1u + rnd() % 8u;
+                for (uint32_t r = 0; r < times; ++r) j.wr32(lp.list + r * 4, b2.rd32(lp.list + i * 4));
+                j.wr32(lp.list + times * 4, 0xFFFFFFFFu); j.wr32(lp.rec + 0x50, times + (k & 1));
+                for (uint32_t s : subs) j.wr32(s + 0x14, 1u + rnd() % ((k & 2) ? 30000u : 3000u));
+                if (k & 4) { const uint32_t cnt = j.rd32(alloc + 0x48); if (cnt) j.wr32(alloc + 0x54 + (cnt - 1) * 8, 0x100u + (rnd() % 0x100u) * 16u); }
                 note(t, check(j, why), "node then out-of-range entry", why);
             }
-        ok &= report("node list", t, 1500);
+        /* the same, over every slab size: a flush or chain at each point of the last draw */
+        for (uint32_t i = 0; i < lp.count; ++i) {
+            Job one = base;
+            one.wr32(lp.list, b2.rd32(lp.list + i * 4)); one.wr32(lp.list + 4, 0xFFFFFFFFu); one.wr32(lp.rec + 0x50, 2);
+            W6CompileStats ms{};
+            note(t, check(one, why, &ms), "node then out-of-range entry", why);
+            const uint32_t cnt = one.rd32(alloc + 0x48);
+            if (!ms.instances_drawn || !cnt) continue;
+            drawing.push_back(i);
+            for (uint32_t sz = 48; sz <= 0x900; sz += 16) {
+                j = one; j.wr32(alloc + 0x54 + (cnt - 1) * 8, sz);
+                note(t, check(j, why), "node then out-of-range entry, slab", why);
+            }
+        }
+        ok &= report("node list", t, 3000);
     }
     {
         Tally t; uint32_t drawn = 0, culled = 0;
@@ -594,7 +754,14 @@ static bool run_list_suite(const Job& base, uint32_t ph, uint32_t n_ord, uint32_
             }
             note(t, check(j, why), "textures and vertex formats", why);
         }
-        ok &= report("texture records, sharing, vertex formats", t, 150);
+        for (uint32_t q : subs) { /* byte 9 of each drawn texture record */
+            const uint32_t m = mat_of(q), rec = be32(base.ls.data() + 0x2C400 + 0xF8) + (b2.rd32(m + 0x10) >> 16) * 68u;
+            uint8_t probe, z = 0;
+            if (!b2.mem.read(m + 0x10, &probe, 1) || !b2.mem.read(rec + 9, &probe, 1) || b2.rd32(rec) != 0x00201A00u) continue;
+            j = base; j.mem.write_region(rec + 9, &z, 1);
+            note(t, check(j, why), "default texture", why);
+        }
+        ok &= report("texture records, sharing, vertex formats", t, 100);
     }
     {
         Tally t;
@@ -609,6 +776,91 @@ static bool run_list_suite(const Job& base, uint32_t ph, uint32_t n_ord, uint32_
             note(t, check(j, why), "surface and viewport", why);
         }
         ok &= report("surface, viewport and scissor", t, 100);
+    }
+    {   /* Submesh flags the pass does not consult, and the level of detail. */
+        Tally t;
+        for (int it = 0; it < 200; ++it) {
+            j = base;
+            for (uint32_t q : subs) {
+                const uint16_t f = uint16_t((b2.rd32(q) >> 16) & ~0x5000u) | uint16_t((rnd() & 5u) << 12);
+                uint8_t b[2] = {uint8_t(f >> 8), uint8_t(f)}, l = uint8_t(rnd() % 3u);
+                j.mem.write_region(q, b, 2);
+                if (it & 1) j.mem.write_region(q + 6, &l, 1);
+            }
+            note(t, check(j, why), "submesh flags", why);
+        }
+        ok &= report("submesh flags and level of detail", t, 150);
+    }
+    {   /* Vertex format bytes the decode says are not read: +4, +0x14, +0x19..0x1B. */
+        Tally t;
+        for (int it = 0; it < 100; ++it) {
+            j = base;
+            for (uint32_t q : subs) {
+                const uint32_t vf = be32(base.ls.data() + 0x2C400 + 0x40) + (b2.rd32(q) & 0xFFFFu) * 0x78u;
+                uint8_t probe;
+                if (!b2.mem.read(vf, &probe, 1)) continue;
+                for (uint32_t o : {4u, 5u, 6u, 7u, 0x14u, 0x15u, 0x16u, 0x17u, 0x19u, 0x1Au, 0x1Bu})
+                    if (rnd() & 1u) { const uint8_t v = uint8_t(rnd()); j.mem.write_region(vf + o, &v, 1); }
+            }
+            note(t, check(j, why), "vertex format", why);
+        }
+        ok &= report("vertex format bytes not read", t, 90);
+    }
+    {   /* What the context says the command stream and the local store already hold. */
+        Tally t;
+        const uint32_t vps = reads_at(b2, 0x3BE00u, 32).empty() ? 0 : reads_at(b2, 0x3BE00u, 32)[0], fps = reads_at(b2, 0x3C600u, 32).empty() ? 0 : reads_at(b2, 0x3C600u, 32)[0];
+        for (uint32_t m = 0; m < 128; ++m) {
+            j = base;
+            uint8_t* l = j.ls.data();
+            if (m & 1) put_be32(l + 0x3885C, vps);
+            if (m & 2) put_be32(l + 0x38860, b2.rd32(fps + 12));
+            l[0x38868] = (m & 4) ? uint8_t(1 + rnd() % 255u) : 0;
+            put_be32(l + 0x38864, (m & 8) ? rnd() : 0);
+            if (m & 16) put_be32(l + 0x39C14, vps);
+            if (m & 32) put_be32(l + 0x39C18, fps);
+            if (m & 64) { put_be32(l + 0x39B08, 1); l[0x39B0C] = 4; }
+            note(t, check(j, why), "held programs", why);
+        }
+        ok &= report("programs the context holds", t, 8);
+    }
+    {   /* Alpha-tested and opaque draws in any order (only where the opaque pair was captured). */
+        const uint32_t tab = base.ls.empty() ? 0 : be32(base.ls.data() + 0x39BE0);
+        uint8_t probe[8], rec[32];
+        const bool have = b2.mem.read(tab, probe, 8) && b2.mem.read(be32(probe), rec, 32);
+        if (have) {
+            Tally t; uint32_t drawn = 0;
+            for (int it = 0; it < 600; ++it) {
+                j = base;
+                for (uint32_t q : subs) {
+                    const uint32_t m = mat_of(q);
+                    uint8_t b, all;
+                    if (!b2.mem.read(m + 8, &b, 1)) continue;
+                    const bool alpha_ok = b2.mem.read(m + 0x2F, &all, 1) && b2.rd32(m + 8) == 0x40010001u; /* its records were captured */
+                    const uint32_t pick = rnd() % 4u;
+                    b = uint8_t((alpha_ok && pick < 2 ? 0x40u : 0x80u | ((rnd() & 1u) << 6)) | (b & 0x3Fu));
+                    if (it % 3) j.mem.write_region(m + 8, &b, 1);
+                    if (it & 1) j.wr32(q + 0x14, 1u + rnd() % 3000u);
+                }
+                if (it & 4) for (uint32_t i = 0; i < lp.count; ++i) j.wr32(lp.list + i * 4, b2.rd32(lp.list + (rnd() % lp.count) * 4));
+                if (it & 8) { put_be32(j.ls.data() + 0x39B08, rnd() & 1u); j.ls[0x39B0C] = (rnd() & 1u) ? 4 : 9; }
+                if (it % 2) { /* the table anywhere, also across two lines */
+                    uint8_t z[256] = {};
+                    const uint32_t at = 0x61000000u + (rnd() % 64u) * 0x100u, o = (it & 2) ? 0x7Cu : (rnd() % 62u) * 4u;
+                    std::memcpy(z + o, probe, 8);
+                    j.mem.write_region(at, z, sizeof z);
+                    put_be32(j.ls.data() + 0x39BE0, at + o);
+                }
+                W6CompileStats ms{};
+                note(t, check(j, why, &ms), "draw kinds", why);
+                drawn += ms.instances_drawn;
+            }
+            std::printf("    submeshes drawn %u\n", drawn);
+            ok &= report("alpha-tested and opaque draws mixed", t, 400);
+            Tally u;
+            for (uint32_t at = 1; at < n_ord; ++at)
+                for (uint32_t o : {0u, 4u}) { j = base; j.write_at(at, tab + o, b2.rd32(tab + o) + 0x10u); note(u, check(j, why), "program table changed", why); }
+            ok &= report("opaque program table changed under the job", u, 4) && u.n[kInputChanged] >= 2;
+        } else std::printf("    opaque program pair not captured here\n");
     }
     {
         Tally t;
@@ -653,19 +905,19 @@ static bool run_list_suite(const Job& base, uint32_t ph, uint32_t n_ord, uint32_
          * forward jumps, draws of the captured submeshes, up to the fetch buffer's size. */
         Tally t; uint32_t drawn = 0;
         const uint32_t at = 0x60000000u;
-        for (int it = 0; it < 500; ++it) {
+        for (int it = 0; it < 1200; ++it) {
             j = base;
             uint32_t ea = at;
             for (uint32_t nd : nodes) {
                 if (b2.rd32(nd + 0x18) == 0) continue;
                 std::vector<uint8_t> c;
-                const uint32_t want = (it & 1) ? 40u + rnd() % 120u : 380u + rnd() % 130u;
+                const uint32_t want = it % 3 == 0 ? 40u + rnd() % 120u : it % 3 == 1 ? 380u + rnd() % 130u : 600u + rnd() % 900u;
                 auto draw = [&] { const uint32_t k = (subs[rnd() % subs.size()] - be32(base.ls.data() + 0x2C400 + 0x38)) / 48u; c.insert(c.end(), {0x3C, uint8_t(k >> 8), uint8_t(k), 0, 0}); };
                 while (c.size() + 60u < want) {
                     switch (rnd() % 5u) {
                         case 0: { /* 0x09: over some bytes no path decodes */
                             const uint32_t skip = rnd() % 9u; c.push_back(0x09); c.push_back(uint8_t(skip)); for (uint32_t k = 0; k < skip; ++k) c.push_back(0xEE); break; }
-                        case 1: { const uint32_t skip = rnd() % 9u; c.insert(c.end(), {0x0A, 0, uint8_t(skip)}); for (uint32_t k = 0; k < skip; ++k) c.push_back(0xEE); break; }
+                        case 1: { const uint32_t skip = (rnd() & 3u) ? rnd() % 9u : rnd() % 400u; c.insert(c.end(), {0x0A, uint8_t(skip >> 8), uint8_t(skip)}); for (uint32_t k = 0; k < skip; ++k) c.push_back(0xEE); break; }
                         case 2: { /* select: each entry lands on its own number of draws, the fall-through on all */
                             const uint32_t n = rnd() % 5u, key = 10000u + rnd() % 3u;
                             c.insert(c.end(), {0x05, uint8_t(key >> 8), uint8_t(key), uint8_t(n)});
@@ -683,10 +935,15 @@ static bool run_list_suite(const Job& base, uint32_t ph, uint32_t n_ord, uint32_
                 }
                 c.push_back(0);
                 const uint32_t size = (uint32_t)c.size();
-                c.resize((size + 1023u) & ~511u); /* what the body's own refills may read */
+                c.resize(0x1000u); /* what the body's own refills may read */
                 j.mem.write_region(ea, c.data(), (uint32_t)c.size());
                 j.wr32(nd + 0x18, ea); j.wr32(nd + 0x1C, size);
-                ea += 0x800;
+                ea += 0x1000;
+            }
+            /* every flush and slab boundary: the tag channel depends on what is read between them */
+            if (it & 1) { const uint32_t cnt = j.rd32(alloc + 0x48); if (cnt) j.wr32(alloc + 0x54 + (cnt - 1) * 8, 0x200u + (rnd() % 0x180u) * 16u); for (uint32_t q : subs) j.wr32(q + 0x14, 1u + rnd() % 2000u); }
+            if ((it & 2) && !drawing.empty()) { /* a drawing node, then an entry that only reads its index */
+                j.wr32(lp.list + lp.count * 4 - 8, b2.rd32(lp.list + drawing[rnd() % drawing.size()] * 4)); j.wr32(lp.list + lp.count * 4 - 4, 0xFFFFFFFFu);
             }
             W6CompileStats ms{};
             note(t, check(j, why, &ms), "program", why);
@@ -714,7 +971,7 @@ static int run_suite(int n, char** f) {
         W6CompileStats st{};
         static Run ref;
         const int r = check(j, why, &st, &ref);
-        if (r == kDeclined) { std::printf("[DECLINED] %s: %s (lifted run unchanged)\n", f[i], why.c_str()); continue; }
+        if (r == kDeclined) { std::printf("[DECLINED] %s: %s (lifted run unchanged)\n", f[i], why.c_str()); if (std::getenv("W6_SUITE_ANYWAY")) ok &= run_matrix_suite(j); continue; }
         if (r != kExact) { std::printf("[FAIL] %s: %s\n", f[i], why.c_str()); ok = false; continue; }
         eligible++;
         uint32_t c[256] = {};
@@ -868,6 +1125,11 @@ static int run_suite(int n, char** f) {
                 }
             std::printf("    declined for the overlap itself: %u\n", alias);
             ok &= report("outputs over inputs", t, 0) && alias > (list_pass ? 100u : 500u);
+        }
+        {   /* Surface formats: 11 and 12 turn the alpha reference into a half float. */
+            Tally t;
+            for (uint32_t fmt = 0; fmt < 32; ++fmt) { j = base; put_be32(j.ls.data() + 0x384C0, fmt); std::snprintf(tag, sizeof tag, "surface format %u", fmt); note(t, check(j, why), tag, why); }
+            ok &= report("surface formats", t, 30) && t.n[kDeclined] == 2;
         }
         if (list_pass) { ok &= run_list_suite(base, ph, n_ord, alloc); continue; }
         {   /* Instance chain length. */
@@ -1083,6 +1345,7 @@ typedef struct {
     void (*tick)(void*);
     void (*log)(void*, int, uint32_t, uint32_t, uint32_t, const uint8_t*, int);
     int  (*pass)(void*, uint8_t*, uint32_t, uint32_t, uint32_t*);
+    void (*leave)(void*, uint8_t*);
 } JobHooks;
 typedef struct {
     int done, pass_rc;
@@ -1208,6 +1471,7 @@ void w6_exit_hook(spu_context* ctx) {
     memcpy(s_r->exit_gpr, ctx->gpr, 2048);
     s_r->int_enable = ctx->int_enable; s_r->event_mask = ctx->event_mask; s_r->event_status = ctx->event_status;
     s_r->latch = ctx->mfc_tag; s_r->resv_ea = ctx->resv_ea; s_r->resv_valid = ctx->resv_valid;
+    s_h->leave(s_h->user, ctx->ls);
 }
 
 void ref_init_images(void) {
@@ -1359,11 +1623,26 @@ def main() -> int:
 
 # (what is wrong, text in the native source, replacement): each must be caught by a check of its own kind.
 PLANTED = [
+    ("a jump that is not taken forgets the shader pass", "if (sel < n) select = true;", "select = true;"),
+    ("a select keeps the shader pass", "if (d.select) have_spass = false;", ""),
+    ("reads after the last draw are ignored", "if (node.tail_read) mfc.touch(kAsset);", ""),
+    ("the context's held vertex program is ignored", "if (L.r(0x3885C) == v.hdr_ea) return;", ""),
+    ("the program window keeps 112 bytes", "std::memmove(win, win + 384, 128);", "std::memmove(win, win + 384, 112);"),
+    ("a half-float surface is accepted", "return rd_be32(ls + 0x384C0) - 11u <= 1u;", "(void)ls; return false;"),
+    ("the cached product is used although stale", "list_matrix(ls).stale ? mat4_mul_spu(rd_mat4_be(ls + 0x388C0), rd_mat4_be(ls + 0x390C0)) :", "false ? mat4_mul_spu(rd_mat4_be(ls + 0x388C0), rd_mat4_be(ls + 0x390C0)) :"),
+    ("a clean product is computed again", "list_matrix(ls).stale ? mat4_mul_spu(rd_mat4_be(ls + 0x388C0), rd_mat4_be(ls + 0x390C0)) :", "true ? mat4_mul_spu(rd_mat4_be(ls + 0x388C0), rd_mat4_be(ls + 0x390C0)) :"),
+    ("the wrong dirty half decides", "rd_be32(ls + 0x39A8C) & (1u << ListMatrix::kProduct)", "rd_be16(ls + 0x39A8A) & (1u << ListMatrix::kProduct)"),
+    ("the product takes the view matrix", "mat4_mul_spu(rd_mat4_be(ls + 0x388C0), rd_mat4_be(ls + 0x390C0))", "mat4_mul_spu(rd_mat4_be(ls + 0x39480), rd_mat4_be(ls + 0x390C0))"),
+    ("the stale bit is not cleared", "L.w(0x39A8C, L.r(0x39A8C) & ~(1u << ListMatrix::kProduct));", ""),
+    ("the whole stale word is cleared", "L.w(0x39A8C, L.r(0x39A8C) & ~(1u << ListMatrix::kProduct));", "L.w(0x39A8C, 0);"),
+    ("pending changes are dropped", "const uint32_t both = (mx.pending << 16) | mx.pending,", "const uint32_t both = 0,"),
+    ("a clean register is sent again", "if ((mx.dirty & bit) || mx.sent != ListMatrix::kProduct) {", "if (true) {"),
+    ("a new binding does not force a send", "mx.sent = 0xFFu;\n        mx.groups |= 1u;", "mx.groups |= 1u;"),
     ("a program select takes another entry", "key == 10000u ? 1u : key == 10002u ? 2u : 0u", "key == 10000u ? 1u : key == 10002u ? 1u : 0u"),
     ("a level-of-detail test is off by one", "n[0x11] < 1u || n[0x10] > 1u", "n[0x11] < 1u || n[0x10] > 2u"),
-    ("the matrix product is the other way round", "pl.mvp = mat4_mul_spu(rd_mat4_be(ls + 0x388C0), rd_mat4_be(ls + 0x390C0))", "pl.mvp = mat4_mul_spu(rd_mat4_be(ls + 0x390C0), rd_mat4_be(ls + 0x388C0))"),
-    ("a visibility store is skipped for a bit already set", "if (old_flags & 0x2000u) {\n            stats.instances_culled++;\n            continue;\n        }\n        for (const ListDraw&", "if (old_flags & 0x6000u) {\n            stats.instances_culled++;\n            continue;\n        }\n        for (const ListDraw&"),
-    ("the texture cache ignores a change", "if (d.tex_ea != cur_tex_ea) {", "if (first) {"),
+    ("the matrix product is the other way round", "mat4_mul_spu(rd_mat4_be(ls + 0x388C0), rd_mat4_be(ls + 0x390C0))", "mat4_mul_spu(rd_mat4_be(ls + 0x390C0), rd_mat4_be(ls + 0x388C0))"),
+    ("a visibility store is skipped for a bit already set", "if (old_flags & 0x2000u) {\n            stats.instances_culled++;\n            continue;\n        }\n        have_spass = false;\n        for (const ListDraw&", "if (old_flags & 0x6000u) {\n            stats.instances_culled++;\n            continue;\n        }\n        have_spass = false;\n        for (const ListDraw&"),
+    ("the texture cache ignores a change", "if (d.tex_ea != cur_tex_ea) {", "if (cur_tex_ea == 0) {"),
     ("the vertex format is called every draw", "if (d.vfmt_ea != cur_vfmt_ea) {", "if (true) {"),
     ("a draw reserves one word less", "if (!rsx.reserve((n + 8u) * 4u)) return;", "if (!rsx.reserve((n + 7u) * 4u)) return;"),
     ("a batch boundary is at 255 indices", "const uint32_t n = (idx_count + 255u) >> 8;", "const uint32_t n = (idx_count + 254u) >> 8;"),
@@ -1375,11 +1654,26 @@ PLANTED = [
 ]
 
 
+TAG_FAULTS = {x[0] for x in PLANTED[:3]}
+# Only where the opaque program pair was captured.
+PLANTED_OPAQUE = [
+    ("a refilled cache way loses its number", "(a & 0xFFFFFC00u) | (t[0] & 0x1FEu)", "a & 0xFFFFFC00u"),
+    ("an opaque draw keeps the state record", "have_state = have_spass = false;", "have_spass = false;"),
+    ("an opaque draw keeps the register binding", "mx.active = 0; /* every", "/* every"),
+    ("a change of coverage is not sent", "} else if (d.coverage != depth_coverage) {", "} else if (false) {"),
+    ("an alpha draw does not end the opaque mode", "depth_mode = false;\n            }", "}"),
+    ("the second table word is not looked up", "if (!io.word(pl.depth_tab_ea + 4u, &fp_ea))", "fp_ea = pl.depth_fp.hdr_ea; if (false)"),
+]
+
+
 def planted(clang: str, vcvars: str, inc: str, tdir: pathlib.Path, objs: str, files: list[str], timeout: int) -> int:
     source = NATIVE_W6_CPP.read_text(encoding="utf-8")
     lists = [f for f in files if f in ELIGIBLE_LIST]
     missed = 0
-    for what, old, new in PLANTED:
+    deep = [f for f in lists if f.replace("\\", "/").endswith("w6_fixtures/w6_job_04.bin")]  # most flush boundaries near reads
+    opaque = [f for f in lists if f.replace("\\", "/").endswith("w6_fixtures/w6_job_03.bin")]
+    plan = [(x, (deep or lists)[0] if x[0] in TAG_FAULTS else (deep or lists)[0] if "index read" in x[0] else lists[0]) for x in PLANTED] + [(x, opaque[0]) for x in PLANTED_OPAQUE if opaque]
+    for (what, old, new), target in plan:
         assert source.count(old) == 1, (what, source.count(old))
         (tdir / "planted.cpp").write_text(source.replace(old, new), encoding="utf-8")
         (tdir / "planted.cmd").write_text("\r\n".join([
@@ -1390,11 +1684,11 @@ def planted(clang: str, vcvars: str, inc: str, tdir: pathlib.Path, objs: str, fi
         if b.returncode:
             print("PLANTED BUILD FAILED:", what, b.stderr[-400:])
             return 2
-        r = subprocess.run([str(tdir / "planted.exe"), lists[0]], timeout=timeout, capture_output=True, text=True)
+        r = subprocess.run([str(tdir / "planted.exe"), target], timeout=timeout, capture_output=True, text=True, env={**os.environ, "W6_SUITE_ANYWAY": "1"})
         hit = [x.split("] ")[1].split(":")[0] for x in r.stdout.splitlines() if x.startswith("[FAIL]")]
         missed += not hit
         print(f"    {'caught' if hit else 'MISSED'}: {what}" + (f"  ({', '.join(hit[:3])})" if hit else ""))
-    print(f"[{'PASS' if not missed else 'FAIL'}] planted native faults: {len(PLANTED) - missed} of {len(PLANTED)} caught")
+    print(f"[{'PASS' if not missed else 'FAIL'}] planted native faults: {len(plan) - missed} of {len(plan)} caught")
     return 1 if missed else 0
 
 
