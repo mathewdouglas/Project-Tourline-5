@@ -6,10 +6,19 @@ tags now rejects job 5's first allocator operation (reference 7, native 0).
 The historical M2 output/order matches remain useful; full effect parity,
 live input ownership, runtime tags and manager/IRQ handoff remain open.
 See the reviewed Milestone 2 section in `docs/v035-scene-producer-contract.md`.
+Milestone 3 (below) resolves the tag comparison; live ownership and mid-pass interrupts stay open.
 
 This log records measurements for the retail US disc build of Gran Turismo 5,
 separately from both GT5 Prologue targets. The working branch is `gt5`.
 Machine-specific dump and RPCS3 paths are in the ignored `AGENTS.local.md`.
+
+## 0.3.5 Native Scene-Processing Milestone 3: integration candidate, offline; 1.9% coverage (`perf/v0.3.5-draw-prep`, 2026-12-01)
+
+- The tag mismatch the coordinator found is resolved: lock-line commands ignore the tag, the traced value is the last `MFC_TagID` write, and native now models that latch. All tags are compared; 256 other manager tag masks are exact.
+- Boundary is the pass function `0x5158` (return `0x42FC`); lifted setup, finish and manager stay. `scripts/test/native_w6.py`: job 5's 118 events identical, 0 wrong in every changed-input set and in byte mutation (78,535 exact, 5,780 declined). Runs where the reference stopped are counted apart.
+- `scripts/test/native_w6_runtime.py`: adapter on the real runtime, manager, prefetch and interrupt; 10/10 cases identical. Pass median, lifted to native: 207.9 to 38.8 us (PGO), 205.4 to 29.4 us (PGO + FMA). Offline, one warm fixture.
+- Live, observation only (`scripts/diag/w6_cov.py`, `GT5P_W6_COV`), one Monza second: **48 of 2,487 workload 6 jobs (1.9% of body time) are the supported shape**; 96.3% of the time declines at the model's expression/animation tables. About 0.25 ms a frame if the offline ratio held, so no live substitution is proposed.
+- Raw results: `scratch/pv/m107-*`. Limits and the contracts still open: Milestone 3 in [v035-scene-producer-contract.md](v035-scene-producer-contract.md).
 
 ## 0.3.5 Native Scene-Processing Milestone 2: offline Variant-A operation, strict effect parity (`perf/v0.3.5-draw-prep`, 2026-12-01)
 

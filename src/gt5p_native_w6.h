@@ -1,65 +1,68 @@
 #pragma once
 #include <cstdint>
-#include <functional>
 
 /*
- * Offline-first native Variant-A complete-operation scene compiler for GT5 01.04
- * W6 (b0173BF00): instanced static-mesh MDL3 RSX pass.
+ * Offline native scene compiler for GT5 01.04 W6 (b0173BF00): one pass shape, an
+ * instanced static-mesh MDL3 pass. Not in the build and never run in the game.
  *
- * Design contract (docs/v035-scene-producer-contract.md):
- *   - Pure host C++ semantic implementation: computes RSX commands directly
- *     from typed guest descriptors and camera/instance inputs.
- *   - NO playback of recorded PUTs, NO calls into lifted b0173BF00 functions,
- *     NO generic instruction interpreter.
- *   - Explicit checked guest-memory reader (W6GuestMem): never assumes an
- *     unchecked flat vm_base + ea mapping.
- *   - Explicit external-effect sink (W6EffectSink): preserves ORIGINAL
- *     0x41326000 allocator GETLLAR/PUTLLC calls, visibility atomics, PUT
- *     transfers, MFC_BARRIER, and final 4-byte GCM JUMP in exact order
- *     (no allocator batching or consumer bypass).
- *   - Preflight eligibility runs BEFORE any W6EffectSink call; unsupported
- *     jobs decline cleanly with 0 emitted side effects.
+ * It replaces exactly the body's pass function (LS 0x5158, one caller, returning
+ * to 0x42FC). The lifted init before it (manager tags, first slab, context
+ * relocation) and the lifted finish after it (final flush, tail return, barrier,
+ * jump, tag release, manager hand-off) are kept.
+ *
+ *   - recognize: reads only. Every decision to decline is made here.
+ *   - pass: the same recognition, then the operation in the body's own read,
+ *     emission and effect order, in place on local store. Shared state is
+ *     touched only through the sink (lock-line get/put, DMA put).
+ *   - Instance blocks and matrices are read where the body reads them. Model
+ *     assets are read once, before the first effect.
+ *
+ * docs/v035-scene-producer-contract.md, Milestone 3, has the contract.
  */
 
 enum class W6Status : int {
     kOk = 0,
-    kDeclinedNotMdl3 = 1,
-    kDeclinedNotInstancedPass = 2,
-    kDeclinedUnsupportedState = 3,
-    kDeclinedUnsupportedUniform = 4,
-    kDeclinedUnsupportedDraw = 5,
-    kDeclinedGuestReadFailed = 6,
-    kErrorAllocatorFailed = 7,
-    kErrorEffectSinkFailed = 8,
+    kDeclinedNotMdl3,
+    kDeclinedModelTables,
+    kDeclinedContext,
+    kDeclinedResources,
+    kDeclinedPassHeader,
+    kDeclinedInstanceChain,
+    kDeclinedCamera,
+    kDeclinedNode,
+    kDeclinedSubmesh,
+    kDeclinedMaterial,
+    kDeclinedProgram,
+    kDeclinedGuestReadFailed,
+    kDeclinedAlias,
+    kDeclinedAllocatorRoom,
+    /* After effects: there is no way back to the lifted body from these. */
+    kErrorAllocatorFailed,
+    kErrorInputChanged,
+    kErrorEffectSinkFailed,
 };
 
 const char* gt5p_native_w6_status_str(W6Status st);
 
 struct W6GuestMem {
     virtual ~W6GuestMem() = default;
-    /* Read exactly `size` big-endian guest bytes from `ea` into `dst`.
-     * Returns false if any byte is unmapped or out of bounds. */
+    /* Exactly `size` guest bytes; false if any is unmapped. Takes no reservation. */
     virtual bool read(uint32_t ea, void* dst, uint32_t size) = 0;
 };
 
+/* Local-store addresses, as the MFC takes them. `tag` on the lock-line calls is
+ * the channel's latched value; the command does not use it. */
 struct W6EffectSink {
     virtual ~W6EffectSink() = default;
+    virtual bool getllar(uint32_t lsa, uint32_t ea, uint32_t tag) = 0;
+    virtual int  putllc(uint32_t lsa, uint32_t ea, uint32_t tag) = 0; /* 1 committed, 0 lost, -1 error */
+    virtual bool put(uint32_t lsa, uint32_t ea, uint32_t size, uint32_t tag) = 0;
+};
 
-    /* Atomic 128-byte RMW (GETLLAR -> mutator -> PUTLLC, retried until it commits)
-     * at 128-byte-aligned `ea`. `mutator(line)` may run several times; it returns
-     * true to commit, false to leave the line as read (no PUTLLC, still success).
-     * Returns false only when the line cannot be accessed. */
-    virtual bool atomic_rmw(uint32_t ea, uint32_t tag,
-                            const std::function<bool(uint8_t line[128])>& mutator) = 0;
-
-    /* Execute a read-only 128-byte GETLLAR at `ea` with DMA `tag`. */
-    virtual bool atomic_read_line(uint32_t ea, uint32_t tag, uint8_t out_line[128]) = 0;
-
-    /* Emit a guest-visible MFC PUT of `size` bytes from `data` to `ea` on `tag`. */
-    virtual bool put_bytes(uint32_t ea, uint32_t tag, const void* data, uint32_t size) = 0;
-
-    /* Emit an MFC_BARRIER on `tag`. */
-    virtual bool mfc_barrier(uint32_t tag) = 0;
+struct W6PassEntry {
+    uint32_t pass_ea = 0;  /* r3 at 0x5158 */
+    uint32_t model_ls = 0; /* r4: model header in local store */
+    uint32_t mfc_tag = 0;  /* MFC tag channel, in and out */
 };
 
 struct W6CompileStats {
@@ -74,18 +77,11 @@ struct W6CompileStats {
     uint32_t visibility_atomics = 0;
     uint32_t guest_reads = 0;
     uint32_t guest_read_bytes = 0;
-    uint32_t first_slab_ea = 0;
-    uint32_t jump_patch_ea = 0;
-    uint32_t jump_word = 0;
+    bool     effects_started = false;
     W6Status status = W6Status::kOk;
 };
 
-/*
- * Compile one Variant-A W6 instanced static-mesh MDL3 job from `init_ls`
- * (the 256 KiB SPU Local Store snapshot at wwsjob 0x31B0 body entry) plus
- * checked guest memory `mem`, emitting all guest-visible effects to `sink`.
- */
-W6Status gt5p_native_w6_compile_variant_a(const uint8_t init_ls[262144],
-                                          W6GuestMem& mem,
-                                          W6EffectSink& sink,
-                                          W6CompileStats* out_stats = nullptr);
+W6Status gt5p_native_w6_recognize(const uint8_t* ls, const W6PassEntry& entry, W6GuestMem& mem,
+                                  W6CompileStats* out = nullptr);
+W6Status gt5p_native_w6_pass(uint8_t* ls, W6PassEntry& entry, W6GuestMem& mem, W6EffectSink& sink,
+                             W6CompileStats* out = nullptr);

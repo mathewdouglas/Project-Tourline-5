@@ -144,6 +144,134 @@ The saved `--w4-decomp` implementation chooses the latest preceding positive rea
 
 ---
 
+## Milestone 3: integration candidate, offline (2026-12-01)
+
+Supersedes the M2 parity wording. Nothing here is in the build, has a switch or has run natively in the game.
+
+### Boundary
+
+The native operation is the pass function at local store `0x5158`, not the whole body. It has one caller
+(`0x42F8`) and returns to `0x42FC`. The lifted body still does its setup before it (manager tags, first slab,
+context and model-header relocation) and its finish after it (last flush, tail return to the allocator,
+barrier, 4-byte jump, tag release); the real manager keeps job start, interrupts, next-job prefetch and
+completion.
+
+- In: r3 pass header EA, r4 model header in local store, the MFC tag latch, and the local store the lifted
+  setup left.
+- Out, found by poisoning each local-store word at the return: `0x27378`-`88`, `0x273A0`-`B0`, `0x38000`-`0C`
+  (command buffer), `0x39BC0`-`0x39C30` (stream record, tags, masks), `0x39C80`-`0x3A000` (IO-table cache),
+  `0x3AE00`-`0x3BE00` (stream buffers), stack `0x3F8D0`-`0x3F9B0`; r1 and r80-r127; tag latch, atomic status,
+  reservation, events. The live set was found on one fixture. The tests compare exactly these at `0x42FC`,
+  then the manager's state at body end.
+
+### Tags
+
+Lock-line commands ignore the tag: the runtime's GETLLAR/PUTLLC path never reads it, and the value a trace
+shows is whatever `MFC_TagID` was last written. Job 5's 7 is the latch on entry. Native now models that latch,
+and every command's tag is compared. Transfer tags come from the manager's allocator (`wwsjob 0x2880`, highest
+free bit of the mask at `0x1290`) through the words the lifted setup stored; none is a constant in the native
+code except the body's own asset tag 8. 256 other allocator masks are exact.
+
+### Ownership
+
+| Class | Read by native | Reason |
+|---|---|---|
+| Allocator, jump and IO-table lines, node visibility | at the body's own point, by GETLLAR/PUTLLC with retry | shared, written by other SPUs |
+| Instance blocks and instance matrices | at the body's own point | built per frame |
+| Pass header, camera, override, first matrix | before the first effect | the body reads them before its first effect too |
+| Model assets (nodes, submeshes, materials, programs, textures, states) | once, before the first effect | **assumption**: not written during the job. Writing one mid-job differs (5 of 39 cases tried) |
+
+Eligibility is decided before any effect, with plain reads only: a decline takes and drops no reservation.
+Outputs overlapping an input (1,674 cases) and too little allocator room decline. An instance block that
+changes after effects began ends in a reported error, never a fallback; that error path has **no live recovery**.
+
+Live observation (not proof): for the 48 eligible jobs of one Monza second, repeating every recognition read
+after the lifted pass found one changed item per job, the allocator line the job itself updates.
+
+### Offline evidence
+
+`scripts/test/native_w6.py`, one ordered log of every PUT, lock-line get/put and barrier (address, size, tag,
+bytes, success), shared evolving memory for both sides, scripted writers between commands, real
+reservation-loss semantics. Counts below are exact / declined; nothing wrong in any set.
+
+- Job 5: 118 events identical. 13 of 13 planted oracle differences rejected, the tag included.
+- Slab sizes 1,021 / 2; allocator states 229 / 95; tag masks 256; relocations 32; chain lengths 45; matrix sets
+  400; camera sets 300; visibility sets 200; writers between commands 705 (25 lost stores retried);
+  instance chain changed mid-job 262 / 1.
+- Byte mutation: 78,535 / 5,780, wrong 0.
+- **Not parity:** runs where the reference did not finish (33 allocator states, 1 writer set), 88 input-changed
+  errors and 13 terminal mutation runs (effect prefix compared), 12 mutations where either side crashed or hung.
+- `w6_replay.py`: 10/10 matches and 8/8 tampered fixtures rejected, as before.
+
+### Real runtime adapter
+
+`src/gt5p_native_w6_adapter.cpp` (not in the build) issues real commands through `spu_wrch`.
+`scripts/test/native_w6_runtime.py` links it with the real runtime (channels, coherency, drain, interpreter)
+and the real lifted manager and body; the manager issues the next-job prefetch list, takes its stall
+interrupt and finishes the job. 10 of 10 cases are identical in guest memory, PUT-hook order, peer reservation
+and events, live local store, registers, control state and manager state. They cover a second SPU context holding
+the allocator, jump, node, IO-table or an untouched line, and events before or at the pass entry. With an enabled
+event pending, a stalled list, saved interrupt state or a non-zero EAH the adapter declines and the lifted pass
+runs. The decrementer is fixed in this test: the lifted setup and the manager store its value, the pass never reads it.
+
+Contracts **not ready** for a live hook:
+
+1. An interrupt arriving during the native pass waits until its return (about 40 us offline) instead of being
+   taken mid-pass. The next-job prefetch is then delayed by as much; not shown harmless.
+2. The fixture has no list-stall or event state at the job's start; the test covers what the manager makes itself.
+3. `kErrorInputChanged` and a sink failure after effects have no recovery.
+4. Real concurrent SPUs: only scripted writers and a static peer were tried.
+5. `gt5p_w6_ea_readable` in the game: the runtime's page bitmap marks only pages SPU DMA has touched.
+
+### Cost of the operation, offline
+
+Same process, same isolated memory, same runtime commands; batches of 10 alternating sides, 1,000 runs each,
+timed from the pass's entry to its return (native planning, all guest reads, adapter and every MFC command inside;
+fixture loading, memory restore, lifted setup and finish outside). Job 5, 45 instances.
+
+| Build of the lifted side and runtime | Lifted median (min, p90) | Native median (min, p90) | Ratio |
+|---|---|---|---|
+| Release flags | 241.4 us (223.8, 388.2) | 40.1 us (34.7, 56.0) | 0.166 |
+| + the PGO profile | 207.9 us (197.0, 270.0) | 38.8 us (34.4, 50.1) | 0.187 |
+| + FMA, PGO | 205.4 us (195.3, 312.5) | 29.4 us (27.4, 42.4) | 0.143 |
+
+Native guest reads: 189 (16,078 bytes); the lifted job makes 842. Adapter cost is inside the native figure and not
+separated; heap allocations were not counted. One warm fixture, no other lanes running, and the host was not
+idle (p90 shows it): not an FPS claim. In game the lifted pass of the same shape took about 331 us a job
+(wall, mean of 48).
+
+### Does the shape matter?
+
+`scripts/diag/w6_cov.py` relinks `build/`'s objects with observation calls at body start, pass entry, pass
+return and body end (`GT5P_W6_COV=<s>,<ms>`, off when unset; not part of the normal build). Recognition only;
+no native effect. Monza, 998 ms, 0 rows dropped, no compiler running:
+
+| Result | Jobs | Body wall | Share of workload 6 body time |
+|---|---|---|---|
+| `DECLINED_MODEL_TABLES` | 2,056 (82.7%) | 848.1 ms | 96.3% |
+| **Eligible** | **48 (1.9%)** | **16.8 ms** | **1.9%** |
+| Other body `01765480` (never calls the pass) | 383 (15.4%) | 15.9 ms | 1.8% |
+
+The probe added 33.3 ms, taken out of those figures; its cache effects are not. Whole-run FPS was 51.1 with one
+armed second in 30, against 49.2 for the same engine unarmed: run-to-run noise, not a perturbation figure. The two
+recompiled units differ from the profile where they are patched. Spans are wall intervals inside the job
+(QPC around the body), keyed by thread, not by the chain recorder's tokens.
+
+The 48 eligible jobs all have 45 instances and 40 distinct pass addresses. **If the offline ratio held, substituting
+them would remove about 13 ms per second (0.25 ms a frame) of W6 lane time.** That is not worth live risk on its own.
+
+Every declined job calls the same pass function with the same MDL3 magic and the same first four pass-header words.
+In the captured fixtures the decline is the schema's check of one fixed material-expression program: those models have
+larger or different expression tables (header `+0x12C`, up to 0xAF) and, for some, non-zero tables at `+0x20`/`+0x24`
+and `+0x78`/`+0x7C` (read as animation tables; that meaning is a hypothesis). Six of the nine declined fixtures are
+230-node models with a count of 0xAF. Recognition stops at the first reason, so **what lies behind that gate is
+unknown**.
+
+Verdict: the method gives 5-7x on this whole operation with exact effects, but this schema alone is not a useful
+integration candidate. The tables behind that one gate hold 96% of the time, so they come before any live hook.
+
+---
+
 ## Milestone 2: offline native Variant-A operation (2026-12-01)
 
 Coordinator review after `bb99b9c`: the semantic implementation is real and

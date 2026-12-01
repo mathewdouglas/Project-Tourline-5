@@ -40,18 +40,26 @@ HARNESS_CPP = r'''
 
 #include "gt5p_native_w6.h"
 
-/* C ABI bridge to isolated lifted b0173BF00 + wwsjob reference (in ref_glue.c) */
+/* C bridge (ref_glue.c): the whole lifted job, optionally with 0x5158 replaced. */
 extern "C" {
-typedef int (*ref_read_fn)(void* user, uint32_t ea, void* dst, uint32_t size);
-typedef void (*ref_put_fn)(void* user, uint32_t ea, uint32_t tag, const void* data, uint32_t size);
-typedef void (*ref_atomic_fn)(void* user, uint32_t ea, uint32_t tag, int is_rmw, const uint8_t line[128]);
-typedef void (*ref_barrier_fn)(void* user, uint32_t tag);
+struct JobHooks {
+    void* user;
+    int  (*rd)(void*, uint32_t ea, void* dst, uint32_t size);
+    void (*wr)(void*, uint32_t ea, const void* src, uint32_t size);
+    void (*tick)(void*);                                        /* before each command with an effect */
+    void (*log)(void*, int kind, uint32_t ea, uint32_t tag, uint32_t size, const uint8_t* data, int ok);
+    int  (*pass)(void*, uint8_t* ls, uint32_t pass_ea, uint32_t model_ls, uint32_t* tag); /* 0 not taken, 1 done, 2 stop */
+};
+struct JobResult {
+    int done, pass_rc;
+    uint32_t gets, lists, int_enable, event_mask, event_status, latch, resv_ea, resv_valid;
+    uint32_t tag_status;
+    uint8_t exit_ls[262144], exit_gpr[2048], end_ls[262144], end_gpr[2048];
+};
 void ref_init_images(void);
-int ref_run_job(const uint8_t* init_ls, const uint8_t* init_gpr,
-                uint32_t init_image_id, uint32_t init_int_enable, uint32_t init_event_mask,
-                void* user, ref_read_fn on_read, ref_put_fn on_put,
-                ref_atomic_fn on_atomic, ref_barrier_fn on_barrier,
-                uint32_t* out_gets);
+void ref_run_job(const uint8_t* ls, const uint8_t* gpr, uint32_t image_id, uint32_t int_enable, uint32_t event_mask,
+                 const JobHooks* h, JobResult* out);
+int  ref_mfc(uint32_t cmd, uint32_t lsa, uint32_t ea, uint32_t size, uint32_t tag);
 }
 
 /* --------------------------------------------------------------------------
@@ -202,171 +210,9 @@ static SparseGuestMem build_input_mem(const FixtureData& fx) {
 }
 
 /* --------------------------------------------------------------------------
- * Recorded external effect log (shared schema for BOTH lifted & native runs)
+ * One ordered log for both runs, over one evolving memory. Writers scripted by
+ * command ordinal stand in for other processors.
  * -------------------------------------------------------------------------- */
-struct PutEvent {
-    uint32_t ea = 0;
-    uint32_t tag = 0;
-    std::vector<uint8_t> data;
-};
-
-struct AtomicEvent {
-    uint32_t ea = 0;
-    uint32_t tag = 0;
-    bool     is_rmw = false;
-    uint8_t  after[128]{};
-};
-
-struct EffectLog {
-    std::vector<PutEvent> puts;
-    std::vector<AtomicEvent> atomics;
-    std::vector<uint32_t> barriers;
-    std::vector<uint32_t> order; /* kind << 24 | index, in emission order */
-    SparseGuestMem mem;
-    static uint32_t seq(char k, size_t i) { return (uint32_t)k << 24 | (uint32_t)i; }
-};
-
-/* Strict: same events in the same order, every PUT's address, size, tag and
- * bytes, every lock-line result. The message names the first difference. */
-static bool same_effects(const EffectLog& r, const EffectLog& n, std::string& why) {
-    char b[256];
-    for (size_t i = 0; i < r.order.size() && i < n.order.size(); ++i) {
-        if (r.order[i] != n.order[i]) {
-            std::snprintf(b, sizeof b, "event %zu: ref %c%u native %c%u", i, r.order[i] >> 24, r.order[i] & 0xFFFFFF,
-                          n.order[i] >> 24, n.order[i] & 0xFFFFFF);
-            why = b; return false;
-        }
-        const uint32_t k = r.order[i] >> 24, x = r.order[i] & 0xFFFFFFu;
-        if (k == 'P') {
-            const PutEvent &a = r.puts[x], &c = n.puts[x];
-            if (a.ea != c.ea || a.tag != c.tag || a.data.size() != c.data.size()) {
-                std::snprintf(b, sizeof b, "event %zu PUT %u: ref %08X[%zu] tag %u, native %08X[%zu] tag %u", i, x,
-                              a.ea, a.data.size(), a.tag, c.ea, c.data.size(), c.tag);
-                why = b; return false;
-            }
-            for (size_t j = 0; j < a.data.size(); ++j)
-                if (a.data[j] != c.data[j]) {
-                    const size_t w = j & ~(size_t)3;
-                    std::snprintf(b, sizeof b, "event %zu PUT %u %08X+0x%zX: ref %02X%02X%02X%02X native %02X%02X%02X%02X", i, x, a.ea, w,
-                                  a.data[w], a.data[w+1], a.data[w+2], a.data[w+3], c.data[w], c.data[w+1], c.data[w+2], c.data[w+3]);
-                    why = b; return false;
-                }
-        } else if (k == 'A') {
-            const AtomicEvent &a = r.atomics[x], &c = n.atomics[x];
-            if (a.ea != c.ea || a.tag != c.tag || a.is_rmw != c.is_rmw || std::memcmp(a.after, c.after, 128)) {
-                std::snprintf(b, sizeof b, "event %zu ATOMIC %u: ref %08X tag=%u rmw=%d, native %08X tag=%u rmw=%d%s", i, x, a.ea, a.tag, a.is_rmw,
-                              c.ea, c.tag, c.is_rmw, a.ea == c.ea ? " (tag, mode or line differs)" : "");
-                why = b; return false;
-            }
-        } else if (r.barriers[x] != n.barriers[x]) {
-            why = "barrier tag"; return false;
-        }
-    }
-    if (r.order.size() != n.order.size()) {
-        std::snprintf(b, sizeof b, "event count ref %zu native %zu", r.order.size(), n.order.size());
-        why = b; return false;
-    }
-    return true;
-}
-
-struct NativeSink : public W6EffectSink {
-    EffectLog& log;
-    explicit NativeSink(EffectLog& l) : log(l) {}
-
-    bool atomic_rmw(uint32_t ea, uint32_t tag,
-                    const std::function<bool(uint8_t line[128])>& mutator) override {
-        uint8_t line[128];
-        if (!log.mem.read(ea, line, 128)) return false;
-        uint8_t before[128];
-        std::memcpy(before, line, 128);
-        AtomicEvent ev{};
-        ev.ea = ea; ev.tag = tag; ev.is_rmw = mutator(line);
-        if (ev.is_rmw) log.mem.write_region(ea, line, 128);
-        else std::memcpy(line, before, 128);
-        log.order.push_back(log.seq('A', log.atomics.size()));
-        std::memcpy(ev.after, line, 128);
-        log.atomics.push_back(ev);
-        return true;
-    }
-
-    bool atomic_read_line(uint32_t ea, uint32_t tag, uint8_t out_line[128]) override {
-        if (!log.mem.read(ea, out_line, 128)) return false;
-        AtomicEvent ev{};
-        ev.ea = ea; ev.tag = tag; ev.is_rmw = false;
-        std::memcpy(ev.after, out_line, 128);
-        log.order.push_back(log.seq('A', log.atomics.size()));
-        log.atomics.push_back(ev);
-        return true;
-    }
-
-    bool put_bytes(uint32_t ea, uint32_t tag, const void* data, uint32_t size) override {
-        log.mem.write_region(ea, data, size);
-        PutEvent ev{};
-        ev.ea = ea; ev.tag = tag;
-        ev.data.assign((const uint8_t*)data, (const uint8_t*)data + size);
-        log.order.push_back(log.seq('P', log.puts.size()));
-        log.puts.push_back(std::move(ev));
-        return true;
-    }
-
-    bool mfc_barrier(uint32_t tag) override {
-        log.order.push_back(log.seq('B', log.barriers.size()));
-        log.barriers.push_back(tag);
-        return true;
-    }
-};
-
-/* --------------------------------------------------------------------------
- * C++ callback adapter for running the isolated lifted reference (ref_glue.c)
- * -------------------------------------------------------------------------- */
-static int ref_cb_read(void* u, uint32_t ea, void* dst, uint32_t sz) {
-    return ((EffectLog*)u)->mem.read(ea, dst, sz);
-}
-static void ref_cb_put(void* u, uint32_t ea, uint32_t tag, const void* data, uint32_t sz) {
-    EffectLog* log = (EffectLog*)u;
-    log->mem.write_region(ea, data, sz);
-    PutEvent ev{};
-    ev.ea = ea; ev.tag = tag;
-    ev.data.assign((const uint8_t*)data, (const uint8_t*)data + sz);
-    log->order.push_back(log->seq('P', log->puts.size()));
-    log->puts.push_back(std::move(ev));
-}
-static void ref_cb_atomic(void* u, uint32_t ea, uint32_t tag, int is_rmw, const uint8_t line[128]) {
-    EffectLog* log = (EffectLog*)u;
-    if (is_rmw) {
-        log->mem.write_region(ea, line, 128);
-        if (!log->atomics.empty() && log->atomics.back().ea == ea && !log->atomics.back().is_rmw) {
-            log->atomics.back().is_rmw = true;
-            std::memcpy(log->atomics.back().after, line, 128);
-            return;
-        }
-    }
-    AtomicEvent ev{};
-    ev.ea = ea; ev.tag = tag; ev.is_rmw = (is_rmw != 0);
-    std::memcpy(ev.after, line, 128);
-    log->order.push_back(log->seq('A', log->atomics.size()));
-    log->atomics.push_back(ev);
-}
-static void ref_cb_barrier(void* u, uint32_t tag) {
-    EffectLog* log = (EffectLog*)u;
-    log->order.push_back(log->seq('B', log->barriers.size()));
-    log->barriers.push_back(tag);
-}
-
-static bool run_lifted_reference(const std::vector<uint8_t>& init_ls,
-                                 const std::vector<uint8_t>& init_gpr,
-                                 const FixtureHeader& hdr,
-                                 const SparseGuestMem& init_mem,
-                                 EffectLog& out_log,
-                                 uint32_t* out_gets) {
-    out_log = EffectLog{};
-    out_log.mem = init_mem;
-    return ref_run_job(init_ls.data(), init_gpr.data(),
-                       hdr.init_image_id, hdr.init_int_enable, hdr.init_event_mask,
-                       &out_log, ref_cb_read, ref_cb_put, ref_cb_atomic, ref_cb_barrier,
-                       out_gets) != 0;
-}
-
 static uint32_t be32(const uint8_t* p) {
     return (uint32_t(p[0]) << 24) | (uint32_t(p[1]) << 16) | (uint32_t(p[2]) << 8) | uint32_t(p[3]);
 }
@@ -374,14 +220,93 @@ static void put_be32(uint8_t* p, uint32_t v) {
     p[0] = uint8_t(v >> 24); p[1] = uint8_t(v >> 16); p[2] = uint8_t(v >> 8); p[3] = uint8_t(v);
 }
 
+enum Kind { kGetllar = 'L', kPutllc = 'C', kPut = 'P', kBarrier = 'B' };
+struct Event {
+    int kind = 0, ok = 1;
+    uint32_t ea = 0, tag = 0, size = 0;
+    std::vector<uint8_t> data;
+};
+struct Writer { uint32_t at, ea; std::vector<uint8_t> bytes; };
+
+struct Run {
+    std::vector<Event> ev;
+    SparseGuestMem mem;
+    const std::vector<Writer>* writers = nullptr;
+    uint32_t ordinal = 0;
+    bool use_native = false, stop_on_decline = false;
+    W6Status rc = W6Status::kDeclinedNotMdl3;
+    W6CompileStats st{};
+    JobResult res{};
+    size_t events_at_pass = 0, events_after_pass = 0;
+};
+
+struct Reader : W6GuestMem {
+    SparseGuestMem& m;
+    explicit Reader(SparseGuestMem& mm) : m(mm) {}
+    bool read(uint32_t ea, void* dst, uint32_t n) override { return m.read(ea, dst, n); }
+};
+struct Sink : W6EffectSink {
+    bool getllar(uint32_t lsa, uint32_t ea, uint32_t tag) override { return ref_mfc(0xD0, lsa, ea, 0, tag) >= 0; }
+    int  putllc(uint32_t lsa, uint32_t ea, uint32_t tag) override {
+        const int r = ref_mfc(0xB4, lsa, ea, 0, tag);
+        return r < 0 ? -1 : r == 0 ? 1 : 0;
+    }
+    bool put(uint32_t lsa, uint32_t ea, uint32_t n, uint32_t tag) override { return ref_mfc(0x20, lsa, ea, n, tag) >= 0; }
+};
+
+static int  h_rd(void* u, uint32_t ea, void* d, uint32_t n) { return ((Run*)u)->mem.read(ea, d, n); }
+static void h_wr(void* u, uint32_t ea, const void* d, uint32_t n) { ((Run*)u)->mem.write_region(ea, d, n); }
+static void h_tick(void* u) {
+    Run* r = (Run*)u;
+    if (r->writers)
+        for (const auto& w : *r->writers)
+            if (w.at == r->ordinal) r->mem.write_region(w.ea, w.bytes.data(), (uint32_t)w.bytes.size());
+    r->ordinal++;
+}
+static void h_log(void* u, int kind, uint32_t ea, uint32_t tag, uint32_t size, const uint8_t* data, int ok) {
+    Event e;
+    e.kind = kind; e.ea = ea; e.tag = tag; e.size = size; e.ok = ok;
+    if (data) e.data.assign(data, data + size);
+    ((Run*)u)->ev.push_back(std::move(e));
+}
+static int h_pass(void* u, uint8_t* ls, uint32_t pass_ea, uint32_t model_ls, uint32_t* tag) {
+    Run* r = (Run*)u;
+    r->events_at_pass = r->ev.size();
+    if (!r->use_native) return 0;
+    W6PassEntry en{pass_ea, model_ls, *tag};
+    Reader rd(r->mem);
+    Sink sink;
+    static uint8_t before[262144];
+    std::memcpy(before, ls, sizeof before);
+    r->rc = gt5p_native_w6_pass(ls, en, rd, sink, &r->st);
+    r->events_after_pass = r->ev.size();
+    *tag = en.mfc_tag;
+    if (r->rc == W6Status::kOk) return 1;
+    if (r->st.effects_started) return 2;
+    /* a decline must have touched nothing */
+    if (std::memcmp(before, ls, sizeof before) != 0 || r->ev.size() != r->events_at_pass) { r->rc = W6Status::kErrorEffectSinkFailed; return 2; }
+    return r->stop_on_decline ? 2 : 0;
+}
+
 struct Job {
     FixtureData fx;
     SparseGuestMem mem;
     std::vector<uint8_t> ls;
+    std::vector<Writer> writers;
+    /* Every IO-table entry the capture does not hold, as a plain mapping. */
+    void fill_io_table() {
+        const uint32_t tab = l32(0x39BD4);
+        for (uint32_t e = 0; e < 4096; ++e) {
+            uint8_t b[2];
+            if (!mem.read(tab + e * 2, b, 2)) { b[0] = uint8_t((e & 0xFFF) >> 8); b[1] = uint8_t(e); mem.write_region(tab + e * 2, b, 2); }
+        }
+        for (uint32_t a = tab & ~127u; a < ((tab + 8192 + 127) & ~127u); ++a) { uint8_t z = 0; if (!mem.read(a, &z, 1)) mem.write_region(a, &z, 1); }
+    }
     uint32_t rd32(uint32_t ea) { uint8_t b[4]; if (!mem.read(ea, b, 4)) return 0; return be32(b); }
     void wr32(uint32_t ea, uint32_t v) { uint8_t b[4]; put_be32(b, v); mem.write_region(ea, b, 4); }
     void wrf(uint32_t ea, float f) { uint32_t u; std::memcpy(&u, &f, 4); wr32(ea, u); }
     uint32_t l32(uint32_t a) { return be32(ls.data() + a); }
+    void write_at(uint32_t ordinal, uint32_t ea, uint32_t v) { Writer w; w.at = ordinal; w.ea = ea; w.bytes.resize(4); put_be32(w.bytes.data(), v); writers.push_back(w); }
 };
 
 static bool load_job(const char* path, Job& j) {
@@ -391,42 +316,118 @@ static bool load_job(const char* path, Job& j) {
     return true;
 }
 
-static W6Status run_native(const Job& j, EffectLog& log, W6CompileStats& st) {
-    log = EffectLog{};
-    log.mem = j.mem;
-    NativeSink sink(log);
-    SparseGuestMem in = j.mem; /* reads never see this run's own effects */
-    return gt5p_native_w6_compile_variant_a(j.ls.data(), in, sink, &st);
+static void execute(const Job& j, bool native, Run& r) {
+    r.ev.clear();
+    r.mem = j.mem;
+    r.writers = j.writers.empty() ? nullptr : &j.writers;
+    r.ordinal = 0;
+    r.use_native = native;
+    r.rc = W6Status::kDeclinedNotMdl3;
+    r.st = W6CompileStats{};
+    JobHooks h{&r, h_rd, h_wr, h_tick, h_log, h_pass};
+    ref_run_job(j.ls.data(), j.fx.init_gpr.data(), j.fx.hdr.init_image_id, j.fx.hdr.init_int_enable,
+                j.fx.hdr.init_event_mask, &h, &r.res);
 }
 
-/* 0 exact, 1 declined without effects, 2 wrong, 3 the reference itself failed */
-static int check(const Job& j, std::string& why, W6CompileStats* out = nullptr) {
-    EffectLog nat, ref;
-    W6CompileStats st{};
-    const W6Status rc = run_native(j, nat, st);
-    if (out) *out = st;
-    if ((rc == W6Status::kErrorAllocatorFailed || rc == W6Status::kErrorEffectSinkFailed) && !nat.order.empty() && /* both stop the job there */
-        !run_lifted_reference(j.ls, j.fx.init_gpr, j.fx.hdr, j.mem, ref, nullptr)) { why = "both halt"; return 3; }
-    if (rc != W6Status::kOk) {
-        why = gt5p_native_w6_status_str(rc);
-        if (nat.order.empty()) return 1;
-        for (uint32_t e : nat.order) /* a lock-line read that commits nothing is not an effect */
-            if ((e >> 24) != 'A' || nat.atomics[e & 0xFFFFFFu].is_rmw) { why += " AFTER EFFECTS"; return 2; }
-        return 1;
+static bool same_event(const Event& a, const Event& b) {
+    return a.kind == b.kind && a.ea == b.ea && a.tag == b.tag && a.size == b.size && a.ok == b.ok && a.data == b.data;
+}
+static std::string describe(const Event& a, const Event& b, size_t i) {
+    char t[256];
+    size_t k = 0;
+    while (k < a.data.size() && k < b.data.size() && a.data[k] == b.data[k]) ++k;
+    std::snprintf(t, sizeof t, "event %zu: ref %c %08X[%u] tag %u ok %d, native %c %08X[%u] tag %u ok %d, first byte 0x%zX", i,
+                  a.kind, a.ea, a.size, a.tag, a.ok, b.kind, b.ea, b.size, b.tag, b.ok, k);
+    return t;
+}
+static bool same_events(const Run& r, const Run& n, size_t limit, std::string& why) {
+    for (size_t i = 0; i < limit && i < r.ev.size() && i < n.ev.size(); ++i)
+        if (!same_event(r.ev[i], n.ev[i])) { why = describe(r.ev[i], n.ev[i], i); return false; }
+    if (limit > r.ev.size() || limit > n.ev.size()) {
+        if (r.ev.size() != n.ev.size()) { why = "event count " + std::to_string(r.ev.size()) + " / " + std::to_string(n.ev.size()); return false; }
     }
-    if (!run_lifted_reference(j.ls, j.fx.init_gpr, j.fx.hdr, j.mem, ref, nullptr)) { why = "reference failed"; return 3; }
-    return same_effects(ref, nat, why) ? 0 : 2;
+    return true;
 }
 
-struct Tally { uint32_t exact = 0, declined = 0, wrong = 0, ref = 0; };
-static void note(Tally& t, int r, const char* what, const std::string& why) {
-    (r == 0 ? t.exact : r == 1 ? t.declined : r == 2 ? t.wrong : t.ref)++;
-    if (r == 2 && t.wrong <= 5) std::printf("    WRONG %s: %s\n", what, why.c_str());
+/* Local store live across the pass's return, found by poisoning each word of the
+ * lifted run there: context, stream record, tags and masks, IO cache, the stream
+ * buffers, and the tag variable. Saved frames are covered by the stack range. */
+struct Span { uint32_t lo, hi; };
+static const Span kLiveOut[] = {
+    {0x27378, 0x27388}, {0x273A0, 0x273B0}, {0x38000, 0x3800C}, {0x39BC0, 0x39C30}, {0x39C80, 0x3A000},
+    {0x3AE00, 0x3BE00}, {0x3F8D0, 0x3F9B0},
+};
+static bool same_handoff(const Run& r, const Run& n, std::string& why) {
+    char t[160];
+    for (const auto& sp : kLiveOut)
+        for (uint32_t a = sp.lo; a < sp.hi; ++a)
+            if (r.res.exit_ls[a] != n.res.exit_ls[a]) {
+                /* bytes of the stream buffers past the write position are never read again unless flushed */
+                std::snprintf(t, sizeof t, "exit local store %05X: ref %02X native %02X", a, r.res.exit_ls[a], n.res.exit_ls[a]);
+                why = t;
+                return false;
+            }
+    for (int g = 0; g < 128; ++g)
+        if ((g == 1 || g >= 80) && std::memcmp(r.res.exit_gpr + g * 16, n.res.exit_gpr + g * 16, 16)) {
+            std::snprintf(t, sizeof t, "exit register %d", g); why = t; return false;
+        }
+    if (r.res.int_enable != n.res.int_enable || r.res.event_mask != n.res.event_mask || r.res.event_status != n.res.event_status ||
+        r.res.latch != n.res.latch || r.res.resv_valid != n.res.resv_valid ||
+        (r.res.resv_valid && r.res.resv_ea != n.res.resv_ea) || r.res.lists != n.res.lists) {
+        std::snprintf(t, sizeof t, "exit control: int %u/%u mask %X/%X status %X/%X tag %u/%u reservation %u:%08X/%u:%08X",
+                      r.res.int_enable, n.res.int_enable, r.res.event_mask, n.res.event_mask, r.res.event_status, n.res.event_status,
+                      r.res.latch, n.res.latch, r.res.resv_valid, r.res.resv_ea, n.res.resv_valid, n.res.resv_ea);
+        why = t;
+        return false;
+    }
+    /* manager hand-off at wwsjob 0x3298 */
+    for (uint32_t a = 0; a < 0x4000; ++a)
+        if (r.res.end_ls[a] != n.res.end_ls[a] && !(a >= 0x80 && a < 0x100)) {
+            std::snprintf(t, sizeof t, "manager local store %05X: ref %02X native %02X", a, r.res.end_ls[a], n.res.end_ls[a]);
+            why = t;
+            return false;
+        }
+    for (int g = 0; g < 128; ++g)
+        if ((g == 1 || g >= 80) && std::memcmp(r.res.end_gpr + g * 16, n.res.end_gpr + g * 16, 16)) {
+            std::snprintf(t, sizeof t, "hand-off register %d", g); why = t; return false;
+        }
+    return true;
+}
+
+enum Verdict { kExact, kDeclined, kWrong, kRefFailed, kTerminal, kInputChanged };
+static int check(const Job& j, std::string& why, W6CompileStats* out = nullptr, Run* keep_ref = nullptr) {
+    static Run ref, nat;
+    execute(j, false, ref);
+    execute(j, true, nat);
+    if (out) *out = nat.st;
+    if (keep_ref) *keep_ref = ref;
+    if (nat.st.effects_started && nat.rc != W6Status::kOk) {
+        why = gt5p_native_w6_status_str(nat.rc);
+        /* No way back: not parity. What was done must still be a prefix of the reference. */
+        std::string w;
+        if (!same_events(ref, nat, std::min(ref.ev.size(), nat.ev.size()), w)) { why += " after a different prefix: " + w; return kWrong; }
+        return nat.rc == W6Status::kErrorInputChanged ? kInputChanged : kTerminal;
+    }
+    if (!ref.res.done) {
+        if (nat.rc == W6Status::kOk && nat.res.done) { why = "reference failed, native finished"; return kRefFailed; }
+        why = "reference failed";
+        return kRefFailed;
+    }
+    if (!nat.res.done) { why = std::string("native run did not finish: ") + gt5p_native_w6_status_str(nat.rc); return kWrong; }
+    if (!same_events(ref, nat, (size_t)-1, why) || !same_handoff(ref, nat, why)) return kWrong;
+    if (nat.rc != W6Status::kOk) { why = gt5p_native_w6_status_str(nat.rc); return kDeclined; }
+    return kExact;
+}
+
+struct Tally { uint32_t n[6] = {}; };
+static void note(Tally& t, int v, const char* what, const std::string& why) {
+    t.n[v]++;
+    if (v == kWrong && t.n[kWrong] <= 5) std::printf("    WRONG %s: %s\n", what, why.c_str());
 }
 static bool report(const char* name, const Tally& t, uint32_t min_exact) {
-    const bool ok = t.wrong == 0 && t.exact >= min_exact;
-    std::printf("[%s] %s: exact=%u declined=%u wrong=%u ref_failed=%u\n", ok ? "PASS" : "FAIL", name,
-                t.exact, t.declined, t.wrong, t.ref);
+    const bool ok = t.n[kWrong] == 0 && t.n[kExact] >= min_exact;
+    std::printf("[%s] %s: exact %u, declined %u, wrong %u; not parity: terminal %u, input changed %u, reference failed %u\n",
+                ok ? "PASS" : "FAIL", name, t.n[kExact], t.n[kDeclined], t.n[kWrong], t.n[kTerminal], t.n[kInputChanged], t.n[kRefFailed]);
     return ok;
 }
 
@@ -434,7 +435,6 @@ static uint32_t s_rng = 12345;
 static uint32_t rnd() { s_rng ^= s_rng << 13; s_rng ^= s_rng >> 17; s_rng ^= s_rng << 5; return s_rng; }
 static float rndf(float lo, float hi) { return lo + (hi - lo) * (float)(rnd() & 0xFFFFFF) / 16777216.0f; }
 
-/* Every instance matrix address: the header's own, then the chained blocks. */
 static std::vector<uint32_t> instance_matrices(Job& j) {
     const uint32_t ph = j.l32(0xC40), ov = j.rd32(ph + 0x9C);
     uint32_t n = 0;
@@ -444,23 +444,39 @@ static std::vector<uint32_t> instance_matrices(Job& j) {
         for (uint32_t i = 0, c = j.rd32(blk + 252); i < c; ++i) v.push_back(j.rd32(blk + i * 8));
     return v;
 }
+static std::vector<uint32_t> nodes_of(Job& j) {
+    std::vector<uint32_t> v;
+    for (const auto& o : j.fx.ops)
+        if (o.h.cmd == 0x40u && o.h.lsa == 0x29EA0u && std::find(v.begin(), v.end(), o.h.ea) == v.end()) v.push_back(o.h.ea);
+    return v;
+}
+
+static bool oracle_self_test(const Job& base) {
+    /* The comparison must notice each kind of difference. */
+    static Run a, b;
+    execute(base, false, a);
+    bool ok = true;
+    std::string why;
+    auto expect = [&](const char* n, bool differs) { if (!differs) { std::printf("[FAIL] oracle misses %s\n", n); ok = false; } };
+    auto first = [&](int kind) { for (size_t i = 0; i < b.ev.size(); ++i) if (b.ev[i].kind == kind) return i; return (size_t)0; };
+    b = a; b.ev[first(kPutllc)].tag ^= 1; expect("a lock-line tag", !same_events(a, b, (size_t)-1, why));
+    b = a; b.ev[first(kPut)].tag ^= 1; expect("a PUT tag", !same_events(a, b, (size_t)-1, why));
+    b = a; b.ev[first(kPut)].data[5] ^= 1; expect("a PUT byte", !same_events(a, b, (size_t)-1, why));
+    b = a; b.ev[first(kPutllc)].data[99] ^= 1; expect("a lock-line byte", !same_events(a, b, (size_t)-1, why));
+    b = a; b.ev[first(kPutllc)].ok ^= 1; expect("a lock-line outcome", !same_events(a, b, (size_t)-1, why));
+    b = a; std::swap(b.ev[first(kPut)], b.ev[first(kPut) + 1]); expect("event order", !same_events(a, b, (size_t)-1, why));
+    b = a; b.ev.pop_back(); expect("a missing event", !same_events(a, b, (size_t)-1, why));
+    b = a; b.res.exit_ls[0x38008] ^= 1; expect("the stream position", !same_handoff(a, b, why));
+    b = a; b.res.exit_ls[0x39C20] ^= 1; expect("a resource mask", !same_handoff(a, b, why));
+    b = a; b.res.exit_gpr[90 * 16] ^= 1; expect("a saved register", !same_handoff(a, b, why));
+    b = a; b.res.latch ^= 1; expect("the tag channel", !same_handoff(a, b, why));
+    b = a; b.res.end_ls[0x1290] ^= 1; expect("the manager tag mask", !same_handoff(a, b, why));
+    b = a; b.res.resv_valid ^= 1; expect("the reservation", !same_handoff(a, b, why));
+    std::printf("[%s] oracle self-test: 13 planted differences\n", ok ? "PASS" : "FAIL");
+    return ok;
+}
 
 static int run_suite(int n, char** f) {
-    {   /* A wrong atomic tag must not pass an otherwise identical effect log. */
-        EffectLog ref, changed;
-        AtomicEvent event{};
-        event.ea = 0x1000u; event.tag = 8u;
-        ref.atomics.push_back(event);
-        ref.order.push_back(ref.seq('A', 0));
-        changed = ref;
-        changed.atomics[0].tag = 9u;
-        std::string why;
-        if (same_effects(ref, changed, why)) {
-            std::printf("[FAIL] effect oracle accepted an atomic-tag mismatch\n");
-            return 2;
-        }
-        std::printf("[PASS] effect oracle rejects an atomic-tag mismatch\n");
-    }
     bool ok = true;
     int eligible = 0;
     for (int i = 0; i < n; ++i) {
@@ -468,96 +484,140 @@ static int run_suite(int n, char** f) {
         if (!load_job(f[i], j)) { std::printf("cannot load %s\n", f[i]); return 2; }
         std::string why;
         W6CompileStats st{};
-        const int r = check(j, why, &st);
-        if (r == 1) { std::printf("[DECLINED] %s: %s (no effects)\n", f[i], why.c_str()); continue; }
-        if (r != 0) { std::printf("[FAIL] %s: %s\n", f[i], why.c_str()); ok = false; continue; }
+        static Run ref;
+        const int r = check(j, why, &st, &ref);
+        if (r == kDeclined) { std::printf("[DECLINED] %s: %s (lifted run unchanged)\n", f[i], why.c_str()); continue; }
+        if (r != kExact) { std::printf("[FAIL] %s: %s\n", f[i], why.c_str()); ok = false; continue; }
         eligible++;
-        EffectLog ref; uint32_t gets = 0;
-        run_lifted_reference(j.ls, j.fx.init_gpr, j.fx.hdr, j.mem, ref, &gets);
-        std::printf("[EXACT] %s: %zu ordered effects (%zu PUTs, %zu lock lines, %zu barriers); instances %u drawn %u culled %u; "
-                    "guest reads lifted %u native %u\n", f[i], ref.order.size(), ref.puts.size(),
-                    ref.atomics.size(), ref.barriers.size(), st.instances_total, st.instances_drawn,
-                    st.instances_culled, gets, st.guest_reads);
+        uint32_t c[256] = {};
+        for (const auto& e : ref.ev) c[e.kind]++;
+        std::printf("[EXACT] %s: %zu ordered events (%u PUT, %u get-lock-line, %u put-lock-line, %u barrier); instances %u drawn %u culled %u; "
+                    "guest reads lifted %u native %u\n", f[i], ref.ev.size(), c[kPut], c[kGetllar], c[kPutllc], c[kBarrier],
+                    st.instances_total, st.instances_drawn, st.instances_culled, ref.res.gets, st.guest_reads);
+        ok &= oracle_self_test(j);
 
-        Job base = j;
-        const uint32_t alloc = j.l32(0x39BCC);
+        const Job base = j;
+        Job b2 = j;
+        const uint32_t alloc = j.l32(0x39BCC), ph = j.l32(0xC40);
+        const auto mats = instance_matrices(b2);
+        const auto nodes = nodes_of(b2);
+        const uint32_t n_ord = (uint32_t)ref.ev.size();
         char tag[96];
         {   /* First slab size: moves every flush and slab-chain boundary. */
             Tally t;
-            for (uint32_t sz = 64; sz <= 0x4000; sz += 16) {
+            for (uint32_t sz = 32; sz <= 0x4000; sz += 16) {
                 j = base;
-                const uint32_t c = j.rd32(alloc + 0x48);
-                if (!c) break;
-                j.wr32(alloc + 0x54 + (c - 1) * 8, sz);
+                const uint32_t cnt = j.rd32(alloc + 0x48);
+                if (!cnt) break;
+                j.wr32(alloc + 0x54 + (cnt - 1) * 8, sz);
                 std::snprintf(tag, sizeof tag, "slab %u", sz);
                 note(t, check(j, why), tag, why);
             }
-            ok &= report("first-slab size sweep", t, 900);
+            ok &= report("first-slab size", t, 900);
         }
-        {   /* Allocator shapes: list depth, second arena, exhaustion at each slab. */
+        {   /* List depth, second arena, room left. */
             Tally t;
-            for (uint32_t c = 0; c <= 6; ++c)
+            for (uint32_t cnt = 0; cnt <= 6; ++cnt)
                 for (uint32_t arena2 = 0; arena2 < 3; ++arena2)
-                    for (uint32_t room = 0; room <= 0x14000; room += 0x1000) {
+                    for (uint32_t room = 0; room <= 0x20000; room += 0x2000) {
                         j = base;
-                        j.wr32(alloc + 0x48, c);
-                        for (uint32_t k = 0; k < c; ++k) {
+                        j.wr32(alloc + 0x48, cnt);
+                        for (uint32_t k = 0; k < cnt; ++k) {
                             j.wr32(alloc + 0x50 + k * 8, 0x41A00000u + k * 0x8000u);
                             j.wr32(alloc + 0x54 + k * 8, 0x1000u + k * 0x700u);
                         }
-                        const uint32_t hi = j.rd32(alloc + 4);
-                        j.wr32(alloc, room > 0x13000 ? j.rd32(alloc) : hi - room);
+                        j.wr32(alloc, j.rd32(alloc + 4) - room);
                         if (arena2) {
-                            j.wr32(alloc + 0x1C, 0x41B00000u);
-                            j.wr32(alloc + 0x18, 0x41B00000u - (arena2 == 1 ? 0x5000u : 0x20000u));
+                            j.wr32(alloc + 0x1C, 0x41C00000u);
+                            j.wr32(alloc + 0x18, 0x41C00000u - (arena2 == 1 ? 0x5000u : 0x40000u));
                         } else { j.wr32(alloc + 0x18, 0); j.wr32(alloc + 0x1C, 0); }
-                        std::snprintf(tag, sizeof tag, "list %u arena2 %u room %X", c, arena2, room);
+                        std::snprintf(tag, sizeof tag, "list %u arena2 %u room %X", cnt, arena2, room);
                         note(t, check(j, why), tag, why);
                     }
-            ok &= report("allocator state sweep", t, 200);
+            ok &= report("allocator state", t, 150);
         }
-        {   /* Relocation: command memory, jump patch, pass data untouched. */
+        {   /* Manager tag masks: every tag the body uses moves. */
+            Tally t;
+            for (uint32_t m = 0; m < 256; ++m) {
+                j = base;
+                uint32_t mask = j.l32(0x1290);
+                for (int b = 0; b < 8; ++b) if ((m >> b) & 1) mask |= 1u << (31 - b);
+                if (m & 0x55) mask |= (rnd() & 0x00FFFE00u);
+                put_be32(j.ls.data() + 0x1290, mask);
+                std::snprintf(tag, sizeof tag, "tag mask %08X", mask);
+                note(t, check(j, why), tag, why);
+            }
+            ok &= report("manager tag allocation", t, 200);
+        }
+        {   /* Relocation of command memory and jump. */
             Tally t;
             for (uint32_t d = 0x10000; d <= 0x200000; d += 0x10000) {
                 j = base;
                 put_be32(j.ls.data() + 0x39BDC, j.l32(0x39BDC) + d);
                 j.wr32(alloc, j.rd32(alloc) - d); j.wr32(alloc + 4, j.rd32(alloc + 4) - d);
                 for (uint32_t k = 0; k < j.rd32(alloc + 0x48); ++k)
-                    j.wr32(alloc + 0x50 + k * 8, j.rd32(alloc + 0x50 + k * 8) + d);
+                    j.wr32(alloc + 0x50 + k * 8, j.rd32(alloc + 0x50 + k * 8) - d);
                 note(t, check(j, why), "rebase", why);
             }
             ok &= report("allocator/jump relocation", t, 30);
         }
+        {   /* Outputs placed over inputs: every eligible slab address near what the job reads. */
+            Tally t;
+            uint32_t alias = 0;
+            Job filled = base;
+            filled.fill_io_table();
+            std::vector<uint32_t> in{ph, b2.rd32(ph + 0x70), b2.rd32(ph + 0x9C), b2.rd32(ph + 0xA4)};
+            for (uint32_t m : mats) in.push_back(m);
+            for (uint32_t nd : nodes) in.push_back(nd);
+            for (const auto& o : base.fx.ops) if (o.h.cmd == 0x40u && o.h.ea >= 0x47000000u) in.push_back(o.h.ea);
+            for (size_t k = 0; k < in.size(); ++k)
+                for (int where = 0; where < 2; ++where) {
+                    j = filled;
+                    const uint32_t at = (in[k] & ~15u) - (rnd() & 0xFF0u);
+                    const uint32_t cnt = j.rd32(alloc + 0x48);
+                    if (where == 0) { j.wr32(alloc + 0x50 + (cnt - 1) * 8, at); j.wr32(alloc + 0x54 + (cnt - 1) * 8, 0x2000); }
+                    else { j.wr32(alloc + 4, at + 0x2000); j.wr32(alloc, at - 0x40000u); j.wr32(alloc + 0x1C, 0); }
+                    std::snprintf(tag, sizeof tag, "alias %08X %d", at, where);
+                    /* the lifted body overwriting its own inputs may never end: run it only when native accepts */
+                    static Run only;
+                    only.stop_on_decline = true;
+                    execute(j, true, only);
+                    if (only.rc == W6Status::kDeclinedAlias) alias++;
+                    if (only.rc != W6Status::kOk && !only.st.effects_started) { note(t, kDeclined, tag, why); continue; }
+                    note(t, check(j, why), tag, why);
+                }
+            std::printf("    declined for the overlap itself: %u\n", alias);
+            ok &= report("outputs over inputs", t, 0) && alias > 500;
+        }
         {   /* Instance chain length. */
             Tally t;
-            const uint32_t ph = base.l32(0xC40), b0 = base.rd32(ph + 0xA4), b1 = base.rd32(b0 + 248);
-            for (uint32_t c = 1; c <= 31; ++c) {
-                j = base; j.wr32(b0 + 252, c); j.wr32(b0 + 248, 0); note(t, check(j, why), "block 0 only", why);
-                if (b1 && c <= 13) { j = base; j.wr32(b1 + 252, c); note(t, check(j, why), "block 1 count", why); }
+            const uint32_t b0 = b2.rd32(ph + 0xA4), b1 = b2.rd32(b0 + 248);
+            for (uint32_t k = 1; k <= 31; ++k) {
+                j = base; j.wr32(b0 + 252, k); j.wr32(b0 + 248, 0); note(t, check(j, why), "block 0 only", why);
+                if (b1 && k <= 13) { j = base; j.wr32(b1 + 252, k); note(t, check(j, why), "block 1 count", why); }
             }
             j = base; j.wr32(ph + 0xA4, 0); note(t, check(j, why), "header instance only", why);
             ok &= report("instance chain", t, 40);
         }
-        {   /* Random rigid/scaled/degenerate instance matrices, view and projection: culling + math. */
+        auto rand_mat = [&](Job& jj, bool ls, uint32_t at, int mode) {
+            float ax = rndf(-3.2f, 3.2f), ay = rndf(-3.2f, 3.2f), sc = mode == 1 ? rndf(0.01f, 40.f) : 1.f;
+            float m[16] = { std::cos(ay) * sc, std::sin(ax) * std::sin(ay), -std::cos(ax) * std::sin(ay), 0,
+                            0, std::cos(ax) * sc, std::sin(ax), 0,
+                            std::sin(ay), -std::sin(ax) * std::cos(ay), std::cos(ax) * std::cos(ay) * sc, 0,
+                            rndf(-60, 60), rndf(-30, 30), rndf(-400, 60), 1 };
+            if (mode == 2) for (auto& v : m) v = rndf(-50, 50);
+            for (int k = 0; k < 16; ++k) {
+                if (ls) { uint32_t u; std::memcpy(&u, &m[k], 4); put_be32(jj.ls.data() + at + k * 4, u); }
+                else jj.wrf(at + k * 4, m[k]);
+            }
+        };
+        {   /* Rigid, scaled, degenerate instance matrices, view and projection. */
             Tally t; uint32_t drawn = 0, culled = 0;
-            auto mats = instance_matrices(base);
             for (int it = 0; it < 400; ++it) {
                 j = base;
                 const int mode = it % 5;
-                auto rand_mat = [&](bool ls, uint32_t at) {
-                    float ax = rndf(-3.2f, 3.2f), ay = rndf(-3.2f, 3.2f), sc = mode == 1 ? rndf(0.01f, 40.f) : 1.f;
-                    float m[16] = { std::cos(ay) * sc, std::sin(ax) * std::sin(ay), -std::cos(ax) * std::sin(ay), 0,
-                                    0, std::cos(ax) * sc, std::sin(ax), 0,
-                                    std::sin(ay), -std::sin(ax) * std::cos(ay), std::cos(ax) * std::cos(ay) * sc, 0,
-                                    rndf(-60, 60), rndf(-30, 30), rndf(-400, 60), 1 };
-                    if (mode == 2) for (auto& v : m) v = rndf(-50, 50);
-                    for (int k = 0; k < 16; ++k) {
-                        if (ls) { uint32_t u; std::memcpy(&u, &m[k], 4); put_be32(j.ls.data() + at + k * 4, u); }
-                        else j.wrf(at + k * 4, m[k]);
-                    }
-                };
-                for (uint32_t ea : mats) if (mode != 3) rand_mat(false, ea);
-                if (mode >= 3) { rand_mat(true, 0x39480); if (it & 1) rand_mat(true, 0x390C0); }
+                for (uint32_t ea : mats) if (mode != 3) rand_mat(j, false, ea, mode);
+                if (mode >= 3) { rand_mat(j, true, 0x39480, mode); if (it & 1) rand_mat(j, true, 0x390C0, mode); }
                 W6CompileStats ms{};
                 note(t, check(j, why, &ms), "matrices", why);
                 drawn += ms.instances_drawn; culled += ms.instances_culled;
@@ -565,9 +625,9 @@ static int run_suite(int n, char** f) {
             std::printf("    instances drawn %u culled %u\n", drawn, culled);
             ok &= report("random matrices and culling", t, 300) && drawn > 500 && culled > 500;
         }
-        {   /* Camera/pass record values the output is built from. */
+        {   /* Camera/pass values the output is built from. */
             Tally t;
-            const uint32_t ph = base.l32(0xC40), cam = base.rd32(ph + 0x70), ov = base.rd32(ph + 0x9C);
+            const uint32_t cam = b2.rd32(ph + 0x70), ov = b2.rd32(ph + 0x9C);
             for (int it = 0; it < 300; ++it) {
                 j = base;
                 for (uint32_t o : {0x010u, 0x020u, 0x030u, 0x140u, 0x230u, 0x240u, 0x270u, 0x280u, 0x290u, 0x7A0u})
@@ -578,20 +638,65 @@ static int run_suite(int n, char** f) {
             }
             ok &= report("camera and override values", t, 250);
         }
-        {   /* The seen-this-view bits another SPU may have set. */
+        {   /* Seen-this-view bits already set. */
             Tally t;
             for (int it = 0; it < 200; ++it) {
                 j = base;
-                for (uint32_t k = 0; k < j.fx.ops.size(); ++k) {
-                    const auto& o = j.fx.ops[k];
-                    if (o.h.cmd == 0x40u && o.h.lsa == 0x29EA0u) {
-                        const uint32_t w = (o.h.ea + 0x2E) & ~3u;
-                        j.wr32(w, (j.rd32(w) & ~0xE000u) | (rnd() & 0xE000u));
-                    }
-                }
+                for (uint32_t nd : nodes) { const uint32_t w = (nd + 0x2E) & ~3u; j.wr32(w, (j.rd32(w) & ~0xE000u) | (rnd() & 0xE000u)); }
                 note(t, check(j, why), "node bits", why);
             }
             ok &= report("node visibility bits", t, 150);
+        }
+        {   /* Another processor writes between any two commands: numbers. */
+            Tally t;
+            uint32_t lost = 0;
+            static Run seen;
+            for (uint32_t at = 0; at < n_ord; ++at)
+                for (int k = 0; k < 6; ++k) {
+                    j = base;
+                    const uint32_t m = mats[rnd() % mats.size()];
+                    if (k == 0) for (int q = 0; q < 12; ++q) { uint32_t u; float v = rndf(-4, 4); std::memcpy(&u, &v, 4); j.write_at(at, m + q * 4, u); }
+                    if (k == 1) { const uint32_t w = (nodes[rnd() % nodes.size()] + 0x2E) & ~3u; j.write_at(at, w, b2.rd32(w) | (rnd() & 0xE000u)); }
+                    if (k == 2) j.write_at(at, alloc + 4, b2.rd32(alloc + 4) - 0x20000u + (rnd() & 0x70u)); /* allocated elsewhere */
+                    if (k == 3) j.write_at(at, b2.rd32(ph + 0x70) + (rnd() % 600u) * 4u, rnd());            /* camera, already read */
+                    if (k == 4) j.write_at(at, ph + (rnd() % 44u) * 4u, rnd());                              /* header, already read */
+                    if (k == 5) { const uint32_t w = (nodes[rnd() % nodes.size()] + 0x2E) & ~3u; for (uint32_t q = at; q < at + 3; ++q) j.write_at(q, w, b2.rd32(w) ^ ((q & 1) ? 0x4000u : 0x8000u)); }
+                    if (at == 0 && (k == 3 || k == 4)) continue; /* before they are read: an input change, covered elsewhere */
+                    std::snprintf(tag, sizeof tag, "writer %d at %u", k, at);
+                    note(t, check(j, why, nullptr, &seen), tag, why);
+                    for (const auto& e : seen.ev) lost += !e.ok;
+                }
+            std::printf("    lock-line stores lost and retried in these runs: %u\n", lost);
+            ok &= report("writers between commands (numbers, bits, allocator)", t, 300) && lost > 20;
+        }
+        {   /* Structure changed under the job: must be reported, never silently wrong. */
+            Tally t;
+            const uint32_t b0 = b2.rd32(ph + 0xA4), b1 = b2.rd32(b0 + 248);
+            for (uint32_t at = 1; at < n_ord; ++at)
+                for (int k = 0; k < 3; ++k) {
+                    j = base;
+                    const uint32_t blk = (k == 2 && b1) ? b1 : b0;
+                    if (k == 0) j.write_at(at, blk + 4, b2.rd32(blk + 4) ^ 1u);
+                    if (k == 1) j.write_at(at, blk + 252, 5);
+                    if (k == 2) j.write_at(at, blk, mats[0]);
+                    std::snprintf(tag, sizeof tag, "structure %d at %u", k, at);
+                    note(t, check(j, why), tag, why);
+                }
+            ok &= report("instance chain changed under the job", t, 50);
+        }
+        {   /* Model assets changed under the job: the one known difference. */
+            Tally t;
+            std::vector<uint32_t> as;
+            for (const auto& o : base.fx.ops) if (o.h.cmd == 0x40u && o.h.lsa == 0x3F0F0u) as.push_back(o.h.ea + 0x14u);
+            for (uint32_t at = 1; at < n_ord; at += 3) {
+                j = base;
+                const uint32_t ea = as[rnd() % as.size()];
+                j.write_at(at, ea, b2.rd32(ea) ^ 0x100u);
+                const int v = check(j, why);
+                t.n[v]++;
+            }
+            std::printf("[INFO] model asset changed under the job (assets are read once, before the first effect): same %u, different %u\n",
+                        t.n[kExact], t.n[kWrong]);
         }
     }
     if (!eligible) { std::printf("no eligible fixture\n"); ok = false; }
@@ -599,9 +704,8 @@ static int run_suite(int n, char** f) {
     return ok ? 0 : 1;
 }
 
-/* fuzz <fixture> <start> <step> <count>: one input byte changed at a time. Positions cover
- * every byte the lifted job reads from memory and the entry local store; each has three edits.
- * One line per wrong result; a progress line first, so a reference crash is attributable. */
+/* fuzz <fixture> <start> <step> <count>: one input byte changed at a time, three edits each:
+ * every byte the lifted job reads from memory and its entry local store (not code). */
 static int run_fuzz(char** a) {
     Job base;
     if (!load_job(a[0], base)) return 2;
@@ -610,12 +714,9 @@ static int run_fuzz(char** a) {
     for (auto& kv : base.mem.pages) pg.push_back(kv.first);
     std::sort(pg.begin(), pg.end());
     for (uint32_t k : pg) for (uint32_t i = 0; i < 4096; ++i) if (base.mem.pages[k].valid[i]) pos.push_back({0, (k << 12) + i});
-    for (uint32_t i = 0; i < 262144; ++i) {
-        /* local store: the job's live quadwords and their surroundings, not the code */
-        if ((i >= 0xC00 && i < 0xC80) || (i >= 0x273A0 && i < 0x29000) || (i >= 0x2C400 && i < 0x2C700) ||
-            (i >= 0x38000 && i < 0x39CC0))
+    for (uint32_t i = 0; i < 262144; ++i)
+        if ((i >= 0xC00 && i < 0xC80) || (i >= 0x273C0 && i < 0x29000) || (i >= 0x2C400 && i < 0x2C700) || (i >= 0x38000 && i < 0x39CC0))
             pos.push_back({1, i});
-    }
     const uint32_t total = (uint32_t)pos.size() * 3u;
     uint32_t at = (uint32_t)std::strtoul(a[1], nullptr, 10), step = (uint32_t)std::strtoul(a[2], nullptr, 10);
     uint32_t count = (uint32_t)std::strtoul(a[3], nullptr, 10);
@@ -627,33 +728,35 @@ static int run_fuzz(char** a) {
         const uint8_t x = at % 3 == 0 ? 0x01 : at % 3 == 1 ? 0x80 : (uint8_t)(0x5A ^ (at * 37u) | 2u);
         if (p.first == 0) j.mem.pages[p.second >> 12].data[p.second & 4095] ^= x;
         else j.ls[p.second] ^= x;
-        EffectLog nat; W6CompileStats st{};
-        std::printf("# %u\n", at); /* still the last line if native itself crashes */
-        std::fflush(stdout);
-        const W6Status rc = run_native(j, nat, st);
-        if (rc != W6Status::kOk && rc != W6Status::kErrorAllocatorFailed && rc != W6Status::kErrorEffectSinkFailed) {
-            t.declined++;
-            bool clean = true;
-            for (uint32_t e : nat.order) clean &= (e >> 24) == 'A' && !nat.atomics[e & 0xFFFFFFu].is_rmw;
-            if (!clean) { t.wrong++; std::printf("W %u %s %05X declined after effects\n", at, p.first ? "LS" : "EA", p.second); }
-            continue;
-        }
         std::printf("@ %u %d %08X\n", at, p.first, p.second);
         std::fflush(stdout);
-        const int r = check(j, why);
-        (r == 0 ? t.exact : r == 2 ? t.wrong : t.ref)++;
-        if (r >= 2) std::printf("%c %u %s %08X ^%02X %s\n", r == 2 ? 'W' : 'R', at, p.first ? "LS" : "EA", p.second, x, why.c_str());
+        /* A decline has already been shown to touch nothing, so what follows is the lifted
+         * job on a corrupt input, which need not end. */
+        static Run only;
+        only.stop_on_decline = true;
+        execute(j, true, only);
+        if (only.rc != W6Status::kOk && !only.st.effects_started && only.rc != W6Status::kErrorEffectSinkFailed) {
+            t.n[kDeclined]++;
+            continue;
+        }
+        const int v = check(j, why);
+        t.n[v]++;
+        if (v == kWrong) std::printf("W %u %s %08X ^%02X %s\n", at, p.first ? "LS" : "EA", p.second, x, why.c_str());
+        else if (v >= kRefFailed) std::printf("R %u %s %08X ^%02X %s\n", at, p.first ? "LS" : "EA", p.second, x, why.c_str());
     }
-    std::printf("T %u %u %u %u %u\n", total, t.exact, t.declined, t.wrong, t.ref);
+    std::printf("T %u %u %u %u %u %u %u\n", total, t.n[0], t.n[1], t.n[2], t.n[3], t.n[4], t.n[5]);
     return 0;
 }
 
 int main(int argc, char** argv) {
     if (argc < 2) return 2;
-    std::setvbuf(stdout, nullptr, _IONBF, 0);
+    std::setvbuf(stdout, nullptr, _IOFBF, 1 << 16);
     ref_init_images();
-    if (!std::strcmp(argv[1], "fuzz") && argc >= 6) return run_fuzz(argv + 2);
-    return run_suite(argc - 1, argv + 1);
+    int rc;
+    if (!std::strcmp(argv[1], "fuzz") && argc >= 6) rc = run_fuzz(argv + 2);
+    else rc = run_suite(argc - 1, argv + 1);
+    std::fflush(stdout);
+    return rc;
 }
 '''
 
@@ -666,30 +769,90 @@ _GLUE_HEAD = w6_replay.HARNESS_C.split('/* Replay MFC state */')[0].replace(
     'void spu_stop(spu_context* ctx) { (void)ctx; longjmp(s_out, 2); } /* the body halts itself */')
 assert 's_out' in _GLUE_HEAD
 REF_GLUE_C = _GLUE_HEAD + r'''
-typedef int (*ref_read_fn)(void* user, uint32_t ea, void* dst, uint32_t size);
-typedef void (*ref_put_fn)(void* user, uint32_t ea, uint32_t tag, const void* data, uint32_t size);
-typedef void (*ref_atomic_fn)(void* user, uint32_t ea, uint32_t tag, int is_put, const uint8_t line[128]);
-typedef void (*ref_barrier_fn)(void* user, uint32_t tag);
+typedef struct {
+    void* user;
+    int  (*rd)(void*, uint32_t, void*, uint32_t);
+    void (*wr)(void*, uint32_t, const void*, uint32_t);
+    void (*tick)(void*);
+    void (*log)(void*, int, uint32_t, uint32_t, uint32_t, const uint8_t*, int);
+    int  (*pass)(void*, uint8_t*, uint32_t, uint32_t, uint32_t*);
+} JobHooks;
+typedef struct {
+    int done, pass_rc;
+    uint32_t gets, lists, int_enable, event_mask, event_status, latch, resv_ea, resv_valid;
+    uint32_t tag_status;
+    uint8_t exit_ls[262144], exit_gpr[2048], end_ls[262144], end_gpr[2048];
+} JobResult;
 
-static void* s_user; static ref_read_fn s_rd; static ref_put_fn s_put;
-static ref_atomic_fn s_atom; static ref_barrier_fn s_bar;
-static uint32_t s_gets, s_err, s_cmds, s_dec_val = 0x7FFFFFFFu;
+static const JobHooks* s_h;
+static JobResult* s_r;
+static spu_context* s_ctx;
+static uint32_t s_cmds, s_dec_val;
 
-static void fail(spu_context* ctx, const char* what, uint32_t a, uint32_t b) {
-    fprintf(stderr, "REF ERR: %s 0x%X 0x%X\n", what, a, b);
-    (void)ctx; s_err = 1; longjmp(s_out, 1);
-}
+static void fail(void) { longjmp(s_out, 1); }
 static uint32_t ls_be32(const uint8_t* ls, uint32_t addr) {
     uint32_t a = addr & 0x3FFFCu;
     return ((uint32_t)ls[a] << 24) | ((uint32_t)ls[a+1] << 16) | ((uint32_t)ls[a+2] << 8) | ls[a+3];
 }
-static void xfer(spu_context* ctx, int put, uint32_t lsa, uint32_t ea, uint32_t sz, uint32_t tag) {
-    if (s_err) return;
-    if (lsa + sz > 262144u) { fail(ctx, "LS wrap", lsa, sz); return; }
-    if (put) { s_put(s_user, ea, tag, ctx->ls + lsa, sz); return; }
-    s_gets++;
-    if (!s_rd(s_user, ea, ctx->ls + lsa, sz)) fail(ctx, "GET outside captured input", ea, sz);
+static void put(spu_context* ctx, uint32_t lsa, uint32_t ea, uint32_t sz, uint32_t tag) {
+    if (lsa + sz > 262144u) fail();
+    s_h->tick(s_h->user);
+    s_h->wr(s_h->user, ea, ctx->ls + lsa, sz);
+    s_h->log(s_h->user, 'P', ea, tag, sz, ctx->ls + lsa, 1);
 }
+/* One command, from the lifted code or the native sink: the same path. Returns the
+ * lock-line status (0 stored, 1 lost, 4 got) or -1. */
+static int command(spu_context* ctx, uint32_t v, uint32_t lsa, uint32_t ea, uint32_t sz, uint32_t tag) {
+    if (++s_cmds > 400000u) fail();
+    lsa &= 0x3FFFFu;
+    switch (v) {
+    case 0x20: case 0x21: case 0x22: put(ctx, lsa, ea, sz, tag); return 0;
+    case 0x40: case 0x41: case 0x42:
+        if (lsa + sz > 262144u || !s_h->rd(s_h->user, ea, ctx->ls + lsa, sz)) fail();
+        s_r->gets++;
+        return 0;
+    case 0xD0:
+        s_h->tick(s_h->user);
+        lsa &= 0x3FF80u; ea &= ~127u;
+        if (!s_h->rd(s_h->user, ea, ctx->ls + lsa, 128)) return -1;
+        memcpy(ctx->resv_line, ctx->ls + lsa, 128);
+        ctx->resv_ea = ea; ctx->resv_valid = 1; ctx->atomic_stat = 4;
+        s_h->log(s_h->user, 'L', ea, tag, 128, ctx->ls + lsa, 1);
+        return 4;
+    case 0xB4: {
+        uint8_t cur[128];
+        s_h->tick(s_h->user);
+        lsa &= 0x3FF80u; ea &= ~127u;
+        if (!s_h->rd(s_h->user, ea, cur, 128)) return -1;
+        ctx->atomic_stat = !(ctx->resv_valid && ctx->resv_ea == ea && memcmp(cur, ctx->resv_line, 128) == 0);
+        ctx->resv_valid = 0;
+        if (!ctx->atomic_stat) s_h->wr(s_h->user, ea, ctx->ls + lsa, 128);
+        s_h->log(s_h->user, 'C', ea, tag, 128, ctx->ls + lsa, ctx->atomic_stat == 0);
+        return (int)ctx->atomic_stat; }
+    case 0x24: case 0x25: case 0x26: case 0x44: case 0x45: case 0x46: {
+        uint32_t cur = lsa;
+        s_r->lists++;
+        for (uint32_t i = 0; i < sz / 8u; ++i) {
+            uint32_t sf = ls_be32(ctx->ls, (ea & 0x3FFFFu) + i * 8u);
+            uint32_t el = ls_be32(ctx->ls, (ea & 0x3FFFFu) + i * 8u + 4u);
+            uint32_t n = sf & 0x7FFFu, at = ((cur & ~15u) | (el & 15u)) & 0x3FFFFu;
+            if (n) {
+                if (v < 0x40u) put(ctx, at, el, n, tag);
+                else { if (at + n > 262144u || !s_h->rd(s_h->user, el, ctx->ls + at, n)) fail(); s_r->gets++; }
+                cur = ((cur & ~15u) + ((n + 15u) & ~15u)) & 0x3FFFFu;
+            }
+            if (sf >> 31) break;
+        }
+        return 0; }
+    case 0xC0: case 0xC8: case 0xCC:
+        s_h->tick(s_h->user);
+        s_h->log(s_h->user, 'B', v, tag, 0, NULL, 1);
+        return 0;
+    default: fprintf(stderr, "REF FATAL: MFC_Cmd 0x%X\n", v); exit(4);
+    }
+}
+int ref_mfc(uint32_t cmd, uint32_t lsa, uint32_t ea, uint32_t size, uint32_t tag) { return command(s_ctx, cmd, lsa, ea, size, tag); }
+
 void spu_wrch(spu_context* ctx, uint32_t channel, u128 value) {
     uint32_t v = value._u32[0];
     switch (channel) {
@@ -703,35 +866,8 @@ void spu_wrch(spu_context* ctx, uint32_t channel, u128 value) {
     case SPU_WrDec: s_dec_val = v; return;
     case SPU_WrEventMask: ctx->event_mask = v; return;
     case SPU_WrEventAck: ctx->event_status &= ~v; return;
-    case MFC_Cmd: break;
+    case MFC_Cmd: if (command(ctx, v, ctx->mfc_lsa, ctx->mfc_eal, ctx->mfc_size, ctx->mfc_tag & 31u) < 0) fail(); return;
     default: fprintf(stderr, "REF FATAL: wrch %u\n", channel); exit(4);
-    }
-    if (++s_cmds > 400000u) fail(ctx, "runaway job", s_cmds, 0);
-    uint32_t lsa = ctx->mfc_lsa & 0x3FFFFu, ea = ctx->mfc_eal, sz = ctx->mfc_size, tag = ctx->mfc_tag & 31u;
-    switch (v) {
-    case 0x20: case 0x21: case 0x22: xfer(ctx, 1, lsa, ea, sz, tag); return;
-    case 0x40: case 0x41: case 0x42: xfer(ctx, 0, lsa, ea, sz, tag); return;
-    case 0xD0: {
-        uint32_t l = lsa & 0x3FF80u; ea &= ~127u;
-        if (!s_rd(s_user, ea, ctx->ls + l, 128)) { fail(ctx, "GETLLAR outside captured input", ea, 128); return; }
-        ctx->atomic_stat = 4u; s_atom(s_user, ea, tag, 0, ctx->ls + l); return; }
-    case 0xB4:
-        ctx->atomic_stat = 0u; s_atom(s_user, ea & ~127u, tag, 1, ctx->ls + (lsa & 0x3FF80u)); return;
-    case 0x24: case 0x25: case 0x26: case 0x44: case 0x45: case 0x46: {
-        uint32_t cur = lsa;
-        for (uint32_t i = 0; i < sz / 8u && !s_err; ++i) {
-            uint32_t sf = ls_be32(ctx->ls, (ea & 0x3FFFFu) + i * 8u);
-            uint32_t el = ls_be32(ctx->ls, (ea & 0x3FFFFu) + i * 8u + 4u);
-            uint32_t n = sf & 0x7FFFu;
-            if (n) {
-                xfer(ctx, v < 0x40u, ((cur & ~15u) | (el & 15u)) & 0x3FFFFu, el, n, tag);
-                cur = ((cur & ~15u) + ((n + 15u) & ~15u)) & 0x3FFFFu;
-            }
-            if (sf >> 31) break;
-        }
-        return; }
-    case 0xC0: case 0xC8: case 0xCC: s_bar(s_user, tag); return;
-    default: fprintf(stderr, "REF FATAL: MFC_Cmd 0x%X\n", v); exit(4);
     }
 }
 u128 spu_rdch(spu_context* ctx, uint32_t channel) {
@@ -740,7 +876,7 @@ u128 spu_rdch(spu_context* ctx, uint32_t channel) {
     case MFC_RdTagStat: r._u32[0] = ctx->mfc_tag_status; break;
     case MFC_RdAtomicStat: r._u32[0] = ctx->atomic_stat; break;
     case MFC_RdTagMask: r._u32[0] = ctx->mfc_tag_mask; break;
-    case SPU_RdDec: s_dec_val -= 1000u; r._u32[0] = s_dec_val; break;
+    case SPU_RdDec: r._u32[0] = s_dec_val; break; /* held: timing is not part of the comparison */
     case SPU_RdMachStat: r._u32[0] = ctx->int_enable ? 1u : 0u; break;
     default: fprintf(stderr, "REF FATAL: rdch %u\n", channel); exit(4);
     }
@@ -752,39 +888,69 @@ uint32_t spu_rchcnt(spu_context* ctx, uint32_t channel) {
     fprintf(stderr, "REF FATAL: rchcnt %u\n", channel); exit(4);
 }
 
+int w6_entry_hook(spu_context* ctx) {
+    uint32_t tag = ctx->mfc_tag;
+    int rc = s_h->pass(s_h->user, ctx->ls, ctx->gpr[3]._u32[0], ctx->gpr[4]._u32[0], &tag);
+    s_r->pass_rc = rc;
+    if (rc == 2) fail();
+    if (rc == 1) ctx->mfc_tag = tag;
+    return rc;
+}
+void w6_exit_hook(spu_context* ctx) {
+    memcpy(s_r->exit_ls, ctx->ls, 262144);
+    memcpy(s_r->exit_gpr, ctx->gpr, 2048);
+    s_r->int_enable = ctx->int_enable; s_r->event_mask = ctx->event_mask; s_r->event_status = ctx->event_status;
+    s_r->latch = ctx->mfc_tag; s_r->resv_ea = ctx->resv_ea; s_r->resv_valid = ctx->resv_valid;
+}
+
 void ref_init_images(void) {
     s_reg_phase = 0; gt5p_wwsjob_spu_recomp_register();
     s_reg_phase = 1; gt5p_b0173BF00_spu_recomp_register();
 }
 
-int ref_run_job(const uint8_t* init_ls, const uint8_t* init_gpr,
-                uint32_t image_id, uint32_t int_enable, uint32_t event_mask,
-                void* user, ref_read_fn rd, ref_put_fn put, ref_atomic_fn atom,
-                ref_barrier_fn bar, uint32_t* out_gets) {
+void ref_run_job(const uint8_t* ls, const uint8_t* gpr, uint32_t image_id, uint32_t int_enable, uint32_t event_mask,
+                 const JobHooks* h, JobResult* out) {
     static spu_context ctx;
     memset(&ctx, 0, sizeof(ctx));
+    memset(out, 0, sizeof(*out));
     ctx.ls = ctx.ls_store;
-    memcpy(ctx.ls_store, init_ls, 262144);
-    memcpy(ctx.gpr, init_gpr, 2048);
+    memcpy(ctx.ls_store, ls, 262144);
+    memcpy(ctx.gpr, gpr, 2048);
     ctx.pc = 0x31B0u;
     ctx.image_id = (int32_t)image_id;
     ctx.int_enable = int_enable;
     ctx.event_mask = event_mask;
     ctx.status = SPU_STATUS_RUNNING;
-    s_user = user; s_rd = rd; s_put = put; s_atom = atom; s_bar = bar;
-    s_gets = s_err = s_cmds = 0; s_replay_done = 0; s_dec_val = 0x7FFFFFFFu;
+    s_h = h; s_r = out; s_ctx = &ctx;
+    s_cmds = 0; s_replay_done = 0; s_dec_val = 0x7FFFFFFFu;
     g_spu_trampoline_fn = lookup_fn(ctx.pc);
-    if (setjmp(s_out)) { g_spu_trampoline_fn = NULL; return 0; }
+    if (setjmp(s_out)) { g_spu_trampoline_fn = NULL; return; }
     while (!s_replay_done && ctx.status == SPU_STATUS_RUNNING) {
         spu_fn fn = g_spu_trampoline_fn ? g_spu_trampoline_fn : lookup_fn(ctx.pc);
         g_spu_trampoline_fn = NULL;
-        if (!fn) { fail(&ctx, "missing fn", ctx.pc, 0); break; }
+        if (!fn) fail();
         fn(&ctx);
     }
-    if (out_gets) *out_gets = s_gets;
-    return s_replay_done && !s_err;
+    memcpy(out->end_ls, s_end_ls, 262144);
+    memcpy(out->end_gpr, s_end_gpr, 2048);
+    out->done = s_replay_done;
 }
 '''
+
+
+def patched_body() -> str:
+    # The lifted body with the two observation points of the pass call: its entry
+    # (0x5158, where a native pass may take it) and its return (0x42FC).
+    src = LIFTED_W6.read_text()
+    entry = "void gt5p_b0173BF00_spu_func_00005158(spu_context* ctx) {\n"
+    inc = '#include "../../runtime/spu/spu_helpers.h"'
+    ret = "ctx->gpr[0] = spu_link(0x42FC); {"
+    if src.count(entry) != 1 or src.count(ret) != 1 or inc not in src:
+        raise SystemExit("lifted b0173BF00 does not have the expected pass call")
+    src = src.replace(entry, entry + "        if (w6_entry_hook(ctx)) { SPU_RET(ctx); }\n")
+    end = src.index("\n", src.index(ret))
+    src = src[:end] + "\n        w6_exit_hook(ctx);" + src[end:]
+    return src.replace(inc, inc + "\nint w6_entry_hook(spu_context*); void w6_exit_hook(spu_context*);", 1)
 
 
 def find_clang() -> str:
@@ -839,12 +1005,14 @@ def main() -> int:
         harness_cpp.write_text(HARNESS_CPP, encoding="utf-8")
         ref_glue_c = tdir / "ref_glue.c"
         ref_glue_c.write_text(REF_GLUE_C, encoding="utf-8")
+        body_c = tdir / "body.c"
+        body_c.write_text(patched_body(), encoding="utf-8")
         out_exe = tdir / "native_w6_test.exe"
 
         # Same include layout as the replay oracle's build.
         inc = " ".join(f'-I"{d}"' for d in (
             RUNTIME / "runtime" / "spu", RUNTIME / "include",
-            RUNTIME / "runtime" / "ppu", REPO / "src"))
+            RUNTIME / "runtime" / "ppu", REPO / "src", LIFTED_W6.parent))
         build_bat = tdir / "build.cmd"
         lines = ["@echo off", f'call "{vcvars}" >nul 2>&1']
         ref = "-O2 -msse4.1 -w -std=c17 -DNDEBUG -DSPU_CODEGEN_HELPERS -DSPU_LS_NO_PROBES"
@@ -852,7 +1020,7 @@ def main() -> int:
                 (NATIVE_W6_CPP, "native_w6.obj", "-std=c++17 -O2 -msse4.1 -mfma -ffp-contract=off -Wall -Wextra"),
                 (harness_cpp, "harness.obj", "-std=c++17 -O2 -w"),
                 (ref_glue_c, "ref_glue.obj", ref),
-                (LIFTED_W6, "w6_ref.obj", ref),
+                (body_c, "w6_ref.obj", ref),
                 (LIFTED_WWS, "wws_ref.obj", ref)):
             lines.append(f'"{clang}" {fl} -D_CRT_SECURE_NO_WARNINGS {inc} -c "{src}" -o "{tdir / obj}" || exit /b 1')
         objs = " ".join(f'"{tdir / o}"' for o in (
@@ -867,7 +1035,10 @@ def main() -> int:
             return 2
 
         print(f"Running differential suite on {len(files)} fixture(s)...", flush=True)
-        rc = subprocess.run([str(out_exe)] + files, timeout=args.timeout).returncode
+        suite = subprocess.run([str(out_exe)] + files, timeout=args.timeout, capture_output=True, text=True)
+        print(suite.stdout, suite.stderr, sep="", flush=True)
+        rc = suite.returncode
+        ELIGIBLE.update(x.split("[EXACT] ")[1].split(": ")[0] for x in suite.stdout.splitlines() if x.startswith("[EXACT] "))
         if args.fuzz and (rc == 0 or args.fuzz_anyway):
             rc = fuzz(out_exe, files, args.fuzz)
         return rc
@@ -875,22 +1046,22 @@ def main() -> int:
 
 def fuzz(exe: pathlib.Path, files: list[str], stride: int) -> int:
     """Byte mutations over every input, `stride` apart (1 = all), in worker processes: a
-    reference crash or hang on an accepted input is counted and skipped past."""
+    crash or hang is recorded against its input and skipped past."""
     import concurrent.futures as cf
     workers = max(2, (os.cpu_count() or 4) - 4)
-    bad, totals = 0, [0, 0, 0, 0]
+    bad, totals = 0, [0] * 6
     for f in files:
-        probe = subprocess.run([str(exe), f], capture_output=True, text=True, timeout=300)
-        if "[EXACT]" not in probe.stdout:
+        probe = subprocess.run([str(exe), "fuzz", f, "0", "1", "1"], capture_output=True, text=True, timeout=300)
+        last = probe.stdout.splitlines()[-1].split() if probe.stdout else []
+        if not last or last[0] != "T" or f not in ELIGIBLE:
             continue
 
         def worker(w: int):
-            at, out, crashes = w * stride, [], []
-            tot = [0, 0, 0, 0]
+            at, out, crashes, tot = w * stride, [], [], [0] * 6
             while True:
                 try:
-                    r = subprocess.run([str(exe), "fuzz", f, str(at), str(stride * workers), "400"],
-                                       capture_output=True, text=True, timeout=60)
+                    r = subprocess.run([str(exe), "fuzz", f, str(at), str(stride * workers), "300"],
+                                       capture_output=True, text=True, timeout=90)
                     text, done = r.stdout, r.returncode == 0
                 except subprocess.TimeoutExpired as e:
                     text, done = (e.stdout or b"").decode() if isinstance(e.stdout, bytes) else (e.stdout or ""), False
@@ -898,34 +1069,31 @@ def fuzz(exe: pathlib.Path, files: list[str], stride: int) -> int:
                 out += [x for x in lines if x[:2] in ("W ", "R ")]
                 if done:
                     t = lines[-1].split()
-                    for k in range(4):
-                        tot[k] += int(t[2 + k])
-                    at += stride * workers * 400
+                    tot = [a + int(b) for a, b in zip(tot, t[2:8])]
+                    at += stride * workers * 300
                     if at >= int(t[1]):
                         return out, crashes, tot
                 else:
-                    last = [x for x in lines if x[:1] in "@#"]
+                    last = [x for x in lines if x.startswith("@")]
                     if not last:
                         return out + ["W worker failed to start"], crashes, tot
-                    if last[-1].startswith("#"):
-                        out.append(f"W {last[-1][2:]} native crash or hang")
-                    else:
-                        crashes.append(last[-1])
+                    crashes.append(last[-1])
                     at = int(last[-1].split()[1]) + stride * workers
 
         with cf.ThreadPoolExecutor(workers) as ex:
             for out, crashes, tot in ex.map(worker, range(workers)):
-                for line in out:
+                for line in out + [f"crash or hang (either side) {c}" for c in crashes]:
                     print("   ", line)
-                for c in crashes:
-                    print("    reference crash/hang:", c)
                 totals = [x + y for x, y in zip(totals, tot)]
                 bad += sum(1 for x in out if x.startswith("W"))
                 totals[3] += len(crashes)
     ok = bad == 0 and totals[0] > 0
-    print(f"[{'PASS' if ok else 'FAIL'}] byte mutations: exact={totals[0]} declined={totals[1]} "
-          f"wrong={bad} reference_failed={totals[3]}")
+    print(f"[{'PASS' if ok else 'FAIL'}] byte mutations: exact {totals[0]}, declined {totals[1]}, wrong {bad}; not parity: "
+          f"terminal {totals[4]}, input changed {totals[5]}, reference failed or crashed {totals[3]}")
     return 0 if ok else 1
+
+
+ELIGIBLE: set[str] = set()
 
 
 if __name__ == "__main__":

@@ -6,19 +6,28 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
-#include <unordered_map>
+#include <initializer_list>
 #include <vector>
 
 const char* gt5p_native_w6_status_str(W6Status st) {
     switch (st) {
         case W6Status::kOk:                        return "OK";
         case W6Status::kDeclinedNotMdl3:           return "DECLINED_NOT_MDL3";
-        case W6Status::kDeclinedNotInstancedPass:  return "DECLINED_NOT_INSTANCED_PASS";
-        case W6Status::kDeclinedUnsupportedState:  return "DECLINED_UNSUPPORTED_STATE";
-        case W6Status::kDeclinedUnsupportedUniform:return "DECLINED_UNSUPPORTED_UNIFORM";
-        case W6Status::kDeclinedUnsupportedDraw:   return "DECLINED_UNSUPPORTED_DRAW";
+        case W6Status::kDeclinedModelTables:       return "DECLINED_MODEL_TABLES";
+        case W6Status::kDeclinedContext:           return "DECLINED_CONTEXT";
+        case W6Status::kDeclinedResources:         return "DECLINED_RESOURCES";
+        case W6Status::kDeclinedPassHeader:        return "DECLINED_PASS_HEADER";
+        case W6Status::kDeclinedInstanceChain:     return "DECLINED_INSTANCE_CHAIN";
+        case W6Status::kDeclinedCamera:            return "DECLINED_CAMERA";
+        case W6Status::kDeclinedNode:              return "DECLINED_NODE";
+        case W6Status::kDeclinedSubmesh:           return "DECLINED_SUBMESH";
+        case W6Status::kDeclinedMaterial:          return "DECLINED_MATERIAL";
+        case W6Status::kDeclinedProgram:           return "DECLINED_PROGRAM";
         case W6Status::kDeclinedGuestReadFailed:   return "DECLINED_GUEST_READ_FAILED";
+        case W6Status::kDeclinedAlias:             return "DECLINED_OUTPUT_ALIASES_INPUT";
+        case W6Status::kDeclinedAllocatorRoom:     return "DECLINED_ALLOCATOR_ROOM";
         case W6Status::kErrorAllocatorFailed:      return "ERROR_ALLOCATOR_FAILED";
+        case W6Status::kErrorInputChanged:         return "ERROR_INPUT_CHANGED";
         case W6Status::kErrorEffectSinkFailed:     return "ERROR_EFFECT_SINK_FAILED";
     }
     return "UNKNOWN";
@@ -240,15 +249,23 @@ bool obb_visible(const uint8_t* pts, uint32_t count, const Mat4& M) {
 }
 
 /* --------------------------------------------------------------------------
- * Checked guest reads. No deduplication: equal repeated reads in fixtures do
+ * Checked guest reads, and the footprint for the alias check. No deduplication: equal repeated reads in fixtures do
  * not prove the records are immutable.
  * -------------------------------------------------------------------------- */
+struct InputRange { uint32_t lo, hi; };
+
 class CheckedGuestMem {
 public:
-    CheckedGuestMem(W6GuestMem& mem, W6CompileStats& stats) : mem_(mem), stats_(stats) {}
+    CheckedGuestMem(W6GuestMem& mem, W6CompileStats& stats, std::vector<InputRange>& foot)
+        : mem_(mem), stats_(stats), foot_(foot) {}
 
     bool read(uint32_t ea, void* dst, uint32_t size) {
-        if (!mem_.read(ea, dst, size)) return false;
+        if (!raw(ea, dst, size)) return false;
+        foot_.push_back({ea, ea + size});
+        return true;
+    }
+    bool raw(uint32_t ea, void* dst, uint32_t size) {
+        if (ea + size < ea || !mem_.read(ea, dst, size)) return false;
         stats_.guest_reads++;
         stats_.guest_read_bytes += size;
         return true;
@@ -257,6 +274,7 @@ public:
 private:
     W6GuestMem& mem_;
     W6CompileStats& stats_;
+    std::vector<InputRange>& foot_;
 };
 
 /* --------------------------------------------------------------------------
@@ -270,6 +288,8 @@ struct Mdl3Tables {
     uint32_t mat_table_ea = 0;
     uint32_t spass_table_ea = 0;
     uint32_t tex_table_ea = 0;
+    uint32_t state_table_ea = 0;
+    uint32_t node_count = 0;
 };
 
 struct InstanceEntry {
@@ -319,6 +339,7 @@ struct UniformEntry {
 struct VpDesc {
     uint32_t vp_ea = 0;
     uint16_t ucode_insns = 0;
+    uint32_t hdr_ea = 0;
     uint32_t start = 0; /* first microcode slot */
     uint32_t reg_1ff0_a = 0;
     uint32_t reg_1ff0_b = 0;
@@ -337,6 +358,7 @@ struct FpSamplerEntry {
 
 struct FpDesc {
     uint32_t fp_ea = 0;
+    uint32_t hdr_ea = 0;
     uint32_t reg_1d60 = 0;
     uint16_t tex_2d = 0, tex_centroid = 0; /* TEXCOORD_CONTROL bits per set */
     uint32_t reg_08e4 = 0;
@@ -364,127 +386,139 @@ struct PreparedInstance {
 };
 
 /* --------------------------------------------------------------------------
- * EA -> RSX IO translation through the guest's table (one halfword per MiB).
- * Lines are fetched once per job with a read-only lock-line get, as the body's
- * software cache does; the cache starts empty on every job.
+ * The body's local-store state this operation shares with the lifted init and
+ * finish: GCM context at 0x38000 {begin, end, current}, stream record at 0x39BF0
+ * {first EA, EA, room, buffer}, tags and masks at 0x39C00, IO-table software
+ * cache at 0x39C80, and the lock-line buffer at 0x80.
  * -------------------------------------------------------------------------- */
+struct Ls {
+    uint8_t* b;
+    uint32_t r(uint32_t a) const { return rd_be32(b + a); }
+    void w(uint32_t a, uint32_t v) { wr_be32(b + a, v); }
+};
+
+/* The MFC tag channel keeps its last value. Lock-line commands do not use it, and
+ * neither the hardware nor the runtime looks at it there, but it is modelled so
+ * the whole command state can be compared: reads the body issues and this code
+ * does not need are noted with touch(). */
+class Mfc {
+public:
+    Mfc(W6GuestMem& mem, W6EffectSink& sink, W6CompileStats& st, uint32_t latch)
+        : mem_(mem), sink_(sink), st_(st), tag_(latch) {}
+    bool read(uint32_t ea, void* dst, uint32_t n, uint32_t tag) {
+        tag_ = tag;
+        st_.guest_reads++;
+        st_.guest_read_bytes += n;
+        return mem_.read(ea, dst, n);
+    }
+    void touch(uint32_t tag) { tag_ = tag; }
+    bool put(uint32_t lsa, uint32_t ea, uint32_t n, uint32_t tag) {
+        tag_ = tag;
+        return sink_.put(lsa, ea, n, tag);
+    }
+    bool getllar(uint32_t lsa, uint32_t ea) { return sink_.getllar(lsa, ea, tag_); }
+    int putllc(uint32_t lsa, uint32_t ea) { return sink_.putllc(lsa, ea, tag_); }
+    uint32_t latch() const { return tag_; }
+
+private:
+    W6GuestMem& mem_;
+    W6EffectSink& sink_;
+    W6CompileStats& st_;
+    uint32_t tag_;
+};
+
+/* EA -> RSX IO through the guest's table (one halfword per MiB), with the body's
+ * own 8-set, 4-way line cache. A refilled way loses its way bits in the tag
+ * quadword, as in the body. */
 class IoTable {
 public:
-    IoTable(uint32_t table_ea, W6EffectSink& sink) : table_ea_(table_ea), sink_(sink) {}
+    IoTable(Ls ls, Mfc& mfc) : ls_(ls), mfc_(mfc) {}
 
     bool jump_word(uint32_t ea, uint32_t* out) {
-        const uint32_t a = table_ea_ + (ea >> 20) * 2u;
-        const uint32_t line_ea = a & ~127u;
-        auto it = lines_.find(line_ea);
-        if (it == lines_.end()) {
-            std::vector<uint8_t> line(128);
-            if (!sink_.atomic_read_line(line_ea, 8u, line.data())) return false;
-            it = lines_.emplace(line_ea, std::move(line)).first;
+        const uint32_t a = ls_.r(0x39BD4) + (ea >> 20) * 2u;
+        const uint32_t set = (a >> 3) & 0x70u, tags = 0x39C80u + set, data = 0x39D00u + (set << 5);
+        uint32_t t[4], way = 0;
+        bool hit = false;
+        for (int i = 0; i < 4; ++i) {
+            t[i] = ls_.r(tags + i * 4);
+            if ((t[i] & 0xFFFFFC00u) == (a & 0xFFFFFC00u)) { hit = true; way |= t[i] & 0x180u; }
         }
-        const uint32_t e = rd_be16(it->second.data() + (a & 127u));
+        uint32_t line = data + way;
+        if (!hit) {
+            line = data + (t[0] & 0x180u);
+            if (!mfc_.getllar(line, a & ~127u)) return false;
+            for (int i = 0; i < 3; ++i) ls_.w(tags + i * 4, t[i + 1] & ~1u);
+            ls_.w(tags + 12, a & 0xFFFFFC00u);
+        }
+        const uint32_t e = rd_be16(ls_.b + line + (a & 127u));
         const uint32_t io = (e & 0xF000u) ? 0xFFFFFFFFu : ((e << 20) | (ea & 0xFFFFFu));
         *out = (io & 0x7FFFFFFFu) | 0x20000000u;
         return true;
     }
 
 private:
-    uint32_t table_ea_;
-    W6EffectSink& sink_;
-    std::unordered_map<uint32_t, std::vector<uint8_t>> lines_;
+    Ls ls_;
+    Mfc& mfc_;
 };
 
 /* --------------------------------------------------------------------------
- * RSX stream builder matching the body's GCM context: two 2048-byte local
- * buffers used in turn, 16 KiB slabs from the shared allocator line, and the
- * overflow callback's exact flush and slab-chain rules. Local buffers start
- * with the entry local-store bytes, so DMA padding is reproduced too.
+ * RSX stream: two 2048-byte local buffers used in turn, 16 KiB slabs bumped
+ * from the shared allocator line. A reservation that does not fit flushes the
+ * 16-byte aligned part and carries the rest, or chains a new slab with a jump.
  *
- * Allocator line: {lo, hi, .., .., .., .., lo2, hi2} top-down arenas (the
- * second is preferred when hi2 != 0), free list at +0x48: count, then up to
- * six {ea, size} pairs at +0x50 used as a stack.
+ * Allocator line: top-down arenas {lo, hi} at +0 and {lo, hi} at +0x18 (the
+ * second preferred when its hi is not 0). The free list is not used here.
  * -------------------------------------------------------------------------- */
-class RsxPrimaryStream {
+class RsxStream {
 public:
-    static constexpr uint32_t kBuf = 2048;
-    static constexpr uint32_t kSlab = 0x4000;
+    static constexpr uint32_t kBuf = 2048, kSlab = 0x4000, kRing = 0x3AE00;
 
-    RsxPrimaryStream(uint32_t alloc_ea, uint32_t prim_tag, const uint8_t* init_ls,
-                     IoTable& io, W6EffectSink& sink, W6CompileStats& stats)
-        : alloc_ea_(alloc_ea), prim_tag_(prim_tag), io_(io), sink_(sink), stats_(stats) {
-        std::memcpy(buf_, init_ls + 0x3AE00, sizeof(buf_));
-    }
+    RsxStream(Ls ls, IoTable& io, Mfc& mfc, W6CompileStats& stats)
+        : ls_(ls), io_(io), mfc_(mfc), stats_(stats),
+          begin_(ls.r(0x38000)), end_(ls.r(0x38004)), cur_(ls.r(0x38008)),
+          ea_(ls.r(0x39BF4)), rem_(ls.r(0x39BF8)), idx_(ls.r(0x39BFC)), prim_tag_(ls.r(0x39C00)) {}
 
-    /* Nothing has been published when this fails: the line is not committed. */
-    bool init_first_slab() {
-        uint32_t ea = 0, sz = kSlab;
-        bool ok = sink_.atomic_rmw(alloc_ea_, 0u, [&](uint8_t* line) -> bool {
-            ea = 0; sz = kSlab;
-            const uint32_t n = rd_be32(line + 0x48);
-            if (n != 0) {
-                if (n > 6) return false;
-                ea = rd_be32(line + 0x50 + (n - 1) * 8);
-                sz = rd_be32(line + 0x54 + (n - 1) * 8);
-                /* tails are returned only above 31 bytes, 16-aligned, from 16 KiB slabs */
-                if (ea == 0 || ((ea | sz) & 15u) || sz < 32u || sz > kSlab) { ea = 0; return false; }
-                wr_be32(line + 0x48, n - 1);
-                return true;
-            }
-            ea = bump(line, kSlab);
-            return ea != 0;
-        });
-        if (!ok || ea == 0) return false;
-        stats_.allocator_atomics++;
-        first_slab_ea_ = cur_ea_ = ea;
-        rem_ = sz;
-        begin_ = used_ = 0;
-        limit_ = (std::min<uint32_t>(sz, kBuf) & ~3u) - 4u;
-        return true;
-    }
-
-    uint32_t first_slab_ea() const { return first_slab_ea_; }
-    uint32_t current_write_ea() const { return cur_ea_ + used_; }
+    uint32_t write_ea() const { return ea_ + (cur_ - begin_); }
     bool failed() const { return failed_; }
 
-    /* GCM reserve: false when the command must be dropped (no slab). */
+    void sync() {
+        ls_.w(0x38000, begin_); ls_.w(0x38004, end_); ls_.w(0x38008, cur_);
+        ls_.w(0x39BF4, ea_); ls_.w(0x39BF8, rem_); ls_.w(0x39BFC, idx_);
+    }
+
     bool reserve(uint32_t bytes) {
         if (failed_) return false;
-        if (used_ + bytes <= limit_) return true;
-        if (rem_ - used_ > bytes) {
-            const uint32_t tail = used_ & 15u, off = used_ - tail;
+        if (cur_ + bytes <= end_) return true;
+        const uint32_t used = cur_ - begin_;
+        if (rem_ - used > bytes) {
+            const uint32_t tail = used & 15u, off = used - tail;
             uint8_t carry[16];
-            std::memcpy(carry, cur() + off, 16);
+            std::memcpy(carry, ls_.b + begin_ + off, 16);
             put(off);
-            begin_ ^= 1;
-            cur_ea_ += off;
+            idx_ ^= 1u;
+            begin_ = kRing + idx_ * kBuf;
+            ea_ += off;
             rem_ -= off;
-            std::memcpy(cur(), carry, 16);
-            used_ = tail & 12u;
+            std::memcpy(ls_.b + begin_, carry, 16);
+            cur_ = begin_ + (tail & 12u);
             const uint32_t room = (int32_t)rem_ > 2047 ? kBuf : rem_;
-            limit_ = (room & ~3u) - 4u;
+            end_ = begin_ + (room & ~3u) - 4u;
             return !failed_;
         }
-        uint32_t next = 0;
-        if (!alloc_bump(kSlab, &next)) return false;
-        uint32_t jmp = 0;
-        if (!io_.jump_word(next, &jmp)) { failed_ = true; return false; }
-        wr_be32(cur() + used_, jmp);
-        put((used_ + 19u) & ~15u);
-        begin_ ^= 1;
-        cur_ea_ = next;
+        uint32_t next = 0, jmp = 0;
+        if (!bump(kSlab, &next) || !io_.jump_word(next, &jmp)) { failed_ = true; return false; }
+        ls_.w(cur_, jmp);
+        put((used + 19u) & ~15u);
+        idx_ ^= 1u;
+        begin_ = cur_ = kRing + idx_ * kBuf;
+        ea_ = next;
         rem_ = kSlab;
-        used_ = 0;
-        limit_ = kBuf - 4u;
+        end_ = begin_ + kBuf - 4u;
         return !failed_;
     }
 
-    /* Raw word; only inside a reservation. */
-    void w(uint32_t v) {
-        wr_be32(cur() + used_, v);
-        used_ += 4;
-        stats_.rsx_primary_words++;
-    }
+    void w(uint32_t v) { ls_.w(cur_, v); cur_ += 4; stats_.rsx_primary_words++; }
     void hdr(uint32_t method, uint32_t count) { w((count << 18) | method); }
-
     void cmd(uint32_t method, const uint32_t* args, uint32_t count) {
         if (!reserve(4u + count * 4u)) return;
         hdr(method, count);
@@ -492,10 +526,8 @@ public:
     }
     void cmd1(uint32_t method, uint32_t arg) { cmd(method, &arg, 1); }
 
-    /* Vertex constants: 8 + 16n bytes, plus 8 per full group of eight. */
     void vp_consts(uint32_t reg, const uint32_t* words, uint32_t n) {
-        if (n == 0 || n > 7) { failed_ = true; return; }
-        if (!reserve((n & ~7u) + n * 16u + 8u)) return;
+        if (!reserve(n * 16u + 8u)) return; /* n < 8 */
         hdr(0x1EFC, 1 + n * 4);
         w(reg);
         for (uint32_t i = 0; i < n * 4; ++i) w(words[i]);
@@ -511,118 +543,83 @@ public:
         vp_consts(reg, t, 4);
     }
 
-    bool alloc_secondary(uint32_t size, uint32_t* out_ea) { return alloc_bump(size, out_ea); }
-
-    bool finish(uint32_t jump_patch_ea) {
-        uint32_t ret = 0, first = 0;
-        if (!io_.jump_word(jump_patch_ea + 4u, &ret)) return false;
-        wr_be32(cur() + used_, ret);
-        stats_.rsx_primary_words++;
-        const uint32_t n = (used_ + 19u) & ~15u;
-        put(n);
-        cur_ea_ += n;
-        rem_ -= n;
-        if (rem_ > 31u) {
-            const uint32_t ret_ea = cur_ea_, ret_sz = rem_;
-            if (!sink_.atomic_rmw(alloc_ea_, prim_tag_, [=](uint8_t* line) -> bool {
-                    const uint32_t c = rd_be32(line + 0x48);
-                    if ((int32_t)c > 5) return false; /* full: read only, tail is dropped */
-                    wr_be32(line + 0x50 + c * 8, ret_ea);
-                    wr_be32(line + 0x54 + c * 8, ret_sz);
-                    wr_be32(line + 0x48, c + 1);
-                    return true;
-                }))
-                return false;
+    bool bump(uint32_t size, uint32_t* out_ea) {
+        const uint32_t line_ea = ls_.r(0x39BCC);
+        uint8_t* l = ls_.b + 0x80;
+        for (;;) {
+            if (!mfc_.getllar(0x80, line_ea)) { failed_ = true; return false; }
+            uint32_t got = 0;
+            const uint32_t hi2 = rd_be32(l + 0x1C), n2 = (hi2 - size) & ~15u;
+            if (hi2 != 0 && rd_be32(l + 0x18) <= n2 && n2 != 0) {
+                wr_be32(l + 0x1C, n2);
+                got = n2;
+            } else {
+                const uint32_t n1 = (rd_be32(l + 4) - size) & ~15u;
+                if (rd_be32(l) > n1 || n1 == 0) { failed_ = true; return false; }
+                wr_be32(l + 4, n1);
+                got = n1;
+            }
+            const int c = mfc_.putllc(0x80, line_ea);
             stats_.allocator_atomics++;
+            if (c < 0) { failed_ = true; return false; }
+            if (c > 0) { *out_ea = got; return true; }
         }
-        if (!io_.jump_word(first_slab_ea_, &first)) return false;
-        if (!sink_.mfc_barrier(prim_tag_)) return false;
-        uint8_t be[4];
-        wr_be32(be, first);
-        if (!sink_.put_bytes(jump_patch_ea, 8u, be, 4u)) return false;
-        stats_.first_slab_ea = first_slab_ea_;
-        stats_.jump_patch_ea = jump_patch_ea;
-        stats_.jump_word = first;
-        return !failed_;
     }
 
 private:
-    uint8_t* cur() { return buf_ + begin_ * kBuf; }
-
     void put(uint32_t n) {
-        if (!sink_.put_bytes(cur_ea_, prim_tag_, cur(), n)) failed_ = true;
+        if (!mfc_.put(begin_, ea_, n, prim_tag_)) failed_ = true;
         stats_.primary_puts++;
     }
 
-    static uint32_t bump(uint8_t* line, uint32_t size) {
-        const uint32_t hi2 = rd_be32(line + 0x1C), lo2 = rd_be32(line + 0x18);
-        const uint32_t n2 = (hi2 - size) & ~15u;
-        if (hi2 != 0 && lo2 <= n2) {
-            wr_be32(line + 0x1C, n2);
-            if (n2 != 0) return n2;
-        }
-        const uint32_t n1 = (rd_be32(line + 4) - size) & ~15u;
-        if (rd_be32(line) > n1) return 0;
-        wr_be32(line + 4, n1);
-        return n1;
-    }
-
-    /* No free list here; an exhausted arena leaves the line uncommitted. */
-    bool alloc_bump(uint32_t size, uint32_t* out_ea) {
-        uint32_t ea = 0;
-        if (!sink_.atomic_rmw(alloc_ea_, prim_tag_, [&](uint8_t* line) -> bool {
-                ea = bump(line, size);
-                return ea != 0;
-            }))
-            failed_ = true;
-        stats_.allocator_atomics++;
-        *out_ea = ea;
-        return ea != 0 && !failed_;
-    }
-
-    uint32_t alloc_ea_, prim_tag_;
-    uint32_t first_slab_ea_ = 0, cur_ea_ = 0, rem_ = 0;
-    uint32_t begin_ = 0, used_ = 0, limit_ = 0; /* buffer index, bytes used, GCM end */
-    bool failed_ = false;
-    uint8_t buf_[2 * kBuf + 64];
+    Ls ls_;
     IoTable& io_;
-    W6EffectSink& sink_;
+    Mfc& mfc_;
     W6CompileStats& stats_;
+    uint32_t begin_, end_, cur_, ea_, rem_, idx_, prim_tag_;
+    bool failed_ = false;
 };
 
 /* --------------------------------------------------------------------------
  * Descriptor loaders (all checked; zero side effects)
  * -------------------------------------------------------------------------- */
-bool parse_mdl3(const uint8_t init_ls[262144], Mdl3Tables& out) {
-    if (rd_be32(init_ls + 0x2C400) != 0x4D444C33u) return false; /* "MDL3" */
-    if (rd_be32(init_ls + 0x2C4FC) != 0x73484453u) return false; /* "sHDS" */
-    out.self_ea           = rd_be32(init_ls + 0x2C408);
-    out.node_table_ea     = rd_be32(init_ls + 0x2C430);
-    out.submesh_table_ea  = rd_be32(init_ls + 0x2C438);
-    out.vfmt_table_ea     = rd_be32(init_ls + 0x2C440);
-    out.mat_table_ea      = rd_be32(init_ls + 0x2C4EC);
-    out.spass_table_ea    = rd_be32(init_ls + 0x2C4F0);
-    out.tex_table_ea      = rd_be32(init_ls + 0x2C4F8);
+/* The lifted init has relocated the header's own pointers to local store and kept
+ * the difference (model LS - model EA) at 0x273C0. */
+bool parse_mdl3(const uint8_t* ls, uint32_t mls, Mdl3Tables& out) {
+    const uint8_t* mh = ls + mls;
+    if (rd_be32(mh + 0x0) != 0x4D444C33u) return false; /* "MDL3" */
+    if (rd_be32(mh + 0xFC) != 0x73484453u) return false; /* "sHDS" */
+    out.self_ea           = mls - rd_be32(ls + 0x273C0);
+    if (rd_be32(mh + 0x8) != mls) return false;
+    out.node_table_ea     = rd_be32(mh + 0x30);
+    out.submesh_table_ea  = rd_be32(mh + 0x38);
+    out.vfmt_table_ea     = rd_be32(mh + 0x40);
+    out.mat_table_ea      = rd_be32(mh + 0xEC);
+    out.spass_table_ea    = rd_be32(mh + 0xF0);
+    out.tex_table_ea      = rd_be32(mh + 0xF8);
+    out.state_table_ea    = rd_be32(mh + 0xF4);
+    out.node_count        = rd_be16(mh + 0x10);
     /* Material parameter expression: one program, "constant.xyz * scale.xyz".
      * Its tables sit in the cached header, so they are checked by position. */
-    auto h = [init_ls](uint32_t o) { return rd_be32(init_ls + 0x2C400 + o); };
+    auto h = [mh](uint32_t o) { return rd_be32(mh + o); };
     static const uint8_t kExpr[12] = { 0x85, 0x2C, 0x86, 0x00, 0x93, 0, 0, 0, 0x00, 0x01, 0x00, 0x2C };
-    if (h(0x20) != 0 || h(0x24) != 0 || h(0x44) != out.self_ea + 0xE4u || h(0x4C) != out.self_ea + 0xFCu ||
-        h(0x104) != out.self_ea + 0xFCu || h(0x78) != 0 || h(0x7C) != 0 || h(0x12C) != 0x00010003u || h(0x130) != 0x00030000u ||
-        h(0x134) != out.self_ea + 0x160u || h(0x13C) != out.self_ea + 0x18Cu ||
-        h(0x160) != 0x00010001u || h(0x168) != out.self_ea + 0x170u || h(0x170) != 0x00030006u ||
-        h(0x174) != out.self_ea + 0x180u || h(0x178) != out.self_ea + 0x188u ||
-        std::memcmp(init_ls + 0x2C580, kExpr, sizeof(kExpr)) != 0)
+    if (h(0x20) != 0 || h(0x24) != 0 || h(0x44) != mls + 0xE4u || h(0x4C) != mls + 0xFCu ||
+        h(0x104) != mls + 0xFCu || h(0x78) != 0 || h(0x7C) != 0 || h(0x12C) != 0x00010003u || h(0x130) != 0x00030000u ||
+        h(0x134) != mls + 0x160u || h(0x13C) != mls + 0x18Cu ||
+        h(0x160) != 0x00010001u || h(0x168) != mls + 0x170u || h(0x170) != 0x00030006u ||
+        h(0x174) != mls + 0x180u || h(0x178) != mls + 0x188u ||
+        std::memcmp(mh + 0x180, kExpr, sizeof(kExpr)) != 0)
         return false;
     return out.self_ea != 0 && (out.self_ea & 15u) == 0 && out.node_table_ea != 0 && out.submesh_table_ea != 0 &&
            out.vfmt_table_ea != 0 && out.mat_table_ea != 0 && out.spass_table_ea != 0 &&
-           out.tex_table_ea != 0;
+           out.tex_table_ea != 0 && out.state_table_ea != 0;
 }
 
 bool load_vp_desc(CheckedGuestMem& cmem, uint32_t vp_ea, VpDesc& out) {
     uint8_t vp_raw[48];
     if (!cmem.read(vp_ea, vp_raw, 48)) return false;
     out.vp_ea = vp_ea;
+    out.hdr_ea = rd_be32(vp_raw);
     uint32_t hdr_ea = rd_be32(vp_raw + 0x00);
     uint16_t ucount = rd_be16(vp_raw + 0x0C);
     uint32_t u_ea   = rd_be32(vp_raw + 0x18);
@@ -674,6 +671,7 @@ bool load_fp_desc(CheckedGuestMem& cmem, uint32_t fp_ea, FpDesc& out) {
     uint8_t fp_raw[80];
     if (!cmem.read(fp_ea, fp_raw, 80)) return false;
     out.fp_ea = fp_ea;
+    out.hdr_ea = rd_be32(fp_raw + 0x08);
     uint32_t hdr_ea  = rd_be32(fp_raw + 0x08);
     uint16_t ucount  = rd_be16(fp_raw + 0x14);
     uint32_t u_ea    = rd_be32(fp_raw + 0x20);
@@ -834,7 +832,7 @@ bool resolve_fp_uniform(uint32_t sem, const uint8_t cam[2784],
 }
 
 /* RSX state block (blend/alpha/depth/cull) from the shader pass's state record */
-void emit_rsx_state_block(RsxPrimaryStream& rsx, const uint8_t st[160]) {
+void emit_rsx_state_block(RsxStream& rsx, const uint8_t st[160]) {
     auto f = [st](uint32_t o) { return rd_be32(st + o); };
     rsx.cmd1(0x0304u, f(0x04));
     uint32_t a308[2] = { f(0x08), f(0x0C) };
@@ -851,8 +849,8 @@ void emit_rsx_state_block(RsxPrimaryStream& rsx, const uint8_t st[160]) {
 }
 
 /* Render target + viewport + scissor, from the pass context */
-void emit_rt_viewport_block(RsxPrimaryStream& rsx, const uint8_t init_ls[262144]) {
-    auto f = [init_ls](uint32_t o) { return rd_be32(init_ls + o); };
+void emit_rt_viewport_block(RsxStream& rsx, const uint8_t* ls) {
+    auto f = [ls](uint32_t o) { return rd_be32(ls + o); };
     const uint32_t wh_x = f(0x38508) << 16, wh_y = f(0x3850C) << 16;
     const uint32_t surf = (f(0x384C8) << 12) | 0x0100u | f(0x384C4) | f(0x384C0);
     if (rsx.reserve(120)) {
@@ -882,7 +880,7 @@ void emit_rt_viewport_block(RsxPrimaryStream& rsx, const uint8_t init_ls[262144]
 }
 
 /* Texture bind from a 52-byte record {hdr, 8 words, hdr, control3, 2 words}. */
-void emit_tex_record(RsxPrimaryStream& rsx, uint8_t unit, const uint32_t w[13]) {
+void emit_tex_record(RsxStream& rsx, uint8_t unit, const uint32_t w[13]) {
     if (!rsx.reserve(13 * 4)) return;
     rsx.hdr(0x1A00u + uint32_t(unit) * 0x20u, 8);
     for (int i = 1; i < 9; ++i) rsx.w(w[i]);
@@ -902,13 +900,13 @@ bool rsx_state_supported(const uint8_t st[160]) {
            f(0x84) == 1 && f(0x88) == 1 && f(0x90) == 1 && f(0x98) == 0xFFFF0000u;
 }
 
-/* The pass context (GL-style state, 0x1C00 bytes at 0x38000, pointers still in EA
- * form) arrives with the job's first input DMA; it is not left by a previous job.
- * Supported: surface 7 bound as the whole target, every dirty group set, and the
- * one matrix binding set measured for this pass. */
-bool entry_state_supported(const uint8_t* ls) {
+/* The pass context (GL-style state, 0x1C00 bytes at 0x38000) is the job's first
+ * input DMA; the lifted init has relocated its matrix-stack pointers to local
+ * store. Supported: surface 7 bound as the whole target, every dirty group set,
+ * and the one matrix binding set measured for this pass. */
+bool context_supported(const uint8_t* ls) {
     auto f = [ls](uint32_t o) { return rd_be32(ls + o); };
-    const uint32_t w = f(0x38488), h = f(0x3848C), base = f(0x39BC8);
+    const uint32_t w = f(0x38488), h = f(0x3848C);
     if (w == 0 || w > 4096 || h == 0 || h > 4096 || f(0x38480) || f(0x38484) || f(0x38490) || f(0x38494) ||
         f(0x38508) != w || f(0x3850C) != h || f(0x38518) || f(0x3851C) != ((w << 16) | h) ||
         f(0x38550) || f(0x38554) != w || f(0x38558) != (h << 16) || f(0x3855C) ||
@@ -916,159 +914,52 @@ bool entry_state_supported(const uint8_t* ls) {
         return false;
     for (uint32_t o = 0x38498; o < 0x384C0; o += 4)
         if (f(o) & 0x80000000u) return false;
-    /* Matrix stacks: modelview at +0x8C0, projection at +0x10C0 of this state. */
-    return f(0x39A40) == 0 && f(0x39A44) == base + 0x1A48u && f(0x39A48) == base + 0x8C0u &&
-           f(0x39A4C) == f(0x39A48) && f(0x39A5C) == f(0x39A58) && f(0x39BE8) == 0 && f(0x39BEC) == 0 &&
-           f(0x39A58) == base + 0x10C0u && f(0x39A88) == 0x1FF31FF3u && f(0x39A8C) == 0x1FFE1FB0u &&
+    return f(0x39A40) == 0 && f(0x39A44) == 0x39A48u && f(0x39A48) == 0x388C0u && f(0x39A4C) == 0x388C0u &&
+           f(0x39A58) == 0x390C0u && f(0x39A5C) == 0x390C0u &&
+           f(0x39A88) == 0x1FF31FF3u && f(0x39A8C) == 0x1FFE1FB0u &&
            f(0x39A90) == 0x0CB10CB1u && f(0x39A94) == 0x0CB10CB0u &&
            f(0x39B00) == 0x1F7B1FFBu && f(0x39B04) == 0x1FFB1F68u && f(0x39B08) == 0x00000209u &&
            f(0x39B0C) == 0x04073700u && f(0x39B10) == 0x06000000u && f(0x39B14) == 0x00010000u;
 }
 
-} /* namespace */
+/* Resources the lifted init took: tags from the manager, no secondary buffer or
+ * secondary DMA outstanding, stream at the start of a buffer pair. */
+bool resources_supported(const uint8_t* ls) {
+    auto f = [ls](uint32_t o) { return rd_be32(ls + o); };
+    const uint32_t begin = f(0x38000), end = f(0x38004), cur = f(0x38008);
+    return f(0x39C00) < 32u && f(0x39C24) < 32u && f(0x273A0) < 32u && f(0x39C1C) == 0 && f(0x39C20) == 0 &&
+           f(0x39BE8) == 0 && f(0x39BEC) == 0 && f(0x39BFC) < 2u && begin == 0x3AE00u + f(0x39BFC) * 2048u &&
+           cur >= begin && cur <= end && end <= begin + 2044u && ((cur | end) & 3u) == 0 &&
+           f(0x39BF4) != 0 && (f(0x39BF4) & 15u) == 0 && f(0x39BF8) >= 64u && f(0x39BF8) <= 0x4000u &&
+           (f(0x39BF8) & 15u) == 0 && f(0x39BCC) != 0 && (f(0x39BCC) & 127u) == 0 && f(0x39BD4) != 0 &&
+           f(0x39BDC) != 0 && (f(0x39BDC) & 3u) == 0;
+}
 
-W6Status gt5p_native_w6_compile_variant_a(const uint8_t init_ls[262144],
-                                          W6GuestMem& mem,
-                                          W6EffectSink& sink,
-                                          W6CompileStats* out_stats) {
-    W6CompileStats stats{};
-    auto finish_with = [&](W6Status st) -> W6Status {
-        stats.status = st;
-        if (out_stats) *out_stats = stats;
-        return st;
-    };
-
-    /* ======================================================================
-     * PHASE 1: PREFLIGHT ELIGIBILITY & INPUT LOAD (ZERO SIDE EFFECTS)
-     * ====================================================================== */
-    Mdl3Tables mdl{};
-    if (rd_be32(init_ls + 0x2C400) != 0x4D444C33u)
-        return finish_with(W6Status::kDeclinedNotMdl3);
-    if (!parse_mdl3(init_ls, mdl))
-        return finish_with(W6Status::kDeclinedUnsupportedState);
-
-    const uint32_t pass_hdr_ea   = rd_be32(init_ls + 0x00C40);
-    const uint32_t io_table_ea   = rd_be32(init_ls + 0x39BD4);
-    const uint32_t alloc_ea      = rd_be32(init_ls + 0x39BCC);
-    const uint32_t jump_patch_ea = rd_be32(init_ls + 0x39BDC);
-    /* Tags the manager hands to the body's init in this order (not entry state). */
-    const uint32_t prim_tag = 29u, sec_tag = 26u;
-    if (pass_hdr_ea == 0 || (pass_hdr_ea & 15u) || alloc_ea == 0 || (alloc_ea & 127u) ||
-        io_table_ea == 0 || jump_patch_ea == 0 || (jump_patch_ea & 3u))
-        return finish_with(W6Status::kDeclinedNotInstancedPass);
-
-    if (!entry_state_supported(init_ls))
-        return finish_with(W6Status::kDeclinedUnsupportedState);
-
-    CheckedGuestMem cmem(mem, stats);
-
+struct Plan {
     uint8_t ph[176];
-    if (!cmem.read(pass_hdr_ea, ph, 176))
-        return finish_with(W6Status::kDeclinedGuestReadFailed);
+    uint8_t cam[2784];
+    uint8_t st[1280];
+    uint8_t mat_rgb[16];
+    uint8_t state[160];
+    bool have_state = false;
+    uint32_t vfmt_ea = 0;
+    Mdl3Tables mdl;
+    VpDesc vp;
+    FpDesc fp;
+    VFmtDesc vfmt;
+    std::vector<PreparedInstance> items;
+    struct Block { uint32_t ea; uint32_t first; uint8_t bytes[256]; };
+    std::vector<Block> blocks;
+    std::vector<InputRange> inputs; /* everything read, for the alias check */
+};
 
-    /* Pass header: the model must be the one already cached in local store. */
-    const uint32_t cam_ea  = rd_be32(ph + 0x70);
-    const uint32_t ovr_ea  = rd_be32(ph + 0x9C);
-    const uint32_t inst0   = rd_be32(ph + 0xA0);
-    const uint32_t blk0_ea = rd_be32(ph + 0xA4);
-    if (rd_be32(ph + 0x40) != mdl.self_ea || cam_ea == 0 || (cam_ea & 15u) ||
-        ovr_ea == 0 || (ovr_ea & 15u) || rd_be32(ph + 0xA8) == 0 ||
-        rd_be32(ph + 0x20) != 0 || rd_be32(ph + 0x24) != 0x80007FFFu || rd_be32(ph + 0x74) != 0 || ph[0xAC] != 0 ||
-        rd_be32(ph + 0x28) != 0x80007FFFu || rd_be32(ph + 0x2C) != 0x1701FFFFu ||
-        ph[0x30] != 0xEFu || (ph[0x31] & 0xFDu) != 0 || ph[0x32] != 0)
-        return finish_with(W6Status::kDeclinedNotInstancedPass);
-
-    /* Instance flag halfword: bits 4..15 select what precedes the matrix, low
-     * nibble is the node pass. First: override block + matrix; rest: matrix. */
-    if ((inst0 >> 16) != 0x1051u)
-        return finish_with(W6Status::kDeclinedNotInstancedPass);
-
-    uint8_t cam_raw[2784];
-    uint8_t st_raw[1280];
-    uint8_t ov[48];
-    if (!cmem.read(cam_ea, cam_raw, 2784) ||
-        !cmem.read(cam_ea + 2784u, st_raw, 1280) ||
-        !cmem.read(ovr_ea, ov, 48))
-        return finish_with(W6Status::kDeclinedGuestReadFailed);
-
-    /* Override block: a 174-bit mask of 16-byte camera slots, then the slots. */
-    for (uint32_t o = 24; o < 48; ++o)
-        if (ov[o]) return finish_with(W6Status::kDeclinedNotInstancedPass);
-    if (rd_be32(ov + 20) & 0xFFFFC000u)
-        return finish_with(W6Status::kDeclinedNotInstancedPass);
-    uint32_t ov_ea = ovr_ea + 48u;
-    for (uint32_t wi = 0; wi < 6; ++wi) {
-        const uint32_t bits = rd_be32(ov + wi * 4);
-        for (int bit = 31; bit >= 0; --bit) {
-            if (!((bits >> bit) & 1u)) continue;
-            const uint32_t slot = wi * 32u + (uint32_t)bit;
-            if (slot >= 174u || !cmem.read(ov_ea, cam_raw + slot * 16u, 16))
-                return finish_with(W6Status::kDeclinedGuestReadFailed);
-            ov_ea += 16u;
-        }
-    }
-
-    if (rd_be32(cam_raw + 0x840) != 0x01010000u) /* fog and shadow enabled */
-        return finish_with(W6Status::kDeclinedUnsupportedState);
-
-    Mat4 S_lo = rd_mat4_be(cam_raw + 0x490);
-    Mat4 S_lo_T = mat4_transpose(S_lo);
-
-    /* Pass context: projection and view */
-    const Mat4 P    = rd_mat4_be(init_ls + 0x390C0);
-    const Mat4 P_T  = mat4_transpose(P);
-    const Mat4 Vinv = mat4_inv_spu(rd_mat4_be(init_ls + 0x39480));
-    const Vec4 light_view = rd_vec4_be(cam_raw + 0x240); /* view space */
-    const Vec4 fog_vec = rd_vec4_be(cam_raw + 0x270);
-    const bool cull_off = (cam_raw[0x853] & 1u) != 0;
-
-    /* Instances: the header's own, then 256-byte blocks of up to 31 entries
-     * {matrix EA, flags|node}, next block EA at +248, count at +252. */
-    std::vector<PreparedInstance> items(1);
-    items[0].inst.matrix_ea  = ov_ea;
-    items[0].inst.flags_node = inst0;
-    for (uint32_t blk = blk0_ea; blk != 0;) {
-        uint8_t b[256];
-        if ((blk & 15u) || !cmem.read(blk, b, 256))
-            return finish_with(W6Status::kDeclinedGuestReadFailed);
-        const uint32_t n = rd_be32(b + 252);
-        if (n == 0 || n > 31 || items.size() + n > 256)
-            return finish_with(W6Status::kDeclinedNotInstancedPass);
-        for (uint32_t i = 0; i < n; ++i) {
-            PreparedInstance pi;
-            pi.inst.matrix_ea  = rd_be32(b + i * 8);
-            pi.inst.flags_node = rd_be32(b + i * 8 + 4);
-            if ((pi.inst.flags_node >> 16) != 0x1001u)
-                return finish_with(W6Status::kDeclinedNotInstancedPass);
-            items.push_back(pi);
-        }
-        blk = rd_be32(b + 248);
-    }
-    const uint32_t inst_count = (uint32_t)items.size();
-
-    std::unordered_map<uint32_t, VpDesc>   vp_cache;
-    std::unordered_map<uint32_t, FpDesc>   fp_cache;
-    std::unordered_map<uint32_t, VFmtDesc> vfmt_cache;
-    std::unordered_map<uint32_t, std::vector<uint8_t>> rsx_state_cache;
-
-    for (uint32_t i = 0; i < inst_count; ++i) {
-        PreparedInstance& pi = items[i];
-        if (pi.inst.matrix_ea == 0 || (pi.inst.matrix_ea & 15u))
-            return finish_with(W6Status::kDeclinedUnsupportedDraw);
-        pi.inst.node_idx = uint16_t(pi.inst.flags_node & 0xFFFFu);
-        if (pi.inst.node_idx >= rd_be16(init_ls + 0x2C410)) /* model node count */
-            return finish_with(W6Status::kDeclinedUnsupportedDraw);
-
-        uint8_t mv_raw[64];
-        if (!cmem.read(pi.inst.matrix_ea, mv_raw, 64))
-            return finish_with(W6Status::kDeclinedGuestReadFailed);
-        pi.inst.mv = rd_mat4_be(mv_raw);
-
+/* Asset records of one node, checked and loaded (the same for all its instances). */
+W6Status prepare_node(CheckedGuestMem& cm, const Mdl3Tables& mdl, Plan& pl, PreparedInstance& pi) {
         /* Node (48 B) */
         pi.node.ea = mdl.node_table_ea + uint32_t(pi.inst.node_idx) * 48u;
         uint8_t node_raw[48];
-        if (!cmem.read(pi.node.ea, node_raw, 48))
-            return finish_with(W6Status::kDeclinedGuestReadFailed);
+        if (!cm.read(pi.node.ea, node_raw, 48))
+            return (W6Status::kDeclinedGuestReadFailed);
         pi.node.obb_ea       = rd_be32(node_raw + 0x14);
         pi.node.draw_list_ea = rd_be32(node_raw + 0x18);
         /* Node flags: 8 and 16 skip it, 0x1000 changes the pre-draw state path;
@@ -1077,29 +968,29 @@ W6Status gt5p_native_w6_compile_variant_a(const uint8_t init_ls[262144],
         pi.node.flags = rd_be16(node_raw + 0x2E);
         if (pi.node.draw_list_ea == 0 || (pi.node.flags & 0x1018u) ||
             rd_be32(node_raw + 0x1C) > 16u || pi.node.obb_count > 8u)
-            return finish_with(W6Status::kDeclinedUnsupportedDraw);
+            return (W6Status::kDeclinedNode);
         if (pi.node.obb_count) {
-            if (!cmem.read(pi.node.obb_ea, pi.node.obb, pi.node.obb_count * 12u))
-                return finish_with(W6Status::kDeclinedGuestReadFailed);
+            if (!cm.read(pi.node.obb_ea, pi.node.obb, pi.node.obb_count * 12u))
+                return (W6Status::kDeclinedGuestReadFailed);
         }
 
         uint8_t dl_raw[16];
-        if (!cmem.read(pi.node.draw_list_ea, dl_raw, 16))
-            return finish_with(W6Status::kDeclinedGuestReadFailed);
+        if (!cm.read(pi.node.draw_list_ea, dl_raw, 16))
+            return (W6Status::kDeclinedGuestReadFailed);
         /* Byte-coded node program: 0x3B <submesh u8> <technique u8>, then 0x00 = end.
          * Any other program (other techniques, state, several submeshes) is declined. */
         if (dl_raw[0] != 0x3Bu || dl_raw[2] != 0x00u || dl_raw[3] != 0x00u)
-            return finish_with(W6Status::kDeclinedUnsupportedDraw);
+            return (W6Status::kDeclinedNode);
         pi.node.submesh_idx = dl_raw[1];
 
         /* Submesh (48 B) */
         uint32_t sub_ea = mdl.submesh_table_ea + uint32_t(pi.node.submesh_idx) * 48u;
         uint8_t sub_raw[48];
-        if (!cmem.read(sub_ea, sub_raw, 48))
-            return finish_with(W6Status::kDeclinedGuestReadFailed);
+        if (!cm.read(sub_ea, sub_raw, 48))
+            return (W6Status::kDeclinedGuestReadFailed);
         if (rd_be16(sub_raw) != 0x1045u || rd_be32(sub_raw + 0x0C) == 0 || rd_be32(sub_raw + 0x2C) != 0 ||
              rd_be16(sub_raw + 0x22) != 0xFFFFu)
-            return finish_with(W6Status::kDeclinedUnsupportedDraw);
+            return (W6Status::kDeclinedSubmesh);
         pi.sub.fvf_idx     = rd_be16(sub_raw + 0x02);
         pi.sub.mat_idx     = rd_be16(sub_raw + 0x04);
         pi.sub.vtx_count   = rd_be32(sub_raw + 0x08);
@@ -1108,212 +999,321 @@ W6Status gt5p_native_w6_compile_variant_a(const uint8_t init_ls[262144],
         pi.sub.idx_rsx_off = rd_be32(sub_raw + 0x1C);
         pi.sub.box_count   = sub_raw[0x07];
         if (pi.sub.box_count > 8u)
-            return finish_with(W6Status::kDeclinedUnsupportedDraw);
+            return (W6Status::kDeclinedSubmesh);
         if (pi.sub.box_count &&
-            !cmem.read(rd_be32(sub_raw + 0x28), pi.sub.box, pi.sub.box_count * 12u))
-            return finish_with(W6Status::kDeclinedGuestReadFailed);
+            !cm.read(rd_be32(sub_raw + 0x28), pi.sub.box, pi.sub.box_count * 12u))
+            return (W6Status::kDeclinedGuestReadFailed);
         if (pi.sub.idx_count == 0 || pi.sub.idx_count > 256 ||
             pi.sub.vtx_rsx_off == 0 || pi.sub.idx_rsx_off == 0)
-            return finish_with(W6Status::kDeclinedUnsupportedDraw);
+            return (W6Status::kDeclinedSubmesh);
 
         /* VertexFormat */
         pi.vfmt_ea = mdl.vfmt_table_ea + uint32_t(pi.sub.fvf_idx) * 0x78u;
-        if (vfmt_cache.find(pi.vfmt_ea) == vfmt_cache.end()) {
+        if (pl.vfmt_ea != pi.vfmt_ea) {
             VFmtDesc vf{};
-            if (!load_vfmt_desc(cmem, pi.vfmt_ea, vf))
-                return finish_with(W6Status::kDeclinedUnsupportedDraw);
-            vfmt_cache.emplace(pi.vfmt_ea, std::move(vf));
+            if (!load_vfmt_desc(cm, pi.vfmt_ea, vf))
+                return (W6Status::kDeclinedSubmesh);
+            if (pl.vfmt_ea) return W6Status::kDeclinedMaterial; /* one format per pass */
+            pl.vfmt_ea = pi.vfmt_ea;
+            pl.vfmt = std::move(vf);
         }
 
         /* Material (52 B) -> shader pass (40 B) -> state record, VP/FP pair */
         pi.mat_ea = mdl.mat_table_ea + uint32_t(pi.sub.mat_idx) * 52u;
         uint8_t mat_raw[52];
-        if (!cmem.read(pi.mat_ea, mat_raw, 52))
-            return finish_with(W6Status::kDeclinedGuestReadFailed);
+        if (!cm.read(pi.mat_ea, mat_raw, 52))
+            return (W6Status::kDeclinedGuestReadFailed);
         /* One texture, no parameter animation */
         bool one_tex = rd_be16(mat_raw + 6) == 0 && rd_be32(mat_raw + 8) == 0xC0010001u;
         for (int k = 0x12; k < 0x30; ++k) one_tex &= mat_raw[k] == 0xFF;
-        if (!one_tex) return finish_with(W6Status::kDeclinedUnsupportedState);
+        if (!one_tex) return (W6Status::kDeclinedMaterial);
         const uint16_t spass_idx = rd_be16(mat_raw + 0x04);
         const uint16_t tex0_idx  = rd_be16(mat_raw + 0x10);
 
         pi.spass_ea = mdl.spass_table_ea + uint32_t(spass_idx) * 40u;
         uint8_t sp_raw[40];
-        if (!cmem.read(pi.spass_ea, sp_raw, 40))
-            return finish_with(W6Status::kDeclinedGuestReadFailed);
+        if (!cm.read(pi.spass_ea, sp_raw, 40))
+            return (W6Status::kDeclinedGuestReadFailed);
         if (rd_be32(sp_raw + 0x04) != 1u || rd_be32(sp_raw + 0x08) != 0x01020001u ||
             rd_be32(sp_raw + 0x1C) != 0u || rd_be32(sp_raw + 0x20) != 1u)
-            return finish_with(W6Status::kDeclinedUnsupportedState);
+            return (W6Status::kDeclinedMaterial);
         pi.rgb_ea = rd_be32(sp_raw + 0x0C);
         pi.param_ea = rd_be32(sp_raw + 0x14);
-        pi.rsx_state_ea = rd_be32(init_ls + 0x2C4F4); /* record 0, selected by the fields above */
+        pi.rsx_state_ea = mdl.state_table_ea; /* record 0, selected by the fields above */
         const uint32_t vpfp_ea = rd_be32(sp_raw + 0x24);
         if (vpfp_ea == 0 || pi.rsx_state_ea == 0x10u)
-            return finish_with(W6Status::kDeclinedUnsupportedState);
+            return (W6Status::kDeclinedMaterial);
 
-        if (rsx_state_cache.find(pi.rsx_state_ea) == rsx_state_cache.end()) {
-            std::vector<uint8_t> rsb(160);
-            if (!cmem.read(pi.rsx_state_ea, rsb.data(), 160))
-                return finish_with(W6Status::kDeclinedGuestReadFailed);
-            if (!rsx_state_supported(rsb.data()))
-                return finish_with(W6Status::kDeclinedUnsupportedState);
-            rsx_state_cache.emplace(pi.rsx_state_ea, std::move(rsb));
+        if (!pl.have_state) {
+            if (!cm.read(pi.rsx_state_ea, pl.state, 160))
+                return (W6Status::kDeclinedGuestReadFailed);
+            if (!rsx_state_supported(pl.state))
+                return (W6Status::kDeclinedMaterial);
+            pl.have_state = true;
         }
 
         uint8_t vpfp_raw[32];
-        if (!cmem.read(vpfp_ea, vpfp_raw, 32))
-            return finish_with(W6Status::kDeclinedGuestReadFailed);
+        if (!cm.read(vpfp_ea, vpfp_raw, 32))
+            return (W6Status::kDeclinedGuestReadFailed);
         for (int k = 0; k < 12; ++k)
-            if (vpfp_raw[k]) return finish_with(W6Status::kDeclinedUnsupportedState);
+            if (vpfp_raw[k]) return (W6Status::kDeclinedProgram);
         if (rd_be32(vpfp_raw + 0x14) != 0xFFFF0000u || rd_be32(vpfp_raw + 0x18) != 0xFFFF0000u)
-            return finish_with(W6Status::kDeclinedUnsupportedState);
+            return (W6Status::kDeclinedProgram);
         pi.vp_ea = rd_be32(vpfp_raw + 0x0C);
         const uint32_t fp_ptr = rd_be32(vpfp_raw + 0x10);
         if (pi.vp_ea == 0 || fp_ptr < 8u)
-            return finish_with(W6Status::kDeclinedUnsupportedState);
+            return (W6Status::kDeclinedProgram);
         pi.fp_ea = fp_ptr - 8u;
 
-        if (vp_cache.find(pi.vp_ea) == vp_cache.end()) {
+        if (pl.vp.vp_ea != pi.vp_ea) {
             VpDesc vp{};
-            if (!load_vp_desc(cmem, pi.vp_ea, vp))
-                return finish_with(W6Status::kDeclinedUnsupportedState);
+            if (!load_vp_desc(cm, pi.vp_ea, vp))
+                return (W6Status::kDeclinedProgram);
             if (!vp_uniforms_supported(vp))
-                return finish_with(W6Status::kDeclinedUnsupportedUniform);
-            vp_cache.emplace(pi.vp_ea, std::move(vp));
+                return (W6Status::kDeclinedProgram);
+            if (pl.vp.vp_ea) return W6Status::kDeclinedProgram; /* one program pair per pass */
+            pl.vp = std::move(vp);
         }
-        if (fp_cache.find(pi.fp_ea) == fp_cache.end()) {
+        if (pl.fp.fp_ea != pi.fp_ea) {
             FpDesc fp{};
-            if (!load_fp_desc(cmem, pi.fp_ea, fp))
-                return finish_with(W6Status::kDeclinedUnsupportedState);
+            if (!load_fp_desc(cm, pi.fp_ea, fp))
+                return (W6Status::kDeclinedProgram);
             if (!fp_uniforms_supported(fp))
-                return finish_with(W6Status::kDeclinedUnsupportedUniform);
-            fp_cache.emplace(pi.fp_ea, std::move(fp));
+                return (W6Status::kDeclinedProgram);
+            if (pl.fp.fp_ea) return W6Status::kDeclinedProgram;
+            pl.fp = std::move(fp);
         }
 
         pi.tex0_ea = mdl.tex_table_ea + uint32_t(tex0_idx) * 68u;
         uint8_t tex_raw[52];
-        if (!cmem.read(pi.tex0_ea, tex_raw, 52))
-            return finish_with(W6Status::kDeclinedGuestReadFailed);
+        if (!cm.read(pi.tex0_ea, tex_raw, 52))
+            return (W6Status::kDeclinedGuestReadFailed);
         if (rd_be32(tex_raw) != 0x00201A00u || rd_be32(tex_raw + 36) != 0x00041840u)
-            return finish_with(W6Status::kDeclinedUnsupportedState);
+            return (W6Status::kDeclinedProgram);
         for (int k = 0; k < 13; ++k)
             pi.tex0_words[k] = rd_be32(tex_raw + k * 4);
+    return W6Status::kOk;
+}
+
+/* Recognition: reads only, writes nothing. The pass header, camera, override
+ * slots and first matrix are the body's own reads before its first effect. */
+W6Status make_plan(const uint8_t* ls, const W6PassEntry& en, CheckedGuestMem& cm, Plan& pl) {
+    const uint32_t mls = en.model_ls;
+    if ((mls & 15u) || mls < 0x28000u || mls > 0x36000u) return W6Status::kDeclinedContext;
+    if (rd_be32(ls + mls) != 0x4D444C33u) return W6Status::kDeclinedNotMdl3;
+    if (!parse_mdl3(ls, mls, pl.mdl)) return W6Status::kDeclinedModelTables;
+    if (!context_supported(ls)) return W6Status::kDeclinedContext;
+    if (!resources_supported(ls)) return W6Status::kDeclinedResources;
+    const Mdl3Tables& mdl = pl.mdl;
+
+    if (en.pass_ea == 0 || (en.pass_ea & 15u)) return W6Status::kDeclinedPassHeader;
+    uint8_t* ph = pl.ph;
+    if (!cm.read(en.pass_ea, ph, 176)) return W6Status::kDeclinedGuestReadFailed;
+    const uint32_t cam_ea = rd_be32(ph + 0x70), ovr_ea = rd_be32(ph + 0x9C);
+    const uint32_t inst0 = rd_be32(ph + 0xA0), blk0_ea = rd_be32(ph + 0xA4);
+    if (rd_be32(ph + 0x40) != mdl.self_ea || cam_ea == 0 || (cam_ea & 15u) ||
+        ovr_ea == 0 || (ovr_ea & 15u) || rd_be32(ph + 0xA8) == 0 ||
+        rd_be32(ph + 0x20) != 0 || rd_be32(ph + 0x24) != 0x80007FFFu || rd_be32(ph + 0x74) != 0 || ph[0xAC] != 0 ||
+        rd_be32(ph + 0x28) != 0x80007FFFu || rd_be32(ph + 0x2C) != 0x1701FFFFu ||
+        ph[0x30] != 0xEFu || (ph[0x31] & 0xFDu) != 0 || ph[0x32] != 0)
+        return W6Status::kDeclinedPassHeader;
+    /* Instance flag halfword: bits 4..15 select what precedes the matrix, low
+     * nibble is the node pass. First: override block + matrix; rest: matrix. */
+    if ((inst0 >> 16) != 0x1051u) return W6Status::kDeclinedInstanceChain;
+
+    uint8_t* cam = pl.cam;
+    uint8_t ov[48];
+    if (!cm.read(cam_ea, cam, 2784) || !cm.read(cam_ea + 2784u, pl.st, 1280) || !cm.read(ovr_ea, ov, 48))
+        return W6Status::kDeclinedGuestReadFailed;
+    /* Override block: a 174-bit mask of 16-byte camera slots, then the slots. */
+    for (uint32_t o = 24; o < 48; ++o)
+        if (ov[o]) return W6Status::kDeclinedPassHeader;
+    if (rd_be32(ov + 20) & 0xFFFFC000u) return W6Status::kDeclinedPassHeader;
+    uint32_t ov_ea = ovr_ea + 48u;
+    for (uint32_t wi = 0; wi < 6; ++wi)
+        for (uint32_t bits = rd_be32(ov + wi * 4), bit = 31;; --bit) {
+            if ((bits >> bit) & 1u) {
+                const uint32_t slot = wi * 32u + bit;
+                if (slot >= 174u || !cm.read(ov_ea, cam + slot * 16u, 16)) return W6Status::kDeclinedGuestReadFailed;
+                ov_ea += 16u;
+            }
+            if (bit == 0) break;
+        }
+    if (rd_be32(cam + 0x840) != 0x01010000u) return W6Status::kDeclinedCamera; /* fog and shadow on */
+
+    /* Instances: the header's own, then 256-byte blocks of up to 31 entries
+     * {matrix EA, flags|node}, next block EA at +248, count at +252. */
+    pl.items.clear();
+    pl.items.emplace_back();
+    pl.items[0].inst.matrix_ea = ov_ea;
+    pl.items[0].inst.flags_node = inst0;
+    pl.blocks.clear();
+    for (uint32_t blk = blk0_ea; blk != 0;) {
+        Plan::Block b;
+        b.ea = blk;
+        b.first = (uint32_t)pl.items.size();
+        if ((blk & 15u) || !cm.read(blk, b.bytes, 256)) return W6Status::kDeclinedGuestReadFailed;
+        const uint32_t n = rd_be32(b.bytes + 252);
+        if (n == 0 || n > 31 || pl.items.size() + n > 256) return W6Status::kDeclinedInstanceChain;
+        for (uint32_t i = 0; i < n; ++i) {
+            PreparedInstance pi;
+            pi.inst.matrix_ea = rd_be32(b.bytes + i * 8);
+            pi.inst.flags_node = rd_be32(b.bytes + i * 8 + 4);
+            if ((pi.inst.flags_node >> 16) != 0x1001u) return W6Status::kDeclinedInstanceChain;
+            pl.items.push_back(pi);
+        }
+        blk = rd_be32(b.bytes + 248);
+        pl.blocks.push_back(b);
     }
 
-    /* Require single VP/FP/VFmt/RSXState across the instanced batch in Milestone 2 */
-    for (uint32_t i = 1; i < inst_count; ++i) {
-        if (items[i].vp_ea != items[0].vp_ea ||
-            items[i].fp_ea != items[0].fp_ea ||
-            items[i].vfmt_ea != items[0].vfmt_ea ||
-            items[i].spass_ea != items[0].spass_ea ||
-            items[i].rsx_state_ea != items[0].rsx_state_ea)
-            return finish_with(W6Status::kDeclinedUnsupportedState);
+    int16_t seen[256];
+    std::memset(seen, -1, sizeof(seen));
+    for (uint32_t i = 0; i < pl.items.size(); ++i) {
+        PreparedInstance& pi = pl.items[i];
+        if (pi.inst.matrix_ea == 0 || (pi.inst.matrix_ea & 15u)) return W6Status::kDeclinedInstanceChain;
+        pi.inst.node_idx = uint16_t(pi.inst.flags_node & 0xFFFFu);
+        if (pi.inst.node_idx >= mdl.node_count || pi.inst.node_idx >= 256u) return W6Status::kDeclinedNode;
+        uint8_t probe[64];
+        if (!cm.read(pi.inst.matrix_ea, probe, 64)) return W6Status::kDeclinedGuestReadFailed;
+        const int16_t k = seen[pi.inst.node_idx];
+        if (k >= 0) {
+            const InstanceEntry e = pi.inst;
+            pi = pl.items[k];
+            pi.inst = e;
+            continue;
+        }
+        const W6Status st = prepare_node(cm, mdl, pl, pi);
+        if (st != W6Status::kOk) return st;
+        if (pi.spass_ea != pl.items[0].spass_ea) return W6Status::kDeclinedMaterial;
+        seen[pi.inst.node_idx] = (int16_t)i;
     }
 
     /* Material colour and the parameter record the expression reads */
-    uint8_t mat_rgb[16], pr[20], rec[8];
-    const uint32_t rgb_ea = items[0].rgb_ea, param_ea = items[0].param_ea;
-    if (!cmem.read(rgb_ea, mat_rgb, 16) || !cmem.read(param_ea + 0x14u, pr, 4))
-        return finish_with(W6Status::kDeclinedGuestReadFailed);
+    const uint32_t param_ea = pl.items[0].param_ea;
+    uint8_t pr[4], rec[8];
+    if (!cm.read(pl.items[0].rgb_ea, pl.mat_rgb, 16) || !cm.read(param_ea + 0x14u, pr, 4))
+        return W6Status::kDeclinedGuestReadFailed;
     const uint32_t rec_ea = rd_be32(pr);
-    if (!cmem.read(rec_ea, rec, 8) || rd_be32(rec) != rec_ea + 4u || rd_be32(rec + 4) != 0x00010000u)
-        return finish_with(W6Status::kDeclinedUnsupportedUniform);
+    if (!cm.read(rec_ea, rec, 8) || rd_be32(rec) != rec_ea + 4u || rd_be32(rec + 4) != 0x00010000u)
+        return W6Status::kDeclinedMaterial;
 
     /* Generations: every fragment constant is newer than the last upload, and none
-     * is newer than the pass, so the set is uploaded once, at the first draw. */
-    {
-        const FpDesc& f0 = fp_cache.at(items[0].fp_ea);
-        const uint32_t off = f0.gen_ea - mdl.self_ea;
-        /* inside the 0x200 header bytes every model DMA delivers */
-        if (f0.gen_ea < mdl.self_ea || off > 0x1F8u || (off & 3u))
-            return finish_with(W6Status::kDeclinedUnsupportedState);
-        const uint32_t last = rd_be32(init_ls + 0x2C404 + off);
-        const uint32_t cur = rd_be32(cam_raw + 0x9C0);
-        const int32_t age_last = (int32_t)(last - cur);
-        for (uint32_t o = 0x9C0; o < 0xAD0; o += 4) {
-            const int32_t age = (int32_t)(rd_be32(cam_raw + o) - cur);
-            if (age > 0 || age <= age_last)
-                return finish_with(W6Status::kDeclinedUnsupportedState);
-        }
-        for (const auto& smp : f0.samplers)
-            if (!tex_record_ok(smp.semantic == 0x67u ? cam_raw + 0x854 : st_raw + 0x80))
-                return finish_with(W6Status::kDeclinedUnsupportedState);
+     * is newer than the pass, so the set is uploaded once, at the first draw. The
+     * record lies inside the 0x200 header bytes every model DMA delivers. */
+    const uint32_t off = pl.fp.gen_ea - mdl.self_ea;
+    if (pl.fp.gen_ea < mdl.self_ea || off > 0x1F8u || (off & 3u)) return W6Status::kDeclinedProgram;
+    const uint32_t cur = rd_be32(cam + 0x9C0);
+    const int32_t age_last = (int32_t)(rd_be32(ls + mls + off + 4) - cur);
+    for (uint32_t o = 0x9C0; o < 0xAD0; o += 4) {
+        const int32_t age = (int32_t)(rd_be32(cam + o) - cur);
+        if (age > 0 || age <= age_last) return W6Status::kDeclinedCamera;
     }
-
-    stats.instances_total = inst_count;
-
-    /* ======================================================================
-     * PHASE 2: COMMIT EXTERNAL EFFECTS (EXACT ORIGINAL ORDER)
-     * ====================================================================== */
-    const VpDesc& vp0     = vp_cache.at(items[0].vp_ea);
-    const FpDesc& fp0     = fp_cache.at(items[0].fp_ea);
-    const VFmtDesc& vfmt0 = vfmt_cache.at(items[0].vfmt_ea);
-    const auto& rsx_st0   = rsx_state_cache.at(items[0].rsx_state_ea);
-    for (const auto& u : fp0.uniforms) {
+    for (const auto& smp : pl.fp.samplers)
+        if (!tex_record_ok(smp.semantic == 0x67u ? cam + 0x854 : pl.st + 0x80)) return W6Status::kDeclinedCamera;
+    const Mat4 zero{};
+    for (const auto& u : pl.fp.uniforms) {
         uint32_t vals[4];
-        if (!resolve_fp_uniform(u.semantic, cam_raw, mat_rgb, Vinv, vals) || u.reg >= fp0.patches.size())
-            return finish_with(W6Status::kDeclinedUnsupportedUniform);
+        if (!resolve_fp_uniform(u.semantic, cam, pl.mat_rgb, zero, vals) || u.reg >= pl.fp.patches.size())
+            return W6Status::kDeclinedProgram;
     }
-    for (const auto& smp : fp0.samplers)
-        if (smp.semantic != 0x67u && smp.semantic != 0x57u)
-            return finish_with(W6Status::kDeclinedUnsupportedState);
 
-    {   /* the translation line of the command area must be readable */
-        uint8_t probe[2];
-        if (!mem.read(io_table_ea + (jump_patch_ea >> 20) * 2u, probe, 2))
-            return finish_with(W6Status::kDeclinedGuestReadFailed);
-    }
-    IoTable io(io_table_ea, sink);
-    RsxPrimaryStream rsx(alloc_ea, prim_tag, init_ls, io, sink, stats);
-    if (!rsx.init_first_slab())
-        return finish_with(W6Status::kDeclinedUnsupportedState); /* line untouched */
+    /* The shared line as it is now (a plain read: no reservation is taken). Free
+     * space only shrinks, so whatever is allocated later lies inside it; nothing
+     * this job reads may. Room for the worst case keeps exhaustion a race only. */
+    uint8_t line[128], io[2];
+    if (!cm.raw(rd_be32(ls + 0x39BCC), line, 128) ||
+        !cm.raw(rd_be32(ls + 0x39BD4) + (rd_be32(ls + 0x39BDC) >> 20) * 2u, io, 2))
+        return W6Status::kDeclinedGuestReadFailed;
+    const uint32_t lo1 = rd_be32(line), hi1 = rd_be32(line + 4), lo2 = rd_be32(line + 0x18), hi2 = rd_be32(line + 0x1C);
+    const uint32_t need = 0x5000u + ((uint32_t)pl.items.size() * 560u / 0x3800u + 2u) * 0x4000u;
+    const uint32_t room1 = hi1 > lo1 ? hi1 - lo1 : 0, room2 = hi2 > lo2 ? hi2 - lo2 : 0;
+    if (room1 < need && room2 < need) return W6Status::kDeclinedAllocatorRoom;
+    const uint32_t slab = rd_be32(ls + 0x39BF4), slab_hi = slab + rd_be32(ls + 0x39BF8);
+    if (slab_hi < slab) return W6Status::kDeclinedAlias;
+    const uint32_t jp = rd_be32(ls + 0x39BDC);
+    for (const auto& r : pl.inputs)
+        if ((r.lo < slab_hi && r.hi > slab) || (hi1 > lo1 && r.lo < hi1 && r.hi > lo1) ||
+            (hi2 > lo2 && r.lo < hi2 && r.hi > lo2) || (r.lo < jp + 4u && r.hi > jp))
+            return W6Status::kDeclinedAlias;
+    return W6Status::kOk;
+}
 
-    uint32_t cur_tex0_ea = 0;
-    uint8_t  sec_buf[512];
-    std::memcpy(sec_buf, init_ls + 0x3CE00, sizeof(sec_buf));
-    uint32_t sec_used = 0;
-    uint32_t sec_slab_ea = 0;
+/* The pass itself, in the body's read, emission and effect order. */
+W6Status run_plan(Ls L, W6PassEntry& en, const Plan& pl, W6GuestMem& mem, W6EffectSink& sink, W6CompileStats& stats) {
+    uint8_t* ls = L.b;
+    const uint8_t* ph = pl.ph;
+    const uint8_t* cam = pl.cam;
+    const uint32_t mat_tag = L.r(0x273A0), sec_tag = L.r(0x39C24);
+    constexpr uint32_t kAsset = 8u;
+    Mfc mfc(mem, sink, stats, en.mfc_tag);
+    IoTable io(L, mfc);
+    RsxStream rsx(L, io, mfc, stats);
+    auto done = [&](W6Status st) {
+        rsx.sync();
+        en.mfc_tag = mfc.latch();
+        return st;
+    };
+
+    const Mat4 P = rd_mat4_be(ls + 0x390C0), P_T = mat4_transpose(P);
+    const Mat4 Vinv = mat4_inv_spu(rd_mat4_be(ls + 0x39480));
+    const Mat4 S_lo_T = mat4_transpose(rd_mat4_be(cam + 0x490));
+    const Vec4 light_view = rd_vec4_be(cam + 0x240), fog_vec = rd_vec4_be(cam + 0x270);
+    const bool cull_off = (cam[0x853] & 1u) != 0;
+    const VpDesc& vp0 = pl.vp;
+    const FpDesc& fp0 = pl.fp;
+
+    uint32_t cur_tex0_ea = 0, sec_slab_ea = 0, sec_used = 0, next_block = 0;
+    uint8_t* sec = ls + 0x3CE00;
     bool first_draw = true;
 
-    for (uint32_t i = 0; i < inst_count; ++i) {
-        const PreparedInstance& pi = items[i];
-        const Mat4& MV = pi.inst.mv;
+    for (uint32_t i = 0; i < pl.items.size(); ++i) {
+        const PreparedInstance& pi = pl.items[i];
+        if (next_block < pl.blocks.size() && pl.blocks[next_block].first == i) {
+            uint8_t b[256];
+            if (!mfc.read(pl.blocks[next_block].ea, b, 256, kAsset)) return done(W6Status::kErrorEffectSinkFailed);
+            const uint8_t* was = pl.blocks[next_block].bytes; /* entries in use, next block, count */
+            if (std::memcmp(b, was, rd_be32(was + 252) * 8u) != 0 || std::memcmp(b + 248, was + 248, 8) != 0)
+                return done(W6Status::kErrorInputChanged);
+            next_block++;
+        }
+        uint8_t mv_raw[64];
+        if (!mfc.read(pi.inst.matrix_ea, mv_raw, 64, mat_tag)) return done(W6Status::kErrorEffectSinkFailed);
+        const Mat4 MV = rd_mat4_be(mv_raw);
         const Mat4 MVP = mat4_mul_spu(MV, P);
+        mfc.touch(kAsset); /* node, box */
 
-        /* Node cull, then the seen-this-view bit in the node's flag word. */
         if (pi.node.obb_count && !(ph[0x11] & 1u) && !cull_off &&
             !obb_visible(pi.node.obb, pi.node.obb_count, MVP)) {
             stats.instances_culled++;
             continue;
         }
-        const uint32_t vis_word = (pi.node.ea + 0x2Eu) & ~3u;
-        const uint32_t vis_or = (ph[0x31] & 2u) ? 0x8000u : 0x4000u;
+        /* Seen-this-view bit in the node's flag word */
+        const uint32_t vis_ea = (pi.node.ea + 0x2Eu) & ~3u;
         uint32_t old_flags = 0;
-        if (!sink.atomic_rmw(vis_word & ~127u, /*tag=*/8u, [&](uint8_t* line) -> bool {
-                old_flags = rd_be32(line + (vis_word & 127u));
-                wr_be32(line + (vis_word & 127u), old_flags | vis_or);
-                return true;
-            }))
-            return finish_with(W6Status::kErrorEffectSinkFailed);
+        for (;;) {
+            if (!mfc.getllar(0x80, vis_ea & ~127u)) return done(W6Status::kErrorEffectSinkFailed);
+            uint8_t* w = ls + 0x80 + (vis_ea & 127u);
+            old_flags = rd_be32(w);
+            wr_be32(w, old_flags | ((ph[0x31] & 2u) ? 0x8000u : 0x4000u));
+            const int c = mfc.putllc(0x80, vis_ea & ~127u);
+            if (c < 0) return done(W6Status::kErrorEffectSinkFailed);
+            if (c > 0) break;
+        }
         stats.visibility_atomics++;
         if (old_flags & 0x2000u) {
             stats.instances_culled++;
             continue;
         }
-        if (pi.sub.box_count && !cull_off &&
-            !obb_visible(pi.sub.box, pi.sub.box_count, MVP)) {
+        mfc.touch(kAsset); /* program, submesh, box */
+        if (pi.sub.box_count && !cull_off && !obb_visible(pi.sub.box, pi.sub.box_count, MVP)) {
             stats.instances_culled++;
             continue;
         }
 
-        const Mat4 MV_T      = mat4_transpose(MV);
         const Mat4 MVinv     = mat4_inv_spu(MV);
         const Mat4 World     = mat4_mul_spu(MV, Vinv);
-        const Mat4 World_T   = mat4_transpose(World);
         const Mat4 World_inv = mat4_inv_spu(World);
-        const Mat4 MVP_T     = mat4_transpose(MVP);
         const Mat4 Shadow_T  = mat4_transpose(mat4_mul_spu(MV, S_lo_T));
-
         Vec4 eye_obj; /* camera origin in object space: (0,0,0,1) * MV^-1 */
         for (int k = 0; k < 4; ++k) {
             float t = MVinv.m[0][k] * 0.0f;
@@ -1323,31 +1323,27 @@ W6Status gt5p_native_w6_compile_variant_a(const uint8_t init_ls[262144],
         }
         const Vec4 ldir_obj = rows_dot(MV, light_view);
 
-        if (first_draw) {
-            first_draw = false;
-            /* First draw: prologue: RSX state + tex0 + VP pre-uniforms + VP ucode +
-             * secondary VRAM FC upload + FP samplers + FP bind + VFmt CALL +
-             * vertex stream + Proj + MV/World/MVP + RT/viewport + draw */
-            emit_rsx_state_block(rsx, rsx_st0.data());
-
-            /* Tex0 bind */
+        if (first_draw) emit_rsx_state_block(rsx, pl.state);
+        if (pi.tex0_ea != cur_tex0_ea) {
+            mfc.touch(kAsset);
             emit_tex_record(rsx, 0, pi.tex0_words);
             cur_tex0_ea = pi.tex0_ea;
-
-            /* VP uniforms emitted before VP ucode: 0x1D3, 0x1D1, 0x1D2, 0x100 */
-            rsx.vp_vec4(vp0.uniforms[0].reg, eye_obj);
-            rsx.vp_vec4(vp0.uniforms[1].reg, fog_vec);
-            rsx.vp_vec4(vp0.uniforms[2].reg, ldir_obj);
-            rsx.vp_mat4(vp0.uniforms[3].reg, Shadow_T);
-
-            /* VP microcode: one reservation, eight instructions per 0x0B80 */
+        }
+        mfc.touch(kAsset); /* program pair, vertex uniforms */
+        rsx.vp_vec4(vp0.uniforms[0].reg, eye_obj);
+        rsx.vp_vec4(vp0.uniforms[1].reg, fog_vec);
+        rsx.vp_vec4(vp0.uniforms[2].reg, ldir_obj);
+        rsx.vp_mat4(vp0.uniforms[3].reg, Shadow_T);
+        if (first_draw) {
+            mfc.touch(kAsset); /* vertex microcode */
+            /* One reservation, eight instructions per 0x0B80 */
             if (rsx.reserve(((vp0.ucode_insns >> 1) & ~3u) + vp0.ucode_insns * 16u + 12u)) {
                 rsx.hdr(0x1E9Cu, 1);
                 rsx.w(vp0.start);
-                for (size_t off = 0; off < vp0.ucode_words.size(); off += 32) {
-                    uint32_t chunk = (uint32_t)std::min<size_t>(32, vp0.ucode_words.size() - off);
+                for (size_t o = 0; o < vp0.ucode_words.size(); o += 32) {
+                    const uint32_t chunk = (uint32_t)std::min<size_t>(32, vp0.ucode_words.size() - o);
                     rsx.hdr(0x0B80u, chunk);
-                    for (uint32_t k = 0; k < chunk; ++k) rsx.w(vp0.ucode_words[off + k]);
+                    for (uint32_t k = 0; k < chunk; ++k) rsx.w(vp0.ucode_words[o + k]);
                 }
             }
             if (rsx.reserve(28u + vp0.const_count * 24u)) {
@@ -1359,101 +1355,63 @@ W6Status gt5p_native_w6_compile_variant_a(const uint8_t init_ls[262144],
                     for (int k = 0; k < 4; ++k) rsx.w(vp0.static_consts[k]);
                 }
             }
-
-            /* Allocate secondary 0x1000-byte slab for VRAM FC patchup (tag 8) */
-            if (!rsx.alloc_secondary(0x1000u, &sec_slab_ea))
-                return finish_with(W6Status::kErrorAllocatorFailed);
-
+            L.w(0x39C14, vp0.hdr_ea);
+        }
+        mfc.touch(kAsset); /* fragment program and its tables */
+        if (first_draw) {
+            L.w(0x39C18, fp0.hdr_ea);
+            /* Fragment-constant patches: a 4 KiB side list, published after the draws */
+            if (!rsx.bump(0x1000u, &sec_slab_ea)) return done(W6Status::kErrorAllocatorFailed);
             uint32_t sec_jmp = 0, ret_jmp = 0;
-            if (!io.jump_word(sec_slab_ea, &sec_jmp)) return finish_with(W6Status::kErrorEffectSinkFailed);
-            if (!rsx.reserve(4)) return finish_with(W6Status::kErrorAllocatorFailed);
+            if (!io.jump_word(sec_slab_ea, &sec_jmp)) return done(W6Status::kErrorEffectSinkFailed);
+            if (!rsx.reserve(4)) return done(W6Status::kErrorAllocatorFailed);
             rsx.w(sec_jmp);
-            if (!io.jump_word(rsx.current_write_ea(), &ret_jmp)) return finish_with(W6Status::kErrorEffectSinkFailed);
-
-            /* Fragment-constant patches, published just before the last primary PUT */
-            auto push_sec = [&](uint32_t w) {
-                wr_be32(sec_buf + sec_used, w);
-                sec_used += 4;
-                stats.rsx_secondary_words++;
+            if (!io.jump_word(rsx.write_ea(), &ret_jmp)) return done(W6Status::kErrorEffectSinkFailed);
+            auto push = [&](uint32_t v) { wr_be32(sec + sec_used, v); sec_used += 4; stats.rsx_secondary_words++; };
+            auto scmd = [&](uint32_t m, std::initializer_list<uint32_t> a) {
+                push(((uint32_t)a.size() << 18) | m);
+                for (uint32_t v : a) push(v);
             };
-            auto emit_sec_cmd = [&](uint32_t m, const uint32_t* args, uint32_t cnt) {
-                push_sec((cnt << 18) | (m & 0xFFFCu));
-                for (uint32_t k = 0; k < cnt; ++k) push_sec(args[k]);
-            };
-            uint32_t feed2[2] = { 0xFEED0000u, 0xFEED0000u };
-            emit_sec_cmd(0x6184u, feed2, 2);
-            emit_sec_cmd(0x630Cu, &fp0.vram_fc_base, 1);
-            uint32_t a6300[2] = { 0x0000000Bu, 0x10001000u };
-            emit_sec_cmd(0x6300u, a6300, 2);
+            scmd(0x6184u, { 0xFEED0000u, 0xFEED0000u });
+            scmd(0x630Cu, { fp0.vram_fc_base });
+            scmd(0x6300u, { 0x0000000Bu, 0x10001000u });
             for (const auto& u : fp0.uniforms) {
-                uint32_t a304[3] = { ((fp0.patches[u.reg] >> 8) << 16) | (fp0.patches[u.reg] & 0xFFu) * 4u, 0x00010004u, 0x00010004u };
-                emit_sec_cmd(0xA304u, a304, 3);
-                uint32_t vals[4];
-                resolve_fp_uniform(u.semantic, cam_raw, mat_rgb, Vinv, vals);
-                for (auto& v : vals) v = hw_swap32(v);
-                emit_sec_cmd(0xA400u, vals, 4);
+                const uint32_t slot = fp0.patches[u.reg];
+                scmd(0xA304u, { ((slot >> 8) << 16) | (slot & 0xFFu) * 4u, 0x00010004u, 0x00010004u });
+                uint32_t v[4];
+                resolve_fp_uniform(u.semantic, cam, pl.mat_rgb, Vinv, v);
+                scmd(0xA400u, { hw_swap32(v[0]), hw_swap32(v[1]), hw_swap32(v[2]), hw_swap32(v[3]) });
             }
-            push_sec(ret_jmp);
-
-            /* Scene samplers: shadow map (camera record), environment (second record) */
+            push(ret_jmp);
+            mfc.touch(kAsset); /* sampler list */
             for (const auto& smp : fp0.samplers) {
-                const uint8_t* r = smp.semantic == 0x67u ? cam_raw + 0x854 : st_raw + 0x80;
+                const uint8_t* r = smp.semantic == 0x67u ? cam + 0x854 : pl.st + 0x80;
                 uint32_t t[13];
                 for (int k = 0; k < 13; ++k) t[k] = rd_be32(r + k * 4);
                 emit_tex_record(rsx, smp.unit, t);
             }
-
-            /* FP bind + attrib mask */
             if (rsx.reserve(60)) {
                 rsx.hdr(0x08E4u, 1); rsx.w(fp0.reg_08e4);
                 rsx.hdr(0x1D60u, 1); rsx.w(fp0.reg_1d60);
                 rsx.hdr(0x0B40u, 10);
                 for (uint32_t k = 0; k < 10; ++k) rsx.w(((fp0.tex_2d >> k) & 1u) | (((fp0.tex_centroid >> k) & 1u) << 4));
             }
-            rsx.cmd1(0x1FF8u, rd_be32(cam_raw + 0x850));
-            rsx.cmd1(0x1DACu, 0u);
-
-            /* VertexFormat CALL + vertex stream offsets */
-            if (rsx.reserve(4)) rsx.w((vfmt0.call_rsx_off & 0x7FFFFFFFu) | 2u);
-            for (const auto& a : vfmt0.attrs) {
-                uint32_t off = pi.sub.vtx_rsx_off + a.byte_off;
-                rsx.cmd1(0x1680u + uint32_t(a.rsx_slot) * 4u, off);
-            }
-
-            /* Instance 0 matrices: 0x024 (Proj), 0x00C (MV), 0x008 (World^-1), 0x004 (World), 0x000 (MVP) */
-            rsx.vp_mat4(0x024u, P_T);
-            rsx.vp_mat4(0x00Cu, MV_T);
-            rsx.vp_mat4(0x008u, World_inv);
-            rsx.vp_mat4(0x004u, World_T);
-            rsx.vp_mat4(0x000u, MVP_T);
-
-            /* RT + Viewport + Scissor */
-            emit_rt_viewport_block(rsx, init_ls);
-        } else {
-            /* Subsequent instances: optional tex0 bind + 496-byte per-instance draw */
-            if (pi.tex0_ea != cur_tex0_ea) {
-                emit_tex_record(rsx, 0, pi.tex0_words);
-                cur_tex0_ea = pi.tex0_ea;
-            }
-
-            rsx.vp_vec4(vp0.uniforms[0].reg, eye_obj);
-            rsx.vp_vec4(vp0.uniforms[1].reg, fog_vec);
-            rsx.vp_vec4(vp0.uniforms[2].reg, ldir_obj);
-            rsx.vp_mat4(vp0.uniforms[3].reg, Shadow_T);
-
-            rsx.cmd1(0x1DACu, 0u);
-            for (const auto& a : vfmt0.attrs) {
-                uint32_t off = pi.sub.vtx_rsx_off + a.byte_off;
-                rsx.cmd1(0x1680u + uint32_t(a.rsx_slot) * 4u, off);
-            }
-
-            rsx.vp_mat4(0x00Cu, MV_T);
-            rsx.vp_mat4(0x008u, World_inv);
-            rsx.vp_mat4(0x004u, World_T);
-            rsx.vp_mat4(0x000u, MVP_T);
+            rsx.cmd1(0x1FF8u, rd_be32(cam + 0x850));
         }
+        rsx.cmd1(0x1DACu, 0u);
+        mfc.touch(kAsset); /* vertex format */
+        if (first_draw && rsx.reserve(4)) rsx.w((pl.vfmt.call_rsx_off & 0x7FFFFFFFu) | 2u);
+        for (const auto& a : pl.vfmt.attrs)
+            rsx.cmd1(0x1680u + uint32_t(a.rsx_slot) * 4u, pi.sub.vtx_rsx_off + a.byte_off);
+        if (first_draw) rsx.vp_mat4(0x024u, P_T);
+        rsx.vp_mat4(0x00Cu, mat4_transpose(MV));
+        rsx.vp_mat4(0x008u, World_inv);
+        rsx.vp_mat4(0x004u, mat4_transpose(World));
+        rsx.vp_mat4(0x000u, mat4_transpose(MVP));
+        if (first_draw) emit_rt_viewport_block(rsx, ls);
+        first_draw = false;
 
-        /* Indexed draw of one batch (up to 256 indices): one reservation */
+        /* Indexed draw of one batch (up to 256 indices) */
         if (rsx.reserve(36)) {
             rsx.hdr(0x181Cu, 2);
             rsx.w(pi.sub.idx_rsx_off & 0x7FFFFFFFu);
@@ -1465,22 +1423,45 @@ W6Status gt5p_native_w6_compile_variant_a(const uint8_t init_ls[262144],
             rsx.hdr(0x1808u, 1);
             rsx.w(0u);
         }
+        if (rsx.failed()) return done(W6Status::kErrorAllocatorFailed);
         stats.instances_drawn++;
     }
 
     if (sec_used) {
-        const uint32_t n = (sec_used + 15u) & ~15u; /* JMP included */
-        if (!sink.put_bytes(sec_slab_ea, sec_tag, sec_buf, n))
-            return finish_with(W6Status::kErrorEffectSinkFailed);
+        if (!mfc.put(0x3CE00u, sec_slab_ea, (sec_used + 15u) & ~15u, sec_tag)) return done(W6Status::kErrorEffectSinkFailed);
+        L.w(0x39C20, L.r(0x39C20) | 1u);
         stats.secondary_puts++;
     }
-
-    /* Epilogue: reset all 16 vertex attribute formats */
-    for (uint32_t k = 0; k < 16; ++k)
-        rsx.cmd1(0x1740u + k * 4u, 2u);
-
-    if (!rsx.finish(jump_patch_ea))
-        return finish_with(W6Status::kErrorEffectSinkFailed);
-
-    return finish_with(W6Status::kOk);
+    for (uint32_t k = 0; k < 16; ++k) rsx.cmd1(0x1740u + k * 4u, 2u);
+    return done(rsx.failed() ? W6Status::kErrorAllocatorFailed : W6Status::kOk);
 }
+
+} /* namespace */
+
+W6Status gt5p_native_w6_recognize(const uint8_t* ls, const W6PassEntry& entry, W6GuestMem& mem, W6CompileStats* out) {
+    thread_local Plan pl;
+    W6CompileStats st{};
+    pl = Plan{};
+    CheckedGuestMem cm(mem, st, pl.inputs);
+    st.status = make_plan(ls, entry, cm, pl);
+    st.instances_total = (uint32_t)pl.items.size();
+    if (out) *out = st;
+    return st.status;
+}
+
+W6Status gt5p_native_w6_pass(uint8_t* ls, W6PassEntry& entry, W6GuestMem& mem, W6EffectSink& sink, W6CompileStats* out) {
+    thread_local Plan pl;
+    W6CompileStats st{};
+    pl = Plan{};
+    CheckedGuestMem cm(mem, st, pl.inputs);
+    st.status = make_plan(ls, entry, cm, pl);
+    st.instances_total = (uint32_t)pl.items.size();
+    if (st.status == W6Status::kOk) {
+        st.effects_started = true;
+        st.status = run_plan(Ls{ls}, entry, pl, mem, sink, st);
+    }
+    if (out) *out = st;
+    return st.status;
+}
+
+

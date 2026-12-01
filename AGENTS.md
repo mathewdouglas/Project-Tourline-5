@@ -169,6 +169,15 @@ a measured 0.9-1.5 ms/frame saving. See the newest coordinator decision in
 no overlay bypass, reservation-check change or lock striping. The updated
 `lanecomp.py` includes omitted buckets in its denominator explicitly.
 
+**Native scene-processing Milestone 3 — offline integration candidate (2026-12-01).** Supersedes M2's
+parity wording. Boundary: pass function LS `0x5158` of `b0173BF00` (returns to `0x42FC`); lifted setup,
+finish and manager stay. Lock-line commands ignore tags (the traced tag is the last `MFC_TagID` write, now
+modelled). `scripts/test/native_w6.py` finds 0 wrong (78,535 exact + 5,780 declined mutations; terminal cases
+apart); `native_w6_runtime.py` runs `src/gt5p_native_w6_adapter.cpp` on the real runtime and manager (10/10).
+Pass 207.9 -> 38.8 us median offline. Live coverage, observation only (`scripts/diag/w6_cov.py`): **1.9% of
+W6 body time**; 96.3% declines at the model expression/animation tables, so no live substitution and no speed-up
+claim. Interrupts arriving mid-pass, post-effect errors and real concurrency remain open contracts.
+
 **Native scene-processing Milestone 2 — offline Variant-A operation (2026-12-01).**
 `src/gt5p_native_w6.{h,cpp}` (not in the build, no switch, never run live) compiles one complete W6
 operation, an instanced static-mesh MDL3 pass. `scripts/test/native_w6.py <fixtures> [--fuzz N]` compares
