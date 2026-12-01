@@ -12,6 +12,13 @@ This log records measurements for the retail US disc build of Gran Turismo 5,
 separately from both GT5 Prologue targets. The working branch is `gt5`.
 Machine-specific dump and RPCS3 paths are in the ignored `AGENTS.local.md`.
 
+## Native W6 Milestone 4: first real track pass, offline (`perf/v0.3.5-draw-prep`, 2026-12-02)
+
+A second pass shape (node-list depth pass, flags `0x0453`) is exact on two captured track fixtures
+(`trk_05`/`trk_20`): 13 ordered events, 13/13 planted faults caught, runtime adapter 10/10, 0 wrong in a one-in-three
+byte sample. Whole pass 45.4 -> 13.0 us median (PGO). Offline only; live contracts are unchanged and no coverage or FPS
+is claimed. Three Milestone 3 errors were found and fixed. See the contract document's Milestone 4.
+
 ## VRR / allow-tearing setting integrated, default off (`perf/v0.3.5-draw-prep`, 2026-12-02)
 
 - `video.vrr` / `RSX_VRR=1`, F1 VIDEO "Variable refresh / allow tearing" (restart). Runtime `056dd634`, patch `68ccc37f`. 832 policy checks, settings and manifest tests pass; 14 short races on 01.04 and 2.11 without errors, clock kept in matched pairs. Nothing about the monitor is proved. See [plan-vrr.md](plan-vrr.md).

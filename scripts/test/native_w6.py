@@ -478,6 +478,232 @@ static bool oracle_self_test(const Job& base) {
     return ok;
 }
 
+/* ---- node-list pass: what its own inputs can vary ---- */
+struct ListPass { uint32_t ph, cam, rec, list, count; };
+static ListPass list_pass_of(Job& j, uint32_t ph) {
+    const uint32_t rec = j.rd32(ph + 0x9C);
+    return {ph, j.rd32(ph + 0x70), rec, j.rd32(rec), j.rd32(rec + 0x50)};
+}
+static std::vector<uint32_t> reads_at(const Job& j, uint32_t lsa, uint32_t size) {
+    std::vector<uint32_t> v;
+    for (const auto& o : j.fx.ops)
+        if (o.h.cmd == 0x40u && o.h.lsa == lsa && o.h.size == size && std::find(v.begin(), v.end(), o.h.ea) == v.end()) v.push_back(o.h.ea);
+    return v;
+}
+static bool run_list_suite(const Job& base, uint32_t ph, uint32_t n_ord, uint32_t alloc) {
+    bool ok = true;
+    Job j = base, b2 = base;
+    std::string why;
+    char tag[96];
+    const ListPass lp = list_pass_of(b2, ph);
+    const auto nodes = nodes_of(b2);
+    const auto subs = reads_at(b2, 0x29E70u, 48), mats = reads_at(b2, 0x2B220u, 64), texs = reads_at(b2, 0x3EF00u, 64);
+    const auto states = reads_at(b2, 0x2B2A0u, 160), passes = reads_at(b2, 0x2B260u, 48);
+    const uint32_t mat_tab = be32(base.ls.data() + 0x2C400 + 0xEC);
+    auto mat_of = [&](uint32_t sub) { return mat_tab + (b2.rd32(sub + 4) >> 16) * 52u; };
+    std::printf("    list of %u nodes, %zu submeshes read, %zu state records\n", lp.count, subs.size(), states.size());
+    {
+        Tally t;
+        for (uint32_t n = 0; n <= lp.count; ++n) { j = base; j.wr32(lp.rec + 0x50, n); note(t, check(j, why), "list length", why); }
+        for (int it = 0; it < 120; ++it) {
+            j = base;
+            for (uint32_t i = 0; i < lp.count; ++i) {
+                const uint32_t r = rnd() % 16u, k = rnd() % lp.count;
+                j.wr32(lp.list + i * 4, r == 0 ? 0xE6u + rnd() % 64u : r == 1 ? 0xFFFFFFFFu : b2.rd32(lp.list + k * 4));
+            }
+            note(t, check(j, why), "list order, repeats and out-of-range", why);
+        }
+        /* one node, then an entry that only reads its index: the last flush may be the node's */
+        for (uint32_t i = 0; i < lp.count; ++i)
+            for (int k = 0; k < 24; ++k) {
+                j = base;
+                j.wr32(lp.list, b2.rd32(lp.list + i * 4)); j.wr32(lp.list + 4, 0xFFFFFFFFu); j.wr32(lp.rec + 0x50, 2);
+                for (uint32_t s : subs) j.wr32(s + 0x14, 1u + rnd() % 30000u);
+                note(t, check(j, why), "node then out-of-range entry", why);
+            }
+        ok &= report("node list", t, 1500);
+    }
+    {
+        Tally t; uint32_t drawn = 0, culled = 0;
+        for (int it = 0; it < 400; ++it) {
+            j = base;
+            for (uint32_t at : {0x388C0u, 0x390C0u})
+                for (int k = 0; k < 16; ++k) {
+                    uint32_t u = j.l32(at + k * 4); float v; std::memcpy(&v, &u, 4);
+                    const float amt = (it % 4 == 0) ? 0.002f : (it % 4 == 1) ? 0.05f : (it % 4 == 2) ? 0.5f : 0.0f;
+                    if (it % 4 == 3) v = rndf(-30, 30); else v *= 1.0f + rndf(-amt, amt);
+                    std::memcpy(&u, &v, 4); put_be32(j.ls.data() + at + k * 4, u);
+                }
+            W6CompileStats ms{};
+            note(t, check(j, why, &ms), "matrices", why);
+            drawn += ms.instances_drawn; culled += ms.instances_culled;
+        }
+        std::printf("    submeshes drawn %u, list entries culled %u\n", drawn, culled);
+        ok &= report("model and projection matrices, culling", t, 80);
+    }
+    {
+        Tally t;
+        for (int it = 0; it < 200; ++it) {
+            j = base;
+            for (uint32_t nd : nodes) { const uint32_t w = (nd + 0x2E) & ~3u; j.wr32(w, (j.rd32(w) & ~0xE01Cu) | (rnd() & 0xE01Cu)); }
+            if (it & 1) j.wr32(ph + 0x30, j.rd32(ph + 0x30) ^ 0x00020000u);
+            note(t, check(j, why), "node flags", why);
+        }
+        ok &= report("node flags: visibility and ignored bits", t, 150);
+    }
+    {
+        Tally t;
+        for (uint32_t ref = 0; ref <= 255; ++ref)
+            for (uint32_t en = 0; en < 2; ++en) {
+                j = base;
+                for (uint32_t st : states) { j.wr32(st + 4, en); j.wr32(st + 8, 0x200u + ref % 8u); j.wr32(st + 0xC, ref); j.wr32(st + 0x90, ref & 1u); j.wr32(st + 0x98, 0xFFFF0000u | ((ref * 37u) & 0xFFu)); }
+                std::snprintf(tag, sizeof tag, "alpha reference %u enable %u", ref, en);
+                note(t, check(j, why), tag, why);
+            }
+        ok &= report("alpha state", t, 500);
+    }
+    {
+        Tally t;
+        for (uint32_t it = 0; it < 700; ++it) {
+            j = base;
+            for (uint32_t s : subs) {
+                const uint32_t n = it < 520 ? it + 1 : it < 600 ? (it - 519) * 256u : 1u + rnd() % 33000u;
+                j.wr32(s + 0x14, n);
+                if (it & 1) { j.wr32(s + 0x1C, rnd() | 1u); j.wr32(s + 0x10, rnd() | 1u); }
+            }
+            std::snprintf(tag, sizeof tag, "index counts %u", it);
+            note(t, check(j, why), tag, why);
+        }
+        ok &= report("index counts, batches and buffer offsets", t, 500);
+    }
+    {
+        Tally t;
+        for (int it = 0; it < 200; ++it) {
+            j = base;
+            for (uint32_t x : texs) /* the 52-byte record inside this read */
+                for (uint32_t o = x; o < x + 64; o += 4) {
+                    const uint32_t v = b2.rd32(o);
+                    if (v != 0x00201A00u && v != 0x00041840u && (rnd() & 3u) == 0) j.wr32(o, rnd());
+                }
+            for (uint32_t s : subs) {
+                const uint32_t m = mat_of(s), o = mat_of(subs[rnd() % subs.size()]);
+                uint8_t probe[4];
+                if (!b2.mem.read(m + 0x10, probe, 4) || !b2.mem.read(o + 0x10, probe, 4)) continue; /* culled: not captured */
+                if (it & 1) { const uint32_t v = b2.rd32(o + 0x10); uint8_t b[2] = {uint8_t(v >> 24), uint8_t(v >> 16)}; j.mem.write_region(m + 0x10, b, 2); } /* share textures */
+                if (it & 2) { const uint32_t v = b2.rd32(subs[rnd() % subs.size()]); uint8_t b[2] = {uint8_t(v >> 8), uint8_t(v)}; j.mem.write_region(s + 2, b, 2); } /* swap formats */
+            }
+            note(t, check(j, why), "textures and vertex formats", why);
+        }
+        ok &= report("texture records, sharing, vertex formats", t, 150);
+    }
+    {
+        Tally t;
+        for (int it = 0; it < 300; ++it) {
+            j = base;
+            uint8_t* l = j.ls.data();
+            const uint32_t w = 64u << (rnd() % 6u), h = 64u << (rnd() % 6u), vw = 1 + rnd() % w, vh = 1 + rnd() % h, vx = rnd() % (w - vw + 1), vy = rnd() % (h - vh + 1);
+            if (it & 1) { put_be32(l + 0x38488, w); put_be32(l + 0x3848C, h); put_be32(l + 0x38518, (vx << 16) | vy); put_be32(l + 0x3851C, (vw << 16) | vh); }
+            if (it & 2) { put_be32(l + 0x384C8, rnd() & 15u); put_be32(l + 0x384D0, 0xFFFF0000u | (rnd() & 1u)); }
+            if (it & 4) for (uint32_t o : {0x38510u, 0x38514u, 0x384E0u, 0x384E4u, 0x384E8u, 0x384ECu, 0x384F0u, 0x384F4u, 0x384F8u, 0x384FCu}) { float v = rndf(-600, 600); uint32_t u; std::memcpy(&u, &v, 4); put_be32(l + o, u); }
+            if (it & 8) for (uint32_t o = 0x38498; o < 0x384C8; o += 4) put_be32(l + o, rnd() & 0x7FFFFFFFu);
+            note(t, check(j, why), "surface and viewport", why);
+        }
+        ok &= report("surface, viewport and scissor", t, 100);
+    }
+    {
+        Tally t;
+        for (uint32_t at = 0; at < n_ord; ++at)
+            for (int k = 0; k < 8; ++k) {
+                j = base;
+                const uint32_t w = (nodes[rnd() % nodes.size()] + 0x2E) & ~3u;
+                if (k == 0) j.write_at(at, w, b2.rd32(w) | (rnd() & 0xE000u));
+                if (k == 1) for (uint32_t q = at; q < at + 3; ++q) j.write_at(q, w, b2.rd32(w) ^ ((q & 1) ? 0x4000u : 0x8000u));
+                if (k == 2) j.write_at(at, alloc + 4, b2.rd32(alloc + 4) - 0x20000u + (rnd() & 0x70u));
+                if (k == 3 && at) j.write_at(at, lp.cam + (rnd() % 600u) * 4u, rnd());
+                if (k == 4 && at) j.write_at(at, ph + (rnd() % 44u) * 4u, rnd());
+                if (k == 5 && at) j.write_at(at, lp.rec + (rnd() % 24u) * 4u, rnd());
+                if (k == 6 && at) { const uint32_t i = rnd() % lp.count; j.write_at(at, lp.list + i * 4u, b2.rd32(lp.list + (rnd() % lp.count) * 4u)); }
+                if (k == 7 && at) j.write_at(at, lp.list + (rnd() % lp.count) * 4u, 0x12345678u);
+                std::snprintf(tag, sizeof tag, "writer %d at %u", k, at);
+                note(t, check(j, why), tag, why);
+            }
+        ok &= report("writers between commands (bits, allocator, list, read-once blocks)", t, 40);
+    }
+    {
+        Tally t;
+        for (uint32_t at = 1; at < n_ord; ++at)
+            for (uint32_t i = 0; i < lp.count; ++i) {
+                j = base; j.write_at(at, lp.list + i * 4u, 0x12345678u);
+                std::snprintf(tag, sizeof tag, "list entry %u changed at %u", i, at);
+                note(t, check(j, why), tag, why);
+            }
+        ok &= report("list entry changed under the job", t, 100) && t.n[kInputChanged] > 100;
+    }
+    {
+        Tally t;
+        for (int it = 0; it < 300; ++it) {
+            j = base;
+            for (uint32_t nd : nodes) { uint8_t b[2]; j.mem.read(nd + 0x10, b, 2); if (b[0] > 1 || b[1] < 1) continue; /* its box was not captured */ b[0] = uint8_t(rnd() % 4u); b[1] = uint8_t(rnd() % 4u); j.mem.write_region(nd + 0x10, b, 2); }
+            note(t, check(j, why), "level of detail", why);
+        }
+        ok &= report("node level-of-detail ranges", t, 250);
+    }
+    {
+        /* Node programs written from scratch: selects on each key with every table size,
+         * forward jumps, draws of the captured submeshes, up to the fetch buffer's size. */
+        Tally t; uint32_t drawn = 0;
+        const uint32_t at = 0x60000000u;
+        for (int it = 0; it < 500; ++it) {
+            j = base;
+            uint32_t ea = at;
+            for (uint32_t nd : nodes) {
+                if (b2.rd32(nd + 0x18) == 0) continue;
+                std::vector<uint8_t> c;
+                const uint32_t want = (it & 1) ? 40u + rnd() % 120u : 380u + rnd() % 130u;
+                auto draw = [&] { const uint32_t k = (subs[rnd() % subs.size()] - be32(base.ls.data() + 0x2C400 + 0x38)) / 48u; c.insert(c.end(), {0x3C, uint8_t(k >> 8), uint8_t(k), 0, 0}); };
+                while (c.size() + 60u < want) {
+                    switch (rnd() % 5u) {
+                        case 0: { /* 0x09: over some bytes no path decodes */
+                            const uint32_t skip = rnd() % 9u; c.push_back(0x09); c.push_back(uint8_t(skip)); for (uint32_t k = 0; k < skip; ++k) c.push_back(0xEE); break; }
+                        case 1: { const uint32_t skip = rnd() % 9u; c.insert(c.end(), {0x0A, 0, uint8_t(skip)}); for (uint32_t k = 0; k < skip; ++k) c.push_back(0xEE); break; }
+                        case 2: { /* select: each entry lands on its own number of draws, the fall-through on all */
+                            const uint32_t n = rnd() % 5u, key = 10000u + rnd() % 3u;
+                            c.insert(c.end(), {0x05, uint8_t(key >> 8), uint8_t(key), uint8_t(n)});
+                            const size_t tab = c.size();
+                            c.resize(tab + n * 2u);
+                            const size_t body = c.size();
+                            for (int d = 0; d < 4; ++d) draw();
+                            for (uint32_t e = 0; e < n; ++e) {
+                                const uint32_t to = (uint32_t)body + (rnd() % 4u) * 5u, rel = to - ((uint32_t)tab + e * 2u + 2u);
+                                c[tab + e * 2] = uint8_t(rel >> 8); c[tab + e * 2 + 1] = uint8_t(rel);
+                            }
+                            break; }
+                        default: draw(); break;
+                    }
+                }
+                c.push_back(0);
+                const uint32_t size = (uint32_t)c.size();
+                c.resize((size + 1023u) & ~511u); /* what the body's own refills may read */
+                j.mem.write_region(ea, c.data(), (uint32_t)c.size());
+                j.wr32(nd + 0x18, ea); j.wr32(nd + 0x1C, size);
+                ea += 0x800;
+            }
+            W6CompileStats ms{};
+            note(t, check(j, why, &ms), "program", why);
+            drawn += ms.instances_drawn;
+        }
+        std::printf("    submeshes drawn by written programs %u\n", drawn);
+        ok &= report("node programs", t, 300);
+    }
+    {
+        Tally t;
+        for (uint32_t at = 1; at < n_ord; ++at)
+            for (uint32_t s : {subs[0], subs[subs.size() / 2], subs.back()}) { j = base; j.write_at(at, s + 0x14, b2.rd32(s + 0x14) ^ 0x10u); t.n[check(j, why)]++; }
+        std::printf("[INFO] model asset changed under the job (assets are read once, before the first effect): same %u, different %u\n", t.n[kExact], t.n[kWrong]);
+    }
+    return ok;
+}
+
 static int run_suite(int n, char** f) {
     bool ok = true;
     int eligible = 0;
@@ -494,8 +720,9 @@ static int run_suite(int n, char** f) {
         uint32_t c[256] = {};
         for (const auto& e : ref.ev) c[e.kind]++;
         std::printf("[EXACT] %s: %zu ordered events (%u PUT, %u get-lock-line, %u put-lock-line, %u barrier); instances %u drawn %u culled %u; "
-                    "guest reads lifted %u native %u\n", f[i], ref.ev.size(), c[kPut], c[kGetllar], c[kPutllc], c[kBarrier],
-                    st.instances_total, st.instances_drawn, st.instances_culled, ref.res.gets, st.guest_reads);
+                    "guest reads lifted %u native %u%s\n", f[i], ref.ev.size(), c[kPut], c[kGetllar], c[kPutllc], c[kBarrier],
+                    st.instances_total, st.instances_drawn, st.instances_culled, ref.res.gets, st.guest_reads,
+                    (Job(j).rd32(ref.entry.pass_ea + 0xA0) >> 16) == 0x0453u ? " (list pass)" : "");
         ok &= oracle_self_test(j);
 
         const Job base = j;
@@ -504,11 +731,27 @@ static int run_suite(int n, char** f) {
          * belongs to the previous job, not this pass. Use the actual argument
          * observed at 5158, and prove it before targeting any mutations. */
         const uint32_t alloc = be32(ref.res.exit_ls + 0x39BCC), ph = ref.entry.pass_ea;
-        const auto mats = instance_matrices(b2, ph);
+        const bool list_pass = (b2.rd32(ph + 0xA0) >> 16) == 0x0453u;
+        const auto mats = list_pass ? std::vector<uint32_t>{} : instance_matrices(b2, ph);
         const auto nodes = nodes_of(b2);
         const uint32_t n_ord = (uint32_t)ref.ev.size();
         char tag[96];
-        {   /* Complete passes using typed material expressions, not leaf-only
+        {   /* One bit of the pass header, the camera's switches or the list record. */
+            Tally t;
+            for (uint32_t o = 0x20; o < 0xB0; ++o)
+                for (uint32_t b = 0; b < 8; ++b) {
+                    j = base;
+                    uint8_t v; j.mem.read(ph + o, &v, 1); v ^= uint8_t(1u << b); j.mem.write_region(ph + o, &v, 1);
+                    static Run only;
+                    only.stop_on_decline = true;
+                    execute(j, true, only);
+                    if (only.rc != W6Status::kOk && !only.st.effects_started) { t.n[kDeclined]++; continue; }
+                    std::snprintf(tag, sizeof tag, "header +%02X bit %u", o, b);
+                    note(t, check(j, why), tag, why);
+                }
+            ok &= report("pass header bits", t, 50);
+        }
+        if (!list_pass) {   /* Complete passes using typed material expressions, not leaf-only
              * comparisons. The source's packed stack leaves a fourth word in
              * the fragment PUT, so compare that padding too. */
             Tally t;
@@ -549,7 +792,7 @@ static int run_suite(int n, char** f) {
                 std::snprintf(tag, sizeof tag, "slab %u", sz);
                 note(t, check(j, why), tag, why);
             }
-            ok &= report("first-slab size", t, 900);
+            ok &= report("first-slab size", t, list_pass ? 500 : 900);
         }
         {   /* List depth, second arena, room left. */
             Tally t;
@@ -604,6 +847,7 @@ static int run_suite(int n, char** f) {
             filled.fill_io_table();
             std::vector<uint32_t> in{ph, b2.rd32(ph + 0x70), b2.rd32(ph + 0x9C), b2.rd32(ph + 0xA4)};
             for (uint32_t m : mats) in.push_back(m);
+            if (list_pass) { in.pop_back(); in.push_back(b2.rd32(b2.rd32(ph + 0x9C))); for (const auto& o : base.fx.ops) if (o.h.cmd == 0x40u && o.h.ea >= 0x46F70000u && o.h.ea < 0x47000000u) in.push_back(o.h.ea); }
             for (uint32_t nd : nodes) in.push_back(nd);
             for (const auto& o : base.fx.ops) if (o.h.cmd == 0x40u && o.h.ea >= 0x47000000u) in.push_back(o.h.ea);
             for (size_t k = 0; k < in.size(); ++k)
@@ -623,8 +867,9 @@ static int run_suite(int n, char** f) {
                     note(t, check(j, why), tag, why);
                 }
             std::printf("    declined for the overlap itself: %u\n", alias);
-            ok &= report("outputs over inputs", t, 0) && alias > 500;
+            ok &= report("outputs over inputs", t, 0) && alias > (list_pass ? 100u : 500u);
         }
+        if (list_pass) { ok &= run_list_suite(base, ph, n_ord, alloc); continue; }
         {   /* Instance chain length. */
             Tally t;
             const uint32_t b0 = b2.rd32(ph + 0xA4), b1 = b2.rd32(b0 + 248);
@@ -654,6 +899,9 @@ static int run_suite(int n, char** f) {
                 const int mode = it % 5;
                 for (uint32_t ea : mats) if (mode != 3) rand_mat(j, false, ea, mode);
                 if (mode >= 3) { rand_mat(j, true, 0x39480, mode); if (it & 1) rand_mat(j, true, 0x390C0, mode); }
+                /* the node box is not tested when header +5D bit 0 is set; +11 bit 0 means nothing */
+                if (it % 7 == 1) { uint8_t v; j.mem.read(ph + 0x5D, &v, 1); v |= 1; j.mem.write_region(ph + 0x5D, &v, 1); }
+                if (it % 7 == 2) { uint8_t v; j.mem.read(ph + 0x11, &v, 1); v |= 1; j.mem.write_region(ph + 0x11, &v, 1); }
                 W6CompileStats ms{};
                 note(t, check(j, why, &ms), "matrices", why);
                 drawn += ms.instances_drawn; culled += ms.instances_culled;
@@ -673,6 +921,29 @@ static int run_suite(int n, char** f) {
                 note(t, check(j, why), "camera", why);
             }
             ok &= report("camera and override values", t, 250);
+        }
+        {   /* Texture records: the instanced shape's own and the two scene samplers. */
+            Tally t;
+            std::vector<uint32_t> recs{b2.rd32(ph + 0x70) + 0x854u, b2.rd32(ph + 0x70) + 2784u + 0x80u};
+            for (const auto& o : base.fx.ops)
+                if (o.h.cmd == 0x40u && o.h.lsa == 0x3EF00u && o.h.size == 64) recs.push_back(o.h.ea);
+            for (int it = 0; it < 160; ++it) {
+                j = base;
+                for (uint32_t r : recs)
+                    for (uint32_t q = 0; q < 8; ++q) {
+                        const uint32_t b = r + rnd() % 64u;
+                        uint8_t v;
+                        if ((it & 1) || !j.mem.read(b, &v, 1) || (b2.rd32(b & ~3u) == 0x00201A00u || b2.rd32(b & ~3u) == 0x00041840u)) continue;
+                        v = uint8_t(rnd()); j.mem.write_region(b, &v, 1);
+                    }
+                if (it & 1) { /* byte 9 alone, byte 8 kept */
+                    const uint32_t r = recs[(uint32_t)(it >> 1) % recs.size()];
+                    for (uint32_t o = r & ~3u; o < r + 12; o += 4)
+                        if (b2.rd32(o) == 0x00201A00u) { uint8_t v = uint8_t(it & 2 ? 0 : 1 + (rnd() & 0xFEu)); j.mem.write_region(o + 9, &v, 1); }
+                }
+                note(t, check(j, why), "texture record", why);
+            }
+            ok &= report("texture records", t, 40);
         }
         {   /* Seen-this-view bits already set. */
             Tally t;
@@ -1018,6 +1289,7 @@ def main() -> int:
     ap.add_argument("fixtures", nargs="+", help="Fixture files or directories")
     ap.add_argument("--timeout", type=int, default=600)
     ap.add_argument("--fuzz", type=int, default=0, metavar="N", help="also mutate every Nth input byte edit (1 = all)")
+    ap.add_argument("--planted", action="store_true", help="also: the suite must reject each deliberately wrong list-pass build")
     ap.add_argument("--fuzz-anyway", action="store_true", help="fuzz even when the suite fails")
     args = ap.parse_args()
 
@@ -1074,10 +1346,56 @@ def main() -> int:
         suite = subprocess.run([str(out_exe)] + files, timeout=args.timeout, capture_output=True, text=True)
         print(suite.stdout, suite.stderr, sep="", flush=True)
         rc = suite.returncode
+        if rc not in (0, 1):
+            print(f"harness exit {rc & 0xFFFFFFFF:#x}")
         ELIGIBLE.update(x.split("[EXACT] ")[1].split(": ")[0] for x in suite.stdout.splitlines() if x.startswith("[EXACT] "))
+        ELIGIBLE_LIST.update(x.split("[EXACT] ")[1].split(": ")[0] for x in suite.stdout.splitlines() if x.startswith("[EXACT] ") and "list pass" in x)
+        if args.planted and rc == 0:
+            rc = planted(clang, vcvars, inc, tdir, objs, files, args.timeout)
         if args.fuzz and (rc == 0 or args.fuzz_anyway):
             rc = fuzz(out_exe, files, args.fuzz)
         return rc
+
+
+# (what is wrong, text in the native source, replacement): each must be caught by a check of its own kind.
+PLANTED = [
+    ("a program select takes another entry", "key == 10000u ? 1u : key == 10002u ? 2u : 0u", "key == 10000u ? 1u : key == 10002u ? 1u : 0u"),
+    ("a level-of-detail test is off by one", "n[0x11] < 1u || n[0x10] > 1u", "n[0x11] < 1u || n[0x10] > 2u"),
+    ("the matrix product is the other way round", "pl.mvp = mat4_mul_spu(rd_mat4_be(ls + 0x388C0), rd_mat4_be(ls + 0x390C0))", "pl.mvp = mat4_mul_spu(rd_mat4_be(ls + 0x390C0), rd_mat4_be(ls + 0x388C0))"),
+    ("a visibility store is skipped for a bit already set", "if (old_flags & 0x2000u) {\n            stats.instances_culled++;\n            continue;\n        }\n        for (const ListDraw&", "if (old_flags & 0x6000u) {\n            stats.instances_culled++;\n            continue;\n        }\n        for (const ListDraw&"),
+    ("the texture cache ignores a change", "if (d.tex_ea != cur_tex_ea) {", "if (first) {"),
+    ("the vertex format is called every draw", "if (d.vfmt_ea != cur_vfmt_ea) {", "if (true) {"),
+    ("a draw reserves one word less", "if (!rsx.reserve((n + 8u) * 4u)) return;", "if (!rsx.reserve((n + 7u) * 4u)) return;"),
+    ("a batch boundary is at 255 indices", "const uint32_t n = (idx_count + 255u) >> 8;", "const uint32_t n = (idx_count + 254u) >> 8;"),
+    ("the default-texture rule is not declined", "&& r[9] != 0;", "&& true;"),
+    ("the alpha reference test is not repeated", "(pl.state[0x9B] & 0xF0u)", "(pl.state[0x9B] & 0xE0u)"),
+    ("the viewport is taken as the surface", "{ (wh & 0xFFFF0000u) | (xy >> 16), (wh << 16) | (xy & 0xFFFFu) }", "{ wh_x, wh_y }"),
+    ("an index read leaves the tag channel alone", "if (!mfc.read(pl.list_ea + i * 4u, w, 4, kAsset))", "if (!mem.read(pl.list_ea + i * 4u, w, 4))"),
+    ("a changed list entry goes unnoticed", "if (rd_be32(w) != pl.list[i]) return done(W6Status::kErrorInputChanged);\n", ""),
+]
+
+
+def planted(clang: str, vcvars: str, inc: str, tdir: pathlib.Path, objs: str, files: list[str], timeout: int) -> int:
+    source = NATIVE_W6_CPP.read_text(encoding="utf-8")
+    lists = [f for f in files if f in ELIGIBLE_LIST]
+    missed = 0
+    for what, old, new in PLANTED:
+        assert source.count(old) == 1, (what, source.count(old))
+        (tdir / "planted.cpp").write_text(source.replace(old, new), encoding="utf-8")
+        (tdir / "planted.cmd").write_text("\r\n".join([
+            "@echo off", f'call "{vcvars}" >nul 2>&1',
+            f'"{clang}" -std=c++17 -O2 -msse4.1 -mfma -ffp-contract=off -w -D_CRT_SECURE_NO_WARNINGS {inc} -c "{tdir / 'planted.cpp'}" -o "{tdir / 'planted.obj'}" || exit /b 1',
+            f'"{clang}" -o "{tdir / 'planted.exe'}" {objs.replace("native_w6.obj", "planted.obj")} || exit /b 1']) + "\r\n", encoding="utf-8")
+        b = subprocess.run(["cmd", "/c", str(tdir / "planted.cmd")], capture_output=True, text=True)
+        if b.returncode:
+            print("PLANTED BUILD FAILED:", what, b.stderr[-400:])
+            return 2
+        r = subprocess.run([str(tdir / "planted.exe"), lists[0]], timeout=timeout, capture_output=True, text=True)
+        hit = [x.split("] ")[1].split(":")[0] for x in r.stdout.splitlines() if x.startswith("[FAIL]")]
+        missed += not hit
+        print(f"    {'caught' if hit else 'MISSED'}: {what}" + (f"  ({', '.join(hit[:3])})" if hit else ""))
+    print(f"[{'PASS' if not missed else 'FAIL'}] planted native faults: {len(PLANTED) - missed} of {len(PLANTED)} caught")
+    return 1 if missed else 0
 
 
 def fuzz(exe: pathlib.Path, files: list[str], stride: int) -> int:
@@ -1130,6 +1448,7 @@ def fuzz(exe: pathlib.Path, files: list[str], stride: int) -> int:
 
 
 ELIGIBLE: set[str] = set()
+ELIGIBLE_LIST: set[str] = set()
 
 
 if __name__ == "__main__":

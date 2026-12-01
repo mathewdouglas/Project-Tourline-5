@@ -144,6 +144,83 @@ The saved `--w4-decomp` implementation chooses the latest preceding positive rea
 
 ---
 
+## Milestone 4: first real track pass, offline (2026-12-02)
+
+`src/gt5p_native_w6.cpp` now recognises a second pass shape of the same pass function: the **node-list depth
+pass** (instance flags `0x0453`), a track model's nodes drawn with one matrix into a shadow-map surface. It is a
+real captured track pass, not a variant of job 5. Accepted fixtures: `w6_fixtures_trk/w6_job_05`
+and `_20` (model `46F75A00`: 74 list entries, 2 visible nodes, 17 draws, 23 submeshes read, 13 ordered events each).
+**Still offline: not in the build, no switch, never run live.**
+
+### What was in the way
+
+The 42 fixtures by pass header flags (ph `+0xA0` high half), nothing recaptured:
+
+| Flags | Fixtures | First unsupported thing after the model gate |
+|---|---|---|
+| `0x0453` node list, pass 3 | 15 | context: 3 with every dirty group set, 6 with a different matrix dirty word (`39A88`), 6 with only the first group; **2 of the first 3 are now accepted** (`res_02` differs in `39B18`) |
+| `0x0411`/`0x0412`/`0x0413`, list bit set, other passes | 23 | not decoded; the passes traced (`trk_04`/`19`) add a secondary constant list and more code paths |
+| `0x1051` instances, pass 1 | 1 | job 5, accepted since Milestone 2 |
+| `0x0011` (`res_00`), `0x0050` (`w5_00`/`01`) | 3 | not studied |
+
+All 36 fixtures of `46F75A00` were declined by the compound model gate for two reasons that do not matter here: non-zero
+optional tables (`+0x78`/`+0x7C`) and material expressions. The depth pass reads neither. The 96.3% in Milestone 3 is the
+share of declined jobs' body time, not expression time and not coverage this shape gains.
+
+### The operation
+
+Pass header `+0xA0` selects a 96-byte list record (list EA, stride, index size, count), then the camera override block.
+For each list entry the body reads the index (4 B, tag 8), then the node (level of detail, box), tests the box against
+the pass's one matrix product, sets the seen bit with a lock-line pair, runs the node's byte program (`05` select on
+key 10000/10001/10002, `09`/`0A` jumps, `3C` draw, `00` end) and draws each submesh whose box is visible. Emission is
+one state record, one program pair, one texture per submesh, the matrix, surface and viewport once, and 256-index
+batches. No slab allocation and no fragment-constant list. Reads, order and tags are kept; list entries are re-read at
+run time, where the body reads them, and a change reports `kErrorInputChanged`. Anything else declines before any effect.
+
+### Evidence
+
+`scripts/test/native_w6.py` (pass-entry r3, ordered effects with tags, live-outs, manager hand-off). Exact / declined:
+
+- Both fixtures: 13 of 13 events identical, 13 planted oracle differences rejected.
+- Pass header, one bit at a time 592 / 560; slab sizes 1,021 / 2; allocator 299 / 56; tags 256; relocation 32.
+- Node list 1,970 / 1; written node programs 500 (16,402 submeshes drawn); level of detail 300; node flags 200;
+  matrices 272 (128 not parity: need records not captured); alpha state 512; index counts 686 / 14; textures and formats
+  199 / 1; surface and viewport 300; writers between commands 101 / 1; list entry changed 776 exact and 112 input changed;
+  outputs over inputs 712 declined. Wrong 0 in every set.
+- Byte mutation, one in three positions of `trk_05`: 30,453 / 1,957, wrong 0. 12 runs where the lifted reference failed:
+  8 read records that were not captured, the others crash in the lifted init before the pass (checked).
+- Planted native faults: 13 of 13 caught by the suite (`--planted`).
+- Real runtime adapter (`native_w6_runtime.py`): 10 of 10 on both fixtures. `w6_replay.py`: 6/6, as before.
+
+### Corrections to Milestone 3
+
+Testing the shared code found three things Milestone 3's fixture could not show (job 5 culls nothing), and they are fixed:
+
+- The "boxes are not tested" switch is header halfword `+0x5C` bit 0. It was read from `+0x11`, and the submesh box
+  ignored it. 103 of 400 matrix sets were wrong in the old code once the test set those bits.
+- A texture record whose byte 9 is 0 gets a default texture in the body. It is now declined for the pass texture and
+  scene samplers (the old check was the halfword at `+8`).
+- `0x0220` and `0x1D7C` come from context `384D0` and `384C8`, and the viewport from `38518`/`3851C`, not from fixed values
+  and the surface size.
+
+### Cost of the operation, offline
+
+As Milestone 3's table (1,000 runs, alternating batches, adapter and planning inside): `trk_05`, median lifted 49.3
+(release flags; three runs 49.3, 49.0, 51.4) against native 12.9 (12.9, 12.8, 13.6) us, ratio 0.26; with the PGO profile
+45.4 (45.2, 45.3) against 13.0 (12.8, 13.2) us, ratio 0.29. `trk_20`: 44.8 and 13.1 us. The third run overlapped another
+test. Job 5 in the same session: 217.9 and 40.1 us. Native makes 359 guest reads (19,941 bytes) against 402 for the
+whole lifted job. One warm fixture: not an FPS figure, and no live coverage is claimed.
+
+### Not established
+
+1. The live contracts listed in Milestone 3 (mid-pass interrupts, list-stall state at job start, no recovery after
+   effects, real concurrent SPUs, the readable-page bitmap) are unchanged. Nothing here may be hooked live.
+2. Model records are read once. A record changed under the job gave a different result in 7 of 36 runs (reported as
+   information). Nodes the body would have skipped for the `0x2000` bit are read anyway, and an unreadable one declines.
+3. Live share of this shape is unmeasured. It needs `w6_cov` on a route, which needs review first.
+4. Next bounded step, if wanted: the six `39A88 = 1FF31FB2` passes (`trk_06`/`07`/`21`/`22`, `res_03`/`04`), by working out what
+   that word's bits select in the matrix update (`0x22C10`/`0x229A0`), not by accepting the value.
+
 ## Milestone 3: integration candidate, offline (2026-12-01)
 
 Supersedes the M2 parity wording. Nothing here is in the build, has a switch or has run natively in the game.

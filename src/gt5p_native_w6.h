@@ -2,8 +2,9 @@
 #include <cstdint>
 
 /*
- * Offline native scene compiler for GT5 01.04 W6 (b0173BF00): one pass shape, an
- * instanced static-mesh MDL3 pass. Not in the build and never run in the game.
+ * Offline native scene compiler for GT5 01.04 W6 (b0173BF00): two pass shapes, an
+ * instanced static-mesh MDL3 pass and a node-list depth pass. Not in the build and
+ * never run in the game.
  *
  * It replaces exactly the body's pass function (LS 0x5158, one caller, returning
  * to 0x42FC). The lifted init before it (manager tags, first slab, context
@@ -17,7 +18,7 @@
  *   - Instance blocks and matrices are read where the body reads them. Model
  *     assets are read once, before the first effect.
  *
- * docs/v035-scene-producer-contract.md, Milestone 3, has the contract.
+ * docs/v035-scene-producer-contract.md, Milestones 3 and 4, has the contract.
  */
 
 enum class W6Status : int {

@@ -169,6 +169,12 @@ a measured 0.9-1.5 ms/frame saving. See the newest coordinator decision in
 no overlay bypass, reservation-check change or lock striping. The updated
 `lanecomp.py` includes omitted buckets in its denominator explicitly.
 
+**Native W6 Milestone 4, offline (2026-12-02).** `src/gt5p_native_w6.cpp` also takes the node-list depth pass
+(`0x0453`), exact on `w6_fixtures_trk/w6_job_05` and `_20` (3 of 42 fixtures eligible). Not built, no switch, never live;
+Milestone 3's live contracts stay open. Fixed three Milestone 3 errors (cull switch at header `+0x5C`, texture byte 9,
+surface words). Test: `scripts/test/native_w6.py <fixtures> --planted`. See Milestone 4 in
+[docs/v035-scene-producer-contract.md](docs/v035-scene-producer-contract.md).
+
 **VRR / allow tearing (2026-12-02, opt-in, default off).** `video.vrr` / `RSX_VRR=1` (strict), restart: `libs/video/rsx_vrr.h` and `swap_present()` in the D3D12 backend; frames with generated frames keep the plain path; a refused tearing Present falls back once for the session (`RSX_FAIL_TEST=tearing[:frame]` tests it). It cannot tell whether a monitor runs VRR, which was not established here. Tests: `scripts/test/vrr_policy.py [--device]`. Short live checks on both engines; see [docs/plan-vrr.md](docs/plan-vrr.md).
 
 **02.11 PGO build (2026-12-02, measured, not default, not released).** `scripts/pgo/pgo.py` follows the checkout's target: any
