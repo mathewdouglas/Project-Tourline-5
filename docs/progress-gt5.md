@@ -12,6 +12,11 @@ This log records measurements for the retail US disc build of Gran Turismo 5,
 separately from both GT5 Prologue targets. The working branch is `gt5`.
 Machine-specific dump and RPCS3 paths are in the ignored `AGENTS.local.md`.
 
+## 02.11 PGO retained; packaging checks the 2.11 profile; VRR audit (`perf/v0.3.5-draw-prep`, 2026-12-02)
+
+- `--profile-211`/`--pgo-profile-211` validated nothing before; now target, hash and "used by this build" (`scripts/test/player_package.py`, `pgo_target.py` 27 checks). Identity manifest saved beside the profile; `D:\pt5-211oot` and `shadercache` recycled.
+- VRR: source and capability audit only, [plan-vrr.md](plan-vrr.md). Tearing capability is supported here; no sign that VRR is on. No code yet.
+
 ## First source-fit 02.11 PGO build (`perf/v0.3.5-draw-prep`, 2026-12-02)
 
 - `pgo.py` and `clean_build.py` know the target: separate paths, pinned executable, profile record, wrong-target refusal (`scripts/test/pgo_target.py`); 01.04 behaviour and files unchanged (`4ceff838`, map `16990df4`, profile `9b0a3bef`).

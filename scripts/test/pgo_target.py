@@ -88,6 +88,17 @@ def main():
         provenance.check_profile(prof, V211, True)
         r = clean()
         ok(r.returncode and f'is a {V211} profile' in r.stderr and not work.exists(), r.stderr)
+        # A 2.11 profile for packaging is checked before the build.
+        wrong = tmp / 'w.profdata'; wrong.write_bytes(b'x'); provenance.write(wrong, ROOT, V104, [])
+
+        def package(p, *extra):
+            return subprocess.run([sys.executable, str(ROOT / 'scripts/release/clean_build.py'), '--private', str(tmp / 'private'),
+                                   '--work', str(work), '--no-profile', '--profile-211', str(p), *extra], capture_output=True, text=True)
+        both = ('--build-211', str(tmp), '--elf-211', str(tmp))
+        r = package(wrong, *both)
+        ok(r.returncode and f'is a {V104} profile' in r.stderr and not work.exists(), r.stderr)
+        r = package(prof)
+        ok(r.returncode and 'needs --build-211' in r.stderr and not work.exists(), r.stderr)
         prof.write_bytes(prof.read_bytes() + b'!')
         refused(lambda: provenance.check_profile(prof, V211, True), 'differs')
 

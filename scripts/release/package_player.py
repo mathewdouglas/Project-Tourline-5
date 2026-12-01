@@ -16,10 +16,15 @@ import json
 from pathlib import Path
 import re
 import shutil
+import sys
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'pgo'))
+import provenance  # noqa: E402
+
 TARGET = 'BCUS98114-v104'
+TARGET_211 = 'BCUS98114-v211'
 ENGINE = 'gt5.exe'
 RUNTIME_DLLS = ('SDL2.dll', 'avcodec-61.dll', 'avutil-59.dll', 'swresample-5.dll', 'dxcompiler.dll', 'dxil.dll')
 VC_DLLS = ('msvcp140.dll', 'vcruntime140.dll', 'vcruntime140_1.dll')   # what gt5.exe imports
@@ -240,6 +245,27 @@ def collect(args, version):
     return files, generated
 
 
+def check_profile(profile, target, build_dir, required):
+    """A profile named in release.ini must belong to the target; for 2.11 it must be the one the build used.
+
+    required (2.11): the profile needs its record, and a profiled build cannot be packaged without naming it.
+    """
+    cache = build_dir / 'CMakeCache.txt'
+    found = re.search(r'^CMAKE_C_COMPILER_LAUNCHER:\w+=(.*)$', cache.read_text(errors='replace'), re.M) if cache.is_file() else None
+    launcher = found[1].strip() if found else ''
+    if not profile:
+        if required and 'pgocc.py' in launcher:
+            raise ValueError(f'The {target} build used a profile: name it, so its record can be checked')
+        return
+    try:
+        provenance.check_profile(regular(profile), target, required=required)
+    except SystemExit as e:
+        raise ValueError(str(e)) from None
+    # pgo.py and clean_build.py name the profile a build used by its content.
+    if required and f'-{sha(profile)[:12]}.profdata' not in launcher:
+        raise ValueError(f'The {target} build did not use {profile}')
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('--build-dir', required=True, type=Path)
@@ -274,6 +300,9 @@ def main():
     files, generated = collect(args, version)
     if bool(args.build_211) != bool(args.elf_211):
         raise ValueError('Supply both --build-211 and --elf-211')
+    check_profile(args.pgo_profile, TARGET, args.build_dir, required=False)
+    if args.pgo_profile_211 and not args.build_211:
+        raise ValueError('--pgo-profile-211 needs --build-211')
     additional = ''
     if args.build_211:
         pin = identity['targets']['BCUS98114-v211']
@@ -283,6 +312,7 @@ def main():
         cache211 = regular(args.build_211 / 'CMakeCache.txt').read_text()
         if not re.search(r'^GT5P_TARGET:STRING=BCUS98114-v211$', cache211, re.M) or not re.search(r'^CMAKE_BUILD_TYPE:STRING=Release$', cache211,re.M):
             raise ValueError('--build-211 must be a completed BCUS98114-v211 Release build')
+        check_profile(args.pgo_profile_211, TARGET_211, args.build_211, required=True)
         files['gt5_211.exe'] = pe_x64(args.build_211 / 'gt5_211.exe')
         for name in RUNTIME_DLLS:
             if sha(regular(args.build_211 / name)) != sha(files[name]):

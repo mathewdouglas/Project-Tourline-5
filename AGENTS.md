@@ -169,6 +169,8 @@ a measured 0.9-1.5 ms/frame saving. See the newest coordinator decision in
 no overlay bypass, reservation-check change or lock striping. The updated
 `lanecomp.py` includes omitted buckets in its denominator explicitly.
 
+**VRR (2026-12-02, plan only).** [docs/plan-vrr.md](docs/plan-vrr.md): opt-in tearing present path, not implemented; the swap chain has `Flags = 0` and is never resized, and this PC reports no active VRR.
+
 **02.11 PGO build (2026-12-02, measured, not default, not released).** `scripts/pgo/pgo.py` follows the checkout's target: any
 target but 01.04 uses `scratch/pgo/<target>/`, `build_pgo_{gen,use}_<target>/`, its own exe, the pinned ELF, and a
 profile record (`<profile>.json`) that `use` and `clean_build.py` check; 01.04 paths are unchanged (`scripts/test/pgo_target.py`).

@@ -42,6 +42,9 @@ import sys
 import time
 
 HERE = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(HERE / 'scripts/pgo'))
+import provenance  # noqa: E402
+
 VC_REDIST = Path('C:/Program Files/Microsoft Visual Studio/2022/Community/VC/Redist/MSVC')
 CLANG = 'C:/Program Files/LLVM/bin/clang-cl.exe'
 
@@ -101,7 +104,8 @@ def main():
     ap.add_argument('--engine-only', action='store_true', help='stop after the clean build; use for the secondary 2.11 engine')
     ap.add_argument('--build-211', type=Path, help='clean 2.11 build directory to include in the unified player ZIP')
     ap.add_argument('--elf-211', type=Path, help='matching private 2.11 ELF for unified packaging')
-    ap.add_argument('--profile-211', type=Path, help='profile provenance for the separately built 2.11 engine')
+    ap.add_argument('--profile-211', type=Path, help='the profile the separately built 2.11 engine was compiled with; '
+                    'needs its <profile>.json record')
     ap.add_argument('--wait-211', type=int, default=0, metavar='MINUTES',
                     help='with --build-211: before packaging, wait up to this long for that engine-only build '
                          'to finish (its work folder\'s engine-done.txt), so both engines can build at once')
@@ -122,6 +126,11 @@ def main():
         if candidate.is_file():
             args.profile = candidate
             print(f'Default 01.04 PGO profile: {candidate}', flush=True)
+    if args.profile_211:
+        # Packaging checks it again, with the build; fail here before a long build.
+        if not args.build_211:
+            raise ValueError('--profile-211 needs --build-211')
+        provenance.check_profile(args.profile_211.resolve(), 'BCUS98114-v211', required=True)
     profile = None
     if args.profile:
         profile = args.profile.resolve()
@@ -131,8 +140,6 @@ def main():
             if f.read(8) != b'\xfflprofi\x81':
                 raise ValueError(f'Not an indexed LLVM profile (llvm-profdata merge output): {profile}')
         # A profile's record (pgo.py merge) names its target. 2.11 needs one; older 01.04 profiles have none.
-        sys.path.insert(0, str(HERE / 'scripts/pgo'))
-        import provenance
         provenance.check_profile(profile, args.target, required=args.target != 'BCUS98114-v104')
     if work.exists() and any(work.iterdir()):
         raise ValueError(f'Work folder must be new or empty: {work}')
@@ -239,6 +246,8 @@ def main():
         # Outside src/, so the tree stays as the tag has it; named by content.
         used = work / 'pgo' / f'gt5-{file_sha(profile)[:12]}.profdata'
         copy(profile, used)
+        if provenance.sidecar(profile).is_file():   # its record goes with it
+            copy(provenance.sidecar(profile), provenance.sidecar(used))
         launcher = ';'.join(p.as_posix() for p in (Path(py), pgocc)) + ';use;' + used.as_posix()
         build += [f'-DCMAKE_C_COMPILER_LAUNCHER={launcher}', f'-DCMAKE_CXX_COMPILER_LAUNCHER={launcher}']
         pgo_args = ['--pgo-profile', used]

@@ -192,7 +192,7 @@ that executable. `merge` writes `<profile>.json` (target, ELF, commit, raw runs)
 another target or a changed profile, and require one for 2.11. 01.04 profiles without a record are still accepted. `verify` prints
 it all, `--game-env` supplies another data root. Test: `scripts/test/pgo_target.py` (25 checks, synthetic, builds nothing).
 
-**Builds.** A fresh clone in `D:\pt5-211\b`, one lift and runtime (5244db9 + patch `0cc2d897`) for all three; tracked tree clean at
+**Builds.** A fresh clone in `D:pt5-211b`, one lift and runtime (5244db9 + patch `0cc2d897`) for all three; tracked tree clean at
 `6ac4c5b` (compiled sources last changed in `aeb8519`); clang 23.1.3, Release; identical `GT5P_*`, flags and DXC pair (`f79943b0`, `62736e99`)
 beside each engine. Run 1 used `clean_build.py --target BCUS98114-v211 --engine-only --no-profile` and stopped after the lift: the tracked
 HLE table missed two 0.3.5 diagnostic helpers (regenerated in `aeb8519`; **any 0.3.5 release would have stopped there, and that
@@ -243,6 +243,10 @@ late 100% in both, median 26.4 -> 25.1 ms. Lanes are still at 80% of a core: the
 measured runs wrote 54, 32, 36 and 31 new shaders (four unmeasured warm-up runs, B A B A, went 563, 392, 209, 57). The four warm-up runs
 gave the same direction (30.8 and 31.8 FPS control, 35.1 and 34.1 candidate, over 46 s) but are not counted. Two pairs, one heavy route, one machine, no
 low-core sweep, no Eiger, no long race, no packaged build. Not a comparison with the 0.3.4 package or the 01.04 engine.
+
+**Review (2026-12-02).** Tooling accepted, candidate retained for 0.3.5 release preparation; the size of the gain is provisional (different opponent fields, shaders compiled in each run), and the CPU per simulated second saving is less consistent than CPU per frame. `clean_build.py` did not run end to end here: it stopped after the lift and its build step was resumed by hand, so this is not a clean release acceptance.
+
+**Release use.** Retrain at the release commit. `clean_build.py --target BCUS98114-v211 --engine-only --profile <2.11 profile>` (needs `<profile>.json`), then package the 01.04 build with `--build-211`, `--elf-211` and `--profile-211 <the same profile>`. `--profile-211` is now checked like `--profile`: record present, 2.11, unchanged, and the profile that build was compiled with; a profiled 2.11 build without it is refused, as is a wrong-target `--pgo-profile` for 01.04 (01.04 profiles without a record are still accepted). Tests: `player_package.py`, `pgo_target.py`. Identities are in `scratch/pgo/BCUS98114-v211/manifest.json` (private, `D:pt5-211b\src`). The training data copy and cache were recycled after that record.
 
 Reproduce, in a 2.11 checkout: `pgo.py gen --jobs 2`, `--game-env F play --routes hsr,rome,monza,carlist`, `merge`, `use --jobs 2`.
 
