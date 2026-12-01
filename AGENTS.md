@@ -169,6 +169,13 @@ a measured 0.9-1.5 ms/frame saving. See the newest coordinator decision in
 no overlay bypass, reservation-check change or lock striping. The updated
 `lanecomp.py` includes omitted buckets in its denominator explicitly.
 
+**02.11 PGO build (2026-12-02, measured, not default, not released).** `scripts/pgo/pgo.py` follows the checkout's target: any
+target but 01.04 uses `scratch/pgo/<target>/`, `build_pgo_{gen,use}_<target>/`, its own exe, the pinned ELF, and a
+profile record (`<profile>.json`) that `use` and `clean_build.py` check; 01.04 paths are unchanged (`scripts/test/pgo_target.py`).
+Monza A B B A against the non-PGO control of the same tree: 29.0 -> 32.7 FPS, CPU/frame -15.5%, race clock kept; car list +5% FPS.
+Opponents are random each boot on 2.11. `scripts/diag/ext_clock.cpp`/`.py` read the race clock (2.11 `0x422F16BC`, this
+build's Arcade races only) and CPU from outside. Use 2 compile jobs on 16 GB. See [docs/pgo.md](docs/pgo.md).
+
 **W6 re-entry, one extra lane (2026-12-01): failed its pilot, parked.** `GT5P_W6_REENTER_MAX_EXTRA` (default 1, only
 with the still-off `GT5P_W6_REENTER`) caps newly taken lanes per pass, not total W6 concurrency (peak overlap still
 4). First 10 s at Monza: race clock 0.992 OFF, 0.952 ON, CPU per simulated second +8.7% on the same endpoints.

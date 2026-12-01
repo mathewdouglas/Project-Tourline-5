@@ -12,6 +12,15 @@ This log records measurements for the retail US disc build of Gran Turismo 5,
 separately from both GT5 Prologue targets. The working branch is `gt5`.
 Machine-specific dump and RPCS3 paths are in the ignored `AGENTS.local.md`.
 
+## First source-fit 02.11 PGO build (`perf/v0.3.5-draw-prep`, 2026-12-02)
+
+- `pgo.py` and `clean_build.py` know the target: separate paths, pinned executable, profile record, wrong-target refusal (`scripts/test/pgo_target.py`); 01.04 behaviour and files unchanged (`4ceff838`, map `16990df4`, profile `9b0a3bef`).
+- Control `ce6e52e3` (non-PGO) and candidate `fa345576` (profile `edfd8f04`, 0 stale, 21 without record), same tree, lift, runtime, options.
+- Monza A B B A, 30 s on the same endpoints: 29.0 -> 32.7 FPS, CPU/frame 240.7 -> 203.4 ms (-15.5%), CPU per simulated second -4.9%, race clock 0.9958 -> 0.9966. Car list 37.4 -> 39.3 FPS, CPU/frame -7.9%.
+- 2.11 picks random opponents each boot (different fields, some new shaders in each run); stock root, no mod covered.
+- `src/gen/ppu_hle_nids.cpp` regenerated: a 0.3.5 clean build would have refused its stale copy.
+- Record: [pgo.md](pgo.md), "2.11 profile-guided build". Not a default, not released.
+
 ## 0.3.5 W6 re-entry with one extra lane: pilot failed, recommend parking (`perf/v0.3.5-draw-prep`, 2026-12-01)
 
 - `GT5P_W6_REENTER_MAX_EXTRA` (default 1, only with the still-off `GT5P_W6_REENTER`) caps newly taken lanes per pass; tests pass for 0, 1 and 3.

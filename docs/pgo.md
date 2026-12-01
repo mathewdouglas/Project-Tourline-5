@@ -180,6 +180,72 @@ The release test then passed (0 lost counts, 435 without a record), and its
 packaged `gt5.exe` ran 55.1 and 55.7 FPS at High Speed Ring against 54.9 for
 the earlier PGO build in the same session.
 
+## 2.11 profile-guided build (2026-12-02, measured, not released)
+
+The 2.11 engine has always been built without a profile. This is its first source-fit one. Nothing is on by default:
+ordinary 2.11 builds, `LocalPGO.cmake` and releases are unchanged, and 01.04 keeps its paths and files.
+
+**Tooling.** `pgo.py` follows the checkout's target. Anything but 01.04 uses `scratch/pgo/<target>/`,
+`build_pgo_{gen,use}_<target>/` and its own exe name; needs `input/EMAIN.ELF` to match `config/pt5-player.json`; refuses a
+`build/` of another target or one with a compiler launcher; never rebuilds `build/` in `ab`; offers only routes checked on
+that executable. `merge` writes `<profile>.json` (target, ELF, commit, raw runs); `use` and `clean_build.py` refuse a record of
+another target or a changed profile, and require one for 2.11. 01.04 profiles without a record are still accepted. `verify` prints
+it all, `--game-env` supplies another data root. Test: `scripts/test/pgo_target.py` (25 checks, synthetic, builds nothing).
+
+**Builds.** A fresh clone in `D:\pt5-211\b`, one lift and runtime (5244db9 + patch `0cc2d897`) for all three; tracked tree clean at
+`6ac4c5b` (compiled sources last changed in `aeb8519`); clang 23.1.3, Release; identical `GT5P_*`, flags and DXC pair (`f79943b0`, `62736e99`)
+beside each engine. Run 1 used `clean_build.py --target BCUS98114-v211 --engine-only --no-profile` and stopped after the lift: the tracked
+HLE table missed two 0.3.5 diagnostic helpers (regenerated in `aeb8519`; **any 0.3.5 release would have stopped there, and that
+changes one compiled file, so the 01.04 profile needs its usual refresh**). The build then ran as clean_build does. Five parallel jobs ran out of memory; two
+work. `generated/` was lifted before that commit; no lifter input changed.
+
+| | SHA-256 | |
+|---|---|---|
+| Control, non-PGO | `ce6e52e3` | `build\gt5_211.exe` |
+| Instrumented (deleted) | `798edba9` | 4 routes, 60 s each |
+| Profile | `edfd8f04` | 55 MB, 4 runs, `gt5_211.profdata.json` |
+| PGO candidate | `fa345576` | **0 stale, 21 without a record** |
+
+Training: `pgo.py --game-env ... play --routes hsr,rome,monza,carlist`: High Speed Ring, Rome (Tab 2), Monza (Tab 1, Track 2, car 37) and
+the car list (Zonda R), each confirmed by window shots on the control first. Eiger is not trained. Game data is a copy of
+the stock 2.11 test root; the original's 57,058 files and its 7,622-file cache kept names, sizes and times. **No overlay was present
+(`PS3_FS_OVERLAY` unset, no `mods` folder), so Master Mod is not covered.**
+
+**Functional.** Control on all four routes and candidate on Monza with `RSX_CMD_CHECK=1`: 0 CMD_CHECK, PSO FAIL, FATAL or script errors, DXC
+1.8.2502; shots show correct scenes, mirror, HUD. Clean again in all measured runs (without CMD_CHECK).
+
+**Race clock.** `scripts/diag/ext_clock.cpp` reads the game from outside, so the engines need no relink. `find` located the player's race time in ms at
+`0x422F16BC` (same on High Speed Ring, Rome and Monza, not a 01.04 address); a Monza shot reads 18.166 s where the word is 18,300 at the time the
+shot file was written (the shot is taken first). `rec` samples word and process CPU together every 50 ms; `ext_clock.py` cuts frames to the same samples.
+
+**Race A/B** (predeclared order A B B A, Monza, 720p defaults, all profilers unset and 0 of their lines, host 9.6-11.5% before each run). 30 s
+from the clock's start, process CPU, clock and frames on the same endpoints:
+
+| | A1 | B2 | B3 | A4 | Mean A | Mean B | |
+|---|---|---|---|---|---|---|---|
+| FPS | 28.28 | 34.02 | 31.39 | 29.76 | 29.02 | 32.71 | **+12.7%** |
+| CPU ms / frame | 242.3 | 201.1 | 205.6 | 239.1 | 240.7 | 203.4 | **-15.5%** |
+| Mcycles / frame | 602.5 | 498.0 | 519.5 | 591.4 | 597.0 | 508.8 | -14.8% |
+| CPU s / simulated s | 6.887 | 6.876 | 6.466 | 7.142 | 7.015 | 6.671 | -4.9% |
+| Clock / wall | 0.9949 | 0.9953 | 0.9979 | 0.9966 | 0.9958 | 0.9966 | no loss |
+| Late > 20 ms | 94.3% | 79.7% | 88.5% | 94.3% | 94.3% | 84.1% | |
+| p99 ms | 85.8 | 89.9 | 61.8 | 73.1 | 79.5 | 75.9 | not separated |
+| FIFO walk ms (46 s window) | 11.55 | 9.82 | 9.34 | 11.44 | 11.50 | 9.58 | -16.7% |
+
+Both pairs agree in FPS (+20.3% and +5.5%), CPU/frame (-17.0% and -14.0%) and late share; the race is CPU-bound and far from 60,
+so the saving goes mostly into more frames. CPU per simulated second: -0.2% and -9.5%. The candidate's frames/s and the control's overlap in
+single 10 s intervals (interval 0-10 s: 29.7/33.9 A, 38.6/31.5 B). Load outside the game 15.5-17.5% of the machine in all runs.
+
+**Car list** (one pair, 40 s, same car, nothing compiled): 37.4 -> 39.3 FPS (+5.1%), 160.6 -> 147.9 CPU ms/frame (-7.9%), walk 8.67 -> 7.34 ms,
+late 100% in both, median 26.4 -> 25.1 ms. Lanes are still at 80% of a core: the list is held by its SPU pass.
+
+**Limits.** 2.11 picks a new set of opponents each boot, so runs compare different fields, and new cars compile shaders in the race: the
+measured runs wrote 54, 32, 36 and 31 new shaders (four unmeasured warm-up runs, B A B A, went 563, 392, 209, 57). The four warm-up runs
+gave the same direction (30.8 and 31.8 FPS control, 35.1 and 34.1 candidate, over 46 s) but are not counted. Two pairs, one heavy route, one machine, no
+low-core sweep, no Eiger, no long race, no packaged build. Not a comparison with the 0.3.4 package or the 01.04 engine.
+
+Reproduce, in a 2.11 checkout: `pgo.py gen --jobs 2`, `--game-env F play --routes hsr,rome,monza,carlist`, `merge`, `use --jobs 2`.
+
 ## Open
 
 - **Release cadence**: re-profile for every release. Code changes since the
