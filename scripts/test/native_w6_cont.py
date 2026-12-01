@@ -7,7 +7,7 @@ the list read of entry k).
     python scripts/test/native_w6_cont.py scratch/pv/w6_fixtures_trk/w6_job_05.bin
 
 The native prefix runs its own entries and writes the state itself (gt5p_native_w6_pass_handoff); the lifted suffix is
-the generated code, unmodified except for observers at 0x157E0 and 0x11F40 in a temporary copy. The lifted prefix is never run in
+the generated code, unmodified except for observers at 0x157E0, 0x15334 and 0x11F40 in a temporary copy. The lifted prefix is never run in
 the bridge, and no lifted checkpoint is copied into it: checkpoints are only compared with.
 
 The resume goes through a trampoline to 0x157E0 from the pass's own call site (0x42F8), so the drain loop of that call
@@ -34,7 +34,7 @@ GLUE_EXTRA = r'''
 uint8_t g_entry_gpr[2048], g_resume_gpr[2048];
 int g_watch = -1, g_visits, g_resumed, g_visits_at_resume, g_cut;
 uint32_t g_resume_pc = 0x157E0u;
-int g_mid_watch = -1, g_mid_visits;
+int g_mid_watch = -1, g_mid_visits, g_index_watch = -1, g_index_visits;
 uint8_t g_seen_ls[262144], g_seen_gpr[2048];
 uint32_t g_seen_latch;
 static void observe(spu_context* ctx) {
@@ -50,9 +50,14 @@ void w6_mid_hook(spu_context* ctx) {
     else if (g_mid_visits == g_mid_watch) observe(ctx);
     g_mid_visits++;
 }
+void w6_index_hook(spu_context* ctx) {
+    if (g_resumed == 1) { g_resumed = 2; observe(ctx); if (g_cut) { memcpy(s_r->end_ls, ctx->ls, 1); longjmp(s_out, 3); } }
+    else if (g_index_visits == g_index_watch) observe(ctx);
+    g_index_visits++;
+}
 static int resume(spu_context* ctx) {
     memcpy(ctx->gpr, g_resume_gpr, 2048);
-    g_visits_at_resume = g_visits + g_mid_visits;
+    g_visits_at_resume = g_visits + g_mid_visits + g_index_visits;
     g_resumed = 1;
     ctx->pc = g_resume_pc;
     g_spu_trampoline_fn = lookup_fn(ctx->pc);
@@ -66,25 +71,35 @@ extern "C" {
 extern uint8_t g_entry_gpr[2048], g_resume_gpr[2048], g_seen_ls[262144], g_seen_gpr[2048];
 extern int g_watch, g_visits, g_resumed, g_visits_at_resume, g_cut;
 extern uint32_t g_seen_latch, g_resume_pc;
-extern int g_mid_watch, g_mid_visits;
+extern int g_mid_watch, g_mid_visits, g_index_watch, g_index_visits;
+extern int g_w6_semantic, g_w6_running, g_w6_lookahead, g_w6_reread_index; /* in the test's copy of the native source */
 }
 
-/* Writers scheduled by the reads of one submesh record: applied right after its nth read by the pass. The native pass
- * reads it `skip` times more, at recognition, which are not the operation's reads. */
+/* Reads are told apart by what they are for, in both arms:
+ *   lifted      every get the lifted code issues (all semantic)
+ *   semantic    the native pass's own reads at the body's points (Mfc::read, marked in the test's copy of the source)
+ *   observation the native pass's other reads: recognition, and records read only to classify a changed one
+ * Writers are placed right after the nth semantic read of a word. `raw_align` counts observations after recognition too,
+ * as the retired schedule did (negative control). */
+enum ReadKind { kLifted, kSemantic, kRecognition, kObservation };
 struct ReadSchedule {
-    uint32_t ea = 0, skip = 0, n = 0;
-    struct W { uint32_t after, ea, value; };
+    struct W { uint32_t ea, after, at, value; }; /* after the nth semantic read of word `ea`: value to `at` */
     std::vector<W> writes;
-    Run* run = nullptr;
-    void reset(bool native) { n = 0; left = native ? skip : 0; }
-    uint32_t left = 0;
+    std::unordered_map<uint32_t, uint32_t> n;
+    bool raw_align = false;
+    bool trace = false;
+    uint32_t trace_ea = 0;
+    void reset(bool) { n.clear(); }
 };
 static ReadSchedule s_reads;
 /* ---- one bridged run ---- */
 struct Change { uint32_t a; std::vector<uint8_t> b; };
 struct Bridge {
     uint32_t stop = 0xFFFFFFFFu;
-    bool look_ahead = false;
+    bool look_ahead = false;                           /* historical negative control, only in the test's copy */
+    bool index_again = false;                          /* historical: a changed index is handed over to be read again */
+    uint32_t index = 0xFFFFFFFFu;                      /* forced hand-off after this entry's index read */
+    uint32_t pc = 0;                                   /* planted: another resume entry */
     uint32_t visit = 0xFFFFFFFFu;                      /* forced hand-off at this submesh operation */
     bool mid = false;                                  /* hand off at an unsupported submesh record or a changed index */
     uint32_t poison_in = 0, poison_out = 0;            /* seeds: irrelevant state at the pass's entry, at the resume */
@@ -144,7 +159,8 @@ static void poison_resume(uint8_t* ls, W6Handoff& ho) {
     auto junk = [&](int g, int from) { for (int i = from; i < 4; ++i) ho.gpr[g][i] = mix() * 2654435761u; };
     for (int g = 0; g < 128; ++g) {
         if (g == 1 || g == 126 || (g >= 104 && g != 126)) continue;       /* the stack pointer and callee-saved ones */
-        if ((g >= 2 && g <= 85) || g == 0 || g == 96 || g == 98 || g == 100) junk(g, 0);
+        if (g == 98 && ho.pc == W6Handoff::kIndexPc) junk(g, 1); /* the index: the preferred word */
+        else if ((g >= 2 && g <= 85) || g == 0 || g == 96 || g == 98 || g == 100) junk(g, 0);
         else if (g >= 86 && g <= 103 && g != 99) junk(g, 1);              /* only the preferred word is used */
     }
     for (const auto& s : kDead) for (uint32_t a = s.lo; a < s.hi; ++a) ls[a] = (uint8_t)mix();
@@ -163,13 +179,15 @@ static void poison_mid(uint8_t* ls, W6Handoff& ho) {
 }
 
 static W6Status bridge_pass(uint8_t* ls, W6PassEntry& en, W6GuestMem& mem, W6EffectSink& sink, W6CompileStats* st) {
-    if (s_br.stop == 0xFFFFFFFFu && !s_br.look_ahead && s_br.visit == 0xFFFFFFFFu && !s_br.mid) { s_ho.taken = false; return gt5p_native_w6_pass(ls, en, mem, sink, st); }
+    g_w6_lookahead = s_br.look_ahead;
+    g_w6_reread_index = s_br.index_again;
+    if (s_br.index == 0xFFFFFFFFu && s_br.stop == 0xFFFFFFFFu && !s_br.look_ahead && s_br.visit == 0xFFFFFFFFu && !s_br.mid) { s_ho.taken = false; return gt5p_native_w6_pass(ls, en, mem, sink, st); }
     static uint8_t at_entry[262144];
     std::memcpy(at_entry, ls, sizeof at_entry);
     if (s_br.poison_in) poison_entry(ls);
     s_ho = W6Handoff{};
     s_ho.stop_at = s_br.stop;
-    s_ho.look_ahead = s_br.look_ahead;
+    s_ho.stop_index = s_br.index;
     s_ho.stop_visit = s_br.visit;
     s_ho.mid_entry = s_br.mid;
     std::memcpy(s_ho.gpr, g_entry_gpr, 2048);
@@ -191,16 +209,18 @@ static W6Status bridge_pass(uint8_t* ls, W6PassEntry& en, W6GuestMem& mem, W6Eff
     for (const auto& r : s_br.regs) std::memcpy(s_ho.gpr[r.first], r.second.data(), 16);
     en.mfc_tag ^= (uint32_t)s_br.latch_xor;
     std::memcpy(g_resume_gpr, s_ho.gpr, 2048);
-    g_resume_pc = s_ho.pc;
+    g_resume_pc = s_br.pc ? s_br.pc : s_ho.pc;
     return rc;
 }
 
 static int cont_check(const Job& j, const Bridge& br, std::string& why, Run* ref_in = nullptr) {
     static Run own, nat;
     Run& ref = ref_in ? *ref_in : own;
-    g_resumed = 0; g_cut = 0; g_watch = -1; g_mid_watch = -1; g_visits = 0; g_mid_visits = 0;
+    g_resumed = 0; g_cut = 0; g_watch = -1; g_mid_watch = -1; g_index_watch = -1; g_visits = 0; g_mid_visits = 0; g_index_visits = 0;
+    if (s_reads.trace) std::printf("    all-lifted run\n");
     if (!ref_in) { s_reads.reset(false); execute(j, false, ref); }
-    g_resumed = 0; g_visits = 0; g_mid_visits = 0;
+    g_resumed = 0; g_visits = 0; g_mid_visits = 0; g_index_visits = 0;
+    if (s_reads.trace) std::printf("    bridged run\n");
     s_reads.reset(true);
     s_br = br;
     s_ho.taken = false;
@@ -218,12 +238,28 @@ static int cont_check(const Job& j, const Bridge& br, std::string& why, Run* ref
     return same_events(ref, nat, (size_t)-1, why) && same_handoff(ref, nat, why) && same_matrix_state(ref, nat, why) ? kExact : kWrong;
 }
 
-static void note_read(Run* r, uint32_t ea, uint32_t size) {
-    if (!s_reads.ea || ea != s_reads.ea || size != 48) return;
-    if (s_reads.left) { --s_reads.left; return; }
-    ++s_reads.n;
+static void note_read(Run* r, uint32_t ea, uint32_t size, int kind, const void* data) {
+    for (size_t k = 0; s_reads.trace && k < 1; ++k)
+        if (s_reads.trace_ea >= ea && s_reads.trace_ea < ea + size) {
+            static const char* const nm[] = {"lifted semantic", "native semantic", "native recognition", "native observation"};
+            std::printf("      %s read of %08X[%u] at effect ordinal %u%s: word %08X\n", nm[kind], ea, size, r->ordinal,
+                        g_resumed ? " (after the hand-off)" : "", be32((const uint8_t*)data + (s_reads.trace_ea - ea)));
+        }
+    if (s_reads.writes.empty() || kind == kRecognition || (kind == kObservation && !s_reads.raw_align)) return;
+    uint32_t seen[16], count = 0;
+    for (const auto& w : s_reads.writes) {
+        if (w.ea < ea || w.ea >= ea + size) continue;
+        bool first = true;
+        for (uint32_t k = 0; k < count; ++k) first &= seen[k] != w.ea;
+        if (first && count < 16) { seen[count++] = w.ea; s_reads.n[w.ea]++; }
+    }
     for (const auto& w : s_reads.writes)
-        if (w.after == s_reads.n) { uint8_t b[4]; put_be32(b, w.value); r->mem.write_region(w.ea, b, 4); }
+        if (w.ea >= ea && w.ea < ea + size && w.after == s_reads.n[w.ea]) {
+            uint8_t b[4];
+            put_be32(b, w.value);
+            r->mem.write_region(w.at, b, 4);
+            if (s_reads.trace) std::printf("      writer: after read %u of %08X, %08X = %08X\n", w.after, w.ea, w.at, w.value);
+        }
 }
 
 /* The built state against the lifted one at the same boundary: everything but kDead must be the same bytes. */
@@ -454,47 +490,13 @@ int main(int argc, char** argv) {
                     j.write_at(at, lp.list + i * 4, v);
                     Bridge b;
                     t0.n[cont_check(j, b, why)]++;
-                    b.look_ahead = true;
+                    b.mid = true;
                     note(t1, cont_check(j, b, why), "late list index", why);
                     handed += s_ho.taken;
                 }
         report("late list index, without the bridge (for comparison)", t0, 0);
         ok &= report("late list index, with the bridge", t1, 100) && t1.n[kInputChanged] == 0 && t1.n[kTerminal] == 0;
         std::printf("    %u runs handed over\n", handed);
-    }
-    {
-        /* A submesh record that becomes one the native shape does not support and the lifted code handles with the captured
-         * records: the flag halfword's primitive type (low four bits), its 16-bit index bit, and two bits that hide the submesh. */
-        static const struct { const char* name; uint32_t flip; } kinds[] = {
-            {"primitive type 5 -> 7", 0x0002u}, {"primitive type 5 -> 1", 0x0004u}, {"index size bit", 0x0400u}, {"pass mask bit, hidden", 0x0040u}, {"pass mask bit 2, hidden", 0x0800u} };
-        Job again = base; /* the drawing nodes several times: changes between two uses of one record */
-        for (uint32_t i = 0; i < 12; ++i) again.wr32(lp.list + i * 4, probe.rd32(lp.list + ((i & 1) ? draw_b : draw_a) * 4));
-        again.wr32(lp.rec + 0x50, 12);
-        for (int which = 0; which < 2; ++which) {
-            const Job& from = which ? again : base;
-            static Run plain, r;
-            execute(from, false, plain);
-            for (const auto& kind : kinds) {
-                uint32_t before[6] = {}, after[6] = {}, handed = 0, visible = 0;
-                for (uint32_t at = 2; at <= plain.ordinal; ++at)
-                    for (uint32_t s : subs) {
-                        Job j = from;
-                        j.write_at(at, s, j.rd32(s) ^ (kind.flip << 16));
-                        Bridge b;
-                        before[cont_check(j, b, why)]++;
-                        b.look_ahead = true;
-                        const int v = cont_check(j, b, why);
-                        after[v]++;
-                        if (v == kWrong) { ok = false; std::printf("    WRONG %s at %u submesh %08X: %s\n", kind.name, at, s, why.c_str()); }
-                        if (v == kExact && s_ho.taken) { ++handed; execute(j, false, r); std::string w; visible += !same_events(plain, r, (size_t)-1, w); }
-                        if (v == kRefFailed || v == kDeclined) ok = false;
-                    }
-                std::printf("    late %s, %s list: without the bridge exact %u, terminal %u; with it exact %u (%u handed over, %u of them with changed output), terminal inside an entry %u\n",
-                            kind.name, which ? "repeated" : "captured", before[kExact], before[kTerminal], after[kExact], handed, visible, after[kTerminal]);
-                ok &= after[kTerminal] < before[kTerminal] && handed != 0;
-            }
-        }
-        std::printf("    terminal inside an entry: the record changed after this entry's visibility store. The boundary cannot carry it.\n");
     }
     std::printf("=== CONTINUATION %s ===\n", ok ? "PASS" : "FAIL");
     return ok ? 0 : 1;
@@ -505,12 +507,12 @@ int main(int argc, char** argv) {
 def build(tdir: pathlib.Path, main_text: str | None = None) -> pathlib.Path:
     h = base.HARNESS_CPP
     h = swap(h, 'static int  h_rd(void* u, uint32_t ea, void* d, uint32_t n) { return ((Run*)u)->mem.read(ea, d, n); }',
-             'static void note_read(Run* r, uint32_t ea, uint32_t size);\nstatic int  h_rd(void* u, uint32_t ea, void* d, uint32_t n) { const int ok = ((Run*)u)->mem.read(ea, d, n); note_read((Run*)u, ea, n); return ok; }')
+             'extern "C" { extern int g_w6_semantic, g_w6_running; }\nstatic void note_read(Run* r, uint32_t ea, uint32_t size, int kind, const void* data);\nstatic int  h_rd(void* u, uint32_t ea, void* d, uint32_t n) { const int ok = ((Run*)u)->mem.read(ea, d, n); if (ok) note_read((Run*)u, ea, n, 0, d); return ok; }')
     h = swap(h, 'explicit Reader(SparseGuestMem& mm) : m(mm) {}', 'Run* run = nullptr;\n    explicit Reader(SparseGuestMem& mm, Run* r = nullptr) : m(mm), run(r) {}')
     h = swap(h, 'bool read(uint32_t ea, void* dst, uint32_t n) override { return m.read(ea, dst, n); }',
              'bool read(uint32_t ea, void* dst, uint32_t n) override;')
     h = swap(h, 'Reader rd(r->mem);', 'Reader rd(r->mem, r);')
-    h = swap(h, 'static int  h_rd(', 'bool Reader::read(uint32_t ea, void* dst, uint32_t n) { const bool ok = m.read(ea, dst, n); if (run) note_read(run, ea, n); return ok; }\nstatic int  h_rd(')
+    h = swap(h, 'static int  h_rd(', 'bool Reader::read(uint32_t ea, void* dst, uint32_t n) { const bool ok = m.read(ea, dst, n); if (run && ok) note_read(run, ea, n, g_w6_semantic ? 1 : g_w6_running ? 3 : 2, dst); return ok; }\nstatic int  h_rd(')
     main_text = main_text or MAIN
     h = swap(h, '#include <algorithm>', '#include <algorithm>\n#include <array>')
     h = swap(h, 'r->rc = gt5p_native_w6_pass(ls, en, rd, sink, &r->st);', 'r->rc = bridge_pass(ls, en, rd, sink, &r->st);')
@@ -522,6 +524,7 @@ def build(tdir: pathlib.Path, main_text: str | None = None) -> pathlib.Path:
     g = swap(g, 'int w6_entry_hook(spu_context* ctx) {', GLUE_EXTRA + 'int w6_entry_hook(spu_context* ctx) {\n    memcpy(g_entry_gpr, ctx->gpr, 2048);')
     g = swap(g, 'if (rc == 1) ctx->mfc_tag = tag;', 'if (rc == 1 || rc == 3) ctx->mfc_tag = tag;\n    if (rc == 3) return resume(ctx);')
     b = observed_body()
+    (tdir / 'native.cpp').write_text(instrumented_native(), encoding='utf-8')
     for name, text in (('harness.cpp', h), ('glue.c', g), ('body.c', b)):
         (tdir / name).write_text(text, encoding='utf-8')
     clang, vcvars = base.find_clang(), base.find_vs_vcvars()
@@ -529,7 +532,7 @@ def build(tdir: pathlib.Path, main_text: str | None = None) -> pathlib.Path:
     ref = '-O2 -msse4.1 -w -std=c17 -DNDEBUG -DSPU_CODEGEN_HELPERS -DSPU_LS_NO_PROBES'
     lines = ['@echo off', f'call "{vcvars}" >nul 2>&1']
     objs = []
-    for src, fl in ((base.NATIVE_W6_CPP, '-std=c++17 -O2 -msse4.1 -mfma -ffp-contract=off -Wall -Wextra'), (tdir / 'harness.cpp', '-std=c++17 -O2 -w'),
+    for src, fl in ((tdir / 'native.cpp', '-std=c++17 -O2 -msse4.1 -mfma -ffp-contract=off -Wall -Wextra'), (tdir / 'harness.cpp', '-std=c++17 -O2 -w'),
                     (tdir / 'glue.c', ref), (tdir / 'body.c', ref), (base.LIFTED_WWS, ref)):
         obj = tdir / (f'{len(objs)}.obj')
         objs.append(f'"{obj}"')
@@ -543,6 +546,36 @@ def build(tdir: pathlib.Path, main_text: str | None = None) -> pathlib.Path:
     return exe
 
 
+def instrumented_native() -> str:
+    """The native source with its reads marked, and two retired behaviours added back behind switches that only the negative
+    controls set: look-ahead at an entry's index and submesh records, and handing a changed index over to be read again."""
+    t = base.NATIVE_W6_CPP.read_text(encoding='utf-8')
+    t = 'extern "C" { int g_w6_semantic, g_w6_running, g_w6_lookahead, g_w6_reread_index; }\n' + t
+    t = swap(t, '        return mem_.read(ea, dst, n);\n', '        g_w6_semantic = 1;\n        const bool got = mem_.read(ea, dst, n);\n        g_w6_semantic = 0;\n        return got;\n')
+    t = swap(t, '        st.effects_started = true;\n        st.status = pl.list_pass', '        st.effects_started = true;\n        g_w6_running = 1;\n        st.status = pl.list_pass')
+    t = swap(t, '    if (out) *out = st;\n    return st.status;\n}\n} // namespace', '    g_w6_running = 0;\n    if (out) *out = st;\n    return st.status;\n}\n} // namespace')
+    t = swap(t, '    for (uint32_t i = 0; i < pl.list.size(); ++i) {\n        if (ho && i == ho->stop_at && state_known()) return hand_off(i, nullptr);\n', LOOK_AHEAD)
+    return swap(t, 'return hand_off(i, w); /* with the bytes', 'return hand_off(i, g_w6_reread_index ? nullptr : w); /* with the bytes')
+
+
+LOOK_AHEAD = r'''    auto unsupported_ahead = [&](uint32_t i) {
+        uint8_t w[4];
+        if (!late.raw(pl.list_ea + i * 4u, w, 4) || rd_be32(w) != pl.list[i]) return true;
+        if (pl.list[i] >= pl.nodes.size() || pl.nodes[pl.list[i]].skipped) return false;
+        for (const ListVisit& v : pl.nodes[pl.list[i]].visits) {
+            uint8_t sub[48];
+            ListDraw d;
+            bool drawn;
+            if (!late.raw(pl.mdl.submesh_table_ea + v.submesh * 48u, sub, 48)) return true;
+            if (std::memcmp(sub, v.rec, 48) != 0 && prepare_list_draw(ls, late, pl, sub, d, drawn) != W6Status::kOk) return true;
+        }
+        return false;
+    };
+    for (uint32_t i = 0; i < pl.list.size(); ++i) {
+        if (ho && (i == ho->stop_at || (g_w6_lookahead && unsupported_ahead(i))) && state_known()) return hand_off(i, nullptr);
+'''
+
+
 def observed_body() -> str:
     """The temporary copy of the lifted body: the pass's entry and return hooks, and an observer at 0x157E0. At the entry a
     hook result of 3 leaves through the trampoline the hook set (host return to the call site's drain loop)."""
@@ -550,9 +583,11 @@ def observed_body() -> str:
     b = swap(b, 'if (w6_entry_hook(ctx)) { SPU_RET(ctx); }', '{ int _h = w6_entry_hook(ctx); if (_h == 3) return; if (_h) { SPU_RET(ctx); } }')
     e = 'void gt5p_b0173BF00_spu_func_000157E0(spu_context* ctx) {\n'
     b = swap(b, e, e + '        w6_boundary_hook(ctx);\n')
+    n = 'void gt5p_b0173BF00_spu_func_00015334(spu_context* ctx) {\n'
+    b = swap(b, n, n + '        w6_index_hook(ctx);\n')
     m = 'void gt5p_b0173BF00_spu_func_00011F40(spu_context* ctx) {\n'
     b = swap(b, m, m + '        w6_mid_hook(ctx);\n')
-    return swap(b, 'int w6_entry_hook(spu_context*);', 'int w6_entry_hook(spu_context*); void w6_boundary_hook(spu_context*); void w6_mid_hook(spu_context*);')
+    return swap(b, 'int w6_entry_hook(spu_context*);', 'int w6_entry_hook(spu_context*); void w6_boundary_hook(spu_context*); void w6_mid_hook(spu_context*); void w6_index_hook(spu_context*);')
 
 
 def main() -> int:

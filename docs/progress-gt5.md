@@ -12,6 +12,12 @@ This log records measurements for the retail US disc build of Gran Turismo 5,
 separately from both GT5 Prologue targets. The working branch is `gt5`.
 Machine-specific dump and RPCS3 paths are in the ignored `AGENTS.local.md`.
 
+## Native W6: one-read list index, look-ahead retired, offline (`perf/v0.3.5-draw-prep`, 2026-12-02)
+
+A changed list index resumes the lifted pass at `0x15334`, after its one read, with the bytes read: 86 of 86 entries exact, 1,470 of 1,470 one-read schedules exact (reading it again is wrong in 697 of 980), 7,620 late
+indices exact, 148 of 148 on the real drain code. The retired look-ahead's 170 differences are traced: its extra read moved the writer, and all 170 are exact when writers count semantic reads only; it decided on bytes it did not use, so it is out of the source and kept
+only as the test's negative control. `trk_05`, offline. See the contract document.
+
 ## Native W6: continuation inside a list entry, offline (`perf/v0.3.5-draw-prep`, 2026-12-02)
 
 The native prefix can also resume the lifted pass inside an entry, at `0x11F40`, right after the one read of a submesh record whose bytes it keeps. `trk_05` only: 161 of 161

@@ -107,6 +107,7 @@ if __name__ == '__main__':
     N = run([0x157BC], 0x15160, 0x1586C)
     show('list loop', N, 0x157BC)
     show('list loop', N, 0x157E0)
+    show('list loop, index read', N, 0x15334)
     L = run([0x12CDC], 0x129E0, 0x15160)
     show('interpreter, every opcode', L, 0x12CDC)
     tab = [tab[k] for k in (0x00, 0x05, 0x09, 0x0A, 0x3B, 0x3C)]

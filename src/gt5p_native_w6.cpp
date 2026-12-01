@@ -1746,7 +1746,7 @@ struct ListMid {
 /* The lifted pass's state at 0x157E0 with r97 = entry, from the registers at 0x5158, the bytes this pass read and
  * the prefix's own caches. The values and the code that leaves each are in the contract document. Volatile registers,
  * staging buffers and stack below the list frame are left alone: all are written before they are read again. */
-void materialize_list_handoff(Ls L, const W6PassEntry& en, const Plan& pl, const ListResume& s, uint32_t entry, const ListMid* mid, W6Handoff& ho) {
+void materialize_list_handoff(Ls L, const W6PassEntry& en, const Plan& pl, const ListResume& s, uint32_t entry, const uint8_t* index, const ListMid* mid, W6Handoff& ho) {
     uint8_t* ls = L.b;
     struct R { uint32_t w[4]; };
     auto reg = [&ho](int r) { R v; std::memcpy(v.w, ho.gpr[r], 16); return v; };
@@ -1797,8 +1797,8 @@ void materialize_list_handoff(Ls L, const W6PassEntry& en, const Plan& pl, const
     word(st + 0xF0, s.tex_ea);
     if (s.drew)
         for (uint32_t a = 0x2B800; a <= 0x2B820; a += 16) put(a, splat(0xFFFFFFFFu));
-    if (L.r(0x39C14) == pl.vp.hdr_ea) bytes(0x3BE00, pl.vp.raw.data(), (uint32_t)pl.vp.raw.size());
-    if (L.r(0x39C18) == pl.fp.hdr_ea) bytes(0x3C600, pl.fp.raw, 32);
+    if (pl.vp.hdr_ea && L.r(0x39C14) == pl.vp.hdr_ea) bytes(0x3BE00, pl.vp.raw.data(), (uint32_t)pl.vp.raw.size());
+    if (pl.fp.hdr_ea && L.r(0x39C18) == pl.fp.hdr_ea) bytes(0x3C600, pl.fp.raw, 32);
 
     /* Frame of 0x5158 */
     const R sp0 = reg(1), sp1 = each(sp0, (uint32_t)-352), sp2 = each(sp1, (uint32_t)-624);
@@ -1865,6 +1865,14 @@ void materialize_list_handoff(Ls L, const W6PassEntry& en, const Plan& pl, const
     ho.taken = true;
     ho.entry = entry;
     ho.pc = W6Handoff::kResumePc;
+    if (index) {
+        /* The index is read: the body's own copies of it (DMA buffer, staged word) and r98. The other words of r98 are
+         * stack residue and no reader uses them. */
+        bytes(f2 + 0x50 + ((pl.list_ea + entry * 4u) & 15u), index, 4);
+        bytes(f2 + 0x20, index, 4);
+        set(98, splat(rd_be32(index)));
+        ho.pc = W6Handoff::kIndexPc;
+    }
     if (!mid) return;
 
     /* Inside the entry. Frame of 0x129E0 (496 bytes): the list loop's registers; r80..r85 are written there before they
@@ -1972,40 +1980,33 @@ W6Status run_list_plan(Ls L, W6PassEntry& en, Plan& pl, W6GuestMem& mem, W6Effec
     };
 
     /* The state at an entry boundary can be built only while nothing outside it was touched. */
-    const uint32_t gen = pl.fp.gen_ea + L.r(0x273C0); /* 0x43A0 */
     bool opaque_drawn = false, fp_bound = false;
-    if (ho && (pl.fp.gen_ea == 0 || (gen & 3u) || gen < en.model_ls || gen > 0x38000u - 8u)) ho = nullptr;
-    auto hand_off = [&](uint32_t i) {
-        materialize_list_handoff(L, en, pl, ListResume{cur_tex_ea, cur_vfmt_ea, have_state, sent_1ff8, fp_bound ? gen : 0u}, i, nullptr, *ho);
+    uint32_t gen = 0;
+    /* Nothing outside the state below was touched, and the bound program's generation record is in the model's own copy. */
+    auto state_known = [&] {
+        if (!ho || opaque_drawn) return false;
+        gen = fp_bound ? pl.fp.gen_ea + L.r(0x273C0) : 0u; /* 0x43A0 */
+        return !fp_bound || (pl.fp.gen_ea != 0 && (gen & 3u) == 0 && gen >= en.model_ls && gen <= 0x38000u - 8u);
+    };
+    auto hand_off = [&](uint32_t i, const uint8_t* index) {
+        materialize_list_handoff(L, en, pl, ListResume{cur_tex_ea, cur_vfmt_ea, have_state, sent_1ff8, gen}, i, index, nullptr, *ho);
         return done(W6Status::kOk);
     };
     uint32_t visit_no = 0;
     auto hand_off_inside = [&](uint32_t i, const ListNode& node, const ListVisit& v, const uint8_t* rec, uint32_t rec_ea) {
         const ListMid mid{node, v, rec, rec_ea, pl.list[i], have_spass};
-        materialize_list_handoff(L, en, pl, ListResume{cur_tex_ea, cur_vfmt_ea, have_state, sent_1ff8, fp_bound ? gen : 0u}, i, &mid, *ho);
+        materialize_list_handoff(L, en, pl, ListResume{cur_tex_ea, cur_vfmt_ea, have_state, sent_1ff8, gen}, i, nullptr, &mid, *ho);
         ho->visit = visit_no;
         return done(W6Status::kOk);
     };
-    auto unsupported_ahead = [&](uint32_t i) {
-        uint8_t w[4];
-        if (!late.raw(pl.list_ea + i * 4u, w, 4) || rd_be32(w) != pl.list[i]) return true;
-        if (pl.list[i] >= pl.nodes.size() || pl.nodes[pl.list[i]].skipped) return false;
-        for (const ListVisit& v : pl.nodes[pl.list[i]].visits) {
-            uint8_t sub[48];
-            ListDraw d;
-            bool drawn;
-            if (!late.raw(pl.mdl.submesh_table_ea + v.submesh * 48u, sub, 48)) return true;
-            if (std::memcmp(sub, v.rec, 48) != 0 && prepare_list_draw(ls, late, pl, sub, d, drawn) != W6Status::kOk) return true;
-        }
-        return false;
-    };
 
     for (uint32_t i = 0; i < pl.list.size(); ++i) {
-        if (ho && !opaque_drawn && (i == ho->stop_at || (ho->look_ahead && unsupported_ahead(i)))) return hand_off(i);
+        if (ho && i == ho->stop_at && state_known()) return hand_off(i, nullptr);
         uint8_t w[4]; /* the body reads each index as it reaches it */
         if (!mfc.read(pl.list_ea + i * 4u, w, 4, kAsset)) return done(W6Status::kErrorEffectSinkFailed);
+        if (ho && i == ho->stop_index && state_known()) return hand_off(i, w);
         if (rd_be32(w) != pl.list[i]) {
-            if (ho && (ho->look_ahead || ho->mid_entry) && !opaque_drawn) return hand_off(i); /* nothing of this entry has begun */
+            if (ho && ho->mid_entry && state_known()) return hand_off(i, w); /* with the bytes just read: they are not read again */
             return done(W6Status::kErrorInputChanged);
         }
         if (pl.list[i] >= pl.nodes.size()) continue;
@@ -2039,7 +2040,7 @@ W6Status run_list_plan(Ls L, W6PassEntry& en, Plan& pl, W6GuestMem& mem, W6Effec
             uint8_t sub[48];
             const uint32_t sub_ea = pl.mdl.submesh_table_ea + v.submesh * 48u;
             if (!mfc.read(sub_ea, sub, 48, kAsset)) return done(W6Status::kErrorEffectSinkFailed);
-            const bool inside_ok = ho && !opaque_drawn && (sub_ea & 15u) == 0;
+            const bool inside_ok = ho && (sub_ea & 15u) == 0 && state_known();
             if (inside_ok && visit_no == ho->stop_visit) return hand_off_inside(i, node, v, sub, sub_ea);
             ListDraw fresh;
             bool drawn = v.drawn;
@@ -2139,7 +2140,7 @@ W6Status run_list_plan(Ls L, W6PassEntry& en, Plan& pl, W6GuestMem& mem, W6Effec
         }
         if (node.tail_read) mfc.touch(kAsset);
     }
-    if (ho && !opaque_drawn && ho->stop_at == pl.list.size()) return hand_off(ho->stop_at);
+    if (ho && ho->stop_at == pl.list.size() && state_known()) return hand_off(ho->stop_at, nullptr);
     for (uint32_t k = 0; k < 16; ++k) rsx.cmd1(0x1740u + k * 4u, 2u);
     return done(rsx.failed() ? W6Status::kErrorAllocatorFailed : W6Status::kOk);
 }

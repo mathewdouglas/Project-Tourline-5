@@ -99,21 +99,24 @@ struct W6CompileStats {
 };
 
 /* Continuation study (offline, node-list pass only; docs: Milestone 4, continuation). The native prefix stops and leaves the
- * lifted pass's own state for one of two registered entries:
- *   0x157E0  between list entries: every effect of entry n-1 done, no read of entry n begun
+ * lifted pass's own state for one of three registered entries:
+ *   0x157E0  between list entries: every effect of entry n-1 done, no read of entry n begun (forced cuts only: a
+ *            demonstrator of the state, never chosen by looking at what the entry will read)
+ *   0x15334  the list index of entry n has been read (its only read, kept in r98), nothing else of the entry was done
  *   0x11F40  inside an entry: one submesh record has been read (its only read, kept in local store), nothing of that
  *            submesh operation was done, everything before it was */
 struct W6Handoff {
     static constexpr uint32_t kResumePc = 0x157E0u; /* registered */
+    static constexpr uint32_t kIndexPc = 0x15334u;  /* registered */
     static constexpr uint32_t kMidPc = 0x11F40u;    /* registered */
     static constexpr uint32_t kReturnPc = 0x549Cu;  /* registered; the lifted return address 0x5450 is a branch to it and is not */
     uint32_t stop_at = 0xFFFFFFFFu; /* hand off before this list entry (the count: after the last) */
-    bool     look_ahead = false;    /* hand off before an entry whose index or submesh records are no longer supported */
+    uint32_t stop_index = 0xFFFFFFFFu; /* hand off after reading this list entry's index */
     uint32_t stop_visit = 0xFFFFFFFFu; /* hand off inside an entry, at this submesh operation (counted over the pass) */
     bool     mid_entry = false;     /* hand off at a submesh operation whose record is no longer supported, and at a changed index */
     uint32_t gpr[128][4]{};         /* in: at 0x5158; out, when taken: at kResumePc (preferred word first) */
     bool     taken = false;
-    uint32_t pc = 0;                /* kResumePc or kMidPc */
+    uint32_t pc = 0;                /* kResumePc, kIndexPc or kMidPc */
     uint32_t entry = 0, visit = 0;
     uint32_t ls_bytes = 0;          /* local store written to build the state */
 };

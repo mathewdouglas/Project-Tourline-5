@@ -144,6 +144,84 @@ The saved `--w4-decomp` implementation chooses the latest preceding positive rea
 
 ---
 
+## Milestone 4, one-read list index and look-ahead retired, offline (2026-12-02)
+
+**Result: a changed list index is handed over after its one read, with the bytes that were read; look-ahead is out of the native source.** Offline, `trk_05` only, no live use, no FPS claim.
+The three hand-offs are now: `0x157E0` (forced cuts only, a demonstrator of the state), `0x15334` (index read) and `0x11F40` (submesh record read). The last two are chosen only by what a semantic read returned.
+
+### Look-ahead, traced
+
+The retired path read an entry's index and submesh records once more before starting the entry, decided from those bytes, and let the lifted code read them again. It exists now only in the test's copy of the source.
+Reads in the trace: *semantic* (the lifted code's gets, the native pass's own at the body's points) and *observation* (recognition, classification, look-ahead). One record, 48 bytes at `46F99600`, flag bit 2; the writer makes it bad after read 2 and good after read 3.
+
+| Effect ordinal | All lifted | Retired path, writer counting every read after recognition |
+|---|---|---|
+| 2 | | recognition read: good; **look-ahead read 1**: good |
+| 4 | semantic read 1: good | semantic read 2: good, **writer fires: bad** |
+| 7 | | **look-ahead read 3: bad**, hand-off decided; **writer fires: good** |
+| 9 | semantic read 2: good, writer fires: bad | lifted semantic read: **good** |
+| 14 | semantic read 3: **bad**, used by the draw; writer fires: good | lifted semantic read: **good**, used by the draw |
+
+Both things happened in this run. The **trigger moved** (the writer fired at ordinal 4, not 9), and because of it the **consumed version changed** (the lifted job draws the third use from the bad record, the bridged one
+never does: first difference in event 16, the command bytes). It also shows the defect of the design: the bytes that decided (ordinal 7) are not the bytes used (ordinal 9).
+Counting the writer on semantic reads only, the same run hands over at ordinal 12 on a bad observation, the lifted code reads the same bad bytes at 14, and the job is exact.
+
+All 690 one-read runs, each run both ways, not inferred: counted on every read 175 exact, 345 terminal, 170 wrong; counted on semantic reads 690 exact. All 170 are exact in the second, so the moved trigger accounts for each of them.
+That does not make the path right: an observation that is not the use cannot preserve an operation's version, so it was removed. The candidate gives 690 exact under the every-read schedule too, because its only
+extra reads of the record are recognition's, before the operation.
+
+### The index: entry, read, state
+
+| Lead | Verdict |
+|---|---|
+| `0x152E4` | inside `0x152E0`, not registered |
+| `0x15300` | registered; end of the read loop, before the staged word is loaded |
+| **`0x15334`** | **used.** Registered; both index sizes meet here, r98 is loaded, nothing of the entry has been done |
+
+The lifted read is one 4-byte get (`0x15300`, `0x152E0`, tag 8) into `3F530 + (EA & 15)`, copied into the word at `3F500` and loaded into r98 (`0x15330`). The native read is the same get at the same point, once. Recognition reads
+the whole list before the operation, as an observation. On a difference the native pass stops and builds the `0x157E0` state for entry k with:
+
+| State | Value |
+|---|---|
+| r98 | the index in the preferred word. The other words are stack residue; r4 = r98 at `0x15794`, and `0x129E0` uses the preferred word only |
+| `3F500`, `3F530 + (EA & 15)` | the four bytes read; no reader left after `0x15330` (compared anyway) |
+| r94, r97 | not advanced: `0x157BC` advances them after this entry. r100 is loaded at `0x15340` from the record |
+| tag channel | 8, from the read |
+| r80..r85 | dead (`scripts/diag/w6_live.py`: live at `0x15334` are r86..r99 and r101..r127, callee-saved) |
+| return chain | `0x549C` as before; the node call `0x15794` is a real call from here, so `0x157A8` is its own host return |
+
+An out-of-range index is not special: `0x129E0` compares it and returns 0. 6,013 to 6,209 bytes of local store, 128 registers; time not measured.
+
+**Also corrected:** a pass whose recognition binds no program was refused a hand-off (ten combined runs stopped on it). The generation record is now required only once a program was bound.
+
+### Whole operations
+
+`scripts/test/native_w6_index.py`, comparison as before.
+
+| Test | Exact | Wrong | Not parity |
+|---|---|---|---|
+| hand-off after each index read: captured list (74), drawing nodes repeated (12) | 86 | 0 | |
+| state against the lifted checkpoint | 86 of 86 | 0 | the return-address word differs by design |
+| irrelevant state poisoned | 1,032 | 0 | |
+| list order, repeats, out of range | 600 | 0 | |
+| index counts and allocator room | 600 | 0 | |
+| matrix, binding, group state | 300 | 0 | 100 reference failed |
+| written node programs | 300 | 0 | |
+| late index before each effect: every entry, six values (two drawing nodes, two others, two out of range); captured, repeated list | 5,280 and 2,340 | 0 | 665 and 900 handed over; without a bridge 1,565 stop |
+| late indices and the five submesh kinds together, written programs, no look-ahead | 1,500 | 0 | |
+| nothing drawn at recognition, a late first draw | 400 | 0 | |
+| **index visible to one semantic read**: kept, restored, changed again; every entry but the first, both lists | 1,470 (all handed over) | 0 | |
+| real `spu_drain`/`spu_channels`/`spu_coherency`, each entry, alone and with a peer | 148 | 0 | |
+
+Negative controls. Re-reading the kept index at `0x157E0` (the retired behaviour) on the restored and changed-again runs: **697 of 980 wrong**; in the others both versions have the same effects. Planted faults 15 of 15 (wrong kept
+index, cursor and count on and behind, a second visibility pair, the previous entry again, lost registers, return address, stale stream and cache); the streams flag has no effect while every stream pointer is 0 and is held by the byte comparison.
+The earlier read schedules of the submesh records are now aligned on semantic reads too, with no skip count.
+
+### What this does not cover
+
+Writers are placed by effects and by semantic reads; two reads with nothing between them, and real concurrency, are not distinguished. Recognition still reads the other model records once. Unchanged and open: interrupts and list stalls, program changes, the other
+read-once classes, unknown commits, readability, opaque prefixes (refused), live use.
+
 ## Milestone 4, continuation inside an entry, offline (2026-12-02)
 
 **Result: go, offline, on `trk_05`.** The native prefix can also stop inside a list entry, at the registered entry `0x11F40`, and the unmodified lifted code
@@ -235,7 +313,7 @@ format, texture, state: a change in them is not looked at, before or after the h
 
 ### Ranked live contracts that remain
 
-1. Resolve or retire automatic look-ahead recovery, trace its differing read schedules, and preserve a single list-index observation across handoff.
+1. Look-ahead retired and traced, list index handed over on one read: done, see the section above.
 2. Interrupts and list stalls at the demonstrated boundaries and their resume hops. Then the other read-once classes by measured differences, with a continuation established at each class's own read.
 3. Sink and allocator errors with unknown commit. 4. Readability at each read's time. 5. Real concurrency.
 
@@ -322,6 +400,8 @@ Leaving a built quadword at its entry value breaks 25 of 352 (entry 0), 124 of 4
 proof; completeness rests on the byte comparison and the disassembly. The entry-74 comparison includes bytes nothing on this fixture reads.
 
 ### Late values
+
+**Superseded:** "with" below is the retired look-ahead; see the one-read sections above.
 
 Two classes, changed before every effect. "Without" is the current native pass, "with" looks at an entry's index and submesh records before
 starting it and hands over if it cannot take them.

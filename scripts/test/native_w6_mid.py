@@ -289,7 +289,7 @@ int main(int argc, char** argv) {
         s_reads.reset(false);
         execute(from, false, plain);
         for (const auto& kind : kinds) {
-            uint32_t before[6] = {}, between[6] = {}, after[6] = {}, handed = 0, visible = 0, was = 0;
+            uint32_t before[6] = {}, after[6] = {}, handed = 0, visible = 0, was = 0;
             for (uint32_t at = 2; at <= plain.ordinal; ++at)
                 for (uint32_t s : subs) {
                     Job j = from;
@@ -297,18 +297,15 @@ int main(int argc, char** argv) {
                     Bridge b;
                     const int v0 = cont_check(j, b, why);
                     before[v0]++;
-                    b.look_ahead = true;
-                    const int v1 = cont_check(j, b, why);
-                    between[v1]++;
-                    b.look_ahead = false; b.mid = true;
+                    b.mid = true;
                     const int v = cont_check(j, b, why);
                     after[v]++;
                     if (v != kExact) { ok = false; std::printf("    %s at %u submesh %08X: verdict %d %s\n", kind.name, at, s, v, why.c_str()); }
-                    was += v1 == kTerminal && v == kExact && s_ho.taken && s_ho.pc == W6Handoff::kMidPc;
+                    was += v0 == kTerminal && v == kExact && s_ho.taken && s_ho.pc == W6Handoff::kMidPc;
                     if (v == kExact && s_ho.taken) { ++handed; s_reads.reset(false); execute(j, false, r); std::string w; visible += !same_events(plain, r, (size_t)-1, w); }
                 }
-            std::printf("    late %s, %s list: terminal %u without, %u between entries, %u inside; exact %u (%u handed over inside, %u of them with changed output, %u terminal before)\n",
-                        kind.name, which ? "repeated" : "captured", before[kTerminal], between[kTerminal], after[kTerminal], after[kExact], handed, visible, was);
+            std::printf("    late %s, %s list: terminal %u without, %u inside; exact %u (%u handed over inside, %u of them with changed output, %u terminal before)\n",
+                        kind.name, which ? "repeated" : "captured", before[kTerminal], after[kTerminal], after[kExact], handed, visible, was);
             ok &= after[kTerminal] == 0 && was != 0;
         }
     }
@@ -332,7 +329,7 @@ int main(int argc, char** argv) {
     }
     {
         /* Writers placed by reads, not effects: right after the nth read of a record, or visible to exactly one read. */
-        Tally t, u;
+        Tally t;
         uint32_t handed = 0, fault = 0, fault_n = 0;
         for (const auto& kind : kinds)
             for (uint32_t s : subs)
@@ -341,30 +338,18 @@ int main(int argc, char** argv) {
                         Job j = again;
                         const uint32_t good = j.rd32(s), bad = good ^ (kind.flip << 16);
                         s_reads = ReadSchedule{};
-                        s_reads.ea = s;
-                        if (shape == 0) s_reads.writes = {{nth, s, bad}};                     /* from the next read on */
-                        if (shape == 1) s_reads.writes = {{nth, s, bad}, {nth + 1, s, good}}; /* for one read */
-                        if (shape == 2) s_reads.writes = {{nth, s, bad}, {nth + 1, s, good ^ ((kind.flip == 2u ? 4u : 2u) << 16)}}; /* then another unsupported value */
-                        /* recognition's own reads of this record */
-                        s_reads.left = 0; s_reads.n = 1000;
-                        {
-                            static Run rr;
-                            rr.mem = j.mem;
-                            Reader rd(rr.mem, &rr);
-                            const uint32_t n0 = s_reads.n;
-                            gt5p_native_w6_recognize(ref.entry_ls.data(), ref.entry, rd, nullptr);
-                            s_reads.skip = s_reads.n - n0;
-                        }
+                        if (shape == 0) s_reads.writes = {{s, nth, s, bad}};                     /* from the next read on */
+                        if (shape == 1) s_reads.writes = {{s, nth, s, bad}, {s, nth + 1, s, good}}; /* for one read */
+                        if (shape == 2) s_reads.writes = {{s, nth, s, bad}, {s, nth + 1, s, good ^ ((kind.flip == 2u ? 4u : 2u) << 16)}}; /* then another unsupported value */
                         Bridge b; b.mid = true;
                         const int v = cont_check(j, b, why);
                         note(t, v, "read schedule", why);
                         handed += s_ho.taken;
                         if (shape && s_ho.taken && s_ho.pc == W6Handoff::kMidPc) { b.reread = s; ++fault_n; fault += cont_check(j, b, why) != kExact; }
-                        if (shape == 1) { Bridge c; c.look_ahead = true; u.n[cont_check(j, c, why)]++; }
                     }
         s_reads = ReadSchedule{};
         ok &= report("records changed right after a read, or for one read only", t, 1500) && t.n[kTerminal] == 0;
-        std::printf("    %u handed over; the boundary between entries on the one-read shape: exact %u, terminal %u, wrong %u\n", handed, u.n[kExact], u.n[kTerminal], u.n[kWrong]);
+        std::printf("    %u handed over\n", handed);
         std::printf("[%s] planted: the kept record is read again at the resume: %u of %u rejected\n", fault ? "PASS" : "FAIL", fault, fault_n);
         ok &= fault != 0;
     }
