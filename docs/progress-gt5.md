@@ -12,6 +12,23 @@ This log records measurements for the retail US disc build of Gran Turismo 5,
 separately from both GT5 Prologue targets. The working branch is `gt5`.
 Machine-specific dump and RPCS3 paths are in the ignored `AGENTS.local.md`.
 
+## Saved Monza replay route (`perf/v0.3.5-draw-prep`, 2026-12-02)
+
+Added `gt5boot.ps1 -Route replay -ReplayFixture <private.json>`: restore a
+hash-pinned save/replay into a marked isolated root, boot GT Mode -> Replay
+Theater, verify the selected file before Play, and send Select once for bumper
+view. No throttle. Samples use the measured 01.04 replay HUD clock (`421850BC`),
+with frame/CPU endpoints and clock ratio retained. No runtime, build or native
+activation change. Native W6 remains parked.
+
+Two fresh boots on the published 0.3.4 EXE selected the same Monza SLS AMG
+recording and sampled clock 2.000-32.016 / 2.000-32.000 s; bumper view verified.
+Twelve synthetic fixture/route checks pass; the player's original eight files
+are hash-unchanged. Playback was below real time (0.572x / 0.609x), including
+the repeat; cause unknown. These functional/cache-warming runs establish no
+performance gain and do not replace live-race controls. See
+[replay-benchmark.md](replay-benchmark.md) for usage, evidence and limitations.
+
 ## Native W6 parked after payoff review (`perf/v0.3.5-draw-prep`, 2026-12-02)
 
 Coordinator review: preserve the offline native code, tests and fixtures; stop input-class expansion and live activation. No game-level performance gain is demonstrated. Current coverage is partly inferred, current whole-operation cost is unmeasured, and the remaining contracts are substantial. The concurrency experiment cannot calibrate an FPS prediction, and body-wall coverage is not job-count coverage. Reopening requires an acceptance/cost measurement before more implementation. See "Native W6: what it is worth" in `docs/v035-scene-producer-contract.md`.
