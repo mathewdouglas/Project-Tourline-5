@@ -27,6 +27,7 @@ struct Gt5pSettings {
     bool ultrawide = false;     /* 21:9 picture (GT5P_ULTRAWIDE, docs/plan-ultrawide.md) */
     bool borderless = false;    /* a borderless window over the monitor (RSX_WINDOW_MODE) */
     bool vsync        = true;   /* wait for the monitor's vblank when presenting */
+    bool vrr          = false;  /* allow tearing, for a variable refresh monitor (RSX_VRR) */
     bool shader_cache = true;   /* keep compiled shaders in shadercache/ between runs */
     bool shader_dxc = true;     /* guest SM 6.0 (default since 0.1.0); "fxc" selects SM 5.0 */
     bool shader_indicator = true;   /* "Compiling shaders" over the game while a draw waits on a shader */

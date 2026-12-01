@@ -1,5 +1,6 @@
 /* The real rsx_vrr.h on fake COM objects (vrr_policy.py). gen_backend.inc is cut from rsx_d3d12_backend.c by the
- * driver: the first-Present interval expression and fg_present_extra, so the baseline is the shipped sequence. */
+ * driver: swap_present, both Present sites and fg_present_extra as they are built. The baseline below is the sequence
+ * shipped before RSX_VRR (runtime 31ea37e5), written out; the first version of this test ran that source itself. */
 #define COBJMACROS
 #define CINTERFACE
 #include <windows.h>
@@ -58,27 +59,35 @@ static RsxVrr make(int on)
 }
 
 /* ---- the shipped frame, taken from the backend source ---- */
-static RsxVrr* g_vrr;          /* NULL: baseline, the shipped Present(sync, 0) */
+static RsxVrr s_vrr;
+static volatile LONG s_vrr_fg_idle;
+static struct { IDXGISwapChain3* swap_chain; unsigned long long frame_count; } s_d3d = { &g_sc, 0 };
 static struct { void* out[3]; void* real_copy; float last_dt_ms; } s_fg;
 static int s_device_lost, s_psync;
 volatile double g_rsx_gpu_ms_last;
-static void fg_present_resource(void* src, UINT sync)
+enum { FAIL_TEST_PRESENT = 2, FAIL_TEST_TEARING = 4 };
+static int g_test_tearing, g_test_asked;      /* RSX_FAIL_TEST=tearing is armed; fires once */
+static int fail_test_due(int op) { if (op != FAIL_TEST_TEARING) return 0; g_test_asked++; if (!g_test_tearing) return 0; g_test_tearing = 0; return 1; }
+static void fg_present_resource(void* src, UINT sync_interval, int fg_gen);
+#include "gen_backend.inc"     /* swap_present, rsx_d3d12_vrr_status, fg_present_extra, first_present, resource_present */
+static void fg_present_resource(void* src, UINT sync_interval, int fg_gen) { (void)src; resource_present(sync_interval, fg_gen); }
+static HRESULT frame(int fg_gen)
 {
-    (void)src;
-    if (g_vrr) rsx_vrr_present(g_vrr, &g_sc, sync, 1, NULL);
-    else g_sc.lpVtbl->Present(&g_sc, sync, 0);
-}
-#include "gen_backend.inc"     /* shipped_first_sync(), fg_present_extra() */
-static void frame(int fg_gen)
-{
-    const UINT s = shipped_first_sync(fg_gen);
-    if (g_vrr) rsx_vrr_present(g_vrr, &g_sc, s, fg_gen, NULL);
-    else g_sc.lpVtbl->Present(&g_sc, s, 0);
+    const HRESULT hr = first_present(fg_gen);
     if (fg_gen > 0) fg_present_extra(fg_gen, (UINT)s_psync);
+    return hr;
 }
+/* v: run the integrated code with this state; NULL: the sequence shipped before RSX_VRR. */
 static int run(RsxVrr* v, int gen, Call* out)
 {
-    g_vrr = v; g_n = 0; frame(gen); memcpy(out, g_calls, sizeof(Call) * g_n); return g_n;
+    g_n = 0;
+    if (v) { s_vrr = *v; frame(gen); *v = s_vrr; }
+    else {
+        g_sc.lpVtbl->Present(&g_sc, gen > 0 ? 0u : (UINT)s_psync, 0);
+        for (int k = 1; k < gen; k++) g_sc.lpVtbl->Present(&g_sc, 0, 0);
+        if (gen > 0) g_sc.lpVtbl->Present(&g_sc, (UINT)s_psync, 0);
+    }
+    memcpy(out, g_calls, sizeof(Call) * g_n); return g_n;
 }
 
 static void t_parity(void)
@@ -92,7 +101,7 @@ static void t_parity(void)
         if (mode == 3) g_full = TRUE;                 /* 3 exclusive */
         if (mode == 4) g_full_hr = E_FAIL;            /* 4 state unknown */
         if (mode == 5) v.flagged = 0;                 /* 5 supported, chain not flagged; 6 = on */
-        s_psync = psync;
+        s_psync = psync; g_test_asked = 0;
         na = run(NULL, gen, a); nb = run(&v, gen, b);
         CHECK(na == nb && na == (gen ? gen + 1 : 1));
         if (mode == 6 && gen == 0) {
@@ -102,7 +111,8 @@ static void t_parity(void)
             for (int i = 0; i < nb; i++) CHECK(b[i].flags == 0);
         }
         for (int i = 0; i < nb; i++) CHECK(!(b[i].flags & DXGI_PRESENT_ALLOW_TEARING) || (b[i].sync == 0 && v.flagged));
-        if (mode == 0) CHECK(g_full_asked == 0 && g_qi_n == 0 && g_create_flags[0] == 0);
+        if (mode == 0) CHECK(g_full_asked == 0 && g_qi_n == 0 && g_create_flags[0] == 0 && g_test_asked == 0);
+        CHECK(rsx_d3d12_vrr_status() == (mode == 0 ? 0 : mode == 1 ? 1 : mode == 5 ? 2 : mode == 2 ? 5 : gen ? 4 : 3));
     }
 }
 static void t_query(void)
@@ -191,12 +201,37 @@ static void t_present(void)
     }
 }
 
+static void t_integrated(void)
+{
+    Call c[8];
+    for (int psync = 0; psync <= 1; psync++) {
+        RsxVrr v = make(1); s_psync = psync; g_test_tearing = 1;          /* injected refusal: generated frames first do not use it up */
+        CHECK(run(&v, 2, c) == 3 && g_test_tearing && !v.latched_off);
+        CHECK(run(&v, 0, c) == 1 && c[0].sync == (UINT)psync && c[0].flags == 0 && v.latched_off && !g_test_tearing && !v.test_refuse);
+        CHECK(rsx_d3d12_vrr_status() == 5);
+        g_test_asked = 0; CHECK(run(&v, 0, c) == 1 && c[0].flags == 0 && g_test_asked == 0);   /* latched: not asked again */
+        v = make(1); g_present_hr[0] = DXGI_ERROR_DEVICE_HUNG; s_vrr = v; g_n = 0;
+        CHECK(frame(0) == DXGI_ERROR_DEVICE_HUNG && g_n == 1 && !s_vrr.latched_off);
+        v = make(1); g_present_hr[0] = DXGI_ERROR_INVALID_CALL; g_present_hr[1] = DXGI_STATUS_OCCLUDED; s_vrr = v; g_n = 0;
+        CHECK(frame(0) == DXGI_STATUS_OCCLUDED && g_n == 2 && s_vrr.latched_off);
+    }
+    {   /* the injected refusal is for a tearing Present only */
+        RsxVrr v = make(1); s_psync = 1; v.test_refuse = 1; g_full = TRUE;
+        CHECK(run(&v, 0, c) == 1 && c[0].sync == 1 && !c[0].flags && !v.latched_off);
+    }
+    {   /* frame generation asked for but guarded to zero frames, then generating, then not: only the count decides */
+        RsxVrr v = make(1); s_psync = 1;
+        CHECK(run(&v, 0, c) == 1 && c[0].flags); CHECK(run(&v, 1, c) == 2 && !c[0].flags && !c[1].flags && c[0].sync == 0 && c[1].sync == 1);
+        CHECK(run(&v, 0, c) == 1 && c[0].flags && rsx_d3d12_vrr_status() == 3);
+    }
+}
+
 int main(void)
 {
     g_scv.Present = f_present; g_scv.GetFullscreenState = f_full;
     g_f5v.Release = f5_release; g_f5v.CheckFeatureSupport = f5_check;
     g_f4v.QueryInterface = f4_qi; g_f4v.CreateSwapChainForHwnd = f4_create;
-    t_parity(); t_query(); t_create(); t_present();
+    t_parity(); t_query(); t_create(); t_present(); t_integrated();
     printf("%s: %d checks, %d failed\n", g_fail ? "FAIL" : "PASS", g_checks, g_fail);
     return g_fail != 0;
 }

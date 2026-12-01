@@ -372,12 +372,19 @@ const std::vector<Item>& items()
           [](UiSettings& s, int v) { s.frame_gen = v; },
           [](int v) { rsx_d3d12_set_fg_mode(v); } },
         { L"VIDEO", L"Vsync",
-          L"Wait for the monitor's refresh when showing a frame. Off can tear, but never holds "
-          L"the game back.",
+          L"Wait for the monitor's refresh when showing a frame. Off does not wait, so it never "
+          L"holds the game back.",
           "RSX_PRESENT_SYNC", kOnOff,
           [](const UiSettings& s) { return s.vsync ? 1 : 0; },
           [](UiSettings& s, int v) { s.vsync = v != 0; },
           [](int v) { rsx_d3d12_set_present_sync(v ? 1 : 0); } },
+        { L"VIDEO", L"Variable refresh / allow tearing",
+          L"For a variable refresh monitor (G-SYNC Compatible, FreeSync) set up in its menu and driver: "
+          L"shows each frame when ready. Without one it can tear. Replaces Vsync while in use; pauses while "
+          L"generated frames show. Can't confirm the monitor. Restart to apply.",
+          "RSX_VRR", kOnOff,
+          [](const UiSettings& s) { return s.vrr ? 1 : 0; },
+          [](UiSettings& s, int v) { s.vrr = v != 0; }, nullptr },
         { L"SHADERS", L"Shader cache",
           L"Keep compiled shaders in the shadercache folder, so a screen seen before does not "
           L"stutter while they are rebuilt.",

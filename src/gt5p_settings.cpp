@@ -39,7 +39,7 @@ bool         g_enabled = false;
  * override it, and the settings page says so. */
 const char* const kEnvNames[] = {
     "RSX_SHADER_COMPILER",
-    "GT5P_RESOLUTION", "RSX_MSAA", "RSX_AA", "RSX_FG", "RSX_PRESENT_SYNC", "RSX_SHADER_CACHE", "GT5P_SHADER_INDICATOR", "GT5P_PRELOAD_INDICATOR",
+    "GT5P_RESOLUTION", "RSX_MSAA", "RSX_AA", "RSX_FG", "RSX_PRESENT_SYNC", "RSX_VRR", "RSX_SHADER_CACHE", "GT5P_SHADER_INDICATOR", "GT5P_PRELOAD_INDICATOR",
     "PAD_MODERN_CONTROLS", "PAD_TRIGGER_DEADZONE", "PAD_TRIGGER_CURVE", "PAD_ADAPTIVE_TRIGGERS", "PAD_TRIGGER_RUMBLE", "PAD_SDL_RUMBLE",
     "PAD_RS_DPAD", "GT5P_SPEED_PAD", "GT5P_SPEED_KEY",
     "PAD_NO_SDL", "PAD_NO_KEYBOARD", "PS3_VERBOSE",
@@ -237,7 +237,7 @@ bool known_key(std::string_view section, std::string_view key)
     static const struct { const char* section; const char* key; } kKnown[] = {
         {"video", "resolution"},     {"video", "msaa"},           {"video", "dlss"}, {"video", "frame_gen"}, {"video", "aspect"},
         {"video", "window"}, {"video", "shader_compiler"},
-        {"video", "vsync"},          {"video", "shader_cache"},
+        {"video", "vsync"}, {"video", "vrr"}, {"video", "shader_cache"},
         {"video", "shader_indicator"}, {"video", "preload_indicator"}, {"video", "shader_precompile"}, {"video", "shader_warmup"}, {"video", "shader_warmup_before_start"}, {"video", "pipeline_async"}, {"video", "race_preload"}, {"video", "shader_interp"},
         {"input", "sdl_controllers"}, {"input", "keyboard"}, {"input", "button_prompts"},
         {"input", "modern_controls"},
@@ -418,6 +418,7 @@ void parse_into(const toml::table& tbl, Gt5pSettings& s)
         else warn("video.window must be \"windowed\" or \"borderless\"; keeping the default");
     }
     read_bool(tbl["video"]["vsync"], "video.vsync", s.vsync);
+    read_bool(tbl["video"]["vrr"], "video.vrr", s.vrr);
     read_bool(tbl["video"]["shader_cache"], "video.shader_cache", s.shader_cache);
     read_bool(tbl["video"]["shader_indicator"], "video.shader_indicator", s.shader_indicator);
     read_bool(tbl["video"]["preload_indicator"], "video.preload_indicator", s.preload_indicator);
@@ -532,6 +533,7 @@ void apply_env(const Gt5pSettings& s)
     if (s.ultrawide) set_default_env("GT5P_ULTRAWIDE", "1");
     if (s.borderless) set_default_env("RSX_WINDOW_MODE", "borderless");
     set_default_env("RSX_PRESENT_SYNC", s.vsync ? "1" : "0");
+    if (s.vrr) set_default_env("RSX_VRR", "1");
     /* "0" turns the cache off; when on, leave RSX_SHADER_CACHE unset so the
      * backend keeps its own default folder. */
     set_default_env("RSX_SHADER_COMPILER", s.shader_dxc ? "dxc" : "fxc");
@@ -618,6 +620,7 @@ void reflect_env(Gt5pSettings& s)
         if (c >= 0) s.frame_gen = c;
     }
     if (const char* e = getenv("RSX_PRESENT_SYNC")) s.vsync = atoi(e) != 0;   /* as the backend reads it */
+    { const char* e = getenv("RSX_VRR"); s.vrr = e && e[0] == '1' && !e[1]; }   /* only "1", as the backend */
     { const char* e = getenv("GT5P_ULTRAWIDE"); s.ultrawide = e && e[0] && e[0] != '0'; }
     { const char* e = getenv("RSX_WINDOW_MODE"); s.borderless = e && (e[0] == 'b' || e[0] == 'B'); }
     if (const char* e = getenv("RSX_SHADER_COMPILER")) s.shader_dxc = !strcmp(e, "dxc");
@@ -769,9 +772,14 @@ bool gt5p_settings_save(const Gt5pSettings& s, const std::string& path)
          "# 2x needs a display of about 120 Hz (3x 175, 4x 240); below that it pauses.\n"
          "# \"off\", \"2x\", \"3x\" or \"4x\". [RSX_FG]\n"
          "frame_gen = \"" << kFgNames[s.frame_gen >= 0 && s.frame_gen < 4 ? s.frame_gen : 0] << "\"\n"
-         "# Wait for the monitor's refresh when showing a frame. false can tear,\n"
-         "# but never holds the game back. [RSX_PRESENT_SYNC]\n"
+         "# Wait for the monitor's refresh when showing a frame. false does not wait,\n"
+         "# so it never holds the game back. [RSX_PRESENT_SYNC]\n"
          "vsync = " << (s.vsync ? "true" : "false") << "\n"
+         "# Let a variable refresh monitor (G-SYNC Compatible, FreeSync) show each frame\n"
+         "# when it is ready. Needs that monitor and its driver setting; without one it\n"
+         "# can tear. While active it replaces Vsync; generated frames use Vsync. Does not\n"
+         "# change the frame rate. Restart to apply. [RSX_VRR]\n"
+         "vrr = " << (s.vrr ? "true" : "false") << "\n"
          "# Keep compiled shaders in the shadercache folder so they aren't rebuilt\n"
          "# every run (the first visit to a screen can stutter while they are).\n"
          "# [RSX_SHADER_CACHE, \"0\" = off]\n"

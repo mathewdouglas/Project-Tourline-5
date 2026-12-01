@@ -203,6 +203,28 @@
       }
     },
     {
+      "id": "vrr",
+      "label": "Variable refresh / allow tearing",
+      "group": "Video",
+      "choices": [
+        {
+          "label": "Off",
+          "set": {
+            "video/vrr": "false"
+          }
+        },
+        {
+          "label": "On (needs a variable refresh monitor)",
+          "set": {
+            "video/vrr": "true"
+          }
+        }
+      ],
+      "defaults": {
+        "video/vrr": "false"
+      }
+    },
+    {
       "id": "anisotropy",
       "label": "Texture Filtering",
       "group": "Video",

@@ -44,6 +44,7 @@ aspect = "16:9"
 window = "windowed"
 msaa = 4
 vsync = true
+vrr = false
 shader_cache = true
 shader_compiler = "dxc"
 shader_indicator = true

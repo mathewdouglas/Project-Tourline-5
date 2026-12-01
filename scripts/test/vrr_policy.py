@@ -3,8 +3,8 @@
     python scripts/test/vrr_policy.py            fake COM objects, no GPU: policy, fallbacks, argument parity
     python scripts/test/vrr_policy.py --device   also a few seconds on a real window and D3D12 queue
 
-Compiles the runtime's own header. The baseline Present sequence (first interval, generated frames) is cut from
-rsx_d3d12_backend.c, not written again here. PS3RECOMP_DIR names the runtime (default: scratch/runtime, then the
+Compiles the runtime's own header and, cut from rsx_d3d12_backend.c, the code that presents; the sequence shipped
+before RSX_VRR is the baseline. PS3RECOMP_DIR names the runtime (default: scratch/runtime, then the
 manifest's checkout). S_OK on the device says the API took the call, not that a monitor runs variable refresh.
 """
 import os
@@ -28,13 +28,24 @@ def runtime():
 
 
 def backend_cut(source):
-    """The shipped first-Present interval and fg_present_extra, as C."""
-    first = re.search(r'const UINT first_sync = \((fg_gen > 0\)) \? 0u : \(UINT\)s_psync;', source)
-    assert first, 'the first Present interval changed: update this test'
-    i = source.index('static void fg_present_extra(int fg_gen, UINT sync_interval)\n')
-    body = source[i:source.index('\n}\n', i) + 3]
-    assert body.count('fg_present_resource(') == 2 and source.count('lpVtbl->Present(') == 2, 'Present sites changed'
-    return ('static UINT shipped_first_sync(int fg_gen) { ' + first[0] + ' return first_sync; }\n' + body)
+    """swap_present, fg_present_extra and both Present sites of the built backend, as C."""
+    def func(head):
+        assert source.count(head) == 1, head
+        k = source.index(head)
+        return source[k:source.index('\n}\n', k) + 3]
+    first = re.search(r'const UINT first_sync = \(fg_gen > 0\) \? 0u : \(UINT\)s_psync;\n.*?'
+                      r'(fail_test_due\(FAIL_TEST_PRESENT\) \? DXGI_ERROR_DEVICE_HUNG\n\s*: swap_present\(first_sync, fg_gen\);)', source, re.S)
+    assert first and len(first[0]) < 400, 'the first Present site changed: update this test'
+    resource = func('static void fg_present_resource(ID3D12Resource* src_tex, UINT sync_interval, int fg_gen)\n')
+    line = re.findall(r'HRESULT hr = swap_present\(sync_interval, fg_gen\);', resource)
+    assert len(line) == 1 and 'FAILED(hr)) { renderer_fail("FG Present", hr)' in resource
+    extra = func('static void fg_present_extra(int fg_gen, UINT sync_interval)\n')
+    assert len(re.findall(r'fg_present_resource\([^;]*, fg_gen\);', extra)) == 2 == source.count('fg_present_resource(s_fg.'), 'generated frames must carry their count'
+    assert 'lpVtbl->Present(' not in source and source.count('swap_present(') == 3, 'a Present outside swap_present'
+    assert source.count('CreateSwapChainForHwnd(') == 0 and source.count('rsx_vrr_create_chain(&s_vrr') == 1, 'swap chain creation'
+    return (func('static HRESULT swap_present(UINT sync, int fg_gen)\n') + func('int rsx_d3d12_vrr_status(void)\n{') + extra +
+            'static HRESULT first_present(int fg_gen) { const UINT first_sync = (fg_gen > 0) ? 0u : (UINT)s_psync; return ' + first[1] + ' }\n'
+            'static HRESULT resource_present(UINT sync_interval, int fg_gen) { ' + line[0] + ' return hr; }\n')
 
 
 def main():

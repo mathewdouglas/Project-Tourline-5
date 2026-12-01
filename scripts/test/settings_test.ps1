@@ -46,9 +46,15 @@ function key($vk, $n = 1) {
 try {
     Start-Sleep -Seconds 15
     cap "open"
-    key 0x28 4; key 0x27          # down to Vsync (past Aspect ratio, Window, Antialiasing), right: off
+    key 0x28 6; key 0x27          # down to Vsync (past Aspect ratio, Window, Antialiasing, DLSS, Frame Generation), right: off
     Start-Sleep -Milliseconds 300; cap "vsync_off"
-    key 0x26 4; key 0x27          # up to Resolution, right: 1080
+    if (-not (Select-String -LiteralPath $toml -Pattern '^vsync = false$' -Quiet)) { throw 'Vsync setting was not saved' }
+    key 0x28; key 0x27; Start-Sleep -Milliseconds 300; cap "vrr_on"   # Variable refresh / allow tearing: on
+    if (-not (Select-String -LiteralPath $toml -Pattern '^vrr = true$' -Quiet) -or
+        -not (Select-String -LiteralPath $toml -Pattern '^vsync = false$' -Quiet)) { throw 'Variable refresh setting was not saved, or Vsync changed' }
+    key 0x27; Start-Sleep -Milliseconds 300
+    if (-not (Select-String -LiteralPath $toml -Pattern '^vrr = false$' -Quiet)) { throw 'Variable refresh rollback was not saved' }
+    key 0x26 7; key 0x27          # up to Resolution, right: 1080
     key 0x28; key 0x27; Start-Sleep -Milliseconds 300   # Aspect ratio: 21:9
     if (-not (Select-String -LiteralPath $toml -Pattern '^aspect = "21:9"$' -Quiet)) { throw 'Aspect ratio setting was not saved' }
     key 0x27                      # back to 16:9
@@ -88,7 +94,7 @@ try {
         throw 'Shader compiler setting was not saved'
     }
     cap 'compiler_fxc'; key 0x27 # restore DXC
-    "--- file:"; Get-Content $toml | Select-String "^(resolution|aspect|window|msaa|vsync|shader_cache|shader_warmup|pipeline_async|race_preload|sdl_controllers|keyboard|verbose_log) ="
+    "--- file:"; Get-Content $toml | Select-String "^(resolution|aspect|window|msaa|vsync|vrr|shader_cache|shader_warmup|pipeline_async|race_preload|sdl_controllers|keyboard|verbose_log) ="
     key 0x26 5; key 0x0D          # up to Background shader compilation; Enter opens its list
     Start-Sleep -Milliseconds 300; cap "list_open"
     key 0x1B                      # Esc closes the list
