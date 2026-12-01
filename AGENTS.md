@@ -181,6 +181,10 @@ unsupported submesh record resumes inside its entry at `0x11F40` and a changed l
 (`native_w6_irq.py`), but a lifted take inside one operation (`22040`) has no boundary. Offline only; general IRQ, other read-once classes and concurrency stay open. Test: `scripts/test/native_w6.py <fixtures> --planted`. See Milestone 4 in
 [docs/v035-scene-producer-contract.md](docs/v035-scene-producer-contract.md).
 
+**`PS3_HOST_AVOID_PPU` repaired, W6 re-entry still parked (2026-12-02).** Opt-in (`=1`; unset, empty or `0` off): the present thread and all SPURS pool lanes stay off the guest PPU threads' CPUs; `cellSpurs.c` composes every lane affinity change with `g_spurs_lane_allowed_mask`
+(published by `gt5p_present.cpp` before lanes start). Test `host_avoid_ppu.py`; live masks `scripts/diag/lane_affinity.py watch|read`. The present-replay, sound-chain, kernel and renderer threads are not covered. W6 re-entry retried with it on the saved replay (`docs/replay-benchmark.md`):
+clock lower in both pairs, CPU per simulated second higher in all; do not enable. See [docs/w6-scheduling-reentry.md](docs/w6-scheduling-reentry.md).
+
 **VRR / allow tearing (2026-12-02, opt-in, default off).** `video.vrr` / `RSX_VRR=1` (strict), restart: `libs/video/rsx_vrr.h` and `swap_present()` in the D3D12 backend; frames with generated frames keep the plain path; a refused tearing Present falls back once for the session (`RSX_FAIL_TEST=tearing[:frame]` tests it). It cannot tell whether a monitor runs VRR, which was not established here. Tests: `scripts/test/vrr_policy.py [--device]`. Short live checks on both engines; see [docs/plan-vrr.md](docs/plan-vrr.md).
 
 **02.11 PGO build (2026-12-02, measured, not default, not released).** `scripts/pgo/pgo.py` follows the checkout's target: any

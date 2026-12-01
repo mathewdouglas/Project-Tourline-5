@@ -1,3 +1,53 @@
+# PS3_HOST_AVOID_PPU repaired; W6 re-entry retried on it: still parked (2026-12-02)
+
+**The setting now does what it says. Re-entry with it costs more CPU per simulated second in every pair and lowers the replay clock in both, so `GT5P_W6_REENTER` stays off and parked. The setting stays opt-in, off by default.**
+
+## The fix
+
+Every wake of a pool lane sets its affinity again (race-scope pins, GT5's default): a lane that is not pinned got the whole process mask, which undid what the start hook had set. `cellSpurs.c` now passes all four lane affinity changes through
+`g_spurs_lane_allowed_mask` (0: unchanged old behaviour; a pin outside the ceiling becomes free inside it; the scope cache is updated only when the call succeeded). `gt5p_present.cpp` publishes the process's CPUs without the guest's (`0xFC3` here, guest CPUs 2-5)
+on the caller's thread, after the main guest thread is registered and before the present thread or any lane exists. `PS3_HOST_AVOID_PPU=0` or empty is now off (any value used to turn it on). It covers pool lanes, group and worker threads and the present thread; **not** the present-replay
+thread, the sound chain, the SPURS kernel threads or the renderer's workers. With no guest mask (four CPUs or fewer, guest priorities unmapped) the old fallback 3 is kept.
+
+Tests: `host_avoid_ppu.py` (production lane helper, startup and per-wake blocks: 10 cases, one on the real device; production option, mask and publication: 6 cases), `w6_reentry.py`, `w6_wws_multilane.py` pass. Runtime `a7ac927d`, tracked patch `6f6f775b` (fresh apply on 5244db9:
+`cellSpurs.c` identical, tree equal after CRLF normalisation).
+
+**Live masks** (`scripts/diag/lane_affinity.py`: `GetThreadGroupAffinity` and CPU time of the threads the log names, every 2 s, from outside). Setting on: 0 samples of any lane on CPUs 2-5, in the menu (5,458 samples) and in the replay window (2,816), five replay runs; lanes are on `FC3` or pinned to one CPU of it.
+Off: 933 of 1,177 menu samples and 432 of 576 window samples on a mask that includes them.
+
+## The retry (`m127-*`, rules written first in `m127-predeclared.txt`)
+
+One executable `b80d5d0a`: the complete **non-PGO** objects of the VRR build (`f33e241`) with the six units changed since recompiled; lifted code identical. Environment differs only. C = avoid 0, re-entry 0; A = avoid 1, re-entry 0; B = avoid 1, re-entry 1, `MAX_EXTRA=1` (a budget
+of newly taken lanes a pass, not a concurrency cap). Host mean 8.9-17% before every run (one retry after 23%). No anomaly or profiler lines.
+
+Replay (pinned fixture, replay clock 2-32 s, order w C A B B A, then C; the first C2 failed in the route and was repeated once, after the first live pair):
+
+| | Clock / wall | FPS | CPU s per replay s | Cores | W6 lane 0..3, CPU s per replay s |
+|---|---|---|---|---|---|
+| C | 0.859, 0.780 | 34.4, 34.4 | 8.81, 9.77 | 7.57, 7.63 | 1.02 / 0 / 0 / 0; 1.10 / 0 / 0 / 0 |
+| A | 0.904, 0.849 | 34.0, 33.5 | 8.42, 8.87 | 7.61, 7.53 | 0.75 / .07 / .07 / .05; 0.67 / .20 / .15 / .06 |
+| B | **0.771, 0.786** | 34.4, 34.4 | **10.10, 9.84** | 7.78, 7.73 | 0.35 / .42 / .31 / .25; 0.42 / .38 / .20 / .22 |
+
+B against A: clock -0.133 and -0.063 (failure line -0.015), CPU per replay second +20% and +11%, FPS +0.4 and +0.9. Re-entry really moved W6's work to lanes 1-3, with every lane off the guest CPUs. The replay clock itself is not stable
+(the warm-up A was 0.913; both arms fell through the session), but B1 is below every A and C run and B2 below all but C2r (0.780). A replay is not a live race.
+
+Live Monza race (race clock word, from onset; A B, then B A, then one undeclared C, after which other load was measured on the host, 32%):
+
+| Seconds | Clock A | Clock B | Clock C | CPU s per simulated s: A, B, C | FPS: A, B, C |
+|---|---|---|---|---|---|
+| 0-10 | 0.974, 0.996 | 0.985, **0.946** | 0.980 | 7.18 7.30, **7.72 7.52**, 7.34 | 37.3 39.2, 41.0 36.0, 40.5 |
+| 10-20 | 0.994, 0.988 | 0.988, 0.996 | 0.980 | 6.61 6.67, **7.19 7.14**, 6.84 | 50.6 50.3, 51.1 48.4, 50.5 |
+| 20-30 | 0.997, 0.998 | 0.995, 1.000 | 1.000 | 5.42 5.31, **5.70 5.55**, 5.39 | 59.6 59.5, 59.7 60.0, 59.3 |
+
+Live clock is mixed (one pair +0.011, the other -0.050, the second over the failure line); CPU per simulated second is +3 to +9% in all six comparisons. The FPS gain does not repeat.
+Retain rule (clock within 0.005 live and 0.01 replay in both pairs, FPS not lower in any, CPU at most +3%): **failed on every part.** No other budget was tried.
+
+What it says about the contention reading: keeping all free lanes off the guest CPUs did not remove the cost. So lanes on those CPUs are not the only cause, and other unexcluded threads (replay, sound chain, kernel, renderer) were not tested. Nothing here names the thread that occupies a CPU at a lost step.
+
+The setting alone (A against C): replay clock +0.045 and +0.069, CPU per replay second -4 and -9%, FPS -0.4 and -0.9; live, one C, is inside A's own spread. Two pairs, one machine, drifting clock: **information, not a case for a default.**
+
+Known route fault: in the failed C2 run the runner's `finally` hit "file in use" on its controller file and hid the original error.
+
 # W6 re-entry with one extra lane: pilot failed, park the prototype (2026-12-01)
 
 `GT5P_W6_REENTER_MAX_EXTRA=<0..7>` (only with `GT5P_W6_REENTER=1`, still default OFF) caps how many pruned lanes one

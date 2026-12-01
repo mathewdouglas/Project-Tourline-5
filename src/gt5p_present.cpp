@@ -494,18 +494,22 @@ static DWORD WINAPI sampler_thread(LPVOID p)
 /* Lane threads announce themselves (cellSpurs.c's g_spurs_lane_start_hook):
  * the sampler takes each handle from this ring on its next pass. */
 extern "C" void (*g_spurs_lane_start_hook)(void);
+extern "C" volatile DWORD_PTR g_spurs_lane_allowed_mask;
 static HANDLE s_lane_ring[1024];
 static volatile LONG s_lane_ring_n = 0;
-/* PS3_HOST_AVOID_PPU=1: the present thread and the job manager's lanes are
- * kept off the logical CPUs the guest PPU threads are pinned to
- * (sys_ppu_thread.c, PS3_PPU_PRIO_SCHED / PS3_PPU_CORES), so they do not take
- * time from them. An experiment (Phase 44). */
+/* PS3_HOST_AVOID_PPU=1 (unset, empty or 0: off): the present thread and the
+ * job manager's lanes are kept off the logical CPUs the guest PPU threads are
+ * pinned to (sys_ppu_thread.c, PS3_PPU_PRIO_SCHED / PS3_PPU_CORES), so they do
+ * not take time from them. An experiment (Phase 44). The lanes' own pinning
+ * code changes their masks at every wake, so the start hook is not enough:
+ * cellSpurs.c composes each of those with g_spurs_lane_allowed_mask. */
 extern "C" DWORD_PTR ppu_sched_mask(void);
 static DWORD_PTR host_avoid_mask(void)
 {
     static int on = -1; static DWORD_PTR m = 0;
     if (on < 0) {
-        on = getenv("PS3_HOST_AVOID_PPU") ? 1 : 0;
+        const char* e = getenv("PS3_HOST_AVOID_PPU");
+        on = (e && *e && strcmp(e, "0")) ? 1 : 0;
         if (on) {
             DWORD_PTR pm = 0, sm = 0;
             GetProcessAffinityMask(GetCurrentProcess(), &pm, &sm);
@@ -525,6 +529,15 @@ static void lane_start_hook(void)
     DWORD_PTR m = host_avoid_mask();
     if (m) SetThreadAffinityMask(GetCurrentThread(), m);
     if (s_sampler_lanes) sampler_lane_hook();
+}
+/* Before the present thread and the guest start: the main guest thread is
+ * already registered, so its CPUs are known, and no lane exists yet. */
+static void host_avoid_publish(void)
+{
+    const DWORD_PTR m = host_avoid_mask();
+    if (!m) return;
+    g_spurs_lane_allowed_mask = m;
+    g_spurs_lane_start_hook = lane_start_hook;
 }
 static void sampler_lane_hook(void)
 {
@@ -961,10 +974,7 @@ static DWORD WINAPI present_thread(LPVOID)
     fprintf(stderr, "[hostthread] present hosttid=%lu\n", (unsigned long)GetCurrentThreadId());
     ps3_name_thread(L"present");
     gt5p_start_sampler();
-    if (host_avoid_mask()) {
-        SetThreadAffinityMask(GetCurrentThread(), host_avoid_mask());
-        g_spurs_lane_start_hook = lane_start_hook;
-    }
+    if (host_avoid_mask()) SetThreadAffinityMask(GetCurrentThread(), host_avoid_mask());
     const char* title = getenv("PS3_TITLE");
     if (!title || !*title) title = GT5P_DEFAULT_WINDOW_TITLE;
 
@@ -1153,6 +1163,7 @@ extern "C" void gt5p_start_present_thread(void)
         printf("[GT5P] GT5P_NO_PRESENT: headless, no present thread\n");
         return;
     }
+    host_avoid_publish();
     const char* warm = getenv("RSX_SHADER_WARMUP");
     if (warm && !strcmp(warm, "1")) {
         s_startup_ready = CreateEventW(nullptr, TRUE, FALSE, nullptr);

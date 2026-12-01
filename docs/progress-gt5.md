@@ -33,6 +33,11 @@ performance gain and do not replace live-race controls. See
 
 Coordinator review: preserve the offline native code, tests and fixtures; stop input-class expansion and live activation. No game-level performance gain is demonstrated. Current coverage is partly inferred, current whole-operation cost is unmeasured, and the remaining contracts are substantial. The concurrency experiment cannot calibrate an FPS prediction, and body-wall coverage is not job-count coverage. Reopening requires an acceptance/cost measurement before more implementation. See "Native W6: what it is worth" in `docs/v035-scene-producer-contract.md`.
 
+## PS3_HOST_AVOID_PPU repaired, W6 re-entry retried and parked (`perf/v0.3.5-draw-prep`, 2026-12-02)
+
+Lane pinning no longer undoes `PS3_HOST_AVOID_PPU` (still opt-in; `=0` is now off): 0 lane samples on guest CPUs live. On it, W6 re-entry (one extra lane) put work on lanes 1-3 but the replay clock was 0.063 to 0.133 lower in both pairs, CPU per replay second +11 and +20%, live CPU per simulated
+second +3 to +9%, live clock mixed. Parked. Tests `host_avoid_ppu.py`, tool `scripts/diag/lane_affinity.py`. See docs/w6-scheduling-reentry.md.
+
 ## Native W6: one-read texture record, offline (`perf/v0.3.5-draw-prep`, 2026-12-02)
 
 The depth pass reads a texture record once, when it binds it (get returning to `F4A0`, after the state's commands), and emits from it; unsupported records continue in the lifted code there. `trk_05`: 205 of 205 forced hand-offs, 34 of 34 on the real runtime, texture gets identical in 441 runs;
