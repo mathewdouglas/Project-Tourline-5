@@ -1,5 +1,77 @@
 # v0.3.5 Native Producer Boundary & Ownership Contract (01.04)
 
+## Active architecture project (2026-12-01)
+
+The user has authorized work on a complete native scene-processing replacement.
+This supersedes the hold on new optimization work. The first target is one
+coherent W6 scene-compilation operation feeding a W5 item, followed through to
+its guest-visible publication/dependency effects. This is a candidate boundary,
+not an established W6-to-W5 item link or a proven current critical path.
+The historical measurements below retain their stated qualifications.
+
+The replacement may span many original C functions. Exclusive sample spread
+and the absence of a large leaf are not reasons to reject a semantic operation.
+The objective is to remove intermediate transfer/descriptor work through host
+memory and batching, rather than substitute another DMA wrapper or arithmetic
+leaf. Native code must perform the operation; calling the lifted body from a
+host queue does not establish an architectural replacement.
+
+### First milestone: an executable boundary contract
+
+- Identify a real W5 consumed descriptor/payload after job preparation, its
+  source EA and length, and the corresponding W6 output with generation/item
+  identity. Code-image DMA, a ready-count timestamp or matching payload bytes
+  alone do not identify that edge. Account for slot reuse, partial publications,
+  reuse across jobs, and intervening writes. Use the repaired body tokens and
+  existing captures/source first; add only targeted instrumentation for a
+  specific missing fact.
+- Trace that output backward through the whole W6 operation to its stable
+  inputs. Record descriptor layout, referenced spans and aliasing, output writes,
+  allocations, atomics, IRQ/yield points and ordered dependency notifications.
+  Identify which inputs are immutable, owned, or must be re-read. Do not assume
+  a convenient entry snapshot is semantically valid under concurrent producers.
+- Produce a bounded private replay fixture from a real complete operation,
+  including normal and variant behavior where observed. Run the existing
+  operation against the fixture and compare all guest-visible outputs and
+  ordered external effects. A function excerpt with mocked transfers does not
+  replace this integration boundary.
+- Specify a host representation and native execution path that can eliminate
+  intermediate LS staging/transfer/descriptor work inside this boundary. State
+  ownership, lifetime/retirement, exact external publication points and fallback
+  eligibility before removing any guest write. Initially retain external guest
+  outputs and scheduling semantics so the native path can be shadow-compared.
+- Estimate candidate cost using the complete operation, separating wall time,
+  CPU and overlapping work. Existing exclusive samples are screening evidence;
+  neither summed inclusive spans nor top host-thread CPU prove removable cost.
+  A small per-function share is not a stop condition. Report a concrete missing
+  contract if the operation cannot yet be replayed; do not substitute another
+  helper experiment or expand into an unrestricted tracing campaign.
+
+### Implementation and acceptance
+
+After coordinator review of this first milestone, implement a default-off
+native operation with preflight eligibility and a lifted fallback before any
+side effects. Do not run both paths against live guest state; shadow/replay must
+isolate duplicate allocations, atomic transitions and notifications. Preserve
+floating-point policy, guest-visible output bytes and required ordering. A
+subsequent owned consumer handoff requires separate proof of lifetime and all
+readers; it is not authorized merely by sampled equality.
+
+Measure total CPU per completed guest operation/frame, dependency completion
+latency, pacing and guest clock, then FPS. Use matched production settings and
+quiet-host controls; compiler/stale-PGO or diagnostic effects must be separated.
+Both 01.04 and 02.11 are eventual scope, with target-specific mapping established
+independently and lightweight second-target validation once a candidate is
+retained. No release/default change follows from a prototype alone.
+
+Keep retained renderer defaults and the <=4-CPU protection. Do not revive the
+archived direct-LS experiment. Clean scoped run artifacts on success, failure
+and cancellation; recycle obsolete retained builds without emptying the bin,
+protect inputs/saves/caches/published archives, and maintain the existing disk
+reserve. No publish, tag or merge is part of this project authorization.
+
+---
+
 Date: 2026-12-01  
 Branch: `perf/v0.3.5-draw-prep`  
 Measured binary: `build_pgo_use\gt5.exe` (`37A03222...`, 01.04 consolidated source-fit 6-run PGO, `0` stale hashes, runtime `9bd1b201`). This binary predates the `933dfa9` startup policy; that policy is source-only until the next relink.
