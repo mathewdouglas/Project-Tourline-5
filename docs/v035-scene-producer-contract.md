@@ -144,6 +144,91 @@ The saved `--w4-decomp` implementation chooses the latest preceding positive rea
 
 ---
 
+## Milestone 4, third step: when the depth pass reads its inputs, and the submesh record repaired (2026-12-02)
+
+Offline only; eligibility unchanged (10 of 42). One class of read-once input is closed inside the limits below. The others are measured, not closed.
+
+### Read schedule of the lifted pass
+
+From `trk_05`'s capture, in effects issued before the read (13 in the job, the first four before the pass). Counts are reads / records.
+"Staging" is the local-store buffer and how long the body uses it. Native: **R** = read once at recognition, **U** = at the body's own point.
+
+| Class | Body, local store | Reads | Ordinals | Lifetime of the copy | Native | A changed value |
+|---|---|---|---|---|---|---|
+| pass header, camera, overrides, list record | `0x51C0`..`0x4C74`; `273D0`, `27D60`, `3F7D0`, `3F490` | 1 / 47 / 1 | 4 | whole pass, read once | R, same ordinal | no difference |
+| list entry | `0x152E4`, `3F530` | 74 / 74 | 4..9 | one entry | U, compared | 22 reported |
+| node | `0x12A9C`, `29EA0` | 74 / 74 | 4..9 | one node | R | 2 of 888 differ |
+| node box | `0x12B68`, `29ED0` | 15 / 15 | 4..9 | one test | R | none seen with this probe |
+| node program | `0x128F0`, refill `0x16C60`, `2AC00` | 4 / 4 | 6..9 | 512-byte window | R | 6 of 48 |
+| **submesh** | `0x11F40`, `29E70` | 23 / 23 | 6..9 | one draw; re-read every time | **U (this step)** | **55 of 276 before, 0 after** |
+| material flags (2 bytes) | `0x18190` | 23 / 13 | 6..9 | one draw | R | not probed |
+| submesh box | `0x113A4`, `3EFD0` | 40 / 25 | 6..9 | one test | R | none here, 12 in `res_02` |
+| vertex format, its attributes, stream table | `0x120B0`, `0x15D1C`, `0x15D7C` | 17 / 2 | 6..9 | one draw, up to 12 uses of one record | R | 4 of 18; 10 of 24 |
+| material, shader pass | `0x17DA8`, `0x17E08` | 17 / 10, 17 / 1 | 6..9 | one draw | R | 37 of 120; pointers only |
+| texture | `0xF4A0` | 17 / 10 | 6..9 | one draw, skipped when the EA is the bound one | R | 41 of 120 |
+| state | `0x17E9C` | 1 / 1 | 6 | until another state, or an opaque draw | R | 2 of 12 |
+| program pair, its descriptions and lists | `0x16F74`, `0x17738`, `0x17854` | 2 / 1 each | 6..8 | until a node, a taken select or an opaque draw | R | pointers only, not probed |
+| vertex microcode, fragment header | `0x21ECC`, `0x18D5C`; `3BE00`, `3C600` | 2 / 2, 1 / 1 | 6 | until another program | R | 4 of 24; 2 of 12 |
+| opaque pair table | `0x21BB8`, line cache | `res_03` only | | cached line | U, compared | reported |
+
+The **model header** is not in this table: it is delivered to LS `2C400` by the job's own DMA before the pass, the body uses that
+copy, and no read of its first 512 guest bytes happens during the pass (0 in four fixtures). Its tables elsewhere in the model are ordinary guest reads.
+"No difference" means no effect differed for the one value probed, at effect-boundary resolution. It is not immutability, and two reads with no
+effect between them cannot be told apart by this harness. The capture's repeated equal bytes were not used as evidence of ownership.
+
+### The repair
+
+The record is 48 bytes at `0x11F40`, read into `29E70` at each submesh operation, after the previous draw's last command and before anything
+of this one; the body keeps that copy for the whole draw. The native pass now does the same: one 48-byte read (tag 8) per submesh operation, culled
+ones included, into a copy used for that draw. An unchanged record uses what recognition prepared. A changed one is evaluated again from those
+bytes, so level of detail, box, vertex format, material and values all follow the new record. There is no recheck after effects.
+
+`ERROR_INPUT_CHANGED` was not the fix: changed values run to the end. The value domain was widened where the body is total: an index count of 0 (the
+body's unindexed draw, `0x1F838`), counts up to 128,000 (the most one 2 KiB buffer holds), any offset.
+
+Same tests on the old and new code, `trk_05`:
+
+| Schedule | Before (exact / wrong) | After (exact / wrong) |
+|---|---|---|
+| index count changed before each effect (the previous information line) | 29 / 7 | 36 / 0 |
+| count and offsets of every submesh, before each effect; there and back; same value rewritten | 759 / 114 | 897 / 0 |
+| changed between two uses in a repeated list | 155 / 245 | 400 / 0 |
+| structure (level of detail, box, format, material, ignored flags, whole record) | 1,307 / 165 | 1,472 / 0, 18 reported unsupported, 10 reference failed |
+| values this shape does not support | 832 / 110 | 732 / 0, 184 declined before effects, 280 reported after |
+
+All ten fixtures pass, all sets wrong 0. Planted faults 39 of 39 (five new: changed record ignored, only its values taken, newly
+visible submesh kept hidden, unindexed draw dropped, unsupported record skipped). Adapter 10 of 10 on all ten.
+
+### What this does not close
+
+**The gap is the continuation.** A record that becomes one this shape does not support (other flags, an alternate record at `+2C`, a count above 128,000, or
+a material or format it declines) after the pass has issued effects returns `kErrorLateInputUnsupported`. There is no way back to the lifted code, so
+it is terminal: 280 of 1,196 such schedules on `trk_05`. The exact precondition for this class is: *from the pass's first effect to the last use of a
+submesh, its record only takes values the shape supports*. Nothing in the source establishes that, so the class is repaired for supported values
+and **not closed**. A changed record's own material, format and texture are read together at the submesh's read, not at each one's later point.
+
+Read-once, and why: node, box and program (their reads decide the order of later ones), material, format, texture, state and program records (each
+needs its own supported-value rule and the same continuation). The table shows which of them differ today. Interrupts, list stalls, readability,
+after-effect recovery and real concurrency are unchanged and block anything live.
+
+### Cost
+
+Whole operation with recognition, planning, adapter and the new reads (1,000 runs, PGO, three times): `trk_05` 45.2, 47.1, 45.0 us lifted, 14.1, 14.8, 14.0 native
+(13.0, 12.8, 13.2 in the first step); `res_03` 81.3, 79.5, 82.7 against 22.8, 21.3, 22.9 (19.9, 19.7, 19.6). Guest reads 399 and 602 (376 and 552). The host was busier than
+in the earlier runs, so the increase is not a clean figure. No FPS claim.
+
+### Ranked plan for the remaining live contracts
+
+1. **Continuation at a boundary.** Study resuming the lifted pass at the next list entry (`0x157A8`) or submesh from native state: which registers and local
+   store it needs (the live-out method already lists what the pass leaves). It is the one thing that closes late unsupported values, sink and allocator errors.
+   Bounded: a proof or a counter-example on `trk_05`, offline. If it fails, stop: no further class can be closed.
+2. **Interrupts and list stalls**: with (1), yield at the same boundary when an enabled event is pending, and reproduce a stall at job start in the runtime test.
+3. **Remaining read-once classes**, by measured differences: texture, material, vertex format and attributes; then state and programs; then node, box and program. Same method, each with its supported range.
+4. **Readability**: check at each read's own time, with (1) as the failure path.
+5. **Real concurrency**: two host threads on the real coherency code, after 1 to 4.
+
+No further pass family before 1.
+
 ## Milestone 4, second step: the shadow cascades' complete depth pass, offline (2026-12-02)
 
 The six depth passes behind `39A88 = 1FF31FB2` (`trk_06`/`07`/`21`/`22`, `res_03`/`04`) are now exact, and so is

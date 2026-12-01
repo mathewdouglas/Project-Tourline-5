@@ -12,6 +12,12 @@ This log records measurements for the retail US disc build of Gran Turismo 5,
 separately from both GT5 Prologue targets. The working branch is `gt5`.
 Machine-specific dump and RPCS3 paths are in the ignored `AGENTS.local.md`.
 
+## Native W6: depth-pass read schedule, submesh record repaired, offline (`perf/v0.3.5-draw-prep`, 2026-12-02)
+
+The lifted read point of every input class is recorded and probed. The submesh record is now read where the body reads it: 55 of 276 changed-value
+schedules differed on `trk_05`, 0 now; all ten fixtures exact, 39/39 planted faults, adapter 10/10. Not closed: a record that turns unsupported after
+effects has no continuation, and the other classes are still read once. `trk_05` 45 -> 14 us, `res_03` 80 -> 22 us. See the contract document.
+
 ## Native W6 Milestone 4, second step: shadow cascades, offline (`perf/v0.3.5-draw-prep`, 2026-12-02)
 
 The context's matrix cache and register-binding words are decoded, and the complete depth pass (opaque draws, long node

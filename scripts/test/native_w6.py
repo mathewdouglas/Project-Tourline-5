@@ -632,6 +632,164 @@ static bool run_matrix_suite(const Job& base) {
     return ok;
 }
 
+/* ---- when the lifted body reads each kind of record, and what a change after recognition does ---- */
+struct ReadClass { const char* name; uint32_t lo, hi, size; };   /* size 0: any; lo/hi: local-store buffer */
+static const ReadClass kClasses[] = {
+    {"list entry", 0x3F530, 0x3F540, 4}, {"node", 0x29EA0, 0x29ED0, 48}, {"node box", 0x29ED0, 0x2A000, 0}, {"node program", 0x2AC00, 0x2AE00, 0},
+    {"submesh", 0x29E70, 0x29EA0, 48}, {"material flags", 0x3F0A0, 0x3F0B0, 2}, {"submesh box", 0x3EFD0, 0x3F0A0, 0}, {"vertex format", 0x3F170, 0x3F200, 0},
+    {"material", 0x2B220, 0x2B260, 0}, {"shader pass", 0x2B260, 0x2B2A0, 0}, {"state", 0x2B2A0, 0x2B340, 160}, {"texture", 0x3EF00, 0x3EF30, 64}, {"program pair", 0x2B200, 0x2B220, 32},
+    {"pair record", 0x3EF30, 0x3EF40, 16}, {"vertex program desc", 0x3EDC0, 0x3EDC1, 48}, {"uniform list", 0x27960, 0x27970, 16}, {"vertex microcode", 0x3BE00, 0x3C600, 0},
+    {"fragment program desc", 0x3EDC0, 0x3EDC1, 80}, {"fragment program header", 0x3C600, 0x3C640, 0}, {"stream table", 0x3F000, 0x3F010, 16}, {"vertex attributes", 0x2AB40, 0x2AC00, 0},
+    {"pass header", 0x273D0, 0x273D1, 176}, {"camera and overrides", 0x27D60, 0x28DD0, 0}, {"list record", 0x3F7D0, 0x3F7D1, 96}, {"override mask", 0x3F490, 0x3F491, 48},
+};
+static void read_schedule(const Job& base, uint32_t ph, uint32_t n_ord) {
+    const uint32_t self = be32(base.ls.data() + 0x2C400 + 8);
+    Job b2 = base;
+    const uint32_t model = b2.rd32(ph + 0x40);
+    uint32_t header_reads = 0;
+    std::string why;
+    std::printf("    read schedule (ordinal = effects issued before the read; %u effects), and one value changed before each effect:\n", n_ord);
+    for (const auto& c : kClasses) {
+        uint32_t eff = 0, reads = 0, first = 0, last = 0;
+        std::vector<uint32_t> eas;
+        std::map<uint32_t, std::vector<uint32_t>> again;
+        bool pass = false;
+        for (const auto& o : base.fx.ops) {
+            if (o.h.cmd == 0xD0u || o.h.cmd == 0xB4u || o.h.cmd == 0x20u) { eff++; continue; }
+            if (o.h.cmd != 0x40u) continue;
+            if (o.h.lsa == 0x273D0u) pass = true;
+            if (!pass || o.h.lsa < c.lo || o.h.lsa >= c.hi || (c.size && o.h.size != c.size)) continue;
+            if (!reads++) first = eff;
+            last = eff;
+            again[o.h.ea].push_back(eff);
+            if (std::find(eas.begin(), eas.end(), o.h.ea) == eas.end()) eas.push_back(o.h.ea);
+        }
+        uint32_t repeats = 0;
+        for (const auto& kv : again) repeats = std::max(repeats, (uint32_t)kv.second.size());
+        /* a change that stays inside the supported shape, where there is one */
+        struct { const char* cls; uint32_t off, x; } ch[] = {
+            {"node", 0x10, 0x02000000}, {"node box", 0, 0x00800000}, {"submesh", 0x14, 0x10}, {"submesh box", 0, 0x00800000}, {"vertex format", 0x10, 0x40},
+            {"state", 0x0C, 1}, {"texture", 0x0C, 1}, {"vertex microcode", 0, 1}, {"fragment program header", 8, 1}, {"vertex attributes", 4, 0x04000000},
+            {"node program", 0, 0}, {"list entry", 0, 0x12345000}, {"pass header", 0x84, 1}, {"camera and overrides", 0x40, 1}, {"list record", 0x58, 1}, {"override mask", 0, 1}, {"material", 0x10, 0},
+        };
+        int which = -1;
+        for (int q = 0; q < (int)(sizeof ch / sizeof ch[0]); ++q) if (!std::strcmp(ch[q].cls, c.name)) which = q;
+        Tally t;
+        if (which >= 0)
+            for (uint32_t ea : eas) {
+                if (eas.size() > 100 && (ea / 16) % 4) continue;
+                for (uint32_t at = 1; at < n_ord; ++at) {
+                    Job j = base;
+                    uint32_t off = ch[which].off, v;
+                    if (!std::strcmp(c.name, "vertex microcode")) { if (ea & 0x1F) continue; off = 0x20; }
+                    if (!std::strcmp(c.name, "texture")) { off = 0; for (uint32_t k = 0; k < 16; k += 4) if (b2.rd32(ea + k) == 0x00201A00u) off = k + 0xC; if (!off) continue; }
+                    v = b2.rd32(ea + off) ^ ch[which].x;
+                    if (!std::strcmp(c.name, "node program")) v = 0;                     /* ends at once */
+                    if (!std::strcmp(c.name, "material")) {                              /* another captured texture */
+                        off = 0x10 + ((4u - (ea & 3u)) & 3u);
+                        uint32_t base_ea = 0;
+                        const uint32_t tab = be32(base.ls.data() + 0x2C400 + 0xEC);
+                        base_ea = ea + ((52u - ((ea - tab) % 52u)) % 52u);
+                        off = base_ea - ea + 0x10;
+                        const uint32_t other = eas[(at + 1) % eas.size()];
+                        const uint32_t oe = other + ((52u - ((other - tab) % 52u)) % 52u) + 0x10;
+                        v = (b2.rd32(oe) & 0xFFFF0000u) | (b2.rd32(ea + off) & 0xFFFFu);
+                    }
+                    j.write_at(at, ea + off, v);
+                    t.n[check(j, why)]++;
+                }
+            }
+        for (uint32_t ea : eas) header_reads += (ea >= model && ea < model + 0x200u && std::strcmp(c.name, "pass header") != 0);
+        std::printf("    [%-13s] %-24s reads %3u of %3zu records, ordinals %2u..%2u, same record up to %u times; changed: ",
+                    which < 0 ? "not probed" : t.n[kWrong] ? "DIFFERS" : "no difference", c.name, reads, eas.size(), first, last, repeats);
+        if (which >= 0) std::printf("same %u, different %u, terminal %u, input changed %u, reference failed %u, declined %u\n", t.n[kExact], t.n[kWrong], t.n[kTerminal], t.n[kInputChanged], t.n[kRefFailed], t.n[kDeclined]);
+        else std::printf("pointers and checked constants only\n");
+    }
+    std::printf("    model header: delivered to local store %05X before the pass (self %08X, model %08X); reads of its first 512 guest bytes during the pass: %u\n", 0x2C400u, self, model, header_reads);
+}
+
+/* The submesh record, read again where the body reads it. */
+static bool run_submesh_schedule(const Job& base, uint32_t n_ord, const std::vector<uint32_t>& subs, const std::vector<uint32_t>& lp_list, uint32_t list_ea, uint32_t count_ea) {
+    bool ok = true;
+    Job j = base, b2 = base;
+    std::string why;
+    char tag[96];
+    auto put16 = [&](uint32_t ea, uint16_t v) { uint8_t b[2] = {uint8_t(v >> 8), uint8_t(v)}; Writer w; w.at = 0; w.ea = ea; w.bytes.assign(b, b + 2); return w; };
+    auto late = [&](uint32_t at, Writer w) { w.at = at; j.writers.push_back(w); };
+    {   /* Values only: every submesh, before every effect; also there and back again. */
+        Tally t;
+        static const uint32_t counts[] = {1, 0, 255, 256, 257, 4096, 128000};
+        for (uint32_t s : subs)
+            for (uint32_t at = 0; at < n_ord; ++at) {
+                j = base;
+                const uint32_t c = counts[(at + s / 48u) % 7u];
+                j.write_at(at, s + 0x14, c); j.write_at(at, s + 0x10, rnd()); j.write_at(at, s + 0x1C, rnd()); if (at & 1) j.write_at(at, s + 8, 1u + rnd() % 5000u);
+                std::snprintf(tag, sizeof tag, "submesh %08X values at %u, count %u", s, at, c);
+                note(t, check(j, why), tag, why);
+                j = base;
+                j.write_at(at, s + 0x14, c); if (at + 2 < n_ord) j.write_at(at + 2, s + 0x14, b2.rd32(s + 0x14));
+                note(t, check(j, why), "submesh value there and back", why);
+                j = base;
+                j.write_at(at, s + 0x14, b2.rd32(s + 0x14)); /* the same value */
+                note(t, check(j, why), "submesh value rewritten", why);
+            }
+        ok &= report("submesh values changed under the job", t, 300);
+    }
+    {   /* The same nodes again later in the list, the record changed between the two uses. */
+        Tally t;
+        for (int it = 0; it < 400; ++it) {
+            j = base;
+            const uint32_t half = (uint32_t)lp_list.size();
+            for (uint32_t i = 0; i < half; ++i) j.wr32(list_ea + i * 4, lp_list[i]);
+            for (uint32_t i = 0; i < half; ++i) j.wr32(list_ea + (half + i) * 4, lp_list[i]);
+            j.wr32(count_ea, half * 2);
+            for (int k = 0; k < 4; ++k) j.write_at(1 + rnd() % (n_ord * 2u), subs[rnd() % subs.size()] + 0x14, 1u + rnd() % 3000u);
+            note(t, check(j, why), "record changed between two uses", why);
+        }
+        ok &= report("submesh changed between repeated uses", t, 300);
+    }
+    {   /* Structure: level of detail, box, vertex format, material, flags the pass ignores. Supported ones must be exact. */
+        Tally t;
+        for (int it = 0; it < 1500; ++it) {
+            j = base;
+            const uint32_t s = subs[rnd() % subs.size()], o = subs[rnd() % subs.size()], at = rnd() % n_ord;
+            switch (it % 6) {
+                case 0: { Writer w = put16(s + 6, uint16_t(((rnd() % 3u) << 8) | (b2.rd32(s + 4) & 0xFFu))); late(at, w); break; }
+                case 1: j.write_at(at, s + 0x28, b2.rd32(o + 0x28)); break;
+                case 2: late(at, put16(s + 2, uint16_t(b2.rd32(o)))); break;
+                case 3: late(at, put16(s + 4, uint16_t(b2.rd32(o + 4) >> 16))); break;
+                case 4: late(at, put16(s, uint16_t(((b2.rd32(s) >> 16) & ~0x5000u) | ((rnd() & 5u) << 12)))); break;
+                case 5: { Writer w; w.ea = s; w.bytes.resize(48); for (uint32_t k = 0; k < 48; ++k) b2.mem.read(o + k, &w.bytes[k], 1); late(at, w); break; } /* the whole record */
+            }
+            std::snprintf(tag, sizeof tag, "submesh structure %d at %u", it % 6, at);
+            note(t, check(j, why), tag, why);
+        }
+        ok &= report("submesh structure changed under the job", t, 700);
+    }
+    {   /* Values the shape does not support: declined when already there, otherwise reported; never a wrong run to the end. */
+        Tally t; uint32_t unsupported = 0;
+        for (uint32_t s : subs)
+            for (uint32_t at = 0; at < n_ord; ++at)
+                for (int k = 0; k < 4; ++k) {
+                    j = base;
+                    if (k == 0) j.write_at(at, s + 0x2C, 0x47000000u);
+                    if (k == 1) late(at, put16(s, 0x0045));
+                    if (k == 2) j.write_at(at, s + 0x14, 128001u);
+                    if (k == 3) j.write_at(at, s + 0x20, 0);
+                    static Run only;
+                    only.stop_on_decline = true;
+                    execute(j, true, only);
+                    if (only.rc != W6Status::kOk && !only.st.effects_started) { t.n[kDeclined]++; continue; }
+                    if (only.rc == W6Status::kErrorLateInputUnsupported) { unsupported++; t.n[kTerminal]++; continue; } /* the lifted run on it is not bounded */
+                    std::snprintf(tag, sizeof tag, "unsupported %d at %u", k, at);
+                    note(t, check(j, why), tag, why);
+                }
+        std::printf("    late unsupported values reported after effects (no continuation): %u\n", unsupported);
+        ok &= report("unsupported submesh values", t, 20);
+    }
+    return ok;
+}
+
 static bool run_list_suite(const Job& base, uint32_t ph, uint32_t n_ord, uint32_t alloc) {
     bool ok = run_matrix_suite(base);
     Job j = base, b2 = base;
@@ -955,8 +1113,12 @@ static bool run_list_suite(const Job& base, uint32_t ph, uint32_t n_ord, uint32_
     {
         Tally t;
         for (uint32_t at = 1; at < n_ord; ++at)
-            for (uint32_t s : {subs[0], subs[subs.size() / 2], subs.back()}) { j = base; j.write_at(at, s + 0x14, b2.rd32(s + 0x14) ^ 0x10u); t.n[check(j, why)]++; }
-        std::printf("[INFO] model asset changed under the job (assets are read once, before the first effect): same %u, different %u\n", t.n[kExact], t.n[kWrong]);
+            for (uint32_t s : {subs[0], subs[subs.size() / 2], subs.back()}) { j = base; j.write_at(at, s + 0x14, b2.rd32(s + 0x14) ^ 0x10u); note(t, check(j, why), "submesh count", why); }
+        ok &= report("submesh index count changed under the job", t, 20);
+        std::vector<uint32_t> lst;
+        for (uint32_t d : drawing) if (lst.size() < 6) lst.push_back(b2.rd32(lp.list + d * 4));
+        ok &= run_submesh_schedule(base, n_ord, subs, lst, lp.list, lp.rec + 0x50);
+        if (!std::getenv("W6_SUITE_ANYWAY")) read_schedule(base, ph, n_ord);
     }
     return ok;
 }
@@ -1623,8 +1785,13 @@ def main() -> int:
 
 # (what is wrong, text in the native source, replacement): each must be caught by a check of its own kind.
 PLANTED = [
+    ("a changed submesh record is ignored", "const bool changed = std::memcmp(sub, v.rec, 48) != 0;", "const bool changed = false;"),
+    ("only the values of a changed record are taken", "const ListDraw& d = changed ? fresh : v.draw;", "ListDraw d = v.draw; if (changed) { d.idx_count = fresh.idx_count; d.vtx_rsx_off = fresh.vtx_rsx_off; d.idx_rsx_off = fresh.idx_rsx_off; d.vtx_count = fresh.vtx_count; }"),
+    ("a record that became visible stays hidden", "if (!drawn) continue;", "if (!drawn || !v.drawn) continue;"),
+    ("an unindexed draw is dropped", "else emit_arrays(rsx, d.vtx_count);", ""),
+    ("an unsupported late record is skipped", "return done(W6Status::kErrorLateInputUnsupported);", "continue;"),
     ("a jump that is not taken forgets the shader pass", "if (sel < n) select = true;", "select = true;"),
-    ("a select keeps the shader pass", "if (d.select) have_spass = false;", ""),
+    ("a select keeps the shader pass", "if (v.select) have_spass = false;", ""),
     ("reads after the last draw are ignored", "if (node.tail_read) mfc.touch(kAsset);", ""),
     ("the context's held vertex program is ignored", "if (L.r(0x3885C) == v.hdr_ea) return;", ""),
     ("the program window keeps 112 bytes", "std::memmove(win, win + 384, 128);", "std::memmove(win, win + 384, 112);"),
@@ -1641,7 +1808,7 @@ PLANTED = [
     ("a program select takes another entry", "key == 10000u ? 1u : key == 10002u ? 2u : 0u", "key == 10000u ? 1u : key == 10002u ? 1u : 0u"),
     ("a level-of-detail test is off by one", "n[0x11] < 1u || n[0x10] > 1u", "n[0x11] < 1u || n[0x10] > 2u"),
     ("the matrix product is the other way round", "mat4_mul_spu(rd_mat4_be(ls + 0x388C0), rd_mat4_be(ls + 0x390C0))", "mat4_mul_spu(rd_mat4_be(ls + 0x390C0), rd_mat4_be(ls + 0x388C0))"),
-    ("a visibility store is skipped for a bit already set", "if (old_flags & 0x2000u) {\n            stats.instances_culled++;\n            continue;\n        }\n        have_spass = false;\n        for (const ListDraw&", "if (old_flags & 0x6000u) {\n            stats.instances_culled++;\n            continue;\n        }\n        have_spass = false;\n        for (const ListDraw&"),
+    ("a visibility store is skipped for a bit already set", "if (old_flags & 0x2000u) {\n            stats.instances_culled++;\n            continue;\n        }\n        have_spass = false;\n        for (const ListVisit&", "if (old_flags & 0x6000u) {\n            stats.instances_culled++;\n            continue;\n        }\n        have_spass = false;\n        for (const ListVisit&"),
     ("the texture cache ignores a change", "if (d.tex_ea != cur_tex_ea) {", "if (cur_tex_ea == 0) {"),
     ("the vertex format is called every draw", "if (d.vfmt_ea != cur_vfmt_ea) {", "if (true) {"),
     ("a draw reserves one word less", "if (!rsx.reserve((n + 8u) * 4u)) return;", "if (!rsx.reserve((n + 7u) * 4u)) return;"),
@@ -1654,7 +1821,7 @@ PLANTED = [
 ]
 
 
-TAG_FAULTS = {x[0] for x in PLANTED[:3]}
+TAG_FAULTS = {"a jump that is not taken forgets the shader pass", "a select keeps the shader pass", "reads after the last draw are ignored"}
 # Only where the opaque program pair was captured.
 PLANTED_OPAQUE = [
     ("a refilled cache way loses its number", "(a & 0xFFFFFC00u) | (t[0] & 0x1FEu)", "a & 0xFFFFFC00u"),

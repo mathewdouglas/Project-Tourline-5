@@ -172,7 +172,8 @@ no overlay bypass, reservation-check change or lock striping. The updated
 **Native W6 Milestone 4, offline (2026-12-02).** `src/gt5p_native_w6.cpp` also takes the node-list depth pass
 (`0x0453`), alpha-tested and opaque, with the matrix cache decoded (10 of 42 fixtures eligible). Not built, no switch, never
 live; Milestone 3's live contracts stay open. Earlier errors found and fixed: cull switch at header `+0x5C`, texture byte 9,
-surface words, line-cache way numbers, half-float surfaces, MFC tag after a node's last draw. Test: `scripts/test/native_w6.py <fixtures> --planted`. See Milestone 4 in
+surface words, line-cache way numbers, half-float surfaces, MFC tag after a node's last draw. Submesh records are read where the
+body reads them (third step); other model records are still read once, and a late unsupported record has no continuation. Test: `scripts/test/native_w6.py <fixtures> --planted`. See Milestone 4 in
 [docs/v035-scene-producer-contract.md](docs/v035-scene-producer-contract.md).
 
 **VRR / allow tearing (2026-12-02, opt-in, default off).** `video.vrr` / `RSX_VRR=1` (strict), restart: `libs/video/rsx_vrr.h` and `swap_present()` in the D3D12 backend; frames with generated frames keep the plain path; a refused tearing Present falls back once for the session (`RSX_FAIL_TEST=tearing[:frame]` tests it). It cannot tell whether a monitor runs VRR, which was not established here. Tests: `scripts/test/vrr_policy.py [--device]`. Short live checks on both engines; see [docs/plan-vrr.md](docs/plan-vrr.md).

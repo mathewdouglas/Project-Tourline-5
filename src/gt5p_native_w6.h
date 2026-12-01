@@ -15,8 +15,9 @@
  *   - pass: the same recognition, then the operation in the body's own read,
  *     emission and effect order, in place on local store. Shared state is
  *     touched only through the sink (lock-line get/put, DMA put).
- *   - Instance blocks and matrices are read where the body reads them. Model
- *     assets are read once, before the first effect.
+ *   - Instance blocks and matrices, list entries and submesh records (node-list pass)
+ *     are read where the body reads them. Other model assets are read once, before
+ *     the first effect.
  *
  * docs/v035-scene-producer-contract.md, Milestones 3 and 4, has the contract.
  */
@@ -50,6 +51,9 @@ enum class W6Status : int {
     kDeclinedModelExpressionShape,
     kDeclinedModelExpressionProgram,
     kDeclinedModelPointers,
+    /* After effects, like the kError group: a record read at its own time holds a value this
+     * shape does not support. There is no continuation. */
+    kErrorLateInputUnsupported,
 };
 
 const char* gt5p_native_w6_status_str(W6Status st);

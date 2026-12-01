@@ -36,6 +36,7 @@ const char* gt5p_native_w6_status_str(W6Status st) {
         case W6Status::kDeclinedModelExpressionShape: return "DECLINED_MODEL_EXPRESSION_SHAPE";
         case W6Status::kDeclinedModelExpressionProgram: return "DECLINED_MODEL_EXPRESSION_PROGRAM";
         case W6Status::kDeclinedModelPointers:     return "DECLINED_MODEL_POINTERS";
+        case W6Status::kErrorLateInputUnsupported: return "ERROR_LATE_INPUT_UNSUPPORTED";
     }
     return "UNKNOWN";
 }
@@ -1014,6 +1015,22 @@ void emit_fp(RsxStream& rsx, const FpDesc& fp) {
     }
 }
 
+/* Unindexed triangles from vertex 0 (a submesh without indices) */
+void emit_arrays(RsxStream& rsx, uint32_t count) {
+    if (count == 0) return;
+    const uint32_t n = (count + 255u) >> 8;
+    if (!rsx.reserve((n + 9u) * 4u)) return;
+    rsx.w(0x400C1714u);
+    for (int k = 0; k < 3; ++k) rsx.w(0u);
+    rsx.hdr(0x1808u, 1);
+    rsx.w(5u);
+    rsx.w(0x40000000u | (n << 18) | 0x1814u);
+    for (uint32_t k = 0; k < n; ++k)
+        rsx.w(((std::min(count - k * 256u, 256u) - 1u) << 24) | (k * 256u));
+    rsx.hdr(0x1808u, 1);
+    rsx.w(0u);
+}
+
 /* Indexed triangles, one 0x1824 word per 256 indices */
 void emit_draw(RsxStream& rsx, uint32_t idx_rsx_off, uint32_t idx_count) {
     const uint32_t n = (idx_count + 255u) >> 8;
@@ -1086,10 +1103,9 @@ bool resources_supported(const uint8_t* ls) {
  * fragment constants, one alpha-test texture per submesh. */
 struct ListDraw {
     uint32_t vfmt_ea = 0, call_rsx_off = 0;
-    uint32_t vtx_rsx_off = 0, idx_rsx_off = 0, idx_count = 0;
+    uint32_t vtx_rsx_off = 0, idx_rsx_off = 0, idx_count = 0, vtx_count = 0;
     uint8_t  attr_n = 0;
     VAttrSlot attrs[16]{};
-    bool     select = false; /* a program select came before: the body forgets the shader pass it has bound */
     bool     opaque = false; /* material bit 15: the pass's own depth program, no texture */
     uint32_t coverage = 0;   /* material bit 14 */
     uint32_t tex_ea = 0, tex_words[13]{};
@@ -1097,9 +1113,18 @@ struct ListDraw {
 
 struct ListNode {
     bool     skipped = false; /* not this level of detail, or outside the view */
-    bool     tail_read = false; /* the program reads something after its last draw */
+    bool     tail_read = false; /* the program is refilled after its last submesh */
     uint32_t ea = 0;
-    std::vector<ListDraw> draws;
+    std::vector<struct ListVisit> visits;
+};
+
+/* One submesh operation of a node program. The record is read again where the body reads it. */
+struct ListVisit {
+    uint32_t submesh = 0;
+    bool     select = false; /* a program select came before: the body forgets the shader pass it has bound */
+    bool     drawn = false;
+    uint8_t  rec[48]{};      /* as recognised */
+    ListDraw draw;
 };
 
 struct Plan {
@@ -1408,11 +1433,16 @@ W6Status prepare_depth_programs(const uint8_t* ls, CheckedGuestMem& cm, Plan& pl
     return W6Status::kOk;
 }
 
-W6Status prepare_list_draw(const uint8_t* ls, CheckedGuestMem& cm, Plan& pl, uint32_t submesh_idx, ListNode& node) {
+/* The largest draw one buffer can hold after a flush carries up to 12 bytes: 500 batch words (499 unindexed). */
+constexpr uint32_t kMaxIndices = 500u * 256u, kMaxVertices = 499u * 256u;
+
+/* What one submesh record leads to. Every further record is read here too; `drawn` is false when it is not this level of
+ * detail or not in view. */
+W6Status prepare_list_draw(const uint8_t* ls, CheckedGuestMem& cm, Plan& pl, const uint8_t sub[48], ListDraw& d, bool& drawn) {
     const Mdl3Tables& mdl = pl.mdl;
-    ListDraw d;
-    uint8_t sub[48], mat[52], sp[40], rec[16], tex[52];
-    if (!cm.read(mdl.submesh_table_ea + submesh_idx * 48u, sub, 48)) return W6Status::kDeclinedGuestReadFailed;
+    uint8_t mat[52], sp[40], rec[16], tex[52];
+    d = ListDraw{};
+    drawn = false;
     /* Flags: 0x4000 and 0x1000 are not consulted by this pass. +6 is the level of detail, here 1. */
     if ((rd_be16(sub) & ~0x5000u) != 0x0845u) return W6Status::kDeclinedSubmesh;
     if (sub[6] != 1u) return W6Status::kOk;
@@ -1423,8 +1453,8 @@ W6Status prepare_list_draw(const uint8_t* ls, CheckedGuestMem& cm, Plan& pl, uin
     d.vtx_rsx_off = rd_be32(sub + 0x10);
     d.idx_count = rd_be32(sub + 0x14);
     d.idx_rsx_off = rd_be32(sub + 0x1C);
-    /* A reservation must stay far below one 2 KiB buffer */
-    if (box_count > 8u || d.vtx_rsx_off == 0 || d.idx_rsx_off == 0 || d.idx_count == 0 || d.idx_count > 0x8000u)
+    d.vtx_count = rd_be32(sub + 0x08);
+    if (box_count > 8u || d.idx_count > kMaxIndices || (d.idx_count == 0 && d.vtx_count > kMaxVertices))
         return W6Status::kDeclinedSubmesh;
     if (box_count) {
         const uint32_t box_ea = rd_be32(sub + 0x28);
@@ -1442,7 +1472,7 @@ W6Status prepare_list_draw(const uint8_t* ls, CheckedGuestMem& cm, Plan& pl, uin
     if (mat[0] & 0x80u) {
         d.opaque = true;
         const W6Status ds = prepare_depth_programs(ls, cm, pl);
-        if (ds == W6Status::kOk) node.draws.push_back(d);
+        drawn = ds == W6Status::kOk;
         return ds;
     }
     /* Alpha-tested: one texture, no parameter animation */
@@ -1475,7 +1505,7 @@ W6Status prepare_list_draw(const uint8_t* ls, CheckedGuestMem& cm, Plan& pl, uin
     if (!cm.read(d.tex_ea, tex, 52)) return W6Status::kDeclinedGuestReadFailed;
     if (!tex_record_ok(tex)) return W6Status::kDeclinedMaterial;
     for (int k = 0; k < 13; ++k) d.tex_words[k] = rd_be32(tex + k * 4);
-    node.draws.push_back(d);
+    drawn = true;
     return W6Status::kOk;
 }
 
@@ -1494,11 +1524,13 @@ W6Status prepare_list_program(const uint8_t* ls, CheckedGuestMem& cm, Plan& pl, 
     auto s16 = [&u16](uint32_t o) { return (int32_t)(int16_t)u16(o); };
     bool select = false;
     auto draw = [&](uint32_t submesh) {
-        const size_t had = node.draws.size();
-        const W6Status st = prepare_list_draw(ls, cm, pl, submesh, node);
-        if (node.draws.size() == had) { node.tail_read = true; return st; } /* read, not drawn */
-        node.draws.back().select = select;
+        ListVisit v;
+        v.submesh = submesh;
+        v.select = select;
+        if (!cm.read(pl.mdl.submesh_table_ea + submesh * 48u, v.rec, 48)) return W6Status::kDeclinedGuestReadFailed;
+        const W6Status st = prepare_list_draw(ls, cm, pl, v.rec, v.draw, v.drawn);
         select = node.tail_read = false;
+        node.visits.push_back(v);
         return st;
     };
     for (uint32_t pc = 0, steps = 0; pc < size && steps < 4096u; ++steps) {
@@ -1644,8 +1676,11 @@ W6Status make_list_plan(const uint8_t* ls, const W6PassEntry& en, CheckedGuestMe
             if (st != W6Status::kOk) return st;
             pl.node_seen[idx] = 1;
         }
-        draws += (uint32_t)node.draws.size();
-        for (const auto& d : node.draws) words += 64u + (d.opaque ? (uint32_t)(pl.depth_vp.ucode_words.size() + pl.vp.ucode_words.size()) * 2u + 160u : 0u) + (d.idx_count + 255u) / 256u;
+        draws += (uint32_t)node.visits.size();
+        for (const auto& v : node.visits) {
+            const ListDraw& d = v.draw;
+            if (v.drawn) words += 64u + (d.opaque ? (uint32_t)(pl.depth_vp.ucode_words.size() + pl.vp.ucode_words.size()) * 2u + 160u : 0u) + (std::max(d.idx_count, d.vtx_count) + 255u) / 256u;
+        }
         if (draws > kMaxListDraws) return W6Status::kDeclinedNode;
     }
 
@@ -1671,7 +1706,7 @@ W6Status make_list_plan(const uint8_t* ls, const W6PassEntry& en, CheckedGuestMe
     return W6Status::kOk;
 }
 
-W6Status run_list_plan(Ls L, W6PassEntry& en, const Plan& pl, W6GuestMem& mem, W6EffectSink& sink, W6CompileStats& stats) {
+W6Status run_list_plan(Ls L, W6PassEntry& en, Plan& pl, W6GuestMem& mem, W6EffectSink& sink, W6CompileStats& stats) {
     uint8_t* ls = L.b;
     constexpr uint32_t kAsset = 8u;
     Mfc mfc(mem, sink, stats, en.mfc_tag);
@@ -1682,6 +1717,8 @@ W6Status run_list_plan(Ls L, W6PassEntry& en, const Plan& pl, W6GuestMem& mem, W
         en.mfc_tag = mfc.latch();
         return st;
     };
+    std::vector<InputRange> unused; /* read at its own time: what it sees is what the body sees */
+    CheckedGuestMem late(mem, stats, unused);
     uint32_t cur_tex_ea = 0, cur_vfmt_ea = 0, depth_coverage = 0;
     bool depth_mode = false, have_state = false, sent_1ff8 = false, have_spass = false;
 
@@ -1756,9 +1793,19 @@ W6Status run_list_plan(Ls L, W6PassEntry& en, const Plan& pl, W6GuestMem& mem, W
             continue;
         }
         have_spass = false;
-        for (const ListDraw& d : node.draws) {
-            if (d.select) have_spass = false;
-            mfc.touch(kAsset); /* submesh, material, box, format, shader pass */
+        for (const ListVisit& v : node.visits) {
+            if (v.select) have_spass = false;
+            /* The submesh record, where the body reads it: after the last draw's emission, into a buffer it keeps for this
+             * draw. A changed one is taken as it is, with whatever it now leads to. */
+            uint8_t sub[48];
+            if (!mfc.read(pl.mdl.submesh_table_ea + v.submesh * 48u, sub, 48, kAsset)) return done(W6Status::kErrorEffectSinkFailed);
+            ListDraw fresh;
+            bool drawn = v.drawn;
+            const bool changed = std::memcmp(sub, v.rec, 48) != 0;
+            if (changed && prepare_list_draw(ls, late, pl, sub, fresh, drawn) != W6Status::kOk)
+                return done(W6Status::kErrorLateInputUnsupported);
+            if (!drawn) continue;
+            const ListDraw& d = changed ? fresh : v.draw;
             if (d.opaque) {
                 if (!depth_mode) {
                     uint32_t vp_ea = 0, fp_ea = 0;
@@ -1839,7 +1886,8 @@ W6Status run_list_plan(Ls L, W6PassEntry& en, const Plan& pl, W6GuestMem& mem, W
                 L.w(0x38010, 0);
                 mx.groups = 0;
             }
-            emit_draw(rsx, d.idx_rsx_off, d.idx_count);
+            if (d.idx_count) emit_draw(rsx, d.idx_rsx_off, d.idx_count);
+            else emit_arrays(rsx, d.vtx_count);
             if (rsx.failed()) return done(W6Status::kErrorAllocatorFailed);
             stats.instances_drawn++;
         }
