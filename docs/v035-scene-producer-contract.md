@@ -198,7 +198,7 @@ from scratch 1,200; programs the context holds 128; draw kinds mixed, table acro
 the job 16 input changed. Live-outs: each of the 423 to 499 quadwords the lifted pass wrote outside the compared ranges was
 changed at its return; none matters later. Planted faults 34 of 34 rejected (stale cache used, clean cache recomputed, wrong
 half, wrong source, bit not cleared, whole word cleared, pending dropped and others). Byte sample, 1 in 11 of `res_03` and `trk_06`: 18,424
-exact, 1,365 declined, 18 reference failures (4 crash in the lifted init, 13 read records the capture lacks, 1 both sides).
+exact, 1,365 declined, 18 reference failures (4 crashes: 3 located in the lifted init and one location inferred, 13 read records the capture lacks, 1 both sides).
 Runtime adapter 10 of 10 on all ten fixtures. **Not parity, and not counted:** runs whose reference reads records that were not captured
 (up to 617 in one set), input-changed errors, declines.
 
