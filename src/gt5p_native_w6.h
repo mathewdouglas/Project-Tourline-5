@@ -98,6 +98,22 @@ struct W6CompileStats {
     W6Status status = W6Status::kOk;
 };
 
+/* Continuation study (offline, node-list pass only; docs: Milestone 4, continuation). The native prefix runs list entries
+ * 0..n-1, then leaves the lifted pass's own state for its registered entry 0x157E0: every effect of entry n-1 done, no
+ * read of entry n begun. A failure found inside an entry is not covered. */
+struct W6Handoff {
+    static constexpr uint32_t kResumePc = 0x157E0u; /* registered */
+    static constexpr uint32_t kReturnPc = 0x549Cu;  /* registered; the lifted return address 0x5450 is a branch to it and is not */
+    uint32_t stop_at = 0xFFFFFFFFu; /* hand off before this list entry (the count: after the last) */
+    bool     look_ahead = false;    /* hand off before an entry whose index or submesh records are no longer supported */
+    uint32_t gpr[128][4]{};         /* in: at 0x5158; out, when taken: at kResumePc (preferred word first) */
+    bool     taken = false;
+    uint32_t entry = 0;
+    uint32_t ls_bytes = 0;          /* local store written to build the state */
+};
+
+W6Status gt5p_native_w6_pass_handoff(uint8_t* ls, W6PassEntry& entry, W6GuestMem& mem, W6EffectSink& sink,
+                                     W6Handoff& handoff, W6CompileStats* out = nullptr);
 W6Status gt5p_native_w6_recognize(const uint8_t* ls, const W6PassEntry& entry, W6GuestMem& mem,
                                   W6CompileStats* out = nullptr);
 W6Status gt5p_native_w6_pass(uint8_t* ls, W6PassEntry& entry, W6GuestMem& mem, W6EffectSink& sink,

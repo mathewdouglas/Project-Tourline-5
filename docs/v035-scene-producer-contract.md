@@ -144,6 +144,126 @@ The saved `--w4-decomp` implementation chooses the latest preceding positive rea
 
 ---
 
+## Milestone 4, continuation study: one boundary, offline (2026-12-02)
+
+**Result: go for one boundary, with a concrete limit.** A native prefix of the node-list pass can hand the operation to the unmodified
+lifted suffix between two list entries, at the registered entry `0x157E0`, and the whole job is identical. The boundary does **not** recover
+a value found unsupported inside an entry; the finer boundary that would need is named below and not built. Offline only, `trk_05` only:
+no switch, not in the build, no live hook. "After-effect recovery" stays open.
+
+### The boundary
+
+`0x157E0` is the list loop's head test. `0x157BC` (the advance) falls into it after an entry, and the list setup branches to it before the first.
+
+| | Effects |
+|---|---|
+| Before it, entries 0..k-1 | every visibility get/put pair, program uploads, stream flushes, slab chains and cache-line gets of those entries. Commands they emitted may still sit unflushed in the 2 KiB stream buffer: that is state, not an effect |
+| After it, entry k | its list read, node read, culling, visibility pair and draws, then the rest of the list, `0x549C` (chain iterator), `0x11400`, `0x19C08`, return to `0x42FC` |
+
+`0x15794` and `0x157A8` are not usable. `0x157A8` is a return address inside generated code, not a registered entry; entering at `0x15794` runs
+`0x129E0` again, which repeats an entry's visibility pair and draws if they were already done.
+
+**Return chain.** Generated calls are host calls: `bi $r0` only sets `ctx->pc` while `host_depth > 0`, and the drain loop of the call site compares that
+with its own return address. Entering the suffix from the pass's call site (`0x42F8`) leaves no host frame for `0x15160`'s caller, so its
+return address decides where the drain loop goes. The lifted one, `0x5450`, is **not registered** (it is one branch to `0x549C`), so setting a pc is not
+enough. The built frame holds `0x549C`, which is registered and is where `0x5450` goes. No continuation thunk is needed. The entry hook sets
+`pc = 0x157E0`, sets the trampoline to `spu_indirect_branch` and returns to the host; `spu_drain_call(ctx, 0x42FC)` then dispatches `0x157E0`, comes back with
+`0x549C`, dispatches that, and ends when `0x42FC` is reached (it logs one `drain-resume` line). With `0x5450` in the frame the offline dispatcher
+stops; the real runtime finished one run identically, by the drain's restart path as its source reads (not traced), which is not a contract.
+
+### State at the boundary
+
+All of it is built by `materialize_list_handoff()` from the registers at `0x5158`, the bytes the native pass read, and the native caches. Nothing is copied
+from a lifted run. 6,005 to 6,201 bytes of local store, 128 registers. The time this takes was not measured.
+
+| State | Value, and the code that leaves it |
+|---|---|
+| r1 | entry sp - 352 - 624, each word |
+| r86, r101, r103, r102 | list record, pass struct, model, mode (`0x5428`..`0x5448`, `0x15160`) |
+| r87..r95 | record quadwords, rotated; r94 preferred word = list + 4k |
+| r97, r96, r99, r126 | k; any-drawn (dead, see below); any-stream; 0 minus `0x151E8` in the other words |
+| r104..r125, r127 | the job's, untouched |
+| frame of `0x5158` (352 bytes) | LR, r80..r86, r126 of the entry; back chain; iterator `{header, -1, kept, 0}`; header `+40..+6F`; list record |
+| frame of `0x15160` (624 bytes) | LR `0x549C`; r80..r86 as at `0x544C` (r80 = flags & 15, r81 = model, r82 = header copy, r83 and r86 = the flag quadword turned and plain, r84 = 0, r85 = `FFFF0000`); r87..r103 of the entry; r126 = 0 minus `0x5168` |
+| `273D0` | header copy, 176 bytes |
+| `27580`..`275B2` | header `+00..+32` (`0x48E0`); `275C0` byte 0 = (old & 3F \| 82) & ~19, byte 1 & 7F (`0x5D28`) |
+| `275CC`, `275D0`, `275DC` | state record once sent, vertex format bound, `cam[AD0]` once sent or that minus 1 |
+| `27670` | 16 texture slots, cleared by `0xF3A0`; slot 0 = the bound record |
+| `27D60` (2,784), `288C0` (1,280) | camera and states with overrides; pointer words at `+B08..+B57`, -1 at `+1090` (`0xFDB8`) |
+| model header copy | stamp `cam[9C0] - 40000000h` in each fragment-program and set record (`0xF508`, `0xF5A8`); `cam[9C0]` in the bound program's record (`0xFCB4`) |
+| `2B800`..`2B82F` | -1 after a draw (`0x199F8`) |
+| `3BE00`, `3C600` | vertex and fragment program records the context words `39C14`/`39C18` name |
+| `38000..0C`, `39BF4..FC`, the 2 KiB buffers, `39C80..`, `3885C..68`, `38010`, `39400`, `39A88..39B8F` | already the native pass's own state |
+| MFC | tag channel = last command's; reservation, atomic status and lock-line buffer left by the real commands; no outstanding list; tag masks and size registers are written before use |
+| Control | interrupt enable, mask and event status unchanged; `host_depth` and the drain loop are the call site's; image unchanged |
+
+**Dead at this boundary, from the disassembly:** r0, r2..r85, r98 and r100 (written before read in `0x15250`..`0x15794`); r96 (only reaches r3, overwritten at
+`0x549C`); the other words of r86..r97; `275C8`, `275D4`, `275D8` (cleared at `0x12C14` in each entry that passes culling, before any reader); record staging
+`27480`, `27960`, `29E70`, `2AB40`, `2AC00`, `2B200`; locals `3F4F0..3F5BF`; everything below `3F4E0`; the tag channel before entry 0 (its list read sets it).
+
+**Two facts this found.** The fragment program's generation word is stamped when it is bound, also in this shape; the native pass does not
+write it (no reader left in the job, but a suffix needs it). And the second table's count in the model header is at record `+2`, not `+0`:
+`list_model_supported()` bounded the wrong halfword, now corrected.
+
+### Whole operations
+
+`scripts/test/native_w6_cont.py scratch/pv/w6_fixtures_trk/w6_job_05.bin` (events with tags, sizes and bytes, live-outs, matrix state, manager hand-off):
+
+| Test | Exact | Wrong | Not parity |
+|---|---|---|---|
+| hand-off before every entry 0..74 | 75 | 0 | |
+| built local store, registers and tag against the lifted checkpoint, all bytes outside the dead ranges | 75 of 75 | 0 | one word differs by design (the return address) |
+| irrelevant state poisoned: before the prefix, at the resume, both | 200 | 0 | |
+| list order, repeats, out-of-range; random boundary | 600 | 0 | |
+| index counts and allocator room (flush and slab boundaries) | 600 | 0 | |
+| matrix, binding, group, flag-byte state | 200 | 0 | 200 reference failed (uncaptured reads) |
+| culling, visibility flag already set | 241 | 0 | 159 reference failed |
+| real `spu_drain`/`spu_channels`/`spu_coherency`, 0..74, alone and with a peer reserving the allocator line | 150 | 0 | |
+
+In every bridged run the observer at `0x157E0` saw no lifted visit before the resume. The drawing entries are 50 and 51, so boundaries 51 and 52 follow
+4 and 7 of the 13 events; the repeated lists cover warm caches. **Planted faults: 19 of 19 caught**, among them an entry issued twice, an entry skipped, one more
+allocator pair, one more visibility pair, stale stream address, tag channel, return address (and `0x5450` itself), stack pointer, saved registers, and each cold cache.
+Leaving a built quadword at its entry value breaks 25 of 352 (entry 0), 124 of 462 (51) and 179 of 526 (74): that is fixture liveness, not a
+proof; completeness rests on the byte comparison and the disassembly. The entry-74 comparison includes bytes nothing on this fixture reads.
+
+### Late values
+
+Two classes, changed before every effect. "Without" is the current native pass, "with" looks at an entry's index and submesh records before
+starting it and hands over if it cannot take them.
+
+| Late value | Without | With |
+|---|---|---|
+| list index (other node, repeat, out of range), every entry | 3,075 exact, 441 stopped after effects | **3,516 exact**, 441 handed over, 0 left |
+| submesh flags: primitive type 7 or 1, index size bit, two bits that hide the submesh (five kinds, all handled by the lifted code with captured records); captured list, each | 206 exact, 70 terminal | 226 exact (20 handed over, 18 with changed output), **50 terminal** |
+| the same, drawing nodes repeated, each | 168 exact, 729 terminal | 552 exact (384 handed over, 300 changed), **345 terminal** |
+
+**The list-index result holds at effect-boundary resolution, in this harness.** A write between the look-ahead and the read is also caught (the
+read itself hands over), but real concurrency was not run. **The submesh result is a counter-example to the boundary:** a record that
+changes after its own entry's visibility store is found at `0x11F40`, when the entry's effects have begun. Resuming at `0x157E0` would repeat them; nothing
+in this state can express "half an entry". It stays terminal.
+
+**The finer boundary that class needs:** after one submesh operation, before the next opcode: `0x15108` (registered; refills the window, then `0x12CDC`),
+and `0x12CA0` (registered) for an entry's first one. It adds `0x129E0`'s 496-byte frame (saved r80..r93, r126 and a return address `0x157A8` that is not
+registered), the interpreter registers, the 512-byte window and reader at `sp+80`, the box and node copies, and the three shader-pass words that are dead
+here. `0x157A8` would become `0x157BC`, which is equivalent only while r99 is 0 (no per-node streams) and r96 is dead. Both facts are guarded or shown here, but the
+boundary is **not demonstrated**.
+
+### What this does not cover
+
+A sink or allocator failure with an unknown commit: the state at such a point is not a boundary, and continuation is not recovery from it. Interrupts during the
+prefix or at the resume hop (the drain loop takes a pending one there, with `srr0 = 157E0`; not tested). Opaque draws (the hand-off is refused once one ran). A
+program without a generation record (refused). The instanced shape. Other read-once classes: a change in node, material, texture, format or program
+is not looked at. Real concurrency and readability. Any live use.
+
+### Ranked live contracts that remain
+
+1. A mid-entry boundary (`0x15108`/`0x12CA0`), offline on `trk_05`, only if late submesh values are to be closed. This is the next bounded step; the frame and reader state above are its whole scope.
+2. Interrupts and list stalls: yield at the same boundary, and the resume hop's own interrupt.
+3. Remaining read-once classes, by measured differences (texture, material, format and attributes; state and programs; node, box, program).
+4. Sink and allocator errors with unknown commit: a separate ownership rule.
+5. Readability at each read's own time.
+6. Real concurrency, two host threads on the real coherency code.
+
 ## Milestone 4, third step: when the depth pass reads its inputs, and the submesh record repaired (2026-12-02)
 
 Offline only; eligibility unchanged (10 of 42). One class of read-once input is repaired for supported changed values, with late unsupported values still terminal. The others are measured, not closed.

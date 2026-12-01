@@ -57,6 +57,7 @@ extern void (*g_spu_put_hook)(uint32_t ea, uint32_t size);
 extern void gt5p_wwsjob_spu_recomp_register(void);
 extern void gt5p_b0173BF00_spu_recomp_register(void);
 extern int gt5p_w6_pass_5158(spu_context* ctx);
+extern int gt5p_w6_pass_5158_handoff(spu_context* ctx, uint32_t stop_at);
 extern const char* gt5p_w6_last_status(void);
 extern uint32_t gt5p_w6_last_reads(uint32_t* bytes);
 ''' + STUBS + r'''
@@ -89,7 +90,7 @@ int gt5p_w6_ea_readable(uint32_t ea, uint32_t n) {
 
 u128 w6_test_dec(void) { u128 v; memset(&v, 0, sizeof v); v._u32[0] = 0x12345678u; return v; }
 
-static int s_mode, s_taken, s_stopped;
+static int s_mode, s_taken, s_stopped, s_stop_at = -1, s_lifted_lr;
 static uint32_t s_inject; /* event raised exactly at the pass's entry */
 static LARGE_INTEGER s_t0, s_t1;
 static uint32_t s_x_int, s_x_mask, s_x_stat, s_x_tag, s_x_resv, s_x_resv_ea, s_x_atom;
@@ -98,7 +99,8 @@ int w6_entry_hook(spu_context* ctx) {
     ctx->event_status |= s_inject;
     QueryPerformanceCounter(&s_t0);
     if (!s_mode) return 0;
-    const int r = gt5p_w6_pass_5158(ctx);
+    const int r = s_stop_at < 0 ? gt5p_w6_pass_5158(ctx) : gt5p_w6_pass_5158_handoff(ctx, (uint32_t)s_stop_at);
+    if (r == 3 && s_lifted_lr) { ctx->ls[ctx->gpr[1]._u32[0] + 0x282] = 0x54; ctx->ls[ctx->gpr[1]._u32[0] + 0x283] = 0x50; } /* 0x5450: no entry */
     s_taken = r;
     if (r < 0) { s_stopped = 1; longjmp(s_end, 2); }
     return r;
@@ -276,6 +278,36 @@ static int check(void) {
     return bad;
 }
 
+/* The native prefix, then the lifted suffix on the real dispatch and drain code (--handoff N: every boundary 0..N). */
+static int handoff(int count) {
+    static Snap a, b;
+    char why[200];
+    int bad = 0, same = 0;
+    a.mem = (uint8_t*)malloc((size_t)s_npages << 16); b.mem = (uint8_t*)malloc((size_t)s_npages << 16);
+    const uint32_t alloc = be(s_fx + sizeof(Hdr) + 0x39BCC);
+    for (int peer = 0; peer < 2; ++peer)
+        for (int k = 0; k <= count; ++k) {
+            s_stop_at = -1;
+            const int ra = one(0, 0, s_hdr.init_event_mask, peer ? alloc : 0, &a);
+            s_stop_at = k;
+            const int rb = one(1, 0, s_hdr.init_event_mask, peer ? alloc : 0, &b);
+            const int ok = ra == 1 && rb == 1 && b.taken == 3 && !diff(&a, &b, why);
+            if (!ok) { if (bad < 5) printf("    entry %d: job end %d/%d, hook %d, %s\n", k, ra, rb, b.taken, ra == 1 && rb == 1 ? why : ""); ++bad; }
+            else ++same;
+        }
+    printf("[%s] prefix and lifted suffix on the real runtime: %d of %d identical (alone and with a peer reserving the allocator line)\n", bad ? "FAIL" : "PASS", same, same + bad);
+    fflush(stdout);
+    /* the lifted return address in the built frame: no registered entry, so the runtime cannot come back this way */
+    s_lifted_lr = 1; s_stop_at = 0;
+    one(0, 0, s_hdr.init_event_mask, 0, &a);
+    const int r = one(1, 0, s_hdr.init_event_mask, 0, &b);
+    const int same_lr = r == 1 && !diff(&a, &b, why);
+    printf("[%s] with the lifted return address 0x5450 instead: job end %d, %s (lookup of 0x5450: %s, 0x549C: %s, 0x157E0: %s)\n", "INFO", r,
+           same_lr ? "identical" : "not identical", spu_lookup(0x5450u, 36) ? "entry" : "none", spu_lookup(0x549Cu, 36) ? "entry" : "none", spu_lookup(0x157E0u, 36) ? "entry" : "none");
+    fflush(stdout);
+    return bad;
+}
+
 static int cmp_d(const void* a, const void* b) { double x = *(const double*)a, y = *(const double*)b; return x < y ? -1 : x > y; }
 static void bench(int n) {
     LARGE_INTEGER f; QueryPerformanceFrequency(&f);
@@ -320,6 +352,7 @@ int main(int argc, char** argv) {
     gt5p_b0173BF00_spu_recomp_register();
     spu_overlay_register_region(0x0173BF00u, 144288u, 36);
     g_spu_put_hook = put_hook;
+    if (argc > 3) { const int b = handoff(atoi(argv[3])); printf("=== RUNTIME HAND-OFF %s ===\n", b ? "FAIL" : "PASS"); return b != 0; }
     const int bad = check();
     if (!bad && argc > 2) bench(atoi(argv[2]));
     printf("=== RUNTIME ADAPTER %s ===\n", bad ? "FAIL" : "PASS");
@@ -332,6 +365,7 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("fixture")
     ap.add_argument("--bench", type=int, default=0, metavar="N")
+    ap.add_argument("--handoff", type=int, default=0, metavar="N", help="continuation study: hand over before each list entry 0..N")
     ap.add_argument("--fma", action="store_true", help="build the lifted body and the native pass with FMA")
     ap.add_argument("--profile", type=pathlib.Path, help="PGO profile for the lifted side and the runtime (as a release build has)")
     args = ap.parse_args()
@@ -343,7 +377,7 @@ def main() -> int:
         # does not read it). Fixed here, so that two runs of the same code agree.
         def fixed_timer(text: str) -> str:
             return '#include "spu_context.h"\nu128 w6_test_dec(void);\n' + text.replace("spu_rdch(ctx, SPU_RdDec)", "w6_test_dec()")
-        (t / "body.c").write_text(fixed_timer(native_w6.patched_body()), encoding="utf-8")
+        (t / "body.c").write_text(fixed_timer(native_w6.patched_body().replace('if (w6_entry_hook(ctx)) { SPU_RET(ctx); }', '{ int _h = w6_entry_hook(ctx); if (_h == 3) return; if (_h) { SPU_RET(ctx); } }')), encoding="utf-8")
         shutil.copytree(native_w6.LIFTED_WWS.parent, t / "wws", ignore=lambda d, n: [x for x in n if not x.endswith(".h")])
         (t / "wws" / "wws.c").write_text(fixed_timer(native_w6.LIFTED_WWS.read_text(encoding="utf-8")), encoding="utf-8")
         inc = " ".join(f'/I"{d}"' for d in (REPO / "src", REPO / "generated" / "spu_lifted" / "b0173BF00", RT, RT / "include",
@@ -375,7 +409,7 @@ def main() -> int:
         if r.returncode:
             print("BUILD FAILED\n", r.stdout[-4000:], r.stderr[-4000:])
             return 2
-        cmd = [str(exe), args.fixture] + ([str(args.bench)] if args.bench else [])
+        cmd = [str(exe), args.fixture] + ([str(args.bench)] if args.bench else []) + (["0", str(args.handoff)] if args.handoff else [])
         out = subprocess.run(cmd, timeout=900, capture_output=True, text=True)
         print(out.stdout, end="")
         if out.stderr.strip():

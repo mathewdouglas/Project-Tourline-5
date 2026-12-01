@@ -12,6 +12,14 @@ This log records measurements for the retail US disc build of Gran Turismo 5,
 separately from both GT5 Prologue targets. The working branch is `gt5`.
 Machine-specific dump and RPCS3 paths are in the ignored `AGENTS.local.md`.
 
+## Native W6: continuation study, one boundary works, mid-entry does not (`perf/v0.3.5-draw-prep`, 2026-12-02)
+
+Offline, `trk_05` only. A native prefix now hands the node-list pass to the unmodified lifted suffix at the registered entry `0x157E0` (between two list
+entries): 75 of 75 boundaries exact, state byte-identical to the lifted checkpoint outside disassembly-justified dead ranges, 150 of 150 on the
+real drain and coherency code, 19 of 19 planted bridge faults caught. The saved return address must be `0x549C`, because `0x5450` is not a registered entry. It
+closes late list indices (441 stopped runs, now 0) and part of the late unsupported submesh values (70 to 50 of 276 terminal); the rest changed after their
+own entry's effects, which this boundary cannot carry (finer one named, not built). Not recovery from sink or allocator errors; no live use. See the contract document.
+
 ## Native W6: depth-pass read schedule, submesh record repaired, offline (`perf/v0.3.5-draw-prep`, 2026-12-02)
 
 The lifted read point of every input class is recorded and probed. The submesh record is now read where the body reads it: 55 of 276 changed-value

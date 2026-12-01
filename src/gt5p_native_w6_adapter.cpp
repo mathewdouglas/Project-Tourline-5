@@ -12,6 +12,7 @@
 
 extern "C" {
 void (spu_wrch)(spu_context* ctx, uint32_t channel, u128 value);
+void spu_indirect_branch(spu_context* ctx);
 u128 spu_rdch(spu_context* ctx, uint32_t channel);
 extern uint8_t* vm_base;
 int gt5p_w6_ea_readable(uint32_t ea, uint32_t size); /* every page committed and readable */
@@ -71,10 +72,13 @@ extern "C" uint32_t gt5p_w6_last_reads(uint32_t* bytes) { *bytes = s_stats.guest
 /* At the pass function's entry: 1 = done (return to r0), 0 = run the lifted pass,
  * -1 = stopped after effects. Declines, with no state changed, whenever the lifted
  * code could take an interrupt or a trace is watching its transfers. */
+static bool entry_supported(const spu_context* ctx) {
+    return !((ctx->gpr[0]._u32[0] & 0x3FFFCu) != 0x42FCu || ctx->irq_saved || ctx->mfc_eah != 0 ||
+        ctx->list_stall_mask != 0 || (ctx->event_status & ctx->event_mask) != 0);
+}
+
 extern "C" int gt5p_w6_pass_5158(spu_context* ctx) {
-    if ((ctx->gpr[0]._u32[0] & 0x3FFFCu) != 0x42FCu || ctx->irq_saved || ctx->mfc_eah != 0 ||
-        ctx->list_stall_mask != 0 || (ctx->event_status & ctx->event_mask) != 0)
-        return 0;
+    if (!entry_supported(ctx)) return 0;
     GuestMem mem;
     MfcSink sink(ctx);
     W6PassEntry en;
@@ -87,4 +91,28 @@ extern "C" int gt5p_w6_pass_5158(spu_context* ctx) {
         return 1;
     }
     return s_stats.effects_started ? -1 : 0;
+}
+
+/* Continuation study: the native prefix up to list entry `stop_at`, then the lifted pass from its registered entry.
+ * 3 = the caller must leave through the trampoline set here, to the drain loop of the pass's call site. */
+extern "C" int gt5p_w6_pass_5158_handoff(spu_context* ctx, uint32_t stop_at) {
+    if (!entry_supported(ctx)) return 0;
+    GuestMem mem;
+    MfcSink sink(ctx);
+    W6PassEntry en;
+    en.pass_ea = ctx->gpr[3]._u32[0];
+    en.model_ls = ctx->gpr[4]._u32[0];
+    en.mfc_tag = ctx->mfc_tag;
+    static thread_local W6Handoff ho;
+    ho = W6Handoff{};
+    ho.stop_at = stop_at;
+    std::memcpy(ho.gpr, ctx->gpr, sizeof ho.gpr);
+    s_last = gt5p_native_w6_pass_handoff(ctx->ls, en, mem, sink, ho, &s_stats);
+    if (s_last != W6Status::kOk) return s_stats.effects_started ? -1 : 0;
+    ctx->mfc_tag = en.mfc_tag;
+    if (!ho.taken) return 1;
+    std::memcpy(ctx->gpr, ho.gpr, sizeof ho.gpr);
+    ctx->pc = W6Handoff::kResumePc;
+    g_spu_trampoline_fn = spu_indirect_branch;
+    return 3;
 }

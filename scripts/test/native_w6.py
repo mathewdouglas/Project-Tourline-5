@@ -1817,7 +1817,7 @@ PLANTED = [
     ("the alpha reference test is not repeated", "(pl.state[0x9B] & 0xF0u)", "(pl.state[0x9B] & 0xE0u)"),
     ("the viewport is taken as the surface", "{ (wh & 0xFFFF0000u) | (xy >> 16), (wh << 16) | (xy & 0xFFFFu) }", "{ wh_x, wh_y }"),
     ("an index read leaves the tag channel alone", "if (!mfc.read(pl.list_ea + i * 4u, w, 4, kAsset))", "if (!mem.read(pl.list_ea + i * 4u, w, 4))"),
-    ("a changed list entry goes unnoticed", "if (rd_be32(w) != pl.list[i]) return done(W6Status::kErrorInputChanged);\n", ""),
+    ("a changed list entry goes unnoticed", "if (rd_be32(w) != pl.list[i]) {", "if (false) {"),
 ]
 
 

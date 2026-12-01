@@ -357,6 +357,7 @@ struct VpDesc {
     uint32_t reg_1ef8 = 0;
     uint32_t const_count = 0;
     uint32_t const_reg = 0;
+    std::vector<uint8_t>  raw;           /* the record as the body keeps it in local store */
     std::vector<uint32_t> static_consts; /* 4 words per const */
     std::vector<uint32_t> ucode_words;   /* 4 words per insn */
     std::vector<UniformEntry> uniforms;
@@ -370,6 +371,7 @@ struct FpSamplerEntry {
 struct FpDesc {
     uint32_t fp_ea = 0;
     uint32_t hdr_ea = 0;
+    uint8_t  raw[32]{};
     uint32_t reg_1d60 = 0;
     uint16_t tex_2d = 0, tex_centroid = 0; /* TEXCOORD_CONTROL bits per set */
     uint32_t reg_08e4 = 0;
@@ -700,6 +702,8 @@ bool load_vp_code(CheckedGuestMem& cmem, uint32_t hdr_ea, VpDesc& out) {
     std::vector<uint8_t> blob(blob_sz);
     if (!cmem.read(hdr_ea + 32u, blob.data(), blob_sz)) return false;
 
+    out.raw.assign(hdr_raw, hdr_raw + 32);
+    out.raw.insert(out.raw.end(), blob.begin(), blob.end());
     out.static_consts.resize(out.const_count * 4u);
     for (uint32_t i = 0; i < out.const_count * 4u; ++i)
         out.static_consts[i] = rd_be32(blob.data() + i * 4u);
@@ -1131,6 +1135,7 @@ struct Plan {
     bool list_pass = false, cull_off = false;
     Mat4 mvp{}; /* list pass: the one model-view-projection */
     uint32_t list_ea = 0;
+    uint8_t  rec[96]{};          /* list record */
     std::vector<uint32_t> list;  /* node indices, as recognised */
     std::vector<ListNode> nodes; /* by node index */
     std::vector<uint8_t> node_seen;
@@ -1320,7 +1325,7 @@ bool list_model_supported(const uint8_t* ls, uint32_t mls, const Mdl3Tables& mdl
     if (sets && !inside(set_tab, sets * 20u)) return false;
     for (uint32_t i = 0; i < sets; ++i) {
         const uint8_t* e = ls + set_tab + i * 20u;
-        if (!inside(rd_be32(e + 16), rd_be16(e) * 12u)) return false;
+        if (!inside(rd_be32(e + 16), rd_be16(e + 2) * 12u)) return false;
     }
     return true;
 }
@@ -1385,6 +1390,7 @@ W6Status load_fp_header(CheckedGuestMem& cm, uint32_t hdr_ea, FpDesc& out) {
     uint8_t hdr[32];
     if (!cm.read(hdr_ea, hdr, 32)) return W6Status::kDeclinedGuestReadFailed;
     if (rd_be32(hdr + 0x10) != 0x20u || rd_be32(hdr + 0x14) != 0) return W6Status::kDeclinedProgram;
+    std::memcpy(out.raw, hdr, 32);
     out.hdr_ea = hdr_ea;
     out.tex_centroid = rd_be16(hdr + 4);
     out.tex_2d = rd_be16(hdr + 6);
@@ -1414,6 +1420,7 @@ W6Status prepare_list_programs(CheckedGuestMem& cm, uint32_t vpfp_ea, Plan& pl) 
         return W6Status::kDeclinedProgram;
     for (int k = 0x20; k < 0x38; ++k)
         if (fp[k]) return W6Status::kDeclinedProgram;
+    pl.fp.gen_ea = rd_be32(fp + 0x1C);
     return load_fp_header(cm, hdr_ea, pl.fp);
 }
 
@@ -1657,6 +1664,7 @@ W6Status make_list_plan(const uint8_t* ls, const W6PassEntry& en, CheckedGuestMe
     /* List record: {list EA, stride}, per-node streams (none), index size, count */
     for (uint32_t o = 8; o < 0x4C; ++o)
         if (rec[o]) return W6Status::kDeclinedInstanceChain;
+    std::memcpy(pl.rec, rec, 96);
     const uint32_t n = rd_be32(rec + 0x50);
     pl.list_ea = rd_be32(rec);
     if (pl.list_ea == 0 || (pl.list_ea & 3u) || rd_be32(rec + 4) != 4u || rd_be32(rec + 0x4C) != 1u || n == 0 || n > kMaxListNodes)
@@ -1706,7 +1714,137 @@ W6Status make_list_plan(const uint8_t* ls, const W6PassEntry& en, CheckedGuestMe
     return W6Status::kOk;
 }
 
-W6Status run_list_plan(Ls L, W6PassEntry& en, Plan& pl, W6GuestMem& mem, W6EffectSink& sink, W6CompileStats& stats) {
+/* What the prefix knows at a list-entry boundary. */
+struct ListResume {
+    uint32_t tex_ea, vfmt_ea;
+    bool have_state, drew;
+    uint32_t gen; /* local-store record of the fragment program's generation, once it was bound */
+};
+
+/* The lifted pass's state at 0x157E0 with r97 = entry, from the registers at 0x5158, the bytes this pass read and
+ * the prefix's own caches. The values and the code that leaves each are in the contract document. Volatile registers,
+ * staging buffers and stack below the list frame are left alone: all are written before they are read again. */
+void materialize_list_handoff(Ls L, const W6PassEntry& en, const Plan& pl, const ListResume& s, uint32_t entry, W6Handoff& ho) {
+    uint8_t* ls = L.b;
+    struct R { uint32_t w[4]; };
+    auto reg = [&ho](int r) { R v; std::memcpy(v.w, ho.gpr[r], 16); return v; };
+    auto splat = [](uint32_t x) { return R{{x, x, x, x}}; };
+    auto each = [](const R& a, uint32_t x) { return R{{a.w[0] + x, a.w[1] + x, a.w[2] + x, a.w[3] + x}}; };
+    auto rot = [](const R& a, uint32_t words) { R v; for (uint32_t i = 0; i < 4; ++i) v.w[i] = a.w[(i + words) & 3u]; return v; };
+    auto quad = [](const uint8_t* p) { return R{{rd_be32(p), rd_be32(p + 4), rd_be32(p + 8), rd_be32(p + 12)}}; };
+    auto put = [&L, &ho](uint32_t a, const R& v) { for (uint32_t i = 0; i < 4; ++i) L.w(a + i * 4, v.w[i]); ho.ls_bytes += 16; };
+    auto word = [&L, &ho](uint32_t a, uint32_t v) { L.w(a, v); ho.ls_bytes += 4; };
+    auto bytes = [ls, &ho](uint32_t a, const void* p, uint32_t n) { std::memcpy(ls + a, p, n); ho.ls_bytes += n; };
+
+    /* Model animation stamps (0x11770), and the pass's header, camera and override copies */
+    const uint32_t hdr = 0x273D0u, st = 0x27580u, cam = 0x27D60u, mls = en.model_ls;
+    const uint32_t stamp = rd_be32(pl.cam + 0x9C0) + 0xC0000000u;
+    const uint32_t anim = L.r(mls + 0x13C), sets = rd_be16(ls + mls + 0x26), set_tab = L.r(mls + 0x78);
+    for (uint32_t i = 0; i < rd_be16(ls + mls + 0x130); ++i) { word(anim + i * 32u + 24u, 0); word(anim + i * 32u + 28u, stamp); }
+    for (uint32_t i = 0; i < sets; ++i) {
+        const uint32_t e = set_tab + i * 20u, tab = L.r(e + 16);
+        for (uint32_t k = 0; k < rd_be16(ls + e + 2); ++k) { word(tab + k * 12u + 4u, 0); word(tab + k * 12u + 8u, stamp); }
+    }
+    if (s.gen) word(s.gen + 4u, rd_be32(pl.cam + 0x9C0));
+    bytes(hdr, pl.ph, 176);
+    bytes(cam, pl.cam, 2784);
+    bytes(cam + 0xB60, pl.st, 1280);
+    word(cam + 0xB08, cam + 0xB60);
+    word(cam + 0xB0C, cam + 0xBA0);
+    for (uint32_t i = 0; i < 4; ++i) word(cam + 0xB10 + i * 4, cam + 0xBE0 + i * 64);
+    for (uint32_t i = 0; i < 2; ++i) word(cam + 0xB20 + i * 4, cam + 0xCE0 + i * 64);
+    for (uint32_t g = 0; g < 3; ++g)
+        for (uint32_t i = 0; i < 4; ++i) word(cam + 0xB28 + g * 16 + i * 4, cam + 0xD60 + g * 256 + i * 64);
+    word(cam + 0x1090, 0xFFFFFFFFu);
+
+    /* State block: 0x48E0, 0x5D28, 0x5AA0, then the draws' caches. The shader-pass and program caches are cleared at
+     * 0x12C14 before anything reads them. */
+    bytes(st, pl.ph, 48);
+    bytes(st + 0x30, pl.ph + 0x30, 3);
+    ls[st + 0x40] = (uint8_t)(((ls[st + 0x40] & 0x3Fu) | 0x82u) & ~0x19u);
+    ls[st + 0x41] &= 0x7Fu;
+    ho.ls_bytes += 2;
+    word(st + 0x48, 0);
+    word(st + 0x4C, s.have_state ? pl.state_ea : 0u);
+    word(st + 0x50, s.vfmt_ea);
+    word(st + 0x54, 0);
+    word(st + 0x58, 0);
+    word(st + 0x5C, s.drew ? rd_be32(pl.cam + 0xAD0) : rd_be32(pl.cam + 0xAD0) - 1u);
+    word(st + 0x60, 0);
+    for (uint32_t i = 0; i < 48; ++i) word(st + 0xF0 + i * 4, 0);
+    word(st + 0xF0, s.tex_ea);
+    if (s.drew)
+        for (uint32_t a = 0x2B800; a <= 0x2B820; a += 16) put(a, splat(0xFFFFFFFFu));
+    if (L.r(0x39C14) == pl.vp.hdr_ea) bytes(0x3BE00, pl.vp.raw.data(), (uint32_t)pl.vp.raw.size());
+    if (L.r(0x39C18) == pl.fp.hdr_ea) bytes(0x3C600, pl.fp.raw, 32);
+
+    /* Frame of 0x5158 */
+    const R sp0 = reg(1), sp1 = each(sp0, (uint32_t)-352), sp2 = each(sp1, (uint32_t)-624);
+    const uint32_t f0 = sp0.w[0], f1 = sp1.w[0], f2 = sp2.w[0];
+    const R model = reg(4), ea = reg(3);
+    R header;
+    for (uint32_t i = 0; i < 4; ++i) header.w[i] = (ea.w[i] & 15u) + hdr + (i ? (uint32_t)-0x5168 : 0u);
+    const R base1{{0, (uint32_t)-0x5168, (uint32_t)-0x5168, (uint32_t)-0x5168}};
+    const R base2{{0, (uint32_t)-0x151E8, (uint32_t)-0x151E8, (uint32_t)-0x151E8}};
+    put(f0 + 0x10, reg(0));
+    for (int r = 80; r <= 86; ++r) put(f0 - 0x10u * (uint32_t)(r - 79), reg(r));
+    put(f0 - 0x80, reg(126));
+    put(f1, sp0);
+    word(f1 + 0x20, 0);
+    word(f1 + 0x30, header.w[0]);
+    word(f1 + 0x34, 0xFFFFFFFFu);
+    word(f1 + 0x3C, 0);
+    word(f1 + 0x40, 0);
+    bytes(f1 + 0x50, pl.ph + 0x40, 48);
+    bytes(f1 + 0x80, pl.rec, 96);
+
+    /* Frame of 0x15160: the caller's registers at 0x544C */
+    uint8_t turned[16];
+    for (uint32_t i = 0; i < 16; ++i) turned[i] = pl.ph[0xA0 + ((i + 14u) & 15u)];
+    const R flags = quad(pl.ph + 0xA0), r83 = quad(turned);
+    R r80 = r83;
+    for (uint32_t i = 0; i < 4; ++i) r80.w[i] &= 15u;
+    const R mode = r80;
+    put(f1 + 0x10, R{{W6Handoff::kReturnPc, 0, 0, 0}});
+    const R saved[7] = { r80, model, header, r83, splat(0), splat(0xFFFF0000u), flags };
+    for (int r = 80; r <= 103; ++r) put(f1 - 0x10u * (uint32_t)(r - 79), r <= 86 ? saved[r - 80] : reg(r));
+    put(f1 - 0x190, base1);
+    put(f2, sp1);
+
+    /* Registers at 0x157E0 */
+    auto set = [&ho](int r, const R& v) { std::memcpy(ho.gpr[r], v.w, 16); };
+    const R q0 = quad(pl.rec), q1 = quad(pl.rec + 16), q2 = quad(pl.rec + 32), q3 = quad(pl.rec + 48), q4 = quad(pl.rec + 64);
+    R any;
+    for (uint32_t i = 0; i < 4; ++i) any.w[i] = (rot(q0, 2).w[i] | q1.w[i] | rot(q1, 2).w[i]) ? 1u : 0u;
+    R at = q0;
+    at.w[0] += entry * 4u;
+    set(0, R{{0x1524Cu, 0, 0, 0}});
+    set(1, sp2);
+    for (int r = 2; r <= 85; ++r) set(r, splat(0));
+    set(98, splat(0));
+    set(100, splat(0));
+    set(86, each(sp1, 128));
+    set(87, rot(q1, 2));
+    set(88, rot(q0, 2));
+    set(89, q1);
+    set(90, rot(q3, 2));
+    set(91, q4);
+    set(92, q3);
+    set(93, q2);
+    set(94, at);
+    set(95, rot(q2, 2));
+    set(96, splat(s.drew ? 1u : 0u));
+    set(97, splat(entry));
+    set(99, any);
+    set(101, each(sp1, 80));
+    set(102, mode);
+    set(103, model);
+    set(126, base2);
+    ho.taken = true;
+    ho.entry = entry;
+}
+
+W6Status run_list_plan(Ls L, W6PassEntry& en, Plan& pl, W6GuestMem& mem, W6EffectSink& sink, W6CompileStats& stats, W6Handoff* ho = nullptr) {
     uint8_t* ls = L.b;
     constexpr uint32_t kAsset = 8u;
     Mfc mfc(mem, sink, stats, en.mfc_tag);
@@ -1765,10 +1903,36 @@ W6Status run_list_plan(Ls L, W6PassEntry& en, Plan& pl, W6GuestMem& mem, W6Effec
         ls[0x39B2C] = (uint8_t)mx.sent;
     };
 
+    /* The state at an entry boundary can be built only while nothing outside it was touched. */
+    const uint32_t gen = pl.fp.gen_ea + L.r(0x273C0); /* 0x43A0 */
+    bool opaque_drawn = false, fp_bound = false;
+    if (ho && (pl.fp.gen_ea == 0 || (gen & 3u) || gen < en.model_ls || gen > 0x38000u - 8u)) ho = nullptr;
+    auto hand_off = [&](uint32_t i) {
+        materialize_list_handoff(L, en, pl, ListResume{cur_tex_ea, cur_vfmt_ea, have_state, sent_1ff8, fp_bound ? gen : 0u}, i, *ho);
+        return done(W6Status::kOk);
+    };
+    auto unsupported_ahead = [&](uint32_t i) {
+        uint8_t w[4];
+        if (!late.raw(pl.list_ea + i * 4u, w, 4) || rd_be32(w) != pl.list[i]) return true;
+        if (pl.list[i] >= pl.nodes.size() || pl.nodes[pl.list[i]].skipped) return false;
+        for (const ListVisit& v : pl.nodes[pl.list[i]].visits) {
+            uint8_t sub[48];
+            ListDraw d;
+            bool drawn;
+            if (!late.raw(pl.mdl.submesh_table_ea + v.submesh * 48u, sub, 48)) return true;
+            if (std::memcmp(sub, v.rec, 48) != 0 && prepare_list_draw(ls, late, pl, sub, d, drawn) != W6Status::kOk) return true;
+        }
+        return false;
+    };
+
     for (uint32_t i = 0; i < pl.list.size(); ++i) {
+        if (ho && !opaque_drawn && (i == ho->stop_at || (ho->look_ahead && unsupported_ahead(i)))) return hand_off(i);
         uint8_t w[4]; /* the body reads each index as it reaches it */
         if (!mfc.read(pl.list_ea + i * 4u, w, 4, kAsset)) return done(W6Status::kErrorEffectSinkFailed);
-        if (rd_be32(w) != pl.list[i]) return done(W6Status::kErrorInputChanged);
+        if (rd_be32(w) != pl.list[i]) {
+            if (ho && ho->look_ahead && !opaque_drawn) return hand_off(i); /* nothing of this entry has begun */
+            return done(W6Status::kErrorInputChanged);
+        }
         if (pl.list[i] >= pl.nodes.size()) continue;
         const ListNode& node = pl.nodes[pl.list[i]];
         mfc.touch(kAsset); /* node, box */
@@ -1806,6 +1970,7 @@ W6Status run_list_plan(Ls L, W6PassEntry& en, Plan& pl, W6GuestMem& mem, W6Effec
                 return done(W6Status::kErrorLateInputUnsupported);
             if (!drawn) continue;
             const ListDraw& d = changed ? fresh : v.draw;
+            opaque_drawn |= d.opaque;
             if (d.opaque) {
                 if (!depth_mode) {
                     uint32_t vp_ea = 0, fp_ea = 0;
@@ -1854,7 +2019,7 @@ W6Status run_list_plan(Ls L, W6PassEntry& en, Plan& pl, W6GuestMem& mem, W6Effec
                     load_vp(pl.vp);
                     mfc.touch(kAsset); /* fragment program record */
                     use_fp(pl.fp);
-                    have_spass = true;
+                    have_spass = fp_bound = true;
                 }
                 if (!sent_1ff8) rsx.cmd1(0x1FF8u, rd_be32(pl.cam + 0x850));
                 sent_1ff8 = true;
@@ -1893,6 +2058,7 @@ W6Status run_list_plan(Ls L, W6PassEntry& en, Plan& pl, W6GuestMem& mem, W6Effec
         }
         if (node.tail_read) mfc.touch(kAsset);
     }
+    if (ho && !opaque_drawn && ho->stop_at == pl.list.size()) return hand_off(ho->stop_at);
     for (uint32_t k = 0; k < 16; ++k) rsx.cmd1(0x1740u + k * 4u, 2u);
     return done(rsx.failed() ? W6Status::kErrorAllocatorFailed : W6Status::kOk);
 }
@@ -2231,7 +2397,8 @@ W6Status gt5p_native_w6_recognize(const uint8_t* ls, const W6PassEntry& entry, W
     return st.status;
 }
 
-W6Status gt5p_native_w6_pass(uint8_t* ls, W6PassEntry& entry, W6GuestMem& mem, W6EffectSink& sink, W6CompileStats* out) {
+namespace {
+W6Status run_pass(uint8_t* ls, W6PassEntry& entry, W6GuestMem& mem, W6EffectSink& sink, W6Handoff* ho, W6CompileStats* out) {
     thread_local Plan pl;
     W6CompileStats st{};
     pl = Plan{};
@@ -2241,8 +2408,19 @@ W6Status gt5p_native_w6_pass(uint8_t* ls, W6PassEntry& entry, W6GuestMem& mem, W
     st.instances_total = (uint32_t)(pl.list_pass ? pl.list.size() : pl.items.size());
     if (st.status == W6Status::kOk) {
         st.effects_started = true;
-        st.status = pl.list_pass ? run_list_plan(Ls{ls}, entry, pl, mem, sink, st) : run_plan(Ls{ls}, entry, pl, mem, sink, st);
+        st.status = pl.list_pass ? run_list_plan(Ls{ls}, entry, pl, mem, sink, st, ho) : run_plan(Ls{ls}, entry, pl, mem, sink, st);
     }
     if (out) *out = st;
     return st.status;
+}
+} // namespace
+
+W6Status gt5p_native_w6_pass(uint8_t* ls, W6PassEntry& entry, W6GuestMem& mem, W6EffectSink& sink, W6CompileStats* out) {
+    return run_pass(ls, entry, mem, sink, nullptr, out);
+}
+
+W6Status gt5p_native_w6_pass_handoff(uint8_t* ls, W6PassEntry& entry, W6GuestMem& mem, W6EffectSink& sink, W6Handoff& handoff, W6CompileStats* out) {
+    handoff.taken = false;
+    handoff.ls_bytes = 0;
+    return run_pass(ls, entry, mem, sink, &handoff, out);
 }
