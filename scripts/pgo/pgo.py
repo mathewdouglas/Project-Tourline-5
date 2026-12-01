@@ -148,7 +148,10 @@ def build(mode, arg, jobs):
     return d
 
 
-V211_ROUTES = {'hsr': ('race', ()), 'carlist': ('carlist', ('-ShotsFrom', 'CarList'))}
+# Checked by window shots on 2.11 (docs/pgo.md): High Speed Ring, Rome, Monza with car 37, the car list (Zonda R).
+V211_ROUTES = {'hsr': ('race', ()), 'rome': ('race', ('-Tab', '2')),
+               'monza': ('race', ('-Tab', '1', '-Track', '2', '-Car', '37')),
+               'carlist': ('carlist', ('-ShotsFrom', 'CarList'))}
 ROUTES = {
     'hsr': ('race', ()),
     'rome': ('race', ('-Tab', '2')),
