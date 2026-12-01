@@ -146,7 +146,7 @@ The saved `--w4-decomp` implementation chooses the latest preceding positive rea
 
 ## Milestone 4, third step: when the depth pass reads its inputs, and the submesh record repaired (2026-12-02)
 
-Offline only; eligibility unchanged (10 of 42). One class of read-once input is closed inside the limits below. The others are measured, not closed.
+Offline only; eligibility unchanged (10 of 42). One class of read-once input is repaired for supported changed values, with late unsupported values still terminal. The others are measured, not closed.
 
 ### Read schedule of the lifted pass
 
@@ -219,9 +219,10 @@ in the earlier runs, so the increase is not a clean figure. No FPS claim.
 
 ### Ranked plan for the remaining live contracts
 
-1. **Continuation at a boundary.** Study resuming the lifted pass at the next list entry (`0x157A8`) or submesh from native state: which registers and local
-   store it needs (the live-out method already lists what the pass leaves). It is the one thing that closes late unsupported values, sink and allocator errors.
-   Bounded: a proof or a counter-example on `trk_05`, offline. If it fails, stop: no further class can be closed.
+1. **Continuation at a boundary.** Study resuming the lifted pass from native state at an actual list-entry or submesh continuation: which registers, stack frames and local
+   store it needs. `0x157A8` is a return address inside the generated `0x15794` function, not a separately registered entry. A continuation must preserve the already-issued prefix and resume before the first unhandled effect; restarting an earlier entry can duplicate effects.
+   This may address late unsupported values at a proven boundary. It does not establish recovery from arbitrary sink or allocator failures, especially when commit status is unknown.
+   Bounded: a proof or a counter-example on `trk_05`, offline. If it fails, stop further class expansion pending a different contract.
 2. **Interrupts and list stalls**: with (1), yield at the same boundary when an enabled event is pending, and reproduce a stall at job start in the runtime test.
 3. **Remaining read-once classes**, by measured differences: texture, material, vertex format and attributes; then state and programs; then node, box and program. Same method, each with its supported range.
 4. **Readability**: check at each read's own time, with (1) as the failure path.
