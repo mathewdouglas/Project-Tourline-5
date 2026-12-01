@@ -224,8 +224,8 @@ program caches (binding again finds the programs the context holds; together wit
 The same kinds one to three at a time, in written programs and repeated lists, with list indices changing as well: 1,500 exact, 759 handed over, nothing else.
 
 **Read schedule.** Effect-boundary writers cannot separate reads with no effect between them, so this class also has writers placed right after the nth read of one record: changed from the next read on, for one read only, and for one read followed by
-a different unsupported value. 2,070 exact, 1,725 handed over. Reading the kept record again at the resume is rejected in 850 of 1,150. The older look-ahead boundary is not comparable under this schedule
-(175 exact, 345 terminal, 170 different): its look-ahead reads the record once more, so the schedule fires at another read (inferred, not traced run by run). That boundary still reads a changed **list index** twice, once natively and once lifted; it is a legal later read, but not the same read.
+a different unsupported value. 2,070 exact, 1,725 handed over. Reading the kept record again at the resume is rejected in 850 of 1,150. The older look-ahead path gives
+175 exact, 345 terminal and 170 different under this schedule. Its extra read may move when the scheduled writer fires, but that explanation is inferred, not traced; these results do not establish its correctness. The between-entry state bridge remains separately demonstrated for forced cuts, while automatic look-ahead recovery is unresolved. Changed **list-index** handoff also reads the index twice, once natively and once lifted; preserving one observation across that handoff is not established.
 
 ### What this does not cover
 
@@ -235,8 +235,8 @@ format, texture, state: a change in them is not looked at, before or after the h
 
 ### Ranked live contracts that remain
 
-1. Interrupts and list stalls at the two boundaries and their resume hops.
-2. The other read-once classes by measured differences. With this boundary their unsupported values have a place to go, when found at the operation's own read.
+1. Resolve or retire automatic look-ahead recovery, trace its differing read schedules, and preserve a single list-index observation across handoff.
+2. Interrupts and list stalls at the demonstrated boundaries and their resume hops. Then the other read-once classes by measured differences, with a continuation established at each class's own read.
 3. Sink and allocator errors with unknown commit. 4. Readability at each read's time. 5. Real concurrency.
 
 ## Milestone 4, continuation study: one boundary, offline (2026-12-02)
