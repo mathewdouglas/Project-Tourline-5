@@ -1,4 +1,9 @@
-"""Complete-operation W6 (b0173BF00) fixture analyzer and executable reference replay.
+"""Recorded-MFC transcript replay over complete captured W6 job spans.
+
+Success means output/atomic-intent transcript agreement under supplied read and
+atomic-status responses. The harness substitutes channel/drain behavior and
+omits selected manager-prefetch events. Final GPR/LS differences are reported,
+not part of acceptance: this is not full-state, IRQ or concurrency parity.
 
 Usage:
   .venv\\Scripts\\python scripts\\test\\w6_replay.py --analyze scratch/pv/w6_fixtures
@@ -500,7 +505,7 @@ int main(int argc, char** argv) {
     }
     int pass = (s_replay_done && s_mismatches == 0 && s_op_idx == s_num_ops);
     printf("[%s] %s | ops=%u/%u (irq_pref=%u) gets=%u puts=%u (%u B) atomics=%u | mismatches=%u | final_gpr_diffs=%u final_ls_diff_bytes=%u\n",
-           pass ? "PASS" : "FAIL", argv[1], s_op_idx, s_num_ops, s_irq_skipped,
+           pass ? "TRANSCRIPT_MATCH" : "TRANSCRIPT_FAIL", argv[1], s_op_idx, s_num_ops, s_irq_skipped,
            s_get_served, s_put_verified, s_put_bytes_verified, s_atom_verified,
            s_mismatches, gpr_diffs, ls_diff_bytes);
     free(s_ops);
@@ -552,7 +557,7 @@ def replay_dir(fdir: pathlib.Path):
                 print('  STDERR:', rr.stderr.strip()[:400])
             if rr.returncode != 0:
                 fails += 1
-        print(f'=== REPLAY SUMMARY: {len(files) - fails}/{len(files)} PASS ===')
+        print(f'=== REPLAY SUMMARY: {len(files) - fails}/{len(files)} transcripts matched (not full-state parity) ===')
         return 0 if fails == 0 else 1
 
 
