@@ -72,6 +72,53 @@ reserve. No publish, tag or merge is part of this project authorization.
 
 ---
 
+## Milestone 1: W6 (`b0173BF00`) -> W5 (`b01968CC0`) Executable Boundary Contract & Native Design (01.04, 2026-12-01)
+
+### M1.1 Verified Producer-Consumer Identity (`m105-w6w5.csv`, `scripts/diag/w6w5_link.py`)
+- **Instrumentation (default OFF; `scratch/runtime` `04e4ee20`, `patches/ps3recomp-5244db9-local.patch` `B88F3097...` fresh-apply verified; `D:\pt5-w6cap\gt5.exe` non-PGO scratch build, reference `build\gt5.exe` `4CEFF838...` untouched):**
+  - Fixed `wwsjob 0x3080` (`gt5p_chain_slot_claim`): `ceqhi(LS[0x1420], 1)` checks the low 16 bits `(w0 & 0xFFFF) == 1` (`desc_ea = LS[0x1424]`, `desc_size = (w0 >> 16) & 511`).
+  - Added `'M'`/`'U'` (DMA list entries `1..2` from `LS[0xEB0 + slot*256]` and `userData[0..2]` from `LS[LS[0x1350]]`) at `wwsjob 0x31B0` for `wid == 5` and `wid == 6`, plus void observer `gt5p_chain_w6_push` (`'Q'`) at `b0173BF00 0x1B668`.
+- **Measured link (`m105-w6w5.csv`, 400.5 ms Monza at 140 s, `wid_mask=0x70`, `94,216` events, `0` dropped, `0` W6 native bails, pre-run `HostCPU=14.23%`, `GPU3D=0.53%`):**
+  - WWS queue headers: `w4=0x01AC0C80`, `w5=0x01AC1600`, `w6=0x019E1700`.
+  - `W6` (`b0173BF00`): `835` jobs started / `835` ended; complete-span wall `median=123.3 us`, `mean=415.7 us`, `p95=1,998.2 us`, `max=5,296.6 us`, `sum=346.70 ms` (`86.6%` of 400.5 ms wall on one lane; wall != exclusive CPU and does not by itself prove exclusive critical-path bound).
+  - `W5` (`b01968CC0`): `1,157` jobs started / `1,157` ended; complete-span wall `median=24.7 us`, `mean=45.5 us`, `p95=138.7 us`, `sum=52.59 ms`; `16` committed `W5 -> W4` dep releases.
+  - `W6` `'Q'` pushes at `b0173BF00 0x1B668`: **`1,157`** `type=1 size=80 q_hd=0x01AC1600 [== w5 hd_ea] lr=0x1BA98` + `17` `type=4 size=0 q_hd=0x01AC1600 lr=0x1B6EC`.
+  - **Exact `desc_ea` chronological generation match:** **`1,157 / 1,157` (`100.0%`)** of `W5` jobs matched 1-to-1 to a preceding `W6` `type=1` push (`overwritten_before_consume=0`, `w5_pre_window=0`, `w6_post_window=0`; `1,022` unique `desc_ea`s, `135` reused across `>1` job; `W6 push -> W5 start` latency `median=42.6 us`, `p95=203.0 us`; `1..14` W5 jobs per Variant-B W6 job).
+
+### M1.2 Complete-Operation Boundary & Shared-State Proof (`10` Real Monza Fixtures)
+- **Private bounded fixtures (`GT5P_W6_FIXTURE`, default OFF, `32 MiB` hard cap; `7.68 MiB` total across 10 complete `wwsjob 0x31B0 -> 0x3298` jobs, `0` truncated):**
+  - **Variant A (RSX-only scene compilation, `scratch/pv/w6_fixtures`, 6 jobs, `3.37 MiB`):** `321–963` MFC ops/job (`305–843` GETs, `2–16` PUTs = `1,908–24,436 B`, `0` W5 job descriptors, `1` 4-byte GCM jump, `9–101` atomics).
+  - **Variant B (`W6 -> W5` emitting scene compilation, `scratch/pv/w6_fixtures_w5`, 4 jobs, `4.31 MiB`):** `529–9,923` MFC ops/job (`460–8,543` GETs, `23–610` PUTs = `15,844–324,916 B`, **`1–14` W5 job descriptors**, `1` 4-byte GCM jump, `43–767` atomics).
+- **Inputs (proven immutable vs. evolving across `17,217` recorded GETs):**
+  - Entry descriptor at `wwsjob 0x31B0`: `LS[0xEB0 + slot*256]` (DMA0 = scene work buffer `0x41Bxxxxx`/`0x412xxxxx`, DMA1 = model/material table `0x46F7xxxx`/`0x4707xxxx`/`0x42A1xxxx`/`0x43E5xxxx`, DMA2 = `0x0173BF00` code) + `userData[0..5]` at `LS[LS[0x1350]]` (`ud0` = scene command stream EA, `ud1` = RSX/pass context EA, `ud3` = optional auxiliary/W5 context EA).
+  - **Immutability proof:** Across all `10` jobs, `0` scene-graph/model/material GETs changed between re-reads (`17` to `2,427` redundant identical re-reads per job — up to `84%` in `w6_job_05`!). The **only** EAs that changed between two GETs within a job were: (1) WWS queue headers (`0x01AC1600` W5, `0x01AC0C80` W4) concurrently updated by consumers, and (2) `0x46F78E70..0x46F79590` self-mutated by W6's own atomics in `w6_job_03`.
+- **Outputs & Ordered External Effects:**
+  1. **RSX command-buffer chunks** (`MFC_PUT`, `32–2,032 B`, up to `318 KiB` in `w6_job_03`) allocated from the shared frame/RSX bump allocator (`GETLLAR`/`PUTLLC` on `0x41326000` / `0x40A46000` — up to `284` atomic pairs in one job!).
+  2. **Contiguous W5 Job Descriptors + inline payload** (`MFC_PUT`, `192–1,264 B` at `desc_ea` allocated from the same bump pool): `128 B` header (`+0x10`: `1C84A400 01968CC0` W5 code EA; `+0x18`: encoded payload length + `desc_ea + 0x80` inline payload EA; `+0x20`: `00000800` + W4 dep counter EA `0x01AC1080`/`0x01AC1400`; `+0x28`: `00000600` + `userData`), followed immediately by W5's payload stream at `desc_ea + 0x80`.
+  3. **Ordered queue & dependency commits:** `0x1B668` atomic push `(size=80, type=1, desc_ea)` into W5 `hd_ea = 0x01AC1600`; `0x238C8` atomic increment on W4 dep counter (`0x01AC1000`/`0x01AC1380`); `0x19C08 -> 0x19B68 -> 0x26490` SPURS readyCount bump (`0x40016800`/`0x40026Cxx`); `0x19604` RSX free-list return (`0x41326000`/`0x40A46000`); `MFC_BARRIER (0xC0)` followed by final 4-byte GCM `JUMP` (`0x196C0` to `LS[0x39BD0].w3`).
+  4. **IRQ boundary:** `wwsjob` background stall-and-notify IRQs only prefetch the *next* W6 job (`0x019E1700` + `LS < 0x4000`) and never mutate `b0173BF00`'s LS `[0x4000..0x3FFFF]` or its external outputs.
+
+### M1.3 Executable Reference Replay (`scripts/test/w6_replay.py --replay`)
+- Links **real** `generated/spu_lifted/b0173BF00/spu_recomp.c` + **real** `generated/spu_lifted/wwsjob/spu_recomp.c` (only `SPURS_PM_SELECT_WORKLOAD_LS` `0x09D0` returns `0` = no preemption, matching `spu_channels.c`; zero mocked scene leaves).
+- **Result: `10 / 10 PASS` (`6/6` Variant A + `4/4` Variant B), `0` mismatches** across `20,701` MFC ops (`17,216` GETs, `1,304` PUTs = `571,704 B`, `2,150` atomics, `31` explicitly accounted `wwsjob` next-job IRQ prefetches). Every single output byte and atomic commit matched in exact sequence.
+
+### M1.4 Implementable Native Host Design (Shadow-Comparable, Guest-Compatible First Prototype)
+- **Entry & Eligibility Boundary (`wwsjob 0x31B0` for `wid == 6 && body_src_ea == 0x0173BF00`, default OFF `GT5P_NATIVE_W6=0`):**
+  - Preflight check *before any side effect* reads `userData[0..5]`, `in_dma[0..1]`, and scene header flags directly from host `vm_base` (big-endian load helpers at boundary). Any unrecognized command opcode, unsupported variant flag, or out-of-range EA aborts cleanly before emitting any guest write/atomic and falls back to lifted `b0173BF00`.
+- **Host Representation & Eliminated Work:**
+  - Replace all `305–8,543` tiny SPU `MFC_GET`s (`16–96 B`) and `17–2,427` redundant re-reads with direct host `vm_base + ea` reads (with endian conversion only on decoded control fields; raw vertex/shader/GCM constant words stay BE for zero-cost passthrough).
+  - Stage RSX command-buffer words and W5 job descriptor+payload bytes in thread-local host WB buffers (`std::vector<uint8_t>` / fixed arena per W6 lane, zero heap churn per job).
+  - **Batch allocator commits:** Instead of `12–284` separate `GETLLAR`/`PUTLLC` round-trips on `0x41326000`/`0x40A46000` per job, acquire one contiguous chunk (or bounded batch chunks) via the existing `spu_lockline_lock()` atomic helper, copy staged BE command/descriptor bytes directly to `vm_base`, and return any unused tail via the exact same 6-slot free-list protocol (`0x19604`) if needed.
+- **Exact Guest-Compatible Publication & Synchronization Points (Preserved Initially):**
+  - Retain all externally observable guest writes and ordering: (1) write contiguous RSX command buffer + W5 job descriptors (`desc_ea`) to `vm_base`, (2) `std::atomic_thread_fence(release)`, (3) push `(size=80, type=1, desc_ea)` to `W5` `0x01AC1600` + increment W4 dep counter (`0x01AC1080`/`0x01AC1400`) + bump SPURS readyCount under `spu_lockline_lock()`, (4) write final 4-byte GCM `JUMP` (`LS[0x39BD0].w3`) and call `gcm_note_spu_put` / `spurs_ready_line_written`.
+  - No consumer bypass or queue reorder in Phase 1; shadow verification runs against the offline `w6_replay.py` fixture suite (isolated memory/atomic model, never double-executing against live shared guest atomics).
+- **Staged Implementation Plan (pending coordinator approval):**
+  - Stage 1: Implement native Variant-A (RSX-only) compiler against `w6_fixtures/w6_job_00..05.bin` (verifying byte-exact RSX command buffer + GCM jump + allocator commits offline).
+  - Stage 2: Extend to Variant-B (`W6 -> W5` emitting) against `w6_fixtures_w5/w6_job_00..03.bin` (verifying byte-exact W5 descriptors, payloads, queue pushes, dep increments, and readyCount bumps offline).
+  - Stage 3: Live quiet-host Monza A/B (`GT5P_NATIVE_W6=0` vs `=1`) measuring complete-span W6 CPU/frame, W5/W4 dependency latency, pacing, HUD clock, and FPS; then independently map 02.11 (`b01599C80`) once 01.04 is retained.
+
+---
+
 Date: 2026-12-01  
 Branch: `perf/v0.3.5-draw-prep`  
 Measured binary: `build_pgo_use\gt5.exe` (`37A03222...`, 01.04 consolidated source-fit 6-run PGO, `0` stale hashes, runtime `9bd1b201`). This binary predates the `933dfa9` startup policy; that policy is source-only until the next relink.

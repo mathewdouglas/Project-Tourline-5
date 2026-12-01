@@ -80467,3 +80467,56 @@ index 00000000..79438cc4
 +}
 +#endif
 +#endif
+diff --git a/include/ps3emu/chainrec.h b/include/ps3emu/chainrec.h
+index 79438cc4..65fca3af 100644
+--- a/include/ps3emu/chainrec.h
++++ b/include/ps3emu/chainrec.h
+@@ -17,6 +17,13 @@ extern ps3_chainrec_fn volatile g_ps3_chainrec;
+ #define PS3_CHAINREC(k, a, b, c, d) do { ps3_chainrec_fn _cf = g_ps3_chainrec; \
+     if (__builtin_expect(_cf != 0, 0)) _cf((uint32_t)(k), (uint32_t)(a), (uint32_t)(b), (uint32_t)(c), (uint32_t)(d)); } while (0)
+ 
++/* Bounded MFC command observer for complete-operation fixture capture (GT5P_W6_FIXTURE, default OFF).
++ * phase=0 before execution, phase=1 after execution. Zero effect when NULL. */
++typedef void (*ps3_mfc_trace_fn)(void* ctx, int phase, uint32_t cmd,
++                                 uint32_t lsa, uint32_t ea, uint32_t size,
++                                 uint32_t tag, uint32_t atomic_stat);
++extern ps3_mfc_trace_fn volatile g_ps3_mfc_trace;
++
+ #ifdef __cplusplus
+ }
+ #endif
+diff --git a/runtime/spu/spu_channels.c b/runtime/spu/spu_channels.c
+index 447e48bf..b7474f25 100644
+--- a/runtime/spu/spu_channels.c
++++ b/runtime/spu/spu_channels.c
+@@ -28,6 +28,9 @@
+ #include <time.h>
+ #include "../platform/win32_compat.h"
+ #include "ps3emu/getenv_cache.h"   /* one getenv per call site: the dispatch path tests many */
++#include "ps3emu/chainrec.h"
++
++ps3_mfc_trace_fn volatile g_ps3_mfc_trace = 0;
+ 
+ #ifdef __cplusplus
+ extern "C" {
+@@ -1007,7 +1010,19 @@ void spu_wrch(spu_context* ctx, uint32_t channel, u128 value)
+     uint32_t v = value._u32[0];  /* channel writes use the preferred slot */
+ 
+     if (channel_is_mfc(channel)) {
+-        if (spu_dma_fast() && mfc_context_write(ctx, channel, v)) return;
++        ps3_mfc_trace_fn _mt = g_ps3_mfc_trace;
++        if (!__builtin_expect(_mt != 0, 0) && spu_dma_fast() && mfc_context_write(ctx, channel, v)) return;
++        if (__builtin_expect(_mt != 0 && channel == MFC_Cmd, 0)) {
++            uint32_t _lsa = ctx->mfc_lsa;
++            uint32_t _eal = ctx->mfc_eal;
++            uint32_t _sz  = ctx->mfc_size;
++            uint32_t _tag = ctx->mfc_tag;
++            _mt(ctx, 0, v, _lsa, _eal, _sz, _tag, 0u);
++            if (!spu_mfc_atomic(ctx, v))
++                mfc_channel_write(mfc_for(ctx), ctx, channel, v);
++            _mt(ctx, 1, v, _lsa, _eal, _sz, _tag, ctx->atomic_stat);
++            return;
++        }
+         /* Atomic line ops (GETLLAR/PUTLLC/...) need real reservation semantics,
+          * not the plain GET/PUT the DMA engine would do. */
+         if (channel == MFC_Cmd && spu_mfc_atomic(ctx, v))

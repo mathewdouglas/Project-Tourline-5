@@ -169,6 +169,20 @@ a measured 0.9-1.5 ms/frame saving. See the newest coordinator decision in
 no overlay bypass, reservation-check change or lock striping. The updated
 `lanecomp.py` includes omitted buckets in its denominator explicitly.
 
+**Native scene-processing Milestone 1 — W6 (`b0173BF00`) -> W5 (`b01968CC0`) executable boundary contract & replay (2026-12-01).**
+Added default-OFF `g_ps3_mfc_trace` in `spu_wrch` (`scratch/runtime` `04e4ee20`, cumulative patch
+`B88F3097...` fresh-apply verified), fixed `wwsjob 0x3080` `desc_ea` halfword mask (`(w0 & 0xFFFF)==1`),
+added `gt5p_chain_w6_push` (`b0173BF00 0x1B668`), and bounded `GT5P_W6_FIXTURE` (`src/gt5p_w6_fixture.cpp`,
+`32 MiB` cap). `m105-w6w5.csv` (`scripts/diag/w6w5_link.py`, 400.5 ms Monza) matched **`1,157 / 1,157`
+(`100.0%`)** of `W5` (`b01968CC0`) jobs 1-to-1 by chronological `desc_ea` to `W6` `type=1 size=80` pushes
+into `W5` `hd_ea = 0x01AC1600` (`0` overwrites; `W6` 835 jobs = `346.70 ms` wall; `W5` 1,157 jobs = `52.59 ms`).
+Captured 10 real complete `W6` operations (`7.68 MiB`: `6` Variant-A RSX-only + `4` Variant-B `W6 -> W5`
+emitting up to `9,923` ops, `14` W5 jobs, `284` allocator atomic pairs/job); `scripts/test/w6_replay.py`
+(linking real `b0173BF00` + `wwsjob`) passed **`10/10` (`0` mismatches across `20,701` MFC ops & `571,704 B`
+of outputs)** and proved scene inputs immutable (`0` external mutations; up to `2,427` redundant re-reads/job).
+Full contract and native host design in `docs/v035-scene-producer-contract.md` (Milestone 1). Reference
+`build\gt5.exe` (`4CEFF838FEF4F033...`) untouched.
+
 **`SPU_LS_DIRECT` W6 experiment — ARCHIVED / REMOVED FROM PRODUCTION (zero-cost closeout, 2026-12-01).**
 Opt-in direct-LS addressing (`&ctx->ls_store[lsa]`, release dispatch/drain/IRQ guards, `GT5P_SPU_LS_DIRECT_W6`
 on portable 01.04 `b0173BF00`) passed static assembly (`ls_ptr 48->0` in `17C38+23AB0`) and Stage B offline

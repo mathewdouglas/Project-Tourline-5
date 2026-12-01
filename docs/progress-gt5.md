@@ -4,6 +4,19 @@ This log records measurements for the retail US disc build of Gran Turismo 5,
 separately from both GT5 Prologue targets. The working branch is `gt5`.
 Machine-specific dump and RPCS3 paths are in the ignored `AGENTS.local.md`.
 
+## 0.3.5 Native Scene-Processing Milestone 1: W6 (`b0173BF00`) -> W5 (`b01968CC0`) Boundary Contract & Executable Replay (`perf/v0.3.5-draw-prep`, 2026-12-01)
+
+- **Targeted instrumentation (default OFF; `scratch/runtime` `04e4ee20` adding default-OFF `g_ps3_mfc_trace` in `spu_wrch`, cumulative patch `B88F3097...` fresh-apply verified onto `5244db9`; `D:\pt5-w6cap\gt5.exe` non-PGO scratch build, reference `build\gt5.exe` `4CEFF838...` untouched):**
+  - Fixed `wwsjob 0x3080` `desc_ea` halfword mask (`(w0 & 0xFFFF) == 1`), added `'M'`/`'U'` (`dma1`/`dma2`/`userData`) at `wwsjob 0x31B0` for W5+W6, added void observer `gt5p_chain_w6_push` (`'Q'`) at `b0173BF00 0x1B668`, and added bounded `GT5P_W6_FIXTURE` capturer (`src/gt5p_w6_fixture.cpp`, `32 MiB` hard cap).
+- **Exact `W6 -> W5` producer-consumer identity (`m105-w6w5.csv`, `scripts/diag/w6w5_link.py`, 400.5 ms Monza, `0` drops, `0` W6 bails):**
+  - **`1,157 / 1,157` (`100.0%`)** of `W5` (`b01968CC0`) jobs matched 1-to-1 by chronological `desc_ea` to a preceding `W6` `type=1 size=80` push into `W5` `hd_ea = 0x01AC1600` (`overwritten_before_consume=0`, `1,022` unique `desc_ea`s, `135` reused, `W6 push -> W5 start` median `42.6 us`, `1..14` W5 jobs per Variant-B W6 job).
+  - Complete-span wall: `W6` `835` jobs = `346.70 ms` (`median=123.3 us`, `p95=1,998.2 us`, `max=5,296.6 us`); `W5` `1,157` jobs = `52.59 ms` (`median=24.7 us`).
+- **Complete-operation fixtures & executable reference replay (`scripts/test/w6_replay.py`, linking real `b0173BF00/spu_recomp.c` + real `wwsjob/spu_recomp.c`):**
+  - Captured **10** real complete `W6` operations (`7.68 MiB` total, `0` truncated): `6` Variant-A RSX-only (`scratch/pv/w6_fixtures`, `321–963` ops) + `4` Variant-B `W6 -> W5` emitting (`scratch/pv/w6_fixtures_w5`, `529–9,923` ops, `1–14` W5 job descriptors, up to `284` RSX-allocator atomic pairs per job).
+  - **Executable replay: `10 / 10 PASS` (`0` mismatches)** across `20,701` MFC ops (`17,216` GETs, `1,304` PUTs = `571,704 B`, `2,150` atomics, `31` explicitly accounted `wwsjob` next-job IRQ prefetches).
+  - **Immutability proof:** `0` scene/model/material GETs changed across re-reads (`17–2,427` identical redundant re-reads/job); only WWS queue headers (`0x01AC1600`/`0x01AC0C80`) and W6's own atomic cache line mutated mid-job.
+- **Full boundary contract & implementable native host design:** documented in [docs/v035-scene-producer-contract.md](v035-scene-producer-contract.md) (Milestone 1 section). Checkpoint sent to coordinator before starting native Variant-A/B implementation.
+
 ## 0.3.5 `SPU_LS_DIRECT` W6 quiet-host retest (`m104`, 3 balanced Monza pairs) — FLAT / NO MATERIAL GAIN (`perf/v0.3.5-draw-prep`, 2026-12-01)
 
 - **Context (user steering):** User reported running another game during the earlier `m103` screen, which is a plausible external contention confound for `m103`'s Pair B drop (`m103` is labeled potentially affected, preserved unchanged, and not retrospectively corrected). Deferred archival/closeout to retest the exact same `2ed1da2` / `scratch/runtime` `0c2b3e68` experiment under verified quiet-host conditions.
