@@ -117,7 +117,7 @@ Tests: `vrr_policy.py` now runs the built backend's own code (832 checks; 16 of 
 plus save, Restart from the page, a fresh process reading it, rollback, and `RSX_VRR=0` over a file that says on. Vsync stays as saved.
 
 Live, one executable per target, non-PGO, `D:\pt5-vrr` (01.04 `7e6a7145`, 2.11 `3bf11e5c`), Monza with car 37, profilers off, DXC 1.8.2502 pair, 720p, disposable data copies (originals' names, sizes and times unchanged). Clock words match each HUD (01.04: shot 16.400, word 16533 when the file was written; 2.11: 10.850 and 11316, a 3440x1440 shot).
-0 CMD_CHECK reports, PSO FAIL or script errors in all 14 runs.
+0 CMD_CHECK reports in the 10 runs that had it on (not the last four FG runs); 0 PSO FAIL, fatal or script errors in all 14.
 
 Race clock / wall over 10 s intervals from the clock's start:
 
