@@ -169,6 +169,8 @@ a measured 0.9-1.5 ms/frame saving. See the newest coordinator decision in
 no overlay bypass, reservation-check change or lock striping. The updated
 `lanecomp.py` includes omitted buckets in its denominator explicitly.
 
+**Native W6 parked after payoff review (2026-12-02).** Preserve the offline code, tests, fixtures and evidence. No further input-class expansion, live activation or new coverage campaign at this checkpoint. No game-level gain is demonstrated; current live acceptance and complete-operation cost are unmeasured. Any reopening must establish acceptance/cost before more implementation. See `docs/v035-scene-producer-contract.md`, "what it is worth".
+
 **Native W6 Milestone 4, offline (2026-12-02).** `src/gt5p_native_w6.cpp` also takes the node-list depth pass
 (`0x0453`), alpha-tested and opaque, with the matrix cache decoded (10 of 42 fixtures eligible). Not built, no switch, never
 live; Milestone 3's live contracts stay open. Earlier errors found and fixed: cull switch at header `+0x5C`, texture byte 9,

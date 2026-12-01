@@ -12,6 +12,10 @@ This log records measurements for the retail US disc build of Gran Turismo 5,
 separately from both GT5 Prologue targets. The working branch is `gt5`.
 Machine-specific dump and RPCS3 paths are in the ignored `AGENTS.local.md`.
 
+## Native W6 parked after payoff review (`perf/v0.3.5-draw-prep`, 2026-12-02)
+
+Coordinator review: preserve the offline native code, tests and fixtures; stop input-class expansion and live activation. No game-level performance gain is demonstrated. Current coverage is partly inferred, current whole-operation cost is unmeasured, and the remaining contracts are substantial. The concurrency experiment cannot calibrate an FPS prediction, and body-wall coverage is not job-count coverage. Reopening requires an acceptance/cost measurement before more implementation. See "Native W6: what it is worth" in `docs/v035-scene-producer-contract.md`.
+
 ## Native W6: one-read texture record, offline (`perf/v0.3.5-draw-prep`, 2026-12-02)
 
 The depth pass reads a texture record once, when it binds it (get returning to `F4A0`, after the state's commands), and emits from it; unsupported records continue in the lifted code there. `trk_05`: 205 of 205 forced hand-offs, 34 of 34 on the real runtime, texture gets identical in 441 runs;

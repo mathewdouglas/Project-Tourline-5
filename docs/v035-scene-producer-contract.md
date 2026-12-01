@@ -156,7 +156,7 @@ No new run, capture or benchmark. **Demonstrated game performance so far: none.*
 | node-list depth pass (Milestone 4), a 3-job group in each cycle | 9 | **about 2.1%**: mean 0.46 ms (0.28 to 0.56) of 20.4 ms W6 wall a cycle, 16 cycles of `m105-w6w5.csv` | **inferred** from job order and length against the 32-job capture; that recognition accepts these jobs live is not measured |
 | everything else | | about 96% | the same cycles, same inference: the two large passes 4.5 ms (22%) and 2.5 ms (12%), the six-job group 1.7 ms (8%), the rest other models |
 
-Together about 4%, 0.85 ms of one lane's wall a cycle, if every candidate is accepted. The one-read work covers the second line on one fixture; it adds no coverage.
+Together about 4%, 0.85 ms of one lane's wall a cycle, if every candidate is accepted. This is an estimated share of body wall time, not a measured share of job count or exclusive CPU time. The one-read work covers the second line on one fixture; it adds no coverage.
 
 ### Do the offline ratios still hold?
 
@@ -167,19 +167,19 @@ current guess for `trk_05`, unmeasured. Live jobs are longer than their offline 
 
 ### Plausible payoff
 
-At 0.33 the two passes would free about 0.57 ms of the W6 lane a cycle. What that does to a frame is not proved: W6 feeds the car pass through W5, part of the walker's wait is upstream of it, and other lanes and guest threads wait on different things. Two measured
-comparisons bound it: re-entry took the busiest W6 lane from 18 to 10 ms and gave +2.0 to +2.8 FPS (non-PGO, with more CPU and a slower race clock, so parked); in proportion 0.57 ms is **about 0.1 to 0.2 FPS**. If all of it were on the critical path, 0.57 of a 20 ms frame would be **at most 1.5 FPS**.
-The direct-addressing screen, which targeted all of W6's lifted code, measured 0.00. An effect of this size is below the run-to-run spread of the Monza route.
+Applying the guessed ratio 0.33 to the inferred coverage gives about 0.57 ms of lane wall time per cycle. This is an illustrative calculation, not a measured saving or an exclusive-CPU estimate. What it would do to a frame is unknown: W6 feeds the car pass through W5, other work overlaps it, and neither recognition overhead nor hand-off frequency has been measured live.
+The parked re-entry experiment cannot calibrate an FPS prediction for this code: it changed concurrency, process CPU and simulation speed. Its FPS delta must not be scaled in proportion to a lane-time reduction. Even the arithmetic conversion from a hypothetical 20 ms frame to 19.43 ms assumes every saved instant shortens the critical path; it is not an established upper bound or expected result for this implementation.
+The direct-addressing screen also failed to establish a gain, but it changed different code and does not predict this implementation's outcome. There is no supported numerical FPS forecast for native W6.
 
 ### What it would still cost
 
-Open before anything live, each with its own study: state, shader pass, program, vertex format, node, box, node program and flags records; the opaque prefix; general interrupts; real concurrency and peer timing; allocator and unknown-commit recovery; readability; live recognition cost on the **other 96% of jobs, which pay it for nothing**; a switch, a live checker, 02.11 addresses. To matter it would
+Open before anything live, each with its own study: state, shader pass, program, vertex format, node, box, node program and flags records; the opaque prefix; general interrupts; real concurrency and peer timing; allocator and unknown-commit recovery; readability; recognition cost on rejected jobs (the estimated unsupported share above is of body wall time, not job count); a switch, a live checker, 02.11 addresses. Broader coverage would
 need the two large passes (34% of the wall), which are other pass families with W5 publication, matrix palettes and shader variety, at more contracts than the depth pass has.
 
 ### Recommendation
 
-**Pause native W6 here**, with the offline code, tests and contracts kept as they are. The material and texture records show the method works; continuing the classes would not change a frame. If it is reopened, the first step is cheap and decides it: one observation-only live window counting which jobs each shape accepts and their body time
-(`w6_cov` with the depth shape), with a stop rule such as under 15% of W6 body time. Better-supported work already measured: the 02.11 profile-guided build (29.0 to 32.7 FPS at Monza, -15.5% CPU a frame), not released.
+**Coordinator disposition: park native W6 here**, preserving the offline code, tests, fixtures and contracts. No further input-class work, native activation or coverage campaign is authorized by this checkpoint. The correctness results do not establish enough performance benefit to justify the remaining integration cost. The texture return alias is retained only as a conditional offline demonstrator: its repeated local-store tests require the held texture, inactive other units and disabled tail, and have no general concurrency or interrupt-safety claim.
+If reopened, measure actual recognition acceptance and accepted body time before expanding semantics, then refresh complete-operation timing including all current reads and any hand-off cost. A proposed minimum such as 15% of W6 body time is a screening rule, not a promise of frame-rate improvement; CPU work and critical-path placement must also be assessed. Better-supported work already measured: the 02.11 profile-guided build (29.0 to 32.7 FPS at Monza, -15.5% CPU a frame), not released.
 
 ## Milestone 4, one-read texture record, offline (2026-12-02)
 
