@@ -1115,7 +1115,7 @@ struct ListDraw {
     uint32_t coverage = 0;   /* material bit 14 */
     uint32_t mat_ea = 0;
     uint8_t  mat[52]{};      /* as recognised; what is drawn comes from the body's own read of it */
-    uint32_t tex_ea = 0, tex_words[13]{};
+    uint32_t tex_ea = 0;
 };
 
 struct ListNode {
@@ -1147,6 +1147,7 @@ struct Plan {
     std::vector<ListNode> nodes; /* by node index */
     std::vector<uint8_t> node_seen;
     uint32_t spass_ea = 0, state_ea = 0;
+    uint8_t  spass[40]{};
     bool have_depth = false;
     uint32_t depth_tab_ea = 0;   /* {vertex program, fragment program} of the opaque draws */
     VpDesc depth_vp;
@@ -1498,10 +1499,11 @@ bool same_material(const uint8_t* a, const uint8_t* b) {
     return std::memcmp(a + 4, b + 4, 4) == 0 && std::memcmp(a + 0x10, b + 0x10, 32) == 0;
 }
 
-/* An alpha-tested draw's material: one texture, the pass's one shader pass and state. The records behind it are read here. */
+/* An alpha-tested draw's material: one texture, the pass's one shader pass and state. The records behind it but the texture's
+ * are read here; that one is read when it is bound. */
 W6Status prepare_list_material(CheckedGuestMem& cm, Plan& pl, const uint8_t mat[52], ListDraw& d) {
     const Mdl3Tables& mdl = pl.mdl;
-    uint8_t sp[40], rec[16], tex[52];
+    uint8_t sp[40], rec[16];
     if (mat[0x10] & 0x80u) return W6Status::kDeclinedMaterial;
     for (int k = 0x12; k < 0x30; k += 2) /* -1..-255: the unit is left alone */
         if (mat[k] != 0xFF || mat[k + 1] == 0) return W6Status::kDeclinedMaterial;
@@ -1520,6 +1522,7 @@ W6Status prepare_list_material(CheckedGuestMem& cm, Plan& pl, const uint8_t mat[
         const W6Status ps = prepare_list_programs(cm, vpfp_ea, pl);
         if (ps != W6Status::kOk) return ps;
         pl.spass_ea = spass_ea;
+        std::memcpy(pl.spass, sp, sizeof sp);
         pl.state_ea = state_ea;
         pl.have_state = true;
     } else if (spass_ea != pl.spass_ea || state_ea != pl.state_ea) {
@@ -1527,9 +1530,6 @@ W6Status prepare_list_material(CheckedGuestMem& cm, Plan& pl, const uint8_t mat[
     }
 
     d.tex_ea = mdl.tex_table_ea + rd_be16(mat + 0x10) * 68u;
-    if (!cm.read(d.tex_ea, tex, 52)) return W6Status::kDeclinedGuestReadFailed;
-    if (!tex_record_ok(tex)) return W6Status::kDeclinedMaterial;
-    for (int k = 0; k < 13; ++k) d.tex_words[k] = rd_be32(tex + k * 4);
     return W6Status::kOk;
 }
 
@@ -1541,7 +1541,11 @@ W6Status prepare_list_draw(const uint8_t* ls, CheckedGuestMem& cm, Plan& pl, con
     if (rd_be32(d.mat + 8) != 0x40010001u) return W6Status::kDeclinedMaterial;
     for (int k = 0x12; k < 0x30; ++k)
         if (d.mat[k] != 0xFF) return W6Status::kDeclinedMaterial;
-    return prepare_list_material(cm, pl, d.mat, d);
+    const W6Status ms = prepare_list_material(cm, pl, d.mat, d);
+    if (ms != W6Status::kOk) return ms;
+    uint8_t tex[52]; /* inspected, not kept */
+    if (!cm.read(d.tex_ea, tex, 52)) return W6Status::kDeclinedGuestReadFailed;
+    return tex_record_ok(tex) ? W6Status::kOk : W6Status::kDeclinedMaterial;
 }
 
 /* Byte-coded node program, for this pass (technique 0, level of detail 1..1):
@@ -1768,6 +1772,8 @@ struct ListMid {
     const ListDraw* draw; /* after the material read: the operation so far, and the bytes of that read */
     const uint8_t* mat;
     uint32_t mat_size;
+    const uint8_t* tex; /* after the texture read: its bytes */
+    uint32_t tex_size;
 };
 
 /* The lifted pass's state at 0x157E0 with r97 = entry, from the registers at 0x5158, the bytes this pass read and
@@ -1973,6 +1979,37 @@ void materialize_list_handoff(Ls L, const W6PassEntry& en, const Plan& pl, const
     set(90, splat(L.r(mls + 0x4C)));
     set(126, R{{0, (uint32_t)-0x17C38, (uint32_t)-0x17C38, (uint32_t)-0x17C38}});
     ho.pc = W6Handoff::kMaterialPc;
+    if (!mid->tex) return;
+
+    /* After the texture read: the state's commands are in the stream, the unit's cache names this texture. Frames of 0x17418
+     * (112 bytes) and 0xF400 (144). Return address 0x17EA4 for 0x17EBC, which is no entry: it is the call of 0x17418 again, with
+     * the same material copy; unit 0 is then held by the cache word set here and the others are none, so it reads and emits nothing. */
+    const R sp6 = each(sp5, (uint32_t)-112), sp7 = each(sp6, (uint32_t)-144);
+    const uint32_t f5 = sp5.w[0], f6 = sp6.w[0], f7 = sp7.w[0];
+    const R base5{{0, (uint32_t)-0x17C38, (uint32_t)-0x17C38, (uint32_t)-0x17C38}};
+    const R base6{{0, (uint32_t)-0x17428, (uint32_t)-0x17428, (uint32_t)-0x17428}};
+    put(f5 + 0x10, R{{0x17EA4u, 0, 0, 0}});
+    put(f5 - 0x10, splat(pl.state_ea));
+    put(f5 - 0x20, splat(L.r(mls + 0x44)));
+    put(f5 - 0x30, splat(0));
+    put(f5 - 0x40, splat(pl.spass_ea));
+    put(f5 - 0x50, base5);
+    put(f6, sp5);
+    put(f6 + 0x10, R{{0x174C4u, 0, 0, 0}});
+    put(f6 - 0x10, splat(0x2B220u + (d.mat_ea & 15u) + 18u));
+    put(f6 - 0x20, base6);
+    put(f7, sp6);
+    bytes(f7 + 0x20, mid->tex, mid->tex_size);
+    word(f7 + 0x60, f7 + 0x20 + (d.tex_ea & 15u));
+    bytes(0x2B260 + (pl.spass_ea & 15u), pl.spass, sizeof pl.spass);
+    set(0, R{{0xF4A0u, 0, 0, 0}});
+    set(1, sp7);
+    for (int r = 80; r <= 85; ++r) set(r, splat(0));
+    set(82, pass);
+    set(83, splat(pl.mdl.tex_table_ea));
+    set(84, splat(0x2B260u + (pl.spass_ea & 15u)));
+    set(126, base6);
+    ho.pc = W6Handoff::kTexturePc;
 }
 
 W6Status run_list_plan(Ls L, W6PassEntry& en, Plan& pl, W6GuestMem& mem, W6EffectSink& sink, W6CompileStats& stats, W6Handoff* ho = nullptr) {
@@ -2049,8 +2086,8 @@ W6Status run_list_plan(Ls L, W6PassEntry& en, Plan& pl, W6GuestMem& mem, W6Effec
     };
     uint32_t visit_no = 0;
     auto hand_off_inside = [&](uint32_t i, const ListNode& node, const ListVisit& v, const uint8_t* rec,
-                               const ListDraw* d = nullptr, const uint8_t* mat = nullptr, uint32_t mat_size = 0) {
-        const ListMid mid{node, v, rec, pl.list[i], have_spass, d, mat, mat_size};
+                               const ListDraw* d = nullptr, const uint8_t* mat = nullptr, uint32_t mat_size = 0, const uint8_t* tex = nullptr, uint32_t tex_size = 0) {
+        const ListMid mid{node, v, rec, pl.list[i], have_spass, d, mat, mat_size, tex, tex_size};
         materialize_list_handoff(L, en, pl, ListResume{cur_tex_ea, cur_vfmt_ea, have_state, sent_1ff8, gen}, i, nullptr, &mid, *ho);
         ho->visit = visit_no;
         return done(W6Status::kOk);
@@ -2107,11 +2144,12 @@ W6Status run_list_plan(Ls L, W6PassEntry& en, Plan& pl, W6GuestMem& mem, W6Effec
             }
             if (!drawn) { ++visit_no; continue; }
             const ListDraw* cur = changed ? &fresh : &v.draw;
+            uint8_t raw[80];
+            uint32_t raw_size = 0;
             if (!cur->opaque) {
                 /* The material record, where the body reads it: after the vertex format, before the state, into a buffer it keeps
                  * until the textures are bound. One read; a changed one is taken as it is, or handed over with these bytes. */
-                uint8_t raw[80];
-                const uint32_t at = cur->mat_ea & 15u, size = (at + 67u) & 240u;
+                const uint32_t at = cur->mat_ea & 15u, size = raw_size = (at + 67u) & 240u;
                 if (!mfc.read(cur->mat_ea - at, raw, size, kAsset)) return done(W6Status::kErrorEffectSinkFailed);
                 const uint8_t* mat = raw + at;
                 if (inside_ok && visit_no == ho->stop_material) return hand_off_inside(i, node, v, sub, cur, raw, size);
@@ -2124,7 +2162,7 @@ W6Status run_list_plan(Ls L, W6PassEntry& en, Plan& pl, W6GuestMem& mem, W6Effec
                     }
                 }
             }
-            ++visit_no;
+            const uint32_t here = visit_no++;
             const ListDraw& d = *cur;
             opaque_drawn |= d.opaque;
             if (d.opaque) {
@@ -2164,9 +2202,23 @@ W6Status run_list_plan(Ls L, W6PassEntry& en, Plan& pl, W6GuestMem& mem, W6Effec
             }
             if (!d.opaque) {
                 if (d.tex_ea != cur_tex_ea) {
-                    mfc.touch(kAsset);
-                    emit_tex_record(rsx, 0, d.tex_words);
+                    /* The texture record, where the body reads it: after the state's commands, only when another one is bound,
+                     * into a buffer it copies to the stream at once. One read; emitted, or handed over with these bytes. */
+                    uint8_t tex[80];
+                    uint32_t words[13];
+                    const uint32_t at = d.tex_ea & 15u, size = (at + 67u) & 240u;
+                    if (!mfc.read(d.tex_ea - at, tex, size, kAsset)) return done(W6Status::kErrorEffectSinkFailed);
                     cur_tex_ea = d.tex_ea;
+                    const bool tex_ok = inside_ok && (at & 3u) == 0;
+                    const bool bad = !tex_record_ok(tex + at);
+                    if (rsx.failed()) return done(W6Status::kErrorAllocatorFailed);
+                    if (tex_ok && (here == ho->stop_texture || (bad && ho->mid_entry))) {
+                        visit_no = here;
+                        return hand_off_inside(i, node, v, sub, cur, raw, raw_size, tex, size);
+                    }
+                    if (bad) return done(W6Status::kErrorLateInputUnsupported);
+                    for (int k = 0; k < 13; ++k) words[k] = rd_be32(tex + at + k * 4);
+                    emit_tex_record(rsx, 0, words);
                 }
                 if (!have_spass) {
                     mfc.touch(kAsset); /* program pair */

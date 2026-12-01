@@ -144,6 +144,112 @@ The saved `--w4-decomp` implementation chooses the latest preceding positive rea
 
 ---
 
+## Native W6: what it is worth, from existing evidence (2026-12-02)
+
+No new run, capture or benchmark. **Demonstrated game performance so far: none.** The code is in no build and has never run live; everything since Milestone 3 is correctness. Fixture and mutation counts say nothing about speed.
+
+### What is supported, and its live share
+
+| Operation | Fixtures | Share of W6 body wall at Monza | Basis |
+|---|---|---|---|
+| instanced static-mesh pass (Milestones 2, 3) | 1 | **1.9%** (48 of 2,487 jobs, 16.8 of 880.8 ms) | measured recognition, `m107-w6cov`, one window; input bytes changed during all 48 (allocator and stream lines) |
+| node-list depth pass (Milestone 4), a 3-job group in each cycle | 9 | **about 2.1%**: mean 0.46 ms (0.28 to 0.56) of 20.4 ms W6 wall a cycle, 16 cycles of `m105-w6w5.csv` | **inferred** from job order and length against the 32-job capture; that recognition accepts these jobs live is not measured |
+| everything else | | about 96% | the same cycles, same inference: the two large passes 4.5 ms (22%) and 2.5 ms (12%), the six-job group 1.7 ms (8%), the rest other models |
+
+Together about 4%, 0.85 ms of one lane's wall a cycle, if every candidate is accepted. The one-read work covers the second line on one fixture; it adds no coverage.
+
+### Do the offline ratios still hold?
+
+They are pass-level, offline, warm, one fixture, alone. Not measured since: the last figure is 14.0 to 14.8 us native against 45.0 to 47.1 lifted for `trk_05` (third step: recognition, planning, adapter, submesh re-reads inside; 0.31), up from 13.0 in the first step.
+Later additions are not in it: 74 list-index, 17 material and 17 texture gets on that job (the index gets existed), the comparisons, and the resume bookkeeping when a hand-off is asked for. Building a hand-off (about 8 KiB and 128 registers) is
+not in any ratio and is paid only when taken; then the lifted suffix runs as well, so a job handed over early can cost **more** than the lifted one. The 23 submesh re-reads cost about 1 us on a busier host; 34 more gets would be of that order, so roughly 0.33 is the
+current guess for `trk_05`, unmeasured. Live jobs are longer than their offline copies (350 us against 208 for the instanced pass; the depth group about 150 each against 45 to 86), so the live ratio is unknown in either direction.
+
+### Plausible payoff
+
+At 0.33 the two passes would free about 0.57 ms of the W6 lane a cycle. What that does to a frame is not proved: W6 feeds the car pass through W5, part of the walker's wait is upstream of it, and other lanes and guest threads wait on different things. Two measured
+comparisons bound it: re-entry took the busiest W6 lane from 18 to 10 ms and gave +2.0 to +2.8 FPS (non-PGO, with more CPU and a slower race clock, so parked); in proportion 0.57 ms is **about 0.1 to 0.2 FPS**. If all of it were on the critical path, 0.57 of a 20 ms frame would be **at most 1.5 FPS**.
+The direct-addressing screen, which targeted all of W6's lifted code, measured 0.00. An effect of this size is below the run-to-run spread of the Monza route.
+
+### What it would still cost
+
+Open before anything live, each with its own study: state, shader pass, program, vertex format, node, box, node program and flags records; the opaque prefix; general interrupts; real concurrency and peer timing; allocator and unknown-commit recovery; readability; live recognition cost on the **other 96% of jobs, which pay it for nothing**; a switch, a live checker, 02.11 addresses. To matter it would
+need the two large passes (34% of the wall), which are other pass families with W5 publication, matrix palettes and shader variety, at more contracts than the depth pass has.
+
+### Recommendation
+
+**Pause native W6 here**, with the offline code, tests and contracts kept as they are. The material and texture records show the method works; continuing the classes would not change a frame. If it is reopened, the first step is cheap and decides it: one observation-only live window counting which jobs each shape accepts and their body time
+(`w6_cov` with the depth shape), with a stop rule such as under 15% of W6 body time. Better-supported work already measured: the 02.11 profile-guided build (29.0 to 32.7 FPS at Monza, -15.5% CPU a frame), not released.
+
+## Milestone 4, one-read texture record, offline (2026-12-02)
+
+**Result: the texture record is read once, where the lifted code reads it and only when another texture is bound, and emitted from those bytes; a record this shape does not support is handed over at `0xF4A0` with them, after the state's commands.**
+`trk_05`, offline. Source `src/gt5p_native_w6.{h,cpp}`, `..._adapter.cpp`; test `scripts/test/native_w6_texture.py`. Not in the build, never live. Supersedes the texture lines under "Open" in the material section below.
+
+### The read (source)
+
+| | |
+|---|---|
+| caller | `0x17418(material copy, table, pass)`: units 0..15, a halfword each at `+10`; `>= 0` a texture at `table + 68 * index`, `-1..-255` nothing. Called after the state, before the programs, for every alpha-tested draw |
+| cache | `0xF400(cache, unit, EA)`: 12 bytes a unit at `27670`. Word 0 equal to the EA: returns, no read, no command. Else word 0 = EA and word 1 = 0 **before** the get. Cleared at the pass's setup, kept across draws, nodes and entries |
+| get | `(EA & ~15, (EA & 15) + 67 & F0)`, tag 8, returning to `0xF4A0` (registered). 64 bytes here |
+| copy | on `0xF400`'s stack (`+20`), pointer at `+60`; used until `0x1C1F8` has copied 13 words to the stream, then dead |
+| use (`0x1C1F8`) | byte 9 = 0: the body's default texture instead; words 0 and 9 get their method from the unit (word 0 keeps its count half); words 1..8, 10..12 as they are |
+
+On `trk_05` the captured list binds 17 times in 17 draws, so each is a read. A held texture is never read again, whatever guest memory holds.
+
+### What changed
+
+Recognition still inspects the record (a bad one declines); nothing of it is kept. The pass issues the same get at that point on the same misses and emits from it. A changed material that selects another texture reads that
+record there too, not right after the material. Unsupported after the read: byte 9 = 0, another first word, another tenth word. Eligibility is unchanged and no texture value was added.
+
+### The hand-off at `0xF4A0` and its return chain
+
+State of the `0x17DA8` hand-off, plus: cache word 0 = the new EA and the state cache set; frames of `0x17418` and `0xF400` with their saved registers; the record and its pointer; the shader pass record at `2B260` (recognised bytes, its own class); `r80..r85`, `r126`.
+7,849 to 8,045 bytes. The state's commands are in the stream buffer, partly flushed or not: stream position, allocator, IO words and the pending bytes are the prefix's own, as at every other boundary.
+
+| From | Return address | |
+|---|---|---|
+| `0xF400` | `0x174C4` | registered: the rest of the unit loop |
+| `0x17418` | **`0x17EA4` for `0x17EBC`** (no entry) | the call of `0x17418` again, from the same material copy. Unit 0 is held by the cache word set before the get, the other units are none (the shape requires it of the copy), and the tail at `0x174D0` is off (header byte `+30` is `EF`, read once): no read, no command, no state. It returns to `0x17EBC` by host return |
+| `0x17C38` | `0x121D0` | as before |
+
+This is the one thing the bridge executes twice: 16 tests of local store, no transfer. It is checked by the order, address and extent of every texture get (below) and by the planted cold cache, which then reads and binds again. `0x17FD0` would be a shorter return only when the programs are bound; it skips the bind otherwise (planted, caught).
+
+### Results
+
+| Test | Result |
+|---|---|
+| forced hand-off after every texture read: captured, repeated, one held, two in turn | 17, 102, 1, 85, all exact; poisoned 2,460 |
+| state against the lifted checkpoint, outside the dead ranges | 205 of 205 |
+| texture gets in order, address and extent, native alone and handed over at each read | 441 of 441 runs the same |
+| written programs; counts and allocator room; cache state | 581 (19 reference failed); 600; 400 |
+| real drain, channels and coherency, alone and with a peer | 34 of 34 |
+| supported values, effect-scheduled (kept, restored) | exact 34,290, wrong 0; as recognised 8,532 wrong; 3,933 kept changes alter the output |
+| unsupported values, effect-scheduled | exact 15,240, wrong 0, terminal 0; 3,792 handed over (terminal without a hand-off; as recognised 1,896 wrong) |
+| read-scheduled, supported / unsupported | exact 4,320 / 1,920, wrong 0 (as recognised 2,457 / 546 wrong); 1,092 handed over, kept bytes the ones read in all |
+| a held record changes | 156 exact, no read |
+| a material read selects a record, the next one changes it | 5,200 exact, 1,600 handed over |
+| with late materials, submesh records, indices, programs, full buffers | 4,000 exact, terminal 0 (431 handed over after a texture, 141 a material, 330 a submesh, 69 an index) |
+| planted: kept record read again; held record read and bound again | 408 of 816 wrong; 148 of 148 rejected |
+| planted at the boundary | 23 of 23 (cache cold or early, state's commands repeated, pending bytes dropped or changed, bind repeated or skipped, ...); four have no effect on this shape |
+| texture index whose record the capture lacks | 120 reference failed: not parity |
+
+**Ordered effects between the two reads.** The lifted setup leaves the stream empty before this pass, so a flush inside the state's commands does not occur in the capture. The test leaves 0 to 24 words of the buffer at the pass's entry, in both arms, with six
+slab sizes: in 72 of 150 cases the native prefix flushes between the material and the texture read (60 with allocator effects too, all 72 with state bytes pending at the hand-off).
+
+| There | Result |
+|---|---|
+| hand-off after the texture read, plain and poisoned | 1,050 exact; state identical 150 of 150 |
+| record changed at each effect, supported / unsupported | exact 45,120 / 42,240, wrong 0 |
+| the same with the record read right after the material (the code before) | 2,268 / 504 wrong |
+
+### Open
+
+Unrelated classes are as they were, read once at recognition or early: state (2 of 12 one-word changes differ), shader pass and programs, vertex format, node, box, node program, flags halfword. The hand-off carries the recognised shader pass and vertex format bytes.
+No hand-off after an opaque draw or with a generation record outside the model: an unsupported record there is terminal. No interrupt was delivered at `0xF4A0` (one more drain hop chain runs in the repeated call); the accepted restriction is unchanged. The native pass reads
+on unit 0 only; another unit's texture is an unsupported material, handed over at `0x17DA8`. Readability, unknown commits, real concurrency, live use: as before.
+
 ## Milestone 4, one-read material record, offline (2026-12-02)
 
 **Result: the material record is read once, where the lifted code reads it, and drawn from those bytes; values this shape does not support are handed over at `0x17DA8` with them.** `trk_05`, offline.

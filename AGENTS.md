@@ -175,7 +175,7 @@ live; Milestone 3's live contracts stay open. Earlier errors found and fixed: cu
 surface words, line-cache way numbers, half-float surfaces, MFC tag after a node's last draw. Submesh records are read where the
 body reads them (third step); other model records are still read once. **Continuation (offline, `trk_05`):** a native prefix can resume the
 lifted pass at `0x157E0` between list entries (`gt5p_native_w6_pass_handoff`, `scripts/test/native_w6_cont.py`, `native_w6_runtime.py --handoff 74`); a late
-unsupported submesh record resumes inside its entry at `0x11F40` and a changed list index at `0x15334`, a late unsupported material record at `0x17DA8`, each with the bytes of its one read (`native_w6_mid.py`, `native_w6_index.py`, `native_w6_material.py`, `scripts/diag/w6_live.py`). Never decide from bytes that are not the ones used: look-ahead was retired for that. The job's own stall-and-notify is delivered exactly at all three entries
+unsupported submesh record resumes inside its entry at `0x11F40` and a changed list index at `0x15334`, a late unsupported material record at `0x17DA8` and texture record at `0xF4A0`, each with the bytes of its one read (`native_w6_mid.py`, `native_w6_index.py`, `native_w6_material.py`, `native_w6_texture.py`, `scripts/diag/w6_live.py`). Never decide from bytes that are not the ones used: look-ahead was retired for that. The job's own stall-and-notify is delivered exactly at all three entries
 (`native_w6_irq.py`), but a lifted take inside one operation (`22040`) has no boundary. Offline only; general IRQ, other read-once classes and concurrency stay open. Test: `scripts/test/native_w6.py <fixtures> --planted`. See Milestone 4 in
 [docs/v035-scene-producer-contract.md](docs/v035-scene-producer-contract.md).
 

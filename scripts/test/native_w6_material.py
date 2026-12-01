@@ -21,7 +21,7 @@ import native_w6_cont as cont  # noqa: E402
 import native_w6_mid as mid  # noqa: E402
 
 TESTS = r'''
-static void counters() { g_resumed = 0; g_visits = 0; g_mid_visits = 0; g_index_visits = 0; g_mat_visits = 0; g_watch = -1; g_mid_watch = -1; g_index_watch = -1; g_mat_watch = -1; g_cut = 0; }
+static void counters() { g_resumed = 0; g_visits = 0; g_mid_visits = 0; g_index_visits = 0; g_mat_visits = 0; g_tex_visits = 0; g_watch = -1; g_mid_watch = -1; g_index_watch = -1; g_mat_watch = -1; g_tex_watch = -1; g_cut = 0; }
 
 /* The n-th material read is made by submesh operation `visit`. */
 static bool material_state_identical(const Job& j, uint32_t n, uint32_t visit, std::string& why, uint32_t* differing_dead) {

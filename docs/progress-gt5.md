@@ -12,6 +12,12 @@ This log records measurements for the retail US disc build of Gran Turismo 5,
 separately from both GT5 Prologue targets. The working branch is `gt5`.
 Machine-specific dump and RPCS3 paths are in the ignored `AGENTS.local.md`.
 
+## Native W6: one-read texture record, offline (`perf/v0.3.5-draw-prep`, 2026-12-02)
+
+The depth pass reads a texture record once, when it binds it (get returning to `F4A0`, after the state's commands), and emits from it; unsupported records continue in the lifted code there. `trk_05`: 205 of 205 forced hand-offs, 34 of 34 on the real runtime, texture gets identical in 441 runs;
+supported changes 38,610 exact, unsupported 17,160 exact, wrong 0 (old behaviour 10,989 and 2,442 wrong). With a flush forced between the material and the texture read: 87,360 exact (reading after the material: 2,772 wrong). State, shader pass, vertex format, node and flags reads stay open.
+Test: `native_w6_texture.py`. See the contract document, with an assessment of what native W6 is worth: about 4% of W6 wall, no demonstrated gain, pause recommended.
+
 ## Native W6: one-read material record, offline (`perf/v0.3.5-draw-prep`, 2026-12-02)
 
 The depth pass reads each alpha-tested draw's material record once, at the lifted read point (get returning to `17DA8`), and draws from it; unsupported values continue in the lifted code there with the same bytes. `trk_05`: supported changes 24,780 exact, unsupported 8,850 exact (5,010 handed over),

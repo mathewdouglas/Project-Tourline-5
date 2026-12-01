@@ -110,12 +110,14 @@ struct W6Handoff {
     static constexpr uint32_t kIndexPc = 0x15334u;  /* registered */
     static constexpr uint32_t kMidPc = 0x11F40u;    /* registered */
     static constexpr uint32_t kMaterialPc = 0x17DA8u; /* registered */
+    static constexpr uint32_t kTexturePc = 0xF4A0u;   /* registered */
     static constexpr uint32_t kReturnPc = 0x549Cu;  /* registered; the lifted return address 0x5450 is a branch to it and is not */
     uint32_t stop_at = 0xFFFFFFFFu; /* hand off before this list entry (the count: after the last) */
     uint32_t stop_index = 0xFFFFFFFFu; /* hand off after reading this list entry's index */
     uint32_t stop_visit = 0xFFFFFFFFu; /* hand off inside an entry, at this submesh operation (counted over the pass) */
     uint32_t stop_material = 0xFFFFFFFFu; /* hand off after this submesh operation's material record is read (when it reads one) */
-    bool     mid_entry = false;     /* hand off at a submesh or material record that is no longer supported, and at a changed index */
+    uint32_t stop_texture = 0xFFFFFFFFu; /* hand off after this submesh operation's texture record is read (when it reads one) */
+    bool     mid_entry = false;     /* hand off at a submesh, material or texture record that is no longer supported, and at a changed index */
     uint32_t gpr[128][4]{};         /* in: at 0x5158; out, when taken: at kResumePc (preferred word first) */
     bool     taken = false;
     uint32_t pc = 0;                /* kResumePc, kIndexPc or kMidPc */
