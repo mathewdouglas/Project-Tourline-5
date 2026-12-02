@@ -376,6 +376,90 @@ priority, so that boot-to-boot drift and replay content cancel instead of being 
 - **Separately:** cutting spin CPU in `spu_lockline_lock` (for example sleeping sooner) would be a different change,
   judged by CPU saved, not by redistribution. It is not proposed here.
 
+## 6. Priority screen of `9qstY` (m129): inconclusive
+
+This was one bounded, temporary diagnostic perturbation, run on root's instruction. It is not an optimisation, a
+default, or a release build. The design and the reading below were written before any run
+(`scratch/pv/m128-predeclared.txt`) and the code was committed first (`7cb8eec`).
+
+**What was built.**
+- **Runtime hook:** `patches/experiments/prio-screen/runtime.patch`, outside the production patch, adds a default-off
+  override inside the runtime's guest-to-host priority mapping. While armed, the one live guest thread with an exact
+  name runs at a fixed Windows level. Every application of the mapping (creation, and the guest's own
+  `sys_ppu_thread_set_priority`) goes through it, so the guest's calls keep the active phase and get the mapping back
+  in default phases. No other thread, affinity or process class is touched.
+- **Controller:** `src/gt5p_prio_screen.cpp`, not in CMake.
+  - It reads nothing from guest memory before the `RaceStart` milestone.
+  - It then requires a first replay-clock reading of at most 2000 ms and a clock that never goes back.
+  - At each 3-replay-second clip boundary over 2-32 s it sets the target, and logs: clip, clock, QPC, host tid,
+    guest priority, requested and effective (`GetThreadPriority`) level, guest priority calls, and process CPU.
+  - It restores the mapping after the last clip or on any failure.
+- **Tests before any run:** `scripts/test/prio_screen.py`, 28 checks, all on the objects actually linked.
+  - 16 controller cases: off; four invalid options; both phases; no-op; a stale pre-onset word never read; onset
+    missed; clock back; thread not unique.
+  - 12 runtime cases with real Windows threads: mapping when off; arming only the named thread; guest calls keep
+    NORMAL and are counted; a guest band change, then disarm restores the new mapping; duplicate name refused; no
+    match; finished thread.
+- **Build provenance:** `scripts/diag/prio_screen_build.py`, record in `D:\pt5-prio129\build.json`.
+  - The diagnostic exe `68B65714...` is a relink of the clean candidate's 110 objects (`007FB68D...`, profile
+    `5A11926F...`) plus two new objects. The patched `sys_ppu_thread.c` was compiled at its own path with the same
+    flags and profile; its edited functions carry no matching profile records. The patch was then reversed and the
+    source hash re-checked (`2DBDF5A7...`).
+  - The new objects sit first in `.text`, so code layout differs from the candidate. **These numbers are not
+    clean-release performance.**
+  - The candidate, its map and profile, and every older protected artefact are unchanged.
+
+**Runs:** in the predeclared order, each behind the quiet-host gate (host CPU 6-12% before, 11-16% after), with no
+ETW and no outside sampler. The same exe ran in all four, on the m128 replay route, all valid:
+- 10 clip lines plus a restore each, one matching thread, requested equal to effective at every boundary;
+- the host tid equal to that run's own log binding of `9qstY`;
+- no abort, no anomaly lines.
+
+The guest called `set_priority` on `9qstY` about 2,890 times per clip (about 965/s) in every arm alike, always at
+guest priority 2240.
+
+| clip | no-op 0 | no-op 1 | n_k | normal | default | d_k | FPS normal / default | CPU s per replay s normal / default |
+|---|---|---|---|---|---|---|---|---|
+| 0 | 0.889 | 0.947 | -0.057 | 1.007 | 0.919 | +0.088 | 54.4 / 56.1 | 7.24 / 8.16 |
+| 1 | 0.891 | 0.965 | -0.075 | 0.980 | 0.999 | -0.018 | 56.2 / 56.6 | 7.74 / 7.43 |
+| 2 | 0.827 | 0.909 | -0.082 | 0.998 | 0.889 | +0.108 | 42.9 / 43.6 | 7.69 / 8.63 |
+| 3 | 0.913 | 0.912 | +0.001 | 1.003 | 0.990 | +0.013 | 27.8 / 27.4 | 7.81 / 8.06 |
+| 4 | 0.957 | 0.942 | +0.015 | 1.000 | 0.909 | +0.091 | 23.0 / 23.0 | 7.86 / 8.53 |
+| 5 | 0.900 | 0.917 | -0.017 | 0.976 | 0.974 | +0.002 | 25.1 / 24.7 | 8.00 / 8.13 |
+| 6 | 0.873 | 0.909 | -0.035 | 0.999 | 0.889 | +0.110 | 40.3 / 40.0 | 8.30 / 8.95 |
+| 7 | 0.920 | 0.944 | -0.024 | 0.980 | 0.987 | -0.008 | 43.1 / 43.4 | 8.01 / 7.73 |
+| 8 | 0.943 | 0.921 | +0.023 | 0.999 | 0.892 | +0.107 | 44.0 / 42.2 | 7.95 / 8.51 |
+| 9 | 0.893 | 0.922 | -0.029 | 0.989 | 0.993 | -0.004 | 47.1 / 46.7 | 7.94 / 7.99 |
+
+**Predeclared reading: inconclusive.**
+- d_k > 0 in 7 of 10 clips (support needs 8).
+- Mean d_k is +0.049 clock/wall, below the across-boot null spread of 0.083 (the largest same-clip no-op difference).
+- **Adverse or neutral outcomes:** d_k < 0 in 3 clips (-0.018, -0.008, -0.004). FPS is unchanged: mean +0.01, lower
+  in 5 of 10. CPU per replay second is higher with normal in 2 of 10 clips.
+- Whole-run clock (not the predeclared metric): no-op 0.900 and 0.928; active phase 0 0.994; phase 1 0.941.
+
+**What the pattern shows, descriptively.** None of this replaces the reading above.
+- **Even clips:** normal in phase 0 against default in phase 1, d_k = +0.088 to +0.110 in all five.
+- **Odd clips:** normal in phase 1 against default in phase 0, d_k = -0.018 to +0.013. Phase-0's boot ran near real
+  time in every clip, its default clips included (0.974-0.999). With a clock that cannot much exceed 1.0, there was
+  little room left to show a difference.
+- **Every normal clip** was at 0.976-1.007. The 20 no-op clips were at 0.827-0.965, and the default clips of the
+  active runs at 0.889-0.999.
+- **CPU per replay second** was lower in 8 of 10 normal clips (mean -0.36 CPU-s per replay second), consistent with
+  less polling at real-time speed. That was not predeclared and is not a CPU-saving claim.
+
+**Limits.**
+- Clips are not independent replicates: a phase change carries over into the next clip, and adjacent clips differ in
+  workload.
+- Boot-to-boot drift remains (the no-op spread is 0.083). Two active runs cannot separate a boot that runs fast
+  throughout from a phase effect.
+- This does not prove starvation, and no follow-up campaign is run (per instruction).
+
+**Evidence kept:**
+- `scratch/pv/m129-{n0,a0,a1,n1}.*` (route logs, clock, frames, CPU), `m129-reading.json` and `m129-host.jsonl`;
+- `D:\pt5-pgo128` untouched;
+- `D:\pt5-prio129` (exe, map, the two objects, DLLs, `build.json`; 345 MB), kept for review.
+
 ## Exact administrator step (one bounded trace)
 
 In an **elevated** PowerShell, first:

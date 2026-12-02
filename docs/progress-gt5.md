@@ -12,6 +12,22 @@ This log records measurements for the retail US disc build of Gran Turismo 5,
 separately from both GT5 Prologue targets. The working branch is `gt5`.
 Machine-specific dump and RPCS3 paths are in the ignored `AGENTS.local.md`.
 
+## Priority screen of `9qstY` on the saved replay: inconclusive (m129, `perf/v0.3.5-draw-prep`, 2026-12-02)
+
+One temporary diagnostic, predeclared, on a private relink of the clean candidate (`D:\pt5-prio129`, exe
+`68B65714...`; not release performance). Exactly the guest thread `9qstY` was set to Windows NORMAL in alternate
+3-replay-second clips. The guest's own priority calls (about 965/s) kept the phase, and the reading compared the same
+clip across runs.
+- **Runs:** four, all valid on a quiet host: no-op phase 0, active 0, active 1, no-op phase 1.
+- **Same-clip result:** normal was faster in 7 of 10, mean +0.049 clock/wall, against an across-boot no-op spread of
+  0.083. Predeclared verdict: **inconclusive**. No follow-up campaign.
+- **Pattern:** every normal clip ran at 0.976-1.007 and every no-op clip at 0.827-0.965; FPS was unchanged. This is
+  descriptive only, limited by carryover, boot drift and a clock that cannot much exceed real time.
+- **Code (default off, not in the build):** `src/gt5p_prio_screen*`, `patches/experiments/prio-screen/`,
+  `scripts/diag/prio_screen_{build,read}.py`, `scripts/test/prio_screen.py` (28 checks).
+
+See docs/diagnosis-m128.md section 6.
+
 ## Saved Monza replay: OS trace of replay 12-15 s, reader v2 (m128 step 3/4, `perf/v0.3.5-draw-prep`, 2026-12-02)
 
 The user's elevated capture `m128-etw2` (`D:\pt5-diag128\etw2`) is read by `scripts/diag/etw_m128.py` v2 (synthetic

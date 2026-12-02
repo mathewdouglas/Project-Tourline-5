@@ -181,6 +181,13 @@ unsupported submesh record resumes inside its entry at `0x11F40` and a changed l
 (`native_w6_irq.py`), but a lifted take inside one operation (`22040`) has no boundary. Offline only; general IRQ, other read-once classes and concurrency stay open. Test: `scripts/test/native_w6.py <fixtures> --planted`. See Milestone 4 in
 [docs/v035-scene-producer-contract.md](docs/v035-scene-producer-contract.md).
 
+**Priority screen of `9qstY` (m129, 2026-12-02): inconclusive.** A predeclared within-run test (private relink, not
+release performance) set only `9qstY` to Windows NORMAL in alternate replay clips. Normal was faster in 7 of 10
+same-clip comparisons, mean +0.049 clock/wall, against an across-boot no-op spread of 0.083: inconclusive, and no
+follow-up campaign. The hook and controller are diagnostic and default off: `patches/experiments/prio-screen/`, and
+`src/gt5p_prio_screen.cpp`, which is not in CMake. Neither is part of the production patch or the build. See
+docs/diagnosis-m128.md section 6.
+
 **Replay OS trace analysed (m128 step 3/4, reader v2, 2026-12-02).** `scripts/diag/etw_m128.py` reads window-only xperf
 dumps of `m128-etw2` (never the whole ETL; test `scripts/test/etw_m128.py`).
 - **What it checks:** exe, map and trace agree, functions come from exact `.pdata` extents, stacks are xperf's or
