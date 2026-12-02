@@ -12,6 +12,29 @@ This log records measurements for the retail US disc build of Gran Turismo 5,
 separately from both GT5 Prologue targets. The working branch is `gt5`.
 Machine-specific dump and RPCS3 paths are in the ignored `AGENTS.local.md`.
 
+## Job-list wait of `9qstY`: identified in source, recorder built and tested; discovery run crashed before arming (m131, `perf/v0.3.5-draw-prep`, 2026-12-03)
+
+- **The wait.** `9qstY`'s poll `func_00C350C0` is the spin-patched loop of the wait at `0x00C3503C`. It exits when
+  the minimum of the WWS job-list row reaches a target. The row is `header(queue+0x80) + 0x40 + 16*q`, and the
+  minimum is taken over its claim cursor at `+2` and its per-SPU in-flight markers at `+4..+0xE`. The other exits are
+  the status sign bit and the generation leaving a 3-deep window.
+- **Completion becomes visible** at the `PUTLLC` commit on the header line, which reaches the runtime's line watch.
+- **Recorder.** `src/gt5p_jobwait.cpp`, `src/gt5p_jobwait_core.h` and a hook in `src/gt5p_spin.cpp` compiled in only
+  with `GT5P_JOBWAIT_HOOK`; all are default off and in no production build.
+  - It records each wait's identity and the guest's own exit test, every committed header write, and the job
+    descriptors.
+  - The analyzer (`scripts/diag/jobwait_read.py`) splits each wait into unclaimed, in flight and commit-to-observation
+    time, using lock order and rejecting row resets.
+- **Tests:** `scripts/test/jobwait.py` and `scripts/test/jobwait_read.py`, all pass.
+- **GPU timestamps:** `RSX_GPU_TIME` was audited. Its pair spans the frame's main command list across the mid-frame
+  split, including the GPU gap while the second half is recorded. It is not busy time.
+- **Live run.** The one discovery run (`m131-d0`) crashed during the opening movie, before the window, with 3,006
+  decoder `get_buffer` failures. After the game exited, the host had 3.3 of 65.4 GB of commit free, with 31 GB held by
+  one desktop application.
+  - The recorder now commits its tables only when the window opens (exe `514FB0FC...`).
+  - There was no rerun, so no causal timeline and no optimization.
+- See docs/diagnosis-m128.md section 8.
+
 ## Lock-line cost on a quiet host: material but modest, no intervention passes the bar (m130, `perf/v0.3.5-draw-prep`, 2026-12-03)
 
 A default-off probe of `g_lockline`, predeclared, on a private relink of the clean candidate (`D:\pt5-llprof130`, exe

@@ -181,6 +181,19 @@ unsupported submesh record resumes inside its entry at `0x11F40` and a changed l
 (`native_w6_irq.py`), but a lifted take inside one operation (`22040`) has no boundary. Offline only; general IRQ, other read-once classes and concurrency stay open. Test: `scripts/test/native_w6.py <fixtures> --planted`. See Milestone 4 in
 [docs/v035-scene-producer-contract.md](docs/v035-scene-producer-contract.md).
 
+**Job-list wait of `9qstY` (m131, 2026-12-03): source identified, live capture not obtained.**
+- **The wait.** `func_00C350C0` is the spin-patched loop of the wait at `0x00C3503C`. It exits when
+  `min(row +2..+0xE) >= target`, with `row = *(queue+0x80) + 0x40 + 16*q`: the WWS claim cursor and the per-SPU
+  in-flight markers.
+- **Recorder.** Default off, private build only (`scripts/diag/jobwait_build.py`):
+  - `src/gt5p_jobwait.cpp`, not in CMake;
+  - a hook in `src/gt5p_spin.cpp` under `GT5P_JOBWAIT_HOOK`, never defined in CMake.
+
+  Analyzer `scripts/diag/jobwait_read.py`; tests `jobwait.py` and `jobwait_read.py`.
+- **Discovery run.** It crashed during the opening movie before arming. The host's free commit was 3.3 GB of 65 GB.
+  No rerun.
+- See docs/diagnosis-m128.md section 8.
+
 **Lock-line cost on a quiet host (m130, 2026-12-03).** A default-off probe (`patches/experiments/lockline-prof/`,
 `src/gt5p_llprof.cpp`, neither built nor in the production patch) measured replay 12-15 s on a private relink.
 - **Probe cost reading:** contended-path CPU bracket about 0.21 cores (2.7% of process CPU), including probe

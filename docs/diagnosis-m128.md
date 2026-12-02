@@ -602,6 +602,140 @@ The recorded CPU bracket includes probe work; the former sub-0.1-core saving cei
 - The candidate (`007FB68D`) and every protected artefact are untouched. The runtime source is restored, and the
   `scratch/runtime` tree is clean.
 
+## 8. The job-list wait of `9qstY` (m131): identified in source; no live capture (the discovery run crashed before arming)
+
+One bounded investigation, on root's instruction after m130. Goal: name the work that keeps `9qstY`'s poll
+`func_00C350C0` from returning, and split each wait into (a) jobs queued but not claimed, (b) jobs in flight, and
+(c) completion committed but seen later. The plan and predeclaration are in `scratch/pv/m128-predeclared.txt`
+(m131). The code and tests were committed before any run (`b9a59de`).
+
+**The wait, from the disassembly** (`scripts/cdis.py 0x00C3503C`, `0x00D1AB10`; exact):
+- `func_00C350C0` is not a function. It is the loop head of the wait at `0x00C3503C`.
+  - The lifter split that function into fragments. `func_00C350C4` trampolines into `func_00C350C0`, which holds
+    the spin-patched loop; every failed pass calls `gt5p_spin_pause`.
+  - Two other fragments, `func_00C3508C` and `func_00C350B0`, keep unpatched copies of the loop. The m128 trace saw
+    yields only through the patched one.
+- **Callers.** 14 call sites call `0x00C3503C`: `func_00C35198`, `func_00D7AA94`, `func_00D7AC88`, `func_00D7AF18`,
+  `func_00D7B010`, `func_00D93D68`, `func_00D97148`, `func_00D9BA78`, `func_01162178` and `func_0116CB50`. Which of them
+  `9qstY` uses is a live question.
+- **Wait object** (`r3`, kept in `r31`):
+  - `+0x10`: the target;
+  - `+0x14`: the generation;
+  - `+0x18`: the status (negative = done);
+  - `+0x2C`: the queue.
+- **Queue** (`r30`):
+  - `+0x80`: the WWS job-list header EA;
+  - `+0xDC`: the current generation;
+  - `+0xE0`: the ring base. One bit of the u64 there selects a lock taken around the loop.
+- **Exit predicate**, evaluated each pass. The loop exits when:
+  1. the status is negative; or
+  2. the generation has left the 3-deep window (`(u32)(gen(obj) - gen(queue) + 2) > 2`); or
+  3. `min(be16 row+2 .. row+0xE) >= target`, where:
+     - `q = (d + 3 + ring) mod 3` (a signed remainder);
+     - `row = header + 0x40 + 16*q`.
+
+  On exit the loop sets the status sign bit.
+- **Row meaning.**
+  - `+2` is the queue's claim cursor: the policy module's claim path (`wwsjob 0x23BC`..`0x2498`) increments it with
+    `PUTLLC`.
+  - `+4..+0xE` hold one halfword per SPU: the lowest job index that SPU has in flight, `0xFFFF` for none.
+- **The three cases map onto the row:**
+  - (a) unclaimed: only the cursor is below the target;
+  - (b) in flight: some SPU's halfword is below the target, so job `marker` of that queue is in flight;
+  - (c) late observation: the minimum reached the target in a committed write the poll had not yet re-read.
+- **Where completion becomes visible.** Every claim and retire is a `PUTLLC` on the header line, so it reaches
+  `spu_coh_notify_write*`. Under the lock-line lock that calls the runtime's line watch (`spu_coh_watch_line`).
+  - That commit is the completion publication, not an entry hook.
+  - A plain PPU store to the line while no SPU holds a reservation on it does not reach the watch. That gap is
+    explicit in the analyzer.
+
+**The recorder** (default off; private build only; nothing in CMake):
+- **Parts:**
+  - `src/gt5p_jobwait_core.h`: the logic, shared with the tests;
+  - `src/gt5p_jobwait.cpp`: the controller and dump;
+  - `src/gt5p_spin.cpp`: a hook compiled in only with `GT5P_JOBWAIT_HOOK`, so the production object is unchanged;
+  - `scripts/diag/jobwait_build.py`: the relink.
+- **Window gating:** the same as m130 (after `RaceStart`, onset at most 2000 ms, clock monotonic, replay 12-15 s).
+  Both modes take the same edge snapshots, and both sample the existing `RSX_GPU_TIME` result once a millisecond.
+- **In mode on, for the window only:**
+  - **Waiter side.** A `gt5p_spin_pause` call is recognised by its return address. `RtlLookupFunctionEntry` must name
+    `func_00C350C0` exactly. For such a call the hook reads, from the guest registers:
+    - the wait's identity: object, queue, header, `q`, target and both generations;
+    - three guest callers.
+
+    After the call it evaluates the guest's own predicate on the same bytes. Calls from other sites are only counted.
+  - **Producer side.** Every committed write to each workload's header line is copied: bytes `+0x30..+0x7F`, with
+    TSC, writer thread and workload.
+    - When an SPU's marker moves to a job index, that job's list entry and descriptor `+0x10` (code EA) are read,
+      from pages already seen committed (`VirtualQuery` once per page).
+    - Nothing is read from an uncommitted page, and the recorder never writes guest memory.
+- **Analyzer** (`scripts/diag/jobwait_read.py`):
+  - It replays each waited row in lock order (`seq`), not TSC order.
+  - The commit is the first write taking the minimum from below the target to at least the target.
+  - It rejects, and counts, instead of matching by time:
+    - row resets (ABA);
+    - waits that began before arming or are still open at disarm;
+    - identity flags;
+    - a start state already satisfied;
+    - commits later than the observation by more than 50 us;
+    - unwatched lines.
+- **Tests, all pass before any run:**
+  - `scripts/test/jobwait.py` (on the linked objects): 20,000 random states against an independent model of the
+    disassembly; episode and line logic; passivity through read-only guest pages; window edges; costs.
+  - `scripts/test/jobwait_read.py`: 14 adversarial cases (identity, generation, order, window).
+- **Costs:**
+  - pause-path call: 45-49 ns unarmed, about 125 ns armed at the target site, about 74 ns armed at other sites;
+  - header commit copy: 56-78 ns, under the lock.
+
+**GPU timestamps** (`RSX_GPU_TIME`, read in `rsx_d3d12_backend.c`; audited, not measured live):
+- **The interval.** One timestamp pair per replayed frame, on the frame's main direct command list.
+  - The begin is the first command after its `Reset` (`gpu_time_begin`). The end is after the output pass, frame
+    generation evaluation and write-backs, just before `Close` (`gpu_time_end`).
+  - It is resolved into a 16-byte readback buffer. It is read at the next frame's start, after `wait_for_gpu`, into
+    `g_rsx_gpu_ms_last`, `_sum` and `g_rsx_gpu_n`.
+  - The sum is reset only by the `[present-prof]` line, and only when that profiler is on.
+- **What it covers.**
+  - With `RSX_REPLAY_SPLIT` (default on) the list is submitted twice. The pair therefore spans both parts and the
+    GPU gap while the second half is still being recorded. It also includes the fragment-constant and end-of-frame
+    copy lists executed between them.
+  - It excludes the early copy list (`RSX_FRAME_COPY_EARLY`), which runs before the begin, and the separate frame
+    generation and present lists.
+  - It is a span of one queue's command list on the GPU clock. It is not busy time, not ETW queue latency, and not
+    total GPU execution across engines.
+- **What would be recorded.** The controller only reads `g_rsx_gpu_n` and `g_rsx_gpu_ms_last`, giving one value per
+  completed frame with its QPC, plus the counter and sum at the window edges. No new GPU query is added.
+
+**Live run: discovery `m131-d0` failed; the recorder never armed.**
+- **The run:** mode on, replay window 12-13 s, quiet host (11.2% CPU before).
+- **The failure:**
+  - From early in boot, the opening-movie decoder logged 3,006 `get_buffer() failed`. m129 and m130 logged none.
+  - The game then died during the opening movie with `ACCESS VIOLATION: write at host 0x0`. The guest chain was
+    `func_00D803D4` < `func_00C348B0`.
+  - Only the recorder's start-up line was printed; there was no `[jobwait] start`.
+- **Likely cause: system commit exhaustion.**
+  - After the game exited, Windows reported 3.3 GB of free commit out of 65.4 GB.
+  - One desktop application held 31.3 GB of commit.
+  - This is a hypothesis: the commit state during the run was not recorded.
+- **The recorder's share.** It committed about 90 MB of tables at process start. It now commits them only when the
+  window opens, and a failed commit stops it instead of arming it.
+  - Rebuilt exe: `D:\pt5-jobwait131b\gt5.exe` `514FB0FC...`, map `E246597B...`.
+  - Tests pass again on its objects.
+  - The `332319E4...` build of the failed run was recycled; its hashes are above and in the predeclaration.
+- Per the bounds, there was no rerun and no OFF/ON/OFF set.
+
+**Status against the deliverable:**
+- **Established:** the awaited structure and fields, and the completion-publication edge. The recorder and analyzer
+  can separate (a), (b) and (c) per wait, with a body identity from the job descriptor.
+- **Not established:**
+  - which workload, list and caller `9qstY` waits on in replay 12-15 s;
+  - the causal timeline;
+  - commit-to-observation times;
+  - live GPU spans.
+- **Next optimization:** none. There is no evidence for one.
+- **Precondition for any rerun:** the predeclared discovery run, then the OFF/ON/OFF set, on `514FB0FC`. It needs
+  commit headroom on the host, for example restarting the application holding about 31 GB of commit. That is the
+  user's decision.
+
 ## Exact administrator step (one bounded trace)
 
 In an **elevated** PowerShell, first:

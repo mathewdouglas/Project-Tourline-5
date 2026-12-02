@@ -48,6 +48,7 @@ extern "C" volatile int g_jw_armed = 0;
 namespace {
 PsOpts g_o;
 int g_on = 0, g_yield = 1;
+unsigned g_rows_want, g_jobs_want;
 char g_out[512];
 uint64_t g_target_begin;
 JwThread* s_thr;
@@ -268,6 +269,19 @@ void dump(const Snap& a, const Snap& b, int settled, const std::vector<GpuSample
     if ((f = fopen(p, "wb"))) { fwrite(s_L.jobs, sizeof(JwJobEv), s_L.jobs_n, f); fclose(f); }
 }
 
+/* The tables are committed only when the window starts in mode on, never at process start: nothing is held while
+ * the game boots, and a failed commit stops the recorder instead of arming it. */
+bool alloc_tables(void)
+{
+    s_thr = (JwThread*)VirtualAlloc(NULL, sizeof(JwThread) * JW_THREADS, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+    s_L.rows = (JwRowEv*)VirtualAlloc(NULL, sizeof(JwRowEv) * (size_t)g_rows_want, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+    s_L.jobs = (JwJobEv*)VirtualAlloc(NULL, sizeof(JwJobEv) * (size_t)g_jobs_want, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+    if (!s_thr || !s_L.rows || !s_L.jobs) return false;
+    s_L.rows_cap = g_rows_want; s_L.jobs_cap = g_jobs_want;
+    for (int i = 0; i < JW_THREADS; i++) s_thr[i].open = -1;
+    return true;
+}
+
 DWORD WINAPI jw_thread(void*)
 {
     while (!pad_milestone_reached(g_o.arm)) Sleep(20);
@@ -282,6 +296,10 @@ DWORD WINAPI jw_thread(void*)
         const int r = ps_step(&g_o, &s, c, why, sizeof why);
         if (r == PS_SWITCH && !started) {
             snap(&a, c);
+            if (g_on && !alloc_tables()) {
+                fprintf(stderr, "[jobwait] stopped: no memory for the tables at the window start\n");
+                return 0;
+            }
             if (g_on) { arm_lines(); MemoryBarrier(); g_jw_armed = 1; }
             started = 1;
             last_n = a.gpu_n;
@@ -336,12 +354,7 @@ struct Start {
         unsigned rows = 600000, jobs = 300000;
         if (const char* e = getenv("GT5P_JOBWAIT_ROWS")) rows = (unsigned)atoi(e);
         if (const char* e = getenv("GT5P_JOBWAIT_JOBS")) jobs = (unsigned)atoi(e);
-        s_thr = (JwThread*)VirtualAlloc(NULL, sizeof(JwThread) * JW_THREADS, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
-        s_L.rows = (JwRowEv*)VirtualAlloc(NULL, sizeof(JwRowEv) * (size_t)rows, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
-        s_L.jobs = (JwJobEv*)VirtualAlloc(NULL, sizeof(JwJobEv) * (size_t)jobs, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
-        if (!s_thr || !s_L.rows || !s_L.jobs) { fprintf(stderr, "[jobwait] invalid, off: no memory\n"); return; }
-        s_L.rows_cap = rows; s_L.jobs_cap = jobs;
-        for (int i = 0; i < JW_THREADS; i++) s_thr[i].open = -1;
+        g_rows_want = rows; g_jobs_want = jobs;
         g_target_begin = func_begin((void*)&func_00C350C0);
         const uint64_t img = (uint64_t)(uintptr_t)GetModuleHandleW(NULL);
         fprintf(stderr, "[jobwait] armed on '%s': mode %s clock %08X window %u+%u out '%s' target %llx (fn %llx) yield %d rows %u jobs %u\n",

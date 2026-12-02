@@ -558,8 +558,8 @@ def main():
         if m and E:
             n_calls = int(E[0][16])
             print(f'BENCH armed_target {int(m.group(1)) / max(n_calls, 1):.1f} ns/call over {n_calls} calls (end {E[0][23]})')
-        check('bench: armed during the window, one target episode ended by status',
-              'BENCH armed=1' in out and 'BENCH done' in out and len(E) == 1 and E[0][23] == '2')
+        check('bench: armed during the window, one target episode (ended by status, or censored when the bit flipped after the last evaluation)',
+              'BENCH armed=1' in out and 'BENCH done' in out and len(E) == 1 and E[0][23] in ('2', '5'))
     finally:
         shutil.rmtree(d, ignore_errors=True)
     if fails:
