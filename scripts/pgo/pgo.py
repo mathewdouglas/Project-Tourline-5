@@ -60,6 +60,14 @@ DEFAULT = TARGET == 'BCUS98114-v104'
 PGO = ROOT / 'scratch' / 'pgo' if DEFAULT else ROOT / 'scratch' / 'pgo' / TARGET
 NORMAL = ROOT / 'build'
 BUILD = {m: ROOT / (f'build_pgo_{m}' if DEFAULT else f'build_pgo_{m}_{TARGET}') for m in ('gen', 'use')}
+# GT5P_PGO_STAGE=<dir>: profile, raw counts and both PGO build folders under <dir> instead of
+# scratch/pgo and build_pgo_*: a candidate that leaves the default profile and builds alone.
+STAGE = os.environ.get('GT5P_PGO_STAGE')
+if STAGE:
+    PGO = Path(STAGE) / 'pgo'
+    BUILD = {m: Path(STAGE) / f'build_pgo_{m}' for m in ('gen', 'use')}
+# GT5P_PGO_MAP=1: the optimised link also writes <build>/gt5.map (same link, so it matches the exe).
+MAP = os.environ.get('GT5P_PGO_MAP', '0') not in ('', '0')
 EXE = f'{EXE_NAME}.exe'
 PROFILE = PGO / f'{EXE_NAME}.profdata'
 GAME_ENV = []
@@ -111,7 +119,7 @@ def run_bat(path, lines, log):
 
 def build(mode, arg, jobs):
     d = BUILD[mode]
-    d.mkdir(exist_ok=True)
+    d.mkdir(parents=True, exist_ok=True)
     launcher = f'{sys.executable};{ROOT / "scripts/pgo/pgocc.py"};{mode};{arg}'.replace('\\', '/')
     defs = ' '.join(f'"{x}"' for x in normal_settings())
     lines = [f'set "PATH=C:\\Program Files (x86)\\Microsoft Visual Studio\\Installer;%PATH%"',
@@ -130,6 +138,8 @@ def build(mode, arg, jobs):
         if not (lib / 'clang_rt.profile-x86_64.lib').is_file():
             sys.exit(f'[pgo] no clang_rt.profile-x86_64.lib under {lib}')
         lines.append(f'set "_LINK_=/LIBPATH:"{lib}" /NODEFAULTLIB:libcmt.lib"')
+    elif MAP:
+        lines.append(f'set "_LINK_=/MAP:{d / EXE_NAME}.map"')
     else:
         lines.append('set _LINK_=')
     lines.append(f'cmake --build "{d}" --target gt5p --parallel {jobs} || exit /b 1')
