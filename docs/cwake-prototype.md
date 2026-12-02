@@ -371,4 +371,29 @@ The failed `m134-v0` is preserved.
 
   - The fresh OFF/OFF spread (0.062 clock, 0.33 CPU s) is itself as large as any ON-OFF difference.
   - Adverse in n2: FPS 39.4 against f0's 41.2, and late share 69.9% against 57.3%.
-  - Nothing here supports or refutes the completion wake. No further campaign.
+  - No performance conclusion is supported by this invalid campaign. Live binding and event delivery are
+    demonstrated; a clock, CPU or FPS benefit is not established. No further campaign.
+
+### Root harness repair after m134 (offline only)
+
+- The old clock logger stopped at the requested replay time, then captured the CPU window's end. The last clock
+  row could therefore precede that endpoint. The runner now takes actual clock observations before the opening
+  CPU query and after the closing query. Replay CPU endpoint timestamps are recorded immediately after their
+  process CPU reads; per-thread enumeration/formatting does not move the closing endpoint. These operations
+  are sequential, not an atomic snapshot. The requested replay stop reading and its 150 ms tolerance remain.
+- The analyzer still rejects an uncovered CPU window, and now also rejects nonfinite or backwards clock samples.
+  No old rows or measurements are extended, clamped or repaired.
+- `scripts/diag/cwake_validate.py` checks individual run validity: PRE/POST quiet-host and free-commit gates,
+  CPU/clock coverage, finite metrics, replay identity/camera/executable, anomalies/profilers, and expected ON
+  binding/events/state/fallbacks. Unbound state 0 before the target is reached is allowed; state 2 is not.
+- `scripts/diag/cwake_set.ps1` runs OFF/ON/ON/OFF using a supplied private per-run script and calls that validator
+  after each arm, before allowing another launch. It refuses existing run tags. The per-run script must write
+  fresh PRE/POST samples into the exact host/memory logs supplied to the driver. A launch exception or a nonzero
+  validator exit stops the set. Successful individual checks do not classify a performance gain.
+- `scripts/test/cwake_validate.py`: 29 checks pass, including execution of the runner's actual endpoint fragments
+  with a delayed process query, the historical one-millisecond uncovered-window refusal, POST gate failures,
+  and actual set-driver runs proving that a launch exception or validation failure prevents a second launch.
+- Read-only checking of the unchanged historical files accepts f0/n2 individually and still rejects n1's
+  uncovered endpoint and f3's POST host gate. **The original campaign remains invalid.**
+- No game run, engine build, runtime/default change or new performance screen. The implementation provider hit
+  its usage limit; these coordinator fixes do not transfer the game campaign to another provider.

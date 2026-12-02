@@ -192,13 +192,26 @@ else {
         Read-LogTail $tl | Out-Null
         if ([regex]::Matches($tl.Text, '\[cellPad\] PAD_FILE press 0x0001').Count -ne 1) { throw 'Replay did not consume exactly one Select command.' }
     } elseif ($FrameTest) { Start-Sleep -Seconds $SampleDelay }
+    if ($Route -eq 'replay') {
+        # Read again after log/Select verification; bracket the CPU window with
+        # actual clock observations rather than assigning an older reading to it.
+        $clockBeforeCpu = $replayClock.Read()
+        if ($clockBeforeCpu -lt $clockStart) { throw 'Replay clock reset before CPU sampling.' }
+        $clockStart = $clockBeforeCpu
+        if ($clockStart -gt $SampleDelay * 1000 + 150) { throw 'Replay sample start was missed.' }
+        $clockRows.Add('unix_ms,replay_ms')
+        $clockRows.Add("$([DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()),$clockStart")
+    }
     $tS0 = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
     $errLine0 = if ($Monza) { @(Get-Content "$dir\$Tag.err" -ErrorAction SilentlyContinue).Count } else { 0 }
-    if ($Cpu) { $p.Refresh(); $cpu0 = $p.TotalProcessorTime.TotalSeconds; $thr0 = @{}; foreach ($t in $p.Threads) { $thr0[$t.Id] = $t.TotalProcessorTime.TotalSeconds } }
+    if ($Cpu) {
+        $p.Refresh(); $cpu0 = $p.TotalProcessorTime.TotalSeconds
+        if ($Route -eq 'replay') { $tS0 = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() }
+        $thr0 = @{}; foreach ($t in $p.Threads) { $thr0[$t.Id] = $t.TotalProcessorTime.TotalSeconds }
+    }
     $sw = [Diagnostics.Stopwatch]::StartNew(); $i = 0
     if ($Route -eq 'replay') {
-        $clockRows.Add('unix_ms,replay_ms')
-        $clockRows.Add("$tS0,$clockStart"); $clockEnd = $clockStart
+        $clockEnd = $clockStart
         while ($clockEnd -lt ($SampleDelay + $Settle) * 1000) {
             if ($sw.Elapsed.TotalSeconds -gt [Math]::Max(120, $Settle * 4)) { throw 'Replay clock stalled during sampling.' }
             Start-Sleep -Milliseconds 50; $p.Refresh()
@@ -222,7 +235,17 @@ else {
     $tS1 = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
     $errLine1 = if ($Monza) { @(Get-Content "$dir\$Tag.err" -ErrorAction SilentlyContinue).Count } else { 0 }
     if ($Cpu -and -not $p.HasExited) {
-        $p.Refresh(); $cpu1 = $p.TotalProcessorTime.TotalSeconds; $span = ($tS1 - $tS0) / 1000.0
+        $p.Refresh(); $cpu1 = $p.TotalProcessorTime.TotalSeconds
+        if ($Route -eq 'replay') { $tS1 = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() }
+        $span = ($tS1 - $tS0) / 1000.0
+        if ($Route -eq 'replay') {
+            # The loop's final clock row can precede tS1 by a millisecond.
+            # Take a real trailing observation after the CPU read, before slow
+            # per-thread formatting. Keep the requested stop reading unchanged.
+            $clockAfterCpu = $replayClock.Read()
+            if ($clockAfterCpu -lt $clockEnd -or $clockAfterCpu -gt 900000) { throw 'Replay clock reset after CPU sampling.' }
+            $clockRows.Add("$([DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()),$clockAfterCpu")
+        }
         $rows = foreach ($t in $p.Threads) { $d = $t.TotalProcessorTime.TotalSeconds - [double]$thr0[$t.Id]
             if ($d -gt 0.02 * $span) { [pscustomobject]@{ Tid = $t.Id; PctCore = (100 * $d / $span); CpuSeconds = $d; Name = [SpuThreadName]::Get($t.Id) } } }
         [ordered]@{ sample_start_ms=$tS0; sample_end_ms=$tS1; seconds=$span;

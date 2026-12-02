@@ -14,6 +14,7 @@ recorder is needed, so the screen runs with the prototype's switch as its only d
 import bisect
 import csv
 import json
+import math
 import os
 import re
 import sys
@@ -33,6 +34,10 @@ def run(pv, tag):
     p = lambda ext: os.path.join(pv, tag + ext)
     rows = list(csv.DictReader(open(p('.clock.csv'))))
     ux = [float(r['unix_ms']) for r in rows]; rp = [float(r['replay_ms']) for r in rows]
+    if (len(ux) < 2 or not all(math.isfinite(v) for v in ux + rp)
+            or any(b < a for a, b in zip(ux, ux[1:]))
+            or any(b < a for a, b in zip(rp, rp[1:]))):
+        raise ValueError(f'{tag}: replay clock observations must be finite and monotonic')
     cj = json.load(open(p('.cpu.json'), encoding='utf-8-sig'))
     t0, t1 = float(cj['sample_start_ms']), float(cj['sample_end_ms'])
     r0, r1 = interp(ux, rp, t0), interp(ux, rp, t1)
