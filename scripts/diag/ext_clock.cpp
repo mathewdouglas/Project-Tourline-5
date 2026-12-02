@@ -5,6 +5,7 @@
 //   ext_clock find PID BASE [lo-hi ...]       words that advance like milliseconds or 60 Hz steps (4 snapshots)
 //   ext_clock rec PID BASE ADDR[,ADDR] OUT.csv SECONDS
 //   ext_clock rec-quiet ...                 same reads, without timeBeginPeriod
+// Optional final argument STOP_MS ends after the first watched clock reaches it.
 //
 // BASE is the host address the log prints ("VM initialised (base=...)"). rec writes every 50 ms:
 // unix_ms,qpc,qpc_freq,process_cpu_100ns,process_cycles,word... with CPU and words read back to back.
@@ -66,6 +67,7 @@ static int rec(int argc, char** argv) {
     if (!f) return 2;
     fprintf(f, "unix_ms,qpc,qpc_freq,cpu_100ns,cycles"); for (uint32_t a : ea) fprintf(f, ",%08X", a); fprintf(f, "\n");
     const bool change_period = strcmp(argv[1], "rec-quiet") != 0;
+    const uint32_t stop_at = argc >= 8 ? strtoul(argv[7], nullptr, 10) : 0;
     if (change_period) timeBeginPeriod(1);
     double end = now() + atof(argv[6]);
     LARGE_INTEGER q, fr; QueryPerformanceFrequency(&fr);
@@ -89,6 +91,7 @@ static int rec(int argc, char** argv) {
         fprintf(f, "%.3f,%lld,%lld,%llu,%llu", (v(n) - 116444736000000000ull) / 1e4, q.QuadPart, fr.QuadPart, v(k) + v(u), cyc);
         for (uint32_t x2 : w) fprintf(f, ",%u", x2);
         fprintf(f, "\n"); fflush(f);
+        if (stop_at && w[0] >= stop_at) break;
         Sleep(50);
     }
     fclose(f);

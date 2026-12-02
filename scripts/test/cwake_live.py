@@ -58,6 +58,14 @@ if len(sys.argv)>1:
             values=[int(r['00000000']) for r in captured]
             assert len(values)>30 and values[-1]-values[0]>2000 and all(b>=a for a,b in zip(values,values[1:]))
             checks+=1
+            # Finish on the guest clock, while the target process is still alive.
+            stop_at=int.from_bytes(word.value.to_bytes(4,'little'),'big')+500
+            before=time.perf_counter()
+            run=subprocess.run(args+[str(stop_at)],capture_output=True,text=True,timeout=10)
+            assert run.returncode==0 and time.perf_counter()-before<2
+            captured=list(csv.DictReader(output.open()))
+            assert int(captured[-1]['00000000'])>=stop_at
+            checks+=1
             # A failed memory read cannot become a plausible zero clock.
             args[3]='0'
             run=subprocess.run(args,capture_output=True,text=True,timeout=10)
