@@ -460,6 +460,135 @@ guest priority 2240.
 - `D:\pt5-pgo128` untouched;
 - `D:\pt5-prio129` (exe, map, the two objects, DLLs, `build.json`; 345 MB), kept for review.
 
+## 7. Lock-line cost on a quiet host (m130): material but modest; no intervention passes the predeclared bar
+
+One bounded diagnostic, run on root's instruction after m129. It is not a wait-policy change. The design and its reading
+were written before any run (`scratch/pv/m128-predeclared.txt`, m130), and the code and tests were committed first
+(`fe0162d`).
+
+**What was built** (default off, outside the production patch and the build):
+- **Runtime probe:** `patches/experiments/lockline-prof/runtime.patch`, applied to `runtime/spu/spu_coherency.c`.
+  - Until it is first armed, lock and unlock each read one extra global.
+  - Armed, `spu_lockline_lock` runs an instrumented copy of the production loop. The exchange, the
+    test-and-test-and-set spin, `SwitchToThread`, `Sleep(1)` after `SPU_LOCKLINE_SLEEP_US`, the `[lockline]`
+    warning and the owner fields are all unchanged, so the Phase 42 protection is kept.
+  - Counters live in a per-thread slot (`src/gt5p_llprof_core.h`), keyed by call site (return address) and the
+    SPURS workload the thread was running. They are folded only after release. Nothing prints, allocates or locks
+    while `g_lockline` is held.
+  - Each acquisition records:
+    - hold and wait wall time (TSC);
+    - pause iterations, yields and sleeps;
+    - for contended acquisitions only, `QueryThreadCycleTime`, reported as bounds on wait CPU;
+    - the first holder seen. That read is racy, so a zero or changing owner counts as "transition", not as a
+      holder;
+    - sparse backtraces.
+- **Controller:** `src/gt5p_llprof.cpp`, not in CMake.
+  - It reads no guest memory before `RaceStart`, then needs an onset of at most 2000 ms and a monotonic clock.
+  - It arms for replay 12-15 s and records process and per-thread CPU at both edges.
+  - Mode `off` takes the same snapshots without arming. That is the same-exe probe-off control.
+- **Build:** `scripts/diag/llprof_build.py` produced `D:\pt5-llprof130\gt5.exe` (`00392B88...`).
+  - It is the clean candidate's 110 objects (`007FB68D...`, profile `5A11926F...`) plus two new objects. The
+    patched file was compiled with the candidate's flags and profile; the edited lock and unlock carry no matching
+    profile records.
+  - The patch was reversed afterwards and the source hash re-checked (`2ADD50A2...`).
+  - Layout differs from the candidate. **These are not clean-release numbers.**
+- **Tests before any run:** `scripts/test/llprof.py`, all on the linked objects, all pass.
+  - Exclusion (8 threads x 100k, armed and unarmed).
+  - Accounting identities, exact call sites and workload key, contention pairs, backtraces.
+  - A 50 ms hold: the waiter names the holder's site, and it spun, yielded and slept.
+  - Window edges: taken unarmed and released armed; taken armed and released disarmed; unarmed holder shows as a
+    transition; nothing folds once disarmed.
+  - The **Phase 42 inversion regression, unarmed and armed**: every waiter got the lock within about 16 ms.
+  - Controller: off, invalid options, mode off and on, a stale pre-onset word, onset missed, clock back, window
+    skipped.
+  - `QueryThreadCycleTime` counts TSC ticks of a running thread (ratio 0.98), which the CPU bounds assume.
+  - Cost of an uncontended lock+unlock: 13 ns never armed, 13-14 ns disarmed after arming, 34 ns armed.
+
+**Runs:** three, in the predeclared order on a quiet host (11-12% CPU before), same exe, production defaults, no ETW
+and no outside sampler. All were valid.
+
+| run | window clock/wall | window FPS | CPU s per replay s | whole-run clock | whole-run FPS |
+|---|---|---|---|---|---|
+| m130-f0 (off) | 0.949 | 23.7 | 8.23 | 0.923 | 39.6 |
+| m130-p1 (probe on) | 0.952 | 23.8 | 8.24 | 0.929 | 40.6 |
+| m130-f2 (off) | 0.902 | 23.8 | 8.51 | 0.927 | 40.4 |
+
+**Observer effect:** not detected. p1's CPU per replay second (8.24) is within the off runs (8.23 and 8.51), and the
+off-off drift (0.28) is far larger than any probe cost. The probe numbers are still "under the probe": armed
+acquisitions cost about 20 ns more, and contended ones make two extra kernel queries.
+
+**Probe reading (p1, replay 12-15 s, 3.15 s wall, process 7.85 cores):**
+- **Acquisitions:** 1.25 M/s; 11.6% contended. 37% of contended acquisitions are "transition" (holder unattributed).
+- **Lock busy (sum of holds / window):** **13.3%**. Holds: p50 at most 103 ns, p99 at most 410 ns, p99.99 at most
+  26 us, longest 1.7 ms.
+- **Wait CPU:** **0.205-0.215 cores**, 2.6-2.7% of process CPU. Wait wall time is 0.25 waiter-threads on average. The
+  waits are almost all spinning: 9.8 M pause iterations, 966 yields, 13 sleeps; p50 at most 0.8 us, p99 at most
+  6.6 us.
+- **Predeclared verdict:** spin cost is **"material"** (lower bound ≥ 0.10 cores) but **not a serialization candidate**
+  (lock busy < 20%). That is well below m128-etw2's about 0.5 core, which was the perturbed traced run.
+
+**Holders** (share of total hold time):
+
+| site function | share of hold | mean hold | acquisitions | max hold |
+|---|---|---|---|---|
+| `spu_wrch` (SPU GETLLAR/PUTLLC/PUTLLUC/event ack) | 69.6% | 96 ns | 0.96 M/s | |
+| `cellSpursReadyCountStore` (PPU ready-count stores, `9qstY` and `gFKsE`) | 15.2% | **3.2 us** | 6.3 k/s | 1.33 ms |
+| `vm_write64`/`32`/`8`/`16` (PPU coherent stores, mostly `func_00D42090` < `func_00D2F1A8`) | 10.1% | | | |
+| `ppu_stdcx64` | 2.9% | | | |
+
+By workload, the `spu_wrch` holds are W6 28%, W4 21% and W5 14%.
+
+**Contenders** (wait CPU upper bound):
+- W4's four lanes 337 ms (they wait 20.7% of their acquisitions);
+- W6 87 ms;
+- W5 58 ms;
+- the SPURS kernel 50 ms;
+- the W0-W2 lanes about 70 ms;
+- PPU coherent stores and `stdcx` about 39 ms.
+
+**Who blocks whom** (first holder seen, wait wall time):
+- `spu_wrch` blocked by `cellSpursReadyCountStore`: 7,561 waits, **270 ms**;
+- `spu_wrch` blocked by `spu_wrch`: 209,003 waits, 182 ms;
+- `spu_wrch` blocked by a transition: 127 ms.
+
+In total, waits whose first holder was a ready-count store come to **344 ms of the 792 ms wait wall time (43%)**,
+from 1% of the acquisitions.
+
+**The ready-count store's long holds:**
+- `spurs_ready_store` holds the lock across a one-byte store and `ef_line_end`, which calls `spu_coh_notify_write`.
+  For every SPU context holding a reservation on that line, the notify raises `SPU_EVENT_LR` and calls
+  `spu_ch_wake`, which is `WakeAllConditionVariable`, all still under the lock.
+- Its hold times are bimodal:
+  - `gFKsE`: most of 17,182 under 0.4 us, about 1,080 at 1.6-6.6 us;
+  - `9qstY`: 2,349 of 2,784 at 1.6-6.6 us.
+- There is also a tail of about 200 holds at 100-420 us and a few up to 1.3 ms.
+- **Hypothesis, not measured:** the microsecond mode is the condition-variable wake issued under the lock. The long tail
+  is the LOWEST-priority PPU holder being preempted inside its critical section. Neither was separated by this probe.
+
+**Existing critical-section behaviour:** unchanged.
+- The 1 ms `Sleep(1)` fallback fired only 13 times in the window, so the Phase 42 protection is dormant on a quiet
+  host. It was regression-tested armed and unarmed.
+- No `[lockline]` long-wait warnings were printed.
+
+**Next step: none justified by the predeclared rule.**
+- The rule needed one holder site with ≥ 50% of hold time or of wait CPU, holding work that need not be under the lock.
+  - `spu_wrch` has 69.6% of hold, but its sections are about 100 ns line commits that belong under the lock.
+  - The ready-count store has the removable-looking work: condition-variable wakes under the lock. It has only 15% of
+    hold time and 43% of wait **wall** time. The probe did not attribute wait **CPU** to the first holder.
+- If root wants one more step, the best-supported candidate is: **issue the `spu_ch_wake` calls of
+  `spu_coh_notify_write` after `spu_lockline_unlock`**, keeping the event store and reservation drop under the lock.
+  - Its ceiling is about 43% of 0.21 cores, under 0.1 core, plus shorter holds for W4's lanes. That is not a predicted
+    speedup.
+  - It has a real hazard: a context unregistered between unlock and wake (the GH3 use-after-free noted in
+    `spu_coherency.c`). It would need a lifetime guarantee first.
+
+**Evidence:**
+- `scratch/pv/m130-{f0,p1,f2}.*`: route logs, clock, frames, CPU, `.llp` dumps.
+- `m130-p1.read.json` and `m130-host.jsonl`.
+- `D:\pt5-llprof130`: exe, map, the two objects, DLLs and `build.json`; 345 MB, kept for review.
+- The candidate (`007FB68D`) and every protected artefact are untouched. The runtime source is restored, and the
+  `scratch/runtime` tree is clean.
+
 ## Exact administrator step (one bounded trace)
 
 In an **elevated** PowerShell, first:

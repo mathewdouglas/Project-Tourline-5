@@ -12,6 +12,26 @@ This log records measurements for the retail US disc build of Gran Turismo 5,
 separately from both GT5 Prologue targets. The working branch is `gt5`.
 Machine-specific dump and RPCS3 paths are in the ignored `AGENTS.local.md`.
 
+## Lock-line cost on a quiet host: material but modest, no intervention passes the bar (m130, `perf/v0.3.5-draw-prep`, 2026-12-03)
+
+A default-off probe of `g_lockline`, predeclared, on a private relink of the clean candidate (`D:\pt5-llprof130`, exe
+`00392B88...`; not release performance). It accounts per thread, keyed by call site and SPURS workload, over replay
+12-15 s.
+- **Runs:** three on a quiet host, probe off, on, off; all valid. No observer effect was detected: CPU per replay
+  second was 8.23 / 8.24 / 8.51.
+- **Spin cost:** wait CPU 0.205-0.215 cores (2.6-2.7% of process CPU). Lock busy 13.3%. 1.25 M acquisitions/s,
+  11.6% contended. Predeclared: "material", not a serialization candidate.
+- **Holders:** `spu_wrch` line commits hold 70% of lock time at about 96 ns each. `cellSpursReadyCountStore` holds
+  15% at a 3.2 us mean, with a 0.1-1.3 ms tail, and was the first holder seen in 43% of wait wall time.
+  The W4 lanes are the main waiters.
+- **Suspected cause:** condition-variable wakes in `spu_coh_notify_write` run under the lock, and LOWEST-priority
+  holders are preempted. This is a hypothesis.
+- **Next step:** none justified by the predeclared 50% rule. The candidate (wakes after unlock) and its lifetime
+  hazard are in docs/diagnosis-m128.md section 7.
+- **Code (default off, not in the build):** `src/gt5p_llprof*`, `patches/experiments/lockline-prof/`,
+  `scripts/diag/llprof_{build,read}.py`, `scripts/test/llprof.py` (includes the Phase 42 inversion test, armed and
+  unarmed).
+
 ## Priority screen of `9qstY` on the saved replay: inconclusive (m129, `perf/v0.3.5-draw-prep`, 2026-12-02)
 
 One temporary diagnostic, predeclared, on a private relink of the clean candidate (`D:\pt5-prio129`, exe
@@ -157,7 +177,8 @@ is claimed. Three Milestone 3 errors were found and fixed. See the contract docu
 
 ## 02.11 PGO retained; packaging checks the 2.11 profile; VRR audit (`perf/v0.3.5-draw-prep`, 2026-12-02)
 
-- `--profile-211`/`--pgo-profile-211` validated nothing before; now target, hash and "used by this build" (`scripts/test/player_package.py`, `pgo_target.py` 27 checks). Identity manifest saved beside the profile; `D:\pt5-211oot` and `shadercache` recycled.
+- `--profile-211`/`--pgo-profile-211` validated nothing before; now target, hash and "used by this build" (`scripts/test/player_package.py`, `pgo_target.py` 27 checks). Identity manifest saved beside the profile; `D:\pt5-211
+oot` and `shadercache` recycled.
 - VRR: source and capability audit only, [plan-vrr.md](plan-vrr.md). Tearing capability is supported here; no sign that VRR is on. No code yet.
 
 ## First source-fit 02.11 PGO build (`perf/v0.3.5-draw-prep`, 2026-12-02)
