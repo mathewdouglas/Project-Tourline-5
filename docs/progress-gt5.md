@@ -12,6 +12,31 @@ This log records measurements for the retail US disc build of Gran Turismo 5,
 separately from both GT5 Prologue targets. The working branch is `gt5`.
 Machine-specific dump and RPCS3 paths are in the ignored `AGENTS.local.md`.
 
+## Job-list wait of `9qstY`, live: one W2 job per wait, most of each wait after the job's commit (m131 continued, 2026-12-03)
+
+After the user quit SignalRGB, a memory gate was added (free commit at least 8 GiB, logged before and after each run).
+Then one discovery run and the predeclared off/on/off set ran on `D:\pt5-jobwait131b` (`514FB0FC...`).
+- **Validity.** All runs valid, no event drops. `m131-d0` stays a failed-before-arm attempt.
+- **d1 perturbed.** The discovery run's window ran at clock/wall 0.52 with 1.4 GiB RAM available; it was used only for
+  identity and buffer sizing.
+- **Observer effect: not excluded.** p1's CPU per replay second was 0.15 below both off runs, against a 0.03
+  difference between them. Its FPS was 0.8 lower.
+- **Coverage.** p1's 2,048-episode table filled at 2.25 of 3.15 s, so the readings cover replay about 12.0-14.1 s.
+- **What `9qstY` waits for.** Every recorded wait is for one job of workload 2, `Wws_Job/ElemSetUpdate` (header
+  `0x4024E080`), from caller `0x003E7458`.
+  - All job entries point at one descriptor, `0x422493C0`. Its body image is not identified: the code address is not
+    at descriptor +0x10 for this list.
+  - 911 waits per second, 59.6% of `9qstY`'s covered wall time.
+- **Per wait, medians:** 15 us unclaimed, 68 us in flight, 448 us from the commit to the recorder's probe read.
+  - That read happens right after the spin call returns. It is not the guest's observation.
+  - Time split: commit-to-probe 85.9%, in flight 11.0%, unclaimed 3.1%.
+  - The 100 us timer sleep step lasts 523 us of wall time at the median; timer granularity and ready time are not
+    separable.
+- **GPU command-list span:** mean 7.0-7.2 ms, p95 8.1 ms, at about 41 ms frame intervals.
+- **Next target.** None is named under the predeclared rule, which did not cover this case. Waking this one poll on
+  the commit is offered as a candidate for root's decision, not implemented.
+- See docs/diagnosis-m128.md section 8.
+
 ## Job-list wait of `9qstY`: identified in source, recorder built and tested; discovery run crashed before arming (m131, `perf/v0.3.5-draw-prep`, 2026-12-03)
 
 - **The wait.** `9qstY`'s poll `func_00C350C0` is the spin-patched loop of the wait at `0x00C3503C`. It exits when
@@ -23,8 +48,8 @@ Machine-specific dump and RPCS3 paths are in the ignored `AGENTS.local.md`.
   with `GT5P_JOBWAIT_HOOK`; all are default off and in no production build.
   - It records each wait's identity and the guest's own exit test, every committed header write, and the job
     descriptors.
-  - The analyzer (`scripts/diag/jobwait_read.py`) splits each wait into unclaimed, in flight and commit-to-observation
-    time, using lock order and rejecting row resets.
+  - The analyzer (`scripts/diag/jobwait_read.py`) splits each wait into unclaimed, in flight and commit-to-probe
+    time (the probe is the recorder's own read after the spin call, not the guest's observation), using lock order and rejecting row resets.
 - **Tests:** `scripts/test/jobwait.py` and `scripts/test/jobwait_read.py`, all pass.
 - **GPU timestamps:** `RSX_GPU_TIME` was audited. Its pair spans the frame's main command list across the mid-frame
   split, including the GPU gap while the second half is recorded. It is not busy time.

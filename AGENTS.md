@@ -181,7 +181,18 @@ unsupported submesh record resumes inside its entry at `0x11F40` and a changed l
 (`native_w6_irq.py`), but a lifted take inside one operation (`22040`) has no boundary. Offline only; general IRQ, other read-once classes and concurrency stay open. Test: `scripts/test/native_w6.py <fixtures> --planted`. See Milestone 4 in
 [docs/v035-scene-producer-contract.md](docs/v035-scene-producer-contract.md).
 
-**Job-list wait of `9qstY` (m131, 2026-12-03): source identified, live capture not obtained.**
+**Job-list wait of `9qstY` (m131, 2026-12-03): one W2 job per wait, mostly after the job's commit.**
+- **Live result** (p1, replay about 12.0-14.1 s): every wait is for one `Wws_Job/ElemSetUpdate` job (W2 header
+  `0x4024E080`, descriptor `0x422493C0`; body image unknown).
+  - 911 waits per second, 59.6% of `9qstY`'s wall time.
+  - Medians: 15 us unclaimed, 68 us in flight, 448 us from the commit to the recorder's probe read. That read is not
+    the guest's observation.
+  - The 100 us timer step lasts about 520 us.
+- **Next target:** none under the predeclared rule. A commit-driven wake for this poll is a candidate awaiting root.
+  Observer effect not excluded.
+- **Runs are gated on free commit of at least 8 GiB** (`scratch/pv/m131-run.ps1`).
+
+**Earlier m131 state (superseded by the live result above):**
 - **The wait.** `func_00C350C0` is the spin-patched loop of the wait at `0x00C3503C`. It exits when
   `min(row +2..+0xE) >= target`, with `row = *(queue+0x80) + 0x40 + 16*q`: the WWS claim cursor and the per-SPU
   in-flight markers.

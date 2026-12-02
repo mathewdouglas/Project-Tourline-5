@@ -65,8 +65,15 @@ def load(path):
                 vals = [int(x) for x in p[1 + len(EFIELDS):]]
                 e['row_first'], e['row_end'] = vals[:8], vals[8:16]
                 D['E'].append(e)
-    rows = open(path + '.rows', 'rb').read() if os.path.exists(path + '.rows') else b''
-    jobs = open(path + '.jobs', 'rb').read() if os.path.exists(path + '.jobs') else b''
+    def binary(p):   # kept evidence may be gzipped (<dump>.rows.gz)
+        if os.path.exists(p):
+            return open(p, 'rb').read()
+        if os.path.exists(p + '.gz'):
+            import gzip
+            return gzip.open(p + '.gz', 'rb').read()
+        return b''
+    rows = binary(path + '.rows')
+    jobs = binary(path + '.jobs')
     D['rows'] = [ROW.unpack_from(rows, i) for i in range(0, len(rows) - ROW.size + 1, ROW.size)]
     D['jobs'] = [JOB.unpack_from(jobs, i) for i in range(0, len(jobs) - JOB.size + 1, JOB.size)]
     return D

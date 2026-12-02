@@ -602,7 +602,7 @@ The recorded CPU bracket includes probe work; the former sub-0.1-core saving cei
 - The candidate (`007FB68D`) and every protected artefact are untouched. The runtime source is restored, and the
   `scratch/runtime` tree is clean.
 
-## 8. The job-list wait of `9qstY` (m131): identified in source; no live capture (the discovery run crashed before arming)
+## 8. The job-list wait of `9qstY` (m131): one W2 job per wait; most of each wait is after the job's commit
 
 One bounded investigation, on root's instruction after m130. Goal: name the work that keeps `9qstY`'s poll
 `func_00C350C0` from returning, and split each wait into (a) jobs queued but not claimed, (b) jobs in flight, and
@@ -642,7 +642,7 @@ One bounded investigation, on root's instruction after m130. Goal: name the work
 - **The three cases map onto the row:**
   - (a) unclaimed: only the cursor is below the target;
   - (b) in flight: some SPU's halfword is below the target, so job `marker` of that queue is in flight;
-  - (c) late observation: the minimum reached the target in a committed write the poll had not yet re-read.
+  - (c) completed, seen later: the minimum reached the target in a committed write the poll had not yet re-read.
 - **Where completion becomes visible.** Every claim and retire is a `PUTLLC` on the header line, so it reaches
   `spu_coh_notify_write*`. Under the lock-line lock that calls the runtime's line watch (`spu_coh_watch_line`).
   - That commit is the completion publication, not an entry hook.
@@ -677,7 +677,7 @@ One bounded investigation, on root's instruction after m130. Goal: name the work
     - waits that began before arming or are still open at disarm;
     - identity flags;
     - a start state already satisfied;
-    - commits later than the observation by more than 50 us;
+    - commits later than the probe read by more than 50 us;
     - unwatched lines.
 - **Tests, all pass before any run:**
   - `scripts/test/jobwait.py` (on the linked objects): 20,000 random states against an independent model of the
@@ -721,20 +721,106 @@ One bounded investigation, on root's instruction after m130. Goal: name the work
   - Rebuilt exe: `D:\pt5-jobwait131b\gt5.exe` `514FB0FC...`, map `E246597B...`.
   - Tests pass again on its objects.
   - The `332319E4...` build of the failed run was recycled; its hashes are above and in the predeclaration.
-- Per the bounds, there was no rerun and no OFF/ON/OFF set.
+- `m131-d0` stays recorded as a failed-before-arm attempt. Its cause is likely but not proven.
 
-**Status against the deliverable:**
-- **Established:** the awaited structure and fields, and the completion-publication edge. The recorder and analyzer
-  can separate (a), (b) and (c) per wait, with a body identity from the job descriptor.
-- **Not established:**
-  - which workload, list and caller `9qstY` waits on in replay 12-15 s;
-  - the causal timeline;
-  - commit-to-observation times;
-  - live GPU spans.
-- **Next optimization:** none. There is no evidence for one.
-- **Precondition for any rerun:** the predeclared discovery run, then the OFF/ON/OFF set, on `514FB0FC`. It needs
-  commit headroom on the host, for example restarting the application holding about 31 GB of commit. That is the
-  user's decision.
+**What the recorder can and cannot time.** The episode end is the recorder's own extra read of the predicate, made
+right after `gt5p_spin_pause` returns and before the guest's next load: the "probe".
+- Commit-to-probe therefore bounds when the guest's next check could see the commit. It is not a measured guest
+  observation or return, nor an exact detection latency.
+- Commit TSCs after the probe (within 50 us) are flagged and excluded from the delay figures, never counted as delay.
+- Sleep-step wall time mixes timer granularity with the time the thread waits for a CPU. Without OS events the two
+  cannot be separated.
+
+**Revised attempt, after the user quit SignalRGB.** One more discovery run, then the predeclared set, all on
+`514FB0FC`. Before and after each run a memory sample was logged (`scratch/pv/m131-mem.jsonl`). A run was refused if
+free commit was under 8 GiB, an operational headroom check only.
+- **Memory:** free commit was 17.4-19.0 GiB before and after every run. Available RAM was 1.4 GiB before d1 and
+  3.9-4.4 GiB afterwards. Paging during the runs was not measured, and free commit is not free RAM.
+- **`m131-d1`** (discovery, on, replay 12-13 s): valid, with no drops.
+  - Its window ran at clock/wall 0.516 against 0.91-0.95 in every other run, with available RAM at 1.4 GiB before it.
+    It is read as perturbed and is used only for identity and the row rate, as predeclared.
+  - Buffer caps for the set, from its rates: 736,002 rows and 302,625 jobs.
+- **The set**, replay 12-15 s: all three runs valid, no row or job drops, `settled=1`.
+
+| run | mode | window clock/wall | window FPS | CPU s per replay s | GPU frames | GPU span mean / p95 ms | whole-run clock | whole-run FPS |
+|---|---|---|---|---|---|---|---|---|
+| m131-f0 | off | 0.942 | 24.6 | 8.57 | 78 | 7.19 / 8.16 | 0.926 | 41.3 |
+| m131-p1 | on | 0.951 | 23.8 | 8.43 | 75 | 7.08 / 8.11 | 0.927 | 41.8 |
+| m131-f2 | off | 0.910 | 24.6 | 8.60 | 80 | 7.00 / 8.08 | 0.935 | 41.5 |
+
+- **Observer effect: not excluded.**
+  - p1's CPU per replay second is 0.15 below both off runs, against a 0.03 difference between them. Its window FPS is
+    0.8 below both, which agree exactly.
+  - `9qstY`'s own CPU in the window: 0.29 cores in p1, against 0.33 and 0.34 in the off runs.
+  - The hook's measured cost cannot explain a CPU decrease. These small differences stay unexplained, so p1's wait
+    figures are read as "under the probe".
+- **Coverage limit in p1.** `9qstY`'s episode table (2,048 entries) filled 2.25 s into the 3.15 s window. The 47,868
+  spin calls after that were counted but not recorded, so the readings cover replay about 12.0-14.1 s.
+  - Within that span, 2,041 of 2,048 episodes were matched, covering 1,340.1 of 1,340.2 ms of wait time.
+  - Rejected: 5 superseded, and 2 with no commit before the probe.
+  - The d1 window, fully covered, has the same shape.
+
+**What `9qstY` waits for (p1, replay about 12.0-14.1 s; identity exact, delays wall time under the probe):**
+- **List.** Every recorded wait (2,048 of 2,048) is on workload 2's WWS job list.
+  - Header `0x4024E080`, queue rows 0 and 2 (the ring alternates).
+  - The run log names the workload `Wws_Job/ElemSetUpdate` (`AddWorkloadWA data=0x4024E080`).
+  - Guest callers `0x003E7458` < `0x003E89F4` < `0x00291C70`.
+- **Jobs.** Each wait is for exactly one job (target = cursor + 1 in 2,042 of 2,048). All 2,795 job entries in the
+  window point at one descriptor, entry `0x00500001_422493C0`.
+  - **Missing edge:** the body image. This list's descriptor `+0x10` holds `00000200 61020100`, not a code address, so
+    the code EA is elsewhere in the descriptor and the recorder did not read it.
+  - Completing commits came from W2's lane 0 in 2,034 waits, and from lanes 1, 3 and 4 in the other 7.
+- **Rate.** 911 waits per covered second. `9qstY` spends 59.6% of the covered wall time in this wait. The gap from the
+  end of one wait to the next wait's first spin call is 36 us at the median (p90 225 us).
+- **Each wait, median (p90):**
+
+| part | median | p90 |
+|---|---|---|
+| unclaimed (job queued, no SPU has it) | 15 us | 23 us |
+| in flight on the SPU | 68 us | 92 us |
+| first spin call to the completing commit | 83 us | 117 us |
+| commit to probe | 448 us | 932 us |
+| whole wait | 536 us | 1,007 us |
+
+- **Share of matched wait time:** unclaimed 3.1%, in flight 11.0%, commit-to-probe 85.9%.
+- **Where the commit lands.** It falls inside the last spin call in 2,030 of 2,041 waits. That call was a timer sleep
+  step in 1,993 of them.
+- **Sleep steps.** One step requests 100 us (`GT5P_SPIN_SLEEP_US`) but lasts 523 us of wall time at the median (p10
+  407, p90 992).
+- **Reading.** In this window the job itself finishes about 83 us after the wait begins. The wait then continues
+  until the poll's timer step returns, about half a millisecond on this host.
+- **This is case (c) at the probe**, with the limits above:
+  - It is not proven that a shorter step would let the guest see completion sooner by the same amount, because ready
+    time is mixed into the step.
+  - It is not proven that the replay clock would gain from it.
+
+**GPU spans** (`RSX_GPU_TIME`, all three set runs, the per-frame values the controller saw):
+- **Values:** mean 7.0-7.2 ms, p95 8.1 ms, max 8.25 ms, about 75-80 frames in each window. That is 16.4-17.2% of the
+  window's wall time against frame intervals of about 41 ms.
+- **What the span is:** a span of the frame's main command list. It includes the split-submission recording gap and
+  the copy lists executed between the two parts. It excludes the early copy list and the frame generation and
+  present lists. It is not busy time.
+- **Reading:** with those caveats, the GPU span is well below the frame interval in this window.
+
+**Next target:** none is named under the predeclared rule.
+- The rule allowed one only if in-flight time (with one body) or unclaimed time reached 50%. Neither does: 11.0% and
+  3.1%. The rule did not anticipate case (c) dominating.
+- **Candidate for root's decision, not implemented:** wake this one poll (`func_00C350C0` on W2's `0x4024E080` row)
+  on the completing commit, instead of a 100 us timer step that lasts about 520 us. For example, the line watch
+  already sees the commit under the lock and could signal the waiter.
+- **Hazards:**
+  - the wake must not remove the CPU-yielding property that Phase 40 added for other guest threads;
+  - it must keep every exit test of the loop;
+  - a missed wake must still fall back to the timer.
+- **Ceiling (not a predicted gain):** at most the commit-to-probe time, 1,151 ms over 2.25 s of covered wall, minus
+  whatever wake cost replaces it.
+
+**Retained evidence** (`scratch/pv`):
+- `m131-{d0,d1,f0,p1,f2}`: logs, clock, frames and CPU.
+- The dumps `m131-*.jw`, with the d1 and p1 row and job events gzipped (`.jw.rows.gz`, `.jw.jobs.gz`); the analyzer
+  reads them.
+- `m131-p1.read.json`, `m131-d1.read.json`, `m131-mem.jsonl`, `m131-host.jsonl` and `m131-tests*.txt`.
+- The exe folder `D:\pt5-jobwait131b`.
 
 ## Exact administrator step (one bounded trace)
 
