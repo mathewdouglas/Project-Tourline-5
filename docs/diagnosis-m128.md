@@ -1,4 +1,4 @@
-# Saved Monza replay: clean baseline, unstable controls and provisional diagnosis (m128, 2026-12-02)
+# Saved Monza replay: clean baseline, unstable controls, OS trace and diagnosis (m128, 2026-12-02)
 
 Four steps, in the order authorised: a clean source-fit PGO candidate, unchanged-vs-unchanged replay controls, an OS
 scheduling/CPU/GPU trace, and a diagnosis with one proposed intervention. **Step 3 is not complete:** an elevated
@@ -8,6 +8,10 @@ coarse outside sample, labelled as such, not from context-switch events or CPU s
 Coordinator review: **step 1 is complete; step 2 established instability but did
 not resolve its cause; step 3 is blocked; step 4 is provisional, not a completed
 limiting-chain diagnosis.** The priority experiment below remains a proposal.
+
+**Update after the second elevated capture (`m128-etw2`):** step 3 now has a real trace, analysed in section 4 with its
+limits (heavy observer and host-load effect, GPU execution time unavailable). Section 5 replaces the provisional
+ranking with a trace-based one and one proposed, unimplemented intervention. Sections 3 and 3a are kept as written.
 Neither steady FPS nor a slowly advancing HUD timer proves that simulation
 steps were discarded, rather than delayed or affected by replay pacing.
 
@@ -143,7 +147,7 @@ analysis; event losses, stack/ready-event coverage and observer impact remain
 to be checked. No further elevated attempt is needed unless that validation
 finds a specific missing record. Retain the ETL until the analysis is reviewed.
 
-## 4. Provisional diagnosis (awaiting step 3)
+## 3a. Provisional diagnosis before the trace (kept as written)
 
 **Guest-clock progress and CPU access of `9qstY` are investigation targets;
 the current limiting dependency is not yet identified.** FPS is approximately
@@ -201,6 +205,167 @@ The required level and affected thread set are not yet established.
   Also enumerate every guest thread in the proposed `_MAX` band and verify
   the resulting Windows priorities: a threshold is not an exact thread ID,
   and a setting named `normal` does not establish equality with lane priority.
+
+## 4. Trace analysis of `m128-etw2` (step 3)
+
+Reader: `scripts/diag/etw_m128.py` (synthetic check `scripts/test/etw_m128.py`, 8/8). It reads xperf's own text,
+extracted for the window only (`xperf -a dumper -range`, the stack-walk provider from the window to the end of the
+trace for the compressed stack definitions, and `-a process -thread -image`). The 2.3 GB ETL was never dumped whole.
+Report: `scratch/pv/m128-etw2.analysis.{txt,json}`. The derived dumps (1.7 GB) went to the Recycle Bin; the
+commands in the reader's header regenerate them in about a minute. ETL and `capture.json` are kept for review.
+
+**Window.** Trace time 10.900-16.090 s. The stop marker (clock 15000-15133 ms, trace 16.206 s) and the route's
+clock log (12000 -> 15000 ms took 5.228 s wall) place replay 12.0-15.0 s there, within about +-0.12 s.
+
+**Coverage and quality.**
+- **Losses:** xperf processes the trace without `-tle`, so no lost events or buffers are recorded. One invalid event
+  lies in the rundown (40.4 s), outside the window.
+- **Events in the window:** CSwitch 590k, ReadyThread 314k, SampledProfile 58.6k (922-963 per CPU per second,
+  nominal 1 kHz). Game samples: 36,837.
+- **Stacks:** all 1,300 stack keys referenced by game samples resolved, each to the first definition after its
+  reference. Every `gt5.exe` frame fell inside the candidate's map.
+- **Stack limits:** busy threads have 85-94% of samples with a user stack, and 8-12% of those end outside `ntdll`
+  (truncated). Kernel frames are not symbolised, and most kernel-mode samples have no user part; for `9qstY` that is
+  199 of its 248 kernel samples. About 0.1-0.4% of frames are impossible for their thread (a PPU render pass in lane
+  stacks) and are treated as unwind aliases.
+- **GPU:** there is no DmaPacket start/stop (hardware GPU scheduling), so **GPU execution time is unknown**. Three
+  D3D12 queues each took 501 packets in the window, submit-to-complete p50 12.0 ms and p90 14.8 ms, with at least
+  one packet outstanding 32% of the window. There were 83 game presents (16/s) against VSync at 100/s. Nothing here
+  points at the GPU as the limit, but its busy time was not measured.
+- **Thread names:** log names can belong to an earlier thread with the same reused id (`spurs-jc/109168` runs PPU
+  code). The reader assigns each thread a role from its own stacks.
+
+**The trace changed the run a lot.** Same 12-15 s segment:
+
+| | clock/wall | FPS | frames per replay s |
+|---|---|---|---|
+| a1-a4, c1-c2, o1, y1-y2 (no trace) | 0.775-0.940 | 22.3-23.5 | 24.3-29.3 |
+| p1-p2 (fence perturbation) | 0.723-0.747 | 21.2-21.9 | 28.4-30.3 |
+| **etw2 (traced)** | **0.574** | **16.3** | 28.4 |
+
+- **Busier host:** other processes held 25-40% of every CPU, about 4.2 cores: SignalRGB, WMI, WizTree, Defender,
+  DWM, WebView2, PowerShell. The controls' sampler saw about 1.5 other threads running (sampler excluded), and their
+  pre-run checks read 10-13% whole-host CPU.
+- **Trace overhead:** the trace recorded 183k game syscalls/s and a stack walk on every context switch, ready event
+  and sample.
+- **Consequence:** absolute ready and wait shares below are inflated and are not control-condition numbers. The
+  structure (who waits where, on what, behind whom) is what this trace establishes.
+
+**Threads** (share of the 5.19 s window; ready split by how the thread became ready):
+
+| thread | Win prio | run | ready: preempted | ready: after wake | ready: own yield | wait |
+|---|---|---|---|---|---|---|
+| W6 lane 0 | 10/11 | 75.8 | 3.6 | 0.3 | 0.3 | 20.0 |
+| W4 lanes 0-3 | 10/11 | 72-73 | 3.2-3.8 | 0.1 | 0.4-0.5 | 23 |
+| sound job chain | 12/11 | 49.8 | 0.3 | 1.3 | 0.2 | 48.3 |
+| `present` | 11/10 | 49.1 | 1.3 | 5.6 | 0 | 43.9 |
+| `present-replay` | 12/11 | 47.8 | 0.1 | 0.1 | 0 | 51.7 |
+| W5 lane 0 | 11/10 | 28.9 | 0.2 | 2.6 | 0.3 | 67.9 |
+| **`gFKsE`** (63896) | 8 (1 at 416 of 11,000 switch-ins) | 26.4 | **38.8** | 5.2 | 0.1 | 29.2 |
+| **`9qstY`** (98204) | 8 (boosts 11/15) | 25.9 | **33.2** | **10.9** | **12.9** | 17.0 |
+| SPURS kernel | 11/10 | 17.8 | 1.0 | 7.3 | 0.8 | 73.1 |
+
+How the two guest threads were identified:
+- **`gFKsE`:** 63896 runs the PDIScene render passes (`func_009F90E4`) in 34% of its samples, the documented signature
+  of the frame thread.
+- **`9qstY`:** 98204 is the other heavy guest-priority-2240 thread; it is named by elimination, since the log has no
+  host ids for guest threads.
+
+The lanes are not short of CPU (ready about 4%). Both guest threads are.
+
+**`9qstY`: work, a polled wait on SPU work, and CPU denial.**
+- **Its CPU is real work.** Only 2.1% of its samples are inside the poll below; its leaf functions are spread over
+  lifted PPU code.
+- **Polled wait on a job list.** 98.9% of its returns from yielding, and 88% of its returns from waking, resume at
+  `gt5p_spin_pause` <- `func_00C350C0`, the ring-job completion poll. That poll reads the minimum of a job list's
+  per-SPU progress halfwords against a target (spin-patched, Phase 40). `gt5p_spin_pause` pauses 32 times, yields 32
+  times, then sleeps in 100 us timer steps. Its waker is the timer: 22% of its readiers are `idle/DPC`, the rest are
+  threads the timer interrupt happened to land in, without a user stack. No completion signal reaches it. Yield
+  (12.9%), sleep (most of the 17.0% wait) and most of the after-wake ready time (10.9%) are this wait, together
+  roughly 40% of the window. **Which job list it waits for is not in the trace.**
+- **CPU denial.** It is preempted while runnable for 33.2% of the window, and only 3.4% of those preemptions are at
+  the poll. Over its denied time (2.29 s x CPUs 2-5 = 9.2 CPU-s), the CPUs ran:
+
+  | holder | CPU-s |
+  |---|---|
+  | other processes | 3.73 |
+  | W4 lanes | 1.67 |
+  | guest PPU threads (`gFKsE` 0.41) | 1.03 |
+  | `present` | 0.65 |
+  | sound job chain | 0.64 |
+  | unnamed game threads | 0.52 |
+  | W6 lane | 0.48 |
+  | SPURS kernel | 0.33 |
+  | idle | 0.02 |
+
+  - **Holder priority:** 87% of that time was held by a higher-priority thread, 10% by an equal one.
+  - **Holder code (samples):** other processes 41%, game threads in kernel mode 15%, `spu_lockline_lock` spinning
+    5.9%, the rest spread over lane bodies, the FIFO walker and natives.
+
+**`gFKsE`** resumes after waking mostly inside `spurs_group_kick` (56%, from `func_00C334E8`), readied by the SPURS
+kernel thread (72%). It is preempted while runnable for 38.8% of the window.
+
+**Global lock-line spin (demonstrated wasted CPU).** `spu_lockline_lock` takes one global flag (`g_lockline`) for
+every lock-line operation: SPU GETLLAR/PUTLLC, coherent PPU stores and SPURS ready-count writes.
+- **Cost:** 2,645 of 36,837 game samples (7.2%, about 0.5 core) are in it, and 94% of those sit on the
+  `pause`/re-test loop at `+0xA0..+0xB1`. That is spinning on a held lock, not work.
+- **By thread:** about 380 in each W4 lane, 357 in the SPURS kernel thread (41% of its samples), 311 in W6, 170 in
+  W5, 66 in `gFKsE`.
+- **Not measured:** who holds the lock and for how long. The lock has no trace events.
+
+**Other readings.**
+- **Lanes:** W4 and W6 lane time is lifted SPU body (about 53%), natives (9% in W4), channel/coherency runtime about
+  22% (lock spin included) and kernel 6-8%. The 0.84-0.87 core of W6 lane 0 in the controls is mostly execution,
+  not idling.
+- **Present path:** `present-replay` spends 22% of its samples in `rsx_fp_code_identity_cached`, and `present` 17%
+  in `d3d12_draw_indexed`. These are on the frame path, not the clock path.
+
+## 5. Diagnosis and one proposed intervention (step 4)
+
+Ranked by what this trace shows. Every item is a removable-delay bound, not a speed-up estimate; that the clock
+would rise was not shown.
+
+1. **`9qstY` is denied CPU while it has work.** In this trace it is runnable without a CPU for 44% of the window
+   (33.2% preempted, 10.9% after wakes) against 25.9% running. 87% of that time it is behind higher-priority
+   threads; it is the lowest-priority busy thread on CPUs 2-5 (Windows 8, against 10-12). In quiet controls the
+   other-process share would be much smaller, which leaves the game's own higher-priority threads as the main
+   holders. The fence perturbation (section 3a) removed those holders wholesale and slowed the clock.
+   This trace shows why that can happen: about 40% of `9qstY`'s time is a wait on SPU job-list progress made by
+   those same threads.
+2. **Global lock-line spinning:** about 0.5 core of game CPU, 7.2% of game samples, mostly on lane and SPURS kernel
+   threads, at lane priority. It occupies 5.9% of CPUs 2-5 while `9qstY` waits. It is demonstrated waste.
+   Splitting the lock was excluded by an earlier coordinator decision, and the lock's hold times are unmeasured.
+3. **The polled completion wait at `func_00C350C0`.** The removable part is detection latency: at most one 100 us
+   timer step plus timer slack per sleep. There were 1,531 resumes at the site, so the bound is about 0.15 s of
+   5.19 s (3%). Completion instants are not in the trace, so this is an upper bound only. The job list is unknown.
+4. **Not the game:** host load and the trace itself (section 4). This applies to any later traced comparison.
+
+**One bounded intervention, proposed, not implemented:** run exactly the simulation thread at the lanes' Windows
+priority instead of below it. Nothing else's priority or CPU set changes.
+- **Switch:** a new env switch naming one guest thread, for example `GT5P_PPU_PRIO_THREAD=9qstY:normal`. It would
+  apply `THREAD_PRIORITY_NORMAL` in this ABOVE_NORMAL process (base 10, the lanes' base), only to the guest thread of
+  that name, at creation and after every `sys_ppu_thread_set_priority`. Unset means today's mapping.
+- **Why not `PS3_PPU_PRIO_LOW_MAX`:** it is a guest-priority threshold. `gFKsE` and `9qstY` share guest priority 2240,
+  so it cannot separate them.
+- **Cost bound:** `9qstY` ran 1.34 s of the 5.19 s window (about 0.26 core). Running it at round-robin with the lanes
+  takes at most that from them, against about 1.7 cores of non-guest game threads the fence moved off CPUs 2-5 (in this trace CPUs 2-5 were about 60% game, about 0.7 core of it guest threads).
+- **Test:** replay route, quiet-host gate (whole-host CPU at most 18% before each run, as m128-run does), four
+  balanced pairs (c i i c, i c c i, ...). No ETW and no outside sampler in the measured runs.
+- **Reading, decided now:** support needs the clock higher in 4 of 4 pairs, with a mean gain above 0.05. A
+  difference inside the 0.15 A/A range in fewer pairs is inconclusive. FPS must not fall in more than one pair.
+- **Stop:** after the four pairs, or at any start-up stall or freeze. Not tested with fewer than 5 CPUs.
+- **Optional explanation run:** one lighter trace of the same segment (CPU sampling + CSwitch/ReadyThread, no
+  syscall provider) under the switch.
+- **Risk:** a starved lane delays the job list `9qstY` itself polls (item 1). The history of this band also applies:
+  the frame thread was starved at IDLE, and lifting the whole band cost about 1 FPS.
+
+**Unknowns kept:**
+- which job list `func_00C350C0` waits for, and its producers;
+- GPU execution time;
+- kernel-mode attribution: about 15% of game samples are kernel mode, and some of that is trace overhead;
+- holders and hold times of `g_lockline`;
+- `9qstY`'s identity, which rests on elimination;
+- control-condition magnitudes of every share above.
 
 ## Exact administrator step (one bounded trace)
 

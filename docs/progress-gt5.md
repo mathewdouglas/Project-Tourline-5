@@ -12,6 +12,27 @@ This log records measurements for the retail US disc build of Gran Turismo 5,
 separately from both GT5 Prologue targets. The working branch is `gt5`.
 Machine-specific dump and RPCS3 paths are in the ignored `AGENTS.local.md`.
 
+## Saved Monza replay: OS trace of replay 12-15 s and trace-based diagnosis (m128 step 3/4, `perf/v0.3.5-draw-prep`, 2026-12-02)
+
+The user's second elevated capture (`m128-etw2`, `D:\pt5-diag128\etw2`, 2.33 GB) is analysed by the new
+`scripts/diag/etw_m128.py` (window-only xperf text, compressed stacks resolved, map symbols; synthetic check
+`scripts/test/etw_m128.py` 8/8).
+- **Trace quality:** no lost events; all 1,300 stack keys resolved; 8-12% truncated user stacks; kernel frames
+  unsymbolised.
+- **GPU execution time is not available** (no DmaPacket start/stop under hardware GPU scheduling).
+- **The trace changed the run:** replay 12-15 s ran at clock 0.574 and 16.3 FPS against controls' 0.78-0.94 and
+  22-23.5. Other processes held about 4.2 cores, against about 1.5 in controls.
+
+Shares below are therefore inflated; the structure is what holds. The simulation thread (98204, `9qstY` by
+elimination; `gFKsE` is identified by its render passes) runs 25.9% of the window. It is runnable without a CPU 44%
+(87% of that behind higher-priority threads: lanes, `present`, sound chain, SPURS kernel, plus other processes in this
+run) and in a timer-polled wait about 40%. That wait is `gt5p_spin_pause` in `func_00C350C0`, the ring-job completion
+poll on a job list's SPU progress, with 100 us sleeps and no completion wake; the list is unknown. Its own CPU is
+real work (2% in the poll). `spu_lockline_lock`, one global lock for all lock-line operations, burns about 0.5 core
+spinning (7.2% of game samples, 94% on the `pause` loop), mostly in lanes and the SPURS kernel thread. Proposed, not
+built: `9qstY` alone at the lanes' Windows priority, through a new per-thread switch, tested in 4 balanced pairs on a
+quiet host. See docs/diagnosis-m128.md sections 4-5.
+
 ## Saved Monza replay: clean baseline, unstable controls, provisional diagnosis (m128, `perf/v0.3.5-draw-prep`, 2026-12-02)
 
 Clean source-fit PGO candidate (`007FB68D...`, map `70C50B7E...`, profile `5A11926F...`, 0 stale / 21 no record, built in

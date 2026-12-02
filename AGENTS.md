@@ -181,6 +181,16 @@ unsupported submesh record resumes inside its entry at `0x11F40` and a changed l
 (`native_w6_irq.py`), but a lifted take inside one operation (`22040`) has no boundary. Offline only; general IRQ, other read-once classes and concurrency stay open. Test: `scripts/test/native_w6.py <fixtures> --planted`. See Milestone 4 in
 [docs/v035-scene-producer-contract.md](docs/v035-scene-producer-contract.md).
 
+**Replay OS trace analysed (m128 step 3/4, 2026-12-02).** The elevated WPR trace `m128-etw2` (replay 12-15 s) is read by
+`scripts/diag/etw_m128.py` (window-only xperf dumps, never the whole ETL; test `scripts/test/etw_m128.py`). The trace
+slowed the replay a lot (clock 0.574 against 0.78-0.94) on a busy host. Use it for structure, not magnitudes.
+- **Simulation thread `9qstY`** (by elimination): real work when running. It is runnable without a CPU about 44%,
+  mostly behind higher-priority game threads, and about 40% in the timer-polled job-list completion wait
+  `func_00C350C0` (`gt5p_spin_pause`).
+- **`g_lockline` spinning:** about 0.5 core across lanes and the SPURS kernel thread.
+- **GPU execution time:** not in the trace.
+- **Proposed, not built:** a per-thread priority switch for `9qstY` only. See docs/diagnosis-m128.md sections 4-5.
+
 **Provisional replay diagnosis (m128, 2026-12-02).** On a clean source-fit PGO candidate (`D:\pt5-pgo128`,
 `GT5P_PGO_STAGE`) the replay clock is unstable run to run (0.73-0.90), with roughly steady FPS except one outlier.
 This does not prove discarded simulation steps or absence of dropped frames. The simulation thread `9qstY` is runnable-without-CPU in 28-36% of coarse observations (outside sampler `scripts/diag/os_state.exe`,
