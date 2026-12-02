@@ -178,7 +178,7 @@ int main()
     check("no timer: fallback before blocking", rr == CW_FALLBACK && now_ms() - t0 < 20 && S.armed == 0);
     HANDLE notimer = CreateEventW(nullptr, FALSE, FALSE, nullptr);
     t0 = now_ms(); rr = cw_wait(&S, mem, OBJ, Q, HD, notimer, STEP, nullptr);
-    check("a handle that is not a timer: SetWaitableTimer fails, fallback before blocking, disarmed", rr == CW_FALLBACK && now_ms() - t0 < 20 && S.armed == 0);
+    check("a handle that is not a timer: arm failure yields and counts failure, no legacy fallback", rr == CW_TIMER_AFTER_FAIL && now_ms() - t0 < 20 && S.armed == 0);
     CwHooks hb = { nullptr, nullptr, nullptr, (HANDLE)(intptr_t)0x7FFFFFF0 };
     r = step(&hb);
     check("invalid event handle: wait fails, bounded by the timer", r.r == CW_TIMER_AFTER_FAIL && r.ms > 150 && r.ms < 400 && S.armed == 0);
@@ -261,6 +261,7 @@ volatile int g_tl_on = 0;
 void ps3_tl_rec(char, uint32_t, uint32_t) {}
 uint64_t ps3_tl_us(void) { return 0; }
 void gt5p_spin_pause(uint32_t* n);
+int gt5p_cwake_sleep(HANDLE timer, LONGLONG step_100ns, void* ret);
 void spu_lockline_lock(void);
 void spu_lockline_unlock(void);
 void spu_coh_notify_write(uint32_t ea);
@@ -356,6 +357,20 @@ int main(int argc, char** argv)
     VirtualProtect(M + Q, 0x1000, PAGE_READONLY, &old);
     VirtualProtect(M + STK, 0x2000, PAGE_READONLY, &old);
     if (!strcmp(sc, "badhd")) g_hd_override = 0x40080;
+    if (!strcmp(sc, "badtimer")) {
+        ppu_context ctx = {}; ctx.gpr[1] = STK; ctx.gpr[30] = Q; ctx.gpr[31] = OBJ;
+        g_active_ctx = &ctx;
+        g_ppu_threads[1].state = PPU_THREAD_STATE_RUNNING;
+        g_ppu_threads[1].host_tid = GetCurrentThreadId(); strcpy(g_ppu_threads[1].name, "9qstY");
+        w32(OBJ + 0x10, 1);
+        HANDLE not_timer = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+        const double before = now_ms();
+        const int taken = gt5p_cwake_sleep(not_timer, 1000, (void*)&func_00C350C0);
+        const double elapsed = now_ms() - before;
+        CloseHandle(not_timer);
+        printf("HARN bad-timer taken=%d elapsed=%.3f ms\n", taken, elapsed);
+        return taken == 1 && elapsed < 100 ? 0 : 1;
+    }
     G a = { 1, OBJ, STK, "9qstY" }, b = { 2, OBJB, STK, "9qstY" };
     if (!strcmp(sc, "badname")) a.name = "gFKsE";
     if (!strcmp(sc, "badcaller")) a.stk = STKB;
@@ -445,6 +460,9 @@ def main():
                          ({**on, 'GT5P_CWAKE_CALLER': '3E7459'}, 'bad _CALLER')):
             rc, out, w = run('normal', bad)
             check(f'invalid ({why}): off, waits complete', 'invalid, off' in out and why in out and w and w[0] > 100 and w[1] == 0)
+        rc, out, _ = run('badtimer', on)
+        check('actual linked wrapper: persistent invalid timer returns a failed step, never legacy fallback',
+              rc == 0 and 'HARN bad-timer taken=1' in out and 'timer-after-fail 1' in last_counters(out))
         rc, out, onw = run('normal', on)
         c = last_counters(out)
         ev = int(re.search(r'event (\d+)', c).group(1)) if c else 0

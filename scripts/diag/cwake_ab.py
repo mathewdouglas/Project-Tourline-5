@@ -37,6 +37,8 @@ def run(pv, tag):
     t0, t1 = float(cj['sample_start_ms']), float(cj['sample_end_ms'])
     r0, r1 = interp(ux, rp, t0), interp(ux, rp, t1)
     covered = ux[0] <= t0 and t1 <= ux[-1]
+    if not covered or t1 <= t0 or r1 <= r0:
+        raise ValueError(f'{tag}: CPU window must be covered by an advancing replay clock; no clamped metrics')
     ft = open(p('.frames.txt')).read().strip().splitlines()[0]
     g = lambda rx: (float(m.group(1)) if (m := re.search(rx, ft)) else float('nan'))
     err = open(p('.err'), errors='replace').read() if os.path.exists(p('.err')) else ''

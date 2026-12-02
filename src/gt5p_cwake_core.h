@@ -5,8 +5,8 @@
  * The guest loop (0x00C350C0, src/gt5p_jobwait_core.h's jw_eval is its predicate) calls gt5p_spin_pause after
  * every failed check. In the sleep phase the helper normally blocks on a 100 us high-resolution timer. Here it
  * blocks on {that same timer, one event}; the event is set by the header line's commit watch when the waited row
- * reaches the target. The timer is always armed, so every wait ends by the original timeout at the latest; the
- * guest itself re-checks its predicate after every return, so a wrong or early wake can only cost a loop pass.
+ * reaches the target. Successful arms retain the configured timer as the missed-notification fallback; OS
+ * scheduling can delay return beyond its nominal expiry. The guest re-checks its predicate after every return.
  *
  * Lost-wake protocol (Dekker between the waiter's arm and the committer's store):
  *   waiter:    ResetEvent; store line/q/target; armed = 1 (Interlocked: full fence); re-read the predicate;
@@ -85,7 +85,11 @@ static inline int cw_wait(CwSlot* s, const uint8_t* mem, uint32_t obj, uint32_t 
     LARGE_INTEGER due; due.QuadPart = -step_100ns;
     if (!SetWaitableTimer(timer, &due, 0, nullptr, nullptr, FALSE)) {
         InterlockedExchange(&s->armed, 0);
-        return CW_FALLBACK;                          /* nothing blocked; the caller's original step runs */
+        /* Do not fall through to the legacy timer path: it ignores a repeated arm failure and could
+         * wait forever on an unarmed timer. This prototype-only fault returns one bounded yield and
+         * counts as a failed step, making a live screen invalid. No coarse sleep is introduced. */
+        SwitchToThread();
+        return CW_TIMER_AFTER_FAIL;
     }
     HANDLE hs[2] = { timer, (h && h->force_bad_evt) ? h->force_bad_evt : s->evt };
     const DWORD w = WaitForMultipleObjects(2, hs, FALSE, INFINITE);

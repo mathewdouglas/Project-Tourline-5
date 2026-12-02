@@ -1,7 +1,7 @@
 # Completion wake for `9qstY`'s job-list wait (m132): protocol prototype, offline only
 
 Status: private, default-off prototype with offline and protocol tests only. Never run in the game. No performance
-claim. Stopped for root review before any live activation.
+claim. Root review passed after the fault-path correction below; one four-run live screen is authorized.
 
 This is a new hypothesis, not a pass of m131's predeclared rule.
 - **What m131 measured** (docs/diagnosis-m128.md section 8): each wait of `9qstY`'s loop `func_00C350C0` is for one
@@ -24,7 +24,8 @@ No guest memory is written, no busy polling is added, and there is no `WaitOnAdd
 **Changed only in a private build and only with `GT5P_CWAKE=1`, in scope.** A timer step waits on
 `{the same timer, one event}`. The event is set by a commit watch on the waited job-list header line when the waited
 row reaches the target.
-- The timer is always armed, so every step ends by the original timeout at the latest.
+- Successfully armed steps retain the same configured timer as the missed-notification fallback. That is
+  not a wall-time return bound: protocol overhead and OS scheduling can delay expiry or resumption.
 - The guest re-checks its own predicate after every return, so an early or wrong wake can only cost one more loop
   pass.
 
@@ -36,7 +37,9 @@ Waiter, one timer step:
    nothing has blocked, and the caller runs the original step.
 2. `ResetEvent`, store line, `q` and target, then `armed = 1` (`InterlockedExchange`, a full fence).
 3. Re-evaluate. If it is done: disarm and return.
-4. `SetWaitableTimer` (on failure: disarm, fall back), then `WaitForMultipleObjects({timer, event})`.
+4. `SetWaitableTimer`, then `WaitForMultipleObjects({timer, event})`. On arm failure, disarm and return one
+   bounded `SwitchToThread` yield, counted as `timer-after-fail`. Do not retry the legacy path, which ignores
+   a persistent arm failure and can wait forever. Any failed step invalidates a live screen.
    - The timer fired: done.
    - The event fired: cancel the timer.
    - The wait failed: `WaitForSingleObject(timer)`, still bounded by the timer.
@@ -122,7 +125,7 @@ section stands in for the lock-line lock).
 - **Row reuse:** completion decided by the guest predicate.
 - **Failures:**
   - no timer: fallback before blocking;
-  - a non-timer handle: `SetWaitableTimer` fails, fallback, disarmed;
+  - a non-timer handle: `SetWaitableTimer` fails, bounded yield, failed-step count and disarm;
   - an invalid event handle: the wait fails, bounded by the timer;
   - a foreign header: fallback.
 - **A timer left signalled by an earlier step:** re-arming resets it.
@@ -156,6 +159,11 @@ candidate's real runtime object `spu_coherency.c.obj`.
   notify path and the watch registration are the runtime's real code. No SPU context holds a reservation in the
   harness, so `spu_ch_wake` is never reached there.
 
+**Root fault-path addition:** the actual linked wrapper is also given a non-timer handle while in scope,
+  with no producer. It must return a taken/failed step promptly and print `timer-after-fail 1`, proving
+  that persistent arm failure does not fall through to the legacy unbounded wait. The original 40-check
+  record above predates this addition; revised build identities and rerun results are recorded below.
+
 **C. Regressions.**
 - The production spin helper's pause, yield and timer tiers, built with the macro and the wake off, with yield 0
   and 1.
@@ -175,9 +183,21 @@ candidate's real runtime object `spu_coherency.c.obj`.
 - The test harness's guest loop, thread table and producer are not the game. Part B is an integration test of the
   real objects with mocked game state.
 
-## Proposed live screen (not run; for root's decision)
+## Root-reviewed build and live screen (authorized, not yet run)
 
-- **Executable:** `D:\pt5-cwake132b\gt5.exe` (`DB4195DE...`). The only difference between arms is `GT5P_CWAKE` (`0`
+Root corrected one exception path: a failed timer arm must not retry the legacy unbounded timer wait. It now
+yields once and counts a failed step. The revised actual-object suite passes 41 checks, including the new linked
+wrapper failure case, the 20,000-wait stress, off-path machine-code identity and Phase 42 inversion regression.
+Those are offline results, not live correctness or performance.
+
+- Revised executable: `D:\pt5-cwake132-review\gt5.exe`, SHA-256
+  `72A5A4653F176A0B9D8F13BDAB6A0CE4F40D1497E1DE38E45C1412BBD4B7A58A`.
+- Revised map SHA-256: `C671059BB0A37EFBD3D62C03EF13EF9D87CA7B20F02036C5427112ED90960974`.
+- Revised core-header SHA-256: `7A490C5A55BDBC77C2BAB3C056EC09763D5EBA9A2C8B16129A078A3E534ABFA4`.
+- Production candidate, runtime and patch remain unchanged. The initial build/hash table above is historical.
+- The event protocol and configured fallback do not bound OS resumption latency or prove a game-clock gain.
+
+- **Executable:** `D:\pt5-cwake132-review\gt5.exe` (`72A5A465...`). The only difference between arms is `GT5P_CWAKE` (`0`
   or `1`, with the scope variables above in both). No recorder and no profilers (RSX_DRAWPROF/REPLAYPROF and
   PRESENT_PROF unset or 0), production defaults otherwise.
 - **Route:** the saved Monza replay, exactly as m129-m131 (`gt5boot.ps1 -Route replay -FrameTest -Cpu -SampleDelay 2
@@ -187,7 +207,9 @@ candidate's real runtime object `spu_coherency.c.obj`.
   - quiet host, CPU at most 18%;
   - one game at a time.
 - **Order:** off, on, on, off (two pairs, AB/BA).
-- **Stopping:** stop at the first stall, crash, gate failure or invalid run; no reruns.
+- **Stopping:** stop at the first stall, crash, gate failure or invalid run; no reruns. An active run is invalid if
+  the target does not bind/signal, becomes ambiguous, reports any `timer-after-fail`, or its CPU window is not
+  covered by the replay clock. Out-of-scope fallback reasons are expected; target-scope failures are not.
 - **Primary** (`scripts/diag/cwake_ab.py`, from the route's own `cpu.json` sample window and clock log):
   - replay clock/wall over the sample window;
   - process CPU per replay second.
@@ -203,11 +225,13 @@ candidate's real runtime object `spu_coherency.c.obj`.
   - any stall, crash or `[lockline]` long-wait warning;
   - `state=2`;
   - fallback counts dominating.
-- **Reading, written before any run.**
-  - Noise: the five existing same-route runs (m130 f0/f2, m131 f0/p1/f2) span 0.923-0.935 clock and 8.34-8.53 CPU s
-    per replay second (`cwake_ab.py`).
-  - A pair is better only if on beats its own off in both primary metrics.
-  - A screen is promising only if both pairs are better and each pair's clock gain exceeds 0.012, the existing
-    spread.
-  - Anything else is "no effect shown". Two pairs cannot establish a gain; a promising screen only justifies a
-    larger predeclared set.
+- **Reading, fixed by root before any live run.**
+  - Older runs are context, not a noise calibration: they used other relinks, memory regimes or a recorder.
+  - Both pairs must improve clock/wall by at least 0.02 and reduce CPU per replay second by at least 2%.
+  - The mean clock advantage must exceed the absolute difference between the two fresh off controls; the mean
+    CPU reduction must likewise exceed their absolute CPU difference. These are conservative screen rules,
+    not significance tests; two controls do not characterize the full drift distribution.
+  - Every FPS/pacing adverse outcome is reported; no promising classification if FPS falls more than 2%
+    in both pairs or a safety/validity gate fails.
+  - Anything else is "no material effect shown" or "invalid", as appropriate. Two pairs cannot establish a
+    release gain; a promising screen only justifies a separately reviewed confirmation.
