@@ -190,6 +190,9 @@ unsupported submesh record resumes inside its entry at `0x11F40` and a changed l
 - **Guarantees:** the timer is always armed, and the guest predicate decides completion.
 - **Tests:** `scripts/test/cwake.py` (40 checks).
 - **Not run in the game; no performance claim.**
+- **Live screen (2026-12-03): invalid at its first run, stopped.** On the review exe `72A5A465...`, the off arm's
+  scripted replay route diverged after GT Life ("Replay details were not reached"). There was no crash, and the
+  ON arms never ran. See the last section of docs/cwake-prototype.md.
 
 **Job-list wait of `9qstY` (m131, 2026-12-03): one W2 job per wait, mostly after the job's commit.**
 - **Live result** (p1, replay about 12.0-14.1 s): every wait is for one `Wws_Job/ElemSetUpdate` job (W2 header

@@ -12,6 +12,16 @@ This log records measurements for the retail US disc build of Gran Turismo 5,
 separately from both GT5 Prologue targets. The working branch is `gt5`.
 Machine-specific dump and RPCS3 paths are in the ignored `AGENTS.local.md`.
 
+## Completion wake live screen: invalid at the first run, stopped (m132, 2026-12-03)
+
+Root authorized one off/on/on/off replay screen on the review exe `72A5A465...` (`D:\pt5-cwake132-review`).
+- **First run `m132-f0`** (off arm, prototype inert): the gates passed (free commit 18.5 GiB, host CPU 9.3%), but
+  the scripted menu route diverged after GT Life (`Transmission` at 47.5 s instead of `ReplayTheater`).
+  `gt5boot.ps1` stopped: "Replay details were not reached." No crash or stall. Cause unknown.
+- **Stopped per the rules:** no rerun, and the other three runs were not started. There is no live evidence on the
+  completion wake.
+- See docs/cwake-prototype.md, last section.
+
 ## Completion wake for `9qstY`'s wait: protocol prototype and tests, offline only (m132, `perf/v0.3.5-draw-prep`, 2026-12-03)
 
 This tests a new hypothesis that root approved after m131 (not a pass of m131's rule). Full design, hashes and limits:

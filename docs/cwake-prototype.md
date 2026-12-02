@@ -235,3 +235,22 @@ Those are offline results, not live correctness or performance.
     in both pairs or a safety/validity gate fails.
   - Anything else is "no material effect shown" or "invalid", as appropriate. Two pairs cannot establish a
     release gain; a promising screen only justifies a separately reviewed confirmation.
+
+## Live screen result (m132, 2026-12-03): invalid at the first run; stopped
+
+- **Predeclared before launch:** `scratch/pv/m128-predeclared.txt` (m132), including the tags, hashes, scope
+  variables, gates and the root reading rules above.
+- **`m132-f0`** (OFF arm, `GT5P_CWAKE=0`, so the prototype was inert):
+  - **Gates passed:** free commit 18.5 GiB of 48.9, RAM available 3.6 GiB, host CPU 9.3%.
+  - **What failed:** the replay route's scripted menu navigation diverged after GT Life. The game logged the
+    `Transmission` milestone at 47.5 s where m131's runs reached `ReplayTheater`; in m131 `Transmission` only
+    appeared after the replay loaded. `gt5boot.ps1` then stopped with "Replay details were not reached."
+  - **No fault signs:** no crash, stall dump, access violation or `[lockline]` warning.
+  - **Cause:** unknown. The same SDL controller was connected as in m131, and controller and focused-window input
+    are merged into scripted presses (`PAD_HOLD_MERGE`). That is a possibility, not shown.
+- **Stopped per the rules:** the run counts as invalid; no rerun; `m132-n1`, `m132-n2` and `m132-f3` were not run.
+- **Live evidence:** none for or against the completion wake. No ON arm ran, so nothing about live binding, events
+  or performance is known.
+- **Kept:** the logs (`scratch/pv/m132-f0.*`, `m132-set.txt`, `m132-mem.jsonl`, `m132-host.jsonl`) and the review
+  exe `D:\pt5-cwake132-review`. The superseded `D:\pt5-cwake132b` was recycled after the review exe's hash was
+  re-verified.
