@@ -323,3 +323,52 @@ running.
   hardening is still unvalidated in the game, and the completion wake still has no live evidence.
 - **Cleanup:** 28 dump BMPs (74 MB) deleted; the empty folder `D:\pt5-m134-dumps` remains because the tool refused to
   remove the directory. Logs kept: `scratch/pv/m134-v0.{out,err}`, `m134-mem.jsonl`, `m134-host.jsonl`, `m134-run.ps1`.
+
+### Fresh validation and screen (m134-v1, then m134-f0/n1/n2/f3, 2026-12-03): route works; screen INVALID
+
+Hashes and tags were recorded before any attempt in `scratch/pv/m128-predeclared.txt` (m134):
+- source `22c054d`, exe `72A5A465...`, map `C671059B...`, `config/targets.json` `AEFE0A88...`, fixture
+  `E2AA42B0...`;
+- route script hashes;
+- the root m132 rules unchanged.
+
+The failed `m134-v0` is preserved.
+
+- **`m134-v1` (OFF route validation, sparse dumps): PASS.**
+  - All 13 navigation commands were admitted once each, 30-67 ms after writing.
+  - `ReplayTheater` came at GT Life + 13.6 s; `ReplaySelected` and `ReplayDetails` 15 ms apart; then `ReplayLoad` and
+    `RaceStart`; exactly one Select admission.
+  - The dumps show the GT Life cursor walk, the Replay Theater list and the details of the pinned replay: Single Race,
+    Autodromo Nazionale Monza, Mercedes-Benz SLS AMG '10, 2026/12/02 10:35, top row, focus on Close before Play.
+  - Kept: `scratch/pv/m134-v1-sheet.png` and `m134-v1-frame068.png`. The 100 BMPs were deleted.
+- **Screen route:** all four arms navigated identically, selected the pinned replay and admitted exactly one Select.
+  There were no anomalies, `[lockline]` warnings or access violations.
+- **Why the screen is invalid:**
+  - **`m134-n1`, the first invalid run:** its CPU sample ends 1 ms after the last replay-clock row. `cwake_ab.py`
+    refuses it ("CPU window must be covered"), and the predeclared rule makes an uncovered window invalid. It is a
+    timestamp edge, but it is not reinterpreted here.
+  - **`m134-f3`:** its POST quiet-CPU gate read 18.5%, over the 18% limit.
+  - **Process deviation:** the set script (copied from m132's) checked binding, counters and crashes after each run,
+    but not window coverage or the POST host gate. So `n2` and `f3` ran past the first invalid run. Those two
+    checks belong in any future set script.
+- **ON binding and counter coverage (both ON arms):** each bound once to `9qstY` (caller `003E7458`, wid 2, header
+  `4024E080`) with `state=1`, `timer-after-fail 0` and `spurious 0`.
+
+  | arm | steps | event | timer | done-before-wait | signals | fallbacks |
+  |---|---|---|---|---|---|---|
+  | n1 | 36,379 | 36,078 (99.2%) | 263 | 38 | 36,215 | site 3, caller 61 |
+  | n2 | 33,253 | 32,673 (98.3%) | 266 | 314 | 32,823 | site 2, caller 62 |
+
+- **Descriptive only, no classification.** Analyzer rows for f0/n2/f3; n1 from the route's own line, since its
+  window was refused:
+
+  | run | clock/wall | CPU s per replay s | FPS | p50 / p99 ms | late % |
+  |---|---|---|---|---|---|
+  | f0 OFF | 0.962 | 8.13 | 41.2 | 21.0 / 50.8 | 57.3 |
+  | n1 ON | 0.999 (route line) | n/a (refused) | 41.6 | 20.9 / 50.2 | 57.2 |
+  | n2 ON | 0.994 | 7.79 | 39.4 | 22.4 / 46.0 | 69.9 |
+  | f3 OFF | 0.900 | 8.46 | 37.0 | 23.4 / 56.0 | 68.5 |
+
+  - The fresh OFF/OFF spread (0.062 clock, 0.33 CPU s) is itself as large as any ON-OFF difference.
+  - Adverse in n2: FPS 39.4 against f0's 41.2, and late share 69.9% against 57.3%.
+  - Nothing here supports or refutes the completion wake. No further campaign.

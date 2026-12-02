@@ -12,6 +12,16 @@ This log records measurements for the retail US disc build of Gran Turismo 5,
 separately from both GT5 Prologue targets. The working branch is `gt5`.
 Machine-specific dump and RPCS3 paths are in the ignored `AGENTS.local.md`.
 
+## m134 continued: hardened route validated; completion-wake screen INVALID (n1 window edge, f3 POST gate) (2026-12-03)
+
+- `m134-v1` (OFF): the route reached and showed the pinned Monza replay (dumps), loaded it and admitted exactly one Select.
+- Screen f0/n1/n2/f3 on `72A5A465`: every arm navigated identically; the ON arms bound header 4024E080, state=1, no
+  timer-after-fail, about 98-99% of steps ended by event.
+- Invalid: n1's CPU window ends 1 ms past its clock log (refused by `cwake_ab.py`); f3's POST host CPU was 18.5%.
+  The set script lacked those two checks, so n2/f3 ran past the first invalid run.
+- Descriptive clock/wall: f0 0.962, n1 0.999, n2 0.994, f3 0.900. The OFF/OFF spread (0.062) is as large as any
+  difference; no classification. See docs/cwake-prototype.md (m134).
+
 ## m134: replay route over acknowledged PAD_FILE commands; validation failed closed at the first command (2026-12-03)
 
 - Test scripts only (`a942222`): after GT Life, the old schedule is sent one command at a time through cellPad's

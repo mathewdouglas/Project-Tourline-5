@@ -197,7 +197,9 @@ unsupported submesh record resumes inside its entry at `0x11F40` and a changed l
   so no screen was run. An earlier input-merge guess was wrong: the replay route sets `PAD_HOLD_MERGE=0`.
 - **Hardened route (m134):** after GT Life the route's steps are acknowledged PAD_FILE commands (`Send-GT5PadCommand`).
   Its one validation failed closed at the first command: the guard treated `gt5boot`'s CRLF initialisation as a
-  pending command. Fixed and tested afterwards, not run; no screen.
+  pending command. Fixed; the fresh validation `m134-v1` passed (pinned replay shown,
+  one Select). The screen f0/n1/n2/f3 is **invalid**: n1's CPU window ends 1 ms past its clock log, and f3's POST
+  host CPU was 18.5%. ON bound and signalled (about 98-99% of steps ended by event). No classification.
 
 **Job-list wait of `9qstY` (m131, 2026-12-03): one W2 job per wait, mostly after the job's commit.**
 - **Live result** (p1, replay about 12.0-14.1 s): every wait is for one `Wws_Job/ElemSetUpdate` job (W2 header
