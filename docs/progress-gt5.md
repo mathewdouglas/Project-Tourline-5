@@ -19,7 +19,8 @@ A default-off probe of `g_lockline`, predeclared, on a private relink of the cle
 12-15 s.
 - **Runs:** three on a quiet host, probe off, on, off; all valid. No observer effect was detected: CPU per replay
   second was 8.23 / 8.24 / 8.51.
-- **Spin cost:** wait CPU 0.205-0.215 cores (2.6-2.7% of process CPU). Lock busy 13.3%. 1.25 M acquisitions/s,
+- **Probe cost reading:** contended-path CPU bracket 0.205-0.215 cores (2.6-2.7% of process CPU), including
+  probe work; not strict production wait-CPU bounds. Lock busy 13.3%. 1.25 M acquisitions/s,
   11.6% contended. Predeclared: "material", not a serialization candidate.
 - **Holders:** `spu_wrch` line commits hold 70% of lock time at about 96 ns each. `cellSpursReadyCountStore` holds
   15% at a 3.2 us mean, with a 0.1-1.3 ms tail, and was the first holder seen in 43% of wait wall time.
@@ -27,7 +28,8 @@ A default-off probe of `g_lockline`, predeclared, on a private relink of the cle
 - **Suspected cause:** condition-variable wakes in `spu_coh_notify_write` run under the lock, and LOWEST-priority
   holders are preempted. This is a hypothesis.
 - **Next step:** none justified by the predeclared 50% rule. The candidate (wakes after unlock) and its lifetime
-  hazard are in docs/diagnosis-m128.md section 7.
+  hazard are in docs/diagnosis-m128.md section 7. Coordinator review withdraws the saving ceiling derived
+  from wait wall time: wait CPU by holder was not measured. Controls do not exclude an observer effect.
 - **Code (default off, not in the build):** `src/gt5p_llprof*`, `patches/experiments/lockline-prof/`,
   `scripts/diag/llprof_{build,read}.py`, `scripts/test/llprof.py` (includes the Phase 42 inversion test, armed and
   unarmed).

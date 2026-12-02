@@ -8,8 +8,9 @@ log's [hostthread] and [THREAD] lines. All sums are over the armed window only.
 
   hold      wall time the lock was held (TSC), one holder at a time, so sum(hold) / window = lock busy share;
   wait      wall time from the first failed exchange to acquisition (TSC), contended acquisitions only;
-  wait CPU  bounds from QueryThreadCycleTime (TSC units): upper = thread cycles from the first failed exchange to
-            release (wait + hold + two calls), lower = upper - hold wall, never below 0;
+  CPU bracket  QueryThreadCycleTime (empirically calibrated TSC units): cycle interval includes hold and probe
+               work; lower endpoint subtracts hold wall, never below 0. These are not strict production
+               wait-CPU bounds. Query/backtrace overhead is not subtracted;
   spins/yields/sleeps  pause iterations, SwitchToThread and Sleep(1) calls of the production wait loop.
 The holder a waiter saw first is read racily; zero or changing owners are 'transition' (not attributed).
 """
@@ -109,9 +110,10 @@ def main():
     print(f"wait (contended): sum {ms(tot['wait']):.1f} ms wall = {ms(tot['wait']) / 1000 / win:.3f} waiter-threads on average; "
           f"p50 <= {pct(wh_cont, .5) * 1e9 / hz:.0f} ns, p99 <= {pct(wh_cont, .99) * 1e9 / hz:.0f} ns")
     lo, up = ms(tot['cyc_lower']) / 1000, ms(tot['cyc_upper']) / 1000
-    print(f"wait CPU: {lo:.4f}..{up:.4f} s = {lo / win:.4f}..{up / win:.4f} cores "
+    print(f"instrumented contended-path CPU bracket (includes probe work): {lo:.4f}..{up:.4f} s = {lo / win:.4f}..{up / win:.4f} cores "
           f"({100 * lo / proc:.2f}..{100 * up / proc:.2f}% of process CPU); spins {tot['spins']:,}, yields {tot['yields']:,}, "
           f"sleeps {tot['sleeps']:,}")
+    out["cpu_bracket_scope"] = "Instrumented contended path; includes probe overhead; not strict production wait-CPU bounds. Legacy wait_cores/wait_cpu_share keys retained."
     out.update(lock_busy=ms(tot['hold']) / 1000 / win, wait_threads=ms(tot['wait']) / 1000 / win,
                wait_cores=[lo / win, up / win], wait_cpu_share=[lo / proc, up / proc])
     # hold mass by duration bucket
@@ -130,7 +132,7 @@ def main():
     def table(title, g, mx, extra=None):
         print(f'\n{title}')
         print(f"{'':52s} {'acq/s':>9} {'cont%':>6} {'hold ms':>8} {'hold%':>6} {'mean ns':>8} {'max us':>7} "
-              f"{'wait ms':>8} {'waitCPU ms':>14} {'sleeps':>6}" + (f" {extra[0]:>8}" if extra else ''))
+              f"{'wait ms':>8} {'probeCPU ms':>14} {'sleeps':>6}" + (f" {extra[0]:>8}" if extra else ''))
         rows = sorted(g.items(), key=lambda kv: -(kv[1]['hold'] + kv[1]['cyc_upper']))
         res = []
         for k, c in rows[:a.top]:

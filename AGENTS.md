@@ -183,11 +183,13 @@ unsupported submesh record resumes inside its entry at `0x11F40` and a changed l
 
 **Lock-line cost on a quiet host (m130, 2026-12-03).** A default-off probe (`patches/experiments/lockline-prof/`,
 `src/gt5p_llprof.cpp`, neither built nor in the production patch) measured replay 12-15 s on a private relink.
-- **Cost:** lock-wait CPU 0.21 cores (2.7% of the process); lock busy 13%.
+- **Probe cost reading:** contended-path CPU bracket about 0.21 cores (2.7% of process CPU), including probe
+  work; not strict production wait-CPU bounds. Lock busy about 13% under the probe.
 - **Holders:** `spu_wrch` holds 70% of the time in about 100 ns sections. Ready-count stores hold 15% in 3 us
   sections, and condition-variable wakes run under the lock.
 - **Decision:** no intervention passes the predeclared bar; the Phase 42 sleep fallback is kept (tested armed and
-  unarmed). See docs/diagnosis-m128.md section 7.
+  unarmed). Wake-after-unlock has a context-lifetime hazard; no CPU-saving ceiling follows from the
+  first-holder wait-wall share. See docs/diagnosis-m128.md section 7.
 
 **Priority screen of `9qstY` (m129, 2026-12-02): inconclusive.** A predeclared within-run test (private relink, not
 release performance) set only `9qstY` to Windows NORMAL in alternate replay clips. Normal was faster in 7 of 10

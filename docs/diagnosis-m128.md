@@ -514,18 +514,25 @@ and no outside sampler. All were valid.
 | m130-f2 (off) | 0.902 | 23.8 | 8.51 | 0.927 | 40.4 |
 
 **Observer effect:** not detected. p1's CPU per replay second (8.24) is within the off runs (8.23 and 8.51), and the
-off-off drift (0.28) is far larger than any probe cost. The probe numbers are still "under the probe": armed
-acquisitions cost about 20 ns more, and contended ones make two extra kernel queries.
+off-off drift (0.28) exceeds the extra cost measured for uncontended probe pairs; it does not bound the
+total observer effect or prove its absence. The probe numbers are still "under the probe": armed acquisitions
+cost about 20 ns more, and contended ones make two extra kernel queries plus sparse backtrace captures.
 
 **Probe reading (p1, replay 12-15 s, 3.15 s wall, process 7.85 cores):**
 - **Acquisitions:** 1.25 M/s; 11.6% contended. 37% of contended acquisitions are "transition" (holder unattributed).
 - **Lock busy (sum of holds / window):** **13.3%**. Holds: p50 at most 103 ns, p99 at most 410 ns, p99.99 at most
   26 us, longest 1.7 ms.
-- **Wait CPU:** **0.205-0.215 cores**, 2.6-2.7% of process CPU. Wait wall time is 0.25 waiter-threads on average. The
+- **Instrumented contended-path CPU bracket:** **0.205-0.215 cores**, 2.6-2.7% of process CPU. This subtracts
+  hold wall time from the cycle interval for its lower endpoint. That interval also includes probe work:
+  kernel-query overhead and some sparse backtraces are not subtracted. It is not a strict lower/upper bound
+  on exclusive production wait CPU. The QTCT/TSC conversion is calibrated empirically on this machine.
+  Wait wall time is 0.25 waiter-threads on average. The
   waits are almost all spinning: 9.8 M pause iterations, 966 yields, 13 sleeps; p50 at most 0.8 us, p99 at most
   6.6 us.
 - **Predeclared verdict:** spin cost is **"material"** (lower bound ≥ 0.10 cores) but **not a serialization candidate**
-  (lock busy < 20%). That is well below m128-etw2's about 0.5 core, which was the perturbed traced run.
+  (lock busy < 20%). These are screening thresholds on the probe measurements, not proof that lock-related
+  critical-path stalls are absent. The earlier ETW spin samples and this instrumented cycle bracket use
+  different methods and conditions; their figures are not a measured reduction.
 
 **Holders** (share of total hold time):
 
@@ -566,7 +573,7 @@ from 1% of the acquisitions.
   is the LOWEST-priority PPU holder being preempted inside its critical section. Neither was separated by this probe.
 
 **Existing critical-section behaviour:** unchanged.
-- The 1 ms `Sleep(1)` fallback fired only 13 times in the window, so the Phase 42 protection is dormant on a quiet
+- The 1 ms `Sleep(1)` fallback fired 13 times in the window, so the Phase 42 protection was rarely triggered on this quiet
   host. It was regression-tested armed and unarmed.
 - No `[lockline]` long-wait warnings were printed.
 
@@ -577,10 +584,16 @@ from 1% of the acquisitions.
     hold time and 43% of wait **wall** time. The probe did not attribute wait **CPU** to the first holder.
 - If root wants one more step, the best-supported candidate is: **issue the `spu_ch_wake` calls of
   `spu_coh_notify_write` after `spu_lockline_unlock`**, keeping the event store and reservation drop under the lock.
-  - Its ceiling is about 43% of 0.21 cores, under 0.1 core, plus shorter holds for W4's lanes. That is not a predicted
-    speedup.
+  - No CPU-saving ceiling is established: the 43% figure attributes wait wall time to a racy first holder,
+    not wait CPU. Multiplying it by the overall cycle bracket is not valid, and an acquisition may see
+    several holders before it succeeds. Shorter holds might also affect the critical path; that was not measured.
   - It has a real hazard: a context unregistered between unlock and wake (the GH3 use-after-free noted in
     `spu_coherency.c`). It would need a lifetime guarantee first.
+
+**Coordinator review:** retain the quiet-probe observations and the stop decision. The conditional-wake
+lifetime hazard is real: unregistering a transient context is currently serialized by this same lock.
+No wake-after-unlock prototype, wait-policy change or production performance gain is approved by this result.
+The recorded CPU bracket includes probe work; the former sub-0.1-core saving ceiling is withdrawn.
 
 **Evidence:**
 - `scratch/pv/m130-{f0,p1,f2}.*`: route logs, clock, frames, CPU, `.llp` dumps.
