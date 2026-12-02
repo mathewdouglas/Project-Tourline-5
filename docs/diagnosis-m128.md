@@ -725,8 +725,8 @@ One bounded investigation, on root's instruction after m130. Goal: name the work
 
 **What the recorder can and cannot time.** The episode end is the recorder's own extra read of the predicate, made
 right after `gt5p_spin_pause` returns and before the guest's next load: the "probe".
-- Commit-to-probe therefore bounds when the guest's next check could see the commit. It is not a measured guest
-  observation or return, nor an exact detection latency.
+- Commit-to-probe timestamps an extra predicate evaluation after the helper returns. It is not a measured guest
+  observation or return, nor a strict bound on guest detection latency or runnable delay.
 - Commit TSCs after the probe (within 50 us) are flagged and excluded from the delay figures, never counted as delay.
 - Sleep-step wall time mixes timer granularity with the time the thread waits for a CPU. Without OS events the two
   cannot be separated.
@@ -812,8 +812,15 @@ free commit was under 8 GiB, an operational headroom check only.
   - the wake must not remove the CPU-yielding property that Phase 40 added for other guest threads;
   - it must keep every exit test of the loop;
   - a missed wake must still fall back to the timer.
-- **Ceiling (not a predicted gain):** at most the commit-to-probe time, 1,151 ms over 2.25 s of covered wall, minus
-  whatever wake cost replaces it.
+- **Observed interval mass:** commit-to-probe totals 1,151 ms over 2.25 s of covered wall. This is not a
+  counterfactual speedup ceiling or a verified removable guest delay; a changed wake mechanism can change
+  scheduling, subsequent work and CPU demand. No performance gain is inferred from that sum.
+
+**Coordinator review:** analyzer checks pass (14/14) and its p1 totals reproduce. The list/workload identity and
+post-publication timer-step overlap justify a new, separately evaluated completion-wake hypothesis. They do not
+make the original in-flight/unclaimed selection rule pass. Proceed only with a private, default-off protocol
+prototype and adversarial missed-wake/lifetime tests first; no production/default change or live speedup claim.
+The body image remains unknown and the covered window is truncated by the episode cap.
 
 **Retained evidence** (`scratch/pv`):
 - `m131-{d0,d1,f0,p1,f2}`: logs, clock, frames and CPU.
