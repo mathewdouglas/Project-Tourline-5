@@ -1,5 +1,10 @@
 # AGENTS.md
 
+Latest performance checkpoint (2026-12-03, m135): root ran the user's requested bounded replay test with the
+repaired `124ce45` harness. Four valid private completion-wake OFF/ON/ON/OFF arms meet the promising-screen
+clock/CPU rules; presented FPS and pacing are mixed. No production/default change or confirmation campaign.
+Read `docs/cwake-prototype.md` m135 and preserve `scratch/pv/m135-*` evidence before continuing.
+
 Context for AI agents working in this repository. Read this before touching the
 pipeline; the README describes the upstream port, and this file describes what
 this fork is doing differently.

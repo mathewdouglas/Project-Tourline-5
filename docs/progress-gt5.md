@@ -1,5 +1,11 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-03, m135 root replay screen:** the user asked root to run while the implementation provider was
+unavailable. Unchanged private completion-wake exe `72A5A465...`, source `124ce45` harness, OFF/ON/ON/OFF,
+all four valid. Meets the predeclared promising-screen rules for clock/wall and CPU per replay second;
+FPS/pacing mixed, no release or general-game claim, no default change. See `docs/cwake-prototype.md`, m135,
+for all arms, adverse outcomes, counter coverage and limitations. No further campaign run.
+
 Coordinator M2 review: the native Variant-A compiler computes scene outputs,
 but the strict effect checker initially omitted atomic tags. Comparing those
 tags now rejects job 5's first allocator operation (reference 7, native 0).

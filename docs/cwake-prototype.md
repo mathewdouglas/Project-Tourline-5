@@ -397,3 +397,54 @@ The failed `m134-v0` is preserved.
   uncovered endpoint and f3's POST host gate. **The original campaign remains invalid.**
 - No game run, engine build, runtime/default change or new performance screen. The implementation provider hit
   its usage limit; these coordinator fixes do not transfer the game campaign to another provider.
+
+### m135: root-run replay screen after the harness repair (2026-12-03)
+
+The user explicitly asked the coordinator to run the test while the implementation provider was unavailable.
+Predeclaration, identities and script hashes were saved before launch (`scratch/pv/m128-predeclared.txt`, m135;
+`m135-provenance.json`). Source `124ce45`, unchanged review exe `72A5A465...`, map `C671059B...`, fixture
+`E2AA42B0...`. No engine build or runtime/default change. The new tracked set driver was used with the private
+`m135-run.ps1`; no observations, captures, profilers, ETW or sampler were enabled.
+
+**All four arms are valid.** Order OFF/ON/ON/OFF; no warm-up, rerun, failed gate, navigation failure, anomaly,
+lock-line warning, timer-arm failure or ambiguous binding. Each selected the pinned replay and admitted exactly
+one Select for bumper view. The analyzer accepted actual clock coverage for every CPU window. PRE/POST host
+CPU was 9.32-15.24%, free commit 18.84-19.52 GiB, available RAM 3.95-4.33 GiB. One game at a time, and none remains.
+
+| Run | Mode | Clock/wall | CPU s/replay s | FPS | Median / p99 ms | Late % |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| m135-f0 | OFF | 0.882869 | 8.602326 | 38.0 | 23.0 / 52.4 | 74.1 |
+| m135-n1 | ON | 0.979698 | 7.627140 | 36.3 | 24.2 / 53.8 | 78.6 |
+| m135-n2 | ON | 0.996016 | 7.734375 | 39.1 | 22.6 / 49.7 | 68.2 |
+| m135-f3 | OFF | 0.927586 | 8.285417 | 38.5 | 22.7 / 53.1 | 69.8 |
+
+**Predeclared classification: promising screen.**
+
+- Pair 1: clock/wall +0.096829, CPU/replay second -11.34%. Pair 2 (reverse order): +0.068430 and -6.65%.
+  Both exceed the +0.02 clock and -2% CPU thresholds.
+- Mean clock 0.905228 -> 0.987857; its +0.082629 advantage exceeds the fresh OFF/OFF spread of 0.044718.
+  Mean CPU/replay second 8.443871 -> 7.680757 (-9.04%); its 0.763114 saving exceeds the OFF/OFF spread of
+  0.316909. Two controls do not describe the full drift distribution.
+- **Adverse outcomes:** pair 1 FPS -4.47%, p99 +1.4 ms and late share +4.5 percentage points. Pair 2 FPS +1.56%,
+  p99 -3.4 ms and late share -1.6 points. Thus the rule excluding an FPS decline over 2% in both pairs did not
+  fire, but this is not an FPS gain: mean FPS 38.25 -> 37.70 (-1.44%), mean late share 71.95 -> 73.40%.
+- Mean process CPU per wall second was nearly unchanged (7.640 -> 7.588 cores). The primary benefit shown in
+  this screen is more replay simulation per wall second with less CPU per simulated second, not a 9% reduction
+  in instantaneous host CPU load or a claim about other races.
+
+Both ON arms bound once to `9qstY`, caller `003E7458`, WID 2, header `4024E080`, state 1. Last printed cumulative
+counters: n1 31,521 event outcomes / 289 timer / 26 done-before-wait; n2 27,418 / 212 / 234. Both report zero
+timer-after-fail, spurious, thread/wid/line/scope/ctx/core fallbacks; site/caller fallbacks occur out of scope.
+These periodic counters include work outside the measurement window, and the last line may precede its end.
+They establish live engagement, not a window-specific event percentage or complete latency attribution.
+
+Limits remain: two pairs, one replay and machine, private relink, mutable shared shader/race-session cache,
+no live driving-race or 02.11 acceptance. This is a screen result, not release acceptance or proof of a general
+performance gain. A separately scoped confirmation is warranted; none was run here. The feature stays private
+and default off.
+
+Evidence: `scratch/pv/m135-{provenance,reading}.json`, `m135-reading.txt`, `m135-set.txt`, PRE/POST JSONLs,
+per-arm logs/clock/frame/CPU/replay outputs and `m135-chart.html`. About 9 MiB before the chart/report; retained
+compact evidence, with no screenshots, engine builds or raw trace captures created. All owned pad files were
+removed by the runner; review exe/map hashes are unchanged. Protected baselines/profiles, fixtures and player
+storage were not edited by the coordinator. No new performance campaign follows automatically.
