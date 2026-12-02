@@ -85,7 +85,7 @@ What the drift is, measured:
   feeds the next loading gate's prepared set (resident pipelines 2,517-3,070 at the end of the runs); disk-cache state
   at loading (a4). Neither was varied here.
 
-## 3. OS scheduling, CPU stacks and GPU: blocked on privilege
+## 3. OS scheduling, CPU stacks and GPU: manual elevated capture still needed
 
 Read-only checks: Medium integrity, no `SeSystemProfilePrivilege`, Administrators deny-only, no WPR or kernel logger
 session running. `wpr -start CPU -filemode` fails: "Failed to enable the policy to profile system performance"
@@ -118,6 +118,30 @@ time and context switches through `NtQuerySystemInformation`. It costs 14.2 ms p
 so it can only sample every 250 ms (6-7% of a core). It cannot name the thread holding a CPU, gives no stacks, and
 misses short intervals. Pinned to CPUs 0-1 (`OS_STATE_AFFINITY=3`), it showed less sim-thread ready time than
 unpinned (28-36% vs 45%): part of o1's figure was the sampler itself.
+
+The first manual elevated attempt (`m128-etw1`) did start WPR, but armed during
+boot on an unrelated pre-replay value (104962 ms). WPR startup took 3.9 wall
+seconds; the word then became zero and the own-instance stall guard cancelled
+the capture. No ETL was retained. The replay route also ended during loading,
+so it supplies no playback measurement. `D:\pt5-diag128\etw1\capture.json`
+retains the failed attempt; it is not evidence for a performance diagnosis.
+
+The helper now waits for the fresh run's RaceStart milestone, requires an
+initial clock near zero, and starts WPR before the target window to allow its
+startup latency. It also rejects a reset across WPR startup or either marker,
+and requires the entire start-marker bracket to precede the target window.
+The stand-in tests include a reset during delayed WPR startup. These are
+non-elevated tests (17 checks after the coordinator's startup/marker guards).
+
+The second manual attempt (`m128-etw2`) subsequently completed: `arm_clock=0`,
+WPR requested at 6000 ms, returned at 7450 ms, start-marker bracket 7450-7566 ms,
+stop-marker bracket 15000-15133 ms. `capture.json` reports `result=ok`, matching
+candidate/map hashes and an ETL of 2,326,790,144 bytes. This establishes capture
+completion and coverage of the intended 12-15 s window, not a diagnosis. The
+full ETL includes startup/rundown outside that window and must be filtered for
+analysis; event losses, stack/ready-event coverage and observer impact remain
+to be checked. No further elevated attempt is needed unless that validation
+finds a specific missing record. Retain the ETL until the analysis is reviewed.
 
 ## 4. Provisional diagnosis (awaiting step 3)
 
@@ -199,7 +223,7 @@ scripts\test\gt5boot.ps1 -Route replay -ReplayFixture D:\pt5-replay-session\monz
 ```
 
 Leave the game window alone until the route closes it (about 2 minutes); the capture script prints its result
-first. Replay seconds 12-15 are the heaviest 5 s segment (fewest frames per replay second in every run). Recording
+first. Replay seconds 12-15 are the selected heavy segment. Recording
 starts near replay second 6, so the 2-32 s measurement window is traced in part. The trace lands in
 `D:\pt5-diag128\etw2\trace.etl` with `capture.json`. Compare the traced run's clock and CPU per replay second with the
 controls before reading absolute numbers. The ETW reader for this trace (context switches by CPU 2-5 while `9qstY`

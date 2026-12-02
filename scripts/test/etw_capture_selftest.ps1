@@ -70,8 +70,10 @@ try {
     Check 'arm line, then onset: ok' ($r.json.result -eq 'ok' -and $r.json.arm_clock -le 500)
     New-Item (Join-Path $root 'slowstart') | Out-Null
     $r = Run-Case 'late' $step 25 30 '0' @{ LeadMs = 100 }
-    Remove-Item (Join-Path $root 'slowstart')
     Check 'start later than StartMs: cancelled' ($r.err -like '*raise -LeadMs*' -and $r.calls[-1] -match '^-cancel -instancename')
+    $r = Run-Case 'reset-during-start' { param($f) $v = 0; while ($v -lt 700) { $v += 50; W $f $v; Start-Sleep -Milliseconds 50 }; W $f 0; Start-Sleep 60 }
+    Remove-Item (Join-Path $root 'slowstart')
+    Check 'clock reset during WPR startup: cancelled before markers' ($r.err -like '*went back during WPR startup*' -and $r.calls.Count -eq 2 -and $r.calls[-1] -match '^-cancel -instancename')
 } finally {
     if ($player -and -not $player.HasExited) { Stop-Process -Id $player.Id -Force }
     Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue

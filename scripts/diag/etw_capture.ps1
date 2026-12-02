@@ -160,6 +160,7 @@ if (-not $test) {
 # Wait for the clock to reach At. While recording ($Rec), any doubtful clock, stall, exit, wall/size/space limit fails.
 function Wait-Clock([uint32]$At, [bool]$Recording, [datetime]$RecStart) {
     $last = -1; $since = Get-Date
+    if ($Recording -and $rec.markers.Count) { $last = [long]$rec.markers[-1].clock_after }
     if (-not $Recording) {   # onset: the first reading must be the replay's start, not a stale word
         $v = Read-Clock; $rec.arm_clock = $v
         if ($v -lt 0 -or $v -gt $ArmMaxMs) { throw "Replay onset missed or clock not yet the replay's (first reading $v > $ArmMaxMs ms). Nothing was started." }
@@ -188,11 +189,13 @@ function Wait-Clock([uint32]$At, [bool]$Recording, [datetime]$RecStart) {
         Start-Sleep -Milliseconds 5
     }
 }
-function Mark([string]$Name) {
+function Mark([string]$Name, [long]$MinimumClock) {
     $q0 = [EtwClock]::Qpc(); $c0 = Read-Clock
+    if ($c0 -lt $MinimumClock -or $c0 -gt 900000) { throw "Clock unreadable or went back before marker $Name ($MinimumClock -> $c0)." }
     $r = Invoke-Wpr @('-marker', $Name)
     $q1 = [EtwClock]::Qpc(); $c1 = Read-Clock
     if ($r.code) { throw "wpr -marker $Name failed ($($r.code)): $($r.text)" }
+    if ($c1 -lt $c0 -or $c1 -gt 900000) { throw "Clock unreadable or went back during marker $Name ($c0 -> $c1)." }
     [ordered]@{ name = $Name; qpc_before = $q0; qpc_after = $q1; marker_ms = [math]::Round(($q1 - $q0) * 1000.0 / $freq, 3)
                 clock_before = $c0; clock_after = $c1 }
 }
@@ -208,10 +211,13 @@ try {
     $started = $true
     $recStart = Get-Date
     $rec.wpr_start_qpc_after = [EtwClock]::Qpc(); $rec.wpr_start_clock_after = Read-Clock
-    $rec.markers += Mark 'gt5-start'
-    if ($rec.markers[0].clock_before -gt $StartMs) { throw "Recording began at clock $($rec.markers[0].clock_before) ms, after StartMs ${StartMs}: raise -LeadMs." }
+    if ($rec.wpr_start_clock_after -lt $rec.wpr_start_clock_before -or $rec.wpr_start_clock_after -gt 900000) {
+        throw "Clock unreadable or went back during WPR startup ($($rec.wpr_start_clock_before) -> $($rec.wpr_start_clock_after))."
+    }
+    $rec.markers += Mark 'gt5-start' $rec.wpr_start_clock_after
+    if ($rec.markers[0].clock_after -gt $StartMs) { throw "Recording began at clock $($rec.markers[0].clock_after) ms, after StartMs ${StartMs}: raise -LeadMs." }
     Wait-Clock $StopMs $true $recStart
-    $rec.markers += Mark 'gt5-stop'
+    $rec.markers += Mark 'gt5-stop' $StopMs
     $r = Invoke-Wpr @('-stop', $etl, 'gt5 bounded trace')
     if ($r.code) { throw "wpr -stop failed ($($r.code)): $($r.text)" }
     $started = $false
