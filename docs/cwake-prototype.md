@@ -246,11 +246,49 @@ Those are offline results, not live correctness or performance.
     `Transmission` milestone at 47.5 s where m131's runs reached `ReplayTheater`; in m131 `Transmission` only
     appeared after the replay loaded. `gt5boot.ps1` then stopped with "Replay details were not reached."
   - **No fault signs:** no crash, stall dump, access violation or `[lockline]` warning.
-  - **Cause:** unknown. The same SDL controller was connected as in m131, and controller and focused-window input
-    are merged into scripted presses (`PAD_HOLD_MERGE`). That is a possibility, not shown.
+  - **Cause:** unknown. Correction (root review): my earlier suggestion that a connected controller or
+    focused-window input was merged into the scripted presses was unsupported and is contradicted by the source.
+    `gt5boot.ps1` sets `PAD_HOLD_MERGE=0` on the replay route and refuses any override. The runtime's `cellPad.c`
+    honours it, and `pad_poll_keyboard` returns once scripted input is active. The run wrapper also strips every
+    inherited `PAD_*` variable before launch.
+  - **Timing in both runs:** the CROSS fires at GT Life + 13.5 s, after five DOWN taps at +7 to +11 s and a LEFT at
+    +12 s. Root's log reading: m132-f0 MusicDecode 24.8 s, GTLife 34.0 s, Transmission 47.5 s; m131-f0 MusicDecode
+    24.0 s, GTLife 33.1 s, ReplayTheater 46.6 s.
 - **Stopped per the rules:** the run counts as invalid; no rerun; `m132-n1`, `m132-n2` and `m132-f3` were not run.
 - **Live evidence:** none for or against the completion wake. No ON arm ran, so nothing about live binding, events
   or performance is known.
 - **Kept:** the logs (`scratch/pv/m132-f0.*`, `m132-set.txt`, `m132-mem.jsonl`, `m132-host.jsonl`) and the review
   exe `D:\pt5-cwake132-review`. The superseded `D:\pt5-cwake132b` was recycled after the review exe's hash was
   re-verified.
+
+## Route diagnosis after m132-f0 (m133, 2026-12-03): two menu-only diagnostics; cause not found, no screen
+
+Root authorized up to two off-arm, menu-only diagnostics, with no performance inference, and one new screen only if a
+deterministic, source-backed harness fix was found. Both diagnostics used `D:\pt5-cwake132-review` (`72A5A465...`)
+and passed the gates (free commit 18.8 GiB; host CPU 11.2% before d2). Both runs were stopped with no game left
+running.
+- **What was checked, from source:**
+  - The run wrapper strips every inherited `PAD_*` variable, so `PAD_NO_KEYBOARD` and `PAD_HOLD_STICK` cannot leak
+    in.
+  - `gt5boot.ps1` sets `PAD_HOLD_MERGE=0` on the replay route.
+  - A `PAD_HOLD` press in `cellPad.c` is a pure wall-clock window, `rel >= from && rel < to` against
+    `GetTickCount64`, with no latch. A 120 ms tap the game does not poll inside is lost silently. That is a
+    mechanism, not shown to have happened.
+- **The fixture is not fully restored:** it restores eight pinned files. `USRDIR/db/system.db`, `dev_hdd1/game249.db`,
+  `tmp_save_work.dat` and the cache persist and change every run. That is a candidate source of drift between runs,
+  not shown to matter.
+- **`m133-d1`** (normal route; sparse real GPU backbuffer dumps, `CELLMARK_DUMP=50 SKIP=1500 EVERY=30`, plus
+  `PAD_FILE_LOG=1`): it **navigated correctly**, reaching Replay Theater at GT Life + 13.5 s and RaceStart.
+  - The dumps (`scratch/pv/m133-d1-sheet.png`, `m133-d1-column.png`) show the GT Life page visible from about
+    +3.7 s. The cursor stepped Profile, Community, (off-crop), "M...", then the LEFT landed on Replay Theater and the
+    CROSS entered it.
+  - So every tap counts. Presents were steady at about 19 ms through every tap window in d1, m132-f0 and the four
+    m131 runs. Present hitches therefore do not explain a lost tap in m132-f0; alignment is approximate, about
+    ±0.5 s.
+- **`m133-d2`** (`scratch/pv/m133-d2.ps1`; the same environment as the replay route with one DOWN tap removed, the
+  position a single lost tap would leave): the CROSS opened **neither** Replay Theater **nor** the `Transmission`
+  file (`5B/PF`) within 150 s. A single lost DOWN therefore does not reproduce m132-f0's signature. Other
+  alternatives (an extra tap, a different start item, persisted menu state) were not tested: no attempts were left.
+- **Outcome:** the route cause and a deterministic fix are unknown after the two authorized diagnostics. Per the
+  rules, no screen was run. The completion wake still has no live evidence. Evidence: `scratch/pv/m133-*`; the raw
+  dump BMPs (133 MB) were deleted after the contact sheets were kept.

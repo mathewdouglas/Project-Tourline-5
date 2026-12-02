@@ -12,6 +12,17 @@ This log records measurements for the retail US disc build of Gran Turismo 5,
 separately from both GT5 Prologue targets. The working branch is `gt5`.
 Machine-specific dump and RPCS3 paths are in the ignored `AGENTS.local.md`.
 
+## Replay route diagnosis for the completion-wake screen: cause not found, no screen (m133, 2026-12-03)
+
+Two authorized off-arm, menu-only diagnostics on `72A5A465...`.
+- **`m133-d1`:** the normal route navigated correctly, shown by sparse GPU dumps of the GT Life cursor.
+- **`m133-d2`:** with one DOWN removed, the CROSS opened neither Replay Theater nor the `Transmission` file.
+- **So:** a single lost tap does not reproduce m132-f0. Present hitches do not explain it either.
+- **Mechanism, not shown to have happened:** `PAD_HOLD` taps are unlatched wall-clock windows.
+- **Correction:** the earlier controller and input-merge suggestion was wrong; the replay route sets
+  `PAD_HOLD_MERGE=0`.
+- **Outcome:** no fix, so no screen. See docs/cwake-prototype.md, last section.
+
 ## Completion wake live screen: invalid at the first run, stopped (m132, 2026-12-03)
 
 Root authorized one off/on/on/off replay screen on the review exe `72A5A465...` (`D:\pt5-cwake132-review`).
