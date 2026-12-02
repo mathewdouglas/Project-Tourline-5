@@ -181,15 +181,18 @@ unsupported submesh record resumes inside its entry at `0x11F40` and a changed l
 (`native_w6_irq.py`), but a lifted take inside one operation (`22040`) has no boundary. Offline only; general IRQ, other read-once classes and concurrency stay open. Test: `scripts/test/native_w6.py <fixtures> --planted`. See Milestone 4 in
 [docs/v035-scene-producer-contract.md](docs/v035-scene-producer-contract.md).
 
-**Replay OS trace analysed (m128 step 3/4, 2026-12-02).** The elevated WPR trace `m128-etw2` (replay 12-15 s) is read by
-`scripts/diag/etw_m128.py` (window-only xperf dumps, never the whole ETL; test `scripts/test/etw_m128.py`). The trace
-slowed the replay a lot (clock 0.574 against 0.78-0.94) on a busy host. Use it for structure, not magnitudes.
-- **Simulation thread `9qstY`** (by elimination): real work when running. It is runnable without a CPU about 44%,
-  mostly behind higher-priority game threads, and about 40% in the timer-polled job-list completion wait
-  `func_00C350C0` (`gt5p_spin_pause`).
-- **`g_lockline` spinning:** about 0.5 core across lanes and the SPURS kernel thread.
+**Replay OS trace analysed (m128 step 3/4, reader v2, 2026-12-02).** `scripts/diag/etw_m128.py` reads window-only xperf
+dumps of `m128-etw2` (never the whole ETL; test `scripts/test/etw_m128.py`).
+- **What it checks:** exe, map and trace agree, functions come from exact `.pdata` extents, stacks are xperf's or
+  resolved in log order, and thread identity comes from the run log. v1's stack figures are superseded.
+- **The run was heavily perturbed** (clock 0.574 against 0.78-0.94, busy host): read it as this run's paths, not
+  quiet-control magnitudes.
+- **`9qstY` (host 98204):** 26% running, 44% ready without a CPU, about 40% in the timer-polled job-list wait
+  `func_00C350C0`.
+- **`g_lockline` spin:** about 0.5 core.
 - **GPU execution time:** not in the trace.
-- **Proposed, not built:** a per-thread priority switch for `9qstY` only. See docs/diagnosis-m128.md sections 4-5.
+- **Proposed, not built:** a within-run alternating priority test of `9qstY` alone. See docs/diagnosis-m128.md
+  sections 4-5.
 
 **Provisional replay diagnosis (m128, 2026-12-02).** On a clean source-fit PGO candidate (`D:\pt5-pgo128`,
 `GT5P_PGO_STAGE`) the replay clock is unstable run to run (0.73-0.90), with roughly steady FPS except one outlier.

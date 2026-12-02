@@ -12,26 +12,26 @@ This log records measurements for the retail US disc build of Gran Turismo 5,
 separately from both GT5 Prologue targets. The working branch is `gt5`.
 Machine-specific dump and RPCS3 paths are in the ignored `AGENTS.local.md`.
 
-## Saved Monza replay: OS trace of replay 12-15 s and trace-based diagnosis (m128 step 3/4, `perf/v0.3.5-draw-prep`, 2026-12-02)
+## Saved Monza replay: OS trace of replay 12-15 s, reader v2 (m128 step 3/4, `perf/v0.3.5-draw-prep`, 2026-12-02)
 
-The user's second elevated capture (`m128-etw2`, `D:\pt5-diag128\etw2`, 2.33 GB) is analysed by the new
-`scripts/diag/etw_m128.py` (window-only xperf text, compressed stacks resolved, map symbols; synthetic check
-`scripts/test/etw_m128.py` 8/8).
-- **Trace quality:** no lost events; all 1,300 stack keys resolved; 8-12% truncated user stacks; kernel frames
-  unsymbolised.
-- **GPU execution time is not available** (no DmaPacket start/stop under hardware GPU scheduling).
-- **The trace changed the run:** replay 12-15 s ran at clock 0.574 and 16.3 FPS against controls' 0.78-0.94 and
-  22-23.5. Other processes held about 4.2 cores, against about 1.5 in controls.
+The user's elevated capture `m128-etw2` (`D:\pt5-diag128\etw2`) is read by `scripts/diag/etw_m128.py` v2 (synthetic
+checks `scripts/test/etw_m128.py` 16/16).
+- **Reader v2:** it requires exe, map, trace image and capture hashes to agree; it attributes by exact `.pdata`
+  extents with all map aliases, charging nothing for no-unwind addresses (1.2% of game leaf samples); it uses xperf's
+  own sample stacks, and log-order resolution for the other stacks.
+- **What v2 replaced:** v1 paired stack references by event time, which differed from xperf on 29% of sample stacks,
+  and charged addresses to the preceding map symbol. v1's stack figures are superseded.
+- **Trace status:** xperf reports 0 lost buffers and events; state and occupancy conservation hold.
+- **Identity:** taken from the run log (`9qstY` = host 98204, `gFKsE` = 63896).
+- **GPU:** execution time is not in the trace.
+- **Perturbation:** this run was heavily perturbed (12-15 s clock 0.574 against 0.78-0.94; about 4.2 cores of other
+  processes), so what follows holds for this run only.
 
-Shares below are therefore inflated; the structure is what holds. The simulation thread (98204, `9qstY` by
-elimination; `gFKsE` is identified by its render passes) runs 25.9% of the window. It is runnable without a CPU 44%
-(87% of that behind higher-priority threads: lanes, `present`, sound chain, SPURS kernel, plus other processes in this
-run) and in a timer-polled wait about 40%. That wait is `gt5p_spin_pause` in `func_00C350C0`, the ring-job completion
-poll on a job list's SPU progress, with 100 us sleeps and no completion wake; the list is unknown. Its own CPU is
-real work (2% in the poll). `spu_lockline_lock`, one global lock for all lock-line operations, burns about 0.5 core
-spinning (7.2% of game samples, 94% on the `pause` loop), mostly in lanes and the SPURS kernel thread. Proposed, not
-built: `9qstY` alone at the lanes' Windows priority, through a new per-thread switch, tested in 4 balanced pairs on a
-quiet host. See docs/diagnosis-m128.md sections 4-5.
+In this run `9qstY` ran 25.9% of the window and was ready without a CPU 44%, mostly behind higher-priority threads. It
+was in a timer-polled wait on SPU job-list progress (`func_00C350C0` via `gt5p_spin_pause`) about 40%; the list and
+the detection latency are unknown. `spu_lockline_lock` spent about 0.5 core spinning: 95% of its 2,645 samples are in
+its disassembled `pause` loop on `g_lockline`. Proposed, not built: a within-run alternating priority test of
+`9qstY` alone, with a no-op toggle control. See docs/diagnosis-m128.md sections 4-5.
 
 ## Saved Monza replay: clean baseline, unstable controls, provisional diagnosis (m128, `perf/v0.3.5-draw-prep`, 2026-12-02)
 
