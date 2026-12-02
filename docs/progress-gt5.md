@@ -12,20 +12,20 @@ This log records measurements for the retail US disc build of Gran Turismo 5,
 separately from both GT5 Prologue targets. The working branch is `gt5`.
 Machine-specific dump and RPCS3 paths are in the ignored `AGENTS.local.md`.
 
-## What limits the saved Monza replay: clean baseline, controls, limiting chain (m128, `perf/v0.3.5-draw-prep`, 2026-12-02)
+## Saved Monza replay: clean baseline, unstable controls, provisional diagnosis (m128, `perf/v0.3.5-draw-prep`, 2026-12-02)
 
 Clean source-fit PGO candidate (`007FB68D...`, map `70C50B7E...`, profile `5A11926F...`, 0 stale / 21 no record, built in
 `D:\pt5-pgo128` with the new `GT5P_PGO_STAGE`; default profile and `build\` untouched). Replay controls on production
-defaults are **not stable** (a1-a4 clock 0.733-0.879, CPU per replay s range 7.5%). Presented FPS stays 37.0-38.2 while
-the clock moves: the replay loses **simulation steps**, not frames. The simulation thread `9qstY` costs a constant
+defaults are **not stable** (a1-a4 clock 0.733-0.879, CPU per replay s range 7.5%). Apart from the a4 outlier,
+presented FPS is approximately steady while guest-clock speed varies. That does not establish discarded steps or absence of dropped frames. The simulation thread `9qstY` costs a constant
 0.37-0.38 CPU s per replay second but gets less CPU per wall second in slow runs; in a 250 ms outside sample of Windows
-thread state it is runnable-without-CPU 28-36% of the time on the four guest CPUs, at host priority 8 under lanes and
+thread state it is runnable-without-CPU in 28-36% of observations on the four guest CPUs, at host priority 8 under lanes and
 present threads at 12-14. Fencing every other thread off those CPUs cut that to 13-15% but lowered the clock (0.77,
 0.72): the SPU/render side then waited. Lanes and present threads burn a constant share of wall time (W6 lane 0
 0.84-0.87 of a core), so their CPU per simulated second rises when the clock falls; whether that is polling or
 contention needs CPU stacks. **The elevated OS trace (step 3) was not possible** (no `SeSystemProfilePrivilege`;
 `wpr -start` refused); `scripts/diag/etw_capture.ps1` and the exact administrator command are ready. Proposed, not built:
-`PS3_PPU_PRIO_LOW=normal` scoped to the simulation thread. See docs/diagnosis-m128.md.
+`PS3_PPU_PRIO_LOW=normal` scoped to the simulation thread. Coordinator review keeps step 4 provisional: sampled-state fractions are not elapsed ready-time measurements, and neither a speedup ceiling nor a CPU-saving estimate is established. See docs/diagnosis-m128.md.
 
 ## Saved Monza replay route (`perf/v0.3.5-draw-prep`, 2026-12-02)
 

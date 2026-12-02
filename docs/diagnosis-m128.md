@@ -1,9 +1,15 @@
-# What limits the saved Monza replay: clean baseline, controls and limiting chain (m128, 2026-12-02)
+# Saved Monza replay: clean baseline, unstable controls and provisional diagnosis (m128, 2026-12-02)
 
 Four steps, in the order authorised: a clean source-fit PGO candidate, unchanged-vs-unchanged replay controls, an OS
 scheduling/CPU/GPU trace, and a diagnosis with one proposed intervention. **Step 3 is not complete:** an elevated
 Windows trace could not be taken from this session (below); everything here that concerns scheduler state comes from a
 coarse outside sample, labelled as such, not from context-switch events or CPU stacks.
+
+Coordinator review: **step 1 is complete; step 2 established instability but did
+not resolve its cause; step 3 is blocked; step 4 is provisional, not a completed
+limiting-chain diagnosis.** The priority experiment below remains a proposal.
+Neither steady FPS nor a slowly advancing HUD timer proves that simulation
+steps were discarded, rather than delayed or affected by replay pacing.
 
 Predeclaration, written before each set of runs: `scratch/pv/m128-predeclared.txt`. Compact evidence: `scratch/pv/m128-*`.
 
@@ -48,7 +54,9 @@ unperturbed runs the clock spans 0.73-0.90. No difference smaller than that is r
 What the drift is, measured:
 - **The clock is decoupled from the presented frame rate.** FPS stays 37.0-38.2 while the clock moves 0.80-0.90
   (a4 aside). Frames per replay second therefore rise when the clock falls (41.6 -> 47.3). The renderer keeps its
-  pace; what varies is how many simulation steps are made per wall second.
+  approximate presented cadence; what varies directly in these records is
+  guest clock advance per wall second. No independent per-step discard event
+  was recorded, and steady FPS does not establish absence of dropped frames.
 - **Work that follows simulated time is constant per replay second; most CPU follows wall time.** With `SPURS_LANE_CYC`:
   W6 (`b0173BF00`) makes 495 / 493 passes per replay second in the fast and slow run, its cost per pass rising 2.02 ->
   2.22 ms with CPU about equal to wall (it runs, it does not wait). W4 passes follow presented frames (about 1.78 a
@@ -60,14 +68,19 @@ What the drift is, measured:
   thread, host priority 8, mask `0x3C` = CPUs 2-5) uses 0.37-0.38 CPU s per replay second in every run; its share
   of wall time falls with the clock (0.344 at 0.900, 0.313 at 0.830, 0.294 at 0.797). In the outside sample it is
   *ready* (runnable, not running) 28.3% / 35.9% (pinned sampler, c1 / c2) and 44.9% (unpinned, o1) of samples.
+  These are fractions of coarse query observations, not measured elapsed
+  ready-time fractions. Periodic sampling can be biased; pinning demonstrably
+  changes the observer's interaction with the game.
 - **Live race on the same build** (one run, `m128-l1`; note: the outside sampler was attached unpinned by a harness
   error, so it is not an unobserved control): race clock 0.995 (10-20 s), 0.999 (20-30 s), 1.000 (30-45 s), 6.5 ->
   4.6 -> 4.0 CPU s per simulated second, 56.5 FPS. The replay is a heavier regime: W4 lanes 0.8-0.9 CPU s per replay
   second against about 0.4 in the heaviest live window, 7.6 busy cores against 4.0-6.5.
 - **The clock word.** It moves in 1/60 s steps (16/17 ms, sampled every ~50 ms) and was checked against the HUD in
-  m126. It is the simulated race time; the replay is played in real time on a console. A presented-frame cadence model
+  m126. It reports guest race time; console playback speed for this recording
+  was not measured here. A presented-frame cadence model
   (each frame advancing its vblanks, capped) predicts 0.87-0.89 for every run and does not explain the spread, which
-  fits the finding above: the steps are lost on the simulation side, not by the frame rate.
+  supports investigating guest-clock progress separately from presented FPS.
+  It does not establish the mechanism of slow clock advance.
 - **Unresolved run-regime factors:** each run appends a race-session file in the fixture's pinned shader cache, which
   feeds the next loading gate's prepared set (resident pipelines 2,517-3,070 at the end of the runs); disk-cache state
   at loading (a4). Neither was varied here.
@@ -99,15 +112,21 @@ so it can only sample every 250 ms (6-7% of a core). It cannot name the thread h
 misses short intervals. Pinned to CPUs 0-1 (`OS_STATE_AFFINITY=3`), it showed less sim-thread ready time than
 unpinned (28-36% vs 45%): part of o1's figure was the sampler itself.
 
-## 4. Diagnosis
+## 4. Provisional diagnosis (awaiting step 3)
 
-**Limiting quantity on this route: simulation steps per wall second, produced by guest thread `9qstY`, not the
-presented frame rate.** Evidence above: FPS constant while the clock varies; the simulation thread's CPU per simulated
-second constant while its CPU per wall second falls with the clock; it spends 28-45% of sampled time runnable without
-a CPU on the four guest CPUs, where every SPU lane, the present and replay threads and the sound chain may also run, at
-higher host priority (12-14 against 8).
+**Guest-clock progress and CPU access of `9qstY` are investigation targets;
+the current limiting dependency is not yet identified.** FPS is approximately
+steady except a4 while the clock varies, and this thread's CPU per replay
+second is approximately constant. It is runnable in many coarse observations
+on the four guest CPUs. This supports investigating scheduling, but neither
+identifies a CPU holder nor quantifies denied CPU time or removable delay.
+Lanes/present/sound may compete at higher observed host priorities (12-14
+against 8); priority numbers alone do not prove the causal edge.
 
 **Diagnostic perturbation (predeclared, then stopped):**
+All state percentages below are fractions of coarse observations, not elapsed
+ready/wait time measurements or a traced dependency breakdown.
+
 - **Setup:** `PS3_HOST_AVOID_PPU=1` plus the outside tool moving every non-guest thread off CPUs 2-5 every 250 ms
   (`OS_STATE_FENCE=3C`; 47-50 moves a run, all non-guest masks `FC3`). Order c1 p1 p2 c2.
 - **Effect on the guest threads:** `9qstY` ready fell to 13.0 / 14.8% and `gFKsE` to 9.4 / 5.4%.
@@ -115,24 +134,29 @@ higher host priority (12-14 against 8).
 - **Where the cost went:** lanes and present then waited for CPUs (W6 lane 0 ready 18-28%, `present` 22-29%). The
   simulation and frame threads waited on their own dependencies instead (wait 62-68%).
 
-Predeclared reading: CPU denial is real but **removing it by taking CPUs from the SPU/render side is worse**. The
-replay is limited by the CPU the whole chain needs, and the simulation thread competes for it at the lowest host
-priority on 4 of 12 logical CPUs.
+The combined affinity intervention did not improve playback, and was stopped.
+It changes placement throughout the producer/consumer chain, so it does not
+isolate simulation-thread priority or establish that CPU denial is the sole
+limit. The remaining dependency and CPU-holder questions require step 3.
 
-Ranked, with what removes how much (estimates, assumptions explicit):
+Ranked questions, without a demonstrated removable-cost estimate:
 1. **Simulation thread CPU access** (ready 28-36% pinned).
-   - **Ceiling:** if its ready time became running at unchanged work per step, steps per wall second could rise up to
-     (running + ready) / running ≈ 1.8x, capped by real time. So clock 0.83-0.90 -> 1.0 (+0.10 to +0.17).
-   - **Also follows:** about 0.5-0.6 CPU s per replay second less (3.39 wall-proportional cores × (1/clock − 1)).
-   - **Assumes:** its dependency waits do not grow. The fence showed they can, when the SPU side is starved.
-2. **Wall-proportional CPU on lanes/present** (about 3.4 cores per wall second, R² 0.62).
+   - Coarse ready observations cannot be converted to a speedup ceiling by
+     `(running + ready) / running`. The earlier 1.8x illustration and implied
+     real-time recovery/CPU saving are withdrawn as predictions.
+   - A model holding all work and waits constant would be illustrative only;
+     the affinity perturbation shows that dependencies can change instead.
+2. **Apparent wall-proportional CPU on lanes/present** (regression coefficient
+   about 3.4, R² 0.62; not a measured removable overhead bucket).
    - **Unknown:** whether it is spinning/polling or per-pass cost inflating under contention (W6 +10% per pass).
      Only CPU stacks (step 3) separate them.
    - **Not removable** until that is known.
-3. **Run-regime factors** (pipeline-cache state, disk at loading): explain the a4 outlier. Not ranked.
+3. **Run-regime factors** (pipeline-cache state, disk at loading): plausible
+   contributors to the a4 outlier, not isolated causes. Not ranked.
 
-**One bounded intervention, proposed, not implemented:** give the guest simulation thread host priority equal to the
-lanes, without taking CPUs from anyone.
+**One bounded intervention, proposed, not implemented:** investigate a higher
+host priority for the guest simulation thread without taking CPUs from anyone.
+The required level and affected thread set are not yet established.
 - **Switch:** a new value of the existing switch, `PS3_PPU_PRIO_LOW=normal`, scoped by `PS3_PPU_PRIO_LOW_MAX` to the
   simulation thread's guest priority (to be read from the engine's thread table first, not assumed).
 - **Test:** the same replay route, balanced c/i/i/c with the predeclared reading:
@@ -143,6 +167,9 @@ lanes, without taking CPUs from anyone.
   The scope is why `_MAX` is used.
 - **Before it:** the elevated trace should name which threads hold CPUs 2-5 while `9qstY` is ready, and whether lane
   CPU is spinning. If the holders are the sound chain or `present-replay` rather than lanes, the intervention changes.
+  Also enumerate every guest thread in the proposed `_MAX` band and verify
+  the resulting Windows priorities: a threshold is not an exact thread ID,
+  and a setting named `normal` does not establish equality with lane priority.
 
 ## Exact administrator step (one bounded trace)
 

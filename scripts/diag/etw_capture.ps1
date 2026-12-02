@@ -98,6 +98,7 @@ public sealed class EtwClock : IDisposable {
 $deadline = $began.AddSeconds($WaitSeconds)
 $proc = $null
 if ($test) { $proc = Get-Process -Id $TestPid }
+if (-not $test) { Write-Host "Waiting for a fresh game process: $Exe (start the replay from the normal session)." }
 while (-not $proc) {
     if ((Get-Date) -gt $deadline) { throw 'gt5.exe from -Exe did not start in time.' }
     $proc = Get-Process gt5 -ErrorAction SilentlyContinue |
@@ -171,6 +172,7 @@ function Mark([string]$Name) {
 
 $started = $false
 try {
+    if (-not $test) { Write-Host "Attached to PID $($proc.Id); waiting for guest clock $StartMs ms. Trace instance: $instance" }
     Wait-Clock $StartMs $false (Get-Date)
     $wargs = @(); foreach ($p in $Profiles) { $wargs += @('-start', $p) }
     $rec.wpr_start_qpc_before = [EtwClock]::Qpc(); $rec.wpr_start_clock_before = Read-Clock
