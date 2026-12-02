@@ -75,9 +75,9 @@ def main():
                   jobs=[(50, 0, 1, 0, 4, 0x1C84A4000196FF40), (60, 0, 1, 1, 5, 0x1C84A40001968CC0)])
         D, A = run(p)
         m = A['matched'][0] if A['matched'] else {}
-        check('simple: commit at the retire reaching the target; split all in flight; commit->obs 50 us',
+        check('simple: commit at the retire reaching the target; split all in flight; commit->probe 50 us',
               len(A['matched']) == 1 and abs(m['to_commit_us'] - 180) < 1e-6 and abs(m['in_flight_us'] - 180) < 1e-6 and
-              m['unclaimed_us'] == 0 and abs(m['commit_to_obs_us'] - 50) < 1e-6 and m['wid'] == [4])
+              m['unclaimed_us'] == 0 and abs(m['commit_to_probe_us'] - 50) < 1e-6 and m['wid'] == [4])
         check('simple: in-flight time split by lane and body; last job is spu1 idx 5, code 01968CC0',
               abs(m['lanes']['0'] - (80 / 2)) < 1e-6 and abs(m['lanes']['1'] - (80 / 2 + 100)) < 1e-6 and
               abs(m['bodies']['0196FF40'] - 40) < 1e-6 and m['last'] == [{'spu': 1, 'idx': 5, 'code': '01968CC0', 'in_flight_us': 240.0}])
@@ -85,7 +85,7 @@ def main():
         p = write(d, 'wrongq', [dict(t_first=120, t_end=350, target=6)],
                   [(100, 1, {1: [6, 5, F, F, F, F, F, F], 2: [0, 5, F, F, F, F, F, F]}), (300, 2, {1: [6, 5, F, F, F, F, F, F], 2: [0, 9, F, F, F, F, F, F]})])
         D, A = run(p)
-        check('wrong queue row: not matched', not A['matched'] and A['rejected'].get('no commit reaching the target before the observation') == 1)
+        check('wrong queue row: not matched', not A['matched'] and A['rejected'].get('no commit reaching the target before the probe evaluation') == 1)
         # 3. ABA: the row is reset and refilled inside the wait
         p = write(d, 'aba', [dict(t_first=120, t_end=450, target=6)],
                   [(100, 1, {1: [6, 5, F, F, F, F, F, F]}), (200, 2, {1: [0, 0, F, F, F, F, F, F]}), (300, 3, {1: [6, 6, F, F, F, F, F, F]})])
@@ -95,13 +95,13 @@ def main():
         p = write(d, 'stale', [dict(t_first=120, t_end=150, target=6)], [(100, 1, {1: [6, 6, F, F, F, F, F, F]})])
         D, A = run(p)
         check('start state already satisfying: rejected', not A['matched'] and len(A['rejected']) == 1 and 'start state' in list(A['rejected'])[0])
-        # 5. commit after observation: beyond tolerance rejected, within tolerance matched and flagged
+        # 5. commit after the probe evaluation: beyond tolerance rejected, within tolerance matched and flagged
         p = write(d, 'late', [dict(t_first=120, t_end=300, target=6)], [(100, 1, {1: [6, 5, F, F, F, F, F, F]}), (400, 2, {1: [6, 6, F, F, F, F, F, F]})])
         D, A = run(p)
-        check('commit 100 us after observation (tol 50): rejected', not A['matched'])
+        check('commit 100 us after the probe (tol 50): rejected', not A['matched'])
         p = write(d, 'late2', [dict(t_first=120, t_end=300, target=6)], [(100, 1, {1: [6, 5, F, F, F, F, F, F]}), (320, 2, {1: [6, 6, F, F, F, F, F, F]})])
         D, A = run(p)
-        check('commit 20 us after observation: matched, flagged', len(A['matched']) == 1 and A['matched'][0]['commit_after_obs'])
+        check('commit 20 us after the probe: matched, flagged (not a delay)', len(A['matched']) == 1 and A['matched'][0]['commit_after_probe'])
         # 6. left-censored and identity flags
         p = write(d, 'left', [dict(t_first=120, t_end=350, target=6, left=1), dict(tid=2, t_first=120, t_end=350, target=6, bad=4),
                               dict(tid=3, t_first=120, t_end=350, target=6, end=5)],

@@ -12,11 +12,14 @@ replayed for its queue row q:
                identity (list entry, descriptor code EA) is the job event of that (line, q, spu, idx) at or before;
     unclaimed  only the +2 cursor below the target: jobs [cursor, target) not claimed by any SPU yet.
   The commit's writer (host thread, workload) and the halfword(s) it raised name the last job to finish.
-  Commit to observation = the episode's end (the recorder's own evaluation right after the spin call returned,
-  which is when the guest's next check runs) minus the commit TSC.
+  Commit to probe = the episode's end minus the commit TSC. The end is the RECORDER's own extra evaluation of the
+  predicate just after gt5p_spin_pause returned, before the guest's next load: it is not the guest's observation or
+  return, so this is not the guest's detection latency (an upper-bound-free probe-side interval). A commit TSC after
+  the probe (within the tolerance) is flagged and reported separately, never counted as a positive delay; such
+  waits' delay is excluded from the commit-to-probe distribution.
 Rejected (counted, never matched by time proximity): a decrease of m inside the episode (row reset/reuse, ABA),
 no commit found (before the window, dropped events, or a writer the line watch does not see), a commit more than
-the tolerance after the observation, and a start state already satisfying the predicate.
+the tolerance after the probe evaluation, and a start state already satisfying the predicate.
 Times are TSC deltas converted with the dump's measured TSC rate; they are wall intervals, not CPU.
 """
 import argparse
@@ -166,10 +169,8 @@ def analyse(D, tol_us=50.0, thread=None, tidname=None):
         if aba:
             out['rejected']['row minimum decreased inside the wait (reset/reuse)'] += 1; continue
         if not commit:
-            out['rejected']['no commit reaching the target before the observation'] += 1; continue
+            out['rejected']['no commit reaching the target before the probe evaluation'] += 1; continue
         r, before, after = commit
-        if r[0] > e['t_end']:
-            out['rejected']['commit after observation (within tolerance)'] += 0
         acc = collections.Counter(); lanes = collections.Counter(); bodies = collections.Counter()
         for a, b, st, sq in segs:
             dt = us(b - a)
@@ -196,13 +197,13 @@ def analyse(D, tol_us=50.0, thread=None, tidname=None):
                'target': target, 'gen': e['gen_obj'], 'obj': f"{e['obj']:08X}", 'caller': f"{e['c0']:08X}",
                'callers': [f"{e['c0']:08X}", f"{e['c1']:08X}", f"{e['c2']:08X}"],
                'wait_us': us(e['t_end'] - e['t_first']), 'to_commit_us': us(r[0] - e['t_first']),
-               'commit_to_obs_us': us(e['t_end'] - r[0]), 'commit_after_obs': r[0] > e['t_end'],
+               'commit_to_probe_us': us(e['t_end'] - r[0]), 'commit_after_probe': r[0] > e['t_end'],
                'unclaimed_us': acc['unclaimed'], 'in_flight_us': acc['in flight'],
                'lanes': {str(k): v for k, v in lanes.items()}, 'bodies': dict(bodies),
                'commit_writer_tid': r[2], 'commit_writer': tidname.get(r[2], str(r[2])), 'commit_wid': r[3],
                'last': last, 'n_calls': e['n_calls'], 'n_sleep': e['n_sleep'],
                'last_call_us': us(e['t_last_post'] - e['t_last_pre']),
-               'commit_in_last_call': e['t_last_pre'] <= r[0] <= e['t_last_post'],
+               'commit_in_last_spin_call': e['t_last_pre'] <= r[0] <= e['t_last_post'],
                't_first_ms': us(e['t_first'] - t0w) / 1e3}
         out['matched'].append(rec)
     out['rejected'] = dict(out['rejected'])
@@ -240,18 +241,20 @@ def summary(D, A, tidname, top=12):
     if not M:
         return L
     W = sum(m['wait_us'] for m in M)
+    pos = [m for m in M if not m['commit_after_probe']]
     L.append(f"matched waits: {W / 1e3:.1f} ms total; unclaimed {sum(m['unclaimed_us'] for m in M) / W * 100:.1f}%, "
-             f"in flight {sum(m['in_flight_us'] for m in M) / W * 100:.1f}%, commit->observation {sum(m['commit_to_obs_us'] for m in M) / W * 100:.1f}%")
+             f"in flight {sum(m['in_flight_us'] for m in M) / W * 100:.1f}%, commit->probe {sum(m['commit_to_probe_us'] for m in pos) / W * 100:.1f}% "
+             f"(probe = recorder's extra read after the spin call, not the guest's observation; {len(M) - len(pos)} waits with the commit TSC after the probe excluded)")
     by = collections.defaultdict(list)
     for m in M:
         by[(tuple(m['wid']), m['hd'], m['q'] if False else '*', m['caller'])].append(m)
     L.append('by awaited list and caller:')
     for key, ms in sorted(by.items(), key=lambda kv: -sum(x['wait_us'] for x in kv[1]))[:top]:
         w = sum(x['wait_us'] for x in ms)
-        co = [x['commit_to_obs_us'] for x in ms]
+        co = [x['commit_to_probe_us'] for x in ms if not x['commit_after_probe']] or [0.0]
         L.append(f"  wid {list(key[0])} hd {key[1]} caller {key[3]}: {len(ms)} waits, {w / 1e3:.1f} ms ({w / W * 100:.1f}%); "
                  f"unclaimed {sum(x['unclaimed_us'] for x in ms) / w * 100:.0f}%, in flight {sum(x['in_flight_us'] for x in ms) / w * 100:.0f}%, "
-                 f"commit->obs p50 {pct(co, 50):.0f} us p90 {pct(co, 90):.0f} max {max(co):.0f}")
+                 f"commit->probe p50 {pct(co, 50):.0f} us p90 {pct(co, 90):.0f} max {max(co):.0f}")
     bod = collections.Counter(); lan = collections.Counter(); wr = collections.Counter(); lastb = collections.Counter()
     for m in M:
         for k, v in m['bodies'].items():
@@ -265,11 +268,13 @@ def summary(D, A, tidname, top=12):
     L.append('in-flight time by SPU marker slot: ' + ', '.join(f"spu{k} {v / 1e3:.1f} ms" for k, v in lan.most_common()))
     L.append('commit writers (thread, workload): ' + ', '.join(f"{k[0]}/w{k[1]} {v}" for k, v in wr.most_common(top)))
     L.append('last job to finish, by code: ' + ', '.join(f"{k} {v}" for k, v in lastb.most_common(top)))
-    co = [m['commit_to_obs_us'] for m in M]
+    co = [m['commit_to_probe_us'] for m in pos] or [0.0]
+    neg = [m['commit_to_probe_us'] for m in M if m['commit_after_probe']]
     lc = [m['last_call_us'] for m in M]
-    L.append(f"commit->observation: p50 {pct(co, 50):.0f} us, p90 {pct(co, 90):.0f}, p99 {pct(co, 99):.0f}, max {max(co):.0f}; "
-             f"commit inside the last spin call {sum(m['commit_in_last_call'] for m in M)}/{len(M)}; "
-             f"commit TSC after observation {sum(m['commit_after_obs'] for m in M)}; last call p50 {pct(lc, 50):.0f} us")
+    L.append(f"commit->probe (NOT guest detection latency): p50 {pct(co, 50):.0f} us, p90 {pct(co, 90):.0f}, p99 {pct(co, 99):.0f}, max {max(co):.0f}; "
+             f"commit inside the last spin call {sum(m['commit_in_last_spin_call'] for m in M)}/{len(M)}; last spin call p50 {pct(lc, 50):.0f} us")
+    L.append(f"FLAGGED commit TSC after the probe (within tolerance, not a delay): {len(neg)} waits, " +
+             (f"{min(neg):.1f}..{max(neg):.1f} us" if neg else 'none'))
     return L
 
 
