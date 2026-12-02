@@ -28,6 +28,13 @@ def clock_metrics(rows, frame_rows, begin=2000, end=32000):
     require(all(b > a for a, b in zip(ticks, ticks[1:])), 'QPC not advancing')
     require(all(b >= a for a, b in zip(cpu, cpu[1:])), 'CPU counter moved backwards')
     require(all(math.isfinite(x) for x in unix) and all(b >= a for a, b in zip(unix, unix[1:])), 'UTC invalid')
+    # RaceStart is an asset-read milestone. In a live race the word can still
+    # contain a loading value until the race initializes it. Arm on an observed
+    # zero, then require monotonic progression for the entire retained trace.
+    # A reset after arming is always rejected, including after the primary window.
+    zero = next((i for i, value in enumerate(guest) if value == 0), None)
+    require(zero is not None, 'race zero/onset was not observed')
+    ticks = ticks[zero:]; cpu = cpu[zero:]; guest = guest[zero:]; unix = unix[zero:]
     require(guest[0] <= begin and guest[-1] >= end, 'guest window not covered / onset missed')
     require(all(0 <= x <= 900000 for x in guest) and all(b >= a for a, b in zip(guest, guest[1:])), 'guest clock reset/invalid')
 
@@ -36,7 +43,7 @@ def clock_metrics(rows, frame_rows, begin=2000, end=32000):
         if i == 0:
             require(guest[0] == at, 'uncovered clock point')
             return ticks[0], cpu[0], unix[0]
-        require(i < len(rows), 'uncovered clock point')
+        require(i < len(guest), 'uncovered clock point')
         fraction = (at - guest[i-1]) / (guest[i] - guest[i-1])
         return tuple(values[i-1] + fraction * (values[i] - values[i-1]) for values in (ticks, cpu, unix))
 
@@ -59,7 +66,7 @@ def clock_metrics(rows, frame_rows, begin=2000, end=32000):
                     max_ms=max(intervals), late_percent=100*sum(x>20 for x in intervals)/len(intervals), max_sampling_gap_ms=max_gap*1000)
 
     return dict(primary=window(begin, end), segments=[window(a, a+10000) for a in range(begin, end, 10000)],
-                raw_rows=len(rows), raw_clock_start_ms=guest[0], raw_clock_end_ms=guest[-1])
+                raw_rows=len(rows), pre_zero_rows=zero, armed_clock_start_ms=guest[0], raw_clock_end_ms=guest[-1])
 
 
 def validate(pv, tag, mode, host_log, memory_log):

@@ -37,6 +37,16 @@ refused(lambda x:x[100].update(qpc='0'),'QPC')
 refused(lambda x:x[100].update(qpc_freq='9999'),'frequency')
 refused(lambda x:x[100].update(unix_ms='nan'),'UTC')
 refused(lambda x:x.__delitem__(slice(100,110)),'sampling gap')
+# A loading value before the observed race reset is outside the armed trace.
+prefixed=copy.deepcopy(rows)
+prefix=[]
+for i in range(10):
+    r=copy.deepcopy(rows[0]);r.update(qpc=str(-500000+i*50000),unix_ms=str(1700000000000-500+i*50),
+                                   cpu_100ns=str(-35000000+i*3500000),**{'421850BC':str(4600+i*50)})
+    prefix.append(r)
+result=clock_metrics(prefix+prefixed,frames)
+assert result['pre_zero_rows']==10 and result['primary']['clock_wall']==1
+checks+=1
 
 if len(sys.argv)>1:
     tool=Path(sys.argv[1]).resolve()
