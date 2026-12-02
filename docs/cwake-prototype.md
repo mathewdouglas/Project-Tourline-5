@@ -1,0 +1,213 @@
+# Completion wake for `9qstY`'s job-list wait (m132): protocol prototype, offline only
+
+Status: private, default-off prototype with offline and protocol tests only. Never run in the game. No performance
+claim. Stopped for root review before any live activation.
+
+This is a new hypothesis, not a pass of m131's predeclared rule.
+- **What m131 measured** (docs/diagnosis-m128.md section 8): each wait of `9qstY`'s loop `func_00C350C0` is for one
+  `Wws_Job/ElemSetUpdate` (W2) job. The job's commit usually lands during a 100 us timer step that lasts about
+  520 us.
+- **The idea:** let that step also end when the commit is published.
+- **What it is not:** the 1,151 ms commit-to-probe sum is observed interval mass, not a ceiling. A different wake can
+  change scheduling, later work and CPU demand.
+
+## Mechanism
+
+**Unchanged:**
+- the guest loop and its exits;
+- the pause and yield phases and the spin counter;
+- the 100 us high-resolution timer (`GT5P_SPIN_SLEEP_US`);
+- priorities, affinity, queue policy, SPU job order and the existing coherence watchers.
+
+No guest memory is written, no busy polling is added, and there is no `WaitOnAddress` (no coarse 1 ms fallback).
+
+**Changed only in a private build and only with `GT5P_CWAKE=1`, in scope.** A timer step waits on
+`{the same timer, one event}`. The event is set by a commit watch on the waited job-list header line when the waited
+row reaches the target.
+- The timer is always armed, so every step ends by the original timeout at the latest.
+- The guest re-checks its own predicate after every return, so an early or wrong wake can only cost one more loop
+  pass.
+
+### Protocol (`src/gt5p_cwake_core.h`)
+
+Waiter, one timer step:
+1. Evaluate the guest's predicate (`jw_eval`, tested against an independent model of the disassembly in m131). If
+   the loop would exit, return without waiting. If the guest's header is not the registered line, fall back:
+   nothing has blocked, and the caller runs the original step.
+2. `ResetEvent`, store line, `q` and target, then `armed = 1` (`InterlockedExchange`, a full fence).
+3. Re-evaluate. If it is done: disarm and return.
+4. `SetWaitableTimer` (on failure: disarm, fall back), then `WaitForMultipleObjects({timer, event})`.
+   - The timer fired: done.
+   - The event fired: cancel the timer.
+   - The wait failed: `WaitForSingleObject(timer)`, still bounded by the timer.
+5. Disarm (`InterlockedExchange`).
+
+Commit watch: the runtime's existing `spu_coh_watch_line` callback. It runs under the lock-line lock after the
+store is visible, for PPU coherent stores, `PUTLLC` commits and DMA puts. It does:
+- a full fence;
+- if armed, the line matches, `min(row +2..+0xE) >= target`, and `CAS armed 1 -> 0` succeeds: `SetEvent`.
+
+**Why no wake is lost.** The waiter stores `armed` before it re-reads the row. The committer stores the row before
+it reads `armed`. Both have full fences, so at least one sees the other.
+- If the waiter's re-read sees the commit, it does not block.
+- Otherwise the watch sees `armed` and signals, and the auto-reset event stays signalled until the block consumes it.
+- The CAS bounds signals to one per arm.
+
+**Stale signals.** A signal landing after the waiter returned by timer is cleared by the next arm's `ResetEvent`. A
+`SetEvent` racing that reset costs one spurious early return. It is counted, and it is never a missed wake.
+
+**Cases the watch does not see.** Status and generation exits, writes to other lines and PPU plain stores to an
+unreserved line: the timer still ends the step, exactly as today.
+
+**Row reset or reuse (ABA).** A wake from another generation's fill only causes a guest re-check. Completion is
+always decided by the guest's own predicate.
+
+**Lifetime.** There is one process-lifetime slot with one auto-reset event, created once by the bound thread and
+never closed. The watch reads only the slot and the 16-byte row: it allocates nothing, logs nothing, takes no lock
+and calls no guest code.
+- If the event cannot be created, the scope fails permanently and every step falls back.
+- No per-wait objects exist.
+
+**Known cost and hazard, stated rather than hidden.** The `SetEvent` is a kernel call made while the lock-line lock
+is held, once per arm at most: 131 ns per signal in the synthetic test, uncontended. Waking `9qstY` there can let
+it, or the scheduler's wait boost, preempt the committing lane while it still holds the lock. That is the same shape
+as m130's ready-count wakes under the lock.
+- The prototype does not move the wake after the unlock: that would be the runtime-wide change m130 closed.
+- Lock-hold effects are unmeasured. The live screen below can only see them as clock, CPU or pacing changes.
+
+### Scope (`src/gt5p_cwake.cpp`): all must hold, otherwise the original step, counted by reason
+
+- the spin call comes from the lifted loop `func_00C350C0` (`.pdata` begin of the return address);
+- the wait function's guest caller (LR in its frame, `r1+0xA0`) equals `GT5P_CWAKE_CALLER`;
+- the thread's name in the runtime's thread table (`g_ppu_threads`, by host tid) equals `GT5P_CWAKE_THREAD`;
+- the guest queue's header `*(queue+0x80)` equals `cellSpurs_wkl_hd_ea(GT5P_CWAKE_WID)`. That is this process's own
+  registration, re-checked every step; no constant header address is compiled in.
+- **One waiter thread:** the first matching thread binds the slot and registers the watch once, under the lock-line
+  lock. A second matching thread makes the scope ambiguous, and everything falls back for the rest of the process.
+- **Configuration for the 01.04 replay route** (m131 evidence; executable-specific, never carried to 2.11):
+  `GT5P_CWAKE=1 GT5P_CWAKE_THREAD=9qstY GT5P_CWAKE_CALLER=003E7458 GT5P_CWAKE_WID=2`.
+- **Counters** go to stderr from the waiting thread at most every `GT5P_CWAKE_LOG_S` seconds (default 10; `0` none):
+  steps by outcome, spurious wakes, watch calls and signals, and fallback reasons.
+
+### Integration
+
+`src/gt5p_spin.cpp` takes the wake only when compiled with `GT5P_CWAKE_BUILD`, which CMake never defines, and it
+runs only with `GT5P_CWAKE=1`. Without the macro the file disassembles identically to the previous source
+(550 instructions, checked by the test). The production objects, the runtime and its patch are unchanged.
+
+The build relinks the clean candidate's other 109 objects; `scripts/diag/cwake_build.py` produces it.
+
+| item | SHA-256 |
+|---|---|
+| `D:\pt5-cwake132b\gt5.exe` | `DB4195DE687F4230580BAE8340E0F77ACFD59A718AD29BAEC102F7C770A2A5D8` |
+| `D:\pt5-cwake132b\gt5.map` | `0AFF1497E32FBC743C7F84141B67DFB14EEE66406199DBC896305E18BC97396E` |
+| candidate exe | `007FB68DEFCF888E9CB80F8B5CA59CA143C7874AED37C0A7ECA46F71657E3720` (profile `5A11926F...`) |
+| `src/gt5p_spin.cpp` | `38CA0037EFCDDE4E2582BA2C00529E08E5E8E6DB863FE732C6A8F0B82A7A4B89` |
+| `src/gt5p_cwake.cpp` | `36FBC9FABE431FDCD2C31BF428C9DF456D1C21B5CA7694EA51A2AB9176623257` |
+| `src/gt5p_cwake_core.h` | `950169281A523897E4B8B0593D6C2C883CF73F4C765710BC33E3207C4D44BE02` |
+
+## Tests (`scripts/test/cwake.py <build dir>`: 40 checks, all pass; log `scratch/pv/m132-cwake-tests.txt`)
+
+**A. The protocol core, as compiled for the build**, with real events, high-resolution timers and threads (a critical
+section stands in for the lock-line lock).
+- **Every ordering of a commit against the waiter:**
+  - before arming: no wait;
+  - between arm and re-read: the re-read sees it, and the leftover signal does not end the next step;
+  - between re-read and block: returns at once by event;
+  - while blocked: event, well before the timer;
+  - after timeout or disarm: counted unarmed, no signal.
+- **No commit, another line, below target:** the timer ends the step.
+- **Status and generation exits by writers the watch does not see:** the timer ends the step, then the guest exits.
+- **A stale signal after the reset:** one bounded spurious return.
+- **Row reuse:** completion decided by the guest predicate.
+- **Failures:**
+  - no timer: fallback before blocking;
+  - a non-timer handle: `SetWaitableTimer` fails, fallback, disarmed;
+  - an invalid event handle: the wait fails, bounded by the timer;
+  - a foreign header: fallback.
+- **A timer left signalled by an earlier step:** re-arming resets it.
+- **Passivity:** the guest-memory checksum is unchanged.
+- **Stress:** 20,000 one-job waits against a concurrent producer.
+  - Outcomes: none hung, none exited before its job's commit, 0 fallbacks, 0 wait failures, 0 spurious.
+  - Steps: 19,461 event, 2,246 timer, 17 done before waiting.
+  - Commit to loop exit: median 5 us, p99 63 us.
+- **Cost:**
+  - watch unarmed: 7.2 ns;
+  - armed below target: 6.3 ns;
+  - signalling (CAS + `SetEvent`): 131 ns;
+  - a step already complete: 4.7 ns.
+
+**B. The private build's actual objects** (`gt5p_spin.cpp.obj` with the macro, `gt5p_cwake.cpp.obj`), linked with the
+candidate's real runtime object `spu_coherency.c.obj`.
+- **Setup:** a C++ `func_00C350C0` runs the guest loop and calls `gt5p_spin_pause`. A producer commits under the real
+  `spu_lockline_lock` and notifies through the real `spu_coh_notify_write` → line watch path. Queue and stack pages
+  are read-only.
+- **Off, and invalid switches:** no wake, all waits complete. Commit to loop exit, median 0.337 ms.
+- **On, in scope:**
+  - bound once on the header from the workload table, with events delivered through the real notify path;
+  - 4,000 waits, none early; median 0.006 ms;
+  - steps: 2,132 event, 1,292 timer, 2 done before waiting, 0 spurious.
+
+  These are synthetic latencies, not a game number.
+- **Wrong thread name, wrong caller, wrong workload header:** never bound; each falls back with its own reason; all
+  waits complete.
+- **Two matching threads:** ambiguous, everything falls back, both complete.
+- **Mock limits:** the guest loop, thread table, workload table and producer are harness stand-ins. The lock, the
+  notify path and the watch registration are the runtime's real code. No SPU context holds a reservation in the
+  harness, so `spu_ch_wake` is never reached there.
+
+**C. Regressions.**
+- The production spin helper's pause, yield and timer tiers, built with the macro and the wake off, with yield 0
+  and 1.
+- The off path's machine code against the previous source.
+- `scripts/test/lockline_inversion.py`, the Phase 42 protection: default 15.4 ms against 2,389 ms for the old spin.
+
+## Known limits
+
+- Never run in the game. Live acceptance, lock-hold effects, lane preemption and CPU demand are unmeasured.
+- **One thread, one workload, one caller.** Other waits of the same function, other spin sites and 2.11 always take
+  the original step.
+- The watch fires only for writes that reach the notify functions. Writers it does not see fall back to the timer,
+  so they can never cause a wrong completion.
+- The registration is checked every step, but the watch stays on the first bound line for the process. If the
+  workload were re-registered at a new header, every step falls back (reason `line`).
+- Fallback counters from threads other than the bound one are approximate: unsynchronized increments.
+- The test harness's guest loop, thread table and producer are not the game. Part B is an integration test of the
+  real objects with mocked game state.
+
+## Proposed live screen (not run; for root's decision)
+
+- **Executable:** `D:\pt5-cwake132b\gt5.exe` (`DB4195DE...`). The only difference between arms is `GT5P_CWAKE` (`0`
+  or `1`, with the scope variables above in both). No recorder and no profilers (RSX_DRAWPROF/REPLAYPROF and
+  PRESENT_PROF unset or 0), production defaults otherwise.
+- **Route:** the saved Monza replay, exactly as m129-m131 (`gt5boot.ps1 -Route replay -FrameTest -Cpu -SampleDelay 2
+  -Settle 30`).
+- **Gates before each run:**
+  - free commit at least 8 GiB (`m131-run.ps1`'s memory sample, before and after);
+  - quiet host, CPU at most 18%;
+  - one game at a time.
+- **Order:** off, on, on, off (two pairs, AB/BA).
+- **Stopping:** stop at the first stall, crash, gate failure or invalid run; no reruns.
+- **Primary** (`scripts/diag/cwake_ab.py`, from the route's own `cpu.json` sample window and clock log):
+  - replay clock/wall over the sample window;
+  - process CPU per replay second.
+- **Secondary:**
+  - whole-run clock;
+  - FPS, median and p99 frame interval, and late share;
+  - `[cwake]` counters, which must show `state=1`, events delivered, spurious and fallback counts;
+  - anomaly lines.
+- **Adverse outcomes to report regardless of sign:**
+  - clock lower in an on run than in both off runs;
+  - CPU per replay second higher;
+  - p99 or late share worse;
+  - any stall, crash or `[lockline]` long-wait warning;
+  - `state=2`;
+  - fallback counts dominating.
+- **Reading, written before any run.**
+  - Noise: the five existing same-route runs (m130 f0/f2, m131 f0/p1/f2) span 0.923-0.935 clock and 8.34-8.53 CPU s
+    per replay second (`cwake_ab.py`).
+  - A pair is better only if on beats its own off in both primary metrics.
+  - A screen is promising only if both pairs are better and each pair's clock gain exceeds 0.012, the existing
+    spread.
+  - Anything else is "no effect shown". Two pairs cannot establish a gain; a promising screen only justifies a
+    larger predeclared set.

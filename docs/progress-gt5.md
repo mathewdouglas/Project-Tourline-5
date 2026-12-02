@@ -12,6 +12,32 @@ This log records measurements for the retail US disc build of Gran Turismo 5,
 separately from both GT5 Prologue targets. The working branch is `gt5`.
 Machine-specific dump and RPCS3 paths are in the ignored `AGENTS.local.md`.
 
+## Completion wake for `9qstY`'s wait: protocol prototype and tests, offline only (m132, `perf/v0.3.5-draw-prep`, 2026-12-03)
+
+This tests a new hypothesis that root approved after m131 (not a pass of m131's rule). Full design, hashes and limits:
+[docs/cwake-prototype.md](cwake-prototype.md).
+- **Mechanism.** In `9qstY`'s timer step only, the waiter blocks on `{the same 100 us timer, one event}`. The
+  runtime's existing commit watch on the W2 header line sets the event once the waited row reaches the target.
+  - The waiter arms (`ResetEvent`, store, interlocked flag), re-checks the guest predicate, then blocks.
+  - The watch fences, then CAS-signals at most once per arm.
+  - So no wake is lost, every step stays bounded by the original timer, and the guest still decides completion.
+- **Scope.** The scope is checked every step: thread name `9qstY` from the runtime's thread table, caller
+  `0x003E7458`, the header from `cellSpurs_wkl_hd_ea(2)` matching the guest queue, and the call coming from
+  `func_00C350C0`. A mismatch, a second matching thread, or any failure takes the original step. One process-lifetime
+  event, never closed.
+- **Build.** Private only (`scripts/diag/cwake_build.py`, `GT5P_CWAKE_BUILD`; switch `GT5P_CWAKE=1`). Without the
+  macro, `gt5p_spin.cpp` disassembles identically to before. Exe `DB4195DE...` (`D:\pt5-cwake132b`).
+- **Tests.** `scripts/test/cwake.py`: 40 checks pass.
+  - Every commit and waiter ordering, unseen exits, stale signals, row reuse, timer and event failures, and a
+    20,000-wait stress with 0 hangs, 0 early exits and 0 fallbacks.
+  - The real build objects with the runtime's real lock and notify path: in synthetic waits, commit-to-exit median
+    0.337 ms off and 0.006 ms on. Not a game number.
+  - Scope mismatches and ambiguity fall back. The spin tiers and the Phase 42 inversion regression pass.
+- **Known hazard.** The `SetEvent` runs under the lock-line lock (131 ns synthetic). The woken thread could preempt
+  the lock holder; that is unmeasured.
+- **Not run in the game.** A two-pair off/on/on/off replay screen is proposed with gates and a reading written before
+  any run. No performance claim.
+
 ## Job-list wait of `9qstY`, live: one W2 job per wait, most of each wait after the job's commit (m131 continued, 2026-12-03)
 
 After the user quit SignalRGB, a memory gate was added (free commit at least 8 GiB, logged before and after each run).

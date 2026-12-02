@@ -181,6 +181,16 @@ unsupported submesh record resumes inside its entry at `0x11F40` and a changed l
 (`native_w6_irq.py`), but a lifted take inside one operation (`22040`) has no boundary. Offline only; general IRQ, other read-once classes and concurrency stay open. Test: `scripts/test/native_w6.py <fixtures> --planted`. See Milestone 4 in
 [docs/v035-scene-producer-contract.md](docs/v035-scene-producer-contract.md).
 
+**Completion wake prototype (m132, 2026-12-03): offline only, awaiting root.** See
+[docs/cwake-prototype.md](docs/cwake-prototype.md).
+- **What it is:** `9qstY`'s timer step can also end on the W2 header commit. Private build only:
+  `scripts/diag/cwake_build.py`, compiled with `GT5P_CWAKE_BUILD` (never in CMake) and switched on with
+  `GT5P_CWAKE=1`.
+- **Scope, all required, else the original step:** `GT5P_CWAKE_THREAD`, `_CALLER` and `_WID`.
+- **Guarantees:** the timer is always armed, and the guest predicate decides completion.
+- **Tests:** `scripts/test/cwake.py` (40 checks).
+- **Not run in the game; no performance claim.**
+
 **Job-list wait of `9qstY` (m131, 2026-12-03): one W2 job per wait, mostly after the job's commit.**
 - **Live result** (p1, replay about 12.0-14.1 s): every wait is for one `Wws_Job/ElemSetUpdate` job (W2 header
   `0x4024E080`, descriptor `0x422493C0`; body image unknown).

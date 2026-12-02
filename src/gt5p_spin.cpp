@@ -50,6 +50,9 @@ static void spin_prof_add(int phase, unsigned long long c0, unsigned long long w
     t_sp = SpinProf{}; t_sp.last_ms = now; t_sp.thr_cyc0 = c1;
 }
 
+#if defined(GT5P_JOBWAIT_HOOK) && defined(GT5P_CWAKE_BUILD)
+#error "GT5P_JOBWAIT_HOOK and GT5P_CWAKE_BUILD are separate private builds"
+#endif
 #ifdef GT5P_JOBWAIT_HOOK
 /* Private diagnostic builds only (scripts/diag/jobwait_build.py): the job-list wait recorder, src/gt5p_jobwait.cpp. */
 #include <intrin.h>
@@ -64,6 +67,20 @@ extern "C" __declspec(noinline) void gt5p_spin_pause(uint32_t* n)
     const int k = gt5p_jobwait_pre(_ReturnAddress(), i);
     spin_pause_body(n);
     gt5p_jobwait_post(k, i);
+}
+static void spin_pause_body(uint32_t* n)
+#elif defined(GT5P_CWAKE_BUILD)
+/* Private prototype builds only (scripts/diag/cwake_build.py): completion wake, src/gt5p_cwake.cpp. With
+ * GT5P_CWAKE unset the timer step below runs exactly as without this macro. */
+#include <intrin.h>
+extern "C" volatile int g_cw_on;
+extern "C" int gt5p_cwake_sleep(HANDLE timer, LONGLONG step_100ns, void* ret);
+static thread_local void* t_cw_ret;
+static void spin_pause_body(uint32_t* n);
+extern "C" __declspec(noinline) void gt5p_spin_pause(uint32_t* n)
+{
+    t_cw_ret = _ReturnAddress();
+    spin_pause_body(n);
 }
 static void spin_pause_body(uint32_t* n)
 #else
@@ -90,8 +107,13 @@ extern "C" void gt5p_spin_pause(uint32_t* n)
     if (!timer) { Sleep(0); return; }
     LARGE_INTEGER due; due.QuadPart = -step_100ns;
     const uint64_t t0 = g_tl_on ? ps3_tl_us() : 0;
+#ifdef GT5P_CWAKE_BUILD
+    if (!(g_cw_on && gt5p_cwake_sleep(timer, step_100ns, t_cw_ret)))   /* 0: nothing blocked, original step */
+#endif
+    {
     SetWaitableTimer(timer, &due, 0, nullptr, nullptr, FALSE);
     WaitForSingleObject(timer, INFINITE);
+    }
     if (t0) ps3_tl_rec('Q', i, (uint32_t)(ps3_tl_us() - t0));
     if (prof) spin_prof_add(2, c0, w0);
 }
