@@ -13,6 +13,12 @@
 //               S,qpc,clock,self_cpu_100ns      (sample header; self = this sampler's own CPU)
 //               T,tid,state,wait_reason,prio,cpu_100ns,ctxsw   (each thread of the game, every sample)
 //               O,pid,tid,state,prio            (threads of other processes that are running or ready)
+//               A,tid,group,mask                (each game thread's affinity, every 20th sample)
+// OS_STATE_AFFINITY=<hex>: pin the sampler to these CPUs (keep it off the CPUs being judged).
+// OS_STATE_FENCE=<hex>: DIAGNOSTIC PERTURBATION. Every 20th sample, every game thread that is not a guest PPU thread
+//   (host ids from the engine's thread table; needs PPU_TABLE_RVA) and may run on these CPUs is moved off them
+//   (SetThreadAffinityMask, its mask without these CPUs). Rows F,tid,old,new record each move.
+#include <set>
 // The sampler runs at THREAD_PRIORITY_HIGHEST: its own CPU is in the S rows so its cost can be judged.
 #include <windows.h>
 #include <psapi.h>
@@ -48,15 +54,17 @@ constexpr size_t kPpuSize = 1264, kPpuName = 1120, kPpuPrio = 1184, kPpuTid = 12
 struct TRow { int64_t q; uint32_t tid, state, reason; int32_t prio; uint64_t cpu; uint32_t ctxsw; };
 struct ORow { int64_t q; uint32_t pid, tid, state; int32_t prio; };
 struct SRow { int64_t q; uint32_t clock; uint64_t self; };
+struct ARow { int64_t q; uint32_t tid; uint16_t group; uint64_t mask; };
 
 static HANDLE g_p;
+static std::set<uint32_t> g_guest;
 static uint64_t ft(FILETIME t) { return ((uint64_t)t.dwHighDateTime << 32) | t.dwLowDateTime; }
 
 static void names(FILE* f, uint64_t table) {
     std::vector<uint8_t> b(kPpuSize * kPpuMax);
     SIZE_T got = 0;
     if (!table || !ReadProcessMemory(g_p, (void*)table, b.data(), b.size(), &got) || got != b.size()) {
-        fprintf(f, "#names unreadable\n");
+        if (f) fprintf(f, "#names unreadable\n");
         return;
     }
     for (size_t i = 0; i < kPpuMax; i++) {
@@ -67,7 +75,8 @@ static void names(FILE* f, uint64_t table) {
         for (char* c = n; *c; c++) if (*c == ',' || *c < 32) *c = '_';
         int32_t pr; memcpy(&pr, e + kPpuPrio, 4);
         uint32_t tid; memcpy(&tid, e + kPpuTid, 4);
-        fprintf(f, "N,%u,%s,%d\n", tid, n, pr);
+        if (f) fprintf(f, "N,%u,%s,%d\n", tid, n, pr);
+        g_guest.insert(tid);
     }
 }
 
@@ -91,6 +100,18 @@ int main(int argc, char** argv) {
     names(f, table);
     timeBeginPeriod(1);
     SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST);
+    if (const char* am = getenv("OS_STATE_AFFINITY")) {
+        DWORD_PTR m = (DWORD_PTR)strtoull(am, nullptr, 16);
+        if (!SetThreadAffinityMask(GetCurrentThread(), m)) { fprintf(stderr, "bad OS_STATE_AFFINITY\n"); return 2; }
+        fprintf(f, "#sampler_affinity %llX\n", (unsigned long long)m);
+    }
+    std::vector<ARow> ar; size_t nsamp = 0;
+    const char* fe = getenv("OS_STATE_FENCE");
+    const uint64_t fence = fe ? strtoull(fe, nullptr, 16) : 0;
+    if (fence && !table) { fprintf(stderr, "OS_STATE_FENCE needs PPU_TABLE_RVA\n"); return 2; }
+    if (fence) fprintf(f, "#fence %llX\n", (unsigned long long)fence);
+    struct FRow { int64_t q; uint32_t tid; uint64_t from, to; };
+    std::vector<FRow> fr_rows;
     std::vector<uint8_t> buf(8 << 20);
     std::vector<TRow> tr; std::vector<ORow> orow; std::vector<SRow> sr;
     tr.reserve(4 << 20); sr.reserve(1 << 16);
@@ -110,6 +131,21 @@ int main(int argc, char** argv) {
             const Thr* t = (const Thr*)(p + 1);
             const uint32_t ppid = (uint32_t)(uintptr_t)p->pid;
             for (ULONG i = 0; i < p->nthreads; i++) {
+                if (ppid == pid && fence && nsamp % 20 == 0 && !g_guest.count((uint32_t)(uintptr_t)t[i].tid)) {
+                    HANDLE th = OpenThread(THREAD_QUERY_LIMITED_INFORMATION | THREAD_SET_LIMITED_INFORMATION, FALSE, (DWORD)(uintptr_t)t[i].tid);
+                    GROUP_AFFINITY ga{};
+                    if (th && GetThreadGroupAffinity(th, &ga) && (ga.Mask & fence) && (ga.Mask & ~fence)) {
+                        const uint64_t to = (uint64_t)ga.Mask & ~fence;
+                        if (SetThreadAffinityMask(th, (DWORD_PTR)to)) fr_rows.push_back({q.QuadPart, (uint32_t)(uintptr_t)t[i].tid, (uint64_t)ga.Mask, to});
+                    }
+                    if (th) CloseHandle(th);
+                }
+                if (ppid == pid && nsamp % 20 == 0) {
+                    HANDLE th = OpenThread(THREAD_QUERY_LIMITED_INFORMATION, FALSE, (DWORD)(uintptr_t)t[i].tid);
+                    GROUP_AFFINITY ga{};
+                    if (th && GetThreadGroupAffinity(th, &ga)) ar.push_back({q.QuadPart, (uint32_t)(uintptr_t)t[i].tid, ga.Group, (uint64_t)ga.Mask});
+                    if (th) CloseHandle(th);
+                }
                 if (ppid == pid)
                     tr.push_back({q.QuadPart, (uint32_t)(uintptr_t)t[i].tid, t[i].state, t[i].reason, t[i].prio,
                                   (uint64_t)t[i].kernel.QuadPart + (uint64_t)t[i].user.QuadPart, t[i].ctxsw});
@@ -119,16 +155,22 @@ int main(int argc, char** argv) {
             if (!p->next) break;
             off += p->next;
         }
+        nsamp++;
+        if (fence && nsamp % 20 == 0) names(nullptr, table);   // new guest threads
         Sleep(period);
     }
     names(f, table);
-    size_t ti = 0, oi = 0;
+    size_t ti = 0, oi = 0, ai = 0, fi = 0;
     for (const SRow& s : sr) {
         fprintf(f, "S,%lld,%u,%llu\n", s.q, s.clock, s.self);
         for (; ti < tr.size() && tr[ti].q == s.q; ti++)
             fprintf(f, "T,%u,%u,%u,%d,%llu,%u\n", tr[ti].tid, tr[ti].state, tr[ti].reason, tr[ti].prio, tr[ti].cpu, tr[ti].ctxsw);
         for (; oi < orow.size() && orow[oi].q == s.q; oi++)
             fprintf(f, "O,%u,%u,%u,%d\n", orow[oi].pid, orow[oi].tid, orow[oi].state, orow[oi].prio);
+        for (; ai < ar.size() && ar[ai].q == s.q; ai++)
+            fprintf(f, "A,%u,%u,%llX\n", ar[ai].tid, ar[ai].group, (unsigned long long)ar[ai].mask);
+        for (; fi < fr_rows.size() && fr_rows[fi].q == s.q; fi++)
+            fprintf(f, "F,%u,%llX,%llX\n", fr_rows[fi].tid, (unsigned long long)fr_rows[fi].from, (unsigned long long)fr_rows[fi].to);
     }
     fclose(f);
     fprintf(stderr, "[os_state] %zu samples, %zu thread rows\n", sr.size(), tr.size());

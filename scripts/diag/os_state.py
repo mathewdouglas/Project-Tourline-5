@@ -35,6 +35,7 @@ def main():
     ap.add_argument('--top', type=int, default=30)
     a = ap.parse_args()
     names, freq, period = host_names(a.err), 1e7, None
+    masks = {}
     samples = []  # (qpc, clock, self, {tid: (state, reason, prio, cpu, ctxsw)})
     for line in open(a.csv):
         if line.startswith('#os_state'):
@@ -46,6 +47,9 @@ def main():
         elif line.startswith('S,'):
             _, q, c, s = line.split(',')
             samples.append((int(q), int(c), int(s), {}))
+        elif line.startswith('A,') and samples:
+            _, tid, g, m = line.strip().split(',')
+            masks.setdefault(int(tid), collections.Counter())[m] += 1
         elif line.startswith('T,') and samples:
             _, tid, st, rs, pr, cpu, cs = line.split(',')
             samples[-1][3][int(tid)] = (int(st), int(rs), int(pr), int(cpu), int(cs))
@@ -77,7 +81,8 @@ def main():
     for cpu, tid, name, pr, n, st, rs, cs in rows[:a.top]:
         rdy = st['ready'] + st['standby'] + st['dready']
         print(f'{name[:28]:28} {tid:>6} {pr:>3} {cpu / sim:9.3f} {100 * st["running"] / n:5.1f} {100 * rdy / n:5.1f} '
-              f'{100 * st["wait"] / n:5.1f}  {cs / wall:9.0f}  ' + ', '.join(f'{k} {100 * v / n:.0f}%' for k, v in rs.most_common(2)))
+              f'{100 * st["wait"] / n:5.1f}  {cs / wall:9.0f}  ' + ', '.join(f'{k} {100 * v / n:.0f}%' for k, v in rs.most_common(2))
+              + '  mask ' + '/'.join(m for m, _ in masks.get(tid, collections.Counter()).most_common(2)))
 
 
 if __name__ == '__main__':

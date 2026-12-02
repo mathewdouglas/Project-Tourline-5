@@ -181,6 +181,13 @@ unsupported submesh record resumes inside its entry at `0x11F40` and a changed l
 (`native_w6_irq.py`), but a lifted take inside one operation (`22040`) has no boundary. Offline only; general IRQ, other read-once classes and concurrency stay open. Test: `scripts/test/native_w6.py <fixtures> --planted`. See Milestone 4 in
 [docs/v035-scene-producer-contract.md](docs/v035-scene-producer-contract.md).
 
+**What limits the saved Monza replay (m128, 2026-12-02).** On a clean source-fit PGO candidate (`D:\pt5-pgo128`,
+`GT5P_PGO_STAGE`) the replay clock is unstable run to run (0.73-0.90) at constant FPS: simulation steps are lost, not frames.
+The simulation thread `9qstY` is runnable-without-CPU 28-36% of sampled time (outside sampler `scripts/diag/os_state.exe`,
+coarse, not an event trace); taking CPUs 2-5 from the other threads made it worse. An elevated WPR trace is still owed
+(`scripts/diag/etw_capture.ps1`, needs the user's administrator shell). Do not read replay differences under 0.15 clock
+as effects. See [docs/diagnosis-m128.md](docs/diagnosis-m128.md).
+
 **`PS3_HOST_AVOID_PPU` repaired, W6 re-entry still parked (2026-12-02).** Opt-in (`=1`; unset, empty or `0` off): the present thread and all SPURS pool lanes stay off the guest PPU threads' CPUs; `cellSpurs.c` composes every lane affinity change with `g_spurs_lane_allowed_mask`
 (published by `gt5p_present.cpp` before lanes start). Test `host_avoid_ppu.py`; live masks `scripts/diag/lane_affinity.py watch|read`. The present-replay, sound-chain, kernel and renderer threads are not covered. W6 re-entry retried with it on the saved replay (`docs/replay-benchmark.md`):
 clock lower in both pairs, CPU per simulated second higher in all; do not enable. See [docs/w6-scheduling-reentry.md](docs/w6-scheduling-reentry.md).
