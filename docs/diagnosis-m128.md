@@ -98,13 +98,20 @@ Prepared for the user, `scripts/diag/etw_capture.ps1` (elevated only):
   on every `wpr` call, and cancels only that instance.
 - **Fresh run only:** refuses a pre-existing log, and accepts only a `gt5.exe` from the given path started after the
   script, reading its VM base from that run's stdout log.
-- **Triggers:** starts `-start CPU -start GPU -filemode` at a replay-clock value and stops at another, at most 10 s
-  later. QPC/clock-stamped markers align ETW time with the clock, with the marker's own latency kept.
+- **Triggers:** arms only at the replay's onset (the `RaceStart` line in the run's log, then a first clock reading at
+  most 2000 ms and a clock that never goes back). Starts `-start CPU -start GPU -filemode` `-LeadMs` (6000) before
+  `-StartMs` and fails if the start marker is already past `-StartMs`; stops at `-StopMs`, at most 10 s after
+  `-StartMs`. QPC/clock-stamped markers align ETW time with the clock, with the marker's own latency kept.
 - **Hard limits:** cancels on an unreadable, reset or stalled clock, more than 25 s of wall time, temp files over 4 GB,
   or under 15 GB free.
-- **Tests:** `scripts/test/etw_capture_selftest.ps1`, 12 checks without elevation (stand-in `wpr`, file-played clock):
-  refusal, success, stall, reset, unreadable, wall limit, failing marker, start never reached. Elevated integration is
-  **not** tested.
+- **Tests:** `scripts/test/etw_capture_selftest.ps1`, 16 checks without elevation (stand-in `wpr`, file-played clock):
+  refusal, success, stall, reset, unreadable, wall limit, failing marker, start never reached, stale pre-onset value,
+  clock going back before the start, arm line, start later than `-StartMs`.
+- **First elevated attempt (`m128-etw1`, 2026-12-02), failed safely:** the clock word read 104962 about 8 s into boot,
+  long before the replay, so the first version started WPR during boot (`wpr -start` took 3.9 s); the word then read
+  0 through loading and the stall check cancelled the script's own instance after 3 s. No trace was kept
+  (`D:\pt5-diag128\etw1\capture.json` records it). The replay run itself did not complete (the game window was closed
+  during race loading). The onset arming, lead and late-start check above were added for this.
 
 The non-elevated substitute, `scripts/diag/os_state.exe`, reads every game thread's kernel state, wait reason, CPU
 time and context switches through `NtQuerySystemInformation`. It costs 14.2 ms per call on this machine (whole system),
@@ -178,21 +185,23 @@ In an **elevated** PowerShell, first:
 ```powershell
 cd C:\Users\GGPC\.t3\worktrees\GT5-work\v0.3.4
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts\diag\etw_capture.ps1 `
-  -Exe D:\pt5-pgo128\build_pgo_use\gt5.exe -Log C:\Users\GGPC\.t3\worktrees\GT5-work\v0.3.4\scratch\pv\m128-etw1.out `
-  -Out D:\pt5-diag128\etw1 -StartMs 12000 -StopMs 15000
+  -Exe D:\pt5-pgo128\build_pgo_use\gt5.exe -Log C:\Users\GGPC\.t3\worktrees\GT5-work\v0.3.4\scratch\pv\m128-etw2.out `
+  -Out D:\pt5-diag128\etw2 -StartMs 12000 -StopMs 15000
 ```
 
 Then, in a normal (not elevated) PowerShell, the same route as the controls:
 
 ```powershell
 cd C:\Users\GGPC\.t3\worktrees\GT5-work\v0.3.4
-scripts\test\gt5boot.ps1 -Route replay -ReplayFixture D:\pt5-replay-session\monza-v104.json -Tag m128-etw1 `
+scripts\test\gt5boot.ps1 -Route replay -ReplayFixture D:\pt5-replay-session\monza-v104.json -Tag m128-etw2 `
   -Exe D:\pt5-pgo128\build_pgo_use\gt5.exe -FrameTest -Cpu -SampleDelay 2 -Settle 30 `
   RSX_DRAWPROF=0 RSX_REPLAYPROF=0 GT5P_PRESENT_PROF=0
 ```
 
-Replay seconds 12-15 are the heaviest 5 s segment (fewest frames per replay second in every run). The trace lands in
-`D:\pt5-diag128\etw1\trace.etl` with `capture.json`. Compare the traced run's clock and CPU per replay second with the
+Leave the game window alone until the route closes it (about 2 minutes); the capture script prints its result
+first. Replay seconds 12-15 are the heaviest 5 s segment (fewest frames per replay second in every run). Recording
+starts near replay second 6, so the 2-32 s measurement window is traced in part. The trace lands in
+`D:\pt5-diag128\etw2\trace.etl` with `capture.json`. Compare the traced run's clock and CPU per replay second with the
 controls before reading absolute numbers. The ETW reader for this trace (context switches by CPU 2-5 while `9qstY`
 is ready; sampled stacks of W6 lane 0, W4 lanes and `present` mapped through the candidate's map and `.pdata`) is
 written against the real trace, not before it.

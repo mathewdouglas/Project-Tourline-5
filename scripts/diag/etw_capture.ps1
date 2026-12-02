@@ -11,9 +11,14 @@
     2. refuses if -Log already exists (a stale log could carry an old VM base); waits for a gt5.exe started from
        -Exe after this script began, and reads "VM initialised (base=...)" from -Log, the runner's STDOUT file
        (scratch\pv\<tag>.out), only once it has been written after that process started.
-    3. polls the big-endian clock word (01.04: 0x421850BC, guest milliseconds) every 5 ms;
-    4. at clock >= StartMs: wpr -start CPU -start GPU -filemode -recordtempto <Out>\tmp -instancename <unique>;
-       marker "gt5-start" with QPC and clock read before and after the marker command (its own latency kept);
+    3. arms only at the replay's onset, as gt5boot.ps1 does: waits for -ArmPattern (default the RaceStart milestone)
+       in -Log, then needs a first clock reading <= ArmMaxMs (2000; the log is flushed once a second) and a non-decreasing clock from there. Before
+       onset the word holds unrelated values (2026-12-02: 104962 at boot, which started the first trace in boot);
+       a missed onset or a clock that goes back before the start refuses with nothing started;
+    4. polls the big-endian clock word (01.04: 0x421850BC, guest milliseconds) every 5 ms;
+       at clock >= StartMs - LeadMs: wpr -start CPU -start GPU -filemode -recordtempto <Out>\tmp -instancename <unique>
+       (wpr -start took 3.9 s there), then marker "gt5-start" with QPC and clock read before and after the marker
+       command (its own latency kept). If that marker's clock is already past StartMs the window is incomplete: fail;
     5. at clock >= StopMs: marker "gt5-stop", then wpr -stop <Out>\trace.etl -instancename <unique>;
     6. while recording, cancels ITS OWN instance on: unreadable, reset or out-of-range clock; clock stalled 3 s;
        game exit; more than MaxRecordSeconds wall; temp files over MaxBytes; free space on <Out>'s drive under
@@ -32,6 +37,9 @@ param(
     [Parameter(Mandatory)] [string]$Out,
     [uint32]$StartMs = 12000,
     [uint32]$StopMs = 15000,
+    [uint32]$LeadMs = 6000,
+    [string]$ArmPattern = '^\[milestone\] RaceStart at',
+    [uint32]$ArmMaxMs = 2000,
     [string]$ClockEa = '421850BC',
     [int]$WaitSeconds = 300,
     [int]$MaxRecordSeconds = 25,
@@ -67,6 +75,7 @@ if (-not $test) {
     $Exe = (Resolve-Path -LiteralPath $Exe).Path
 }
 if ($StopMs -le $StartMs -or $StopMs - $StartMs -gt 10000) { throw 'StopMs must be after StartMs and at most 10 s later.' }
+if ($LeadMs -ge $StartMs) { throw 'LeadMs must be below StartMs.' }
 New-Item -ItemType Directory -Force -Path $Out | Out-Null
 $etl = Join-Path $Out 'trace.etl'; $tmp = Join-Path $Out 'tmp'
 if (Test-Path -LiteralPath $etl) { throw "$etl already exists" }
@@ -117,6 +126,16 @@ if (-not $test) {
     }
     $clock = [EtwClock]::new($proc.Id, $base + [Convert]::ToInt64($ClockEa, 16))
 }
+# Onset: the arm line must appear in -Log (written after the process started); in test mode only when -Log is given.
+if ($Log -and $ArmPattern) {
+    if (-not $test) { Write-Host "Waiting for '$ArmPattern' in the log (replay onset)." }
+    while ($true) {
+        if ($proc.HasExited -or (Get-Date) -gt $deadline) { throw "Game exited or '$ArmPattern' not in the log in time. Nothing was started." }
+        if ((Test-Path -LiteralPath $Log) -and (Get-Item -LiteralPath $Log).LastWriteTime -ge $proc.StartTime -and
+            (Select-String -LiteralPath $Log -Pattern $ArmPattern -Quiet)) { break }
+        Start-Sleep -Milliseconds 50
+    }
+}
 function Read-Clock {
     if ($test) {   # the test writer replaces the file whole; a read can meet the swap, so retry briefly
         for ($i = 0; $i -lt 5; $i++) {
@@ -131,7 +150,7 @@ function Read-Clock {
 $rec = [ordered]@{ exe = $Exe; pid = $proc.Id; process_start = $proc.StartTime.ToString('o'); instance = $instance
     vm_base = ('{0:X}' -f $base); clock_ea = $ClockEa; qpc_freq = $freq; start_ms = $StartMs; stop_ms = $StopMs
     profiles = $Profiles; limits = [ordered]@{ max_record_s = $MaxRecordSeconds; max_bytes = $MaxBytes; min_free_gb = $MinFreeGB }
-    markers = @(); result = 'not started' }
+    lead_ms = $LeadMs; arm_pattern = $ArmPattern; arm_max_ms = $ArmMaxMs; markers = @(); result = 'not started' }
 if (-not $test) {
     $rec.exe_sha256 = (Get-FileHash -LiteralPath $Exe -Algorithm SHA256).Hash
     $map = [IO.Path]::ChangeExtension($Exe, '.map')
@@ -141,6 +160,11 @@ if (-not $test) {
 # Wait for the clock to reach At. While recording ($Rec), any doubtful clock, stall, exit, wall/size/space limit fails.
 function Wait-Clock([uint32]$At, [bool]$Recording, [datetime]$RecStart) {
     $last = -1; $since = Get-Date
+    if (-not $Recording) {   # onset: the first reading must be the replay's start, not a stale word
+        $v = Read-Clock; $rec.arm_clock = $v
+        if ($v -lt 0 -or $v -gt $ArmMaxMs) { throw "Replay onset missed or clock not yet the replay's (first reading $v > $ArmMaxMs ms). Nothing was started." }
+        $last = $v
+    }
     while ($true) {
         if ($proc.HasExited) { throw 'Game exited.' }
         $now = Get-Date
@@ -155,7 +179,10 @@ function Wait-Clock([uint32]$At, [bool]$Recording, [datetime]$RecStart) {
                 if ($bytes -gt $MaxBytes) { throw "Temp trace files reached $bytes bytes." }
                 if ((Get-FreeGB) -lt $MinFreeGB) { throw "Free space under $MinFreeGB GB." }
             }
-        } elseif ($now -gt $deadline) { throw 'Clock never reached the start before the wait limit.' }
+        } else {
+            if ($now -gt $deadline) { throw 'Clock never reached the start before the wait limit.' }
+            if ($v -lt 0 -or $v -gt 900000 -or $v -lt $last) { throw "Clock unreadable or went back ($last -> $v) before the start. Nothing was started." }
+        }
         if ($v -ge $At -and $v -lt 900000) { return }
         if ($v -ne $last) { $last = $v; $since = $now }
         Start-Sleep -Milliseconds 5
@@ -173,7 +200,7 @@ function Mark([string]$Name) {
 $started = $false
 try {
     if (-not $test) { Write-Host "Attached to PID $($proc.Id); waiting for guest clock $StartMs ms. Trace instance: $instance" }
-    Wait-Clock $StartMs $false (Get-Date)
+    Wait-Clock ($StartMs - $LeadMs) $false (Get-Date)
     $wargs = @(); foreach ($p in $Profiles) { $wargs += @('-start', $p) }
     $rec.wpr_start_qpc_before = [EtwClock]::Qpc(); $rec.wpr_start_clock_before = Read-Clock
     $r = Invoke-Wpr ($wargs + @('-filemode', '-recordtempto', $tmp))
@@ -182,6 +209,7 @@ try {
     $recStart = Get-Date
     $rec.wpr_start_qpc_after = [EtwClock]::Qpc(); $rec.wpr_start_clock_after = Read-Clock
     $rec.markers += Mark 'gt5-start'
+    if ($rec.markers[0].clock_before -gt $StartMs) { throw "Recording began at clock $($rec.markers[0].clock_before) ms, after StartMs ${StartMs}: raise -LeadMs." }
     Wait-Clock $StopMs $true $recStart
     $rec.markers += Mark 'gt5-stop'
     $r = Invoke-Wpr @('-stop', $etl, 'gt5 bounded trace')
