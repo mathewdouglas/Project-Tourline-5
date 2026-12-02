@@ -50,7 +50,25 @@ static void spin_prof_add(int phase, unsigned long long c0, unsigned long long w
     t_sp = SpinProf{}; t_sp.last_ms = now; t_sp.thr_cyc0 = c1;
 }
 
+#ifdef GT5P_JOBWAIT_HOOK
+/* Private diagnostic builds only (scripts/diag/jobwait_build.py): the job-list wait recorder, src/gt5p_jobwait.cpp. */
+#include <intrin.h>
+extern "C" volatile int g_jw_armed;
+extern "C" int gt5p_jobwait_pre(void* ret, uint32_t i);
+extern "C" void gt5p_jobwait_post(int k, uint32_t i);
+static void spin_pause_body(uint32_t* n);
+extern "C" __declspec(noinline) void gt5p_spin_pause(uint32_t* n)
+{
+    if (!g_jw_armed) { spin_pause_body(n); return; }
+    const uint32_t i = *n;
+    const int k = gt5p_jobwait_pre(_ReturnAddress(), i);
+    spin_pause_body(n);
+    gt5p_jobwait_post(k, i);
+}
+static void spin_pause_body(uint32_t* n)
+#else
 extern "C" void gt5p_spin_pause(uint32_t* n)
+#endif
 {
     static int yield = -1;
     static LONGLONG step_100ns;
