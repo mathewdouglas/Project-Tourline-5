@@ -1,5 +1,11 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-03, live completion-wake check (m136-m138):** after two excluded OFF-only measurement-setup failures,
+the final live Monza OFF baseline validated. ON completed without game errors but never bound/signalled;
+the set stopped before later arms. No valid live optimization comparison or live gain. The hook only runs
+in the timer tier, so a different live caller versus faster waits is unproven. No guard widening/default
+change. See `docs/cwake-prototype.md`, live check, for all deviations, raw readings and scope limits.
+
 **2026-12-03, m135 root replay screen:** the user asked root to run while the implementation provider was
 unavailable. Unchanged private completion-wake exe `72A5A465...`, source `124ce45` harness, OFF/ON/ON/OFF,
 all four valid. Meets the predeclared promising-screen rules for clock/wall and CPU per replay second;

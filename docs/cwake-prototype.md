@@ -448,3 +448,77 @@ per-arm logs/clock/frame/CPU/replay outputs and `m135-chart.html`. About 9 MiB b
 compact evidence, with no screenshots, engine builds or raw trace captures created. All owned pad files were
 removed by the runner; review exe/map hashes are unchanged. Protected baselines/profiles, fixtures and player
 storage were not edited by the coordinator. No new performance campaign follows automatically.
+
+### Live race check: m136/m137 setup failures, m138 scope not engaged (2026-12-03)
+
+The user requested a live race check. The unchanged private review engine (`72A5A465...`, map `C671059B...`)
+was run through the established automated Monza route (Tab 1, Track 2, Car 37, throttle held). Pinned saves
+were restored into the marked disposable replay-test root before each boot; player storage and seed were not
+overwritten. Opponents, mutable databases and the shared shader cache were not frozen. This is an automated
+starting-field test, not a manually driven lap or the saved replay's exact car/camera/workload.
+
+**Outcome: the live ON run completed cleanly, but the configured wake never bound.** No event-wait step or
+signal occurred. The set stopped at that first invalid ON arm; the remaining ON/OFF arms were not run. There
+is no valid live optimization A/B and no live performance gain or regression established.
+
+Measurement preparation and deviations are retained explicitly:
+
+- Added `ext_clock rec-quiet`: the existing read-only external clock/CPU sampler without `timeBeginPeriod`.
+  It checks memory/CPU reads and can stop on an explicit guest-clock target. The game engine was not rebuilt.
+  Source/test commits `e248adc`, `5dcb888`, `d37fe07`; 13 alignment/native sampler tests pass, including a real
+  target process and stopping while it remains alive. One PowerShell wrapper smoke also passed.
+- Primary window guest 2-32 s; segments 2-12, 12-22, 22-32. CPU/QPC/UTC and presented frames use the same
+  interpolated endpoints. No extrapolation, post-arm clock reset, nonmonotonic counter or sampling gap over
+  250 ms is accepted. Original `gt5boot` wall-window summaries remain auxiliary and are not substituted.
+- **m136-f0 OFF, invalid:** the sampler attempted its last read during game shutdown and exited 3
+  (`ReadProcessMemory`, error 299). No ON launched. It remains excluded even though earlier rows exist.
+- **m137-f0 OFF, invalid under its onset rule:** the corrected sampler exited 0, but the parser required its
+  first raw clock to be at most 2,000 ms. The live word held 4,600 before resetting to zero 0.365 s later.
+  No ON launched. This attempt also remains excluded; it was not retrospectively repaired for a gain claim.
+- Before any new ON data, the final m138 protocol was recorded: preserve the raw prefix, arm analysis at the
+  first observed zero after RaceStart, then require monotonic progression and complete 2-32 s coverage.
+  Stop capture at guest 34 s while the game is alive. The earlier m136 trace likewise began at 4,583 then
+  reset to zero after 0.496 s. These are observed pre-reset values, not proof of their source.
+- The original one-set plan consequently had two failed OFF-only setup attempts before the final fresh set.
+  Each stop, correction, fresh tag and rule was recorded in `m128-predeclared.txt` before the next launch.
+  Earlier failed attempts were not counted as controls or used to relax performance thresholds.
+
+The final m138 live reading was fixed before launch: ON clock at least paired OFF minus 0.015 in both pairs;
+CPU per simulated second saving at least 2% in both and mean saving greater than fresh OFF/OFF drift;
+no positive classification if FPS fell over 2% in both pairs. All adverse pacing would be reported. These
+rules cannot be applied because ON scope validity failed.
+
+**m138-f0 OFF:** all gates, route, recorder and aligned measurements valid.
+**m138-n1 ON:** race and recorder completed; PRE/POST gates passed; no game anomaly/profiler/lock-line warning.
+The final counters were state 0, unbound, zero event/timer/done outcomes, zero signals, `fallback site=2,
+caller=144` (other fallback categories zero). The caller counter is cumulative and may include boot/menu;
+it is not a measurement-window or simulation-thread attribution. The validator rejected missing binding,
+and n2/f3 never launched. Fresh set source `d37fe07`, hashes in `m138-provenance.json`.
+
+For completeness, the following are **descriptive race measurements with an inactive ON feature**, not a
+performance comparison of two implementations:
+
+| Run | Wake scope | Clock/wall 2-32 s | CPU s/sim s | FPS | p99 ms | Late % |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| m138-f0 | OFF | 0.997331 | 6.092475 | 55.318 | 29.386 | 18.461 |
+| m138-n1 | ON requested, never bound | 0.995271 | 6.038876 | 54.782 | 30.306 | 20.606 |
+
+Clock/wall by segment (2-12 / 12-22 / 22-32 s): OFF 0.994782 / 0.998152 / 0.999070; inactive ON
+0.994636 / 0.993318 / 0.997869. These do not validate a wake benefit. Native sampler CPU was 0.0625 s and
+0.140625 s for the full captures; maximum sample gaps in the primary windows were 67.09 / 67.82 ms.
+
+**Exact source boundary:** `gt5p_spin.cpp` calls this wake only in the timer tier (`i >= 64`); pause/yield tiers
+do not call it. `gt5p_cwake.cpp` checks the host spin-call site and saved guest caller before checking thread
+name/workload. Therefore this does **not** establish that live `9qstY` uses a different caller: its waits may
+finish before the timer tier, use another loop/caller, or not encounter this wait. No per-thread all-tier
+identity/phase trace was taken. Do not widen the caller guard from these aggregate counters.
+
+Next bounded question, before any live adaptation: identify the actual live simulation wait and whether it
+reaches the sleep tier. No further game campaign or source change to the wake was performed. The replay
+finding remains replay-specific; the feature stays private/default off.
+
+Retained: m136/m137 raw failed attempts, m138 provenance/gates/clock/frame/CPU/logs and read-only
+`m138-reading.json`; nonblank Monza HUD snapshots taken after the primary window. Invalid attempts and the
+inactive ON row are labelled in the result record. Native helper executable/build recipe retained for
+reproduction; its disposable object removed. No game or sampler remains running. Protected engines/maps/
+profiles, seeds and the rejected folder were not edited.

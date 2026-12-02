@@ -1,5 +1,11 @@
 # AGENTS.md
 
+Latest live check (2026-12-03, m138): the private replay-targeted completion wake did not bind or signal in
+the live Monza ON run. Race/recorder/gates were clean, but the set stopped on scope validity; no live gain.
+Hook is timer-tier-only, so different caller versus wait finishing earlier remains unknown. Preserve
+`scratch/pv/m136-*`, `m137-*`, `m138-*`; read the live-check section in `docs/cwake-prototype.md`. Do not widen
+guards or enable defaults from the replay-only result.
+
 Latest performance checkpoint (2026-12-03, m135): root ran the user's requested bounded replay test with the
 repaired `124ce45` harness. Four valid private completion-wake OFF/ON/ON/OFF arms meet the promising-screen
 clock/CPU rules; presented FPS and pacing are mixed. No production/default change or confirmation campaign.
