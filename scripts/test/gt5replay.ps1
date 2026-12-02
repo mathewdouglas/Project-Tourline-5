@@ -131,3 +131,87 @@ function Wait-GT5ReplayClock($Proc, $Clock, [uint32]$At, [int]$Timeout = 120) {
     }
     throw "Replay clock did not reach $At ms."
 }
+
+# ---- Replay-route navigation over the existing PAD_FILE path (cellPad.c, no engine change) ----
+# Masks in PAD_FILE's encoding: digital1 in the low byte, digital2 in the high byte.
+$GT5PadMask = @{ UP = 0x0010; RIGHT = 0x0020; DOWN = 0x0040; LEFT = 0x0080; CROSS = 0x4000 }
+
+# The known-good GT Life and Replay Theater schedule of the old PAD_HOLD route, unchanged: anchor milestone, offset
+# after it (ms) and button. Only the delivery changes: each step is one acknowledged PAD_FILE command.
+function Get-GT5ReplayNav([int]$Row = 0) {
+    $n = @()
+    for ($i = 0; $i -lt 5; $i++) { $n += [pscustomobject]@{ Anchor = 'GTLife'; At = 7000 + 1000 * $i; Button = 'DOWN' } }
+    $n += [pscustomobject]@{ Anchor = 'GTLife'; At = 12000; Button = 'LEFT' }
+    $n += [pscustomobject]@{ Anchor = 'GTLife'; At = 13500; Button = 'CROSS' }
+    for ($i = 0; $i -lt 4; $i++) { $n += [pscustomobject]@{ Anchor = 'ReplayTheater'; At = 5000 + 1000 * $i; Button = 'UP' } }
+    $n += [pscustomobject]@{ Anchor = 'ReplayTheater'; At = 9000; Button = 'RIGHT' }
+    for ($i = 0; $i -lt $Row; $i++) { $n += [pscustomobject]@{ Anchor = 'ReplayTheater'; At = 10500 + 1000 * $i; Button = 'DOWN' } }
+    $n += [pscustomobject]@{ Anchor = 'ReplayTheater'; At = 11000 + 1000 * $Row; Button = 'CROSS' }
+    return $n
+}
+
+# One acknowledged command. Refuses to overwrite a command not yet consumed; writes once; returns when the log shows
+# exactly one NEW admission of this mask (counted past every earlier admission) and the file is empty again.
+# That is ADMISSION by the runtime's pad poll (it then holds the mask for $Reports positive reports), not proof that
+# the guest UI acted on it. Timeout or process exit throws; nothing is ever repeated.
+function Send-GT5PadCommand($Proc, $Tail, [string]$Path, [string]$Button, [int]$Reports = 4, [int]$TimeoutMs = 5000) {
+    if (-not $GT5PadMask.ContainsKey($Button)) { throw "Unknown route button: $Button" }
+    $want = '[cellPad] PAD_FILE press 0x{0:X4}' -f $GT5PadMask[$Button]
+    if ((Test-Path -LiteralPath $Path) -and (Get-Item -LiteralPath $Path).Length -gt 0) {
+        throw "Route command file still holds an unconsumed command; refusing to overwrite it with $Button."
+    }
+    Read-LogTail $Tail | Out-Null
+    $rx = '\[cellPad\] PAD_FILE press 0x[0-9A-F]{4}'
+    $before = [regex]::Matches($Tail.Text, $rx).Count
+    $Proc.Refresh(); if ($Proc.HasExited) { throw "Engine exited before route command $Button." }
+    Set-Content -LiteralPath $Path -Value ('0x{0:X4} {1}' -f $GT5PadMask[$Button], $Reports) -Encoding ascii
+    $sw = [Diagnostics.Stopwatch]::StartNew()
+    while ($sw.ElapsedMilliseconds -lt $TimeoutMs) {
+        Start-Sleep -Milliseconds 20
+        Read-LogTail $Tail | Out-Null
+        $all = [regex]::Matches($Tail.Text, $rx)
+        if ($all.Count -gt $before) {
+            if ($all.Count -gt $before + 1) { throw "More than one PAD_FILE admission after route command $Button." }
+            if ($all[$before].Value -ne $want) { throw "Route command ${Button}: the runtime admitted '$($all[$before].Value)'." }
+            if (-not (Test-Path -LiteralPath $Path) -or (Get-Item -LiteralPath $Path).Length -eq 0) { return $sw.ElapsedMilliseconds }
+        }
+        $Proc.Refresh(); if ($Proc.HasExited) { throw "Engine exited while route command $Button was pending." }
+    }
+    throw "Route command $Button was not admitted within $TimeoutMs ms; it is not repeated."
+}
+
+# Wait for a milestone line, polling every 50 ms; returns a stopwatch-relative ms time of the observation, or throws.
+function Wait-GT5RouteMilestone($Proc, $Tail, [string]$Name, $Clock, [int]$TimeoutMs) {
+    $t0 = $Clock.ElapsedMilliseconds
+    while ($Clock.ElapsedMilliseconds - $t0 -lt $TimeoutMs) {
+        Read-LogTail $Tail | Out-Null
+        if ($Tail.Text -match "\[milestone\] $Name at") { return $Clock.ElapsedMilliseconds }
+        $Proc.Refresh(); if ($Proc.HasExited) { throw "Engine exited before $Name." }
+        Start-Sleep -Milliseconds 50
+    }
+    throw "$Name was not reached; route stopped."
+}
+
+# GT Life -> Replay Theater -> details, one acknowledged command at a time, on the old schedule (anchored to the host's
+# observation of each milestone) with at least $GapMs between admissions. Fails closed: a command issued after the
+# next screen already appeared, a missing screen, a timeout or process exit throws. Returns the admission records.
+function Invoke-GT5ReplayNav($Proc, $Tail, [string]$Path, [int]$Row, [int]$GapMs = 300, [int]$TimeoutSec = 240) {
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    $anchors = @{}; $last = -1000000; $log = @()
+    $anchors.GTLife = Wait-GT5RouteMilestone $Proc $Tail 'GTLife' $clock ($TimeoutSec * 1000)
+    foreach ($s in (Get-GT5ReplayNav $Row)) {
+        if (-not $anchors.ContainsKey($s.Anchor)) {
+            $anchors[$s.Anchor] = Wait-GT5RouteMilestone $Proc $Tail $s.Anchor $clock 20000
+        }
+        $due = [Math]::Max($anchors[$s.Anchor] + $s.At, $last + $GapMs)
+        while ($clock.ElapsedMilliseconds -lt $due) { Start-Sleep -Milliseconds 10 }
+        $next = if ($s.Anchor -eq 'GTLife') { 'ReplayTheater' } else { 'ReplayDetails' }
+        Read-LogTail $Tail | Out-Null
+        if ($Tail.Text -match "\[milestone\] $next at") { throw "$next appeared before route step $($s.Anchor)+$($s.At) $($s.Button)." }
+        $issued = $clock.ElapsedMilliseconds
+        $lat = Send-GT5PadCommand $Proc $Tail $Path $s.Button
+        $last = $clock.ElapsedMilliseconds
+        $log += [pscustomobject]@{ Anchor = $s.Anchor; At = $s.At; Button = $s.Button; IssuedMs = $issued - $anchors[$s.Anchor]; AdmitMs = $lat }
+    }
+    return $log
+}

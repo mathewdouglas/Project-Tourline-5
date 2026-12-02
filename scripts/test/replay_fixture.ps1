@@ -52,9 +52,79 @@ try {
         $checks++
     }
     $route = Get-GT5ReplayRoute 0
-    if ($route -match ':SELECT|@RaceStart|:START' -or $route -notmatch '!ReplayDetails:CROSS') { throw 'Route must stop at details, before verified Play/camera.' }
+    if ($route -match ':SELECT|@RaceStart|:START|@GTLife|@ReplayTheater' -or $route -notmatch '!GTLife:CROSS') {
+        throw 'PAD_HOLD must only boot and enter GT Life; later navigation is PAD_FILE only (no overlap).'
+    }
     if (($route -split ',').Count -gt 256) { throw 'Route exceeds the engine input table.' }
     $checks++
+    $nav = Get-GT5ReplayNav 2
+    $shape = ($nav | ForEach-Object { "$($_.Anchor)+$($_.At):$($_.Button)" }) -join ','
+    $expect = 'GTLife+7000:DOWN,GTLife+8000:DOWN,GTLife+9000:DOWN,GTLife+10000:DOWN,GTLife+11000:DOWN,GTLife+12000:LEFT,GTLife+13500:CROSS,' +
+              'ReplayTheater+5000:UP,ReplayTheater+6000:UP,ReplayTheater+7000:UP,ReplayTheater+8000:UP,ReplayTheater+9000:RIGHT,' +
+              'ReplayTheater+10500:DOWN,ReplayTheater+11500:DOWN,ReplayTheater+13000:CROSS'
+    if ($shape -ne $expect) { throw "Navigation schedule changed: $shape" }; $checks++
+
+    # PAD_FILE sender against a fake engine: a thread that, like cellPad.c, reads the file, logs an admission and
+    # empties it (mode 'admit'), empties it without a log line ('silent'), or logs another mask ('wrong').
+    $padPath = Join-Path $temp 'nav.replay-pad-00000000000000000000000000000000.txt'
+    $logPath = Join-Path $temp 'nav.out'
+    function New-FakeProc([int]$ExitAfterMs = -1) {
+        $o = [pscustomobject]@{ HasExited = ($ExitAfterMs -eq 0); Sw = [Diagnostics.Stopwatch]::StartNew(); After = $ExitAfterMs }
+        $o | Add-Member ScriptMethod Refresh { if ($this.After -gt 0 -and $this.Sw.ElapsedMilliseconds -ge $this.After) { $this.HasExited = $true } }
+        return $o
+    }
+    function Start-FakeEngine([string]$Mode, [int]$Ms = 3000) {
+        $ps = [powershell]::Create()
+        $ps.AddScript({ param($pad, $log, $mode, $ms)
+            $sw = [Diagnostics.Stopwatch]::StartNew()
+            while ($sw.ElapsedMilliseconds -lt $ms) {
+                Start-Sleep -Milliseconds 15
+                try { $t = [IO.File]::ReadAllText($pad) } catch { continue }
+                if ($t -match '^(0x[0-9A-Fa-f]+)') {
+                    $m = [Convert]::ToInt32($Matches[1].Substring(2), 16)
+                    if ($mode -eq 'wrong') { $m = $m -bxor 0x0100 }
+                    if ($mode -ne 'silent') { [IO.File]::AppendAllText($log, ('[cellPad] PAD_FILE press 0x{0:X4}' -f $m) + "`n") }
+                    [IO.File]::WriteAllText($pad, '')
+                }
+            } }).AddArgument($padPath).AddArgument($logPath).AddArgument($Mode).AddArgument($Ms) | Out-Null
+        return @{ Ps = $ps; H = $ps.BeginInvoke() }
+    }
+    function Stop-FakeEngine($e) { $e.Ps.EndInvoke($e.H) | Out-Null; $e.Ps.Dispose() }
+    function Reset-Nav([string]$LogText = '') { [IO.File]::WriteAllText($padPath, ''); [IO.File]::WriteAllText($logPath, $LogText) }
+    function Assert-Throws([scriptblock]$b, [string]$like, [string]$what) {
+        $msg = $null; try { & $b } catch { $msg = $_.Exception.Message }
+        if (-not $msg -or $msg -notlike $like) { throw "${what}: expected failure '$like', got '$msg'" }
+    }
+    # 1. Sequential repeated commands: each DOWN waits for its own new admission past a stale history.
+    Reset-Nav "[cellPad] PAD_FILE press 0x0040`n[cellPad] PAD_FILE press 0x0040`n"
+    $eng = Start-FakeEngine 'admit'; $tail = New-LogTail $logPath; $fp = New-FakeProc
+    foreach ($b in 'DOWN', 'DOWN', 'DOWN', 'LEFT') { Send-GT5PadCommand $fp $tail $padPath $b -TimeoutMs 2000 | Out-Null }
+    Stop-FakeEngine $eng
+    $adm = [regex]::Matches([IO.File]::ReadAllText($logPath), 'PAD_FILE press (0x[0-9A-F]{4})') | ForEach-Object { $_.Groups[1].Value }
+    if (($adm -join ',') -ne '0x0040,0x0040,0x0040,0x0040,0x0040,0x0080') { throw "Sequential admissions wrong: $($adm -join ',')" }; $checks++
+    # 2. Stale acknowledgement: earlier matching admissions and an emptied file without a new log line do not count.
+    Reset-Nav "[cellPad] PAD_FILE press 0x0040`n"
+    $eng = Start-FakeEngine 'silent' 1500; $tail = New-LogTail $logPath
+    Assert-Throws { Send-GT5PadCommand (New-FakeProc) $tail $padPath 'DOWN' -TimeoutMs 800 } '*not admitted within*' 'stale ack'
+    Stop-FakeEngine $eng; $checks++
+    # 3. Timeout: nothing consumes; the command is written once and not repeated.
+    Reset-Nav; $tail = New-LogTail $logPath
+    Assert-Throws { Send-GT5PadCommand (New-FakeProc) $tail $padPath 'UP' -TimeoutMs 400 } '*not repeated*' 'timeout'
+    if ([IO.File]::ReadAllText($padPath).Trim() -ne '0x0010 4') { throw 'Timed-out command was altered or repeated.' }; $checks++
+    # 4. No overwrite: that still-unconsumed command blocks the next one, and the file keeps it.
+    Assert-Throws { Send-GT5PadCommand (New-FakeProc) $tail $padPath 'CROSS' -TimeoutMs 400 } '*refusing to overwrite*' 'overwrite'
+    if ([IO.File]::ReadAllText($padPath).Trim() -ne '0x0010 4') { throw 'Pending command was overwritten.' }; $checks++
+    # 5. Process exit: before writing (nothing written), and while pending.
+    Reset-Nav; $tail = New-LogTail $logPath
+    Assert-Throws { Send-GT5PadCommand (New-FakeProc 0) $tail $padPath 'DOWN' } '*exited before*' 'exit before'
+    if ([IO.File]::ReadAllText($padPath) -ne '') { throw 'Command written to an exited engine.' }
+    Assert-Throws { Send-GT5PadCommand (New-FakeProc 200) $tail $padPath 'DOWN' -TimeoutMs 3000 } '*exited while*' 'exit pending'
+    $checks++
+    # 6. A different admitted mask fails closed.
+    Reset-Nav; $eng = Start-FakeEngine 'wrong'; $tail = New-LogTail $logPath
+    Assert-Throws { Send-GT5PadCommand (New-FakeProc) $tail $padPath 'RIGHT' -TimeoutMs 2000 } '*runtime admitted*' 'wrong mask'
+    Stop-FakeEngine $eng; $checks++
+    Remove-Item -LiteralPath $padPath, $logPath
     $inputFile = Join-Path $temp ('test.replay-pad-' + [guid]::NewGuid().ToString('N') + '.txt')
     Set-Content -LiteralPath $inputFile -Value 'synthetic controller input'
     Remove-GT5ReplayInput $inputFile

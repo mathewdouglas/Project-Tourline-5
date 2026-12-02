@@ -209,17 +209,12 @@ function Get-GT5RaceRoute([int]$Track = 0, [int]$Car = 0, [int]$Tab = 0) {
 # 01.04, private pinned save: GT Mode -> My Home -> Replay Theater.
 # Fresh home focus is GT Life. Five Downs select Music Library; Left selects
 # Replay Theater. Its initial focus is Close: four Ups reach Library, then
-# Right reaches the newest row (date descending). Stop at replay details;
-# gt5boot verifies the selected file before pressing Play through PAD_FILE.
+# Right reaches the newest row (date descending). PAD_HOLD now only boots and
+# enters GT Life: the GT Life and Replay Theater steps (same buttons, counts and
+# offsets, Get-GT5ReplayNav in gt5replay.ps1) are sent one acknowledged PAD_FILE
+# command at a time by gt5boot, which verifies the selected file before Play.
 function Get-GT5ReplayRoute([int]$Row = 0) {
     $s = @($GT5BootHold)
     foreach ($t in 7000, 11000, 15000, 19000) { $s += "@MusicDecode+$t-$($t+200)!GTLife:CROSS" }
-    for ($i = 0; $i -lt 5; $i++) { $t = 7000 + 1000 * $i; $s += "@GTLife+$t-$($t+120)!ReplayTheater:DOWN" }
-    $s += '@GTLife+12000-12120!ReplayTheater:LEFT', '@GTLife+13500-13700!ReplayTheater:CROSS'
-    for ($i = 0; $i -lt 4; $i++) { $t = 5000 + 1000 * $i; $s += "@ReplayTheater+$t-$($t+120)!ReplayDetails:UP" }
-    $s += '@ReplayTheater+9000-9120!ReplayDetails:RIGHT'
-    for ($i = 0; $i -lt $Row; $i++) { $t = 10500 + 1000 * $i; $s += "@ReplayTheater+$t-$($t+120)!ReplayDetails:DOWN" }
-    $t = 11000 + 1000 * $Row
-    $s += "@ReplayTheater+$t-$($t+200)!ReplayDetails:CROSS"
     return $s -join ','
 }

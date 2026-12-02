@@ -156,7 +156,10 @@ $limit = if ($Fresh -or $FreshSave) { 600 } else { 240 }
 $ms = if ($Movie) { "installed00.dat" } else { "MusicDecode" }
 $tm = Wait-Milestone $p $tl $ms $limit
 if ($Route -eq 'replay') {
-    if ($tm -lt 0 -or (Wait-Milestone $p $tl 'ReplayDetails' $limit) -lt 0) { throw 'Replay details were not reached.' }
+    if ($tm -lt 0) { throw 'MusicDecode was not reached.' }
+    $nav = Invoke-GT5ReplayNav $p $tl $padFile ([int]$replay.row) -TimeoutSec $limit
+    $nav | ForEach-Object { "route $($_.Anchor)+$($_.At) $($_.Button): issued +$($_.IssuedMs) ms, admitted in $($_.AdmitMs) ms" }
+    if ((Wait-Milestone $p $tl 'ReplayDetails' 20) -lt 0) { throw 'Replay details were not reached.' }
     Read-LogTail $tl | Out-Null
     $selected = [regex]::Match($tl.Text, '\[milestone\] ReplaySelected at (\d+) ms')
     $details = [regex]::Match($tl.Text, '\[milestone\] ReplayDetails at (\d+) ms')
@@ -165,9 +168,9 @@ if ($Route -eq 'replay') {
         throw 'Expected replay was not read while opening these details; Play was not pressed.'
     }
     Start-Sleep -Seconds 3
-    Set-Content -LiteralPath $padFile -Value '0x0080 4' -Encoding ascii # Close -> Play
+    Send-GT5PadCommand $p $tl $padFile 'LEFT' | Out-Null # Close -> Play
     Start-Sleep -Milliseconds 1000
-    Set-Content -LiteralPath $padFile -Value '0x4000 4' -Encoding ascii
+    Send-GT5PadCommand $p $tl $padFile 'CROSS' | Out-Null
     if ((Wait-Milestone $p $tl 'ReplayLoad' 30) -lt 0) { throw 'Replay Play did not begin loading.' }
 }
 $failOn = if ($Route -in @('carlist','grid','race')) { "GTLife" } else { "" }
@@ -182,6 +185,7 @@ else {
         $replayClock = Open-GT5ReplayClock $p $tl
         if ($replayClock.Read() -gt 500) { throw 'Replay onset was missed; refusing a shifted sample.' }
         $cameraClock = Wait-GT5ReplayClock $p $replayClock 100
+        if ((Get-Item -LiteralPath $padFile).Length -gt 0) { throw 'Route command file not empty before Select.' }
         Set-Content -LiteralPath $padFile -Value '0x0001 4' -Encoding ascii # exactly one Select
         $clockStart = Wait-GT5ReplayClock $p $replayClock ($SampleDelay * 1000)
         if ($clockStart -gt $SampleDelay * 1000 + 150) { throw 'Replay sample start was missed.' }
