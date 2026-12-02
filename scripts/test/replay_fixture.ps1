@@ -102,6 +102,12 @@ try {
     Stop-FakeEngine $eng
     $adm = [regex]::Matches([IO.File]::ReadAllText($logPath), 'PAD_FILE press (0x[0-9A-F]{4})') | ForEach-Object { $_.Groups[1].Value }
     if (($adm -join ',') -ne '0x0040,0x0040,0x0040,0x0040,0x0040,0x0080') { throw "Sequential admissions wrong: $($adm -join ',')" }; $checks++
+    # 1b. The file as gt5boot initialises it (Set-Content '', a bare CRLF) is empty, not a pending command.
+    Reset-Nav; Set-Content -LiteralPath $padPath -Value '' -Encoding ascii
+    if ((Get-Item -LiteralPath $padPath).Length -eq 0) { throw 'Expected the CRLF initialisation.' }
+    $eng = Start-FakeEngine 'admit' 1500; $tail = New-LogTail $logPath
+    Send-GT5PadCommand (New-FakeProc) $tail $padPath 'DOWN' -TimeoutMs 1000 | Out-Null
+    Stop-FakeEngine $eng; $checks++
     # 2. Stale acknowledgement: earlier matching admissions and an emptied file without a new log line do not count.
     Reset-Nav "[cellPad] PAD_FILE press 0x0040`n"
     $eng = Start-FakeEngine 'silent' 1500; $tail = New-LogTail $logPath

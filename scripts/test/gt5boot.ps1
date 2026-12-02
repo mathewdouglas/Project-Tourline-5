@@ -185,7 +185,7 @@ else {
         $replayClock = Open-GT5ReplayClock $p $tl
         if ($replayClock.Read() -gt 500) { throw 'Replay onset was missed; refusing a shifted sample.' }
         $cameraClock = Wait-GT5ReplayClock $p $replayClock 100
-        if ((Get-Item -LiteralPath $padFile).Length -gt 0) { throw 'Route command file not empty before Select.' }
+        if (([IO.File]::ReadAllText($padFile)).Trim() -ne '') { throw 'Route command file not empty before Select.' }
         Set-Content -LiteralPath $padFile -Value '0x0001 4' -Encoding ascii # exactly one Select
         $clockStart = Wait-GT5ReplayClock $p $replayClock ($SampleDelay * 1000)
         if ($clockStart -gt $SampleDelay * 1000 + 150) { throw 'Replay sample start was missed.' }

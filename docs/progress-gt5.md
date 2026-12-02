@@ -12,6 +12,15 @@ This log records measurements for the retail US disc build of Gran Turismo 5,
 separately from both GT5 Prologue targets. The working branch is `gt5`.
 Machine-specific dump and RPCS3 paths are in the ignored `AGENTS.local.md`.
 
+## m134: replay route over acknowledged PAD_FILE commands; validation failed closed at the first command (2026-12-03)
+
+- Test scripts only (`a942222`): after GT Life, the old schedule is sent one command at a time through cellPad's
+  existing PAD_FILE path. Each command waits for a new matching admission; a timeout or exit fails closed, and nothing
+  is overwritten or repeated. Admission is not proof of UI acceptance.
+- `m134-v0` (OFF, `72A5A465...`, gates passed): the first DOWN was refused because `gt5boot.ps1` initialises the file
+  with a bare CRLF and the guard tested length > 0. No command was sent; the run stopped; no rerun, no screen.
+- Fixed after the stop (whitespace counts as empty; 25 fixture checks pass), not run. See docs/cwake-prototype.md (m134).
+
 ## Replay route diagnosis for the completion-wake screen: cause not found, no screen (m133, 2026-12-03)
 
 Two authorized off-arm, menu-only diagnostics on `72A5A465...`.

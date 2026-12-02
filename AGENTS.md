@@ -195,6 +195,9 @@ unsupported submesh record resumes inside its entry at `0x11F40` and a changed l
   ON arms never ran. See the last section of docs/cwake-prototype.md.
 - **Route diagnosis (m133):** two menu-only runs did not find the cause (one dropped DOWN does not reproduce it),
   so no screen was run. An earlier input-merge guess was wrong: the replay route sets `PAD_HOLD_MERGE=0`.
+- **Hardened route (m134):** after GT Life the route's steps are acknowledged PAD_FILE commands (`Send-GT5PadCommand`).
+  Its one validation failed closed at the first command: the guard treated `gt5boot`'s CRLF initialisation as a
+  pending command. Fixed and tested afterwards, not run; no screen.
 
 **Job-list wait of `9qstY` (m131, 2026-12-03): one W2 job per wait, mostly after the job's commit.**
 - **Live result** (p1, replay about 12.0-14.1 s): every wait is for one `Wws_Job/ElemSetUpdate` job (W2 header

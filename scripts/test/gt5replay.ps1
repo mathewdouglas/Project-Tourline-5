@@ -157,7 +157,9 @@ function Get-GT5ReplayNav([int]$Row = 0) {
 function Send-GT5PadCommand($Proc, $Tail, [string]$Path, [string]$Button, [int]$Reports = 4, [int]$TimeoutMs = 5000) {
     if (-not $GT5PadMask.ContainsKey($Button)) { throw "Unknown route button: $Button" }
     $want = '[cellPad] PAD_FILE press 0x{0:X4}' -f $GT5PadMask[$Button]
-    if ((Test-Path -LiteralPath $Path) -and (Get-Item -LiteralPath $Path).Length -gt 0) {
+    # cellPad.c admits only a nonzero mask, so whitespace (gt5boot initialises the file with Set-Content '', a bare
+    # CRLF) is not a pending command; anything else is, and is never overwritten.
+    if ((Test-Path -LiteralPath $Path) -and ([IO.File]::ReadAllText($Path)).Trim() -ne '') {
         throw "Route command file still holds an unconsumed command; refusing to overwrite it with $Button."
     }
     Read-LogTail $Tail | Out-Null

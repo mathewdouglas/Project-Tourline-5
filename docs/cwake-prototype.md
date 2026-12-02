@@ -292,3 +292,34 @@ running.
 - **Outcome:** the route cause and a deterministic fix are unknown after the two authorized diagnostics. Per the
   rules, no screen was run. The completion wake still has no live evidence. Evidence: `scratch/pv/m133-*`; the raw
   dump BMPs (133 MB) were deleted after the contact sheets were kept.
+
+## Hardened route delivery and its validation (m134, 2026-12-03): validation failed closed at the first command; stopped
+
+- **What changed (`a942222`, test scripts only, no engine change):** `PAD_HOLD` now only boots and enters GT Life.
+  - The GT Life and Replay Theater steps go through cellPad's existing `PAD_FILE` path, one acknowledged command at a
+    time. They keep the same buttons, counts and offsets (`Get-GT5ReplayNav`), anchored to the host's observation of
+    the `GTLife` and `ReplayTheater` milestones. Milestone lines are flushed when printed, and the host polls every
+    50 ms.
+  - Sender (`Send-GT5PadCommand` in `scripts/test/gt5replay.ps1`): it refuses to overwrite an unconsumed command and
+    writes once. It then waits for the file to empty and for exactly one NEW matching `PAD_FILE press` line past
+    every earlier one. A different mask, a timeout or process exit throws, and nothing is repeated. Admissions are at
+    least 300 ms apart.
+  - An admission means the runtime's pad poll took the mask, which it then holds for 4 positive reports. It is not
+    proof that the guest UI acted on it.
+  - Play (Left, Cross) uses the same sender. The single Select is unchanged apart from an empty-file guard.
+  - `scripts/test/replay_fixture.ps1` uses a fake engine thread to check repeated commands, a stale
+    acknowledgement, timeout, no overwrite, exit and a wrong mask.
+- **`m134-v0`** (the one authorized OFF validation on `72A5A465...`, sparse `CELLMARK_DUMP=80 SKIP=1500 EVERY=30`):
+  - **Gates passed:** free commit 18.5 GiB, host CPU 6.0% before and 11.8% after.
+  - The run reached `GTLife` at 34.0 s. The **first DOWN was refused** with "Route command file still holds an
+    unconsumed command".
+  - **Cause, in the harness:** `gt5boot.ps1` initialises the file with `Set-Content ''`, which writes a bare CRLF
+    (2 bytes). The guard tested `Length > 0`. The fake checks had initialised with 0 bytes, so they missed it.
+  - It failed closed: no navigation command was written, the game was stopped, and there were no anomalies or
+    profiler lines.
+- **Fix, after the stop and not run:** the guard now treats whitespace-only content as empty. cellPad admits only a
+  nonzero mask, so a CRLF is never a pending command. A check for the CRLF initialisation was added (25 checks pass).
+- **Stopped per the rules:** the validation failed, so there was no rerun, no predeclaration and no screen. The route
+  hardening is still unvalidated in the game, and the completion wake still has no live evidence.
+- **Cleanup:** 28 dump BMPs (74 MB) deleted; the empty folder `D:\pt5-m134-dumps` remains because the tool refused to
+  remove the directory. Logs kept: `scratch/pv/m134-v0.{out,err}`, `m134-mem.jsonl`, `m134-host.jsonl`, `m134-run.ps1`.
