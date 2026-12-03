@@ -20,7 +20,11 @@ With --subhist instead (m145): only the subchannel histogram (src/gt5p_subhist.c
 cellGcmSys.c copy from scripts/diag/subhist_rt_patch.py (-DGT5P_SUBHIST_RT), with the same gates A, B and profile
 check; gt5p_present.cpp stays the candidate's own object.
 
-  walkacct_build.py --cand D:\pt5-pgo128\build_pgo_use --out D:\pt5-walkacct143 [--rt | --subhist]
+With --fkobs instead (m146): only the fragment-constant patch observer (src/gt5p_fkobs.cpp, GT5P_FKOBS=1) and two
+copies from scripts/diag/fkobs_rt_patch.py (-DGT5P_FKOBS_RT): cellGcmSys.c (the NV308A inline write) and
+rsx_d3d12_backend.c (the draw-time constant read), each with its own gates A, B and profile check.
+
+  walkacct_build.py --cand D:\pt5-pgo128\build_pgo_use --out D:\pt5-walkacct143 [--rt | --subhist | --fkobs]
 """
 import argparse
 import json
@@ -47,13 +51,18 @@ def main():
     ap = argparse.ArgumentParser(); ap.add_argument('--cand', required=True); ap.add_argument('--out', required=True)
     ap.add_argument('--rt', action='store_true', help='also the command-layer scopes (private cellGcmSys.c copy)')
     ap.add_argument('--subhist', action='store_true', help='only the subchannel histogram (private cellGcmSys.c copy)')
+    ap.add_argument('--fkobs', action='store_true', help='only the fragment-constant patch observer (two private copies)')
     a = ap.parse_args()
-    if a.rt and a.subhist:
-        sys.exit('--rt and --subhist are exclusive')
-    if a.subhist:
+    if a.rt + a.subhist + a.fkobs > 1:
+        sys.exit('--rt, --subhist and --fkobs are exclusive')
+    if a.subhist or a.fkobs:
         a.rt = True
-    macro = 'GT5P_SUBHIST_RT' if a.subhist else 'GT5P_WALKACCT_RT'
-    patcher = ROOT / 'scripts' / 'diag' / ('subhist_rt_patch.py' if a.subhist else 'walkacct_rt_patch.py')
+    alone = a.subhist or a.fkobs           # the observer alone: gt5p_present.cpp stays the candidate's object
+    macro = 'GT5P_FKOBS_RT' if a.fkobs else 'GT5P_SUBHIST_RT' if a.subhist else 'GT5P_WALKACCT_RT'
+    patcher = ROOT / 'scripts' / 'diag' / ('fkobs_rt_patch.py' if a.fkobs else 'subhist_rt_patch.py' if a.subhist
+                                           else 'walkacct_rt_patch.py')
+    # (runtime file, patcher kind argument or '')
+    rtfiles = [('cellGcmSys.c', 'gcm'), ('rsx_d3d12_backend.c', 'backend')] if a.fkobs else [('cellGcmSys.c', '')]
     cand = pathlib.Path(a.cand); out = pathlib.Path(a.out)
     if out.exists():
         sys.exit(f'{out} exists')
@@ -80,11 +89,12 @@ def main():
         raise SystemExit('provenance gate failed: gt5p_present.cpp without the macro does not reproduce the candidate object')
     o0.unlink()
     rt = re.search(r'-I(\S+?\\scratch\\runtime)\\include', v['INCLUDES']).group(1)
-    if a.subhist:
-        o2 = out / 'gt5p_subhist.cpp.obj'; s2 = ROOT / 'src' / 'gt5p_subhist.cpp'
+    if alone:
+        nm = 'gt5p_fkobs' if a.fkobs else 'gt5p_subhist'
+        o2 = out / f'{nm}.cpp.obj'; s2 = ROOT / 'src' / f'{nm}.cpp'
         run(f'{v["LAUNCHER"]} "{CLANG}" /nologo -TP {v.get("DEFINES", "")} {v["INCLUDES"]} -I{ROOT / "src"} {v["FLAGS"]} /Fo{o2} -c -- {s2}', cand)
         newobjs = [str(o2)]
-        for k, p in (('gt5p_subhist_cpp', s2), ('gt5p_subhist_core_h', ROOT / 'src' / 'gt5p_subhist_core.h')):
+        for k, p in ((f'{nm}_cpp', s2), (f'{nm}_core_h', ROOT / 'src' / f'{nm}_core.h')):
             rec[k + '_sha256'] = sha(p)
     else:
         o1 = out / 'gt5p_present.cpp.obj'
@@ -96,43 +106,46 @@ def main():
             rec[k + '_sha256'] = sha(p)
     rtobj = []
     if a.rt:
-        _, vr = stmt(ninja, r'libs\video\cellGcmSys.c.obj')
-        rsrc = pathlib.Path(rt) / 'libs' / 'video' / 'cellGcmSys.c'
-        cobj_r = cand / 'ps3recomp' / 'CMakeFiles' / 'ps3recomp_runtime.dir' / 'libs' / 'video' / 'cellGcmSys.c.obj'
-
-        def cc(extra, csource, obj):
-            return run(f'{vr["LAUNCHER"]} "{CLANG}" /nologo -TC {vr.get("DEFINES", "")} {extra} {vr["INCLUDES"]} '
-                       f'{vr["FLAGS"]} /Fo{obj} -c -- {csource}', cand)
-        ga = out / 'cellGcmSys.orig.obj'; cc('', rsrc, ga)
-        rec['rt_gate_a_identical'] = disasm(ga) == disasm(cobj_r)
-        if not rec['rt_gate_a_identical']:
-            raise SystemExit('gate A failed: the runtime cellGcmSys.c does not reproduce the candidate object')
         cdir = out / 'rtsrc'; cdir.mkdir()
-        csrc = cdir / 'cellGcmSys.c'
-        run(f'"{sys.executable}" "{patcher}" "{rsrc}" "{csrc}"', cand)
-        gb = out / 'cellGcmSys.nomacro.obj'; rb = cc('', csrc, gb)
-        rec['rt_gate_b_identical'] = disasm(gb) == disasm(cobj_r)
-        if not rec['rt_gate_b_identical']:
-            raise SystemExit('gate B failed: the patched copy without the macro does not reproduce the candidate object')
-        o3 = out / 'cellGcmSys.c.obj'; rm = cc(f'-D{macro} -I{ROOT / "src"}', csrc, o3)
 
         def warn(r):
             return sorted(set(l.strip() for l in (r.stdout + r.stderr).splitlines()
                               if 'profile' in l.lower() or 'hash mismatch' in l.lower() or 'out of date' in l.lower()))
-        new = [l for l in warn(rm) if l not in warn(rb)]
-        rec['rt_profile_warnings_nomacro'] = warn(rb); rec['rt_profile_warnings_new'] = new
-        if new:
-            raise SystemExit(f'profile check failed: new warnings with the macro: {new[:5]}')
-        rec['rt_runtime_source_sha256'] = sha(rsrc); rec['rt_copy_sha256'] = sha(csrc)
+        for fname, kind in rtfiles:
+            stem = fname[:-2]
+            _, vr = stmt(ninja, 'libs\\video\\' + fname + '.obj')
+            rsrc = pathlib.Path(rt) / 'libs' / 'video' / fname
+            cobj_r = cand / 'ps3recomp' / 'CMakeFiles' / 'ps3recomp_runtime.dir' / 'libs' / 'video' / (fname + '.obj')
+
+            def cc(extra, csource, obj):
+                return run(f'{vr["LAUNCHER"]} "{CLANG}" /nologo -TC {vr.get("DEFINES", "")} {extra} {vr["INCLUDES"]} '
+                           f'{vr["FLAGS"]} /Fo{obj} -c -- {csource}', cand)
+            tag = '' if fname == 'cellGcmSys.c' else stem + '_'
+            ga = out / f'{stem}.orig.obj'; cc('', rsrc, ga)
+            rec[f'rt_{tag}gate_a_identical'] = disasm(ga) == disasm(cobj_r)
+            if not rec[f'rt_{tag}gate_a_identical']:
+                raise SystemExit(f'gate A failed: the runtime {fname} does not reproduce the candidate object')
+            csrc = cdir / fname
+            run(f'"{sys.executable}" "{patcher}" {kind} "{rsrc}" "{csrc}"', cand)
+            gb = out / f'{stem}.nomacro.obj'; rb = cc('', csrc, gb)
+            rec[f'rt_{tag}gate_b_identical'] = disasm(gb) == disasm(cobj_r)
+            if not rec[f'rt_{tag}gate_b_identical']:
+                raise SystemExit(f'gate B failed: the patched {fname} without the macro does not reproduce the candidate object')
+            o3 = out / (fname + '.obj'); rm = cc(f'-D{macro} -I{ROOT / "src"}', csrc, o3)
+            new = [l for l in warn(rm) if l not in warn(rb)]
+            rec[f'rt_{tag}profile_warnings_nomacro'] = warn(rb); rec[f'rt_{tag}profile_warnings_new'] = new
+            if new:
+                raise SystemExit(f'profile check failed ({fname}): new warnings with the macro: {new[:5]}')
+            rec[f'rt_{tag}runtime_source_sha256'] = sha(rsrc); rec[f'rt_{tag}copy_sha256'] = sha(csrc)
+            ga.unlink(); gb.unlink()
+            rtobj.append(str(o3))
         rec['rt_patch_script'] = patcher.name; rec['rt_patch_script_sha256'] = sha(patcher); rec['rt_macro'] = macro
-        ga.unlink(); gb.unlink()
-        rtobj = [str(o3)]
     ins, v = stmt(ninja, 'gt5.exe')
     objs = [str(cand / x) for x in ins if not x.endswith('.lib')]
     hit = [o for o in objs if o.replace('/', '\\').endswith(r'src\gt5p_present.cpp.obj')]
     if len(hit) != 1:
         raise SystemExit(f'candidate gt5p_present.cpp.obj not found exactly once: {hit}')
-    if not a.subhist:
+    if not alone:
         objs.remove(hit[0]); rec['replaced_objects'] = hit
     libs = [str(cand / x) if x.endswith('.lib') and '\\' in x else x for x in v['LINK_LIBRARIES'].split()]
     rsp = out / 'link.rsp'
