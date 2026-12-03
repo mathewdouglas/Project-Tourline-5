@@ -24,6 +24,90 @@ This log records measurements for the retail US disc build of Gran Turismo 5,
 separately from both GT5 Prologue targets. The working branch is `gt5`.
 Machine-specific dump and RPCS3 paths are in the ignored `AGENTS.local.md`.
 
+## m144: command-layer split of the live Monza walk, controlled cache (2026-12-03)
+
+**Observer:** private, default off, never in CMake. `scripts/diag/walkacct_build.py --rt` compiles a patched copy
+of the runtime's `cellGcmSys.c` (`scripts/diag/walkacct_rt_patch.py`, `GT5P_WALKACCT_RT`) ahead of the runtime
+library. Its coarse exclusive scopes are per packet or run: lock, flip, tail, header decode/jumps/parks (residual),
+and twelve method classes. Backend callbacks keep their own categories and refuse nested switches.
+- Build gates: the runtime source reproduces the candidate object; the patched copy without the macro disassembles
+  identically; with the macro there is no new PGO warning.
+- Tests: `scripts/test/walkacct.py` passes. It runs the production walker on a synthetic FIFO (fast, scalar, burst,
+  park, lock, parser-only) with identical effects and exact per-class packet counts. `scripts/test/walkacct_read.py`
+  passes 8/8.
+- The reader is hardened: it fails on missing files, no dump pair, zero frames, any decreasing counter, conservation
+  and outer-total misses.
+- Exe `D:\pt5-walkacct144b\gt5.exe` `8C6BDA74...`, source `be09ed9`.
+
+**Cache control:**
+- The user's cache was only read: it was copied once, 77,519 files.
+- One excluded warm-up, `m144-w0`, learned the new exe's fast-lookup table (tag `725a4e46...`, 0 entries before).
+- Its result became the seed `D:\pt5-cache144\seed` (77,593 files, digest `4B0B1CE6...`).
+- c1, o1 and c2 each ran on a fresh copy verified identical to the seed. Every arm loaded 2,844 entries and had the
+  same recipe, bytecode and race-pack identities.
+- End-of-run counters differ: o1 met 48 new pipelines, c1 241, c2 221. Opponent cars are not controlled.
+- Still shared and uncontrolled: the driver shader cache and the OS file cache.
+- A first w0 launch never started a game: the driver's own log file tripped the runner's evidence guard before any
+  gate.
+
+All gates passed. PRE/POST host CPU was 5.9-16.9%, free commit 17.7-18.7 GiB, and clock/wall at least 0.9984.
+
+**Attribution (o1, ms per frame):** the reader is valid; the categories sum to the walk and match the frame log
+within 0.3%.
+
+| guest s | walk | backend draws etc. | header decode | subch 1-7 | other 3D state | vtx array | draw methods | xform prog | tex | xconst | rest | walks/f |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 2-12 | 14.27 | 6.25 | 0.94 | 2.71 (37,410 pkts) | 1.17 | 0.95 | 0.77 | 0.47 | 0.41 | 0.29 | 0.31 | 30.6 |
+| 12-22 | 9.74 | 4.83 | 0.50 | 1.33 (18,818) | 0.85 | 0.62 | 0.55 | 0.31 | 0.28 | 0.22 | 0.25 | 8.7 |
+| 22-32 | 7.07 | 3.65 | 0.34 | 0.59 (14,286) | 0.71 | 0.46 | 0.42 | 0.25 | 0.24 | 0.16 | 0.22 | 7.0 |
+
+- **Indexed draws:** 2.5 us each, as in m143.
+- **Lock, flip and tail:** together under 0.02 ms/f.
+- **Method classes:** every class costs 0.04-0.09 us per packet, except texture (0.2 us).
+- **Subchannels 1-7** stand out:
+  - Packets on them are 37,410 per frame in the opening and fall with the walks.
+  - GT5 sets `GCM_SUBCH1_M2MF=1`, so they never take the fast path or the burst. Each one leaves the burst, takes a
+    main-loop header decode and goes through the general per-word body, ending in `gcm_2d_method`.
+  - Their count is close to the number of main-loop header decodes (41,839 / 23,607 / 15,733).
+  - Which subchannels and methods they are was not recorded: no `[M2MF] unexpected method` line appeared, and no
+    method histogram was taken.
+
+**Observer perturbation (o1 against c1/c2):**
+- **Walk wall** is outside the controls in all three segments:
+  - 2-12 s: 14.35 against 12.91/13.40 ms/f;
+  - 12-22 s: 9.77 against 9.01/9.04;
+  - 22-32 s: 7.10 against 6.56/6.47.
+
+  That is +7-11%, about 7 ns per scope event over roughly 170,000 events per frame in the opening. High-count classes
+  (subchannel, header decode, state, vertex array) are overstated the most.
+- **FPS, cores and clock** are inside or at the edge of the controls' range:
+  - FPS: 50.9/59.3/59.9 against 50.5-50.6/58.8-59.6/59.9;
+  - cores: 7.78/5.98/4.28 against 7.74-7.91/5.79-6.03/4.30-4.36.
+- Being inside that range does not exclude total perturbation.
+
+**Result:** one coherent class reaches about 1 ms/frame or more, and only in the opening: subchannel 1-7 packets on
+the general body, 2.71 ms/frame at 2-12 s, an upper bound that includes observer cost. 12-22 s reads 1.33 and is
+within the observer error.
+- **Redundancy is not established:** what the packets are (NV0039 copies, 2D, user commands or padding) and whether
+  any of their work is removable are unknown.
+- **No prototype was built:** the predeclared bar needs plausibly redundant work with a correctness contract.
+- **Next step, not run:** identifying the packets needs a method/subchannel histogram, which means a new live run
+  needing root's authorization.
+- **Everything else** is spread over classes of 0.1-1.2 ms at 0.04-0.09 us per packet, with no redundant block.
+- **Not claimed:**
+  - that walker CPU is on or off the critical path, which stays unknown;
+  - that per-draw recording cannot be optimized.
+
+The observations favour the scene/geometry workload as the opening's sustained load; first-use and loading may
+contribute.
+
+**Caveat on m143c (below):** its c1 ran on the user's cold-for-that-exe cache while o1 and c2 were warmer. That
+confounds the observer comparison, so o1 lying inside c1/c2 there does not cleanly exclude total perturbation.
+m144 controls the cache and measures +7-11% walk inflation.
+
+Evidence: `scratch/pv/m144-*`, `m144-o1.walkacct.json`, `m144-cache-*.json`. Owned caches `D:\pt5-cache144\{w0,seed,c1,o1,c2}`
+(about 1.5 GB each) can be removed by the user.
+
 ## m143: FIFO walk accounting of the live Monza opening (2026-12-03)
 
 **Observer:** private, default off (`src/gt5p_walkacct*.{h,cpp}`, `scripts/diag/walkacct_{build,read}.py`,

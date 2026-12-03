@@ -1,5 +1,13 @@
 # AGENTS.md
 
+Latest walk accounting (2026-12-03, m144): with a controlled cache (seed copies per arm), the live Monza
+opening's command layer splits into small classes (0.04-0.09 us per packet). The only class over 1 ms/frame is
+subchannel 1-7 packets on the walker's general per-word body. It costs 2.71 ms/f at guest 2-12 s with 37,000
+packets per frame; that is an upper bound that includes observer cost. What those packets are, and whether any of
+that work is redundant, is not established. No prototype; identifying them needs a new live run. The observer
+inflates the walk by 7-11%. m143c's cold c1 confounds its perturbation comparison. Critical-path status unknown.
+See progress-gt5.md m144.
+
 Latest walk accounting (2026-12-03, m143c): the live Monza opening's walk (13.3 ms/frame) is about half indexed-draw
 recording at a flat 2.6 us per draw and half residual command interpretation (6.8 ms), conserved against the frame log
 (within 0.5%). Walks per frame rise 7.5 -> 48 (producer-fed parks). No single redundant >=1 ms block was found, and
