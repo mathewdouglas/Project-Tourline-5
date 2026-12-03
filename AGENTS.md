@@ -4,15 +4,17 @@ Latest walk identity (2026-12-03, m145): the live Monza opening's subchannel 1-7
 inline image transfers per frame (subch 5: point/size, then 4 colour words written to guest memory) plus their
 NV3062 surface setups (subch 3), all through the walker's general per-word body. These are guest-memory effects,
 not shown redundant. Offline, the production walker costs 75 ns per transfer in a hot cache (about 0.4 ms/f; dispatch
-bound about 0.35 ms/f), far below m144's live 2.71 ms upper bound; the gap is unmeasured. No prototype. m144's
-"37,410 packets/f" are attempted words plus burst peeks. Counter observer `GT5P_SUBHIST` (private); see
+estimate about 0.35 ms/f under synthetic conditions), far below m144's live 2.71 ms upper bound; the gap is unmeasured.
+That estimate is not a demonstrated live ceiling (addresses, cache ownership and the writes-only pass differ).
+No prototype. m144's "37,410 packets/f" are attempted words plus burst peeks.
+Counter observer `GT5P_SUBHIST` (private); see
 progress-gt5.md m145.
 
 Latest walk accounting (2026-12-03, m144): with a controlled cache (seed copies per arm), the live Monza
-opening's command layer splits into small classes (0.04-0.09 us per packet). The only class over 1 ms/frame is
-subchannel 1-7 packets on the walker's general per-word body. It costs 2.71 ms/f at guest 2-12 s with 37,000
-packets per frame; that is an upper bound that includes observer cost. What those packets are, and whether any of
-that work is redundant, is not established. No prototype; identifying them needs a new live run. The observer
+opening's command layer splits into small classes (0.04-0.09 us per scope entry). The largest specific method class is
+subchannel 1-7 traffic on the walker's general per-word body. It costs 2.71 ms/f at guest 2-12 s with about 37,000
+counter entries per frame (attempted words plus rejected burst peeks, not packets); that is an upper bound including
+observer cost. m145 identifies the traffic above; redundancy remains unestablished. No prototype. The observer
 inflates the walk by 7-11%. m143c's cold c1 confounds its perturbation comparison. Critical-path status unknown.
 See progress-gt5.md m144.
 

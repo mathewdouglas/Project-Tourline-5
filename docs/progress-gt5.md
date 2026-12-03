@@ -71,15 +71,19 @@ Machine-specific dump and RPCS3 paths are in the ignored `AGENTS.local.md`.
 - **Check against m144:** subchannels 5 and 3 together give about 37,800 words per frame in the opening. That matches
   m144's 37,410 "calls" (a different run) under the corrected meaning, words plus peeks.
 
-**Cost bound (offline, production object):** `scratch` bench of the candidate's runtime library walking the same
-pattern (subch 3 setup per 9 transfers, subch 5 7-word transfers). Hot cache, no observer:
+**Cost estimate (offline, production object):** `scratch/pv/m145-inline_bench.cpp` links the candidate's runtime
+library and walks the same method pattern (subch 3 setup per 9 transfers, subch 5 7-word transfers) with synthetic
+values and destination addresses, under the benchmark's cache conditions and with no observer:
 - 10 ns per word and 75 ns per transfer, against 3.5 ns per transfer for the same writes alone;
 - about 0.4 ms/frame at the opening's 5,000 transfers.
 
-The general body's dispatch removable by a dedicated NV308A/NV3062 path is therefore bounded at about 0.35 ms/frame in
-a hot cache. m144's live 2.71 ms (an upper bound including observer cost) is far above that. The difference is
-unmeasured: likely candidates are cold reads of SPU-written FIFO words, destination lines, and observer cost. None of
-it is shown to be removable by a faster path.
+Subtracting those synthetic timings and applying the live transfer rate gives about 0.35 ms/frame of dispatch
+overhead under the benchmark's conditions. This is a screening estimate, not a demonstrated ceiling on live savings:
+the benchmark does not reproduce the live addresses, values, SPU-to-walker cache ownership, or producer/consumer timing,
+and the writes-only pass runs after the walker has touched the destination lines. No dedicated fast path was timed.
+m144's live 2.71 ms (an upper bound including observer cost) is far above the estimate. The difference is unmeasured:
+possible contributors include FIFO and destination cache misses and observer cost. Neither their contribution nor
+their removability by a faster path is established.
 
 **Observer perturbation:** single control, so no range claim. o1 walk wall against c1 was 12.83 / 8.62 / 6.20
 against 12.91 / 8.61 / 6.33 ms/frame; FPS, cores and clock were the same.
@@ -88,8 +92,8 @@ against 12.91 / 8.61 / 6.33 ms/frame; FPS, cores and clock were the same.
 - **Identity established.** The opening's subchannel load is about 5,000 small NV308A inline image transfers per frame
   (16 bytes each into guest memory) plus their NV3062 surface setups. These are effects (guest memory writes) and are
   not assumed redundant.
-- **No prototype.** No removable cost of 1 ms/frame or more with a correctness contract is established; the
-  demonstrated dispatch bound is about 0.35 ms/frame.
+- **No prototype.** No removable cost of 1 ms/frame or more with a correctness contract is established. The synthetic
+  dispatch estimate is about 0.35 ms/frame; it does not rule out a larger live saving.
 - **Possible next step (not run):** find out where the 16-byte writes land and what the game does with them (for
   example the same values rewritten), before any batching.
 - **Walker critical-path status:** unknown.
