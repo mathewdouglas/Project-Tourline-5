@@ -4,7 +4,8 @@ Latest walk destinations (2026-12-04, m146): the live Monza opening's ~5,000 NV3
 fragment-program inline-constant patches. 91-96% of words land on constant slots that draws visit, and the surface
 base is the program itself (~540 programs/s). 65-79% of the words store the value already in place, and no foreign
 write was seen. Address-level only: not proof that values are consumed or that stores can be skipped. W6 side lists
-are a candidate producer (offline match), not measured. Skip value under 1 ms/f, so no prototype. Observer
+are a candidate producer (offline match), not measured. No material safe skip is established; the synthetic skip
+scenario is not a live ceiling or a bound on a native producer-to-draw route. No prototype. Observer
 `GT5P_FKOBS` (private); see progress-gt5.md m146.
 
 Latest walk identity (2026-12-03, m145): the live Monza opening's subchannel 1-7 load is about 5,000 NV308A

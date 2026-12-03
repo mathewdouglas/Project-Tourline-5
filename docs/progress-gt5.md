@@ -53,13 +53,15 @@ from `scripts/diag/fkobs_rt_patch.py` (`GT5P_FKOBS_RT`), build `walkacct_build.p
   - `scripts/test/fkobs_read.py` 11/11.
 - **Reader fix after the run, stated openly:** the dump thread reads counters one after another while the walker
   runs. In 4 of 180 dumps that tore a per-call identity by up to 33 words, so the identities are now checked within a
-  256-word slack.
+  256-word slack. This is a retrospective analysis tolerance, not the predeclared exact-identity check. Root's
+  read-only re-analysis with `--slack-words 0` rejects the last segment (`slot+noslot` gap: 12 words over 540 frames).
+  The relaxed results are descriptive; they do not establish that the original reader gate passed unchanged.
 
 **Set:** as m145. One excluded warm-up on a copy of m144's seed, then c1 (unset) and o1 (`GT5P_FKOBS=1`), each on a
 fresh seed copy (77,757 files, digest `E127E45B...`).
 - **Gates:** POST host 7.6-8.4%, free commit at least 21.4 GiB, clock/wall at least 0.993.
-- **Validity:** `cwake_live` valid for c1 and o1, reader valid. Both hooks ran on one thread; no table overflow, no
-  parse failure, no misaligned program or transfer.
+- **Validity:** `cwake_live` valid for c1 and o1; the reader passes under the retrospective 256-word tolerance above.
+  Both hooks ran on one thread; no table overflow, no parse failure, no misaligned program or transfer.
 
 **Result (o1, per frame; guest 2-12 / 12-22 / 22-32 s):**
 
@@ -69,7 +71,7 @@ fresh seed copy (77,757 files, digest `E127E45B...`).
 | words to a span some draw reads as an FP constant slot | 96.4% | 93.1% | 91.3% |
 | transfers whose surface base is a used program's address | 96.4% | 93.1% | 91.3% |
 | words whose store changes nothing (memory already equal) | 65.3% | 78.5% | 72.7% |
-| of those, after a draw had visited the slot since the last write | 59.0% | 71.3% | 64.7% |
+| words that are no-op after a draw had visited the slot since the last write | 59.0% | 71.3% | 64.7% |
 | words overwritten before any draw visited the slot | 8.9% | 7.8% | 9.5% |
 | draws / constant-slot visits | 2,042 / 30,044 | 1,475 / 13,553 | 1,163 / 10,495 |
 | distinct slots / programs written or used per second | 5,363 / 548 | 1,866 / 283 | 1,371 / 195 |
@@ -90,11 +92,12 @@ fresh seed copy (77,757 files, digest `E127E45B...`).
   - None of this establishes value lifetime, consumption correctness or permission to skip a store. A native handoff
     would need the collector's actual per-draw values (`ts[20]`) with generation evidence.
 
-**What a skip could be worth:** the 65% are no-op stores, but a store is about 1 ns of a transfer. Finding out that a
-transfer is a no-op still means decoding its words, so only the per-word dispatch of fully no-op transfers could go.
-The m145 hot-cache estimate is 75 ns per transfer, under synthetic conditions and not a live ceiling. Even all of it
-on 65% of 5,000 transfers is about 0.25 ms/f. That is below the predeclared 1 ms/f bar, and correctness is
-unestablished.
+**Synthetic skip scenario, not a live bound:** the m145 writes-only benchmark works out to about 1 ns per word under
+its conditions; that is not a measured live-store cost. A decoder-side no-op check still has to read the command and
+destination values. Applying m145's synthetic 75 ns per transfer to 65% of 5,000 transfers gives about 0.25 ms/f,
+but the observed 65% is a word share, not a measured share of fully redundant transfers. No fast path was timed.
+This scenario does not establish a live ceiling, and it does not measure producer command construction or the full
+parameter-to-draw route. No material live saving or safe skip contract is demonstrated.
 
 **Observer perturbation** (single control, no range claim): o1 against c1 walk wall was 14.08 / 8.90 / 6.59 against
 12.54 / 8.79 / 6.41 ms/frame (+1.5 ms in the opening). FPS 51.5 / 59.5 / 59.9 against 52.3 / 58.6 / 59.9; cores and
@@ -106,6 +109,15 @@ clock the same.
 - No prototype: no removable class of at least 1 ms/f with an ordering contract is shown.
 - Do not revive W6 native or dispatch work from this.
 - Walker critical-path status: unknown.
+
+**Native parameter route still unmeasured:** the broader candidate is to carry a material's parameter updates into
+immutable native draw data, avoiding command construction, FIFO decoding, guest shader-memory patching and subsequent
+constant extraction within a proven boundary. The store-only scenario above does not evaluate that route. Its missing
+contract is specific: identify the live producer and its input ownership; associate patch destinations with constant
+indices for a verified shader-code generation; retain actual collected values and update/draw order; account for guest
+readers and other writers; and retire each draw's parameter snapshot only after replay no longer uses it. Guest writes
+remain necessary until those readers and effects are accounted for. Existing W6 fixtures and the collector's actual
+`ts[20]` values are starting evidence, not a live handoff contract. This set adds no such prototype or new live run.
 
 Evidence: `scratch/pv/m146-*`, `m146-o1.fkobs.json`, `m146-cache-*.json`.
 
