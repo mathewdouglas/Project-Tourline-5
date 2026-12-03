@@ -582,13 +582,17 @@ Reading, against the predeclared cases:
   timer steps at the `00C350C0` site, which the observer read with caller 0 (unexplained). `site` counts other loops
   at boot or in menus.
 
-The replay's 911 waits/s (m131), most of which spent hundreds of microseconds after the commit, are therefore a
-replay-route behaviour. In this live race the W2 job has already finished when the simulation thread asks.
-Why the replay differs (more CPU load, about 7.6 against 6.0 cores, or a different call path) was not measured.
+The replay's 911 waits/s (m131), most of which spent hundreds of microseconds after the commit, were not
+reproduced in this live window. The thread named `9qstY` returned without entering the spin helper; the observer
+does not distinguish a satisfied progress predicate from the status exit, so it does not prove that each W2 job
+had finished. Why the replay differs was not measured. The reported CPU figures (about 7.6 versus 6.0 CPU seconds
+per simulated second) are not core occupancy and must not be used as a measured cause of the different waits.
 
 **Observer cost and controls:**
 - About 27,000 entry hooks and 5 helper calls per second, times the measured per-call costs, is about 0.02% of one
-  core, under the predeclared 0.5% bar. So the matched control `m139-c0` was not run.
+  core, under the predeclared 0.5% bar. So the matched control `m139-c0` was not run. This estimates hook execution
+  only; it excludes the periodic dumper, first-use table setup, changed chunk compilation/layout and scheduling
+  effects. Total in-game observer overhead was not measured or excluded.
 - The replay reference `m139-r1` was not needed. `gFKsE`'s spin-helper rows in the same live run are an in-game
   positive control for the helper hook, and the entry hook counted every thread's waits.
 
