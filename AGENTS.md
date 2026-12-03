@@ -1,5 +1,10 @@
 # AGENTS.md
 
+Latest walk accounting (2026-12-03, m143c): the live Monza opening's walk (13.3 ms/frame) is about half indexed-draw
+recording at a flat 2.6 us per draw and half residual command interpretation (6.8 ms), conserved against the frame log
+(within 0.5%). Walks per frame rise 7.5 -> 48 (producer-fed parks). No single redundant >=1 ms block was found, and
+the residual is unsplit. Private observer `GT5P_WALKACCT_BUILD`; see progress-gt5.md m143.
+
 Latest opening profile (2026-12-03, m140/m141): live Monza guest 2-12 s costs about 3.3 cores more than 22-32 s:
 W4 +2.1 cores, W6 one lane at 0.91 core (about 18 ms per 20 ms frame) against 0.5, walker/replay +0.3 each,
 PPU flat. Walker extra = draw count (about 2,290 against 1,190 indexed draws per frame, ~2.8 us each). Shipped

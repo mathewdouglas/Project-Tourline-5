@@ -24,6 +24,54 @@ This log records measurements for the retail US disc build of Gran Turismo 5,
 separately from both GT5 Prologue targets. The working branch is `gt5`.
 Machine-specific dump and RPCS3 paths are in the ignored `AGENTS.local.md`.
 
+## m143: FIFO walk accounting of the live Monza opening (2026-12-03)
+
+**Observer:** private, default off (`src/gt5p_walkacct*.{h,cpp}`, `scripts/diag/walkacct_{build,read}.py`,
+`scripts/test/walkacct.py`, 8/8 checks).
+- It splits `walk_fifo`, which is `cellGcm_rsx_process_fifo` including its lock, into exclusive categories: the calls
+  through the backend table, wrapped once on the walker, and a residual.
+- Build `D:\pt5-walkacct143b`, exe `5F78529D...`: candidate `007FB68D` with only `gt5p_present.cpp.obj` replaced.
+  The provenance gate passed: without the macro, the object disassembles identically to the candidate's.
+- Excluded attempts, all preserved: two PRE-gate refusals before any launch (m143 attempt 1 at 25.98%, m143b at
+  21.72%). Their cause is not established.
+- **m143c** (after the user reported the PC idle): c1/o1/c2 all valid; PRE/POST host 5.5-13.6%; free commit 18 GiB.
+
+**Conservation:** in every segment the categories sum to the observer's walk total, and that total matches the
+frame log's walk wall over the same dump interval: 13.26 against 13.32, 8.93 against 8.95, 6.44 against 6.46 ms
+per frame.
+
+| guest s | walk ms/f | residual | draw_ix (draws/f) | draw_arr | draw_imm | state | tex | clear | walks/f |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 2-12 | 13.26 | 6.77 | 6.08 (2,330) | 0.11 | 0.15 | 0.07 | 0.07 | 0.01 | 48.3 |
+| 12-22 | 8.94 | 3.87 | 4.66 (1,738) | 0.12 | 0.16 | 0.05 | 0.05 | 0.01 | 10.0 |
+| 22-32 | 6.44 | 2.81 | 3.27 (1,262) | 0.12 | 0.16 | 0.04 | 0.04 | 0.01 | 7.5 |
+
+- **Indexed draw recording** costs a constant 2.6 us per draw.
+- **The residual** (FIFO parsing, method handlers, direct calls, lock) is the other half of the walk and grows faster
+  than draws (2.2 -> 2.9 us per indexed draw).
+- **Walks per frame** rise from 7.5 to 48.3 in the opening: each walk ends at a park, which fits a walker catching
+  up with its SPU producers. A two-parameter fit (about 2.0 us per draw plus 45 us per walk) reproduces the late
+  segment, but draws and walks rise together. It is not a measured per-walk cost, and the walk entry and tail show
+  no heavy per-walk work (getenv is cached per call site).
+
+**Observer perturbation**, o1 against c1/c2:
+- **Guest 2-12 s:** inside the controls' range for FPS (50.6 against 50.5/49.7), cores (7.66 against 7.58/7.71) and
+  walk CPU (12.92 against 13.13/12.97). Late share 44.5% against 36.6/43.6% (higher); p99 28.2 against 37.8/33.5 ms.
+- **Guest 12-22 s, adverse:** FPS 57.8 against 59.6/59.6, late 7.8% against 3.0/2.9%, walk wall 9.46 against
+  8.84/8.92 ms.
+- **Guest 22-32 s:** inside the range.
+- **Clock/wall:** at least 0.9948 in every arm and segment.
+- **Thread poller:** about 2.8-2.9 CPU s per run in every arm.
+
+**Result:** no single coherent redundant block of about 1 ms per frame or more was identified.
+- About half the opening walk is per-draw recording at a flat cost.
+- The other half is unsplit command interpretation.
+- Splitting the residual by method class would need a private compile of the runtime's command layer, which was not
+  done.
+
+Nothing here shows that walker CPU is on the opening's critical path: 48 short walks per frame and the earlier
+no-draw result both point at producer-fed work. Evidence: `scratch/pv/m143c-*` (screenshots deleted).
+
 ## m142: why SPU_IB_DIRECT barely touches W6 (offline audit); direction stopped (2026-12-03)
 
 **Method:** `scripts/diag/w6_ibd_audit.py`, offline only.
