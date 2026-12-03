@@ -69,7 +69,7 @@ def clock_metrics(rows, frame_rows, begin=2000, end=32000):
                 raw_rows=len(rows), pre_zero_rows=zero, armed_clock_start_ms=guest[0], raw_clock_end_ms=guest[-1])
 
 
-def validate(pv, tag, mode, host_log, memory_log):
+def validate(pv, tag, mode, host_log, memory_log, profile_arm=()):
     pv = Path(pv)
     for r in gate_rows(host_log, tag):
         x = float(r['cpu_mean']); require(math.isfinite(x) and 0 <= x <= 18, f"{r['label']}: host CPU gate")
@@ -92,7 +92,9 @@ def validate(pv, tag, mode, host_log, memory_log):
         require(f'[milestone] {name} at ' in out, f'missing race milestone {name}')
     require('[milestone] ReplayLoad at ' not in out, 'replay instead of live race')
     require(not re.search(r'PSO FAIL|\[RSX_CMD_CHECK\]|\[CMD_CHECK\]|ACCESS VIOLATION|FATAL|script-error|\[stall\]|\[lockline\]', err, re.I), 'game anomaly')
-    require(not re.search(r'^\[(drawprof|replayprof|present-prof)\]', err, re.M), 'profiler active')
+    # A profile arm names exactly the profilers it was predeclared with; any other one still invalidates the run.
+    active = set(re.findall(r'^\[(drawprof|replayprof|present-prof)\]', err, re.M))
+    require(active == set(profile_arm), f'profiler active: {sorted(active)} (declared {sorted(profile_arm)})')
     bound = re.findall(r'^\[cwake\] bound.*$', err, re.M)
     counters = re.findall(r'^\[cwake\] state=.*$', err, re.M)
     if mode == 'on':
@@ -105,7 +107,7 @@ def validate(pv, tag, mode, host_log, memory_log):
         result['cwake_cumulative'] = last
     else:
         require(not bound and not counters, 'OFF wake active')
-    result.update(tag=tag, mode=mode, valid=True)
+    result.update(tag=tag, mode=mode, valid=True, profile_arm=sorted(profile_arm))
     return result
 
 
@@ -113,9 +115,11 @@ def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('pv'); p.add_argument('tag'); p.add_argument('--mode',choices=('off','on'),required=True)
     p.add_argument('--host-log',required=True);p.add_argument('--memory-log',required=True)
+    p.add_argument('--profile-arm',action='append',default=[],choices=('drawprof','replayprof','present-prof'),
+                   help='predeclared profile arm: exactly these profilers must be active (others still invalid)')
     a=p.parse_args()
     try:
-        result=validate(a.pv,a.tag,a.mode,a.host_log,a.memory_log)
+        result=validate(a.pv,a.tag,a.mode,a.host_log,a.memory_log,tuple(a.profile_arm))
     except (ValueError,KeyError,OSError,IndexError) as error:
         p.exit(1,f'INVALID: {error}\n')
     (Path(a.pv)/f'{a.tag}.live.json').write_text(json.dumps(result,indent=2))

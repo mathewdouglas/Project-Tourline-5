@@ -24,6 +24,53 @@ This log records measurements for the retail US disc build of Gran Turismo 5,
 separately from both GT5 Prologue targets. The working branch is `gt5`.
 Machine-specific dump and RPCS3 paths are in the ignored `AGENTS.local.md`.
 
+## m140/m141: what the heavy opening of a live Monza race costs; SPU_IB_DIRECT does not engage on W6 (2026-12-03)
+
+**Question:** what makes guest 2-12 s of a live Monza race heavy? The FPS drop there is 47-50 against 59.9 later.
+
+**Method:**
+- Clean candidate `007FB68D` (map/profile unchanged), on root's live runner with the exe and tags changed.
+- An external 1 Hz per-thread CPU poller, `scripts/diag/thread_poll.ps1`, in every arm: read-only, about 2.9 CPU s
+  per 50 s run, about 0.06 core.
+- Lane threads are mapped to workloads by the `[hostthread] spurs-lane hosttid= wid=` lines.
+- Reader: `scripts/diag/opening_read.py` (segments, threads, drawprof and lane-cyc windows).
+- Validator: `cwake_live.py --profile-arm <name>`. A profile arm must show exactly the declared profiler; the
+  validator first refused the drawprof arm as a control.
+- Excluded setup attempt: the set log tripped the runner's evidence guard before any launch.
+
+**m140, control / drawprof / control: all arms valid**
+
+| guest s | FPS | cores | W4 (4 lanes) | W6 (1 lane) | present (walker) | present-replay | PPU 27 / 29 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| 2-12 | 50.4 / 50.1 | 7.74 / 7.77 | 2.44 / 2.37 | **0.91 / 0.91** | 0.68 / 0.69 | 0.71 / 0.71 | 0.44 / 0.43-0.46 |
+| 22-32 | 59.9 / 59.9 | 4.36 / 4.47 | 0.34 / 0.35 | 0.50 / 0.53 | 0.37 / 0.40 | 0.38 / 0.41 | 0.46-0.49 |
+
+- **Walker:** CPU per frame was 13.2 ms in the opening against 6.3 ms later.
+- **drawprof** (windows anchored by fitting the race windows to 5 s; 6 ms mean error):
+  - opening: about 2,290 indexed draws per frame, costing 6.2-6.6 ms per frame;
+  - later: about 1,190 draws, costing 3.3-4.0 ms per frame;
+  - both about 2.8 us per draw, so the extra walker cost is draw count, not a per-draw regression;
+  - drawprof explains about +3 ms of the walker's +7 ms;
+  - profile perturbation in the opening: walk +0.4 ms per frame, FPS -0.6 to -0.9, late share 50% against 41-43%.
+- **W6:** in the opening it is one lane at about 18 ms of CPU per 20 ms frame. That is near saturation, but it
+  does not prove W6 sets real-time frame pacing. The re-entry A/B also changed the clock and CPU.
+
+**m141, activation pair** (both `SPURS_LANE_CYC=1`; `SPU_IB_DIRECT` 0 then 1; both valid):
+- W6 trampoline hops in the two opening windows: 33.7M + 35.5M off against 37.8M + 35.7M on. No reduction, against
+  the predeclared bar of at least 20%, so **no screen was run**.
+- W4 hops halved (209.7M -> 111.7M). Yet W4 CPU did not fall measurably: lane cores 2.31 against 2.36, CPU per run
+  5.75-6.95 against 5.95-6.08 ms. Fewer trampoline transfers did not show up as saved cycles at this resolution.
+- Opening FPS was 47.4 against 49.5. That is a single profiled pair; no claim.
+
+**Limit:**
+- No source-backed candidate with a demonstrated removable millisecond in the opening was found this round.
+- W6's opening cost is lifted-body work plus runtime per job, and the direct-dispatch rewrite does not engage there.
+- Native W6 and W6 re-entry stay parked.
+- The walker's extra cost scales with draws at a flat per-draw cost.
+
+Evidence: `scratch/pv/m140-*` and `m141-a*` (logs, clock, frames, threads, opening JSON); window screenshots
+deleted.
+
 ## m139: the live simulation thread never spins in its job-list wait (2026-12-03)
 
 - Private, default-off spin-wait observer (`GT5P_SPINOBS_BUILD`, `scripts/diag/spinobs_*.py`, 24 tests); live Monza
