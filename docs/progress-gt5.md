@@ -24,6 +24,91 @@ This log records measurements for the retail US disc build of Gran Turismo 5,
 separately from both GT5 Prologue targets. The working branch is `gt5`.
 Machine-specific dump and RPCS3 paths are in the ignored `AGENTS.local.md`.
 
+## m146: where the opening's 16-byte writes land and who reads them (live Monza opening, 2026-12-04)
+
+**Offline first (no run):**
+- **Runtime source:**
+  - `gcm_2d_method` stores each NV308A colour word with `vm_write32` at surface base + y x pitch + 4x.
+  - `vp_record_cb` (draw record, on the walker thread) re-reads the bound fragment program's inline constants from
+    guest ucode at every draw (`rsx_fp_collect_constants_to`).
+  - The shader identity hashes code without constants.
+- **Saved boot lines** (not race): local-memory writes whose half-swapped values decode to 5, 5, 5, 1.
+- **Root, read only:** `src/gt5p_native_w6.cpp` reconstructs W6 side lists with this exact nine-word pattern as
+  fragment-uniform patches. Saved W6 fixtures contain it in PUT payloads; these are pattern matches, not executed
+  live FIFO.
+- **What offline data could not give:** live coverage, address reuse or repetition, so a live set was run.
+
+**Observer:** `GT5P_FKOBS=1`, private and default off, never in CMake. Code: `src/gt5p_fkobs{_core.h,.cpp}`, hooks
+from `scripts/diag/fkobs_rt_patch.py` (`GT5P_FKOBS_RT`), build `walkacct_build.py --fkobs`.
+- **Two private copies:**
+  - `cellGcmSys.c`, just before the NV308A store. The hook reads only the guest word at the address that the next
+    statement stores to.
+  - `rsx_d3d12_backend.c`, after the collector's read. It parses the same bytes the collector parses.
+- **Counters only:** no clock reads, and no addresses or values printed.
+- **Build gates:** per-file gates A/B identical and no new profile warning. The backend copy keeps `__LINE__` via
+  `#line`; the first build failed gate B on a `__LINE__` shift and was not used.
+- **Tests, all PASS:**
+  - `scripts/test/fkobs.py`: core counters exact. The production walker, in the default, burst-off and fast-path-off
+    configurations, gives identical effects off/on, and its counters equal an independent simulation.
+  - `scripts/test/fkobs_read.py` 11/11.
+- **Reader fix after the run, stated openly:** the dump thread reads counters one after another while the walker
+  runs. In 4 of 180 dumps that tore a per-call identity by up to 33 words, so the identities are now checked within a
+  256-word slack.
+
+**Set:** as m145. One excluded warm-up on a copy of m144's seed, then c1 (unset) and o1 (`GT5P_FKOBS=1`), each on a
+fresh seed copy (77,757 files, digest `E127E45B...`).
+- **Gates:** POST host 7.6-8.4%, free commit at least 21.4 GiB, clock/wall at least 0.993.
+- **Validity:** `cwake_live` valid for c1 and o1, reader valid. Both hooks ran on one thread; no table overflow, no
+  parse failure, no misaligned program or transfer.
+
+**Result (o1, per frame; guest 2-12 / 12-22 / 22-32 s):**
+
+| | 2-12 s | 12-22 s | 22-32 s |
+|---|---:|---:|---:|
+| NV308A transfers (4 colour words each) | 4,992 | 2,305 | 1,824 |
+| words to a span some draw reads as an FP constant slot | 96.4% | 93.1% | 91.3% |
+| transfers whose surface base is a used program's address | 96.4% | 93.1% | 91.3% |
+| words whose store changes nothing (memory already equal) | 65.3% | 78.5% | 72.7% |
+| of those, after a draw had visited the slot since the last write | 59.0% | 71.3% | 64.7% |
+| words overwritten before any draw visited the slot | 8.9% | 7.8% | 9.5% |
+| draws / constant-slot visits | 2,042 / 30,044 | 1,475 / 13,553 | 1,163 / 10,495 |
+| distinct slots / programs written or used per second | 5,363 / 548 | 1,866 / 283 | 1,371 / 195 |
+
+- **Destination (measured, address level):** almost every word lands in local memory at an inline-constant slot of a
+  fragment program that draws use. Of the 19,835 spans ever written, 19,467 were visited as slots. The surface base
+  is the program itself. These are fragment-constant patches, re-sent for about 540 programs each second at roughly
+  one patch per slot per frame.
+- **Repetition:** 65-79% of the words store the value already there. "Same as the last inline value" equals "no-op"
+  exactly: no foreign write was seen between two inline writes.
+- **Producer:** W6 side lists are a candidate (root's offline match), not measured here.
+- **Limits (root's source-scope note):**
+  - The draw side records that a draw *visited a slot address* (parsed again from ucode). It does not record that
+    the inline value survived to that draw or was the value collected.
+  - A foreign write between an inline write and a draw is invisible unless another inline write follows.
+  - The parse visits slots past the collector's 256-constant copy cap and does not apply its 2048-slot abort, so slot
+    counts are an upper bound.
+  - None of this establishes value lifetime, consumption correctness or permission to skip a store. A native handoff
+    would need the collector's actual per-draw values (`ts[20]`) with generation evidence.
+
+**What a skip could be worth:** the 65% are no-op stores, but a store is about 1 ns of a transfer. Finding out that a
+transfer is a no-op still means decoding its words, so only the per-word dispatch of fully no-op transfers could go.
+The m145 hot-cache estimate is 75 ns per transfer, under synthetic conditions and not a live ceiling. Even all of it
+on 65% of 5,000 transfers is about 0.25 ms/f. That is below the predeclared 1 ms/f bar, and correctness is
+unestablished.
+
+**Observer perturbation** (single control, no range claim): o1 against c1 walk wall was 14.08 / 8.90 / 6.59 against
+12.54 / 8.79 / 6.41 ms/frame (+1.5 ms in the opening). FPS 51.5 / 59.5 / 59.9 against 52.3 / 58.6 / 59.9; cores and
+clock the same.
+
+**Decision:**
+- Identity and destination established at address level: per-frame fragment-constant re-patching, mostly of values
+  already in place.
+- No prototype: no removable class of at least 1 ms/f with an ordering contract is shown.
+- Do not revive W6 native or dispatch work from this.
+- Walker critical-path status: unknown.
+
+Evidence: `scratch/pv/m146-*`, `m146-o1.fkobs.json`, `m146-cache-*.json`.
+
 ## m145: what the subchannel 1-7 words are (live Monza opening, 2026-12-03)
 
 **Observer:** counters only, no clock reads. It is private and default off (`GT5P_SUBHIST=1`) and never in CMake:

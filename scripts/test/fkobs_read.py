@@ -47,7 +47,9 @@ def main():
         res.append(case(d, 'overflow', good[:-1] + [dump(6000.0, 6, ovf_span=1)], False))
         res.append(case(d, 'no_draws', [dump(1000.0 + 1000 * i, i + 1, d_total=0) for i in range(6)], False))
         res.append(case(d, 'negative', good[:3] + [dump(4000.0, 1)] + good[4:], False))
-        res.append(case(d, 'unclassified', good[:-1] + [dump(6000.0, 6, w_first=9)], False))
+        res.append(case(d, 'torn_within_slack', good[:-1] + [dump(6000.0, 6, w_slot=4200 + 33)], True))
+        res.append(case(d, 'unclassified', good[:-1] + [dump(6000.0, 6, w_first=10 + 300)], False))
+        res.append(case(d, 'slot_beyond_slack', good[:-1] + [dump(6000.0, 6, w_slot=4200 - 300)], False))
         res.append(case(d, 'malformed', good + ['[fkobs] unix_ms 7000.0 w_total'], False))
         res.append(case(d, 'no_dumps', [], False))
     finally:

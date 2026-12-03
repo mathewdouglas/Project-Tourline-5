@@ -14,7 +14,10 @@ Checks; any failure is printed and the exit status is 1 (numbers still printed, 
   - no counter decreases between consecutive dumps inside a segment;
   - over the whole run: x_thread = 0 (both hooks on one thread), no table overflow, draws were hooked;
   - per segment: w_local + w_main = w_total, classified words (first + same + different) = slot + non-slot words =
-    w_total (nothing unclassified), no-op-after-read <= no-op, same <= words - first.
+    w_total (nothing unclassified), no-op-after-read <= no-op, same <= words - first. These identities hold per hook
+    call, but the dump thread reads the counters one after another while the walker runs, so a dump can be torn by
+    the words written meanwhile (m146-o1: 4 of 180 dumps, by at most 33 words); each identity is therefore checked
+    within --slack-words (default 256) at each segment end, and the slack is reported.
 """
 import argparse
 import json
@@ -53,11 +56,13 @@ def segment(s, ds, frames, a):
         errs.append(f'negative differences: {neg[:10]}')
     g = {k: d1[k] - d0.get(k, 0) for k in d1 if k != 'unix_ms'}
     w = g['w_total']
-    if g['w_local'] + g['w_main'] != w:
-        errs.append('local + main words != words')
     cls = g['w_first'] + g['w_same'] + g['w_diff']
-    if cls != w or g['w_slot'] + g['w_noslot'] != w:
-        errs.append(f'unclassified words: {w - cls}')
+    gaps = {'local+main': w - g['w_local'] - g['w_main'], 'first+same+diff': w - cls,
+            'slot+noslot': w - g['w_slot'] - g['w_noslot']}
+    over = {k: v for k, v in gaps.items() if abs(v) > a.slack_words}
+    if over:
+        errs.append(f'unclassified words beyond the torn-dump slack: {over}')
+    r['identity_gaps_words'] = gaps
     if g['w_noop_read'] > g['w_noop'] or g['w_same'] > w - g['w_first']:
         errs.append('inconsistent no-op/same counts')
     nn, ww = max(n, 1), max(w, 1)
@@ -81,6 +86,7 @@ def segment(s, ds, frames, a):
 def main():
     ap = argparse.ArgumentParser(); ap.add_argument('pv'); ap.add_argument('tag'); ap.add_argument('--json')
     ap.add_argument('--interval-s', type=float, default=1.0)
+    ap.add_argument('--slack-words', type=int, default=256, help='torn-dump tolerance for the per-call identities')
     a = ap.parse_args()
     p = lambda ext: os.path.join(a.pv, a.tag + ext)
     miss = [f'missing {a.tag}{e}' for e in ('.live.json', '.err', '.frames.csv') if not os.path.exists(p(e))]
