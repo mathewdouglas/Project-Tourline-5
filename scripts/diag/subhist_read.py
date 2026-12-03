@@ -35,7 +35,10 @@ def parse(line):
 
 
 def dumps(path):
-    return [parse(l) for l in open(path, errors='replace') if l.startswith('[subhist] unix_ms')]
+    lines = list(open(path, errors='replace'))
+    if any(l.startswith('[subhist-error]') for l in lines):
+        raise ValueError('diagnostic output truncated or formatting failed')
+    return [parse(l) for l in lines if l.startswith('[subhist] unix_ms')]
 
 
 def val(d, k):
@@ -107,7 +110,10 @@ def main():
     if miss:
         print('INVALID: ' + '; '.join(miss)); sys.exit(1)
     live = json.load(open(p('.live.json')))
-    ds = dumps(p('.err'))
+    try:
+        ds = dumps(p('.err'))
+    except (ValueError, IndexError) as e:
+        print(f'INVALID: {e}'); sys.exit(1)
     frames = [list(map(float, l.split(','))) for l in open(p('.frames.csv')) if l.strip()]
     if not ds:
         print('INVALID: no [subhist] dumps'); sys.exit(1)

@@ -42,10 +42,13 @@ def main():
     d = tempfile.mkdtemp(prefix='subhist-read-', dir=os.path.join(ROOT, 'scratch'))
     fails = 0
 
-    def case(name, mutate, want_ok, want_text=None, drop=None, check_json=None):
+    def case(name, mutate, want_ok, want_text=None, drop=None, check_json=None, log_line=None):
         nonlocal fails
         tag = 't' + str(abs(hash(name)) % 100000)
         write(d, tag, mutate)
+        if log_line:
+            with open(os.path.join(d, tag + '.err'), 'a') as fo:
+                fo.write(log_line + '\n')
         if drop:
             os.remove(os.path.join(d, tag + drop))
         js = os.path.join(d, tag + '.out.json')
@@ -84,6 +87,10 @@ def main():
         case('attempted words above declared words fail', over, False, 'attempted words')
         case('segment without a dump pair fails', gap, False, 'no dump pair')
         case('missing frame log fails', None, False, 'missing', drop='.frames.csv')
+        case('truncated diagnostic snapshot fails', None, False, 'diagnostic output truncated',
+             log_line='[subhist-error] output truncated or formatting failed')
+        case('malformed diagnostic snapshot fails', None, False, 'INVALID:',
+             log_line='[subhist] unix_ms 1 peek')
     finally:
         shutil.rmtree(d, ignore_errors=True)
     if fails:

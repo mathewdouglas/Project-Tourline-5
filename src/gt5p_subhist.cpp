@@ -40,12 +40,25 @@ extern "C" void gt5p_sh_copy(uint32_t len, uint32_t count)
 
 namespace {
 char s_buf[1 << 20];
+bool s_dump_bad;
 int put(int o, const char* f, ...)
 {
+    if (s_dump_bad) return o;
+    if (o < 0 || (size_t)o >= sizeof s_buf - 1) {
+        s_dump_bad = true;
+        return 0;
+    }
+    const size_t room = sizeof s_buf - (size_t)o - 1; // leave room for the final newline
     va_list a; va_start(a, f);
-    const int n = vsnprintf(s_buf + o, sizeof s_buf - (size_t)o - 2, f, a);
+    const int n = vsnprintf(s_buf + o, room, f, a);
     va_end(a);
-    return n > 0 ? o + n : o;
+    // vsnprintf returns the size it needed, which can exceed the bytes written.
+    // Reject the whole snapshot instead of advancing past the buffer or publishing partial counters.
+    if (n < 0 || (size_t)n >= room) {
+        s_dump_bad = true;
+        return o;
+    }
+    return o + n;
 }
 DWORD WINAPI dumper(void*)
 {
@@ -56,6 +69,7 @@ DWORD WINAPI dumper(void*)
         FILETIME ft; GetSystemTimePreciseAsFileTime(&ft);
         const double unix_ms = (((uint64_t)ft.dwHighDateTime << 32 | ft.dwLowDateTime) - 116444736000000000ull) / 1e4;
         const volatile ShHist* h = &s_h;
+        s_dump_bad = false;
         int o = put(0, "[subhist] unix_ms %.3f peek %llu copies %llu bytes %llu wrap %llu", unix_ms,
                     (unsigned long long)h->peek, (unsigned long long)h->copies, (unsigned long long)h->copy_bytes,
                     (unsigned long long)h->word_wrap);
@@ -78,6 +92,11 @@ DWORD WINAPI dumper(void*)
         for (int s = 1; s < 8; s++)
             for (unsigned m = 0; m < SH_NM; m++)
                 if (h->x2d[s][m]) o = put(o, " x%d.%04X %llu", s, m << 2, (unsigned long long)h->x2d[s][m]);
+        if (s_dump_bad) {
+            fputs("[subhist-error] output truncated or formatting failed\n", stderr);
+            fflush(stderr);
+            continue;
+        }
         s_buf[o++] = '\n';
         fwrite(s_buf, 1, (size_t)o, stderr); fflush(stderr);
     }
