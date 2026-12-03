@@ -12,7 +12,7 @@
  * Cost per switch: one RDTSC and a few stores on the walker thread; no allocation, no lock, no OS call. Wrapped calls
  * from any other thread, or outside a walk, go straight to the original and are only counted.
  * Output: a separate thread prints cumulative counters every GT5P_WALKACCT_MS (default 1000) with UTC and TSC:
- * "[walkacct] unix_ms ... tsc ... walks ... walk_ticks ... <cat> <ticks> <calls> ...". scripts/diag/walkacct_read.py
+ * "[walkacct] unix_ms ... tsc ... walks ... walk_ticks ... other ... refused ... cmd_other ... <cat> <ticks> <calls> ...". scripts/diag/walkacct_read.py
  * differences them over clock-aligned windows. */
 #include <windows.h>
 #include <intrin.h>
@@ -88,8 +88,41 @@ extern "C" void gt5p_wa_walk_end(void)
     wa_walk_end(&s_a, __rdtsc());
 }
 
+/* Command-layer scopes (private compile of cellGcmSys.c, scripts/diag/walkacct_rt_patch.py). Plain calls with no
+ * control flow at the call site, so the patched walk keeps its profile records (IR PGO hashes the CFG; a direct call
+ * adds no edge). Off: one load and return. On another thread: counted only. At depth > 0 or outside a walk: refused
+ * and counted. The clock is read only when the category changes. */
+static volatile LONG64 s_cmd_other;
+static inline void wa_sw_on(int cat)
+{
+    if (s_owner != GetCurrentThreadId()) { InterlockedIncrement64(&s_cmd_other); return; }
+    const int c = wa_scope_check(&s_a, cat);
+    if (c < 0) { s_a.refused++; return; }
+    wa_scope_apply(&s_a, cat, c, c ? __rdtsc() : 0);
+}
+extern "C" void gt5p_wa_sw(int cat)
+{
+    if (!g_wa_on) return;
+    if (cat <= WA_OUTSIDE || cat >= WA_N) cat = WA_RESIDUAL;
+    wa_sw_on(cat);
+}
+extern "C" void gt5p_wa_pkt(uint32_t type, uint32_t subch, uint32_t method, uint32_t count)
+{
+    if (!g_wa_on) return;
+    wa_sw_on(wa_packet_class(type, subch, method, count));
+}
+extern "C" void gt5p_wa_hdrp(const void* header)
+{
+    if (!g_wa_on) return;
+    uint32_t w; memcpy(&w, header, 4);
+    wa_sw_on(wa_header_class(_byteswap_ulong(w)));
+}
+
 namespace {
-const char* const k_name[WA_N] = { "outside", "residual", "draw_ix", "draw_arr", "draw_imm", "clear", "state", "tex", "frame" };
+const char* const k_name[WA_N] = { "outside", "residual", "draw_ix", "draw_arr", "draw_imm", "clear", "state", "tex", "frame",
+                                   "lock", "flip", "tail", "m_xconst", "m_xprog", "m_draw", "m_vtxarr", "m_vtximm", "m_tex",
+                                   "m_frag", "m_surf", "m_sync", "m_report", "m_subch", "m_state" };
+static_assert(sizeof(k_name) / sizeof(k_name[0]) == WA_N, "category names");
 char s_buf[4096];
 DWORD WINAPI dumper(void*)
 {
@@ -100,9 +133,10 @@ DWORD WINAPI dumper(void*)
         FILETIME ft; GetSystemTimePreciseAsFileTime(&ft);
         const double unix_ms = (((uint64_t)ft.dwHighDateTime << 32 | ft.dwLowDateTime) - 116444736000000000ull) / 1e4;
         const volatile WaAcct* a = &s_a;
-        int o = snprintf(s_buf, sizeof s_buf, "[walkacct] unix_ms %.3f tsc %llu walks %llu walk_ticks %llu other %llu",
-                         unix_ms, (unsigned long long)__rdtsc(), (unsigned long long)a->calls[WA_RESIDUAL],
-                         (unsigned long long)a->walk_ticks, (unsigned long long)a->other_thread);
+        int o = snprintf(s_buf, sizeof s_buf, "[walkacct] unix_ms %.3f tsc %llu walks %llu walk_ticks %llu other %llu refused %llu cmd_other %llu",
+                         unix_ms, (unsigned long long)__rdtsc(), (unsigned long long)a->walks,
+                         (unsigned long long)a->walk_ticks, (unsigned long long)a->other_thread,
+                         (unsigned long long)a->refused, (unsigned long long)s_cmd_other);
         for (int k = 1; k < WA_N; k++)
             o += snprintf(s_buf + o, sizeof s_buf - o, " %s %llu %llu", k_name[k], (unsigned long long)a->ticks[k],
                           (unsigned long long)a->calls[k]);
