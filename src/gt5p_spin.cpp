@@ -50,8 +50,8 @@ static void spin_prof_add(int phase, unsigned long long c0, unsigned long long w
     t_sp = SpinProf{}; t_sp.last_ms = now; t_sp.thr_cyc0 = c1;
 }
 
-#if defined(GT5P_JOBWAIT_HOOK) && defined(GT5P_CWAKE_BUILD)
-#error "GT5P_JOBWAIT_HOOK and GT5P_CWAKE_BUILD are separate private builds"
+#if defined(GT5P_JOBWAIT_HOOK) + defined(GT5P_CWAKE_BUILD) + defined(GT5P_SPINOBS_BUILD) > 1
+#error "GT5P_JOBWAIT_HOOK, GT5P_CWAKE_BUILD and GT5P_SPINOBS_BUILD are separate private builds"
 #endif
 #ifdef GT5P_JOBWAIT_HOOK
 /* Private diagnostic builds only (scripts/diag/jobwait_build.py): the job-list wait recorder, src/gt5p_jobwait.cpp. */
@@ -80,6 +80,19 @@ static void spin_pause_body(uint32_t* n);
 extern "C" __declspec(noinline) void gt5p_spin_pause(uint32_t* n)
 {
     t_cw_ret = _ReturnAddress();
+    spin_pause_body(n);
+}
+static void spin_pause_body(uint32_t* n)
+#elif defined(GT5P_SPINOBS_BUILD)
+/* Private diagnostic builds only (scripts/diag/spinobs_build.py): the spin-wait observer, src/gt5p_spinobs.cpp.
+ * It counts this call by site, thread and tier before the unchanged step runs; with GT5P_SPINOBS unset it returns
+ * at once. */
+#include <intrin.h>
+extern "C" void gt5p_spinobs_pause(void* ret, uint32_t i);
+static void spin_pause_body(uint32_t* n);
+extern "C" __declspec(noinline) void gt5p_spin_pause(uint32_t* n)
+{
+    gt5p_spinobs_pause(_ReturnAddress(), *n);
     spin_pause_body(n);
 }
 static void spin_pause_body(uint32_t* n)
