@@ -522,3 +522,81 @@ Retained: m136/m137 raw failed attempts, m138 provenance/gates/clock/frame/CPU/l
 inactive ON row are labelled in the result record. Native helper executable/build recipe retained for
 reproduction; its disposable object removed. No game or sampler remains running. Protected engines/maps/
 profiles, seeds and the rejected folder were not edited.
+
+### m139: what the live simulation thread's job-list wait actually does (2026-12-03)
+
+**Answer: in the live Monza race, `9qstY` enters the same W2 wait (header `4024E080`) about 1,019 times a second,
+but never once reaches the spin loop: every wait is already over at its first check. There is no pause, yield or
+timer tier for a completion wake to replace, so the replay-scoped wake has nothing to bind to.** The live callers also
+differ from the replay's. No new target, guard or activation follows.
+
+**Source audit of the wait** (`func_00C3503C`; disassembly of 01.04 and the lifted code in `generated/`):
+- 14 call sites, four of them TOC stubs (`D93D68`, `D97148`, `D9BA78`, `116CB50`) that branch to it. The saved LR
+  at `r1+0xA0` is therefore the stub caller's return address. The replay caller `0x003E7458` is in `func_003E741C`,
+  after `bl D97148`.
+- Entry: if status `*(obj+0x18)` < 0, or the queue `*(obj+0x2C)` is 0, it returns at once.
+- If bit 34 of `*(queue+0xE0)` (`rldicl r0,r3,30,63` at `0x00C35078`) is clear, it goes to `C350C4`: one predicate
+  check, then a trampoline into the spin-patched `func_00C350C0` only when the job is not done.
+- If the bit is set, it goes to `C3508C`: a call to `C450C0`, then its **own copy of the loop whose back edge is not
+  spin-patched**, so it never reaches `gt5p_spin_pause` or the wake. `func_00C350B0`'s copy of the loop is
+  unreachable (it goes straight to the exit).
+
+**Observer** (private, default off): `src/gt5p_spinobs.cpp`, `src/gt5p_spinobs_core.h`, the `GT5P_SPINOBS_BUILD`
+branch of `src/gt5p_spin.cpp`, and `scripts/diag/spinobs_{patch,build,read}.py`.
+- **Build:** `D:\pt5-spinobs139b` (`9BCFF8A6...`, map `E5D14BA3...`). It is the clean candidate `007FB68D...` with
+  only the spin helper and lifted chunk 005 replaced (the chunk patched as a private copy, never in `generated/`)
+  and one object added.
+- **Hooks**, all read-only on guest memory:
+  - every spin-helper call, counted by tier and identity: thread, site, caller, header, workload;
+  - the wait entry, with the path computed from the same reads the guest makes;
+  - `C3508C`, counting its iterations.
+- **Counters:** a fixed table, written only by the owning thread. A separate thread prints the changed rows every
+  second.
+- **Tests:** `scripts/test/spinobs.py`, 24 checks, all PASS, on the built objects:
+  - exact tiers, paths, iterations, identities and thread name;
+  - the reader reproduces the exact deltas;
+  - no guest write;
+  - the linked chunk calls its hooks, and `C3508C` still has no spin call;
+  - the production `gt5p_spin.cpp` disassembles identically to HEAD.
+- **Hook cost:** +5 ns per helper call at the `00C350C0` site and +6 ns per wait entry.
+
+**Live window** `m139-o1` (predeclared in `m128-predeclared.txt`):
+- Route, gates and clock as in m138: root's runner with only the exe, tag and log names changed.
+- PRE/POST gates passed: free commit 17.9 / 18.0 GiB, host CPU 11.45% / 10.57%.
+- The clock is valid (`cwake_live.py`): clock/wall 0.9989, 6.04 CPU s per simulated second, 56.7 FPS, p99 24.6 ms.
+  These are descriptive only, but close to m138's OFF arm (0.9973, 6.09).
+- Observer snapshots cover guest 2,220-31,219 ms (29.0 s wall), with no table overflow.
+
+| thread | wait entries/s | exit at once (path 0) | real job list (path 1) | unpatched C3508C (path 2) | spin-helper calls |
+|---|---:|---:|---:|---:|---:|
+| `9qstY` | 2,997 | 1,978 | 1,019: W2 `4024E080` from `003E7CE4` (959/s, in `func_003E7C74`), `00583810` (60/s, `func_005836E4`) | 0 | **0** |
+| `gFKsE` | 23,963 | 12,956 | 11,007: W1 `40240080` and W0 `40232080`, about 20 callers | 0 | 159: 3 episodes, 2 timer steps |
+
+Reading, against the predeclared cases:
+- **Not (a):** no thread took the unpatched `C3508C` path.
+- **(b) holds in its strongest form:** `9qstY` made no spin-helper call at all. A path-1 wait that is not done
+  trampolines into `func_00C350C0`, whose first back edge calls the helper with i=0 and is counted. So every one of
+  the 29,580 live W2 waits in the window ended at `C350C4`'s first check (done, or the status exit).
+- **(c), secondary:** even if the loop ran, the callers are `003E7CE4` / `00583810`, not the replay's `003E7458`.
+- The m138 ON arm's `site=2, caller=144` cumulative rejections fit this. The caller rejections can be `gFKsE`'s rare
+  timer steps at the `00C350C0` site, which the observer read with caller 0 (unexplained). `site` counts other loops
+  at boot or in menus.
+
+The replay's 911 waits/s (m131), most of which spent hundreds of microseconds after the commit, are therefore a
+replay-route behaviour. In this live race the W2 job has already finished when the simulation thread asks.
+Why the replay differs (more CPU load, about 7.6 against 6.0 cores, or a different call path) was not measured.
+
+**Observer cost and controls:**
+- About 27,000 entry hooks and 5 helper calls per second, times the measured per-call costs, is about 0.02% of one
+  core, under the predeclared 0.5% bar. So the matched control `m139-c0` was not run.
+- The replay reference `m139-r1` was not needed. `gFKsE`'s spin-helper rows in the same live run are an in-game
+  positive control for the helper hook, and the entry hook counted every thread's waits.
+
+**Limits:**
+- One live route, one 29 s window, opponents not frozen.
+- Path 1 does not separate "job done" from the status exit (both end without waiting).
+- Thread identity is by name only.
+
+Retained: `scratch/pv/m139-*` (logs, clock, frames, observer JSON, build and test records), the observer build
+`D:\pt5-spinobs139b`. The superseded first build `D:\pt5-spinobs139` (same sources before a counter declaration
+change) is unused; the tool refused its removal, so it awaits the user.

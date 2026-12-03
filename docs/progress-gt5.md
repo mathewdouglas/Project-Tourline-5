@@ -24,6 +24,15 @@ This log records measurements for the retail US disc build of Gran Turismo 5,
 separately from both GT5 Prologue targets. The working branch is `gt5`.
 Machine-specific dump and RPCS3 paths are in the ignored `AGENTS.local.md`.
 
+## m139: the live simulation thread never spins in its job-list wait (2026-12-03)
+
+- Private, default-off spin-wait observer (`GT5P_SPINOBS_BUILD`, `scripts/diag/spinobs_*.py`, 24 tests); live Monza
+  window guest 2.2-31.2 s, gates passed, clock valid (0.999, 6.04 CPU s per sim s).
+- `9qstY` enters the W2 wait (`4024E080`) 1,019 times/s with a real job list, from `003E7CE4`/`00583810` (not the
+  replay's `003E7458`), and makes zero spin-helper calls: every wait is over at its first check. No thread takes the
+  unpatched `C3508C` copy of the loop. The completion wake has nothing to wake live; no new target or guard.
+- See docs/cwake-prototype.md (m139).
+
 ## m134 continued: hardened route validated; completion-wake screen INVALID (n1 window edge, f3 POST gate) (2026-12-03)
 
 - `m134-v1` (OFF): the route reached and showed the pinned Monza replay (dumps), loaded it and admitted exactly one Select.

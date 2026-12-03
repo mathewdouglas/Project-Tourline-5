@@ -1,5 +1,10 @@
 # AGENTS.md
 
+Latest live diagnosis (2026-12-03, m139): in the live Monza race `9qstY` enters the W2 job-list wait about
+1,019 times/s but never spins: every wait is over at its first check (zero spin-helper calls; no thread takes
+the unpatched `C3508C` loop copy), and its callers differ from the replay's. The completion wake has no live
+target. Private observer `GT5P_SPINOBS_BUILD` (default off); see `docs/cwake-prototype.md` m139.
+
 Latest live check (2026-12-03, m138): the private replay-targeted completion wake did not bind or signal in
 the live Monza ON run. Race/recorder/gates were clean, but the set stopped on scope validity; no live gain.
 Hook is timer-tier-only, so different caller versus wait finishing earlier remains unknown. Preserve
