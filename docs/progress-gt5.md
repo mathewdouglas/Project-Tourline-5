@@ -24,7 +24,47 @@ This log records measurements for the retail US disc build of Gran Turismo 5,
 separately from both GT5 Prologue targets. The working branch is `gt5`.
 Machine-specific dump and RPCS3 paths are in the ignored `AGENTS.local.md`.
 
-## m140/m141: what the heavy opening of a live Monza race costs; SPU_IB_DIRECT does not engage on W6 (2026-12-03)
+## m142: why SPU_IB_DIRECT barely touches W6 (offline audit); direction stopped (2026-12-03)
+
+**Method:** `scripts/diag/w6_ibd_audit.py`, offline only.
+- It builds `w6_replay.py`'s complete-operation oracle against a private copy of the W6 TU in a temporary folder.
+  Each rewritten site's guard is renamed to a probe that records the site, the target and the per-context guard
+  terms, then returns 0, so the trampoline path is unchanged.
+- Generated sources, fixtures and the runtime are unmodified.
+- Fixtures: `w6_fixtures` (6 ops) and `w6_fixtures_trk` (32 ops); every op matched the oracle.
+
+**Result:**
+- The 207 rewritten sites account for 27.1% of replay hops in both sets.
+- **Only 2 of 5,678 (and 20 of 77,753) site executions branch to a target in the site's case list.** The rewrite's
+  candidates are the entries the body loads with `ila` near the branch. W6's actual computed targets are something
+  else; all are registered lifted entries:
+  - **pc-relative interrupt toggles:** `brsl $2, next; ai $2,$2,8; bid $2` at `0x23344`, and `bie` to the next
+    instruction at `0x110B4`/`0x11080`. Live, these mostly run inside the native scene DMA/gather hooks, which the
+    replay forces off;
+  - **relative jump tables:** `0x1E8C0` (16 entries indexed by r4, base `0x1E8F4`) and `0x12CDC`;
+  - **link-derived returns:** `0x0A6A0 -> 0x087B0`, `0x08940 -> 0x06478`. These are not statically constant.
+- So for W6 the switch almost never has a matching case. **This is a target-set miss, not a guard rejection.** The
+  replay cannot evaluate the guard's runtime-global and resident-span terms, and it delivers no interrupts, so live
+  pending-event refusals are not modelled. In the replay, irq_saved and pending were 0.
+- **Compiled candidate:** `007FB68D`'s W6 object contains the guard and switch at `func_0001E8C0`, with a
+  `g_spu_ib_direct` read and the `spu_ib_direct_init` slow path. The object has 70 `g_spu_ib_direct` references for
+  207 sites because the compiler merged them.
+
+**Ceiling, if every execution outside the native-covered regions went direct:**
+- About 401 (6-op set) to 1,136 (32-op set) executions per W6 op, at about 42 W6 jobs per 20 ms opening frame
+  (m105 rate).
+- In m141, W4 lost about 9.8M hops per second with no detectable CPU change (within about 0.1 core). That bounds the
+  saving at about 10 ns or less per hop.
+- So the ceiling is about 0.17-0.47 ms per frame on W6's lane. That is under the ~1 ms bar, and even reaching it
+  would need jump-table and toggle extensions plus link-derived returns that are not statically derivable.
+- **Stopped. No prototype was built.**
+
+Limits:
+- The fixture mix comes from a saved window, not the live opening.
+- The replay has no natives and no interrupts.
+- The per-hop bound is a detection limit, not a measured saving.
+
+## m140/m141: what the heavy opening of a live Monza race costs; no qualifying W6 hop reduction from SPU_IB_DIRECT (2026-12-03)
 
 **Question:** what makes guest 2-12 s of a live Monza race heavy? The FPS drop there is 47-50 against 59.9 later.
 
@@ -64,7 +104,7 @@ Machine-specific dump and RPCS3 paths are in the ignored `AGENTS.local.md`.
 
 **Limit:**
 - No source-backed candidate with a demonstrated removable millisecond in the opening was found this round.
-- W6's opening cost is lifted-body work plus runtime per job, and the direct-dispatch rewrite does not engage there.
+- W6's opening cost is lifted-body work plus runtime per job, and no qualifying W6 hop reduction was demonstrated for the direct-dispatch rewrite (m142 explains why).
 - Native W6 and W6 re-entry stay parked.
 - The walker's extra cost scales with draws at a flat per-draw cost.
 
