@@ -1,5 +1,13 @@
 # AGENTS.md
 
+Latest walk identity (2026-12-03, m145): the live Monza opening's subchannel 1-7 load is about 5,000 NV308A
+inline image transfers per frame (subch 5: point/size, then 4 colour words written to guest memory) plus their
+NV3062 surface setups (subch 3), all through the walker's general per-word body. These are guest-memory effects,
+not shown redundant. Offline, the production walker costs 75 ns per transfer in a hot cache (about 0.4 ms/f; dispatch
+bound about 0.35 ms/f), far below m144's live 2.71 ms upper bound; the gap is unmeasured. No prototype. m144's
+"37,410 packets/f" are attempted words plus burst peeks. Counter observer `GT5P_SUBHIST` (private); see
+progress-gt5.md m145.
+
 Latest walk accounting (2026-12-03, m144): with a controlled cache (seed copies per arm), the live Monza
 opening's command layer splits into small classes (0.04-0.09 us per packet). The only class over 1 ms/frame is
 subchannel 1-7 packets on the walker's general per-word body. It costs 2.71 ms/f at guest 2-12 s with 37,000

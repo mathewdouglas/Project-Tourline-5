@@ -24,6 +24,78 @@ This log records measurements for the retail US disc build of Gran Turismo 5,
 separately from both GT5 Prologue targets. The working branch is `gt5`.
 Machine-specific dump and RPCS3 paths are in the ignored `AGENTS.local.md`.
 
+## m145: what the subchannel 1-7 words are (live Monza opening, 2026-12-03)
+
+**Observer:** counters only, no clock reads. It is private and default off (`GT5P_SUBHIST=1`) and never in CMake:
+`src/gt5p_subhist{_core.h,.cpp}`, hooks in a patched copy of `cellGcmSys.c` (`scripts/diag/subhist_rt_patch.py`,
+`GT5P_SUBHIST_RT`), built with `scripts/diag/walkacct_build.py --subhist`.
+- **Counted separately:**
+  - true main-loop headers by subchannel, type and first method, with their declared words;
+  - data-less headers;
+  - general-body words attempted;
+  - words handed to `gcm_2d_method`;
+  - burst peeks rejected on a nonzero-subchannel header;
+  - NV0039 copies, with bytes.
+- **Header hook position:** right after the decode, the hook changed the walk's PGO CFG hash (bisected). It sits just
+  before the semaphore test instead, with no exit in between.
+- **Root's fix before any launch:** the dump printer could advance past its 1 MiB buffer. It is now bounded; a dump
+  that does not fit is refused whole (`[subhist-error]`), and the reader rejects it.
+- **Tests, all PASS:**
+  - `scripts/test/subhist.py`: the production walker on a synthetic FIFO with `GCM_SUBCH1_M2MF=1`, in the default,
+    burst-off and fast-path-off configurations. Effects are identical off/on, copies are done and counts are exact.
+  - `subhist_read.py` 8/8, `subhist_print.py`.
+- **Exe:** `D:\pt5-subhist145c\gt5.exe` `243C8B42...`. Gates A/B identical, no new profile warning.
+
+**Set:**
+- One excluded warm-up (m145-w0) on a copy of m144's seed; the user's cache was not touched.
+- Then c1 (unset) and o1 (`GT5P_SUBHIST=1`), each on a fresh seed copy (77,621 files, digest `57DFE944...`, 3,003
+  learned entries each).
+- All gates passed: host CPU 3.0-9.6%, free commit at least 20.5 GiB, clock/wall at least 0.998. The reader is valid
+  with no `[subhist-error]`.
+- A first chain was held in its cache copy for root's fix: no gate, no launch.
+
+**Identity (o1, per frame; guest 2-12 / 12-22 / 22-32 s):**
+
+| subch | object (per the walker's handling) | headers | words | what the words are |
+|---|---|---:|---:|---|
+| 5 | NV308A image-from-CPU | 9,981 / 4,688 / 3,656 | 34,934 / 16,407 / 12,796 | per transfer: 0x304 x3 (point, size out, size in), then 0x400 x4 colour words, each a 4-byte `vm_write32` into guest memory; 4,991 / 2,344 / 1,828 transfers |
+| 3 | NV3062 context surface | 1,731 / 1,002 / 819 | 2,879 / 1,664 / 1,360 | 0x184 (DMA) x2, 0x300 (format, pitch), 0x30C (offset): about one surface per 8.7 transfers |
+| 6 | NV3089 scaled image | 20 | 75 | 5 blits per frame |
+| 1 | NV0039 copy | 5.8 / 0.7 / 0.3 | 21 / 2.5 / 1 | 1.9 / 0.2 / 0.1 copies, 307 / 97 / 3 KiB |
+| 7 | user command 0xB00 | 1 | 1 | early exit before `gcm_2d_method` |
+
+- **Data-less headers on subchannels 1-7:** none.
+- **Burst peeks rejected on a nonzero subchannel:** about 53 per frame, so the words do not come from burst
+  interleaving.
+- **Words:** words attempted equal words declared, and every one except the user command reaches `gcm_2d_method`.
+- **Check against m144:** subchannels 5 and 3 together give about 37,800 words per frame in the opening. That matches
+  m144's 37,410 "calls" (a different run) under the corrected meaning, words plus peeks.
+
+**Cost bound (offline, production object):** `scratch` bench of the candidate's runtime library walking the same
+pattern (subch 3 setup per 9 transfers, subch 5 7-word transfers). Hot cache, no observer:
+- 10 ns per word and 75 ns per transfer, against 3.5 ns per transfer for the same writes alone;
+- about 0.4 ms/frame at the opening's 5,000 transfers.
+
+The general body's dispatch removable by a dedicated NV308A/NV3062 path is therefore bounded at about 0.35 ms/frame in
+a hot cache. m144's live 2.71 ms (an upper bound including observer cost) is far above that. The difference is
+unmeasured: likely candidates are cold reads of SPU-written FIFO words, destination lines, and observer cost. None of
+it is shown to be removable by a faster path.
+
+**Observer perturbation:** single control, so no range claim. o1 walk wall against c1 was 12.83 / 8.62 / 6.20
+against 12.91 / 8.61 / 6.33 ms/frame; FPS, cores and clock were the same.
+
+**Result:**
+- **Identity established.** The opening's subchannel load is about 5,000 small NV308A inline image transfers per frame
+  (16 bytes each into guest memory) plus their NV3062 surface setups. These are effects (guest memory writes) and are
+  not assumed redundant.
+- **No prototype.** No removable cost of 1 ms/frame or more with a correctness contract is established; the
+  demonstrated dispatch bound is about 0.35 ms/frame.
+- **Possible next step (not run):** find out where the 16-byte writes land and what the game does with them (for
+  example the same values rewritten), before any batching.
+- **Walker critical-path status:** unknown.
+
+Evidence: `scratch/pv/m145-*`, `m145-o1.subhist.json`, `m145-cache-*.json`, `m145-hold-record.txt`.
+
 ## m144: command-layer split of the live Monza walk, controlled cache (2026-12-03)
 
 **Observer:** private, default off, never in CMake. `scripts/diag/walkacct_build.py --rt` compiles a patched copy
@@ -57,7 +129,7 @@ within 0.3%.
 
 | guest s | walk | backend draws etc. | header decode | subch 1-7 | other 3D state | vtx array | draw methods | xform prog | tex | xconst | rest | walks/f |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| 2-12 | 14.27 | 6.25 | 0.94 | 2.71 (37,410 pkts) | 1.17 | 0.95 | 0.77 | 0.47 | 0.41 | 0.29 | 0.31 | 30.6 |
+| 2-12 | 14.27 | 6.25 | 0.94 | 2.71 (37,410 calls†) | 1.17 | 0.95 | 0.77 | 0.47 | 0.41 | 0.29 | 0.31 | 30.6 |
 | 12-22 | 9.74 | 4.83 | 0.50 | 1.33 (18,818) | 0.85 | 0.62 | 0.55 | 0.31 | 0.28 | 0.22 | 0.25 | 8.7 |
 | 22-32 | 7.07 | 3.65 | 0.34 | 0.59 (14,286) | 0.71 | 0.46 | 0.42 | 0.25 | 0.24 | 0.16 | 0.22 | 7.0 |
 
@@ -65,12 +137,14 @@ within 0.3%.
 - **Lock, flip and tail:** together under 0.02 ms/f.
 - **Method classes:** every class costs 0.04-0.09 us per packet, except texture (0.2 us).
 - **Subchannels 1-7** stand out:
-  - Packets on them are 37,410 per frame in the opening and fall with the walks.
+  - The class was entered 37,410 times per frame in the opening (falling with the walks).
+    † **Corrected in m145:** these are not packets. The hook sat inside the general per-word loop, so it counts
+    attempted data words plus rejected burst peeks. m145 measured about 11,700 true headers and 37,900 words.
   - GT5 sets `GCM_SUBCH1_M2MF=1`, so they never take the fast path or the burst. Each one leaves the burst, takes a
     main-loop header decode and goes through the general per-word body, ending in `gcm_2d_method`.
-  - Their count is close to the number of main-loop header decodes (41,839 / 23,607 / 15,733).
-  - Which subchannels and methods they are was not recorded: no `[M2MF] unexpected method` line appeared, and no
-    method histogram was taken.
+  - Their count is close to the number of main-loop header decodes (41,839 / 23,607 / 15,733), but those are
+    words, not headers (see the correction above).
+  - Which subchannels and methods they are was not recorded here; m145 identifies them.
 
 **Observer perturbation (o1 against c1/c2):**
 - **Walk wall** is outside the controls in all three segments:
