@@ -41,7 +41,7 @@ Line anchors in `rsx_d3d12_backend.c`: hitch and replayprof 1079-1206; shader bu
 
 ## 2. What m143 can support
 
-Same tag on all three arms: `9ee240de50b985cb`. c1 loaded 0 entries and wrote the file (it ends near 3591). o1 then loaded 3583. c2 loaded 4274. A new exe changes the tag by size, last-write time and the RSX environment. The arms share a process-local driver cache and they were run in that order. o1 carries the walk-accounting observer.
+Same tag on all three arms: `9ee240de50b985cb`. c1 loaded 0 entries and wrote the file (it ends near 3591). o1 then loaded 3583. c2 loaded 4274. A new exe changes the tag by size, last-write time and the RSX environment. Each arm is a fresh process, so process-local caches are not shared. Disk and driver-managed cache effects can persist between launches; their state was not controlled or measured. The arms ran in that order, and o1 carries the walk-accounting observer.
 
 Guest windows from `opening.json` (poller cores are samples of thread time, not simulated work and not a critical path):
 
@@ -99,16 +99,16 @@ No redundant host path in this opening has a measured payoff around 1 ms/frame a
 
 The candidate that source review keeps finding is: a fast-lookup mapping whose PSO is not in `s_pso_warm` still builds HLSL, and `fplk_put` records a mapping even when retain is off. On this opening that path is the wrong size. The warm arms already take the hit path through the high-replay windows and stay near 50 FPS with bank counts matched to the cold arm. Not-resident growth during those windows is a handful per 5 s. The 0.3-0.5 ms figure in the source comment is an older note about rebuilding one HLSL string, not a measurement of these frames. A skip would also be wrong unless the recipe still matches the draw key, and retain-off means the blob may exist while the resident table does not.
 
-Constant-bank copies sit inside the indexed-draw bucket. `RSX_VCB_WB` is already the desktop default. `RSX_VCB_RANGE` stays off after an earlier no-gain result. Indexed recording at 2.6 us/draw was conserved in m143 and had no block of 1 ms or more left over. Parked and left parked: W6 native and re-entry, completion wake, `SPU_LS_DIRECT`, fastcopy, VRAW direct, and `SPU_IB_DIRECT`.
+Constant-bank copies sit inside the indexed-draw bucket. `RSX_VCB_WB` is already the desktop default. `RSX_VCB_RANGE` stays off after an earlier no-gain result. Indexed recording at 2.6 us/draw was conserved in m143, but its coarse bucket does not establish that the work is irreducible or that no internal block can be optimized. No new redundant block was identified by this source audit. Parked and left parked: W6 native and re-entry, completion wake, `SPU_LS_DIRECT`, fastcopy, VRAW direct, and `SPU_IB_DIRECT`.
 
 No isolated microbench was added. There is no extracted kernel whose time is known to be both redundant and around 1 ms/frame.
 
-**The measurement that is still missing** is one pair, on the same exe, with the instruments that already exist and are default off:
+**Possible measurements still missing**, using the same exe and existing default-off instruments:
 
 - `RSX_REPLAYPROF=1`, so the 13-17 ms replay is split into pipeline, textures, bind, draw and rest, with draws and pipeline changes per frame.
 - `RSX_HITCH_LOG` to a fresh file per arm, for `pso_ms`, `cb_ms`, `tex_ms`, and the replay-thread `rt_driver_*` columns.
 
-Use that pair as a measurement. Both instruments perturb. Keep the m143 no-log arms as the FPS record. Do not compare an instrumented FPS to m143 and call the difference an effect.
+Start with one profiler at a time, with matched unarmed controls; use the hitch log separately if driver-call attribution remains necessary. Both instruments can perturb. These are diagnostic measurements, not optimization comparisons. Do not compare instrumented FPS to m143 and call the difference a performance effect. No new measurement is authorized by this report alone; the coordinator owns the current command-layer investigation.
 
 ## 4. Controlled cache and scene comparison
 
@@ -117,10 +117,10 @@ Do not run it in this thread. Do not write `D:\Games\Tourline 5 Save Data\shader
 1. Point `RSX_SHADER_CACHE` at a new directory this experiment owns. One throwaway warm launch of that same exe fills it. Snapshot the directory after the process exits.
 2. Each arm gets its own fresh copy of that snapshot. Arms must not share a live directory. A race appends to the learned set, so the next gate is a different set.
 3. A cold-lookup arm deletes only its own copy of `fp-lookup-gt5-v1-<tag>.bin`. Do not hand-write a tag or a lookup file.
-4. Leave the user's directory and the driver cache untouched. Say so in the arm notes. Three warmths stay distinct even then: disk blobs in the snapshot, the driver PSO cache (the gate still calls `CreateGraphicsPipelineState` for the pack, and c1's 87 ms hitch was a cached blob), and the in-process `vp_fp` table, which starts empty every process. The 4096 prewarm still runs at every launch because of that empty table.
+4. Leave the user's directory and the driver cache untouched. Say so in the arm notes. Three warmths stay distinct even then: disk blobs in the snapshot, the driver PSO cache (the gate still calls `CreateGraphicsPipelineState` for the pack, and c1's 87 ms hitch was a cached blob), and the in-process `vp_fp` table, which starts empty every process. Resident D3D12 PSO objects are also process-owned and must be created again at launch; the pack prewarm is separate from `vp_fp` admission.
 5. Exclude, up front, everything through `[race-prewarm] loading gate ready`, and guest 0-2 s. Score guest 2-12 s against guest 22-32 s only.
 6. Validity band, taken from the agreement already seen: indexed draws in 2-12 s within 10% of 2330 and in 22-32 s within 10% of 1262, and constant-bank copies in the high-replay windows within 10% of 1190 and in the late window within 10% of 580. Outside the band, the arm is a different scene. A retry is not the same content. 01.04 live Monza still changes roster and camera. Car identity is still unlogged; draw count and bank copies are the proxies these binaries already print. `RSX_DRAWPROF=1` is how a non-walkacct exe reports the draw count, and it perturbs (m140: walk about +0.4 ms/frame, FPS about -0.6 to -0.9).
-7. A walk-accounting arm is not a control. Guest 12-22 s on o1 was adverse. Keep that segment out of a loading comparison even when 2-12 s looks calm.
+7. A walk-accounting arm is not an uninstrumented control. Guest 12-22 s on o1 was adverse. Preserve and report that result; do not select or discard windows after seeing their outcome. Define primary windows and scene-matching tolerances before a future experiment, and report every segment alongside them. The proposed 10% bands above are heuristic matching rules, not proof of identical content.
 
 `RSX_SHADER_CACHE`, `RSX_HITCH_LOG` and `RSX_REPLAYPROF` are ignored by the tag, so those settings do not by themselves fork the lookup file. Changing any other `RSX_` / `FP_` / `VP_` name, or replacing the exe, does.
 
@@ -129,6 +129,6 @@ Do not run it in this thread. Do not write `D:\Games\Tourline 5 Save Data\shader
 - Heartbeats are 5 s and unaligned to guest seconds. The cluster above is ordered after the gate. It is not a claim that a given line is guest 2.0-12.0 s.
 - c1 still took the full key path on absent, so "cold" here means an empty learned lookup, not an empty disk cache and not an empty driver cache.
 - One sequence of three launches cannot separate cache warmth from opponent, camera, or the observer.
-- Poller cores are not frame-critical CPU. Low `pso-worker` CPU does not by itself prove the replay thread never waited on the driver. The positive evidence on that point is the single gate hitch, the sub-millisecond to 1 ms walker-for-replay waits, and the skip of pending screen draws.
+- Poller cores are not frame-critical CPU. Low named-worker CPU does not prove the replay thread never waited on the driver. The default hitch logger only reports driver calls at least 50 ms (and is bounded), so absence of race hitch lines cannot exclude shorter repeated stalls. Walker-for-replay waits and pending screen-draw skipping describe those paths, not all rendering latency. Reported zero worker CPU means no resolved increment at the poller's resolution, not proof of no activity.
 - Residual FIFO time remains unsplit on purpose.
 - No game was launched for this audit. The experiment in section 4 has not been run.
