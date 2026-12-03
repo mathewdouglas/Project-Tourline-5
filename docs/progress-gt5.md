@@ -50,19 +50,22 @@ Machine-specific dump and RPCS3 paths are in the ignored `AGENTS.local.md`.
   `g_spu_ib_direct` read and the `spu_ib_direct_init` slow path. The object has 70 `g_spu_ib_direct` references for
   207 sites because the compiler merged them.
 
-**Ceiling, if every execution outside the native-covered regions went direct:**
+**Screening estimate, not a demonstrated ceiling:**
 - About 401 (6-op set) to 1,136 (32-op set) executions per W6 op, at about 42 W6 jobs per 20 ms opening frame
   (m105 rate).
-- In m141, W4 lost about 9.8M hops per second with no detectable CPU change (within about 0.1 core). That bounds the
-  saving at about 10 ns or less per hop.
-- So the ceiling is about 0.17-0.47 ms per frame on W6's lane. That is under the ~1 ms bar, and even reaching it
-  would need jump-table and toggle extensions plus link-derived returns that are not statically derivable.
+- In m141, W4 lost about 9.8M hops per second with no CPU saving resolved by that single profiled pair. Dividing
+  an assumed 0.1-core detection threshold by the hop change gives about 10 ns per hop; this is not a measured
+  per-hop cost or a statistical upper bound. W4's code, guards and job mix do not establish W6's saving per hop.
+- Applying that assumed cost and the separate m105 job rate gives a scenario of about 0.17-0.47 ms per frame.
+  The live opening's fixture mix and applicable branch costs were not measured, so this is not a W6 ceiling.
+  No material live benefit has been established to justify extending the rewrite. Covering all those branches
+  would also require link-derived returns that are not statically derivable.
 - **Stopped. No prototype was built.**
 
 Limits:
 - The fixture mix comes from a saved window, not the live opening.
 - The replay has no natives and no interrupts.
-- The per-hop bound is a detection limit, not a measured saving.
+- No transferable per-hop saving or upper bound was established.
 
 ## m140/m141: what the heavy opening of a live Monza race costs; no qualifying W6 hop reduction from SPU_IB_DIRECT (2026-12-03)
 

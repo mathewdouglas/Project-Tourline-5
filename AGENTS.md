@@ -5,7 +5,9 @@ W4 +2.1 cores, W6 one lane at 0.91 core (about 18 ms per 20 ms frame) against 0.
 PPU flat. Walker extra = draw count (about 2,290 against 1,190 indexed draws per frame, ~2.8 us each). Shipped
 `SPU_IB_DIRECT` showed no qualifying W6 hop reduction (failed screening gate, no screen); it halves W4 hops without a
 measurable CPU saving. m142 offline audit (`scripts/diag/w6_ibd_audit.py`): W6's computed targets are almost never in
-the rewrite's case lists (target-set miss); the extension ceiling is about 0.17-0.47 ms per frame, so the direction is stopped. Tools: `scripts/diag/thread_poll.ps1`, `scripts/diag/opening_read.py`, `cwake_live.py --profile-arm`.
+the rewrite's case lists (target-set miss); no material live saving or transferable per-hop bound was established,
+so the direction is stopped. The 0.17-0.47 ms/frame scenario is an assumption-based screening estimate, not a ceiling.
+Tools: `scripts/diag/thread_poll.ps1`, `scripts/diag/opening_read.py`, `cwake_live.py --profile-arm`.
 
 Latest live diagnosis (2026-12-03, m139): in the live Monza race `9qstY` enters the W2 job-list wait about
 1,019 times/s but never spins: every wait is over at its first check (zero spin-helper calls; no thread takes
