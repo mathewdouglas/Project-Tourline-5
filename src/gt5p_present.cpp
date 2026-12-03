@@ -173,6 +173,10 @@ int  rsx_d3d12_backend_pump_messages(void);
 void cellGcmTickVBlank(void);
 void cellGcmTickFlip(void);
 void cellGcm_rsx_process_fifo(void);
+#ifdef GT5P_WALKACCT_BUILD   /* private diagnostic builds only: src/gt5p_walkacct.cpp */
+void gt5p_wa_walk_begin(void);
+void gt5p_wa_walk_end(void);
+#endif
 void cellGcm_fifo_kick_wait(unsigned ms);
 int  cellGcm_take_flip_pending(void);
 
@@ -1018,7 +1022,13 @@ static DWORD WINAPI present_thread(LPVOID)
         LARGE_INTEGER a, b; ULONG64 ca = 0, cb = 0;
         const bool cyc = walk_cpu || g_tl_on;
         QueryPerformanceCounter(&a); if (cyc) QueryThreadCycleTime(GetCurrentThread(), &ca);
+#ifdef GT5P_WALKACCT_BUILD   /* private diagnostic builds only (scripts/diag/walkacct_build.py) */
+        gt5p_wa_walk_begin();
         cellGcm_rsx_process_fifo();
+        gt5p_wa_walk_end();
+#else
+        cellGcm_rsx_process_fifo();
+#endif
         if (cyc) QueryThreadCycleTime(GetCurrentThread(), &cb); QueryPerformanceCounter(&b);
         const double d = (double)(b.QuadPart - a.QuadPart) / qf.QuadPart;
         const double cpu = cyc_per_s > 0 ? (double)(cb - ca) / cyc_per_s : 0;
