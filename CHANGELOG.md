@@ -3,6 +3,29 @@
 All notable changes to this port. Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/);
 versions follow [SemVer](https://semver.org/).
 
+## [0.3.5] - 2026-12-05
+
+Faster full-field races on 2.11, lower CPU cost for indexed draws, and an optional variable-refresh presentation mode.
+
+### Added
+
+- **F1 > VIDEO > Variable refresh / allow tearing** enables the variable-refresh present path on a compatible display. It defaults off and requires a restart.
+
+### Changed
+
+- **2.11** now uses profile-guided optimization trained on High Speed Ring, Rome, Monza and the car list. It remains experimental.
+- Indexed draw preparation decodes indices with SIMD and records vertex constants directly into the upload buffer. Both paths default on with more than four logical CPUs available to the process. Their older paths remain available through `RSX_IX_FAST=0` and `RSX_VCB_WB=0`.
+- The opt-in `PS3_HOST_AVOID_PPU=1` placement now survives SPURS lane repinning.
+
+### Monza benchmark
+
+Packaged 0.3.4 versus 0.3.5 RC `775e252`, at 720p with stock settings, car-list index 37, and the first 30 wall seconds after the race clock started. Each target used four warm-ups and two measured runs per build in A–B–B–A order. Opponent fields varied between starts.
+
+| Engine | FPS | Process CPU ms/frame | Race clock / wall |
+| --- | ---: | ---: | ---: |
+| 2.11 | 31.31 → 36.62 (+17.0%) | 222.57 → 189.33 (−14.9%) | 0.9988× → 0.9969× |
+| 01.04 | 56.91 → 57.23 (+0.6%) | 109.09 → 107.99 (−1.0%) | 0.9990× → 0.9990× |
+
 ## [0.3.4] - 2026-11-30
 
 Full-field race throughput and CPU efficiency (both 01.04 and 02.11), 30 fps frame cap, Low-end PC preset, and 4-thread CPU boot fix.
