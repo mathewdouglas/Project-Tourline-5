@@ -64,11 +64,13 @@ supplies the other copies still has to populate local store, preserve
 transfer effects and establish a source generation and lifetime. The
 replay supplies captured bytes and omits live interrupts and concurrency.
 
-Use the direct-to-RSX job as the first candidate for pricing a full
-material or command-production operation. Any next live trace should
-identify the job by context and body token and time whole operations
-before attempting per-GET timing. Preserve command order and writes.
-The stored traces establish neither a safe shortcut nor live savings.
+Park this candidate for the crowded opening. A later replay timing
+identified the secondary shader-program setup as a substantial part of
+the two saved job bodies. That exercise did not observe live
+synchronization or a frame deadline. The m140 thread timings, older
+draw-off experiment and m105 W6 lifetimes do not link this job to the
+live critical path. See [the indexed draw fast-path review](indexed-draw-fast-path.md)
+for the decision and the remaining renderer evidence.
 
 ## GT6 recomp release review and auxiliary draw evidence (2026-12-04)
 
