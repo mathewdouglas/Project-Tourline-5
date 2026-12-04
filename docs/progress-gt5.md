@@ -24,6 +24,48 @@ This log records measurements for the retail US disc build of Gran Turismo 5,
 separately from both GT5 Prologue targets. The working branch is `gt5`.
 Machine-specific dump and RPCS3 paths are in the ignored `AGENTS.local.md`.
 
+## GT6 recomp release review and auxiliary draw evidence (2026-12-04)
+
+The two newest GT6 releases fix launcher startup and update rollback and add
+Steam Controller support. The previous graphics release adds a native
+quadratic-curve loop (`eb5784355e56`), twelve native DSP loops and several
+resolution and graphics fixes. Its curve loop avoids expensive extended-range
+fix-ups on unused SPU lanes, then runs the final lifted iteration to restore the
+full register state. GT5's graphics helpers use a different floating-point
+path. Applying the technique requires a costly complete GT5 loop and an exact
+way to preserve its outputs and live registers.
+[GT6 releases](https://github.com/PrimeTimerer/Project-Grand-Tourer-Advanced/releases)
+[GT6 curve implementation](https://github.com/PrimeTimerer/Project-Grand-Tourer-Advanced/blob/a89a19f3c95b9b1be21d20954b1fc6a7b7ee68c0/gt6_native_eb57_4958.c)
+
+The November 28 crowded-start release measures a D3D12 command-recording
+worker and direct branches for the SPU interrupt-toggle idiom. GT5 already
+has a D3D12 replay worker, early upload and mid-frame submission. GT6 queues
+driver calls as it builds a frame, so it adds a different point of overlap.
+In the saved m146 c1 race log's consecutive heavy windows, GT5's replay takes
+13.18-14.73 ms per frame while the walker waits 0.11-0.23 ms for that worker.
+Those windows are aggregate wall times. They indicate little exposed walker
+wait at handoff and leave other overlap and frame-time effects unmeasured.
+[GT6 crowded-start release](https://github.com/PrimeTimerer/Project-Grand-Tourer-Advanced/releases/tag/v20261128-2136)
+
+Applying GT6's published three-instruction branch recognizer to GT5 01.04
+finds 111 static matches in W6 and zero in W4. W6's three hottest matching
+sites in the printed m142 replay pairs are inside the current native DMA
+and gather ranges. Two m142 report labels refer to the preceding add. The
+raw branches are at `0x23348`, `0x11084` and `0x110B4`. Those three account
+for 3,258 of 6,473 and 41,182 of 89,080 computed branches in the two replay
+sets with natives forced off. This is replay coverage of the existing native
+ranges. Live branch counts outside them remain unmeasured.
+
+The saved `cap_rd_road1` RSX manifest contains 1,159 draw records and 21 clears.
+The three shadow-atlas scissor regions account for 84, 39 and 11 records, and
+the six reflection-cube faces account for 244. This is one older frame
+without crowded-start timing or car ownership. In the separate m50 PPU race
+profile, the shadow pass uses about 1.02 ms of inclusive CPU per cycle,
+including all its visitors. The dynamic environment pass uses about 0.55 ms.
+Both figures omit downstream SPU and draw costs. The combined evidence
+supports measuring shadow and reflection contributions by pass on the live
+opening before selecting any quality change.
+
 ## m146: where the opening's 16-byte writes land and who reads them (live Monza opening, 2026-12-04)
 
 **Offline first (no run):**
