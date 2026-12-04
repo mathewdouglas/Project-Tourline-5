@@ -246,6 +246,33 @@ low-core sweep, no Eiger, no long race, no packaged build. Not a comparison with
 
 **Review (2026-12-02).** Tooling accepted, candidate retained for 0.3.5 release preparation; the size of the gain is provisional (different opponent fields, shaders compiled in each run), and the CPU per simulated second saving is less consistent than CPU per frame. `clean_build.py` did not run end to end here: it stopped after the lift and its build step was resumed by hand, so this is not a clean release acceptance.
 
+**Clean rebuild of the measured source, 2026-12-04.** The first run stopped
+at the tracked-file check. The ordinary checkout's private bundle lacked
+four job captures and one task capture used in the measured build. The
+release script now reports these missing names from the selected ref's
+workload table before preparing the runtime. The wrong-bundle CLI test and
+the 28 target and profile tests passed.
+
+With a verified copy of the benchmark's private inputs and profile
+`edfd8f048309`, `clean_build.py --target BCUS98114-v211 --engine-only`
+completed at `6ac4c5b` with two compile jobs. One preceding attempt stopped
+at a transient SDL download error. The successful lift reproduced
+`generated/` byte for byte and left the source checkout clean. The full
+release build reported zero profiled function hash mismatches and 973
+functions without a record, within the existing 2,000 limit. Most extra
+missing records in this build came from the launcher and settings UI.
+The original measured build log also contains LLVM value-site warnings
+(20,927 there, 20,925 in the clean build), separate from function hash
+mismatches and missing function records.
+
+The clean `gt5_211.exe` (`3742b36d`) passes the package x64 and profile
+identity checks. Its six packaged runtime DLLs match the measured build.
+The executable and its code section differ from the original benchmark
+binary (`fa345576`). The 29.0 to 32.7 FPS result belongs to that original
+binary. No game was launched for the clean rebuild. The clean build,
+profile copy, marker and logs are in the private `repro-final-6ac4c5b`
+folder beside the original `pt5-211` benchmark checkout.
+
 **Release use.** Retrain at the release commit. `clean_build.py --target BCUS98114-v211 --engine-only --profile <2.11 profile>` (needs `<profile>.json`), then package the 01.04 build with `--build-211`, `--elf-211` and `--profile-211 <the same profile>`. `--profile-211` is now checked like `--profile`: record present, 2.11, unchanged, and the profile that build was compiled with; a profiled 2.11 build without it is refused, as is a wrong-target `--pgo-profile` for 01.04 (01.04 profiles without a record are still accepted). Tests: `player_package.py`, `pgo_target.py`. Identities are in `scratch/pgo/BCUS98114-v211/manifest.json` (private, `D:\pt5-211\b\src`). The training data copy and cache were recycled after that record.
 
 Reproduce, in a 2.11 checkout: `pgo.py gen --jobs 2`, `--game-env F play --routes hsr,rome,monza,carlist`, `merge`, `use --jobs 2`.
