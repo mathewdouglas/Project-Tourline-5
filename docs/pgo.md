@@ -277,6 +277,23 @@ folder beside the original `pt5-211` benchmark checkout.
 
 Reproduce, in a 2.11 checkout: `pgo.py gen --jobs 2`, `--game-env F play --routes hsr,rome,monza,carlist`, `merge`, `use --jobs 2`.
 
+**Local 0.3.5 release candidate, 2026-12-04.** Both clean lifts and
+Release engines were built from `775e252`. The old 2.11 profile lost
+counts in `spurs_pool_lane` on this revision. Four training runs from
+the release source (High Speed Ring, Rome, Monza and the car list)
+produced `7cd57d651637`. The build with that profile reported zero
+discarded function counts and 528 functions without a record. The
+01.04 engine used `5a11926f9d33` and reported zero discarded function
+counts and 975 functions without a record.
+
+The unified Windows x64 ZIP passed CRC checks on all 134 entries. Both
+engine hashes match the release and launcher manifests and both profile
+hashes match the build inputs. The archive contains neither private game
+files nor profile data. ZIP SHA-256
+`f86589cdcddd8843860592bb46f2a862fa8e3c7ccd04b1fe2bbac7be6ee48b81`.
+The 12.7% Monza comparison still refers to the earlier 2.11 binary
+described above.
+
 ## Open
 
 - **Release cadence**: re-profile for every release. Code changes since the
