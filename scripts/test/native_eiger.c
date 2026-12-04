@@ -1,4 +1,4 @@
-/* Bit-exact test of gt5p_eiger_8298 against lifted gt5p_b01697100_region_00008298. */
+/* Bit-exact test of each native Eiger grid kernel against its lifted region. */
 #include "spu_context.h"
 #include "spu_helpers.h"
 #include <stdio.h>
@@ -9,9 +9,25 @@
 volatile int g_spu_chain_back = 1;
 unsigned g_spu_stack_reset_n = 0;
 SPU_THREAD_LOCAL void (*g_spu_trampoline_fn)(spu_context*) = NULL;
+#ifdef EIGER_V211
+#define EIGER_ENTRY 0x8248u
+#define EIGER_GRID 0x4F80u
+#define EIGER_SHUFFLE 0x8E00u
+#define EIGER_NATIVE gt5p_eiger_8248
+#define EIGER_REGION gt5p_b014FBC00_region_00008248
+static void gt5p_b014FBC00_spu_func_00008248(spu_context* ctx) { (void)ctx; }
+static void gt5p_b014FBC00_spu_func_000085BC(spu_context* ctx) { (void)ctx; }
+static void gt5p_b014FBC00_spu_func_000088E4(spu_context* ctx) { (void)ctx; }
+#else
+#define EIGER_ENTRY 0x8298u
+#define EIGER_GRID 0x5000u
+#define EIGER_SHUFFLE 0x8E60u
+#define EIGER_NATIVE gt5p_eiger_8298
+#define EIGER_REGION gt5p_b01697100_region_00008298
 static void gt5p_b01697100_spu_func_00008298(spu_context* ctx) { (void)ctx; }
 static void gt5p_b01697100_spu_func_0000860C(spu_context* ctx) { (void)ctx; }
 static void gt5p_b01697100_spu_func_00008934(spu_context* ctx) { (void)ctx; }
+#endif
 
 static inline __m128i RX(u128 u) { __m128i v; memcpy(&v, &u, 16); return v; }
 static inline u128 RU(__m128i v) { u128 r; memcpy(&r, &v, 16); return r; }
@@ -73,7 +89,7 @@ int main(void)
             st_be32(c + 12, xrnd(&seed));
         }
 
-        /* Constant tables at 0x8E60, 0x8E70, 0x8E80 */
+        /* Shuffle constants in the target's local-store layout. */
         static const uint8_t t8e60[16] = {
             0x80,0x80,0x80,0x04, 0x80,0x80,0x80,0x05, 0x80,0x80,0x80,0x06, 0x80,0x80,0x80,0x07
         };
@@ -83,9 +99,9 @@ int main(void)
         static const uint8_t t8e80[16] = {
             0x00,0x01,0x02,0x03, 0x04,0x05,0x06,0x07, 0x08,0x09,0x0A,0x0B, 0x13,0x17,0x80,0x80
         };
-        memcpy(a.ls + 0x8E60, t8e60, 16);
-        memcpy(a.ls + 0x8E70, t8e70, 16);
-        memcpy(a.ls + 0x8E80, t8e80, 16);
+        memcpy(a.ls + EIGER_SHUFFLE, t8e60, 16);
+        memcpy(a.ls + EIGER_SHUFFLE + 0x10, t8e70, 16);
+        memcpy(a.ls + EIGER_SHUFFLE + 0x20, t8e80, 16);
 
         /* RNG state at 0x9000 */
         const uint32_t rng_addr = 0x9000u;
@@ -94,7 +110,7 @@ int main(void)
         /* r126 = 0x18000 -> tables at 0x1D000, 0x1E000, 0x1F000 */
         const uint32_t r126 = 0x18000u;
         for (uint32_t t = 0; t < 2; t++) {
-            uint32_t base = (t ? 0x6000u : 0x5000u) + r126;
+            uint32_t base = EIGER_GRID + 0x1000u * t + r126;
             for (uint32_t idx = 0; idx < 64; idx++) {
                 uint32_t e = base + idx * 64u;
                 uint32_t n_in = (xrnd(&seed) % 4u); /* 0..3 inner entries */
@@ -109,9 +125,9 @@ int main(void)
                 }
             }
         }
-        /* 0x7000 + r126 neighbor offset/weight tables */
+        /* Neighbor offset and weight tables. */
         for (uint32_t idx = 0; idx < 64; idx++) {
-            uint32_t p = 0x7000u + r126 + idx * 48u;
+            uint32_t p = EIGER_GRID + 0x2000u + r126 + idx * 48u;
             if (p + 48u <= 0x38000u) {
                 for (int k = 0; k < 4; k++) {
                     st_be32(a.ls + p + 0 + k * 4, (uint32_t)((int32_t)(xrnd(&seed) % 3) - 1));
@@ -174,13 +190,13 @@ int main(void)
         a.gpr[66]._u32[0] = r66;
         a.gpr[69] = spu_ila(0x10203);
         a.gpr[126]._u32[0] = r126;
-        a.pc = 0x8298u;
+        a.pc = EIGER_ENTRY;
 
         b = a;
         memcpy(ls_b, ls_a, sizeof(ls_a));
         b.ls = ls_b;
-        gt5p_b01697100_region_00008298(&a);
-        int ok = gt5p_eiger_8298(&b, fused);
+        EIGER_REGION(&a);
+        int ok = EIGER_NATIVE(&b, fused);
         if (!ok) {
             fprintf(stderr, "FAIL tc=%d: native returned 0\n", tc);
             return 1;
@@ -200,6 +216,6 @@ int main(void)
             return 1;
         }
     }
-    printf("PASS: 200 randomized Eiger 0x8298 states bit-exact (fused=%d)\n", fused);
+    printf("PASS: 200 randomized Eiger 0x%04X states bit-exact (fused=%d)\n", EIGER_ENTRY, fused);
     return 0;
 }

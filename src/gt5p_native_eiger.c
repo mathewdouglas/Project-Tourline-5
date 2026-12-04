@@ -192,19 +192,20 @@ static inline float eg_csflt_147(int32_t s) { return (float)s * 0.00390625f; }  
         return 0;                                                                              \
                                                                                                \
     uint8_t* const ls = ctx->ls;                                                               \
-    /* Verify constant shuffle tables at 0x8E60 and 0x8E80 match standard layout. */           \
+    /* Verify the target's constant shuffle tables match the standard layout. */             \
     if (__builtin_expect(                                                                      \
-            eg_be32(ls + 0x8E60u) != 0x80808004u || eg_be32(ls + 0x8E64u) != 0x80808005u ||    \
-            eg_be32(ls + 0x8E88u) != 0x08090A0Bu || eg_be32(ls + 0x8E8Cu) != 0x13178080u, 0))  \
+            eg_be32(ls + shuffle) != 0x80808004u || eg_be32(ls + shuffle + 4) != 0x80808005u || \
+            eg_be32(ls + shuffle + 0x28) != 0x08090A0Bu ||                                      \
+            eg_be32(ls + shuffle + 0x2C) != 0x13178080u, 0))                                    \
         return 0;                                                                              \
                                                                                                \
     const uint32_t row_tbl = (r1_0 + 0x320u) & SPU_LS_MASK;                                    \
     const uint32_t rng_addr = ctx->gpr[34]._u32[0] & (SPU_LS_MASK & ~15u);                     \
     const uint32_t r126_0 = ctx->gpr[126]._u32[0];                                             \
-    const uint32_t tbl_5000 = 0x5000u + r126_0;                                                \
-    const uint32_t tbl_6000 = 0x6000u + r126_0;                                                \
-    const uint32_t tbl_7000 = 0x7000u + r126_0;                                                \
-    const uint8_t* const lut_8e70 = ls + 0x8E70u;                                              \
+    const uint32_t tbl_5000 = grid + r126_0;                                                   \
+    const uint32_t tbl_6000 = grid + 0x1000u + r126_0;                                          \
+    const uint32_t tbl_7000 = grid + 0x2000u + r126_0;                                          \
+    const uint8_t* const lut_8e70 = ls + shuffle + 0x10u;                                       \
                                                                                                \
     const uint32_t mask_x = ctx->gpr[44]._u32[0];                                              \
     const uint32_t mask_y = ctx->gpr[44]._u32[1];                                              \
@@ -505,19 +506,19 @@ static inline float eg_csflt_147(int32_t s) { return (float)s * 0.00390625f; }  
     ctx->gpr[53]._f32[3] = r53_3;                                                              \
     return 1;
 
-static __attribute__((noinline)) int eiger_8298_sse(spu_context* ctx)
+static __attribute__((noinline)) int eiger_grid_sse(spu_context* ctx, uint32_t grid, uint32_t shuffle)
 {
     EIGER_8298_BODY(eg_fma_dbl, eg_fnms_dbl)
 }
 
-static __attribute__((target("sse4.1,fma"), noinline)) int eiger_8298_fma(spu_context* ctx)
+static __attribute__((target("sse4.1,fma"), noinline)) int eiger_grid_fma(spu_context* ctx, uint32_t grid, uint32_t shuffle)
 {
     EIGER_8298_BODY(eg_fma_hw, eg_fnms_hw)
 }
 
 #undef EIGER_8298_BODY
 
-int gt5p_eiger_8298(spu_context* ctx, int fused)
+static inline int eiger_grid(spu_context* ctx, int fused, uint32_t grid, uint32_t shuffle, uint32_t entry)
 {
     int on = g_eiger_on;
     if (__builtin_expect(on < 0, 0)) on = eiger_init();
@@ -527,16 +528,26 @@ int gt5p_eiger_8298(spu_context* ctx, int fused)
     if (__builtin_expect(ctx->int_enable && (ctx->event_status & ctx->event_mask), 0))
         return 0;
 
-    int ok = fused ? eiger_8298_fma(ctx) : eiger_8298_sse(ctx);
+    int ok = fused ? eiger_grid_fma(ctx, grid, shuffle) : eiger_grid_sse(ctx, grid, shuffle);
     if (__builtin_expect(g_eiger_stats, 0)) {
         long long n = ok ? __atomic_add_fetch(&g_eiger_hits, 1, __ATOMIC_RELAXED)
                          : __atomic_add_fetch(&g_eiger_bails, 1, __ATOMIC_RELAXED);
         if (n == 1 || (n & 0xFFFF) == 0) {
-            fprintf(stderr, "[native-eiger] 0x8298 hits=%lld bails=%lld fused=%d\n",
-                    g_eiger_hits, g_eiger_bails, fused);
+            fprintf(stderr, "[native-eiger] 0x%04X hits=%lld bails=%lld fused=%d\n",
+                    entry, g_eiger_hits, g_eiger_bails, fused);
         }
     }
     return ok;
+}
+
+int gt5p_eiger_8298(spu_context* ctx, int fused)
+{
+    return eiger_grid(ctx, fused, 0x5000, 0x8E60, 0x8298);
+}
+
+int gt5p_eiger_8248(spu_context* ctx, int fused)
+{
+    return eiger_grid(ctx, fused, 0x4F80, 0x8E00, 0x8248);
 }
 
 /* Native replacement for b016B5B00 0xA220 (bounding-sphere + 12-plane convex volume test,

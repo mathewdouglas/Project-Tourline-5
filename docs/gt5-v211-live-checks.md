@@ -139,6 +139,33 @@ either target and passes for 2.11 (one read-only back edge each, exact
 patch/restore). This is v104 parity work; it does not fix the freeze, and its
 2.11 performance effect is not measured.
 
+**Wait parity rechecked for v0.3.5.** The later 01.04 hook at
+`0x00C350C0` polls the same job-list progress check, `0x00D1AB10`.
+On 2.11 the corresponding check, `0x00B98828`, is used by
+`0x00AA8528`. Both retry paths of its wait wrapper `0x00AA85F0` already
+invoke LV2 `sys_timer_usleep(100)`. The test now verifies that those
+guest sleeps and the two existing host back-edge hooks are preserved.
+
+**Native SPU parity.** The FMA mixer image `jCB9BD024` and EQ image
+`j0B07CA3D` now use the native audio blocks at their own entry addresses.
+The mixer uses the relocated ADPCM shuffle table. The EQ keeps 2.11's
+extended-range fallback. `native_audio.py` matched all registers and
+local-store bytes on 150 mixer and 180 EQ states captured in 2.11, with 30
+states from each hook. `GT5P_NATIVE_MIXER=0` and `GT5P_NATIVE_EQ=0` select
+the lifted paths. The restored 2.11 build completed a 50-second High Speed
+Ring race sample with both native audio paths enabled and zero NaN or Inf
+samples with scrubbing disabled.
+
+The Eiger grid hook uses `b014FBC00:0x8248 → 0x88E4`, grid tables at
+`0x4F80/0x5F80/0x6F80`, and shuffle constants starting at `0x8E00`.
+The weather-volume hook uses `b0151A400:0xA1D8`. The target's lifted code
+matched the native grid's local-store output and live-out register and
+the weather-volume return value in the existing randomized tests.
+`GT5P_NATIVE_EIGER=0` and `GT5P_NATIVE_RAIN_VOL=0` select the lifted paths.
+The Eiger weather-change route (`-Track 6`) completed a 50-second race
+sample. The grid hook reported 720,896 hits and zero bails on the
+default portable render path. The weather-volume parity check was offline.
+
 **Race freeze: one input list measured, more than one trigger.** Each
 frozen run follows the same sequence. A render SPU job does not finish its
 command block. The FIFO walker parks on that block, and after 3 s it resyncs

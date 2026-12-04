@@ -550,6 +550,8 @@ if(GT5P_ENABLE_SPU AND NOT GT5P_AUDIO_IMAGES_ERR AND WIN32 AND CMAKE_C_COMPILER_
                 set_source_files_properties("${hook_native}" PROPERTIES
                     COMPILE_OPTIONS "-msse4.1;-mfma"
                     INCLUDE_DIRECTORIES "${PS3RECOMP_DIR}/runtime/spu;${image_dir}")
+                set_property(SOURCE "${hook_native}" APPEND PROPERTY
+                    COMPILE_DEFINITIONS "GT5P_AUDIO_IMAGE_${image}")
                 if(NOT GT5P_SPU_PROBES)
                     set_property(SOURCE "${hook_native}" APPEND PROPERTY COMPILE_DEFINITIONS "SPU_LS_NO_PROBES")
                 endif()
