@@ -24,6 +24,52 @@ This log records measurements for the retail US disc build of Gran Turismo 5,
 separately from both GT5 Prologue targets. The working branch is `gt5`.
 Machine-specific dump and RPCS3 paths are in the ignored `AGENTS.local.md`.
 
+## Largest W6 jobs and repeated reads (01.04, 2026-12-04)
+
+The m105 Monza trace has 16 complete cycles grouped by pass-context EA.
+Two serial jobs average 4.455 and 2.507 ms of body wall per cycle, together
+34.6% of the 20.114 ms in body `b0173BF00`. The first publishes 10 W5 jobs
+per complete cycle, and the second publishes none. The job wall times
+include internal waits. The trace does not measure exclusive CPU or how
+much of each span delays the frame.
+
+The separate m108 fixtures match the context addresses and pass order.
+In `trk_02/17` and `trk_03/18`, both jobs run the same model's node pass 1
+(flags `0x0411`) into the 1280x720 race scene surface
+(`0x01980000`, depth `0x02880000`, format `0x5148`). This indicates main
+scene work. The trace and fixtures come from different executions.
+The first captured job has two W5 descriptors and the first traced job has
+ten. The fixture supports structural attribution, with exact live content
+and ownership still open.
+
+A read-only probe in a temporary copy of the harness from
+`scripts/test/w6_replay.py` compared the local-store bytes immediately before
+each captured plain GET
+was applied. The probe left each GET and ordered output in place and all
+four replays matched the transcript and checked manager handoff.
+
+| Fixtures | Equal source payload at repeated EA and size | Destination already equal | Destination needed a copy |
+| --- | ---: | ---: | ---: |
+| `trk_02/17`, each | 3,140 | 563 | 2,577 |
+| `trk_03/18`, each | 2,056 | 393 | 1,663 |
+
+The repeat address and destination offset were both equal to those of the
+first GET in each row. In the lighter pair, shader-pass staging at LS
+`0x2B260` accounts for 184 equal-source repeats, with 100 already in local
+store. The other repeats span many records. The larger pair separately
+shows 21 changing repeat sources in each fixture, including the W5 queue
+header and model records. A cache for already-resident bytes has a much
+smaller candidate set than source repetition suggests. A cache that
+supplies the other copies still has to populate local store, preserve
+transfer effects and establish a source generation and lifetime. The
+replay supplies captured bytes and omits live interrupts and concurrency.
+
+Use the direct-to-RSX job as the first candidate for pricing a full
+material or command-production operation. Any next live trace should
+identify the job by context and body token and time whole operations
+before attempting per-GET timing. Preserve command order and writes.
+The stored traces establish neither a safe shortcut nor live savings.
+
 ## GT6 recomp release review and auxiliary draw evidence (2026-12-04)
 
 The two newest GT6 releases fix launcher startup and update rollback and add
