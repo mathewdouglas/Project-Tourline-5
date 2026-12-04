@@ -14,6 +14,7 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'scripts'))
 sys.path.insert(0, str(ROOT / 'scripts/pgo'))
+sys.path.insert(0, str(ROOT / 'scripts/release'))
 V104, V211 = 'BCUS98114-v104', 'BCUS98114-v211'
 passed = 0
 
@@ -41,6 +42,7 @@ def load(target):
 
 
 def main():
+    import clean_build
     import provenance
     old, new = load(V104), None
     ok(old.PGO == ROOT / 'scratch/pgo' and old.PROFILE == ROOT / 'scratch/pgo/gt5.profdata', '01.04 profile path')
@@ -110,6 +112,28 @@ def main():
         (fake / 'input/EMAIN.ELF').write_bytes(prof.read_bytes())
         ok(provenance.check_elf(fake, V211) == provenance.sha(prof), 'own executable')
         refused(lambda: provenance.check_elf(fake, 'OTHER'), 'no identity')
+
+        # Diagnose missing target captures before a clean build prepares the runtime.
+        config = {'spu_registry': 'spu_workloads.c'}
+        registry = fake / config['spu_registry']
+        job = 'spujob_1111111111111111_16.bin'
+        task = 'spujob_2222222222222222_32.bin'
+        registry.write_text(f'    /* {job} */\n    /* task ELF {task}, entry LS 0x3050 */\n')
+        private = tmp / 'private'
+        dump = private / 'analysis/spu/dump'
+        taskdump = private / 'analysis/spu/taskdump'
+        dump.mkdir(parents=True)
+        taskdump.mkdir()
+        (dump / job).write_bytes(b'job')
+        (dump / task).write_bytes(b'wrong folder')
+        try:
+            clean_build.check_spu_inputs(fake, private, config)
+        except ValueError as e:
+            ok(f'analysis/spu/taskdump/{task}' in str(e) and job not in str(e), str(e))
+        else:
+            raise AssertionError('Missing SPU task capture was accepted')
+        (taskdump / task).write_bytes(b'task')
+        clean_build.check_spu_inputs(fake, private, config)
 
         # ab never rebuilds build/ for 2.11.
         class Stop(Exception):

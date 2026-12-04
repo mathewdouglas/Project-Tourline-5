@@ -8,8 +8,9 @@ third_party/, shadercache/, gamedata/) is reused. The work folder gets:
   out/        the player ZIP
 
 Private inputs, copied from --private (a folder laid out like a checkout):
-input/EMAIN.ELF and the captured SPU images under analysis/spu/dump and
-analysis/spu/taskdump. Third-party DLLs come from their pinned downloads
+input/EMAIN.ELF (input/v211/EMAIN.ELF for 2.11) and the captured SPU images
+under analysis/spu/dump and analysis/spu/taskdump, as listed in the selected
+target's tracked workload table. Third-party DLLs come from pinned downloads
 (get_dxc.py, get_ffmpeg.ps1, get_sdl2.ps1). The lift and build follow the
 README. The run fails if the lift changes a tracked file, so the release is
 reproducible from the tag.
@@ -60,6 +61,27 @@ def copy(source, dest):
         raise ValueError(f'Missing private input or unexpected link: {source}')
     dest.parent.mkdir(parents=True, exist_ok=True)
     shutil.copy2(source, dest)
+
+
+def check_spu_inputs(src, private, target_config):
+    # The lifter writes each capture name in the registered image's comment.
+    # Use the checked-out ref's table so an incomplete private bundle fails
+    # before runtime preparation, downloads and the full lift.
+    registry = target_config.get('spu_registry')
+    if not registry or not (src / registry).is_file():
+        return
+    table = (src / registry).read_text(encoding='utf-8')
+    captures = re.findall(r'/\* (task ELF )?(spujob_[0-9A-Fa-f]+_[0-9]+\.bin)\b', table)
+    missing = []
+    for task, name in captures:
+        folder = 'taskdump' if task else 'dump'
+        relative = Path('analysis/spu') / folder / name
+        path = private / relative
+        if not path.is_file() or path.is_symlink():
+            missing.append(relative.as_posix())
+    if missing:
+        raise ValueError(f'Private SPU captures missing or linked under {private} '
+                         f'(required by {registry}):\n' + '\n'.join(missing))
 
 
 def file_sha(path):
@@ -167,6 +189,8 @@ def main():
     env['GT5P_TARGET'] = args.target
     env['CMAKE_BUILD_PARALLEL_LEVEL'] = str(args.jobs)
     run(py, 'scripts/check_no_game_files.py', '--tracked', cwd=src, env=env)
+    target_config = json.loads((src / 'config/targets.json').read_text())[args.target]
+    check_spu_inputs(src, private, target_config)
     run(py, 'scripts/setup_runtime.py', '--path', work / 'ps3recomp', cwd=src, env=env)
 
     private_elf = private / 'input/EMAIN.ELF'
@@ -207,7 +231,6 @@ def main():
         print('DLSS SDK: none (building without pt5_upscale_dlss.dll)', flush=True)
 
     tools = work / 'ps3recomp/tools'
-    target_config = json.loads((src / 'config/targets.json').read_text())[args.target]
     code_end = target_config['code_end']
     run(py, 'scripts/jumptables.py', '--write', cwd=src, env=env)
     run(py, 'scripts/code_labels.py', '--write', cwd=src, env=env)
