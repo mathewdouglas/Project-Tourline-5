@@ -134,6 +134,15 @@ frame-time ceiling or permits adding overlapping buckets.
 | Cache walker state and bind preparation | m140 vertex-program lookup, surface lookup and fetch descriptors sum to 0.96-1.03. The older 0.3.4 replay split attributes 0.20 to binds alone and 1.75-1.90 to pipeline lookup plus state changes, 0.45 to textures. The current opening runs lack a replay split and many state changes are already skipped. These are separate threads and runs. | No current 1 ms saving established. |
 | Direct indexed preparation | m140 upload/validation/vertex preparation is 2.51-2.69, including 1.72-1.90 for GPU-fetch finish. Draw-record assembly is a separate 0.70-0.75. Existing index coalescing, SIMD, merge and reuse are already on. The whole 6.08 indexed bucket includes work every correct indexed path must preserve. | Largest bucket worth separating by eligible shape. No proof of a redundant 1 ms block or >=80% coverage. |
 
+The earlier Monza m94 experiment tested direct writes into the host upload
+ring with vertex-region reuse disabled. The direct copy saved about 0.26
+ms/frame of walker CPU relative to the reuse-disabled control. Disabling
+reuse also lost region extension and draw merges, with 1.9-2.1 ms/frame
+more replay wall than the reuse-enabled default. An indexed specialization
+must retain region reuse and distinguish time on new, extended and reused
+regions before claiming an upload saving. See the November 30 draw-prep
+entry in [progress-gt5.md](progress-gt5.md).
+
 At 2,330 callbacks/frame, 80% coverage means about 1,864 callbacks.
 Reaching 1 ms/frame would take an average net saving of **0.54 us per
 accepted callback**, including guards. The older draw-off test and
