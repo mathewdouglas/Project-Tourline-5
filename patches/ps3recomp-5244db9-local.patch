@@ -18602,10 +18602,10 @@ index f6e4e31f..473d86e4 100644
      vm_write32(user - 12, 0);                            /* poison: catch double free */
      slot_lock();
 diff --git a/libs/video/cellGcmSys.c b/libs/video/cellGcmSys.c
-index cdb04646..e5f3ade7 100644
+index cdb04646..3d806bd6 100644
 --- a/libs/video/cellGcmSys.c
 +++ b/libs/video/cellGcmSys.c
-@@ -11,9 +11,11 @@
+@@ -11,10 +11,13 @@
  #include "rsx_live_draw.h"
  #include "rsx_draw_engine.h"
  #include "cellGcmSys.h"
@@ -18615,9 +18615,11 @@ index cdb04646..e5f3ade7 100644
  #include "../../runtime/memory/vm.h"    /* VM_HLE_INJECT_BASE */
 +#include "ps3emu/timeline.h"
  #include "rsx_commands.h"                    /* rsx_state, rsx_process_command_buffer */
++#include "rsx_replay_cap.h"
  #include "../../include/ps3emu/guest_call.h" /* g_ps3_guest_caller for direct handler dispatch */
  
-@@ -24,6 +26,7 @@ static u32 s_gcm_context_ea = 0;
+ /* Guest EA of the GCM context (begin/end/current/callback) the title writes its
+@@ -24,6 +27,7 @@ static u32 s_gcm_context_ea = 0;
  #include <string.h>
  #include <stdlib.h>
  #include <stdint.h>
@@ -18625,7 +18627,7 @@ index cdb04646..e5f3ade7 100644
  
  #ifdef _WIN32
  #include <windows.h>
-@@ -71,6 +74,13 @@ static u64 get_timestamp_ns(void)
+@@ -71,6 +75,13 @@ static u64 get_timestamp_ns(void)
  static int  s_gcm_initialized = 0;
  static u32  s_flip_mode   = CELL_GCM_DISPLAY_VSYNC;
  static u32  s_flip_status = CELL_GCM_FLIP_STATUS_DONE;
@@ -18639,7 +18641,7 @@ index cdb04646..e5f3ade7 100644
  
  /* Count of guest flip requests (SetFlipCommand / SetPrepareFlip). The present
   * loop uses this as the frame boundary: presenting only when a flip arrived
-@@ -199,7 +209,7 @@ static void ydkj_restore_handler_opd(u32 opd, u32 code) {
+@@ -199,7 +210,7 @@ static void ydkj_restore_handler_opd(u32 opd, u32 code) {
      extern u8* vm_base; if (!vm_base) return;
      if (vm_read32(opd) == 0) {
          u8* p = vm_base + opd; p[0]=(u8)(code>>24); p[1]=(u8)(code>>16); p[2]=(u8)(code>>8); p[3]=(u8)code;
@@ -18648,7 +18650,7 @@ index cdb04646..e5f3ade7 100644
      }
  }
  static void gcm_update_handler_mask(void)
-@@ -249,6 +259,22 @@ static volatile LONG s_user_command = 0;
+@@ -249,6 +260,22 @@ static volatile LONG s_user_command = 0;
  static volatile LONG64 s_user_pending = 0;
  #define GCM_USER_PENDING_STORE(value) InterlockedExchange64(&s_user_pending, (LONG64)(value))
  #define GCM_USER_PENDING_TAKE() ((u64)InterlockedExchange64(&s_user_pending, 0))
@@ -18671,7 +18673,7 @@ index cdb04646..e5f3ade7 100644
  #else
  #include <stdatomic.h>
  static atomic_uint s_user_command = 0;
-@@ -266,6 +292,7 @@ static CellGcmZcullInfo s_zcull[CELL_GCM_MAX_ZCULL_COUNT];
+@@ -266,6 +293,7 @@ static CellGcmZcullInfo s_zcull[CELL_GCM_MAX_ZCULL_COUNT];
  
  /* Report data area (256 slots, each 16 bytes) */
  static CellGcmReportData s_report_data[CELL_GCM_MAX_REPORT_COUNT];
@@ -18679,7 +18681,7 @@ index cdb04646..e5f3ade7 100644
  
  /* Label area (256 labels, each u32). Labels live in GUEST memory so the
   * recompiled game can poll them via vm_read32; cellGcmGetLabelAddress returns a
-@@ -409,6 +436,7 @@ s32 cellGcmInit(u32 cmdSize, u32 ioSize, u32 ioAddress)
+@@ -409,6 +437,7 @@ s32 cellGcmInit(u32 cmdSize, u32 ioSize, u32 ioAddress)
      memset(s_tiles, 0, sizeof(s_tiles));
      memset(s_zcull, 0, sizeof(s_zcull));
      memset(s_report_data, 0, sizeof(s_report_data));
@@ -18687,7 +18689,7 @@ index cdb04646..e5f3ade7 100644
      memset(s_labels, 0, sizeof(s_labels));
      memset(s_io_address_table, 0xFF, sizeof(s_io_address_table));
      memset(s_ea_address_table, 0xFF, sizeof(s_ea_address_table));
-@@ -599,7 +627,7 @@ void cellGcmSetWaitFlipUnsafe(void) { cellGcmSetWaitFlip(); }
+@@ -599,7 +628,7 @@ void cellGcmSetWaitFlipUnsafe(void) { cellGcmSetWaitFlip(); }
  void cellGcmResetFlipStatus(void)
  {
      { static int n = 0;
@@ -18696,7 +18698,7 @@ index cdb04646..e5f3ade7 100644
            fprintf(stderr, "[FLIP] ResetFlipStatus%c", 10); }
      s_flip_status = CELL_GCM_FLIP_STATUS_WAITING;
  }
-@@ -615,7 +643,7 @@ u32 cellGcmGetFlipStatus(void)
+@@ -615,7 +644,7 @@ u32 cellGcmGetFlipStatus(void)
       * every wait-for-flip loop exit on its first poll, so titles ran
       * completely unpaced (wave: 95 fps with a fixed-dt simulation). */
      { static int n = 0;
@@ -18705,7 +18707,7 @@ index cdb04646..e5f3ade7 100644
            fprintf(stderr, "[FLIP] GetFlipStatus -> %u (0=DONE 1=WAITING)%c",
                    s_flip_status, 10); }
      return s_flip_status;
-@@ -658,6 +686,7 @@ static u32 s_fifo_getoff;   /* tentative: defined below */
+@@ -658,6 +687,7 @@ static u32 s_fifo_getoff;   /* tentative: defined below */
  void cellGcm_request_tick(void)
  {
      s_vblank_count++;
@@ -18713,7 +18715,7 @@ index cdb04646..e5f3ade7 100644
      /* GCM_FLIP_NEEDS_FIFO=1: only mark a flip pending once the walker has
       * actually consumed up to `put`.
       *
-@@ -683,8 +712,18 @@ void cellGcm_request_tick(void)
+@@ -683,8 +713,18 @@ void cellGcm_request_tick(void)
   * may both pump, and newer causes must not overtake already claimed callbacks.
   * A nonblocking guard also prevents nested callbacks from reentering. Leave
   * pending notifications untouched when another pump is active. */
@@ -18732,7 +18734,7 @@ index cdb04646..e5f3ade7 100644
      if (!GCM_PUMP_TRY_ENTER()) return;
      long p = (long)GCM_PENDING_TAKE();
      u64 user = GCM_USER_PENDING_TAKE();
-@@ -692,7 +731,7 @@ void ppu_gcm_pump(void)
+@@ -692,7 +732,7 @@ void ppu_gcm_pump(void)
      { static int d = -1; static unsigned nv, nf, calls;
        if (d < 0) d = getenv("GCM_PUMP_DBG") ? 1 : 0;
        if (d) { calls++; if (p & 1) nv++; if (p & 2) nf++;
@@ -18741,7 +18743,7 @@ index cdb04646..e5f3ade7 100644
                     fprintf(stderr, "[gcm-pump] calls=%u vblank=%u flip=%u vcount=%u%c",
                             calls, nv, nf, s_vblank_count, 10); } }
      if ((p & 1) && s_vblank_handler_opd && g_ps3_guest_caller) {
-@@ -700,6 +739,15 @@ void ppu_gcm_pump(void)
+@@ -700,6 +740,15 @@ void ppu_gcm_pump(void)
          g_ps3_guest_caller(s_vblank_handler_opd, (uint64_t)s_vblank_count,
                             0, 0, 0, 0, 0, 0, 0);
      }
@@ -18757,7 +18759,7 @@ index cdb04646..e5f3ade7 100644
      if (p & 2) {
          s_flip_status = CELL_GCM_FLIP_STATUS_DONE;
          if (s_flip_handler_opd && g_ps3_guest_caller) {
-@@ -707,8 +755,30 @@ void ppu_gcm_pump(void)
+@@ -707,8 +756,30 @@ void ppu_gcm_pump(void)
              g_ps3_guest_caller(s_flip_handler_opd, 1, 0, 0, 0, 0, 0, 0, 0);
          }
      }
@@ -18788,7 +18790,7 @@ index cdb04646..e5f3ade7 100644
          if (s_user_handler_opd && g_ps3_guest_caller)
              g_ps3_guest_caller(s_user_handler_opd, (uint64_t)cmd, 0, 0, 0, 0, 0, 0, 0);
      }
-@@ -717,7 +787,7 @@ void ppu_gcm_pump(void)
+@@ -717,7 +788,7 @@ void ppu_gcm_pump(void)
  
  /* Back-compat: the old direct entry points now just mark a tick pending (so any
   * caller other than the ticker still works) -- delivery stays on the main thread. */
@@ -18797,7 +18799,7 @@ index cdb04646..e5f3ade7 100644
  /* Only deliver a flip completion when a flip is actually outstanding.
   *
   * Ticking unconditionally at 60 Hz fires the guest's flip handler even when
-@@ -754,6 +824,80 @@ static u32 gcm_io2ea(u32 io)
+@@ -754,6 +825,80 @@ static u32 gcm_io2ea(u32 io)
      return ((u32)ea_page << 20) | (io & 0xFFFFFu);
  }
  
@@ -18878,7 +18880,7 @@ index cdb04646..e5f3ade7 100644
  /* RSX get pointer (IO offset) + one-deep CALL return slot. The FIFO-wrap
   * recycle path teleports these when it resets a ring without a JUMP command. */
  unsigned long long ps3_ms_now(void)
-@@ -780,6 +924,26 @@ static u32 s_sema_offset = 0;   /* NV406E semaphore offset (label window) */
+@@ -780,6 +925,26 @@ static u32 s_sema_offset = 0;   /* NV406E semaphore offset (label window) */
  #define GCM_RECYCLE_MARGIN 0x20000u
  static u32 gcm_ea2io(u32 ea);   /* defined with the wrap callback below */
  static u32 s_fifo_getoff  = 0;
@@ -18905,7 +18907,7 @@ index cdb04646..e5f3ade7 100644
  static u32 s_last_ring_off = 0;   /* last offset the walker actually consumed */
  static u32 s_fifo_calloff = 0;
  
-@@ -852,6 +1016,22 @@ static void nv3089_blit(void)
+@@ -852,6 +1017,22 @@ static void nv3089_blit(void)
      u32 in_pitch = s_nv3089.in_fmt & 0xFFFF;
      u32 dst_pitch = s_gcm2d.pitch >> 16;
      if (!out_w || !out_h || !in_pitch || !dst_pitch) return;
@@ -18928,7 +18930,7 @@ index cdb04646..e5f3ade7 100644
      /* NV3089_GATE=<file>: log every blit's geometry while <file> exists, so a
       * capture covers the scene of interest instead of the first N since boot. */
      { static const char* gate = (const char*)-1; static unsigned poll; static int open_gate;
-@@ -963,7 +1143,7 @@ static void nv3089_blit(void)
+@@ -963,7 +1144,7 @@ static void nv3089_blit(void)
                   cellGcmResolveLocated(_dl, s_gcm2d.dst_offset), dst_pitch, _dl?"LOCAL":"MAIN",
                   out_x, out_y, 10); }
          static int _w = 0;
@@ -18937,7 +18939,7 @@ index cdb04646..e5f3ade7 100644
          return;
      }
      int src_local = (s_nv3089.src_dma != 0xFEED0001u);
-@@ -988,6 +1168,52 @@ static void nv3089_blit(void)
+@@ -988,6 +1169,52 @@ static void nv3089_blit(void)
      u32 dbpp = (s_gcm2d.color_fmt == 4u /* R5G6B5 */) ? 2u
               : (s_gcm2d.color_fmt == 1u /* Y8 */)     ? 1u : 4u;
      u32 bpp = (sbpp == dbpp) ? sbpp : 4u;
@@ -18990,15 +18992,18 @@ index cdb04646..e5f3ade7 100644
      for (u32 y = 0; y < out_h; y++) {
          u32 dy = out_y + y;
          if (dy < cy0 || dy >= cy1) continue;
-@@ -1012,6 +1238,7 @@ static void nv3089_blit(void)
+@@ -1012,8 +1239,10 @@ static void nv3089_blit(void)
                 out_w, out_h, f, src, in_pitch, dst, dst_pitch, out_x, out_y); } }
  }
  
 +u32 g_gcm2d_dea;   /* address of the data word gcm_2d_method is handling (GCM2D_WATCH) */
  static void gcm_2d_method(u32 subch, u32 method, u32 data)
  {
++    if (__builtin_expect(g_rsx_rcap_active, 0)) rsx_rcap_method((uint8_t)subch, method, data);
      /* GCM2D_TRACE=1: histogram of (subchannel, method) actually seen. The
-@@ -1038,6 +1265,68 @@ static void gcm_2d_method(u32 subch, u32 method, u32 data)
+      * subchannel a title binds each 2D object to is libgcm-version-specific and
+      * SET_OBJECT binds are not tracked, so state landing on an unexpected
+@@ -1038,6 +1267,68 @@ static void gcm_2d_method(u32 subch, u32 method, u32 data)
                printf("---%c", 10);
            }
        } }
@@ -19067,7 +19072,7 @@ index cdb04646..e5f3ade7 100644
      /* Subchannel bindings are libgcm-version-specific (SET_OBJECT binds are
       * not tracked): demosaic's SDK emits dest-surface on sub 3 and image-from-
       * CPU on sub 5 (cellGcmSetInlineTransfer: 0x4630C / 0xCA304 / 0xA400
-@@ -1056,7 +1345,7 @@ static void gcm_2d_method(u32 subch, u32 method, u32 data)
+@@ -1056,7 +1347,7 @@ static void gcm_2d_method(u32 subch, u32 method, u32 data)
           * NV308A, so seeing it identifies the object bound here. */
          if (method == 0x0300) { s_nv309e.fmt = data; s_nv309e.active = 1;
                                  s_nv309e.subch = (int)subch;
@@ -19076,7 +19081,7 @@ index cdb04646..e5f3ade7 100644
                  printf("[NV309E] format=0x%08X (log2 %ux%u fmt=0x%X)%c", data,
                         1u << ((data >> 16) & 0xFF), 1u << ((data >> 24) & 0xFF),
                         data & 0xFFFF, 10); }
-@@ -1079,10 +1368,21 @@ static void gcm_2d_method(u32 subch, u32 method, u32 data)
+@@ -1079,10 +1370,21 @@ static void gcm_2d_method(u32 subch, u32 method, u32 data)
              int local = (s_gcm2d.dst_dma != 0xFEED0001u);
              u32 base = cellGcmResolveLocated(local, s_gcm2d.dst_offset);
              { static int _it = 0;
@@ -19099,7 +19104,7 @@ index cdb04646..e5f3ade7 100644
              vm_write32(base + py * dst_pitch + px * 4, data);
              return;
          }
-@@ -1169,7 +1469,7 @@ static volatile u32 s_ref_qhead = 0, s_ref_qtail = 0;   /* single producer+consu
+@@ -1169,7 +1471,7 @@ static volatile u32 s_ref_qhead = 0, s_ref_qtail = 0;   /* single producer+consu
  static void gcm_fifo_bad_branch(const char* kind, u32 target, u32 word)
  {
      static int n = 0;
@@ -19108,7 +19113,7 @@ index cdb04646..e5f3ade7 100644
          fprintf(stderr, "[cellGcmSys] FIFO %s to unmapped IO 0x%08X (word 0x%08X) "
                  "-- not taken, drain stops here\n", kind, target, word);
  }
-@@ -1232,12 +1532,104 @@ void gcm_forget_spu_blocks(void)
+@@ -1232,12 +1534,104 @@ void gcm_forget_spu_blocks(void)
      s_spu_blk_w = 0;
  }
  
@@ -19216,7 +19221,7 @@ index cdb04646..e5f3ade7 100644
  
      /* Coalesce with the previous block when an SPU emits one buffer in several
       * transfers -- otherwise only the last fragment is remembered and the
-@@ -1279,10 +1671,32 @@ static u32 gcm_spu_block_for_put(u32 put)
+@@ -1279,10 +1673,32 @@ static u32 gcm_spu_block_for_put(u32 put)
   *
   * Dropping DRAWS on a resync is survivable: a frame is lost. Dropping a FENCE
   * is not, it deadlocks the title. Sweep the skipped range first. */
@@ -19250,7 +19255,7 @@ index cdb04646..e5f3ade7 100644
          fprintf(stderr, "[cellGcmSys] FIFO resync (%s) 0x%08X -> put 0x%08X\n",
                  why, *getoff, put);
      /* If an SPU DMA'd a pushbuffer that ends just short of `put`, that is the
-@@ -1293,7 +1707,7 @@ static void gcm_fifo_resync_why(const char* why, u32* getoff, u32 put)
+@@ -1293,7 +1709,7 @@ static void gcm_fifo_resync_why(const char* why, u32* getoff, u32 put)
       * by the backend as prim=0. */
      u32 land = gcm_spu_block_for_put(put);
      if (land == 0xFFFFFFFFu) land = put;
@@ -19259,7 +19264,7 @@ index cdb04646..e5f3ade7 100644
          fprintf(stderr, "[cellGcmSys] resync landing on SPU pushbuffer "
                  "0x%08X (put 0x%08X) instead of skipping to put\n", land, put); }
  
-@@ -1311,7 +1725,7 @@ static void gcm_fifo_resync_why(const char* why, u32* getoff, u32 put)
+@@ -1311,7 +1727,7 @@ static void gcm_fifo_resync_why(const char* why, u32* getoff, u32 put)
              gcm_ref_push_at(vm_read32(dea), io);
              rescued++;
          }
@@ -19268,7 +19273,7 @@ index cdb04646..e5f3ade7 100644
              fprintf(stderr, "[cellGcmSys] resync rescued %u fence(s) from"
                      " 0x%08X..0x%08X\n", rescued, from, land); }
      }
-@@ -1347,7 +1761,7 @@ static void gcm_ref_push_at(u32 v, u32 getoff)
+@@ -1347,7 +1763,7 @@ static void gcm_ref_push_at(u32 v, u32 getoff)
      if (t - s_ref_qhead >= GCM_REF_QLEN) {   /* overflow: drop oldest (keeps liveness) */
          s_ref_qhead++;
          static int _o = 0;
@@ -19277,7 +19282,7 @@ index cdb04646..e5f3ade7 100644
      }
      s_ref_q[t % GCM_REF_QLEN] = v;
      s_ref_qtail = t + 1;
-@@ -1399,6 +1813,7 @@ static void gcm_ref_publish_one(void)
+@@ -1399,6 +1815,7 @@ static void gcm_ref_publish_one(void)
   * poll-path below. TryAcquire on the poll path avoids re-entrancy (the walker
   * itself performs guest reads) and never blocks a spinning game thread. */
  static SRWLOCK s_gcm_fifo_lock = SRWLOCK_INIT;
@@ -19285,7 +19290,7 @@ index cdb04646..e5f3ade7 100644
  static void gcm_rsx_process_fifo_unlocked(void);
  
  /* Kick event: a game thread whose fence wait finds the queue DRY signals the
-@@ -1424,8 +1839,12 @@ void cellGcm_fifo_kick_wait(unsigned ms)
+@@ -1424,8 +1841,12 @@ void cellGcm_fifo_kick_wait(unsigned ms)
      static int on = -1;
      if (on < 0) { const char* e = getenv("GCM_FIFO_KICK"); on = (e && *e == '0') ? 0 : 1; }
      HANDLE ev = on ? (HANDLE)cellGcm_fifo_kick_event() : NULL;
@@ -19298,7 +19303,7 @@ index cdb04646..e5f3ade7 100644
  }
  
  
-@@ -1459,6 +1878,56 @@ void cellGcm_ref_on_poll(void)
+@@ -1459,6 +1880,56 @@ void cellGcm_ref_on_poll(void)
          SetEvent(s_gcm_kick_ev);       /* dry: ask the present thread to walk */
  }
  
@@ -19355,7 +19360,7 @@ index cdb04646..e5f3ade7 100644
  void cellGcm_rsx_process_fifo(void)
  {
      AcquireSRWLockExclusive(&s_gcm_fifo_lock);
-@@ -1468,6 +1937,23 @@ void cellGcm_rsx_process_fifo(void)
+@@ -1468,6 +1939,23 @@ void cellGcm_rsx_process_fifo(void)
  
  static void gcm_rsx_process_fifo_unlocked(void)
  {
@@ -19379,7 +19384,15 @@ index cdb04646..e5f3ade7 100644
      { static unsigned _n = 0; static unsigned long long _t0 = 0;
        extern unsigned long long ps3_ms_now(void);
        _n++;
-@@ -1531,9 +2017,10 @@ static void gcm_rsx_process_fifo_unlocked(void)
+@@ -1481,6 +1969,7 @@ static void gcm_rsx_process_fifo_unlocked(void)
+       } }
+     static rsx_state s_state;
+     static int  s_inited = 0;
++    if (!s_inited) { extern void rsx_rcap_bind_state(rsx_state*); rsx_rcap_bind_state(&s_state); }
+     extern u32 g_rsx_last_reference;
+ 
+     /* A statically-linked libgcm (PS3 firmware modules -- ps1_netemu) never calls
+@@ -1531,9 +2020,10 @@ static void gcm_rsx_process_fifo_unlocked(void)
      if (getenv("GCM_DRAINDBG")) {
          static int n = 0;
          if (n++ % 60 == 0)
@@ -19392,7 +19405,7 @@ index cdb04646..e5f3ade7 100644
      }
  
      /* GCM_SCANREF=1 (one-shot): list every NV406E_SET_REFERENCE actually
-@@ -1596,7 +2083,7 @@ static void gcm_rsx_process_fifo_unlocked(void)
+@@ -1596,7 +2086,7 @@ static void gcm_rsx_process_fifo_unlocked(void)
              static u32 last_bad; static int n;
              if (s_fifo_getoff != last_bad || n < 4) {
                  last_bad = s_fifo_getoff;
@@ -19401,7 +19414,7 @@ index cdb04646..e5f3ade7 100644
                      fprintf(stderr, "[cellGcmSys] FIFO get=0x%08X has no IO "
                              "mapping -- resyncing to put=0x%08X\n",
                              s_fifo_getoff, put);
-@@ -1613,7 +2100,57 @@ static void gcm_rsx_process_fifo_unlocked(void)
+@@ -1613,7 +2103,57 @@ static void gcm_rsx_process_fifo_unlocked(void)
          s_tr_off[s_tr_i % GCM_TRACE_N] = s_fifo_getoff;
          s_tr_w[s_tr_i % GCM_TRACE_N] = w;
          s_tr_i++;
@@ -19459,7 +19472,7 @@ index cdb04646..e5f3ade7 100644
  
          if ((w & 0xFFFF0000u) == 0xFEAD0000u) {
              /* lv1 driver flip: statically-linked libgcm cellGcmSetFlip writes
-@@ -1641,6 +2178,8 @@ static void gcm_rsx_process_fifo_unlocked(void)
+@@ -1641,6 +2181,8 @@ static void gcm_rsx_process_fifo_unlocked(void)
                  s_current_display_buffer_id = w & 7u;
                  s_flip_pending = 1;
                  s_flip_request_count++;
@@ -19468,7 +19481,7 @@ index cdb04646..e5f3ade7 100644
              } else {
                  cellGcmSetFlipCommand(w & 0xFFu);
              }
-@@ -1653,18 +2192,83 @@ static void gcm_rsx_process_fifo_unlocked(void)
+@@ -1653,18 +2195,83 @@ static void gcm_rsx_process_fifo_unlocked(void)
               * "Command Buffer Overflow" forever. Past the threshold keep
               * draining -- the intermediate presents are frames we are too far
               * behind to show anyway. No-op for a title that is keeping up. */
@@ -19556,7 +19569,7 @@ index cdb04646..e5f3ade7 100644
                /* A JUMP to its own address is the "park the RSX here" idiom:
                 * the title leaves it at the write head so the GPU stops if it
                 * catches up, and overwrites it when the next segment is
-@@ -1672,33 +2276,142 @@ static void gcm_rsx_process_fifo_unlocked(void)
+@@ -1672,33 +2279,142 @@ static void gcm_rsx_process_fifo_unlocked(void)
                 * times in one Twisted Metal run, which is the drain burning the
                 * CPU the guest needs. Stop this pass instead; the next one
                 * re-reads the word, so a patched jump is still followed. */
@@ -19703,7 +19716,7 @@ index cdb04646..e5f3ade7 100644
              u32 method = w & 0x1FFCu;
              u32 subch  = (w >> 13) & 7;
              /* TCONST_FIFO=1: how the title actually streams vertex constants.
-@@ -1740,10 +2453,32 @@ static void gcm_rsx_process_fifo_unlocked(void)
+@@ -1740,10 +2456,32 @@ static void gcm_rsx_process_fifo_unlocked(void)
                      u32 m = (type == 0) ? method + i * 4 : method;
                      u32 v = vm_read32(dea);
                      u32 la = GCM_LABEL_GUEST_BASE + (s_sema_offset & 0xFFFFu);
@@ -19738,7 +19751,7 @@ index cdb04646..e5f3ade7 100644
                      else if (m == 0x68u && vm_read32(la) != v) {
              /* GCM_SEMA_ACQUIRE=1 makes ACQUIRE actually block, which is what
               * the hardware does. Off by default: a title whose label nothing
-@@ -1758,6 +2493,131 @@ static void gcm_rsx_process_fifo_unlocked(void)
+@@ -1758,6 +2496,131 @@ static void gcm_rsx_process_fifo_unlocked(void)
                  s_fifo_getoff += 4 + count * 4;
                  continue;
              }
@@ -19870,7 +19883,7 @@ index cdb04646..e5f3ade7 100644
              for (u32 i = 0; i < count; i++) {
                  u32 dea = gcm_io2ea(s_fifo_getoff + 4 + i * 4);
                  if (!dea) break;
-@@ -1770,12 +2630,23 @@ static void gcm_rsx_process_fifo_unlocked(void)
+@@ -1770,12 +2633,23 @@ static void gcm_rsx_process_fifo_unlocked(void)
                   * blocks on. */
                  { static int sd = -1; static unsigned long s7 = 0;
                    if (sd < 0) sd = getenv("GCM_SUBCH7") ? 1 : 0;
@@ -19896,7 +19909,7 @@ index cdb04646..e5f3ade7 100644
                      continue;
                  }
                  /* GCM_SUBCH1_3D=1: treat subchannel 1 as the 3D object too.
-@@ -1813,7 +2684,8 @@ static void gcm_rsx_process_fifo_unlocked(void)
+@@ -1813,7 +2687,8 @@ static void gcm_rsx_process_fifo_unlocked(void)
                   * does not claim as 3D. GCM_SUBCH1_2D=1 restores the old split.
                   */
                  static int s1_2d = -1;
@@ -19906,7 +19919,7 @@ index cdb04646..e5f3ade7 100644
                  /* GCM_SUBCH_GATE=<file>: while <file> exists, log every method on a
                   * non-zero subchannel -- what each binding slot actually carries. */
                  { static const char* sg = (const char*)-1; static unsigned poll; static int open_g;
-@@ -1822,9 +2694,24 @@ static void gcm_rsx_process_fifo_unlocked(void)
+@@ -1822,9 +2697,24 @@ static void gcm_rsx_process_fifo_unlocked(void)
                    /* GCM_VAL_WATCH=<hex>: every FIFO word carrying that value, any method. */
                    { static u32 vw = 1;
                      if (vw == 1) { const char* e = getenv("GCM_VAL_WATCH"); vw = e ? (u32)strtoul(e, 0, 16) : 0; }
@@ -19933,7 +19946,7 @@ index cdb04646..e5f3ade7 100644
                      } }
                    /* ...and surface offsets (colour 0x210/0x218/0x288/0x28C, zeta 0x214) and texture 1 offset */
                    if (sg && !subch && (cm3 == 0x210 || cm3 == 0x214 || cm3 == 0x218 || cm3 == 0x288 || cm3 == 0x28C ||
-@@ -1878,31 +2765,33 @@ static void gcm_rsx_process_fifo_unlocked(void)
+@@ -1878,31 +2768,33 @@ static void gcm_rsx_process_fifo_unlocked(void)
                  } else if (mfull == 0xE920u || mfull == 0xE924u) {
                      cellGcmSetFlipCommand(vm_read32(dea) & 7u);
                  } else if (subch == 0 || (subch == 1 && !s1_2d)) {
@@ -19981,7 +19994,7 @@ index cdb04646..e5f3ade7 100644
              fprintf(stderr, "[FIFOUW] unknown word 0x%08X at getoff 0x%X\n", w, s_fifo_getoff); }
          s_fifo_getoff += 4;                    /* unknown word: skip */
      }
-@@ -1938,7 +2827,7 @@ static void gcm_rsx_process_fifo_unlocked(void)
+@@ -1938,7 +2830,7 @@ static void gcm_rsx_process_fifo_unlocked(void)
        if (passes && budget <= 0 && s_fifo_getoff != put) {
            if (++burned >= passes) {
                static int n = 0;
@@ -19990,7 +20003,7 @@ index cdb04646..e5f3ade7 100644
                    fprintf(stderr, "[cellGcmSys] FIFO walker circling (get=0x%08X, "
                            "put=0x%08X, full budget burned x%d) -- following the "
                            "write head\n", s_fifo_getoff, put, burned);
-@@ -1948,8 +2837,51 @@ static void gcm_rsx_process_fifo_unlocked(void)
+@@ -1948,8 +2840,51 @@ static void gcm_rsx_process_fifo_unlocked(void)
        } else burned = 0; }
  
      { static u32 last = 0xFFFFFFFFu; static int stuck = 0;
@@ -20042,7 +20055,7 @@ index cdb04646..e5f3ade7 100644
                               gcm_fifo_resync_why("stuck-get", &s_fifo_getoff, put); stuck = 0; }
        } else { stuck = 0; last = s_fifo_getoff; } }
  
-@@ -1957,6 +2889,11 @@ static void gcm_rsx_process_fifo_unlocked(void)
+@@ -1957,6 +2892,11 @@ static void gcm_rsx_process_fifo_unlocked(void)
       * per tick (gcm_ref_push/gcm_ref_publish_one above) so every SET_REFERENCE
       * value stays observable to equality-waiters. The wrap recycle path polls
       * the drained EA. */
@@ -20054,7 +20067,7 @@ index cdb04646..e5f3ade7 100644
      if (getenv("GCM_DRAINDBG")) {
          static int n2 = 0;
          if (n2++ % 60 == 0)
-@@ -2040,7 +2977,7 @@ static void gcm_rsx_process_fifo_unlocked(void)
+@@ -2040,7 +2980,7 @@ static void gcm_rsx_process_fifo_unlocked(void)
                  s_fifo_getoff = io_begin;                          /* get */
                  put = io_begin;
                  static int n = 0;
@@ -20063,7 +20076,7 @@ index cdb04646..e5f3ade7 100644
                      fprintf(stderr, "[cellGcmSys] recycled the title's own ring "
                              "(ctx=0x%08X begin=0x%08X end=0x%08X) -- its callback "
                              "does not%c", ctx, begin, end, 10);
-@@ -2057,7 +2994,8 @@ static void gcm_rsx_process_fifo_unlocked(void)
+@@ -2057,7 +2997,8 @@ static void gcm_rsx_process_fifo_unlocked(void)
       * If the overflow survives this, `get` is not what it consults. */
      { static int eq = -1;
        if (eq < 0) { const char* e = getenv("GCM_GET_EQ_PUT"); eq = e ? atoi(e) : 0; }
@@ -20073,7 +20086,7 @@ index cdb04646..e5f3ade7 100644
  
      AcquireSRWLockExclusive(&s_ref_pub_lock);                           /* ref */
      gcm_ref_publish_one();
-@@ -2122,7 +3060,7 @@ void cellGcm_fifo_recycle(u32 ctx_ea)
+@@ -2122,7 +3063,7 @@ void cellGcm_fifo_recycle(u32 ctx_ea)
      while (g_gcm_fifo_drained_ea != begin && spins < 2000) { Sleep(1); spins++; }
      if (spins >= 2000) {
          static int warned = 0;
@@ -20082,7 +20095,7 @@ index cdb04646..e5f3ade7 100644
              printf("[cellGcmSys] fifo recycle: drain stalled (drained=0x%08X begin=0x%08X)\n",
                     g_gcm_fifo_drained_ea, begin);
      }
-@@ -2189,6 +3127,8 @@ u32 cellGcm_display_buffer_count(void)
+@@ -2189,6 +3130,8 @@ u32 cellGcm_display_buffer_count(void)
  
  static s32 gcm_flip_request(u32 bufferId, int in_fifo)
  {
@@ -20091,7 +20104,7 @@ index cdb04646..e5f3ade7 100644
      /* GCM_FLIPCOUNT=1: every flip, with a timestamp. FLIP_DBG caps at 20 lines,
       * which answers "did it ever flip?" and not "is it still flipping, and how
       * fast?" -- the question that matters when a title stops appearing on
-@@ -2230,7 +3170,7 @@ static s32 gcm_flip_request(u32 bufferId, int in_fifo)
+@@ -2230,7 +3173,7 @@ static s32 gcm_flip_request(u32 bufferId, int in_fifo)
            }
        } }
  
@@ -20100,7 +20113,7 @@ index cdb04646..e5f3ade7 100644
          fprintf(stderr, "[FLIP] SetFlipCommand(buf=%u) set=%d\n",
                  bufferId, bufferId < CELL_GCM_MAX_DISPLAY_BUFFER_NUM ? s_display_buffer_set[bufferId] : -1); }
      if (bufferId >= CELL_GCM_MAX_DISPLAY_BUFFER_NUM)
-@@ -2331,6 +3271,27 @@ s32 cellGcmSetFlipCommandWithWaitLabel(u32 bufferId, u32 labelIndex, u32 labelVa
+@@ -2331,6 +3274,27 @@ s32 cellGcmSetFlipCommandWithWaitLabel(u32 bufferId, u32 labelIndex, u32 labelVa
  s32 cellGcmSetPrepareFlip(void* ctx, u32 bufferId)
  {
      (void)ctx;  /* command buffer context -- not used in HLE */
@@ -20128,7 +20141,7 @@ index cdb04646..e5f3ade7 100644
  
      if (bufferId >= CELL_GCM_MAX_DISPLAY_BUFFER_NUM)
          return CELL_GCM_ERROR_INVALID_VALUE;
-@@ -2339,6 +3300,18 @@ s32 cellGcmSetPrepareFlip(void* ctx, u32 bufferId)
+@@ -2339,6 +3303,18 @@ s32 cellGcmSetPrepareFlip(void* ctx, u32 bufferId)
          return CELL_GCM_ERROR_INVALID_VALUE;
  
      printf("[cellGcmSys] SetPrepareFlip(bufferId=%u)\n", bufferId);
@@ -20147,7 +20160,7 @@ index cdb04646..e5f3ade7 100644
  
      s_current_display_buffer_id = bufferId;
      s_flip_status = CELL_GCM_FLIP_STATUS_DONE;
-@@ -2352,6 +3325,14 @@ s32 cellGcmSetPrepareFlip(void* ctx, u32 bufferId)
+@@ -2352,6 +3328,14 @@ s32 cellGcmSetPrepareFlip(void* ctx, u32 bufferId)
      if (s_flip_handler_opd && g_ps3_guest_caller && !gcm_flipcb_on_tick_only())
          g_ps3_guest_caller(s_flip_handler_opd, 0, 0, 0, 0, 0, 0, 0, 0);
  
@@ -20162,7 +20175,7 @@ index cdb04646..e5f3ade7 100644
      return CELL_OK;
  }
  
-@@ -2554,7 +3535,7 @@ s32 cellGcmAddressToOffset(u32 address, u32* offset)
+@@ -2554,7 +3538,7 @@ s32 cellGcmAddressToOffset(u32 address, u32* offset)
      printf("[cellGcmSys] WARNING: AddressToOffset failed for 0x%08X\n", address);
      vm_write32(off_ea, 0);
      { static int _d = -1; if (_d < 0) _d = getenv("A2O_FAILDBG") ? 1 : 0;
@@ -20171,7 +20184,7 @@ index cdb04646..e5f3ade7 100644
            fprintf(stderr, "[A2O] FAILED ea=0x%08X (not in local or IO space)%c",
                    address, 10); } }
      return CELL_GCM_ERROR_FAILURE;
-@@ -2662,6 +3643,16 @@ s32 cellGcmMapEaIoAddress(u32 ea, u32 io, u32 size)
+@@ -2662,6 +3646,16 @@ s32 cellGcmMapEaIoAddress(u32 ea, u32 io, u32 size)
      return CELL_OK;
  }
  
@@ -20188,7 +20201,7 @@ index cdb04646..e5f3ade7 100644
  /* NID: 0xDB23E867 (disambiguation by context) */
  s32 cellGcmUnmapEaIoAddress(u32 ea)
  {
-@@ -2802,7 +3793,7 @@ CellGcmReportData* cellGcmGetReportDataAddress(u32 index)
+@@ -2802,7 +3796,7 @@ CellGcmReportData* cellGcmGetReportDataAddress(u32 index)
  u32 cellGcmGetReport(u32 type, u32 index)
  {
      { static int n = 0;
@@ -20197,7 +20210,7 @@ index cdb04646..e5f3ade7 100644
                            index < CELL_GCM_MAX_REPORT_COUNT ? s_report_data[index].value : 0u, 10); }
      if (index >= CELL_GCM_MAX_REPORT_COUNT) return 0;
      return s_report_data[index].value;
-@@ -2943,7 +3934,7 @@ u32 cellGcmGetTiledPitchSize(u32 size)
+@@ -2943,7 +3937,7 @@ u32 cellGcmGetTiledPitchSize(u32 size)
              if (s_valid_pitches[i] >= size) { r = s_valid_pitches[i]; break; }
          }
      }
@@ -20206,7 +20219,7 @@ index cdb04646..e5f3ade7 100644
      return r;
  }
  
-@@ -3087,6 +4078,7 @@ void cellGcmTerminate(void)
+@@ -3087,6 +4081,7 @@ void cellGcmTerminate(void)
      memset(s_tiles, 0, sizeof(s_tiles));
      memset(s_zcull, 0, sizeof(s_zcull));
      memset(s_report_data, 0, sizeof(s_report_data));
@@ -20214,7 +20227,7 @@ index cdb04646..e5f3ade7 100644
      memset(s_labels, 0, sizeof(s_labels));
      memset(s_io_address_table, 0xFF, sizeof(s_io_address_table));
      memset(s_ea_address_table, 0xFF, sizeof(s_ea_address_table));
-@@ -3299,10 +4291,49 @@ void cellGcmSetUserCommand(u32 cmd)
+@@ -3299,10 +4294,49 @@ void cellGcmSetUserCommand(u32 cmd)
   * Like the driver cause register, multiple pending commands coalesce. */
  void cellGcmQueueUserCommand(u32 cmd)
  {
@@ -20264,6 +20277,12 @@ index cdb04646..e5f3ade7 100644
  /* Invalidate a tile region (unbind + clear) */
  s32 cellGcmSetInvalidateTile(u8 index)
  {
+@@ -3454,3 +4488,5 @@ void cellGcm_syscall_set_fifo(u32 put, u32 get)
+     s_fifo_getoff  = get;
+     s_fifo_calloff = 0;
+ }
++
++#include "rsx_replay_cap.inc"
 diff --git a/libs/video/cellGcmSys.h b/libs/video/cellGcmSys.h
 index 96846675..6c38015c 100644
 --- a/libs/video/cellGcmSys.h
@@ -20304,14 +20323,15 @@ index f039abfc..8dc5a4eb 100644
                   index, nbuf); }
  
 diff --git a/libs/video/rsx_commands.c b/libs/video/rsx_commands.c
-index d8506de1..b80f7f3a 100644
+index d8506de1..a47554b9 100644
 --- a/libs/video/rsx_commands.c
 +++ b/libs/video/rsx_commands.c
-@@ -15,10 +15,15 @@
+@@ -15,10 +15,16 @@
   */
  
  #include "rsx_commands.h"
 -#include "ps3emu/milestone.h"   /* ps3_ms -- boot milestone log */
++#include "rsx_replay_cap.h"
 +#include "../../include/ps3emu/geotrace.h"
 +#include "../../include/ps3emu/framerec.h"   /* GT5P_FRAMEREC drain-point counts */
 +volatile unsigned g_rsx_tex_inval;   /* texture-cache invalidates seen (INVALIDATE_L2 bit 0) */
@@ -20324,7 +20344,7 @@ index d8506de1..b80f7f3a 100644
  #include "../../runtime/memory/vm.h"    /* VM_HLE_INJECT_BASE */
  
  /* ---------------------------------------------------------------------------
-@@ -32,6 +37,12 @@ static rsx_backend* s_backend = NULL;
+@@ -32,6 +38,12 @@ static rsx_backend* s_backend = NULL;
   * reports it as reached; cellGcmSys mirrors this into the guest control
   * register after each drain so those waits (cellGcmFinish / wait-label) unblock. */
  u32 g_rsx_last_reference = 0;
@@ -20337,7 +20357,7 @@ index d8506de1..b80f7f3a 100644
  
  void rsx_set_backend(rsx_backend* backend)
  {
-@@ -72,6 +83,7 @@ void rsx_state_init(rsx_state* state)
+@@ -72,6 +84,7 @@ void rsx_state_init(rsx_state* state)
      /* Default cull */
      state->cull_face = 1; /* BACK */
      state->front_face = 0; /* CW */
@@ -20345,7 +20365,7 @@ index d8506de1..b80f7f3a 100644
  
      /* Default color mask: all channels writable (A|R|G|B) */
      state->color_mask = 0x01010101;
-@@ -109,10 +121,32 @@ void rsx_state_init(rsx_state* state)
+@@ -109,10 +122,32 @@ void rsx_state_init(rsx_state* state)
   * Method processing
   * -----------------------------------------------------------------------*/
  
@@ -20378,7 +20398,7 @@ index d8506de1..b80f7f3a 100644
          state->surface_format = data;
          state->surface_dirty = 1;
          return 0;
-@@ -152,7 +186,7 @@ static int process_surface_method(rsx_state* state, u32 method, u32 data)
+@@ -152,7 +187,7 @@ static int process_surface_method(rsx_state* state, u32 method, u32 data)
          state->surface_dirty = 1;
          return 0;
      case NV4097_SET_SURFACE_COLOR_TARGET:
@@ -20387,7 +20407,7 @@ index d8506de1..b80f7f3a 100644
              fprintf(stderr, "[RSXCT] color_target=0x%X offA=0x%X offB=0x%X offC=0x%X offD=0x%X%s",
                      data, state->surface_color_offset[0], state->surface_color_offset[1],
                      state->surface_color_offset[2], state->surface_color_offset[3], "\n"); }
-@@ -208,8 +242,15 @@ static int process_texture_method(rsx_state* state, u32 method, u32 data)
+@@ -208,8 +243,15 @@ static int process_texture_method(rsx_state* state, u32 method, u32 data)
      case 0x04: /* TEXTURE_FORMAT */
          tex->format = data;
          break;
@@ -20404,7 +20424,7 @@ index d8506de1..b80f7f3a 100644
          break;
      case 0x0C: /* TEXTURE_CONTROL0 (enable, min/max LOD, max aniso) */
          tex->control0 = data;
-@@ -332,14 +373,346 @@ static int process_vertex_attrib_method(rsx_state* state, u32 method, u32 data)
+@@ -332,14 +374,367 @@ static int process_vertex_attrib_method(rsx_state* state, u32 method, u32 data)
   * Main method dispatch
   * -----------------------------------------------------------------------*/
  
@@ -20431,8 +20451,15 @@ index d8506de1..b80f7f3a 100644
 +    fprintf(stderr, "%c", 10);
 +    memset(cnt, 0, sizeof cnt);
 +}
-+int rsx_process_method(rsx_state* state, u32 method, u32 data)
-+{
+ int rsx_process_method(rsx_state* state, u32 method, u32 data)
+ {
++    if (__builtin_expect(g_rsx_rcap_active, 0)) {
++        if (method == NV4097_DRAW_INDEX_ARRAY)
++            rsx_rcap_sync_draw_mem(state, 1, data & 0xFFFFFFu, ((data >> 24) & 0xFFu) + 1u);
++        else if (method == NV4097_DRAW_ARRAYS)
++            rsx_rcap_sync_draw_mem(state, 0, data & 0xFFFFFFu, ((data >> 24) & 0xFFu) + 1u);
++        rsx_rcap_method(0, method, data);
++    }
 +    static int on = -1, unk = -1;
 +    if (on < 0) on = getenv("RSX_PROF") ? 1 : 0;
 +    if (unk < 0) unk = getenv("RSX_UNKNOWN") ? 1 : 0;
@@ -20476,8 +20503,15 @@ index d8506de1..b80f7f3a 100644
 +    return rc;
 +}
 +#else
- int rsx_process_method(rsx_state* state, u32 method, u32 data)
- {
++int rsx_process_method(rsx_state* state, u32 method, u32 data)
++{
++    if (__builtin_expect(g_rsx_rcap_active, 0)) {
++        if (method == NV4097_DRAW_INDEX_ARRAY)
++            rsx_rcap_sync_draw_mem(state, 1, data & 0xFFFFFFu, ((data >> 24) & 0xFFu) + 1u);
++        else if (method == NV4097_DRAW_ARRAYS)
++            rsx_rcap_sync_draw_mem(state, 0, data & 0xFFFFFFu, ((data >> 24) & 0xFFu) + 1u);
++        rsx_rcap_method(0, method, data);
++    }
 +    return rsx_process_method_impl(state, method, data);
 +}
 +#endif
@@ -20590,9 +20624,11 @@ index d8506de1..b80f7f3a 100644
 +        u32 k = (NV4097_SET_TRANSFORM_PROGRAM + 32u * 4u - method) / 4u;
 +        if (k > n) k = n;
 +        for (u32 i = 0; i < k; i++) { u32 v; memcpy(&v, be + 4u * i, 4); rsx_vp_word(state, __builtin_bswap32(v)); }
++        if (__builtin_expect(g_rsx_rcap_active, 0)) rsx_rcap_method_run(method, be, k);
 +        return k;
 +    }
 +    u32 i = 0;
++    u32 orig_method = method;
 +    if (method == NV4097_SET_TRANSFORM_CONSTANT_LOAD) {
 +        u32 v; memcpy(&v, be, 4); state->transform_constant_load = __builtin_bswap32(v);
 +        i = 1; method += 4;
@@ -20615,6 +20651,7 @@ index d8506de1..b80f7f3a 100644
 +            }
 +        }
 +    }
++    if (i && __builtin_expect(g_rsx_rcap_active, 0)) rsx_rcap_method_run(orig_method, be, i);
 +    return i;
 +}
 +
@@ -20642,6 +20679,10 @@ index d8506de1..b80f7f3a 100644
 +        total += c;
 +    }
 +    if (k < 2) return 0;
++    if (__builtin_expect(g_rsx_rcap_active, 0)) {
++        rsx_rcap_sync_draw_mem(state, 1, first, total);
++        rsx_rcap_draw_ix_run(be, k);
++    }
 +    s_backend->draw_indexed(s_backend->userdata, state->primitive_type, first, total);
 +    return k;
 +}
@@ -20752,7 +20793,7 @@ index d8506de1..b80f7f3a 100644
      /* Back-end write label / semaphore (cellGcmSetWriteBackEndLabel): the RSX
       * writes a value to a report/label the CPU polls for CPU<->RSX sync (double
       * buffering). Real hardware DOES this; without it the game's frame-fence
-@@ -354,7 +727,20 @@ int rsx_process_method(rsx_state* state, u32 method, u32 data)
+@@ -354,7 +749,20 @@ int rsx_process_method(rsx_state* state, u32 method, u32 data)
  
      { static u32 s_sem_off = 0;
        if (method == 0x1D6C) { s_sem_off = data; return 0; }
@@ -20773,7 +20814,7 @@ index d8506de1..b80f7f3a 100644
          extern void vm_write32(uint32_t a, uint32_t v);
          /* The RSX back-end semaphore write swaps bytes 0<->2 of the value (hw
           * quirk); libgcm's cellGcmSetWriteBackEndLabel PRE-swaps to compensate
-@@ -365,12 +751,38 @@ int rsx_process_method(rsx_state* state, u32 method, u32 data)
+@@ -365,12 +773,38 @@ int rsx_process_method(rsx_state* state, u32 method, u32 data)
           * Apply the same swap the hardware does so the pre-swap cancels out. */
          u32 val = (data & 0xff00ff00u) | ((data >> 16) & 0xffu) | ((data & 0xffu) << 16);
          vm_write32(VM_HLE_INJECT_BASE + (s_sem_off & 0x00FFFFFFu), val);
@@ -20813,7 +20854,7 @@ index d8506de1..b80f7f3a 100644
          return 0;
        } }
      if ((method >= 0x200 && method <= 0x23C) ||
-@@ -462,10 +874,21 @@ int rsx_process_method(rsx_state* state, u32 method, u32 data)
+@@ -462,10 +896,21 @@ int rsx_process_method(rsx_state* state, u32 method, u32 data)
          return 0;
      }
      if (method == NV4097_CLEAR_SURFACE) {
@@ -20836,7 +20877,7 @@ index d8506de1..b80f7f3a 100644
              s_backend->clear(s_backend->userdata, data,
                             state->color_clear_value, depth, stencil);
          }
-@@ -493,6 +916,19 @@ int rsx_process_method(rsx_state* state, u32 method, u32 data)
+@@ -493,6 +938,19 @@ int rsx_process_method(rsx_state* state, u32 method, u32 data)
          state->blend_dirty = 1;
          return 0;
      }
@@ -20856,7 +20897,7 @@ index d8506de1..b80f7f3a 100644
  
      /* Depth */
      if (method == NV4097_SET_DEPTH_TEST_ENABLE) {
-@@ -510,6 +946,15 @@ int rsx_process_method(rsx_state* state, u32 method, u32 data)
+@@ -510,6 +968,15 @@ int rsx_process_method(rsx_state* state, u32 method, u32 data)
          state->depth_dirty = 1;
          return 0;
      }
@@ -20872,7 +20913,7 @@ index d8506de1..b80f7f3a 100644
  
      /* Stencil */
      if (method == NV4097_SET_STENCIL_TEST_ENABLE) {
-@@ -561,6 +1006,10 @@ int rsx_process_method(rsx_state* state, u32 method, u32 data)
+@@ -561,6 +1028,10 @@ int rsx_process_method(rsx_state* state, u32 method, u32 data)
          state->front_face = data;
          return 0;
      }
@@ -20883,7 +20924,7 @@ index d8506de1..b80f7f3a 100644
  
      /* Shader programs */
      if (method == NV4097_SET_SHADER_PROGRAM) {
-@@ -595,17 +1044,8 @@ int rsx_process_method(rsx_state* state, u32 method, u32 data)
+@@ -595,17 +1066,8 @@ int rsx_process_method(rsx_state* state, u32 method, u32 data)
       * backend can decompile the real VP (4 words = one NV40 instruction). */
      if (method >= NV4097_SET_TRANSFORM_PROGRAM &&
          method <  NV4097_SET_TRANSFORM_PROGRAM + 32 * 4) {
@@ -20903,7 +20944,7 @@ index d8506de1..b80f7f3a 100644
          return 0;
      }
      if (method == NV4097_SET_VERTEX_ATTRIB_OUTPUT_MASK) {
-@@ -622,11 +1062,54 @@ int rsx_process_method(rsx_state* state, u32 method, u32 data)
+@@ -622,11 +1084,54 @@ int rsx_process_method(rsx_state* state, u32 method, u32 data)
       * specular term only -- present in the framebuffer, invisible on screen.
       * SET_VERTEX_DATA2F/4UB/2S/4S are the other encodings of the same register
       * file; add them if a title needs them. */
@@ -20958,7 +20999,7 @@ index d8506de1..b80f7f3a 100644
          { static int _d = -1; if (_d < 0) _d = getenv("VDATA_DBG") ? 1 : 0;
            static int _n = 0;
            if (_d && _n < 400) { _n++;
-@@ -634,8 +1117,25 @@ int rsx_process_method(rsx_state* state, u32 method, u32 data)
+@@ -634,8 +1139,25 @@ int rsx_process_method(rsx_state* state, u32 method, u32 data)
          return 0;
      }
  
@@ -20985,7 +21026,7 @@ index d8506de1..b80f7f3a 100644
              fprintf(stderr, "[LOAD] transform_constant_load = %u\n", data); }
          state->transform_constant_load = data;
          return 0;
-@@ -653,7 +1153,11 @@ int rsx_process_method(rsx_state* state, u32 method, u32 data)
+@@ -653,7 +1175,11 @@ int rsx_process_method(rsx_state* state, u32 method, u32 data)
      }
      if (method == NV4097_INVALIDATE_L2) {
          /* Post-transform/L2 cache invalidate: the host keeps no such cache,
@@ -20998,7 +21039,7 @@ index d8506de1..b80f7f3a 100644
          return 0;
      }
  
-@@ -678,7 +1182,8 @@ int rsx_process_method(rsx_state* state, u32 method, u32 data)
+@@ -678,7 +1204,8 @@ int rsx_process_method(rsx_state* state, u32 method, u32 data)
                int _hit = _en && (getenv("TCONST_ALL") ? (_n<_max) : (slot>=12 && slot<=30 && _n<400));
                if(_hit){ _n++; fprintf(stderr,"[TCONST] load=%u slot=%u lane=%u = %.4f\n", state->transform_constant_load, slot, lane, f); } }
              state->vertex_constants[slot][lane] = f;
@@ -21008,7 +21049,7 @@ index d8506de1..b80f7f3a 100644
                  fprintf(stderr, "[SEQ] upload c256.x=%.4f (load=%u)\n", f, state->transform_constant_load); }
              if (!state->vertex_constants_dirty) {
                  state->vertex_constants_lo = slot;
-@@ -698,6 +1203,7 @@ int rsx_process_method(rsx_state* state, u32 method, u32 data)
+@@ -698,6 +1225,7 @@ int rsx_process_method(rsx_state* state, u32 method, u32 data)
              state->primitive_type = data;
              state->in_begin_end = 1;
              state->begin_epoch++;
@@ -21016,7 +21057,7 @@ index d8506de1..b80f7f3a 100644
  
              /* Flush dirty state to backend before drawing */
              if (s_backend) {
-@@ -740,6 +1246,10 @@ int rsx_process_method(rsx_state* state, u32 method, u32 data)
+@@ -740,6 +1268,10 @@ int rsx_process_method(rsx_state* state, u32 method, u32 data)
                  state->texture_dirty = 0;
              }
          } else {
@@ -21027,7 +21068,7 @@ index d8506de1..b80f7f3a 100644
              state->in_begin_end = 0;
          }
          return 0;
-@@ -748,8 +1258,8 @@ int rsx_process_method(rsx_state* state, u32 method, u32 data)
+@@ -748,8 +1280,8 @@ int rsx_process_method(rsx_state* state, u32 method, u32 data)
      if (method == NV4097_DRAW_ARRAYS) {
          u32 first = data & 0xFFFFFF;
          u32 count = ((data >> 24) & 0xFF) + 1;
@@ -21038,7 +21079,7 @@ index d8506de1..b80f7f3a 100644
              fprintf(stderr, "[SEQ] DRAW surf0=0x%X c256.x=%.4f c257.y=%.4f\n",
                      state->surface_color_offset[0], state->vertex_constants[256][0],
                      state->vertex_constants[257][1]); }
-@@ -774,17 +1284,55 @@ int rsx_process_method(rsx_state* state, u32 method, u32 data)
+@@ -774,17 +1306,55 @@ int rsx_process_method(rsx_state* state, u32 method, u32 data)
          return 0;
      }
  
@@ -21095,7 +21136,7 @@ index d8506de1..b80f7f3a 100644
      if (method == NV4097_SET_INDEX_ARRAY_DMA) {
          state->index_array_dma = data;
          return 0;
-@@ -793,7 +1341,7 @@ int rsx_process_method(rsx_state* state, u32 method, u32 data)
+@@ -793,7 +1363,7 @@ int rsx_process_method(rsx_state* state, u32 method, u32 data)
          /* [23:0] first index, [31:24] count-1 (same packing as DRAW_ARRAYS). */
          u32 first = data & 0xFFFFFF;
          u32 count = ((data >> 24) & 0xFF) + 1;
@@ -21104,7 +21145,7 @@ index d8506de1..b80f7f3a 100644
          ps3_ms("rsx:draw_indexed");
          if (s_backend && s_backend->draw_indexed)
              s_backend->draw_indexed(s_backend->userdata, state->primitive_type,
-@@ -818,6 +1366,7 @@ int rsx_process_method(rsx_state* state, u32 method, u32 data)
+@@ -818,6 +1388,7 @@ int rsx_process_method(rsx_state* state, u32 method, u32 data)
       * GCM control register can report completion back to the guest and unblock
       * the spin. Class 0 (software) method, no subchannel state needed here. */
      if (method == 0x0050) {
@@ -21112,7 +21153,7 @@ index d8506de1..b80f7f3a 100644
          g_rsx_last_reference = data;
          return 0;
      }
-@@ -848,7 +1397,7 @@ int rsx_process_command_buffer(rsx_state* state, const u32* buf, u32 size)
+@@ -848,7 +1419,7 @@ int rsx_process_command_buffer(rsx_state* state, const u32* buf, u32 size)
      u32 pos = 0;
      u32 count = size / 4; /* size in dwords */
  
@@ -21236,7 +21277,7 @@ index 4a791bb1..4ee587b7 100644
      /* Texture */
      void (*bind_texture)(void* userdata, u32 unit, const rsx_texture_state* tex);
 diff --git a/libs/video/rsx_d3d12_backend.c b/libs/video/rsx_d3d12_backend.c
-index 68929ed2..a311d780 100644
+index 68929ed2..4d517000 100644
 --- a/libs/video/rsx_d3d12_backend.c
 +++ b/libs/video/rsx_d3d12_backend.c
 @@ -16,31 +16,89 @@
@@ -24635,7 +24676,7 @@ index 68929ed2..a311d780 100644
      return k;
  }
  
-@@ -1943,3504 +4310,19311 @@ static void hlsl_replace_all(char* buf, size_t cap, const char* find, const char
+@@ -1943,3504 +4310,19312 @@ static void hlsl_replace_all(char* buf, size_t cap, const char* find, const char
      }
  }
  
@@ -44932,6 +44973,7 @@ index 68929ed2..a311d780 100644
 +    if (s_device_lost) return;
 +
 +    s_d3d.frame_count++;
++    { extern void rsx_rcap_on_present(void); rsx_rcap_on_present(); }
 +
 +    /* RPCS3-style titlebar stats, refreshed once a second: presented FPS,
 +     * draw count of the last frame, and the backbuffer size. */
@@ -47204,7 +47246,7 @@ index 68929ed2..a311d780 100644
  
  /* VTX_POS=<N>: print the first fetched position of the first N draws. A guest
   * vertex array that resolves to the wrong memory reads as garbage/denormals, and
-@@ -5484,6 +23658,21 @@ static void vp_attrs_dbg(const rsx_state* state)
+@@ -5484,6 +23659,21 @@ static void vp_attrs_dbg(const rsx_state* state)
          if (a->enabled) fprintf(stderr, "[VPATTR] a%d off=0x%X stride=%u size=%u type=%u freq=%u fmt=0x%08X\n",
                                  i, a->offset, a->stride, a->size, a->type, a->frequency, a->format);
      }
@@ -47226,7 +47268,7 @@ index 68929ed2..a311d780 100644
      /* VP_ATTRS_DUMP=<attr>:<n>: read n entries of that attribute straight out of
       * guest memory. Answers "did the guest write these values, or did our fetch
       * mangle them" without inferring it from the rendered image. */
-@@ -5568,22 +23757,51 @@ static u32 upload_quads_vp(const rsx_state* state, u32 first, u32 count)
+@@ -5568,22 +23758,51 @@ static u32 upload_quads_vp(const rsx_state* state, u32 first, u32 count)
  {
      extern uint8_t* vm_base;
      if (!state || !vm_base || !s_d3d.vp_vb_mapped) return 0;
@@ -47283,7 +47325,7 @@ index 68929ed2..a311d780 100644
              FILE* f = fopen("vtx_dump.txt", _n==1 ? "w" : "a");
              if (f) { for (u32 k = 0; k < 4; k++)
                  fprintf(f, "q%02d v%u a0=(%.3f,%.3f,%.3f,%.3f) a8=(%.3f,%.3f)\n", _n, k,
-@@ -5591,7 +23809,7 @@ static u32 upload_quads_vp(const rsx_state* state, u32 first, u32 count)
+@@ -5591,7 +23810,7 @@ static u32 upload_quads_vp(const rsx_state* state, u32 first, u32 count)
                      c[k][8].v[0],c[k][8].v[1]);
                fclose(f); } } }
      }
@@ -47292,7 +47334,7 @@ index 68929ed2..a311d780 100644
      return o;
  }
  
-@@ -5602,16 +23820,16 @@ static u32 upload_tris_vp(const rsx_state* state, u32 first, u32 count)
+@@ -5602,16 +23821,16 @@ static u32 upload_tris_vp(const rsx_state* state, u32 first, u32 count)
      extern uint8_t* vm_base;
      s_req_verts += count; s_req_draws++;
      if (!state || !vm_base || !s_d3d.vp_vb_mapped) return 0;
@@ -47314,7 +47356,7 @@ index 68929ed2..a311d780 100644
      { double _tv = perf_on() ? perf_now() : 0.0;
        for (u32 k = 0; k < count; k++)
            read_vp_vertex(state, first + k, &out[k*16]);
-@@ -5620,7 +23838,7 @@ static u32 upload_tris_vp(const rsx_state* state, u32 first, u32 count)
+@@ -5620,7 +23839,7 @@ static u32 upload_tris_vp(const rsx_state* state, u32 first, u32 count)
      { static const char* ie = (const char*)1; static u32 iw = 0;
        if (ie == (const char*)1) { ie = getenv("IDXDBG");
            iw = ie ? (u32)strtoul(ie, NULL, 16) : 0; }
@@ -47323,7 +47365,7 @@ index 68929ed2..a311d780 100644
            fprintf(stderr, "[IDXDBG] tris first=%u count=%u a0off=0x%X stride=%u%c",
                    first, count, state->vertex_attribs[0].offset,
                    state->vertex_attribs[0].stride, 10); } }
-@@ -5645,7 +23863,7 @@ static u32 upload_tris_vp(const rsx_state* state, u32 first, u32 count)
+@@ -5645,7 +23864,7 @@ static u32 upload_tris_vp(const rsx_state* state, u32 first, u32 count)
          fprintf(stderr, "%c", 10);
        } }
      if (getenv("VTX_DUMP") && state->surface_color_offset[0] == 0xCC0000) {
@@ -47332,7 +47374,7 @@ index 68929ed2..a311d780 100644
          FILE* f = fopen("vtx_dump.txt", "w");
          if (f) { fprintf(f, "G-buffer draw surf0=0x%X count=%u first=%u\n",
                           state->surface_color_offset[0], count, first);
-@@ -5655,7 +23873,7 @@ static u32 upload_tris_vp(const rsx_state* state, u32 first, u32 count)
+@@ -5655,7 +23874,7 @@ static u32 upload_tris_vp(const rsx_state* state, u32 first, u32 count)
                  out[k*16+2].v[0],out[k*16+2].v[1],out[k*16+2].v[2],
                  out[k*16+9].v[0],out[k*16+9].v[1],out[k*16+9].v[2],out[k*16+9].v[3]);
            fclose(f); } } }
@@ -47341,7 +47383,7 @@ index 68929ed2..a311d780 100644
      return count;
  }
  
-@@ -5668,24 +23886,41 @@ static u32 upload_strip_vp(const rsx_state* state, u32 first, u32 count, int fan
+@@ -5668,24 +23887,41 @@ static u32 upload_strip_vp(const rsx_state* state, u32 first, u32 count, int fan
  {
      extern uint8_t* vm_base;
      if (!state || !vm_base || !s_d3d.vp_vb_mapped) return 0;
@@ -47394,7 +47436,7 @@ index 68929ed2..a311d780 100644
      return o;
  }
  
-@@ -5701,10 +23936,10 @@ static u32 read_guest_index(const rsx_state* st, u32 k)
+@@ -5701,10 +23937,10 @@ static u32 read_guest_index(const rsx_state* st, u32 k)
      const u8* p = vm_base + base;
      if (((st->index_array_dma >> 4) & 0xF) == 1) {
          p += (u64)k * 2;
@@ -47407,7 +47449,7 @@ index 68929ed2..a311d780 100644
  }
  
  /* Indexed variants of the VP-path uploads. */
-@@ -5714,10 +23949,10 @@ static u32 upload_quads_vp_indexed(const rsx_state* state, u32 first, u32 count)
+@@ -5714,10 +23950,10 @@ static u32 upload_quads_vp_indexed(const rsx_state* state, u32 first, u32 count)
      if (!state || !vm_base || !s_d3d.vp_vb_mapped) return 0;
      if (!state->vertex_attribs[0].enabled) return 0;
      u32 quads = count / 4;
@@ -47421,7 +47463,7 @@ index 68929ed2..a311d780 100644
      u32 o = 0;
      for (u32 q = 0; q < quads; q++) {
          VPSlot c[4][16];
-@@ -5725,7 +23960,7 @@ static u32 upload_quads_vp_indexed(const rsx_state* state, u32 first, u32 count)
+@@ -5725,7 +23961,7 @@ static u32 upload_quads_vp_indexed(const rsx_state* state, u32 first, u32 count)
              read_vp_vertex(state, read_guest_index(state, first + q*4 + k), c[k]);
          static const int idx[6] = {0,1,2, 0,2,3};
          for (int t = 0; t < 6; t++) { memcpy(&out[o*16], c[idx[t]], sizeof(c[0])); o++; }
@@ -47430,7 +47472,7 @@ index 68929ed2..a311d780 100644
              FILE* f = fopen("vtx_dump.txt", _n==1 ? "w" : "a");
              if (f) {
                  const float* vs_ = state->viewport_scale;
-@@ -5744,7 +23979,7 @@ static u32 upload_quads_vp_indexed(const rsx_state* state, u32 first, u32 count)
+@@ -5744,7 +23980,7 @@ static u32 upload_quads_vp_indexed(const rsx_state* state, u32 first, u32 count)
                  fclose(f);
              } } }
      }
@@ -47439,7 +47481,7 @@ index 68929ed2..a311d780 100644
      return o;
  }
  
-@@ -5755,14 +23990,85 @@ static u32 upload_tris_vp_indexed(const rsx_state* state, u32 first, u32 count)
+@@ -5755,14 +23991,85 @@ static u32 upload_tris_vp_indexed(const rsx_state* state, u32 first, u32 count)
      if (!state || !vm_base || !s_d3d.vp_vb_mapped) return 0;
      if (!state->vertex_attribs[0].enabled) return 0;
      vp_attrs_dbg(state);
@@ -47529,7 +47571,7 @@ index 68929ed2..a311d780 100644
      { double _tv = perf_on() ? perf_now() : 0.0;
        for (u32 k = 0; k < count; k++)
            read_vp_vertex(state, read_guest_index(state, first + k), &out[k*16]);
-@@ -5773,7 +24079,7 @@ static u32 upload_tris_vp_indexed(const rsx_state* state, u32 first, u32 count)
+@@ -5773,7 +24080,7 @@ static u32 upload_tris_vp_indexed(const rsx_state* state, u32 first, u32 count)
      { static const char* ie = (const char*)1; static u32 iw = 0;
        if (ie == (const char*)1) { ie = getenv("IDXDBG");
            iw = ie ? (u32)strtoul(ie, NULL, 16) : 0; }
@@ -47538,7 +47580,7 @@ index 68929ed2..a311d780 100644
            u32 lo = 0xFFFFFFFFu, hi = 0;
            for (u32 k = 0; k < count; k++) { u32 ix = read_guest_index(state, first + k);
                if (ix < lo) lo = ix; if (ix > hi) hi = ix; }
-@@ -5957,7 +24263,7 @@ static u32 upload_tris_vp_indexed(const rsx_state* state, u32 first, u32 count)
+@@ -5957,7 +24264,7 @@ static u32 upload_tris_vp_indexed(const rsx_state* state, u32 first, u32 count)
                  read_guest_index(state, first+2),
                  a0->offset, vbase, nz, a0->stride, a0->size, a0->type,
                  out[0].v[0], out[0].v[1], out[0].v[2], 10); } }
@@ -47547,7 +47589,7 @@ index 68929ed2..a311d780 100644
      return count;
  }
  
-@@ -5967,28 +24273,134 @@ static u32 upload_tris_vp_indexed(const rsx_state* state, u32 first, u32 count)
+@@ -5967,28 +24274,134 @@ static u32 upload_tris_vp_indexed(const rsx_state* state, u32 first, u32 count)
   * octopus tentacles -- are indexed strips. */
  static u32 upload_strip_vp_indexed(const rsx_state* state, u32 first, u32 count, int fan)
  {
@@ -47693,7 +47735,7 @@ index 68929ed2..a311d780 100644
      /* RSX_LIVE_FEED_DBG=1: pair with the [feed] method counts so "the FIFO
       * carries no draw batches" can be checked against "the backend is told
       * to draw" in the same run. */
-@@ -5997,6 +24409,7 @@ static void d3d12_draw_arrays(void* ud, u32 primitive, u32 first, u32 count)
+@@ -5997,6 +24410,7 @@ static void d3d12_draw_arrays(void* ud, u32 primitive, u32 first, u32 count)
            if (((++n) % 20000) == 0)
                printf("[backend] arrays callbacks=%lld (prim=%u count=%u)\n", n, primitive, count), fflush(stdout); } }
      (void)ud;
@@ -47701,7 +47743,7 @@ index 68929ed2..a311d780 100644
      /* Log the first 20 calls in detail, then every 1000th to show liveness
       * without flooding. */
      static u64 s_total = 0;
-@@ -6022,10 +24435,14 @@ static void d3d12_draw_arrays(void* ud, u32 primitive, u32 first, u32 count)
+@@ -6022,10 +24436,14 @@ static void d3d12_draw_arrays(void* ud, u32 primitive, u32 first, u32 count)
           * off-screen. Untextured VP draws now render via the colour PSO. */
          if (s_d3d.vp_vb_mapped && s_d3d.vp_root_sig) {
              u32 rec = s_d3d.vp_vb_offset;
@@ -47718,7 +47760,7 @@ index 68929ed2..a311d780 100644
                  dr->vertex_count   = emitted;
                  dr->topology       = RSX_TOPOLOGY_TRIANGLES;
                  dr->textured       = s_d3d.tex_bound;
-@@ -6036,6 +24453,8 @@ static void d3d12_draw_arrays(void* ud, u32 primitive, u32 first, u32 count)
+@@ -6036,6 +24454,8 @@ static void d3d12_draw_arrays(void* ud, u32 primitive, u32 first, u32 count)
                  dr->cull = rsx_cull_key(s_d3d.current_rsx_state);
          dr->begin_epoch = s_d3d.current_rsx_state ? s_d3d.current_rsx_state->begin_epoch : 0;
              dr->begin_epoch = s_d3d.current_rsx_state ? s_d3d.current_rsx_state->begin_epoch : 0;
@@ -47727,7 +47769,7 @@ index 68929ed2..a311d780 100644
                  dr->cmask = 0xF;
                  if (s_d3d.current_rsx_state) {
                      u32 _cm = s_d3d.current_rsx_state->color_mask;
-@@ -6046,15 +24465,15 @@ static void d3d12_draw_arrays(void* ud, u32 primitive, u32 first, u32 count)
+@@ -6046,15 +24466,15 @@ static void d3d12_draw_arrays(void* ud, u32 primitive, u32 first, u32 count)
                  }
                  dr->alpha_ctl = 0;
                  if (s_d3d.current_rsx_state)
@@ -47747,7 +47789,7 @@ index 68929ed2..a311d780 100644
                      dr->tex[_u].ctrl1 = s_d3d.cur_texs[_u].ctrl1;
                      dr->tex[_u].cube  = s_d3d.cur_texs[_u].cube;
                      dr->tex[_u].mips  = s_d3d.cur_texs[_u].mips;
-@@ -6062,10 +24481,14 @@ static void d3d12_draw_arrays(void* ud, u32 primitive, u32 first, u32 count)
+@@ -6062,10 +24482,14 @@ static void d3d12_draw_arrays(void* ud, u32 primitive, u32 first, u32 count)
                      dr->tex_rt[_u]  = -1;
                  }
                  dr->tex_slot = -1;
@@ -47764,7 +47806,7 @@ index 68929ed2..a311d780 100644
                  if (getenv("BLENDDBG")) { static u32 seen[32]; static int ns=0;
                      u32 k = (dr->blend ? 0x80000000u : 0u) | dr->blend_key;
                      int f=0; for (int i=0;i<ns;i++) if (seen[i]==k) f=1;
-@@ -6073,31 +24496,35 @@ static void d3d12_draw_arrays(void* ud, u32 primitive, u32 first, u32 count)
+@@ -6073,31 +24497,35 @@ static void d3d12_draw_arrays(void* ud, u32 primitive, u32 first, u32 count)
                          fprintf(stderr, "[BLEND] enable=%d key=0x%X%c",
                                  dr->blend, dr->blend_key, 10); } }
                  dr->rt_off = current_rt_off(&dr->rt_w, &dr->rt_h, dr->rt_mrt);
@@ -47813,7 +47855,7 @@ index 68929ed2..a311d780 100644
          }
          return;
      }
-@@ -6113,14 +24540,22 @@ static void d3d12_draw_arrays(void* ud, u32 primitive, u32 first, u32 count)
+@@ -6113,14 +24541,22 @@ static void d3d12_draw_arrays(void* ud, u32 primitive, u32 first, u32 count)
       * zero pixels (it also uploads to vp_vb, leaving the fixed-function vb empty).
       * Geometry already in clip space with no VP -- flOw's injected scene -- must
       * go down the fixed-function passthrough below instead. */
@@ -47838,7 +47880,7 @@ index 68929ed2..a311d780 100644
          /* RSX splits one primitive stream across several DRAW_ARRAYS entries
           * inside a single BEGIN/END (each carries at most 256 vertices), and the
           * hardware concatenates them before assembling primitives. Recording a
-@@ -6130,24 +24565,26 @@ static void d3d12_draw_arrays(void* ud, u32 primitive, u32 first, u32 count)
+@@ -6130,24 +24566,26 @@ static void d3d12_draw_arrays(void* ud, u32 primitive, u32 first, u32 count)
           * rendered as spike triangles with a zero texcoord along the tub rim.
           * The batches land contiguously in the vertex buffer, so extending the
           * previous record is all that is needed to restore the stream. */
@@ -47870,7 +47912,7 @@ index 68929ed2..a311d780 100644
              dr->vertex_count   = emitted;
              dr->topology       = RSX_TOPOLOGY_TRIANGLES;
              dr->textured       = s_d3d.tex_bound;
-@@ -6158,6 +24595,8 @@ static void d3d12_draw_arrays(void* ud, u32 primitive, u32 first, u32 count)
+@@ -6158,6 +24596,8 @@ static void d3d12_draw_arrays(void* ud, u32 primitive, u32 first, u32 count)
              dr->cull = rsx_cull_key(s_d3d.current_rsx_state);
          dr->begin_epoch = s_d3d.current_rsx_state ? s_d3d.current_rsx_state->begin_epoch : 0;
              dr->begin_epoch = s_d3d.current_rsx_state ? s_d3d.current_rsx_state->begin_epoch : 0;
@@ -47879,7 +47921,7 @@ index 68929ed2..a311d780 100644
              dr->cmask = 0xF;
              if (s_d3d.current_rsx_state) {
                  u32 _cm = s_d3d.current_rsx_state->color_mask;
-@@ -6168,15 +24607,15 @@ static void d3d12_draw_arrays(void* ud, u32 primitive, u32 first, u32 count)
+@@ -6168,15 +24608,15 @@ static void d3d12_draw_arrays(void* ud, u32 primitive, u32 first, u32 count)
              }
              dr->alpha_ctl = 0;
              if (s_d3d.current_rsx_state)
@@ -47899,7 +47941,7 @@ index 68929ed2..a311d780 100644
                      dr->tex[_u].ctrl1 = s_d3d.cur_texs[_u].ctrl1;
                      dr->tex[_u].cube  = s_d3d.cur_texs[_u].cube;
                      dr->tex[_u].mips  = s_d3d.cur_texs[_u].mips;
-@@ -6184,21 +24623,29 @@ static void d3d12_draw_arrays(void* ud, u32 primitive, u32 first, u32 count)
+@@ -6184,21 +24624,29 @@ static void d3d12_draw_arrays(void* ud, u32 primitive, u32 first, u32 count)
                  dr->tex_rt[_u]  = -1;
              }
              dr->tex_slot = -1;
@@ -47935,7 +47977,7 @@ index 68929ed2..a311d780 100644
              /* Anchor for merging the next DRAW_ARRAYS batch of this stream. */
              s_d3d.merge_prev_draw  = (primitive == RSX_PRIMITIVE_TRIANGLES);
              s_d3d.merge_first_end  = first + count;
-@@ -6224,20 +24671,46 @@ static void d3d12_draw_arrays(void* ud, u32 primitive, u32 first, u32 count)
+@@ -6224,20 +24672,46 @@ static void d3d12_draw_arrays(void* ud, u32 primitive, u32 first, u32 count)
      u32 actual_count  = upload_vertices_from_rsx(first, count);
      if (actual_count == 0) return;
  
@@ -47991,7 +48033,7 @@ index 68929ed2..a311d780 100644
      /* RSX_LIVE_FEED_DBG=1: pair with the [feed] method counts so "the FIFO
       * carries no draw batches" can be checked against "the backend is told
       * to draw" in the same run. */
-@@ -6254,6 +24727,7 @@ static void d3d12_draw_indexed(void* ud, u32 primitive, u32 first, u32 count)
+@@ -6254,6 +24728,7 @@ static void d3d12_draw_indexed(void* ud, u32 primitive, u32 first, u32 count)
      }
      if (!s_d3d.pipeline_ready) return;
      if (count == 0 || count > MAX_VERTICES) return;
@@ -47999,7 +48041,7 @@ index 68929ed2..a311d780 100644
      if (!s_d3d.vp_vb_mapped || !s_d3d.vp_root_sig) return;
  
      /* Expand through the VP path (indices resolved CPU-side): QUADS -> two
-@@ -6261,37 +24735,130 @@ static void d3d12_draw_indexed(void* ud, u32 primitive, u32 first, u32 count)
+@@ -6261,37 +24736,130 @@ static void d3d12_draw_indexed(void* ud, u32 primitive, u32 first, u32 count)
       * list. Other primitives are skipped rather than drawn wrong. */
      u32 emitted = 0;
      u32 rec = s_d3d.vp_vb_offset;
@@ -48136,7 +48178,7 @@ index 68929ed2..a311d780 100644
          dr->vertex_count   = emitted;
          dr->topology       = RSX_TOPOLOGY_TRIANGLES;
          dr->textured       = s_d3d.tex_bound;
-@@ -6301,6 +24868,8 @@ static void d3d12_draw_indexed(void* ud, u32 primitive, u32 first, u32 count)
+@@ -6301,6 +24869,8 @@ static void d3d12_draw_indexed(void* ud, u32 primitive, u32 first, u32 count)
              ((s_d3d.current_rsx_state->shader_control & 0x40) != 0) : 1;
          dr->cull = rsx_cull_key(s_d3d.current_rsx_state);
          dr->begin_epoch = s_d3d.current_rsx_state ? s_d3d.current_rsx_state->begin_epoch : 0;
@@ -48145,7 +48187,7 @@ index 68929ed2..a311d780 100644
          dr->cmask = 0xF;
          if (s_d3d.current_rsx_state) {
              u32 _cm = s_d3d.current_rsx_state->color_mask;
-@@ -6311,15 +24880,15 @@ static void d3d12_draw_indexed(void* ud, u32 primitive, u32 first, u32 count)
+@@ -6311,15 +24881,15 @@ static void d3d12_draw_indexed(void* ud, u32 primitive, u32 first, u32 count)
          }
          dr->alpha_ctl = 0;
          if (s_d3d.current_rsx_state)
@@ -48165,7 +48207,7 @@ index 68929ed2..a311d780 100644
                      dr->tex[_u].ctrl1 = s_d3d.cur_texs[_u].ctrl1;
                      dr->tex[_u].cube  = s_d3d.cur_texs[_u].cube;
                      dr->tex[_u].mips  = s_d3d.cur_texs[_u].mips;
-@@ -6327,27 +24896,127 @@ static void d3d12_draw_indexed(void* ud, u32 primitive, u32 first, u32 count)
+@@ -6327,27 +24897,127 @@ static void d3d12_draw_indexed(void* ud, u32 primitive, u32 first, u32 count)
              dr->tex_rt[_u]  = -1;
          }
          dr->tex_slot = -1;
@@ -48299,7 +48341,7 @@ index 68929ed2..a311d780 100644
  static void d3d12_bind_texture(void* ud, u32 unit, const rsx_texture_state* tex)
  {
      (void)ud;
-@@ -6358,6 +25027,24 @@ static void d3d12_bind_texture(void* ud, u32 unit, const rsx_texture_state* tex)
+@@ -6358,6 +25028,24 @@ static void d3d12_bind_texture(void* ud, u32 unit, const rsx_texture_state* tex)
      u32 height = tex->image_rect & 0xFFFF;
      u32 format = (tex->format >> 8) & 0xFF;
      u32 offset = tex->offset;
@@ -48324,7 +48366,7 @@ index 68929ed2..a311d780 100644
      /* CUBEDBG=1: NV4097_SET_TEXTURE_FORMAT bit 2 is the cubemap flag, and the
       * line above throws it away with the rest of the low byte. Nothing in this
       * backend handles cube textures, so a cubemap bound for an environment
-@@ -6387,7 +25074,7 @@ static void d3d12_bind_texture(void* ud, u32 unit, const rsx_texture_state* tex)
+@@ -6387,7 +25075,7 @@ static void d3d12_bind_texture(void* ud, u32 unit, const rsx_texture_state* tex)
      if (getenv("MOVIE_BIND") &&
          ((width == 640 && height == 360) || (width == 320 && height == 180))) {
          extern u32 cellGcmResolveLocated(int local, u32 offset);
@@ -48333,7 +48375,7 @@ index 68929ed2..a311d780 100644
              /* Resolve the SAME raw offset both ways -- as LOCAL (VRAM) and as MAIN
               * (IO-mapped) -- and count nonzero bytes over the whole plane for each.
               * If the plane the game declares (loc bits fmt&3) is zero but the OTHER
-@@ -6416,14 +25103,27 @@ static void d3d12_bind_texture(void* ud, u32 unit, const rsx_texture_state* tex)
+@@ -6416,14 +25104,27 @@ static void d3d12_bind_texture(void* ud, u32 unit, const rsx_texture_state* tex)
       * as-seen 0xA1 with the LN flag) is wired up so far; other formats fall
       * back to untextured. */
      u32 base_fmt = format & 0x9F;   /* strip LN(0x20)/UN(0x40) flags */
@@ -48363,7 +48405,7 @@ index 68929ed2..a311d780 100644
          /* TEX_RESOLVE_AUTO=1: resolve through the page tables (local-page map
           * then IO table) instead of trusting the format's location bits. A
           * texture the guest built in main memory but tagged local resolves to
-@@ -6464,20 +25164,32 @@ static void d3d12_bind_texture(void* ud, u32 unit, const rsx_texture_state* tex)
+@@ -6464,20 +25165,32 @@ static void d3d12_bind_texture(void* ud, u32 unit, const rsx_texture_state* tex)
                      }
                  }
              } }
@@ -48398,7 +48440,7 @@ index 68929ed2..a311d780 100644
          s_d3d.cur_texs[unit].set = 1;
      }
      if (base_fmt == 0x81 /* B8 */) {
-@@ -6583,12 +25295,27 @@ static rsx_backend s_d3d12_backend = {0};
+@@ -6583,12 +25296,27 @@ static rsx_backend s_d3d12_backend = {0};
  int rsx_d3d12_backend_init(u32 width, u32 height, const char* title)
  {
      memset(&s_d3d, 0, sizeof(s_d3d));
@@ -48430,7 +48472,7 @@ index 68929ed2..a311d780 100644
  
      /* Debug: dump the first N presented frames to BMP if CELLMARK_DUMP is set
       * (its numeric value when > 1, else 24). */
-@@ -6609,7 +25336,8 @@ int rsx_d3d12_backend_init(u32 width, u32 height, const char* title)
+@@ -6609,7 +25337,8 @@ int rsx_d3d12_backend_init(u32 width, u32 height, const char* title)
          snprintf(g_rsx_title_base, sizeof(g_rsx_title_base), "%s",
                   title ? title : "ps3recomp");
      }
@@ -48440,7 +48482,7 @@ index 68929ed2..a311d780 100644
      if (!s_d3d.hwnd) {
          printf("[D3D12] ERROR: Window creation failed\n");
          return -1;
-@@ -6636,11 +25364,13 @@ int rsx_d3d12_backend_init(u32 width, u32 height, const char* title)
+@@ -6636,11 +25365,13 @@ int rsx_d3d12_backend_init(u32 width, u32 height, const char* title)
      s_d3d12_backend.set_shader        = d3d12_set_shader;
      s_d3d12_backend.set_vertex_attribs = d3d12_set_vertex_attribs;
      s_d3d12_backend.draw_arrays       = d3d12_draw_arrays;
@@ -48454,7 +48496,7 @@ index 68929ed2..a311d780 100644
      s_d3d.initialized = 1;
      s_d3d.last_fps_time = GetTickCount64();
  
-@@ -6652,7 +25382,32 @@ void rsx_d3d12_backend_shutdown(void)
+@@ -6652,7 +25383,32 @@ void rsx_d3d12_backend_shutdown(void)
  {
      if (!s_d3d.initialized) return;
  
@@ -48487,7 +48529,7 @@ index 68929ed2..a311d780 100644
  
      /* Release D3D12 resources */
      if (s_d3d.vertex_buffer) {
-@@ -6662,6 +25417,8 @@ void rsx_d3d12_backend_shutdown(void)
+@@ -6662,6 +25418,8 @@ void rsx_d3d12_backend_shutdown(void)
      if (s_d3d.pipeline_state)        s_d3d.pipeline_state->lpVtbl->Release(s_d3d.pipeline_state);
      if (s_d3d.pipeline_state_lines)  s_d3d.pipeline_state_lines->lpVtbl->Release(s_d3d.pipeline_state_lines);
      if (s_d3d.pipeline_state_points) s_d3d.pipeline_state_points->lpVtbl->Release(s_d3d.pipeline_state_points);
@@ -48496,7 +48538,7 @@ index 68929ed2..a311d780 100644
      if (s_d3d.depth_buffer) s_d3d.depth_buffer->lpVtbl->Release(s_d3d.depth_buffer);
      if (s_d3d.dsv_heap)     s_d3d.dsv_heap->lpVtbl->Release(s_d3d.dsv_heap);
      if (s_d3d.root_signature) s_d3d.root_signature->lpVtbl->Release(s_d3d.root_signature);
-@@ -6671,13 +25428,14 @@ void rsx_d3d12_backend_shutdown(void)
+@@ -6671,13 +25429,14 @@ void rsx_d3d12_backend_shutdown(void)
      for (u32 i = 0; i < FRAME_COUNT; i++) {
          if (s_d3d.cmd_allocators[i]) s_d3d.cmd_allocators[i]->lpVtbl->Release(s_d3d.cmd_allocators[i]);
          if (s_d3d.render_targets[i]) s_d3d.render_targets[i]->lpVtbl->Release(s_d3d.render_targets[i]);
@@ -48512,7 +48554,7 @@ index 68929ed2..a311d780 100644
  
      rsx_set_backend(NULL);
      s_d3d.initialized = 0;
-@@ -6687,6 +25445,7 @@ void rsx_d3d12_backend_shutdown(void)
+@@ -6687,6 +25446,7 @@ void rsx_d3d12_backend_shutdown(void)
  
  int rsx_d3d12_backend_pump_messages(void)
  {
@@ -48520,7 +48562,7 @@ index 68929ed2..a311d780 100644
      MSG msg;
      while (PeekMessageA(&msg, NULL, 0, 0, PM_REMOVE)) {
          if (msg.message == WM_QUIT) return -1;
-@@ -6698,9 +25457,10 @@ int rsx_d3d12_backend_pump_messages(void)
+@@ -6698,9 +25458,10 @@ int rsx_d3d12_backend_pump_messages(void)
  
  void rsx_d3d12_backend_present(void)
  {
@@ -48532,7 +48574,7 @@ index 68929ed2..a311d780 100644
      s_dbg_clears_since_present = 0;
  
      /* Once frame-boundary presents are active (d3d12_clear presents each
-@@ -6709,8 +25469,22 @@ void rsx_d3d12_backend_present(void)
+@@ -6709,8 +25470,22 @@ void rsx_d3d12_backend_present(void)
       * that partial present right after the FIFO ring recycle was the visible
       * blink. Keep the ticker present solely as the boot-time fallback (before
       * the first framed clear arrives). */
@@ -48557,7 +48599,7 @@ index 68929ed2..a311d780 100644
  
      /* Same display gate as d3d12_present: a batch of offscreen pass work only
       * (render-to-texture) keeps accumulating until its composite arrives.
-@@ -6718,9 +25492,12 @@ void rsx_d3d12_backend_present(void)
+@@ -6718,9 +25493,12 @@ void rsx_d3d12_backend_present(void)
       * empty present is a flip/drain race and wipes the screen for a frame
       * (wave: black flashes and layout flicker between frames). */
      static int s_seen_content = 0;
@@ -48573,7 +48615,7 @@ index 68929ed2..a311d780 100644
              has_display = 1;
              break;
          }
-@@ -6729,7 +25506,7 @@ void rsx_d3d12_backend_present(void)
+@@ -6729,7 +25507,7 @@ void rsx_d3d12_backend_present(void)
        if (gfb < 0) { const char* e = getenv("GCM_GUEST_FB"); gfb = e ? 1 : 0; }
        if (gfb) has_display = 1; }
      if (s_composite_src) has_display = 1;
@@ -48582,7 +48624,7 @@ index 68929ed2..a311d780 100644
  
      /* VP_SUBMIT=<N>: has_display gates render_frame() entirely, so a batch whose
       * records all target an OFFSCREEN rt (rt_off != 0) presents without ever
-@@ -6737,26 +25514,26 @@ void rsx_d3d12_backend_present(void)
+@@ -6737,26 +25515,26 @@ void rsx_d3d12_backend_present(void)
       * reads as "nothing rasterizes" from every downstream check. */
      { static int cap = -1, n = 0;
        if (cap < 0) { const char* e = getenv("VP_SUBMIT"); cap = e ? atoi(e) : 0; }
@@ -48619,7 +48661,7 @@ index 68929ed2..a311d780 100644
              }
              /* The execution loop skips anything without is_vp, so a batch full
               * of !is_vp records is counted, gated and then never drawn. */
-@@ -6767,7 +25544,7 @@ void rsx_d3d12_backend_present(void)
+@@ -6767,7 +25545,7 @@ void rsx_d3d12_backend_present(void)
            fprintf(stderr, "%c", 10); }
          fprintf(stderr, "[PRESENTGATE] records=%u onscreen=%u offscreen=%u clears=%u"
                          " has_display=%d seen_content=%d -> render_frame=%s\n",
@@ -48628,7 +48670,7 @@ index 68929ed2..a311d780 100644
                  s_seen_content, (s_d3d.initialized && has_display) ? "YES" : "SKIPPED"); } }
  
      /* Execute the batch whenever it has draws. Gating the whole call on
-@@ -6775,17 +25552,20 @@ void rsx_d3d12_backend_present(void)
+@@ -6775,17 +25553,20 @@ void rsx_d3d12_backend_present(void)
       * offscreen surface -- was DISCARDED rather than deferred, so the texture
       * it produces was never written and whatever sampled it later read an
       * empty resource. Only the Present needs onscreen content. */
@@ -48652,7 +48694,7 @@ index 68929ed2..a311d780 100644
  #else /* !_WIN32 */
  
  #include <ps3emu/ps3types.h>   /* u32 (header includes above are inside the _WIN32 guard) */
-@@ -6799,7 +25579,21 @@ int rsx_d3d12_backend_init(u32 w, u32 h, const char* t)
+@@ -6799,7 +25580,21 @@ int rsx_d3d12_backend_init(u32 w, u32 h, const char* t)
      return -1;
  }
  void rsx_d3d12_backend_shutdown(void) {}
@@ -52408,6 +52450,501 @@ index ef661c0e..4065b892 100644
              fprintf(stderr,
                      "[live-draw] flip %u has no registered/rendered scanout; "
                      "falling back to current surface %u\n",
+diff --git a/libs/video/rsx_replay_cap.h b/libs/video/rsx_replay_cap.h
+new file mode 100644
+index 00000000..7c76c2a9
+--- /dev/null
++++ b/libs/video/rsx_replay_cap.h
+@@ -0,0 +1,59 @@
++/*
++ * Default-off deterministic RSX command-stream + guest-memory capture for
++ * offline renderer microbenchmarking (RSX_REPLAY_CAPTURE=<dir>,<clock_ea_hex>,<start_ms>,<end_ms>,<max_frames>).
++ *
++ * Zero overhead when unset: hot paths test `g_rsx_rcap_active` (one static load).
++ */
++#ifndef PS3RECOMP_RSX_REPLAY_CAP_H
++#define PS3RECOMP_RSX_REPLAY_CAP_H
++
++#include <stdint.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++
++#ifdef _WIN32
++#include <windows.h>
++#endif
++
++#include "rsx_commands.h"
++
++#ifdef __cplusplus
++extern "C" {
++#endif
++
++#define RSX_RCAP_MAGIC 0x50414352u /* "RCAP" */
++#define RSX_RCAP_VER   1u
++
++enum {
++    RSX_RCAP_METHOD      = 1, /* u8 op, u8 subch, u16 pad, u32 method, u32 data */
++    RSX_RCAP_METHOD_RUN  = 2, /* u8 op, u8 pad,   u16 nwords, u32 method, u8 be_words[nwords*4] */
++    RSX_RCAP_DRAW_IX_RUN = 3, /* u8 op, u8 pad,   u16 nwords, u8 be_words[nwords*4] */
++    RSX_RCAP_MEM_PATCH   = 4, /* u8 op, u8 pad,   u16 pad2, u32 page_ea, u8 bytes[4096] */
++    RSX_RCAP_FLIP        = 5  /* u8 op, u8 pad,   u16 pad2, u32 frame_idx, u32 guest_clock_ms */
++};
++
++typedef struct rsx_rcap_io_entry {
++    uint32_t ea;
++    uint32_t io;
++    uint32_t size;
++} rsx_rcap_io_entry;
++
++/* Defined in cellGcmSys.c */
++extern volatile int g_rsx_rcap_active;
++void rsx_rcap_on_present(void);
++void rsx_rcap_method(uint8_t subch, uint32_t method, uint32_t data);
++void rsx_rcap_method_run(uint32_t method, const uint8_t* be, uint32_t nwords);
++void rsx_rcap_draw_ix_run(const uint8_t* be, uint32_t nwords);
++void rsx_rcap_sync_draw_mem(const rsx_state* st, int is_indexed, uint32_t first, uint32_t count);
++
++/* Replay helpers exported by cellGcmSys.c for rsx_replay_bench.exe */
++void cellGcm_replay_set_io_map(const rsx_rcap_io_entry* entries, int count);
++void cellGcm_replay_subch_method(uint32_t subch, uint32_t method, uint32_t data);
++rsx_state* cellGcm_replay_get_state(void);
++
++#ifdef __cplusplus
++}
++#endif
++
++#endif /* PS3RECOMP_RSX_REPLAY_CAP_H */
+diff --git a/libs/video/rsx_replay_cap.inc b/libs/video/rsx_replay_cap.inc
+new file mode 100644
+index 00000000..44b114be
+--- /dev/null
++++ b/libs/video/rsx_replay_cap.inc
+@@ -0,0 +1,424 @@
++/* Included at the bottom of cellGcmSys.c: deterministic RSX command-stream +
++ * guest-memory capture (RSX_REPLAY_CAPTURE) and offline replay helpers. */
++#include "rsx_replay_cap.h"
++
++volatile int g_rsx_rcap_active = 0;
++
++static rsx_state* s_rcap_state_ptr = NULL;
++static int        s_rcap_init_done = 0;
++static int        s_rcap_finished  = 0;
++static char       s_rcap_dir[512];
++static uint32_t   s_rcap_clock_ea  = 0;
++static uint32_t   s_rcap_start_ms  = 2000;
++static uint32_t   s_rcap_end_ms    = 12000;
++static uint32_t   s_rcap_max_frames = 120;
++static uint32_t   s_rcap_frames    = 0;
++static uint64_t   s_rcap_recs      = 0;
++static uint64_t   s_rcap_patches   = 0;
++static uint32_t   s_rcap_clock_first = 0;
++static uint32_t   s_rcap_clock_last  = 0;
++static int        s_rcap_seen_zero   = 0;
++static FILE*      s_rcap_fp        = NULL;
++static uint64_t*  s_rcap_page_hash = NULL; /* 1M entries (4 GiB / 4 KiB) */
++#ifdef _WIN32
++static SRWLOCK    s_rcap_lock      = SRWLOCK_INIT;
++#define RCAP_LOCK()   AcquireSRWLockExclusive(&s_rcap_lock)
++#define RCAP_UNLOCK() ReleaseSRWLockExclusive(&s_rcap_lock)
++#else
++#define RCAP_LOCK()   ((void)0)
++#define RCAP_UNLOCK() ((void)0)
++#endif
++
++static uint64_t rcap_fnv1a_4k(const uint8_t* p)
++{
++    uint64_t h = 14695981039346656037ULL;
++    const uint64_t* q = (const uint64_t*)p;
++    for (int i = 0; i < 512; i++) {
++        h ^= q[i];
++        h *= 1099511628211ULL;
++    }
++    return h ? h : 1ULL;
++}
++
++static int rcap_page_nonzero(const uint8_t* p)
++{
++    const uint64_t* q = (const uint64_t*)p;
++    for (int i = 0; i < 512; i++)
++        if (q[i]) return 1;
++    return 0;
++}
++
++static uint32_t rcap_rsx_to_ea(uint32_t offset, uint32_t loc)
++{
++    if (loc == 0) {
++        return 0xC0000000u + offset;
++    }
++    return gcm_io2ea(offset);
++}
++
++static void rcap_sync_range(uint32_t ea, uint32_t len)
++{
++    if (!g_rsx_rcap_active || !s_rcap_fp || !s_rcap_page_hash || !vm_base) return;
++    if (ea < 0x10000u || !len) return;
++    if (len > (16u << 20)) len = (16u << 20);
++    uint32_t p0 = ea & ~4095u;
++    uint32_t end = ea + len;
++    if (end < ea) end = 0xE0000000u;
++    if (end > 0xE0000000u) end = 0xE0000000u;
++    for (uint32_t pg = p0; pg < end; pg += 4096u) {
++        uint32_t idx = pg >> 12;
++        if (idx >= (1u << 20)) break;
++#ifdef _WIN32
++        if (!s_rcap_page_hash[idx]) {
++            MEMORY_BASIC_INFORMATION mi;
++            if (!VirtualQuery(vm_base + pg, &mi, sizeof(mi)) || mi.State != MEM_COMMIT)
++                continue;
++        }
++#endif
++        const uint8_t* ptr = vm_base + pg;
++        uint64_t h = rcap_fnv1a_4k(ptr);
++        if (h != s_rcap_page_hash[idx]) {
++            uint8_t hdr[8];
++            hdr[0] = RSX_RCAP_MEM_PATCH;
++            hdr[1] = 0; hdr[2] = 0; hdr[3] = 0;
++            memcpy(hdr + 4, &pg, 4);
++            RCAP_LOCK();
++            if (g_rsx_rcap_active && s_rcap_fp) {
++                fwrite(hdr, 1, 8, s_rcap_fp);
++                fwrite(ptr, 1, 4096, s_rcap_fp);
++                s_rcap_patches++;
++                s_rcap_recs++;
++            }
++            RCAP_UNLOCK();
++            s_rcap_page_hash[idx] = h;
++        }
++    }
++}
++
++void rsx_rcap_sync_draw_mem(const rsx_state* st, int is_indexed, uint32_t first, uint32_t count)
++{
++    if (!g_rsx_rcap_active || !st || !count) return;
++    /* Fragment program (typically <= 16 KiB) */
++    if (st->shader_program) {
++        uint32_t fp_ea = rcap_rsx_to_ea(st->shader_program & ~3u, st->shader_program & 3u);
++        if (fp_ea) rcap_sync_range(fp_ea, 16384u);
++    }
++    uint32_t min_v = first, max_v = first + count;
++    if (is_indexed) {
++        uint32_t ib_loc = (st->index_array_dma & 1u);
++        uint32_t ib_is32 = ((st->index_array_dma >> 4) & 0xFu) == 0u; /* 0 = u32, 1 = u16 */
++        uint32_t isz = ib_is32 ? 4u : 2u;
++        uint32_t ib_ea = rcap_rsx_to_ea(st->index_array_offset, ib_loc);
++        if (ib_ea) {
++            uint32_t start_ea = ib_ea + first * isz;
++            uint32_t bytes = count * isz;
++            rcap_sync_range(start_ea, bytes);
++            /* Scan index min/max so we sync exact touched vertex pages */
++            uint32_t lo = 0xFFFFFFFFu, hi = 0;
++            uint32_t lim = count < 4096u ? count : 4096u;
++            if (vm_base && start_ea >= 0x10000u && start_ea + lim * isz < 0xE0000000u) {
++                for (uint32_t i = 0; i < lim; i++) {
++                    uint32_t v;
++                    if (ib_is32) {
++                        memcpy(&v, vm_base + start_ea + i * 4u, 4);
++                        v = __builtin_bswap32(v);
++                    } else {
++                        uint16_t v16;
++                        memcpy(&v16, vm_base + start_ea + i * 2u, 2);
++                        v = (uint32_t)__builtin_bswap16(v16);
++                    }
++                    if (st->restart_index_enable && v == st->restart_index) continue;
++                    v += st->vertex_base_index;
++                    if (v < lo) lo = v;
++                    if (v > hi) hi = v;
++                }
++            }
++            if (lo <= hi && hi - lo < 262144u) {
++                min_v = lo;
++                max_v = hi + 1u;
++            } else {
++                min_v = 0;
++                max_v = 0;
++            }
++        }
++    }
++    if (max_v > min_v) {
++        for (int a = 0; a < RSX_MAX_VERTEX_ATTRIBS; a++) {
++            const rsx_vertex_attrib* va = &st->vertex_attribs[a];
++            if (!va->enabled || !va->size || !va->stride) continue;
++            uint32_t vb_loc = va->offset >> 31;
++            uint32_t vb_off = (va->offset & 0x7FFFFFFFu) + st->vertex_base_offset;
++            uint32_t vb_ea = rcap_rsx_to_ea(vb_off, vb_loc);
++            if (!vb_ea) continue;
++            uint32_t start_ea = vb_ea + min_v * va->stride;
++            uint32_t bytes = (max_v - min_v) * va->stride + 16u;
++            rcap_sync_range(start_ea, bytes);
++        }
++    }
++}
++
++void rsx_rcap_method(uint8_t subch, uint32_t method, uint32_t data)
++{
++    if (!g_rsx_rcap_active) return;
++    uint8_t rec[12];
++    rec[0] = RSX_RCAP_METHOD;
++    rec[1] = subch;
++    rec[2] = 0; rec[3] = 0;
++    memcpy(rec + 4, &method, 4);
++    memcpy(rec + 8, &data, 4);
++    RCAP_LOCK();
++    if (g_rsx_rcap_active && s_rcap_fp) { fwrite(rec, 1, 12, s_rcap_fp); s_rcap_recs++; }
++    RCAP_UNLOCK();
++}
++
++void rsx_rcap_method_run(uint32_t method, const uint8_t* be, uint32_t nwords)
++{
++    if (!g_rsx_rcap_active || !nwords || nwords > 65535u) return;
++    uint8_t hdr[8];
++    uint16_t nw = (uint16_t)nwords;
++    hdr[0] = RSX_RCAP_METHOD_RUN;
++    hdr[1] = 0;
++    memcpy(hdr + 2, &nw, 2);
++    memcpy(hdr + 4, &method, 4);
++    RCAP_LOCK();
++    if (g_rsx_rcap_active && s_rcap_fp) {
++        fwrite(hdr, 1, 8, s_rcap_fp);
++        fwrite(be, 1, (size_t)nwords * 4u, s_rcap_fp);
++        s_rcap_recs++;
++    }
++    RCAP_UNLOCK();
++}
++
++void rsx_rcap_draw_ix_run(const uint8_t* be, uint32_t nwords)
++{
++    if (!g_rsx_rcap_active || !nwords || nwords > 65535u) return;
++    uint8_t hdr[4];
++    uint16_t nw = (uint16_t)nwords;
++    hdr[0] = RSX_RCAP_DRAW_IX_RUN;
++    hdr[1] = 0;
++    memcpy(hdr + 2, &nw, 2);
++    RCAP_LOCK();
++    if (g_rsx_rcap_active && s_rcap_fp) {
++        fwrite(hdr, 1, 4, s_rcap_fp);
++        fwrite(be, 1, (size_t)nwords * 4u, s_rcap_fp);
++        s_rcap_recs++;
++    }
++    RCAP_UNLOCK();
++}
++
++static void rcap_dump_region(FILE* mf, uint32_t base_ea, uint32_t size, uint32_t* out_pages)
++{
++    if (!vm_base || !size) return;
++    uint32_t end = base_ea + size;
++    if (end < base_ea) end = 0xE0000000u;
++    for (uint32_t pg = base_ea & ~4095u; pg < end; pg += 4096u) {
++        uint32_t idx = pg >> 12;
++        if (idx >= (1u << 20)) break;
++        if (s_rcap_page_hash[idx]) continue; /* already dumped */
++#ifdef _WIN32
++        MEMORY_BASIC_INFORMATION mi;
++        if (!VirtualQuery(vm_base + pg, &mi, sizeof(mi)) || mi.State != MEM_COMMIT) {
++            /* skip entire uncommitted region */
++            uintptr_t r_end = (uintptr_t)mi.BaseAddress + mi.RegionSize;
++            uintptr_t next = r_end > (uintptr_t)(vm_base + pg) ? (r_end - (uintptr_t)vm_base) : (uintptr_t)(pg + 4096u);
++            if (next > pg + 4096u && next < (uintptr_t)end)
++                pg = (uint32_t)((next & ~(uintptr_t)4095u) - 4096u);
++            continue;
++        }
++#endif
++        const uint8_t* ptr = vm_base + pg;
++        if (!rcap_page_nonzero(ptr)) continue;
++        s_rcap_page_hash[idx] = rcap_fnv1a_4k(ptr);
++        fwrite(&pg, 4, 1, mf);
++        fwrite(ptr, 1, 4096, mf);
++        (*out_pages)++;
++    }
++}
++
++static void rcap_start(uint32_t clk_ms)
++{
++    char path[600];
++#ifdef _WIN32
++    CreateDirectoryA(s_rcap_dir, NULL);
++#endif
++    s_rcap_page_hash = (uint64_t*)calloc(1u << 20, sizeof(uint64_t));
++    if (!s_rcap_page_hash) return;
++
++    /* 1. state0.bin */
++    snprintf(path, sizeof(path), "%s/state0.bin", s_rcap_dir);
++    FILE* sf = fopen(path, "wb");
++    if (sf && s_rcap_state_ptr) {
++        fwrite(s_rcap_state_ptr, 1, sizeof(rsx_state), sf);
++        fclose(sf);
++    } else if (sf) { fclose(sf); }
++
++    /* 2. io_map.bin */
++    snprintf(path, sizeof(path), "%s/io_map.bin", s_rcap_dir);
++    FILE* iof = fopen(path, "wb");
++    uint32_t n_io = 0;
++    rsx_rcap_io_entry entries[CELL_GCM_MAX_IO_MAPPINGS];
++    for (int i = 0; i < CELL_GCM_MAX_IO_MAPPINGS; i++) {
++        if (s_io_mappings[i].active) {
++            entries[n_io].ea = s_io_mappings[i].ea;
++            entries[n_io].io = s_io_mappings[i].io;
++            entries[n_io].size = s_io_mappings[i].size;
++            n_io++;
++        }
++    }
++    if (iof) {
++        fwrite(&n_io, 4, 1, iof);
++        if (n_io) fwrite(entries, sizeof(rsx_rcap_io_entry), n_io, iof);
++        fclose(iof);
++    }
++
++    /* 3. mem_init.bin: VRAM (0xC0000000..+256 MiB) + all IO-mapped XDR regions */
++    snprintf(path, sizeof(path), "%s/mem_init.bin", s_rcap_dir);
++    FILE* mf = fopen(path, "wb");
++    uint32_t n_pages = 0;
++    if (mf) {
++        setvbuf(mf, NULL, _IOFBF, 4 << 20);
++        uint32_t magic = RSX_RCAP_MAGIC, ver = RSX_RCAP_VER, zero = 0;
++        fwrite(&magic, 4, 1, mf);
++        fwrite(&ver, 4, 1, mf);
++        fwrite(&zero, 4, 1, mf); /* placeholder for page count */
++        rcap_dump_region(mf, 0xC0000000u, 256u << 20, &n_pages);
++        for (uint32_t i = 0; i < n_io; i++)
++            rcap_dump_region(mf, entries[i].ea, entries[i].size, &n_pages);
++        fseek(mf, 8, SEEK_SET);
++        fwrite(&n_pages, 4, 1, mf);
++        fclose(mf);
++    }
++
++    /* 4. fifo.bin */
++    snprintf(path, sizeof(path), "%s/fifo.bin", s_rcap_dir);
++    s_rcap_fp = fopen(path, "wb");
++    if (!s_rcap_fp) return;
++    setvbuf(s_rcap_fp, NULL, _IOFBF, 1 << 20);
++    uint32_t fhdr[2] = { RSX_RCAP_MAGIC, RSX_RCAP_VER };
++    fwrite(fhdr, 4, 2, s_rcap_fp);
++
++    s_rcap_clock_first = clk_ms;
++    s_rcap_clock_last  = clk_ms;
++    s_rcap_frames = 0;
++    s_rcap_recs = 0;
++    s_rcap_patches = 0;
++    g_rsx_rcap_active = 1;
++    fprintf(stderr, "[rsx-rcap] armed at clock=%u ms: %u init pages (%.1f MiB), %u IO mappings -> %s\n",
++            clk_ms, n_pages, (double)n_pages * 4096.0 / (1024.0 * 1024.0), n_io, s_rcap_dir);
++}
++
++static void rcap_stop(uint32_t clk_ms)
++{
++    g_rsx_rcap_active = 0;
++    s_rcap_finished = 1;
++    if (s_rcap_fp) { fclose(s_rcap_fp); s_rcap_fp = NULL; }
++    if (s_rcap_page_hash) { free(s_rcap_page_hash); s_rcap_page_hash = NULL; }
++    char path[600];
++    snprintf(path, sizeof(path), "%s/capture_meta.json", s_rcap_dir);
++    FILE* jf = fopen(path, "w");
++    if (jf) {
++        fprintf(jf, "{\n"
++                    "  \"clock_ea\": \"0x%08X\",\n"
++                    "  \"clock_first_ms\": %u,\n"
++                    "  \"clock_last_ms\": %u,\n"
++                    "  \"frames\": %u,\n"
++                    "  \"records\": %llu,\n"
++                    "  \"mem_patches\": %llu\n"
++                    "}\n",
++                s_rcap_clock_ea, s_rcap_clock_first, clk_ms, s_rcap_frames,
++                (unsigned long long)s_rcap_recs, (unsigned long long)s_rcap_patches);
++        fclose(jf);
++    }
++    fprintf(stderr, "[rsx-rcap] finished at clock=%u ms: %u frames, %llu records, %llu page patches\n",
++            clk_ms, s_rcap_frames, (unsigned long long)s_rcap_recs, (unsigned long long)s_rcap_patches);
++}
++
++void rsx_rcap_on_present(void)
++{
++    if (s_rcap_finished) return;
++    if (!s_rcap_init_done) {
++        s_rcap_init_done = 1;
++        const char* e = getenv("RSX_REPLAY_CAPTURE");
++        if (!e || !e[0]) { s_rcap_finished = 1; return; }
++        char buf[600];
++        strncpy(buf, e, sizeof(buf) - 1);
++        buf[sizeof(buf) - 1] = 0;
++        char* p1 = strchr(buf, ',');
++        if (p1) *p1++ = 0;
++        strncpy(s_rcap_dir, buf, sizeof(s_rcap_dir) - 1);
++        if (p1) {
++            unsigned cea = 0, st = 2000, en = 12000, mf = 120;
++            int n = sscanf(p1, "%x,%u,%u,%u", &cea, &st, &en, &mf);
++            if (n >= 1) s_rcap_clock_ea = cea;
++            if (n >= 2) s_rcap_start_ms = st;
++            if (n >= 3) s_rcap_end_ms = en;
++            if (n >= 4 && mf > 0) s_rcap_max_frames = mf;
++        }
++        fprintf(stderr, "[rsx-rcap] configured: dir=%s clock_ea=0x%08X window=%u..%u ms max_frames=%u\n",
++                s_rcap_dir, s_rcap_clock_ea, s_rcap_start_ms, s_rcap_end_ms, s_rcap_max_frames);
++    }
++    if (!s_rcap_clock_ea || !vm_base) return;
++    uint32_t clk = vm_read32(s_rcap_clock_ea);
++    if (!g_rsx_rcap_active) {
++        /* Wait for onset (clock <= 500 ms) so boot garbage never arms us */
++        if (clk <= 500u) s_rcap_seen_zero = 1;
++        if (s_rcap_seen_zero && clk >= s_rcap_start_ms && clk < s_rcap_end_ms) {
++            rcap_start(clk);
++        }
++        return;
++    }
++    /* Emit FLIP record */
++    RCAP_LOCK();
++    if (g_rsx_rcap_active && s_rcap_fp) {
++        uint8_t rec[12];
++        rec[0] = RSX_RCAP_FLIP;
++        rec[1] = 0; rec[2] = 0; rec[3] = 0;
++        memcpy(rec + 4, &s_rcap_frames, 4);
++        memcpy(rec + 8, &clk, 4);
++        fwrite(rec, 1, 12, s_rcap_fp);
++        s_rcap_recs++;
++    }
++    s_rcap_frames++;
++    s_rcap_clock_last = clk;
++    int done = (s_rcap_frames >= s_rcap_max_frames);
++    if (done) {
++        g_rsx_rcap_active = 0;
++        if (s_rcap_fp) { fclose(s_rcap_fp); s_rcap_fp = NULL; }
++    }
++    RCAP_UNLOCK();
++    if (done) {
++        rcap_stop(clk);
++    }
++}
++
++void rsx_rcap_bind_state(rsx_state* st)
++{
++    s_rcap_state_ptr = st;
++}
++
++void cellGcm_replay_set_io_map(const rsx_rcap_io_entry* entries, int count)
++{
++    memset(s_io_mappings, 0, sizeof(s_io_mappings));
++    memset(s_io_address_table, 0xFF, sizeof(s_io_address_table));
++    memset(s_ea_address_table, 0xFF, sizeof(s_ea_address_table));
++    s_io_mapping_count = 0;
++    for (int i = 0; i < count && i < CELL_GCM_MAX_IO_MAPPINGS; i++) {
++        s_io_mappings[i].ea = entries[i].ea;
++        s_io_mappings[i].io = entries[i].io;
++        s_io_mappings[i].size = entries[i].size;
++        s_io_mappings[i].active = 1;
++        s_io_mapping_count++;
++        populate_offset_table(entries[i].ea, entries[i].io, entries[i].size);
++    }
++}
++
++void cellGcm_replay_subch_method(uint32_t subch, uint32_t method, uint32_t data)
++{
++    gcm_2d_method(subch, method, data);
++}
++
++rsx_state* cellGcm_replay_get_state(void)
++{
++    static rsx_state s_replay_state;
++    return s_rcap_state_ptr ? s_rcap_state_ptr : &s_replay_state;
++}
 diff --git a/libs/video/rsx_texture_layout.c b/libs/video/rsx_texture_layout.c
 index 039ebb28..d50c1278 100644
 --- a/libs/video/rsx_texture_layout.c
