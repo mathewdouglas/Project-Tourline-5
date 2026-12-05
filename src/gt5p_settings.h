@@ -27,6 +27,7 @@ struct Gt5pSettings {
     bool ultrawide = false;     /* 21:9 picture (GT5P_ULTRAWIDE, docs/plan-ultrawide.md) */
     bool borderless = false;    /* a borderless window over the monitor (RSX_WINDOW_MODE) */
     bool vsync        = true;   /* wait for the monitor's vblank when presenting */
+    bool vrr          = false;  /* allow tearing, for a variable refresh monitor (RSX_VRR) */
     bool shader_cache = true;   /* keep compiled shaders in shadercache/ between runs */
     bool shader_dxc = true;     /* guest SM 6.0 (default since 0.1.0); "fxc" selects SM 5.0 */
     bool shader_indicator = true;   /* "Compiling shaders" over the game while a draw waits on a shader */
@@ -90,6 +91,8 @@ struct Gt5pSettings {
     int vblank_hz100 = 5994;    /* the vblank clock, in 1/100 Hz: 5994 (console) or 6250 */
     int lane_cores   = 2;       /* SPU render lanes on cores of their own: 0 off, 1 hint, 2 strict */
     bool fifth_spu_lane = false;    /* let the render lists use SPU 3 too (experimental) */
+    int frame_cap = 60;         /* 60, or 30: a flip completes on every second vblank (GT5P_FLIP_INTERVAL=2) */
+    bool low_end = false;       /* lower the port's own extras for weak PCs (GT5P_LOW_END, src/main.cpp) */
 
     /* [debug] */
     int verbose_log = -1;       /* -1 auto (quiet), 0 off, 1 on */

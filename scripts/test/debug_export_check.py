@@ -28,6 +28,32 @@ for case, value, override, disabled, file_value, effective in (
     if not disabled:
         assert 'shader_compiler = "' + ('fxc' if file_value else 'dxc') + '"' in settings.read_text()
     print('compiler_' + case + ': passed')
+for case, value, vsync, override, disabled, file_value, effective in (
+    ('default', None, True, None, False, False, False),
+    ('on', 'true', True, None, False, True, True),
+    ('on_vsync_off', 'true', False, None, False, True, True),
+    ('off', 'false', False, None, False, False, False),
+    ('env_on', 'false', True, '1', False, False, True),
+    ('env_off', 'true', True, '0', False, True, False),
+    ('env_not_strict', 'true', True, '10', False, True, False),
+    ('env_word', None, True, 'on', False, False, False),
+    ('bad_value', '"yes"', True, None, False, False, False),
+    ('no_settings', 'true', True, None, True, False, False),
+):
+    folder = root / ('vrr_' + case); folder.mkdir()
+    settings = folder / 'settings.toml'
+    settings.write_text('[video]\n' + (f'vrr = {value}\n' if value else '') + f'vsync = {str(vsync).lower()}\n')
+    env = {k: v for k, v in os.environ.items() if k not in ('RSX_VRR', 'RSX_PRESENT_SYNC', 'GT5P_NO_SETTINGS')}
+    env.update(GT5P_SETTINGS=str(settings), TEST_VRR_FILE=str(int(file_value)), TEST_VRR_EFFECTIVE=str(int(effective)), TEST_VRR_VSYNC=str(int(vsync)))
+    if override is not None: env.update(RSX_VRR=override, TEST_VRR_OVERRIDE='1')
+    if disabled: env['GT5P_NO_SETTINGS'] = '1'
+    subprocess.run([str(exe), 'vrr-settings'], cwd=folder, env=env, timeout=10, check=True)
+    if not disabled:   # the saved file reads back in the next process
+        text = settings.read_text()
+        assert f'vrr = {str(not file_value).lower()}\n' in text and f'vsync = {str(vsync).lower()}\n' in text
+        env.update(TEST_VRR_FILE=str(int(not file_value)), TEST_VRR_EFFECTIVE=str(int(effective if override is not None else not file_value)))
+        subprocess.run([str(exe), 'vrr-settings'], cwd=folder, env=env, timeout=10, check=True)
+    print('vrr_' + case + ': passed')
 
 for name, text, expected, override in (
     ('default', '', 0, None),

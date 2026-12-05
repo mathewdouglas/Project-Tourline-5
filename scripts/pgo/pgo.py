@@ -8,7 +8,7 @@ A profile comes from running the game, so it is derived data like the
 lift: it stays in scratch/pgo/ and is never committed.
 
     pgo.py gen [--jobs 2]        instrumented build: build_pgo_gen/gt5.exe
-    pgo.py play [--runs 1] [--routes hsr,rome,eiger,carlist] [NAME=VALUE ...]
+    pgo.py play [--runs 1] [--routes hsr,rome,eiger,carlist,monza] [NAME=VALUE ...]
                                  selected routes (High Speed Ring by default:
                                  boot, menus, car list, loading and racing)
                                  on the instrumented
@@ -17,12 +17,23 @@ lift: it stays in scratch/pgo/ and is never committed.
                                  loses nothing
     pgo.py merge                 scratch/pgo/profraw/*.profraw -> scratch/pgo/gt5.profdata
     pgo.py use [--jobs 4]        optimised build: build_pgo_use/gt5.exe
-    pgo.py ab [--rounds 4] [--route hsr|rome|eiger|carlist]
+    pgo.py ab [--rounds 4] [--route hsr|rome|eiger|carlist|monza]
                                frame/CPU tests alternating build/gt5.exe and
                                  build_pgo_use/gt5.exe (after bringing build/
                                  up to date), with a paired summary
     pgo.py clean-gen             delete build_pgo_gen/ (about 3 GB) once the
                                  profile is merged
+    pgo.py verify                print the target, paths and identities; build nothing
+
+Each target has its own files. The target is the checkout's (GT5P_TARGET or
+input/target). 01.04 (BCUS98114-v104) keeps the paths above. Any other target
+uses scratch/pgo/<target>/, build_pgo_{gen,use}_<target>/ and its own exe name, and
+is stricter: input/EMAIN.ELF must match config/pt5-player.json, build/ must be that
+target's non-PGO build (ab measures it as it is and never rebuilds it), and a
+profile needs the provenance file merge writes beside it (<profile>.json). A
+profile, raw-count folder or build/ of another target is refused.
+--game-env FILE (before the command): NAME=VALUE lines for every game run, for a
+target whose game data is elsewhere (GT5P_ROOT, PS3_VFS_ROOT, GT5P_GAME_DIR).
 
 A profile fits the sources and the lift it was made from. After a re-lift or a
 source change, a stale profile still builds (changed functions just get no
@@ -41,8 +52,25 @@ import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-PGO = ROOT / 'scratch' / 'pgo'
+sys.path.insert(0, str(ROOT / 'scripts'))
+from target import NAME as TARGET, TARGET as TARGET_CONFIG, EXE_NAME  # noqa: E402
+import provenance  # noqa: E402
+
+DEFAULT = TARGET == 'BCUS98114-v104'
+PGO = ROOT / 'scratch' / 'pgo' if DEFAULT else ROOT / 'scratch' / 'pgo' / TARGET
 NORMAL = ROOT / 'build'
+BUILD = {m: ROOT / (f'build_pgo_{m}' if DEFAULT else f'build_pgo_{m}_{TARGET}') for m in ('gen', 'use')}
+# GT5P_PGO_STAGE=<dir>: profile, raw counts and both PGO build folders under <dir> instead of
+# scratch/pgo and build_pgo_*: a candidate that leaves the default profile and builds alone.
+STAGE = os.environ.get('GT5P_PGO_STAGE')
+if STAGE:
+    PGO = Path(STAGE) / 'pgo'
+    BUILD = {m: Path(STAGE) / f'build_pgo_{m}' for m in ('gen', 'use')}
+# GT5P_PGO_MAP=1: the optimised link also writes <build>/gt5.map (same link, so it matches the exe).
+MAP = os.environ.get('GT5P_PGO_MAP', '0') not in ('', '0')
+EXE = f'{EXE_NAME}.exe'
+PROFILE = PGO / f'{EXE_NAME}.profdata'
+GAME_ENV = []
 VCVARS = r'C:\Program Files\Microsoft Visual Studio\2022\Community\VC\Auxiliary\Build\vcvars64.bat'
 LLVM = Path(r'C:\Program Files\LLVM\bin')
 CACHE_KEYS = re.compile(r'^(GT5P_[A-Z0-9_]+|PS3RECOMP_DIR|PS3RECOMP_RSX_VULKAN|PT5_[A-Z0-9_]+|'
@@ -57,12 +85,30 @@ def normal_settings():
     cache = NORMAL / 'CMakeCache.txt'
     if not cache.is_file():
         sys.exit(f'[pgo] no {cache}: build the normal way first (scripts\\build.cmd -DGT5P_TARGET=...)')
+    check_normal(cache.read_text(errors='replace'))
     out = []
     for line in cache.read_text(errors='replace').splitlines():
         m = CACHE_KEYS.match(line)
         if m:
             out.append(f'-D{m.group(1)}={m.group(4)}')
     return out
+
+
+def check_normal(cache):
+    """build/ must belong to this target, and for a target other than 01.04 be unprofiled."""
+    found = re.search(r'^GT5P_TARGET:\w+=(.*)$', cache, re.M)
+    if found and found[1].strip() != TARGET:
+        sys.exit(f'[pgo] build/ is {found[1]}, not {TARGET}: use a checkout of that target')
+    if not DEFAULT:
+        if not found:
+            sys.exit('[pgo] build/ does not say which target it is')
+        if re.search(r'^CMAKE_(C|CXX)_COMPILER_LAUNCHER:\w+=.+$', cache, re.M):
+            sys.exit('[pgo] build/ uses a compiler launcher: it is not a plain control')
+
+
+def check_identity():
+    if not DEFAULT:
+        provenance.check_elf(ROOT, TARGET)
 
 
 def run_bat(path, lines, log):
@@ -72,8 +118,8 @@ def run_bat(path, lines, log):
 
 
 def build(mode, arg, jobs):
-    d = ROOT / f'build_pgo_{mode}'
-    d.mkdir(exist_ok=True)
+    d = BUILD[mode]
+    d.mkdir(parents=True, exist_ok=True)
     launcher = f'{sys.executable};{ROOT / "scripts/pgo/pgocc.py"};{mode};{arg}'.replace('\\', '/')
     defs = ' '.join(f'"{x}"' for x in normal_settings())
     lines = [f'set "PATH=C:\\Program Files (x86)\\Microsoft Visual Studio\\Installer;%PATH%"',
@@ -92,6 +138,8 @@ def build(mode, arg, jobs):
         if not (lib / 'clang_rt.profile-x86_64.lib').is_file():
             sys.exit(f'[pgo] no clang_rt.profile-x86_64.lib under {lib}')
         lines.append(f'set "_LINK_=/LIBPATH:"{lib}" /NODEFAULTLIB:libcmt.lib"')
+    elif MAP:
+        lines.append(f'set "_LINK_=/MAP:{d / EXE_NAME}.map"')
     else:
         lines.append('set _LINK_=')
     lines.append(f'cmake --build "{d}" --target gt5p --parallel {jobs} || exit /b 1')
@@ -103,19 +151,31 @@ def build(mode, arg, jobs):
             print('   ', l)
         sys.exit(f'[pgo] build in {d} failed')
     (d / 'pgo.arg').write_text(arg)
-    exe = d / 'gt5.exe'
+    exe = d / EXE
     if not exe.is_file():
         sys.exit(f'[pgo] no {exe}')
     say(f'built {exe}')
     return d
 
 
+# Checked by window shots on 2.11 (docs/pgo.md): High Speed Ring, Rome, Monza with car 37, the car list (Zonda R).
+V211_ROUTES = {'hsr': ('race', ()), 'rome': ('race', ('-Tab', '2')),
+               'monza': ('race', ('-Tab', '1', '-Track', '2', '-Car', '37')),
+               'carlist': ('carlist', ('-ShotsFrom', 'CarList'))}
 ROUTES = {
     'hsr': ('race', ()),
     'rome': ('race', ('-Tab', '2')),
     'eiger': ('race', ('-Track', '6')),
     'carlist': ('carlist', ('-ShotsFrom', 'CarList')),
+    # Monza with a premium field (McLaren, car 37): the 25-30 s after the start
+    # where recording and replay of 3,000-4,000 draws a frame are the limit,
+    # paths the other routes barely reach (progress-gt5.md, 2026-11-26).
+    'monza': ('race', ('-Tab', '1', '-Track', '2', '-Car', '37')),
 }
+if not DEFAULT:
+    # Track and car indices belong to an executable's menus: only routes checked on this target.
+    ROUTES = {'BCUS98114-v211': V211_ROUTES}.get(TARGET, {})
+ROUTE_NAMES = ','.join(ROUTES)
 
 
 def gt5boot(tag, exe, extra=(), frame_test=True, settle=40, route='hsr', cpu=False):
@@ -127,6 +187,9 @@ def gt5boot(tag, exe, extra=(), frame_test=True, settle=40, route='hsr', cpu=Fal
     if cpu:
         args.append('-Cpu')
     args += list(navigation)
+    if not DEFAULT and TARGET_CONFIG.get('screen_files'):
+        args.append('PAD_MILESTONE_FILES=' + TARGET_CONFIG['screen_files'])
+    args += GAME_ENV
     args += list(extra)
     process = subprocess.run(args, cwd=ROOT, capture_output=True, text=True, errors='replace')
     out = process.stdout + ('\n' + process.stderr if process.stderr else '')
@@ -136,7 +199,7 @@ def gt5boot(tag, exe, extra=(), frame_test=True, settle=40, route='hsr', cpu=Fal
     return out
 
 
-POST_LIFT = ('spin_patch.py', 'ui_mask_patch.py', 'script_error_patch.py', 'guest_eh_patch.py', 'spu_native_patch.py', 'spu_regpromo.py', 'spu_region.py')
+POST_LIFT = ('spin_patch.py', 'ppu_native_patch.py', 'ui_mask_patch.py', 'script_error_patch.py', 'guest_eh_patch.py', 'spu_native_patch.py', 'spu_regpromo.py', 'spu_region.py', 'spu_ib_direct.py')
 
 
 def check_lift():
@@ -154,23 +217,26 @@ def check_lift():
 
 
 def cmd_gen(a):
+    check_identity()
     check_lift()
     (PGO / 'profraw').mkdir(parents=True, exist_ok=True)
+    provenance.mark_raw(PGO / 'profraw', TARGET)
     build('gen', str(PGO / 'profraw').replace('\\', '/'), a.jobs)
     say('next: scripts/pgo/pgo.py play')
 
 
 def cmd_play(a):
-    exe = ROOT / 'build_pgo_gen/gt5.exe'
+    exe = BUILD['gen'] / EXE
     if not exe.is_file():
-        sys.exit('[pgo] no build_pgo_gen/gt5.exe: run gen first')
+        sys.exit(f'[pgo] no {exe}: run gen first')
     raw = PGO / 'profraw'
+    provenance.check_raw(raw, TARGET)
     raw.mkdir(parents=True, exist_ok=True)
     # %p: a file per run; %c: continuous mode, counts written while it runs.
-    env = [f'LLVM_PROFILE_FILE={raw.as_posix()}/gt5-%p%c.profraw'] + a.vars
+    env = [f'LLVM_PROFILE_FILE={raw.as_posix()}/{EXE_NAME}-%p%c.profraw'] + a.vars
     routes = a.routes.split(',')
     if not routes or any(route not in ROUTES for route in routes):
-        sys.exit('[pgo] --routes must be comma-separated hsr,rome,eiger,carlist')
+        sys.exit(f'[pgo] --routes must be comma-separated {ROUTE_NAMES}')
     for i in range(a.runs):
         for route in routes:
             out = gt5boot(f'pgo-play-{route}{i + 1}', exe, env, settle=a.settle, route=route)
@@ -184,9 +250,12 @@ def cmd_play(a):
 def cmd_merge(a):
     files = sorted((PGO / 'profraw').glob('*.profraw'))
     if not files:
-        sys.exit('[pgo] no profiles in scratch/pgo/profraw: run play first')
-    out = PGO / 'gt5.profdata'
+        sys.exit(f'[pgo] no profiles in {PGO / "profraw"}: run play first')
+    provenance.check_raw(PGO / 'profraw', TARGET)
+    check_identity()
+    out = PROFILE
     subprocess.run([str(LLVM / 'llvm-profdata.exe'), 'merge', '-o', str(out)] + [str(f) for f in files], check=True)
+    provenance.write(out, ROOT, TARGET, files)
     say(f'merged {len(files)} run(s) into {out} ({out.stat().st_size >> 20} MB); next: pgo.py use')
 
 
@@ -199,13 +268,15 @@ def profile_fit(log):
 
 
 def cmd_use(a):
-    prof = Path(a.profile) if a.profile else PGO / 'gt5.profdata'
+    prof = Path(a.profile) if a.profile else PROFILE
     if not prof.is_file():
         sys.exit(f'[pgo] no profile at {prof}: run merge first')
+    provenance.check_profile(prof, TARGET, required=not DEFAULT)
+    check_identity()
     check_lift()
     # A copy named by content: a new profile is a new path, so ninja rebuilds.
     digest = hashlib.sha256(prof.read_bytes()).hexdigest()[:12]
-    use = PGO / 'use' / f'gt5-{digest}.profdata'
+    use = PGO / 'use' / f'{EXE_NAME}-{digest}.profdata'
     use.parent.mkdir(parents=True, exist_ok=True)
     if not use.is_file():
         shutil.copyfile(prof, use)
@@ -221,15 +292,25 @@ FRAMES = re.compile(r'frames (\d+) over [\d.]+ s: ([\d.]+) FPS; interval median 
                     r'late \(>20 ms\) ([\d.]+)%; walk ([\d.]+) ms/frame')
 
 
-def cmd_ab(a):
-    pgo_exe = ROOT / 'build_pgo_use/gt5.exe'
-    if not pgo_exe.is_file():
-        sys.exit('[pgo] no build_pgo_use/gt5.exe: run use first')
+def rebuild_normal(a):
     say('bringing build/ up to date (same sources as the PGO build)')
     if run_bat(PGO / 'normal_build.bat', [f'set "CMAKE_BUILD_PARALLEL_LEVEL={a.jobs}"',
                f'call "{ROOT / "scripts/build.cmd"}" -DGT5P_PGO_AUTO=OFF || exit /b 1'], PGO / 'normal_build.log'):
         sys.exit(f'[pgo] normal build failed: {PGO / "normal_build.log"}')
-    sides = {'A': NORMAL / 'gt5.exe', 'B': pgo_exe}
+
+
+def cmd_ab(a):
+    pgo_exe = BUILD['use'] / EXE
+    if not pgo_exe.is_file():
+        sys.exit(f'[pgo] no {pgo_exe}: run use first')
+    if DEFAULT:
+        rebuild_normal(a)
+    else:
+        # Never rebuilt: the control is the build whose settings the profile builds copied.
+        normal_settings()
+        if not (NORMAL / EXE).is_file():
+            sys.exit(f'[pgo] no {NORMAL / EXE}')
+    sides = {'A': NORMAL / EXE, 'B': pgo_exe}
     res = {'A': [], 'B': []}
     for r in range(a.rounds):
         order = 'AB' if r % 2 == 0 else 'BA'   # alternate, so drift falls on both sides
@@ -277,18 +358,28 @@ def cmd_ab(a):
 
 
 def cmd_clean_gen(a):
-    d = ROOT / 'build_pgo_gen'
+    d = BUILD['gen']
     if d.is_dir():
         shutil.rmtree(d)
         say(f'removed {d}')
 
 
+def cmd_verify(a):
+    check_identity()
+    normal_settings()
+    prof = provenance.check_profile(PROFILE, TARGET, required=not DEFAULT) if PROFILE.is_file() else None
+    print(json.dumps({'target': TARGET, 'exe': EXE, 'profile': str(PROFILE), 'profraw': str(PGO / 'profraw'),
+                      'builds': {k: str(v) for k, v in BUILD.items()}, 'normal': str(NORMAL),
+                      'routes': list(ROUTES), 'profile_provenance': prof}, indent=1))
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument('--game-env', type=Path, help='file of NAME=VALUE lines for the game runs')
     sub = p.add_subparsers(dest='cmd', required=True)
     g = sub.add_parser('gen'); g.add_argument('--jobs', type=int, default=2); g.set_defaults(fn=cmd_gen)
     g = sub.add_parser('play'); g.add_argument('--runs', type=int, default=1); g.add_argument('--settle', type=int, default=60)
-    g.add_argument('--routes', default='hsr', help='comma-separated hsr,rome,eiger,carlist')
+    g.add_argument('--routes', default='hsr', help=f'comma-separated {ROUTE_NAMES}')
     g.add_argument('vars', nargs='*', help='NAME=VALUE for the game'); g.set_defaults(fn=cmd_play)
     g = sub.add_parser('merge'); g.set_defaults(fn=cmd_merge)
     g = sub.add_parser('use'); g.add_argument('--jobs', type=int, default=4); g.add_argument('--profile')
@@ -296,8 +387,12 @@ def main():
     g = sub.add_parser('ab'); g.add_argument('--rounds', type=int, default=4); g.add_argument('--settle', type=int, default=40)
     g.add_argument('--route', choices=ROUTES, default='hsr')
     g.add_argument('--jobs', type=int, default=4); g.set_defaults(fn=cmd_ab)
+    g = sub.add_parser('verify'); g.set_defaults(fn=cmd_verify)
     g = sub.add_parser('clean-gen'); g.set_defaults(fn=cmd_clean_gen)
     a = p.parse_args()
+    if a.game_env:
+        GAME_ENV[:] = [x.strip() for x in a.game_env.read_text(encoding='utf-8').splitlines()
+                       if x.strip() and not x.startswith('#')]
     a.fn(a)
 
 

@@ -8,8 +8,9 @@ third_party/, shadercache/, gamedata/) is reused. The work folder gets:
   out/        the player ZIP
 
 Private inputs, copied from --private (a folder laid out like a checkout):
-input/EMAIN.ELF and the captured SPU images under analysis/spu/dump and
-analysis/spu/taskdump. Third-party DLLs come from their pinned downloads
+input/EMAIN.ELF (input/v211/EMAIN.ELF for 2.11) and the captured SPU images
+under analysis/spu/dump and analysis/spu/taskdump, as listed in the selected
+target's tracked workload table. Third-party DLLs come from pinned downloads
 (get_dxc.py, get_ffmpeg.ps1, get_sdl2.ps1). The lift and build follow the
 README. The run fails if the lift changes a tracked file, so the release is
 reproducible from the tag.
@@ -42,6 +43,9 @@ import sys
 import time
 
 HERE = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(HERE / 'scripts/pgo'))
+import provenance  # noqa: E402
+
 VC_REDIST = Path('C:/Program Files/Microsoft Visual Studio/2022/Community/VC/Redist/MSVC')
 CLANG = 'C:/Program Files/LLVM/bin/clang-cl.exe'
 
@@ -57,6 +61,27 @@ def copy(source, dest):
         raise ValueError(f'Missing private input or unexpected link: {source}')
     dest.parent.mkdir(parents=True, exist_ok=True)
     shutil.copy2(source, dest)
+
+
+def check_spu_inputs(src, private, target_config):
+    # The lifter writes each capture name in the registered image's comment.
+    # Use the checked-out ref's table so an incomplete private bundle fails
+    # before runtime preparation, downloads and the full lift.
+    registry = target_config.get('spu_registry')
+    if not registry or not (src / registry).is_file():
+        return
+    table = (src / registry).read_text(encoding='utf-8')
+    captures = re.findall(r'/\* (task ELF )?(spujob_[0-9A-Fa-f]+_[0-9]+\.bin)\b', table)
+    missing = []
+    for task, name in captures:
+        folder = 'taskdump' if task else 'dump'
+        relative = Path('analysis/spu') / folder / name
+        path = private / relative
+        if not path.is_file() or path.is_symlink():
+            missing.append(relative.as_posix())
+    if missing:
+        raise ValueError(f'Private SPU captures missing or linked under {private} '
+                         f'(required by {registry}):\n' + '\n'.join(missing))
 
 
 def file_sha(path):
@@ -101,7 +126,8 @@ def main():
     ap.add_argument('--engine-only', action='store_true', help='stop after the clean build; use for the secondary 2.11 engine')
     ap.add_argument('--build-211', type=Path, help='clean 2.11 build directory to include in the unified player ZIP')
     ap.add_argument('--elf-211', type=Path, help='matching private 2.11 ELF for unified packaging')
-    ap.add_argument('--profile-211', type=Path, help='profile provenance for the separately built 2.11 engine')
+    ap.add_argument('--profile-211', type=Path, help='the profile the separately built 2.11 engine was compiled with; '
+                    'needs its <profile>.json record')
     ap.add_argument('--wait-211', type=int, default=0, metavar='MINUTES',
                     help='with --build-211: before packaging, wait up to this long for that engine-only build '
                          'to finish (its work folder\'s engine-done.txt), so both engines can build at once')
@@ -122,6 +148,11 @@ def main():
         if candidate.is_file():
             args.profile = candidate
             print(f'Default 01.04 PGO profile: {candidate}', flush=True)
+    if args.profile_211:
+        # Packaging checks it again, with the build; fail here before a long build.
+        if not args.build_211:
+            raise ValueError('--profile-211 needs --build-211')
+        provenance.check_profile(args.profile_211.resolve(), 'BCUS98114-v211', required=True)
     profile = None
     if args.profile:
         profile = args.profile.resolve()
@@ -130,6 +161,8 @@ def main():
         with profile.open('rb') as f:
             if f.read(8) != b'\xfflprofi\x81':
                 raise ValueError(f'Not an indexed LLVM profile (llvm-profdata merge output): {profile}')
+        # A profile's record (pgo.py merge) names its target. 2.11 needs one; older 01.04 profiles have none.
+        provenance.check_profile(profile, args.target, required=args.target != 'BCUS98114-v104')
     if work.exists() and any(work.iterdir()):
         raise ValueError(f'Work folder must be new or empty: {work}')
     if work == private or private in work.parents or work in private.parents or HERE in work.parents or work in HERE.parents:
@@ -156,6 +189,8 @@ def main():
     env['GT5P_TARGET'] = args.target
     env['CMAKE_BUILD_PARALLEL_LEVEL'] = str(args.jobs)
     run(py, 'scripts/check_no_game_files.py', '--tracked', cwd=src, env=env)
+    target_config = json.loads((src / 'config/targets.json').read_text())[args.target]
+    check_spu_inputs(src, private, target_config)
     run(py, 'scripts/setup_runtime.py', '--path', work / 'ps3recomp', cwd=src, env=env)
 
     private_elf = private / 'input/EMAIN.ELF'
@@ -196,7 +231,6 @@ def main():
         print('DLSS SDK: none (building without pt5_upscale_dlss.dll)', flush=True)
 
     tools = work / 'ps3recomp/tools'
-    target_config = json.loads((src / 'config/targets.json').read_text())[args.target]
     code_end = target_config['code_end']
     run(py, 'scripts/jumptables.py', '--write', cwd=src, env=env)
     run(py, 'scripts/code_labels.py', '--write', cwd=src, env=env)
@@ -214,7 +248,7 @@ def main():
     run(py, tools / 'ppu_lifter.py', *lift_args, cwd=src, env=env)
     run(py, 'scripts/setjmp_patch.py', cwd=src, env=env)
     run(py, 'scripts/lift_spu_jobs.py', cwd=src, env=env)
-    for script in ('spin_patch.py', 'ui_mask_patch.py', 'script_error_patch.py', 'guest_eh_patch.py', 'spu_native_patch.py', 'spu_regpromo.py', 'spu_region.py'):
+    for script in ('spin_patch.py', 'ppu_native_patch.py', 'ui_mask_patch.py', 'script_error_patch.py', 'guest_eh_patch.py', 'spu_native_patch.py', 'spu_regpromo.py', 'spu_region.py', 'spu_ib_direct.py'):
         run(py, f'scripts/{script}', cwd=src, env=env)
     run(py, tools / 'gen_hle_nids.py', '--all', '--out', 'src/gen/ppu_hle_nids.cpp', cwd=src, env=env)
     changed = subprocess.check_output(['git', 'status', '--porcelain', '--untracked-files=no'], cwd=src, text=True)
@@ -235,6 +269,8 @@ def main():
         # Outside src/, so the tree stays as the tag has it; named by content.
         used = work / 'pgo' / f'gt5-{file_sha(profile)[:12]}.profdata'
         copy(profile, used)
+        if provenance.sidecar(profile).is_file():   # its record goes with it
+            copy(provenance.sidecar(profile), provenance.sidecar(used))
         launcher = ';'.join(p.as_posix() for p in (Path(py), pgocc)) + ';use;' + used.as_posix()
         build += [f'-DCMAKE_C_COMPILER_LAUNCHER={launcher}', f'-DCMAKE_CXX_COMPILER_LAUNCHER={launcher}']
         pgo_args = ['--pgo-profile', used]

@@ -41,9 +41,9 @@ folder = Path(tempfile.mkdtemp(prefix="spu-loop-bench-", dir=root / "scratch"))
 if a.count:
     src = lifted.read_text(encoding="latin-1")
     src = re.sub(r"^(void gt5p_%s_spu_func_([0-9A-F]{8})\(spu_context\* ctx\) \{\r?\n)" % a.image,
-                 lambda m: m.group(1) + "        bench_count(0x%su);\n" % m.group(2), src, flags=re.M)
+                 lambda m: m.group(1) + "        bench_count(0x%su, ctx);\n" % m.group(2), src, flags=re.M)
     lifted = folder / "counted.c"
-    lifted.write_text("void bench_count(unsigned);\n" + src, encoding="latin-1")
+    lifted.write_text("void bench_count(unsigned, void*);\n" + src, encoding="latin-1")
     variants = variants[:1]
 VC = ('@echo off\nset "PATH=C:\\Program Files (x86)\\Microsoft Visual Studio\\Installer;%PATH%"\n'
       'call "C:\\Program Files\\Microsoft Visual Studio\\2022\\Community\\VC\\Auxiliary\\Build\\vcvars64.bat" >nul\n')
@@ -94,7 +94,7 @@ for v in variants:
     cmd = ('"C:\\Program Files\\LLVM\\bin\\clang-cl.exe" /nologo /O2 /Ob2 /MD /std:c17 /W0 -msse4.1 '
            '/D_CRT_SECURE_NO_WARNINGS /DSPU_LS_NO_PROBES '
            f'/DBENCH_LIFTED="\\"{src_v.as_posix()}\\"" /DBENCH_REGISTER=gt5p_{a.image}_spu_recomp_register '
-           + ("/DBENCH_COUNT " if a.count else "") + " ".join(defs) + f' /I"{rt}/runtime/spu" /I"{root / "generated" / "spu_lifted" / a.image}" /Fo"{out}/" /Fe"{out}/bench.exe" '
+           + ("/DBENCH_COUNT " if a.count else "") + " ".join(defs) + f' /I"{rt}/runtime/spu" /I"{rt}/include" /I"{root / "generated" / "spu_lifted" / a.image}" /Fo"{out}/" /Fe"{out}/bench.exe" '
            f'"{root}/scripts/test/spu_loop_bench.c"\n')
     (out / "build.cmd").write_text(VC + cmd, encoding="ascii")
     b = subprocess.run(["cmd", "/c", str(out / "build.cmd")], capture_output=True, text=True)
@@ -116,9 +116,14 @@ for v in variants:
             sys.exit(f"{name}: indirect-chain off/on mismatch or run failure\n{on.stdout}{on.stderr}")
         print(f"{name}: indirect-chain off/on identical over {len(before)} states")
     if a.count:
+        trace = [l for l in r.stdout.splitlines() if l.startswith("T ")]
+        if trace and os.environ.get("BENCH_TRACE_OUT"):
+            Path(os.environ["BENCH_TRACE_OUT"]).write_text("\n".join(trace) + "\n")
+        elif trace:
+            print("\n".join(trace))
         print(r.stdout[r.stdout.find("counts"):])
     for line in r.stdout.splitlines():
-        if line.startswith("coverage-table native calls:"):
+        if line.startswith(("coverage-table native calls:", "car batch:", "skin native:", "skin resume:")):
             print(line)
     rows = re.findall(r"entry ([0-9A-F]+) calls +\d+: +([\d.]+) us  hash ([0-9A-F]{16})", r.stdout)
     times = [float(t) for _, t, _ in rows]

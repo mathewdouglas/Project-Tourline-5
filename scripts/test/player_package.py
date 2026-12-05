@@ -44,8 +44,8 @@ def run(*args, fails=False):
     with patch.object(package,'ROOT',fixture), patch.object(package,'collect',return_value=(files,dict(generated))), patch.object(sys,'argv',argv):
         try:
             package.main()
-        except ValueError:
-            assert fails; return
+        except ValueError as e:
+            assert fails and (fails is True or fails in str(e)), str(e); return
         assert not fails, 'Expected refusal'
 
 
@@ -104,6 +104,37 @@ with zipfile.ZipFile(dual_zip) as z:
     ini=z.read('pt5-release.ini').decode()
     assert '[BCUS98114-v104]' in ini and '[BCUS98114-v211]' in ini and 'experimental=1' in ini
     assert all(not z.read(n).startswith(b'\x7fELF') for n in z.namelist())
+# A 2.11 profile is named only with its record, for that target, unchanged, and used by that build.
+provenance=package.provenance
+cache211=secondary/'CMakeCache.txt'; plain=cache211.read_text()
+
+
+def pgo(name,profile,fails=False):
+    named=['--pgo-profile-211',profile] if profile else []
+    run('--output',work/name,'--build-211',secondary,'--elf-211',elf211,*named,fails=fails)
+
+
+def launcher(p):
+    cache211.write_text(plain+'CMAKE_C_COMPILER_LAUNCHER:STRING=py;pgocc.py;use;/x/gt5_211-'+package.sha(p)[:12]+'.profdata\n')
+
+
+prof=work/'p.profdata'; prof.write_bytes(b'synthetic 2.11 profile'); launcher(prof)
+pgo('n1.zip',prof,'provenance')                              # no record
+provenance.write(prof,fixture,'BCUS98114-v104',[])
+pgo('n2.zip',prof,'BCUS98114-v104 profile')                  # another target
+provenance.write(prof,fixture,'BCUS98114-v211',[])
+pgo('n3.zip',None,'name it')                                 # profiled build, no profile named
+other=work/'q.profdata'; other.write_bytes(b'another 2.11 profile'); provenance.write(other,fixture,'BCUS98114-v211',[])
+pgo('n4.zip',other,'did not use')                            # not the one the build used
+cache211.write_text(plain); pgo('n5.zip',prof,'did not use') # unprofiled build
+launcher(prof); pgo('good.zip',prof)
+with zipfile.ZipFile(work/'good.zip') as z:
+    assert 'pgo_profile_sha256='+package.sha(prof) in z.read('release.ini').decode()
+prof.write_bytes(prof.read_bytes()+b'!'); pgo('n6.zip',prof,'differs')   # changed since merge
+run('--output',work/'n7.zip','--pgo-profile-211',other,fails='needs --build-211')
+run('--output',work/'n8.zip','--pgo-profile',other,fails='BCUS98114-v211 profile')   # 2.11 profile given for 01.04
+legacy=work/'legacy.profdata'; legacy.write_bytes(b'old 01.04 profile'); run('--output',work/'legacy.zip','--pgo-profile',legacy)
+cache211.write_text(plain)
 run('--output',work/'incomplete.zip','--build-211',secondary,fails=True)
 elf211.write_bytes(b'wrong')
 run('--output',work/'bad211.zip','--build-211',secondary,'--elf-211',elf211,fails=True)

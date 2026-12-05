@@ -36,6 +36,7 @@ extern "C" volatile int g_pad_device_family = 0;   /* cellPad.c */
 int gt5p_glyphs_effective() { return 1; }            /* gt5p_glyphs.cpp */
 void gt5p_glyphs_keys_changed() {}
 extern "C" void pad_keyboard_set_vk(unsigned, int) {}   /* cellPad.c */
+extern "C" int rsx_d3d12_vrr_status(void) { return 3; }   /* rsx_d3d12_backend.c */
 
 static void wait_report(int expected) {
     char message[256];
@@ -60,6 +61,24 @@ int main(int argc, char** argv) {
             auto saved = gt5p_settings_file(); saved.shader_dxc = !file;
             assert(gt5p_settings_store(saved));
             assert(gt5p_settings_file().shader_dxc == !file);
+        }
+        return 0;
+    }
+    if (mode == "vrr-settings") {
+        /* File and environment: only RSX_VRR=1 turns it on, and it never touches Vsync. */
+        const bool file = atoi(getenv("TEST_VRR_FILE")) != 0, effective = atoi(getenv("TEST_VRR_EFFECTIVE")) != 0;
+        const bool vsync = atoi(getenv("TEST_VRR_VSYNC")) != 0;
+        assert(gt5p_settings_file().vrr == file && gt5p_settings_file().vsync == vsync);
+        assert(gt5p_settings().vrr == effective && gt5p_settings().vsync == vsync);
+        const char* e = getenv("RSX_VRR");
+        assert((e && e[0] == '1' && !e[1]) == effective);       /* what the backend reads */
+        const char* p = getenv("RSX_PRESENT_SYNC");
+        assert(!gt5p_settings_enabled() || (p && !strcmp(p, vsync ? "1" : "0")));
+        assert(gt5p_settings_overridden("RSX_VRR") == (getenv("TEST_VRR_OVERRIDE") != nullptr));
+        if (gt5p_settings_enabled()) {
+            auto saved = gt5p_settings_file(); saved.vrr = !file;
+            assert(gt5p_settings_store(saved));
+            assert(gt5p_settings_file().vrr == !file && gt5p_settings_file().vsync == vsync);
         }
         return 0;
     }

@@ -1,0 +1,129 @@
+diff --git a/runtime/spu/spu_coherency.c b/runtime/spu/spu_coherency.c
+index 3c5f27cf..effebe0a 100644
+--- a/runtime/spu/spu_coherency.c
++++ b/runtime/spu/spu_coherency.c
+@@ -79,8 +79,108 @@ static long long lockline_sleep_ticks(void)
+     }
+     return ticks;
+ }
++/* GT5P lock-line probe (patches/experiments/lockline-prof, diagnostic, private builds only, default off).
++ * spu_llprof_set(1) arms it; until then the only change is one read of g_llp_any in lock and unlock. Armed,
++ * spu_lockline_lock runs llp_lock: the same exchange, test-and-test-and-set loop, yield/Sleep policy and
++ * owner bookkeeping as below, plus per-thread counters (src/gt5p_llprof_core.h). */
++#include <intrin.h>
++#include "gt5p_llprof_core.h"
++extern volatile signed char g_spurs_tid_wid[4096];
++static volatile long g_llp_on = 0, g_llp_any = 0;
++static volatile uint64_t g_llp_owner_site = 0;
++static volatile long g_llp_n = 0, g_llp_unslotted = 0;
++static LlpThread g_llp_threads[LLP_THREADS];
++static __declspec(thread) LlpTls t_llp;
++void spu_llprof_set(int on) { if (on) g_llp_any = 1; g_llp_on = on; }
++LlpThread* spu_llprof_table(long* n, long* unslotted, int* size)
++{
++    if (n) { long k = g_llp_n; *n = k < LLP_THREADS ? k : LLP_THREADS; }
++    if (unslotted) *unslotted = g_llp_unslotted;
++    if (size) *size = (int)sizeof(LlpThread);
++    return g_llp_threads;
++}
++static __declspec(noinline) void llp_bt(LlpThread* th, uint64_t site, uint32_t wid1, int contended)
++{
++    void* f[LLP_BTD + 4];
++    const USHORT k = RtlCaptureStackBackTrace(1, LLP_BTD + 4, f, NULL);
++    int i = 0;
++    while (i < k && (uint64_t)f[i] != site) i++;
++    if (i == k) i = 0;   /* site not on the captured stack: keep the raw frames */
++    LlpBt* b = &th->bt[th->bt_n++ % LLP_BT];
++    b->site = site; b->wid1 = wid1; b->contended = (uint32_t)contended; b->tsc = __rdtsc();
++    for (int j = 0; j < LLP_BTD; j++) b->frame[j] = i + j < k ? (uint64_t)f[i + j] : 0;
++}
++static __declspec(noinline) void llp_lock(uint64_t site)
++{
++    LlpTls* t = &t_llp;
++    if (!t->slot && !t->noslot) {
++        const long i = _InterlockedIncrement(&g_llp_n) - 1;
++        if (i < LLP_THREADS) { t->slot = &g_llp_threads[i]; t->slot->tid = GetCurrentThreadId(); }
++        else t->noslot = 1;
++    }
++    LlpThread* th = t->slot;
++    if (!th) _InterlockedIncrement(&g_llp_unslotted);
++    else th->entered++;
++    const uint32_t wid1 = (uint32_t)(unsigned char)g_spurs_tid_wid[GetCurrentThreadId() & 4095u];
++    if (th && (++t->acq & 1023u) == 0) llp_bt(th, site, wid1, 0);
++    t->spins = t->yields = t->sleeps = 0;
++    const uint64_t t0 = __rdtsc();
++    if (!_InterlockedExchange(&g_lockline, 1)) {
++        t->contended = 0;
++        t->t_acq = t0;
++    } else {
++        /* First holder seen: racy; a zero or changed owner is a transition, not attributed. */
++        const unsigned long o1 = g_lockline_owner;
++        const uint64_t os = g_llp_owner_site;
++        const unsigned long o2 = g_lockline_owner;
++        t->blk_site = (o1 && o1 == o2) ? os : 0;
++        ULONG64 c0 = 0; QueryThreadCycleTime(GetCurrentThread(), &c0);
++        t->c0 = c0;
++        if (th && (th->n_cont & 63u) == 0) llp_bt(th, site, wid1, 1);
++        unsigned spins = 0;
++        ULONGLONG w0 = 0, warned = 0;
++        LARGE_INTEGER q0; q0.QuadPart = 0;
++        do {
++            do {
++                _mm_pause();
++                t->spins++;
++                if (++spins >= 4096) {
++                    spins = 0;
++                    const long long st = lockline_sleep_ticks();
++                    LARGE_INTEGER q; QueryPerformanceCounter(&q);
++                    if (!q0.QuadPart) q0 = q;
++                    if (st && q.QuadPart - q0.QuadPart >= st) { Sleep(1); t->sleeps++; }
++                    else { SwitchToThread(); t->yields++; }
++                    const ULONGLONG now = GetTickCount64();
++                    if (!w0) w0 = now;
++                    else if (now - w0 >= 250 && now - warned >= 1000) { warned = now; lockline_long_wait(now - w0); }
++                }
++            } while (g_lockline);
++        } while (_InterlockedExchange(&g_lockline, 1));
++        t->contended = 1;
++        t->t_acq = __rdtsc();
++    }
++    g_lockline_owner = GetCurrentThreadId();
++    g_lockline_since = GetTickCount64();
++    g_llp_owner_site = site;
++    t->site = site; t->wid1 = wid1; t->t0 = t0;
++    t->active = 1;
++}
++static __declspec(noinline) void llp_unlock(void)
++{
++    LlpTls* t = &t_llp;
++    const uint64_t t_rel = __rdtsc();
++    g_llp_owner_site = 0;
++    g_lockline_owner = 0;
++    _InterlockedExchange(&g_lockline, 0);
++    t->active = 0;
++    ULONG64 c1 = 0;
++    if (t->contended) QueryThreadCycleTime(GetCurrentThread(), &c1);
++    if (t->slot) llp_fold(t->slot, t, t_rel, c1);
++}
+ void spu_lockline_lock(void)
+ {
++    if (g_llp_any && g_llp_on) { llp_lock((uint64_t)_ReturnAddress()); return; }
+     unsigned spins = 0;
+     ULONGLONG t0 = 0, warned = 0;
+     LARGE_INTEGER q0; q0.QuadPart = 0;
+@@ -103,7 +203,14 @@ void spu_lockline_lock(void)
+     g_lockline_owner = GetCurrentThreadId();
+     g_lockline_since = GetTickCount64();
+ }
+-void spu_lockline_unlock(void) { g_lockline_owner = 0; _InterlockedExchange(&g_lockline, 0); }
++void spu_lockline_unlock(void)
++{
++    if (g_llp_any) {
++        if (t_llp.active) { llp_unlock(); return; }
++        g_llp_owner_site = 0;
++    }
++    g_lockline_owner = 0; _InterlockedExchange(&g_lockline, 0);
++}
+ /* For a stall dump: the holder's host thread id (0 = free) and ms held. */
+ unsigned long spu_lockline_holder(unsigned long long* held_ms)
+ {

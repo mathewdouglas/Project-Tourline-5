@@ -28,6 +28,7 @@ static void (*lookup(uint32_t pc))(spu_context*)
     return NULL;
 }
 static int s_bench_bad, s_bench_left;
+static int s_irq_pending;   /* BENCH_IRQ_PENDING, read in main */
 static uint32_t s_lo, s_hi = 0x40000;   /* the routine's address range (argv[3]) */
 static uint32_t s_ret;                   /* the call's return address (r0 on entry) */
 static uint32_t s_chain[16]; static int s_chain_n;   /* BENCH_CHAIN */
@@ -57,11 +58,48 @@ void spu_stop(spu_context* ctx) { (void)ctx; unreached("spu_stop"); }
  * the game builds them. main() sets the regions and register promotion off
  * unless this variant is built to test them. */
 volatile int g_spu_exp;
+/* scripts/spu_ib_direct.py's guard (runtime/spu/spu_context.h) reads these.
+ * The bench has no resident code span, so the guard always declines and
+ * computed branches go through spu_indirect_branch above, as before. */
+int g_spu_ib_direct = 0;
+volatile int g_spu_task_any;
+volatile int g_spu_tlc_fast = 1;
+void* volatile g_pm_flow_ctx;
+SPU_THREAD_LOCAL uint32_t g_spu_recent[256];
+SPU_THREAD_LOCAL uint32_t g_spu_recent_n;
+SPU_THREAD_LOCAL unsigned g_spu_irq_takes;   /* spu_drain.c: interrupts taken (never here) */
+SPU_THREAD_LOCAL unsigned long long g_spu_hops;   /* spu_drain.c: trampoline transfers */
+SPU_THREAD_LOCAL unsigned long long g_frec_dma[4];   /* spu_drain.c: GT5P_FRAMEREC DMA totals */
+int spu_ib_direct_init(void) { return g_spu_ib_direct = 0; }
+/* GT5P_GEOTRACE (src/gt5p_geotrace.cpp) is never armed here. */
+#include "ps3emu/geotrace.h"
+ps3_geotrace_fn volatile g_ps3_geotrace;
+void gt5p_geotrace_batch(const void* ctx, int kind, uint32_t a, uint32_t b, uint32_t c, uint32_t d)
+{ (void)ctx; (void)kind; (void)a; (void)b; (void)c; (void)d; }
 #include "../../src/gt5p_spu_native.c"
 #include "../../src/gt5p_native_cull.c"
 #ifdef BENCH_COUNT
 static unsigned s_cnt[0x40000 / 4];
-void bench_count(unsigned a) { s_cnt[(a & 0x3FFFF) / 4]++; }
+/* BENCH_TRACE=<state>[:r,r,...]: in --count mode, print every lifted function entry of
+ * that state with the preferred slot of the listed registers (default 4,5,6,7). */
+static int s_trace_state = -2, s_trace_regs[16], s_trace_nregs, s_cur_state;
+void bench_count(unsigned a, void* vctx)
+{
+    s_cnt[(a & 0x3FFFF) / 4]++;
+    if (s_trace_state == -2) {
+        const char* e = getenv("BENCH_TRACE"); s_trace_state = -1;
+        if (e && *e) {
+            char* q; s_trace_state = (int)strtol(e, &q, 10);
+            if (*q == ':') { do { s_trace_regs[s_trace_nregs++] = (int)strtol(q + 1, &q, 10); } while (*q == ',' && s_trace_nregs < 16); }
+            else { s_trace_regs[0] = 4; s_trace_regs[1] = 5; s_trace_regs[2] = 6; s_trace_regs[3] = 7; s_trace_nregs = 4; }
+        }
+    }
+    if (s_trace_state != s_cur_state) return;
+    const spu_context* c = (const spu_context*)vctx;
+    printf("T %05X", a & 0x3FFFF);
+    for (int i = 0; i < s_trace_nregs; i++) printf(" r%d=%05X", s_trace_regs[i], c->gpr[s_trace_regs[i]]._u32[0]);
+    printf("\n");
+}
 #endif
 #define spu_register_function bench_register
 #include BENCH_LIFTED
@@ -91,6 +129,7 @@ int main(int argc, char** argv)
     _putenv("GT5P_SPU_REGPROMO=0");
 #endif
     BENCH_REGISTER();
+    s_irq_pending = getenv("BENCH_IRQ_PENDING") != NULL;
     FILE* f = fopen(argv[1], "rb");
     if (!f) { perror(argv[1]); return 2; }
     for (const char* q = getenv("BENCH_CHAIN"); q && *q && s_chain_n < 16; ) {
@@ -127,11 +166,34 @@ int main(int argc, char** argv)
             memcpy(&s_ctx, &s_init, sizeof s_ctx);
             s_ctx.ls = s_ctx.ls_store;
             s_ctx.pc = h.addr; s_ctx.image_id = (int)h.image; s_ctx.host_depth = 1; s_ctx.int_enable = 0;
+            /* BENCH_IRQ_PENDING=1: an interrupt enabled and pending for the whole call, so
+             * every native stage that checks for one must stand aside. */
+            if (s_irq_pending) { s_ctx.int_enable = 1; s_ctx.event_mask = 1; s_ctx.event_status = 1; }
+            /* BENCH_SN_HOPS=k: a stall-and-notify interrupt pending from entry and "taken" at the
+             * k-th trampoline hop, as the runtime's SPU_SN_DEFER hold delivers it: a handler that
+             * does nothing but clear the event and count the take, or, with BENCH_SN_POKE=<reg>:<hex
+             * offset>, also flips the low byte of the local-store word at that register's entry
+             * value plus the offset (an input changed by the handler). */
+            static int sn_hops = -1, sn_reg = -1; static uint32_t sn_off;
+            if (sn_hops < 0) { const char* e = getenv("BENCH_SN_HOPS"); sn_hops = e ? atoi(e) : 0;
+                               e = getenv("BENCH_SN_POKE");
+                               if (e && *e) { char* q; sn_reg = (int)strtol(e, &q, 10); sn_off = (*q == ':') ? (uint32_t)strtoul(q + 1, NULL, 16) : 0; } }
+            int sn_left = sn_hops;
+            const uint32_t sn_poke = sn_reg >= 0 ? ((s_init.gpr[sn_reg]._u32[0] + sn_off) & SPU_LS_MASK & ~3u) + 3u : 0;
+            if (sn_hops) { s_ctx.int_enable = 1; s_ctx.event_mask = 2; s_ctx.event_status = 2; }
             g_spu_trampoline_fn = NULL; s_bench_bad = 0; s_bench_left = 0;
+#ifdef BENCH_COUNT
+            s_cur_state = r ? -3 : k;   /* BENCH_TRACE prints the first repeat only */
+#endif
             LARGE_INTEGER t0, t1; QueryPerformanceCounter(&t0);
             entry(&s_ctx);
             for (int guard = 0; g_spu_trampoline_fn && !s_bench_left && guard < 100000000; guard++) {
-                void (*t)(spu_context*) = g_spu_trampoline_fn; g_spu_trampoline_fn = NULL; t(&s_ctx);
+                void (*t)(spu_context*) = g_spu_trampoline_fn; g_spu_trampoline_fn = NULL;
+                if (sn_left && --sn_left == 0) {
+                    s_ctx.event_status = 0; g_spu_irq_takes++;
+                    if (sn_reg >= 0) s_ctx.ls[sn_poke] ^= 0x01;
+                }
+                t(&s_ctx);
             }
 #ifdef BENCH_BLOCK
             /* BENCH_CHAIN=a,b,... (hex): in block mode, a transfer to one of these function
@@ -152,10 +214,15 @@ int main(int argc, char** argv)
             if (nb < 64) best[nb++] = us;
             /* BENCH_IGNORE_REGS=lo-hi: registers left out of the comparison (a routine run to its
              * return: the SPU ABI's volatile registers) */
-            { static int lo = -2, hi = -1;
-              if (lo == -2) { const char* e = getenv("BENCH_IGNORE_REGS"); lo = -1;
-                              if (e && *e) { char* q; lo = (int)strtol(e, &q, 10); hi = (*q == '-') ? (int)strtol(q + 1, NULL, 10) : lo; } }
-              for (int g = lo; g >= 0 && g <= hi && g < 128; g++) memset(&s_ctx.gpr[g], 0, sizeof s_ctx.gpr[g]); }
+            /* (a comma list of such ranges: "2,4-79") */
+            { static int init, ign[128];
+              if (!init) { init = 1; const char* e = getenv("BENCH_IGNORE_REGS");
+                           while (e && *e) { char* q; int lo = (int)strtol(e, &q, 10), hi = lo;
+                                             if (q == e) break;
+                                             if (*q == '-') hi = (int)strtol(q + 1, &q, 10);
+                                             for (int g = lo; g >= 0 && g <= hi && g < 128; g++) ign[g] = 1;
+                                             e = (*q == ',') ? q + 1 : q; if (*q != ',') break; } }
+              for (int g = 0; g < 128; g++) if (ign[g]) memset(&s_ctx.gpr[g], 0, sizeof s_ctx.gpr[g]); }
             const uint32_t endpc = s_ctx.pc;
             const char* dump_dir = getenv("BENCH_STATE_DIR");
             if (r == 0 && dump_dir && *dump_dir) {
@@ -177,6 +244,24 @@ int main(int argc, char** argv)
         total += best[nb / 2]; k++;
     }
     printf("total %.1f us over %d states\n", total, k);
+#ifdef NC_CAR_BATCH_TEST
+    /* the car geometry batch (GT5P_CAR_BATCH): it must have taken whole batches */
+    if (s_irq_pending) {   /* with an interrupt pending: transform and glue, then out through the 0xAF14 hop */
+        if (s_cb_test[1] || s_cb_test[3] != s_cb_test[0]) { fprintf(stderr, "car batch did not leave at the interrupt hop\n"); return 4; }
+    } else if (!s_cb_test[1]) { fprintf(stderr, "car batch never completed a batch natively\n"); return 4; }
+    printf("car batch: %lld calls, %lld done natively (%lld with the coverage table), %lld transform declined, %lld cull left to the lifted loop\n",
+           s_cb_test[0], s_cb_test[1], s_cb_test[8], s_cb_test[2], s_cb_test[3]);
+#endif
+#ifdef NC_SKIN_TEST
+    printf("skin resume: armed %lld, resumed %lld; lifted on: %lld post, %lld blocks, %lld epilogue, %lld pending, %lld changed, %lld failed\n",
+           s_sk_a_test[SK_A_ARMED] / reps, s_sk_a_test[SK_A_RESUMED] / reps, s_sk_a_test[SK_A_POST] / reps, s_sk_a_test[SK_A_BLOCKS] / reps,
+           s_sk_a_test[SK_A_END] / reps, s_sk_a_test[SK_A_PENDING] / reps, s_sk_a_test[SK_A_CHANGED] / reps, s_sk_a_test[SK_A_FAILED] / reps);
+    printf("skin native: %lld positions-only, %lld with normals, %lld groups; declined %lld interrupt, %lld control, "
+           "%lld flag, %lld repeat, %lld empty, %lld range, %lld overlap, %lld long, %lld NaN\n",
+           s_sk_test[SK_DONE_V0] / reps, s_sk_test[SK_DONE_V1] / reps, s_sk_test[SK_GROUPS] / reps, s_sk_test[SK_D_IRQ] / reps,
+           s_sk_test[SK_D_CTRL] / reps, s_sk_test[SK_D_FLAG] / reps, s_sk_test[SK_D_REPEAT] / reps, s_sk_test[SK_D_EMPTY] / reps,
+           s_sk_test[SK_D_RANGE] / reps, s_sk_test[SK_D_OVERLAP] / reps, s_sk_test[SK_D_LONG] / reps, s_sk_test[SK_D_NAN] / reps);
+#endif
 #ifdef NC_TABLE_TEST
     if (!s_nc_table_hits) { fprintf(stderr, "coverage-table native path never exercised\n"); return 4; }
     printf("coverage-table native calls: %u\n", s_nc_table_hits);

@@ -15,6 +15,12 @@ function returns nonzero it has done the block's work up to the target block its
 the lifted code goes on there; zero runs the lifted block as it is. `fused` says whether
 this copy of the image computes fma/fms/fnms fused (an FMA copy) or through doubles.
 
+A list as the fourth element makes a multi-target hook: [image, block, int fn(ctx, fused),
+[t1, t2, ...]]. fn returns k >= 1 to go on at the k-th block, 0 to run the lifted block, or
+a negative value when it has set ctx->pc for a computed branch (taken through the
+trampoline; every hook form, so a native can also leave through a hop at its own entry,
+where the runtime delivers a pending interrupt, as GT5P_NATIVE_IRQ_SERVICE does). Several hooks may sit on one block; they run in the order listed.
+
 Run after every SPU lift or --chain, with spin_patch.py; generated/ is not in
 the repo.
 
@@ -66,7 +72,9 @@ def main():
         image, block, fn = hook[:3]
         by_image.setdefault(image, []).append((int(block, 16), fn))
         if len(hook) > 3:   # a jump hook: fn(ctx, fused) returns nonzero to go on at that block (or "RET")
-            jumps[(image, int(block, 16))] = "RET" if hook[3] == "RET" else int(hook[3], 16)
+            t = hook[3]
+            jumps[(image, int(block, 16), fn)] = ("RET" if t == "RET" else
+                                                  [int(x, 16) for x in t] if isinstance(t, list) else int(t, 16))
     round_calls = {}
     for image, block, count in target.TARGET.get("spu_audio_round_zero_calls", []):
         round_calls.setdefault(image, []).append((int(block, 16), count))
@@ -90,11 +98,11 @@ def main():
         out, done = [], set()
         decls = []
         for block, fn in dict.fromkeys(want):
-            if (image, block) in jumps:
+            if (image, block, fn) in jumps:
                 decls.append(f"int {fn}(spu_context* ctx, int fused); {MARK}")
             else:
                 decls.append(f"void {fn}(spu_context* ctx); {MARK}")
-        if any(img == image for img, _ in jumps):
+        if any(img == image for img, _, _ in jumps):
             # Whether this copy's fma/fms/fnms are fused (the FMA copies) or computed through
             # doubles (spu_helpers.h SPU__FMAF): a jump hook's native code does the same.
             decls[:0] = [f"#if defined(__FMA__) || defined(SPU_FMA_LIBM) {MARK}",
@@ -109,15 +117,22 @@ def main():
             for block, fn in want:
                 head = f"void gt5p_{image}_spu_func_{block:08X}(spu_context* ctx) {{"
                 if line == head:
-                    to = jumps.get((image, block))
+                    to = jumps.get((image, block, fn))
                     if to is None:
                         out.append(f"        {fn}(ctx); {MARK}")
+                    elif isinstance(to, list):
+                        arms = " ".join(f"if (_r == {k + 1}) {{ ctx->pc = 0x{t:X}u; __attribute__((musttail)) return "
+                                        f"gt5p_{image}_spu_func_{t:08X}(ctx); }}" for k, t in enumerate(to))
+                        out.append(f"        {{ const int _r = {fn}(ctx, GT5P_HOOK_FUSED); {arms} "
+                                   f"if (_r < 0) {{ g_spu_trampoline_fn = spu_indirect_branch; return; }} }} {MARK}")
                     elif to == "RET":
-                        out.append(f"        if ({fn}(ctx, GT5P_HOOK_FUSED)) {{ SPU_RET(ctx); }} {MARK}")
+                        out.append(f"        {{ const int _r = {fn}(ctx, GT5P_HOOK_FUSED); if (_r > 0) {{ SPU_RET(ctx); }} "
+                                   f"if (_r < 0) {{ g_spu_trampoline_fn = spu_indirect_branch; return; }} }} {MARK}")
                     else:
                         tgt = f"gt5p_{image}_spu_func_{to:08X}"
-                        out.append(f"        if ({fn}(ctx, GT5P_HOOK_FUSED)) {{ ctx->pc = 0x{to:X}u; "
-                                   f"__attribute__((musttail)) return {tgt}(ctx); }} {MARK}")
+                        out.append(f"        {{ const int _r = {fn}(ctx, GT5P_HOOK_FUSED); if (_r > 0) {{ ctx->pc = 0x{to:X}u; "
+                                   f"__attribute__((musttail)) return {tgt}(ctx); }} "
+                                   f"if (_r < 0) {{ g_spu_trampoline_fn = spu_indirect_branch; return; }} }} {MARK}")
                     done.add(block)
         missing = [hex(b) for b, _ in want if b not in done]
         out, round_missing = wrap_audio_round_calls(out, image, want_round)

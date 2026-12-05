@@ -3,6 +3,48 @@
 All notable changes to this port. Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/);
 versions follow [SemVer](https://semver.org/).
 
+## [0.3.5] - 2026-12-05
+
+Faster full-field races on 2.11, lower CPU cost for indexed draws, and an optional variable-refresh presentation mode.
+
+### Added
+
+- **F1 > VIDEO > Variable refresh / allow tearing** enables the variable-refresh present path on a compatible display. It defaults off and requires a restart.
+
+### Changed
+
+- **2.11** now uses profile-guided optimization trained on High Speed Ring, Rome, Monza and the car list. It remains experimental.
+- Indexed draw preparation decodes indices with SIMD and records vertex constants directly into the upload buffer. Both paths default on with more than four logical CPUs available to the process. Their older paths remain available through `RSX_IX_FAST=0` and `RSX_VCB_WB=0`.
+- The opt-in `PS3_HOST_AVOID_PPU=1` placement now survives SPURS lane repinning.
+
+### Monza benchmark
+
+Packaged 0.3.4 versus 0.3.5 RC `775e252`, at 720p with stock settings, car-list index 37, and the first 30 wall seconds after the race clock started. Each target used four warm-ups and two measured runs per build in A–B–B–A order. Opponent fields varied between starts.
+
+| Engine | FPS | Process CPU ms/frame | Race clock / wall |
+| --- | ---: | ---: | ---: |
+| 2.11 | 31.31 → 36.62 (+17.0%) | 222.57 → 189.33 (−14.9%) | 0.9988× → 0.9969× |
+| 01.04 | 56.91 → 57.23 (+0.6%) | 109.09 → 107.99 (−1.0%) | 0.9990× → 0.9990× |
+
+## [0.3.4] - 2026-11-30
+
+Full-field race throughput and CPU efficiency (both 01.04 and 02.11), 30 fps frame cap, Low-end PC preset, and 4-thread CPU boot fix.
+
+### Added
+- **F1 > SYSTEM > Frame rate cap:** 60 or 30 fps (`performance.frame_cap`, `GT5P_FLIP_INTERVAL=2`), for an even 30 on PCs that cannot hold 60; races keep real time.
+- **F1 > SYSTEM > Low-end PC** (`performance.low_end`, `GT5P_LOW_END=1`): fewer shader helper threads and the plain shadow filter; turning it on also lowers the picture settings once.
+- **Diagnostics:** replay-stage profile (`RSX_REPLAYPROF=1`), a Monza full-field benchmark (`scripts/test/gt5boot.ps1 -Monza`) and PGO route, and `GT5P_CPU_MASK=<hex>` to run on fewer CPUs.
+
+### Fixed
+- **PCs with four CPU threads stopped at the opening movie:** guest thread priorities are no longer mapped there (`GT5P_FEW_CPUS=0` old). Such PCs also take a cheaper path for the SPU code's computed branches (`SPU_IB_DIRECT`; about +10% in a full-field race on four threads). Races there still run below real speed.
+
+### Changed
+- **Full-field races (both 01.04 and 02.11):**
+  - The GPU starts copying a frame's geometry and constants while its draws are still being recorded (`RSX_FRAME_COPY_EARLY=0` old), and starts drawing the first half of the frame while the second is recorded (`RSX_REPLAY_SPLIT=0` old); Monza about +1.5 FPS, the wait for the GPU down from about 4 ms to 0.6 ms a frame.
+  - SPU DMA setup writes are inlined (`SPU_WRCH_INLINE=0` old) and the scene command producer's hot blocking DMA helper and sparse 16-byte gather run natively (`GT5P_NATIVE_SCENE_DMA=0`, `GT5P_NATIVE_SCENE_GATHER=0` old; 01.04 `b0173BF00 0x23340`/`0x1105C` and 02.11 `b01599C80 0x238F0`/`0x11114`). On 01.04 fresh-PGO Monza (within-exe A/B): `48.90 -> 52.26 FPS` (+6.9%), late frames `39.4% -> 26.0%`, process CPU/frame `-3.6%`, scene SPU `-15.5%`.
+- **Experimental, opt-in (off by default):** copy only the vertex constants a program reads (`RSX_VCB_RANGE=1`); car geometry batch (`GT5P_CAR_BATCH=1`), integer bulk fill (`GT5P_NATIVE_FILL=1`), car skinning (`GT5P_NATIVE_SKIN=1`), PPU native memmove (`GT5P_PPU_MEMMOVE=1`), and car-kernel IRQ service/defer (`GT5P_NATIVE_IRQ_SERVICE=1`, `GT5P_NATIVE_IRQ_DEFER=1`).
+- **Thread placement** keeps to the CPUs the process may use (`PS3_CORES_PROCESS_MASK=0` old); no change when the whole PC is allowed.
+
 ## [0.3.3] - 2026-11-28
 
 Full-field race smoothness, smarter race shader packs, 2.11 save and menu fixes, and display scaling.

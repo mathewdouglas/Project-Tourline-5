@@ -67,6 +67,7 @@ unsigned int ps3_hle_count(void);
 void cellfs_set_root_path(const char* root);
 void cellfs_add_path_mapping(const char* ps3_prefix, const char* host_path);
 void cellGame_init_from_paramsfo(const char* sfo_path);
+void cellSpurs_w6_reentry_configure(int verified_v104);
 void cellVideoOut_set_resolution(uint8_t resolutionId);   /* cellVideoOut.c */
 void vm_write32(uint64_t addr, uint32_t val);   /* big-endian guest store */
 uint32_t vm_read32(uint64_t addr);
@@ -850,9 +851,24 @@ static int locate_project_root(void)
  *   (RSX_SHADER_INTERP_PSO_ASYNC=1, RSX_SHADER_INTERP_PSO_DISK=1). Cold
  *   cache: 90% fewer draws left out, offscreen waits 1.2 s -> 0.2 s
  *   (docs/progress-gt5.md, "C"). RSX_SHADER_INTERP=0 turns them off.
+ * - GT5P_LOW_END=1 (performance.low_end, F1 PERFORMANCE > Low-end PC; off
+ *   by default, not yet measured on a weak PC): the port's own extras that
+ *   no setting on the page covers, set lower for machines short of RAM,
+ *   cores or GPU:
+ *   (Not RSX_PSO_RESIDENT_MAX=4096 any more: it saves about 1.2 GB of heap in
+ *   a Monza race but evicts pipelines the race keeps using; on 4 cores / 8
+ *   threads, Low-end with it ran 40.8 FPS against 47.4 without, replay
+ *   13 -> 18 ms a frame, 2026-11-29.)
+ *   - RSX_RACE_PREWARM_THREADS=2 (4): race-loading pipeline helpers;
+ *   - RSX_SHADER_WORKERS_RACE=1 (2): concurrent compiles during a race;
+ *   - RSX_SHADOW_SOFT=0: the console's shadow compare alone, not four.
+ *   Each still yields to its own variable. Switching it on in F1 also lowers
+ *   the page's own picture settings once (gt5p_settings_ui.cpp).
  * The settings file, loaded earlier, has already set any it covers. */
 static void apply_env_defaults()
 {
+    /* Default-off scheduler experiment. Runtime also verifies the registration. */
+    cellSpurs_w6_reentry_configure(!strcmp(GT5P_TARGET_KEY,"BCUS98114-v104"));
     const bool gt5 = !strcmp(GT5P_TITLE_ID, "BCUS98114");
     const char* pad = getenv("GT5P_PACER_PAD");
     const bool pacer = !(pad && pad[0] == '1');
@@ -861,8 +877,36 @@ static void apply_env_defaults()
     const bool race_scope = GT5P_SCREEN_FILES[0] && GT5P_SCOPE_LABELS[0] && !(scope && scope[0] == '0');
     const char* ai = getenv("GT5P_AUTO_INSTALL");
     const bool auto_install = !(ai && ai[0] == '0');
+    const char* le = getenv("GT5P_LOW_END");
+    const bool low_end = le && le[0] == '1';
+    /* GT5P_FEW_CPUS (on; =0 off): with four logical CPUs or fewer for this
+     * process, guest threads keep normal host priority (PS3_PPU_PRIO_SCHED=0).
+     * Measured 2026-11-29 with GT5P_CPU_MASK=55 (4 cores) and =0F (2 cores,
+     * 4 threads): with the priority mapping the boot stops at the opening
+     * movie's first picture in 9 of 9 runs, three host threads spinning (two
+     * spu-async workloads and the loader retrying its movie tasks) while the
+     * lowered guest thread they wait for never runs; PS3_PPU_CORES,
+     * SPURS_LANE_PIN=0 and PS3_PPU_PRIO_LOW_MAX=0 did not help. Without the
+     * mapping 4 of 4 boots reached the menu and a Monza race. */
+    int ncpu = 0;
+    { DWORD_PTR pm = 0, sm = 0;
+      if (GetProcessAffinityMask(GetCurrentProcess(), &pm, &sm)) for (; pm; pm &= pm - 1) ncpu++; }
+    const char* fc = getenv("GT5P_FEW_CPUS");
+    const bool few_cpus = ncpu > 0 && ncpu <= 4 && !(fc && fc[0] == '0');
+    if (few_cpus) fprintf(stderr, "[GT5P] %d logical CPUs: guest thread priorities not mapped (GT5P_FEW_CPUS=0 maps them)\n", ncpu);
     const struct { const char* name; const char* value; bool when; } defaults[] = {
-        {"PS3_PPU_PRIO_SCHED",   "2",                true},
+        {"PS3_PPU_PRIO_SCHED",   few_cpus ? "0" : "2", true},
+        /* SPU_IB_DIRECT (runtime + post-lift scripts/spu_ib_direct.py): computed
+         * SPU branches jump straight to their target. Monza 2026-11-29: render lanes
+         * ~10% less CPU (0.34 cores); 4 threads 27.9 / 28.8 -> 30.0 / 32.3 FPS, the
+         * full 12 threads 49.6-49.7 -> 49.3-49.5. So on where CPUs are short. */
+        {"SPU_IB_DIRECT",        "1",                few_cpus},
+        /* The paired renderer fast paths saved renderer CPU but regressed
+         * FPS/work per frame in both four-thread comparisons. Preserve the
+         * old paths on small process masks until the cause is understood.
+         * Explicit environment/settings values still win in the loop below. */
+        {"RSX_IX_FAST",          "0",                gt5 && ncpu > 0 && ncpu <= 4},
+        {"RSX_VCB_WB",           "0",                gt5 && ncpu > 0 && ncpu <= 4},
         {"PS3_PPU_CORES",        "topo-ht",          true},
         {"PS3_PPU_PRIO_LOW",     "lowest",           gt5},
         {"PS3_PPU_PRIO_LOW_MAX", "2240",             gt5},
@@ -894,11 +938,52 @@ static void apply_env_defaults()
         {"RSX_SHADER_INTERP_VP", "1",                gt5},
         {"RSX_SHADER_INTERP_PSO_ASYNC", "1",         gt5},
         {"RSX_SHADER_INTERP_PSO_DISK",  "1",         gt5},
+        {"RSX_RACE_PREWARM_THREADS", "2",            low_end},
+        {"RSX_SHADER_WORKERS_RACE",  "1",            low_end},
+        {"RSX_SHADOW_SOFT",      "0",                low_end},
     };
     for (const auto& d : defaults)
         if (d.when && d.value[0] && !getenv(d.name)) _putenv_s(d.name, d.value);
 }
 
+
+/* GT5P_CPU_MASK=<hex>: run the game on those logical CPUs only, set before any
+ * thread starts. For measuring a smaller CPU on a bigger one (for example
+ * F = four logical CPUs, FF = eight): the PPU and SPU-lane placement then
+ * pick cores inside the mask (ps3recomp PS3_CORES_PROCESS_MASK), and the
+ * helper counts that would read the whole machine's CPU count default to the
+ * mask's instead (RSX_SHADER_WORKERS half, RSX_SHADER_WARMUP_THREADS all but
+ * one, RSX_PSO_DEMAND_THREADS 1-3, as the backend computes them). Unset: the
+ * whole machine, as before. Not a full emulation: cache sizes, clocks and
+ * the other programs on the PC stay as they are. */
+extern "C" void gt5p_geotrace_start(void);
+extern "C" void gt5p_pprof_start(void);
+extern "C" void gt5p_framerec_start(void);
+extern "C" void gt5p_chainrec_start(void);
+extern "C" void gt5p_w4_pub_shadow_start(void);
+static void apply_cpu_mask()
+{
+    const char* e = getenv("GT5P_CPU_MASK");
+    if (!e || !*e) return;
+    const DWORD_PTR want = (DWORD_PTR)strtoull(e, nullptr, 16);
+    DWORD_PTR proc = 0, sys = 0;
+    if (!GetProcessAffinityMask(GetCurrentProcess(), &proc, &sys)) sys = ~(DWORD_PTR)0;
+    const DWORD_PTR m = want & sys;
+    if (!m || !SetProcessAffinityMask(GetCurrentProcess(), m)) {
+        fprintf(stderr, "[GT5P] GT5P_CPU_MASK=%s: not applied (system mask %llX)\n", e, (unsigned long long)sys);
+        return;
+    }
+    int n = 0;
+    for (DWORD_PTR b = m; b; b &= b - 1) n++;
+    auto def = [](const char* k, int v) {
+        if (getenv(k)) return;
+        char b[16]; snprintf(b, sizeof b, "%d", v); _putenv_s(k, b);
+    };
+    def("RSX_SHADER_WORKERS", n / 2 < 2 ? 2 : n / 2);
+    def("RSX_SHADER_WARMUP_THREADS", n - 1 < 1 ? 1 : n - 1);
+    def("RSX_PSO_DEMAND_THREADS", n >= 8 ? 3 : n >= 6 ? 2 : 1);
+    fprintf(stderr, "[GT5P] GT5P_CPU_MASK: %d logical CPUs (mask %llX)\n", n, (unsigned long long)m);
+}
 
 int main(int argc, char* argv[])
 {
@@ -918,6 +1003,12 @@ int main(int argc, char* argv[])
      * settings turn that option into PAD_SKIP_MOVIE. */
     if (GT5P_MOVIE_SCREEN[0] && !getenv("GT5P_MOVIE_SCREEN")) _putenv_s("GT5P_MOVIE_SCREEN", GT5P_MOVIE_SCREEN);
     gt5p_settings_load();
+    apply_cpu_mask();   /* GT5P_CPU_MASK, before any thread starts */
+    gt5p_geotrace_start();   /* GT5P_GEOTRACE (src/gt5p_geotrace.cpp) */
+    gt5p_pprof_start();      /* GT5P_PPROF (src/gt5p_pprof.cpp) */
+    gt5p_framerec_start();   /* GT5P_FRAMEREC (src/gt5p_framerec.cpp) */
+    gt5p_chainrec_start();   /* GT5P_CHAIN_REC (src/gt5p_chainrec.cpp) */
+    gt5p_w4_pub_shadow_start(); /* GT5P_W4_PUB_SHADOW (src/gt5p_w4_pub_shadow.cpp) */
     /* Real pixels at any Windows display scale (#97), before any window. */
     gt5p_dpi::make_process_aware();
 

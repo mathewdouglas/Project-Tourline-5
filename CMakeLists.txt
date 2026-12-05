@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.20)
 project(gt5p_recompiled
-    VERSION 0.3.3
+    VERSION 0.3.5
     DESCRIPTION "Gran Turismo 5 Prologue - Static Recompilation for PC"
     LANGUAGES C CXX
 )
@@ -237,6 +237,8 @@ if(GT5P_ENABLE_SPU)
         INCLUDE_DIRECTORIES "${PS3RECOMP_DIR}/runtime/spu" COMPILE_OPTIONS "-msse4.1")
     set_source_files_properties(src/gt5p_native_eiger.c PROPERTIES
         INCLUDE_DIRECTORIES "${PS3RECOMP_DIR}/runtime/spu" COMPILE_OPTIONS "-msse4.1")
+    set_source_files_properties(src/gt5p_native_scene.c PROPERTIES
+        INCLUDE_DIRECTORIES "${PS3RECOMP_DIR}/runtime/spu")
     # SSE4.1 for the lifted SPU code only. Its helpers (spu_shufb above all)
     # have a vector form behind __SSE4_1__ and fall back to a byte loop without
     # it; that loop was a sixth of the sound job thread. Any CPU with a D3D12
@@ -273,11 +275,19 @@ add_executable(gt5p
     src/gt5p_present.cpp
     src/gt5p_audio_native.cpp
     src/gt5p_spin.cpp
+    src/gt5p_geotrace.cpp
+    src/gt5p_framerec.cpp
+    src/gt5p_chainrec.cpp
+    src/gt5p_w6_fixture.cpp
+    src/gt5p_w4_pub_shadow.cpp
+    src/gt5p_pprof.cpp
+    src/gt5p_ppu_native.cpp
     src/gt5p_script_error.cpp
     src/gt5p_uifix.cpp
     src/gt5p_spu_native.c
     src/gt5p_native_cull.c
     src/gt5p_native_eiger.c
+    src/gt5p_native_scene.c
     src/gt5p_settings.cpp
     src/gt5p_patches.cpp
     src/gt5p_controls.cpp
@@ -342,6 +352,7 @@ set_source_files_properties(src/gt5p_debug_export.cpp src/gt5p_present.cpp PROPE
 # change to one of these recompiles every lifted chunk -- ten files of ~35 MB
 # each, enough at once to exhaust memory.
 set(GT5P_MAIN_DEFS
+    "GT5P_TARGET_KEY=\"${GT5P_TARGET}\""
     "GT5P_TITLE_ID=\"${GT5P_TITLE}\""
     "GT5P_CODE_END=${GT5P_CODE_END}u"
     "GT5P_BOOT_FROM=\"${GT5P_BOOT_FROM}\""

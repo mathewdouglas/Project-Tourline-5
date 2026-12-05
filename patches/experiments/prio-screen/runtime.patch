@@ -1,0 +1,140 @@
+diff --git a/runtime/syscalls/sys_ppu_thread.c b/runtime/syscalls/sys_ppu_thread.c
+index 299d014f..3b669b0e 100644
+--- a/runtime/syscalls/sys_ppu_thread.c
++++ b/runtime/syscalls/sys_ppu_thread.c
+@@ -501,10 +501,27 @@ static DWORD_PTR host_sched_mask(int n)
+     s_sched_mask = mask;
+     return mask;
+ }
+-static void host_apply_prio_ex(HANDLE h, int32_t prio, int may_skip)
++/* Diagnostic, default off (ppu_prio_override_*, below): while armed, the one live guest thread with
++ * this exact name runs at host level s_po_lvl instead of the mapped one. Every application of the
++ * mapping goes through host_apply_prio_ex (creation, the guest's own sys_ppu_thread_set_priority), so
++ * the guest's calls keep the override while it is armed and get the mapping back when it is not.
++ * Nothing else changes: no other thread, no process class, the same affinity call as always. */
++static char s_po_name[64];
++static int  s_po_lvl;
++static int  s_po_on;                 /* changed only under table_lock */
++static volatile LONG s_po_calls;     /* the guest's sys_ppu_thread_set_priority calls on that name */
++static int host_prio_level(int32_t prio);
++static void host_apply_prio_tail(HANDLE h, int lvl, int may_skip, int n);
++static void host_apply_prio_ex(HANDLE h, int32_t prio, int may_skip, const char* name)
+ {
+     int n = host_sched_cores();
+     if (n <= 0 || !h) return;
++    int lvl = host_prio_level(prio);
++    if (s_po_on && name && !strcmp(name, s_po_name)) lvl = s_po_lvl;
++    host_apply_prio_tail(h, lvl, may_skip, n);
++}
++static int host_prio_level(int32_t prio)
++{
+     static int band = -1;
+     if (band < 0) { const char* e = getenv("PS3_PPU_PRIO_BAND"); band = e ? atoi(e) : 220; }
+     /* PS3_PPU_PRIO_LOW: the host level of the lowest guest band (above 1001). "idle" (default) is
+@@ -523,14 +540,17 @@ static void host_apply_prio_ex(HANDLE h, int32_t prio, int may_skip)
+         const char* e = getenv("PS3_PPU_PRIO_LOW"); low = e && !_stricmp(e, "lowest") ? THREAD_PRIORITY_LOWEST : THREAD_PRIORITY_IDLE;
+         const char* m = getenv("PS3_PPU_PRIO_LOW_MAX"); low_max = m ? atoi(m) : 0;
+     }
+-    const int lvl = prio <= 1    ? THREAD_PRIORITY_TIME_CRITICAL
+-                  : prio < band  ? THREAD_PRIORITY_HIGHEST
+-                  : prio < 400   ? THREAD_PRIORITY_ABOVE_NORMAL
+-                  : prio < 800   ? THREAD_PRIORITY_NORMAL
+-                  : prio < 1000  ? THREAD_PRIORITY_BELOW_NORMAL
+-                  : prio <= 1001 ? THREAD_PRIORITY_LOWEST
+-                  : (low_max <= 0 || prio <= low_max) ? low
+-                  :                THREAD_PRIORITY_IDLE;
++    return prio <= 1    ? THREAD_PRIORITY_TIME_CRITICAL
++         : prio < band  ? THREAD_PRIORITY_HIGHEST
++         : prio < 400   ? THREAD_PRIORITY_ABOVE_NORMAL
++         : prio < 800   ? THREAD_PRIORITY_NORMAL
++         : prio < 1000  ? THREAD_PRIORITY_BELOW_NORMAL
++         : prio <= 1001 ? THREAD_PRIORITY_LOWEST
++         : (low_max <= 0 || prio <= low_max) ? low
++         :                THREAD_PRIORITY_IDLE;
++}
++static void host_apply_prio_tail(HANDLE h, int lvl, int may_skip, int n)
++{
+     /* PS3_PRIO_CACHE (on; =0 off): a thread whose host level is already this
+      * one is left alone. GT5's game thread changes its guest priority many
+      * times a frame within one host band, and each change was three system
+@@ -559,7 +579,7 @@ static void host_apply_prio_ex(HANDLE h, int32_t prio, int may_skip)
+      * of times a minute, and each wait is that much sound not produced. */
+     SetThreadPriority(h, lvl);
+ }
+-static void host_apply_prio(HANDLE h, int32_t prio) { host_apply_prio_ex(h, prio, 0); }
++static void host_apply_prio(HANDLE h, int32_t prio, const char* name) { host_apply_prio_ex(h, prio, 0, name); }
+ #else
+ static int  host_sched_cores(void) { return 0; }
+ #endif
+@@ -572,7 +592,7 @@ void ppu_thread_set_main_priority(int32_t prio)
+     if (host_sched_cores() > 0 && !g_ppu_threads[0].host_thread)
+         DuplicateHandle(GetCurrentProcess(), GetCurrentThread(), GetCurrentProcess(),
+                         &g_ppu_threads[0].host_thread, 0, FALSE, DUPLICATE_SAME_ACCESS);
+-    host_apply_prio(g_ppu_threads[0].host_thread, prio);
++    host_apply_prio(g_ppu_threads[0].host_thread, prio, g_ppu_threads[0].name);
+ #endif
+ }
+ 
+@@ -760,7 +780,7 @@ int64_t sys_ppu_thread_create(ppu_context* ctx)
+      * ponytail: two host levels only; map the full range if a title needs it. */
+     if (priority < 256)
+         SetThreadPriority(t->host_thread, THREAD_PRIORITY_ABOVE_NORMAL);
+-    host_apply_prio(t->host_thread, priority);
++    host_apply_prio(t->host_thread, priority, t->name);
+     if (_sched_this) ResumeThread(t->host_thread);
+ #else
+     /* Same reservation, for the same reason. This is the HOST stack the
+@@ -1473,7 +1493,8 @@ int64_t sys_ppu_thread_set_priority(ppu_context* ctx)
+ 
+     t->priority = priority;
+ #ifdef _WIN32
+-    host_apply_prio_ex(t->host_thread, priority, 1);
++    if (s_po_name[0] && !strcmp(t->name, s_po_name)) InterlockedIncrement(&s_po_calls);
++    host_apply_prio_ex(t->host_thread, priority, 1, t->name);
+ #endif
+     table_unlock();
+     return CELL_OK;
+@@ -1634,3 +1655,43 @@ uint32_t ppu_alloc_scratch_stack(uint32_t size)
+     table_unlock();
+     return base;
+ }
++
++#ifdef _WIN32
++/* Diagnostic API for the override above (a port's private priority screen). config names the thread
++ * and its host level (THREAD_PRIORITY_*); set arms (on=1) or disarms it and applies the result to that
++ * thread at once. Returns the number of live guest threads with that name; only with exactly one is
++ * anything armed or applied (otherwise it is disarmed). -1: the host priority mapping is not in use.
++ * Out: host tid, guest priority, the level asked for, GetThreadPriority after it, guest calls so far. */
++void ppu_prio_override_config(const char* name, int lvl)
++{
++    table_lock();
++    s_po_on = 0;
++    strncpy(s_po_name, name ? name : "", sizeof s_po_name - 1);
++    s_po_name[sizeof s_po_name - 1] = 0;
++    s_po_lvl = lvl;
++    table_unlock();
++}
++int ppu_prio_override_set(int on, unsigned long* host_tid, int* guest_prio, int* requested, int* effective,
++                          long* guest_calls)
++{
++    if (host_sched_cores() <= 0) return -1;
++    table_lock();
++    int matches = 0; ppu_thread_info* hit = NULL;
++    for (int i = 0; i < PPU_THREAD_MAX; i++) {
++        ppu_thread_info* t = &g_ppu_threads[i];
++        if ((t->state == PPU_THREAD_STATE_RUNNING || t->state == PPU_THREAD_STATE_DETACHED) &&
++            s_po_name[0] && !strcmp(t->name, s_po_name)) { matches++; hit = t; }
++    }
++    s_po_on = (on && matches == 1) ? 1 : 0;
++    if (matches == 1 && hit->host_thread) {
++        host_apply_prio_ex(hit->host_thread, hit->priority, 0, hit->name);
++        if (host_tid) *host_tid = hit->host_tid;
++        if (guest_prio) *guest_prio = hit->priority;
++        if (requested) *requested = s_po_on ? s_po_lvl : host_prio_level(hit->priority);
++        if (effective) *effective = GetThreadPriority(hit->host_thread);
++    }
++    if (guest_calls) *guest_calls = s_po_calls;
++    table_unlock();
++    return matches;
++}
++#endif

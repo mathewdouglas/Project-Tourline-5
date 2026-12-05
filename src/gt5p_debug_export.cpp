@@ -9,6 +9,7 @@
 #include "pt5_zip.h"
 
 extern "C" volatile int g_pad_device_family;   /* cellPad.c */
+extern "C" int rsx_d3d12_vrr_status(void);          /* rsx_d3d12_backend.c */
 #include <shellapi.h>
 #include <psapi.h>
 #include <io.h>
@@ -264,16 +265,21 @@ std::string report(HWND game) {
             (mem.ullTotalPageFile - mem.ullAvailPageFile) >> 20, mem.ullTotalPageFile >> 20);
     gt5p_heap_summary(f);
     const auto& s = gt5p_settings();
-    fprintf(f, "Loaded settings: resolution=%d ultrawide=%d msaa=%d vsync=%d shader_cache=%d async=%d "
+    fprintf(f, "Loaded settings: resolution=%d ultrawide=%d msaa=%d vsync=%d vrr=%d shader_cache=%d async=%d "
         "sdl=%d keyboard=%d vblank=%d lane_cores=%d warmup=%d warmup_before_start=%d audio_channels=%d\nSettings file: %s\n",
-        s.resolution, s.ultrawide, s.msaa, s.vsync, s.shader_cache, s.shader_precompile,
+        s.resolution, s.ultrawide, s.msaa, s.vsync, s.vrr, s.shader_cache, s.shader_precompile,
         s.sdl_controllers, s.keyboard, s.vblank_hz100, s.lane_cores, s.shader_warmup, s.shader_warmup_startup,
         s.audio_channels, gt5p_settings_path().c_str());
     fprintf(f, "Button prompts: setting %d, in effect %d (1 PlayStation, 2 Xbox, 3 Nintendo, 4 keyboard); "
         "port 0 device family %d\n", s.button_prompts, gt5p_glyphs_effective(), (int)g_pad_device_family);
+    {
+        static const char* const vrr[] = {"off", "unsupported", "refused at creation", "selected", "idle (generated frames shown)", "fell back to Vsync"};
+        const int v = rsx_d3d12_vrr_status();
+        fprintf(f, "Allow-tearing path (RSX_VRR): %s; not evidence that the monitor runs variable refresh\n", vrr[v >= 0 && v < 6 ? v : 0]);
+    }
     /* Explicit allowlist: never dump the process environment, keys or game files. */
     static const char* names[] = {"GT5P_GAME_VERSION", "GT5P_DISC_CHECK", "PS3_FS_OVERLAY",
-        "GT5P_RESOLUTION", "RSX_MSAA", "RSX_AA", "RSX_FG", "RSX_DLAA", "RSX_DLSS_SCALE", "RSX_DLSS_PRESET", "RSX_SSAA", "RSX_PRESENT_SYNC",
+        "GT5P_RESOLUTION", "RSX_MSAA", "RSX_AA", "RSX_FG", "RSX_DLAA", "RSX_DLSS_SCALE", "RSX_DLSS_PRESET", "RSX_SSAA", "RSX_PRESENT_SYNC", "RSX_VRR",
         "RSX_SHADER_COMPILER", "RSX_SHADER_CACHE", "RSX_SHADER_ASYNC", "RSX_SHADER_WARMUP", "RSX_SHADER_WARMUP_BACKGROUND", "RSX_SHADER_WARMUP_STARTUP", "RSX_SHADER_WARMUP_THREADS", "RSX_PSO_GPU_STAMP", "RSX_PSO_GPU_STAMP_PRELOAD", "GT5P_PRELOAD_INDICATOR", "RSX_SHADER_INDICATOR_LEGACY", "RSX_PSO_RECIPES", "RSX_PSO_ASYNC", "RSX_RACE_PREWARM", "RSX_RACE_PREWARM_WAIT_MS", "RSX_SHADER_INTERP", "RSX_SHADER_INTERP_VP",
         "RSX_FP_REG_SIZE", "RSX_VFETCH_LOOP", "RSX_FP_SAMPLE_SHARE", "RSX_FP_GAMMA_LAZY", "RSX_FP_MASK_ENCODE", "RSX_TEX_LRU", "RSX_PSO_FAST_LOOKUP", "RSX_TEX_PLACED", "RSX_TEX_RING_MB", "RSX_TEX_HEAP_MB", "RSX_TEX_HEAP_MAX", "RSX_TEX_HEAP_PRE", "PAD_PRESS_FORCE_FULL", "PS3_PPU_JOIN_WAIT_HOST",
         "PAD_CONTROLS_POLISH", "PAD_TRIGGER_DEADZONE", "PAD_TRIGGER_CURVE", "PAD_ADAPTIVE_TRIGGERS", "PAD_TRIGGER_RUMBLE", "PAD_SDL_RUMBLE", "PAD_CAPABILITY_INFO_FIX", "RSX_DXBC_BUNDLE", "RSX_DXBC_BUNDLE_IMPORT", "GT5P_PRIORITY_CLASS", "PS3_PPU_PRIO_LOW", "PS3_PPU_PRIO_LOW_MAX", "RSX_SHADER_WORKER_PRIO", "RSX_SHADER_WORKER_PRIO_RACE", "RSX_PSO_DEMAND_THREADS",
@@ -284,9 +290,9 @@ std::string report(HWND game) {
         "RSX_VRAM_FRAME", "RSX_GPU_UPLOAD", "SPURS_SINGLE_ASYNC", "GT5P_SPIN_YIELD", "GT5P_SPIN_SLEEP_US",
         "GT5P_VBLANK_THREAD", "RSX_VPVB_MB", "RSX_SHADER_PACK", "RSX_SHADER_PACK_MB", "RSX_PSO_RACE_EVICT",
         "RSX_DRAW_CAP", "GT5P_FRAME_LOG", "GCM_WALK_FAST", "GT5P_SAMPLE_DLL", "GCM_NOP_PARK", "GCM_NOPRUN_DBG", "GCM_WALK_STATS",
-        "GT5P_PACER_PAD", "PS3_USLEEP_SKIP_LR", "PS3_USLEEP_LONG", "GT5P_SAMPLE_WID", "VM_INLINE", "RSX_DRAWPROF", "RSX_HOT_METHODS", "RSX_IMM_MASK", "RSX_FPK_FAST",
+        "GT5P_PACER_PAD", "PS3_USLEEP_SKIP_LR", "PS3_USLEEP_LONG", "GT5P_SAMPLE_WID", "VM_INLINE", "RSX_DRAWPROF", "RSX_REPLAYPROF", "RSX_VCB_RANGE", "RSX_FRAME_COPY_EARLY", "RSX_REPLAY_SPLIT", "RSX_VTXCACHE_WRITE_WATCH", "SPU_WRCH_INLINE", "RSX_HOT_METHODS", "RSX_IMM_MASK", "RSX_FPK_FAST",
         "RSX_TEX_UPLOAD_KEEP", "RSX_PSO_RESIDENT_MAX", "RSX_PSO_RETAIN_DEMAND", "RSX_PSO_RECIPE_KEEP_DAYS", "RSX_SHADER_WARMUP_SCAN",
-        "GT5P_VBLANK_HZ", "GT5P_PRESENT_SLEEP", "GT5P_STALL_DUMP", "GT5P_PROFVIEW",
+        "GT5P_VBLANK_HZ", "GT5P_FLIP_INTERVAL", "GT5P_LOW_END", "GT5P_CPU_MASK", "GT5P_FEW_CPUS", "SPU_IB_DIRECT", "PS3_LWC_PROF", "GT5P_SPIN_PROF", "GT5P_CAR_BATCH", "GT5P_CAR_BATCH_STATS", "GT5P_GEOTRACE", "GT5P_PPROF", "GT5P_PPU_MEMMOVE", "PS3_CORES_PROCESS_MASK", "GT5P_PRESENT_SLEEP", "GT5P_STALL_DUMP", "GT5P_PROFVIEW",
         "GT5P_DEBUG_EXPORT", "SPURS_LANE_PIN", "SPURS_LANE_PRUNE", "SPURS_READY_GATE",
         "GT5P_HITCH_CAPTURE", "GT5P_MAINSTACK", "GT5P_SAMPLE", "RSX_PRESENT_THREAD", "RSX_WINDOW_THREAD",
         "SPURS_READY_COH", "SPURS_JL_SPU3", "SPURS_PM_ARG64", "PS3_PPU_CORES", "PS3_PPU_PRIO_SCHED",

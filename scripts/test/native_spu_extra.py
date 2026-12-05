@@ -78,6 +78,14 @@ static void gt5p_b016B5B00_spu_func_0000A2AC(spu_context* ctx);
 #include "a3c0_oc.inc"
 #include "c440_oc.inc"
 #include "rain_a220.inc"
+/* GT5P_GEOTRACE (src/gt5p_geotrace.cpp) is never armed here. */
+#include "ps3emu/geotrace.h"
+ps3_geotrace_fn volatile g_ps3_geotrace;
+SPU_THREAD_LOCAL unsigned g_spu_irq_takes;   /* spu_drain.c: interrupts taken (never here) */
+SPU_THREAD_LOCAL unsigned long long g_spu_hops;   /* spu_drain.c: trampoline transfers */
+SPU_THREAD_LOCAL unsigned long long g_frec_dma[4];   /* spu_drain.c: GT5P_FRAMEREC DMA totals */
+void gt5p_geotrace_batch(const void* ctx, int kind, uint32_t a, uint32_t b, uint32_t c, uint32_t d)
+{ (void)ctx; (void)kind; (void)a; (void)b; (void)c; (void)d; }
 #include "gt5p_native_cull.c"
 #include "gt5p_native_eiger.c"
 
@@ -350,7 +358,7 @@ int main(void) {
             'call "C:\\Program Files\\Microsoft Visual Studio\\2022\\Community\\VC\\Auxiliary\\Build\\vcvars64.bat" >nul\n'
             f'"C:\\Program Files\\LLVM\\bin\\clang-cl.exe" /nologo /O2 /MD /D_CRT_SECURE_NO_WARNINGS '
             f'/DSPU_LS_NO_PROBES /DSPU_CODEGEN_HELPERS {extra} '
-            f'/I"{runtime}/runtime/spu" /I"{root}/src" /I"{folder}" '
+            f'/I"{runtime}/runtime/spu" /I"{runtime}/include" /I"{root}/src" /I"{folder}" '
             f'/Fo"{folder}/" /Fe"{exe}" "{c_src}"\n',
             encoding="utf-8",
         )

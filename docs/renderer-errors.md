@@ -59,7 +59,9 @@ after that frame (default 600); unset, it never fires:
 - `close`: the frame command list's Close returns `DXGI_ERROR_INVALID_CALL`;
 - `present`: Present returns `DXGI_ERROR_DEVICE_HUNG` without presenting;
 - `remove`: `ID3D12Device5::RemoveDevice` before the frame's submit, a real
-  device removal that every later device call then sees.
+  device removal that every later device call then sees;
+- `tearing` (with `RSX_VRR=1`): one tearing Present is refused unpresented, so
+  the fallback to the Vsync setting runs (not fatal).
 
 `scripts/test/renderer_fatal.ps1 -Work <folder> -Mode silent|noreport|dialog|direct -Op <op>`
 drives it through the launcher or the engine alone, presses the dialog

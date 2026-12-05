@@ -173,6 +173,10 @@ int  rsx_d3d12_backend_pump_messages(void);
 void cellGcmTickVBlank(void);
 void cellGcmTickFlip(void);
 void cellGcm_rsx_process_fifo(void);
+#ifdef GT5P_WALKACCT_BUILD   /* private diagnostic builds only: src/gt5p_walkacct.cpp */
+void gt5p_wa_walk_begin(void);
+void gt5p_wa_walk_end(void);
+#endif
 void cellGcm_fifo_kick_wait(unsigned ms);
 int  cellGcm_take_flip_pending(void);
 
@@ -269,11 +273,17 @@ static int backend_pump(void)
  * called it. `scratch/maplook.py build/gt5p.map <log>` names the buckets; the
  * thread ids match the [hostthread] and [THREAD] lines. Lifted guest code is
  * in the executable, so a guest thread's buckets are func_XXXXXXXX names. */
+/* Per round: samples that failed, and where the raw instruction pointer was
+ * (the executable or a DLL) before any unwinding, for judging the sampler. */
+static unsigned s_sr_fail, s_sr_exe, s_sr_dll;
 static int sample_rip(HANDLE th, unsigned long long base, unsigned long long* rva)
 {
-    if (SuspendThread(th) == (DWORD)-1) return 0;
+    if (SuspendThread(th) == (DWORD)-1) { s_sr_fail++; return 0; }
     CONTEXT c; memset(&c, 0, sizeof c); c.ContextFlags = CONTEXT_FULL;
     BOOL ok = GetThreadContext(th, &c);
+    if (!ok) s_sr_fail++;
+    else if (c.Rip >= base && c.Rip < base + 0x10000000ull) s_sr_exe++;
+    else s_sr_dll++;
     unsigned long long tag = 0;
     /* GT5P_SAMPLE_DLL=1: keep a sample that lands in a DLL where it is
      * (module+offset) instead of unwinding to the executable: frames without
@@ -330,6 +340,38 @@ static DWORD s_samp_force_tid;
  * tid=w<wid>). Lanes of a pool take passes in turn, so no one thread holds a
  * workload's profile. */
 extern "C" volatile signed char g_spurs_tid_wid[4096];
+/* GT5P_SAMPLE_JITTER=1 (off by default): wait 0.6-1.4 ms between
+ * samples on a high-resolution timer instead of Sleep(1). Sleep(1) wakes on
+ * the 1 ms system tick (timeBeginPeriod(1)), the same tick that wakes the
+ * guest threads from their timed waits, so it caught them just woken and
+ * still in the wait stub: the game thread gFKsE sampled 96% in
+ * NtWaitForAlertByThreadId while its own cycle count (PS3_LWC_PROF) put it
+ * at 54% of a core (Monza, 2026-11-29). Measured: with either or both, the game
+ * thread and the walker still sampled mostly in their waits while their cycle
+ * counts put them at 45% and 60% of a core, so neither is the cause; kept
+ * opt-in. The sampler under-reads busy non-lane threads; see progress-gt5.md. */
+static void samp_wait(void)
+{
+    /* GT5P_SAMPLE_PRIO=1 (off by default): the sampler at time-critical priority,
+     * so it runs when a sample is due, not only when the busy threads have
+     * just left their CPUs (which put its samples in their waits). */
+    static thread_local int prio_set = 0;
+    if (!prio_set) {
+        prio_set = 1;
+        const char* e = getenv("GT5P_SAMPLE_PRIO");
+        if (e && e[0] == '1') SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL);
+    }
+    static int on = -1;
+    if (on < 0) { const char* e = getenv("GT5P_SAMPLE_JITTER"); on = e && e[0] == '1'; }
+    static thread_local HANDLE timer = nullptr;
+    if (on && !timer) timer = CreateWaitableTimerExW(nullptr, nullptr, 0x00000002 /* HIGH_RESOLUTION */, TIMER_ALL_ACCESS);
+    if (!on || !timer) { Sleep(1); return; }
+    static thread_local uint32_t x = 2463534242u ^ GetCurrentThreadId();
+    x ^= x << 13; x ^= x >> 17; x ^= x << 5;
+    LARGE_INTEGER due; due.QuadPart = -(LONGLONG)(6000 + x % 8000);   /* 100 ns units */
+    SetWaitableTimer(timer, &due, 0, nullptr, nullptr, FALSE);
+    WaitForSingleObject(timer, INFINITE);
+}
 static int s_samp_wid = -1;
 static struct { unsigned long long rva; unsigned n; } s_wid_b[4096];
 static unsigned s_wid_nb, s_wid_total, s_wid_seen[32];
@@ -343,7 +385,7 @@ static DWORD WINAPI sampler_thread(LPVOID p)
     int ns = 0, nprev = 0, round = 0;
     ULONGLONG t0 = GetTickCount64();
     for (;;) {
-        Sleep(1);
+        samp_wait();
         for (int i = 0; i < ns; i++) {
             unsigned long long rva;
             if (!sample_rip(s[i].h, base, &rva)) continue;
@@ -367,6 +409,8 @@ static DWORD WINAPI sampler_thread(LPVOID p)
             const double pct = 100.0 * (double)(thread_cpu_100ns(t->h) - t->cpu0) / 1e7 / secs;
             fprintf(stderr, "[ps-sample] round=%d tid=%lu cpu=%.0f%% %u samples, %u buckets, base 0x%llX\n",
                     round, (unsigned long)t->tid, pct, t->total, t->nb, base);
+            if (i == 0) { fprintf(stderr, "[ps-sample] round=%d raw: %u failed, %u in the executable, %u in DLLs\n",
+                                  round, s_sr_fail, s_sr_exe, s_sr_dll); s_sr_fail = s_sr_exe = s_sr_dll = 0; }
             static int s_ptop = -1;   /* GT5P_SAMPLE_TOP=<n>: buckets printed per thread (60) */
             if (s_ptop < 0) { const char* e = getenv("GT5P_SAMPLE_TOP"); s_ptop = e && atoi(e) > 0 ? atoi(e) : 60; }
             for (int r = 0; r < s_ptop; r++) {
@@ -394,7 +438,9 @@ static DWORD WINAPI sampler_thread(LPVOID p)
             fprintf(stderr, "[ps-sample] samples by running workload:");
             for (int k = 0; k < 32; k++) if (s_wid_seen[k]) fprintf(stderr, " %s%d=%u", k ? "w" : "none", k ? k - 1 : 0, s_wid_seen[k]);
             fprintf(stderr, "\n"); memset(s_wid_seen, 0, sizeof s_wid_seen);
-            for (int r = 0; r < 300; r++) {
+            static int s_wtop = -1;   /* GT5P_SAMPLE_WID_TOP=<n>: buckets printed for WID table (300) */
+            if (s_wtop < 0) { const char* e = getenv("GT5P_SAMPLE_WID_TOP"); s_wtop = e && atoi(e) > 0 ? atoi(e) : 300; }
+            for (int r = 0; r < s_wtop; r++) {
                 unsigned best = 0;
                 for (unsigned q = 1; q < s_wid_nb; q++) if (s_wid_b[q].n > s_wid_b[best].n) best = q;
                 if (!s_wid_nb || !s_wid_b[best].n) break;
@@ -452,18 +498,22 @@ static DWORD WINAPI sampler_thread(LPVOID p)
 /* Lane threads announce themselves (cellSpurs.c's g_spurs_lane_start_hook):
  * the sampler takes each handle from this ring on its next pass. */
 extern "C" void (*g_spurs_lane_start_hook)(void);
+extern "C" volatile DWORD_PTR g_spurs_lane_allowed_mask;
 static HANDLE s_lane_ring[1024];
 static volatile LONG s_lane_ring_n = 0;
-/* PS3_HOST_AVOID_PPU=1: the present thread and the job manager's lanes are
- * kept off the logical CPUs the guest PPU threads are pinned to
- * (sys_ppu_thread.c, PS3_PPU_PRIO_SCHED / PS3_PPU_CORES), so they do not take
- * time from them. An experiment (Phase 44). */
+/* PS3_HOST_AVOID_PPU=1 (unset, empty or 0: off): the present thread and the
+ * job manager's lanes are kept off the logical CPUs the guest PPU threads are
+ * pinned to (sys_ppu_thread.c, PS3_PPU_PRIO_SCHED / PS3_PPU_CORES), so they do
+ * not take time from them. An experiment (Phase 44). The lanes' own pinning
+ * code changes their masks at every wake, so the start hook is not enough:
+ * cellSpurs.c composes each of those with g_spurs_lane_allowed_mask. */
 extern "C" DWORD_PTR ppu_sched_mask(void);
 static DWORD_PTR host_avoid_mask(void)
 {
     static int on = -1; static DWORD_PTR m = 0;
     if (on < 0) {
-        on = getenv("PS3_HOST_AVOID_PPU") ? 1 : 0;
+        const char* e = getenv("PS3_HOST_AVOID_PPU");
+        on = (e && *e && strcmp(e, "0")) ? 1 : 0;
         if (on) {
             DWORD_PTR pm = 0, sm = 0;
             GetProcessAffinityMask(GetCurrentProcess(), &pm, &sm);
@@ -483,6 +533,15 @@ static void lane_start_hook(void)
     DWORD_PTR m = host_avoid_mask();
     if (m) SetThreadAffinityMask(GetCurrentThread(), m);
     if (s_sampler_lanes) sampler_lane_hook();
+}
+/* Before the present thread and the guest start: the main guest thread is
+ * already registered, so its CPUs are known, and no lane exists yet. */
+static void host_avoid_publish(void)
+{
+    const DWORD_PTR m = host_avoid_mask();
+    if (!m) return;
+    g_spurs_lane_allowed_mask = m;
+    g_spurs_lane_start_hook = lane_start_hook;
 }
 static void sampler_lane_hook(void)
 {
@@ -506,7 +565,7 @@ static DWORD WINAPI sampler_all_thread(LPVOID)
     unsigned nbt[2] = { 0, 0 }, tot[2] = { 0, 0 }; int round = 0;
     ULONGLONG t0 = GetTickCount64(), tl = 0;
     for (;;) {
-        Sleep(1);
+        samp_wait();
         const ULONGLONG now = GetTickCount64();
         if (now - tl >= 250) {
             tl = now;
@@ -834,6 +893,45 @@ static int vblank_thread_on(void)
  * window (gt5p_settings_ui.cpp); the speed badge shows it above 1. */
 extern "C" volatile LONG g_gt5p_game_speed = 1;
 
+/* GT5P_FLIP_INTERVAL=<n> (1 by default; performance.frame_cap = 30 sets 2):
+ * a requested flip completes only on every n-th vblank, as a console flip
+ * with a vsync interval of n would. The vblank clock and its handlers still
+ * run at every vblank, so the game's own timing is unchanged; it sees its
+ * flips complete at 30 a second and holds an even 30 instead of swinging
+ * between 40 and 55 on a PC that cannot hold 60. Measured at Monza
+ * (2026-11-29, with flip_gate below): 151 frames per 5 s, and the HUD race
+ * timer advanced 30.300 s over 30.30 s of wall time between window shots. */
+static unsigned flip_interval(void)
+{
+    static int n = -1;
+    if (n < 0) { const char* e = getenv("GT5P_FLIP_INTERVAL"); n = e ? atoi(e) : 1; if (n < 1) n = 1; if (n > 4) n = 4; }
+    return (unsigned)n;
+}
+
+/* GT5 does not pace itself by flip completion (measured 2026-11-29: with only
+ * the flip status held to every second vblank, Monza still presented 301
+ * frames per 5 s). On hardware a flip with a vsync interval also holds the
+ * RSX's command processing until its vblank, and that is what throttles a
+ * title. So with an interval above 1 a flip the walker reached is held, and
+ * the FIFO is not walked past it, until n vblanks have passed since the last
+ * present. s_vbl_total counts every vblank (the vblank thread or the loop). */
+static volatile LONG s_vbl_total = 0;
+static int s_flip_held = 0;
+static LONG s_flip_last_vbl = 0;
+/* 1: a held or newly reached flip may be presented now (it is taken). 0: no
+ * flip is waiting, or it waits for its vblank (then the FIFO must not be
+ * walked). *hold tells the two apart. */
+static int flip_gate(int* hold)
+{
+    *hold = 0;
+    if (!s_flip_held && !cellGcm_take_flip_pending()) return 0;
+    const unsigned n = flip_interval();
+    if (n > 1 && (LONG)(s_vbl_total - s_flip_last_vbl) < (LONG)n) { s_flip_held = 1; *hold = 1; return 0; }
+    s_flip_held = 0;
+    s_flip_last_vbl = s_vbl_total;
+    return 1;
+}
+
 static DWORD WINAPI vblank_thread(LPVOID p)
 {
     fprintf(stderr, "[hostthread] vblank hosttid=%lu\n", (unsigned long)GetCurrentThreadId());
@@ -845,6 +943,8 @@ static DWORD WINAPI vblank_thread(LPVOID p)
     HANDLE timer = CreateWaitableTimerExW(nullptr, nullptr, 0x00000002 /* HIGH_RESOLUTION */, TIMER_ALL_ACCESS);
     LARGE_INTEGER c; QueryPerformanceCounter(&c);
     LONGLONG next = c.QuadPart + period;
+    const unsigned flip_every = flip_interval();
+    unsigned long long vbl_n = 0;
     for (;;) {
         /* Sleep to within 0.4 ms, then spin the remainder: the
          * high-resolution timer alone can wake a few hundred us late. The
@@ -862,8 +962,9 @@ static DWORD WINAPI vblank_thread(LPVOID p)
             else YieldProcessor();
         }
         cellGcmTickVBlank();
-        cellGcmTickFlip();
+        if (++vbl_n % flip_every == 0) cellGcmTickFlip();
         InterlockedIncrement(&s_vbl_ticks);
+        InterlockedIncrement(&s_vbl_total);
         ps3_tl('V', 0, 0);
         const LONG speed = g_gt5p_game_speed;
         next += speed > 1 && speed <= 3 ? period / speed : period;
@@ -877,10 +978,7 @@ static DWORD WINAPI present_thread(LPVOID)
     fprintf(stderr, "[hostthread] present hosttid=%lu\n", (unsigned long)GetCurrentThreadId());
     ps3_name_thread(L"present");
     gt5p_start_sampler();
-    if (host_avoid_mask()) {
-        SetThreadAffinityMask(GetCurrentThread(), host_avoid_mask());
-        g_spurs_lane_start_hook = lane_start_hook;
-    }
+    if (host_avoid_mask()) SetThreadAffinityMask(GetCurrentThread(), host_avoid_mask());
     const char* title = getenv("PS3_TITLE");
     if (!title || !*title) title = GT5P_DEFAULT_WINDOW_TITLE;
 
@@ -924,7 +1022,13 @@ static DWORD WINAPI present_thread(LPVOID)
         LARGE_INTEGER a, b; ULONG64 ca = 0, cb = 0;
         const bool cyc = walk_cpu || g_tl_on;
         QueryPerformanceCounter(&a); if (cyc) QueryThreadCycleTime(GetCurrentThread(), &ca);
+#ifdef GT5P_WALKACCT_BUILD   /* private diagnostic builds only (scripts/diag/walkacct_build.py) */
+        gt5p_wa_walk_begin();
         cellGcm_rsx_process_fifo();
+        gt5p_wa_walk_end();
+#else
+        cellGcm_rsx_process_fifo();
+#endif
         if (cyc) QueryThreadCycleTime(GetCurrentThread(), &cb); QueryPerformanceCounter(&b);
         const double d = (double)(b.QuadPart - a.QuadPart) / qf.QuadPart;
         const double cpu = cyc_per_s > 0 ? (double)(cb - ca) / cyc_per_s : 0;
@@ -1011,12 +1115,14 @@ static DWORD WINAPI present_thread(LPVOID)
         }
         while (!vbl_thread && now_q - next_tick >= 0 && fired < 240) {
             PROF_T(p_vbl, cellGcmTickVBlank());
-            PROF_T(p_flip, cellGcmTickFlip());
-            if (rsx_ok && cellGcm_take_flip_pending()) {
+            { static unsigned long long n_; if (++n_ % flip_interval() == 0) PROF_T(p_flip, cellGcmTickFlip()); }
+            InterlockedIncrement(&s_vbl_total);
+            int held = 0;
+            if (rsx_ok && flip_gate(&held)) {
                 PROF_T(p_pres, backend_present()); p_pres_n++; p_pres_total++; log_frame();
                 gt5p_pv_frame(c_p_fifo, c_p_pres, c_p_pump, c_p_vbl, c_p_flip, c_p_wait);
             }
-            if (drain)
+            if (drain && !held)
                 walk_fifo();
             next_tick += g_gt5p_game_speed > 1 && g_gt5p_game_speed <= 3 ? vbl_period / g_gt5p_game_speed : vbl_period;
             fired++; p_ticks++;
@@ -1034,11 +1140,12 @@ static DWORD WINAPI present_thread(LPVOID)
          * an RSX label the drain writes, and waiting a full 16 ms per fence
          * paces the guest to single-digit fps. */
         if (drain) {
-            if (cellGcm_take_flip_pending() && rsx_ok) {
+            int held = 0;
+            if (flip_gate(&held) && rsx_ok) {
                 PROF_T(p_pres, backend_present()); p_pres_n++; p_pres_total++; log_frame();
                 gt5p_pv_frame(c_p_fifo, c_p_pres, c_p_pump, c_p_vbl, c_p_flip, c_p_wait);
             }
-            walk_fifo();
+            if (!held) walk_fifo();
         }
         if (rsx_ok) {
             int closed = 0;
@@ -1066,6 +1173,7 @@ extern "C" void gt5p_start_present_thread(void)
         printf("[GT5P] GT5P_NO_PRESENT: headless, no present thread\n");
         return;
     }
+    host_avoid_publish();
     const char* warm = getenv("RSX_SHADER_WARMUP");
     if (warm && !strcmp(warm, "1")) {
         s_startup_ready = CreateEventW(nullptr, TRUE, FALSE, nullptr);

@@ -39,11 +39,11 @@ bool         g_enabled = false;
  * override it, and the settings page says so. */
 const char* const kEnvNames[] = {
     "RSX_SHADER_COMPILER",
-    "GT5P_RESOLUTION", "RSX_MSAA", "RSX_AA", "RSX_FG", "RSX_PRESENT_SYNC", "RSX_SHADER_CACHE", "GT5P_SHADER_INDICATOR", "GT5P_PRELOAD_INDICATOR",
+    "GT5P_RESOLUTION", "RSX_MSAA", "RSX_AA", "RSX_FG", "RSX_PRESENT_SYNC", "RSX_VRR", "RSX_SHADER_CACHE", "GT5P_SHADER_INDICATOR", "GT5P_PRELOAD_INDICATOR",
     "PAD_MODERN_CONTROLS", "PAD_TRIGGER_DEADZONE", "PAD_TRIGGER_CURVE", "PAD_ADAPTIVE_TRIGGERS", "PAD_TRIGGER_RUMBLE", "PAD_SDL_RUMBLE",
     "PAD_RS_DPAD", "GT5P_SPEED_PAD", "GT5P_SPEED_KEY",
     "PAD_NO_SDL", "PAD_NO_KEYBOARD", "PS3_VERBOSE",
-    "GT5P_VBLANK_HZ", "SPURS_LANE_PIN", "SPURS_JL_SPU3", "RSX_SHADER_ASYNC", "RSX_SHADER_WARMUP", "RSX_SHADER_WARMUP_STARTUP", "RSX_PSO_ASYNC", "RSX_RACE_PREWARM", "PAD_SKIP_MOVIE", "RSX_SHADER_INTERP",
+    "GT5P_VBLANK_HZ", "SPURS_LANE_PIN", "SPURS_JL_SPU3", "GT5P_FLIP_INTERVAL", "GT5P_LOW_END", "RSX_SHADER_ASYNC", "RSX_SHADER_WARMUP", "RSX_SHADER_WARMUP_STARTUP", "RSX_PSO_ASYNC", "RSX_RACE_PREWARM", "PAD_SKIP_MOVIE", "RSX_SHADER_INTERP",
     "AUDIO_OUTPUT_CHANNELS", "PS3_USER_NAME",
     "GT5_PATCH_LOOSER_CHASE_CAMERA", "GT5_CHASE_CAM_DAMPER", "GT5_CHASE_CAM_MAX_ANGLE", "GT5_PATCH_UNLOCK_FPS",
     "PS3_WHEEL", "PS3_WHEEL_RANGE", "PS3_WHEEL_FFB", "PS3_WHEEL_FFB_INVERT", "PS3_WHEEL_FFB_SPRING",
@@ -166,6 +166,15 @@ void read_vblank(toml::node_view<const toml::node> v, int& out)
     warn("performance.vblank_hz must be 59.94 or 62.5; keeping " + std::to_string(out / 100.0));
 }
 
+void read_frame_cap(toml::node_view<const toml::node> v, int& out)
+{
+    if (!v) return;
+    if (auto n = v.value<int64_t>()) {
+        if (*n == 60 || *n == 30) { out = (int)*n; return; }
+    }
+    warn("performance.frame_cap must be 60 or 30; keeping " + std::to_string(out));
+}
+
 void read_audio_output(toml::node_view<const toml::node> v, int& out)
 {
     if (!v) return;
@@ -228,7 +237,7 @@ bool known_key(std::string_view section, std::string_view key)
     static const struct { const char* section; const char* key; } kKnown[] = {
         {"video", "resolution"},     {"video", "msaa"},           {"video", "dlss"}, {"video", "frame_gen"}, {"video", "aspect"},
         {"video", "window"}, {"video", "shader_compiler"},
-        {"video", "vsync"},          {"video", "shader_cache"},
+        {"video", "vsync"}, {"video", "vrr"}, {"video", "shader_cache"},
         {"video", "shader_indicator"}, {"video", "preload_indicator"}, {"video", "shader_precompile"}, {"video", "shader_warmup"}, {"video", "shader_warmup_before_start"}, {"video", "pipeline_async"}, {"video", "race_preload"}, {"video", "shader_interp"},
         {"input", "sdl_controllers"}, {"input", "keyboard"}, {"input", "button_prompts"},
         {"input", "modern_controls"},
@@ -250,6 +259,7 @@ bool known_key(std::string_view section, std::string_view key)
         {"audio", "output"},
         {"performance", "vblank_hz"}, {"performance", "lane_pinning"},
         {"performance", "fifth_spu_lane"},
+        {"performance", "frame_cap"}, {"performance", "low_end"},
         {"performance", "lane_cores"},   /* the old key (off by default then): read no more */
         {"debug", "verbose_log"},
         {"debug", "export_enabled"},
@@ -408,6 +418,7 @@ void parse_into(const toml::table& tbl, Gt5pSettings& s)
         else warn("video.window must be \"windowed\" or \"borderless\"; keeping the default");
     }
     read_bool(tbl["video"]["vsync"], "video.vsync", s.vsync);
+    read_bool(tbl["video"]["vrr"], "video.vrr", s.vrr);
     read_bool(tbl["video"]["shader_cache"], "video.shader_cache", s.shader_cache);
     read_bool(tbl["video"]["shader_indicator"], "video.shader_indicator", s.shader_indicator);
     read_bool(tbl["video"]["preload_indicator"], "video.preload_indicator", s.preload_indicator);
@@ -505,6 +516,8 @@ void parse_into(const toml::table& tbl, Gt5pSettings& s)
     read_vblank(tbl["performance"]["vblank_hz"], s.vblank_hz100);
     read_lane_cores(tbl["performance"]["lane_pinning"], s.lane_cores);
     read_bool(tbl["performance"]["fifth_spu_lane"], "performance.fifth_spu_lane", s.fifth_spu_lane);
+    read_frame_cap(tbl["performance"]["frame_cap"], s.frame_cap);
+    read_bool(tbl["performance"]["low_end"], "performance.low_end", s.low_end);
     read_tristate(tbl["debug"]["verbose_log"], "debug.verbose_log", s.verbose_log);
     read_bool(tbl["debug"]["export_enabled"], "debug.export_enabled", s.debug_export);
 }
@@ -520,6 +533,7 @@ void apply_env(const Gt5pSettings& s)
     if (s.ultrawide) set_default_env("GT5P_ULTRAWIDE", "1");
     if (s.borderless) set_default_env("RSX_WINDOW_MODE", "borderless");
     set_default_env("RSX_PRESENT_SYNC", s.vsync ? "1" : "0");
+    if (s.vrr) set_default_env("RSX_VRR", "1");
     /* "0" turns the cache off; when on, leave RSX_SHADER_CACHE unset so the
      * backend keeps its own default folder. */
     set_default_env("RSX_SHADER_COMPILER", s.shader_dxc ? "dxc" : "fxc");
@@ -582,6 +596,8 @@ void apply_env(const Gt5pSettings& s)
     set_default_env("SPURS_LANE_PIN", s.lane_cores == 2 ? "2" : s.lane_cores == 1 ? "1" : "0");
     /* SPU 3 only gets jobs if its lane is sent every time. */
     if (s.fifth_spu_lane) { set_default_env("SPURS_JL_SPU3", "1"); set_default_env("SPURS_LANE_PRUNE", "0"); }
+    if (s.frame_cap == 30) set_default_env("GT5P_FLIP_INTERVAL", "2");
+    if (s.low_end) set_default_env("GT5P_LOW_END", "1");   /* src/main.cpp sets its knobs */
 }
 
 /* After apply_env: make the struct say what is actually in effect, so code
@@ -604,6 +620,7 @@ void reflect_env(Gt5pSettings& s)
         if (c >= 0) s.frame_gen = c;
     }
     if (const char* e = getenv("RSX_PRESENT_SYNC")) s.vsync = atoi(e) != 0;   /* as the backend reads it */
+    { const char* e = getenv("RSX_VRR"); s.vrr = e && e[0] == '1' && !e[1]; }   /* only "1", as the backend */
     { const char* e = getenv("GT5P_ULTRAWIDE"); s.ultrawide = e && e[0] && e[0] != '0'; }
     { const char* e = getenv("RSX_WINDOW_MODE"); s.borderless = e && (e[0] == 'b' || e[0] == 'B'); }
     if (const char* e = getenv("RSX_SHADER_COMPILER")) s.shader_dxc = !strcmp(e, "dxc");
@@ -683,6 +700,8 @@ void reflect_env(Gt5pSettings& s)
     if (const char* e = getenv("GT5P_VBLANK_HZ")) s.vblank_hz100 = atof(e) > 62.0 ? 6250 : 5994;
     if (const char* e = getenv("SPURS_LANE_PIN")) s.lane_cores = atoi(e) >= 2 ? 2 : atoi(e) == 1 ? 1 : 0;
     s.fifth_spu_lane = getenv("SPURS_JL_SPU3") != nullptr;
+    if (const char* e = getenv("GT5P_FLIP_INTERVAL")) s.frame_cap = atoi(e) >= 2 ? 30 : 60;
+    if (const char* e = getenv("GT5P_LOW_END")) s.low_end = e[0] == '1';
 }
 
 }  // namespace
@@ -753,9 +772,14 @@ bool gt5p_settings_save(const Gt5pSettings& s, const std::string& path)
          "# 2x needs a display of about 120 Hz (3x 175, 4x 240); below that it pauses.\n"
          "# \"off\", \"2x\", \"3x\" or \"4x\". [RSX_FG]\n"
          "frame_gen = \"" << kFgNames[s.frame_gen >= 0 && s.frame_gen < 4 ? s.frame_gen : 0] << "\"\n"
-         "# Wait for the monitor's refresh when showing a frame. false can tear,\n"
-         "# but never holds the game back. [RSX_PRESENT_SYNC]\n"
+         "# Synchronize presentation with the monitor's refresh. false requests\n"
+         "# unsynchronized presentation; other frame limits still apply. [RSX_PRESENT_SYNC]\n"
          "vsync = " << (s.vsync ? "true" : "false") << "\n"
+         "# Let a variable refresh monitor (G-SYNC Compatible, FreeSync) show each frame\n"
+         "# when it is ready. Needs that monitor and its driver setting; without one it\n"
+         "# can tear. While active it replaces Vsync; generated frames use Vsync. Does not\n"
+         "# change the game's speed setting. Restart to apply. [RSX_VRR]\n"
+         "vrr = " << (s.vrr ? "true" : "false") << "\n"
          "# Keep compiled shaders in the shadercache folder so they aren't rebuilt\n"
          "# every run (the first visit to a screen can stutter while they are).\n"
          "# [RSX_SHADER_CACHE, \"0\" = off]\n"
@@ -912,6 +936,14 @@ bool gt5p_settings_save(const Gt5pSettings& s, const std::string& path)
          "# console has. Freezes the dealer pages: SPU 3's own bookkeeping row is the\n"
          "# render lists' progress row (Phase 64). For testing only. [SPURS_JL_SPU3]\n"
          "fifth_spu_lane = " << (s.fifth_spu_lane ? "true" : "false") << "\n"
+         "# Frame rate cap: 60 (the default), or 30 for an even 30 fps on a PC that\n"
+         "# cannot hold 60 (each frame is held to every second vblank, as a console\n"
+         "# would; races keep real time). Restart to apply. [GT5P_FLIP_INTERVAL]\n"
+         "frame_cap = " << s.frame_cap << "\n"
+         "# Low-end PC: lower the port's own extras that no other setting covers\n"
+         "# (fewer shader helper threads; the console's plain shadow filter).\n"
+         "# Restart to apply. [GT5P_LOW_END]\n"
+         "low_end = " << (s.low_end ? "true" : "false") << "\n"
          "\n"
          "[debug]\n"
          "# Full runtime log: \"auto\" (off for all launch methods), true or false.\n"

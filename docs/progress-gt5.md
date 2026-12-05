@@ -1,8 +1,2814 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-03, live completion-wake check (m136-m138):** after two excluded OFF-only measurement-setup failures,
+the final live Monza OFF baseline validated. ON completed without game errors but never bound/signalled;
+the set stopped before later arms. No valid live optimization comparison or live gain. The hook only runs
+in the timer tier, so a different live caller versus faster waits is unproven. No guard widening/default
+change. See `docs/cwake-prototype.md`, live check, for all deviations, raw readings and scope limits.
+
+**2026-12-03, m135 root replay screen:** the user asked root to run while the implementation provider was
+unavailable. Unchanged private completion-wake exe `72A5A465...`, source `124ce45` harness, OFF/ON/ON/OFF,
+all four valid. Meets the predeclared promising-screen rules for clock/wall and CPU per replay second;
+FPS/pacing mixed, no release or general-game claim, no default change. See `docs/cwake-prototype.md`, m135,
+for all arms, adverse outcomes, counter coverage and limitations. No further campaign run.
+
+Coordinator M2 review: the native Variant-A compiler computes scene outputs,
+but the strict effect checker initially omitted atomic tags. Comparing those
+tags now rejects job 5's first allocator operation (reference 7, native 0).
+The historical M2 output/order matches remain useful; full effect parity,
+live input ownership, runtime tags and manager/IRQ handoff remain open.
+See the reviewed Milestone 2 section in `docs/v035-scene-producer-contract.md`.
+Milestone 3 (below) resolves the tag comparison; live ownership and mid-pass interrupts stay open.
+
 This log records measurements for the retail US disc build of Gran Turismo 5,
 separately from both GT5 Prologue targets. The working branch is `gt5`.
 Machine-specific dump and RPCS3 paths are in the ignored `AGENTS.local.md`.
+
+## Largest W6 jobs and repeated reads (01.04, 2026-12-04)
+
+The m105 Monza trace has 16 complete cycles grouped by pass-context EA.
+Two serial jobs average 4.455 and 2.507 ms of body wall per cycle, together
+34.6% of the 20.114 ms in body `b0173BF00`. The first publishes 10 W5 jobs
+per complete cycle, and the second publishes none. The job wall times
+include internal waits. The trace does not measure exclusive CPU or how
+much of each span delays the frame.
+
+The separate m108 fixtures match the context addresses and pass order.
+In `trk_02/17` and `trk_03/18`, both jobs run the same model's node pass 1
+(flags `0x0411`) into the 1280x720 race scene surface
+(`0x01980000`, depth `0x02880000`, format `0x5148`). This indicates main
+scene work. The trace and fixtures come from different executions.
+The first captured job has two W5 descriptors and the first traced job has
+ten. The fixture supports structural attribution, with exact live content
+and ownership still open.
+
+A read-only probe in a temporary copy of the harness from
+`scripts/test/w6_replay.py` compared the local-store bytes immediately before
+each captured plain GET
+was applied. The probe left each GET and ordered output in place and all
+four replays matched the transcript and checked manager handoff.
+
+| Fixtures | Equal source payload at repeated EA and size | Destination already equal | Destination needed a copy |
+| --- | ---: | ---: | ---: |
+| `trk_02/17`, each | 3,140 | 563 | 2,577 |
+| `trk_03/18`, each | 2,056 | 393 | 1,663 |
+
+The repeat address and destination offset were both equal to those of the
+first GET in each row. In the lighter pair, shader-pass staging at LS
+`0x2B260` accounts for 184 equal-source repeats, with 100 already in local
+store. The other repeats span many records. The larger pair separately
+shows 21 changing repeat sources in each fixture, including the W5 queue
+header and model records. A cache for already-resident bytes has a much
+smaller candidate set than source repetition suggests. A cache that
+supplies the other copies still has to populate local store, preserve
+transfer effects and establish a source generation and lifetime. The
+replay supplies captured bytes and omits live interrupts and concurrency.
+
+Use the direct-to-RSX job as the first candidate for pricing a full
+material or command-production operation. Any next live trace should
+identify the job by context and body token and time whole operations
+before attempting per-GET timing. Preserve command order and writes.
+The stored traces establish neither a safe shortcut nor live savings.
+
+## GT6 recomp release review and auxiliary draw evidence (2026-12-04)
+
+The two newest GT6 releases fix launcher startup and update rollback and add
+Steam Controller support. The previous graphics release adds a native
+quadratic-curve loop (`eb5784355e56`), twelve native DSP loops and several
+resolution and graphics fixes. Its curve loop avoids expensive extended-range
+fix-ups on unused SPU lanes, then runs the final lifted iteration to restore the
+full register state. GT5's graphics helpers use a different floating-point
+path. Applying the technique requires a costly complete GT5 loop and an exact
+way to preserve its outputs and live registers.
+[GT6 releases](https://github.com/PrimeTimerer/Project-Grand-Tourer-Advanced/releases)
+[GT6 curve implementation](https://github.com/PrimeTimerer/Project-Grand-Tourer-Advanced/blob/a89a19f3c95b9b1be21d20954b1fc6a7b7ee68c0/gt6_native_eb57_4958.c)
+
+The November 28 crowded-start release measures a D3D12 command-recording
+worker and direct branches for the SPU interrupt-toggle idiom. GT5 already
+has a D3D12 replay worker, early upload and mid-frame submission. GT6 queues
+driver calls as it builds a frame, so it adds a different point of overlap.
+In the saved m146 c1 race log's consecutive heavy windows, GT5's replay takes
+13.18-14.73 ms per frame while the walker waits 0.11-0.23 ms for that worker.
+Those windows are aggregate wall times. They indicate little exposed walker
+wait at handoff and leave other overlap and frame-time effects unmeasured.
+[GT6 crowded-start release](https://github.com/PrimeTimerer/Project-Grand-Tourer-Advanced/releases/tag/v20261128-2136)
+
+Applying GT6's published three-instruction branch recognizer to GT5 01.04
+finds 111 static matches in W6 and zero in W4. W6's three hottest matching
+sites in the printed m142 replay pairs are inside the current native DMA
+and gather ranges. Two m142 report labels refer to the preceding add. The
+raw branches are at `0x23348`, `0x11084` and `0x110B4`. Those three account
+for 3,258 of 6,473 and 41,182 of 89,080 computed branches in the two replay
+sets with natives forced off. This is replay coverage of the existing native
+ranges. Live branch counts outside them remain unmeasured.
+
+The saved `cap_rd_road1` RSX manifest contains 1,159 draw records and 21 clears.
+The three shadow-atlas scissor regions account for 84, 39 and 11 records, and
+the six reflection-cube faces account for 244. This is one older frame
+without crowded-start timing or car ownership. In the separate m50 PPU race
+profile, the shadow pass uses about 1.02 ms of inclusive CPU per cycle,
+including all its visitors. The dynamic environment pass uses about 0.55 ms.
+Both figures omit downstream SPU and draw costs. The combined evidence
+supports measuring shadow and reflection contributions by pass on the live
+opening before selecting any quality change.
+
+## m146: where the opening's 16-byte writes land and who reads them (live Monza opening, 2026-12-04)
+
+**Offline first (no run):**
+- **Runtime source:**
+  - `gcm_2d_method` stores each NV308A colour word with `vm_write32` at surface base + y x pitch + 4x.
+  - `vp_record_cb` (draw record, on the walker thread) re-reads the bound fragment program's inline constants from
+    guest ucode at every draw (`rsx_fp_collect_constants_to`).
+  - The shader identity hashes code without constants.
+- **Saved boot lines** (not race): local-memory writes whose half-swapped values decode to 5, 5, 5, 1.
+- **Root, read only:** `src/gt5p_native_w6.cpp` reconstructs W6 side lists with this exact nine-word pattern as
+  fragment-uniform patches. Saved W6 fixtures contain it in PUT payloads; these are pattern matches, not executed
+  live FIFO.
+- **What offline data could not give:** live coverage, address reuse or repetition, so a live set was run.
+
+**Observer:** `GT5P_FKOBS=1`, private and default off, never in CMake. Code: `src/gt5p_fkobs{_core.h,.cpp}`, hooks
+from `scripts/diag/fkobs_rt_patch.py` (`GT5P_FKOBS_RT`), build `walkacct_build.py --fkobs`.
+- **Two private copies:**
+  - `cellGcmSys.c`, just before the NV308A store. The hook reads only the guest word at the address that the next
+    statement stores to.
+  - `rsx_d3d12_backend.c`, after the collector's read. It parses the same bytes the collector parses.
+- **Counters only:** no clock reads, and no addresses or values printed.
+- **Build gates:** per-file gates A/B identical and no new profile warning. The backend copy keeps `__LINE__` via
+  `#line`; the first build failed gate B on a `__LINE__` shift and was not used.
+- **Tests, all PASS:**
+  - `scripts/test/fkobs.py`: core counters exact. The production walker, in the default, burst-off and fast-path-off
+    configurations, gives identical effects off/on, and its counters equal an independent simulation.
+  - `scripts/test/fkobs_read.py` 11/11.
+- **Reader fix after the run, stated openly:** the dump thread reads counters one after another while the walker
+  runs. In 4 of 180 dumps that tore a per-call identity by up to 33 words, so the identities are now checked within a
+  256-word slack. This is a retrospective analysis tolerance, not the predeclared exact-identity check. Root's
+  read-only re-analysis with `--slack-words 0` rejects the last segment (`slot+noslot` gap: 12 words over 540 frames).
+  The relaxed results are descriptive; they do not establish that the original reader gate passed unchanged.
+
+**Set:** as m145. One excluded warm-up on a copy of m144's seed, then c1 (unset) and o1 (`GT5P_FKOBS=1`), each on a
+fresh seed copy (77,757 files, digest `E127E45B...`).
+- **Gates:** POST host 7.6-8.4%, free commit at least 21.4 GiB, clock/wall at least 0.993.
+- **Validity:** `cwake_live` valid for c1 and o1; the reader passes under the retrospective 256-word tolerance above.
+  Both hooks ran on one thread; no table overflow, no parse failure, no misaligned program or transfer.
+
+**Result (o1, per frame; guest 2-12 / 12-22 / 22-32 s):**
+
+| | 2-12 s | 12-22 s | 22-32 s |
+|---|---:|---:|---:|
+| NV308A transfers (4 colour words each) | 4,992 | 2,305 | 1,824 |
+| words to a span some draw reads as an FP constant slot | 96.4% | 93.1% | 91.3% |
+| transfers whose surface base is a used program's address | 96.4% | 93.1% | 91.3% |
+| words whose store changes nothing (memory already equal) | 65.3% | 78.5% | 72.7% |
+| words that are no-op after a draw had visited the slot since the last write | 59.0% | 71.3% | 64.7% |
+| words overwritten before any draw visited the slot | 8.9% | 7.8% | 9.5% |
+| draws / constant-slot visits | 2,042 / 30,044 | 1,475 / 13,553 | 1,163 / 10,495 |
+| distinct slots / programs written or used per second | 5,363 / 548 | 1,866 / 283 | 1,371 / 195 |
+
+- **Destination (measured, address level):** almost every word lands in local memory at an inline-constant slot of a
+  fragment program that draws use. Of the 19,835 spans ever written, 19,467 were visited as slots. The surface base
+  is the program itself. These are fragment-constant patches, re-sent for about 540 programs each second at roughly
+  one patch per slot per frame.
+- **Repetition:** 65-79% of the words store the value already there. "Same as the last inline value" equals "no-op"
+  exactly: no foreign write was seen between two inline writes.
+- **Producer:** W6 side lists are a candidate (root's offline match), not measured here.
+- **Limits (root's source-scope note):**
+  - The draw side records that a draw *visited a slot address* (parsed again from ucode). It does not record that
+    the inline value survived to that draw or was the value collected.
+  - A foreign write between an inline write and a draw is invisible unless another inline write follows.
+  - The parse visits slots past the collector's 256-constant copy cap and does not apply its 2048-slot abort, so slot
+    counts are an upper bound.
+  - None of this establishes value lifetime, consumption correctness or permission to skip a store. A native handoff
+    would need the collector's actual per-draw values (`ts[20]`) with generation evidence.
+
+**Synthetic skip scenario, not a live bound:** the m145 writes-only benchmark works out to about 1 ns per word under
+its conditions; that is not a measured live-store cost. A decoder-side no-op check still has to read the command and
+destination values. Applying m145's synthetic 75 ns per transfer to 65% of 5,000 transfers gives about 0.25 ms/f,
+but the observed 65% is a word share, not a measured share of fully redundant transfers. No fast path was timed.
+This scenario does not establish a live ceiling, and it does not measure producer command construction or the full
+parameter-to-draw route. No material live saving or safe skip contract is demonstrated.
+
+**Observer perturbation** (single control, no range claim): o1 against c1 walk wall was 14.08 / 8.90 / 6.59 against
+12.54 / 8.79 / 6.41 ms/frame (+1.5 ms in the opening). FPS 51.5 / 59.5 / 59.9 against 52.3 / 58.6 / 59.9; cores and
+clock the same.
+
+**Decision:**
+- Identity and destination established at address level: per-frame fragment-constant re-patching, mostly of values
+  already in place.
+- No prototype: no removable class of at least 1 ms/f with an ordering contract is shown.
+- Do not revive W6 native or dispatch work from this.
+- Walker critical-path status: unknown.
+
+**Native parameter route still unmeasured:** the broader candidate is to carry a material's parameter updates into
+immutable native draw data, avoiding command construction, FIFO decoding, guest shader-memory patching and subsequent
+constant extraction within a proven boundary. The store-only scenario above does not evaluate that route. Its missing
+contract is specific: identify the live producer and its input ownership; associate patch destinations with constant
+indices for a verified shader-code generation; retain actual collected values and update/draw order; account for guest
+readers and other writers; and retire each draw's parameter snapshot only after replay no longer uses it. Guest writes
+remain necessary until those readers and effects are accounted for. Existing W6 fixtures and the collector's actual
+`ts[20]` values are starting evidence, not a live handoff contract. This set adds no such prototype or new live run.
+
+Evidence: `scratch/pv/m146-*`, `m146-o1.fkobs.json`, `m146-cache-*.json`.
+
+## m145: what the subchannel 1-7 words are (live Monza opening, 2026-12-03)
+
+**Observer:** counters only, no clock reads. It is private and default off (`GT5P_SUBHIST=1`) and never in CMake:
+`src/gt5p_subhist{_core.h,.cpp}`, hooks in a patched copy of `cellGcmSys.c` (`scripts/diag/subhist_rt_patch.py`,
+`GT5P_SUBHIST_RT`), built with `scripts/diag/walkacct_build.py --subhist`.
+- **Counted separately:**
+  - true main-loop headers by subchannel, type and first method, with their declared words;
+  - data-less headers;
+  - general-body words attempted;
+  - words handed to `gcm_2d_method`;
+  - burst peeks rejected on a nonzero-subchannel header;
+  - NV0039 copies, with bytes.
+- **Header hook position:** right after the decode, the hook changed the walk's PGO CFG hash (bisected). It sits just
+  before the semaphore test instead, with no exit in between.
+- **Root's fix before any launch:** the dump printer could advance past its 1 MiB buffer. It is now bounded; a dump
+  that does not fit is refused whole (`[subhist-error]`), and the reader rejects it.
+- **Tests, all PASS:**
+  - `scripts/test/subhist.py`: the production walker on a synthetic FIFO with `GCM_SUBCH1_M2MF=1`, in the default,
+    burst-off and fast-path-off configurations. Effects are identical off/on, copies are done and counts are exact.
+  - `subhist_read.py` 8/8, `subhist_print.py`.
+- **Exe:** `D:\pt5-subhist145c\gt5.exe` `243C8B42...`. Gates A/B identical, no new profile warning.
+
+**Set:**
+- One excluded warm-up (m145-w0) on a copy of m144's seed; the user's cache was not touched.
+- Then c1 (unset) and o1 (`GT5P_SUBHIST=1`), each on a fresh seed copy (77,621 files, digest `57DFE944...`, 3,003
+  learned entries each).
+- All gates passed: host CPU 3.0-9.6%, free commit at least 20.5 GiB, clock/wall at least 0.998. The reader is valid
+  with no `[subhist-error]`.
+- A first chain was held in its cache copy for root's fix: no gate, no launch.
+
+**Identity (o1, per frame; guest 2-12 / 12-22 / 22-32 s):**
+
+| subch | object (per the walker's handling) | headers | words | what the words are |
+|---|---|---:|---:|---|
+| 5 | NV308A image-from-CPU | 9,981 / 4,688 / 3,656 | 34,934 / 16,407 / 12,796 | per transfer: 0x304 x3 (point, size out, size in), then 0x400 x4 colour words, each a 4-byte `vm_write32` into guest memory; 4,991 / 2,344 / 1,828 transfers |
+| 3 | NV3062 context surface | 1,731 / 1,002 / 819 | 2,879 / 1,664 / 1,360 | 0x184 (DMA) x2, 0x300 (format, pitch), 0x30C (offset): about one surface per 8.7 transfers |
+| 6 | NV3089 scaled image | 20 | 75 | 5 blits per frame |
+| 1 | NV0039 copy | 5.8 / 0.7 / 0.3 | 21 / 2.5 / 1 | 1.9 / 0.2 / 0.1 copies, 307 / 97 / 3 KiB |
+| 7 | user command 0xB00 | 1 | 1 | early exit before `gcm_2d_method` |
+
+- **Data-less headers on subchannels 1-7:** none.
+- **Burst peeks rejected on a nonzero subchannel:** about 53 per frame, so the words do not come from burst
+  interleaving.
+- **Words:** words attempted equal words declared, and every one except the user command reaches `gcm_2d_method`.
+- **Check against m144:** subchannels 5 and 3 together give about 37,800 words per frame in the opening. That matches
+  m144's 37,410 "calls" (a different run) under the corrected meaning, words plus peeks.
+
+**Cost estimate (offline, production object):** `scratch/pv/m145-inline_bench.cpp` links the candidate's runtime
+library and walks the same method pattern (subch 3 setup per 9 transfers, subch 5 7-word transfers) with synthetic
+values and destination addresses, under the benchmark's cache conditions and with no observer:
+- 10 ns per word and 75 ns per transfer, against 3.5 ns per transfer for the same writes alone;
+- about 0.4 ms/frame at the opening's 5,000 transfers.
+
+Subtracting those synthetic timings and applying the live transfer rate gives about 0.35 ms/frame of dispatch
+overhead under the benchmark's conditions. This is a screening estimate, not a demonstrated ceiling on live savings:
+the benchmark does not reproduce the live addresses, values, SPU-to-walker cache ownership, or producer/consumer timing,
+and the writes-only pass runs after the walker has touched the destination lines. No dedicated fast path was timed.
+m144's live 2.71 ms (an upper bound including observer cost) is far above the estimate. The difference is unmeasured:
+possible contributors include FIFO and destination cache misses and observer cost. Neither their contribution nor
+their removability by a faster path is established.
+
+**Observer perturbation:** single control, so no range claim. o1 walk wall against c1 was 12.83 / 8.62 / 6.20
+against 12.91 / 8.61 / 6.33 ms/frame; FPS, cores and clock were the same.
+
+**Result:**
+- **Identity established.** The opening's subchannel load is about 5,000 small NV308A inline image transfers per frame
+  (16 bytes each into guest memory) plus their NV3062 surface setups. These are effects (guest memory writes) and are
+  not assumed redundant.
+- **No prototype.** No removable cost of 1 ms/frame or more with a correctness contract is established. The synthetic
+  dispatch estimate is about 0.35 ms/frame; it does not rule out a larger live saving.
+- **Possible next step (not run):** find out where the 16-byte writes land and what the game does with them (for
+  example the same values rewritten), before any batching.
+- **Walker critical-path status:** unknown.
+
+Evidence: `scratch/pv/m145-*`, `m145-o1.subhist.json`, `m145-cache-*.json`, `m145-hold-record.txt`.
+
+## m144: command-layer split of the live Monza walk, controlled cache (2026-12-03)
+
+**Observer:** private, default off, never in CMake. `scripts/diag/walkacct_build.py --rt` compiles a patched copy
+of the runtime's `cellGcmSys.c` (`scripts/diag/walkacct_rt_patch.py`, `GT5P_WALKACCT_RT`) ahead of the runtime
+library. Its coarse exclusive scopes are per packet or run: lock, flip, tail, header decode/jumps/parks (residual),
+and twelve method classes. Backend callbacks keep their own categories and refuse nested switches.
+- Build gates: the runtime source reproduces the candidate object; the patched copy without the macro disassembles
+  identically; with the macro there is no new PGO warning.
+- Tests: `scripts/test/walkacct.py` passes. It runs the production walker on a synthetic FIFO (fast, scalar, burst,
+  park, lock, parser-only) with identical effects and exact per-class packet counts. `scripts/test/walkacct_read.py`
+  passes 8/8.
+- The reader is hardened: it fails on missing files, no dump pair, zero frames, any decreasing counter, conservation
+  and outer-total misses.
+- Exe `D:\pt5-walkacct144b\gt5.exe` `8C6BDA74...`, source `be09ed9`.
+
+**Cache control:**
+- The user's cache was only read: it was copied once, 77,519 files.
+- One excluded warm-up, `m144-w0`, learned the new exe's fast-lookup table (tag `725a4e46...`, 0 entries before).
+- Its result became the seed `D:\pt5-cache144\seed` (77,593 files, digest `4B0B1CE6...`).
+- c1, o1 and c2 each ran on a fresh copy verified identical to the seed. Every arm loaded 2,844 entries and had the
+  same recipe, bytecode and race-pack identities.
+- End-of-run counters differ: o1 met 48 new pipelines, c1 241, c2 221. Opponent cars are not controlled.
+- Still shared and uncontrolled: the driver shader cache and the OS file cache.
+- A first w0 launch never started a game: the driver's own log file tripped the runner's evidence guard before any
+  gate.
+
+All gates passed. PRE/POST host CPU was 5.9-16.9%, free commit 17.7-18.7 GiB, and clock/wall at least 0.9984.
+
+**Attribution (o1, ms per frame):** the reader is valid; the categories sum to the walk and match the frame log
+within 0.3%.
+
+| guest s | walk | backend draws etc. | header decode | subch 1-7 | other 3D state | vtx array | draw methods | xform prog | tex | xconst | rest | walks/f |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 2-12 | 14.27 | 6.25 | 0.94 | 2.71 (37,410 calls†) | 1.17 | 0.95 | 0.77 | 0.47 | 0.41 | 0.29 | 0.31 | 30.6 |
+| 12-22 | 9.74 | 4.83 | 0.50 | 1.33 (18,818) | 0.85 | 0.62 | 0.55 | 0.31 | 0.28 | 0.22 | 0.25 | 8.7 |
+| 22-32 | 7.07 | 3.65 | 0.34 | 0.59 (14,286) | 0.71 | 0.46 | 0.42 | 0.25 | 0.24 | 0.16 | 0.22 | 7.0 |
+
+- **Indexed draws:** 2.5 us each, as in m143.
+- **Lock, flip and tail:** together under 0.02 ms/f.
+- **Method classes:** every class costs 0.04-0.09 us per packet, except texture (0.2 us).
+- **Subchannels 1-7** stand out:
+  - The class was entered 37,410 times per frame in the opening (falling with the walks).
+    † **Corrected in m145:** these are not packets. The hook sat inside the general per-word loop, so it counts
+    attempted data words plus rejected burst peeks. m145 measured about 11,700 true headers and 37,900 words.
+  - GT5 sets `GCM_SUBCH1_M2MF=1`, so they never take the fast path or the burst. Each one leaves the burst, takes a
+    main-loop header decode and goes through the general per-word body, ending in `gcm_2d_method`.
+  - Their count is close to the number of main-loop header decodes (41,839 / 23,607 / 15,733), but those are
+    words, not headers (see the correction above).
+  - Which subchannels and methods they are was not recorded here; m145 identifies them.
+
+**Observer perturbation (o1 against c1/c2):**
+- **Walk wall** is outside the controls in all three segments:
+  - 2-12 s: 14.35 against 12.91/13.40 ms/f;
+  - 12-22 s: 9.77 against 9.01/9.04;
+  - 22-32 s: 7.10 against 6.56/6.47.
+
+  That is +7-11%, about 7 ns per scope event over roughly 170,000 events per frame in the opening. High-count classes
+  (subchannel, header decode, state, vertex array) are overstated the most.
+- **FPS, cores and clock** are inside or at the edge of the controls' range:
+  - FPS: 50.9/59.3/59.9 against 50.5-50.6/58.8-59.6/59.9;
+  - cores: 7.78/5.98/4.28 against 7.74-7.91/5.79-6.03/4.30-4.36.
+- Being inside that range does not exclude total perturbation.
+
+**Result:** one coherent class reaches about 1 ms/frame or more, and only in the opening: subchannel 1-7 packets on
+the general body, 2.71 ms/frame at 2-12 s, an upper bound that includes observer cost. 12-22 s reads 1.33 and is
+within the observer error.
+- **Redundancy is not established:** what the packets are (NV0039 copies, 2D, user commands or padding) and whether
+  any of their work is removable are unknown.
+- **No prototype was built:** the predeclared bar needs plausibly redundant work with a correctness contract.
+- **Next step, not run:** identifying the packets needs a method/subchannel histogram, which means a new live run
+  needing root's authorization.
+- **Everything else** is spread over classes of 0.1-1.2 ms at 0.04-0.09 us per packet, with no redundant block.
+- **Not claimed:**
+  - that walker CPU is on or off the critical path, which stays unknown;
+  - that per-draw recording cannot be optimized.
+
+The observations favour the scene/geometry workload as the opening's sustained load; first-use and loading may
+contribute.
+
+**Caveat on m143c (below):** its c1 ran on the user's cold-for-that-exe cache while o1 and c2 were warmer. That
+confounds the observer comparison, so o1 lying inside c1/c2 there does not cleanly exclude total perturbation.
+m144 controls the cache and measures +7-11% walk inflation.
+
+Evidence: `scratch/pv/m144-*`, `m144-o1.walkacct.json`, `m144-cache-*.json`. Owned caches `D:\pt5-cache144\{w0,seed,c1,o1,c2}`
+(about 1.5 GB each) can be removed by the user.
+
+## m143: FIFO walk accounting of the live Monza opening (2026-12-03)
+
+**Observer:** private, default off (`src/gt5p_walkacct*.{h,cpp}`, `scripts/diag/walkacct_{build,read}.py`,
+`scripts/test/walkacct.py`, 8/8 checks).
+- It splits `walk_fifo`, which is `cellGcm_rsx_process_fifo` including its lock, into exclusive categories: the calls
+  through the backend table, wrapped once on the walker, and a residual.
+- Build `D:\pt5-walkacct143b`, exe `5F78529D...`: candidate `007FB68D` with only `gt5p_present.cpp.obj` replaced.
+  The provenance gate passed: without the macro, the object disassembles identically to the candidate's.
+- Excluded attempts, all preserved: two PRE-gate refusals before any launch (m143 attempt 1 at 25.98%, m143b at
+  21.72%). Their cause is not established.
+- **m143c** (after the user reported the PC idle): c1/o1/c2 all valid; PRE/POST host 5.5-13.6%; free commit 18 GiB.
+
+**Conservation:** in every segment the categories sum to the observer's walk total, and that total matches the
+frame log's walk wall over the same dump interval: 13.26 against 13.32, 8.93 against 8.95, 6.44 against 6.46 ms
+per frame.
+
+| guest s | walk ms/f | residual | draw_ix (draws/f) | draw_arr | draw_imm | state | tex | clear | walks/f |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 2-12 | 13.26 | 6.77 | 6.08 (2,330) | 0.11 | 0.15 | 0.07 | 0.07 | 0.01 | 48.3 |
+| 12-22 | 8.94 | 3.87 | 4.66 (1,738) | 0.12 | 0.16 | 0.05 | 0.05 | 0.01 | 10.0 |
+| 22-32 | 6.44 | 2.81 | 3.27 (1,262) | 0.12 | 0.16 | 0.04 | 0.04 | 0.01 | 7.5 |
+
+- **Indexed draw recording** costs a constant 2.6 us per draw.
+- **The residual** (FIFO parsing, method handlers, direct calls, lock) is the other half of the walk and grows faster
+  than draws (2.2 -> 2.9 us per indexed draw).
+- **Walks per frame** rise from 7.5 to 48.3 in the opening: each walk ends at a park, which fits a walker catching
+  up with its SPU producers. A two-parameter fit (about 2.0 us per draw plus 45 us per walk) reproduces the late
+  segment, but draws and walks rise together. It is not a measured per-walk cost, and the walk entry and tail show
+  no heavy per-walk work (getenv is cached per call site).
+
+**Observer perturbation**, o1 against c1/c2:
+- **Guest 2-12 s:** inside the controls' range for FPS (50.6 against 50.5/49.7), cores (7.66 against 7.58/7.71) and
+  walk CPU (12.92 against 13.13/12.97). Late share 44.5% against 36.6/43.6% (higher); p99 28.2 against 37.8/33.5 ms.
+- **Guest 12-22 s, adverse:** FPS 57.8 against 59.6/59.6, late 7.8% against 3.0/2.9%, walk wall 9.46 against
+  8.84/8.92 ms.
+- **Guest 22-32 s:** inside the range.
+- **Clock/wall:** at least 0.9948 in every arm and segment.
+- **Thread poller:** about 2.8-2.9 CPU s per run in every arm.
+
+**Result:** no single coherent redundant block of about 1 ms per frame or more was identified.
+- About half the opening walk is per-draw recording at a flat cost.
+- The other half is unsplit command interpretation.
+- Splitting the residual by method class would need a private compile of the runtime's command layer, which was not
+  done.
+
+Nothing here shows that walker CPU is on the opening's critical path: 48 short walks per frame and the earlier
+no-draw result both point at producer-fed work. Evidence: `scratch/pv/m143c-*` (screenshots deleted).
+
+## m142: why SPU_IB_DIRECT barely touches W6 (offline audit); direction stopped (2026-12-03)
+
+**Method:** `scripts/diag/w6_ibd_audit.py`, offline only.
+- It builds `w6_replay.py`'s complete-operation oracle against a private copy of the W6 TU in a temporary folder.
+  Each rewritten site's guard is renamed to a probe that records the site, the target and the per-context guard
+  terms, then returns 0, so the trampoline path is unchanged.
+- Generated sources, fixtures and the runtime are unmodified.
+- Fixtures: `w6_fixtures` (6 ops) and `w6_fixtures_trk` (32 ops); every op matched the oracle.
+
+**Result:**
+- The 207 rewritten sites account for 27.1% of replay hops in both sets.
+- **Only 2 of 5,678 (and 20 of 77,753) site executions branch to a target in the site's case list.** The rewrite's
+  candidates are the entries the body loads with `ila` near the branch. W6's actual computed targets are something
+  else; all are registered lifted entries:
+  - **pc-relative interrupt toggles:** `brsl $2, next; ai $2,$2,8; bid $2` at `0x23344`, and `bie` to the next
+    instruction at `0x110B4`/`0x11080`. Live, these mostly run inside the native scene DMA/gather hooks, which the
+    replay forces off;
+  - **relative jump tables:** `0x1E8C0` (16 entries indexed by r4, base `0x1E8F4`) and `0x12CDC`;
+  - **link-derived returns:** `0x0A6A0 -> 0x087B0`, `0x08940 -> 0x06478`. These are not statically constant.
+- So for W6 the switch almost never has a matching case. **This is a target-set miss, not a guard rejection.** The
+  replay cannot evaluate the guard's runtime-global and resident-span terms, and it delivers no interrupts, so live
+  pending-event refusals are not modelled. In the replay, irq_saved and pending were 0.
+- **Compiled candidate:** `007FB68D`'s W6 object contains the guard and switch at `func_0001E8C0`, with a
+  `g_spu_ib_direct` read and the `spu_ib_direct_init` slow path. The object has 70 `g_spu_ib_direct` references for
+  207 sites because the compiler merged them.
+
+**Screening estimate, not a demonstrated ceiling:**
+- About 401 (6-op set) to 1,136 (32-op set) executions per W6 op, at about 42 W6 jobs per 20 ms opening frame
+  (m105 rate).
+- In m141, W4 lost about 9.8M hops per second with no CPU saving resolved by that single profiled pair. Dividing
+  an assumed 0.1-core detection threshold by the hop change gives about 10 ns per hop; this is not a measured
+  per-hop cost or a statistical upper bound. W4's code, guards and job mix do not establish W6's saving per hop.
+- Applying that assumed cost and the separate m105 job rate gives a scenario of about 0.17-0.47 ms per frame.
+  The live opening's fixture mix and applicable branch costs were not measured, so this is not a W6 ceiling.
+  No material live benefit has been established to justify extending the rewrite. Covering all those branches
+  would also require link-derived returns that are not statically derivable.
+- **Stopped. No prototype was built.**
+
+Limits:
+- The fixture mix comes from a saved window, not the live opening.
+- The replay has no natives and no interrupts.
+- No transferable per-hop saving or upper bound was established.
+
+## m140/m141: what the heavy opening of a live Monza race costs; no qualifying W6 hop reduction from SPU_IB_DIRECT (2026-12-03)
+
+**Question:** what makes guest 2-12 s of a live Monza race heavy? The FPS drop there is 47-50 against 59.9 later.
+
+**Method:**
+- Clean candidate `007FB68D` (map/profile unchanged), on root's live runner with the exe and tags changed.
+- An external 1 Hz per-thread CPU poller, `scripts/diag/thread_poll.ps1`, in every arm: read-only, about 2.9 CPU s
+  per 50 s run, about 0.06 core.
+- Lane threads are mapped to workloads by the `[hostthread] spurs-lane hosttid= wid=` lines.
+- Reader: `scripts/diag/opening_read.py` (segments, threads, drawprof and lane-cyc windows).
+- Validator: `cwake_live.py --profile-arm <name>`. A profile arm must show exactly the declared profiler; the
+  validator first refused the drawprof arm as a control.
+- Excluded setup attempt: the set log tripped the runner's evidence guard before any launch.
+
+**m140, control / drawprof / control: all arms valid**
+
+| guest s | FPS | cores | W4 (4 lanes) | W6 (1 lane) | present (walker) | present-replay | PPU 27 / 29 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| 2-12 | 50.4 / 50.1 | 7.74 / 7.77 | 2.44 / 2.37 | **0.91 / 0.91** | 0.68 / 0.69 | 0.71 / 0.71 | 0.44 / 0.43-0.46 |
+| 22-32 | 59.9 / 59.9 | 4.36 / 4.47 | 0.34 / 0.35 | 0.50 / 0.53 | 0.37 / 0.40 | 0.38 / 0.41 | 0.46-0.49 |
+
+- **Walker:** CPU per frame was 13.2 ms in the opening against 6.3 ms later.
+- **drawprof** (windows anchored by fitting the race windows to 5 s; 6 ms mean error):
+  - opening: about 2,290 indexed draws per frame, costing 6.2-6.6 ms per frame;
+  - later: about 1,190 draws, costing 3.3-4.0 ms per frame;
+  - both about 2.8 us per draw, so the extra walker cost is draw count, not a per-draw regression;
+  - drawprof explains about +3 ms of the walker's +7 ms;
+  - profile perturbation in the opening: walk +0.4 ms per frame, FPS -0.6 to -0.9, late share 50% against 41-43%.
+- **W6:** in the opening it is one lane at about 18 ms of CPU per 20 ms frame. That is near saturation, but it
+  does not prove W6 sets real-time frame pacing. The re-entry A/B also changed the clock and CPU.
+
+**m141, activation pair** (both `SPURS_LANE_CYC=1`; `SPU_IB_DIRECT` 0 then 1; both valid):
+- W6 trampoline hops in the two opening windows: 33.7M + 35.5M off against 37.8M + 35.7M on. No reduction, against
+  the predeclared bar of at least 20%, so **no screen was run**.
+- W4 hops halved (209.7M -> 111.7M). Yet W4 CPU did not fall measurably: lane cores 2.31 against 2.36, CPU per run
+  5.75-6.95 against 5.95-6.08 ms. Fewer trampoline transfers did not show up as saved cycles at this resolution.
+- Opening FPS was 47.4 against 49.5. That is a single profiled pair; no claim.
+
+**Limit:**
+- No source-backed candidate with a demonstrated removable millisecond in the opening was found this round.
+- W6's opening cost is lifted-body work plus runtime per job, and no qualifying W6 hop reduction was demonstrated for the direct-dispatch rewrite (m142 explains why).
+- Native W6 and W6 re-entry stay parked.
+- The walker's extra cost scales with draws at a flat per-draw cost.
+
+Evidence: `scratch/pv/m140-*` and `m141-a*` (logs, clock, frames, threads, opening JSON); window screenshots
+deleted.
+
+## m139: the live simulation thread never spins in its job-list wait (2026-12-03)
+
+- Private, default-off spin-wait observer (`GT5P_SPINOBS_BUILD`, `scripts/diag/spinobs_*.py`, 24 tests); live Monza
+  window guest 2.2-31.2 s, gates passed, clock valid (0.999, 6.04 CPU s per sim s).
+- `9qstY` enters the W2 wait (`4024E080`) 1,019 times/s with a real job list, from `003E7CE4`/`00583810` (not the
+  replay's `003E7458`), and makes zero spin-helper calls: every wait is over at its first check. No thread takes the
+  unpatched `C3508C` copy of the loop. The completion wake has nothing to wake live; no new target or guard.
+- See docs/cwake-prototype.md (m139).
+
+## m134 continued: hardened route validated; completion-wake screen INVALID (n1 window edge, f3 POST gate) (2026-12-03)
+
+- `m134-v1` (OFF): the route reached and showed the pinned Monza replay (dumps), loaded it and admitted exactly one Select.
+- Screen f0/n1/n2/f3 on `72A5A465`: every arm navigated identically; the ON arms bound header 4024E080, state=1, no
+  timer-after-fail, about 98-99% of steps ended by event.
+- Invalid: n1's CPU window ends 1 ms past its clock log (refused by `cwake_ab.py`); f3's POST host CPU was 18.5%.
+  The set script lacked those two checks, so n2/f3 ran past the first invalid run.
+- Descriptive clock/wall: f0 0.962, n1 0.999, n2 0.994, f3 0.900. The OFF/OFF spread (0.062) is as large as any
+  difference; no classification. See docs/cwake-prototype.md (m134).
+
+## m134: replay route over acknowledged PAD_FILE commands; validation failed closed at the first command (2026-12-03)
+
+- Test scripts only (`a942222`): after GT Life, the old schedule is sent one command at a time through cellPad's
+  existing PAD_FILE path. Each command waits for a new matching admission; a timeout or exit fails closed, and nothing
+  is overwritten or repeated. Admission is not proof of UI acceptance.
+- `m134-v0` (OFF, `72A5A465...`, gates passed): the first DOWN was refused because `gt5boot.ps1` initialises the file
+  with a bare CRLF and the guard tested length > 0. No command was sent; the run stopped; no rerun, no screen.
+- Fixed after the stop (whitespace counts as empty; 25 fixture checks pass), not run. See docs/cwake-prototype.md (m134).
+
+## Replay route diagnosis for the completion-wake screen: cause not found, no screen (m133, 2026-12-03)
+
+Two authorized off-arm, menu-only diagnostics on `72A5A465...`.
+- **`m133-d1`:** the normal route navigated correctly, shown by sparse GPU dumps of the GT Life cursor.
+- **`m133-d2`:** with one DOWN removed, the CROSS opened neither Replay Theater nor the `Transmission` file.
+- **So:** a single lost tap does not reproduce m132-f0. Present hitches do not explain it either.
+- **Mechanism, not shown to have happened:** `PAD_HOLD` taps are unlatched wall-clock windows.
+- **Correction:** the earlier controller and input-merge suggestion was wrong; the replay route sets
+  `PAD_HOLD_MERGE=0`.
+- **Outcome:** no fix, so no screen. See docs/cwake-prototype.md, last section.
+
+## Completion wake live screen: invalid at the first run, stopped (m132, 2026-12-03)
+
+Root authorized one off/on/on/off replay screen on the review exe `72A5A465...` (`D:\pt5-cwake132-review`).
+- **First run `m132-f0`** (off arm, prototype inert): the gates passed (free commit 18.5 GiB, host CPU 9.3%), but
+  the scripted menu route diverged after GT Life (`Transmission` at 47.5 s instead of `ReplayTheater`).
+  `gt5boot.ps1` stopped: "Replay details were not reached." No crash or stall. Cause unknown.
+- **Stopped per the rules:** no rerun, and the other three runs were not started. There is no live evidence on the
+  completion wake.
+- See docs/cwake-prototype.md, last section.
+
+## Completion wake for `9qstY`'s wait: protocol prototype and tests, offline only (m132, `perf/v0.3.5-draw-prep`, 2026-12-03)
+
+This tests a new hypothesis that root approved after m131 (not a pass of m131's rule). Full design, hashes and limits:
+[docs/cwake-prototype.md](cwake-prototype.md).
+- **Mechanism.** In `9qstY`'s timer step only, the waiter blocks on `{the same 100 us timer, one event}`. The
+  runtime's existing commit watch on the W2 header line sets the event once the waited row reaches the target.
+  - The waiter arms (`ResetEvent`, store, interlocked flag), re-checks the guest predicate, then blocks.
+  - The watch fences, then CAS-signals at most once per arm.
+  - So no wake is lost, every step stays bounded by the original timer, and the guest still decides completion.
+- **Scope.** The scope is checked every step: thread name `9qstY` from the runtime's thread table, caller
+  `0x003E7458`, the header from `cellSpurs_wkl_hd_ea(2)` matching the guest queue, and the call coming from
+  `func_00C350C0`. A mismatch, a second matching thread, or any failure takes the original step. One process-lifetime
+  event, never closed.
+- **Build.** Private only (`scripts/diag/cwake_build.py`, `GT5P_CWAKE_BUILD`; switch `GT5P_CWAKE=1`). Without the
+  macro, `gt5p_spin.cpp` disassembles identically to before. Exe `DB4195DE...` (`D:\pt5-cwake132b`).
+- **Tests.** `scripts/test/cwake.py`: 40 checks pass.
+  - Every commit and waiter ordering, unseen exits, stale signals, row reuse, timer and event failures, and a
+    20,000-wait stress with 0 hangs, 0 early exits and 0 fallbacks.
+  - The real build objects with the runtime's real lock and notify path: in synthetic waits, commit-to-exit median
+    0.337 ms off and 0.006 ms on. Not a game number.
+  - Scope mismatches and ambiguity fall back. The spin tiers and the Phase 42 inversion regression pass.
+- **Known hazard.** The `SetEvent` runs under the lock-line lock (131 ns synthetic). The woken thread could preempt
+  the lock holder; that is unmeasured.
+- **Not run in the game.** A two-pair off/on/on/off replay screen is proposed with gates and a reading written before
+  any run. No performance claim.
+
+## Job-list wait of `9qstY`, live: one W2 job per wait, most of each wait after the job's commit (m131 continued, 2026-12-03)
+
+After the user quit SignalRGB, a memory gate was added (free commit at least 8 GiB, logged before and after each run).
+Then one discovery run and the predeclared off/on/off set ran on `D:\pt5-jobwait131b` (`514FB0FC...`).
+- **Validity.** All runs valid, no event drops. `m131-d0` stays a failed-before-arm attempt.
+- **d1 perturbed.** The discovery run's window ran at clock/wall 0.52 with 1.4 GiB RAM available; it was used only for
+  identity and buffer sizing.
+- **Observer effect: not excluded.** p1's CPU per replay second was 0.15 below both off runs, against a 0.03
+  difference between them. Its FPS was 0.8 lower.
+- **Coverage.** p1's 2,048-episode table filled at 2.25 of 3.15 s, so the readings cover replay about 12.0-14.1 s.
+- **What `9qstY` waits for.** Every recorded wait is for one job of workload 2, `Wws_Job/ElemSetUpdate` (header
+  `0x4024E080`), from caller `0x003E7458`.
+  - All job entries point at one descriptor, `0x422493C0`. Its body image is not identified: the code address is not
+    at descriptor +0x10 for this list.
+  - 911 waits per second, 59.6% of `9qstY`'s covered wall time.
+- **Per wait, medians:** 15 us unclaimed, 68 us in flight, 448 us from the commit to the recorder's probe read.
+  - That read happens right after the spin call returns. It is not the guest's observation.
+  - Time split: commit-to-probe 85.9%, in flight 11.0%, unclaimed 3.1%.
+  - The 100 us timer sleep step lasts 523 us of wall time at the median; timer granularity and ready time are not
+    separable.
+- **GPU command-list span:** mean 7.0-7.2 ms, p95 8.1 ms, at about 41 ms frame intervals.
+- **Next target.** None is named under the predeclared rule, which did not cover this case. Waking this one poll on
+  the commit is offered as a candidate for root's decision, not implemented.
+- See docs/diagnosis-m128.md section 8.
+
+## Job-list wait of `9qstY`: identified in source, recorder built and tested; discovery run crashed before arming (m131, `perf/v0.3.5-draw-prep`, 2026-12-03)
+
+- **The wait.** `9qstY`'s poll `func_00C350C0` is the spin-patched loop of the wait at `0x00C3503C`. It exits when
+  the minimum of the WWS job-list row reaches a target. The row is `header(queue+0x80) + 0x40 + 16*q`, and the
+  minimum is taken over its claim cursor at `+2` and its per-SPU in-flight markers at `+4..+0xE`. The other exits are
+  the status sign bit and the generation leaving a 3-deep window.
+- **Completion becomes visible** at the `PUTLLC` commit on the header line, which reaches the runtime's line watch.
+- **Recorder.** `src/gt5p_jobwait.cpp`, `src/gt5p_jobwait_core.h` and a hook in `src/gt5p_spin.cpp` compiled in only
+  with `GT5P_JOBWAIT_HOOK`; all are default off and in no production build.
+  - It records each wait's identity and the guest's own exit test, every committed header write, and the job
+    descriptors.
+  - The analyzer (`scripts/diag/jobwait_read.py`) splits each wait into unclaimed, in flight and commit-to-probe
+    time (the probe is the recorder's own read after the spin call, not the guest's observation), using lock order and rejecting row resets.
+- **Tests:** `scripts/test/jobwait.py` and `scripts/test/jobwait_read.py`, all pass.
+- **GPU timestamps:** `RSX_GPU_TIME` was audited. Its pair spans the frame's main command list across the mid-frame
+  split, including the GPU gap while the second half is recorded. It is not busy time.
+- **Live run.** The one discovery run (`m131-d0`) crashed during the opening movie, before the window, with 3,006
+  decoder `get_buffer` failures. After the game exited, the host had 3.3 of 65.4 GB of commit free, with 31 GB held by
+  one desktop application.
+  - The recorder now commits its tables only when the window opens (exe `514FB0FC...`).
+  - There was no rerun, so no causal timeline and no optimization.
+- See docs/diagnosis-m128.md section 8.
+
+## Lock-line cost on a quiet host: material but modest, no intervention passes the bar (m130, `perf/v0.3.5-draw-prep`, 2026-12-03)
+
+A default-off probe of `g_lockline`, predeclared, on a private relink of the clean candidate (`D:\pt5-llprof130`, exe
+`00392B88...`; not release performance). It accounts per thread, keyed by call site and SPURS workload, over replay
+12-15 s.
+- **Runs:** three on a quiet host, probe off, on, off; all valid. No observer effect was detected: CPU per replay
+  second was 8.23 / 8.24 / 8.51.
+- **Probe cost reading:** contended-path CPU bracket 0.205-0.215 cores (2.6-2.7% of process CPU), including
+  probe work; not strict production wait-CPU bounds. Lock busy 13.3%. 1.25 M acquisitions/s,
+  11.6% contended. Predeclared: "material", not a serialization candidate.
+- **Holders:** `spu_wrch` line commits hold 70% of lock time at about 96 ns each. `cellSpursReadyCountStore` holds
+  15% at a 3.2 us mean, with a 0.1-1.3 ms tail, and was the first holder seen in 43% of wait wall time.
+  The W4 lanes are the main waiters.
+- **Suspected cause:** condition-variable wakes in `spu_coh_notify_write` run under the lock, and LOWEST-priority
+  holders are preempted. This is a hypothesis.
+- **Next step:** none justified by the predeclared 50% rule. The candidate (wakes after unlock) and its lifetime
+  hazard are in docs/diagnosis-m128.md section 7. Coordinator review withdraws the saving ceiling derived
+  from wait wall time: wait CPU by holder was not measured. Controls do not exclude an observer effect.
+- **Code (default off, not in the build):** `src/gt5p_llprof*`, `patches/experiments/lockline-prof/`,
+  `scripts/diag/llprof_{build,read}.py`, `scripts/test/llprof.py` (includes the Phase 42 inversion test, armed and
+  unarmed).
+
+## Priority screen of `9qstY` on the saved replay: inconclusive (m129, `perf/v0.3.5-draw-prep`, 2026-12-02)
+
+One temporary diagnostic, predeclared, on a private relink of the clean candidate (`D:\pt5-prio129`, exe
+`68B65714...`; not release performance). Exactly the guest thread `9qstY` was set to Windows NORMAL in alternate
+3-replay-second clips. The guest's own priority calls (about 965/s) kept the phase, and the reading compared the same
+clip across runs.
+- **Runs:** four, all valid on a quiet host: no-op phase 0, active 0, active 1, no-op phase 1.
+- **Same-clip result:** normal was faster in 7 of 10, mean +0.049 clock/wall, against an across-boot no-op spread of
+  0.083. Predeclared verdict: **inconclusive**. No follow-up campaign.
+- **Pattern:** every normal clip ran at 0.976-1.007 and every no-op clip at 0.827-0.965; FPS was unchanged. This is
+  descriptive only, limited by carryover, boot drift and a clock that cannot much exceed real time.
+- **Code (default off, not in the build):** `src/gt5p_prio_screen*`, `patches/experiments/prio-screen/`,
+  `scripts/diag/prio_screen_{build,read}.py`, `scripts/test/prio_screen.py` (28 checks).
+
+See docs/diagnosis-m128.md section 6.
+
+## Saved Monza replay: OS trace of replay 12-15 s, reader v2 (m128 step 3/4, `perf/v0.3.5-draw-prep`, 2026-12-02)
+
+The user's elevated capture `m128-etw2` (`D:\pt5-diag128\etw2`) is read by `scripts/diag/etw_m128.py` v2 (synthetic
+checks `scripts/test/etw_m128.py` 16/16).
+- **Reader v2:** it requires exe, map, trace image and capture hashes to agree; it attributes by exact `.pdata`
+  extents with all map aliases, charging nothing for no-unwind addresses (1.2% of game leaf samples); it uses xperf's
+  own sample stacks, and log-order resolution for the other stacks.
+- **What v2 replaced:** v1 paired stack references by event time, which differed from xperf on 29% of sample stacks,
+  and charged addresses to the preceding map symbol. v1's stack figures are superseded.
+- **Trace status:** xperf reports 0 lost buffers and events; state and occupancy conservation hold.
+- **Identity:** taken from the run log (`9qstY` = host 98204, `gFKsE` = 63896).
+- **GPU:** execution time is not in the trace.
+- **Perturbation:** this run was heavily perturbed (12-15 s clock 0.574 against 0.78-0.94; about 4.2 cores of other
+  processes), so what follows holds for this run only.
+
+In this run `9qstY` ran 25.9% of the window and was ready without a CPU 44%, mostly behind higher-priority threads. It
+was in a timer-polled wait on SPU job-list progress (`func_00C350C0` via `gt5p_spin_pause`) about 40%; the list and
+the detection latency are unknown. `spu_lockline_lock` spent about 0.5 core spinning: 95% of its 2,645 samples are in
+its disassembled `pause` loop on `g_lockline`. Proposed, not built: a within-run alternating priority test of
+`9qstY` alone, with a no-op toggle control. See docs/diagnosis-m128.md sections 4-5.
+
+## Saved Monza replay: clean baseline, unstable controls, provisional diagnosis (m128, `perf/v0.3.5-draw-prep`, 2026-12-02)
+
+Clean source-fit PGO candidate (`007FB68D...`, map `70C50B7E...`, profile `5A11926F...`, 0 stale / 21 no record, built in
+`D:\pt5-pgo128` with the new `GT5P_PGO_STAGE`; default profile and `build\` untouched). Replay controls on production
+defaults are **not stable** (a1-a4 clock 0.733-0.879, CPU per replay s range 7.5%). Apart from the a4 outlier,
+presented FPS is approximately steady while guest-clock speed varies. That does not establish discarded steps or absence of dropped frames. The simulation thread `9qstY` costs a constant
+0.37-0.38 CPU s per replay second but gets less CPU per wall second in slow runs; in a 250 ms outside sample of Windows
+thread state it is runnable-without-CPU in 28-36% of observations on the four guest CPUs, at host priority 8 under lanes and
+present threads at 12-14. Fencing every other thread off those CPUs cut that to 13-15% but lowered the clock (0.77,
+0.72): the SPU/render side then waited. Lanes and present threads burn a constant share of wall time (W6 lane 0
+0.84-0.87 of a core), so their CPU per simulated second rises when the clock falls; whether that is polling or
+contention needs CPU stacks. **The elevated OS trace (step 3) was not possible** (no `SeSystemProfilePrivilege`;
+`wpr -start` refused); `scripts/diag/etw_capture.ps1` and the exact administrator command are ready. Proposed, not built:
+`PS3_PPU_PRIO_LOW=normal` scoped to the simulation thread. Coordinator review keeps step 4 provisional: sampled-state fractions are not elapsed ready-time measurements, and neither a speedup ceiling nor a CPU-saving estimate is established. See docs/diagnosis-m128.md.
+
+## Saved Monza replay route (`perf/v0.3.5-draw-prep`, 2026-12-02)
+
+Added `gt5boot.ps1 -Route replay -ReplayFixture <private.json>`: restore a
+hash-pinned save/replay into a marked isolated root, boot GT Mode -> Replay
+Theater, verify the selected file before Play, and send Select once for bumper
+view. No throttle. Samples use the measured 01.04 replay HUD clock (`421850BC`),
+with frame/CPU endpoints and clock ratio retained. No runtime, build or native
+activation change. Native W6 remains parked.
+
+Two fresh boots on the published 0.3.4 EXE selected the same Monza SLS AMG
+recording and sampled clock 2.000-32.016 / 2.000-32.000 s; bumper view verified.
+Twelve synthetic fixture/route checks pass; the player's original eight files
+are hash-unchanged. Playback was below real time (0.572x / 0.609x), including
+the repeat; cause unknown. These functional/cache-warming runs establish no
+performance gain and do not replace live-race controls. See
+[replay-benchmark.md](replay-benchmark.md) for usage, evidence and limitations.
+
+## Native W6 parked after payoff review (`perf/v0.3.5-draw-prep`, 2026-12-02)
+
+Coordinator review: preserve the offline native code, tests and fixtures; stop input-class expansion and live activation. No game-level performance gain is demonstrated. Current coverage is partly inferred, current whole-operation cost is unmeasured, and the remaining contracts are substantial. The concurrency experiment cannot calibrate an FPS prediction, and body-wall coverage is not job-count coverage. Reopening requires an acceptance/cost measurement before more implementation. See "Native W6: what it is worth" in `docs/v035-scene-producer-contract.md`.
+
+## PS3_HOST_AVOID_PPU repaired, W6 re-entry retried and parked (`perf/v0.3.5-draw-prep`, 2026-12-02)
+
+Lane pinning no longer undoes `PS3_HOST_AVOID_PPU` (still opt-in; `=0` is now off): 0 lane samples on guest CPUs live. On it, W6 re-entry (one extra lane) put work on lanes 1-3 but the replay clock was 0.063 to 0.133 lower in both pairs, CPU per replay second +11 and +20%, live CPU per simulated
+second +3 to +9%, live clock mixed. Parked. Tests `host_avoid_ppu.py`, tool `scripts/diag/lane_affinity.py`. See docs/w6-scheduling-reentry.md.
+
+## Native W6: one-read texture record, offline (`perf/v0.3.5-draw-prep`, 2026-12-02)
+
+The depth pass reads a texture record once, when it binds it (get returning to `F4A0`, after the state's commands), and emits from it; unsupported records continue in the lifted code there. `trk_05`: 205 of 205 forced hand-offs, 34 of 34 on the real runtime, texture gets identical in 441 runs;
+supported changes 38,610 exact, unsupported 17,160 exact, wrong 0 (old behaviour 10,989 and 2,442 wrong). With a flush forced between the material and the texture read: 87,360 exact (reading after the material: 2,772 wrong). State, shader pass, vertex format, node and flags reads stay open.
+Test: `native_w6_texture.py`. See the contract document, with an assessment of what native W6 is worth: about 4% of W6 wall, no demonstrated gain, pause recommended.
+
+## Native W6: one-read material record, offline (`perf/v0.3.5-draw-prep`, 2026-12-02)
+
+The depth pass reads each alpha-tested draw's material record once, at the lifted read point (get returning to `17DA8`), and draws from it; unsupported values continue in the lifted code there with the same bytes. `trk_05`: supported changes 24,780 exact, unsupported 8,850 exact (5,010 handed over),
+wrong 0; the old behaviour is wrong in 9,081 and 4,012 of the same runs. A second read is rejected (629 of 802). Real runtime 34 of 34. Texture, state, shader pass, vertex format, node and flags-halfword reads stay open. Test: `native_w6_material.py`. See the contract document.
+
+## Native W6: interrupt and list-stall feasibility, offline (`perf/v0.3.5-draw-prep`, 2026-12-02)
+
+The job's own stall-and-notify and the real handler, delivered at each hand-off state with SRR0 there: 172 of 172 identical to the lifted job, 12 of 12 negative controls, pending at entry still declines. Only that event is enabled and the pass issues no list, so in this runtime none can become
+pending inside a native segment. Blocker: a lifted take between the allocator pair and the stream PUT of one operation (`22040`) has no boundary (106 over 69 slab sizes). The captured handler issues no command, so a handler with effects could not be tested. Test: `native_w6_irq.py`; no source change. See the contract document.
+
+## Native W6: one-read list index, look-ahead retired, offline (`perf/v0.3.5-draw-prep`, 2026-12-02)
+
+A changed list index resumes the lifted pass at `0x15334`, after its one read, with the bytes read: 86 of 86 entries exact, 1,470 of 1,470 one-read schedules exact (reading it again is wrong in 697 of 980), 7,620 late
+indices exact, 148 of 148 on the real drain code. The retired look-ahead's 170 differences are traced: its extra read moved the writer, and all 170 are exact when writers count semantic reads only; it decided on bytes it did not use, so it is out of the source and kept
+only as the test's negative control. `trk_05`, offline. See the contract document.
+
+## Native W6: continuation inside a list entry, offline (`perf/v0.3.5-draw-prep`, 2026-12-02)
+
+The native prefix can also resume the lifted pass inside an entry, at `0x11F40`, right after the one read of a submesh record whose bytes it keeps. `trk_05` only: 161 of 161
+operations exact with byte-identical state outside justified dead ranges, 46 of 46 on the real drain code, 27 of 27 planted faults, and the five late submesh kinds go from 70 and 729 terminal (50 and 345
+with the boundary between entries) to 0. Return addresses become `0x15108`, `0x157BC` and `0x549C`, each shown equivalent. Offline, no live use; interrupts, other read-once classes, unknown commits and concurrency stay open. See the contract document.
+
+## Native W6: continuation study, one boundary works, mid-entry does not (`perf/v0.3.5-draw-prep`, 2026-12-02)
+
+Offline, `trk_05` only. A native prefix now hands the node-list pass to the unmodified lifted suffix at the registered entry `0x157E0` (between two list
+entries): 75 of 75 boundaries exact, state byte-identical to the lifted checkpoint outside disassembly-justified dead ranges, 150 of 150 on the
+real drain and coherency code, 19 of 19 planted bridge faults caught. The saved return address must be `0x549C`, because `0x5450` is not a registered entry. It
+closes late list indices (441 stopped runs, now 0) and part of the late unsupported submesh values (70 to 50 of 276 terminal); the rest changed after their
+own entry's effects, which this boundary cannot carry (finer one named, not built). Not recovery from sink or allocator errors; no live use. See the contract document.
+
+## Native W6: depth-pass read schedule, submesh record repaired, offline (`perf/v0.3.5-draw-prep`, 2026-12-02)
+
+The lifted read point of every input class is recorded and probed. The submesh record is now read where the body reads it: 55 of 276 changed-value
+schedules differed on `trk_05`, 0 now; all ten fixtures exact, 39/39 planted faults, adapter 10/10. Not closed: a record that turns unsupported after
+effects has no continuation, and the other classes are still read once. `trk_05` 45 -> 14 us, `res_03` 80 -> 22 us. See the contract document.
+
+## Native W6 Milestone 4, second step: shadow cascades, offline (`perf/v0.3.5-draw-prep`, 2026-12-02)
+
+The context's matrix cache and register-binding words are decoded, and the complete depth pass (opaque draws, long node
+programs) is exact on 10 of 42 fixtures (3 before). 34 of 34 planted faults rejected, runtime adapter 10/10 on all ten, 0 wrong. `res_03`
+whole pass 79 -> 20 us median (PGO). Four earlier errors were found and fixed. Offline only, no coverage or FPS claim, live
+contracts unchanged. See the contract document.
+
+## Native W6 Milestone 4: first real track pass, offline (`perf/v0.3.5-draw-prep`, 2026-12-02)
+
+A second pass shape (node-list depth pass, flags `0x0453`) is exact on two captured track fixtures
+(`trk_05`/`trk_20`): 13 ordered events, 13/13 planted faults caught, runtime adapter 10/10, 0 wrong in a one-in-three
+byte sample. Whole pass 45.4 -> 13.0 us median (PGO). Offline only; live contracts are unchanged and no coverage or FPS
+is claimed. Three Milestone 3 errors were found and fixed. See the contract document's Milestone 4.
+
+## VRR / allow-tearing setting integrated, default off (`perf/v0.3.5-draw-prep`, 2026-12-02)
+
+- `video.vrr` / `RSX_VRR=1`, F1 VIDEO "Variable refresh / allow tearing" (restart). Runtime `056dd634`, patch `68ccc37f`. 832 policy checks, settings and manifest tests pass; 14 short races on 01.04 and 2.11 without errors, clock kept in matched pairs. Nothing about the monitor is proved. See [plan-vrr.md](plan-vrr.md).
+
+## VRR policy helper and its tests, not wired in (`perf/v0.3.5-draw-prep`, 2026-12-02)
+
+- Runtime `31ea37e5` adds `libs/video/rsx_vrr.h` (opt-in `RSX_VRR=1`, unused by the backend); patch `9109ce2f` (fresh apply: 690 files raw-identical, 13 by line endings only, 0 different).
+- `scripts/test/vrr_policy.py`: 736 checks; with `--device` a real window on the RTX 4060: legal tearing S_OK, interval 1 + tearing INVALID_CALL, one real fallback. Results and limits: [plan-vrr.md](plan-vrr.md).
+
+## 02.11 PGO retained; packaging checks the 2.11 profile; VRR audit (`perf/v0.3.5-draw-prep`, 2026-12-02)
+
+- `--profile-211`/`--pgo-profile-211` validated nothing before; now target, hash and "used by this build" (`scripts/test/player_package.py`, `pgo_target.py` 27 checks). Identity manifest saved beside the profile; `D:\pt5-211
+oot` and `shadercache` recycled.
+- VRR: source and capability audit only, [plan-vrr.md](plan-vrr.md). Tearing capability is supported here; no sign that VRR is on. No code yet.
+
+## First source-fit 02.11 PGO build (`perf/v0.3.5-draw-prep`, 2026-12-02)
+
+- `pgo.py` and `clean_build.py` know the target: separate paths, pinned executable, profile record, wrong-target refusal (`scripts/test/pgo_target.py`); 01.04 behaviour and files unchanged (`4ceff838`, map `16990df4`, profile `9b0a3bef`).
+- Control `ce6e52e3` (non-PGO) and candidate `fa345576` (profile `edfd8f04`, 0 stale, 21 without record), same tree, lift, runtime, options.
+- Monza A B B A, 30 s on the same endpoints: 29.0 -> 32.7 FPS, CPU/frame 240.7 -> 203.4 ms (-15.5%), CPU per simulated second -4.9%, race clock 0.9958 -> 0.9966. Car list 37.4 -> 39.3 FPS, CPU/frame -7.9%.
+- 2.11 picks random opponents each boot (different fields, some new shaders in each run); stock root, no mod covered.
+- `src/gen/ppu_hle_nids.cpp` regenerated: a 0.3.5 clean build would have refused its stale copy.
+- Record: [pgo.md](pgo.md), "2.11 profile-guided build". Not a default, not released.
+
+## 0.3.5 W6 re-entry with one extra lane: pilot failed, recommend parking (`perf/v0.3.5-draw-prep`, 2026-12-01)
+
+- `GT5P_W6_REENTER_MAX_EXTRA` (default 1, only with the still-off `GT5P_W6_REENTER`) caps newly taken lanes per pass; tests pass for 0, 1 and 3.
+- Functional run clean: 1,024 unique claims, work spread over four lanes (peak overlap 4: not a two-lane mode).
+- Clock pilot with CPU and clock on the same endpoints, first 10 s: clock/wall 0.992 OFF, 0.952 one extra; 4 against 27 steps short; CPU per simulated second +8.7%. Early pacing better (p99 48 to 37 ms), FPS +1.2 then none.
+- Stopped by its own rule. Park the prototype and go to the isolated 02.11 PGO. See [w6-scheduling-reentry.md](w6-scheduling-reentry.md).
+
+## 0.3.5 W6 re-entry race-clock loss diagnosed: simulation thread starved, not timers or vblanks (`perf/v0.3.5-draw-prep`, 2026-12-01)
+
+- Race clock read from guest memory at each vblank (`scripts/diag/clock_rec.py`). Four OFF/ON pairs: first 10 s 0.991-0.997 OFF against 0.947-0.983 ON; 1-5 steps lost OFF, 14-43 ON; 6-9% more CPU per simulated second. Vblanks and timers are not lost or late.
+- The simulation thread does the same work but waits ready 19% to 38% of the heavy phase, its slack falls from 27% to 6%, and the guest CPUs go from 16% to 4% idle.
+- A placement change for the woken lanes (`GT5P_W6_REENTER_AVOID`) did not help (22 steps lost against 15) and was removed.
+- Missing edge: which threads occupy the guest CPUs. Details and next test: [w6-scheduling-reentry.md](w6-scheduling-reentry.md). `GT5P_W6_REENTER` stays off.
+
+## 0.3.5 W6 re-entry prototype (`GT5P_W6_REENTER`, default OFF): faster pacing, more CPU, slower race clock (`perf/v0.3.5-draw-prep`, 2026-12-01)
+
+- A committed ready store may wake W6 lanes pruned from the running pass, once per pass, within the guest's limits (01.04 registration only). Both gate tests pass; a 400 ms functional run had 221 launches on expanded lanes, 490 unique claims and retirements, 0 render errors.
+- Monza, same non-PGO executable, OFF/ON/ON/OFF: 44.46, 47.23, 48.39, 46.44 FPS; late 51.8, 44.1, 41.6, 49.0%; busiest lane 18.2, 9.9, 9.8, 18.1 ms a frame; process CPU 153.3, 156.1, 154.8, 147.4 ms a frame.
+- **Race clock over real time 0.991, 0.968, 0.971, 0.988: about 2% slower ON, both pairs, cause unknown.** Two pairs, one route; the OFF runs alone differ by 2 FPS. Stays off.
+- Details, host checks and limits: [w6-scheduling-reentry.md](w6-scheduling-reentry.md). Raw: `scratch/pv/m112-*`, `m115-*`.
+
+## 0.3.5 W6 pruning/re-entry diagnostic checkpoint (`perf/v0.3.5-draw-prep`, 2026-12-01)
+
+One default-off private diagnostic relink, one rendered Monza window (401.4142 ms)
+and a same-executable unarmed control; no concurrency override or native model
+expansion. New `scripts/diag/w6_sched.py` / `w6_sched_probe.cpp` record bounded
+host selection/join snapshots and sparse WWS queue decisions; neither is in the
+production build. Actual-recorder and conservative-correlator tests are in
+`scripts/test/w6_sched.py`. Full source contract, causal sequences, observer
+limits and next fix design: [W6 re-entry](w6-scheduling-reentry.md).
+
+**Confirmed host re-entry exclusion, not universal serial W6:** actual guest
+priorities `07 07 07 07 07 07 00 00` at `0x4FFC2BD8`, max 4, ready 8, nSpus 5,
+dispatch allow FF. Of 192 dispatches, 144 select lane 0 only; 626 launches split
+532/38/1/55 across lanes 0/1/2/3. 591 successful type-1 claims in 31 complete
+passes follow a failed join and a new claim decision while otherwise priority/
+host-mask-eligible lanes remain pruned. These are scheduling opportunities,
+not independent jobs or saved milliseconds. Full-lane retries show both real
+multi-lane work and early exits at zero entries/nonzero dependency barriers.
+
+Evidence `scratch/pv/m111-*`: 15,184 records, zero drops/quiesce waits; 191 complete
+passes plus two edges. Three host snapshots detect changes; the snapshots are
+not globally consistent even when before/after fields agree. Ready notification
+associations are time candidates, not verified producer enqueue generations.
+Private engine `78F9AC6F...` is a non-PGO two-unit relink of `D:\pt5-w6cap`.
+Armed/control 43.4/42.0 FPS, 6.65/6.71 process cores; armed max interval is worse
+(170.3/87.3 ms). One pair and a 400 ms observer in a 30 s mean cannot exclude
+overhead or support a performance claim. The m110 headless pilot skipped the
+backend and is not accepted as the rendered race/control result.
+
+Next design only: initialize excluded lanes' arguments before pass publication,
+coalesce committed ready notifications, and permit at most one W6-only pruned
+lane reconsideration burst per pass under existing join_lock/remaining/CAS/event
+accounting and guest bounds. Continuous readyCount polling has different wake
+storm behavior. First validate unique queue claims, lane progress/retirement,
+barriers, publication lifetimes and exactly-once host accounting in a bounded
+harness; a live scheduling experiment requires the next review decision.
+Existing lifted IRQ/body behavior remains; native M4's full ownership/partial-
+effect blockers are not imposed wholesale on this scheduling investigation.
+
+Production runtime remains clean at `04e4ee20`; cumulative patch, reference
+exe/map, profile, partial M4 and private fixtures are retained. No PGO/02.11/VRR
+campaign or live native activation. The actual-pass-argument oracle correction
+and historical qualifications in the previous checkpoint remain in force.
+
+## 0.3.5 W6 scheduling audit checkpoint; native expansion paused (`perf/v0.3.5-draw-prep`, 2026-12-01)
+
+Coordinator direction changed at the safe boundary: preserve model-family work,
+audit W6 concurrency read-only, then stop for direction. No new live native hook,
+game run, concurrency override, whole-game build, second-target build or PGO work
+in this continuation. Runtime HEAD `04e4ee20` and its clean working tree retained.
+The coordinator's runtime check establishes source equivalence after line-ending
+normalization, not raw-byte identity; the pinned-HEAD warning was not silenced.
+
+- **Scheduling lead:** saved startup registers W6 `MdlSetJobArray` with min/max
+  contention 1/4 on PDI's five-SPU instance, with four host lane threads. Saved
+  `m105-w6w5.csv` has 835 body starts on one thread, 108 dispatches sending one
+  lane and one sending four, all with ready 8. In that four-lane pass, all lanes
+  leave empty by 35 us; next body starts at +879.1 us. Host idle pruning and joins
+  restricted to `lane_in` are a concrete re-entry lead. They do not prove cause,
+  guest-intended parallelism or job independence. Actual W6 priority bytes and
+  complete WWS queue/publication ordering remain missing. Reproducer:
+  `scripts/diag/w6_dispatch_audit.py`; evidence `scratch/pv/m109-*`.
+- **Preserved partial M4:** split the model rejection into seven structural
+  reasons, retaining all checks. `w6_model_inventory.py` inspects manager-delivered
+  initial LS headers: 38/42 fixtures have the 230-node family and the same two
+  expression groups, with three short colour/scale programs. This is not 175
+  expression programs and the 96.3% M3 number is first rejection at a compound
+  gate, not expression-evaluation cost. Node-list rendering and bindings remain
+  separate unsupported operations. No complete track pass is newly eligible.
+- The offline compiler now compiles a bounded material-expression form to typed
+  arithmetic (add/subtract/multiply and negation), keeping the packed stack's
+  fourth output word. 144 changed-program/value **complete passes** are exact
+  against lifted execution. This is a preparation step for the common family,
+  not completion of M4, new live coverage or a new cost/speed-up result. No new
+  byte-fuzz campaign or real-runtime-adapter check was run on this extension.
+- **Oracle correction:** mutation helpers had read initial LS `0xC40`, a previous
+  job's pass pointer, before the body's descriptor GET. They now target the actual
+  r3 observed at pass entry `0x5158`. Job 5 has initial `0x41B4FBF0`, actual
+  `0x41B4C0F0`. Earlier M2/M3 targeted-mutation counts do not prove the named active
+  inputs were changed. The corrected suite passes (`m108-correct-pass-suite.txt`):
+  144 expressions, 1,021 slab sizes, 229 allocator states (95 declined, 33 reference
+  failures), 256 tag masks, 32 relocations, 45 chains, 400 matrix sets, 300 camera
+  sets, 200 visibility sets; no wrong results. Writer and input-changed/terminal
+  cases remain separate. Broad byte mutation, unmodified-fixture matches and
+  the separate adapter test are not automatically invalidated by this address bug;
+  the one-fixture live-out and ownership limitations remain.
+- All 32 track fixtures captured by Opus pass transcript+handoff replay
+  (`m108-track-replay.txt`); private raw inputs and the bounded header-size capture
+  filter are preserved. The earlier 42-fixture structural suite had one exact
+  original shape and 41 no-effect declines. Current complete-pass validation uses
+  job 5; remaining native track expansion is paused.
+- Future candidates inventoried only: isolated source-fit 02.11 PGO (current
+  helper paths are 01.04-centric; verify exact Master Mod overlay/routes), and
+  optional VRR (current swapchain/Present paths have no tearing support). Other
+  proposed optimizations retain the coordinator's qualifications.
+
+Details, missing evidence and the next bounded observation:
+[W6 concurrency audit](w6-concurrency-audit.md).
+
+## 0.3.5 Native Scene-Processing Milestone 3: integration candidate, offline; 1.9% coverage (`perf/v0.3.5-draw-prep`, 2026-12-01)
+
+- The tag mismatch the coordinator found is resolved: lock-line commands ignore the tag, the traced value is the last `MFC_TagID` write, and native now models that latch. All tags are compared; 256 other manager tag masks are exact.
+- Boundary is the pass function `0x5158` (return `0x42FC`); lifted setup, finish and manager stay. `scripts/test/native_w6.py`: job 5's 118 events identical, 0 wrong in every changed-input set and in byte mutation (78,535 exact, 5,780 declined). Runs where the reference stopped are counted apart.
+- `scripts/test/native_w6_runtime.py`: adapter on the real runtime, manager, prefetch and interrupt; 10/10 cases identical. Pass median, lifted to native: 207.9 to 38.8 us (PGO), 205.4 to 29.4 us (PGO + FMA). Offline, one warm fixture.
+- Live, observation only (`scripts/diag/w6_cov.py`, `GT5P_W6_COV`), one Monza second: **48 of 2,487 workload 6 jobs (1.9% of body time) are the supported shape**; 96.3% of the time declines at the model's expression/animation tables. About 0.25 ms a frame if the offline ratio held, so no live substitution is proposed.
+- Raw results: `scratch/pv/m107-*`. Limits and the contracts still open: Milestone 3 in [v035-scene-producer-contract.md](v035-scene-producer-contract.md).
+
+## 0.3.5 Native Scene-Processing Milestone 2: offline Variant-A operation, strict effect parity (`perf/v0.3.5-draw-prep`, 2026-12-01)
+
+- `src/gt5p_native_w6.{h,cpp}` (offline only: not in the build, no switch, no live run) compiles one complete W6 operation, an instanced static-mesh MDL3 pass, from descriptors. `scripts/test/native_w6.py` compares it with the real lifted `b0173BF00` + `wwsjob` in isolated memory: all 68 ordered external effects of `w6_job_05` are identical, bytes and padding included. 1 of 10 fixtures is eligible; 9 decline with no effects.
+- Changed-input comparison, all exact: 1,021 slab sizes, 382 allocator states, 32 relocations, 45 chain lengths, 400 matrix sets (6,842 instances culled), 300 camera sets, 200 visibility sets. Byte mutations (all inputs, three edits each): 80,106 exact, 5,900 declined without effects, **0 wrong** (22 more put the allocator outside the captured table and both stop).
+- Corrections to the first draft, found by disassembly and by the mutation run: the free list is a count and stack, not a mask; EA to IO goes through the guest table; the instance list is chained 31-entry blocks; the node program is byte-coded; material/pass/texture/vertex-format strides are 52/40/68/120; `LS 0x39640` etc. are the previous job's leftovers; culling, visibility bits and fragment-constant generations exist; its 43-word comparison was vacuous.
+- The pass context and model header are per-job input DMA, so their exit local store is dead.
+- `w6_replay.py` hardened (LSA, tag, exact IRQ-prefetch identity, hand-off check, explicit unhandled channels): 10/10 match, 8/8 tampered fixtures rejected. `GT5P_W6_FIXTURE` bounds file bytes before writing and removes partial files; the scene DMA/gather natives decline while the MFC trace is armed (syntax-checked, not run in game).
+- Not measured: timing, live coverage, contention. See the Milestone 2 limits in [v035-scene-producer-contract.md](v035-scene-producer-contract.md).
+
+## 0.3.5 Native Scene-Processing Milestone 1: W6 (`b0173BF00`) -> W5 (`b01968CC0`) Boundary Contract & Executable Replay (`perf/v0.3.5-draw-prep`, 2026-12-01)
+
+Coordinator qualification (`d453919`): the results below establish useful address/order
+associations and captured-span output transcripts. They do not establish committed queue
+generations, input immutability or full-state/IRQ/concurrency parity. Q fires before push
+commit; the analyzer pairs descriptor EA chronology. Replay injects recorded read/atomic
+responses and skips selected manager-prefetch-classified events. Independently replaying
+the six Variant-A fixtures reproduced their transcript matches, but all six have 36 final
+GPR differences and 224–731 differing LS bytes, excluded from current acceptance. The
+"immutability proof" and unqualified full-contract claims below are superseded by these
+limits and the reviewed M1 section in `docs/v035-scene-producer-contract.md`. Proceed with
+an offline native Variant-A semantic implementation while hardening the oracle; retain
+original allocator operations/publication order. No live allocator batching, cached input
+snapshot or native job substitution yet.
+
+- **Targeted instrumentation (default OFF; `scratch/runtime` `04e4ee20` adding default-OFF `g_ps3_mfc_trace` in `spu_wrch`, cumulative patch `B88F3097...` fresh-apply verified onto `5244db9`; `D:\pt5-w6cap\gt5.exe` non-PGO scratch build, reference `build\gt5.exe` `4CEFF838...` untouched):**
+  - Fixed `wwsjob 0x3080` `desc_ea` halfword mask (`(w0 & 0xFFFF) == 1`), added `'M'`/`'U'` (`dma1`/`dma2`/`userData`) at `wwsjob 0x31B0` for W5+W6, added void observer `gt5p_chain_w6_push` (`'Q'`) at `b0173BF00 0x1B668`, and added bounded `GT5P_W6_FIXTURE` capturer (`src/gt5p_w6_fixture.cpp`, `32 MiB` hard cap).
+- **Exact `W6 -> W5` producer-consumer identity (`m105-w6w5.csv`, `scripts/diag/w6w5_link.py`, 400.5 ms Monza, `0` drops, `0` W6 bails):**
+  - **`1,157 / 1,157` (`100.0%`)** of `W5` (`b01968CC0`) jobs matched 1-to-1 by chronological `desc_ea` to a preceding `W6` `type=1 size=80` push into `W5` `hd_ea = 0x01AC1600` (`overwritten_before_consume=0`, `1,022` unique `desc_ea`s, `135` reused, `W6 push -> W5 start` median `42.6 us`, `1..14` W5 jobs per Variant-B W6 job).
+  - Complete-span wall: `W6` `835` jobs = `346.70 ms` (`median=123.3 us`, `p95=1,998.2 us`, `max=5,296.6 us`); `W5` `1,157` jobs = `52.59 ms` (`median=24.7 us`).
+- **Complete-operation fixtures & executable reference replay (`scripts/test/w6_replay.py`, linking real `b0173BF00/spu_recomp.c` + real `wwsjob/spu_recomp.c`):**
+  - Captured **10** real complete `W6` operations (`7.68 MiB` total, `0` truncated): `6` Variant-A RSX-only (`scratch/pv/w6_fixtures`, `321–963` ops) + `4` Variant-B `W6 -> W5` emitting (`scratch/pv/w6_fixtures_w5`, `529–9,923` ops, `1–14` W5 job descriptors, up to `284` RSX-allocator atomic pairs per job).
+  - **Executable replay: `10 / 10 PASS` (`0` mismatches)** across `20,701` MFC ops (`17,216` GETs, `1,304` PUTs = `571,704 B`, `2,150` atomics, `31` explicitly accounted `wwsjob` next-job IRQ prefetches).
+  - **Immutability proof:** `0` scene/model/material GETs changed across re-reads (`17–2,427` identical redundant re-reads/job); only WWS queue headers (`0x01AC1600`/`0x01AC0C80`) and W6's own atomic cache line mutated mid-job.
+- **Full boundary contract & implementable native host design:** documented in [docs/v035-scene-producer-contract.md](v035-scene-producer-contract.md) (Milestone 1 section). Checkpoint sent to coordinator before starting native Variant-A/B implementation.
+
+## 0.3.5 `SPU_LS_DIRECT` W6 quiet-host retest (`m104`, 3 balanced Monza pairs) — FLAT / NO MATERIAL GAIN (`perf/v0.3.5-draw-prep`, 2026-12-01)
+
+- **Context (user steering):** User reported running another game during the earlier `m103` screen, which is a plausible external contention confound for `m103`'s Pair B drop (`m103` is labeled potentially affected, preserved unchanged, and not retrospectively corrected). Deferred archival/closeout to retest the exact same `2ed1da2` / `scratch/runtime` `0c2b3e68` experiment under verified quiet-host conditions.
+- **Rebuilt paired non-PGO 01.04 candidates (staged & kept on `D:` for review; reference `build\gt5.exe` `4CEFF838FEF4F033...` and `build\gt5.map` untouched):**
+  - Identical Release non-PGO toolchain (`-DGT5P_TARGET=BCUS98114-v104 -DGT5P_PGO_AUTO=OFF -DCMAKE_EXE_LINKER_FLAGS=/MAP`, `clang-cl 23.1.3`, `scratch/runtime` `0c2b3e68`, paired DXC DLLs `F79943B0...` / `62736E99...`, `GT5P_SPU_FMA` unset), differing **ONLY** in `GT5P_SPU_LS_DIRECT_W6`:
+    - `OFF`: `D:\pt5-w6dir-off\gt5.exe` (`129511D301B7C9B7...`, `gt5.map` `25.6 MB`)
+    - `ON`:  `D:\pt5-w6dir-on\gt5.exe` (`A4E9A621298B33B3...`, `gt5.map` `25.6 MB`)
+  - Verified in `build.ninja`, `.map`, and `b0173BF00/spu_recomp.c.obj`: `0` PGO mentions in both; `SPU_LS_DIRECT=1` ONLY on portable `b0173BF00/spu_recomp.c` in ON; `ls_ptr` loads in `17C38+23AB0` = `48` (OFF) vs `0` (ON); `spu_register_function_direct_ls` present in ON `.map` only. (Prior `m103-on-smoke` / `m103-off-hud` functional/HUD controls remain valid since sources did not change.)
+- **Quiet-host verification (`scratch\pv\m104-host-check.log`, 7 short-interval 2 s checks pre-each-run & post-last):**
+  - `HostCPU`: `8.31%` to `14.58%` across 12 logical CPUs (mean `10.6%`; top process `SignalRgb` `7.9–19.2%` of 1 core = `<1.6%` total); `GPU3D`: `0.22%` to `0.28%` on all 7 checks (no concurrent game or background load; zero runs aborted).
+- **Three predeclared balanced uninstrumented Monza pairs AB / BA / AB (`-Monza -Cpu -Settle 30`, `RSX_DRAWPROF=0 RSX_REPLAYPROF=0 GT5P_PRESENT_PROF=0`, `0` profiler lines and `0` `PSO FAIL`/`FATAL`/`CMD_CHECK` in all 6 `.err` logs; startup `[spu] build: SPU_LS_DIRECT_W6=0` vs `1` verified on every run):**
+  - `m104-off-1` (`OFF`): `47.0 FPS` (`1,420` f / `30.20 s`, med `19.1`, p99 `45.9`, max `128.1`, late `44.7%`), `ProcCPU/f 144.60 ms` (`6.80` cores), `walk 13.38/13.06`, `Pres/f 12.92`, `Rep/f 12.86`, `TopLane/f 16.90 ms` (`79.5%`c), `SumLane/f 74.98 ms` (`17`L).
+  - `m104-on-1` (`ON`): `46.0 FPS` (`1,387` f / `30.20 s`, med `19.6`, p99 `45.4`, max `144.4`, late `47.4%`), `ProcCPU/f 147.95 ms` (`6.80` cores), `walk 13.49/13.09`, `Pres/f 13.24`, `Rep/f 13.25`, `TopLane/f 17.81 ms` (`81.9%`c), `SumLane/f 76.98 ms` (`17`L).
+  - `m104-on-2` (`ON`): `48.1 FPS` (`1,450` f / `30.10 s`, med `18.8`, p99 `35.3`, max `55.0`, late `42.2%`), `ProcCPU/f 142.50 ms` (`6.85` cores), `walk 12.99/12.63`, `Pres/f 12.67`, `Rep/f 12.73`, `TopLane/f 16.82 ms` (`80.8%`c), `SumLane/f 74.44 ms` (`16`L).
+  - `m104-off-2` (`OFF`): `47.6 FPS` (`1,439` f / `30.20 s`, med `19.2`, p99 `36.6`, max `58.6`, late `44.6%`), `ProcCPU/f 145.22 ms` (`6.92` cores), `walk 13.31/12.94`, `Pres/f 12.98`, `Rep/f 12.52`, `TopLane/f 17.48 ms` (`83.3%`c), `SumLane/f 75.16 ms` (`16`L).
+  - `m104-off-3` (`OFF`): `47.6 FPS` (`1,436` f / `30.20 s`, med `19.2`, p99 `35.5`, max `69.5`, late `45.1%`), `ProcCPU/f 144.40 ms` (`6.87` cores), `walk 13.23/12.85`, `Pres/f 13.26`, `Rep/f 12.59`, `TopLane/f 17.10 ms` (`81.3%`c), `SumLane/f 75.30 ms` (`16`L).
+  - `m104-on-3` (`ON`): `48.1 FPS` (`1,451` f / `30.20 s`, med `18.9`, p99 `35.5`, max `69.8`, late `42.0%`), `ProcCPU/f 143.16 ms` (`6.88` cores), `walk 13.04/12.65`, `Pres/f 12.66`, `Rep/f 12.15`, `TopLane/f 17.13 ms` (`82.3%`c), `SumLane/f 75.01 ms` (`16`L).
+- **Paired deltas (`ON - OFF`, all 3 predeclared pairs included):**
+  - **Pair 1 (AB):** FPS `-1.00 (-2.13%)`, Late `+2.70 pp`, `ProcCPU/f +3.35 ms (+2.32%)`, `TopLane/f +0.91 ms (+5.38%)`, `SumLane/f +2.00 ms (+2.66%)`, `WalkC/f +0.03`, `Pres/f +0.32`.
+  - **Pair 2 (BA):** FPS `+0.50 (+1.05%)`, Late `-2.40 pp`, `ProcCPU/f -2.72 ms (-1.87%)`, `TopLane/f -0.66 ms (-3.78%)`, `SumLane/f -0.72 ms (-0.96%)`, `WalkC/f -0.31`, `Pres/f -0.30`.
+  - **Pair 3 (AB):** FPS `+0.50 (+1.05%)`, Late `-3.10 pp`, `ProcCPU/f -1.25 ms (-0.86%)`, `TopLane/f +0.03 ms (+0.16%)`, `SumLane/f -0.28 ms (-0.38%)`, `WalkC/f -0.20`, `Pres/f -0.60`.
+  - **3-Pair Mean (`OFF -> ON`):** **FPS `47.40 -> 47.40` (`+0.00`, `0.00%`)**, Late `44.80% -> 43.87%` (`-0.93 pp`), Med `19.17 -> 19.10 ms`, p99 `39.33 -> 38.73 ms`, Max `85.40 -> 89.73 ms`, **`ProcCPU/f` `144.74 -> 144.53 ms` (`-0.20 ms`, `-0.14%`)**, `Cores 6.86 -> 6.84`, **`TopLane/f` `17.16 -> 17.25 ms` (`+0.09 ms`, `+0.54%`)**, **`SumLane/f` `75.14 -> 75.48 ms` (`+0.33 ms`, `+0.44%`)**, `WalkW/C 13.31/12.95 -> 13.17/12.79 ms`, `Pres/f 13.05 -> 12.86 ms`, `Rep/f 12.66 -> 12.71 ms`.
+- **Conclusion (STOP — no material gain under quiet host):** Under verified lower-contention conditions (`GPU3D 0.22–0.28%`, `HostCPU 8.3–14.6%` on short pre/post checks; note these support lower apparent contention but do not prove continuously zero external load or identify the cause of every run difference), `SPU_LS_DIRECT` on portable W6 (`b0173BF00`) established **no reproducible material speedup** across the predeclared three pairs (`0.00 FPS` mean, `-0.14%` ProcCPU/f, `+0.09 ms/f` top lane, `+0.33 ms/f` sum lanes; 2/3 pairs slightly favor ON by `+0.50 FPS` while Pair 1 favors OFF by `-1.00 FPS`, and even Pairs 2–3 alone average only `-0.32 ms/f` top lane and `-0.50 ms/f` sum lanes). Top host-lane CPU is not exclusive W6 CPU, non-W6 thread deltas are not excluded, and no release-wide/all-image impossibility claim is made.
+- **Zero-cost closeout completed (2026-12-01):**
+  - Archived complete reproducible experiment as optional, private-source-free patch bundle under `patches/experiments/spu-ls-direct/` (`runtime.patch` `8,230` B, `repo.patch` `41,159` B, `README.md`; NOT read or auto-applied by `scripts/setup_runtime.py`).
+  - Reverted `scratch/runtime` to `42884383` and restored canonical cumulative `patches/ps3recomp-5244db9-local.patch` (`4,284,311` B, SHA-256 `1AAA8770C1A0FBDD...`, byte-identical to `4586213`); verified fresh-apply onto `5244db9` (`autocrlf=false`) and verified both optional archive patches pass `git apply --check`.
+  - Removed `GT5P_SPU_LS_DIRECT_W6` from `CMakeLists.txt`, startup log from `src/main.cpp`, and `scripts/test/spu_ls_direct.py` from the active tree (`0` hits for `SPU_LS_DIRECT`/`g_spu_any_direct_ls`/`spu_enforce_direct_ls` across `scratch/runtime`, `CMakeLists.txt`, `src/`, `scripts/`).
+  - Recycled obsolete `D:\pt5-w6dir-off` (`758.7 MB`) and `D:\pt5-w6dir-on` (`758.7 MB`) to the Windows Recycle Bin (not emptied; `C: 42.32 GB` / `D: 184.17 GB` free). Reference `build\gt5.exe` (`4CEFF838FEF4F033...`) + `build\gt5.map`, `m103`/`m104` raw evidence, and HUD captures preserved.
+  - **Retained 0.3.5 branch inventory (HOLD pending coordinator direction):**
+    - Production gains: `RSX_IX_FAST=1` + `RSX_VCB_WB=1` desktop defaults (Monza walk CPU `-7.6%`, `present` CPU `-7.1%`, HSR walk CPU `-9.9%`; rollback `=0`), plus `933dfa9` `<=4`-CPU startup protection (defaults both OFF on `<=4` logical CPUs due to unresolved 4c/4t adverse result; explicit env still overrides).
+    - Default-OFF diagnostics retained: `GT5P_W4_PUB_SHADOW`, `GT5P_CHAIN_REC` v2 (with `spu_coh_unwatch_line`), and `GT5P_SAMPLE_WID_TOP`.
+    - Release-prep / limitations owed before any 0.3.5 release: resolve or keep documented the `<=4`-CPU 4c/4t adverse behavior, rebuild/refresh PGO profiles for both 01.04 and 02.11 if shipping, run full release acceptance/AV checks, and confirm no stale unguarded experiments.
+
+## 0.3.5 `SPU_LS_DIRECT` W6 non-PGO live screen — INCONCLUSIVE / STOP (`perf/v0.3.5-draw-prep`, 2026-12-01; potentially affected by concurrent game)
+
+- **Paired non-PGO 01.04 builds (staged on `D:`, cleaned after screen; reference `build\gt5.exe` `4CEFF838FEF4F033...` and `build\gt5.map` untouched; fixed `CMakeLists.txt` `GT5P_MAIN_DEFS` ordering so `GT5P_SPU_LS_DIRECT_W6_COMPILED=1` reaches `src/main.cpp`):**
+  - Identical Release non-PGO toolchain (`-DGT5P_TARGET=BCUS98114-v104 -DGT5P_PGO_AUTO=OFF`, `clang-cl 23.1.3`, `scratch/runtime` `0c2b3e68`, paired DXC DLLs beside each EXE, `GT5P_SPU_FMA` unset), differing **ONLY** in `GT5P_SPU_LS_DIRECT_W6=OFF` (`3F5FFD3BCC73DADB...`) vs `=ON` (`397AC2299227EF5A...`).
+  - Verified in `build.ninja` & linked `.obj`: `SPU_LS_DIRECT=1` on portable `b0173BF00/spu_recomp.c` only (`0` other files, `0` PGO launchers); `b0173BF00` `ls_ptr(17C38+23AB0)` `48 -> 0`; `spu_register_function_direct_ls` & `spu_enforce_direct_ls_slow` linked.
+- **Functional smoke ON & normal-speed HUD clock controls (separate from perf runs; sparse real GPU backbuffer `CELLMARK_DUMP`):**
+  - `m103-on-smoke` (`ON`, `RSX_CMD_CHECK=1`): `[spu] build: SPU_LS_DIRECT_W6=1 (portable b0173BF00 only)`, `0` `CMD_CHECK`, `0` `PSO FAIL`, `0` `FATAL`, `0` audio NaNs/underruns; inspected BMPs show clean 3D rendering/HUD; HUD elapsed `0:15.966 -> 0:23.083` (`7.117 s` over `7.160 s` wall = **`0.9940x`** real time).
+  - `m103-off-hud` (`OFF`, uninstrumented): `[spu] build: SPU_LS_DIRECT_W6=0`; HUD elapsed `0:17.216 -> 0:24.000` (`6.784 s` over `6.779 s` wall = **`1.0007x`** real time).
+- **Two balanced uninstrumented Monza AB/BA pairs (`-Monza -Cpu -Settle 30`, `0` `[drawprof]`/`[replayprof]`/`[present-prof]`/`[sample]` lines verified in all 4 `.err` logs; non-PGO screening experiment, not compared to PGO release):**
+  - `m103-off-a` (`OFF`): `47.93 FPS` (`1,449` f, med `18.9`, p99 `44.5`, max `120.2`, late `41.6%`), `walk 13.03/12.66 ms/f`, `ProcCPU/f 142.34 ms`, `TopLane/f 16.58 ms`, `SumLane/f 74.17 ms`, `Pres/f 12.57`, `Rep/f 13.14`.
+  - `m103-on-a` (`ON`): `48.17 FPS` (`1,454` f, med `18.5`, p99 `41.2`, max `125.4`, late `40.5%`), `walk 12.87/12.53 ms/f`, `ProcCPU/f 140.21 ms`, `TopLane/f 16.45 ms`, `SumLane/f 72.12 ms`, `Pres/f 12.78`, `Rep/f 12.96`.
+  - `m103-on-b` (`ON`): `40.73 FPS` (`1,231` f, med `23.5`, p99 `52.5`, max `76.0`, late `69.8%`), `walk 14.52/13.89 ms/f`, `ProcCPU/f 162.79 ms`, `TopLane/f 20.02 ms`, `SumLane/f 83.25 ms`, `Pres/f 13.75`, `Rep/f 13.62`.
+  - `m103-off-b` (`OFF`): `38.11 FPS` (`1,156` f, med `25.1`, p99 `46.6`, max `82.8`, late `82.8%`), `walk 15.14/14.35 ms/f`, `ProcCPU/f 170.75 ms`, `TopLane/f 20.33 ms`, `SumLane/f 85.37 ms`, `Pres/f 14.71`, `Rep/f 14.40` (also `pso-worker 1.55 s`).
+  - **Paired deltas (`ON - OFF`):**
+    - Pair A (clean ~48 FPS regime): FPS `+0.25`, `ProcCPU/f -2.13 ms (-1.5%)`, **`TopLane/f -0.13 ms (-0.8%)`**, `SumLane/f -2.05 ms`.
+    - Pair B (~20% slower host/regime shift across all threads on both runs): FPS `+2.62`, `ProcCPU/f -7.97 ms (-4.7%)`, **`TopLane/f -0.31 ms (-1.5%)`**, `SumLane/f -2.12 ms`.
+- **Decision (STOP — keep `GT5P_SPU_LS_DIRECT_W6` default OFF; no HSR or 4c/4t campaigns):** Both pairs favor ON for FPS and process/lane CPU per frame, but substantial variation between pairs prevents a confident attribution or a release gain claim. The top host-lane delta is **`-0.13` to `-0.31 ms/frame` (`-0.8%` to `-1.5%`)**; it is not an exclusive W6 measurement. Identical code in other lanes does not prove their changed costs are unrelated: scheduling and producer/consumer effects can propagate. The data also do not establish the cause of the slower second pair, so "host/regime shift" is descriptive, not a diagnosis. No sufficiently isolated saving is established for promotion. Keep the option off; do not broaden images or retrain PGO to chase this result.
+
+Coordinator closeout: preserve this reproducible experiment and compact evidence, but remove its unconditional guard checks from the normal build before treating it as parked. The current OFF build still reads `g_spu_any_direct_ls` on dispatch/drain paths. Archive the experiment separately or gate its whole implementation at compile time; disabled must produce no new hot-path checks. No further game runs or builds are needed for this closeout. Retained renderer improvements and <=4-CPU protection stay unchanged.
+
+## 0.3.5 `SPU_LS_DIRECT` guard/build integration (`perf/v0.3.5-draw-prep`, 2026-12-01)
+
+- **Runtime guard completion (`scratch/runtime` `0c2b3e68`, `patches/ps3recomp-5244db9-local.patch` refreshed `+545 B` and fresh-apply verified `3/3 PASS`):**
+  - Inline fast-path `spu_enforce_direct_ls` in `runtime/spu/spu_context.h` (`if (__builtin_expect(!g_spu_any_direct_ls || !ctx || ctx->ls == ctx->ls_store, 1)) return;`, zero registry scan on normal hops) now guards **all 5 runtime dispatch/drain/IRQ call sites**: `spu_run_with_halt`, `spu_indirect_branch` (fast & slow paths), `spu_drain_call_impl` (`fn(ctx)` and IRQ vector `vf(ctx)`), and `SPU_DRAIN` macro (`_tf(ctx)`).
+  - Audited all `->ls =` assignments across runtime & `src/`: no callee reachable during `b0173BF00` execution modifies `ctx->ls` (only `spu_context_init`, `spurs_job.c:215`, and `spu_raw.c:311` at raw-SPU creation), so straight direct calls/tail calls/`spu_ib_direct` continuations preserve `ctx->ls == ctx->ls_store` once guarded at entry/re-entry. Image-level tracking (`s_direct_ls_img[]`) conservatively rejects any image sharing an `image_id` with a direct-LS TU on alternate `ctx->ls`.
+  - Added compile-time `#error` in `spu_context.h` if `SPU_LS_DIRECT=1` is combined with a pre-existing `#define spu_register_function` (protecting FMA/audio wrappers).
+- **Scoped default-OFF CMake integration (`CMakeLists.txt`, `src/main.cpp`; zero full build / zero live runs / `build\gt5.exe` `4CEFF838FEF4F033...` untouched):**
+  - Added `GT5P_SPU_LS_DIRECT_W6` (default **OFF**), scoped **ONLY** to portable `${GT5P_SPU_GENERATED_DIR}/b0173BF00/spu_recomp.c` (fails loudly if absent; never applied to runtime, FMA/audio/native wrappers, other images, or 02.11).
+  - `src/main.cpp` logs explicit startup build identity (`[spu] build: SPU_LS_DIRECT_W6=1 (portable b0173BF00 only)` vs `0`).
+- **Strengthened offline verification (`scripts/test/spu_ls_direct.py` + `scripts/test/native_scene_dma.py` — ALL PASS):**
+  - Stage A assembly gate counters are explicitly labelled as **heuristic static regex estimates** (body `rsp_ld/st` trims 25 prologue/epilogue insns; not exact runtime memory-op counts).
+  - Stage B parity now compares **exact logical trampoline target IDs** (`off_*`/`on_*`/`spu_indirect_branch`/`NULL`) in addition to 128 GPRs, 256 KB LS, control/event state, callbacks, and 0 NaN bit diffs (`6` LS corners + `256` W6 function states + `20` real W4 `0x8EE8` states).
+  - Added negative compile test for FMA `#define spu_register_function` conflict (`PASS`).
+  - Guard suite now compiles a **real `-DSPU_LS_DIRECT=1` TU** (`direct_tu.c`) and verifies all **5/5** alternate-`ctx->ls` rejection paths before direct code executes: `spu_run_with_halt`, `spu_indirect_branch`, nested `spu_drain_call` -> `spu_drain_call_impl`, inline `SPU_DRAIN` macro, and `spu_drain_call_irq` (`bra 0x100` IRQ vector).
+  - **Honest coverage boundary:** Offline parity covers 4 representative W6 functions (with mocked external callees), 20 real W4 `0x8EE8` states, LS corners, probes, macro guard, and all 5 dispatch/drain/IRQ guard paths; full-job/IRQ live parity and live performance remain unmeasured until an approved build + paired A/B.
+
+## 0.3.5 `SPU_LS_DIRECT` Stage A assembly gate + Stage B offline parity (`perf/v0.3.5-draw-prep`, 2026-12-01)
+
+- **Scope (default OFF, zero game build / zero live runs / zero PGO retrain; `build\gt5.exe` `4CEFF838FEF4F033...` and `build\gt5.map` preserved untouched):**
+  - Runtime (`scratch/runtime` commit `dda36da5`, `patches/ps3recomp-5244db9-local.patch` refreshed and fresh-apply raw-byte-verified `2/2 PASS`):
+    - `runtime/spu/spu_context.h`: opt-in `-DSPU_LS_DIRECT=1` (default OFF, rollback `=0`) addresses `&ctx->ls_store[lsa]` directly inside `spu_ls_read128`/`spu_ls_write128`, preserving `lsa &= SPU_LS_MASK & ~0xFu`, big-endian `SPU_LS_VEC` (`pshufb`), and all probe/watch/SMC paths; redirects `spu_register_function` to `spu_register_function_direct_ls`.
+    - `runtime/spu/spu_channels.c`: release-enforced dispatch eligibility guard (`spu_enforce_direct_ls` at `spu_run_with_halt`, `spu_indirect_branch` fast path, and `spu_indirect_branch` slow path; plus `spu_direct_ls_eligible`). Generic runtime and pointer-backed images (e.g. `spu_raw.c` RAW SPU) remain pointer-backed and unaffected; entering or re-entering a `SPU_LS_DIRECT=1` image with `ctx->ls != ctx->ls_store` aborts loudly in Release builds.
+- **Stage A Assembly Gate (`scripts/test/spu_ls_direct.py`, real `generated/spu_lifted/b0173BF00/spu_recomp.c` functions with exact production flags `/O2 /Ob2 /DNDEBUG /std:c17 -MD -msse4.1 -DSPU_CODEGEN_HELPERS -DSPU_LS_NO_PROBES`; static counts are mechanism evidence only, not predicted live savings):**
+  - Per-access fallback variants were screened and **rejected**: ternary (`ctx->ls == ctx->ls_store ? &ctx->ls_store[lsa] : &ctx->ls[lsa]`) eliminated `0` `ls_ptr`/`ctx_ld` loads and added `+12–20%` instructions (`+14..35` branches); out-of-line cold-call fallback inflated `00017C38` `+57%` (`350->549`) and `00023AB0` `+117%` (`1,474->3,203`, frame `168->776 B`).
+  - Direct member addressing (`SPU_LS_DIRECT=1` vs `=0`) **PASSED**:
+    - `00017C38`: `343 -> 317` insns (`-7.6%`), `ls_ptr` `14 -> 0`, `ctx_ld` `47 -> 29` (`-38.3%`), `ctx_st` `33 -> 32`, frame `40 -> 40 B`, `xmm_sv` `0 -> 0`, body `rsp_ld/st` `0/0 -> 0/0`, `jcc` `5 -> 5`.
+    - `00023AB0`: `1,475 -> 1,154` insns (`-21.8%`), `ls_ptr` `34 -> 0`, `ctx_ld` `214 -> 54` (`-74.8%`), `ctx_st` `190 -> 183`, `jcc` `33 -> 33`. **Honest spill tradeoff:** promoting more loop values increased frame `168 -> 296 B`, `xmm_sv` `9 -> 11`, and body stack spills `0/0 -> 46 ld / 27 st` (net `-128` memory ops in body: `438 -> 310`).
+    - `00010BA8`: `147 -> 143` insns (`-2.7%`), `ls_ptr` `3 -> 0`, `ctx_ld` `10 -> 8`, frame `32 -> 32 B`, `xmm_sv` `0 -> 0`, `jcc` `9 -> 9`.
+    - `0001E9E0`: `1,021 -> 1,000` insns (`-2.1%`), `ls_ptr` `10 -> 0`, `ctx_ld` `30 -> 20`, `ctx_st` `81 -> 79`, frame `544 -> 544 B`, `xmm_sv` `12 -> 12`, body `rsp_ld/st` `30/23 -> 30/23`, `jcc` `16 -> 16`.
+- **Stage B Strict Offline Differential Parity & Guard Verification (`scripts/test/spu_ls_direct.py` — ALL PASS):**
+  - Separate OFF (`-DSPU_LS_DIRECT=0`) and ON (`-DSPU_LS_DIRECT=1`) TUs compiling the same actual production function bodies with real production headers; strict bit-exact equality on all 128 GPRs, full 256 KB LS, `pc`/control/event/`host_depth`/`drain_ret_pc`/trampoline, external callback caller-visible state hashes, and `0` NaN bit differences:
+    - `ls_corners`: `6/6` edge-address & intra-LS alias cases (`0x0`, `0x3FFF0`, `0x40000` wrap, `0xFFFFFFFD` unaligned, overlapping LS stores/reads).
+    - `w6_prod_funcs`: `4 x 64 = 256` states across `b0173BF00` `0x17C38`, `0x23AB0` (wrapping/overlapping 1..4 loop iterations), `0x10BA8`, and `0x1E9E0` (NaN/Inf/denormal bit patterns + callback mutations to `ctx->gpr`/`ctx->ls_store`/`ctx->image_id`).
+    - `real_8EE8`: `20/20` real captured game states (`scratch/pv/blendstates/v0/state-*.bin`) on actual `b0196FF40` `0x00008EE8`.
+    - `probe_enabled_direct_ls`: `SPU_LS_DIRECT=1` with `SPU_LS_NO_PROBES` undefined passes `&ctx->ls_store[0x3FFF0]` to `spu_ls_watch_slow`.
+    - Release-enforced dispatch guard (real `spu_channels.c` + `spu_coherency.c` + `spu_drain.c`): `spu_direct_ls_eligible` + `spu_run_with_halt` allow direct image on default `ls`, allow pointer-backed image on alternate `ls`, and **abort loudly (`FATAL: SPU_LS_DIRECT`)** on both `spu_run_with_halt` and `spu_indirect_branch` when entering a direct-LS image with `ctx->ls != ctx->ls_store`.
+  - Default-OFF regression checks on updated runtime: `scripts/test/native_scene_dma.py`, `audio_math.py`, `audio_extended.py`, `audio_coefficients.py` all PASS.
+  - **Honest test boundary:** Offline parity covers 4 representative W6 functions (with mocked external callees), 20 real W4 `0x8EE8` states, LS corners, probes, and release dispatch guards; full-job/IRQ live parity and any live performance impact remain unmeasured until an approved build + paired A/B.
+
+## 0.3.5 W6/W5 coherent-unit architecture check — HONEST STOP (`perf/v0.3.5-draw-prep`, 2026-12-01)
+
+- **Scope & instrumentation (zero runtime changes — `scratch/runtime` stays at `42884383`, patch untouched; `build\gt5.exe` `4CEFF838FEF4F033...` + matching `build\gt5.map`, timestamp `6b0db59b`):**
+  - Added opt-in `GT5P_SAMPLE_WID_TOP` (`src/gt5p_present.cpp`, default `300`, backward-compatible; `=4096` prints 100% of WID buckets with zero hot-path change).
+  - Extended default-OFF `GT5P_CHAIN_REC` (`src/gt5p_chainrec_core.h`, `src/gt5p_chainrec.cpp`, `config/targets.json`) to resolve real loaded body `image_id`/`source_ea` from `ctx->resident_code[0..3]` at `wwsjob 0x31B0` and emit `'m'` metadata for `W5` (`scripts/test/chainrec.py` PASS, `scripts/spu_native_patch.py --check` PASS: `wwsjob` 7 hooks).
+- **Capture #1 — `W5` body identity (`m102-w5id`, 400 ms Monza at `140 s`, `wid_mask=0x30`, `GT5P_SCENE_STATS=1`, all other profilers OFF):**
+  - `PREFLIGHT: PASS`: `total_P=11,991`, `valid=11,987`, `INVALID=0`, `window_edge=4`, `id_mismatch=0`, `order_viol=0`, `dropped=0`, `quiesce=0.001 ms`, `0` W6 native bails (`43.0M` DMA / `157.0K` gather).
+  - **100% of `W5` jobs (`1,486/1,486`, including all `15/15` committed `W5 -> W4` dep-releasing jobs on `0x01AC1080` and `0x01AC1400`) run `image_id = 50` = `b01968CC0` (`source_ea = 0x01968CC0`, `29,232` bytes).**
+  - Static RE of `generated/spu_lifted/b01968CC0/spu_recomp.c`: small **6-C-function** binary (`CRT 0xAD9C -> main 0x95F8` -> loop over `r3` items walking a LS descriptor stream at `r14` -> `0x41A0` -> `0x6720..0x7A18`/`0x9010` -> `MFC_PUT` at `0x7F90`/`0x8750`/`0x8CE8`/`0x9290`; `fp=105`, `shufb=555`). Note `m102-w5id` recorded `dma0_ea=0x01968CC0` (code DMA entry 0) and `desc_ea=0` (halfword check mismatch at `0x3080`), so `W5`'s data-input EA was not directly captured.
+- **Capture #2 — full printed `W6` (`b0173BF00`) sample readout (`m102-w6full`, `-Monza -Cpu -Settle 30`, `GT5P_SAMPLE=16 GT5P_SAMPLE_WID=6 GT5P_SAMPLE_GRAIN=16 GT5P_SAMPLE_WID_TOP=4096`, `RSX_DRAWPROF=0 RSX_REPLAYPROF=0 GT5P_PRESENT_PROF=0 GT5P_SCENE_STATS=1`):**
+  - `1,525` frames / `30.3 s` = `50.4 FPS` (med `18.0 ms`, p99 `35.6 ms`, late `32.3%`, process `6.77 cores`), W6 `spurs-lane` `tid=79300` at `75.96%` (`23.0 CPU s` = `15.08 ms CPU/frame`), `0` W6 native bails (`58.7M` DMA / `219.5K` gather), `0` `[drawprof]`/`[replayprof]`/`[present-prof]` lines.
+  - **`lanecomp.py` rounds 14–15 (`6,708 / 6,708` reported samples printed, `0` unprinted; `1.7%` unattributed and `0.2%` aliases remain):** Derived milliseconds below are screening estimates: workload-wide samples and whole-window host-thread CPU/frame cover different populations, not aligned exclusive timings.
+    - **Lifted `b0173BF00` body:** **`57.1%`** (`~8.6 ms/f` screening share), **flat across `176` active C functions** (out of `271` C functions / `3,626` basic blocks):
+      - Top `1` C function (`cfn_10BA8`): **`2.8%`** of ALL W6 (`4.9%` of lifted body, `~0.42 ms/f`).
+      - Top `5` (`cfn_10BA8`, `cfn_11EE0`, `cfn_129E0`, `cfn_17C38`, `cfn_239F0`): **`12.6%`** (`22.1%` of lifted body).
+      - Top `10`: **`20.5%`** (`35.9%` of lifted body); Top `20`: **`29.3%`** (`51.3%` of lifted body); Top `40`: **`40.3%`** (`70.6%`); Top `80`: **`50.8%`** (`89.0%`).
+      - Top 4KB block (`blk_17000`: `cfn_17C38` `2.4%` + `cfn_17428` `1.7%` + `cfn_17578` `1.4%` + `cfn_170D8` `0.6%`) is `6.1%` across 4 separate C functions calling 25+ external helpers; each top C function has only `2–7` FP ops (pointer-chasing, flag/descriptor unpacking, and ~65 B blocking DMAs, not a dense arithmetic kernel).
+    - **Host runtime (`42.9%`):** `dma/copy` `18.0%` (`spu_mfc_blocking_xfer_fast` `10.8%` + `spu_wrch` `6.6%` + `spu_rdch` `0.6%`), `dispatch` `8.7%` (`spu_drain_call_impl` `5.0%` + `spu_indirect_branch` `3.5%`), `other` `6.5%` (`gt5p_scene_23340` `2.3%`, `gcm_note_spu_put` `0.4%`, `wwsjob 0x1B70` `0.4%`), `lockline` `5.2%`, `unattributed` `1.7%`, `b01765480` `1.3%`, `spurs` `1.3%` (`spurs_ready_line_written` `1.1%`), `alias` `0.2%`, `sched/wait` `0.1%`.
+- **Exact blockers — honest stop (no W6 native sub-unit or consumer bypass proposed):**
+  1. **No qualifying coherent W6 sub-unit was identified in this bounded study:** `b0173BF00` (`main 0x4178` -> `0x19210` setup -> `0x09F38` -> `0x04688` -> `0x05158` scene-command compiler -> `0x19528` atomic 6-slot ring publish + `0x196C0` 4-byte PUT) has samples spread across **176 active C functions**, with `32` `0x23340` DMA callers and `58` direct `MFC_Cmd` sites. The top 20 functions account for roughly half of the lifted body's exclusive samples. This does not rule out an inclusive semantic operation spanning many functions; its input/output boundary and removable cost have not been established. Stop this investigation rather than claim such an operation cannot exist.
+  2. **`W6 -> W5` produced-input / consumed-input EA linkage is not established:** Static RE shows `b0173BF00` publishing via `0x19528` (`GETLLAR`/`PUTLLC` to `EA = LS[0x39BC0]`, 2-word `(ptr, size)` from `LS 0x39BF0`) and `0x196C0` (`MFC_PUT` to `LS[0x39BD0]+12`), with `gcm_note_spu_put` (`0.4%`) and `spurs_ready_line_written` (`1.1%`) in `m102-w6full`, while `W5` (`b01968CC0`) data-input EAs were not linked to any `W6` PUT.
+
+Coordinator direction: accept the bounded W6/W5 stop. Next, audit existing lifted code and matching machine code for one recurring, removable code-generation pattern across the measured W6 functions. Compare explicitly against prior rejected lazy-local, System V, cached-LS and register-promotion experiments in `docs/spu-codegen.md`. This is a source/disassembly assessment only: no new game runs, recorder, re-lift, build, PGO training or optimization prototype. A small original-function sample share is not a semantic-operation bound, and instruction counts alone do not establish runtime savings. Report one justified candidate and its semantic/test boundary, or stop with no candidate. Retained renderer defaults and the <=4-CPU protection remain unchanged.
+
+## 0.3.5 `SPU_MFC_FASTCOPY` copy-only screen — DROPPED (`perf/v0.3.5-draw-prep`, 2026-12-01)
+
+- **Exact binary disassembly verification (`build\gt5.exe` `73E69819...`):**
+  - `spu_mfc_blocking_xfer_fast + 0x390` (`0x144805515: callq 0x14e243390`) and `spu_wrch + 0x790` (`0x1447dcc92: callq 0x14e243390`) are both confirmed direct calls to imported `VCRUNTIME140.dll!memcpy`.
+- **Prototype & verification (reverted cleanly after screen; runtime stays at `42884383`, patch & `build\gt5.exe` unchanged):**
+  - Tested inline SSE2 exact `16/32/48/64`-byte `spu_mfc_copy_bytes()` (`SPU_MFC_FASTCOPY=1` opt-in, `=0` old CRT `memcpy`) at the dynamic-size GET/PUT sites in `spu_dma.h` (`mfc_do_transfer`) and `spu_channels.c` (`spu_mfc_blocking_xfer_fast`), preserving all existing guards, locks, pre/post reservation checks, `spu_overlay_note_get`, notifications, and IRQ semantics.
+  - **Assembly verified (`clang-cl /O2 /MD` + `llvm-objdump -d`):** `=1` lowered `16/32/48/64` to a 4-case jump table of pure `movups` loads/stores (zero CRT `memcpy` call); `=0` tail-called `VCRUNTIME140.dll!memcpy`.
+  - **Correctness verified:** `scripts/test/native_scene_dma.py` PASS on both `=1` and `=0` (`0x23340` 500 exact + 15 fb + 3 IRQ/tail; `0x1105C` 200 exact + 6 fb); `VirtualAlloc` + `PAGE_NOACCESS` guarded-page & pre-sentinel tests PASS across `1, 2, 4, 8, 16, 32, 48, 64, 80, 128, 256` bytes.
+- **Actual-path timing screen (16M runtime-sized ops, warmed CRT, interleaved OFF/ON/ON/OFF):**
+  - `warm_small` (16/32/48/64 B, 32 KB working set): `3.13 -> 2.09 ns/op` (`-1.04 ns/op`).
+  - `warm_mix` (75% small, 25% 128/256 B): `3.39 -> 2.41 ns/op` (`-0.98 ns/op`).
+  - `cold16M_small` (16 MiB random RAM -> LS): `10.19 -> 9.25 ns/op` (`-0.94 ns/op`).
+- **Decision (DROP — no live Monza/HSR campaign):** At `~1.0 ns/op` saved, applying the screen delta to the historical `~40–50K` W6 DMAs/frame projects only **`~0.04–0.05 ms CPU/frame`** at 100% hit rate. This is a screening projection, not a live measurement; the earlier `~0.20 ms/frame` whole-process projection has no current measured eligible-call total. The cold synthetic case retains most elapsed time, but it does not isolate cache misses or establish that 90% of the game's sampled memcpy time is memory latency. The low measured per-copy saving supports dropping this experiment without a live campaign. Runtime/patch/exe remain unchanged.
+
+Coordinator next direction: stop individual copy and helper substitutions. Investigate one coherent W6 scene-processing operation feeding a W5 input, using the repaired body tokens only where necessary. Establish source-backed input snapshots, output publication and candidate whole-operation cost before a broader native implementation. A pure DMA wrapper or a speculative lock/overlay shortcut is not that boundary. Keep all guest writes and existing scheduling intact; no consumer bypass is approved. If a bounded pass cannot identify a meaningful unit, report that limit rather than expand diagnostics indefinitely.
+
+## 0.3.5 coordinator acceptance of v2 body identity (2026-12-01)
+
+- Source review confirms the active-slot distinction at WWS `0x31B0`/`0x3298`, and the post-successful-PUTLLC notification path through `0x3820` with LR `0x25E8`. The repaired body-token result is useful; the v1 full-chain claim remains withdrawn.
+- The `c` event identifies the completing W5 source body and its committed dependency decrement/notification path. The analyzer lists such notifications in the interval before W4 starts; it does not record the particular destination item consuming that dependency generation. Treat that downstream association as a candidate, not a fully established item edge. W6-to-W5 input/output identity is still unknown.
+- The covering PUT event does not itself carry a body token. Its association uses command EA, publisher thread and time within a verified body. Tightened the analyzer to reject a future P and a PUT after the observed body return; focused correlator tests PASS and the saved m100 preflight still matches all 252 covering PUTs.
+- Same executable and `-Settle 20` make the unarmed run a useful control attempt, not a phase-matched estimate of observer overhead: RaceStart differs and the 20 s performance summary is broader than the 400 ms capture. Keep the recorder OFF for performance comparisons. Body-launch image ID here is the manager image, not an identified body binary.
+- Next priority is a bounded W6 cost classification with causal recorders OFF, using existing sampling and exact exe/map identity. Separate native DMA/gather, copies/coherence, dispatch/manager, arithmetic and host scheduling; native hit rate does not establish arithmetic as the remaining bottleneck. No performance optimization or gain is established by this checkpoint.
+
+## 0.3.5 coordinator W6 copy-experiment decision (2026-12-01)
+
+- Approve one default-off, copy-only SPU DMA experiment. Start at measured out-of-line small-copy call sites, preserve all existing transfer guards, locks, pre/post reservation checks, overlays, notifications, ordering and IRQ semantics. Inline reservation checks, overlay bypass and lock striping are separate changes and are not approved in this experiment.
+- `lanecomp.py` previously normalized percentages to printed buckets, discarding over half of m101 W6 samples. It now retains header totals and explicitly reports unprinted/unclassified samples. The WID sampler prints at most 300 buckets per round independently of the per-thread `GT5P_SAMPLE_TOP` value; do not call the workload table top-200.
+- Missing buckets cannot be assigned to lifted arithmetic without evidence. A small largest printed function does not prove absence of a coherent multi-function hotspot. DLL-unwound samples name an executable caller, with fallback stack guesses possible; identify the actual imported memcpy call site in disassembly before treating all such samples as memcpy. Their elapsed copy cost includes data movement/cache misses, not just removable call overhead.
+- Workload-wide samples across lanes and a whole-window top host thread CPU/frame are different populations. The sample shares and derived milliseconds are screening estimates, not aligned exclusive timings or guaranteed upper bounds. One control/sample pair also cannot isolate observer cost from run variation.
+- The proposed 0.9-1.5 ms/frame saving is a hypothesis, not a measured gain or supported lower bound. A copy-only same-executable experiment can test it without changing coherence architecture. Lock striping additionally requires a design for shared bitmap-byte updates, reservation registry/mirrors, notifications, watchers and multi-line operations; address hashing alone is insufficient. Time in `spu_lockline_lock` does not by itself prove all samples are contention spins.
+
+## 0.3.5 W6 (`b0173BF00`) CPU cost classification (`perf/v0.3.5-draw-prep`, 2026-12-01)
+
+- **Setup:** Exact `build\gt5.exe` (`SHA-256 73E69819...`, PE timestamp `6b0dacbe`, `107,322` `.pdata` unwind ranges) and matching `build\gt5.map` (`Timestamp is 6b0dacbe`; note compiled against `9b0a3befc3a9` PGO with stale-profile warnings on `cellSpurs.c`/`cellGcmSys.c`/`spu_channels.c` from `chainrec` hooks — no PGO retraining for this diagnostic). All recorders (`GT5P_CHAIN_REC`, `GT5P_W4_PUB_SHADOW`, `GT5P_FRAMEREC`) and per-draw profilers (`RSX_DRAWPROF=0`, `RSX_REPLAYPROF=0`, `GT5P_PRESENT_PROF=0`) OFF; desktop `RSX_IX_FAST=1`, `RSX_VCB_WB=1`, `<=4`-CPU protection and default-on W6 native DMA/gather (`0x23340`/`0x1105C`) active (`0` bails in both runs).
+- **Aligned 30 s Monza steady-race comparison (`-Monza -Cpu -Settle 30`):**
+  - **Unarmed control (`m101-w6ctrl`):** `1,510` frames / `30.2 s` = `50.0 FPS` (med `18.1 ms`, p99 `35.4 ms`, late `33.9%`), process `6.58 cores` (`131.6 ms CPU/f`), top `spurs-lane` (`tid=64540`, W6 lane) `76.81%` = `23.22 CPU s` (`15.38 ms CPU/frame`, `0.768 CPU s/s`), `W6` natives `56.6M` DMA / `212.2K` gather (`0` bails).
+  - **Sampled run (`m101-w6prof`, `GT5P_SAMPLE=16 GT5P_SAMPLE_WID=6 GT5P_SAMPLE_GRAIN=16 GT5P_SAMPLE_TOP=200`):** `1,482` frames / `30.3 s` = `48.9 FPS` (med `18.2 ms`, p99 `37.2 ms`, late `37.3%`), process `6.79 cores` (`138.8 ms CPU/f`), top `spurs-lane` (`tid=102912`, confirmed W6 lane: `2,417/2,741 = 88.2%` of its round-14 samples are `w6` with identical top buckets) `75.74%` = `22.97 CPU s` (`15.50 ms CPU/frame`, `0.757 CPU s/s`), `W6` natives `54.5M` DMA / `203.8K` gather (`0` bails). Observer delta: `+0.21 cores` / `-1.1 FPS`.
+- **W6 sample partition (`scripts/diag/lanecomp.py --exe build\gt5.exe --wid 6 --image b0173BF00 --rounds 14-15`, saved `scratch/pv/m101-w6-lanecomp-r14-15.txt`; `4,839` total W6 samples = `29.6%` of `16,332` active SPURS lane samples; `2,355` = `48.7%` in top-200 printed buckets, `2,484` = `51.3%` in unprinted long tail of `~1,300` buckets of `1–3` samples; `0` folded-alias ambiguities; anchored to `~15.4 ms CPU/frame`):**
+  - **Native scene DMA + internal copy/coherence/overlay:** `568` (`11.7%` ALL / `24.1%` top-200, `~1.81 ms/f`) — `spu_mfc_blocking_xfer_fast` `467` (`268` at `+0x0390` DLL `memcpy` + `199` runtime checks/overlay/coherence) + `gt5p_scene_23340` `101` (`6` DLL). `gt5p_scene_gather_1105c` `<0.2%` ALL.
+  - **Remaining MFC/channel helpers:** `302` (`6.2%` ALL / `12.8%` top-200, `~0.96 ms/f`) — `spu_wrch` `270` (`153` DLL `memcpy` + `117` runtime) + `spu_rdch` `15` + `gcm_note_spu_put` `17`.
+  - **Dispatch (`spu_drain_call_impl` `235` + `spu_indirect_branch` `167`):** `402` (`8.3%` ALL / `17.1%` top-200, `~1.28 ms/f`).
+  - **Lock line / coherency:** `274` (`5.7%` ALL / `11.6%` top-200, `~0.88 ms/f`) — `spu_lockline_lock` `213` + `nounwind@47D5F90` (leaf after `spu_lockline_unlock`) `25` + `spu_coh_notify_write` `22` + `nounwind@47D6770` (leaf `spu_coh_is_reserved`) `14`.
+  - **Manager / SPURS / IRQ:** `~86` (`1.8%` ALL / `3.7%` top-200, `~0.28 ms/f`) — `spurs_ready_line_written` `36` (DLL), `spu_irq_regs_maybe_restore` `29` (DLL), `wwsjob` `~14`, `b01765480` `~7`.
+  - **Lifted `b0173BF00` body:** `671` in top-200 (`13.9%` ALL / `28.5%` top-200) + most of the `2,484` (`51.3%`) unprinted tail. **Completely flat:** #1 `fn 10BA8` is `62` (`1.3%` ALL, `~0.20 ms/f`), #2 `fn 174C4` `52` (`1.1%`), #3 `fn 15EE0` `38` (`0.8%`). No single lifted arithmetic hotspot exists.
+- **Ranked Top 2 Coherent Targets (both shared runtime -> 01.04 & 02.11):**
+  1. **#1: Shared SPU MFC fast-path & small-copy optimization** (`spu_channels.c:3403-3510` `spu_mfc_blocking_xfer_fast` + `mfc_do_transfer`/`spu_wrch` + `src/gt5p_native_scene.c` `gt5p_scene_23340`): `17.3%` of ALL W6 (`~2.67 ms/f`, including `418` samples = `8.6%` / `~1.33 ms/f` in out-of-line CRT DLL `memcpy` on mean ~65 B transfers, plus per-call `spu_overlay_note_get` 4-slot scans and double out-of-line `spu_coh_is_reserved` calls on PUTs). Screening upper bound: `~0.9–1.5 ms CPU/f` on W6 plus whole-process savings on W4/W5/W1/W0, with 100% preserved IRQ/coherence/overlay/lockguard semantics.
+  2. **#2: Shared lock-line striping & SPU dispatch** (`spu_coherency.c` `g_lockline` `5.7%` / `~0.88 ms/f` on W6; `spu_drain_call_impl` + `spu_indirect_branch` `8.3%` / `~1.28 ms/f` on W6). Screening upper bound: `~0.5–0.7 ms/f` (lock-line striping) or `~0.4–0.8 ms/f` (dispatch) on W6 plus W4/W5/PPU.
+- **Read-only W5 `job_idx` RE follow-up:** In `m100-preflight.csv`, all 13 committed `W5 -> W4` releases alternate between `W5 q0 (0x01AC1600) -> dep0=0x01AC1080 -> W4 q0 (0x01AC0C80)` and `W5 q1 (0x01AC1601) -> dep0=0x01AC1400 -> W4 q1 (0x01AC0C81)` on the final `W5` job index (`65..75`). `W5`'s `job_desc_ea` (at `list_ea[q] + 8*job_idx`), loaded body image ID (since `s.img` recorded manager `1`), and matching `W6` output EA are not yet observed; minimal future proof would match one `W5` `job_desc_ea` / input DMA EA + generation against a `W6` PUT.
+
+## 0.3.5 `GT5P_CHAIN_REC` v2 active-body token repair & Monza preflight (`perf/v0.3.5-draw-prep`, 2026-12-01)
+
+- **Root cause of invalid v1 `P` identities (verified from lifted `generated/spu_lifted/wwsjob/spu_recomp.c`):**
+  - `wwsjob 0x31B0` copies the prefetched slot (`0..2`) from LS `0x12D0` -> **`0x12E0`** and launches the job body (`int_enable=1`, `lr=0x3280`).
+  - `wwsjob 0x3298` runs *after* the body returns, copying `0x12E0` -> **`0x12F0`** and clearing `0x12E0 = -1`. Thus `0x12F0` is `-1` during every active body publication (`0x10754`), whereas `0x12E0` holds the live active body slot.
+  - `wwsjob 0x2560` -> `PUTLLC` retry loop -> `0x3820` (`lr == 0x25E8`) -> `0x25E8`: `0x3820` with `lr == 0x25E8` is reachable *only* after `PUTLLC` commits `1 -> 0` with `ready_val != 0`.
+- **Implementation (`GT5P_CHAIN_REC` v2, default OFF, 01.04 only; runtime `42884383`, fresh-apply raw byte identity `5/5 PASS` on `5244db9`):**
+  - `src/gt5p_chainrec_core.h` & `src/gt5p_chainrec.cpp`: adds `CtxBodyTable` keyed by `(uintptr_t)spu_context*` (preserving nested IRQ/manager execution and distinct SPU contexts) minting a monotonic 32-bit `tok` at `wwsjob 0x31B0` (`'s'`), cross-checked directly at `b0196FF40 0x10754` (`'P'` via LS `0x12E0` + `0x1440`), closed at `0x3298` (`'e'`), retired at `0x342C` (`'J'`), and linked to post-`PUTLLC` committed `1 -> 0` dependency releases (`'c'` at `0x3820` with `lr == 0x25E8`; `pending_dep_ea` cleared at `0x25E8`).
+  - Scoped by default to `W4`+`W5` (`GT5P_CHAIN_REC_WIDS=4,5`, `wid_mask=0x30`, 2 watched lines instead of 7); removes arbitrary guest `list_ea` reads from `on_wws_hd_line`; explicitly zeroes `slot_gen[wid][q]` on `list_ea` change, header `epoch` (`+0x0C`) change, or `>64` cursor jump; unregisters all coherence watches on disarm via `spu_coh_unwatch_line` (`runtime/spu/spu_coherency.c`) so zero hot-path callback work remains after disarm.
+  - **Tests (`scripts/test/chainrec.py`):** **PASS** (actual analyzer identity/token/ordering/multi-P/window-edge tests + compiled `src/gt5p_chainrec_core.h` covering `CtxBodyTable`, `WwsQueueTracker` reset/epoch invalidation, overflow drops, real close-during-callback + quiesce timeout, concurrent 4-thread drain). `scripts/test/w4_pub_shadow.py` 12/12 PASS.
+  - Corrected v1 report saved beside unchanged raw trace: `scratch/pv/m99-chain2-report-corrected.txt` (`valid=0, INVALID=56,124`, `PREFLIGHT: FAIL`).
+- **Live Monza preflight & matched-time unarmed control (`build\gt5.exe` `73E69819...`, `-Settle 20`, `RSX_DRAWPROF=0`, `RSX_REPLAYPROF=0`, `GT5P_PRESENT_PROF=0`, `GT5P_SCENE_STATS=1`):**
+  - **`m100-preflight`** (`GT5P_CHAIN_REC=140,0.4`, `wid_mask=0x30`, `scratch/pv/m100-preflight.csv`, report `scratch/pv/m100-preflight-report.txt`):
+    - **`PREFLIGHT: PASS`**: `total_P=11,383`, **`valid=11,379`**, `INVALID=0`, `window_edge=4`, `id_mismatch=0`, `order_viol=0`, `dup_tokens=0`, `dropped=0`, `quiesce=0.001 ms`, `105,054` events (`262,316/s`), `W6` natives `41.9M` DMA / `150.9K` gather (`0` bails).
+    - `k -> w` matched: `252` (`0` ambiguous, `24` `missing_w` timeouts); `w -> verified 'P'`: **`252 / 252`** (`0` missing, `0` ambiguous).
+    - Coalesced same-`park_ea` stall episodes (`252` resolved, `37.22 ms` = `1.86 ms/cyc` QPC WALL across `20` cycles: `12 <=20ms, 8 >20ms`, `med 19.625 ms`, `mean 19.421 ms`): `first_k -> body_start ('s') = 26.27 ms` (`70.6%`, `9` episodes); `max(k0,'s') -> 'w' = 10.95 ms` (`29.4%`); `unmatched = 0`.
+    - Active body WALL (`'s' -> 'e'`): `W4` `n=11,746` (`med 0.051 ms`, `p90 0.134 ms`); `W5` `n=1,473` (`med 0.019 ms`, `p90 0.085 ms`).
+    - **Committed `1 -> 0` dependency releases (`'c'`, post-`PUTLLC` commit):** `w5 -> w4 dep_ea=0x01AC1080` (`7/7` linked to exact completing `W5` body token) and `w5 -> w4 dep_ea=0x01AC1400` (`6/6` linked to exact completing `W5` body token). Representative verified chain (`cyc=17`, `6.505 ms` wait on `0x41229500`): `W5 body_tok=11193 (job_idx=75, dur=0.026 ms)` -> committed `c(w5->w4, dep=0x01AC1400, rdy=4)` -> `+55 µs` `W4 s(tok=11197, q1, job_idx=4)` -> `P/w(tok=11197, 0x41229500)` -> `e/J(tok=11197, body WALL 0.158 ms)`.
+  - **Matched-time unarmed control (`m100-unarmed`, same binary & `-Settle 20`, `GT5P_CHAIN_REC` unset):** `48.1 FPS` (`med 19.0 ms`, late `40.5%`, walk `13.73 ms/f`, `0` W6 bails across `45.1M` DMA / `165.5K` gather) vs `m100-preflight` 20 s window `44.2 FPS` (`med 21.0 ms`, late `61.3%`, walk `14.40 ms/f`; `RaceStart` also differed by `4.7 s`). Observer overhead is therefore NOT claimed to be zero; keep `GT5P_CHAIN_REC` default OFF.
+  - **What remains withdrawn / unproven:** `W6 -> W5` producer-output to consumer-input item identity is NOT yet linked (beyond `W5` body -> `dep_ea` -> `W4` body), and no W6 non-DMA/non-gather arithmetic hotspot is proven; no optimization or consumer bypass is implemented.
+
+## 0.3.5 coordinator chain-recorder audit: full-chain result withdrawn (2026-12-01)
+
+- Independently decoded the saved `m99-chain2.csv`: all 56,124 `P` records carry active slot `0xFFFF` and zero `hd_q`/`job_idx`. Every direct P identity differs from the subsequent J. The analyzer had ignored those invalid fields and substituted the next same-thread J within 2 ms, then the latest preceding A. This is not an exact publication-to-job binding. The corrected analyzer excludes invalid P records: valid P=0, full W4 item associations=0; the 4,925 sequence-matched park/PUT observations remain useful independently. Added five focused analyzer-gate checks to `scripts/test/chainrec.py`; the core buffer suite still passes.
+- Source check: WWS `0x23A8`/`0x23BC`/`0x2498` advances the row's first halfword in the manager's claim path. Legacy event E is a claim-cursor advance, not observed producer enqueue. All 78,674 W4 E records in this capture originate on W4 itself. Therefore the 50% before-enqueue/release conclusion is withdrawn; it measured time before a candidate consumer claim marker. Labels now distinguish this.
+- A/C are inflight progress occupancy wall intervals, not body-exclusive compute or thread CPU. They can include manager/prefetch/DMA and preemption. W6 native DMA/gather eligibility remaining active does not remove the time spent in those native helpers, copies, coherence or dispatch. The proposed non-DMA/non-gather kernel target is not established.
+- The d hook reads a dependency word before the real GETLLAR/PUTLLC retry loop. It records an attempt-side sample, not the successful decrement/zero transition. W5/W6 activity within a stall window is co-occurrence until a particular producer output and dependency generation are linked to the awaited W4 item.
+- The capture has 59 cycles averaging 25.05 ms (2 at most 20 ms; 57 above), unlike the reported 52.2 FPS over the encompassing 30 s run. This is not a phase-matched observer-cost comparison. Removing FRAMEREC's native fallback confound does not establish zero recorder overhead. Over 500k events in 1.5 s, including watched-line work under the global coherence lock, need explicit qualification.
+- Keep both diagnostics default OFF; no optimization/consumer bypass is authorized from this result. Repair and validate the active-job token and queue/dependency semantics first. No new live run, rebuild, PGO or runtime change during coordinator review; raw logs are preserved unchanged. Analyzer re-run and focused tests use self-cleaning temporary outputs.
+
+## 0.3.5 upstream item-level gate isolation (`GT5P_CHAIN_REC`, `perf/v0.3.5-draw-prep`, 2026-12-01; superseded by audit above)
+
+- **Goal:** Identify what prevents an awaited W4 (`b0196FF40`) command publication from being released across `gFKsE / w1 / w6 / w5 / w4` at normal speed with W6 native scene DMA/gather (`0x23340` / `0x1105C`) 100% active (no `GT5P_FRAMEREC` confound). Diagnostic-only; no optimization, consumer bypass, queue change, or PGO retraining.
+- **Guest-native WWS protocol (`wwsjob`, `image=1`):** Every WWS workload (`w0..w6`) has a 128-byte Job List header at `hd_ea = s_workloads[wid].data` (`+0x30+4q` = `list_ea[q]`, `+0x40+16q` = `{be16 head, be16 tail, be16 inflight[6]}`). On job completion (`wwsjob 0x342C`), LS `0x1440 + slot*32` holds `{hd_ea|q, ..., job_index, dep_ea[0..3]}`. `wwsjob 0x2560(dep_ea)` atomically decrements `*(be16*)dep_ea` and when `old_cnt == 1 && ready_val != 0`, calls `wwsjob 0x3820(target_wid, ready_val)` (`cellSpursReadyCountStore`).
+- **Implementation (`GT5P_CHAIN_REC=<start_s>,<len_s>`, default OFF, 01.04 only; runtime `17a1df6b`, clean `git apply --check` on `5244db9`):**
+  - Core & observer: `src/gt5p_chainrec_core.h` (preallocated bounded 32 MiB chunked ring buffer with `seq_cst` `enter`/`leave`/`close_and_quiesce`, and `WwsQueueTracker` assigning monotonic `slot_gen` per `(wid, q, slot & 1023)` on `'E'`, explicit `'B'` on jumps `>64`, `'A'`/`'C'` with `slot_gen`), `src/gt5p_chainrec.cpp`, `include/ps3emu/chainrec.h`, `spu_coh_watch_line` capacity 8 -> 24 (`spu_coherency.c`), guarded `PS3_CHAINREC` in `cellSpurs.c` and `cellGcmSys.c` (independent of `g_ps3_frec`), 3 `void` observer hooks on `wwsjob` (`0x342C`, `0x2560`, `0x3820`) in `config/targets.json`, and `gt5p_chain_w4_pub` at `b0196FF40 0x10754` (via `gt5p_w4_pub_cmd_prep`).
+  - **Synthetic unit tests (`scripts/test/chainrec.py`, compiles actual `src/gt5p_chainrec_core.h`):** **PASS** (slot reuse/ABA `slot_gen`, multi-enqueue & `>64` burst `'B'`, window-edge `gen=0`, simultaneous multi-SPU `A`/`C`, overflow drop accounting, out-of-order QPC, real close-during-callback + quiesce timeout with a worker held inside `enter()`, concurrent 4-thread drain). `scripts/test/w4_pub_shadow.py` also 12/12 PASS.
+  - **Analyzer:** `scripts/diag/chainrec.py <csv> [--chains N]` (reproducible command below).
+- **Live Monza captures (`build\gt5.exe` `74BA20E4...`, includes `32b4079`; `RSX_DRAWPROF=0`, `RSX_REPLAYPROF=0`, `GT5P_PRESENT_PROF=0`, `GT5P_FRAMEREC`/`GT5P_W4_PUB_SHADOW` OFF, `GT5P_SCENE_STATS=1`):**
+  - **Unconfounded W6 natives confirmed:** `m99-chain` (`130,1.5`, starting-grid burst, 41 cycles, 392,371 events, 0 dropped, quiesce `0.001 ms`): `40.9M` DMA hits (`0` bails), `148.9K` gather hits (`0` bails). `m99-chain2` (`140,1.5`, steady-state race: 30.1 s window `52.2 FPS`, med `17.5 ms`, late `25.3%`; 1.5 s capture `59` cycles, `507,539` events, `0` dropped, quiesce `0.000 ms`, proc CPU `10,937.5 ms`): `57.7M` DMA hits (`0` bails), `217.6K` gather hits (`0` bails).
+  - **Exact causal bindings (`m99-chain2.csv`, `.venv\Scripts\python scripts/diag/chainrec.py scratch/pv/m99-chain2.csv --chains 3`):**
+    - `k -> w` by exact `park_seq`: `4,925` matched, `0` ambiguous (`233` `missing_w` = `1–2 ms` `WaitForSingleObject` timeouts on the same unreleased `park_ea` that re-parked as `seq+1`).
+    - `P -> same-tid J`: `56,124 / 56,124` (100.0%). `w -> P -> J -> A -> E`: **`4,925 / 4,925`** (`0` missing, `0` ambiguous, `0` window-edge).
+  - **Coalesced same-`park_ea` stall episodes (`4,925` resolved, `103` multi-park/timeout, total `356.18 ms` = `6.04 ms/cyc` QPC WALL):**
+    - **`first_k -> E` (awaited W4 item NOT YET ENQUEUED/RELEASED):** **`178.03 ms` (`50.0%`, `3.02 ms/cyc`)** concentrated in **just `44` episodes** (all `W4 slot=4`, peaking at **`10.1–13.4 ms`** on late cycles!).
+    - **`max(k0,E) -> A` (queued waiting for W4 lane):** `2.31 ms` (`0.6%`, `0.04 ms/cyc`).
+    - **`max(k0,A) -> w` (W4 executing acquired item):** `175.83 ms` (`49.4%`, `2.98 ms/cyc`, med `0.024 ms`).
+    - Walker `'w' -> 'I'` OS wake latency: `47.42 ms` (`0.80 ms/cyc`, med `0.008 ms`). Non-park `GET==PUT` idle: `92.26 ms` (`1.56 ms/cyc`, `86` sleeps).
+  - **Exact upstream gate on top 3 late-cycle stalls (`m99-chain2.csv`):**
+    - `cyc=42` (`33.21 ms`, `total_wait=13.408 ms`, `ea=0x41AF1A80`, 11 parks): `pre-E = 13.244 ms` -> `E/A(w4,q0,slot=4)` -> `P/w (+0.163 ms)`. During `13.244 ms`: `W6` `l->L = 13.24 ms (100.0%, 1 lane)`, **`W6 A->C job exec = 13.23 ms (99.9%, 28 jobs; top4: 2.02, 1.91, 1.80, 1.72 ms)`**; `W5` `25.0%` (48 tiny jobs across 42 dispatches); `W1` `24.8%`; `W4` `0.1%`.
+    - `cyc=46` (`33.91 ms`, `total_wait=10.611 ms`, `ea=0x41AF2400`, 7 parks): `pre-E = 10.431 ms`; `W6` **`10.43 ms (100.0%, 1 lane; A->C = 10.43 ms, 16 jobs; top4: 1.92, 1.91, 1.59, 1.52 ms)`** drips 48 jobs to `W5` (`34.5%`, 38 dispatches); final `W5` job triggers **`d(w5->w4) dep=0x01AC1080 1->0 rdy=4`** at `+16.340 ms` -> `W4` acquires `slot=4` `+41 µs` later -> publishes `0x41AF2400` `+180 µs` later.
+    - `cyc=52` (`35.00 ms`, `total_wait=10.139 ms`, `ea=0x41B7F180`, 7 parks): `pre-E = 9.952 ms`; `W6` **`9.95 ms (100.0%, 1 lane; A->C = 9.95 ms, 19 jobs; top4: 1.80, 1.65, 1.34, 1.32 ms)`** drips 48 jobs to `W5` (`37.6%`, 33 dispatches); final `W5` job triggers **`d(w5->w4) dep=0x01AC1080 1->0 rdy=4`** at `+19.749 ms` -> `W4` acquires `slot=4` `+34 µs` later -> publishes `+187 µs` later.
+  - **Ranked #1 concrete optimization target:** Non-DMA/non-gather hot SPU compute inside **`W6` (`b0173BF00`)** on those `1.3–2.0 ms` single-lane jobs. `W6` is 100% single-lane saturated while `W5` is 62–75% idle, `W4` is 99.8–99.9% idle behind `dep=0x01AC1080`, and the RSX walker is stalled for `10–13.4 ms`.
+
+## 0.3.5 coordinator diagnostic audit and upstream direction (2026-12-01)
+
+- Keep `GT5P_W4_PUB_SHADOW` default OFF and park the owned-buffer consumer experiment. The live diagnostic supplies useful candidate byte agreement, not a safe freshness/generation contract for skipping renderer reads or comparisons.
+- Withdraw the approximately 97% W4 publication-byte coverage claim: compared bytes include repeated reads, cache-hit bytes are unobserved, and no union of distinct publication ranges was measured. Unique candidate draws are not all W4 draws. The index callback re-reads guest bytes after decode; the vertex callback compares the actual WB mirror copy. The command match also re-reads guest bytes, not a retained FIFO-consumption snapshot. Live callback pass IDs are currently zero.
+- `framerec.py --w4-decomp` selects the latest preceding positive ready event by timestamp. It does not have a dispatch-consumed release token. Source counts and before-release proportions are therefore heuristic candidate associations; zero reported ambiguity does not prove causal uniqueness. Updated analyzer output labels this explicitly. Upstream item-level release/completion identity is the next investigation.
+- Small diagnostic fixes made during review: a covering in-progress command replacement prevents an older completed candidate from being called unique; exclusive address end at 4 GiB uses 64-bit arithmetic; command re-reads check committed/readable regions and handle an access fault; quiescence timeout skips the non-atomic detailed report and retains the arena. The 12-case actual-core suite PASS includes two new generation/address regressions. The actual Windows observer translation unit compiles successfully. The concurrency harness joins all workers before disarming, so it is not a test of production close-during-callback or timeout behavior.
+- No game runs, full build, PGO training or runtime changes for this review. Existing `244546A4...` and live observations predate these source corrections. Temporary compiler outputs self-cleaned.
+
+## 0.3.5 coordinator publication-boundary review (2026-12-01)
+
+- Approved a bounded, default-off publication-snapshot diagnostic, initially 01.04. It preserves every guest write and command; no consumer bypass or arithmetic rewrite is approved. Revised Section 3 of [the contract](v035-scene-producer-contract.md) specifies invocation-linked split transfers, explicit ambiguous/unobserved coverage, actual consumer byte comparisons and a bounded CPU arena with quiescence instead of GPU-fence retirement.
+- Corrected hook identity: `0x1040C` is the return continuation after the geometry allocator/PUT helper, not its issue entry. Capture final post-fixup bytes and destination at the real transfer boundary.
+- Equal snapshots demonstrate observed byte agreement, not sole writership, global immutability or absence of other readers. Repeated reads need not be separate passes. Associated pre-release/in-flight wait intervals are not counterfactual speedup ceilings; the upstream item-level dependency remains unknown. Save the decomposition calculation with unmatched/ambiguous counts for reproducibility.
+- The measured `37A03222...` engine predates `933dfa9`; verify the conservative small-CPU startup policy at the next ordinary relink. No new game runs or builds were performed for this review.
+
+## 0.3.5 `GT5P_W4_PUB_SHADOW` diagnostic observer & `933dfa9` relink verification (`perf/v0.3.5-draw-prep`, 2026-12-01)
+
+- **Reproducible W4 stall decomposition (`scripts/diag/framerec.py --w4-decomp`):**
+  - Command: `.venv\Scripts\python scripts/diag/framerec.py scratch/pv/m97-frec-race.csv scratch/pv/m97-frec-race.err --w4-decomp`
+  - Counts: `matched=2626`, `unmatched:uncovered=11`, `ambiguous=0`; unique W4 pass release sources `r:SPU w5=169, r:SPU w6=9, K:gFKsE=1` (workload-level release edges, not per-item job IDs; armed `w6` PUT fallback remains an unquantified observer effect).
+- **Implementation (`GT5P_W4_PUB_SHADOW=<start_s>,<len_s>`, default OFF, 01.04 only; runtime `5f27d1d9`, patch SHA-256 `3A04022F0088FBA95AF27642CD4F380FB22FC6EEA48AADEEEA9C7A8BA4249768`, clean `git apply --check` on `5244db9`):**
+  - Core & hooks: `src/gt5p_w4_pub_shadow_core.h`, `src/gt5p_w4_pub_shadow.cpp`, `include/ps3emu/w4_pub_shadow.h`, 6 guarded hot-path hooks in `rsx_d3d12_backend.c` (zero WC upload readback; compares WB `s_vraw_mirror` and WB index bytes), 8 `void` observer hooks on `b0196FF40` (`0x4128`, `0x4170`, `0x41A0`, `0x4330`, `0x1036C`, `0x10754`, `0x10764`, `0x1078C`) in `config/targets.json`.
+  - Preserves 100% of guest writes, RSX commands, barriers, labels, IRQ semantics, and renderer defaults. CPU-only preallocated append-only arena (`104 MiB` default `<= 128 MiB` hard cap; `99.69 MiB` payload + `4.31 MiB` metadata), zero recycling during window, bounded 2 s CPU quiesce before reporting/freeing.
+  - **Synthetic unit tests (`scripts/test/w4_pub_shadow.py`, compiles actual `gt5p_w4_pub_shadow_core.h`):** **PASS** (10/10 cases: basic+repeated reads, split `>16 KiB` 3-chunk stitching, pre-`1036C` spill adoption, reused cmd-slot ABA disambiguation, overlapping identical-generation ambiguity, post-publish mutation mismatch, partial/incomplete span + cache-hit unobserved + unsupported draw, abort/nested/image-change/wrapping extents, arena exhaustion, 4-producer+1-walker concurrent quiesce).
+- **Relinked `build\gt5.exe` (`244546A4E94DE307B6E5905CCE4B861653CA0243AA11821E410C614BDB717CD8`, no PGO retraining):**
+  - **`933dfa9` startup policy verified live:** `GT5P_CPU_MASK=55` default -> `RSX_IX_FAST=0`, `RSX_VCB_WB=0`; `GT5P_CPU_MASK=55` with explicit `RSX_IX_FAST=1 RSX_VCB_WB=1` -> `1` and `1`.
+- **Live diagnostic observations (`build\gt5.exe` `244546A4...`, `104 MiB` total cap):**
+
+| Run / Window | Peak Mem (Drops) | Invocations (`pub`/`tot`, split16k) | Walker Draws (`unique`/`seen`, `amb`/`race`/`unm`/`unsup`) | Index Cmp (`eq` / `mis` / `inc`) | Vertex Cmp (`eq` / `mis` / `inc` / `cache_unobs`) | Repeated Reads (`same` / `later`) | Observer Cost (`spu` / `walker`, `quiesce`) |
+|---|---|---|---|---|---|---|---|
+| **Monza** (`m98-monza-shadow`, `132,0.5`, `500.2 ms`) | `84.93/99.69 MiB` + `4.31 MiB` (`0/0/0`) | `13,780 / 13,780` (`1,119` split, `83.54 MiB` geom) | `12,902 / 64,021` (`12,111` invs; `0`/`6`/`46,619`/`4,494`) | **`12,909`** (`8.24 MiB`) / **`0`** / `0` | **`12,649`** (`65.68 MiB`) / **`0`** / `0` / `795` (`7.15 MiB`) | `12,309` / `1,138` | `18.21 ms` / `16.88 ms` (`0.000 ms`, `busy=0`) |
+| **HSR race** (`m98-hsr-shadow`, `92,0.35`, `351.3 ms`, `RSX_CMD_CHECK=1`) | `25.83/99.69 MiB` + `4.31 MiB` (`0/0/0`) | `4,832 / 4,832` (`522` split, `25.36 MiB` geom) | `4,506 / 36,601` (`4,237` invs; `3`/`0`/`27,553`/`4,539`) | **`4,506`** (`2.55 MiB`) / **`0`** / `0` | **`4,432`** (`19.73 MiB`) / **`0`** / `0` / `199` (`1.78 MiB`) | `4,348` / `386` | `6.11 ms` / `6.64 ms` (`0.000 ms`, `busy=0`) |
+
+  - **HSR functional control:** `59.8 FPS` (`1.2%` late), `0` `CMD_CHECK`, `0` `PSO FAIL`, clean real GPU BMP (`m98-hsr-shadow-bmp\frame_001.bmp`). Earlier `58,0.5` window also exercised live arena exhaustion cleanly (`99.69/99.69 MiB`, `11,058` arena drops, `0` mismatches on `6,276` published invs, `0.000 ms` quiesce).
+  - **Reviewed interpretation:** No mismatches were reported across `96.20 MiB` of index+vertex comparison bytes in these windows. These are candidate associations; the index source is re-read after decode, while vertex copies are observed in WB mirror bytes. Repeated comparison bytes and unobserved cache hits do not establish unique publication-byte coverage. This does NOT prove freshness, sole writership, absence of change-and-restore writes, global immutability, or absence of non-renderer readers, and does NOT authorize a consumer bypass or skipping guest writes/command encoding.
+
+## 0.3.5 low-core follow-up & native producer architectural contract (`perf/v0.3.5-draw-prep`, 2026-12-01)
+
+- **Output A — 4c/4t (`GT5P_CPU_MASK=55`) follow-up on existing consolidated source-fit PGO binary (`build_pgo_use\gt5.exe` `37A03222...`, `0` `[drawprof]`/`[replayprof]`/`[present-prof]`):**
+  - **Per-thread audit of `m96-55-0a/1a`:** `present` (`9.57 -> 9.31 ms/f`) and `present-replay` (`11.04 -> 10.84 ms/f`) both decreased in `1a`, while the top 4 `spurs-lane` threads increased (`40.19 s -> 48.25 s`, `47.96 -> 71.38 ms/f`) and an unnamed PPU/driver thread increased (`7.67 -> 10.00 s`) under 4-core saturation (`3.79` vs `3.84` cores).
+  - **Reverse-order ON/OFF attempt 1 (`m97-55-1b`/`0b`):** `m97-55-1b` (ON) stalled at the opening movie (`MusicDecode` not reached, `ib 0 raw 0 KiB`, prior to any indexed draw); `m97-55-0b` (OFF) completed (`24.3 FPS`, `733` frames, `walk 16.33/10.16 ms/f`, `present 10.02 ms/f`, exact proc `155.46 ms/f`, `pipelines 1592->2876`), with `frame_000.bmp` landing before the race HUD appeared.
+  - **Calibrated reverse-order ON/OFF pair with sparse 2-BMP HUD-clock capture (`m97-55-1c` ON then `m97-55-0c` OFF, `CELLMARK_DUMP=2 MINDRAWS=1800 SKIP=380 EVERY=300`):**
+
+| Run | Mode | Frames | FPS | Med / p99 / Max | Late % | Walk wall/CPU | `present` ms/f | `replay` ms/f | Exact Proc CPU/f | HUD Clock (`guest / host`) | Pipelines |
+|---|---|---:|---:|---|---:|---:|---:|---:|---:|---|---|
+| `m97-55-1c` | 4c/4t ON | 786 | 26.10 | 32.2 / 104.9 / 172.0 | 83.6 | 14.03 / 9.45 | 9.42 | 10.79 | 145.93 (`114.70s`) | `0:01.716 -> 0:12.583` (`10.867 / 15.485 s` = **`0.7018x`**) | `1538 -> 2882` |
+| `m97-55-0c` | 4c/4t OFF | 846 | 28.10 | 29.9 / 112.9 / 210.5 | 81.8 | 15.38 / 12.55 | 10.64 | 10.34 | 133.81 (`113.20s`) | `0:04.183 -> 0:14.250` (`10.067 / 13.725 s` = **`0.7335x`**) | `1948 -> 3118` |
+
+  - **Disposition (STOPPED):** Both matched 4c/4t pairs were adverse on FPS and process CPU/frame despite lower renderer CPU/frame. Only the m97 pair measured the HUD clock (`0.7335x` OFF vs `0.7018x` ON); m96 has no paired clock measurement. Workload/cache growth and phase differences remain confounders, so causality is unresolved. Following coordinator review, startup defaults both new renderer switches OFF for GT5 process masks with at most four logical CPUs; explicit overrides remain effective. This conservative policy does not establish which feature caused the adverse result or cure the pre-existing low-core slowdown. Existing measured binaries predate the policy; rebuild before validating it.
+- **Output B — Arming-guard audit, refreshed Monza dependency capture, and architectural contract ([docs/v035-scene-producer-contract.md](v035-scene-producer-contract.md)):**
+  - **Arming audit (`scratch/runtime/runtime/spu/spu_channels.c`):** `g_ps3_geotrace` bails both `0x23340` and `0x1105C`; `g_ps3_frec` (`GT5P_FRAMEREC`) keeps GETs (~97.5% of `0x23340`) and all `0x1105C` gathers native while intentionally bailing only `0x23340` PUTs (~2.5%) for covering-PUT attribution (`w`/`x`); `PS3_TIMELINE` perturbs nothing.
+  - **Refreshed Monza race capture (`m97-frec-race`, `GT5P_FRAMEREC=132,4`, `195` race cycles, `49.1 cycles/s`, `0` dropped; unarmed 15 s control `m97-tl-ctrl`: `48.0 FPS`, `walk 13.42 / cpu 13.07`; `[scene-native] dma: 41.94M hits / 216,876 PUT bails only during 4s window; gather: 154,700 hits / 0 bails`):**
+    - Cycle `20.35 ms` (`23.50` late vs `17.17` others): `walker busy 12.98 ms`, **`walker idle waits at IO >= 16 MB = 4.66 ms` (`6.69` late vs `2.61` others — `+4.08 ms` late-frame driver)**, main ring wait `1.13 ms`, GPU fence `0.64 ms`, `replay 13.85 ms` (overlapped; wait `0.08 ms`).
+    - Covering-PUT stall attribution (`framerec.py`): **`w4 img51` (`b0196FF40`) `pc 0x04170` covers `2,660 / 2,672` (`99.6%`, `4.63 ms/cycle`)** of all `IO >= 16 MB` walker stalls, with **`36.50 ms/cycle` summed lane-run wall intervals** (`2.01` passes, `12,557` GETs / `4,541 KiB`, `2,229` PUTs / `3,337 KiB`). **`w6` (`b0173BF00`) covers `0` stall episodes (`0.00 ms/cycle`)**, with `18.29 ms/cycle` summed lane-run wall intervals (`6.87` passes). These are not thread CPU measurements or evidence excluding upstream W6 dependency.
+  - **Causal decomposition & concrete `func_0001036C` publication-boundary contract ([docs/v035-scene-producer-contract.md](v035-scene-producer-contract.md)):**
+    - Sequence-linked trace of `m97-frec-race.csv` (`195` cycles) decomposed the `4.60 ms/cycle` W4-covered walker wait into **`3.61 ms/cycle` (`78.5%`) pre-release** (`5.54 ms` late vs `1.66 ms` normal — **`+3.88 ms/c` = `95.8%`** of the late-frame spike occurs BEFORE W4 is released!), `0.02 ms` dispatch, **`0.72 ms/cycle` in-flight W4 exec** (`0.78` late vs `0.67` normal), and `0.24 ms` wake.
+    - Covered W4 passes (`179`) are released by **`w5` (`169`)**, `w6` (`9`), and `gFKsE` (`1`); `w5` is released `94.3%` (`12,477/13,227`) by **`w6` (`spu-async`)**, fed by `gFKsE` (`12,670` `K` stores) and `w1`. Exact split of the pre-release gap between `gFKsE`, `w1`, `w6` (armed PUT-bail perturbed), and `w5` remains unknown without per-item job IDs.
+    - Disassembly of `b0196FF40` `func_0001036C` (`0x1036C..0x107D0`, sole caller `0x7608`, PUT helper `0x40A0 -> 0x4128/0x4170`) established exact descriptor offsets (`job_desc +0x10..+0x28`, `w4_ctx +0x80..+0x480`), Write 1 (geometry PUT) -> Write 2 (optional semaphore) -> `MFC_BARRIER_CMD (0xC0)` -> Write 3 (`64..176 B` RSX command block `0x1710`/`0x08E4`/`0x1680+4*i`/`0x181C`/`0x1820`/`0x1808`/`0x1824` overwriting park-jump at `cmd_slot_ea`) / Abort (`4 B` `NOP`), linked to `cellGcmSys.c` + `rsx_d3d12_backend.c`.
+    - **Reviewed direction:** Do **not** pursue a broad W4 arithmetic rewrite. Implement the diagnostic in the contract's revised Section 3 to measure generation-matched byte agreement and supported consumer coverage. It cannot prove absence of mutation or all readers. No consumer bypass is approved.
+
+## 0.3.5 draw-prep: `RSX_IX_FAST` + `RSX_VCB_WB` consolidated defaults & `RSX_VRAW_DIRECT` (rejected) (`perf/v0.3.5-draw-prep`, 2026-11-30)
+
+- **Default disposition:** Both `RSX_IX_FAST` (`RSX_IX_FAST=0` rollback) and `RSX_VCB_WB` (`RSX_VCB_WB=0` rollback) are **default ON**, with ordinary ring reuse kept (`RSX_VTXGPU_REUSE=1`). Temporary `RSX_VCB_PROF` timers/state/reporting removed from the production hot path; `RSX_VRAW_DIRECT` rejected and dropped. Shared runtime (`libs/video/rsx_ix_fast.h`, `libs/video/rsx_d3d12_backend.c`, runtime `9bd1b201`, tracked `patches/ps3recomp-5244db9-local.patch` SHA-256 `E8D0C8D2B1F5F77D070280BE64829B34CFE12A1FB99AE6636B31486F457DA422`, `0` raw byte mismatches on fresh `5244db9`).
+- **Consolidated source-fit PGO & combined same-exe confirmation (`build_pgo_use\gt5.exe` `37A03222...`, 6-run PGO `9B0A3BEF...` covering 5 routes with retained defaults + Monza OFF-control, `0` stale hashes / `21` no record, paired DXC; prior IX-only baseline `54D07CA1...` preserved in `scratch\pgo\archive\gt5-54d07ca1.exe`):**
+  - Genuine uninstrumented same-exe A/B (`BOTH OFF`: `RSX_IX_FAST=0 RSX_VCB_WB=0` vs `BOTH ON`: defaults, `RSX_VTXGPU_REUSE=1`, `0` `[drawprof]`/`[replayprof]`/`[present-prof]`, exact `process_cpu_seconds / frames` from `.cpu.json`):
+
+| Run | Route / Mode | Frames | FPS | Med / p99 / Max | Late % | Walk wall/CPU | `present` ms/f | `replay` ms/f | Exact Proc CPU/f | Peak raw KiB / draws |
+|---|---|---:|---:|---|---:|---:|---:|---:|---:|---:|
+| `m96-comb-0a` | Monza OFF | 1537 | 50.90 | 17.6 / 41.0 / 126.0 | 27.5 | 12.03 / 11.70 | 11.81 | 11.93 | 131.09 (`201.48s`) | 12,835 / 2,902 |
+| `m96-comb-1a` | Monza ON | 1571 | 52.10 | 17.5 / 34.5 / 54.9 | 25.2 | 11.29 / 10.96 | 11.04 | 11.94 | 126.37 (`198.53s`) | 12,793 / 2,889 |
+| `m96-comb-1b` | Monza ON | 1576 | 52.20 | 17.4 / 34.8 / 53.7 | 25.1 | 11.21 / 10.90 | 11.15 | 11.46 | 129.29 (`203.77s`) | 13,349 / 2,895 |
+| `m96-comb-0b` | Monza OFF | 1573 | 52.10 | 17.5 / 34.6 / 52.9 | 26.0 | 12.09 / 11.96 | 12.09 | 11.46 | 126.38 (`198.80s`) | 12,771 / 2,899 |
+| **Monza Mean** | **OFF -> ON** | — | **51.50 -> 52.15** | — | **26.75 -> 25.15** | **12.06/11.83 -> 11.25/10.93** | **11.95 -> 11.10** | **11.70 -> 11.70** | **128.74 -> 127.83** | — |
+| `m96-hsr-0a` | HSR OFF | 1799 | 59.70 | 16.6 / 19.8 / 26.2 | 0.8 | 7.81 / 7.34 | 7.41 | 7.42 | 94.57 (`170.13s`) | 8,420 / 1,714 |
+| `m96-hsr-1a` | HSR ON | 1806 | 59.80 | 16.6 / 19.7 / 24.2 | 0.7 | **7.03 / 6.61** | **6.77** | 7.62 | 95.61 (`172.67s`) | 15,678 / 1,699 |
+| `m96-55-0a` | 4c/4t OFF (expl.) | 838 | 27.80 | 31.0 / 103.2 / 141.4 | 78.6 | 14.62 / 10.23 | 9.57 | 11.04 | 136.28 (`114.20s`) | 12,860 / 2,899 |
+| `m96-55-1a` | 4c/4t ON (expl.) | 676 | 22.40 | 37.6 / 129.9 / 225.4 | 88.4 | 15.14 / 9.56 | 9.31 | 10.84 | 171.00 (`115.59s`) | 12,823 / 2,902 |
+
+  - **Monza (2/2 pairs):** combined walk CPU `-0.90 ms/f` (`-7.6%`), walk wall `-0.81 ms/f` (`-6.7%`), `present` thread CPU `-0.85 ms/f` (`-7.1%`, `-1.13 s` over 30 s), FPS `51.50 -> 52.15` (2/2 pairs), late `26.75% -> 25.15%` (2/2 pairs); exact process CPU/f split 1/2 (`128.74 -> 127.83 ms/f`).
+  - **Capped HSR 60 FPS (1 pair):** walk CPU `-0.73 ms/f` (`-9.9%`), `present` CPU `-0.64 ms/f` (`-8.6%`, `-1.09 s` over 30 s); exact process CPU/f `+1.04 ms/f` (`94.57 -> 95.61`) from non-renderer threads (1-pair control).
+  - **Exploratory 4c/4t (`GT5P_CPU_MASK=55`, 1 pair):** walk CPU `-0.67 ms/f` (`10.23 -> 9.56`) and `present` `-0.26 ms/f`, but FPS fell (`27.8 -> 22.4`, `RaceStart +100.1 s` vs `98.1 s`), pacing worsened and process CPU/frame rose. This is an unresolved possible low-core regression, not established noise. Guest-clock parity was not measured in this pair; renderer CPU savings alone do not establish smaller-CPU benefit.
+  - **Interpretation:** walker CPU and `present` thread CPU describe overlapping work and must not be added. Renderer CPU savings are consistent in this short sample, but whole-process CPU savings are not established (the second Monza pair and the HSR pair increased CPU/frame). These are same-executable feature comparisons, not an end-to-end delta against published 0.3.4. Flat replay time or a small FPS change does not by itself identify the current critical dependency.
+- **Both-target visual & functional smokes (retained defaults, `RSX_CMD_CHECK=1`, real GPU backbuffer `CELLMARK_DUMP`):**
+  - **01.04 (`build_pgo_use\gt5.exe` `37A03222...`):** `m96-vis-104` (Monza menu `frame_001.bmp`) & `m96-vis-104-race` (HSR 3D race `frame_018.bmp`): `0` `RSX_CMD_CHECK` reports, `0` `PSO FAIL`, clean 3D rendering, mirror, cars, driving line, and HUD.
+  - **02.11 (`D:\pt5-staging\v035-211\gt5_211.exe` `0E507061...`, clean non-PGO engine build from `ecbc262`):** `m96-vis-211` (HSR 3D race `frame_015.bmp`, `RaceStart +47.6 s`, `43.9 FPS` with `RSX_CMD_CHECK=1` + 16 BMP dumps): `0` `RSX_CMD_CHECK` reports, `0` `PSO FAIL`, clean 3D rendering, gantry, mirror, cars, and HUD.
+- **Expanded unit harness (`scripts/test/rsx_vcb_wb.py`, compiled with `-msse4.1 -ffp-contract=off -fno-strict-aliasing`):** **PASS** across 12 draws (adds null `dr`, absent `b1` mapping, partial-range `c_lo=8..16` fallback, and ultrawide narrow 2D draw; stubs unrelated fragment-constant/remap helpers and verifies CPU upload prep only, not full GPU/replay parity). `scripts/test/rsx_ix_fast.py`: **PASS**.
+- **What it does:** Fuses SSE4.1 BE `u16`/`u32` decode + `bias` + unsigned `min`/`max` in `upload_tris_vp_indexed` (and inline strip/fan `min`/`max` in `upload_strip_vp_indexed`), eliminating `vgpu_finish_impl()`'s min/max rescan and dead FNV hash loop; defers `vb` subtraction (`s_ix_sub`, preserving in-place subtract under `vgpu_check_on()`) into 128-bit SSE4.1 write-combined stores in `ix_write_range()`, eliminating merge-carry `memmove` (and preserving `s_ix_n = n` on fast merge).
+- **Correctness:** `scripts/test/rsx_ix_fast.py` extracts and compiles the **actual production upload/finish/write routines** from `rsx_d3d12_backend.c` (`ix_begin_body`, `ix_vertex`, `vgpu_finish_impl`, `ix_end_body`, `ix_write_range`, `ix_write`, `ix_src`, `ix_read`, `upload_tris_vp_indexed`, `upload_strip_vp_indexed`) with `-msse4.1`: **PASS** (8-stage mixed sequence, `839` final GPU indices + post-sequence state bit-exact between `RSX_IX_FAST=0/1` + `160` SIMD edge cases). Coverage note: `commit_draw` is hand-copied and omits `FR->ix_slot_*` metadata/merge eligibility, and `RunSnap` checks final state after the last upload. Live `RSX_CMD_CHECK=1` (`m90-ix-chk`): `0` reports, `0` `PSO FAIL`.
+- **Genuine uninstrumented 2-pair Monza A/B (`build_pgo_use\gt5.exe` `54D07CA1...`, 6-run PGO `EC768538...` covering all 5 routes `=0` + Monza `=1`, `0` stale hashes, paired DXC, via fixed `gt5boot.ps1` `639589e` with explicit `RSX_DRAWPROF=0 RSX_REPLAYPROF=0 GT5P_PRESENT_PROF=0`, verified `0` `[drawprof]` / `0` `[replayprof]` / `0` `[present-prof]` in every `.err`):**
+
+| Run | `RSX_IX_FAST` | `dp/rp/pp` | FPS | Med ms | p99 ms | Max ms | Late % | Walk wall | Walk CPU | `present` % | `replay` % | Proc cores | Proc ms/f |
+|---|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| `m93-uninst-0a` | 0 | 0/0/0 | 50.80 | 18.0 | 34.9 | 54.2 | 30.4 | 12.51 | 12.16 | 63.28 | 58.21 | 6.70 | 131.89 |
+| `m93-uninst-1a` | 1 | 0/0/0 | 51.20 | 17.7 | 34.6 | 54.7 | 29.6 | 12.24 | 11.90 | 61.76 | 57.77 | 6.65 | 129.88 |
+| `m93-uninst-1b` | 1 | 0/0/0 | 51.00 | 17.8 | 34.6 | 50.2 | 29.5 | 12.30 | 12.05 | 62.34 | 59.81 | 6.66 | 130.59 |
+| `m93-uninst-0b` | 0 | 0/0/0 | 49.50 | 18.4 | 34.7 | 52.5 | 37.3 | 13.23 | 12.77 | 65.27 | 60.92 | 6.74 | 136.16 |
+| **Mean OFF** | **0** | **0/0/0** | **50.15** | **18.20** | **34.80** | **53.35** | **33.85** | **12.87** | **12.46** | **64.28** | **59.57** | **6.72** | **134.03** |
+| **Mean ON** | **1** | **0/0/0** | **51.10** | **17.75** | **34.60** | **52.45** | **29.55** | **12.27** | **11.98** | **62.05** | **58.79** | **6.66** | **130.24** |
+
+  - **2 of 2 pairs** improved FPS, walker CPU and process CPU/frame. Reported means: FPS `+0.95` (`+1.9%`), walk wall `-0.60 ms/f`, walk CPU `-0.48 ms/f` (`-3.9%`), `present` CPU `-2.23 pp`, process cores `6.72 -> 6.66`, whole-process CPU/f `134.03 -> 130.24 ms/f` (`-3.79 ms/f`, `-2.8%`), median `-0.45 ms`, p99 `-0.20 ms`, late `-4.30 pp`. This is a small two-pair sample, not a precise release uplift; the slower second OFF run increases the mean benefit. Maximum frame time increased slightly in pair A (`54.2 -> 54.7 ms`), so not every metric improved in each pair. CPU/frame above uses reported cores/FPS; direct thread-time totals divided by the recorded frame count give approximately `133.77 -> 130.11 ms/frame` (`-2.7%`).
+- **Presence-flag audit of earlier runs on this branch (before `gt5boot.ps1` fix `639589e`):** `dp_on`, `rp_on`, and `GT5P_PRESENT_PROF` check `getenv` presence, so passing `=0` enabled all three (`[drawprof]`, `[replayprof]`, `[present-prof]`). Saved `.err` logs confirm **all** of `m90-ix-*` (9 runs), `m91-hsr-*` (4 runs), `m91-55-*` (4 runs), and `m92-pgo-*` (6 runs) were **symmetrically instrumented**, not uninstrumented:
+  - **Instrumented source-fit PGO 3-pair Monza (`m92-pgo-*`, `54D07CA1...`, `15–16` `[drawprof]` / `31` `[replayprof]` / `31` `[present-prof]` per `.err`):** OFF `50.7/51.2/51.4` (mean `51.10 FPS`, walk CPU `12.34 ms/f`, proc `129.22 ms/f`) vs ON `51.2/51.3/51.5` (mean `51.33 FPS`, walk CPU `12.12 ms/f`, proc `130.59 ms/f`; 3/3 pairs better on FPS/walk/fifo, proc CPU/f `+1.37 ms/f` unexplained under instrumentation).
+  - **Instrumented non-PGO (`build/gt5.exe` `7D76F3C8...`, warm DXC):**
+    - `RSX_DRAWPROF=1` Monza (`m90-ix-dp0/dp1`): `vgpu_finish` `2.31 -> 1.89 ms/f` (`-0.42`), `draw_indexed` `8.37 -> 7.80 ms/f` (`-0.57`).
+    - Capped HSR 60 FPS (2 pairs `m91-hsr-0a/1a/1b/0b`, 40 s): `present` `49.72% -> 48.52%`, walk CPU `8.45 -> 8.16 ms/f` (`-0.29 ms/f`, `-3.4%`), late `2.80% -> 2.30%`.
+    - 4c/4t Monza (`GT5P_CPU_MASK=55`, 2 pairs `m91-55-0a/1a/1b/0b`, 30 s): `19.25 -> 22.20 FPS`, walk CPU `13.72 -> 12.50 ms/f` (`-1.22 ms/f`, `-8.9%`).
+    - Non-PGO Monza (3 pairs `m90-ix-0a/b/c` vs `1a/b/c`): `47.30` vs `44.97 FPS` (`1a`/`1c` dipped to `43.5 FPS` with identical PSO counts/DXC and no concrete error cause — **unresolved** in that instrumented non-PGO build, did **not** reproduce on the source-fit PGO build).
+- **`RSX_VCB_WB` write-only constant-buffer upload prep (OFF by default, `=1` opt-in, pending coordinator review):**
+  - **Root cause & disassembly proof:** Both `s_d3d.vp_cb_mapped` (`b0`) and `s_d3d.vp_fpcb_mapped` (`b1`) are `D3D12_HEAP_TYPE_UPLOAD` (Write-Combined). Disassembly of `vp_record_cb` in `build_pgo_use` confirmed uncached WC loads on every draw (`cvttss2si (%r15), %rax` reading back `expansion[0]` from `vp_fpcb_mapped`) and on every VCB miss (`movss (%r12)` + 4x `movups 0x00..0x30(%r12)` reading back `c[0..15]` from `vp_cb_mapped`), plus WC read-modify-writes on `vpx[4..5]` (jitter) and `mvt[0..11]` (MV unjitter).
+  - **Design & verification:** Prepares `b1` metadata (`ts_l`, `fog_l`, `exp_l`, `hi_l`, `mvt_l`) and `b0` `vpx_l` in WB stack locals and classifies garbage projection from CPU `st->vertex_constants[0]` on the normal full-bank path (`c_lo == 0 && c_hi >= 4`, retaining exact old path for `RSX_VCB_RANGE` partial copies and `RSX_VCB_DBG`/`VP_MVP`/`RSX_DBG_CB`), then writes sequentially to WC. `scripts/test/rsx_vcb_wb.py` compiles actual production `vp_record_cb`: **PASS** (bit-exact `vp_cb_mapped` + `vp_fpcb_mapped` + returned slots across 8 draws: `-0.0f`/NaN/`1e30`/zero fallback, `c03=0/1`, VCB reuse, parity/gen flip, jitter, MV unjitter, `shader_window`).
+  - **Narrow attribution (`RSX_VCB_PROF=1`, Monza 15 s, `m95-vprof-0/1`, `0` broad profilers, `build\gt5.exe` `09087C0D...` with `1` PGO hash mismatch in `vp_record_cb`):**
+    - `b0_vpx_fb`: `0.821–0.968` (mean `0.882`) -> **`0.082–0.101` (mean `0.092 ms/f`, `-0.79 ms/f`, ~9.6x faster)**
+    - `b1_meta`: `0.757–0.918` (mean `0.821`) -> **`0.520–0.628` (mean `0.579 ms/f`, `-0.24 ms/f`, -29%)**
+    - Total `vp_record_cb`: `2.457 -> 1.440 ms/f` (**`-1.02 ms/f`**, -41%).
+  - **Genuine uninstrumented confirmation (`build\gt5.exe` `09087C0D...`, `RSX_IX_FAST=1`, `RSX_VTXGPU_REUSE=1`, `0` `[drawprof]`/`[replayprof]`/`[present-prof]`/`[vcb-prof]`, exact `process_cpu_seconds / frames` from `.cpu.json`):**
+
+| Run | Route / WB | Frames | FPS | Med / p99 / Max | Late % | Walk wall/CPU | `present` ms/f | `replay` ms/f | Exact Proc CPU/f |
+|---|---|---:|---:|---|---:|---:|---:|---:|---:|
+| `m95-vcb-0a` | Monza `0` | 1551 | 51.40 | 17.5 / 41.0 / 118.2 | 26.4 | 11.90 / 11.71 | 11.79 | 11.70 | 131.10 (`203.34s`) |
+| `m95-vcb-1a` | Monza `1` | 1546 | 51.30 | 17.6 / 35.4 / 73.8 | 27.8 | 11.35 / 11.03 | 11.15 | 11.64 | 130.87 (`202.33s`) |
+| `m95-vcb-1b` | Monza `1` | 1573 | 52.10 | 17.4 / 35.1 / 52.4 | 26.3 | 11.01 / 10.81 | 11.00 | 11.39 | 127.95 (`201.27s`) |
+| `m95-vcb-0b` | Monza `0` | 1565 | 51.90 | 17.6 / 34.4 / 49.4 | 27.2 | 12.03 / 11.62 | 11.84 | 11.66 | 128.08 (`200.44s`) |
+| **Monza Mean 0 -> 1** | **AB/BA** | — | **51.65 -> 51.70** | — | **26.8 -> 27.1** | **11.96/11.66 -> 11.18/10.92** | **11.81 -> 11.07** | **11.68 -> 11.52** | **129.59 -> 129.41** |
+| `m95-hsr-0a` | HSR `0` | 1804 | 59.90 | 16.6 / 19.5 / 24.2 | 0.6 | 7.62 / 7.23 | 7.40 | 7.94 | 95.74 (`172.72s`) |
+| `m95-hsr-1a` | HSR `1` | 1801 | 59.80 | 16.7 / 19.3 / 35.6 | 0.7 | **6.87 / 6.58** | **6.86** | **7.41** | **94.43** (`170.06s`) |
+
+  - **Summary:** **2/2 Monza pairs** cut walk CPU `-0.74 ms/f` (`-6.3%`) and `present` thread CPU `-0.74 ms/f` (`-6.3%`), with exact process CPU/f slightly lower in both pairs (`129.59 -> 129.41 ms/f`; SPU/game threads pace Monza FPS). Equal-throughput 60 FPS HSR control cut walk CPU `-0.65 ms/f` (`-9.0%`), `present` CPU `-0.54 ms/f` (`-7.3%`), and exact process CPU `-1.31 ms/f` (`-1.4%`, `-2.66 s` over 30 s).
+- **`RSX_VRAW_DIRECT` mirror-bypass prototype (REJECTED & DROPPED from production runtime):**
+  - **Audit & design:** Only 4 `s_vraw_mirror` consumers exist (`vraw_put`, `gf_ring_place` under `RSX_VTXGPU_REUSE=1`, `vgpu_cpu_decode`, `RSX_VTXGPU_FLOATIN=1`; `s_vper_mirror` is separate). `vraw_direct_on()` activates ONLY when `RSX_VRAW_DIRECT=1` AND `!vgpu_reuse_on()` AND `!vgpu_check_on()` AND `vgpu_floatin_mode() == 0`, copying guest bytes directly into `s_vraw_mapped` and marking regions `r->valid = 0`.
+  - **Verification:** `scripts/test/rsx_vraw_direct.py` compiles actual production `vraw_copy`/`vraw_cmp`/`vraw_put`/`gf_ring_place`: **PASS** (2 parities, alignment `src_lo & 3` 0..3, non-contiguous 1 MiB page crossings, partial/unmapped page failure, ring-full boundary, `0xAA` mirror untouched & `r->valid == 0`, fallback to mirror for `REUSE=1`/`check`/`floatin`).
+  - **Matched 3-mode genuine uninstrumented Monza screen (`m94-screen-A/B/C`, same `build\gt5.exe` `5B9D33B8...` with `RSX_IX_FAST=1` default, `2` PGO hash mismatches in `rsx_d3d12_backend.c`: `vgpu_finish_impl` & `vraw_put`, `0` `[drawprof]`/`[replayprof]`/`[present-prof]`, exact `process_cpu_seconds / frames` from `.cpu.json`):**
+
+| Mode | Flags (`REUSE`/`DIRECT`) | Frames | FPS | Med ms | Late % | Walk wall/CPU | `present` ms/f | `replay` ms/f (wall) | Exact Proc CPU/f | Peak raw KiB | Peak draws |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| **A** (`m94-screen-A`) | `1 / 0` (baseline) | 1541 | **50.9** | **17.6** | **27.6** | **11.86 / 11.63** | **11.72** | **12.03** (12.68) | **130.30** (`200.80s`) | **16,087** | **2,893** |
+| **B** (`m94-screen-B`) | `0 / 0` (no reuse) | 1428 | 47.3 | 19.1 | 43.9 | 12.95 / 12.40 | 12.67 | 12.55 (14.57) | 139.48 (`199.17s`) | 17,807 | 2,998 |
+| **C** (`m94-screen-C`) | `0 / 1` (direct) | 1411 | 46.7 | 19.0 | 42.6 | 12.79 / 12.14 | 12.40 | 12.44 (14.76) | 138.64 (`195.63s`) | 20,292 | 3,012 |
+
+  - **Conclusion (STOP):** Direct WC copy saves only `~0.26 ms/f` walker CPU (`0.84 ms/f` process CPU) when reuse is already off (`C vs B`), whereas disabling ring reuse (`B/C vs A`) loses region reuse, extension, and draw merging (`+119` peak draws, `+26%` raw ring peak, `+1.9–2.1 ms/f` replay wall, `+8.34–9.18 ms/f` total process CPU, `-3.6 to -4.2 FPS`). Parked OFF / recommended drop; no further A/C pairs run.
+
+## Release 0.3.4 build, verification and AV record (`v0.3.4`, 2026-11-30)
+
+- **Tag / commit:** `v0.3.4` at `583714fcc168db10cd14df9030b9b807b45908a2` (runtime `7cb1e775`, tracked
+  `patches/ps3recomp-5244db9-local.patch` SHA-256 `CAC9C08DA185452E048AF2837973C765D64A364D3F62801F03A70C63694FD819`,
+  `0` byte mismatches on fresh `5244db9`).
+- **5-route PGO profile (`hsr,rome,eiger,carlist,monza`):** `43C573002331CD907F968733594EB9B54675B14FD9F27630C3153A7AAB72D2DC`
+  (`0` compiled function(s) lost their counts in the clean build, `951` no record).
+- **Unified player ZIP (`project-tourline-5-v0.3.4-windows-x64.zip`, `134` files, no game data):**
+  SHA-256 `9C0EB8DBB0F2B2DE24FC9B0BA06AFA117E376AF04A03B5384FDFA4B71050F275` (`gt5.exe` `F9E7FD2C...`,
+  `gt5_211.exe` `6B3D577F...`, `tourline5.exe` `8E718C18...`, `pt5_upscale_dlss.dll` `958E0FE7...`).
+- **4c/4t (`GT5P_CPU_MASK=55`) disposition (3 interleaved Monza `-Cpu` pairs on final 5-route PGO, warm DXC, `0` boot failures):**
+  OFF `23.8 / 20.7 / 21.2` (mean `21.90 FPS`, med `40.97 ms`, late `90.73%`) -> ON `26.3 / 25.5 / 27.0`
+  (mean **`26.27 FPS`, `+20.0%`**, med `30.77 ms`, late `82.43%`, CPU/frame `-16.7%`). Scene natives kept
+  default-on for all CPU topologies.
+- **Packaged smokes (warm `DXC v1.8.2502 SM 6.0`):**
+  - 01.04 HSR 30 s (`RSX_CMD_CHECK=1`, `GT5P_SCENE_STATS=1`): **59.6 FPS** (med `16.7 ms`, p99 `21.9 ms`,
+    late `1.7%`), `0` `RSX_CMD_CHECK` reports, `0` `PSO FAIL`, `53.48M` DMA / `280.7k` gather hits (`0` bails).
+  - 01.04 Monza HUD clock (`CELLMARK_DUMP=4` GPU readback, `RSX_REPLAYPROF=0`): **52.6–52.7 FPS**
+    (med `17.3–17.4 ms`, p99 `34.2–34.3 ms`, late `24.7–25.1%`); HUD `Total Time` advanced `24.800 s` in
+    `24.807 s` wall time (`0.9997x`, real time).
+  - 02.11 race 15 s (`GT5P_SCENE_STATS=1`): clean boot to `RaceStart +49.1 s`, `0` `PSO FAIL`, `7.34M` DMA /
+    `26.5k` gather hits (`0` bails).
+- **AV (accepted & documented by user):** Windows Defender `0` threats on ZIP and extracted folder.
+  VirusTotal (`D:\pt5-release\0.3.4-rc\virustotal-scan.log`, `vt.py` exit `1` / `FLAGGED`): ZIP `1/63`,
+  `gt5.exe` `1/66`, `gt5_211.exe` `1/66` (`Webroot=W32.Malware.gen`), `tourline5.exe` `1/66`
+  (`APEX=Malicious`), `pt5_upscale_dlss.dll` `0/0` (incomplete coverage), other 11 DLLs `0/66–72`; `0` on
+  Bitdefender and Microsoft Defender. User explicitly accepted and documented these flags for 0.3.4 without
+  weakening `ALLOWED`.
+
+## 0.3.4 measured: early frame copy, a real 30 fps cap, 4-thread CPUs boot (`0.3.4`, 2026-11-29)
+
+The first pass below, built and run after 0.3.3 shipped. `build/gt5.exe` against the private runtime
+(`PS3RECOMP_DIR=scratch/runtime`) with the 0.3.3 PGO profile copied in: 3,513 functions lost their
+counts, almost all in lifted SPU code, whose control flow the inline `spu_wrch` macro changes. So
+compare within this build only, never with 0.3.3's numbers; refresh PGO before a release. Shader
+cache: a copy of the 0.3.3 worktree's. The first two Monza runs (41.2 and 43.1 FPS) were warm-up
+(the pipeline table's tag changed) and are left out below. Logs and shots: `scratch/pv/m34-*`.
+
+**Build fix.** The audio images force-include `gt5p_spu_audio_math.h`, which includes
+`spu_helpers.h` before the image's `spu_recomp.h`, so the new `spu_wrch` macro broke that file's
+prototype (`j9804ABA8`). The macro is now defined only once `spu_recomp.h` has been seen
+(`SPU_TAILCALL` defined); those images keep the plain call.
+
+**Monza split (`gt5boot.ps1 -Monza`, steady runs, per frame).** 46-49 FPS, about 1,750-1,800 draws:
+
+| Where | ms | Notes |
+| --- | ---: | --- |
+| Walk (recording) | 11.0-11.6 | `draw_indexed` 6.3-6.7 (upload 2.5, ix_end 1.9, vgpu_finish 1.9), constants 1.1-1.2 |
+| Replay draw loop | 2.9-3.2 | pipeline 1.75-1.9 (lookup + SetPipelineState), textures 0.45, bind 0.2, draw 0.13 |
+| Replay thread in all | 11.5-13 | the rest is D3D12 driver calls, as at Rome (2026-11-23) |
+| Walker waiting for the GPU | 2.9-4.5 | at hand-off, for the frame before (rt_submit) |
+
+- Pipeline changes: 790-860 per frame. Same-pipeline runs: about 600 draws in runs of 1, 300 in 2-3,
+  280 in 4-7, 280 in 8-15, 250 in 16-63, and fewer than 15 in 64+. An ExecuteIndirect batch cannot
+  change pipeline, so draw packets would cover runs of 2-63 at best: the pipeline count, not the call
+  count, is the replay's cost.
+- One SPU lane ran at 79% of a core (`-Cpu`), the replay thread at 56% and the walker at 56%.
+- `RSX_PRESENT_SYNC=0` changed nothing (48.4 FPS): the display does not pace these frames.
+
+**RSX_VCB_RANGE=1 and SPU_WRCH_INLINE=1: no measurable gain, both stay off.** Steady Monza runs: base
+48.9 / 48.7, VCB 47.4, WRCH 48.3 / 46.2, both 49.0 / 48.2 / 48.5 FPS; the run-to-run spread is about
+2 FPS. Constant bytes fell only 8.1 -> 6.7 MB a frame (most race programs read their bank relatively,
+so they keep the whole bank), constants stage 1.16 -> 1.13 ms.
+
+**Early frame copy (`RSX_FRAME_COPY_EARLY`, runtime, now on; `=0` old).** The frame's vertex, index,
+vertex-constant, raw-vertex and fetch-descriptor buffers were copied into video memory by one copy
+list submitted after the whole replay was recorded, so the GPU began only after the replay thread's
+11-13 ms. The walker wrote all of them before handing the frame over; only the fragment constants are
+rewritten during replay (texel scales of units 0-3, `render_frame_body_inner`). So the replay thread
+now submits everything but the fragment constants at its start, after its GPU wait (both copy
+allocators are then free), and the fragment constants alone at the end from a second list. Monza,
+three interleaved pairs: walker's GPU wait 3.7 / 4.2 / 4.45 -> 1.95 / 1.95 / 2.1 ms, FPS 48.3 / 49.1
+(and a 45.7 first run) -> 49.5 / 49.9 / 49.7, late frames 38-40% -> 35-37%. High Speed Ring stays at
+its ceiling (59.9 FPS both, late 0.7% -> 0.2%). Race and car-list shots draw as before (the car list's
+car appears a few seconds after the screen, with or without). Incremental:
+`patches/incremental/frame-copy-early.patch`.
+
+**Frame rate cap now holds (`GT5P_FLIP_INTERVAL=2`).** As first written, completing the flip only on
+every second vblank changed nothing: Monza still presented 301 frames per 5 s, because GT5 does not
+pace itself by flip status. On hardware a flip with a vsync interval also stops the RSX taking
+commands until that vblank. `src/gt5p_present.cpp` now holds a flip the walker reached, and does not
+walk the FIFO past it, until n vblanks have passed since the last present (`flip_gate`; with n = 1
+exactly the old order). Measured: 151 frames per 5 s, and the race keeps real time: between the first
+and last of four shots 30.30 s apart the HUD timer advanced 30.300 s (0:04.683 -> 0:34.983).
+
+**Smaller CPUs (`GT5P_CPU_MASK`, Monza, 40 s windows).**
+
+| Mask | Result |
+| --- | --- |
+| whole CPU (6 cores / 12 threads) | 51.2 FPS, 29% late |
+| `FF` (4 cores / 8 threads) | 47.4 FPS, 40.5% late |
+| `FF` + `GT5P_LOW_END=1` | 40.8 FPS, 42.5% late, replay 18 ms: worse |
+| `55` (4 / 4) or `0F` (2 / 4) | **boot stops at the opening movie, 9 of 9 runs** |
+
+- *4-thread boot hang, fixed by default.* The opening movie stays on its first picture (the GT logo);
+  two or three `spu-async` workload threads and the loader thread (`PDI`, re-creating the movie's
+  YUV-to-RGB tasks) spin at 80-92% of a core each, and only 14 task contexts are ever built. Neither
+  `PS3_CORES_PROCESS_MASK=0`, `SPURS_LANE_PIN=0`, `PS3_PPU_CORES=55` nor `PS3_PPU_PRIO_LOW_MAX=0`
+  helped; `PS3_PPU_PRIO_SCHED=0` (guest threads at normal host priority) reached the menu. So the
+  guest thread the spinners wait for is starved at its lowered priority once spinners fill every CPU.
+  `src/main.cpp` now defaults `PS3_PPU_PRIO_SCHED=0` when the process has four logical CPUs or fewer
+  (`GT5P_FEW_CPUS=0` keeps the mapping); `GT5P_CPU_MASK=55` with nothing else then boots (28.3 s to the
+  menu). Not verified on a real 4-thread PC: there the topology also has fewer cores, so placement
+  differs.
+- *4 threads in a race (`55`, mapping off):* 32.7 FPS, 56% late, and **slow motion**: the HUD timer
+  advanced 25.883 s in 30.31 s of wall time (0.85), Phase 102's symptom. With the 30 fps cap and
+  Low-end PC on: 19.1 FPS (median 40 ms: a frame that misses its vblank waits two more). With the cap
+  alone the run froze at the car list (presents stopped after 1,701 frames; workload 0's lanes
+  spinning at 0BB18), once; the uncapped and cap + Low-end runs passed the car list, so it is not yet
+  known whether the cap matters.
+- **Low-end PC as first defined hurt:** `RSX_PSO_RESIDENT_MAX=4096` evicts pipelines a Monza race
+  keeps using (replay 13 -> 18 ms a frame on `FF`). It is no longer part of the preset
+  (`src/main.cpp`). Rebuilt (with early copy on), `FF` Monza: 47.9 FPS without Low-end, 47.5 with it,
+  late 39.1% / 39.3%: the rest of the preset costs nothing measurable. Its RAM saving went with the
+  cap; `RSX_PSO_RESIDENT_MAX` stays available on its own. The walker's GPU wait on `FF` is now
+  0.7-1.0 ms (3.7 before early copy).
+
+### Second pass (same day): replay split, vertex write watch, where the time goes now
+
+- **Mid-frame submit (`RSX_REPLAY_SPLIT`, runtime, now on; `=0` one submission; `=<n>` from draw
+  n).** With the copy early, the GPU still began the frame's draws only when the replay closed its
+  list. The replay now submits at the first render-target switch past half the frame's draws and
+  carries on in the same list reopened on a second allocator: the switch rebinds the targets, and the
+  loop puts back what it set before the loop (root signature, heaps, root CBV and table, vertex and
+  index buffers, topology) and resets its state diff (pipeline, root arguments, viewport, stencil
+  reference; the blend factor's static cache now also keys on a list epoch, `s_cl_epoch`). The
+  fragment constants the replay has rewritten so far go to video memory first, in a list of their own;
+  the end-of-frame copy still covers the rest. Only with `RSX_FRAME_COPY_EARLY` (everything else is
+  already in video memory). Monza, three interleaved pairs: walker's GPU wait 1.49 / 1.67 / 1.51 ->
+  0.68 / 0.57 / 0.53 ms, FPS 50.1 / 49.9 / 48.5 -> 50.6 / 50.7 / 49.4, late frames down 0.2-1.3
+  points. High Speed Ring: base 51.3 (one 403 ms hitch) and 59.9, split 58.6 and 59.9; the matched
+  pair is identical (59.9 FPS, 0.4% late). Race, mirror and car-list shots draw as before. On 4
+  threads (`55`) it is neutral or better: 29.9 / 31.1 FPS off, 30.1 / 32.9 on (all lower than earlier in the day; the
+  machine's state varies run to run). Incremental: `patches/incremental/replay-split.patch`.
+- **Vertex cache write watch (`RSX_VTXCACHE_WRITE_WATCH`, existing, "off pending live A/B"):
+  measured, stays off.** `=2` (verify every skipped compare) printed no mismatch at Monza. `=1`
+  against base, three pairs: upload stage 2.50 -> 4.78-4.99 ms a frame, FPS 48.6 / 49.9 / 50.3 ->
+  48.0 / 48.6 / 48.5: the write-watch queries cost more than the compares they save.
+- **Where Monza's frame goes now (full CPU, both on).** Walker: walk 11.5 ms, waiting for the
+  replay 0.3-1 ms and for the GPU 0.5-0.8 ms of an 18-20 ms frame, so about 6 ms a frame it waits
+  for the guest's commands: the renderer is no longer the limit. The busiest thread is one SPU lane
+  at 82% of a core (`-Cpu`), mostly the car render body `b0196FF40`. Lane samples over 40 s
+  (`GT5P_SAMPLE=all`, resolved with a `/MAP` relink of `build/gt5.exe`), leaving out the idle wait
+  in `spurs_pool_lane` (51% of samples): `spu_wrch` 14% (most of it inside the DLL it calls, the
+  CRT `memcpy` of the DMA data itself, which is why inlining the field writes gained nothing),
+  `spu_drain_call_impl` 8%, `spu_indirect_branch` 5%, `b0196FF40` code 31%, its native hooks
+  (`nc_decide`, `gt5p_cull_*`) 9%. The SPU-side levers left are the lifter's call/return dispatch
+  and fewer, larger DMAs, both architectural.
+- **4 threads with the 30 fps cap and no Low-end:** 26.1 FPS (151 frames per 5 s outside the heavy
+  stretches, 88-118 inside), race clock 27.717 s in 30.30 s (0.91, against 0.85 uncapped). The
+  four CPUs are saturated (3.7 cores busy; the walker's 11.7 ms walk used 8.2 ms of CPU), spread
+  over a dozen threads; no single waster. So a 4-thread PC gains only from cheaper frames overall.
+- Tools: `scratch/cpu55.ps1` passed `-Vars a,b` through `powershell -File` as one string, so its
+  sampling runs never set `GT5P_SAMPLE`; pass extra variables to `gt5boot.ps1` instead. A
+  map file needs `-DCMAKE_EXE_LINKER_FLAGS="/machine:x64 /MAP"` (link only).
+
+### What the walker's idle time at Monza is (same day)
+
+The walker is idle about 6 ms of an 18-20 ms frame. Measured with `PS3_TIMELINE=140,4`
+(`scratch/pv/m36-tl.csv`; the timeline itself stretches frames to ~27 ms), each frame is a serial
+chain in the game:
+
+1. The game thread `gFKsE` waits in `sys_cond_wait` until the walker reaches the frame's user command
+   (`U`), ~15 ms into a traced frame.
+2. It then builds the next frame: dozens of kicks of workload 0, workloads 1, 5 and 6, waits on PPU
+   workers (`sys_lwcond_wait` is 78% of its samples, `sys_cond_wait` 13%; lifted game code is a few
+   percent), and prepares the flip.
+3. Workload 4 (car render body `b0196FF40`, four lanes) then runs one long pass (13-16 ms traced)
+   writing command blocks; the walker walks each block as it lands (`B` events) and reaches `U` about
+   2 ms after the pass ends.
+
+The walker's own work is not on that chain: dropping every draw (`RSX_VTX_SKIP=1`) cut the walk from
+~12 to 4.35 ms a frame and left Monza at 48.8 FPS, and workload 4's passes went only 15.3 -> 13.6 ms
+a frame (traced), so ring space is a small factor. The idle time can only shrink by making the
+game's own work shorter: workload 4's pass, or the frame-build phase.
+
+- Lane samples at 16-byte grain (`GT5P_SAMPLE=all GT5P_SAMPLE_GRAIN=16`, `scratch/pv/m36-grain.err`):
+  the busiest `spu_wrch` spot (5.8% of active lane time) is its call to the CRT `memcpy` (the DMA data);
+  `spu_wrch`'s own logic is ~5%, `spu_drain_call_impl` (lifted call/return dispatch) 8%,
+  `spu_indirect_branch` 5%. Workload 4's own functions are flat (the top one 1.8%); its natives are
+  already in place for `AD30`, `F970`, `C440`, `A3C0`, `B210`.
+- The busiest single thread, a `spu-async` lane at 61% (body `b0173BF00`, probably workload 6, whose
+  ready count flips 8 -> 0 -> 8 all frame), is 40% `spu_wrch` of its active time.
+- `GT5P_SPU_FMA=1` (FMA copies of the render bodies): Monza 49.8 / 48.6 -> 49.8 / 49.0 FPS. No gain;
+  stays opt-in.
+
+### The game threads, and direct SPU branches (same day)
+
+**What the game threads do in the build phase.** Cycle-accurate (`QueryThreadCycleTime` from outside,
+`scratch/cyccpu.ps1`) and Windows' tick-charged times agree at Monza: `gFKsE` 45% of a core, `9qstY`
+46%, almost all user mode. The spin-waits are not it (`GT5P_SPIN_PROF=1`, `src/gt5p_spin.cpp`: a few
+hundred calls per 5 s, no measurable cycles). In the timeline `gFKsE` is blocked 55% of the window
+(`cond_wait` for the frame's user command) and makes ~240 workload kicks a frame; `9qstY` is in one
+long lwcond wait during workload 4's pass. Which game code they run could not be measured here:
+- The in-process sampler (`GT5P_SAMPLE`) under-reads busy non-lane threads badly: `gFKsE` 93-97% of
+  samples in `NtWaitForAlertByThreadId`, 2-4% in its own code, against 45% CPU; the walker 15% in its
+  own code against 60%. Sampling off the 1 ms tick (`GT5P_SAMPLE_JITTER=1`) and a time-critical
+  sampler (`GT5P_SAMPLE_PRIO=1`) did not change it; both stay opt-in, and `[ps-sample] round=N raw:`
+  now counts failed/executable/DLL samples. Lane tables look plausible; per-thread tables of the
+  game and walker threads should not be trusted. ETW (WPR) would answer it but needs an elevated
+  session.
+- `PS3_LWC_PROF=1` (runtime, `ppu_sysprx.cpp`): per-thread wall and cycles inside `sys_lwcond_wait`,
+  every 5 s. Its thread number is the runtime's `thread_id & 255`, which need not be the guest
+  thread number.
+- So the build phase is two PPU threads running game code half the time each; speeding it up needs
+  a profile that can see them (ETW) or call counting on the lifted PPU code.
+
+**Direct dispatch for computed SPU branches (`SPU_IB_DIRECT`, runtime + new required post-SPU-lift
+step `scripts/spu_ib_direct.py`).** `SPU_IBHIST=1` at Monza: ~17 million indirect branches a second,
+the top targets the car body's own blocks (`0x9500`, `0xBB18`, `0xC318`, `0xBAE0`, `0xBD98`, ...) and
+`0x2334C` in `b0173BF00`. The body closes its software-pipelined loops with `selb` between two `ila`
+constants and `bi` to the result (`0x9418`-`0x9500`), which the lifter emits as a return to the drain
+loop and a lookup. The script rewrites each such tail in the job bodies (1,245 of 2,087 sites have
+candidates) into a `switch` over the entries the body loads with `ila` within 0x800 bytes, falling
+back to the trampoline; the runtime guard `spu_ib_direct_ok` takes the direct path only under the
+same conditions as `spu_indirect_branch`'s fast path, with no interrupt pending, the target in the same
+resident code span, and the same side effects. `0x2334C` (entry into an unrolled run of one-instruction
+blocks, address computed) is not covered. This worktree's `generated/` is now its own copy (it was a
+junction to the deployed 0.3.3 lift).
+- Full CPU, Monza, three pairs: 49.6 / 49.7 / 49.7 -> 49.3 / 49.4 / 49.5 FPS; render lanes 39.1% ->
+  35.0% of a core each, process 6.45 -> 6.11 cores. The lanes' CPU is not the frame's limit: in a
+  traced frame they run ~13 ms and use about half of it, and the pass is started by an SPU write to
+  workload 4's ready count, not by the PPU.
+- 4 threads (`GT5P_CPU_MASK=55`), two pairs: 27.9 / 28.8 -> 30.0 / 32.3 FPS. On by default with four
+  logical CPUs or fewer (`src/main.cpp`, with `GT5P_FEW_CPUS`); with it, the 4-thread Monza run
+  reached 32.6 FPS with no switches set. `SPU_IB_DIRECT=0` off. Incremental:
+  `patches/incremental/spu-ib-direct.patch`.
+
+### Car geometry batch, first milestone (`GT5P_CAR_BATCH`, experimental, not yet run)
+
+Asked for (relayed from another T3 thread, at the user's request): a bounded native unit of the
+car-render body `b0196FF40` beyond single-instruction helpers and inner-loop hooks, with an
+explicit interface, guarded selection and prepared differential validation; no new runs yet.
+Everything below is built (it compiles in the game and in the bench harness, both arithmetic
+policies) but has not been executed.
+
+**The unit mapped** (01.04 only; from the lifted code and the existing hooks):
+- *Callers.* The cull function at `0xAB00` is called (`brsl`) from two sites of a per-batch loop,
+  blocks `0x78A8` (returns to `0x79B0`) and `0x7A44` (returns to `0x7AB0`). Arguments are taken per
+  batch from table registers rotated by `r81`: `r3` triangle list, `r4` the batch header line
+  (triangle count, vertex count; the kept count is written back into it), `r5` view/projection
+  rows (its first byte is the sample pattern the `0xAB00` hook records), `r6`/`r7` flags and
+  per-batch constants, `r8` the scratch for transformed vertices, `r9`, `r10` the input vertices.
+- *Stages.* `0xAB00` prologue (straight-line, LS constants at `0x110F0`/`0x11520`/`0x11380`/
+  `0x11580`/`0x112F0`); `0xAD30` vertex transform loop [native kernel `nc_vtx_transform`] and its
+  tail (more constants: `0x113A0`/`0x11070`/`0x11650`/`0x11060`, the variant selector `r56`);
+  `0xAEB4`..`0xAF14` counters and masks, a 320-byte stack frame (back chain, `r0` at `+0x150`,
+  `r80`-`r97` at `+0x20`..`+0x130`) and a computed branch to `r56`; `0xAF88` plain or `0xB210`
+  coverage-table triangle cull [native kernels `nc_decide` + `nc_pack`]; `0xB4E0` frame restore and
+  kept-count store, then return or more of the same function at `0xB5D8`.
+- *Guest-visible effects of `0xAD30`..`0xB4E0`:* local store only: the scratch vertex lines, the
+  stack frame, the in-place packed triangle list. No channel, DMA, label, interrupt or completion
+  activity occurs inside it; the job's output DMAs and completion come after the function returns
+  and keep their order. Inputs are the registers the prologue leaves and local store.
+- *Variants.* Cull plain or coverage table (`r56`); sample patterns 1 and 5 and float exponent 255
+  stay lifted inside the cull kernel (existing rules); the coverage variant only for pattern 5.
+- *Arithmetic.* The kernels' policy: fused in the FMA copy, through doubles otherwise (the hook's
+  `fused`); the glue is integer/shuffle work and one `fs`.
+
+**What was built.** `gt5p_carbatch_ad30` (`src/gt5p_native_cull.c`), a multi-target jump hook at
+`0xAD30` ahead of the existing transform hook (new hook form in `scripts/spu_native_patch.py`: a
+list of targets, the function's return picks one; `config/targets.json`, 01.04 only):
+1. the transform kernel and its exact tail (the existing, validated `gt5p_cull_ad30`), which
+   declines before writing anything (then 0: the lifted `0xAD30` runs);
+2. `0xAEB4`..`0xAF14` with the registers in locals and one write-back, and the frame stores;
+3. a pending interrupt now leaves through the trampoline at `r56` (-1), as the lifted branch at
+   `0xAF14` is a drain hop where it would be taken; otherwise the cull kernel for the variant
+   `r56` names; done: 1 (lifted `0xB4E0`); declined: 2 (lifted loop at `0xAFC0`, the `0xAF88`
+   block being only its hook) or 3 (`0xB240`, the `0xB210` block being its hook and nops).
+- Explicit interface: `gt5p_car_batch_in` (list, scratch, header, triangle and vertex counts,
+  pattern, variant) and `gt5p_car_batch_out` (kept, stage). For now they carry the batch's
+  description and result; the kernels still take part of their state from `ctx->gpr` (the
+  cull's packer reads its carried quadwords and fill registers there).
+- Registers: every one the lifted `0xAD30`..`0xAF14` writes is written, except the transform
+  loop's own temporaries, which the existing `0xAD30` hook already leaves unset and the
+  whole-function comparison holds dead.
+- Switches: `GT5P_CAR_BATCH=1` on (off by default); `GT5P_CAR_BATCH_STATS=1` prints
+  `[car-batch]` every ~10 s (batches, done natively, transform declined, cull left to the lifted
+  loop, vertices, triangles in and kept, lifted block dispatches skipped). It defers to
+  `GT5P_NATIVE_VTX`, `GT5P_NATIVE_CULL` and `GT5P_NATIVE_CULL_TABLE`. Rollback: unset (or `=0`),
+  or `scripts/spu_native_patch.py --restore` for every hook.
+- Identity: selected by the body's directory and lifted entry table (01.04 `b0196FF40`, lifted
+  from that body's bytes); the 2.11 body (`b017BD780`) has no batch entry and no claim is made
+  for it. The FMA copy gets the hook with `fused` = 1.
+
+**What it eliminates, and what remains (honest scope).** The heavy work was already native
+(transform, cull, pack). Per batch the new path removes: the dispatch of five lifted blocks
+(`0xAEB4`, `0xAECC`, `0xAEE4`, `0xAEFC`, `0xAF14`), the computed branch at `0xAF14` (a drain hop
+or, with `SPU_IB_DIRECT`, a guarded switch), the `0xAF88`/`0xB210` block entry, and about 35 glue
+operations through `ctx->gpr`. It does not remove the `0xAB00` prologue (lifted; a hand
+reimplementation would be a large transcription of lifted code for one block a batch), the
+`0xB4E0` epilogue, the transform and cull kernels' own `ctx` traffic, the caller's per-batch loop,
+or anything after `0xB5D8` (index compaction and the later stages up to the command blocks,
+including the `0xC440` normal packer, are separate calls). So the expected saving is small: a few
+hundred host instructions per batch. It is not expected to raise full-CPU FPS: at Monza the car
+lanes are not the frame's limit (direct SPU branches cut their CPU 10% with no FPS change, above).
+Its value is the boundary: one host call that knows a batch's inputs and outputs, which the next
+milestone (producing PC draw records directly instead of PS3 commands) needs.
+
+**Prepared validation (not run).**
+- Whole-function differential on the saved `0xAB00` captures (60 Rome states,
+  `GT5-work/scratch/pv/cullcap.bin`; copy into this worktree's `scratch/pv/` first):
+  `.venv\Scripts\python scripts\test\native_cull.py --batch [--expand]`: the lifted reference
+  (`NC_FORCE_OFF`) against the batch forced on (`NC_CAR_BATCH_TEST`), each state run from `0xAB00`
+  to the function's return, local store and every register outside `r2`-`r79` equal, in both
+  arithmetic policies; fails unless batches completed natively (`car batch: N calls, ...`).
+  `--expand` adds smaller batch counts and both facing signs. Not covered by these captures: the
+  coverage-table variant (it needs pattern 5 states, `scratch/pv/b210cap.bin` holds some at
+  `0xB210`, not at `0xAB00`), and interrupt-pending exits.
+- Live: `GT5P_CAR_BATCH=1 GT5P_CAR_BATCH_STATS=1` on Monza and the car list: hit and decline counts,
+  shots, then an A/B with `-Cpu` (car lanes' CPU), and `RSX_CMD_CHECK=1`.
+- The bench harness (`scripts/test/spu_loop_bench.c`) gained the globals the `SPU_IB_DIRECT` guard
+  reads (it declines there: the bench has no resident code span), without which the lifted body no
+  longer links in it.
+
+### Car geometry batch, validated and measured (testing allowed)
+
+**Differential (`scripts/test/native_cull.py`, the 37 saved Rome `0xAB00` states, both arithmetic
+policies, local store and every register outside `r2`-`r79` at the function's return):**
+
+| Run | Cases | Done natively (coverage) | Cull left to lifted | Result |
+| --- | ---: | ---: | ---: | --- |
+| existing natives (harness change check) | 37 | n/a | n/a | identical |
+| `--batch` | 37 | 37 | 0 | identical |
+| `--batch --expand` (counts 1..n, both facings) | 854 | 854 | 0 | identical |
+| `--batch --expand --patterns 1,5` | 2,562 | 1,708 (1,204) | 854 (pattern 1) | identical |
+| `--batch --irq` | 37 | 0 | 37 (trampoline exit) | identical |
+| `--batch --expand --patterns 1,5 --irq` | 2,562 | 0 | 2,562 | identical |
+
+`--patterns` sets the batch's sample pattern in copies of the captured input: 5 selects the
+coverage-table cull from the same captured table (the old `b210cap.bin` states start at `0xB210`
+and cannot drive the batch), 1 makes the plain native cull decline (return 2: the lifted loop
+finishes from `0xAFC0`). `--irq` (bench `BENCH_IRQ_PENDING=1`) runs every state with an interrupt
+pending. The bench now echoes the batch's counts and fails if the batch never ran (or, with
+`--irq`, if it did not leave at the interrupt hop).
+
+**Fix found live: interrupt-pending batches.** With `GT5P_CAR_BATCH_STATS=1` at Monza, 6-11% of
+batches were declined, every one for an interrupt pending at `0xAD30` (new per-reason decline
+counters). In the lifted flow nothing between `0xAD30` and `0xAF14`'s computed branch can take
+an interrupt (a local loop and direct tail calls); that branch is the first drain hop. So the batch
+now runs the transform without the standalone hook's interrupt check (`nc_ad30_run`, `irq_ok`) and
+leaves through the trampoline at `0xAF14` (-1), where the drain takes the interrupt and the cull's
+own hook then runs. Live after the fix: 0 transform declines; ~25k batches a second, about 90%
+done natively (about 75% of those with the coverage table), the rest leaving at the interrupt hop;
+~150k lifted block dispatches skipped a second.
+
+**Live correctness.** Monza and the car list with `GT5P_CAR_BATCH=1 RSX_CMD_CHECK=1`: 0 command-check
+reports (14,400 list closes checked), race and car-list shots draw as without it (the car list uses
+only the plain cull: 6,269 of 6,270 batches natively).
+
+**A/B, Monza, same exe (stale PGO for both sides; interleaved; `-Cpu`; HUD shots ~30.3 s apart):**
+- Full CPU, three pairs: 52.0 / 51.9 / 52.5 FPS off, 52.6 / 52.2 / 52.3 on; process 5.87 -> 5.82
+  cores; the four car-render lanes 29.7-30.0% -> 28.9% of a core each (about 3% less lane CPU);
+  race clock 30.27-30.35 s of HUD time per 30.3 s either way. No FPS or pacing change.
+- 4 threads (`GT5P_CPU_MASK=55`), five pairs: off 32.4 / 35.6 / 33.3 / 30.2 / 32.7 (mean 32.8), on
+  29.2 / 32.8 / 36.0 / 29.4 / 33.7 (mean 32.2); differences -3.2..+2.7 FPS: neutral within the
+  4-thread noise. Race clock in the first two pairs 0.86 / 0.90 off, 0.80 / 0.86 on, within the
+  same spread.
+- So the batch stays off by default: exact, but its saving (the glue around kernels that were
+  already native) is too small to see in frame time. Its value is the boundary for the next step.
+
+**The output path after the unit (static map, for the draw-record bridge).** The cull function
+returns at `0xB8B8` (or earlier, at `0xB4E0`, with nothing kept); `0xB5D8`..`0xB8B8` is post-cull
+work inside it. Its callers are the per-batch loop blocks `0x78A8` (which also calls `0x102E4` and
+`0x4040` around it) and `0x7A44` (`0x4040`); a sibling path `0x7B10` calls `0x4040` and the `0xF6C0`
+block next to the native `0xF970` transform. DMA puts (`MFC_Cmd` with `EAL`/`EAH`/`Size`/`LSA`/`TagID`)
+are in shared helpers from `0xDF80` on. Not yet established: which code assembles the RSX command
+words for a batch (the blocks the walker reads), how a batch's kept triangles map to draws (one
+draw per batch is plausible: ~500 batches a frame against ~1,750 draws, but unmeasured), and
+where the vertex/index data lands in main memory. Indirect calls do not show in this static view.
+A correct PC draw record needs all three, so no bridge was written. Next: tag the SPU-written
+command blocks per batch (DMA `PUT` targets inside the FIFO ring, from the helpers at `0xDF80`) and
+the walker's draws that read them, to measure that contract before implementing against it.
+
+### Producer-to-renderer contract (`GT5P_GEOTRACE`, measured; corrected analysis)
+
+**Instrument.** `GT5P_GEOTRACE=<start s>,<length s>` (`src/gt5p_geotrace.cpp`; runtime hooks in
+`include/ps3emu/geotrace.h`, one pointer load when off) records, out of band, every SPU DMA put
+(`P`: SPU context, the image owning the putting pc via the resident code spans, EA, size, LSA, pc),
+the walker's FIFO jumps, calls and returns, flips, label writes, every draw call (FIFO position,
+index array EA, first, count; then `V`: first vertex array EA, stride, base offset and index), and
+the car body's batch entries (`B`, the `0xAB00` hook) and kept counts (`K`, a plain hook at `0xB4E0`
+that every batch reaches, native or lifted). Preallocated (default 3 M events, 36 bytes each),
+written when the window closes with the IO-to-EA map of the pages it touched; nothing goes into guest
+memory. A 2 s window records ~1.4-1.6 M events (~780k/s); a traced 30 s Monza run measured 47.3 FPS
+against ~49-52 untraced, so no frame time here comes from a traced window. Evidence:
+`scratch/pv/m40-gt.bin` (Monza, 140-142 s) and `scratch/pv/m40-gtcl.bin` (car list, 55-57 s);
+analyzer output `scratch/pv/m40-gt-v2.txt`, `m40-gtcl-v2.txt`.
+
+**Analysis limits (the analyzer was corrected after review).**
+- `rec()` takes its array slot before it reads QPC, so file order is not time order across threads
+  (1,352 adjacent inversions at Monza, 1,093 at the car list). `geotrace.py` now sorts by (QPC, file
+  index). In slot order, per host thread and per SPU context, there are 0 inversions in both files.
+- Draws are now paired with the next `V` of their own host thread, not the next event of the file:
+  all 197,739 / 204,803 draws pair, with 0 unpaired records. (Pairing by file adjacency missed 7,378
+  and 5,522.)
+- Provenance is by address. The command check is one address (the draw command's FIFO position). The
+  index check samples the index range (EA + first*2, count*2 bytes; the index type is not
+  recorded, 2 assumed) at its start, end and every page boundary: *sampled* coverage, since a
+  later sub-page write could replace an unsampled middle. The vertex check is one address
+  (attribute 0 at the draw's base); the vertex range a draw reads needs the index values, which the
+  trace does not have. So a match means the last write seen at that address came from that put, not
+  that every byte the draw reads did. "No SPU put seen" in a 2 s window does not prove static or
+  PPU-written data.
+- A put is linked to the latest batch entry on its SPU context before it: a *candidate* owner. The
+  trace has no job, pass or generation id, so buffered or delayed puts cannot be ruled out.
+- The flip hook (`F`) recorded nothing in either file: GT5's flips do not go through the counted
+  path, so these traces have no frame boundaries, and nothing here is placed per frame.
+
+**Monza (2 s).** 197,739 draw calls (184,639 indexed). 183,314 have their command address last
+written by an SPU put, from two images:
+- *Image 51, the car body `b0196FF40`* (four SPU contexts, its lanes): 57,195 draws. For each, the
+  command address and the sampled index range were last written by one put of this body, issued from
+  LS `0x4170` (16752) or `0x4128` (16680), on the same context as the command put; the vertex address
+  is written by the same body (57,273 draws). Candidate links: every car put looked up follows its
+  candidate batch's kept count (169,332), or the candidate has no kept count (2,331, window edges);
+  none fall between a batch's entry and its kept count. Each draw has at most one candidate batch;
+  48,422 of 56,049 batches have a draw, 44,036 one draw and the rest 2-11 (256-index packets). Of
+  51,442 batches with a kept count, 6,240 kept nothing (first kept count after the entry; the first
+  analysis took the last one and reported 3,051). Put-to-draw-call lag median 2.2 ms, p90 7.1 ms.
+  This is consistent with one batch -> one command block, index and vertex data -> one draw (in
+  packets), with in-order completion, but the generation is not proven.
+- *Image 36* (one SPU context; the putting pc lies in `b0173BF00`'s range, so most likely that body):
+  126,119 draws whose command address it last wrote; their index ranges had no SPU write in the
+  window. Lag p10 16.5 ms, median 19.7 ms. That says when the bytes were written, not whether the
+  frame waits for this producer: the buffer generation and its completion dependency are not
+  measured.
+- 14,425 draws have no SPU write at their command address in the window.
+
+**Car list (2 s).** 204,803 draw calls: car body 109,537 with the same pattern (the sampled index range
+from one put, lag median 0.07 ms); image 42 34,463 (command lag median 26.6 ms, its own vertices);
+image 36 15,151.
+
+**A draw-record bridge: not built for now.** It would let the renderer take a car batch's
+indices and vertices without the walker decoding its command block and re-copying them; ~580 draws a
+frame at Monza are of that kind (a draw share; per-draw walker cost is not uniform, so it is not a
+CPU share). The measured renderer-side limit: dropping every draw (`RSX_VTX_SKIP=1`) cut the walk
+from ~12 to 4.4 ms with the frame rate unchanged, in this configuration. That bounds what removing
+renderer work alone gains; it does not show that a combined producer and renderer bypass could not
+help. Building one needs the vertex formats and state the command stream sets, proof that nothing
+else reads the skipped guest writes, and the generation identity this trace lacks.
+
+### The PPU frame build, attributed (`GT5P_PPROF`), and the frame chain (measured)
+
+**Why not ETW.** This session is not elevated and has no `SeSystemProfilePrivilege`, so a WPR kernel
+CPU profile cannot be taken. The in-process sampler is not used as evidence (it under-reads these
+threads). Instead:
+
+**Instrument.** `GT5P_PPROF=<start s>,<length s>` (`src/gt5p_pprof.cpp`; output `GT5P_PPROF_OUT`,
+read by `scripts/diag/pprof.py --log <run.err>`):
+- A diagnostic build wraps lifted PPU functions with entry/exit probes: `scripts/diag/pprof_patch.py`
+  rewrites `generated/` (55,332 of 84,810 functions: every one that calls something or has 30+
+  lines; small call-free leaves count in their caller). Build it into `build_pprof`
+  (`scratch/build_pprof.cmd`, PGO off), never `build/`. `--restore` moves the originals back with
+  their own timestamps, so `build/` does not recompile; `--reapply` swaps the patched copies back in
+  for runtime-only changes, so `build_pprof` does not either.
+- The runtime's `include/ps3emu/pprof.h` hook adds spans for HLE imports (kind 1), lv2 syscalls (2),
+  the SPURS ready-count store's parts (3) and indirect-call dispatch (4). Kinds 1-3 also read the
+  thread's own cycle count, so their wall time splits into CPU and blocked. Unset, each costs one
+  pointer load.
+- Per host thread: inclusive and exclusive TSC ticks, calls, instrumented descendants, caller ->
+  callee edges. Frames pair by a depth token, not a stack address: the exit probe becomes a tail jump
+  once optimized, and the first, address-based version discarded nearly every span (stale).
+  `scripts/test/pprof_probe.cmd` checks nesting, a `longjmp` that skips exits, blocking HLE spans and
+  recursion (8 of 8 pass).
+- Probe cost is calibrated at arming: 72-82 ticks a probed call, ~31 inside the span and ~41-49
+  charged to the caller; `pprof.py` subtracts both. Reconciliation against each thread's
+  `QueryThreadCycleTime` over the window: `9qstY` 804 ms/s of CPU against 160 probes + 640 lifted
+  exclusive + 32 HLE = 832, and `gFKsE` 486 against 75 + 422 + 18 = 515. So the spans attribute
+  *more* than the threads ran: ~6% over on `gFKsE` (m42); in m44, with dispatch spans added,
+  `9qstY` -87 of 878 (~10% over). (This entry first called that "at most ~3.5% unattributed",
+  which was wrong.) A small total also cannot bound per-function errors: over- and
+  under-estimates cancel. Stale frames: 0.
+- Corrections after review, for the m42-m44 dumps:
+  - The thread CPU there is `QueryThreadCycleTime` cycles read as TSC ticks. Microsoft documents
+    that those cycles must not be converted to elapsed time, so that equivalence is unvalidated.
+    The same goes for the CPU/blocked split of HLE, syscall and ready-count spans, which subtracts
+    such cycles from TSC deltas: those splits are indicative only.
+  - Calibration set the shared probe flag while the guest ran, so guest threads could record before
+    the window.
+  - The end snapshot was read after a 300 ms wait while spans still completed.
+  - The profiler now calibrates without the flag, closes the accounting at disarm, snapshots each
+    thread then, and reports thread CPU from `GetThreadTimes`; `pprof.py` labels which source it
+    used. This is not yet re-run live.
+- The wrapped, non-inlined, non-PGO build changes code shape even when unarmed: this wide profile
+  locates candidates. Its percentages are approximate (inclusive shares of recursive ancestors
+  overlap and must not be added), and a candidate needs confirming in a normal build.
+- The instrumented build is slower even unarmed (no PGO, every wrapped body a separate function):
+  45.0-45.7 FPS over the 30 s Monza frame test against 48.7 for `build/` (`m46-ref`). Absolute
+  times are inflated, and shares carry the error above.
+
+Evidence: `scratch/pv/m42-pp.csv`, `m43-pp.csv` (ready-count sub-spans), `m44-pp.csv` (dispatch
+spans), each with `.report.txt`; Monza 140-143 s.
+
+**What the two frame threads run (Monza).**
+- `gFKsE` (the frame-build thread): 486-512 ms/s of CPU; blocked 466-487 ms/s in `sys_cond_wait`
+  (waiting for the walker to reach the frame's user command). Its exclusive time is flat: 1,815
+  functions, the top one 3.6%, the top 10 20%, the top 200 66%. Inclusive, from its frame loop
+  `func_009AE104`: `func_0099BB38` ~68% of its CPU -> ... `func_00DE02F4` ~47% -> `func_004CD73C`
+  ~39%. The latter is a recursive dispatcher: `func_009F90E4` -> `func_009FA988` / `func_009FA7CC` /
+  `func_009FA8CC` -> ... -> `func_009F90E4` (the scene renderer's passes, identified in the next entry),
+  with its time spread over many nodes. A second branch `func_009AC4C0` -> ... `func_0027A660` is
+  ~17%; `func_00782D2C` ~13%.
+- `9qstY`: 798-878 ms/s; 2,413 functions, top 10 16%, top 200 61%; from `func_0099BA64`:
+  `func_001868EC` ~76% -> `func_00183994` ~45%. It makes ~46,000 `sys_lwmutex_lock`/`unlock` pairs a
+  second and kicks only workload 2.
+
+**Concentrated costs, checked one by one.**
+- *Ready-count stores* (`cellSpursReadyCountStore`) on `gFKsE`: 7,200-8,000 a second. Wall 29.6 ms/s
+  (a QTC-derived split, unvalidated: "CPU 19.6, blocked 10.2"). Wall times of its parts: the kick
+  of a running workload's lanes (`spurs_group_kick`, `SetEvent`) 11.1, line end 3.2, lock-line lock
+  1.4 (so not contended), kernel wake 0.3. The whole store is under ~0.9 ms of wall a frame,
+  probes included. Whether the kick's extra wall time is `gFKsE` (lowest priority) being preempted
+  by the lane it wakes is a hypothesis. Small; not changed.
+- *Indirect-call dispatch* (`ps3_indirect_call`): 534,000 a second on `gFKsE`, 1.34 million on
+  `9qstY`. The span's own time (223 and 168 ticks a call) is only an upper bound: 45-53% of the
+  targets are unwrapped leaves whose bodies count in it. Measured directly (a registered trivial
+  target, unprobed), dispatch costs 25.3 ticks against 5.3 for a direct call: 20 ticks of overhead,
+  about 4 ms/s or ~1% of `gFKsE`'s CPU. Not worth a fast path.
+
+**The frame chain** (`scripts/diag/tl_wid.py` on the existing Monza timeline `m36-tl.csv`; the
+timeline stretches frames to ~26 ms):
+1. The walker reaches the user command; `gFKsE` wakes 16 us later.
+2. Build, 10.6 ms (median). `gFKsE` kicks workload 5 at its start, then workloads 0, 6 and 1 throughout.
+   The car pass is released by a workload-5 job's ready-count write (133 of 146 passes), a median
+   ~1.0 ms after `gFKsE`'s last kick (workload 1 in 109 of 147). Some SPU lane runs for 8.2 ms of
+   the 10.6.
+3. The car pass (workload 4), 14.3 ms. Its lanes run from dispatch to end (busy share 100%, no gaps),
+   and their runs are on-CPU (`SPURS_LANE_CYC`: wall exceeds CPU by 2-4%). The lanes do not wait
+   mid-pass at the scheduling level; any waiting inside the SPU code would be spinning, which shows
+   as CPU.
+4. The walker reaches the next user command 1.1 ms after the pass ends.
+
+So the build phase is gated by `gFKsE`'s own CPU (workload 5 trails its kicks by ~1 ms), and the
+car pass by SPU compute. In this window `gFKsE` never waits for `9qstY`. Whether workload 2, which
+`9qstY` kicks, feeds the chain is not measured.
+
+**No optimization prototype.** No single safe, substantial hotspot: the largest concentrated items
+are ready-count stores (~0.3 ms of blocking a frame) and dispatch (~1% of `gFKsE`). The levers left
+are broad: the recursive `func_009F90E4` family (~35-39% of `gFKsE`'s CPU, spread over many nodes),
+lifted PPU code in general, and the car pass's SPU compute.
+
+**Remaining attribution error.**
+- Probes are 16-20% of a thread's CPU; they are subtracted by calibration, leaving up to ~3.5% residual.
+- Exclusive time includes preemption outside HLE/syscall spans.
+- Cross-fragment trampoline code counts under the caller.
+- HLE/syscall probes read the cycle count twice, and that cost lands on the calling function (the
+  lwmutex wrappers `func_01174764`/`84` look heavier than they are).
+- The instrumented build is ~7% slower, and the timeline stretches frames.
+
+### The recursive subtree is the scene renderer; native block copy (`GT5P_PPU_MEMMOVE`, measured)
+
+**What the subtree is.** RTTI names its nodes (`scripts/rtti.py`).
+- `func_009FA988`, `func_009FA7CC`, `func_009FA8CC` and `func_009FAAD8` are slot `+0x08` of
+  `PDIScene::PassScene`, `PDIScene::Pass`, `PDIScene::PassSortable` and
+  `PDIScene::GlobalEnvironmentList`.
+- Below them are renderers: `GTRender::CarGraphics::Impl::CallShadowRender` / `CallNormalRender` /
+  `CallNormalRenderWithWheels`, `GTRender::CarDriverRenderObj`, the course `WorldRendererBase`,
+  `PDIScene::ModelSetRender`, `GTEngineVFX::VarietyParticleRenderer`, `GTCourse::AudienceManager`,
+  `GTRender::AsyncCourseGadgetRenderer`, `PDIScene::PassShadowLV` and `PDIScene::DynamicEnvMapRender`.
+- So `func_004CD73C` -> `func_009F90E4` is the PPU side of scene rendering: passes walking their
+  renderers through virtual calls. It is not a script interpreter. Its time is spread over many
+  renderer types with guest-visible side effects (command and job data, SPU kicks), so no single
+  native boundary for the walk itself is justified by this evidence. Disassembly stays in
+  `scratch/re/` (private).
+
+**The coherent operation inside it.** The hottest leaves include the game's block copy
+`func_00D42090` (`r3` destination, `r4` source, `r5` length, returns the destination), which is
+`gFKsE`'s top exclusive function in the wide profile, called ~20,000 times a second there.
+- Its own behaviour: 0-7 bytes are copied forward a byte at a time; longer copies choose their
+  direction from the page offsets of source and destination, not their addresses. So for
+  overlapping ranges it is not C `memmove`, and the result depends on its own order.
+- It is self-contained: one entry, no calls, 64-bit and byte loads, and stores through the inline
+  helpers (1,642 direct call sites, 5 tail sites).
+- Next to it, `func_00D3121C` is an allocator wrapper. It is left alone: it touches guest heap state.
+
+**Native path** (`src/gt5p_ppu_native.cpp`, hooked by the new required post-lift step
+`scripts/ppu_native_patch.py` from `ppu_native_hooks` in `config/targets.json`, 01.04 only):
+- It copies natively only what it can reproduce exactly: 0-7 bytes the same forward byte copy
+  (overlap included), and longer copies only when the ranges do not overlap (then every order gives
+  the same bytes).
+- It also requires both ranges inside the inline span and no SPU-coherent line in the destination,
+  since those stores go through `vm_write` and the lock line.
+- Everything else runs the lifted body.
+- Guest page faults are served by the same handler either way (it does not depend on the faulting
+  code). One difference by design: some lifted paths read whole doublewords past the end of the
+  source, and the native copy does not.
+- `GT5P_PPU_MEMMOVE=0` runs the lifted body only, `1` native, `2` native plus a report every 5 s.
+  The default was 1 here and is 0 since the next entry.
+
+**Tests.** `scripts/test/ppu_memmove.py` builds the real lifted function from `generated/` beside the
+native one, over simulated guest memory. The cases:
+- every length 0-300 at the source/destination alignments;
+- short overlapping copies;
+- long overlapping copies, which must be declined;
+- 20,000 random copies up to 64 KB;
+- span edges and coherent lines.
+
+Result: 51,495 native and identical (memory and `r3`), 792 declined with memory unchanged,
+0 failures.
+
+**Live** (`GT5P_PPU_MEMMOVE=2`, Monza, `m47-mm2`):
+- 29,000-41,000 copies a second go native (17-22 MB/s): 0-7 B ~660, 8-64 B ~14,000-22,000,
+  65-512 B ~11,000-15,000, 513 B-4 KB ~3,000, 4-64 KB ~1,900-2,900, over 64 KB ~50.
+- Lifted fallbacks: 1,250-2,550 a second for coherent destination lines, and none for overlap or
+  span.
+- The race is visually normal.
+
+**A/B** (same exe, interleaved, `GetThreadTimes`-based per-thread CPU from `gt5boot -Cpu` over the
+30 s frame test; profile still the stale 0.3.3 one, so this is a same-exe experiment, not a release
+figure):
+
+| Route (pairs) | Setting | FPS | median ms | p99 ms | late | `gFKsE` | `9qstY` |
+|---|---|---|---|---|---|---|---|
+| Monza (3) | lifted | 48.77 (48.3-49.2) | 18.70 | 35.2 | 41.1% | 42.2% (41.8-42.5) | 45.7% (44.6-46.9) |
+| Monza (3) | native | 48.97 (48.7-49.4) | 18.63 | 34.8 | 40.0% | 41.3% (40.6-41.9) | 44.5% (44.4-44.5) |
+| HSR (2) | lifted | 55.85 | 16.75 | 34.7 | 7.7% | 46.2% | 44.4% |
+| HSR (2) | native | 55.85 | 16.80 | 34.5 | 7.7% | 45.4% | 43.0% |
+
+So both frame threads use 0.75-1.45 points of a core less (about 2-3% of their CPU), and frame rate
+and pacing are unchanged within run-to-run noise. On the frame chain that is roughly 0.2 ms of
+`gFKsE`'s ~9 ms build phase, too small to see in FPS. Process CPU did not move measurably. Race
+clock: not measured (screenshot HUD times differ by run-to-run shot jitter only). Default on: it
+is exact where it acts, has a rollback, and saves CPU; it is not a frame-rate gain. (Since changed:
+off by default after review; see the next entry.)
+
+**Not done.** Narrow, near-production root timing of `func_004CD73C`'s subtree (outermost spans
+only) was not built. The frame-chain conclusions rest on the timeline and the wide profile, with
+the error stated above.
+
+### Frame-build attribution in a near-production build (`GT5P_PPROF_NARROW`, measured)
+
+**Copy hook follow-up first.**
+- The native block copy now reads each destination line's SPU-coherence bit just before writing
+  that line. A line an SPU reserved meanwhile is written through the runtime's `vm_write8` (lock
+  line, lost-reservation event), as the lifted per-store checks would route it. Mode initialisation
+  is thread-safe.
+- `scripts/test/ppu_memmove.py` adds deterministic interleavings (a line reserved between two pieces
+  of a copy; a short copy whose second line is reserved as it is reached): 51,503 identical,
+  792 declined unchanged, 0 failures.
+- New `scripts/test/ppu_native_abi.py` follows every return point after the 1,287 `bl` call sites
+  (both ways at branches, up to 400 instructions per path). It looks for reads of a register the
+  native code leaves different (`r0`, `r4`-`r12`, `ctr`, `xer`, `cr0`/`cr1`/`cr5`-`cr7`):
+  1,286 clean, 1 unresolved at the limit, 0 reads.
+- One OPD (`0x018E0920`) makes the copy reachable through a pointer. Such callers cannot assume
+  anything about volatile registers.
+- What is not reproduced: the lifted code's store order and widths (a concurrent reader can see
+  a different partial copy), and its doubleword reads past the source end (a fault there is not
+  taken).
+- So the hook is now **experimental and off by default** (`GT5P_PPU_MEMMOVE=1` enables it): the
+  saving is about a point of a core with no frame-rate change.
+
+**Method.**
+- Only 40 lifted functions are wrapped (`scripts/diag/pprof_patch.py --all --range ...`:
+  `009AE104`, `004CD73C`, `00DE02F4`, `009AC4C0`, `00782D2C`, `0027640C`, `00277A58`, `009F90E4`, `009FA988`, `009FA7CC`, `009FA8CC`, `009FAAD8`, `00A1920C`, `009FA66C`, `009FA5F0`, `0030ECF4`, `0030E690`, `00309740`, `002CE5B8`, `0031D010`, `0031D5BC`, `0031DF34`, `0044A260`, `00A15370`, `004A7B54`, `00F04560`, `00F04004`, `00F03D1C`, `00F03980`, `00EFCA30`, `0048EE34`, `00496EDC`, `00A030BC`, `0048EB78`, `0067E764`, `006801D0`, `00185E20`, `009BB004`, `001868EC`, `00183994`): the frame loop, the frame organizer's slots, the
+  scene root and its passes, the renderer entries (car, driver, course/world, model sets,
+  particles, environment maps, audience, gadgets, glare), the UI contexts and `9qstY`'s two largest
+  subtrees.
+- Everything else stays in its normal optimized, profile-guided form (`build_narrow`, PGO auto on,
+  as `build/`).
+- `GT5P_PPROF_NARROW=1`:
+  - spans use QPC for elapsed time and read the thread's cycle count;
+  - the cycles are converted to CPU time only with that thread's own cycles per CPU-second over
+    the same window, from `GetThreadTimes` (tick error ~1.6-1.8% of the window CPU);
+  - import, syscall and dispatch spans are off;
+  - frames come from the producing thread's own `sys_cond_wait` returns (the build waits there for
+    the walker to reach the frame's user command);
+  - root spans are logged per thread, so each root is placed inside its frame's build phase.
+  `scripts/diag/pprof_narrow.py` reports it.
+- Self time = inclusive minus wrapped children, so it includes all unwrapped code below. Self
+  times add up; nested inclusive times do not.
+- Probe cost ~0.42 us a call, 0.06-0.15 ms a frame. Over the 30 s Monza frame test the armed run
+  measured 48.6 FPS and an unarmed run of the same exe 47.1 (run-to-run spread).
+
+**Monza** (`scratch/pv/m50-nar.csv`, `.report.txt`; 5 s, 194 frames, frame period median 24.8 ms
+in this heavy stretch):
+- `gFKsE` build phase: median wall 10.2 ms, CPU 8.67 ms (p10-p90 7.5-10.0).
+- Scene root `func_004CD73C`: wall 4.86, CPU 4.35 ms a frame, a median 48% of the build, starting
+  3.7 ms into it.
+- Per-car rendering spreads over several categories (self CPU per frame): `CarDriverRenderObj`
+  0.68 (51 calls), `CallNormalRenderWithWheels` 0.59 (30.5), `CarRenderer` +0x20 0.65 and +0x1C
+  0.34 (16.2 each, once per car), `CallShadowRender` 0.32 (45.7), `CallNormalRender` 0.14. About
+  2.7 ms in all, the largest group.
+- Then particles 0.58, the frame organizer slot +0x30 0.88, UI render context 0.75, model sets 0.41,
+  environment parameters 0.39, course 0.29, gadgets 0.26, audience 0.17.
+- No category exceeds ~0.9 ms self (~10% of the build).
+
+**Car list** (`m50-narcl`; 297 frames, period 16.8 ms):
+- Build wall 8.85, CPU 6.47 ms.
+- The scene root is only 1.58 ms CPU (19% of the build).
+- The UI render context (`mRenderContextPS3` +0x190, inside `MENU::MenuGameObject`) has 3.14 ms of
+  self CPU, about half the build. A wide locator capture (`m51-ppcl`, older instrumented build)
+  shows it is another polymorphic walk (`func_005BD5B8` -> indirect calls into widget functions),
+  flat beneath: the thread's top exclusive function is 1.9% of its CPU.
+
+**Candidate checked: driver bone composition.**
+- `func_002FD96C`, a call-free leaf under `CarDriverRenderObj` (4x4 matrix compositions over 128-byte
+  records, AltiVec), is the largest compute leaf found: about 0.46 ms a frame at Monza (wide-profile
+  share of the narrow self time).
+- Its lifted code is already SIMD (`mulps`/`addps`). What remains is per-operation byte-swaps and
+  spills of the big-endian vector registers.
+- A transform holding the vector registers in locals (written back around calls and returns) was
+  exact: 3,000 randomized runs, 2,796 executing the loop, 0 differences. But it compiled to more
+  spills (984 memory moves against 713, 283 swaps against 278) and timed 1.00x, so it was dropped.
+- A hand-written kernel could save at most ~0.4 ms a frame (~2% of a frame), with a full semantic
+  re-derivation of the function. Not done.
+
+**Conclusion.** In both scenes the frame build is the main thread's own CPU, spread over many
+renderer or widget categories, none above ~10% of the build. The concentrated items found (block
+copy, ready-count stores, dispatch, the bone leaf) are each 1-5% of it, and the lifted vector code
+is already SIMD. The common cost is the lifter's representation: big-endian vector registers with
+per-op swaps and spills, and registers in memory. That is a lifter-wide change, not a
+per-function native boundary.
+
+### The car SPU pass in normal play: composition, and the natives' interrupt check (measured)
+
+**Configuration.** `build/` (0.3.4, stale 0.3.3 PGO profile). Car batch off, copy hook off, all other
+defaults. Lane CPU and composition come from `GT5P_SAMPLE=8 GT5P_SAMPLE_GRAIN=16` (per-thread tables;
+the sampler only suspends threads, it does not change the SPU execution path) plus
+`SPURS_LANE_CYC=1`. Diagnostic switches that change execution (`SPU_IBHIST`, regpromo check modes,
+...) were not used. New analyzer `scripts/diag/lanecomp.py` groups a workload's lane samples into
+classes:
+- car-body lifted code, by local-store region;
+- native kernels;
+- DMA and copies (including the CRT memcpy charged to its caller);
+- lifted call/return dispatch;
+- lock-line and atomics;
+- scheduling and waits;
+- other.
+
+**Sampler check.** At Monza (`m53-samp`, 48.8 FPS, so the observer cost is small) workload 4's four
+lanes measured 40% CPU each, against 37% of their samples outside waits.
+
+**Size.** Workload 4's lane time is 31-33 ms per frame summed over its four lanes, ~8 ms per lane, in
+runs of 2.4-12 ms. Wall exceeds CPU by 2-4%, so a run is not blocked. At Monza that is about 40% of
+a 20.5 ms frame, and with the frame build the pass is on the serial chain.
+
+**Monza: composition of the lanes' busy time** (rounds 14-16 of `m53-samp`):
+
+| Class | Share |
+|---|---|
+| Lifted car-body code | 50% |
+| Lifted call/return dispatch | 11% |
+| Native kernels | 10% |
+| DMA and copies (`mfc_do_transfer` 5.7%) | 9.3% |
+| Interrupt path (`spu_smc_microstep` interpreting the job manager's generated register save/restore stub 2.0%, `spu_irq_regs_maybe_restore` 2.1%, the policy module ~3%) | ~7-8% |
+| Lock line and atomics | 4.4% |
+| Other images | 2% |
+
+- The lifted body is spread over ~40 functions in two main clusters.
+- **Cluster A**, LS `0x9400`-`0xA400`, ~12%: integer and shuffle heavy (unpacking).
+- **Cluster B**, LS `0xB800`-`0xD400`, ~20%: a software-pipelined multiply-add loop over indexed
+  matrix loads (`0xCC00`-`0xCD2C`, skinning-like), then cross products with reciprocal square root
+  (`0xCD30`-, normals/tangents), and loads/stores with shuffles (packing).
+
+**Guest waiting.** The body has a 2,400-iteration decrementer back-off (`0x45F8`-`0x4610`) followed by
+a DMA re-fetch and re-check, plus GETLLAR/PUTLLC retry sequences (`0x4258`/`0x4290`). The back-off and
+`rdch` together are ~2% of busy time; atomics are within the 4.4% lock-line class. So polling is
+small: the lanes compute.
+
+**Car list** (`m54-sampcl`, lanes ~75% busy):
+
+| Class | Share |
+|---|---|
+| Lifted body | 55% |
+| Native kernels | 17% |
+| Dispatch | 9% |
+| DMA | 7% |
+| Other | 9% |
+
+Cluster A is 17%, cluster B ~13%, and the lifted `0xF970` function **8.8%**, although a native
+kernel covers it.
+
+**Why the kernels stand aside: the interrupt check.**
+- Every car-body kernel (`0xAF88`/`0xB210` cull, `0xAD30` transform, `0xF970`, `0xA3C0`, `0xC440`)
+  declined whenever an SPU interrupt was pending at its entry.
+- DMA completes at once here, so the tag-update event is usually pending.
+- `GT5P_NATIVE_F970_STATS=1` (new, off by default) counted 34,000 declines a second for
+  "interrupt pending" against ~230 native calls on the car list (`m55-f970cl`): the kernel ran for
+  0.7% of its calls.
+
+**Prototype: `GT5P_NATIVE_IRQ_DEFER=1`** (experimental, off by default; `src/gt5p_native_cull.c`
+`nc_irq_blocks`).
+- The kernels run with an interrupt pending, and it is taken at the next trampoline hop of the lifted
+  code that follows (as the car batch's interrupt exit does).
+- The kernels never read interrupt state apart from this check. Whether moving the handler after a
+  kernel's work is equivalent was argued from hardware asynchrony, not measured (see the next entry).
+- Tests:
+  - `native_cull.py --expand --irq` with deferral on: the natives run (1.94x / 2.89x) and results
+    are identical to the lifted code.
+  - `native_spu_extra.py` (`0xF970`/`0xA3C0`/`0xC440`): all bit-exact. This test needed the runtime
+    include path and geotrace stubs, a regression since the geotrace commit, now fixed.
+- Live: `0xF970` runs natively for 100% of calls (`m56-defercl`, 0 declines). The race and the car
+  list render normally, and the race HUD time at the same screenshot is within its usual jitter.
+
+**A/B** (same exe, interleaved, three pairs each, `m57-*`, `scratch/ab_irq.py`):
+
+| Route | Deferral | FPS | p99 ms | late | workload 4 lane ms/frame | mean run ms |
+|---|---|---|---|---|---|---|
+| Monza | off | 48.87 | 37.7 | 40.0% | 32.96 | 4.97 |
+| Monza | on | 49.05 | 34.8 | 39.2% | 31.55 | 4.71 |
+| car list | off | 54.68 | 34.6 | 9.2% | 31.20 | 10.66 |
+| car list | on | 54.56 | 34.8 | 9.0% | 31.66 (29.6-29.9 without one 35.5 outlier) | 10.73 |
+
+So workload 4's lane time is ~4-5% lower (~0.35 ms of each lane's ~8 ms a frame). The frame threads'
+CPU and the frame rate are unchanged within noise. That is not the ~1 ms target. It stays off. (Since
+corrected: with matched intervals the reduction is -3.2% at Monza and none on the car list, and the
+equivalence of moving the handler after a kernel is not established; see the next entry.)
+
+**What a ~1 ms saving would take.** Shared runtime classes:
+- dispatch 11%;
+- DMA 9%;
+- interrupt path ~8%. Its generated save/restore stub is interpreted on every interrupt, so a native
+  replay of recognised stubs is a contained runtime change, worth ~2-3%.
+
+Each is a few percent and architectural; dispatch has already been worked twice. The only single
+target near 1 ms is cluster B (~20% of busy time: skinning-like blending, normal generation,
+packing) as native kernels with the established capture-and-bench workflow. That is about 1,800 SPU
+instructions over several functions, i.e. a multi-kernel project.
+
+### The pending interrupt at the car kernels: what it is, and delivering it first (measured)
+
+**Correction to the previous entry.**
+- `GT5P_NATIVE_IRQ_DEFER` moves the interrupt handler after a kernel's work. Its offline checks
+  (`native_cull.py --irq`, `native_spu_extra.py`) used a stub dispatcher with no handler, so they
+  show only that the kernels' arithmetic and outputs do not depend on the interrupt state. They do
+  not show that the handler's order relative to the kernel is equivalent.
+- The "legal timing" argument for deferral is therefore unproven for an already-pending event. The
+  switch stays experimental and off.
+- Re-summarised with lane intervals wholly inside each run's CPU/frame window (`scratch/ab_irq.py`,
+  real interval lengths), the deferral A/B is smaller than first reported:
+  - Monza workload-4 lane time: 30.74 -> 29.75 ms a frame (-3.2%);
+  - car list: 34.57 -> 34.92 (no reduction; the outlier run is kept).
+
+**What is pending.** New gate counters (`GT5P_NATIVE_IRQ_STATS=1`) and a per-thread count of
+interrupts taken in the runtime (`g_spu_irq_takes`, `spu_drain.c`) show the following on the car
+list:
+- the event pending at every kernel entry is **stall-and-notify (0x2) only**, never tag update;
+- it is pending because the runtime deliberately holds stall-and-notify interrupts for a few drain
+  hops (`SPU_SN_DEFER`, GT5 default 4). That models the MFC's asynchronous list processing; Phase 19
+  found immediate delivery froze the car list.
+
+So the lifted code takes it at its own fourth hop, a few iterations into the kernel's loop.
+
+**`GT5P_NATIVE_IRQ_SERVICE=1`** (experimental, off by default; `nc_irq_gate`, `src/gt5p_native_cull.c`;
+`scripts/spu_native_patch.py` now lets every hook form leave through the trampoline):
+- A kernel that finds an interrupt pending sets `ctx->pc` to its own entry and returns -1. That is
+  a branch to itself through the trampoline: a hop, where the runtime's normal path runs
+  (`spu_take_interrupt`, the job manager's handler, the register save, SRR0 = the entry, and the
+  unwind back).
+- It repeats that hop while the runtime still holds the interrupt (up to 8), then runs natively once
+  re-entered with nothing pending.
+- If the interrupt is not delivered in 8 hops, or a new one is pending, it runs the lifted code.
+
+Live, car list (`m61-svc1`):
+- all 347,965 requests a 5 s window were delivered after exactly 3 further hops (4 in all, matching
+  `SPU_SN_DEFER`) and re-entered clear;
+- `0xF970` ran natively for 100% of calls;
+- interrupts taken: 205,542 a 5 s window, against 203,000-204,000 with the switch off. Aggregate
+  counts cannot show that no event was lost or duplicated (that inference is withdrawn); the take
+  counter is per host thread and does not identify the context or the event.
+
+**What this does and does not establish.**
+- The interrupt is delivered by the runtime's own mechanism, but the self-branch hops consume the
+  hold without the guest work that normally runs during it. So the kernel's first iterations move
+  from before the handler to after it: a reordering, not the original timing (immediate delivery
+  froze GT5 before). The preferred route is to keep the original delivery boundary: run the lifted
+  prefix to its hop and handler, and continue natively from the post-handler state.
+- Not established: the handler's LS read/write sets against the kernels' ranges, and per-event
+  (rather than aggregate) delivery accounting under scheduled mid-kernel events. The offline
+  benches have no handler.
+- It stays off by default until those are measured.
+
+**A/B** (`GT5P_NATIVE_IRQ_SERVICE=0/1`, same exe, interleaved, three pairs each, `m62-*`; lane
+intervals matched to the CPU/frame window, outliers kept):
+
+| Route | Service | FPS | p99 ms | workload 4 lane ms/frame | mean run ms |
+|---|---|---|---|---|---|
+| Monza | off | 48.60 | 38.8 | 30.70 | 4.23 |
+| Monza | on | 48.90 | 35.2 | 29.88 | 4.19 |
+| car list | off | 54.72 | 34.8 | 33.89 | 10.65 |
+| car list | on | 54.73 | 40.0 | 32.69 (one run 35.47, with a 50.5 ms p99) | 10.18 |
+
+Lane time is ~3% lower and frame rate, frame-thread and process CPU are unchanged within noise. The
+existing kernels now run, but they were never a large share. The new cluster-B kernels (previous
+entry) still need writing; with this switch they would actually be entered.
+
+### The car skinning routine as a native kernel (`GT5P_NATIVE_SKIN`, measured; default off)
+
+**What the routine is.** Body b0196FF40's stage at 0x8E80 calls, with `bisl`, one of three
+entries chosen by the batch's mode: 0xC740 (positions only), 0xC760 (positions and normals) or
+0xC778 (a third table variant, never entered at Monza: left lifted). The setup (0xC790) picks each
+group's blocks through code-address rows at 0x116F0-0x117A0. Derived with a new tool,
+`scripts/diag/spu_symbolic.py`: it replays a captured call concretely but carries every float lane
+as an expression, so a software-pipelined block reads in its exact operation order (`--let`,
+`--summary`, `--blocks`, `--model`).
+- Inputs: r3 bone table (a bone is three row quads of a 3x4 matrix), r4 weight quads (one weight
+  per vertex of a group per bone or step), r5 halfword stream (a bone's byte offset; bit 2 =
+  another follows), r6 4-halfword steps (one bone per vertex; vertex j takes halfword 1, 0, 3, 2;
+  lane 3's bit 2 = another step), r7 one control byte per group of four vertices, r8/r9 positions
+  and normals, rewritten in place.
+- Control (low four bits): 6 a weighted blend of shared bones, 10 of a bone per vertex, 4 one
+  shared bone, 2 one bone per vertex, 0 the previous one-bone group again, 8/12/14 the end.
+- Blend: `fm` with the first weight, then `fma` per bone, per row quad. Position: x' = (w + m0x
+  px) + m0z pz + m0y py, each a fused step. Normal: rows' cross products dotted with n, length
+  x^2 + y^2 + z^2, `fi(l2, frsqest(l2))`, n.w passed through. One-bone groups round the other
+  product of each cofactor and add the z term first. The stored p.w lanes are pipeline leftovers
+  (v3.x', v3.y', v0.y', +0; the positions-only entry stores each vertex's z' except in its last
+  group). An address word carries the neighbouring halfword's two low bits into bits 16-17.
+- `--model` reproduces every output word of all 47 Monza captures (24 + 24 states; the one
+  exception is the declined case below).
+
+**The kernel** (`src/gt5p_native_skin.c`, `src/gt5p_native_skin_kernel.h`, RET hooks at 0xC740 and
+0xC760): typed SSE, matrices as row quads per vertex, then transposed so the transform, cofactors
+and normalisation run one vertex per lane; built twice, for the plain copy's double-rounded fma and
+the FMA copy's fused one. It plans the whole call first and writes nothing unless it can do all of
+it. Declined (lifted code runs):
+- an odd control or flag value: the lifted routine would branch to a computed address;
+- a repeat (0) after a blended group: the lifted CF38 then reads leftovers of another layout
+  (seen once in 47 captures, a 2-group call);
+- r6 not on a quad: the setup primes the first per-vertex step from the unrotated quad at r6
+  (found by the rebase expansion; every captured call starts on a quad);
+- unaligned or wrapping ranges, any overlap of outputs/stack frame with what is read, more than
+  64 bones in a group;
+- a NaN result. A NaN's sign and payload depend on operand order and instruction form, which the
+  lifted copy leaves to the compiler (the SPU has no NaN), and `frsqest`/`fi` read a NaN length's
+  bits. The outputs are backed up and put back; every non-NaN result is the same in either order.
+
+Live-outs: the routine restores r80-r127, r1 and r0 and never writes r3; the 50 frame quads it saves
+are written identically. r2 and r4-r79 are not reproduced: the wrapper at 0x8EE8 and the stage
+loop it returns to (0x5548 -> 0x53D8) write each before reading it.
+
+**Interrupt pending at entry: resume after the lifted delivery.** A stall-and-notify is pending at
+~99.5% of Monza entries (the runtime's `SPU_SN_DEFER` hold). The entry hook then arms: it saves the
+entry registers and copies what the routine can read in its first hops (stream heads, the first 12
+weight quads, groups 0 and 1's positions and normals, the bones of the first 12 entries and steps),
+and the lifted routine runs, taking the interrupt at its own hop through the runtime's own path.
+Jump hooks at the accumulation and post blocks (`gt5p_skin_blk`, `gt5p_skin_post`) resume natively
+from the saved registers once the take has happened (`g_spu_irq_takes`), nothing new is pending,
+at most 8 blocks and one post block have run, and the copied inputs are unchanged. The first post
+block stores only pipeline leftovers, into group 0's slot (group 0's real values come with the
+second): that slot is put back as copied before the kernel. Otherwise it disarms and the lifted
+routine goes on. So the handler runs at the same point after the same guest work as without the
+kernel; what was read before it is checked unchanged after it, and the rest is read after it in
+both. `GT5P_NATIVE_SKIN_RESUME=0` declines instead. Not covered by the checks: the handler's
+writes to anything the lifted routine read before the take but the copy misses (argued from the
+blocks' loads, not measured: the copy is sized for the first 8 blocks), and events other than
+stall-and-notify (never armed).
+
+**Offline checks** (`scripts/test/native_skin.py`, lifted reference `-DNC_SKIN_FORCE_OFF`, both
+arithmetic modes, local store and every register but r2/r4-r79): bit-identical on
+- 816 states (seed 1) and 1,584 (seed 2): the captures plus count/tail cuts, rebased starts (any
+  kind first), bone indices with address bits, LS-wrapping bones, aliased outputs, NaN, infinity,
+  denormal, zero and large inputs; 413 and 773 native calls (55,856 / 102,901 groups);
+- an interrupt pending throughout: all declined;
+- a simulated stall-and-notify taken at hop 1, 2, 3, 4 and 6 (`BENCH_SN_HOPS`): 47, 47, 30, 23 and
+  19 of 48 armed calls resumed; with the handler flipping a word (`BENCH_SN_POKE`) of group 0's
+  positions or normals or the first weights, the change is caught and the lifted code goes on;
+  a later group's word is read after the handler in both.
+Offline speed: 0xC760 1.76x (double) / 1.92x (fused), 0xC740 3.1-3.3x.
+`native_spu_extra.py` and `native_cull.py` still pass.
+
+**Measured** (`scratch/ab_skin.ps1` / `.py`, prefix m65; same exe, built with the stale 01.04 PGO
+profile, so no claim against a release; `GT5P_NATIVE_SKIN=0/1` interleaved, interrupt policy
+decline; FPS, pacing and workload-4 time over the same union of `[lane-cyc]` intervals; a new
+runtime counter, `SPURS_LANE_CYC` "w4 pass", times each pass from dispatch to its last lane):
+
+| route | skin | FPS | p99 ms | late % | W4 lane ms/frame | W4 pass ms | cores |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Monza | off | 46.72 / 51.08 / 51.00 | 35.2 / 30.5 / 30.7 | 51.4 / 37.7 / 36.5 | 34.37 / 28.90 / 28.88 | 4.77 / 4.14 / 4.16 | 6.26 / 6.25 / 6.38 |
+| Monza | on | 50.84 / 50.36 / 51.12 | 30.5 / 31.6 / 32.0 | 37.1 / 41.0 / 36.1 | 28.95 / 29.20 / 28.82 | 4.25 / 4.26 / 4.19 | 6.41 / 6.40 / 6.44 |
+| car list | off | 56.49 / 55.76 / 55.99 | 34.5 / 35.2 / 34.5 | 6.4 / 6.9 / 6.7 | 32.86 / 32.18 / 31.72 | 8.37 / 8.47 / 8.24 | 3.73 / 3.51 / 3.47 |
+| car list | on | 55.62 / 56.40 / 55.41 | 35.5 / 34.6 / 44.6 | 7.1 / 6.6 / 7.3 | 32.23 / 32.21 / 32.58 | 8.54 / 8.28 / 8.65 | 3.54 / 3.47 / 3.57 |
+
+- Monza on: ~35,000 native calls a run (5.8M groups), ~95% of them resumed after the take; no
+  "inputs changed", "new event" or kernel declines live. Off run 1 is an outlier (kept); against
+  the other two, workload-4 lane time, pass time, FPS and pacing are unchanged within noise.
+- Car list: the routine runs ~60 times a second there, and every armed call met a second post
+  block before the take: 0-459 native calls a run, no resumes. No change.
+- Why so little: from the offline per-group times (~0.37 -> ~0.21 us) and ~100,000 native groups a
+  second, the saving is ~0.3 ms of workload-4 lane time a frame at Monza (~1%), inside run-to-run
+  noise, and each resumed call still runs the lifted setup and first group. The routine is a much
+  smaller share of the live pass than the earlier cluster-B estimate suggested.
+- Default off (`GT5P_NATIVE_SKIN=1` enables it). Open: the third variant (0xC778); 2.11's body
+  (b017BD780) not checked; a fresh PGO profile was not made (no gain to claim).
+
+**Limits of the above (coordinator review, same day).** Parked off; not extended.
+- The resume path is not established equivalent in production. After a first post block,
+  `sk_block` exempts group 0's whole output slot from the change check, restores it as copied at
+  entry, and replays: a real handler's write to that slot after the pipeline's store would be
+  ignored and erased. The poke tests use a synthetic handler (clear the event, count a take), not the
+  job manager's. And the kernel rewinds to the saved entry state rather than continuing from the
+  post-handler state, so "bit-exact" holds for the offline harness, qualified by that read-set
+  argument and the handler's effects.
+- At Monza workload 4 is dispatched ~1.7-1.8 times per presented frame (`w4_pass_per_f`); the mean
+  pass (~4.2 ms) is one dispatch, not the frame's workload-4 critical tail (`w4_pass_ms_f`, ~7.3 ms a
+  frame, is the sum). A critical-path claim needs frame-linked release and completion, not a pass
+  average.
+- The skin hit and group counts in `scratch/ab_skin.py` total the whole log (the stats lines carry no
+  time), while the timing uses the interval union, so they are not aligned: do not project live
+  savings from them. The runtime's pass report exchanges the count and the sum separately while
+  lanes may report concurrently, so small differences in it are not precise.
+
+### Workload 4 re-attributed, and what removing SPU block transfers buys (measured; stopped)
+
+**Attribution fixes** (`scripts/diag/lanecomp.py`):
+- `--exe`: function extents from the exe's `.pdata`; it refuses a map whose timestamp is not the
+  exe's and prints the exe's hash. A sample inside an unwind range with no map symbol is
+  `unknown@`, outside every range `nounwind@` (labelled, not charged to the function before it).
+  Folded functions (~1,900 map addresses carry several names) are reported as alias groups.
+- `--wid 4`: the `GT5P_SAMPLE_WID` table (samples of whichever lane is running workload 4).
+- `--entries lo-hi`: every lifted body function with an LS start in a range, each by its own extent.
+- Bug fixed: a sampler header of another form (`tid=w4 cpu=lanes`, `raw:`) left `cur` on the thread
+  before it, so the workload table's samples were charged to that thread.
+- The earlier cluster-B figures cannot be re-resolved: their exe and map were overwritten by later
+  builds (the new check would refuse them).
+
+**Capture** (`m66-prof`, default policy: skin, interrupt service and deferral off; exe sha256
+`1bef9cc11f9d7e76`, commit a392651, copied with its map to `scratch/prof/m66/`; Monza race rounds
+14-15, `GT5P_SAMPLE=8 GT5P_SAMPLE_GRAIN=16 GT5P_SAMPLE_WID=4`), workload 4:
+
+| Class | Share |
+|---|---|
+| Dispatch: `spu_indirect_branch` 13.4%, `spu_drain_call_impl` 8.9%, `spu_ib_direct_ok` 1.3% | 23.7% |
+| Lifted body | 22.3% |
+| DMA and copies (`mfc_do_transfer` 11.6%, `spu_rdch` 5.5%, `spu_wrch` 1.9%) | 19.0% |
+| Native kernels | 12.2% |
+| Interrupt path (`spu_irq_regs_maybe_restore` 5.6%, `spu_smc_microstep` 3.7%) and other | 12.3% |
+| Lock line | 6.9% |
+| Unattributed (no unwind data / no symbol) | 2.5% |
+
+- **Profile versus skin.** The LS bucket 0xB800-0xD400 is 9.5%, of which the skinning routine's blocks
+  (0xCAB0-0xD290) are ~1.9%; the rest is 0xBB18 (4.3%), 0xC318/0xC35C (2.2%), 0xBD98 (1.1%). The
+  earlier "cluster B ~20%" (and "the routine ~9%") was a bucket by start address with nearest-symbol
+  resolution over other code, not this routine: the ~1% A/B result above is what 1.9% predicts.
+- **Transfers.** A new runtime count (`SPURS_LANE_CYC`, per-thread `g_spu_hops` from `spu_tlc`,
+  attributed per lane run): ~268,000 trampoline transfers per frame in workload 4, ~430 interrupt takes.
+  `SPU_IBHIST` (changes timing, not counts): the top targets are the body's software-pipelined loop
+  heads (0x9500 alone 18.8M in a ~10 s window, then 0xBB18, 0xC318, 0xBAE0, 0xBD98, 0xCD30, 0x9138,
+  0xCAB0, 0xCF38). 0x9500's loop closes with `binz $r31, $r23` (r23 = `selb` of two `ila` constants),
+  each iteration ~25 instructions plus a full transfer and lookup. `scripts/spu_ib_direct.py` already
+  emits a guarded `switch` for exactly these sites; its runtime switch is off above four CPUs.
+
+**What the transfers cost the frame** (`m67`, same exe, `SPU_IB_DIRECT=0/1`, two interleaved pairs,
+`scratch/ab_env.py`, matched lane intervals, CPU from thread times):
+
+| ib_direct | W4 transfers/frame | W4 lane ms/frame | W4 pass ms/frame | lane cores | process cores | FPS | p99 ms |
+|---|---|---|---|---|---|---|---|
+| off | 268k / 268k | 29.38 / 29.42 | 7.41 / 7.42 | 3.39 / 3.42 | 6.34 / 6.40 | 50.88 / 50.44 | 31.4 / 31.8 |
+| on | 128k / 144k | 25.60 / 27.86 | 6.46 / 7.02 | 3.33 / 3.31 | 6.26 / 6.30 | 50.28 / 50.96 | 31.5 / 31.6 |
+
+Halving the transfers removed ~9% of workload 4's lane time (~2.7 ms a frame) and ~0.67 ms of summed
+pass time a frame, and the frame rate and pacing did not move; process CPU fell ~0.09 cores. That is a
+measured negative result for this reduction in this configuration, not proof that every workload-4
+pass is off the critical path: there are 1.4-1.7 passes a frame (one "on" run had 1.38, the others
+~1.7), they overlap other work, and timing varies between runs; how the frame depends on them is
+unknown. Nor is it a linear bound on what register or region fusion could do. All four runs are in the
+table. With no evidence that further transfer removal reaches ~1 ms of frame time or material CPU,
+the experiment **stopped before a prototype**, as the coordinator's rule requires. On four logical
+CPUs `SPU_IB_DIRECT` is already on by default (+8-12% FPS measured earlier).
+
+On the profile correction: the old bucket mixed other routines, its parser charged one table to the
+wrong thread, and its binaries are gone, so its 20% cannot be re-derived; 1.9% is one sampled share
+with sampling error, consistent with the skin A/B but not a precise proof of the offline saving.
+
+**Open (the architecture decision).** What gates the Monza frame at ~50 FPS is not established at
+normal speed: the workload-4 reduction did not help; the PPU build (`gFKsE`), the FIFO walker or
+present, or the job ring's release order are candidates. A frame-linked release/completion record
+(not pass averages) is needed before choosing the next target.
+
+### The Monza frame chain at normal speed (`GT5P_FRAMEREC`, measured)
+
+**The record** (`src/gt5p_framerec.cpp`, runtime hooks `include/ps3emu/framerec.h`, analyzer
+`scripts/diag/framerec.py`). `GT5P_FRAMEREC=<start s>,<length s>` arms a NULL-unless-armed hook
+(off: one load and a predicted branch per site). Each event is one QueryPerformanceCounter read and a
+store into the calling thread's own preallocated buffer (`GT5P_FRAMEREC_MAX` events a thread,
+default 262,144, 24 bytes; 256 thread slots allocated on first use while armed): no lock, formatting
+or disk until the window closes; overflow is counted per thread and the analyzer cuts the analysis at
+the first full buffer. No per-walk thread-cycle queries (unlike `PS3_TIMELINE`/`GT5P_FRAME_LOG`), no
+per-draw or per-DMA events. Events: PPU syscalls/HLE calls over 20 us (number, first argument),
+SPURS ready-count stores (PPU and SPU), pool passes (dispatch, last lane), lane runs, joins, user
+commands raised/delivered, flip requests, the walker's idle waits (with its FIFO offset and `put`),
+frame-set submits (replay wait, GPU fence wanted/completed, go), replay start/end (fence value),
+Present entry/return (sync interval, HRESULT), vblank. The file carries the QPC rate, the window,
+thread names and the relevant environment; exe and map are copied by hash beside it
+(`scratch/prof/m68`, `m69`). A cycle is the walker's arrival at user command 0 to the next: the
+title's frame thread `gFKsE` blocks (syscall 107 on object 5) until that command is delivered.
+Edges are matched by thread and order (fence values, command values), not by nearest timestamp;
+unmatched ones are counted.
+
+**Configuration** (same exe for all runs, sha256 `d2178d96ffb313c0` in `scratch/prof/m69`; race route
+Tab 1 / Track 2 / Car 37 with the throttle held, no frame test or renderer profilers; window
+129-149 s after launch, RaceStart+~4 s, the heavy full-field phase): vblank 59.940 Hz, Present sync
+interval 1 (vsync), no frame generation, speed 1. Game clock against wall: the HUD timer advanced
+10.084 and 10.100 s between window shots 10.107 and 10.103 s apart (file times): 0.998, 1.000.
+
+**Observer cost.** Same exe, race phase 5-s present counts summed over the same windows: unarmed
+1,369 frames, armed 1,366 (process CPU 6.43 vs 6.33 cores over 30 s). ~1 million events in 20 s
+(~1,200 a frame, mostly ready-count stores); `gFKsE` and one lane filled their buffers ~0.7 s before
+the window's end (cut).
+
+**Chain, Monza heavy phase** (`m69-B`, 892 cycles, 46.1 a second, ib_direct off; ms per cycle,
+mean / median / p90):
+
+| | all | late (>20 ms, 555) | others |
+|---|---|---|---|
+| cycle | 21.67 / 20.97 / 26.74 | 23.94 / 22.92 / 28.14 | 17.93 / 18.04 / 19.66 |
+| walker busy (recording, walking) | 14.74 / 14.45 / 18.44 | 16.16 | 12.40 |
+| walker waits in SPU job rings | 3.68 / 3.82 / 7.06 | 4.45 | 2.40 |
+| walker waits in the main ring | 1.46 | 1.23 | 1.84 |
+| walker waits for new commands (after `u`) | 0.84 | 0.83 | 0.86 |
+| walker waits for the GPU fence / the replay | 0.71 / 0.25 | 0.89 / 0.38 | 0.40 / 0.02 |
+| replay start to Present (parallel) | 14.34 / 13.53 / 19.12 | 15.61 | 12.26 |
+| `gFKsE` blocked > 2 ms (slack) | 11.68 | 13.99 | 7.87 |
+
+- The walker (`present` thread) is the chain: the frame thread spends over half of each cycle blocked
+  waiting for the walker to reach the user command, the replay runs behind it, the GPU fence and
+  replay waits are small. The walker's busy time is CPU: its thread used ~63% of a core in a
+  sampled run, ~14.8 ms of a 23.5 ms cycle there.
+- SPU-ring waits co-occur with w6's lanes (running at the end of 15,620 of 15,719 waits, 3.7 ms a
+  cycle); with w4 for only ~1.4 ms a cycle, although w4 runs ~40 ms of lane time a cycle. A
+  co-occurrence, not a proven dependency.
+- First record (`m68`, an earlier build, 42.6 a second): the same shape (walker busy 15.4, SPU-ring
+  waits 3.6, GPU fence 1.2, replay wait 0.9).
+
+**The perturbation** (`m69-C`, same exe and window, `SPU_IB_DIRECT=1`, 900 cycles): w4 lane time
+40.0 -> 37.2 ms a cycle (-7%), cycle 21.67 -> 21.59 ms, walker busy 14.74 -> 14.77, SPU-ring waits
+3.68 -> 3.51 (those coinciding with w4 1.38 -> 1.13). The saved car-pass work became slack: the walker
+seldom waits for it. That is why the frame rate did not move in the `m67` A/B.
+
+**Car-list control** (`m69-D2`, 898 cycles): display-bound, 59.93 presents a second (vblank 59.94):
+cycle 16.69 ms, walker busy 7.23, SPU-ring waits 5.44 (co-occurring with w4, 5.39), no GPU or replay
+wait. There the walker does wait on the car pass, but the display caps the rate.
+
+**What the walker's busy time is.** The renderer profilers of the `m67` runs (profilers on, so
+inflated; proportions only): recording at ~1,800 draws a frame, `draw_indexed` 7.7 ms a frame
+(upload 3.1), index finish 2.0, GPU vertex finish 1.9, constants 1.2, record 0.7; the rest walking
+and method decode.
+
+**The next boundary (an architecture decision, not prototyped).** Move per-draw recording off the
+walker: the walker decodes the FIFO and captures each draw's state; workers turn draws into the
+frame set's records (vertex/index/constant copies and uploads, pipeline lookups) in parallel,
+appended in FIFO order. Contract: every guest byte a draw reads must be copied before the walker
+lets the producer reuse it, i.e. before the walker passes the next semaphore release, label or
+report write, flip or ring wrap that the guest or an SPU job could be waiting on (the walker drains
+its workers at those points, and at frame-set submit); render-target and texture state stays on the
+walker; caches shared by workers (vertex cache, pipeline tables) need ownership or locking. Expected
+removable time: most of the walker's ~10-12 ms of recording a cycle, until the next bound, the replay
+thread (~14.3 ms a cycle, ~84% inside D3D12 calls by an earlier profile) plus the GPU, at roughly
+15-16 ms (vsync caps at 16.7). Unknown: how many such drain points a frame has (labels and reports
+are not in the record), which decides how much recording can overlap.
+
+### How much the walker's draw preparation can buy, and drain points (measured; prototype not built)
+
+**Recorder and analyzer corrections** (coordinator review):
+- The pool is allocated and touched 3 s before the window, threads take 32k-event chunks with one
+  atomic add (no per-thread cap), and closing uses a writer protocol instead of a sleep: each writer
+  marks its own slot busy before it checks the window is open; the closer clears "open" and waits for
+  every slot to be idle before reading (`#quiesce` in the file: 0.0 ms, 0 writers busy in both runs
+  below; 0 dropped; 95-103 of 128 chunks used).
+- New drain-point counts, incremented only while armed by the walker's thread and emitted once per
+  user command (`C` events): get publications, label writes (0x1D70/0x1D74), reports, reference
+  writes, guest copies, main-ring wraps, jumps into IO >= 16 MB, calls, indexed and array draws,
+  surface setups.
+- The analyzer now names what it measures: "idle waits at IO >= 16 MB" are the walker's outer
+  kick-event waits while it stands in an SPU-written ring, not proven stalls on a producer's data;
+  "residual" is wall time left after the logged waits (recording and walking, but also pumping,
+  unlogged waits and preemption). `gFKsE`'s blocking spans are unioned (they can nest); a cycle whose
+  submit stages are not exactly 0,1,2,3 is counted as unmatched; command value 0 repeats, so edges are
+  matched by order, not by a unique token.
+
+**Exclusive cost of the walker's indexed draws** (renderer profilers of the `m67` runs, profilers on,
+proportions only; ms a frame; `draw_indexed` 7.66 is the inclusive parent): texture snapshots 0.59,
+index decode and the rest of the upload 1.01, `ix_begin` 0.13, `vgpu_finish` 1.94 (index min/max, vertex
+streams placed from the cache or copied from guest memory into the raw ring, index rebase), the rest
+of `ix_end` 0.04, merge 0.33, record fields 0.72, vertex-shader lookup 0.51, surface 0.34, constant banks
+1.23, descriptors 0.06, unaccounted 0.76; array draws 0.30 more. The vertex range a draw needs is known
+only after its indices are scanned, and the copy writes straight into the GPU-visible ring, so an
+owned-input worker could take only what follows the copies (rebase and index write, constant-bank
+building, record fields) unless the copies themselves move (a second copy).
+
+**Drain points per cycle** (`m70-base`, 875 cycles, heavy Monza phase; mean / median / p90): indexed draws
+2,269 / 2,221 / 2,647; label writes 625 / 536 / 913 (one per ~3.6 draws); calls 842; jumps into SPU-written
+rings 428; get publications 21 / 15 / 44; surface setups 124; array draws 164; reports 7; guest copies 2.3;
+main-ring wraps 0.9.
+
+**Upper bound: `RSX_VTX_SKIP=1`** (`m70-vtxskip`, same exe `6924830c1a411c53` in `scratch/prof/m70`, same
+window). `vp_room` returns 0, so every draw's upload emits nothing and no record is made: the index decode,
+`vgpu_finish`, record, constants and the replay, Present and GPU work all go; the FIFO walk, method
+decode, texture snapshots and state handling remain. Ms per cycle (mean), normal -> skip:
+
+| | normal (875 cycles) | skip (981) | skip + `SPU_IB_DIRECT=1` (1,001) |
+|---|---|---|---|
+| cycle | 22.82 (43.8/s) | 20.35 (49.1/s) | 19.94 (50.1/s) |
+| walker residual | 14.89 | 5.30 | 5.21 |
+| idle waits at IO >= 16 MB | 4.17 | 11.62 | 11.35 |
+| idle waits in the main ring | 1.70 | 2.57 | 2.54 |
+| waits for replay / GPU fence | 0.68 / 0.55 | 0.03 / 0.00 | - |
+| w4 lane time | - | - | 34.22 |
+
+Removing all draw preparation frees ~9.6 ms of the walker's cycle but shortens the cycle by only
+~2.5 ms: the freed time becomes idle waits in the SPU-written command rings (w6's lanes running at the
+end of 109,588 of 110,130 such waits). With the walker unburdened, cutting w4's work (`SPU_IB_DIRECT`)
+still moves the cycle only 0.4 ms. So in this phase the walker's draw preparation is worth at most
+~2.5 ms a cycle (11%), after which the SPU command-ring production (chiefly w6) gates the frame. The
+older `RSX_VTX_SKIP` results were other phases and titles (High Speed Ring near the vsync cap; the
+Prologue dealer bound by its own threads), not this one.
+
+**Scope of these readings (coordinator review).** The skip delta is an observed envelope for this
+configuration, not a strict ceiling: skipping also removes the replay, Present and GPU work and
+changes synchronisation and competition, and it says nothing about what a producer-side change, or a
+combined producer and walker change, could expose. The label count does not prove every label needs
+worker completion; dependencies and lifetimes decide that, and the pipeline is parked for its cost and
+risk, not by a no-overlap proof. Earlier `RSX_VTX_SKIP` evidence also exists from GT5 itself (Monza,
+`m36`, a different build, phase and configuration; its provenance is not fully recorded). `gFKsE`'s
+spans over 2 ms are elapsed calls, not proven blocking unless the call is a known wait, so its "slack"
+is an upper estimate. If the recorder's close ever times out with writers still busy, the capture is
+not dumped as valid (the two runs above closed cleanly).
+
+**Decision.** The bounded owned-input draw-preparation pipeline is not built: its ceiling here is ~2.5 ms
+a cycle for removing everything, and an owned-input worker could move only the post-copy part
+(~3-4 ms of the ~7.7 ms, profiler-inflated) with a label every ~3.6 draws, so a realistic gain is a
+fraction of that ceiling. The narrower replacement on the walker, if wanted: cheaper indexed-draw
+preparation in place (the index decode, `vgpu_finish`'s scan and rebase, constant banks), each
+bounded by the same 2.5 ms. The larger lever is the next bound itself: the SPU command-ring production
+(w6, with w4 and w5 co-running), which a faster walker exposes. That needs its own frame-linked
+dependency record (which job lists w6 produces, what releases them) before any change.
+
+### Producer-to-walker contract and scene-job DMA (`b0173BF00 0x23340`)
+
+**Causal matching (`GT5P_FRAMEREC` parks, covering PUTs and episodes).** Each walker park (`k`: IO
+offset, blocked-word EA, monotonic park sequence and kind) is matched to the SPU PUT (`w`) or atomic
+store (`W`) covering that EA, and the writer thread emits `x` (resident image id, SPU PC, LSA).
+Consecutive parks at the same `(io, ea)` are grouped into one stall episode (removing 1 ms timeout
+retries from uncovered counts; note that same-IO/EA grouping can still be confounded by ring reuse or
+mixed park kinds, and write coverage is not automatically full-delay coverage). On `m76-base` (929
+cycles, 21.50 ms mean = 46.5/s):
+- **99.1%** of SPU-ring stall episodes are causally matched to their covering PUT (`11,162 / 11,267`,
+  `2.84 / 2.93 ms/cyc`; `105` uncovered, `0.09 ms/cyc`): the immediate releasing writer is overwhelmingly
+  `w4` (`b0196FF40 pc 04170`, `11,157` episodes, `2.83 ms/cyc`) with `w6` (`b0173BF00 pc 196C0`, `5`
+  episodes, `0.01 ms/cyc`). Median `park -> covering PUT` is `0.028 ms`, `PUT -> walker resumes` is
+  `0.008 ms`.
+- **`w6` (`b0173BF00`) serial occupancy vs upstream hypothesis.** Although `w6` rotates across lanes 0..3,
+  its union wall time is `19.93 ms/cyc` against `19.99 ms/cyc` summed (`92.7%` of wall clock, 1.003x
+  parallelism); `w5` runs `67 passes/cyc` (`4.23 ms/cyc`) and `w4` `1.91 passes/cyc` (`40.9 ms` summed /
+  `10.29 ms` union across 4 lanes). Direct observed releasing writer is `w4` (`04170`); `w6 -> w5 -> w4`
+  causality remains an upstream hypothesis (not yet linked by explicit ready/store/job-identity events),
+  supported by the live `w6` perturbation below.
+- **Where `w6`'s time goes (`m72-w6prof`, `m77-pchist-w6` with `SPU_DMA_PCHIST=w6`).** `w6` issues
+  ~38.5k GETs (`10.5 MiB`) and ~2.6k PUTs (`1.2 MiB`) per cycle (mean `276-292 B`). `74%` of its
+  samples were in SPU runtime + `b0173BF00 0x23340..0x23380`. By PC histogram (5 s): `0x23370` (the
+  `wrch MFC_Cmd` inside `0x23340`) alone issues **6.63M GETs** (`80.3%` of w6 GETs, mean `64.7 B`) and
+  **169k PUTs** (`40%` of w6 PUTs, mean `71.8 B`); `0x110A8` (inside `0x1105C..0x110DC`) issues **792k
+  GETs** (`9.6%` of w6 GETs, 16 B each).
+
+**`SPU_WRCH_INLINE` default on (`=0` rollback).** Interleaved Monza A/B (`m74`, 3 pairs, uninstrumented):
+`48.90 -> 49.57 FPS` (`48.7/48.9/49.1 -> 49.4/49.7/49.6`), late frames `40.2% -> 36.2%` (-4.0 pp),
+median `18.6 -> 18.3 ms`.
+
+**Native scene-producer DMA and sparse 16B gather (`src/gt5p_native_scene.c` +
+`spu_mfc_blocking_xfer_fast` / `spu_mfc_sparse_get16_batch` in `runtime/spu/spu_channels.c`; both
+default on, `GT5P_NATIVE_SCENE_DMA=0` and `GT5P_NATIVE_SCENE_GATHER=0` roll back; ported to both
+01.04 and 02.11):**
+- **Target mapping (measured from private 01.04 and 02.11 `EMAIN.ELF`):**
+  - **01.04 (`b0173BF00`, 144,288 B):** `0x23340` (`gt5p_scene_23340`, issue `0x23370`, `RET`) and
+    `0x1105C..0x110DC` (`gt5p_scene_gather_1105c`, tag LS `0x273A0`, issue `0x110A8`, resume `0x110B8`,
+    exit `0x110DC`).
+  - **02.11 (`b01599C80`, 146,080 B):** `0x238F0` (`gt5p_scene_238f0`, issue `0x23920`, `RET`; **100%
+    byte-identical** to 01.04 `0x23340` across `+00..+44`) and `0x11114..0x11194`
+    (`gt5p_scene_gather_11114`, tag LS `0x27AA0`, issue `0x11160`, resume `0x11170`, exit `0x11194`;
+    **33/34 words byte-identical** to 01.04 `0x1105C`, only differing word is `+0x18` `lqr r3` tag LS
+    relocation `0x273A0 -> 0x27AA0`). Shared runtime/renderer changes (`SPU_WRCH_INLINE`,
+    `RSX_FRAME_COPY_EARLY`, `RSX_REPLAY_SPLIT`, `GT5P_FEW_CPUS`, `GT5P_FLIP_INTERVAL`, `SPU_IB_DIRECT`
+    on `<=4` CPUs) apply to both 01.04 and 02.11; only `ppu_native_hooks` (off by default) and
+    `b0196FF40` experimental car-batch/skin hooks (off by default) remain 01.04-only.
+- **Contracts closed:** exact externally observable ordering (`int_enable=0`, latch `mfc_*` + `pc`,
+  clear `mfc->tag_completed &= ~mask`, copy + overlay/lockguard/coherence/`g_spu_put_hook`, then set
+  `tag_completed |= mask`, `mfc_tag_mask`/`mfc_tag_status`, then `int_enable=1`); `list_stall_mask`
+  guard; full dispatcher/diagnostic guards (`g_spu_fast`, `g_yz_lockstep_on`, `g_spu_tlc_fast`,
+  `g_spu_stack_reset_n`, `g_pm_flow_ctx`, `ctx->irq_saved`, `g_spu_task_any`, `spu_dma_diag()`,
+  `spu_rd_diag_on()`, `g_ps3_geotrace`); race-free `_InterlockedExchange` config init; gather
+  non-aliasing, `resident_code`, overlay-EA, and **per-element `(ctx->event_status & ctx->event_mask)`
+  IRQ resume at `resume_pc` (`0x110B8` / `0x11170`)** (when an enabled event is pending after element
+  `k`, `spu_mfc_sparse_get16_batch` reconstructs full 128-GPR guest state for `resume_pc` and returns
+  `2` -> hook returns `-1`, bouncing through the trampoline so the real dispatcher delivers the IRQ at
+  `srr0 = resume_pc` and resumes the lifted loop for remaining elements; guarding gather to
+  `event_mask == 0` yielded `0 / 193,822` live hits in `m83-gather-elig` because `w6` runs with
+  `event_mask != 0`).
+- **Real-production differential test (`scripts/test/native_scene_dma.py`):** compiles and links the
+  actual `spu_channels.c`, `spu_coherency.c`, `spu_drain.c`, `gt5p_native_scene.c`, and real lifted
+  bodies for both **01.04 (`b0173BF00 0x23340` & `0x1105C`)** and **02.11 (`--v211-elf`, `b01599C80
+  0x238F0` & `0x11114`)**. Passes both targets: DMA `500` randomized GET/PUT states (incl. hook-time
+  ordering, real peer `SPU_EVENT_LR` coherence, real overlay eviction) + `15` unchanged-state
+  fallbacks + `3` real IRQ/tail checks; gather `200` randomized bitmask states + `4` unchanged-state
+  (ctx + full 256 KB LS) fallbacks + `5` real IRQ-mutation checks (entry IRQ, `w=0`/`w=5` first-element
+  `ie=0` IRQ, and 2 deterministic mid-batch IRQ cases starting with `event_status=0, int_enable=1`:
+  after element #2 in `w=0` (`done_before=16`) and after element #4 across `w=0 -> w=2` (`done_before=48`),
+  verifying all 128 GPRs + MFC/event/control state at handler entry and mutated `0xA5` final LS).
+- **Live hit/bail coverage (`m82-stats`, `GT5P_SCENE_STATS=1`, exe `58322D4B9A234A91`):** `0x23340`:
+  **46,137,344 hits, 0 bails (100%)**; `0x1105C`: **172,669 hits, 0 bails (100%)**, `3,987,649` 16B
+  elements gathered (mean `23.1` elements/call).
+- **Fresh 5-route source-fit PGO (`build_pgo_use/gt5.exe`, `9A3D9FA42E582ACF`, routes
+  `hsr,rome,eiger,carlist,monza`):** `0 function(s) the profile no longer fits, 21 it has no record of`.
+  *(Note: `m84` ran a standalone copy in `scratch/prof/m84/` without `dxcompiler.dll` + `dxil.dll` beside
+  it, triggering cold FXC SM 5.0 fallback and 6 compile workers; invalidated as a benchmark.)*
+- **Clean warm-DXC fresh-PGO validation (`m85`, `build_pgo_use/gt5.exe` `9A3D9FA42E582ACF`, all runs
+  confirmed `DXC v1.8.2502 SM 6.0`, uninstrumented):**
+  - **Monza interleaved (2 triples `base1, dma1, both1, both2, dma2, base2`):**
+    - `base` (`0,0`): `47.91 / 49.89` -> mean **48.90 FPS**, med `18.47 ms`, late `39.4%`, `132.3 ms CPU/f`,
+      `w6` `16.75 ms CPU/f` (`81.9%` core).
+    - `dma` (`1,0`, `0x23340` only): `51.45 / 52.15` -> mean **51.80 FPS (+5.9%)**, med `17.61 ms (-0.86 ms)`,
+      late `27.8% (-11.6 pp)`, `129.0 ms CPU/f (-2.5%)`, `w6` `14.82 ms CPU/f (-11.5%)`.
+    - `both` (`1,1`, `0x23340` + `0x1105C`): `52.28 / 52.23` -> mean **52.26 FPS (+6.9%)**, med `17.43 ms
+      (-1.04 ms)`, p99 `34.56 ms`, late `26.0% (-13.4 pp)`, `127.6 ms CPU/f (-3.6%)`, `w6` `14.15 ms CPU/f
+      (-15.5%, 73.9% core)`.
+  - **Car list interleaved (2 pairs `0a, 1a, 1b, 0b`, 60 s):** `59.75` vs `59.60 FPS` (both display-capped
+    at 60 FPS with fresh PGO; `5.15 -> 5.10` cores, p99 `19.2 -> 19.55 ms`, late `0.55% -> 0.80%`).
+  - **High Speed Ring (60 s):** `59.9 -> 59.9 FPS`, p99 `18.8 -> 18.9 ms`, late `0.2% -> 0.1%`,
+    `4.72 -> 4.61` cores (`-2.3%` CPU).
+  - **Rome (60 s):** `59.3 -> 59.8 FPS (+0.5 FPS)`, p99 `21.4 -> 19.4 ms (-2.0 ms)`, late `2.2% -> 0.7%`,
+    `4.28 -> 4.27` cores.
+  - **4 physical cores / 4 threads Monza (`GT5P_CPU_MASK=55`, 30 s):** `m85-4c4t-0` `36.0 FPS` (`1,725`
+    draws/f) vs `m85-4c4t-1b` `23.5 FPS` (`1,925` draws/f, `5.66 ms` walker preemption). Follow-up on
+    `631d5838` exe `A7D0F9E0B4E592CA` (`m87`): `s0a (0,0)` `22.4 FPS` (med `38.8 ms`, `s0b` missed
+    `MusicDecode`) vs `s1a/s1b (1,1)` `22.5 / 29.5 FPS` (med `37.1 / 25.4 ms`), alongside `m86-4c4t-b0`
+    `27.3 / 29.2 FPS` (`1,1`). Earlier low-core regression was not reproduced in this limited follow-up;
+    low-core performance remains uncertain (`55` is oversubscribed/noisy with `3.76-3.82 / 4.00` cores
+    pegged, and slow-motion on 4 threads remains an existing documented limitation; bounded 3-pair
+    interleaved check owed on the final source-fit build).
+  - **Combined CPU-efficiency bundle (`m86`, same exe `9A3D9FA42E582ACF`, warm DXC, `B0` = new defaults
+    `0x23340`+`0x1105C` vs `B1` = `B0 + SPU_IB_DIRECT=1 + GT5P_CAR_BATCH=1 + GT5P_NATIVE_FILL=1`):**
+    - Monza (`6c/12t`, 2 pairs): `B0` `48.3 / 51.8` (`6.69 / 6.62` cores) vs `B1` `51.8 / 51.8`
+      (`6.58 / 6.62` cores) — flat.
+    - HSR (`6c/12t`, 2 pairs, capped `59.9 FPS`): `B0` `4.615` cores (`77.0 ms CPU/f`) vs `B1` `4.560`
+      cores (`76.1 ms CPU/f`, `-1.2%`, noise).
+    - Car list (`6c/12t`, 1 pair, capped `59.8 FPS`): `B0` `5.14` cores vs `B1` `5.04` cores (`-1.9%`).
+    - 4c/4t Monza (`GT5P_CPU_MASK=55`, 2 pairs; `SPU_IB_DIRECT` already auto-on in `B0`): `B0`
+      `27.3 / 29.2` (`28.25 FPS`) vs `B1` `26.8 / 27.1` (`26.95 FPS`, `-1.3 FPS`).
+    - **Decision:** Keep `SPU_IB_DIRECT` (desktop off / `<=4` CPUs on), `GT5P_CAR_BATCH=0`, and
+      `GT5P_NATIVE_FILL=0` off by default for `0.3.4`; excluded unresolved-contract switches
+      (`GT5P_NATIVE_IRQ_SERVICE`/`DEFER`, `GT5P_PPU_MEMMOVE`, `GT5P_NATIVE_SKIN`) remain off.
+  - **Final-source build (`2f595bf` + runtime `631d5838`, `A7D0F9E0B4E592CA`):** `m87-monza-smoke`
+    `50.4 FPS` (med `17.8 ms`, late `30.3%`, `6.61` cores); `2 function(s) the profile no longer fits`
+    from `631d5838`'s cold IRQ-branch edit — refresh PGO once before final `0.3.4` release packaging.
+  - **HUD game-clock check:** `PrintWindow` captured 221-byte blank PNGs while the session display was
+    locked/asleep; explicit HUD timer-interval verification remains owed once the desktop is awake.
+- **Older stale-PGO A/Bs (`m80`, `m81`, `m82`):** retained in `scratch/pv/` as pre-PGO evidence (`m80`
+  `48.57 -> 49.86`, `m81` `47.08 -> 48.84`, `m82` carlist `55.5 -> 59.6` on stale PGO, `0F` 2c/4t SMT
+  `13.5 -> 13.8`).
+- **Diagnostics (not release claims):** `m78` framerec (`43.2 -> 47.7 / s`, SPU-ring idle waits `3.49 -> 1.75 ms/cyc`;
+  note `framerec` forces native PUT fallback while armed, so it does not exactly match uninstrumented `m80`);
+  `m79-skip-sdma1` (`RSX_VTX_SKIP=1`, `56.7/s`, `17.65 ms`, `6.63 ms/cyc` SPU-ring waits; cross-build vs `m70-vtxskip`
+  `49.1/s`, diagnostic only).
+- **Next paired opportunity (fresh-PGO walker exclusive profile, `m85-monza-both1.prof.txt`):** `draw_indexed`
+  `7.20 ms/f` (`upload 2.76` incl. `vgpu_finish 2.07` + ~0.50 index decode, `constants 1.28`, `record 0.66`,
+  `vs_lookup 0.53`, `tex_snap 0.53`), `replay 12.71 ms`, `gpu avg 4.66 ms/f`. Target in-place index
+  decode/scan/rebase (`vgpu_finish`) or constant-bank staging now that `w6` (`14.15 ms`) and the walker
+  (`12.50 ms`) are balanced.
+
+### Still open
+
+- A 4-thread PC races in slow motion (0.85) and once froze at the car list. Next: `-Cpu` on `55` to see
+  which threads fill the CPUs (the vblank thread's spin, lanes, shader helpers), then whether
+  `SPURS_LANE_PIN=0`, fewer shader workers or a lower `RSX_PSO_DEMAND_THREADS` gives the game thread
+  room.
+- The replay's remaining cost is D3D12 driver work per pipeline change (about 800 a frame); grouping
+  draws by pipeline is the lever for draw packets. (The mid-frame submit is done, above.)
+- PGO: refresh with `pgo.py play --routes hsr,rome,eiger,carlist,monza` before any 0.3.4 release.
+
+## 0.3.4 first pass: profiling, cheaper constants and DMA setup, low-end options (`0.3.4`, 2026-11-29)
+
+The non-architectural items from the 2026-11-28/29 review of Codex's suggestions, written while
+0.3.3 was being deployed. **Nothing here has been built into a game or run yet**: the user asked
+for no testing. Each changed file passed a syntax-only compile (`clang-cl /Zs`) with the 0.3.3
+build's own flags, and the runtime patch applies forward and in reverse. Every new behaviour is
+**off by default** until measured, so 0.3.4 as committed plays like 0.3.3 unless a switch is set.
+
+**Runtime base.** The 0.3.3 builds compile against `../ps3recomp-v031-fix` (`PS3RECOMP_DIR` in
+`build/` and `build_pgo_gen/`), not the manifest's `../ps3recomp-tourline5`, which is three days
+older. 0.3.4 uses a private copy of the 0.3.3 runtime in `scratch/runtime` (a no-hardlinks clone at
+`5244db9` with `ps3recomp-v031-fix`'s working tree copied over, untracked files included). Build
+with `PS3RECOMP_DIR=<this worktree>/scratch/runtime`. Regenerating the tracked patch from the 0.3.3
+runtime this way (copy the working tree into a fresh `5244db9` checkout, `git add -N` only the
+untracked files, `git diff --binary HEAD`) reproduces the old `patches/ps3recomp-5244db9-local.patch`
+byte for byte, so the new patch differs from it in exactly the seven files below.
+`patches/incremental/`: `replay-profile-vcb-range.patch`, `spu-wrch-inline.patch`,
+`cores-process-mask.patch`.
+
+### Done
+
+- **Monza benchmark (`scripts/test/gt5boot.ps1 -Monza`).** The full-field slow stretch after a Monza
+  start: `-Route race -Tab 1 -Track 2 -Car 37 -FrameTest`, sampled from 2 s after `RaceStart` for 30 s
+  (explicit values win), with `GT5P_PRESENT_PROF`, `RSX_DRAWPROF` and `RSX_REPLAYPROF` on. Beside the
+  frame test it averages the profiler lines printed inside the window (taken by the error log's line
+  count at the window's start and end) into `scratch\pv\<t>.prof.txt`. `pgo.py` has a `monza` route
+  for `play --routes ...` and `ab --route monza`: no training route reached 3,000-4,000 draws a frame.
+- **Replay profile (`RSX_REPLAYPROF=1`, runtime).** Every 5 s, the replay thread's draw loop in ms per
+  frame by stage: target (retargeting, depth ownership), pipeline (lookup and SetPipelineState),
+  state, textures (snapshots, resolves, transitions), bind (descriptors, constants, vertex/index
+  views), draw, rest (after the draw, and draws left out). Also draws, pipeline changes and target
+  switches per frame, and the draws in same-pipeline runs of 1, 2-3, 4-7, 8-15, 16-63 and 64+: how
+  much an ExecuteIndirect batch could cover, since it cannot change the pipeline. TSC laps on the
+  replay thread; unset, each probe is one branch. It answers the open item of 2026-11-26 ("per-draw CPU
+  cost in ... replay") before any draw-packet design.
+- **Vertex constants by range (`RSX_VCB_RANGE=1`, runtime).** A draw copied the whole 8 KB bank into
+  its slot whenever the bank changed, which on a race frame is most draws (each car part has its own
+  matrices; the `[present-thread]` line's "constant banks" counts them, and now their KiB). With the
+  switch it copies only the registers its program can read, taken from the program's HLSL
+  (`vp_hlsl_const_range`: literal `vp_c[n]` reads; any relative `vp_c[(n + a0.x) & 511u]` read, or an
+  unknown form, keeps the whole bank). A later draw reuses a slot only when its own range lies inside
+  the copied one. Exact by construction: a slot's other registers are never read by its program; the
+  vertex interpreter runs the same program. Capture/constant diagnostics (`RSX_CAP*`, `VP_MVP`,
+  `RSX_DBG_CB`, `RSX_VCB_DBG`, `VP_FIXPROJ`) read whole slots and turn it off. The range rides on the
+  pending-shader table too, so warm runs (shaders from the memo) have it.
+  - *Refined from the review.* The review proposed fragment-constant reuse. Reading the code, the
+    fragment block (`vp_record_cb`'s b1) is only about 20 + 4k + 44 floats a draw, and render-target
+    textures rewrite units 0-3 of a draw's own block after recording, so sharing it would need
+    copy-on-write for a few hundred bytes. The vertex bank is the 8 KB copy, so that is what changed.
+- **Inline MFC field writes (`SPU_WRCH_INLINE=1`, runtime, no re-lift).** `runtime/spu/spu_wrch_inline.h`,
+  included at the end of `spu_helpers.h`, makes the lifted code's `spu_wrch()` a macro. The six
+  channels that only latch a context field (LSA, EAH, EAL, Size, TagID, WrTagMask) store inline when the
+  switch is on, as `mfc_context_write` already does inside `spu_wrch()` under `SPU_DMA_FAST`. Every
+  other channel, and every write with the switch off, `SPU_DMA_FAST=0` or `SPU_CHHIST`, calls
+  `spu_wrch()`. `spu_channels.c` and `spu_interp.c` define `SPU_WRCH_NO_MACRO`; the lifted files
+  include their `spu_recomp.h` prototype first (checked for every file in `generated/` and `src/`).
+  Preprocessing `b0165A700` shows its 14 field-write sites take the inline path. Lifted SPU code
+  recompiles, so a PGO profile goes stale for those functions. No lane profile so far lists
+  `spu_wrch` among workload 4's top runtime functions (4-8% each), so expect a small gain; measure with
+  `GT5P_SAMPLE_WID=4` at Monza.
+- **Frame rate cap (`performance.frame_cap = 30`, F1 SYSTEM > Frame rate cap, `GT5P_FLIP_INTERVAL=2`).**
+  A requested flip completes only on every n-th vblank (`src/gt5p_present.cpp`, both the vblank thread
+  and the fallback loop); the vblank clock and its handlers still tick every vblank. *Hypothesis:* GT5's
+  races keep real time with every frame two vblanks long, as its 30 fps scenes do. Check with
+  `race.ps1 -RaceShots` and the HUD timer before recommending it.
+- **Low-end PC (`performance.low_end`, F1 SYSTEM > Low-end PC, `GT5P_LOW_END=1`).** `src/main.cpp`'s
+  defaults table sets `RSX_PSO_RESIDENT_MAX=4096` (about 1.2 GB less heap at Monza, 2026-11-27, with 7
+  hitches over 50 ms against 2), `RSX_RACE_PREWARM_THREADS=2`, `RSX_SHADER_WORKERS_RACE=1` and
+  `RSX_SHADOW_SOFT=0`; each yields to its own variable, and it works under `GT5P_NO_SETTINGS=1`.
+  Turning it on in F1 also sets 1280 x 720, MSAA off, 4x filtering, Smooth colour off and no frame
+  generation once; the player can change them afterwards. `RSX_SHADOW_SOFT=0` changes shader text, so
+  the first run after switching rebuilds shaders.
+- **Placement inside the process mask (`PS3_CORES_PROCESS_MASK`, runtime, on; `=0` old) and
+  `GT5P_CPU_MASK=<hex>` (src/main.cpp).** The PPU and lane core lists (`host_sched_mask`,
+  `spurs_lane_cpu`) now leave out logical CPUs outside the process affinity mask; with the whole
+  machine allowed nothing changes. `GT5P_CPU_MASK` sets that mask before any thread starts and
+  defaults `RSX_SHADER_WORKERS`, `RSX_SHADER_WARMUP_THREADS` and `RSX_PSO_DEMAND_THREADS` to the
+  mask's CPU count, so `GT5P_CPU_MASK=FF` (4 cores, 8 threads) or `=55` (4 cores, one thread each)
+  approximates a smaller CPU on this i5-12400F for the potato-mode measurements. Cache sizes and
+  clocks stay this machine's.
+
+### Not done, and why
+
+- **Off-thread vertex/index copies.** The upload stage interleaves index conversion, the cross-frame
+  vertex cache and GPU-fetch setup; the copies' sources can be reused by the guest once the walker
+  writes a label, semaphore or get pointer. A worker design needs a flush before each of those and
+  must not break the readers of the copied data. Not attempted without being able to run it; decide
+  after `-Monza` shows how upload compares with replay.
+- **Smarter race packs.** Largely done in 0.3.3 (race sets from recorded sessions, member-wise
+  packs); the remaining RAM lever is `RSX_PSO_RESIDENT_MAX`, now in Low-end PC.
+- **FSR and SMAA.** Both need third-party source (FidelityFX SDK, SMAA's shaders and area/search
+  textures), and this pass used only the local files from 0.3.3. FSR 3.1 has its plan in the
+  `research/fsr3-xess` worktree (`docs/plan-fsr3-xess.md`, not merged).
+- **Draw packets, the whole native car job, native geometry to draws, a SPURS task graph.**
+  Architectural; they wait for the `-Monza` and `GT5P_SAMPLE_WID=4` profiles.
+
+### Measurements owed (in order)
+
+1. Build with the private runtime and run `gt5boot.ps1 -Monza` with nothing set: the baseline split.
+2. `-Monza RSX_VCB_RANGE=1` and `-Monza SPU_WRCH_INLINE=1`, A/B against 1, and the "constant banks
+   ... KiB" field. Then HSR/car list frame tests for regressions, and `RSX_CMD_CHECK=1`.
+3. `race.ps1 -RaceShots` with `GT5P_FLIP_INTERVAL=2`: does the HUD timer keep real time?
+4. `GT5P_CPU_MASK=FF` and `=55` HSR and Monza frame tests, with and without `GT5P_LOW_END=1`, and the
+   race clock: does a 4-core CPU bring back Phase 102's slow motion?
+5. Turn on by default only what measured faster and exact; refresh PGO with `--routes ...,monza`.
 
 ## Release 0.3.3 published (2026-11-29)
 

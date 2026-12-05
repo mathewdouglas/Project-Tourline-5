@@ -24,14 +24,42 @@
 #   build_pgo_use\gt5.exe (scripts\pgo\pgo.py).
 #   -ExtraHold "<presses>": appended to the PAD_HOLD script (e.g. a camera
 #   change: "@RaceStart+3000-3200:TRIANGLE").
+#   -Monza: the full-field slow stretch after a Monza start (progress-gt5.md,
+#   2026-11-26): -Route race -Tab 1 -Track 2 -Car 37 -FrameTest, sampled from
+#   2 s after RaceStart for 30 s (any of those given explicitly wins), with
+#   GT5P_PRESENT_PROF, RSX_DRAWPROF and RSX_REPLAYPROF on. Besides the frame
+#   test it averages their lines printed inside the window (recording stages,
+#   replay stages, same-pipeline runs, walk/GPU) into scratch\pv\<t>.prof.txt.
+#   Pass GT5P_PRESENT_PROF=0 RSX_DRAWPROF=0 RSX_REPLAYPROF=0 to disable those
+#   profilers; the runner unsets them because the engine tests their presence.
 #   -> scratch\pv\<t>.out/.err, <t>.menu<N>.png
+#   -Route replay -ReplayFixture <private.json>: boot GT Mode, verify the
+#   selected replay, Play, Select once for bumper view. Restores only pinned
+#   saves/replays in a marked isolated root. -SampleDelay/-Settle are replay
+#   clock seconds; no throttle or PrintWindow shots. See docs/replay-benchmark.md.
 [CmdletBinding(PositionalBinding = $false)]
 param([string]$Tag = "gt5", [int]$Settle = 60, [int]$Gap = 10, [switch]$Fresh, [switch]$FreshSave, [switch]$Movie,
-      [ValidateSet("menu", "carlist", "grid", "race")][string]$Route = "menu", [string]$ShotsFrom = "",
+      [ValidateSet("menu", "carlist", "grid", "race", "replay")][string]$Route = "menu", [string]$ShotsFrom = "",
       [switch]$FrameTest, [int]$SampleDelay = 20, [switch]$Cpu, [string]$ExtraHold = "", [string]$Exe = "",
-      [int]$Track = 0, [int]$Car = 0, [int]$Tab = 0,
+      [int]$Track = 0, [int]$Car = 0, [int]$Tab = 0, [switch]$Monza, [string]$ReplayFixture = "",
       [Parameter(ValueFromRemainingArguments = $true)] $Vars)
+if ($Monza) {
+    $Route = "race"; $FrameTest = $true
+    if (-not $PSBoundParameters.ContainsKey("Tab")) { $Tab = 1 }
+    if (-not $PSBoundParameters.ContainsKey("Track")) { $Track = 2 }
+    if (-not $PSBoundParameters.ContainsKey("Car")) { $Car = 37 }
+    if (-not $PSBoundParameters.ContainsKey("SampleDelay")) { $SampleDelay = 2 }
+    if (-not $PSBoundParameters.ContainsKey("Settle")) { $Settle = 30 }
+}
 . "$PSScriptRoot\milestone.ps1"
+if ($Route -eq 'replay') {
+    if ($Tag -notmatch '^[a-zA-Z0-9_.-]+$') { throw 'Replay tag must be a plain filename stem.' }
+    if ($Fresh -or $FreshSave -or $Movie -or $ExtraHold -or $ShotsFrom) { throw 'Replay route cannot reset saves, play the movie, override its camera, or override its start milestone.' }
+    if ($Settle -le 0 -or $SampleDelay -lt 1) { throw 'Replay needs a positive duration and at least 1 s before sampling.' }
+    if (-not $PSBoundParameters.ContainsKey('SampleDelay')) { $SampleDelay = 2 }
+    . "$PSScriptRoot\gt5replay.ps1"
+    $replay = Initialize-GT5Replay $ReplayFixture
+}
 Add-Type -AssemblyName System.Drawing
 if (-not ("WinShot" -as [type])) {
 Add-Type @'
@@ -62,11 +90,40 @@ $set = @{ GT5P_NO_SETTINGS = "1"; FS_HIDE = "grim/file/contents"; PS3_VERBOSE = 
 if ($Route -eq "carlist") { $set.PAD_HOLD = $GT5CarListHold }
 if ($Route -eq "grid") { $set.PAD_HOLD = $GT5GridHold; if (-not $ShotsFrom) { $ShotsFrom = "RaceLoad" } }
 if ($Route -eq "race") { $set.PAD_HOLD = Get-GT5RaceRoute $Track $Car $Tab; if (-not $ShotsFrom) { $ShotsFrom = "RaceStart" } }
+if ($Route -eq 'replay') {
+    $padFile = Join-Path $dir ("$Tag.replay-pad-" + [guid]::NewGuid().ToString('N') + '.txt')
+    $set.GT5P_ROOT = $replay.run_root; $set.PS3_VFS_ROOT = $replay.run_root
+    $set.GT5P_GAME_DIR = $replay.game_dir; $set.RSX_SHADER_CACHE = $replay.shader_cache
+    $set.PAD_FILE = $padFile; $set.PAD_HOLD_MERGE = '0'
+    $set.PAD_HOLD = Get-GT5ReplayRoute ([int]$replay.row)
+    $set.PAD_MILESTONE_FILES += ",ReplayTheater=9/QR/Z0,ReplayDetails=9/KZ/MU,ReplaySelected=replay/$($replay.replay_file),ReplayLoad=9/P5/CU"
+    $ShotsFrom = 'RaceStart'
+}
 if ($Movie) { $set.Remove("PAD_HOLD") }
-if ($FrameTest) { $set.GT5P_FRAME_LOG = "$dir\$Tag.frames.csv"; $set.PAD_HOLD += ",@RaceStart+1000-900000:CROSS" }
+if ($FrameTest) {
+    $set.GT5P_FRAME_LOG = "$dir\$Tag.frames.csv"
+    if ($Route -ne 'replay') { $set.PAD_HOLD += ",@RaceStart+1000-900000:CROSS" }
+}
 if ($ExtraHold) { $set.PAD_HOLD += ",$ExtraHold" }
-foreach ($v in $Vars) { if (-not $v) { continue }; $k, $val = "$v" -split "=", 2; $set[$k] = $val }
+if ($Monza) { $set.GT5P_PRESENT_PROF = "1"; $set.RSX_DRAWPROF = "1"; $set.RSX_REPLAYPROF = "1" }
+foreach ($v in $Vars) {
+    if (-not $v) { continue }; $k, $val = "$v" -split "=", 2
+    if ($Route -eq 'replay' -and $k -in @('PAD_HOLD','PAD_FILE','PAD_SCRIPT','PAD_AUTOPRESS','PAD_STICK','PAD_CLOCK','PAD_MILESTONE_FILES','PAD_HOLD_MERGE','GT5P_ROOT','PS3_VFS_ROOT','GT5P_GAME_DIR','GT5P_NO_SETTINGS')) {
+        throw "Replay input/fixture overrides are refused: $k"
+    }
+    $set[$k] = $val
+}
+# These legacy diagnostics enable on getenv() presence, including value "0".
+# An explicit zero must remove the inherited variable as well as -Monza's
+# default, so the child genuinely runs without per-draw profiling.
+foreach ($k in @("GT5P_PRESENT_PROF", "RSX_DRAWPROF", "RSX_REPLAYPROF")) {
+    if ($set.ContainsKey($k) -and $set[$k] -eq "0") {
+        $set.Remove($k)
+        Remove-Item "Env:$k" -ErrorAction SilentlyContinue
+    }
+}
 $p = $null
+$replayClock = $null; $clockRows = New-Object 'System.Collections.Generic.List[string]'
 function Stop-GT5 {
     # Only this script's child belongs to us. Another test session may be
     # waiting to launch; never stop its game during startup or cleanup.
@@ -76,13 +133,18 @@ function Stop-GT5 {
     }
 }
 try {
+if ($Route -eq 'replay') {
+    # No inherited scripted input may add throttle, speed, or camera changes.
+    foreach ($k in @('PAD_SCRIPT','PAD_AUTOPRESS','PAD_STICK','PAD_CLOCK')) { Remove-Item "Env:$k" -ErrorAction SilentlyContinue }
+    Set-Content -LiteralPath $padFile -Value '' -Encoding ascii
+}
 if ($Fresh -or $FreshSave) {
     $a = @("$PSScriptRoot\gt5_reset.py"); if ($FreshSave) { $a += "--save" }
     & "$root\.venv\Scripts\python.exe" @a
 }
 foreach ($k in $set.Keys) { Set-Item "Env:$k" $set[$k] }
 if (-not $Exe) { $Exe = "$root\build\gt5.exe" }
-while ($other = @(Get-Process gt5 -ErrorAction SilentlyContinue)) {
+while ($other = @(Get-Process gt5, gt5_211 -ErrorAction SilentlyContinue)) {
     "waiting for gt5.exe pid $(($other | ForEach-Object { $_.Id }) -join ', ')"
     Start-Sleep -Seconds 2
 }
@@ -93,18 +155,74 @@ $tl = New-LogTail "$dir\$Tag.out"
 $limit = if ($Fresh -or $FreshSave) { 600 } else { 240 }
 $ms = if ($Movie) { "installed00.dat" } else { "MusicDecode" }
 $tm = Wait-Milestone $p $tl $ms $limit
-$failOn = if ($Route -ne "menu") { "GTLife" } else { "" }   # a race route that opened GT Life missed Arcade
+if ($Route -eq 'replay') {
+    if ($tm -lt 0) { throw 'MusicDecode was not reached.' }
+    $nav = Invoke-GT5ReplayNav $p $tl $padFile ([int]$replay.row) -TimeoutSec $limit
+    $nav | ForEach-Object { "route $($_.Anchor)+$($_.At) $($_.Button): issued +$($_.IssuedMs) ms, admitted in $($_.AdmitMs) ms" }
+    if ((Wait-Milestone $p $tl 'ReplayDetails' 20) -lt 0) { throw 'Replay details were not reached.' }
+    Read-LogTail $tl | Out-Null
+    $selected = [regex]::Match($tl.Text, '\[milestone\] ReplaySelected at (\d+) ms')
+    $details = [regex]::Match($tl.Text, '\[milestone\] ReplayDetails at (\d+) ms')
+    if (-not $selected.Success -or -not $details.Success -or
+        [Math]::Abs([long]$selected.Groups[1].Value - [long]$details.Groups[1].Value) -gt 1000) {
+        throw 'Expected replay was not read while opening these details; Play was not pressed.'
+    }
+    Start-Sleep -Seconds 3
+    Send-GT5PadCommand $p $tl $padFile 'LEFT' | Out-Null # Close -> Play
+    Start-Sleep -Milliseconds 1000
+    Send-GT5PadCommand $p $tl $padFile 'CROSS' | Out-Null
+    if ((Wait-Milestone $p $tl 'ReplayLoad' 30) -lt 0) { throw 'Replay Play did not begin loading.' }
+}
+$failOn = if ($Route -in @('carlist','grid','race')) { "GTLife" } else { "" }
 if ($tm -lt 0) { "$ms not reached (log: $dir\$Tag.out)" }
 elseif ($ShotsFrom -and ($t2 = Wait-Milestone $p $tl $ShotsFrom $limit -FailOn $failOn) -lt 0) {
+    if ($Route -eq 'replay') { throw 'Replay RaceStart was not reached.' }
     if ($t2 -eq -2) { "route missed Arcade: GT Life opened (log: $dir\$Tag.out)" } else { "$ShotsFrom not reached (log: $dir\$Tag.out)" }
 }
 else {
     "$ms at $tm s"; if ($ShotsFrom) { "$ShotsFrom $t2 s after that" }
-    if ($FrameTest) { Start-Sleep -Seconds $SampleDelay }
+    if ($Route -eq 'replay') {
+        $replayClock = Open-GT5ReplayClock $p $tl
+        if ($replayClock.Read() -gt 500) { throw 'Replay onset was missed; refusing a shifted sample.' }
+        $cameraClock = Wait-GT5ReplayClock $p $replayClock 100
+        if (([IO.File]::ReadAllText($padFile)).Trim() -ne '') { throw 'Route command file not empty before Select.' }
+        Set-Content -LiteralPath $padFile -Value '0x0001 4' -Encoding ascii # exactly one Select
+        $clockStart = Wait-GT5ReplayClock $p $replayClock ($SampleDelay * 1000)
+        if ($clockStart -gt $SampleDelay * 1000 + 150) { throw 'Replay sample start was missed.' }
+        Read-LogTail $tl | Out-Null
+        if ([regex]::Matches($tl.Text, '\[cellPad\] PAD_FILE press 0x0001').Count -ne 1) { throw 'Replay did not consume exactly one Select command.' }
+    } elseif ($FrameTest) { Start-Sleep -Seconds $SampleDelay }
+    if ($Route -eq 'replay') {
+        # Read again after log/Select verification; bracket the CPU window with
+        # actual clock observations rather than assigning an older reading to it.
+        $clockBeforeCpu = $replayClock.Read()
+        if ($clockBeforeCpu -lt $clockStart) { throw 'Replay clock reset before CPU sampling.' }
+        $clockStart = $clockBeforeCpu
+        if ($clockStart -gt $SampleDelay * 1000 + 150) { throw 'Replay sample start was missed.' }
+        $clockRows.Add('unix_ms,replay_ms')
+        $clockRows.Add("$([DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()),$clockStart")
+    }
     $tS0 = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
-    if ($Cpu) { $p.Refresh(); $cpu0 = $p.TotalProcessorTime.TotalSeconds; $thr0 = @{}; foreach ($t in $p.Threads) { $thr0[$t.Id] = $t.TotalProcessorTime.TotalSeconds } }
+    $errLine0 = if ($Monza) { @(Get-Content "$dir\$Tag.err" -ErrorAction SilentlyContinue).Count } else { 0 }
+    if ($Cpu) {
+        $p.Refresh(); $cpu0 = $p.TotalProcessorTime.TotalSeconds
+        if ($Route -eq 'replay') { $tS0 = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() }
+        $thr0 = @{}; foreach ($t in $p.Threads) { $thr0[$t.Id] = $t.TotalProcessorTime.TotalSeconds }
+    }
     $sw = [Diagnostics.Stopwatch]::StartNew(); $i = 0
-    while ($sw.Elapsed.TotalSeconds -lt $Settle) {
+    if ($Route -eq 'replay') {
+        $clockEnd = $clockStart
+        while ($clockEnd -lt ($SampleDelay + $Settle) * 1000) {
+            if ($sw.Elapsed.TotalSeconds -gt [Math]::Max(120, $Settle * 4)) { throw 'Replay clock stalled during sampling.' }
+            Start-Sleep -Milliseconds 50; $p.Refresh()
+            if ($p.HasExited) { throw 'Engine exited during replay sampling.' }
+            $next = $replayClock.Read()
+            if ($next -lt $clockEnd -or $next -gt 900000) { throw 'Replay clock reset during sampling.' }
+            $clockEnd = $next
+            $clockRows.Add("$([DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()),$clockEnd")
+        }
+        if ($clockEnd -gt ($SampleDelay + $Settle) * 1000 + 150) { throw 'Replay sample end was missed.' }
+    } else { while ($sw.Elapsed.TotalSeconds -lt $Settle) {
         Start-Sleep -Seconds $Gap; $i++
         $p.Refresh(); if ($p.HasExited) { "exited"; break }
         $h = $p.MainWindowHandle; if ($h -eq 0) { continue }
@@ -113,18 +231,42 @@ else {
         $g = [System.Drawing.Graphics]::FromImage($bmp); $dc = $g.GetHdc()
         [WinShot]::PrintWindow($h, $dc, 3) | Out-Null; $g.ReleaseHdc($dc); $g.Dispose()
         $bmp.Save("$dir\$Tag.menu$i.png"); $bmp.Dispose()
-    }
+    } }
     $tS1 = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+    $errLine1 = if ($Monza) { @(Get-Content "$dir\$Tag.err" -ErrorAction SilentlyContinue).Count } else { 0 }
     if ($Cpu -and -not $p.HasExited) {
-        $p.Refresh(); $span = ($tS1 - $tS0) / 1000.0
+        $p.Refresh(); $cpu1 = $p.TotalProcessorTime.TotalSeconds
+        if ($Route -eq 'replay') { $tS1 = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() }
+        $span = ($tS1 - $tS0) / 1000.0
+        if ($Route -eq 'replay') {
+            # The loop's final clock row can precede tS1 by a millisecond.
+            # Take a real trailing observation after the CPU read, before slow
+            # per-thread formatting. Keep the requested stop reading unchanged.
+            $clockAfterCpu = $replayClock.Read()
+            if ($clockAfterCpu -lt $clockEnd -or $clockAfterCpu -gt 900000) { throw 'Replay clock reset after CPU sampling.' }
+            $clockRows.Add("$([DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()),$clockAfterCpu")
+        }
         $rows = foreach ($t in $p.Threads) { $d = $t.TotalProcessorTime.TotalSeconds - [double]$thr0[$t.Id]
             if ($d -gt 0.02 * $span) { [pscustomobject]@{ Tid = $t.Id; PctCore = (100 * $d / $span); CpuSeconds = $d; Name = [SpuThreadName]::Get($t.Id) } } }
         [ordered]@{ sample_start_ms=$tS0; sample_end_ms=$tS1; seconds=$span;
-            process_cpu_seconds=($p.TotalProcessorTime.TotalSeconds-$cpu0); threads=@($rows) } |
+            process_cpu_seconds=($cpu1-$cpu0); threads=@($rows) } |
             ConvertTo-Json -Depth 5 | Set-Content "$dir\$Tag.cpu.json"
-        $rep = "process {0:N2} cores over {1:N0} s`n" -f (($p.TotalProcessorTime.TotalSeconds - $cpu0) / $span), $span
+        $rep = "process {0:N2} cores over {1:N0} s`n" -f (($cpu1 - $cpu0) / $span), $span
         $rep += ($rows | Sort-Object PctCore -Descending | Select-Object -First 20 | Format-Table -AutoSize | Out-String)
         $rep | Set-Content "$dir\$Tag.cpu.txt"; $rep
+    }
+    if ($Route -eq 'replay') {
+        $replayPath = Join-Path $replay.run_root "gamedata\dev_hdd0\game\BCUS98114\USRDIR\replay\$($replay.replay_file)"
+        if ((Get-FileHash -LiteralPath $replayPath -Algorithm SHA256).Hash -ne $replay.replay_sha256) { throw 'Replay file changed during the run.' }
+        $wall = ($tS1 - $tS0) / 1000.0; $sim = ($clockEnd - $clockStart) / 1000.0
+        [ordered]@{ fixture_sha256=$replay.manifest_sha256; replay_sha256=$replay.replay_sha256;
+            target=$replay.target; row=$replay.row; camera='bumper'; select_count=1; select_clock_ms=$cameraClock;
+            exe_sha256=(Get-FileHash -LiteralPath $Exe -Algorithm SHA256).Hash;
+            sample_start_ms=$tS0; sample_end_ms=$tS1; replay_start_ms=$clockStart; replay_end_ms=$clockEnd;
+            wall_seconds=$wall; replay_seconds=$sim; clock_ratio=($sim/$wall);
+            process_cpu_per_sim_second=$(if ($Cpu) { ($cpu1-$cpu0)/$sim } else { $null })
+        } | ConvertTo-Json | Set-Content "$dir\$Tag.replay.json"
+        'Replay: {0:N3}-{1:N3} s, {2:N4}x clock/wall, bumper view' -f ($clockStart/1000.0), ($clockEnd/1000.0), ($sim/$wall)
     }
     if ($FrameTest) {
         Start-Sleep -Milliseconds 1500
@@ -151,8 +293,47 @@ else {
             } | ConvertTo-Json | Set-Content "$dir\$Tag.frames.json"
         } else { "FrameTest: too few frames in the window ($($fr.Count))" }
     }
+    if ($Monza) {
+        # The 5 s profiler lines printed between the window's start and end.
+        $lines = @(Get-Content "$dir\$Tag.err" -ErrorAction SilentlyContinue)
+        $last = [Math]::Min($errLine1, $lines.Count) - 1
+        $win = if ($last -ge $errLine0) { @($lines[$errLine0..$last]) } else { @() }
+        function Get-ProfAvg([string[]]$rows, [string]$pattern) {
+            $sum = [ordered]@{}; $n = 0
+            foreach ($r in $rows) {
+                $n++
+                foreach ($m in [regex]::Matches($r, $pattern)) {
+                    $k = $m.Groups['k'].Value; $sum[$k] = [double]$sum[$k] + [double]$m.Groups['v'].Value
+                }
+            }
+            if ($n -eq 0) { return "no lines in the window" }
+            "($n lines) " + (($sum.Keys | ForEach-Object { "{0} {1:N2}" -f $_, ($sum[$_] / $n) }) -join ", ")
+        }
+        $dp = @($win | Where-Object { $_ -like '`[drawprof`]*' })
+        $rp = @($win | Where-Object { $_ -like '`[replayprof`]*' })
+        $pt = @($win | Where-Object { $_ -like '`[present-thread`] 5 s:*' })
+        $pp = @($win | Where-Object { $_ -like '`[present-prof`]*' })
+        $rpStages = @($rp | ForEach-Object { ($_ -split '\|')[0] })
+        $prof = @(
+            "recording stages, ms/frame: " + (Get-ProfAvg $dp '(?<k>[a-z_]+) (?<v>[\d.]+) ms \(')
+            "replay stages, ms/frame: " + (Get-ProfAvg $rpStages '(?<k>[a-z]+) (?<v>[\d.]+)')
+            "replay counts per frame: " + (Get-ProfAvg $rp '(?<v>[\d.]+) (?<k>draws|pipeline changes|target switches)')
+            "draws per frame in same-pipeline runs of length: " + (Get-ProfAvg $rp '(?<k>1|2-3|4-7|8-15|16-63|64\+): [\d.]+/(?<v>[\d.]+)')
+            "present thread, ms/frame: " + (Get-ProfAvg $pt '(?<k>replay) (?<v>[\d.]+) ms|waited (?<v>[\d.]+) ms (?<k>for it)|(?<v>[\d.]+) ms (?<k>for the GPU)|\((?<v>[\d.]+) (?<k>KiB)\)')
+            "present loop, s per 5 s (gpu ms/frame): " + (Get-ProfAvg $pp '(?<k>fifo|present|pump) (?<v>[\d.]+)s|gpu (?<v>[\d.]+) ms (?<k>avg)')
+        )
+        $prof | Set-Content "$dir\$Tag.prof.txt"
+        $prof | ForEach-Object { "Monza: $_" }
+    }
 }
-} finally { Stop-GT5 }
+} finally {
+    Stop-GT5
+    if ($replayClock) { $replayClock.Dispose() }
+    if ($Route -eq 'replay') {
+        if ($clockRows.Count) { $clockRows | Set-Content "$dir\$Tag.clock.csv" }
+        Remove-GT5ReplayInput $padFile
+    }
+}
 # Screen milestones, in seconds after the menu (MusicDecode).
 $mt = @{}; Select-String -Path "$dir\$Tag.out" -Pattern '^\[milestone\] (\S+) at (\d+) ms' |
     ForEach-Object { $mt[$_.Matches[0].Groups[1].Value] = [int]$_.Matches[0].Groups[2].Value }
