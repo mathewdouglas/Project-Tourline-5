@@ -142,6 +142,10 @@ if(GT5P_CHASE_CAM_V211_ERR OR NOT GT5P_CHASE_CAM_V211)
 else()
     set(GT5P_CHASE_CAM_V211 1)
 endif()
+string(JSON GT5P_SYNCWAIT_LR ERROR_VARIABLE GT5P_SYNCWAIT_LR_ERR GET "${GT5P_T}" usleep_sync_lr)
+if(GT5P_SYNCWAIT_LR_ERR OR GT5P_SYNCWAIT_LR STREQUAL "")
+    set(GT5P_SYNCWAIT_LR "0")
+endif()
 message(STATUS "game build: ${GT5P_TARGET} (code end ${GT5P_CODE_END}, boot_from=${GT5P_BOOT_FROM})")
 
 # =============================================================================
@@ -282,6 +286,7 @@ add_executable(gt5p
     src/gt5p_w4_pub_shadow.cpp
     src/gt5p_pprof.cpp
     src/gt5p_ppu_native.cpp
+    src/gt5p_syncwait.cpp
     src/gt5p_script_error.cpp
     src/gt5p_uifix.cpp
     src/gt5p_spu_native.c
@@ -291,6 +296,7 @@ add_executable(gt5p
     src/gt5p_settings.cpp
     src/gt5p_patches.cpp
     src/gt5p_controls.cpp
+    src/gt5p_achievements.cpp
     src/gt5p_profview.cpp
     src/gt5p_debug_export.cpp
     src/gt5p_settings_ui.cpp
@@ -392,8 +398,12 @@ foreach(key IN ITEMS core vtable get set load save)
     list(APPEND GT5P_CONTROLS_DEFS "GT5P_CONTROLS_${upper}=${value}u")
 endforeach()
 set_source_files_properties(src/gt5p_controls.cpp PROPERTIES COMPILE_DEFINITIONS "${GT5P_CONTROLS_DEFS}")
+set_source_files_properties(src/gt5p_achievements.cpp PROPERTIES COMPILE_DEFINITIONS
+    "GT5P_TITLE_ID=\"${GT5P_TITLE}\";GT5P_ACH_VERSION=\"${PROJECT_VERSION}\"")
 set_source_files_properties(src/gt5p_patches.cpp PROPERTIES COMPILE_DEFINITIONS
     "GT5P_CHASE_CAM_BSS=${GT5P_CHASE_CAM_BSS}u;GT5P_CHASE_CAM_V211=${GT5P_CHASE_CAM_V211}")
+set_source_files_properties(src/gt5p_syncwait.cpp PROPERTIES COMPILE_DEFINITIONS
+    "GT5P_SYNCWAIT_LR=${GT5P_SYNCWAIT_LR}u")
 
 if(GT5P_TITLE STREQUAL "BCUS98114")
     set_source_files_properties(src/gt5p_present.cpp PROPERTIES

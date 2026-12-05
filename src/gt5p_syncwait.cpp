@@ -1,0 +1,112 @@
+/* Park GT5 2.11's frame-buffer poll instead of spinning in usleep(100).
+ *
+ * func_00B95248 (gFKsE, before the graphics buffers swap) calls func_00B99444
+ * and, while that returns 0, sys_timer_usleep(100). The check is the other
+ * buffer's SPU lanes: the lowest progress halfword at row+2..+0xE has not
+ * reached the row's head plus the queued 8-byte commands. On Windows that
+ * usleep is a QPC yield-spin, so the frame thread held a core for the whole
+ * wait (about 5,000 sleeps a second in a 2.11 race opening).
+ *
+ * The hook parks on a high-resolution timer for the same 100 us and publishes
+ * the row. An SPU store into the row wakes the thread only when the lane
+ * minimum moves up and meets the target, which is the moment the poll is
+ * over. PS3_USLEEP_SYNCWAIT=0 keeps the spin. =2 parks but does not wake
+ * early. Other usleep callers are unchanged. 01.04 does not install it.
+ */
+#include "syncwait.h"
+#include "ppu_context.h"
+
+#include <stdio.h>
+#include <stdint.h>
+#include <stdlib.h>
+
+#ifndef GT5P_SYNCWAIT_LR
+#define GT5P_SYNCWAIT_LR 0
+#endif
+
+extern "C" uint32_t vm_read32(uint64_t a);
+extern "C" uint16_t vm_read16(uint64_t a);
+
+/* Same count func_00B99444 walks: a zero size at the first command means the
+ * queue is empty (need = head). Otherwise each following command-size
+ * halfword, including the terminating zero, adds one, so the total is the
+ * number of commands. 0xFFFFFFFF: do not wake early. */
+extern "C" uint32_t gt5p_sync_need(uint32_t base, uint32_t idx)
+{
+    uint32_t row, list, cmd, head, n, p;
+    if (idx > 7u) return 0xFFFFFFFFu;
+    row = base + (idx << 4) + 0x40u;
+    if (row < base) return 0xFFFFFFFFu;
+    list = vm_read32(base + (idx << 2) + 0x30u);
+    if (list < 0x10000u) return 0xFFFFFFFFu;
+    head = vm_read16(row);
+    cmd = list + head * 8u;
+    if (cmd < list) return 0xFFFFFFFFu;
+    if (vm_read16(cmd + 2u) == 0) return head;
+    n = 0;
+    p = cmd + 0xAu;
+    for (;;) {
+        uint16_t h = vm_read16(p);
+        n++;
+        p += 8u;
+        if (h == 0) break;
+        if (n >= 2048u) return 0xFFFFFFFFu;
+    }
+    return head + n;
+}
+
+static uint32_t sync_floor(uint32_t row)
+{
+    uint32_t m = 0xFFFFu;
+    for (int i = 1; i < 8; i++) {
+        uint32_t h = vm_read16(row + (uint32_t)i * 2u);
+        if (h < m) m = h;
+    }
+    return m;
+}
+
+static int gt5p_usleep_hook(void* vctx, uint64_t usec)
+{
+    static int mode = -1;
+    static thread_local int have;
+    static thread_local uint32_t obj_c, idx_c, head_c, need_c;
+    ppu_context* ctx = (ppu_context*)vctx;
+    uint32_t obj, idx, base, row, head, need, floor;
+    if (mode < 0) {
+        const char* e = getenv("PS3_USLEEP_SYNCWAIT");
+        mode = !e || !e[0] || e[0] == '1' ? 1 : e[0] == '2' ? 2 : 0;
+    }
+    if (!mode || (uint32_t)ctx->lr != (uint32_t)GT5P_SYNCWAIT_LR) return 0;
+    if (!usec || usec >= 1000ull) return 0;
+    obj = (uint32_t)ctx->gpr[30];
+    idx = (uint32_t)ctx->gpr[31];
+    if (obj < 0x10000u || idx > 7u)
+        return ps3_syncwait_park(0, 0, 0, 0, usec);
+    base = vm_read32(obj);
+    if (base < 0x10000u || base >= 0xE0000000u)
+        return ps3_syncwait_park(0, 0, 0, 0, usec);
+    row = base + (idx << 4) + 0x40u;
+    if (row < base || row >= 0xE0000000u - 16u)
+        return ps3_syncwait_park(0, 0, 0, 0, usec);
+    head = vm_read16(row);
+    if (!have || obj_c != obj || idx_c != idx || head_c != head) {
+        need_c = gt5p_sync_need(base, idx);
+        obj_c = obj;
+        idx_c = idx;
+        head_c = head;
+        have = 1;
+    }
+    if (mode == 2 || need_c == 0xFFFFFFFFu)
+        return ps3_syncwait_park(0, 0, 0, 0, usec);
+    need = need_c;
+    floor = sync_floor(row);
+    return ps3_syncwait_park(row, 16, need, floor, usec);
+}
+
+void gt5p_syncwait_install(void)
+{
+    if (!GT5P_SYNCWAIT_LR) return;
+    ps3_usleep_hook = gt5p_usleep_hook;
+    fprintf(stderr, "[syncwait] frame-buffer poll at lr=0x%08X parks until the SPU row finishes\n",
+            (unsigned)GT5P_SYNCWAIT_LR);
+}

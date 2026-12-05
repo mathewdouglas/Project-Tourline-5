@@ -1,0 +1,231 @@
+diff --git a/runtime/syscalls/sys_timer.c b/runtime/syscalls/sys_timer.c
+index ef043f58..46fe97b5 100644
+--- a/runtime/syscalls/sys_timer.c
++++ b/runtime/syscalls/sys_timer.c
+@@ -4,6 +4,7 @@
+ 
+ #include "../../include/ps3emu/timeline.h"
+ #include "sys_timer.h"
++#include "syncwait.h"
+ #include "sys_event.h"
+ #include "../memory/vm.h"
+ #include <stdlib.h>   /* getenv -- an implicit decl returns int, truncating the pointer */
+@@ -285,16 +286,23 @@ int64_t sys_timer_usleep(ppu_context* ctx)
+          * and busy-spins at full speed (so the wait is effectively a no-op).
+          * Busy-wait to a precise QPC deadline, yielding inside the spin
+          * (SwitchToThread) so a sibling host thread the guest may be waiting on
+-         * still gets the core. Mirrors RPCS3's "Usleep Only" TSC busy-tail. */
+-        ensure_qpc_init();
+-        LARGE_INTEGER qpc_start, qpc_now;
+-        QueryPerformanceCounter(&qpc_start);
+-        const int64_t qpc_deadline = qpc_start.QuadPart +
+-            (int64_t)((usec * (uint64_t)s_qpc_freq.QuadPart) / 1000000ULL);
+-        do {
+-            SwitchToThread();
+-            QueryPerformanceCounter(&qpc_now);
+-        } while (qpc_now.QuadPart < qpc_deadline);
++         * still gets the core. Mirrors RPCS3's "Usleep Only" TSC busy-tail.
++         *
++         * A title hook may park instead (syncwait.h). Gran Turismo 5 2.11's
++         * frame thread hits this branch thousands of times a second while it
++         * waits for the previous graphics buffer: the spin was the wait. */
++        ps3_usleep_hook_fn hook = ps3_usleep_hook;
++        if (!(hook && hook(ctx, usec))) {
++            ensure_qpc_init();
++            LARGE_INTEGER qpc_start, qpc_now;
++            QueryPerformanceCounter(&qpc_start);
++            const int64_t qpc_deadline = qpc_start.QuadPart +
++                (int64_t)((usec * (uint64_t)s_qpc_freq.QuadPart) / 1000000ULL);
++            do {
++                SwitchToThread();
++                QueryPerformanceCounter(&qpc_now);
++            } while (qpc_now.QuadPart < qpc_deadline);
++        }
+     }
+     /* PS3_TIMELINE: requested against slept (timeline.h, kind S). */
+     if (tl0) ps3_tl_rec('S', (uint32_t)usec, (uint32_t)(ps3_tl_us() - tl0));
+diff --git a/runtime/syscalls/syncwait.h b/runtime/syscalls/syncwait.h
+new file mode 100644
+index 00000000..77e49fee
+--- /dev/null
++++ b/runtime/syscalls/syncwait.h
+@@ -0,0 +1,135 @@
++/*
++ * Park a short guest usleep instead of spinning, and wake it when an SPU
++ * store finishes the word the guest is polling.
++ *
++ * sys_timer_usleep spends a sub-millisecond request in a QPC yield-spin: a
++ * precise delay, and a whole core while a frame thread polls. A title hook
++ * (ps3_usleep_hook) may park that one call on a high-resolution timer. The
++ * same hook publishes the guest range the wait cares about; SPU PUT and
++ * PUTLLC call ps3_syncwait_note, which signals only when the range's lane
++ * minimum has moved past the value sampled at the start of the wait and
++ * reached the published target. A store that does not finish the wait leaves
++ * the thread asleep, so a busy progress row cannot turn the poll into a
++ * tight loop. PS3_USLEEP_SYNCWAIT=0 keeps the spin (the hook returns 0).
++ *
++ * The globals are weak so a standalone SPU test that inlines the note still
++ * links, and so every runtime translation unit shares one copy.
++ */
++#ifndef PS3_SYNCWAIT_H
++#define PS3_SYNCWAIT_H
++
++#include <stdint.h>
++#include "../platform/win32_compat.h"
++
++#ifdef __cplusplus
++extern "C" {
++#endif
++
++/* clang-cl defines __clang__ but links COFF: weak does not merge, selectany does. */
++#if defined(_MSC_VER)
++#define PS3_SYNCWAIT_WEAK __declspec(selectany)
++#elif defined(__GNUC__) || defined(__clang__)
++#define PS3_SYNCWAIT_WEAK __attribute__((weak))
++#else
++#define PS3_SYNCWAIT_WEAK
++#endif
++
++typedef int (*ps3_usleep_hook_fn)(void* ctx, uint64_t usec);
++
++PS3_SYNCWAIT_WEAK ps3_usleep_hook_fn ps3_usleep_hook = 0;
++PS3_SYNCWAIT_WEAK volatile uint32_t g_ps3_syncwait_ea = 0;
++PS3_SYNCWAIT_WEAK volatile uint32_t g_ps3_syncwait_end = 0;
++PS3_SYNCWAIT_WEAK volatile uint32_t g_ps3_syncwait_need = 0xFFFFFFFFu;
++PS3_SYNCWAIT_WEAK volatile uint32_t g_ps3_syncwait_floor = 0xFFFFFFFFu;
++PS3_SYNCWAIT_WEAK void* g_ps3_syncwait_event = 0;
++
++extern uint8_t* vm_base;
++
++/* Overlapping SPU store into the armed range. Called after the bytes are in
++ * guest memory. Disarmed (the usual case) is one load. */
++static inline void ps3_syncwait_note(uint32_t ea, uint32_t size)
++{
++    uint32_t lo = g_ps3_syncwait_ea;
++    uint32_t end;
++    uint32_t need;
++    uint32_t floor;
++    uint32_t m;
++    int i;
++    void* ev;
++    if (!lo || !size || lo >= 0xE0000000u - 16u) return;
++    end = ea + size;
++    if (end < ea || ea >= g_ps3_syncwait_end || end <= lo) return;
++    need = g_ps3_syncwait_need;
++    if (need == 0xFFFFFFFFu || !vm_base) return;
++    floor = g_ps3_syncwait_floor;
++    m = 0xFFFFu;
++    for (i = 1; i < 8; i++) {
++        const uint8_t* p = vm_base + lo + (uint32_t)i * 2u;
++        uint32_t h = ((uint32_t)p[0] << 8) | p[1];
++        if (h < m) m = h;
++    }
++    /* Strictly above the sample taken when the thread went to sleep: a row
++     * that already met the target keeps spinning the timer instead of waking
++     * on every later store. */
++    if (m < need || m <= floor) return;
++    ev = g_ps3_syncwait_event;
++    if (ev) SetEvent((HANDLE)ev);
++}
++
++/* Park for usec microseconds, or until ps3_syncwait_note signals. ea == 0
++ * waits out the timer only. Returns 1 if the thread parked. Returns 0 if
++ * this build cannot park, and the caller keeps its old wait. */
++static inline int ps3_syncwait_park(uint32_t ea, uint32_t size, uint32_t need,
++                                    uint32_t floor, uint64_t usec)
++{
++#ifdef _WIN32
++    static __declspec(thread) HANDLE timer = NULL;
++    HANDLE ev;
++    int watch;
++    LARGE_INTEGER due;
++    if (!usec || usec >= 1000000ull) return 0;
++#ifndef CREATE_WAITABLE_TIMER_HIGH_RESOLUTION
++#define CREATE_WAITABLE_TIMER_HIGH_RESOLUTION 0x00000002
++#endif
++    if (!timer)
++        timer = CreateWaitableTimerExW(NULL, NULL, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION,
++                                       TIMER_ALL_ACCESS);
++    if (!timer) return 0;
++    if (!g_ps3_syncwait_event)
++        g_ps3_syncwait_event = CreateEventW(NULL, FALSE, FALSE, NULL);
++    ev = g_ps3_syncwait_event;
++    watch = ea && size && ev && ea + size > ea;
++    if (watch) {
++        ResetEvent((HANDLE)ev);
++        g_ps3_syncwait_need = need;
++        g_ps3_syncwait_floor = floor;
++        g_ps3_syncwait_end = ea + size;
++        MemoryBarrier();
++        g_ps3_syncwait_ea = ea;
++    }
++    due.QuadPart = -((LONGLONG)usec * 10); /* 100 ns units, relative */
++    if (!SetWaitableTimer(timer, &due, 0, NULL, NULL, FALSE)) {
++        g_ps3_syncwait_ea = 0;
++        return 0;
++    }
++    if (watch) {
++        HANDLE hs[2];
++        hs[0] = timer;
++        hs[1] = (HANDLE)ev;
++        WaitForMultipleObjects(2, hs, FALSE, INFINITE);
++        g_ps3_syncwait_ea = 0;
++    } else {
++        WaitForSingleObject(timer, INFINITE);
++    }
++    return 1;
++#else
++    (void)ea; (void)size; (void)need; (void)floor; (void)usec;
++    return 0;
++#endif
++}
++
++#ifdef __cplusplus
++}
++#endif
++
++#endif
+diff --git a/runtime/spu/spu_dma.h b/runtime/spu/spu_dma.h
+index 5b5bd7f8..7aa37050 100644
+--- a/runtime/spu/spu_dma.h
++++ b/runtime/spu/spu_dma.h
+@@ -23,6 +23,7 @@
+ #include <time.h>
+ #include <stdio.h>
+ #include "../platform/win32_compat.h"
++#include "../syscalls/syncwait.h"
+ 
+ #ifdef __cplusplus
+ extern "C" {
+@@ -856,6 +857,7 @@ static inline int mfc_do_transfer(spu_context* spu, uint32_t lsa, uint64_t ea,
+          * find the pushbuffer; NULL for every title that does not. */
+         { extern void (*g_spu_put_hook)(uint32_t ea, uint32_t size);
+           if (g_spu_put_hook) g_spu_put_hook((uint32_t)ea, size); }
++        ps3_syncwait_note((uint32_t)ea, size);
+         /* SPU_PUTVAL=<hex word>[,<lo>,<hi>]: every PUT whose payload carries
+          * that big-endian word at a word boundary, with destination in [lo,hi):
+          * which image and PC wrote it. The SPU-side PPU_WVAL, for finding which
+diff --git a/runtime/spu/spu_channels.c b/runtime/spu/spu_channels.c
+index a899ce4d..4fe8e1a4 100644
+--- a/runtime/spu/spu_channels.c
++++ b/runtime/spu/spu_channels.c
+@@ -926,7 +926,10 @@ static int spu_mfc_atomic(spu_context* ctx, uint32_t cmd)
+                       ctx->gpr[0]._u32[0] & SPU_LS_MASK, ea); }
+         ctx->resv_valid = 0;                           /* reservation consumed */
+         spu_lockline_unlock();
+-        if (ctx->atomic_stat == 0 && g_spu_line_commit_hook) g_spu_line_commit_hook(ea & ~127u);
++        if (ctx->atomic_stat == 0) {
++            if (g_spu_line_commit_hook) g_spu_line_commit_hook(ea & ~127u);
++            ps3_syncwait_note(ea & ~127u, 128);
++        }
+         return 1;
+ 
+     case MFC_PUTLLUC_CMD:
+@@ -944,6 +947,7 @@ static int spu_mfc_atomic(spu_context* ctx, uint32_t cmd)
+         ctx->resv_valid = 0; ctx->atomic_stat = 2;   /* PUTLLUC complete */
+         spu_lockline_unlock();
+         if (g_spu_line_commit_hook) g_spu_line_commit_hook(ea & ~127u);
++        ps3_syncwait_note(ea & ~127u, 128);
+         return 1;
+ 
+     default:

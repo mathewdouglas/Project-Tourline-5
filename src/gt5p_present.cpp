@@ -33,6 +33,7 @@
 #include "vm.h"
 #include "ps3emu/thread_name.h"
 #include "gt5p_settings.h"
+#include "gt5p_achievements.h"
 #include "gt5p_debug_export.h"
 #include "pt5_resources.h"
 #include "pt5_restart.h"
@@ -1121,6 +1122,8 @@ static DWORD WINAPI present_thread(LPVOID)
             if (rsx_ok && flip_gate(&held)) {
                 PROF_T(p_pres, backend_present()); p_pres_n++; p_pres_total++; log_frame();
                 gt5p_pv_frame(c_p_fifo, c_p_pres, c_p_pump, c_p_vbl, c_p_flip, c_p_wait);
+                gt5p_achievements_frame();
+                if (g_gt5p_game_speed > 1) gt5p_achievements_casual("speedhack");
             }
             if (drain && !held)
                 walk_fifo();
@@ -1144,6 +1147,8 @@ static DWORD WINAPI present_thread(LPVOID)
             if (flip_gate(&held) && rsx_ok) {
                 PROF_T(p_pres, backend_present()); p_pres_n++; p_pres_total++; log_frame();
                 gt5p_pv_frame(c_p_fifo, c_p_pres, c_p_pump, c_p_vbl, c_p_flip, c_p_wait);
+                gt5p_achievements_frame();
+                if (g_gt5p_game_speed > 1) gt5p_achievements_casual("speedhack");
             }
             if (!held) walk_fifo();
         }

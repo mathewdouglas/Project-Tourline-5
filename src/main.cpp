@@ -1282,6 +1282,8 @@ int main(int argc, char* argv[])
       } }
     gt5p_patches_apply_boot();
 
+    extern void gt5p_achievements_install(void);
+    gt5p_achievements_install();
     ppu_hle_register_all();
     ppu_sysprx_register();
     printf("[HLE] ps3recomp NID registry: %u handlers\n", ps3_hle_count());
@@ -1289,6 +1291,8 @@ int main(int argc, char* argv[])
     ppu_recomp_register();
     extern void gt5p_controls_install();
     gt5p_controls_install();
+    extern void gt5p_syncwait_install();
+    gt5p_syncwait_install();
     ppu_install_thread_trampoline();
     if (!getenv("GT5P_NO_GUEST_CALLER")) g_ps3_guest_caller = gt5p_guest_caller;
     /* Whether the runtime invents a completion event for each SPURS job. This

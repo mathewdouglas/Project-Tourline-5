@@ -102,12 +102,44 @@ external drive is disconnected, RecompLauncher falls back to the default
 folder; the native launcher still refuses play until the selected drive returns.
 The Open Storage Folder and Open Logs buttons follow the same path selection.
 
+## Achievements
+
+RecompLauncher passes `RL_SESSION` (`\\.\pipe\RecompLauncher-<session>`) to
+`tourline5.exe`, which forwards the environment unchanged to `gt5.exe` /
+`gt5-v211.exe` (including across F1 version restarts). Outside RecompLauncher
+(`RL_SESSION` unset) or with `GT5P_ACHIEVEMENTS=0`, the bridge does not connect
+and registers no HLE wrappers.
+
+When connected (`src/gt5p_achievements.cpp`, SDK format version 1,
+`console: "ps3"`):
+
+- `sceNpTrophyRegisterContext` reads `TROP.SFM` from the player's own
+  `TROPDIR/<commId>_<num>/TROPHY.TRP`, sends `native_list` (omitting platinum
+  id `0`, since completing the list awards Mastered; `GT5P_ACH_NATIVE_LIST=0`
+  disables this), and reports previously-saved unlocks from
+  `gamedata/trophies/<commId>.json` with `earlier: true` (Casual).
+- `sceNpTrophyUnlockTrophy` forwards each newly-unlocked non-platinum trophy as
+  `{"t":"native","id":<id>,"frame":<frame>}`.
+- `cellSaveData*Load*` sends `save_loaded` so immediate post-load unlock bursts
+  follow Recomp Achievements' Ranked rules.
+- Using the 2x/3x game speed multiplier (`g_gt5p_game_speed > 1`) sends
+  `{"t":"casual","reason":"speedhack"}` once per session.
+
+To generate a local `achievements/dev-lists/project-tourline-5.json` (or a
+RecompStore hub list) from your own disc's `TROPHY.TRP` without storing Sony/PD
+text in this repository:
+
+```powershell
+.venv\Scripts\python scripts/export_achievements_list.py "<disc>\PS3_GAME\TROPDIR\NPWR00651_00\TROPHY.TRP" -o project-tourline-5.json
+```
+
 ## Validation
 
 ```powershell
 .venv\Scripts\python scripts/test/recomplauncher_manifest.py
 .venv\Scripts\python scripts/test/player_package.py
 .venv\Scripts\python scripts/test/player_setup.py
+.venv\Scripts\python scripts/test/achievements.py
 ```
 
 The manifest test exercises every choice with a TOML line editor, checking

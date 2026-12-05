@@ -1,0 +1,357 @@
+{
+  "format": 1,
+  "game": "project-tourline-5",
+  "source": "native",
+  "console": "ps3",
+  "versions": ">=0.3.2",
+  "achievements": [
+    {
+      "id": 1,
+      "title": "Gold Standard",
+      "description": "Get a gold trophy in every race event, license test and special event.",
+      "points": 50
+    },
+    {
+      "id": 2,
+      "title": "Excellent Driver",
+      "description": "Reach A-Spec Level 40.",
+      "points": 10
+    },
+    {
+      "id": 3,
+      "title": "Expert Manager",
+      "description": "Reach B-Spec Level 40.",
+      "points": 10
+    },
+    {
+      "id": 4,
+      "title": "Finale",
+      "description": "Reach the ending movie.",
+      "points": 10
+    },
+    {
+      "id": 5,
+      "title": "Grand Finale",
+      "description": "Reach the long version of the ending movie.",
+      "points": 10
+    },
+    {
+      "id": 6,
+      "title": "Endurance Series Complete",
+      "description": "Complete the Endurance series of Race Events.",
+      "points": 5
+    },
+    {
+      "id": 7,
+      "title": "Extreme Series Complete",
+      "description": "Complete the Extreme series of Race Events.",
+      "points": 5
+    },
+    {
+      "id": 8,
+      "title": "Expert Series Complete",
+      "description": "Complete the Expert series of Race Events.",
+      "points": 5
+    },
+    {
+      "id": 9,
+      "title": "Professional Series Complete",
+      "description": "Complete the Professional series of Race Events.",
+      "points": 5
+    },
+    {
+      "id": 10,
+      "title": "Amateur Series Complete",
+      "description": "Complete the Amateur series of Race Events.",
+      "points": 5
+    },
+    {
+      "id": 11,
+      "title": "Beginner Series Complete",
+      "description": "Complete the Beginner series of Race Events.",
+      "points": 5
+    },
+    {
+      "id": 12,
+      "title": "Super License",
+      "description": "Complete the S License.",
+      "points": 5
+    },
+    {
+      "id": 13,
+      "title": "International A License",
+      "description": "Complete the International A License.",
+      "points": 5
+    },
+    {
+      "id": 14,
+      "title": "International B License",
+      "description": "Complete the International B License.",
+      "points": 5
+    },
+    {
+      "id": 15,
+      "title": "International C License",
+      "description": "Complete the International C License.",
+      "points": 5
+    },
+    {
+      "id": 16,
+      "title": "National A License",
+      "description": "Complete the A License.",
+      "points": 5
+    },
+    {
+      "id": 17,
+      "title": "National B License",
+      "description": "Complete the B License.",
+      "points": 5
+    },
+    {
+      "id": 18,
+      "title": "Red Bull X1 Challenge",
+      "description": "Complete the \"Red Bull X1 Challenge\" Special Event.",
+      "points": 5
+    },
+    {
+      "id": 19,
+      "title": "Sébastien Loeb Rally Challenge",
+      "description": "Complete the \"Sébastien Loeb Rally Challenge\" Special Event.",
+      "points": 5
+    },
+    {
+      "id": 20,
+      "title": "Grand Tour",
+      "description": "Complete the \"Grand Tour\" Special Event.",
+      "points": 5
+    },
+    {
+      "id": 21,
+      "title": "Gran Turismo Rally",
+      "description": "Complete the \"Gran Turismo Rally\" Special Event.",
+      "points": 5
+    },
+    {
+      "id": 22,
+      "title": "AMG Driving Academy",
+      "description": "Complete the \"AMG Driving Academy\" Special Event.",
+      "points": 5
+    },
+    {
+      "id": 23,
+      "title": "Top Gear Test Track",
+      "description": "Complete the \"Top Gear Test Track\" Special Event.",
+      "points": 5
+    },
+    {
+      "id": 24,
+      "title": "Jeff Gordon NASCAR School",
+      "description": "Complete the \"Jeff Gordon NASCAR School\" Special Event.",
+      "points": 5
+    },
+    {
+      "id": 25,
+      "title": "Gran Turismo Karting Experience",
+      "description": "Complete the \"Gran Turismo Karting Experience\" Special Event.",
+      "points": 5
+    },
+    {
+      "id": 26,
+      "title": "Win Number One",
+      "description": "Win your first A-Spec event race.",
+      "points": 5
+    },
+    {
+      "id": 27,
+      "title": "The Right Direction",
+      "description": "Win your first B-Spec event race.",
+      "points": 5
+    },
+    {
+      "id": 28,
+      "title": "Proud Owner",
+      "description": "Take and share a photo.",
+      "points": 5
+    },
+    {
+      "id": 29,
+      "title": "Course Designer",
+      "description": "Create and share a track.",
+      "points": 5
+    },
+    {
+      "id": 30,
+      "title": "Loony Tune",
+      "description": "Spend an insane amount of money on tuning a car.",
+      "points": 5
+    },
+    {
+      "id": 31,
+      "title": "Race Ready",
+      "description": "Perform Racing Modifications on one of your cars.",
+      "points": 5
+    },
+    {
+      "id": 32,
+      "title": "Dream Drifter",
+      "description": "Get 10,000 points or more in a Sector Mode Drift Trial.",
+      "points": 5
+    },
+    {
+      "id": 33,
+      "title": "Data Analyst",
+      "description": "Analyze your performance using the Data Logger.",
+      "points": 5
+    },
+    {
+      "id": 34,
+      "title": "Driving Music",
+      "description": "Use the Personal BGM function, and go for a drive while listening to your favorite songs.",
+      "points": 5
+    },
+    {
+      "id": 35,
+      "title": "Beyond the Autobahn",
+      "description": "Drive 12,718km in total - the length of all Germany's Autobahns combined.",
+      "points": 5
+    },
+    {
+      "id": 36,
+      "title": "Car Collector",
+      "description": "Fill your Garage with 1,000 cars.",
+      "points": 5
+    },
+    {
+      "id": 37,
+      "title": "Multi-Millionaire",
+      "description": "Possess an insane amount of money.",
+      "points": 5
+    },
+    {
+      "id": 38,
+      "title": "Old-Timer",
+      "description": "Acquire a car manufactured in 1959 or earlier.",
+      "points": 5
+    },
+    {
+      "id": 39,
+      "title": "Half a Century of Cars",
+      "description": "Own at least one car each from the '60s, '70s, '80s, '90s and '00s.",
+      "points": 5
+    },
+    {
+      "id": 40,
+      "title": "Maximum Mileage",
+      "description": "Buy a used car with 300,000km or more travel distance.",
+      "points": 5
+    },
+    {
+      "id": 41,
+      "title": "High Roller",
+      "description": "Bought a seriously expensive car.",
+      "points": 5
+    },
+    {
+      "id": 42,
+      "title": "Sky-High Roller",
+      "description": "Buy an insanely expensive car.",
+      "points": 5
+    },
+    {
+      "id": 43,
+      "title": "Speed Demon",
+      "description": "Achieve a speed of 300km/h.",
+      "points": 5
+    },
+    {
+      "id": 44,
+      "title": "111 Meters a Second",
+      "description": "Achieve a speed of 400km/h.",
+      "points": 5
+    },
+    {
+      "id": 45,
+      "title": "Within One Hundredth",
+      "description": "Win a race by a margin of 0.01 seconds or less.",
+      "points": 5
+    },
+    {
+      "id": 46,
+      "title": "Arch Rivals",
+      "description": "Achieve a one-two finish in a Mitsubishi Lancer Evolution X and a Subaru IMPREZA WRX STI.\n(Must be the Lancer Evolution X GSR P.P. '07, \nand either the IMPREZA WRX STI '07 or the IMPREZA Sedan WRX STI '10.)",
+      "points": 5
+    },
+    {
+      "id": 47,
+      "title": "Dream Race",
+      "description": "Win the ultimate three-way showdown between a Ford Mark IV Race Car, a Ferrari 330 P4 Race Car and a Jaguar XJ13 Race Car.",
+      "points": 5
+    },
+    {
+      "id": 48,
+      "title": "GT-R Official Record",
+      "description": "Achieve a time of 7'29.03 on the Nürburgring Nordschleife in a Nissan GT-R '07. \nThe record must be achieved in a Time Trial in the Arcade mode version of the car with tires of Sports Hard grade or lower equipped.",
+      "points": 5
+    },
+    {
+      "id": 49,
+      "title": "Human Stopwatch",
+      "description": "Complete three consecutive laps with times within 0.2 seconds of the Best Lap Time.",
+      "points": 5
+    },
+    {
+      "id": 50,
+      "title": "A Star is Born",
+      "description": "Train a B-Spec driver up to Class 30 or above.",
+      "points": 5
+    },
+    {
+      "id": 51,
+      "title": "The Air of Experience",
+      "description": "Raise a B-Spec driver to the peak of his career.",
+      "points": 5
+    },
+    {
+      "id": 52,
+      "title": "Colorful",
+      "description": "Collect 256 paint colors.",
+      "points": 5
+    },
+    {
+      "id": 53,
+      "title": "Penniless",
+      "description": "Spend every last Credit you have.",
+      "points": 5
+    },
+    {
+      "id": 54,
+      "title": "Watch Out for Falling Objects",
+      "description": "Make a part of your car fall off while driving.",
+      "points": 5
+    },
+    {
+      "id": 55,
+      "title": "Rollover",
+      "description": "Total a car by flipping it over.",
+      "points": 5
+    },
+    {
+      "id": 56,
+      "title": "Take Your Honda Home",
+      "description": "Take a photo of a Honda passing in front of the Honda head office on the Tokyo R246 track.",
+      "points": 5
+    },
+    {
+      "id": 57,
+      "title": "Picture Exclusive",
+      "description": "Take a picture of a special someone as he stands in Kyoto's Gion district.",
+      "points": 5
+    },
+    {
+      "id": 58,
+      "title": "Portraitist",
+      "description": "Take a portrait of a solitary lady who appears on the Marktgasse in Bern.",
+      "points": 5
+    }
+  ]
+}
