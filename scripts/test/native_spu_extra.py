@@ -1,14 +1,21 @@
-"""Bit-exact tests for gt5p_cull_f970 (b0196FF40 0xF970) and gt5p_rain_a220 (b016B5B00 0xA220)."""
+"""Compare native car geometry and weather kernels with the selected target's lifts."""
 from pathlib import Path
-import os, shutil, subprocess, sys, tempfile
+import os, re, shutil, subprocess, sys, tempfile
 
 root = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(root / "scripts"))
+import target
+
 runtime = Path(os.environ.get("PS3RECOMP_DIR", root.parent / "ps3recomp-tourline5")).resolve()
 folder = Path(tempfile.mkdtemp(prefix="spu-extra-", dir=root / "scratch"))
+v211 = target.NAME == "BCUS98114-v211"
+lifted = root / "generated/spu_lifted"
 
 try:
     # 1. Extract lifted b0196FF40 0xF970_oc and 0xA3C0 + 0xA408_oc
-    s_cull = (root / "generated/spu_lifted/b0196FF40/spu_recomp.c").read_text(encoding="utf-8")
+    cull_image = "b017BD780" if v211 else "b0196FF40"
+    s_cull = (lifted / cull_image / "spu_recomp.c").read_text(encoding="utf-8")
+    s_cull = s_cull.replace(cull_image, "b0196FF40")
     h1 = "static void gt5p_b0196FF40_spu_func_0000F970_oc(spu_context* ctx) {"
     i1 = s_cull.index(h1)
     j1 = s_cull.index("\nstatic void gt5p_b0196FF40_spu_func_0000F970_rpc(", i1)
@@ -41,7 +48,13 @@ try:
     (folder / "c440_oc.inc").write_text(c440_decls + c440_src + "\n" + s_cull[ic2:jc2] + "\n", encoding="utf-8")
 
     # 2. Extract lifted b016B5B00 0xA128..0xA2AC
-    s_rain = (root / "generated/spu_lifted/b016B5B00/spu_recomp.c").read_text(encoding="utf-8")
+    rain_image = "b0151A400" if v211 else "b016B5B00"
+    s_rain = (lifted / rain_image / "spu_recomp.c").read_text(encoding="utf-8")
+    if v211:
+        # The same body and its auxiliary blocks moved by 0x48. Alias
+        # their symbols in the test and keep the 2.11 PC and link values.
+        s_rain = re.sub(r"gt5p_b0151A400_spu_func_([0-9A-F]{8})",
+                        lambda m: f"gt5p_b016B5B00_spu_func_{int(m[1], 16) + 0x48:08X}", s_rain)
     h2 = "void gt5p_b016B5B00_spu_func_0000A128(spu_context* ctx) {"
     i2 = s_rain.index(h2)
     j2 = s_rain.index("\nvoid gt5p_b016B5B00_spu_func_0000A2C8(", i2)
@@ -202,12 +215,12 @@ static int test_rain_a220(int fused) {
         b = a; memcpy(lsb, lsa, sizeof lsa); b.ls = lsb;
         gt5p_b016B5B00_spu_func_0000A220(&a);
         if (!gt5p_rain_a220(&b, fused)) { fprintf(stderr, "FAIL rain_a220 bailed tc=%d\n", tc); return 1; }
-        if (a.gpr[3]._u32[0] != b.gpr[3]._u32[0]) {
+        if (memcmp(&a.gpr[3], &b.gpr[3], sizeof a.gpr[3]) != 0) {
             fprintf(stderr, "FAIL rain_a220 mismatch tc=%d lifted=%u native=%u\n", tc, a.gpr[3]._u32[0], b.gpr[3]._u32[0]);
             return 1;
         }
     }
-    printf("PASS: 500 randomized b016B5B00 0xA220 states bit-exact (fused=%d)\n", fused);
+    printf("PASS: 500 randomized weather-volume results bit-exact (fused=%d)\n", fused);
     return 0;
 }
 

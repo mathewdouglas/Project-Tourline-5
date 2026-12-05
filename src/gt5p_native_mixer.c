@@ -20,7 +20,7 @@
  * of the lifted file with these five definitions renamed ..._orig, and this file defines the
  * original names, so the lifted callers and the registry reach it. The portable copy is untouched.
  * GT5P_NATIVE_MIXER=0: every call goes straight to the lifted function.
- * Test: scripts/test/native_mixer.py (captured states, native against lifted, all registers and
+ * Test: scripts/test/native_audio.py (captured states, native against lifted, all registers and
  * the whole local store).
  */
 #include "spu_recomp.h"
@@ -34,7 +34,11 @@
 #endif
 
 #ifndef NM_PREFIX
+#ifdef GT5P_AUDIO_IMAGE_jCB9BD024
+#define NM_PREFIX gt5p_audio_jCB9BD024_spu_func_
+#else
 #define NM_PREFIX gt5p_audio_jD58063CD_spu_func_
+#endif
 #endif
 #define NM_CAT2(a, b) a##b
 #define NM_CAT(a, b) NM_CAT2(a, b)
@@ -347,23 +351,28 @@ static void nm_fast_00004E58(spu_context* ctx)
 static void nm_fast_00001908(spu_context* ctx)
 {
     static const uint8_t swapctl[16] = { 4, 5, 6, 7, 0, 1, 2, 3, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80 };
+#ifdef GT5P_AUDIO_IMAGE_jCB9BD024
+    const uint32_t swap_addr = 0x8CA0;
+#else
+    const uint32_t swap_addr = 0x8CB0;
+#endif
     u128* const g = ctx->gpr;
     uint8_t* const ls = ctx->ls;
     const uint32_t nblk = g[67]._u32[0];
     const uint32_t o0 = g[62]._u32[0] & SPU_LS_MASK & ~3u;
     const __m128 hi = nm_reg(g[63]), lo = nm_reg(g[64]);
     const uint32_t hib = g[63]._u32[0], lob = g[64]._u32[0];
-    /* The controls the lifted code takes from registers and from LS 0x8CB0: "replace word 0",
+    /* The controls the lifted code takes from registers and from the image's shuffle table: "replace word 0",
      * "replace word 1", "swap words 0 and 1, clear 2 and 3". Bounds: finite, not denormal, lo <= hi. */
     const int ok = nblk >= 2 && nblk <= 4096
         && g[68]._u32[0] == 0x00010203u && g[68]._u32[1] == 0x14151617u && g[68]._u32[2] == 0x18191A1Bu && g[68]._u32[3] == 0x1C1D1E1Fu
         && g[69]._u32[0] == 0x10111213u && g[69]._u32[1] == 0x00010203u && g[69]._u32[2] == 0x18191A1Bu && g[69]._u32[3] == 0x1C1D1E1Fu
-        && !memcmp(ls + 0x8CB0, swapctl, 16)
+        && !memcmp(ls + swap_addr, swapctl, 16)
         && (hib & 0x7F800000u) != 0x7F800000u && (lob & 0x7F800000u) != 0x7F800000u
         && ((hib & 0x7F800000u) || !(hib & 0x007FFFFFu)) && ((lob & 0x7F800000u) || !(lob & 0x007FFFFFu))
         && !(_mm_movemask_ps(_mm_cmpgt_ss(lo, hi)) & 1)
         && o0 + 112u * (nblk - 1) <= SPU_LS_SIZE
-        && !(o0 < 0x8CC0u && o0 + 112u * (nblk - 1) > 0x8CB0u);     /* output on the control line */
+        && !(o0 < swap_addr + 16u && o0 + 112u * (nblk - 1) > swap_addr);
     if (!ok) { NM_STAT(NATIVE_FN_1908, bail_precond, 1); return; }
     const u128 k0123 = spu_ila(0x10203);
     const __m128 hi4 = _mm_shuffle_ps(hi, hi, 0), lo4 = _mm_shuffle_ps(lo, lo, 0);
@@ -453,15 +462,23 @@ static int nm_mode(void)
     return mode;
 }
 
-#define NM_ENTRY(A)                                                                    \
+#define NM_ENTRY(A, FAST)                                                              \
     void ORIG_SV(A)(spu_context* ctx);                                                 \
     void NATIVE_SV(A)(spu_context* ctx)                                                \
     {                                                                                  \
-        if (__builtin_expect(nm_mode(), 1)) nm_fast_##A(ctx);                          \
+        if (__builtin_expect(nm_mode(), 1)) nm_fast_##FAST(ctx);                       \
         __attribute__((musttail)) return ORIG_SV(A)(ctx);                              \
     }
-NM_ENTRY(00004720)
-NM_ENTRY(00004C80)
-NM_ENTRY(000044CC)
-NM_ENTRY(00004E58)
-NM_ENTRY(00001908)
+#ifdef GT5P_AUDIO_IMAGE_jCB9BD024
+NM_ENTRY(00004718, 00004720)
+NM_ENTRY(00004C78, 00004C80)
+NM_ENTRY(000044C4, 000044CC)
+NM_ENTRY(00004E50, 00004E58)
+NM_ENTRY(00001900, 00001908)
+#else
+NM_ENTRY(00004720, 00004720)
+NM_ENTRY(00004C80, 00004C80)
+NM_ENTRY(000044CC, 000044CC)
+NM_ENTRY(00004E58, 00004E58)
+NM_ENTRY(00001908, 00001908)
+#endif

@@ -24,6 +24,22 @@ for func_s,label_s in target.TARGET['spin_waits']:
  else: assert 'PPU_FENCE(acq_rel)' in loop and loop.count('vm_read16')==7
  print(f'{func} -> {label}: one read-only progress-wait back edge; patch/restore exact')
 
+if target.NAME == 'BCUS98114-v211':
+    # This title's job-list wait already sleeps on both retry paths. Keep
+    # those guest waits, including the lock/unlock path, out of spin_patch.py.
+    def lifted_body(func):
+        _, text, start, end = spin_patch.find_function(func)
+        return text[start:end]
+
+    wait = lifted_body('00AA85F0')
+    assert spin_patch.MARK not in wait
+    assert wait.count('func_00AA8528(ctx)') == 2
+    assert wait.count('ctx->gpr[3] = (int64_t)(int32_t)(0x64);') == 2
+    for link in ('00AA8670', '00AA8678'):
+        assert f'ctx->lr = 0x{link}; func_00AA7D18(ctx)' in wait
+    assert 'ctx->gpr[11] = (int64_t)(int32_t)(0x8D);' in lifted_body('00AA7D18')  # sys_timer_usleep
+    print('00AA85F0: both native guest retry paths retain sys_timer_usleep(100)')
+
 root=Path(__file__).resolve().parents[2]
 runtime=Path(os.environ.get('PS3RECOMP_DIR',root.parent/'ps3recomp-tourline5')).resolve()
 folder=Path(tempfile.mkdtemp(prefix='spin-pause-',dir=root/'scratch'))

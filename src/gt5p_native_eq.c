@@ -12,7 +12,7 @@
  * lifted function finishes. A pass with any lane outside the host float range (or a twiddle
  * double that is not finite) is left to the lifted code. Only the FMA copy of the image is hooked
  * (audio_native_hooks). GT5P_NATIVE_EQ=0: every call goes straight to the lifted function.
- * Test: scripts/test/native_eq.py (captured states, native against lifted).
+ * Test: scripts/test/native_audio.py (captured states, native against lifted).
  */
 #include "spu_recomp.h"
 #include "spu_helpers.h"
@@ -25,7 +25,11 @@
 #endif
 
 #ifndef NS_PREFIX
+#ifdef GT5P_AUDIO_IMAGE_j0B07CA3D
+#define NS_PREFIX gt5p_audio_j0B07CA3D_spu_func_
+#else
 #define NS_PREFIX gt5p_audio_jEB79FDFC_spu_func_
+#endif
 #endif
 #define NS_CAT2(a, b) a##b
 #define NS_CAT(a, b) NS_CAT2(a, b)
@@ -377,16 +381,25 @@ static int ns_mode(void)
     return mode;
 }
 
-#define NS_ENTRY(A)                                                                    \
+#define NS_ENTRY(A, FAST)                                                              \
     void ORIG_FN(A)(spu_context* ctx);                                                 \
     void NATIVE_FN(A)(spu_context* ctx)                                                \
     {                                                                                  \
-        if (__builtin_expect(ns_mode(), 1)) ns_fast_##A(ctx);                          \
+        if (__builtin_expect(ns_mode(), 1)) ns_fast_##FAST(ctx);                       \
         __attribute__((musttail)) return ORIG_FN(A)(ctx);                              \
     }
-NS_ENTRY(00003C6C)
-NS_ENTRY(00003ADC)
-NS_ENTRY(00004158)
-NS_ENTRY(00004008)
-NS_ENTRY(00003D80)
-NS_ENTRY(000043C0)
+#ifdef GT5P_AUDIO_IMAGE_j0B07CA3D
+NS_ENTRY(000051A4, 00003C6C)
+NS_ENTRY(00005004, 00003ADC)
+NS_ENTRY(00005690, 00004158)
+NS_ENTRY(00005540, 00004008)
+NS_ENTRY(000052B8, 00003D80)
+NS_ENTRY(000058F8, 000043C0)
+#else
+NS_ENTRY(00003C6C, 00003C6C)
+NS_ENTRY(00003ADC, 00003ADC)
+NS_ENTRY(00004158, 00004158)
+NS_ENTRY(00004008, 00004008)
+NS_ENTRY(00003D80, 00003D80)
+NS_ENTRY(000043C0, 000043C0)
+#endif
