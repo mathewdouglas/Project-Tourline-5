@@ -61,6 +61,7 @@ void ppu_recomp_register(void);           /* installs function_table[] */
 void ppu_install_thread_trampoline(void);
 extern PPU_THREAD_LOCAL void (*g_trampoline_fn)(void*);
 void ppu_hle_register_all(void);          /* generated: src/gen/ppu_hle_nids.cpp */
+void gt5p_achievements_install(void);     /* src/gt5p_achievements.cpp */
 void ppu_sysprx_register(void);
 void ps3_install_guest_ptr_trap(void);
 unsigned int ps3_hle_count(void);
@@ -1282,7 +1283,6 @@ int main(int argc, char* argv[])
       } }
     gt5p_patches_apply_boot();
 
-    extern void gt5p_achievements_install(void);
     gt5p_achievements_install();
     ppu_hle_register_all();
     ppu_sysprx_register();
