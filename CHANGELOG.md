@@ -3,6 +3,21 @@
 All notable changes to this port. Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/);
 versions follow [SemVer](https://semver.org/).
 
+## [0.3.6] - 2026-12-05
+
+Major 2.11 full-field race performance gains (audio/weather native parity, balanced `wid=4` render lanes, and frame-poll parking) plus RecompLauncher achievements support.
+
+### Added
+
+- **RecompLauncher achievements** (`src/gt5p_achievements.cpp`, `project-tourline-5.json`, `scripts/export_achievements_list.py`) and overlay hooks in `src/gt5p_present.cpp`.
+- **2.11 frame-buffer poll park/wake** (`src/gt5p_syncwait.cpp`, `PS3_USLEEP_SYNCWAIT=0` rollback): parks GT5 2.11's `gFKsE` `usleep(100)` sync loop on a high-resolution timer and wakes on SPU row completion instead of busy-spinning a core.
+
+### Changed
+
+- **2.11 native audio and weather kernels** (`gt5p_native_mixer.c`, `gt5p_native_eq.c`, `gt5p_native_eiger.c`, `gt5p_rain_a220`) ported to `BCUS98114-v211`, cutting `spurs-jc` audio CPU load in full-field races.
+- **Targeted SPURS lane pruning (`SPURS_LANE_PRUNE=2` default; `=1` old, `=0` off for all):** skips idle-streak pruning on the workload-flag receiver (`wid=4`), preventing 2.11's pre-append and `SPURS_FLAG_KICK_KEEP=2` follow-up kicks from locking lanes 1–3 out for 63 dispatches while keeping single-lane workloads (`wid=6`) pruned.
+- **Monza 2.11 (Mercedes SLS AMG, `-Car 10`, 2–32 s):** `42.5 → 52.2 FPS` (+22.8%), `p99 61.1 → 30.5 ms` (-50%, `0` frames >50 ms), `wid=4` rebalanced from `61.0 / 15.8 / 16.8 / 15.1%` to `38.5 / 38.4 / 38.5 / 38.6%`, `gFKsE` CPU halved (`19.2 → 9.2 ms/frame`).
+
 ## [0.3.5] - 2026-12-05
 
 Faster full-field races on 2.11, lower CPU cost for indexed draws, and an optional variable-refresh presentation mode.
