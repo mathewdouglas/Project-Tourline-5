@@ -10,24 +10,26 @@
   },
   "scenes": {
     "monza_104": {
-      "n_runs": 3,
-      "frames_total": 1197,
+      "n_runs": 5,
+      "frames_total": 2181,
       "per_run_fps": [
-        42.139,
-        34.804,
-        40.501
+        44.42,
+        44.255,
+        43.061,
+        42.418,
+        43.401
       ],
-      "fps_mean": 39.148,
-      "walker_active_mean_ms": 16.383,
-      "walker_active_p999_ms": 35.731,
-      "walker_wait_spu_mean_ms": 7.249,
-      "walker_wait_spu_p999_ms": 18.157,
-      "replay_work_mean_ms": 9.985,
-      "replay_work_p999_ms": 24.106,
-      "gpu_mean_ms": 5.223,
-      "qpc_gt25_total": 583,
-      "qpc_gt25_per_run": 194.33,
-      "dropped_total": 1,
+      "fps_mean": 43.511,
+      "walker_active_mean_ms": 14.97,
+      "walker_active_p999_ms": 26.788,
+      "walker_wait_spu_mean_ms": 6.368,
+      "walker_wait_spu_p999_ms": 14.938,
+      "replay_work_mean_ms": 8.948,
+      "replay_work_p999_ms": 20.162,
+      "gpu_mean_ms": 4.865,
+      "qpc_gt25_total": 631,
+      "qpc_gt25_per_run": 126.2,
+      "dropped_total": 2,
       "disjoint_total": 0
     },
     "solo_tt_104": {

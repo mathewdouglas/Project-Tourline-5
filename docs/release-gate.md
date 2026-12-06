@@ -59,3 +59,8 @@ Every optimization flag retains its runtime environment-variable kill switch:
 | `RSX_IX_FAST` | **ON** (`1` desktop; `0` on `<=4` logical CPUs) | `RSX_IX_FAST=0` / `=1` | SSE4.1 BE index decode + WC store fusion |
 | `RSX_VCB_WB` | **ON** (`1` desktop; `0` on `<=4` logical CPUs) | `RSX_VCB_WB=0` / `=1` | WB-local vertex constant bank prep |
 | `SPU_MFC_FAST` | **OFF** (`0`) — *parked, re-test at 0.8.0* | `SPU_MFC_FAST=1`, `SPU_MFC_FAST_GET=0`, `SPU_MFC_FAST_PUT=0`, `SPU_MFC_FAST_TAG=0` | B0: W6-only host MFC fast path |
+
+## Accepted Waivers
+
+- **v0.3.7 — Gate 4 `monza_104` (`41.96` vs `43.51 FPS`, `-3.56%`):** Accepted by Mathew as host/thermal drift. Both the `n=5` baseline (`44.42, 44.26, 43.06, 42.42, 43.40`, mean `43.51 FPS`, `gpu_ms 4.87 ms`) and the immediately following Gate 4 check (`42.78, 40.87, 42.24`, mean `41.96 FPS`, `gpu_ms 5.17 ms`) ran the identical `build/gt5.exe` binary back-to-back over ~21 continuous minutes (`0` disjoint). Gates 1–3, `solo_tt_104` (`59.68` vs `59.88`, `-0.33%`), and `monza_211` (`45.96` vs `45.69`, `+0.58%`) all passed.
+
