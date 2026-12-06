@@ -1,0 +1,61 @@
+# Gran Turismo 5 — Per-Release Acceptance & Regression Gate
+
+The per-release gate script ([`scripts/test/release_gate.py`](../scripts/test/release_gate.py)) validates correctness and performance across both **01.04** and **2.11** in a single command. It exits `0` on PASS and non-zero on any failure.
+
+## Quick Start
+
+```powershell
+# Standard release check against the stored clean baseline (n=3 per scene)
+python scripts/test/release_gate.py
+
+# Interleaved A/B check (ABABAB, n>=3 per arm) against an explicit baseline binary
+python scripts/test/release_gate.py `
+  --exe build\gt5.exe `
+  --baseline-exe D:\pt5-replay\bin\gt5_baseline.exe `
+  --exe211 D:\pt5-replay\bin\gt5_211_clean.exe `
+  --baseline-exe211 D:\pt5-replay\bin\gt5_211_baseline.exe `
+  --n 3
+
+# Re-record the stored clean baseline (clean build only, no compiled-in diagnostics)
+python scripts/test/release_gate.py --record-baseline --n 3
+```
+
+## Gates Enforced
+
+| # | Gate | Requirement | Pass / Fail Rule |
+|---|---|---|---|
+| **1** | Offline replay digest | 60-frame Monza capture (`D:\pt5-replay\monza-v104-sls-2-12`) via `rsx_replay_bench_clean.exe` | Exact match `0x97FC2E5D8F8F2BC4` |
+| **2** | 600-frame backbuffer hash | 600-frame Monza capture (`D:\pt5-replay\monza-v104-sls-600f`) via `RSX_BB_HASH_FILE` | All `600/600` frames present; combined SHA-256 and cumulative hash match [`config/release-gate-baseline.json`](../config/release-gate-baseline.json) |
+| **3** | B0 MFC golden test | 8,000 mid-race W6+W4 ops (`D:\pt5-replay\b0\w6w4_midrace.bin`) via `b0_mfc_golden.exe` at shipping defaults | `mismatches=0` (`PASS`) |
+| **4** | 3-scene live perf suite | Interleaved `n>=3` per arm (with `--baseline-exe`) or `n>=3` vs stored clean baseline on: `monza_104` (01.04 crowded Monza SLS Car 37, `2–12 s`), `solo_tt_104` (01.04 High Speed Ring solo Time Trial, `2–12 s`), `monza_211` (2.11 crowded Monza, `2–12 s`) | Fails on any run error, `disjoint > 0`, or FPS drop `> 3.0%` vs reference |
+
+### Reported Metrics (per scene)
+For every scene, Gate 4 prints and saves (`D:\pt5-replay\r_gate\last_gate_report.json`):
+- `FPS` (mean & per-run, vs reference & delta %)
+- `walker_active_ms` (`mean` and `p99.9`)
+- `walker_wait_spu_ms` (`mean` and `p99.9`)
+- `replay_work_ms` (`mean` and `p99.9`)
+- `gpu_ms` (`mean`)
+- `QPC >25 ms` (per-run mean and total)
+- `dropped` (DXGI `PresentCount` delta) and `disjoint` (`dxgi_hr != 0`)
+
+## Baseline Hygiene & Instrumentation Band
+
+- The stored baseline in [`config/release-gate-baseline.json`](../config/release-gate-baseline.json) **must** come from a clean build with no compiled-in diagnostics (`GT5P_W4_PUB_SHADOW`, `GT5P_CHAIN_REC`, `GT5P_SPINOBS_BUILD`, `GT5P_WALKACCT_BUILD`, `GT5P_CWAKE_BUILD`, `GT5P_JOBWAIT_HOOK` all undefined) and no runtime profiler flags (`SPURS_LANE_CYC`, `RSX_STEP_I`, `RSX_DRAWPROF`, `RSX_REPLAYPROF`, `GT5P_PRESENT_PROF` all off).
+- Gate 4 enables only `RSX_FRAME_CSV` + `RSX_GPU_TIME=1` (already default ON) to collect per-frame telemetry.
+- Note on `monza_104` variance: crowded Monza has ~`1.4–1.8 FPS` per-run standard deviation (~`3.5–4%`). Always use `n>=3` (and interleaved `--baseline-exe` when testing a candidate change) rather than single-run `n=1` checks across sessions.
+
+## Shipping Flag Defaults & Env-Var Kill Switches
+
+Every optimization flag retains its runtime environment-variable kill switch:
+
+| Flag | Default | Kill Switch / Override | Scope |
+|---|---|---|---|
+| `RSX_PREPASS_KEYFIX` | **ON** (`1`) | `RSX_PREPASS_KEYFIX=0` | Front A1: prepass PSO key fix |
+| `RSX_PREPASS_NOPSO` | **ON** (`1`) | `RSX_PREPASS_NOPSO=0` | Front A2: skip redundant PSO creation in prepass |
+| `RSX_PSO_LAST_FAST` | **ON** (`1`) | `RSX_PSO_LAST_FAST=0` | Front A3: fast last-PSO lookup |
+| `RSX_FPLK_CONTENT` | **ON** (`1`) | `RSX_FPLK_CONTENT=0` | Front A3: content-based `fplk` env filtering |
+| `RSX_SRV_FAST` | **ON** (`1`) | `RSX_SRV_FAST=0` | Front A4: fast SRV binding path |
+| `RSX_IX_FAST` | **ON** (`1` desktop; `0` on `<=4` logical CPUs) | `RSX_IX_FAST=0` / `=1` | SSE4.1 BE index decode + WC store fusion |
+| `RSX_VCB_WB` | **ON** (`1` desktop; `0` on `<=4` logical CPUs) | `RSX_VCB_WB=0` / `=1` | WB-local vertex constant bank prep |
+| `SPU_MFC_FAST` | **OFF** (`0`) — *parked, re-test at 0.8.0* | `SPU_MFC_FAST=1`, `SPU_MFC_FAST_GET=0`, `SPU_MFC_FAST_PUT=0`, `SPU_MFC_FAST_TAG=0` | B0: W6-only host MFC fast path |

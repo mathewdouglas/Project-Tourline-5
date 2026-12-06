@@ -178,11 +178,18 @@ int main(int argc, char** argv)
     {
         FILE* f = fopen((dir + "/fifo.bin").c_str(), "rb");
         if (!f) { fprintf(stderr, "Missing %s/fifo.bin\n", dir.c_str()); return 1; }
-        fseek(f, 0, SEEK_END);
-        long sz = ftell(f);
-        fseek(f, 0, SEEK_SET);
+        _fseeki64(f, 0, SEEK_END);
+        int64_t sz = _ftelli64(f);
+        _fseeki64(f, 0, SEEK_SET);
+        if (sz <= 0) { fprintf(stderr, "Empty or unreadable fifo.bin\n"); fclose(f); return 1; }
         fifo.resize((size_t)sz);
-        fread(fifo.data(), 1, (size_t)sz, f);
+        size_t off_rd = 0;
+        while (off_rd < (size_t)sz) {
+            size_t chunk = std::min<size_t>((size_t)sz - off_rd, 64u << 20);
+            size_t got = fread(fifo.data() + off_rd, 1, chunk, f);
+            if (got == 0) break;
+            off_rd += got;
+        }
         fclose(f);
     }
     if (fifo.size() < 8) { fprintf(stderr, "Empty fifo.bin\n"); return 1; }

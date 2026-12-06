@@ -1,0 +1,76 @@
+{
+  "recorded_at": "2026-12-06T18:24:21",
+  "git_head": "1523d7b",
+  "replay_digest_60": "0x97FC2E5D8F8F2BC4",
+  "bb600": {
+    "frames": 600,
+    "cum_hash": "0x883481B649F0CC9D",
+    "combined_sha256": "630752f8fe4d7e1a08f696f0bdfa080dfdb71e046a6761e2c587c6c5ce0f3187",
+    "digest": "0xAD3C08A8E45A60AD"
+  },
+  "scenes": {
+    "monza_104": {
+      "n_runs": 3,
+      "frames_total": 1197,
+      "per_run_fps": [
+        42.139,
+        34.804,
+        40.501
+      ],
+      "fps_mean": 39.148,
+      "walker_active_mean_ms": 16.383,
+      "walker_active_p999_ms": 35.731,
+      "walker_wait_spu_mean_ms": 7.249,
+      "walker_wait_spu_p999_ms": 18.157,
+      "replay_work_mean_ms": 9.985,
+      "replay_work_p999_ms": 24.106,
+      "gpu_mean_ms": 5.223,
+      "qpc_gt25_total": 583,
+      "qpc_gt25_per_run": 194.33,
+      "dropped_total": 1,
+      "disjoint_total": 0
+    },
+    "solo_tt_104": {
+      "n_runs": 3,
+      "frames_total": 1801,
+      "per_run_fps": [
+        59.744,
+        59.945,
+        59.945
+      ],
+      "fps_mean": 59.878,
+      "walker_active_mean_ms": 5.699,
+      "walker_active_p999_ms": 8.268,
+      "walker_wait_spu_mean_ms": 0.003,
+      "walker_wait_spu_p999_ms": 2.037,
+      "replay_work_mean_ms": 3.679,
+      "replay_work_p999_ms": 9.604,
+      "gpu_mean_ms": 3.971,
+      "qpc_gt25_total": 2,
+      "qpc_gt25_per_run": 0.67,
+      "dropped_total": 1,
+      "disjoint_total": 0
+    },
+    "monza_211": {
+      "n_runs": 3,
+      "frames_total": 1112,
+      "per_run_fps": [
+        46.424,
+        46.306,
+        44.346
+      ],
+      "fps_mean": 45.692,
+      "walker_active_mean_ms": 13.757,
+      "walker_active_p999_ms": 23.701,
+      "walker_wait_spu_mean_ms": 6.375,
+      "walker_wait_spu_p999_ms": 19.233,
+      "replay_work_mean_ms": 9.557,
+      "replay_work_p999_ms": 42.659,
+      "gpu_mean_ms": 4.517,
+      "qpc_gt25_total": 221,
+      "qpc_gt25_per_run": 73.67,
+      "dropped_total": 0,
+      "disjoint_total": 0
+    }
+  }
+}

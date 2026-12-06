@@ -1,0 +1,507 @@
+#!/usr/bin/env python3
+"""
+Per-release acceptance & regression gate for Gran Turismo 5 (0.4.0+).
+
+One-command verification (exits 0 on PASS, non-zero on ANY failure):
+  1. Offline replay digest == 0x97FC2E5D8F8F2BC4 (60-frame Monza capture).
+  2. Per-frame backbuffer hash over all 600 frames == recorded value.
+  3. B0 MFC golden test (8,000 mid-race W6+W4 ops, 0 mismatches, shipping defaults).
+  4. 3-scene live perf suite (interleaved n>=3 per arm when --baseline-exe is
+     provided, or n>=3 vs stored clean baseline in config/release-gate-baseline.json):
+       - monza_104  : 01.04 crowded Monza (SLS Car 37, 2-12 s)
+       - solo_tt_104: 01.04 solo Time Trial (High Speed Ring, 2-12 s)
+       - monza_211  : 2.11 crowded Monza (Tab 1 Track 2 Car 10, 2-12 s)
+     Fails on any hash/golden mismatch, DXGI disjoint error, run failure, or
+     FPS regression > 3.0% vs baseline.
+
+Usage:
+  python scripts/test/release_gate.py
+  python scripts/test/release_gate.py --baseline-exe D:/pt5-replay/bin/gt5_base.exe --n 3
+  python scripts/test/release_gate.py --record-baseline --n 3
+"""
+from __future__ import annotations
+
+import argparse
+import csv
+import datetime as dt
+import hashlib
+import json
+import math
+import os
+import re
+import shutil
+import statistics
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+DEFAULT_BASELINE_JSON = REPO_ROOT / "config" / "release-gate-baseline.json"
+DEFAULT_EXE_104 = REPO_ROOT / "build" / "gt5.exe"
+DEFAULT_EXE_211 = Path(r"D:\pt5-replay\bin\gt5_211_clean.exe")
+DEFAULT_REPLAY_BENCH = Path(r"D:\pt5-replay\bin\rsx_replay_bench_clean.exe")
+DEFAULT_B0_GOLDEN = Path(r"D:\pt5-replay\bin\b0_mfc_golden.exe")
+DEFAULT_B0_TRACE = Path(r"D:\pt5-replay\b0\w6w4_midrace.bin")
+DEFAULT_CAP_60 = Path(r"D:\pt5-replay\monza-v104-sls-2-12")
+DEFAULT_CAP_600 = Path(r"D:\pt5-replay\monza-v104-sls-600f")
+DEFAULT_STAGE_211 = Path(r"D:\pt5-release\bench-775e252-monza")
+DEFAULT_SEED_104 = DEFAULT_STAGE_211 / "v104" / "save-seed" / "00000001"
+DEFAULT_OUT_DIR = Path(r"D:\pt5-replay\r_gate")
+
+EXPECTED_DIGEST_60 = "0x97FC2E5D8F8F2BC4"
+MAX_FPS_DROP_PCT = 3.0
+
+
+def pct(vals: list[float], p: float) -> float:
+    if not vals:
+        return 0.0
+    s = sorted(vals)
+    idx = min(len(s) - 1, max(0, int(math.ceil(p / 100.0 * len(s))) - 1))
+    return s[idx]
+
+
+def build_solo_tt_pad_hold() -> str:
+    """Arcade -> Time Trial (1x RIGHT) -> High Speed Ring -> first car -> AT -> start."""
+    parts = [f"@installed00.dat+{t}-{t+300}!MusicDecode:CROSS" for t in range(8000, 300001, 5000)]
+    parts.append("@MusicDecode+5000-5100:RIGHT")
+    parts.extend(f"@MusicDecode+{t}-{t+200}!Arcade:CROSS" for t in range(7000, 60001, 3000))
+    parts.append("@Arcade+3000-3150:RIGHT")
+    parts.extend(f"@Arcade+{t}-{t+200}!RaceLoad:CROSS" for t in range(5000, 80001, 3000))
+    parts.extend(f"@RaceLoad+{t}-{t+200}!RaceStart:CROSS" for t in range(15000, 150001, 3000))
+    parts.append("@RaceStart+0-60000:CROSS")
+    return ",".join(parts)
+
+
+def restore_seed_104() -> None:
+    dst = REPO_ROOT / "dev_hdd0" / "home" / "00000001"
+    if DEFAULT_SEED_104.exists() and dst.exists():
+        for item in DEFAULT_SEED_104.iterdir():
+            target = dst / item.name
+            if item.is_dir():
+                shutil.copytree(item, target, dirs_exist_ok=True)
+            else:
+                shutil.copy2(item, target)
+
+
+def restore_seed_211(stage: Path) -> None:
+    src = stage / "v211" / "save-seed"
+    dst = stage / "v211" / "root" / "gamedata" / "dev_hdd0" / "home"
+    r = subprocess.run(
+        ["robocopy.exe", str(src), str(dst), "/MIR", "/XJ", "/R:0", "/W:0",
+         "/NFL", "/NDL", "/NJH", "/NJS", "/NP"],
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+    )
+    if r.returncode >= 8:
+        raise RuntimeError(f"2.11 save-seed restore failed (robocopy exit={r.returncode})")
+
+
+def parse_frame_csv(csv_path: Path, win_start_ms: float = 2000.0, win_end_ms: float = 12000.0) -> dict:
+    with open(csv_path, "r", newline="", encoding="utf-8", errors="replace") as f:
+        rows = [r for r in csv.DictReader(f) if r.get("clock_ms") not in (None, "") and r.get("present_ret_qpc_ms") not in (None, "")]
+    if not rows:
+        raise RuntimeError(f"Empty frame CSV: {csv_path}")
+
+    # Extract the longest monotonic race-clock segment (filters out boot garbage & pre-race countdown)
+    segs: list[list[dict]] = []
+    cur: list[dict] = []
+    prev_c = -1.0
+    for r in rows:
+        c = float(r["clock_ms"])
+        if 0.0 < c < 1_000_000.0 and (c >= prev_c or not cur):
+            cur.append(r)
+            prev_c = c
+        else:
+            if cur:
+                segs.append(cur)
+            cur = [r] if (0.0 < c < 1_000_000.0) else []
+            prev_c = c if (0.0 < c < 1_000_000.0) else -1.0
+    if cur:
+        segs.append(cur)
+    if not segs:
+        raise RuntimeError(f"No valid race-clock segment in {csv_path}")
+
+    seg = max(segs, key=len)
+    win = [r for r in seg if win_start_ms <= float(r["clock_ms"]) <= win_end_ms]
+    if len(win) < 50:
+        raise RuntimeError(f"Too few frames ({len(win)}) in {win_start_ms}-{win_end_ms} ms window of {csv_path}")
+
+    qpc = [float(r["present_ret_qpc_ms"]) for r in win]
+    dts = [qpc[i] - qpc[i - 1] for i in range(1, len(qpc))]
+    span_s = (qpc[-1] - qpc[0]) / 1000.0
+    fps = (len(win) - 1) / span_s if span_s > 0 else 0.0
+    qpc_gt25 = sum(1 for d in dts if d > 25.0)
+
+    p0 = int(win[0]["dxgi_present_cnt"])
+    p1 = int(win[-1]["dxgi_present_cnt"])
+    dropped = max(0, (len(win) - 1) - (p1 - p0))
+    disjoint = sum(1 for r in win if int(r["dxgi_hr"], 0) != 0)
+
+    return {
+        "frames": len(win),
+        "clock_start_s": float(win[0]["clock_ms"]) / 1000.0,
+        "clock_end_s": float(win[-1]["clock_ms"]) / 1000.0,
+        "fps": fps,
+        "wa_vals": [float(r["walker_active_ms"]) for r in win],
+        "ws_vals": [float(r["walker_wait_spu_ms"]) for r in win],
+        "rw_vals": [float(r["replay_work_ms"]) for r in win],
+        "gpu_vals": [float(r["gpu_ms"]) for r in win],
+        "qpc_gt25": qpc_gt25,
+        "dropped": dropped,
+        "disjoint": disjoint,
+    }
+
+
+def aggregate_runs(runs: list[dict]) -> dict:
+    wa = [v for r in runs for v in r["wa_vals"]]
+    ws = [v for r in runs for v in r["ws_vals"]]
+    rw = [v for r in runs for v in r["rw_vals"]]
+    gp = [v for r in runs for v in r["gpu_vals"]]
+    return {
+        "n_runs": len(runs),
+        "frames_total": sum(r["frames"] for r in runs),
+        "per_run_fps": [round(r["fps"], 3) for r in runs],
+        "fps_mean": round(statistics.mean(r["fps"] for r in runs), 3),
+        "walker_active_mean_ms": round(statistics.mean(wa), 3),
+        "walker_active_p999_ms": round(pct(wa, 99.9), 3),
+        "walker_wait_spu_mean_ms": round(statistics.mean(ws), 3),
+        "walker_wait_spu_p999_ms": round(pct(ws, 99.9), 3),
+        "replay_work_mean_ms": round(statistics.mean(rw), 3),
+        "replay_work_p999_ms": round(pct(rw, 99.9), 3),
+        "gpu_mean_ms": round(statistics.mean(gp), 3),
+        "qpc_gt25_total": sum(r["qpc_gt25"] for r in runs),
+        "qpc_gt25_per_run": round(statistics.mean(r["qpc_gt25"] for r in runs), 2),
+        "dropped_total": sum(r["dropped"] for r in runs),
+        "disjoint_total": sum(r["disjoint"] for r in runs),
+    }
+
+
+def run_scene_once(scene: str, exe: Path, tag: str, csv_out: Path, out_dir: Path, timeout_s: int = 360) -> dict:
+    t0 = time.time()
+    env = os.environ.copy()
+    # Shipping defaults: ensure no diagnostic/override env vars leak in
+    for k in (
+        "SPU_MFC_FAST", "SPU_MFC_FAST_GET", "SPU_MFC_FAST_PUT", "SPU_MFC_FAST_TAG",
+        "SPURS_LANE_CYC", "RSX_STEP_I", "RSX_PREPASS_KEYFIX", "RSX_PREPASS_NOPSO",
+        "RSX_PSO_LAST_FAST", "RSX_FPLK_CONTENT", "RSX_SRV_FAST",
+    ):
+        env.pop(k, None)
+
+    if scene == "monza_104":
+        restore_seed_104()
+        cmd = [
+            "powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File",
+            str(REPO_ROOT / "scripts" / "test" / "gt5boot.ps1"),
+            "-Tag", tag, "-Monza", "-Settle", "14", "-Exe", str(exe),
+            "RSX_CLOCK_EA=0x421850BC", f"RSX_FRAME_CSV={csv_out}",
+            "RSX_PRESENT_SYNC=0", "RSX_VRR=0", "RSX_FG=0", "RSX_GPU_TIME=1",
+            "GT5P_PRESENT_PROF=0", "RSX_DRAWPROF=0", "RSX_REPLAYPROF=0",
+        ]
+    elif scene == "solo_tt_104":
+        restore_seed_104()
+        hold = build_solo_tt_pad_hold()
+        cmd = [
+            "powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File",
+            str(REPO_ROOT / "scripts" / "test" / "gt5boot.ps1"),
+            "-Tag", tag, "-Route", "race", "-FrameTest", "-SampleDelay", "2", "-Settle", "14",
+            "-Exe", str(exe),
+            f"PAD_HOLD={hold}",
+            "RSX_CLOCK_EA=0x421850BC", f"RSX_FRAME_CSV={csv_out}",
+            "RSX_PRESENT_SYNC=0", "RSX_VRR=0", "RSX_FG=0", "RSX_GPU_TIME=1",
+            "GT5P_PRESENT_PROF=0", "RSX_DRAWPROF=0", "RSX_REPLAYPROF=0",
+        ]
+    elif scene == "monza_211":
+        stage = DEFAULT_STAGE_211
+        data = stage / "v211"
+        sc211 = out_dir / "v211_shadercache"
+        sc211.mkdir(parents=True, exist_ok=True)
+        if not list(sc211.glob("fplk*.bin")):
+            src_sc = Path(r"D:\pt5-replay\s6\v211_shadercache")
+            if not src_sc.exists():
+                src_sc = data / "shadercache"
+            if src_sc.exists():
+                shutil.copytree(src_sc, sc211, dirs_exist_ok=True)
+        disc_val = (stage / "disc.env").read_text(encoding="utf-8").strip()
+        if disc_val.startswith("GT5P_GAME_DIR="):
+            disc_val = disc_val[len("GT5P_GAME_DIR="):]
+        env["GT5P_GAME_DIR"] = disc_val
+        screens211 = (stage / "screens211.txt").read_text(encoding="utf-8").strip()
+        root211 = str(data / "root").replace("\\", "/")
+        sc211s = str(sc211).replace("\\", "/")
+        restore_seed_211(stage)
+        cmd = [
+            "powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File",
+            str(stage / "harness" / "scripts" / "test" / "gt5boot.ps1"),
+            "-Tag", tag, "-Exe", str(exe),
+            "-Route", "race", "-Tab", "1", "-Track", "2", "-Car", "10",
+            "-Settle", "16", "-Gap", "23", "-SampleDelay", "2",
+            f"GT5P_ROOT={root211}", f"PS3_VFS_ROOT={root211}",
+            f"RSX_SHADER_CACHE={sc211s}", f"PAD_MILESTONE_FILES={screens211}",
+            "RSX_CLOCK_EA=0x422F16BC", f"RSX_FRAME_CSV={csv_out}",
+            "RSX_PRESENT_SYNC=0", "RSX_VRR=0", "RSX_FG=0", "RSX_GPU_TIME=1",
+            "GT5P_PRESENT_PROF=0", "RSX_DRAWPROF=0", "RSX_REPLAYPROF=0",
+        ]
+    else:
+        raise ValueError(f"Unknown scene: {scene}")
+
+    print(f"  [{dt.datetime.now().strftime('%H:%M:%S')}] RUN {scene} ({tag}) -> {exe.name}", flush=True)
+    proc = subprocess.run(cmd, cwd=str(REPO_ROOT), env=env, timeout=timeout_s, capture_output=True, text=True)
+    elapsed = time.time() - t0
+    if proc.returncode != 0:
+        raise RuntimeError(f"Scene {scene} ({tag}) failed (exit={proc.returncode}, {elapsed:.0f}s):\n{proc.stderr[-800:]}")
+    metrics = parse_frame_csv(csv_out)
+    print(
+        f"  [{dt.datetime.now().strftime('%H:%M:%S')}] DONE {scene} ({tag}) {elapsed:.0f}s | "
+        f"FPS={metrics['fps']:.2f} wa={statistics.mean(metrics['wa_vals']):.2f} "
+        f"ws={statistics.mean(metrics['ws_vals']):.2f} gpu={statistics.mean(metrics['gpu_vals']):.2f} "
+        f"clk={metrics['clock_start_s']:.1f}-{metrics['clock_end_s']:.1f}s qpc>25={metrics['qpc_gt25']} "
+        f"drop={metrics['dropped']} disj={metrics['disjoint']}",
+        flush=True,
+    )
+    return metrics
+
+
+def check_replay_digest(bench: Path, cap_dir: Path) -> tuple[bool, str]:
+    print(f"[Gate 1] Offline replay digest ({cap_dir.name})...", flush=True)
+    env = os.environ.copy()
+    for k in ("RSX_PREPASS_KEYFIX", "RSX_PREPASS_NOPSO", "RSX_PSO_LAST_FAST", "RSX_FPLK_CONTENT", "RSX_SRV_FAST"):
+        env.pop(k, None)
+    r = subprocess.run([str(bench), str(cap_dir)], cwd=str(REPO_ROOT), env=env, capture_output=True, text=True, timeout=300)
+    out = r.stdout + "\n" + r.stderr
+    m = re.search(r"digest=(0x[0-9A-Fa-f]+)", out)
+    digest = m.group(1).upper().replace("0X", "0x") if m else "MISSING"
+    ok = (r.returncode == 0) and (digest == EXPECTED_DIGEST_60)
+    print(f"  digest={digest} (expected {EXPECTED_DIGEST_60}) -> {'PASS' if ok else 'FAIL'}", flush=True)
+    return ok, digest
+
+
+def check_backbuffer_600(bench: Path, cap_dir: Path, expected_hash: str | None, out_dir: Path) -> tuple[bool, dict]:
+    print(f"[Gate 2] 600-frame per-frame backbuffer hash ({cap_dir.name})...", flush=True)
+    bb_csv = out_dir / "gate_bb600.csv"
+    if bb_csv.exists():
+        bb_csv.unlink()
+    env = os.environ.copy()
+    for k in ("RSX_PREPASS_KEYFIX", "RSX_PREPASS_NOPSO", "RSX_PSO_LAST_FAST", "RSX_FPLK_CONTENT", "RSX_SRV_FAST"):
+        env.pop(k, None)
+    env["RSX_BB_HASH_FILE"] = str(bb_csv)
+    r = subprocess.run([str(bench), str(cap_dir)], cwd=str(REPO_ROOT), env=env, capture_output=True, text=True, timeout=600)
+    out = r.stdout + "\n" + r.stderr
+    if r.returncode != 0 or not bb_csv.exists():
+        print(f"  FAIL: replay exited {r.returncode} or missing {bb_csv}", flush=True)
+        return False, {"frames": 0, "combined_sha256": "MISSING", "digest": "MISSING"}
+
+    m = re.search(r"digest=(0x[0-9A-Fa-f]+)", out)
+    digest = m.group(1).upper().replace("0X", "0x") if m else "MISSING"
+    frame_hashes: list[str] = []
+    last_cum = ""
+    with open(bb_csv, "r", encoding="utf-8") as f:
+        for row in csv.DictReader(f):
+            h = row.get("bb_hash") or row.get("hash") or row.get("fnv1a") or ""
+            if h:
+                frame_hashes.append(h.strip())
+            if row.get("cum_hash"):
+                last_cum = row["cum_hash"].strip()
+    combined = hashlib.sha256("\n".join(frame_hashes).encode("ascii")).hexdigest()
+    info = {
+        "frames": len(frame_hashes),
+        "cum_hash": last_cum,
+        "combined_sha256": combined,
+        "digest": digest,
+    }
+    if expected_hash is None:
+        ok = len(frame_hashes) == 600
+        print(f"  recorded frames={len(frame_hashes)} sha256={combined[:16]}... digest={digest} -> {'PASS' if ok else 'FAIL'}", flush=True)
+    else:
+        ok = (len(frame_hashes) == 600) and (combined == expected_hash)
+        print(
+            f"  frames={len(frame_hashes)}/600 sha256={combined[:16]}... (expected {expected_hash[:16]}...) "
+            f"-> {'PASS' if ok else 'FAIL'}",
+            flush=True,
+        )
+    return ok, info
+
+
+def check_b0_golden(exe: Path, trace: Path) -> tuple[bool, str]:
+    print(f"[Gate 3] B0 MFC golden test (8,000 mid-race ops, shipping defaults)...", flush=True)
+    env = os.environ.copy()
+    for k in ("SPU_MFC_FAST", "SPU_MFC_FAST_GET", "SPU_MFC_FAST_PUT", "SPU_MFC_FAST_TAG"):
+        env.pop(k, None)
+    r = subprocess.run([str(exe), str(trace)], cwd=str(REPO_ROOT), env=env, capture_output=True, text=True, timeout=120)
+    line = (r.stdout + "\n" + r.stderr).strip().splitlines()[-1] if (r.stdout or r.stderr) else ""
+    ok = (r.returncode == 0) and ("mismatches=0" in (r.stdout + r.stderr)) and ("PASS" in (r.stdout + r.stderr))
+    print(f"  {line} -> {'PASS' if ok else 'FAIL'}", flush=True)
+    return ok, line
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description="GT5 per-release acceptance & regression gate")
+    ap.add_argument("--exe", type=Path, default=DEFAULT_EXE_104, help="Candidate 01.04 gt5.exe")
+    ap.add_argument("--exe211", type=Path, default=DEFAULT_EXE_211, help="Candidate 2.11 gt5.exe")
+    ap.add_argument("--baseline-exe", type=Path, default=None, help="Optional baseline 01.04 exe for interleaved A/B")
+    ap.add_argument("--baseline-exe211", type=Path, default=None, help="Optional baseline 2.11 exe for interleaved A/B")
+    ap.add_argument("--replay-bench", type=Path, default=DEFAULT_REPLAY_BENCH)
+    ap.add_argument("--b0-golden", type=Path, default=DEFAULT_B0_GOLDEN)
+    ap.add_argument("--b0-trace", type=Path, default=DEFAULT_B0_TRACE)
+    ap.add_argument("--cap60", type=Path, default=DEFAULT_CAP_60)
+    ap.add_argument("--cap600", type=Path, default=DEFAULT_CAP_600)
+    ap.add_argument("--baseline-json", type=Path, default=DEFAULT_BASELINE_JSON)
+    ap.add_argument("--out-dir", type=Path, default=DEFAULT_OUT_DIR)
+    ap.add_argument("--n", type=int, default=3, help="Runs per arm per scene (minimum 3)")
+    ap.add_argument("--record-baseline", action="store_true", help="Record clean baseline into --baseline-json")
+    ap.add_argument("--skip-perf", action="store_true", help="Run only correctness gates (1-3)")
+    args = ap.parse_args()
+
+    if args.n < 3:
+        print("ERROR: --n must be >= 3 per release-gate policy.", file=sys.stderr)
+        return 2
+
+    req_paths = [args.replay_bench, args.b0_golden, args.b0_trace, args.cap60, args.cap600]
+    if not args.skip_perf:
+        req_paths.extend([args.exe, args.exe211])
+        if args.baseline_exe:
+            req_paths.append(args.baseline_exe)
+        if args.baseline_exe211:
+            req_paths.append(args.baseline_exe211)
+    for rp in req_paths:
+        if not rp.exists():
+            print(f"ERROR: Required path not found: {rp}", file=sys.stderr)
+            return 2
+
+    args.out_dir.mkdir(parents=True, exist_ok=True)
+    baseline = None
+    if not args.record_baseline:
+        if not args.baseline_json.exists():
+            print(f"ERROR: Missing baseline file {args.baseline_json}. Run with --record-baseline first.", file=sys.stderr)
+            return 2
+        baseline = json.loads(args.baseline_json.read_text(encoding="utf-8"))
+
+    failures: list[str] = []
+    report: dict = {
+        "timestamp": dt.datetime.now().isoformat(timespec="seconds"),
+        "mode": "record_baseline" if args.record_baseline else "gate_check",
+        "n": args.n,
+        "exe_104": str(args.exe),
+        "exe_211": str(args.exe211),
+    }
+
+    # Gate 1: 60-frame offline replay digest
+    ok1, digest60 = check_replay_digest(args.replay_bench, args.cap60)
+    report["gate1_replay_digest"] = {"ok": ok1, "digest": digest60, "expected": EXPECTED_DIGEST_60}
+    if not ok1:
+        failures.append(f"Gate 1 digest mismatch: {digest60} != {EXPECTED_DIGEST_60}")
+
+    # Gate 2: 600-frame per-frame backbuffer hash
+    exp_bb600 = None if args.record_baseline else baseline["bb600"]["combined_sha256"]
+    ok2, bb600_info = check_backbuffer_600(args.replay_bench, args.cap600, exp_bb600, args.out_dir)
+    report["gate2_bb600"] = {"ok": ok2, **bb600_info}
+    if not ok2:
+        failures.append(f"Gate 2 600-frame backbuffer hash mismatch or incomplete ({bb600_info})")
+
+    # Gate 3: B0 golden test
+    ok3, b0_line = check_b0_golden(args.b0_golden, args.b0_trace)
+    report["gate3_b0_golden"] = {"ok": ok3, "summary": b0_line}
+    if not ok3:
+        failures.append(f"Gate 3 B0 golden test failed: {b0_line}")
+
+    # Gate 4: 3-scene perf suite
+    scenes_report: dict = {}
+    if not args.skip_perf:
+        print(f"[Gate 4] 3-scene live perf suite (n={args.n} per arm)...", flush=True)
+        scene_defs = [
+            ("monza_104", args.exe, args.baseline_exe),
+            ("solo_tt_104", args.exe, args.baseline_exe),
+            ("monza_211", args.exe211, args.baseline_exe211),
+        ]
+        for scene, cand_exe, base_exe in scene_defs:
+            cand_runs: list[dict] = []
+            base_runs: list[dict] = []
+            if base_exe is not None and not args.record_baseline:
+                # Strict interleaved ABABAB
+                for i in range(1, args.n + 1):
+                    base_runs.append(run_scene_once(scene, base_exe, f"rg-{scene}-base-{i}", args.out_dir / f"{scene}_base_r{i}.csv", args.out_dir))
+                    cand_runs.append(run_scene_once(scene, cand_exe, f"rg-{scene}-cand-{i}", args.out_dir / f"{scene}_cand_r{i}.csv", args.out_dir))
+                cand_agg = aggregate_runs(cand_runs)
+                base_agg = aggregate_runs(base_runs)
+                ref_fps = base_agg["fps_mean"]
+                ref_source = f"interleaved:{base_exe.name}"
+            else:
+                for i in range(1, args.n + 1):
+                    cand_runs.append(run_scene_once(scene, cand_exe, f"rg-{scene}-r{i}", args.out_dir / f"{scene}_r{i}.csv", args.out_dir))
+                cand_agg = aggregate_runs(cand_runs)
+                base_agg = None if args.record_baseline else baseline["scenes"][scene]
+                ref_fps = cand_agg["fps_mean"] if args.record_baseline else base_agg["fps_mean"]
+                ref_source = "recorded" if args.record_baseline else "stored_baseline"
+
+            delta_pct = 0.0 if ref_fps <= 0 else ((cand_agg["fps_mean"] - ref_fps) / ref_fps) * 100.0
+            scene_ok = (cand_agg["disjoint_total"] == 0) and (args.record_baseline or delta_pct >= -MAX_FPS_DROP_PCT)
+            if not scene_ok:
+                failures.append(
+                    f"Gate 4 {scene} FAILED: FPS={cand_agg['fps_mean']:.2f} vs ref={ref_fps:.2f} "
+                    f"({delta_pct:+.2f}%, limit -{MAX_FPS_DROP_PCT:.1f}%), disjoint={cand_agg['disjoint_total']}"
+                )
+            scenes_report[scene] = {
+                "ok": scene_ok,
+                "ref_source": ref_source,
+                "ref_fps": ref_fps,
+                "fps_delta_pct": round(delta_pct, 2),
+                **cand_agg,
+            }
+
+    report["scenes"] = scenes_report
+    report["passed"] = len(failures) == 0
+    report["failures"] = failures
+
+    # Print summary table
+    print("\n=== RELEASE GATE SUMMARY ===", flush=True)
+    print(f"  Gate 1 (60f digest): {'PASS' if ok1 else 'FAIL'} ({digest60})")
+    print(f"  Gate 2 (600f BB)   : {'PASS' if ok2 else 'FAIL'} ({bb600_info['frames']}/600, sha256={bb600_info['combined_sha256'][:16]}...)")
+    print(f"  Gate 3 (B0 golden) : {'PASS' if ok3 else 'FAIL'}")
+    if scenes_report:
+        print("\n| Scene | FPS | Ref FPS | Delta | wa mean/p99.9 | ws mean | rw p99.9 | gpu_ms | QPC>25/run | drop | disj | Status |")
+        print("|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|")
+        for sc, d in scenes_report.items():
+            print(
+                f"| {sc} | {d['fps_mean']:.2f} | {d['ref_fps']:.2f} | {d['fps_delta_pct']:+.2f}% | "
+                f"{d['walker_active_mean_ms']:.2f}/{d['walker_active_p999_ms']:.2f} | "
+                f"{d['walker_wait_spu_mean_ms']:.2f} | {d['replay_work_p999_ms']:.2f} | "
+                f"{d['gpu_mean_ms']:.2f} | {d['qpc_gt25_per_run']:.1f} | "
+                f"{d['dropped_total']} | {d['disjoint_total']} | {'PASS' if d['ok'] else 'FAIL'} |"
+            )
+
+    last_rep = args.out_dir / "last_gate_report.json"
+    last_rep.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+
+    if args.record_baseline:
+        if failures:
+            print("\nERROR: Refusing to save baseline because correctness gates failed:", file=sys.stderr)
+            for f in failures:
+                print(f"  - {f}", file=sys.stderr)
+            return 1
+        baseline_payload = {
+            "recorded_at": report["timestamp"],
+            "git_head": subprocess.check_output(["git", "rev-parse", "--short", "HEAD"], cwd=str(REPO_ROOT), text=True).strip(),
+            "replay_digest_60": EXPECTED_DIGEST_60,
+            "bb600": bb600_info,
+            "scenes": {
+                sc: {k: v for k, v in d.items() if k not in ("ok", "ref_source", "ref_fps", "fps_delta_pct")}
+                for sc, d in scenes_report.items()
+            },
+        }
+        args.baseline_json.parent.mkdir(parents=True, exist_ok=True)
+        args.baseline_json.write_text(json.dumps(baseline_payload, indent=2) + "\n", encoding="utf-8")
+        print(f"\nSaved clean baseline to {args.baseline_json}", flush=True)
+        return 0
+
+    if failures:
+        print("\nRELEASE GATE: FAIL", file=sys.stderr)
+        for f in failures:
+            print(f"  - {f}", file=sys.stderr)
+        return 1
+
+    print("\nRELEASE GATE: PASS", flush=True)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
