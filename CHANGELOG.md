@@ -3,9 +3,13 @@
 All notable changes to this port. Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/);
 versions follow [SemVer](https://semver.org/).
 
-## [0.3.7] - 2026-12-06
+## [0.3.7] - 2026-12-07
 
 RSX present/PSO/SRV fast-path improvements (Front A default ON), RecompLauncher save/disc/mod folder integration, and a one-command per-release acceptance gate.
+
+### Known regression (accepted)
+
+- **Rome (`rome_city`) walker CPU regression:** Clean `n=5` interleaved `v0.3.6` vs `0.3.7` re-test read `59.33 → 57.64 FPS` (`-2.86%`, 95% CI `[-3.68%, -2.04%]`), caused by about `+1.15 ms/frame` walker CPU on `0.3.7` (also `~+1.0 ms` on `eiger_weather`, where FPS stayed flat at `59.58 → 59.35`, `-0.37%`). Not thermal drift; root cause not yet bisected; accepted by Mathew for `0.3.7` and deferred to the next release. The single `333.6 ms` Eiger hitch (`walker_wait_main 322.85 ms` on frame `5610`) did not reproduce in the `n=5` re-test (`0` frames `>100 ms` on either arm).
 
 ### Added
 

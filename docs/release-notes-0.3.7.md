@@ -1,4 +1,4 @@
-# Project Tourline 5 — v0.3.7 Release Notes (Draft)
+# Project Tourline 5 — v0.3.7 Release Notes (2026-12-07)
 
 ## Highlights
 
@@ -37,6 +37,10 @@ All 4 non-Monza tracks passed (CI-aware, `0` crashes, `0` hangs, `0` disjoint, n
 | World Circuits Long (Tab 1 Track 5) | 59.94 | 59.66 | -0.47% `[-1.73%, +0.78%]` | 0.0 → 1.0 | 0.3 → 2.3 | PASS |
 
 *\*Eiger `B-2` had a single 333.6 ms host hitch (`47.29 FPS`); `B-3` matched `A-3` (`59.13` vs `59.08 FPS`, `0` frames `>33.4 ms`).*
+
+### Known Regression (Accepted)
+- **`rome_city` walker CPU regression (accepted for 0.3.7):** A clean `n=5` alternating `AB/BA` interleaved re-test (`v0.3.6` vs `0.3.7`, 30 s cooldown, GPU `40–46 °C`) measured `59.33 → 57.64 FPS` (`-2.86%`, 95% CI `[-3.68%, -2.04%]`), caused by about `+1.15 ms/frame` walker CPU on `0.3.7` (`wk 9.50 → 10.65 ms`, `cpu 9.30 → 10.54 ms`). The same `~+1.0 ms` walker increase also appeared on `eiger_weather` (`wk 8.41 → 9.43 ms`), where FPS stayed flat (`59.58 → 59.35 FPS`, `-0.37%`, 95% CI `[-1.76%, +1.02%]`). This is not thermal drift; root cause is not yet bisected; accepted by Mathew for `0.3.7` and scheduled for investigation in the next release.
+- **Eiger `333.6 ms` hitch:** The single `333.6 ms` hitch observed on `eiger_weather` `B-2` (`walker_wait_main 322.85 ms` on frame `5610`, `pso = 0`) did not reproduce in the `n=5` re-test (`0` frames `>100 ms` on either arm; max `22.7–26.0 ms` on `0.3.7`, `23.4–37.1 ms` on `v0.3.6`).
 
 ### 30-Minute Crowded-Race Soak (Monza 01.04, Front A ON, Shipping Defaults)
 - **Result:** **PASS** — `0` crashes, `0` hangs, `107,003` presented frames over 30 minutes.
