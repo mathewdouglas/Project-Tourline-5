@@ -3,6 +3,12 @@
 All notable changes to this port. Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/);
 versions follow [SemVer](https://semver.org/).
 
+## [Unreleased]
+
+### Fixed
+
+- Fix black and stretched Photo Mode captures by reading back the rendered display buffer and preserving the photo viewport at lower render resolutions (#106).
+
 ## [0.3.7] - 2026-12-07
 
 RSX present/PSO/SRV fast-path improvements (Front A default ON), RecompLauncher save/disc/mod folder integration, and a one-command per-release acceptance gate.
