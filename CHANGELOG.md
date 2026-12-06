@@ -3,6 +3,24 @@
 All notable changes to this port. Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/);
 versions follow [SemVer](https://semver.org/).
 
+## [0.3.7] - 2026-12-06
+
+RSX present/PSO/SRV fast-path improvements (Front A default ON), RecompLauncher save/disc/mod folder integration, and a one-command per-release acceptance gate.
+
+### Added
+
+- **RecompLauncher saves, disc identity, and mod folders** (`1523d7b`, `launcher/launcher.cpp`, `launcher/recomplauncher.json`, `launcher/storage.h`, `launcher/storage_link.h`, `launcher/mods.h`, `docs/recomplauncher.md`).
+- **Per-release acceptance & regression gate** (`scripts/test/release_gate.py`, `docs/release-gate.md`, `config/release-gate-baseline.json`): enforces 60-frame offline replay digest (`0x97FC2E5D8F8F2BC4`), 600-frame per-frame backbuffer hash (`0x883481B649F0CC9D`), B0 8,000-op mid-race golden test at shipping defaults, and a 3-scene live performance suite (`monza_104`, `solo_tt_104`, `monza_211`).
+- **Experimental W6-only host MFC fast path (`SPU_MFC_FAST`, default OFF):** committed behind opt-in flag `SPU_MFC_FAST=1` with per-op kill switches (`SPU_MFC_FAST_GET=0`, `_PUT=0`, `_TAG=0`) and 8,000-op mid-race golden test (`scripts/test/b0_mfc_golden.cpp`). Parked for re-test at 0.8.0 after failing the flip-ON CI and `walker_active p99.9` gates.
+
+### Changed
+
+- **Front A (`A1–A4`) enabled by default** (`fa0fe1e`): prepass PSO key fix (`RSX_PREPASS_KEYFIX=0` rollback), skip redundant prepass PSO creation (`RSX_PREPASS_NOPSO=0`), fast last-PSO lookup (`RSX_PSO_LAST_FAST=0`), content-based `fplk` env filtering (`RSX_FPLK_CONTENT=0`), and fast SRV binding (`RSX_SRV_FAST=0`). Verified bit-exact on offline replay digest and per-frame backbuffer hashes.
+
+### Fixed
+
+- **Offline replay benchmark 64-bit file loading** (`scripts/bench/rsx_replay_bench.cpp`): replaced 32-bit `fseek`/`ftell` with `_fseeki64`/`_ftelli64` and chunked reads so captures with `>2 GiB` `fifo.bin` (including the 600-frame Monza capture) load cleanly.
+
 ## [0.3.6] - 2026-12-05
 
 Major 2.11 full-field race performance gains (audio/weather native parity, balanced `wid=4` render lanes, and frame-poll parking) plus RecompLauncher achievements support.
