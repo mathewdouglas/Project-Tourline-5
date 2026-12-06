@@ -56,7 +56,9 @@ static const Target targets[] = {
 };
 static const Target* target = &targets[0];
 static fs::path package_folder;
-static fs::path target_data() { return target == &targets[0] ? data : data/L"targets"/target->id; }
+static fs::path target_data(const Target& version = *target) {
+    return &version == &targets[0] ? data : data/L"targets"/version.id;
+}
 static const Target* find_target(const std::wstring& id) {
     for (const auto& t : targets) if (id == t.id || id == t.version || (id == L"2.11" && t.version == std::wstring(L"02.11")) || (id == L"1.04" && t.version == std::wstring(L"01.04"))) return &t;
     fail(L"Supported GT5 versions are 01.04 and 2.11 exactly. 2.17 is not supported.");
@@ -89,16 +91,23 @@ static std::wstring env(const wchar_t* key) {
 static void setenv(const wchar_t* key, const std::wstring& value) {
     if (!SetEnvironmentVariableW(key, value.c_str())) fail(L"Could not set launch environment.");
 }
-// Stable path for RecompLauncher's settings and folder buttons. Never blocks play.
-static void link_storage(const fs::path& home) {
-    if (env(L"PT5_STORAGE_LINK") == L"0") return;
-    const auto problem = storage_link::sync(home, data == home ? fs::path{} : data);
+static void log_storage_link_problem(const std::wstring& problem) {
     if (problem.empty()) return;
     fwprintf(stderr, L"%ls\n", problem.c_str());
     try {
         fs::create_directories(data/L"logs");
         std::wofstream(data/L"logs/storage-link.err", std::ios::app) << problem << L'\n';
     } catch (...) {}
+}
+// Stable paths for RecompLauncher's settings, folder buttons and saves.
+static void link_storage(const fs::path& home) {
+    if (env(L"PT5_STORAGE_LINK") == L"0") return;
+    log_storage_link_problem(storage_link::sync(home, data == home ? fs::path{} : data));
+    // Saves accepts fixed paths rather than the conditional paths used for settings.
+    // Link the parent of the save root so the root itself is an ordinary directory.
+    log_storage_link_problem(storage_link::sync(home, target_data(targets[0]) / L"gamedata/dev_hdd0", storage_link::save_104));
+    log_storage_link_problem(storage_link::sync(home, target_data(targets[1]) / L"gamedata/dev_hdd0",
+                                                storage_link::save_211));
 }
 static HICON brand_icon() {
     static HICON icon = reinterpret_cast<HICON>(LoadImageW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(101),
@@ -223,7 +232,8 @@ static fs::path installed_folder(fs::path chosen) {
     }
     fail(L"No installed GT5 data was found. Select your RPCS3 folder or dev_hdd0\\game\\BCUS98114 containing USRDIR\\PDIPFS. Install update 01.04 in RPCS3 first. A completed GT5 install can also be imported.");
 }
-static fs::path pick(bool folder, const wchar_t* title, const wchar_t* label = L"Decrypted executable", const wchar_t* pattern = L"*.elf") {
+static fs::path pick(bool folder, const wchar_t* title, const wchar_t* label = L"Decrypted executable",
+                     const wchar_t* pattern = L"*.elf", const fs::path& initial_folder = {}) {
     IFileOpenDialog* dialog = nullptr;
     if (FAILED(CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&dialog))))
         fail(L"Windows file picker could not be opened.");
@@ -231,6 +241,13 @@ static fs::path pick(bool folder, const wchar_t* title, const wchar_t* label = L
     dialog->SetOptions(flags | (folder ? FOS_PICKFOLDERS : FOS_FILEMUSTEXIST));
     COMDLG_FILTERSPEC filter{label, pattern};
     if (!folder) dialog->SetFileTypes(1, &filter);
+    if (!initial_folder.empty()) {
+        IShellItem* item = nullptr;
+        if (SUCCEEDED(SHCreateItemFromParsingName(initial_folder.c_str(), nullptr, IID_PPV_ARGS(&item)))) {
+            dialog->SetFolder(item);
+            item->Release();
+        }
+    }
     dialog->SetTitle(title);
     HRESULT hr = dialog->Show(nullptr);
     fs::path result;
@@ -1078,7 +1095,7 @@ static void report(const std::wstring& message) {
  * PT5_SAVE_COPY=0: never offer; =1: copy without asking (tests, silent runs). */
 static const wchar_t* const save_dirs[] = {L"BCUS98114-GAME", L"BCUS98114-BKUP"};
 static fs::path save_home(const Target& t) {
-    return (&t == &targets[0] ? data : data/L"targets"/t.id) / L"gamedata/dev_hdd0/home";
+    return target_data(t) / L"gamedata/dev_hdd0/home";
 }
 /* User folders (normally 00000001) holding a 01.04 GT5 save. */
 static std::vector<fs::path> users_with_104_save() {

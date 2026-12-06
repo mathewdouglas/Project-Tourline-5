@@ -24,6 +24,8 @@
 namespace storage_link {
 
 inline const wchar_t* name() { return L"selected-storage"; }
+inline constexpr const wchar_t* save_104 = L"save-access-104";
+inline constexpr const wchar_t* save_211 = L"save-access-211";
 
 namespace detail {
 // The mount-point layout of REPARSE_DATA_BUFFER (ntifs.h is not available to user mode).
@@ -93,9 +95,10 @@ inline bool create(const std::filesystem::path& link, const std::wstring& to) {
 // Point <home>\selected-storage at `storage`, or remove it when `storage` is empty (storage is the
 // default folder). Only a junction is ever removed; a real folder of that name is left alone.
 // Returns an empty string on success, otherwise a reason for the log. Never throws.
-inline std::wstring sync(const std::filesystem::path& home, const std::filesystem::path& storage) {
+inline std::wstring sync(const std::filesystem::path& home, const std::filesystem::path& storage,
+                         const wchar_t* link_name = name()) {
     try {
-        const auto link = home / name();
+        const auto link = home / link_name;
         const DWORD attrs = GetFileAttributesW(link.c_str());
         const bool present = attrs != INVALID_FILE_ATTRIBUTES;
         if (present && (!detail::is_link(link) || detail::target(link).empty()))

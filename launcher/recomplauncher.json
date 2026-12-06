@@ -32,6 +32,10 @@
       }
     }
   ],
+  "saves": [
+    "{local}/ProjectTourline5/save-access-104/home",
+    "{local}/ProjectTourline5/save-access-211/home"
+  ],
   "folders": {
     "logs": [
       {
@@ -40,6 +44,24 @@
       },
       {
         "path": "{local}/ProjectTourline5/logs"
+      }
+    ],
+    "mods": [
+      {
+        "path": "{local}/ProjectTourline5/selected-storage/mods",
+        "if": "{local}/ProjectTourline5/selected-storage"
+      },
+      {
+        "path": "{local}/ProjectTourline5/mods"
+      }
+    ],
+    "mods-211": [
+      {
+        "path": "{local}/ProjectTourline5/selected-storage/targets/BCUS98114-v211/mods",
+        "if": "{local}/ProjectTourline5/selected-storage"
+      },
+      {
+        "path": "{local}/ProjectTourline5/targets/BCUS98114-v211/mods"
       }
     ],
     "storage": [
@@ -62,6 +84,18 @@
       "id": "open-logs",
       "label": "Open Logs",
       "open": "logs"
+    },
+    {
+      "id": "mods",
+      "label": "Open GT5 01.04 Mods Folder",
+      "help": "Put a compatible mod ZIP here, then use F1 > Game > Mods in GT5 01.04 to install it.",
+      "open": "mods"
+    },
+    {
+      "id": "mods-211",
+      "label": "Open GT5 2.11 Mods Folder",
+      "help": "Put a compatible mod ZIP here, then use F1 > Game > Mods in GT5 2.11 to install it.",
+      "open": "mods-211"
     }
   ],
   "settings": [
@@ -615,6 +649,9 @@
       "id": "disc",
       "label": "GT5 US disc BCUS98114 v02.00: the extracted game folder (the one containing PS3_GAME)",
       "role": "disc",
+      "check": {
+        "ids": ["BCUS98114"]
+      },
       "formats": [
         {
           "type": "folder"

@@ -338,7 +338,7 @@ static void manage() {
         if (choice < 100) return;
         try {
             if (choice == 100) {
-                const auto zip = pick(false, L"Choose a mod ZIP file", L"Mod archive (ZIP)", L"*.zip");
+                const auto zip = pick(false, L"Choose a mod ZIP file", L"Mod archive (ZIP)", L"*.zip", root());
                 if (zip.empty()) continue;
                 const auto name = install(zip);
                 MessageBoxW(nullptr, (name + L" is installed and loads when the game starts. F1 > Game > Mod turns it off or picks another.").c_str(),

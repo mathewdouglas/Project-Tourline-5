@@ -55,15 +55,14 @@ they never open another launcher setup dialog. The 01.04 disc-only route answers
 to allow large imports on slower drives. No shared key or file destinations
 are declared in the manifest: RecompLauncher passes selected paths directly.
 
-Preparation also checks the disc copy against the retail disc (see
-[Game copy check](setup.md#game-copy-check)): a damaged, missing or
-wrong-sized file fails preparation with the list in stderr and
-`logs/setup.err`. RecompLauncher has no verify hook or program action (its
-actions only open or clear folders, and its only content check is a CRC32
-badge for single-file copies), so the check lives in `tourline5.exe`. At Play,
-an install from before the check is read once; if the player chooses Quit at
-the warning, the launcher exits with code 3, which the manifest's
-`exit_codes` turns into a message pointing at `logs/disc-check.txt`.
+RecompLauncher's Verified Copies support uses the PS3 title ID `BCUS98114`
+to identify the US disc. Tourline's preparation then checks the exact disc
+revision and verifies the extracted files against the retail disc. A damaged,
+missing or wrong-sized file fails preparation with the list in stderr and
+`logs/setup.err`. To repeat the file check on an existing setup, use
+**Verify game files.cmd** in the player folder. If the player chooses Quit
+at the disc warning on Play, RecompLauncher shows a message pointing at
+`logs/disc-check.txt`. See [Game copy check](setup.md#game-copy-check).
 
 After preparation, Play starts the native launcher normally. Existing setup
 is remembered by both launch paths. Use Change storage.cmd to relocate it.
@@ -100,7 +99,33 @@ For an existing relocated profile, run the updated native launcher once before
 editing settings in RecompLauncher, so it can establish the junction. While an
 external drive is disconnected, RecompLauncher falls back to the default
 folder; the native launcher still refuses play until the selected drive returns.
-The Open Storage Folder and Open Logs buttons follow the same path selection.
+The Open Storage Folder, Open Logs and mods buttons follow the same path selection.
+
+## Save backups
+
+RecompLauncher's Saves tab uses both versions' `gamedata/dev_hdd0/home`
+directories, including the main and backup GT5 saves. The manifest keeps the
+01.04 and 2.11 paths in a fixed order so a restore goes back to the matching
+version. The native launcher maintains `save-access-104` and `save-access-211`
+junctions in `%LOCALAPPDATA%\ProjectTourline5`, including when default storage
+is selected. They point into the current storage and are refreshed when
+storage changes. Settings, installed content, shaders and mods are outside
+these backup paths.
+
+Run setup or launch the updated game once before using Saves on an existing
+profile. For a restore, set up each version present in the backup and reconnect
+any external storage drive first.
+
+## Mods
+
+Use **Open GT5 01.04 Mods Folder** or **Open GT5 2.11 Mods Folder** in
+RecompLauncher to put a compatible ZIP where the matching game's F1 mod
+installer opens. In the game, use **F1 > Game > Mods** to install or remove it,
+and **F1 > Game > Mod** to select what loads on restart. The native installer
+handles the PDIPFS overlay, checks version compatibility when the archive
+includes original files, and backs up saves when enabling a mod from Off.
+RecompLauncher's storefront installers currently support NRM, OTR/O2R and
+Hedge Mod Manager formats. See the [RecompLauncher developer guide](https://github.com/elripalda/RecompLauncher/blob/main/docs/DEVELOPERS.md#mods).
 
 ## Achievements
 
@@ -161,5 +186,5 @@ target, drive roots, preserving real folders and refusing network targets.
 
 An actual RecompLauncher Developer tools import and player-page check remain
 manual acceptance work. No catalogue registration or public release is made
-by this change. Keyboard bindings, saves configuration and Big Picture-specific
+by this change. Keyboard bindings and Big Picture-specific
 behavior remain as in Prologue's initial integration.

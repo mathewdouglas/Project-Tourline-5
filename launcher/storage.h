@@ -95,9 +95,15 @@ static void with_progress(const wchar_t* title, const wchar_t* content, CopyStat
 static void copy_verified(const fs::path& source, const fs::path& destination, const wchar_t* title,
                           bool storage_copy = false, const fs::path& volume = {}) {
     std::vector<CopyItem> files; CopyState state;
-    for (const auto& entry : fs::recursive_directory_iterator(source)) {
+    for (auto it = fs::recursive_directory_iterator(source); it != fs::recursive_directory_iterator(); ++it) {
+        const auto& entry = *it;
         const auto relative = entry.path().lexically_relative(source);
         if (storage_copy && (relative == L"launcher.lock" || relative == L"storage.lock" || relative == L"storage.ini")) continue;
+        if (storage_copy && (relative == storage_link::save_104 || relative == storage_link::save_211) &&
+            !storage_link::detail::target(entry.path()).empty()) {
+            it.disable_recursion_pending();
+            continue;
+        }
         if (GetFileAttributesW(entry.path().c_str()) & FILE_ATTRIBUTE_REPARSE_POINT)
             fail(L"A source contains a linked file or folder. Copying stopped without changing the source:\n\n" + entry.path().wstring());
         if (!entry.is_directory() && !entry.is_regular_file()) fail(L"Unsupported source file: " + entry.path().wstring());
