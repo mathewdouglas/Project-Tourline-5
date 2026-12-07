@@ -52,6 +52,54 @@ DEFAULT_OUT_DIR = Path(r"D:\pt5-replay\r_gate")
 
 EXPECTED_DIGEST_60 = "0x97FC2E5D8F8F2BC4"
 MAX_FPS_DROP_PCT = 3.0
+DEFAULT_MAX_PGO_STALE = 5
+PGO_HOT_FUNCS = (
+    "gcm_rsx_process_fifo",
+    "rsx_process_method",
+    "render_frame_sync",
+    "vp_record_cb",
+    "spurs_pool_dispatch",
+    "spurs_pool_lane",
+    "spurs_group_join",
+    "spu_wrch",
+    "spu_rdch",
+)
+
+
+def check_pgo_log(pgo_log: Path | None, exe_path: Path, max_stale: int) -> tuple[bool, dict]:
+    """Parse PGO build/link output and fail if stale/unmatched hot functions exceed threshold."""
+    if pgo_log is None:
+        for cand in (exe_path.parent / "pgo_build.log", exe_path.parent.parent / "pgo_build.log"):
+            if cand.is_file():
+                pgo_log = cand
+                break
+    if pgo_log is None or not pgo_log.is_file():
+        print("[Gate 0] PGO stale guard: SKIP (no --pgo-log or pgo_build.log beside exe)", flush=True)
+        return True, {"checked": False, "log": None}
+
+    text = pgo_log.read_text(encoding="utf-8", errors="replace")
+    hash_mismatches = re.findall(r"function control flow change detected \(hash mismatch\)\s+(\S+)", text, re.I)
+    no_prof = re.findall(r"no profile data available for function\s+'?([^'\s]+)'?", text, re.I)
+    hot_bad = sorted({fn for fn in (hash_mismatches + no_prof) if any(h in fn for h in PGO_HOT_FUNCS)})
+    n_stale = len(hash_mismatches)
+    ok = (n_stale <= max_stale) and (len(hot_bad) == 0)
+    status = "PASS" if ok else "FAIL"
+    if ok and n_stale > 0:
+        status = "PASS (WARN)"
+    print(
+        f"[Gate 0] PGO stale guard ({pgo_log.name}): hash_mismatch={n_stale} (limit {max_stale}), "
+        f"no_profile={len(no_prof)}, hot_stale={len(hot_bad)} {hot_bad if hot_bad else ''} -> {status}",
+        flush=True,
+    )
+    return ok, {
+        "checked": True,
+        "log": str(pgo_log),
+        "hash_mismatch_count": n_stale,
+        "no_profile_count": len(no_prof),
+        "hot_stale_or_missing": hot_bad,
+        "max_stale_limit": max_stale,
+        "ok": ok,
+    }
 
 
 def pct(vals: list[float], p: float) -> float:
@@ -350,6 +398,9 @@ def main() -> int:
     ap.add_argument("--n", type=int, default=3, help="Runs per arm per scene (minimum 3)")
     ap.add_argument("--record-baseline", action="store_true", help="Record clean baseline into --baseline-json")
     ap.add_argument("--skip-perf", action="store_true", help="Run only correctness gates (1-3)")
+    ap.add_argument("--pgo-log", type=Path, default=None, help="Optional PGO build log to check for stale functions")
+    ap.add_argument("--max-pgo-stale", type=int, default=DEFAULT_MAX_PGO_STALE,
+                    help=f"Max allowed PGO hash-mismatch warnings before failing (default: {DEFAULT_MAX_PGO_STALE})")
     args = ap.parse_args()
 
     if args.n < 3:
@@ -384,6 +435,15 @@ def main() -> int:
         "exe_104": str(args.exe),
         "exe_211": str(args.exe211),
     }
+
+    # Gate 0: PGO stale guard (auto-runs if --pgo-log or pgo_build.log beside --exe exists)
+    ok0, pgo_info = check_pgo_log(args.pgo_log, args.exe, args.max_pgo_stale)
+    report["gate0_pgo_stale"] = pgo_info
+    if not ok0:
+        failures.append(
+            f"Gate 0 PGO stale guard FAILED: hash_mismatch={pgo_info.get('hash_mismatch_count')} "
+            f"(limit {args.max_pgo_stale}), hot_stale={pgo_info.get('hot_stale_or_missing')}"
+        )
 
     # Gate 1: 60-frame offline replay digest
     ok1, digest60 = check_replay_digest(args.replay_bench, args.cap60)
