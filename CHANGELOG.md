@@ -5,9 +5,20 @@ versions follow [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.3.8] - 2026-12-07
+
+Recovers the `v0.3.7` RSX command-walker CPU regression (back to `v0.3.6` speed or better) and fixes Photo Mode display readback, capture scaling, and cold-cache tinting (#106).
+
 ### Fixed
 
-- Fix black and stretched Photo Mode captures by reading back the rendered display buffer and preserving the photo viewport at lower render resolutions (#106).
+- **RSX command-walker CPU regression (`d8c7e0b`):** Gated Step I (`g_s2b_stepi_on`) and replay-capture (`g_rsx_rcap_active`) hot-loop diagnostic hooks behind `#ifdef RSX_STEP_I_BUILD` / `#ifdef RSX_REPLAY_CAP_BUILD` (both default OFF in release builds) and rebuilt with fresh PGO profiles (`0` stale/hash-mismatch functions). Recovers the `v0.3.7` `rome_city` walker CPU regression (`+0.50 ms` shipped / `+1.15 ms` dev) back to `v0.3.6` speed or better while remaining bit-exact on Gates 1–3.
+- **Photo Mode black and stretched captures (#106, `790c76b`):** Read back the rendered display buffer and preserve the photo viewport at lower render resolutions so saved photos (`1620x1080`) and thumbnails (`216x216`) are full-size and unstretched.
+- **Photo Mode cold-shader-cache green/magenta tint (#106, `583f05b`):** Wait for the one-shot FP16 Photo Travel accumulation initializer draw via the bounded offscreen PSO wait even when the photo target exceeds the window, preventing stale VRAM NaNs in the red and blue channels on a cold shader cache.
+
+### Known open items
+
+- Photo camera shake matches native PS3 game behaviour.
+- Reported capture streaks have not reproduced in testing (#106).
 
 ## [0.3.7] - 2026-12-07
 

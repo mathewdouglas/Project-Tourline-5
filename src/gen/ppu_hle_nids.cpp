@@ -252,6 +252,7 @@ extern "C" {
     void cellGcm_fifo_recycle(void);
     void cellGcmSetDisplayBuffer(void);
     void cellGcmOffsetIsDisplay(void);
+    void cellGcmDisplayReadbackEA(void);
     void cellGcm_display_buffer_count(void);
     void cellGcmSetFlipCommand(void);
     void cellGcmSetFlip(void);
@@ -1508,6 +1509,7 @@ extern "C" void ppu_hle_register_all(void) {
     ps3_hle_register(0x6CBB16D4u, "cellGcm_fifo_recycle", (void*)cellGcm_fifo_recycle);
     ps3_hle_register(0xA53D12AEu, "cellGcmSetDisplayBuffer", (void*)cellGcmSetDisplayBuffer);
     ps3_hle_register(0x00E536BFu, "cellGcmOffsetIsDisplay", (void*)cellGcmOffsetIsDisplay);
+    ps3_hle_register(0x1EF3BB02u, "cellGcmDisplayReadbackEA", (void*)cellGcmDisplayReadbackEA);
     ps3_hle_register(0xB4198636u, "cellGcm_display_buffer_count", (void*)cellGcm_display_buffer_count);
     ps3_hle_register(0x5C770579u, "cellGcmSetFlipCommand", (void*)cellGcmSetFlipCommand);
     ps3_hle_register(0xDC09357Eu, "cellGcmSetFlip", (void*)cellGcmSetFlip);
