@@ -58,6 +58,7 @@ Every optimization flag retains its runtime environment-variable kill switch:
 | `RSX_SRV_FAST` | **ON** (`1`) | `RSX_SRV_FAST=0` | Front A4: fast SRV binding path |
 | `RSX_IX_FAST` | **ON** (`1` desktop; `0` on `<=4` logical CPUs) | `RSX_IX_FAST=0` / `=1` | SSE4.1 BE index decode + WC store fusion |
 | `RSX_VCB_WB` | **ON** (`1` desktop; `0` on `<=4` logical CPUs) | `RSX_VCB_WB=0` / `=1` | WB-local vertex constant bank prep |
+| `GCM_WALK_2D_FAST` | **ON** (`1`) | `GCM_WALK_2D_FAST=0` | Walker NV3062/NV308A inline-transfer fast path inside `GCM_WALK_FAST`/`GCM_FIFO_BURST` |
 | `SPU_MFC_FAST` | **OFF** (`0`) — *parked, re-test at 0.8.0* | `SPU_MFC_FAST=1`, `SPU_MFC_FAST_GET=0`, `SPU_MFC_FAST_PUT=0`, `SPU_MFC_FAST_TAG=0` | B0: W6-only host MFC fast path |
 
 ## Accepted Waivers
