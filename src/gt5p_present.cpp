@@ -500,10 +500,12 @@ static DWORD WINAPI sampler_thread(LPVOID p)
  * the sampler takes each handle from this ring on its next pass. */
 extern "C" void (*g_spurs_lane_start_hook)(void);
 extern "C" volatile DWORD_PTR g_spurs_lane_allowed_mask;
+extern "C" volatile DWORD_PTR g_rsx_replay_allowed_mask;
 static HANDLE s_lane_ring[1024];
 static volatile LONG s_lane_ring_n = 0;
-/* PS3_HOST_AVOID_PPU=1 (unset, empty or 0: off): the present thread and the
- * job manager's lanes are kept off the logical CPUs the guest PPU threads are
+/* PS3_HOST_AVOID_PPU=1 (unset, empty or 0: off, unless GT5P_W6_SPLIT is on and
+ * PS3_HOST_AVOID_PPU is unset): the present thread, present-replay thread, and
+ * the job manager's lanes are kept off the logical CPUs the guest PPU threads are
  * pinned to (sys_ppu_thread.c, PS3_PPU_PRIO_SCHED / PS3_PPU_CORES), so they do
  * not take time from them. An experiment (Phase 44). The lanes' own pinning
  * code changes their masks at every wake, so the start hook is not enough:
@@ -514,15 +516,28 @@ static DWORD_PTR host_avoid_mask(void)
     static int on = -1; static DWORD_PTR m = 0;
     if (on < 0) {
         const char* e = getenv("PS3_HOST_AVOID_PPU");
-        on = (e && *e && strcmp(e, "0")) ? 1 : 0;
+        int explicit_avoid = (e && *e) ? 1 : 0;
+        if (explicit_avoid) {
+            on = strcmp(e, "0") ? 1 : 0;
+        } else {
+            const char* w6 = getenv("GT5P_W6_SPLIT");
+            on = (w6 && !strcmp(w6, "0")) ? 0 : 1;
+        }
         if (on) {
             DWORD_PTR pm = 0, sm = 0;
             GetProcessAffinityMask(GetCurrentProcess(), &pm, &sm);
             DWORD_PTR ppu = ppu_sched_mask();
-            if (!ppu) ppu = 3;   /* the default, before any guest thread set it */
-            m = pm & ~ppu;
-            fprintf(stderr, "[sched] PS3_HOST_AVOID_PPU: present thread and lanes on mask 0x%llX\n",
-                    (unsigned long long)m);
+            if (!ppu && !explicit_avoid) {
+                on = 0;          /* <=4-CPU process (PS3_PPU_PRIO_SCHED=0): leave unpinned */
+            } else {
+                if (!ppu) ppu = 3;   /* explicit PS3_HOST_AVOID_PPU=1 fallback */
+                m = pm & ~ppu;
+                if (m)
+                    fprintf(stderr, "[sched] PS3_HOST_AVOID_PPU: present, replay and lanes on mask 0x%llX\n",
+                            (unsigned long long)m);
+                else
+                    on = 0;
+            }
         }
     }
     return on ? m : 0;
@@ -542,6 +557,7 @@ static void host_avoid_publish(void)
     const DWORD_PTR m = host_avoid_mask();
     if (!m) return;
     g_spurs_lane_allowed_mask = m;
+    g_rsx_replay_allowed_mask = m;
     g_spurs_lane_start_hook = lane_start_hook;
 }
 static void sampler_lane_hook(void)
