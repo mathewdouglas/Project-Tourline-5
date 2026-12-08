@@ -40535,12 +40535,12 @@ index 68929ed2..a291a66f 100644
 + * A8R8G8B8 targets only. RSX_RT_WB=0: never; RSX_RT_WB_SIDE=<n>: also
 + * regions up to n x n (diagnostic, 64 at most). */
 +#define WB_MAX 64
-+#define WB_SLOT 16384u           /* readback bytes per request: 64 rows of 256 */
++#define WB_SLOT 32768u           /* readback bytes per request: 64 rows of up to 512 */
 +/* hx, hw: the region's columns in the resource (a widened target's are 4/3
 + * wider, ultrawide native); guest column c reads host column
 + * (u32)((x + c) * kx) - hx. */
-+/* bpp: 4 for an 8-bit target, 8 for one kept at 16 bits (RSX_HIGH_PRECISION);
-+ * the slot's rows are then 512 bytes apart and hold 32 rows. */
++/* bpp: 4 for an 8-bit target (256 B/row), 8 for 16-bit (RSX_HIGH_PRECISION,
++ * 512 B/row); WB_SLOT holds 64 rows at either width (64x64 rain env map). */
 +static struct { int rt; u32 x, y, w, h, ea, pitch, hx, hw, hy, hh, bpp; float kx, ky; } s_wb[WB_MAX], s_wb_done[WB_MAX];
 +static int s_wb_n, s_wb_done_n;
 +static ID3D12Resource* s_wb_buf;
