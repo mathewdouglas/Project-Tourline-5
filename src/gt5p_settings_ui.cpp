@@ -51,6 +51,7 @@
 #include "gt5p_glyphs.h"
 #include "gt5p_keymap.h"
 #include "gt5p_garage_repair.h"
+#include "gt5p_lod.h"
 #include "pt5_restart.h"
 
 #pragma comment(lib, "msimg32.lib")   /* AlphaBlend */
@@ -611,6 +612,58 @@ const std::vector<Item>& items()
           "RSX_ANISO", { {1, L"Trilinear"}, {4, L"4x anisotropic"}, {8, L"8x anisotropic"}, {16, L"16x anisotropic"} },
           [](const UiSettings& s) { return s.anisotropy; },
           [](UiSettings& s, int v) { s.anisotropy = v; }, nullptr },
+        { L"DETAIL", L"Car detail",
+          L"Distance at which cars switch to simpler models (100% = game default). Lower values "
+          L"(50%, 25%) cut CPU work in full-field races; higher values (200%, 400%) reduce pop-in. "
+          L"Applies live.",
+          "GT5P_CAR_DETAIL", { {10, L"10%"}, {25, L"25%"}, {50, L"50%"}, {75, L"75%"},
+                               {100, L"100% (Default)"}, {150, L"150%"}, {200, L"200%"}, {300, L"300%"}, {400, L"400%"} },
+          [](const UiSettings& s) { return s.car_detail; },
+          [](UiSettings& s, int v) { s.car_detail = v; },
+          [](int) { /* pushed in set_value via gt5p_lod_apply */ } },
+        { L"DETAIL", L"Track detail",
+          L"Distance at which track objects switch to simpler models (100% = game default). "
+          L"Independent of Car detail. Applies live.",
+          "GT5P_TRACK_DETAIL", { {10, L"10%"}, {25, L"25%"}, {50, L"50%"}, {75, L"75%"},
+                                 {100, L"100% (Default)"}, {150, L"150%"}, {200, L"200%"}, {300, L"300%"}, {400, L"400%"} },
+          [](const UiSettings& s) { return s.track_detail; },
+          [](UiSettings& s, int v) { s.track_detail = v; },
+          [](int) { /* pushed in set_value via gt5p_lod_apply */ } },
+        { L"DETAIL", L"Simplest models",
+          L"Forces every car and track model to its lowest-detail LOD (GT5 forceRoughestLOD) "
+          L"for maximum CPU savings on slow PCs. Applies live.",
+          "GT5P_SIMPLEST_MODELS", kOnOff,
+          [](const UiSettings& s) { return s.simplest_models ? 1 : 0; },
+          [](UiSettings& s, int v) { s.simplest_models = v != 0; },
+          [](int) { /* pushed in set_value via gt5p_lod_apply */ } },
+        { L"DETAIL", L"Cars in shadows",
+          L"Draw cars into the sun shadow map. Turning this off skips car shadow passes while "
+          L"keeping track shadows. Applies live.",
+          "GT5P_CAR_SHADOWS", kOnOff,
+          [](const UiSettings& s) { return s.car_shadows ? 1 : 0; },
+          [](UiSettings& s, int v) { s.car_shadows = v != 0; },
+          [](int) { /* pushed in set_value via gt5p_lod_apply */ } },
+        { L"DETAIL", L"Cars in reflections",
+          L"Draw other cars into the dynamic environment-map reflection pass (track reflections "
+          L"stay on). Turning this off cuts CPU work in multi-car races. Applies live.",
+          "GT5P_CAR_REFLECTIONS", kOnOff,
+          [](const UiSettings& s) { return s.car_reflections ? 1 : 0; },
+          [](UiSettings& s, int v) { s.car_reflections = v != 0; },
+          [](int) { /* pushed in set_value via gt5p_lod_apply */ } },
+        { L"DETAIL", L"Shadow distance",
+          L"Percent of the sun shadow's far distance on tracks (100% = game default). Lowering "
+          L"it reduces shadow-pass draw work. Applies live.",
+          "GT5P_SHADOW_DIST", { {10, L"10%"}, {25, L"25%"}, {50, L"50%"}, {75, L"75%"}, {100, L"100% (Default)"} },
+          [](const UiSettings& s) { return s.shadow_dist; },
+          [](UiSettings& s, int v) { s.shadow_dist = v; },
+          [](int) { /* pushed in set_value via gt5p_lod_apply */ } },
+        { L"DETAIL", L"Shadow cascades",
+          L"Maximum sun shadow map cascades (Auto = game default; 0 = single map). Fewer "
+          L"cascades cut shadow-pass CPU cost. Applies live.",
+          "GT5P_SHADOW_CASCADES", { {-1, L"Auto"}, {0, L"0 (Single)"}, {1, L"1"}, {2, L"2"}, {3, L"3"}, {4, L"4"} },
+          [](const UiSettings& s) { return s.shadow_cascades; },
+          [](UiSettings& s, int v) { s.shadow_cascades = v; },
+          [](int) { /* pushed in set_value via gt5p_lod_apply */ } },
         { L"PATCHES", L"Looser chase camera",
           L"RPCS3 Looser Chase Camera patch: lets the chase camera sway freely with steering "
           L"and drift instead of locking rigidly behind the car. Applies live.",
@@ -1067,6 +1120,20 @@ void set_value(int id, int v)
                             !strcmp(it.env, "GT5_CHASE_CAM_DAMPER") ||
                             !strcmp(it.env, "GT5_CHASE_CAM_MAX_ANGLE")))
             gt5p_patches_apply_chase_cam(s_edit.looser_chase_camera, s_edit.chase_cam_damper, s_edit.chase_cam_max_angle);
+        else if (it.env && (!strcmp(it.env, "GT5P_CAR_DETAIL") || !strcmp(it.env, "GT5P_TRACK_DETAIL") ||
+                            !strcmp(it.env, "GT5P_SIMPLEST_MODELS") || !strcmp(it.env, "GT5P_CAR_SHADOWS") ||
+                            !strcmp(it.env, "GT5P_CAR_REFLECTIONS") || !strcmp(it.env, "GT5P_SHADOW_DIST") ||
+                            !strcmp(it.env, "GT5P_SHADOW_CASCADES"))) {
+            Gt5pLodConfig lc;
+            lc.car_detail      = s_edit.car_detail;
+            lc.track_detail    = s_edit.track_detail;
+            lc.simplest_models = s_edit.simplest_models;
+            lc.car_shadows     = s_edit.car_shadows;
+            lc.car_reflections = s_edit.car_reflections;
+            lc.shadow_dist     = s_edit.shadow_dist;
+            lc.shadow_cascades = s_edit.shadow_cascades;
+            gt5p_lod_apply(lc);
+        }
         else it.apply(v);
         s_status += it.env && !strcmp(it.env,"PAD_MODERN_CONTROLS") ?
             L"  Mapping requested. Use the game's normal Save to keep it." : L"  Applied.";

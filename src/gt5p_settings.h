@@ -94,6 +94,15 @@ struct Gt5pSettings {
     int frame_cap = 60;         /* 60, or 30: a flip completes on every second vblank (GT5P_FLIP_INTERVAL=2) */
     bool low_end = false;       /* lower the port's own extras for weak PCs (GT5P_LOW_END, src/main.cpp) */
 
+    /* [detail] (live LOD and shadow/pass toggles, src/gt5p_lod.cpp) */
+    int  car_detail      = 100; /* 10..400% car LOD switching distance (GT5P_CAR_DETAIL) */
+    int  track_detail    = 100; /* 10..400% track LOD switching distance (GT5P_TRACK_DETAIL) */
+    bool simplest_models = false; /* GT5 forceRoughestLOD switch (GT5P_SIMPLEST_MODELS) */
+    bool car_shadows     = true;  /* draw cars in shadow pass (GT5P_CAR_SHADOWS) */
+    bool car_reflections = true;  /* draw cars in reflection pass (GT5P_CAR_REFLECTIONS) */
+    int  shadow_dist     = 100; /* 10..100% sun shadow reach (GT5P_SHADOW_DIST) */
+    int  shadow_cascades = -1;  /* -1 auto, 0..4 max cascades (GT5P_SHADOW_CASCADES) */
+
     /* [debug] */
     int verbose_log = -1;       /* -1 auto (quiet), 0 off, 1 on */
     bool debug_export = false;  /* opt in to bounded recent logs and F3 reports */

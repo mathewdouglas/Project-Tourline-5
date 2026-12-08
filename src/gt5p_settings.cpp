@@ -49,6 +49,8 @@ const char* const kEnvNames[] = {
     "PS3_WHEEL", "PS3_WHEEL_RANGE", "PS3_WHEEL_FFB", "PS3_WHEEL_FFB_INVERT", "PS3_WHEEL_FFB_SPRING",
     "PS3_WHEEL_FFB_MIN", "PS3_WHEEL_FFB_MUTE",
     "PS3_WHEEL_STEER", "PS3_WHEEL_PEDALS", "PS3_WHEEL_BUTTONS",
+    "GT5P_CAR_DETAIL", "GT5P_TRACK_DETAIL", "GT5P_SIMPLEST_MODELS",
+    "GT5P_CAR_SHADOWS", "GT5P_CAR_REFLECTIONS", "GT5P_SHADOW_DIST", "GT5P_SHADOW_CASCADES",
 };
 bool g_env_set[sizeof kEnvNames / sizeof kEnvNames[0]];
 
@@ -260,6 +262,9 @@ bool known_key(std::string_view section, std::string_view key)
         {"performance", "vblank_hz"}, {"performance", "lane_pinning"},
         {"performance", "fifth_spu_lane"},
         {"performance", "frame_cap"}, {"performance", "low_end"},
+        {"detail", "car_detail"}, {"detail", "track_detail"}, {"detail", "simplest_models"},
+        {"detail", "car_shadows"}, {"detail", "car_reflections"},
+        {"detail", "shadow_dist"}, {"detail", "shadow_cascades"},
         {"performance", "lane_cores"},   /* the old key (off by default then): read no more */
         {"debug", "verbose_log"},
         {"debug", "export_enabled"},
@@ -518,6 +523,13 @@ void parse_into(const toml::table& tbl, Gt5pSettings& s)
     read_bool(tbl["performance"]["fifth_spu_lane"], "performance.fifth_spu_lane", s.fifth_spu_lane);
     read_frame_cap(tbl["performance"]["frame_cap"], s.frame_cap);
     read_bool(tbl["performance"]["low_end"], "performance.low_end", s.low_end);
+    read_int_range(tbl["detail"]["car_detail"], "detail.car_detail", 10, 400, s.car_detail);
+    read_int_range(tbl["detail"]["track_detail"], "detail.track_detail", 10, 400, s.track_detail);
+    read_bool(tbl["detail"]["simplest_models"], "detail.simplest_models", s.simplest_models);
+    read_bool(tbl["detail"]["car_shadows"], "detail.car_shadows", s.car_shadows);
+    read_bool(tbl["detail"]["car_reflections"], "detail.car_reflections", s.car_reflections);
+    read_int_range(tbl["detail"]["shadow_dist"], "detail.shadow_dist", 10, 100, s.shadow_dist);
+    read_int_range(tbl["detail"]["shadow_cascades"], "detail.shadow_cascades", -1, 4, s.shadow_cascades);
     read_tristate(tbl["debug"]["verbose_log"], "debug.verbose_log", s.verbose_log);
     read_bool(tbl["debug"]["export_enabled"], "debug.export_enabled", s.debug_export);
 }
@@ -598,6 +610,13 @@ void apply_env(const Gt5pSettings& s)
     if (s.fifth_spu_lane) { set_default_env("SPURS_JL_SPU3", "1"); set_default_env("SPURS_LANE_PRUNE", "0"); }
     if (s.frame_cap == 30) set_default_env("GT5P_FLIP_INTERVAL", "2");
     if (s.low_end) set_default_env("GT5P_LOW_END", "1");   /* src/main.cpp sets its knobs */
+    if (s.car_detail != 100) { snprintf(buf, sizeof buf, "%d", s.car_detail); set_default_env("GT5P_CAR_DETAIL", buf); }
+    if (s.track_detail != 100) { snprintf(buf, sizeof buf, "%d", s.track_detail); set_default_env("GT5P_TRACK_DETAIL", buf); }
+    if (s.simplest_models) set_default_env("GT5P_SIMPLEST_MODELS", "1");
+    if (!s.car_shadows) set_default_env("GT5P_CAR_SHADOWS", "0");
+    if (!s.car_reflections) set_default_env("GT5P_CAR_REFLECTIONS", "0");
+    if (s.shadow_dist != 100) { snprintf(buf, sizeof buf, "%d", s.shadow_dist); set_default_env("GT5P_SHADOW_DIST", buf); }
+    if (s.shadow_cascades >= 0) { snprintf(buf, sizeof buf, "%d", s.shadow_cascades); set_default_env("GT5P_SHADOW_CASCADES", buf); }
 }
 
 /* After apply_env: make the struct say what is actually in effect, so code
@@ -702,6 +721,13 @@ void reflect_env(Gt5pSettings& s)
     s.fifth_spu_lane = getenv("SPURS_JL_SPU3") != nullptr;
     if (const char* e = getenv("GT5P_FLIP_INTERVAL")) s.frame_cap = atoi(e) >= 2 ? 30 : 60;
     if (const char* e = getenv("GT5P_LOW_END")) s.low_end = e[0] == '1';
+    if (const char* e = getenv("GT5P_CAR_DETAIL")) { int v = atoi(e); s.car_detail = v < 10 ? 10 : v > 400 ? 400 : v; }
+    if (const char* e = getenv("GT5P_TRACK_DETAIL")) { int v = atoi(e); s.track_detail = v < 10 ? 10 : v > 400 ? 400 : v; }
+    if (const char* e = getenv("GT5P_SIMPLEST_MODELS")) s.simplest_models = e[0] == '1';
+    if (const char* e = getenv("GT5P_CAR_SHADOWS")) s.car_shadows = e[0] != '0';
+    if (const char* e = getenv("GT5P_CAR_REFLECTIONS")) s.car_reflections = e[0] != '0';
+    if (const char* e = getenv("GT5P_SHADOW_DIST")) { int v = atoi(e); s.shadow_dist = v < 10 ? 10 : v > 100 ? 100 : v; }
+    if (const char* e = getenv("GT5P_SHADOW_CASCADES")) { int v = atoi(e); s.shadow_cascades = (v >= 0 && v <= 4) ? v : -1; }
 }
 
 }  // namespace
@@ -944,6 +970,17 @@ bool gt5p_settings_save(const Gt5pSettings& s, const std::string& path)
          "# (fewer shader helper threads; the console's plain shadow filter).\n"
          "# Restart to apply. [GT5P_LOW_END]\n"
          "low_end = " << (s.low_end ? "true" : "false") << "\n"
+         "\n"
+         "[detail]\n"
+         "# Live LOD and shadow/pass detail (01.04 and 02.11). Applies live in F1.\n"
+         "# Car/track detail: 10..400 percent of switching distance (100 = game default).\n"
+         "car_detail = " << s.car_detail << "\n"
+         "track_detail = " << s.track_detail << "\n"
+         "simplest_models = " << (s.simplest_models ? "true" : "false") << "\n"
+         "car_shadows = " << (s.car_shadows ? "true" : "false") << "\n"
+         "car_reflections = " << (s.car_reflections ? "true" : "false") << "\n"
+         "shadow_dist = " << s.shadow_dist << "\n"
+         "shadow_cascades = " << s.shadow_cascades << "\n"
          "\n"
          "[debug]\n"
          "# Full runtime log: \"auto\" (off for all launch methods), true or false.\n"
