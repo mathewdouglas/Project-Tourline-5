@@ -25441,7 +25441,7 @@ index 68929ed2..a291a66f 100644
  static u32 dr_cube_mask(const D3D12DrawRecord* dr)
  {
      /* ON by default (RSX_CUBE_TEX=0 to disable). This was off while the cube path
-@@ -1954,3493 +4624,19554 @@ static u32 dr_cube_mask(const D3D12DrawRecord* dr)
+@@ -1954,3493 +4624,19564 @@ static u32 dr_cube_mask(const D3D12DrawRecord* dr)
       * image) all six faces decode as clean environment art. */
      static int en = -1;
      if (en < 0) { const char* e = getenv("RSX_CUBE_TEX"); en = e ? atoi(e) : 1; }
@@ -37324,7 +37324,17 @@ index 68929ed2..a291a66f 100644
 +            if (hi)
 +                for (int u = 4; u < RSX_TEX_UNITS; u++)
 +                    if ((st->textures[u].address >> 20) & 7u) dr->tex_gamma_hi |= (u16)(1u << u); }
-+          dr->srgb_wr = (u8)(st->shader_packer & 1u);
++          /* On RSX hardware, SET_SHADER_PACKER (sRGB write encode) only applies
++           * to integer colour targets, never float surfaces (F_W16Z16Y16X16 /
++           * F_W32Z32Y32X32 / F_X32). GT5 2.11 renders its rain cubemaps as FP16
++           * with shader_packer=1 and samples them as linear FP16 without sRGB
++           * decode; encoding them washed out car reflections (#112).
++           * RSX_FLOAT_SRGB_WR=1: restore the old encode on float targets. */
++          const u32 sfmt = st->surface_format & 0x1Fu;
++          const int is_float = (sfmt == 0x0Bu || sfmt == 0x0Cu || sfmt == 0x0Du);
++          static int flt_srgb = -1;
++          if (flt_srgb < 0) { const char* e = getenv("RSX_FLOAT_SRGB_WR"); flt_srgb = (e && e[0] == '1'); }
++          dr->srgb_wr = (u8)((!is_float || flt_srgb) ? (st->shader_packer & 1u) : 0u);
 +      } }
 +    if (rsx_stencil_mask_pass(st)) {
 +        dr->rt_pitch = st->surface_zeta_pitch;
