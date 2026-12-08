@@ -300,6 +300,7 @@ add_executable(gt5p
     src/gt5p_profview.cpp
     src/gt5p_debug_export.cpp
     src/gt5p_settings_ui.cpp
+    src/gt5p_garage_repair.cpp
     src/gt5p_shaderbusy.cpp
     src/gt5p_glyphs.cpp
     src/gt5p_keymap.cpp

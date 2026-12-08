@@ -50,6 +50,7 @@
 #include "gt5p_debug_export.h"
 #include "gt5p_glyphs.h"
 #include "gt5p_keymap.h"
+#include "gt5p_garage_repair.h"
 #include "pt5_restart.h"
 
 #pragma comment(lib, "msimg32.lib")   /* AlphaBlend */
@@ -763,8 +764,8 @@ bool ui_dbg() { static int d = -1; if (d < 0) { const char* e = getenv("GT5P_SET
 std::string s_text_buf;         /* what has been typed */
 WheelRawUi s_wcap_base = {};    /* wheel axes/buttons when wheel capture began */
 
-enum { kRowRestart = -1, kRowClose = -2, kRowHead = -3, kRowDefaults = -4, kRowSetup211 = -5, kRowMods = -6 };
-bool is_button(int id) { return id == kRowRestart || id == kRowClose || id == kRowDefaults || id == kRowSetup211 || id == kRowMods; }
+enum { kRowRestart = -1, kRowClose = -2, kRowHead = -3, kRowDefaults = -4, kRowSetup211 = -5, kRowMods = -6, kRowRepairGarage = -7 };
+bool is_button(int id) { return id == kRowRestart || id == kRowClose || id == kRowDefaults || id == kRowSetup211 || id == kRowMods || id == kRowRepairGarage; }
 
 /* The Keyboard & Wheel Map pages: bindings in two columns. */
 const int kKeyY = 144, kKeyH = 36, kKeyFieldW = 130;
@@ -820,6 +821,7 @@ std::vector<int> rows()
     const char* supported211=getenv("GT5P_VERSION_211_SUPPORTED");
     if (pt5_restart::managed() && !wcscmp(sec,L"GAME") && supported211 && !strcmp(supported211,"1") && (!ready211 || strcmp(ready211,"1"))) r.push_back(kRowSetup211);
     if (!wcscmp(sec, L"GAME") && mods_available()) r.push_back(kRowMods);
+    if (!wcscmp(sec, L"SYSTEM")) r.push_back(kRowRepairGarage);
     if (restart_pending()) r.push_back(kRowRestart);
     if (keyboard_page() || wheel_map_page()) r.push_back(kRowDefaults);
     r.push_back(kRowClose);
@@ -912,10 +914,112 @@ void reset_keys();
 void reset_wheel_map();
 void wheel_map_push();
 
+void run_repair_garage()
+{
+    const char* vfs = getenv("PS3_VFS_ROOT");
+    if (!vfs || !*vfs) vfs = getenv("GT5P_ROOT");
+    const std::wstring root = (vfs && *vfs) ? widen(vfs) : L".";
+#ifdef GT5P_TITLE_ID
+    const std::wstring title_id = widen(GT5P_TITLE_ID);
+#else
+    const std::wstring title_id = L"BCUS98114";
+#endif
+    const std::wstring save_base = root + L"\\gamedata\\dev_hdd0\\home\\00000001\\savedata\\";
+    const std::wstring game_dir = save_base + title_id + L"-GAME";
+    const std::wstring bkup_dir = save_base + title_id + L"-BKUP";
+    const std::wstring hdd1_dir = root + L"\\gamedata\\dev_hdd1";
+
+    const Gt5pGarageScanResult scan = gt5p_garage_scan(game_dir);
+    if (!scan.ok) {
+        s_status = L"Garage scan failed: " + widen(scan.error);
+        MessageBoxW(nullptr, s_status.c_str(), L"Repair garage", MB_OK | MB_ICONWARNING);
+        return;
+    }
+
+    const Gt5pGarageScanResult bkup_scan = gt5p_garage_scan(bkup_dir);
+    const int bkup_glitched = bkup_scan.ok ? (bkup_scan.repairable_count + bkup_scan.unrecoverable_count) : 0;
+    const int main_glitched = scan.repairable_count + scan.unrecoverable_count;
+
+    if (main_glitched == 0 && bkup_glitched == 0) {
+        s_status = L"Garage save is healthy (" + std::to_wstring(scan.total_cars) + L" cars, 0 glitched).";
+        MessageBoxW(nullptr,
+                    (L"No glitched garage cars were found in your save (" +
+                     std::to_wstring(scan.total_cars) + L" cars checked).").c_str(),
+                    L"Repair garage", MB_OK | MB_ICONINFORMATION);
+        return;
+    }
+
+    std::wstring msg;
+    if (main_glitched > 0) {
+        msg += L"Found " + std::to_wstring(main_glitched) + L" glitched car(s) in your garage save:\n";
+        if (scan.repairable_count > 0)
+            msg += L"  - " + std::to_wstring(scan.repairable_count) + L" can be repaired without losing the car (missing 2.00+ fields)\n";
+        if (scan.unrecoverable_count > 0)
+            msg += L"  - " + std::to_wstring(scan.unrecoverable_count) + L" have blank car data and will be removed\n";
+        const size_t show = scan.cars.size() < 10 ? scan.cars.size() : 10;
+        if (show > 0) {
+            msg += L"\nAffected cars:\n";
+            for (size_t i = 0; i < show; ++i) {
+                const auto& c = scan.cars[i];
+                msg += L"  #" + std::to_wstring(c.garage_id) + L" " +
+                       (c.name.empty() ? L"(unnamed)" : widen(c.name)) +
+                       (c.repairable ? L" [repair]\n" : L" [remove]\n");
+            }
+            if (scan.cars.size() > show)
+                msg += L"  ... and " + std::to_wstring(scan.cars.size() - show) + L" more\n";
+        }
+    }
+    if (bkup_glitched > 0) {
+        msg += L"\nThe backup save (" + title_id + L"-BKUP) also has " +
+               std::to_wstring(bkup_glitched) + L" glitched car(s) and will be repaired too.\n";
+    }
+    msg += L"\nA backup copy of your save will be created first.\n"
+           L"The game will restart immediately after repairing so it loads the fixed save cleanly.\n\n"
+           L"Proceed?";
+
+    if (MessageBoxW(nullptr, msg.c_str(), L"Repair garage", MB_OKCANCEL | MB_ICONQUESTION) != IDOK) {
+        s_status = L"Garage repair cancelled.";
+        return;
+    }
+
+    int total_repaired = 0, total_removed = 0;
+    std::wstring backup_note;
+    if (main_glitched > 0) {
+        const Gt5pGarageRepairResult rr = gt5p_garage_repair(game_dir, hdd1_dir);
+        if (!rr.ok) {
+            s_status = L"Garage repair failed: " + widen(rr.error);
+            MessageBoxW(nullptr, s_status.c_str(), L"Repair garage", MB_OK | MB_ICONERROR);
+            return;
+        }
+        total_repaired += rr.repaired_count;
+        total_removed += rr.removed_count;
+        backup_note = rr.backup_dir;
+    }
+    if (bkup_glitched > 0) {
+        const Gt5pGarageRepairResult br = gt5p_garage_repair(bkup_dir, L"");
+        if (br.ok) {
+            if (main_glitched == 0) {
+                total_repaired += br.repaired_count;
+                total_removed += br.removed_count;
+                backup_note = br.backup_dir;
+            }
+        }
+    }
+
+    std::wstring done = L"Garage save repaired.\n";
+    if (total_repaired > 0) done += L"  Repaired: " + std::to_wstring(total_repaired) + L" car(s)\n";
+    if (total_removed > 0) done += L"  Removed:  " + std::to_wstring(total_removed) + L" unrecoverable car(s)\n";
+    if (!backup_note.empty()) done += L"\nBackup saved to:\n" + backup_note + L"\n";
+    done += L"\nClick OK to restart the game now.";
+    MessageBoxW(nullptr, done.c_str(), L"Repair garage", MB_OK | MB_ICONINFORMATION);
+    relaunch();
+}
+
 void change(int id, int dir)
 {
     if (id == kRowClose) { set_open(false); return; }
     if (id == kRowRestart) { relaunch(); return; }
+    if (id == kRowRepairGarage) { run_repair_garage(); return; }
     if (id == kRowSetup211) {
         if (MessageBoxW(nullptr,L"Close the game and open GT5 2.11 setup? Your 01.04 installation and saves will be kept. Finish or save your current session before continuing.",L"Set up GT5 2.11",MB_OKCANCEL|MB_ICONQUESTION)==IDOK) { fflush(stdout); fflush(stderr); ExitProcess(pt5_restart::setup_211); }
         return;
@@ -1570,7 +1674,7 @@ void paint(HDC dc)
         const bool sel = (int)i == s_sel;
         if (id == kRowHead) { section_bar(dc, sl[i].x0, sl[i].x1, y, sel); continue; }
         if (id < 0) {
-            button(dc, sl[i].x0, y, id == kRowRestart ? L"Restart" : id == kRowDefaults ? L"Defaults" : id == kRowSetup211 ? L"Set up 2.11" : id == kRowMods ? L"Mods" : L"Close", sel);
+            button(dc, sl[i].x0, y, id == kRowRestart ? L"Restart" : id == kRowDefaults ? L"Defaults" : id == kRowSetup211 ? L"Set up 2.11" : id == kRowMods ? L"Mods" : id == kRowRepairGarage ? L"Repair garage" : L"Close", sel);
             if (sel) cursor(dc, sl[i].x0 + kBtnW / 2 + 2, y + kBtnH / 2);
             continue;
         }
@@ -1694,6 +1798,12 @@ void paint(HDC dc)
         SelectObject(dc, o);
     } else if (s_sel == 0) {
         text_in(dc, fHelp, kPx0, kHelpY, kPx1, kHelpY + 24, grey(150), L"L1 / R1, or Left / Right here: the other settings pages");
+    } else if (s_sel >= 0 && s_sel < (int)r.size() && r[s_sel] == kRowRepairGarage) {
+        RECT rc = { kPx0 + 40, kHelpY, kPx1 - 40, kRule2 - 6 };
+        HGDIOBJ o = SelectObject(dc, fHelp);
+        SetTextColor(dc, grey(150)); SetTextAlign(dc, TA_LEFT | TA_TOP);
+        DrawTextW(dc, L"Scan your GT5 save for glitched garage cars (missing 2.00+ fields or blank data), back up the save, repair or remove them, and restart.", -1, &rc, DT_WORDBREAK | DT_NOPREFIX | DT_CENTER);
+        SelectObject(dc, o);
     } else if (!wheel_line.empty()) {
         text_in(dc, fHelp, kPx0 + 40, kHelpY, kPx1 - 40, kRule2 - 6, grey(150), wheel_line.c_str());
     }
