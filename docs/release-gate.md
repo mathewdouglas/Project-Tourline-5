@@ -61,6 +61,7 @@ Every optimization flag retains its runtime environment-variable kill switch:
 | `GCM_WALK_2D_FAST` | **ON** (`1`) | `GCM_WALK_2D_FAST=0` | Walker NV3062/NV308A inline-transfer fast path inside `GCM_WALK_FAST`/`GCM_FIFO_BURST` |
 | `GT5P_W6_SPLIT` | **ON** (`1` -> 2 lanes; `2..4` explicit) | `GT5P_W6_SPLIT=0` | Bounded unpruned W6 (`wid=6`) multi-core split + host-avoid affinity (`present`, `present-replay`, lanes off guest PPU CPUs when `>4` CPUs) |
 | `RSX_WARMUP_BG_FAST` | **ON** (`1`) | `RSX_WARMUP_BG_FAST=0` | Parallel low-priority background menu PSO warmup (`RSX_WARMUP_BG_THREADS` override, yields to live demand builds) + SSE4.1 `off_rt_get_impl` pixel init |
+| `PT5_RPCS3_HEADLESS_TEARDOWN_FIX` | **ON** (`1`) | `PT5_RPCS3_HEADLESS_TEARDOWN_FIX=0` | Launcher (`tourline5.exe`): accept headless RPCS3 `0xC0000409` teardown with empty stderr when `installed=1` and fresh `log/RPCS3.log` confirms `GUI: Successfully installed ... title_id=BCUS98114` (`#103`) |
 | `SPU_MFC_FAST` | **OFF** (`0`) — *parked, re-test at 0.8.0* | `SPU_MFC_FAST=1`, `SPU_MFC_FAST_GET=0`, `SPU_MFC_FAST_PUT=0`, `SPU_MFC_FAST_TAG=0` | B0: W6-only host MFC fast path |
 
 ## Accepted Waivers

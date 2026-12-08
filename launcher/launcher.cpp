@@ -595,6 +595,8 @@ static CopyState* package_progress = nullptr;
 static DWORD install_package(const fs::path& rpcs3, const std::wstring& args, const fs::path& game, uint64_t expected_files = PT5_DISC_PKG_INSTALLED_FILES, uint64_t expected_bytes = PT5_DISC_PKG_INSTALLED_BYTES) {
     Handle job(INVALID_HANDLE_VALUE), process(INVALID_HANDLE_VALUE); DWORD pid = 0;
     const bool headless = package_progress != nullptr;
+    const auto rpcs3_log = rpcs3.parent_path() / L"log/RPCS3.log";
+    if (headless) { std::error_code ignored; fs::remove(rpcs3_log, ignored); }
     start_child(rpcs3, (headless ? L"--headless " : L"") + args, rpcs3.parent_path(), L"install-package", job, process, &pid);
     if (headless) {
         const auto deadline = GetTickCount64() + 30ull * 60 * 1000;
@@ -604,14 +606,26 @@ static DWORD install_package(const fs::path& rpcs3, const std::wstring& args, co
         }
         DWORD code = 1; GetExitCodeProcess(process.h, &code);
         // Pinned RPCS3 0.0.43-20583 extracts successfully, then its headless
-        // manual_typemap destructor aborts. Accept only this exact teardown
-        // signature, with the complete measured output; other failures stop.
+        // manual_typemap destructor aborts (0xC0000409). From a console parent
+        // it writes fixed_typemap.hpp:220 to stderr; from the GUI launcher
+        // (no parent console), install-package.err is empty while log/RPCS3.log
+        // records "GUI: Successfully installed ... (title_id=BCUS98114" (#103).
+        // PT5_RPCS3_HEADLESS_TEARDOWN_FIX=0 restores the stderr-only check.
         const bool installed = package_installed(game, expected_files, expected_bytes);
         if (code == 0xc0000409 && installed) {
             std::ifstream f(data/L"logs/install-package.err", std::ios::binary);
             std::string error((std::istreambuf_iterator<char>(f)), {});
             if (error.find("Emulation object is unavailable (process teardown)") != std::string::npos &&
-                error.find("fixed_typemap.hpp:220") != std::string::npos) code = 0;
+                error.find("fixed_typemap.hpp:220") != std::string::npos) {
+                code = 0;
+            } else if (error.empty() && env(L"PT5_RPCS3_HEADLESS_TEARDOWN_FIX") != L"0") {
+                std::ifstream lf(rpcs3_log, std::ios::binary);
+                std::string rlog((std::istreambuf_iterator<char>(lf)), {});
+                if (rlog.find("GUI: Successfully installed ") != std::string::npos &&
+                    rlog.find("title_id=BCUS98114") != std::string::npos) {
+                    code = 0;
+                }
+            }
         }
         if (code != 0 || !installed) {
             std::ofstream f(data/L"logs/install-package.err", std::ios::binary | std::ios::app);
