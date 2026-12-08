@@ -5,6 +5,29 @@ versions follow [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-09
+
+Major multi-core, command-walker, and shader-warmup performance improvements, live LOD/shadow and cockpit FOV settings for both `01.04` and `02.11`, and fixes for 2.11 installation (#103), garage save repair (#64/#73/#98/#105), raindrop HDR readbacks (#111), and rain/chrome car reflections (#112).
+
+### Added
+
+- **Live LOD & shadow/pass controls (`F1 > DETAIL`, `0026b2f`):** Runtime PPU-side RTTI/code-pattern hooks (`src/gt5p_lod.cpp`, persisted under `[detail]` in `gt5p_settings.toml`, zero overhead when at defaults) for both `01.04` and `02.11`: `Car detail` (`10–400%`), `Track detail` (`10–400%`), `Simplest models`, `Cars in shadows`, `Cars in reflections`, `Shadow distance` (`10–100%`), and `Shadow cascades` (`Auto / 0..4`).
+- **Cockpit field of view setting (`F1 > GAME`, `fa03938`):** Live vertical cockpit FOV adjustment for both `01.04` and `02.11`, supporting **Absolute** (`35°–90°` vertical with 16:9 horizontal readout) and **Relative** (`-10°` to `+40°` offset from each car's native FOV) modes.
+- **Garage save repair action (`F1 > System > Repair garage save`, #64, #73, #98, #105, `2d629ac`):** Repairs corrupted/incomplete `T_GARAGE` entries in `GT5.0` that triggered `ADHOC(nil object cannot be used as HObject.) global_status/Garage2.ad:75` crashes, with automatic timestamped backup before rewriting.
+- **Automated PGO retrain & stale-profile guard (`751e62d`):** Added `scripts/pgo/retrain_pgo.py` and `release_gate.py` Gate 0 PGO stale-function check (`hash_mismatch` / hot-function guard).
+
+### Changed
+
+- **Main CPU walker 2D inline-transfer fast path (`GCM_WALK_2D_FAST`, `08186f8`):** Fast-paths NV3062/NV308A inline-transfer bursts (batched `memcpy` on coherent single-line writes, `GCM_WALK_2D_FAST=0` rollback), cutting `walker_active_ms` by `0.41–0.60 ms/frame` across 12/12 matched pairs (`+1.61%` Monza 01.04, `+2.18%` Eiger, `+4.29%` Monza 2.11).
+- **W6 multi-core split with PPU CPU isolation (`GT5P_W6_SPLIT`, `18a7e2e`):** Bounded 2-lane `wid=6` execution with host-avoid PPU affinity (`GT5P_W6_SPLIT=0` rollback, `<=4`-CPU guard), improving FPS and race-clock ratio on 4/4 scenes (`+7.46%` Monza 01.04, `+2.84%` Rome, `+1.36%` Monza 2.11, `-33%` `>25 ms` frames on Monza 01.04).
+- **Parallel background menu PSO warmup & SSE4.1 RT init (`RSX_WARMUP_BG_FAST`, `6ad358f`):** Cuts menu warmup from `~16–27 s` to `~1.5 s` (`6,359` recipes) and reduces Kyoto first-appearance cold-PSO `record_ms` max by `82%` (`54.07 -> 9.73 ms`, `>100 ms` frames `0.33 -> 0`).
+
+### Fixed
+
+- **2.11 update failure in GUI launcher (#103, `444431b`):** Accepts verified headless RPCS3 `0xC0000409` teardown when `installed=1` and fresh `RPCS3.log` confirms successful `BCUS98114` installation (`PT5_RPCS3_HEADLESS_TEARDOWN_FIX=0` rollback).
+- **Blinding white HDR windshield raindrops in cockpit view (#111, `cc71cf6`):** Doubled `WB_SLOT` (`16384 -> 32768`) in `rsx_d3d12_backend.c` so `64x64` spherical environment map readbacks are no longer silently dropped under `RSX_HIGH_PRECISION=1`.
+- **Washed-out dark maroon/chrome car reflections on wet tracks (#112, `75a4b74`):** Suppressed `SET_SHADER_PACKER` linear-to-sRGB write encode on float render targets (`F_W16Z16Y16X16`, `F_W32Z32Y32X32`, `F_X32`; `RSX_FLOAT_SRGB_WR=1` rollback).
+
 ## [0.3.8] - 2026-12-07
 
 Recovers the `v0.3.7` RSX command-walker CPU regression (back to `v0.3.6` speed or better) and fixes Photo Mode display readback, capture scaling, and cold-cache tinting (#106).
