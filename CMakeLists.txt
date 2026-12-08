@@ -296,6 +296,7 @@ add_executable(gt5p
     src/gt5p_settings.cpp
     src/gt5p_patches.cpp
     src/gt5p_controls.cpp
+    src/gt5p_cockpit_fov.cpp
     src/gt5p_achievements.cpp
     src/gt5p_profview.cpp
     src/gt5p_debug_export.cpp
@@ -400,6 +401,17 @@ foreach(key IN ITEMS core vtable get set load save)
     list(APPEND GT5P_CONTROLS_DEFS "GT5P_CONTROLS_${upper}=${value}u")
 endforeach()
 set_source_files_properties(src/gt5p_controls.cpp PROPERTIES COMPILE_DEFINITIONS "${GT5P_CONTROLS_DEFS}")
+# Cockpit field of view (gt5-recomp port): this executable's in-car camera, checked at boot.
+set(GT5P_COCKPIT_DEFS "")
+foreach(key IN ITEMS vtable apply_opd apply fovy_code)
+    string(JSON value ERROR_VARIABLE missing GET "${GT5P_T}" "cockpit_${key}")
+    if(missing)
+        set(value 0)
+    endif()
+    string(TOUPPER "${key}" upper)
+    list(APPEND GT5P_COCKPIT_DEFS "GT5P_COCKPIT_${upper}=${value}u")
+endforeach()
+set_source_files_properties(src/gt5p_cockpit_fov.cpp PROPERTIES COMPILE_DEFINITIONS "${GT5P_COCKPIT_DEFS}")
 set_source_files_properties(src/gt5p_achievements.cpp PROPERTIES COMPILE_DEFINITIONS
     "GT5P_TITLE_ID=\"${GT5P_TITLE}\";GT5P_ACH_VERSION=\"${PROJECT_VERSION}\"")
 set_source_files_properties(src/gt5p_patches.cpp PROPERTIES COMPILE_DEFINITIONS

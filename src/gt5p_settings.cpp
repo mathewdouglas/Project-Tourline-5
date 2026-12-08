@@ -46,6 +46,7 @@ const char* const kEnvNames[] = {
     "GT5P_VBLANK_HZ", "SPURS_LANE_PIN", "SPURS_JL_SPU3", "GT5P_FLIP_INTERVAL", "GT5P_LOW_END", "RSX_SHADER_ASYNC", "RSX_SHADER_WARMUP", "RSX_SHADER_WARMUP_STARTUP", "RSX_PSO_ASYNC", "RSX_RACE_PREWARM", "PAD_SKIP_MOVIE", "RSX_SHADER_INTERP",
     "AUDIO_OUTPUT_CHANNELS", "PS3_USER_NAME",
     "GT5_PATCH_LOOSER_CHASE_CAMERA", "GT5_CHASE_CAM_DAMPER", "GT5_CHASE_CAM_MAX_ANGLE", "GT5_PATCH_UNLOCK_FPS",
+    "GT5P_COCKPIT_FOV_MODE", "GT5P_COCKPIT_FOV_DEG", "GT5P_COCKPIT_FOV_ADD",
     "PS3_WHEEL", "PS3_WHEEL_RANGE", "PS3_WHEEL_FFB", "PS3_WHEEL_FFB_INVERT", "PS3_WHEEL_FFB_SPRING",
     "PS3_WHEEL_FFB_MIN", "PS3_WHEEL_FFB_MUTE",
     "PS3_WHEEL_STEER", "PS3_WHEEL_PEDALS", "PS3_WHEEL_BUTTONS",
@@ -256,6 +257,7 @@ bool known_key(std::string_view section, std::string_view key)
         {"wheel", "preset"}, {"wheel", "steer"}, {"wheel", "pedals"}, {"wheel", "buttons"},
         {"game", "skip_movie"},       {"game", "smooth_colour"},    {"game", "anisotropy"},
         {"game", "looser_chase_camera"}, {"game", "chase_cam_damper"}, {"game", "chase_cam_max_angle"},
+        {"game", "cockpit_fov_mode"}, {"game", "cockpit_fov_deg"}, {"game", "cockpit_fov_add"},
         {"game", "unlock_fps"}, {"game", "throttle_linearity"},
         {"game", "player_name"},
         {"audio", "output"},
@@ -491,6 +493,14 @@ void parse_into(const toml::table& tbl, Gt5pSettings& s)
     read_bool(tbl["game"]["looser_chase_camera"], "game.looser_chase_camera", s.looser_chase_camera);
     read_int_range(tbl["game"]["chase_cam_damper"], "game.chase_cam_damper", 0, 300, s.chase_cam_damper);
     read_int_range(tbl["game"]["chase_cam_max_angle"], "game.chase_cam_max_angle", 0, 100, s.chase_cam_max_angle);
+    read_int_range(tbl["game"]["cockpit_fov_deg"], "game.cockpit_fov_deg", 0, 100, s.cockpit_fov_deg);
+    if (s.cockpit_fov_deg && s.cockpit_fov_deg < 30) s.cockpit_fov_deg = 30;   /* 0 = the game's */
+    read_int_range(tbl["game"]["cockpit_fov_add"], "game.cockpit_fov_add", -30, 60, s.cockpit_fov_add);
+    if (auto n = tbl["game"]["cockpit_fov_mode"]) {
+        const auto v = n.value<std::string>();
+        if (v && (*v == "absolute" || *v == "relative")) s.cockpit_fov_relative = *v == "relative";
+        else warn("game.cockpit_fov_mode must be \"absolute\" or \"relative\"; keeping the default");
+    }
     read_bool(tbl["game"]["unlock_fps"], "game.unlock_fps", s.unlock_fps);
     read_bool(tbl["game"]["throttle_linearity"], "game.throttle_linearity", s.throttle_linearity);
     if (auto n = tbl["game"]["player_name"]) {
@@ -599,6 +609,15 @@ void apply_env(const Gt5pSettings& s)
     set_default_env("GT5_CHASE_CAM_DAMPER", buf);
     snprintf(buf, sizeof buf, "%d", s.chase_cam_max_angle);
     set_default_env("GT5_CHASE_CAM_MAX_ANGLE", buf);
+    if (s.cockpit_fov_deg) {
+        snprintf(buf, sizeof buf, "%d", s.cockpit_fov_deg);
+        set_default_env("GT5P_COCKPIT_FOV_DEG", buf);
+    }
+    if (s.cockpit_fov_add) {
+        snprintf(buf, sizeof buf, "%d", s.cockpit_fov_add);
+        set_default_env("GT5P_COCKPIT_FOV_ADD", buf);
+    }
+    if (s.cockpit_fov_relative) set_default_env("GT5P_COCKPIT_FOV_MODE", "relative");
     if (s.unlock_fps) set_default_env("GT5_PATCH_UNLOCK_FPS", "1");
     if (s.throttle_linearity) set_default_env("GT5_PATCH_ACCURATE_THROTTLE_LINEARITY", "1");
     if (!s.player_name.empty()) set_default_env("PS3_USER_NAME", s.player_name.c_str());
@@ -711,6 +730,15 @@ void reflect_env(Gt5pSettings& s)
         char* end; const long n = strtol(e, &end, 10);
         if (*e && !*end) s.chase_cam_max_angle = n < 0 ? 0 : n > 100 ? 100 : (int)n;
     }
+    if (const char* e = getenv("GT5P_COCKPIT_FOV_DEG")) {
+        char* end; const long n = strtol(e, &end, 10);
+        if (*e && !*end) s.cockpit_fov_deg = n <= 0 ? 0 : n < 30 ? 30 : n > 100 ? 100 : (int)n;
+    }
+    if (const char* e = getenv("GT5P_COCKPIT_FOV_ADD")) {
+        char* end; const long n = strtol(e, &end, 10);
+        if (*e && !*end) s.cockpit_fov_add = n < -30 ? -30 : n > 60 ? 60 : (int)n;
+    }
+    if (const char* e = getenv("GT5P_COCKPIT_FOV_MODE")) s.cockpit_fov_relative = e[0] == 'r' || e[0] == 'R';
     { const char* e = getenv("GT5_PATCH_UNLOCK_FPS"); s.unlock_fps = e && e[0] && e[0] != '0'; }
     { const char* e = getenv("GT5_PATCH_ACCURATE_THROTTLE_LINEARITY"); s.throttle_linearity = e && e[0] && e[0] != '0'; }
     if (const char* e = getenv("PS3_VERBOSE")) s.verbose_log = (e[0] && e[0] != '0') ? 1 : 0;
@@ -932,6 +960,18 @@ bool gt5p_settings_save(const Gt5pSettings& s, const std::string& path)
          "# Looser chase camera max rotation angle, 0 to 100 (35 default, 30 vanilla).\n"
          "# Applies live. [GT5_CHASE_CAM_MAX_ANGLE]\n"
          "chase_cam_max_angle = " << s.chase_cam_max_angle << "\n"
+         "# Cockpit view field of view (from gt5-recomp; only the cockpit view changes,\n"
+         "# applies live). Mode \"absolute\" uses cockpit_fov_deg, \"relative\" uses\n"
+         "# cockpit_fov_add. [GT5P_COCKPIT_FOV_MODE]\n"
+         "cockpit_fov_mode = \"" << (s.cockpit_fov_relative ? "relative" : "absolute") << "\"\n"
+         "# Absolute: vertical degrees (top to bottom), 30 to 100, the same for every\n"
+         "# car; 60 vertical is about 91 horizontal at 16:9. 0 is the game's own.\n"
+         "# [GT5P_COCKPIT_FOV_DEG]\n"
+         "cockpit_fov_deg = " << s.cockpit_fov_deg << "\n"
+         "# Relative: degrees added to the game's own, -30 to 60 (negative = narrower),\n"
+         "# keeping the game's differences between cars. 0 is the game's own.\n"
+         "# [GT5P_COCKPIT_FOV_ADD]\n"
+         "cockpit_fov_add = " << s.cockpit_fov_add << "\n"
          "# Unlock FPS (RPCS3 patch, GT5 2.11): removes the 30/60 Hz flip-interval\n"
          "# cap in menus and races. Off by default. Applies live. [GT5_PATCH_UNLOCK_FPS]\n"
          "unlock_fps = " << (s.unlock_fps ? "true" : "false") << "\n"

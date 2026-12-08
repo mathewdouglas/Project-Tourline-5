@@ -47,6 +47,7 @@
 #include "gt5p_settings.h"
 #include "gt5p_patches.h"
 #include "gt5p_controls.h"
+#include "gt5p_cockpit_fov.h"
 #include "gt5p_debug_export.h"
 #include "gt5p_glyphs.h"
 #include "gt5p_keymap.h"
@@ -664,6 +665,40 @@ const std::vector<Item>& items()
           [](const UiSettings& s) { return s.shadow_cascades; },
           [](UiSettings& s, int v) { s.shadow_cascades = v; },
           [](int) { /* pushed in set_value via gt5p_lod_apply */ } },
+        { L"GAME", L"Cockpit FOV mode",
+          L"Absolute sets the cockpit view's field of view itself, the same for every car (the "
+          L"number FOV calculators give). Relative adds degrees to the game's own, which keeps the "
+          L"game's differences between cars. Only the cockpit view changes. Applies live. From "
+          L"gt5-recomp.",
+          "GT5P_COCKPIT_FOV_MODE", { {0, L"Absolute"}, {1, L"Relative"} },
+          [](const UiSettings& s) { return s.cockpit_fov_relative ? 1 : 0; },
+          [](UiSettings& s, int v) { s.cockpit_fov_relative = v != 0; },
+          [](int v) { gt5p_cockpit_fov_set_relative(v != 0); } },
+        { L"GAME", L"Cockpit field of view",
+          L"The view from the driver's seat, in degrees top to bottom (vertical); the side-to-side "
+          L"angle at 16:9 is in brackets, and is wider at 21:9. Game default keeps the game's own, "
+          L"which varies by car. Only the cockpit view changes; bumper, roof and chase views stay "
+          L"as they are. Applies live.",
+          "GT5P_COCKPIT_FOV_DEG", { {0, L"Game default"},
+                                    {35, L"35\u00B0 (59\u00B0 at 16:9)"}, {40, L"40\u00B0 (66\u00B0 at 16:9)"},
+                                    {45, L"45\u00B0 (73\u00B0 at 16:9)"}, {50, L"50\u00B0 (79\u00B0 at 16:9)"},
+                                    {55, L"55\u00B0 (86\u00B0 at 16:9)"}, {60, L"60\u00B0 (91\u00B0 at 16:9)"},
+                                    {65, L"65\u00B0 (97\u00B0 at 16:9)"}, {70, L"70\u00B0 (102\u00B0 at 16:9)"},
+                                    {80, L"80\u00B0 (112\u00B0 at 16:9)"}, {90, L"90\u00B0 (121\u00B0 at 16:9)"} },
+          [](const UiSettings& s) { return s.cockpit_fov_deg; },
+          [](UiSettings& s, int v) { s.cockpit_fov_deg = v; },
+          [](int v) { gt5p_cockpit_fov_set_deg(v); } },
+        { L"GAME", L"Cockpit field of view",
+          L"Degrees added to the game's own cockpit field of view, top to bottom (negative is "
+          L"narrower). The game's own varies by car, and stays different between cars. Only the "
+          L"cockpit view changes; bumper, roof and chase views stay as they are. Applies live.",
+          "GT5P_COCKPIT_FOV_ADD", { {-10, L"10\u00B0 narrower"}, {-5, L"5\u00B0 narrower"}, {0, L"Game default"},
+                                    {5, L"5\u00B0 wider"}, {10, L"10\u00B0 wider"}, {15, L"15\u00B0 wider"},
+                                    {20, L"20\u00B0 wider"}, {25, L"25\u00B0 wider"}, {30, L"30\u00B0 wider"},
+                                    {40, L"40\u00B0 wider"} },
+          [](const UiSettings& s) { return s.cockpit_fov_add; },
+          [](UiSettings& s, int v) { s.cockpit_fov_add = v; },
+          [](int v) { gt5p_cockpit_fov_set_add(v); } },
         { L"PATCHES", L"Looser chase camera",
           L"RPCS3 Looser Chase Camera patch: lets the chase camera sway freely with steering "
           L"and drift instead of locking rigidly behind the car. Applies live.",
@@ -866,6 +901,10 @@ std::vector<int> rows()
     const wchar_t* sec = sections()[s_section];
     for (int i = 0; i < (int)items().size(); i++) if (!wcscmp(items()[i].section, sec) && (!launcher_item(items()[i]) || pt5_restart::managed()) &&
             (!env_is(items()[i], "GT5P_MOD") || mods_available()) &&
+            ((!env_is(items()[i], "GT5P_COCKPIT_FOV_MODE") && !env_is(items()[i], "GT5P_COCKPIT_FOV_DEG") &&
+              !env_is(items()[i], "GT5P_COCKPIT_FOV_ADD")) || gt5p_cockpit_fov_available()) &&
+            (!env_is(items()[i], "GT5P_COCKPIT_FOV_DEG") || !s_edit.cockpit_fov_relative) &&
+            (!env_is(items()[i], "GT5P_COCKPIT_FOV_ADD") || s_edit.cockpit_fov_relative) &&
             (gt5p_patches_has_chase_cam() || !(env_is(items()[i], "GT5_PATCH_LOOSER_CHASE_CAMERA") ||
                 env_is(items()[i], "GT5_CHASE_CAM_DAMPER") || env_is(items()[i], "GT5_CHASE_CAM_MAX_ANGLE"))) &&
             (gt5p_patches_has_throttle_linearity() || !env_is(items()[i], "GT5_PATCH_ACCURATE_THROTTLE_LINEARITY")) &&

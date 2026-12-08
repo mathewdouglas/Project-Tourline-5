@@ -1292,6 +1292,8 @@ int main(int argc, char* argv[])
     ppu_recomp_register();
     extern void gt5p_controls_install();
     gt5p_controls_install();
+    extern void gt5p_cockpit_fov_install();
+    gt5p_cockpit_fov_install();
     extern void gt5p_syncwait_install();
     gt5p_syncwait_install();
     ppu_install_thread_trampoline();

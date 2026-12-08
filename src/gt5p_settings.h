@@ -80,6 +80,9 @@ struct Gt5pSettings {
     bool looser_chase_camera = false; /* RPCS3 Looser Chase Camera patch (GT5_PATCH_LOOSER_CHASE_CAMERA) */
     int chase_cam_damper = 90;        /* chase camera spring damper, 0..300 (vanilla 300) */
     int chase_cam_max_angle = 35;     /* chase camera max rotation angle, 0..100 (vanilla 30) */
+    bool cockpit_fov_relative = false; /* cockpit field of view mode: absolute or relative (GT5P_COCKPIT_FOV_MODE) */
+    int cockpit_fov_deg = 0;          /* absolute: cockpit view's vertical field of view, 30..100 degrees; 0 = the game's (GT5P_COCKPIT_FOV_DEG) */
+    int cockpit_fov_add = 0;          /* relative: degrees added to the game's, -30..60; 0 = the game's (GT5P_COCKPIT_FOV_ADD) */
     bool unlock_fps = false;          /* RPCS3 Unlock FPS patch (GT5_PATCH_UNLOCK_FPS, 02.11) */
     bool throttle_linearity = false;  /* RPCS3 Accurate Throttle Linearity patch (GT5_PATCH_ACCURATE_THROTTLE_LINEARITY) */
     std::string player_name;    /* the PS3 user name the game shows; "" = "User" (PS3_USER_NAME) */
