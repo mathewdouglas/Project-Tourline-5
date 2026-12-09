@@ -1,5 +1,22 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-09, #93 (harsh car reflections), 2.11: anisotropic filtering on reflection cubes; fixed, reporter check owed.**
+- **Report.** The reporter's references (Viper GTS '99 and Speedster Turbo '00 in the dealership) show soft reflections, against our hard-edged bands that wash the paint out. 0.3.2's static-cube mip fix did not change it.
+- **Capture.** 2.11 used-car detail page (S2000), `RSX_CAP`:
+  - The car shaders (for example `fp 0x062DEA81`) read the specular reflection from unit 14, a cube at `0x04D40000`. The game renders it every frame: six linear 256x256 faces, each 256x511 with its mip chain stacked below (9 mip draws per face, each sampling the level above).
+  - `[RTCUBE]` builds it with 9 levels, and the captured mips are correct downsamples.
+  - The sample is wrapped in `rsx_s2l` (address gamma bits 7, faces written with `sw=1`). This decode runs after filtering, not per texel; that is a smaller difference, not changed here.
+- **Cause.** The game's filter `0x02062000` (trilinear) maps to bank sampler 13, which `RSX_ANISO` (default 16) makes anisotropic. DLSS also adds a negative bias to it. On curved panels the reflection vector's derivatives are very uneven, so anisotropic filtering picks far sharper mips than the console's isotropic trilinear.
+- **Measurement.** 4K, matched angles:
+  - `RSX_ANISO=1` against the default: visibly softer reflections on the hood and side.
+  - The fix matches `RSX_ANISO=1` on the car.
+  - No `PSO FAIL` or `CMD_CHECK` reports.
+- **Fix.** `rsx_samp_key()` sends a filtered cube unit (`format & 4`) to `s1`: trilinear, no anisotropy, no bias. Rollback: `RSX_CUBE_ANISO=1`. The interpreter fallback builds its own samplers and is unchanged.
+- **Not done.**
+  - No same-scene comparison with the reporter's references: neither the Speedster nor the Viper dealership was driven.
+  - Premium cars' reflections soften the same way; this is the console's filter.
+  - 01.04 was not run, but it uses the same runtime path.
+
 **2026-12-09, #104 (Unlock event rules): checked on 2.11; 01.04 mapped, not run.**
 - **Request.** NASCAR Special Events force ASM on, and the reporter wants it off.
 - **Where the rules come from.** Event rules are the `<constraint>` block of `textdata/gt5/special_event/*.xml`. A value of -1 means the player's choice; any other value is forced.
