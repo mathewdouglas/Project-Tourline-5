@@ -33,6 +33,7 @@ int g_gt5_patch_analogue_dials_in_all_cameras = 0;
 int g_gt5_patch_use_2x_msaa_in_720p_mode = 0;
 int g_gt5_patch_unlock_fps = 0;
 int g_gt5_patch_accurate_throttle_linearity = 0;
+int g_gt5_patch_unlock_event_rules = 0; /* 0 off, 1 driving assists, 2 assists and tyres */
 }
 
 static void write_be_f32(uint32_t ea, float val)
@@ -99,6 +100,99 @@ extern "C" void gt5p_patch_throttle_linearity_hook(ppu_context* ctx)
     else
         v = (v - 0x2000u) / 3u + 0x6000u;
     ctx->gpr[3] = (uint64_t)v;
+}
+
+/* Unlock Event Rules (issue #104). Runs at the common exit of the game's
+ * event Constraint reader (01.04 func_000F1820 at 0x000F2C94, `this` in r27;
+ * 02.11 func_000F2568 at 0x000F3FAC, `this` in r26). Each XML field is a
+ * big-endian s32 where -1 means "the player's choice" and anything else is
+ * forced by the event (the NASCAR events force ASM on, TCS and the driving
+ * line off). Level 1 frees the driving assists; level 2 also frees the tyre
+ * limits/requirements. Suggestions, simulation and qualification are kept.
+ * Takes effect for events the game reads after it is switched on. */
+#if GT5P_CHASE_CAM_V211
+#define GT5P_EVENT_RULES_THIS_GPR 26
+#else
+#define GT5P_EVENT_RULES_THIS_GPR 27
+#endif
+extern "C" void gt5p_patch_event_rules_hook(ppu_context* ctx)
+{
+    const int level = g_gt5_patch_unlock_event_rules;
+    const uint32_t c = (uint32_t)ctx->gpr[GT5P_EVENT_RULES_THIS_GPR];
+    if (level <= 0 || !vm_base || !c) return;
+    /* transmission, driving_line, asm, tcs, abs, active_steering */
+    static const uint32_t assists[] = { 0x00, 0x04, 0x08, 0x0C, 0x14, 0x34 };
+    /* limit_tire_f, need_tire_f, limit_tire_r, need_tire_r */
+    static const uint32_t tyres[] = { 0x18, 0x1C, 0x24, 0x28 };
+    static const char* const assist_names[] = { "transmission", "driving_line", "asm", "tcs", "abs", "active_steering" };
+    static const char* const tyre_names[] = { "limit_tire_f", "need_tire_f", "limit_tire_r", "need_tire_r" };
+    static volatile long logged = 0;
+    char line[256];
+    int n = 0;
+    auto free_field = [&](uint32_t off, const char* name) {
+        uint32_t be;
+        memcpy(&be, vm_base + c + off, 4);
+        const int32_t v = (int32_t)(((be & 0xFFu) << 24) | ((be & 0xFF00u) << 8) | ((be >> 8) & 0xFF00u) | (be >> 24));
+        if (v == -1) return;
+        if (n < (int)sizeof line - 40) n += snprintf(line + n, sizeof line - n, " %s %d", name, (int)v);
+        const uint32_t free_be = 0xFFFFFFFFu;
+        memcpy(vm_base + c + off, &free_be, 4);
+    };
+    for (int i = 0; i < 6; i++) free_field(assists[i], assist_names[i]);
+    if (level >= 2)
+        for (int i = 0; i < 4; i++) free_field(tyres[i], tyre_names[i]);
+    /* One line per event that had forced values, first 32 only. */
+    if (n && logged < 32) { logged++; fprintf(stderr, "[event-rules] freed:%s\n", line); }
+}
+
+/* The same fields reach the game's scripts through Constraint's accessors
+ * (02.11 func_000C5914..func_000C6484, one per field, registered by
+ * func_000F2200): each reads the field before `extsw r4,r4` and stores a
+ * value with `stw r3,off(r28)`. These hooks run before those instructions,
+ * so the scripts both see and store "player's choice" (-1) for the freed
+ * fields whatever path filled the struct. One function per class of field. */
+static void event_rules_log(const char* what, uint64_t v)
+{
+    static volatile long logged = 0;
+    if ((int32_t)v != -1 && logged < 32) {
+        logged++;
+        fprintf(stderr, "[event-rules] %s %d -> -1\n", what, (int)(int32_t)v);
+    }
+}
+extern "C" void gt5p_patch_event_rules_get_assist(ppu_context* ctx)
+{
+    if (g_gt5_patch_unlock_event_rules < 1) return;
+    event_rules_log("get assist", ctx->gpr[4]);
+    ctx->gpr[4] = 0xFFFFFFFFull;
+}
+extern "C" void gt5p_patch_event_rules_set_assist(ppu_context* ctx)
+{
+    if (g_gt5_patch_unlock_event_rules < 1) return;
+    event_rules_log("set assist", ctx->gpr[3]);
+    ctx->gpr[3] = 0xFFFFFFFFFFFFFFFFull;
+}
+extern "C" void gt5p_patch_event_rules_get_tyre(ppu_context* ctx)
+{
+    if (g_gt5_patch_unlock_event_rules < 2) return;
+    event_rules_log("get tyre", ctx->gpr[4]);
+    ctx->gpr[4] = 0xFFFFFFFFull;
+}
+extern "C" void gt5p_patch_event_rules_set_tyre(ppu_context* ctx)
+{
+    if (g_gt5_patch_unlock_event_rules < 2) return;
+    event_rules_log("set tyre", ctx->gpr[3]);
+    ctx->gpr[3] = 0xFFFFFFFFFFFFFFFFull;
+}
+
+extern "C" bool gt5p_patches_has_event_rules(void)
+{
+    return GT5P_CHASE_CAM_BSS != 0u;
+}
+
+extern "C" void gt5p_patches_apply_event_rules(int level)
+{
+    if (!gt5p_patches_has_event_rules()) level = 0;
+    g_gt5_patch_unlock_event_rules = level < 0 ? 0 : level > 2 ? 2 : level;
 }
 
 extern "C" void gt5p_patches_apply_chase_cam(bool enabled, int damper, int max_angle)
@@ -169,6 +263,16 @@ extern "C" void gt5p_patches_apply_boot(void)
         if (on) {
             gt5p_patches_apply_throttle_linearity(true);
             printf("[GT5P] patch: Accurate Throttle Linearity enabled\n");
+        }
+    }
+
+    if (gt5p_patches_has_event_rules()) {
+        const char* e = getenv("GT5_PATCH_UNLOCK_EVENT_RULES");
+        const int level = (e && e[0]) ? atoi(e) : s.unlock_event_rules;
+        if (level > 0) {
+            gt5p_patches_apply_event_rules(level);
+            printf("[GT5P] patch: Unlock Event Rules enabled (%s)\n",
+                   g_gt5_patch_unlock_event_rules >= 2 ? "assists and tyres" : "assists");
         }
     }
 

@@ -45,7 +45,7 @@ const char* const kEnvNames[] = {
     "PAD_NO_SDL", "PAD_NO_KEYBOARD", "PS3_VERBOSE",
     "GT5P_VBLANK_HZ", "SPURS_LANE_PIN", "SPURS_JL_SPU3", "GT5P_FLIP_INTERVAL", "GT5P_LOW_END", "RSX_SHADER_ASYNC", "RSX_SHADER_WARMUP", "RSX_SHADER_WARMUP_STARTUP", "RSX_PSO_ASYNC", "RSX_RACE_PREWARM", "PAD_SKIP_MOVIE", "RSX_SHADER_INTERP",
     "AUDIO_OUTPUT_CHANNELS", "PS3_USER_NAME",
-    "GT5_PATCH_LOOSER_CHASE_CAMERA", "GT5_CHASE_CAM_DAMPER", "GT5_CHASE_CAM_MAX_ANGLE", "GT5_PATCH_UNLOCK_FPS",
+    "GT5_PATCH_LOOSER_CHASE_CAMERA", "GT5_CHASE_CAM_DAMPER", "GT5_CHASE_CAM_MAX_ANGLE", "GT5_PATCH_UNLOCK_FPS", "GT5_PATCH_UNLOCK_EVENT_RULES",
     "GT5P_COCKPIT_FOV_MODE", "GT5P_COCKPIT_FOV_DEG", "GT5P_COCKPIT_FOV_ADD",
     "PS3_WHEEL", "PS3_WHEEL_RANGE", "PS3_WHEEL_FFB", "PS3_WHEEL_FFB_INVERT", "PS3_WHEEL_FFB_SPRING",
     "PS3_WHEEL_FFB_MIN", "PS3_WHEEL_FFB_MUTE",
@@ -258,7 +258,7 @@ bool known_key(std::string_view section, std::string_view key)
         {"game", "skip_movie"},       {"game", "smooth_colour"},    {"game", "anisotropy"},
         {"game", "looser_chase_camera"}, {"game", "chase_cam_damper"}, {"game", "chase_cam_max_angle"},
         {"game", "cockpit_fov_mode"}, {"game", "cockpit_fov_deg"}, {"game", "cockpit_fov_add"},
-        {"game", "unlock_fps"}, {"game", "throttle_linearity"},
+        {"game", "unlock_fps"}, {"game", "throttle_linearity"}, {"game", "unlock_event_rules"},
         {"game", "player_name"},
         {"audio", "output"},
         {"performance", "vblank_hz"}, {"performance", "lane_pinning"},
@@ -503,6 +503,11 @@ void parse_into(const toml::table& tbl, Gt5pSettings& s)
     }
     read_bool(tbl["game"]["unlock_fps"], "game.unlock_fps", s.unlock_fps);
     read_bool(tbl["game"]["throttle_linearity"], "game.throttle_linearity", s.throttle_linearity);
+    if (auto n = tbl["game"]["unlock_event_rules"]) {
+        const auto v = n.value<std::string>();
+        if (v && (*v == "off" || *v == "assists" || *v == "all")) s.unlock_event_rules = *v == "all" ? 2 : *v == "assists" ? 1 : 0;
+        else warn("game.unlock_event_rules must be \"off\", \"assists\" or \"all\"; keeping \"off\"");
+    }
     if (auto n = tbl["game"]["player_name"]) {
         const auto v = n.value<std::string>();
         if (v && gt5p_player_name_ok(*v)) s.player_name = *v;
@@ -620,6 +625,7 @@ void apply_env(const Gt5pSettings& s)
     if (s.cockpit_fov_relative) set_default_env("GT5P_COCKPIT_FOV_MODE", "relative");
     if (s.unlock_fps) set_default_env("GT5_PATCH_UNLOCK_FPS", "1");
     if (s.throttle_linearity) set_default_env("GT5_PATCH_ACCURATE_THROTTLE_LINEARITY", "1");
+    if (s.unlock_event_rules) set_default_env("GT5_PATCH_UNLOCK_EVENT_RULES", s.unlock_event_rules >= 2 ? "2" : "1");
     if (!s.player_name.empty()) set_default_env("PS3_USER_NAME", s.player_name.c_str());
     if (s.verbose_log >= 0) set_default_env("PS3_VERBOSE", s.verbose_log ? "1" : "0");
     set_default_env("AUDIO_OUTPUT_CHANNELS", s.audio_channels == 6 ? "6" : s.audio_channels == 8 ? "8" : s.audio_channels == 0 ? "auto" : "2");
@@ -741,6 +747,7 @@ void reflect_env(Gt5pSettings& s)
     if (const char* e = getenv("GT5P_COCKPIT_FOV_MODE")) s.cockpit_fov_relative = e[0] == 'r' || e[0] == 'R';
     { const char* e = getenv("GT5_PATCH_UNLOCK_FPS"); s.unlock_fps = e && e[0] && e[0] != '0'; }
     { const char* e = getenv("GT5_PATCH_ACCURATE_THROTTLE_LINEARITY"); s.throttle_linearity = e && e[0] && e[0] != '0'; }
+    { const char* e = getenv("GT5_PATCH_UNLOCK_EVENT_RULES"); const int n = e ? atoi(e) : 0; s.unlock_event_rules = n < 0 ? 0 : n > 2 ? 2 : n; }
     if (const char* e = getenv("PS3_VERBOSE")) s.verbose_log = (e[0] && e[0] != '0') ? 1 : 0;
     if (const char* e = getenv("AUDIO_OUTPUT_CHANNELS"))
         s.audio_channels = (e[0] == 'a' || e[0] == 'A') ? 0 : atoi(e) == 6 ? 6 : atoi(e) == 8 ? 8 : 2;
@@ -979,6 +986,11 @@ bool gt5p_settings_save(const Gt5pSettings& s, const std::string& path)
          "# linearity to 1:1 with your input without altering brake, steering, or\n"
          "# wheel pedals. Applies live. [GT5_PATCH_ACCURATE_THROTTLE_LINEARITY]\n"
          "throttle_linearity = " << (s.throttle_linearity ? "true" : "false") << "\n"
+         "# Unlock event rules: lets you change driving options an event forces (the\n"
+         "# NASCAR special events force ASM on). \"assists\" frees ABS, TCS, ASM, active\n"
+         "# steering, driving line and transmission; \"all\" also frees tyre limits.\n"
+         "# Off by default. Applies to events opened afterwards. [GT5_PATCH_UNLOCK_EVENT_RULES]\n"
+         "unlock_event_rules = \"" << (s.unlock_event_rules >= 2 ? "all" : s.unlock_event_rules ? "assists" : "off") << "\"\n"
          "# Your name in the game (profile, race results), up to 16 letters, digits,\n"
          "# spaces or . - _ '. Empty: \"User\". Restart to apply. [PS3_USER_NAME]\n"
          "player_name = \"" << s.player_name << "\"\n"

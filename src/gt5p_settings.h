@@ -85,6 +85,7 @@ struct Gt5pSettings {
     int cockpit_fov_add = 0;          /* relative: degrees added to the game's, -30..60; 0 = the game's (GT5P_COCKPIT_FOV_ADD) */
     bool unlock_fps = false;          /* RPCS3 Unlock FPS patch (GT5_PATCH_UNLOCK_FPS, 02.11) */
     bool throttle_linearity = false;  /* RPCS3 Accurate Throttle Linearity patch (GT5_PATCH_ACCURATE_THROTTLE_LINEARITY) */
+    int unlock_event_rules = 0;       /* event rules the player may change: 0 off, 1 assists, 2 assists and tyres (GT5_PATCH_UNLOCK_EVENT_RULES, #104) */
     std::string player_name;    /* the PS3 user name the game shows; "" = "User" (PS3_USER_NAME) */
 
     /* [audio] */

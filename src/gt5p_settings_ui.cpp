@@ -736,6 +736,14 @@ const std::vector<Item>& items()
           [](const UiSettings& s) { return s.unlock_fps ? 1 : 0; },
           [](UiSettings& s, int v) { s.unlock_fps = v != 0; },
           [](int v) { gt5p_patches_apply_unlock_fps(v != 0); } },
+        { L"PATCHES", L"Unlock event rules",
+          L"Lets you change driving options an event forces (the NASCAR special events force ASM on). "
+          L"Assists frees ABS, TCS, ASM, active steering, driving line and transmission; All also frees "
+          L"tyre limits. Applies to events you open afterwards.",
+          "GT5_PATCH_UNLOCK_EVENT_RULES", { {0, L"Off"}, {1, L"Assists"}, {2, L"All"} },
+          [](const UiSettings& s) { return s.unlock_event_rules; },
+          [](UiSettings& s, int v) { s.unlock_event_rules = v; },
+          [](int v) { gt5p_patches_apply_event_rules(v); } },
         { L"GAME", L"Sound output",
           L"GT5 mixes 5.1 surround. Stereo folds it down. 5.1 or 7.1 sends it to surround "
           L"speakers (7.1's side pair stays silent); Auto follows the Windows speaker setup. Restart to apply.",
@@ -908,7 +916,8 @@ std::vector<int> rows()
             (gt5p_patches_has_chase_cam() || !(env_is(items()[i], "GT5_PATCH_LOOSER_CHASE_CAMERA") ||
                 env_is(items()[i], "GT5_CHASE_CAM_DAMPER") || env_is(items()[i], "GT5_CHASE_CAM_MAX_ANGLE"))) &&
             (gt5p_patches_has_throttle_linearity() || !env_is(items()[i], "GT5_PATCH_ACCURATE_THROTTLE_LINEARITY")) &&
-            (gt5p_patches_has_unlock_fps() || !env_is(items()[i], "GT5_PATCH_UNLOCK_FPS"))) r.push_back(i);
+            (gt5p_patches_has_unlock_fps() || !env_is(items()[i], "GT5_PATCH_UNLOCK_FPS")) &&
+            (gt5p_patches_has_event_rules() || !env_is(items()[i], "GT5_PATCH_UNLOCK_EVENT_RULES"))) r.push_back(i);
     const char* ready211=getenv("GT5P_VERSION_211_READY");
     const char* supported211=getenv("GT5P_VERSION_211_SUPPORTED");
     if (pt5_restart::managed() && !wcscmp(sec,L"GAME") && supported211 && !strcmp(supported211,"1") && (!ready211 || strcmp(ready211,"1"))) r.push_back(kRowSetup211);

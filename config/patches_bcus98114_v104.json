@@ -63,6 +63,153 @@
       "hook": "gt5p_patch_throttle_linearity_hook",
       "guard": "g_gt5_patch_accurate_throttle_linearity",
       "note": "Accurate Throttle Linearity"
+    },
+    {
+      "addr": "0x000F2C94",
+      "orig": "0x38210290",
+      "hook": "gt5p_patch_event_rules_hook",
+      "guard": "g_gt5_patch_unlock_event_rules",
+      "note": "Unlock Event Rules (issue #104): end of the event Constraint reader"
+    },
+    {
+      "addr": "0x000CA7CC",
+      "orig": "0x7C8407B4",
+      "hook": "gt5p_patch_event_rules_get_assist",
+      "guard": "g_gt5_patch_unlock_event_rules",
+      "note": "Unlock Event Rules (issue #104): Constraint.transmission get (func_000CA794)"
+    },
+    {
+      "addr": "0x000CA89C",
+      "orig": "0x907C0000",
+      "hook": "gt5p_patch_event_rules_set_assist",
+      "guard": "g_gt5_patch_unlock_event_rules",
+      "note": "Unlock Event Rules (issue #104): Constraint.transmission set (func_000CA794)"
+    },
+    {
+      "addr": "0x000CA6B8",
+      "orig": "0x7C8407B4",
+      "hook": "gt5p_patch_event_rules_get_assist",
+      "guard": "g_gt5_patch_unlock_event_rules",
+      "note": "Unlock Event Rules (issue #104): Constraint.driving_line get (func_000CA680)"
+    },
+    {
+      "addr": "0x000CA788",
+      "orig": "0x907C0004",
+      "hook": "gt5p_patch_event_rules_set_assist",
+      "guard": "g_gt5_patch_unlock_event_rules",
+      "note": "Unlock Event Rules (issue #104): Constraint.driving_line set (func_000CA680)"
+    },
+    {
+      "addr": "0x000CA5A4",
+      "orig": "0x7C8407B4",
+      "hook": "gt5p_patch_event_rules_get_assist",
+      "guard": "g_gt5_patch_unlock_event_rules",
+      "note": "Unlock Event Rules (issue #104): Constraint.asm get (func_000CA56C)"
+    },
+    {
+      "addr": "0x000CA674",
+      "orig": "0x907C0008",
+      "hook": "gt5p_patch_event_rules_set_assist",
+      "guard": "g_gt5_patch_unlock_event_rules",
+      "note": "Unlock Event Rules (issue #104): Constraint.asm set (func_000CA56C)"
+    },
+    {
+      "addr": "0x000CA490",
+      "orig": "0x7C8407B4",
+      "hook": "gt5p_patch_event_rules_get_assist",
+      "guard": "g_gt5_patch_unlock_event_rules",
+      "note": "Unlock Event Rules (issue #104): Constraint.tcs get (func_000CA458)"
+    },
+    {
+      "addr": "0x000CA560",
+      "orig": "0x907C000C",
+      "hook": "gt5p_patch_event_rules_set_assist",
+      "guard": "g_gt5_patch_unlock_event_rules",
+      "note": "Unlock Event Rules (issue #104): Constraint.tcs set (func_000CA458)"
+    },
+    {
+      "addr": "0x000CA37C",
+      "orig": "0x7C8407B4",
+      "hook": "gt5p_patch_event_rules_get_assist",
+      "guard": "g_gt5_patch_unlock_event_rules",
+      "note": "Unlock Event Rules (issue #104): Constraint.abs get (func_000CA344)"
+    },
+    {
+      "addr": "0x000CA44C",
+      "orig": "0x907C0014",
+      "hook": "gt5p_patch_event_rules_set_assist",
+      "guard": "g_gt5_patch_unlock_event_rules",
+      "note": "Unlock Event Rules (issue #104): Constraint.abs set (func_000CA344)"
+    },
+    {
+      "addr": "0x000C9ADC",
+      "orig": "0x7C8407B4",
+      "hook": "gt5p_patch_event_rules_get_assist",
+      "guard": "g_gt5_patch_unlock_event_rules",
+      "note": "Unlock Event Rules (issue #104): Constraint.active_steering get (func_000C9AA4)"
+    },
+    {
+      "addr": "0x000C9BAC",
+      "orig": "0x907C0034",
+      "hook": "gt5p_patch_event_rules_set_assist",
+      "guard": "g_gt5_patch_unlock_event_rules",
+      "note": "Unlock Event Rules (issue #104): Constraint.active_steering set (func_000C9AA4)"
+    },
+    {
+      "addr": "0x000CA268",
+      "orig": "0x7C8407B4",
+      "hook": "gt5p_patch_event_rules_get_tyre",
+      "guard": "g_gt5_patch_unlock_event_rules",
+      "note": "Unlock Event Rules (issue #104): Constraint.limit_tire_f get (func_000CA230)"
+    },
+    {
+      "addr": "0x000CA338",
+      "orig": "0x907C0018",
+      "hook": "gt5p_patch_event_rules_set_tyre",
+      "guard": "g_gt5_patch_unlock_event_rules",
+      "note": "Unlock Event Rules (issue #104): Constraint.limit_tire_f set (func_000CA230)"
+    },
+    {
+      "addr": "0x000CA154",
+      "orig": "0x7C8407B4",
+      "hook": "gt5p_patch_event_rules_get_tyre",
+      "guard": "g_gt5_patch_unlock_event_rules",
+      "note": "Unlock Event Rules (issue #104): Constraint.need_tire_f get (func_000CA11C)"
+    },
+    {
+      "addr": "0x000CA224",
+      "orig": "0x907C001C",
+      "hook": "gt5p_patch_event_rules_set_tyre",
+      "guard": "g_gt5_patch_unlock_event_rules",
+      "note": "Unlock Event Rules (issue #104): Constraint.need_tire_f set (func_000CA11C)"
+    },
+    {
+      "addr": "0x000C9F2C",
+      "orig": "0x7C8407B4",
+      "hook": "gt5p_patch_event_rules_get_tyre",
+      "guard": "g_gt5_patch_unlock_event_rules",
+      "note": "Unlock Event Rules (issue #104): Constraint.limit_tire_r get (func_000C9EF4)"
+    },
+    {
+      "addr": "0x000C9FFC",
+      "orig": "0x907C0024",
+      "hook": "gt5p_patch_event_rules_set_tyre",
+      "guard": "g_gt5_patch_unlock_event_rules",
+      "note": "Unlock Event Rules (issue #104): Constraint.limit_tire_r set (func_000C9EF4)"
+    },
+    {
+      "addr": "0x000C9E18",
+      "orig": "0x7C8407B4",
+      "hook": "gt5p_patch_event_rules_get_tyre",
+      "guard": "g_gt5_patch_unlock_event_rules",
+      "note": "Unlock Event Rules (issue #104): Constraint.need_tire_r get (func_000C9DE0)"
+    },
+    {
+      "addr": "0x000C9EE8",
+      "orig": "0x907C0028",
+      "hook": "gt5p_patch_event_rules_set_tyre",
+      "guard": "g_gt5_patch_unlock_event_rules",
+      "note": "Unlock Event Rules (issue #104): Constraint.need_tire_r set (func_000C9DE0)"
     }
   ]
 }

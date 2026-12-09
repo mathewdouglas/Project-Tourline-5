@@ -16,6 +16,7 @@ extern int g_gt5_patch_analogue_dials_in_all_cameras;
 extern int g_gt5_patch_use_2x_msaa_in_720p_mode;
 extern int g_gt5_patch_unlock_fps;
 extern int g_gt5_patch_accurate_throttle_linearity;
+extern int g_gt5_patch_unlock_event_rules;
 
 /* Call once after ELF load in main(). Reads settings + GT5_PATCH_* env vars
  * and writes any enabled boot-time data/BSS patches into guest memory. */
@@ -36,6 +37,11 @@ bool gt5p_patches_has_unlock_fps(void);
 /* Live toggle for Accurate Throttle Linearity (RPCS3 patch, 01.04 & 02.11). */
 void gt5p_patches_apply_throttle_linearity(bool enabled);
 bool gt5p_patches_has_throttle_linearity(void);
+
+/* Live level for Unlock Event Rules (issue #104): 0 off, 1 driving assists,
+ * 2 assists and tyres. Applies to events the game reads afterwards. */
+void gt5p_patches_apply_event_rules(int level);
+bool gt5p_patches_has_event_rules(void);
 
 #ifdef __cplusplus
 }

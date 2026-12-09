@@ -7,6 +7,7 @@ versions follow [SemVer](https://semver.org/).
 
 ### Added
 
+- **Unlock event rules (#104):** F1 > PATCHES > Unlock event rules (`game.unlock_event_rules = "off" | "assists" | "all"`, `GT5_PATCH_UNLOCK_EVENT_RULES=0|1|2`, default off) lets you change driving options an event forces, such as ASM, which the NASCAR special events force on. Assists frees ABS, TCS, ASM, active steering, driving line and transmission; All also frees the tyre limits and requirements. Event scripts set and read these fields through the game's `Constraint` accessors. Hooks in each field's setter and getter (2.11 `func_000C5914`..`func_000C6484`, 01.04 `func_000C9AA4`..`func_000CA794`) and at the end of the native event reader (01.04 `0x000F2C94`, 2.11 `0x000F3FAC`) replace a forced value with the game's "player's choice" value (-1). It applies to events opened after it is switched on, and logs the first 32 freed values (`[event-rules]`). Checked on 2.11 with Jeff Gordon NASCAR School tier 3 ("Raceday: Exiting Pit-lane"). With the patch off, Driving Options shows ASM locked On and driving line and TCS locked Off. With Assists, all three are selectable. 01.04 is mapped by the same function shapes but has not been run.
 - **Test input names:** `PAD_HOLD` scripts accept `L1`-`R3`, left-stick `SLEFT`/`SRIGHT`/`SUP`/`SDOWN` and right-stick `RLEFT`/`RRIGHT`/`RUP`/`RDOWN` (full deflection; `L2`/`R2` also drive the analog triggers). Nothing changes unless a script names them.
 
 ### Fixed
@@ -18,13 +19,13 @@ versions follow [SemVer](https://semver.org/).
 
 ## [0.4.1] - 2026-12-09
 
-Low-core simulation pacing fix (`GT5P_SIM_PRIO_BOOST`) and regression gate lanes, RecompLauncher frame-cap sync, updated v0.4.x–1.0.0 documentation, and second-launch shader warmup / RAM measurements.
+Low-core simulation pacing fix (`GT5P_SIM_PRIO_BOOST`) and regression gate lanes, RecompLauncher frame-cap sync, updated v0.4.xâ€“1.0.0 documentation, and second-launch shader warmup / RAM measurements.
 
 ### Added
 
 - **Catch-up simulation thread priority boost (`GT5P_SIM_PRIO_BOOST`, `61bdef4`):** Temporarily raises GT5's simulation thread (`9qstY`) to `THREAD_PRIORITY_HIGHEST` when a presented frame exceeds its vblank budget (`dvbl > flip_interval()`), restoring after 180 on-cadence vblanks (`=0` rollback). Preserves `GT5P_FEW_CPUS` cold-boot safety on `<= 4` logical CPUs while lifting 4c/4t crowded Monza real-time pace from `0.7245x` to `0.9898x` (`0.7243x -> 0.9927x` with 30 FPS cap).
 - **Low-core release-gate lanes (`scripts/test/release_gate.py --low-core`, `61bdef4`, `2b7fda5`):** Adds `4c/8t` (`GT5P_CPU_MASK=FF`), `4c/4t` cold-boot-to-race (`GT5P_CPU_MASK=55`), and `4c/4t` + 30 FPS cap (`GT5P_FLIP_INTERVAL=2`, `RSX_PRESENT_SYNC=1`) lanes with `clk_ratio` and `> 33.4 ms` reporting.
-- **Launcher frame-cap setting (`f376b90`):** Exposed `performance.frame_cap` (`60 fps` / `30 fps`) under **Video → Frame Cap** in `launcher/recomplauncher.json`, reading and writing the same `gt5p_settings.toml` key as `F1 > SYSTEM > Frame cap`.
+- **Launcher frame-cap setting (`f376b90`):** Exposed `performance.frame_cap` (`60 fps` / `30 fps`) under **Video â†’ Frame Cap** in `launcher/recomplauncher.json`, reading and writing the same `gt5p_settings.toml` key as `F1 > SYSTEM > Frame cap`.
 - **Cache warmup & RAM/paging measurements (`c0efce8`, `2b7fda5`):** Recorded second-launch warmup CPU share (`16.17%`), post-warmup resident RAM (`3.51 GiB`, `+785.7 MiB` from warmup), and kernel-bound Job Object 16 GB / 12 GB memory-cap checks in `notes/0.4.1-cache-ram.md` (triggering pull-forward of free-after-warmup / low-RAM sizing into `0.5.0`).
 
 ### Changed
@@ -37,16 +38,16 @@ Major multi-core, command-walker, and shader-warmup performance improvements, li
 
 ### Added
 
-- **Live LOD & shadow/pass controls (`F1 > DETAIL`, `0026b2f`):** Runtime PPU-side RTTI/code-pattern hooks (`src/gt5p_lod.cpp`, persisted under `[detail]` in `gt5p_settings.toml`, zero overhead when at defaults) for both `01.04` and `02.11`: `Car detail` (`10–400%`), `Track detail` (`10–400%`), `Simplest models`, `Cars in shadows`, `Cars in reflections`, `Shadow distance` (`10–100%`), and `Shadow cascades` (`Auto / 0..4`).
-- **Cockpit field of view setting (`F1 > GAME`, `fa03938`):** Live vertical cockpit FOV adjustment for both `01.04` and `02.11`, supporting **Absolute** (`35°–90°` vertical with 16:9 horizontal readout) and **Relative** (`-10°` to `+40°` offset from each car's native FOV) modes.
+- **Live LOD & shadow/pass controls (`F1 > DETAIL`, `0026b2f`):** Runtime PPU-side RTTI/code-pattern hooks (`src/gt5p_lod.cpp`, persisted under `[detail]` in `gt5p_settings.toml`, zero overhead when at defaults) for both `01.04` and `02.11`: `Car detail` (`10â€“400%`), `Track detail` (`10â€“400%`), `Simplest models`, `Cars in shadows`, `Cars in reflections`, `Shadow distance` (`10â€“100%`), and `Shadow cascades` (`Auto / 0..4`).
+- **Cockpit field of view setting (`F1 > GAME`, `fa03938`):** Live vertical cockpit FOV adjustment for both `01.04` and `02.11`, supporting **Absolute** (`35Â°â€“90Â°` vertical with 16:9 horizontal readout) and **Relative** (`-10Â°` to `+40Â°` offset from each car's native FOV) modes.
 - **Garage save repair action (`F1 > System > Repair garage save`, #64, #73, #98, #105, `2d629ac`):** Repairs corrupted/incomplete `T_GARAGE` entries in `GT5.0` that triggered `ADHOC(nil object cannot be used as HObject.) global_status/Garage2.ad:75` crashes, with automatic timestamped backup before rewriting.
 - **Automated PGO retrain & stale-profile guard (`751e62d`):** Added `scripts/pgo/retrain_pgo.py` and `release_gate.py` Gate 0 PGO stale-function check (`hash_mismatch` / hot-function guard).
 
 ### Changed
 
-- **Main CPU walker 2D inline-transfer fast path (`GCM_WALK_2D_FAST`, `08186f8`):** Fast-paths NV3062/NV308A inline-transfer bursts (batched `memcpy` on coherent single-line writes, `GCM_WALK_2D_FAST=0` rollback), cutting `walker_active_ms` by `0.41–0.60 ms/frame` across 12/12 matched pairs (`+1.61%` Monza 01.04, `+2.18%` Eiger, `+4.29%` Monza 2.11).
+- **Main CPU walker 2D inline-transfer fast path (`GCM_WALK_2D_FAST`, `08186f8`):** Fast-paths NV3062/NV308A inline-transfer bursts (batched `memcpy` on coherent single-line writes, `GCM_WALK_2D_FAST=0` rollback), cutting `walker_active_ms` by `0.41â€“0.60 ms/frame` across 12/12 matched pairs (`+1.61%` Monza 01.04, `+2.18%` Eiger, `+4.29%` Monza 2.11).
 - **W6 multi-core split with PPU CPU isolation (`GT5P_W6_SPLIT`, `18a7e2e`):** Bounded 2-lane `wid=6` execution with host-avoid PPU affinity (`GT5P_W6_SPLIT=0` rollback, `<=4`-CPU guard), improving FPS and race-clock ratio on 4/4 scenes (`+7.46%` Monza 01.04, `+2.84%` Rome, `+1.36%` Monza 2.11, `-33%` `>25 ms` frames on Monza 01.04).
-- **Parallel background menu PSO warmup & SSE4.1 RT init (`RSX_WARMUP_BG_FAST`, `6ad358f`):** Cuts menu warmup from `~16–27 s` to `~1.5 s` (`6,359` recipes) and reduces Kyoto first-appearance cold-PSO `record_ms` max by `82%` (`54.07 -> 9.73 ms`, `>100 ms` frames `0.33 -> 0`).
+- **Parallel background menu PSO warmup & SSE4.1 RT init (`RSX_WARMUP_BG_FAST`, `6ad358f`):** Cuts menu warmup from `~16â€“27 s` to `~1.5 s` (`6,359` recipes) and reduces Kyoto first-appearance cold-PSO `record_ms` max by `82%` (`54.07 -> 9.73 ms`, `>100 ms` frames `0.33 -> 0`).
 
 ### Fixed
 
@@ -60,7 +61,7 @@ Recovers the `v0.3.7` RSX command-walker CPU regression (back to `v0.3.6` speed 
 
 ### Fixed
 
-- **RSX command-walker CPU regression (`d8c7e0b`):** Gated Step I (`g_s2b_stepi_on`) and replay-capture (`g_rsx_rcap_active`) hot-loop diagnostic hooks behind `#ifdef RSX_STEP_I_BUILD` / `#ifdef RSX_REPLAY_CAP_BUILD` (both default OFF in release builds) and rebuilt with fresh PGO profiles (`0` stale/hash-mismatch functions). Recovers the `v0.3.7` `rome_city` walker CPU regression (`+0.50 ms` shipped / `+1.15 ms` dev) back to `v0.3.6` speed or better while remaining bit-exact on Gates 1–3.
+- **RSX command-walker CPU regression (`d8c7e0b`):** Gated Step I (`g_s2b_stepi_on`) and replay-capture (`g_rsx_rcap_active`) hot-loop diagnostic hooks behind `#ifdef RSX_STEP_I_BUILD` / `#ifdef RSX_REPLAY_CAP_BUILD` (both default OFF in release builds) and rebuilt with fresh PGO profiles (`0` stale/hash-mismatch functions). Recovers the `v0.3.7` `rome_city` walker CPU regression (`+0.50 ms` shipped / `+1.15 ms` dev) back to `v0.3.6` speed or better while remaining bit-exact on Gates 1â€“3.
 - **Photo Mode black and stretched captures (#106, `790c76b`):** Read back the rendered display buffer and preserve the photo viewport at lower render resolutions so saved photos (`1620x1080`) and thumbnails (`216x216`) are full-size and unstretched.
 - **Photo Mode cold-shader-cache green/magenta tint (#106, `583f05b`):** Wait for the one-shot FP16 Photo Travel accumulation initializer draw via the bounded offscreen PSO wait even when the photo target exceeds the window, preventing stale VRAM NaNs in the red and blue channels on a cold shader cache.
 
@@ -75,7 +76,7 @@ RSX present/PSO/SRV fast-path improvements (Front A default ON), RecompLauncher 
 
 ### Known regression (accepted)
 
-- **Rome (`rome_city`) walker CPU regression:** Clean `n=5` interleaved `v0.3.6` vs `0.3.7` re-test read `59.33 → 57.64 FPS` (`-2.86%`, 95% CI `[-3.68%, -2.04%]`), caused by about `+1.15 ms/frame` walker CPU on `0.3.7` (also `~+1.0 ms` on `eiger_weather`, where FPS stayed flat at `59.58 → 59.35`, `-0.37%`). Not thermal drift; root cause not yet bisected; accepted by Mathew for `0.3.7` and deferred to the next release. The single `333.6 ms` Eiger hitch (`walker_wait_main 322.85 ms` on frame `5610`) did not reproduce in the `n=5` re-test (`0` frames `>100 ms` on either arm).
+- **Rome (`rome_city`) walker CPU regression:** Clean `n=5` interleaved `v0.3.6` vs `0.3.7` re-test read `59.33 â†’ 57.64 FPS` (`-2.86%`, 95% CI `[-3.68%, -2.04%]`), caused by about `+1.15 ms/frame` walker CPU on `0.3.7` (also `~+1.0 ms` on `eiger_weather`, where FPS stayed flat at `59.58 â†’ 59.35`, `-0.37%`). Not thermal drift; root cause not yet bisected; accepted by Mathew for `0.3.7` and deferred to the next release. The single `333.6 ms` Eiger hitch (`walker_wait_main 322.85 ms` on frame `5610`) did not reproduce in the `n=5` re-test (`0` frames `>100 ms` on either arm).
 
 ### Added
 
@@ -85,7 +86,7 @@ RSX present/PSO/SRV fast-path improvements (Front A default ON), RecompLauncher 
 
 ### Changed
 
-- **Front A (`A1–A4`) enabled by default** (`fa0fe1e`): prepass PSO key fix (`RSX_PREPASS_KEYFIX=0` rollback), skip redundant prepass PSO creation (`RSX_PREPASS_NOPSO=0`), fast last-PSO lookup (`RSX_PSO_LAST_FAST=0`), content-based `fplk` env filtering (`RSX_FPLK_CONTENT=0`), and fast SRV binding (`RSX_SRV_FAST=0`). Verified bit-exact on offline replay digest and per-frame backbuffer hashes.
+- **Front A (`A1â€“A4`) enabled by default** (`fa0fe1e`): prepass PSO key fix (`RSX_PREPASS_KEYFIX=0` rollback), skip redundant prepass PSO creation (`RSX_PREPASS_NOPSO=0`), fast last-PSO lookup (`RSX_PSO_LAST_FAST=0`), content-based `fplk` env filtering (`RSX_FPLK_CONTENT=0`), and fast SRV binding (`RSX_SRV_FAST=0`). Verified bit-exact on offline replay digest and per-frame backbuffer hashes.
 
 ### Fixed
 
@@ -103,8 +104,8 @@ Major 2.11 full-field race performance gains (audio/weather native parity, balan
 ### Changed
 
 - **2.11 native audio and weather kernels** (`gt5p_native_mixer.c`, `gt5p_native_eq.c`, `gt5p_native_eiger.c`, `gt5p_rain_a220`) ported to `BCUS98114-v211`, cutting `spurs-jc` audio CPU load in full-field races.
-- **Targeted SPURS lane pruning (`SPURS_LANE_PRUNE=2` default; `=1` old, `=0` off for all):** skips idle-streak pruning on the workload-flag receiver (`wid=4`), preventing 2.11's pre-append and `SPURS_FLAG_KICK_KEEP=2` follow-up kicks from locking lanes 1–3 out for 63 dispatches while keeping single-lane workloads (`wid=6`) pruned.
-- **Monza 2.11 (Mercedes SLS AMG, `-Car 10`, 2–32 s):** `42.5 → 52.2 FPS` (+22.8%), `p99 61.1 → 30.5 ms` (-50%, `0` frames >50 ms), `wid=4` rebalanced from `61.0 / 15.8 / 16.8 / 15.1%` to `38.5 / 38.4 / 38.5 / 38.6%`, `gFKsE` CPU halved (`19.2 → 9.2 ms/frame`).
+- **Targeted SPURS lane pruning (`SPURS_LANE_PRUNE=2` default; `=1` old, `=0` off for all):** skips idle-streak pruning on the workload-flag receiver (`wid=4`), preventing 2.11's pre-append and `SPURS_FLAG_KICK_KEEP=2` follow-up kicks from locking lanes 1â€“3 out for 63 dispatches while keeping single-lane workloads (`wid=6`) pruned.
+- **Monza 2.11 (Mercedes SLS AMG, `-Car 10`, 2â€“32 s):** `42.5 â†’ 52.2 FPS` (+22.8%), `p99 61.1 â†’ 30.5 ms` (-50%, `0` frames >50 ms), `wid=4` rebalanced from `61.0 / 15.8 / 16.8 / 15.1%` to `38.5 / 38.4 / 38.5 / 38.6%`, `gFKsE` CPU halved (`19.2 â†’ 9.2 ms/frame`).
 
 ## [0.3.5] - 2026-12-05
 
@@ -122,12 +123,12 @@ Faster full-field races on 2.11, lower CPU cost for indexed draws, and an option
 
 ### Monza benchmark
 
-Packaged 0.3.4 versus 0.3.5 RC `775e252`, at 720p with stock settings, car-list index 37, and the first 30 wall seconds after the race clock started. Each target used four warm-ups and two measured runs per build in A–B–B–A order. Opponent fields varied between starts.
+Packaged 0.3.4 versus 0.3.5 RC `775e252`, at 720p with stock settings, car-list index 37, and the first 30 wall seconds after the race clock started. Each target used four warm-ups and two measured runs per build in Aâ€“Bâ€“Bâ€“A order. Opponent fields varied between starts.
 
 | Engine | FPS | Process CPU ms/frame | Race clock / wall |
 | --- | ---: | ---: | ---: |
-| 2.11 | 31.31 → 36.62 (+17.0%) | 222.57 → 189.33 (−14.9%) | 0.9988× → 0.9969× |
-| 01.04 | 56.91 → 57.23 (+0.6%) | 109.09 → 107.99 (−1.0%) | 0.9990× → 0.9990× |
+| 2.11 | 31.31 â†’ 36.62 (+17.0%) | 222.57 â†’ 189.33 (âˆ’14.9%) | 0.9988Ã— â†’ 0.9969Ã— |
+| 01.04 | 56.91 â†’ 57.23 (+0.6%) | 109.09 â†’ 107.99 (âˆ’1.0%) | 0.9990Ã— â†’ 0.9990Ã— |
 
 ## [0.3.4] - 2026-11-30
 
@@ -228,7 +229,7 @@ Bug-fix, wheel-compatibility, game-patch, and RSX/SPU performance release.
 - **GT5 2.11 "PC Settings" hint stuck after leaving Options (#79):** Added `options_word` (`GT5P_OPTIONS_WORD=0x017E0D1C=1`) so the Options hint clears when returning to GT Mode as well as the Top Menu (without affecting F1 race pause).
 
 ### Changed / Performance
-- **Windows `GetWriteWatch` 256 KB sub-block texture tracking (`RSX_TEX_WRITE_WATCH=0` rollback):** Skips per-frame checksums on static textures — Rome texture checksums `-90%`, `present-replay` CPU `50.3% -> 44.0%` core (`-12.6%`); Car List checksums `-78%`, p99 `23.5 -> 22.5 ms`.
+- **Windows `GetWriteWatch` 256 KB sub-block texture tracking (`RSX_TEX_WRITE_WATCH=0` rollback):** Skips per-frame checksums on static textures â€” Rome texture checksums `-90%`, `present-replay` CPU `50.3% -> 44.0%` core (`-12.6%`); Car List checksums `-78%`, p99 `23.5 -> 22.5 ms`.
 - **FIFO multi-header state burst (`GCM_FIFO_BURST=0` rollback) & 4-lane `tex_dense_sum`:** Cuts Rome `present` FIFO walker CPU `55.3% -> 52.0%` core (`-0.50 ms/frame`).
 - **Additional runtime fast paths:** SSE2 `spu_shlqbii`/`spu_rotqbii` (`-DSPU_QBI_SCALAR` rollback), O(1) SPU stack-reset hint, row-gathered NV3089 blit (`GCM_FAST_BLIT=0` rollback), and `PSO_WARM_MAX` `8192 -> 16384` with `RSX_PSO_RESERVE=4096` for live draws.
 
@@ -251,7 +252,7 @@ Two headline additions: **steering wheel support with force feedback** and a maj
 
 ### Changed / Performance
 - **Native SPU geometry & weather stages (`b0196FF40` / 2.11 `b017BD780`, `b016B5B00`, `b01697100`):**
-  - 8-wide AVX2 vertex transforms (`0xAD30`, `GT5P_NATIVE_VTX=0`; `0xF970`, `GT5P_NATIVE_F970=0`), SSSE3 big-endian triangle-strip index decompressor (`0xA3C0` / `0xA408`, `GT5P_NATIVE_A3C0=0`), and single-pass SSE4.1/FMA RSX `CMP` normal/tangent packer (`0xC440` / `0xC5E0`, `GT5P_NATIVE_C440=0`) — all active on both 01.04 and 2.11 across every track, Car List, Garage, and Replay.
+  - 8-wide AVX2 vertex transforms (`0xAD30`, `GT5P_NATIVE_VTX=0`; `0xF970`, `GT5P_NATIVE_F970=0`), SSSE3 big-endian triangle-strip index decompressor (`0xA3C0` / `0xA408`, `GT5P_NATIVE_A3C0=0`), and single-pass SSE4.1/FMA RSX `CMP` normal/tangent packer (`0xC440` / `0xC5E0`, `GT5P_NATIVE_C440=0`) â€” all active on both 01.04 and 2.11 across every track, Car List, Garage, and Replay.
   - Native weather volume culling (`b016B5B00` `0xA220`, `GT5P_NATIVE_RAIN_VOL=0`) and tightened scalar-LUT Eiger rain grid pass (`b01697100` `0x8298`).
 - **RSX replay fast paths & D3D12 state-diffing:** 4-way O(1) texture cache hit (`RSX_TEX_FAST_HIT=0`), D3D12 draw-loop state-diffing (`RSX_D3D_STATE_DIFF=0`), range-guarded offscreen RT lookup, and unset-unit `s_srvc` fast path cut `present-replay` CPU by ~16% on dense city tracks like Rome.
 - **Cold-cache shader/pipeline stutter reduction:** `RSX_SHADER_WORKER_AFFINITY` now defaults on (`=0` off), `RSX_PSO_WAIT_CV` (`=0` old `Sleep(1)`) wakes offscreen PSO waits immediately, and `RSX_SHADER_WORKERS_RACE=2` (`=0` unlimited) caps concurrent DXC compiles during live races. Cold HSR `>100 ms` hitches dropped `19 -> 7` (-63%) and max hitch dropped `282.6 -> 171.3 ms` (-39%).
@@ -978,11 +979,11 @@ Summarised here; the evidence is in [docs/progress.md](docs/progress.md).
 ### Changed
 - Build against current ps3recomp `master` (`795ac34`) instead of the August
   snapshot branch `wip/gt5p-session-diagnostics`. Every toolkit PR this port
-  opened (#97–#112) has since merged. Boot went from a random 7–108 PDIPFS assets
+  opened (#97â€“#112) has since merged. Boot went from a random 7â€“108 PDIPFS assets
   to **116 in 8 of 8 runs**, and main no longer spins on the 264-byte allocation.
   A/B: the August lift on the new runtime gives 107 in 6 of 6 runs, so the
   runtime removed the nondeterminism and the re-lift (42,316 functions, up from
-  40,320) accounts for 107 → 116. Toolkit changes from sibling ports that plausibly
+  40,320) accounts for 107 â†’ 116. Toolkit changes from sibling ports that plausibly
   apply here, none yet shown to be the specific cause: per-thread TLS blocks
   (`cbeae9b`, found by Guitar Hero III), one callee-save snapshot per register in
   the lifter (`135b95a`, GH3), dropped NULL-page stores (`7228188`, GH3).
@@ -998,7 +999,7 @@ Summarised here; the evidence is in [docs/progress.md](docs/progress.md).
 - `ROADMAP.md`, `CHANGELOG.md`.
 
 ### Earlier
-Phases 1–15 predate this file; see [docs/progress.md](docs/progress.md). Highlights:
+Phases 1â€“15 predate this file; see [docs/progress.md](docs/progress.md). Highlights:
 NPDRM SELF decryption from a RAP, the `--hle-stubs` import path, SPU job capture
 and lift, jump-table recovery (`scripts/jumptables.py`), and the `longjmp`
 fix (`scripts/setjmp_patch.py`).

@@ -1,5 +1,26 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-09, #104 (Unlock event rules): checked on 2.11; 01.04 mapped, not run.**
+- **Request.** NASCAR Special Events force ASM on, and the reporter wants it off.
+- **Where the rules come from.** Event rules are the `<constraint>` block of `textdata/gt5/special_event/*.xml`. A value of -1 means the player's choice; any other value is forced.
+  - Jeff Gordon NASCAR School tier 3 (`gordon301`-`303`) has `asm=1`, `tcs=0` and `driving_line=0`.
+- **Constraint struct.** The layout is the same in both engines:
+  - +0 transmission, +4 driving_line, +8 asm, +0xC tcs, +0x14 abs;
+  - tyres at +0x18/+0x1C/+0x24/+0x28;
+  - +0x34 active_steering.
+- **The native reader is not the path.** 2.11 `func_000F2568` (exit `0x000F3FAC`) and 01.04 `func_000F1820` (exit `0x000F2C94`) did not run for this event.
+- **The accessors are.** The scripts fill the struct through the `Constraint` accessors (2.11 registration `func_000F2200`). The setter `stw r3,off(r28)` runs at event load.
+- **Fix.** Hooks at each accessor's setter store and getter `extsw` replace a forced value with -1:
+  - level 1: transmission, driving line, ASM, TCS, ABS and active steering;
+  - level 2: also tyre limit/need.
+  - The reader-exit hook stays for the native path.
+- **Live check, 2.11.** Private relink of the 0.4.1 rc objects with the hooks hand-inserted. Route: NASCAR tier 3 "Raceday: Exiting Pit-lane", then Driving Options, run as `r104-h` (off) and `r104-g` (`GT5_PATCH_UNLOCK_EVENT_RULES=1`).
+  - **Off:** ASM shows On, and driving line and TCS show Off, all locked.
+  - **On:** all three have drop-downs, and ASM shows the save's Off.
+  - **Log:** `[event-rules] set assist 0/1 -> -1` in sets of three.
+  - Skid Recovery Force is not a constraint field and stays locked.
+- **Not done.** A race was not driven with the change. The 01.04 entries were found by matching function shapes and have not been run.
+
 **2026-12-09, #114 (white flickering floor after buying a used car, 2.11): not reproduced, no fix.**
 The reporter's 0.4.0 report (2160p, DLSS Quality, FG 4x, MSAA 1, Master Mod, both interpreters on) shows
 the "use this car now?" presentation with the floor white and smeared. The car and the backdrop look normal.
