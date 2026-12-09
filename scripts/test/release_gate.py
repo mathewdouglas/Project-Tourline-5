@@ -178,8 +178,12 @@ def parse_frame_csv(csv_path: Path, win_start_ms: float = 2000.0, win_end_ms: fl
     qpc = [float(r["present_ret_qpc_ms"]) for r in win]
     dts = [qpc[i] - qpc[i - 1] for i in range(1, len(qpc))]
     span_s = (qpc[-1] - qpc[0]) / 1000.0
+    clk_span_s = (float(win[-1]["clock_ms"]) - float(win[0]["clock_ms"])) / 1000.0
+    clk_ratio = clk_span_s / span_s if span_s > 0 else 0.0
     fps = (len(win) - 1) / span_s if span_s > 0 else 0.0
     qpc_gt25 = sum(1 for d in dts if d > 25.0)
+    qpc_gt33_4 = sum(1 for d in dts if d > 33.4)
+    pct_gt33_4 = (100.0 * qpc_gt33_4 / len(dts)) if dts else 0.0
 
     p0 = int(win[0]["dxgi_present_cnt"])
     p1 = int(win[-1]["dxgi_present_cnt"])
@@ -190,12 +194,16 @@ def parse_frame_csv(csv_path: Path, win_start_ms: float = 2000.0, win_end_ms: fl
         "frames": len(win),
         "clock_start_s": float(win[0]["clock_ms"]) / 1000.0,
         "clock_end_s": float(win[-1]["clock_ms"]) / 1000.0,
+        "clock_ratio": clk_ratio,
         "fps": fps,
         "wa_vals": [float(r["walker_active_ms"]) for r in win],
         "ws_vals": [float(r["walker_wait_spu_ms"]) for r in win],
         "rw_vals": [float(r["replay_work_ms"]) for r in win],
         "gpu_vals": [float(r["gpu_ms"]) for r in win],
         "qpc_gt25": qpc_gt25,
+        "qpc_gt33_4": qpc_gt33_4,
+        "pct_gt33_4": pct_gt33_4,
+        "p99_dt_ms": pct(dts, 99.0),
         "dropped": dropped,
         "disjoint": disjoint,
     }
@@ -225,7 +233,7 @@ def aggregate_runs(runs: list[dict]) -> dict:
     }
 
 
-def run_scene_once(scene: str, exe: Path, tag: str, csv_out: Path, out_dir: Path, timeout_s: int = 360) -> dict:
+def run_scene_once(scene: str, exe: Path, tag: str, csv_out: Path, out_dir: Path, timeout_s: int = 360, extra_kv: list[str] | None = None) -> dict:
     t0 = time.time()
     env = os.environ.copy()
     # Shipping defaults: ensure no diagnostic/override env vars leak in
@@ -292,6 +300,9 @@ def run_scene_once(scene: str, exe: Path, tag: str, csv_out: Path, out_dir: Path
         ]
     else:
         raise ValueError(f"Unknown scene: {scene}")
+
+    if extra_kv:
+        cmd.extend(extra_kv)
 
     print(f"  [{dt.datetime.now().strftime('%H:%M:%S')}] RUN {scene} ({tag}) -> {exe.name}", flush=True)
     proc = subprocess.run(cmd, cwd=str(REPO_ROOT), env=env, timeout=timeout_s, capture_output=True, text=True)
@@ -398,6 +409,10 @@ def main() -> int:
     ap.add_argument("--n", type=int, default=3, help="Runs per arm per scene (minimum 3)")
     ap.add_argument("--record-baseline", action="store_true", help="Record clean baseline into --baseline-json")
     ap.add_argument("--skip-perf", action="store_true", help="Run only correctness gates (1-3)")
+    ap.add_argument("--low-core", action="store_true",
+                    help="Run low-core gate lanes (4c/8t mask FF, 4c/4t mask 55 cold boot, 4c/4t + 30 FPS cap)")
+    ap.add_argument("--sim-prio-off", action="store_true",
+                    help="Pass GT5P_SIM_PRIO_BOOST=0 to --low-core lanes for fix-OFF comparison")
     ap.add_argument("--pgo-log", type=Path, default=None, help="Optional PGO build log to check for stale functions")
     ap.add_argument("--max-pgo-stale", type=int, default=DEFAULT_MAX_PGO_STALE,
                     help=f"Max allowed PGO hash-mismatch warnings before failing (default: {DEFAULT_MAX_PGO_STALE})")
@@ -509,6 +524,43 @@ def main() -> int:
             }
 
     report["scenes"] = scenes_report
+
+    # Gate 5 (optional --low-core): 4c/8t, 4c/4t cold boot, and 4c/4t + 30 FPS cap
+    low_core_report: dict = {}
+    if args.low_core:
+        sim_flag = "GT5P_SIM_PRIO_BOOST=0" if args.sim_prio_off else "GT5P_SIM_PRIO_BOOST=1"
+        print(f"[Gate 5] Low-core lanes ({sim_flag})...", flush=True)
+        lc_defs = [
+            ("4c8t_monza",    "monza_104",   ["GT5P_CPU_MASK=FF", "GT5P_FLIP_INTERVAL=1", sim_flag], 0.97, None),
+            ("4c4t_monza",    "monza_104",   ["GT5P_CPU_MASK=55", "GT5P_FLIP_INTERVAL=1", sim_flag], 0.97, None),
+            ("4c4t_30_hsr",   "solo_tt_104", ["GT5P_CPU_MASK=55", "GT5P_FLIP_INTERVAL=2", sim_flag], 0.98, 1.0),
+            ("4c4t_30_monza", "monza_104",   ["GT5P_CPU_MASK=55", "GT5P_FLIP_INTERVAL=2", sim_flag], 0.98, 1.0),
+        ]
+        for lc_name, sc_name, kv, min_clk, max_pct_gt33_4 in lc_defs:
+            m = run_scene_once(sc_name, args.exe, f"rg-lc-{lc_name}", args.out_dir / f"lc_{lc_name}.csv", args.out_dir, extra_kv=kv)
+            ok_clk = m["clock_ratio"] >= min_clk
+            ok_pace = True if max_pct_gt33_4 is None else (m["pct_gt33_4"] < max_pct_gt33_4)
+            ok_lc = ok_clk and ok_pace and (m["disjoint"] == 0)
+            if not ok_lc:
+                failures.append(
+                    f"Gate 5 {lc_name} FAILED: clk_ratio={m['clock_ratio']:.4f} (min {min_clk:.2f}), "
+                    f">33.4ms={m['pct_gt33_4']:.2f}% (max {max_pct_gt33_4}), disj={m['disjoint']}"
+                )
+            low_core_report[lc_name] = {
+                "ok": ok_lc,
+                "fps": round(m["fps"], 2),
+                "clock_ratio": round(m["clock_ratio"], 4),
+                "pct_gt33_4": round(m["pct_gt33_4"], 2),
+                "p99_dt_ms": round(m["p99_dt_ms"], 2),
+                "disjoint": m["disjoint"],
+            }
+            print(
+                f"  [Gate 5] {lc_name:14s}: FPS={m['fps']:.2f} clk_ratio={m['clock_ratio']:.4f} "
+                f">33.4ms={m['pct_gt33_4']:.2f}% p99={m['p99_dt_ms']:.2f}ms -> {'PASS' if ok_lc else 'FAIL'}",
+                flush=True,
+            )
+    report["low_core"] = low_core_report
+
     report["passed"] = len(failures) == 0
     report["failures"] = failures
 

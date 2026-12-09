@@ -949,6 +949,74 @@ static int flip_gate(int* hold)
     return 1;
 }
 
+/* GT5P_SIM_PRIO_BOOST (on; =0 off): when a presented frame exceeds its vblank
+ * budget (catch-up tick: dvbl > flip_interval()), temporarily raise GT5's
+ * simulation thread ("9qstY") to THREAD_PRIORITY_ABOVE_NORMAL so the 60 Hz
+ * simulation loop maintains real-time pace on low-core CPUs where GT5P_FEW_CPUS
+ * disables full guest priority mapping. Restores the saved base priority after
+ * 120 on-cadence vblanks (~2 s). Never lowers any thread below NORMAL, so the
+ * GT5P_FEW_CPUS cold-boot fix is preserved. */
+static void sim_prio_catchup_tick(LONG vbl_now)
+{
+    static int enabled = -1;
+    if (enabled < 0) {
+        const char* e = getenv("GT5P_SIM_PRIO_BOOST");
+        enabled = !(e && e[0] == '0');
+    }
+    if (!enabled) return;
+
+    static LONG prev_vbl = 0;
+    static LONG boost_until_vbl = 0;
+    static int  boosted = 0;
+    static int  saved_prio = THREAD_PRIORITY_NORMAL;
+    static HANDLE sim_h = NULL;
+    static uint32_t sim_tid = 0;
+
+    if (prev_vbl == 0) { prev_vbl = vbl_now; return; }
+    const LONG dvbl = vbl_now - prev_vbl;
+    prev_vbl = vbl_now;
+
+    const LONG budget = (LONG)flip_interval();
+    if (dvbl > budget) boost_until_vbl = vbl_now + 180;
+
+    const int want_boost = (vbl_now < boost_until_vbl);
+    if (want_boost == boosted) return;
+
+    if (!sim_h || (sim_tid && g_ppu_threads[sim_tid - 1].state == PPU_THREAD_STATE_FREE)) {
+        sim_h = NULL;
+        sim_tid = 0;
+        for (int i = 0; i < PPU_THREAD_MAX; i++) {
+            const ppu_thread_info* t = &g_ppu_threads[i];
+            if (t->state != PPU_THREAD_STATE_FREE && t->host_thread &&
+                strcmp(t->name, "9qstY") == 0) {
+                sim_h = t->host_thread;
+                sim_tid = (uint32_t)(i + 1);
+                break;
+            }
+        }
+    }
+    if (!sim_h) return;
+
+    if (want_boost) {
+        int cur = GetThreadPriority(sim_h);
+        if (cur == THREAD_PRIORITY_ERROR_RETURN) return;
+        if (cur >= THREAD_PRIORITY_HIGHEST) return; /* never lower */
+        saved_prio = cur;
+        if (SetThreadPriority(sim_h, THREAD_PRIORITY_HIGHEST)) {
+            boosted = 1;
+            static int logged = 0;
+            if (!logged) {
+                logged = 1;
+                fprintf(stderr, "[sim-prio] boosted 9qstY (tid=%u, base=%d -> HIGHEST) on catch-up tick (dvbl=%ld > %ld)\n",
+                        sim_tid, saved_prio, (long)dvbl, (long)budget);
+            }
+        }
+    } else {
+        SetThreadPriority(sim_h, saved_prio);
+        boosted = 0;
+    }
+}
+
 static DWORD WINAPI vblank_thread(LPVOID p)
 {
     fprintf(stderr, "[hostthread] vblank hosttid=%lu\n", (unsigned long)GetCurrentThreadId());
@@ -1136,6 +1204,7 @@ static DWORD WINAPI present_thread(LPVOID)
             InterlockedIncrement(&s_vbl_total);
             int held = 0;
             if (rsx_ok && flip_gate(&held)) {
+                sim_prio_catchup_tick(s_vbl_total);
                 PROF_T(p_pres, backend_present()); p_pres_n++; p_pres_total++; log_frame();
                 gt5p_pv_frame(c_p_fifo, c_p_pres, c_p_pump, c_p_vbl, c_p_flip, c_p_wait);
                 gt5p_achievements_frame();
@@ -1161,6 +1230,7 @@ static DWORD WINAPI present_thread(LPVOID)
         if (drain) {
             int held = 0;
             if (flip_gate(&held) && rsx_ok) {
+                sim_prio_catchup_tick(s_vbl_total);
                 PROF_T(p_pres, backend_present()); p_pres_n++; p_pres_total++; log_frame();
                 gt5p_pv_frame(c_p_fifo, c_p_pres, c_p_pump, c_p_vbl, c_p_flip, c_p_wait);
                 gt5p_achievements_frame();
