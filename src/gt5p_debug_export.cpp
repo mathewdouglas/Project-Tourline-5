@@ -317,7 +317,7 @@ DWORD WINAPI take_shot(void* p) {
     Shot* shot = static_cast<Shot*>(p);
     RECT r{}; GetClientRect(shot->game, &r);
     int w = r.right, h = r.bottom;
-    if (w > 0 && h > 0 && w <= 4096 && h <= 4096 && (uint64_t)w * h <= 8 * 1024 * 1024) {
+    if (w > 0 && h > 0 && w <= 8192 && h <= 8192 && (uint64_t)w * h <= 16 * 1024 * 1024) {
         HDC dc = GetDC(shot->game), mem = CreateCompatibleDC(dc);
         BITMAPINFO bi{}; bi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
         bi.bmiHeader.biWidth = w; bi.bmiHeader.biHeight = -h;
@@ -327,11 +327,48 @@ DWORD WINAPI take_shot(void* p) {
         if (bm && mem) {
             HGDIOBJ old = SelectObject(mem, bm);
             if (PrintWindow(shot->game, mem, 3)) {
-                BITMAPFILEHEADER fh{}; fh.bfType = 0x4D42;
-                fh.bfOffBits = sizeof fh + sizeof(BITMAPINFOHEADER); fh.bfSize = fh.bfOffBits + w * h * 4;
-                shot->bmp.append((const char*)&fh, sizeof fh);
-                shot->bmp.append((const char*)&bi.bmiHeader, sizeof(BITMAPINFOHEADER));
-                shot->bmp.append((const char*)pixels, (size_t)w * h * 4);
+                /* Keep debug ZIPs well under GitHub's 25 MB upload limit (#110):
+                 * an uncompressed 4K 32-bit BMP is 33.2 MB on its own. Downscale
+                 * proportionally to fit 1280x720 (~3.5 MB max); GT5P_DEBUG_SHOT_FULL=1
+                 * keeps full window size. */
+                const char* full_e = getenv("GT5P_DEBUG_SHOT_FULL");
+                const bool full = full_e && full_e[0] == '1';
+                int out_w = w, out_h = h;
+                if (!full && (w > 1280 || h > 720)) {
+                    double s = 1280.0 / w;
+                    if (720.0 / h < s) s = 720.0 / h;
+                    out_w = (int)(w * s + 0.5);
+                    out_h = (int)(h * s + 0.5);
+                    if (out_w < 1) out_w = 1;
+                    if (out_h < 1) out_h = 1;
+                }
+                if (out_w != w || out_h != h) {
+                    HDC smem = CreateCompatibleDC(dc);
+                    BITMAPINFO sbi{}; sbi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+                    sbi.bmiHeader.biWidth = out_w; sbi.bmiHeader.biHeight = -out_h;
+                    sbi.bmiHeader.biPlanes = 1; sbi.bmiHeader.biBitCount = 32; sbi.bmiHeader.biCompression = BI_RGB;
+                    void* spixels = nullptr;
+                    HBITMAP sbm = CreateDIBSection(dc, &sbi, DIB_RGB_COLORS, &spixels, nullptr, 0);
+                    if (sbm && smem) {
+                        HGDIOBJ sold = SelectObject(smem, sbm);
+                        SetStretchBltMode(smem, HALFTONE);
+                        SetBrushOrgEx(smem, 0, 0, nullptr);
+                        StretchBlt(smem, 0, 0, out_w, out_h, mem, 0, 0, w, h, SRCCOPY);
+                        BITMAPFILEHEADER fh{}; fh.bfType = 0x4D42;
+                        fh.bfOffBits = sizeof fh + sizeof(BITMAPINFOHEADER); fh.bfSize = fh.bfOffBits + (DWORD)out_w * out_h * 4;
+                        shot->bmp.append((const char*)&fh, sizeof fh);
+                        shot->bmp.append((const char*)&sbi.bmiHeader, sizeof(BITMAPINFOHEADER));
+                        shot->bmp.append((const char*)spixels, (size_t)out_w * out_h * 4);
+                        SelectObject(smem, sold);
+                    }
+                    if (sbm) DeleteObject(sbm); if (smem) DeleteDC(smem);
+                } else {
+                    BITMAPFILEHEADER fh{}; fh.bfType = 0x4D42;
+                    fh.bfOffBits = sizeof fh + sizeof(BITMAPINFOHEADER); fh.bfSize = fh.bfOffBits + (DWORD)w * h * 4;
+                    shot->bmp.append((const char*)&fh, sizeof fh);
+                    shot->bmp.append((const char*)&bi.bmiHeader, sizeof(BITMAPINFOHEADER));
+                    shot->bmp.append((const char*)pixels, (size_t)w * h * 4);
+                }
             }
             SelectObject(mem, old);
         }
