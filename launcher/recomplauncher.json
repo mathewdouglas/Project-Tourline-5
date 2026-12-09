@@ -259,6 +259,29 @@
       }
     },
     {
+      "id": "frame_cap",
+      "label": "Frame Cap",
+      "group": "Video",
+      "help": "60 fps is standard. 30 fps holds an even 30 on 4-core CPUs while keeping race simulation at real-time speed. Restart to apply.",
+      "choices": [
+        {
+          "label": "60 fps",
+          "set": {
+            "performance/frame_cap": "60"
+          }
+        },
+        {
+          "label": "30 fps",
+          "set": {
+            "performance/frame_cap": "30"
+          }
+        }
+      ],
+      "defaults": {
+        "performance/frame_cap": "60"
+      }
+    },
+    {
       "id": "anisotropy",
       "label": "Texture Filtering",
       "group": "Video",

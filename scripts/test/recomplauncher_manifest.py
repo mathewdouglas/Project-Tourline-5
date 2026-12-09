@@ -31,6 +31,7 @@ ACCEPTED = {
     ('input', 'trigger_deadzone'): set(range(21)),
     ('input', 'trigger_curve'): {0, 1, 2},
     ('audio', 'output'): {'stereo', '5.1', '7.1', 'auto'},   # read_audio_output()
+    ('performance', 'frame_cap'): {30, 60},                  # read_frame_cap()
 }
 BOOLEAN = {True, False}
 
@@ -79,6 +80,7 @@ output = "stereo"
 
 [performance]
 vblank_hz = 59.94
+frame_cap = 60
 
 [debug]
 verbose_log = "auto"
