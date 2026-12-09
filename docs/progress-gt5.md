@@ -1,5 +1,26 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-10, #93 harsh reflections on standard cars (2.11, Master Mod 2.0.0): the console looks like a far blurrier cube level; cause open.**
+The paint now has its right colours (entry below), but the user still sees harsh reflections. The 4K pair in the issue shows them: our port has thin, sharp white streaks and a grey wash. The reference has broad, soft gradients.
+- **Scene.** Opel Speedster Turbo '00 and Dodge Viper GTS '99 (Master Mod dealerships, standard cars), 1440p native on a private 2.11 relink. The guest scene is 1280x720 here. The paint program (`fp 0x06382381` on this route) samples the car-body reflection cube on unit 14. Its faces are the six 256x511 targets at `0x4D40000` (stride `0x7FC00`); their mips are stacked below level 0.
+- **What the paint does with it** (HLSL dump, `FPK_FP` constants). The reflection is `3 x (0.03 + 0.97 (1 - N.V)^5) x alpha x cube`, and the diffuse is scaled by `1 -` that weight.
+  - `alpha` is the base DXT5 texture's alpha. An alpha of exactly 1.0 switches the reflection off (a `SEQ` against `c9.x = 1`).
+  - The Speedster's body alpha is 254/255 in the texture data itself: its DXT5 blocks are mostly `a0=250, a1=255`, with index 5. So the reflection is meant to be on.
+- **Ruled out, one run each:**
+  - The forced interpreter (`RSX_SHADER_INTERP=2`) looks the same.
+  - The damage map's alpha on unit 8 is 1.0, and N.V is plausible (`FP_SHOW`).
+  - Cube content (RenderDoc, layer by layer):
+    - The floor face is mid-grey.
+    - The white band on the side faces comes from the light-beam mesh on its own. It is not additive overlap, so sRGB-space blending is not the cause.
+    - The game's 8 mip passes per face are 2x2 box downsamples.
+  - No sRGB encode on the cube faces (a temporary experiment): the paint is somewhat greener, but the reflections are still mirror-like.
+- **The difference is the level sampled.** `CalculateLevelOfDetailUnclamped` on the paint is strongly negative over almost all of the body: level 0 is magnified, as a standard LOD gives for a near-mirror.
+  - A bias of +1 or +2 changes almost nothing.
+  - With +6 the Viper matches the reference closely: smooth silver, soft door band.
+  - Why the console samples so blurry a level is not known. The unit's state gives no bias: filter bias 0, `ctl0` min LOD 0, trilinear, 9 levels, and the instruction is a plain `TEX`.
+- **Added.** `RSX_CUBE_LOD_BIAS=<levels>` (default 0, off): every `TextureCube` sample takes that bias. It is not a fix. It applies to every cube, the static race cubes included, and the right value is unmeasured. `FP_HLSL_DUMP=all,<dir>` dumps every program's HLSL (up to 4000 texts).
+- **Next.** A ground truth at the same turntable angle. The turntable rotates, so screenshots at different moments cannot be compared panel by panel. Options: an RPCS3 or console capture of the same frame, or a reporter shot together with our engine's at a matching angle.
+
 **2026-12-10, #93 standard cars (2.11, Master Mod 2.0.0): rainbow noise and black/chrome paint are stale render targets; fixed.**
 Supersedes the follow-up entry below. Neither symptom came from the paint shaders or the cube.
 - **What the car samples.** The standard-car body programs bind each car's 256x512 damage map on unit 8. The game creates the map with a single clear to opaque black (`cc 0,0,0,1`, surface format `0x148`) and never draws into it. They also bind a 64x4 lookup table on unit 2 (`fmt 0x85`, swizzled). The dealer frees a car's memory when it shows the next one, and the next car's map and textures land partly over the old maps.
