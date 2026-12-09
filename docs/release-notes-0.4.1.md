@@ -18,4 +18,17 @@
 
 ## Verification Summary
 
-*(Pending final 0.4.1 clean build & Release Gate pass.)*
+- **PGO fit (Gate 0):** `0` stale/hash-mismatch functions (`0` hot stale) on both `BCUS98114-v104` (`1,065` unexercised) and `BCUS98114-v211` clean release builds.
+- **Release Gate (Gates 1–3 bit-exact):**
+  - **Gate 1 (60-frame offline replay digest):** `0x97FC2E5D8F8F2BC4` — **PASS**
+  - **Gate 2 (600-frame per-frame backbuffer hash):** `600/600` exact (`sha256 = 630752f8fe4d7e1a...`) — **PASS**
+  - **Gate 3 (B0 golden test, shipping defaults):** `8,000` mid-race W6+W4 ops, `0` mismatches — **PASS**
+- **Release Gate (Gate 4, 3-scene live perf suite, `n=3`, `0` disjoints):**
+
+| Scene | FPS | Ref FPS | Delta | wa mean/p99.9 | ws mean | rw p99.9 | gpu_ms | QPC>25/run | Status |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---|
+| `monza_104` | `50.65` | `49.30` | `+2.74%` | `15.63 / 31.26` | `1.14` | `41.61` | `3.94` | `59.0` | **PASS** |
+| `solo_tt_104` | `59.95` | `59.88` | `+0.12%` | `4.55 / 6.96` | `0.00` | `7.53` | `4.96` | `0.0` | **PASS** |
+| `monza_211` | `49.74` | `47.99` | `+3.65%` | `13.46 / 22.20` | `3.87` | `43.78` | `4.12` | `44.7` | **PASS** |
+
+- **Unified Player ZIP:** `project-tourline-5-v0.4.1-windows-x64.zip` (`134` files, no game data, SHA-256 `00ca3ffe4945e900e9b98f33c57756c93a94885482dbb77941d928c2ca0a0efc`).
