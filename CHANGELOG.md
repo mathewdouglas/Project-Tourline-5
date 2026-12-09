@@ -5,6 +5,21 @@ versions follow [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.4.1] - 2026-12-09
+
+Low-core simulation pacing fix (`GT5P_SIM_PRIO_BOOST`) and regression gate lanes, RecompLauncher frame-cap sync, updated v0.4.x–1.0.0 documentation, and second-launch shader warmup / RAM measurements.
+
+### Added
+
+- **Catch-up simulation thread priority boost (`GT5P_SIM_PRIO_BOOST`, `61bdef4`):** Temporarily raises GT5's simulation thread (`9qstY`) to `THREAD_PRIORITY_HIGHEST` when a presented frame exceeds its vblank budget (`dvbl > flip_interval()`), restoring after 180 on-cadence vblanks (`=0` rollback). Preserves `GT5P_FEW_CPUS` cold-boot safety on `<= 4` logical CPUs while lifting 4c/4t crowded Monza real-time pace from `0.7245x` to `0.9898x` (`0.7243x -> 0.9927x` with 30 FPS cap).
+- **Low-core release-gate lanes (`scripts/test/release_gate.py --low-core`, `61bdef4`, `2b7fda5`):** Adds `4c/8t` (`GT5P_CPU_MASK=FF`), `4c/4t` cold-boot-to-race (`GT5P_CPU_MASK=55`), and `4c/4t` + 30 FPS cap (`GT5P_FLIP_INTERVAL=2`, `RSX_PRESENT_SYNC=1`) lanes with `clk_ratio` and `> 33.4 ms` reporting.
+- **Launcher frame-cap setting (`f376b90`):** Exposed `performance.frame_cap` (`60 fps` / `30 fps`) under **Video → Frame Cap** in `launcher/recomplauncher.json`, reading and writing the same `gt5p_settings.toml` key as `F1 > SYSTEM > Frame cap`.
+- **Cache warmup & RAM/paging measurements (`c0efce8`, `2b7fda5`):** Recorded second-launch warmup CPU share (`16.17%`), post-warmup resident RAM (`3.51 GiB`, `+785.7 MiB` from warmup), and kernel-bound Job Object 16 GB / 12 GB memory-cap checks in `notes/0.4.1-cache-ram.md` (triggering pull-forward of free-after-warmup / low-RAM sizing into `0.5.0`).
+
+### Changed
+
+- **Documentation (`3c4d976`):** Updated `README.md` to v0.4.0+ (requirements, setup, F1 settings including LOD/shadow, cockpit FOV, frame cap, and garage save repair) and rewrote `ROADMAP.md` for the `0.4.x` to `1.0.0` milestone plan.
+
 ## [0.4.0] - 2026-12-09
 
 Major multi-core, command-walker, and shader-warmup performance improvements, live LOD/shadow and cockpit FOV settings for both `01.04` and `02.11`, and fixes for 2.11 installation (#103), garage save repair (#64/#73/#98/#105), raindrop HDR readbacks (#111), and rain/chrome car reflections (#112).
