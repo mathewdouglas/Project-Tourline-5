@@ -5,6 +5,12 @@ versions follow [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+
+- **Split-screen DLSS exposure (#107):** In 2P Battle each player renders into a half-height scene target (`1280x360`), and DLSS built a feature for one player's viewport stretched to full output (6x vertical), so one half was exposed and upscaled differently. DLSS is now bypassed for half-width/half-height split targets or ratios over 3x (`RSX_DLSS_SPLIT_GUARD=0` rollback). Checked at 4K DLSS Quality: both halves match.
+- **`cellVideoOutGetDeviceInfo` (#109):** Reports the device state as available (`0`, was `2` = preparing) and a 59.94 Hz refresh rate in each mode instead of `0` (`PS3_VIDEOOUT_DEVINFO_FIX=0` rollback).
+- **Debug ZIP size (#110, `9a12866`):** The F3 debug report's window screenshot is downscaled to fit 1280x720, keeping 4K reports under GitHub's 25 MB attachment limit (`GT5P_DEBUG_SHOT_FULL=1` keeps full size). The report now also records the new switches.
+
 ## [0.4.1] - 2026-12-09
 
 Low-core simulation pacing fix (`GT5P_SIM_PRIO_BOOST`) and regression gate lanes, RecompLauncher frame-cap sync, updated v0.4.x–1.0.0 documentation, and second-launch shader warmup / RAM measurements.
