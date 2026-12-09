@@ -1,5 +1,26 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-10, #93 standard cars (2.11, Master Mod 2.0.0): rainbow noise and black/chrome paint are stale render targets; fixed.**
+Supersedes the follow-up entry below. Neither symptom came from the paint shaders or the cube.
+- **What the car samples.** The standard-car body programs bind each car's 256x512 damage map on unit 8. The game creates the map with a single clear to opaque black (`cc 0,0,0,1`, surface format `0x148`) and never draws into it. They also bind a 64x4 lookup table on unit 2 (`fmt 0x85`, swizzled). The dealer frees a car's memory when it shows the next one, and the next car's map and textures land partly over the old maps.
+- **Rainbow noise (rear rows).** Retiring an old car's map (`0x6920580`) wrote its pixels back into guest memory. That memory now belonged to the current Viper map (`0x68F9100`), whose row 157 onwards overlaps it, and the old map is older in GPU order.
+  - The Viper map's own retirement then found its guest bytes changed ("guest changed") and skipped its write-back. Rows 0-156 kept stale memory, which is the rainbow.
+  - `RSX_RT_EVICT_WB_DBG=2` now records a target's guest bytes when its hash is taken and names the rows that differ.
+  - **Fix.** The write-back skips bytes that a more recently drawn target covers (`RSX_RT_WB_NEWER`, on; `=0` old).
+- **Black car, then pop-in.** The new car's 64x4 table loads inside an old map that has not retired yet (120 frames, `RSX_RT_RETIRE_FRAMES`).
+  - The containment lookup (`off_rt_find_in`) resolved the table to that stale target, which is black. A RenderDoc capture with retirement off shows `t2` bound to the 256x512 target instead of the 64x4 upload.
+  - The car stayed black until the old map retired: the pop-in the user saw, which only looked tied to shader compiles. With `RSX_RT_RETIRE_FRAMES=0` it stayed black for good (3 of 3 runs).
+  - **Fix.** A texture over a target not drawn this frame is that target only while the guest bytes under it are unchanged since the target's last draw (`RSX_RT_ALIAS_GUEST`, on; `=0` old). This applies to all three lookups: exact low unit, containment, and exact high unit. Each 4 KB page gets a sparse hash, taken on first use after a draw, checked once per frame and page range. `RSX_RT_ALIAS_LOG=<n>` logs aliases and drops.
+- **Results** (private 2.11 relink, Viper GTS '99, Opel Speedster '00 and Speedster Turbo '00):
+  - The Viper is silver with blue stripes from its first frame, with no rainbow after retirement.
+  - With retirement off, the Viper is silver with the check and black with `RSX_RT_ALIAS_GUEST=0`. One earlier on-run came out silver by chance, before the containment lookup was covered.
+  - Speedster silver and Turbo green, as their thumbnails.
+  - Monza (`gt5boot -Monza`, `RSX_CMD_CHECK=1`): 47.3 FPS with 0 `CMD_CHECK` and 0 `PSO FAIL`. That is not an A/B against the old engine. The check dropped one target in the Arcade car list (same case).
+  - 01.04 was not run.
+- **Test.** `scripts/test/issue_93_rt_alias.py` compiles the real check against synthetic guest memory and checks the switch wiring.
+- **Diagnostics added.**
+  - `RSX_CAP_RT=s<w>x<h>` / `r<lo>-<hi>` with `RSX_RDOC=2`: the RenderDoc trigger by surface size or address range. The range form logs each draw's clear colour and format.
+
 **2026-12-10, #93 follow-up (2.11, GT5 Master Mod 2.0.0 standard cars): the cube fix does not change standard cars; open.**
 - **Route.** The reporter's own scene: Master Mod overlay, Dealerships, Triangle (standard cars), Dodge, Viper GTS '99 (Lv9). Driven by acknowledged PAD_FILE presses from a restored save (the mod's daily login popup and main-menu attract mode break timed PAD_HOLD routes).
 - **Result.** Builds before and after `cf068c8` look the same on this car: chrome-white sides, no blue stripes (the console reference and the game's own thumbnail show them). The fix only changes cube filtering, which these panels barely show.
