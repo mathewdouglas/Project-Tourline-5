@@ -1,5 +1,22 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-10, #93 follow-up (2.11, GT5 Master Mod 2.0.0 standard cars): the cube fix does not change standard cars; open.**
+- **Route.** The reporter's own scene: Master Mod overlay, Dealerships, Triangle (standard cars), Dodge, Viper GTS '99 (Lv9). Driven by acknowledged PAD_FILE presses from a restored save (the mod's daily login popup and main-menu attract mode break timed PAD_HOLD routes).
+- **Result.** Builds before and after `cf068c8` look the same on this car: chrome-white sides, no blue stripes (the console reference and the game's own thumbnail show them). The fix only changes cube filtering, which these panels barely show.
+- **Rear rainbow noise.** Intermittent per boot, also present before the fix. Sources ruled out, each by one run:
+  - `RSX_TEX_CUBE_MIPS=0`, `RSX_HIGH_PRECISION=0`;
+  - an empty shader cache;
+  - `RSX_SHADER_INTERP=0`;
+  - `RSX_SHADER_INTERP=f`. Forcing the interpreter still shows the noise, so that program is probably one the interpreter cannot take.
+  - The reflection cube `0x4D40000`: a temporary per-face log showed all six faces found as targets and copied each frame, so no face is left uninitialised.
+- **Rear-panel program.** Per `FP_IDCOLOR`, the rear is a different program from the side paint. Its colour maps (after the scene's tone shift) to `fp 0x068C6681`: 280 instructions, four outputs, a second cube on unit 3, and a normal map on unit 0.
+- **Side paint `fp 0x068F7FC1`.** `FP_SHOW=h[7]` (the reflection term alone) is already near-white chrome on the sides.
+  - With `RSX_SHADER_INTERP=f` the same panels draw grey, and the roof stripes show (`scratch/pv/i93-compiled-vs-interp.png`).
+  - The compiled and interpreted arithmetic agree: same source modifiers, no fp16 rounding in either. The difference is therefore in texture sampling or the bound cube; the interpreter is not yet proven to be the reference.
+  - The program masks the reflection with a colour key: the base texture's alpha compared exactly against c1, which selects c4.x, else the alpha.
+- **Debugging caveat.** `FP_SHOW`/`FP_IDCOLOR` edits stop applying once a cache directory has recorded the program; later boots kept the unmodified pipeline. Use a fresh `RSX_SHADER_CACHE` per debug view.
+- **Next.** Dump the HLSL of both programs in this scene, and compare the base texture, the reflection mask and the cube between the compiled and interpreted paths, on a fresh cache per view. The user notes the noise appears once shaders finish compiling.
+
 **2026-12-09, #93 (harsh car reflections), 2.11: anisotropic filtering on reflection cubes; fixed, reporter check owed.**
 - **Report.** The reporter's references (Viper GTS '99 and Speedster Turbo '00 in the dealership) show soft reflections, against our hard-edged bands that wash the paint out. 0.3.2's static-cube mip fix did not change it.
 - **Capture.** 2.11 used-car detail page (S2000), `RSX_CAP`:
