@@ -533,8 +533,8 @@ def main() -> int:
         lc_defs = [
             ("4c8t_monza",    "monza_104",   ["GT5P_CPU_MASK=FF", "GT5P_FLIP_INTERVAL=1", sim_flag], 0.97, None),
             ("4c4t_monza",    "monza_104",   ["GT5P_CPU_MASK=55", "GT5P_FLIP_INTERVAL=1", sim_flag], 0.97, None),
-            ("4c4t_30_hsr",   "solo_tt_104", ["GT5P_CPU_MASK=55", "GT5P_FLIP_INTERVAL=2", sim_flag], 0.98, 1.0),
-            ("4c4t_30_monza", "monza_104",   ["GT5P_CPU_MASK=55", "GT5P_FLIP_INTERVAL=2", sim_flag], 0.98, 1.0),
+            ("4c4t_30_hsr",   "solo_tt_104", ["GT5P_CPU_MASK=55", "GT5P_FLIP_INTERVAL=2", "RSX_PRESENT_SYNC=1", sim_flag], 0.98, 1.0),
+            ("4c4t_30_monza", "monza_104",   ["GT5P_CPU_MASK=55", "GT5P_FLIP_INTERVAL=2", "RSX_PRESENT_SYNC=1", sim_flag], 0.98, 1.0),
         ]
         for lc_name, sc_name, kv, min_clk, max_pct_gt33_4 in lc_defs:
             m = run_scene_once(sc_name, args.exe, f"rg-lc-{lc_name}", args.out_dir / f"lc_{lc_name}.csv", args.out_dir, extra_kv=kv)
