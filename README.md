@@ -9,115 +9,98 @@
 
 [![No game files](https://github.com/mathewdouglas/Project-Tourline-5/actions/workflows/no-game-files.yml/badge.svg)](https://github.com/mathewdouglas/Project-Tourline-5/actions/workflows/no-game-files.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
-![Status: early](https://img.shields.io/badge/status-early-orange)
+![Status: v0.4.0](https://img.shields.io/badge/status-v0.4.0-blue)
 [![Release](https://img.shields.io/github/v/release/mathewdouglas/Project-Tourline-5?label=release)](https://github.com/mathewdouglas/Project-Tourline-5/releases)
 [![Downloads](https://img.shields.io/github/downloads/mathewdouglas/Project-Tourline-5/total)](https://github.com/mathewdouglas/Project-Tourline-5/releases)
 ![Windows x64](https://img.shields.io/badge/platform-Windows%20x64-0078D6)
 ![Direct3D 12](https://img.shields.io/badge/graphics-Direct3D%2012-555)
 
-**[Getting started](#getting-started)** · **[Known problems](#known-problems)** · **[Progress](docs/progress-gt5.md)**
+**[Getting started](#getting-started)** · **[In-game settings (F1)](#in-game-settings-f1)** · **[Known issues](#known-issues)** · **[Roadmap](ROADMAP.md)** · **[Progress](docs/progress-gt5.md)**
 
-An unofficial port of **Gran Turismo 5** (PS3, US disc BCUS98114, update 01.04) to Windows x64. It is a static recompilation: the game's own code, translated ahead of time to native x64, then run with a Direct3D 12 renderer. No emulator runs while you play.
+An unofficial port of **Gran Turismo 5** (PS3, US disc `BCUS98114`) to Windows x64. It is a static recompilation: the game's own code, translated ahead of time to native x64, then run with a Direct3D 12 renderer. No emulator runs while you play.
 
-> **Status: v0.2.0.** The game boots to the main menu with sound, supports **steering wheels with force feedback** (Logitech, Thrustmaster, Fanatec and other DirectInput wheels via an emulated Logitech G27, with live presets and interactive binding under **F1 > WHEEL / WHEEL MAP** — see [docs/wheels.md](docs/wheels.md)), and runs near a locked 60 FPS across Arcade races and menus (High Speed Ring ~59.8 FPS, Car List ~59.4 FPS, Eiger heavy rain ~58.8 FPS, Rome ~58.4 FPS). Player builds are on the [Releases](https://github.com/mathewdouglas/Project-Tourline-5/releases) page; what changed in each is in [CHANGELOG.md](CHANGELOG.md). The investigation, with dates and measurements, is in [docs/progress-gt5.md](docs/progress-gt5.md).
+> **Status: v0.4.0.** Both **01.04** (default) and **02.11** (experimental) ship in one unified player ZIP. Solo races and menus run at a locked ~60 FPS (`solo_tt_104` ~59.9 FPS), and full 16-car crowded Monza starts run ~50.9 FPS on 01.04 and ~51.5 FPS on 02.11 (reference i5-12400F + RTX 4060) with fast ~1.5 s background menu shader warmup. Features include DirectInput steering wheels with force feedback ([docs/wheels.md](docs/wheels.md)), NVIDIA DLSS / DLAA / Frame Generation, RecompLauncher integration with achievements ([docs/recomplauncher.md](docs/recomplauncher.md)), live LOD/shadow controls (**F1 > DETAIL**), live cockpit FOV (**F1 > GAME**), a 30/60 FPS frame cap, and an in-game garage save repair tool (**F1 > SYSTEM**). Player builds are on the [Releases](https://github.com/mathewdouglas/Project-Tourline-5/releases) page; see [v0.4.0 release notes](docs/release-notes-0.4.0.md), [CHANGELOG.md](CHANGELOG.md), and [ROADMAP.md](ROADMAP.md).
 
 This tree continues [Tourline Prologue](https://github.com/mathewdouglas/Tourline-Prologue). Both are built with [ps3recomp](https://github.com/sp00nznet/ps3recomp), from the [sp00nznet/GT5P](https://github.com/sp00nznet/GT5P) port of Gran Turismo 5 Prologue.
 
-### What you need
+## Requirements
 
-- **Your own US disc copy** of Gran Turismo 5, **BCUS98114** (disc version 02.00), extracted to a folder: the one containing `PS3_GAME`, with `PS3_GAME\INSDIR` and the full `USRDIR\GT.VOL`. ISO files must be extracted first. The port runs the **01.04 update** executable from that disc's own `INSDIR/DATA000.PKG`, which is what a console and RPCS3 install before the first boot, so no update download is needed.
-- **Windows 10 or 11, 64-bit**, a GPU with Direct3D 12, and an internet connection during setup (for RPCS3; see below).
-- Nothing else. Setup fetches the official RPCS3 build on its own, uses it only to unpack the update on your disc, and deletes it. No game files, firmware or keys are included, and your disc folder is never modified.
+- **Your own US disc copy** of Gran Turismo 5, **BCUS98114** (disc version `02.00`), extracted to a folder containing `PS3_GAME` (with `PS3_GAME\INSDIR` and the full `USRDIR\GT.VOL`). ISO files must be extracted first. By default the port runs the **01.04 update** from your disc's `INSDIR/DATA000.PKG`; **02.11** is also supported when you supply your own 2.11 update installation.
+- **Windows 10 or 11, 64-bit** and a **Direct3D 12** GPU.
+- **CPU:** 6-core / 12-thread or better for the 60 FPS tier; 4-core CPUs can use the 30 FPS cap (**F1 > SYSTEM > Frame cap**).
+- **Internet connection during first-time setup** (to fetch the pinned official RPCS3 build used only to unpack your disc's update). No game files, firmware, or keys are included, and your disc folder is never modified.
 
 ## Getting started
 
 ### With the player download
 
-1. Download the latest player ZIP from
-   [Releases](https://github.com/mathewdouglas/Project-Tourline-5/releases)
-   and extract it anywhere, keeping the folder together.
-2. Run **tourline5.exe**. Keep the default storage folder
-   (`%LOCALAPPDATA%\ProjectTourline5`) or choose an empty folder, including
-   one on an external SSD. Saves, settings and shaders live there.
+1. Download the latest player ZIP (`project-tourline-5-v0.4.0-windows-x64.zip`) from [Releases](https://github.com/mathewdouglas/Project-Tourline-5/releases) and extract it anywhere, keeping the folder together.
+2. Run **tourline5.exe**. Keep the default storage folder (`%LOCALAPPDATA%\ProjectTourline5`) or choose an empty folder (including an external SSD). Saves, settings, and shader caches live there.
 3. Select your extracted GT5 disc folder (the one containing `PS3_GAME`).
-4. Choose **Prepare from my disc (recommended)**. That is all. Setup
-   downloads RPCS3 (37 MB, the pinned official build), installs the 01.04
-   update from your disc with it, decrypts the executable and copies the
-   verified files into storage. An RPCS3 window opens and closes on its own:
-   leave it alone. It takes under a minute, then RPCS3 is deleted again.
+4. Choose **Prepare from my disc (recommended)**. Setup downloads the pinned official RPCS3 build, installs the 01.04 update from your disc, decrypts the executable, copies the verified files into storage, and deletes RPCS3 again. An RPCS3 window opens and closes on its own — leave it alone.
 5. The game starts. Later launches go straight in; setup is remembered.
 
-To use your own RPCS3 instead of the download, choose **Prepare from my disc
-with my installed RPCS3**; setup presses its Install button and closes it for
-you. Importing an existing 01.04 installation also works.
+To use your own RPCS3 instead of downloading it, choose **Prepare from my disc with my installed RPCS3**. Importing an existing `01.04` or `02.11` installation also works.
 
 ### With RecompLauncher
 
-Import the player folder, open **Easy Setup**, drop your extracted disc
-folder into the disc input, leave the other inputs empty, and press Play.
-Preparation runs the same steps as above, unattended.
-[RecompLauncher integration](docs/recomplauncher.md) has the details.
+Import the player folder, open **Easy Setup**, drop your extracted disc folder into the disc input, leave the other inputs empty, and press Play. Preparation runs unattended and integrates saves, disc identity, mods, and achievements. See [docs/recomplauncher.md](docs/recomplauncher.md).
 
 ### Afterwards
 
-**Change storage.cmd** moves storage to another folder, copying and verifying
-it and keeping the original as a backup. **Change game files.cmd** selects the
-game files again. [Setup, storage and game-file selection](docs/setup.md)
-describes the full flow and its switches. Source builds put the same launcher
-in `build\tourline5.exe`, also opened by **Setup and play.cmd**.
+- **Change storage.cmd** moves storage to another folder, copying and verifying it while keeping the original as a backup.
+- **Change game files.cmd** re-selects the game files.
+- See [docs/setup.md](docs/setup.md) for the full setup flow and switches. Source builds put the same launcher in `build\tourline5.exe` (also opened by **Setup and play.cmd**).
 
 ### Developer layout
 
-The direct developer layout is also still supported:
+Direct developer launches remain supported:
 
-1. Put the extracted disc where the port reads it: `input/pkg/PARAM.SFO` and `input/pkg/USRDIR/`, including `GT.VOL`. The port maps `/dev_bdvd/PS3_GAME/` to `input/pkg/`.
-2. Decrypt the installed update executable, `dev_hdd0/game/BCUS98114/USRDIR/EBOOT.BIN`, to `input/EMAIN.ELF`. RPCS3's **Utilities → Decrypt PS3 Binaries** writes an ELF beside that file. Write `BCUS98114-v104` as the only line of `input/target`.
-3. Copy a finished install to `gamedata/dev_hdd0/game/BCUS98114`. That folder is `dev_hdd0/game/BCUS98114` from RPCS3, after the game's own install has finished. The port maps `/dev_hdd0/` to `gamedata/dev_hdd0/`.
-4. Run **build\\gt5.exe**. It finds this repository by looking upward from its own folder for `input\EMAIN.ELF`.
+1. Put the extracted disc where the port reads it: `input/pkg/PARAM.SFO` and `input/pkg/USRDIR/` (including `GT.VOL`). `/dev_bdvd/PS3_GAME/` maps to `input/pkg/`.
+2. Decrypt `dev_hdd0/game/BCUS98114/USRDIR/EBOOT.BIN` to `input/EMAIN.ELF` (`input/v211/EMAIN.ELF` for `02.11`), and write `BCUS98114-v104` (or `BCUS98114-v211`) to `input/target`.
+3. Copy a finished install to `gamedata/dev_hdd0/game/BCUS98114`. `/dev_hdd0/` maps to `gamedata/dev_hdd0/`.
+4. Run **build\\gt5.exe** (or **build\\gt5_211.exe**).
 
-A first boot with only the update package's `PDIPFS` files, and with `GT.VOL` in place, runs the game's own install. That install copies the rest of the files out of `GT.VOL`. The screen order measured against RPCS3 is the warning, the install, the logo, adjust display, system files, the logo, the opening movie, then the menu.
+## In-game settings (F1)
 
-The keyboard is used when no controller is connected: arrows, Z Cross, X Circle, A Square, S Triangle, Q/W L1/R1, 1/2 L2/R2, Enter Start, Tab Select. **F1** opens settings. They are saved in `gt5p_settings.toml` in the selected storage (the repository root for direct developer launches). **F3** opens the profiler.
+Keyboard controls work when no controller is connected: arrows, `Z` Cross, `X` Circle, `A` Square, `S` Triangle, `Q`/`W` L1/R1, `1`/`2` L2/R2, `Enter` Start, `Tab` Select.
 
-F1 **Controls** has trigger dead-zone and response-curve options. **Feedback**
-offers optional SDL vibration, Xbox trigger rumble and fixed DualSense trigger
-resistance; these default off. **Steering wheels** are supported through
-DirectInput with GT5's own force feedback (emulated Logitech G27, verified on
-Logitech G29): **F1 > WHEEL** configures presets (`Auto`, `G29/G923 PS`,
-`G920/G923 Xbox`, `G25/G27/DFGT`, `Thrustmaster`, `Custom`), rotation, force
-strength/direction, centring and damping; **F1 > WHEEL MAP** binds axes, pedals
-and buttons interactively with live telemetry ([docs/wheels.md](docs/wheels.md)).
-The shared improvements adopted from Tourline Prologue, their rollback switches
-and remaining GT5 prerequisites are recorded in
-[the port review](docs/prologue-sync-review.md).
+Press **F1** in-game to open settings (saved in `gt5p_settings.toml` in your storage folder). Press **F3** for the performance overlay.
 
-`scripts\get_sdl2.ps1` fetches SDL2 for more controllers. `scripts\get_ffmpeg.ps1` fetches FFmpeg for the opening movie. Without FFmpeg the movie stays black. The build copies both beside the executable. Keep `shadercache/`. It belongs to this machine.
+- **DETAIL (live LOD & shadow/pass controls, 01.04 & 02.11):**
+  - **Car detail** (`10–400%`) and **Track detail** (`10–400%`): independent LOD switching distance multipliers.
+  - **Simplest models**: forces GT5's roughest model LOD (`forceRoughestLOD`).
+  - **Cars in shadows** and **Cars in reflections**: toggle car rendering in shadow and reflection passes.
+  - **Shadow distance** (`10–100%`) and **Shadow cascades** (`Auto` or `0–4`).
+  - Zero runtime overhead when left at defaults.
+- **GAME:**
+  - **Cockpit FOV mode** (`Absolute` / `Relative`) and **Cockpit field of view** (`35°–90°` vertical with 16:9 horizontal readout, or `-10°` to `+40°` relative to each car's native FOV; applies live on both `01.04` and `02.11`).
+  - Skip opening movie, player name, anisotropy, smooth colour.
+- **SYSTEM:**
+  - **Frame cap**: `60 FPS` or `30 FPS` (for 4-core CPUs or consistent 30 FPS pacing).
+  - **Low-end mode**: lowers port extras for weaker PCs.
+  - **Repair garage save**: scans `GT5.0` for corrupted/incomplete `T_GARAGE` entries that cause `Garage2.ad:75` crashes, saves a timestamped backup, and repairs the garage cleanly.
+- **DISPLAY & SHADERS:** resolution scaling, ultrawide, VSync/VRR, NVIDIA DLSS / DLAA / Frame Generation, DXC (default) or FXC shader compiler ([docs/dxc.md](docs/dxc.md)), and **Draw while compiling** (on by default).
+- **CONTROLS, FEEDBACK, WHEEL & WHEEL MAP:** trigger dead zones/curves, optional SDL vibration / Xbox trigger rumble / DualSense trigger resistance, and DirectInput steering wheels with GT5's native force feedback via emulated Logitech G27 (`Auto`, `G29/G923 PS`, `G920/G923 Xbox`, `G25/G27/DFGT`, `Thrustmaster`, `Custom`) plus interactive binding ([docs/wheels.md](docs/wheels.md)).
+- **PATCHES:** optional live gameplay patches (looser chase camera, throttle linearity, 02.11 unlock FPS).
 
-**DXC** is the default shader compiler (player builds include it; source
-builds run `scripts/get_dxc.py` and rebuild). FXC stays available under
-F1 > Shaders. [Setup, cache separation and validation](docs/dxc.md).
-F1 > Shaders > **Draw while compiling** (on by default) draws a stand-in
-while a new shader compiles, instead of leaving the detail out.
+## Known issues
 
-## Known problems
+- **Crowded 16-car grids:** solo races and menus hold ~60 FPS, while full 16-car Monza starts currently average ~51 FPS on the reference i5-12400F + RTX 4060. Reaching a locked 60 FPS on crowded grids is the dedicated **0.8.0** milestone ([ROADMAP.md](ROADMAP.md)).
+- **02.11 update support:** playable and shipped in the unified ZIP, but still **experimental** pending the **0.6.0** decision gate (save migration soak and remaining 2.11 edge cases).
+- **Non-RTX upscaling:** FSR and SMAA are planned for **0.7.0** alongside full mode coverage (Photo Mode, Course Maker, replays, B-Spec) and remaining rendering bug triage.
+- **Online services:** PSN online features are not part of this port.
+- **Antivirus heuristics:** release builds are scanned with VirusTotal before publishing (see [docs/release-av.md](docs/release-av.md)), though generic ML heuristics on large unsigned recompiled binaries can occasionally trigger a single-vendor false positive.
 
-- A completely locked 60 frames per second is not reached on every track yet, though warm races now run very close (High Speed Ring ~59.8 FPS, Car List ~59.4 FPS, Eiger Nordwand in heavy rain ~58.8 FPS, Rome ~58.4 FPS; runs vary by hardware). The first visit to a menu, track or effect still has some hitches while shaders compile (significantly reduced in 0.2.0); later visits use the shader cache.
-- One-frame flashes (a purple road, grass on the road, noise in the mirror) were reported while thousands of shaders compiled. Copies that changed a texture the frame still being drawn had bound are now ordered with that frame. The flashes were not reproduced in the shorter local checks.
-- A split-second blue flicker of the road, about 18 seconds into a race and during the rolling start, was reported. Burst captures after that report did not show it again.
-- Online services are not part of this port.
-- Only the US disc build BCUS98114, update 01.04, is the current target.
-
-The measurement record is [docs/progress-gt5.md](docs/progress-gt5.md); release notes are in [CHANGELOG.md](CHANGELOG.md). [ROADMAP.md](ROADMAP.md) still describes the Prologue disc build.
+See [CHANGELOG.md](CHANGELOG.md), [docs/release-notes-0.4.0.md](docs/release-notes-0.4.0.md), [ROADMAP.md](ROADMAP.md), and [docs/progress-gt5.md](docs/progress-gt5.md) for details.
 
 ## Building from source
 
-The supported game is the 01.04 update executable above. A source build needs your own dump, Windows 10/11 x64, Visual Studio 2022 (C++ workload), LLVM 18+ (`clang-cl`), CMake 3.20+, Ninja and Python 3.10+.
+A source build requires your own game dump, Windows 10/11 x64, Visual Studio 2022 (C++ workload), LLVM 18+ (`clang-cl`), CMake 3.20+, Ninja, and Python 3.10+.
 
-Run `.venv\Scripts\python scripts/setup_runtime.py` first. It prepares the pinned runtime and this branch's GT5 compatibility patch in `../ps3recomp-tourline5`, without changing another project's runtime. `--check` verifies it. `scripts\build.cmd` uses that checkout unless `PS3RECOMP_DIR` is set. Per-build addresses live in [config/targets.json](config/targets.json). The 01.04 key is `BCUS98114-v104`. `code_end` is `0x011752A4`.
+Run `.venv\Scripts\python scripts/setup_runtime.py` first to prepare the pinned runtime and GT5 compatibility patch in `../ps3recomp-tourline5` (`--check` verifies it). `scripts\build.cmd` uses that checkout unless `PS3RECOMP_DIR` is set. Fetch third-party runtime DLLs with `scripts/get_dxc.py`, `scripts/get_sdl2.ps1`, and `scripts/get_ffmpeg.ps1`. Per-build addresses live in [config/targets.json](config/targets.json).
 
-The HLE and SPU lift scripts use the same runtime, including `PS3RECOMP_DIR` overrides. Use that toolkit for all lifter commands and the build.
-
-From your own disc and the decrypted 01.04 executable:
+From your own disc and decrypted `01.04` executable (`BCUS98114-v104`, `code_end = 0x011752A4`):
 
 ```bash
 echo BCUS98114-v104 > input/target
@@ -134,23 +117,20 @@ python $T/gen_hle_nids.py --all --out src/gen/ppu_hle_nids.cpp
 scripts/build.cmd -DGT5P_TARGET=BCUS98114-v104
 ```
 
-`code_labels.py --write` is required. It seeds the computed-goto labels in the title's script VM. Without those labels the boot stops on a null object after the warning screen.
-
-Generated sources stay in gitignored `generated/`. The committed SPU registry is `src/gen/spu_workloads_bcus98114_v104.c`. Captured SPU images are produced locally with `SPU_DUMP_MISS` and `python scripts/lift_spu_jobs.py`. After every SPU lift, run `python scripts/spu_native_patch.py`, then `python scripts/spu_regpromo.py`, then `python scripts/spu_region.py`. The job bodies come from the executable (`wws_job_bodies` in [config/targets.json](config/targets.json)). Re-run the lifts when ps3recomp's lifters change.
-
-Then run `build\gt5.exe`.
+`code_labels.py --write` is required: it seeds computed-goto labels in the script VM so boot does not stop after the warning screen. Generated sources live in gitignored `generated/`. Captured SPU images are lifted with `python scripts/lift_spu_jobs.py` followed by `spu_native_patch.py`, `spu_regpromo.py`, and `spu_region.py`.
 
 | Target | What it is |
 |--------|------------|
-| BCUS98114-v104 | US disc, update 01.04. This is the executable the port runs. |
-| BCUS98114 | US disc, version 01.00. A different executable. Kept, and not what a console runs after the update installs. |
+| `BCUS98114-v104` | US disc, update 01.04 (default target). |
+| `BCUS98114-v211` | US disc, update 02.11 (experimental; see [docs/plan-gt5-v211.md](docs/plan-gt5-v211.md)). |
+| `BCUS98114` | US disc, version 01.00 (kept for reference; consoles run 01.04+ after install). |
 
 ## AI, licence, disclaimer
 
-Project Tourline 5 is developed with AI coding agents. The maintainer reviews their work before merging it. Numbers in [docs/progress-gt5.md](docs/progress-gt5.md) are what that phase measured.
+Project Tourline 5 is developed with AI coding agents. The maintainer reviews their work before merging it. Numbers in [docs/progress-gt5.md](docs/progress-gt5.md) and release notes are measured directly on the port.
 
-The port's own code, tools and documentation are [MIT](LICENSE). The licence covers nothing of the game itself. **Gran Turismo** is a trademark of Sony Interactive Entertainment. This is a fan project. It is not affiliated with, endorsed by, or connected to Sony Interactive Entertainment or Polyphony Digital.
+The port's own code, tools, and documentation are [MIT](LICENSE). The licence covers nothing of the game itself. **Gran Turismo** is a trademark of Sony Interactive Entertainment. This is a fan project and is not affiliated with, endorsed by, or connected to Sony Interactive Entertainment or Polyphony Digital.
 
-**You need your own copy of the game.** This repository contains the port: source, tools and documentation. It contains no game code, data, assets, keys or firmware. `scripts/check_no_game_files.py` refuses those files on every push.
+**You need your own copy of the game.** This repository contains only the port's source, tools, and documentation — no game code, data, assets, keys, or firmware. `scripts/check_no_game_files.py` blocks those files on every push.
 
 Gran Turismo 5 is © Sony Interactive Entertainment.
