@@ -1,5 +1,23 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-09, #114 (white flickering floor after buying a used car, 2.11): not reproduced, no fix.**
+The reporter's 0.4.0 report (2160p, DLSS Quality, FG 4x, MSAA 1, Master Mod, both interpreters on) shows
+the "use this car now?" presentation with the floor white and smeared. The car and the backdrop look normal.
+The reporter fixed it with a restart and could not trigger it again. Their log shows a long session: many
+races, the game speed raised to 3x before the purchase, and then the scene target `0x1980000` growing from
+2560x1440 to 3840x2160 ("kept its picture"), so DLSS ran 3840 -> 3840. Shortly after that, `0xA303880`
+was recreated 768x432 -> 1920x432 -> 1920x864, and `0x3B80000` was recreated 1088x160 -> 3840x2160.
+Three private 2.11 runs bought the S2000 Type V '03 from the Used Car Dealer with the late-game save. None
+showed the white floor:
+- 720p without DLSS;
+- 2160p with DLSS Quality, FG 4x and MSAA 1;
+- the same 2160p settings, with game speed 3x set before the purchase confirm (`GT5P_GAME_SPEED_AT`).
+
+The DLSS run showed the same target churn as the report (`0x1980000` 2560x1440 <-> 3840x2160, the DLSS
+feature re-created), so that churn alone does not cause it. Hypotheses, all untested: stale contents in a
+grown or reused target that the floor reflection samples, or DLSS/FG history after a long session.
+Evidence shots are outside the repo. Reproduction routes: Used Car Dealer, then DOWN, DOWN, then Cross x3.
+
 **2026-12-06, Step 6 (S0 + P + R, Monza fronts paused):**
 - **B0 (`SPU_MFC_FAST`, W6-only): parked, re-test at 0.8.0.** Committed default OFF in `88d12cc` (per-op kill switches `SPU_MFC_FAST_GET=0`, `_PUT=0`, `_TAG=0` preserved). Interleaved ABAB `n=4+4` on 01.04 crowded Monza failed the flip-ON gates: paired `dFPS = +0.96 ± 2.56` (`95% CI [-1.60, +3.53]`, crosses 0; `42.68 -> 43.65 FPS`), `gpu_ms` flat (`4.85 -> 4.76 ms`), `walker_active p99.9` regressed (`26.21 -> 32.65 ms`). 200k-op golden test and 30-min soak were not run.
 - **C0/C1 skipped:** both Step P triggers fired on 2.11 (`+5.19 FPS` ahead of 01.04 on VSync-ON, and `subch 1–7` is 17× smaller on 2.11 at ~2.2k vs ~37k calls/frame).
