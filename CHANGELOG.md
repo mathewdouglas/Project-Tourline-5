@@ -5,10 +5,15 @@ versions follow [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- **Test input names:** `PAD_HOLD` scripts accept `L1`-`R3`, left-stick `SLEFT`/`SRIGHT`/`SUP`/`SDOWN` and right-stick `RLEFT`/`RRIGHT`/`RUP`/`RDOWN` (full deflection; `L2`/`R2` also drive the analog triggers). Nothing changes unless a script names them.
+
 ### Fixed
 
 - **Split-screen DLSS exposure (#107):** In 2P Battle each player renders into a half-height scene target (`1280x360`), and DLSS built a feature for one player's viewport stretched to full output (6x vertical), so one half was exposed and upscaled differently. DLSS is now bypassed for half-width/half-height split targets or ratios over 3x (`RSX_DLSS_SPLIT_GUARD=0` rollback). Checked at 4K DLSS Quality: both halves match.
 - **`cellVideoOutGetDeviceInfo` (#109):** Reports the device state as available (`0`, was `2` = preparing) and a 59.94 Hz refresh rate in each mode instead of `0` (`PS3_VIDEOOUT_DEVINFO_FIX=0` rollback).
+- **Sun glare washing out the sky and car (#113):** GT5 sizes its sun glare from the GPU's zpass occlusion counts (`GET_REPORT` type 1), which the runtime answered with a fixed `0xFFFF`, so the glare ran at full strength whatever covered the sun. Draws inside a counting segment (`0x17CC`, cleared by `0x17C8`) now each get a D3D12 occlusion query. Each report's count since its clear, scaled to guest pixels, is written to guest memory when the next frame starts, unless the game has reused that report since. Course Maker Toscana (2.11): the sky is no longer blown out, with glare only near the sun; 01.04 High Speed Ring 59.9 FPS. `RSX_ZPASS_QUERY=0` rollback; `RSX_ZPASS_QUERY_DBG=1..3` logs. Car reflections were present in the same runs.
 - **Debug ZIP size (#110, `9a12866`):** The F3 debug report's window screenshot is downscaled to fit 1280x720, keeping 4K reports under GitHub's 25 MB attachment limit (`GT5P_DEBUG_SHOT_FULL=1` keeps full size). The report now also records the new switches.
 
 ## [0.4.1] - 2026-12-09
