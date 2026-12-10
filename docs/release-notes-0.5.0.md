@@ -49,9 +49,9 @@
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---|
 | `monza_104` | `52.12` | `49.30` | `+5.73%` | `15.05 / 28.57` | `1.34` | `48.28` | `4.29` | `42.3` | **PASS** |
 | `solo_tt_104` | `59.94` | `59.88` | `+0.11%` | `4.58 / 10.37` | `0.00` | `7.89` | `5.52` | `0.0` | **PASS** |
-| `monza_211` | `45.64` | `47.99` | `-4.88%` | `13.70 / 25.26` | `5.26` | `40.92` | `5.00` | `85.7` | **WAIVER PENDING** |
+| `monza_211` | `45.64` | `47.99` | `-4.88%` | `13.70 / 25.26` | `5.26` | `40.92` | `5.00` | `85.7` | **WAIVED** |
 
-- **`monza_211`: cold shader cache, as in 0.4.2.** The gate's stored 2.11 cache was warmed by 0.4.1, before 0.4.2's colour clamp changed those shaders, so they compile during the runs: `42.57, 45.48, 48.87` FPS, rising run by run. On the warmed cache, alternating 0.5.0/0.4.2 `n=3`: **`51.67` vs `51.74 FPS`** (0.5.0 `49.45, 53.31, 52.25`; 0.4.2 `51.42, 52.04, 51.77`).
+- **`monza_211` waiver (accepted by Mathew): cold shader cache, as in 0.4.2.** The gate's stored 2.11 cache was warmed by 0.4.1, before 0.4.2's colour clamp changed those shaders, so they compile during the runs: `42.57, 45.48, 48.87` FPS, rising run by run. On the warmed cache, alternating 0.5.0/0.4.2 `n=3`: **`51.67` vs `51.74 FPS`** (0.5.0 `49.45, 53.31, 52.25`; 0.4.2 `51.42, 52.04, 51.77`).
 - **Unified Player ZIP:** `project-tourline-5-v0.5.0-windows-x64.zip` (`134` files, no game data, SHA-256 `ff41a26bde84903e016fda995fc8c69d8c4d258d2e153db4388c2178c0216a7a`).
 - **Windows Defender:** no threats in the unpacked ZIP.
 - **VirusTotal (`scripts/release/vt.py scan`):** ZIP 1/61, `gt5.exe` 1/67 and `gt5_211.exe` 1/67 (Webroot `W32.Malware.gen`); `tourline5.exe` 1/69 (APEX `Malicious`); every other file 0. The same single-engine heuristics as 0.4.2.
