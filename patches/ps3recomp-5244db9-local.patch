@@ -21865,7 +21865,7 @@ index 4a791bb1..4ee587b7 100644
      /* Texture */
      void (*bind_texture)(void* userdata, u32 unit, const rsx_texture_state* tex);
 diff --git a/libs/video/rsx_d3d12_backend.c b/libs/video/rsx_d3d12_backend.c
-index 68929ed2..fec51ad9 100644
+index 68929ed2..0a2e53cb 100644
 --- a/libs/video/rsx_d3d12_backend.c
 +++ b/libs/video/rsx_d3d12_backend.c
 @@ -16,31 +16,89 @@
@@ -25348,8 +25348,8 @@ index 68929ed2..fec51ad9 100644
  
 -/* Which of a draw's texture units are cube textures, as a 4-bit mask. */
 +/* RSX_CUBE_LOD_BIAS=<levels> (default 0, off): every TextureCube sample takes that mip
-+ * bias (#93: the console's car reflections look like a much blurrier cube level than the
-+ * level-0 magnification a standard LOD gives; cause not found, see progress-gt5.md). */
++ * bias. Diagnostic only: #93's harsh car reflections were an unclamped COL0 in the cube's
++ * studio draws (RSX_FP_COLOR_CLAMP, rsx_fp_decompiler.c), not the level sampled. */
 +static float cube_lod_bias(void)
 +{
 +    static int init = 0; static float b = 0.0f;
@@ -50557,7 +50557,7 @@ index 5c50e4a9..39c6346d 100644
                          " %u constants -> %s\n",
                  (unsigned long long)key, fixed ? "built-in" : "guest",
 diff --git a/libs/video/rsx_fp_decompiler.c b/libs/video/rsx_fp_decompiler.c
-index 545670f2..042cb015 100644
+index 545670f2..ed902548 100644
 --- a/libs/video/rsx_fp_decompiler.c
 +++ b/libs/video/rsx_fp_decompiler.c
 @@ -25,6 +25,7 @@
@@ -50662,7 +50662,7 @@ index 545670f2..042cb015 100644
  static u64 fp_hash_bytes(const void* data, u32 size, u64 hash)
  {
      const u8* bytes = (const u8*)data;
-@@ -329,6 +410,26 @@ static void decode_src(u32 w, int abs_bit, Src* s)
+@@ -329,6 +410,38 @@ static void decode_src(u32 w, int abs_bit, Src* s)
  /* HLSL expression for the interpolated input selected by OPDEST.INPUT_SRC.
   * The backend's passthrough VS forwards COL0/COL1/FOG/TEXCOORD0..7; WPOS maps
   * to SV_POSITION (screen-space — an approximation of the RSX window coord). */
@@ -50686,10 +50686,29 @@ index 545670f2..042cb015 100644
 +    if (on < 0) { const char* e = getenv("RSX_FP_FACING"); on = !e ? 1 : (e[0] == '0' ? 0 : (e[0] == '3' ? 3 : 1)); }
 +    return on;
 +}
++/* COL0/COL1 reach the fragment program clamped to [0,1] on the RSX (as RPCS3 and
++ * our interpreter read them). GT5's dealer studio draws into the car-body
++ * reflection cube output a diffuse colour of up to 30-40 (an intensity in COL0.x):
++ * unclamped, the cube's beam band and floor clipped to white and the standard
++ * cars' paint showed hard mirror-like streaks (#93). RSX_FP_COLOR_CLAMP=0: raw,
++ * as before. */
++static int fp_color_clamp_on(void)
++{
++    static int on = -1;
++    if (on < 0) { const char* e = getenv("RSX_FP_COLOR_CLAMP"); on = !(e && e[0] == '0'); }
++    return on;
++}
  static const char* input_expr(u32 input_src)
  {
      static const char* tc[8] = {
-@@ -341,13 +442,26 @@ static const char* input_expr(u32 input_src)
+@@ -336,18 +449,31 @@ static const char* input_expr(u32 input_src)
+         "input.tc4", "input.tc5", "input.tc6", "input.tc7" };
+     switch (input_src) {
+     case 0x0: return "input.position"; /* WPOS */
+-    case 0x1: return "input.col0";     /* COL0 */
+-    case 0x2: return "input.col1";     /* COL1 */
++    case 0x1: return fp_color_clamp_on() ? "saturate(input.col0)" : "input.col0";     /* COL0 */
++    case 0x2: return fp_color_clamp_on() ? "saturate(input.col1)" : "input.col1";     /* COL1 */
      case 0x3: return "input.fog";      /* FOGC */
      default:
          if (input_src >= 0x4 && input_src <= 0xB) return tc[input_src - 0x4]; /* TC0..7 */
@@ -50718,7 +50737,7 @@ index 545670f2..042cb015 100644
  {
      char base[96];
      if (s->type == FP_REG_TYPE_TEMP) {
-@@ -368,6 +482,33 @@ static void emit_src(const Src* s, u32 input_src, const float* k, int has_k,
+@@ -368,6 +494,33 @@ static void emit_src(const Src* s, u32 input_src, const float* k, int has_k,
      char swz[160];
      snprintf(swz, sizeof(swz), "(%s).%s", base, s->swz);
  
@@ -50752,7 +50771,7 @@ index 545670f2..042cb015 100644
      const char* pre = "";
      const char* post = "";
      if (s->abs)    { pre = "abs("; post = ")"; }
-@@ -415,11 +556,66 @@ int rsx_fp_decompile(const u8* ucode, u32 max_bytes, u32 ctrl, char* out, u32 ou
+@@ -415,11 +568,66 @@ int rsx_fp_decompile(const u8* ucode, u32 max_bytes, u32 ctrl, char* out, u32 ou
      return rsx_fp_decompile_ex(ucode, max_bytes, ctrl, 0u, out, out_size);
  }
  
@@ -50819,7 +50838,7 @@ index 545670f2..042cb015 100644
  
      u32 buffered_constant_count = 0;
      if (buffered) {
-@@ -440,12 +636,8 @@ static int rsx_fp_decompile_internal(
+@@ -440,12 +648,8 @@ static int rsx_fp_decompile_internal(
       * Emitting the preamble here would mean guessing it. */
      Out o = { out, out_size, 0, 1 };
      out[0] = '\0';
@@ -50833,7 +50852,7 @@ index 545670f2..042cb015 100644
          /* Condition-code registers for exec_if predication / set_cond. Reset
           * to 0 (NV40 CC power-up state). Dead in non-predicated programs. */
          "    float4 cc0 = (float4)0; float4 cc1 = (float4)0;\n");
-@@ -456,6 +648,7 @@ static int rsx_fp_decompile_internal(
+@@ -456,6 +660,7 @@ static int rsx_fp_decompile_internal(
      int wrote[2][FP_MAX_COLOR_TARGETS];
      memset(wrote, 0, sizeof wrote);
      int count = 0;
@@ -50841,7 +50860,7 @@ index 545670f2..042cb015 100644
      u32 off = 0;
      u32 constant_slot = 0;
  
-@@ -539,15 +732,75 @@ static int rsx_fp_decompile_internal(
+@@ -539,15 +744,75 @@ static int rsx_fp_decompile_internal(
              has_k = 1;
          }
  
@@ -50918,7 +50937,7 @@ index 545670f2..042cb015 100644
              c, sizeof(c));
          if (has_k)
              constant_slot++;
-@@ -610,7 +863,7 @@ static int rsx_fp_decompile_internal(
+@@ -610,7 +875,7 @@ static int rsx_fp_decompile_internal(
          }
  
          /* Build the RHS expression for this opcode. */
@@ -50927,7 +50946,7 @@ index 545670f2..042cb015 100644
          int handled = 1;
          switch (opcode) {
          case OP_NOP: rhs[0] = '\0'; handled = 0; break;
-@@ -624,7 +877,15 @@ static int rsx_fp_decompile_internal(
+@@ -624,7 +889,15 @@ static int rsx_fp_decompile_internal(
          case OP_MAX: snprintf(rhs, sizeof(rhs), "max((%s), (%s))", a, b); break;
          case OP_FRC: snprintf(rhs, sizeof(rhs), "frac(%s)", a); break;
          case OP_FLR: snprintf(rhs, sizeof(rhs), "floor(%s)", a); break;
@@ -50944,7 +50963,7 @@ index 545670f2..042cb015 100644
          /* Real RSX RSQ ignores the input's sign — 1/sqrt(|x|), not 1/sqrt(x)
           * (oracle: RPCS3 FragmentProgramDecompiler.cpp, "RSQ ignores the sign
           * of the inputs (Metro Last Light, GTA4)"). The strict form NaN'd the
-@@ -634,11 +895,27 @@ static int rsx_fp_decompile_internal(
+@@ -634,11 +907,27 @@ static int rsx_fp_decompile_internal(
           * part 4; two independent shader pairs confirmed). */
          case OP_RSQ: snprintf(rhs, sizeof(rhs), "rsqrt(abs((%s).x))", a); break;
          case OP_EX2: snprintf(rhs, sizeof(rhs), "exp2((%s).x)", a); break;
@@ -50974,7 +50993,7 @@ index 545670f2..042cb015 100644
          /* Real RSX DIVSQ shares RSQ's sign-ignoring sqrt on the denominator
           * (oracle: RPCS3 FragmentProgramDecompiler.cpp's _builtin_sqrt macro,
           * reused by _builtin_divsq) AND forces the result to exactly 0,
-@@ -672,8 +949,8 @@ static int rsx_fp_decompile_internal(
+@@ -672,8 +961,8 @@ static int rsx_fp_decompile_internal(
          case OP_SNE: snprintf(rhs, sizeof(rhs), "(float4)((%s) != (%s))", a, b); break;
          case OP_SEQ: snprintf(rhs, sizeof(rhs), "(float4)((%s) == (%s))", a, b); break;
          case OP_TEX:
@@ -50985,7 +51004,7 @@ index 545670f2..042cb015 100644
                  snprintf(rhs, sizeof(rhs),
                           "rsx_tex%u.Sample(rsx_samp[%u], (%s).xyz)", tex_unit, tex_unit, a);
              else if (tex_cube_mask)
-@@ -689,6 +966,9 @@ static int rsx_fp_decompile_internal(
+@@ -689,6 +978,9 @@ static int rsx_fp_decompile_internal(
                   * the direction directly. */
                  snprintf(rhs, sizeof(rhs),
                           "rsx_tex%u.Sample(rsx_samp[%u], (%s).xyz)", tex_unit, tex_unit, a);
@@ -50995,7 +51014,7 @@ index 545670f2..042cb015 100644
              else if (tex_cube_mask)
                  snprintf(rhs, sizeof(rhs),
                           "rsx_tex%u.Sample(rsx_samp[%u], (%s).xy / (%s).w)",
-@@ -702,7 +982,7 @@ static int rsx_fp_decompile_internal(
+@@ -702,7 +994,7 @@ static int rsx_fp_decompile_internal(
              /* Biased / explicit-LOD sample; bias or LOD is src1.x (RPCS3
               * TEXTURE_SAMPLE2D_BIAS / _LOD). GH3's fret buttons and fret lines
               * are TXB: unhandled, they sampled nothing and output alpha 0. */
@@ -51004,7 +51023,7 @@ index 545670f2..042cb015 100644
              char tn[32];
              snprintf(tn, sizeof(tn), tex_cube_mask ? "rsx_tex%u" : "rsx_tex[%u]", tex_unit);
              snprintf(rhs, sizeof(rhs), "%s.%s(rsx_samp[%u], (%s).%s, (%s).x)", tn,
-@@ -739,6 +1019,23 @@ static int rsx_fp_decompile_internal(
+@@ -739,6 +1031,23 @@ static int rsx_fp_decompile_internal(
          }
  
          int has_dest = !(w0 & FP_OUT_NONE);
@@ -51028,7 +51047,7 @@ index 545670f2..042cb015 100644
          if (handled && (has_dest || set_cond)) {
              u32 dst_idx = (w0 & FP_OUT_REG_MASK) >> FP_OUT_REG_SHIFT;
              int dst_half = (w0 & FP_OUT_HALF) ? 1 : 0;
-@@ -748,7 +1045,7 @@ static int rsx_fp_decompile_internal(
+@@ -748,7 +1057,7 @@ static int rsx_fp_decompile_internal(
  
              const char* sat = (w0 & FP_OUT_SAT) ? " _v = saturate(_v);" : "";
              /* NV40 per-instruction result-scale modifier (SRC1 word bits
@@ -51037,7 +51056,7 @@ index 545670f2..042cb015 100644
               * result BEFORE saturate (RPCS3 FragmentProgramDecompiler.cpp
               * SetDst, RSXFragmentProgram.h SRC1.scale:3). Dropped entirely
               * until s32: draw 1625's two-tap box filter (÷2 on the final
-@@ -766,14 +1063,14 @@ static int rsx_fp_decompile_internal(
+@@ -766,14 +1075,14 @@ static int rsx_fp_decompile_internal(
              if (has_dest && is_uncond && !set_cond) {
                  /* Common unconditional path — kept byte-identical so the 39
                   * non-predicated programs in this capture emit unchanged. */
@@ -51054,7 +51073,7 @@ index 545670f2..042cb015 100644
                  snprintf(buf, sizeof(buf),
                           "    { float4 _v = (float4)(%s)%s;%s\n",
                           rhs, scale_txt[res_scale], sat);
-@@ -852,10 +1149,11 @@ static int rsx_fp_decompile_internal(
+@@ -852,10 +1161,11 @@ static int rsx_fp_decompile_internal(
          if (wrote[half_exports][t]) { targets = t + 1; break; }
  
      if (targets == 1) {
@@ -51069,7 +51088,7 @@ index 545670f2..042cb015 100644
          out_puts(&o, tail);
      } else {
          /* Multiple render targets. The NaN guard is per target: a poisoned
-@@ -863,11 +1161,12 @@ static int rsx_fp_decompile_internal(
+@@ -863,11 +1173,12 @@ static int rsx_fp_decompile_internal(
           * are computed independently. */
          out_puts(&o, "    PSOutput _out;\n");
          for (u32 t = 0; t < targets; t++) {
@@ -51084,7 +51103,7 @@ index 545670f2..042cb015 100644
                       t, t, t, t);
              out_puts(&o, line);
          }
-@@ -877,7 +1176,7 @@ static int rsx_fp_decompile_internal(
+@@ -877,7 +1188,7 @@ static int rsx_fp_decompile_internal(
      /* Preamble: PSInput matches the backend's placeholder layout; temp/half
       * register files; texture+sampler banks for TEX. Built here, in front of
       * the body, now that the return type is known. */
@@ -51093,7 +51112,7 @@ index 545670f2..042cb015 100644
      Out p = { preamble, sizeof(preamble), 0, 1 };
      preamble[0] = '\0';
      out_puts(&p,
-@@ -885,8 +1184,12 @@ static int rsx_fp_decompile_internal(
+@@ -885,8 +1196,12 @@ static int rsx_fp_decompile_internal(
          "    float4 position : SV_POSITION; float4 col0 : COLOR0; float4 col1 : COLOR1;\n"
          "    float4 fog : FOG;\n"
          "    float4 tc0:TEXCOORD0; float4 tc1:TEXCOORD1; float4 tc2:TEXCOORD2; float4 tc3:TEXCOORD3;\n"
@@ -51108,7 +51127,7 @@ index 545670f2..042cb015 100644
      /* Texture bank. With no cube units (the default) emit the exact legacy
       * array declaration so 2D-only programs are byte-identical. When any unit
       * is a cubemap, declare each unit individually at its t-register so the
-@@ -897,7 +1200,8 @@ static int rsx_fp_decompile_internal(
+@@ -897,7 +1212,8 @@ static int rsx_fp_decompile_internal(
          char decl[64];
          for (u32 u = 0; u < 16; u++) {
              snprintf(decl, sizeof(decl), "%s rsx_tex%u : register(t%u);\n",
@@ -51118,7 +51137,7 @@ index 545670f2..042cb015 100644
              out_puts(&p, decl);
          }
      }
-@@ -915,7 +1219,15 @@ static int rsx_fp_decompile_internal(
+@@ -915,7 +1231,15 @@ static int rsx_fp_decompile_internal(
              buffered_constant_count ? buffered_constant_count : 1u);
          out_puts(&p, constants_decl);
      }
@@ -51134,7 +51153,7 @@ index 545670f2..042cb015 100644
          out_puts(&p, "float4 main(PSInput input) : SV_TARGET {\n");
      } else {
          out_puts(&p, "struct PSOutput {\n");
-@@ -925,10 +1237,12 @@ static int rsx_fp_decompile_internal(
+@@ -925,10 +1249,12 @@ static int rsx_fp_decompile_internal(
                       "    float4 t%u : SV_TARGET%u;\n", t, t);
              out_puts(&p, member);
          }
@@ -51149,7 +51168,7 @@ index 545670f2..042cb015 100644
      if (!o.ok || !p.ok) return -1;
      if (o.len + p.len + 1 > out_size) return -1;
      memmove(out + p.len, out, o.len + 1);
-@@ -1143,7 +1457,7 @@ int rsx_fp_extract_consts(const u8* ucode, u32 max_bytes, float* out, int max_ou
+@@ -1143,7 +1469,7 @@ int rsx_fp_extract_consts(const u8* ucode, u32 max_bytes, float* out, int max_ou
      }
      { static int dbg = -1;
        if (dbg < 0) { const char* e = getenv("FP_KDBG"); dbg = e ? atoi(e) : 0; }
@@ -51158,7 +51177,7 @@ index 545670f2..042cb015 100644
          fprintf(stderr, "[FPK] %d consts%c", n, 10);
          for (int _q = 0; _q < n; _q++)
              fprintf(stderr, "   k[%2d] = (%g %g %g %g)%c", _q, out[_q*4+0],
-@@ -1157,6 +1471,92 @@ int rsx_fp_extract_consts(const u8* ucode, u32 max_bytes, float* out, int max_ou
+@@ -1157,6 +1483,92 @@ int rsx_fp_extract_consts(const u8* ucode, u32 max_bytes, float* out, int max_ou
   * on their values, so including them in the pipeline key made it change every
   * time the title re-patched a constant -- which is exactly what thrashed the
   * cache. */

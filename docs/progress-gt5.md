@@ -1,5 +1,19 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-10, #93 harsh reflections FIXED: unclamped COL0 in the cube's studio draws.** Supersedes the "level sampled" reading in the entries below.
+- **Ground truth.** The user's live RPCS3 run of the Viper GTS '99 looks soft, like the console references. It was captured with RenderDoc (`renderdoccmd capture` of the RPCS3 GUI, triggered by target control; `D:\pt5-042-issues\rpc93\live_frame6161.rdc`).
+  - RPCS3 gives the car-body cube one mip level and samples it with a plain implicit LOD, so it always reads level 0. The softness is therefore not the level sampled.
+  - RPCS3's cube faces are soft studio gradients: a thin horizon band, small lamp spots, a dark-grey floor.
+- **Ours** (`D:\pt5-042-issues\capV\o_frame6934.rdc`, same car and scene). The same draws fill the faces in the same order with the same blending (four studio draws per face, ONE/ONE, sRGB encode in the shader). But our faces were 2-4 times brighter: the band and the lower half clipped to white, and the floor measured 162 against 76.
+  - Even one draw into a cleared face differs (rows 45/58 against 71/105), so the shader output differs, not the blending.
+- **Cause.** The two fragment programs do the same arithmetic. RPCS3 clamps the interpolated diffuse colour to [0,1]; our decompiler read `input.col0` raw. The studio draws' vertex program outputs `COL0.x` up to 30-40 (an intensity; `TEXCOORD2` carries the same value). The RSX clamps COL0/COL1, and our interpreter already did (`saturate(input.col0)`), which is how the earlier forced-interpreter check could look the same on the paint program alone.
+- **Fix.** `rsx_fp_decompiler.c`: COL0/COL1 are read through `saturate()` (`RSX_FP_COLOR_CLAMP`, on; `=0` raw). The new text changes those programs' cache keys, so they compile once.
+  - Checked on 2.11 with Master Mod: the Viper GTS '99, over six turntable angles, matches RPCS3 (soft silver, soft door and bonnet bands, blue stripes). The Speedster Turbo '00 is deep green with soft reflections.
+  - Not checked: races, other cars, 01.04.
+- `RSX_CUBE_LOD_BIAS` stays as an off-by-default diagnostic. Its +6 match only smeared the over-bright cube.
+- **Tools.** Scratchpad `rd_trig.py` (target-control trigger), `rd_cubes.py`, `rd_rt256.py` (draws into 256-wide targets with blend and view), `rd_vsout.py` (post-VS output ranges), `rd_cubesave.py`.
+- **Capture note.** An RPCS3 Alt+C (`.rrc`) capture of this dealer frame holds only the 2D compositing, and its 3D image is stale guest memory, hence the striped "RPCS3 Viper" below. Use RenderDoc on a live RPCS3 session instead.
+
 **2026-12-10, #93 harsh reflections: RPCS3 is no ground truth for the cube level; gt5-recomp has nothing either.**
 - **gt5-recomp** (`origin/main` `45d3d41`, 2026-12-09): its D3D12 renderer builds the reflection cube as we do (level 0 from each face, mips from the rows below). Its shaders apply only the game's filter bias plus an upscaler bias. No changelog entry or GitHub issue describes harsh or mirror-like paint, so there is nothing to borrow.
 - **RPCS3 capture** `BCUS98114_20261118232055_capture.rrc.gz` (the user's, a race in the bumper view). It was replayed with `rpcs3 --rsx-capture` under `renderdoccmd capture`, and the capture was triggered through target control (`r_frame175.rdc`, kept outside the repo in `D:\pt5-042-issues\rpc93`).
