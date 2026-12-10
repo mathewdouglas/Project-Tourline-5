@@ -26,6 +26,11 @@ versions follow [SemVer](https://semver.org/).
   - **Reuse:** the join is reused while the parts are unchanged (`disc-join\join.ini`). The parts are only read, and the disc check then verifies the joined file.
   - **Rollback:** `PT5_SPLIT_VOL=0` restores the old behaviour, refusing the dump.
   - **Checked:** a High Speed Ring race on 01.04, from a disc folder with no `GT.VOL` and the engine pointed at a separate `GT.VOL`, ran at 59.9 FPS with 0 `PSO FAIL`. Tests: `player_setup.py` and `cellfs_paths.py`. A real multi-part dump has not been joined.
+- **Soak lane in the release gate (0.5.0 roadmap):** `release_gate.py --soak` (or `--soak-only`) adds Gate 6, the check for the 1.0 stability bar. It holds the throttle for a long race at 1x speed on High Speed Ring (01.04 Time Trial), Monza (01.04) and Monza (2.11): 120 minutes each by default (`--soak-minutes`, `--soak-scenes`).
+  - **Fails on:** a crash; a hang (a `[stall]` report or a present gap over 2 s); a race clock off 1x; or growth from the first five-minute window to the last. Growth is checked in median and p99 frame time, walker and replay work, the present queue (the input-lag proxy) and the working set.
+  - **Host check:** a scene does not start below 8 GB of free commit or 15 GiB of free disk.
+  - **01.04 root:** `--game-root` names it for checkouts without `input\`.
+  - **Checked:** a 6-minute High Speed Ring soak on the 0.4.2 engine passed, at 59.9 FPS at both ends, a 0.999x clock, a longest gap of 93 ms, no queue growth and the working set flat after loading (+1 MB). The full 2-hour, three-track soak has not been run. Test: `scripts/test/release_gate_soak.py` (synthetic frame logs). See docs/release-gate.md.
 - **Children start with Windows' default error mode:** An inherited `SEM_NOGPFAULTERRORBOX`, seen when the launcher is itself started by a script, stopped Windows recording the game's crashes at all, so the game and setup's RPCS3 now start with `CREATE_DEFAULT_ERROR_MODE`. `PT5_CHILD_ERROR_MODE=0` restores inheritance. Test: `scripts/test/crash_report_events.py` builds a real crash in a DLL and finds Windows' record of it by process ID.
 
 ### Fixed

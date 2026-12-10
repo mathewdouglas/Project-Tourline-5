@@ -39,6 +39,39 @@ For every scene, Gate 4 prints and saves (`D:\pt5-replay\r_gate\last_gate_report
 - `QPC >25 ms` (per-run mean and total)
 - `dropped` (DXGI `PresentCount` delta) and `disjoint` (`dxgi_hr != 0`)
 
+## Gate 6: Soak Lane (optional, `--soak` / `--soak-only`)
+
+The 1.0 stability bar is a 2-hour soak at 1x speed on three tracks with no crash, no hang and no input-lag growth. The soak lane runs that check.
+
+```powershell
+# Full soak: 120 race minutes on each of solo_tt_104, monza_104, monza_211 (about 7 hours)
+python scripts/test/release_gate.py --soak-only --game-root C:\path\to\01.04-root `
+  --exe build\gt5.exe --exe211 D:\pt5-replay\bin\gt5_211_clean.exe
+
+# Short harness check on one track
+python scripts/test/release_gate.py --soak-only --soak-minutes 6 --soak-scenes solo_tt_104
+```
+
+- **What it drives.** Each scene uses Gate 4's route, with Cross held for the whole race. `solo_tt_104` is a High Speed Ring Time Trial, `monza_104` is the crowded 01.04 Monza race and `monza_211` is the same race on 2.11. Game-speed overrides (`GT5P_GAME_SPEED*`) are removed from the environment, so every scene runs at 1x.
+- **Combined runs.** `--soak` adds the lane after Gates 0-5 in a normal gate run. `--soak-only` runs it alone, without the replay fixtures or a baseline file.
+- **`--game-root`.** Sets `GT5P_ROOT` for the 01.04 scenes when the checkout has no `input\` folder, as in a worktree.
+- **Host check.** A scene is not started below 8 GB free commit or 15 GiB free disk on the output drive. It is reported as failed instead.
+- **Windows.** The early window starts one window after the race starts, to allow for warm-up. The late window is the race's last window. Each window is 300 s (`--soak-window-s`), or a quarter of the race when the race is shorter than 20 minutes.
+
+| Fails on | Rule (default) |
+|---|---|
+| Crash | `[GT5P] EXCEPTION` in the log, the game exiting early, or a race shorter than 95% of the requested time |
+| Hang | A `[stall] no present` report, or a present gap above `--soak-max-gap-ms` (2000) |
+| Not 1x | Race clock / wall below `--soak-min-clock` (0.97) or above its mirror (1.03). Measured from the early window to the end; lap resets are skipped. |
+| Frame-time growth | Late median frame interval above early × 1.10, or late p99 above both early × 1.10 and early + 2 ms (`--soak-max-growth-pct`) |
+| Input-lag growth | Present queue (frames presented minus frames DXGI reports displayed) more than `--soak-max-queue-growth` (1.0) frames above the early window. Walker active + replay work per frame also fails if it rises above both early × 1.10 and early + 1 ms. |
+| Memory growth | Working set (sampled once a minute) grows by more than `--soak-max-ws-growth-mb` (768 MB) after the first window |
+| Telemetry | Any `dxgi_hr != 0` frame |
+
+The present queue is a proxy for latency. It counts frames held between the game and the display. It does not measure input-to-photon time, and with `RSX_PRESENT_SYNC=0` (as in Gate 4) it measures the swap chain's backlog only.
+
+Results go to `last_soak_report.json` (`--soak-only`) or the `soak` key of `last_gate_report.json`. Each scene records its early, late and overall windows, the longest gap, the working-set samples and the failure reasons. The frame CSV stays in the output folder. Only the last window shot is kept in `scratch\pv`.
+
 ## Baseline Hygiene & Instrumentation Band
 
 - The stored baseline in [`config/release-gate-baseline.json`](../config/release-gate-baseline.json) **must** come from a clean build with no compiled-in diagnostics (`GT5P_W4_PUB_SHADOW`, `GT5P_CHAIN_REC`, `GT5P_SPINOBS_BUILD`, `GT5P_WALKACCT_BUILD`, `GT5P_CWAKE_BUILD`, `GT5P_JOBWAIT_HOOK` all undefined) and no runtime profiler flags (`SPURS_LANE_CYC`, `RSX_STEP_I`, `RSX_DRAWPROF`, `RSX_REPLAYPROF`, `GT5P_PRESENT_PROF` all off).

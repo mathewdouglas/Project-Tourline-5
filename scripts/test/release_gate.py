@@ -13,16 +13,24 @@ One-command verification (exits 0 on PASS, non-zero on ANY failure):
        - monza_211  : 2.11 crowded Monza (Tab 1 Track 2 Car 10, 2-12 s)
      Fails on any hash/golden mismatch, DXGI disjoint error, run failure, or
      FPS regression > 3.0% vs baseline.
+  5. Optional --low-core lanes (4c/8t, 4c/4t, 4c/4t + 30 FPS cap).
+  6. Optional --soak lane: long races at 1x speed (default 120 min each on
+     solo_tt_104, monza_104 and monza_211). Fails on a crash, a hang (no
+     present for --soak-max-gap-ms, or a [stall] report), a race clock off
+     1x, or growth between the first and last windows in frame time, the
+     present queue (the input-lag proxy) or the process working set.
 
 Usage:
   python scripts/test/release_gate.py
   python scripts/test/release_gate.py --baseline-exe D:/pt5-replay/bin/gt5_base.exe --n 3
   python scripts/test/release_gate.py --record-baseline --n 3
+  python scripts/test/release_gate.py --soak-only --soak-minutes 120
 """
 from __future__ import annotations
 
 import argparse
 import csv
+import ctypes
 import datetime as dt
 import hashlib
 import json
@@ -34,6 +42,7 @@ import statistics
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from pathlib import Path
 
@@ -53,6 +62,9 @@ DEFAULT_OUT_DIR = Path(r"D:\pt5-replay\r_gate")
 EXPECTED_DIGEST_60 = "0x97FC2E5D8F8F2BC4"
 MAX_FPS_DROP_PCT = 3.0
 DEFAULT_MAX_PGO_STALE = 5
+SOAK_SCENES = ("solo_tt_104", "monza_104", "monza_211")
+SOAK_MIN_FREE_DISK_GB = 15.0
+SOAK_MIN_FREE_COMMIT_GB = 8.0
 PGO_HOT_FUNCS = (
     "gcm_rsx_process_fifo",
     "rsx_process_method",
@@ -110,7 +122,7 @@ def pct(vals: list[float], p: float) -> float:
     return s[idx]
 
 
-def build_solo_tt_pad_hold() -> str:
+def build_solo_tt_pad_hold(throttle_ms: int = 60000) -> str:
     """Arcade -> Time Trial (1x RIGHT) -> High Speed Ring -> first car -> AT -> start."""
     parts = [f"@installed00.dat+{t}-{t+300}!MusicDecode:CROSS" for t in range(8000, 300001, 5000)]
     parts.append("@MusicDecode+5000-5100:RIGHT")
@@ -118,7 +130,7 @@ def build_solo_tt_pad_hold() -> str:
     parts.append("@Arcade+3000-3150:RIGHT")
     parts.extend(f"@Arcade+{t}-{t+200}!RaceLoad:CROSS" for t in range(5000, 80001, 3000))
     parts.extend(f"@RaceLoad+{t}-{t+200}!RaceStart:CROSS" for t in range(15000, 150001, 3000))
-    parts.append("@RaceStart+0-60000:CROSS")
+    parts.append(f"@RaceStart+0-{int(throttle_ms)}:CROSS")
     return ",".join(parts)
 
 
@@ -233,7 +245,12 @@ def aggregate_runs(runs: list[dict]) -> dict:
     }
 
 
-def run_scene_once(scene: str, exe: Path, tag: str, csv_out: Path, out_dir: Path, timeout_s: int = 360, extra_kv: list[str] | None = None) -> dict:
+def run_scene_once(scene: str, exe: Path, tag: str, csv_out: Path, out_dir: Path, timeout_s: int = 360,
+                   extra_kv: list[str] | None = None, settle_s: int | None = None, gap_s: int | None = None,
+                   throttle_ms: int | None = None, parse: bool = True) -> dict:
+    """One driven boot. settle_s/gap_s override gt5boot's -Settle/-Gap,
+    throttle_ms holds Cross that long from RaceStart (soak), and parse=False
+    returns the process result instead of the 2-12 s metrics."""
     t0 = time.time()
     env = os.environ.copy()
     # Shipping defaults: ensure no diagnostic/override env vars leak in
@@ -243,6 +260,10 @@ def run_scene_once(scene: str, exe: Path, tag: str, csv_out: Path, out_dir: Path
         "RSX_PSO_LAST_FAST", "RSX_FPLK_CONTENT", "RSX_SRV_FAST",
     ):
         env.pop(k, None)
+    if throttle_ms is not None:
+        # A soak is at 1x: no inherited game-speed override.
+        for k in ("GT5P_GAME_SPEED", "GT5P_GAME_SPEED_AT"):
+            env.pop(k, None)
 
     if scene == "monza_104":
         restore_seed_104()
@@ -256,7 +277,7 @@ def run_scene_once(scene: str, exe: Path, tag: str, csv_out: Path, out_dir: Path
         ]
     elif scene == "solo_tt_104":
         restore_seed_104()
-        hold = build_solo_tt_pad_hold()
+        hold = build_solo_tt_pad_hold(throttle_ms or 60000)
         cmd = [
             "powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File",
             str(REPO_ROOT / "scripts" / "test" / "gt5boot.ps1"),
@@ -301,12 +322,25 @@ def run_scene_once(scene: str, exe: Path, tag: str, csv_out: Path, out_dir: Path
     else:
         raise ValueError(f"Unknown scene: {scene}")
 
+    if settle_s is not None:
+        cmd[cmd.index("-Settle") + 1] = str(int(settle_s))
+    if gap_s is not None:
+        if "-Gap" in cmd:
+            cmd[cmd.index("-Gap") + 1] = str(int(gap_s))
+        else:
+            cmd[cmd.index("-Settle"):cmd.index("-Settle")] = ["-Gap", str(int(gap_s))]
+    if throttle_ms is not None and scene != "solo_tt_104":
+        # Monza routes: Cross from RaceStart for the whole soak (the Monza
+        # FrameTest hold ends at 900 s; 2.11's route holds none).
+        cmd[cmd.index("-Settle"):cmd.index("-Settle")] = ["-ExtraHold", f"@RaceStart+1000-{int(throttle_ms)}:CROSS"]
     if extra_kv:
         cmd.extend(extra_kv)
 
     print(f"  [{dt.datetime.now().strftime('%H:%M:%S')}] RUN {scene} ({tag}) -> {exe.name}", flush=True)
     proc = subprocess.run(cmd, cwd=str(REPO_ROOT), env=env, timeout=timeout_s, capture_output=True, text=True)
     elapsed = time.time() - t0
+    if not parse:
+        return {"returncode": proc.returncode, "stdout": proc.stdout, "stderr": proc.stderr, "elapsed_s": elapsed}
     if proc.returncode != 0:
         raise RuntimeError(f"Scene {scene} ({tag}) failed (exit={proc.returncode}, {elapsed:.0f}s):\n{proc.stderr[-800:]}")
     metrics = parse_frame_csv(csv_out)
@@ -319,6 +353,209 @@ def run_scene_once(scene: str, exe: Path, tag: str, csv_out: Path, out_dir: Path
         flush=True,
     )
     return metrics
+
+class _MemStat(ctypes.Structure):
+    _c = ctypes
+    _fields_ = [("dwLength", _c.c_uint32), ("dwMemoryLoad", _c.c_uint32),
+                ("ullTotalPhys", _c.c_uint64), ("ullAvailPhys", _c.c_uint64),
+                ("ullTotalPageFile", _c.c_uint64), ("ullAvailPageFile", _c.c_uint64),
+                ("ullTotalVirtual", _c.c_uint64), ("ullAvailVirtual", _c.c_uint64),
+                ("ullAvailExtendedVirtual", _c.c_uint64)]
+
+
+def free_commit_gb() -> float:
+    st = _MemStat()
+    st.dwLength = ctypes.sizeof(st)
+    if not ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(st)):
+        return float("inf")
+    return st.ullAvailPageFile / 2**30
+
+
+class WorkingSetSampler(threading.Thread):
+    """Samples the game's working set by image name once a minute. Only one
+    game runs at a time (standing rule), so the image name is enough."""
+
+    def __init__(self, image: str, period_s: float = 60.0):
+        super().__init__(daemon=True)
+        self.image = image
+        self.period_s = period_s
+        self.samples: list[tuple[float, float]] = []  # (wall s since start, MB)
+        self._stop = threading.Event()
+        self._t0 = time.time()
+
+    def stop(self) -> None:
+        self._stop.set()
+
+    def run(self) -> None:
+        while not self._stop.wait(self.period_s):
+            try:
+                out = subprocess.run(["tasklist", "/FI", f"IMAGENAME eq {self.image}", "/FO", "CSV", "/NH"],
+                                     capture_output=True, text=True, timeout=30).stdout
+            except Exception:
+                continue
+            for row in csv.reader(out.splitlines()):
+                if len(row) >= 5 and row[0].lower() == self.image.lower():
+                    kb = re.sub(r"[^0-9]", "", row[4])
+                    if kb:
+                        self.samples.append((time.time() - self._t0, int(kb) / 1024.0))
+                    break
+
+
+def _soak_window(rows: list[dict], base: tuple[int, int]) -> dict:
+    qpc = [r["q"] for r in rows]
+    dts = [qpc[i] - qpc[i - 1] for i in range(1, len(qpc))]
+    span_s = (qpc[-1] - qpc[0]) / 1000.0 if len(qpc) > 1 else 0.0
+    clk = 0.0
+    for i in range(1, len(rows)):
+        d = rows[i]["c"] - rows[i - 1]["c"]
+        if 0.0 < d < 1000.0:  # lap/restart resets and garbage are skipped
+            clk += d
+    # Present queue: our presents minus DXGI's displayed presents, relative to
+    # the race's first frame (frames held back before the display = lag).
+    f0, p0 = base
+    queue = [(r["f"] - f0) - (r["p"] - p0) for r in rows if r["p"] > 0]
+    pipe = [r["pipe"] for r in rows]
+    return {
+        "frames": len(rows),
+        "seconds": round(span_s, 1),
+        "fps": round((len(rows) - 1) / span_s, 2) if span_s > 0 else 0.0,
+        "median_dt_ms": round(pct(dts, 50.0), 2),
+        "p99_dt_ms": round(pct(dts, 99.0), 2),
+        "max_dt_ms": round(max(dts), 1) if dts else 0.0,
+        "clock_ratio": round(clk / 1000.0 / span_s, 4) if span_s > 0 else 0.0,
+        "queue_mean": round(statistics.mean(queue), 2) if queue else 0.0,
+        "pipeline_mean_ms": round(statistics.mean(pipe), 2) if pipe else 0.0,
+    }
+
+
+def parse_soak_csv(csv_path: Path, window_s: float) -> dict:
+    """Whole-run soak metrics from RSX_FRAME_CSV. The race starts at the
+    first row with a plausible race clock; early = the window after a
+    warm-up of one window, late = the last window."""
+    rows: list[dict] = []
+    with open(csv_path, "r", newline="", encoding="utf-8", errors="replace") as f:
+        for r in csv.DictReader(f):
+            try:
+                q = float(r["present_ret_qpc_ms"])
+                c = float(r["clock_ms"])
+                row = {"q": q, "c": c, "f": int(r["frame"]), "p": int(r["dxgi_present_cnt"]),
+                       "hr": int(r["dxgi_hr"], 0),
+                       "pipe": float(r["walker_active_ms"]) + float(r["replay_work_ms"])}
+            except (KeyError, TypeError, ValueError):
+                continue  # a torn last line after a crash
+            if q > 0.0:
+                rows.append(row)
+    start = next((i for i, r in enumerate(rows) if 0.0 < r["c"] < 1_000_000.0), None)
+    if start is None:
+        raise RuntimeError(f"No race clock in {csv_path}")
+    race = rows[start:]
+    b = next((r for r in race if r["p"] > 0), race[0])
+    base = (b["f"], b["p"])
+    t0, t1 = race[0]["q"], race[-1]["q"]
+    dts = [race[i]["q"] - race[i - 1]["q"] for i in range(1, len(race))]
+    win_ms = window_s * 1000.0
+    early = [r for r in race if t0 + win_ms <= r["q"] < t0 + 2 * win_ms]
+    late = [r for r in race if r["q"] >= t1 - win_ms]
+    if len(early) < 50 or len(late) < 50 or late[0]["q"] < (early[-1]["q"] if early else t1):
+        raise RuntimeError(f"Race too short for two {window_s:.0f} s windows in {csv_path}")
+    return {
+        "race_seconds": round((t1 - t0) / 1000.0, 1),
+        "frames": len(race),
+        "max_gap_ms": round(max(dts), 1) if dts else 0.0,
+        "gaps_over_250ms": sum(1 for d in dts if d > 250.0),
+        "disjoint": sum(1 for r in race if r["hr"] != 0),
+        # From the early window on: before it the clock can be valid but
+        # still (countdown, grid), which is not a speed fault.
+        "overall": _soak_window([r for r in race if r["q"] >= t0 + win_ms], base),
+        "early": _soak_window(early, base),
+        "late": _soak_window(late, base),
+    }
+
+
+def run_soak(scene: str, exe: Path, minutes: float, out_dir: Path, args) -> dict:
+    """One soak: drive to the race, hold throttle for `minutes`, then judge."""
+    tag = f"rg-soak-{scene}"
+    csv_out = out_dir / f"soak_{scene}.csv"
+    if csv_out.exists():
+        csv_out.unlink()
+    race_s = int(minutes * 60)
+    sampler = WorkingSetSampler(exe.name)
+    sampler.start()
+    try:
+        res = run_scene_once(scene, exe, tag, csv_out, out_dir, timeout_s=race_s + 1200,
+                             settle_s=race_s, gap_s=max(30, min(600, race_s // 12)),
+                             throttle_ms=(race_s + 120) * 1000, parse=False)
+    except subprocess.TimeoutExpired:
+        res = {"returncode": None, "stdout": "", "stderr": "gt5boot timed out", "elapsed_s": race_s + 1200}
+    finally:
+        sampler.stop()
+    pv = REPO_ROOT / "scratch" / "pv"
+    err_txt = ""
+    for ext in (".err", ".out"):
+        f = pv / f"{tag}{ext}"
+        if f.exists():
+            err_txt += f.read_text(encoding="utf-8", errors="replace")
+    crash = re.findall(r"\[GT5P\] EXCEPTION 0x[0-9A-Fa-f]+[^\n]*", err_txt)
+    stalls = re.findall(r"\[stall\] no present for \d+ ms[^\n]*", err_txt)
+    exited = "exited" in (res.get("stdout") or "").split()
+    failures: list[str] = []
+    info: dict = {"exe": str(exe), "minutes": minutes, "gt5boot_exit": res["returncode"],
+                  "wall_s": round(res["elapsed_s"], 1), "crash": crash[:3], "stalls": stalls[:5],
+                  "exited_early": exited}
+    if res["returncode"] != 0:
+        failures.append(f"gt5boot exit {res['returncode']}: {(res.get('stderr') or '')[-300:].strip()}")
+    if crash:
+        failures.append(f"crash: {crash[0]}")
+    if exited and not crash:
+        failures.append("game exited before the soak ended")
+    if stalls:
+        failures.append(f"hang: {stalls[0]}")
+    window_s = min(args.soak_window_s, race_s / 4.0)
+    m = None
+    if csv_out.exists():
+        try:
+            m = parse_soak_csv(csv_out, window_s)
+        except RuntimeError as e:
+            failures.append(str(e))
+    else:
+        failures.append(f"no frame CSV ({csv_out})")
+    if m:
+        info.update(m)
+        e, l = m["early"], m["late"]
+        if m["race_seconds"] < race_s * 0.95:
+            failures.append(f"race ran {m['race_seconds']:.0f} s of {race_s} s (crash or hang)")
+        if m["max_gap_ms"] > args.soak_max_gap_ms:
+            failures.append(f"hang: {m['max_gap_ms']:.0f} ms without a present (limit {args.soak_max_gap_ms})")
+        if m["disjoint"]:
+            failures.append(f"{m['disjoint']} DXGI frame-statistics errors")
+        if not (args.soak_min_clock <= m["overall"]["clock_ratio"] <= 2.0 - args.soak_min_clock):
+            failures.append(f"race clock {m['overall']['clock_ratio']:.3f}x, not 1x (min {args.soak_min_clock})")
+        lim = 1.0 + args.soak_max_growth_pct / 100.0
+        if l["median_dt_ms"] > e["median_dt_ms"] * lim:
+            failures.append(f"frame time grew {e['median_dt_ms']:.2f} -> {l['median_dt_ms']:.2f} ms median")
+        if l["p99_dt_ms"] > max(e["p99_dt_ms"] * lim, e["p99_dt_ms"] + 2.0):
+            failures.append(f"p99 frame time grew {e['p99_dt_ms']:.2f} -> {l['p99_dt_ms']:.2f} ms")
+        if l["queue_mean"] > e["queue_mean"] + args.soak_max_queue_growth:
+            failures.append(f"present queue grew {e['queue_mean']:.2f} -> {l['queue_mean']:.2f} frames (input lag)")
+        if l["pipeline_mean_ms"] > max(e["pipeline_mean_ms"] * lim, e["pipeline_mean_ms"] + 1.0):
+            failures.append(f"walker+replay grew {e['pipeline_mean_ms']:.2f} -> {l['pipeline_mean_ms']:.2f} ms/frame")
+    ws = sampler.samples
+    info["working_set_mb"] = [round(v) for _, v in ws]
+    if len(ws) >= 4:
+        # From the race's first window on (loading is done by then).
+        base_t = ws[-1][0] - race_s + window_s
+        settled = [v for t, v in ws if t >= base_t] or [v for _, v in ws]
+        growth = settled[-1] - settled[0]
+        info["working_set_growth_mb"] = round(growth)
+        if growth > args.soak_max_ws_growth_mb:
+            failures.append(f"working set grew {growth:.0f} MB ({settled[0]:.0f} -> {settled[-1]:.0f} MB)")
+    # Housekeeping: keep the last window shot and the logs, drop the rest.
+    shots = sorted(pv.glob(f"{tag}.menu*.png"), key=lambda f: f.stat().st_mtime)
+    for f in shots[:-1]:
+        f.unlink(missing_ok=True)
+    info["ok"] = not failures
+    info["failures"] = failures
+    return info
 
 
 def check_replay_digest(bench: Path, cap_dir: Path) -> tuple[bool, str]:
@@ -416,11 +653,40 @@ def main() -> int:
     ap.add_argument("--pgo-log", type=Path, default=None, help="Optional PGO build log to check for stale functions")
     ap.add_argument("--max-pgo-stale", type=int, default=DEFAULT_MAX_PGO_STALE,
                     help=f"Max allowed PGO hash-mismatch warnings before failing (default: {DEFAULT_MAX_PGO_STALE})")
+    ap.add_argument("--soak", action="store_true", help="Gate 6: long races at 1x speed (see --soak-minutes)")
+    ap.add_argument("--soak-only", action="store_true", help="Run only the soak lane (skips gates 0-4)")
+    ap.add_argument("--soak-minutes", type=float, default=120.0, help="Race minutes per soak scene (default 120)")
+    ap.add_argument("--soak-scenes", default=",".join(SOAK_SCENES),
+                    help=f"Comma-separated soak scenes (default {','.join(SOAK_SCENES)})")
+    ap.add_argument("--soak-window-s", type=float, default=300.0,
+                    help="Early/late comparison window in seconds (default 300; a quarter of short soaks)")
+    ap.add_argument("--soak-max-gap-ms", type=float, default=2000.0, help="Longest present gap before a hang (default 2000)")
+    ap.add_argument("--soak-min-clock", type=float, default=0.97, help="Minimum race clock/wall ratio (default 0.97)")
+    ap.add_argument("--soak-max-growth-pct", type=float, default=10.0,
+                    help="Allowed early->late growth of median/p99 frame time and walker+replay (default 10%%)")
+    ap.add_argument("--soak-max-queue-growth", type=float, default=1.0,
+                    help="Allowed early->late growth of the present queue in frames (default 1.0)")
+    ap.add_argument("--soak-max-ws-growth-mb", type=float, default=768.0,
+                    help="Allowed working-set growth over the race in MB (default 768)")
+    ap.add_argument("--game-root", type=Path, default=None,
+                    help="01.04 project root holding input\\EMAIN.ELF (sets GT5P_ROOT; default: this checkout or the inherited GT5P_ROOT)")
     args = ap.parse_args()
+    if args.game_root:
+        os.environ["GT5P_ROOT"] = str(args.game_root)
+    if args.soak_only:
+        args.soak = True
 
     if args.n < 3:
         print("ERROR: --n must be >= 3 per release-gate policy.", file=sys.stderr)
         return 2
+
+    soak_scenes = [x.strip() for x in args.soak_scenes.split(",") if x.strip()] if args.soak else []
+    for sc in soak_scenes:
+        if sc not in SOAK_SCENES:
+            print(f"ERROR: Unknown soak scene {sc} (one of {', '.join(SOAK_SCENES)})", file=sys.stderr)
+            return 2
+    if args.soak_only:
+        return run_soak_lane(args, soak_scenes)
 
     req_paths = [args.replay_bench, args.b0_golden, args.b0_trace, args.cap60, args.cap600]
     if not args.skip_perf:
@@ -561,6 +827,11 @@ def main() -> int:
             )
     report["low_core"] = low_core_report
 
+    # Gate 6 (optional --soak): long races at 1x speed
+    if soak_scenes and not args.record_baseline:
+        soak_report = soak_lane(args, soak_scenes, failures)
+        report["soak"] = soak_report
+
     report["passed"] = len(failures) == 0
     report["failures"] = failures
 
@@ -612,6 +883,61 @@ def main() -> int:
         return 1
 
     print("\nRELEASE GATE: PASS", flush=True)
+    return 0
+
+
+def soak_lane(args, scenes: list[str], failures: list[str]) -> dict:
+    print(f"[Gate 6] Soak lane: {', '.join(scenes)} at 1x, {args.soak_minutes:g} min each...", flush=True)
+    out: dict = {}
+    for sc in scenes:
+        exe = args.exe211 if sc.endswith("_211") else args.exe
+        if not exe.exists():
+            failures.append(f"Gate 6 soak {sc}: missing exe {exe}")
+            out[sc] = {"ok": False, "failures": [f"missing exe {exe}"]}
+            continue
+        free_c = free_commit_gb()
+        free_d = shutil.disk_usage(args.out_dir).free / 2**30
+        if free_c < SOAK_MIN_FREE_COMMIT_GB or free_d < SOAK_MIN_FREE_DISK_GB:
+            msg = f"host short of room: {free_c:.1f} GB free commit (min {SOAK_MIN_FREE_COMMIT_GB:g}), " \
+                  f"{free_d:.1f} GiB free disk (min {SOAK_MIN_FREE_DISK_GB:g})"
+            failures.append(f"Gate 6 soak {sc} not run: {msg}")
+            out[sc] = {"ok": False, "failures": [msg]}
+            continue
+        info = run_soak(sc, exe, args.soak_minutes, args.out_dir, args)
+        out[sc] = info
+        e, l = info.get("early", {}), info.get("late", {})
+        print(
+            f"  [Gate 6] {sc:12s}: {info.get('race_seconds', 0):.0f} s, FPS {e.get('fps', 0):.1f}->{l.get('fps', 0):.1f}, "
+            f"p99 {e.get('p99_dt_ms', 0):.1f}->{l.get('p99_dt_ms', 0):.1f} ms, queue {e.get('queue_mean', 0):.2f}->"
+            f"{l.get('queue_mean', 0):.2f}, clock {info.get('overall', {}).get('clock_ratio', 0):.3f}x, "
+            f"max gap {info.get('max_gap_ms', 0):.0f} ms, WS +{info.get('working_set_growth_mb', 0)} MB "
+            f"-> {'PASS' if info['ok'] else 'FAIL'}",
+            flush=True,
+        )
+        for f in info["failures"]:
+            failures.append(f"Gate 6 soak {sc}: {f}")
+    return out
+
+
+def run_soak_lane(args, scenes: list[str]) -> int:
+    args.out_dir.mkdir(parents=True, exist_ok=True)
+    failures: list[str] = []
+    report = {
+        "timestamp": dt.datetime.now().isoformat(timespec="seconds"),
+        "mode": "soak_only",
+        "exe_104": str(args.exe),
+        "exe_211": str(args.exe211),
+        "soak": soak_lane(args, scenes, failures),
+    }
+    report["passed"] = not failures
+    report["failures"] = failures
+    (args.out_dir / "last_soak_report.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+    if failures:
+        print("\nSOAK LANE: FAIL", file=sys.stderr)
+        for f in failures:
+            print(f"  - {f}", file=sys.stderr)
+        return 1
+    print("\nSOAK LANE: PASS", flush=True)
     return 0
 
 
