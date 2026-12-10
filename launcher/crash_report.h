@@ -59,6 +59,7 @@ struct Analysis {
     unsigned long long longest_stall_ms = 0;
     std::string windows_events;       // windows-events.txt (attach_windows_events)
     std::string defender;             // one line when Defender acted on our files
+    std::string minidump;             // file name and size of the game's local crash dump
 };
 
 inline std::string read_file(const fs::path& p, size_t limit = (size_t)-1) {
@@ -131,6 +132,15 @@ inline Analysis analyze(unsigned long code, const std::string& err) {
         if (starts(l, "[milestone]")) a.milestone = l;
         if (renderer_at < 0 && (starts(l, "[renderer-fatal] operation=") || starts(l, "[D3D12] DEVICE REMOVED"))) renderer_at = i;
         if (crash_at < 0 && (starts(l, "[GT5P] ACCESS VIOLATION") || starts(l, "[GT5P] EXCEPTION 0x"))) crash_at = i;
+        // src/main.cpp write_minidump: "[GT5P]   minidump: <full path> (<n> KB)".
+        // Only the file name and size go in the report; the dump stays on the PC.
+        if (starts(l, "[GT5P]   minidump: ") && l.find(".dmp") != std::string::npos) {
+            const std::string rest = l.substr(19);
+            const size_t dmp = rest.find(".dmp");
+            const size_t slash = rest.find_last_of("\\/", dmp);
+            const size_t from = slash == std::string::npos ? 0 : slash + 1;
+            a.minidump = "`" + rest.substr(from, dmp + 4 - from) + "`" + rest.substr(dmp + 4);
+        }
         if (starts(l, "[stall] no present for ")) {
             const unsigned long long ms = strtoull(l.c_str() + 23, nullptr, 10);
             if (stall_at < 0 || ms >= a.longest_stall_ms) stall_at = i;
@@ -384,6 +394,9 @@ inline std::string summary(const Analysis& a, const std::string& sys, const std:
     }
     s += "**Where:** " + (a.milestone.empty() ? std::string("unknown") : a.milestone) + "\n\n";
     if (!a.defender.empty()) s += "**Windows Defender:** " + a.defender + "\n\n";
+    if (!a.minidump.empty())
+        s += "**Crash dump:** " + a.minidump + " was saved on the player's PC (logs\\crashdumps). "
+             "It is not in the report; a developer may ask for it.\n\n";
     s += "**Version:** Project Tourline 5 " PT5_VERSION " (" PT5_REVISION ")\n\n";
     if (!game.empty()) s += "**Game:**\n```\n" + game + "```\n\n";
     s += "**PC:**\n```\n" + sys + "```\n\n";

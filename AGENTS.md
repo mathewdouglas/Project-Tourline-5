@@ -719,7 +719,9 @@ See [docs/release-av.md](docs/release-av.md).
 error exit, `tourline5.exe` offers a scrubbed ZIP under
 `<storage>/logs/reports` and a pre-filled GitHub issue
 (`launcher/crash_report.h`; `PT5_CRASH_REPORT=0` off). `GT5P_CRASH_TEST=<ms>`
-crashes the game on purpose. Test: `scripts/test/player_setup.py` (end).
+crashes the game on purpose. The game also writes a minidump to
+`logs\crashdumps` (`GT5P_MINIDUMP=0` off, newest `GT5P_MINIDUMP_KEEP`=5 kept);
+reports name it but never include it. Test: `scripts/test/player_setup.py` (end).
 
 **Unmapped texture reads are logged.** `[io-unmapped]` lines name a MAIN
 texture bound at an offset with no IO mapping (the backend then reads VRAM

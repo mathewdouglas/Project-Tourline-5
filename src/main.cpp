@@ -20,6 +20,7 @@
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <mmsystem.h>                 /* timeBeginPeriod */
+#include <dbghelp.h>                  /* MINIDUMP_TYPE (dbghelp.dll is loaded at a crash) */
 #pragma comment(lib, "winmm.lib")
 #endif
 
@@ -501,6 +502,64 @@ static LONG CALLBACK fault_commit(EXCEPTION_POINTERS* ep)
     return EXCEPTION_CONTINUE_EXECUTION;
 }
 
+/* GT5P_MINIDUMP (on; =0 off): a crash also writes a small minidump
+ * (threads, their stacks, loaded modules; no guest memory, which is 4 GB of
+ * reservation) to logs\crashdumps\crash-<date>-<time>-<pid>.dmp under the
+ * working directory. It stays on the PC: the launcher's report names it but
+ * never puts it in the ZIP, as a dump can hold anything the process held.
+ * The newest GT5P_MINIDUMP_KEEP (5) are kept. dbghelp.dll is loaded from
+ * System32 only at the crash. */
+static void write_minidump(EXCEPTION_POINTERS* ep)
+{
+    const char* e = getenv("GT5P_MINIDUMP");
+    if (e && e[0] == '0') return;
+    typedef BOOL (WINAPI *WriteDump)(HANDLE, DWORD, HANDLE, MINIDUMP_TYPE,
+        PMINIDUMP_EXCEPTION_INFORMATION, PMINIDUMP_USER_STREAM_INFORMATION, PMINIDUMP_CALLBACK_INFORMATION);
+    HMODULE dbg = LoadLibraryExW(L"dbghelp.dll", NULL, LOAD_LIBRARY_SEARCH_SYSTEM32);
+    WriteDump write = dbg ? (WriteDump)(void*)GetProcAddress(dbg, "MiniDumpWriteDump") : NULL;
+    if (!write) { fprintf(stderr, "[GT5P]   minidump: not written (dbghelp.dll unavailable)\n"); return; }
+    CreateDirectoryA("logs", NULL);
+    CreateDirectoryA("logs\\crashdumps", NULL);
+    /* Keep the newest few: names sort by time. */
+    int keep = 5;
+    if (const char* k = getenv("GT5P_MINIDUMP_KEEP")) keep = atoi(k) > 0 ? atoi(k) : 1;
+    {
+        char names[64][64]; int n = 0;
+        WIN32_FIND_DATAA fd;
+        HANDLE f = FindFirstFileA("logs\\crashdumps\\crash-*.dmp", &fd);
+        if (f != INVALID_HANDLE_VALUE) {
+            do { if (n < 64 && strlen(fd.cFileName) < 64) strcpy(names[n++], fd.cFileName); } while (FindNextFileA(f, &fd));
+            FindClose(f);
+        }
+        qsort(names, n, sizeof names[0], [](const void* a, const void* b) { return strcmp((const char*)a, (const char*)b); });
+        for (int i = 0; i + (keep - 1) < n; i++) {   /* leave keep-1, plus this one */
+            char old[MAX_PATH]; snprintf(old, sizeof old, "logs\\crashdumps\\%s", names[i]);
+            DeleteFileA(old);
+        }
+    }
+    SYSTEMTIME st; GetLocalTime(&st);
+    char rel[MAX_PATH];
+    snprintf(rel, sizeof rel, "logs\\crashdumps\\crash-%04u%02u%02u-%02u%02u%02u-%lu.dmp",
+             st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond, GetCurrentProcessId());
+    HANDLE h = CreateFileA(rel, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (h == INVALID_HANDLE_VALUE) {
+        fprintf(stderr, "[GT5P]   minidump: not written (could not create %s, error %lu)\n", rel, GetLastError());
+        return;
+    }
+    MINIDUMP_EXCEPTION_INFORMATION mei;
+    mei.ThreadId = GetCurrentThreadId(); mei.ExceptionPointers = ep; mei.ClientPointers = FALSE;
+    const MINIDUMP_TYPE type = (MINIDUMP_TYPE)(MiniDumpNormal | MiniDumpWithThreadInfo | MiniDumpWithUnloadedModules);
+    const BOOL ok = write(GetCurrentProcess(), GetCurrentProcessId(), h, type, &mei, NULL, NULL);
+    const DWORD err = ok ? 0 : GetLastError();
+    LARGE_INTEGER size; size.QuadPart = 0; GetFileSizeEx(h, &size);
+    CloseHandle(h);
+    if (!ok) { DeleteFileA(rel); fprintf(stderr, "[GT5P]   minidump: not written (error 0x%08lX)\n", err); return; }
+    char full[MAX_PATH];
+    const DWORD len = GetFullPathNameA(rel, sizeof full, full, NULL);
+    fprintf(stderr, "[GT5P]   minidump: %s (%lld KB)\n", len && len < sizeof full ? full : rel,
+            (long long)(size.QuadPart / 1024));
+}
+
 static LONG CALLBACK report_crash(EXCEPTION_POINTERS* ep)
 {
     const EXCEPTION_RECORD* er = ep->ExceptionRecord;
@@ -687,6 +746,9 @@ static LONG CALLBACK report_crash(EXCEPTION_POINTERS* ep)
             (uint32_t)g_main_ctx.gpr[1], (uint32_t)g_main_ctx.gpr[2],
             (uint32_t)g_main_ctx.gpr[3], (uint32_t)g_main_ctx.lr,
             (uint32_t)g_main_ctx.ctr);
+    fflush(stderr);
+    /* Last: the text above is what a report reads, and must not wait on it. */
+    write_minidump(ep);
     fflush(stderr);
     fflush(stdout);
     return EXCEPTION_EXECUTE_HANDLER;

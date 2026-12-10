@@ -1,5 +1,10 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-10, 0.5.0: local crash dump.**
+- **What.** `report_crash` (`src/main.cpp`) ends with `write_minidump`: dbghelp.dll from System32 only, `MiniDumpNormal | WithThreadInfo | WithUnloadedModules` (no guest memory), to `logs\crashdumps\crash-<date>-<time>-<pid>.dmp` under the working directory, which is the version's storage root (`GT5P_ROOT`) under the launcher. It runs after the text, which stays first. It prints `[GT5P]   minidump: <path> (<n> KB)`. Switches: `GT5P_MINIDUMP=0` off, `GT5P_MINIDUMP_KEEP` (default 5).
+- **Report.** `crash_report.h` takes the file name and size from that line into the issue text ("**Crash dump:**") and never adds the file to the ZIP.
+- **Checked.** Relinked 0.4.2-rc 01.04 objects (`D:\pt5-042-issues\b104-dump`) with `GT5P_CRASH_TEST`: a 754 KB dump. Its streams included the exception record (0xC0000005 on the crashing thread), 62 threads and 64 modules. With `GT5P_MINIDUMP_KEEP=2` and three older files, only the newest old dump and the new one remained. `player_setup.py` all pass, with a new assertion on the summary line and that no `.dmp` is in the ZIP. The dump was not opened in a debugger: no cdb or WinDbg is installed here.
+
 **2026-12-10, 0.5.0: low-RAM pipeline scope swap (free after warm-up).**
 - **Trigger.** The 0.4.1 measurement (`notes/0.4.1-cache-ram.md`) found a 16% second-launch warm-up CPU share and +786 MB resident after warm-up. That pulled free-after-warm-up / low-RAM sizing into 0.5.0.
 - **What the warm-up memory is.** Boot to the menu (0.4.2-rc objects, 01.04, warm cache, about 105 s; scratchpad `memarm.py` sampling `GetProcessMemoryInfo`):

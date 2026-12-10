@@ -118,6 +118,7 @@ int main(int argc, char** argv) {
         if(getenv("PT5_TEST_CRASH_DLL")) fprintf(stderr,"[GT5P]   faulting module: nvwgf2umx.dll+0x1A2B3C\n[GT5P]   first exe frame: exe+0x1234 (frame 3)\n");
         else fprintf(stderr,"[GT5P]   faulting module: gt5.exe+0x1234\n");
         fprintf(stderr,"[GT5P]   fault chain: func_00123456 func_00ABCDEF\n");
+        fprintf(stderr,"[GT5P]   minidump: %s\\logs\\crashdumps\\crash-20261210-120000-42.dmp (812 KB)\n",profile);
         fflush(stderr); ExitProcess(0xC0000005);
     }
     if(getenv("PT5_TEST_FREEZE")) {
@@ -634,6 +635,9 @@ query = urllib.parse.parse_qs(urllib.parse.urlsplit(url).query)
 assert query['title'] == ['Crash: crashed (access violation, 0xC0000005)'], query['title']
 body = query['body'][0]
 assert 'func_00123456' in body and '[milestone] RaceStart' in body and crash.name in body
+assert '**Crash dump:** `crash-20261210-120000-42.dmp` (812 KB) was saved' in body, body
+with zipfile.ZipFile(crash) as z:
+    assert not any(n.endswith('.dmp') for n in z.namelist()), 'a dump must never go in the ZIP'
 for s in secrets():
     assert s.lower() not in url.lower()
 print('PASS: crash: report saved, names scrubbed, issue link carries the fault chain')
