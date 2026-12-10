@@ -239,6 +239,7 @@ extern "C" {
     void cellGcm_request_tick(void);
     void cellGcmTickVBlank(void);
     void cellGcmTickFlip(void);
+    void cellGcmZpassDeliver(void);
     void cellGcmProcessReportMethod(void);
     void cellGcm_trace_getoff(void);
     void cellGcm_trace_io2ea(void);
@@ -1496,6 +1497,7 @@ extern "C" void ppu_hle_register_all(void) {
     ps3_hle_register(0x37C6880Du, "cellGcm_request_tick", (void*)cellGcm_request_tick);
     ps3_hle_register(0x519386B9u, "cellGcmTickVBlank", (void*)cellGcmTickVBlank);
     ps3_hle_register(0x23BB5407u, "cellGcmTickFlip", (void*)cellGcmTickFlip);
+    ps3_hle_register(0x586CDEA1u, "cellGcmZpassDeliver", (void*)cellGcmZpassDeliver);
     ps3_hle_register(0xE19A7A1Bu, "cellGcmProcessReportMethod", (void*)cellGcmProcessReportMethod);
     ps3_hle_register(0xC489EBBCu, "cellGcm_trace_getoff", (void*)cellGcm_trace_getoff);
     ps3_hle_register(0x565DE305u, "cellGcm_trace_io2ea", (void*)cellGcm_trace_io2ea);
