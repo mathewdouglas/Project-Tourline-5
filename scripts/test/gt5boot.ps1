@@ -42,6 +42,7 @@ param([string]$Tag = "gt5", [int]$Settle = 60, [int]$Gap = 10, [switch]$Fresh, [
       [ValidateSet("menu", "carlist", "grid", "race", "replay")][string]$Route = "menu", [string]$ShotsFrom = "",
       [switch]$FrameTest, [int]$SampleDelay = 20, [switch]$Cpu, [string]$ExtraHold = "", [string]$Exe = "",
       [int]$Track = 0, [int]$Car = 0, [int]$Tab = 0, [switch]$Monza, [string]$ReplayFixture = "",
+      [switch]$NoFrameStats,
       [Parameter(ValueFromRemainingArguments = $true)] $Vars)
 if ($Monza) {
     $Route = "race"; $FrameTest = $true
@@ -268,11 +269,18 @@ else {
         } | ConvertTo-Json | Set-Content "$dir\$Tag.replay.json"
         'Replay: {0:N3}-{1:N3} s, {2:N4}x clock/wall, bumper view' -f ($clockStart/1000.0), ($clockEnd/1000.0), ($sim/$wall)
     }
-    if ($FrameTest) {
+    # -NoFrameStats: the caller scores the run itself (release_gate.py soaks;
+    # a 2-hour race has ~430,000 frames).
+    if ($FrameTest -and -not $NoFrameStats) {
         Start-Sleep -Milliseconds 1500
-        $fr = @(Get-Content "$dir\$Tag.frames.csv" | ForEach-Object {
-            $c = $_ -split ","; if ($c.Count -eq 3) { ,([double[]]$c) } } | Where-Object { $_[0] -ge $tS0 -and $_[0] -le $tS1 })
-        $iv = @(); for ($k = 1; $k -lt $fr.Count; $k++) { $iv += $fr[$k][0] - $fr[$k - 1][0] }
+        $frl = New-Object 'System.Collections.Generic.List[double[]]'
+        foreach ($ln in [IO.File]::ReadLines("$dir\$Tag.frames.csv")) {
+            $c = $ln -split ","; if ($c.Count -ne 3) { continue }
+            $v = [double[]]$c; if ($v[0] -ge $tS0 -and $v[0] -le $tS1) { $frl.Add($v) } }
+        $fr = $frl.ToArray()
+        $ivl = New-Object 'System.Collections.Generic.List[double]'
+        for ($k = 1; $k -lt $fr.Count; $k++) { $ivl.Add($fr[$k][0] - $fr[$k - 1][0]) }
+        $iv = $ivl.ToArray()
         if ($iv.Count -gt 10) {
             $sorted = $iv | Sort-Object
             $pct = { param($q) $sorted[[Math]::Min($sorted.Count - 1, [int]($q * $sorted.Count))] }
@@ -293,7 +301,7 @@ else {
             } | ConvertTo-Json | Set-Content "$dir\$Tag.frames.json"
         } else { "FrameTest: too few frames in the window ($($fr.Count))" }
     }
-    if ($Monza) {
+    if ($Monza -and -not $NoFrameStats) {
         # The 5 s profiler lines printed between the window's start and end.
         $lines = @(Get-Content "$dir\$Tag.err" -ErrorAction SilentlyContinue)
         $last = [Math]::Min($errLine1, $lines.Count) - 1

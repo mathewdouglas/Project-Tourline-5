@@ -333,11 +333,16 @@ def run_scene_once(scene: str, exe: Path, tag: str, csv_out: Path, out_dir: Path
         # Monza routes: Cross from RaceStart for the whole soak (the Monza
         # FrameTest hold ends at 900 s; 2.11's route holds none).
         cmd[cmd.index("-Settle"):cmd.index("-Settle")] = ["-ExtraHold", f"@RaceStart+1000-{int(throttle_ms)}:CROSS"]
+    if throttle_ms is not None and scene != "monza_211":
+        # The gate scores the soak's CSV itself; gt5boot's PowerShell frame
+        # statistics over a 2-hour race never finished (0.5.0 soak, 2026-12-11).
+        # 2.11 runs the staged harness copy, which has no -FrameTest.
+        cmd.insert(cmd.index("-Settle"), "-NoFrameStats")
     if extra_kv:
         cmd.extend(extra_kv)
 
     print(f"  [{dt.datetime.now().strftime('%H:%M:%S')}] RUN {scene} ({tag}) -> {exe.name}", flush=True)
-    proc = subprocess.run(cmd, cwd=str(REPO_ROOT), env=env, timeout=timeout_s, capture_output=True, text=True)
+    proc = _run_tree(cmd, env, timeout_s, exe)
     elapsed = time.time() - t0
     if not parse:
         return {"returncode": proc.returncode, "stdout": proc.stdout, "stderr": proc.stderr, "elapsed_s": elapsed}
@@ -353,6 +358,35 @@ def run_scene_once(scene: str, exe: Path, tag: str, csv_out: Path, out_dir: Path
         flush=True,
     )
     return metrics
+
+def _run_tree(cmd: list[str], env: dict, timeout_s: int, exe: Path) -> subprocess.CompletedProcess:
+    """subprocess.run for gt5boot that cannot hang. Output goes to temp files,
+    not pipes: the game inherits the driver's handles, so after a timeout a
+    pipe read waits for the game. A timeout kills the driver's whole tree and
+    then any game still running from `exe` (one game at a time), and raises
+    TimeoutExpired as subprocess.run does."""
+    with tempfile.TemporaryFile() as fo, tempfile.TemporaryFile() as fe:
+        p = subprocess.Popen(cmd, cwd=str(REPO_ROOT), env=env, stdout=fo, stderr=fe, stdin=subprocess.DEVNULL)
+        try:
+            rc = p.wait(timeout=timeout_s)
+        except subprocess.TimeoutExpired:
+            subprocess.run(["taskkill", "/T", "/F", "/PID", str(p.pid)], capture_output=True)
+            _kill_exe(exe)
+            p.wait()
+            raise
+        fo.seek(0); fe.seek(0)
+        out = fo.read().decode("utf-8", errors="replace")
+        err = fe.read().decode("utf-8", errors="replace")
+    return subprocess.CompletedProcess(cmd, rc, out, err)
+
+
+def _kill_exe(exe: Path) -> None:
+    """Kills processes whose image path is `exe` (orphaned games)."""
+    ps = (f"Get-CimInstance Win32_Process -Filter \"Name='{exe.name}'\" | "
+          f"Where-Object {{ $_.ExecutablePath -eq '{exe}' }} | "
+          "ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }")
+    subprocess.run(["powershell", "-NoProfile", "-Command", ps], capture_output=True)
+
 
 class _MemStat(ctypes.Structure):
     _c = ctypes
