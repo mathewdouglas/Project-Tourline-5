@@ -6,12 +6,18 @@
 // PT5_CRASH_REPORT=0: no report; the old "exited with code N" message.
 // PT5_CRASH_FREEZE_MS: shortest stall counted as a freeze (default 10000).
 // PT5_CRASH_REPORT_URL: the new-issue page (default PT5_ISSUES_URL).
+// PT5_REPORT_SETUP_LOGS=0: leave the launcher's setup/update logs (logs/*.err,
+//   *.out, *.txt and RPCS3's own log) out of reports; only play.* as before.
+// PT5_SETUP_REPORT=0: a setup or launcher error shows its message only, with no
+//   offer to save a report (setup_failure, launcher.cpp report()).
 #pragma once
 #include <windows.h>
 #include <shlobj.h>
 #include <dxgi.h>
 #include <intrin.h>
 #include <algorithm>
+#include <chrono>
+#include <ctime>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
@@ -37,7 +43,7 @@
 namespace crash_report {
 namespace fs = std::filesystem;
 
-enum class Kind { none, crash, freeze, renderer, error };
+enum class Kind { none, crash, freeze, renderer, error, setup };
 
 struct Analysis {
     Kind kind = Kind::none;
@@ -327,14 +333,34 @@ inline std::string game_info() {
 
 // ---- The issue text ----
 inline const char* kind_title(Kind k) {
-    return k == Kind::renderer ? "Graphics error" : k == Kind::crash ? "Crash" : k == Kind::freeze ? "Freeze" : "Error exit";
+    return k == Kind::renderer ? "Graphics error" : k == Kind::crash ? "Crash" : k == Kind::freeze ? "Freeze"
+         : k == Kind::setup ? "Setup error" : "Error exit";
+}
+
+// A setup or launcher error (the message the launcher showed), as a report.
+inline Analysis setup_failure(const std::string& message) {
+    Analysis a; a.kind = Kind::setup; a.milestone = "launcher setup";
+    for (const auto& l : lines(message)) if (!l.empty()) a.detail.push_back(l);
+    std::string first = a.detail.empty() ? std::string("unknown error") : a.detail[0];
+    if (first.size() > 160) first = first.substr(0, 157) + "...";
+    a.what = "stopped: " + first;
+    return a;
+}
+inline bool setup_reports_enabled() {
+    wchar_t b[8]; DWORD n = GetEnvironmentVariableW(L"PT5_SETUP_REPORT", b, 8);
+    return !(n && b[0] == L'0');
 }
 
 inline std::string summary(const Analysis& a, const std::string& sys, const std::string& zip_name, size_t budget = 2400,
                            const std::string& game = {}) {
     std::string s;
-    s += "**What happened:** the game " + a.what + ".\n\n";
-    s += "**What were you doing?** (please describe: mode, track, car, what you pressed)\n\n\n";
+    if (a.kind == Kind::setup) {
+        s += "**What happened:** setup " + a.what + "\n\n";
+        s += "**What were you doing?** (please describe: first setup, version change, mod install, which folders you chose)\n\n\n";
+    } else {
+        s += "**What happened:** the game " + a.what + ".\n\n";
+        s += "**What were you doing?** (please describe: mode, track, car, what you pressed)\n\n\n";
+    }
     s += "**Where:** " + (a.milestone.empty() ? std::string("unknown") : a.milestone) + "\n\n";
     s += "**Version:** Project Tourline 5 " PT5_VERSION " (" PT5_REVISION ")\n\n";
     if (!game.empty()) s += "**Game:**\n```\n" + game + "```\n\n";
@@ -370,6 +396,49 @@ inline std::string issue_url(const Analysis& a, const std::string& body) {
 
 struct Report { fs::path zip; std::string url, body; };
 
+// The launcher's other logs: setup, package install, decryption, unpacking,
+// mods (logs/<step>.err/.out, setup.err, ...) and the setup-owned RPCS3's own
+// log, under logs/ in the ZIP, newest first, with an index of sizes and times
+// so a reader can tell an old log from this run's. Each is cut to its start
+// and end; the whole set stops at 8 MB. PT5_REPORT_SETUP_LOGS=0 leaves them out.
+inline void add_setup_logs(std::vector<pt5_zip::Entry>& e, const fs::path& data, const Scrubber& sc) {
+    wchar_t b[8]; DWORD n = GetEnvironmentVariableW(L"PT5_REPORT_SETUP_LOGS", b, 8);
+    if (n && b[0] == L'0') return;
+    struct Log { fs::path path; std::string name; fs::file_time_type time; uintmax_t size; };
+    std::vector<Log> logs;
+    std::error_code ec;
+    for (fs::directory_iterator it(data / L"logs", ec), end; !ec && it != end; it.increment(ec)) {
+        if (!it->is_regular_file(ec)) continue;
+        const auto ext = it->path().extension().wstring();
+        if (ext != L".err" && ext != L".out" && ext != L".txt" && ext != L".log") continue;
+        const auto name = narrow(it->path().filename().wstring(), CP_UTF8);
+        if (name == "play.err" || name == "play.out" || name == "launcher-start.txt") continue;
+        logs.push_back({it->path(), "logs/" + name, it->last_write_time(ec), it->file_size(ec)});
+    }
+    for (const wchar_t* tools : {L"tools", L"tools-v211"}) {
+        const fs::path p = data / tools / L"rpcs3" / L"log" / L"RPCS3.log";
+        if (fs::is_regular_file(p, ec))
+            logs.push_back({p, "logs/rpcs3-" + narrow(tools, CP_UTF8) + ".log", fs::last_write_time(p, ec), fs::file_size(p, ec)});
+    }
+    std::sort(logs.begin(), logs.end(), [](const Log& x, const Log& y) { return x.time > y.time; });
+    std::string index = "Launcher logs in this report (newest first; times are this PC's clock):\r\n";
+    size_t budget = 8u << 20;
+    for (const auto& l : logs) {
+        const auto t = std::chrono::clock_cast<std::chrono::system_clock>(l.time);
+        const std::time_t tt = std::chrono::system_clock::to_time_t(t);
+        std::tm tm{}; localtime_s(&tm, &tt);
+        char when[32]; std::strftime(when, sizeof when, "%Y-%m-%d %H:%M:%S", &tm);
+        std::string text = budget ? bounded(read_file(l.path), 64 * 1024, 448 * 1024) : std::string();
+        if (text.size() > budget) text = text.substr(text.size() - budget);
+        index += std::string(when) + "  " + std::to_string(l.size) + " bytes  " + l.name +
+                 (text.empty() && l.size ? "  (left out: report size limit)" : "") + "\r\n";
+        if (text.empty()) continue;
+        budget -= text.size();
+        e.push_back({l.name, sc.apply(as_utf8(text))});
+    }
+    if (!logs.empty()) e.push_back({"logs/index.txt", index});
+}
+
 // Write <data>/logs/reports/<kind>-<time>.zip. Throws std::exception on failure.
 // game_root: the running version's own folder (2.11 keeps its setup.ini under
 // targets/); empty means data. Reports used to copy the top-level setup.ini,
@@ -378,7 +447,7 @@ inline Report write(const fs::path& data, const Analysis& a, const fs::path& gam
     const Scrubber sc = scrubber();
     SYSTEMTIME st; GetLocalTime(&st);
     char stamp[64];
-    snprintf(stamp, sizeof stamp, "%s-%04u%02u%02u-%02u%02u%02u", a.kind == Kind::renderer ? "graphics" : a.kind == Kind::crash ? "crash" : a.kind == Kind::freeze ? "freeze" : "error",
+    snprintf(stamp, sizeof stamp, "%s-%04u%02u%02u-%02u%02u%02u", a.kind == Kind::renderer ? "graphics" : a.kind == Kind::crash ? "crash" : a.kind == Kind::freeze ? "freeze" : a.kind == Kind::setup ? "setup" : "error",
              st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
     const fs::path dir = data / L"logs" / L"reports";
     fs::create_directories(dir);
@@ -407,6 +476,7 @@ inline Report write(const fs::path& data, const Analysis& a, const fs::path& gam
         const fs::path p = data / L"logs" / name;
         if (fs::is_regular_file(p)) e.push_back({name, sc.apply(as_utf8(bounded(read_file(p))))});
     }
+    add_setup_logs(e, data, sc);
     for (const wchar_t* name : {L"gt5p_settings.toml", L"setup.ini"}) {
         const fs::path p = (name == std::wstring(L"setup.ini") && !game_root.empty() ? game_root : data) / name;
         if (fs::is_regular_file(p)) e.push_back({narrow(name, CP_UTF8), sc.apply(as_utf8(read_file(p, 256 * 1024)))});

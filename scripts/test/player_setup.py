@@ -626,6 +626,53 @@ assert query['body'][0].index('[script-error] FatalError') < query['body'][0].in
 report_run({'PT5_TEST_CRASH': '1', 'PT5_CRASH_REPORT': '0'}, False, None)
 report_run({}, True, None)
 print('PASS: error exit reported; PT5_CRASH_REPORT=0 and a clean exit make no report')
+
+# Setup and update logs go into reports (logs/ in the ZIP, with an index), scrubbed.
+(new_storage / 'logs').mkdir(exist_ok=True)
+(new_storage / 'logs/install-package.err').write_text(
+    'install failed in ' + os.environ.get('USERPROFILE', 'C:\\Users\\x') + '\\pkg\n', encoding='utf-8')
+with_logs = report_run({'PT5_TEST_CRASH': '1'}, False, 'crash')
+with zipfile.ZipFile(with_logs) as z:
+    names = set(z.namelist())
+    assert {'logs/install-package.err', 'logs/index.txt'} <= names, names
+    assert 'play.err' in names and 'logs/play.err' not in names, names
+    assert 'install failed in %USERPROFILE%' in z.read('logs/install-package.err').decode(), 'setup log must be scrubbed'
+    assert 'logs/install-package.err' in z.read('logs/index.txt').decode()
+    raw = b''.join(z.read(n) for n in names)
+for s in secrets():
+    assert s.lower().encode() not in raw.lower(), 'personal name left in setup logs: ' + s
+without = report_run({'PT5_TEST_CRASH': '1', 'PT5_REPORT_SETUP_LOGS': '0'}, False, 'crash')
+with zipfile.ZipFile(without) as z:
+    assert not any(n.startswith('logs/') for n in z.namelist()), z.namelist()
+print('PASS: setup/update logs included in reports, scrubbed and indexed; PT5_REPORT_SETUP_LOGS=0 leaves them out')
+
+# A setup error saves a setup report (silent setups save without asking); --check and
+# PT5_SETUP_REPORT=0 make none.
+def setup_reports():
+    return set(reports.glob('setup-*.zip')) if reports.exists() else set()
+
+
+engine_raw = engine.read_bytes(); engine.write_bytes(engine_raw + b'changed')
+try:
+    before = setup_reports(); run('--check', success=False); assert setup_reports() == before
+    before = setup_reports()
+    r = run('--configure', '--game', disc.parent, '--game-data', installed.parents[2], '--elf', executable, success=False)
+    made = sorted(setup_reports() - before)
+    assert len(made) == 1, made
+    assert b'Problem report saved' in r.stderr, r.stderr
+    with zipfile.ZipFile(made[0]) as z:
+        names = set(z.namelist())
+        assert {'summary.md', 'system.txt', 'logs/setup.err'} <= names, names
+        summary = z.read('summary.md').decode()
+        assert '**What happened:** setup stopped: ' in summary and 'launcher setup' in summary, summary
+    before = setup_reports()
+    run('--configure', '--game', disc.parent, '--game-data', installed.parents[2], '--elf', executable, success=False,
+        extra={'PT5_SETUP_REPORT': '0'})
+    assert setup_reports() == before
+finally:
+    engine.write_bytes(engine_raw)
+run('--check')
+print('PASS: setup error saves a setup report with its logs; --check and PT5_SETUP_REPORT=0 make none')
 print('Evidence:', WORK)
 
 # Both versions coexist, and a managed F1-style request crosses engine/root.

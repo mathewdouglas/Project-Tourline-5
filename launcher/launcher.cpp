@@ -1099,7 +1099,44 @@ static void report(const std::wstring& message) {
             std::ofstream(data/L"logs/setup.err") << utf8 << '\n';
         }
     } catch (...) {}
-    if (!quiet && !silent_errors) MessageBoxW(nullptr, message.c_str(), L"Project Tourline 5", MB_OK|MB_ICONERROR);
+    if (quiet) return;
+    // A problem report for setup and launcher errors too (crash_report.h,
+    // PT5_SETUP_REPORT=0 off): the message plus the launcher's setup, install
+    // and RPCS3 logs. Silent setups (RecompLauncher) save it without asking.
+    const bool can_report = crash_report::enabled() && crash_report::setup_reports_enabled() &&
+                            !data.empty() && fs::is_directory(data);
+    const auto save = [&]() -> crash_report::Report* {
+        static crash_report::Report r;
+        try { r = crash_report::write(data, crash_report::setup_failure(crash_report::narrow(message, CP_UTF8)), target ? target_data() : fs::path{}); return &r; }
+        catch (...) { return nullptr; }
+    };
+    if (silent_errors) {
+        if (can_report) if (const auto* r = save()) fwprintf(stderr, L"Problem report saved: %ls\n", r->zip.c_str());
+        return;
+    }
+    if (!can_report) { MessageBoxW(nullptr, message.c_str(), L"Project Tourline 5", MB_OK|MB_ICONERROR); return; }
+    TASKDIALOG_BUTTON buttons[] = {
+        {100, L"Report this on GitHub\nSaves a problem report, shows it in Explorer and opens a new GitHub issue (needs a GitHub account)."},
+        {101, L"Save a problem report\nSaves it and shows it in Explorer, to share another way."}};
+    const std::wstring footer = L"A report holds the launcher's setup logs, your settings and basic PC details. "
+        L"Your Windows user name, profile folder and PC name are removed; no game files or saves are included.";
+    TASKDIALOGCONFIG td{}; td.cbSize = sizeof td;
+    td.dwFlags = static_cast<TASKDIALOG_FLAGS>(TDF_USE_COMMAND_LINKS | TDF_ALLOW_DIALOG_CANCELLATION);
+    td.pszWindowTitle = L"Project Tourline 5"; td.pszMainIcon = TD_ERROR_ICON;
+    td.pszMainInstruction = L"Setup could not continue"; td.pszContent = message.c_str();
+    td.pszFooter = footer.c_str();
+    td.cButtons = 2; td.pButtons = buttons; td.dwCommonButtons = TDCBF_CLOSE_BUTTON; brand(td);
+    int choice = IDCLOSE;
+    if (FAILED(TaskDialogIndirect(&td, &choice, nullptr, nullptr))) {
+        MessageBoxW(nullptr, message.c_str(), L"Project Tourline 5", MB_OK|MB_ICONERROR); return;
+    }
+    if (choice != 100 && choice != 101) return;
+    const auto* r = save();
+    if (!r) { MessageBoxW(nullptr, (L"The report could not be saved. The logs are in:\n\n" + (data/L"logs").wstring()).c_str(),
+                          L"Project Tourline 5", MB_OK|MB_ICONERROR); return; }
+    const std::wstring select = L"/select," + quote(r->zip);
+    ShellExecuteW(nullptr, L"open", L"explorer.exe", select.c_str(), nullptr, SW_SHOWNORMAL);
+    if (choice == 100) ShellExecuteW(nullptr, L"open", crash_report::widen(r->url).c_str(), nullptr, nullptr, SW_SHOWNORMAL);
 }
 /* Copy 01.04's GT5 save into 2.11's own storage, so a player starting 2.11 can
  * carry their progress over. Each version keeps its own saves; 2.11 reads an
