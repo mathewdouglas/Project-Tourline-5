@@ -1,5 +1,26 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-10, #110: My Home icons garbled after Photo Travel (2.11), fixed after 0.4.2.**
+- **Not fixed by 0.4.2.** 0.4.2's #110 change shrank debug reports only. The reporter's purple blocks are in-game UI icons, and they appear after the user views photos in Photo Travel and then goes back to GT Home.
+- **Reproduction.** 2.11 with GT5 Master Mod and a restored save, driven by a scratchpad route (`ia_home.ps1`, `ia_pt.ps1`): My Home, then Photo Travel (popup OK), then the Photo Album, then back. The icons are noise after the return (runs h110b/c/d in `scratch/pv`).
+- **Cause.** Photo Travel draws an 800x452 preview into local `0x5D9DB80`-`0x5F0CF80` (pitch 3328). That memory belonged to My Home's icon textures (around `0xC5E02480`-`0xC5E2EC00` in the RSX address space).
+  - The host target was seeded from guest memory and its guest-byte hash (`gsum`) stored. Our guest memory never receives the target's draws.
+  - On the way back the game reloads the icons with the same bytes. 121 frames later the target retires, and `off_rt_evict_writeback` writes the preview's pixels over them. The hash guard passed because the bytes were unchanged.
+  - Found with `RSX_TEX_REPL_DUMP` (texture offsets), `GCM_VAL_WATCH` (the texture word had location local, ruling out a main-memory hypothesis) and `RSX_RT_EVICT_WB_DBG=1`.
+  - `RSX_RT_EVICT_WB=0` removes the corruption (h110m).
+- **Fix (runtime, `RSX_RT_EVICT_WW`, on; `=0` rollback).**
+  - Each target records the write-watch generation (`tex_ww_harvest`) when it is seeded.
+  - On eviction, pages whose `s_tww_page_gen` is newer are not written back: the whole write-back is dropped when all are, otherwise pixel by pixel.
+  - The port's own writes into guest memory (the eviction write-back itself, `wb_flush`, `lrb_flush`) advance overlapping targets' generations (`off_rt_ww_own_write`), so they are not taken for guest writes.
+  - The old hash guard is kept, so the rule only removes write-backs.
+  - Limit: if our own write lands after a guest write into another target's pages, that target's mark moves past the guest write, and it falls back to the hash guard as before.
+- **Checks** (relinked 0.4.2 runtime with the fix, `D:\pt5-042-issues\b211-rt`, `b104-rt`):
+  - **#110 route (h110q):** `evict 0x5D9DB80 800x452: no write-back (guest rewrote all 354 pages)`; the icons are correct and the Collector's Dealership star is red.
+  - **#93 Viper dealer (2.11, v110a):** silver with blue stripes, no noise. Eight evictions skipped some pages, which is expected.
+  - **High Speed Ring (01.04, v110hsr, training root):** 59.9 FPS, p99 21.2 ms, 2.9% late, 0 `CMD_CHECK`, 0 `PSO FAIL`. The race shot looks normal; 11 evictions skipped some or all pages.
+  - Monza and Eiger not run. 01.04 dealers not run.
+- **Test:** `scripts/test/issue_110_evict_ww.py` checks the source wiring only. The write-watch path needs GetWriteWatch and was checked live.
+
 **2026-12-10, 0.4.2 release build and gate.**
 - **Pre-build races (01.04).** A 0.4.2 runtime relink of the 0.4.1 objects (`D:\pt5-042-issues\b104-cc`, the six changed runtime files) against the shipped 0.4.1 engine, on the 0.3.5 training root: High Speed Ring 59.9 vs 59.9 FPS, Eiger Nordwand in rain 59.5 vs 59.6, the same shots apart from random opponent colours, 0 `CMD_CHECK` (on in the 0.4.2 runs), 0 `PSO FAIL`. 01.04 dealers not run.
 - **Build** (`D:\pt5-release\build_0.4.2.ps1`, from `0aadd51`). The first attempt stopped: the release lift regenerated `src/gen/ppu_hle_nids.cpp` with #113's `cellGcmZpassDeliver`, which the committed copy lacked (fixed in `0aadd51`). Both engines 0 stale profile functions; ZIP SHA-256 `5075e871...a717a2`.
