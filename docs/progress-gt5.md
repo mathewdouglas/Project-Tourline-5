@@ -9,7 +9,10 @@
 - **Raw-coordinate LOD hypothesis rejected for this program.** If the console took the LOD from the derivatives of an unnormalised coordinate, a magnitude near 64 would explain the +6. The cube coordinate here is `-(N * 2 dot(N, -V)) - V`, with `V = normalize(tc5)` and `N = normalize(tc2)` (normal map applied), so its length is about 1.
 - **Pixel debugging** of RPCS3's SPIR-V in RenderDoc is unavailable on these draws ("Pixel debugging unavailable").
 - **The second capture** (`BCUS98158_...`) is Prologue's High Speed Ring road reference (2026-10-18), not GT5.
-- **Next.** An RPCS3 view of the Viper GTS '99 in the dealership would decide where the blur lives. If it looks soft at level 0, the blur is in the cube content and can be compared directly with ours. If it looks harsh like ours, the softness is console sampling behaviour that RPCS3 does not reproduce either.
+- **Dealership capture** (the user's Alt+C, `BCUS98114_20261210152937`, Viper GTS '99, green). The replayed frame has only 14 draws: the 3D picture arrives as an image upload (event 49), so the capture holds RPCS3's already-rendered frame, not the car's draws.
+  - That picture (`scratch/pv/i93-rpcs3-viper-dealer.png`) shows the Viper covered in sharp green, black and white moiré stripes with colour fringes, far harsher than our port.
+  - So RPCS3 is not a reference for the dealership look either: it is harsher than both our port and the console. Whether its stripes come from level-0 minification or from a mis-read face layout (256x511 faces with mips stacked below) is unknown. The cube can't be inspected because the capture has no 3D draws.
+- **Earlier plan (now done):** an RPCS3 view of the Viper GTS '99 in the dealership would decide where the blur lives. If it looks soft at level 0, the blur is in the cube content and can be compared directly with ours. If it looks harsh like ours, the softness is console sampling behaviour that RPCS3 does not reproduce either.
 
 **2026-12-10, #93 harsh reflections on standard cars (2.11, Master Mod 2.0.0): the console looks like a far blurrier cube level; cause open.**
 The paint now has its right colours (entry below), but the user still sees harsh reflections. The 4K pair in the issue shows them: our port has thin, sharp white streaks and a grey wash. The reference has broad, soft gradients.
