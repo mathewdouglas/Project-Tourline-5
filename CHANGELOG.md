@@ -5,6 +5,10 @@ versions follow [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-11
+
+Setup hardening, stability and diagnostics: 2.11 is no longer experimental; easier 2.11 update import; disc dumps split for FAT32; an RPCS3 download fallback; richer problem reports (setup logs, faulting DLL, Windows and Defender records, a local crash dump); less memory on 8-16 GB PCs; the #110 My Home icon fix; and a soak lane in the release gate. The input-delay investigation (#72) moves to a later release.
+
 ### Changed
 
 - **2.11 is no longer experimental:** it is now judged on par with 01.04. The launcher, F1 > Game > Game version, START-HERE.txt, README and the setup guide no longer call it experimental, and the package's `pt5-release.ini` drops `experimental=1` (nothing read it). 01.04 remains the default engine.
