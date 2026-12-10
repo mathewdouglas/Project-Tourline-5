@@ -1193,6 +1193,17 @@ int main(int argc, char* argv[])
         snprintf(pdipfs_dir, sizeof pdipfs_dir, "%sUSRDIR/PDIPFS/", game_dir);
 
         cellfs_add_path_mapping("/dev_bdvd/PS3_GAME/",          game_dir);
+        /* GT5P_GT_VOL: GT.VOL's host file when it is not in the game folder.
+         * The launcher joins a dump split for a FAT32 drive (GT.VOL.66600 ...)
+         * into its storage folder and names the result here. The longest
+         * mapping prefix wins, so only this one file moves. */
+        static char gt_vol[512];
+        if (const char* v = getenv("GT5P_GT_VOL"); v && *v) {
+            snprintf(gt_vol, sizeof gt_vol, "%s", v);
+            cellfs_add_path_mapping("/dev_bdvd/PS3_GAME/USRDIR/GT.VOL", gt_vol);
+            cellfs_add_path_mapping("/app_home/USRDIR/GT.VOL",          gt_vol);
+            printf("[GT5P] GT.VOL -> %s (joined split dump)\n", gt_vol);
+        }
 #ifdef GT5P_HDD_TITLE
         cellfs_add_path_mapping("/dev_hdd0/game/" GT5P_TITLE_ID "/", game_dir);
 #endif

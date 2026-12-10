@@ -51,6 +51,11 @@ int main(void) {
     check("/dev_bdvd/PS3_GAME/a", "D:\\Games\\Tourline 5 Save Data\\D:\\Disc\\a");
     _putenv_s("PS3_FS_ABSOLUTE_MAPPINGS", "1");
     check("/dev_bdvd/PS3_GAME/a", "D:\\Disc\\a");
+    /* A joined split dump (GT5P_GT_VOL): one file mapped elsewhere; the rest of the folder is unchanged. */
+    cellfs_add_path_mapping("/dev_bdvd/PS3_GAME/USRDIR/GT.VOL", "C:/Storage/disc-join/GT.VOL");
+    check("/dev_bdvd/PS3_GAME/USRDIR/GT.VOL", "C:\\Storage\\disc-join\\GT.VOL");
+    check("/dev_bdvd/PS3_GAME/USRDIR/MOVIE/a.pam", "D:\\Disc\\USRDIR\\MOVIE\\a.pam");
+    check("/dev_bdvd/PS3_GAME/USRDIR", "D:\\Disc\\USRDIR");
     puts("cellFs split-storage path regression checks passed");
 }
 '''

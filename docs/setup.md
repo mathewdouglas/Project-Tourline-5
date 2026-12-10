@@ -24,6 +24,13 @@ folder. Setup follows Tourline Prologue's storage and file-selection flow:
    verifies the required data into your chosen storage, and deletes the
    tools folder. A failed setup keeps it, so a retry does not download again.
 
+**A dump on a FAT32 drive** has `GT.VOL` split into `GT.VOL.66600`,
+`GT.VOL.66601`, ... (FAT32 holds no file of 4 GiB or more). Setup joins the
+parts into `<storage>\disc-join\GT.VOL` (12 GB; the storage drive must be
+NTFS or exFAT with room for it) before checking the disc, and the game reads
+`GT.VOL` from there. The parts stay where they are; the join is redone only
+if they change. `PT5_SPLIT_VOL=0` turns this off.
+
 **If the RPCS3 download fails** (offline, blocked by a firewall or proxy, or
 the address moved), setup tries any mirror addresses the release lists
 (`rpcs3_mirror_urls` in `config/pt5-player.json`; none are listed yet). It

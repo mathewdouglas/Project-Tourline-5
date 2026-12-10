@@ -87,7 +87,7 @@ int main(int argc, char** argv) {
     }
     if (!pt5_restart::managed()) return 2;
     printf("cwd=%s\nelf=%s\n", std::filesystem::current_path().string().c_str(),argc>1?argv[1]:"");
-    for (const char* key : {"GT5P_GAME_DIR","GT5P_SETTINGS","GT5P_ROOT","PS3_VFS_ROOT","RSX_SHADER_CACHE","GT5P_LAUNCHER_RESTART","GT5P_DISC_CHECK"})
+    for (const char* key : {"GT5P_GAME_DIR","GT5P_GT_VOL","GT5P_SETTINGS","GT5P_ROOT","PS3_VFS_ROOT","RSX_SHADER_CACHE","GT5P_LAUNCHER_RESTART","GT5P_DISC_CHECK"})
         printf("%s=%s\n",key,getenv(key)?getenv(key):"");
     if(const char* p=getenv("PT5_TEST_HOLD")) { std::ofstream(p)<<"ready"; Sleep(2000); }
     if(const char* w=getenv("PT5_TEST_WINDOW")) {   // a visible game window after w ms, kept 1.5 s
@@ -1015,6 +1015,46 @@ write_disc_manifest()
 shutil.copyfile(disc/'USRDIR/MOVIE/tv_1.pam', check_disc/'USRDIR/MOVIE/tv_1.pam')
 prepare(source=check_disc.parent, optional=executable, extra={'PT5_LAUNCHER_HOME': str(WORK/'disc check prepare')})
 print('PASS: game copy: RecompLauncher preparation refuses missing and wrong-sized files, accepts the repaired copy')
+
+# A dump split for a FAT32 drive: GT.VOL.66600, GT.VOL.66601 instead of GT.VOL. Setup joins
+# them into <storage>/disc-join/GT.VOL before the disc check; the engine is told where
+# (GT5P_GT_VOL); the parts are only read; a second start does not join again.
+split_disc = WORK/'split dump/PS3_GAME'
+shutil.copytree(disc, split_disc)
+whole = (split_disc/'USRDIR/GT.VOL').read_bytes(); (split_disc/'USRDIR/GT.VOL').unlink()
+(split_disc/'USRDIR/GT.VOL.66600').write_bytes(whole[:7]); (split_disc/'USRDIR/GT.VOL.66601').write_bytes(whole[7:])
+split_before = snapshot(split_disc)
+split_home = WORK/'split home'
+split_env = {'PT5_LAUNCHER_HOME': str(split_home)}
+joined = run('--configure', '--game', split_disc, '--game-data', installed, '--elf', executable, extra=split_env)
+assert b'[split-vol] joined 2 parts' in joined.stderr, joined.stderr
+assert (split_home/'disc-join/GT.VOL').read_bytes() == whole
+assert 'USRDIR/GT.VOL=' in (split_home/'disc-check.ini').read_bytes().decode('utf-16')
+started = run(extra=split_env)
+play_out = (split_home/'logs/play.out').read_text(errors='replace')
+assert 'GT5P_GT_VOL=' + str(split_home/'disc-join/GT.VOL') in play_out, play_out
+assert [l for l in play_out.splitlines() if l.startswith('GT5P_DISC_CHECK=')][-1] == 'GT5P_DISC_CHECK=verified'
+assert b'[split-vol]' not in started.stderr, 'an unchanged join is reused'
+assert snapshot(split_disc) == split_before, 'the parts are only read'
+# A normal dump tells the engine nothing.
+run(extra=check_env)
+assert 'GT5P_GT_VOL=\n' in (check_home/'logs/play.out').read_text(errors='replace').replace('\r', '')
+# A changed part is joined again; a missing part is refused; PT5_SPLIT_VOL=0 refuses the dump.
+(split_disc/'USRDIR/GT.VOL.66601').write_bytes(bytes(len(whole) - 7))
+rejoined = run('--configure', '--game', split_disc, '--game-data', installed, '--elf', executable, success=False, extra=split_env)
+assert b'[split-vol] joined 2 parts' in rejoined.stderr and b'GT.VOL is damaged' in rejoined.stderr, rejoined.stderr
+(split_disc/'USRDIR/GT.VOL.66601').write_bytes(whole[7:])
+(split_disc/'USRDIR/GT.VOL.66601').rename(split_disc/'USRDIR/kept')
+short = run('--configure', '--game', split_disc, '--game-data', installed, '--elf', executable, success=False, extra=split_env)
+assert b'add up to 7 bytes' in short.stderr, short.stderr
+(split_disc/'USRDIR/kept').rename(split_disc/'USRDIR/GT.VOL.66601')
+off = run('--configure', '--game', split_disc, '--game-data', installed, '--elf', executable, success=False,
+          extra={**split_env, 'PT5_SPLIT_VOL': '0'})
+assert b'missing USRDIR\\GT.VOL' in off.stderr, off.stderr
+run('--configure', '--game', split_disc, '--game-data', installed, '--elf', executable, extra=split_env)
+assert (split_home/'disc-join/GT.VOL').read_bytes() == whole
+print('PASS: split GT.VOL (66600/66601) joined into storage before the disc check, engine pointed at it, parts untouched, '
+      'reused, rejoined when changed, short set refused, PT5_SPLIT_VOL=0')
 
 # Startup status (launcher/start_status.h): every Play start appends its step
 # times to logs/launcher-start.txt; a slow start shows a status window that

@@ -209,13 +209,43 @@ static std::string sfo_value(const fs::path& p, const char* wanted) {
     }
     return result;
 }
+// ---- A disc dump split for a FAT32 drive -----------------------------------
+// FAT32 holds no file of 4 GiB or more, so PS3 dump tools (multiMAN, webMAN,
+// IRISMAN) store such a file as NAME.66600, NAME.66601, ... GT5's GT.VOL is
+// 12 GB: a dump kept on a FAT32 drive has GT.VOL.66600-66602 and no GT.VOL.
+// Setup joins the parts into <storage>\disc-join\GT.VOL before the disc check
+// (the disc folder is only read, and a FAT32 drive could not hold the result),
+// and the engine reads GT.VOL from there (GT5P_GT_VOL). The parts are left
+// where they are. PT5_SPLIT_VOL=0: parts are not looked for (old behaviour:
+// such a dump is refused as missing GT.VOL).
+static std::vector<fs::path> volume_parts(const fs::path& game) {
+    std::vector<fs::path> parts;
+    if (env(L"PT5_SPLIT_VOL") == L"0") return parts;
+    for (int i = 0; i < 100; i++) {
+        wchar_t name[32]; swprintf(name, 32, L"GT.VOL.666%02d", i);
+        const auto part = game / L"USRDIR" / name;
+        std::error_code ec;
+        if (!fs::is_regular_file(part, ec)) break;
+        parts.push_back(part);
+    }
+    return parts;
+}
+static fs::path joined_volume() { return data / L"disc-join" / L"GT.VOL"; }
+// The GT.VOL the engine reads: the disc folder's own, else the joined parts.
+static fs::path volume_of(const fs::path& game) {
+    const auto own = game / L"USRDIR" / L"GT.VOL";
+    std::error_code ec;
+    if (fs::is_regular_file(own, ec) || volume_parts(game).empty()) return own;
+    return joined_volume();
+}
 static fs::path game_folder(fs::path p) {
     if (!fs::exists(p / L"PARAM.SFO") && fs::exists(p / L"PS3_GAME")) p /= L"PS3_GAME";
     if (sfo_value(p / L"PARAM.SFO", "TITLE_ID") != "BCUS98114" ||
         sfo_value(p / L"PARAM.SFO", "VERSION") != "02.00")
         fail(L"Select the extracted Gran Turismo 5 US disc (BCUS98114, disc version 02.00), or its PS3_GAME folder. Prologue and other regions are not supported by this build.");
-    if (!fs::is_regular_file(p / L"USRDIR" / L"GT.VOL") || !fs::file_size(p / L"USRDIR" / L"GT.VOL"))
-        fail(L"The selected dump is missing USRDIR\\GT.VOL. Extract the ISO first.");
+    if ((!fs::is_regular_file(p / L"USRDIR" / L"GT.VOL") || !fs::file_size(p / L"USRDIR" / L"GT.VOL")) && volume_parts(p).empty())
+        fail(L"The selected dump is missing USRDIR\\GT.VOL. Extract the ISO first. (A dump split for a FAT32 drive has "
+             L"GT.VOL.66600, GT.VOL.66601, ... instead; setup joins those itself.)");
     p = fs::canonical(p); runtime_path(p); return p;
 }
 static fs::path installed_folder(fs::path chosen) {
@@ -884,11 +914,93 @@ static fs::path install_updates(const fs::path& disc, fs::path& executable) {
 struct DiscRefused {};
 constexpr int disc_refused_exit = 3;
 enum class DiscCheck { setup, play, verify };
+// Joins a split GT.VOL (volume_parts) into joined_volume(), unless that is
+// already a join of these same parts (disc-join\join.ini records each part's
+// path, size and write time). The parts must add up to the retail GT.VOL's
+// size; the storage drive needs that much free space and must not be FAT.
+static void join_split_volume(const fs::path& game) {
+    if (fs::is_regular_file(game / L"USRDIR" / L"GT.VOL")) return;
+    const auto parts = volume_parts(game);
+    if (parts.empty()) return;
+    const auto out = joined_volume(), dir = out.parent_path(), ini = dir / L"join.ini";
+    std::wstring signature; uint64_t total = 0;
+    for (const auto& part : parts) { total += fs::file_size(part); signature += disc_check::identity(part); }
+    std::error_code ec;
+    if (fs::file_size(out, ec) == total && !ec && profile(ini, L"game", L"parts") == signature) return;
+    uint64_t expected = 0;
+    for (const auto& e : disc_check::reference()) if (e.path == L"USRDIR/GT.VOL") expected = e.bytes;
+    if (expected && total != expected)
+        fail(L"Your disc copy has GT.VOL split into " + std::to_wstring(parts.size()) + L" parts (GT.VOL.66600 ...) in\n  " +
+             (game / L"USRDIR").wstring() + L"\nbut they add up to " + std::to_wstring(total) + L" bytes, and the retail GT.VOL is " +
+             std::to_wstring(expected) + L". A part is missing or incomplete: copy the GT.VOL.666xx files again, then run setup again.");
+    fs::create_directories(dir);
+    runtime_path(out);
+    std::array<wchar_t, MAX_PATH> root{}, fsname{};
+    if (GetVolumePathNameW(dir.c_str(), root.data(), static_cast<DWORD>(root.size())) &&
+        GetVolumeInformationW(root.data(), nullptr, 0, nullptr, nullptr, nullptr, fsname.data(), static_cast<DWORD>(fsname.size())) &&
+        _wcsnicmp(fsname.data(), L"FAT", 3) == 0)
+        fail(L"Your disc copy has GT.VOL split into parts, which setup joins into one 12 GB file in the storage folder, but the storage drive ("
+             + std::wstring(root.data()) + L") is " + fsname.data() + L", which cannot hold a file that large. Choose storage on an NTFS or exFAT drive.");
+    ULARGE_INTEGER free{};
+    const uint64_t have = fs::exists(out) ? fs::file_size(out) : 0;
+    if (GetDiskFreeSpaceExW(dir.c_str(), &free, nullptr, nullptr) && free.QuadPart + have < total + (256ull << 20)) {
+        wchar_t need[64]; swprintf(need, 64, L"%.1f GB", total / 1e9);
+        fail(L"Your disc copy has GT.VOL split into parts, which setup joins into one file in the storage folder. That needs " +
+             std::wstring(need) + L" free on " + root.data() + L". Free some space or choose storage on another drive, then run setup again.");
+    }
+    const fs::path tmp = out.wstring() + L".part";
+    CopyState state; state.total = total;
+    {
+        std::lock_guard<std::mutex> guard(state.mutex);
+        state.current = L"Your disc copy stores GT.VOL in parts (GT.VOL.66600 ...), as a FAT32 drive requires. Setup joins them "
+                        L"into one file in the storage folder; the parts are only read.";
+    }
+    try {
+        with_progress(L"Preparing Gran Turismo 5", state.current.c_str(), state, [&] {
+            std::ofstream o(tmp, std::ios::binary | std::ios::trunc);
+            if (!o) fail(L"Could not write " + tmp.wstring());
+            std::vector<char> buffer(4 << 20);
+            for (const auto& part : parts) {
+                std::ifstream in(part, std::ios::binary);
+                if (!in) fail(L"Could not read " + part.wstring());
+                while (in) {
+                    if (state.cancel) throw Cancelled{};
+                    in.read(buffer.data(), static_cast<std::streamsize>(buffer.size()));
+                    const auto got = in.gcount();
+                    if (got <= 0) break;
+                    o.write(buffer.data(), got);
+                    if (!o) fail(L"Could not write " + tmp.wstring() + L". Check free space.");
+                    state.copied += static_cast<uint64_t>(got);
+                    const auto now = GetTickCount64();
+                    if (easy_setup && now - state.last_progress_ms >= 250) {
+                        state.last_progress_ms = now;
+                        setup_progress(0.015 + 0.005 * state.copied / std::max<uint64_t>(total, 1), "Joining your disc's split GT.VOL");
+                    }
+                }
+                if (in.bad()) fail(L"Could not read " + part.wstring());
+            }
+            o.close();
+            if (!o) fail(L"Could not write " + tmp.wstring() + L". Check free space.");
+        });
+        if (fs::file_size(tmp) != total) fail(L"The joined GT.VOL is incomplete. Run setup again.");
+        fs::remove(out, ec);
+        fs::rename(tmp, out);
+    } catch (...) {
+        std::error_code ignored; fs::remove(tmp, ignored);
+        throw;
+    }
+    if (!WritePrivateProfileStringW(L"game", L"parts", signature.c_str(), ini.c_str()))
+        fail(L"Could not save " + ini.wstring());
+    fwprintf(stderr, L"[split-vol] joined %zu parts (%llu bytes) into %ls\n", parts.size(),
+             static_cast<unsigned long long>(total), out.c_str());
+}
 // Checks the disc folder (disc_check.h). Every file is read once; later checks
 // reuse the stored results. Setup refuses a copy with problems (the player may
 // continue in the dialog); play warns with Play anyway / Quit. Returns the
 // status line the engine and crash reports carry (GT5P_DISC_CHECK).
 static std::wstring check_disc(const fs::path& game, DiscCheck mode) {
+    join_split_volume(game);
+    disc_check::volume_override() = volume_of(game) == game / L"USRDIR" / L"GT.VOL" ? fs::path{} : volume_of(game);
     if (!disc_check::enabled()) return L"not checked (PT5_DISC_CHECK=0)";
     const auto cache = data / L"disc-check.ini";
     const bool refresh = mode == DiscCheck::verify;
@@ -1056,7 +1168,7 @@ static void configure(fs::path disc, fs::path installed, fs::path executable) {
     const bool reuse = fs::exists(game) && fs::equivalent(game, installed);
     setup_progress(0.20, "Copying and verifying installed update data");
     if (!reuse) copy_verified(installed, staging.path / L"game", L"Importing GT5 installed data", false,
-                              disc / L"USRDIR/GT.VOL");
+                              volume_of(disc));
     setup_progress(0.90, "Verifying imported executable");
     fs::copy_file(executable, staging.path / L"EMAIN.ELF");
     if (hash(staging.path / L"EMAIN.ELF") != target->sha256) fail(L"The executable changed during import. Previous setup is unchanged.");
@@ -1111,7 +1223,7 @@ static void validate_setup() {
 // is not offered again until they change. PT5_VOLMAP=0 off.
 static void link_installed_data(const fs::path& disc) {
     const auto pdipfs = target_data()/L"gamedata/dev_hdd0/game/BCUS98114/USRDIR/PDIPFS";
-    const auto volume = disc/L"USRDIR/GT.VOL";
+    const auto volume = volume_of(disc);
     if (!volmap::enabled() || !fs::is_directory(pdipfs) || !fs::is_regular_file(volume)) return;
     const auto ini = target_data()/L"volmap.ini";
     const auto stored = profile(ini, L"game", L"signature"), now = volmap::signature(pdipfs);
@@ -1493,6 +1605,11 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
             start_status::step(L"Checking your game disc");
             setenv(L"GT5P_DISC_CHECK", check_disc(selected_game, DiscCheck::play));
             disc_checked = selected_game;
+        }
+        // A split dump's joined GT.VOL (join_split_volume); empty: the disc folder's own.
+        {
+            const auto volume = volume_of(selected_game);
+            setenv(L"GT5P_GT_VOL", volume == selected_game / L"USRDIR" / L"GT.VOL" ? std::wstring{} : volume.wstring());
         }
         start_status::step(L"Checking installed game data");
         link_installed_data(selected_game);

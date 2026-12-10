@@ -23,6 +23,12 @@ struct Result {
 };
 using Progress = std::function<void(const std::wstring& file, double fraction)>;
 
+// GT.VOL's host file when it is not in the disc folder (a joined split dump,
+// launcher.cpp join_split_volume); empty: <game>/USRDIR/GT.VOL.
+inline fs::path& volume_override() { static fs::path p; return p; }
+inline fs::path file_of(const fs::path& game, const Entry& e) {
+    return e.path == L"USRDIR/GT.VOL" && !volume_override().empty() ? volume_override() : game / e.path;
+}
 inline bool enabled() {
     wchar_t b[8]; const DWORD n = GetEnvironmentVariableW(L"PT5_DISC_CHECK", b, 8);
     return !(n && n < 8 && b[0] == L'0');
@@ -110,7 +116,7 @@ inline std::wstring stored(const fs::path& cache, const Entry& e, const std::wst
 inline uint64_t pending(const fs::path& game, const fs::path& cache, bool refresh = false) {
     uint64_t total = 0;
     for (const auto& e : reference()) {
-        const auto p = game / e.path;
+        const auto p = file_of(game, e);
         std::error_code ec;
         if (fs::file_size(p, ec) != e.bytes || ec) continue;
         if (refresh || stored(cache, e, identity(p)).empty()) total += e.bytes;
@@ -156,7 +162,7 @@ inline std::wstring sample_sha256(const fs::path& p, uint64_t size) {
 inline Result screen(const fs::path& game, const fs::path& cache) {
     Result r;
     for (const auto& e : reference()) {
-        const auto p = game / e.path;
+        const auto p = file_of(game, e);
         std::error_code ec;
         const auto size = fs::file_size(p, ec);
         if (ec) { r.problems.push_back({e.path, Problem::missing, e.bytes}); continue; }
@@ -182,7 +188,7 @@ inline Result full(const fs::path& game, const fs::path& cache, bool refresh,
     if (!fs::exists(cache)) { std::ofstream f(cache, std::ios::binary); f.write("\xff\xfe", 2); }
     const uint64_t total = std::max<uint64_t>(pending(game, cache, refresh), 1);
     for (const auto& e : reference()) {
-        const auto p = game / e.path;
+        const auto p = file_of(game, e);
         std::error_code ec;
         const auto size = fs::file_size(p, ec);
         if (ec) { r.problems.push_back({e.path, Problem::missing, e.bytes}); continue; }
