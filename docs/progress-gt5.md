@@ -1,5 +1,16 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-10, #93 harsh reflections: RPCS3 is no ground truth for the cube level; gt5-recomp has nothing either.**
+- **gt5-recomp** (`origin/main` `45d3d41`, 2026-12-09): its D3D12 renderer builds the reflection cube as we do (level 0 from each face, mips from the rows below). Its shaders apply only the game's filter bias plus an upscaler bias. No changelog entry or GitHub issue describes harsh or mirror-like paint, so there is nothing to borrow.
+- **RPCS3 capture** `BCUS98114_20261118232055_capture.rrc.gz` (the user's, a race in the bumper view). It was replayed with `rpcs3 --rsx-capture` under `renderdoccmd capture`, and the capture was triggered through target control (`r_frame175.rdc`, kept outside the repo in `D:\pt5-042-issues\rpc93`).
+  - Every cube in the frame has one mip level in RPCS3. That includes the 256x256 car cube in the rear-view mirror's car draws (events 2838-2879, `tex14`) and the 8x8 half-float `tex11` cube.
+  - The paint's lookup is a plain `ImageSampleImplicitLod`, so RPCS3 always reads level 0. Its race cube faces are sharp.
+  - RPCS3 therefore cannot show the console's blur. Read its look as level 0, like ours unbiased.
+- **Raw-coordinate LOD hypothesis rejected for this program.** If the console took the LOD from the derivatives of an unnormalised coordinate, a magnitude near 64 would explain the +6. The cube coordinate here is `-(N * 2 dot(N, -V)) - V`, with `V = normalize(tc5)` and `N = normalize(tc2)` (normal map applied), so its length is about 1.
+- **Pixel debugging** of RPCS3's SPIR-V in RenderDoc is unavailable on these draws ("Pixel debugging unavailable").
+- **The second capture** (`BCUS98158_...`) is Prologue's High Speed Ring road reference (2026-10-18), not GT5.
+- **Next.** An RPCS3 view of the Viper GTS '99 in the dealership would decide where the blur lives. If it looks soft at level 0, the blur is in the cube content and can be compared directly with ours. If it looks harsh like ours, the softness is console sampling behaviour that RPCS3 does not reproduce either.
+
 **2026-12-10, #93 harsh reflections on standard cars (2.11, Master Mod 2.0.0): the console looks like a far blurrier cube level; cause open.**
 The paint now has its right colours (entry below), but the user still sees harsh reflections. The 4K pair in the issue shows them: our port has thin, sharp white streaks and a grey wash. The reference has broad, soft gradients.
 - **Scene.** Opel Speedster Turbo '00 and Dodge Viper GTS '99 (Master Mod dealerships, standard cars), 1440p native on a private 2.11 relink. The guest scene is 1280x720 here. The paint program (`fp 0x06382381` on this route) samples the car-body reflection cube on unit 14. Its faces are the six 256x511 targets at `0x4D40000` (stride `0x7FC00`); their mips are stacked below level 0.
