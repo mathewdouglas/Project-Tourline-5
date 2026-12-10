@@ -33,7 +33,8 @@ if they change. `PT5_SPLIT_VOL=0` turns this off.
 
 **If the RPCS3 download fails** (offline, blocked by a firewall or proxy, or
 the address moved), setup tries any mirror addresses the release lists
-(`rpcs3_mirror_urls` in `config/pt5-player.json`; none are listed yet). It
+(`rpcs3_mirror_urls` in `config/pt5-player.json`). No mirror is hosted for
+now, so the list is empty and setup goes straight to the manual download. It
 then stops with the official address, the file's name and size, and two
 folders to save it in: `<storage>\downloads` or your Downloads folder.
 Download the file in a browser, keep its name, and run setup again. Setup
