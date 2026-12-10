@@ -24,6 +24,19 @@ folder. Setup follows Tourline Prologue's storage and file-selection flow:
    verifies the required data into your chosen storage, and deletes the
    tools folder. A failed setup keeps it, so a retry does not download again.
 
+**If the RPCS3 download fails** (offline, blocked by a firewall or proxy, or
+the address moved), setup tries any mirror addresses the release lists
+(`rpcs3_mirror_urls` in `config/pt5-player.json`; none are listed yet). It
+then stops with the official address, the file's name and size, and two
+folders to save it in: `<storage>\downloads` or your Downloads folder.
+Download the file in a browser, keep its name, and run setup again. Setup
+only uses a copy whose size and SHA-256 match the pinned build, and leaves
+your copy where it is. The same applies to the 7-Zip extractor that older
+Windows versions need. Switches: `PT5_RPCS3_MIRRORS` /
+`PT5_SEVENZIP_MIRRORS` (`|`-separated test mirrors), `PT5_DOWNLOADS_DIR`
+(instead of the Downloads folder), and `PT5_MANUAL_DOWNLOADS=0` (look in
+neither).
+
 **Prepare from my disc with my installed RPCS3** does the same with your own
 `rpcs3.exe` (no download). Close other RPCS3 windows first; setup presses
 Install and closes it for you. An existing standard-layout 01.04 install in

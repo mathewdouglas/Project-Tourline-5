@@ -488,25 +488,84 @@ static void http_download(const std::wstring& url, const fs::path& destination, 
     }
 }
 // Download (or take PT5_RPCS3_ARCHIVE / an earlier download) and check the pinned identity.
+//
+// When the official address fails (blocked, offline, moved), setup tries the
+// mirrors (pt5-player.json rpcs3_mirror_urls / sevenzip_mirror_urls, or
+// PT5_RPCS3_MIRRORS / PT5_SEVENZIP_MIRRORS, '|'-separated), then a copy the
+// player downloaded themselves: the same file name in <storage>\downloads or
+// their Downloads folder (PT5_DOWNLOADS_DIR overrides it; PT5_MANUAL_DOWNLOADS=0
+// looks in neither). Every copy must match the pinned size and SHA-256, so only
+// the exact official file is ever used. If all fail, the error says where to
+// get the file and where to put it.
+#ifndef PT5_RPCS3_MIRRORS
+#define PT5_RPCS3_MIRRORS L""
+#endif
+#ifndef PT5_SEVENZIP_MIRRORS
+#define PT5_SEVENZIP_MIRRORS L""
+#endif
+static std::vector<std::wstring> split_bar(const std::wstring& s) {
+    std::vector<std::wstring> out;
+    for (size_t at = 0; at <= s.size();) {
+        const size_t end = std::min(s.find(L'|', at), s.size());
+        if (end > at) out.push_back(s.substr(at, end - at));
+        at = end + 1;
+    }
+    return out;
+}
+static std::vector<fs::path> manual_download_dirs() {
+    if (env(L"PT5_MANUAL_DOWNLOADS") == L"0") return {};
+    std::vector<fs::path> dirs{data / L"downloads"};
+    if (const auto o = env(L"PT5_DOWNLOADS_DIR"); !o.empty()) dirs.push_back(o);
+    else {
+        PWSTR known = nullptr;
+        if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_Downloads, 0, nullptr, &known)) && known) dirs.push_back(known);
+        CoTaskMemFree(known);
+    }
+    return dirs;
+}
+static bool pinned_match(const fs::path& p, const std::wstring& sha256, uint64_t bytes) {
+    std::error_code ec;
+    return fs::is_regular_file(p, ec) && fs::file_size(p, ec) == bytes && !ec && hash(p) == sha256;
+}
 static fs::path pinned_file(const std::wstring& url, const fs::path& destination, const std::wstring& sha256,
-                            uint64_t bytes, const std::wstring& local_override, const wchar_t* what) {
+                            uint64_t bytes, const std::wstring& local_override, const wchar_t* what,
+                            const std::wstring& mirrors = {}) {
     const fs::path local = local_override.empty() ? destination : fs::absolute(local_override);
-    if (!fs::is_regular_file(local) || fs::file_size(local) != bytes || hash(local) != sha256) {
-        if (!local_override.empty())
-            fail(local.wstring() + L" is not the pinned " + what + L" this launcher was built for. Remove the override or supply the matching file.");
+    if (pinned_match(local, sha256, bytes)) return local;
+    if (!local_override.empty())
+        fail(local.wstring() + L" is not the pinned " + what + L" this launcher was built for. Remove the override or supply the matching file.");
+    const std::wstring name = url.substr(url.find_last_of(L'/') + 1);
+    for (const auto& dir : manual_download_dirs())
+        if (pinned_match(dir / name, sha256, bytes)) return dir / name;
+    std::vector<std::wstring> urls{url};
+    for (const auto& m : split_bar(mirrors)) urls.push_back(m);
+    std::wstring tried;
+    for (const auto& from : urls) {
         CopyState state; state.total = bytes;
         {
             std::lock_guard<std::mutex> guard(state.mutex);
             state.current = std::wstring(L"Downloading the official ") + what +
                 L" build that setup uses to unpack the update on your disc. It is removed when setup finishes.";
         }
-        with_progress(L"Preparing Gran Turismo 5", state.current.c_str(), state, [&] { http_download(url, destination, state); });
-        if (fs::file_size(destination) != bytes || hash(destination) != sha256) {
-            std::error_code ignored; fs::remove(destination, ignored);
-            fail(std::wstring(L"The ") + what + L" download was incomplete or changed. Run setup again.");
+        try {
+            with_progress(L"Preparing Gran Turismo 5", state.current.c_str(), state, [&] { http_download(from, destination, state); });
+            if (pinned_match(destination, sha256, bytes)) return destination;
+            tried += L"\n- " + from + L": the file was incomplete or not the pinned build";
+        } catch (const Failure& f) {
+            const auto cut = f.message.find(L"\n\n");
+            tried += L"\n- " + (cut == std::wstring::npos ? f.message : f.message.substr(0, cut));
         }
+        std::error_code ignored; fs::remove(destination, ignored);
     }
-    return local;
+    const auto dirs = manual_download_dirs();
+    if (dirs.empty()) fail(std::wstring(L"Setup could not download ") + what + L"." + tried + L"\n\nRun setup again later.");
+    wchar_t size[32]; swprintf(size, 32, L"%.1f MB", bytes / 1048576.0);
+    std::wstring where;
+    for (const auto& d : dirs) where += L"\n  " + d.wstring();
+    fail(std::wstring(L"Setup could not download ") + what + L"." + tried + L"\n\n"
+         L"Download it yourself from this address (your browser may get through where setup could not):\n  " + url +
+         L"\n\nKeep its name, " + name + L" (" + size + L"), and save it in one of these folders:" + where +
+         L"\n\nThen run setup again. Setup checks the file's SHA-256, so only the exact official file is used.");
 }
 static fs::path managed_rpcs3() {
     const auto dir = tools_root() / L"rpcs3", exe = dir / L"rpcs3.exe", stamp = dir / L"pt5-rpcs3.txt";
@@ -517,8 +576,9 @@ static fs::path managed_rpcs3() {
     setup_progress(0.03, "Downloading RPCS3 (used only to unpack your disc's update)");
     if (fs::exists(dir)) remove_tools();
     fs::create_directories(dir);
+    const auto mirrors = env(L"PT5_RPCS3_MIRRORS");
     const auto archive = pinned_file(PT5_RPCS3_URL, tools_root() / L"rpcs3.7z", PT5_RPCS3_SHA256, PT5_RPCS3_BYTES,
-                                     env(L"PT5_RPCS3_ARCHIVE"), L"RPCS3");
+                                     env(L"PT5_RPCS3_ARCHIVE"), L"RPCS3", mirrors.empty() ? PT5_RPCS3_MIRRORS : mirrors);
     setup_progress(0.05, "Unpacking RPCS3");
     std::array<wchar_t, MAX_PATH> system{};
     const UINT length = GetSystemDirectoryW(system.data(), static_cast<UINT>(system.size()));
@@ -527,8 +587,10 @@ static fs::path managed_rpcs3() {
     if (!tar.empty() && fs::is_regular_file(tar) && env(L"PT5_RPCS3_NO_TAR") != L"1")
         run(tar, L"-xf " + quote(archive) + L" -C " + quote(dir), dir, L"unpack-rpcs3");
     if (!fs::is_regular_file(exe)) {
+        const auto zip_mirrors = env(L"PT5_SEVENZIP_MIRRORS");
         const auto sevenzip = pinned_file(PT5_SEVENZIP_URL, tools_root() / L"7zr.exe", PT5_SEVENZIP_SHA256,
-                                          PT5_SEVENZIP_BYTES, env(L"PT5_SEVENZIP_EXE"), L"7-Zip extractor");
+                                          PT5_SEVENZIP_BYTES, env(L"PT5_SEVENZIP_EXE"), L"7-Zip extractor",
+                                          zip_mirrors.empty() ? PT5_SEVENZIP_MIRRORS : zip_mirrors);
         run(sevenzip, L"x -y " + quote(L"-o" + dir.wstring()) + L" " + quote(archive), dir, L"unpack-rpcs3");
     }
     if (!fs::is_regular_file(exe)) fail(L"RPCS3 could not be unpacked. See logs\\unpack-rpcs3.err, then run setup again.");

@@ -373,6 +373,33 @@ run('--check', extra=easy_env)
 assert not (easy_home/'tools').exists()
 install_log.unlink(); easy_settings.write_text(kept_settings)
 print('PASS: disc-only setup with a setup-owned pinned RPCS3, reuse, mismatch refusal and removal')
+# The download fails (invalid.example): mirrors are tried in turn, then the error says where to get
+# the file and where to save it; a copy the player saved there (exact pinned file) is then used.
+kept_settings = easy_settings.read_text()
+player_downloads = WORK/'player downloads'; player_downloads.mkdir()
+no_archive = {k: v for k, v in managed_env.items() if k != 'PT5_RPCS3_ARCHIVE'}
+no_archive['PT5_DOWNLOADS_DIR'] = str(player_downloads)
+failed = prepare(update=None, success=False, extra={**no_archive,
+    'PT5_RPCS3_MIRRORS': 'https://invalid.example/mirror-a/rpcs3.7z|https://invalid.example/mirror-b/rpcs3.7z'})
+message = failed.stderr.decode(errors='replace')
+assert 'Setup could not download RPCS3' in message and 'Download it yourself' in message, message
+assert message.index('invalid.example/rpcs3.7z') < message.index('mirror-a') < message.index('mirror-b'), message
+assert 'rpcs3.7z' in message and str(easy_home/'downloads') in message and str(player_downloads) in message, message
+assert not install_log.exists()
+off = prepare(update=None, success=False, extra={**no_archive, 'PT5_MANUAL_DOWNLOADS': '0'}).stderr
+assert b'Setup could not download RPCS3' in off and b'Download it yourself' not in off, off
+(player_downloads/'rpcs3.7z').write_bytes(b'a different file with the right name')
+prepare(update=None, success=False, extra=no_archive)          # wrong contents: not used
+assert not install_log.exists()
+shutil.copyfile(rpcs3_archive, player_downloads/'rpcs3.7z')
+prepare(update=None, extra=no_archive)
+assert (easy_home/'input/EMAIN.ELF').read_bytes() == ELF and not (easy_home/'tools').exists()
+assert (player_downloads/'rpcs3.7z').exists(), 'the player\'s own copy is left in place'
+install_log.unlink(); (player_downloads/'rpcs3.7z').unlink()
+(easy_home/'downloads').mkdir(exist_ok=True); shutil.copyfile(rpcs3_archive, easy_home/'downloads/rpcs3.7z')
+prepare(update=None, extra=no_archive)
+install_log.unlink(); shutil.rmtree(easy_home/'downloads'); easy_settings.write_text(kept_settings)
+print('PASS: RPCS3 download failure tries mirrors, names the manual path; a saved exact copy is used, a wrong one is not')
 package.unlink()
 missing_package = prepare(update=None, optional=disc_rpc_exe, success=False, extra=disc_env)
 assert b'INSDIR' in missing_package.stderr and not install_log.exists()
