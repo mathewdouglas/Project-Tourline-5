@@ -274,9 +274,12 @@ else {
     if ($FrameTest -and -not $NoFrameStats) {
         Start-Sleep -Milliseconds 1500
         $frl = New-Object 'System.Collections.Generic.List[double[]]'
-        foreach ($ln in [IO.File]::ReadLines("$dir\$Tag.frames.csv")) {
+        # The game may still hold the file open for writing: share it.
+        $fs = New-Object IO.FileStream("$dir\$Tag.frames.csv", [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::ReadWrite)
+        $rd = New-Object IO.StreamReader($fs)
+        try { while ($null -ne ($ln = $rd.ReadLine())) {
             $c = $ln -split ","; if ($c.Count -ne 3) { continue }
-            $v = [double[]]$c; if ($v[0] -ge $tS0 -and $v[0] -le $tS1) { $frl.Add($v) } }
+            $v = [double[]]$c; if ($v[0] -ge $tS0 -and $v[0] -le $tS1) { $frl.Add($v) } } } finally { $rd.Dispose() }
         $fr = $frl.ToArray()
         $ivl = New-Object 'System.Collections.Generic.List[double]'
         for ($k = 1; $k -lt $fr.Count; $k++) { $ivl.Add($fr[$k][0] - $fr[$k - 1][0]) }
