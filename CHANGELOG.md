@@ -9,6 +9,8 @@ versions follow [SemVer](https://semver.org/).
 
 Dealer car reflections fixed (#93: mirror-like paint, rainbow noise, black paint until a pop-in), real sun-glare occlusion (#113), split-screen DLSS (#107), Unlock event rules (#104), and smaller debug reports (#110).
 
+After updating, shaders that read vertex colour compile again on first use, so the first few races may stutter briefly; existing shader caches are otherwise reused and need no clearing.
+
 ### Added
 
 - **Unlock event rules (#104):** F1 > PATCHES > Unlock event rules (`game.unlock_event_rules = "off" | "assists" | "all"`, `GT5_PATCH_UNLOCK_EVENT_RULES=0|1|2`, default off) lets you change driving options an event forces, such as ASM, which the NASCAR special events force on. Assists frees ABS, TCS, ASM, active steering, driving line and transmission; All also frees the tyre limits and requirements. Event scripts set and read these fields through the game's `Constraint` accessors. Hooks in each field's setter and getter (2.11 `func_000C5914`..`func_000C6484`, 01.04 `func_000C9AA4`..`func_000CA794`) and at the end of the native event reader (01.04 `0x000F2C94`, 2.11 `0x000F3FAC`) replace a forced value with the game's "player's choice" value (-1). It applies to events opened after it is switched on, and logs the first 32 freed values (`[event-rules]`). Checked on 2.11 with Jeff Gordon NASCAR School tier 3 ("Raceday: Exiting Pit-lane"). With the patch off, Driving Options shows ASM locked On and driving line and TCS locked Off. With Assists, all three are selectable. 01.04 is mapped by the same function shapes but has not been run.

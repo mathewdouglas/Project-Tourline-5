@@ -1,5 +1,15 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-10, 0.4.2 release build and gate.**
+- **Pre-build races (01.04).** A 0.4.2 runtime relink of the 0.4.1 objects (`D:\pt5-042-issues\b104-cc`, the six changed runtime files) against the shipped 0.4.1 engine, on the 0.3.5 training root: High Speed Ring 59.9 vs 59.9 FPS, Eiger Nordwand in rain 59.5 vs 59.6, the same shots apart from random opponent colours, 0 `CMD_CHECK` (on in the 0.4.2 runs), 0 `PSO FAIL`. 01.04 dealers not run.
+- **Build** (`D:\pt5-release\build_0.4.2.ps1`, from `0aadd51`). The first attempt stopped: the release lift regenerated `src/gen/ppu_hle_nids.cpp` with #113's `cellGcmZpassDeliver`, which the committed copy lacked (fixed in `0aadd51`). Both engines 0 stale profile functions; ZIP SHA-256 `5075e871...a717a2`.
+- **Gate** (`D:\pt5-release\gates_042`). Gates 0-3 pass; the 600-frame hashes equal 0.4.1's, so the colour clamp changes nothing in that Monza capture. Gate 4 failed `monza_211` (43.35 vs 47.99 FPS).
+  - **Cause: cold shader cache.** The colour clamp changes the HLSL of every fragment program reading COL0/COL1, so those programs miss a cache warmed by 0.4.1. In the stored 2.11 cache (22,165 entries in the DXC folder), a few Monza runs added about 3,900. 0.4.2 runs rose with each run from a fresh cache copy (43.0 -> 52.6; 43.2, 45.0, 49.4, 52.5), with draws per frame unchanged (~1,930) and GPU, replay and SPU-wait times high in the slow runs.
+  - **Warm cache, alternating n=3:** 0.4.2 52.37 FPS against 0.4.1 51.87. `RSX_ZPASS_QUERY=0` (#113) made no consistent difference (46.0, 49.0, 52.5 cold).
+  - The user accepted the waiver. `docs/release-gate.md` records it and now says to warm the candidate's cache when a release changes shader source.
+- **Old caches are safe.** Compiled shaders are keyed by source text, pipelines by bytecode, and the fast-lookup table by the exe's size and time, so no old entry is reused for a changed program. The replaced entries stay on disk; recipes and their bytecode are pruned after 14 days unused, the main DXBC and pipeline files are not.
+- **Tooling note.** `release_gate.parse_frame_csv` returned 0 FPS for some 0.4.1 runs whose frame logs look complete (3 of 10 here). Not investigated.
+
 **2026-12-10, #93 harsh reflections FIXED: unclamped COL0 in the cube's studio draws.** Supersedes the "level sampled" reading in the entries below.
 - **Ground truth.** The user's live RPCS3 run of the Viper GTS '99 looks soft, like the console references. It was captured with RenderDoc (`renderdoccmd capture` of the RPCS3 GUI, triggered by target control; `D:\pt5-042-issues\rpc93\live_frame6161.rdc`).
   - RPCS3 gives the car-body cube one mip level and samples it with a plain implicit LOD, so it always reads level 0. The softness is therefore not the level sampled.
