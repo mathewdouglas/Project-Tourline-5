@@ -9,7 +9,7 @@
 
 [![No game files](https://github.com/mathewdouglas/Project-Tourline-5/actions/workflows/no-game-files.yml/badge.svg)](https://github.com/mathewdouglas/Project-Tourline-5/actions/workflows/no-game-files.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
-![Status: v0.4.0](https://img.shields.io/badge/status-v0.4.0-blue)
+![Status: Playable](https://img.shields.io/badge/status-playable-brightgreen)
 [![Release](https://img.shields.io/github/v/release/mathewdouglas/Project-Tourline-5?label=release)](https://github.com/mathewdouglas/Project-Tourline-5/releases)
 [![Downloads](https://img.shields.io/github/downloads/mathewdouglas/Project-Tourline-5/total)](https://github.com/mathewdouglas/Project-Tourline-5/releases)
 ![Windows x64](https://img.shields.io/badge/platform-Windows%20x64-0078D6)
@@ -19,7 +19,7 @@
 
 An unofficial port of **Gran Turismo 5** (PS3, US disc `BCUS98114`) to Windows x64. It is a static recompilation: the game's own code, translated ahead of time to native x64, then run with a Direct3D 12 renderer. No emulator runs while you play.
 
-> **Status: v0.4.0.** Both **01.04** (default) and **02.11** (experimental) ship in one unified player ZIP. Solo races and menus run at a locked ~60 FPS (`solo_tt_104` ~59.9 FPS), and full 16-car crowded Monza starts run ~50.9 FPS on 01.04 and ~51.5 FPS on 02.11 (reference i5-12400F + RTX 4060) with fast ~1.5 s background menu shader warmup. Features include DirectInput steering wheels with force feedback ([docs/wheels.md](docs/wheels.md)), NVIDIA DLSS / DLAA / Frame Generation, RecompLauncher integration with achievements ([docs/recomplauncher.md](docs/recomplauncher.md)), live LOD/shadow controls (**F1 > DETAIL**), live cockpit FOV (**F1 > GAME**), a 30/60 FPS frame cap, and an in-game garage save repair tool (**F1 > SYSTEM**). Player builds are on the [Releases](https://github.com/mathewdouglas/Project-Tourline-5/releases) page; see [v0.4.0 release notes](docs/release-notes-0.4.0.md), [CHANGELOG.md](CHANGELOG.md), and [ROADMAP.md](ROADMAP.md).
+> **Status: Playable.** The latest release is v0.4.2. Both **01.04** (default) and **02.11** (experimental) ship in one unified player ZIP. Solo races and menus run at a locked ~60 FPS (`solo_tt_104` ~59.9 FPS), and full 16-car crowded Monza starts run ~50.9 FPS on 01.04 and ~51.5 FPS on 02.11 (reference i5-12400F + RTX 4060) with fast ~1.5 s background menu shader warmup. Features include DirectInput steering wheels with force feedback ([docs/wheels.md](docs/wheels.md)), NVIDIA DLSS / DLAA / Frame Generation, RecompLauncher integration with achievements ([docs/recomplauncher.md](docs/recomplauncher.md)), live LOD/shadow controls (**F1 > DETAIL**), live cockpit FOV (**F1 > GAME**), a 30/60 FPS frame cap, and an in-game garage save repair tool (**F1 > SYSTEM**). Player builds are on the [Releases](https://github.com/mathewdouglas/Project-Tourline-5/releases) page; see the [v0.4.2 release notes](docs/release-notes-0.4.2.md), [CHANGELOG.md](CHANGELOG.md), and [ROADMAP.md](ROADMAP.md).
 
 This tree continues [Tourline Prologue](https://github.com/mathewdouglas/Tourline-Prologue). Both are built with [ps3recomp](https://github.com/sp00nznet/ps3recomp), from the [sp00nznet/GT5P](https://github.com/sp00nznet/GT5P) port of Gran Turismo 5 Prologue.
 
@@ -34,7 +34,7 @@ This tree continues [Tourline Prologue](https://github.com/mathewdouglas/Tourlin
 
 ### With the player download
 
-1. Download the latest player ZIP (`project-tourline-5-v0.4.0-windows-x64.zip`) from [Releases](https://github.com/mathewdouglas/Project-Tourline-5/releases) and extract it anywhere, keeping the folder together.
+1. Download the latest player ZIP (`project-tourline-5-v0.4.2-windows-x64.zip`) from [Releases](https://github.com/mathewdouglas/Project-Tourline-5/releases) and extract it anywhere, keeping the folder together.
 2. Run **tourline5.exe**. Keep the default storage folder (`%LOCALAPPDATA%\ProjectTourline5`) or choose an empty folder (including an external SSD). Saves, settings, and shader caches live there.
 3. Select your extracted GT5 disc folder (the one containing `PS3_GAME`).
 4. Choose **Prepare from my disc (recommended)**. Setup downloads the pinned official RPCS3 build, installs the 01.04 update from your disc, decrypts the executable, copies the verified files into storage, and deletes RPCS3 again. An RPCS3 window opens and closes on its own — leave it alone.
@@ -92,7 +92,7 @@ Press **F1** in-game to open settings (saved in `gt5p_settings.toml` in your sto
 - **Online services:** PSN online features are not part of this port.
 - **Antivirus heuristics:** release builds are scanned with VirusTotal before publishing (see [docs/release-av.md](docs/release-av.md)), though generic ML heuristics on large unsigned recompiled binaries can occasionally trigger a single-vendor false positive.
 
-See [CHANGELOG.md](CHANGELOG.md), [docs/release-notes-0.4.0.md](docs/release-notes-0.4.0.md), [ROADMAP.md](ROADMAP.md), and [docs/progress-gt5.md](docs/progress-gt5.md) for details.
+See [CHANGELOG.md](CHANGELOG.md), [docs/release-notes-0.4.2.md](docs/release-notes-0.4.2.md), [ROADMAP.md](ROADMAP.md), and [docs/progress-gt5.md](docs/progress-gt5.md) for details.
 
 ## Building from source
 
