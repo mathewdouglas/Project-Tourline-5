@@ -902,7 +902,7 @@ static void configure(fs::path disc, fs::path installed, fs::path executable) {
         TASKDIALOGCONFIG td{}; td.cbSize=sizeof td;
         td.dwFlags=static_cast<TASKDIALOG_FLAGS>(TDF_USE_COMMAND_LINKS|TDF_ALLOW_DIALOG_CANCELLATION);
         td.pszWindowTitle=L"Project Tourline 5 - GT5 2.11 setup";
-        td.pszMainInstruction=L"Set up GT5 2.11 (experimental)";
+        td.pszMainInstruction=L"Set up GT5 2.11";
         td.pszContent=L"2.11 keeps separate game data, saves and shaders. Your 01.04 progression is retained. Supply the full official update chain; no game files are downloaded.";
         td.pButtons=buttons;td.cButtons=2;td.dwCommonButtons=TDCBF_CANCEL_BUTTON;brand(td);
         int choice=IDCANCEL; if(FAILED(TaskDialogIndirect(&td,&choice,nullptr,nullptr))) fail(L"Could not open 2.11 setup.");
@@ -1327,7 +1327,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
             if (change_storage || !storage.empty()) return 0;
         }
         if (force && !configure_only && !explicit_target && !silent_errors) {
-            TASKDIALOG_BUTTON buttons[]={{104,L"GT5 01.04 - prepare from disc or import"},{211,L"GT5 2.11 (experimental) - update packages or import"}};
+            TASKDIALOG_BUTTON buttons[]={{104,L"GT5 01.04 - prepare from disc or import"},{211,L"GT5 2.11 - update packages or import"}};
             TASKDIALOGCONFIG td{};td.cbSize=sizeof td;td.dwFlags=static_cast<TASKDIALOG_FLAGS>(TDF_USE_COMMAND_LINKS|TDF_ALLOW_DIALOG_CANCELLATION);
             td.pszWindowTitle=L"Project Tourline 5 - game setup";td.pszMainInstruction=L"Choose the game version to set up";
             td.pszContent=L"Each version keeps separate game data and saves. Your current installation is retained.";

@@ -5,6 +5,10 @@ versions follow [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+
+- **2.11 is no longer experimental:** it is now judged on par with 01.04. The launcher, F1 > Game > Game version, START-HERE.txt, README and the setup guide no longer call it experimental, and the package's `pt5-release.ini` drops `experimental=1` (nothing read it). 01.04 remains the default engine.
+
 ### Fixed
 
 - **Garbled My Home icons after Photo Travel (#110, 2.11):** After viewing photos in Photo Travel and going back to GT Home, some menu icons turned to purple/blue noise (for example the Collector's Dealership star) until a restart. Photo Travel draws its 800x452 preview into video memory that My Home's icons used. On the way back the game reloads the icons there, byte for byte the same as before the preview drew. About two seconds later the renderer retired the unused preview target and wrote its pixels back over the icons: its check for "the game has written here since" compared a hash of the bytes, which the identical reload could not change. Retired targets now skip the 4 KB pages the game has written since the target was filled from memory (Windows write-watch; `RSX_RT_EVICT_WW=0` rollback). Checked on 2.11 with GT5 Master Mod: the icons stay correct after Photo Travel and the Photo Album. The #93 Viper dealer page is unchanged on 2.11, and High Speed Ring (01.04) runs at 59.9 FPS with 0 `CMD_CHECK` and 0 `PSO FAIL`. Test: `scripts/test/issue_110_evict_ww.py` (source wiring).

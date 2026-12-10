@@ -102,7 +102,7 @@ run('--output',dual_zip,'--build-211',secondary,'--elf-211',elf211)
 with zipfile.ZipFile(dual_zip) as z:
     assert z.read('gt5_211.exe')==pe
     ini=z.read('pt5-release.ini').decode()
-    assert '[BCUS98114-v104]' in ini and '[BCUS98114-v211]' in ini and 'experimental=1' in ini
+    assert '[BCUS98114-v104]' in ini and '[BCUS98114-v211]' in ini and 'experimental=1' not in ini
     assert all(not z.read(n).startswith(b'\x7fELF') for n in z.namelist())
 # A 2.11 profile is named only with its record, for that target, unchanged, and used by that build.
 provenance=package.provenance
@@ -138,7 +138,7 @@ cache211.write_text(plain)
 run('--output',work/'incomplete.zip','--build-211',secondary,fails=True)
 elf211.write_bytes(b'wrong')
 run('--output',work/'bad211.zip','--build-211',secondary,'--elf-211',elf211,fails=True)
-print('PASS: unified ZIP includes both engines, independent hashes, experimental marker and no game executables')
+print('PASS: unified ZIP includes both engines, independent hashes, no experimental marker and no game executables')
 
 subprocess.run(['cmake','-DPT5_ENGINE='+str(secondary/'gt5_211.exe'),'-DPT5_TARGET=BCUS98114-v211',
                 '-DPT5_DEST='+str(cmake_stage),'-DPT5_SOURCE='+str(ROOT),'-P',str(ROOT/'scripts/stage_player.cmake')],check=True)

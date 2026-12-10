@@ -276,7 +276,7 @@ def main():
     ap.add_argument('--output', type=Path, help='write a player ZIP')
     ap.add_argument('--stage-dir', type=Path, help='write an unpacked player folder (must be empty)')
     ap.add_argument('--pgo-profile', type=Path, help='the profile a profile-guided build used; only its SHA-256 is stored')
-    ap.add_argument('--build-211', type=Path, help='completed experimental BCUS98114-v211 Release build to include beside 01.04')
+    ap.add_argument('--build-211', type=Path, help='completed BCUS98114-v211 Release build to include beside 01.04')
     ap.add_argument('--elf-211', type=Path, help='private matching 2.11 ELF (validated, never packaged)')
     ap.add_argument('--pgo-profile-211', type=Path, help='2.11 profile provenance; never use the 01.04 profile')
     args = ap.parse_args()
@@ -317,7 +317,7 @@ def main():
         for name in RUNTIME_DLLS:
             if sha(regular(args.build_211 / name)) != sha(files[name]):
                 raise ValueError(f'2.11 runtime dependency differs: {name}')
-        additional = ('\n[BCUS98114-v211]\nengine_sha256=' + sha(files['gt5_211.exe']) + '\nvolmap=1\nexperimental=1\n')
+        additional = ('\n[BCUS98114-v211]\nengine_sha256=' + sha(files['gt5_211.exe']) + '\nvolmap=1\n')
         if args.pgo_profile_211:
             additional += 'pgo_profile_sha256=' + sha(regular(args.pgo_profile_211)) + '\n'
 

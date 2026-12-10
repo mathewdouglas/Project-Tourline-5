@@ -19,7 +19,7 @@
 
 An unofficial port of **Gran Turismo 5** (PS3, US disc `BCUS98114`) to Windows x64. It is a static recompilation: the game's own code, translated ahead of time to native x64, then run with a Direct3D 12 renderer. No emulator runs while you play.
 
-> **Status: Playable.** The latest release is v0.4.2. Both **01.04** (default) and **02.11** (experimental) ship in one unified player ZIP. Solo races and menus run at a locked ~60 FPS (`solo_tt_104` ~59.9 FPS), and full 16-car crowded Monza starts run ~50.9 FPS on 01.04 and ~51.5 FPS on 02.11 (reference i5-12400F + RTX 4060) with fast ~1.5 s background menu shader warmup. Features include DirectInput steering wheels with force feedback ([docs/wheels.md](docs/wheels.md)), NVIDIA DLSS / DLAA / Frame Generation, RecompLauncher integration with achievements ([docs/recomplauncher.md](docs/recomplauncher.md)), live LOD/shadow controls (**F1 > DETAIL**), live cockpit FOV (**F1 > GAME**), a 30/60 FPS frame cap, and an in-game garage save repair tool (**F1 > SYSTEM**). Player builds are on the [Releases](https://github.com/mathewdouglas/Project-Tourline-5/releases) page; see the [v0.4.2 release notes](docs/release-notes-0.4.2.md), [CHANGELOG.md](CHANGELOG.md), and [ROADMAP.md](ROADMAP.md).
+> **Status: Playable.** The latest release is v0.4.2. Both **01.04** (default) and **02.11** ship in one unified player ZIP. Solo races and menus run at a locked ~60 FPS (`solo_tt_104` ~59.9 FPS), and full 16-car crowded Monza starts run ~50.9 FPS on 01.04 and ~51.5 FPS on 02.11 (reference i5-12400F + RTX 4060) with fast ~1.5 s background menu shader warmup. Features include DirectInput steering wheels with force feedback ([docs/wheels.md](docs/wheels.md)), NVIDIA DLSS / DLAA / Frame Generation, RecompLauncher integration with achievements ([docs/recomplauncher.md](docs/recomplauncher.md)), live LOD/shadow controls (**F1 > DETAIL**), live cockpit FOV (**F1 > GAME**), a 30/60 FPS frame cap, and an in-game garage save repair tool (**F1 > SYSTEM**). Player builds are on the [Releases](https://github.com/mathewdouglas/Project-Tourline-5/releases) page; see the [v0.4.2 release notes](docs/release-notes-0.4.2.md), [CHANGELOG.md](CHANGELOG.md), and [ROADMAP.md](ROADMAP.md).
 
 This tree continues [Tourline Prologue](https://github.com/mathewdouglas/Tourline-Prologue). Both are built with [ps3recomp](https://github.com/sp00nznet/ps3recomp), from the [sp00nznet/GT5P](https://github.com/sp00nznet/GT5P) port of Gran Turismo 5 Prologue.
 
@@ -87,7 +87,7 @@ Press **F1** in-game to open settings (saved in `gt5p_settings.toml` in your sto
 ## Known issues
 
 - **Crowded 16-car grids:** solo races and menus hold ~60 FPS, while full 16-car Monza starts currently average ~51 FPS on the reference i5-12400F + RTX 4060. Reaching a locked 60 FPS on crowded grids is the dedicated **0.8.0** milestone ([ROADMAP.md](ROADMAP.md)).
-- **02.11 update support:** playable and shipped in the unified ZIP, but still **experimental** pending the **0.6.0** decision gate (save migration soak and remaining 2.11 edge cases).
+- **02.11 update support:** shipped in the unified ZIP and supported on par with 01.04 (no longer experimental from 0.5.0).
 - **Non-RTX upscaling:** FSR and SMAA are planned for **0.7.0** alongside full mode coverage (Photo Mode, Course Maker, replays, B-Spec) and remaining rendering bug triage.
 - **Online services:** PSN online features are not part of this port.
 - **Antivirus heuristics:** release builds are scanned with VirusTotal before publishing (see [docs/release-av.md](docs/release-av.md)), though generic ML heuristics on large unsigned recompiled binaries can occasionally trigger a single-vendor false positive.
@@ -122,7 +122,7 @@ scripts/build.cmd -DGT5P_TARGET=BCUS98114-v104
 | Target | What it is |
 |--------|------------|
 | `BCUS98114-v104` | US disc, update 01.04 (default target). |
-| `BCUS98114-v211` | US disc, update 02.11 (experimental; see [docs/plan-gt5-v211.md](docs/plan-gt5-v211.md)). |
+| `BCUS98114-v211` | US disc, update 02.11 (see [docs/plan-gt5-v211.md](docs/plan-gt5-v211.md)). |
 | `BCUS98114` | US disc, version 01.00 (kept for reference; consoles run 01.04+ after install). |
 
 ## AI, licence, disclaimer

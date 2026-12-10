@@ -1,8 +1,7 @@
 # Optional GT5 2.11 setup
 
-GT5 2.11 is an experimental second engine (first shipped in 0.1.6). It
-reaches the menus and runs Arcade races, with the 01.04 PC features and
-data mods such as GT5 Master Mod ("Mods" below). Setup accepts exactly
+GT5 2.11 is the second supported engine (first shipped in 0.1.6, no longer
+experimental from 0.5.0). It has the 01.04 PC features and data mods such as GT5 Master Mod ("Mods" below). Setup accepts exactly
 BCUS98114 01.04 and 02.11, and refuses 02.17 and other regions.
 
 ## Player flow
@@ -160,8 +159,7 @@ BCUS98114-v211 --engine-only` with its own private inputs and optional
 profile, then pass that build and ELF through `--build-211` and `--elf-211`
 to the normal 01.04 clean build. `--profile-211` records the secondary
 profile's provenance. Profiles must come from each target's own sources and
-lift. A normal release still requires the outstanding race/parity acceptance;
-these options do not make the experimental engine release-ready.
+lift.
 
 ## Checks
 
