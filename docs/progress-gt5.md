@@ -1,5 +1,12 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-11, 0.5.0: soak lane, High Speed Ring 2-hour run.**
+- **Run.** `release_gate.py --soak-only` with engines relinked from the 0.4.2-rc objects plus the 0.5.0 sources (`D:\pt5-042-issues\b104-dump`, `b211-050`); low-RAM scope swap on (15.8 GB).
+- **Result, first 120 min of the race (throttle held), scored with the gate's rules** (`scratch/pv/soak-050-solo_tt_104.score.json`): 430,923 frames, 59.93 FPS, median 16.66 ms, p99 18.95 ms, race clock 0.999x, present queue 0, pipeline 7.56 ms/frame early and 7.54 late. Longest gap 821 ms at 1.9 min (limit 2000), 9 gaps over 100 ms, none over 250 after that. 0 crashes, 0 `[stall]`, 0 DXGI errors. Pass.
+- **Whole run.** The game raced on idle (throttle hold ended) to 6 h 41 min: 59.94 FPS, same p99 and clock, one 227 ms gap at 6.7 h. The working-set sampler's data was lost when the stuck gate was stopped; at the end the game held 3.3 GB working set, 4.0 GB private. Not a growth measurement.
+- **Why it ran 6.7 h.** gt5boot's `-FrameTest` statistics appended to a PowerShell array per frame (quadratic) and never finished on ~430,000 frames; the gate's timeout killed only the driver, orphaning the game, and the gate then blocked on pipes the game held. Fixed in `51126d3`: list-based statistics (2 h in 13 s), `-NoFrameStats` for soaks, gate output to files and a tree kill plus a kill of any game from the same exe on timeout (tested with a stand-in child).
+- **Not run.** Monza 01.04 and Monza 2.11 soaks: left out by decision after the restart.
+
 **2026-12-10, 0.5.0: manual import of unpacked or user-supplied updates.**
 - **Before.** The `--updates` input needed all 21 packages under their official names, at the top of one folder. An imported installation without a decrypted ELF or `rpcs3.exe` stopped setup and asked for one.
 - **Packages by content.** `verify_packages` (`launcher/launcher.cpp`) now walks the folder to depth 3, skips reparse points and caps the walk at 50,000 entries. It hashes only files whose size is a pinned package size, so other files cost nothing, and matches each by SHA-1 (without the 32-byte footer, as before). `install_updates` installs the matched path per version. The failure message names the missing versions, official names of the wrong size, and `.pkg` files of a pinned size with other contents. `PT5_UPDATE_SCAN=0` is the old rule.
