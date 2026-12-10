@@ -65,6 +65,10 @@ int main(int argc, char** argv) {
             auto source=std::filesystem::path(getenv("PT5_TEST_INSTALL_SOURCE"));
             if(const char* chain=getenv("PT5_TEST_CHAIN_SOURCE")) {
                 auto step=std::filesystem::path(chain)/std::filesystem::path(argv[2]).stem();
+                if(!std::filesystem::is_directory(step)) {   // a renamed package: its payload names the stage
+                    std::ifstream in(argv[2],std::ios::binary); std::string head(21,'\0'); in.read(head.data(),21);
+                    if(head.rfind("fixture package ",0)==0) step=std::filesystem::path(chain)/("fixture-"+head.substr(16,5));
+                }
                 if(std::filesystem::is_directory(step)) source=step;
                 if(const char* log=getenv("PT5_TEST_CHAIN_LOG")) std::ofstream(log,std::ios::app)<<std::filesystem::path(argv[2]).filename().string()<<"\n";
             }
@@ -945,6 +949,49 @@ known={**chain_env,'PT5_LAUNCHER_HOME':str(known_home),'PT5_TEST_HEADLESS_EXIT':
 run(*chain_args,extra=known)
 run('--check','--target=02.11',extra=known)
 print('PASS: complete output with unrelated tool failure rejected; exact pinned headless teardown accepted')
+
+# Packages are found by content: any file name, in subfolders (launcher verify_packages).
+renamed=WORK/'renamed packages'
+for n,pkg in enumerate(sorted(chain_folder.glob('*.pkg'))):
+    sub=renamed.joinpath(*(['level'+str(d) for d in range(n%4)]))   # depth 0..3
+    sub.mkdir(parents=True,exist_ok=True)
+    shutil.copyfile(pkg,sub/('GT5 update '+str(n)+'.pkg'))
+decoy=renamed/'level0/not-an-update.pkg'; decoy.write_bytes(b'x'*(chain_folder/'fixture-01.05.pkg').stat().st_size)
+renamed_env={**chain_env,'PT5_LAUNCHER_HOME':str(WORK/'renamed profile')}
+renamed_args=('--recomplauncher-prepare','--game',disc,'--updates='+str(renamed))
+result=run(*renamed_args,extra=renamed_env)
+run('--check','--target=02.11',extra=renamed_env)
+assert b'[updates] 02.11: ' in result.stderr and b'GT5 update 20.pkg' in result.stderr, result.stderr[-2000:]
+# The old rule (official names at the top level) refuses the same folder.
+old=run(*renamed_args,success=False,extra={**renamed_env,'PT5_LAUNCHER_HOME':str(WORK/'renamed old rule'),'PT5_UPDATE_SCAN':'0'})
+assert b'Missing or damaged GT5 update 01.05' in old.stderr, old.stderr[-2000:]
+# A missing package is named by version; an official name with the wrong size is called out.
+moved=next(renamed.rglob('GT5 update 12.pkg')); held=WORK/'held.pkg'; moved.rename(held)
+(renamed/'fixture-02.01.pkg').write_bytes(b'short')   # the fixture's official name for 02.01
+missing=run(*renamed_args,success=False,extra={**renamed_env,'PT5_LAUNCHER_HOME':str(WORK/'renamed missing')})
+text=missing.stderr.decode(errors='replace')
+assert 'Missing: 02.03.' in text and '1 of them was not found' in text, text[-2000:]
+assert 'Wrong size (incomplete download?): 02.01:' in text and 'not-an-update.pkg' in text, text[-2000:]
+assert not (WORK/'renamed missing/targets/BCUS98114-v211/setup.ini').exists()
+held.rename(moved)
+print('PASS: update packages found by content under any name and up to three folders down; missing versions named; PT5_UPDATE_SCAN=0 old rule')
+
+# An installed or unpacked 2.11 folder in the packages input is imported, and setup's own
+# RPCS3 decrypts its EBOOT.BIN when no ELF or rpcs3.exe comes with it.
+unpacked=chain_source/'fixture-02.11'
+assert not any((unpacked/'USRDIR'/n).exists() for n in ('EBOOT.elf','EBOOT.ELF','EMAIN.ELF'))
+unpacked_env={**chain_env,'PT5_LAUNCHER_HOME':str(WORK/'unpacked profile')}
+unpacked_args=('--recomplauncher-prepare','--game',disc,'--updates='+str(unpacked))
+before_log=chain_log.read_bytes()
+result=run(*unpacked_args,extra=unpacked_env)
+assert b'holds an installed GT5 2.11; importing it' in result.stderr
+assert chain_log.read_bytes()==before_log   # no package installs
+run('--check','--target=02.11',extra=unpacked_env)
+off=run(*unpacked_args,success=False,extra={**unpacked_env,'PT5_LAUNCHER_HOME':str(WORK/'unpacked off'),'PT5_IMPORT_MANAGED_DECRYPT':'0'})
+assert b'No matching decrypted update executable' in off.stderr, off.stderr[-2000:]
+packages_only=run(*unpacked_args,success=False,extra={**unpacked_env,'PT5_LAUNCHER_HOME':str(WORK/'unpacked packages only'),'PT5_UPDATES_INSTALLED':'0'})
+assert b'Missing: 01.05' in packages_only.stderr, packages_only.stderr[-2000:]
+print('PASS: installed 2.11 folder in the packages input imported, decrypted by setup RPCS3; PT5_IMPORT_MANAGED_DECRYPT=0 and PT5_UPDATES_INSTALLED=0 roll back')
 
 # Game copy check (launcher/disc_check.h) against the fixture's reference list.
 check_disc = WORK/'disc check copy/PS3_GAME'

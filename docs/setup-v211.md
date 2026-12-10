@@ -10,7 +10,12 @@ In RecompLauncher Easy Setup, select the supported extracted US disc as
 usual. Leave the optional inputs empty for 01.04. To install 2.11, also
 select **GT5 2.11 update packages**: one folder containing all 21 official
 BCUS98114 packages, 01.05 through 02.11. Do not select Installed data at the
-same time. Alternatively supply an existing complete 01.04 or 2.11
+same time.
+
+- **Any names, subfolders.** Setup recognises each package by its size and SHA-1, so renamed downloads work. It looks in the chosen folder and up to three folders below it, and does not follow links (`PT5_UPDATE_SCAN=0`: the official names at the top level only, the old rule).
+- **Missing packages.** A missing package is named by version ("Missing: 02.03"). A file with an official name but the wrong size is called out as an incomplete download, and a `.pkg` of a pinned size with other contents as not a matching official package.
+- **Installed or unpacked 2.11 in the same input.** The input also takes an installed 2.11 game folder instead of packages: an RPCS3 folder, its `dev_hdd0\game\BCUS98114`, or a copy from a console. Its PARAM.SFO must say BCUS98114 02.11, and it must have `USRDIR\PDIPFS`. It is imported like Installed data (`PT5_UPDATES_INSTALLED=0`: packages only).
+- **Decryption.** When an imported installation comes with no decrypted EBOOT.elf and no `rpcs3.exe` beside it, setup's own RPCS3 decrypts a temporary copy of its `EBOOT.BIN` and is removed afterwards. This applies to 01.04 imports too. Native setup's executable dialog offers the same as its first choice. `PT5_IMPORT_MANAGED_DECRYPT=0` restores the old behaviour, which asks for an ELF or RPCS3. Alternatively supply an existing complete 01.04 or 2.11
 installation through Installed data, with its matching decrypted executable
 or RPCS3. The installation's PARAM.SFO selects the engine.
 

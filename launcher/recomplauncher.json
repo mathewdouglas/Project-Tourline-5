@@ -708,7 +708,7 @@
     },
     {
       "id": "updates211",
-      "label": "GT5 2.11 (optional): folder containing all 21 BCUS98114 update PKGs, 01.05 through 02.11",
+      "label": "GT5 2.11 (optional): folder with all 21 BCUS98114 update PKGs (01.05-02.11, any names, subfolders OK), or an installed 2.11 game folder",
       "optional": true,
       "role": "update",
       "formats": [

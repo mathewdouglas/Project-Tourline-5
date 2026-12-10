@@ -56,6 +56,8 @@ static const Target targets[] = {
 };
 static const Target* target = &targets[0];
 static fs::path package_folder;
+// Where each of update_packages[] was found in package_folder (find_packages).
+static std::vector<fs::path> package_files;
 static fs::path target_data(const Target& version = *target) {
     return &version == &targets[0] ? data : data/L"targets"/version.id;
 }
@@ -261,6 +263,23 @@ static fs::path installed_folder(fs::path chosen) {
         return fs::canonical(p);
     }
     fail(L"No installed GT5 data was found. Select your RPCS3 folder or dev_hdd0\\game\\BCUS98114 containing USRDIR\\PDIPFS. Install update 01.04 in RPCS3 first. A completed GT5 install can also be imported.");
+}
+// The installed GT5 of the current target in a chosen folder, or empty; never fails.
+static fs::path installation_in(const fs::path& chosen) {
+    std::vector<fs::path> candidates = {chosen, chosen / L"dev_hdd0/game/BCUS98114", chosen / L"game/BCUS98114",
+        chosen / L"BCUS98114", chosen / L"gamedata/dev_hdd0/game/BCUS98114"};
+    if (chosen.filename() == L"USRDIR") candidates.push_back(chosen.parent_path());
+    std::error_code ec;
+    for (const auto& p : candidates) {
+        if (!fs::is_directory(p / L"USRDIR/PDIPFS", ec) || fs::is_empty(p / L"USRDIR/PDIPFS", ec) ||
+            !fs::is_regular_file(p / L"PARAM.SFO", ec)) continue;
+        try {
+            if (sfo_value(p / L"PARAM.SFO", "TITLE_ID") == "BCUS98114" &&
+                sfo_value(p / L"PARAM.SFO", "APP_VER") == std::string(target->version, target->version + wcslen(target->version)))
+                return p;
+        } catch (const Failure&) {}   // a damaged PARAM.SFO: not an installation here
+    }
+    return {};
 }
 static fs::path pick(bool folder, const wchar_t* title, const wchar_t* label = L"Decrypted executable",
                      const wchar_t* pattern = L"*.elf", const fs::path& initial_folder = {}) {
@@ -787,18 +806,24 @@ static fs::path installed_executable(const fs::path& installed) {
     }
     return {};
 }
-static fs::path executable_for(const fs::path& installed, const fs::path& temporary) {
+static fs::path executable_for(const fs::path& installed, const fs::path& temporary, bool* managed) {
     if (const auto found = installed_executable(installed); !found.empty()) return found;
-    TASKDIALOG_BUTTON buttons[] = {{100,L"Select my decrypted executable"}, {101,L"Decrypt it using my installed RPCS3"}};
+    // PT5_IMPORT_MANAGED_DECRYPT=0: no setup-owned RPCS3 for an imported installation.
+    const bool own = managed_rpcs3_enabled() && env(L"PT5_IMPORT_MANAGED_DECRYPT") != L"0";
+    TASKDIALOG_BUTTON buttons[] = {{102,L"Decrypt it with setup's own RPCS3 (recommended)\nSetup downloads the official RPCS3 build (37 MB) only to decrypt a temporary copy of EBOOT.BIN, then removes it."},
+                                   {100,L"Select my decrypted executable"}, {101,L"Decrypt it using my installed RPCS3"}};
     TASKDIALOGCONFIG td{}; td.cbSize = sizeof td;
     td.dwFlags = static_cast<TASKDIALOG_FLAGS>(TDF_USE_COMMAND_LINKS | TDF_ALLOW_DIALOG_CANCELLATION);
     td.pszWindowTitle = L"Project Tourline 5 - game executable";
     td.pszMainInstruction = L"Select the matching GT5 update executable";
-    td.pszContent = L"Choose the decrypted EBOOT.elf from your installed GT5 update 1.04, or let your installed RPCS3 decrypt a temporary copy of EBOOT.BIN. The original files are left unchanged. No game files, keys or RPCS3 are included.";
-    td.cButtons = 2; td.pButtons = buttons; td.dwCommonButtons = TDCBF_CANCEL_BUTTON; brand(td);
+    const std::wstring content = L"Choose the decrypted EBOOT.elf from your installed GT5 update " + std::wstring(target->version) +
+        L", or let RPCS3 decrypt a temporary copy of EBOOT.BIN. The original files are left unchanged. No game files, keys or RPCS3 are included.";
+    td.pszContent = content.c_str();
+    td.cButtons = own ? 3 : 2; td.pButtons = own ? buttons : buttons + 1; td.dwCommonButtons = TDCBF_CANCEL_BUTTON; brand(td);
     int choice = IDCANCEL;
     if (FAILED(TaskDialogIndirect(&td, &choice, nullptr, nullptr))) fail(L"Could not open executable setup.");
     if (choice == IDCANCEL) throw Cancelled{};
+    if (choice == 102) { *managed = true; return decrypt_executable(installed, temporary, managed_rpcs3(), true); }
     if (choice == 100) return pick(false, L"Select the matching decrypted GT5 EBOOT.elf");
     auto rpcs3 = pick(false, L"Select your installed RPCS3", L"RPCS3 executable", L"rpcs3.exe");
     if (rpcs3.empty()) throw Cancelled{};
@@ -850,19 +875,94 @@ static fs::path disc_update(const fs::path& disc, const fs::path& rpcs3, bool ma
 }
 // Validate every input before RPCS3 starts. These pins cover the complete
 // official chain through 2.11; later updates and other regions are never inferred.
+// Packages are matched by size and SHA-1, so their file names do not matter, in
+// the chosen folder and up to three folders below it (links are not followed).
+// PT5_UPDATE_SCAN=0: only the official file names at the top level (the old rule).
 static void verify_packages(const fs::path& folder) {
-    CopyState state; state.total = std::size(update_packages);
-    with_progress(L"Checking GT5 2.11 update packages", L"Checking every required package before installation. No game files are downloaded.", state, [&] {
-        for (const auto& pkg : update_packages) {
+    const size_t count = std::size(update_packages);
+    package_files.assign(count, {});
+    if (env(L"PT5_UPDATE_SCAN") == L"0") {
+        CopyState state; state.total = count;
+        with_progress(L"Checking GT5 2.11 update packages", L"Checking every required package before installation. No game files are downloaded.", state, [&] {
+            for (size_t i = 0; i < count; ++i) {
+                const auto& pkg = update_packages[i];
+                if (state.cancel) throw Cancelled{};
+                const auto file = folder/pkg.file;
+                if (fs::exists(file) && (GetFileAttributesW(file.c_str()) & FILE_ATTRIBUTE_REPARSE_POINT))
+                    fail(L"Update package links are not supported: " + file.wstring());
+                if (!fs::is_regular_file(file) || fs::file_size(file) != pkg.bytes || hash(file, true, 32) != pkg.sha1)
+                    fail(L"Missing or damaged GT5 update " + std::wstring(pkg.version) + L":\n\n" + file.wstring() + L"\n\nProvide all 21 BCUS98114 packages from 01.05 through 02.11. No installed version has been changed.");
+                package_files[i] = file;
+                ++state.copied;
+            }
+        });
+        return;
+    }
+    if (!fs::is_directory(folder)) fail(L"The update packages folder was not found:\n\n" + folder.wstring());
+    // Candidates: regular files whose size is a pinned package size.
+    std::vector<fs::path> candidates;
+    std::vector<std::wstring> damaged;   // an official name with the wrong size
+    {
+        std::error_code ec;
+        fs::recursive_directory_iterator it(folder, fs::directory_options::skip_permission_denied, ec), end;
+        for (size_t seen = 0; !ec && it != end && seen < 50000; it.increment(ec), ++seen) {
+            const fs::path p = it->path();
+            const DWORD attributes = GetFileAttributesW(p.c_str());
+            std::error_code e2;
+            const bool dir = it->is_directory(e2);
+            if (attributes == INVALID_FILE_ATTRIBUTES || (attributes & FILE_ATTRIBUTE_REPARSE_POINT)) {
+                if (dir) it.disable_recursion_pending();
+                continue;
+            }
+            if (dir) { if (it.depth() >= 3) it.disable_recursion_pending(); continue; }
+            if (!it->is_regular_file(e2)) continue;
+            const auto size = it->file_size(e2);
+            if (e2) continue;
+            bool sized = false;
+            for (const auto& pkg : update_packages) {
+                if (size == pkg.bytes) sized = true;
+                else if (_wcsicmp(p.filename().c_str(), pkg.file) == 0) damaged.push_back(std::wstring(pkg.version) + L": " + p.wstring());
+            }
+            if (sized) candidates.push_back(p);
+        }
+    }
+    std::sort(candidates.begin(), candidates.end());
+    std::vector<std::wstring> wrong;     // right size, other contents
+    CopyState state; state.total = candidates.size();
+    with_progress(L"Checking GT5 2.11 update packages", L"Finding and checking every required package before installation. File names do not matter. No game files are downloaded.", state, [&] {
+        for (const auto& file : candidates) {
             if (state.cancel) throw Cancelled{};
-            const auto file = folder/pkg.file;
-            if (fs::exists(file) && (GetFileAttributesW(file.c_str()) & FILE_ATTRIBUTE_REPARSE_POINT))
-                fail(L"Update package links are not supported: " + file.wstring());
-            if (!fs::is_regular_file(file) || fs::file_size(file) != pkg.bytes || hash(file, true, 32) != pkg.sha1)
-                fail(L"Missing or damaged GT5 update " + std::wstring(pkg.version) + L":\n\n" + file.wstring() + L"\n\nProvide all 21 BCUS98114 packages from 01.05 through 02.11. No installed version has been changed.");
+            bool open = false;
+            for (size_t i = 0; i < count; ++i)
+                if (package_files[i].empty() && fs::file_size(file) == update_packages[i].bytes) open = true;
+            if (open) {
+                const auto sha1 = hash(file, true, 32);
+                bool matched = false;
+                for (size_t i = 0; i < count; ++i)
+                    if (package_files[i].empty() && fs::file_size(file) == update_packages[i].bytes && sha1 == update_packages[i].sha1) {
+                        package_files[i] = file; matched = true; break;
+                    }
+                if (!matched && _wcsicmp(file.extension().c_str(), L".pkg") == 0) wrong.push_back(file.wstring());
+            }
             ++state.copied;
         }
     });
+    std::wstring missing;
+    size_t missing_n = 0;
+    for (size_t i = 0; i < count; ++i)
+        if (package_files[i].empty()) { missing += (missing.empty() ? L"" : L", ") + std::wstring(update_packages[i].version); ++missing_n; }
+    for (size_t i = 0; i < count; ++i)
+        if (!package_files[i].empty())
+            fwprintf(stderr, L"[updates] %ls: %ls\n", update_packages[i].version, package_files[i].c_str());
+    if (!missing_n) return;
+    std::wstring message = L"GT5 2.11 setup needs all 21 BCUS98114 update packages, 01.05 through 02.11. " +
+        std::to_wstring(missing_n) + L" of them " + (missing_n == 1 ? L"was" : L"were") + L" not found in\n\n" + folder.wstring() +
+        L"\n\nMissing: " + missing + L".\n\nSetup looks in that folder and up to three folders below it, and recognises each package by its "
+        L"contents, so the file names do not matter.";
+    for (const auto& d : damaged) message += L"\n\nWrong size (incomplete download?): " + d;
+    for (size_t i = 0; i < wrong.size() && i < 4; ++i) message += L"\n\nNot a matching official package: " + wrong[i];
+    message += L"\n\nNo installed version has been changed.";
+    fail(message);
 }
 static fs::path install_updates(const fs::path& disc, fs::path& executable) {
     verify_packages(package_folder);
@@ -900,7 +1000,7 @@ static fs::path install_updates(const fs::path& disc, fs::path& executable) {
         { std::lock_guard<std::mutex> guard(progress.mutex); progress.current=L"Installing GT5 update "+std::wstring(p.version); }
         std::string message = "Installing GT5 update " + std::string(p.version, p.version+wcslen(p.version));
         setup_progress(0.07 + 0.025 * i / std::size(update_packages), message.c_str());
-        if (install_package(rpc, L"--allow-any-location --installpkg " + quote(package_folder/p.file), game, p.files, p.installed_bytes) != 0 ||
+        if (install_package(rpc, L"--allow-any-location --installpkg " + quote(package_files[i]), game, p.files, p.installed_bytes) != 0 ||
             !package_installed(game, p.files, p.installed_bytes) ||
             sfo_value(game/L"PARAM.SFO", "APP_VER") != std::string(p.version, p.version+wcslen(p.version)))
             fail(L"RPCS3 did not finish GT5 update " + std::wstring(p.version) + L". See logs\\install-package.err and retry. Existing playable installations are unchanged.");
@@ -1081,7 +1181,14 @@ static void configure(fs::path disc, fs::path installed, fs::path executable) {
     bool managed = false;
     if (!package_folder.empty()) {
         if (!installed.empty()) fail(L"Choose update packages or an existing installation, not both.");
-        installed = install_updates(disc, executable); managed = true;
+        // An installed or unpacked 2.11 game folder (RPCS3's dev_hdd0\game\BCUS98114,
+        // a console backup, an RPCS3 folder) in the packages input is imported as an
+        // installation. PT5_UPDATES_INSTALLED=0: packages only.
+        if (env(L"PT5_UPDATES_INSTALLED") != L"0" && !installation_in(package_folder).empty()) {
+            installed = package_folder;
+            fwprintf(stderr, L"[updates] %ls holds an installed GT5 2.11; importing it\n", package_folder.c_str());
+            setup_progress(0.05, "Importing your installed GT5 2.11");
+        } else { installed = install_updates(disc, executable); managed = true; }
     }
     if (target == &targets[1] && installed.empty() && !easy_setup && executable.empty() && !silent_errors) {
         TASKDIALOG_BUTTON buttons[] = {{100,L"Install my 01.05-2.11 update packages"}, {101,L"Import my existing 2.11 installation"}};
@@ -1094,7 +1201,7 @@ static void configure(fs::path disc, fs::path installed, fs::path executable) {
         int choice=IDCANCEL; if(FAILED(TaskDialogIndirect(&td,&choice,nullptr,nullptr))) fail(L"Could not open 2.11 setup.");
         if(choice==IDCANCEL) throw Cancelled{};
         if(choice==100) {
-            package_folder=pick(true,L"Select your 21 GT5 BCUS98114 update packages (01.05 through 02.11)");
+            package_folder=pick(true,L"Select the folder with your 21 GT5 BCUS98114 update packages (01.05 through 02.11; any file names)");
             if(package_folder.empty()) throw Cancelled{};
             installed=install_updates(disc,executable);managed=true;
         } else {
@@ -1150,15 +1257,20 @@ static void configure(fs::path disc, fs::path installed, fs::path executable) {
                 if (fs::is_regular_file(candidate)) { executable = candidate; break; }
             }
         }
+        // An imported installation with no decrypted executable and no RPCS3 beside it:
+        // setup's own RPCS3 decrypts a temporary copy (PT5_IMPORT_MANAGED_DECRYPT=0 off).
+        if (executable.empty() && managed_rpcs3_enabled() && env(L"PT5_IMPORT_MANAGED_DECRYPT") != L"0") {
+            managed = true; executable = managed_rpcs3();
+        }
         if (executable.empty())
-            fail(L"No matching decrypted update executable was found. Add your update 01.04 EBOOT.elf or installed rpcs3.exe to the optional Executable / RPCS3 input in Easy Setup, then retry.");
+            fail(L"No matching decrypted update executable was found. Add your update " + std::wstring(target->version) + L" EBOOT.elf or installed rpcs3.exe to the optional Executable / RPCS3 input in Easy Setup, then retry.");
         if (_wcsicmp(executable.extension().c_str(), L".exe") == 0) {
             if (_wcsicmp(executable.filename().c_str(), L"rpcs3.exe") != 0 || !fs::is_regular_file(executable))
                 fail(L"Select your installed rpcs3.exe or the decrypted matching GT5 EBOOT.elf.");
             setup_progress(0.12, managed ? "Decrypting a temporary copy with RPCS3" : "Decrypting a temporary copy with your RPCS3");
             executable = decrypt_executable(installed, staging.path, executable, managed);
         }
-    } else if (executable.empty()) executable = executable_for(installed, staging.path);
+    } else if (executable.empty()) executable = executable_for(installed, staging.path, &managed);
     if (executable.empty()) throw Cancelled{};
     if (!fs::is_regular_file(executable) || fs::file_size(executable) != target->bytes || hash(executable) != target->sha256)
         fail(L"That executable does not match GT5 BCUS98114 update 01.04. The original disc executable and newer updates are different builds. Select the decrypted update 1.04 EBOOT.elf.");
