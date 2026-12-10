@@ -1,5 +1,11 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-11, 0.5.0 release build and gate.**
+- **Build** (`D:\pt5-release\build_0.5.0.ps1`, from `127153a`). The first run died a minute in, after the runtime setup, with no error; its relaunch refused the leftover folder. The third stopped at the first PGO training race: `51126d3`'s frame-log read refused the file the game still held open (fixed in `127153a`). Both engines 0 stale profile functions (1,185 and 640 unexercised); ZIP SHA-256 `ff41a26b...216a7a`.
+- **Gate** (`D:\pt5-release\gates_050`). Gates 0-3 pass; the 600-frame hashes equal 0.4.2's. Gate 4: `monza_104` 52.12 FPS (+5.7%), `solo_tt_104` 59.94 (+0.1%), `monza_211` 45.64 (-4.9%, fail).
+  - **`monza_211`:** runs 42.6, 45.5, 48.9, the cold-cache pattern of 0.4.2 (the stored 2.11 cache predates 0.4.2's shader change). Warmed, alternating n=3: 0.5.0 51.67 against 0.4.2 51.74 FPS. Waiver to be accepted by the user.
+- **Antivirus.** Defender clean. VirusTotal: ZIP, `gt5.exe`, `gt5_211.exe` 1 engine each (Webroot), `tourline5.exe` 1 (APEX), all else 0.
+
 **2026-12-11, 0.5.0: soak lane, High Speed Ring 2-hour run.**
 - **Run.** `release_gate.py --soak-only` with engines relinked from the 0.4.2-rc objects plus the 0.5.0 sources (`D:\pt5-042-issues\b104-dump`, `b211-050`); low-RAM scope swap on (15.8 GB).
 - **Result, first 120 min of the race (throttle held), scored with the gate's rules** (`scratch/pv/soak-050-solo_tt_104.score.json`): 430,923 frames, 59.93 FPS, median 16.66 ms, p99 18.95 ms, race clock 0.999x, present queue 0, pipeline 7.56 ms/frame early and 7.54 late. Longest gap 821 ms at 1.9 min (limit 2000), 9 gaps over 100 ms, none over 250 after that. 0 crashes, 0 `[stall]`, 0 DXGI errors. Pass.

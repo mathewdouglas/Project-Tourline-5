@@ -1,4 +1,4 @@
-# Project Tourline 5 — v0.5.0 Release Notes (draft, 2026-12-11)
+# Project Tourline 5 — v0.5.0 Release Notes (2026-12-11)
 
 ## Highlights
 
@@ -37,4 +37,21 @@
 
 ## Verification Summary
 
-To be filled in from the release build and gate.
+- **Build:** clean lift and fresh profile-guided builds of both engines from `127153a` (01.04 trained on High Speed Ring, Rome and Monza; 2.11 also on the car list).
+- **PGO fit (Gate 0):** `0` stale/hash-mismatch functions on both `BCUS98114-v104` (`1,185` unexercised) and `BCUS98114-v211` (`640` unexercised).
+- **Release Gate (Gates 1–3 bit-exact):**
+  - **Gate 1 (60-frame offline replay digest):** `0x97FC2E5D8F8F2BC4` — **PASS**
+  - **Gate 2 (600-frame per-frame backbuffer hash):** `600/600` exact (`sha256 = 630752f8fe4d7e1a...`, identical to 0.4.2) — **PASS**
+  - **Gate 3 (B0 golden test, shipping defaults):** `8,000` mid-race W6+W4 ops, `0` mismatches — **PASS**
+- **Release Gate (Gate 4, 3-scene live perf suite, `n=3`, `0` drops, `0` disjoints):**
+
+| Scene | FPS | Ref FPS | Delta | wa mean/p99.9 | ws mean | rw p99.9 | gpu_ms | QPC>25/run | Status |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---|
+| `monza_104` | `52.12` | `49.30` | `+5.73%` | `15.05 / 28.57` | `1.34` | `48.28` | `4.29` | `42.3` | **PASS** |
+| `solo_tt_104` | `59.94` | `59.88` | `+0.11%` | `4.58 / 10.37` | `0.00` | `7.89` | `5.52` | `0.0` | **PASS** |
+| `monza_211` | `45.64` | `47.99` | `-4.88%` | `13.70 / 25.26` | `5.26` | `40.92` | `5.00` | `85.7` | **WAIVER PENDING** |
+
+- **`monza_211`: cold shader cache, as in 0.4.2.** The gate's stored 2.11 cache was warmed by 0.4.1, before 0.4.2's colour clamp changed those shaders, so they compile during the runs: `42.57, 45.48, 48.87` FPS, rising run by run. On the warmed cache, alternating 0.5.0/0.4.2 `n=3`: **`51.67` vs `51.74 FPS`** (0.5.0 `49.45, 53.31, 52.25`; 0.4.2 `51.42, 52.04, 51.77`).
+- **Unified Player ZIP:** `project-tourline-5-v0.5.0-windows-x64.zip` (`134` files, no game data, SHA-256 `ff41a26bde84903e016fda995fc8c69d8c4d258d2e153db4388c2178c0216a7a`).
+- **Windows Defender:** no threats in the unpacked ZIP.
+- **VirusTotal (`scripts/release/vt.py scan`):** ZIP 1/61, `gt5.exe` 1/67 and `gt5_211.exe` 1/67 (Webroot `W32.Malware.gen`); `tourline5.exe` 1/69 (APEX `Malicious`); every other file 0. The same single-engine heuristics as 0.4.2.
