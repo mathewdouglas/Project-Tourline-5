@@ -304,7 +304,12 @@ static void start_child(const fs::path& exe, const std::wstring& args, const fs:
     if (!job.h || !SetInformationJobObject(job.h, JobObjectExtendedLimitInformation, &limits, sizeof limits))
         fail(L"Could not create the application process group.");
     PROCESS_INFORMATION pi{}; std::wstring command = quote(exe) + L" " + args;
-    if (!CreateProcessW(exe.c_str(), command.data(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW|CREATE_SUSPENDED,
+    // Children get Windows' default error mode, not ours or our parent's: an
+    // inherited SEM_NOGPFAULTERRORBOX (seen from some launchers and scripts)
+    // stops Windows recording a crash the game's own handler misses, which
+    // problem reports read back (crash_report.h). PT5_CHILD_ERROR_MODE=0: inherit.
+    const DWORD error_mode = env(L"PT5_CHILD_ERROR_MODE") == L"0" ? 0 : CREATE_DEFAULT_ERROR_MODE;
+    if (!CreateProcessW(exe.c_str(), command.data(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW|CREATE_SUSPENDED|error_mode,
                         nullptr, cwd.c_str(), &si, &pi))
         fail(L"Could not start " + exe.wstring() + L" (Windows error " + std::to_wstring(GetLastError()) + L"). Rebuild or re-extract the complete player folder.");
     Handle process(pi.hProcess), thread(pi.hThread);
@@ -316,6 +321,9 @@ static void start_child(const fs::path& exe, const std::wstring& args, const fs:
     if (pid) *pid = pi.dwProcessId;
     std::swap(job_out.h, job.h); std::swap(process_out.h, process.h);
 }
+// The last game run, for Windows' records of how it ended (offer_report).
+static DWORD last_play_pid = 0;
+static ULONGLONG last_play_start = 0;
 // With a start being timed (start_status.h), the wait also watches for the
 // child's first visible window, which ends the start.
 static DWORD run(const fs::path& exe, const std::wstring& args, const fs::path& cwd, const wchar_t* tag) {
@@ -323,6 +331,7 @@ static DWORD run(const fs::path& exe, const std::wstring& args, const fs::path& 
     DWORD pid = 0;
     start_child(exe, args, cwd, tag, job, process, &pid);
     const bool play = wcscmp(tag, L"play") == 0;   // not setup's RPCS3 runs
+    if (play) { last_play_pid = pid; last_play_start = GetTickCount64(); }
     if (play) start_status::step(L"Waiting for the game window");
     for (;;) {
         const bool watching = play && start_status::active();
@@ -342,8 +351,11 @@ static bool offer_report(DWORD code, bool* restart = nullptr) {
     if (restart) *restart = false;
     const bool reports = crash_report::enabled();
     if (!reports && code != pt5_restart::renderer_error) return false;
-    const auto a = crash_report::analyze(code, crash_report::read_tail(data/L"logs/play.err", 32ull << 20));
+    auto a = crash_report::analyze(code, crash_report::read_tail(data/L"logs/play.err", 32ull << 20));
     if (a.kind == crash_report::Kind::none) return false;
+    if (reports)
+        crash_report::attach_windows_events(a, GetTickCount64() - last_play_start + 60000, last_play_pid, data,
+                                            (code & 0xF0000000u) == 0xC0000000u ? 3000 : 0);
     const bool graphics = a.kind == crash_report::Kind::renderer;
     if (!reports) {
         if (silent_errors) fwprintf(stderr, L"Graphics rendering stopped. See logs\\play.err.\n");
@@ -1107,7 +1119,11 @@ static void report(const std::wstring& message) {
                             !data.empty() && fs::is_directory(data);
     const auto save = [&]() -> crash_report::Report* {
         static crash_report::Report r;
-        try { r = crash_report::write(data, crash_report::setup_failure(crash_report::narrow(message, CP_UTF8)), target ? target_data() : fs::path{}); return &r; }
+        try {
+            auto a = crash_report::setup_failure(crash_report::narrow(message, CP_UTF8));
+            crash_report::attach_windows_events(a, 30 * 60000ull, 0, data);
+            r = crash_report::write(data, a, target ? target_data() : fs::path{}); return &r;
+        }
         catch (...) { return nullptr; }
     };
     if (silent_errors) {

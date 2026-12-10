@@ -114,7 +114,10 @@ int main(int argc, char** argv) {
     GetEnvironmentVariableA("USERPROFILE",profile,sizeof profile); GetEnvironmentVariableA("USERNAME",user,sizeof user);
     if(getenv("PT5_TEST_CRASH")) {
         fprintf(stderr,"[milestone] RaceStart\nloading %s\\shadercache for %s\n",profile,user);
-        fprintf(stderr,"\n[GT5P] ACCESS VIOLATION: read at host 0x10 (thread 5)\n[GT5P]   fault chain: func_00123456 func_00ABCDEF\n");
+        fprintf(stderr,"\n[GT5P] ACCESS VIOLATION: read at host 0x10 (thread 5)\n");
+        if(getenv("PT5_TEST_CRASH_DLL")) fprintf(stderr,"[GT5P]   faulting module: nvwgf2umx.dll+0x1A2B3C\n[GT5P]   first exe frame: exe+0x1234 (frame 3)\n");
+        else fprintf(stderr,"[GT5P]   faulting module: gt5.exe+0x1234\n");
+        fprintf(stderr,"[GT5P]   fault chain: func_00123456 func_00ABCDEF\n");
         fflush(stderr); ExitProcess(0xC0000005);
     }
     if(getenv("PT5_TEST_FREEZE")) {
@@ -607,6 +610,11 @@ assert 'func_00123456' in body and '[milestone] RaceStart' in body and crash.nam
 for s in secrets():
     assert s.lower() not in url.lower()
 print('PASS: crash: report saved, names scrubbed, issue link carries the fault chain')
+report_run({'PT5_TEST_CRASH': '1', 'PT5_TEST_CRASH_DLL': '1'}, False, 'crash')
+query = urllib.parse.parse_qs(urllib.parse.urlsplit(url_file.read_text()).query)
+assert query['title'] == ['Crash: crashed (access violation, 0xC0000005) in nvwgf2umx.dll'], query['title']
+assert 'first exe frame: exe+0x1234' in query['body'][0]
+print('PASS: crash in a DLL names it in the issue title; a crash in the exe does not')
 
 freeze = report_run({'PT5_TEST_FREEZE': '1'}, True, 'freeze')
 query = urllib.parse.parse_qs(urllib.parse.urlsplit(url_file.read_text()).query)

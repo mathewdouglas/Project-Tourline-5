@@ -10,8 +10,12 @@
 //   *.out, *.txt and RPCS3's own log) out of reports; only play.* as before.
 // PT5_SETUP_REPORT=0: a setup or launcher error shows its message only, with no
 //   offer to save a report (setup_failure, launcher.cpp report()).
+// PT5_REPORT_WINDOWS_EVENTS=0: leave out Windows' own records of the stop
+//   (Application Error/Hang events for the game, Defender detections and
+//   blocks naming it; attach_windows_events).
 #pragma once
 #include <windows.h>
+#include <winevt.h>
 #include <shlobj.h>
 #include <dxgi.h>
 #include <intrin.h>
@@ -28,6 +32,7 @@
 #include <vector>
 #include "../src/pt5_zip.h"
 #include "../src/pt5_restart.h"
+#pragma comment(lib, "wevtapi.lib")
 #pragma comment(lib, "advapi32.lib")   // GetUserNameW
 
 #ifndef PT5_VERSION
@@ -52,6 +57,8 @@ struct Analysis {
     std::vector<std::string> detail;  // the log lines that explain it
     std::string milestone;            // last [milestone] line: where in the game
     unsigned long long longest_stall_ms = 0;
+    std::string windows_events;       // windows-events.txt (attach_windows_events)
+    std::string defender;             // one line when Defender acted on our files
 };
 
 inline std::string read_file(const fs::path& p, size_t limit = (size_t)-1) {
@@ -139,6 +146,20 @@ inline Analysis analyze(unsigned long code, const std::string& err) {
         if (crash_at >= 0)
             for (int i = crash_at; i < (int)ls.size() && a.detail.size() < 24; i++)
                 if (starts(ls[i], "[GT5P]")) a.detail.push_back(ls[i]);
+        // The game names the module the fault is in (src/main.cpp report_crash):
+        // a DLL's name (driver, overlay, antivirus hook) goes in the title.
+        for (int i = crash_at < 0 ? (int)ls.size() : crash_at; i < (int)ls.size(); i++) {
+            static const char tag[] = "[GT5P]   faulting module: ";
+            if (!starts(ls[i], tag)) continue;
+            std::string m = ls[i].substr(sizeof tag - 1);
+            m = m.substr(0, m.find('+'));
+            std::string lower = m;
+            for (auto& c : lower) c = (char)tolower((unsigned char)c);
+            if (!m.empty() && m.find(' ') == std::string::npos && !(starts(lower, "gt5") && lower.size() > 4 &&
+                lower.compare(lower.size() - 4, 4, ".exe") == 0))
+                a.what += " in " + m;
+            break;
+        }
     } else if (renderer_at >= 0 || code == pt5_restart::renderer_error) {
         a.kind = Kind::renderer;
         a.what = "stopped rendering (graphics device or command failure)";
@@ -362,6 +383,7 @@ inline std::string summary(const Analysis& a, const std::string& sys, const std:
         s += "**What were you doing?** (please describe: mode, track, car, what you pressed)\n\n\n";
     }
     s += "**Where:** " + (a.milestone.empty() ? std::string("unknown") : a.milestone) + "\n\n";
+    if (!a.defender.empty()) s += "**Windows Defender:** " + a.defender + "\n\n";
     s += "**Version:** Project Tourline 5 " PT5_VERSION " (" PT5_REVISION ")\n\n";
     if (!game.empty()) s += "**Game:**\n```\n" + game + "```\n\n";
     s += "**PC:**\n```\n" + sys + "```\n\n";
@@ -395,6 +417,164 @@ inline std::string issue_url(const Analysis& a, const std::string& body) {
 }
 
 struct Report { fs::path zip; std::string url, body; };
+
+// ---- Windows' own records of the stop ---------------------------------------
+// Windows logs a process that crashes (Application Error 1000: faulting module,
+// exception code, offset) or hangs (Application Hang 1002) even when the game's
+// handler never ran (fail-fast 0xC0000409, abort, a crash on a driver thread).
+// Defender logs detections, quarantines and blocks (Controlled Folder Access,
+// attack surface rules) that can stop the game or setup mid-way. Both logs are
+// readable without administrator rights. Only events naming our programs or the
+// storage folder, within the run, are kept.
+struct WinEvent { unsigned id = 0; std::string time; std::vector<std::pair<std::string, std::string>> data; };
+
+inline std::string xml_text(std::string v) {
+    static const std::pair<const char*, const char*> ents[] = {{"&lt;", "<"}, {"&gt;", ">"}, {"&quot;", "\""}, {"&apos;", "'"}, {"&amp;", "&"}};
+    for (const auto& [from, to] : ents)
+        for (size_t at = 0; (at = v.find(from, at)) != std::string::npos; at += strlen(to)) v.replace(at, strlen(from), to);
+    return v;
+}
+inline WinEvent parse_event(const std::string& x) {
+    WinEvent e;
+    if (const auto i = x.find("<EventID"); i != std::string::npos) e.id = (unsigned)strtoul(x.c_str() + x.find('>', i) + 1, nullptr, 10);
+    if (const auto t = x.find("SystemTime='"); t != std::string::npos) e.time = x.substr(t + 12, 19);
+    for (size_t at = 0; (at = x.find("<Data", at)) != std::string::npos; ) {
+        const size_t close = x.find('>', at);
+        if (close == std::string::npos) break;
+        std::string name;
+        if (const auto n = x.find("Name='", at); n != std::string::npos && n < close) name = x.substr(n + 6, x.find('\'', n + 6) - n - 6);
+        std::string value;
+        if (x[close - 1] != '/') {
+            const size_t end = x.find("</Data>", close);
+            if (end == std::string::npos) break;
+            value = xml_text(x.substr(close + 1, end - close - 1));
+            at = end + 7;
+        } else at = close + 1;
+        if (name.empty()) name = "Data" + std::to_string(e.data.size());
+        e.data.emplace_back(name, value);
+    }
+    return e;
+}
+inline std::string event_field(const WinEvent& e, const char* name) {
+    for (const auto& [k, v] : e.data) if (k == name) return v;
+    return {};
+}
+// Newest first, at most max, from channel, matching the XPath.
+inline std::vector<WinEvent> query_events(const wchar_t* channel, const std::wstring& xpath, size_t max = 32) {
+    std::vector<WinEvent> out;
+    EVT_HANDLE q = EvtQuery(nullptr, channel, xpath.c_str(), EvtQueryChannelPath | EvtQueryReverseDirection);
+    if (!q) return out;
+    EVT_HANDLE h[8]; DWORD got = 0;
+    while (out.size() < max && EvtNext(q, 8, h, 1000, 0, &got)) {
+        for (DWORD i = 0; i < got; i++) {
+            DWORD used = 0, props = 0;
+            EvtRender(nullptr, h[i], EvtRenderEventXml, 0, nullptr, &used, &props);
+            std::wstring xml(used / sizeof(wchar_t) + 1, L'\0');
+            if (EvtRender(nullptr, h[i], EvtRenderEventXml, (DWORD)(xml.size() * sizeof(wchar_t)), xml.data(), &used, &props) &&
+                out.size() < max)
+                out.push_back(parse_event(narrow(xml.c_str(), CP_UTF8)));
+            EvtClose(h[i]);
+        }
+    }
+    EvtClose(q);
+    return out;
+}
+inline std::string lower(std::string s) { for (auto& c : s) c = (char)tolower((unsigned char)c); return s; }
+
+// Adds Windows' records from the last window_ms to a: windows-events.txt, the
+// faulting module/exception when the game's own handler left none, and a
+// Defender line. pid: the game's process (0: match by program name only).
+// wait_ms: Windows writes the crash record shortly after the process ends, so
+// a crash exit polls for it this long.
+inline void attach_windows_events(Analysis& a, unsigned long long window_ms, unsigned long pid, const fs::path& data,
+                                  unsigned wait_ms = 0) {
+    wchar_t b[8]; DWORD n = GetEnvironmentVariableW(L"PT5_REPORT_WINDOWS_EVENTS", b, 8);
+    if (n && b[0] == L'0') return;
+    if (window_ms < 60000) window_ms = 60000;
+    if (window_ms > 86400000ull) window_ms = 86400000ull;
+    const std::wstring when = L"TimeCreated[timediff(@SystemTime) <= " + std::to_wstring(window_ms) + L"]";
+    static const char* programs[] = {"gt5.exe", "gt5_211.exe", "tourline5.exe", "rpcs3.exe"};
+    const std::string folder = lower(narrow(data.wstring(), CP_UTF8));
+    auto ours = [&](const WinEvent& e) {
+        for (const auto& [k, v] : e.data) {
+            const auto l = lower(v);
+            if (!folder.empty() && l.find(folder) != std::string::npos) return true;
+            for (const char* p : programs) if (l == p || l.find(std::string("\\") + p) != std::string::npos) return true;
+        }
+        return false;
+    };
+    auto line = [](const WinEvent& e) {
+        std::string s = e.time + "Z  event " + std::to_string(e.id) + "\r\n";
+        for (const auto& [k, v] : e.data) if (!v.empty()) s += "    " + k + ": " + v + "\r\n";
+        return s;
+    };
+    std::string text;
+    // Application Error (1000) and Application Hang (1002) for our programs.
+    bool module_named = a.what.find(" in ") != std::string::npos;
+    auto app_of = [](const WinEvent& e) {
+        return lower(event_field(e, "AppName").empty() ? (e.data.empty() ? std::string() : e.data[0].second) : event_field(e, "AppName"));
+    };
+    std::vector<WinEvent> app_events;
+    for (unsigned waited = 0;; waited += 250) {
+        app_events = query_events(L"Application", L"*[System[(EventID=1000 or EventID=1002) and " + when + L"]]");
+        bool found = false;
+        for (const auto& e : app_events) {
+            const std::string proc = event_field(e, "ProcessId");
+            found |= (app_of(e) == "gt5.exe" || app_of(e) == "gt5_211.exe") && (!pid || strtoul(proc.c_str(), nullptr, 0) == pid);
+        }
+        if (found || waited >= wait_ms) break;
+        Sleep(250);
+    }
+    for (const auto& e : app_events) {
+        const std::string app = app_of(e);
+        bool program = false;
+        for (const char* p : programs) program |= app == p;
+        if (!program) continue;
+        const std::string proc = event_field(e, "ProcessId");
+        const bool same = pid && !proc.empty() && strtoul(proc.c_str(), nullptr, 0) == pid;
+        if (pid && !proc.empty() && !same && app != "tourline5.exe") continue;
+        text += (e.id == 1000 ? "Application Error (crash)\r\n" : "Application Hang\r\n") + line(e);
+        if (e.id == 1000 && (same || !pid) && (app == "gt5.exe" || app == "gt5_211.exe")) {
+            const std::string mod = event_field(e, "ModuleName"), code = event_field(e, "ExceptionCode");
+            a.detail.push_back("[windows] Application Error: " + mod + "+0x" + event_field(e, "FaultingOffset") +
+                               ", exception 0x" + code);
+            if (a.kind == Kind::error && !code.empty()) {   // no handler output: a crash Windows saw
+                const unsigned long c = strtoul(code.c_str(), nullptr, 16);
+                const char* name = exception_name(c);
+                char hex[16]; snprintf(hex, sizeof hex, "0x%08lX", c);
+                a.kind = Kind::crash;
+                a.what = std::string("crashed (") + (name ? std::string(name) + ", " : std::string()) + hex + ")";
+                module_named = false;
+            }
+            const std::string lm = lower(mod);
+            if (!module_named && !mod.empty() && lm != "gt5.exe" && lm != "gt5_211.exe" && lm != "unknown") {
+                a.what += " in " + mod;
+                module_named = true;
+            }
+        }
+    }
+    // Defender: detections (1006/1015/1116-1119) and blocks (ASR 1121/1122,
+    // Controlled Folder Access 1123/1124) naming our programs or storage.
+    for (const auto& e : query_events(L"Microsoft-Windows-Windows Defender/Operational",
+             L"*[System[(EventID=1006 or EventID=1015 or EventID=1116 or EventID=1117 or EventID=1118 or EventID=1119"
+             L" or EventID=1121 or EventID=1122 or EventID=1123 or EventID=1124) and " + when + L"]]")) {
+        if (!ours(e)) continue;
+        text += "Windows Defender\r\n" + line(e);
+        if (a.defender.empty()) {
+            const bool cfa = e.id == 1123 || e.id == 1124, asr = e.id == 1121 || e.id == 1122;
+            std::string what = cfa ? "Controlled Folder Access blocked a write" : asr ? "an attack surface reduction rule blocked it"
+                                   : "detected or quarantined a file";
+            std::string path = event_field(e, "Path");
+            if (path.empty()) path = event_field(e, "Process Name");
+            std::string threat = event_field(e, "Threat Name");
+            a.defender = what + " (event " + std::to_string(e.id) + (threat.empty() ? "" : ", " + threat) +
+                         (path.empty() ? "" : ", " + path) + ")";
+            a.detail.push_back("[windows] Defender: " + a.defender);
+        }
+    }
+    if (!text.empty())
+        a.windows_events = "Windows event log records for this run (times UTC):\r\n\r\n" + text;
+}
 
 // The launcher's other logs: setup, package install, decryption, unpacking,
 // mods (logs/<step>.err/.out, setup.err, ...) and the setup-owned RPCS3's own
@@ -477,6 +657,7 @@ inline Report write(const fs::path& data, const Analysis& a, const fs::path& gam
         if (fs::is_regular_file(p)) e.push_back({name, sc.apply(as_utf8(bounded(read_file(p))))});
     }
     add_setup_logs(e, data, sc);
+    if (!a.windows_events.empty()) e.push_back({"windows-events.txt", sc.apply(a.windows_events)});
     for (const wchar_t* name : {L"gt5p_settings.toml", L"setup.ini"}) {
         const fs::path p = (name == std::wstring(L"setup.ini") && !game_root.empty() ? game_root : data) / name;
         if (fs::is_regular_file(p)) e.push_back({narrow(name, CP_UTF8), sc.apply(as_utf8(read_file(p, 256 * 1024)))});

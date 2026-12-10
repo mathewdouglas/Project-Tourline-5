@@ -521,6 +521,47 @@ static LONG CALLBACK report_crash(EXCEPTION_POINTERS* ep)
                 (unsigned long long)((uintptr_t)er->ExceptionAddress - (uintptr_t)GetModuleHandleW(NULL)),
                 GetCurrentThreadId());
     }
+    /* Name the module (exe or DLL: a graphics driver, an overlay, antivirus
+     * hook) the fault is in, so a report says whose code it was
+     * (GT5P_CRASH_MODULE=0 off). The launcher's
+     * report puts a DLL's name in its title (launcher/crash_report.h). */
+    if (!(getenv("GT5P_CRASH_MODULE") && getenv("GT5P_CRASH_MODULE")[0] == '0')) {
+        auto module_of = [](uintptr_t pc, char* name, size_t n, uintptr_t* base) {
+            HMODULE m = nullptr; name[0] = 0; *base = 0;
+            if (!GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                                    (LPCSTR)pc, &m) || !m) return false;
+            char path[MAX_PATH];
+            const DWORD len = GetModuleFileNameA(m, path, sizeof path);
+            if (!len || len >= sizeof path) return false;
+            const char* slash = strrchr(path, '\\');
+            snprintf(name, n, "%s", slash ? slash + 1 : path);
+            *base = (uintptr_t)m;
+            return true;
+        };
+        char name[MAX_PATH]; uintptr_t mbase = 0;
+        const uintptr_t pc = (uintptr_t)er->ExceptionAddress;
+        if (module_of(pc, name, sizeof name, &mbase))
+            fprintf(stderr, "[GT5P]   faulting module: %s+0x%llX\n", name, (unsigned long long)(pc - mbase));
+        else
+            fprintf(stderr, "[GT5P]   faulting module: none (address 0x%llX is in no loaded module)\n",
+                    (unsigned long long)pc);
+        /* A fault inside a DLL (the C runtime, the driver) was usually passed
+         * bad data by the game: name the first frame back in the exe. */
+        const uintptr_t exe = (uintptr_t)GetModuleHandleW(NULL);
+        CONTEXT hc = *ep->ContextRecord;
+        for (int f = 0; mbase != exe && f < 32 && hc.Rip; f++) {
+            if (module_of(hc.Rip, name, sizeof name, &mbase) && mbase == exe) {
+                fprintf(stderr, "[GT5P]   first exe frame: exe+0x%llX (frame %d)\n",
+                        (unsigned long long)(hc.Rip - exe), f);
+                break;
+            }
+            DWORD64 imgBase = 0;
+            PRUNTIME_FUNCTION rf = RtlLookupFunctionEntry(hc.Rip, &imgBase, nullptr);
+            if (!rf) break;
+            PVOID hd = nullptr; DWORD64 est = 0;
+            RtlVirtualUnwind(UNW_FLAG_NHANDLER, imgBase, hc.Rip, rf, &hc, &hd, &est, nullptr);
+        }
+    }
     { PWSTR nm = nullptr;
       if (SUCCEEDED(GetThreadDescription(GetCurrentThread(), &nm)) && nm) {
           fprintf(stderr, "[GT5P]   host thread name: %ls\n", nm);
