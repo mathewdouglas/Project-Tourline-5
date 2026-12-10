@@ -31,6 +31,13 @@ versions follow [SemVer](https://semver.org/).
   - **Host check:** a scene does not start below 8 GB of free commit or 15 GiB of free disk.
   - **01.04 root:** `--game-root` names it for checkouts without `input\`.
   - **Checked:** a 6-minute High Speed Ring soak on the 0.4.2 engine passed, at 59.9 FPS at both ends, a 0.999x clock, a longest gap of 93 ms, no queue growth and the working set flat after loading (+1 MB). The full 2-hour, three-track soak has not been run. Test: `scripts/test/release_gate_soak.py` (synthetic frame logs). See docs/release-gate.md.
+- **Less memory on 8-16 GB PCs (0.5.0 roadmap, free after warm-up):** The renderer prepares known pipelines ahead of time, about 100 KB of memory each. It used to hold the menu set and the race set together, about 8,500 pipelines and 860 MB, the whole session. On PCs with less than 24 GB of memory it now holds one at a time.
+  - **Startup:** prepares the menu set only, and finishes in about 1 s instead of 10 s.
+  - **Race load:** drops the menu set; the loading screen builds the race set from the race pack, adding about 1.2 s.
+  - **Back in the menus:** drops the race set and prepares the menu set again in the background (about 1 s).
+  - **Saving on 01.04 at High Speed Ring:** about 330 MB at the menu, 400 MB in the race and 290 MB after it, with unchanged frame times.
+  - **Where to see it:** the decision is logged (`[low-ram]`), shown in the F3 profiler's new memory line and recorded in F8 reports.
+  - **Switches:** `RSX_PSO_SCOPE_SWAP=0` restores the old behaviour, `=1` forces it on, and `RSX_LOW_RAM_GB` moves the threshold. Test: `scripts/test/pso_scope_swap.py`.
 - **Children start with Windows' default error mode:** An inherited `SEM_NOGPFAULTERRORBOX`, seen when the launcher is itself started by a script, stopped Windows recording the game's crashes at all, so the game and setup's RPCS3 now start with `CREATE_DEFAULT_ERROR_MODE`. `PT5_CHILD_ERROR_MODE=0` restores inheritance. Test: `scripts/test/crash_report_events.py` builds a real crash in a DLL and finds Windows' record of it by process ID.
 
 ### Fixed

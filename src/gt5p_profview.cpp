@@ -22,6 +22,7 @@
 #include <string.h>
 #include <windows.h>
 #include <tlhelp32.h>
+#include <psapi.h>
 #include <windowsx.h>
 #include "gt5p_debug_export.h"
 #include "gt5p_dpi.h"
@@ -33,6 +34,9 @@
  * and active DLSS Frame Generation extra frames per real frame (0 = off). */
 extern "C" volatile double g_rsx_gpu_ms_last;
 extern "C" volatile LONG g_rsx_fg_active_gen;
+/* Prepared pipelines and the low-RAM scope swap (renderer, 0.5.0). */
+extern "C" volatile long g_rsx_pso_scope_swap, g_rsx_phys_mb;
+extern "C" long rsx_d3d12_pso_prepared(void);
 
 namespace {
 
@@ -56,6 +60,7 @@ const int kRows = 64;
 ThreadRow s_rows[kRows];
 int s_nrows;
 double s_proc_pct, s_exited_pct;
+long s_ws_mb, s_priv_mb;
 CRITICAL_SECTION s_rows_cs;
 
 unsigned long long ft64(FILETIME f) { return ((unsigned long long)f.dwHighDateTime << 32) | f.dwLowDateTime; }
@@ -131,6 +136,12 @@ void sample_threads()
     EnterCriticalSection(&s_rows_cs);
     memcpy(s_rows, rows, sizeof(ThreadRow) * nrows); s_nrows = nrows;
     s_proc_pct = proc_pct;
+    {
+        PROCESS_MEMORY_COUNTERS_EX pmc{}; pmc.cb = sizeof pmc;
+        if (K32GetProcessMemoryInfo(GetCurrentProcess(), (PROCESS_MEMORY_COUNTERS*)&pmc, sizeof pmc)) {
+            s_ws_mb = (long)(pmc.WorkingSetSize >> 20); s_priv_mb = (long)(pmc.PrivateUsage >> 20);
+        }
+    }
     s_exited_pct = proc_pct > live ? proc_pct - live : 0;
     LeaveCriticalSection(&s_rows_cs);
     memcpy(prev, cur, sizeof(Prev) * ncur); nprev = ncur;
@@ -256,12 +267,20 @@ void paint(HDC dc)
     EnterCriticalSection(&s_rows_cs);
     text(dc, 8, ty, RGB(255, 255, 255), "CPU, %% of a core: process %.0f, job lanes (exited) %.0f",
          s_proc_pct, s_exited_pct);
-    for (int i = 0; i < s_nrows && i < 8; i++) {
+    for (int i = 0; i < s_nrows && i < 7; i++) {
         int y = ty + 18 + i * 16;
         double pct = s_rows[i].pct;
         fill(dc, 200, y + 2, 200 + (int)(2.4 * (pct < 100 ? pct : 100)), y + 13,
              pct > 90 ? RGB(200, 70, 60) : RGB(70, 120, 180));
         text(dc, 8, y, RGB(220, 220, 220), "%-24.24s %4.0f%%", s_rows[i].name, pct);
+    }
+    /* Memory: what the process holds, and whether the renderer is in its
+     * low-RAM mode (one scope's prepared pipelines at a time). */
+    {
+        const long swap = g_rsx_pso_scope_swap;
+        text(dc, 8, ty + 18 + 7 * 16, RGB(200, 200, 200), "RAM %ld MB, private %ld MB; pipelines %ld%s",
+             s_ws_mb, s_priv_mb, rsx_d3d12_pso_prepared(),
+             swap > 0 ? " (low-RAM swap)" : "");
     }
     LeaveCriticalSection(&s_rows_cs);
     char message[256]; int state = gt5p_debug_status(message, sizeof message);

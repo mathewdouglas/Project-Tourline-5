@@ -1,5 +1,45 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-10, 0.5.0: low-RAM pipeline scope swap (free after warm-up).**
+- **Trigger.** The 0.4.1 measurement (`notes/0.4.1-cache-ram.md`) found a 16% second-launch warm-up CPU share and +786 MB resident after warm-up. That pulled free-after-warm-up / low-RAM sizing into 0.5.0.
+- **What the warm-up memory is.** Boot to the menu (0.4.2-rc objects, 01.04, warm cache, about 105 s; scratchpad `memarm.py` sampling `GetProcessMemoryInfo`):
+
+  | Arm | Private | Working set |
+  |---|---:|---:|
+  | Warm-up on (8,563 prepared pipelines held) | 3,845 MB | 4,127 MB |
+  | Warm-up on, `RSX_PSO_RESIDENT_MAX=64` | 2,984 MB | 3,250 MB |
+  | Warm-up off | 2,986 MB | ~2,760 MB |
+
+  The extra memory is the prepared-pipeline table: about 860 MB private, about 100 KB per pipeline. It holds the menu set (about 4,500) and the race set (4,096). The race set is held through the menus, although the loading gate rebuilds it from the race pack in about 1 s on four threads.
+- **Change (runtime, `RSX_PSO_SCOPE_SWAP`).** The table holds one scope's set at a time:
+  - Startup prepares the menu set only.
+  - A race load releases prepared pipelines outside the race index: all of the menu set, since none of it is in the race index.
+  - Leaving a race releases those outside the menu index, then prepares the menu set again in the background.
+
+  Pipelines the renderer has drawn keep their own reference in its cache, so only prepared-but-undrawn ones are freed.
+- **Switches.**
+  - Auto: on below `RSX_LOW_RAM_GB` (default 24) GB of physical memory, which includes 8, 12 and 16 GB PCs.
+  - `=1` forces it on and `=0` restores the old behaviour.
+  - The decision is logged as `[low-ram]` and shown in the F3 profiler's new memory line (RAM in use, private, prepared pipelines, "low-RAM swap"). It is also in the F8 report (`scope_swap=`, `phys_mb=`, allowlisted switches).
+- **Measured.** Test engine: 0.4.2-rc objects with this branch's `main.cpp`, profiler and report sources and the patched backend (scratchpad `relink_rt.py`). 01.04 High Speed Ring Arcade race, exited to the menus by a scripted pause-bar route. Private memory:
+
+  | Scope | Swap off | Swap on |
+  |---|---:|---:|
+  | Menu after startup | ~3,870 MB | ~3,545 MB |
+  | In the race | ~4,200 MB | ~3,790 MB |
+  | Back in the menus | 4,167 MB | 3,875 MB |
+
+  - Startup preparation: 10.0 s -> 0.8-0.9 s. The race gate: 0 -> 1.1-1.3 s (pack, four threads).
+  - The menu set was prepared again in 0.9 s after the race. The race released 3,950 pipelines, and 146 race pipelines are also menu members.
+  - High Speed Ring frame test on the same engine: swap off 59.0 FPS, 4.2% late; swap on 59.3 FPS, 6.0% late. This is within this host's noise; it was busy.
+- **Not measured.**
+  - Menu pop-in during the 0.9 s re-preparation after a race.
+  - 2.11.
+  - A PC with 8-12 GB, where the saving matters most.
+- **Tests.**
+  - `scripts/test/pso_scope_swap.py` (source wiring).
+  - The runtime patch's backend section was regenerated with `core.autocrlf=false`. A fresh `5244db9` apply reproduces the work copy's backend byte for byte.
+
 **2026-12-10, #110: My Home icons garbled after Photo Travel (2.11), fixed after 0.4.2.**
 - **Not fixed by 0.4.2.** 0.4.2's #110 change shrank debug reports only. The reporter's purple blocks are in-game UI icons, and they appear after the user views photos in Photo Travel and then goes back to GT Home.
 - **Reproduction.** 2.11 with GT5 Master Mod and a restored save, driven by a scratchpad route (`ia_home.ps1`, `ia_pt.ps1`): My Home, then Photo Travel (popup OK), then the Photo Album, then back. The icons are noise after the return (runs h110b/c/d in `scratch/pv`).
