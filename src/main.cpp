@@ -970,31 +970,6 @@ static int locate_project_root(void)
  *   Each still yields to its own variable. Switching it on in F1 also lowers
  *   the page's own picture settings once (gt5p_settings_ui.cpp).
  * The settings file, loaded earlier, has already set any it covers. */
-/* Physical cores with at least two of their logical processors in this
- * process's affinity mask (both hardware threads available). */
-static int full_cores_in_process_mask()
-{
-    DWORD_PTR pm = 0, sm = 0;
-    if (!GetProcessAffinityMask(GetCurrentProcess(), &pm, &sm)) return -1;
-    DWORD len = 0;
-    GetLogicalProcessorInformation(nullptr, &len);
-    if (!len) return -1;
-    SYSTEM_LOGICAL_PROCESSOR_INFORMATION* info = (SYSTEM_LOGICAL_PROCESSOR_INFORMATION*)malloc(len);
-    if (!info) return -1;
-    int full = -1;
-    if (GetLogicalProcessorInformation(info, &len)) {
-        full = 0;
-        for (DWORD i = 0; i < len / sizeof *info; i++) {
-            if (info[i].Relationship != RelationProcessorCore) continue;
-            int n = 0;
-            for (ULONG_PTR m = info[i].ProcessorMask & pm; m; m &= m - 1) n++;
-            if (n >= 2) full++;
-        }
-    }
-    free(info);
-    return full;
-}
-
 static void apply_env_defaults()
 {
     /* Default-off scheduler experiment. Runtime also verifies the registration. */
@@ -1017,33 +992,15 @@ static void apply_env_defaults()
      * spu-async workloads and the loader retrying its movie tasks) while the
      * lowered guest thread they wait for never runs; PS3_PPU_CORES,
      * SPURS_LANE_PIN=0 and PS3_PPU_PRIO_LOW_MAX=0 did not help. Without the
-     * mapping 4 of 4 boots reached the menu and a Monza race.
-     * GT5P_PRIO_MAP_MIN_CORES (default 4): the mapping also needs this many
-     * physical cores with both hardware threads in the process mask; below it
-     * guest priorities are not mapped either. #102 (2026-12-11, 2.11 opening
-     * movie, 0.5.0 engine, no presses): with the mapping the movie froze (the
-     * video decoder no longer fed while the game kept presenting) at masks
-     * 155 (0 full cores) 4 of 4, 555 (0) 8 of 8, 3F (3) 2 of 4, 7F (3) 3 of 4
-     * and 55F (8 CPUs, 2 full cores) 3 of 3; never at FF (4 cores, 8 threads)
-     * in 7 or the whole 6-core, 12-thread machine in 4. Without the mapping
-     * 155, 555 and 7F played in 11 of 11. A count of CPUs does not separate
-     * them: 55F and FF are both 8. GT5P_FEW_CPUS=0 keeps the mapping
-     * everywhere; the other few-CPU defaults below still start at four CPUs. */
+     * mapping 4 of 4 boots reached the menu and a Monza race. */
     int ncpu = 0;
     { DWORD_PTR pm = 0, sm = 0;
       if (GetProcessAffinityMask(GetCurrentProcess(), &pm, &sm)) for (; pm; pm &= pm - 1) ncpu++; }
     const char* fc = getenv("GT5P_FEW_CPUS");
     const bool few_cpus = ncpu > 0 && ncpu <= 4 && !(fc && fc[0] == '0');
-    const char* pm_min = getenv("GT5P_PRIO_MAP_MIN_CORES");
-    const int map_min_cores = pm_min && *pm_min ? atoi(pm_min) : 4;
-    const int full_cores = full_cores_in_process_mask();
-    const bool prio_unmapped = !(fc && fc[0] == '0') &&
-        (few_cpus || (full_cores >= 0 && full_cores < map_min_cores));
-    if (prio_unmapped)
-        fprintf(stderr, "[GT5P] %d logical CPUs, %d cores with both threads (mapping needs %d): guest thread priorities "
-                "not mapped (GT5P_FEW_CPUS=0 maps them)\n", ncpu, full_cores, map_min_cores);
+    if (few_cpus) fprintf(stderr, "[GT5P] %d logical CPUs: guest thread priorities not mapped (GT5P_FEW_CPUS=0 maps them)\n", ncpu);
     const struct { const char* name; const char* value; bool when; } defaults[] = {
-        {"PS3_PPU_PRIO_SCHED",   prio_unmapped ? "0" : "2", true},
+        {"PS3_PPU_PRIO_SCHED",   few_cpus ? "0" : "2", true},
         /* SPU_IB_DIRECT (runtime + post-lift scripts/spu_ib_direct.py): computed
          * SPU branches jump straight to their target. Monza 2026-11-29: render lanes
          * ~10% less CPU (0.34 cores); 4 threads 27.9 / 28.8 -> 30.0 / 32.3 FPS, the
