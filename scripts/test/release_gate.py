@@ -19,6 +19,8 @@ One-command verification (exits 0 on PASS, non-zero on ANY failure):
      present for --soak-max-gap-ms, or a [stall] report), a race clock off
      1x, or growth between the first and last windows in frame time, the
      present queue (the input-lag proxy) or the process working set.
+     Monza races end by themselves (about 63 min), so their soaks are capped
+     at 55 min and anything after the race end (the replay) is not scored.
 
 Usage:
   python scripts/test/release_gate.py
@@ -65,6 +67,14 @@ DEFAULT_MAX_PGO_STALE = 5
 SOAK_SCENES = ("solo_tt_104", "monza_104", "monza_211")
 SOAK_MIN_FREE_DISK_GB = 15.0
 SOAK_MIN_FREE_COMMIT_GB = 8.0
+# Arcade races end by themselves: Monza with Cross held ends after about 63 min
+# of race clock (0.5.0 soaks, both engines), then the replay plays at 30 FPS.
+# Their soaks are capped below that and cut at the race end; Time Trial runs
+# on (its clock may reset per lap, so no race-end cut there).
+SOAK_SCENE_MAX_MIN = {"monza_104": 55.0, "monza_211": 55.0}
+SOAK_RACE_END_SCENES = ("monza_104", "monza_211")
+SOAK_RACE_END_DROP_MS = 60_000.0   # race clock falls back by more than this
+SOAK_RACE_END_RUN = 3600           # after at least this many advancing frames
 PGO_HOT_FUNCS = (
     "gcm_rsx_process_fifo",
     "rsx_process_method",
@@ -449,6 +459,7 @@ def _soak_window(rows: list[dict], base: tuple[int, int]) -> dict:
     f0, p0 = base
     queue = [(r["f"] - f0) - (r["p"] - p0) for r in rows if r["p"] > 0]
     pipe = [r["pipe"] for r in rows]
+    draws = sum(r["d"] for r in rows)
     return {
         "frames": len(rows),
         "seconds": round(span_s, 1),
@@ -459,13 +470,39 @@ def _soak_window(rows: list[dict], base: tuple[int, int]) -> dict:
         "clock_ratio": round(clk / 1000.0 / span_s, 4) if span_s > 0 else 0.0,
         "queue_mean": round(statistics.mean(queue), 2) if queue else 0.0,
         "pipeline_mean_ms": round(statistics.mean(pipe), 2) if pipe else 0.0,
+        # Walker + replay time scales with the draws on screen (cars near the
+        # camera); per draw it is comparable between windows of one race.
+        "draws_mean": round(draws / len(rows), 1) if rows else 0.0,
+        "pipeline_us_per_draw": round(sum(pipe) * 1000.0 / draws, 3) if draws else 0.0,
     }
 
 
-def parse_soak_csv(csv_path: Path, window_s: float) -> dict:
+def find_race_end(race: list[dict]) -> int | None:
+    """Index of the first row after the race ended: the race clock falls back
+    by more than SOAK_RACE_END_DROP_MS after advancing steadily for at least
+    SOAK_RACE_END_RUN frames (the replay restarts it). Boot garbage and the
+    countdown's reset never have such a run before them."""
+    run = 0
+    pc = None
+    for i, r in enumerate(race):
+        c = r["c"]
+        if pc is not None:
+            d = c - pc
+            if d < -SOAK_RACE_END_DROP_MS and run >= SOAK_RACE_END_RUN:
+                return i
+            if 0.0 < d <= 1000.0:
+                run += 1
+            elif d != 0.0:
+                run = 0
+        pc = c
+    return None
+
+
+def parse_soak_csv(csv_path: Path, window_s: float, cut_race_end: bool = False) -> dict:
     """Whole-run soak metrics from RSX_FRAME_CSV. The race starts at the
     first row with a plausible race clock; early = the window after a
-    warm-up of one window, late = the last window."""
+    warm-up of one window, late = the last window. With cut_race_end the
+    rows after the race's own end (find_race_end) are left out."""
     rows: list[dict] = []
     with open(csv_path, "r", newline="", encoding="utf-8", errors="replace") as f:
         for r in csv.DictReader(f):
@@ -473,7 +510,7 @@ def parse_soak_csv(csv_path: Path, window_s: float) -> dict:
                 q = float(r["present_ret_qpc_ms"])
                 c = float(r["clock_ms"])
                 row = {"q": q, "c": c, "f": int(r["frame"]), "p": int(r["dxgi_present_cnt"]),
-                       "hr": int(r["dxgi_hr"], 0),
+                       "hr": int(r["dxgi_hr"], 0), "d": int(r.get("draws") or 0),
                        "pipe": float(r["walker_active_ms"]) + float(r["replay_work_ms"])}
             except (KeyError, TypeError, ValueError):
                 continue  # a torn last line after a crash
@@ -483,6 +520,14 @@ def parse_soak_csv(csv_path: Path, window_s: float) -> dict:
     if start is None:
         raise RuntimeError(f"No race clock in {csv_path}")
     race = rows[start:]
+    race_end_s = None
+    after_race_s = 0.0
+    if cut_race_end:
+        e = find_race_end(race)
+        if e is not None:
+            race_end_s = round((race[e]["q"] - race[0]["q"]) / 1000.0, 1)
+            after_race_s = round((race[-1]["q"] - race[e]["q"]) / 1000.0, 1)
+            race = race[:e]
     b = next((r for r in race if r["p"] > 0), race[0])
     base = (b["f"], b["p"])
     t0, t1 = race[0]["q"], race[-1]["q"]
@@ -494,6 +539,8 @@ def parse_soak_csv(csv_path: Path, window_s: float) -> dict:
         raise RuntimeError(f"Race too short for two {window_s:.0f} s windows in {csv_path}")
     return {
         "race_seconds": round((t1 - t0) / 1000.0, 1),
+        "race_end_s": race_end_s,
+        "after_race_s": after_race_s,
         "frames": len(race),
         "max_gap_ms": round(max(dts), 1) if dts else 0.0,
         "gaps_over_250ms": sum(1 for d in dts if d > 250.0),
@@ -548,7 +595,7 @@ def run_soak(scene: str, exe: Path, minutes: float, out_dir: Path, args) -> dict
     m = None
     if csv_out.exists():
         try:
-            m = parse_soak_csv(csv_out, window_s)
+            m = parse_soak_csv(csv_out, window_s, cut_race_end=scene in SOAK_RACE_END_SCENES)
         except RuntimeError as e:
             failures.append(str(e))
     else:
@@ -557,7 +604,11 @@ def run_soak(scene: str, exe: Path, minutes: float, out_dir: Path, args) -> dict
         info.update(m)
         e, l = m["early"], m["late"]
         if m["race_seconds"] < race_s * 0.95:
-            failures.append(f"race ran {m['race_seconds']:.0f} s of {race_s} s (crash or hang)")
+            if m["race_end_s"] is not None:
+                failures.append(f"race ended by itself after {m['race_seconds'] / 60:.1f} min of {race_s / 60:.0f} "
+                                f"(replay followed); lower --soak-minutes")
+            else:
+                failures.append(f"race ran {m['race_seconds']:.0f} s of {race_s} s (crash or hang)")
         if m["max_gap_ms"] > args.soak_max_gap_ms:
             failures.append(f"hang: {m['max_gap_ms']:.0f} ms without a present (limit {args.soak_max_gap_ms})")
         if m["disjoint"]:
@@ -571,8 +622,10 @@ def run_soak(scene: str, exe: Path, minutes: float, out_dir: Path, args) -> dict
             failures.append(f"p99 frame time grew {e['p99_dt_ms']:.2f} -> {l['p99_dt_ms']:.2f} ms")
         if l["queue_mean"] > e["queue_mean"] + args.soak_max_queue_growth:
             failures.append(f"present queue grew {e['queue_mean']:.2f} -> {l['queue_mean']:.2f} frames (input lag)")
-        if l["pipeline_mean_ms"] > max(e["pipeline_mean_ms"] * lim, e["pipeline_mean_ms"] + 1.0):
-            failures.append(f"walker+replay grew {e['pipeline_mean_ms']:.2f} -> {l['pipeline_mean_ms']:.2f} ms/frame")
+        if l["pipeline_us_per_draw"] > max(e["pipeline_us_per_draw"] * lim, e["pipeline_us_per_draw"] + 0.5):
+            failures.append(f"walker+replay grew {e['pipeline_us_per_draw']:.2f} -> {l['pipeline_us_per_draw']:.2f} us/draw "
+                            f"({e['pipeline_mean_ms']:.2f} -> {l['pipeline_mean_ms']:.2f} ms/frame at "
+                            f"{e['draws_mean']:.0f} -> {l['draws_mean']:.0f} draws)")
     ws = sampler.samples
     info["working_set_mb"] = [round(v) for _, v in ws]
     if len(ws) >= 4:
@@ -692,6 +745,8 @@ def main() -> int:
     ap.add_argument("--soak-minutes", type=float, default=120.0, help="Race minutes per soak scene (default 120)")
     ap.add_argument("--soak-scenes", default=",".join(SOAK_SCENES),
                     help=f"Comma-separated soak scenes (default {','.join(SOAK_SCENES)})")
+    ap.add_argument("--soak-no-cap", action="store_true",
+                    help="Do not cap scenes whose race ends by itself (Monza: 55 min)")
     ap.add_argument("--soak-window-s", type=float, default=300.0,
                     help="Early/late comparison window in seconds (default 300; a quarter of short soaks)")
     ap.add_argument("--soak-max-gap-ms", type=float, default=2000.0, help="Longest present gap before a hang (default 2000)")
@@ -937,7 +992,13 @@ def soak_lane(args, scenes: list[str], failures: list[str]) -> dict:
             failures.append(f"Gate 6 soak {sc} not run: {msg}")
             out[sc] = {"ok": False, "failures": [msg]}
             continue
-        info = run_soak(sc, exe, args.soak_minutes, args.out_dir, args)
+        minutes = args.soak_minutes
+        cap = SOAK_SCENE_MAX_MIN.get(sc)
+        if cap is not None and minutes > cap and not args.soak_no_cap:
+            print(f"  [Gate 6] {sc}: capped at {cap:g} min (the race ends by itself; --soak-no-cap to keep "
+                  f"{minutes:g})", flush=True)
+            minutes = cap
+        info = run_soak(sc, exe, minutes, args.out_dir, args)
         out[sc] = info
         e, l = info.get("early", {}), info.get("late", {})
         print(

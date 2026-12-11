@@ -53,6 +53,7 @@ python scripts/test/release_gate.py --soak-only --soak-minutes 6 --soak-scenes s
 ```
 
 - **What it drives.** Each scene uses Gate 4's route, with Cross held for the whole race. `solo_tt_104` is a High Speed Ring Time Trial, `monza_104` is the crowded 01.04 Monza race and `monza_211` is the same race on 2.11. Game-speed overrides (`GT5P_GAME_SPEED*`) are removed from the environment, so every scene runs at 1x.
+- **Races that end.** A Monza Arcade race with Cross held ends by itself after about 63 minutes of race clock, and the game then plays the replay at 30 FPS (both engines, 0.5.0). Monza soaks are therefore capped at 55 minutes (`--soak-no-cap` keeps `--soak-minutes`). For Monza, everything after the race end is cut before scoring: the end is a race-clock fall of more than 60 s after at least 3,600 frames of steady advance. Time Trial is not cut, since its clock may reset per lap. A Monza race that ends before 95% of the requested time fails with "race ended by itself".
 - **Combined runs.** `--soak` adds the lane after Gates 0-5 in a normal gate run. `--soak-only` runs it alone, without the replay fixtures or a baseline file.
 - **`--game-root`.** Sets `GT5P_ROOT` for the 01.04 scenes when the checkout has no `input\` folder, as in a worktree.
 - **Host check.** A scene is not started below 8 GB free commit or 15 GiB free disk on the output drive. It is reported as failed instead.
@@ -64,7 +65,7 @@ python scripts/test/release_gate.py --soak-only --soak-minutes 6 --soak-scenes s
 | Hang | A `[stall] no present` report, or a present gap above `--soak-max-gap-ms` (2000) |
 | Not 1x | Race clock / wall below `--soak-min-clock` (0.97) or above its mirror (1.03). Measured from the early window to the end; lap resets are skipped. |
 | Frame-time growth | Late median frame interval above early × 1.10, or late p99 above both early × 1.10 and early + 2 ms (`--soak-max-growth-pct`) |
-| Input-lag growth | Present queue (frames presented minus frames DXGI reports displayed) more than `--soak-max-queue-growth` (1.0) frames above the early window. Walker active + replay work per frame also fails if it rises above both early × 1.10 and early + 1 ms. |
+| Input-lag growth | Present queue (frames presented minus frames DXGI reports displayed) more than `--soak-max-queue-growth` (1.0) frames above the early window. Walker active + replay work per draw also fails if it rises above both early × 1.10 and early + 0.5 µs. Per frame it follows the number of cars near the camera (6.6-11.2 ms/frame through one Monza race with no trend), so per draw is the comparison. |
 | Memory growth | Working set (sampled once a minute) grows by more than `--soak-max-ws-growth-mb` (768 MB) after the first window |
 | Telemetry | Any `dxgi_hr != 0` frame |
 
