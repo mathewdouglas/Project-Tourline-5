@@ -1,5 +1,11 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-11, 0.5.0: Monza soaks (01.04 and 2.11, released engines).**
+- **Run.** `release_gate.py --soak-only --soak-scenes monza_104,monza_211 --soak-minutes 120` on the 0.5.0 release engines (`D:\pt5-release\0.5.0-rc-104\src\build\gt5.exe`, `0.5.0-rc-211\src\build\gt5_211.exe`), output `D:\pt5-release\soak_050_monza`. The gate reports FAIL for both; the failures are a harness limit, not a measured regression, except the 01.04 start stall below.
+- **The races end at about 63 min of race clock** (01.04: race clock 3,799 s, then reset; 2.11 at the same point). The game then plays the replay (trackside camera, no HUD, last window shot) at a steady 30 FPS, which the gate's late window scored as "frame time 16.7 -> 33.4 ms" and "walker+replay grew". Monza Arcade cannot fill a 120-min soak with Cross held; the lane needs a race-end check or a 60-min cap for Monza.
+- **Race part (to ~63 min), both engines:** 59.8-59.9 FPS in every 10-min bucket after the first, median 16.67-16.68 ms, early p99 19.4 ms (01.04) / 20.5 ms (2.11), race clock 0.997x / 0.998x, present queue 0, no crash, working set fell (01.04 -226 MB, 2.11 -141 MB).
+- **01.04 start stall:** one 2,600 ms present gap at race clock 4.45 s (race start), with the walker waiting 2,580 ms on the main thread (`walker_wait_main_ms`), no new pipelines. 2.11 longest gap 245 ms. The High Speed Ring soak's longest early gap was 821 ms at 1.9 min. Cause not investigated; one occurrence.
+
 **2026-12-11, 0.5.0 release build and gate.**
 - **Build** (`D:\pt5-release\build_0.5.0.ps1`, from `127153a`). The first run died a minute in, after the runtime setup, with no error; its relaunch refused the leftover folder. The third stopped at the first PGO training race: `51126d3`'s frame-log read refused the file the game still held open (fixed in `127153a`). Both engines 0 stale profile functions (1,185 and 640 unexercised); ZIP SHA-256 `ff41a26b...216a7a`.
 - **Gate** (`D:\pt5-release\gates_050`). Gates 0-3 pass; the 600-frame hashes equal 0.4.2's. Gate 4: `monza_104` 52.12 FPS (+5.7%), `solo_tt_104` 59.94 (+0.1%), `monza_211` 45.64 (-4.9%, fail).
