@@ -57,6 +57,8 @@ python scripts/test/release_gate.py --soak-only --soak-minutes 6 --soak-scenes s
 - **Combined runs.** `--soak` adds the lane after Gates 0-5 in a normal gate run. `--soak-only` runs it alone, without the replay fixtures or a baseline file.
 - **`--game-root`.** Sets `GT5P_ROOT` for the 01.04 scenes when the checkout has no `input\` folder, as in a worktree.
 - **Host check.** A scene is not started below 8 GB free commit or 15 GiB free disk on the output drive. It is reported as failed instead.
+- **Race start.** The race starts at the first race-clock run that advances steadily for at least 600 frames and 5 s, at its first second of motion. Boot values, the still grid and Monza's countdown run (about 5 s, then a reset) are skipped. Present gaps are also checked over the 30 s before the start, so a stall on the grid counts.
+- **Stall dumps.** A present gap of `--soak-stall-dump-ms` (1000; 0 off) writes a stall dump with the main thread's callers to the game's `.err` log in `scratch\pv` (`stall_dump_log` in the report). Dumps below the hang limit are evidence only.
 - **Windows.** The early window starts one window after the race starts, to allow for warm-up. The late window is the race's last window. Each window is 300 s (`--soak-window-s`), or a quarter of the race when the race is shorter than 20 minutes.
 
 | Fails on | Rule (default) |

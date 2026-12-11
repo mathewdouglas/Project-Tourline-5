@@ -1,5 +1,15 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-11, soak lane fixes and the Monza race-start stall.**
+- **Scoring fixes** (`scripts/test/release_gate.py`, test `release_gate_soak.py`, 15 checks):
+  - Monza soaks are capped at 55 min (`--soak-no-cap`), and everything after the race's own end (race clock falling > 60 s after >= 3,600 advancing frames) is cut. Time Trial is not cut.
+  - Walker + replay growth is judged per draw: per frame it follows the cars near the camera (6.6-11.2 ms/frame through one race, no trend; per draw 8.4-9.1 us).
+  - The race starts at the first steady clock run of >= 600 frames, at its first second of motion. The old rule took Monza's loading values, about 2 min early: a 6-min check soak read clock 0.908x from the still grid. Gaps are still checked from 30 s before the start.
+  - Re-scored with these rules, the two 0.5.0 Monza soaks (63.7 / 63.3 min of racing): early and late 59.7-59.9 FPS, median 16.67 ms, p99 19.1-20.5 ms, clock 0.995-0.999, per-draw walker time flat. Only 01.04's 2.6 s start stall fails.
+  - A 6-min `monza_104` check soak with the new harness: 59.94 FPS, clock 0.999, max gap 134 ms, four 100 ms test dumps written without failing.
+- **The 2.6 s stall** (01.04 soak, race clock 4.45 s, walker waiting on the main thread) did not recur in 12 short Monza races (`D:\pt5-release\stall_ab`, 6 each with `RSX_PSO_SCOPE_SWAP=0`/`1`, 1 s stall dump armed): longest gap 267 ms. The 0.5.0 gate's 1.9 s gap (`monza_104_r2`) was at frame 1,119, during boot/menus, not at race start, so it is another event. The low-RAM swap is not implicated (0 of 6 each, weak evidence). About 1 in 16 Monza race starts; cause unknown. The soak lane now arms a 1 s stall dump (`--soak-stall-dump-ms`) so the next one records the main thread's callers. The original soak's game log was overwritten by the check soak (same tag); its frame CSV is kept.
+- **Seen in passing:** every race load logs `[pager] fault ... by tid 1 was not recovered in 10000 ms; committing` (Monza and High Speed Ring alike); no present gap goes with it. Not investigated.
+
 **2026-12-11, 0.5.0: Monza soaks (01.04 and 2.11, released engines).**
 - **Run.** `release_gate.py --soak-only --soak-scenes monza_104,monza_211 --soak-minutes 120` on the 0.5.0 release engines (`D:\pt5-release\0.5.0-rc-104\src\build\gt5.exe`, `0.5.0-rc-211\src\build\gt5_211.exe`), output `D:\pt5-release\soak_050_monza`. The gate reports FAIL for both; the failures are a harness limit, not a measured regression, except the 01.04 start stall below.
 - **The races end at about 63 min of race clock** (01.04: race clock 3,799 s, then reset; 2.11 at the same point). The game then plays the replay (trackside camera, no HUD, last window shot) at a steady 30 FPS, which the gate's late window scored as "frame time 16.7 -> 33.4 ms" and "walker+replay grew". Monza Arcade cannot fill a 120-min soak with Cross held; the lane needs a race-end check or a 60-min cap for Monza.

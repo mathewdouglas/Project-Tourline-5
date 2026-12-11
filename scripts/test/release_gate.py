@@ -477,6 +477,35 @@ def _soak_window(rows: list[dict], base: tuple[int, int]) -> dict:
     }
 
 
+SOAK_RACE_START_RUN = 600       # frames of steady race-clock advance
+SOAK_GAP_LEAD_IN_MS = 30_000.0  # hang checks also cover this much before it
+
+
+def find_race_start(rows: list[dict]) -> int | None:
+    """Index of the race's start: the first row past the opening value of the
+    first race-clock run that advances steadily (0..1000 ms a frame) for at
+    least SOAK_RACE_START_RUN frames and by at least 5 s. Boot garbage, the
+    still grid and Monza's countdown run (about 5 s, then a reset to 0) are
+    not such a run; a still clock at its head is skipped. Falls back to the first plausible clock value."""
+    i, n = 0, len(rows)
+    while i < n:
+        if not (0.0 <= rows[i]["c"] < 60_000.0):
+            i += 1
+            continue
+        j = i
+        while j + 1 < n and 0.0 <= rows[j + 1]["c"] - rows[j]["c"] <= 1000.0:
+            j += 1
+        if j - i >= SOAK_RACE_START_RUN and rows[j]["c"] - rows[i]["c"] >= 5000.0:
+            # The first frame of sustained motion (1 s of clock in 60 frames):
+            # skips a still clock (grid hold, frozen countdown) at the run's head.
+            for k in range(i, j - 60):
+                if rows[k + 60]["c"] - rows[k]["c"] >= 500.0:
+                    return k
+            return i
+        i = j + 1
+    return next((i for i, r in enumerate(rows) if 0.0 < r["c"] < 1_000_000.0), None)
+
+
 def find_race_end(race: list[dict]) -> int | None:
     """Index of the first row after the race ended: the race clock falls back
     by more than SOAK_RACE_END_DROP_MS after advancing steadily for at least
@@ -516,10 +545,11 @@ def parse_soak_csv(csv_path: Path, window_s: float, cut_race_end: bool = False) 
                 continue  # a torn last line after a crash
             if q > 0.0:
                 rows.append(row)
-    start = next((i for i, r in enumerate(rows) if 0.0 < r["c"] < 1_000_000.0), None)
+    start = find_race_start(rows)
     if start is None:
         raise RuntimeError(f"No race clock in {csv_path}")
     race = rows[start:]
+    lead = [r for r in rows[:start] if r["q"] >= rows[start]["q"] - SOAK_GAP_LEAD_IN_MS]
     race_end_s = None
     after_race_s = 0.0
     if cut_race_end:
@@ -531,7 +561,10 @@ def parse_soak_csv(csv_path: Path, window_s: float, cut_race_end: bool = False) 
     b = next((r for r in race if r["p"] > 0), race[0])
     base = (b["f"], b["p"])
     t0, t1 = race[0]["q"], race[-1]["q"]
-    dts = [race[i]["q"] - race[i - 1]["q"] for i in range(1, len(race))]
+    # Hang checks include the lead-in: a stall at the start (grid, countdown)
+    # is one the player sees.
+    seen = lead + race
+    dts = [seen[i]["q"] - seen[i - 1]["q"] for i in range(1, len(seen))]
     win_ms = window_s * 1000.0
     early = [r for r in race if t0 + win_ms <= r["q"] < t0 + 2 * win_ms]
     late = [r for r in race if r["q"] >= t1 - win_ms]
@@ -560,11 +593,19 @@ def run_soak(scene: str, exe: Path, minutes: float, out_dir: Path, args) -> dict
     if csv_out.exists():
         csv_out.unlink()
     race_s = int(minutes * 60)
+    # A present gap longer than --soak-stall-dump-ms writes a stall dump
+    # (threads, main-thread callers) to the game's stderr log: rare hitches,
+    # such as 0.5.0's one 2.6 s race-start stall at Monza, then come with
+    # what the game was doing. No cost unless a gap happens.
+    dump_kv: list[str] = []
+    if args.soak_stall_dump_ms > 0:
+        dump_kv = [f"GT5P_STALL_MS={int(args.soak_stall_dump_ms)}", "GT5P_STALL_STACKS=1",
+                   "GT5P_STALL_DUMPS=3", "GT5P_STALL_SECOND_MS=700", "GT5P_STALL_LOG=0"]
     sampler = WorkingSetSampler(exe.name)
     sampler.start()
     try:
         res = run_scene_once(scene, exe, tag, csv_out, out_dir, timeout_s=race_s + 1200,
-                             settle_s=race_s, gap_s=max(30, min(600, race_s // 12)),
+                             extra_kv=dump_kv, settle_s=race_s, gap_s=max(30, min(600, race_s // 12)),
                              throttle_ms=(race_s + 120) * 1000, parse=False)
     except subprocess.TimeoutExpired:
         res = {"returncode": None, "stdout": "", "stderr": "gt5boot timed out", "elapsed_s": race_s + 1200}
@@ -578,10 +619,15 @@ def run_soak(scene: str, exe: Path, minutes: float, out_dir: Path, args) -> dict
             err_txt += f.read_text(encoding="utf-8", errors="replace")
     crash = re.findall(r"\[GT5P\] EXCEPTION 0x[0-9A-Fa-f]+[^\n]*", err_txt)
     stalls = re.findall(r"\[stall\] no present for \d+ ms[^\n]*", err_txt)
+    # Dumps below the hang limit are evidence, not failures (the CSV's gap
+    # check judges those).
+    hang_stalls = [x for x in stalls
+                   if float(re.search(r"for (\d+) ms", x).group(1)) >= args.soak_max_gap_ms]
     exited = "exited" in (res.get("stdout") or "").split()
     failures: list[str] = []
     info: dict = {"exe": str(exe), "minutes": minutes, "gt5boot_exit": res["returncode"],
                   "wall_s": round(res["elapsed_s"], 1), "crash": crash[:3], "stalls": stalls[:5],
+                  "stall_dump_log": str(pv / f"{tag}.err") if stalls else None,
                   "exited_early": exited}
     if res["returncode"] != 0:
         failures.append(f"gt5boot exit {res['returncode']}: {(res.get('stderr') or '')[-300:].strip()}")
@@ -589,8 +635,8 @@ def run_soak(scene: str, exe: Path, minutes: float, out_dir: Path, args) -> dict
         failures.append(f"crash: {crash[0]}")
     if exited and not crash:
         failures.append("game exited before the soak ended")
-    if stalls:
-        failures.append(f"hang: {stalls[0]}")
+    if hang_stalls:
+        failures.append(f"hang: {hang_stalls[0]}")
     window_s = min(args.soak_window_s, race_s / 4.0)
     m = None
     if csv_out.exists():
@@ -745,6 +791,8 @@ def main() -> int:
     ap.add_argument("--soak-minutes", type=float, default=120.0, help="Race minutes per soak scene (default 120)")
     ap.add_argument("--soak-scenes", default=",".join(SOAK_SCENES),
                     help=f"Comma-separated soak scenes (default {','.join(SOAK_SCENES)})")
+    ap.add_argument("--soak-stall-dump-ms", type=float, default=1000.0,
+                    help="Stall dump (threads, main-thread callers) after a present gap this long (default 1000; 0 off)")
     ap.add_argument("--soak-no-cap", action="store_true",
                     help="Do not cap scenes whose race ends by itself (Monza: 55 min)")
     ap.add_argument("--soak-window-s", type=float, default=300.0,

@@ -66,7 +66,7 @@ with tempfile.TemporaryDirectory() as d:
     write(p, 600, lap_s=100)
     m = rg.parse_soak_csv(p, 120)
     check("steady race at 1x", 0.99 <= m["overall"]["clock_ratio"] <= 1.01, f"clock {m['overall']['clock_ratio']}")
-    check("countdown excluded from clock", m["race_seconds"] > 600, f"race {m['race_seconds']} s")
+    check("start at the clock's first motion", 598 < m["race_seconds"] < 602, f"race {m['race_seconds']} s")
     check("windows 60 FPS", abs(m["early"]["fps"] - 60) < 0.5 and abs(m["late"]["fps"] - 60) < 0.5)
     check("no queue", m["late"]["queue_mean"] - m["early"]["queue_mean"] < 0.1)
 
@@ -89,7 +89,7 @@ with tempfile.TemporaryDirectory() as d:
 
     write(p, 600, end_at=450.0)
     m = rg.parse_soak_csv(p, 60, cut_race_end=True)
-    check("race end cut", m["race_end_s"] is not None and 465 < m["race_seconds"] < 485,  # + 25 s countdown
+    check("race end cut", m["race_end_s"] is not None and 445 < m["race_seconds"] < 455,
           f"race {m['race_seconds']} s, after {m['after_race_s']} s")
     check("replay not in late window", abs(m["late"]["fps"] - 60) < 0.5, f"late FPS {m['late']['fps']}")
     m = rg.parse_soak_csv(p, 60)
