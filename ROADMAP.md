@@ -52,6 +52,7 @@ These are explicitly out of scope for 1.0 (some may be revisited in post-1.0 pat
 - Non-US disc regions and update `2.17`
 - Built-in DLC or update installers, save/credit editors, and texture packs
 - Course Maker export, HDR output, and mouse steering
+- Optional hardware ray tracing (DXR). Defer all prototyping until after 1.0. If revisited, start with one PIX or RenderDoc D3D12 frame capture to check mesh alignment and assess topology conversion. Consider frozen-frame ambient occlusion in Photo Mode or the Showroom as the first effect.
 - Non-AVX2 CPU support and build-on-user-PC tooling
 - Code signing (unless antivirus vendor submissions fail)
 - Long-tail wheel hardware quirks (#82) and per-event rule tweaks (#104), handled as normal patches
