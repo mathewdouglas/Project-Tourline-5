@@ -5,6 +5,15 @@ versions follow [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.5.1] - 2026-12-12
+
+Two runtime fixes on 0.5.0: the opening-movie freeze (#102) and blank driver names in race standings (a 0.5.0 regression).
+
+### Fixed
+
+- **Blank names in race standings:** Most rows of the race standings board had no driver name, the player's row included; only about three names showed, and which ones changed every boot. The game draws each name once into a small 256x48 image and the board shows those images. The renderer frees an image that has not been drawn for 120 frames, copying its pixels back to game memory first, but since 0.5.0 (the #110 fix) it refused that copy when the game had written to the image's memory at any point since the image was loaded, even before the name was drawn into it. Only writes after the image's last draw now block the copy (`RSX_RT_EVICT_WW_DRAW`, on; `=0` old). Tested on 01.04 at Monza: all 12 name images copied back and all rows named, against 5 of 12 refused in a run without it. Not run on 2.11, and #110's Photo Travel case was not re-run.
+- **Opening movie freezing (#102):** The opening movie could stop after a few seconds while the game kept running, on both engines; it was most common on PCs with 5 to 8 CPUs. It was a deadlock in the runtime's SPURS task handling: GT5 converts each movie picture with four SPU tasks, and when one finished at the moment the game was creating the next, the runtime started the new task a second time from the finishing task's thread while holding its own task lock, then waited on that same lock for ever, as did the game's next task creation. Tasks are now marked running before they become visible, and tasks started by a finishing task are launched after the lock is released (`SPURS_TASK_START_FIX=0` restores the old behaviour). On the CPU layouts that froze 23 of 30 times before (`GT5P_CPU_MASK` 555, 155, 55F, 7F, 3F, 2.11), the movie played through in 10 of 10 runs.
+
 ## [0.5.0] - 2026-12-11
 
 Setup hardening, stability and diagnostics: 2.11 is no longer experimental; easier 2.11 update import; disc dumps split for FAT32; an RPCS3 download fallback; richer problem reports (setup logs, faulting DLL, Windows and Defender records, a local crash dump); less memory on 8-16 GB PCs; the #110 My Home icon fix; and a soak lane in the release gate. The input-delay investigation (#72) moves to a later release.
