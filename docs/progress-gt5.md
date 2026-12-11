@@ -1,5 +1,11 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-11, #102: the 2.11 opening movie freezes when guest priorities are mapped on partial-core layouts.**
+- **Repro:** the 0.5.0 2.11 engine, opening movie, no presses, `GT5P_CPU_MASK` on this 6-core, 12-thread PC (`D:\pt5-release\movie102`, scratchpad `movie_loop.py`; a run counts as frozen when its decoded pictures stop for over 3 s or fall well short of 30 a second). Frozen: 155 (5 CPUs, 0 full cores) 4 of 4, 555 (6, 0) 8 of 8, 3F (6, 3 full cores) 2 of 4, 7F (7, 3) 3 of 4, 55F (8, 2) 3 of 3. Played: FF (8, 4) 7 of 7, the whole machine 4 of 4, and 55 and 0F, which were already unmapped by the four-CPU rule.
+- **Shape:** the video decoder stops being fed (last `DecodeAu`/`GetPicture` about picture 81 or later) while the game keeps presenting; no stall dump fires.
+- **Cause found by switch, not by mechanism:** with `PS3_PPU_PRIO_SCHED=0` the same 155, 555 and 7F masks played in 11 of 11. Which guest thread starves the demuxer feed is not traced. CPU count alone does not separate the cases (55F and FF are both 8 CPUs).
+- **Fix** (`src/main.cpp`, `full_cores_in_process_mask()`): priorities are mapped only with at least `GT5P_PRIO_MAP_MIN_CORES` (4) physical cores whose two hardware threads are both in the process mask; 4 or fewer CPUs stay unmapped. A rebuilt 0.5.0-source 2.11 engine played all 12 runs (555, 55F, 7F, 3F, FF and FFF, 2 each, 90 s); short launches confirmed 555 and 55F log "not mapped" and FF and FFF keep the mapping. Not checked: 01.04 on these layouts, races, and real CPUs without SMT, which now go unmapped.
+
 **2026-12-11, soak lane fixes and the Monza race-start stall.**
 - **Scoring fixes** (`scripts/test/release_gate.py`, test `release_gate_soak.py`, 15 checks):
   - Monza soaks are capped at 55 min (`--soak-no-cap`), and everything after the race's own end (race clock falling > 60 s after >= 3,600 advancing frames) is cut. Time Trial is not cut.

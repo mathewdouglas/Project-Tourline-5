@@ -5,6 +5,10 @@ versions follow [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+
+- **2.11 opening movie freezing (#102):** On some CPU layouts the opening movie stopped after a few seconds while the game kept running: the video decoder was no longer fed. It froze in every run with 5 or 6 logical CPUs that had no core with both hardware threads, and in most runs with 3 full cores or 2 full cores plus 4 single threads. It never froze on 4 full cores (8 threads) or the whole 6-core, 12-thread test PC. Guest thread priorities are now only mapped to Windows priorities when at least 4 physical cores have both hardware threads available to the game (`GT5P_PRIO_MAP_MIN_CORES`, default 4); as before, they are not mapped with 4 or fewer CPUs. With this, all 12 test runs on six layouts played the movie through. `GT5P_FEW_CPUS=0` maps priorities everywhere, as 0.5.0 did above four CPUs. PCs with 8 or more cores but no SMT (hyper-threading off) are now unmapped too; that case could not be tested here.
+
 ## [0.5.0] - 2026-12-11
 
 Setup hardening, stability and diagnostics: 2.11 is no longer experimental; easier 2.11 update import; disc dumps split for FAT32; an RPCS3 download fallback; richer problem reports (setup logs, faulting DLL, Windows and Defender records, a local crash dump); less memory on 8-16 GB PCs; the #110 My Home icon fix; and a soak lane in the release gate. The input-delay investigation (#72) moves to a later release.
