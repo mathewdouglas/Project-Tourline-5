@@ -1,5 +1,118 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-13, exact AVX2 helpers in W4 vertex processing and packing (private Monza 01.04 build).**
+
+Target: b0196FF40 LS 0xB800-0xD400, 18.5% of non-wait W4 samples in the
+CPU 11 walker profile (`ga-r1x-prof`), spread over about 18 functions;
+no single block dominates (C318 2.9%, CD30 2.7%, CF38 1.9%, BAE0 1.8%).
+The control flow is four packing loops (variants at B9C0-BB18,
+BC40-BD98, BEC0-C1C0, C228-C35C, then the C440 native packer) and the
+skin family (C790-D318); every back edge is a computed branch, so with
+`SPU_IB_DIRECT` off each loop iteration is one trampoline hop.
+
+**Region merge, measured slower, not used.** `scripts/diag/w4_region.py`
+compiles a set of member functions into one native function: registers
+as locals, member-to-member transfers as jumps, and computed transfers
+staying native only under the conditions of `spu_ib_direct_ok` (the
+runtime's own direct path, so a pending interrupt still leaves through a
+hop). `scripts/test/w4_region.py` runs it against the lifted functions
+under a copy of SPU_DRAIN. It was exact on 96 C318 states in four modes:
+normal, interrupt pending, switch off, and code slot too small. But it
+was slower: 0.55x with u128 locals, then 0.79-0.84x with `__m128i` locals
+and only written registers promoted (ticks include entry and write-back).
+The loop body is about 60 helper calls. In the non-FMA build `spu_fma`
+and its relatives are per-lane scalar double loops, and the merged
+function spills about 790 stack slots. The hop it saves (about 10-30
+cycles) is small against that.
+
+**Helper copies.** `scripts/diag/w4_vec.py` copies each lifted function
+in the range that uses `spu_fma`, `spu_fms`, `spu_fnms`, `spu_shlqby` or
+`spu_rotqmby`, compiles the copy for AVX2 without FMA, and replaces those
+helpers with the exact versions in `src/gt5p_w4_vec.h`:
+- the multiply and add in four double lanes, one rounding to float;
+- the byte shifts as one PSHUFB.
+
+Everything else is the lifted code. The statements, order, LS accesses,
+exits, hops and interrupt checks are unchanged, and tail calls go to the
+original functions. The original entry calls the copy after its regpromo
+and skin hooks, only with `GT5P_W4_VEC=1` and AVX2/OS YMM. C440 keeps
+its native packer, and BC40/BCA8/BD98 are left as lifted (0.97-0.98x
+offline). Its prelude refuses an FMA or probe build. 18 copies.
+
+Precision notes:
+- `cfltu` is not replaced. The C conversion of a NaN to unsigned is
+  undefined, and the lifted code gives 0 or 0x80000000 depending on how
+  each use compiled (found by the helper test).
+- clang compiles the original `fms` (a*b + -c) and `fnms` (a*-b + c) as
+  the subtractions a*b - c and c - a*b. The copies use the same
+  subtractions, so NaN signs follow the lifted code.
+- When two operands are NaN, which payload survives depends on the
+  operand order clang picks at each use, and that also differs between
+  builds of the original. The helper test requires only NaN-ness there,
+  and bit equality everywhere else.
+
+**Differential test.**
+`python scripts/test/w4_vec.py <spu_recomp.c> <runtime root> <captures>`:
+- Helpers: 2,000,000 random and special-value vector sets plus all shift
+  counts.
+- Functions: every 0xB800-0xD400 function, original against patched,
+  under the SPU_DRAIN copy until the first transfer outside the range.
+  Compared: 128 registers, 256 KiB LS, pc, steps, the recent-pc ring, the
+  pending transfer and the exit. Repeated with an interrupt pending and
+  with the switch off.
+
+The original is compiled with the image's game-build flags, without its
+PGO profile. The capture build `veccap` sampled every 97th entry at
+RaceStart +14.8-17.5 s, at 15 more entries; the states are in
+`D:\pt5-geom104\vecstates` with the earlier C318/CD30 ones. Results:
+- All 960 states were exact, and every copy was reached by some chain.
+- Offline chain speed, entry to exit, summed medians including hops:
+  variant A 1.01-1.02x, variant C 1.07-1.16x, variant D 1.14-1.15x,
+  C4C0/C5E0 1.21-1.22x, skin chains (C790, CAB0, CD30, D318) 1.22-1.25x.
+
+**Live screen.** Same private exe `66d86741290d4389...`
+(`D:\pt5-geom104\vecrun`). It is the CPU 11 walker build with the SPU
+object replaced by unpack-patched plus vec-patched code (stale-profile
+warnings on changed functions).
+
+Both arms ran with:
+- `RSX_PACKET_STATE=1`, `GT5P_WALKER_CPUS=800`, `GT5P_W4_UNPACK=1`;
+- `RSX_CMD_CHECK=1`, geometry batch and W4 IX off;
+- the same save seed and separate copies of one warm shader cache.
+
+Only `GT5P_W4_VEC` differed. Local drivers: `scratch/vec_build.py`,
+`vec_cap.py`, `vec_run.py`, `vec_results.py`. Columns are as in the
+unpack entry below. "W4 run" is the critical-path time spent waiting on
+a running W4 lane, in ms per cycle.
+
+| Tag | FPS | Clock | p99 | >25 ms % | Cycles | Cycle | W4 CPU | Off CPU | Busy | W4 run |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 1off | 52.27 | 0.9994 | 41.14 | 8.21 | 88 | 22.74 | 69.63 | 2.90 | 14.88 | 3.81 |
+| 1on | 54.22 | 0.9986 | 35.41 | 4.96 | 91 | 21.91 | 68.01 | 2.34 | 16.07 | 2.21 |
+| 2on | 53.06 | 0.9993 | 35.67 | 7.52 | 89 | 22.35 | 67.31 | 2.78 | 16.06 | 2.69 |
+| 2off | 52.75 | 0.9994 | 34.30 | 7.01 | 89 | 22.66 | 69.71 | 2.41 | 14.85 | 4.02 |
+
+Both pairs improved on three measures:
+- Mean FPS 52.51 to 53.64.
+- Crowded W4 lane CPU 69.67 to 67.66 ms per cycle (-2.0 ms).
+- Crowded cycle time 22.70 to 22.13 ms.
+
+Time waiting on a running W4 lane fell from 3.92 to 2.45 ms per cycle.
+Walker busy rose by 1.2 ms per cycle as the walker took over more of the
+critical path. All four boots had race clock 0.999, zero command-check
+reports, PSO failures, dropped or disjoint presents, and zero excluded
+recorder cycles.
+
+Pacing was mixed:
+- Intervals over 25 ms went from 8.21%/7.01% to 4.96%/7.52%.
+- p99 improved in pair one only.
+
+Status: promising, private and default off. W4 lane CPU remains above
+66.67 ms at 60 Hz, and the walker is now the larger share of the crowded
+cycle. One build and one route. Two pairs are few. The live object kept
+its PGO profile on the unchanged functions. Not checked: rendered
+parity beyond command checks, 02.11, low-core masks, the FMA image.
+
 **2026-12-13, AVX2 W4 unpacking in a private Monza 01.04 build.**
 
 `scripts/diag/w4_unpack.py` specializes the direct loops at 96A0 and

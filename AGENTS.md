@@ -1,5 +1,13 @@
 # AGENTS.md
 
+W4 vertex/packing helpers (2026-12-13). Private `GT5P_W4_VEC` (default off):
+`scripts/diag/w4_vec.py` copies b0196FF40 0xB800-0xD400 functions with exact
+AVX2 fma/fms/fnms (double lanes) and byte shifts; control flow and hops unchanged.
+960 captured states exact (`scripts/test/w4_vec.py`). Same-exe Monza 01.04 with
+packet state, CPU 11 walker and unpack on: FPS 52.51 to 53.64, crowded W4 CPU
+69.67 to 67.66 ms, both pairs; pacing mixed. Region merge (`w4_region.py`) was
+slower. See progress-gt5.md.
+
 Private W4 unpack (2026-12-13). With packet state and CPU 11 walker, AVX2
 loops 96A0 and 9E10 improved Monza 01.04 in two pairs, 50.25 to 52.36 FPS,
 crowded W4 CPU 72.19 to 68.91 ms/cycle. Private lift only, default off.
