@@ -1,5 +1,11 @@
 # AGENTS.md
 
+Private W4 unpack (2026-12-13). With packet state and CPU 11 walker, AVX2
+loops 96A0 and 9E10 improved Monza 01.04 in two pairs, 50.25 to 52.36 FPS,
+crowded W4 CPU 72.19 to 68.91 ms/cycle. Private lift only, default off.
+See scripts/diag/w4_unpack.py, scripts/test/w4_unpack.py and progress-gt5.md.
+Check fresh PGO and rendered parity before adoption.
+
 Crowded Monza 01.04 (2026-12-13). With packet state and CPU 11 walker,
 car-only FMA cut W4 CPU from 71.75 to 63.73 ms/cycle, FPS mixed, rounding
 differs. Keep opt-in. Native geometry alone did not help. Use

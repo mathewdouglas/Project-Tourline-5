@@ -1,5 +1,82 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-13, AVX2 W4 unpacking in a private Monza 01.04 build.**
+
+`scripts/diag/w4_unpack.py` specializes the direct loops at 96A0 and
+9E10 in the b0196FF40 lift. These accounted for 2.8% and 2.7% of W4
+samples in the earlier opening profile. They use variable vector shifts,
+rotates, byte shuffles and four double-precision lanes for multiply and
+add. The float result is rounded at the original point. No single-precision
+FMA substitution. The loop keeps registers local, writes back all changed
+registers, retains LS helper order, and rejoins the original tail. No
+changes to publication, DMA, dispatch, RSX fetch or the guest.
+
+This experiment has no production build hook. Run
+`python scripts/diag/w4_unpack.py <original-spu_recomp.c> <new-private-copy.c>`
+after the normal lift steps. Compile just that baseline body using the
+original include paths including its source directory. It requires the
+no-probe double-intermediate configuration. Leave the separate FMA
+image unchanged and unselected. Set `GT5P_W4_UNPACK=1` in this private
+build to opt in on AVX2 with OS YMM support. Otherwise it runs the
+original loops. The normal image and 02.11 are untouched.
+
+**Differential replay.** Private capture build `unpack-r1x-cap` sampled
+every 379th entry per thread at RaceStart +14.8 to +17.5 s, up to 96
+states per entry. Capture timing is excluded. Local snapshots are in
+`D:\pt5-geom104\unpackcap`. To use other private SPUCAP1 captures from
+`scripts/diag/spu_capture_patch.py`, supply one file containing all four
+addresses or a directory of separate records. Run
+`python scripts/test/w4_unpack.py <original-spu_recomp.c> <runtime-root> <captures>`.
+
+All 384 states matched on 128 registers and the full 256 KiB local
+store. For 9500 and CD30 only the straight-line block before the
+computed branch was timed. Those two stay off the live path. The test
+also checks each byte selector and variable shift count, and rejects
+unexpected instructions and repeated patching. Initial testing caught
+adjacent control bytes affecting shuffle indices. Masking the shifted
+selector to bit 7 fixed it. No claim for all floating-point inputs,
+concurrent execution, or full rendered parity.
+
+Summed per-state median TSC ticks, 31 alternating repetitions with
+state reset outside the timer. Three measurements gave 1.65-1.72x at
+96A0 and 1.75-1.79x at 9E10. 9500 stayed near 1.02-1.03x and CD30 varied
+from 0.98 to 1.06x. These measurements include timer and call costs
+and exclude the rest of the job.
+
+**Live screen.** Same private exe `c7fdd9cf23d6183e...`, replacing one
+SPU object in the CPU 11 walker build. Stale and missing PGO profile
+warnings on the changed functions. Packet state on, CPU mask 800 for
+the walker, geometry batch, W4 IX and car FMA off, command checks on.
+Same save seed and separate copies of one warmed shader cache. Tags
+`simd-r1x-*` in `D:\pt5-geom104\unpackrun`, local scripts
+`scratch/unpack_build.py`, `unpack_run.py`, `unpack_results.py`.
+FPS, clock ratio, p99 ms and intervals over 25 ms cover race seconds
+2-12. Other columns cover recorder seconds 5-7 (`critpath.py --window
+5 7 --w4`), ms per walker cycle. W4 CPU sums all lanes. Off CPU is per
+lane inside runs. Busy is walker wall time excluding recorded waits.
+
+| Tag | FPS | Clock | p99 | >25 ms % | Cycles | Cycle | W4 CPU | Off CPU | Busy |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 1off | 49.99 | 0.9978 | 40.20 | 11.18 | 82 | 24.54 | 72.72 | 3.64 | 15.73 |
+| 1on | 52.72 | 0.9967 | 35.83 | 7.56 | 88 | 22.93 | 68.86 | 2.58 | 15.23 |
+| 2on | 51.99 | 0.9982 | 36.53 | 8.85 | 85 | 23.47 | 68.96 | 3.33 | 15.03 |
+| 2off | 50.51 | 0.9986 | 36.61 | 12.08 | 82 | 24.49 | 71.65 | 3.35 | 16.32 |
+
+Mean FPS rose 50.25 to 52.36, with both pairs improving. Intervals over
+25 ms fell from 11.63% to 8.20%. Both pairs reduced crowded cycle time
+(24.52 to 23.20 ms overall) and W4 lane CPU (72.19 to 68.91 ms).
+All four boots had zero command-check reports, PSO failures, dropped
+or disjoint presents and zero excluded recorder cycles. The generator
+reproduced the tested C source exactly.
+
+Treat as promising. The four-lane CPU total still exceeds 66.67 ms at
+60 Hz. Walker busy also fell by 0.89 ms, and in pair one the off-CPU
+component fell by 1.06 ms per lane. The change in W4 compute alone
+cannot be credited with the entire FPS improvement. The earlier CPU 11
+control boots on another binary averaged 53.02 FPS. Compare against a
+clean release build with fresh profiles before adopting this. No low-core,
+02.11, close-car visual or combined car-FMA result.
+
 **2026-12-13, W4 with the walker on CPU 11, Monza 01.04.**
 
 The older car-only FMA image is worth keeping for diagnosis. It cut
