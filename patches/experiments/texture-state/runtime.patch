@@ -1,0 +1,335 @@
+diff --git a/libs/video/rsx_d3d12_backend.c b/libs/video/rsx_d3d12_backend.c
+--- a/libs/video/rsx_d3d12_backend.c
++++ b/libs/video/rsx_d3d12_backend.c
+@@ -20457,6 +20457,120 @@
+     if (!x->valid) return 1;   /* both written outside the cache (cube targets): tex_rtcube compares them */
+     return x->res == y->res && x->fmt == y->fmt && x->map == y->map && x->cube == y->cube;
+ }
++/* RSX_TEX_UNIT_MEMO (experimental, off by default; =1 on, =2 check mode):
++ * per-unit reuse of this pre-pass's texture resolution within one frame. A
++ * draw that misses RSX_SRV_SHARE resolves only the units whose record or
++ * context changed since that unit last resolved; the rest replay the earlier
++ * result (the same view written through srv_write_ex, the unit's tex_sc and
++ * tex_mip bits, tex_rt, and its texture-scale constants). Kept results are
++ * uploaded textures, null views and plain target views only; see
++ * rsx_tex_unit_memo.h for the context, the exclusions and the sentinels that
++ * refuse a resolution with other effects. The memo is emptied at every
++ * pre-pass (slots used this frame are never evicted or re-uploaded, which is
++ * what makes a kept upload result valid for the rest of the frame).
++ * Check mode resolves every unit and compares a would-be hit with the kept
++ * result, printing [tex-unit-memo] mismatches; a [tex-unit-memo] line every
++ * 600 frames gives hits, misses, kept and refused. */
++#include "rsx_tex_unit_memo.h"
++_Static_assert(sizeof(((D3D12DrawRecord*)0)->tex[0]) <= TUM_REC_MAX, "texture record larger than the memo key");
++static int tum_mode(void)
++{
++    static int m = -1;
++    if (m < 0) { const char* e = getenv("RSX_TEX_UNIT_MEMO"); m = (!e || !e[0] || e[0] == '0') ? 0 : e[0] == '2' ? 2 : 1; }
++    return m;
++}
++static TumMemo s_tum;
++static u64 s_tum_pass, s_tum_cmp, s_tum_bad;
++typedef struct {
++    TumCtx ctx; u32 cube; int pend; TumFlags pre; const TumEntry* cmp;
++    u16 dzs; u8 rtc; u32 dzw, dzr;
++} TumDraw;
++static void tum_draw_begin(TumDraw* t, const D3D12DrawRecord* dr)
++{
++    memset(&t->ctx, 0, sizeof t->ctx);
++    t->ctx.frame = s_tum_pass; t->ctx.rtm_gen = s_rtm_gen; t->ctx.subvp_n = s_subvp_n;
++    t->ctx.scr = (const void*)s_screen_copy; t->ctx.dep = (const void*)s_depth_copy;
++    t->ctx.zs_gen = 0;   /* the depth-surface list is final before this loop */
++    t->ctx.rt_off = dr->rt_off; memcpy(t->ctx.rt_mrt, dr->rt_mrt, sizeof t->ctx.rt_mrt);
++    t->ctx.sten26 = dr->stencil & (1u << 26); t->ctx.has_cb = (u32)(dr->cb_slot < s_draw_cap);
++    t->cube = cube_units16(dr_cube_mask(dr));
++    t->pend = -1; t->cmp = NULL;
++}
++static void tum_write_ts(D3D12DrawRecord* dr, int u, const float* v)
++{
++    if (s_d3d.vp_fpcb_mapped && dr->cb_slot < s_draw_cap) {
++        float* ts = (float*)((char*)s_d3d.vp_fpcb_mapped
++            + ((u64)FR->parity * s_draw_cap + dr->cb_slot) * VP_FPCB_STRIDE);
++        memcpy(&ts[u * 4], v, 4 * sizeof(float));
++        s_ssh_cur_tsm |= (u8)(1u << u);
++        memcpy(s_ssh_cur_ts[u], v, 4 * sizeof(float));
++    }
++}
++/* A hit (mode 1): the kept result into this draw. */
++static void tum_apply(D3D12DrawRecord* dr, u32 wslot, int u, const TumEntry* e)
++{
++    srv_write_ex(wslot, (ID3D12Resource*)e->view.res, (DXGI_FORMAT)e->view.fmt, e->view.map, e->view.cube);
++    dr->tex_sc |= e->sc; dr->tex_mip |= e->mip; dr->tex_rt[u] = e->tex_rt;
++    if (e->has_ts) tum_write_ts(dr, u, e->ts);
++}
++static void tum_flags(const D3D12DrawRecord* dr, TumFlags* f)
++{
++    f->tex_sc = dr->tex_sc; f->tex_dz = dr->tex_dz; f->tex_disp = dr->tex_disp; f->tex_mip = dr->tex_mip;
++    f->tex_rtcube = dr->tex_rtcube; f->tex_self = dr->tex_self; f->dz_sel = dr->dz_sel; f->tex_shd = dr->tex_shd;
++    f->self_tgt = dr->self_tgt; f->tsm = s_ssh_cur_tsm; f->dz_want = s_dz_want; f->dz_src = s_dz_src;
++}
++/* A unit about to resolve itself: sentinels in the single-assignment fields. */
++static void tum_unit_begin(TumDraw* t, D3D12DrawRecord* dr, int u, const TumEntry* cmp)
++{
++    t->dzs = dr->dz_sel; t->rtc = dr->tex_rtcube; t->dzw = s_dz_want; t->dzr = s_dz_src;
++    dr->dz_sel = (u16)TUM_SENT_U16; dr->tex_rtcube = (u8)TUM_SENT_U8;
++    s_dz_want = TUM_SENT_U32; s_dz_src = TUM_SENT_U32;
++    tum_flags(dr, &t->pre);
++    t->pend = u; t->cmp = cmp;
++}
++static void tum_unit_end(TumDraw* t, D3D12DrawRecord* dr, u32 d, int mode)
++{
++    const int u = t->pend;
++    t->pend = -1;
++    TumFlags post; tum_flags(dr, &post);
++    if (dr->dz_sel == (u16)TUM_SENT_U16) dr->dz_sel = t->dzs;
++    if (dr->tex_rtcube == (u8)TUM_SENT_U8) dr->tex_rtcube = t->rtc;
++    if (s_dz_want == TUM_SENT_U32) s_dz_want = t->dzw;
++    if (s_dz_src == TUM_SENT_U32) s_dz_src = t->dzr;
++    const u32 wslot = DRAW_SRV_BASE + d * RSX_TEX_UNITS + (u32)u;
++    const SrvSlot* sc = &s_srvc[wslot - DRAW_SRV_BASE];
++    TumView v; v.valid = sc->valid; v.res = (void*)sc->res; v.fmt = sc->fmt; v.map = sc->map; v.cube = sc->cube;
++    void* excl[2 + SUBVP_SLOTS]; int ne = 0;
++    excl[ne++] = (void*)s_screen_copy; excl[ne++] = (void*)s_depth_copy;
++    for (int i = 0; i < s_subvp_n && i < SUBVP_SLOTS; i++) excl[ne++] = (void*)s_subvp[i].res;
++    const TumEntry* cmp = t->cmp;
++    TumEntry was; if (cmp) was = *cmp;   /* tum_keep overwrites the entry */
++    const int kept = tum_keep(&s_tum, u, &t->ctx, (t->cube >> u) & 1u, &dr->tex[u], sizeof dr->tex[u],
++                              &t->pre, &post, dr->tex_rt[u], s_ssh_cur_ts[u], &v, excl, ne);
++    if (mode == 2 && cmp) {
++        s_tum_cmp++;
++        const TumEntry* now = &s_tum.e[u];
++        const int bad = !kept || now->view.res != was.view.res || now->view.fmt != was.view.fmt ||
++                        now->view.map != was.view.map || now->view.cube != was.view.cube ||
++                        now->sc != was.sc || now->mip != was.mip || now->tex_rt != was.tex_rt ||
++                        now->has_ts != was.has_ts || (was.has_ts && memcmp(now->ts, was.ts, sizeof was.ts));
++        if (bad && s_tum_bad++ < 32)
++            fprintf(stderr, "[tex-unit-memo] MISMATCH frame %llu draw %u unit %d raw 0x%X: %s%c",
++                    (unsigned long long)s_d3d.frame_count, d, u, dr->tex[u].raw,
++                    kept ? "result differs" : "resolution not keepable", 10);
++    }
++}
++static void tum_report(void)
++{
++    static u64 last;
++    if (s_d3d.frame_count - last < 600) return;
++    last = s_d3d.frame_count;
++    fprintf(stderr, "[tex-unit-memo] mode %d: hits %llu misses %llu kept %llu refused %llu; check compared %llu, mismatches %llu%c",
++            tum_mode(), (unsigned long long)s_tum.hits, (unsigned long long)s_tum.misses,
++            (unsigned long long)s_tum.kept, (unsigned long long)s_tum.refused,
++            (unsigned long long)s_tum_cmp, (unsigned long long)s_tum_bad, 10);
++    s_tum.hits = s_tum.misses = s_tum.kept = s_tum.refused = 0;
++}
+ /* After the unit loop: check mode compares a candidate with the owner; a
+  * draw that resolved itself becomes the owner. */
+ static void srv_share_after(D3D12DrawRecord* dr, u32 d, u32 mask, int hit, int cand)
+@@ -21052,6 +21166,7 @@
+     for (int _i = 0; _i < VP_TEX_SLOTS; _i++) s_d3d.vp_tex[_i].used = 0;
+     u64 s2b_pre_srv_tsc = 0, s2b_pre_pso_tsc = 0;
+     s_ssh.valid = 0;   /* RSX_SRV_SHARE: owners never cross frames */
++    s_tum_pass++; tum_reset(&s_tum); if (tum_mode()) tum_report();   /* RSX_TEX_UNIT_MEMO */
+     for (u32 _d = 0; _d < FR->draw_count && _d < MAX_DRAWS; _d++) {
+         D3D12DrawRecord* dr = &FR->draws[_d];
+         dr->srv_src1 = 0;
+@@ -21329,12 +21444,24 @@
+         const int ssh_hit = ssh_cand && ssh_mode == 1;
+         if (ssh_hit) srv_share_apply(dr, _d);
+         s_ssh_cur_tsm = 0;
++        /* RSX_TEX_UNIT_MEMO: not for a shared draw, without the SRV cache, or while a
++         * diagnostic watches one texture (s_duck_off). */
++        const int tum_m = (!ssh_hit && s_srvc && srvc_on() && !s_duck_off) ? tum_mode() : 0;
++        TumDraw tum_d; tum_d.pend = -1;
++        if (tum_m) tum_draw_begin(&tum_d, dr);
+         for (int _u = ssh_hit ? RSX_TEX_UNITS : 0; _u < RSX_TEX_UNITS; _u++) {
++            if (tum_d.pend >= 0) tum_unit_end(&tum_d, dr, _d, tum_m);
+             u32 wslot = DRAW_SRV_BASE + _d * RSX_TEX_UNITS + (u32)_u;
+             dr->tex_rt[_u] = -1;
+             if (s_srv_fast && !(s_fp_used & (1u << _u))) {
+                 if (__builtin_expect(g_s2b_stepi_on, 0)) s2b_stepi_note_srv(1, 0, 0);
+                 continue;
++            }
++            if (tum_m) {
++                const TumEntry* e = tum_lookup(&s_tum, _u, &tum_d.ctx, (tum_d.cube >> _u) & 1u,
++                                               &dr->tex[_u], sizeof dr->tex[_u]);
++                if (e && tum_m == 1) { tum_apply(dr, wslot, _u, e); continue; }
++                tum_unit_begin(&tum_d, dr, _u, e);
+             }
+             if (__builtin_expect(g_s2b_stepi_on, 0)) s2b_stepi_note_srv(0, 0, 0);
+             /* RT_TEXDBG_FP=<hex fp>: that program's units as the pre-pass sees them (first 64). */
+@@ -21712,6 +21839,7 @@
+             srv_write(wslot, NULL, DXGI_FORMAT_R8G8B8A8_UNORM,
+                       D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING);
+         }
++        if (tum_d.pend >= 0) tum_unit_end(&tum_d, dr, _d, tum_m);   /* RSX_TEX_UNIT_MEMO */
+         if (ssh_mode) { srv_share_after(dr, _d, ssh_mask, ssh_hit, ssh_cand); srv_share_snap_state(); }
+         /* Stale bindings on units the program never reads must not trigger
+          * a full scene snapshot/resolve for every later draw. */
+diff --git a/libs/video/rsx_tex_unit_memo.h b/libs/video/rsx_tex_unit_memo.h
+new file mode 100644
+--- /dev/null
++++ b/libs/video/rsx_tex_unit_memo.h
+@@ -0,0 +1,165 @@
++/* RSX_TEX_UNIT_MEMO: per-unit reuse of the replay pre-pass's texture
++ * resolution (experimental, not in the production patch; default off).
++ *
++ * RSX_SRV_SHARE reuses a whole texture table when every sampled unit of a draw
++ * equals the previous resolving draw's. In races most consecutive draws differ
++ * in one or two units (a new material texture on unit 0, the same lighting,
++ * shadow and environment maps on the rest), so a share miss resolves all of
++ * them again. This memo remembers, per unit, the last resolution's input
++ * record and its result, and replays the result when the unit's record and the
++ * draw context match, writing the same view into the draw's own table slot.
++ *
++ * Only results whose meaning cannot change while the context holds are kept:
++ *   - an uploaded texture (a slot used this frame is never evicted or
++ *     re-uploaded within the frame: vp_upload_tex_slot returns it at once);
++ *   - a null view;
++ *   - a plain render-target view (no self-copy): the target table generation
++ *     is part of the context.
++ * Depth-copy, display-copy, constant-remap, sub-viewport, depth-format (zb)
++ * shadow, cube-target and self-copy results are never kept; those units
++ * resolve as before.
++ *
++ * Context (all must equal the entry's): pre-pass frame identity, target
++ * table generation, sub-viewport capture count, display and depth copy
++ * pointers, the depth-surface list generation, the colour targets (rt_off,
++ * three MRT offsets), stencil bit 26, whether the draw has a constant slot,
++ * and the unit's cube bit. Inputs: the unit's whole texture record (bytes).
++ *
++ * Outputs a hit reproduces: the view (resource, format, mapping, cube) written
++ * through the normal writer (which skips a write the slot already holds), the
++ * unit's bits of tex_sc / tex_mip, tex_rt[u], and for units 0-3 with a
++ * constant slot the four texture-scale constants (and the SRV_SHARE capture
++ * of them). Writes the resolution made to other per-draw or global state are
++ * detected with sentinels; a resolution that made any is not kept.
++ *
++ * Header-only, C99, no D3D types: resources are opaque pointers so the same
++ * code runs in the offline test (tex_unit_memo_test.c). */
++#ifndef TEX_UNIT_MEMO_H
++#define TEX_UNIT_MEMO_H
++
++#include <stdint.h>
++#include <string.h>
++
++#ifndef TUM_UNITS
++#define TUM_UNITS 16
++#endif
++#ifndef TUM_REC_MAX
++#define TUM_REC_MAX 64      /* bytes of one unit's texture record */
++#endif
++
++typedef struct {
++    uint64_t frame;          /* pre-pass frame identity (frame count, parity) */
++    uint32_t rtm_gen;        /* target table generation */
++    int32_t  subvp_n;        /* sub-viewport captures */
++    const void* scr;         /* display copy */
++    const void* dep;         /* depth copy */
++    uint32_t zs_gen;         /* depth-surface list generation */
++    uint32_t rt_off, rt_mrt[3], sten26, has_cb;
++} TumCtx;
++
++/* Per-draw fields the unit loop writes, sampled before and after one unit's
++ * resolution. The caller fills `pre` with sentinels in the single-assignment
++ * fields (dz_sel, tex_rtcube, dz_want, dz_src) and restores them if untouched. */
++typedef struct {
++    uint8_t  tex_sc, tex_dz, tex_disp, tex_mip, tex_rtcube;
++    uint16_t tex_self, dz_sel, tex_shd;
++    uint32_t self_tgt;
++    uint8_t  tsm;
++    uint32_t dz_want, dz_src;
++} TumFlags;
++
++#define TUM_SENT_U8  0xFFu
++#define TUM_SENT_U16 0xFFFFu
++#define TUM_SENT_U32 0xFFFFFFFFu
++
++/* The view the resolution left in the draw's slot (the SRV cache's entry). */
++typedef struct {
++    int valid;
++    void* res;
++    uint32_t fmt, map;
++    uint8_t cube;
++} TumView;
++
++typedef struct {
++    int valid;
++    TumCtx ctx;
++    uint32_t cube_bit;
++    uint32_t rec_n;
++    uint8_t rec[TUM_REC_MAX];
++    /* result */
++    TumView view;
++    uint8_t sc, mip;          /* this unit's bit set */
++    int32_t tex_rt;
++    uint8_t has_ts;
++    float ts[4];
++} TumEntry;
++
++typedef struct {
++    TumEntry e[TUM_UNITS];
++    uint64_t hits, misses, kept, refused;
++} TumMemo;
++
++static inline int tum_ctx_eq(const TumCtx* a, const TumCtx* b)
++{
++    return a->frame == b->frame && a->rtm_gen == b->rtm_gen && a->subvp_n == b->subvp_n &&
++           a->scr == b->scr && a->dep == b->dep && a->zs_gen == b->zs_gen &&
++           a->rt_off == b->rt_off && a->rt_mrt[0] == b->rt_mrt[0] && a->rt_mrt[1] == b->rt_mrt[1] &&
++           a->rt_mrt[2] == b->rt_mrt[2] && a->sten26 == b->sten26 && a->has_cb == b->has_cb;
++}
++
++/* The entry to replay for unit u, or NULL. */
++static inline const TumEntry* tum_lookup(TumMemo* m, int u, const TumCtx* ctx, uint32_t cube_bit,
++                                         const void* rec, uint32_t rec_n)
++{
++    const TumEntry* e = &m->e[u];
++    if (e->valid && e->rec_n == rec_n && e->cube_bit == cube_bit && tum_ctx_eq(&e->ctx, ctx) &&
++        !memcmp(e->rec, rec, rec_n)) { m->hits++; return e; }
++    m->misses++;
++    return NULL;
++}
++
++/* After unit u resolved itself: keep its result if it is one of the kinds
++ * listed above. `pre`/`post` are the per-draw fields around the resolution
++ * (pre with sentinels), `excl` the resources that must never be kept (display
++ * copy, depth copy, sub-viewport captures), `ts` the constants written when
++ * post.tsm gained bit u. Returns 1 if kept. */
++static inline int tum_keep(TumMemo* m, int u, const TumCtx* ctx, uint32_t cube_bit,
++                           const void* rec, uint32_t rec_n,
++                           const TumFlags* pre, const TumFlags* post, int32_t tex_rt,
++                           const float* ts, const TumView* view,
++                           void* const* excl, int nexcl)
++{
++    TumEntry* e = &m->e[u];
++    e->valid = 0;
++    const uint32_t b = 1u << u;
++    int ok = rec_n <= TUM_REC_MAX && view->valid;
++    /* single-assignment fields untouched */
++    ok = ok && post->dz_sel == pre->dz_sel && post->tex_rtcube == pre->tex_rtcube &&
++         post->dz_want == pre->dz_want && post->dz_src == pre->dz_src;
++    /* no depth, display, self-copy or zb result */
++    ok = ok && post->tex_dz == pre->tex_dz && post->tex_disp == pre->tex_disp &&
++         post->tex_self == pre->tex_self && post->self_tgt == pre->self_tgt && post->tex_shd == pre->tex_shd;
++    /* only this unit's bits */
++    ok = ok && !((post->tex_sc ^ pre->tex_sc) & ~b) && !((post->tex_mip ^ pre->tex_mip) & ~b) &&
++         !((post->tsm ^ pre->tsm) & ~b);
++    for (int i = 0; ok && i < nexcl; i++)
++        if (excl[i] && view->res == excl[i]) ok = 0;
++    if (!ok) { m->refused++; return 0; }
++    e->ctx = *ctx; e->cube_bit = cube_bit; e->rec_n = rec_n; memcpy(e->rec, rec, rec_n);
++    e->view = *view;
++    e->sc = (uint8_t)((post->tex_sc & ~pre->tex_sc) & b);
++    e->mip = (uint8_t)((post->tex_mip & ~pre->tex_mip) & b);
++    e->tex_rt = tex_rt;
++    e->has_ts = (uint8_t)(((post->tsm & ~pre->tsm) & b) != 0);
++    if (e->has_ts) memcpy(e->ts, ts, sizeof e->ts);
++    e->valid = 1;
++    m->kept++;
++    return 1;
++}
++
++static inline void tum_reset(TumMemo* m)
++{
++    for (int u = 0; u < TUM_UNITS; u++) m->e[u].valid = 0;
++}
++
++#endif
