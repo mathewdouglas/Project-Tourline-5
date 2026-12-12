@@ -544,9 +544,96 @@ static DWORD_PTR host_avoid_mask(void)
 }
 static void sampler_lane_hook(void);
 static int s_sampler_lanes = 0;
+/* GT5P_WALKER_CPUS=<hex mask> (unset, empty or 0: off, as before): the walker (present)
+ * thread runs only on these logical CPUs. GT5P_WALKER_RESERVE=<hex> (default: the walker
+ * mask) is taken out of the SPURS lanes' and replay thread's ceilings and out of the
+ * process's default CPU set, so threads without a mask of their own avoid it too. CPUs the
+ * guest PPU threads are pinned to are never used. Measures whether the walker's preemption
+ * (scripts/diag/critpath.py: busy but off CPU) can be removed by giving it a CPU. */
+static DWORD_PTR walker_env_mask(const char* name, DWORD_PTR dflt)
+{
+    const char* e = getenv(name);
+    if (!e || !*e) return dflt;
+    DWORD_PTR pm = 0, sm = 0;
+    GetProcessAffinityMask(GetCurrentProcess(), &pm, &sm);
+    return (DWORD_PTR)_strtoui64(e, NULL, 16) & pm & ~ppu_sched_mask();
+}
+static DWORD_PTR walker_mask(void)
+{
+    static int done = 0; static DWORD_PTR m = 0;
+    if (!done) { m = walker_env_mask("GT5P_WALKER_CPUS", 0); done = 1; }
+    return m;
+}
+static DWORD_PTR walker_reserve(void)
+{
+    static int done = 0; static DWORD_PTR r = 0;
+    if (!done) { r = walker_mask() ? walker_env_mask("GT5P_WALKER_RESERVE", walker_mask()) : 0; done = 1; }
+    return r;
+}
+/* The ceiling for lanes and replay: PS3_HOST_AVOID_PPU's mask (or the process's), minus the
+ * walker's reserve. Without a reserve exactly host_avoid_mask(). */
+static DWORD_PTR lanes_ceiling(void)
+{
+    const DWORD_PTR m = host_avoid_mask(), r = walker_reserve();
+    if (!r) return m;
+    DWORD_PTR pm = 0, sm = 0;
+    GetProcessAffinityMask(GetCurrentProcess(), &pm, &sm);
+    const DWORD_PTR c = (m ? m : pm) & ~r;   /* PS3_HOST_AVOID_PPU off: lanes anywhere else */
+    return c ? c : m;
+}
+/* CPU-set ids (group 0) of the logical CPUs in mask; Windows 10 API, looked up at run time. */
+static ULONG walker_cpu_set_ids(DWORD_PTR mask, ULONG* ids, ULONG cap)
+{
+    typedef BOOL (WINAPI *Fn)(PSYSTEM_CPU_SET_INFORMATION, ULONG, PULONG, HANDLE, ULONG);
+    Fn fn = (Fn)(void*)GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "GetSystemCpuSetInformation");
+    if (!fn) return 0;
+    static unsigned char buf[16384];
+    ULONG len = 0;
+    if (!fn((PSYSTEM_CPU_SET_INFORMATION)buf, sizeof buf, &len, GetCurrentProcess(), 0)) return 0;
+    ULONG n = 0;
+    for (ULONG off = 0; off + 8 <= len && n < cap;) {
+        const SYSTEM_CPU_SET_INFORMATION* i = (const SYSTEM_CPU_SET_INFORMATION*)(buf + off);
+        if (!i->Size) break;
+        if (i->Type == CpuSetInformation && i->CpuSet.Group == 0 &&
+            i->CpuSet.LogicalProcessorIndex < 64 &&
+            (mask >> i->CpuSet.LogicalProcessorIndex & 1))
+            ids[n++] = i->CpuSet.Id;
+        off += i->Size;
+    }
+    return n;
+}
+static void walker_reserve_publish(void)
+{
+    const DWORD_PTR r = walker_reserve();
+    if (!r) return;
+    DWORD_PTR pm = 0, sm = 0;
+    GetProcessAffinityMask(GetCurrentProcess(), &pm, &sm);
+    ULONG ids[64];
+    const ULONG n = walker_cpu_set_ids(pm & ~r, ids, 64);
+    typedef BOOL (WINAPI *Fn)(HANDLE, const ULONG*, ULONG);
+    Fn fn = (Fn)(void*)GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "SetProcessDefaultCpuSets");
+    const int ok = n && fn && fn(GetCurrentProcess(), ids, n);
+    fprintf(stderr, "[sched] GT5P_WALKER_CPUS: walker 0x%llX, reserved 0x%llX, lanes/replay 0x%llX, "
+            "process default CPU set %s (%lu CPUs)\n", (unsigned long long)walker_mask(),
+            (unsigned long long)r, (unsigned long long)lanes_ceiling(), ok ? "set" : "NOT set",
+            (unsigned long)n);
+}
+static void walker_affinity_apply(void)
+{
+    const DWORD_PTR w = walker_mask();
+    if (!w) return;
+    const int aff = SetThreadAffinityMask(GetCurrentThread(), w) != 0;
+    ULONG ids[64];
+    const ULONG n = walker_cpu_set_ids(w, ids, 64);
+    typedef BOOL (WINAPI *Fn)(HANDLE, const ULONG*, ULONG);
+    Fn fn = (Fn)(void*)GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "SetThreadSelectedCpuSets");
+    const int ok = n && fn && fn(GetCurrentThread(), ids, n);
+    fprintf(stderr, "[sched] walker (present) thread on 0x%llX: affinity %s, CPU set %s\n",
+            (unsigned long long)w, aff ? "set" : "FAILED", ok ? "set" : "NOT set");
+}
 static void lane_start_hook(void)
 {
-    DWORD_PTR m = host_avoid_mask();
+    DWORD_PTR m = lanes_ceiling();
     if (m) SetThreadAffinityMask(GetCurrentThread(), m);
     if (s_sampler_lanes) sampler_lane_hook();
 }
@@ -554,7 +641,8 @@ static void lane_start_hook(void)
  * already registered, so its CPUs are known, and no lane exists yet. */
 static void host_avoid_publish(void)
 {
-    const DWORD_PTR m = host_avoid_mask();
+    walker_reserve_publish();
+    const DWORD_PTR m = lanes_ceiling();
     if (!m) return;
     g_spurs_lane_allowed_mask = m;
     g_rsx_replay_allowed_mask = m;
@@ -1063,7 +1151,8 @@ static DWORD WINAPI present_thread(LPVOID)
     fprintf(stderr, "[hostthread] present hosttid=%lu\n", (unsigned long)GetCurrentThreadId());
     ps3_name_thread(L"present");
     gt5p_start_sampler();
-    if (host_avoid_mask()) SetThreadAffinityMask(GetCurrentThread(), host_avoid_mask());
+    if (walker_mask()) walker_affinity_apply();
+    else if (host_avoid_mask()) SetThreadAffinityMask(GetCurrentThread(), host_avoid_mask());
     /* GT5P_WALKER_PRIO=above|highest|critical (unset: normal, as before). This thread walks the
      * FIFO, and its cycle is the frame (scripts/diag/critpath.py): at normal priority the SPURS
      * lanes and the replay thread (ABOVE_NORMAL) preempt it on the CPUs it shares with them. */

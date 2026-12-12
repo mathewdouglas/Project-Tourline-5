@@ -1,5 +1,11 @@
 # AGENTS.md
 
+Walker CPU (2026-12-13). `GT5P_WALKER_CPUS=800` (default off) gives the walker
+logical CPU 11 alone; lanes, replay and the process default CPU set avoid it. Monza 01.04,
+4 base and 3 on boots: FPS 50.44 to 53.02, walker preemption 2.49 to 0.34 ms/frame. A whole
+core cut walker CPU to about 11 ms but starved the lanes. W4 is now the limit: 71-75 ms of
+lane CPU per frame with the field on screen, against 66.7 at 60 FPS. See progress-gt5.md.
+
 Vertex shader lookup (2026-12-13). Keep `RSX_VP_REUSE` off. Exact program
 reuse cut lookup by about 0.22 ms/frame with packet processing on in two
 profiled Monza 01.04 pairs. Neither pair improved walker CPU or FPS.

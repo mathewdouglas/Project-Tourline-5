@@ -1,5 +1,60 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-13, walker on its own CPU (`GT5P_WALKER_CPUS`, port, default off; 01.04 Monza measured: gain).**
+
+`src/gt5p_present.cpp`. `GT5P_WALKER_CPUS=<hex>` pins the walker (present) thread to those
+logical CPUs, by affinity and thread CPU set. `GT5P_WALKER_RESERVE=<hex>` (default: the
+walker mask) is removed from the SPURS lanes' and replay thread's ceilings
+(`g_spurs_lane_allowed_mask`, `g_rsx_replay_allowed_mask`) and from the process default CPU
+set, so threads without their own mask avoid it as well. Guest PPU CPUs are never used.
+Unset or `=0`: exactly as before. With `PS3_HOST_AVOID_PPU=0` the lanes may also use the
+PPU CPUs. A `[sched] GT5P_WALKER_CPUS:` line reports the masks.
+
+Question: the critical-path profile gave the walker 2.35 ms/frame busy but off CPU
+(preemption by lanes and replay on shared CPUs), and asked whether W4 can keep up at 60.
+
+Host i5-12400F (6 cores / 12 threads); guest PPU threads on CPUs 2-5. Private relink of
+the packet-state screen objects (runtime `c93faa22`, `RSX_PACKET_STATE=1`, both W4
+experiments off, `RSX_CMD_CHECK=1`), exe `4cc3d048...` for base-1/r1-1/r2-1 and
+`d3a83466...` (adds the AVOID_PPU=0 case only) for the rest. Same seed, separate copies of
+the warmed cache, `GT5P_FRAMEREC=@RaceStart+10,8 GT5P_FRAMEREC_CPU=1`. Scripts
+`scratch/wcpu_build.py`, `scratch/wcpu_race.py`; data `D:\pt5-geom104\walkercpu`.
+FPS, clock, p99, walker CPU/active and SPU wait cover race seconds 2-12; off-CPU from
+`critpath.py`; "crowded" is recorder seconds 5-7 (`scratch/monza-lane-cost.py`), where the
+field is on screen.
+
+| Arm | Masks | FPS | Walker CPU | Active | Off CPU | SPU wait | p99 ms | >25 ms | Crowded frame | Crowded W4 CPU |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| base (4 boots) | - | 50.44 | 13.03 | 15.39 | 2.49 | 1.71 | 41.1 | 9.4% | 24.0 | 74.3 |
+| r1x (3 boots) | walker 0x800 | **53.02** | 13.17 | 13.41 | **0.34** | 3.05 | 35.5 | 7.5% | 23.0 | 71.6 |
+| r1 | walker 0x1 | 52.05 | 13.33 | 15.03 | 1.78 | 1.84 | 41.0 | 7.9% | 23.4 | 73.7 |
+| r2 | walker 0x1, reserve 0x3 | 46.93 | 11.65 | 12.89 | 1.34 | 6.02 | 51.5 | 24.7% | 26.6 | 75.1 |
+| r2x | walker 0x800, reserve 0xC00 | 49.95 | 10.93 | 10.97 | 0.19 | 7.06 | 40.5 | 14.8% | 25.5 | 75.4 |
+| r2n | as r2x, `PS3_HOST_AVOID_PPU=0` | 51.71 | 11.28 | 11.35 | 0.19 | 5.20 | 37.8 | 9.8% | 23.8 | 73.9 |
+
+Base boots in order: 49.87, 51.84, 52.18, 47.88 FPS (base-4 clock 0.979); r1x: 53.28, 52.52,
+53.28. Every r1x boot beat every base boot. Order: base-1, r1, r2, r1x, r2x, r2n, base-2,
+r1x, base-3, r1x, base-4. No command-check reports, PSO failures, dropped or disjoint
+presents, or excluded recorder cycles.
+
+Reading:
+- **One CPU for the walker removes its preemption** (2.49 -> 0.34 ms/frame) and gains about
+  2.6 FPS (+5%), with better p99 and fewer frames over 25 ms. CPU 0 does worse than CPU 11
+  (1.78 ms still off CPU): interrupts and other work land there.
+- **A whole core** (sibling idle too) also removes hyper-threading contention: walker CPU
+  13.0 -> 10.9-11.3 ms, busy 11 ms. At that point the walker alone would allow about 90 FPS.
+  But the lanes lose two CPUs and W4 sets the frame (SPU wait 5-7 ms), so FPS falls.
+- **W4 is the next limit.** In the crowded stretch W4 needs 71-75 ms of lane CPU per frame
+  in every arm (about 37-40 ms with few cars), independent of lane capacity, so it is work
+  rather than waiting. W4 runs on four lanes (guest maximum contention 4 on the five-SPU
+  instance), so at 60 FPS it has 66.7 ms. Even with the walker on a whole core, the crowded
+  frame stays 23-25 ms.
+
+For a locked 60 at Monza on this machine: W4's crowded-stretch work must fall by about a
+quarter (to roughly 55 ms/frame, about 14 ms per lane), and the total lane load must fit
+the CPUs left after giving the walker a core. Keep the switch default off: topology choice
+(which CPU, how many logical CPUs) is untested on other machines and low-core layouts.
+
 **2026-12-13, repeated vertex program lookup in indexed draw recording.**
 
 `RSX_VP_REUSE=1` in `libs/video/rsx_d3d12_backend.c` adds a second lookup
