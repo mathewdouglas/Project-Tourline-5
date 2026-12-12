@@ -1,5 +1,19 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-12, five draw-CPU switches: live check and same-exe Monza A/B (01.04).**
+- **Engine:** `D:\pt5-release\rtperf-exe\gt5.exe` (`09a8fc4c...`, map beside it): the 0.5.1-rc-104 objects with `rsx_d3d12_backend.c` and `rsx_commands.c` from `perf/draw-cpu` `9b522f15`, compiled with the release flags and its PGO profile (stale for the changed functions, the same in both arms). Harness: `release_gate.py`'s `monza_104` scene (SLS, race clock 2-12 s, bench stage `bench-775e252-monza`), arms by env only. Results: `D:\pt5-release\rtperf-ab\results.json` and per-run CSVs.
+- **Check mode** (`RSX_GF_DEFCMP=2 RSX_GVA_CACHE=2 RSX_RT_FIND_FAST=2 RSX_CMD_CHECK=1`, one run): 0 `[gf-defcmp]`, `[gva-cache]` or `[rt-find]` lines, 0 `CMD_CHECK`/`PSO FAIL`, race clock 0.999; the race frame draws correctly (mirror, HUD, all standings names; `scratch/pv/perfab-0-check.menu2.png`).
+- **A/B** (all four switches =0 against =1; B has no switch and is in both), order OFF ON ON OFF OFF ON:
+
+  | | OFF | ON |
+  |---|---|---|
+  | FPS | 51.13, 47.76, 50.33 (mean 49.74) | 51.49, 51.60, 50.43 (mean 51.17) |
+  | walker active ms/f | 16.27, 17.70, 16.66 | 16.15, 16.00, 16.32 |
+  | replay work ms/f | 10.81, 10.68, 10.50 | 10.57, 10.31, 10.45 |
+  | constant-bank copies / calls | 49-50% | 32% |
+
+- **Reading:** the second OFF run was perturbed (race clock 0.981, p99 42 ms; the check run also read 47.3), and it drives most of the +1.4 FPS mean. Excluding it, the FPS difference is +0.2 (within run-to-run noise). In each of the three pairs, ON had lower replay work (-0.24, -0.37, -0.05 ms/f; about -0.2 ms/f, ~2%) and lower walker active time (-0.12, -1.70 perturbed, -0.34 ms/f). Walker SPU wait rose (0.31 -> 0.59 ms/f), consistent with a faster walker waiting for the same SPU work. `RSX_VC_SAME` cuts bank copies by about a third (about 9,300 -> 6,000 per 5 s window sum), the one per-switch effect measured directly. **No FPS gain is established;** a small per-frame CPU reduction is consistent across pairs. Not measured: 2.11, per-switch attribution, process CPU, the low-core topology.
+
 **2026-12-12, five per-draw CPU reductions in the D3D12 backend (runtime; built as objects only, not run).**
 - **Where:** runtime branch `perf/draw-cpu` (worktree `D:\pt5-release\rt-perf` of `ps3recomp-tourline5`). `51a0a1ac` is 5244db9 plus the patch as of `13fcf49`; one commit per step on top. `../ps3recomp-tourline5` itself was stale (no #102 or standings fix), and the release-build tree `D:\pt5-release\rt060` was left untouched. Only the `rsx_d3d12_backend.c`, `rsx_commands.c` and `rsx_commands.h` sections of `patches/ps3recomp-5244db9-local.patch` were regenerated (`git diff --binary 5244db9`; at the baseline commit this reproduced the old sections byte for byte). 5244db9 plus the patch applies cleanly and gives those three files exactly as on the branch.
 - **A, `RSX_GF_DEFCMP`** (`e75871b5`; `=0` old hash, `=2` check mode, `[gf-defcmp]`): the GPU-fetch merge test compared a byte FNV-1a of `s_gf_def` (256 bytes, hashed per record and per merge attempt). Now the last committed GPU-fetch record's bytes are copied where the hash was taken (before `vgpu_mask_dup`, which `vgpu_write_desc` runs later; a merge writes no descriptors), promoted at `draw_count++`, and compared with `memcmp`. The copy is tagged (frame set, slot, `ix_gen`): `gf_slot()` passing implies the tag matches (dropped records clear their stamp and never commit; `draw_count` resets and parity changes come with `ix_frame_reset`). A mismatched tag refuses the merge and is counted. The exact compare can only refuse merges that a hash collision used to allow. `dr->gf_defhash` is now 0 unless `=0`/`=2`; only the merge test read it.
