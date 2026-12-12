@@ -21007,7 +21007,7 @@ index 00000000..11111111
 +
 +#endif /* GCM_2D_FAST_H */
 diff --git a/libs/video/rsx_commands.c b/libs/video/rsx_commands.c
-index d8506de1..c1d46637 100644
+index d8506de1..55067586 100644
 --- a/libs/video/rsx_commands.c
 +++ b/libs/video/rsx_commands.c
 @@ -15,10 +15,16 @@
@@ -21108,7 +21108,7 @@ index d8506de1..c1d46637 100644
          break;
      case 0x0C: /* TEXTURE_CONTROL0 (enable, min/max LOD, max aniso) */
          tex->control0 = data;
-@@ -332,14 +374,408 @@ static int process_vertex_attrib_method(rsx_state* state, u32 method, u32 data)
+@@ -332,14 +374,498 @@ static int process_vertex_attrib_method(rsx_state* state, u32 method, u32 data)
   * Main method dispatch
   * -----------------------------------------------------------------------*/
  
@@ -21324,15 +21324,91 @@ index d8506de1..c1d46637 100644
 +    if (w + 4 > state->vp_ucode_bytes) state->vp_ucode_bytes = w + 4;
 +    if (!same) { state->vp_dirty = 1; state->vp_ucode_gen++; }
 +}
++
++/* RSX_PACKET_STATE=1: consume draw inputs directly within the walker's
++ * existing page-bounded run. Never read ahead of a draw or guest write. */
++#if defined(__SSSE3__)
++#include <tmmintrin.h>
++/* Count changed dwords, not vectors. Preserve exact generation deltas,
++ * including signed zero and NaN payloads, without requiring POPCNT. */
++static inline u32 rsx_packet_copy(void* dst, const u8* be, u32 words, int compare)
++{
++    const __m128i rev = _mm_setr_epi8(3,2,1,0,7,6,5,4,11,10,9,8,15,14,13,12);
++    __m128i same = _mm_setzero_si128();
++    for (u32 j = 0; j < words; j += 4) {
++        u8* at = (u8*)dst + j * 4;
++        __m128i v = _mm_shuffle_epi8(_mm_loadu_si128((const __m128i*)(be + j * 4)), rev);
++        if (compare)
++            same = _mm_sub_epi32(same, _mm_cmpeq_epi32(v, _mm_loadu_si128((const __m128i*)at)));
++        _mm_storeu_si128((__m128i*)at, v);
++    }
++    same = _mm_add_epi32(same, _mm_srli_si128(same, 8));
++    same = _mm_add_epi32(same, _mm_srli_si128(same, 4));
++    return words - (u32)_mm_cvtsi128_si32(same);
++}
++#endif
++
++static u32 rsx_packet_inputs(rsx_state* state, u32 method, const u8* be, u32 n)
++{
++    u32 count;
++    if (method - NV4097_SET_VERTEX_DATA_ARRAY_OFFSET < RSX_MAX_VERTEX_ATTRIBS * 4u)
++        count = RSX_MAX_VERTEX_ATTRIBS - (method - NV4097_SET_VERTEX_DATA_ARRAY_OFFSET) / 4u;
++    else if (method - NV4097_SET_VERTEX_DATA_ARRAY_FORMAT < RSX_MAX_VERTEX_ATTRIBS * 4u)
++        count = RSX_MAX_VERTEX_ATTRIBS - (method - NV4097_SET_VERTEX_DATA_ARRAY_FORMAT) / 4u;
++    else if (method == NV4097_SET_INDEX_ARRAY_ADDRESS || method == NV4097_SET_INDEX_ARRAY_DMA) {
++        u32 i = 0, v;
++        if (method == NV4097_SET_INDEX_ARRAY_ADDRESS) {
++            memcpy(&v, be, 4);
++            state->index_array_offset = __builtin_bswap32(v);
++            i++;
++        }
++        if (i < n) {
++            memcpy(&v, be + i * 4, 4);
++            state->index_array_dma = __builtin_bswap32(v);
++            i++;
++        }
++        return i;
++    } else return 0;
++    if (count > n) count = n;
++    for (u32 i = 0; i < count; ++i) {
++        u32 v; memcpy(&v, be + i * 4, 4);
++        process_vertex_attrib_method(state, method + i * 4, __builtin_bswap32(v));
++    }
++    return count;
++}
 +u32 rsx_process_method_run(rsx_state* state, u32 method, const u8* be, u32 n)
 +{
 +    static int on = -1;
 +    if (on < 0) { const char* e = getenv("RSX_METHOD_RUNS");
 +                  on = !(e && e[0] == '0') && !getenv("RSX_PROF") && !getenv("RSX_UNKNOWN") && !getenv("RSX_METHPROF"); }
 +    if (!on || !n || !rsx_hot_on()) return 0;
++    static int packets = -1;
++    if (packets < 0) {
++        const char* e = getenv("RSX_PACKET_STATE");
++        packets = e && e[0] == '1' && !e[1];
++    }
++    int fast = packets;
++#ifdef RSX_REPLAY_CAP_BUILD
++    if (g_rsx_rcap_active) fast = 0;
++#endif
++    if (fast && method >= 0x1680u && method <= 0x1820u)
++        return rsx_packet_inputs(state, method, be, n);
 +    if (method - NV4097_SET_TRANSFORM_PROGRAM < 32u * 4u) {
 +        u32 k = (NV4097_SET_TRANSFORM_PROGRAM + 32u * 4u - method) / 4u;
 +        if (k > n) k = n;
++#if defined(__SSSE3__)
++        const u32 w = state->vp_ucode_write;
++        /* Partly new programs need the scalar high-water rule. */
++        if (fast && !(k & 3u) && w <= sizeof(state->vp_ucode) - 4u * k &&
++            (w >= state->vp_ucode_bytes || w + 4u * k <= state->vp_ucode_bytes)) {
++            const u32 changed = rsx_packet_copy(state->vp_ucode + w, be, k,
++                w < state->vp_ucode_bytes && rsx_vp_same_on());
++            state->vp_ucode_write = w + k * 4;
++            if (w + k * 4 > state->vp_ucode_bytes) state->vp_ucode_bytes = w + k * 4;
++            if (changed) { state->vp_dirty = 1; state->vp_ucode_gen += changed; }
++            return k;
++        }
++#endif
 +        for (u32 i = 0; i < k; i++) { u32 v; memcpy(&v, be + 4u * i, 4); rsx_vp_word(state, __builtin_bswap32(v)); }
 +#ifdef RSX_REPLAY_CAP_BUILD
 +        if (__builtin_expect(g_rsx_rcap_active, 0)) rsx_rcap_method_run(method, be, k);
@@ -21347,6 +21423,20 @@ index d8506de1..c1d46637 100644
 +    }
 +    if (method - NV4097_SET_TRANSFORM_CONSTANT < NV4097_SET_TRANSFORM_CONSTANT_DWORDS * 4u) {
 +        u32 reg = (method - NV4097_SET_TRANSFORM_CONSTANT) / 4u;
++#if defined(__SSSE3__)
++        const u32 words = n - i;
++        if (fast && words && !(words & 3u) && !(reg & 3u) &&
++            words <= NV4097_SET_TRANSFORM_CONSTANT_DWORDS - reg &&
++            state->transform_constant_load <= RSX_MAX_VERTEX_CONSTANTS - ((reg + words) >> 2)) {
++            const u32 lo = state->transform_constant_load + (reg >> 2);
++            const u32 hi = lo + (words >> 2) - 1;
++            state->vc_gen += rsx_packet_copy(&state->vertex_constants[lo], be + 4u*i, words, rsx_vc_same_on());
++            if (!state->vertex_constants_dirty || lo < state->vertex_constants_lo) state->vertex_constants_lo = lo;
++            if (!state->vertex_constants_dirty || hi > state->vertex_constants_hi) state->vertex_constants_hi = hi;
++            state->vertex_constants_dirty = 1;
++            return n;
++        }
++#endif
 +        for (; i < n && reg < NV4097_SET_TRANSFORM_CONSTANT_DWORDS; i++, reg++) {
 +            const u32 slot = state->transform_constant_load + (reg >> 2), lane = reg & 3u;
 +            if (slot >= RSX_MAX_VERTEX_CONSTANTS) continue;
@@ -21518,7 +21608,7 @@ index d8506de1..c1d46637 100644
      /* Back-end write label / semaphore (cellGcmSetWriteBackEndLabel): the RSX
       * writes a value to a report/label the CPU polls for CPU<->RSX sync (double
       * buffering). Real hardware DOES this; without it the game's frame-fence
-@@ -354,7 +790,20 @@ int rsx_process_method(rsx_state* state, u32 method, u32 data)
+@@ -354,7 +880,20 @@ int rsx_process_method(rsx_state* state, u32 method, u32 data)
  
      { static u32 s_sem_off = 0;
        if (method == 0x1D6C) { s_sem_off = data; return 0; }
@@ -21539,7 +21629,7 @@ index d8506de1..c1d46637 100644
          extern void vm_write32(uint32_t a, uint32_t v);
          /* The RSX back-end semaphore write swaps bytes 0<->2 of the value (hw
           * quirk); libgcm's cellGcmSetWriteBackEndLabel PRE-swaps to compensate
-@@ -365,12 +814,38 @@ int rsx_process_method(rsx_state* state, u32 method, u32 data)
+@@ -365,12 +904,38 @@ int rsx_process_method(rsx_state* state, u32 method, u32 data)
           * Apply the same swap the hardware does so the pre-swap cancels out. */
          u32 val = (data & 0xff00ff00u) | ((data >> 16) & 0xffu) | ((data & 0xffu) << 16);
          vm_write32(VM_HLE_INJECT_BASE + (s_sem_off & 0x00FFFFFFu), val);
@@ -21579,7 +21669,7 @@ index d8506de1..c1d46637 100644
          return 0;
        } }
      if ((method >= 0x200 && method <= 0x23C) ||
-@@ -462,10 +937,21 @@ int rsx_process_method(rsx_state* state, u32 method, u32 data)
+@@ -462,10 +1027,21 @@ int rsx_process_method(rsx_state* state, u32 method, u32 data)
          return 0;
      }
      if (method == NV4097_CLEAR_SURFACE) {
@@ -21602,7 +21692,7 @@ index d8506de1..c1d46637 100644
              s_backend->clear(s_backend->userdata, data,
                             state->color_clear_value, depth, stencil);
          }
-@@ -493,6 +979,19 @@ int rsx_process_method(rsx_state* state, u32 method, u32 data)
+@@ -493,6 +1069,19 @@ int rsx_process_method(rsx_state* state, u32 method, u32 data)
          state->blend_dirty = 1;
          return 0;
      }
@@ -21622,7 +21712,7 @@ index d8506de1..c1d46637 100644
  
      /* Depth */
      if (method == NV4097_SET_DEPTH_TEST_ENABLE) {
-@@ -510,6 +1009,15 @@ int rsx_process_method(rsx_state* state, u32 method, u32 data)
+@@ -510,6 +1099,15 @@ int rsx_process_method(rsx_state* state, u32 method, u32 data)
          state->depth_dirty = 1;
          return 0;
      }
@@ -21638,7 +21728,7 @@ index d8506de1..c1d46637 100644
  
      /* Stencil */
      if (method == NV4097_SET_STENCIL_TEST_ENABLE) {
-@@ -561,6 +1069,10 @@ int rsx_process_method(rsx_state* state, u32 method, u32 data)
+@@ -561,6 +1159,10 @@ int rsx_process_method(rsx_state* state, u32 method, u32 data)
          state->front_face = data;
          return 0;
      }
@@ -21649,7 +21739,7 @@ index d8506de1..c1d46637 100644
  
      /* Shader programs */
      if (method == NV4097_SET_SHADER_PROGRAM) {
-@@ -595,17 +1107,8 @@ int rsx_process_method(rsx_state* state, u32 method, u32 data)
+@@ -595,17 +1197,8 @@ int rsx_process_method(rsx_state* state, u32 method, u32 data)
       * backend can decompile the real VP (4 words = one NV40 instruction). */
      if (method >= NV4097_SET_TRANSFORM_PROGRAM &&
          method <  NV4097_SET_TRANSFORM_PROGRAM + 32 * 4) {
@@ -21669,7 +21759,7 @@ index d8506de1..c1d46637 100644
          return 0;
      }
      if (method == NV4097_SET_VERTEX_ATTRIB_OUTPUT_MASK) {
-@@ -622,11 +1125,54 @@ int rsx_process_method(rsx_state* state, u32 method, u32 data)
+@@ -622,11 +1215,54 @@ int rsx_process_method(rsx_state* state, u32 method, u32 data)
       * specular term only -- present in the framebuffer, invisible on screen.
       * SET_VERTEX_DATA2F/4UB/2S/4S are the other encodings of the same register
       * file; add them if a title needs them. */
@@ -21724,7 +21814,7 @@ index d8506de1..c1d46637 100644
          { static int _d = -1; if (_d < 0) _d = getenv("VDATA_DBG") ? 1 : 0;
            static int _n = 0;
            if (_d && _n < 400) { _n++;
-@@ -634,8 +1180,25 @@ int rsx_process_method(rsx_state* state, u32 method, u32 data)
+@@ -634,8 +1270,25 @@ int rsx_process_method(rsx_state* state, u32 method, u32 data)
          return 0;
      }
  
@@ -21751,7 +21841,7 @@ index d8506de1..c1d46637 100644
              fprintf(stderr, "[LOAD] transform_constant_load = %u\n", data); }
          state->transform_constant_load = data;
          return 0;
-@@ -653,7 +1216,11 @@ int rsx_process_method(rsx_state* state, u32 method, u32 data)
+@@ -653,7 +1306,11 @@ int rsx_process_method(rsx_state* state, u32 method, u32 data)
      }
      if (method == NV4097_INVALIDATE_L2) {
          /* Post-transform/L2 cache invalidate: the host keeps no such cache,
@@ -21764,7 +21854,7 @@ index d8506de1..c1d46637 100644
          return 0;
      }
  
-@@ -677,8 +1244,10 @@ int rsx_process_method(rsx_state* state, u32 method, u32 data)
+@@ -677,8 +1334,10 @@ int rsx_process_method(rsx_state* state, u32 method, u32 data)
                static int _max=-1; if(_max<0){const char*m=getenv("TCONST_MAX");_max=m?atoi(m):64;}
                int _hit = _en && (getenv("TCONST_ALL") ? (_n<_max) : (slot>=12 && slot<=30 && _n<400));
                if(_hit){ _n++; fprintf(stderr,"[TCONST] load=%u slot=%u lane=%u = %.4f\n", state->transform_constant_load, slot, lane, f); } }
@@ -21776,7 +21866,7 @@ index d8506de1..c1d46637 100644
                  fprintf(stderr, "[SEQ] upload c256.x=%.4f (load=%u)\n", f, state->transform_constant_load); }
              if (!state->vertex_constants_dirty) {
                  state->vertex_constants_lo = slot;
-@@ -698,6 +1267,7 @@ int rsx_process_method(rsx_state* state, u32 method, u32 data)
+@@ -698,6 +1357,7 @@ int rsx_process_method(rsx_state* state, u32 method, u32 data)
              state->primitive_type = data;
              state->in_begin_end = 1;
              state->begin_epoch++;
@@ -21784,7 +21874,7 @@ index d8506de1..c1d46637 100644
  
              /* Flush dirty state to backend before drawing */
              if (s_backend) {
-@@ -740,6 +1310,10 @@ int rsx_process_method(rsx_state* state, u32 method, u32 data)
+@@ -740,6 +1400,10 @@ int rsx_process_method(rsx_state* state, u32 method, u32 data)
                  state->texture_dirty = 0;
              }
          } else {
@@ -21795,7 +21885,7 @@ index d8506de1..c1d46637 100644
              state->in_begin_end = 0;
          }
          return 0;
-@@ -748,8 +1322,8 @@ int rsx_process_method(rsx_state* state, u32 method, u32 data)
+@@ -748,8 +1412,8 @@ int rsx_process_method(rsx_state* state, u32 method, u32 data)
      if (method == NV4097_DRAW_ARRAYS) {
          u32 first = data & 0xFFFFFF;
          u32 count = ((data >> 24) & 0xFF) + 1;
@@ -21806,7 +21896,7 @@ index d8506de1..c1d46637 100644
              fprintf(stderr, "[SEQ] DRAW surf0=0x%X c256.x=%.4f c257.y=%.4f\n",
                      state->surface_color_offset[0], state->vertex_constants[256][0],
                      state->vertex_constants[257][1]); }
-@@ -774,17 +1348,55 @@ int rsx_process_method(rsx_state* state, u32 method, u32 data)
+@@ -774,17 +1438,55 @@ int rsx_process_method(rsx_state* state, u32 method, u32 data)
          return 0;
      }
  
@@ -21863,7 +21953,7 @@ index d8506de1..c1d46637 100644
      if (method == NV4097_SET_INDEX_ARRAY_DMA) {
          state->index_array_dma = data;
          return 0;
-@@ -793,7 +1405,7 @@ int rsx_process_method(rsx_state* state, u32 method, u32 data)
+@@ -793,7 +1495,7 @@ int rsx_process_method(rsx_state* state, u32 method, u32 data)
          /* [23:0] first index, [31:24] count-1 (same packing as DRAW_ARRAYS). */
          u32 first = data & 0xFFFFFF;
          u32 count = ((data >> 24) & 0xFF) + 1;
@@ -21872,7 +21962,7 @@ index d8506de1..c1d46637 100644
          ps3_ms("rsx:draw_indexed");
          if (s_backend && s_backend->draw_indexed)
              s_backend->draw_indexed(s_backend->userdata, state->primitive_type,
-@@ -818,6 +1430,7 @@ int rsx_process_method(rsx_state* state, u32 method, u32 data)
+@@ -818,6 +1520,7 @@ int rsx_process_method(rsx_state* state, u32 method, u32 data)
       * GCM control register can report completion back to the guest and unblock
       * the spin. Class 0 (software) method, no subchannel state needed here. */
      if (method == 0x0050) {
@@ -21880,7 +21970,7 @@ index d8506de1..c1d46637 100644
          g_rsx_last_reference = data;
          return 0;
      }
-@@ -848,7 +1461,7 @@ int rsx_process_command_buffer(rsx_state* state, const u32* buf, u32 size)
+@@ -848,7 +1551,7 @@ int rsx_process_command_buffer(rsx_state* state, const u32* buf, u32 size)
      u32 pos = 0;
      u32 count = size / 4; /* size in dwords */
  

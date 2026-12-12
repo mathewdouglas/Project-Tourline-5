@@ -1,5 +1,12 @@
 # AGENTS.md
 
+RSX walker packet processing (2026-12-13). `RSX_PACKET_STATE=1` opts into
+direct vertex/index setup and SIMD vertex program and constant updates
+(runtime `31150f82`, test `scripts/test/rsx_packet_state.py`). Private 01.04
+Monza OFF/ON/ON/OFF, walker CPU 14.26 to 12.97 ms/frame and FPS 49.00 to
+50.72. SPU wait rose by 0.96 ms/frame, pacing mixed. Keep default off
+pending release, 02.11 and low-core checks. See docs/progress-gt5.md.
+
 W4 geometry and guarded index reuse (2026-12-13, 01.04 only). Keep
 `GT5P_NATIVE_GEOMETRY` and `GT5P_W4_IX` off by default. The combined Monza
 screen showed no throughput gain. IX mode 1 compares with the renderer,

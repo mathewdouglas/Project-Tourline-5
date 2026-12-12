@@ -1,5 +1,80 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-13, RSX walker packet processing (private Monza 01.04 screen).**
+
+`RSX_PACKET_STATE=1` opts into processing more of an incrementing FIFO packet
+inside `rsx_process_method_run` in the runtime's `libs/video/rsx_commands.c`.
+The existing walker bounds each call to the mapped part of one header on
+one IO page. No lookahead into another header, publication cache or new
+guest memory access is needed.
+
+- Consecutive vertex formats and offsets use the existing attribute handler
+  directly. Index address and DMA stop before DRAW_INDEX_ARRAY. BEGIN, END,
+  dirty state callbacks, draw coalescing, uploads, reports, barriers and
+  guest writes follow the existing paths.
+- SSSE3 builds byte-swap four dwords at once for full vectors of vertex
+  microcode and aligned transform constants. Integer compares preserve the
+  exact generation increments, including NaN payloads, signed zero and the
+  existing same-value switches. Previously untouched microcode always
+  advances generation. Partial extensions, tails and bank crossings use the
+  scalar run. Every valid constant write still marks the touched slots dirty.
+- Default off. The existing method-run and hot-method gates still apply.
+  Active replay capture disables the new paths. Unset the switch or use
+  `RSX_PACKET_STATE=0` to roll back. No change to either W4 default.
+
+`python scripts/test/rsx_packet_state.py` extracts the production run,
+attribute handler and state definition from the patched runtime. It compares
+the consumed count and entire state to the old run with scalar attribute
+and index setters. The harness controls the switch and stubs capture hooks.
+It checks generation changes, capture fallback and 24,000 randomized
+packets. It does not exercise GPU execution or the outer FIFO loop.
+
+Private executable `d6533e5d04fcb3907b1fd86246327d26cc56ec81a6f71f9dcad534a624aeff5e`
+used the [W4 comparison relink](w4-ix-consumer.md#measurements) with this
+command processor. Stale profile warnings on changed code. Monza 01.04,
+one boot per row, separate copies of the same shader cache and the same
+save seed. Set `GT5P_NATIVE_GEOMETRY=0 GT5P_W4_IX=0 RSX_CMD_CHECK=1`,
+`GT5P_FRAMEREC=@RaceStart+10,8 GT5P_FRAMEREC_CPU=1` and toggle
+`RSX_PACKET_STATE`. No frame generation or VSync. Opponent rosters vary.
+
+Guest seconds 2–12 from the longest monotonic clock segment in each frame
+CSV (release gate). Walker CPU, active wall and SPU wait are ms per frame.
+Clock is race seconds per wall second.
+
+| Run | Packet | FPS | Clock | Walker CPU | Active | SPU wait | p99 ms | >25 ms | >33.4 ms | Intervals |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| pkt1off | 0 | 48.97 | 0.9995 | 14.30 | 16.71 | 1.23 | 46.81 | 58 | 6 | 490 |
+| pkt1on | 1 | 50.53 | 0.9986 | 13.02 | 15.39 | 2.09 | 35.68 | 54 | 8 | 506 |
+| pkt2on | 1 | 50.92 | 0.9984 | 12.91 | 15.24 | 1.95 | 44.09 | 58 | 7 | 510 |
+| pkt2off | 0 | 49.04 | 0.9967 | 14.22 | 17.05 | 0.88 | 45.32 | 51 | 7 | 492 |
+
+Shorter recorder window using `scripts/diag/critpath.py` and
+`scripts/diag/w4_geometry.py` on the paired files. Walker busy includes
+preemption. W4 here is the wall time attributed to a running W4 lane on
+the critical path, excluding overlapping execution. All times in ms/cycle.
+
+| Run | Cycles | Cycle | Walker busy | Walker CPU | W4 | Draws/frame | New PSOs |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| pkt1off | 390 | 20.48 | 16.87 | 14.31 | 0.70 | 2043 | 276 |
+| pkt1on | 398 | 20.05 | 15.50 | 12.95 | 1.50 | 2039 | 274 |
+| pkt2on | 400 | 19.93 | 15.30 | 12.84 | 1.47 | 2040 | 278 |
+| pkt2off | 387 | 20.62 | 17.14 | 14.26 | 0.67 | 2040 | 275 |
+
+Both orders reduced walker CPU (mean 14.26 to 12.97 ms/frame) and improved
+throughput (49.00 to 50.72 FPS). The two CPU savings were 1.28 and 1.31 ms.
+Mean SPU wait rose from 1.06 to 2.02 ms. Critical-path attribution gives
+about 0.8 ms more to running W4 lanes. This suggests the faster walker
+reaches unfinished work sooner. It does not identify a particular W4 job
+as the cause. Intervals over 25 ms were mixed. No dropped/disjoint presents,
+recorder cycle exclusions, command-check reports or PSO failures. Screenshots
+around race second 17 showed track, mirror and HUD. No close cars were
+visible, so car rendering parity remains unverified.
+
+Keep this opt-in pending source-fit release profiling, 02.11 and low-core
+validation. Runtime commit `31150f82`. The full compatibility patch applied
+to a temporary index at `5244db9` and the resulting command processor matched
+the tested source byte for byte.
+
 **2026-12-13, W4 geometry and index reuse, 01.04 private screen.**
 
 The W4 publication hook now snapshots and widens u16 runs in one pass.
