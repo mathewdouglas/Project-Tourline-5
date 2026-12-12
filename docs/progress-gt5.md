@@ -1,5 +1,39 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-12, option 5 audit (skip CPU vertex analysis on GPU-fetch draws): nothing to remove (01.04 Monza, measured).**
+- **Question:** whether the walker's GPU-fetch path still counts, scans or classifies vertices for results it never uses, as GT6 did with distinct-vertex counting.
+- **Answer: no.**
+  - On GPU fetch, `ix_vertex` returns the guest index at once: no per-vertex hashing, conversion or distinct counting.
+  - The index decode and min/max are one fused SIMD pass (`RSX_IX_FAST`), and the range feeds the copy.
+  - `vgpu_finish_impl` already skips its key loop when `RSX_IX_FAST` is on.
+  - 0 uploads fell back to the CPU, and 0 were left to the CPU as sparse.
+- **Where the walker's per-draw time goes** (`RSX_DRAWPROF=1`, race, about 2,300 indexed calls per frame; `scratch/pv/dprof.err`): `draw_indexed` 6.5-6.8 ms/frame in total.
+
+  | Stage | ms/frame |
+  |---|---|
+  | upload | 2.7 |
+  | of which `vgpu_finish` | 1.85 |
+  | of which `ix_begin` | 0.17 |
+  | constants | 1.05-1.13 |
+  | `tex_snap` | 0.8-0.9 |
+  | `vs_lookup` | 0.55 |
+  | surface | 0.45-0.5 |
+  | record | 0.36 |
+  | merge | 0.1 |
+
+- **What `vgpu_finish` does** (`RSX_VTXSTAT=1`, per 5 s; `scratch/pv/vstat.err`):
+  - about 2,400 GPU-fetch uploads per frame;
+  - the cross-frame vertex cache compares about 5.5-7.4 MB of guest bytes per frame (stable streams once a frame, whole);
+  - the ring copies about 3.3-3.7 MB per frame (guest to mirror to upload heap);
+  - 145-150k new ring regions against 8-16k reused.
+
+  That is exact byte work. Removing the compares needs an identity proof (option 7); write-watch was measured slower in 0.3.4.
+- **Walker candidate found instead: `tex_snap_draw`, 0.8-0.9 ms/frame.**
+  - In the race, a volatile texture entry stays live, so every draw takes the SRW lock and checks 16 units against 16 entries.
+  - A snapshot is copied at most once per frame per texture.
+  - An exact cheaper check (a lock-free generation-tagged copy of the live offsets, or skipping units whose binding has not changed since the frame's snapshot) would shrink that cost.
+  - Not built.
+
 **2026-12-12, shared texture tables (`RSX_SRV_SHARE`, runtime, default on; 01.04 Monza measured).**
 - **What it does:** the replay pre-pass resolves every draw's texture units into the draw's own table (`DRAW_SRV_BASE + d * 16`). A draw whose resolution inputs equal those of the previous draw that resolved its own table (the "owner") now reuses the owner's result. It binds the owner's table (`srv_table_of`, used by the replay bind and by the interpreter's `fp_interp_bind`), takes the owner's flags (`tex_sc/dz/disp/mip/self/self_tgt/rtcube/shd`, `dz_sel`, `tex_rt[]`) and writes the owner's texture-scale constants into its own constant slot.
   - **Inputs compared:** the sampled-unit mask (`s_fp_used`, or all 16 with `RSX_SRV_FAST=0`) and those units' whole texture records; colour target and MRT offsets (which decide self-copy); stencil bit 26 (mask passes skip the self-copy); whether the draw has a constant slot.
