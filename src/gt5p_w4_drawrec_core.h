@@ -75,6 +75,7 @@ struct Rec {
     uint32_t nx;
     struct { uint32_t ea, len; } x[kMaxExtents];
     uint8_t cmd[kMaxCmd];
+    uint8_t bpkt[kMaxBatches];    /* method packet ordinal of each batch (coalescing stops at packet ends) */
     uint32_t next;                /* bucket chain, newest first */
     std::atomic<uint32_t> state;
     /* walker-only */
@@ -223,7 +224,7 @@ struct Engine {
     }
 
     /* Bytes [ea, ea+len) of this invocation's geometry, or nullptr. */
-    const uint8_t* geom_at(const Inv& v, uint32_t ea, uint32_t len) const {
+    static const uint8_t* geom_at(const Inv& v, uint32_t ea, uint32_t len) {
         for (uint32_t i = 0; i < v.nx; ++i) {
             const Extent& e = v.x[i];
             if (ea >= e.ea && (uint64_t)ea + len <= (uint64_t)e.ea + e.len)
@@ -234,12 +235,13 @@ struct Engine {
 
     /* Decode the exact command bytes about to be published. */
     static void decode(Rec& r, const uint8_t* cmd, uint32_t len) {
-        uint32_t i = 0;
+        uint32_t i = 0, pk = 0;
         r.prim = kNone; r.idx_off = kNone; r.idx_fmt = kNone; r.fp = kNone;
         while (i + 4 <= len) {
             const uint32_t h = be32(cmd + i);
             i += 4;
             if (h == 0) continue;                              /* NOP */
+            ++pk;
             /* old jump, new jump (bit 0), call (bit 1), return */
             if ((h & 0xE0000003u) == 0x20000000u || (h & 3u) != 0u || h == 0x00020000u) {
                 r.flags |= F_JUMP; break;
@@ -261,6 +263,7 @@ struct Engine {
                     if (r.nb >= kMaxBatches) { r.flags |= F_TOO_MANY; continue; }
                     r.b[r.nb].first = d & 0xFFFFFFu;
                     r.b[r.nb].count = ((d >> 24) & 0xFFu) + 1u;
+                    r.bpkt[r.nb] = (uint8_t)pk;
                     r.nb++;
                 } else if (m == 0x1710u) r.flags |= F_INVALIDATE;
                 else if (m == 0x08E4u) { r.flags |= F_FP_PATCH; r.fp = d; }
@@ -274,7 +277,26 @@ struct Engine {
         const uint32_t slot = n.fetch_add(1, std::memory_order_relaxed);
         if (slot >= cap) { st.rec_drops.fetch_add(1, std::memory_order_relaxed); return; }
         Rec& r = recs[slot];
+        build_rec(v, src, sz, resolve, r);
         r.gen = gen.fetch_add(1, std::memory_order_relaxed) + 1;
+        for (int f = 0; f < 12; ++f) if (r.flags & (1u << f)) st.flag_count[f].fetch_add(1, std::memory_order_relaxed);
+        r.consumed_idx = 0; r.consumed_calls = 0;
+        r.state.store(REC_PENDING, std::memory_order_relaxed);
+        lock.lock_excl(lock.ctx);
+        const uint32_t bk = bucket_of(r.cmd_ea);
+        r.next = buckets[bk];
+        buckets[bk] = slot;
+        lock.unlock_excl(lock.ctx);
+        v.pending = slot;
+        st.recs.fetch_add(1, std::memory_order_relaxed);
+    }
+
+    /* Storage-free record of the command bytes src[0..sz) about to be published by
+     * invocation v (sz <= kMaxCmd), with per-batch index range/hash from v's own
+     * geometry. Pure: also used by the GT5P_W4_IX producer. */
+    static void build_rec(const Inv& v, const uint8_t* src, uint32_t sz, ResolveFn resolve, Rec& r,
+                          bool batch_stats = true) {
+        r.gen = 0; r.flags = 0; r.attr_mask = 0; r.nb = 0; r.nx = 0;
         r.spu_ctx = v.spu_ctx;
         r.cmd_ea = v.cmd_ea; r.cmd_io = v.cmd_ea - v.io_base; r.cmd_len = sz;
         std::memcpy(r.cmd, src, sz);
@@ -291,7 +313,9 @@ struct Engine {
         if (!u16) r.flags |= F_IDX_NOT_U16;
         if (!main) r.flags |= F_IDX_NOT_MAIN;
         /* Per-batch index range and hash from the geometry this invocation wrote. */
-        if (u16 && main && r.idx_off != kNone && resolve) {
+        if (!batch_stats) {
+            /* caller derives index data itself */
+        } else if (u16 && main && r.idx_off != kNone && resolve) {
             for (uint32_t k = 0; k < r.nb; ++k) {
                 Batch& b = r.b[k];
                 const uint32_t o0 = r.idx_off + b.first * 2u, nbytes = b.count * 2u;
@@ -311,16 +335,6 @@ struct Engine {
         }
         r.nx = v.nx < kMaxExtents ? v.nx : kMaxExtents;
         for (uint32_t k = 0; k < r.nx; ++k) { r.x[k].ea = v.x[k].ea; r.x[k].len = v.x[k].len; }
-        for (int f = 0; f < 12; ++f) if (r.flags & (1u << f)) st.flag_count[f].fetch_add(1, std::memory_order_relaxed);
-        r.consumed_idx = 0; r.consumed_calls = 0;
-        r.state.store(REC_PENDING, std::memory_order_relaxed);
-        lock.lock_excl(lock.ctx);
-        const uint32_t bk = bucket_of(r.cmd_ea);
-        r.next = buckets[bk];
-        buckets[bk] = slot;
-        lock.unlock_excl(lock.ctx);
-        v.pending = slot;
-        st.recs.fetch_add(1, std::memory_order_relaxed);
     }
 
     void put_done(Inv& v) {

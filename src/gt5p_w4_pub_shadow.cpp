@@ -298,11 +298,14 @@ DWORD WINAPI arm_thread(LPVOID) {
 
 /* GT5P_W4_DRAWREC (native W4 draw records) shares these hook entries. */
 #include "gt5p_w4_drawrec_impl.h"
+/* GT5P_W4_IX (guarded native index preparation) shares them too. */
+#include "gt5p_w4_ixcons_impl.h"
 
 extern "C" {
 
 void gt5p_w4_pub_shadow_start(void) {
     gt5p_w4_drawrec_start();
+    gt5p_w4_ix_start();
     const char* env = std::getenv("GT5P_W4_PUB_SHADOW");
     if (!env || !env[0] || env[0] == '0') return;
     double a = 0.0, b = 0.0;
@@ -340,6 +343,7 @@ void gt5p_w4_pub_geom_begin(spu_context* ctx) {
 
 void gt5p_w4_pub_enter(spu_context* ctx) {
     if (__builtin_expect(g_dr_hooks != 0, 0)) dr_enter(ctx);
+    if (__builtin_expect(g_ix_hooks != 0, 0)) ix_enter(ctx);
     if (__builtin_expect(!g_ps3_w4_pub_shadow_open, 1)) return;
     SlotGuard g;
     if (!g.active) return;
@@ -366,6 +370,7 @@ void gt5p_w4_pub_cmd_prep(spu_context* ctx) {
 
 void gt5p_w4_pub_abort(spu_context* ctx) {
     if (__builtin_expect(g_dr_hooks != 0, 0)) dr_abort();
+    if (__builtin_expect(g_ix_hooks != 0, 0)) ix_close();
     if (__builtin_expect(!g_ps3_w4_pub_shadow_open, 1)) return;
     SlotGuard g;
     if (!g.active) return;
@@ -376,6 +381,8 @@ void gt5p_w4_pub_abort(spu_context* ctx) {
 void gt5p_w4_pub_put16k(spu_context* ctx) {
     if (__builtin_expect(g_dr_hooks != 0, 0))
         dr_put(ctx, ctx->gpr[8]._u32[0], ctx->gpr[9]._u32[0], ctx->gpr[10]._u32[0]);
+    if (__builtin_expect(g_ix_hooks != 0, 0))
+        ix_put(ctx, ctx->gpr[8]._u32[0], ctx->gpr[9]._u32[0], ctx->gpr[10]._u32[0]);
     if (__builtin_expect(!g_ps3_w4_pub_shadow_open, 1)) return;
     SlotGuard g;
     if (!g.active) return;
@@ -391,6 +398,8 @@ void gt5p_w4_pub_put16k(spu_context* ctx) {
 void gt5p_w4_pub_put_tail(spu_context* ctx) {
     if (__builtin_expect(g_dr_hooks != 0, 0))
         dr_put(ctx, ctx->gpr[8]._u32[0], ctx->gpr[9]._u32[0], ctx->gpr[7]._u32[0]);
+    if (__builtin_expect(g_ix_hooks != 0, 0))
+        ix_put(ctx, ctx->gpr[8]._u32[0], ctx->gpr[9]._u32[0], ctx->gpr[7]._u32[0]);
     if (__builtin_expect(!g_ps3_w4_pub_shadow_open, 1)) return;
     SlotGuard g;
     if (!g.active) return;
@@ -405,6 +414,7 @@ void gt5p_w4_pub_put_tail(spu_context* ctx) {
 
 void gt5p_w4_pub_put_done(spu_context* ctx) {
     if (__builtin_expect(g_dr_hooks != 0, 0)) dr_put_done();
+    if (__builtin_expect(g_ix_hooks != 0, 0)) ix_put_done();
     if (__builtin_expect(!g_ps3_w4_pub_shadow_open, 1)) return;
     SlotGuard g;
     if (!g.active) return;
@@ -414,6 +424,7 @@ void gt5p_w4_pub_put_done(spu_context* ctx) {
 
 void gt5p_w4_pub_exit(spu_context* ctx) {
     if (__builtin_expect(g_dr_hooks != 0, 0)) dr_exit();
+    if (__builtin_expect(g_ix_hooks != 0, 0)) ix_close();
     if (__builtin_expect(!g_ps3_w4_pub_shadow_open, 1)) return;
     SlotGuard g;
     if (!g.active) return;
