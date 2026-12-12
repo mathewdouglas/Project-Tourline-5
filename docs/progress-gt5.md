@@ -1,5 +1,30 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-12, shared texture tables (`RSX_SRV_SHARE`, runtime, default on; 01.04 Monza measured).**
+- **What it does:** the replay pre-pass resolves every draw's texture units into the draw's own table (`DRAW_SRV_BASE + d * 16`). A draw whose resolution inputs equal those of the previous draw that resolved its own table (the "owner") now reuses the owner's result. It binds the owner's table (`srv_table_of`, used by the replay bind and by the interpreter's `fp_interp_bind`), takes the owner's flags (`tex_sc/dz/disp/mip/self/self_tgt/rtcube/shd`, `dz_sel`, `tex_rt[]`) and writes the owner's texture-scale constants into its own constant slot.
+  - **Inputs compared:** the sampled-unit mask (`s_fp_used`, or all 16 with `RSX_SRV_FAST=0`) and those units' whole texture records; colour target and MRT offsets (which decide self-copy); stencil bit 26 (mask passes skip the self-copy); whether the draw has a constant slot.
+  - **Global state that must be as the owner left it:** the target-table generation (`s_rtm_gen`, bumped by every `off_rt_get`/`off_rt_retire`), the sub-viewport capture count, and the display/depth copy pointers.
+  - **Exclusions:** the scene/HUD boundary draw (`FR->mv.disp`) never shares and is never shared from, because `mv_substitute`/`dlss_substitute` rewrite its own table at replay. Owners never cross frames.
+  - **Why repeated uploads are safe to skip:** `vp_upload_tex_slot` returns a slot already used this frame without a check, so the owner's slot is what the draw would get.
+  - **Switches:** `=0` resolves every draw as before; `=2` check mode resolves every candidate itself and compares views (`s_srvc`), flags and constants against the owner's, printing `[srv-share]` mismatches. A `[srv-share]` line every 600 frames gives the shared share.
+  - **Caveats:** diagnostics that print from inside the unit loop see owners only. Interpreter copies of units outside the program's sampled mask come from the owner's (unwritten, unread) slots instead of the draw's own.
+  - **Commits:** runtime `perf/draw-cpu` `7af8f11e`; patch sections for `rsx_d3d12_backend.c` and `rsx_fp_interp_backend.inc` regenerated (identical at `9b522f15` before), and a fresh 5244db9 plus the patch gives both files exactly.
+- **Small fix from the request:** already done in step B (the `RSX_TEX_MIP_VIEWS` getenv is read once into a static, and `GetDesc` is called once).
+- **Engine:** `D:\pt5-release\rtshare-exe\gt5.exe` (`b8ab956d...`, map beside it), built the same way as the five-switch engine (0.5.1-rc-104 objects, PGO profile kept).
+- **Check mode** (`RSX_SRV_SHARE=2 RSX_CMD_CHECK=1`, one Monza run): about 2.5 million candidate draws compared, **0 mismatches**, 0 `CMD_CHECK`/`PSO FAIL`, race clock 0.998 (`scratch/pv/share-check.err`).
+- **Hit rate (on):** 79% in the menus, 56% at loading, **33-35% in the race**, close to Ascension-R's reported 33% for its adjacent-draw pre-pass. Picture correct (`scratch/pv/share-on.menu2.png`).
+- **Instrumented split** (`PERF=20`, race windows): pre-pass texture resolution 3.95 -> 3.05 ms/frame, `vp_upload_tex_slot` calls 4,600 -> 2,900 per frame (`scratch/pv/prof-srv.err`, `share-on.err`). The 0.45 ms/frame "textures" figure in the earlier replay profile is the replay loop's bind work, not this pre-pass.
+- **A/B** (`=0` against `=1`, no profilers, order OFF ON ON OFF OFF ON; `D:\pt5-release\rtshare-ab\results.json`):
+
+  | | OFF | ON |
+  |---|---|---|
+  | replay work ms/f | 10.55, 10.37, 10.27 (mean 10.40) | 10.10, 9.77, 9.57 (mean 9.81) |
+  | FPS | 52.17, 51.08, 52.15 (mean 51.80) | 51.53, 52.04, 50.95 (mean 51.51) |
+  | walker active ms/f | 15.71, 16.37, 15.95 | 16.13, 16.14, 16.59 |
+  | race clock | 0.999 | 0.999 |
+
+- **Reading:** replay work is lower with sharing on in all three pairs (-0.45, -0.60, -0.70 ms/f; mean **-0.59 ms/f, -5.6%**). FPS does not follow (-0.3 mean, 1 of 3 pairs higher), within run-to-run noise. Monza's frame is set by the walker and the game's SPU work, not by the replay thread, so the replay saving shows up as replay-thread headroom, not frames. Walker active time was +0.28 ms/f higher in the on arm; the walker does not run this code, so this is read as noise, not established. **No FPS gain is claimed.** Not measured: 2.11, the car list (79% menu hit rate, where the replay may matter more), and low-core machines.
+
 **2026-12-12, five draw-CPU switches: live check and same-exe Monza A/B (01.04).**
 - **Engine:** `D:\pt5-release\rtperf-exe\gt5.exe` (`09a8fc4c...`, map beside it): the 0.5.1-rc-104 objects with `rsx_d3d12_backend.c` and `rsx_commands.c` from `perf/draw-cpu` `9b522f15`, compiled with the release flags and its PGO profile (stale for the changed functions, the same in both arms). Harness: `release_gate.py`'s `monza_104` scene (SLS, race clock 2-12 s, bench stage `bench-775e252-monza`), arms by env only. Results: `D:\pt5-release\rtperf-ab\results.json` and per-run CSVs.
 - **Check mode** (`RSX_GF_DEFCMP=2 RSX_GVA_CACHE=2 RSX_RT_FIND_FAST=2 RSX_CMD_CHECK=1`, one run): 0 `[gf-defcmp]`, `[gva-cache]` or `[rt-find]` lines, 0 `CMD_CHECK`/`PSO FAIL`, race clock 0.999; the race frame draws correctly (mirror, HUD, all standings names; `scratch/pv/perfab-0-check.menu2.png`).
