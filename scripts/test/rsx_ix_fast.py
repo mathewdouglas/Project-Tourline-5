@@ -77,11 +77,21 @@ HARNESS = r'''
 #include <stdlib.h>
 #include <string.h>
 #include "libs/video/rsx_ix_fast.h"
+#include "include/ps3emu/w4_pub_shadow.h"
+#include "include/ps3emu/w4_ix.h"
 
 typedef uint8_t u8;
 typedef uint16_t u16;
 typedef uint32_t u32;
 typedef uint64_t u64;
+
+/* Exercise the renderer's own index decode with W4 hooks disabled. */
+volatile int g_ps3_w4_pub_shadow_open, g_ps3_w4_ix_mode, g_ps3_w4_drawrec_open;
+ps3_w4_pub_shadow_cbs g_ps3_w4_pub_shadow;
+ps3_w4_ix_fn g_ps3_w4_ix;
+static struct { int set, gf; u32 minmax, carry, vmin, vmax; } s_drw;
+u32 cellGcm_trace_getoff(void) { abort(); }
+#define w4_ix_decode(...) abort()
 
 /* Minimal rsx_state matching fields read by the production indexed upload path */
 typedef struct {

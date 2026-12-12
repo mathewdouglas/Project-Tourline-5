@@ -1,5 +1,76 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-13, batching transient vertex uploads on replay.**
+
+`RSX_VRAW_BATCH=1` in the D3D12 backend keeps the normal draw-time copy
+from guest memory into a CPU mirror. The walker compares the live bytes for
+ring reuse and extends or replaces regions as before. Replay copies the used
+prefix of the mirror to the mapped upload heap once after the GPU wait,
+before either early or late command submission. This also runs when VRAM
+staging is disabled. It shifts the second copy off the walker and combines
+small writes. It does not reduce the guest bytes read or eliminate the
+second copy. The contiguous upload includes alignment holes and guard
+bytes. Vertex formats, grouping, index handling, guest writes, W4 publication
+and the persistent vertex area remain unchanged.
+
+The mirror has one half per frame parity (48 MiB extra at default size).
+`rt_submit` publishes the completed extent in the job before switching
+recording to the other half. Replay reads its own parity and extent.
+`rt_wait_idle` prevents recycling that half during replay. Synchronous
+rendering uses the live cursor. Allocation failure or a nonzero
+`RSX_VTXGPU_FLOATIN` uses immediate uploads. Unset or zero rolls back.
+
+Both arms also check the stream identity after a region hash match and
+bound the comparison against the actual copied length. With padded
+vertices, an adjacent batch can begin after the preceding copy ends.
+Subtracting that start from the end previously underflowed an unsigned
+length. Such gaps and hash collisions now take the fresh-copy path.
+
+`scripts/test/rsx_vraw_batch.py` extracts production ring placement,
+comparison, staging and flush functions with synthetic memory, two frame
+slots and a stub page map. It compares referenced bytes for four alignments
+after recording both frames and changing guest data. Other cases cover
+remapped and missing pages, extension, replacement, conflicting layout,
+gaps, capacity, callbacks and fallback. It simulates the handoff serially.
+
+Runtime `644e12ef`. The full patch applied to a fresh index at 5244db9
+and reproduced the tested backend blob. The differential test and
+`scripts/test/rsx_ix_fast.py` passed. Updated the latter's disabled W4
+stubs to compile the current indexed upload path.
+
+Private 01.04 Monza, same exe `9a29a7d0...` in run order. Relinked the
+vertex program experiment's objects with the new backend (stale profile
+warnings on changed code), without the concurrent walker affinity change.
+Separate copies of one warmed cache and seed. Packet state and command
+checks on, VP reuse and W4 experiments off. Frame recorder CPU enabled
+at RaceStart+10 for eight seconds. Files in `D:\pt5-geom104\rawbatch`,
+local drivers `scratch/raw_race.py`, `raw_read.py` and `raw_crowd.py`.
+
+Race clock seconds 2-12. Times in ms/frame. Replay and early copy are
+wall times, with the flush included in early copy. Late is the percentage
+of presentation intervals over 25 ms. Clock is guest seconds per wall second.
+
+| Run | Walker CPU | Active | SPU wait | Replay | Early copy | FPS | Clock | Late % | p99 ms |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| raw1off | 13.74 | 15.33 | 4.09 | 10.87 | 0.178 | 45.76 | 0.9948 | 22.17 | 50.79 |
+| raw1on | 13.45 | 15.48 | 4.04 | 10.80 | 0.618 | 45.81 | 0.9986 | 19.65 | 44.71 |
+| raw2on | 13.13 | 15.19 | 2.44 | 11.08 | 0.604 | 45.86 | 0.9695 | 17.55 | 79.75 |
+| raw2off | 12.97 | 15.65 | 1.85 | 10.56 | 0.185 | 49.85 | 0.9972 | 11.02 | 41.23 |
+
+Crowded section (recorder seconds 5-7, same definition as the affinity
+screen), 73/77/62/84 cycles, none excluded. Walker CPU in run order was
+15.22/14.97/15.43/14.53 ms per cycle. W4 summed lane CPU was
+78.74/75.98/75.81/72.36 ms. The two baselines differed substantially
+in wait time. Neither the full window nor the crowded section shows
+repeatable walker savings. Early copy took 0.44 and 0.42 ms longer.
+The second enabled run also lost race clock and had poor p99 pacing.
+Keep batching off. No claim of a causal FPS loss from this small sample.
+
+All runs passed command checks with no reported drops, disjoints or
+PSO failures. The screenshots show the scene and HUD after the field
+had left, so close-car visual parity remains unchecked. No release,
+02.11, low-core or combined affinity result.
+
 **2026-12-13, walker on its own CPU (`GT5P_WALKER_CPUS`, port, default off; 01.04 Monza measured: gain).**
 
 `src/gt5p_present.cpp`. `GT5P_WALKER_CPUS=<hex>` pins the walker (present) thread to those

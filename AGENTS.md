@@ -1,5 +1,11 @@
 # AGENTS.md
 
+Transient vertex uploads (2026-12-13). Keep `RSX_VRAW_BATCH` off. Moving
+the upload copy to replay added about 0.43 ms/frame to early copy with
+inconsistent walker CPU and FPS in two Monza 01.04 pairs without walker
+affinity. Runtime `644e12ef`, test `scripts/test/rsx_vraw_batch.py`,
+see docs/progress-gt5.md. Ring identity and bounds checks apply in both modes.
+
 Walker CPU (2026-12-13). `GT5P_WALKER_CPUS=800` (default off) gives the walker
 logical CPU 11 alone; lanes, replay and the process default CPU set avoid it. Monza 01.04,
 4 base and 3 on boots: FPS 50.44 to 53.02, walker preemption 2.49 to 0.34 ms/frame. A whole
