@@ -1,5 +1,43 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-12, critical-path profile of the Monza frame (`scripts/diag/critpath.py`, 01.04, measured).**
+- **Question:** exactly what the frame time is spent on, so work goes where it shortens the frame.
+- **Tool:** `scripts/diag/critpath.py <rec.csv> [--map] [--json]` reads a `GT5P_FRAMEREC` record. A frame is one walker cycle (user command 0 to the next), as in `framerec.py`. Every moment of it goes to exactly one cause:
+  - the walker's own work;
+  - its waits, each followed back up the chain: covering SPU PUT -> the producing lane run -> that pass's dispatch -> the latest ready event before it -> the releasing lane run or PPU thread, recursively; main-ring and new-command waits go to gFKsE (running, or blocked in a call over 20 us);
+  - replay and GPU-fence submit waits.
+  The causes add up to the cycle (checked: attributed = mean cycle).
+- **Recorder additions** (port only, `src/gt5p_framerec.cpp`):
+  - `GT5P_FRAMEREC=@<milestone>+<s>,<len>` opens the window relative to a milestone, e.g. `@RaceStart+10,8`. Note: the race clock starts about 7.8 s after the `RaceStart` milestone, so `+10,8` covers about race clock 2-10 s (the gate measures 2-12 s).
+  - `GT5P_FRAMEREC_CPU=1` adds each thread's CPU cycle count to every event (8th column, `#tsc_hz`), so each cause splits into the CPU its thread used and time off the CPU (interpolated between that thread's events; exact for the walker's busy time).
+  - Both are off unless set; `framerec.py` reads the extra column.
+- **Validation:** over the record's exact window the gate's frame CSV agrees (walker active 16.46 against 16.47 ms, main-ring waits 3.61 against 3.55, replay 0.37, GPU 0.17). 0 events dropped; FPS with the recorder on 51.9 (normal for this engine).
+- **Result** (engine `D:\pt5-release\rtcrit-exe\gt5.exe`, release-gate Monza, `@RaceStart+10,8`, 412 frames, 19.38 ms mean; `D:\pt5-release\rtcrit\crit2.csv/.json`):
+
+  | What the frame waited on | ms/frame | share | CPU | off CPU |
+  |---|---|---|---|---|
+  | walker's own work | 16.18 | 83.5% | 13.83 | 2.35 |
+  | gFKsE (frame build) running, walker waiting for its commands | 1.78 | 9.2% | 1.62 | 0.15 |
+  | W4 lane (car pass) producing a parked word | 0.39 | 2.0% | 0.34 | 0.05 |
+  | SPU-ring waits with no covering PUT | 0.20 | 1.0% | | |
+  | user-command delivery | 0.20 | 1.0% | | |
+  | gFKsE blocked in calls (syscall 107, HLEs) | ~0.4 | ~2% | | |
+  | replay thread, GPU fence | 0.19 | 1.0% | | |
+  | W5, W6, SPURS scheduling | 0.04 | 0.2% | | |
+
+- **Reading:**
+  - The frame is the walker. W6 (the busiest SPU lane, ~15-18 ms a frame) is not on the critical path (0.03 ms/frame): it has slack. W4 is on it for 0.4 ms. Replay and GPU are off it.
+  - Walker CPU 13.8 ms: draw recording about 6.5-6.8 (`RSX_DRAWPROF`, option 5 audit) and command interpretation about 7 (m143c/m144: inline image transfers the largest known class).
+  - **The walker's 2.35 ms "busy but off CPU" is preemption.** Outside sampler (`os_state.exe`, `D:\pt5-release\rtcrit\crit3.os.csv`; the sampler perturbs, FPS 48.5): running 67.6%, ready without a CPU 17.9%, waiting 14.1% (matching its logged waits). The walker runs at normal priority (dynamic 12-13) on mask `FC3`. The SPURS lanes (ABOVE_NORMAL, 13-14) and the replay thread (14) share those CPUs; when the walker was ready, on average 6.4 lanes and the replay thread were running.
+- **Walker priority experiment** (`GT5P_WALKER_PRIO=above|highest|critical`, port, `src/gt5p_present.cpp`, unset = normal as before):
+  - A/B `normal` against `highest` (order OFF ON ON OFF OFF ON; `D:\pt5-release\rtcrit\wprio-ab\results.json`): FPS OFF/ON 51.14/53.55, 50.43/52.44, 47.65/46.83 (the third pair degraded in both arms, race clock 0.98/0.96). Walker active lower in all three pairs (-1.7 ms/frame), walker SPU waits +1.3 ms/frame.
+  - Critical path with `highest` (`crit4`, 393 frames, 20.32 ms): walker busy 14.93 (CPU 14.76, preempted 0.17); W4 now 1.69 ms on the path (its lanes preempted 0.48); SPU-ring waits without a covering PUT 1.16.
+  - **Reading:** the preemption moves to W4's lanes on the shared CPUs, and the walker's own CPU rises about 0.9 ms (more park retries while it waits). No gain is established; it stays off.
+- **What to work on, in order** (from this profile):
+  1. **Walker CPU (13.8 ms/frame)**: draw recording (upload/`vgpu_finish`, constants) and command interpretation (inline transfers). Each ms removed here shortens the frame until W4 or gFKsE takes over.
+  2. **Walker CPU time that does not come from the lanes' share**: about 2.35 ms/frame of preemption. Priority alone moves it to W4; a CPU the lanes do not use would be the test.
+  3. Not worth working on for frame time at Monza: W6, W5, replay, GPU. W4 and gFKsE matter only after the walker is faster.
+
 **2026-12-12, `tex_snap_draw` memo (`RSX_TEX_SNAP_MEMO`, runtime, default off; 01.04 Monza measured: no gain).**
 - **What it does:** in a race one volatile texture entry stays live, so every draw took the SRW lock and compared 16 units with 16 entries. With the memo on, a draw skips the locked pass when its bindings (the offset of each set, non-cube unit), the frame, the recording frame set and a snapshot generation all equal those of the last draw whose full pass changed nothing.
   - **The generation `s_tex_snap_gen`** is bumped by every writer of what the pass reads: volatile mark, sweep and expiry, the pass's own copies, the copy-protection snapshot paths, and the frame-done and next-frame resets.

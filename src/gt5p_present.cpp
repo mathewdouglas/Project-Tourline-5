@@ -1064,6 +1064,16 @@ static DWORD WINAPI present_thread(LPVOID)
     ps3_name_thread(L"present");
     gt5p_start_sampler();
     if (host_avoid_mask()) SetThreadAffinityMask(GetCurrentThread(), host_avoid_mask());
+    /* GT5P_WALKER_PRIO=above|highest|critical (unset: normal, as before). This thread walks the
+     * FIFO, and its cycle is the frame (scripts/diag/critpath.py): at normal priority the SPURS
+     * lanes and the replay thread (ABOVE_NORMAL) preempt it on the CPUs it shares with them. */
+    if (const char* wp = getenv("GT5P_WALKER_PRIO")) {
+        const int pr = !_stricmp(wp, "above") ? THREAD_PRIORITY_ABOVE_NORMAL
+                     : !_stricmp(wp, "highest") ? THREAD_PRIORITY_HIGHEST
+                     : !_stricmp(wp, "critical") ? THREAD_PRIORITY_TIME_CRITICAL : THREAD_PRIORITY_NORMAL;
+        if (pr != THREAD_PRIORITY_NORMAL && SetThreadPriority(GetCurrentThread(), pr))
+            fprintf(stderr, "[sched] walker (present) thread priority: %s\n", wp);
+    }
     const char* title = getenv("PS3_TITLE");
     if (!title || !*title) title = GT5P_DEFAULT_WINDOW_TITLE;
 

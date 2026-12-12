@@ -1,5 +1,11 @@
 # AGENTS.md
 
+Latest frame profile (2026-12-12): `scripts/diag/critpath.py` gives every ms of the Monza frame one cause from a
+`GT5P_FRAMEREC=@RaceStart+10,8 GT5P_FRAMEREC_CPU=1` record (milestone-relative window, per-event thread CPU). The
+frame is the walker: 16.2 of 19.4 ms is its own work (13.8 CPU, 2.35 preempted by ABOVE_NORMAL lanes and replay on
+shared CPUs); gFKsE 1.8, W4 0.4, W6/W5/replay/GPU off the path. `GT5P_WALKER_PRIO=highest` moved the preemption onto
+W4's lanes: no gain established, off. Work on walker CPU first. See progress-gt5.md, 2026-12-12.
+
 Latest walk destinations (2026-12-04, m146): the live Monza opening's ~5,000 NV308A transfers per frame are
 fragment-program inline-constant patches. 91-96% of words land on constant slots that draws visit, and the surface
 base is the program itself (~540 programs/s). 65-79% of the words store the value already in place, and no foreign

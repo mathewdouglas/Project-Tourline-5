@@ -58,7 +58,7 @@ for line in open(a.rec):
         elif p[0] == "#image": meta.setdefault("images", {})[int(p[1])] = int(p[2], 16)
         else: meta[p[0][1:]] = p[1:]
         continue
-    q, tid, seq, k, x, y, z = line.rstrip("\n").split(",")
+    q, tid, seq, k, x, y, z = line.rstrip("\n").split(",")[:7]   # GT5P_FRAMEREC_CPU adds an 8th
     ev.append((int(q), tid, int(seq), k, int(x), int(y), int(z)))
 hz = int(meta["qpc_hz"][0])
 ms = lambda d: d * 1000.0 / hz

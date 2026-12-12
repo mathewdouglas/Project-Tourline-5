@@ -18,6 +18,16 @@
  * every slot to be idle (bounded, 2 s) before reading anything, so no event is written during or
  * after the dump. A writer that saw the window closed writes nothing.
  *
+ * GT5P_FRAMEREC=@<milestone>+<start s>,<length s> starts the window that long after the named
+ * milestone was first seen (e.g. @RaceStart+4,6), so runs whose loading takes a different time
+ * record the same stretch of the race. The armer polls the milestone every 50 ms; the pool is
+ * still allocated and touched 3 s ahead. The record notes the milestone in #at.
+ *
+ * GT5P_FRAMEREC_CPU=1 also stores the writing thread's CPU cycle count with every event
+ * (QueryThreadCycleTime, about 0.1 us) as an eighth column, and the TSC rate (#tsc_hz) measured
+ * over the window, so a reader can tell a thread's work from its time off the CPU. Off by default:
+ * the record then has seven columns as before.
+ *
  * Output (GT5P_FRAMEREC_OUT, default scratch/pv/framerec.csv), written after the window:
  *   #framerec 2, #qpc_hz <hz>, #armed <qpc> <qpc end>, #pool <events> <chunks used> <alloc ok>,
  *   #quiesce <ms> <writers still busy>, #env NAME=VALUE (GT5P_, RSX_, SPURS_, SPU_, PS3_, GCM_,
@@ -30,15 +40,17 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <intrin.h>
 
 extern "C" {
 #include "ps3emu/framerec.h"
 void* spu_image_fn(int image_id);   /* runtime/spu/spu_channels.c */
+long long pad_milestone_age_ms(const char* name);   /* libs/input/cellPad.c: -1 until seen */
 }
 
 namespace {
-struct Ev { uint64_t qpc; uint32_t kind, a, b, c; };
-static_assert(sizeof(Ev) == 24, "event layout");
+struct Ev { uint64_t qpc; uint64_t cyc; uint32_t kind, a, b, c; };
+static_assert(sizeof(Ev) == 32, "event layout");
 
 constexpr uint32_t kChunk = 32768;
 constexpr int kSlots = 256;
@@ -59,6 +71,10 @@ uint32_t* s_chunk_n;      /* events written in each chunk */
 uint32_t* s_chunk_owner;  /* slot index of each chunk */
 uint32_t* s_chunk_next;   /* the owner's next chunk, in order */
 bool s_alloc_ok;
+bool s_cpu;               /* GT5P_FRAMEREC_CPU=1: thread cycles with each event */
+uint64_t s_tsc0, s_tsc1;  /* TSC at the window's ends, for #tsc_hz */
+char s_at[64];            /* the milestone the window is relative to, or empty */
+double s_at_start;
 
 struct T { Slot* s; int slot; uint32_t chunk, n, last; bool noslot; };
 thread_local T t;
@@ -85,6 +101,8 @@ void rec(uint32_t kind, uint32_t a, uint32_t b, uint32_t c)
     }
     Ev& e = s_pool[(size_t)t.chunk * kChunk + t.n];
     e.qpc = (uint64_t)q.QuadPart; e.kind = kind; e.a = a; e.b = b; e.c = c;
+    e.cyc = 0;
+    if (s_cpu) { ULONG64 cy = 0; QueryThreadCycleTime(GetCurrentThread(), &cy); e.cyc = (uint64_t)cy; }
     s_chunk_n[t.chunk] = ++t.n;
     s->busy.store(0, std::memory_order_release);
 }
@@ -115,6 +133,9 @@ void dump(const char* path, uint64_t q0, uint64_t q1, double quiesce_ms, int sti
     fprintf(f, "#framerec 2\n#qpc_hz %lld\n#armed %llu %llu\n#pid %lu\n#pool %u %u %d\n#quiesce %.3f %d\n",
             (long long)hz.QuadPart, (unsigned long long)q0, (unsigned long long)q1,
             (unsigned long)GetCurrentProcessId(), s_pool_events, used, s_alloc_ok ? 1 : 0, quiesce_ms, still_busy);
+    if (s_at[0]) fprintf(f, "#at %s %.3f\n", s_at, s_at_start);
+    if (s_cpu && q1 > q0)
+        fprintf(f, "#tsc_hz %.0f\n", (double)(s_tsc1 - s_tsc0) * (double)hz.QuadPart / (double)(q1 - q0));
     const char* pre[] = { "GT5P_", "RSX_", "SPURS_", "SPU_", "PS3_", "GCM_", "PAD_", "AUDIO_" };
     if (LPCH env = GetEnvironmentStringsA()) {
         for (LPCH p = env; *p; p += strlen(p) + 1)
@@ -139,8 +160,12 @@ void dump(const char* path, uint64_t q0, uint64_t q1, double quiesce_ms, int sti
         for (uint32_t ch = s_slot[i].first_chunk; ch != 0xFFFFFFFFu; ch = s_chunk_next[ch])
             for (uint32_t k = 0; k < s_chunk_n[ch]; k++) {
                 const Ev& e = s_pool[(size_t)ch * kChunk + k];
-                fprintf(f, "%llu,%lu,%u,%c,%u,%u,%u\n", (unsigned long long)e.qpc, (unsigned long)s_slot[i].tid, seq++,
-                        (char)e.kind, e.a, e.b, e.c);
+                if (s_cpu)
+                    fprintf(f, "%llu,%lu,%u,%c,%u,%u,%u,%llu\n", (unsigned long long)e.qpc, (unsigned long)s_slot[i].tid, seq++,
+                            (char)e.kind, e.a, e.b, e.c, (unsigned long long)e.cyc);
+                else
+                    fprintf(f, "%llu,%lu,%u,%c,%u,%u,%u\n", (unsigned long long)e.qpc, (unsigned long)s_slot[i].tid, seq++,
+                            (char)e.kind, e.a, e.b, e.c);
             }
     }
     fclose(f);
@@ -153,7 +178,20 @@ DWORD WINAPI armer(LPVOID)
 {
     const char* e = getenv("GT5P_FRAMEREC");
     double start = 0, len = 0;
-    if (!e || sscanf(e, "%lf,%lf", &start, &len) != 2 || len <= 0) return 0;
+    if (e && e[0] == '@') {
+        /* @<milestone>+<start>,<length> */
+        const char* plus = strchr(e, '+');
+        const size_t n = plus ? (size_t)(plus - e - 1) : 0;
+        if (!plus || !n || n >= sizeof s_at || sscanf(plus + 1, "%lf,%lf", &start, &len) != 2 || len <= 0 || start < 0) {
+            fprintf(stderr, "[framerec] cannot parse GT5P_FRAMEREC=%s (@<milestone>+<start s>,<length s>)\n", e);
+            return 0;
+        }
+        memcpy(s_at, e + 1, n); s_at[n] = 0; s_at_start = start;
+        /* wait until 3 s before the window (or the milestone itself when the start is closer) */
+        const long long pre = start > 3.0 ? (long long)((start - 3.0) * 1000.0) : 0;
+        while (pad_milestone_age_ms(s_at) < pre) Sleep(50);
+        start = 0;   /* allocate now; the window opens at the milestone age below */
+    } else if (!e || sscanf(e, "%lf,%lf", &start, &len) != 2 || len <= 0) return 0;
     /* allocate and touch the pool 3 s ahead of the window */
     if (start > 3.0) Sleep((DWORD)((start - 3.0) * 1000.0));
     s_nchunks = (s_pool_events + kChunk - 1) / kChunk;
@@ -164,15 +202,17 @@ DWORD WINAPI armer(LPVOID)
     s_alloc_ok = s_pool && s_chunk_n && s_chunk_owner && s_chunk_next;
     if (!s_alloc_ok) { fprintf(stderr, "[framerec] allocation of %u events failed: not armed\n", s_pool_events); return 0; }
     memset(s_pool, 0, (size_t)s_nchunks * kChunk * sizeof(Ev));
-    Sleep(start > 3.0 ? 3000 : (DWORD)(start * 1000.0));
-    LARGE_INTEGER a; QueryPerformanceCounter(&a);
+    if (s_at[0]) { while (pad_milestone_age_ms(s_at) < (long long)(s_at_start * 1000.0)) Sleep(1); }
+    else Sleep(start > 3.0 ? 3000 : (DWORD)(start * 1000.0));
+    LARGE_INTEGER a; QueryPerformanceCounter(&a); s_tsc0 = __rdtsc();
     s_open.store(true, std::memory_order_seq_cst);
     g_ps3_frec = rec;
-    fprintf(stderr, "[framerec] armed for %.1f s\n", len);
+    if (s_at[0]) fprintf(stderr, "[framerec] armed for %.1f s, %lld ms after %s\n", len, pad_milestone_age_ms(s_at), s_at);
+    else fprintf(stderr, "[framerec] armed for %.1f s\n", len);
     Sleep((DWORD)(len * 1000.0));
     g_ps3_frec = nullptr;
     s_open.store(false, std::memory_order_seq_cst);
-    LARGE_INTEGER b; QueryPerformanceCounter(&b);
+    LARGE_INTEGER b; QueryPerformanceCounter(&b); s_tsc1 = __rdtsc();
     /* wait until no writer is inside rec(): a later caller sees the window closed */
     LARGE_INTEGER hz, c; QueryPerformanceFrequency(&hz);
     int busy = 0;
@@ -197,6 +237,7 @@ extern "C" void gt5p_framerec_start(void)
     const char* e = getenv("GT5P_FRAMEREC");
     if (!e || !*e) return;
     if (const char* m = getenv("GT5P_FRAMEREC_POOL")) { const uint32_t v = (uint32_t)strtoul(m, nullptr, 10); if (v) s_pool_events = v; }
+    { const char* c = getenv("GT5P_FRAMEREC_CPU"); s_cpu = c && *c && *c != '0'; }
     HANDLE h = CreateThread(nullptr, 0, armer, nullptr, 0, nullptr);
     if (h) CloseHandle(h);
 }
