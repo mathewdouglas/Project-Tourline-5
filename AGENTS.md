@@ -1,5 +1,10 @@
 # AGENTS.md
 
+Vertex shader lookup (2026-12-13). Keep `RSX_VP_REUSE` off. Exact program
+reuse cut lookup by about 0.22 ms/frame with packet processing on in two
+profiled Monza 01.04 pairs. Neither pair improved walker CPU or FPS.
+Runtime `c93faa22`, test `scripts/test/rsx_vp_reuse.py`, see docs/progress-gt5.md.
+
 RSX walker packet processing (2026-12-13). `RSX_PACKET_STATE=1` opts into
 direct vertex/index setup and SIMD vertex program and constant updates
 (runtime `31150f82`, test `scripts/test/rsx_packet_state.py`). Private 01.04

@@ -1,5 +1,59 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-13, repeated vertex program lookup in indexed draw recording.**
+
+`RSX_VP_REUSE=1` in `libs/video/rsx_d3d12_backend.c` adds a second lookup
+after a miss in the last-generation memo. The walker still selects the
+program start and END extent on each such miss. A 256-entry table uses
+three sampled dwords and the byte count to choose a candidate. Only an
+exact comparison of all bytes in that extent can reuse the original FNV
+hash. A difference replaces the entry. Programs over 2 KiB go through the
+original lookup. Storage is about 516 KiB, static to the draw recording path.
+
+CPU input and GPU fetch have separate slot hints. A hit requires a current
+in-range slot with the matching backend hash. The live shader table appends
+one entry per hash. A stale hint falls back to the original search. Pending
+compilation is retried, interpreter registration and diagnostics still run,
+and no compiled object or guest pointer is retained. The backend's existing
+32-bit hash identity remains unchanged. No changes to guest memory,
+texture state, draw order or the W4 path. Default off.
+
+`scripts/test/rsx_vp_reuse.py` compiles the production hash and reuse helpers
+with a stub shader table. It compares 18,000 lookups against hashing and
+scanning, plus directed bucket collision, pending, table reset and CPU/GPU
+cases. It does not exercise compilation or driver behavior.
+
+Private Monza 01.04 executable
+`0745f981bf110cc5c1de45c48b4f6b28835527aed1e5a695d802e67cf3b375a7`
+used the packet screen objects below with the backend rebuilt (stale PGO
+warnings). Same save seed and separate copies of the same warmed cache.
+Both boots used `RSX_PACKET_STATE=1 RSX_DRAWPROF=1 RSX_CMD_CHECK=1` with
+both W4 experiments off and the same frame recorder settings as below.
+The stage figures use full five-second drawprof intervals after RaceStart,
+discarding the first report that straddles the milestone. Weight each
+reported ms/frame and calls/frame by frames. Their ratio estimates time per
+call from rounded TSC measurements including probe costs and preemption.
+The separate FPS, clock and walker figures cover race seconds 2–12.
+
+| Run | Reuse | Profiled frames | Lookup ns/call | Lookup ms/frame | Indexed ms/frame | Walker CPU ms/frame | FPS | Clock | p99 ms | >25 ms / intervals |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| vpr1off | Off | 1014 | 328.3 | 0.577 | 7.066 | 13.70 | 48.98 | 0.9995 | 45.59 | 56 / 490 |
+| vpr1on | On | 1014 | 202.1 | 0.357 | 6.775 | 13.85 | 48.51 | 0.9941 | 42.20 | 65 / 488 |
+| vpr2on | On | 1006 | 208.8 | 0.369 | 6.790 | 13.53 | 49.20 | 1.0000 | 38.58 | 76 / 492 |
+| vpr2off | Off | 1040 | 340.6 | 0.598 | 6.840 | 13.52 | 50.88 | 0.9958 | 36.49 | 43 / 511 |
+
+Mean lookup fell from 334 to 205 ns/call, about 0.22 ms/frame saved in
+this stage. In the shorter race-clock window, mean walker CPU rose from
+13.61 to 13.69 ms/frame, FPS fell from 49.93 to 48.86, and intervals over
+25 ms increased in both pairs. No game-level gain established. Keep off.
+Roster differences, draw profiling and the private relink limit inference.
+The eight-second recorder windows had 279, 278, 281 and 282 new PSOs in
+run order. No command-check reports, PSO failures or dropped/disjoint
+presents. Screenshots near second 17 showed the track and HUD without
+nearby cars. No car parity or 02.11 validation. Runtime `c93faa22`. The
+full patch applied to a clean index at `5244db9` and produced the same
+backend blob.
+
 **2026-12-13, RSX walker packet processing (private Monza 01.04 screen).**
 
 `RSX_PACKET_STATE=1` opts into processing more of an incrementing FIFO packet
