@@ -11,15 +11,15 @@
  *               from the block (batch runs coalesced exactly as rsx_process_draw_index_run
  *               does, within one method packet, up to 1024 indices), prepare the run from
  *               this invocation's own PUT bytes (prepare_span, supplied by
- *               gt5p_w4_upload.h when present), self-check it against a plain decode of
- *               the same bytes, and publish it into a seqlocked slot keyed by the guest EA
+ *               gt5p_w4_upload.h), self-check it against a plain decode of
+ *               the same bytes, and publish it into an exclusively held slot keyed by the guest EA
  *               of the run's first index.
  *
  * Consumer (the FIFO walker, inside the renderer's index decode):
  *   lookup()    given the renderer's actual index base EA, first, count and the exact
  *               guest bytes the decode would read, supply the prepared indices only if
  *               the slot holds that (idx_ea, first, count), its bytes equal the live
- *               bytes (memcmp), and the slot did not change while being read.
+ *               bytes (memcmp), and hold the slot exclusively during the copy.
  *
  * Correctness rests only on: live bytes == prepared bytes (compared at the read) and
  * prepared indices == decode(prepared bytes) (self-checked before publication). No
@@ -29,7 +29,7 @@
 #include <atomic>
 #include <cstdint>
 #include <cstring>
-#include "gt5p_w4_drawrec_core.h"
+#include "gt5p_w4_upload.h"
 
 namespace w4ix {
 
@@ -40,7 +40,7 @@ static constexpr uint32_t kSlotBits = 12u;
 static constexpr uint32_t kSlots    = 1u << kSlotBits;
 static constexpr uint32_t kNone     = 0xFFFFFFFFu;
 
-/* Same field names as w4upload::Prepared; used only when gt5p_w4_upload.h is absent. */
+/* Independent scalar implementation for the consumer test harness. */
 struct RefPrepared {
     uint32_t first, count, vmin, vmax, idx_ea;
     uint8_t be[2 * kMaxRun];
@@ -107,11 +107,11 @@ template <class P>
 using PrepareFn = bool (*)(P& out, uint32_t first, uint32_t count, uint32_t idx_ea, const uint8_t* be);
 
 template <class P>
-struct Table {
+struct alignas(64) Table {
     Slot<P>* s = nullptr;            /* kSlots, owned by the caller */
     /* Compact copy of each slot's key: the walker rejects most draws (not W4, or
      * replaced) here without touching a cold 6 KiB slot. A hint only: a hit is
-     * still decided by the slot's own fields, bytes and sequence. */
+     * still decided by the slot's own fields and bytes while held. */
     std::atomic<uint32_t> keys[kSlots];
     Table() { for (auto& k : keys) k.store(kNone, std::memory_order_relaxed); }
     PrepareFn<P> prepare = nullptr;
@@ -133,8 +133,8 @@ struct Table {
         dr::Inv& v = w.inv;
         if (!v.open) return;
         if (ea == v.cmd_ea) { cmd_put(w, src, sz); return; }
-        if (!src || sz == 0) return;
-        if (v.nx && v.x[v.nx - 1].ea + v.x[v.nx - 1].len == ea &&
+        if (!src || !sz || sz > dr::kScratchBytes - v.used || uint64_t(ea) + sz > (1ull << 32)) { v.trunc = 1; return; }
+        if (v.nx && uint64_t(v.x[v.nx - 1].ea) + v.x[v.nx - 1].len == ea &&
             v.x[v.nx - 1].scratch_off + v.x[v.nx - 1].len == v.used) {
             if (v.used + sz > dr::kScratchBytes || !v.scratch) { v.trunc = 1; return; }
             std::memcpy(v.scratch + v.used, src, sz);
@@ -169,12 +169,9 @@ struct Table {
         const uint32_t nr = runs_of(r, runs);
         for (uint32_t i = 0; i < nr; ++i) {
             st.runs.fetch_add(1, std::memory_order_relaxed);
-            const uint32_t first = runs[i].first, count = runs[i].count, nbytes = 2u * count;
-            const uint32_t o0 = r.idx_off + 2u * first;
-            const uint32_t e0 = resolve(0, o0), e1 = resolve(0, o0 + nbytes - 1u);
-            /* The renderer reads vm_base + resolve(base) + 2*first: require that linear view. */
-            const uint8_t* be = (e0 == idx_ea + 2u * first && e1 == e0 + nbytes - 1u)
-                                ? dr::Engine::geom_at(w.inv, e0, nbytes) : nullptr;
+            const uint32_t first = runs[i].first, count = runs[i].count;
+            const uint8_t* be = w4upload::index_source(w.inv, resolve, r.idx_off, idx_ea, first, count);
+            const uint32_t e0 = idx_ea + 2u * first;
             if (!be) { st.runs_outside.fetch_add(1, std::memory_order_relaxed); continue; }
             Slot<P>& x = s[slot_of(e0)];
             uint32_t q = x.seq.load(std::memory_order_relaxed);
@@ -185,8 +182,8 @@ struct Table {
             if (!ok) st.prepare_fail.fetch_add(1, std::memory_order_relaxed);
             else if (!check(x.p, first, count, idx_ea, be)) { ok = false; st.selfcheck_fail.fetch_add(1, std::memory_order_relaxed); }
             x.key = ok ? e0 : kNone;
-            x.seq.store(q + 2u, std::memory_order_release);
             keys[slot_of(e0)].store(ok ? e0 : kNone, std::memory_order_relaxed);
+            x.seq.store(q + 2u, std::memory_order_release);
             if (ok) st.prepared.fetch_add(1, std::memory_order_relaxed);
         }
     }
@@ -215,15 +212,24 @@ struct Table {
         const uint32_t key = idx_ea + 2u * first;
         if (keys[slot_of(key)].load(std::memory_order_relaxed) != key) { ++st.miss_key; return 0; }
         Slot<P>& x = s[slot_of(key)];
-        const uint32_t s1 = x.seq.load(std::memory_order_acquire);
-        if (s1 & 1u) { ++st.busy; return 0; }
+        // A post-copy sequence check alone would still allow concurrent
+        // non-atomic reads and writes. Try once, never wait on a W4 lane.
+        uint32_t q = x.seq.load(std::memory_order_relaxed);
+        if (q & 1u) { ++st.busy; return 0; }
+        if (!x.seq.compare_exchange_strong(q, q + 1u, std::memory_order_acquire)) {
+            ++st.race;
+            return 0;
+        }
+        struct Release {
+            Slot<P>& slot;
+            uint32_t seq;
+            ~Release() { slot.seq.store(seq, std::memory_order_release); }
+        } release{x, q + 2u};
         if (x.key != key || x.p.idx_ea != idx_ea || x.p.first != first || x.p.count != count) { ++st.miss_key; return 0; }
         if (std::memcmp(x.p.be, src_be, 2u * count) != 0) { ++st.miss_bytes; return 0; }
         std::memcpy(out, x.p.indices, 4u * count);
-        const uint32_t mn = x.p.vmin, mx = x.p.vmax;
-        std::atomic_thread_fence(std::memory_order_acquire);
-        if (x.seq.load(std::memory_order_relaxed) != s1) { ++st.race; return 0; }
-        *vmin = mn; *vmax = mx;
+        *vmin = x.p.vmin;
+        *vmax = x.p.vmax;
         ++st.hit;
         return 1;
     }

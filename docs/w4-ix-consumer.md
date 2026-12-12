@@ -33,11 +33,13 @@ one predicted-not-taken branch per GPU-fetch u16 indexed upload.
        method packet, extend from each batch over contiguous following batches
        up to 1024 indices, as `rsx_process_draw_index_run` does.
      - Prepare each run from this invocation's own PUT bytes with
-       `w4upload::prepare_span` (`src/gt5p_w4_upload.h`, owned by the native
-       geometry work; a reference decoder is used when that header is absent).
+       `w4upload::prepare_span` (`src/gt5p_w4_upload.h`). A single pass snapshots
+       the big-endian bytes, widens them to host u32 and finds the unsigned
+       range. The index address is the array base. The source starts at
+       `idx_ea + 2 * first`. The renderer still chooses the final vertex base.
      - Self-check the prepared run against a plain decode of the same bytes:
        `first`, `count`, `idx_ea`, the byte copy, every index, and min/max.
-     - Publish it into a seqlocked slot keyed by the guest EA of the run's
+     - Publish it into an exclusively held slot keyed by the guest EA of the run's
        first index (4096 slots, direct mapped).
    - A run is skipped when:
      - the index format is not u16 or not in MAIN;
@@ -52,34 +54,35 @@ one predicted-not-taken branch per GPU-fetch u16 indexed upload.
      (`resolve(index_array_offset)`), `first`, `count` and `src_be`, the
      pointer its decode reads.
    - `lookup()` supplies the prepared run only if all of these hold:
-     - the slot is not being written;
+     - a single compare/exchange takes the slot without waiting;
      - its key, `idx_ea`, `first` and `count` equal the request;
      - `memcmp(prepared.be, src_be, 2*count) == 0`;
-     - the slot's sequence is unchanged after the copy.
+     - the walker holds the slot until it finishes copying the indices and range.
    - The renderer adds nothing when `vertex_base_index` is non-zero: it declines
      and decodes. It merges the carried prefix's range into min/max itself.
 
 ## What correctness rests on
 
-- **Live bytes match the prepared bytes.** This is compared at the read, against
-  the same pointer the decode would use. Each byte is read once, as the decode
-  reads it.
+- **Live bytes match the prepared bytes.** The comparison uses the same pointer
+  the decode would use. A mismatch returns to the renderer's normal read.
 - **The prepared indices match the decode of the prepared bytes.** This is
   checked on the producer before publication.
 
-Nothing else is assumed: no hash, no generation, no ownership of the guest
-range between publication and consumption, and no assumption about slot
-reuse. A stale, foreign or torn slot fails one of the checks above and the
-renderer decodes as before.
+The slot key is a hint. The comparison can accept an older publication with
+identical bytes because the result depends only on the supplied u16 values.
+It cannot establish ownership or lifetime for a vertex buffer. The renderer
+continues to fetch vertex data normally. Both slot readers and writers try
+once and fall back if busy. A sequence check after a non-atomic copy alone
+would allow a C++ data race on the payload.
 
 Guest memory, command bytes, DMA, barriers, semaphores and the abort path are
 untouched. Every hook only reads LS and copies it.
 
 ## Expected value
 
-- Use mode can save at most the u16 decode's cost minus the memcmp, plus the
-  lookup. At Monza that is under about 0.1 ms per frame of decode, so the
-  saving cannot exceed roughly 0.05 ms per frame.
+- Use mode trades a SIMD decode for lookup, byte comparison and copying.
+  The initial functional checks below suggest about 0.1 ms per frame of
+  avoidable decode at Monza. The actual net cost depends on cache locality.
 - Most of the 0.76 ms per frame upload bound measured for W4 draws (see
   `docs/progress-gt5.md`, 2026-12-12) is vertex copying. The same
   compare-at-read rule would cancel any vertex shortcut.
@@ -88,8 +91,13 @@ untouched. Every hook only reads LS and copies it.
 
 ## Tests
 
-`scripts/test/w4_ix.py` runs 12 synthetic cases, with the reference decoder
-and with `w4upload::prepare_span` when present:
+`scripts/test/w4_upload.py` checks 16,384 spans against the production
+`rsx_ix_fast.h` decoder and final rebase. It also checks invalid mappings,
+overlapping PUTs and the lifetime of the snapshot.
+
+`scripts/test/w4_ix.py` runs 13 synthetic cases with the reference decoder
+and with `w4upload::prepare_span`, including nonzero first indices and retries
+after a byte mismatch. Other cases include
 
 - the run split;
 - an exact supply;
@@ -116,6 +124,52 @@ Run it through `scratch/serial-test.py`.
 ## Measurements
 
 See the dated entries below; newest first.
+
+### 2026-12-13 combined geometry and index screen, Monza 01.04
+
+One rendered boot per configuration in table order, using the same private
+executable and warmed shader cache. The save seed was copied before each boot.
+The relink used the 0.5.1-rc-104 objects and runtime units listed below,
+with the new SIMD producer and exclusive slot access. Changed functions have
+stale PGO data. SHA-256 `08cc2ed3ef4ba66f90b91049a54b6575fe79b74b10919bc9403d3858068c62d9`.
+
+The warm-up (`wix4s`) enabled native geometry, shadow mode, self-check and
+`RSX_CMD_CHECK=1`. Periodic reports across boot and racing showed 1,268,284
+supplied comparisons, all equal, zero producer self-check failures and zero
+command-check errors. Report counters are sampled concurrently and the last
+partial interval is unreported. The four timed boots kept self-check enabled
+and set `GT5P_W4_IX_REPORT=0`.
+
+Use the `monza_104` release gate with frame CSV, `GT5P_FRAMEREC=@RaceStart+10,8`
+and `GT5P_FRAMEREC_CPU=1`. Set `GT5P_NATIVE_GEOMETRY` and `GT5P_W4_IX` explicitly.
+Save each recorder file beside its frame CSV as `<tag>.rec.csv`. Recompute
+from the private capture directory with
+`python <repo>/scripts/diag/w4_geometry.py wix4o.csv wix4g.csv wix4b.csv wix4i.csv`.
+
+FPS, race clock / wall time, p99 frame interval and counts over 25 ms cover
+guest seconds 2–12. CPU, draw count and SPU wait use the shorter recorder
+window. Walker CPU and SPU wait are ms per presented frame. W4 is summed
+thread CPU in ms per complete four-lane cycle, including polling and recorder
+overhead. It overlaps walker execution and cannot be added to frame time.
+
+| Run | Geometry / IX | FPS | Clock | p99 ms | >25 ms / intervals | Walker | SPU wait | W4 | Cycles | Draws/frame |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| wix4o | 0 / 0 | 49.47 | 0.9993 | 41.00 | 45 / 495 | 13.75 | 1.36 | 52.30 | 392 | 2030 |
+| wix4g | 1 / 0 | 48.55 | 0.9908 | 37.74 | 57 / 490 | 13.82 | 1.08 | 50.98 | 396 | 2030 |
+| wix4b | 1 / 2 | 46.38 | 0.9974 | 35.77 | 89 / 465 | 14.91 | 1.03 | 54.11 | 364 | 2031 |
+| wix4i | 0 / 2 | 48.66 | 0.9993 | 32.91 | 61 / 487 | 13.95 | 1.14 | 53.55 | 386 | 2032 |
+
+The combined run spent more CPU on the walker and across W4. Its p99 was
+lower, yet the share of frame intervals over 25 ms rose from 9.1% to 19.1%.
+Geometry alone reduced W4 CPU in this sample without improving throughput.
+Each boot had a different opponent roster. A single boot per setting cannot
+separate small effects from run variance. Keep both switches off by default.
+
+No recorder cycles were excluded and all four runs had zero dropped or
+disjoint presents. New graphics pipeline state creation counts in recorder
+order were 280, 49, 18 and 15. The shared cache did not equalize this work.
+Screenshots around race second 17 showed the track, mirror and HUD, with
+no nearby cars to assess. They do not establish car rendering parity.
 
 ### 2026-12-13: functional checks, Monza, 01.04
 
@@ -170,5 +224,6 @@ publications.
   with SIMD.
 - The compact key array already rejects non-W4 draws without touching a slot.
 
-**Conclusion:** the shortcut is exact and safe, but it is not a saving. Leave
-it off unless the combined producer/consumer benchmark shows otherwise.
+Those checks found no mismatches. The initial implementation allowed a reader
+and writer to access the same payload concurrently. The combined runs above
+use exclusive slot access on both sides.

@@ -1,5 +1,12 @@
 # AGENTS.md
 
+W4 geometry and guarded index reuse (2026-12-13, 01.04 only). Keep
+`GT5P_NATIVE_GEOMETRY` and `GT5P_W4_IX` off by default. The combined Monza
+screen showed no throughput gain. IX mode 1 compares with the renderer,
+mode 2 substitutes only matching u16 runs under exclusive slot access.
+Keep live byte checks, guest writes and normal vertex fetch. See
+`docs/w4-ix-consumer.md` and `scripts/diag/w4_geometry.py`.
+
 Latest W4 draw record (2026-12-12): `GT5P_W4_DRAWREC` (default off, diagnostic, no bypass) builds a native record
 per W4 `func_0001036C` publication and compares it with the renderer's decode at consumption (runtime `fb65547c`
 callback `g_ps3_w4_drawrec`; `src/gt5p_w4_drawrec_core.h`, test `scripts/test/w4_drawrec.py`). Monza 2 s: 23.6% of

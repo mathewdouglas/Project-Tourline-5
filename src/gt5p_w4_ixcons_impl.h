@@ -12,21 +12,11 @@
  * GT5P_W4_IX_SELFCHECK=0    skip the producer's decode check (default on) */
 #include "ps3emu/w4_ix.h"
 #include "gt5p_w4_ixcons_core.h"
-#if __has_include("gt5p_w4_upload.h")
-#include "gt5p_w4_upload.h"
 #define GT5P_W4_IX_PRODUCER "w4upload::prepare_span"
 using IxPrepared = w4upload::Prepared;
 static bool ix_prepare_span(IxPrepared& o, uint32_t f, uint32_t c, uint32_t ea, const uint8_t* be) {
     return w4upload::prepare_span(o, f, c, ea, be);
 }
-#else
-#define GT5P_W4_IX_PRODUCER "reference"
-using IxPrepared = w4ix::RefPrepared;
-static bool ix_prepare_span(IxPrepared& o, uint32_t f, uint32_t c, uint32_t ea, const uint8_t* be) {
-    return w4ix::ref_prepare_span(o, f, c, ea, be);
-}
-#endif
-
 namespace {
 
 constexpr int kIxProds = 64;

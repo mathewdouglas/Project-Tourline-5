@@ -221,7 +221,11 @@ int main() {
         q.cmd = make_cmd(q.g, 256, 112);
         publish(*e, v, q);
         CHECK(e->st.flag_count[5] == 1);
-        e->on_draw(obs_for(q, 0, 30));
+        /* Only the command offset is invalid. Keep the reference decode
+         * inside the actual geometry fixture when constructing the draw. */
+        Obs outside = obs_for(p, 0, 30);
+        outside.idx_off = q.g.idx_off;
+        e->on_draw(outside);
         CHECK(e->st.m_unsupported_rec == 1 && e->st.verified == 0);
         Pub j = p; j.cmd_ea = kBase + 0x110000;
         std::vector<uint8_t> jc = make_cmd(j.g, 256, 0); put32(jc, 0x20000000u | 0x110000u); while (jc.size() < 128) put32(jc, 0); j.cmd = jc;

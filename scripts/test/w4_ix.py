@@ -18,9 +18,9 @@ does, with the exact live bytes it would read.
   9. 16 KiB split geometry: a run across the split is prepared from the merged extent
  10. A later publication to the same first-index EA replaces the earlier one
  11. Four writer threads + one reader on shared slots: every supplied result equals the
-     decode of the reader's bytes (no torn result passes the sequence check)
- 12. The production w4upload::prepare_span, when src/gt5p_w4_upload.h exists, passes the
-     same publication/self-check cases (skipped otherwise)
+     decode of the reader's bytes (the reader takes exclusive access without waiting)
+ 12. Run both reference and production w4upload::prepare_span
+ 13. Nonzero first index, packet boundary, replaced bytes and a retry after rejection
 
 Builds in a TemporaryDirectory that cleans itself.
 """
@@ -307,8 +307,23 @@ static void t11() {
     CHECK(f.t.st.selfcheck_fail.load() == 0);
 }
 
+static void t13() {
+    Fix f; Prod w; f.mk(w, 0);
+    auto idx = idxbytes(300, 7);
+    publish(f.t, w, block(kIdxIo, 0x11, { { {8,256} }, { {264,36} } }), idx);
+    CHECK(f.t.st.prepared.load() == 2);
+    uint32_t out[1024], mn, mx;
+    CHECK(!draw(f.t, 8, 292, out, mn, mx));
+    CHECK(draw(f.t, 8, 256, out, mn, mx) && equals_decode(out, 256, idx.data()+16, mn, mx));
+    uint8_t* live = gp(kBase + kIdxIo + 528);
+    live[71] ^= 1;
+    CHECK(!draw(f.t, 264, 36, out, mn, mx));
+    live[71] ^= 1;
+    CHECK(draw(f.t, 264, 36, out, mn, mx) && equals_decode(out, 36, idx.data()+528, mn, mx));
+}
+
 int main() {
-    t1(); t2_3_4(); t5(); t6(); t7(); t8(); t9(); t10(); t11();
+    t1(); t2_3_4(); t5(); t6(); t7(); t8(); t9(); t10(); t11(); t13();
     std::printf("%s (%d failures)\n", g_fail ? "FAIL" : "PASS", g_fail);
     return g_fail ? 1 : 0;
 }
@@ -338,11 +353,8 @@ def main():
     with tempfile.TemporaryDirectory() as td:
         print("reference prepare_span:")
         ok &= build_run(td, "w4_ix_ref", [])
-        if (SRC_DIR / "gt5p_w4_upload.h").exists():
-            print("w4upload::prepare_span (case 12):")
-            ok &= build_run(td, "w4_ix_upload", ["/DUSE_UPLOAD"])
-        else:
-            print("case 12 skipped: src/gt5p_w4_upload.h absent")
+        print("w4upload::prepare_span:")
+        ok &= build_run(td, "w4_ix_upload", ["/DUSE_UPLOAD"])
     print("w4_ix:", "PASS" if ok else "FAIL")
     return 0 if ok else 1
 

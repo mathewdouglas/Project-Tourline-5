@@ -1,5 +1,18 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-13, W4 geometry and index reuse, 01.04 private screen.**
+
+The W4 publication hook now snapshots and widens u16 runs in one pass.
+The walker can use a prepared run after checking the address, first index,
+count and live bytes while holding the slot. Busy or changed slots fall
+back. The previous optimistic copy could race a writer. Vertex fetch,
+command walking, guest writes and synchronization remain unchanged.
+
+The combined Monza run gave 46.38 FPS against 49.47 baseline, with 89
+versus 45 intervals over 25 ms. One boot per setting, different opponent
+rosters. Leave both features off by default. See the
+[four-run comparison and reproduction steps](w4-ix-consumer.md#measurements).
+
 **2026-12-12, native W4 draw records checked against the renderer (01.04, diagnostic, default off).**
 
 `GT5P_W4_DRAWREC=[@<milestone>+]<start_s>,<len_s>` builds a native draw record for every W4
