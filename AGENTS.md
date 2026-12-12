@@ -1,5 +1,11 @@
 # AGENTS.md
 
+Latest W4 draw record (2026-12-12): `GT5P_W4_DRAWREC` (default off, diagnostic, no bypass) builds a native record
+per W4 `func_0001036C` publication and compares it with the renderer's decode at consumption (runtime `fb65547c`
+callback `g_ps3_w4_drawrec`; `src/gt5p_w4_drawrec_core.h`, test `scripts/test/w4_drawrec.py`). Monza 2 s: 23.6% of
+indexed draws match a W4 record with 0 field or byte mismatches. Those draws cost the backend 1.65 ms per frame, 0.76 of
+it upload (armed). Ownership between publication and consumption is not proven. See progress-gt5.md, 2026-12-12.
+
 Latest frame profile (2026-12-12): `scripts/diag/critpath.py` gives every ms of the Monza frame one cause from a
 `GT5P_FRAMEREC=@RaceStart+10,8 GT5P_FRAMEREC_CPU=1` record (milestone-relative window, per-event thread CPU). The
 frame is the walker: 16.2 of 19.4 ms is its own work (13.8 CPU, 2.35 preempted by ABOVE_NORMAL lanes and replay on

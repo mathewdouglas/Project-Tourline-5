@@ -1285,6 +1285,19 @@ Coordinator review (2026-12-01): implement a diagnostic-only observer, `GT5P_W4_
 
 ---
 
+### 3.4 Native draw record checked at consumption (`GT5P_W4_DRAWREC`, 2026-12-12)
+
+A structured record per `func_0001036C` publication is built from the exact command bytes at the
+command-block PUT, with per-batch index range and hash from the invocation's own geometry PUTs. It
+is compared field by field with the renderer's decode when the walker consumes the block, matched
+by guest EA because the walker reads blocks through another IO alias. Monza, 2 s: 44,772 of 189,338
+indexed draws matched a W4 record, with 0 mismatches in attributes, index buffer, batch runs,
+min/max, index bytes or vertex extents. Each drawing record was consumed exactly once. The verified
+draws cost the backend 1.65 ms per frame, 0.76 ms of it index/vertex upload (armed run). That is
+the bound on what a direct consumer could touch, not a saving. No bypass. Unchanged limits:
+exclusive ownership between publication and consumption is not proven, and another producer
+overwrites old W4 ring ranges (42,894 draws). See progress-gt5.md, 2026-12-12.
+
 ## 4. Comparison: Publication-Boundary Route vs Full W4 Native Batch Rewrite
 
 | Dimension | Option A: `func_0001036C` Publication-Boundary Shadow -> Gated Consumer | Option B: Full W4 (`b0196FF40`) Native Car-Geometry Batch Rewrite |

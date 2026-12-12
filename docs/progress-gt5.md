@@ -1,5 +1,68 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-12, native W4 draw records checked against the renderer (01.04, diagnostic, default off).**
+
+`GT5P_W4_DRAWREC=[@<milestone>+]<start_s>,<len_s>` builds a native draw record for every W4
+`b0196FF40` `func_0001036C` publication and compares it with the renderer's own decode when the
+walker consumes the block. There is no consumer bypass: every guest write, barrier, semaphore and
+fallback runs unchanged.
+
+- **Producer side.** The record uses the existing `0x1036C`/`0x4128`/`0x4170`/`0x41A0`/`0x10764`/`0x1078C`
+  hooks (`src/gt5p_w4_drawrec_impl.h`, included by `src/gt5p_w4_pub_shadow.cpp`; no CMake or config
+  change). Each invocation's geometry PUTs are copied from the final LS bytes, after fixups, into
+  per-thread scratch. The command-block PUT is decoded from the exact bytes about to be published:
+  attribute offsets, index buffer and format, begin, batches. Per-batch index min/max and an FNV hash
+  come from the invocation's own geometry. The record is inserted PENDING and becomes PUBLISHED only
+  after that PUT (`0x41A0`).
+- **Consumer side.** The runtime calls a new callback, `g_ps3_w4_drawrec` (`include/ps3emu/w4_drawrec.h`,
+  runtime `fb65547c`, one predicted branch when off). It reports each indexed draw as decoded,
+  with rdtsc time for the whole draw and for its index/vertex upload. The record is found by the
+  block's guest EA. The walker reaches blocks through another IO alias, so IO-offset keys matched
+  nothing in the first run. Generation is confirmed when the live command bytes equal the record's.
+  The fields compared are: attributes, index offset and format, primitive, base/restart, that the call
+  is a whole run of batches, min/max, index bytes now in guest memory, and that every vertex byte
+  read lies inside the invocation's geometry PUTs.
+- **Tests.** Core `src/gt5p_w4_drawrec_core.h`; synthetic test `scripts/test/w4_drawrec.py`, 13 cases,
+  PASS. The cases cover lifecycle, pending race, slot reuse, ambiguity, field and byte mismatches,
+  batch tiling, abort, 16 KiB splits, unsupported blocks, cap, 4 producers + walker, consumption
+  coverage and IO aliases.
+
+Private relink: 0.5.1-rc-104 objects plus backend/commands from runtime `fb65547c` and this
+port file, `D:\pt5-release\drawrec-exe`. Monza `@RaceStart+10,2` (`drawrec3`, 2.0 s, armed run
+41.6 FPS, clock 0.997):
+
+| | count |
+|---|---:|
+| W4 publications recorded | 49,253 (0 dropped, 0 aborted) |
+| of which state-only (no `0x1824` batch) | 7,212 |
+| renderer indexed draws | 189,338 (about 2,270 per frame) |
+| matched to a W4 record | 44,772 (23.6%) |
+| fully verified | 42,037 |
+| continuation of a >1024-index run (1 carried index, min/max not comparable) | 2,735 |
+| any field or byte mismatch | **0** (attributes 164,615 equal, index hash 44,772 equal, vertices inside 44,772) |
+| pending race (new record over the slot being read) | 4, attributed to neither |
+| record consumed exactly once / partly / twice / never | 42,037 / 0 / 0 / 7,216 (7,212 state-only) |
+| draws from blocks no in-window W4 publication wrote | 144,562 (76%) |
+
+The 42,894 "stale" draws read a range an older in-window record covered, but the bytes had since been
+overwritten. In every sampled case the write did not come from an in-window W4 publication, so a
+different producer shares these ring addresses. W6's RSX-only output is a candidate; it was not
+identified.
+
+**Renderer cost of the verified W4 draws** (rdtsc inside the draw, observer excluded, armed run):
+68.9 ms/s, which is 1.65 ms per frame at 41.6 FPS (3.28 us per draw). The index decode and vertex
+upload part is 31.8 ms/s, 0.76 ms per frame (1.51 us per draw). Other draws cost 5.07 ms per frame.
+W4 draws are therefore about a quarter of the backend's draw-recording time. A direct consumer
+could remove at most part of that: the upload still has to produce the same index and vertex
+data unless W4 writes it in upload form. The method decode of the block itself was not timed.
+The observer costs 164 ms of walker time and 140 ms of SPU time per 2 s window, and the armed run is
+slower (41.6 against about 51 FPS unarmed). These per-frame figures are armed numbers, not a ceiling.
+
+Not established: that nothing else reads or rewrites a block or its geometry between publication
+and consumption. Equal bytes at the read do not exclude a change and restore. Also open: what
+writes the stale ranges, 02.11, and other tracks. Next step if pursued: time the walker's block
+decode and see whether W4 could emit the upload form, before any bypass design.
+
 **2026-12-12, native car projection and triangle compaction (01.04, opt-in).**
 
 The private headless Monza capture sampled 240 entries to W4 `b0196FF40` at
