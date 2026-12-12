@@ -1,5 +1,62 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-13, walker distinct-texture index `RSX_TS_HASH` (private Monza 01.04 build).**
+
+Start: the vec-r1x enabled baseline (packet state, `GT5P_WALKER_CPUS=800`,
+`GT5P_W4_UNPACK=1`, `GT5P_W4_VEC=1`). There the walker was busy 16.06 of
+22.13 ms per cycle in recorder seconds 5-7, of which about 0.2 ms was
+preemption (walker alone on CPU 11): the walker's time is its own CPU.
+
+Profile (`wkprof-r1x-on`, `GT5P_SAMPLE=12`, rounds 14-15 in the race,
+walker host thread from `[hostthread] present`, 8,143 samples; the
+sampler perturbs, FPS 48.6). A third of the walker's samples are in
+`cellGcm_fifo_kick_wait` (waiting for the guest's next PUT). Of the rest:
+command interpretation (`cellGcm_rsx_process_fifo`,
+`rsx_process_method_impl/_run`, `gcm_2d_method`) about a third, flat (no
+bucket above 1.5%); copies and compares under `ix_end`/`vc_place`
+(memcpy/memcmp of the vertex ring and the cross-frame cache) about 13%;
+**`ts_extend` about 9%**; draw recording (draw_indexed_body, tex_snap,
+vp_record_cb, vs mode, surface, constants) about a quarter, spread;
+`vc_frame_end`'s whole-table copy and clear about 2%; waits on the
+replay (`render_frame`, `rt_wait_idle`) about 5%.
+
+`ts_extend` builds the frame's list of distinct bound textures for
+`rsx_d3d12_before_guest_copy` (NV0039 copies into guest memory must not
+change bytes a recorded draw will read). It scanned the list linearly for
+every bound unit of every draw: quadratic in the frame's distinct
+textures (hundreds to the 2048 cap at Monza). It was not part of the
+earlier negative results (vertex program reuse, texture-snapshot memo,
+raw upload batching), which touched other stages.
+
+Change (runtime `4a3b4377`, `libs/video/rsx_d3d12_backend.c`):
+`RSX_TS_HASH=1` (default off) finds offsets through a 4096-slot index of
+the list (entry + 1, linear probing), written only by the walker and
+rebuilt whenever its entry count differs from the list's (list resets).
+The list, its order, the byte sizes and the 2048 cap are unchanged; the
+replay thread reads only the list, as before. Test
+`scripts/test/rsx_ts_hash.py` compiles the production code and compares
+hashed with linear extension: 3,547 incremental extensions over 150
+random frames (unset units, zero offsets, cubes, clears, non-vp draws,
+repeats, resets, 103 frames at the cap, 47 below), identical.
+
+Live, one exe (`D:/pt5-geom104/tshash`, same W4 object as vecrun),
+OFF/ON/ON/OFF, all with packet state, CPU 11 walker, unpack and vec;
+`RSX_CMD_CHECK=1`, 0 PSO FAIL/CMD_CHECK/script errors:
+
+| run | FPS | clock | walker CPU 2-12 s ms/f | >25 ms | p99 ms | cycle 5-7 | walker busy 5-7 | W4 CPU 5-7 | walker busy 0-2 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 1off | 53.14 | 0.999 | 13.20 | 35 | 33.8 | 22.35 | 15.00 | 67.09 | 12.25 |
+| 1on | 53.86 | 0.997 | 12.42 | 30 | 37.1 | 22.08 | 14.41 | 67.08 | 10.93 |
+| 2on | 53.98 | 1.000 | 12.55 | 29 | 31.9 | 22.04 | 14.45 | 66.84 | 11.34 |
+| 2off | 53.83 | 0.999 | 13.36 | 29 | 33.4 | 22.54 | 15.01 | 66.66 | 12.38 |
+
+Both pairs: walker CPU -0.8 ms/frame, crowded walker busy -0.6 ms,
+cycle -0.3 to -0.5 ms, FPS +0.72 and +0.15, W4 unchanged, race clock
+kept; pacing mixed (p99 worse in pair 1, better in pair 2). A real,
+small saving: keep opt-in. The walker is still busy about 14.4 of 22 ms
+in the crowded window; command interpretation and the vertex copies are
+the larger remaining shares.
+
 **2026-12-13, exact AVX2 helpers in W4 vertex processing and packing (private Monza 01.04 build).**
 
 Target: b0196FF40 LS 0xB800-0xD400, 18.5% of non-wait W4 samples in the

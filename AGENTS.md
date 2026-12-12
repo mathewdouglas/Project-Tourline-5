@@ -1,5 +1,13 @@
 # AGENTS.md
 
+Walker texture list (2026-12-13). `RSX_TS_HASH=1` (default off, runtime
+`4a3b4377`) indexes the walker's distinct bound-texture list instead of a
+linear scan per bound unit (about 9% of walker CPU). Same list, order and
+cap (`scripts/test/rsx_ts_hash.py`). Monza 01.04 with packet state, CPU 11
+walker, unpack and vec, two pairs: walker CPU 13.28 to 12.48 ms/frame,
+crowded walker busy 15.0 to 14.4 ms, FPS 53.49 to 53.92, pacing mixed.
+See progress-gt5.md.
+
 W4 vertex/packing helpers (2026-12-13). Private `GT5P_W4_VEC` (default off):
 `scripts/diag/w4_vec.py` copies b0196FF40 0xB800-0xD400 functions with exact
 AVX2 fma/fms/fnms (double lanes) and byte shifts; control flow and hops unchanged.
