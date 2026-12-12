@@ -1,5 +1,12 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-12, 0.5.1 release build and gate.**
+- **Contents.** 0.5.0 (`main`, `76bf93c`) plus the 0.6.0 runtime patch: the #102 taskset deadlock fix (`SPURS_TASK_START_FIX`) and the standings-names fix (`RSX_RT_EVICT_WW_DRAW`); no other code change.
+- **Build** (`D:\pt5-release\build_0.5.1.ps1`, from `59fd5c6`, 4 compile jobs on 16 GB). The 0.5.0 private inputs and training env files were gone; rebuilt as `D:\pt5-release\0.5.1-private-104`/`-211` (ELFs and DLSS SDK from the dev checkout, 2.11 SPU captures from the 0.5.0 2.11 build tree, both ELF pins and all registered captures checked) and `0.5.1-training-104.env`/`-211.env` (the bench stage's roots, save seeds restored before training). Both engines 0 stale profile functions (1,185 and 640 unexercised); ZIP SHA-256 `2922d7a3...3d36242`.
+- **Gate** (`D:\pt5-release\gates_051`, `verify_0.5.1.ps1`). Gates 0-3 pass; the 600-frame hashes equal 0.5.0's. Gate 4: `monza_104` 51.00 FPS (+3.5%), `solo_tt_104` 59.94 (+0.1%), `monza_211` 44.90 (-6.4%, cold cache, runs rising 42.1/44.3/48.3). Warmed, alternating n=3: 0.5.1 49.90 against 0.5.0 51.13 FPS (-2.4%, 0.5.1 lower in two of three pairs; cause not established). Waiver accepted by the user.
+- **Release-engine checks.** 2.11 opening movie, masks 555/155/55F/7F/3F x2 with priorities mapped: 10 of 10 played (`D:\pt5-release\movie051`). #110 route (2.11, `h110-051`): the Photo Travel preview's write-back still refused, icons correct.
+- **Antivirus.** Defender clean. VirusTotal: ZIP 1/60, `gt5.exe` 1/67, `gt5_211.exe` 1/66 (Webroot), `tourline5.exe` 1/69 (APEX), all else 0.
+
 **2026-12-11, 0.5.0 release build and gate.**
 - **Build** (`D:\pt5-release\build_0.5.0.ps1`, from `127153a`). The first run died a minute in, after the runtime setup, with no error; its relaunch refused the leftover folder. The third stopped at the first PGO training race: `51126d3`'s frame-log read refused the file the game still held open (fixed in `127153a`). Both engines 0 stale profile functions (1,185 and 640 unexercised); ZIP SHA-256 `ff41a26b...216a7a`.
 - **Gate** (`D:\pt5-release\gates_050`). Gates 0-3 pass; the 600-frame hashes equal 0.4.2's. Gate 4: `monza_104` 52.12 FPS (+5.7%), `solo_tt_104` 59.94 (+0.1%), `monza_211` 45.64 (-4.9%, fail).
