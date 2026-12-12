@@ -923,6 +923,8 @@ static int locate_project_root(void)
  *   are learned and prepared and the settings page knows the screens
  *   (GT5 Phase 36); GT5P_RACE_SCOPE=0 leaves them unset.
  * - GT5P_LISTBOX_VTABLE / _RANGE: the settings page's race-pause check (Phase 117).
+ * - GT5P_PROJECT_VTABLE: the title's UI project containers; the Options hint
+ *   follows OptionProject instead of screen files (2.11, Master Mod).
  * - PAD_AUTO_INSTALL: the target's install marker (install_prompt_file). On
  *   a first boot the runtime answers the title's optional data-install prompt
  *   with Yes and closes its "Installation complete" dialog, so every player
@@ -1021,6 +1023,7 @@ static void apply_env_defaults()
         {"GT5P_SCREEN_ROLES",    GT5P_SCREEN_ROLES,  race_scope},
         {"GT5P_TOP_MENU_WORD",   GT5P_TOP_MENU_WORD, race_scope},
         {"GT5P_OPTIONS_WORD",    GT5P_OPTIONS_WORD,  race_scope},
+        {"GT5P_PROJECT_VTABLE",  GT5P_PROJECT_VT,    race_scope},
         {"GT5P_LISTBOX_VTABLE",  GT5P_LISTBOX_VT,    true},
         {"GT5P_LISTBOX_RANGE",   GT5P_LISTBOX_RANGE, true},
         {"PAD_AUTO_INSTALL",     GT5P_INSTALL_PROMPT_FILE, auto_install},

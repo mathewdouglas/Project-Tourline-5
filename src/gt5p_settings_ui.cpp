@@ -2132,7 +2132,10 @@ bool hint_enabled()
     return on != 0;
 }
 
-volatile int s_in_options;     /* the title's Options screen is up */
+volatile int s_in_options;     /* the title's Options screen is up (screen files, words) */
+volatile int s_opt_project = -1;   /* the same from the title's UI projects: 1, 0, -1 unknown */
+/* Options is up: the UI projects decide when they are known (options_project_state). */
+bool in_options() { const int p = s_opt_project; return p >= 0 ? p != 0 : s_in_options != 0; }
 volatile int s_in_race;        /* a race is loaded (RaceRoot until another screen) */
 int s_race_lb_seen;            /* race pause mListBox observed at least once since s_in_race=1 */
 bool s_hint_shown;
@@ -2184,8 +2187,102 @@ int screen_role_seen(const char* b)
 enum { kRaceUnknown = -1, kRaceRunning = 0, kRaceInMenu = 1 };
 int race_menu_state();
 extern "C" uint8_t* vm_base;
+
+/* Guest reads that may meet an unmapped page (pointers followed from the
+ * guest heap). */
+bool guest_read(uint32_t a, void* out, size_t n)
+{
+    if (!vm_base || (unsigned long long)a + n > 0x100000000ull) return false;
+    __try { memcpy(out, vm_base + a, n); return true; }
+    __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+}
+bool guest_u32(uint32_t a, uint32_t* v)
+{
+    uint32_t w;
+    if (!guest_read(a, &w, 4)) return false;
+    *v = _byteswap_ulong(w);
+    return true;
+}
+
+/* Gran Turismo 5 2.11 runs each menu as a UI project (OptionProject,
+ * GTModeProject, GTTopProject, ...), each held by a container object whose
+ * vtable is options_project_vtable in targets.json (GT5P_PROJECT_VTABLE=<hex>
+ * [:<project offset>:<name offset>], default offsets 0x18 and 4: container
+ * +0x18 -> project, project +4 -> its name). Options is up exactly while a
+ * container holds OptionProject (GT5P_OPTIONS_PROJECT names another). This
+ * does not depend on the files the screens read, which GT5 Master Mod
+ * replaces: with it the hint stayed after Options, also at the top menu, and
+ * Select opened this page instead of the mod's debug menu (#102 report).
+ * Measured 2026-12-12 from 18 memory snapshots, with Master Mod 2.0.0: GT
+ * Mode, its gear popup, the top menu, the Manual, a demo and Options from GT
+ * Mode and the top menu (OptionProject in all 6 Options snapshots, none of
+ * the other 12). Containers are found in GT5P_PROJECT_RANGE (default the
+ * listbox range), re-read every 250 ms and searched again every 2 s or when
+ * one goes. Not in races. GT5P_PROJECT_VTABLE=0: screen files only.
+ * Returns 1 / 0, or -1 when not configured or no container is found. */
+int options_project_state()
+{
+    static int on = -1;
+    static uint32_t vt, off_proj = 0x18, off_name = 4;
+    static char want[48] = "OptionProject";
+    static unsigned long long lo = 0x40000000ull, hi = 0x50000000ull;
+    if (on < 0) {
+        on = 0;
+        const char* e = getenv("GT5P_PROJECT_VTABLE");
+        unsigned v = 0, p = 0x18, n = 4;
+        if (e && vm_base && sscanf(e, "%x:%x:%x", &v, &p, &n) >= 1 && v && p < 0x1000 && n < 0x1000) {
+            vt = v; off_proj = p; off_name = n; on = 1;
+        }
+        const char* c = getenv("GT5P_OPTIONS_PROJECT");
+        if (c && *c && strlen(c) < sizeof want) snprintf(want, sizeof want, "%s", c);
+        const char* r = getenv("GT5P_PROJECT_RANGE");
+        if (!r || !*r) r = getenv("GT5P_LISTBOX_RANGE");
+        unsigned long long l = 0, h = 0;
+        if (r && sscanf(r, "%llx-%llx", &l, &h) == 2 && l < h && h <= 0x100000000ull) { lo = l; hi = h; }
+        if (on) fprintf(stderr, "[settings-ui] options from UI projects: vtable %08X (+%X, +%X), %s\n", vt, off_proj, off_name, want);
+    }
+    if (!on) return -1;
+    static std::vector<uint32_t> found;
+    static ULONGLONG next_read, next_scan;
+    static int last = -1;
+    const ULONGLONG now = GetTickCount64();
+    if (now < next_read) return last;
+    next_read = now + 250;
+    if (now >= next_scan || found.empty()) {
+        next_scan = now + 2000;
+        found.clear();
+        const uint32_t be = _byteswap_ulong(vt);
+        for (unsigned long long a = lo; a < hi && found.size() < 256;) {
+            MEMORY_BASIC_INFORMATION mi;
+            if (!VirtualQuery(vm_base + a, &mi, sizeof mi)) break;
+            const unsigned long long end = (unsigned long long)((uint8_t*)mi.BaseAddress + mi.RegionSize - vm_base);
+            if (mi.State == MEM_COMMIT && !(mi.Protect & (PAGE_NOACCESS | PAGE_GUARD))) {
+                const uint32_t* w = (const uint32_t*)(vm_base + a);
+                const size_t n = (size_t)((end - a) / 4);
+                for (size_t i = 0; i < n && found.size() < 256; i++)
+                    if (w[i] == be) found.push_back((uint32_t)(a + 4 * i));
+            }
+            a = end;
+        }
+    }
+    int state = found.empty() ? -1 : 0;
+    const size_t wl = strlen(want) + 1;   /* with its terminator: no longer names */
+    for (uint32_t o : found) {
+        uint32_t w, p, s; char name[sizeof want];
+        if (!guest_u32(o, &w) || w != vt) { next_scan = 0; continue; }   /* gone: search again next time */
+        if (!guest_u32(o + off_proj, &p) || !p || !guest_u32(p + off_name, &s) || !s || !guest_read(s, name, wl)) continue;
+        if (!memcmp(name, want, wl)) { state = 1; break; }
+    }
+    if (state != last && (state >= 0 || s_dbg_screens > 0))
+        fprintf(stderr, "[settings-ui] %llu ms options project %s (%zu containers)\n", now,
+                state > 0 ? "loaded" : state == 0 ? "not loaded" : "unknown", found.size());
+    last = state;
+    return state;
+}
+
 void top_menu_poll()
 {
+    s_opt_project = s_in_race ? -1 : options_project_state();
     static int on = -1; static uint32_t addr, value;
     if (on < 0) {
         const char* e = getenv("GT5P_TOP_MENU_WORD");
@@ -3008,7 +3105,7 @@ DWORD WINAPI ui_thread(LPVOID)
             if (act & (kLeft | kRight)) { s_quit_sel ^= 1; redraw(); }
             if (act & kCross) quit_choose(s_quit_sel);
             else if (act & kCircle) set_quit(false);
-        } else if ((down & kSelect) && !s_open && s_in_options && hint_enabled() && game_fg) set_open(true);
+        } else if ((down & kSelect) && !s_open && in_options() && hint_enabled() && game_fg) set_open(true);
         else if ((down & kPs) && (s_open || game_fg)) set_open(!s_open);
         else if (s_open && (s_capture >= 0 || s_wcap >= 0 || s_text >= 0)) {
             if (act & kCircle) { back(); redraw(); }
@@ -3030,7 +3127,7 @@ DWORD WINAPI ui_thread(LPVOID)
         else if (s_open || s_quit) s_release_wait = false;
 
         /* The title's Options screen: show the tag while nothing else is up. */
-        const bool want_hint = s_in_options && !s_open && !s_quit && hint_enabled() && !legacy_ui_flag() &&
+        const bool want_hint = in_options() && !s_open && !s_quit && hint_enabled() && !legacy_ui_flag() &&
                                rsx_d3d12_overlay_available();
         static int hint_id;
         if (want_hint && s_hint_shown && gt5p_glyphs_select_id() != hint_id) s_hint_shown = false;   /* new device or key */

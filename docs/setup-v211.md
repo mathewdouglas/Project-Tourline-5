@@ -135,7 +135,10 @@ go to the install). The installed data is never changed.
   name (Arcade, car list, race load, grid); in one Arcade run with it those
   never fired, while track list, transmission, race assets and race start
   did. So a race load is recognised later (at race assets), and leaving a
-  race for the grid is not seen. Not measured further.
+  race for the grid is not seen. Not measured further. The Options hint
+  ("SELECT PC settings") does not use those files on 2.11: it follows the
+  game's own Options project (`GT5P_PROJECT_VTABLE`, `=0` for the files), so
+  it works with Master Mod too.
 
 ## Developer and release interfaces
 

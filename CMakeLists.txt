@@ -109,6 +109,12 @@ string(JSON GT5P_OPTIONS_WORD ERROR_VARIABLE GT5P_OPTIONS_WORD_ERR GET "${GT5P_T
 if(GT5P_OPTIONS_WORD_ERR)
     set(GT5P_OPTIONS_WORD "")
 endif()
+# vtable of the title's UI project container: the settings page shows its
+# Options hint while one holds OptionProject (2.11, any mod); absent: files only.
+string(JSON GT5P_PROJECT_VT ERROR_VARIABLE GT5P_PROJECT_VT_ERR GET "${GT5P_T}" options_project_vtable)
+if(GT5P_PROJECT_VT_ERR)
+    set(GT5P_PROJECT_VT "")
+endif()
 # vtable of the title's mListBox widget: the settings page finds the race
 # pause bar by it (Phase 117); absent: none.
 string(JSON GT5P_ASPECT_ADDR ERROR_VARIABLE GT5P_ASPECT_ADDR_ERR GET "${GT5P_T}" aspect_16_9_float)
@@ -375,6 +381,7 @@ set(GT5P_MAIN_DEFS
     "GT5P_ARGV_BASE=${GT5P_ARGV_BASE}u"
     "GT5P_TOP_MENU_WORD=\"${GT5P_TOP_MENU_WORD}\""
     "GT5P_OPTIONS_WORD=\"${GT5P_OPTIONS_WORD}\""
+    "GT5P_PROJECT_VT=\"${GT5P_PROJECT_VT}\""
     "GT5P_LISTBOX_VT=\"${GT5P_LISTBOX_VT}\""
     "GT5P_LISTBOX_RANGE=\"${GT5P_LISTBOX_RANGE}\""
     "GT5P_ASPECT_ADDR=\"${GT5P_ASPECT_ADDR}\""

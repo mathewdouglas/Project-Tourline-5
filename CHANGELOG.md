@@ -5,6 +5,10 @@ versions follow [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+
+- **"SELECT PC settings" hint stuck on with GT5 Master Mod (2.11):** With Master Mod, the hint that the game's Options screen shows for the PC settings page stayed on after leaving Options, in GT Mode and at the top menu, and Select there opened the PC settings page instead of the mod's debug menu. The page decided "Options is open" from the files each screen loads, and Master Mod replaces the files that mark GT Mode and the top menu. On 2.11 the page now follows the game's own UI projects instead: the hint shows while the game has its Options project (`OptionProject`) loaded, whatever files the screens read (`GT5P_PROJECT_VTABLE`, set for 2.11; `=0` uses the files as before). Vanilla 2.11 was not affected and 01.04 is unchanged. Tested on 2.11 with and without Master Mod: the hint shows in Options (also from the top menu and on its exit question) and is gone in GT Mode and at the top menu, where Select opens the mod's debug menu.
+
 ## [0.5.1] - 2026-12-12
 
 Two runtime fixes on 0.5.0: the opening-movie freeze (#102) and blank driver names in race standings (a 0.5.0 regression).
