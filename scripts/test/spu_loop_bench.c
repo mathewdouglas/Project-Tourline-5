@@ -78,6 +78,15 @@ void gt5p_geotrace_batch(const void* ctx, int kind, uint32_t a, uint32_t b, uint
 { (void)ctx; (void)kind; (void)a; (void)b; (void)c; (void)d; }
 #include "../../src/gt5p_spu_native.c"
 #include "../../src/gt5p_native_cull.c"
+/* The W4 publication observer is disarmed in offline loop replays. */
+void gt5p_w4_pub_put16k(spu_context* ctx) {}
+void gt5p_w4_pub_put_tail(spu_context* ctx) {}
+void gt5p_w4_pub_put_done(spu_context* ctx) {}
+void gt5p_w4_pub_geom_begin(spu_context* ctx) {}
+void gt5p_w4_pub_enter(spu_context* ctx) {}
+void gt5p_w4_pub_cmd_prep(spu_context* ctx) {}
+void gt5p_w4_pub_exit(spu_context* ctx) {}
+void gt5p_w4_pub_abort(spu_context* ctx) {}
 #ifdef BENCH_COUNT
 static unsigned s_cnt[0x40000 / 4];
 /* BENCH_TRACE=<state>[:r,r,...]: in --count mode, print every lifted function entry of
@@ -107,6 +116,68 @@ void bench_count(unsigned a, void* vctx)
 
 typedef struct { char magic[8]; uint32_t addr, pc, image, calls; } cap_hdr;
 static spu_context s_ctx, s_init;
+
+#ifdef NC_GEOMETRY_TEST
+/* Every phase, Y saturation in both directions and signed X comparisons
+ * around every byte threshold. Put the table at the very end of LS. */
+static __attribute__((target("avx2,fma"))) int check_car_coverage(void)
+{
+    uint8_t* table = s_ctx.ls_store + SPU_LS_SIZE - 512;
+    for (unsigned i = 0; i < 512; i++) table[i] = (uint8_t)(i * 37 + i / 256);
+    for (int span = -1; span <= 8; span++) {
+        for (unsigned phase = 0; phase < 8; phase++) {
+            for (int delta = -1; delta <= 1; delta++) {
+                int dx[8];
+                for (unsigned i = 0; i < 8; i++) {
+                    const unsigned q = ((unsigned)span > 7 ? 7 : span) * 64 + phase * 8 + i;
+                    dx[i] = table[(q & ~15u) | ((q + 3u) & 15u)] + delta;
+                }
+                const __m256i hits = nc_coverage8(table, _mm256_setr_epi32(0,1,2,3,4,5,6,7),
+                    _mm256_set1_epi32(phase), _mm256_loadu_si256((const __m256i*)dx), _mm256_set1_epi32(span));
+                if (_mm256_movemask_epi8(hits) != (delta < 0 ? 0 : -1)) {
+                    fprintf(stderr, "coverage mismatch span=%d phase=%u delta=%d\n", span, phase, delta);
+                    return 0;
+                }
+            }
+        }
+    }
+    return 1;
+}
+
+/* Exercise every decision mask through four quads, including padded and
+ * completely rejected tails. Compare unused bytes, guards and counters too. */
+static int check_car_pack(void)
+{
+    if (!nc_cpu_ok() || !check_car_coverage()) return 0;
+    uint8_t src[16 + 16 * 8 + 16];
+    for (unsigned i = 0; i < sizeof src; i++) src[i] = (uint8_t)(i * 37 + 7);
+    s_ctx.ls = s_ctx.ls_store;
+    s_init.ls = s_init.ls_store;
+    for (unsigned n = 1; n <= 16; n++) {
+        for (unsigned mask = 0; mask < (1u << n); mask++) {
+            const uint8_t keep[2] = { (uint8_t)mask, (uint8_t)(mask >> 8) };
+            for (unsigned i = 0; i < 4; i++) {
+                s_init.gpr[43]._u32[i] = i >= ((n - 1) % 4 + 1) ? ~0u : 0u;
+                s_init.gpr[40]._u32[i] = 0u - 32u * ((n + 3) / 4) + i;
+                s_init.gpr[13]._u32[i] = i;
+            }
+            s_init.gpr[3]._u32[0] = 16;
+            memcpy(s_ctx.gpr, s_init.gpr, sizeof s_ctx.gpr);
+            memcpy(s_ctx.ls, src, sizeof src);
+            memcpy(s_init.ls, src, sizeof src);
+            if (!nc_pack(&s_init, keep, n, n & 1, -1) ||
+                !nc_pack(&s_ctx, keep, n, n & 1, __builtin_popcount(mask)) ||
+                memcmp(s_ctx.ls, s_init.ls, sizeof src) ||
+                memcmp(s_ctx.gpr, s_init.gpr, sizeof s_ctx.gpr)) {
+                fprintf(stderr, "car pack mismatch n=%u mask=%04X\n", n, mask);
+                return 0;
+            }
+        }
+    }
+    printf("car batch: 131070 compaction masks matched\n");
+    return 1;
+}
+#endif
 
 static uint64_t fnv(const void* p, size_t n, uint64_t h)
 {
@@ -244,6 +315,9 @@ int main(int argc, char** argv)
         total += best[nb / 2]; k++;
     }
     printf("total %.1f us over %d states\n", total, k);
+#ifdef NC_GEOMETRY_TEST
+    if (!check_car_pack()) return 4;
+#endif
 #ifdef NC_CAR_BATCH_TEST
     /* the car geometry batch (GT5P_CAR_BATCH): it must have taken whole batches */
     if (s_irq_pending) {   /* with an interrupt pending: transform and glue, then out through the 0xAF14 hop */

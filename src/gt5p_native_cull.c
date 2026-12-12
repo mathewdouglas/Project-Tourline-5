@@ -114,6 +114,27 @@ typedef struct {
     uint32_t near_off;      /* r50: ~0 = no near-plane test */
 } nc_consts;
 
+/* One worker's projection cache. A batch can pass the host-order lines directly
+ * to the cull, but only within this call and for the exact LS range produced. */
+typedef struct {
+    uint32_t* lines;
+    uint32_t base, count;
+} nc_projection;
+
+static uint32_t* nc_lines(uint32_t nv4)
+{
+    static NC_TLS uint32_t* lines;
+    static NC_TLS uint32_t capacity;
+    if (nv4 > capacity) {
+        uint32_t* next = (uint32_t*)_mm_malloc(16u * nv4, 32);
+        if (!next) return NULL;
+        _mm_free(lines);
+        lines = next;
+        capacity = nv4;
+    }
+    return lines;
+}
+
 #pragma clang attribute push (__attribute__((target("avx2,fma"))), apply_to = function)
 
 /* SPU cflts(x, 172): x * 2 truncated toward zero, saturated to int32 */
@@ -168,10 +189,28 @@ static inline void nc_role(const uint32_t* soa, const int32_t* idx, __m256* x, _
     *x = _mm256_castsi256_ps(_mm256_unpacklo_epi64(t0, t2)); *y = _mm256_castsi256_ps(_mm256_unpackhi_epi64(t0, t2));
     *nn = _mm256_unpacklo_epi64(t1, t3); *ff = _mm256_unpackhi_epi64(t1, t3);
 }
+/* Pattern 5 coverage. A byte at rotated offset q is selected from a
+ * 16-byte line. Gather its containing dword so even offset 511 is in range. */
+static inline __m256i nc_coverage8(const uint8_t* table, __m256i x, __m256i y, __m256i dx, __m256i dy)
+{
+    const __m256i seven = _mm256_set1_epi32(7), low = _mm256_set1_epi32(15);
+    const __m256i row = _mm256_slli_epi32(_mm256_min_epu32(dy, seven), 6);
+    const __m256i phases = _mm256_or_si256(_mm256_slli_epi32(_mm256_and_si256(y, seven), 3),
+                                          _mm256_and_si256(x, seven));
+    const __m256i q = _mm256_or_si256(row, phases);
+    const __m256i offset = _mm256_or_si256(_mm256_andnot_si256(low, q),
+        _mm256_and_si256(low, _mm256_add_epi32(q, _mm256_set1_epi32(3))));
+    const __m256i words = _mm256_i32gather_epi32((const int*)table, _mm256_srli_epi32(offset, 2), 4);
+    const __m256i shift = _mm256_slli_epi32(_mm256_and_si256(offset, _mm256_set1_epi32(3)), 3);
+    const __m256i threshold = _mm256_and_si256(_mm256_srlv_epi32(words, shift), _mm256_set1_epi32(255));
+    return _mm256_xor_si256(_mm256_cmpgt_epi32(threshold, dx), _mm256_set1_epi32(-1));
+}
+
 /* keep: bit (t & 7) of byte t >> 3 = triangle t kept. The number kept, or -1 for a value
  * outside what the x86 operations reproduce (the lifted loop then runs). */
 static int nc_decide(const uint8_t* ls, uint32_t list, uint32_t scratch, uint32_t ntri, uint32_t nvert,
-                     const nc_consts* k, uint8_t* keep, int fused, const uint8_t* coverage)
+                     const nc_consts* k, uint8_t* keep, int fused, const uint8_t* coverage,
+                     const uint32_t* projected)
 {
     const __m256 bias = _mm256_set1_ps(k->bias), k1 = _mm256_set1_ps(k->k1), k2 = _mm256_set1_ps(k->k2);
     const __m256 xlim = _mm256_set1_ps(k->xlim), ylim = _mm256_set1_ps(k->ylim);
@@ -180,14 +219,18 @@ static int nc_decide(const uint8_t* ls, uint32_t list, uint32_t scratch, uint32_
     const __m256i expmask = _mm256_set1_epi32(0x7F800000);
     __m256i bad = _mm256_setzero_si256();
     int kept = 0;
-    static NC_TLS uint32_t* soa; static NC_TLS uint32_t cap;
     const uint32_t nv4 = (nvert + 3u) & ~3u;
-    if (nv4 > 4096u || scratch + 16u * nv4 > SPU_LS_SIZE || (scratch & 15u)) return -1;
-    if ((list & 7u) || list + 8u * ((ntri + 7u) & ~7u) > SPU_LS_SIZE) return -1;
-    if (4u * nv4 > cap) { _mm_free(soa); cap = 4u * nv4 + 64u; soa = (uint32_t*)_mm_malloc(4u * cap, 32); if (!soa) { cap = 0; return -1; } }
-    const __m256i bsw = _mm256_setr_epi8(3, 2, 1, 0, 7, 6, 5, 4, 11, 10, 9, 8, 15, 14, 13, 12, 3, 2, 1, 0, 7, 6, 5, 4, 11, 10, 9, 8, 15, 14, 13, 12);
-    for (uint32_t v = 0; v < nv4; v += 2)
-        _mm256_store_si256((__m256i*)(soa + 4u * v), _mm256_shuffle_epi8(_mm256_loadu_si256((const __m256i*)(ls + scratch + 16u * v)), bsw));
+    if (scratch > SPU_LS_SIZE - 16u * nv4 || (scratch & 15u)) return -1;
+    if ((list & 7u) || list > SPU_LS_SIZE - 8u * ((ntri + 7u) & ~7u)) return -1;
+    const uint32_t* soa = projected;
+    if (!soa) {
+        uint32_t* dst = nc_lines(nv4);
+        if (!dst) return -1;
+        const __m256i bsw = _mm256_setr_epi8(3, 2, 1, 0, 7, 6, 5, 4, 11, 10, 9, 8, 15, 14, 13, 12, 3, 2, 1, 0, 7, 6, 5, 4, 11, 10, 9, 8, 15, 14, 13, 12);
+        for (uint32_t v = 0; v < nv4; v += 2)
+            _mm256_store_si256((__m256i*)(dst + 4u * v), _mm256_shuffle_epi8(_mm256_loadu_si256((const __m256i*)(ls + scratch + 16u * v)), bsw));
+        soa = dst;
+    }
     for (uint32_t t0 = 0; t0 < ntri; t0 += 8) {
         int32_t i0v[8], i1v[8], i2v[8];
         const uint32_t n = ntri - t0 < 8 ? ntri - t0 : 8;
@@ -242,7 +285,11 @@ static int nc_decide(const uint8_t* ls, uint32_t list, uint32_t scratch, uint32_
         const __m256i cmask = _mm256_set1_epi32((int)k->cover_mask);
         __m256i cover = _mm256_and_si256(_mm256_sub_epi32(nc_cflts2(xmin), _mm256_and_si256(nc_cflts2(xmaxb), cmask)),
                                                _mm256_sub_epi32(nc_cflts2(ymin), _mm256_and_si256(nc_cflts2(ymaxb), cmask)));
-        if (coverage) {
+        if (coverage && projected) {
+            const __m256i X = nc_cflts8(xmin), Y = nc_cflts8(ymin);
+            cover = nc_coverage8(coverage, X, Y, _mm256_sub_epi32(nc_cflts8(xmaxb), X),
+                                 _mm256_sub_epi32(nc_cflts8(ymaxb), Y));
+        } else if (coverage) {
             uint32_t ix[8], iy[8], dx[8], dy[8], hit[8];
             const __m256i X = nc_cflts8(xmin), Y = nc_cflts8(ymin);
             _mm256_storeu_si256((__m256i*)ix, X); _mm256_storeu_si256((__m256i*)iy, Y);
@@ -291,7 +338,7 @@ static int nc_decide(const uint8_t* ls, uint32_t list, uint32_t scratch, uint32_
  * Transforms nv4 (multiple of 4) 16-byte vertices at ls[src_base] into
  * {screen_x, screen_y, near, far} at ls[dst_base], bit-exact with 0xAD30. */
 static int nc_vtx_transform(uint8_t* ls, uint32_t src_base, uint32_t dst_base, uint32_t nv4,
-                            const spu_context* ctx, int fused)
+                            const spu_context* ctx, int fused, uint32_t* projected)
 {
     const __m256i bsw = _mm256_setr_epi8(
         3, 2, 1, 0, 7, 6, 5, 4, 11, 10, 9, 8, 15, 14, 13, 12,
@@ -396,10 +443,19 @@ static int nc_vtx_transform(uint8_t* ls, uint32_t src_base, uint32_t dst_base, u
         const __m256i o1 = _mm256_unpackhi_epi32(_mm256_castps_si256(sx), _mm256_castps_si256(sy));
         const __m256i o2 = _mm256_unpacklo_epi32(_mm256_castps_si256(near_f), _mm256_castps_si256(far_f));
         const __m256i o3 = _mm256_unpackhi_epi32(_mm256_castps_si256(near_f), _mm256_castps_si256(far_f));
-        const __m256i v0 = _mm256_shuffle_epi8(_mm256_unpacklo_epi64(o0, o2), bsw);
-        const __m256i v1 = _mm256_shuffle_epi8(_mm256_unpackhi_epi64(o0, o2), bsw);
-        const __m256i v2 = _mm256_shuffle_epi8(_mm256_unpacklo_epi64(o1, o3), bsw);
-        const __m256i v3 = _mm256_shuffle_epi8(_mm256_unpackhi_epi64(o1, o3), bsw);
+        const __m256i a = _mm256_unpacklo_epi64(o0, o2), b = _mm256_unpackhi_epi64(o0, o2);
+        const __m256i c = _mm256_unpacklo_epi64(o1, o3), d = _mm256_unpackhi_epi64(o1, o3);
+        if (projected) {
+            __m256i* p = (__m256i*)(projected + 4u * v);
+            _mm256_store_si256(p,     _mm256_permute2x128_si256(a, b, 0x20));
+            _mm256_store_si256(p + 1, _mm256_permute2x128_si256(c, d, 0x20));
+            if (!tail4) {
+                _mm256_store_si256(p + 2, _mm256_permute2x128_si256(a, b, 0x31));
+                _mm256_store_si256(p + 3, _mm256_permute2x128_si256(c, d, 0x31));
+            }
+        }
+        const __m256i v0 = _mm256_shuffle_epi8(a, bsw), v1 = _mm256_shuffle_epi8(b, bsw);
+        const __m256i v2 = _mm256_shuffle_epi8(c, bsw), v3 = _mm256_shuffle_epi8(d, bsw);
 
         uint8_t* dp = ls + dst_base + 16u * v;
         _mm_storeu_si128((__m128i*)(dp + 0),  _mm256_castsi256_si128(v0));
@@ -542,19 +598,64 @@ static int nc_f970_transform(uint8_t* ls, uint32_t src_base, uint32_t dst_base, 
     return 1;
 }
 
+/* Stable in-place compaction of four opaque 8-byte records at a time. Each
+ * selector lists the retained pairs of 32-bit words in source order. The
+ * destination never runs ahead of the loaded quad. Only the retained prefix
+ * and the final aligned pair may change, even if the whole batch is culled. */
+static void nc_compact(uint8_t* data, const uint8_t* keep, uint32_t ntri)
+{
+    static const uint8_t select[16][8] = {
+        {0},         {0,1},           {2,3},           {0,1,2,3},
+        {4,5},       {0,1,4,5},       {2,3,4,5},       {0,1,2,3,4,5},
+        {6,7},       {0,1,6,7},       {2,3,6,7},       {0,1,2,3,6,7},
+        {4,5,6,7},   {0,1,4,5,6,7},   {2,3,4,5,6,7},   {0,1,2,3,4,5,6,7}
+    };
+    const uint32_t end = (ntri + 3u) & ~3u;
+    uint64_t tail[2];
+    memcpy(tail, data + 8u * (end - 2u), sizeof tail);
+    uint32_t pos = 0, mask = 0;
+    for (uint32_t i = 0; i < end; i += 4) {
+        mask = (keep[i >> 3] >> (i & 4u)) & 15u; /* padding bits are zero */
+        const __m256i idx = _mm256_cvtepu8_epi32(_mm_loadl_epi64((const __m128i*)select[mask]));
+        const __m256i quad = _mm256_loadu_si256((const __m256i*)(data + 8u * i));
+        const int n = __builtin_popcount(mask);
+        const __m256i write = _mm256_cmpgt_epi64(_mm256_set1_epi64x(n), _mm256_setr_epi64x(0, 1, 2, 3));
+        _mm256_maskstore_epi64((long long*)(data + 8u * pos), write, _mm256_permutevar8x32_epi32(quad, idx));
+        pos += n;
+    }
+    /* The last physical lane stores even if rejected or padding. At an even
+     * position it shifts the previous low half into the high half. That low
+     * half came from the penultimate lane if rejected, otherwise from the
+     * preceding completed pair (the penultimate lane filled its high half). */
+    const uint32_t before = pos - (mask >> 3);
+    memcpy(data + 8u * before, &tail[1], 8);
+    if (!(before & 1u)) {
+        if (mask & 4u) memcpy(&tail[0], data + 8u * (before - 2u), 8);
+        memcpy(data + 8u * (before + 1u), &tail[0], 8);
+    }
+}
 #pragma clang attribute pop
 
 /* the loop's stores. 0 when its counters are not the shape this model knows (nothing written). */
-static int nc_pack(spu_context* ctx, const uint8_t* keep, uint32_t ntri, int coverage)
+static int nc_pack(spu_context* ctx, const uint8_t* keep, uint32_t ntri, int coverage, int direct_count)
 {
     uint8_t* const ls = ctx->ls;
     const uint32_t list = ctx->gpr[3]._u32[0];
     const u128 R13 = ctx->gpr[13], R40 = ctx->gpr[40];
     const int32_t r40e = (int32_t)R40._u32[0];
-    if (r40e > 0 || (r40e & 31) || (uint32_t)(-r40e) / 32u != (ntri + 3u) / 4u) return 0;
-    const uint32_t P = (uint32_t)(-r40e) / 32u + 2u;                      /* passes: (quads) + 2 of fill */
+    const uint32_t quads = (ntri + 3u) / 4u;
+    if ((uint32_t)r40e != 0u - 32u * quads) return 0;
+    const uint32_t P = quads + 2u;                                        /* passes: (quads) + 2 of fill */
     for (uint32_t j = 0; j < 4; j++)                                       /* the last pass's lane mask is the count's */
         if ((ctx->gpr[43]._u32[j] != 0) != (4u * ((ntri + 3u) / 4u - 1u) + j >= ntri)) return 0;
+    if (direct_count >= 0) {
+        nc_compact(ls + list, keep, ntri);
+        for (int i = 0; i < 4; i++) {
+            ctx->gpr[13]._u32[i] = R13._u32[i] + 8u * (uint32_t)direct_count;
+            ctx->gpr[40]._u32[i] = R40._u32[i] + 32u * P;
+        }
+        return 1;
+    }
     uint8_t Q[16], fill[2][4][8];
     for (int i = 0; i < 4; i++) { const uint32_t w = __builtin_bswap32(ctx->gpr[coverage ? 87 : 84]._u32[i]); memcpy(Q + 4 * i, &w, 4); }
     const int fr[4] = { 45, coverage ? 53 : 32, 37, coverage ? 32 : 57 };
@@ -687,7 +788,7 @@ static inline int nc_irq_gate(spu_context* ctx, uint32_t entry)
 
 /* The jump hook at 0xAF88: 1 = the loop is done (r13, r40 and the list written), go on at 0xB4E0;
  * 0 = nothing changed, the lifted loop runs. */
-static int nc_try_cull(spu_context* ctx, int fused, int coverage)
+static int nc_try_cull(spu_context* ctx, int fused, int coverage, const nc_projection* projection)
 {
     static NC_TLS uint8_t keep[0x8000 / 8 + 8];
     int on = g_nc_on;
@@ -701,16 +802,24 @@ static int nc_try_cull(spu_context* ctx, int fused, int coverage)
     if (coverage && ((table & 15u) || table > SPU_LS_SIZE - 512u)) return 0;
     const uint32_t line = ctx->gpr[4]._u32[0] & SPU_LS_MASK & ~15u;
     const uint32_t ntri = nc_be32(ls, line), nvert = nc_be32(ls, line + 4);
-    if (!ntri || ntri > 0x8000u) return 0;
-    if (coverage) {
-        const uint32_t list = ctx->gpr[3]._u32[0], scratch = ctx->gpr[8]._u32[0];
+    if (!ntri || ntri > 0x8000u || !nvert || nvert > 4096u) return 0;
+    const uint32_t list = ctx->gpr[3]._u32[0], scratch = ctx->gpr[8]._u32[0];
+    if (coverage || projection) {
         const uint32_t list_end = list + 8u * ((ntri + 7u) & ~7u);
         const uint32_t scratch_end = scratch + 16u * ((nvert + 3u) & ~3u);
         /* Deciding first is valid only when packing cannot overwrite its
          * vertex or coverage inputs. Unusual aliases stay lifted. */
         if (list_end < list || scratch_end < scratch ||
-            (list < table + 512u && table < list_end) ||
+            (coverage && list < table + 512u && table < list_end) ||
             (list < scratch_end && scratch < list_end)) return 0;
+        if (projection) {
+            /* The glue between projection and cull writes the stack frame.
+             * Exclude wrapped frames and any clobber of the cached lines. */
+            const uint32_t sp = ctx->gpr[1]._u32[0] & SPU_LS_MASK & ~15u;
+            if (projection->base != scratch || projection->count != ((nvert + 3u) & ~3u) ||
+                sp > SPU_LS_SIZE - 0x160u || (sp < scratch_end && scratch < sp + 0x160u) ||
+                (list & 15u) || ctx->gpr[13]._u32[0]) return 0;
+        }
     }
     nc_consts k;
     uint32_t u;
@@ -724,15 +833,16 @@ static int nc_try_cull(spu_context* ctx, int fused, int coverage)
         for (unsigned i = 0; i < sizeof constants / sizeof *constants; i++)
             if ((ctx->gpr[constants[i]]._u32[0] & 0x7F800000u) == 0x7F800000u) return 0;
     }
-    const int kn = nc_decide(ls, ctx->gpr[3]._u32[0], ctx->gpr[8]._u32[0], ntri, nvert, &k, keep, fused, coverage ? ls + table : NULL);
+    const int kn = nc_decide(ls, list, scratch, ntri, nvert, &k, keep, fused,
+                             coverage ? ls + table : NULL, projection ? projection->lines : NULL);
     if (kn < 0) return 0;
-    return nc_pack(ctx, keep, ntri, coverage);
+    return nc_pack(ctx, keep, ntri, coverage, projection ? kn : -1);
 }
-int gt5p_cull_af88(spu_context* ctx, int fused) { return nc_try_cull(ctx, fused, 0); }
+int gt5p_cull_af88(spu_context* ctx, int fused) { return nc_try_cull(ctx, fused, 0, NULL); }
 #ifdef NC_TABLE_TEST
 static unsigned s_nc_table_hits;
 #endif
-int gt5p_cull_b210(spu_context* ctx, int fused)
+static int nc_table_cull(spu_context* ctx, int fused, const nc_projection* projection)
 {
     static int mode = -1;
     int enabled = __atomic_load_n(&mode, __ATOMIC_ACQUIRE);
@@ -743,12 +853,13 @@ int gt5p_cull_b210(spu_context* ctx, int fused)
 #ifdef NC_TABLE_FORCE_OFF
     enabled = 0;
 #endif
-    const int taken = enabled ? nc_try_cull(ctx, fused, 1) : 0;
+    const int taken = enabled ? nc_try_cull(ctx, fused, 1, projection) : 0;
 #ifdef NC_TABLE_TEST
     s_nc_table_hits += taken != 0;
 #endif
     return taken;
 }
+int gt5p_cull_b210(spu_context* ctx, int fused) { return nc_table_cull(ctx, fused, NULL); }
 
 static int g_nv_on = -1;
 static __attribute__((noinline)) int nv_init(void)
@@ -766,7 +877,7 @@ static __attribute__((noinline)) int nv_init(void)
 /* irq_ok: the caller keeps the next interrupt point itself (the car batch leaves through
  * the trampoline at 0xAF14's computed branch, the first drain hop after this code in the
  * lifted flow), so a pending interrupt need not stop the transform. */
-static int nc_ad30_run(spu_context* ctx, int fused, int irq_ok)
+static int nc_ad30_run(spu_context* ctx, int fused, int irq_ok, nc_projection* projection)
 {
     int on = g_nv_on;
     if (__builtin_expect(on < 0, 0)) on = nv_init();
@@ -774,8 +885,8 @@ static int nc_ad30_run(spu_context* ctx, int fused, int irq_ok)
     if (!irq_ok) NC_IRQ_GATE(ctx, 0xAD30u);
 
     const int32_t neg_bytes = (int32_t)ctx->gpr[33]._u32[0];
-    if (neg_bytes >= 0 || ((-neg_bytes) & 63) != 0) return 0;
-    const uint32_t bytes = (uint32_t)(-neg_bytes);
+    if (neg_bytes >= 0 || (neg_bytes & 63) != 0) return 0;
+    const uint32_t bytes = 0u - (uint32_t)neg_bytes;
     const uint32_t nv4 = bytes >> 4;
     if (nv4 == 0 || nv4 > 4096u) return 0;
 
@@ -792,7 +903,14 @@ static int nc_ad30_run(spu_context* ctx, int fused, int irq_ok)
         ctx->gpr[44]._u32[0] != ctx->gpr[30]._u32[0] + 32u ||
         ctx->gpr[46]._u32[0] != ctx->gpr[30]._u32[0] + 48u) return 0;
 
-    if (!nc_vtx_transform(ctx->ls, src_base, dst_base, nv4, ctx, fused)) return 0;
+    if (projection) {
+        projection->base = dst_base;
+        projection->count = nv4;
+        projection->lines = nc_lines(nv4);
+        if (!projection->lines) return 0;
+    }
+    if (!nc_vtx_transform(ctx->ls, src_base, dst_base, nv4, ctx, fused,
+                          projection ? projection->lines : NULL)) return 0;
 
     /* Exact epilogue of 0xAD30 before 0xAEB4. */
     const u128 r3 = ctx->gpr[3], r5_in = ctx->gpr[5], r6_in = ctx->gpr[6], r7_in = ctx->gpr[7], r11 = ctx->gpr[11];
@@ -850,7 +968,7 @@ static int nc_ad30_run(spu_context* ctx, int fused, int irq_ok)
     ctx->gpr[51] = r51; ctx->gpr[52] = r52; ctx->gpr[53] = r53; ctx->gpr[56] = r56;
     return 1;
 }
-int gt5p_cull_ad30(spu_context* ctx, int fused) { return nc_ad30_run(ctx, fused, 0); }
+int gt5p_cull_ad30(spu_context* ctx, int fused) { return nc_ad30_run(ctx, fused, 0, NULL); }
 
 static int g_nf970_on = -1;
 static __attribute__((noinline)) int nf970_init(void)
@@ -1209,6 +1327,7 @@ int gt5p_cull_c440(spu_context* ctx, int fused)
  * GT5P_CAR_BATCH=1 turns it on (off by default: experimental until the differential
  * check and an A/B have run). It also stays out when GT5P_NATIVE_VTX=0 (the transform
  * declines) and defers to GT5P_NATIVE_CULL / GT5P_NATIVE_CULL_TABLE for the cull.
+ * GT5P_NATIVE_GEOMETRY=1 selects the batch with direct projection and compaction.
  * GT5P_CAR_BATCH_STATS=1: every 10 s, batches, hits, declines, vertices, triangles in
  * and kept, and the lifted block dispatches the hits skipped ([car-batch]). */
 typedef struct {
@@ -1222,7 +1341,7 @@ typedef struct {
     int stage;                        /* 0 declined, 1 done, 2/3 cull left to the lifted loop */
 } gt5p_car_batch_out;
 
-static int g_cb_on = -1, g_cb_stats = -1;
+static NC_TLS int g_cb_on = -1, g_cb_stats = -1;
 static volatile long long s_cb_n[14];   /* calls, hits, vtx declines, cull declines, verts, tris, kept, skipped dispatches, coverage hits */
 #ifdef NC_CAR_BATCH_TEST
 static long long s_cb_test[14];   /* scripts/test/spu_loop_bench.c: never reset by the report */
@@ -1236,8 +1355,13 @@ static __attribute__((noinline)) int cb_init(void)
     const char* s = getenv("GT5P_CAR_BATCH_STATS");
     g_cb_stats = s && s[0] == '1';
     g_cb_on = e && e[0] == '1';
+    const char* geometry = getenv("GT5P_NATIVE_GEOMETRY");
+    if (geometry && strcmp(geometry, "1") == 0) g_cb_on = 2;
 #if defined(NC_CAR_BATCH_TEST)
     g_cb_on = 1; g_cb_stats = 1;   /* the bench's batch variant */
+#endif
+#if defined(NC_GEOMETRY_TEST)
+    g_cb_on = 2;
 #endif
 #if defined(NC_FORCE_OFF)
     g_cb_on = 0;                   /* the bench's lifted reference */
@@ -1275,12 +1399,14 @@ int gt5p_carbatch_ad30(spu_context* ctx, int fused)
     }
     /* Stage 1: the transform and its tail; it writes nothing when it declines. With the
      * stats on, a decline is put down to the first of gt5p_cull_ad30's conditions it fails. */
-    if (!nc_ad30_run(ctx, fused, 1)) {
+    nc_projection projection;
+    nc_projection* direct = on == 2 ? &projection : NULL;
+    if (!nc_ad30_run(ctx, fused, 1, direct)) {
         if (g_cb_stats) {
             cb_note(2, 1);
             const int32_t nb = (int32_t)ctx->gpr[33]._u32[0];
             const uint32_t src = (ctx->gpr[10]._u32[0] + (uint32_t)nb) & SPU_LS_MASK, dst = (ctx->gpr[30]._u32[0] + (uint32_t)nb) & SPU_LS_MASK;
-            const uint32_t bytes = nb < 0 ? (uint32_t)-nb : 0;
+            const uint32_t bytes = nb < 0 ? 0u - (uint32_t)nb : 0;
             int why = 9;                                                     /* interrupt pending */
             if (!(ctx->int_enable && (ctx->event_status & ctx->event_mask))) {
                 if (nb >= 0 || (bytes & 63)) why = 10;                       /* vertex count's shape */
@@ -1365,7 +1491,7 @@ int gt5p_carbatch_ad30(spu_context* ctx, int fused)
         return -1;
     }
     const uint32_t pos0 = ctx->gpr[13]._u32[0];
-    const int done = in.coverage ? gt5p_cull_b210(ctx, fused) : gt5p_cull_af88(ctx, fused);
+    const int done = in.coverage ? nc_table_cull(ctx, fused, direct) : nc_try_cull(ctx, fused, 0, direct);
     if (!done) {
         if (g_cb_stats) cb_note(3, 1);
         out.stage = in.coverage ? 3 : 2;

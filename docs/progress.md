@@ -9,6 +9,12 @@ wrong far more often than the measurements under them. Before a conclusion goes
 in here, run the one command that would falsify it; label anything untested as a
 hypothesis in the text itself.
 
+## GT5 car geometry (2026-12-12)
+
+The 01.04 W4 batch has an opt-in native projection, coverage and compaction
+path. [GT5 progress](progress-gt5.md) records the offline comparison and
+headless Monza smoke. Rendered race performance remains unmeasured.
+
 ## GT5 continuation — Prologue v0.2.5 shared ports (2026-11-11)
 
 Project Tourline 5 selectively adopts compatible Prologue work through

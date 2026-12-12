@@ -16,6 +16,10 @@ Then (generated/ with spu_native_patch.py applied):
 as one host call) with the lifted code, on the same 0xAB00 states run to the function's
 return, and fails unless the batch completed batches natively. With --expand it also covers
 smaller batches and both facing signs.
+
+--geometry compares the default hooks, the original batch and the direct
+projection/compaction path against the lift. It also checks coverage lookups
+and all compaction masks for 1-16 triangles.
 """
 from pathlib import Path
 import argparse, os, struct, subprocess, sys, tempfile
@@ -24,13 +28,14 @@ ap = argparse.ArgumentParser()
 ap.add_argument("--states", default=str(root / "scratch" / "pv" / "cullcap.bin"))
 ap.add_argument("--reps", type=int, default=5)
 ap.add_argument("--expand", action="store_true", help="also replay smaller batches and both facing signs from each captured input")
-ap.add_argument("--table-only", action="store_true", help="compare the new coverage-table path with the existing native cull enabled on both sides")
-ap.add_argument("--batch", action="store_true", help="compare the car geometry batch (GT5P_CAR_BATCH) with the lifted code")
+mode = ap.add_mutually_exclusive_group()
+mode.add_argument("--table-only", action="store_true", help="compare the new coverage-table path with the existing native cull enabled on both sides")
+mode.add_argument("--batch", action="store_true", help="compare the car geometry batch (GT5P_CAR_BATCH) with the lifted code")
+mode.add_argument("--geometry", action="store_true", help="compare both car batch implementations against the lift")
 ap.add_argument("--patterns", default="", help="with --expand: also each case with the batch's sample pattern set to each "
                 "of these (comma list): 5 selects the coverage-table cull (0xB210) from the same captured input and "
                 "table, 1 makes the plain native cull decline (the lifted loop finishes the batch)")
-ap.add_argument("--irq", action="store_true", help="run every state with an SPU interrupt pending (every native stage "
-                "must stand aside, as at a drain hop)")
+ap.add_argument("--irq", action="store_true", help="run every state with an SPU interrupt pending (batches must leave at the drain hop)")
 a = ap.parse_args()
 if a.expand:
     raw = Path(a.states).read_bytes()
@@ -62,9 +67,13 @@ if a.expand:
     a.states = str(expanded)
     print(f"expanded to {count} captured-input cases", flush=True)
 lifted_src = (root / "generated/spu_lifted/b0196FF40/spu_recomp.c").read_text(encoding="utf-8")
-if "gt5p_cull_af88" not in lifted_src or (a.batch and "gt5p_carbatch_ad30" not in lifted_src):
+if "gt5p_cull_af88" not in lifted_src or ((a.batch or a.geometry) and "gt5p_carbatch_ad30" not in lifted_src):
     sys.exit("the hook is not in generated/: run scripts/spu_native_patch.py")
 env = dict(os.environ, BENCH_IGNORE_REGS="2-79")
+env.pop("GT5P_NATIVE_GEOMETRY", None)
+if a.geometry:
+    env.pop("GT5P_CAR_BATCH", None)
+    env.pop("GT5P_CAR_BATCH_STATS", None)
 if a.irq:
     env["BENCH_IRQ_PENDING"] = "1"
 if a.table_only:
@@ -72,9 +81,15 @@ if a.table_only:
 rc = 0
 for fma in ("", "-mfma,"):
     print("== fma/fnms", "fused (-mfma)" if fma else "through doubles")
+    variants = ["--variant", f"lifted={fma}/D{'NC_TABLE_FORCE_OFF' if a.table_only else 'NC_FORCE_OFF'}"]
+    if a.geometry:
+        variants += ["--variant", f"default={fma}/DSPU_DUMMY",
+                     "--variant", f"batch={fma}/DNC_CAR_BATCH_TEST",
+                     "--variant", f"geometry={fma}/DNC_CAR_BATCH_TEST,/DNC_GEOMETRY_TEST"]
+    else:
+        flag = "NC_CAR_BATCH_TEST" if a.batch else "NC_TABLE_TEST" if a.table_only else "SPU_DUMMY"
+        variants += ["--variant", f"native={fma}/D{flag}"]
     r = subprocess.run([sys.executable, str(root / "scripts/test/spu_loop_bench.py"), "--image", "b0196FF40",
-                        "--states", a.states, "--reps", str(a.reps),
-                        "--variant", f"lifted={fma}/D{'NC_TABLE_FORCE_OFF' if a.table_only else 'NC_FORCE_OFF'}",
-                        "--variant", f"native={fma}/D{'NC_CAR_BATCH_TEST' if a.batch else 'NC_TABLE_TEST' if a.table_only else 'SPU_DUMMY'}"], env=env)
+                        "--states", a.states, "--reps", str(a.reps), *variants], env=env)
     rc |= r.returncode
 sys.exit(rc)

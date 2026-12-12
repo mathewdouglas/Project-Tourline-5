@@ -1,5 +1,75 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-12, native car projection and triangle compaction (01.04, opt-in).**
+
+The private headless Monza capture sampled 240 entries to W4 `b0196FF40` at
+`0xAB00`, starting 14.4 seconds after RaceStart. The separate probe at
+`0xB5D8` saw no entries while the first probe counted at least 310,000. This
+sample supports working on projection and culling. It says little about
+other passes, views or versions.
+
+`GT5P_NATIVE_GEOMETRY=1` in `src/gt5p_native_cull.c` selects the existing
+`0xAD30` batch boundary with three changes. The transform leaves host-order
+vertices for this call as well as writing the original big-endian scratch.
+The pattern 5 coverage test looks up eight thresholds at once, using aligned
+dwords inside the 512-byte table. The packer compacts four records at a time
+using a stable permutation and masked stores. It reproduces the last aligned
+pair, including the residual bytes of rejected and padded triangles.
+
+Only an uninterrupted batch with matching projection address and size can
+reuse those vertices. An overlapping stack frame, list alias, nonzero write
+cursor or unusual alignment leaves the cull to the existing code. No list
+bytes change before all decisions and counter checks succeed. The interrupt
+exit at the computed branch, publication, DMA and walker remain in place.
+Unset the switch to restore the previous configuration. The separate
+`GT5P_CAR_BATCH=1` still selects the old batch when native geometry is off.
+Both switches default off.
+
+Use `python scripts/test/native_cull.py --geometry --states <capture>` on
+a hooked lift, then repeat with `--irq` and with `--expand --patterns 1,5`
+on a small subset. Keep captures and dumps private. The test compares
+hashes of the full local store, return PC, interrupt enable and registers
+outside volatile r2–r79. The offline bench stubs the publication observer.
+The bench checks every coverage-table phase at and around its threshold.
+It compares all 131,070 masks for 1–16 triangles with the old store model,
+including guards, unused bytes and register updates.
+
+On the 240 captured states, both arithmetic policies matched the lifted
+reference. A separate byte comparison of the dumps verified the store,
+nonvolatile registers and PC, including a second run with interrupts pending.
+225 calls reached the batch hook, 195 using the coverage table. Every one
+completed natively on the normal replay and exited at the interrupt hop
+with an interrupt pending. Expanding the first six captures to 432 cases
+with smaller counts, both facing signs and patterns 1 and 5 also matched
+in both arithmetic modes. 288 completed natively and 144 took the fallback.
+
+Offline timing used one bench executable per arithmetic policy with counters
+off. Each number is the median of four interleaved runs summing the 240
+per-state median times (15 repetitions per state). With double intermediates
+the default took 906.4 µs, the old batch 879.6 µs and native geometry 721.9 µs.
+With FMA they took 638.8, 615.0 and 449.5 µs respectively. These are costs of
+the captured routine only. The renderer and the rest of W4 are outside this
+measurement. No race FPS or pacing gain is established.
+
+Against a separate build of the unmodified `0470363` cull, the opt-in
+path also took less time. In an eight-run interleaved repeat (seven
+repetitions per state), original / switch off / switch on took
+1020.8 / 1028.1 / 798.5 µs with double intermediates and
+664.4 / 683.6 / 475.4 µs with FMA. The small switch-off increase also
+appeared in the first four-run comparison (+2.2% and +2.7%). Build layout
+and timing variation are uncontrolled. Treat this as a possible default
+regression before release. A private forced-inline loop split was mixed
+and was left out.
+
+The private `geom-trial1` Monza smoke reached RaceStart and ran for another
+21 seconds with `GT5P_NATIVE_GEOMETRY=1 GT5P_CAR_BATCH_STATS=1`. The final
+periodic report counted 259,219 native completions (222,921 with coverage)
+in 278,842 batch entries. The other 19,623 left the cull to the original
+path. That counter includes interrupt exits. This used a private relink of
+the 0.5.1-rc-104 objects with stale profile data for changed functions and
+`PS3_HEADLESS=1`. The GPU backend was disabled. Rendered parity, full-frame
+performance and 02.11 remain unverified.
+
 **2026-12-12, critical-path profile of the Monza frame (`scripts/diag/critpath.py`, 01.04, measured).**
 - **Question:** exactly what the frame time is spent on, so work goes where it shortens the frame.
 - **Tool:** `scripts/diag/critpath.py <rec.csv> [--map] [--json]` reads a `GT5P_FRAMEREC` record. A frame is one walker cycle (user command 0 to the next), as in `framerec.py`. Every moment of it goes to exactly one cause:
