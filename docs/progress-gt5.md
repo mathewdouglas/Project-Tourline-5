@@ -1,5 +1,27 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-12, `tex_snap_draw` memo (`RSX_TEX_SNAP_MEMO`, runtime, default off; 01.04 Monza measured: no gain).**
+- **What it does:** in a race one volatile texture entry stays live, so every draw took the SRW lock and compared 16 units with 16 entries. With the memo on, a draw skips the locked pass when its bindings (the offset of each set, non-cube unit), the frame, the recording frame set and a snapshot generation all equal those of the last draw whose full pass changed nothing.
+  - **The generation `s_tex_snap_gen`** is bumped by every writer of what the pass reads: volatile mark, sweep and expiry, the pass's own copies, the copy-protection snapshot paths, and the frame-done and next-frame resets.
+  - **Switches:** unset or `=0` runs every pass as before; `=1` on; `=2` check mode runs every pass and logs a skip that would have changed state (`[tex-snap-memo]`, with the cause: sweep, expiry or copy).
+  - **Commit:** runtime `perf/draw-cpu` `b7772483`. The `rsx_d3d12_backend.c` patch section was regenerated (identical at `7af8f11e` before), and a fresh 5244db9 plus the patch gives the file exactly.
+- **Check-mode history:**
+  - The first detector counted any generation change as a miss and reported many. The replay's frame-done reset bumps the generation without the lock, so the detector now counts only changes made by the pass itself.
+  - The second run reported **1 real miss in about 3.5 million passes**. Cause found in the code: after unlocking, the memo stored `frame_count` again. If the replay advanced the frame between the pass and that read, the memo claimed the new frame without its sweep, and the next draw would skip it.
+  - Fix: store the frame read inside the lock, and keep the memo only if the frame did not move during the pass.
+  - With the diagnostic build before the fix: 0 misses in 4.93 million passes. With the fixed engine (`D:\pt5-release\rtsnap-exe\gt5.exe`, `fbf67593...`, `scratch/pv/snap-check3.err`): **0 misses in 3.74 million passes**, 0 `CMD_CHECK`/`PSO FAIL`, race clock 0.999.
+- **Effect on the draw cost** (`=1`, `RSX_DRAWPROF=1`, race; `scratch/pv/snap-on.err`): about 52% of draws skip. `tex_snap` 0.50-0.68 ms/frame against 0.79-0.88 in the option 5 audit run. Picture correct (`scratch/pv/snap-on.menu2.png`).
+- **A/B** (`=0` against `=1`, no profilers, order OFF ON ON OFF OFF ON, pre-fix engine; the fix changes only the rare race; `D:\pt5-release\rtsnap-ab\results.json`):
+
+  | | OFF | ON |
+  |---|---|---|
+  | walker active ms/f | 16.58, 15.96, 16.42 (mean 16.32) | 16.10, 16.23, 16.35 (mean 16.23) |
+  | FPS | 50.92, 52.05, 51.27 (mean 51.41) | 51.65, 50.58, 51.63 (mean 51.29) |
+  | replay work ms/f | 9.86 mean | 9.80 mean |
+  | race clock | 0.999 | 0.998 |
+
+- **Reading:** walker pair deltas are -0.48, +0.27 and -0.07 ms/f: mixed, within run-to-run noise. The instrumented saving of about 0.25 ms/frame is below what this harness resolves on the walker, and FPS does not move. **No gain is claimed.** As with `RSX_VCB_RANGE` and `SPU_WRCH_INLINE`, it stays off.
+
 **2026-12-12, option 5 audit (skip CPU vertex analysis on GPU-fetch draws): nothing to remove (01.04 Monza, measured).**
 - **Question:** whether the walker's GPU-fetch path still counts, scans or classifies vertices for results it never uses, as GT6 did with distinct-vertex counting.
 - **Answer: no.**
