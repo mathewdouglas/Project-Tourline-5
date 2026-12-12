@@ -1,6 +1,6 @@
 # Project Tourline 5 — Roadmap (0.4.x to 1.0.0)
 
-**Current release:** **v0.4.0** (2026-12-09) — see [v0.4.0 release notes](docs/release-notes-0.4.0.md) and [CHANGELOG.md](CHANGELOG.md).
+**Current release:** **v0.5.1** (2026-12-12) — see [v0.5.1 release notes](docs/release-notes-0.5.1.md) and [CHANGELOG.md](CHANGELOG.md).
 
 **Guiding principle:** 1.0 means a newcomer with a US disc can set up, race, and file a reproducible bug. We measure before optimizing, fix what stops people from playing first, decide the supported engine before per-engine work, then widen reach and freeze.
 

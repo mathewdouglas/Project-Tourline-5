@@ -5,6 +5,10 @@ versions follow [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.5.1] - 2026-12-12
+
+Two runtime fixes on 0.5.0: the opening-movie freeze (#102) and blank driver names in race standings (a 0.5.0 regression).
+
 ### Fixed
 
 - **Blank names in race standings:** Most rows of the race standings board had no driver name, the player's row included; only about three names showed, and which ones changed every boot. The game draws each name once into a small 256x48 image and the board shows those images. The renderer frees an image that has not been drawn for 120 frames, copying its pixels back to game memory first, but since 0.5.0 (the #110 fix) it refused that copy when the game had written to the image's memory at any point since the image was loaded, even before the name was drawn into it. Only writes after the image's last draw now block the copy (`RSX_RT_EVICT_WW_DRAW`, on; `=0` old). Tested on 01.04 at Monza: all 12 name images copied back and all rows named, against 5 of 12 refused in a run without it. Not run on 2.11, and #110's Photo Travel case was not re-run.
