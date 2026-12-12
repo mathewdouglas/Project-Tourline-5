@@ -1,5 +1,11 @@
 # AGENTS.md
 
+Crowded Monza 01.04 (2026-12-13). With packet state and CPU 11 walker,
+car-only FMA cut W4 CPU from 71.75 to 63.73 ms/cycle, FPS mixed, rounding
+differs. Keep opt-in. Native geometry alone did not help. Use
+`scripts/diag/critpath.py <rec.csv> --window 5 7 --w4`. Fresh W4 profile
+and run table in docs/progress-gt5.md. Both W4 and walker time matter.
+
 Transient vertex uploads (2026-12-13). Keep `RSX_VRAW_BATCH` off. Moving
 the upload copy to replay added about 0.43 ms/frame to early copy with
 inconsistent walker CPU and FPS in two Monza 01.04 pairs without walker

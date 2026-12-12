@@ -1,5 +1,104 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-13, W4 with the walker on CPU 11, Monza 01.04.**
+
+The older car-only FMA image is worth keeping for diagnosis. It cut
+crowded W4 thread CPU by about 11% across two boots. The native geometry
+batch did not reproduce its offline gain here. No default change. FMA
+changes rounding and needs visual and numerical validation before release.
+
+One private affinity-screen executable `d3a8346620ac3946...` (pre-VRAW
+batching), packet processing and command checks on, walker mask 800,
+W4 index substitution off. Each row changes one option from that control.
+Geometry is `GT5P_NATIVE_GEOMETRY=1`, IB is `SPU_IB_DIRECT=1` (global),
+FMA is `GT5P_SPU_FMA=b0196FF40` (503 functions registered for image 51).
+The recorder environment confirms the geometry switch, with batch
+counters disabled. IB activation logged, hop counts not measured here.
+Separate copies of the same warmed shader cache and save seed. Opponents
+vary. Local drivers `scratch/w4aff.py`, `scratch/ga_extra.py` and
+`scratch/ga_results.py`. Files under `D:\pt5-geom104\walkercpu`, tags
+prefixed `ga-r1x-`. Tests serialized. No drops, disjoints, command-check
+reports or PSO failures.
+
+FPS, clock ratio and p99 interval use guest race seconds 2-12. Remaining
+columns use complete cycles starting in recorder seconds [5,7), with the
+field visible. W4 CPU sums the four lanes. Off CPU and outside runs are
+per lane. Busy is walker wall time excluding recorded waits. All times
+are ms per cycle except p99 in ms per presentation interval.
+
+| Tag | Option | FPS | Clock | p99 | Cycles | Cycle | W4 CPU | Off CPU | Outside runs | Busy |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 1off | Control | 51.44 | 0.9991 | 33.60 | 84 | 23.62 | 70.93 | 3.27 | 2.62 | 15.07 |
+| 1on | Geometry | 50.14 | 0.9988 | 34.78 | 82 | 24.48 | 72.00 | 3.58 | 2.90 | 16.21 |
+| 2on | Geometry | 51.38 | 0.9996 | 40.15 | 85 | 23.54 | 71.72 | 2.55 | 3.06 | 16.54 |
+| 2off | Control | 51.63 | 0.9990 | 35.95 | 84 | 23.71 | 71.21 | 2.76 | 3.15 | 14.56 |
+| ib | IB | 51.33 | 0.9987 | 39.08 | 83 | 23.83 | 69.37 | 3.12 | 3.37 | 16.13 |
+| fma | FMA | 50.99 | 0.9998 | 36.10 | 86 | 23.41 | 64.32 | 3.14 | 4.19 | 16.46 |
+| fma2 | FMA | 53.93 | 0.9988 | 33.34 | 92 | 21.74 | 63.14 | 2.59 | 3.36 | 16.28 |
+| 3off | Control | 51.47 | 0.9993 | 39.06 | 86 | 23.24 | 73.10 | 2.65 | 2.32 | 16.08 |
+
+Unweighted boot means. Three controls had 36.63 ms W4 CPU in recorder
+seconds [0,2), rising to 71.75 ms in [5,7). The three earlier CPU 11
+captures `wc-r1x-1/2/3` had 71.15-71.89 ms in the crowded window.
+Four lanes have 66.67 ms at 60 Hz with perfect utilization. Even the
+single IB boot missed that. Geometry averaged 71.86 ms. FMA reached
+63.73 ms, but this leaves only 0.73 ms per lane for everything else.
+
+The crowded cycle splits into W4 CPU divided by four, time off CPU
+within W4 runs per lane, and time outside W4 runs per lane. The control
+was 17.94 + 2.89 + 2.70 = 23.53 ms. FMA was 15.93 + 2.87 + 3.78 =
+22.58 ms. The extra time outside runs mostly coincided with all four
+slots being empty (2.52 to 3.54 ms). This does not prove spare work
+was ready or identify a particular upstream producer. W4 CPU includes
+in-lane polling. Off CPU includes blocking and preemption.
+
+The walker overlaps the lanes. Its own busy time rose from 15.24 to
+16.37 ms. Critical-path attribution to a running W4 lane dropped from
+4.22 to 2.60 ms. An additional 1.69 and 1.43 ms respectively lacked
+a matching covering write. Separately, matched W4 waits split at the
+PUT marker into 3.29/1.00 ms before/after for controls and 1.92/0.76
+for FMA. That split includes the time before the matched lane started,
+and the tail includes signal delivery and rescheduling. Earlier waits
+at the same address remain unattributed. These are overlapping views.
+The two FMA runs straddled the control FPS range. No stable FPS gain
+or 60 Hz result, no 02.11 or low-core test.
+
+Reproduce from a CPU record (`GT5P_FRAMEREC=@RaceStart+10,8`,
+`GT5P_FRAMEREC_CPU=1`) with
+`python scripts/diag/critpath.py <run.rec.csv> --window 5 7 --w4 --json out.json`.
+Time zero is the first walker u(0). The analysis retains prior events
+for release lookup and rejects dropped or crossing runs. The two window
+counts and mean W4 CPU matched the independent lane reader within 0.001
+ms. Occupancy and critical-path totals each matched cycle duration.
+Synthetic checks in `scripts/test/w4_capacity.py`.
+
+**Function profile, separate control boot** (`ga-r1x-prof`, excluded
+from comparisons). Same executable, 50.90 FPS with the sampler on.
+`GT5P_SAMPLE=12 GT5P_SAMPLE_GRAIN=16 GT5P_SAMPLE_WID=4
+GT5P_SAMPLE_WID_TOP=4096 GT5P_SAMPLE_TOP=1 GT5P_SAMPLE_JITTER=1`.
+Use `scripts/diag/lanecomp.py gt5.map <log.err> --exe gt5.exe --wid 4
+--rounds 14-15`. Timestamp 6b1d92e6 matched, 107656 unwind ranges.
+The two ten-second rounds span the recording and surrounding race,
+so these are sampled instruction locations across the opening, not
+crowded-only CPU times. 19,974 W4 samples, 881 unprinted (4.4% retained
+in denominator). Sampling can perturb scheduling and includes blocking.
+
+- Lifted car code 47.0%, dispatch 10.7%, native kernels 8.5%, DMA/copy
+  8.5%, lock line 4.4%. The largest named runtime functions were
+  `spu_wrch_impl` 6.9%, `spu_indirect_branch` 6.4% and
+  `spu_drain_call_impl` 4.3%. Inlined helpers count under their caller.
+- Grouping by lifted function entry with `--regions`, [0x9400,0xA400)
+  accounted for 10.8% and [0xB800,0xD400) for 18.5%. Splitting the latter
+  at C318, CC00 and CD30 gave 7.1%, 4.8%, 0.3%, 6.2% (rounded).
+  These are address buckets, not semantic boundaries or removable time.
+  The top three lifted entries were 9500 (3.3%), C318 (2.9%) and
+  96A0 (2.8%). The earlier 9400 loop merge slowed its offline benchmark.
+- Next, capture the high-volume unpack and packing loops on this route
+  and compare byte-exact native SIMD against the existing code including
+  dispatch and handoff costs. Check the W4 time outside runs and the
+  walker's own busy time alongside it. A narrow matrix rewrite or another
+  cull-only change has little support here. No consumer bypass.
+
 **2026-12-13, batching transient vertex uploads on replay.**
 
 `RSX_VRAW_BATCH=1` in the D3D12 backend keeps the normal draw-time copy

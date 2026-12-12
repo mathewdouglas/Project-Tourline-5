@@ -1,6 +1,11 @@
 """Critical-path attribution of frame time from a GT5P_FRAMEREC record.
 
     python scripts/diag/critpath.py <rec.csv> [--map EXE.map] [--late MS] [--depth N] [--paths N] [--json OUT]
+    python scripts/diag/critpath.py <rec.csv> --window 5 7 --w4
+
+Windowing selects complete cycles by start time relative to the first u(0).
+The entire trace is still used to find preceding releases. W4 capacity is
+an independent accounting of those same cycles, never added to attribution.
 
 A frame is one cycle of the FIFO walker between its arrivals at the title's user command 0 ('u'),
 as in scripts/diag/framerec.py: the walker's cycle is the frame interval. Every moment of a cycle
@@ -38,7 +43,7 @@ Limits (printed with the result):
     busy time, whose ends are events), and "off CPU" is the difference: preemption, or waits shorter
     than the record logs.
 """
-import argparse, bisect, collections, json, re, statistics, sys
+import argparse, bisect, collections, json, math, re, statistics, sys
 
 ap = argparse.ArgumentParser()
 ap.add_argument("rec")
@@ -48,7 +53,12 @@ ap.add_argument("--depth", type=int, default=8, help="how far to follow releases
 ap.add_argument("--paths", type=int, default=40, help="how many attribution paths to print")
 ap.add_argument("--main-ring", type=lambda x: int(x, 0), default=0x1000000)
 ap.add_argument("--json", default="", help="write per-path and per-resource totals here")
+ap.add_argument("--window", nargs=2, type=float, metavar=("START", "END"),
+                help="cycle starts in [START, END) seconds from the first walker u(0)")
+ap.add_argument("--w4", action="store_true", help="account for four W4 lanes across the selected cycles")
 a = ap.parse_args()
+if a.window and (not all(map(math.isfinite, a.window)) or not 0 <= a.window[0] < a.window[1]):
+    ap.error("window requires 0 <= START < END")
 
 meta, names, ev = {}, {}, []
 for line in open(a.rec):
@@ -68,6 +78,8 @@ has_cpu = tsc > 0 and ev and ev[0][7] >= 0
 ms = lambda d: d * 1000.0 / hz
 ev.sort(key=lambda e: (e[0], e[1], e[2]))
 dropped = sum(t[3] for t in meta.get("threads", []))
+if a.w4 and (dropped or not has_cpu or meta.get("quiesce", ["0"])[-1] != "0"):
+    sys.exit("W4 capacity needs a drop-free CPU record")
 full = [t[0] for t in meta.get("threads", []) if t[3] > 0]
 if full:
     last = {}
@@ -215,12 +227,20 @@ for tid, lst in bythr.items():
             if e[6] not in wake or wake[e[6]][0][0] > e[0]: wake[e[6]] = (e, x, run, tid)
 us = [i for i, e in enumerate(W) if e[3] == "u" and e[4] == 0]
 cycles = []
+selected = []
+park_ms = collections.Counter()
+if a.w4:
+    from w4_capacity import measure, park_times
 for k in range(len(us) - 1):
     i0, i1 = us[k], us[k + 1]
     tu, tn = W[i0][0], W[i1][0]
+    if a.window and not a.window[0] <= (tu - W[us[0]][0]) / hz < a.window[1]:
+        continue
     seg = W[i0:i1]
     firstI = next((e for e in seg[1:] if e[3] == "I"), None)
     if not firstI: stats["cycle without a walker wake"] += 1; continue
+    if a.w4:
+        park_ms.update(park_times(seg, firstI, wake, a.main_ring, hz))
     cur_acc = collections.Counter(); cur_cpu = collections.Counter()
     covered = 0; wtid = W[i0][1]
     wait_cpu = 0.0
@@ -276,6 +296,7 @@ for k in range(len(us) - 1):
         acc[p_] += v; cpu[p_] += cur_cpu[p_]
         if late: acc_late[p_] += v; cpu_late[p_] += cur_cpu[p_]
     cycles.append((ms(tn - tu), late, ms(sum(cur_acc.values()))))
+    selected.append((tu, tn))
 
 n = len(cycles); nl = sum(1 for c in cycles if c[1])
 if not n: sys.exit("no complete walker cycles")
@@ -316,8 +337,20 @@ if nl: table(f"late frames only (> {a.late} ms, {nl})", res_late, rcl, nl, 20)
 table("full attribution paths", acc, cpu, n, a.paths)
 if stats:
     print("\nmatching notes: " + ", ".join(f"{k} {v}" for k, v in stats.most_common()))
+extra = {}
+if a.window:
+    extra["window_s"] = a.window
+    print(f"cycle starts in [{a.window[0]}, {a.window[1]}) seconds from the first walker u(0)")
+if a.w4:
+    if len({e[1] for e in ev if e[3] == "u" and e[4] == 0}) != 1 or stats["cycle without a walker wake"]:
+        sys.exit("W4 capacity needs one walker with complete wake events")
+    extra["w4"] = measure(bythr.values(), selected, hz, tsc)
+    extra["w4"]["park_ms"] = {k: v / n for k, v in park_ms.items()}
+    print("W4 per selected cycle:", json.dumps(extra["w4"], indent=2))
+    print("W4 slot time = CPU + off CPU inside runs + outside runs. Occupancy counts open runs, "
+          "including polling. Prior same-address waits are candidate retries only.")
 if a.json:
-    json.dump({"frames": n, "late": nl, "mean_ms": mean_cyc,
+    json.dump({**extra, "frames": n, "late": nl, "mean_ms": mean_cyc,
                "resource_ms": {" > ".join(k): ms(v) / n for k, v in res.items()},
                "resource_cpu_ms": {" > ".join(k): ms(v) / n for k, v in rc.items()} if has_cpu else {},
                "path_ms": {" > ".join(k): ms(v) / n for k, v in acc.items()},
