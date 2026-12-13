@@ -245,7 +245,7 @@ if(GT5P_ENABLE_SPU)
     # spu_native_hooks); its AVX2 code is chosen at run time.
     set_source_files_properties(src/gt5p_native_cull.c PROPERTIES
         INCLUDE_DIRECTORIES "${PS3RECOMP_DIR}/runtime/spu" COMPILE_OPTIONS "-msse4.1")
-    set_source_files_properties(src/gt5p_native_w4_unpack.c src/gt5p_native_w4_pack.c PROPERTIES
+    set_source_files_properties(src/gt5p_native_w4_unpack.c src/gt5p_native_w4_pack.c src/gt5p_native_w4_vm.c src/gt5p_native_w4_op2a.c src/gt5p_native_w4_geom.c PROPERTIES
         INCLUDE_DIRECTORIES "${PS3RECOMP_DIR}/runtime/spu" COMPILE_OPTIONS "-msse4.1"
         COMPILE_DEFINITIONS "SPU_LS_NO_PROBES;SPU_CODEGEN_HELPERS")
     set_source_files_properties(src/gt5p_native_eiger.c PROPERTIES
@@ -310,6 +310,9 @@ add_executable(gt5p
     src/gt5p_native_cull.c
     src/gt5p_native_w4_unpack.c
     src/gt5p_native_w4_pack.c
+    src/gt5p_native_w4_vm.c
+    src/gt5p_native_w4_op2a.c
+    src/gt5p_native_w4_geom.c
     src/gt5p_native_eiger.c
     src/gt5p_native_scene.c
     src/gt5p_settings.cpp

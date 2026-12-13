@@ -570,7 +570,7 @@ def main():
         hpath = Path(td) / "test_w4_vm.c"
         epath = Path(td) / "test_w4_vm.exe"
         hpath.write_text(HARNESS)
-        cmd = common + [str(hpath), str(ROOT / "src/gt5p_native_w4_vm.c"), str(ROOT / "src/gt5p_native_w4_op2a.c")] + objs + [f"/Fe:{epath}"]
+        cmd = common + [str(hpath), str(ROOT / "src/gt5p_native_w4_vm.c"), str(ROOT / "src/gt5p_native_w4_op2a.c"), str(ROOT / "src/gt5p_native_w4_geom.c")] + objs + [f"/Fe:{epath}"]
         r = subprocess.run(cmd, capture_output=True, text=True)
         if r.returncode != 0:
             print(r.stdout + r.stderr)

@@ -14,6 +14,9 @@
 
 /* Native opcode modules */
 extern int gt5p_w4_op_2a_pack(spu_context* ctx, uint32_t w4_ctx);
+extern int gt5p_w4_op_21_skin(spu_context* ctx, uint32_t w4_ctx, uint32_t cmd_w0);
+extern int gt5p_w4_op_25_cull(spu_context* ctx, uint32_t w4_ctx);
+extern int gt5p_w4_op_2c_dyn(spu_context* ctx, uint32_t w4_ctx);
 
 /* Lifted b0196FF40 functions used for fallback / WWS callbacks */
 extern void gt5p_b0196FF40_spu_func_00004650(spu_context* ctx);
@@ -611,6 +614,7 @@ int gt5p_native_w4_vm(spu_context* ctx) {
     int n_ops = gt5p_w4_vm_prescan(ls, cmd_buf, k_w4_monza_mask);
     if (n_ops <= 0) return 0;
 
+    u128 saved_r0 = ctx->gpr[0];
     uint32_t pc = (cmd_buf + 2u) & 0x3FFFFu;
     w4_wr32(ls, w4_ctx + 0xF0u, pc);
 
@@ -649,15 +653,24 @@ int gt5p_native_w4_vm(spu_context* ctx) {
                 w4_call_lifted(ctx, w4_ctx, pc, gt5p_b0196FF40_spu_func_00008800);
             break;
         case 0x1F: w4_call_lifted(ctx, w4_ctx, pc, gt5p_b0196FF40_spu_func_000074A0); break;
-        case 0x21: w4_call_lifted(ctx, w4_ctx, pc, gt5p_b0196FF40_spu_func_00008E80); break;
+        case 0x21:
+            if (!gt5p_w4_op_21_skin(ctx, w4_ctx, w4_rd32(ls, pc)))
+                w4_call_lifted(ctx, w4_ctx, pc, gt5p_b0196FF40_spu_func_00008E80);
+            break;
         case 0x23: w4_call_lifted(ctx, w4_ctx, pc, gt5p_b0196FF40_spu_func_00007610); break;
-        case 0x25: w4_call_lifted(ctx, w4_ctx, pc, gt5p_b0196FF40_spu_func_00007B08); break;
+        case 0x25:
+            if (!gt5p_w4_op_25_cull(ctx, w4_ctx))
+                w4_call_lifted(ctx, w4_ctx, pc, gt5p_b0196FF40_spu_func_00007B08);
+            break;
         case 0x2A:
             w4_load_cmd_regs(ctx, pc);
             if (!gt5p_w4_op_2a_pack(ctx, w4_ctx))
                 w4_call_lifted(ctx, w4_ctx, pc, gt5p_b0196FF40_spu_func_00005AE0);
             break;
-        case 0x2C: w4_call_lifted(ctx, w4_ctx, pc, gt5p_b0196FF40_spu_func_00007C98); break;
+        case 0x2C:
+            if (!gt5p_w4_op_2c_dyn(ctx, w4_ctx))
+                w4_call_lifted(ctx, w4_ctx, pc, gt5p_b0196FF40_spu_func_00007C98);
+            break;
         case 0x00: w4_call_lifted(ctx, w4_ctx, pc, gt5p_b0196FF40_spu_func_00007608); break;
         default: break;
         }
@@ -665,5 +678,6 @@ int gt5p_native_w4_vm(spu_context* ctx) {
         w4_wr32(ls, w4_ctx + 0xF0u, pc);
         if (op == 0x00) break;
     }
+    ctx->gpr[0] = saved_r0;
     return 1;
 }

@@ -6,6 +6,7 @@
  *   SK_FMA(a,b,c)  a*b + c     as the lifted copy computes spu_fma
  *   SK_FMS(a,b,c)  a*b - c     spu_fms
  *   SK_FNMS(a,b,c) c - a*b     spu_fnms
+ *   SK_VM (optional) use the VM cofactor cache and tangent variant
  * fm is a plain multiply in both modes; frsqest and fi are the runtime's helpers.
  * Layout: a group's matrices are built per vertex as row quads (lanes = components),
  * then transposed so the transform, cofactors and normalisation run with one vertex
@@ -18,6 +19,9 @@ static SK_TARGET int SK_NAME(uint8_t* ls, const sk_args* A, const sk_plan* pl)
 {
     __m128 nan = _mm_setzero_ps();  /* any NaN produced (see gt5p_native_skin.c) */
     __m128 acc[4][3];               /* the current group's matrices: [vertex][row], lanes = columns */
+#ifdef SK_VM
+    __m128 m[3][4], cofactor[3][3];
+#endif
     uint32_t wp = A->r4, sp = A->r5, vp = A->r6;
     for (uint32_t g = 0; g < pl->groups; g++) {
         const unsigned kind = pl->kind[g];
@@ -67,14 +71,22 @@ static SK_TARGET int SK_NAME(uint8_t* ls, const sk_args* A, const sk_plan* pl)
                 wp += 16u; n++;
                 if (!(h[3] & 4u)) break;
             }
-        }   /* kind 0: the previous (one-bone) group's matrices again */
-        const int rigid = kind == 4u || kind == 0u;
-
+        }   /* kind 0: the previous shared group's matrices again */
         /* m[r][c]: one vertex per lane */
+#ifndef SK_VM
+        const int rigid = kind == 4u || kind == 0u;
         __m128 m[3][4];
-        for (int r = 0; r < 3; r++) {
-            m[r][0] = acc[0][r]; m[r][1] = acc[1][r]; m[r][2] = acc[2][r]; m[r][3] = acc[3][r];
-            _MM_TRANSPOSE4_PS(m[r][0], m[r][1], m[r][2], m[r][3]);
+        {
+#else
+        if (kind) {
+#endif
+            for (int r = 0; r < 3; r++) {
+                m[r][0] = acc[0][r]; m[r][1] = acc[1][r]; m[r][2] = acc[2][r]; m[r][3] = acc[3][r];
+                _MM_TRANSPOSE4_PS(m[r][0], m[r][1], m[r][2], m[r][3]);
+            }
+#ifdef SK_VM
+            if (A->variant) cofactors(cofactor, m, kind == 4u, A->variant == 2);
+#endif
         }
         uint8_t* pp = ls + A->r8 + 64u * g;
         __m128 px = sk_ld(pp), py = sk_ld(pp + 16), pz = sk_ld(pp + 32), pw = sk_ld(pp + 48);
@@ -96,6 +108,16 @@ static SK_TARGET int SK_NAME(uint8_t* ls, const sk_args* A, const sk_plan* pl)
         uint8_t* np = ls + A->r9 + 64u * g;
         __m128 nx = sk_ld(np), ny = sk_ld(np + 16), nz = sk_ld(np + 32), nw = sk_ld(np + 48);
         _MM_TRANSPOSE4_PS(nx, ny, nz, nw);
+#ifdef SK_VM
+        if (A->variant == 2)
+            nan = _mm_or_ps(nan, transform_tangent(ls + A->r10 + 64u*g, m));
+        /* CF38 (repeat) always starts on Z, even when CD30 formed
+         * the matrix by blending shared bones. */
+        int x_first = A->variant == 1 && kind && kind != 4u;
+        __m128 NXo = normal_dot(cofactor[0], nx, ny, nz, x_first);
+        __m128 NYo = normal_dot(cofactor[1], nx, ny, nz, x_first);
+        __m128 NZo = normal_dot(cofactor[2], nx, ny, nz, x_first);
+#else
         const __m128 m00 = m[0][0], m01 = m[0][1], m02 = m[0][2];
         const __m128 m10 = m[1][0], m11 = m[1][1], m12 = m[1][2];
         const __m128 m20 = m[2][0], m21 = m[2][1], m22 = m[2][2];
@@ -115,6 +137,7 @@ static SK_TARGET int SK_NAME(uint8_t* ls, const sk_args* A, const sk_plan* pl)
             NZo = SK_DOT(SK_FNMS(m02, m11, _mm_mul_ps(m01, m12)), SK_FNMS(m00, m12, _mm_mul_ps(m02, m10)), SK_FNMS(m01, m10, _mm_mul_ps(m00, m11)));
 #undef SK_DOT
         }
+#endif
         const __m128 l2 = SK_FMA(NZo, NZo, SK_FMA(NYo, NYo, _mm_mul_ps(NXo, NXo)));
         u128 l2u, rsu;
         memcpy(&l2u, &l2, 16);
