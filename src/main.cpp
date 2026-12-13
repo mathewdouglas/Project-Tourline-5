@@ -996,18 +996,38 @@ static void apply_env_defaults()
      * SPURS_LANE_PIN=0 and PS3_PPU_PRIO_LOW_MAX=0 did not help. Without the
      * mapping 4 of 4 boots reached the menu and a Monza race. */
     int ncpu = 0;
-    { DWORD_PTR pm = 0, sm = 0;
-      if (GetProcessAffinityMask(GetCurrentProcess(), &pm, &sm)) for (; pm; pm &= pm - 1) ncpu++; }
+    DWORD_PTR pm_full = 0, sm_full = 0;
+    if (GetProcessAffinityMask(GetCurrentProcess(), &pm_full, &sm_full)) {
+        for (DWORD_PTR t = pm_full; t; t &= t - 1) ncpu++;
+    }
     const char* fc = getenv("GT5P_FEW_CPUS");
     const bool few_cpus = ncpu > 0 && ncpu <= 4 && !(fc && fc[0] == '0');
     if (few_cpus) fprintf(stderr, "[GT5P] %d logical CPUs: guest thread priorities not mapped (GT5P_FEW_CPUS=0 maps them)\n", ncpu);
+    char walker_hex[20] = "", prep_hex[20] = "";
+    if (gt5 && ncpu >= 8 && pm_full) {
+        int hi = 0;
+        for (int b = 0; b < 64; ++b) if ((pm_full >> b) & 1ull) hi = b;
+        const DWORD_PTR wm = (DWORD_PTR)1ull << hi;
+        const DWORD_PTR pcore = (DWORD_PTR)3ull << (hi & ~1);
+        const DWORD_PTR am = pm_full & ~pcore;
+        snprintf(walker_hex, sizeof(walker_hex), "%llX", (unsigned long long)wm);
+        if (am) snprintf(prep_hex, sizeof(prep_hex), "%llX", (unsigned long long)am);
+    }
     const struct { const char* name; const char* value; bool when; } defaults[] = {
         {"PS3_PPU_PRIO_SCHED",   few_cpus ? "0" : "2", true},
         /* SPU_IB_DIRECT (runtime + post-lift scripts/spu_ib_direct.py): computed
-         * SPU branches jump straight to their target. Monza 2026-11-29: render lanes
-         * ~10% less CPU (0.34 cores); 4 threads 27.9 / 28.8 -> 30.0 / 32.3 FPS, the
-         * full 12 threads 49.6-49.7 -> 49.3-49.5. So on where CPUs are short. */
-        {"SPU_IB_DIRECT",        "1",                few_cpus},
+         * SPU branches and W6 in-TU IB/bisl tables jump straight to their target. */
+        {"SPU_IB_DIRECT",        "1",                gt5 || few_cpus},
+        /* 0.6.0 active render + SPU performance defaults (explicit =0 rolls back). */
+        {"RSX_PACKET_STATE",     "1",                gt5 && !few_cpus},
+        {"RSX_TS_HASH",          "1",                gt5 && !few_cpus},
+        {"RSX_ASYNC_PREP",       "1",                gt5 && !few_cpus},
+        {"RSX_ASYNC_PREP_PRIO",  "above",            gt5 && ncpu >= 8},
+        {"RSX_ASYNC_PREP_CPUS",  prep_hex,           gt5 && ncpu >= 8 && prep_hex[0] != '\0'},
+        {"GT5P_WALKER_CPUS",     walker_hex,         gt5 && ncpu >= 8 && walker_hex[0] != '\0'},
+        {"GT5P_W6_SPLIT",        "3",                gt5 && ncpu >= 8},
+        {"GT5P_NATIVE_W4_VM",    "1",                gt5},
+        {"GT5P_W4_VM_FMA",       "1",                gt5},
         /* The paired renderer fast paths saved renderer CPU but regressed
          * FPS/work per frame in both four-thread comparisons. Preserve the
          * old paths on small process masks until the cause is understood.

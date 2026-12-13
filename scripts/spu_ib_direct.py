@@ -35,6 +35,8 @@ from pathlib import Path
 
 GEN = Path(__file__).resolve().parent.parent / "generated" / "spu_lifted"
 MARK = "/* spu_ib_direct */"
+TBL_MARK = "/* spu_ib_direct_tbl */"
+W6_TABLE_IMAGES = {"b0173BF00", "b01599C80"}
 WINDOW = 0x800
 MAX_CAND = 8
 
@@ -43,20 +45,38 @@ FUNC = re.compile(r"^(?:static )?void gt5p_(\w+?)_(?:spu_func|region)_([0-9A-F]{
 ENTRY = re.compile(r"\{ 0x([0-9A-Fa-f]{8})u, (gt5p_\w+_spu_func_[0-9A-F]{8}) \},")
 ILA = re.compile(r"spu_ila\(0x([0-9A-Fa-f]+)\)")
 PATCHED = re.compile(r"\{ const uint32_t _ibt = ctx->gpr\[(\d+)\]\._u32\[0\] & 0x3FFFCu; .*? g_spu_trampoline_fn = spu_indirect_branch; return; \} " + re.escape(MARK))
+BISL_RAW = re.compile(
+    r"(\{ uint32_t _bt = ctx->gpr\[\d+\]\._u32\[0\]; ctx->gpr\[0\] = spu_link\((0x[0-9A-Fa-f]+)\); int32_t _si = \(int32_t\)ctx->image_id; ctx->pc = _bt; ctx->host_depth\+\+; )spu_indirect_branch\(ctx\);"
+)
+BISL_PATCHED = re.compile(
+    r"\{ uint32_t _ibt = _bt & 0x3FFFCu; void \(\*_f\)\(spu_context\*\) = spu_ib_direct_ok\(ctx, 0x[0-9A-Fa-f]+u, _ibt\) \? s_ib_fn\[_ibt >> 2\] : NULL; if \(_f\) \{ ctx->pc = _ibt; _f\(ctx\); \} else spu_indirect_branch\(ctx\); \} " + re.escape(TBL_MARK)
+)
 
 
 def patch_file(path, mode):
     text = path.read_text(encoding="utf-8", errors="replace")
+    use_tbl = path.parent.name in W6_TABLE_IMAGES
     lines = text.split("\n")
     if mode == "--restore":
         n = 0
-        for i, l in enumerate(lines):
+        out = []
+        for l in lines:
+            if TBL_MARK in l and "static void (*s_ib_fn" in l:
+                n += 1
+                continue
+            if TBL_MARK in l and "s_ib_fn[(e->addr >> 2)" in l:
+                l = "        spu_register_function(e->addr, e->func);"
+                n += 1
+            if TBL_MARK in l and BISL_PATCHED.search(l):
+                l, k = BISL_PATCHED.subn("spu_indirect_branch(ctx);", l)
+                n += k
             if MARK in l:
-                lines[i], k = PATCHED.subn(
+                l, k = PATCHED.subn(
                     lambda m: f"ctx->pc = ctx->gpr[{m.group(1)}]._u32[0]; g_spu_trampoline_fn = spu_indirect_branch; return;", l)
                 n += k
+            out.append(l)
         if n:
-            path.write_text("\n".join(lines), encoding="utf-8", newline="")
+            path.write_text("\n".join(out), encoding="utf-8", newline="")
         return n, 0, 0
     entries = {}
     for l in lines:
@@ -77,28 +97,66 @@ def patch_file(path, mode):
                     consts.append((cur, v))
     sites = cands_total = 0
     cur = None
+    has_tbl = any("static void (*s_ib_fn[0x10000])" in l for l in lines)
     for i, l in enumerate(lines):
         m = FUNC.match(l)
         if m:
             cur = int(m.group(2), 16)
             continue
-        if cur is None or MARK in l or not TAIL.search(l):
+        if cur is None:
+            continue
+        # Upgrade existing W6 switch-IB sites to use s_ib_fn fallback if needed
+        if use_tbl and MARK in l and "default: break; }" in l:
+            sites += 1
+            if mode != "--check":
+                lines[i] = l.replace(
+                    "default: break; }",
+                    "default: { void (*_f)(spu_context*) = s_ib_fn[_ibt >> 2]; if (_f) { ctx->pc = _ibt; __attribute__((musttail)) return _f(ctx); } break; } }",
+                )
+            continue
+        # Direct bisl call sites on W6 table images
+        if use_tbl and TBL_MARK not in l and BISL_RAW.search(l):
+            sites += 1
+            if mode != "--check":
+                lines[i] = BISL_RAW.sub(
+                    rf"\1{{ uint32_t _ibt = _bt & 0x3FFFCu; void (*_f)(spu_context*) = spu_ib_direct_ok(ctx, \2u, _ibt) ? s_ib_fn[_ibt >> 2] : NULL; if (_f) {{ ctx->pc = _ibt; _f(ctx); }} else spu_indirect_branch(ctx); }} {TBL_MARK}",
+                    l,
+                )
+            continue
+        if MARK in l or not TAIL.search(l):
             continue
         near = sorted({v for a, v in consts if abs(a - cur) <= WINDOW}, key=lambda v: abs(v - cur))[:MAX_CAND]
-        if not near:
+        if not near and not use_tbl:
             continue
         sites += 1
         cands_total += len(near)
         if mode == "--check":
             continue
 
-        def repl(m, near=near, site=cur):
+        def repl(m, near=near, site=cur, use_tbl=use_tbl):
             r = m.group(1)
             cases = " ".join(f"case 0x{v:X}u: ctx->pc = 0x{v:X}; __attribute__((musttail)) return {entries[v]}(ctx);" for v in near)
+            dflt = ("default: { void (*_f)(spu_context*) = s_ib_fn[_ibt >> 2]; if (_f) { ctx->pc = _ibt; __attribute__((musttail)) return _f(ctx); } break; }"
+                    if use_tbl else "default: break;")
             return (f"{{ const uint32_t _ibt = ctx->gpr[{r}]._u32[0] & 0x3FFFCu; ctx->pc = ctx->gpr[{r}]._u32[0]; "
-                    f"if (spu_ib_direct_ok(ctx, 0x{site:X}u, _ibt)) switch (_ibt) {{ {cases} default: break; }} "
+                    f"if (spu_ib_direct_ok(ctx, 0x{site:X}u, _ibt)) switch (_ibt) {{ {cases} {dflt} }} "
                     f"g_spu_trampoline_fn = spu_indirect_branch; return; }} {MARK}")
         lines[i] = TAIL.sub(repl, l)
+    if use_tbl and not has_tbl:
+        sites += 1
+        if mode != "--check":
+            # Insert static table before first lifted function definition and populate it in register()
+            out = []
+            inserted_decl = False
+            for idx, l in enumerate(lines):
+                if not inserted_decl and FUNC.match(l):
+                    out.append(f"static void (*s_ib_fn[0x10000])(spu_context*); {TBL_MARK}")
+                    inserted_decl = True
+                if "spu_register_function(e->addr, e->func);" in l:
+                    out.append(f"        {{ spu_register_function(e->addr, e->func); s_ib_fn[(e->addr >> 2) & 0xFFFFu] = e->func; }} {TBL_MARK}")
+                else:
+                    out.append(l)
+            lines = out
     if mode != "--check" and sites:
         path.write_text("\n".join(lines), encoding="utf-8", newline="")
     return sites, cands_total, len(entries)

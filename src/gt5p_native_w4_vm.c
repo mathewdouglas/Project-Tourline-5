@@ -223,37 +223,47 @@ static inline float w4_fma_exact(float a, float b, float c) {
     return (float)((double)a * (double)b + (double)c);
 }
 
-__attribute__((target("avx2")))
+static int w4_vm_fma_on_vm(void);
+
+__attribute__((target("avx2,fma")))
 static void w4_unpack_dec3n_avx2(const uint8_t* ls, uint32_t src_addr, uint32_t stride,
                                  uint8_t* dst, uint32_t vtx_al4,
                                  const float dsc[4], const float dbi[4]) {
     const __m128i bswap32 = _mm_setr_epi8(3,2,1,0, 7,6,5,4, 11,10,9,8, 15,14,13,12);
-    const __m128i sh_dec  = _mm_setr_epi8(2,3,-1,-1, 1,2,-1,-1, 0,1,-1,-1, -1,-1,-1,-1);
+    const __m128i sh_le   = _mm_setr_epi8(-1,-1,3,2, -1,-1,2,1, -1,-1,1,0, -1,-1,-1,-1);
     const __m128i v_shl   = _mm_setr_epi32(5, 2, 0, 0);
     const __m128i v_mask  = _mm_setr_epi32((int)0xFFE00000u, (int)0xFFE00000u, (int)0xFFC00000u, 0);
     const __m128  inv2p31 = _mm_set1_ps(1.0f / 2147483648.0f);
-    const __m256d v_sc    = _mm256_cvtps_pd(_mm_loadu_ps(dsc));
-    const __m256d v_bi    = _mm256_cvtps_pd(_mm_loadu_ps(dbi));
+    if (w4_vm_fma_on_vm()) {
+        const __m128 v_sc = _mm_loadu_ps(dsc);
+        const __m128 v_bi = _mm_loadu_ps(dbi);
+        for (uint32_t v = 0; v < vtx_al4; v++) {
+            uint32_t raw;
+            memcpy(&raw, ls + ((src_addr + v * stride) & 0x3FFFFu), 4u);
+            __m128i le = _mm_shuffle_epi8(_mm_cvtsi32_si128((int)raw), sh_le);
+            __m128i iv = _mm_and_si128(_mm_sllv_epi32(le, v_shl), v_mask);
+            __m128  fv = _mm_mul_ps(_mm_cvtepi32_ps(iv), inv2p31);
+            __m128  ov = _mm_fmadd_ps(fv, v_sc, v_bi);
+            _mm_storeu_si128((__m128i*)(dst + v * 16u), _mm_shuffle_epi8(_mm_castps_si128(ov), bswap32));
+        }
+        return;
+    }
+    const __m256d v_sc = _mm256_cvtps_pd(_mm_loadu_ps(dsc));
+    const __m256d v_bi = _mm256_cvtps_pd(_mm_loadu_ps(dbi));
 
     for (uint32_t v = 0; v < vtx_al4; v++) {
         uint32_t raw;
         memcpy(&raw, ls + ((src_addr + v * stride) & 0x3FFFFu), 4u);
-        __m128i b = _mm_cvtsi32_si128((int)raw);
-        __m128i sh = _mm_shuffle_epi8(b, sh_dec);
-        /* sh has big-endian pairs [b2,b3,0,0 | b1,b2,0,0 | b0,b1,0,0 | 0] -> bswap each u32?
-         * Wait: sh_dec placed b2 at byte 0, b3 at byte 1 (LE: 0x0000b3b2). We want 0xb2b30000 in LE! */
-        const __m128i sh_le = _mm_setr_epi8(-1,-1,3,2, -1,-1,2,1, -1,-1,1,0, -1,-1,-1,-1);
-        __m128i le = _mm_shuffle_epi8(b, sh_le);
+        __m128i le = _mm_shuffle_epi8(_mm_cvtsi32_si128((int)raw), sh_le);
         __m128i iv = _mm_and_si128(_mm_sllv_epi32(le, v_shl), v_mask);
         __m128  fv = _mm_mul_ps(_mm_cvtepi32_ps(iv), inv2p31);
         __m256d dv = _mm256_add_pd(_mm256_mul_pd(_mm256_cvtps_pd(fv), v_sc), v_bi);
         __m128  ov = _mm256_cvtpd_ps(dv);
         _mm_storeu_si128((__m128i*)(dst + v * 16u), _mm_shuffle_epi8(_mm_castps_si128(ov), bswap32));
-        (void)sh;
     }
 }
 
-__attribute__((target("avx2")))
+__attribute__((target("avx2,fma")))
 static void w4_unpack_s16_avx2(const uint8_t* ls, uint32_t src_addr, uint32_t stride,
                                uint32_t comp_cnt, uint8_t* dst, uint32_t vtx_al4,
                                const float sc[4], const float bi[4]) {
@@ -261,8 +271,21 @@ static void w4_unpack_s16_avx2(const uint8_t* ls, uint32_t src_addr, uint32_t st
     const __m128i bswap16 = _mm_setr_epi8(1,0, 3,2, 5,4, 7,6, -1,-1,-1,-1, -1,-1,-1,-1);
     const __m128i lane_m  = _mm_setr_epi32(comp_cnt > 0 ? -1 : 0, comp_cnt > 1 ? -1 : 0,
                                            comp_cnt > 2 ? -1 : 0, comp_cnt > 3 ? -1 : 0);
-    const __m256d v_sc    = _mm256_cvtps_pd(_mm_loadu_ps(sc));
-    const __m256d v_bi    = _mm256_cvtps_pd(_mm_loadu_ps(bi));
+    if (w4_vm_fma_on_vm()) {
+        const __m128 v_sc = _mm_loadu_ps(sc);
+        const __m128 v_bi = _mm_loadu_ps(bi);
+        for (uint32_t v = 0; v < vtx_al4; v++) {
+            uint64_t raw = 0;
+            memcpy(&raw, ls + ((src_addr + v * stride) & 0x3FFFFu), 8u);
+            __m128i x = _mm_shuffle_epi8(_mm_cvtsi64_si128((long long)raw), bswap16);
+            __m128i iv = _mm_and_si128(_mm_cvtepi16_epi32(x), lane_m);
+            __m128  ov = _mm_fmadd_ps(_mm_cvtepi32_ps(iv), v_sc, v_bi);
+            _mm_storeu_si128((__m128i*)(dst + v * 16u), _mm_shuffle_epi8(_mm_castps_si128(ov), bswap32));
+        }
+        return;
+    }
+    const __m256d v_sc = _mm256_cvtps_pd(_mm_loadu_ps(sc));
+    const __m256d v_bi = _mm256_cvtps_pd(_mm_loadu_ps(bi));
 
     for (uint32_t v = 0; v < vtx_al4; v++) {
         uint64_t raw = 0;
@@ -275,15 +298,27 @@ static void w4_unpack_s16_avx2(const uint8_t* ls, uint32_t src_addr, uint32_t st
     }
 }
 
-__attribute__((target("avx2")))
+__attribute__((target("avx2,fma")))
 static void w4_unpack_u8_avx2(const uint8_t* ls, uint32_t src_addr, uint32_t stride,
                               uint32_t comp_cnt, uint8_t* dst, uint32_t vtx_al4,
                               const float sc[4], const float bi[4]) {
     const __m128i bswap32 = _mm_setr_epi8(3,2,1,0, 7,6,5,4, 11,10,9,8, 15,14,13,12);
     const __m128i lane_m  = _mm_setr_epi32(comp_cnt > 0 ? -1 : 0, comp_cnt > 1 ? -1 : 0,
                                            comp_cnt > 2 ? -1 : 0, comp_cnt > 3 ? -1 : 0);
-    const __m256d v_sc    = _mm256_cvtps_pd(_mm_loadu_ps(sc));
-    const __m256d v_bi    = _mm256_cvtps_pd(_mm_loadu_ps(bi));
+    if (w4_vm_fma_on_vm()) {
+        const __m128 v_sc = _mm_loadu_ps(sc);
+        const __m128 v_bi = _mm_loadu_ps(bi);
+        for (uint32_t v = 0; v < vtx_al4; v++) {
+            uint32_t raw;
+            memcpy(&raw, ls + ((src_addr + v * stride) & 0x3FFFFu), 4u);
+            __m128i iv = _mm_and_si128(_mm_cvtepu8_epi32(_mm_cvtsi32_si128((int)raw)), lane_m);
+            __m128  ov = _mm_fmadd_ps(_mm_cvtepi32_ps(iv), v_sc, v_bi);
+            _mm_storeu_si128((__m128i*)(dst + v * 16u), _mm_shuffle_epi8(_mm_castps_si128(ov), bswap32));
+        }
+        return;
+    }
+    const __m256d v_sc = _mm256_cvtps_pd(_mm_loadu_ps(sc));
+    const __m256d v_bi = _mm256_cvtps_pd(_mm_loadu_ps(bi));
 
     for (uint32_t v = 0; v < vtx_al4; v++) {
         uint32_t raw;
@@ -576,6 +611,15 @@ static inline void w4_op_27(spu_context* ctx, uint32_t w4_ctx) {
     (void)iters;
 }
 
+static int w4_vm_fma_on_vm(void) {
+    static int s_fma = -1;
+    if (__builtin_expect(s_fma < 0, 0)) {
+        const char* e = getenv("GT5P_W4_VM_FMA");
+        s_fma = (e && e[0] == '1') ? 1 : 0;
+    }
+    return s_fma;
+}
+
 /* Native op 0x0A (0x06ED0 -> 0x06B40 -> 0x06D20 -> 0x09900):
  * Bit-packed quantized vertex attribute decompressor (AVX2+FMA exact double-rounded FMA). */
 static __attribute__((target("avx2,fma"))) void w4_op_0a_avx2(
@@ -583,8 +627,11 @@ static __attribute__((target("avx2,fma"))) void w4_op_0a_avx2(
     uint32_t b0, uint32_t b1, uint32_t b2, uint32_t b3,
     const uint32_t off_u32[4], const float scale_f[4], const float bias_f[4])
 {
-    const __m256d v_scale = _mm256_cvtps_pd(_mm_loadu_ps(scale_f));
-    const __m256d v_bias  = _mm256_cvtps_pd(_mm_loadu_ps(bias_f));
+    const int fma = w4_vm_fma_on_vm();
+    const __m128  vs_f = _mm_loadu_ps(scale_f);
+    const __m128  vb_f = _mm_loadu_ps(bias_f);
+    const __m256d v_scale = _mm256_cvtps_pd(vs_f);
+    const __m256d v_bias  = _mm256_cvtps_pd(vb_f);
     const __m128i bsw = _mm_setr_epi8(3, 2, 1, 0, 7, 6, 5, 4, 11, 10, 9, 8, 15, 14, 13, 12);
 
     const uint32_t m0 = (b0 ? ((1u << b0) - 1u) : 0u);
@@ -837,22 +884,36 @@ static __attribute__((target("avx2,fma"))) void w4_op_23_avx2(
     const uint32_t* attr_ptrs, uint32_t v0, uint32_t v1_4, float t_f)
 {
     const __m128i bsw = _mm_setr_epi8(3, 2, 1, 0, 7, 6, 5, 4, 11, 10, 9, 8, 15, 14, 13, 12);
+    const int fma = w4_vm_fma_on_vm();
+    const __m128  vtf = _mm_set1_ps(t_f);
     const __m256d vt = _mm256_set1_pd((double)t_f);
     const uint8_t* ip = ls + (idx_ptr & 0x3FFFFu);
 
     for (uint32_t a = 0; a < n_attrs; a++) {
         uint8_t* base = ls + (attr_ptrs[a] & 0x3FFF0u);
         uint8_t* dst = base + v0 * 16u;
-        for (uint32_t j = 0; j < v1_4; j++) {
-            uint16_t raw_idx;
-            memcpy(&raw_idx, ip + j * 2u, 2);
-            uint32_t src_idx = (uint32_t)_byteswap_ushort(raw_idx);
-            __m128 cur = _mm_castsi128_ps(_mm_shuffle_epi8(_mm_load_si128((const __m128i*)(dst + j * 16u)), bsw));
-            __m128 tgt = _mm_castsi128_ps(_mm_shuffle_epi8(_mm_load_si128((const __m128i*)(base + src_idx * 16u)), bsw));
-            __m128 diff = _mm_sub_ps(tgt, cur);
-            __m256d res = _mm256_fmadd_pd(_mm256_cvtps_pd(diff), vt, _mm256_cvtps_pd(cur));
-            __m128i out = _mm_shuffle_epi8(_mm_castps_si128(_mm256_cvtpd_ps(res)), bsw);
-            _mm_store_si128((__m128i*)(dst + j * 16u), out);
+        if (fma) {
+            for (uint32_t j = 0; j < v1_4; j++) {
+                uint16_t raw_idx;
+                memcpy(&raw_idx, ip + j * 2u, 2);
+                uint32_t src_idx = (uint32_t)_byteswap_ushort(raw_idx);
+                __m128 cur = _mm_castsi128_ps(_mm_shuffle_epi8(_mm_load_si128((const __m128i*)(dst + j * 16u)), bsw));
+                __m128 tgt = _mm_castsi128_ps(_mm_shuffle_epi8(_mm_load_si128((const __m128i*)(base + src_idx * 16u)), bsw));
+                __m128 res = _mm_fmadd_ps(_mm_sub_ps(tgt, cur), vtf, cur);
+                _mm_store_si128((__m128i*)(dst + j * 16u), _mm_shuffle_epi8(_mm_castps_si128(res), bsw));
+            }
+        } else {
+            for (uint32_t j = 0; j < v1_4; j++) {
+                uint16_t raw_idx;
+                memcpy(&raw_idx, ip + j * 2u, 2);
+                uint32_t src_idx = (uint32_t)_byteswap_ushort(raw_idx);
+                __m128 cur = _mm_castsi128_ps(_mm_shuffle_epi8(_mm_load_si128((const __m128i*)(dst + j * 16u)), bsw));
+                __m128 tgt = _mm_castsi128_ps(_mm_shuffle_epi8(_mm_load_si128((const __m128i*)(base + src_idx * 16u)), bsw));
+                __m128 diff = _mm_sub_ps(tgt, cur);
+                __m256d res = _mm256_fmadd_pd(_mm256_cvtps_pd(diff), vt, _mm256_cvtps_pd(cur));
+                __m128i out = _mm_shuffle_epi8(_mm_castps_si128(_mm256_cvtpd_ps(res)), bsw);
+                _mm_store_si128((__m128i*)(dst + j * 16u), out);
+            }
         }
     }
 }
@@ -901,12 +962,51 @@ static int w4_op_23(spu_context* ctx, uint32_t w4_ctx) {
     return 1;
 }
 
+static int w4_vm_stats_on(void) {
+    static int s_st = -1;
+    if (__builtin_expect(s_st < 0, 0)) {
+        const char* e = getenv("GT5P_W4_VM_STATS");
+        s_st = (e && e[0] == '1') ? 1 : 0;
+    }
+    return s_st;
+}
+
+static volatile long long s_vm_hits, s_vm_decl_range, s_vm_decl_op[64];
+static volatile long long s_op_nat_hit[48], s_op_nat_fb[48];
+
+static void w4_vm_stats_dump(void) {
+    fprintf(stderr, "[w4-vm] jobs: handled=%lld decl_range=%lld", s_vm_hits, s_vm_decl_range);
+    long long tot_do = 0;
+    for (int i = 0; i < 64; i++) tot_do += s_vm_decl_op[i];
+    fprintf(stderr, " decl_prescan=%lld\n", tot_do);
+    if (tot_do) {
+        fprintf(stderr, "[w4-vm] prescan decline ops:");
+        for (int i = 0; i < 64; i++)
+            if (s_vm_decl_op[i]) fprintf(stderr, " 0x%02X=%lld", i, s_vm_decl_op[i]);
+        fprintf(stderr, "\n");
+    }
+    fprintf(stderr, "[w4-vm] per-op native/fb:");
+    for (int i = 0; i < 48; i++)
+        if (s_op_nat_hit[i] || s_op_nat_fb[i])
+            fprintf(stderr, " 0x%02X=%lld/%lld", i, s_op_nat_hit[i], s_op_nat_fb[i]);
+    fprintf(stderr, "\n");
+    extern volatile long long g_w4_21_fail[12], g_w4_25_fail[8], g_w4_2c_fail[8];
+    fprintf(stderr, "[w4-vm] 21_fail: mode=%lld rdy=%lld n/hi=%lld spn=%lld plan=%lld out=%lld ovl=%lld nan=%lld\n",
+            g_w4_21_fail[0], g_w4_21_fail[1], g_w4_21_fail[2], g_w4_21_fail[3],
+            g_w4_21_fail[4], g_w4_21_fail[5], g_w4_21_fail[6], g_w4_21_fail[7]);
+    fprintf(stderr, "[w4-vm] 25_fail: rdy=%lld bat=%lld f240=%lld cull=%lld | 2c_fail: rdy=%lld bat=%lld spn=%lld n=%lld ovl=%lld dyn=%lld\n",
+            g_w4_25_fail[0], g_w4_25_fail[1], g_w4_25_fail[2], g_w4_25_fail[3],
+            g_w4_2c_fail[0], g_w4_2c_fail[1], g_w4_2c_fail[2], g_w4_2c_fail[3], g_w4_2c_fail[4], g_w4_2c_fail[5]);
+    fflush(stderr);
+}
+
 static int w4_vm_enabled(void) {
     static int s_init = 0;
     static int s_on = 0;
     if (!s_init) {
         const char* e = getenv("GT5P_NATIVE_W4_VM");
         s_on = (e && e[0] == '1') ? 1 : 0;
+        if (s_on && w4_vm_stats_on()) atexit(w4_vm_stats_dump);
         s_init = 1;
     }
     return s_on;
@@ -940,9 +1040,32 @@ int gt5p_native_w4_vm(spu_context* ctx) {
     uint32_t w4_ctx = ctx->gpr[3]._u32[0] & 0x3FFF0u;
     uint8_t* ls = ctx->ls;
     uint32_t cmd_buf = w4_rd32(ls, w4_ctx + 0x1C0u);
-    if (cmd_buf < 0x10000u || cmd_buf >= 0x3FF00u) return 0;
+    if (cmd_buf < 0x10000u || cmd_buf >= 0x3FF00u) {
+        if (__builtin_expect(w4_vm_stats_on(), 0)) _InterlockedIncrement64(&s_vm_decl_range);
+        return 0;
+    }
     int n_ops = gt5p_w4_vm_prescan(ls, cmd_buf, k_w4_monza_mask);
-    if (n_ops <= 0) return 0;
+    if (n_ops <= 0) {
+        if (__builtin_expect(w4_vm_stats_on(), 0)) {
+            uint32_t p2 = (cmd_buf + 2u) & 0x3FFFFu;
+            int found = 63;
+            for (int n = 0; n < 48; n++) {
+                uint8_t op = ls[p2];
+                if (op >= 45 || ((k_w4_monza_mask >> op) & 1ULL) == 0 || (op != 0 && k_w4_op_hw[op] == 0)) {
+                    found = op < 63 ? op : 63; break;
+                }
+                if (op == 0) break;
+                p2 = (p2 + (uint32_t)k_w4_op_hw[op] * 2u) & 0x3FFFFu;
+            }
+            _InterlockedIncrement64(&s_vm_decl_op[found]);
+        }
+        return 0;
+    }
+    const int st = __builtin_expect(w4_vm_stats_on(), 0);
+    if (st) {
+        long long h = _InterlockedIncrement64(&s_vm_hits);
+        if ((h & 0xFFFFLL) == 0) w4_vm_stats_dump();
+    }
 
     u128 saved_r0 = ctx->gpr[0];
     uint32_t pc = (cmd_buf + 2u) & 0x3FFFFu;
@@ -970,48 +1093,48 @@ int gt5p_native_w4_vm(spu_context* ctx) {
         }
         case 0x27: w4_op_27(ctx, w4_ctx); break;
 
-        /* Compute & sync ops: lifted fallback until each native AVX2 module is plugged in */
+        /* Compute & sync ops */
         case 0x09:
-            if (!w4_op_09(ctx, w4_ctx, pc))
-                w4_call_lifted(ctx, w4_ctx, pc, gt5p_b0196FF40_spu_func_00008880);
+            if (w4_op_09(ctx, w4_ctx, pc)) { if (st) _InterlockedIncrement64(&s_op_nat_hit[0x09]); }
+            else { if (st) _InterlockedIncrement64(&s_op_nat_fb[0x09]); w4_call_lifted(ctx, w4_ctx, pc, gt5p_b0196FF40_spu_func_00008880); }
             break;
         case 0x0A:
-            if (!w4_op_0a(ctx, w4_ctx, pc))
-                w4_call_lifted(ctx, w4_ctx, pc, gt5p_b0196FF40_spu_func_00006ED0);
+            if (w4_op_0a(ctx, w4_ctx, pc)) { if (st) _InterlockedIncrement64(&s_op_nat_hit[0x0A]); }
+            else { if (st) _InterlockedIncrement64(&s_op_nat_fb[0x0A]); w4_call_lifted(ctx, w4_ctx, pc, gt5p_b0196FF40_spu_func_00006ED0); }
             break;
         case 0x0C:
-            if (!w4_op_0c(ctx, w4_ctx, pc))
-                w4_call_lifted(ctx, w4_ctx, pc, gt5p_b0196FF40_spu_func_000072A0);
+            if (w4_op_0c(ctx, w4_ctx, pc)) { if (st) _InterlockedIncrement64(&s_op_nat_hit[0x0C]); }
+            else { if (st) _InterlockedIncrement64(&s_op_nat_fb[0x0C]); w4_call_lifted(ctx, w4_ctx, pc, gt5p_b0196FF40_spu_func_000072A0); }
             break;
         case 0x18:
-            if (!w4_op_18(ctx, w4_ctx, pc))
-                w4_call_lifted(ctx, w4_ctx, pc, gt5p_b0196FF40_spu_func_00008C40);
+            if (w4_op_18(ctx, w4_ctx, pc)) { if (st) _InterlockedIncrement64(&s_op_nat_hit[0x18]); }
+            else { if (st) _InterlockedIncrement64(&s_op_nat_fb[0x18]); w4_call_lifted(ctx, w4_ctx, pc, gt5p_b0196FF40_spu_func_00008C40); }
             break;
         case 0x19:
-            if (!w4_op_19(ctx, w4_ctx, pc))
-                w4_call_lifted(ctx, w4_ctx, pc, gt5p_b0196FF40_spu_func_00008800);
+            if (w4_op_19(ctx, w4_ctx, pc)) { if (st) _InterlockedIncrement64(&s_op_nat_hit[0x19]); }
+            else { if (st) _InterlockedIncrement64(&s_op_nat_fb[0x19]); w4_call_lifted(ctx, w4_ctx, pc, gt5p_b0196FF40_spu_func_00008800); }
             break;
         case 0x1F: w4_call_lifted(ctx, w4_ctx, pc, gt5p_b0196FF40_spu_func_000074A0); break;
         case 0x21:
-            if (!gt5p_w4_op_21_skin(ctx, w4_ctx, w4_rd32(ls, pc)))
-                w4_call_lifted(ctx, w4_ctx, pc, gt5p_b0196FF40_spu_func_00008E80);
+            if (gt5p_w4_op_21_skin(ctx, w4_ctx, w4_rd32(ls, pc))) { if (st) _InterlockedIncrement64(&s_op_nat_hit[0x21]); }
+            else { if (st) _InterlockedIncrement64(&s_op_nat_fb[0x21]); w4_call_lifted(ctx, w4_ctx, pc, gt5p_b0196FF40_spu_func_00008E80); }
             break;
         case 0x23:
-            if (!w4_op_23(ctx, w4_ctx))
-                w4_call_lifted(ctx, w4_ctx, pc, gt5p_b0196FF40_spu_func_00007610);
+            if (w4_op_23(ctx, w4_ctx)) { if (st) _InterlockedIncrement64(&s_op_nat_hit[0x23]); }
+            else { if (st) _InterlockedIncrement64(&s_op_nat_fb[0x23]); w4_call_lifted(ctx, w4_ctx, pc, gt5p_b0196FF40_spu_func_00007610); }
             break;
         case 0x25:
-            if (!gt5p_w4_op_25_cull(ctx, w4_ctx))
-                w4_call_lifted(ctx, w4_ctx, pc, gt5p_b0196FF40_spu_func_00007B08);
+            if (gt5p_w4_op_25_cull(ctx, w4_ctx)) { if (st) _InterlockedIncrement64(&s_op_nat_hit[0x25]); }
+            else { if (st) _InterlockedIncrement64(&s_op_nat_fb[0x25]); w4_call_lifted(ctx, w4_ctx, pc, gt5p_b0196FF40_spu_func_00007B08); }
             break;
         case 0x2A:
             w4_load_cmd_regs(ctx, pc);
-            if (!gt5p_w4_op_2a_pack(ctx, w4_ctx))
-                w4_call_lifted(ctx, w4_ctx, pc, gt5p_b0196FF40_spu_func_00005AE0);
+            if (gt5p_w4_op_2a_pack(ctx, w4_ctx)) { if (st) _InterlockedIncrement64(&s_op_nat_hit[0x2A]); }
+            else { if (st) _InterlockedIncrement64(&s_op_nat_fb[0x2A]); w4_call_lifted(ctx, w4_ctx, pc, gt5p_b0196FF40_spu_func_00005AE0); }
             break;
         case 0x2C:
-            if (!gt5p_w4_op_2c_dyn(ctx, w4_ctx))
-                w4_call_lifted(ctx, w4_ctx, pc, gt5p_b0196FF40_spu_func_00007C98);
+            if (gt5p_w4_op_2c_dyn(ctx, w4_ctx)) { if (st) _InterlockedIncrement64(&s_op_nat_hit[0x2C]); }
+            else { if (st) _InterlockedIncrement64(&s_op_nat_fb[0x2C]); w4_call_lifted(ctx, w4_ctx, pc, gt5p_b0196FF40_spu_func_00007C98); }
             break;
         case 0x00: w4_call_lifted(ctx, w4_ctx, pc, gt5p_b0196FF40_spu_func_00007608); break;
         default: break;
@@ -1026,4 +1149,9 @@ int gt5p_native_w4_vm(spu_context* ctx) {
     }
     ctx->gpr[0] = saved_r0;
     return 1;
+}
+
+int gt5p_native_w4_vm_hook(spu_context* ctx, int fused) {
+    (void)fused;
+    return gt5p_native_w4_vm(ctx);
 }

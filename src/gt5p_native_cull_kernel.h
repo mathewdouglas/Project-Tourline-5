@@ -56,7 +56,7 @@ static inline __m256i nc_cflts8(__m256 x)
 /* a * b + c as the lifted copy computes it: fused, or (float)((double)a * b + c) */
 static inline __m256 nc_fma(__m256 a, __m256 b, __m256 c, int fused)
 {
-#ifndef NC_DOUBLE_ONLY
+#if !defined(NC_DOUBLE_ONLY) || defined(NC_ALLOW_FMA)
     if (fused) return _mm256_fmadd_ps(a, b, c);
 #else
     (void)fused;
@@ -70,7 +70,7 @@ static inline __m256 nc_fma(__m256 a, __m256 b, __m256 c, int fused)
 /* c - a * b: spu_fnms(a, b, c) = fmaf(a, -b, c) */
 static inline __m256 nc_fnms(__m256 a, __m256 b, __m256 c, int fused)
 {
-#ifndef NC_DOUBLE_ONLY
+#if !defined(NC_DOUBLE_ONLY) || defined(NC_ALLOW_FMA)
     if (fused) return _mm256_fnmadd_ps(a, b, c);
 #else
     (void)fused;
@@ -81,7 +81,7 @@ static inline __m256 nc_fnms(__m256 a, __m256 b, __m256 c, int fused)
 /* a * b - c: spu_fms(a, b, c) = fmaf(a, b, -c) */
 static inline __m256 nc_fms(__m256 a, __m256 b, __m256 c, int fused)
 {
-#ifndef NC_DOUBLE_ONLY
+#if !defined(NC_DOUBLE_ONLY) || defined(NC_ALLOW_FMA)
     if (fused) return _mm256_fmsub_ps(a, b, c);
 #else
     (void)fused;

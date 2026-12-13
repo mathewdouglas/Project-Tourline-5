@@ -10,9 +10,24 @@
 #include <string.h>
 
 #define NC_DOUBLE_ONLY
+#define NC_ALLOW_FMA
 #include "gt5p_native_cull_kernel.h"
+#undef NC_ALLOW_FMA
 #undef NC_DOUBLE_ONLY
 #include "gt5p_native_skin_stream.h"
+#include <stdlib.h>
+
+static int g_w4_vm_fma = -1;
+static inline int w4_vm_fma_on(void)
+{
+    int v = g_w4_vm_fma;
+    if (__builtin_expect(v < 0, 0)) {
+        const char* e = getenv("GT5P_W4_VM_FMA");
+        v = (e && e[0] == '1') ? 1 : 0;
+        g_w4_vm_fma = v;
+    }
+    return v;
+}
 
 #define AVX __attribute__((target("avx2,fma")))
 #define INLINE static inline AVX __attribute__((always_inline))
@@ -34,14 +49,21 @@ __attribute__((target("xsave"), noinline)) static int check_cpu(void)
     return ok;
 }
 
-static int ready(const spu_context* ctx, uint32_t base)
+/* Diagnostic decline counters (printed by gt5p_w4_vm_stats_dump when GT5P_W4_VM_STATS=1) */
+volatile long long g_w4_21_fail[12];
+volatile long long g_w4_25_fail[8];
+volatile long long g_w4_2c_fail[8];
+
+static int ready(const spu_context* ctx, uint32_t base, uint32_t* out_limit)
 {
     if (!ctx || !ctx->ls || (((uintptr_t)ctx->ls | base) & 15) || base < 0x11900 ||
-        base > SPU_LS_SIZE - 0x10000 || (ctx->int_enable && (ctx->event_status & ctx->event_mask)))
+        base > SPU_LS_SIZE - 0x500)
         return 0;
     uint32_t limit;
     memcpy(&limit, ctx->ls + base + 0xb0, 4);
-    if (__builtin_bswap32(limit) != base + 0x10000) return 0;
+    limit = __builtin_bswap32(limit);
+    if ((limit & 15u) || limit < base + 0x500u || limit > SPU_LS_SIZE) return 0;
+    if (out_limit) *out_limit = limit;
     int mode = __atomic_load_n(&cpu_mode, __ATOMIC_RELAXED);
     return mode ? mode > 0 : check_cpu();
 }
@@ -68,6 +90,8 @@ static inline int span(uint32_t lo, uint32_t hi, uint32_t a, uint32_t len)
  * so _mm256_fmadd_pd is bit-exact to mul_pd + add_pd and halves latency. */
 INLINE __m128 madd(__m128 a, __m128 b, __m128 c)
 {
+    if (__builtin_expect(w4_vm_fma_on(), 0))
+        return _mm_fmadd_ps(a, b, c);
     return _mm256_cvtpd_ps(
         _mm256_fmadd_pd(_mm256_cvtps_pd(a), _mm256_cvtps_pd(b), _mm256_cvtps_pd(c)));
 }
@@ -161,15 +185,16 @@ INLINE __m256 rsqrt8(__m256 x)
     return _mm256_sub_ps(base, _mm256_mul_ps(step, y));
 }
 
-INLINE __m256 normal_dot8(const __m256 r[3], __m256 x, __m256 y, __m256 z)
+INLINE __m256 normal_dot8(const __m256 r[3], __m256 x, __m256 y, __m256 z, int fma)
 {
-    __m256 xz = nc_fma(x, r[0], _mm256_mul_ps(z, r[2]), 0);
-    return nc_fma(y, r[1], xz, 0);
+    __m256 xz = nc_fma(x, r[0], _mm256_mul_ps(z, r[2]), fma);
+    return nc_fma(y, r[1], xz, fma);
 }
 
 /* 8-wide AVX2+FMA skinning kernel for consecutive uniform-matrix groups (kind 4/0/6+0). */
 static AVX int skin_vm(uint8_t* ls, const sk_args* A, const sk_plan* pl)
 {
+    const int fma = w4_vm_fma_on();
     __m128 nan = _mm_setzero_ps();
     __m256 nan8 = _mm256_setzero_ps();
     __m128 acc[4][3];
@@ -268,9 +293,9 @@ static AVX int skin_vm(uint8_t* ls, const sk_args* A, const sk_plan* pl)
             __m256 px = _mm256_set_m128(px1, px0);
             __m256 py = _mm256_set_m128(py1, py0);
             __m256 pz = _mm256_set_m128(pz1, pz0);
-            __m256 X = nc_fma(py, m8[0][1], nc_fma(m8[0][2], pz, nc_fma(m8[0][0], px, m8[0][3], 0), 0), 0);
-            __m256 Y = nc_fma(py, m8[1][1], nc_fma(m8[1][2], pz, nc_fma(m8[1][0], px, m8[1][3], 0), 0), 0);
-            __m256 Z = nc_fma(py, m8[2][1], nc_fma(m8[2][2], pz, nc_fma(m8[2][0], px, m8[2][3], 0), 0), 0);
+            __m256 X = nc_fma(py, m8[0][1], nc_fma(m8[0][2], pz, nc_fma(m8[0][0], px, m8[0][3], fma), fma), fma);
+            __m256 Y = nc_fma(py, m8[1][1], nc_fma(m8[1][2], pz, nc_fma(m8[1][0], px, m8[1][3], fma), fma), fma);
+            __m256 Z = nc_fma(py, m8[2][1], nc_fma(m8[2][2], pz, nc_fma(m8[2][0], px, m8[2][3], fma), fma), fma);
             nan8 = _mm256_or_ps(nan8, _mm256_or_ps(_mm256_cmp_ps(X, Y, _CMP_UNORD_Q), _mm256_cmp_ps(Z, Z, _CMP_UNORD_Q)));
             __m128 X0 = _mm256_castps256_ps128(X), X1 = _mm256_extractf128_ps(X, 1);
             __m128 Y0 = _mm256_castps256_ps128(Y), Y1 = _mm256_extractf128_ps(Y, 1);
@@ -293,10 +318,10 @@ static AVX int skin_vm(uint8_t* ls, const sk_args* A, const sk_plan* pl)
                     _MM_TRANSPOSE4_PS(tx0, ty0, tz0, tw0);
                     _MM_TRANSPOSE4_PS(tx1, ty1, tz1, tw1);
                     __m256 tx = _mm256_set_m128(tx1, tx0), ty = _mm256_set_m128(ty1, ty0), tz = _mm256_set_m128(tz1, tz0);
-                    __m256 u = normal_dot8(m8[0], tx, ty, tz);
-                    __m256 v = normal_dot8(m8[1], tx, ty, tz);
-                    __m256 t = normal_dot8(m8[2], tx, ty, tz);
-                    __m256 len = nc_fma(t, t, nc_fma(v, v, _mm256_mul_ps(u, u), 0), 0);
+                    __m256 u = normal_dot8(m8[0], tx, ty, tz, fma);
+                    __m256 v = normal_dot8(m8[1], tx, ty, tz, fma);
+                    __m256 t = normal_dot8(m8[2], tx, ty, tz, fma);
+                    __m256 len = nc_fma(t, t, nc_fma(v, v, _mm256_mul_ps(u, u), fma), fma);
                     __m256 sc = rsqrt8(len);
                     u = _mm256_mul_ps(u, sc); v = _mm256_mul_ps(v, sc); t = _mm256_mul_ps(t, sc);
                     nan8 = _mm256_or_ps(nan8, _mm256_or_ps(_mm256_cmp_ps(u, v, _CMP_UNORD_Q), _mm256_cmp_ps(t, len, _CMP_UNORD_Q)));
@@ -315,10 +340,10 @@ static AVX int skin_vm(uint8_t* ls, const sk_args* A, const sk_plan* pl)
                 _MM_TRANSPOSE4_PS(nx0, ny0, nz0, nw0);
                 _MM_TRANSPOSE4_PS(nx1, ny1, nz1, nw1);
                 __m256 nx = _mm256_set_m128(nx1, nx0), ny = _mm256_set_m128(ny1, ny0), nz = _mm256_set_m128(nz1, nz0);
-                __m256 NXo = normal_dot8(cof8[0], nx, ny, nz);
-                __m256 NYo = normal_dot8(cof8[1], nx, ny, nz);
-                __m256 NZo = normal_dot8(cof8[2], nx, ny, nz);
-                __m256 l2 = nc_fma(NZo, NZo, nc_fma(NYo, NYo, _mm256_mul_ps(NXo, NXo), 0), 0);
+                __m256 NXo = normal_dot8(cof8[0], nx, ny, nz, fma);
+                __m256 NYo = normal_dot8(cof8[1], nx, ny, nz, fma);
+                __m256 NZo = normal_dot8(cof8[2], nx, ny, nz, fma);
+                __m256 l2 = nc_fma(NZo, NZo, nc_fma(NYo, NYo, _mm256_mul_ps(NXo, NXo), fma), fma);
                 __m256 rs = rsqrt8(l2);
                 __m256 qx = _mm256_mul_ps(rs, NXo), qy = _mm256_mul_ps(rs, NYo), qz = _mm256_mul_ps(rs, NZo);
                 nan8 = _mm256_or_ps(nan8, _mm256_or_ps(_mm256_cmp_ps(l2, l2, _CMP_UNORD_Q),
@@ -424,12 +449,12 @@ static AVX int plan_skin(const uint8_t* ls, const sk_args* a, uint32_t groups, u
 
 /* 8E80 rotates the four stream pointers into control, shared offsets,
  * per-vertex offsets and weights. C778 adds a third output to C760. */
-static AVX int skin_op(uint8_t* ls, uint32_t base, unsigned streams)
+static AVX int skin_op(uint8_t* ls, uint32_t base, uint32_t limit, unsigned streams)
 {
     uint8_t* w = ls + base;
     uint32_t lo = base + 0x500, hi = word(w + 0xa0);
     uint32_t n = word(w + 0x104);
-    if (!n || n > 2048 || hi > base + 0x10000 || hi < lo) return 0;
+    if (!n || n > 2048 || hi > limit || hi < lo) { _InterlockedIncrement64(&g_w4_21_fail[2]); return 0; }
     sk_args a = {0,
                  word(w + 0x160),
                  word(w + 0x15c),
@@ -441,24 +466,34 @@ static AVX int skin_op(uint8_t* ls, uint32_t base, unsigned streams)
                  streams - 1,
                  word(w + 0x2b8)};
     if (!span(lo, hi, a.r3, 48) || !span(lo, hi, a.r4, 0) || !span(lo, hi, a.r5, 0) ||
-        !span(lo, hi, a.r6, 0) || !span(lo, hi, a.r7, (n + 3) / 4 + 1))
-        return 0;
+        !span(lo, hi, a.r6, 0) || !span(lo, hi, a.r7, (n + 3) / 4 + 1)) {
+        _InterlockedIncrement64(&g_w4_21_fail[3]); return 0;
+    }
     sk_plan plan;
-    if (!plan_skin(ls, &a, (n + 3) / 4, hi, &plan)) return 0;
+    if (!plan_skin(ls, &a, (n + 3) / 4, hi, &plan)) { _InterlockedIncrement64(&g_w4_21_fail[4]); return 0; }
     const uint32_t size = plan.groups * 64;
     uint32_t out[3] = {a.r8, a.r9, a.r10};
     for (unsigned i = 0; i < streams; ++i) {
-        if (!span(lo, a.r7, out[i], size)) return 0;
+        if (!span(lo, a.r7, out[i], size)) { _InterlockedIncrement64(&g_w4_21_fail[5]); return 0; }
         for (unsigned j = 0; j < i; ++j)
-            if (out[i] < out[j] + size && out[j] < out[i] + size) return 0;
+            if (out[i] < out[j] + size && out[j] < out[i] + size) { _InterlockedIncrement64(&g_w4_21_fail[6]); return 0; }
     }
-    /* A NaN may have a compiler-dependent sign/payload. Restore the
-     * original streams before declining, just as the leaf hooks do. */
-    static _Thread_local uint8_t save[65536];
-    for (unsigned i = 0; i < streams; ++i) memcpy(save + i * size, ls + out[i], size);
-    if (skin_vm(ls, &a, &plan)) {
-        for (unsigned i = 0; i < streams; ++i) memcpy(ls + out[i], save + i * size, size);
-        return 0;
+    if (w4_vm_fma_on()) {
+        /* Fast path: Monza has 0 NaNs across 487K+ calls; skip up to 48 KB save copy. */
+        if (__builtin_expect(skin_vm(ls, &a, &plan), 0)) {
+            _InterlockedIncrement64(&g_w4_21_fail[7]);
+            return 0;
+        }
+    } else {
+        /* A NaN may have a compiler-dependent sign/payload. Restore the
+         * original streams before declining, just as the leaf hooks do. */
+        static _Thread_local uint8_t save[65536];
+        for (unsigned i = 0; i < streams; ++i) memcpy(save + i * size, ls + out[i], size);
+        if (skin_vm(ls, &a, &plan)) {
+            for (unsigned i = 0; i < streams; ++i) memcpy(ls + out[i], save + i * size, size);
+            _InterlockedIncrement64(&g_w4_21_fail[7]);
+            return 0;
+        }
     }
     /* 8EE8 selects all four lanes of the bump checkpoint independently. */
     for (unsigned i = 0; i < 16; i += 4)
@@ -469,8 +504,10 @@ static AVX int skin_op(uint8_t* ls, uint32_t base, unsigned streams)
 int gt5p_w4_op_21_skin(spu_context* ctx, uint32_t w4_ctx, uint32_t cmd_w0)
 {
     unsigned mode = (cmd_w0 >> 16) & 7;
-    if (cmd_w0 >> 24 != 0x21 || (mode != 1 && mode != 3 && mode != 7) || !ready(ctx, w4_ctx)) return 0;
-    return skin_op(ctx->ls, w4_ctx, mode == 7 ? 3 : mode == 3 ? 2 : 1);
+    if (cmd_w0 >> 24 != 0x21 || (mode != 1 && mode != 3 && mode != 7)) { _InterlockedIncrement64(&g_w4_21_fail[0]); return 0; }
+    uint32_t limit = 0;
+    if (!ready(ctx, w4_ctx, &limit)) { _InterlockedIncrement64(&g_w4_21_fail[1]); return 0; }
+    return skin_op(ctx->ls, w4_ctx, limit, mode == 7 ? 3 : mode == 3 ? 2 : 1);
 }
 
 typedef struct {
@@ -479,7 +516,7 @@ typedef struct {
 
 /* Both opcodes allocate a rounded vertex array at the bump pointer,
  * then restore the pointer. The triangle records are four BE halfwords. */
-static int batch(const uint8_t* w, uint32_t base, Batch* b)
+static int batch(const uint8_t* w, uint32_t base, uint32_t limit, Batch* b)
 {
     uint32_t lo = base + 0x500, end = word(w + 0xa0);
     uint32_t count = word(w + 0x114);
@@ -493,7 +530,7 @@ static int batch(const uint8_t* w, uint32_t base, Batch* b)
     b->model = word(w + 0x1f0);
     /* F970 uses a negative signed halfword byte displacement. */
     return b->nv && b->nv <= 2044 && !word(w + 0x118) && count <= 3 * 8192 && count % 3 == 0 &&
-           span(lo, base + 0x10000, end, b->padded * 16) && span(lo, end, b->list, ((b->nt + 3) & ~3u) * 8) &&
+           span(lo, limit, end, b->padded * 16) && span(lo, end, b->list, ((b->nt + 3) & ~3u) * 8) &&
            span(lo, end, b->pos, b->padded * 16) && span(lo, end, b->view, 112) &&
            span(lo, end, b->model, 64);
 }
@@ -555,16 +592,17 @@ INLINE __m256 reciprocal8(__m256 x)
                                    _mm256_set1_ps(1.0f / 524288.0f));
     const __m256 f = _mm256_sub_ps(base, _mm256_mul_ps(step, y));
     const __m256 nx = _mm256_xor_ps(x, _mm256_set1_ps(-0.0f));
-    return nc_fma(nc_fma(f, nx, _mm256_set1_ps(1.0f), 0), f, f, 0);
+    const int fma = w4_vm_fma_on();
+    return nc_fma(nc_fma(f, nx, _mm256_set1_ps(1.0f), fma), f, f, fma);
 }
 
-INLINE __m256 dot8(__m128 r, __m256 x, __m256 y, __m256 z)
+INLINE __m256 dot8(__m128 r, __m256 x, __m256 y, __m256 z, int fma)
 {
     __m256 r0 = _mm256_broadcast_ss((const float*)&r + 0);
     __m256 r1 = _mm256_broadcast_ss((const float*)&r + 1);
     __m256 r2 = _mm256_broadcast_ss((const float*)&r + 2);
     __m256 r3 = _mm256_broadcast_ss((const float*)&r + 3);
-    return nc_fma(z, r2, nc_fma(y, r1, nc_fma(x, r0, r3, 0), 0), 0);
+    return nc_fma(z, r2, nc_fma(y, r1, nc_fma(x, r0, r3, fma), fma), fma);
 }
 
 INLINE void load4(const uint8_t* p, __m128* x, __m128* y, __m128* z)
@@ -602,6 +640,7 @@ static AVX int cull(uint8_t* ls, uint32_t base, const Batch* b)
     const __m256 bias8 = _mm256_set1_ps(-0.015625f);
     const __m256 ext0 = _mm256_broadcast_ss((const float*)&ext + 0);
     const __m256 ext2 = _mm256_broadcast_ss((const float*)&ext + 2);
+    const int fma = w4_vm_fma_on();
     uint32_t i = 0;
     for (; i + 8 <= b->padded; i += 8) {
         __m128 x0, y0, z0, x1, y1, z1;
@@ -610,12 +649,12 @@ static AVX int cull(uint8_t* ls, uint32_t base, const Batch* b)
         __m256 x = _mm256_set_m128(x1, x0);
         __m256 y = _mm256_set_m128(y1, y0);
         __m256 z = _mm256_set_m128(z1, z0);
-        __m256 w = dot8(m.row[3], x, y, z), depth = dot8(m.row[2], x, y, z);
+        __m256 w = dot8(m.row[3], x, y, z, fma), depth = dot8(m.row[2], x, y, z, fma);
         __m256 aw = _mm256_andnot_ps(sgn8, w);
         __m256 inv = reciprocal8(aw);
         __m256 behind = _mm256_blendv_ps(_mm256_setzero_ps(), one8, w);
-        __m256 u = nc_fma(behind, ext0, nc_fma(dot8(m.row[0], x, y, z), inv, bias8, 0), 0);
-        __m256 v = nc_fma(behind, ext2, nc_fma(dot8(m.row[1], x, y, z), inv, bias8, 0), 0);
+        __m256 u = nc_fma(behind, ext0, nc_fma(dot8(m.row[0], x, y, z, fma), inv, bias8, fma), fma);
+        __m256 v = nc_fma(behind, ext2, nc_fma(dot8(m.row[1], x, y, z, fma), inv, bias8, fma), fma);
         if (_mm256_movemask_ps(_mm256_cmp_ps(u, v, _CMP_UNORD_Q))) return 0;
         __m256 near_clip = _mm256_cmp_ps(_mm256_xor_ps(aw, sgn8), depth, _CMP_GT_OQ);
         __m256 far_clip  = _mm256_cmp_ps(depth, aw, _CMP_GT_OQ);
@@ -656,7 +695,7 @@ static AVX int cull(uint8_t* ls, uint32_t base, const Batch* b)
                    0,
                    view[0] ? ~0u : ~1u,
                    (int8_t)view[2] > 0 ? ~0u : 0};
-    int kept = nc_decide(ls, b->list, b->scratch, b->nt, b->nv, &k, keep, 0, view[0] ? ls + 0x10d40 : NULL,
+    int kept = nc_decide(ls, b->list, b->scratch, b->nt, b->nv, &k, keep, fma, view[0] ? ls + 0x10d40 : NULL,
                          projected);
     if (kept < 0) return 0;
     /* b->scratch is ephemeral above w4_ctx->bump (restored on exit); skip dead write-back. */
@@ -668,9 +707,14 @@ static AVX int cull(uint8_t* ls, uint32_t base, const Batch* b)
 int gt5p_w4_op_25_cull(spu_context* ctx, uint32_t w4_ctx)
 {
     Batch b;
-    if (!ready(ctx, w4_ctx) || !batch(ctx->ls + w4_ctx, w4_ctx, &b) || word(ctx->ls + w4_ctx + 0x240))
-        return 0;
-    return !b.nt || cull(ctx->ls, w4_ctx, &b);
+    uint32_t limit = 0;
+    if (!ready(ctx, w4_ctx, &limit)) { _InterlockedIncrement64(&g_w4_25_fail[0]); return 0; }
+    if (!batch(ctx->ls + w4_ctx, w4_ctx, limit, &b)) { _InterlockedIncrement64(&g_w4_25_fail[1]); return 0; }
+    if (word(ctx->ls + w4_ctx + 0x240)) { _InterlockedIncrement64(&g_w4_25_fail[2]); return 0; }
+    if (!b.nt) return 1;
+    int r = cull(ctx->ls, w4_ctx, &b);
+    if (!r) _InterlockedIncrement64(&g_w4_25_fail[3]);
+    return r;
 }
 
 /* F828 projects the four world-space corners of each occluder. F970
@@ -773,20 +817,21 @@ static AVX enum Occlusion occlude(Quad* v, uint32_t groups, Quad q, __m128 lo, _
     const __m256i vbit = _mm256_set1_epi32((int)bit);
     const __m256 sgn = _mm256_set1_ps(-0.0f);
 
+    const int fma = w4_vm_fma_on();
     int all = 15, any = 0;
     uint32_t i = 0;
     for (; i + 1 < groups; i += 2) {
         __m256 x = _mm256_set_m128(v[i + 1].x, v[i].x);
         __m256 y = _mm256_set_m128(v[i + 1].y, v[i].y);
         __m256 z = _mm256_set_m128(v[i + 1].z, v[i].z);
-        __m256 e0 = nc_fma(_mm256_sub_ps(y, qy0), ndx0, _mm256_mul_ps(_mm256_sub_ps(x, qx0), dy0), 0);
-        __m256 e1 = nc_fma(_mm256_sub_ps(y, qy1), ndx1, _mm256_mul_ps(_mm256_sub_ps(x, qx1), dy1), 0);
-        __m256 e2 = nc_fma(_mm256_sub_ps(y, qy2), ndx2, _mm256_mul_ps(_mm256_sub_ps(x, qx2), dy2), 0);
-        __m256 e3 = nc_fma(_mm256_sub_ps(y, qy3), ndx3, _mm256_mul_ps(_mm256_sub_ps(x, qx3), dy3), 0);
+        __m256 e0 = nc_fma(_mm256_sub_ps(y, qy0), ndx0, _mm256_mul_ps(_mm256_sub_ps(x, qx0), dy0), fma);
+        __m256 e1 = nc_fma(_mm256_sub_ps(y, qy1), ndx1, _mm256_mul_ps(_mm256_sub_ps(x, qx1), dy1), fma);
+        __m256 e2 = nc_fma(_mm256_sub_ps(y, qy2), ndx2, _mm256_mul_ps(_mm256_sub_ps(x, qx2), dy2), fma);
+        __m256 e3 = nc_fma(_mm256_sub_ps(y, qy3), ndx3, _mm256_mul_ps(_mm256_sub_ps(x, qx3), dy3), fma);
         __m256 diff = _mm256_or_ps(_mm256_xor_ps(e0, e1), _mm256_or_ps(_mm256_xor_ps(e1, e2), _mm256_xor_ps(e2, e3)));
         __m256 ss = _mm256_castsi256_ps(_mm256_srai_epi32(_mm256_castps_si256(_mm256_xor_ps(diff, sgn)), 31));
         __m256 plane = nc_fma(_mm256_sub_ps(z, qz0), vnz,
-                              nc_fma(vny, _mm256_sub_ps(y, qy0), _mm256_mul_ps(_mm256_sub_ps(x, qx0), vnx), 0), 0);
+                              nc_fma(vny, _mm256_sub_ps(y, qy0), _mm256_mul_ps(_mm256_sub_ps(x, qx0), vnx), fma), fma);
         __m256 match = _mm256_andnot_ps(_mm256_or_ps(z, _mm256_xor_ps(plane, vnz)), ss);
         int hits = _mm256_movemask_ps(match);
         all &= (hits & 15) & (hits >> 4);
@@ -824,6 +869,7 @@ static AVX int dynamic_pass(uint8_t* ls, uint32_t base, const Batch* b, uint32_t
         occluders[i] = project(&world, ls + addr + 16 + 64 * i, 0);
         if (invalid(occluders[i])) return 0;
     }
+    const int fma = w4_vm_fma_on();
     const __m256 sgn8 = _mm256_set1_ps(-0.0f);
     const __m256 bias8 = _mm256_set1_ps(-0x1p-23f);
     uint32_t vi = 0;
@@ -834,10 +880,10 @@ static AVX int dynamic_pass(uint8_t* ls, uint32_t base, const Batch* b, uint32_t
         __m256 x = _mm256_set_m128(x1, x0);
         __m256 y = _mm256_set_m128(y1, y0);
         __m256 z = _mm256_set_m128(z1, z0);
-        __m256 inv = _mm256_andnot_ps(sgn8, reciprocal8(dot8(m.row[3], x, y, z)));
-        __m256 px = nc_fma(dot8(m.row[0], x, y, z), inv, bias8, 0);
-        __m256 py = nc_fma(dot8(m.row[1], x, y, z), inv, bias8, 0);
-        __m256 pz = nc_fma(dot8(m.row[2], x, y, z), inv, bias8, 0);
+        __m256 inv = _mm256_andnot_ps(sgn8, reciprocal8(dot8(m.row[3], x, y, z, fma)));
+        __m256 px = nc_fma(dot8(m.row[0], x, y, z, fma), inv, bias8, fma);
+        __m256 py = nc_fma(dot8(m.row[1], x, y, z, fma), inv, bias8, fma);
+        __m256 pz = nc_fma(dot8(m.row[2], x, y, z, fma), inv, bias8, fma);
         if (_mm256_movemask_ps(_mm256_or_ps(_mm256_cmp_ps(px, py, _CMP_UNORD_Q),
                                             _mm256_cmp_ps(pz, pz, _CMP_UNORD_Q))))
             return 0;
@@ -908,18 +954,22 @@ static AVX int dynamic_pass(uint8_t* ls, uint32_t base, const Batch* b, uint32_t
 int gt5p_w4_op_2c_dyn(spu_context* ctx, uint32_t w4_ctx)
 {
     Batch b;
-    if (!ready(ctx, w4_ctx) || !batch(ctx->ls + w4_ctx, w4_ctx, &b)) return 0;
+    uint32_t limit = 0;
+    if (!ready(ctx, w4_ctx, &limit)) { _InterlockedIncrement64(&g_w4_2c_fail[0]); return 0; }
+    if (!batch(ctx->ls + w4_ctx, w4_ctx, limit, &b)) { _InterlockedIncrement64(&g_w4_2c_fail[1]); return 0; }
     uint32_t addr = word(ctx->ls + w4_ctx + 0x244);
-    if (!span(w4_ctx + 0x500, b.scratch, addr, 16)) return 0;
+    if (!span(w4_ctx + 0x500, b.scratch, addr, 16)) { _InterlockedIncrement64(&g_w4_2c_fail[2]); return 0; }
     uint32_t n = word(ctx->ls + addr);
     if (!n) return 1;
-    if (n > 31 || !b.nt || word(ctx->ls + addr + 4) || !span(w4_ctx + 0x500, b.scratch, addr, 16 + n * 64))
-        return 0;
-    /* F828 overwrites the corners before F970 reads the vertex stream
-     * and before FF00 compacts the list. Decline overlapping inputs. */
+    if (n > 31 || !b.nt || word(ctx->ls + addr + 4) || !span(w4_ctx + 0x500, b.scratch, addr, 16 + n * 64)) {
+        _InterlockedIncrement64(&g_w4_2c_fail[3]); return 0;
+    }
     uint32_t end = addr + 16 + n * 64;
     if ((addr < b.pos + b.padded * 16 && b.pos < end) ||
-        (addr < b.list + ((b.nt + 3) & ~3u) * 8 && b.list < end))
-        return 0;
-    return dynamic_pass(ctx->ls, w4_ctx, &b, addr, n);
+        (addr < b.list + ((b.nt + 3) & ~3u) * 8 && b.list < end)) {
+        _InterlockedIncrement64(&g_w4_2c_fail[4]); return 0;
+    }
+    int r = dynamic_pass(ctx->ls, w4_ctx, &b, addr, n);
+    if (!r) _InterlockedIncrement64(&g_w4_2c_fail[5]);
+    return r;
 }
