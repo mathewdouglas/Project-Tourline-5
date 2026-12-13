@@ -1,5 +1,38 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-13, moving TrackList photos and car selection (01.04, local 0.6.0).**
+
+The two menu faults had separate causes. The private boot command omitted
+`GT5P_GAME_DIR`. Installed PDIPFS data can get all the way to RaceStart
+after an explicit GT.VOL open failure, with the selected car missing.
+Pointing the runner at the complete disc restored the car. Discard the
+missing-volume performance results, including the earlier accelerated
+vblank run. `gt5boot.ps1` now checks the boot log before measuring these
+routes. It allows a successful retry and quiet logs. Run
+`scripts/test/gt5_disc_open.ps1` to exercise the guard without a game.
+
+The flicker persisted with a working disc. High Speed Ring draw readbacks
+(`track-stages`, frame 2730) showed the photo on the left of surface
+`0x03780000`, followed by two blur passes, left to right then right to
+left. Both had the same viewport, scissor and texture invalidate count
+(95909). Reusing the first snapshot fed the second pass an old map image.
+Frame 2695 had separate counts and a correct return pass. The D3D12
+backend now takes fresh snapshots for unblended self-reads with no depth
+surface and invalidates their reusable copy. The rule covers primary and
+additional targets. Glass layers can still share. `RSX_SELF_EPOCH=0`
+disables sharing globally for diagnosis.
+
+The 720p test held the selection still while both photos moved. In
+`scripts/diag/track_preview.py`, the largest regional mean absolute
+luma change exceeded 5 levels on 37/95 adjacent pairs before the fix,
+0/299 with sharing disabled and 0/359 with the targeted fix (peak 0.84).
+The captures cover different animation phases. This is a flash detector,
+not pixel parity. The fixed private hybrid14 run had no command check
+or PSO failure reports. The shipped runtime patch applies at 5244db9 and
+`scripts/test/self_read_share.py` covers the two-pass dependency and glass
+reuse. The live check used the same change in the experimental runtime.
+02.11 and the packaged build remain untested.
+
 **2026-12-13, walker vertex-cache & constant follow-ups (private Monza 01.04, all dropped).**
 
 Profile (`vdp-r1x-on`, `RSX_DRAWPROF=1` + `RSX_TS_HASH=1`): in the crowded

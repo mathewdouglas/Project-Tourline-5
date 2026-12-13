@@ -1,13 +1,13 @@
-"""Self-read snapshots: copy only what is read, share one per texture-cache invalidate.
+"""Check self-read snapshot reuse and two-pass filter dependencies.
 
 GT5's headlamp glass samples the scene it draws into (unit 10). Every glass
 draw took a full snapshot of the 3440x1440 scene: three layers per premium car,
 in the main view and the rear-view mirror, up to 1.3 GB of copies a frame in a
 user's Monza report (RTX 4060, GPU-bound at 23 FPS). The game draws the three
-layers after one texture-cache invalidate, so the RSX could not have shown one
-layer what the layer before it wrote. Draws into a target with the same
-invalidate count, viewport and scissor now share a snapshot (RSX_SELF_EPOCH),
-only the targets the program samples are copied (RSX_SELF_READ_ONLY), and a
+layers after one texture-cache invalidate and can share a snapshot.
+Depthless, unblended filters need the preceding pass even with the same
+invalidate count, viewport and scissor. Only the targets the program samples
+are copied (RSX_SELF_READ_ONLY), and a
 multisampled target is resolved straight into the snapshot (RSX_SELF_RESOLVE).
 
 This compiles the real self_region() and self_capture_at() from the backend
@@ -49,31 +49,47 @@ int main(void)
     const float full[4] = {0, 0, 3440, 1440};
     const D3D12_RECT sc = {0, 0, 3440, 1440};
     const int share = getenv("RSX_SELF_EPOCH") == NULL;
+    const int glass = self_can_share(0x01100000, 1);
+    CHECK(glass && self_can_share(0x01100000, 0) && self_can_share(0, 1));
     /* three glass layers after one invalidate */
-    self_capture_at(1, 7, full, &sc); self_capture_at(1, 7, full, &sc); self_capture_at(1, 7, full, &sc);
+    self_capture_at(1, 7, full, &sc, glass); self_capture_at(1, 7, full, &sc, glass); self_capture_at(1, 7, full, &sc, glass);
     CHECK(copies == (share ? 1 : 3));
     CHECK(s_self_shared == (share ? 2 : 0));
     /* the next car invalidates first */
-    copies = 0; self_capture_at(1, 8, full, &sc); CHECK(copies == 1);
+    copies = 0; self_capture_at(1, 8, full, &sc, glass); CHECK(copies == 1);
     /* a mip level drawn after the one above it: another viewport */
     const float lvl[4] = {0, 0, 1720, 720};
-    copies = 0; self_capture_at(1, 8, lvl, &sc); CHECK(copies == 1);
+    copies = 0; self_capture_at(1, 8, lvl, &sc, glass); CHECK(copies == 1);
     /* another scissor */
     const D3D12_RECT msc = {0, 0, 1376, 341};
-    copies = 0; self_capture_at(1, 8, lvl, &msc); CHECK(copies == 1);
+    copies = 0; self_capture_at(1, 8, lvl, &msc, glass); CHECK(copies == 1);
     /* the snapshot was re-created */
     s_d3d.off_rt[1].self = &self2;
-    copies = 0; self_capture_at(1, 8, lvl, &msc); CHECK(copies == 1);
+    copies = 0; self_capture_at(1, 8, lvl, &msc, glass); CHECK(copies == 1);
     /* a new replay starts empty */
     memset(s_self_last, 0, sizeof s_self_last);
-    copies = 0; self_capture_at(1, 8, lvl, &msc); CHECK(copies == 1);
+    copies = 0; self_capture_at(1, 8, lvl, &msc, glass); CHECK(copies == 1);
     /* whole-target copies unless the experiment is on */
     CHECK(regions == (getenv("RSX_SELF_SCISSOR") ? 4 : 0));
     if (getenv("RSX_SELF_SCISSOR")) {
         CHECK(last_box.right == 1376 && last_box.bottom == 341);
         const float off[4] = {4000, 0, 100, 100};
-        copies = 0; self_capture_at(1, 9, off, &sc); CHECK(copies == 0);   /* draws nothing */
+        copies = 0; self_capture_at(1, 9, off, &sc, glass); CHECK(copies == 0);   /* draws nothing */
     }
+    /* TrackList: two filter quads ping-pong through one RT. Neither
+     * consumes nor seeds a cached copy, even between compatible draws. */
+    const int filter = self_can_share(0, 0);
+    CHECK(!filter);
+    const float blur[4] = {0, 0, 1136, 268};
+    const D3D12_RECT clip = {0, 0, 1136, 268};
+    copies = 0;
+    self_capture_at(1, 42, blur, &clip, glass);
+    self_capture_at(1, 42, blur, &clip, filter);
+    self_capture_at(1, 42, blur, &clip, filter);
+    self_capture_at(1, 42, blur, &clip, glass);
+    CHECK(copies == 4);
+    self_capture_at(1, 42, blur, &clip, glass);
+    CHECK(copies == (share ? 4 : 5));
     printf("ok copies shared=%ld\n", (long)s_self_shared);
     return 0;
 }
@@ -102,7 +118,7 @@ def test_rule():
         r = subprocess.run([str(exe)], env={**os.environ, **env}, capture_output=True, text=True)
         assert r.returncode == 0, f"{env}: {r.stderr.strip()}"
     shutil.rmtree(work, ignore_errors=True)
-    print("[PASS] one snapshot per invalidate, viewport and scissor; new copy on any change; rollback and experiment")
+    print("[PASS] shared glass layers, fresh track blur passes; new copy on any change; rollback and experiment")
 
 
 def test_wiring():
@@ -116,6 +132,8 @@ def test_wiring():
     inv = cmds[cmds.index("if (method == NV4097_INVALIDATE_L2) {"):][:600]
     assert "if (data & 1u) g_rsx_tex_inval++;" in inv
     rep = src[src.index("if (dr->tex_self && cur_rt >= 0) {"):][:2600]
+    assert "self_can_share(dr->zeta_off, dr->blend)" in rep
+    assert rep.count("dr->inv_epoch, _svp, &last_sc, share)") == 2
     assert "want |= 1u << ((dr->self_tgt >> (2 * _u)) & 3u);" in rep
     assert "memset(s_self_last, 0, sizeof s_self_last);" in src
     cap = src[src.index("static void off_rt_self_capture_box(int slot, const D3D12_BOX* box)\n{"):][:2400]
