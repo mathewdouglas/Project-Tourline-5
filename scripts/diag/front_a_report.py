@@ -53,6 +53,41 @@ def fmt_stats(vs):
     return f"{statistics.mean(vs):6.2f} / {pct(vs,95):6.2f} / {pct(vs,99):6.2f} / {pct(vs,99.9):6.2f} / {max(vs):6.2f}"
 
 
+def walker_serial_ms(row):
+    return (row["walker_active_ms"] + row["walker_wait_spu_ms"]
+            + row["walker_wait_replay_ms"] + row["walker_wait_gpu_ms"])
+
+
+def report_budget(path, rows, lo, hi):
+    """Separate actual present timing from an optimistic overlap estimate."""
+    window = [r for r in rows if lo <= r["clock_ms"] <= hi]
+    label = f"{os.path.basename(path)} {lo/1000:g}-{hi/1000:g}s"
+    if (len(window) < 2 or window[0]["clock_ms"] > lo + 50 or window[-1]["clock_ms"] < hi - 50
+            or any(r["present_ret_qpc_ms"] <= 0 for r in window)
+            or any(b["frame"] != a["frame"] + 1 or b["clock_ms"] < a["clock_ms"]
+                   or b["present_ret_qpc_ms"] <= a["present_ret_qpc_ms"]
+                   for a, b in zip(window, window[1:]))):
+        print(f"  {label} incomplete or discontinuous window")
+        return
+    intervals = [b["present_ret_qpc_ms"] - a["present_ret_qpc_ms"]
+                 for a, b in zip(window, window[1:])]
+    clock = (window[-1]["clock_ms"] - window[0]["clock_ms"]) / sum(intervals)
+    # Producer work outside walker stalls and guest pacing are omitted.
+    # This cannot establish uncapped game throughput or a locked frame rate.
+    work = [max(walker_serial_ms(r), r["replay_work_ms"], r["gpu_ms"]) for r in window]
+    print(f"  {label}  {1000/statistics.mean(intervals):.2f} FPS, clock {clock:.4f}x, "
+          f"p99 {pct(intervals, 99):.2f} ms, max {max(intervals):.2f} ms, "
+          f"{sum(t > 25 for t in intervals)}/{len(intervals)} intervals >25 ms")
+    if not all(math.isfinite(t) and t > 0 for t in work):
+        print("    Stage timings unavailable")
+        return
+    mean_work = statistics.mean(work)
+    print(f"    Stage estimate {mean_work:.3f} ms, "
+          f"{1000/mean_work:.2f} FPS with ideal overlap, "
+          f"{sum(t > 12.5 for t in work)}/{len(work)} over 12.5 ms, "
+          f"{sum(t > 1000/60 for t in work)}/{len(work)} over 16.67 ms")
+
+
 def analyze_pso(path):
     if not path or not os.path.exists(path):
         return None
@@ -96,11 +131,18 @@ def main():
     if args.digest:
         print(f"Offline replay hash: {args.digest}")
 
+    print("Stage estimates exclude guest pacing and producer work outside walker waits.")
+    def load_and_report(p):
+        rs = load_race(p, 2000, 12000)
+        for lo, hi in [(2000, 12000), (8000, 10000)]:
+            report_budget(p, rs, lo, hi)
+        return rs
+
     # 3 VSync-OFF timer runs (heavy 2-12s)
     voff_all = []
     fps_voff = []
     for p in args.voff:
-        rs = load_race(p, 2000, 12000)
+        rs = load_and_report(p)
         voff_all.extend(rs)
         qints = [b["present_ret_qpc_ms"] - a["present_ret_qpc_ms"] for a, b in zip(rs[:-1], rs[1:]) if b["present_ret_qpc_ms"] > a["present_ret_qpc_ms"]]
         if qints:
@@ -114,7 +156,7 @@ def main():
         "gpu_ms", "crit_work_old_ms", "crit_work_new_ms",
     ]:
         print(f"  {col:22s}: {fmt_stats([r[col] for r in voff_all])}")
-    serial_vs = [r["walker_active_ms"] + r["walker_wait_spu_ms"] + r["walker_wait_replay_ms"] + r["walker_wait_gpu_ms"] for r in voff_all]
+    serial_vs = [walker_serial_ms(r) for r in voff_all]
     print(f"  {'walker_serial_sum_ms':22s}: {fmt_stats(serial_vs)}")
     print("\n  chain_ms split (mean / p95 / p99 / p99.9 / max):")
     for col in ["ch_u_U_ms", "ch_U_w65_ms", "ch_U_w4d_ms", "ch_w4d_wake_ms", "ch_tot_ms"]:
@@ -126,7 +168,7 @@ def main():
         tot_gt25 = tot_drop = tot_disj = tot_frames = 0
         fps_von = []
         for p in args.von:
-            rs = load_race(p, 2000, 12000)
+            rs = load_and_report(p)
             tot_frames += len(rs)
             disj = sum(1 for r in rs if int(r["dxgi_hr"]) == 0x887A000B)
             tot_disj += disj

@@ -33,6 +33,39 @@ or PSO failure reports. The shipped runtime patch applies at 5244db9 and
 reuse. The live check used the same change in the experimental runtime.
 02.11 and the packaged build remain untested.
 
+**Monza pacing after the preview fix (private hybrid14, 01.04).**
+
+Use `scripts/diag/front_a_report.py --label hybrid14 --voff <csv> --von <csv>`.
+Keep the complete disc mounted, frame generation off and guest vblank at
+60 Hz. The clock window is race seconds 2-12. The estimate takes the
+per-row maximum of replay work, GPU time and walker active time plus
+SPU, replay and GPU waits, then inverts the mean. It assumes ideal overlap
+and omits main-thread waits and work outside these stages. A frame over
+12.5 ms misses the 80 FPS budget even in that model. Averages cannot
+establish a vblank lock.
+
+The private binary includes the inherited experimental W4 VM/FMA and
+W6 code, CPU 11 walker, packet state, texture hash and async prep (mask
+3FF, above normal). Each configuration has only one sample per cache
+state. `vol-h14-w63` with three W6 lanes and VSync off began with an
+empty fast lookup table. It had 289 full-path pipeline additions over
+the window, including four bursts costing 19-26 ms each. It averaged
+58.57 FPS. The two-lane run `vol-h14-w62` loaded 1960 entries and
+averaged 57.92 FPS. The warmed three-lane run `vol-h14-w63warm`
+loaded 2116 entries, had 10 full-path additions and averaged 60.01 FPS
+at 1.0001x. Five of 600 present intervals exceeded 25 ms (max 28.83).
+At 8-10 s the ideal-overlap estimate was 12.481 ms (80.12 FPS), with
+54/121 rows over 12.5 ms. These runs do not isolate a causal lane gain.
+
+With default VSync (`vol-h14-w63sync`, three lanes, 2231 entries loaded)
+the same window averaged 59.69 FPS at 0.9998x, with 6/597 intervals
+over 25 ms. The 47.00 ms interval at 2.483 s included 36.73 ms of
+walker main-command wait, 1.26 ms SPU wait and 0.30 ms in Present.
+The CSV cannot tell why the main producer was late. At 8-10 s the
+estimate was 14.443 ms. Neither a stable 60 lock nor sustained 80 FPS
+capacity is established. Keep the two-lane default. Capture main-thread
+and replay scheduling alongside lane events for future late-frame work.
+
 **2026-12-13, walker vertex-cache & constant follow-ups (private Monza 01.04, all dropped).**
 
 Profile (`vdp-r1x-on`, `RSX_DRAWPROF=1` + `RSX_TS_HASH=1`): in the crowded
