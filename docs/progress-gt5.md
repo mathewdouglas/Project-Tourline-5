@@ -1,5 +1,47 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-13, walker vertex-cache & constant follow-ups (private Monza 01.04, all dropped).**
+
+Profile (`vdp-r1x-on`, `RSX_DRAWPROF=1` + `RSX_TS_HASH=1`): in the crowded
+5 s window (~2,480 draws/frame), `draw_indexed` costs 7.43 ms/frame
+(vertex upload 3.07 ms, of which raw copy/compare is 2.12 ms: ~1.0 ms
+byte-comparing ~1,000 stable cached streams + ~0.45 ms ring copies;
+constants 1.23 ms; texture snapshots 0.96 ms; shader lookup 0.66 ms;
+surface 0.52 ms; record 0.41 ms), leaving ~7 ms for flat command
+interpretation. Three opt-in experiments were tested on top of
+`RSX_TS_HASH=1` (same-exe OFF/ON/ON/OFF Monza 01.04 with packet state,
+CPU 11 walker, unpack and vec; `RSX_CMD_CHECK=1`, 0 issues):
+
+- **`RSX_VC_COMPACT` (live-only rebuild of the 8192-entry vertex cache
+  table, dropped):** offline equivalence test passed (300 rebuilds,
+  ~937k entries, identical slots), but clean Monza pairs saved only
+  ~0.1 ms/frame walker CPU with opposite-direction FPS across the two
+  pairs (54.41/53.86/54.03/53.06).
+- **`RSX_VCB_RANGE` (copy only vertex constants read by the active
+  program, dropped):** clean Monza pairs lost ~1.2 FPS in both pairs
+  (54.12/52.74/53.46/54.59) with no consistent walker saving.
+- **`RSX_VC_WW` (Windows page write-watch skip of stable vertex-cache
+  `memcmp`, dropped):** verify mode (`=2`, `vwwdp5-r1x-on`) passed with
+  0 mismatches across ~1M+ skipped compares (~1.45-1.69 GB/5 s) after
+  sorting and 256 KB-gap-merging vertex page runs down to ~70-88
+  harvests/frame (~2,686 pages/frame). Clean OFF/ON/ON/OFF A/B
+  (`vcww1a`/`1b`/`2a`/`2b`, `D:/pt5-geom104/vcww/gt5.exe`):
+
+| run | VC_WW | FPS | walker CPU 2-12 s ms/f | >25 ms | >33.4 ms | p99 ms | walker busy 0-8 s (CPU / off-CPU) | walker busy 5-7 s (CPU / off-CPU) |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| vcww1a | 0 | 53.76 | 12.41 | 34 | 1.30% | 36.35 | 12.48 (12.23 / 0.25) | 13.72 (13.53 / 0.19) |
+| vcww1b | 1 | 53.77 | 12.06 | 38 | 0.93% | 32.07 | 12.62 (11.94 / 0.68) | 14.60 (13.87 / 0.73) |
+| vcww2a | 1 | 53.86 | 11.98 | 29 | 0.93% | 31.34 | 12.44 (11.88 / 0.56) | 14.48 (13.76 / 0.72) |
+| vcww2b | 0 | 53.46 | 12.48 | 38 | 1.87% | 38.46 | 12.80 (12.38 / 0.42) | 14.63 (14.21 / 0.41) |
+
+  Although walker user CPU fell by 0.42 ms/frame (12.44 -> 12.02 ms/f)
+  and 2-12 s p99 improved (37.41 -> 31.70 ms), `GetWriteWatch` kernel
+  contention added +0.28 ms/f off-CPU wait in 0-8 s (0.34 -> 0.62 ms)
+  and +0.42 ms/f in crowded 5-7 s (0.30 -> 0.73 ms), leaving 0-8 s
+  walker wall time nearly flat (12.64 -> 12.53 ms, split 1/2) and
+  crowded 5-7 s wall time worse (14.17 -> 14.54 ms). Reverted from
+  `rt-perf` (kept at `4a3b4377`).
+
 **2026-12-13, walker distinct-texture index `RSX_TS_HASH` (private Monza 01.04 build).**
 
 Start: the vec-r1x enabled baseline (packet state, `GT5P_WALKER_CPUS=800`,

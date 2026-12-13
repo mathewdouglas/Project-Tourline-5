@@ -1,5 +1,14 @@
 # AGENTS.md
 
+Walker vertex-cache & constant follow-ups (2026-12-13, all dropped). On top of
+`RSX_TS_HASH=1` (runtime `4a3b4377`), three opt-in experiments failed Monza 01.04
+OFF/ON/ON/OFF A/B and were reverted: `RSX_VC_COMPACT` (~0.1 ms/f, split FPS),
+`RSX_VCB_RANGE` (-1.2 FPS both pairs), and `RSX_VC_WW` (verify exact, 0
+mismatches in ~1M+ skips, ~70-88 harvests/f, walker CPU 12.44 to 12.02 ms/f,
+but `GetWriteWatch` kernel contention added +0.28 to +0.42 ms/f off-CPU wait,
+leaving 0-8 s wall flat 12.64 to 12.53 ms and crowded 5-7 s wall worse 14.17 to
+14.54 ms). See progress-gt5.md.
+
 Walker texture list (2026-12-13). `RSX_TS_HASH=1` (default off, runtime
 `4a3b4377`) indexes the walker's distinct bound-texture list instead of a
 linear scan per bound unit (about 9% of walker CPU). Same list, order and
