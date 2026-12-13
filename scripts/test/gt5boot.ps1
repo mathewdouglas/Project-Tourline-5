@@ -156,6 +156,9 @@ $tl = New-LogTail "$dir\$Tag.out"
 $limit = if ($Fresh -or $FreshSave) { 600 } else { 240 }
 $ms = if ($Movie) { "installed00.dat" } else { "MusicDecode" }
 $tm = Wait-Milestone $p $tl $ms $limit
+if ($Route -ne 'menu' -or $FrameTest -or $ShotsFrom -in @('TrackList', 'CarList', 'RaceLoad', 'RaceGrid', 'RaceStart')) {
+    Assert-GT5DiscOpen $tl.Text
+}
 if ($Route -eq 'replay') {
     if ($tm -lt 0) { throw 'MusicDecode was not reached.' }
     $nav = Invoke-GT5ReplayNav $p $tl $padFile ([int]$replay.row) -TimeoutSec $limit

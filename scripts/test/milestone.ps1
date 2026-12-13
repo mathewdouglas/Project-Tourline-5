@@ -73,6 +73,15 @@ function Wait-Milestone($Proc, $Tail, [string]$Name, [int]$TimeoutSec = 150, [st
     return -1
 }
 
+# A populated PDIPFS install can reach RaceStart even when the disc is
+# missing. Check the engine's actual mapping, including joined split dumps.
+function Assert-GT5DiscOpen([string]$Log) {
+    if ($Log -match "(?im)\[cellFs\] Open: fd=\d+ -> '[^\r\n]*[\\/]GT\.VOL'") { return }
+    if ($Log -match "(?im)\[cellFs\] Open: (?:fopen\('[^\r\n]*[\\/]GT\.VOL', [^\r\n]*\) failed:|no path mapping for '[^\r\n]*[\\/]GT\.VOL')") {
+        throw 'GT.VOL failed to open. Check GT5P_GAME_DIR (PS3_GAME folder with trailing slash) or GT5P_GT_VOL for a joined dump. Menu and race measurements would be invalid.'
+    }
+}
+
 # Polls the window title until "draws: N" is at least $MinDraws.
 function Wait-Draws($Proc, [int]$MinDraws, [int]$TimeoutSec = 60) {
     $sw = [Diagnostics.Stopwatch]::StartNew()
