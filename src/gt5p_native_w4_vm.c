@@ -225,6 +225,26 @@ static inline float w4_fma_exact(float a, float b, float c) {
 
 static int w4_vm_fma_on_vm(void);
 
+static int s_w4_vm_avx2_fma;
+__attribute__((target("xsave"), noinline))
+static int w4_check_avx2_fma(void) {
+    int r[4], ok = 0;
+    __cpuid(r, 0);
+    if (r[0] >= 7) {
+        __cpuidex(r, 1, 0);
+        if ((r[2] & 0x18001000) == 0x18001000 && (_xgetbv(0) & 6) == 6) {
+            __cpuidex(r, 7, 0);
+            ok = (r[1] >> 5) & 1;
+        }
+    }
+    __atomic_store_n(&s_w4_vm_avx2_fma, ok ? 1 : -1, __ATOMIC_RELAXED);
+    return ok;
+}
+static inline int w4_cpu_has_avx2_fma(void) {
+    int m = __atomic_load_n(&s_w4_vm_avx2_fma, __ATOMIC_RELAXED);
+    return m ? m > 0 : w4_check_avx2_fma();
+}
+
 __attribute__((target("avx2,fma")))
 static void w4_unpack_dec3n_avx2(const uint8_t* ls, uint32_t src_addr, uint32_t stride,
                                  uint8_t* dst, uint32_t vtx_al4,
@@ -333,6 +353,7 @@ static void w4_unpack_u8_avx2(const uint8_t* ls, uint32_t src_addr, uint32_t str
 /* Native op 0x09 (0x08880): Vertex Unpack (formats 0=f32, 1=f16, 2/3=s16, 4=DEC3N, 5/6=u8).
  * Returns 1 if handled natively, 0 to fall back untouched to lifted 0x08880. */
 static int w4_op_09(spu_context* ctx, uint32_t w4_ctx, uint32_t pc) {
+    if (!w4_cpu_has_avx2_fma()) return 0;
     uint8_t* ls = ctx->ls;
     uint32_t w0 = w4_rd32(ls, pc);
     uint32_t w1 = w4_rd32(ls, pc + 4u);
@@ -489,6 +510,7 @@ static int w4_op_09(spu_context* ctx, uint32_t w4_ctx, uint32_t pc) {
 
 /* Native op 0x18 (0x08C40): copy skinning control/bone/step streams + AVX2 u8 weight unpack -> +0x150 */
 static int w4_op_18(spu_context* ctx, uint32_t w4_ctx, uint32_t pc) {
+    if (!w4_cpu_has_avx2_fma()) return 0;
     uint8_t* ls = ctx->ls;
     uint8_t flags = ls[(pc + 1u) & 0x3FFFFu] & 0xFu;
     uint32_t off4 = w4_rd16(ls, pc + 18u);
@@ -699,15 +721,7 @@ static __attribute__((target("avx2,fma"))) void w4_op_0a_avx2(
 }
 
 static int w4_op_0a(spu_context* ctx, uint32_t w4_ctx, uint32_t pc) {
-    static int s_avx2_fma = -1;
-    if (s_avx2_fma < 0) {
-        int r[4];
-        __cpuid(r, 1);
-        int ok = ((r[2] >> 12) & 1) && ((r[2] >> 27) & 1) && ((r[2] >> 28) & 1) && ((_xgetbv(0) & 6) == 6);
-        if (ok) { __cpuidex(r, 7, 0); ok = (r[1] >> 5) & 1; }
-        s_avx2_fma = ok;
-    }
-    if (!s_avx2_fma) return 0;
+    if (!w4_cpu_has_avx2_fma()) return 0;
 
     uint8_t* ls = ctx->ls;
     uint8_t flags = ls[(pc + 1u) & 0x3FFFFu];
@@ -919,15 +933,7 @@ static __attribute__((target("avx2,fma"))) void w4_op_23_avx2(
 }
 
 static int w4_op_23(spu_context* ctx, uint32_t w4_ctx) {
-    static int s_avx2_fma = -1;
-    if (s_avx2_fma < 0) {
-        int r[4];
-        __cpuid(r, 1);
-        int ok = ((r[2] >> 12) & 1) && ((r[2] >> 27) & 1) && ((r[2] >> 28) & 1) && ((_xgetbv(0) & 6) == 6);
-        if (ok) { __cpuidex(r, 7, 0); ok = (r[1] >> 5) & 1; }
-        s_avx2_fma = ok;
-    }
-    if (!s_avx2_fma) return 0;
+    if (!w4_cpu_has_avx2_fma()) return 0;
 
     uint8_t* ls = ctx->ls;
     if (w4_rd32(ls, w4_ctx + 0x220u) != 0u) return 0;

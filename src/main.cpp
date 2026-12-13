@@ -1004,7 +1004,7 @@ static void apply_env_defaults()
     const bool few_cpus = ncpu > 0 && ncpu <= 4 && !(fc && fc[0] == '0');
     if (few_cpus) fprintf(stderr, "[GT5P] %d logical CPUs: guest thread priorities not mapped (GT5P_FEW_CPUS=0 maps them)\n", ncpu);
     char walker_hex[20] = "", prep_hex[20] = "";
-    if (gt5 && ncpu >= 8 && pm_full) {
+    if (gt5 && ncpu >= 10 && pm_full) {
         int hi = 0;
         for (int b = 0; b < 64; ++b) if ((pm_full >> b) & 1ull) hi = b;
         const DWORD_PTR wm = (DWORD_PTR)1ull << hi;
@@ -1022,10 +1022,10 @@ static void apply_env_defaults()
         {"RSX_PACKET_STATE",     "1",                gt5 && !few_cpus},
         {"RSX_TS_HASH",          "1",                gt5 && !few_cpus},
         {"RSX_ASYNC_PREP",       "1",                gt5 && !few_cpus},
-        {"RSX_ASYNC_PREP_PRIO",  "above",            gt5 && ncpu >= 8},
-        {"RSX_ASYNC_PREP_CPUS",  prep_hex,           gt5 && ncpu >= 8 && prep_hex[0] != '\0'},
-        {"GT5P_WALKER_CPUS",     walker_hex,         gt5 && ncpu >= 8 && walker_hex[0] != '\0'},
-        {"GT5P_W6_SPLIT",        "3",                gt5 && ncpu >= 8},
+        {"RSX_ASYNC_PREP_PRIO",  "above",            gt5 && ncpu >= 10},
+        {"RSX_ASYNC_PREP_CPUS",  prep_hex,           gt5 && ncpu >= 10 && prep_hex[0] != '\0'},
+        {"GT5P_WALKER_CPUS",     walker_hex,         gt5 && ncpu >= 10 && walker_hex[0] != '\0'},
+        {"GT5P_W6_SPLIT",        "3",                gt5 && ncpu >= 10},
         {"GT5P_NATIVE_W4_VM",    "1",                gt5},
         {"GT5P_W4_VM_FMA",       "1",                gt5},
         /* The paired renderer fast paths saved renderer CPU but regressed
