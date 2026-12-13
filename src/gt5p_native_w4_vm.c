@@ -5,9 +5,31 @@
  * Contract: docs/w4-whole-job-contract.md
  */
 #include <stdint.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <immintrin.h>
 #include "spu_context.h"
+#include "spu_helpers.h"
+
+/* Native opcode modules */
+extern int gt5p_w4_op_2a_pack(spu_context* ctx, uint32_t w4_ctx);
+
+/* Lifted b0196FF40 functions used for fallback / WWS callbacks */
+extern void gt5p_b0196FF40_spu_func_00004650(spu_context* ctx);
+extern void gt5p_b0196FF40_spu_func_00005AE0(spu_context* ctx);
+extern void gt5p_b0196FF40_spu_func_000069E0(spu_context* ctx);
+extern void gt5p_b0196FF40_spu_func_00006ED0(spu_context* ctx);
+extern void gt5p_b0196FF40_spu_func_000072A0(spu_context* ctx);
+extern void gt5p_b0196FF40_spu_func_000074A0(spu_context* ctx);
+extern void gt5p_b0196FF40_spu_func_00007608(spu_context* ctx);
+extern void gt5p_b0196FF40_spu_func_00007610(spu_context* ctx);
+extern void gt5p_b0196FF40_spu_func_00007B08(spu_context* ctx);
+extern void gt5p_b0196FF40_spu_func_00007C98(spu_context* ctx);
+extern void gt5p_b0196FF40_spu_func_00008800(spu_context* ctx);
+extern void gt5p_b0196FF40_spu_func_00008880(spu_context* ctx);
+extern void gt5p_b0196FF40_spu_func_00008C40(spu_context* ctx);
+extern void gt5p_b0196FF40_spu_func_00008E80(spu_context* ctx);
 
 /* Opcode halfword lengths (matching b0196FF40 LS 0x10A00) */
 static const uint8_t k_w4_op_hw[45] = {
@@ -27,8 +49,417 @@ static const uint64_t k_w4_monza_mask =
 
 static inline uint32_t w4_rd32(const uint8_t* ls, uint32_t addr) {
     uint32_t v;
-    memcpy(&v, ls + (addr & 0x3FFFCu), 4);
+    memcpy(&v, ls + (addr & 0x3FFFFu), 4);
     return _byteswap_ulong(v);
+}
+
+static inline void w4_wr32(uint8_t* ls, uint32_t addr, uint32_t v) {
+    v = _byteswap_ulong(v);
+    memcpy(ls + (addr & 0x3FFFFu), &v, 4);
+}
+
+static inline uint16_t w4_rd16(const uint8_t* ls, uint32_t addr) {
+    uint16_t v;
+    memcpy(&v, ls + (addr & 0x3FFFFu), 2);
+    return _byteswap_ushort(v);
+}
+
+/* Scratch bump allocator matching func_00004040(w4_ctx, size) */
+static inline uint32_t w4_bump_alloc(uint8_t* ls, uint32_t w4_ctx, uint32_t size) {
+    uint32_t cur = w4_rd32(ls, w4_ctx + 0xA0u);
+    uint32_t al  = (size + 15u) & ~15u;
+    w4_wr32(ls, w4_ctx + 0xA0u, cur + al);
+    return cur;
+}
+
+/* Copy descriptor from in_buf + in_off into bump-allocated LS buffer,
+ * storing LS ptr at w4_ctx + dst_field_off (matches func_00006680). */
+static inline uint32_t w4_copy_desc(uint8_t* ls, uint32_t w4_ctx,
+                                    uint32_t in_off, uint32_t size,
+                                    uint32_t dst_field_off) {
+    uint32_t al = ((size & 0xFFFFu) + 15u) & ~15u;
+    uint32_t dst = w4_bump_alloc(ls, w4_ctx, al);
+    uint32_t in_buf = w4_rd32(ls, w4_ctx + 0x90u);
+    w4_wr32(ls, w4_ctx + dst_field_off, dst);
+    uint32_t s_addr = (in_buf + (in_off & 0xFFFFu)) & 0x3FFF0u;
+    uint32_t d_addr = dst & 0x3FFF0u;
+    if (al > 0 && s_addr + al <= 0x40000u && d_addr + al <= 0x40000u) {
+        memcpy(ls + d_addr, ls + s_addr, al);
+    }
+    return dst;
+}
+
+/* Load 32 bytes from bytecode stream into SPU r4 (lo16) and r5 (hi16) */
+static inline void w4_load_cmd_regs(spu_context* ctx, uint32_t pc) {
+    const uint8_t* p = ctx->ls + (pc & 0x3FFFFu);
+    /* SPU u128 words are big-endian word-swapped in host u32[0..3] */
+    for (int i = 0; i < 4; i++) {
+        uint32_t v0, v1;
+        memcpy(&v0, p + i * 4, 4);
+        memcpy(&v1, p + 16 + i * 4, 4);
+        ctx->gpr[4]._u32[i] = _byteswap_ulong(v0);
+        ctx->gpr[5]._u32[i] = _byteswap_ulong(v1);
+    }
+}
+
+/* Invoke a lifted b0196FF40 opcode handler cleanly with w4_ctx in r3 */
+static inline void w4_call_lifted(spu_context* ctx, uint32_t w4_ctx,
+                                  uint32_t pc, void (*fn)(spu_context*)) {
+    memset(&ctx->gpr[3], 0, 16);
+    ctx->gpr[3]._u32[0] = w4_ctx;
+    w4_load_cmd_regs(ctx, pc);
+    ctx->gpr[0]._u32[0] = 0x5548u;
+    int32_t si = (int32_t)ctx->image_id;
+    ctx->host_depth++;
+    fn(ctx);
+    spu_drain_call(ctx, 0x5548u);
+    ctx->host_depth--;
+    spu_img_restore(ctx, si);
+}
+
+/* Native op 0x04 (0x069E0): copy 144B job_desc -> +0x1D0, init +0x488=1, prefetch per-lane ring */
+static inline void w4_op_04(spu_context* ctx, uint32_t w4_ctx, uint32_t pc) {
+    uint8_t* ls = ctx->ls;
+    uint32_t in_off = w4_rd16(ls, pc + 2u);
+    uint32_t jd = w4_copy_desc(ls, w4_ctx, in_off, 144u, 0x1D0u);
+    w4_wr32(ls, w4_ctx + 0x488u, 1u);
+    uint32_t poll_ea = w4_rd32(ls, jd + 0x18u);
+    if (poll_ea != 0u) {
+        /* Rare poll_ea != 0 path: undo bump and let lifted 0x069E0 handle async DMA kick */
+        w4_wr32(ls, w4_ctx + 0xA0u, jd);
+        w4_call_lifted(ctx, w4_ctx, pc, gt5p_b0196FF40_spu_func_000069E0);
+        return;
+    }
+    if (w4_rd32(ls, jd + 0x28u) != 0u) {
+        /* 0x06A58 -> 0x06A90: prefetch 16B per-lane ring descriptor into w4_ctx + 0x80 */
+        uint32_t wws_ctx = w4_rd32(ls, 0x118A0u);
+        uint32_t lane_id = w4_rd32(ls, wws_ctx + 0x0u);
+        uint32_t ring_ea = w4_rd32(ls, jd + 0x10u) + (lane_id << 4);
+        uint32_t tag = w4_rd32(ls, w4_ctx + 0x98u);
+        u128 v; memset(&v, 0, 16);
+        v._u32[0] = w4_ctx + 0x80u; spu_wrch(ctx, MFC_LSA, v);
+        v._u32[0] = ring_ea;        spu_wrch(ctx, MFC_EAL, v);
+        v._u32[0] = 16u;            spu_wrch(ctx, MFC_Size, v);
+        v._u32[0] = tag;            spu_wrch(ctx, MFC_TagID, v);
+        v._u32[0] = 0x40u;          spu_wrch(ctx, MFC_Cmd, v);
+    }
+}
+
+/* Native op 0x07 (0x06538): copy 64B stream header -> +0x370, set +0x360/+0x100/+0x104/+0x108 */
+static inline void w4_op_07(spu_context* ctx, uint32_t w4_ctx, uint32_t pc) {
+    uint8_t* ls = ctx->ls;
+    uint32_t in_off = w4_rd16(ls, pc + 2u);
+    uint32_t stream_idx = w4_rd16(ls, pc + 4u);
+    uint32_t extra_vtx = w4_rd16(ls, pc + 6u);
+    uint32_t in_buf = w4_rd32(ls, w4_ctx + 0x90u);
+    w4_wr32(ls, w4_ctx + 0x360u, stream_idx);
+    memcpy(ls + ((w4_ctx + 0x370u) & 0x3FFF0u),
+           ls + ((in_buf + in_off) & 0x3FFF0u), 64u);
+    uint32_t ent = w4_ctx + 0x370u + (stream_idx << 3);
+    uint32_t v0 = w4_rd16(ls, ent + 0u);
+    uint32_t v1 = w4_rd16(ls, ent + 2u);
+    uint32_t v2 = w4_rd16(ls, ent + 4u);
+    uint32_t total = v0 + v1;
+    uint32_t min_v = extra_vtx + 16u;
+    uint32_t cap = (min_v > total) ? min_v : total;
+    uint32_t alloc_bytes = ((cap + 7u) & ~3u) << 4;
+    w4_wr32(ls, w4_ctx + 0x100u, total);
+    w4_wr32(ls, w4_ctx + 0x104u, total - v2);
+    w4_wr32(ls, w4_ctx + 0x108u, alloc_bytes);
+}
+
+/* Native op 0x08 (0x068F8): copy self-sized descriptors -> +0x2D0 and +0x2D4 */
+static inline void w4_op_08(spu_context* ctx, uint32_t w4_ctx, uint32_t pc) {
+    uint8_t* ls = ctx->ls;
+    uint32_t off0 = w4_rd16(ls, pc + 2u);
+    uint32_t off1 = w4_rd16(ls, pc + 4u);
+    uint32_t in_buf = w4_rd32(ls, w4_ctx + 0x90u);
+    if (off0 != 0u) {
+        uint32_t sz0 = w4_rd16(ls, in_buf + off0);
+        w4_copy_desc(ls, w4_ctx, off0, sz0, 0x2D0u);
+    }
+    if (off1 != 0u) {
+        uint32_t sz1 = w4_rd16(ls, in_buf + off1);
+        w4_copy_desc(ls, w4_ctx, off1, sz1, 0x2D4u);
+    }
+}
+
+/* Native op 0x14 (0x06428): allocate + optional copy morph/blend slot -> +0x170 + slot*4 */
+static inline void w4_op_14(spu_context* ctx, uint32_t w4_ctx, uint32_t pc) {
+    uint8_t* ls = ctx->ls;
+    uint8_t  flags = ls[(pc + 1u) & 0x3FFFFu];
+    uint32_t slot = (flags >> 4) & 0xFu;
+    uint32_t in_off = w4_rd16(ls, pc + 2u);
+    uint32_t count = w4_rd16(ls, pc + 4u);
+    uint32_t sz = ((count + 7u) & ~7u) * 2u;
+    if (sz == 0u) return;
+    uint32_t desc220 = w4_rd32(ls, w4_ctx + 0x220u);
+    if (desc220 != 0u && slot > w4_rd32(ls, desc220)) return;
+    uint32_t dst = w4_bump_alloc(ls, w4_ctx, sz);
+    w4_wr32(ls, w4_ctx + 0x170u + (slot << 2), dst);
+    if ((flags & 0xFu) == 0u) {
+        uint32_t in_buf = w4_rd32(ls, w4_ctx + 0x90u);
+        memcpy(ls + (dst & 0x3FFF0u), ls + ((in_buf + in_off) & 0x3FFF0u), sz);
+    }
+}
+
+static inline float w4_rd_f32(const uint8_t* ls, uint32_t addr) {
+    uint32_t u = w4_rd32(ls, addr);
+    float f;
+    memcpy(&f, &u, 4);
+    return f;
+}
+
+static inline void w4_wr_f32(uint8_t* ls, uint32_t addr, float f) {
+    uint32_t u;
+    memcpy(&u, &f, 4);
+    w4_wr32(ls, addr, u);
+}
+
+static inline float w4_fma_exact(float a, float b, float c) {
+    return (float)((double)a * (double)b + (double)c);
+}
+
+/* Native op 0x09 (0x08880): Vertex Unpack (formats 0=f32, 1=f16, 2/3=s16, 4=DEC3N, 5/6=u8).
+ * Returns 1 if handled natively, 0 to fall back untouched to lifted 0x08880. */
+static int w4_op_09(spu_context* ctx, uint32_t w4_ctx, uint32_t pc) {
+    uint8_t* ls = ctx->ls;
+    uint32_t w0 = w4_rd32(ls, pc);
+    uint32_t w1 = w4_rd32(ls, pc + 4u);
+    uint32_t copy_raw = (w0 >> 16) & 1u;
+    int16_t  pm_val   = (int16_t)(w1 & 0xFFFFu);
+    if (copy_raw != 0u || pm_val > 0) return 0; /* rare raw-copy or packed mode -> fallback */
+
+    uint32_t attr_mask = (w1 >> 16) & 0xFFFFu;
+    if (attr_mask == 0u) return 1;
+
+    uint32_t d2d0   = w4_rd32(ls, w4_ctx + 0x2D0u);
+    uint32_t d2d4   = w4_rd32(ls, w4_ctx + 0x2D4u);
+    uint32_t in_buf = w4_rd32(ls, w4_ctx + 0x90u);
+    uint32_t vtx_cnt = w4_rd32(ls, w4_ctx + 0x100u);
+    uint32_t vtx_al4 = (vtx_cnt + 3u) & ~3u;
+    uint32_t slot2  = (w0 >> 19) & 14u;
+    uint32_t in_off = w0 & 0xFFFFu;
+    uint32_t base_src = in_buf + in_off;
+
+    uint32_t hdr_off = w4_rd16(ls, d2d0 + slot2 + 2u);
+    uint32_t hdr     = d2d0 + hdr_off;
+    uint32_t hdr_w0  = w4_rd32(ls, hdr);
+    uint32_t n_attrs = hdr_w0 >> 16;
+    uint32_t stride  = hdr_w0 & 0xFFFFu;
+    uint32_t tbl     = hdr + 4u;
+    uint32_t q_tbl   = tbl + (n_attrs << 2);
+
+    static const uint32_t k_fmt_scale_u[8] = {
+        0x3F800000u, 0x3F800000u, 0x38000080u, 0x3F800000u,
+        0x3F800000u, 0x3B808081u, 0x3F800000u, 0x3F800000u
+    };
+    static const uint32_t k_fmt_bias_u[8] = {
+        0x00000000u, 0x00000000u, 0x37800080u, 0x00000000u,
+        0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u
+    };
+    uint32_t alloc_bytes = (w4_rd32(ls, w4_ctx + 0x108u) + 3u) & ~3u;
+    static const uint32_t k_dec3n_scale_u[4] = { 0x3F801002u, 0x3F801002u, 0x3F802008u, 0x00000000u };
+    static const uint32_t k_dec3n_bias_u[4]  = { 0x3A001002u, 0x3A001002u, 0x3A802008u, 0x3F800000u };
+
+    /* Pre-check all formats in attr_mask before mutating state */
+    uint32_t chk = attr_mask;
+    while (chk) {
+        unsigned long bit;
+        _BitScanReverse(&bit, chk);
+        uint32_t aw = w4_rd32(ls, tbl + (bit << 2));
+        uint32_t fmt = (aw >> 20) & 0xFu;
+        if (fmt > 6u) return 0;
+        chk ^= (1u << bit);
+    }
+
+    uint32_t mask = attr_mask;
+    while (mask) {
+        unsigned long bit;
+        _BitScanReverse(&bit, mask);
+        mask ^= (1u << bit);
+
+        uint32_t aw = w4_rd32(ls, tbl + (bit << 2));
+        uint32_t sem      = (aw >> 24) & 0xFFu;
+        uint32_t fmt      = (aw >> 20) & 0xFu;
+        uint32_t comp_cnt = (aw >> 16) & 0xFu;
+        uint32_t q_flags  = (aw >> 8)  & 0xFFu;
+        uint32_t attr_off = aw & 0xFFu;
+
+        uint32_t out_idx = w4_rd32(ls, w4_ctx + 0x250u);
+        uint32_t dst_ls  = w4_rd32(ls, w4_ctx + 0xA0u);
+        w4_wr32(ls, w4_ctx + 0xA0u, dst_ls + alloc_bytes);
+        w4_wr32(ls, w4_ctx + 0x250u, out_idx + 1u);
+        w4_wr32(ls, w4_ctx + 0x260u + (out_idx << 2), dst_ls);
+        ls[(w4_ctx + 0x2A0u + out_idx) & 0x3FFFFu] = (uint8_t)sem;
+        if (sem >= 1u && sem <= 16u) {
+            w4_wr32(ls, w4_ctx + 0x2B0u + ((sem - 1u) << 2), dst_ls);
+        }
+
+        /* Compute per-lane scale (sc[4]) and bias (bi[4]) matching 0x89CC */
+        float sc[4], bi[4];
+        float f_sc, f_bi;
+        memcpy(&f_sc, &k_fmt_scale_u[fmt], 4);
+        memcpy(&f_bi, &k_fmt_bias_u[fmt], 4);
+        if (q_flags & 0x80u) {
+            uint32_t q_base = (q_flags & 0x40u) ? d2d4 : d2d0;
+            uint32_t q_idx  = q_flags & 0xFu;
+            uint32_t q_off  = w4_rd16(ls, q_tbl + (q_idx << 1));
+            uint32_t sc_addr = q_base + q_off;
+            uint32_t bi_addr = sc_addr + (comp_cnt << 2);
+            for (int k = 0; k < 4; k++) {
+                float s = w4_rd_f32(ls, sc_addr + (uint32_t)k * 4u);
+                float b = w4_rd_f32(ls, bi_addr + (uint32_t)k * 4u);
+                sc[k] = s * f_sc;
+                bi[k] = w4_fma_exact(s, f_bi, b);
+            }
+        } else {
+            for (int k = 0; k < 4; k++) {
+                sc[k] = f_sc;
+                bi[k] = f_bi;
+            }
+        }
+
+        uint32_t src_addr = base_src + attr_off;
+        uint8_t* dst = ls + (dst_ls & 0x3FFF0u);
+
+        if (fmt == 0u) {
+            /* float4 (0x9080 -> 0x9138): direct copy of comp_cnt floats, pad 0/0/0/1 */
+            for (uint32_t v = 0; v < vtx_al4; v++) {
+                uint32_t sa = (src_addr + v * stride) & 0x3FFFFu;
+                uint8_t* d = dst + v * 16u;
+                for (uint32_t k = 0; k < 4u; k++) {
+                    if (k < comp_cnt) {
+                        memcpy(d + k * 4u, ls + ((sa + k * 4u) & 0x3FFFFu), 4u);
+                    } else {
+                        uint32_t pad = (k == 3u) ? 0x3F800000u : 0u;
+                        w4_wr32(d, k * 4u, pad);
+                    }
+                }
+            }
+        } else if (fmt == 1u) {
+            /* float16 (0x9200 -> 0x9300) */
+            for (uint32_t v = 0; v < vtx_al4; v++) {
+                uint32_t sa = (src_addr + v * stride) & 0x3FFFFu;
+                uint8_t* d = dst + v * 16u;
+                for (uint32_t k = 0; k < 4u; k++) {
+                    if (k < comp_cnt) {
+                        uint16_t h = w4_rd16(ls, sa + k * 2u);
+                        uint32_t w = (uint32_t)h << 16;
+                        uint32_t out_u = ((uint32_t)((int32_t)w >> 3)) & ~0x70000000u;
+                        if ((h & 0x7FFFu) != 0u) out_u += 0x38000000u;
+                        w4_wr32(d, k * 4u, out_u);
+                    } else {
+                        uint32_t pad = (k == 3u) ? 0x3F800000u : 0u;
+                        w4_wr32(d, k * 4u, pad);
+                    }
+                }
+            }
+        } else if (fmt == 2u || fmt == 3u) {
+            /* snorm16 / s16 (0x9410 -> 0x9500) */
+            for (uint32_t v = 0; v < vtx_al4; v++) {
+                uint32_t sa = (src_addr + v * stride) & 0x3FFFFu;
+                uint8_t* d = dst + v * 16u;
+                for (uint32_t k = 0; k < 4u; k++) {
+                    int16_t sv = (k < comp_cnt) ? (int16_t)w4_rd16(ls, sa + k * 2u) : 0;
+                    float fv = (float)sv;
+                    w4_wr_f32(d, k * 4u, w4_fma_exact(fv, sc[k], bi[k]));
+                }
+            }
+        } else if (fmt == 4u) {
+            /* DEC3N 11_11_10 (0x95C0 -> 0x96A0) */
+            float dsc[4], dbi[4];
+            for (int k = 0; k < 4; k++) {
+                float ks, kb;
+                memcpy(&ks, &k_dec3n_scale_u[k], 4);
+                memcpy(&kb, &k_dec3n_bias_u[k], 4);
+                dbi[k] = w4_fma_exact(kb, sc[k], bi[k]);
+                dsc[k] = sc[k] * ks;
+            }
+            const float inv2p31 = 1.0f / 2147483648.0f;
+            for (uint32_t v = 0; v < vtx_al4; v++) {
+                uint32_t sa = (src_addr + v * stride) & 0x3FFFFu;
+                uint8_t b0 = ls[sa], b1 = ls[(sa + 1u) & 0x3FFFFu],
+                        b2 = ls[(sa + 2u) & 0x3FFFFu], b3 = ls[(sa + 3u) & 0x3FFFFu];
+                int32_t i0 = (int32_t)((((uint32_t)b2 << 24) | ((uint32_t)b3 << 16)) << 5) & (int32_t)0xFFE00000u;
+                int32_t i1 = (int32_t)((((uint32_t)b1 << 24) | ((uint32_t)b2 << 16)) << 2) & (int32_t)0xFFE00000u;
+                int32_t i2 = (int32_t)((((uint32_t)b0 << 24) | ((uint32_t)b1 << 16)))      & (int32_t)0xFFC00000u;
+                uint8_t* d = dst + v * 16u;
+                w4_wr_f32(d,  0u, w4_fma_exact((float)i0 * inv2p31, dsc[0], dbi[0]));
+                w4_wr_f32(d,  4u, w4_fma_exact((float)i1 * inv2p31, dsc[1], dbi[1]));
+                w4_wr_f32(d,  8u, w4_fma_exact((float)i2 * inv2p31, dsc[2], dbi[2]));
+                w4_wr_f32(d, 12u, dbi[3]);
+            }
+        } else {
+            /* fmt 5/6: ubyte4 (0x9400 -> 0x9500) */
+            for (uint32_t v = 0; v < vtx_al4; v++) {
+                uint32_t sa = (src_addr + v * stride) & 0x3FFFFu;
+                uint8_t* d = dst + v * 16u;
+                for (uint32_t k = 0; k < 4u; k++) {
+                    uint8_t bv = (k < comp_cnt) ? ls[(sa + k) & 0x3FFFFu] : 0u;
+                    float fv = (float)bv;
+                    w4_wr_f32(d, k * 4u, w4_fma_exact(fv, sc[k], bi[k]));
+                }
+            }
+        }
+    }
+    return 1;
+}
+
+/* Native op 0x27 (0x062F0 + 0x0DF00): set +0x410=1, alloc output staging, pack 64B->48B u16 tris */
+static inline void w4_op_27(spu_context* ctx, uint32_t w4_ctx) {
+    uint8_t* ls = ctx->ls;
+    uint32_t end   = w4_rd32(ls, w4_ctx + 0x114u);
+    uint32_t start = w4_rd32(ls, w4_ctx + 0x118u);
+    w4_wr32(ls, w4_ctx + 0x410u, 1u);
+    /* tri_count = (end - start) / 3 using exact SPU mpyu(diff, 0xAAAB) >> 17 */
+    uint32_t diff = (end - start) & 0xFFFFu;
+    uint32_t tri_cnt = ((diff * 0xAAABu) >> 17) & 0xFFFFu;
+    uint32_t groups8 = (tri_cnt + 7u) >> 3;
+    uint32_t out_bytes = (groups8 * 3u) << 4; /* 48 B per 8 triangles */
+
+    /* Call lifted 0x04650(w4_ctx, out_bytes, 128, w4_ctx+0x11C, 0) to allocate in output staging */
+    memset(&ctx->gpr[3], 0, 16);
+    memset(&ctx->gpr[4], 0, 16);
+    memset(&ctx->gpr[5], 0, 16);
+    memset(&ctx->gpr[6], 0, 16);
+    memset(&ctx->gpr[7], 0, 16);
+    ctx->gpr[3]._u32[0] = w4_ctx;
+    ctx->gpr[4]._u32[0] = out_bytes;
+    ctx->gpr[5]._u32[0] = 128u;
+    ctx->gpr[6]._u32[0] = w4_ctx + 0x11Cu;
+    ctx->gpr[7]._u32[0] = 0u;
+    ctx->gpr[0]._u32[0] = 0x637Cu;
+    int32_t si = (int32_t)ctx->image_id;
+    ctx->host_depth++;
+    gt5p_b0196FF40_spu_func_00004650(ctx);
+    spu_drain_call(ctx, 0x637Cu);
+    ctx->host_depth--;
+    spu_img_restore(ctx, si);
+
+    uint32_t dst_ls = ctx->gpr[3]._u32[0] & 0x3FFF0u;
+    uint32_t src_ls = w4_rd32(ls, w4_ctx + 0x110u) & 0x3FFF0u;
+    if (tri_cnt == 0u) return;
+
+    /* Exact 0xDF00/0xDF20 pipeline: strip 4th u16 pad from every 8-byte triangle (64B -> 48B) */
+    uint32_t iters = (tri_cnt + 15u) >> 3;
+    const uint8_t* src = ls + src_ls;
+    uint8_t* dst = ls + dst_ls;
+    /* Note: lifted 0xDF20 is software-pipelined (writes previous iter's r9/r10/r11 on iter 0,
+     * then advances dst by 48 starting on iter 1). Match exact written bytes for groups8 groups! */
+    for (uint32_t g = 0; g < groups8; g++) {
+        const uint8_t* s = src + g * 64u;
+        uint8_t* d = dst + g * 48u;
+        memcpy(d +  0, s +  0, 6);
+        memcpy(d +  6, s +  8, 6);
+        memcpy(d + 12, s + 16, 6);
+        memcpy(d + 18, s + 24, 6);
+        memcpy(d + 24, s + 32, 6);
+        memcpy(d + 30, s + 40, 6);
+        memcpy(d + 36, s + 48, 6);
+        memcpy(d + 42, s + 56, 6);
+    }
+    (void)iters;
 }
 
 static int w4_vm_enabled(void) {
@@ -63,11 +494,59 @@ int gt5p_w4_vm_prescan(const uint8_t* ls, uint32_t cmd_buf, uint64_t supported_m
 int gt5p_native_w4_vm(spu_context* ctx) {
     if (!w4_vm_enabled()) return 0;
     uint32_t w4_ctx = ctx->gpr[3]._u32[0] & 0x3FFF0u;
-    uint32_t cmd_buf = w4_rd32(ctx->ls, w4_ctx + 0x1C0u);
+    uint8_t* ls = ctx->ls;
+    uint32_t cmd_buf = w4_rd32(ls, w4_ctx + 0x1C0u);
     if (cmd_buf < 0x10000u || cmd_buf >= 0x3FF00u) return 0;
-    int n_ops = gt5p_w4_vm_prescan(ctx->ls, cmd_buf, k_w4_monza_mask);
+    int n_ops = gt5p_w4_vm_prescan(ls, cmd_buf, k_w4_monza_mask);
     if (n_ops <= 0) return 0;
 
-    /* Milestone 1 shell: fall back cleanly until Milestone 2 modules are wired */
-    return 0;
+    uint32_t pc = (cmd_buf + 2u) & 0x3FFFFu;
+    w4_wr32(ls, w4_ctx + 0xF0u, pc);
+
+    for (int step = 0; step < n_ops; step++) {
+        uint8_t op = ls[pc];
+        switch (op) {
+        case 0x04: w4_op_04(ctx, w4_ctx, pc); break;
+        case 0x07: w4_op_07(ctx, w4_ctx, pc); break;
+        case 0x08: w4_op_08(ctx, w4_ctx, pc); break;
+        case 0x0E: w4_copy_desc(ls, w4_ctx, w4_rd16(ls, pc + 2u), 112u, 0x1E0u); break;
+        case 0x0F: w4_copy_desc(ls, w4_ctx, w4_rd16(ls, pc + 2u),  64u, 0x1F0u); break;
+        case 0x13: w4_copy_desc(ls, w4_ctx, w4_rd16(ls, pc + 2u),  16u, 0x210u); break;
+        case 0x14: w4_op_14(ctx, w4_ctx, pc); break;
+        case 0x2B: {
+            uint32_t in_off = w4_rd16(ls, pc + 2u);
+            uint32_t in_buf = w4_rd32(ls, w4_ctx + 0x90u);
+            uint32_t cnt = w4_rd32(ls, in_buf + in_off);
+            w4_copy_desc(ls, w4_ctx, in_off, (cnt << 6) + 16u, 0x244u);
+            break;
+        }
+        case 0x27: w4_op_27(ctx, w4_ctx); break;
+
+        /* Compute & sync ops: lifted fallback until each native AVX2 module is plugged in */
+        case 0x09:
+            if (!w4_op_09(ctx, w4_ctx, pc))
+                w4_call_lifted(ctx, w4_ctx, pc, gt5p_b0196FF40_spu_func_00008880);
+            break;
+        case 0x0A: w4_call_lifted(ctx, w4_ctx, pc, gt5p_b0196FF40_spu_func_00006ED0); break;
+        case 0x0C: w4_call_lifted(ctx, w4_ctx, pc, gt5p_b0196FF40_spu_func_000072A0); break;
+        case 0x18: w4_call_lifted(ctx, w4_ctx, pc, gt5p_b0196FF40_spu_func_00008C40); break;
+        case 0x19: w4_call_lifted(ctx, w4_ctx, pc, gt5p_b0196FF40_spu_func_00008800); break;
+        case 0x1F: w4_call_lifted(ctx, w4_ctx, pc, gt5p_b0196FF40_spu_func_000074A0); break;
+        case 0x21: w4_call_lifted(ctx, w4_ctx, pc, gt5p_b0196FF40_spu_func_00008E80); break;
+        case 0x23: w4_call_lifted(ctx, w4_ctx, pc, gt5p_b0196FF40_spu_func_00007610); break;
+        case 0x25: w4_call_lifted(ctx, w4_ctx, pc, gt5p_b0196FF40_spu_func_00007B08); break;
+        case 0x2A:
+            w4_load_cmd_regs(ctx, pc);
+            if (!gt5p_w4_op_2a_pack(ctx, w4_ctx))
+                w4_call_lifted(ctx, w4_ctx, pc, gt5p_b0196FF40_spu_func_00005AE0);
+            break;
+        case 0x2C: w4_call_lifted(ctx, w4_ctx, pc, gt5p_b0196FF40_spu_func_00007C98); break;
+        case 0x00: w4_call_lifted(ctx, w4_ctx, pc, gt5p_b0196FF40_spu_func_00007608); break;
+        default: break;
+        }
+        pc = (pc + (uint32_t)k_w4_op_hw[op] * 2u) & 0x3FFFFu;
+        w4_wr32(ls, w4_ctx + 0xF0u, pc);
+        if (op == 0x00) break;
+    }
+    return 1;
 }

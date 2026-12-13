@@ -489,6 +489,22 @@ int main(void) {
                     bad++;
                     printf("MISMATCH %s-%03d: ref_puts=%d(%uB) nat_puts=%d(%uB)\n",
                         prefs[pi], i, ref_n, ref_bytes, s_bus.n_puts, s_bus.data_used);
+                    for (int k = 0; k < ref_n && k < s_bus.n_puts; k++) {
+                        int dsz = (ref_puts[k].ea != s_bus.puts[k].ea || ref_puts[k].size != s_bus.puts[k].size);
+                        int foff = -1;
+                        if (!dsz) {
+                            for (uint32_t j = 0; j < ref_puts[k].size; j++) {
+                                if (ref_data[ref_puts[k].offset + j] != s_bus.data[s_bus.puts[k].offset + j]) { foff = (int)j; break; }
+                            }
+                        }
+                        if (dsz || foff >= 0) {
+                            printf("  put[%d] ref=(ea=0x%08X sz=%u) nat=(ea=0x%08X sz=%u) first_diff=%d",
+                                k, ref_puts[k].ea, ref_puts[k].size, s_bus.puts[k].ea, s_bus.puts[k].size, foff);
+                            if (foff >= 0) printf(" ref=0x%02X nat=0x%02X",
+                                ref_data[ref_puts[k].offset + foff], s_bus.data[s_bus.puts[k].offset + foff]);
+                            printf("\n");
+                        }
+                    }
                     if (bad >= 5) goto done;
                 }
             }
@@ -554,7 +570,7 @@ def main():
         hpath = Path(td) / "test_w4_vm.c"
         epath = Path(td) / "test_w4_vm.exe"
         hpath.write_text(HARNESS)
-        cmd = common + [str(hpath), str(ROOT / "src/gt5p_native_w4_vm.c")] + objs + [f"/Fe:{epath}"]
+        cmd = common + [str(hpath), str(ROOT / "src/gt5p_native_w4_vm.c"), str(ROOT / "src/gt5p_native_w4_op2a.c")] + objs + [f"/Fe:{epath}"]
         r = subprocess.run(cmd, capture_output=True, text=True)
         if r.returncode != 0:
             print(r.stdout + r.stderr)
