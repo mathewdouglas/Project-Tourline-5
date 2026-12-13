@@ -253,8 +253,16 @@ if(GT5P_ENABLE_SPU)
     # have a vector form behind __SSE4_1__ and fall back to a byte loop without
     # it; that loop was a sixth of the sound job thread. Any CPU with a D3D12
     # GPU has it.
+    option(GT5P_SPU_AVX2 "Build lifted SPU code with AVX2 (bit-exact double-intermediate FMA)" OFF)
+    option(GT5P_SPU_FMA  "Build lifted SPU code with hardware AVX2+FMA (opt-in, 1-ULP rounding diff)" OFF)
     if(CMAKE_C_COMPILER_ID MATCHES "Clang")
-        set_source_files_properties(${GT5P_SPU_LIFTED} PROPERTIES COMPILE_OPTIONS "-msse4.1")
+        if(GT5P_SPU_FMA)
+            set_source_files_properties(${GT5P_SPU_LIFTED} PROPERTIES COMPILE_OPTIONS "-mavx2;-mfma")
+        elseif(GT5P_SPU_AVX2)
+            set_source_files_properties(${GT5P_SPU_LIFTED} PROPERTIES COMPILE_OPTIONS "-mavx2;-mno-fma")
+        else()
+            set_source_files_properties(${GT5P_SPU_LIFTED} PROPERTIES COMPILE_OPTIONS "-msse4.1")
+        endif()
     endif()
     # The lifted job code without the local-store debug probes (SPU_LS_LOWREAD,
     # the LS watch, SPU_SMC_WATCH, the WWS policy-module probes): every LS
