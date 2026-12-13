@@ -245,8 +245,14 @@ if(GT5P_ENABLE_SPU)
     # spu_native_hooks); its AVX2 code is chosen at run time.
     set_source_files_properties(src/gt5p_native_cull.c PROPERTIES
         INCLUDE_DIRECTORIES "${PS3RECOMP_DIR}/runtime/spu" COMPILE_OPTIONS "-msse4.1")
-    # The W4 VM calls lifted functions in 01.04's b0196FF40 image directly.
-    if(GT5P_TARGET STREQUAL "BCUS98114-v104")
+    # The W4 VM calls lifted functions in the W4 SPU image (byte-identical 0x76FF30204F3B9A9E
+    # across 01.04 b0196FF40 and 02.11 b017BD780).
+    if(GT5P_TARGET STREQUAL "BCUS98114-v104" OR GT5P_TARGET STREQUAL "BCUS98114-v211")
+        if(GT5P_TARGET STREQUAL "BCUS98114-v211")
+            set(GT5P_W4_IMG_NAME "b017BD780")
+        else()
+            set(GT5P_W4_IMG_NAME "b0196FF40")
+        endif()
         set(GT5P_NATIVE_W4_SOURCES
             src/gt5p_native_w4_unpack.c
             src/gt5p_native_w4_pack.c
@@ -255,7 +261,7 @@ if(GT5P_ENABLE_SPU)
             src/gt5p_native_w4_geom.c)
         set_source_files_properties(${GT5P_NATIVE_W4_SOURCES} PROPERTIES
             INCLUDE_DIRECTORIES "${PS3RECOMP_DIR}/runtime/spu" COMPILE_OPTIONS "-msse4.1"
-            COMPILE_DEFINITIONS "SPU_LS_NO_PROBES;SPU_CODEGEN_HELPERS")
+            COMPILE_DEFINITIONS "SPU_LS_NO_PROBES;SPU_CODEGEN_HELPERS;GT5P_W4_IMG=${GT5P_W4_IMG_NAME}")
     endif()
     set_source_files_properties(src/gt5p_native_eiger.c PROPERTIES
         INCLUDE_DIRECTORIES "${PS3RECOMP_DIR}/runtime/spu" COMPILE_OPTIONS "-msse4.1")

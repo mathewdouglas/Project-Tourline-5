@@ -18,21 +18,29 @@ extern int gt5p_w4_op_21_skin(spu_context* ctx, uint32_t w4_ctx, uint32_t cmd_w0
 extern int gt5p_w4_op_25_cull(spu_context* ctx, uint32_t w4_ctx);
 extern int gt5p_w4_op_2c_dyn(spu_context* ctx, uint32_t w4_ctx);
 
-/* Lifted b0196FF40 functions used for fallback / WWS callbacks */
-extern void gt5p_b0196FF40_spu_func_00004650(spu_context* ctx);
-extern void gt5p_b0196FF40_spu_func_00005AE0(spu_context* ctx);
-extern void gt5p_b0196FF40_spu_func_000069E0(spu_context* ctx);
-extern void gt5p_b0196FF40_spu_func_00006ED0(spu_context* ctx);
-extern void gt5p_b0196FF40_spu_func_000072A0(spu_context* ctx);
-extern void gt5p_b0196FF40_spu_func_000074A0(spu_context* ctx);
-extern void gt5p_b0196FF40_spu_func_00007608(spu_context* ctx);
-extern void gt5p_b0196FF40_spu_func_00007610(spu_context* ctx);
-extern void gt5p_b0196FF40_spu_func_00007B08(spu_context* ctx);
-extern void gt5p_b0196FF40_spu_func_00007C98(spu_context* ctx);
-extern void gt5p_b0196FF40_spu_func_00008800(spu_context* ctx);
-extern void gt5p_b0196FF40_spu_func_00008880(spu_context* ctx);
-extern void gt5p_b0196FF40_spu_func_00008C40(spu_context* ctx);
-extern void gt5p_b0196FF40_spu_func_00008E80(spu_context* ctx);
+/* Lifted W4 image functions used for fallback / WWS callbacks.
+ * 01.04 b0196FF40 and 02.11 b017BD780 are byte-for-byte identical (0x76FF30204F3B9A9E, 55488 B). */
+#ifndef GT5P_W4_IMG
+#define GT5P_W4_IMG b0196FF40
+#endif
+#define W4_CAT3_(a, b, c) a##b##c
+#define W4_CAT3(a, b, c)  W4_CAT3_(a, b, c)
+#define W4_SPU_FN(addr)   W4_CAT3(gt5p_, GT5P_W4_IMG, _spu_func_##addr)
+
+extern void W4_SPU_FN(00004650)(spu_context* ctx);
+extern void W4_SPU_FN(00005AE0)(spu_context* ctx);
+extern void W4_SPU_FN(000069E0)(spu_context* ctx);
+extern void W4_SPU_FN(00006ED0)(spu_context* ctx);
+extern void W4_SPU_FN(000072A0)(spu_context* ctx);
+extern void W4_SPU_FN(000074A0)(spu_context* ctx);
+extern void W4_SPU_FN(00007608)(spu_context* ctx);
+extern void W4_SPU_FN(00007610)(spu_context* ctx);
+extern void W4_SPU_FN(00007B08)(spu_context* ctx);
+extern void W4_SPU_FN(00007C98)(spu_context* ctx);
+extern void W4_SPU_FN(00008800)(spu_context* ctx);
+extern void W4_SPU_FN(00008880)(spu_context* ctx);
+extern void W4_SPU_FN(00008C40)(spu_context* ctx);
+extern void W4_SPU_FN(00008E80)(spu_context* ctx);
 
 /* Opcode halfword lengths (matching b0196FF40 LS 0x10A00) */
 static const uint8_t k_w4_op_hw[45] = {
@@ -130,7 +138,7 @@ static inline void w4_op_04(spu_context* ctx, uint32_t w4_ctx, uint32_t pc) {
     if (poll_ea != 0u) {
         /* Rare poll_ea != 0 path: undo bump and let lifted 0x069E0 handle async DMA kick */
         w4_wr32(ls, w4_ctx + 0xA0u, jd);
-        w4_call_lifted(ctx, w4_ctx, pc, gt5p_b0196FF40_spu_func_000069E0);
+        w4_call_lifted(ctx, w4_ctx, pc, W4_SPU_FN(000069E0));
         return;
     }
     if (w4_rd32(ls, jd + 0x28u) != 0u) {
@@ -603,7 +611,7 @@ static inline void w4_op_27(spu_context* ctx, uint32_t w4_ctx) {
     ctx->gpr[0]._u32[0] = 0x637Cu;
     int32_t si = (int32_t)ctx->image_id;
     ctx->host_depth++;
-    gt5p_b0196FF40_spu_func_00004650(ctx);
+    W4_SPU_FN(00004650)(ctx);
     spu_drain_call(ctx, 0x637Cu);
     ctx->host_depth--;
     spu_img_restore(ctx, si);
@@ -1102,47 +1110,47 @@ int gt5p_native_w4_vm(spu_context* ctx) {
         /* Compute & sync ops */
         case 0x09:
             if (w4_op_09(ctx, w4_ctx, pc)) { if (st) _InterlockedIncrement64(&s_op_nat_hit[0x09]); }
-            else { if (st) _InterlockedIncrement64(&s_op_nat_fb[0x09]); w4_call_lifted(ctx, w4_ctx, pc, gt5p_b0196FF40_spu_func_00008880); }
+            else { if (st) _InterlockedIncrement64(&s_op_nat_fb[0x09]); w4_call_lifted(ctx, w4_ctx, pc, W4_SPU_FN(00008880)); }
             break;
         case 0x0A:
             if (w4_op_0a(ctx, w4_ctx, pc)) { if (st) _InterlockedIncrement64(&s_op_nat_hit[0x0A]); }
-            else { if (st) _InterlockedIncrement64(&s_op_nat_fb[0x0A]); w4_call_lifted(ctx, w4_ctx, pc, gt5p_b0196FF40_spu_func_00006ED0); }
+            else { if (st) _InterlockedIncrement64(&s_op_nat_fb[0x0A]); w4_call_lifted(ctx, w4_ctx, pc, W4_SPU_FN(00006ED0)); }
             break;
         case 0x0C:
             if (w4_op_0c(ctx, w4_ctx, pc)) { if (st) _InterlockedIncrement64(&s_op_nat_hit[0x0C]); }
-            else { if (st) _InterlockedIncrement64(&s_op_nat_fb[0x0C]); w4_call_lifted(ctx, w4_ctx, pc, gt5p_b0196FF40_spu_func_000072A0); }
+            else { if (st) _InterlockedIncrement64(&s_op_nat_fb[0x0C]); w4_call_lifted(ctx, w4_ctx, pc, W4_SPU_FN(000072A0)); }
             break;
         case 0x18:
             if (w4_op_18(ctx, w4_ctx, pc)) { if (st) _InterlockedIncrement64(&s_op_nat_hit[0x18]); }
-            else { if (st) _InterlockedIncrement64(&s_op_nat_fb[0x18]); w4_call_lifted(ctx, w4_ctx, pc, gt5p_b0196FF40_spu_func_00008C40); }
+            else { if (st) _InterlockedIncrement64(&s_op_nat_fb[0x18]); w4_call_lifted(ctx, w4_ctx, pc, W4_SPU_FN(00008C40)); }
             break;
         case 0x19:
             if (w4_op_19(ctx, w4_ctx, pc)) { if (st) _InterlockedIncrement64(&s_op_nat_hit[0x19]); }
-            else { if (st) _InterlockedIncrement64(&s_op_nat_fb[0x19]); w4_call_lifted(ctx, w4_ctx, pc, gt5p_b0196FF40_spu_func_00008800); }
+            else { if (st) _InterlockedIncrement64(&s_op_nat_fb[0x19]); w4_call_lifted(ctx, w4_ctx, pc, W4_SPU_FN(00008800)); }
             break;
-        case 0x1F: w4_call_lifted(ctx, w4_ctx, pc, gt5p_b0196FF40_spu_func_000074A0); break;
+        case 0x1F: w4_call_lifted(ctx, w4_ctx, pc, W4_SPU_FN(000074A0)); break;
         case 0x21:
             if (gt5p_w4_op_21_skin(ctx, w4_ctx, w4_rd32(ls, pc))) { if (st) _InterlockedIncrement64(&s_op_nat_hit[0x21]); }
-            else { if (st) _InterlockedIncrement64(&s_op_nat_fb[0x21]); w4_call_lifted(ctx, w4_ctx, pc, gt5p_b0196FF40_spu_func_00008E80); }
+            else { if (st) _InterlockedIncrement64(&s_op_nat_fb[0x21]); w4_call_lifted(ctx, w4_ctx, pc, W4_SPU_FN(00008E80)); }
             break;
         case 0x23:
             if (w4_op_23(ctx, w4_ctx)) { if (st) _InterlockedIncrement64(&s_op_nat_hit[0x23]); }
-            else { if (st) _InterlockedIncrement64(&s_op_nat_fb[0x23]); w4_call_lifted(ctx, w4_ctx, pc, gt5p_b0196FF40_spu_func_00007610); }
+            else { if (st) _InterlockedIncrement64(&s_op_nat_fb[0x23]); w4_call_lifted(ctx, w4_ctx, pc, W4_SPU_FN(00007610)); }
             break;
         case 0x25:
             if (gt5p_w4_op_25_cull(ctx, w4_ctx)) { if (st) _InterlockedIncrement64(&s_op_nat_hit[0x25]); }
-            else { if (st) _InterlockedIncrement64(&s_op_nat_fb[0x25]); w4_call_lifted(ctx, w4_ctx, pc, gt5p_b0196FF40_spu_func_00007B08); }
+            else { if (st) _InterlockedIncrement64(&s_op_nat_fb[0x25]); w4_call_lifted(ctx, w4_ctx, pc, W4_SPU_FN(00007B08)); }
             break;
         case 0x2A:
             w4_load_cmd_regs(ctx, pc);
             if (gt5p_w4_op_2a_pack(ctx, w4_ctx)) { if (st) _InterlockedIncrement64(&s_op_nat_hit[0x2A]); }
-            else { if (st) _InterlockedIncrement64(&s_op_nat_fb[0x2A]); w4_call_lifted(ctx, w4_ctx, pc, gt5p_b0196FF40_spu_func_00005AE0); }
+            else { if (st) _InterlockedIncrement64(&s_op_nat_fb[0x2A]); w4_call_lifted(ctx, w4_ctx, pc, W4_SPU_FN(00005AE0)); }
             break;
         case 0x2C:
             if (gt5p_w4_op_2c_dyn(ctx, w4_ctx)) { if (st) _InterlockedIncrement64(&s_op_nat_hit[0x2C]); }
-            else { if (st) _InterlockedIncrement64(&s_op_nat_fb[0x2C]); w4_call_lifted(ctx, w4_ctx, pc, gt5p_b0196FF40_spu_func_00007C98); }
+            else { if (st) _InterlockedIncrement64(&s_op_nat_fb[0x2C]); w4_call_lifted(ctx, w4_ctx, pc, W4_SPU_FN(00007C98)); }
             break;
-        case 0x00: w4_call_lifted(ctx, w4_ctx, pc, gt5p_b0196FF40_spu_func_00007608); break;
+        case 0x00: w4_call_lifted(ctx, w4_ctx, pc, W4_SPU_FN(00007608)); break;
         default: break;
         }
 #ifdef W4_VM_PROF
