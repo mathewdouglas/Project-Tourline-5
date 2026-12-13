@@ -75,6 +75,12 @@ static void h_memwrite(void* ud, u32 ea, const u8* data, u32 n) {
     Harness* h = (Harness*)ud;
     if (ea + n <= sizeof(h->mem)) memcpy(h->mem + ea, data, n);
 }
+static void h_label_write(void* ud, u32 addr, u32 val, u32 kind) {
+    Harness* h = (Harness*)ud;
+    u32 rec[3] = { addr, val, kind };
+    h->hash = fnv64(h->hash, rec, sizeof(rec));
+    h->count++;
+}
 
 static uint64_t rng = 0x517CC1B727220A95ULL;
 static uint32_t rnd32(void) { rng ^= rng << 13; rng ^= rng >> 7; rng ^= rng << 17; return (uint32_t)rng; }
@@ -91,7 +97,7 @@ int main(void) {
 
     RsxPrepCallbacks cb = {
         &async_h, h_set_state, h_draw_indexed, h_draw_arrays,
-        h_draw_imm, h_clear, h_bind_tex, h_memwrite
+        h_draw_imm, h_clear, h_bind_tex, h_memwrite, h_label_write
     };
     if (!rsx_prep_start(&q, &cb)) { printf("FAIL start\n"); return 1; }
 
