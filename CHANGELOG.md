@@ -5,7 +5,17 @@ versions follow [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
-## [0.6.0] - In preparation
+## [0.6.0] - 2026-12-14
+
+Major CPU performance improvements across both `01.04` and `02.11` (native AVX2+FMA W4 car-geometry VM, asynchronous RSX draw preparation, packet/texture walker fast paths, and SPU W6 dispatch/block-merge codegen), plus fixes for track-selection preview flickering and the 2.11 Master Mod Options hint.
+
+### Changed
+
+- **Native AVX2+FMA car-geometry VM (`01.04` & `02.11`):** Replaced the hot W4 car-render bytecode VM (`b0196FF40` on 01.04 and byte-identical `b017BD780` on 02.11) with native AVX2+FMA vertex unpack, skinning, culling, dynamic transforms, and RSX vertex packing (`GT5P_NATIVE_W4_VM=1`, `GT5P_W4_VM_FMA=1`; `=0` rollback). Guarded at runtime via CPUID + XGETBV so CPUs without AVX2/FMA fall back safely to lifted SSE4.1.
+- **Asynchronous RSX draw prep & walker fast paths:** Enabled `RSX_ASYNC_PREP=1` (16 MiB SPSC draw-prep worker with bulk NV308A inline-image writes and enqueued semaphore labels), `RSX_PACKET_STATE=1` (direct vertex/index setup + SIMD vertex-program/constant updates), and `RSX_TS_HASH=1` (indexed bound-texture list) by default on >4-CPU systems (`=0` rollback).
+- **SPU W6 codegen & runtime fast paths (`01.04` & `02.11`):** Enabled in-TU indirect-branch dispatch tables (`spu_ib_direct.py`) and pure basic-block merging (`spu_w6_merge.py`) for W6 (`b0173BF00` / `b01599C80`), fast uncontended SPU lock-line acquisition/release, and an inline small-DMA fast path.
+- **Topology-aware lane/affinity scaling:** `GT5P_W6_SPLIT=3`, dedicated walker CPU (`GT5P_WALKER_CPUS`), and elevated/dedicated async-prep CPU (`RSX_ASYNC_PREP_PRIO=above`, `RSX_ASYNC_PREP_CPUS`) engage at `>= 10` logical CPUs, leaving 4c/4t and 4c/8t layouts unpinned.
+- **Verified Release Gate (`9aebbd8`, shipping defaults, Gates 0–4 PASS):** `monza_104` `59.30 FPS` (`+20.29%` vs `49.30` ref), `solo_tt_104` `59.95 FPS` (`+0.11%`), `monza_211` `54.55 FPS` (`+13.68%` vs `47.99` ref), `0` PGO stale/mismatch functions, bit-exact 60-frame replay digest (`0x97FC2E5D8F8F2BC4`), `600/600` exact backbuffer hashes, and `0` B0 MFC golden mismatches.
 
 ### Fixed
 
