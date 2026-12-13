@@ -14,7 +14,7 @@
 #undef NC_DOUBLE_ONLY
 #include "gt5p_native_skin_stream.h"
 
-#define AVX __attribute__((target("avx2")))
+#define AVX __attribute__((target("avx2,fma")))
 #define INLINE static inline AVX __attribute__((always_inline))
 
 static int cpu_mode;
@@ -25,7 +25,7 @@ __attribute__((target("xsave"), noinline)) static int check_cpu(void)
     __cpuid(r, 0);
     if (r[0] >= 7) {
         __cpuidex(r, 1, 0);
-        if ((r[2] & 0x18000000) == 0x18000000 && (_xgetbv(0) & 6) == 6) {
+        if ((r[2] & 0x18001000) == 0x18001000 && (_xgetbv(0) & 6) == 6) { /* OSXSAVE + AVX + FMA */
             __cpuidex(r, 7, 0);
             ok = r[1] & 32;
         }
@@ -64,12 +64,12 @@ static inline int span(uint32_t lo, uint32_t hi, uint32_t a, uint32_t len)
     return !(a & 15) && a >= lo && a <= hi && len <= hi - a;
 }
 
-/* Four single-precision products are exact in double. Round once back
- * to float at each SPU instruction, including in nested expressions. */
+/* Four single-precision products are exact in double (48 < 53 mantissa bits),
+ * so _mm256_fmadd_pd is bit-exact to mul_pd + add_pd and halves latency. */
 INLINE __m128 madd(__m128 a, __m128 b, __m128 c)
 {
     return _mm256_cvtpd_ps(
-        _mm256_add_pd(_mm256_mul_pd(_mm256_cvtps_pd(a), _mm256_cvtps_pd(b)), _mm256_cvtps_pd(c)));
+        _mm256_fmadd_pd(_mm256_cvtps_pd(a), _mm256_cvtps_pd(b), _mm256_cvtps_pd(c)));
 }
 INLINE __m128 neg(__m128 a)
 {
@@ -130,15 +130,249 @@ INLINE __m128 transform_tangent(uint8_t* p, __m128 m[3][4])
     return nan;
 }
 
-#define SK_VM
-#define SK_TARGET AVX
-#define SK_FMA(a, b, c) madd((a), (b), (c))
-#define SK_NAME skin
-#include "gt5p_native_skin_kernel.h"
-#undef SK_NAME
-#undef SK_TARGET
-#undef SK_FMA
-#undef SK_VM
+INLINE __m256 rsqrt8(__m256 x)
+{
+    const __m256i vi = _mm256_castps_si256(x);
+    const __m256i exp = _mm256_and_si256(_mm256_srli_epi32(vi, 23), _mm256_set1_epi32(0xFF));
+    const __m256i fidx = _mm256_and_si256(_mm256_srli_epi32(vi, 18), _mm256_set1_epi32(0x3F));
+    const __m256i half = _mm256_srli_epi32(_mm256_add_epi32(exp, _mm256_set1_epi32(1)), 1);
+    __m256i rexp = _mm256_sub_epi32(_mm256_set1_epi32(190), half);
+    const __m256i is_zero = _mm256_cmpeq_epi32(exp, _mm256_setzero_si256());
+    rexp = _mm256_blendv_epi8(rexp, _mm256_set1_epi32(0xFF), is_zero);
+    const __m256i frac = _mm256_i32gather_epi32((const int*)spu_frsqest_fraction_lut, fidx, 4);
+    const __m256i bi = _mm256_or_si256(_mm256_slli_epi32(rexp, 23), frac);
+    const __m256i ex = _mm256_and_si256(_mm256_srli_epi32(bi, 23), _mm256_set1_epi32(0xFF));
+    const __m256i bad = _mm256_or_si256(is_zero, _mm256_cmpgt_epi32(_mm256_set1_epi32(14), ex));
+    if (__builtin_expect(!_mm256_testz_si256(bad, bad), 0)) {
+        u128 a0, a1, r0, r1;
+        __m128 lo = _mm256_castps256_ps128(x), hi = _mm256_extractf128_ps(x, 1);
+        memcpy(&a0, &lo, 16); memcpy(&a1, &hi, 16);
+        r0 = spu_fi(a0, spu_frsqest(a0));
+        r1 = spu_fi(a1, spu_frsqest(a1));
+        memcpy(&lo, &r0, 16); memcpy(&hi, &r1, 16);
+        return _mm256_set_m128(hi, lo);
+    }
+    const __m256 base = _mm256_castsi256_ps(_mm256_and_si256(bi, _mm256_set1_epi32((int)0xFFFFFC00u)));
+    const __m256 scale = _mm256_castsi256_ps(_mm256_slli_epi32(_mm256_sub_epi32(ex, _mm256_set1_epi32(13)), 23));
+    __m256 step = _mm256_mul_ps(_mm256_cvtepi32_ps(_mm256_and_si256(bi, _mm256_set1_epi32(0x3FF))), scale);
+    step = _mm256_xor_ps(step, _mm256_and_ps(_mm256_cmp_ps(base, _mm256_setzero_ps(), _CMP_LT_OQ), _mm256_set1_ps(-0.0f)));
+    const __m256 y = _mm256_mul_ps(_mm256_cvtepi32_ps(_mm256_and_si256(vi, _mm256_set1_epi32(0x7FFFF))),
+                                   _mm256_set1_ps(1.0f / 524288.0f));
+    return _mm256_sub_ps(base, _mm256_mul_ps(step, y));
+}
+
+INLINE __m256 normal_dot8(const __m256 r[3], __m256 x, __m256 y, __m256 z)
+{
+    __m256 xz = nc_fma(x, r[0], _mm256_mul_ps(z, r[2]), 0);
+    return nc_fma(y, r[1], xz, 0);
+}
+
+/* 8-wide AVX2+FMA skinning kernel for consecutive uniform-matrix groups (kind 4/0/6+0). */
+static AVX int skin_vm(uint8_t* ls, const sk_args* A, const sk_plan* pl)
+{
+    __m128 nan = _mm_setzero_ps();
+    __m256 nan8 = _mm256_setzero_ps();
+    __m128 acc[4][3];
+    __m128 m[3][4], cofactor[3][3];
+    __m256 m8[3][4], cof8[3][3];
+    int m8_ready = 0;
+    uint32_t wp = A->r4, sp = A->r5, vp = A->r6;
+
+    for (uint32_t g = 0; g < pl->groups; g++) {
+        const unsigned kind = pl->kind[g];
+        if (kind == 4u) {
+            const uint32_t lo = sk_hw(ls, sp), off = sk_hioff(ls, sp) | lo;
+            const __m128 B0 = sk_ld(ls + ((A->r3 + off) & 0x3FFF0u));
+            const __m128 B1 = sk_ld(ls + ((A->r3 + 16u + off) & 0x3FFF0u));
+            const __m128 B2 = sk_ld(ls + ((A->r3 + 32u + off) & 0x3FFF0u));
+            sp += 2u;
+            for (int c = 0; c < 4; c++) {
+                m[0][c] = sk_splat(B0, c);
+                m[1][c] = sk_splat(B1, c);
+                m[2][c] = sk_splat(B2, c);
+            }
+            if (A->variant) cofactors(cofactor, m, 1, A->variant == 2);
+            m8_ready = 0;
+        } else if (kind == 6u) {
+            uint32_t n = 0;
+            for (;;) {
+                const uint32_t lo = sk_hw(ls, sp), off = sk_hioff(ls, sp) | lo;
+                const __m128 B0 = sk_ld(ls + ((A->r3 + off) & 0x3FFF0u));
+                const __m128 B1 = sk_ld(ls + ((A->r3 + 16u + off) & 0x3FFF0u));
+                const __m128 B2 = sk_ld(ls + ((A->r3 + 32u + off) & 0x3FFF0u));
+                sp += 2u;
+                const __m128 W = sk_ld(ls + wp);
+                for (int j = 0; j < 4; j++) {
+                    const __m128 w = sk_splat(W, j);
+                    if (n == 0) { acc[j][0] = _mm_mul_ps(w, B0); acc[j][1] = _mm_mul_ps(w, B1); acc[j][2] = _mm_mul_ps(w, B2); }
+                    else { acc[j][0] = madd(B0, w, acc[j][0]); acc[j][1] = madd(B1, w, acc[j][1]); acc[j][2] = madd(B2, w, acc[j][2]); }
+                }
+                wp += 16u; n++;
+                if (!(lo & 4u)) break;
+            }
+            for (int r = 0; r < 3; r++) {
+                m[r][0] = acc[0][r]; m[r][1] = acc[1][r]; m[r][2] = acc[2][r]; m[r][3] = acc[3][r];
+                _MM_TRANSPOSE4_PS(m[r][0], m[r][1], m[r][2], m[r][3]);
+            }
+            if (A->variant) cofactors(cofactor, m, 0, A->variant == 2);
+            m8_ready = 0;
+        } else if (kind == 10u || kind == 2u) {
+            uint32_t n = 0;
+            for (;;) {
+                uint32_t h[4];
+                for (int i = 0; i < 4; i++) h[i] = sk_hw(ls, vp + 2u * (uint32_t)i);
+                static const int perm[4] = { 1, 0, 3, 2 };
+                __m128 W = (kind == 10u) ? sk_ld(ls + wp) : _mm_setzero_ps();
+                for (int j = 0; j < 4; j++) {
+                    const uint32_t off = ((h[perm[j] ^ 1] & 3u) << 16) | h[perm[j]];
+                    const __m128 B0 = sk_ld(ls + ((A->r3 + off) & 0x3FFF0u));
+                    const __m128 B1 = sk_ld(ls + ((A->r3 + 16u + off) & 0x3FFF0u));
+                    const __m128 B2 = sk_ld(ls + ((A->r3 + 32u + off) & 0x3FFF0u));
+                    if (kind == 2u) { acc[j][0] = B0; acc[j][1] = B1; acc[j][2] = B2; continue; }
+                    const __m128 w = sk_splat(W, j);
+                    if (n == 0) { acc[j][0] = _mm_mul_ps(w, B0); acc[j][1] = _mm_mul_ps(w, B1); acc[j][2] = _mm_mul_ps(w, B2); }
+                    else { acc[j][0] = madd(B0, w, acc[j][0]); acc[j][1] = madd(B1, w, acc[j][1]); acc[j][2] = madd(B2, w, acc[j][2]); }
+                }
+                vp += 8u;
+                if (kind == 2u) break;
+                wp += 16u; n++;
+                if (!(h[3] & 4u)) break;
+            }
+            for (int r = 0; r < 3; r++) {
+                m[r][0] = acc[0][r]; m[r][1] = acc[1][r]; m[r][2] = acc[2][r]; m[r][3] = acc[3][r];
+                _MM_TRANSPOSE4_PS(m[r][0], m[r][1], m[r][2], m[r][3]);
+            }
+            if (A->variant) cofactors(cofactor, m, 0, A->variant == 2);
+            m8_ready = 0;
+        }
+
+        /* Fast 8-wide AVX2+FMA path when this group and next group share the same matrix
+         * and both have x_first == 0 (kind == 4 or kind == 0, followed by kind == 0). */
+        if ((kind == 4u || kind == 0u) && g + 1u < pl->groups && pl->kind[g + 1u] == 0u) {
+            if (!m8_ready) {
+                for (int r = 0; r < 3; r++)
+                    for (int c = 0; c < 4; c++)
+                        m8[r][c] = _mm256_set_m128(m[r][c], m[r][c]);
+                if (A->variant)
+                    for (int r = 0; r < 3; r++)
+                        for (int c = 0; c < 3; c++)
+                            cof8[r][c] = _mm256_set_m128(cofactor[r][c], cofactor[r][c]);
+                m8_ready = 1;
+            }
+            uint8_t* pp0 = ls + A->r8 + 64u * g;
+            uint8_t* pp1 = pp0 + 64u;
+            __m128 px0 = sk_ld(pp0), py0 = sk_ld(pp0 + 16), pz0 = sk_ld(pp0 + 32), pw0 = sk_ld(pp0 + 48);
+            __m128 px1 = sk_ld(pp1), py1 = sk_ld(pp1 + 16), pz1 = sk_ld(pp1 + 32), pw1 = sk_ld(pp1 + 48);
+            _MM_TRANSPOSE4_PS(px0, py0, pz0, pw0);
+            _MM_TRANSPOSE4_PS(px1, py1, pz1, pw1);
+            __m256 px = _mm256_set_m128(px1, px0);
+            __m256 py = _mm256_set_m128(py1, py0);
+            __m256 pz = _mm256_set_m128(pz1, pz0);
+            __m256 X = nc_fma(py, m8[0][1], nc_fma(m8[0][2], pz, nc_fma(m8[0][0], px, m8[0][3], 0), 0), 0);
+            __m256 Y = nc_fma(py, m8[1][1], nc_fma(m8[1][2], pz, nc_fma(m8[1][0], px, m8[1][3], 0), 0), 0);
+            __m256 Z = nc_fma(py, m8[2][1], nc_fma(m8[2][2], pz, nc_fma(m8[2][0], px, m8[2][3], 0), 0), 0);
+            nan8 = _mm256_or_ps(nan8, _mm256_or_ps(_mm256_cmp_ps(X, Y, _CMP_UNORD_Q), _mm256_cmp_ps(Z, Z, _CMP_UNORD_Q)));
+            __m128 X0 = _mm256_castps256_ps128(X), X1 = _mm256_extractf128_ps(X, 1);
+            __m128 Y0 = _mm256_castps256_ps128(Y), Y1 = _mm256_extractf128_ps(Y, 1);
+            __m128 Z0 = _mm256_castps256_ps128(Z), Z1 = _mm256_extractf128_ps(Z, 1);
+            __m128 W0 = (A->variant == 0)
+                ? Z0 : _mm_blend_ps(_mm_shuffle_ps(_mm_unpackhi_ps(X0, Y0), Y0, _MM_SHUFFLE(0, 0, 3, 2)), _mm_setzero_ps(), 8);
+            __m128 W1 = (A->variant == 0 && g + 2u < pl->groups)
+                ? Z1 : _mm_blend_ps(_mm_shuffle_ps(_mm_unpackhi_ps(X1, Y1), Y1, _MM_SHUFFLE(0, 0, 3, 2)), _mm_setzero_ps(), 8);
+            _MM_TRANSPOSE4_PS(X0, Y0, Z0, W0);
+            _MM_TRANSPOSE4_PS(X1, Y1, Z1, W1);
+            sk_st(pp0, X0); sk_st(pp0 + 16, Y0); sk_st(pp0 + 32, Z0); sk_st(pp0 + 48, W0);
+            sk_st(pp1, X1); sk_st(pp1 + 16, Y1); sk_st(pp1 + 32, Z1); sk_st(pp1 + 48, W1);
+
+            if (A->variant) {
+                if (A->variant == 2) {
+                    uint8_t* tp0 = ls + A->r10 + 64u * g;
+                    uint8_t* tp1 = tp0 + 64u;
+                    __m128 tx0 = sk_ld(tp0), ty0 = sk_ld(tp0 + 16), tz0 = sk_ld(tp0 + 32), tw0 = sk_ld(tp0 + 48);
+                    __m128 tx1 = sk_ld(tp1), ty1 = sk_ld(tp1 + 16), tz1 = sk_ld(tp1 + 32), tw1 = sk_ld(tp1 + 48);
+                    _MM_TRANSPOSE4_PS(tx0, ty0, tz0, tw0);
+                    _MM_TRANSPOSE4_PS(tx1, ty1, tz1, tw1);
+                    __m256 tx = _mm256_set_m128(tx1, tx0), ty = _mm256_set_m128(ty1, ty0), tz = _mm256_set_m128(tz1, tz0);
+                    __m256 u = normal_dot8(m8[0], tx, ty, tz);
+                    __m256 v = normal_dot8(m8[1], tx, ty, tz);
+                    __m256 t = normal_dot8(m8[2], tx, ty, tz);
+                    __m256 len = nc_fma(t, t, nc_fma(v, v, _mm256_mul_ps(u, u), 0), 0);
+                    __m256 sc = rsqrt8(len);
+                    u = _mm256_mul_ps(u, sc); v = _mm256_mul_ps(v, sc); t = _mm256_mul_ps(t, sc);
+                    nan8 = _mm256_or_ps(nan8, _mm256_or_ps(_mm256_cmp_ps(u, v, _CMP_UNORD_Q), _mm256_cmp_ps(t, len, _CMP_UNORD_Q)));
+                    __m128 u0 = _mm256_castps256_ps128(u), u1 = _mm256_extractf128_ps(u, 1);
+                    __m128 v0 = _mm256_castps256_ps128(v), v1 = _mm256_extractf128_ps(v, 1);
+                    __m128 t0 = _mm256_castps256_ps128(t), t1 = _mm256_extractf128_ps(t, 1);
+                    _MM_TRANSPOSE4_PS(u0, v0, t0, tw0);
+                    _MM_TRANSPOSE4_PS(u1, v1, t1, tw1);
+                    sk_st(tp0, u0); sk_st(tp0 + 16, v0); sk_st(tp0 + 32, t0); sk_st(tp0 + 48, tw0);
+                    sk_st(tp1, u1); sk_st(tp1 + 16, v1); sk_st(tp1 + 32, t1); sk_st(tp1 + 48, tw1);
+                }
+                uint8_t* np0 = ls + A->r9 + 64u * g;
+                uint8_t* np1 = np0 + 64u;
+                __m128 nx0 = sk_ld(np0), ny0 = sk_ld(np0 + 16), nz0 = sk_ld(np0 + 32), nw0 = sk_ld(np0 + 48);
+                __m128 nx1 = sk_ld(np1), ny1 = sk_ld(np1 + 16), nz1 = sk_ld(np1 + 32), nw1 = sk_ld(np1 + 48);
+                _MM_TRANSPOSE4_PS(nx0, ny0, nz0, nw0);
+                _MM_TRANSPOSE4_PS(nx1, ny1, nz1, nw1);
+                __m256 nx = _mm256_set_m128(nx1, nx0), ny = _mm256_set_m128(ny1, ny0), nz = _mm256_set_m128(nz1, nz0);
+                __m256 NXo = normal_dot8(cof8[0], nx, ny, nz);
+                __m256 NYo = normal_dot8(cof8[1], nx, ny, nz);
+                __m256 NZo = normal_dot8(cof8[2], nx, ny, nz);
+                __m256 l2 = nc_fma(NZo, NZo, nc_fma(NYo, NYo, _mm256_mul_ps(NXo, NXo), 0), 0);
+                __m256 rs = rsqrt8(l2);
+                __m256 qx = _mm256_mul_ps(rs, NXo), qy = _mm256_mul_ps(rs, NYo), qz = _mm256_mul_ps(rs, NZo);
+                nan8 = _mm256_or_ps(nan8, _mm256_or_ps(_mm256_cmp_ps(l2, l2, _CMP_UNORD_Q),
+                                                       _mm256_or_ps(_mm256_cmp_ps(qx, qy, _CMP_UNORD_Q),
+                                                                    _mm256_cmp_ps(qz, qz, _CMP_UNORD_Q))));
+                __m128 qx0 = _mm256_castps256_ps128(qx), qx1 = _mm256_extractf128_ps(qx, 1);
+                __m128 qy0 = _mm256_castps256_ps128(qy), qy1 = _mm256_extractf128_ps(qy, 1);
+                __m128 qz0 = _mm256_castps256_ps128(qz), qz1 = _mm256_extractf128_ps(qz, 1);
+                _MM_TRANSPOSE4_PS(qx0, qy0, qz0, nw0);
+                _MM_TRANSPOSE4_PS(qx1, qy1, qz1, nw1);
+                sk_st(np0, qx0); sk_st(np0 + 16, qy0); sk_st(np0 + 32, qz0); sk_st(np0 + 48, nw0);
+                sk_st(np1, qx1); sk_st(np1 + 16, qy1); sk_st(np1 + 32, qz1); sk_st(np1 + 48, nw1);
+            }
+            g++;
+            continue;
+        }
+
+        /* 4-wide tail / per-vertex group */
+        uint8_t* pp = ls + A->r8 + 64u * g;
+        __m128 px = sk_ld(pp), py = sk_ld(pp + 16), pz = sk_ld(pp + 32), pw = sk_ld(pp + 48);
+        _MM_TRANSPOSE4_PS(px, py, pz, pw);
+        const __m128 X = madd(py, m[0][1], madd(m[0][2], pz, madd(m[0][0], px, m[0][3])));
+        const __m128 Y = madd(py, m[1][1], madd(m[1][2], pz, madd(m[1][0], px, m[1][3])));
+        const __m128 Z = madd(py, m[2][1], madd(m[2][2], pz, madd(m[2][0], px, m[2][3])));
+        __m128 Wl;
+        if (A->variant == 0 && g + 1u < pl->groups) Wl = Z;
+        else Wl = _mm_blend_ps(_mm_shuffle_ps(_mm_unpackhi_ps(X, Y), Y, _MM_SHUFFLE(0, 0, 3, 2)), _mm_setzero_ps(), 8);
+        __m128 o0 = X, o1 = Y, o2 = Z, o3 = Wl;
+        _MM_TRANSPOSE4_PS(o0, o1, o2, o3);
+        nan = _mm_or_ps(nan, _mm_or_ps(_mm_cmpunord_ps(X, Y), _mm_cmpunord_ps(Z, Z)));
+        sk_st(pp, o0); sk_st(pp + 16, o1); sk_st(pp + 32, o2); sk_st(pp + 48, o3);
+        if (A->variant == 0) continue;
+
+        uint8_t* np = ls + A->r9 + 64u * g;
+        __m128 nx = sk_ld(np), ny = sk_ld(np + 16), nz = sk_ld(np + 32), nw = sk_ld(np + 48);
+        _MM_TRANSPOSE4_PS(nx, ny, nz, nw);
+        if (A->variant == 2)
+            nan = _mm_or_ps(nan, transform_tangent(ls + A->r10 + 64u * g, m));
+        int x_first = A->variant == 1 && kind && kind != 4u;
+        __m128 NXo = normal_dot(cofactor[0], nx, ny, nz, x_first);
+        __m128 NYo = normal_dot(cofactor[1], nx, ny, nz, x_first);
+        __m128 NZo = normal_dot(cofactor[2], nx, ny, nz, x_first);
+        const __m128 l2 = madd(NZo, NZo, madd(NYo, NYo, _mm_mul_ps(NXo, NXo)));
+        u128 l2u, rsu;
+        memcpy(&l2u, &l2, 16);
+        rsu = spu_fi(l2u, spu_frsqest(l2u));
+        __m128 rs; memcpy(&rs, &rsu, 16);
+        __m128 q0 = _mm_mul_ps(rs, NXo), q1 = _mm_mul_ps(rs, NYo), q2 = _mm_mul_ps(rs, NZo), q3 = nw;
+        nan = _mm_or_ps(nan, _mm_or_ps(_mm_or_ps(_mm_cmpunord_ps(l2, l2), _mm_cmpunord_ps(q0, q1)), _mm_cmpunord_ps(q2, q2)));
+        _MM_TRANSPOSE4_PS(q0, q1, q2, q3);
+        sk_st(np, q0); sk_st(np + 16, q1); sk_st(np + 32, q2); sk_st(np + 48, q3);
+    }
+    return (_mm_movemask_ps(nan) | _mm256_movemask_ps(nan8)) != 0;
+}
 
 /* Op 18 lays the streams out consecutively, followed by op 19's bone
  * table. Validate their individual bounds and continuation bits once.
@@ -222,7 +456,7 @@ static AVX int skin_op(uint8_t* ls, uint32_t base, unsigned streams)
      * original streams before declining, just as the leaf hooks do. */
     static _Thread_local uint8_t save[65536];
     for (unsigned i = 0; i < streams; ++i) memcpy(save + i * size, ls + out[i], size);
-    if (skin(ls, &a, &plan)) {
+    if (skin_vm(ls, &a, &plan)) {
         for (unsigned i = 0; i < streams; ++i) memcpy(ls + out[i], save + i * size, size);
         return 0;
     }
@@ -295,6 +529,44 @@ INLINE __m128 reciprocal(__m128 x)
     return madd(madd(f, neg(x), _mm_set1_ps(1)), f, f);
 }
 
+INLINE __m256 reciprocal8(__m256 x)
+{
+    const __m256i vi = _mm256_castps_si256(x);
+    const __m256i exp = _mm256_and_si256(_mm256_srli_epi32(vi, 23), _mm256_set1_epi32(0xFF));
+    const __m256i sign = _mm256_and_si256(vi, _mm256_set1_epi32((int)0x80000000u));
+    const __m256i fidx = _mm256_and_si256(_mm256_srli_epi32(vi, 18), _mm256_set1_epi32(0x1F));
+    const __m256i diff = _mm256_sub_epi32(_mm256_set1_epi32(253), exp);
+    const __m256i rexp = _mm256_slli_epi32(_mm256_and_si256(diff, _mm256_cmpgt_epi32(diff, _mm256_setzero_si256())), 23);
+    const __m256i frac = _mm256_i32gather_epi32((const int*)spu_frest_fraction_lut, fidx, 4);
+    const __m256i bi = _mm256_or_si256(sign, _mm256_or_si256(rexp, frac));
+    const __m256i ex = _mm256_and_si256(_mm256_srli_epi32(bi, 23), _mm256_set1_epi32(0xFF));
+    const __m256i bad = _mm256_or_si256(_mm256_cmpeq_epi32(exp, _mm256_setzero_si256()),
+                                        _mm256_cmpgt_epi32(_mm256_set1_epi32(14), ex));
+    if (__builtin_expect(!_mm256_testz_si256(bad, bad), 0)) {
+        __m128 lo = reciprocal(_mm256_castps256_ps128(x));
+        __m128 hi = reciprocal(_mm256_extractf128_ps(x, 1));
+        return _mm256_set_m128(hi, lo);
+    }
+    const __m256 base = _mm256_castsi256_ps(_mm256_and_si256(bi, _mm256_set1_epi32((int)0xFFFFFC00u)));
+    const __m256 scale = _mm256_castsi256_ps(_mm256_slli_epi32(_mm256_sub_epi32(ex, _mm256_set1_epi32(13)), 23));
+    __m256 step = _mm256_mul_ps(_mm256_cvtepi32_ps(_mm256_and_si256(bi, _mm256_set1_epi32(0x3FF))), scale);
+    step = _mm256_xor_ps(step, _mm256_and_ps(_mm256_cmp_ps(base, _mm256_setzero_ps(), _CMP_LT_OQ), _mm256_set1_ps(-0.0f)));
+    const __m256 y = _mm256_mul_ps(_mm256_cvtepi32_ps(_mm256_and_si256(vi, _mm256_set1_epi32(0x7FFFF))),
+                                   _mm256_set1_ps(1.0f / 524288.0f));
+    const __m256 f = _mm256_sub_ps(base, _mm256_mul_ps(step, y));
+    const __m256 nx = _mm256_xor_ps(x, _mm256_set1_ps(-0.0f));
+    return nc_fma(nc_fma(f, nx, _mm256_set1_ps(1.0f), 0), f, f, 0);
+}
+
+INLINE __m256 dot8(__m128 r, __m256 x, __m256 y, __m256 z)
+{
+    __m256 r0 = _mm256_broadcast_ss((const float*)&r + 0);
+    __m256 r1 = _mm256_broadcast_ss((const float*)&r + 1);
+    __m256 r2 = _mm256_broadcast_ss((const float*)&r + 2);
+    __m256 r3 = _mm256_broadcast_ss((const float*)&r + 3);
+    return nc_fma(z, r2, nc_fma(y, r1, nc_fma(x, r0, r3, 0), 0), 0);
+}
+
 INLINE void load4(const uint8_t* p, __m128* x, __m128* y, __m128* z)
 {
     __m128 a = sk_ld(p), b = sk_ld(p + 16), c = sk_ld(p + 32), d = sk_ld(p + 48);
@@ -325,7 +597,39 @@ static AVX int cull(uint8_t* ls, uint32_t base, const Batch* b)
 
     _Alignas(32) uint32_t projected[2048 * 4];
     uint8_t keep[8192 / 8];
-    for (uint32_t i = 0; i < b->padded; i += 4) {
+    const __m256 sgn8 = _mm256_set1_ps(-0.0f);
+    const __m256 one8 = _mm256_set1_ps(1.0f);
+    const __m256 bias8 = _mm256_set1_ps(-0.015625f);
+    const __m256 ext0 = _mm256_broadcast_ss((const float*)&ext + 0);
+    const __m256 ext2 = _mm256_broadcast_ss((const float*)&ext + 2);
+    uint32_t i = 0;
+    for (; i + 8 <= b->padded; i += 8) {
+        __m128 x0, y0, z0, x1, y1, z1;
+        load4(ls + b->pos + 16 * i, &x0, &y0, &z0);
+        load4(ls + b->pos + 16 * (i + 4), &x1, &y1, &z1);
+        __m256 x = _mm256_set_m128(x1, x0);
+        __m256 y = _mm256_set_m128(y1, y0);
+        __m256 z = _mm256_set_m128(z1, z0);
+        __m256 w = dot8(m.row[3], x, y, z), depth = dot8(m.row[2], x, y, z);
+        __m256 aw = _mm256_andnot_ps(sgn8, w);
+        __m256 inv = reciprocal8(aw);
+        __m256 behind = _mm256_blendv_ps(_mm256_setzero_ps(), one8, w);
+        __m256 u = nc_fma(behind, ext0, nc_fma(dot8(m.row[0], x, y, z), inv, bias8, 0), 0);
+        __m256 v = nc_fma(behind, ext2, nc_fma(dot8(m.row[1], x, y, z), inv, bias8, 0), 0);
+        if (_mm256_movemask_ps(_mm256_cmp_ps(u, v, _CMP_UNORD_Q))) return 0;
+        __m256 near_clip = _mm256_cmp_ps(_mm256_xor_ps(aw, sgn8), depth, _CMP_GT_OQ);
+        __m256 far_clip  = _mm256_cmp_ps(depth, aw, _CMP_GT_OQ);
+        __m128 u0 = _mm256_castps256_ps128(u), u1 = _mm256_extractf128_ps(u, 1);
+        __m128 v0 = _mm256_castps256_ps128(v), v1 = _mm256_extractf128_ps(v, 1);
+        __m128 n0 = _mm256_castps256_ps128(near_clip), n1 = _mm256_extractf128_ps(near_clip, 1);
+        __m128 f0 = _mm256_castps256_ps128(far_clip),  f1 = _mm256_extractf128_ps(far_clip, 1);
+        _MM_TRANSPOSE4_PS(u0, v0, n0, f0);
+        _MM_TRANSPOSE4_PS(u1, v1, n1, f1);
+        __m128* p = (__m128*)(projected + 4 * i);
+        p[0] = u0; p[1] = v0; p[2] = n0; p[3] = f0;
+        p[4] = u1; p[5] = v1; p[6] = n1; p[7] = f1;
+    }
+    for (; i < b->padded; i += 4) {
         __m128 x, y, z;
         load4(ls + b->pos + 16 * i, &x, &y, &z);
         __m128 w = dot(m.row[3], x, y, z), depth = dot(m.row[2], x, y, z);
@@ -355,8 +659,7 @@ static AVX int cull(uint8_t* ls, uint32_t base, const Batch* b)
     int kept = nc_decide(ls, b->list, b->scratch, b->nt, b->nv, &k, keep, 0, view[0] ? ls + 0x10d40 : NULL,
                          projected);
     if (kept < 0) return 0;
-    for (uint32_t i = 0; i < b->padded; ++i)
-        sk_st(ls + b->scratch + 16 * i, _mm_load_ps((const float*)(projected + 4 * i)));
+    /* b->scratch is ephemeral above w4_ctx->bump (restored on exit); skip dead write-back. */
     nc_compact(ls + b->list, keep, b->nt);
     put(ls + base + 0x114, 3u * kept);
     return 1;
@@ -447,8 +750,52 @@ static AVX enum Occlusion occlude(Quad* v, uint32_t groups, Quad q, __m128 lo, _
     __m128 nx = edge(sk_splat(dz, 1), sk_splat(dz, 0), sk_splat(dy, 1), sk_splat(dy, 0));
     __m128 ny = edge(sk_splat(dz, 0), sk_splat(dz, 1), sk_splat(dx, 0), sk_splat(dx, 1));
     __m128 nz = edge(sk_splat(dx, 0), sk_splat(dx, 1), sk_splat(dy, 0), sk_splat(dy, 1));
+    const __m256 qx0 = _mm256_broadcast_ss((const float*)&q.x + 0);
+    const __m256 qx1 = _mm256_broadcast_ss((const float*)&q.x + 1);
+    const __m256 qx2 = _mm256_broadcast_ss((const float*)&q.x + 2);
+    const __m256 qx3 = _mm256_broadcast_ss((const float*)&q.x + 3);
+    const __m256 qy0 = _mm256_broadcast_ss((const float*)&q.y + 0);
+    const __m256 qy1 = _mm256_broadcast_ss((const float*)&q.y + 1);
+    const __m256 qy2 = _mm256_broadcast_ss((const float*)&q.y + 2);
+    const __m256 qy3 = _mm256_broadcast_ss((const float*)&q.y + 3);
+    const __m256 qz0 = _mm256_broadcast_ss((const float*)&q.z + 0);
+    const __m256 ndx0 = _mm256_xor_ps(_mm256_broadcast_ss((const float*)&dx + 0), _mm256_set1_ps(-0.0f));
+    const __m256 ndx1 = _mm256_xor_ps(_mm256_broadcast_ss((const float*)&dx + 1), _mm256_set1_ps(-0.0f));
+    const __m256 ndx2 = _mm256_xor_ps(_mm256_broadcast_ss((const float*)&dx + 2), _mm256_set1_ps(-0.0f));
+    const __m256 ndx3 = _mm256_xor_ps(_mm256_broadcast_ss((const float*)&dx + 3), _mm256_set1_ps(-0.0f));
+    const __m256 dy0 = _mm256_broadcast_ss((const float*)&dy + 0);
+    const __m256 dy1 = _mm256_broadcast_ss((const float*)&dy + 1);
+    const __m256 dy2 = _mm256_broadcast_ss((const float*)&dy + 2);
+    const __m256 dy3 = _mm256_broadcast_ss((const float*)&dy + 3);
+    const __m256 vnx = _mm256_broadcast_ss((const float*)&nx);
+    const __m256 vny = _mm256_broadcast_ss((const float*)&ny);
+    const __m256 vnz = _mm256_broadcast_ss((const float*)&nz);
+    const __m256i vbit = _mm256_set1_epi32((int)bit);
+    const __m256 sgn = _mm256_set1_ps(-0.0f);
+
     int all = 15, any = 0;
-    for (uint32_t i = 0; i < groups; ++i) {
+    uint32_t i = 0;
+    for (; i + 1 < groups; i += 2) {
+        __m256 x = _mm256_set_m128(v[i + 1].x, v[i].x);
+        __m256 y = _mm256_set_m128(v[i + 1].y, v[i].y);
+        __m256 z = _mm256_set_m128(v[i + 1].z, v[i].z);
+        __m256 e0 = nc_fma(_mm256_sub_ps(y, qy0), ndx0, _mm256_mul_ps(_mm256_sub_ps(x, qx0), dy0), 0);
+        __m256 e1 = nc_fma(_mm256_sub_ps(y, qy1), ndx1, _mm256_mul_ps(_mm256_sub_ps(x, qx1), dy1), 0);
+        __m256 e2 = nc_fma(_mm256_sub_ps(y, qy2), ndx2, _mm256_mul_ps(_mm256_sub_ps(x, qx2), dy2), 0);
+        __m256 e3 = nc_fma(_mm256_sub_ps(y, qy3), ndx3, _mm256_mul_ps(_mm256_sub_ps(x, qx3), dy3), 0);
+        __m256 diff = _mm256_or_ps(_mm256_xor_ps(e0, e1), _mm256_or_ps(_mm256_xor_ps(e1, e2), _mm256_xor_ps(e2, e3)));
+        __m256 ss = _mm256_castsi256_ps(_mm256_srai_epi32(_mm256_castps_si256(_mm256_xor_ps(diff, sgn)), 31));
+        __m256 plane = nc_fma(_mm256_sub_ps(z, qz0), vnz,
+                              nc_fma(vny, _mm256_sub_ps(y, qy0), _mm256_mul_ps(_mm256_sub_ps(x, qx0), vnx), 0), 0);
+        __m256 match = _mm256_andnot_ps(_mm256_or_ps(z, _mm256_xor_ps(plane, vnz)), ss);
+        int hits = _mm256_movemask_ps(match);
+        all &= (hits & 15) & (hits >> 4);
+        any |= hits;
+        __m256i msk = _mm256_and_si256(_mm256_srai_epi32(_mm256_castps_si256(match), 31), vbit);
+        v[i].mask     = _mm_or_ps(v[i].mask, _mm_castsi128_ps(_mm256_castsi256_si128(msk)));
+        v[i + 1].mask = _mm_or_ps(v[i + 1].mask, _mm_castsi128_ps(_mm256_extracti128_si256(msk, 1)));
+    }
+    for (; i < groups; ++i) {
         __m128 x = v[i].x, y = v[i].y, z = v[i].z;
         for (int j = 0; j < 4; ++j)
             e[j] = edge(_mm_sub_ps(x, sk_splat(q.x, j)), _mm_sub_ps(y, sk_splat(q.y, j)), sk_splat(dx, j),
@@ -477,7 +824,37 @@ static AVX int dynamic_pass(uint8_t* ls, uint32_t base, const Batch* b, uint32_t
         occluders[i] = project(&world, ls + addr + 16 + 64 * i, 0);
         if (invalid(occluders[i])) return 0;
     }
-    for (uint32_t i = 0; i < b->padded; i += 4) {
+    const __m256 sgn8 = _mm256_set1_ps(-0.0f);
+    const __m256 bias8 = _mm256_set1_ps(-0x1p-23f);
+    uint32_t vi = 0;
+    for (; vi + 8 <= b->nv; vi += 8) {
+        __m128 x0, y0, z0, x1, y1, z1;
+        load4(ls + b->pos + 16 * vi, &x0, &y0, &z0);
+        load4(ls + b->pos + 16 * (vi + 4), &x1, &y1, &z1);
+        __m256 x = _mm256_set_m128(x1, x0);
+        __m256 y = _mm256_set_m128(y1, y0);
+        __m256 z = _mm256_set_m128(z1, z0);
+        __m256 inv = _mm256_andnot_ps(sgn8, reciprocal8(dot8(m.row[3], x, y, z)));
+        __m256 px = nc_fma(dot8(m.row[0], x, y, z), inv, bias8, 0);
+        __m256 py = nc_fma(dot8(m.row[1], x, y, z), inv, bias8, 0);
+        __m256 pz = nc_fma(dot8(m.row[2], x, y, z), inv, bias8, 0);
+        if (_mm256_movemask_ps(_mm256_or_ps(_mm256_cmp_ps(px, py, _CMP_UNORD_Q),
+                                            _mm256_cmp_ps(pz, pz, _CMP_UNORD_Q))))
+            return 0;
+        Quad q0 = { _mm256_castps256_ps128(px), _mm256_castps256_ps128(py),
+                    _mm256_castps256_ps128(pz), _mm_setzero_ps() };
+        Quad q1 = { _mm256_extractf128_ps(px, 1), _mm256_extractf128_ps(py, 1),
+                    _mm256_extractf128_ps(pz, 1), _mm_setzero_ps() };
+        vertices[vi / 4] = q0;
+        vertices[vi / 4 + 1] = q1;
+        _MM_TRANSPOSE4_PS(q0.x, q0.y, q0.z, q0.mask);
+        _MM_TRANSPOSE4_PS(q1.x, q1.y, q1.z, q1.mask);
+        lo = _mm_min_ps(lo, _mm_min_ps(_mm_min_ps(q0.x, q0.y), _mm_min_ps(q0.z, q0.mask)));
+        hi = _mm_max_ps(hi, _mm_max_ps(_mm_max_ps(q0.x, q0.y), _mm_max_ps(q0.z, q0.mask)));
+        lo = _mm_min_ps(lo, _mm_min_ps(_mm_min_ps(q1.x, q1.y), _mm_min_ps(q1.z, q1.mask)));
+        hi = _mm_max_ps(hi, _mm_max_ps(_mm_max_ps(q1.x, q1.y), _mm_max_ps(q1.z, q1.mask)));
+    }
+    for (uint32_t i = vi; i < b->padded; i += 4) {
         Quad q = project(&m, ls + b->pos + 16 * i, 1);
         if (i + 4 > b->nv) {
             __m128 pad =
@@ -523,8 +900,7 @@ static AVX int dynamic_pass(uint8_t* ls, uint32_t base, const Batch* b, uint32_t
         }
         nc_compact(ls + b->list, keep, b->nt);
     }
-    for (uint32_t i = 0; i < count; ++i) store4(ls + addr + 16 + 64 * i, occluders[i]);
-    for (uint32_t i = 0; i < b->padded / 4; ++i) store4(ls + b->scratch + 64 * i, vertices[i]);
+    /* b->scratch and occluder corners are ephemeral and unread after op 0x2C; skip dead write-backs. */
     put(ls + base + 0x114, 3 * kept);
     return 1;
 }

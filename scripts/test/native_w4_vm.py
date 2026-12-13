@@ -348,6 +348,8 @@ extern void gt5p_b0196FF40_spu_recomp_register(void);
 extern void gt5p_b0196FF40_spu_func_00005340(spu_context* ctx);
 extern int gt5p_native_w4_vm(spu_context* ctx);
 extern int gt5p_w4_vm_prescan(const uint8_t* ls, uint32_t cmd_buf, uint64_t mask);
+extern uint64_t g_w4_nat_op_cyc[48];
+extern uint32_t g_w4_nat_op_cnt[48];
 
 /* Initialize a clean 0x05340 entry state from a pre-0x1F unpackcap snapshot */
 static int init_job_from_cap(const char* path, spu_context* ctx) {
@@ -522,14 +524,18 @@ done:
             (double)total_nat_cyc / nat_handled,
             total_nat_cyc ? (double)total_lift_cyc / (double)total_nat_cyc : 0.0);
     }
-    printf("\n=== PER-OPCODE LIFTED CYCLE BREAKDOWN (across %d Monza jobs) ===\n", ok_lift);
-    uint64_t op_sum = 0;
-    for (int op = 0; op < 48; op++) op_sum += s_op_cyc[op];
+    printf("\n=== PER-OPCODE LIFTED vs NATIVE CYCLE BREAKDOWN (across %d Monza jobs) ===\n", ok_lift);
+    uint64_t op_sum = 0, nat_sum = 0;
+    for (int op = 0; op < 48; op++) { op_sum += s_op_cyc[op]; nat_sum += g_w4_nat_op_cyc[op]; }
     for (int op = 0; op < 48; op++) {
         if (s_op_cnt[op] > 0) {
-            printf("  op 0x%02X: count=%4u  avg=%7.0f cyc/call  share=%5.1f%%\n",
-                op, s_op_cnt[op], (double)s_op_cyc[op] / s_op_cnt[op],
-                op_sum ? 100.0 * (double)s_op_cyc[op] / (double)op_sum : 0.0);
+            double l_avg = (double)s_op_cyc[op] / s_op_cnt[op];
+            double n_avg = g_w4_nat_op_cnt[op] ? (double)g_w4_nat_op_cyc[op] / g_w4_nat_op_cnt[op] : 0.0;
+            printf("  op 0x%02X: cnt=%4u  lift=%7.0f (%4.1f%%)  nat=%7.0f (%4.1f%%)  spd=%4.2fx\n",
+                op, s_op_cnt[op],
+                l_avg, op_sum ? 100.0 * (double)s_op_cyc[op] / (double)op_sum : 0.0,
+                n_avg, nat_sum ? 100.0 * (double)g_w4_nat_op_cyc[op] / (double)nat_sum : 0.0,
+                n_avg > 0 ? l_avg / n_avg : 0.0);
         }
     }
     free(s_bus.data);
@@ -570,7 +576,7 @@ def main():
         hpath = Path(td) / "test_w4_vm.c"
         epath = Path(td) / "test_w4_vm.exe"
         hpath.write_text(HARNESS)
-        cmd = common + [str(hpath), str(ROOT / "src/gt5p_native_w4_vm.c"), str(ROOT / "src/gt5p_native_w4_op2a.c"), str(ROOT / "src/gt5p_native_w4_geom.c")] + objs + [f"/Fe:{epath}"]
+        cmd = common + ["/DW4_VM_PROF", str(hpath), str(ROOT / "src/gt5p_native_w4_vm.c"), str(ROOT / "src/gt5p_native_w4_op2a.c"), str(ROOT / "src/gt5p_native_w4_geom.c")] + objs + [f"/Fe:{epath}"]
         r = subprocess.run(cmd, capture_output=True, text=True)
         if r.returncode != 0:
             print(r.stdout + r.stderr)

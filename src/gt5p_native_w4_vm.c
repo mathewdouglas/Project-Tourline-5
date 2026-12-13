@@ -576,6 +576,331 @@ static inline void w4_op_27(spu_context* ctx, uint32_t w4_ctx) {
     (void)iters;
 }
 
+/* Native op 0x0A (0x06ED0 -> 0x06B40 -> 0x06D20 -> 0x09900):
+ * Bit-packed quantized vertex attribute decompressor (AVX2+FMA exact double-rounded FMA). */
+static __attribute__((target("avx2,fma"))) void w4_op_0a_avx2(
+    const uint8_t* src, uint8_t* dst, uint32_t count8,
+    uint32_t b0, uint32_t b1, uint32_t b2, uint32_t b3,
+    const uint32_t off_u32[4], const float scale_f[4], const float bias_f[4])
+{
+    const __m256d v_scale = _mm256_cvtps_pd(_mm_loadu_ps(scale_f));
+    const __m256d v_bias  = _mm256_cvtps_pd(_mm_loadu_ps(bias_f));
+    const __m128i bsw = _mm_setr_epi8(3, 2, 1, 0, 7, 6, 5, 4, 11, 10, 9, 8, 15, 14, 13, 12);
+
+    const uint32_t m0 = (b0 ? ((1u << b0) - 1u) : 0u);
+    const uint32_t m1 = (b1 ? ((1u << b1) - 1u) : 0u);
+    const uint32_t m2 = (b2 ? ((1u << b2) - 1u) : 0u);
+    const uint32_t m3 = (b3 ? ((1u << b3) - 1u) : 0u);
+    const uint32_t o0 = 0u, o1 = b0, o2 = b0 + b1, o3 = b0 + b1 + b2;
+    const uint32_t stride_bits = o3 + b3;
+    const uint32_t s0 = 32u - b0, s1 = 32u - b1, s2 = 32u - b2, s3 = 32u - b3;
+
+    uint32_t bitpos = 0;
+    if (b3 == 0u && stride_bits <= 56u) {
+        const uint32_t sh0 = 64u - b0, sh1 = 64u - b1, sh2 = 64u - b2;
+        for (uint32_t i = 0; i < count8; i++) {
+            uint64_t raw;
+            memcpy(&raw, src + (bitpos >> 3), 8);
+            uint64_t v = _byteswap_uint64(raw) << (bitpos & 7u);
+            uint32_t u0 = b0 ? (uint32_t)(v >> sh0) : 0u; v <<= b0;
+            uint32_t u1 = b1 ? (uint32_t)(v >> sh1) : 0u; v <<= b1;
+            uint32_t u2 = b2 ? (uint32_t)(v >> sh2) : 0u;
+            bitpos += stride_bits;
+
+            __m128i xi = _mm_setr_epi32(
+                (int)((0x3F800000u | (u0 << 2)) + off_u32[0]),
+                (int)((0x3F800000u | (u1 << 2)) + off_u32[1]),
+                (int)((0x3F800000u | (u2 << 2)) + off_u32[2]),
+                (int)(0x3F800000u + off_u32[3]));
+            __m256d xd = _mm256_cvtps_pd(_mm_castsi128_ps(xi));
+            __m256d yd = _mm256_fmadd_pd(xd, v_scale, v_bias);
+            __m128i out = _mm_shuffle_epi8(_mm_castps_si128(_mm256_cvtpd_ps(yd)), bsw);
+            _mm_store_si128((__m128i*)(dst + i * 16u), out);
+        }
+        return;
+    }
+    for (uint32_t i = 0; i < count8; i++) {
+        uint32_t w0, w1, w2, w3;
+        uint32_t p0 = bitpos + o0;
+        memcpy(&w0, src + (p0 >> 3), 4);
+        uint32_t u0 = b0 ? ((_byteswap_ulong(w0) >> (s0 - (p0 & 7u))) & m0) : 0u;
+
+        uint32_t p1 = bitpos + o1;
+        memcpy(&w1, src + (p1 >> 3), 4);
+        uint32_t u1 = b1 ? ((_byteswap_ulong(w1) >> (s1 - (p1 & 7u))) & m1) : 0u;
+
+        uint32_t p2 = bitpos + o2;
+        memcpy(&w2, src + (p2 >> 3), 4);
+        uint32_t u2 = b2 ? ((_byteswap_ulong(w2) >> (s2 - (p2 & 7u))) & m2) : 0u;
+
+        uint32_t p3 = bitpos + o3;
+        memcpy(&w3, src + (p3 >> 3), 4);
+        uint32_t u3 = b3 ? ((_byteswap_ulong(w3) >> (s3 - (p3 & 7u))) & m3) : 0u;
+
+        bitpos += stride_bits;
+
+        __m128i xi = _mm_setr_epi32(
+            (int)((0x3F800000u | (u0 << 2)) + off_u32[0]),
+            (int)((0x3F800000u | (u1 << 2)) + off_u32[1]),
+            (int)((0x3F800000u | (u2 << 2)) + off_u32[2]),
+            (int)((0x3F800000u | (u3 << 2)) + off_u32[3]));
+        __m256d xd = _mm256_cvtps_pd(_mm_castsi128_ps(xi));
+        __m256d yd = _mm256_fmadd_pd(xd, v_scale, v_bias);
+        __m128i out = _mm_shuffle_epi8(_mm_castps_si128(_mm256_cvtpd_ps(yd)), bsw);
+        _mm_store_si128((__m128i*)(dst + i * 16u), out);
+    }
+}
+
+static int w4_op_0a(spu_context* ctx, uint32_t w4_ctx, uint32_t pc) {
+    static int s_avx2_fma = -1;
+    if (s_avx2_fma < 0) {
+        int r[4];
+        __cpuid(r, 1);
+        int ok = ((r[2] >> 12) & 1) && ((r[2] >> 27) & 1) && ((r[2] >> 28) & 1) && ((_xgetbv(0) & 6) == 6);
+        if (ok) { __cpuidex(r, 7, 0); ok = (r[1] >> 5) & 1; }
+        s_avx2_fma = ok;
+    }
+    if (!s_avx2_fma) return 0;
+
+    uint8_t* ls = ctx->ls;
+    uint8_t flags = ls[(pc + 1u) & 0x3FFFFu];
+    uint32_t slot = (flags >> 1) & 15u;
+    uint32_t in_off = w4_rd16(ls, pc + 2u);
+    uint32_t in_buf = w4_rd32(ls, w4_ctx + 0x90u);
+    uint32_t src = (in_buf + in_off) & 0x3FFFFu;
+    uint32_t desc2d4 = w4_rd32(ls, w4_ctx + 0x2D4u);
+    uint32_t ent = (desc2d4 + 8u + slot * 8u) & 0x3FFFFu;
+    if (ent + 8u > 0x40000u) return 0;
+
+    uint8_t attr_type = ls[ent];
+    uint8_t b1_byte = ls[ent + 1u];
+    uint32_t sub_flags = (b1_byte >> 4) & 0xFu;
+    uint32_t n_comps = b1_byte & 0xFu;
+    uint32_t bits0 = ls[ent + 4u];
+    uint32_t bits1 = ls[ent + 5u];
+    uint32_t bits2 = ls[ent + 6u];
+    uint32_t bits3 = ls[ent + 7u];
+    if (bits0 > 16u || bits1 > 16u || bits2 > 16u || bits3 > 16u) return 0;
+
+    uint32_t nv = w4_rd32(ls, w4_ctx + 0x100u);
+    uint32_t nv4 = (nv + 3u) & ~3u;
+    uint32_t count = ((uint16_t)(nv4 - 1u) <= 7u) ? 12u : nv4;
+    uint32_t count8 = (count + 7u) & ~7u;
+    uint32_t alloc_bytes = w4_rd32(ls, w4_ctx + 0x108u);
+    uint32_t cur_a0 = w4_rd32(ls, w4_ctx + 0xA0u);
+    if (cur_a0 + alloc_bytes > 0x40000u || cur_a0 + count8 * 16u > 0x40000u) return 0;
+    uint32_t stride_bits = bits0 + bits1 + bits2 + bits3;
+    if (src + ((count8 * stride_bits + 31u) >> 3) + 4u > 0x40000u) return 0;
+
+    uint32_t q_base = ((sub_flags & 4u) == 0u) ? w4_rd32(ls, w4_ctx + 0x2D0u) : desc2d4;
+    uint32_t q_off = w4_rd16(ls, ent + 2u);
+    uint32_t p_scale = (q_base + q_off) & 0x3FFFFu;
+    uint32_t p_bias  = (p_scale + n_comps * 4u) & 0x3FFFFu;
+    uint32_t p_off   = (p_bias + n_comps * 4u) & 0x3FFFFu;
+    if (p_scale + 16u > 0x40000u || p_bias + 16u > 0x40000u) return 0;
+    if ((sub_flags & 2u) && p_off + 16u > 0x40000u) return 0;
+
+    float scale_f[4], bias_f[4];
+    uint32_t off_u32[4] = { 0u, 0u, 0u, 0u };
+    for (int c = 0; c < 4; c++) {
+        uint32_t su = w4_rd32(ls, p_scale + (uint32_t)c * 4u);
+        uint32_t bu = w4_rd32(ls, p_bias + (uint32_t)c * 4u);
+        memcpy(&scale_f[c], &su, 4);
+        memcpy(&bias_f[c], &bu, 4);
+        if (sub_flags & 2u)
+            off_u32[c] = w4_rd32(ls, p_off + (uint32_t)c * 4u);
+    }
+
+    uint32_t dst = w4_bump_alloc(ls, w4_ctx, alloc_bytes);
+    uint32_t attr_idx = w4_rd32(ls, w4_ctx + 0x250u);
+    w4_wr32(ls, w4_ctx + 0x250u, attr_idx + 1u);
+    if (attr_type >= 1u && attr_type <= 5u)
+        w4_wr32(ls, w4_ctx + 0x2B0u + (attr_type - 1u) * 4u, dst);
+    w4_wr32(ls, w4_ctx + 0x260u + attr_idx * 4u, dst);
+    ls[(w4_ctx + 0x2A0u + attr_idx) & 0x3FFFFu] = attr_type;
+
+    if (count > 0u) {
+        w4_op_0a_avx2(ls + src, ls + (dst & 0x3FFF0u), count8,
+                      bits0, bits1, bits2, bits3, off_u32, scale_f, bias_f);
+    }
+    return 1;
+}
+
+/* Native op 0x0C (0x072A0 -> 0x07138 -> 0x06F10 -> 0xA178/0xA280/0xA3C0):
+ * Fused bit-packed index decompressor + bitmap expander + strip unpacker. */
+static __attribute__((target("sse4.1"))) int w4_op_0c(spu_context* ctx, uint32_t w4_ctx, uint32_t pc) {
+    uint8_t* ls = ctx->ls;
+    uint8_t flags = ls[(pc + 1u) & 0x3FFFFu];
+    uint32_t mode = flags & 0xFu;
+    if (mode != 1u) return 0;
+
+    uint32_t in_off  = w4_rd16(ls, pc + 2u);
+    uint32_t n_tris  = w4_rd16(ls, pc + 4u);
+    uint32_t n_tris2 = w4_rd16(ls, pc + 6u);
+    if (n_tris == 0u || n_tris > 16384u) return 0;
+
+    uint32_t in_buf = w4_rd32(ls, w4_ctx + 0x90u);
+    uint32_t src = (in_buf + in_off) & 0x3FFFFu;
+    if (src + 8u > 0x40000u) return 0;
+
+    uint32_t bits   = w4_rd16(ls, src + 0u);
+    uint32_t n_vals = w4_rd16(ls, src + 2u);
+    if (bits == 0u || bits > 16u || n_vals > 32768u) return 0;
+
+    uint32_t nblocks = (n_tris + 3u) >> 2;
+    uint32_t bs_off = src + 8u;
+    uint32_t val_bytes = ((bits * n_vals + 15u) & ~15u) >> 3;
+    uint32_t ctrl_off = bs_off + val_bytes;
+    if (ctrl_off + nblocks > 0x40000u) return 0;
+    if ((ls[ctrl_off] >> 4) < 8u) return 0;
+
+    uint32_t alloc_sz = ((n_tris + 7u) & ~7u) * 8u;
+    uint32_t cur_a0 = w4_rd32(ls, w4_ctx + 0xA0u);
+    if (cur_a0 + alloc_sz > 0x40000u || cur_a0 + nblocks * 32u > 0x40000u) return 0;
+    uint32_t dst = w4_bump_alloc(ls, w4_ctx, alloc_sz);
+
+    /* Unpack n_vals bits-bit big-endian unsigned ints into TLS BE u16 array (0xA178).
+     * bits <= 16, bit_sh <= 7 => bits + bit_sh <= 23 <= 32: branchless 32-bit load! */
+    static _Thread_local uint16_t t_idx_be[32784];
+    const uint8_t* bs = ls + bs_off;
+    uint32_t bitpos = 0;
+    const uint32_t mask = (1u << bits) - 1u;
+    const uint32_t base_sh = 32u - bits;
+    uint32_t out_n = (n_vals + 31u) & ~31u;
+    for (uint32_t i = 0; i < out_n; i++) {
+        uint32_t w;
+        memcpy(&w, bs + (bitpos >> 3), 4);
+        uint32_t v = (_byteswap_ulong(w) >> (base_sh - (bitpos & 7u))) & mask;
+        t_idx_be[i] = _byteswap_ushort((uint16_t)v);
+        bitpos += bits;
+    }
+    memset(t_idx_be + out_n, 0, 32u);
+
+    /* Inline 0xA3C0 strip unpacker (identical to nc_a3c0_run) */
+    static const uint8_t adv[16] = {
+        4, 4, 8, 8, 4, 4, 8, 8, 8, 8, 12, 12, 8, 8, 12, 12
+    };
+    static const uint8_t lut[16][16] = {
+        {0x00, 0x01, 0x04, 0x05, 0x08, 0x09, 0x00, 0x01, 0x00, 0x01, 0x08, 0x09, 0x0A, 0x0B, 0x00, 0x01},
+        {0x00, 0x01, 0x04, 0x05, 0x08, 0x09, 0x00, 0x01, 0x08, 0x09, 0x04, 0x05, 0x0A, 0x0B, 0x08, 0x09},
+        {0x00, 0x01, 0x04, 0x05, 0x08, 0x09, 0x00, 0x01, 0x0A, 0x0B, 0x0C, 0x0D, 0x0E, 0x0F, 0x0A, 0x0B},
+        {0x00, 0x01, 0x04, 0x05, 0x08, 0x09, 0x00, 0x01, 0x0A, 0x0B, 0x0C, 0x0D, 0x0E, 0x0F, 0x0A, 0x0B},
+        {0x04, 0x05, 0x02, 0x03, 0x08, 0x09, 0x04, 0x05, 0x04, 0x05, 0x08, 0x09, 0x0A, 0x0B, 0x04, 0x05},
+        {0x04, 0x05, 0x02, 0x03, 0x08, 0x09, 0x04, 0x05, 0x08, 0x09, 0x02, 0x03, 0x0A, 0x0B, 0x08, 0x09},
+        {0x04, 0x05, 0x02, 0x03, 0x08, 0x09, 0x04, 0x05, 0x0A, 0x0B, 0x0C, 0x0D, 0x0E, 0x0F, 0x0A, 0x0B},
+        {0x04, 0x05, 0x02, 0x03, 0x08, 0x09, 0x04, 0x05, 0x0A, 0x0B, 0x0C, 0x0D, 0x0E, 0x0F, 0x0A, 0x0B},
+        {0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x00, 0x01, 0x00, 0x01, 0x04, 0x05, 0x06, 0x07, 0x00, 0x01},
+        {0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x00, 0x01, 0x04, 0x05, 0x02, 0x03, 0x06, 0x07, 0x04, 0x05},
+        {0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x00, 0x01, 0x06, 0x07, 0x08, 0x09, 0x0A, 0x0B, 0x06, 0x07},
+        {0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x00, 0x01, 0x06, 0x07, 0x08, 0x09, 0x0A, 0x0B, 0x06, 0x07},
+        {0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x00, 0x01, 0x00, 0x01, 0x04, 0x05, 0x06, 0x07, 0x00, 0x01},
+        {0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x00, 0x01, 0x04, 0x05, 0x02, 0x03, 0x06, 0x07, 0x04, 0x05},
+        {0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x00, 0x01, 0x06, 0x07, 0x08, 0x09, 0x0A, 0x0B, 0x06, 0x07},
+        {0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x00, 0x01, 0x06, 0x07, 0x08, 0x09, 0x0A, 0x0B, 0x06, 0x07}
+    };
+    __m128i prev = _mm_setzero_si128();
+    const uint8_t* sp = (const uint8_t*)t_idx_be;
+    const uint8_t* cp = ls + ctrl_off;
+    uint8_t* dp = ls + (dst & 0x3FFF0u);
+    for (uint32_t k = 0; k < nblocks; k++) {
+        const uint8_t b = cp[k];
+        const unsigned hi = b >> 4;
+        const unsigned lo = b & 15u;
+
+        __m128i cur0 = _mm_loadu_si128((const __m128i*)sp);
+        __m128i win0 = (hi < 8u) ? _mm_alignr_epi8(cur0, prev, 8) : cur0;
+        __m128i out0 = _mm_shuffle_epi8(win0, _mm_loadu_si128((const __m128i*)lut[hi]));
+        sp += adv[hi];
+
+        __m128i cur1 = _mm_loadu_si128((const __m128i*)sp);
+        __m128i win1 = (lo < 8u) ? _mm_alignr_epi8(cur1, out0, 8) : cur1;
+        __m128i out1 = _mm_shuffle_epi8(win1, _mm_loadu_si128((const __m128i*)lut[lo]));
+        sp += adv[lo];
+
+        _mm_store_si128((__m128i*)(dp + 0), out0);
+        _mm_store_si128((__m128i*)(dp + 16), out1);
+        dp += 32;
+        prev = out1;
+    }
+
+    w4_wr32(ls, w4_ctx + 0x110u, dst);
+    w4_wr32(ls, w4_ctx + 0x114u, n_tris * 3u);
+    w4_wr32(ls, w4_ctx + 0x118u, n_tris2 * 3u);
+    w4_wr32(ls, w4_ctx + 0x11Cu, 0u);
+    return 1;
+}
+
+/* Native op 0x23 (0x07610 -> 0x782C -> 0xE780):
+ * LOD vertex morph/blend pass (AVX2+FMA exact double-rounded FMA). */
+static __attribute__((target("avx2,fma"))) void w4_op_23_avx2(
+    uint8_t* ls, uint32_t idx_ptr, uint32_t n_attrs,
+    const uint32_t* attr_ptrs, uint32_t v0, uint32_t v1_4, float t_f)
+{
+    const __m128i bsw = _mm_setr_epi8(3, 2, 1, 0, 7, 6, 5, 4, 11, 10, 9, 8, 15, 14, 13, 12);
+    const __m256d vt = _mm256_set1_pd((double)t_f);
+    const uint8_t* ip = ls + (idx_ptr & 0x3FFFFu);
+
+    for (uint32_t a = 0; a < n_attrs; a++) {
+        uint8_t* base = ls + (attr_ptrs[a] & 0x3FFF0u);
+        uint8_t* dst = base + v0 * 16u;
+        for (uint32_t j = 0; j < v1_4; j++) {
+            uint16_t raw_idx;
+            memcpy(&raw_idx, ip + j * 2u, 2);
+            uint32_t src_idx = (uint32_t)_byteswap_ushort(raw_idx);
+            __m128 cur = _mm_castsi128_ps(_mm_shuffle_epi8(_mm_load_si128((const __m128i*)(dst + j * 16u)), bsw));
+            __m128 tgt = _mm_castsi128_ps(_mm_shuffle_epi8(_mm_load_si128((const __m128i*)(base + src_idx * 16u)), bsw));
+            __m128 diff = _mm_sub_ps(tgt, cur);
+            __m256d res = _mm256_fmadd_pd(_mm256_cvtps_pd(diff), vt, _mm256_cvtps_pd(cur));
+            __m128i out = _mm_shuffle_epi8(_mm_castps_si128(_mm256_cvtpd_ps(res)), bsw);
+            _mm_store_si128((__m128i*)(dst + j * 16u), out);
+        }
+    }
+}
+
+static int w4_op_23(spu_context* ctx, uint32_t w4_ctx) {
+    static int s_avx2_fma = -1;
+    if (s_avx2_fma < 0) {
+        int r[4];
+        __cpuid(r, 1);
+        int ok = ((r[2] >> 12) & 1) && ((r[2] >> 27) & 1) && ((r[2] >> 28) & 1) && ((_xgetbv(0) & 6) == 6);
+        if (ok) { __cpuidex(r, 7, 0); ok = (r[1] >> 5) & 1; }
+        s_avx2_fma = ok;
+    }
+    if (!s_avx2_fma) return 0;
+
+    uint8_t* ls = ctx->ls;
+    if (w4_rd32(ls, w4_ctx + 0x220u) != 0u) return 0;
+    uint32_t morph_w_ptr = w4_rd32(ls, w4_ctx + 0x210u);
+    uint32_t idx_ptr = w4_rd32(ls, w4_ctx + 0x170u);
+
+    if (idx_ptr != 0u) {
+        uint32_t wu = w4_rd32(ls, morph_w_ptr);
+        float w;
+        memcpy(&w, &wu, 4);
+        if (w < 0.0f) w = 0.0f;
+        if (w < 1.0f) {
+            float t = 1.0f - w;
+            uint32_t stream_idx = w4_rd32(ls, w4_ctx + 0x360u);
+            uint32_t ent = w4_ctx + 0x370u + stream_idx * 8u;
+            uint32_t v0 = w4_rd16(ls, ent + 0u);
+            uint32_t v1 = w4_rd16(ls, ent + 2u);
+            uint32_t n_attrs = w4_rd32(ls, w4_ctx + 0x250u);
+            if (n_attrs > 0u && n_attrs <= 12u && v1 > 0u) {
+                uint32_t attr_ptrs[12];
+                for (uint32_t a = 0; a < n_attrs; a++)
+                    attr_ptrs[a] = w4_rd32(ls, w4_ctx + 0x260u + a * 4u);
+                uint32_t v1_4 = (v1 + 3u) & ~3u;
+                w4_op_23_avx2(ls, idx_ptr, n_attrs, attr_ptrs, v0, v1_4, t);
+            } else if (n_attrs > 12u) {
+                return 0;
+            }
+        }
+    }
+
+    w4_wr32(ls, w4_ctx + 0xA0u, morph_w_ptr);
+    return 1;
+}
+
 static int w4_vm_enabled(void) {
     static int s_init = 0;
     static int s_on = 0;
@@ -603,6 +928,11 @@ int gt5p_w4_vm_prescan(const uint8_t* ls, uint32_t cmd_buf, uint64_t supported_m
     return 0;
 }
 
+#ifdef W4_VM_PROF
+uint64_t g_w4_nat_op_cyc[48];
+uint32_t g_w4_nat_op_cnt[48];
+#endif
+
 /* Entry hook for b0196FF40 func_00005340(w4_ctx).
  * Returns 1 if handled natively, 0 to fall back untouched to lifted 0x05340. */
 int gt5p_native_w4_vm(spu_context* ctx) {
@@ -620,6 +950,9 @@ int gt5p_native_w4_vm(spu_context* ctx) {
 
     for (int step = 0; step < n_ops; step++) {
         uint8_t op = ls[pc];
+#ifdef W4_VM_PROF
+        uint64_t _t0 = __rdtsc();
+#endif
         switch (op) {
         case 0x04: w4_op_04(ctx, w4_ctx, pc); break;
         case 0x07: w4_op_07(ctx, w4_ctx, pc); break;
@@ -642,8 +975,14 @@ int gt5p_native_w4_vm(spu_context* ctx) {
             if (!w4_op_09(ctx, w4_ctx, pc))
                 w4_call_lifted(ctx, w4_ctx, pc, gt5p_b0196FF40_spu_func_00008880);
             break;
-        case 0x0A: w4_call_lifted(ctx, w4_ctx, pc, gt5p_b0196FF40_spu_func_00006ED0); break;
-        case 0x0C: w4_call_lifted(ctx, w4_ctx, pc, gt5p_b0196FF40_spu_func_000072A0); break;
+        case 0x0A:
+            if (!w4_op_0a(ctx, w4_ctx, pc))
+                w4_call_lifted(ctx, w4_ctx, pc, gt5p_b0196FF40_spu_func_00006ED0);
+            break;
+        case 0x0C:
+            if (!w4_op_0c(ctx, w4_ctx, pc))
+                w4_call_lifted(ctx, w4_ctx, pc, gt5p_b0196FF40_spu_func_000072A0);
+            break;
         case 0x18:
             if (!w4_op_18(ctx, w4_ctx, pc))
                 w4_call_lifted(ctx, w4_ctx, pc, gt5p_b0196FF40_spu_func_00008C40);
@@ -657,7 +996,10 @@ int gt5p_native_w4_vm(spu_context* ctx) {
             if (!gt5p_w4_op_21_skin(ctx, w4_ctx, w4_rd32(ls, pc)))
                 w4_call_lifted(ctx, w4_ctx, pc, gt5p_b0196FF40_spu_func_00008E80);
             break;
-        case 0x23: w4_call_lifted(ctx, w4_ctx, pc, gt5p_b0196FF40_spu_func_00007610); break;
+        case 0x23:
+            if (!w4_op_23(ctx, w4_ctx))
+                w4_call_lifted(ctx, w4_ctx, pc, gt5p_b0196FF40_spu_func_00007610);
+            break;
         case 0x25:
             if (!gt5p_w4_op_25_cull(ctx, w4_ctx))
                 w4_call_lifted(ctx, w4_ctx, pc, gt5p_b0196FF40_spu_func_00007B08);
@@ -674,6 +1016,10 @@ int gt5p_native_w4_vm(spu_context* ctx) {
         case 0x00: w4_call_lifted(ctx, w4_ctx, pc, gt5p_b0196FF40_spu_func_00007608); break;
         default: break;
         }
+#ifdef W4_VM_PROF
+        g_w4_nat_op_cyc[op] += __rdtsc() - _t0;
+        g_w4_nat_op_cnt[op]++;
+#endif
         pc = (pc + (uint32_t)k_w4_op_hw[op] * 2u) & 0x3FFFFu;
         w4_wr32(ls, w4_ctx + 0xF0u, pc);
         if (op == 0x00) break;

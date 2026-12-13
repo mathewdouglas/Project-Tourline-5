@@ -35,7 +35,7 @@ static uint32_t* nc_lines(uint32_t nv4)
 
 #pragma clang attribute push (__attribute__((target("avx2,fma"))), apply_to = function)
 #else
-#pragma clang attribute push (__attribute__((target("avx2"))), apply_to = function)
+#pragma clang attribute push (__attribute__((target("avx2,fma"))), apply_to = function)
 #endif
 
 /* SPU cflts(x, 172): x * 2 truncated toward zero, saturated to int32 */
@@ -61,10 +61,10 @@ static inline __m256 nc_fma(__m256 a, __m256 b, __m256 c, int fused)
 #else
     (void)fused;
 #endif
-    const __m256d lo = _mm256_add_pd(_mm256_mul_pd(_mm256_cvtps_pd(_mm256_castps256_ps128(a)), _mm256_cvtps_pd(_mm256_castps256_ps128(b))),
-                                     _mm256_cvtps_pd(_mm256_castps256_ps128(c)));
-    const __m256d hi = _mm256_add_pd(_mm256_mul_pd(_mm256_cvtps_pd(_mm256_extractf128_ps(a, 1)), _mm256_cvtps_pd(_mm256_extractf128_ps(b, 1))),
-                                     _mm256_cvtps_pd(_mm256_extractf128_ps(c, 1)));
+    const __m256d lo = _mm256_fmadd_pd(_mm256_cvtps_pd(_mm256_castps256_ps128(a)), _mm256_cvtps_pd(_mm256_castps256_ps128(b)),
+                                       _mm256_cvtps_pd(_mm256_castps256_ps128(c)));
+    const __m256d hi = _mm256_fmadd_pd(_mm256_cvtps_pd(_mm256_extractf128_ps(a, 1)), _mm256_cvtps_pd(_mm256_extractf128_ps(b, 1)),
+                                       _mm256_cvtps_pd(_mm256_extractf128_ps(c, 1)));
     return _mm256_set_m128(_mm256_cvtpd_ps(hi), _mm256_cvtpd_ps(lo));
 }
 /* c - a * b: spu_fnms(a, b, c) = fmaf(a, -b, c) */
