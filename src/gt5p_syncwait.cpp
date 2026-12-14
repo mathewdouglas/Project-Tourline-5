@@ -65,6 +65,45 @@ static uint32_t sync_floor(uint32_t row)
     return m;
 }
 
+#ifdef _WIN32
+/* The lifted 02.11 loop checks more than the progress row. Only replace
+ * the sleep between its checks. The row is a wake condition, never an
+ * authorization to swap buffers. Allow only one waiter on the shared event. */
+static int wait_for_progress(uint32_t obj, uint32_t base, uint32_t row,
+                             uint32_t head, uint32_t need, uint32_t floor)
+{
+    static thread_local unsigned wakes, timeouts, changed;
+    HANDLE event = (HANDLE)g_ps3_syncwait_event;
+    if (!event) {
+        event = CreateEventW(NULL, FALSE, FALSE, NULL);
+        if (!event) return 0;
+        g_ps3_syncwait_event = event;
+    }
+    ResetEvent(event);
+    g_ps3_syncwait_need = need;
+    g_ps3_syncwait_floor = floor;
+    g_ps3_syncwait_end = row + 16;
+    MemoryBarrier();
+    g_ps3_syncwait_ea = row;
+    MemoryBarrier();
+    /* Close the lost-notification window, including row recycling. */
+    DWORD rc = WAIT_OBJECT_0;
+    if (vm_read32(obj) != base || vm_read16(row) != head || sync_floor(row) >= need) {
+        ++changed;
+    } else {
+        /* Unobserved stores or a replaced command list must not deadlock. */
+        rc = WaitForSingleObject(event, 2);
+        if (rc == WAIT_OBJECT_0) ++wakes;
+        else if (rc == WAIT_TIMEOUT) ++timeouts;
+    }
+    g_ps3_syncwait_ea = 0;
+    const unsigned calls = wakes + timeouts + changed;
+    if (calls == 1 || !(calls & 255))
+        fprintf(stderr, "[sync-event] wakes=%u timeout=%u changed=%u\n", wakes, timeouts, changed);
+    return rc == WAIT_OBJECT_0 || rc == WAIT_TIMEOUT;
+}
+#endif
+
 static int gt5p_usleep_hook(void* vctx, uint64_t usec)
 {
     static int mode = -1;
@@ -75,10 +114,18 @@ static int gt5p_usleep_hook(void* vctx, uint64_t usec)
     if (mode < 0) {
         const char* e = getenv("PS3_USLEEP_SYNCWAIT");
         mode = !e || !e[0] || e[0] == '1' ? 1 : e[0] == '2' ? 2 :
-            e[0] == '3' && !e[1] ? 3 : 0;
+            e[0] == '3' && !e[1] ? 3 : e[0] == '4' && !e[1] ? 4 : 0;
     }
     if (!mode || (uint32_t)ctx->lr != (uint32_t)GT5P_SYNCWAIT_LR) return 0;
     if (!usec || usec >= 1000ull) return 0;
+#ifdef _WIN32
+    if (mode == 4) {
+        static volatile LONG owner;
+        const LONG tid = (LONG)GetCurrentThreadId();
+        LONG prior = InterlockedCompareExchange(&owner, tid, 0);
+        if (prior && prior != tid) return 0;
+    }
+#endif
     obj = (uint32_t)ctx->gpr[30];
     idx = (uint32_t)ctx->gpr[31];
     if (obj < 0x10000u || idx > 7u)
@@ -90,7 +137,7 @@ static int gt5p_usleep_hook(void* vctx, uint64_t usec)
     if (row < base || row >= 0xE0000000u - 16u)
         return ps3_syncwait_park(0, 0, 0, 0, usec);
     head = vm_read16(row);
-    if (mode == 3 || !have || obj_c != obj || idx_c != idx || head_c != head) {
+    if (mode >= 3 || !have || obj_c != obj || idx_c != idx || head_c != head) {
         need_c = gt5p_sync_need(base, idx);
         obj_c = obj;
         idx_c = idx;
@@ -101,6 +148,10 @@ static int gt5p_usleep_hook(void* vctx, uint64_t usec)
         return ps3_syncwait_park(0, 0, 0, 0, usec);
     need = need_c;
     floor = sync_floor(row);
+#ifdef _WIN32
+    if (mode == 4 && usec == 100 && idx <= 1 && floor < need && need < 0xFFFFu)
+        return wait_for_progress(obj, base, row, head, need, floor);
+#endif
     /* Only coalesce the known 100 us poll with a stable outstanding
      * dependency. A bounded timeout returns to the guest predicate even
      * for unobserved stores, queue recycling or a changed command list. */

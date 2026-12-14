@@ -1,10 +1,11 @@
 /* Only the globals touched by production identity and draw-list helpers. */
-static struct { VPFPEntry vp_fp[2]; int vp_fp_n; } s_d3d;
+static struct { VPFPEntry vp_fp[2]; int vp_fp_n; BoundMasks bound_masks; } s_d3d;
 static struct {
     u32 draw_count, ix_gen, ix_slot_start[MAX_DRAWS], ix_slot_count[MAX_DRAWS];
     u32 gfil_slot_gen[MAX_DRAWS];
     struct { u32 n, disp; } mv;
     D3D12DrawRecord draws[MAX_DRAWS];
+    PreparedDraw prepared[MAX_DRAWS];
 } frame;
 #define FR (&frame)
 static int pso_code_share(void) { return 0; }

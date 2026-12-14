@@ -250,6 +250,41 @@ static void test_hook(int off)
         assert(g_ps3_syncwait_need == 2 && g_ps3_syncwait_floor == 1);
         assert(!g_ps3_syncwait_ea);
     }
+    if (getenv("PS3_USLEEP_SYNCWAIT") && !strcmp(getenv("PS3_USLEEP_SYNCWAIT"), "4")) {
+        /* Mode 4: event-based wait for 100 us poll with outstanding work.
+         * Main thread is the single owner; side thread simulates the SPU store. */
+        be16(0x1200A, 1);
+        be16(0x12012, 0); /* need = 2 */
+        for (int i = 1; i < 8; i++) be16(0x11040 + (uint32_t)i * 2u, 2);
+        be16(0x11042, 1); /* one lane behind; floor = 1 < need = 2 */
+        /* Early wake when lane completes. */
+        struct NoteArgs { uint32_t row, lane; uint16_t val; } na = { 0x11040, 0x11042, 2 };
+        HANDLE th = CreateThread(NULL, 0, [](LPVOID p) -> DWORD {
+            NoteArgs* a = (NoteArgs*)p;
+            note_when_armed(a->row, a->lane, a->val);
+            return 0;
+        }, &na, 0, NULL);
+        uint64_t t_ev = qpc_us();
+        assert(gt5p_usleep_hook(&ctx, 100) == 1);
+        uint64_t dt_ev = qpc_us() - t_ev;
+        WaitForSingleObject(th, 2000);
+        CloseHandle(th);
+        assert(dt_ev < 10000 && !g_ps3_syncwait_ea);
+        /* A second thread must not steal the shared event. */
+        HookRun other = { &ctx, 100, -1, 0 };
+        th = CreateThread(NULL, 0, run_hook, &other, 0, NULL);
+        WaitForSingleObject(th, 2000);
+        CloseHandle(th);
+        assert(other.rc == 0);
+        /* Bounded 2 ms timeout when unobserved. */
+        be16(0x11042, 1);
+        uint64_t tw = qpc_us();
+        assert(gt5p_usleep_hook(&ctx, 100) == 1);
+        uint64_t dtw = qpc_us() - tw;
+        assert(dtw >= 1000 && dtw < 20000 && !g_ps3_syncwait_ea);
+        printf("sync event mode 4: wake %llu us, timeout %llu us\n",
+               (unsigned long long)dt_ev, (unsigned long long)dtw);
+    }
     puts("sync hook: other callers spin; this poll parks on the row");
 }
 
@@ -263,6 +298,7 @@ int main(int argc, char** argv)
     if (!strcmp(argv[1], "need")) test_need();
     else if (!strcmp(argv[1], "park")) { test_need(); test_park(); test_hook(0); test_hook_wake(); }
     else if (!strcmp(argv[1], "dependency")) { test_hook(0); test_hook_wake(); }
+    else if (!strcmp(argv[1], "event")) test_hook(0);
     else if (!strcmp(argv[1], "off")) test_hook(1);
     else return 2;
     return 0;

@@ -24,6 +24,7 @@ with tempfile.TemporaryDirectory(dir=root / "scratch") as tmp:
     out = Path(tmp)
     sections = [
         record("D3D12DrawRecord"), record("VPFPEntry"),
+        record("SceneGeometry"), record("BoundMasks"), record("PreparedDraw"),
         region("static inline u32 srv_table_of(", "/* Shader interpreters"),
         '#include "scene_stubs.h"',
         region("static int fp_key_eq(", "/* RSX_PSO_TIMING=1:"),
@@ -41,6 +42,6 @@ with tempfile.TemporaryDirectory(dir=root / "scratch") as tmp:
         f'/I"{rt}/include" /I"{video}" /I"{out}" /I"{src.parent}" "{src}" /Fe:check.exe\n',
         encoding="ascii")
     subprocess.run(["cmd", "/c", str(batch)], cwd=out, check=True)
-    for mode in ("0", "1", "2"):
+    for mode in ("0", "1", "2", "3", "4"):
         env = dict(os.environ, RSX_PREP_DELTA=mode, RSX_MATERIAL=mode, RSX_SCENE_LIST=mode)
         subprocess.run([str(out / "check.exe"), mode], cwd=out, env=env, check=True, timeout=45)

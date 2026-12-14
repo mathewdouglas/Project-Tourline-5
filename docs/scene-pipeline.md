@@ -122,6 +122,72 @@ No default changes. No dropped presents or disjoint reports in the
 measured windows. No full-CPU combined 02.11 confirmation was pursued
 after the individual CPU reductions failed to repeat reliably.
 
+## v2 refinements and unlocked Monza results (2026-12-14)
+
+All four areas were refined with opt-in v2 modes while removing the three
+renderer flags from the shader fast-lookup tag so baseline and opt-in arms
+share identical warmed lookup tables:
+
+* **`RSX_PREP_DELTA=3/4` (direct dirty-state tracking):** Producer-local
+  write tracking (`rsx_mark_written` / `rsx_take_written` in
+  `rsx_commands.c`) records modified texture, vertex-attribute, and
+  `vertex_data4f` blocks at register-write time, eliminating full-snapshot
+  packing and 64-byte `memcmp` on every draw. Mode 4 verifies every draw
+  against a full snapshot.
+* **`RSX_MATERIAL=3/4` (upstream material resolution):** Tracks `BoundMasks`
+  (`volume`, `cube`, `high`) at texture-bind time into `FR->prepared[d]`,
+  checks `s_resolved[2048]` (`MaterialInputs`) before mask trimming in
+  `vp_get_fp_pso`, and avoids double-copying `MaterialViews` on SRV share
+  hits. Mode 4 verifies precomputed masks and resolved pipelines.
+* **`RSX_SCENE_LIST=3/4` (direct draw-preparation integration):** Captures
+  `SceneGeometry` into `FR->prepared[d]` during draw recording, finishes
+  `table` in `scene_finish()` during SRV prep, and consumes it directly
+  without rebuilding or revalidating in mode 3 (mode 4 validates).
+* **`PS3_USLEEP_SYNCWAIT=4` (event-based 02.11 completion wait):** Replaces
+  the 100 us timer poll on the single owner thread with a Windows Event
+  signaled by `ps3_syncwait_note`, with a post-registration recheck and a
+  2 ms bounded timeout.
+
+Offline tests (`scripts/test/scene_pipeline.py` modes 0-4 and
+`scripts/test/syncwait.py` including mode 4) and clean 5244db9 runtime
+patch application passed. Live verification (`104-check2-v1`,
+`211-check2W-v1`, mode 4 + `RSX_CMD_CHECK=1` + `RSX_SRV_SHARE=2`) passed
+with 0 mismatches across 6.5M (01.04) and 6.0M (02.11) draws and 2.5M /
+2.0M scene entries.
+
+Matched-cache Monza results (`ux-*` rows in [scene-cpu-monza.csv](scene-cpu-monza.csv)):
+
+* **01.04 unlocked (`GT5_PATCH_UNLOCK_FPS=1`, 2,158 lookup entries on all
+  5 runs, `b / MDL / mdl / MDL / b`):** v2 `MDL` beat both baseline and v1
+  in 2/2 pairs on every targeted stage: `replay_work_ms` (`9.62->9.34`,
+  `9.29->9.15`; v1 `9.63`), `draw_pso_ms` (`2.38->2.26`, `2.36->2.25`; v1
+  `2.48`), `predraw_srv_ms` (`3.30->3.16`, `3.11->3.04`), `walker_cpu_ms`
+  (`5.33->5.25`, `5.33->5.20`; v1 `5.55`), `walker_wait_replay_ms`
+  (`0.98->0.70`, `0.69->0.60`), and total process CPU/sim-s (`8.656->8.611`,
+  `8.735->8.674`). Unlocked FPS averaged `74.45 -> 74.57` (split 1/2)
+  because `walker_wait_spu_ms` rose as replay/walker finished earlier
+  (SPU-limited at ~74.5 FPS).
+* **02.11 unlocked (`GT5_PATCH_UNLOCK_FPS=1`, 2,338 lookup entries on all
+  6 runs, `b / W / MDLW / MDLW / W / b`):** `PS3_USLEEP_SYNCWAIT=4` (`W`)
+  improved 2/2 pairs substantially: FPS `59.09/62.03` (mean `60.56`) to
+  `66.16/68.11` (mean `67.13`, **+6.57 FPS / +10.9%**), CPU/frame
+  `134.85/137.16` to `128.05/125.17 ms/f` (**-9.40 ms/f / -6.9%**), p99
+  `31.10/29.57` to `28.06/25.97 ms`, and `>25 ms` frames `5.50%/5.44%` to
+  `2.65%/1.65%` (**-60.7%**). Adding v2 `MDL` (`MDLW`) held ~67.0 FPS
+  while further trimming `walker_cpu_ms` (`5.48/5.30 -> 5.17/5.18`) and
+  `draw_pso_ms` (`2.40/2.37 -> 2.20/2.29`), though `MDLW-w2` had 1 dropped
+  present.
+* **02.11 capped 60 FPS (`b / W / W / b`, 2,338 entries) and 4-CPU
+  (`GT5P_CPU_MASK=55`, `b4` vs `MLW4`):** In capped mode, `W-capped2` beat
+  both controls (`59.65` vs `59.19/58.80` FPS, `128.16` vs `132.53/129.93`
+  CPU ms/f), but `W-capped1` regressed to `52.87` FPS (`p99 44.73 ms`,
+  `walker_wait_spu 6.29 ms`) because `WaitForSingleObject(event, 2)` hit
+  the 2 ms timeout frequently (`timeout=3677` vs `wakes=1265`). On 4 CPUs,
+  `MLW4` cut `draw_pso_ms` (`2.13->1.65`) and `replay_work_ms` (`7.00->6.53`),
+  but the 2 ms wait timeout raised `gfkse_blk` (`12.24->13.21`), leaving
+  FPS `38.71 -> 37.89`. All switches remain default OFF pending tuning the
+  mode 4 fallback timeout and wider confirmation.
+
 ### Reproduction
 
 Use `python scripts/diag/scene_cpu.py <frame.csv> ...` and a sibling

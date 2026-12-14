@@ -9,14 +9,39 @@ typedef void ID3DBlob;
 static RsxPrepQueue queue;
 static rsx_state producer, reference;
 static u32 seen;
-void rsx_state_init(rsx_state* s) { memset(s, 0, sizeof *s); }
+static u32 s_test_written;
+u32 rsx_take_written(const rsx_state* s)
+{
+    (void)s;
+    u32 bits = s_test_written;
+    s_test_written = 0;
+    return bits;
+}
+void rsx_state_init(rsx_state* s) { memset(s, 0, sizeof *s); s_test_written = ~0u; }
 
-static void mutate(rsx_state* st, u32 i)
+static void mutate(rsx_state* st, u32 i, int track)
 {
     u8 packed[RSX_PREP_SLICES_SZ];
     rsx_prep_pack_slices(packed, st);
-    if (!(i % 7)) memset(packed, (int)i, sizeof packed);
-    else if (i % 3) packed[(i * 971u) % sizeof packed] ^= 0x5A;
+    if (!(i % 7)) {
+        memset(packed, (int)i, sizeof packed);
+        if (track) s_test_written = ~0u;
+    } else if (i % 3) {
+        size_t off = (i * 971u) % sizeof packed;
+        packed[off] ^= 0x5A;
+        if (track && off >= PREP_PREFIX && off < PREP_SUFFIX) {
+            size_t rel = off - PREP_PREFIX;
+            const size_t tsz = 16 * sizeof(rsx_texture_state);
+            const size_t vtsz = sizeof(st->vertex_textures);
+            const size_t asz = 16 * sizeof(rsx_vertex_attrib);
+            if (rel < tsz) s_test_written |= 1u << (rel / sizeof(rsx_texture_state));
+            else if (rel < tsz + vtsz) s_test_written |= 1u << 28;
+            else if (rel < tsz + vtsz + asz)
+                s_test_written |= 1u << (16 + ((rel - tsz - vtsz) / (2 * sizeof(rsx_vertex_attrib))));
+            else
+                s_test_written |= 1u << (24 + ((rel - tsz - vtsz - asz) / 64));
+        }
+    }
     rsx_prep_unpack_slices(st, packed);
     st->vp_ucode_bytes = 16;
     st->vp_ucode_gen = i / 20;
@@ -27,7 +52,7 @@ static void mutate(rsx_state* st, u32 i)
 static void verify(void* ud, u32 prim, u32 first, u32 count)
 {
     assert(first == seen++ && prim == 4 && count == 30);
-    mutate(&reference, first);
+    mutate(&reference, first, 0);
     u8 expected[RSX_PREP_SLICES_SZ], actual[RSX_PREP_SLICES_SZ];
     rsx_prep_pack_slices(expected, &reference);
     rsx_prep_pack_slices(actual, &queue.worker_state);
@@ -42,7 +67,7 @@ static void queue_test(int mode)
     assert(rsx_prep_start(&queue, &cb));
     assert(queue.delta_mode == mode);
     for (u32 i = 0; i < 60000; i++) {
-        mutate(&producer, i);
+        mutate(&producer, i, 1);
         if (!(i % 23)) {
             producer.shader_window ^= 1;
             rsx_prep_push_clear(&queue, &producer, 1, 0, 1.0f, 3);
@@ -69,6 +94,23 @@ static void queue_test(int mode)
         rsx_prep_pack_slices(actual, &queue.worker_state);
         assert(queue.delta_bad == 1 && !memcmp(actual, expected, sizeof expected));
         assert(!memcmp(queue.received, expected, sizeof expected));
+    }
+    if (mode == 4) {
+        /* A missed write bit in mode 4 must be caught and repaired from the snapshot. */
+        u8 payload[PREP_FIXED + RSX_PREP_SLICES_SZ];
+        u8* p = payload;
+        u8 expected[RSX_PREP_SLICES_SZ], actual[RSX_PREP_SLICES_SZ];
+        rsx_prep_pack_slices(expected, &queue.worker_state);
+        memcpy(p, &queue.worker_state, PREP_PREFIX); p += PREP_PREFIX;
+        memcpy(p, (u8*)&queue.worker_state + PREP_SUFFIX, PREP_TAIL); p += PREP_TAIL;
+        memcpy(p, (u8*)&queue.worker_state + RSX_PREP_SLICE_B_OFF, RSX_PREP_SLICE_B_SZ); p += RSX_PREP_SLICE_B_SZ;
+        memcpy(p, (u8*)&queue.worker_state + RSX_PREP_SLICE_C_OFF, RSX_PREP_SLICE_C_SZ); p += RSX_PREP_SLICE_C_SZ;
+        memcpy(p, expected, RSX_PREP_SLICES_SZ);
+        queue.worker_state.textures[0].offset ^= 0x10u;
+        puts("Injecting one expected written-mask mismatch");
+        rsx_receive_written(&queue, &queue.worker_state, PREP_ARRAYS, payload);
+        rsx_prep_pack_slices(actual, &queue.worker_state);
+        assert(queue.delta_bad == 1 && !memcmp(actual, expected, sizeof expected));
     }
 }
 
@@ -151,6 +193,26 @@ static void scene_test(void)
     frame.draws[1].tex_disp = 1;
     scene_build();
     assert(!s_scene[1].count);
+    /* Direct draw-preparation sidecar (modes 3/4). */
+    frame.draws[1].tex_disp = 0;
+    frame.draws[1].cb_slot = 1;
+    frame.draws[1].tex_gamma = 3;
+    frame.draws[1].srgb_wr = 1;
+    frame.ix_slot_count[1] = 96;
+    material_bind(&s_d3d.bound_masks, 2, 0, 1, 0x85, 64, 64);
+    material_bind(&s_d3d.bound_masks, 5, 4, 0, 0x85, 64, 64);
+    material_bind(&s_d3d.bound_masks, 6, 0, 0, 0xC5, 64, 64);
+    prepare_record(&frame.draws[1], 1);
+    if (scene_mode() >= 3) {
+        scene_finish(&frame.draws[1], 1);
+        PreparedDraw* p = prepared_at(&frame.draws[1], 1);
+        assert(p && p->geometry.count == 96 && p->geometry.table == 0);
+        assert(scene_matches(&p->geometry, &frame.draws[1], 1));
+        assert((p->masks.cube & (1u << 2)) && (p->masks.cube & (3u << 8)) && (p->masks.cube & (1u << 12)));
+        assert((p->masks.volume & (1u << 5)) && (p->masks.high & (1u << 6)));
+        frame.draws[1].cb_slot = 99;
+        assert(!prepared_at(&frame.draws[1], 1));
+    }
 }
 
 int main(int argc, char** argv)
