@@ -10,6 +10,8 @@
 #include "gt5p_settings.h"
 #include "ppu_context.h"
 
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -24,6 +26,7 @@
 
 extern "C" {
 extern uint8_t* vm_base;
+extern volatile LONG g_gt5p_game_speed;
 
 int g_gt5_patch_looser_chase_camera = 0;
 int g_gt5_patch_disable_dithering = 0;
@@ -34,6 +37,18 @@ int g_gt5_patch_use_2x_msaa_in_720p_mode = 0;
 int g_gt5_patch_unlock_fps = 0;
 int g_gt5_patch_accurate_throttle_linearity = 0;
 int g_gt5_patch_unlock_event_rules = 0; /* 0 off, 1 driving assists, 2 assists and tyres */
+}
+
+static float read_be_f32(uint32_t ea)
+{
+    if (!vm_base || !ea) return 0.0f;
+    uint32_t u = 0;
+    memcpy(&u, vm_base + ea, 4);
+    u = ((u & 0x000000FFu) << 24) | ((u & 0x0000FF00u) << 8) |
+        ((u & 0x00FF0000u) >> 8)  | ((u & 0xFF000000u) >> 24);
+    float f = 0.0f;
+    memcpy(&f, &u, 4);
+    return f;
 }
 
 static void write_be_f32(uint32_t ea, float val)
@@ -70,6 +85,126 @@ extern "C" void gt5p_patches_apply_unlock_fps(bool enabled)
         return;
     }
     g_gt5_patch_unlock_fps = enabled ? 1 : 0;
+}
+
+/* Unlock FPS real-time menu/scene pacing hooks:
+ * Removing the 30/60 Hz render VBlank wait lets menus and light scenes render
+ * at 100-200+ FPS, while the game's 3D scene updaters and 2D UI step counters
+ * assume 1/59.94 s per render frame. These hooks feed actual elapsed wall-clock
+ * time (scaled by F2 game speed) so 3D menu backgrounds, track selection
+ * animations, and D-pad hold-repeat all stay at 1.0x real-time speed while the
+ * frame rate stays unlocked. */
+static double unlock_fps_qpc_dt(LONGLONG* last_qpc)
+{
+    static double inv_freq = 0.0;
+    if (inv_freq == 0.0) {
+        LARGE_INTEGER f;
+        QueryPerformanceFrequency(&f);
+        inv_freq = f.QuadPart > 0 ? (1.0 / (double)f.QuadPart) : (1.0 / 10000000.0);
+    }
+    LARGE_INTEGER now;
+    QueryPerformanceCounter(&now);
+    const LONGLONG prev = *last_qpc;
+    *last_qpc = now.QuadPart;
+    double dt = 1.0 / 59.94;
+    if (prev != 0 && now.QuadPart > prev) {
+        const double raw = (double)(now.QuadPart - prev) * inv_freq;
+        if (raw > 0.0 && raw < 0.25) dt = raw;
+    }
+    const LONG spd = g_gt5p_game_speed;
+    if (spd > 1 && spd <= 3) dt *= (double)spd;
+    if (dt < 0.00005) dt = 0.00005;
+    if (dt > 0.05) dt = 0.05;
+    return dt;
+}
+
+/* 3D scene/menu background tick #1 (01.04 func_00185E20 @ 0x00185E44,
+ * 02.11 func_001855A0 @ 0x001855CC): replaces hardcoded 1/59.94 s in fpr[1]
+ * right before `fmr f31, f1`. */
+extern "C" void gt5p_patch_unlock_fps_scene_dt(ppu_context* ctx)
+{
+    static thread_local LONGLONG s_last = 0;
+    ctx->fpr[1] = (double)(float)unlock_fps_qpc_dt(&s_last);
+}
+
+/* 3D scene/menu background tick #2 (01.04 func_00188B0C @ 0x00188B38,
+ * 02.11 func_00187FB8 @ 0x00187FFC): replaces hardcoded 1/59.94 s in fpr[1]
+ * right before `fmr f31, f1`. */
+extern "C" void gt5p_patch_unlock_fps_scene_dt2(ppu_context* ctx)
+{
+    static thread_local LONGLONG s_last = 0;
+    ctx->fpr[1] = (double)(float)unlock_fps_qpc_dt(&s_last);
+}
+
+/* 2D UI manager frame step (01.04 func_00782D2C @ 0x00782DD8 [+0x2B0/+0x2B4],
+ * 02.11 func_006A58B8 @ 0x006A5960 [+0x2B8/+0x2BC]): replaces the fixed
+ * float(root->interval) step with elapsed_s * 59.94 so Track Selection, Car
+ * List scrolling, and UI widget animations run at 1.0x speed at any FPS. */
+extern "C" void gt5p_patch_unlock_fps_ui_step(ppu_context* ctx)
+{
+    const uint32_t ui = (uint32_t)ctx->gpr[31];
+    if (!vm_base || ui < 0x10000u) return;
+#if GT5P_CHASE_CAM_V211
+    const uint32_t off_sec  = 0x2B8u;
+    const uint32_t off_step = 0x2BCu;
+#else
+    const uint32_t off_sec  = 0x2B0u;
+    const uint32_t off_step = 0x2B4u;
+#endif
+    float sec = read_be_f32(ui + off_sec);
+    if (!(sec > 0.0f && sec < 0.25f)) sec = 1.0f / 59.94f;
+    const LONG spd = g_gt5p_game_speed;
+    const float mult = (spd > 1 && spd <= 3) ? (float)spd : 1.0f;
+    float step = sec * 59.94f * mult;
+    if (step < 0.001f) step = 0.001f;
+    if (step > 4.0f) step = 4.0f;
+    write_be_f32(ui + off_step, step);
+}
+
+/* Menu D-pad/stick hold-repeat (01.04 func_0019AA04 @ 0x0019AA54 [r4],
+ * 02.11 func_0019F67C @ 0x0019F6CC [r12]): paces integer 60 Hz repeat
+ * decrements using real elapsed time so holding Left/Right doesn't fly past
+ * items at 200 FPS. */
+extern "C" void gt5p_patch_unlock_fps_pad_repeat(ppu_context* ctx)
+{
+#if !GT5P_CHASE_CAM_V211
+    /* 01.04 hooks top of the 3-iteration loop (loc_0019AA54): advance once on iter 0. */
+    if ((uint32_t)(ctx->gpr[10] + 0xCu) != (uint32_t)ctx->gpr[12]) return;
+#endif
+    static thread_local LONGLONG s_last = 0;
+    static thread_local double s_accum = 0.0;
+    static double inv_freq = 0.0;
+    if (inv_freq == 0.0) {
+        LARGE_INTEGER f;
+        QueryPerformanceFrequency(&f);
+        inv_freq = f.QuadPart > 0 ? (1.0 / (double)f.QuadPart) : (1.0 / 10000000.0);
+    }
+    LARGE_INTEGER now;
+    QueryPerformanceCounter(&now);
+    const LONGLONG prev = s_last;
+    s_last = now.QuadPart;
+    int ticks = 1;
+    if (prev != 0 && now.QuadPart > prev) {
+        const double raw = (double)(now.QuadPart - prev) * inv_freq;
+        if (raw > 0.0 && raw < 0.25) {
+            const LONG spd = g_gt5p_game_speed;
+            const double mult = (spd > 1 && spd <= 3) ? (double)spd : 1.0;
+            s_accum += raw * 59.94 * mult;
+            ticks = (int)s_accum;
+            if (ticks > 4) ticks = 4;
+            s_accum -= (double)ticks;
+            if (s_accum > 2.0) s_accum = 0.0;
+        } else {
+            s_accum = 0.0;
+        }
+    } else {
+        s_accum = 0.0;
+    }
+#if GT5P_CHASE_CAM_V211
+    ctx->gpr[12] = (int64_t)ticks;
+#else
+    ctx->gpr[4] = (int64_t)ticks;
+#endif
 }
 
 extern "C" bool gt5p_patches_has_throttle_linearity(void)

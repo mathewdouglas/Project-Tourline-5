@@ -9,6 +9,34 @@
       "note": "Unlock FPS: render VBlank wait target (preserves [root+0x1C])"
     },
     {
+      "addr": "0x00185E44",
+      "orig": "0xFFE00890",
+      "hook": "gt5p_patch_unlock_fps_scene_dt",
+      "guard": "g_gt5_patch_unlock_fps",
+      "note": "Unlock FPS: real-time 3D scene/menu background dt #1 (func_00185E20)"
+    },
+    {
+      "addr": "0x00188B38",
+      "orig": "0xFFE00890",
+      "hook": "gt5p_patch_unlock_fps_scene_dt2",
+      "guard": "g_gt5_patch_unlock_fps",
+      "note": "Unlock FPS: real-time 3D scene/menu background dt #2 (func_00188B0C)"
+    },
+    {
+      "addr": "0x00782DD8",
+      "orig": "0x88090000",
+      "hook": "gt5p_patch_unlock_fps_ui_step",
+      "guard": "g_gt5_patch_unlock_fps",
+      "note": "Unlock FPS: real-time 2D UI/track-select step (func_00782D2C)"
+    },
+    {
+      "addr": "0x0019AA54",
+      "orig": "0x79490020",
+      "hook": "gt5p_patch_unlock_fps_pad_repeat",
+      "guard": "g_gt5_patch_unlock_fps",
+      "note": "Unlock FPS: 60 Hz menu D-pad hold-repeat pacing (func_0019AA04)"
+    },
+    {
       "addr": "0x0054659C",
       "orig": "0x38000001",
       "new": "0x38000000",
