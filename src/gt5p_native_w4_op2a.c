@@ -8,7 +8,7 @@
 #include <stdint.h>
 #include <string.h>
 
-#define PACK_AVX __attribute__((target("avx2,no-fma")))
+#define PACK_AVX __attribute__((target("avx2,fma")))
 #define PACK_INLINE static inline PACK_AVX __attribute__((always_inline))
 
 static uint32_t get32(const uint8_t *p)
@@ -39,7 +39,7 @@ static __attribute__((target("xsave"), noinline)) int check_avx2(void)
     __cpuid(r, 0);
     if (r[0] >= 7) {
         __cpuidex(r, 1, 0);
-        if ((r[2] & 0x18000000) == 0x18000000 && (_xgetbv(0) & 6) == 6) {
+        if ((r[2] & 0x18001000) == 0x18001000 && (_xgetbv(0) & 6) == 6) { /* OSXSAVE + AVX + FMA */
             __cpuidex(r, 7, 0);
             if (r[1] & 32) mode = 1;
         }
@@ -57,12 +57,14 @@ PACK_INLINE __m256i load_pair(const uint8_t *p)
                                _mm256_broadcastsi128_si256(sw));
 }
 
+/* Four single-precision products are exact in double (48 < 53 mantissa bits),
+ * so _mm256_fmadd_pd is bit-exact to mul_pd + add_pd and halves latency. */
 PACK_INLINE __m256 transform(__m256i bits, __m256d scale, __m256d bias)
 {
     __m256d a = _mm256_cvtps_pd(_mm_castsi128_ps(_mm256_castsi256_si128(bits)));
     __m256d b = _mm256_cvtps_pd(_mm_castsi128_ps(_mm256_extracti128_si256(bits, 1)));
-    __m128 lo = _mm256_cvtpd_ps(_mm256_add_pd(_mm256_mul_pd(a, scale), bias));
-    __m128 hi = _mm256_cvtpd_ps(_mm256_add_pd(_mm256_mul_pd(b, scale), bias));
+    __m128 lo = _mm256_cvtpd_ps(_mm256_fmadd_pd(a, scale, bias));
+    __m128 hi = _mm256_cvtpd_ps(_mm256_fmadd_pd(b, scale, bias));
     return _mm256_insertf128_ps(_mm256_castps128_ps256(lo), hi, 1);
 }
 

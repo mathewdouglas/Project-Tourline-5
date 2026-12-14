@@ -51,9 +51,15 @@ GPR_U32 = re.compile(r"ctx->gpr\[(\d+)\]\._u32\[0\]")
 GPR_PLAIN = re.compile(r"ctx->gpr\[(\d+)\](?!\.)")
 
 FORBIDDEN_PROMO = (
-    "spu_rdch", "spu_wrch", "spu_rchcnt", "spu_drain_call", "spu_stop", "spu_halt",
-    "spu_indirect_branch", "spu_img_restore", "spu_ib_direct_ok", "spu_native_patch",
-    "spu_regpromo", "spu_region", "spu_selfloop", "&ctx->gpr", "ctx->host_depth",
+    "spu_rdch", "spu_wrch", "spu_rchcnt", "spu_stop", "spu_halt",
+    "spu_indirect_branch", "spu_ib_direct_ok", "spu_native_patch",
+    "spu_regpromo", "spu_region", "spu_selfloop", "&ctx->gpr",
+)
+
+DRAIN_CALL_RE = re.compile(
+    r"\{\s*int32_t _si = \(int32_t\)ctx->image_id;\s*ctx->host_depth\+\+;\s*"
+    r"[A-Za-z0-9_]+\(ctx\);\s*spu_drain_call\(ctx,\s*0x[0-9A-Fa-f]+\);\s*"
+    r"ctx->host_depth--;\s*spu_img_restore\(ctx,\s*_si\);\s*\}"
 )
 
 AVX2_SUBST = (
@@ -216,7 +222,11 @@ def can_promote_region(reg_lines, fn_prefix):
     txt = "".join(reg_lines)
     if any(tok in txt for tok in FORBIDDEN_PROMO):
         return False
-    if re.search(rf"(?<!return ){re.escape(fn_prefix)}[0-9A-Fa-f]{{8}}\(ctx\);", txt):
+    # Strip verified spu_drain_call blocks before checking for bare calls / host_depth
+    stripped = DRAIN_CALL_RE.sub("", txt)
+    if "spu_drain_call" in stripped or "spu_img_restore" in stripped or "ctx->host_depth" in stripped:
+        return False
+    if re.search(rf"(?<!return ){re.escape(fn_prefix)}[0-9A-Fa-f]{{8}}\(ctx\);", stripped):
         return False
     # Reject any narrow union access other than ._u32[0]
     for m in re.finditer(r"ctx->gpr\[\d+\]\.([A-Za-z0-9_\[\]]+)", txt):
@@ -248,6 +258,7 @@ def promote_region_lines(members, reg_lines, use_avx2=False):
     fn_lsw = "w6_avx_ls_w128" if use_avx2 else "w6_ls_w128"
 
     flush = " ".join(f"_mm_storeu_si128((__m128i*)&ctx->gpr[{r}], r{r});" for r in pwrites)
+    reload_all = " ".join(f"r{r} = _mm_loadu_si128((const __m128i*)&ctx->gpr[{r}]);" for r in promo)
 
     def rewrite_line(line):
         # 1. Replace ctx->gpr[N] = RHS; for promoted N
@@ -278,6 +289,13 @@ def promote_region_lines(members, reg_lines, use_avx2=False):
         if use_avx2:
             for old, new in AVX2_SUBST:
                 out_l = out_l.replace(old, new)
+
+        # Flush promoted writes before any spu_drain_call and reload all promoted locals after
+        if "spu_drain_call(" in out_l:
+            def wrap_drain(mm):
+                blk = mm.group(0)
+                return f"{{ {flush} {blk} {reload_all} }}"
+            out_l = DRAIN_CALL_RE.sub(wrap_drain, out_l)
 
         # Flush before every exit path
         if flush and ("return" in out_l or "SPU_RET" in out_l):
