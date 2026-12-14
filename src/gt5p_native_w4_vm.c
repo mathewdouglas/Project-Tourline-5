@@ -11,6 +11,9 @@
 #include <immintrin.h>
 #include "spu_context.h"
 #include "spu_helpers.h"
+#include "spu_interp.h"
+extern u128 spu_rdch(spu_context* ctx, uint32_t ch);
+extern void spu_wrch(spu_context* ctx, uint32_t ch, u128 val);
 
 /* Native opcode modules */
 extern int gt5p_w4_op_2a_pack(spu_context* ctx, uint32_t w4_ctx);
@@ -516,30 +519,51 @@ static int w4_op_09(spu_context* ctx, uint32_t w4_ctx, uint32_t pc) {
     return 1;
 }
 
+/* AVX2 weight blend matching 0xA4C0: dst[i] = fma(b[i], 1-t, a[i]*t) in big-endian float4.
+ * Uses double intermediate for exact match to spu_fma(b, 1-t, spu_fm(a, t)). */
+__attribute__((target("avx2,fma")))
+static void w4_blend_weights_avx2(uint8_t* dst, const uint8_t* b_src, uint32_t n_qwords,
+                                  float t, float one_minus_t) {
+    const __m128i bswap = _mm_setr_epi8(3,2,1,0, 7,6,5,4, 11,10,9,8, 15,14,13,12);
+    const __m256d vt = _mm256_set1_pd((double)t);
+    const __m256d v1mt = _mm256_set1_pd((double)one_minus_t);
+    uint32_t n4 = (n_qwords + 3u) & ~3u;
+    for (uint32_t i = 0; i < n4; i++) {
+        __m128i ai = _mm_shuffle_epi8(_mm_loadu_si128((const __m128i*)(dst + i * 16u)), bswap);
+        __m128i bi = _mm_shuffle_epi8(_mm_loadu_si128((const __m128i*)(b_src + i * 16u)), bswap);
+        __m256d ad = _mm256_cvtps_pd(_mm_castsi128_ps(ai));
+        __m256d bd = _mm256_cvtps_pd(_mm_castsi128_ps(bi));
+        /* Match spu_fm(a, t) rounded to float32, then spu_fma(b, 1-t, prod) */
+        __m256d prod = _mm256_cvtps_pd(_mm256_cvtpd_ps(_mm256_mul_pd(ad, vt)));
+        __m128 res = _mm256_cvtpd_ps(_mm256_fmadd_pd(bd, v1mt, prod));
+        _mm_storeu_si128((__m128i*)(dst + i * 16u), _mm_shuffle_epi8(_mm_castps_si128(res), bswap));
+    }
+}
+
 /* Native op 0x18 (0x08C40): copy skinning control/bone/step streams + AVX2 u8 weight unpack -> +0x150 */
 static int w4_op_18(spu_context* ctx, uint32_t w4_ctx, uint32_t pc) {
     if (!w4_cpu_has_avx2_fma()) return 0;
     uint8_t* ls = ctx->ls;
     uint8_t flags = ls[(pc + 1u) & 0x3FFFFu] & 0xFu;
-    uint32_t off4 = w4_rd16(ls, pc + 18u);
-    if (flags != 0u || off4 != 0u) return 0; /* rare mode -> fallback */
-
     uint32_t in_buf = w4_rd32(ls, w4_ctx + 0x90u);
     uint32_t off0 = w4_rd16(ls, pc +  2u), len0 = w4_rd16(ls, pc +  4u);
     uint32_t off1 = w4_rd16(ls, pc +  6u), len1 = w4_rd16(ls, pc +  8u);
     uint32_t off2 = w4_rd16(ls, pc + 10u), len2 = w4_rd16(ls, pc + 12u);
-    uint32_t off3 = w4_rd16(ls, pc + 14u), len3 = w4_rd16(ls, pc + 16u);
+    uint32_t off3 = w4_rd16(ls, pc + 14u);
+    uint32_t off4 = w4_rd16(ls, pc + 16u), len3 = w4_rd16(ls, pc + 18u);
 
     uint32_t al0 = (len0 + 16u) & ~15u;
     uint32_t al1 = (len1 + 15u) & ~15u;
     uint32_t al2 = (len2 + 15u) & ~15u;
-    uint32_t al3 = (len3 + 15u) & ~15u;
+    uint32_t len3_adj = (flags == 0u) ? len3 : (len3 >> 2);
+    uint32_t al3 = (len3_adj + 15u) & ~15u;
 
     uint32_t dst0 = w4_rd32(ls, w4_ctx + 0xA0u);
     uint32_t dst1 = dst0 + al0;
     uint32_t dst2 = dst1 + al1;
     uint32_t dst3 = dst2 + al2;
     uint32_t end  = dst3 + (al3 << 2);
+    if (off4 != 0u && end + (al3 << 2) > SPU_LS_SIZE) return 0;
     w4_wr32(ls, w4_ctx + 0xA0u, end);
     w4_wr32(ls, w4_ctx + 0x150u, dst0);
     w4_wr32(ls, w4_ctx + 0x154u, dst1);
@@ -559,11 +583,32 @@ static int w4_op_18(spu_context* ctx, uint32_t w4_ctx, uint32_t pc) {
     if (al2 > 0u) memcpy(ls + (dst2 & 0x3FFF0u), ls + ((in_buf + off2) & 0x3FFF0u), al2);
 
     if (al3 > 0u) {
-        float sc[4], bi[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
-        uint32_t sc_u = 0x3B808081u;
-        float f_sc; memcpy(&f_sc, &sc_u, 4);
-        sc[0] = sc[1] = sc[2] = sc[3] = f_sc;
-        w4_unpack_u8_avx2(ls, in_buf + off3, 4u, 4u, ls + (dst3 & 0x3FFF0u), al3 >> 2, sc, bi);
+        if (flags == 0u) {
+            float sc[4], bi[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
+            uint32_t sc_u = 0x3B808081u;
+            float f_sc; memcpy(&f_sc, &sc_u, 4);
+            sc[0] = sc[1] = sc[2] = sc[3] = f_sc;
+            w4_unpack_u8_avx2(ls, in_buf + off3, 4u, 4u, ls + (dst3 & 0x3FFF0u), al3 >> 2, sc, bi);
+        } else {
+            memcpy(ls + (dst3 & 0x3FFF0u), ls + ((in_buf + off3) & 0x3FFF0u), al3 << 2);
+        }
+        if (off4 != 0u) {
+            if (flags == 0u) {
+                float sc[4], bi[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
+                uint32_t sc_u = 0x3B808081u;
+                float f_sc; memcpy(&f_sc, &sc_u, 4);
+                sc[0] = sc[1] = sc[2] = sc[3] = f_sc;
+                w4_unpack_u8_avx2(ls, in_buf + off4, 4u, 4u, ls + (end & 0x3FFF0u), al3 >> 2, sc, bi);
+            } else {
+                memcpy(ls + (end & 0x3FFF0u), ls + ((in_buf + off4) & 0x3FFF0u), al3 << 2);
+            }
+            uint32_t p210 = w4_rd32(ls, w4_ctx + 0x210u);
+            uint32_t p230 = w4_rd32(ls, w4_ctx + 0x230u);
+            uint32_t tu = p230 ? w4_rd32(ls, p230) : (p210 ? w4_rd32(ls, p210) : 0u);
+            float t; memcpy(&t, &tu, 4);
+            w4_blend_weights_avx2(ls + (dst3 & 0x3FFF0u), ls + (end & 0x3FFF0u),
+                                  al3 >> 2, t, 1.0f - t);
+        }
     }
     return 1;
 }
@@ -1014,6 +1059,296 @@ static void w4_vm_stats_dump(void) {
     fflush(stderr);
 }
 
+static int w4_vm_pub_enabled(void) {
+    static int s_init = 0;
+    static int s_on = 1;
+    if (!s_init) {
+        const char* e = getenv("GT5P_W4_VM_PUB");
+        int diag = (getenv("GT5P_W4_PUB_SHADOW") != NULL) || (getenv("GT5P_W4_DRAWREC") != NULL);
+        s_on = ((e && e[0] == '0' && !e[1]) || diag) ? 0 : 1;
+        s_init = 1;
+    }
+    return s_on;
+}
+
+static inline void w4_mfc_put(spu_context* ctx, uint32_t lsa, uint32_t eal,
+                              uint32_t size, uint32_t tag) {
+    u128 v = {0};
+    while (size > 0u) {
+        uint32_t chunk = size > 16384u ? 16384u : size;
+        v._u32[0] = lsa;   spu_wrch(ctx, MFC_LSA, v);
+        v._u32[0] = eal;   spu_wrch(ctx, MFC_EAL, v);
+        v._u32[0] = chunk; spu_wrch(ctx, MFC_Size, v);
+        v._u32[0] = tag;   spu_wrch(ctx, MFC_TagID, v);
+        v._u32[0] = 0x20u; spu_wrch(ctx, MFC_Cmd, v); /* MFC_PUT_CMD */
+        lsa  += chunk;
+        eal  += chunk;
+        size -= chunk;
+    }
+}
+
+/* Native op 0x00 (func_00007608 -> func_0001036C Publish & Halt).
+ * Replaces lifted ring-alloc, 16-entry fixup loop, geometry MFC_PUT,
+ * MFC_BARRIER, RSX command-block assembly, and command-block MFC_PUT.
+ * Falls back cleanly to lifted 0x07608 before any side effect on rare flags
+ * (poll_ea, aux_sem_ea, fp_patch, abort_flag, or empty geometry). */
+static int w4_op_00_publish(spu_context* ctx, uint32_t w4_ctx) {
+    if (!w4_vm_pub_enabled()) return 0;
+    uint8_t* ls = ctx->ls;
+    uint32_t job_desc = w4_rd32(ls, w4_ctx + 0x1D0u);
+    if (job_desc < 0x10000u || job_desc >= 0x3FF00u) return 0;
+
+    uint32_t poll_ea    = w4_rd32(ls, job_desc + 0x18u);
+    uint32_t aux_sem_ea = w4_rd32(ls, job_desc + 0x28u);
+    uint32_t abort_flag = w4_rd32(ls, w4_ctx + 0x420u);
+    uint32_t fp_patch   = w4_rd32(ls, w4_ctx + 0x1A0u);
+    uint32_t has_idx    = w4_rd32(ls, w4_ctx + 0x340u);
+    if (poll_ea || abort_flag || fp_patch || !has_idx) return 0;
+
+    uint32_t ls_start = w4_rd32(ls, w4_ctx + 0xE0u);
+    uint32_t ls_cur   = w4_rd32(ls, w4_ctx + 0xD0u);
+    uint32_t geom_sz  = ls_cur - ls_start;
+    if (geom_sz == 0u || geom_sz > 0x30000u) return 0;
+
+    uint32_t cmd_slot_ea   = w4_rd32(ls, job_desc + 0x20u);
+    uint32_t cmd_slot_size = w4_rd32(ls, job_desc + 0x24u);
+    if (cmd_slot_size == 0u || cmd_slot_size > 0x1000u || (cmd_slot_size & 3u)) return 0;
+
+    uint32_t alloc_sz = (geom_sz + 127u) & ~127u;
+    uint32_t ring_alloc_ea = w4_rd32(ls, job_desc + 0x10u);
+    uint32_t geom_ea = 0u;
+    u128 v = {0};
+
+    /* 1. Ring allocation: per-lane ring (aux_sem_ea != 0, 0x4460) or atomic (0x41E8). */
+    if (aux_sem_ea != 0u) {
+        uint32_t tag2 = w4_rd32(ls, w4_ctx + 0x98u);
+        uint32_t tmask = 1u << (tag2 & 31u);
+        v._u32[0] = tmask; spu_wrch(ctx, MFC_WrTagMask, v);
+        v._u32[0] = 0u;    spu_wrch(ctx, MFC_WrTagUpdate, v);
+        while (spu_rdch(ctx, MFC_RdTagStat)._u32[0] != tmask) {}
+
+        uint32_t base     = w4_rd32(ls, w4_ctx + 0x80u);
+        uint32_t limit    = w4_rd32(ls, w4_ctx + 0x84u);
+        uint32_t cur      = w4_rd32(ls, w4_ctx + 0x88u);
+        uint32_t label_ea = w4_rd32(ls, w4_ctx + 0x8Cu);
+        uint32_t next_cur = cur + alloc_sz;
+        uint32_t wrapped  = (next_cur > limit) ? 1u : 0u;
+        uint32_t wrap_nxt = base + alloc_sz;
+
+        for (int tries = 0; ; tries++) {
+            v._u32[0] = w4_ctx;   spu_wrch(ctx, MFC_LSA, v);
+            v._u32[0] = label_ea; spu_wrch(ctx, MFC_EAL, v);
+            v._u32[0] = 4u;       spu_wrch(ctx, MFC_Size, v);
+            v._u32[0] = tag2;     spu_wrch(ctx, MFC_TagID, v);
+            v._u32[0] = 0x40u;    spu_wrch(ctx, MFC_Cmd, v); /* MFC_GET_CMD */
+            v._u32[0] = tmask;    spu_wrch(ctx, MFC_WrTagMask, v);
+            v._u32[0] = 0u;       spu_wrch(ctx, MFC_WrTagUpdate, v);
+            while (spu_rdch(ctx, MFC_RdTagStat)._u32[0] != tmask) {}
+
+            uint32_t lbl = w4_rd32(ls, w4_ctx + 0x00u);
+            int collide = ((lbl > cur) && (lbl <= next_cur)) ||
+                          (wrapped && (lbl <= wrap_nxt));
+            if (!collide) break;
+            if (tries >= 2) return 0; /* rare RSX ring backpressure: fall back cleanly */
+            for (int d = 0; d < 2400; d++) (void)spu_rdch(ctx, SPU_RdDec);
+        }
+        if (wrapped) {
+            geom_ea = base;
+            w4_wr32(ls, w4_ctx + 0x88u, wrap_nxt);
+        } else {
+            geom_ea = cur;
+            w4_wr32(ls, w4_ctx + 0x88u, next_cur);
+        }
+    } else {
+        for (;;) {
+            v._u32[0] = w4_ctx;        spu_wrch(ctx, MFC_LSA, v);
+            v._u32[0] = ring_alloc_ea; spu_wrch(ctx, MFC_EAL, v);
+            v._u32[0] = 0xD0u;         spu_wrch(ctx, MFC_Cmd, v); /* GETLLAR */
+            (void)spu_rdch(ctx, MFC_RdAtomicStat);
+
+            uint32_t cur = w4_rd32(ls, w4_ctx + 0x00u);
+            uint32_t lim = w4_rd32(ls, w4_ctx + 0x10u);
+            if (cur + alloc_sz > lim) {
+                geom_ea = 0u;
+                w4_wr32(ls, w4_ctx + 0x20u, w4_rd32(ls, w4_ctx + 0x20u) + alloc_sz);
+            } else {
+                geom_ea = cur;
+                w4_wr32(ls, w4_ctx + 0x00u, cur + alloc_sz);
+            }
+            v._u32[0] = w4_ctx;        spu_wrch(ctx, MFC_LSA, v);
+            v._u32[0] = ring_alloc_ea; spu_wrch(ctx, MFC_EAL, v);
+            v._u32[0] = 0xB4u;         spu_wrch(ctx, MFC_Cmd, v); /* PUTLLC */
+            u128 st = spu_rdch(ctx, MFC_RdAtomicStat);
+            if ((st._u32[0] & 1u) == 0u) break;
+        }
+        if (geom_ea == 0u) {
+            w4_wr32(ls, w4_ctx + 0x420u, 0xFFFFFFFFu);
+            return 0;
+        }
+    }
+
+    /* 2. 16-entry LS fixup loop (matches 0x43A8/0x43F0). */
+    uint32_t io_base_ea = w4_rd32(ls, job_desc + 0x14u);
+    uint32_t delta = geom_ea - io_base_ea;
+    for (uint32_t i = 0; i < 16u; i++) {
+        uint32_t fslot = w4_ctx + 0x440u + i * 4u;
+        uint32_t ptr = w4_rd32(ls, fslot);
+        if (ptr != 0u) {
+            w4_wr32(ls, ptr, w4_rd32(ls, ptr) + delta);
+            w4_wr32(ls, fslot, 0u);
+        }
+    }
+    w4_wr32(ls, w4_ctx + 0x430u, 0u);
+
+    /* 3. Write 1: Geometry MFC_PUT (matches 0x40A0). */
+    uint32_t aligned_end = (ls_cur + 127u) & ~127u;
+    w4_wr32(ls, w4_ctx + 0xD0u, aligned_end);
+    w4_wr32(ls, w4_ctx + 0xE0u, aligned_end);
+    uint32_t c0 = w4_rd32(ls, w4_ctx + 0xC0u);
+    uint32_t tag = ls[(w4_ctx + (c0 & ~3u) + 0xC4u) & 0x3FFFFu];
+    w4_mfc_put(ctx, ls_start, geom_ea, geom_sz, tag);
+
+    /* 3b. Write 2: Optional per-lane ring + semaphore release (0x10440..0x104B4). */
+    if (aux_sem_ea != 0u) {
+        uint32_t wws_ctx  = w4_rd32(ls, 0x118A0u);
+        uint32_t lane_idx = w4_rd32(ls, wws_ctx);
+        /* 16 B updated ring state to ring_alloc_ea + (lane_idx << 4) */
+        w4_mfc_put(ctx, w4_ctx + 0x80u, ring_alloc_ea + (lane_idx << 4), 16u, tag);
+        /* 16 B semaphore release to aux_sem_ea */
+        uint32_t sem_ls = aligned_end;
+        if (sem_ls + 16u > SPU_LS_SIZE) sem_ls = (w4_rd32(ls, w4_ctx + 0xA0u) + 15u) & ~15u;
+        w4_wr32(ls, sem_ls + 0u,  0x00041D6Cu);
+        w4_wr32(ls, sem_ls + 4u,  w4_rd32(ls, w4_ctx + 0x8Cu) & 0xFF0u);
+        w4_wr32(ls, sem_ls + 8u,  0x00041D74u);
+        w4_wr32(ls, sem_ls + 12u, w4_rd32(ls, w4_ctx + 0x88u));
+        w4_mfc_put(ctx, sem_ls, aux_sem_ea, 16u, tag);
+        aligned_end = (sem_ls + 16u + 127u) & ~127u;
+        w4_wr32(ls, w4_ctx + 0xD0u, aligned_end);
+        w4_wr32(ls, w4_ctx + 0xE0u, aligned_end);
+    }
+
+    /* 4. MFC_BARRIER (matches 0x104B4/0x104D4). */
+    uint32_t tag_b = ls[((w4_ctx + 0xC0u) & 0x3FFF0u) + ((c0 + 4u) & 15u)];
+    v._u32[0] = tag_b; spu_wrch(ctx, MFC_TagID, v);
+    v._u32[0] = 0xC0u; spu_wrch(ctx, MFC_Cmd, v); /* MFC_BARRIER_CMD */
+
+    /* 5. Assemble RSX command block in LS (matches 0x104E4..0x10754).
+     * Align command buffer to match cmd_slot_ea & 127 so 128B batch boundaries
+     * in 0x1011C/0x72A8 are identical to lifted execution. */
+    uint32_t cmd_base = ((aligned_end + 15u) & ~15u);
+    uint32_t cmd_off  = (cmd_slot_ea - cmd_base) & 127u;
+    uint32_t cmd_ls   = (cmd_base + cmd_off) & 0x3FFFFu;
+    uint32_t cmd_end  = cmd_ls + cmd_slot_size;
+    if (cmd_end > SPU_LS_SIZE) {
+        cmd_ls  = (w4_rd32(ls, w4_ctx + 0xA0u) + 15u) & ~15u;
+        cmd_ls += (cmd_slot_ea - cmd_ls) & 127u;
+        cmd_end = cmd_ls + cmd_slot_size;
+    }
+    w4_wr32(ls, w4_ctx + 0xE0u, cmd_ls);
+    w4_wr32(ls, w4_ctx + 0xD0u, cmd_end);
+    uint32_t p = cmd_ls;
+
+    if (aux_sem_ea != 0u) {
+        w4_wr32(ls, p,      0x00041710u); /* NV4097_INVALIDATE_VERTEX_CACHE_FILE */
+        w4_wr32(ls, p + 4u, 0x00000000u);
+        p += 8u;
+    }
+
+    /* 5a. Vertex attribute VTXBUF_OFFSET pairs (0x1680 + 4*attr). */
+    uint32_t attr_tab = w4_rd32(ls, w4_ctx + 0x2D0u);
+    const uint8_t* sem_map = ls + (job_desc & 0x3FFFFu);
+    for (uint32_t s = 0; s < 8u; s++) {
+        uint32_t s_base = w4_rd32(ls, w4_ctx + 0x300u + s * 4u);
+        if (s_base == 0u) continue;
+        uint32_t ap = attr_tab + w4_rd16(ls, attr_tab + 2u + s * 2u);
+        uint32_t cnt = w4_rd16(ls, ap);
+        ap += 4u;
+        for (uint32_t k = 0; k < cnt; k++) {
+            uint32_t ent = w4_rd32(ls, ap);
+            ap += 4u;
+            uint8_t sem = (uint8_t)(ent >> 24);
+            uint32_t attr_idx = 32u;
+            for (uint32_t j = 0; j < 16u; j++) {
+                if (sem_map[j] == sem) { attr_idx = j; break; }
+            }
+            if (attr_idx < 16u) {
+                w4_wr32(ls, p,      0x00041680u + (attr_idx << 2));
+                w4_wr32(ls, p + 4u, s_base + (ent & 0xFFu));
+                p += 8u;
+            }
+        }
+    }
+
+    /* 5b. Indexed draw commands (0x10690 + 0x1011C + 0x72A8). */
+    if (w4_rd32(ls, w4_ctx + 0x410u) != 0u) {
+        uint32_t idx_end   = w4_rd32(ls, w4_ctx + 0x114u);
+        uint32_t idx_start = w4_rd32(ls, w4_ctx + 0x118u);
+        uint32_t idx_off   = w4_rd32(ls, w4_ctx + 0x11Cu);
+        uint32_t idx_cnt   = idx_end - idx_start;
+
+        w4_wr32(ls, p,       0x0004181Cu);
+        w4_wr32(ls, p + 4u,  idx_off & 0x7FFFFFFFu);
+        w4_wr32(ls, p + 8u,  0x00041820u);
+        w4_wr32(ls, p + 12u, 0x10u | (idx_off >> 31));
+        p += 16u;
+
+        if (idx_cnt != 0u) {
+            w4_wr32(ls, p,      0x00041808u);
+            w4_wr32(ls, p + 4u, 5u); /* TRIANGLES */
+            p += 8u;
+
+            uint32_t first = 0u;
+            uint32_t rem = idx_cnt;
+            while (rem > 0u) {
+                /* 128-byte boundary limit matching 0x10190:
+                 * max_words_in_chunk = (((p + 128) & ~127) - p - 4) / 4; max_idx = max_words * 256. */
+                uint32_t next128 = (p + 128u) & ~127u;
+                uint32_t max_idx = (next128 - p - 4u) << 6;
+                uint32_t take = rem > max_idx ? max_idx : rem;
+
+                uint32_t n_words = (take + 255u) >> 8;
+                uint32_t n_full  = take >> 8;
+                uint32_t tail    = take & 255u;
+
+                w4_wr32(ls, p, 0x40001824u | (n_words << 18));
+                p += 4u;
+                uint32_t f = first;
+                for (uint32_t w = 0; w < n_full; w++) {
+                    w4_wr32(ls, p, 0xFF000000u | f);
+                    p += 4u;
+                    f += 256u;
+                }
+                if (tail != 0u) {
+                    w4_wr32(ls, p, ((tail - 1u) << 24) | (f & 0x00FFFFFFu));
+                    p += 4u;
+                }
+                first += take;
+                rem   -= take;
+            }
+            /* End primitive with 124-byte-boundary NOP check (matches 0x10190 tail). */
+            if ((p & 124u) == 124u) {
+                w4_wr32(ls, p, 0u);
+                p += 4u;
+            }
+            w4_wr32(ls, p,      0x00041808u);
+            w4_wr32(ls, p + 4u, 0u); /* END */
+            p += 8u;
+        }
+    }
+
+    /* 5c. NOP pad to exact cmd_slot_size (matches 0x10734). */
+    if (p < cmd_end) {
+        memset(ls + (p & 0x3FFFFu), 0, cmd_end - p);
+    }
+
+    /* 6. Write 3: Command-block MFC_PUT (matches 0x10754 -> 0x40A0). */
+    uint32_t cmd_aligned_end = (cmd_end + 127u) & ~127u;
+    w4_wr32(ls, w4_ctx + 0xD0u, cmd_aligned_end);
+    w4_wr32(ls, w4_ctx + 0xE0u, cmd_aligned_end);
+    w4_mfc_put(ctx, cmd_ls, cmd_slot_ea, cmd_slot_size, tag);
+    return 1;
+}
+
 static int w4_vm_enabled(void) {
     static int s_init = 0;
     static int s_on = 0;
@@ -1150,7 +1485,10 @@ int gt5p_native_w4_vm(spu_context* ctx) {
             if (gt5p_w4_op_2c_dyn(ctx, w4_ctx)) { if (st) _InterlockedIncrement64(&s_op_nat_hit[0x2C]); }
             else { if (st) _InterlockedIncrement64(&s_op_nat_fb[0x2C]); w4_call_lifted(ctx, w4_ctx, pc, W4_SPU_FN(00007C98)); }
             break;
-        case 0x00: w4_call_lifted(ctx, w4_ctx, pc, W4_SPU_FN(00007608)); break;
+        case 0x00:
+            if (w4_op_00_publish(ctx, w4_ctx)) { if (st) _InterlockedIncrement64(&s_op_nat_hit[0x00]); }
+            else { if (st) _InterlockedIncrement64(&s_op_nat_fb[0x00]); w4_call_lifted(ctx, w4_ctx, pc, W4_SPU_FN(00007608)); }
+            break;
         default: break;
         }
 #ifdef W4_VM_PROF
@@ -1167,5 +1505,9 @@ int gt5p_native_w4_vm(spu_context* ctx) {
 
 int gt5p_native_w4_vm_hook(spu_context* ctx, int fused) {
     (void)fused;
+#ifdef W4_VM_PROF
+    extern int g_w4_vm_bypass;
+    if (g_w4_vm_bypass) return 0;
+#endif
     return gt5p_native_w4_vm(ctx);
 }

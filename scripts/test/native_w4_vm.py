@@ -14,7 +14,10 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 RT = Path(os.environ.get("PS3RECOMP_DIR", "D:/pt5-release/rt-perf"))
-LIFT_DIR = Path("D:/pt5-release/0.5.1-rc-104-gen/src/generated/spu_lifted/b0196FF40")
+_default_lift = Path("D:/pt5-release/0.5.1-rc-104-gen/src/generated/spu_lifted/b0196FF40")
+if not _default_lift.exists():
+    _default_lift = Path("D:/pt5-release/061-perf/rc-104/src/generated/spu_lifted/b0196FF40")
+LIFT_DIR = Path(os.environ.get("W4_LIFT_DIR", str(_default_lift)))
 LIFT_C = LIFT_DIR / "spu_recomp.c"
 CAP_DIR = Path("D:/pt5-geom104/unpackcap")
 
@@ -81,6 +84,7 @@ static uint32_t s_get_guard = 0;
 static uint64_t s_op_cyc[48];
 static uint32_t s_op_cnt[48];
 static int s_profile_ops = 0;
+int g_w4_vm_bypass = 0;
 
 /* Mock MFC DMA & guest-RAM capture buffer */
 typedef struct {
@@ -450,9 +454,11 @@ int main(void) {
             a = orig; a.ls = a.ls_store;
             bus_reset(0x41000000u, 0x41800000u);
             s_profile_ops = 1;
+            g_w4_vm_bypass = 1;
             uint64_t t0 = __rdtsc();
             run_lifted_5340(&a);
             uint64_t dt_lift = __rdtsc() - t0;
+            g_w4_vm_bypass = 0;
             s_profile_ops = 0;
 
             if (a.status == SPU_STATUS_STOPPED_BY_STOP || s_bus.n_puts == 0) {
@@ -528,11 +534,11 @@ done:
     uint64_t op_sum = 0, nat_sum = 0;
     for (int op = 0; op < 48; op++) { op_sum += s_op_cyc[op]; nat_sum += g_w4_nat_op_cyc[op]; }
     for (int op = 0; op < 48; op++) {
-        if (s_op_cnt[op] > 0) {
-            double l_avg = (double)s_op_cyc[op] / s_op_cnt[op];
+        if (s_op_cnt[op] > 0 || g_w4_nat_op_cnt[op] > 0) {
+            double l_avg = s_op_cnt[op] ? (double)s_op_cyc[op] / s_op_cnt[op] : 0.0;
             double n_avg = g_w4_nat_op_cnt[op] ? (double)g_w4_nat_op_cyc[op] / g_w4_nat_op_cnt[op] : 0.0;
             printf("  op 0x%02X: cnt=%4u  lift=%7.0f (%4.1f%%)  nat=%7.0f (%4.1f%%)  spd=%4.2fx\n",
-                op, s_op_cnt[op],
+                op, g_w4_nat_op_cnt[op] ? g_w4_nat_op_cnt[op] : s_op_cnt[op],
                 l_avg, op_sum ? 100.0 * (double)s_op_cyc[op] / (double)op_sum : 0.0,
                 n_avg, nat_sum ? 100.0 * (double)g_w4_nat_op_cyc[op] / (double)nat_sum : 0.0,
                 n_avg > 0 ? l_avg / n_avg : 0.0);
