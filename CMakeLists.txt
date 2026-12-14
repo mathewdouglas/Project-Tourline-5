@@ -337,6 +337,7 @@ add_executable(gt5p
     src/gt5p_garage_repair.cpp
     src/gt5p_lod.cpp
     src/gt5p_shaderbusy.cpp
+    src/gt5p_fpshud.cpp
     src/gt5p_glyphs.cpp
     src/gt5p_keymap.cpp
     src/gt5p_allocwatch.cpp

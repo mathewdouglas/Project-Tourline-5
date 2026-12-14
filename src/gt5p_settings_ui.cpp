@@ -85,6 +85,7 @@ void rsx_d3d12_set_dlss_mode(int mode);         /* rsx_d3d12_backend.c */
 void rsx_d3d12_set_fg_mode(int mode);           /* rsx_d3d12_backend.c */
 void gt5p_shader_indicator_enable(int on);      /* gt5p_shaderbusy.cpp */
 void gt5p_preload_indicator_enable(int on);
+void gt5p_fpshud_set_mode(int mode);            /* gt5p_fpshud.cpp */
 extern void (*g_pad_screen_hook)(const char*);  /* cellPad.c: every file the title opens */
 int  rsx_d3d12_overlay_available(void);         /* rsx_d3d12_backend.c */
 void rsx_d3d12_backbuffer_size(int* w, int* h);
@@ -388,6 +389,13 @@ const std::vector<Item>& items()
           "RSX_VRR", kOnOff,
           [](const UiSettings& s) { return s.vrr ? 1 : 0; },
           [](UiSettings& s, int v) { s.vrr = v != 0; }, nullptr },
+        { L"VIDEO", L"FPS indicator",
+          L"Show a compact GT5-styled telemetry bar in the top-left corner. FPS only shows game frame rate; "
+          L"FPS + stats adds frame time (ms), Frame Generation FPS, and total CPU usage (cores and %). Applies live.",
+          "GT5P_FPS_INDICATOR", { {0, L"Off"}, {1, L"FPS only"}, {2, L"FPS + stats"} },
+          [](const UiSettings& s) { return s.fps_indicator; },
+          [](UiSettings& s, int v) { s.fps_indicator = v; },
+          [](int v) { gt5p_fpshud_set_mode(v); } },
         { L"SHADERS", L"Shader cache",
           L"Keep compiled shaders in the shadercache folder, so a screen seen before does not "
           L"stutter while they are rebuilt.",

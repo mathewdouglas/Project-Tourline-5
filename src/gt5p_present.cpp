@@ -966,6 +966,8 @@ static void stall_dump_check(unsigned long long presents_total, bool suspended =
 extern "C" void gt5p_start_profview(void);
 extern "C" void gt5p_start_settings_ui(void);   /* F1 settings page: gt5p_settings_ui.cpp */
 extern "C" void gt5p_start_shader_indicator(void);   /* gt5p_shaderbusy.cpp */
+extern "C" void gt5p_start_fpshud(void);             /* gt5p_fpshud.cpp */
+extern "C" void gt5p_fpshud_frame(void);             /* gt5p_fpshud.cpp */
 extern "C" void gt5p_pv_frame(double fifo_total, double pres_total, double pump_total,
                              double vblank_total, double flip_total, double wait_total);
 extern "C" volatile double g_rsx_gpu_ms_last, g_rsx_gpu_ms_sum, g_rsx_gpu_ms_max;
@@ -1239,7 +1241,7 @@ static DWORD WINAPI present_thread(LPVOID)
         f_walk = f_walk_cpu = 0;
         if (++frame_log_n % 30 == 0) fflush(frame_log);
     };
-    if (rsx_ok) { gt5p_start_profview(); gt5p_start_settings_ui(); gt5p_start_shader_indicator(); }
+    if (rsx_ok) { gt5p_start_profview(); gt5p_start_settings_ui(); gt5p_start_shader_indicator(); gt5p_start_fpshud(); }
     if (s_startup_ready) {
         if (rsx_ok && !s_rsx_live) {
             rsx_d3d12_backend_prepare_library();
@@ -1305,6 +1307,7 @@ static DWORD WINAPI present_thread(LPVOID)
             if (rsx_ok && flip_gate(&held)) {
                 sim_prio_catchup_tick(s_vbl_total);
                 PROF_T(p_pres, backend_present()); p_pres_n++; p_pres_total++; log_frame();
+                gt5p_fpshud_frame();
                 gt5p_pv_frame(c_p_fifo, c_p_pres, c_p_pump, c_p_vbl, c_p_flip, c_p_wait);
                 gt5p_achievements_frame();
                 if (g_gt5p_game_speed > 1) gt5p_achievements_casual("speedhack");
@@ -1331,6 +1334,7 @@ static DWORD WINAPI present_thread(LPVOID)
             if (flip_gate(&held) && rsx_ok) {
                 sim_prio_catchup_tick(s_vbl_total);
                 PROF_T(p_pres, backend_present()); p_pres_n++; p_pres_total++; log_frame();
+                gt5p_fpshud_frame();
                 gt5p_pv_frame(c_p_fifo, c_p_pres, c_p_pump, c_p_vbl, c_p_flip, c_p_wait);
                 gt5p_achievements_frame();
                 if (g_gt5p_game_speed > 1) gt5p_achievements_casual("speedhack");

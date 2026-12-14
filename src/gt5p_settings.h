@@ -32,6 +32,7 @@ struct Gt5pSettings {
     bool shader_dxc = true;     /* guest SM 6.0 (default since 0.1.0); "fxc" selects SM 5.0 */
     bool shader_indicator = true;   /* "Compiling shaders" over the game while a draw waits on a shader */
     bool preload_indicator = false; /* the quieter "Loading shaders" badge for background preload work */
+    int  fps_indicator = 0;         /* 0 off, 1 fps only, 2 fps + stats (GT5P_FPS_INDICATOR) */
     bool shader_warmup = true;      /* prepare recorded pipelines during startup in the background */
     bool shader_warmup_startup = false; /* ...or before the game starts, on all cores (Phase 44) */
     bool pipeline_async = true;    /* build driver pipelines on one background worker */
