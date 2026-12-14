@@ -91,14 +91,16 @@ static int wait_for_progress(uint32_t obj, uint32_t base, uint32_t row,
     if (vm_read32(obj) != base || vm_read16(row) != head || sync_floor(row) >= need) {
         ++changed;
     } else {
-        /* Unobserved stores or a replaced command list must not deadlock. */
-        rc = WaitForSingleObject(event, 2);
+        /* Unobserved stores or a replaced command list must not deadlock.
+         * Keep the fallback at 1 ms so unobserved waits don't stall capped
+         * or 4-CPU frames while avoiding SetWaitableTimer syscall overhead. */
+        rc = WaitForSingleObject(event, 1);
         if (rc == WAIT_OBJECT_0) ++wakes;
         else if (rc == WAIT_TIMEOUT) ++timeouts;
     }
     g_ps3_syncwait_ea = 0;
     const unsigned calls = wakes + timeouts + changed;
-    if (calls == 1 || !(calls & 255))
+    if (calls == 1 || !(calls & 4095))
         fprintf(stderr, "[sync-event] wakes=%u timeout=%u changed=%u\n", wakes, timeouts, changed);
     return rc == WAIT_OBJECT_0 || rc == WAIT_TIMEOUT;
 }

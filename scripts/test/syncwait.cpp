@@ -276,12 +276,12 @@ static void test_hook(int off)
         WaitForSingleObject(th, 2000);
         CloseHandle(th);
         assert(other.rc == 0);
-        /* Bounded 2 ms timeout when unobserved. */
+        /* Bounded 1 ms timeout when unobserved. */
         be16(0x11042, 1);
         uint64_t tw = qpc_us();
         assert(gt5p_usleep_hook(&ctx, 100) == 1);
         uint64_t dtw = qpc_us() - tw;
-        assert(dtw >= 1000 && dtw < 20000 && !g_ps3_syncwait_ea);
+        assert(dtw >= 400 && dtw < 20000 && !g_ps3_syncwait_ea);
         printf("sync event mode 4: wake %llu us, timeout %llu us\n",
                (unsigned long long)dt_ev, (unsigned long long)dtw);
     }

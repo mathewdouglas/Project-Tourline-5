@@ -185,8 +185,12 @@ Matched-cache Monza results (`ux-*` rows in [scene-cpu-monza.csv](scene-cpu-monz
   the 2 ms timeout frequently (`timeout=3677` vs `wakes=1265`). On 4 CPUs,
   `MLW4` cut `draw_pso_ms` (`2.13->1.65`) and `replay_work_ms` (`7.00->6.53`),
   but the 2 ms wait timeout raised `gfkse_blk` (`12.24->13.21`), leaving
-  FPS `38.71 -> 37.89`. All switches remain default OFF pending tuning the
-  mode 4 fallback timeout and wider confirmation.
+  FPS `38.71 -> 37.89`. Tightening `WaitForSingleObject` from `2 ms` to
+  `1 ms` still produced a capped regression in 1 of 2 runs (`W-m1capped1`
+  `59.29` FPS / `p99 24.97 ms`, `W-m1capped2` `54.30` FPS / `p99 43.54 ms`,
+  `timeout=6234` vs `wakes=952`) because millisecond-granularity Windows
+  waits still stall unobserved polls by 1-2 ms. All switches remain default
+  OFF for 0.6.1.
 
 ### Reproduction
 
