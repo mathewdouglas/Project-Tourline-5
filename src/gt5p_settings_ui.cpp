@@ -730,8 +730,9 @@ const std::vector<Item>& items()
           [](UiSettings& s, int v) { s.throttle_linearity = v != 0; },
           [](int v) { gt5p_patches_apply_throttle_linearity(v != 0); } },
         { L"PATCHES", L"Unlock FPS",
-          L"RPCS3 Unlock FPS patch (GT5 2.11): removes the 30/60 Hz flip-interval cap in "
-          L"menus and races. Off by default. Applies live.",
+          L"Removes the 30/60 Hz render VBlank wait in menus, replays, and races while keeping "
+          L"the 60 Hz race clock and menu timers unchanged (both GT5 01.04 and 02.11). Pair with "
+          L"Vsync Off or VRR. Off by default. Applies live.",
           "GT5_PATCH_UNLOCK_FPS", kOnOff,
           [](const UiSettings& s) { return s.unlock_fps ? 1 : 0; },
           [](UiSettings& s, int v) { s.unlock_fps = v != 0; },

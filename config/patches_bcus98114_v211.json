@@ -2,18 +2,18 @@
   "target": "BCUS98114-v211",
   "patches": [
     {
-      "addr": "0x00185454",
-      "orig": "0x39600001",
-      "new": "0x39600000",
+      "addr": "0x0085D6C0",
+      "orig": "0x8089001C",
+      "new": "0x38800000",
       "guard": "g_gt5_patch_unlock_fps",
-      "note": "Unlock FPS"
+      "note": "Unlock FPS: render VBlank wait target (preserves [root+0x1C])"
     },
     {
-      "addr": "0x00185460",
-      "orig": "0x39600002",
-      "new": "0x39600000",
+      "addr": "0x0085C964",
+      "orig": "0x800A001C",
+      "new": "0x38000000",
       "guard": "g_gt5_patch_unlock_fps",
-      "note": "Unlock FPS"
+      "note": "Unlock FPS: VBlank flip dispatch interval (preserves [root+0x1C])"
     },
     {
       "addr": "0x00423C04",

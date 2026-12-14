@@ -60,7 +60,7 @@ extern "C" bool gt5p_patches_has_chase_cam(void)
 
 extern "C" bool gt5p_patches_has_unlock_fps(void)
 {
-    return GT5P_CHASE_CAM_V211 != 0;
+    return GT5P_CHASE_CAM_BSS != 0u;
 }
 
 extern "C" void gt5p_patches_apply_unlock_fps(bool enabled)

@@ -2,6 +2,13 @@
   "target": "BCUS98114-v104",
   "patches": [
     {
+      "addr": "0x009AE198",
+      "orig": "0x8089001C",
+      "new": "0x38800000",
+      "guard": "g_gt5_patch_unlock_fps",
+      "note": "Unlock FPS: render VBlank wait target (preserves [root+0x1C])"
+    },
+    {
       "addr": "0x0054659C",
       "orig": "0x38000001",
       "new": "0x38000000",
