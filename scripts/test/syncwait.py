@@ -30,6 +30,8 @@ exe = str(folder / "test.exe")
 subprocess.run([exe, "need"], check=True, timeout=20)
 subprocess.run([exe, "park"], check=True, timeout=30)
 env = os.environ.copy()
+env["PS3_USLEEP_SYNCWAIT"] = "3"
+subprocess.run([exe, "dependency"], env=env, check=True, timeout=20)
 env["PS3_USLEEP_SYNCWAIT"] = "0"
 subprocess.run([exe, "off"], env=env, check=True, timeout=20)
 print("syncwait: count, park, wake and rollback passed")

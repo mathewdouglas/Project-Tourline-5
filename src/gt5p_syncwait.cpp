@@ -74,7 +74,8 @@ static int gt5p_usleep_hook(void* vctx, uint64_t usec)
     uint32_t obj, idx, base, row, head, need, floor;
     if (mode < 0) {
         const char* e = getenv("PS3_USLEEP_SYNCWAIT");
-        mode = !e || !e[0] || e[0] == '1' ? 1 : e[0] == '2' ? 2 : 0;
+        mode = !e || !e[0] || e[0] == '1' ? 1 : e[0] == '2' ? 2 :
+            e[0] == '3' && !e[1] ? 3 : 0;
     }
     if (!mode || (uint32_t)ctx->lr != (uint32_t)GT5P_SYNCWAIT_LR) return 0;
     if (!usec || usec >= 1000ull) return 0;
@@ -89,7 +90,7 @@ static int gt5p_usleep_hook(void* vctx, uint64_t usec)
     if (row < base || row >= 0xE0000000u - 16u)
         return ps3_syncwait_park(0, 0, 0, 0, usec);
     head = vm_read16(row);
-    if (!have || obj_c != obj || idx_c != idx || head_c != head) {
+    if (mode == 3 || !have || obj_c != obj || idx_c != idx || head_c != head) {
         need_c = gt5p_sync_need(base, idx);
         obj_c = obj;
         idx_c = idx;
@@ -100,6 +101,12 @@ static int gt5p_usleep_hook(void* vctx, uint64_t usec)
         return ps3_syncwait_park(0, 0, 0, 0, usec);
     need = need_c;
     floor = sync_floor(row);
+    /* Only coalesce the known 100 us poll with a stable outstanding
+     * dependency. A bounded timeout returns to the guest predicate even
+     * for unobserved stores, queue recycling or a changed command list. */
+    if (mode == 3 && usec == 100 && floor < need && need < 0xFFFFu &&
+        vm_read32(obj) == base && vm_read16(row) == head)
+        return ps3_syncwait_dependency(row, 16, need, floor, usec);
     return ps3_syncwait_park(row, 16, need, floor, usec);
 }
 

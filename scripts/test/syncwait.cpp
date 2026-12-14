@@ -117,6 +117,16 @@ static void test_park(void)
     CloseHandle(th);
     assert(wake.rc == 1 && wake.dt < 10000);
 
+    /* Completion occurred after the sample but before registration.
+     * No further store will signal. Use a long deadline to distinguish
+     * a notification from the fallback without timing a 100 us sleep. */
+    t0 = qpc_us();
+    assert(ps3_syncwait_park_ex(row, 16, 5, 0, 40000, 1) == 1);
+    assert(qpc_us() - t0 < 40000 && !g_ps3_syncwait_ea);
+    t0 = qpc_us();
+    assert(ps3_syncwait_dependency(row, 16, 6, 5, 100) == 1);
+    assert(qpc_us() - t0 >= 250 && !g_ps3_syncwait_ea);
+
     for (int i = 1; i < 8; i++) be16(row + (uint32_t)i * 2u, 5);
     ParkRun held = { row, 16, 10, 5, 8000, -1, 0 };
     th = CreateThread(NULL, 0, run_park, &held, 0, NULL);
@@ -231,6 +241,15 @@ static void test_hook(int off)
     assert(g_ps3_syncwait_ea == 0);
     assert(g_ps3_syncwait_need == 1);
     assert(g_ps3_syncwait_floor == 3);
+    if (getenv("PS3_USLEEP_SYNCWAIT") && !strcmp(getenv("PS3_USLEEP_SYNCWAIT"), "3")) {
+        /* Same head, longer command list. A cached target would be stale. */
+        be16(0x1200A, 1);
+        be16(0x12012, 0);
+        be16(0x11042, 1);
+        assert(gt5p_usleep_hook(&ctx, 100) == 1);
+        assert(g_ps3_syncwait_need == 2 && g_ps3_syncwait_floor == 1);
+        assert(!g_ps3_syncwait_ea);
+    }
     puts("sync hook: other callers spin; this poll parks on the row");
 }
 
@@ -243,6 +262,7 @@ int main(int argc, char** argv)
     assert(syncwait_link_tu() == 1);
     if (!strcmp(argv[1], "need")) test_need();
     else if (!strcmp(argv[1], "park")) { test_need(); test_park(); test_hook(0); test_hook_wake(); }
+    else if (!strcmp(argv[1], "dependency")) { test_hook(0); test_hook_wake(); }
     else if (!strcmp(argv[1], "off")) test_hook(1);
     else return 2;
     return 0;
