@@ -730,9 +730,9 @@ const std::vector<Item>& items()
           [](UiSettings& s, int v) { s.throttle_linearity = v != 0; },
           [](int v) { gt5p_patches_apply_throttle_linearity(v != 0); } },
         { L"PATCHES", L"Unlock FPS",
-          L"Removes the 30/60 Hz render VBlank wait in menus, replays, and races while keeping "
-          L"the 60 Hz race clock and menu timers unchanged (both GT5 01.04 and 02.11). Pair with "
-          L"Vsync Off or VRR. Off by default. Applies live.",
+          L"Unlocks the render frame rate during races while keeping the 60 Hz race clock and "
+          L"menu speeds unchanged (both GT5 01.04 and 02.11). Menus remain at native cadence "
+          L"so animations stay normal. Pair with Vsync Off or VRR. Off by default. Applies live.",
           "GT5_PATCH_UNLOCK_FPS", kOnOff,
           [](const UiSettings& s) { return s.unlock_fps ? 1 : 0; },
           [](UiSettings& s, int v) { s.unlock_fps = v != 0; },
@@ -2169,6 +2169,7 @@ int screen_role_seen(const char* b)
                 fprintf(stderr, "[settings-ui] screen %s -> in_race=1\n", b);
             }
             s_in_race = race; s_in_options = options;
+            gt5p_patches_set_in_race(race);
             if (!race) s_race_lb_seen = 0;
             if (options) s_opt_word_seen = 0;
             if (s_dbg_screens > 0) fprintf(stderr, "[settings-ui] %llu ms screen label %s (%.*s)%c",
@@ -3168,6 +3169,7 @@ DWORD WINAPI ui_thread(LPVOID)
         poke_poll();
         toggle_poll();
         cellPad_set_in_race(s_in_race);
+        gt5p_patches_set_in_race(s_in_race);
         game_speed_poll(GetForegroundWindow() == s_game, down);
         top_menu_poll();
         if (s_open && !s_overlay) place();

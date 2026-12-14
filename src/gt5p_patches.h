@@ -30,8 +30,10 @@ void gt5p_patches_apply_chase_cam(bool enabled, int damper, int max_angle);
 /* True when the compiled target has a measured chase-camera BSS address. */
 bool gt5p_patches_has_chase_cam(void);
 
-/* Live toggle for Unlock FPS (issue #53, 02.11 RPCS3 patch). */
+/* Live toggle for Unlock FPS (issue #53, 01.04 & 02.11). Active during races
+ * so menus keep native 30/60 Hz animation pacing without flicker. */
 void gt5p_patches_apply_unlock_fps(bool enabled);
+void gt5p_patches_set_in_race(int in_race);
 bool gt5p_patches_has_unlock_fps(void);
 
 /* Live toggle for Accurate Throttle Linearity (RPCS3 patch, 01.04 & 02.11). */
