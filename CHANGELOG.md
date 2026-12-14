@@ -18,6 +18,7 @@ Render-only `Unlock FPS` for both `01.04` and `02.11` (races unlocked while menu
 ### Changed
 
 - **SPU SIMD helpers, AVX2 index decode & SPU hot-loop V2 fusion (`01.04` & `02.11`):** Added SIMD helper fast paths, AVX2 index decoding in the renderer (`rsx_ix_fast.h`), and V2 basic-block/self-loop fusion in `scripts/spu_w6_merge.py` and `scripts/spu_selfloop.py` (`scripts/test/spu_hotloop_v2.py`).
+- **Verified Release Gate (`8641397`, shipping defaults, Gates 0–4 PASS):** `monza_104` `59.32 FPS` (`+20.33%` vs `49.30` ref; warm runs `59.94`/`59.97`, `QPC>25 = 6.3` down from `9.3`), `solo_tt_104` `59.95 FPS` (`+0.12%`, `0.0` `QPC>25`), `monza_211` `55.15 FPS` (`+14.94%` vs `47.99` ref, `QPC>25 = 29.7` down from `38.0`), `0` PGO stale/mismatch functions on both engines, bit-exact 60-frame replay digest (`0x97FC2E5D8F8F2BC4`), `600/600` exact backbuffer hashes, and `0` B0 MFC golden mismatches. Live FPS HUD smoke verified `gt5p_fpshud` (`395 x 30`, `GT5P_FPS_INDICATOR=2`) with clean rendering and `0` errors.
 
 ## [0.6.0] - 2026-12-14
 
