@@ -88,3 +88,55 @@ These synthetic inputs do not establish a visible game defect, but they also
 do not establish parity. They were open when DXC became the default; FXC is
 the rollback if a visible difference is found. The offline preparer
 (`precompile_shaders.py`) also defaults to DXC now.
+
+## Reusing fragment shaders during first visits
+
+`RSX_FP_SOURCE_MEMO` is an opt-in replay optimization. The existing
+`RSX_FP_MEMO` handles a returning pipeline. This table also recognizes a
+fragment shader when its vertex shader, blend or other pipeline state changes.
+
+- Unset or `0` keeps the existing path.
+- `1` reuses the compiler's source hash to join a pending compile or acquire
+  resident bytecode. Replay still builds and checks the full pipeline key.
+  A missing blob falls back to normal HLSL generation and compilation.
+- `2` regenerates HLSL and compares the resulting compiler hash on eligible
+  repeats. A mismatch always logs `[fp-source] MISMATCH`. With
+  `RSX_PSO_TIMING=1`, the interval reports include pending and resident hits
+  or verification counts. Reports are emitted on full misses, so the last
+  partial interval can be absent.
+
+The replay thread owns 8,192 entries, about 450 KiB total. No HLSL text,
+guest pointers or extra bytecode references persist. The key includes the
+structural program identity, export mode, texture and sampler mappings,
+mask pass and output dithering. Literal fallbacks, border addressing, DLSS
+and motion-vector wrappers, offline library calls and source debugging take
+the original path. The disk format and compiler settings are unchanged.
+
+Run `python scripts/test/fp_source_memo.py` to compile the production lookup
+and publication blocks with stubbed compiler and bytecode responses.
+
+### Cold Monza screen, 2026-12-15
+
+Private incremental builds with existing PGO data, unlocked, separate empty
+shader caches, `RSX_DXC_FAST=1`, `SPU_COH_STRIPE=1`, command checks and PSO
+timing on. Mode 2 logged 1,735 checks on 01.04 and 3,182 on 02.11 with zero
+hash mismatches. Both checks and both 01.04 performance runs had zero command
+reports, PSO failures or dropped/disjoint presents. No image comparison.
+
+One same-executable 01.04 pair, race seconds 2-10, tags
+`s62c-104-neon-cold1checka0` and `s62c-104-neon-cold1checkb1`.
+
+| Measure | Off | On |
+| --- | ---: | ---: |
+| FPS | 51.30 | 46.86 |
+| Process CPU ms/frame | 156.86 | 167.07 |
+| CPU seconds per simulation second | 8.10 | 8.08 |
+| Race clock / wall | 0.99 | 0.97 |
+| p99 interval ms | 36.80 | 64.64 |
+| Intervals over 25 ms | 10.44% | 17.10% |
+
+Across the available whole-boot reports, 335 pending and 2,803 resident hits
+skipped generation. Full misses were 6,748 off and 6,629 on. Reported HLSL
+time was 1,267 and 1,830 ms respectively. These totals cover different work
+and report counts (19 and 18), including menus. The last reported compile
+counts were 1,318 and 1,575. The pair shows no clear net benefit. Keep off.
