@@ -5,6 +5,20 @@ versions follow [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.6.1] - 2026-12-14
+
+Render-only `Unlock FPS` for both `01.04` and `02.11` (races unlocked while menus stay at native cadence and race clocks keep 1x real time), a GT5-styled in-game FPS & telemetry indicator, SPU SIMD / hot-loop V2 fusion and AVX2 index-decode performance gains, plus opt-in scene-pipeline / 2.11 event-wait experiments.
+
+### Added
+
+- **GT5-styled FPS & telemetry indicator (`F1 > VIDEO > FPS indicator`):** Translucent dark-glass top-left HUD bar styled after GT5's telemetry strip (`[video] fps_indicator = "off" | "fps" | "full"`, `GT5P_FPS_INDICATOR`, default `off`, applies live). `FPS only` shows game frame rate; `FPS + stats` adds frame time (ms), Frame Generation FPS (live `2x`/`3x`/`4x` readout when DLSS FG is active), and total process CPU usage (cores and % of logical CPUs). Runs on a lightweight click-through layered window at 4 Hz with zero per-frame work when off.
+- **Render-only Unlock FPS (`01.04` & `02.11`, `F1 > PATCHES > Unlock FPS`):** Extended `Unlock FPS` to both `01.04` and `02.11` using render-only VBlank wait overrides and QPC scene-`dt` scaling (`01.04`: `0x009AE198` + `0x00185E44`; `02.11`: `0x0085D6C0` / `0x0085C964` + `0x001855CC`), gated to races only (`gt5p_patches_set_in_race`) so menus (Top Menu, GT Life, Arcade, Track Selection, Car Selection, Dealership, Showroom) stay at native 30/60 Hz with normal animation speeds and zero UI flicker while races unlock freely at 1.000x real time (`GT5_PATCH_UNLOCK_FPS=2` forces all screens for diagnostics). Default off, applies live.
+- **Opt-in scene-pipeline & 2.11 completion-wait prototypes:** Added experimental default-off modes for direct dirty-state delta tracking (`RSX_PREP_DELTA=1..4`), upstream material resolution (`RSX_MATERIAL=1..4`), direct draw-prep scene list (`RSX_SCENE_LIST=1..4`), and event-based 2.11 completion waits (`PS3_USLEEP_SYNCWAIT=3/4`), together with `scripts/diag/scene_cpu.py`, `scripts/dev_bench.py`, and benchmark data in `docs/scene-pipeline.md` and `docs/scene-cpu-monza.csv`. All remain opt-in for 0.6.1.
+
+### Changed
+
+- **SPU SIMD helpers, AVX2 index decode & SPU hot-loop V2 fusion (`01.04` & `02.11`):** Added SIMD helper fast paths, AVX2 index decoding in the renderer (`rsx_ix_fast.h`), and V2 basic-block/self-loop fusion in `scripts/spu_w6_merge.py` and `scripts/spu_selfloop.py` (`scripts/test/spu_hotloop_v2.py`).
+
 ## [0.6.0] - 2026-12-14
 
 Major CPU performance improvements across both `01.04` and `02.11` (native AVX2+FMA W4 car-geometry VM, asynchronous RSX draw preparation, packet/texture walker fast paths, and SPU W6 dispatch/block-merge codegen), plus fixes for track-selection preview flickering and the 2.11 Master Mod Options hint.
