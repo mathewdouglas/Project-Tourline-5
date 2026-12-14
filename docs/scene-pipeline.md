@@ -1,6 +1,6 @@
 # Scene preparation experiments on 0.6.1
 
-All four experiments are opt-in. No game was launched for this checkpoint.
+All four experiments are opt-in. See the [Monza results](#monza-results) below.
 Use the refreshed runtime patch on 5244db9 together with the matching GT5
 source. The sync hook references the new runtime header even when disabled.
 
@@ -64,7 +64,7 @@ cannot attribute waits to this hook.
 With PS3RECOMP_DIR set to a freshly patched runtime, run
 `python scripts/test/scene_pipeline.py` and `python scripts/test/syncwait.py`
 under the shared test lock. The renderer translation unit also compiled
-with the 01.04 release C flags. Full engine linking is outstanding.
+with the 01.04 release C flags. Both engines subsequently linked.
 
 The production queue ran 60,000 synthetic draws in each mode, including
 wraps, clears, immediate draws and VP updates. No unexpected mismatches.
@@ -76,7 +76,68 @@ index ranges, ordering holes and two distinct view constant slots.
 Sync tests include completion before arm, timer fallback and a changed
 command list at the same head. These checks establish no live speedup.
 
-## Live plan pending user approval
+## Monza results
+
+2026-12-14, cebddf7. Both engines were built incrementally using the
+existing 0.6.1 PGO directories. SHA256 prefixes are 0FFB522BF7F082
+(01.04) and 22BBE18C112D42 (02.11). The profiles predate the changes.
+Both arms include the compiled experiments. No comparison with a separate
+unmodified executable was made. Unlock, frame generation and sync to
+display were off. Runs were serialized using the Monza release routes.
+
+Two verification boots used all three renderer checks, RSX_CMD_CHECK
+and RSX_SRV_SHARE=2 with the stock wait. Both had nonzero coverage and
+no observed mismatches. By draw five million, including menus and loading,
+the delta payload accounted for 1,235,118,104 and 1,214,113,176 bytes
+respectively out of 9,560,000,000. This excludes verification copies,
+headers, VP updates and CPU-side comparisons. The screenshots showed
+plausible races. Pixel equality and stereo rendering were not tested.
+
+The [24 timed boots](scene-cpu-monza.csv) are in execution order. In IDs,
+b means defaults, m material, d delta queue, l scene list, w dependency
+wait. A 4 suffix uses CPU mask 55. On that mask p enables the existing
+prep worker alone, and d requires enabling that worker too. The final
+number is a repetition. The 01.04 route uses car 37 and 02.11 uses car 10.
+Do not compare the two versions as identical scenes.
+
+* **02.11 individual switches.** The first shared control started with
+  zero fast lookup entries and created 279 pipelines. The last created
+  13. CPU improvements in this screen are confounded by cache state.
+  In the dedicated warm W/B/B/W repeat (runs 3 and 4), all four boots
+  loaded 2,338 entries. Mean process CPU per frame was 127.022 ms
+  stock and 127.014 ms with W. CPU seconds per simulated second were
+  7.574 and 7.589. Pair directions split. No repeatable saving.
+* **01.04 renderer combination.** Both initially cold runs slowed the
+  race clock below 0.98x. In the subsequent MDL/B/B/MDL block, stock
+  averaged 59.74 FPS and 120.26 CPU ms/frame, MDL 59.93 and 122.53.
+  Intervals over 25 ms fell in both pairs (6 to 3 and 3 to 2). MDL
+  also created fewer pipelines in each pair. CPU directions split.
+* **02.11 four logical CPUs.** One boot per arm, all initially cold.
+  Stock ran at 37.84 FPS and 97.90 CPU ms/frame. The worker alone
+  ran at 32.65 and 115.83. All changes with the worker ran at 33.43
+  and 110.17. Without worker or deltas, MLW ran at 37.91 and 100.55.
+  A process affinity mask cannot reproduce a different physical CPU.
+
+No default changes. No dropped presents or disjoint reports in the
+measured windows. No full-CPU combined 02.11 confirmation was pursued
+after the individual CPU reductions failed to repeat reliably.
+
+### Reproduction
+
+Use `python scripts/diag/scene_cpu.py <frame.csv> ...` and a sibling
+`.times` per boot. During these runs an external sampler read the game
+process's GetProcessTimes kernel plus user seconds every ~100 ms with
+time.perf_counter() in milliseconds on Windows. It logged one pair per
+line with whitespace separation. The reader interpolates cumulative
+CPU at the first and last present-return QPC in race seconds [2, 10).
+This common window avoids the shortened 02.11 logs. CPU per frame uses
+the number of present intervals. CPU per simulated second divides by
+race-clock progress, and cores divides by elapsed host seconds. This
+includes the entire process and does not measure GPU or system power.
+The p99 uses inclusive interpolation. Test with `python scripts/test/scene_cpu.py`.
+Local evidence is under `D:/pt5-release/061-perf/scene-cebddf7`.
+
+## Protocol for further tests
 
 1. Coordinate exclusive access with the other thread. Use one game at a
    time, separate logs and warmed shader cache copies. Keep the same
