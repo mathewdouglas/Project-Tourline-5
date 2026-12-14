@@ -140,3 +140,48 @@ skipped generation. Full misses were 6,748 off and 6,629 on. Reported HLSL
 time was 1,267 and 1,830 ms respectively. These totals cover different work
 and report counts (19 and 18), including menus. The last reported compile
 counts were 1,318 and 1,575. The pair shows no clear net benefit. Keep off.
+
+## Dynamic sampler binding
+
+`RSX_DRAW_SAMPLERS=1` compiles guest fragment shaders against the
+interpreter's fixed 16-sampler heap. Two root constants carry the draw's
+sampler choice, so the sampler mapping leaves the pipeline key and both the
+pending and resident vertex paths share one pixel shader. Unset or any other
+value keeps static sampler registers. The interpreter and utility shaders
+still use those registers. A rejected root signature falls back to the
+original signature for the session. Learned recipes for this mode are stored
+under `warmup-samp-v1`, separate from the static-sampler recipes.
+
+Sampler text that does not match the generated declaration is refused and
+logged as `[draw-samplers] unsupported source`. Run
+`python scripts/test/draw_samplers.py` to compile the production lowering and
+binding, including every unit and register combination.
+
+### Cold Monza screen, 2026-12-15
+
+Same private incremental executable, unlocked 01.04, separate empty caches,
+`RSX_DXC_FAST=1`, `SPU_COH_STRIPE=1`, command checks and PSO timing. Tags
+`s62c-104-samp2-cold1checkd0` (off) and `s62c-104-samp2-cold1checkc1` (on).
+Both runs had zero command reports, PSO failures, unsupported sources, and
+dropped or disjoint presents. No image comparison. 02.11 was not run.
+
+| Measure | Off | On |
+| --- | ---: | ---: |
+| Race 2-10 s FPS | 50.44 | 47.90 |
+| Race p99 interval ms | 45.53 | 47.45 |
+| Race intervals over 25 ms | 50 | 60 |
+| Race clock / wall | 0.997 | 0.998 |
+| Boot FrameTest FPS | 57.7 | 55.3 |
+| Boot p99 interval ms | 41.5 | 43.0 |
+| Boot intervals over 20 ms | 23.8% | 28.5% |
+| Process cores over 23 s | 8.90 | 8.53 |
+| Reported replay misses | 5,576 | 6,205 |
+| Reported HLSL ms | 898 | 1,260 |
+| Decompile / rewrite ms | 291 / 555 | 447 / 755 |
+| `.dxbc` files | 2,070 | 2,194 |
+
+The first-visit window did not repeat enough sampler combinations to offset
+the heavier dynamic-index compiles. The cache grew and the race was slower.
+Keep off. An earlier executable that left the pending vertex path on static
+samplers (`s62c-104-samp-cold1checkb0` / `a1`) was also slower at 56.9 versus
+53.2 boot FPS. That cut is not in this patch.
