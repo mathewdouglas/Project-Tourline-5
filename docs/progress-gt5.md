@@ -23,7 +23,12 @@ the scene stayed 1280x1080 and full width at 60 FPS:
 The trigger is in how that race was entered: it ran at 30 FPS against
 60 here. Candidates are another mode (GT Mode kart event, two-player,
 a mod debug option) or session state. Nothing was changed.
-Next: the user's route into that race, then `RSX_CAP` of that frame.
+The user confirms Arcade single race with no mod options changed. Two
+more layouts were tested (one Right on the track list: another Kart Space
+layout; two Rights: a road circuit). Both stayed full width. The user's
+minimap matches neither Kart Space layout tested, so the exact layout is
+still unknown. Next: the layout's name from the grid screen, whether it
+recurs, then `RSX_CAP` of that frame.
 
 **2026-12-15, why the 0.6.2 follow-ups gained little: the process runs at a fixed CPU total (01.04/02.11, analysis of saved runs).**
 
