@@ -924,7 +924,8 @@ static int locate_project_root(void)
  *   (GT5 Phase 36); GT5P_RACE_SCOPE=0 leaves them unset.
  * - GT5P_LISTBOX_VTABLE / _RANGE: the settings page's race-pause check (Phase 117).
  * - GT5P_RC_VTABLE: the menu render context, for the PC mouse pointer
- *   (gt5p_mouse.cpp, render_context_vtable; 01.04 only).
+ *   (gt5p_mouse.cpp, render_context_vtable); GT5P_RC_SHIFT its field shift
+ *   from 01.04 (render_context_shift: 2.11 "4,0").
  * - GT5P_PROJECT_VTABLE: the title's UI project containers; the Options hint
  *   follows OptionProject instead of screen files (2.11, Master Mod).
  * - PAD_AUTO_INSTALL: the target's install marker (install_prompt_file). On
@@ -1049,6 +1050,7 @@ static void apply_env_defaults()
         {"GT5P_LISTBOX_VTABLE",  GT5P_LISTBOX_VT,    true},
         {"GT5P_LISTBOX_RANGE",   GT5P_LISTBOX_RANGE, true},
         {"GT5P_RC_VTABLE",       GT5P_RC_VT,         true},
+        {"GT5P_RC_SHIFT",        GT5P_RC_SHIFT,      true},
         {"PAD_AUTO_INSTALL",     GT5P_INSTALL_PROMPT_FILE, auto_install},
         {"SPURS_READY_GATE",     "1",                true},
         {"PS3_LWCOND_REAL",      "1",                gt5},

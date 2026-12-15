@@ -7,7 +7,7 @@ versions follow [SemVer](https://semver.org/).
 
 ### Added
 
-- **Mouse in menus (`01.04`, `F1 > CONTROLLERS > Mouse pointer in menus`, default on):** GT5's menu arrow follows the PC mouse and the focus moves to the item under it; left click is Cross, right click Circle, and any controller or keyboard button hands the arrow back to the focused item (`GT5P_MOUSE_POINTER=0` off).
+- **Mouse in menus (`01.04` and `2.11`, Master Mod included; `F1 > CONTROLLERS > Mouse pointer in menus`, default on):** GT5's menu arrow follows the PC mouse and the focus moves to the item under it; left click is Cross, right click Circle, and any controller or keyboard button hands the arrow back to the focused item (`GT5P_MOUSE_POINTER=0` off).
 - **Gears on any device (#82):** `F1 > WHEEL MAP` binds Gear 1-6 and Reverse to a button of the wheel or of a separate shifter, button box or USB adapter. A shifter adapter that Windows lists as a gamepad can be named in `[wheel] aux_devices` (`PS3_WHEEL_AUX`).
 
 ### Fixed

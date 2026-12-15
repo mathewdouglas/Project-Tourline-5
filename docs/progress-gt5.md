@@ -49,6 +49,33 @@ Windows lists as a gamepad was skipped.
   and the number of a held button 129+.
 - Not checked with hardware. See docs/wheels.md.
 
+**2026-12-16, mouse pointer on 2.11 and the Master Mod.**
+
+- The 2.11 `mRenderContextPS3` vtable is `0x016F34B0` (typeinfo
+  `0x016F3904`, found from the class name; the same search gives 01.04's
+  `0x0186FE80`).
+- Its layout differs from 01.04's. The property accessor stubs (01.04
+  `0x00FC64D4`, 2.11 `0x00DF8BE8`) read follow_cursor at +0x32C/+0x32D
+  instead of +0x328/+0x329, and +0x32D becomes +0x331; +0x1D1/+0x1D2 do not
+  move. A raw dump of the shown context on the 2.11 top menu
+  (`GT5P_MOUSE_PTR_DUMP=1`) put the focus rect at +0x304 (339,910-479,1045),
+  the ratios at +0x314, the target at +0x320 (409,987.5) and the drawn
+  position still at +0x1DC/+0x1E8 (409.3,987.5).
+- `gt5p_mouse.cpp` takes every field through one shift
+  (`render_context_shift` in config/targets.json, `GT5P_RC_SHIFT`, 2.11
+  "4,0", 01.04 none).
+- Scripted 2.11 runs (window shots each second):
+  - top menu: icons every 186 px from x 339; the highlight walked to the
+    cursor and back; a left click on the third icon opened Course Maker;
+  - Course Maker (the same context, about 12 s to load): the highlight moved
+    card to card and the list scrolled down a row to reach the cursor; right
+    click moved the focus to Exit, as Circle does;
+  - Master Mod 2.0.0 (`PS3_FS_OVERLAY` on the installed mod): its top menu
+    starts at x 153 and navigates the same way; a click opened Online Race's
+    popup, whose five rows the highlight walked down; right click closed it.
+- 01.04 rebuilt with the shift code: the same taps and click as before.
+- Not checked: a real mouse on 2.11, other 2.11 screens.
+
 **2026-12-16, PC mouse drives the menus' arrow (01.04, default on, F1
 setting).**
 
@@ -113,7 +140,8 @@ round it.
   `GT5P_MOUSE_POINTER_DBG=1` logs taps and hand-overs.
   `GT5P_MOUSE_TEST="<ms>:<x>,<y>[,L|R];..."` scripts the cursor in UI
   pixels, starting when an arrow is first shown.
-- 2.11 has no measured vtable, so the feature stays off there.
+- 2.11 has no measured vtable, so the feature stays off there (since
+  measured: see the entry above).
 
 Turning follow off was tried first, to keep the game from moving the
 arrow. With follow off the D-pad no longer moves the focus (taps changed

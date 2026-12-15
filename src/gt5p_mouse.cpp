@@ -1,4 +1,4 @@
-/* PC mouse as GT5's menu pointer (01.04).
+/* PC mouse as GT5's menu pointer (01.04 and 2.11).
  *
  * GT5's menus draw an arrow that sits on the focused item: the D-pad (or the
  * stick, which on the menus is also focus navigation) moves the focus one
@@ -18,6 +18,11 @@
  *   +0x32B/+0x32C  both nonzero on the context whose pointer is shown
  *   +0x300..+0x30C focused item's rect x0, y0, x1, y1 (UI pixels); the
  *                  target is the point at ratios +0x310/+0x314 inside it
+ * 2.11 (vtable 0x016F34B0) has the +0x300..+0x33F block 4 bytes later and
+ * the drawn position in place (render_context_shift "4,0": its accessor
+ * stubs at 0x00DF8BE8 read follow_cursor at +0x32C/+0x32D, and a live dump
+ * put the focus rect at +0x304 and the target at +0x320).
+ * GT5P_MOUSE_PTR_DUMP=1 adds the raw words to GT5P_MOUSE_PTR_LOG.
  *
  * With GT5P_MOUSE_POINTER on (default 1 where the vtable is known; =0 off):
  *   - moving the PC mouse over the game puts the arrow under the cursor
@@ -91,6 +96,25 @@ uint32_t rc_vtable()
     return vt;
 }
 
+/* Field offsets are 01.04's; other executables shift them (GT5P_RC_SHIFT =
+ * "<pointer block>,<drawn position>", bytes added to the +0x300..+0x33F and
+ * +0x1D4..+0x1EF fields; render_context_shift in config/targets.json). */
+int rc_shift(int which)
+{
+    static int sh[2] = {-1000, 0};
+    if (sh[0] == -1000) {
+        sh[0] = 0;
+        if (const char* e = getenv("GT5P_RC_SHIFT")) sscanf(e, "%d,%d", &sh[0], &sh[1]);
+    }
+    return sh[which];
+}
+inline uint32_t O(uint32_t o104)
+{
+    if (o104 >= 0x300 && o104 < 0x340) return o104 + rc_shift(0);
+    if (o104 >= 0x1D4 && o104 < 0x1F0) return o104 + rc_shift(1);
+    return o104;
+}
+
 void scan_range(unsigned long long* lo, unsigned long long* hi)
 {
     *lo = 0x40000000ull; *hi = 0x50000000ull;
@@ -158,14 +182,14 @@ struct Scanner {
 
 Scanner s_scan;
 
-bool is_rc(uint32_t a) { return a && readable(a, 0x340) && be32(vm_base + a) == rc_vtable(); }
-bool rc_active(uint32_t a) { return is_rc(a) && vm_base[a + 0x32B] && vm_base[a + 0x32C]; }
+bool is_rc(uint32_t a) { return a && readable(a, 0x380) && be32(vm_base + a) == rc_vtable(); }
+bool rc_active(uint32_t a) { return is_rc(a) && vm_base[a + O(0x32B)] && vm_base[a + O(0x32C)]; }
 
 struct Rect { float x0, y0, x1, y1; };
 Rect rc_rect(uint32_t a)
 {
     const uint8_t* p = vm_base + a;
-    return {bef(p + 0x300), bef(p + 0x304), bef(p + 0x308), bef(p + 0x30C)};
+    return {bef(p + O(0x300)), bef(p + O(0x304)), bef(p + O(0x308)), bef(p + O(0x30C))};
 }
 bool rect_valid(const Rect& r) { return r.x1 > r.x0 && r.y1 > r.y0 && r.x1 - r.x0 < 4000.f && r.y1 - r.y0 < 4000.f; }
 bool rect_same(const Rect& a, const Rect& b)
@@ -211,10 +235,10 @@ void give_back(bool snap)
         if (snap) {
             const Rect r = rc_rect(s_p.freed);
             if (rect_valid(r)) {
-                const float rx = bef(p + 0x310), ry = bef(p + 0x314);
-                wbef(p + 0x31C, r.x0 + (r.x1 - r.x0) * (rx >= 0.f && rx <= 1.f ? rx : 0.5f));
-                wbef(p + 0x320, r.y0 + (r.y1 - r.y0) * (ry >= 0.f && ry <= 1.f ? ry : 0.5f));
-                p[0x32A] = 1;
+                const float rx = bef(p + O(0x310)), ry = bef(p + O(0x314));
+                wbef(p + O(0x31C), r.x0 + (r.x1 - r.x0) * (rx >= 0.f && rx <= 1.f ? rx : 0.5f));
+                wbef(p + O(0x320), r.y0 + (r.y1 - r.y0) * (ry >= 0.f && ry <= 1.f ? ry : 0.5f));
+                p[O(0x32A)] = 1;
             }
         }
     }
@@ -336,10 +360,20 @@ void log_contexts(ULONGLONG now)
         if (!is_rc(a)) continue;
         const uint8_t* p = vm_base + a;
         fprintf(stderr, "[mouse-ptr] %llu rc %08X tgt %.1f,%.1f drawn %.1f,%.1f fol %u%u flags %02X%02X%02X%02X mode %u rect %.1f %.1f %.1f %.1f r %.2f %.2f%s\n",
-                now, a, bef(p + 0x31C), bef(p + 0x320), bef(p + 0x1DC), bef(p + 0x1E8),
-                p[0x328], p[0x329], p[0x32A], p[0x32B], p[0x32C], p[0x32D], be32(p + 0x330),
-                bef(p + 0x300), bef(p + 0x304), bef(p + 0x308), bef(p + 0x30C), bef(p + 0x310), bef(p + 0x314),
+                now, a, bef(p + O(0x31C)), bef(p + O(0x320)), bef(p + O(0x1DC)), bef(p + O(0x1E8)),
+                p[O(0x328)], p[O(0x329)], p[O(0x32A)], p[O(0x32B)], p[O(0x32C)], p[O(0x32D)], be32(p + O(0x330)),
+                bef(p + O(0x300)), bef(p + O(0x304)), bef(p + O(0x308)), bef(p + O(0x30C)), bef(p + O(0x310)), bef(p + O(0x314)),
                 a == s_p.rc ? (s_p.mouse ? " <mouse" : " <active") : "");
+        static int dump = -1;  /* GT5P_MOUSE_PTR_DUMP=1: raw words for layout work */
+        if (dump < 0) dump = env_int("GT5P_MOUSE_PTR_DUMP", 0);
+        if (dump) {
+            for (uint32_t o = 0x1C0; o < 0x360; o += 0x20) {
+                if (o == 0x200) o = 0x2E0;
+                fprintf(stderr, "[mouse-ptr]   %08X+%03X", a, o);
+                for (uint32_t k = 0; k < 0x20; k += 4) fprintf(stderr, " %08X", be32(p + o + k));
+                fprintf(stderr, "\n");
+            }
+        }
     }
 }
 
@@ -447,10 +481,10 @@ extern "C" void gt5p_mouse_poll(void* game_hwnd, int in_race, int page_up)
      * next poll puts it back under the cursor. */
     s_p.freed = s_p.rc;
     s_p.ux = ux; s_p.uy = uy;
-    if (fabsf(bef(p + 0x31C) - ux) > 0.25f || fabsf(bef(p + 0x320) - uy) > 0.25f) {
-        wbef(p + 0x31C, ux); wbef(p + 0x320, uy);
-        wbef(p + 0x1DC, ux); wbef(p + 0x1E8, uy);
-        p[0x32A] = 1;
+    if (fabsf(bef(p + O(0x31C)) - ux) > 0.25f || fabsf(bef(p + O(0x320)) - uy) > 0.25f) {
+        wbef(p + O(0x31C), ux); wbef(p + O(0x320), uy);
+        wbef(p + O(0x1DC), ux); wbef(p + O(0x1E8), uy);
+        p[O(0x32A)] = 1;
     }
 
     const Rect r = rc_rect(s_p.rc);

@@ -138,6 +138,11 @@ string(JSON GT5P_RC_VT ERROR_VARIABLE GT5P_RC_VT_ERR GET "${GT5P_T}" render_cont
 if(GT5P_RC_VT_ERR)
     set(GT5P_RC_VT "")
 endif()
+# Its field shift from 01.04's layout ("<pointer block>,<drawn position>"); absent: none.
+string(JSON GT5P_RC_SHIFT ERROR_VARIABLE GT5P_RC_SHIFT_ERR GET "${GT5P_T}" render_context_shift)
+if(GT5P_RC_SHIFT_ERR)
+    set(GT5P_RC_SHIFT "")
+endif()
 # Where those objects live (the guest heap); absent: the settings page's default.
 string(JSON GT5P_LISTBOX_RANGE ERROR_VARIABLE GT5P_LISTBOX_RANGE_ERR GET "${GT5P_T}" menu_listbox_range)
 if(GT5P_LISTBOX_RANGE_ERR)
@@ -419,6 +424,7 @@ set(GT5P_MAIN_DEFS
     "GT5P_LISTBOX_VT=\"${GT5P_LISTBOX_VT}\""
     "GT5P_LISTBOX_RANGE=\"${GT5P_LISTBOX_RANGE}\""
     "GT5P_RC_VT=\"${GT5P_RC_VT}\""
+    "GT5P_RC_SHIFT=\"${GT5P_RC_SHIFT}\""
     "GT5P_ASPECT_ADDR=\"${GT5P_ASPECT_ADDR}\""
     "GT5P_UI_ASPECT_ADDR=\"${GT5P_UI_ASPECT_ADDR}\""
     "GT5P_CAM_ASPECT_ADDR=\"${GT5P_CAM_ASPECT_ADDR}\"")

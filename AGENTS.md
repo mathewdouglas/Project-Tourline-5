@@ -9,6 +9,12 @@ stale saved LR stopped 2.11's guest exception search at `func_00A3A984`
 any device's button; `wheel.aux_devices` / `PS3_WHEEL_AUX` opens a named
 gamepad-class shifter adapter. See progress-gt5.md.
 
+Mouse in menus on 2.11 (2026-12-16). Vtable `0x016F34B0`; the pointer
+block (+0x300..+0x33F) sits 4 bytes later than 01.04's, the drawn position
+does not move (`render_context_shift` "4,0", `GT5P_RC_SHIFT`). Checked on
+stock 2.11 (top menu, Course Maker's scrolling cards) and with the Master
+Mod (its wider top menu, Online Race popup). See progress-gt5.md.
+
 Mouse in menus (2026-12-16, default on, 01.04). `src/gt5p_mouse.cpp`
 puts GT5's menu arrow under the PC cursor and steers the focus toward it
 with injected D-pad taps. Clicks become Cross and Circle, and any pad or
