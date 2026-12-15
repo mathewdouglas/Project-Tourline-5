@@ -1,5 +1,30 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-15, Kart Space boxed at 21:9 (2.11, Master Mod 2.0.0): not reproduced from Arcade.**
+
+User report (0.6.1 debug export, 3440x1440, ultrawide, DLAA, FG 2x,
+VRR, borderless, about 28 min of play): the race scene was a 693x624
+surface at `0x1980000` (second target `0x2EC0000` 693x1245). It showed
+1:1 at guest (573,228) in the 1280x1080 frame with black around it.
+The game ran that race at 30 FPS: `[present-thread]` reports 151 frames
+per 5 s. An earlier screen in the same session made an 832x702 target,
+which is 0.65 of 1280x1080. The target sizing (`RSX_RT_CAP_VP`) cannot
+produce 693x624 from a 1280x1080 surface with an offset viewport, so the
+game itself chose that clip.
+
+Live, 0.6.1 `gt5_211.exe`, mod overlay, isolated root with a copy of the
+2.11 save: the stock Cross-through Arcade route lands on Kart Space
+(`RaceStart` `55/04` never fires there; use `RaceAssets`). In five runs
+the scene stayed 1280x1080 and full width at 60 FPS:
+- cockpit, bumper and chase cameras (Select);
+- the pause bar (Start);
+- the user's exact AA/FG/VRR/window settings.
+
+The trigger is in how that race was entered: it ran at 30 FPS against
+60 here. Candidates are another mode (GT Mode kart event, two-player,
+a mod debug option) or session state. Nothing was changed.
+Next: the user's route into that race, then `RSX_CAP` of that frame.
+
 **2026-12-15, why the 0.6.2 follow-ups gained little: the process runs at a fixed CPU total (01.04/02.11, analysis of saved runs).**
 
 No new runs. The benchmark stage `D:\pt5-release\bench-775e252-monza`
