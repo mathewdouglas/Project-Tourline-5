@@ -1,5 +1,65 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-15, why the 0.6.2 follow-ups gained little: the process runs at a fixed CPU total (01.04/02.11, analysis of saved runs).**
+
+No new runs. The benchmark stage `D:\pt5-release\bench-775e252-monza`
+was removed during a file cleanup, so a planned current-build
+`GT5P_FRAMEREC` critical-path record failed before boot. Inputs: all 41
+saved `s62*` Monza runs in `D:\pt5-release\061-perf\spu-062` (0.6.1,
+0.6.2, b and c builds, warm and cold, both targets). Per-thread CPU comes
+from each run's 23 s `.cpu.txt` window. FPS comes from race seconds 2-10,
+so ms/frame is approximate. The script is not tracked.
+
+- **Process CPU is nearly constant.** Every run used 8.0-8.9 of the
+  i5-12400F's 12 logical CPUs (6 cores). That includes warm, cold,
+  `RSX_CMD_CHECK` and every switch tested. Warm 01.04 runs used
+  8.03-8.42 cores at 71.0-74.2 FPS (111-119 ms/frame). Warm 02.11 runs
+  used 8.19-8.48 cores at 65.9-68.0 FPS. FPS is roughly 8.3 cores
+  divided by CPU per frame. With about 2.3 SMT siblings also busy, the
+  six physical cores leave little headroom. A saving on one thread lets
+  other threads run more. It does not add frames unless total CPU per
+  frame falls.
+- **Where the 8.3 cores go (warm 01.04, 0.6.2c `stripe1`).**
+  - SPU lanes: 4.26 cores, about half the process.
+  - `present-replay`: 0.69.
+  - `gFKsE`: 0.66.
+  - Unnamed thread: 0.56.
+  - `9qstY`: 0.46.
+  - `spurs-jc`: 0.45.
+  - Walker `present`: 0.42.
+
+  `9qstY` and `spurs-jc` stay within 0.42-0.50 cores at every FPS. They
+  look tied to the simulation and audio rates, not the frame rate.
+- **Sizes of the follow-ups.**
+  - Vertex-shader lookup saved 0.22 ms/frame.
+  - The draw-record ceiling was 1.65 ms.
+  - `RSX_SMP_COMPACT` saved 0.1-0.25 cores.
+  - Lock-line striping left CPU per frame flat or higher (FPS +1.1, inside
+    the 71.0-73.6 control spread).
+
+  Against roughly 114 ms/frame, each is at most about 1-2%. That matches
+  what was measured. The walker was 83% of the frame in the 2026-12-12
+  critical path (about 50 FPS). It is now 0.42 cores, about 5.7 ms/frame,
+  so walker-side work had little left to save. Those profiles predate
+  the 0.6.0/0.6.1 scene and draw-state changes.
+- **Noise.** Identical warm configurations varied by 1.1-3.7 FPS
+  (`off1-3` 72.47-73.61, `061-u1/u2` 70.42/74.16). Cold runs with
+  `RSX_DXC_FAST=1` and the feature off measured 46.30-51.30 FPS. Feature-on
+  cold runs measured 44.32-47.90. These are single boots with no ordering
+  control, so the `RSX_FP_SOURCE_MEMO` and `RSX_DRAW_SAMPLERS` results lean
+  negative but are not established. Cold race FPS measures how much compile
+  work landed in the window. It does not measure first-visit smoothness.
+
+Next measurements before more single-stage work:
+1. Rebuild the benchmark stage.
+2. Take a current-build `critpath.py` record.
+3. Split SPU-lane CPU into useful work and polling or lock-line waiting:
+   `lanecomp.py`, plus `patches/experiments/lockline-prof`.
+4. Judge changes by total process CPU per frame over at least three ABBA
+   pairs.
+5. For cold shaders, measure compile-queue drain time and interpreted or
+   held draws, not race FPS.
+
 **2026-12-13, moving TrackList photos and car selection (01.04, local 0.6.0).**
 
 The two menu faults had separate causes. The private boot command omitted
