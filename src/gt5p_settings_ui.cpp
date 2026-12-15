@@ -127,7 +127,7 @@ struct Item {
     void (*set)(UiSettings&, int);
     void (*apply)(int);                      /* live; nullptr: after a restart */
     int key = -1;                            /* a keyboard binding: its button (gt5p_keymap.h) */
-    int wmap = -1;                           /* a wheel mapping slot (0..3 axes, 4..15 buttons) */
+    int wmap = -1;                           /* a wheel mapping slot (0..3 axes, 4..26 buttons) */
     bool text = false;                       /* typed text (the player name), not a list */
 };
 
@@ -198,10 +198,12 @@ void wheel_ffb_apply(int which, int v)
 enum { kPresetAuto = 0, kPresetG29, kPresetG920, kPresetG27, kPresetThrustmaster, kPresetCustom };
 static const char* const kWheelAxisNames[8] = { "X", "Y", "Z", "RX", "RY", "RZ", "S0", "S1" };
 static const char* const kWheelPedalKeys[3] = { "throttle", "brake", "clutch" };
-/* 16 G27 buttons (including button-based D-pad for wheels without a POV hat)
- * exposed on the 2-column WHEEL MAP page (slots 4..19). */
+/* 23 G27 buttons (including button-based D-pad for wheels without a POV hat,
+ * and the H-shifter's gears for a shifter on its own USB adapter, #82)
+ * exposed on the 2-column WHEEL MAP page (slots 4..26). */
 struct WheelBtnSlot { const char* key; const wchar_t* label; };
-static const WheelBtnSlot kWheelBtnSlots[16] = {
+enum { kWheelBtnN = 23, kWheelBtnEnd = 4 + kWheelBtnN };
+static const WheelBtnSlot kWheelBtnSlots[kWheelBtnN] = {
     { "r1",       L"Shift Up (R1)" },
     { "l1",       L"Shift Down (L1)" },
     { "cross",    L"Cross" },
@@ -218,6 +220,13 @@ static const WheelBtnSlot kWheelBtnSlots[16] = {
     { "down",     L"D-Pad Down" },
     { "left",     L"D-Pad Left" },
     { "right",    L"D-Pad Right" },
+    { "gear1",    L"Gear 1" },
+    { "gear2",    L"Gear 2" },
+    { "gear3",    L"Gear 3" },
+    { "gear4",    L"Gear 4" },
+    { "gear5",    L"Gear 5" },
+    { "gear6",    L"Gear 6" },
+    { "gearr",    L"Reverse" },
 };
 
 int wheel_preset_id(const std::string& p)
@@ -589,6 +598,8 @@ const std::vector<Item>& items()
         WMAP_BTN(8, L"Square"), WMAP_BTN(9, L"Triangle"), WMAP_BTN(10, L"L2"), WMAP_BTN(11, L"R2"),
         WMAP_BTN(12, L"L3"), WMAP_BTN(13, L"R3"), WMAP_BTN(14, L"Start"), WMAP_BTN(15, L"Select"),
         WMAP_BTN(16, L"D-Pad Up"), WMAP_BTN(17, L"D-Pad Down"), WMAP_BTN(18, L"D-Pad Left"), WMAP_BTN(19, L"D-Pad Right"),
+        WMAP_BTN(20, L"Gear 1"), WMAP_BTN(21, L"Gear 2"), WMAP_BTN(22, L"Gear 3"), WMAP_BTN(23, L"Gear 4"),
+        WMAP_BTN(24, L"Gear 5"), WMAP_BTN(25, L"Gear 6"), WMAP_BTN(26, L"Reverse"),
         KEY_ITEM(0, L"Cross"),  KEY_ITEM(1, L"Circle"), KEY_ITEM(2, L"Square"), KEY_ITEM(3, L"Triangle"),
         KEY_ITEM(4, L"L1"),     KEY_ITEM(5, L"R1"),     KEY_ITEM(6, L"L2"),     KEY_ITEM(7, L"R2"),
         KEY_ITEM(8, L"L3"), KEY_ITEM(9, L"R3"), KEY_ITEM(10, L"Start"), KEY_ITEM(11, L"Select"),
@@ -886,7 +897,8 @@ bool is_button(int id) { return id == kRowRestart || id == kRowClose || id == kR
 
 /* The Keyboard & Wheel Map pages: bindings in two columns. */
 const int kKeyY = 144, kKeyH = 36, kKeyFieldW = 130;
-const int kWmapY = 140, kWmapPitch = 34, kWmapH = 30;
+/* Wheel map: 27 slots (4 axes, 23 buttons), 14 to a column, ending above the help line. */
+const int kWmapY = 140, kWmapPitch = 27, kWmapH = 24, kWmapRows = 14;
 bool keyboard_page();
 bool wheel_page();
 bool wheel_map_page();
@@ -977,9 +989,9 @@ std::vector<Slot> layout(const std::vector<int>& r)
             out.push_back({ x0, x0 + (kPx1 - kPx0) / 2 - 42, kKeyY + (k % 8) * kKeyH });
         }
         else if (id >= 0 && items()[id].wmap >= 0) {
-            const int k = items()[id].wmap, col = k / 10;
+            const int k = items()[id].wmap, col = k / kWmapRows;
             const int x0 = col ? kW / 2 + 12 : kPx0 + 30;
-            out.push_back({ x0, x0 + (kPx1 - kPx0) / 2 - 42, kWmapY + (k % 10) * kWmapPitch });
+            out.push_back({ x0, x0 + (kPx1 - kPx0) / 2 - 42, kWmapY + (k % kWmapRows) * kWmapPitch });
         }
         else if (id >= 0) { out.push_back({ kPx0 + 28, kPx1 - 28, y }); y += pitch; }
         else { out.push_back({ bx, bx + kBtnW, kBtnY }); bx += kBtnW + kBtnGap; }
@@ -1358,7 +1370,7 @@ std::wstring wheel_slot_display(const UiSettings& s, int slot)
         if (inv != std::string::npos) return widen(up.substr(0, inv)) + L" (inv)";
         return widen(up);
     }
-    if (slot >= 4 && slot < 20) {
+    if (slot >= 4 && slot < kWheelBtnEnd) {
         std::string v = wheel_kv_get(s.wheel_buttons, kWheelBtnSlots[slot - 4].key);
         if (v.empty()) return L"Auto";
         int b = atoi(v.c_str());
@@ -1400,7 +1412,7 @@ void wheel_clear_slot(int id)
         std::string next = (_stricmp(cur.c_str(), "NONE") == 0) ? "" : "NONE";
         s_edit.wheel_pedals = wheel_kv_set(s_edit.wheel_pedals, pk, next);
         wheel_map_save_and_apply(std::wstring(items()[id].label) + (next.empty() ? L" set to Auto." : L" cleared."));
-    } else if (slot >= 4 && slot < 20) {
+    } else if (slot >= 4 && slot < kWheelBtnEnd) {
         s_edit.wheel_buttons = wheel_kv_set(s_edit.wheel_buttons, kWheelBtnSlots[slot - 4].key, "0");
         wheel_map_save_and_apply(std::wstring(items()[id].label) + L" cleared.");
     }
@@ -1456,7 +1468,7 @@ bool poll_wheel_capture()
             wheel_map_save_and_apply(std::wstring(items()[id].label) + L" -> " + widen(kWheelAxisNames[best]) + L".");
             return true;
         }
-    } else if (slot >= 4 && slot < 20) {
+    } else if (slot >= 4 && slot < kWheelBtnEnd) {
         int btn1 = 0;
         const uint32_t newly0 = now.buttons & ~s_wcap_base.buttons;
         if (newly0) {
@@ -1473,7 +1485,7 @@ bool poll_wheel_capture()
             s_edit.wheel_preset = "custom";
             const std::string num = std::to_string(btn1);
             /* Clear any other slot in WHEEL MAP that already used this button. */
-            for (int j = 0; j < 16; j++) {
+            for (int j = 0; j < kWheelBtnN; j++) {
                 if (j + 4 == slot) continue;
                 std::string ex = wheel_kv_get(s_edit.wheel_buttons, kWheelBtnSlots[j].key);
                 if (!ex.empty() && atoi(ex.c_str()) == btn1)
@@ -1906,6 +1918,15 @@ void paint(HDC dc)
                          raw.name, raw.vid, raw.pid, raw.ffb ? " FFB" : "",
                          raw.axis[0], raw.axis[1], raw.axis[5], raw.axis[6]);
             wheel_line = widen(buf);
+            /* Extra button devices (a USB shifter adapter, #82) and the first held button 129+. */
+            if (raw.aux_count > 0) {
+                int held_aux = 0;
+                for (int b = 96; b < 224 && !held_aux; b++)
+                    if (raw.buttons_ext[b / 32] & (1u << (b & 31))) held_aux = b + 33;
+                snprintf(buf, sizeof buf, "   + %s%s", raw.aux_name, raw.aux_count > 1 ? " and more" : "");
+                wheel_line += widen(buf);
+                if (held_aux) wheel_line += L"  Btn " + std::to_wstring(held_aux);
+            }
         } else if (raw.hint[0]) {
             wheel_line = L"Wheel: " + widen(raw.hint);
         } else {
@@ -2815,8 +2836,8 @@ void activate(int dir)
         return;
     }
     if (r[s_sel] >= 0 && items()[r[s_sel]].wmap >= 0) {  /* the other column, same line */
-        const int other = wmap_item((items()[r[s_sel]].wmap + 10) % 20);
-        for (int i = 0; i < (int)r.size(); i++) if (r[i] == other) s_sel = i;
+        const int other = wmap_item((items()[r[s_sel]].wmap + kWmapRows) % (2 * kWmapRows));
+        for (int i = 0; other >= 0 && i < (int)r.size(); i++) if (r[i] == other) s_sel = i;
         return;
     }
     if (r[s_sel] >= 0) { change(r[s_sel], dir); return; }

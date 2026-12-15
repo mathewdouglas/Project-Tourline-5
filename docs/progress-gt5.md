@@ -1,5 +1,54 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-16, #119 (2.11 "exited with code 1") and #82 (gears on any device).**
+
+#119. The report (2.11, Master Mod plus an engine sound mod, GT-R time
+trial at the Nürburgring, 0.6.1) ends with `[guest-eh] throw of type
+0x016BBAC0 not delivered: frame 4 (0x00A3A98C in 0x00A3A984) ends the
+search`, then terminate. The type is `std::length_error` (typeinfo name
+`St12length_error`).
+
+- The port's guest exception search (`src/gt5p_guest_eh.cpp`) reads each
+  frame's saved LR. `func_00A3A984` was reached through `bctrl`, and the
+  lifter emitted `bctrl` (and `blrl`, `b<cond>ctrl`, `b<cond>lrl`) as a bare
+  `ps3_indirect_call` without setting LR, which `bl` and the hardware do.
+  The callee saved the stale LR `0x00A3A98C`, left by its own prologue's
+  call to the register-save helper. That address is in no call-site range
+  of the function's LSDA (dumped from `.eh_frame`), so the search stopped.
+- The real return address `0x00A3A9C0` is in call site `0xA3A9BC-0xA3A9E4`,
+  which has no landing pad, so the search goes on to the caller and on to
+  the script native-call wrapper `0x009DA95C`, the armed catch site. On a
+  console that is where it lands.
+- Fix, in the runtime's `tools/ppu_lifter.py`: those forms store
+  `ctx->lr = <insn + 4>` before dispatching. `PPU_LIFT_ICALL_LR=0` at lift
+  time gives the old code. **Re-lift both targets after pulling** (PPU lift
+  plus its post-lift steps). Test `scripts/test/ppu_icall_lr.py` lifts a
+  synthetic ELF both ways.
+- Re-lift checks: 2.11 80,566 functions and 01.04 84,813, unchanged. Every
+  diff line against the previous lift is an LR store, apart from two
+  `extern` lines the header already declares (and a CRLF-only difference in
+  one 01.04 chunk's old copy).
+- 01.04 Monza race (scripted route, unlock FPS): reached the race, 68.1 FPS
+  over 20 s, picture normal, no `[guest-eh]`, recursion-cap or missing-entry
+  lines.
+- Not checked: the reporter's route (the Master Mod is not on this
+  machine). Delivery only means the game handles the `length_error` as a
+  console would; why it was thrown (possibly the mods' data) is not known.
+  The PGO profiles are stale for the re-lifted chunks.
+
+#82. A G27 H-shifter on its own USB adapter, beside a G923. The runtime
+already reads up to four extra DirectInput devices as buttons 129..256 and
+has gear1..gear6/gearr bindings; F1 did not offer them, and an adapter that
+Windows lists as a gamepad was skipped.
+
+- F1 > WHEEL MAP has Gear 1-6 and Reverse rows (27 slots, 14 to a column),
+  captured from any device's button like the others.
+- `wheel.aux_devices` / `PS3_WHEEL_AUX=<name>;<name>` opens devices whose
+  name contains one, gamepads included (runtime `wheel_host_win.c`).
+- The WHEEL / WHEEL MAP telemetry line shows the first opened extra device
+  and the number of a held button 129+.
+- Not checked with hardware. See docs/wheels.md.
+
 **2026-12-16, PC mouse drives the menus' arrow (01.04, default on, F1
 setting).**
 

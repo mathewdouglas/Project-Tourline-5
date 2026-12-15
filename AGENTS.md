@@ -1,5 +1,14 @@
 # AGENTS.md
 
+Indirect calls set LR (2026-12-16, #119; **re-lift both targets**). The
+runtime lifter now stores the return address before `bctrl`, `blrl` and their
+conditional forms, as `bl` does (`PPU_LIFT_ICALL_LR=0` at lift: old code). A
+stale saved LR stopped 2.11's guest exception search at `func_00A3A984`
+(`std::length_error` not delivered, exit code 1). Test
+`scripts/test/ppu_icall_lr.py`. #82: F1 WHEEL MAP binds Gear 1-6/Reverse to
+any device's button; `wheel.aux_devices` / `PS3_WHEEL_AUX` opens a named
+gamepad-class shifter adapter. See progress-gt5.md.
+
 Mouse in menus (2026-12-16, default on, 01.04). `src/gt5p_mouse.cpp`
 puts GT5's menu arrow under the PC cursor and steers the focus toward it
 with injected D-pad taps. Clicks become Cross and Circle, and any pad or

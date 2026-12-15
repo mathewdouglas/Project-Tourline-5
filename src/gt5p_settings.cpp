@@ -49,7 +49,7 @@ const char* const kEnvNames[] = {
     "GT5P_COCKPIT_FOV_MODE", "GT5P_COCKPIT_FOV_DEG", "GT5P_COCKPIT_FOV_ADD",
     "PS3_WHEEL", "PS3_WHEEL_RANGE", "PS3_WHEEL_FFB", "PS3_WHEEL_FFB_INVERT", "PS3_WHEEL_FFB_SPRING",
     "PS3_WHEEL_FFB_MIN", "PS3_WHEEL_FFB_MUTE",
-    "PS3_WHEEL_STEER", "PS3_WHEEL_PEDALS", "PS3_WHEEL_BUTTONS",
+    "PS3_WHEEL_STEER", "PS3_WHEEL_PEDALS", "PS3_WHEEL_BUTTONS", "PS3_WHEEL_AUX",
     "GT5P_CAR_DETAIL", "GT5P_TRACK_DETAIL", "GT5P_SIMPLEST_MODELS",
     "GT5P_CAR_SHADOWS", "GT5P_CAR_REFLECTIONS", "GT5P_SHADOW_DIST", "GT5P_SHADOW_CASCADES",
 };
@@ -254,7 +254,7 @@ bool known_key(std::string_view section, std::string_view key)
         {"input", "speed_hotkey_key"},
         {"wheel", "enabled"}, {"wheel", "rotation"}, {"wheel", "ffb_strength"}, {"wheel", "ffb_invert"},
         {"wheel", "ffb_springs"}, {"wheel", "ffb_min_force"}, {"wheel", "ffb_pause"},
-        {"wheel", "preset"}, {"wheel", "steer"}, {"wheel", "pedals"}, {"wheel", "buttons"},
+        {"wheel", "preset"}, {"wheel", "steer"}, {"wheel", "pedals"}, {"wheel", "buttons"}, {"wheel", "aux_devices"},
         {"game", "skip_movie"},       {"game", "smooth_colour"},    {"game", "anisotropy"},
         {"game", "looser_chase_camera"}, {"game", "chase_cam_damper"}, {"game", "chase_cam_max_angle"},
         {"game", "cockpit_fov_mode"}, {"game", "cockpit_fov_deg"}, {"game", "cockpit_fov_add"},
@@ -555,6 +555,9 @@ void parse_into(const toml::table& tbl, Gt5pSettings& s)
     if (auto n = tbl["wheel"]["buttons"]) {
         if (auto v = n.value<std::string>()) s.wheel_buttons = *v;
     }
+    if (auto n = tbl["wheel"]["aux_devices"]) {
+        if (auto v = n.value<std::string>()) s.wheel_aux = *v;
+    }
     read_audio_output(tbl["audio"]["output"], s.audio_channels);
     read_vblank(tbl["performance"]["vblank_hz"], s.vblank_hz100);
     read_lane_cores(tbl["performance"]["lane_pinning"], s.lane_cores);
@@ -624,6 +627,7 @@ void apply_env(const Gt5pSettings& s)
     if (!s.wheel_steer.empty()) set_default_env("PS3_WHEEL_STEER", s.wheel_steer.c_str());
     if (!s.wheel_pedals.empty()) set_default_env("PS3_WHEEL_PEDALS", s.wheel_pedals.c_str());
     if (!s.wheel_buttons.empty()) set_default_env("PS3_WHEEL_BUTTONS", s.wheel_buttons.c_str());
+    if (!s.wheel_aux.empty()) set_default_env("PS3_WHEEL_AUX", s.wheel_aux.c_str());
     /* The screen whose first read starts the presses (cellPad.c). */
     /* GT5P_MOVIE_SCREEN: the target's opening-movie screen (src/main.cpp,
      * config/targets.json movie_screen); Prologue's script name otherwise. */
@@ -750,6 +754,7 @@ void reflect_env(Gt5pSettings& s)
     if (const char* e = getenv("PS3_WHEEL_STEER")) s.wheel_steer = e;
     if (const char* e = getenv("PS3_WHEEL_PEDALS")) s.wheel_pedals = e;
     if (const char* e = getenv("PS3_WHEEL_BUTTONS")) s.wheel_buttons = e;
+    if (const char* e = getenv("PS3_WHEEL_AUX")) s.wheel_aux = e;
     { const char* e = getenv("PAD_SKIP_MOVIE"); s.skip_movie = e && *e && strcmp(e, "0") != 0; }
     { const char* e = getenv("RSX_HIGH_PRECISION"); s.smooth_colour = !(e && e[0] == '0'); }
     if (const char* e = getenv("PS3_USER_NAME"); e && gt5p_player_name_ok(e)) s.player_name = e;
@@ -980,6 +985,9 @@ bool gt5p_settings_save(const Gt5pSettings& s, const std::string& path)
          "pedals = \"" << s.wheel_pedals << "\"\n"
          "# Custom wheel buttons (empty = auto; e.g. \"cross=1,circle=3,start=10\"). [PS3_WHEEL_BUTTONS]\n"
          "buttons = \"" << s.wheel_buttons << "\"\n"
+         "# Extra button devices by name, e.g. a USB shifter adapter that Windows lists as a\n"
+         "# gamepad (\"shifter;adapter\"; empty = only wheels, shifters and button boxes). [PS3_WHEEL_AUX]\n"
+         "aux_devices = \"" << s.wheel_aux << "\"\n"
          "\n"
          "[game]\n"
          "# Skip the opening movie (it plays only when the TV content is installed):\n"

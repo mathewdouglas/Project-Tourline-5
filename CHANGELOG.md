@@ -5,6 +5,15 @@ versions follow [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- **Mouse in menus (`01.04`, `F1 > CONTROLLERS > Mouse pointer in menus`, default on):** GT5's menu arrow follows the PC mouse and the focus moves to the item under it; left click is Cross, right click Circle, and any controller or keyboard button hands the arrow back to the focused item (`GT5P_MOUSE_POINTER=0` off).
+- **Gears on any device (#82):** `F1 > WHEEL MAP` binds Gear 1-6 and Reverse to a button of the wheel or of a separate shifter, button box or USB adapter. A shifter adapter that Windows lists as a gamepad can be named in `[wheel] aux_devices` (`PS3_WHEEL_AUX`).
+
+### Fixed
+
+- **2.11 "exited with code 1" when the game throws a C++ exception from a function called through a pointer (#119):** lifted indirect calls now set the return address, so the game's own error handling catches it as on a console (`PPU_LIFT_ICALL_LR=0` at lift time: old code).
+
 ## [0.6.1] - 2026-12-14
 
 Render-only `Unlock FPS` for both `01.04` and `02.11` (races unlocked while menus stay at native cadence and race clocks keep 1x real time), a GT5-styled in-game FPS & telemetry indicator, SPU SIMD / hot-loop V2 fusion and AVX2 index-decode performance gains, plus opt-in scene-pipeline / 2.11 event-wait experiments.

@@ -69,9 +69,24 @@ F1 > **WHEEL** (and **WHEEL MAP** for interactive axis/button binding), or `[whe
 | Pause forces in background | `ffb_pause` | `PS3_WHEEL_FFB_MUTE` | On |
 | Steer axis | `steer` | `PS3_WHEEL_STEER` | Auto (`X`) |
 | Pedal axes | `pedals` | `PS3_WHEEL_PEDALS` (e.g. `throttle=Y,brake=RZ,clutch=Z`, append `inv` to invert) | Auto |
-| Wheel buttons | `buttons` | `PS3_WHEEL_BUTTONS` (e.g. `cross=1,circle=3,start=10`) | Auto |
+| Wheel buttons | `buttons` | `PS3_WHEEL_BUTTONS` (e.g. `cross=1,circle=3,start=10`, `gear1=129`) | Auto |
+| Extra button devices | `aux_devices` | `PS3_WHEEL_AUX` (`name;name`: devices whose name contains one) | Empty |
 
-On **F1 > WHEEL MAP**, press Enter/Click on any axis (`Steer`, `Throttle`, `Brake`, `Clutch`) or button (`Shift Up`, `Shift Down`, `Cross`–`Select`) and turn the wheel, press the pedal, or press the wheel button to bind it live. Press **I** on a pedal row to toggle axis inversion, **Delete** to clear a binding, or **Defaults** to return to `Auto`. Live connected-wheel telemetry (device name, VID:PID, FFB status, axes, and pressed button number) is shown at the bottom of both **WHEEL** and **WHEEL MAP**.
+On **F1 > WHEEL MAP**, press Enter/Click on any axis (`Steer`, `Throttle`, `Brake`, `Clutch`) or button (`Shift Up`, `Shift Down`, `Cross`–`Select`, the D-pad, `Gear 1`–`Gear 6`, `Reverse`) and turn the wheel, press the pedal, or press the wheel button to bind it live. Press **I** on a pedal row to toggle axis inversion, **Delete** to clear a binding, or **Defaults** to return to `Auto`. Live connected-wheel telemetry (device name, VID:PID, FFB status, axes, and pressed button number) is shown at the bottom of both **WHEEL** and **WHEEL MAP**.
+
+**A separate H-shifter (#82).** Besides the wheel, up to four other
+DirectInput devices are read as extra buttons 129..256 (32 each): devices
+named as shifters, handbrakes or button boxes, and anything Windows does not
+list as a gamepad. Bind the `Gear 1`-`Gear 6` and `Reverse` rows on WHEEL MAP to
+the shifter's buttons (stored as e.g. `gear1=129` in `buttons`); the game then
+sees the G27's own H-shifter, attached from the first engaged gear. A USB
+shifter adapter that Windows lists as a gamepad is skipped unless its name is
+in `aux_devices` (`PS3_WHEEL_AUX`, part of the name, `;`-separated, as Windows'
+Game Controllers panel or the log's controller list names it). An opened device
+shows on the WHEEL / WHEEL MAP telemetry line after the wheel (`+ <name>`, then
+the number of a held button), and in the log as `[wheel] aux #1: ...`.
+Without a binding the gears stay on buttons 13-19, where a G29/G923's own
+shifter reports them.
 
 Variables with no settings row:
 
