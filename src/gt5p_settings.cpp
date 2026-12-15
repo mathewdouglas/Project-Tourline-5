@@ -42,7 +42,7 @@ const char* const kEnvNames[] = {
     "GT5P_RESOLUTION", "RSX_MSAA", "RSX_AA", "RSX_FG", "RSX_PRESENT_SYNC", "RSX_VRR", "RSX_SHADER_CACHE", "GT5P_SHADER_INDICATOR", "GT5P_PRELOAD_INDICATOR", "GT5P_FPS_INDICATOR",
     "PAD_MODERN_CONTROLS", "PAD_TRIGGER_DEADZONE", "PAD_TRIGGER_CURVE", "PAD_ADAPTIVE_TRIGGERS", "PAD_TRIGGER_RUMBLE", "PAD_SDL_RUMBLE",
     "PAD_RS_DPAD", "GT5P_SPEED_PAD", "GT5P_SPEED_KEY",
-    "PAD_NO_SDL", "PAD_NO_KEYBOARD", "PS3_VERBOSE",
+    "PAD_NO_SDL", "PAD_NO_KEYBOARD", "GT5P_MOUSE_POINTER", "PS3_VERBOSE",
     "GT5P_VBLANK_HZ", "SPURS_LANE_PIN", "SPURS_JL_SPU3", "GT5P_FLIP_INTERVAL", "GT5P_LOW_END", "RSX_SHADER_ASYNC", "RSX_SHADER_WARMUP", "RSX_SHADER_WARMUP_STARTUP", "RSX_PSO_ASYNC", "RSX_RACE_PREWARM", "PAD_SKIP_MOVIE", "RSX_SHADER_INTERP",
     "AUDIO_OUTPUT_CHANNELS", "PS3_USER_NAME",
     "GT5_PATCH_LOOSER_CHASE_CAMERA", "GT5_CHASE_CAM_DAMPER", "GT5_CHASE_CAM_MAX_ANGLE", "GT5_PATCH_UNLOCK_FPS", "GT5_PATCH_UNLOCK_EVENT_RULES",
@@ -242,7 +242,7 @@ bool known_key(std::string_view section, std::string_view key)
         {"video", "window"}, {"video", "shader_compiler"},
         {"video", "vsync"}, {"video", "vrr"}, {"video", "shader_cache"},
         {"video", "shader_indicator"}, {"video", "preload_indicator"}, {"video", "fps_indicator"}, {"video", "shader_precompile"}, {"video", "shader_warmup"}, {"video", "shader_warmup_before_start"}, {"video", "pipeline_async"}, {"video", "race_preload"}, {"video", "shader_interp"},
-        {"input", "sdl_controllers"}, {"input", "keyboard"}, {"input", "button_prompts"},
+        {"input", "sdl_controllers"}, {"input", "keyboard"}, {"input", "button_prompts"}, {"input", "mouse_pointer"},
         {"input", "modern_controls"},
         {"input", "trigger_deadzone"},
         {"input", "trigger_curve"},
@@ -459,6 +459,7 @@ void parse_into(const toml::table& tbl, Gt5pSettings& s)
     read_bool(tbl["video"]["shader_precompile"], "video.shader_precompile", s.shader_precompile);
     read_bool(tbl["input"]["sdl_controllers"], "input.sdl_controllers", s.sdl_controllers);
     read_bool(tbl["input"]["keyboard"], "input.keyboard", s.keyboard);
+    read_bool(tbl["input"]["mouse_pointer"], "input.mouse_pointer", s.mouse_pointer);
     read_bool(tbl["input"]["modern_controls"], "input.modern_controls", s.modern_controls);
     if (auto n = tbl["input"]["trigger_deadzone"]) {
         auto v = n.value_exact<int64_t>();
@@ -601,6 +602,7 @@ void apply_env(const Gt5pSettings& s)
     /* The pad switches test for presence, so only the "off" case sets one. */
     if (!s.sdl_controllers) set_default_env("PAD_NO_SDL", "1");
     if (!s.keyboard)        set_default_env("PAD_NO_KEYBOARD", "1");
+    set_default_env("GT5P_MOUSE_POINTER", s.mouse_pointer ? "1" : "0");
     snprintf(buf, sizeof buf, "%d", (int)s.trigger_deadzone); set_default_env("PAD_TRIGGER_DEADZONE", buf);
     snprintf(buf, sizeof buf, "%d", (int)s.trigger_curve); set_default_env("PAD_TRIGGER_CURVE", buf);
     snprintf(buf, sizeof buf, "%d", (int)s.adaptive_triggers); set_default_env("PAD_ADAPTIVE_TRIGGERS", buf);
@@ -703,6 +705,7 @@ void reflect_env(Gt5pSettings& s)
     if (const char* e = getenv("RSX_SHADER_ASYNC")) s.shader_precompile = e[0] == '1';
     s.sdl_controllers = getenv("PAD_NO_SDL") == nullptr;
     s.keyboard        = getenv("PAD_NO_KEYBOARD") == nullptr;
+    if (const char* e = getenv("GT5P_MOUSE_POINTER")) s.mouse_pointer = e[0] != '0';
     if (const char* e = getenv("GT5P_GLYPHS")) { const int c = prompt_code(e); if (c >= 0) s.button_prompts = c; }
     if (const char* e = getenv("PAD_TRIGGER_DEADZONE")) {
         char* end; long n = strtol(e, &end, 10);
@@ -912,6 +915,9 @@ bool gt5p_settings_save(const Gt5pSettings& s, const std::string& path)
          "sdl_controllers = " << (s.sdl_controllers ? "true" : "false") << "\n"
          "# Keyboard as controller 1 when none is connected. [PAD_NO_KEYBOARD]\n"
          "keyboard = " << (s.keyboard ? "true" : "false") << "\n"
+         "# The mouse moves the menus' arrow; left click selects, right click goes\n"
+         "# back. A controller or keyboard button hands the arrow back. [GT5P_MOUSE_POINTER]\n"
+         "mouse_pointer = " << (s.mouse_pointer ? "true" : "false") << "\n"
          "# Button prompts: \"auto\" follows the controller in use (Xbox, Switch or\n"
          "# keyboard art; a PlayStation pad keeps the game's own), or one of\n"
          "# \"playstation\", \"xbox\", \"nintendo\", \"keyboard\". [GT5P_GLYPHS]\n"

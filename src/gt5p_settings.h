@@ -53,6 +53,7 @@ struct Gt5pSettings {
     int speed_hotkey_pad = 0;       /* controller button bitmask (CELL_PAD_CTRL_*) for speed toggle, 0 off (#90) */
     int speed_hotkey_key = 0x71;    /* keyboard VK for speed toggle (default VK_F2 = 0x71; 0 off, #90) */
     int button_prompts   = 0;       /* 0 auto, 1 PlayStation, 2 Xbox, 3 Nintendo, 4 keyboard (gt5p_glyphs.h) */
+    bool mouse_pointer   = true;    /* the PC mouse moves the menus' arrow and clicks (gt5p_mouse.cpp, GT5P_MOUSE_POINTER) */
 
     /* [keyboard]: the key (Windows virtual-key code, 0 none) for each button,
      * in gt5p_keymap.h's order: Cross Circle Square Triangle L1 R1 L2 R2 L3

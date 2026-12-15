@@ -1,5 +1,97 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-16, PC mouse drives the menus' arrow (01.04, default on, F1
+setting).**
+
+The day before (entry below) GT5 was shown to poll a USB mouse, but
+nothing in the menus moved. Two measurements settled why and gave a way
+round it.
+
+- Nothing in the menus reads the mouse. A runtime read guard
+  (`PPU_GUARD_READ=1` with `PPU_GUARD_EA`, new: the guarded page also
+  faults on reads, and reports say READ or WRITE) on the seven
+  `PDISTD::Mouse` records (`0x01A902B0 + 0x6C*i`), with synthetic mouse
+  input, caught only the poller `func_00C4CE78`, the init `func_00C196B4`
+  and `func_00FC6B20`. The native mouse path is a dead end. Forcing
+  `DefaultFreeCursorMode` (`0x019B25A0`, never set by the game, copied
+  into each root window by `func_00630DAC`) to 1 changed nothing.
+- The arrow belongs to the menu render context, class `mRenderContextPS3`,
+  vtable `0x0186FE80` (`render_context_vtable`, 01.04 only). The objects
+  are on the heap; the top menu's was `0x4FEA9800` in these runs. A logger
+  (`GT5P_MOUSE_PTR_LOG=<ms>`) and a memory snapshot diff measured these
+  fields:
+  - `+0x31C/+0x320`: target x/y in UI pixels (1920x1080). Native
+    `setMousePosition`, `func_0063BDC8`, writes it.
+  - `+0x1DC/+0x1E8`: drawn position, springing toward the target.
+    `func_0063CB80` steps it while `+0x32A` is set.
+  - `+0x328/+0x329`: `follow_cursor_x/y`. The focus snap `func_0063BF08`
+    moves the target to the focused item only while these are 1.
+  - `+0x32B/+0x32C`: both set on the context whose arrow is shown.
+  - `+0x300..+0x30C`: the focused item's rect x0, y0, x1, y1. The target
+    is the point at ratios `+0x310/+0x314` inside it. Top-menu icons are
+    140x135 at y 910-1045, every 188 px from x 399.
+  - The stick on these menus is focus navigation too: one item per tap.
+- In 21:9 the UI coordinates stay 1920 wide and are drawn centred. UI
+  x = 0 landed at the left edge of the centred 16:9 area.
+
+`src/gt5p_mouse.cpp`, polled by the settings page's UI thread (about every
+16 ms):
+
+- It finds the shown context. A worker thread scans
+  `menu_listbox_range` for the vtable; `GT5P_RC_RANGE` overrides it.
+- Moving the mouse writes the cursor's UI position to the target and
+  drawn position. The cursor maps by height, centred.
+- When the cursor is outside the focused rect by more than 24 UI px,
+  D-pad taps go in through `g_pad_inject_buttons`: 50 ms down, then the
+  rect is checked 80 ms later.
+  - A tap that changes nothing shuts that direction, and the other axis
+    is tried.
+  - A tap that carries the focus past the cursor on its axis stops. It
+    steps back once if the previous item was nearer.
+  - Navigation stops 1.5 s after the mouse stops, and after 24 taps.
+- Left click presses Cross once the focus has reached the cursor (within
+  1 s). Right click presses Circle. After a click nothing navigates until
+  the mouse moves 24 px: on Arcade, Circle moves the focus to Exit first,
+  and navigating would undo that.
+- Any physical controller or keyboard button (`g_pad_menu_buttons`) hands
+  the arrow back: the target goes to the focused item.
+- The Windows cursor is hidden over the game while the mouse owns the
+  arrow (blank class cursor; `GT5P_MOUSE_HIDE_CURSOR=0` keeps it).
+- Off while the F1 page or quit question is up, a race is loaded, or the
+  window is in the background.
+- Switches: `GT5P_MOUSE_POINTER=0` off. F1 > CONTROLLERS > Mouse pointer
+  in menus and `input.mouse_pointer` change it live.
+  `GT5P_MOUSE_POINTER_DBG=1` logs taps and hand-overs.
+  `GT5P_MOUSE_TEST="<ms>:<x>,<y>[,L|R];..."` scripts the cursor in UI
+  pixels, starting when an arrow is first shown.
+- 2.11 has no measured vtable, so the feature stays off there.
+
+Turning follow off was tried first, to keep the game from moving the
+arrow. With follow off the D-pad no longer moves the focus (taps changed
+nothing; `GT5P_MOUSE_PTR_NOWRITE` runs, removed). So follow stays on: after
+each focus change the game springs the target to the item, and the next
+poll puts it back under the cursor.
+
+Checked with scripted runs (`m-mp1..10`, window shots, 1280x720 and
+1707x720):
+
+- Top menu: the cursor at x 1033 took the focus from icon 1 to icon 4 in
+  three taps, and back again. A cursor in the gap between two icons
+  (x 750) took no tap. The arrow was drawn under the cursor.
+- A left click on icon 2 opened Arcade.
+- Arcade's cards (224 px wide at y 813-939) and its Exit icon
+  (60,980-120,1040) navigate the same way. Before the step-back fix, a
+  cursor in empty space ping-ponged between a card and Exit.
+- A pad LEFT handed the arrow back (target to 657,987.6, the focused icon).
+- A right click moved Arcade's focus to Exit. A second one stayed there,
+  as Circle does.
+- The 21:9 run gave the same rects and the arrow at the expected place.
+
+Not checked: the real Windows cursor in play (all runs were scripted),
+the wheel (not read), lists that scroll, and screens other than the top
+menu and Arcade. The runtime's cellMouse feeder (`PS3_MOUSE_HOST`) stays
+default off and is not used.
+
 **2026-12-15, mouse cursor in menus: GT5 reads a USB mouse, the menus
 do not move their pointer from it (01.04, investigation).**
 

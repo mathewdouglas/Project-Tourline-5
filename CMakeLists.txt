@@ -133,6 +133,11 @@ string(JSON GT5P_LISTBOX_VT ERROR_VARIABLE GT5P_LISTBOX_VT_ERR GET "${GT5P_T}" m
 if(GT5P_LISTBOX_VT_ERR)
     set(GT5P_LISTBOX_VT "")
 endif()
+# The menu pointer's render context (mRenderContextPS3, gt5p_mouse.cpp); absent: no PC mouse pointer.
+string(JSON GT5P_RC_VT ERROR_VARIABLE GT5P_RC_VT_ERR GET "${GT5P_T}" render_context_vtable)
+if(GT5P_RC_VT_ERR)
+    set(GT5P_RC_VT "")
+endif()
 # Where those objects live (the guest heap); absent: the settings page's default.
 string(JSON GT5P_LISTBOX_RANGE ERROR_VARIABLE GT5P_LISTBOX_RANGE_ERR GET "${GT5P_T}" menu_listbox_range)
 if(GT5P_LISTBOX_RANGE_ERR)
@@ -334,6 +339,7 @@ add_executable(gt5p
     src/gt5p_profview.cpp
     src/gt5p_debug_export.cpp
     src/gt5p_settings_ui.cpp
+    src/gt5p_mouse.cpp
     src/gt5p_garage_repair.cpp
     src/gt5p_lod.cpp
     src/gt5p_shaderbusy.cpp
@@ -412,6 +418,7 @@ set(GT5P_MAIN_DEFS
     "GT5P_PROJECT_VT=\"${GT5P_PROJECT_VT}\""
     "GT5P_LISTBOX_VT=\"${GT5P_LISTBOX_VT}\""
     "GT5P_LISTBOX_RANGE=\"${GT5P_LISTBOX_RANGE}\""
+    "GT5P_RC_VT=\"${GT5P_RC_VT}\""
     "GT5P_ASPECT_ADDR=\"${GT5P_ASPECT_ADDR}\""
     "GT5P_UI_ASPECT_ADDR=\"${GT5P_UI_ASPECT_ADDR}\""
     "GT5P_CAM_ASPECT_ADDR=\"${GT5P_CAM_ASPECT_ADDR}\"")

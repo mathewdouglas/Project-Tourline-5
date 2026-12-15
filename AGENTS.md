@@ -1,12 +1,13 @@
 # AGENTS.md
 
-Mouse in menus (2026-12-15, investigation). GT5 imports cellMouse and has a
-pointer system (`PDISTD::Mouse`, `setMousePositionOnFocus`). The runtime refused
-its `cellMouseInit(7)` (now accepted; `PS3_MOUSE_INIT_STRICT=1` old) and never
-fed host input. `PS3_MOUSE_HOST=1` (default off) feeds the PC pointer.
-`PS3_MOUSE_TEST=<s>` drives synthetic input. GT5 reads the data every frame
-(`func_00C4CE78`), but the top-menu arrow does not move. Next: write the
-pointer widget's position directly. See progress-gt5.md.
+Mouse in menus (2026-12-16, default on, 01.04). `src/gt5p_mouse.cpp`
+puts GT5's menu arrow under the PC cursor and steers the focus toward it
+with injected D-pad taps. Clicks become Cross and Circle, and any pad or
+keyboard button hands the arrow back. The arrow lives in `mRenderContextPS3`
+(vtable `render_context_vtable`): +0x31C target, +0x300 focus rect. Keep
+follow_cursor (+0x328) on, or the D-pad stops moving the focus. GT5's own
+mouse data is read only by its poller (`PPU_GUARD_READ=1`). Switches:
+`GT5P_MOUSE_POINTER=0` off (also F1), `GT5P_MOUSE_TEST`. See progress-gt5.md.
 
 0.6.2 follow-up screens (2026-12-15, 01.04 Monza, nothing kept on). Stage
 delay test (`RSX_STAGE_DELAY=<stage>:<us>`): 3 ms on replay costs 1.68 ms per

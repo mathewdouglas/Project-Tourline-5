@@ -64,6 +64,8 @@ extern volatile uint32_t g_pad_inject_buttons;  /* cellPad.c: pressed for the ti
 void pad_set_keyboard_enabled(int on);          /* cellPad.c */
 void cellPad_set_rs_dpad(int mode);             /* cellPad.c (#90) */
 void cellPad_set_in_race(int in_race);          /* cellPad.c (#90) */
+void gt5p_mouse_poll(void* game, int in_race, int page_up); /* gt5p_mouse.cpp */
+void gt5p_mouse_set_enabled(int on);            /* gt5p_mouse.cpp */
 struct WheelRawUi {
     int connected;
     char name[128];
@@ -457,6 +459,14 @@ const std::vector<Item>& items()
           [](const UiSettings& s) { return s.keyboard ? 1 : 0; },
           [](UiSettings& s, int v) { s.keyboard = v != 0; },
           [](int v) { pad_set_keyboard_enabled(v); } },
+        { L"CONTROLLERS", L"Mouse pointer in menus",
+          L"Move the menus' arrow with the mouse: the highlight follows it, left click selects "
+          L"and right click goes back. Any controller or keyboard button puts the arrow back on "
+          L"the highlighted item. Menus only.",
+          "GT5P_MOUSE_POINTER", kOnOff,
+          [](const UiSettings& s) { return s.mouse_pointer ? 1 : 0; },
+          [](UiSettings& s, int v) { s.mouse_pointer = v != 0; },
+          [](int v) { gt5p_mouse_set_enabled(v); } },
         { L"CONTROLLERS", L"Button prompts",
           L"The button symbols the game shows. Auto follows the controller in use: Xbox and "
           L"other pads, Switch pads and the keyboard get their own (Kenney's art); a "
@@ -3177,6 +3187,7 @@ DWORD WINAPI ui_thread(LPVOID)
         memsnap_poll();
         watch_poll();
         poke_poll();
+        gt5p_mouse_poll(s_game, s_in_race, s_open || s_quit);
         toggle_poll();
         cellPad_set_in_race(s_in_race);
         gt5p_patches_set_in_race(s_in_race);

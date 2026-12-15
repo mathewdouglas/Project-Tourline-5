@@ -1,0 +1,543 @@
+/* PC mouse as GT5's menu pointer (01.04).
+ *
+ * GT5's menus draw an arrow that sits on the focused item: the D-pad (or the
+ * stick, which on the menus is also focus navigation) moves the focus one
+ * item at a time and the arrow springs after it. The title's own mouse
+ * device is polled but nothing in the menus reads it (01.04 read-guard run,
+ * docs/progress-gt5.md 2026-12-16), so the PC mouse is fed in here instead.
+ *
+ * The pointer state lives in the menu render context (mRenderContextPS3,
+ * vtable render_context_vtable in config/targets.json, on the guest heap),
+ * measured on 01.04:
+ *   +0x31C/+0x320  pointer target x/y, UI pixels (1920x1080);
+ *                  setMousePosition (func_0063BDC8) writes it
+ *   +0x1DC/+0x1E8  drawn position (each axis is a spring, +0x1D4/+0x1E0,
+ *                  stepped by func_0063CB80 while +0x32A is set)
+ *   +0x328/+0x329  follow_cursor_x/y: the focus snap (func_0063BF08) moves
+ *                  the target to the focused item only while these are 1
+ *   +0x32B/+0x32C  both nonzero on the context whose pointer is shown
+ *   +0x300..+0x30C focused item's rect x0, y0, x1, y1 (UI pixels); the
+ *                  target is the point at ratios +0x310/+0x314 inside it
+ *
+ * With GT5P_MOUSE_POINTER on (default 1 where the vtable is known; =0 off):
+ *   - moving the PC mouse over the game puts the arrow under the cursor
+ *     (target and drawn position; follow_cursor stays on, since with it off
+ *     the D-pad no longer moves the focus);
+ *   - if the cursor is outside the focused item, D-pad taps are injected
+ *     (g_pad_inject_buttons) toward it until it is inside, or a tap changes
+ *     nothing (then the other axis is tried), or the focus passes it (a gap
+ *     between items);
+ *   - left click presses Cross on the focused item (after the focus reaches
+ *     the cursor, within 1 s), right click presses Circle;
+ *   - any controller or keyboard button gives the arrow back to the focus:
+ *     the target goes back on the focused item.
+ * Not while the settings page is up, the window is in the background or a
+ * race is loaded. The context list comes from a scan of guest memory on a
+ * worker thread (GT5P_RC_RANGE, default menu_listbox_range or
+ * 0x40000000-0x50000000).
+ *
+ * GT5P_MOUSE_PTR_LOG=<ms> prints the contexts' fields every <ms> ms;
+ * GT5P_MOUSE_POINTER_DBG=1 logs taps and hand-overs. GT5P_MOUSE_TEST=
+ * "<ms>:<x>,<y>[,L|R];..." replaces the cursor for tests: UI pixels from
+ * <ms> after a pointer is first shown, L/R a 100 ms click, the window
+ * treated as foreground. */
+#include <windows.h>
+#include <math.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include <atomic>
+#include <mutex>
+#include <thread>
+#include <vector>
+
+extern "C" uint8_t* vm_base;
+extern "C" volatile int g_pad_input_blocked;        /* cellPad.c */
+extern "C" volatile uint32_t g_pad_menu_buttons;    /* cellPad.c: physical buttons */
+extern "C" volatile uint32_t g_pad_inject_buttons;  /* cellPad.c: pressed for the title on port 0 */
+
+namespace {
+
+constexpr uint32_t kUp = 1u << 4, kRight = 1u << 5, kDown = 1u << 6, kLeft = 1u << 7;
+constexpr uint32_t kCircle = 1u << 13, kCross = 1u << 14;
+constexpr uint32_t kOurs = kUp | kRight | kDown | kLeft | kCircle | kCross;
+
+uint32_t be32(const uint8_t* p) { uint32_t w; memcpy(&w, p, 4); return _byteswap_ulong(w); }
+float bef(const uint8_t* p) { uint32_t w = be32(p); float f; memcpy(&f, &w, 4); return f; }
+void wbef(uint8_t* p, float f) { uint32_t w; memcpy(&w, &f, 4); w = _byteswap_ulong(w); memcpy(p, &w, 4); }
+
+bool readable(uint32_t a, uint32_t n)
+{
+    if (!vm_base || (unsigned long long)a + n > 0x100000000ull) return false;
+    MEMORY_BASIC_INFORMATION mi;
+    if (!VirtualQuery(vm_base + a, &mi, sizeof mi)) return false;
+    if (mi.State != MEM_COMMIT || (mi.Protect & (PAGE_NOACCESS | PAGE_GUARD))) return false;
+    if (!(mi.Protect & (PAGE_READWRITE | PAGE_EXECUTE_READWRITE | PAGE_WRITECOPY))) return false;
+    return (uint8_t*)mi.BaseAddress + mi.RegionSize >= vm_base + a + n;
+}
+
+int env_int(const char* name, int def)
+{
+    const char* e = getenv(name);
+    return e && *e ? atoi(e) : def;
+}
+
+uint32_t rc_vtable()
+{
+    static uint32_t vt = 1;
+    if (vt == 1) { const char* e = getenv("GT5P_RC_VTABLE"); vt = e && *e ? (uint32_t)strtoul(e, nullptr, 16) : 0; }
+    return vt;
+}
+
+void scan_range(unsigned long long* lo, unsigned long long* hi)
+{
+    *lo = 0x40000000ull; *hi = 0x50000000ull;
+    const char* e = getenv("GT5P_RC_RANGE");
+    if (!e || !*e) e = getenv("GT5P_LISTBOX_RANGE");
+    if (e && *e) {
+        char* end = nullptr;
+        unsigned long long a = strtoull(e, &end, 16);
+        if (end && *end == '-') { unsigned long long b = strtoull(end + 1, nullptr, 16); if (b > a) { *lo = a; *hi = b; } }
+    }
+    if (*lo < 0x10000ull) *lo = 0x10000ull;
+    if (*hi > 0xF0000000ull) *hi = 0xF0000000ull;
+}
+
+/* Every word equal to the vtable in committed guest memory of the range. */
+std::vector<uint32_t> scan_contexts(uint32_t vt)
+{
+    std::vector<uint32_t> out;
+    unsigned long long a, hi;
+    scan_range(&a, &hi);
+    const uint32_t want = _byteswap_ulong(vt);
+    while (a < hi) {
+        MEMORY_BASIC_INFORMATION mi;
+        if (!VirtualQuery(vm_base + a, &mi, sizeof mi)) break;
+        unsigned long long end = (unsigned long long)((uint8_t*)mi.BaseAddress + mi.RegionSize - vm_base);
+        if (end > hi) end = hi;
+        if (mi.State == MEM_COMMIT && !(mi.Protect & (PAGE_NOACCESS | PAGE_GUARD))) {
+            const uint32_t* w = (const uint32_t*)(vm_base + a);
+            const size_t n = (size_t)((end - a) / 4);
+            for (size_t i = 0; i < n; i++)
+                if (w[i] == want) out.push_back((uint32_t)(a + i * 4));
+        }
+        a = end;
+    }
+    return out;
+}
+
+/* Scans on a worker thread: a scan of the heap takes tens of ms and the
+ * caller is the settings page's UI thread. */
+struct Scanner {
+    std::mutex mu;
+    std::vector<uint32_t> list;
+    std::atomic<bool> busy{false};
+    ULONGLONG last = 0;
+    unsigned gen = 0;
+
+    void request(ULONGLONG now, ULONGLONG min_gap)
+    {
+        if (busy.load() || (last && now - last < min_gap)) return;
+        last = now;
+        busy = true;
+        std::thread([this] {
+            std::vector<uint32_t> v = scan_contexts(rc_vtable());
+            { std::lock_guard<std::mutex> g(mu); list.swap(v); gen++; }
+            busy = false;
+        }).detach();
+    }
+    std::vector<uint32_t> get(unsigned* g_out)
+    {
+        std::lock_guard<std::mutex> g(mu);
+        *g_out = gen;
+        return list;
+    }
+};
+
+Scanner s_scan;
+
+bool is_rc(uint32_t a) { return a && readable(a, 0x340) && be32(vm_base + a) == rc_vtable(); }
+bool rc_active(uint32_t a) { return is_rc(a) && vm_base[a + 0x32B] && vm_base[a + 0x32C]; }
+
+struct Rect { float x0, y0, x1, y1; };
+Rect rc_rect(uint32_t a)
+{
+    const uint8_t* p = vm_base + a;
+    return {bef(p + 0x300), bef(p + 0x304), bef(p + 0x308), bef(p + 0x30C)};
+}
+bool rect_valid(const Rect& r) { return r.x1 > r.x0 && r.y1 > r.y0 && r.x1 - r.x0 < 4000.f && r.y1 - r.y0 < 4000.f; }
+bool rect_same(const Rect& a, const Rect& b)
+{
+    return fabsf(a.x0 - b.x0) < 0.5f && fabsf(a.y0 - b.y0) < 0.5f && fabsf(a.x1 - b.x1) < 0.5f && fabsf(a.y1 - b.y1) < 0.5f;
+}
+
+/* The pointer state of this feature. */
+struct Ptr {
+    uint32_t rc = 0;            /* context we are steering */
+    uint32_t freed = 0;         /* context we turned follow off on */
+    bool mouse = false;         /* the mouse owns the arrow */
+    POINT last_pos{-1, -1};
+    float ux = 0, uy = 0;       /* cursor in UI pixels */
+    ULONGLONG last_move = 0;
+
+    /* D-pad tap in flight */
+    uint32_t tap = 0;
+    ULONGLONG tap_release = 0, tap_settle = 0;
+    Rect tap_from{};
+    int last_dir = 0;           /* +-1 x, +-2 y */
+    int taps = 0;               /* taps since the cursor last moved */
+    bool returning = false;     /* stepping back after passing the cursor */
+    unsigned blocked = 0;       /* directions that went nowhere (bit per dir) or
+                                   all (passed the cursor) until it moves on */
+    float settle_x = 0, settle_y = 0;
+
+    bool lb = false, rb = false;
+    ULONGLONG click_until = 0;  /* a left click waits for the focus */
+};
+
+Ptr s_p;
+
+void set_inject(uint32_t bits)
+{
+    g_pad_inject_buttons = (g_pad_inject_buttons & ~kOurs) | bits;
+}
+
+void give_back(bool snap)
+{
+    if (s_p.freed && is_rc(s_p.freed)) {
+        uint8_t* p = vm_base + s_p.freed;
+        if (snap) {
+            const Rect r = rc_rect(s_p.freed);
+            if (rect_valid(r)) {
+                const float rx = bef(p + 0x310), ry = bef(p + 0x314);
+                wbef(p + 0x31C, r.x0 + (r.x1 - r.x0) * (rx >= 0.f && rx <= 1.f ? rx : 0.5f));
+                wbef(p + 0x320, r.y0 + (r.y1 - r.y0) * (ry >= 0.f && ry <= 1.f ? ry : 0.5f));
+                p[0x32A] = 1;
+            }
+        }
+    }
+    s_p.freed = 0;
+    s_p.mouse = false;
+    if (s_p.tap) set_inject(0);
+    s_p.tap = 0;
+    s_p.returning = false;
+    s_p.click_until = 0;
+}
+
+/* Which way the focus should move for the cursor: 0 inside (or within the
+ * hysteresis band), else the axis the cursor is furthest out on. */
+int want_dir(const Rect& r, float x, float y, float band)
+{
+    const float dx = x < r.x0 - band ? x - r.x0 : x > r.x1 + band ? x - r.x1 : 0.f;
+    const float dy = y < r.y0 - band ? y - r.y0 : y > r.y1 + band ? y - r.y1 : 0.f;
+    if (dx == 0.f && dy == 0.f) return 0;
+    if (fabsf(dx) >= fabsf(dy)) return dx > 0 ? 1 : -1;
+    return dy > 0 ? 2 : -2;
+}
+
+float rect_dist(const Rect& r, float x, float y)
+{
+    const float dx = x < r.x0 ? r.x0 - x : x > r.x1 ? x - r.x1 : 0.f;
+    const float dy = y < r.y0 ? r.y0 - y : y > r.y1 ? y - r.y1 : 0.f;
+    return sqrtf(dx * dx + dy * dy);
+}
+
+/* The direction on one axis (1 x, 2 y), 0 if inside the band on it. */
+int want_dir_axis(const Rect& r, float x, float y, float band, int axis)
+{
+    if (axis == 1) return x < r.x0 - band ? -1 : x > r.x1 + band ? 1 : 0;
+    return y < r.y0 - band ? -2 : y > r.y1 + band ? 2 : 0;
+}
+
+unsigned dir_bit(int d) { return d == 1 ? 1u : d == -1 ? 2u : d == 2 ? 4u : 8u; }
+
+uint32_t dir_button(int d)
+{
+    return d == 1 ? kRight : d == -1 ? kLeft : d == 2 ? kDown : kUp;
+}
+
+/* The Windows cursor is hidden over the game while the mouse owns the
+ * title's arrow (a blank class cursor; GT5P_MOUSE_HIDE_CURSOR=0 keeps it). */
+void cursor_hidden(HWND game, bool hide)
+{
+    static int on = -1;
+    static bool hidden = false;
+    static HCURSOR blank, arrow;
+    if (on < 0) on = env_int("GT5P_MOUSE_HIDE_CURSOR", 1) != 0;
+    if (!on || !game || hide == hidden) return;
+    if (!blank) {
+        BYTE andm[128], xorm[128];
+        memset(andm, 0xFF, sizeof andm);
+        memset(xorm, 0, sizeof xorm);
+        blank = CreateCursor(GetModuleHandleW(nullptr), 0, 0, 32, 32, andm, xorm);
+        arrow = LoadCursor(nullptr, IDC_ARROW);
+        if (!blank) { on = 0; return; }
+    }
+    SetClassLongPtrW(game, GCLP_HCURSOR, (LONG_PTR)(hide ? blank : arrow));
+    hidden = hide;
+    /* Applied at the next WM_SETCURSOR; nudge one if the cursor is over it. */
+    POINT pt;
+    if (GetCursorPos(&pt) && WindowFromPoint(pt) == game) SetCursorPos(pt.x, pt.y);
+}
+
+/* GT5P_MOUSE_TEST: scripted cursor. */
+struct TestStep { ULONGLONG t; float x, y; char b; };
+std::vector<TestStep> s_test;
+ULONGLONG s_test_t0;
+
+void test_parse()
+{
+    const char* e = getenv("GT5P_MOUSE_TEST");
+    if (!e || !*e) return;
+    while (*e) {
+        TestStep st{};
+        char* q;
+        st.t = strtoull(e, &q, 10);
+        if (*q != ':') break;
+        st.x = strtof(q + 1, &q);
+        if (*q != ',') break;
+        st.y = strtof(q + 1, &q);
+        if (*q == ',') { st.b = q[1]; q += 2; }
+        s_test.push_back(st);
+        while (*q == ';' || *q == ' ') q++;
+        e = q;
+    }
+    fprintf(stderr, "[mouse-ptr] test script: %zu steps\n", s_test.size());
+}
+
+/* The scripted cursor at time now; false before the script starts. */
+bool test_at(ULONGLONG now, float* x, float* y, bool* lb, bool* rb)
+{
+    if (!s_test_t0) return false;
+    const ULONGLONG t = now - s_test_t0;
+    const TestStep* cur = nullptr;
+    for (const TestStep& st : s_test) if (st.t <= t) cur = &st;
+    if (!cur) return false;
+    *x = cur->x; *y = cur->y;
+    const bool click = t - cur->t < 100;
+    *lb = click && cur->b == 'L';
+    *rb = click && cur->b == 'R';
+    return true;
+}
+
+void log_contexts(ULONGLONG now)
+{
+    static int log_ms = -1;
+    if (log_ms < 0) log_ms = env_int("GT5P_MOUSE_PTR_LOG", 0);
+    if (log_ms <= 0) return;
+    static ULONGLONG next;
+    if (now < next) return;
+    next = now + (ULONGLONG)log_ms;
+    s_scan.request(now, 2000);
+    unsigned g;
+    for (uint32_t a : s_scan.get(&g)) {
+        if (!is_rc(a)) continue;
+        const uint8_t* p = vm_base + a;
+        fprintf(stderr, "[mouse-ptr] %llu rc %08X tgt %.1f,%.1f drawn %.1f,%.1f fol %u%u flags %02X%02X%02X%02X mode %u rect %.1f %.1f %.1f %.1f r %.2f %.2f%s\n",
+                now, a, bef(p + 0x31C), bef(p + 0x320), bef(p + 0x1DC), bef(p + 0x1E8),
+                p[0x328], p[0x329], p[0x32A], p[0x32B], p[0x32C], p[0x32D], be32(p + 0x330),
+                bef(p + 0x300), bef(p + 0x304), bef(p + 0x308), bef(p + 0x30C), bef(p + 0x310), bef(p + 0x314),
+                a == s_p.rc ? (s_p.mouse ? " <mouse" : " <active") : "");
+    }
+}
+
+}  // namespace
+
+static int s_on = -1;  /* GT5P_MOUSE_POINTER; the settings page switches it live */
+
+/* The settings page (F1 > CONTROLLERS > Mouse pointer in menus). */
+extern "C" void gt5p_mouse_set_enabled(int on) { s_on = on != 0; }
+
+/* Called by the settings page's UI thread about every 16 ms. */
+extern "C" void gt5p_mouse_poll(void* game_hwnd, int in_race, int page_up)
+{
+    if (!vm_base || !rc_vtable()) return;
+    const ULONGLONG now = GetTickCount64();
+    log_contexts(now);
+
+    static int dbg = -1;
+    if (s_on < 0) s_on = env_int("GT5P_MOUSE_POINTER", 1) != 0;
+    if (dbg < 0) { dbg = env_int("GT5P_MOUSE_POINTER_DBG", 0); test_parse(); }
+    if (!s_on) {
+        if (s_p.mouse) { give_back(true); cursor_hidden((HWND)game_hwnd, false); }
+        return;
+    }
+
+    HWND game = (HWND)game_hwnd;
+    struct CursorSync { HWND g; ~CursorSync() { if (s_test.empty()) cursor_hidden(g, s_p.mouse); } } cursor_sync{game};
+    const bool testing = !s_test.empty();
+    const bool fg = game && (testing || GetForegroundWindow() == game);
+    if (!fg || in_race || page_up || g_pad_input_blocked) {
+        if (s_p.mouse) give_back(false);
+        s_p.last_pos = {-1, -1};
+        s_p.lb = s_p.rb = false;
+        return;
+    }
+
+    /* Cursor in the client area, mapped to the UI's 1920x1080 by height and
+     * centred (the menus stay 16:9 in the middle of a 21:9 picture). */
+    POINT cp;
+    bool inside, lb, rb;
+    float ux, uy;
+    if (testing) {
+        if (!s_test_t0) {
+            unsigned g;
+            for (uint32_t a : s_scan.get(&g)) if (rc_active(a)) { s_test_t0 = now; break; }
+            if (!s_test_t0) { s_scan.request(now, 1000); return; }
+        }
+        if (!test_at(now, &ux, &uy, &lb, &rb)) return;
+        inside = true;
+        cp = {(LONG)ux, (LONG)uy};
+    } else {
+        RECT cr;
+        if (!GetCursorPos(&cp) || !ScreenToClient(game, &cp) || !GetClientRect(game, &cr)) return;
+        const int W = cr.right - cr.left, H = cr.bottom - cr.top;
+        if (W <= 0 || H <= 0) return;
+        inside = cp.x >= 0 && cp.y >= 0 && cp.x < W && cp.y < H;
+        const float scale = 1080.f / (float)H;
+        ux = 960.f + ((float)cp.x - W * 0.5f) * scale;
+        uy = (float)cp.y * scale;
+        const bool swap = GetSystemMetrics(SM_SWAPBUTTON) != 0;
+        lb = inside && (GetAsyncKeyState(swap ? VK_RBUTTON : VK_LBUTTON) & 0x8000);
+        rb = inside && (GetAsyncKeyState(swap ? VK_LBUTTON : VK_RBUTTON) & 0x8000);
+    }
+    const bool moved = s_p.last_pos.x >= 0 && (abs(cp.x - s_p.last_pos.x) + abs(cp.y - s_p.last_pos.y)) >= 2;
+    s_p.last_pos = cp;
+    const bool l_down = lb && !s_p.lb, r_down = rb && !s_p.rb;
+    s_p.lb = lb; s_p.rb = rb;
+
+    /* A controller or keyboard button hands the arrow back to the focus. */
+    if (s_p.mouse && (g_pad_menu_buttons & 0xFFFFu)) {
+        if (dbg) fprintf(stderr, "[mouse-ptr] %llu pad %05X: back to focus\n", now, g_pad_menu_buttons);
+        give_back(true);
+        return;
+    }
+
+    /* The context whose pointer is shown. */
+    if (!rc_active(s_p.rc)) {
+        uint32_t found = 0;
+        unsigned g;
+        for (uint32_t a : s_scan.get(&g))
+            if (rc_active(a)) { found = a; break; }
+        if (s_p.freed && s_p.freed != found) give_back(false);
+        s_p.rc = found;
+        if (!found && (inside || s_p.mouse)) s_scan.request(now, 1000);
+    } else if (s_p.mouse && moved) {
+        s_scan.request(now, 5000);  /* a new screen's context may be shown over this one */
+    }
+    if (!s_p.rc) return;
+    uint8_t* p = vm_base + s_p.rc;
+
+    if ((moved && inside) || ((l_down || r_down) && inside)) {
+        if (!s_p.mouse && dbg) fprintf(stderr, "[mouse-ptr] %llu mouse takes rc %08X\n", now, s_p.rc);
+        s_p.mouse = true;
+        if (moved) {
+            s_p.last_move = now;
+            s_p.taps = 0;
+            if (s_p.blocked && fabsf(ux - s_p.settle_x) + fabsf(uy - s_p.settle_y) > 24.f) s_p.blocked = 0;
+        }
+    }
+    if (!s_p.mouse) return;
+
+    /* The arrow under the cursor: target and drawn position. follow_cursor
+     * stays on: with it off the D-pad no longer moves the focus (01.04), so
+     * after each focus change the title snaps the target to the item and the
+     * next poll puts it back under the cursor. */
+    s_p.freed = s_p.rc;
+    s_p.ux = ux; s_p.uy = uy;
+    if (fabsf(bef(p + 0x31C) - ux) > 0.25f || fabsf(bef(p + 0x320) - uy) > 0.25f) {
+        wbef(p + 0x31C, ux); wbef(p + 0x320, uy);
+        wbef(p + 0x1DC, ux); wbef(p + 0x1E8, uy);
+        p[0x32A] = 1;
+    }
+
+    const Rect r = rc_rect(s_p.rc);
+    if (r_down) {
+        s_p.click_until = 0;
+        if (!s_p.tap) {
+            s_p.tap = kCircle; s_p.tap_release = now + 60; s_p.tap_settle = now + 140; s_p.tap_from = r; set_inject(kCircle);
+            if (dbg) fprintf(stderr, "[mouse-ptr] %llu right click: Circle\n", now);
+        }
+        return;
+    }
+    if (l_down) s_p.click_until = now + 1000;
+
+    /* A tap in flight: hold, release, then let the focus settle. */
+    if (s_p.tap) {
+        if (now < s_p.tap_release) return;
+        set_inject(0);
+        if (now < s_p.tap_settle) return;
+        const uint32_t was = s_p.tap;
+        s_p.tap = 0;
+        if (was == kCross || was == kCircle) {
+            /* The click's own effect stands (Circle often moves the focus to
+             * the screen's Exit first): no navigation until the mouse moves on. */
+            s_p.blocked = 0xF; s_p.settle_x = ux; s_p.settle_y = uy;
+            return;
+        }
+        const Rect r2 = rc_rect(s_p.rc);
+        if (rect_same(r2, s_p.tap_from)) {
+            s_p.blocked |= s_p.returning ? 0xFu : dir_bit(s_p.last_dir);  /* nothing further that way */
+            s_p.returning = false;
+            s_p.settle_x = ux; s_p.settle_y = uy;
+            if (dbg) fprintf(stderr, "[mouse-ptr] %llu dir %d: no change, settled\n", now, s_p.last_dir);
+            return;
+        }
+        if (s_p.returning) {  /* the step back after passing it: stay */
+            s_p.returning = false;
+            s_p.blocked = 0xF; s_p.settle_x = ux; s_p.settle_y = uy;
+            return;
+        }
+        /* Passed the cursor on the axis just moved: it is between items, or
+         * the item that way lies off its line. Stay on whichever of the two
+         * items is nearer it. */
+        if (want_dir_axis(r2, ux, uy, 0.f, abs(s_p.last_dir)) == -s_p.last_dir) {
+            s_p.blocked = 0xF; s_p.settle_x = ux; s_p.settle_y = uy;
+            if (rect_dist(s_p.tap_from, ux, uy) < rect_dist(r2, ux, uy)) {
+                s_p.returning = true;
+                s_p.tap = dir_button(-s_p.last_dir);
+                s_p.tap_from = r2;
+                s_p.tap_release = now + 50;
+                s_p.tap_settle = now + 130;
+                set_inject(s_p.tap);
+            }
+            if (dbg) fprintf(stderr, "[mouse-ptr] %llu dir %d: passed%s, settled\n", now, s_p.last_dir, s_p.returning ? ", back" : "");
+        }
+        return;
+    }
+
+    if (!rect_valid(r)) {  /* no focus rect known: click is Cross as is */
+        if (s_p.click_until) { s_p.click_until = 0; s_p.tap = kCross; s_p.tap_release = now + 60; s_p.tap_settle = now + 140; set_inject(kCross); }
+        return;
+    }
+    const int d = want_dir(r, ux, uy, 24.f);
+    if (s_p.click_until) {
+        if (now >= s_p.click_until) s_p.click_until = 0;
+        else if (d == 0 || s_p.blocked == 0xF || (s_p.blocked & dir_bit(d))) {
+            s_p.click_until = 0;
+            if (want_dir(r, ux, uy, 48.f) == 0) {
+                s_p.tap = kCross; s_p.tap_release = now + 60; s_p.tap_settle = now + 140; s_p.tap_from = r;
+                set_inject(kCross);
+                if (dbg) fprintf(stderr, "[mouse-ptr] %llu click on %.0f,%.0f-%.0f,%.0f\n", now, r.x0, r.y0, r.x1, r.y1);
+            }
+            return;
+        }
+    }
+    if (d == 0 || s_p.taps >= 24) return;
+    int go = d;
+    if (s_p.blocked & dir_bit(go)) {  /* that way is shut: try the other axis */
+        go = want_dir_axis(r, ux, uy, 24.f, abs(d) == 1 ? 2 : 1);
+        if (!go || (s_p.blocked & dir_bit(go))) return;
+    }
+    if (now - s_p.last_move > 1500 && !s_p.click_until) return;
+    s_p.tap = dir_button(go);
+    s_p.last_dir = go;
+    s_p.taps++;
+    s_p.tap_from = r;
+    s_p.tap_release = now + 50;
+    s_p.tap_settle = now + 130;
+    set_inject(s_p.tap);
+    if (dbg) fprintf(stderr, "[mouse-ptr] %llu tap %d for %.0f,%.0f rect %.0f,%.0f-%.0f,%.0f\n", now, go, ux, uy, r.x0, r.y0, r.x1, r.y1);
+}

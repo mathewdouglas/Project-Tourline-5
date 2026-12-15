@@ -61116,10 +61116,10 @@ index acbaf126..a3f00d4d 100644
  }
  
 diff --git a/runtime/ppu/ppu_loader.cpp b/runtime/ppu/ppu_loader.cpp
-index e73a1512..e6915e56 100644
+index e73a1512..4fe6c290 100644
 --- a/runtime/ppu/ppu_loader.cpp
 +++ b/runtime/ppu/ppu_loader.cpp
-@@ -1,3870 +1,4615 @@
+@@ -1,3870 +1,4625 @@
 -/*
 - * ps3recomp - PPU runtime loader
 - *
@@ -65398,6 +65398,15 @@ index e73a1512..e6915e56 100644
 +extern "C" int pad_milestone_reached(const char*);
 +static uint32_t s_guard_pre = 0;
 +static PPU_THREAD_LOCAL int s_guard_inline = 0;
++/* PPU_GUARD_READ=1: the guarded page faults on reads too (PAGE_NOACCESS), to find
++ * who reads a structure; reports then say READ or WRITE. Diagnostic only. */
++static DWORD ppu_guard_prot(void)
++{
++    static int r = -1;
++    if (r < 0) { const char* e = getenv("PPU_GUARD_READ"); r = e && *e == '1'; }
++    return r ? PAGE_NOACCESS : PAGE_READONLY;
++}
++
 +static LONG WINAPI ppu_guard_veh(EXCEPTION_POINTERS* ep)
 +{
 +    /* Re-entrancy guard. The handler logs with fprintf, and if the guarded page
@@ -65449,7 +65458,8 @@ index e73a1512..e6915e56 100644
 +            if (s_gline) s_gn++;
 +            { extern uint32_t ppu_prof_resolve_host(void*);
 +              uint32_t gfn = ppu_prof_resolve_host((void*)ep->ContextRecord->Rip);
-+              fprintf(stderr, "[GUARD] WRITE guest=0x%08X from RIP rva=0x%llX guest-fn=0x%08X lr=0x%08X tid=%u%s\n",
++              fprintf(stderr, "[GUARD] %s guest=0x%08X from RIP rva=0x%llX guest-fn=0x%08X lr=0x%08X tid=%u%s\n",
++                      ep->ExceptionRecord->ExceptionInformation[0] ? "WRITE" : "READ",
 +                      guest, (unsigned long long)((char*)ep->ContextRecord->Rip - mbase), gfn,
 +                      g_active_ctx ? (uint32_t)g_active_ctx->lr : 0u,
 +                      g_active_ctx ? (unsigned)g_active_ctx->thread_id : 0u,
@@ -65536,7 +65546,7 @@ index e73a1512..e6915e56 100644
 +                  ppu_guest_callstack("guard-zeroed");
 +              }
 +          } }
-+        DWORD old; VirtualProtect((void*)s_guard_page, 0x1000, PAGE_READONLY, &old);
++        DWORD old; VirtualProtect((void*)s_guard_page, 0x1000, ppu_guard_prot(), &old);
 +        ep->ContextRecord->EFlags &= ~0x100u;
 +        return EXCEPTION_CONTINUE_EXECUTION;
 +    }
@@ -65560,7 +65570,7 @@ index e73a1512..e6915e56 100644
 +     * silently disarming the guard. */
 +    VirtualAlloc((void*)(s_guard_page & ~(uintptr_t)0xFFFF), 0x10000, MEM_COMMIT, PAGE_READWRITE);
 +    DWORD old;
-+    VirtualProtect((void*)s_guard_page, 0x1000, PAGE_READONLY, &old);
++    VirtualProtect((void*)s_guard_page, 0x1000, ppu_guard_prot(), &old);
 +    fprintf(stderr, "[GUARD] armed on guest 0x%08X (host page %p)\n", guest_ea, (void*)s_guard_page);
 +    fflush(stderr);
 +}
