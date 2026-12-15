@@ -5,10 +5,20 @@ versions follow [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.6.2] - 2026-12-16
+
+Mouse control in menus on both engines (Master Mod included), gear binding to any device (#82), the 2.11 "exited with code 1" fix (#119), a restyled FPS indicator, and smaller CPU-side changes.
+
 ### Added
 
 - **Mouse in menus (`01.04` and `2.11`, Master Mod included; `F1 > CONTROLLERS > Mouse pointer in menus`, default on):** GT5's menu arrow follows the PC mouse and the focus moves to the item under it; left click is Cross, right click Circle, and any controller or keyboard button hands the arrow back to the focused item (`GT5P_MOUSE_POINTER=0` off).
 - **Gears on any device (#82):** `F1 > WHEEL MAP` binds Gear 1-6 and Reverse to a button of the wheel or of a separate shifter, button box or USB adapter. A shifter adapter that Windows lists as a gamepad can be named in `[wheel] aux_devices` (`PS3_WHEEL_AUX`).
+
+### Changed
+
+- **FPS indicator restyled (`F1 > VIDEO > FPS indicator`):** the panel is now rounded, slightly see-through black with white text, like the PS3's own overlays (`GT5P_FPS_INDICATOR_ALPHA` sets its opacity, default 166). Frame Generation no longer reads Off when it is on but paused: on a display under 117 Hz the renderer pauses 2x so the game is not capped below 60 FPS, and the cell now says Paused with the display rate (or Standby).
+- **CPU-side changes (`01.04` & `2.11`, on by default):** SPU lock lines are locked per 128-byte line instead of with one lock (`SPU_COH_STRIPE=0` old); shader compiles reuse one DXC compiler per thread and honour the requested optimisation level (`RSX_DXC_FAST=0` old); more of the car-geometry pass runs natively (W4 ops 0x00 publish, 0x18 skin weights, 0x2A FMA; `GT5P_W4_VM_PUB=0` turns the publish op off); SPU PUT coherence checks and integer/bit helpers are vectorised. Measured at Monza these are each within boot-to-boot noise (about 1-2% of CPU per frame); see `docs/progress-gt5.md`, 2026-12-15.
+- **Opt-in experiments (default off):** `RSX_FP_SOURCE_MEMO`, `RSX_DRAW_SAMPLERS`, `RSX_VC_COOLDOWN`, `RSX_FP_CB_DEDUP`, `RSX_SMP_COMPACT`/`RSX_SRV_SUBSET` and `GCM_2D_DRAIN_EFFECTS`. None improved FPS in the screens run; the shader ones leaned negative on a cold cache. Diagnostics: `RSX_STAGE_DELAY`, `RSX_PREP_DRAINSTAT`.
 
 ### Fixed
 
