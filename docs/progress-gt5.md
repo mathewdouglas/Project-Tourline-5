@@ -1,5 +1,99 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-15, mouse cursor in menus: GT5 reads a USB mouse, the menus
+do not move their pointer from it (01.04, investigation).**
+
+User request: drive GT5's menu pointer with a PC mouse instead of
+stepping item by item with the controller, while a controller press
+still snaps the pointer to the next item.
+
+The executable has a pointer system: `PDISTD::Mouse`, `MouseManager`,
+script names `IS_FREE_CURSOR_MODE`, `DefaultFreeCursorMode`,
+`cursor_move_mode`, `cursor_spring_ratio`, `setMousePosition`,
+`setMousePositionOnFocus` and `image/cursor/cursor_chrome.png`. It
+imports `cellMouseInit`, `cellMouseGetInfo` and `cellMouseGetDataList`.
+
+Two runtime faults hid any mouse from it:
+
+- `cellMouseInit(7)` was refused: the runtime only accepted up to 2
+  (the SDK allows 127). Now accepted, with state for 2 ports and the rest
+  reported empty. `PS3_MOUSE_INIT_STRICT=1` restores the refusal.
+- Nothing fed host mouse input to `cellMouse`. `PS3_MOUSE_HOST=1`
+  (default off) now reads the PC pointer at every poll. Movement over the
+  game window's client area becomes relative motion on port 0, and
+  left/right/middle buttons become buttons 1-3. Input is read only with
+  our window in front and no host overlay up. The port reports connected
+  only after the pointer first moves over the game. `PS3_MOUSE_SCALE`
+  sets counts per pixel. `PS3_MOUSE_LOG=1` counts calls.
+  `PS3_MOUSE_TEST=<s>` drives synthetic sweeps and clicks without
+  touching the real pointer.
+
+Measured on the main menu (window shots each second, `m-mouse1..3`):
+
+- With the mouse on, GT5 calls `cellMouseGetInfo` every frame. Once a
+  mouse is reported it calls `cellMouseGetDataList` on port 0 every
+  frame and receives every event. Its driver, `func_00C4CE78`, copies
+  each one into a per-mouse record: update flag, buttons, x, y, wheel.
+- The top-menu arrow did not move. Clicks did nothing, and the menu bar
+  still hid after about 10 s idle. Something reads the records, but not
+  this screen's pointer.
+- A diagnostic left-stick sweep did not move the arrow or change the
+  selected icon either. Whether that injection reached the game's pad
+  port was not proven, and the hook was removed.
+
+Next: find the pointer widget's position (the native behind the
+`setMousePosition` script call) and write it from the PC pointer, with
+clicks sent as Cross/Circle through `g_pad_inject_buttons`. Leave the
+game's own snap on controller focus (`setMousePositionOnFocus`) alone.
+The feeder stays default off: with it on, nothing visible changes.
+
+**2026-12-15, 0.6.2 follow-up performance screens (01.04 Monza, no gain
+kept).**
+
+Setup: the 0.6.2 bench exe (`dev_bench.py --target 104 --runtime
+<patched runtime>`), `gt5boot.ps1 -Cpu -Monza`, unlocked FPS. FPS is the
+2-12 s race-clock window of the frame CSV. Boot-to-boot spread on one
+exe is about 65-73 FPS, so a single pair decides nothing. The process
+runs 8.0-8.4 cores, 1.2-1.3 of them in the kernel, and about 114 ms of
+CPU per frame.
+
+- **Which stage limits the frame:** 3 ms of busy CPU per frame was
+  injected into one stage at a time (`RSX_STAGE_DELAY=<stage>:<us>`, new
+  diagnostic). Control 71.31 FPS. Replay: 63.68 (+1.68 ms per frame).
+  PPU user-command delivery: 65.71 (+1.20 ms). Walker: 69.59
+  (+0.35 ms). The walker has slack. Replay only waits on the walker
+  0.2-0.45 ms per frame (`[present-thread]`), so replay is near the
+  limit but not the limiter. The game's own chain (PPU frame build, SPU
+  work) sets the pace.
+- **2D-method drains:** with async prep on, `gcm_2d_method` drained the
+  prep worker about 7,900 times per second, waiting about 2 ms of walker
+  wall time per frame (`RSX_PREP_DRAINSTAT=1`, new diagnostic, prints
+  drain callers). `GCM_2D_DRAIN_EFFECTS=1` now drains only before
+  guest-memory effects. NV308A colour words go through the worker's
+  memwrite. M2MF copies and NV3089 blits are queued on the worker
+  (`rsx_d3d12_prep_call`). The wait moved to the next zpass drain and FPS
+  did not change, as the stage test predicts. It is opt-in.
+- **Fragment-program identity compare** (about 12% of replay busy time
+  in the sampler): an SSE compare over a packed list of instruction
+  slots. Two pairs, -1.5 and +0.7 FPS, with no measurable change in
+  replay CPU. Dropped.
+- **Texture write watch off** (`RSX_TEX_WRITE_WATCH=0`, which also drops
+  the tracked reservation): FPS -1.7 and -6.0 in two pairs, because
+  replay goes back to checksums. Keep it on. Write watch costs about
+  55 ms per second inside `GetWriteWatch` (`RSX_TEX_WW_STATS=1`).
+  Replay's kernel share flips between about 14% and 33% from boot to
+  boot whether write watch is on or off; the cause is unknown.
+- **Context switches** (`\Thread(gt5*)` counters at Monza): about
+  42,500 per second, spread over many threads. Idle helpers each switch
+  450-700 times per second on 1 ms timeouts. That is too few to explain
+  the 1.3 kernel cores. Kernel time sits in the lanes (about 0.58 cores)
+  and replay (about 0.23 cores).
+
+`gt5boot.ps1 -Cpu` now prints process and per-thread kernel time.
+Conclusion: renderer-side savings of about 1 ms do not show above noise.
+The next gains have to come from the game chain (W4 lanes, about
+70 ms of CPU per frame; `gFKsE`) or from the lanes' kernel time.
+
 **2026-12-15, Kart Space boxed at 21:9 (2.11, Master Mod 2.0.0): not reproduced from Arcade.**
 
 User report (0.6.1 debug export, 3440x1440, ultrawide, DLAA, FG 2x,

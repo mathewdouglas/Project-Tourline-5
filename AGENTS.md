@@ -1,5 +1,20 @@
 # AGENTS.md
 
+Mouse in menus (2026-12-15, investigation). GT5 imports cellMouse and has a
+pointer system (`PDISTD::Mouse`, `setMousePositionOnFocus`). The runtime refused
+its `cellMouseInit(7)` (now accepted; `PS3_MOUSE_INIT_STRICT=1` old) and never
+fed host input. `PS3_MOUSE_HOST=1` (default off) feeds the PC pointer.
+`PS3_MOUSE_TEST=<s>` drives synthetic input. GT5 reads the data every frame
+(`func_00C4CE78`), but the top-menu arrow does not move. Next: write the
+pointer widget's position directly. See progress-gt5.md.
+
+0.6.2 follow-up screens (2026-12-15, 01.04 Monza, nothing kept on). Stage
+delay test (`RSX_STAGE_DELAY=<stage>:<us>`): 3 ms on replay costs 1.68 ms per
+frame, on PPU delivery 1.20 ms, on the walker 0.35 ms. `GCM_2D_DRAIN_EFFECTS=1`
+(opt-in) removes about 2 ms per frame of walker drain wait with no FPS change.
+An SSE FP-identity compare and write-watch off were both no better or worse.
+Boot-to-boot spread is about 8 FPS. See progress-gt5.md.
+
 Walker vertex-cache & constant follow-ups (2026-12-13, all dropped). On top of
 `RSX_TS_HASH=1` (runtime `4a3b4377`), three opt-in experiments failed Monza 01.04
 OFF/ON/ON/OFF A/B and were reverted: `RSX_VC_COMPACT` (~0.1 ms/f, split FPS),

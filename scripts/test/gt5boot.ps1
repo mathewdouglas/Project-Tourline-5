@@ -209,9 +209,10 @@ else {
     $tS0 = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
     $errLine0 = if ($Monza) { @(Get-Content "$dir\$Tag.err" -ErrorAction SilentlyContinue).Count } else { 0 }
     if ($Cpu) {
-        $p.Refresh(); $cpu0 = $p.TotalProcessorTime.TotalSeconds
+        $p.Refresh(); $cpu0 = $p.TotalProcessorTime.TotalSeconds; $krn0 = $p.PrivilegedProcessorTime.TotalSeconds
         if ($Route -eq 'replay') { $tS0 = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() }
-        $thr0 = @{}; foreach ($t in $p.Threads) { $thr0[$t.Id] = $t.TotalProcessorTime.TotalSeconds }
+        $thr0 = @{}; $thrK0 = @{}
+        foreach ($t in $p.Threads) { $thr0[$t.Id] = $t.TotalProcessorTime.TotalSeconds; $thrK0[$t.Id] = $t.PrivilegedProcessorTime.TotalSeconds }
     }
     $sw = [Diagnostics.Stopwatch]::StartNew(); $i = 0
     if ($Route -eq 'replay') {
@@ -239,7 +240,7 @@ else {
     $tS1 = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
     $errLine1 = if ($Monza) { @(Get-Content "$dir\$Tag.err" -ErrorAction SilentlyContinue).Count } else { 0 }
     if ($Cpu -and -not $p.HasExited) {
-        $p.Refresh(); $cpu1 = $p.TotalProcessorTime.TotalSeconds
+        $p.Refresh(); $cpu1 = $p.TotalProcessorTime.TotalSeconds; $krn1 = $p.PrivilegedProcessorTime.TotalSeconds
         if ($Route -eq 'replay') { $tS1 = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() }
         $span = ($tS1 - $tS0) / 1000.0
         if ($Route -eq 'replay') {
@@ -251,11 +252,13 @@ else {
             $clockRows.Add("$([DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()),$clockAfterCpu")
         }
         $rows = foreach ($t in $p.Threads) { $d = $t.TotalProcessorTime.TotalSeconds - [double]$thr0[$t.Id]
-            if ($d -gt 0.02 * $span) { [pscustomobject]@{ Tid = $t.Id; PctCore = (100 * $d / $span); CpuSeconds = $d; Name = [SpuThreadName]::Get($t.Id) } } }
+            # KernelPct: share of this thread's CPU spent in the kernel (waits, wakes, syscalls).
+            $k = $t.PrivilegedProcessorTime.TotalSeconds - [double]$thrK0[$t.Id]
+            if ($d -gt 0.02 * $span) { [pscustomobject]@{ Tid = $t.Id; PctCore = (100 * $d / $span); CpuSeconds = $d; KernelPct = [Math]::Round(100 * $k / $d, 1); Name = [SpuThreadName]::Get($t.Id) } } }
         [ordered]@{ sample_start_ms=$tS0; sample_end_ms=$tS1; seconds=$span;
-            process_cpu_seconds=($cpu1-$cpu0); threads=@($rows) } |
+            process_cpu_seconds=($cpu1-$cpu0); process_kernel_seconds=($krn1-$krn0); threads=@($rows) } |
             ConvertTo-Json -Depth 5 | Set-Content "$dir\$Tag.cpu.json"
-        $rep = "process {0:N2} cores over {1:N0} s`n" -f (($cpu1 - $cpu0) / $span), $span
+        $rep = "process {0:N2} cores over {1:N0} s, {2:N2} of them in the kernel`n" -f (($cpu1 - $cpu0) / $span), $span, (($krn1 - $krn0) / $span)
         $rep += ($rows | Sort-Object PctCore -Descending | Select-Object -First 20 | Format-Table -AutoSize | Out-String)
         $rep | Set-Content "$dir\$Tag.cpu.txt"; $rep
     }
