@@ -1,16 +1,24 @@
-/* GT5-styled in-game FPS & telemetry indicator over the game window.
+/* In-game FPS & telemetry indicator over the game window, styled like a PS3
+ * system overlay: a slightly see-through black panel with rounded corners
+ * and plain white text.
  *
  * Three modes (F1 > VIDEO > FPS indicator, [video] fps_indicator in
  * gt5p_settings.toml, or GT5P_FPS_INDICATOR=off|fps|full / 0|1|2):
  *   0 (off)   hidden, zero per-frame work on the present thread
- *   1 (fps)   compact GT5-styled telemetry badge with game FPS
- *   2 (full)  game FPS, frame time (ms), Frame Generation FPS, and total
+ *   1 (fps)   game FPS
+ *   2 (full)  game FPS, frame time (ms), Frame Generation, and total
  *             process CPU usage (cores used and % of logical CPUs)
  *
- * Runs on its own lightweight layered popup window owned by the game window
- * (like gt5p_shaderbusy.cpp), click-through, non-activating, and repainted at
- * 4 Hz off the render thread so it never stalls presentation or collides with
- * the F1 D3D12 overlay.
+ * Frame Generation reads "Off" (not requested), "2x 146.8" (running),
+ * "Paused" with the display rate (the backend's refresh guard: generated
+ * frames would hold the game under 60 FPS on this display), or "Standby"
+ * (requested, but the last frame had nothing to generate from, e.g. menus).
+ *
+ * Runs on its own per-pixel-alpha layered popup owned by the game window
+ * (UpdateLayeredWindow), click-through and non-activating, repainted at 4 Hz
+ * off the render thread so it never stalls presentation or collides with
+ * the F1 D3D12 overlay. GT5P_FPS_INDICATOR_ALPHA=<0-255> sets the panel's
+ * opacity (default 166).
  */
 #include <windows.h>
 #include <math.h>
@@ -26,58 +34,63 @@ extern volatile LONG g_rsx_fg_active_gen;   /* rsx_d3d12_backend.c: 0 off, 1=2x,
 
 namespace {
 
-const int kMarginX = 16;
-const int kMarginY = 14;
-const int kBarH    = 30;
-const int kCornerR = 8;
-const BYTE kAlpha  = 228;
+const int    kMarginX = 16;
+const int    kMarginY = 14;
+const int    kBarH    = 34;
+const double kRadius  = 9.0;
+const int    kPadX    = 14;     /* panel edge to first/last text */
+const int    kCellGap = 22;     /* between cells, divider in the middle */
 
 /* Lock-free single-producer frame timestamp ring (written by present_thread). */
 const int kRing = 512;
 LONGLONG      s_ts[kRing];
 volatile LONG s_wr   = 0;
-volatile LONG s_mode = 0;   /* 0 = off, 1 = FPS only, 2 = FPS + stats */
+volatile LONG s_mode = 0;      /* 0 = off, 1 = FPS only, 2 = FPS + stats */
+volatile LONG s_fg_req = 0;    /* requested FG: 0 off, 1 2x, 2 3x, 3 4x */
 double        s_qf   = 0.0;
+int           s_panel_alpha = 166;
 
 HWND  s_game = NULL;
 HWND  s_wnd  = NULL;
 bool  s_shown = false;
 int   s_cur_mode = 0;
-int   s_w = 104;
+int   s_w = 120;
 int   s_h = kBarH;
 POINT s_last_pos = { -100000, -100000 };
 
-/* Pre-measured stable widths so cells never jitter as digits change. */
+struct Fonts {
+    bool  made;
+    HFONT val;     /* numbers */
+    HFONT lbl;     /* labels and units */
+};
+Fonts s_f = {};
+
+/* Fixed cell widths (worst-case text) so nothing jitters as digits change. */
 struct Layout {
-    bool measured;
-    int  w_mode1;
-    int  w_mode2;
-    int  cell_fps;
-    int  cell_ft;
-    int  cell_fg;
-    int  cell_cpu;
-    int  lbl_fps;
-    int  lbl_ft;
-    int  lbl_fg;
-    int  lbl_cpu;
-    int  unit_ms;
-    HFONT f_lbl;    /* micro uppercase label (FPS, FT, FG, CPU) */
-    HFONT f_val;    /* bold crisp primary number */
-    HFONT f_sub;    /* units / secondary readout (ms, 2x, (35%)) */
+    int cell_fps, cell_ft, cell_fg, cell_cpu;
+    int w_mode1, w_mode2;
 };
 Layout s_lay = {};
 
+enum FgState { FG_OFF, FG_ON, FG_PAUSED, FG_STANDBY };
+
 struct Metrics {
-    double fps;
-    double frame_ms;
-    double fg_fps;
-    int    fg_mult;       /* 0 when FG inactive, else 2/3/4 */
-    double cpu_cores;
-    double cpu_pct;
-    bool   have_fps;
-    bool   have_cpu;
+    double  fps;
+    double  frame_ms;
+    double  fg_fps;
+    int     fg_mult;
+    FgState fg_state;
+    unsigned refresh_hz;
+    double  cpu_cores;
+    double  cpu_pct;
+    bool    have_fps;
+    bool    have_cpu;
 };
 Metrics s_met = {};
+
+const COLORREF kWhite = RGB(244, 244, 244);
+const COLORREF kGrey  = RGB(160, 160, 160);
+const COLORREF kDim   = RGB(118, 118, 118);
 
 unsigned long long ft64(FILETIME f)
 {
@@ -104,6 +117,44 @@ int parse_mode(const char* e)
     return 0;
 }
 
+/* Same spelling as the backend's RSX_FG reader (fg_want_mode). */
+int parse_fg(const char* e)
+{
+    if (!e || !*e) return 0;
+    if (!_stricmp(e, "2x") || !strcmp(e, "1") || !strcmp(e, "2")) return 1;
+    if (!_stricmp(e, "3x") || !strcmp(e, "3")) return 2;
+    if (!_stricmp(e, "4x") || !strcmp(e, "4")) return 3;
+    return 0;
+}
+
+/* Mirrors the backend's refresh guard (fg_fit_for_hz, RSX_FG_REFRESH_GUARD):
+ * generated frames per real frame a `hz` display shows at 60 FPS. */
+unsigned fg_fit_for_hz(unsigned hz)
+{
+    unsigned fit = hz * 103u / 6000u;
+    fit = fit > 0 ? fit - 1u : 0u;
+    return fit > 3u ? 3u : fit;
+}
+
+bool fg_guard_on()
+{
+    static int on = -1;
+    if (on < 0) { const char* e = getenv("RSX_FG_REFRESH_GUARD"); on = !(e && e[0] == '0'); }
+    return on != 0;
+}
+
+unsigned monitor_hz()
+{
+    HMONITOR mon = MonitorFromWindow(s_game, MONITOR_DEFAULTTONEAREST);
+    MONITORINFOEXW mi = {};
+    mi.cbSize = sizeof mi;
+    if (!mon || !GetMonitorInfoW(mon, (MONITORINFO*)&mi)) return 0;
+    DEVMODEW dm = {};
+    dm.dmSize = sizeof dm;
+    if (!EnumDisplaySettingsW(mi.szDevice, ENUM_CURRENT_SETTINGS, &dm) || dm.dmDisplayFrequency <= 1) return 0;
+    return dm.dmDisplayFrequency;
+}
+
 BOOL CALLBACK find_game(HWND h, LPARAM)
 {
     DWORD pid = 0;
@@ -128,264 +179,231 @@ int text_w(HDC dc, HFONT f, const wchar_t* s)
     return sz.cx;
 }
 
+int max_w(HDC dc, HFONT f, const wchar_t* const* list, int n)
+{
+    int w = 0;
+    for (int i = 0; i < n; i++) { const int t = text_w(dc, f, list[i]); if (t > w) w = t; }
+    return w;
+}
+
+/* Grayscale (not ClearType) antialiasing: the coverage becomes the alpha. */
 void ensure_layout(HDC dc)
 {
-    if (s_lay.measured) return;
-    s_lay.f_lbl = CreateFontW(-10, 0, 0, 0, FW_SEMIBOLD, 0, 0, 0, DEFAULT_CHARSET, 0, 0,
-                              CLEARTYPE_QUALITY, 0, L"Segoe UI");
-    s_lay.f_val = CreateFontW(-15, 0, 0, 0, FW_BOLD, 0, 0, 0, DEFAULT_CHARSET, 0, 0,
-                              CLEARTYPE_QUALITY, 0, L"Segoe UI");
-    s_lay.f_sub = CreateFontW(-12, 0, 0, 0, FW_SEMIBOLD, 0, 0, 0, DEFAULT_CHARSET, 0, 0,
-                              CLEARTYPE_QUALITY, 0, L"Segoe UI");
+    if (s_f.made) return;
+    s_f.val = CreateFontW(-17, 0, 0, 0, FW_SEMIBOLD, 0, 0, 0, DEFAULT_CHARSET, 0, 0,
+                          ANTIALIASED_QUALITY, 0, L"Segoe UI");
+    s_f.lbl = CreateFontW(-13, 0, 0, 0, FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, 0, 0,
+                          ANTIALIASED_QUALITY, 0, L"Segoe UI");
+    const int sp = 5;   /* value-to-label space */
 
-    s_lay.lbl_fps = text_w(dc, s_lay.f_lbl, L"FPS");
-    s_lay.lbl_ft  = text_w(dc, s_lay.f_lbl, L"FT");
-    s_lay.lbl_fg  = text_w(dc, s_lay.f_lbl, L"FG");
-    s_lay.lbl_cpu = text_w(dc, s_lay.f_lbl, L"CPU");
-    s_lay.unit_ms = text_w(dc, s_lay.f_sub, L"ms");
-
-    const int w_fps_num = text_w(dc, s_lay.f_val, L"199.9");
-    const int w_ft_num  = text_w(dc, s_lay.f_val, L"99.9");
-    const int w_fg_num  = text_w(dc, s_lay.f_val, L"240.0");
-    const int w_fg_tag  = text_w(dc, s_lay.f_sub, L"4x");
-    const int w_cpu_c   = text_w(dc, s_lay.f_val, L"16.0c");
-    const int w_cpu_pct = text_w(dc, s_lay.f_sub, L"(100%)");
-
-    const int pad = 16;   /* horizontal padding per cell */
-    const int gap = 5;    /* label-to-value gap */
-    s_lay.cell_fps = s_lay.lbl_fps + gap + w_fps_num + pad;
-    s_lay.cell_ft  = s_lay.lbl_ft  + gap + w_ft_num + 2 + s_lay.unit_ms + pad;
-    s_lay.cell_fg  = s_lay.lbl_fg  + gap + w_fg_num + 4 + w_fg_tag + pad;
-    s_lay.cell_cpu = s_lay.lbl_cpu + gap + w_cpu_c + 4 + w_cpu_pct + pad;
-
-    const int left_chrome = 10;   /* left accent stripe + breathing room */
-    const int right_pad   = 2;
-    s_lay.w_mode1 = left_chrome + s_lay.cell_fps + right_pad;
-    s_lay.w_mode2 = left_chrome + s_lay.cell_fps + s_lay.cell_ft + s_lay.cell_fg + s_lay.cell_cpu + right_pad;
-    s_lay.measured = true;
-}
-
-COLORREF accent_color(const Metrics& m)
-{
-    if (!m.have_fps || m.fps < 0.1) return RGB(105, 118, 138);
-    if (m.fps >= 58.0) return RGB(56, 156, 255);   /* GT5 racing blue */
-    if (m.fps >= 40.0) return RGB(238, 174, 52);   /* telemetry amber */
-    return RGB(224, 64, 68);                       /* GT5 crimson */
-}
-
-void draw_divider(HDC dc, int x, int h)
-{
-    HPEN p = CreatePen(PS_SOLID, 1, RGB(50, 58, 74));
-    HGDIOBJ op = SelectObject(dc, p);
-    MoveToEx(dc, x, 6, NULL);
-    LineTo(dc, x, h - 6);
-    SelectObject(dc, op);
-    DeleteObject(p);
-}
-
-void paint(HDC dc)
-{
-    ensure_layout(dc);
-    const int w = s_w;
-    const int h = s_h;
-
-    /* Keyed-out black exterior outside rounded corners (LWA_COLORKEY). */
-    RECT all = { 0, 0, w, h };
-    HBRUSH kbg = CreateSolidBrush(RGB(0, 0, 0));
-    FillRect(dc, &all, kbg);
-    DeleteObject(kbg);
-
-    /* Dark brushed-glass panel base inside rounded shape. */
-    HBRUSH base = CreateSolidBrush(RGB(16, 19, 25));
-    HPEN np = (HPEN)GetStockObject(NULL_PEN);
-    HGDIOBJ ob = SelectObject(dc, base), op = SelectObject(dc, np);
-    RoundRect(dc, 0, 0, w, h, kCornerR, kCornerR);
-    SelectObject(dc, ob); SelectObject(dc, op);
-    DeleteObject(base);
-
-    /* Subtle GT5 vertical dark-metal glass gradient clipped to the interior. */
-    HRGN clip = CreateRoundRectRgn(1, 1, w - 1, h - 1, kCornerR - 2, kCornerR - 2);
-    SelectClipRgn(dc, clip);
+    s_lay.cell_fps = text_w(dc, s_f.val, L"199.9") + sp + text_w(dc, s_f.lbl, L"FPS");
+    s_lay.cell_ft  = text_w(dc, s_f.val, L"99.9") + sp + text_w(dc, s_f.lbl, L"ms");
     {
-        HPEN dp = (HPEN)GetStockObject(DC_PEN);
-        HGDIOBJ oldp = SelectObject(dc, dp);
-        const int span = h > 3 ? h - 3 : 1;
-        for (int y = 1; y < h - 1; y++) {
-            const int t = y - 1;
-            const int r = 27 - (14 * t) / span;   /* 27 -> 13 */
-            const int g = 31 - (15 * t) / span;   /* 31 -> 16 */
-            const int b = 40 - (18 * t) / span;   /* 40 -> 22 */
-            SetDCPenColor(dc, RGB(r, g, b));
-            MoveToEx(dc, 1, y, NULL);
-            LineTo(dc, w - 1, y);
-        }
-        /* Thin specular sheen across the upper inner bezel (GT5 HUD highlight). */
-        SetDCPenColor(dc, RGB(58, 67, 84));
-        MoveToEx(dc, 3, 1, NULL);
-        LineTo(dc, w - 3, 1);
-        SelectObject(dc, oldp);
+        const wchar_t* vals[] = { L"Off", L"Paused", L"Standby", L"4x 239.9" };
+        const int head = text_w(dc, s_f.lbl, L"Frame Gen") + sp;
+        int w = max_w(dc, s_f.val, vals, 4);
+        const int paused = text_w(dc, s_f.val, L"Paused") + sp + text_w(dc, s_f.lbl, L"240 Hz");
+        if (paused > w) w = paused;
+        s_lay.cell_fg = head + w;
     }
-    SelectClipRgn(dc, NULL);
-    DeleteObject(clip);
+    s_lay.cell_cpu = text_w(dc, s_f.lbl, L"CPU") + sp + text_w(dc, s_f.val, L"16.0") + sp +
+                     text_w(dc, s_f.lbl, L"cores  100%");
 
-    /* Crisp metallic outer border. */
-    HPEN border = CreatePen(PS_SOLID, 1, RGB(74, 85, 104));
-    HGDIOBJ nb = SelectObject(dc, GetStockObject(NULL_BRUSH));
-    HGDIOBJ obp = SelectObject(dc, border);
-    RoundRect(dc, 0, 0, w, h, kCornerR, kCornerR);
-    SelectObject(dc, nb); SelectObject(dc, obp);
-    DeleteObject(border);
+    s_lay.w_mode1 = 2 * kPadX + s_lay.cell_fps;
+    s_lay.w_mode2 = 2 * kPadX + s_lay.cell_fps + s_lay.cell_ft + s_lay.cell_fg + s_lay.cell_cpu + 3 * kCellGap;
+    s_f.made = true;
+}
 
-    /* Left GT5 status accent stripe (3 px wide, inset vertically). */
-    const COLORREF acc = accent_color(s_met);
-    RECT stripe = { 4, 5, 7, h - 5 };
-    HBRUSH ab = CreateSolidBrush(acc);
-    FillRect(dc, &stripe, ab);
-    DeleteObject(ab);
+/* A run of text pieces drawn left to right on one baseline. */
+struct Piece { HFONT f; COLORREF c; const wchar_t* s; };
 
-    /* Typography & metric cells. */
+int draw_run(HDC dc, int x, int base, const Piece* p, int n, int sp)
+{
+    for (int i = 0; i < n; i++) {
+        if (!p[i].s || !*p[i].s) continue;
+        SelectObject(dc, p[i].f);
+        SetTextColor(dc, p[i].c);
+        SetTextAlign(dc, TA_LEFT | TA_BASELINE);
+        TextOutW(dc, x, base, p[i].s, (int)wcslen(p[i].s));
+        x += text_w(dc, p[i].f, p[i].s) + (i + 1 < n ? sp : 0);
+    }
+    return x;
+}
+
+/* Text onto black (no alpha yet); the composite turns it into alpha. */
+void draw_text(HDC dc)
+{
     SetBkMode(dc, TRANSPARENT);
-    const COLORREF kColLbl = RGB(138, 150, 170);
-    const COLORREF kColVal = RGB(242, 245, 250);
-    const COLORREF kColSub = RGB(172, 182, 198);
-    const COLORREF kColDim = RGB(115, 126, 144);
-    const COLORREF kColFg  = RGB(98, 196, 255);
+    const int base = s_h / 2 + 6;
+    const int sp = 5;
+    wchar_t a[32], b[32];
+    int x = kPadX;
 
-    const int y_lbl = (h - 10) / 2 + 1;
-    const int y_val = (h - 16) / 2 - 1;
-    const int y_sub = (h - 12) / 2;
-
-    wchar_t buf[32];
-    int x = 10;
-
-    /* Cell 1: Game FPS */
+    /* FPS */
+    if (s_met.have_fps) swprintf(a, 32, L"%.1f", s_met.fps); else wcscpy(a, L"--");
     {
-        const int cell_x = x;
-        const int cell_w = s_lay.cell_fps;
-        HGDIOBJ of = SelectObject(dc, s_lay.f_lbl);
-        SetTextColor(dc, kColLbl);
-        TextOutW(dc, cell_x + 6, y_lbl, L"FPS", 3);
-
-        SelectObject(dc, s_lay.f_val);
-        SetTextColor(dc, s_met.have_fps ? kColVal : kColDim);
-        if (s_met.have_fps) swprintf(buf, 32, L"%.1f", s_met.fps);
-        else wcscpy(buf, L"--");
-        RECT vr = { cell_x + 6 + s_lay.lbl_fps + 4, y_val, cell_x + cell_w - 8, h };
-        DrawTextW(dc, buf, -1, &vr, DT_RIGHT | DT_TOP | DT_SINGLELINE | DT_NOPREFIX);
-        SelectObject(dc, of);
-        x += cell_w;
+        Piece p[] = { { s_f.val, s_met.have_fps ? kWhite : kDim, a }, { s_f.lbl, kGrey, L"FPS" } };
+        draw_run(dc, x, base, p, 2, sp);
     }
-
+    x += s_lay.cell_fps;
     if (s_cur_mode < 2) return;
 
-    /* Cell 2: Frame time (ms) */
-    draw_divider(dc, x, h);
+    /* Frame time */
+    x += kCellGap;
+    if (s_met.have_fps) swprintf(a, 32, L"%.1f", s_met.frame_ms); else wcscpy(a, L"--");
     {
-        const int cell_x = x;
-        const int cell_w = s_lay.cell_ft;
-        HGDIOBJ of = SelectObject(dc, s_lay.f_lbl);
-        SetTextColor(dc, kColLbl);
-        TextOutW(dc, cell_x + 8, y_lbl, L"FT", 2);
-
-        const int unit_x = cell_x + cell_w - 8 - s_lay.unit_ms;
-        SelectObject(dc, s_lay.f_val);
-        SetTextColor(dc, s_met.have_fps ? kColVal : kColDim);
-        if (s_met.have_fps) swprintf(buf, 32, L"%.1f", s_met.frame_ms);
-        else wcscpy(buf, L"--");
-        RECT vr = { cell_x + 8 + s_lay.lbl_ft + 4, y_val, unit_x - 2, h };
-        DrawTextW(dc, buf, -1, &vr, DT_RIGHT | DT_TOP | DT_SINGLELINE | DT_NOPREFIX);
-
-        SelectObject(dc, s_lay.f_sub);
-        SetTextColor(dc, kColSub);
-        TextOutW(dc, unit_x, y_sub, L"ms", 2);
-        SelectObject(dc, of);
-        x += cell_w;
+        Piece p[] = { { s_f.val, s_met.have_fps ? kWhite : kDim, a }, { s_f.lbl, kGrey, L"ms" } };
+        draw_run(dc, x, base, p, 2, sp);
     }
+    x += s_lay.cell_ft;
 
-    /* Cell 3: Frame Generation FPS */
-    draw_divider(dc, x, h);
+    /* Frame Generation */
+    x += kCellGap;
     {
-        const int cell_x = x;
-        const int cell_w = s_lay.cell_fg;
-        HGDIOBJ of = SelectObject(dc, s_lay.f_lbl);
-        SetTextColor(dc, kColLbl);
-        TextOutW(dc, cell_x + 8, y_lbl, L"FG", 2);
-
-        if (s_met.fg_mult > 1 && s_met.have_fps) {
-            wchar_t tag[8];
-            swprintf(tag, 8, L"%dx", s_met.fg_mult);
-            SelectObject(dc, s_lay.f_sub);
-            SIZE tsz = {};
-            GetTextExtentPoint32W(dc, tag, (int)wcslen(tag), &tsz);
-            const int tag_x = cell_x + cell_w - 8 - tsz.cx;
-            SetTextColor(dc, kColFg);
-            TextOutW(dc, tag_x, y_sub, tag, (int)wcslen(tag));
-
-            SelectObject(dc, s_lay.f_val);
-            SetTextColor(dc, kColFg);
-            swprintf(buf, 32, L"%.1f", s_met.fg_fps);
-            RECT vr = { cell_x + 8 + s_lay.lbl_fg + 4, y_val, tag_x - 4, h };
-            DrawTextW(dc, buf, -1, &vr, DT_RIGHT | DT_TOP | DT_SINGLELINE | DT_NOPREFIX);
-        } else {
-            SelectObject(dc, s_lay.f_sub);
-            SetTextColor(dc, kColDim);
-            RECT vr = { cell_x + 8 + s_lay.lbl_fg + 4, y_sub, cell_x + cell_w - 8, h };
-            DrawTextW(dc, L"OFF", -1, &vr, DT_RIGHT | DT_TOP | DT_SINGLELINE | DT_NOPREFIX);
+        Piece p[3] = { { s_f.lbl, kGrey, L"Frame Gen" } };
+        int n = 2;
+        switch (s_met.fg_state) {
+        case FG_ON:
+            if (s_met.have_fps) swprintf(a, 32, L"%dx %.1f", s_met.fg_mult, s_met.fg_fps);
+            else swprintf(a, 32, L"%dx", s_met.fg_mult);
+            p[1] = { s_f.val, kWhite, a };
+            break;
+        case FG_PAUSED:
+            p[1] = { s_f.val, kWhite, L"Paused" };
+            if (s_met.refresh_hz) {
+                swprintf(b, 32, L"%u Hz", s_met.refresh_hz);
+                p[2] = { s_f.lbl, kGrey, b };
+                n = 3;
+            }
+            break;
+        case FG_STANDBY: p[1] = { s_f.val, kGrey, L"Standby" }; break;
+        default:         p[1] = { s_f.val, kDim, L"Off" }; break;
         }
-        SelectObject(dc, of);
-        x += cell_w;
+        draw_run(dc, x, base, p, n, sp);
     }
+    x += s_lay.cell_fg;
 
-    /* Cell 4: Total CPU usage (cores and %) */
-    draw_divider(dc, x, h);
-    {
-        const int cell_x = x;
-        const int cell_w = s_lay.cell_cpu;
-        HGDIOBJ of = SelectObject(dc, s_lay.f_lbl);
-        SetTextColor(dc, kColLbl);
-        TextOutW(dc, cell_x + 8, y_lbl, L"CPU", 3);
+    /* CPU */
+    x += kCellGap;
+    if (s_met.have_cpu) {
+        swprintf(a, 32, L"%.1f", s_met.cpu_cores);
+        swprintf(b, 32, L"cores  %.0f%%", s_met.cpu_pct);
+        Piece p[] = { { s_f.lbl, kGrey, L"CPU" }, { s_f.val, kWhite, a }, { s_f.lbl, kGrey, b } };
+        draw_run(dc, x, base, p, 3, sp);
+    } else {
+        Piece p[] = { { s_f.lbl, kGrey, L"CPU" }, { s_f.val, kDim, L"--" } };
+        draw_run(dc, x, base, p, 2, sp);
+    }
+}
 
-        if (s_met.have_cpu) {
-            wchar_t pct[16];
-            swprintf(pct, 16, L"(%.0f%%)", s_met.cpu_pct);
-            SelectObject(dc, s_lay.f_sub);
-            SIZE psz = {};
-            GetTextExtentPoint32W(dc, pct, (int)wcslen(pct), &psz);
-            const int pct_x = cell_x + cell_w - 8 - psz.cx;
-            SetTextColor(dc, kColSub);
-            TextOutW(dc, pct_x, y_sub, pct, (int)wcslen(pct));
+double clamp01(double v) { return v < 0.0 ? 0.0 : v > 1.0 ? 1.0 : v; }
 
-            SelectObject(dc, s_lay.f_val);
-            SetTextColor(dc, kColVal);
-            swprintf(buf, 32, L"%.1fc", s_met.cpu_cores);
-            RECT vr = { cell_x + 8 + s_lay.lbl_cpu + 4, y_val, pct_x - 4, h };
-            DrawTextW(dc, buf, -1, &vr, DT_RIGHT | DT_TOP | DT_SINGLELINE | DT_NOPREFIX);
-        } else {
-            SelectObject(dc, s_lay.f_sub);
-            SetTextColor(dc, kColDim);
-            RECT vr = { cell_x + 8 + s_lay.lbl_cpu + 4, y_sub, cell_x + cell_w - 8, h };
-            DrawTextW(dc, L"--", -1, &vr, DT_RIGHT | DT_TOP | DT_SINGLELINE | DT_NOPREFIX);
+/* Signed distance from a pixel centre to the rounded-rectangle edge (<0 inside). */
+double rrect_dist(double px, double py, double w, double h, double r)
+{
+    const double qx = fabs(px - w * 0.5) - (w * 0.5 - r);
+    const double qy = fabs(py - h * 0.5) - (h * 0.5 - r);
+    const double ox = qx > 0.0 ? qx : 0.0, oy = qy > 0.0 ? qy : 0.0;
+    const double inside = (qx > qy ? qx : qy);
+    return sqrt(ox * ox + oy * oy) + (inside < 0.0 ? inside : 0.0) - r;
+}
+
+void paint_bitmap(HDC mem, void* bits);
+
+/* Builds the premultiplied BGRA picture and hands it to the layered window. */
+void render()
+{
+    if (!s_wnd) return;
+    const int w = s_w, h = s_h;
+    HDC screen = GetDC(NULL);
+    HDC mem = CreateCompatibleDC(screen);
+    BITMAPINFO bi = {};
+    bi.bmiHeader.biSize = sizeof bi.bmiHeader;
+    bi.bmiHeader.biWidth = w;
+    bi.bmiHeader.biHeight = -h;
+    bi.bmiHeader.biPlanes = 1;
+    bi.bmiHeader.biBitCount = 32;
+    bi.bmiHeader.biCompression = BI_RGB;
+    void* bits = NULL;
+    HBITMAP bm = CreateDIBSection(screen, &bi, DIB_RGB_COLORS, &bits, NULL, 0);
+    if (!bm || !bits) {
+        if (bm) DeleteObject(bm);
+        DeleteDC(mem);
+        ReleaseDC(NULL, screen);
+        return;
+    }
+    HGDIOBJ old = SelectObject(mem, bm);
+    paint_bitmap(mem, bits);
+
+    POINT src = { 0, 0 };
+    SIZE sz = { w, h };
+    BLENDFUNCTION bf = { AC_SRC_OVER, 0, 255, AC_SRC_ALPHA };
+    UpdateLayeredWindow(s_wnd, screen, NULL, &sz, mem, &src, 0, &bf, ULW_ALPHA);
+
+    SelectObject(mem, old);
+    DeleteObject(bm);
+    DeleteDC(mem);
+    ReleaseDC(NULL, screen);
+}
+
+/* Draws the indicator into a top-down s_w x s_h 32-bit DIB selected into
+ * `mem`, leaving premultiplied BGRA in `bits`. */
+void paint_bitmap(HDC mem, void* bits)
+{
+    const int w = s_w, h = s_h;
+    ensure_layout(mem);
+    memset(bits, 0, (size_t)w * h * 4);
+    HGDIOBJ oldf = SelectObject(mem, s_f.lbl);
+    draw_text(mem);
+    SelectObject(mem, oldf);
+
+    /* Dividers between cells: positions only, drawn in the composite. */
+    int div[3] = { -1, -1, -1 };
+    if (s_cur_mode >= 2) {
+        int x = kPadX + s_lay.cell_fps + kCellGap / 2;
+        div[0] = x; x += kCellGap / 2 + s_lay.cell_ft + kCellGap / 2;
+        div[1] = x; x += kCellGap / 2 + s_lay.cell_fg + kCellGap / 2;
+        div[2] = x;
+    }
+    GdiFlush();
+
+    const double pa = s_panel_alpha / 255.0;
+    unsigned char* px = (unsigned char*)bits;
+    for (int y = 0; y < h; y++) {
+        for (int x = 0; x < w; x++) {
+            unsigned char* p = px + ((size_t)y * w + x) * 4;
+            const double d = rrect_dist(x + 0.5, y + 0.5, w, h, kRadius);
+            const double cover = clamp01(0.5 - d);           /* panel shape, antialiased */
+            if (cover <= 0.0) { p[0] = p[1] = p[2] = p[3] = 0; continue; }
+            double a = pa * cover;
+            /* Faint top highlight and hairline rim, as on the PS3's own popups. */
+            double rim = clamp01(1.0 - fabs(d + 0.5)) * 0.16;
+            double lift = (y == 1 && cover >= 1.0) ? 0.06 : 0.0;
+            double add = rim + lift;
+            const bool on_div = (x == div[0] || x == div[1] || x == div[2]) && y >= 9 && y < h - 9;
+            if (on_div) add += 0.14;
+            /* Text: GDI drew grey levels on black; the brightest channel is coverage. */
+            const unsigned char b0 = p[0], g0 = p[1], r0 = p[2];
+            const unsigned char m = r0 > g0 ? (r0 > b0 ? r0 : b0) : (g0 > b0 ? g0 : b0);
+            const double tc = m / 255.0;
+            /* Composite: text (premultiplied by its own coverage) over a white add over black panel. */
+            double out_a = a + add * (1.0 - a);
+            double cr = add * (1.0 - a) * 255.0, cg = cr, cb = cr;
+            out_a = tc + out_a * (1.0 - tc);
+            cr = r0 + cr * (1.0 - tc);
+            cg = g0 + cg * (1.0 - tc);
+            cb = b0 + cb * (1.0 - tc);
+            const double amax = out_a * 255.0;
+            p[3] = (unsigned char)(amax + 0.5);
+            p[2] = (unsigned char)((cr > amax ? amax : cr) + 0.5);
+            p[1] = (unsigned char)((cg > amax ? amax : cg) + 0.5);
+            p[0] = (unsigned char)((cb > amax ? amax : cb) + 0.5);
         }
-        SelectObject(dc, of);
     }
 }
 
 LRESULT CALLBACK wndproc(HWND h, UINT m, WPARAM w, LPARAM l)
 {
-    if (m == WM_PAINT) {
-        PAINTSTRUCT ps;
-        HDC dc = BeginPaint(h, &ps);
-        HDC mem = CreateCompatibleDC(dc);
-        HBITMAP bm = CreateCompatibleBitmap(dc, s_w, s_h);
-        HGDIOBJ old = SelectObject(mem, bm);
-        paint(mem);
-        BitBlt(dc, 0, 0, s_w, s_h, mem, 0, 0, SRCCOPY);
-        SelectObject(mem, old);
-        DeleteObject(bm);
-        DeleteDC(mem);
-        EndPaint(h, &ps);
-        return 0;
-    }
     if (m == WM_NCHITTEST) return HTTRANSPARENT;
     if (m == WM_ERASEBKGND) return 1;
     return DefWindowProcW(h, m, w, l);
@@ -402,7 +420,28 @@ void place(UINT flags, bool force_size)
     SetWindowPos(s_wnd, NULL, p.x, p.y, s_w, s_h, swp);
 }
 
-void sample_metrics(bool need_cpu, DWORD n_cpus, unsigned long long& prev_proc, unsigned long long& prev_wall)
+void sample_fg(unsigned hz)
+{
+    const LONG gen = g_rsx_fg_active_gen;
+    const int req = (int)s_fg_req;
+    s_met.refresh_hz = hz;
+    s_met.fg_mult = 0;
+    s_met.fg_fps = 0.0;
+    if (gen > 0 && gen <= 8) {
+        s_met.fg_state = FG_ON;
+        s_met.fg_mult = (int)(1 + gen);
+        s_met.fg_fps = s_met.fps * (double)s_met.fg_mult;
+    } else if (req <= 0) {
+        s_met.fg_state = FG_OFF;
+    } else if (fg_guard_on() && hz && fg_fit_for_hz(hz) == 0) {
+        s_met.fg_state = FG_PAUSED;
+    } else {
+        s_met.fg_state = FG_STANDBY;
+    }
+}
+
+void sample_metrics(bool need_cpu, DWORD n_cpus, unsigned hz,
+                    unsigned long long& prev_proc, unsigned long long& prev_wall)
 {
     /* Game FPS and average frame time over the last 0.5 s window. */
     const LONG wr = InterlockedCompareExchange(&s_wr, 0, 0);
@@ -438,15 +477,7 @@ void sample_metrics(bool need_cpu, DWORD n_cpus, unsigned long long& prev_proc, 
         }
     }
 
-    /* Frame Generation FPS from backend's live active extra-frame count. */
-    const LONG fg_gen = g_rsx_fg_active_gen;
-    if (fg_gen > 0 && fg_gen <= 8) {
-        s_met.fg_mult = (int)(1 + fg_gen);
-        s_met.fg_fps  = s_met.fps * (double)s_met.fg_mult;
-    } else {
-        s_met.fg_mult = 0;
-        s_met.fg_fps  = 0.0;
-    }
+    sample_fg(hz);
 
     /* Total process CPU usage in cores and % of logical CPUs (~400 ms window). */
     if (!need_cpu) {
@@ -495,22 +526,21 @@ DWORD WINAPI hud_thread(LPVOID)
     wc.hCursor       = LoadCursor(NULL, IDC_ARROW);
     RegisterClassW(&wc);
 
-    /* Measure fonts once up front so the initial window width is exact. */
     {
         HDC sdc = GetDC(NULL);
         if (sdc) { ensure_layout(sdc); ReleaseDC(NULL, sdc); }
     }
-    s_w = s_lay.measured ? s_lay.w_mode1 : 104;
+    s_w = s_f.made ? s_lay.w_mode1 : 120;
     s_h = kBarH;
 
     s_wnd = CreateWindowExW(
         WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW,
         L"gt5p_fpshud", L"GT5 FPS", WS_POPUP, 0, 0, s_w, s_h, s_game, NULL, inst, NULL);
-    SetLayeredWindowAttributes(s_wnd, RGB(0, 0, 0), kAlpha, LWA_COLORKEY | LWA_ALPHA);
 
     const DWORD n_cpus = logical_cpus();
     unsigned long long prev_proc = 0, prev_wall = 0;
-    ULONGLONG last_repaint = 0;
+    ULONGLONG last_repaint = 0, last_hz = 0;
+    unsigned hz = 0;
 
     for (;;) {
         MSG msg;
@@ -537,26 +567,26 @@ DWORD WINAPI hud_thread(LPVOID)
         const bool mode_changed = (mode != s_cur_mode);
         if (mode_changed) {
             s_cur_mode = mode;
-            if (s_lay.measured) s_w = (mode >= 2) ? s_lay.w_mode2 : s_lay.w_mode1;
+            if (s_f.made) s_w = (mode >= 2) ? s_lay.w_mode2 : s_lay.w_mode1;
         }
 
         const ULONGLONG now = GetTickCount64();
+        if (!hz || now - last_hz >= 2000) {   /* the backend rereads it every 2 s too */
+            hz = monitor_hz();
+            last_hz = now;
+        }
         const bool need_sample = !s_shown || mode_changed || (now - last_repaint >= 250);
         if (need_sample) {
-            sample_metrics(mode >= 2, n_cpus, prev_proc, prev_wall);
+            sample_metrics(mode >= 2, n_cpus, hz, prev_proc, prev_wall);
             last_repaint = now;
+            render();
         }
 
         if (!s_shown) {
             s_shown = true;
             place(SWP_SHOWWINDOW, true);
-            InvalidateRect(s_wnd, NULL, FALSE);
-        } else if (mode_changed) {
-            place(0, true);
-            InvalidateRect(s_wnd, NULL, FALSE);
         } else {
-            place(0, false);
-            if (need_sample) InvalidateRect(s_wnd, NULL, FALSE);
+            place(0, mode_changed);
         }
 
         Sleep(40);
@@ -582,6 +612,13 @@ extern "C" void gt5p_fpshud_set_mode(int mode)
     InterlockedExchange(&s_mode, mode);
 }
 
+/* F1 changes Frame Generation live; the backend keeps its own copy. */
+extern "C" void gt5p_fpshud_set_fg_request(int mode)
+{
+    if (mode < 0 || mode > 3) mode = 0;
+    InterlockedExchange(&s_fg_req, mode);
+}
+
 extern "C" void gt5p_start_fpshud(void)
 {
     if (getenv("PS3_HEADLESS")) return;
@@ -590,6 +627,11 @@ extern "C" void gt5p_start_fpshud(void)
     s_qf = (double)qf.QuadPart;
     const int initial = parse_mode(getenv("GT5P_FPS_INDICATOR"));
     InterlockedExchange(&s_mode, initial);
+    InterlockedExchange(&s_fg_req, parse_fg(getenv("RSX_FG")));
+    if (const char* e = getenv("GT5P_FPS_INDICATOR_ALPHA")) {
+        const int a = atoi(e);
+        if (a >= 0 && a <= 255) s_panel_alpha = a;
+    }
     HANDLE h = CreateThread(NULL, 128 * 1024, hud_thread, NULL, 0, NULL);
     if (h) CloseHandle(h);
 }

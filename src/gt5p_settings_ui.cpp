@@ -86,6 +86,7 @@ void rsx_d3d12_set_fg_mode(int mode);           /* rsx_d3d12_backend.c */
 void gt5p_shader_indicator_enable(int on);      /* gt5p_shaderbusy.cpp */
 void gt5p_preload_indicator_enable(int on);
 void gt5p_fpshud_set_mode(int mode);            /* gt5p_fpshud.cpp */
+void gt5p_fpshud_set_fg_request(int mode);      /* gt5p_fpshud.cpp */
 extern void (*g_pad_screen_hook)(const char*);  /* cellPad.c: every file the title opens */
 int  rsx_d3d12_overlay_available(void);         /* rsx_d3d12_backend.c */
 void rsx_d3d12_backbuffer_size(int* w, int* h);
@@ -374,7 +375,7 @@ const std::vector<Item>& items()
           "RSX_FG", { {0, L"Off"}, {1, L"2x"}, {2, L"3x"}, {3, L"4x"} },
           [](const UiSettings& s) { return s.frame_gen; },
           [](UiSettings& s, int v) { s.frame_gen = v; },
-          [](int v) { rsx_d3d12_set_fg_mode(v); } },
+          [](int v) { rsx_d3d12_set_fg_mode(v); gt5p_fpshud_set_fg_request(v); } },
         { L"VIDEO", L"Vsync",
           L"Synchronize presentation with the monitor's refresh. Off requests unsynchronized "
           L"presentation; other frame limits still apply.",
@@ -390,8 +391,9 @@ const std::vector<Item>& items()
           [](const UiSettings& s) { return s.vrr ? 1 : 0; },
           [](UiSettings& s, int v) { s.vrr = v != 0; }, nullptr },
         { L"VIDEO", L"FPS indicator",
-          L"Show a compact GT5-styled telemetry bar in the top-left corner. FPS only shows game frame rate; "
-          L"FPS + stats adds frame time (ms), Frame Generation FPS, and total CPU usage (cores and %). Applies live.",
+          L"Show a small see-through panel in the top-left corner. FPS only shows the game frame rate; "
+          L"FPS + stats adds frame time (ms), Frame Generation (its rate, or Paused when the display is too "
+          L"slow for it, or Standby when there is nothing to generate) and total CPU usage. Applies live.",
           "GT5P_FPS_INDICATOR", { {0, L"Off"}, {1, L"FPS only"}, {2, L"FPS + stats"} },
           [](const UiSettings& s) { return s.fps_indicator; },
           [](UiSettings& s, int v) { s.fps_indicator = v; },
