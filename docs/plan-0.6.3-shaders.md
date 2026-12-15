@@ -1,0 +1,124 @@
+# 0.6.3 plan: shader compilation and the shader system (draft, 2026-12-16)
+
+Goal (user): drastically cut the time spent compiling shaders, stop compiling
+from tanking FPS and stuttering, and make repeat loads of the same race
+compile nothing. Rethink the architecture if needed, as 0.6.0 did for the
+frame.
+
+Nothing here is measured for 0.6.3 yet. The numbers below come from saved
+0.6.2 screening runs (`D:\pt5-release\061-perf\spu-062`, 01.04 Monza,
+i5-12400F + RTX 4060) and docs/dxc.md.
+
+## What the saved runs already show
+
+- **Cold cache, 01.04 Monza** (`s62c-104-neon-cold1checka0`): 1,318 DXC
+  compiles and about 6,700 pipeline misses over the boot. One 5 s window at
+  race start had 1,642 misses. In the race the pipeline queue sat at 480-610
+  pending for over 30 s, building about 19 pipelines a second with 4 helpers.
+  Meanwhile the interpreters drew about 700,000 fragment and 709,000 vertex
+  draws. Replay itself spends little: HLSL generation 120-340 ms and DXBC
+  14-56 ms per 5 s at the peak.
+- **Warm cache, same route** (`s62-104-062-u1/u2`, `s62-211-*`): no new
+  shaders learned, yet every boot still builds 700-1,300 pipelines in the
+  driver, with up to 331 pending in the 01.04 race. This is the likely
+  "repeat load still compiling": the DXIL is cached, but the driver pipeline
+  objects are rebuilt each process. The badge cannot tell the two apart.
+- **The process runs at a fixed CPU total** (about 8.3 of 12 logical CPUs,
+  progress-gt5.md 2026-12-15). Every millisecond a compile or pipeline thread
+  runs during a race is taken from the lanes, replay or the game's own threads.
+  That is why compiling tanks FPS even at idle priority: SMT siblings share
+  the core.
+- **De-specialising alone is not a win.** `RSX_DRAW_SAMPLERS` (one pixel
+  shader across sampler states) made cold Monza slower: 50.4 -> 47.9 FPS,
+  more HLSL time and 6% more `.dxbc` files. The sampler combinations did not
+  repeat enough to pay for heavier compiles. `RSX_FP_SOURCE_MEMO` showed no
+  net benefit either. Any variant reduction must be targeted by measured
+  fan-out.
+
+## Phase 0: measure (first, about 2 days)
+
+Every compile and pipeline build gets a reason, logged per race load:
+
+1. new fragment/vertex program code;
+2. known code, new state variant (which key field: `exp32`, cube, unnorm,
+   `ghi`, `shd`, `unhi`, dither, samplers, mask pass);
+3. DXIL cached, driver pipeline built (cold, or blob missing/rejected);
+4. built before but evicted (resident cap, scope swap);
+5. not in the set the loading gate prepared;
+6. offscreen or vertex-pending waits (the hitches).
+
+Runs: cold, then the same race three times in one session and across boots,
+then a new car on a known track, on both engines. Also split the FPS cost
+during compiling into CPU contention, interpreter GPU/CPU cost and waits
+(compile threads pinned or capped, interpreter forced with a warm cache).
+
+Metrics kept for the rest of the work:
+- time until the queue is empty;
+- frames over 25 ms during the first 60 s of a race;
+- FPS for the first 60 s, cold versus warm;
+- pipelines built and DXC compiles on the second and third load (target 0).
+
+## Phase 1: repeat loads build nothing
+
+Fix what Phase 0 finds. Candidates:
+- **Persist driver pipelines properly.** Use `ID3D12PipelineLibrary1` (one
+  driver-native file) for the race and menu sets instead of rebuilding them
+  each boot. Fill it at the loading gate and on exit. Version it by GPU and
+  driver (existing `gpu-stamp.txt`).
+- **Record draws the interpreter served** into the race session, so their
+  pipelines are prepared next time.
+- **Keep the race set resident** across reloads in one session.
+
+## Phase 2: compile off the frame, structurally
+
+The 0.6.0-style change: move shader work out of the game's CPU budget during
+races.
+- **Shader service process.** A helper process (`pt5shaderd`) runs DXC and
+  builds pipelines on its own D3D12 device for the same adapter. It returns
+  DXIL and cached pipeline blobs; the game's own creation then hits the
+  driver cache. The OS schedules it as a separate process, so it can use
+  EcoQoS / below-normal priority and CPU sets away from the lanes. A DXC or
+  driver crash no longer takes the game down. Shared-memory queue; protocol
+  versioned; switch `RSX_SHADER_SERVICE` (in-process stays the fallback).
+- **Frame-budget scheduling.** During a race, hand out compile work only while
+  the frame has slack (replay and walker idle), and never wait on a pipeline
+  in a race. Offscreen thumbnails keep their bounded waits.
+
+## Phase 3: prepare before the race, not during it
+
+- **Per-car and per-track sets.** The car is known at car select and the track
+  at track select. Record the pipelines each race draws keyed by car and
+  track, and prepare exactly that set while the menus run. Today one global
+  most-recent set of up to 4,096 is prepared.
+- **First-launch library.** The disc holds about 8,100 distinct fragment
+  programs (docs/shader-precompile.md). Compile their learned variants in the
+  background on first launch and after a driver change (service process,
+  idle priority), before the first race. Never shipped: derived from game data.
+
+## Phase 4: targeted variant reduction and a cheaper cold path
+
+- Remove only the key fields Phase 0 shows fan out most per program, as
+  runtime constants. Gate on compile count and cold FPS, as `RSX_DRAW_SAMPLERS`
+  was (and failed).
+- Interpreter: measure its GPU and CPU cost per draw. Speed up the encode and
+  the common program classes so a cold race stays near warm FPS while the
+  service catches up.
+
+## Robustness (throughout)
+
+- One cache index with checksums and atomic replacement; a corrupt or stale
+  file is rebuilt, never trusted.
+- An F8 report section: queue state, reasons by class, cache sizes and the
+  driver stamp.
+- The "Compiling shaders" badge says what is happening (compiling,
+  preparing pipelines, interpreter drawing).
+- Synthetic tests for each new path (WARP), and the release gate's image
+  hashes stay exact.
+
+## Acceptance for 0.6.3
+
+- Second and third loads of a race: 0 DXC compiles and 0 in-race pipeline
+  builds, on both engines.
+- Cold first race: the queue is empty within 10 s of the race start, and
+  first-60 s FPS is within 10% of warm.
+- Release gate Gates 1-4 pass unchanged.
