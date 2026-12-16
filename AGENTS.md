@@ -1,5 +1,15 @@
 # AGENTS.md
 
+Shaders, 0.6.3 seeding (2026-12-17, runtime backend, all off). The driver
+keeps each compiled shader stage: one throwaway pipeline per new pixel or
+vertex shader (generic other stage, fixed state) makes its real pipelines
+0.6-0.8 ms instead of 55-120 ms (diagnostic `RSX_PSO_SEED=2|4`,
+`RSX_PSO_SEED_AB=1`). Seeding when the DXBC is ready (`RSX_PSO_SEED_EARLY=1`)
+and the same-shader gate (`RSX_PSO_SEED_GATE=1`) measured no gain: the real
+builds are queued then too, and the race start is CPU-bound and paced by new
+content. Seeds must come before the draws (loading, disc). See
+progress-gt5.md.
+
 Shaders, 0.6.3 step 5 (2026-12-16, runtime backend). Repeat loads compile
 only new content (load 3: 98 new programs, 0.9 s race badge). Driver builds
 are about 50-90 s of builder time per cold load, mostly first builds of new

@@ -142,6 +142,15 @@ Step 5 (measured 2026-12-16):
 - Open: about 25 s of interpreted draws at a cold race start, following new
   content.
 
+Driver seeding (2026-12-17, measured, off). The driver keeps each compiled
+shader stage: a throwaway pipeline per new pixel or vertex shader (generic
+other stage, fixed state) makes its real pipelines cost about 0.6-0.8 ms
+instead of 55-120 ms (`RSX_PSO_SEED` 2/4). Seeding when the DXBC is ready
+(`RSX_PSO_SEED_EARLY=1`) and the same-shader gate (`RSX_PSO_SEED_GATE=1`)
+gave no gain on a cold load: the real builds are queued at that same moment
+and the race start is CPU-bound and paced by new content. Seeding has to
+happen before the content is drawn (loading screen, idle menus, the disc).
+
 ## Robustness (throughout)
 
 - One cache index with checksums and atomic replacement; a corrupt or stale

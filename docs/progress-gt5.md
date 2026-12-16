@@ -1,5 +1,48 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-17, 0.6.3 shader work: seeding when the DXBC is ready, vertex seeds (runtime D3D12 backend, off).**
+
+Vertex shaders seed too. `RSX_PSO_SEED=4` (diagnostic, with
+`RSX_PSO_SEED_AB=1`) builds each new vertex shader into a throwaway pipeline
+with a generic pixel shader (reads only `SV_Position`), the fixed state and
+a guessed input layout: the guest's 16 `ATTR` elements when the bytecode
+names `ATTR`, none for vertex shaders that fetch their own vertices. Cold
+Monza (`seedvs`), real builds of a new vertex shader:
+
+| | pixel shader known | pixel shader new |
+| --- | --- | --- |
+| Unseeded, median | 109.1 ms, n=21 | 120.6 ms, n=70 |
+| Seeded, median | 0.8 ms, n=19 | 49.6 ms, n=92 |
+
+A few seeded ones still cost 50-85 ms (p90 84.7): probably a guessed layout
+that differs from the real one. 0 failures.
+
+Seeding at the moment the DXBC is ready (`RSX_PSO_SEED_EARLY=1`): the compile
+worker queues the bytecode for two low-priority `pso-seed` threads, vertex
+shaders first. Gate (`RSX_PSO_SEED_GATE=1`): an uncached build whose new
+shader another thread is building waits for it (up to
+`RSX_PSO_SEED_WAIT_MS`, 400; never on the frame thread; no wait while
+holding a claim). `[pso-seed]` reports both. Cold Monza, one build, each run
+on its own exe copy:
+
+| Run | FPS | Late | Interpreted draws | Race badge | Real driver builds |
+| --- | ---: | ---: | ---: | --- | --- |
+| off (`seedoff`) | 55.1 | 13.8% | 599k | 40.1 s | 787, 47.8 s |
+| seeds and gate (`seedon`) | 53.9 | 18.1% | 755k | 43.8 s | 1,018, 23.3 s (14 s of it waits) + 76 s of seeds |
+| gate only (`gateon`) | 55.0 | 13.4% | 603k | 39.8 s | 832, 53.7 s (9.7 s waits) |
+
+0 PSO FAIL, 0 CMD_CHECK in all. Both stay off. Why seeding did not help:
+the draws queue their real pipelines the moment the DXBC is ready
+(`pso_defer_kick`), so a seed then is not ahead of the need; it only runs the
+same driver work on two more threads, and the race start is CPU-bound (more
+builders did not help either, step 5). The race badge is paced by new
+content: new pipeline keys arrive for about 30 s of the race (180, 700, 636,
+118, 226, 195 misses per 5 s) and the queue drains as fast as they come.
+Seeds only pay when they are built before the content is drawn: at loading
+(RaceLoad to RaceStart is about 32 s here), in idle menus, or from the disc
+once.
+
+
 **2026-12-16, 0.6.3 shader work: seeding the driver with a pixel shader (runtime D3D12 backend, diagnostic).**
 
 Question: does the driver keep a pixel shader's native compile across vertex
