@@ -4101,10 +4101,10 @@ index acf393ca..7bbe8850 100644
 -#endif /* PS3RECOMP_CELL_PAMF_H */
 +#endif
 diff --git a/libs/codec/cellVdec.c b/libs/codec/cellVdec.c
-index 7adbb3e0..e6850168 100644
+index 7adbb3e0..42d198ee 100644
 --- a/libs/codec/cellVdec.c
 +++ b/libs/codec/cellVdec.c
-@@ -1,307 +1,559 @@
+@@ -1,307 +1,592 @@
  /*
   * ps3recomp - cellVdec HLE implementation
   *
@@ -4191,6 +4191,7 @@ index 7adbb3e0..e6850168 100644
 +    int have_pts;
 +    unsigned long last_cmd_ms;    /* idle completion (vdec_idle_complete) */
 +    int idle_done, last_w, last_h;
++    int ending;                   /* pictures dropped for a queued EndSeq (vdec_end_unblock) */
 +} Vdec;
 +
 +static Vdec s_vd[VDEC_MAX];
@@ -4324,12 +4325,48 @@ index 7adbb3e0..e6850168 100644
  }
  
 -s32 cellVdecClose(CellVdecHandle handle)
++/* GT5's opening movie, skipped: the player stops taking pictures and ends
++ * the sequence, then waits for SEQDONE. The decoder still had AUs queued
++ * ahead of EndSeq and, with all VDEC_PICS slots full, waited for a free one
++ * that never came; the game stayed on the movie screen (about 1 boot in
++ * 10 with vsync off, 0.6.2). With EndSeq queued and the queue full for
++ * 200 ms, pictures still to come are dropped so the sequence can end.
++ * VDEC_END_UNBLOCK=0: wait as before. */
++static int vdec_end_unblock(void)
+ {
+-    printf("[cellVdec] Close(handle=%u)\n", handle);
+-
+-    if (handle >= MAX_VDEC || !s_vdec[handle].in_use)
+-        return (s32)CELL_VDEC_ERROR_ARG;
++    static int on = -1;
++    if (on < 0) { const char* e = getenv("VDEC_END_UNBLOCK"); on = !(e && e[0] == '0'); }
++    return on;
++}
+ 
+-    s_vdec[handle].in_use = 0;
+-    return CELL_OK;
++static int end_queued(const Vdec* v)
++{
++    for (u32 k = 0; k < v->cmd_count; k++)
++        if (v->cmd[(v->cmd_head + k) % VDEC_CMDS].kind == CMD_END) return 1;
++    return 0;
+ }
+ 
+-s32 cellVdecStartSeq(CellVdecHandle handle)
 +/* Queue a picture and announce it; waits while the queue is full. Lock held. */
 +static int push_picture(Vdec* v, codec_ff_picture* pic, const VdecAu* au)
  {
--    printf("[cellVdec] Close(handle=%u)\n", handle);
+-    printf("[cellVdec] StartSeq(handle=%u)\n", handle);
++    const unsigned long w0 = codec_ms();
 +    while (v->pic_count >= VDEC_PICS) {
 +        if (v->quit) { codec_ff_picture_free(pic); return 0; }
++        if (vdec_end_unblock() && end_queued(v) && (v->ending || codec_ms() - w0 >= 200)) {
++            if (!v->ending)
++                printf("[cellVdec] 0x%X EndSeq behind a full picture queue: dropping the rest\n", v->handle);
++            v->ending = 1;
++            codec_ff_picture_free(pic);
++            return 1;
++        }
 +        codec_cond_wait(&v->cond, &v->lock);
 +    }
 +    u32 slot = (v->pic_head + v->pic_count) % VDEC_PICS;
@@ -4374,7 +4411,7 @@ index 7adbb3e0..e6850168 100644
 +    if (au->dts == CODEC_TS_INVALID) au->dts = au->pts;
 +}
  
--    s_vdec[handle].in_use = 0;
+-    s_vdec[handle].seqStarted = 1;
 -    return CELL_OK;
 +static void receive_all(Vdec* v)
 +{
@@ -4389,10 +4426,10 @@ index 7adbb3e0..e6850168 100644
 +    }
  }
  
--s32 cellVdecStartSeq(CellVdecHandle handle)
+-s32 cellVdecEndSeq(CellVdecHandle handle)
 +static void black_picture(Vdec* v, const VdecAu* au)
  {
--    printf("[cellVdec] StartSeq(handle=%u)\n", handle);
+-    printf("[cellVdec] EndSeq(handle=%u)\n", handle);
 +    codec_ff_picture pic;
 +    memset(&pic, 0, sizeof(pic));
 +    pic.w = v->last_w > 0 ? v->last_w : 1280; pic.h = v->last_h > 0 ? v->last_h : 720;
@@ -4424,8 +4461,7 @@ index 7adbb3e0..e6850168 100644
 +    return 0;
 +}
  
--    s_vdec[handle].seqStarted = 1;
--    return CELL_OK;
+-    s_vdec[handle].seqStarted = 0;
 +/* One picture per AU, as the console's decoder gives. FFmpeg gives fewer:
 + * it holds its reorder depth until told the stream is over, and an AU whose
 + * slices fail to decode gives none. A player that waits for a picture per AU
@@ -4458,7 +4494,9 @@ index 7adbb3e0..e6850168 100644
 +    printf("[cellVdec] 0x%X idle %d ms with %llu AUs in, %llu pictures out: %llu drained, %llu stood in for\n",
 +           v->handle, ms, au0, pic0, drained, owed);
 +}
-+
+ 
+-    /* Notify sequence done */
+-    vdec_notify(handle, CELL_VDEC_MSG_TYPE_SEQDONE, CELL_OK);
 +CODEC_THREAD_FN(vdec_thread)
 +{
 +    Vdec* v = (Vdec*)arg;
@@ -4530,25 +4568,28 @@ index 7adbb3e0..e6850168 100644
 +    codec_lock_give(&v->lock);
 +    free(buf);
 +    return 0;
- }
++}
  
--s32 cellVdecEndSeq(CellVdecHandle handle)
 +/* CellVdecAttr: +0 memSize, +4 u8 cmdDepth, +8 decoderVerUpper, +0xC decoderVerLower. */
 +s32 cellVdecQueryAttr(u32 type, u32 attr)
- {
--    printf("[cellVdec] EndSeq(handle=%u)\n", handle);
++{
 +    if (!type || !attr) return (s32)CELL_VDEC_ERROR_ARG;
 +    memset(codec_gptr(attr), 0, 16);
 +    codec_put32(attr + 0x0, VDEC_MEM);
 +    codec_gptr(attr + 0x4)[0] = VDEC_CMDS;
 +    codec_put32(attr + 0x8, 0x00020000);
 +    codec_put32(attr + 0xC, 0);
-+    return CELL_OK;
-+}
-+
+     return CELL_OK;
+ }
+ 
+-s32 cellVdecDecodeAu(CellVdecHandle handle, s32 mode, const CellVdecAuInfo* auInfo)
+-{
+-    (void)mode;
 +s32 cellVdecQueryAttrEx(u32 type, u32 attr) { return cellVdecQueryAttr(type, attr); }
  
 -    if (handle >= MAX_VDEC || !s_vdec[handle].in_use)
+-        return (s32)CELL_VDEC_ERROR_ARG;
+-    if (!auInfo)
 +/* CellVdecType / CellVdecTypeEx begin u32 codecType. CellVdecResource(Ex)
 + * begins u32 memAddr, u32 memSize. CellVdecCb: { cbFunc, cbArg }. */
 +s32 cellVdecOpen(u32 type, u32 res, u32 cb, u32 handle)
@@ -4576,67 +4617,6 @@ index 7adbb3e0..e6850168 100644
 +    printf("[cellVdec] Open(codec %u) -> 0x%X, %s\n", v->codec, v->handle,
 +           v->ff ? "decoding with FFmpeg" : "no decoder: black pictures");
 +    return CELL_OK;
-+}
- 
--    s_vdec[handle].seqStarted = 0;
-+s32 cellVdecOpenEx(u32 type, u32 res, u32 cb, u32 handle) { return cellVdecOpen(type, res, cb, handle); }
- 
--    /* Notify sequence done */
--    vdec_notify(handle, CELL_VDEC_MSG_TYPE_SEQDONE, CELL_OK);
-+s32 cellVdecClose(u32 handle)
-+{
-+    Vdec* v = vd_find(handle);
-+    if (!v) return (s32)CELL_VDEC_ERROR_ARG;
-+    codec_lock_take(&v->lock);
-+    v->quit = 1;
-+    codec_cond_wake(&v->cond);
-+    codec_lock_give(&v->lock);
-+    codec_thread_join(v->thread);
-+    codec_ff_close(v->ff);
-+    for (u32 i = 0; i < v->pic_count; i++) codec_ff_picture_free(&v->pic[(v->pic_head + i) % VDEC_PICS].p);
-+    codec_lock_free(&v->lock);
-+    v->used = 0;
-+    printf("[cellVdec] Close 0x%X\n", handle);
-+    return CELL_OK;
-+}
- 
-+s32 cellVdecStartSeq(u32 handle)
-+{
-+    Vdec* v = vd_find(handle);
-+    if (!v) return (s32)CELL_VDEC_ERROR_ARG;
-+    codec_lock_take(&v->lock);
-+    if (v->seq) { codec_lock_give(&v->lock); return (s32)CELL_VDEC_ERROR_SEQ; }
-+    v->seq = 1;
-+    v->nau = v->npic = 0;
-+    v->have_pts = 0;
-+    codec_lock_give(&v->lock);
-     return CELL_OK;
- }
- 
--s32 cellVdecDecodeAu(CellVdecHandle handle, s32 mode, const CellVdecAuInfo* auInfo)
-+static s32 queue_cmd(Vdec* v, const VdecCmd* c)
- {
--    (void)mode;
-+    codec_lock_take(&v->lock);
-+    if (!v->seq) { codec_lock_give(&v->lock); return (s32)CELL_VDEC_ERROR_SEQ; }
-+    if (v->cmd_count >= VDEC_CMDS) { codec_lock_give(&v->lock); return (s32)CELL_VDEC_ERROR_BUSY; }
-+    v->cmd[(v->cmd_head + v->cmd_count) % VDEC_CMDS] = *c;
-+    v->cmd_count++;
-+    codec_cond_wake(&v->cond);
-+    codec_lock_give(&v->lock);
-+    return CELL_OK;
-+}
- 
--    if (handle >= MAX_VDEC || !s_vdec[handle].in_use)
--        return (s32)CELL_VDEC_ERROR_ARG;
--    if (!auInfo)
--        return (s32)CELL_VDEC_ERROR_ARG;
-+s32 cellVdecEndSeq(u32 handle)
-+{
-+    Vdec* v = vd_find(handle);
-+    if (!v) return (s32)CELL_VDEC_ERROR_ARG;
-+    VdecCmd c; memset(&c, 0, sizeof(c)); c.kind = CMD_END;
-+    return queue_cmd(v, &c);
 +}
  
 -    VdecSlot* v = &s_vdec[handle];
@@ -4680,36 +4660,22 @@ index 7adbb3e0..e6850168 100644
 -    v->hasPic = 1;
 -
 -    vdec_notify(handle, CELL_VDEC_MSG_TYPE_PICOUT, CELL_OK);
-+/* CellVdecAuInfo: +0 startAddr, +4 size, +8 pts{u,l}, +0x10 dts{u,l},
-+ * +0x18 u64 userData, +0x20 u64 codecSpecificData. mode: 0 normal,
-+ * 1 skip B pictures, 2 skip P and B. */
-+s32 cellVdecDecodeAu(u32 handle, u32 mode, u32 auInfo)
-+{
-+    Vdec* v = vd_find(handle);
-+    if (!v || !auInfo) return (s32)CELL_VDEC_ERROR_ARG;
-+    VdecCmd c; memset(&c, 0, sizeof(c));
-+    c.kind = CMD_DECODE; c.mode = (int)mode;
-+    c.au.addr = codec_get32(auInfo + 0x00);
-+    c.au.size = codec_get32(auInfo + 0x04);
-+    c.au.pts  = codec_get64(auInfo + 0x08);
-+    c.au.dts  = codec_get64(auInfo + 0x10);
-+    c.au.user = codec_get64(auInfo + 0x18);
-+    if (!c.au.addr || !c.au.size) return (s32)CELL_VDEC_ERROR_ARG;
-+    s32 r = queue_cmd(v, &c);
-+    if (trace_on()) printf("[cellVdec] 0x%X DecodeAu(mode %u, 0x%X + %u, pts %llX) -> 0x%X\n", handle, mode,
-+                           c.au.addr, c.au.size, (unsigned long long)c.au.pts, (unsigned)r);
-+    return r;
-+}
++s32 cellVdecOpenEx(u32 type, u32 res, u32 cb, u32 handle) { return cellVdecOpen(type, res, cb, handle); }
  
-+s32 cellVdecGetPicItem(u32 handle, u32 picItem)
++s32 cellVdecClose(u32 handle)
 +{
 +    Vdec* v = vd_find(handle);
-+    if (!v || !picItem) return (s32)CELL_VDEC_ERROR_ARG;
++    if (!v) return (s32)CELL_VDEC_ERROR_ARG;
 +    codec_lock_take(&v->lock);
-+    if (!v->pic_count) { codec_lock_give(&v->lock); return (s32)CELL_VDEC_ERROR_EMPTY; }
-+    u32 it = item_ea(v, v->pic_head);
++    v->quit = 1;
++    codec_cond_wake(&v->cond);
 +    codec_lock_give(&v->lock);
-+    codec_put32(picItem, it);
++    codec_thread_join(v->thread);
++    codec_ff_close(v->ff);
++    for (u32 i = 0; i < v->pic_count; i++) codec_ff_picture_free(&v->pic[(v->pic_head + i) % VDEC_PICS].p);
++    codec_lock_free(&v->lock);
++    v->used = 0;
++    printf("[cellVdec] Close 0x%X\n", handle);
      return CELL_OK;
  }
  
@@ -4729,11 +4695,7 @@ index 7adbb3e0..e6850168 100644
 -#define VDEC_INFO_EA(h)  (VDEC_ITEM_EA(h) + 0x80u)
 -
 -static void vdec_write_item(CellVdecHandle handle)
-+static u8 clamp8(int x) { return (u8)(x < 0 ? 0 : x > 255 ? 255 : x); }
-+
-+/* Write picture p at guest dst. type: 0 ARGB32, 1 RGBA32, 2 UYVY422,
-+ * 3 YUV420 planar; matrix: 0 BT.601, 1 BT.709. */
-+static void convert(const codec_ff_picture* p, u32 dst, u32 type, u32 matrix, u8 alpha)
++s32 cellVdecStartSeq(u32 handle)
  {
 -    const VdecSlot* v = &s_vdec[handle];
 -    const CellVdecPicItem* p = &v->lastPic;
@@ -4757,6 +4719,133 @@ index 7adbb3e0..e6850168 100644
 -    vm_write32(it + 0x48, info);
 -    vm_write16(info + 0, p->width);
 -    vm_write16(info + 2, p->height);
++    Vdec* v = vd_find(handle);
++    if (!v) return (s32)CELL_VDEC_ERROR_ARG;
++    codec_lock_take(&v->lock);
++    if (v->seq) { codec_lock_give(&v->lock); return (s32)CELL_VDEC_ERROR_SEQ; }
++    v->seq = 1;
++    v->ending = 0;
++    v->nau = v->npic = 0;
++    v->have_pts = 0;
++    codec_lock_give(&v->lock);
++    return CELL_OK;
+ }
+ 
+-/* cellVdecGetPicItem(handle, &item): the NEXT picture's item, without
+- * consuming it; cellVdecGetPicture is what takes it off the queue. */
+-s32 cellVdecGetPicItem(CellVdecHandle handle, const CellVdecPicItem** picItem)
++static s32 queue_cmd(Vdec* v, const VdecCmd* c)
+ {
+-    u32 out = (u32)(uintptr_t)picItem;
+-    if (handle >= MAX_VDEC || !s_vdec[handle].in_use || !out)
+-        return (s32)CELL_VDEC_ERROR_ARG;
+-    if (!s_vdec[handle].hasPic)
+-        return (s32)CELL_VDEC_ERROR_EMPTY;
+-    vdec_write_item(handle);
+-    vm_write32(out, VDEC_ITEM_EA(handle));
++    codec_lock_take(&v->lock);
++    if (!v->seq) { codec_lock_give(&v->lock); return (s32)CELL_VDEC_ERROR_SEQ; }
++    if (v->cmd_count >= VDEC_CMDS) { codec_lock_give(&v->lock); return (s32)CELL_VDEC_ERROR_BUSY; }
++    v->cmd[(v->cmd_head + v->cmd_count) % VDEC_CMDS] = *c;
++    v->cmd_count++;
++    codec_cond_wake(&v->cond);
++    codec_lock_give(&v->lock);
+     return CELL_OK;
+ }
+ 
+-/* cellVdecGetPicture(handle, format, outBuff): copy the next picture out in
+- * the requested format and consume it. format is a guest CellVdecPicFormat
+- * { u32 formatType; u32 colorMatrixType; u8 alpha; }; formatType 0 ARGB32,
+- * 1 RGBA32, 2 UYVY422, 3 YUV420 planar.
+- * ponytail: there is no H.264/MPEG-2 decoder behind this, so the picture is
+- * black at the item's size (1280x720 unless set). Real frames need a decoder;
+- * titles that only pace playback on PICOUT/GetPicture run as they should. */
+-s32 cellVdecGetPicture(CellVdecHandle handle, const void* format, void* outBuff)
++s32 cellVdecEndSeq(u32 handle)
+ {
+-    u32 fmt_ea = (u32)(uintptr_t)format, dst = (u32)(uintptr_t)outBuff;
+-    if (handle >= MAX_VDEC || !s_vdec[handle].in_use || !fmt_ea)
+-        return (s32)CELL_VDEC_ERROR_ARG;
+-    VdecSlot* v = &s_vdec[handle];
+-    if (!v->hasPic)
+-        return (s32)CELL_VDEC_ERROR_EMPTY;
+-    v->hasPic = 0;
+-    if (!dst)
+-        return CELL_OK;                                /* a skip: consume only */
+-
+-    u32 type  = vm_read32(fmt_ea + 0);
+-    u8  alpha = vm_read8(fmt_ea + 8);
+-    u32 w = v->lastPic.width, h = v->lastPic.height;
+-    u8 row[4096 * 4];
+-    u32 rowlen;
+-    switch (type) {
+-    case 0: case 1:                                    /* ARGB32 / RGBA32 */
+-        rowlen = w * 4; memset(row, 0, rowlen);
+-        for (u32 x = 0; x < w; x++) row[x * 4 + (type == 0 ? 0 : 3)] = alpha;
+-        break;
+-    case 2:                                            /* UYVY: U Y V Y */
+-        rowlen = w * 2;
+-        for (u32 x = 0; x < rowlen; x += 2) { row[x] = 0x80; row[x + 1] = 0x10; }
+-        break;
+-    default: {                                         /* YUV420 planar */
+-        memset(row, 0x10, w);
+-        for (u32 y = 0; y < h; y++) guest_struct_store(dst + y * w, row, w);
+-        memset(row, 0x80, w / 2);
+-        u32 c = dst + w * h;
+-        for (u32 y = 0; y < h; y++) guest_struct_store(c + y * (w / 2), row, w / 2);
+-        return CELL_OK; }
+-    }
+-    for (u32 y = 0; y < h; y++) guest_struct_store(dst + y * rowlen, row, rowlen);
++    Vdec* v = vd_find(handle);
++    if (!v) return (s32)CELL_VDEC_ERROR_ARG;
++    VdecCmd c; memset(&c, 0, sizeof(c)); c.kind = CMD_END;
++    s32 r = queue_cmd(v, &c);
++    if (trace_on()) printf("[cellVdec] 0x%X EndSeq -> 0x%X (%u pictures queued)\n", handle, (unsigned)r, v->pic_count);
++    return r;
++}
++
++/* CellVdecAuInfo: +0 startAddr, +4 size, +8 pts{u,l}, +0x10 dts{u,l},
++ * +0x18 u64 userData, +0x20 u64 codecSpecificData. mode: 0 normal,
++ * 1 skip B pictures, 2 skip P and B. */
++s32 cellVdecDecodeAu(u32 handle, u32 mode, u32 auInfo)
++{
++    Vdec* v = vd_find(handle);
++    if (!v || !auInfo) return (s32)CELL_VDEC_ERROR_ARG;
++    VdecCmd c; memset(&c, 0, sizeof(c));
++    c.kind = CMD_DECODE; c.mode = (int)mode;
++    c.au.addr = codec_get32(auInfo + 0x00);
++    c.au.size = codec_get32(auInfo + 0x04);
++    c.au.pts  = codec_get64(auInfo + 0x08);
++    c.au.dts  = codec_get64(auInfo + 0x10);
++    c.au.user = codec_get64(auInfo + 0x18);
++    if (!c.au.addr || !c.au.size) return (s32)CELL_VDEC_ERROR_ARG;
++    s32 r = queue_cmd(v, &c);
++    if (trace_on()) printf("[cellVdec] 0x%X DecodeAu(mode %u, 0x%X + %u, pts %llX) -> 0x%X\n", handle, mode,
++                           c.au.addr, c.au.size, (unsigned long long)c.au.pts, (unsigned)r);
++    return r;
++}
++
++s32 cellVdecGetPicItem(u32 handle, u32 picItem)
++{
++    Vdec* v = vd_find(handle);
++    if (!v || !picItem) return (s32)CELL_VDEC_ERROR_ARG;
++    codec_lock_take(&v->lock);
++    if (!v->pic_count) { codec_lock_give(&v->lock); return (s32)CELL_VDEC_ERROR_EMPTY; }
++    u32 it = item_ea(v, v->pic_head);
++    codec_lock_give(&v->lock);
++    codec_put32(picItem, it);
+     return CELL_OK;
+ }
+ 
+-s32 cellVdecSetFrameRate(CellVdecHandle handle, u32 frameRateCode)
++static u8 clamp8(int x) { return (u8)(x < 0 ? 0 : x > 255 ? 255 : x); }
++
++/* Write picture p at guest dst. type: 0 ARGB32, 1 RGBA32, 2 UYVY422,
++ * 3 YUV420 planar; matrix: 0 BT.601, 1 BT.709. */
++static void convert(const codec_ff_picture* p, u32 dst, u32 type, u32 matrix, u8 alpha)
+ {
+-    printf("[cellVdec] SetFrameRate(handle=%u, code=%u)\n",
+-           handle, frameRateCode);
 +    int w = p->w, h = p->h, cw = w / 2;
 +    u8* o = codec_gptr(dst);
 +    if (type == 3) {
@@ -4797,22 +4886,14 @@ index 7adbb3e0..e6850168 100644
 +            else           { px[0] = r; px[1] = g; px[2] = b; px[3] = alpha; }
 +        }
 +    }
- }
++}
  
--/* cellVdecGetPicItem(handle, &item): the NEXT picture's item, without
-- * consuming it; cellVdecGetPicture is what takes it off the queue. */
--s32 cellVdecGetPicItem(CellVdecHandle handle, const CellVdecPicItem** picItem)
+-    if (handle >= MAX_VDEC || !s_vdec[handle].in_use)
+-        return (s32)CELL_VDEC_ERROR_ARG;
 +/* CellVdecPicFormat: { u32 formatType; u32 colorMatrixType; u8 alpha; }.
 + * outBuff 0 consumes the picture without copying it. */
 +s32 cellVdecGetPicture(u32 handle, u32 format, u32 outBuff)
- {
--    u32 out = (u32)(uintptr_t)picItem;
--    if (handle >= MAX_VDEC || !s_vdec[handle].in_use || !out)
--        return (s32)CELL_VDEC_ERROR_ARG;
--    if (!s_vdec[handle].hasPic)
--        return (s32)CELL_VDEC_ERROR_EMPTY;
--    vdec_write_item(handle);
--    vm_write32(out, VDEC_ITEM_EA(handle));
++{
 +    Vdec* v = vd_find(handle);
 +    if (!v || !format) return (s32)CELL_VDEC_ERROR_ARG;
 +    codec_lock_take(&v->lock);
@@ -4831,54 +4912,13 @@ index 7adbb3e0..e6850168 100644
 +    if (trace_on()) printf("[cellVdec] %lu ms 0x%X GetPicture -> 0x%X\n", codec_ms(), handle, outBuff);
 +    if (outBuff) convert(&pic.p, outBuff, type, matrix, alpha);
 +    codec_ff_picture_free(&pic.p);
-     return CELL_OK;
- }
++    return CELL_OK;
++}
  
--/* cellVdecGetPicture(handle, format, outBuff): copy the next picture out in
-- * the requested format and consume it. format is a guest CellVdecPicFormat
-- * { u32 formatType; u32 colorMatrixType; u8 alpha; }; formatType 0 ARGB32,
-- * 1 RGBA32, 2 UYVY422, 3 YUV420 planar.
-- * ponytail: there is no H.264/MPEG-2 decoder behind this, so the picture is
-- * black at the item's size (1280x720 unless set). Real frames need a decoder;
-- * titles that only pace playback on PICOUT/GetPicture run as they should. */
--s32 cellVdecGetPicture(CellVdecHandle handle, const void* format, void* outBuff)
 +/* CellVdecPicFormat2: { u32 formatType; u32 colorMatrixType; u32 unk0;
 + * u8 alpha; u32 unk1; }. */
 +s32 cellVdecGetPictureExt(u32 handle, u32 format2, u32 outBuff, u32 arg4)
- {
--    u32 fmt_ea = (u32)(uintptr_t)format, dst = (u32)(uintptr_t)outBuff;
--    if (handle >= MAX_VDEC || !s_vdec[handle].in_use || !fmt_ea)
--        return (s32)CELL_VDEC_ERROR_ARG;
--    VdecSlot* v = &s_vdec[handle];
--    if (!v->hasPic)
--        return (s32)CELL_VDEC_ERROR_EMPTY;
--    v->hasPic = 0;
--    if (!dst)
--        return CELL_OK;                                /* a skip: consume only */
--
--    u32 type  = vm_read32(fmt_ea + 0);
--    u8  alpha = vm_read8(fmt_ea + 8);
--    u32 w = v->lastPic.width, h = v->lastPic.height;
--    u8 row[4096 * 4];
--    u32 rowlen;
--    switch (type) {
--    case 0: case 1:                                    /* ARGB32 / RGBA32 */
--        rowlen = w * 4; memset(row, 0, rowlen);
--        for (u32 x = 0; x < w; x++) row[x * 4 + (type == 0 ? 0 : 3)] = alpha;
--        break;
--    case 2:                                            /* UYVY: U Y V Y */
--        rowlen = w * 2;
--        for (u32 x = 0; x < rowlen; x += 2) { row[x] = 0x80; row[x + 1] = 0x10; }
--        break;
--    default: {                                         /* YUV420 planar */
--        memset(row, 0x10, w);
--        for (u32 y = 0; y < h; y++) guest_struct_store(dst + y * w, row, w);
--        memset(row, 0x80, w / 2);
--        u32 c = dst + w * h;
--        for (u32 y = 0; y < h; y++) guest_struct_store(c + y * (w / 2), row, w / 2);
--        return CELL_OK; }
--    }
--    for (u32 y = 0; y < h; y++) guest_struct_store(dst + y * rowlen, row, rowlen);
++{
 +    (void)arg4;
 +    Vdec* v = vd_find(handle);
 +    if (!v || !format2) return (s32)CELL_VDEC_ERROR_ARG;
@@ -4894,20 +4934,12 @@ index 7adbb3e0..e6850168 100644
 +    codec_ff_picture_free(&pic.p);
      return CELL_OK;
  }
- 
--s32 cellVdecSetFrameRate(CellVdecHandle handle, u32 frameRateCode)
++
 +s32 cellVdecSetFrameRate(u32 handle, u32 frameRateCode)
- {
--    printf("[cellVdec] SetFrameRate(handle=%u, code=%u)\n",
--           handle, frameRateCode);
--
--    if (handle >= MAX_VDEC || !s_vdec[handle].in_use)
--        return (s32)CELL_VDEC_ERROR_ARG;
--
--    return CELL_OK;
++{
 +    (void)frameRateCode;
 +    return vd_find(handle) ? CELL_OK : (s32)CELL_VDEC_ERROR_ARG;
- }
++}
 diff --git a/libs/codec/cellVdec.h b/libs/codec/cellVdec.h
 index e3d1a6a9..1cd663d7 100644
 --- a/libs/codec/cellVdec.h

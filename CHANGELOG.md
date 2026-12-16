@@ -22,6 +22,7 @@ Mouse control in menus on both engines (Master Mod included), gear binding to an
 
 ### Fixed
 
+- **Opening movie could stay on screen after skipping it (about 1 boot in 10 with vsync off):** the video decoder waited for room for pictures the game no longer took and never finished the sequence; with the end of the sequence queued it now drops the pictures still to come (`VDEC_END_UNBLOCK=0` old).
 - **2.11 "exited with code 1" when the game throws a C++ exception from a function called through a pointer (#119):** lifted indirect calls now set the return address, so the game's own error handling catches it as on a console (`PPU_LIFT_ICALL_LR=0` at lift time: old code).
 
 ## [0.6.1] - 2026-12-14

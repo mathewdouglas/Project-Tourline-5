@@ -1,5 +1,12 @@
 # AGENTS.md
 
+Opening movie stuck after a skip (2026-12-16, runtime cellVdec). With
+`EndSeq` queued behind a full picture queue the decoder thread never
+finished the sequence and the movie teardown's join chain waited for ever
+(about 1 boot in 10 with vsync off on 0.6.2). It now drops the pictures
+still to come after 200 ms (`VDEC_END_UNBLOCK=0` old). 40/40 boots clean.
+See progress-gt5.md.
+
 Indirect calls set LR (2026-12-16, #119; **re-lift both targets**). The
 runtime lifter now stores the return address before `bctrl`, `blrl` and their
 conditional forms, as `bl` does (`PPU_LIFT_ICALL_LR=0` at lift: old code). A

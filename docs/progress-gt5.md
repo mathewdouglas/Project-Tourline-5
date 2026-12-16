@@ -1,5 +1,43 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-16, opening movie stuck after a skip (0.6.2 release gate, runtime cellVdec).**
+
+The 0.6.2 release gate's second `solo_tt_104` run stayed on the opening
+movie screen: the game kept flipping (80 draws a frame), but its loader
+never went on (`CreateTask` count stuck at 676). It appeared only with
+the gate's settings (vsync off, `RSX_PRESENT_SYNC=0`).
+
+- Soak, gate settings, movie skip by `PAD_SKIP_MOVIE`: unfixed 0.6.2
+  about 7 hangs in 77 boots (1 in 20, 2 in 6 with `SPU_COH_STRIPE=0`,
+  1 in 9 with `GT5P_MOUSE_POINTER=0`, others while tracing); 0.6.1 0 in
+  40. Default settings: 0 in 20. The user had seen occasional stuck boots
+  on older builds too, so 0.6.2 made a rare race likelier rather than
+  creating it.
+- Stall stacks (`GT5P_THREADS=2 GT5P_STALL_STACKS=1`): the movie
+  teardown is a join chain (thread 32 joins PDI 42, 42 joins 45, 45 joins
+  41), and PDI 41 waits on lwcond `0x4FBF40D8` for a decoded picture that
+  never comes. `PS3_LWCOND_TRACE=1`: 45 signals, 41 wakes and waits again.
+- `VDEC_TRACE`/`DMUX_TRACE` on a hang: the skip resets the demuxer, the
+  game drains with `GetPicture` and calls `EndSeq`, but the decoder still
+  had access units queued ahead of the end command. 185 pictures pushed,
+  177 taken: all 8 picture slots full, the decoder thread blocked in
+  `push_picture`, so it never reached `EndSeq` and never sent SEQDONE.
+  Audio's sequence did end (`[cellAdec] sequence done: 149 AUs`).
+- Fix (runtime `libs/codec/cellVdec.c`, `VDEC_END_UNBLOCK=0` old): when
+  the picture queue has been full for 200 ms and an `EndSeq` is queued,
+  pictures still to come are dropped so the sequence ends. A playing movie
+  is never affected: the drop needs an end command already queued.
+- Experimental relink of the 0.6.2 release objects with the fix: 40 of
+  40 boots clean with gate settings. In a 12-boot run with logs kept,
+  `EndSeq` normally arrived with 1-4 pictures queued; once it arrived with
+  8, the unblock fired, and the sequence ended (189 AUs, 185 pictures).
+- Seen while reading, not changed: `spurs_taskset_add_task` updates task
+  bitsets without `ts_lock`, which `spu_taskset_task_exited` takes. No
+  duplicate task start was observed.
+- Release inputs, for the record: the training checkout needs FFmpeg,
+  DXC and SDL2 copied in (`third_party`), and 2.11 saves at boot, so the
+  release script reseeds the save before each PGO route.
+
 **2026-12-16, #119 (2.11 "exited with code 1") and #82 (gears on any device).**
 
 #119. The report (2.11, Master Mod plus an engine sound mod, GT-R time
