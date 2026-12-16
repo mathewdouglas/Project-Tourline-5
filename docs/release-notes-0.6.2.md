@@ -38,7 +38,7 @@ Input and fixes update for both **01.04** and **2.11**: the **mouse works in men
 
 - **Unified Player ZIP:** `project-tourline-5-v0.6.2-windows-x64.zip` (`134` files, `228,985,594` bytes, no game data, SHA-256 `7f1c46db4a0168a5364eb086b4173a6e722dc25a62b352b4c2c7fae5fbd2644b`).
 - **Windows Defender:** `0` threats in the ZIP or its extracted contents.
-- **VirusTotal (`scripts/release/vt.py scan`):** VT_RESULTS
+- **VirusTotal (`scripts/release/vt.py scan`):** ZIP `1/60` and `gt5.exe` `1/59` (Webroot `W32.Malware.gen`, the same single-engine heuristic as 0.4.2–0.6.1); all 12 DLLs with results `0`. `tourline5.exe`, `gt5_211.exe` and `pt5_upscale_dlss.dll` were known to VirusTotal with no analysis yet (`0/0`); fresh analyses were requested.
 
 ## Requirements
 
