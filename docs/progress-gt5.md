@@ -1,5 +1,61 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-17, 0.6.3 shader work: sRGB per draw, unit types from the disc, preparation page (runtime backend, `src/gt5p_shaderbusy.cpp`).**
+
+Question: close the sRGB gap left by rule mode (units 0-3 sRGB or linear
+was most of its misses), then show the preparation before start properly.
+
+**sRGB is per draw now** (`RSX_FP_DYN_SRGB`, default on; `=0` baked as
+before). Every sampled unit, except depth copies and baked shadow units,
+decodes when the draw's bit in b6 word 20 is set (`rsx_sd<u>()`), and the
+output encode for an sRGB target is word 21. b6 grew from 20 to 24 dwords,
+so the root signature changed: one full pipeline rebuild per player. The
+car files explain why sRGB could not be predicted: a material binds the same
+sampler slot to a colour texture or a data texture (the shader's parameter
+table names `alphaMap`, `ambientMap`, `diffuseMap`, `specularMap` on one
+unit), and the texture records (`TXS3`) hold format and size only.
+
+**Unit dimension comes from the disc.** Each program's parameter table
+(SHDS +0x2C, 0x48-byte records keyed by the program's metadata offset;
+sampler lists at +0x14 and +0x38, entries name offset and type << 24 | unit)
+gives the sampler type: 6 and 8 2D, 7 volume, 9 cube. Against Monza's live
+states: every unit matched except one cube that was bound 2D (2,686 unit
+uses). `scripts/diag/disc_shader_catalog.py` now writes `units.txt`
+(structure, cube units, volume units) beside the programs; rule mode 3
+(`RSX_SHADER_LIBRARY_RULE=3`, `RSX_SHADER_LIBRARY_UNITS=<units.txt>`) takes
+dimensions from it and texel addressing from the code (rule 2); programs
+not on the disc fall back to rule 2.
+
+**Measured, cold runs of each track with this build** (live texts the
+library pass reproduces; "reachable" is the pass with the run's own learned
+states):
+
+| | reachable | rule 2 | rule 3 | texts per program (rule 3) |
+| --- | ---: | ---: | ---: | ---: |
+| Monza (729 programs) | 583 | 512 (88%) | 567 (97%) | 1.00 |
+| High Speed Ring (197) | 170 | 147 (86%) | 155 (91%) | 1.03 |
+
+Before this change rule 2 reached 76% and 59%. Live programs needing more
+than one pixel shader fell from 8 to 1 at Monza (learned states 178 to
+129). Monza ran at 53.4 FPS cold (52.9-53.4 in two boots). 52 of Monza's
+programs and 85 of HSR's are not in the disc catalog (built at run time).
+
+**Preparation page.** The guest waits during the preparation before start
+(Preload known shaders > Before start, or after a driver change) and nothing
+has been presented, so the window was blank white with a small corner badge.
+It is now a full-window page in the F1 page's style: a dark background, a
+popup card with a bar for the menu set, one for the race set, the total,
+elapsed time and an estimate (`g_rsx_startup_prep_menu` gives the split).
+The three corner badges take the same look (black edge, grey panel, header
+gradient, red marks; magenta colour key so black edges survive).
+`GT5P_SHADER_BADGE_STYLE=0` paints the old pills; `GT5P_PREP_PAGE_TEST=<s>`
+shows the page with simulated progress (checked live with a window capture).
+
+Next: the precompile option in F1 and on first boot. The disc programs have
+to come from the player's own GT.VOL; Prologue did this with a numeric
+volume map and decryption parameters read from the player's executable
+(Phase 178), which is the route to follow here.
+
 **2026-12-17, 0.6.3 shader work: pixel-shader variants from the program (measurement; runtime library pass, diagnostic switches only).**
 
 Question: the disc library pass made 3.4 pixel shaders per program where a

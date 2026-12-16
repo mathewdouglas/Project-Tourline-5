@@ -27,6 +27,13 @@
  * pipeline does not flash it, and stays until 0.7 s after the last item, so a
  * burst reads as one. It counts the shaders and pipelines of the burst.
  *
+ * They are painted like the F1 page and the game's own popups (0.6.3): a
+ * black edge, flat grey with the dark header gradient, red accents; the
+ * preparation before start is a centred card with a progress bar.
+ * GT5P_SHADER_BADGE_STYLE=0 paints the earlier blue pills.
+ * GT5P_PREP_PAGE_TEST=<seconds> (test) shows the preparation page with
+ * simulated progress for that long once the game window exists.
+ *
  * [video] shader_indicator in gt5p_settings.toml, the F1 page, or
  * GT5P_SHADER_INDICATOR=0 turn "Compiling shaders" off. [video]
  * preload_indicator, the F1 page, or GT5P_PRELOAD_INDICATOR=1 turn "Loading
@@ -50,6 +57,7 @@ extern volatile LONG g_rsx_shader_preload_busy;
 extern volatile LONG g_rsx_shader_preload_total;
 extern volatile LONG g_rsx_startup_prep_done;      /* preparation before start */
 extern volatile LONG g_rsx_startup_prep_total;
+extern volatile LONG g_rsx_startup_prep_menu;      /* the first items: the menu set */
 }
 
 namespace {
@@ -114,8 +122,146 @@ BOOL CALLBACK find_game(HWND h, LPARAM)
     return FALSE;
 }
 
+/* The clear colour of the layered windows (keyed out). */
+const COLORREF kClear = RGB(255, 0, 255);
+int s_style = -1;
+bool gt_style()
+{
+    if (s_style < 0) { const char* e = getenv("GT5P_SHADER_BADGE_STYLE"); s_style = !(e && e[0] == '0'); }
+    return s_style != 0;
+}
+COLORREF grey(int v) { return RGB(v, v, v); }
+int lerp(int a, int b, double t) { return (int)(a + (b - a) * (t < 0 ? 0 : t > 1 ? 1 : t)); }
+void fill(HDC dc, int x0, int y0, int x1, int y1, COLORREF c)
+{
+    RECT r = { x0, y0, x1, y1 };
+    HBRUSH br = CreateSolidBrush(c); FillRect(dc, &r, br); DeleteObject(br);
+}
+template <class F> void vgrad(HDC dc, int x0, int y0, int x1, int y1, F colour)
+{
+    for (int y = y0; y < y1; y++) fill(dc, x0, y, x1, y + 1, colour((y + 0.5 - y0) / (y1 - y0)));
+}
+void text_in(HDC dc, HFONT f, int x0, int y0, int x1, int y1, COLORREF c, const std::wstring& s, UINT fmt)
+{
+    HGDIOBJ o = SelectObject(dc, f);
+    SetTextColor(dc, c);
+    RECT r = { x0, y0, x1, y1 };
+    DrawTextW(dc, s.c_str(), -1, &r, fmt | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+    SelectObject(dc, o);
+}
+HFONT gt_font(int h, int weight)
+{
+    return CreateFontW(-h, 0, 0, 0, weight, 0, 0, 0, DEFAULT_CHARSET, 0, 0, ANTIALIASED_QUALITY, 0, L"Segoe UI");
+}
+/* The game's popup frame (as the F1 page's panel): black edge, grey 28 and
+ * the dark gradient of its header band. */
+void gt_panel(HDC dc, int x0, int y0, int x1, int y1, int header)
+{
+    fill(dc, x0, y0, x1, y1, grey(0));
+    fill(dc, x0 + 1, y0 + 1, x1 - 1, y1 - 1, grey(28));
+    vgrad(dc, x0 + 1, y0 + 1, x1 - 1, y0 + 1 + header, [](double t) {
+        return t < 0.04 ? RGB(45, 45, 48) : t < 0.1 ? grey(27) : t < 0.3 ? grey(lerp(9, 4, (t - 0.1) / 0.2))
+                                                                          : grey(lerp(4, 28, (t - 0.3) / 0.7)); });
+}
+/* A progress bar: a dark trough with a grey edge, filled with the red of the
+ * game's selection rules, brighter at the top. */
+void gt_bar(HDC dc, int x0, int y0, int x1, int y1, double frac)
+{
+    fill(dc, x0, y0, x1, y1, grey(70));
+    fill(dc, x0 + 1, y0 + 1, x1 - 1, y1 - 1, grey(6));
+    const int xe = x0 + 2 + (int)((x1 - x0 - 4) * (frac < 0 ? 0 : frac > 1 ? 1 : frac));
+    if (xe > x0 + 2)
+        vgrad(dc, x0 + 2, y0 + 2, xe, y1 - 2, [](double t) {
+            return t < 0.45 ? RGB(lerp(250, 214, t / 0.45), lerp(70, 10, t / 0.45), lerp(70, 10, t / 0.45))
+                            : RGB(lerp(200, 120, (t - 0.45) / 0.55), 0, 0); });
+}
+/* The busy mark: four short red-and-grey ticks, the lit one moving. */
+void gt_ticks(HDC dc, int x, int cy, int phase)
+{
+    for (int i = 0; i < 4; i++) {
+        const int age = (phase / 2 - i + 4) % 4;
+        const COLORREF c = age == 0 ? RGB(237, 0, 0) : age == 1 ? RGB(130, 16, 16) : grey(60);
+        fill(dc, x + i * 6, cy - 5, x + i * 6 + 3, cy + 6, c);
+    }
+}
+/* One labelled progress row of the page: name, bar, "done / total". */
+void page_row(HDC dc, HFONT f, int x0, int x1, int y, const wchar_t* name, LONG done, LONG total)
+{
+    const bool active = total > 0 && done < total;
+    text_in(dc, f, x0, y, x0 + 110, y + 22, total > 0 ? grey(active ? 236 : 160) : grey(90), name, DT_LEFT);
+    gt_bar(dc, x0 + 116, y + 4, x1 - 120, y + 18, total > 0 ? (double)done / total : 0);
+    std::wstring c = total > 0 ? std::to_wstring(done) + L" / " + std::to_wstring(total) : L"none learned";
+    text_in(dc, f, x1 - 112, y, x1, y + 22, total > 0 ? grey(204) : grey(90), c, DT_RIGHT);
+}
+std::wstring mmss(ULONGLONG ms)
+{
+    wchar_t s[32]; const unsigned sec = (unsigned)(ms / 1000);
+    swprintf(s, 32, L"%u:%02u", sec / 60, sec % 60);
+    return s;
+}
+/* The preparation before start: the whole game window (nothing has been
+ * presented yet, so it is otherwise blank), dark like the game's loading
+ * screens, with a popup card holding a bar for the menu set, one for the
+ * race set and the total with elapsed and remaining time. */
+ULONGLONG s_page_began;
+ULONGLONG s_test_from, s_test_ms;   /* GT5P_PREP_PAGE_TEST */
+void paint_page(Badge& b, HDC dc)
+{
+    static HFONT fTitle = gt_font(19, FW_NORMAL), fMsg = gt_font(15, FW_NORMAL), fRow = gt_font(15, FW_NORMAL),
+                 fBig = gt_font(15, FW_SEMIBOLD), fNote = gt_font(13, FW_NORMAL);
+    SetBkMode(dc, TRANSPARENT);
+    vgrad(dc, 0, 0, b.w, b.h, [](double t) { return grey(lerp(2, 16, t < 0.7 ? t / 0.7 : 1)); });
+    fill(dc, 0, b.h - 3, b.w, b.h - 2, RGB(120, 0, 0));
+    const int cw = 600, ch = 250, x0 = (b.w - cw) / 2, y0 = (b.h - ch) / 2, x1 = x0 + cw, y1 = y0 + ch;
+    gt_panel(dc, x0, y0, x1, y1, 30);
+    text_in(dc, fTitle, x0, y0 + 3, x1, y0 + 31, grey(178), L"Preparing shaders", DT_CENTER);
+    text_in(dc, fMsg, x0 + 24, y0 + 44, x1 - 24, y0 + 66, grey(236),
+            L"Building the shaders this PC needs, so menus and races do not stutter.", DT_CENTER);
+    LONG total = g_rsx_startup_prep_total, d0 = g_rsx_startup_prep_done, mn = g_rsx_startup_prep_menu;
+    if (s_test_ms && !total) {
+        total = 4096; mn = 1450;
+        d0 = (LONG)(total * (double)(GetTickCount64() - s_test_from) / (double)s_test_ms);
+    }
+    const LONG done = d0 < total ? d0 : total, menu = mn < total ? mn : total, race = total - menu;
+    const LONG mdone = done < menu ? done : menu, rdone = done - mdone;
+    fill(dc, x0 + 1, y0 + 80, x1 - 1, y0 + 81, grey(76));
+    page_row(dc, fRow, x0 + 28, x1 - 28, y0 + 92, L"Menus", mdone, menu);
+    page_row(dc, fRow, x0 + 28, x1 - 28, y0 + 122, L"Races", rdone, race);
+    fill(dc, x0 + 28, y0 + 156, x1 - 28, y0 + 157, grey(50));
+    gt_bar(dc, x0 + 28, y0 + 166, x1 - 28, y0 + 184, total > 0 ? (double)done / total : 0);
+    const ULONGLONG now = GetTickCount64();
+    if (!s_page_began) s_page_began = now;
+    const ULONGLONG el = now - s_page_began;
+    std::wstring left = L"Elapsed " + mmss(el);
+    if (done > total / 20 && done < total && el > 3000)
+        left += L"   about " + mmss((ULONGLONG)((double)el * (total - done) / done)) + L" left";
+    text_in(dc, fNote, x0 + 28, y0 + 188, x1 - 28, y0 + 208, grey(150), left, DT_LEFT);
+    text_in(dc, fBig, x0 + 28, y0 + 188, x1 - 28, y0 + 208, grey(236),
+            total > 0 ? std::to_wstring((int)(100.0 * done / total)) + L"%" : std::wstring(), DT_RIGHT);
+    fill(dc, x0 + 1, y1 - 34, x1 - 1, y1 - 33, grey(76));
+    gt_ticks(dc, x0 + 28, y1 - 17, b.phase);
+    text_in(dc, fNote, x0 + 60, y1 - 32, x1 - 28, y1 - 2, grey(150),
+            L"The game starts when this finishes. Only new shaders are built next time.", DT_LEFT);
+}
+
+void paint_gt(Badge& b, HDC dc)
+{
+    static HFONT fRow = gt_font(15, FW_NORMAL);
+    SetBkMode(dc, TRANSPARENT);
+    fill(dc, 0, 0, b.w, b.h, kClear);
+    if (&b == &s_boot) { paint_page(b, dc); return; }
+    gt_panel(dc, 0, 0, b.w, b.h, b.h / 2);
+    fill(dc, 1, 1, 4, b.h - 1, &b == &s_speed ? RGB(220, 150, 40) : &b == &s_pre ? grey(120) : RGB(200, 16, 16));
+    std::wstring s = b.label;
+    if (&b != &s_speed && b.burst > 1) s += L"  (" + std::to_wstring(b.burst) + L")";
+    const int tx = &b == &s_speed ? 14 : 38;
+    if (&b != &s_speed) gt_ticks(dc, 13, b.h / 2, b.phase);
+    text_in(dc, fRow, tx, 0, b.w - 8, b.h - 1, &b == &s_pre ? grey(178) : grey(236), s, DT_LEFT);
+}
+
 void paint(Badge& b, HDC dc)
 {
+    if (gt_style()) { paint_gt(b, dc); return; }
     if (!b.hfont)
         b.hfont = CreateFontW(b.font, 0, 0, 0, FW_SEMIBOLD, 0, 0, 0, DEFAULT_CHARSET, 0, 0,
                               CLEARTYPE_QUALITY, 0, L"Segoe UI");
@@ -186,6 +332,15 @@ void place(Badge& b, UINT show_flag)
 {
     RECT rc; GetClientRect(s_game, &rc);
     POINT p = { rc.right - b.w - kMargin, &b == &s_speed ? kMargin : rc.bottom - b.h - kMargin };
+    if (&b == &s_boot && gt_style()) {   /* the whole client area */
+        p = { 0, 0 };
+        ClientToScreen(s_game, &p);
+        const int w = rc.right > 64 ? rc.right : 64, h = rc.bottom > 64 ? rc.bottom : 64;
+        if (!show_flag && p.x == b.last_pos.x && p.y == b.last_pos.y && w == b.w && h == b.h) return;
+        b.last_pos = p; b.w = w; b.h = h;
+        SetWindowPos(b.wnd, NULL, p.x, p.y, w, h, SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS | show_flag);
+        return;
+    }
     ClientToScreen(s_game, &p);
     if (!show_flag && p.x == b.last_pos.x && p.y == b.last_pos.y) return;
     b.last_pos = p;
@@ -195,6 +350,12 @@ void place(Badge& b, UINT show_flag)
 
 void create(Badge& b, HINSTANCE inst)
 {
+    if (gt_style()) {
+        if (&b == &s_boot) { b.w = 1280; b.h = 720; b.alpha = 255; }
+        else if (&b == &s_main) { b.w = 236; b.h = 34; }
+        else if (&b == &s_pre) { b.w = 210; b.h = 30; }
+        else if (&b == &s_speed) { b.w = 104; b.h = 30; }
+    }
     WNDCLASSW wc = {};
     wc.lpfnWndProc = wndproc; wc.hInstance = inst;
     wc.lpszClassName = b.cls; wc.hCursor = LoadCursor(NULL, IDC_ARROW);
@@ -202,7 +363,7 @@ void create(Badge& b, HINSTANCE inst)
     b.wnd = CreateWindowExW(WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW,
                             b.cls, L"GT5P shaders", WS_POPUP, 0, 0, b.w, b.h, s_game, NULL, inst, NULL);
     SetWindowLongPtrW(b.wnd, GWLP_USERDATA, (LONG_PTR)&b);
-    SetLayeredWindowAttributes(b.wnd, RGB(0, 0, 0), b.alpha, LWA_COLORKEY | LWA_ALPHA);
+    SetLayeredWindowAttributes(b.wnd, gt_style() ? kClear : RGB(0, 0, 0), b.alpha, LWA_COLORKEY | LWA_ALPHA);
     b.last_pos = { -100000, -100000 };
 }
 
@@ -228,6 +389,7 @@ void update(Badge& b, bool want, ULONGLONG now)
         b.shown = want;
         place(b, want ? SWP_SHOWWINDOW : SWP_HIDEWINDOW);
         if (want) b.shown_at = now;
+        if (&b == &s_boot) s_page_began = 0;
         else fprintf(stderr, "[%s] shown %.1f s: %ld shaders and pipelines\n", b.tag,
                      (now - b.shown_at) / 1000.0, (long)b.burst);
     }
@@ -260,7 +422,11 @@ DWORD WINAPI badge_thread(LPVOID)
         /* "Compiling shaders" wins when both would show. */
         const bool want_pre = track(s_pre, now, g_rsx_shader_preload_busy, g_rsx_shader_preload_total, !want_main);
         /* Before start: the guest is held, nothing else shows meanwhile. */
-        const bool want_boot = s_enabled && g_rsx_startup_prep_total > 0;
+        bool want_boot = s_enabled && g_rsx_startup_prep_total > 0;
+        if (s_test_ms) {
+            if (!s_test_from) s_test_from = now;
+            if (now - s_test_from < s_test_ms) want_boot = true; else s_test_ms = 0;
+        }
         update(s_boot, want_boot, now);
         update(s_main, want_main && !want_boot, now);
         update(s_pre, want_pre && !want_boot, now);
@@ -287,6 +453,8 @@ extern "C" void gt5p_start_shader_indicator(void)
     s_enabled = !(e && e[0] == '0');
     const char* p = getenv("GT5P_PRELOAD_INDICATOR");
     s_preload_enabled = p && p[0] == '1';
+    const char* tt = getenv("GT5P_PREP_PAGE_TEST");
+    if (tt && atoi(tt) > 0) s_test_ms = (ULONGLONG)atoi(tt) * 1000;
     HANDLE h = CreateThread(NULL, 128 * 1024, badge_thread, NULL, 0, NULL);
     if (h) CloseHandle(h);
 }

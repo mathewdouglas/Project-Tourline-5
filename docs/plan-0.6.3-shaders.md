@@ -160,6 +160,13 @@ shaders. Seeds from the disc cut a cold Monza load's driver builds from
 in each car's own files, so a race's set is known at loading. Whole disc:
 about 114,000 seeds, about 25 min on 4 threads plus 17 min of DXC.
 
+sRGB per draw and unit types from the disc (2026-12-17, measured).
+sRGB decode and the output encode are per-draw bits (`RSX_FP_DYN_SRGB`);
+cube and volume units come from the programs' SHDS sampler types
+(`RSX_SHADER_LIBRARY_RULE=3`). One pixel shader per program reproduces 97%
+of Monza's and 91% of HSR's reachable live ones. Next: the precompile option
+(F1, first boot), reading the player's own GT.VOL as Prologue did.
+
 Pixel variants (2026-12-17, measured). The extra variants were the
 renderer's per-texture-unit states, not weather. Predicting them from the
 program (units 4-15 by unit number, units 0-3 from how each lookup is

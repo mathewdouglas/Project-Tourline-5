@@ -1,5 +1,14 @@
 # AGENTS.md
 
+sRGB per draw (2026-12-17, runtime backend). Every sampled unit's sRGB
+decode and the output encode come from b6 (words 20-21, b6 now 24 dwords:
+one rebuild per player; `RSX_FP_DYN_SRGB=0` old). Unit dimension is the
+SHDS sampler type (6/8 2D, 7 volume, 9 cube): `disc_shader_catalog.py`
+writes `units.txt`, `RSX_SHADER_LIBRARY_RULE=3` uses it. Library pass from
+the program reaches 97%/91% of reachable Monza/HSR pixel shaders at about 1
+per program. Preparation before start is a full-window page
+(`GT5P_PREP_PAGE_TEST=<s>` to view). See progress-gt5.md.
+
 Shader variants (2026-12-17, measurement). The disc pass's 3.4 pixel
 shaders per program were renderer texture-unit states, not weather; MSAA
 does not change the text. `RSX_SHADER_LIBRARY_RULE=2` predicts one state per
