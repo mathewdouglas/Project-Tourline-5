@@ -5,6 +5,23 @@ versions follow [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.6.3] - 2026-12-17
+
+Shader stutter update for both engines: the game's shaders are built from your own GT5 disc once, before the game starts, and the pipelines a race needs are saved, so first visits and race starts compile far less.
+
+### Added
+
+- **Precompile game shaders (`01.04` and `2.11`; `F1 > SHADERS > Precompile game shaders`, default When needed):** at the first start of a new version, after a graphics driver change, or after a renderer setting change, the port reads the shader programs of every car and track from your GT5 disc and builds them before the game starts, on a full-window preparation page with progress bars (about 9 minutes once on a 6-core CPU). Enter on the page stops it; the rest continues at the next start. Nothing is shipped: the programs are read from your disc at run time and built into your local shader cache. At Monza with a cold cache, 01.04 compiled 123 shaders instead of 1,343 and spent 17.5 s in the graphics driver instead of 46.9 s; 2.11 compiled 613 instead of 2,572. `At next start` runs it once more, `Off` never (`GT5P_DISC_SHADERS=1|2|0`, `video.disc_shaders`).
+- **Race pipelines saved once (`01.04` and `2.11`):** right after the shader pass (or once on an install that already finished it), the port prepares the graphics pipelines races use and adds them to the race preparation list, so later race loads build them before the start instead of during the race. Later launches pay no extra startup time. Monza, later launches: 01.04 race-time driver builds about 1,000 -> 70, shader badge 27 -> 12 s, FPS +1 to +3; 2.11 888 -> 189, p99 frame time 52 -> 38 ms. `GT5P_DISC_PIPELINES=1|2` is a diagnostic mode that loads them at every start instead.
+
+### Changed
+
+- **Fewer shader variants (on by default):** shadow compare, border addressing, samplers, texel scale and sRGB decode/encode now come from per-draw constants instead of being baked into each shader text, so a cold Monza run built 1.05 pixel shaders per program instead of 1.54. The root signature changed, so the first start of 0.6.3 rebuilds every cached pipeline once (`RSX_FP_DYN_UNITS`, `RSX_FP_DYN_SAMPLERS`, `RSX_FP_DYN_SCALE`, `RSX_FP_DYN_SRGB` `=0` old).
+- **Draws wait for their shader instead of disappearing (on by default):** draws whose pixel or vertex shader is still compiling keep their pipeline description and are drawn when it is ready; vertex shaders compile first, and queued shader sources survive a restart (`RSX_PSO_DEFER=0`, `RSX_PSO_DEFER_VS=0`, `RSX_SHADER_VS_FIRST=0`, `RSX_SHADER_JOURNAL=0` old).
+- **Interpreter fallbacks almost gone on a first boot:** GT5 ships its interpreter pipeline classes (render-state numbers only), so a first boot fell from 2,122-8,450 interpreter fallbacks to 5 (`RSX_SHADER_INTERP_CLASSES_BUILTIN=0` old). Idle menus build missing race pipelines in the background (`RSX_PSO_BAKE=0` off).
+- **Cheaper draws while shaders compile:** the interpreter's encode cache is hashed and pending draws are memoised (`RSX_SHADER_INTERP_ENC_HASH=0`, `RSX_PSO_PENDING_MEMO=0` old).
+- **Opt-in experiments (default off):** driver seeding (`RSX_PSO_SEED`, `RSX_PSO_SEED_EARLY`, `RSX_PSO_SEED_GATE`), a two-tier compile (`RSX_SHADER_TIER`), an adaptive race compile cap (`RSX_SHADER_WORKERS_RACE=auto`) and a 2.11 scan of installed update files (`GT5P_UPDATE_SHADERS=1`). None measured a clear gain on its own.
+
 ## [0.6.2] - 2026-12-16
 
 Mouse control in menus on both engines (Master Mod included), gear binding to any device (#82), the 2.11 "exited with code 1" fix (#119), a restyled FPS indicator, and smaller CPU-side changes.
