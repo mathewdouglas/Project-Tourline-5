@@ -676,22 +676,41 @@ extern "C" void gt5p_disc_shaders_image(uint32_t code_base, uint32_t code_size, 
 }
 
 struct DiscPipeline { uint64_t hash, vs, ps; uint32_t state, scope; };
+/* One numeric profile per executable (scripts/diag/disc_pipeline_profile.py): pipeline hashes,
+ * shader lookup hashes and fixed-function state, learned from a private Monza race. */
+namespace profile_v211 {
 #include "gt5p_disc_pipelines.inc"
+}
+namespace profile_v104 {
+#include "gt5p_disc_pipelines_v104.inc"
+}
+struct DiscProfile { const DiscPipeline* p; size_t n; const uint32_t (*states)[122]; };
+static DiscProfile target_profile()
+{
+    if (!strcmp(GT5P_TARGET_KEY, "BCUS98114-v211"))
+        return { profile_v211::kPipelines, sizeof profile_v211::kPipelines / sizeof *profile_v211::kPipelines,
+                 profile_v211::kPipelineStates };
+    if (!strcmp(GT5P_TARGET_KEY, "BCUS98114-v104"))
+        return { profile_v104::kPipelines, sizeof profile_v104::kPipelines / sizeof *profile_v104::kPipelines,
+                 profile_v104::kPipelineStates };
+    return { nullptr, 0, nullptr };
+}
 extern "C" int rsx_d3d12_backend_disc_pipeline(uint64_t, uint64_t, uint64_t, const uint32_t*);
 extern "C" int rsx_d3d12_backend_disc_register(const uint64_t*, unsigned);
 static bool prepare_pipelines(const char* opt, bool persist)
 {
     const bool race = opt && !strcmp(opt, "2");
-    if (!opt || (!race && strcmp(opt, "1")) || strcmp(GT5P_TARGET_KEY, "BCUS98114-v211") || g_disc_stop ||
+    const DiscProfile prof = target_profile();
+    if (!opt || (!race && strcmp(opt, "1")) || !prof.n || g_disc_stop ||
         !rsx_d3d12_backend_disc_begin(0)) return false;
     const auto start = GetTickCount64();
     // Include shared recipes used in both scopes. Skip menu-only entries before any disk reads.
     std::vector<const DiscPipeline*> selected;
-    for (const auto& p : kPipelines)
-        if (!race || (p.scope & 2)) selected.push_back(&p);
+    for (size_t i = 0; i < prof.n; ++i)
+        if (!race || (prof.p[i].scope & 2)) selected.push_back(&prof.p[i]);
     const int count = (int)selected.size();
     fprintf(stderr, "[disc-profile] %s selected %d of %zu\n", race ? "race" : "all",
-            count, sizeof kPipelines / sizeof *kPipelines);
+            count, prof.n);
     g_disc_total = count;
     std::vector<uint64_t> loaded(count);
     g_disc_done = 0; g_disc_stage = race ? 4 : 5;
@@ -703,7 +722,7 @@ static bool prepare_pipelines(const char* opt, bool persist)
             if (i >= count) break;
             if (stop_requested()) { g_disc_stop = 1; break; }
             const auto& p = *selected[i];
-            int r = rsx_d3d12_backend_disc_pipeline(p.hash, p.vs, p.ps, kPipelineStates[p.state]);
+            int r = rsx_d3d12_backend_disc_pipeline(p.hash, p.vs, p.ps, prof.states[p.state]);
             if (r == 1) { loaded[i] = p.hash; ++ok; }
             else if (!r) ++missing;
             else if (r == -1) ++mismatch;
@@ -738,7 +757,7 @@ static void finish_race_profile(Marker& mk)
 {
     const char* opt = getenv("GT5P_DISC_PIPELINES");
     if (!mk.done || mk.race || g_disc_stop || (opt && *opt) ||
-        strcmp(GT5P_TARGET_KEY, "BCUS98114-v211") || !rsx_d3d12_backend_disc_register(nullptr, 0)) return;
+        !target_profile().n || !rsx_d3d12_backend_disc_register(nullptr, 0)) return;
     mk.race = prepare_pipelines("2", true);
     if (mk.race) write_marker(mk);
     else fprintf(stderr, "[disc-profile] incomplete, will retry on next start\n");

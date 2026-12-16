@@ -48,15 +48,20 @@ extern "C" int rsx_d3d12_backend_disc_pipeline(uint64_t h, uint64_t, uint64_t, c
 }
 """
     test = r"""
-int main() {
-    std::set<uint64_t> all, race;
-    for (const auto& p : kPipelines) {
+template <class P, class S>
+void sets(const P& pipes, const S& states, std::set<uint64_t>& all, std::set<uint64_t>& race) {
+    for (const auto& p : pipes) {
         assert(p.scope >= 1 && p.scope <= 3);
-        assert(p.state < sizeof kPipelineStates / sizeof *kPipelineStates);
+        assert(p.state < sizeof states / sizeof *states);
         all.insert(p.hash);
         if (p.scope == 2 || p.scope == 3) race.insert(p.hash);
     }
     assert(!race.empty() && race.size() < all.size());
+}
+int main() {
+    std::set<uint64_t> all, race, all104, race104;
+    sets(profile_v211::kPipelines, profile_v211::kPipelineStates, all, race);
+    sets(profile_v104::kPipelines, profile_v104::kPipelineStates, all104, race104);
     gt5p_disc_pipelines_run();
     for (const auto opt : {"0", "3", "20", ""}) {
         mode = opt;
@@ -99,7 +104,21 @@ int main() {
     finish_race_profile(forced);
     assert(!forced.race && seen.empty());
 
+    // 01.04 uses its own profile.
     GT5P_TARGET_KEY = "BCUS98114-v104";
+    mode = "2";
+    gt5p_disc_pipelines_run();
+    assert(seen == race104 && g_disc_total == race104.size());
+    seen.clear(); registered.clear();
+    mode = nullptr;
+    Marker m104; m104.done = true;
+    finish_race_profile(m104);
+    assert(m104.race && seen == race104 && registered == race104);
+    seen.clear();
+
+    // Any other executable has none.
+    GT5P_TARGET_KEY = "BCUS98114-v217";
+    mode = "1";
     gt5p_disc_pipelines_run();
     mode = nullptr;
     finish_race_profile(forced);

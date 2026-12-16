@@ -1,5 +1,33 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-17, 01.04 race pipelines saved once (same feature as 02.11).**
+
+01.04 now has its own numeric profile, `src/gt5p_disc_pipelines_v104.inc`
+(1,500 pipelines, 40 states, 1,162 used in races; hashes and fixed-function
+state only). The code picks the profile by executable (`target_profile`);
+any other executable has none. It was learned from one cold Monza race on
+a copy of the finished 01.04 disc cache (learn104a, 555 menu and 1,205
+race recipes), with
+`scripts/diag/disc_pipeline_profile.py <cache>/dxc-1.8.2502-sm60-v1 src/gt5p_disc_pipelines_v104.inc`.
+
+One-time step on a copy of sc-disc1 (once104a, marker done, no race
+flag): 999 loaded, 163 missing, 0 mismatches or failures in 7.3 s, 999
+added to the race index. Later launches from copies of that cache against
+the disc cache without a profile (`GT5P_DISC_SHADERS=0`), 01.04 replay
+Monza route (fixed field), 40 s from RaceStart, private relink, ABBA order:
+
+| Run | Profile | Race driver builds | Driver s | Race queued | Badge s | FPS | p99 ms | >20 ms % |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| base104a | none | 999 | 4.743 | 91 | 27.3 | 54.4 | 39.3 | 12.0 |
+| once104b | saved | 67 | 2.484 | 19 | 11.9 | 57.3 | 34.3 | 6.0 |
+| once104c | saved | 71 | 0.891 | 20 | 11.9 | 57.5 | 34.1 | 4.8 |
+| base104b | none | 1000 | 2.299 | 92 | 26.5 | 56.7 | 34.6 | 7.7 |
+
+Both pairs improved on driver builds, badge time, FPS and late frames;
+p99 improved clearly in pair A and slightly in pair B. Zero command reports
+or PSO failures. Monza only on 01.04, one machine, shared driver cache.
+`scripts/test/disc_pipeline_scope.py` covers both profiles.
+
 **2026-12-17, 02.11 race pipelines saved by the one-time disc pass.**
 
 After the disc shader pass finishes, 02.11 now runs the race-only
