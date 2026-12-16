@@ -77,8 +77,26 @@ The remaining cost is real pipelines per draw state (about 10 ms each once
 their stages are seeded). One pass per machine is about 9 minutes here;
 slower CPUs take longer. The NVIDIA shader cache keeps the seeded stages; a
 player whose driver cache limit is small may lose some of them (not
-measured). Not checked live: the 2.11 engine (format check only), Enter to
-stop with a real key press.
+measured). Not checked live: Enter to stop with a real key press.
+
+**2.11** (relinked 0.6.2 2.11 objects, `volume_key` `0x013DEF28,0x0176D240`):
+the pass reads the disc with 2.11's own parameters, 5,011 vertex and 30,641
+fragment programs (the executables' own SHDS tables differ), 19,978 pixel
+and 10,008 vertex seeds, 4 rejected, 8 min 59 s. Cold Monza (car 37,
+random opponents) with and without it, same exe:
+
+| | no disc pass | disc pass |
+| --- | ---: | ---: |
+| DXC compiles in the run | 2,572 | 613 |
+| shader badge, whole run | 88.9 s | 64.2 s |
+| longest badge | 39.1 s | 16.5 s |
+| FPS (40 s after the start) | 34.3 | 47.2 |
+
+No `PSO FAIL` or command-check lines in either. The driver times of this
+pair do not compare: the no-pass run came after the 2.11 pass, whose seeded
+stages were already in the NVIDIA cache (mean 7.7 ms against 51.5 ms on a
+truly cold 01.04 run). The FPS window still contains the race start's
+compiling in the run without the pass.
 
 **2026-12-17, 0.6.3 shader work: sRGB per draw, unit types from the disc, preparation page (runtime backend, `src/gt5p_shaderbusy.cpp`).**
 
