@@ -1,5 +1,17 @@
 # AGENTS.md
 
+Shaders, 0.6.3 step 5 (2026-12-16, runtime backend). Repeat loads compile
+only new content (load 3: 98 new programs, 0.9 s race badge). Driver builds
+are about 50-90 s of builder time per cold load, mostly first builds of new
+shaders. More builders, no race compile cap and normal race priority did not
+drain the race-start queue faster. The replay's pending-draw cost fell
+instead:
+- interpreter encode cache (hashed, skips patched constants;
+  `RSX_SHADER_INTERP_ENC_HASH=0`, `_ENC_CODE_ONLY=0` old);
+- pending memo (`RSX_PSO_PENDING_MEMO=0` off).
+Diagnostics: `RSX_PSO_LOOKUP_PROF=1`, `RSX_PSO_DRVLOG=1`. See
+progress-gt5.md.
+
 Shaders, 0.6.3 step 4 (2026-12-16, runtime backend). Units 4-15 always
 apply the per-draw texel scale (1.0 for normal textures;
 `RSX_FP_DYN_SCALE=0` old), and every unit's sampler comes from `b6` and a

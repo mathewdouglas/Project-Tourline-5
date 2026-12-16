@@ -132,6 +132,16 @@ adopted yet:
   72%). Removing the shadow/border fan-out above would make such a
   prediction much more exact. Credit and notice required if code is taken.
 
+Step 5 (measured 2026-12-16):
+- Repeat loads compile only new content.
+- Driver pipeline time is mostly first builds of new shaders (50-130 ms
+  each). Shader-text variants, builder count, compile cap and race priority
+  do not shorten the race-start queue.
+- Fixed instead: the replay's per-draw cost for pending draws (interpreter
+  encode cache, pending memo). See progress-gt5.md step 5.
+- Open: about 25 s of interpreted draws at a cold race start, following new
+  content.
+
 ## Robustness (throughout)
 
 - One cache index with checksums and atomic replacement; a corrupt or stale

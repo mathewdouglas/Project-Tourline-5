@@ -1,5 +1,90 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-16, 0.6.3 shader work, step 5: repeat loads, driver pipeline cost, cheaper pending draws (runtime D3D12 backend).**
+
+01.04 Monza route (menus, car list, race), private caches. A cold driver
+cache is made by copying the exe under a new name: the NVIDIA cache is keyed
+per exe. The NVIDIA cache on this machine (`%LOCALAPPDATA%\NVIDIA\DXCache`)
+is about 66 GB, mostly from these runs; it belongs to the driver and is left
+alone.
+
+Repeat loads on step 4's cache:
+
+| Load | FPS | Late | Pixel shaders queued | Race shaders | Race badge | PSO FAIL |
+| --- | ---: | ---: | ---: | ---: | --- | ---: |
+| 1 (cold) | 53.4 | 17.2% | 1036 | 516 | - | 0 |
+| 2 | 57.6 | 4.7% | 176 (155 new programs) | 30 | 5.5 s, 88 items | 0 |
+| 3 | 56.8 | 6.0% | 103 (98 new programs) | 5 | 0.9 s, 14 items | 0 |
+
+- What loads 2 and 3 still compile is new content (menus differ per boot),
+  not repeats.
+- Driver pipelines with a stored blob are cheap: load 3 made 742 for about
+  141 ms in all.
+
+Driver build cost (diagnostics, off by default):
+
+- `RSX_PSO_TIMING=1` now prints `[pso-driver]`: the count, time and
+  concurrency of driver builds without a stored blob.
+- `RSX_PSO_DRVLOG=1` logs one line per such build: PS, VS and state hashes,
+  and ms.
+
+A cold load spends 50-87 s of builder-thread time in the driver (about
+900-1,200 builds, mean 50-90 ms). Most of it is the first build of each new
+pixel or vertex shader:
+
+| Build kind (cold, step 4 on) | Builds | Median ms | Total ms |
+| --- | ---: | ---: | ---: |
+| New PS and new VS | 162 | 112 | 21,340 |
+| New PS, known VS | 238 | 58 | 18,304 |
+| Known PS and VS, new state | 374 | 0.1 | 12,273 |
+| Known PS, new VS | 47 | 105 | 5,510 |
+
+- The driver reuses a compiled shader across render state (median 0.1 ms),
+  but some state changes still recompile it.
+- The shader-text modes barely change the total. Per cold load:
+  - steps 3+4 on: 60 s;
+  - old texts: 63.5 s;
+  - per-draw samplers off (`RSX_FP_DYN_SAMPLERS=1`): 62 s;
+  - dynamic units off: 53.5 s.
+  The boot-to-boot content spread is larger than these differences.
+
+Things that did not help (Monza cold, `RSX_PSO_LOOKUP_PROF=1`):
+
+| Setting | Driver builds, mean | Concurrency | FPS | Late |
+| --- | ---: | ---: | ---: | ---: |
+| Baseline (4 builders, idle priority in races) | 61 ms | 2.58 | 54.8 | 14.8% |
+| `RSX_PSO_DEMAND_THREADS=7` | 92 ms | 3.75 | 54.1 | 16.9% |
+| `RSX_SHADER_WORKERS_RACE=0` (no compile cap) | 73 ms | 2.79 | 51.6 | 24.4% |
+| `RSX_SHADER_WORKER_PRIO_RACE=same` | 47 ms | 2.75 | 53.0 | 18.0% |
+
+The race-start queue (300-370 pending) drained over about 25-30 s in every
+case. More builder throughput does not shorten it; it appears to follow new
+content entering view. Defaults are unchanged.
+
+What does cost frames: the replay thread's per-draw work for draws whose
+pipeline is pending, 4-7 ms a frame at the race start against about 1.2 ms
+warm. `RSX_PSO_LOOKUP_PROF=1` (diagnostic) splits it per frame. Two fixes,
+both on by default:
+
+- Interpreter encode cache (`rsx_fp_interp_backend.inc`).
+  - 4,096 slots, chosen by a mixed hash (`RSX_SHADER_INTERP_ENC_HASH=0`:
+    the old 512 slots by address bits, where programs 8 KB apart evicted
+    each other).
+  - The compare skips constant payloads, which the encoded image leaves out
+    and GT5 patches every frame (`RSX_SHADER_INTERP_ENC_CODE_ONLY=0`: every
+    byte).
+  - Misses 30% to under 1%. Interpreter prepare per draw 3.0 to 1.2 us.
+- Pending memo (`RSX_PSO_PENDING_MEMO=<frames>`, default 2, `0` off).
+  - A draw found pending is answered pending again for 2 frames from a hash
+    of its raw inputs, skipping the key build and two locked queue lookups.
+  - About 75% of pending lookups hit it.
+  - Not used while a frame waits on a draw (that wait promotes the job).
+
+Cold Monza, peak race-start pipeline block per frame 6.8 to 5.3 ms. Run
+totals: FPS 54.2 to 54.8, late 16.8% to 14.8%, frames with more than 8 ms
+of pipeline work 71 to 53. One run each: within the boot-to-boot spread
+for FPS. 0 PSO FAIL, 0 CMD_CHECK, race renders normally.
+
 **2026-12-16, 0.6.3 shader work, step 4: texel scale and samplers per draw (runtime D3D12 backend).**
 
 Measured like step 3 (01.04 Monza, cold load 1, private empty cache).
