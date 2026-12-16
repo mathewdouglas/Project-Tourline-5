@@ -1,5 +1,47 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-17, 02.11 race-only pipeline preparation (opt-in).**
+
+`GT5P_DISC_PIPELINES=2` includes any recipe seen in a race (also shared
+menu/race recipes). Mode 1 remains the full profile and unset stays off.
+The 1,166 selected entries of 3,884 produced 998 verified loads per boot,
+168 missing pairs, zero hash mismatches or failures. A missing pair uses
+normal demand compilation. Enter stops preparation. The cost applies on
+each launch with the switch enabled. No update scan was required.
+
+One private 02.11 relink with release objects, fresh copies of sc-disc211
+and the same save seed, Arcade car index 37. Monza off/on then on/off,
+High Speed Ring on/off between them. Tags prefixed ro211. Process CPU
+sums all threads divided by actual frames sampled for 30 s from 2 s after
+RaceStart. Driver counts and summed worker seconds start at race-prewarm
+(including race load). Shader queue and driver logging and command checks
+enabled. No command reports or PSO failures observed.
+
+| Run | Track | Mode | Startup ms | Driver builds | Driver s | FPS | CPU ms/frame | p99 ms | >25 ms % |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| m0 | Monza | 0 | 0 | 902 | 72.480 | 41.3 | 185.22 | 57.1 | 33.44 |
+| m2 | Monza | 2 | 4750 | 188 | 0.256 | 49.8 | 125.51 | 35.4 | 18.42 |
+| h2 | HSR | 2 | 4704 | 231 | 10.513 | 48.0 | 113.90 | 37.7 | 22.07 |
+| h0 | HSR | 0 | 0 | 887 | 1.761 | 48.2 | 114.80 | 44.3 | 21.27 |
+| m2b | Monza | 2 | 3813 | 187 | 0.179 | 49.8 | 127.68 | 36.1 | 17.14 |
+| m0b | Monza | 0 | 0 | 888 | 1.032 | 48.1 | 133.87 | 52.4 | 17.68 |
+
+Monza CPU/frame and p99 improved both ways. The initial baseline had
+exceptionally high driver time. The reverse pair saved 4.6% CPU/frame.
+HSR p99 improved but FPS was flat, >25 ms slightly worse and total driver
+time higher. Arcade opponents can vary. The replay harness only supports
+01.04. Driver cache is shared, background interpreter preparation varied
+(716 to 1,432 pipelines), and results are from one machine. Keep opt-in.
+
+Offline comparison on the same recorded work: run
+`scripts/diag/disc_pipeline_coverage.py <pre-race compiler cache> <session files...>`
+on warmup-v1/race-sessions/*.txt. The full profile had 3,051 local
+candidate pairs. Restricting to 998 lost two potential matches in m2
+(984 to 982) and none in the other five recordings. Counts cover the
+saved session snapshots and file presence only. Live hash verification
+still applies. `scripts/test/disc_pipeline_scope.py` compiles the selector
+with a recording backend and checks both modes, defaults and target guard.
+
 **2026-12-17, 0.6.3, 02.11 first-visit shader experiments (both opt-in).**
 
 The original 613 compiles covered the entire boot. 537 were already in the

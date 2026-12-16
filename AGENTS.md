@@ -1,5 +1,10 @@
 # AGENTS.md
 
+02.11 race-only preparation (2026-12-17). GT5P_DISC_PIPELINES=2
+preloads race and shared recipes only, default off. 998 verified loads
+in 3.8-4.8 s. Monza CPU/frame and p99 improved in two pairs, HSR timing
+mixed. See docs/progress-gt5.md and scripts/test/disc_pipeline_scope.py.
+
 02.11 shader follow-up (2026-12-17). Optional GT5P_UPDATE_SHADERS=1
 adds installed models to the disc pass. GT5P_DISC_PIPELINES=1 tries
 verified local shader pairs against a numeric Monza profile before

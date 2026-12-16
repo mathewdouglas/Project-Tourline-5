@@ -679,10 +679,17 @@ extern "C" int rsx_d3d12_backend_disc_pipeline(uint64_t, uint64_t, uint64_t, con
 extern "C" void gt5p_disc_pipelines_run(void)
 {
     const char* opt = getenv("GT5P_DISC_PIPELINES");
-    if (!opt || strcmp(opt, "1") || strcmp(GT5P_TARGET_KEY, "BCUS98114-v211") || g_disc_stop ||
+    const bool race = opt && !strcmp(opt, "2");
+    if (!opt || (!race && strcmp(opt, "1")) || strcmp(GT5P_TARGET_KEY, "BCUS98114-v211") || g_disc_stop ||
         !rsx_d3d12_backend_disc_begin(0)) return;
     const auto start = GetTickCount64();
-    constexpr int count = sizeof kPipelines / sizeof *kPipelines;
+    // Include shared recipes used in both scopes. Skip menu-only entries before any disk reads.
+    std::vector<const DiscPipeline*> selected;
+    for (const auto& p : kPipelines)
+        if (!race || (p.scope & 2)) selected.push_back(&p);
+    const int count = (int)selected.size();
+    fprintf(stderr, "[disc-profile] %s selected %d of %zu\n", race ? "race" : "all",
+            count, sizeof kPipelines / sizeof *kPipelines);
     g_disc_total = count;
     g_disc_done = 0; g_disc_stage = 2;
     std::atomic<int> next{0}, ok{0}, missing{0}, mismatch{0}, failed{0};
@@ -692,7 +699,7 @@ extern "C" void gt5p_disc_pipelines_run(void)
             const int i = next++;
             if (i >= count) break;
             if (stop_requested()) { g_disc_stop = 1; break; }
-            const auto& p = kPipelines[i];
+            const auto& p = *selected[i];
             int r = rsx_d3d12_backend_disc_pipeline(p.hash, p.vs, p.ps, kPipelineStates[p.state]);
             if (r == 1) ++ok;
             else if (!r) ++missing;
