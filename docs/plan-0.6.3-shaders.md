@@ -108,6 +108,9 @@ races.
   only by one unit's shadow-compare and border wrappers; per-unit runtime
   flags for those would cut about 30% of cold pixel compiles. Every text
   changes, so every player recompiles once: schedule it as its own step.
+  Done in step 3 (`RSX_FP_DYN_UNITS`): texts per program 1.54 -> 1.31, race
+  pixel compiles 797 -> 548. Next largest split: texel-address scaling of
+  units 4-15 (230 of the 303 extra texts left).
 - Interpreter: shipped class list done (step 2). Its GPU cost does not limit
   the cold race (GPU median 4.6 ms; the walker is the limit).
 

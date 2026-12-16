@@ -1,5 +1,14 @@
 # AGENTS.md
 
+Shaders, 0.6.3 step 3 (2026-12-16, runtime backend). Shadow compare,
+border addressing and the sampler of a program's shadow-capable units
+(projective `TXP` units plus learned ones, `warmup-v1/fp-dyn-units-v1.txt`)
+are per-draw root constants (`b6`) and a sampler table, not baked texts
+(`RSX_FP_DYN_UNITS=0` old, `RSX_FP_DYN_SAMPLERS=0` static bank). Static
+samplers cannot be indexed. Cold Monza: texts per program 1.54 -> 1.31,
+race compiles 797 -> 548. Root signature changed: one full rebuild per
+player. See progress-gt5.md.
+
 Shaders, 0.6.3 step 2 (2026-12-16, runtime backend). GT5 ships its
 interpreter pipeline classes (render-state numbers only,
 `RSX_SHADER_INTERP_CLASSES_BUILTIN=1` from `src/main.cpp`): a first boot's

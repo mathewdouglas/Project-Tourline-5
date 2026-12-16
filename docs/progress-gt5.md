@@ -1,5 +1,45 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-16, 0.6.3 shader work, step 3: shadow compare, border and sampler per draw (runtime D3D12 backend).**
+
+Measured like steps 1 and 2 (01.04 Monza, cold load 1, private empty cache,
+harness mouse off, relinked exe with `RSX_SHADER_INTERP_CLASSES_BUILTIN=1`
+by hand).
+
+What changed (`RSX_FP_DYN_UNITS`, default 2; `=0` old baked texts):
+
+- A program's texture units that may need a shadow compare or border
+  addressing are now decided per draw, not baked into the pixel text. Their
+  samples go through small wrappers that read 20 root constants (`b6`,
+  last root parameter): shadow-unit bits and compare function, border bits,
+  the sampler bank index of each unit, border colours. The shadow wrapper
+  branches to the 2x2 (or soft) compare only when the unit is a depth
+  texture for this draw.
+- Which units: those the program samples with projective `TXP` (shadow
+  maps; `rsx_fp_texture_proj_mask`), plus units learned in play
+  (`warmup-v1/fp-dyn-units-v1.txt`, one line per program and unit mask,
+  used from the next session; `=1` learned only). Cube, sRGB-high and
+  texel-addressed units stay baked.
+- Those units' samplers come from a 16-entry sampler table (space 2, the
+  interpreter's sampler heap, same order as the static bank) indexed per
+  draw (`RSX_FP_DYN_SAMPLERS`, =0 off). Static samplers cannot be indexed
+  dynamically: the driver refused those pipelines (E_INVALIDARG, "sampler
+  range not fully bound").
+- The root signature changes, so every pipeline is rebuilt once after the
+  update. `RSX_SHADOW_SHOW` forces the old texts.
+
+| cold load 1 | pixel texts | programs | texts per program | race pixel compiles | race badge | FPS |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| step 2 | 1,490 | 969 | 1.54 | 797 | 45.3 s | 52.2 |
+| step 3 | 1,280 | 977 | 1.31 | 548 | 39.7 s | 52.6 |
+
+Extra texts of an already compiled program 521 -> 303 (-42%); 0 compile
+and 0 pipeline failures. Race-start shots: car shadows on the road as
+before. Of the 303 left, 230 differ by texel-address scaling of a high
+unit (mostly unit 15, the dither noise), 48 by a baked unit 13 sampler
+(sampled with `TEX`, learned this session), 23 by learned shadow/border
+units; the rest are sRGB/dither and other bits.
+
 **2026-12-16, 0.6.3 shader work, step 2: interpreter classes, pending vertex shaders, menu baker; tier and adaptive cap rejected (runtime D3D12 backend).**
 
 Measured like step 1 (01.04 Monza, gate settings, private empty cache per
