@@ -1,5 +1,11 @@
 # AGENTS.md
 
+02.11 shader follow-up (2026-12-17). Optional GT5P_UPDATE_SHADERS=1
+adds installed models to the disc pass. GT5P_DISC_PIPELINES=1 tries
+verified local shader pairs against a numeric Monza profile before
+startup. Both off by default. Fewer in-race pipeline builds, mixed
+timing, no confirmed CPU or FPS win. See docs/progress-gt5.md.
+
 Disc shaders before start (2026-12-17, `src/gt5p_disc_shaders.cpp`).
 The game reads its shader programs from the player's GT.VOL (keystream
 parameters from the executable, `targets.json` `volume_key`; reference

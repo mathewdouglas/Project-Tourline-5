@@ -1,5 +1,66 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-17, 0.6.3, 02.11 first-visit shader experiments (both opt-in).**
+
+The original 613 compiles covered the entire boot. 537 were already in the
+last report before RaceStart. On a new Monza run with queue logging, 556
+of 638 requests were outside the race scope, including all 37 vertex
+shaders. Structural fragment IDs matched the disc catalogue for 294 of
+601 requests. Installed update files covered 243 of 248 missing outside
+race scope and just 4 of 59 missing in race scope.
+
+- `GT5P_UPDATE_SHADERS=1` includes the installed 02.11 PDIPFS/9 tree in
+  the normal disc pass. Both the local catalogue and its resume marker
+  use a separate suffix for 02.11 (-211) and the expanded scan (-211-update).
+  The lookup tests encrypted file prefixes for 16-bit entry indices with
+  the executable's existing volume parameters. Only bounded model and
+  track packs go through the normal SHDS parser. The lookup is heuristic,
+  does not cover other directories, and cannot detect an in-place mod
+  change after cataloguing. Missing programs still compile on demand.
+  Test `scripts/test/disc_update.py` uses synthetic data.
+- 21,146 candidate files, 4,987 models or packs. Catalogue grew from
+  5,011 vertex and 30,641 fragment programs to 5,686 and 39,690.
+  Scan 13.7 s, whole pass 344 s over a copy of the completed disc cache,
+  8 rejected, zero reported seed failures. This includes reseeding the
+  disc shaders and is not a clean-install timing.
+- `GT5P_DISC_PIPELINES=1` independently prepares a 02.11 Monza profile
+  before guest startup on each launch. Enter stops it. Up to eight
+  workers. The profile from left211a has 71 fixed-function states and
+  3,884 pipeline IDs with shader lookup hashes. No guest programs, shader
+  bytecode or driver blobs. Only GPU-fetch pipelines with both local
+  shaders and an exact current native hash can load. Mismatches and
+  missing shaders fall back to the usual demand path. To regenerate,
+  run `scripts/diag/disc_pipeline_profile.py <compiler-cache-dir> <output.inc>`
+  against a private cache with learned menu and race recipes.
+
+02.11 Monza, 40 s sample, isolated copies of sc-disc211 or up211a,
+private relinks with release objects, RSX_CMD_CHECK, shader queue and
+driver logging. Each row is a different boot. Counts below use shc-q
+and pso-drv lines, split at the first race-prewarm message for driver
+work, excluding explicit profile startup. Driver seconds sum worker
+durations and can overlap. The GPU driver's own cache was shared.
+
+| Run | Cache + profile | Preload s | Queued before / race | Driver builds before / race | Race driver s | FPS | p99 ms |
+|---|---|---:|---:|---:|---:|---:|---:|
+| left211a | disc | 0 | 556 / 82 | 2662 / 939 | 1.20 | 46.8 | 45.6 |
+| left211b | expanded | 0 | 319 / 79 | 2645 / 933 | 20.98 | 44.0 | 55.6 |
+| left211c | expanded + serial | 95.5 | 383 / 82 | 1009 / 196 | 16.82 | 46.8 | 48.7 |
+| left211d | disc + parallel | 23.0 | 639 / 83 | 944 / 207 | 14.60 | 48.0 | 39.2 |
+
+Serial loaded 3,413 and skipped 471 missing pairs. Parallel loaded
+3,051 and skipped 833. Zero hash mismatches, load failures, command
+reports or PSO failures observed. Cache naming and update opt-in were
+finalized after the expanded scan. The race tests disabled the scan and
+used copies of prepared caches. No clean install or 01.04 live retest.
+
+Keep both optional. The update mostly covers loading. The profile moves
+many driver builds out of the race but increases startup time and the
+remaining builds can still cost more in total. One run per configuration,
+variable cars, a shared driver cache and profiling on the baseline route
+limit the comparisons. No reliable FPS or CPU gain established. Next
+is a counterbalanced test of just race-scope recipes with a fixed field
+and a second track, measuring driver time as well as counts.
+
 **2026-12-17, 0.6.3 shader work: the game's shaders built from the player's disc before start (`src/gt5p_disc_shaders.cpp`, runtime backend).**
 
 Request: a precompile option in F1 and a first-boot pass, also on the first

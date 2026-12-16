@@ -82,6 +82,9 @@ volatile long g_disc_stage, g_disc_read_done, g_disc_read_total, g_disc_done, g_
 volatile long long g_disc_seeded;
 }
 
+#ifndef GT5P_TARGET_KEY
+#define GT5P_TARGET_KEY ""
+#endif
 #ifndef GT5P_VOLUME_KEY
 #define GT5P_VOLUME_KEY ""
 #endif
@@ -413,13 +416,86 @@ void scan(const uint8_t* d, size_t n, Catalog& cat)
     }
 }
 
+/* Installed update packages add loose model and course files under
+ * PDIPFS/9/XX/XX. Only consider the two-level alphanumeric layout. Never
+ * recurse through links or open the player's save directories. */
+struct UpdateFile { std::string path; uint32_t size; };
+
+static bool update_name(const char* p)
+{
+    for (int i = 0; i < 2; ++i)
+        if (!(p[i] >= '0' && p[i] <= '9') && !(p[i] >= 'A' && p[i] <= 'Z')) return false;
+    return !p[2];
+}
+
+static void update_files(const std::string& dir, bool leaf, std::vector<UpdateFile>& files)
+{
+    WIN32_FIND_DATAA fd{};
+    HANDLE h = FindFirstFileA((dir + "/*").c_str(), &fd);
+    if (h == INVALID_HANDLE_VALUE) return;
+    do {
+        if (g_disc_stop) break;
+        if (!update_name(fd.cFileName) || (fd.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT)) continue;
+        const std::string path = dir + "/" + fd.cFileName;
+        if (!leaf && (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) update_files(path, true, files);
+        if (leaf && !(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && !fd.nFileSizeHigh &&
+            fd.nFileSizeLow >= 512 && fd.nFileSizeLow <= (256u << 20))
+            files.push_back({path, fd.nFileSizeLow});
+    } while (FindNextFileA(h, &fd));
+    FindClose(h);
+}
+
+/* The loose files lack GT.VOL's directory records. Index the known header
+ * prefixes for 2.11's 16-bit entry indices. Validate the decoded header,
+ * bounded inflation and SHDS tables before accepting a program. */
+struct UpdateIndex {
+    std::unordered_map<uint32_t, uint32_t> prefix;
+    void init(const VolKey& key)
+    {
+        prefix.reserve(65536);
+        for (uint32_t i = 0; i < 65536; ++i) {
+            Stream st; make_stream(key, i, st);
+            uint32_t v = 0; xor_stream(st, (uint8_t*)&v, sizeof v, 0);
+            prefix.emplace(v, i);
+        }
+    }
+    bool identify(const VolKey& key, const uint8_t* head, Entry& e) const
+    {
+        uint32_t stored; memcpy(&stored, head, 4);
+        for (uint32_t magic : {0xFFF7EEC5u, 0x334C444Du, 0x42434150u}) {
+            auto it = prefix.find(stored ^ magic);
+            if (it == prefix.end()) continue;
+            e.index = it->second;
+            e.compressed = magic == 0xFFF7EEC5u;
+            e.size = e.comp;
+            if (e.compressed) {
+                Stream st; make_stream(key, e.index, st);
+                uint32_t neg; memcpy(&neg, head + 4, 4);
+                xor_stream(st, (uint8_t*)&neg, 4, 4);
+                e.size = 0u - neg;
+                if (e.size < 64 || e.size > (512u << 20)) continue;
+            }
+            return true;
+        }
+        return false;
+    }
+};
+
 /* Read every model and track pack. 0 on failure. */
-bool read_disc(Volume& vol, Catalog& cat)
+bool read_disc(Volume& vol, Catalog& cat, const char* update)
 {
     std::vector<uint32_t> order(vol.entries.size());
     for (uint32_t i = 0; i < order.size(); i++) order[i] = i;
     std::sort(order.begin(), order.end(), [&](uint32_t a, uint32_t b) { return vol.entries[a].seg < vol.entries[b].seg; });
-    g_disc_read_total = (long)order.size(); g_disc_read_done = 0;
+    std::vector<UpdateFile> files;
+    UpdateIndex index;
+    if (*update) {
+        update_files(update, false, files);
+        if (!files.empty()) index.init(vol.key);
+    }
+    const size_t count = order.size() + files.size();
+    std::atomic<long> models{0};
+    g_disc_read_total = (long)count; g_disc_read_done = 0;
     std::atomic<uint32_t> next{0}; std::atomic<uint64_t> in_flight{0}, bytes{0}; std::atomic<long> failed{0};
     const uint64_t budget = 1024ull << 20;
     auto work = [&]() {
@@ -427,14 +503,26 @@ bool read_disc(Volume& vol, Catalog& cat)
         for (;;) {
             if (g_disc_stop) return;
             const uint32_t k = next++;
-            if (k >= order.size()) return;
-            const Entry& e = vol.entries[order[k]];
-            const uint64_t off = vol.data + (uint64_t)e.seg * 0x800;
-            Stream st; make_stream(vol.key, e.index, st);
-            /* Peek: the first bytes tell an MDL3 or PACB file from the rest. */
+            if (k >= count) return;
+            const bool loose = k >= order.size();
+            Entry e{};
+            Volume file;
+            uint64_t off = 0;
+            if (loose) {
+                const UpdateFile& f = files[k - order.size()];
+                file.h = CreateFileA(f.path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING,
+                                     FILE_FLAG_SEQUENTIAL_SCAN | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+                e.comp = f.size;
+            } else {
+                e = vol.entries[order[k]];
+                off = vol.data + (uint64_t)e.seg * 0x800;
+            }
+            const Volume& source = loose ? file : vol;
+            Stream st;
             uint8_t head[4096]; const uint32_t hn = std::min<uint32_t>(e.comp, sizeof head);
             bool want = false;
-            if (hn >= 16 && vol.read(off, head, hn)) {
+            if (hn >= 16 && source.read(off, head, hn) && (!loose || index.identify(vol.key, head, e))) {
+                make_stream(vol.key, e.index, st);
                 xor_stream(st, head, hn, 0);
                 if (e.compressed) {
                     uint32_t mg; int32_t ng; memcpy(&mg, head, 4); memcpy(&ng, head + 4, 4);
@@ -457,7 +545,7 @@ bool read_disc(Volume& vol, Catalog& cat)
                     Sleep(1);
                 }
                 raw.resize(e.comp);
-                if (vol.read(off, raw.data(), e.comp)) {
+                if (source.read(off, raw.data(), e.comp)) {
                     xor_stream(st, raw.data(), raw.size(), 0);
                     const uint8_t* d = raw.data(); size_t n = raw.size();
                     if (e.compressed) {
@@ -467,7 +555,7 @@ bool read_disc(Volume& vol, Catalog& cat)
                         if (stbi__do_zlib(&a, (char*)out.data(), (int)e.size, 0, 0) && (uint32_t)(a.zout - a.zout_start) == e.size) { d = out.data(); n = out.size(); }
                         else { d = nullptr; failed++; }
                     }
-                    if (d) { scan(d, n, cat); bytes += n; }
+                    if (d) { scan(d, n, cat); bytes += n; if (loose) ++models; }
                 } else failed++;
                 in_flight -= need;
                 if (raw.capacity() > (64u << 20)) { std::vector<uint8_t>().swap(raw); std::vector<uint8_t>().swap(out); }
@@ -480,7 +568,8 @@ bool read_disc(Volume& vol, Catalog& cat)
     for (int i = 0; i < nt; i++) th.emplace_back(work);
     for (auto& t : th) t.join();
     fprintf(stderr, "[disc-shaders] read %zu entries (%.1f GB of models and track packs, %ld unreadable) on %d threads\n",
-            order.size(), bytes.load() / 1e9, failed.load(), nt);
+            count, bytes.load() / 1e9, failed.load(), nt);
+    if (*update) fprintf(stderr, "[disc-shaders] update: %ld models/packs from %zu files\n", models.load(), files.size());
     return !g_disc_stop;
 }
 
@@ -491,17 +580,22 @@ void read_image(Catalog& cat)
 }
 
 /* ---- local catalog and progress marker ---- */
-std::string cache_file(const char* name)
+/* Only the present thread runs this pass. Keep the catalogue and its
+ * resume cursor paired even when both targets share a cache directory. */
+static const char* s_catalog_suffix = "";
+std::string cache_file(bool marker)
 {
     const char* dir = rsx_d3d12_backend_disc_cache_dir();
-    return std::string(dir && *dir ? dir : "shadercache") + "/" + name;
+    return std::string(dir && *dir ? dir : "shadercache") +
+           (marker ? "/disc-shaders" : "/disc-programs") + s_catalog_suffix +
+           (marker ? "-v1.txt" : "-v1.bin");
 }
 
 const char kCatMagic[8] = {'G', 'T', '5', 'D', 'S', 'C', '0', '1'};
 
 bool save_catalog(const std::vector<Prog>& progs, uint64_t vsize, uint32_t ident)
 {
-    const std::string path = cache_file("disc-programs-v1.bin"), tmp = path + ".tmp";
+    const std::string path = cache_file(false), tmp = path + ".tmp";
     FILE* f = fopen(tmp.c_str(), "wb");
     if (!f) return false;
     bool ok = fwrite(kCatMagic, 1, 8, f) == 8;
@@ -518,7 +612,7 @@ bool save_catalog(const std::vector<Prog>& progs, uint64_t vsize, uint32_t ident
 
 bool load_catalog(std::vector<Prog>& progs, uint64_t vsize, uint32_t ident)
 {
-    FILE* f = fopen(cache_file("disc-programs-v1.bin").c_str(), "rb");
+    FILE* f = fopen(cache_file(false).c_str(), "rb");
     if (!f) return false;
     char m[8]; uint64_t hdr[2]; bool ok = fread(m, 1, 8, f) == 8 && !memcmp(m, kCatMagic, 8) && fread(hdr, sizeof hdr, 1, f) == 1 &&
                                          hdr[0] == vsize && (uint32_t)(hdr[1] >> 32) == ident;
@@ -540,7 +634,7 @@ struct Marker { std::string tag; long next = 0; long total = 0; bool done = fals
 Marker read_marker()
 {
     Marker mk;
-    FILE* f = fopen(cache_file("disc-shaders-v1.txt").c_str(), "r");
+    FILE* f = fopen(cache_file(true).c_str(), "r");
     if (!f) return mk;
     char line[512];
     while (fgets(line, sizeof line, f)) {
@@ -556,7 +650,7 @@ Marker read_marker()
 
 void write_marker(const Marker& mk)
 {
-    const std::string path = cache_file("disc-shaders-v1.txt"), tmp = path + ".tmp";
+    const std::string path = cache_file(true), tmp = path + ".tmp";
     FILE* f = fopen(tmp.c_str(), "w");
     if (!f) return;
     fprintf(f, "tag=%s\nnext=%ld\ntotal=%ld\n%s", mk.tag.c_str(), mk.next, mk.total, mk.done ? "done=1\n" : "");
@@ -579,6 +673,43 @@ extern "C" void gt5p_disc_shaders_image(uint32_t code_base, uint32_t code_size, 
     s_img[0] = code_base; s_img[1] = code_size; s_img[2] = data_base; s_img[3] = data_size;
 }
 
+struct DiscPipeline { uint64_t hash, vs, ps; uint32_t state, scope; };
+#include "gt5p_disc_pipelines.inc"
+extern "C" int rsx_d3d12_backend_disc_pipeline(uint64_t, uint64_t, uint64_t, const uint32_t*);
+extern "C" void gt5p_disc_pipelines_run(void)
+{
+    const char* opt = getenv("GT5P_DISC_PIPELINES");
+    if (!opt || strcmp(opt, "1") || strcmp(GT5P_TARGET_KEY, "BCUS98114-v211") || g_disc_stop ||
+        !rsx_d3d12_backend_disc_begin(0)) return;
+    const auto start = GetTickCount64();
+    constexpr int count = sizeof kPipelines / sizeof *kPipelines;
+    g_disc_total = count;
+    g_disc_done = 0; g_disc_stage = 2;
+    std::atomic<int> next{0}, ok{0}, missing{0}, mismatch{0}, failed{0};
+    const int nt = std::max(1, std::min((int)std::thread::hardware_concurrency() - 2, 8));
+    auto work = [&]() {
+        while (!g_disc_stop) {
+            const int i = next++;
+            if (i >= count) break;
+            if (stop_requested()) { g_disc_stop = 1; break; }
+            const auto& p = kPipelines[i];
+            int r = rsx_d3d12_backend_disc_pipeline(p.hash, p.vs, p.ps, kPipelineStates[p.state]);
+            if (r == 1) ++ok;
+            else if (!r) ++missing;
+            else if (r == -1) ++mismatch;
+            else ++failed;
+            InterlockedIncrement(&g_disc_done);
+        }
+    };
+    std::vector<std::thread> threads;
+    for (int i = 1; i < nt; ++i) threads.emplace_back(work);
+    work();
+    for (auto& t : threads) t.join();
+    g_disc_stage = 0;
+    fprintf(stderr, "[disc-pipelines] loaded %d missing %d mismatch %d failed %d in %llu ms on %d threads\n",
+            ok.load(), missing.load(), mismatch.load(), failed.load(), GetTickCount64() - start, nt);
+}
+
 /* Present thread, before the guest starts (gt5p_present.cpp). */
 extern "C" void gt5p_disc_shaders_run(void)
 {
@@ -586,7 +717,18 @@ extern "C" void gt5p_disc_shaders_run(void)
     const int mode = e && *e ? atoi(e) : 1;
     if (mode <= 0) return;
     if (!rsx_d3d12_backend_disc_begin(0)) return;   /* checks the renderer only */
-    char tag[64];
+    char update[1024] = {};
+    const char* opt = getenv("GT5P_UPDATE_SHADERS");
+    const bool v211 = !strcmp(GT5P_TARGET_KEY, "BCUS98114-v211");
+    if (v211 && opt && !strcmp(opt, "1")) {
+        if (cellfs_translate_path("/dev_hdd0/game/BCUS98114/USRDIR/PDIPFS/9", update, sizeof update) != 0)
+            update[0] = 0;
+        const DWORD attr = *update ? GetFileAttributesA(update) : INVALID_FILE_ATTRIBUTES;
+        if (attr == INVALID_FILE_ATTRIBUTES || !(attr & FILE_ATTRIBUTE_DIRECTORY) ||
+            (attr & FILE_ATTRIBUTE_REPARSE_POINT)) update[0] = 0;
+    }
+    s_catalog_suffix = *update ? "-211-update" : v211 ? "-211" : "";
+    char tag[96];
     snprintf(tag, sizeof tag, "%s-%016llx", GT5P_DISC_VERSION, rsx_d3d12_backend_disc_tag());
     Marker mk = read_marker();
     const bool same = mk.tag == tag;
@@ -601,16 +743,18 @@ extern "C" void gt5p_disc_shaders_run(void)
         g_disc_stage = 0; return;
     }
     fprintf(stderr, "[disc-shaders] volume: %zu entries, table %08x\n", vol.entries.size(), vol.ident);
-    if (!load_catalog(progs, vol.size, vol.ident)) {
+    /* A shared cache can see two engines with different embedded SHDS tables. */
+    const uint32_t catalog_id = vol.ident ^ (v211 ? 0x211u : 0u) ^ (*update ? 0x10000u : 0u);
+    if (!load_catalog(progs, vol.size, catalog_id)) {
         Catalog cat;
         read_image(cat);
-        if (!read_disc(vol, cat)) { g_disc_stage = 0; return; }
+        if (!read_disc(vol, cat, update)) { g_disc_stage = 0; return; }
         for (auto& kv : cat.vp) progs.push_back(std::move(kv.second));
         for (auto& kv : cat.fp) progs.push_back(std::move(kv.second));
         /* Vertex programs first (each holds up every draw that uses it), then by how many models share a program. */
         std::stable_sort(progs.begin(), progs.end(), [](const Prog& a, const Prog& b) {
             if (a.vp != b.vp) return a.vp; if (a.refs != b.refs) return a.refs > b.refs; return a.code < b.code; });
-        if (!save_catalog(progs, vol.size, vol.ident)) fprintf(stderr, "[disc-shaders] catalog not saved\n");
+        if (!save_catalog(progs, vol.size, catalog_id)) fprintf(stderr, "[disc-shaders] catalog not saved\n");
         fprintf(stderr, "[disc-shaders] catalog: %zu vertex and %zu fragment programs, %.1f s\n",
                 cat.vp.size(), cat.fp.size(), (GetTickCount64() - t0) / 1000.0);
     } else fprintf(stderr, "[disc-shaders] catalog loaded: %zu programs\n", progs.size());
