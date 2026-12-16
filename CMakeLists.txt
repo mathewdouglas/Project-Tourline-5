@@ -133,6 +133,12 @@ string(JSON GT5P_LISTBOX_VT ERROR_VARIABLE GT5P_LISTBOX_VT_ERR GET "${GT5P_T}" m
 if(GT5P_LISTBOX_VT_ERR)
     set(GT5P_LISTBOX_VT "")
 endif()
+# The disc's volume key: addresses of its name string and polynomials in the executable
+# (gt5p_disc_shaders.cpp); absent: no disc shader pass.
+string(JSON GT5P_VOLUME_KEY ERROR_VARIABLE GT5P_VOLUME_KEY_ERR GET "${GT5P_T}" volume_key)
+if(GT5P_VOLUME_KEY_ERR)
+    set(GT5P_VOLUME_KEY "")
+endif()
 # The menu pointer's render context (mRenderContextPS3, gt5p_mouse.cpp); absent: no PC mouse pointer.
 string(JSON GT5P_RC_VT ERROR_VARIABLE GT5P_RC_VT_ERR GET "${GT5P_T}" render_context_vtable)
 if(GT5P_RC_VT_ERR)
@@ -348,6 +354,7 @@ add_executable(gt5p
     src/gt5p_garage_repair.cpp
     src/gt5p_lod.cpp
     src/gt5p_shaderbusy.cpp
+    src/gt5p_disc_shaders.cpp
     src/gt5p_fpshud.cpp
     src/gt5p_glyphs.cpp
     src/gt5p_keymap.cpp
@@ -464,6 +471,8 @@ set_source_files_properties(src/gt5p_achievements.cpp PROPERTIES COMPILE_DEFINIT
     "GT5P_TITLE_ID=\"${GT5P_TITLE}\";GT5P_ACH_VERSION=\"${PROJECT_VERSION}\"")
 set_source_files_properties(src/gt5p_patches.cpp PROPERTIES COMPILE_DEFINITIONS
     "GT5P_CHASE_CAM_BSS=${GT5P_CHASE_CAM_BSS}u;GT5P_CHASE_CAM_V211=${GT5P_CHASE_CAM_V211}")
+set_source_files_properties(src/gt5p_disc_shaders.cpp PROPERTIES COMPILE_DEFINITIONS
+    "GT5P_VOLUME_KEY=\"${GT5P_VOLUME_KEY}\";GT5P_DISC_VERSION=\"${PROJECT_VERSION}\"")
 set_source_files_properties(src/gt5p_syncwait.cpp PROPERTIES COMPILE_DEFINITIONS
     "GT5P_SYNCWAIT_LR=${GT5P_SYNCWAIT_LR}u")
 

@@ -86,7 +86,7 @@ public class SpuThreadName {
 '@ }
 $root = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
 $dir = "$root\scratch\pv"; New-Item -ItemType Directory -Force $dir | Out-Null
-$set = @{ GT5P_NO_SETTINGS = "1"; GT5P_MOUSE_POINTER = "0"; FS_HIDE = "grim/file/contents"; PS3_VERBOSE = "0"; GT5P_PROFVIEW = "0";
+$set = @{ GT5P_NO_SETTINGS = "1"; GT5P_MOUSE_POINTER = "0"; GT5P_DISC_SHADERS = "0"; FS_HIDE = "grim/file/contents"; PS3_VERBOSE = "0"; GT5P_PROFVIEW = "0";
           PAD_MILESTONE_FILES = $GT5MilestoneFiles; PAD_HOLD = $GT5BootHold }
 if ($Route -eq "carlist") { $set.PAD_HOLD = $GT5CarListHold }
 if ($Route -eq "grid") { $set.PAD_HOLD = $GT5GridHold; if (-not $ShotsFrom) { $ShotsFrom = "RaceLoad" } }

@@ -90,7 +90,9 @@ races.
   at track select. Record the pipelines each race draws keyed by car and
   track, and prepare exactly that set while the menus run. Today one global
   most-recent set of up to 4,096 is prepared.
-- **First-launch library.** The disc holds about 8,100 distinct fragment
+- **First-launch library.** Done 2026-12-17: the pass reads the player's
+  GT.VOL in the engine and builds before start (`GT5P_DISC_SHADERS`, F1 >
+  SHADERS > Precompile game shaders); see progress-gt5.md. Earlier note: The disc holds about 8,100 distinct fragment
   programs (docs/shader-precompile.md). Compile their learned variants in the
   background on first launch and after a driver change (service process,
   idle priority), before the first race. Never shipped: derived from game data.

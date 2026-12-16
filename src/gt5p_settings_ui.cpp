@@ -429,6 +429,14 @@ const std::vector<Item>& items()
           "RSX_SHADER_WARMUP", { {1, L"In background"}, {2, L"Before start"}, {0, L"Off"} },
           [](const UiSettings& s) { return !s.shader_warmup ? 0 : s.shader_warmup_startup ? 2 : 1; },
           [](UiSettings& s, int v) { s.shader_warmup = v != 0; s.shader_warmup_startup = v == 2; }, nullptr },
+        { L"SHADERS", L"Precompile game shaders",
+          L"Build the shaders of every car and track on your GT5 disc before the game starts, so "
+          L"first visits do not stutter. When needed: at the first start of a new version, "
+          L"renderer setup or graphics driver (an unfinished pass continues). At next start: once "
+          L"more. Takes several minutes; Enter on its page stops it and the rest waits for the next start.",
+          "GT5P_DISC_SHADERS", { {1, L"When needed"}, {2, L"At next start"}, {0, L"Off"} },
+          [](const UiSettings& s) { return s.disc_shaders; },
+          [](UiSettings& s, int v) { s.disc_shaders = v; }, nullptr },
         { L"SHADERS", L"Background pipeline creation",
           L"Build driver pipelines on a background worker to reduce render stalls. "
           L"First-seen details can appear a moment later while preparation finishes.",

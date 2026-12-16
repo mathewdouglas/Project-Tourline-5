@@ -117,6 +117,8 @@ void gt5p_start_present_thread(void);     /* src/gt5p_present.cpp */
 
 static ppu_context g_main_ctx;
 
+extern "C" void gt5p_disc_shaders_image(uint32_t, uint32_t, uint32_t, uint32_t);
+
 extern "C" void gt5p_debug_main(FILE* out)
 {
     unsigned tid = (unsigned)g_main_ctx.thread_id;
@@ -1367,6 +1369,8 @@ int main(int argc, char* argv[])
         vm_shutdown();
         return EXIT_FAILURE;
     }
+    /* The executable's own shader tables, for the disc shader pass (gt5p_disc_shaders.cpp). */
+    gt5p_disc_shaders_image(elf.code_base, elf.code_size, elf.data_base, elf.data_size);
     /* GT5P_POKE_BOOT=addr=value[,...]: write guest words (hex, as the guest
      * reads them) into the loaded image before it runs. A diagnostic, for
      * data the title reads once at start (Phase 121's aspect table). */

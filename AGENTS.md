@@ -1,5 +1,14 @@
 # AGENTS.md
 
+Disc shaders before start (2026-12-17, `src/gt5p_disc_shaders.cpp`).
+The game reads its shader programs from the player's GT.VOL (keystream
+parameters from the executable, `targets.json` `volume_key`; reference
+`scripts/diag/gt_vol.py`) and compiles and seeds them before the first
+start, and after a version, driver or renderer change (marker
+`disc-shaders-v1.txt`). `GT5P_DISC_SHADERS` 1 when needed (default), 2 next
+start, 0 off (test harnesses). 9 min once; cold Monza then compiles 123
+shaders instead of 1,343, driver time 46.9 -> 17.5 s. See progress-gt5.md.
+
 sRGB per draw (2026-12-17, runtime backend). Every sampled unit's sRGB
 decode and the output encode come from b6 (words 20-21, b6 now 24 dwords:
 one rebuild per player; `RSX_FP_DYN_SRGB=0` old). Unit dimension is the

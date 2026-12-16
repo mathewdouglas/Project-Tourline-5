@@ -975,7 +975,9 @@ extern "C" volatile long g_rsx_gpu_n;
 
 extern "C" void rsx_d3d12_backend_prewarm(void);
 extern "C" void rsx_d3d12_backend_prepare_library(void);
+extern "C" void gt5p_disc_shaders_run(void);
 static HANDLE s_startup_ready;
+static int s_startup_warm;   /* RSX_SHADER_WARMUP=1: the preload runs behind the barrier too */
 
 /* GT5P_VBLANK_THREAD (on; =0 off): the vblank and flip clock on its own
  * thread. It used to share the present thread with the FIFO walk, so no
@@ -1244,8 +1246,8 @@ static DWORD WINAPI present_thread(LPVOID)
     if (rsx_ok) { gt5p_start_profview(); gt5p_start_settings_ui(); gt5p_start_shader_indicator(); gt5p_start_fpshud(); }
     if (s_startup_ready) {
         if (rsx_ok && !s_rsx_live) {
-            rsx_d3d12_backend_prepare_library();
-            rsx_d3d12_backend_prewarm();
+            gt5p_disc_shaders_run();
+            if (s_startup_warm) { rsx_d3d12_backend_prepare_library(); rsx_d3d12_backend_prewarm(); }
         }
         else fprintf(stderr, "[shader-warmup] skipped: standard windowed D3D12 backend required\n");
         SetEvent(s_startup_ready);
@@ -1369,7 +1371,11 @@ extern "C" void gt5p_start_present_thread(void)
     }
     host_avoid_publish();
     const char* warm = getenv("RSX_SHADER_WARMUP");
-    if (warm && !strcmp(warm, "1")) {
+    s_startup_warm = warm && !strcmp(warm, "1");
+    /* The disc shader pass (gt5p_disc_shaders.cpp) runs behind the same barrier, before the game starts;
+     * it returns at once when its work is done (GT5P_DISC_SHADERS=0 off). */
+    const char* disc = getenv("GT5P_DISC_SHADERS");
+    if (s_startup_warm || !disc || strcmp(disc, "0")) {
         s_startup_ready = CreateEventW(nullptr, TRUE, FALSE, nullptr);
         if (!s_startup_ready) fprintf(stderr, "[shader-warmup] startup barrier unavailable; skipping preload\n");
     }

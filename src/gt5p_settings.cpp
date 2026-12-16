@@ -39,7 +39,7 @@ bool         g_enabled = false;
  * override it, and the settings page says so. */
 const char* const kEnvNames[] = {
     "RSX_SHADER_COMPILER",
-    "GT5P_RESOLUTION", "RSX_MSAA", "RSX_AA", "RSX_FG", "RSX_PRESENT_SYNC", "RSX_VRR", "RSX_SHADER_CACHE", "GT5P_SHADER_INDICATOR", "GT5P_PRELOAD_INDICATOR", "GT5P_FPS_INDICATOR",
+    "GT5P_RESOLUTION", "RSX_MSAA", "RSX_AA", "RSX_FG", "RSX_PRESENT_SYNC", "RSX_VRR", "RSX_SHADER_CACHE", "GT5P_SHADER_INDICATOR", "GT5P_PRELOAD_INDICATOR", "GT5P_FPS_INDICATOR", "GT5P_DISC_SHADERS",
     "PAD_MODERN_CONTROLS", "PAD_TRIGGER_DEADZONE", "PAD_TRIGGER_CURVE", "PAD_ADAPTIVE_TRIGGERS", "PAD_TRIGGER_RUMBLE", "PAD_SDL_RUMBLE",
     "PAD_RS_DPAD", "GT5P_SPEED_PAD", "GT5P_SPEED_KEY",
     "PAD_NO_SDL", "PAD_NO_KEYBOARD", "GT5P_MOUSE_POINTER", "PS3_VERBOSE",
@@ -241,7 +241,7 @@ bool known_key(std::string_view section, std::string_view key)
         {"video", "resolution"},     {"video", "msaa"},           {"video", "dlss"}, {"video", "frame_gen"}, {"video", "aspect"},
         {"video", "window"}, {"video", "shader_compiler"},
         {"video", "vsync"}, {"video", "vrr"}, {"video", "shader_cache"},
-        {"video", "shader_indicator"}, {"video", "preload_indicator"}, {"video", "fps_indicator"}, {"video", "shader_precompile"}, {"video", "shader_warmup"}, {"video", "shader_warmup_before_start"}, {"video", "pipeline_async"}, {"video", "race_preload"}, {"video", "shader_interp"},
+        {"video", "shader_indicator"}, {"video", "preload_indicator"}, {"video", "fps_indicator"}, {"video", "shader_precompile"}, {"video", "shader_warmup"}, {"video", "shader_warmup_before_start"}, {"video", "disc_shaders"}, {"video", "pipeline_async"}, {"video", "race_preload"}, {"video", "shader_interp"},
         {"input", "sdl_controllers"}, {"input", "keyboard"}, {"input", "button_prompts"}, {"input", "mouse_pointer"},
         {"input", "modern_controls"},
         {"input", "trigger_deadzone"},
@@ -392,6 +392,15 @@ int fg_code(const char* v)
     return -1;
 }
 
+const char* const kDiscNames[] = { "off", "when_needed", "next_start" };
+int disc_code(const char* v)
+{
+    if (!v || !*v) return -1;
+    if (!_stricmp(v, "off") || !strcmp(v, "0") || !_stricmp(v, "false")) return 0;
+    if (!_stricmp(v, "when_needed") || !strcmp(v, "1") || !_stricmp(v, "true") || !_stricmp(v, "first_start")) return 1;
+    if (!_stricmp(v, "next_start") || !strcmp(v, "2") || !_stricmp(v, "always")) return 2;
+    return -1;
+}
 const char* const kFpsIndNames[] = { "off", "fps", "full" };
 int fps_ind_code(const char* v)
 {
@@ -453,6 +462,12 @@ void parse_into(const toml::table& tbl, Gt5pSettings& s)
     }
     read_bool(tbl["video"]["shader_warmup"], "video.shader_warmup", s.shader_warmup);
     read_bool(tbl["video"]["shader_warmup_before_start"], "video.shader_warmup_before_start", s.shader_warmup_startup);
+    if (auto n = tbl["video"]["disc_shaders"]) {
+        const int c = n.value<std::string>() ? disc_code(n.value<std::string>()->c_str())
+                    : n.value<bool>() ? (*n.value<bool>() ? 1 : 0) : -1;
+        if (c >= 0) s.disc_shaders = c;
+        else warn("video.disc_shaders must be \"off\", \"when_needed\" or \"next_start\"; keeping the default");
+    }
     read_bool(tbl["video"]["pipeline_async"], "video.pipeline_async", s.pipeline_async);
     read_bool(tbl["video"]["race_preload"], "video.race_preload", s.race_preload);
     read_bool(tbl["video"]["shader_interp"], "video.shader_interp", s.shader_interp);
@@ -596,6 +611,7 @@ void apply_env(const Gt5pSettings& s)
     if (s.fps_indicator > 0 && s.fps_indicator < 3) set_default_env("GT5P_FPS_INDICATOR", kFpsIndNames[s.fps_indicator]);
     set_default_env("RSX_SHADER_WARMUP", s.shader_warmup ? "1" : "0");
     set_default_env("RSX_SHADER_WARMUP_STARTUP", s.shader_warmup_startup ? "1" : "0");
+    set_default_env("GT5P_DISC_SHADERS", s.disc_shaders == 0 ? "0" : s.disc_shaders == 2 ? "2" : "1");
     set_default_env("RSX_SHADER_ASYNC", s.shader_precompile ? "1" : "0");
     set_default_env("RSX_PSO_ASYNC", s.pipeline_async ? "1" : "0");
     set_default_env("RSX_RACE_PREWARM", s.race_preload ? "1" : "0");
@@ -703,6 +719,7 @@ void reflect_env(Gt5pSettings& s)
     if (const char* e = getenv("GT5P_FPS_INDICATOR")) { const int c = fps_ind_code(e); if (c >= 0) s.fps_indicator = c; }
     if (const char* e = getenv("RSX_SHADER_WARMUP")) s.shader_warmup = e[0] == '1';
     if (const char* e = getenv("RSX_SHADER_WARMUP_STARTUP")) s.shader_warmup_startup = e[0] == '1';
+    if (const char* e = getenv("GT5P_DISC_SHADERS")) { const int c = disc_code(e); if (c >= 0) s.disc_shaders = c; }
     if (const char* e = getenv("RSX_PSO_ASYNC")) s.pipeline_async = e[0] != '0';
     if (const char* e = getenv("RSX_RACE_PREWARM")) s.race_preload = e[0] != '0';
     if (const char* e = getenv("RSX_SHADER_INTERP")) s.shader_interp = e[0] && e[0] != '0';
@@ -904,6 +921,12 @@ bool gt5p_settings_save(const Gt5pSettings& s, const std::string& path)
          "# instead of in the background. Startup waits; races and menus then have\n"
          "# everything learned ready. Off by default. [RSX_SHADER_WARMUP_STARTUP]\n"
          "shader_warmup_before_start = " << (s.shader_warmup_startup ? "true" : "false") << "\n"
+         "# Build the shaders of every car and track on your GT5 disc before the game\n"
+         "# starts, so first visits do not stutter: \"when_needed\" (default: the first\n"
+         "# start of a new version, renderer setup or graphics driver; an unfinished\n"
+         "# pass continues), \"next_start\" (once more, then back to when_needed) or\n"
+         "# \"off\". Takes several minutes; Enter on the page stops it. [GT5P_DISC_SHADERS]\n"
+         "disc_shaders = \"" << kDiscNames[s.disc_shaders >= 0 && s.disc_shaders < 3 ? s.disc_shaders : 1] << "\"\n"
          "# Build unexpected driver pipelines in the background. [RSX_PSO_ASYNC]\n"
          "pipeline_async = " << (s.pipeline_async ? "true" : "false") << "\n"
          "# Prepare learned race pipelines during loading; needs background pipelines\n"

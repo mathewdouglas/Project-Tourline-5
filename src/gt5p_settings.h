@@ -35,6 +35,7 @@ struct Gt5pSettings {
     int  fps_indicator = 0;         /* 0 off, 1 fps only, 2 fps + stats (GT5P_FPS_INDICATOR) */
     bool shader_warmup = true;      /* prepare recorded pipelines during startup in the background */
     bool shader_warmup_startup = false; /* ...or before the game starts, on all cores (Phase 44) */
+    int  disc_shaders = 1;          /* build the disc's shaders before start: 0 off, 1 when needed, 2 at the next start (GT5P_DISC_SHADERS) */
     bool pipeline_async = true;    /* build driver pipelines on one background worker */
     bool race_preload = true;      /* prepare learned race pipelines during loading */
     bool shader_interp = true;     /* interpreter shaders draw while a shader compiles (RSX_SHADER_INTERP) */

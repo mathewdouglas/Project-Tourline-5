@@ -22,6 +22,12 @@ shader definitions was measured too: they name only 24% of a race's live
 (`scripts/diag/pair_coverage.py`; see "Building driver pipelines from the
 disc" in the progress log).
 
+**GT5 (2026-12-17): built in.** The game reads its programs from the
+player's GT.VOL itself and builds them before the first start (F1 >
+SHADERS > Precompile game shaders, `GT5P_DISC_SHADERS`); no external
+unpacker. About 9 minutes once; see "the game's shaders built from the
+player's disc" in progress-gt5.md.
+
 **GT5 (2026-12-17): reopened with driver seeding.** The driver caches each
 shader stage, so pairs no longer matter: one throwaway pipeline per disc
 shader makes the real pipelines cheap. Disc seeds cut a cold Monza load's

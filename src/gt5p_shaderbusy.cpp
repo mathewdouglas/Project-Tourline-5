@@ -32,7 +32,8 @@
  * preparation before start is a centred card with a progress bar.
  * GT5P_SHADER_BADGE_STYLE=0 paints the earlier blue pills.
  * GT5P_PREP_PAGE_TEST=<seconds> (test) shows the preparation page with
- * simulated progress for that long once the game window exists.
+ * simulated progress for that long once the game window exists
+ * ("<seconds>,disc": the disc shader pass's page, gt5p_disc_shaders.cpp).
  *
  * [video] shader_indicator in gt5p_settings.toml, the F1 page, or
  * GT5P_SHADER_INDICATOR=0 turn "Compiling shaders" off. [video]
@@ -58,6 +59,9 @@ extern volatile LONG g_rsx_shader_preload_total;
 extern volatile LONG g_rsx_startup_prep_done;      /* preparation before start */
 extern volatile LONG g_rsx_startup_prep_total;
 extern volatile LONG g_rsx_startup_prep_menu;      /* the first items: the menu set */
+/* gt5p_disc_shaders.cpp: the disc shader pass (stage 1 reading, 2 building, 3 finishing). */
+extern volatile long g_disc_stage, g_disc_read_done, g_disc_read_total, g_disc_done, g_disc_total;
+extern volatile long long g_disc_seeded;
 }
 
 namespace {
@@ -205,8 +209,57 @@ std::wstring mmss(ULONGLONG ms)
  * race set and the total with elapsed and remaining time. */
 ULONGLONG s_page_began;
 ULONGLONG s_test_from, s_test_ms;   /* GT5P_PREP_PAGE_TEST */
+bool s_test_disc;                   /* GT5P_PREP_PAGE_TEST=<s>,disc */
+/* The disc shader pass: reading the disc, then building; Enter stops it. */
+ULONGLONG s_build_began;
+void paint_disc_page(Badge& b, HDC dc)
+{
+    static HFONT fTitle = gt_font(19, FW_NORMAL), fMsg = gt_font(15, FW_NORMAL), fRow = gt_font(15, FW_NORMAL),
+                 fBig = gt_font(15, FW_SEMIBOLD), fNote = gt_font(13, FW_NORMAL);
+    SetBkMode(dc, TRANSPARENT);
+    vgrad(dc, 0, 0, b.w, b.h, [](double t) { return grey(lerp(2, 16, t < 0.7 ? t / 0.7 : 1)); });
+    fill(dc, 0, b.h - 3, b.w, b.h - 2, RGB(120, 0, 0));
+    const int cw = 640, ch = 268, x0 = (b.w - cw) / 2, y0 = (b.h - ch) / 2, x1 = x0 + cw, y1 = y0 + ch;
+    gt_panel(dc, x0, y0, x1, y1, 30);
+    text_in(dc, fTitle, x0, y0 + 3, x1, y0 + 31, grey(178), L"Preparing shaders", DT_CENTER);
+    text_in(dc, fMsg, x0 + 24, y0 + 44, x1 - 24, y0 + 66, grey(236),
+            L"Building the shaders of every car and track on your GT5 disc, so they do not stutter.", DT_CENTER);
+    long stage = g_disc_stage, rd = g_disc_read_done, rt = g_disc_read_total, bd = g_disc_done, bt = g_disc_total;
+    long long seeded = g_disc_seeded;
+    const ULONGLONG now = GetTickCount64();
+    if (s_test_ms && s_test_disc) {
+        const double f = (double)(now - s_test_from) / (double)s_test_ms;
+        rt = 36450; bt = 35650; stage = f < 0.2 ? 1 : 2;
+        rd = (long)(rt * (f < 0.2 ? f / 0.2 : 1)); bd = f < 0.2 ? 0 : (long)(bt * (f - 0.2) / 0.8); seeded = bd * 2;
+    }
+    if (rd > rt) rd = rt; if (bd > bt) bd = bt;
+    fill(dc, x0 + 1, y0 + 80, x1 - 1, y0 + 81, grey(76));
+    page_row(dc, fRow, x0 + 28, x1 - 28, y0 + 92, L"Game disc", stage >= 2 ? rt : rd, rt);
+    page_row(dc, fRow, x0 + 28, x1 - 28, y0 + 122, L"Shaders", bd, bt);
+    fill(dc, x0 + 28, y0 + 156, x1 - 28, y0 + 157, grey(50));
+    /* Reading is about a tenth of the time. */
+    const double frac = stage <= 1 ? (rt > 0 ? 0.1 * rd / rt : 0) : 0.1 + 0.9 * (bt > 0 ? (double)bd / bt : 1);
+    gt_bar(dc, x0 + 28, y0 + 166, x1 - 28, y0 + 184, frac);
+    if (!s_page_began) s_page_began = now;
+    if (stage >= 2 && !s_build_began) s_build_began = now;
+    const ULONGLONG el = now - s_page_began;
+    std::wstring left = L"Elapsed " + mmss(el);
+    if (stage == 2 && s_build_began && bd > bt / 50 && now - s_build_began > 5000 && bd < bt)
+        left += L"   about " + mmss((ULONGLONG)((double)(now - s_build_began) * (bt - bd) / (bd ? bd : 1))) + L" left";
+    if (seeded > 0) left += L"   driver stages " + std::to_wstring(seeded);
+    text_in(dc, fNote, x0 + 28, y0 + 188, x1 - 28, y0 + 208, grey(150), left, DT_LEFT);
+    text_in(dc, fBig, x0 + 28, y0 + 188, x1 - 28, y0 + 208, grey(236), std::to_wstring((int)(100.0 * frac)) + L"%", DT_RIGHT);
+    text_in(dc, fNote, x0 + 28, y0 + 214, x1 - 28, y0 + 232, grey(130),
+            stage == 3 ? std::wstring(L"Finishing the shaders already started...")
+                       : std::wstring(L"Once per version or graphics driver. Only new shaders are built next time."), DT_LEFT);
+    fill(dc, x0 + 1, y1 - 34, x1 - 1, y1 - 33, grey(76));
+    gt_ticks(dc, x0 + 28, y1 - 17, b.phase);
+    text_in(dc, fNote, x0 + 60, y1 - 32, x1 - 28, y1 - 2, grey(190),
+            L"Press Enter to play now: the rest is built at the next start.", DT_LEFT);
+}
 void paint_page(Badge& b, HDC dc)
 {
+    if (g_disc_stage || (s_test_ms && s_test_disc)) { paint_disc_page(b, dc); return; }
     static HFONT fTitle = gt_font(19, FW_NORMAL), fMsg = gt_font(15, FW_NORMAL), fRow = gt_font(15, FW_NORMAL),
                  fBig = gt_font(15, FW_SEMIBOLD), fNote = gt_font(13, FW_NORMAL);
     SetBkMode(dc, TRANSPARENT);
@@ -389,7 +442,7 @@ void update(Badge& b, bool want, ULONGLONG now)
         b.shown = want;
         place(b, want ? SWP_SHOWWINDOW : SWP_HIDEWINDOW);
         if (want) b.shown_at = now;
-        if (&b == &s_boot) s_page_began = 0;
+        if (&b == &s_boot) s_page_began = s_build_began = 0;
         else fprintf(stderr, "[%s] shown %.1f s: %ld shaders and pipelines\n", b.tag,
                      (now - b.shown_at) / 1000.0, (long)b.burst);
     }
@@ -422,7 +475,7 @@ DWORD WINAPI badge_thread(LPVOID)
         /* "Compiling shaders" wins when both would show. */
         const bool want_pre = track(s_pre, now, g_rsx_shader_preload_busy, g_rsx_shader_preload_total, !want_main);
         /* Before start: the guest is held, nothing else shows meanwhile. */
-        bool want_boot = s_enabled && g_rsx_startup_prep_total > 0;
+        bool want_boot = (s_enabled && g_rsx_startup_prep_total > 0) || g_disc_stage != 0;
         if (s_test_ms) {
             if (!s_test_from) s_test_from = now;
             if (now - s_test_from < s_test_ms) want_boot = true; else s_test_ms = 0;
@@ -454,7 +507,7 @@ extern "C" void gt5p_start_shader_indicator(void)
     const char* p = getenv("GT5P_PRELOAD_INDICATOR");
     s_preload_enabled = p && p[0] == '1';
     const char* tt = getenv("GT5P_PREP_PAGE_TEST");
-    if (tt && atoi(tt) > 0) s_test_ms = (ULONGLONG)atoi(tt) * 1000;
+    if (tt && atoi(tt) > 0) { s_test_ms = (ULONGLONG)atoi(tt) * 1000; s_test_disc = strstr(tt, "disc") != nullptr; }
     HANDLE h = CreateThread(NULL, 128 * 1024, badge_thread, NULL, 0, NULL);
     if (h) CloseHandle(h);
 }

@@ -1,5 +1,85 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-17, 0.6.3 shader work: the game's shaders built from the player's disc before start (`src/gt5p_disc_shaders.cpp`, runtime backend).**
+
+Request: a precompile option in F1 and a first-boot pass, also on the first
+boot after updating to 0.6.3.
+
+**Reading GT.VOL in the engine.** The format was derived from the player's
+own files (not from GTToolsSharp's code: its sources say AI use is
+prohibited, so its clone was deleted on seeing that notice) and checked by
+decoding random entries in Python (`scripts/diag/gt_vol.py`, 20/20 and
+10/10 with the 2.11 executable):
+- every entry is XORed with a keystream of four rotating registers of 17,
+  19, 23 and 29 bits. Their start values come from the entry's index, the
+  CRC-32 of a name string and four polynomials. The string and the
+  polynomials are read from the player's executable, in guest memory, at
+  the addresses in `targets.json` `volume_key` (01.04 `0x015973C8`,
+  `0x01921240`; 2.11 `0x013DEF28`, `0x0176D240`). No key is in the
+  repository;
+- the table of contents is the entry at 0x800 (seed 11: searched, not
+  assumed), raw deflate behind little-endian `0xFFF7EEC5` and minus the
+  size; its fourth tree (offset at +0xC) holds the stored entries in leaf
+  pages (12-bit header 0x800 | count, 12-bit entry offsets), each entry
+  `flags, index, [compressed size,] size, segment` in a prefix-length
+  integer code; data starts at the first 0x800 boundary after the table.
+36,450 entries, 22.5 GB decoded. Only MDL3 and PACB files hold SHDS tables
+(measured over the whole volume, 15.7 GB of them); the pass reads the first
+4 KB of every entry and decodes only those.
+
+**The pass** runs on the present thread before the game starts, behind the
+startup barrier (now also taken without Preload known shaders):
+1. read the disc on cores - 1 threads (1 GB in flight at most), keep the
+   distinct programs in `<cache>/disc-programs-v1.bin` (keyed by volume
+   size and table hash; local, never shipped);
+2. vertex programs first, then fragment programs by reference count:
+   compile in the state rule 3 predicts (`rsx_d3d12_backend_disc_fp`/`_vp`)
+   and seed each new stage on 10 seed threads (`pso_seed_ready`, throttled
+   at 64 pending compiles and 512 queued seeds);
+3. drain, then write `<cache>/disc-shaders-v1.txt`: `tag` (version and
+   renderer setup: compiler, root signature, ultrawide, render height, high
+   precision, sRGB mode, GPU and driver), `next`, `total`, `done`.
+`GT5P_DISC_SHADERS` / `video.disc_shaders` (F1 > SHADERS > Precompile game
+shaders): `1` when needed (default: no marker, another tag or unfinished),
+`2` at the next start (then back to 1), `0` off. A player updating to 0.6.3
+has no marker, so the pass runs at the first start; a later version, a
+driver change or a renderer setting in the tag runs it again (cached
+bytecode makes that mostly seeding). The marker is written every 256
+programs, 1,024 behind, so a stopped pass resumes. Enter in the game window
+stops it; the game then starts. The page shows two bars (disc, shaders),
+total, elapsed, estimate and the driver stage count. Test harnesses set
+`GT5P_DISC_SHADERS=0` (`gt5boot.ps1`).
+
+**Measured** (01.04, i5-12400F + RTX 4060, empty cache on D:, NVIDIA
+DXCache not cleared):
+
+| | |
+| --- | ---: |
+| catalog | 5,012 vertex, 30,639 fragment programs (same as `disc_shader_catalog.py`) |
+| disc read | 13.2 s (OS file cache partly warm) |
+| build | 534 s: 19,977 pixel and 10,008 vertex seeds, 4 programs rejected |
+| total | 9 min 7 s; cache 785 MB |
+| resume from `next=34000` | 1.1 s |
+| second start | skipped (no work, no log line) |
+
+Cold Monza race afterwards (same exe, `p0run`), against the cold run
+without disc shaders (`ds2-m`):
+
+| | no disc pass | disc pass |
+| --- | ---: | ---: |
+| DXC compiles in the run | 1,343 | 123 |
+| driver pipeline time, uncached | 46.9 s (912, mean 51.5 ms) | 17.5 s (1,682, mean 10.4 ms) |
+| shader badge, whole run | 67.5 s | 40.0 s |
+| badge at race start | 33.8 s | 11.8 + 5.9 s |
+| FPS (40 s) | 53.4 | 53.8 |
+
+The remaining cost is real pipelines per draw state (about 10 ms each once
+their stages are seeded). One pass per machine is about 9 minutes here;
+slower CPUs take longer. The NVIDIA shader cache keeps the seeded stages; a
+player whose driver cache limit is small may lose some of them (not
+measured). Not checked live: the 2.11 engine (format check only), Enter to
+stop with a real key press.
+
 **2026-12-17, 0.6.3 shader work: sRGB per draw, unit types from the disc, preparation page (runtime backend, `src/gt5p_shaderbusy.cpp`).**
 
 Question: close the sRGB gap left by rule mode (units 0-3 sRGB or linear
