@@ -151,6 +151,15 @@ gave no gain on a cold load: the real builds are queued at that same moment
 and the race start is CPU-bound and paced by new content. Seeding has to
 happen before the content is drawn (loading screen, idle menus, the disc).
 
+Shaders from the disc (2026-12-17, measured). All live vertex programs and
+94% (Monza) / 70% (High Speed Ring) of fragment programs are on the disc;
+the offline library pass reproduced 91% of Monza's pixel shaders (with
+learned state profiles; 60% with another route's) and 100% of its vertex
+shaders. Seeds from the disc cut a cold Monza load's driver builds from
+60.7 to 9.0 ms mean and its race badge from 40 to 24 s. Car shaders are
+in each car's own files, so a race's set is known at loading. Whole disc:
+about 114,000 seeds, about 25 min on 4 threads plus 17 min of DXC.
+
 ## Robustness (throughout)
 
 - One cache index with checksums and atomic replacement; a corrupt or stale

@@ -1,5 +1,90 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-17, 0.6.3 shader work: shaders from the disc, coverage and cost (measurement; runtime library pass, diagnostic switches only).**
+
+Question: with per-stage driver seeding, can the player's own disc supply
+the shaders ahead of the first race? Measured on 01.04, cold Monza (full
+field) and High Speed Ring, unpacked `GT.VOL` (GTToolsSharp 5.3.5, local only).
+
+**Vertex programs are on the disc** (found 2026-11-13, re-checked): SHDS's
+second table (+0x18 count, +0x20 table, 0x28-byte records; microcode at the
+record's +0x10 offset, ending in the VP END bit). `GT.VOL` plus the
+executable: 16,848 tables, 5,012 vertex programs, 30,639 fragment
+structures (constants ignored), 88,596 defined pairs.
+
+**Program level** (`scripts/diag/disc_shader_catalog.py`, `disc_shader_coverage.py`;
+live side `RSX_FP_CATALOG`):
+
+| Run | Live vertex programs on disc | Live fragment structures on disc | Live pairs, both on disc | Defined together |
+| --- | ---: | ---: | ---: | ---: |
+| Monza, boot to race | 270 / 270 | 702 / 749 (93.7%) | 803 / 873 (92.0%) | 299 (34.2%) |
+| High Speed Ring | 128 / 128 | 137 / 197 (69.5%) | 158 / 259 (61.0%) | 67 (25.9%) |
+
+248 of Monza's 270 vertex entries are the GPU-fetch variant. The fragment
+programs not on disc are built or changed at run time (as in November).
+Per-stage seeding needs each program on disc, not the pair, so the old 24%
+pair ceiling does not apply.
+
+**Compiled-shader level.** The renderer's offline library pass
+(`RSX_SHADER_LIBRARY`, `GT5P_SHADER_PRECOMPILE_ONLY=1`) now also compiles
+vertex programs (`RSX_SHADER_LIBRARY_VP=<dir>` of `vp_<hash>.bin`,
+`RSX_SHADER_LIBRARY_VP_MODES` 0 plain / 1 GPU fetch, default both) and,
+with `RSX_PSO_SEED_EARLY=1`, waits for every seed and prints
+`[shader-library] seeds done` (diagnostic; the seed queue is throttled to
+512). Compared by bytecode file with `scripts/diag/dxbc_coverage.py`:
+
+| Library pass | Live Monza pixel shaders reproduced | Vertex shaders reproduced |
+| --- | ---: | ---: |
+| All 30,635 disc fragment programs, Monza's 178 learned state profiles | 722 / 793 (91.0%) | |
+| Monza's programs, base states only (no profiles) | 24 / 793 (3.0%) | |
+| Monza's programs, High Speed Ring's 90 profiles | 478 / 793 (60.3%) | |
+| All 5,012 disc vertex programs, both variants | | 292 / 292 (100%) |
+
+Pixel shader text depends on learned render-state profiles
+(`fp-profiles-v2`); the 91% used profiles from the same run, so it is an
+upper bound, and another route's profiles reached 60%. Vertex shader text
+depends only on the microcode and the fetch variant.
+
+**Cost** (12 logical CPUs, 6 DXC workers, 4 seed threads, RTX 4060):
+
+- Full fragment pass: 103,894 pixel shaders (3.4 per program; Monza used
+  1.06 per structure), 1,002 s, 1.2 GB of bytecode.
+- Vertex pass: 10,024 shaders (both variants), 121 s while seeding.
+- Seeds: 13,249 (3,241 pixel, 10,008 vertex) in 664 s of driver time summed,
+  50 ms each; 0 failures. The new exe's NVIDIA cache files grew by at most
+  512 MB.
+- Whole disc, extrapolated: about 114,000 seeds, about 95 min of driver time
+  (about 25 min on 4 threads), plus the 17 min DXC pass; driver cache
+  roughly 4-5 GB (unmeasured; NVIDIA's size limit not checked).
+
+**Effect on a cold Monza load** (`dseed`: a never-run exe name whose driver
+cache holds only the library seeds of Monza's 729 fragment programs and all
+5,012 vertex programs, shader cache holding the library bytecode only)
+against `seedoff` (same build family, cold):
+
+| Run | FPS | Late | Menu badge | Race badge | Shader compiles | Driver builds |
+| --- | ---: | ---: | ---: | ---: | ---: | --- |
+| seedoff | 55.1 | 13.8% | 21.1 s | 40.1 s | 1,243 | 787, 47.8 s, mean 60.7 ms |
+| dseed | 54.3 | 16.1% | 10.7 s | 24.2 s | 156 | 1,399, 12.5 s, mean 9.0 ms |
+
+No PSO FAIL, no CMD_CHECK. One run each; FPS and late frames are within the
+boot-to-boot spread. The race badge is still 24 s: more draws reach real
+pipelines (1,399 builds), and new content keeps arriving after the start.
+
+**Which programs belong to which car or track: from the files.** Each
+SHDS table lives in a model file, and the file names the content
+(`scripts/diag/disc_shader_map.py`). Of Monza's live fragment programs, 600
+are in car files only (`car/race/<car id>`, `car/hq/<car id>`; 1,088 cars,
+about 52 fragment programs per file), 52 in wheels, 26 in characters, 3 in
+the track. Track vertex programs are in the track's files (`crs/c<id>`, 48
+of Monza's); track fragment programs are mostly not on the disc as SHDS
+(built at run time). Car and track lists are linear (about 1,088 cars and
+357 track ids), not car x track combinations, because stages seed
+independently.
+
+Kept local, game-derived: `D:\pt5-063\vol` (unpacked volume), `disc-cat`,
+`disc-map.json`, live catalogs. Nothing is enabled by default.
+
 **2026-12-17, 0.6.3 shader work: seeding when the DXBC is ready, vertex seeds (runtime D3D12 backend, off).**
 
 Vertex shaders seed too. `RSX_PSO_SEED=4` (diagnostic, with

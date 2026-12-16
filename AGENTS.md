@@ -1,5 +1,13 @@
 # AGENTS.md
 
+Shaders from the disc (2026-12-17, measurement). Every live vertex
+program and 94%/70% (Monza/HSR) of fragment programs are in GT.VOL's SHDS
+tables; car shaders sit in each car's files (`car/race|hq/<id>`). The
+library pass now takes vertex programs (`RSX_SHADER_LIBRARY_VP`) and waits
+for seeds (`RSX_PSO_SEED_EARLY=1`); disc seeds cut cold Monza driver builds
+60.7 -> 9.0 ms mean, race badge 40 -> 24 s. Pixel variants need learned
+state profiles. Tools `scripts/diag/disc_shader_*.py`. See progress-gt5.md.
+
 Shaders, 0.6.3 seeding (2026-12-17, runtime backend, all off). The driver
 keeps each compiled shader stage: one throwaway pipeline per new pixel or
 vertex shader (generic other stage, fixed state) makes its real pipelines

@@ -22,6 +22,12 @@ shader definitions was measured too: they name only 24% of a race's live
 (`scripts/diag/pair_coverage.py`; see "Building driver pipelines from the
 disc" in the progress log).
 
+**GT5 (2026-12-17): reopened with driver seeding.** The driver caches each
+shader stage, so pairs no longer matter: one throwaway pipeline per disc
+shader makes the real pipelines cheap. Disc seeds cut a cold Monza load's
+driver builds from 60.7 to 9.0 ms mean. Vertex programs come from SHDS's second
+table (`RSX_SHADER_LIBRARY_VP`). See "shaders from the disc" in progress-gt5.md.
+
 ## Full asset pass
 
 Use [GTToolsSharp](https://github.com/Nenkai/GTToolsSharp/releases) to unpack
