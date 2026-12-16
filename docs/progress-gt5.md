@@ -1,5 +1,54 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-16, 0.6.3 shader work, step 1: record what was drawn while its shader compiled (runtime D3D12 backend).**
+
+Measured on 01.04 Monza (`gt5boot -Monza -Settle 40`, gate settings, a
+private empty shader cache, three boots in a row, harness mouse pointer
+off). Before: a cold race draws about 1,320 pipelines, but load 1
+recorded only about 740. A draw whose pixel shader was still compiling
+returned before its pipeline description existed, so it got no recipe,
+no race/menu membership and no session entry. Load 2's loading gate then
+prepared about 750 and built the rest in the race again.
+
+Changes, each with a switch (all default on):
+
+- `RSX_PSO_DEFER` (=0 old): the pending draw fills its description with
+  an empty pixel-shader slot and keeps it. When the shader finishes, the
+  pipeline worker completes it, writes the recipe and learns it in the
+  scope it was drawn in (race index, menu index, the race's session).
+  Records still waiting are saved every 10 s and at exit to
+  `<cache>/pending-v1/pipelines.bin` and completed by the next run
+  (dropped after three runs). `[pso-defer]` lines count them.
+- `RSX_SHADER_VS_FIRST` (=0 old): vertex shaders go to the head of the
+  compile queue and past the in-race compile cap. A draw whose vertex
+  shader is pending is skipped before any description forms
+  (`vs_pending_skips` in `[pso-defer]`).
+- `RSX_SHADER_JOURNAL` (=0 off, `RSX_SHADER_JOURNAL_MS` 1000): sources
+  queued over 1 s are written to `<cache>/pending-v1/<hash>.job`; the
+  next run queues the ones still missing (`[shader-journal]`).
+- `RSX_PSO_RECIPE_EARLY` (=0 old): a queued pipeline's recipe is written
+  when it is queued, not when its driver build finishes.
+
+| Boots (fresh cache each set) | load 1 session | load 2: race new driver pipelines / compiles / race badge | load 3: race badge | FPS 1/2/3 |
+| --- | ---: | --- | --- | --- |
+| 0.6.2 release exe | 742 | 577 / 23 / 15.1 s | 6.5 s (44 items) | 55.1 / 56.3 / 57.4 |
+| deferred records only | 657 | 676 / 18 / 17.6 s | not run | 53.7 / 52.7 / - |
+| deferred + vertex first + periodic save | 826 | 376 / 24 / 13.7 s | 2.9 s (37 items) | 54.3 / 56.3 / 57.4 |
+
+The race set prepared by load 2's gate grew from 748 to 1,051, all with
+stable hashes (26 of the previous set unused). The gate now also builds
+driver blobs for recipes that never had one: 0.4 s became 4.8-6.4 s of
+loading once; load 3 reads blobs. Boot-to-boot spread is several FPS, so
+the FPS column shows no change.
+
+Still open, measured: about 370 race pipelines of load 1 remain
+unrecorded; menus compile 150-650 shaders on every boot, also on load 3
+(cause unknown: the source keys differ from load 1's, or the menus show
+different content each boot); load 2 had one 315 ms frame (not looked
+at). The harness kills the game, so the exit path did not run in these
+tests; the periodic save carried 31 records into load 2. 2.11 not run.
+Plan: `docs/plan-0.6.3-shaders.md`.
+
 **2026-12-16, opening movie stuck after a skip (0.6.2 release gate, runtime cellVdec).**
 
 The 0.6.2 release gate's second `solo_tt_104` run stayed on the opening

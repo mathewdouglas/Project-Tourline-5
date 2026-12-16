@@ -1,5 +1,13 @@
 # AGENTS.md
 
+Shaders, 0.6.3 step 1 (2026-12-16, runtime backend). Draws whose pixel
+shader is still compiling now keep their pipeline description and are
+recorded when it finishes (`RSX_PSO_DEFER=0` old); vertex shaders compile
+first (`RSX_SHADER_VS_FIRST=0` old); queued sources survive a restart
+(`RSX_SHADER_JOURNAL`). Cold Monza load 2: 376 race pipelines built in the
+race instead of 577; load 3 badge 2.9 s instead of 6.5. Menus still
+compile 150-650 shaders every boot (open). See progress-gt5.md.
+
 Opening movie stuck after a skip (2026-12-16, runtime cellVdec). With
 `EndSeq` queued behind a full picture queue the decoder thread never
 finished the sequence and the movie teardown's join chain waited for ever
