@@ -104,6 +104,28 @@ races.
   the common program classes so a cold race stays near warm FPS while the
   service catches up.
 
+- Step 2 measurement (progress-gt5.md): 557 of 647 extra pixel texts differ
+  only by one unit's shadow-compare and border wrappers; per-unit runtime
+  flags for those would cut about 30% of cold pixel compiles. Every text
+  changes, so every player recompiles once: schedule it as its own step.
+- Interpreter: shipped class list done (step 2). Its GPU cost does not limit
+  the cold race (GPU median 4.6 ms; the walker is the limit).
+
+### Ideas from gt5-recomp (MIT, reviewed 2026-12-16)
+
+Its stand-in interpreter matches ours. Two ideas fit here; neither is
+adopted yet:
+
+- Prepare from the programs the game actually loads. It notes each pipeline
+  by guest program bytes plus translation inputs instead of the HLSL hash
+  (so lists survive generator changes), and compiles programs found in
+  guest memory as the game loads them, on idle cores. That avoids a
+  shipped list's scale problem (thousands of cars, hundreds of tracks).
+- Variant prediction: from all programs in the game files it predicts the
+  likeliest texture-unit sets (4 sets cover 44% of real texts, 16 cover
+  72%). Removing the shadow/border fan-out above would make such a
+  prediction much more exact. Credit and notice required if code is taken.
+
 ## Robustness (throughout)
 
 - One cache index with checksums and atomic replacement; a corrupt or stale

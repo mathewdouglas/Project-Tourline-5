@@ -1071,6 +1071,7 @@ static void apply_env_defaults()
         {"RSX_SHADER_INTERP_VP", "1",                gt5},
         {"RSX_SHADER_INTERP_PSO_ASYNC", "1",         gt5},
         {"RSX_SHADER_INTERP_PSO_DISK",  "1",         gt5},
+        {"RSX_SHADER_INTERP_CLASSES_BUILTIN", "1",   gt5},
         {"RSX_RACE_PREWARM_THREADS", "2",            low_end},
         {"RSX_SHADER_WORKERS_RACE",  "1",            low_end},
         {"RSX_SHADOW_SOFT",      "0",                low_end},

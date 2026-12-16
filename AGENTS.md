@@ -1,5 +1,15 @@
 # AGENTS.md
 
+Shaders, 0.6.3 step 2 (2026-12-16, runtime backend). GT5 ships its
+interpreter pipeline classes (render-state numbers only,
+`RSX_SHADER_INTERP_CLASSES_BUILTIN=1` from `src/main.cpp`): a first boot's
+interpreter fallbacks fell from 2,122-8,450 to 5. Draws with a compiling
+vertex shader are recorded too (`RSX_PSO_DEFER_VS=0` old), and idle menus
+build missing race blobs (`RSX_PSO_BAKE=0` off). Two-tier compile
+(`RSX_SHADER_TIER`) and the adaptive race cap (`RSX_SHADER_WORKERS_RACE=auto`)
+measured no gain and stay off: DXC is cheap, driver pipeline builds are
+the cost. Menu compiles are new content. See progress-gt5.md.
+
 Shaders, 0.6.3 step 1 (2026-12-16, runtime backend). Draws whose pixel
 shader is still compiling now keep their pipeline description and are
 recorded when it finishes (`RSX_PSO_DEFER=0` old); vertex shaders compile

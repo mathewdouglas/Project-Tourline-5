@@ -1,5 +1,80 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-16, 0.6.3 shader work, step 2: interpreter classes, pending vertex shaders, menu baker; tier and adaptive cap rejected (runtime D3D12 backend).**
+
+Measured like step 1 (01.04 Monza, gate settings, private empty cache per
+set, loads in a row, harness mouse off; exe relinked from the 0.6.2
+release objects with only the backend recompiled, so GT5 defaults set in
+`src/main.cpp` were passed by hand).
+
+Kept (default on unless stated):
+
+- Shipped interpreter classes (`RSX_SHADER_INTERP_CLASSES_BUILTIN=1`, set
+  for GT5 by `src/main.cpp`; runtime default off). 396 rows of native output
+  state (format, blend, mask, cull, stencil, sample bits; no program or game
+  bytes), the union of the classes learned in earlier play
+  (`warmup-v1/interp-classes-v1.txt`), in `rsx_interp_classes_builtin.inc`.
+  A first start prepares them in the background like learned ones (716
+  pipelines at 4x MSAA, 2.75 s, lowest priority). Cold load 1: interpreter
+  fallbacks 2,122-8,450 (three earlier cold loads) -> 5, draws waiting for an
+  interpreter pipeline 2,945-8,652 -> 142. `INTERP_PREP_MAX` 2048 -> 4096.
+- Pending vertex shaders (`RSX_PSO_DEFER_VS`, =0 old): a draw whose vertex
+  shader is compiling is drawn by the vertex interpreter as before and its
+  pipeline description is kept once (deferred record v2, keyed by the
+  vertex source key); completed when both shaders exist. Cold load 1: 190
+  such records, all completed.
+- Menu baker (`RSX_PSO_BAKE`, =0 off): while the menus are idle (no compile
+  pending, no race, no startup pass) the pipeline worker builds driver blobs
+  for race-set members that have none, up to 4 ms a turn. Load 2: 367 made
+  during boot, before the race; the loading gate then took 0.6 s.
+  `[pso-bake]` lines.
+- `RSX_SHADER_QLOG=1` (log each queued source) or `=<dir>` (also dump it):
+  diagnostic. `[gfkse-block]`: a game `gFKsE` syscall over 100 ms (frame CSV
+  on only).
+
+Measured, not kept on:
+
+- Two-tier compile (`RSX_SHADER_TIER=1`, default off): fast `-Od` first,
+  optimised copy in the background. Menu compiles 680 -> 1,322, race badge
+  45.3 -> 47.5 s, no FPS gain. Offline on 120 dumped sources (SDK dxc.exe,
+  41 ms of which is process start): `-O1` median 40 ms, `-Od` 46 ms, DXIL
+  7.8 -> 25.3 KB. DXC is cheap; the cost is the driver's pipeline build
+  (`[pso-hitch]` 50-400 ms each), which `-Od` does not shorten.
+- Adaptive in-race compile cap (`RSX_SHADER_WORKERS_RACE=auto`, opt-in;
+  default stays 2). With a floor of 1 it sat at 1-2 in the race start and
+  slowed the drain; with a floor of 2: race badge 41.2 s against 42.3 s
+  fixed, cold-race FPS 51.5 against 54.3 (spread several FPS). Race-start
+  late frames are not the compile threads: GPU median 4.6 ms in every run,
+  walker about 17 ms.
+
+Point 1 (menus compile on every load): confirmed new content. With every
+queued source dumped, loads 2 and 3 compiled 233 and 115 menu pixel
+programs never queued before (15 and 11 re-texts of known programs).
+
+Variant fan-out (for later, not changed): 647 of 1,896 pixel texts (34%)
+are another text of a program already compiled. 557 of the 647 differ
+only by the shadow-compare and border wrappers of one unit (`s_pso_shd`,
+`s_pso_border`), 337 also by texel-address scaling. Making those runtime
+per-unit flags would remove about 30% of cold pixel compiles; it changes
+every text (one full recompile for every player), so it needs its own
+release step.
+
+315 ms frame of step 1: the walker waited 310 ms on the main thread, and
+`gFKsE` sat in syscall 107 (`sys_cond_wait`) for 272 ms. Other loads show
+100-250 ms `sys_cond_wait` blocks of `gFKsE`, mostly during loading: game
+side, not the renderer.
+
+| Cold set | load 1 interp fallbacks / waits | load 1 race badge | load 1 FPS | load 2 race badge | load 2 FPS |
+| --- | --- | --- | --- | --- | --- |
+| step 1 | 4,829 / 5,541 | 42.3 s | 54.3 | 13.7 s | 56.3 |
+| + VS records, cap floor 1 | 8,450 / 8,652 | 45.3 s | 52.2 | 15.3 s | 56.8 |
+| + tier | 2,122 / 2,945 | 47.5 s | 52.5 | 13.1 s | 57.4 |
+| + VS records, shipped classes, cap floor 2 | 5 / 142 | 41.2 s | 51.5 | 15.6 s | 55.7 |
+
+Interpreter fallbacks and waits vary a lot between cold loads (2,122-8,450);
+with the shipped classes they are near zero. 2.11 and the normal exit path
+not run.
+
 **2026-12-16, 0.6.3 shader work, step 1: record what was drawn while its shader compiled (runtime D3D12 backend).**
 
 Measured on 01.04 Monza (`gt5boot -Monza -Settle 40`, gate settings, a
