@@ -1,5 +1,13 @@
 # AGENTS.md
 
+Shaders, 0.6.3 step 4 (2026-12-16, runtime backend). Units 4-15 always
+apply the per-draw texel scale (1.0 for normal textures;
+`RSX_FP_DYN_SCALE=0` old), and every unit's sampler comes from `b6` and a
+sampler table (`RSX_FP_DYN_SAMPLERS=2`; `=1` step 3, `=0` static bank).
+Cold Monza: 1.05 pixel texts per program (1.54 at step 2), GPU time and FPS
+unchanged. What is left is driver pipelines per output state. See
+progress-gt5.md.
+
 Shaders, 0.6.3 step 3 (2026-12-16, runtime backend). Shadow compare,
 border addressing and the sampler of a program's shadow-capable units
 (projective `TXP` units plus learned ones, `warmup-v1/fp-dyn-units-v1.txt`)

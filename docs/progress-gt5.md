@@ -1,5 +1,43 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-16, 0.6.3 shader work, step 4: texel scale and samplers per draw (runtime D3D12 backend).**
+
+Measured like step 3 (01.04 Monza, cold load 1, private empty cache).
+
+- Texel scale (`RSX_FP_DYN_SCALE`, =0 old). Every sampled 2D unit 4-15
+  multiplies its coordinate by `rsx_texscale_hi`. That value is already
+  uploaded per draw: 1/size for a texel-addressed texture, 1.0 otherwise.
+  The text then no longer depends on which units are texel-addressed.
+  - The dither and host-pixel tests for units 4-15 also require a scale
+    below 1.0, so normal units are left alone.
+  - Excluded units, keyed as before: cube, volume, baked shadow, and
+    per-draw shadow/border units.
+- Samplers (`RSX_FP_DYN_SAMPLERS`, default 2; =1 step 3: per-draw units
+  only; =0 static bank). Every sampled unit reads its bank index from `b6`
+  and samples through the 16-entry sampler table. The sampler bank leaves
+  the pipeline key.
+  - A text that still names a per-draw unit's old register (buffer full)
+    is refused, since it would take bank entry 0.
+
+| cold load 1 | pixel texts | programs | texts per program | extra texts | FPS | GPU median |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| step 2 | 1,490 | 969 | 1.54 | 521 | 52.2 | |
+| step 3 | 1,280 | 977 | 1.31 | 303 | 52.6 | 4.03 ms |
+| scale only | 1,162 | 882 | 1.32 | 280 | 53.3 | 4.18 ms |
+| step 4 | 1,036 | 990 | 1.05 | 46 | 53.4 | 4.05 ms |
+
+- The scale alone moved the split to unit 15's sampler: texel-addressed
+  noise uses another bank entry. Per-draw samplers removed it.
+- No compile or pipeline failures, and the race and close-up shots look as
+  in step 3.
+- Left: 46 extra texts, from shadow/border units learned during this session
+  (per-draw from the next one), sRGB and dither, and 22 other.
+- Variant prediction is now mostly moot: a program has one text. The cost
+  that remains is driver pipelines, one per program and output state (659
+  built after the loading gate). Programs per load vary with content
+  (882-990), so total compiles are not comparable between runs; texts per
+  program are.
+
 **2026-12-16, 0.6.3 shader work, step 3: shadow compare, border and sampler per draw (runtime D3D12 backend).**
 
 Measured like steps 1 and 2 (01.04 Monza, cold load 1, private empty cache,

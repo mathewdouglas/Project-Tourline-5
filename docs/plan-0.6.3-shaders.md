@@ -111,6 +111,9 @@ races.
   Done in step 3 (`RSX_FP_DYN_UNITS`): texts per program 1.54 -> 1.31, race
   pixel compiles 797 -> 548. Next largest split: texel-address scaling of
   units 4-15 (230 of the 303 extra texts left).
+  Done in step 4 (`RSX_FP_DYN_SCALE`, `RSX_FP_DYN_SAMPLERS=2`): 1.05 texts
+  per program (46 extra). The remaining per-load cost is driver pipelines
+  per program and output state, and programs not seen before.
 - Interpreter: shipped class list done (step 2). Its GPU cost does not limit
   the cold race (GPU median 4.6 ms; the walker is the limit).
 
@@ -124,7 +127,7 @@ adopted yet:
   (so lists survive generator changes), and compiles programs found in
   guest memory as the game loads them, on idle cores. That avoids a
   shipped list's scale problem (thousands of cars, hundreds of tracks).
-- Variant prediction: from all programs in the game files it predicts the
+- Variant prediction (moot after step 4: one text per program): from all programs in the game files it predicts the
   likeliest texture-unit sets (4 sets cover 44% of real texts, 16 cover
   72%). Removing the shadow/border fan-out above would make such a
   prediction much more exact. Credit and notice required if code is taken.
