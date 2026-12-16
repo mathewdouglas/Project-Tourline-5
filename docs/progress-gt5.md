@@ -1,5 +1,70 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-17, 0.6.3 shader work: pixel-shader variants from the program (measurement; runtime library pass, diagnostic switches only).**
+
+Question: the disc library pass made 3.4 pixel shaders per program where a
+live run uses about 1. Are the extra ones weather or time-of-day states, or
+can they be cut?
+
+**They are the renderer's own states, not the game's.** A pixel shader's
+text depends on per-texture-unit state the backend bakes in (cube, volume,
+sRGB decode, texel addressing), plus output sRGB. The library pass tried
+every learned profile (`fp-profiles-v2`) whose texture mask matched. Weather,
+night or a different track use different programs, which the disc pass
+covers anyway; they do not add variants of one program. The MSAA count is
+in the profile but does not change the text (same bytecode with 4 and 0).
+
+**Live use** (`RSX_SHADER_LIBRARY_LOG=<file>`, new diagnostic: one line per
+attempt with the profile and the shader hash; compared with the live run's
+bytecode names by `scripts/diag/disc_shader_variants.py`): of Monza's 698
+reproduced programs 690 need one text and 8 need two; High Speed Ring 176
+one, 7 two, 1 three.
+
+**Units 4-15 are fixed by unit number** on both tracks: 11 cube, 14 sRGB
+cube, 5/6/8/10 sRGB, 13 plain, 15 texel-addressed (the dither unit), 4 sRGB
+or not. Units 0-3 vary, and the program shows most of it:
+
+| Lookup in the program (units 0-3) | Live state |
+| --- | --- |
+| from the window position (input 0), or TXP/TXL | texel-addressed (65 of 65 from input 0) |
+| from a texture coordinate, expanded (`_bx2`, normal maps) | linear (2 sRGB in about 250) |
+| from a texture coordinate, not expanded | mostly sRGB (unit 0: 418 of 512; unit 1: 45 of 91) |
+| from computed xyz, on two or more units | volume (the wheel blur pair) |
+| from computed xyz, on one unit | mostly cube |
+
+**Rule mode** (`RSX_SHADER_LIBRARY_RULE=2`, diagnostic): one state per
+program from the unit table and those signals, no learned profiles.
+`RSX_SHADER_LIBRARY_RULE_BOTH=<hex units>` also tries linear on the listed
+low units; `RSX_SHADER_LIBRARY_RULE_U<n>` overrides a unit's states (`=1`
+uses the table alone); `RSX_SHADER_LIBRARY_DRY=1` lists states without
+compiling. Same programs, cold caches:
+
+| States per program | Monza live texts reproduced | High Speed Ring | Per program (Monza / HSR) | Whole disc |
+| --- | ---: | ---: | ---: | ---: |
+| Learned, same run's profiles (upper bound) | 706 | 192 | 4.8 / 5.8 | 103,894 |
+| Learned, the other track's profiles | 478 of 793 (60%, earlier entry) | | about 3 | |
+| Rule, one state | 537 (76%) | 114 (59%) | 1.09 / 1.05 | 33,397 |
+| Rule, units 0-2 also linear | 615 (87%) | 150 (78%) | 2.04 / 2.90 | 69,949 |
+
+One rule state per program beats another route's learned profiles at a
+third of the cost, and needs nothing learned (and so no profile from a
+different MSAA setting). Whole disc with one state: about 33,000 pixel plus
+10,000 vertex seeds, about 9 min on 4 seed threads instead of about 25, plus
+about 6 min of DXC instead of 17 (extrapolated from the 50 ms seed and the
+earlier pass).
+
+**What is left** (Monza, one state): 72 sRGB guessed where the texture is
+linear (unit 0: 51, unit 1: 21; specular and mask maps look like colour
+maps to the program), about 30 single computed lookups guessed as cube that
+are 2D or volume, 8 base-state programs, a few output-gamma-off and
+texel-addressed cases. The sRGB answer is in the texture, not the program:
+the car files carry each material's textures, so reading the texture
+formats from the same files is the next step if 76% is not enough.
+
+Tools: `scripts/diag/disc_shader_variants.py`. Test exe
+`D:\pt5-063\gt5-063y.exe` (local). Runtime patch section refreshed;
+fresh-apply check 139 files, 0 differences.
+
 **2026-12-17, 0.6.3 shader work: shaders from the disc, coverage and cost (measurement; runtime library pass, diagnostic switches only).**
 
 Question: with per-stage driver seeding, can the player's own disc supply

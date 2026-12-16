@@ -1,5 +1,12 @@
 # AGENTS.md
 
+Shader variants (2026-12-17, measurement). The disc pass's 3.4 pixel
+shaders per program were renderer texture-unit states, not weather; MSAA
+does not change the text. `RSX_SHADER_LIBRARY_RULE=2` predicts one state per
+program from the code (units 4-15 by unit number): 76%/59% of live Monza/HSR
+pixel shaders, whole disc 33,397 instead of 103,894. The rest is texture
+sRGB, readable from the car files. See progress-gt5.md.
+
 Shaders from the disc (2026-12-17, measurement). Every live vertex
 program and 94%/70% (Monza/HSR) of fragment programs are in GT.VOL's SHDS
 tables; car shaders sit in each car's files (`car/race|hq/<id>`). The

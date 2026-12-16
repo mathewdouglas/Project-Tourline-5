@@ -160,6 +160,14 @@ shaders. Seeds from the disc cut a cold Monza load's driver builds from
 in each car's own files, so a race's set is known at loading. Whole disc:
 about 114,000 seeds, about 25 min on 4 threads plus 17 min of DXC.
 
+Pixel variants (2026-12-17, measured). The extra variants were the
+renderer's per-texture-unit states, not weather. Predicting them from the
+program (units 4-15 by unit number, units 0-3 from how each lookup is
+made; `RSX_SHADER_LIBRARY_RULE=2`) gives one state per program and
+reproduces 76% (Monza) / 59% (HSR) of live pixel shaders, 87% / 78% when
+units 0-2 also try linear. Whole disc 33,397 pixel shaders instead of
+103,894. The rest needs each texture's sRGB flag from the car files.
+
 ## Robustness (throughout)
 
 - One cache index with checksums and atomic replacement; a corrupt or stale
