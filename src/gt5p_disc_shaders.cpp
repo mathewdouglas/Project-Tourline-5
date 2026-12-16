@@ -77,7 +77,7 @@ void rsx_d3d12_backend_disc_progress(long* compiling, long* seeding, long long* 
 void rsx_d3d12_backend_disc_end(void);
 
 /* Read by the preparation page (gt5p_shaderbusy.cpp). Stage 0 idle, 1 reading the disc, 2 building,
- * 3 finishing the last shaders. */
+ * 3 finishing shaders, 4 race pipelines, 5 all pipelines. */
 volatile long g_disc_stage, g_disc_read_done, g_disc_read_total, g_disc_done, g_disc_total, g_disc_stop;
 volatile long long g_disc_seeded;
 }
@@ -629,7 +629,7 @@ bool load_catalog(std::vector<Prog>& progs, uint64_t vsize, uint32_t ident)
     return ok && !progs.empty();
 }
 
-struct Marker { std::string tag; long next = 0; long total = 0; bool done = false; };
+struct Marker { std::string tag; long next = 0; long total = 0; bool done = false, race = false; };
 
 Marker read_marker()
 {
@@ -643,6 +643,7 @@ Marker read_marker()
         else if (!strncmp(line, "next=", 5)) mk.next = atol(line + 5);
         else if (!strncmp(line, "total=", 6)) mk.total = atol(line + 6);
         else if (!strcmp(line, "done=1")) mk.done = true;
+        else if (!strcmp(line, "race=1")) mk.race = true;
     }
     fclose(f);
     return mk;
@@ -653,8 +654,9 @@ void write_marker(const Marker& mk)
     const std::string path = cache_file(true), tmp = path + ".tmp";
     FILE* f = fopen(tmp.c_str(), "w");
     if (!f) return;
-    fprintf(f, "tag=%s\nnext=%ld\ntotal=%ld\n%s", mk.tag.c_str(), mk.next, mk.total, mk.done ? "done=1\n" : "");
-    if (fclose(f) == 0) MoveFileExA(tmp.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING);
+    const bool wrote = fprintf(f, "tag=%s\nnext=%ld\ntotal=%ld\n%s%s", mk.tag.c_str(), mk.next, mk.total,
+                               mk.done ? "done=1\n" : "", mk.done && mk.race ? "race=1\n" : "") >= 0;
+    if (fclose(f) == 0 && wrote) MoveFileExA(tmp.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING);
     else DeleteFileA(tmp.c_str());
 }
 
@@ -676,12 +678,12 @@ extern "C" void gt5p_disc_shaders_image(uint32_t code_base, uint32_t code_size, 
 struct DiscPipeline { uint64_t hash, vs, ps; uint32_t state, scope; };
 #include "gt5p_disc_pipelines.inc"
 extern "C" int rsx_d3d12_backend_disc_pipeline(uint64_t, uint64_t, uint64_t, const uint32_t*);
-extern "C" void gt5p_disc_pipelines_run(void)
+extern "C" int rsx_d3d12_backend_disc_register(const uint64_t*, unsigned);
+static bool prepare_pipelines(const char* opt, bool persist)
 {
-    const char* opt = getenv("GT5P_DISC_PIPELINES");
     const bool race = opt && !strcmp(opt, "2");
     if (!opt || (!race && strcmp(opt, "1")) || strcmp(GT5P_TARGET_KEY, "BCUS98114-v211") || g_disc_stop ||
-        !rsx_d3d12_backend_disc_begin(0)) return;
+        !rsx_d3d12_backend_disc_begin(0)) return false;
     const auto start = GetTickCount64();
     // Include shared recipes used in both scopes. Skip menu-only entries before any disk reads.
     std::vector<const DiscPipeline*> selected;
@@ -691,7 +693,8 @@ extern "C" void gt5p_disc_pipelines_run(void)
     fprintf(stderr, "[disc-profile] %s selected %d of %zu\n", race ? "race" : "all",
             count, sizeof kPipelines / sizeof *kPipelines);
     g_disc_total = count;
-    g_disc_done = 0; g_disc_stage = 2;
+    std::vector<uint64_t> loaded(count);
+    g_disc_done = 0; g_disc_stage = race ? 4 : 5;
     std::atomic<int> next{0}, ok{0}, missing{0}, mismatch{0}, failed{0};
     const int nt = std::max(1, std::min((int)std::thread::hardware_concurrency() - 2, 8));
     auto work = [&]() {
@@ -701,7 +704,7 @@ extern "C" void gt5p_disc_pipelines_run(void)
             if (stop_requested()) { g_disc_stop = 1; break; }
             const auto& p = *selected[i];
             int r = rsx_d3d12_backend_disc_pipeline(p.hash, p.vs, p.ps, kPipelineStates[p.state]);
-            if (r == 1) ++ok;
+            if (r == 1) { loaded[i] = p.hash; ++ok; }
             else if (!r) ++missing;
             else if (r == -1) ++mismatch;
             else ++failed;
@@ -712,9 +715,34 @@ extern "C" void gt5p_disc_pipelines_run(void)
     for (int i = 1; i < nt; ++i) threads.emplace_back(work);
     work();
     for (auto& t : threads) t.join();
-    g_disc_stage = 0;
     fprintf(stderr, "[disc-pipelines] loaded %d missing %d mismatch %d failed %d in %llu ms on %d threads\n",
             ok.load(), missing.load(), mismatch.load(), failed.load(), GetTickCount64() - start, nt);
+    if (g_disc_stop || failed || g_disc_done != count) return false;
+    if (!persist) return true;
+    loaded.erase(std::remove(loaded.begin(), loaded.end(), 0), loaded.end());
+    return rsx_d3d12_backend_disc_register(loaded.data(), (unsigned)loaded.size()) != 0;
+}
+
+/* Explicit diagnostic modes still force resident pipelines every boot.
+ * The automatic path runs once, also upgrading shader-only markers. */
+extern "C" void gt5p_disc_pipelines_run(void)
+{
+    const char* opt = getenv("GT5P_DISC_PIPELINES");
+    if (opt && *opt) {
+        prepare_pipelines(opt, false);
+        g_disc_stage = 0;
+    }
+}
+
+static void finish_race_profile(Marker& mk)
+{
+    const char* opt = getenv("GT5P_DISC_PIPELINES");
+    if (!mk.done || mk.race || g_disc_stop || (opt && *opt) ||
+        strcmp(GT5P_TARGET_KEY, "BCUS98114-v211") || !rsx_d3d12_backend_disc_register(nullptr, 0)) return;
+    mk.race = prepare_pipelines("2", true);
+    if (mk.race) write_marker(mk);
+    else fprintf(stderr, "[disc-profile] incomplete, will retry on next start\n");
+    g_disc_stage = 0;
 }
 
 /* Present thread, before the guest starts (gt5p_present.cpp). */
@@ -739,7 +767,7 @@ extern "C" void gt5p_disc_shaders_run(void)
     snprintf(tag, sizeof tag, "%s-%016llx", GT5P_DISC_VERSION, rsx_d3d12_backend_disc_tag());
     Marker mk = read_marker();
     const bool same = mk.tag == tag;
-    if (mode == 1 && same && mk.done) return;
+    if (mode == 1 && same && mk.done) { finish_race_profile(mk); return; }
     const ULONGLONG t0 = GetTickCount64();
     g_disc_stop = 0; g_disc_stage = 1;
 
@@ -770,7 +798,7 @@ extern "C" void gt5p_disc_shaders_run(void)
     int nt = (int)std::thread::hardware_concurrency(); nt = std::max(2, std::min(nt - 2, 12));
     rsx_d3d12_backend_disc_begin(nt);
     long start = (same && !mk.done && mode == 1) ? std::min<long>(mk.next, (long)progs.size()) : 0;
-    mk.tag = tag; mk.total = (long)progs.size(); mk.done = false;
+    mk.tag = tag; mk.total = (long)progs.size(); mk.done = false; mk.race = false;
     g_disc_total = (long)progs.size(); g_disc_done = start; g_disc_stage = 2;
     const ULONGLONG t1 = GetTickCount64();
     long i = start, rejected = 0;
@@ -790,6 +818,7 @@ extern "C" void gt5p_disc_shaders_run(void)
     { long long seeded; rsx_d3d12_backend_disc_progress(nullptr, nullptr, &seeded); g_disc_seeded = seeded; }
     mk.next = i; mk.done = i >= (long)progs.size();
     write_marker(mk);
+    finish_race_profile(mk);
     fprintf(stderr, "[disc-shaders] %s: programs %ld-%ld of %zu, rejected %ld, build %.1f s, total %.1f s\n",
             mk.done ? "finished" : "stopped (continues at the next start)", start, i, progs.size(), rejected,
             (GetTickCount64() - t1) / 1000.0, (GetTickCount64() - t0) / 1000.0);

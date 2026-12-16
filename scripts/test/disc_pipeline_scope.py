@@ -1,5 +1,7 @@
-"""Run the production preload selector with a recording backend and no game files."""
+"""Run the production preload selector and its one-time race profile with a recording backend
+and no game files."""
 from pathlib import Path
+import shutil
 import subprocess
 import tempfile
 
@@ -30,7 +32,15 @@ unsigned long long GetTickCount64() { return 0; }
 bool stop_requested() { return false; }
 int rsx_d3d12_backend_disc_begin(int) { return 1; }
 std::mutex lock;
-std::set<uint64_t> seen;
+std::set<uint64_t> seen, registered;
+int register_calls, register_ok = 1, marker_writes;
+struct Marker { long next = 0, total = 0; bool done = false, race = false; };
+void write_marker(const Marker&) { ++marker_writes; }
+extern "C" int rsx_d3d12_backend_disc_register(const uint64_t* h, unsigned n) {
+    ++register_calls;
+    for (unsigned i = 0; i < n; ++i) assert(registered.insert(h[i]).second);
+    return register_ok;
+}
 extern "C" int rsx_d3d12_backend_disc_pipeline(uint64_t h, uint64_t, uint64_t, const uint32_t*) {
     std::lock_guard<std::mutex> guard(lock);
     assert(seen.insert(h).second);
@@ -61,16 +71,48 @@ int main() {
     gt5p_disc_pipelines_run();
     assert(seen == race && g_disc_total == race.size() && g_disc_done == g_disc_total);
     seen.clear();
+    // Diagnostic modes never persist.
+    assert(registered.empty() && !marker_writes);
+
+    // One-time profile: only after a finished shader pass, only once.
+    mode = nullptr;
+    Marker mk;
+    finish_race_profile(mk);
+    assert(seen.empty() && !mk.race);
+    mk.done = true;
+    finish_race_profile(mk);
+    assert(mk.race && seen == race && registered == race && marker_writes == 1);
+    seen.clear();
+    finish_race_profile(mk);
+    assert(seen.empty() && marker_writes == 1);
+
+    // A failed registration leaves the marker for a retry next start.
+    Marker retry; retry.done = true;
+    registered.clear(); register_ok = 0;
+    finish_race_profile(retry);
+    assert(!retry.race && marker_writes == 1);
+    seen.clear(); register_ok = 1;
+
+    // An explicit diagnostic mode skips the automatic step.
+    mode = "2";
+    Marker forced; forced.done = true;
+    finish_race_profile(forced);
+    assert(!forced.race && seen.empty());
+
     GT5P_TARGET_KEY = "BCUS98114-v104";
     gt5p_disc_pipelines_run();
-    assert(seen.empty());
+    mode = nullptr;
+    finish_race_profile(forced);
+    assert(seen.empty() && !forced.race);
+    puts("disc_pipeline_scope: ok");
 }
 """
     with tempfile.TemporaryDirectory() as tmp:
         cpp = Path(tmp) / "scope.cpp"
         exe = Path(tmp) / "scope.exe"
         cpp.write_text(harness + selector + test)
-        subprocess.run(["clang++", "-std=c++17", "-I", str(src), str(cpp), "-o", str(exe)], check=True)
+        cxx = shutil.which("clang++") or r"C:\Program Files\LLVM\bin\clang++.exe"
+        subprocess.run([cxx, "-std=c++17", "-I", str(src), str(cpp), "-o", str(exe)], check=True)
         subprocess.run([str(exe)], check=True)
 
 

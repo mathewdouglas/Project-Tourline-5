@@ -1,5 +1,13 @@
 # AGENTS.md
 
+02.11 race pipelines saved once (2026-12-17). After the disc shader pass
+(or once on an install that already finished it) 02.11 verifies the
+race-only pipeline profile and appends the loaded entries to the race
+index (marker `race=1`). Later launches prepare them at race loading with
+no startup cost: Monza 189 driver builds instead of 888, 49.9 FPS, p99
+37.7 ms; HSR 226 instead of 887. `GT5P_DISC_PIPELINES` keeps the
+diagnostic per-boot mode. See docs/progress-gt5.md.
+
 02.11 race-only preparation (2026-12-17). GT5P_DISC_PIPELINES=2
 preloads race and shared recipes only, default off. 998 verified loads
 in 3.8-4.8 s. Monza CPU/frame and p99 improved in two pairs, HSR timing

@@ -1,5 +1,48 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-17, 02.11 race pipelines saved by the one-time disc pass.**
+
+After the disc shader pass finishes, 02.11 now runs the race-only
+pipeline selection once (`finish_race_profile`, `src/gt5p_disc_shaders.cpp`).
+It also runs once on an install whose shader marker is already done.
+Each verified pipeline whose recipe and driver blob are both on disk is
+appended to the renderer's race index (`warmup-v1/race-v1.txt`,
+`rsx_d3d12_backend_disc_register`). From then on the normal loading gate
+prepares them during race loading, so later launches add no startup time.
+The marker gets `race=1` only when every selected entry was tried, none
+failed and the index write succeeded. Otherwise the step runs again at
+the next start. A stopped pass (Enter) never records it. A new version,
+driver or renderer resets the marker, so the profile is built again with
+the shaders. Learned entries are kept and duplicates skipped. Setting
+`GT5P_DISC_PIPELINES` keeps the old diagnostic behaviour (resident load
+every boot, nothing saved). 01.04 has no profile yet and is unchanged. The
+page shows "Race pipelines" while it runs.
+
+One-time cost, resumed near the end of the 02.11 pass on a copy of
+sc-disc211 (once-a): 998 loaded, 168 missing, 0 mismatches or failures in
+6.75 s, 998 added to the race index, 0 missing cache files. Second
+launches from copies of that cache, same save, car 37, release-object
+relink, logging as in the entry below:
+
+| Run | Track | Disc mode | Startup ms | Driver builds | Driver s | FPS | CPU ms/frame | p99 ms | >25 ms % |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| once-d | Monza | 1 (default) | 0 | 189 | 0.268 | 49.9 | 126.40 | 37.7 | 17.47 |
+| once-c | Monza | 0 | 0 | 191 | 2.324 | 49.6 | 125.88 | 35.7 | 18.03 |
+| once-h | HSR | 1 (default) | 0 | 226 | 8.100 | 48.5 | 112.75 | 39.7 | 20.80 |
+
+Against that batch's baselines below (m0b: 888 builds, 48.1 FPS, 133.87
+ms CPU/frame, p99 52.4; h0: 887 builds, 48.2 FPS, p99 44.3) this matches
+the per-boot preload (m2/m2b, h2) without its 3.8-4.8 s at each start.
+Driver seconds on HSR stayed higher than its baseline, as with h2. One
+further Monza run (once-b, default mode) is excluded but kept: its test
+wrapper was killed by the agent session about 50 s in, while the game kept
+running. From then on it queued 2,272 shaders instead of about 700, built
+781 pipelines and ran 37.6 FPS. The repeat (once-d) was normal. The cause
+was not established. Single runs, opponents can vary, shared driver cache.
+`scripts/test/disc_pipeline_scope.py` now also covers the one-time step
+(runs once after a finished pass, retries on a failed write, skipped with
+a diagnostic mode or another target).
+
 **2026-12-17, 02.11 race-only pipeline preparation (opt-in).**
 
 `GT5P_DISC_PIPELINES=2` includes any recipe seen in a race (also shared

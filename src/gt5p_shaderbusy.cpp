@@ -235,10 +235,10 @@ void paint_disc_page(Badge& b, HDC dc)
     if (rd > rt) rd = rt; if (bd > bt) bd = bt;
     fill(dc, x0 + 1, y0 + 80, x1 - 1, y0 + 81, grey(76));
     page_row(dc, fRow, x0 + 28, x1 - 28, y0 + 92, L"Game disc", stage >= 2 ? rt : rd, rt);
-    page_row(dc, fRow, x0 + 28, x1 - 28, y0 + 122, L"Shaders", bd, bt);
+    page_row(dc, fRow, x0 + 28, x1 - 28, y0 + 122, stage == 4 ? L"Race pipelines" : stage == 5 ? L"Pipelines" : L"Shaders", bd, bt);
     fill(dc, x0 + 28, y0 + 156, x1 - 28, y0 + 157, grey(50));
     /* Reading is about a tenth of the time. */
-    const double frac = stage <= 1 ? (rt > 0 ? 0.1 * rd / rt : 0) : 0.1 + 0.9 * (bt > 0 ? (double)bd / bt : 1);
+    const double frac = stage >= 4 ? (bt > 0 ? (double)bd / bt : 0) : stage <= 1 ? (rt > 0 ? 0.1 * rd / rt : 0) : 0.1 + 0.9 * (bt > 0 ? (double)bd / bt : 1);
     gt_bar(dc, x0 + 28, y0 + 166, x1 - 28, y0 + 184, frac);
     if (!s_page_began) s_page_began = now;
     if (stage >= 2 && !s_build_began) s_build_began = now;
@@ -250,6 +250,7 @@ void paint_disc_page(Badge& b, HDC dc)
     text_in(dc, fNote, x0 + 28, y0 + 188, x1 - 28, y0 + 208, grey(150), left, DT_LEFT);
     text_in(dc, fBig, x0 + 28, y0 + 188, x1 - 28, y0 + 208, grey(236), std::to_wstring((int)(100.0 * frac)) + L"%", DT_RIGHT);
     text_in(dc, fNote, x0 + 28, y0 + 214, x1 - 28, y0 + 232, grey(130),
+            stage >= 4 ? std::wstring(L"Saving graphics pipelines for faster race loading.") :
             stage == 3 ? std::wstring(L"Finishing the shaders already started...")
                        : std::wstring(L"Once per version or graphics driver. Only new shaders are built next time."), DT_LEFT);
     fill(dc, x0 + 1, y1 - 34, x1 - 1, y1 - 33, grey(76));
