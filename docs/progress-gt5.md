@@ -1,5 +1,40 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-16, 0.6.3 shader work: seeding the driver with a pixel shader (runtime D3D12 backend, diagnostic).**
+
+Question: does the driver keep a pixel shader's native compile across vertex
+shaders and render state, so one throwaway pipeline per new pixel shader
+(built with a generic vertex shader and a fixed state) makes its real
+pipelines cheap? `RSX_PSO_SEED` (default off) builds that pipeline before the
+first uncached build of each new pixel shader and logs `[pso-seed] seed_ms=
+real_ms= vsnew=`. Modes: `1` generic vertex shader with the real state, `2`
+generic vertex shader and a fixed state (one R8G8B8A8 target, no depth, no
+blend, one sample), `3` real vertex shader and the fixed state. The generic
+vertex shader has no inputs and no resources and writes the full guest
+output signature (`SV_Position`, `COLOR0/1`, `FOG`, `TEXCOORD0-9`), so it
+links with any guest pixel shader under the guest root signature.
+`RSX_PSO_SEED_AB=1` seeds only half of the new pixel shaders (a hash bit) and
+logs the other half unseeded, as a same-run control.
+
+One cold Monza run, mode 2 with the control (`seed2`), real builds of a new
+pixel shader:
+
+| | vertex shader known | vertex shader new |
+| --- | --- | --- |
+| Unseeded, median (mean) | 60.9 ms (82.4), n=114 | 114.9 ms (124.5), n=97 |
+| Seeded, median (mean) | 0.6 ms (2.7), n=120 | 60.7 ms (66.1), n=95 |
+| The seed itself, median | 55.7 ms | 50.6 ms |
+
+0 seed and 0 real failures, 0 PSO FAIL. The driver compiles and keeps each
+shader stage by itself; linkage and render state cost almost nothing. A
+pixel shader can be prepared without knowing its vertex shader or state, and
+the vertex shader's half of a new pair (about 55-60 ms) is separate, so it
+can presumably be seeded the same way with a generic pixel shader (not
+measured). Seeding inside the build call only moves the cost; the gain comes
+from doing it earlier (when a pixel shader's DXBC is ready, at loading, or
+for the whole disc once). Persistence of the seeded compile across boots in
+the driver's disk cache is not measured.
+
 **2026-12-16, 0.6.3 shader work, step 5: repeat loads, driver pipeline cost, cheaper pending draws (runtime D3D12 backend).**
 
 01.04 Monza route (menus, car list, race), private caches. A cold driver
