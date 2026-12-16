@@ -89,7 +89,7 @@ if ($FrameTest) {
     if (-not $PSBoundParameters.ContainsKey("Seconds")) { $Seconds = 60 }
     if (-not $PSBoundParameters.ContainsKey("RaceShots")) { $RaceShots = 20 }
 }
-$set = @{ GT5P_NO_SETTINGS = "1"; FS_HIDE = "grim/file/contents"; PS3_VERBOSE = "0";
+$set = @{ GT5P_NO_SETTINGS = "1"; GT5P_MOUSE_POINTER = "0"; FS_HIDE = "grim/file/contents"; PS3_VERBOSE = "0";
           GT5P_PROFVIEW = "0"; PAD_HOLD = $hold; GT5P_RESOLUTION = "720p";
           RSX_MSAA = "2"; GT5P_PRESENT_PROF = "1"; RSX_PSO_TIMING = "1" }
 if ($FrameTest) { $set["GT5P_FRAME_LOG"] = (Join-Path $dir "$Tag.frames.csv") }

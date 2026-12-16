@@ -57,7 +57,7 @@ function Watch-Presents($Proc, $Tail, [double]$Sec) {
 try {
 $results = @(); $stalls = 0; $total = [Diagnostics.Stopwatch]::StartNew()
 for ($i = 1; $i -le $N; $i++) {
-    $set = @{ GT5P_NO_SETTINGS = "1"; FS_HIDE = "grim/file/contents"; PS3_VERBOSE = "0"; PAD_HOLD = $Hold; GT5P_PRESENT_PROF = "1" }
+    $set = @{ GT5P_NO_SETTINGS = "1"; GT5P_MOUSE_POINTER = "0"; FS_HIDE = "grim/file/contents"; PS3_VERBOSE = "0"; PAD_HOLD = $Hold; GT5P_PRESENT_PROF = "1" }
     foreach ($v in $Vars) { $k, $val = "$v" -split "=", 2; $set[$k] = $val }
     Remove-Item Env:PS3_HEADLESS -ErrorAction SilentlyContinue
     foreach ($k in $set.Keys) { Set-Item "Env:$k" $set[$k] }
