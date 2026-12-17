@@ -1,4 +1,5 @@
 """Check player staging/ZIP output and refusal paths without game/dependency binaries."""
+import shutil
 import hashlib
 import importlib.util
 import json
@@ -172,3 +173,27 @@ efiles, egen = {}, {}
 package.collect_dlss(empty_build, dlss_deps, efiles, egen)
 assert not efiles and not egen
 print('PASS: optional DLSS/DLSS-G plug-in packaging, rel/ hash verification, and clean skip when absent')
+
+# Optional AMD FSR plug-in: AMD's pinned signed DLL + MIT licence, refuses any other DLL.
+ffx = ROOT/'third_party/fidelityfx'
+if (ffx/'amd_fidelityfx_dx12.dll').is_file() and (ffx/'LICENSE.txt').is_file():
+    fsr_build = work/'fsr-build'; (fsr_build/'licenses/fidelityfx').mkdir(parents=True)
+    (fsr_build/'pt5_upscale_fsr.dll').write_bytes(bytes(pe) + b'FSR-PLUGIN')
+    shutil.copyfile(ffx/'amd_fidelityfx_dx12.dll', fsr_build/'amd_fidelityfx_dx12.dll')
+    shutil.copyfile(ffx/'LICENSE.txt', fsr_build/'licenses/fidelityfx/LICENSE.txt')
+    ffiles, fgen = {}, {}
+    package.collect_fsr(fsr_build, ffiles, fgen)
+    assert set(ffiles) == {'pt5_upscale_fsr.dll', 'amd_fidelityfx_dx12.dll', 'licenses/FidelityFX-SDK-LICENSE.txt'}
+    assert 'v1.1.4' in fgen['licenses/AMD-FSR-NOTICE.txt']
+    (fsr_build/'amd_fidelityfx_dx12.dll').write_bytes(bytes(pe) + b'OTHER-AMD')
+    try:
+        package.collect_fsr(fsr_build, {}, {})
+        raise AssertionError('Expected refusal for an unpinned amd_fidelityfx_dx12.dll')
+    except ValueError:
+        pass
+    nfiles, ngen = {}, {}
+    package.collect_fsr(empty_build, nfiles, ngen)
+    assert not nfiles and not ngen
+    print('PASS: optional FSR plug-in packaging, pinned AMD DLL and licence, and clean skip when absent')
+else:
+    print('SKIP: FSR packaging (run scripts/get_fidelityfx.py first)')

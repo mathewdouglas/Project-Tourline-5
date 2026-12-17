@@ -1,5 +1,15 @@
 # AGENTS.md
 
+FSR 3.1 upscaler (2026-12-18, 0.7.0 start, runtime + `src/pt5_upscale_fsr.cpp`).
+`RSX_UPSCALER=fsr` (F1 VIDEO > Upscaler, `video.upscaler`) loads
+`pt5_upscale_fsr.dll` through the same plug-in ABI as DLSS (eval struct
+gained camera near/far/FOV from `fg_extract_camera`). Same motion vectors,
+depth, jitter, scales and LOD bias as DLSS: no new shader variants. FFX has
+no R16G16B16A16_UNORM or R24G8 input, so the plug-in compute-copies colour
+and depth to float. AMD DLL and headers: `scripts/get_fidelityfx.py`
+(SDK v1.1.4, pinned SHA-256). 2.11 Monza warm: FSR 50.7 FPS, DLSS 50.0.
+FG stays DLSS-only. See progress-gt5.md.
+
 Race compiles after the disc pass (2026-12-17, cold 2.11 Monza and HSR,
 ultrawide 4x MSAA FG). The per-draw shadow unit table (`FPDYN_N`) held
 16,384 programs, so a full pass built the last 6,000 without their units

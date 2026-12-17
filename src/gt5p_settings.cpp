@@ -238,7 +238,7 @@ bool gt5p_player_name_ok(const std::string& v)
 bool known_key(std::string_view section, std::string_view key)
 {
     static const struct { const char* section; const char* key; } kKnown[] = {
-        {"video", "resolution"},     {"video", "msaa"},           {"video", "dlss"}, {"video", "frame_gen"}, {"video", "aspect"},
+        {"video", "resolution"},     {"video", "msaa"},           {"video", "dlss"}, {"video", "upscaler"}, {"video", "frame_gen"}, {"video", "aspect"},
         {"video", "window"}, {"video", "shader_compiler"},
         {"video", "vsync"}, {"video", "vrr"}, {"video", "shader_cache"},
         {"video", "shader_indicator"}, {"video", "preload_indicator"}, {"video", "fps_indicator"}, {"video", "shader_precompile"}, {"video", "shader_warmup"}, {"video", "shader_warmup_before_start"}, {"video", "disc_shaders"}, {"video", "pipeline_async"}, {"video", "race_preload"}, {"video", "shader_interp"},
@@ -427,6 +427,11 @@ void parse_into(const toml::table& tbl, Gt5pSettings& s)
         if (c >= 0) s.dlss_mode = c;
         else warn("video.dlss must be \"off\", \"dlaa\", \"quality\", \"balanced\", \"performance\" or \"ultra\"; keeping the default");
     }
+    if (auto n = tbl["video"]["upscaler"]) {
+        const auto v = n.value<std::string>();
+        if (v && (*v == "dlss" || *v == "fsr")) s.upscaler = *v == "fsr";
+        else warn("video.upscaler must be \"dlss\" or \"fsr\"; keeping the default");
+    }
     if (auto n = tbl["video"]["frame_gen"]) {
         const auto v = n.value<std::string>();
         const int c = v ? fg_code(v->c_str()) : -1;
@@ -601,6 +606,7 @@ void apply_env(const Gt5pSettings& s)
     snprintf(buf, sizeof buf, "%d", s.msaa);
     set_default_env("RSX_MSAA", buf);
     if (s.dlss_mode > 0 && s.dlss_mode < 6) set_default_env("RSX_AA", kDlssEnv[s.dlss_mode]);
+    if (s.upscaler == 1) set_default_env("RSX_UPSCALER", "fsr");
     if (s.frame_gen > 0 && s.frame_gen < 4) set_default_env("RSX_FG", kFgNames[s.frame_gen]);
     if (s.ultrawide) set_default_env("GT5P_ULTRAWIDE", "1");
     if (s.borderless) set_default_env("RSX_WINDOW_MODE", "borderless");
@@ -708,6 +714,7 @@ void reflect_env(Gt5pSettings& s)
     } else if (const char* d = getenv("RSX_DLAA"); d && d[0] == '1') {
         s.dlss_mode = 1;
     }
+    if (const char* e = getenv("RSX_UPSCALER")) s.upscaler = !_stricmp(e, "fsr");
     if (const char* e = getenv("RSX_FG")) {
         const int c = fg_code(e);
         if (c >= 0) s.frame_gen = c;
@@ -879,9 +886,12 @@ bool gt5p_settings_save(const Gt5pSettings& s, const std::string& path)
          "# Antialiasing samples for what the game antialiases: 1 (off), 2, 4 or 8.\n"
          "# The console used 2. [RSX_MSAA]\n"
          "msaa = " << s.msaa << "\n"
-         "# NVIDIA DLAA / DLSS Super Resolution (RTX GPU + pt5_upscale_dlss.dll + nvngx_dlss.dll):\n"
+         "# Native AA (DLAA) or upscaling with the upscaler below (Native AA with FSR):\n"
          "# \"off\", \"dlaa\", \"quality\", \"balanced\", \"performance\" or \"ultra\". [RSX_AA]\n"
          "dlss = \"" << kDlssNames[s.dlss_mode >= 0 && s.dlss_mode < 6 ? s.dlss_mode : 0] << "\"\n"
+         "# Upscaler: \"dlss\" (NVIDIA RTX, pt5_upscale_dlss.dll) or \"fsr\" (AMD FSR 3.1, any\n"
+         "# DirectX 12 GPU, pt5_upscale_fsr.dll). Takes effect after a restart. [RSX_UPSCALER]\n"
+         "upscaler = \"" << (s.upscaler == 1 ? "fsr" : "dlss") << "\"\n"
          "# NVIDIA DLSS Frame Generation (RTX 40/50 + nvngx_dlssg.dll + HAGS):\n"
          "# 2x needs a display of about 120 Hz (3x 175, 4x 240); below that it pauses.\n"
          "# \"off\", \"2x\", \"3x\" or \"4x\". [RSX_FG]\n"

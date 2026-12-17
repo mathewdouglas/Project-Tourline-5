@@ -87,6 +87,18 @@ by this port's licence. Removing them disables DLSS/DLAA/Frame Generation
 cleanly; the port continues to run with native MSAA.
 '''
 
+FSR_NOTICE = '''AMD FSR 3.1 (FidelityFX SDK)
+============================
+
+pt5_upscale_fsr.dll is an optional dynamic plug-in built from this port's
+source (src/pt5_upscale_fsr.cpp) that bridges the renderer to AMD's
+FidelityFX API. amd_fidelityfx_dx12.dll is AMD's unmodified, signed release
+binary from FidelityFX SDK {version}, distributed under the MIT licence in
+FidelityFX-SDK-LICENSE.txt. It is AMD's and is not covered by this port's
+licence. Removing it disables FSR cleanly; the port continues to run with
+native MSAA or DLSS.
+'''
+
 
 def sha(path):
     h = hashlib.sha256()
@@ -173,6 +185,27 @@ def collect_dlss(build, deps, files, generated):
                    if has_fg else 'nvngx_dlss.dll is an unmodified release redistributable binary'))
 
 
+def collect_fsr(build, files, generated):
+    """Add the optional AMD FSR plug-in, AMD's signed DLL and its MIT licence when built."""
+    plugin = build / 'pt5_upscale_fsr.dll'
+    if not plugin.is_file():
+        return
+    import importlib.util
+    spec = importlib.util.spec_from_file_location('get_fidelityfx', ROOT / 'scripts/get_fidelityfx.py')
+    ffx = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(ffx)
+    files['pt5_upscale_fsr.dll'] = pe_x64(plugin)
+    amd = pe_x64(build / 'amd_fidelityfx_dx12.dll')
+    if sha(amd) != ffx.FILES['PrebuiltSignedDLL/amd_fidelityfx_dx12.dll']:
+        raise ValueError('amd_fidelityfx_dx12.dll beside the engine is not the pinned FidelityFX SDK ' + ffx.VERSION + ' DLL')
+    files['amd_fidelityfx_dx12.dll'] = amd
+    lic = regular(build / 'licenses/fidelityfx/LICENSE.txt')
+    if sha(lic) != ffx.FILES['LICENSE.txt']:
+        raise ValueError('FidelityFX licence beside the engine is not the pinned ' + ffx.VERSION + ' text')
+    files['licenses/FidelityFX-SDK-LICENSE.txt'] = lic
+    generated['licenses/AMD-FSR-NOTICE.txt'] = FSR_NOTICE.format(version=ffx.VERSION)
+
+
 def collect(args, version):
     build = args.build_dir.resolve()
     cache = regular(build / 'CMakeCache.txt').read_text(encoding='utf-8', errors='replace')
@@ -223,6 +256,7 @@ def collect(args, version):
                  lic + 'MSVC-NOTICE.txt': MSVC_NOTICE.format(folder=vc.name if vc.name else str(vc)),
                  lic + 'at3_standalone-NOTICE.txt': AT3_NOTICE.format(version=version)}
     collect_dlss(build, deps, files, generated)
+    collect_fsr(build, files, generated)
     # Glyph art (Kenney, CC0) and its manifest: explicit extensions only.
     glyphs = ROOT / 'assets/glyphs'
     for p in sorted(glyphs.rglob('*')):
@@ -326,6 +360,8 @@ def main():
                f'elf_sha256={sha(elf)}\nengine_sha256={sha(files[ENGINE])}\n')
     if args.pgo_profile:
         release += f'pgo_profile_sha256={sha(regular(args.pgo_profile))}\n'
+    if 'pt5_upscale_fsr.dll' in files:
+        release += f'fsr_plugin_sha256={sha(files["pt5_upscale_fsr.dll"])}\n'
     if 'pt5_upscale_dlss.dll' in files:
         release += f'dlss_plugin_sha256={sha(files["pt5_upscale_dlss.dll"])}\n'
     # volmap=1: the engine serves virtual-install records (launcher/volmap.h).

@@ -775,6 +775,28 @@ if(WIN32)
                     "$<TARGET_FILE_DIR:pt5_upscale_dlss>/nvngx_dlssg.dll")
         endif()
     endif()
+    # Optional AMD FSR 3.1 plug-in (pt5_upscale_fsr.dll, RSX_UPSCALER=fsr). Built only
+    # when scripts/get_fidelityfx.py has fetched the pinned FidelityFX SDK v1.1.4 files
+    # (MIT) into third_party/fidelityfx (gitignored). The plug-in loads AMD's signed
+    # amd_fidelityfx_dx12.dll at run time; the build copies it and the licence beside it.
+    set(GT5P_FFX_DIR "${CMAKE_SOURCE_DIR}/third_party/fidelityfx")
+    if(EXISTS "${GT5P_FFX_DIR}/include/ffx_api/ffx_upscale.h" AND EXISTS "${GT5P_FFX_DIR}/amd_fidelityfx_dx12.dll")
+        add_library(pt5_upscale_fsr SHARED src/pt5_upscale_fsr.cpp)
+        target_include_directories(pt5_upscale_fsr PRIVATE
+            "${GT5P_FFX_DIR}/include"
+            "${PS3RECOMP_DIR}/libs/video")
+        target_compile_definitions(pt5_upscale_fsr PRIVATE _CRT_SECURE_NO_WARNINGS)
+        target_compile_options(pt5_upscale_fsr PRIVATE /EHsc /utf-8)
+        target_link_libraries(pt5_upscale_fsr PRIVATE d3d12 d3dcompiler)
+        add_custom_command(TARGET pt5_upscale_fsr POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                "${GT5P_FFX_DIR}/amd_fidelityfx_dx12.dll"
+                "$<TARGET_FILE_DIR:pt5_upscale_fsr>/amd_fidelityfx_dx12.dll"
+            COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:pt5_upscale_fsr>/licenses/fidelityfx"
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                "${GT5P_FFX_DIR}/LICENSE.txt" "${GT5P_FFX_DIR}/VERSION.txt"
+                "$<TARGET_FILE_DIR:pt5_upscale_fsr>/licenses/fidelityfx")
+    endif()
     # SDL2.dll is loaded at run time, if present, to read controllers XInput
     # does not know. scripts/get_sdl2.ps1 fetches it into third_party/.
     if(EXISTS "${CMAKE_SOURCE_DIR}/third_party/SDL2.dll")

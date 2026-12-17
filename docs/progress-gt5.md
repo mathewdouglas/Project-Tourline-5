@@ -1,5 +1,45 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-18, FSR 3.1 upscaler (0.7.0 start).**
+
+The user asked to start FSR for 0.7.0, with the same motion vector data as
+DLSS so no shader variants are added.
+
+- Plug-in `src/pt5_upscale_fsr.cpp` (`pt5_upscale_fsr.dll`, CMake target
+  built when `third_party/fidelityfx` exists) implements the existing
+  upscaler ABI v1 on FidelityFX API 3.1.4 (`amd_fidelityfx_dx12.dll`,
+  Authenticode-signed by AMD, SDK v1.1.4, MIT). `scripts/get_fidelityfx.py`
+  fetches the DLL, headers and licence by pinned SHA-256; packaging checks
+  them and adds `licenses/FidelityFX-SDK-LICENSE.txt` and an AMD notice.
+- Backend: `RSX_UPSCALER=fsr` picks the DLL; everything else is the DLSS
+  path (`mv_on()` is 2 for any upscaler mode, so the motion-vector shader
+  variants are shared). Scales stay the DLSS ones (Balanced 0.58, not
+  FSR's 1/1.7) because the LOD bias is baked into the root signature and
+  every pipeline key. `Pt5UpscaleEval` gained `has_camera`, `cam_near`,
+  `cam_far`, `cam_fov_v` at the end (older plug-ins check `struct_size`).
+- Format gaps: FFX has no `R16G16B16A16_UNORM` surface and reads R24G8
+  depth as `R32_UINT`, so the plug-in copies colour to RGBA16F and depth to
+  R32F in compute and copies the float output back into the backend's UAV.
+  Conventions match ours: jitter in render pixels, motion vectors
+  prev-minus-current in pixels, scale (1,1), standard Z, LDR, exposure 1.
+- Results, 2.11 Monza bench (`scratch/rom.ps1`), 720p, Quality (852x480 to
+  1280x720), private relink of the 0.6.4 objects:
+
+  | Run | Cache | FPS | late | p99 | Compiles (race) |
+  |---|---|---:|---:|---:|---:|
+  | DLSS | cold | 24.6 | | | 2,894 (578) |
+  | FSR | warm | 49.8 | 22.1% | 42.5 ms | 359 (19) |
+  | DLSS | warm | 50.0 | 22.7% | 35.2 ms | 159 (0) |
+  | FSR | warm again | 50.7 | 19.8% | 35.2 ms | 8 (3) |
+
+  The first FSR run's compiles were the cold run's leftovers; the second
+  shows the same steady state as DLSS (the 3 race compiles are 2.11's
+  random opponents). 0 PSO FAIL, 0 CMD_CHECK, 0 FFX errors. Picture matches
+  DLSS in colour and brightness, HUD intact.
+- Open: jitter-sign check by image error, `RSX_FSR_COLOR` ldr against srgb,
+  ultrawide and 1440p, 01.04, reactive mask, FSR Frame Generation (FG stays
+  DLSS-only for now), packaged release check.
+
 **2026-12-17, the race's own shader compiles after a cold disc pass (after 0.6.4).**
 
 The user asked for the 54 uncovered slow driver builds from the final
