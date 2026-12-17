@@ -1,5 +1,48 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-17, disc pass with frame generation: motion-vector variants (after 0.6.3).**
+
+The user's 0.6.3 install (2.11, 1440p ultrawide, 4x MSAA, frame generation
+2x, anisotropy 16) compiled over 1,000 shaders and pipelines loading Spa.
+Its log: disc pass done (`race=1`), race profile `loaded 0 missing 1166`,
+race prewarm `ready=0 rejected=4096` (its 0.6.2 race recipes, stale after
+the 0.6.3 root signature change: once).
+
+2.11 Monza, release exe, one boot each (`scratch/pv/<tag>`):
+
+| run | race driver builds | driver ms | race compiles | FPS | late |
+|---|---:|---:|---:|---:|---:|
+| defaults, empty cache, full pass (`fresh211`) | 194 | 257 | 84 | 49.7 | 22.8% |
+| user's settings, FG off (`uw211b`) | 900 | 688 | 84 | 46.8 | 31.6% |
+| user's settings, FG 2x (`uw211a`) | 884 | 58,427 | 377 | 28.7 | 89.9% |
+| user's settings, FG 2x, this fix (`uwmv1`, relink) | 935 | 12,183 | 90 | 41.9 | 45.2% |
+
+- A new player at default settings gets what the release notes say: the
+  empty-cache pass makes the race profile load (997) and the race is cheap.
+- Ultrawide changes vertex shader text (edge stretch, `rsx_vp_decompiler.c`
+  `RSX_ULTRAWIDE`), so the profile (learned at 16:9) names shaders an
+  ultrawide cache never has: `missing` on the user's install, and with a
+  default cache the loaded pipelines are not the ones drawn (900 builds).
+  The pass compiles at the player's settings, so the builds stay seeded
+  (0.7 s in all). Not changed.
+- Frame generation (and DLSS) turn on motion vectors: scene draws use the
+  `MV_CMASK_RT` pixel shader variant (one more output, `mv_wrap_hlsl`) with an
+  R16G16_FLOAT target. The pass built only the plain variant. Now, with
+  motion vectors on, it also compiles and seeds the motion-vector variant
+  (`RSX_DISC_MV=0` old), the disc tag includes motion vectors only when on
+  (players without FG/DLSS keep their tag; turning FG on runs one top-up
+  pass), and a seed of a pixel shader with a two-channel output past target 0
+  binds its targets (`RSX_PSO_SEED_OUTPUTS=0` one RGBA8 target).
+- Cost: the pass seeds 39,941 pixel shaders instead of 19,978 (12.8 min
+  instead of 6.6 on this PC, on a cache that had the plain variants).
+- Left: 209 race builds over 5 ms (11.6 s). 119 of them use a pixel shader
+  that built fast elsewhere and 198 a state that did: a shader-state pair the
+  seed does not cover. Hypothesis, not tested: draws that do not write the
+  motion-vector target (`MV_CMASK_WR` off, write mask 0) make the driver
+  compile the variant again.
+- `GT5BOOT_MENU_LIMIT=<s>` (gt5boot.ps1) waits longer for the menu, for a
+  first-start pass in a harness run.
+
 **2026-12-17, race pipeline step: missing cache files no longer block the marker.**
 
 On the 0.6.3 release candidate both engines loaded their lists with 0

@@ -153,7 +153,8 @@ $p = Start-Process -FilePath $Exe -WorkingDirectory $root -PassThru `
     -RedirectStandardOutput "$dir\$Tag.out" -RedirectStandardError "$dir\$Tag.err"
 foreach ($k in $set.Keys) { Remove-Item "Env:$k" -ErrorAction SilentlyContinue }
 $tl = New-LogTail "$dir\$Tag.out"
-$limit = if ($Fresh -or $FreshSave) { 600 } else { 240 }
+# GT5BOOT_MENU_LIMIT=<s>: a longer wait for the menu, e.g. a first-start disc shader pass.
+$limit = if ($env:GT5BOOT_MENU_LIMIT) { [int]$env:GT5BOOT_MENU_LIMIT } elseif ($Fresh -or $FreshSave) { 600 } else { 240 }
 $ms = if ($Movie) { "installed00.dat" } else { "MusicDecode" }
 $tm = Wait-Milestone $p $tl $ms $limit
 if ($Route -ne 'menu' -or $FrameTest -or $ShotsFrom -in @('TrackList', 'CarList', 'RaceLoad', 'RaceGrid', 'RaceStart')) {
