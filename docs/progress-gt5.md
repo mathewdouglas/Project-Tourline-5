@@ -1,5 +1,7 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-17, release 0.6.4 (hotfix).** Tag `v0.6.4` = `14b8e64`: the motion-vector disc pass fix below. Built by `clean_build.py` from fresh clones with 0.6.3's training profiles (`51bbb99`; 0 functions lost their counts on either engine, 1,296 without a record). No release gate, no new measurements beyond the entry below, at the user's request. ZIP `project-tourline-5-v0.6.4-windows-x64.zip`, 134 files, 229,315,861 bytes, SHA-256 `8c91c569bf09688340472e57b1a38c9fa7dea052d7ab08aa223435c4ddc2c8c3`; Defender 0 threats; VirusTotal not run.
+
 **2026-12-17, disc pass with frame generation: motion-vector variants (after 0.6.3).**
 
 The user's 0.6.3 install (2.11, 1440p ultrawide, 4x MSAA, frame generation
