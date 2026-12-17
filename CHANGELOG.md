@@ -5,6 +5,19 @@ versions follow [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.6.4] - 2026-12-17
+
+Hotfix for players with Frame Generation or DLSS on: 0.6.3's shader pass did not build the shader variants those features draw with, so races still compiled hundreds of shaders.
+
+### Fixed
+
+- **Shader pass with Frame Generation or DLSS (`01.04` and `2.11`):** with either on, scene draws use a motion-vector version of each pixel shader (one more output), which the 0.6.3 pass never built. The pass now also builds and prepares that version (`RSX_DISC_MV=0` turns it off), and the graphics driver is warmed up with the motion-vector target bound, as races use it (`RSX_PSO_SEED_OUTPUTS=0` old). Players without Frame Generation or DLSS keep their finished pass; with either on, the pass runs once more at the next start and takes about twice as long (about 13 minutes on a 6-core CPU). 2.11 Monza at 3440x1440, 4x MSAA, Frame Generation 2x: race shader compiles 377 -> 90, driver build time 58.4 -> 12.2 s, 28.7 -> 41.9 FPS.
+
+### Known limits
+
+- Measured on 2.11 only; 01.04 runs the same renderer code. Built without the release gate.
+- With Frame Generation on, about 200 race pipelines still take over 5 ms to build (12 s in all on the test above, against under 1 s with it off).
+- The saved race pipeline list was learned at 16:9 without Frame Generation; ultrawide and Frame Generation players build those pipelines during the race instead (quickly, without Frame Generation).
 ## [0.6.3] - 2026-12-17
 
 Shader stutter update for both engines: the game's shaders are built from your own GT5 disc once, before the game starts, and the pipelines a race needs are saved, so first visits and race starts compile far less.
