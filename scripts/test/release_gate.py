@@ -325,6 +325,9 @@ def run_scene_once(scene: str, exe: Path, tag: str, csv_out: Path, out_dir: Path
             "-Settle", "16", "-Gap", "23", "-SampleDelay", "2",
             f"GT5P_ROOT={root211}", f"PS3_VFS_ROOT={root211}",
             f"RSX_SHADER_CACHE={sc211s}", f"PAD_MILESTONE_FILES={screens211}",
+            # The staged harness predates these defaults in gt5boot.ps1: no disc
+            # shader pass before start (0.6.3) and no mouse pointer (0.6.2).
+            "GT5P_DISC_SHADERS=0", "GT5P_MOUSE_POINTER=0",
             "RSX_CLOCK_EA=0x422F16BC", f"RSX_FRAME_CSV={csv_out}",
             "RSX_PRESENT_SYNC=0", "RSX_VRR=0", "RSX_FG=0", "RSX_GPU_TIME=1",
             "GT5P_PRESENT_PROF=0", "RSX_DRAWPROF=0", "RSX_REPLAYPROF=0",
