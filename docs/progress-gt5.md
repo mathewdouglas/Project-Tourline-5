@@ -1,10 +1,10 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
-**2026-12-18, issues #121 and #122 (2.11, code only, not run).**
+**2026-12-18, issues #121 and #122 (2.11; one partial run).**
 
 The user asked for both, with no test runs before asking.
 
-- #122 (0.6.4, 2.11 + Master Mod 2.0.0, Arcade time trial, Nordschleife,
+- #122 (0.6.4, 2.11 + Master Mod 2.0.0, Arcade time trial, Nürburgring,
   Nissan GT-R; exit code 1, the same scenario as #119). Log:
   `[guest-eh] St12length_error caught by 0x009DA95C at pad 0x009DAC9C
   (selector 2, 13 frame(s) up, 7 cleanup(s) skipped)`, then a TTY write of
@@ -37,6 +37,16 @@ The user asked for both, with no test runs before asking.
   either fix the cause or arm the outer handler (`guest_eh.catch_sites`).
   Callers of the wrapper: 0x009DB208, 0x009DB374, 0x00A4E794, 0x00A4EC6C.
   Syntax-checked only (clang-cl `-fsyntax-only`); not built or run.
+- Run (`D:\pt5-070\gt5_211-eh.exe`, 0.6.4 rc-211 objects relinked with the
+  new `gt5p_guest_eh.cpp`; Master Mod as a read-only `PS3_FS_OVERLAY`,
+  isolated root, 720p, no wheel): Arcade > Time Trial > Nürburgring GP/D,
+  Calsonic IMPUL GT-R '08, Driving Options popup (Transmission marker),
+  race loaded, Driving Options opened again from the pre-race menu. No
+  `[guest-eh]` line, no exit. The process then ended with no log line, no
+  minidump and no exit chain, about 8 min in; most likely ended from
+  outside (the test shell was reset), not established. Not reproduced
+  yet; the reporter changed Driving Options with `[wheel] enabled` (the
+  emulated G27 adds wheel transmission choices), not yet tried.
 - #121 (0.6.3, 2.11 + Master Mod, 4K, DLSS Quality, FG 4x, MSAA 1x):
   "the spraying of the colour in GT Auto is not rendered properly". The
   report's screenshot shows only the GT Auto menu page and the log has
