@@ -36,6 +36,14 @@ DLSS so no shader variants are added.
   shows the same steady state as DLSS (the 3 race compiles are 2.11's
   random opponents). 0 PSO FAIL, 0 CMD_CHECK, 0 FFX errors. Picture matches
   DLSS in colour and brightness, HUD intact.
+- Automatic choice (user request, same day): `RSX_UPSCALER` unset or `auto`
+  (the new default, F1 "Automatic") picks DLSS when the adapter's DXGI
+  vendor is NVIDIA (or unknown) and falls back to FSR if the DLSS plug-in is
+  missing or its init fails (non-RTX: NGX reports SuperSampling not
+  available); other vendors go straight to FSR. `dlss`/`fsr` override with
+  no fallback. RTX 4060 boot: DLSS chosen; same boot with
+  `pt5_upscale_dlss.dll` hidden: "DLSS unavailable ... uses AMD FSR", FSR
+  context ready. A non-NVIDIA adapter and a GTX card are not tested here.
 - Open: jitter-sign check by image error, `RSX_FSR_COLOR` ldr against srgb,
   ultrawide and 1440p, 01.04, reactive mask, FSR Frame Generation (FG stays
   DLSS-only for now), packaged release check.

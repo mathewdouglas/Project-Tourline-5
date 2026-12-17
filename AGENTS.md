@@ -1,8 +1,9 @@
 # AGENTS.md
 
 FSR 3.1 upscaler (2026-12-18, 0.7.0 start, runtime + `src/pt5_upscale_fsr.cpp`).
-`RSX_UPSCALER=fsr` (F1 VIDEO > Upscaler, `video.upscaler`) loads
-`pt5_upscale_fsr.dll` through the same plug-in ABI as DLSS (eval struct
+`RSX_UPSCALER=auto|dlss|fsr` (F1 VIDEO > Upscaler, `video.upscaler`; auto
+default: DLSS on adapter vendor 0x10DE, FSR on others or when the DLSS
+plug-in fails to start; dlss/fsr force one) loads `pt5_upscale_fsr.dll` through the same plug-in ABI as DLSS (eval struct
 gained camera near/far/FOV from `fg_extract_camera`). Same motion vectors,
 depth, jitter, scales and LOD bias as DLSS: no new shader variants. FFX has
 no R16G16B16A16_UNORM or R24G8 input, so the plug-in compute-copies colour
