@@ -1,5 +1,18 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-17, race pipeline step: missing cache files no longer block the marker.**
+
+On the 0.6.3 release candidate both engines loaded their lists with 0
+mismatches (01.04 999, 2.11 998), but 1-2 loaded pipelines had no recipe
+or driver blob of their own: they were already resident from another
+source in that boot, so nothing was written for them. Registration then
+returned failure, the marker stayed without `race=1` and the step would
+have run again (4-7 s) at every start. Every pipeline with files was
+indexed (checked against the cache). Now such entries are skipped and
+built on demand as before; only a failed index write asks for a retry.
+Relinked 01.04 check on a copy of sc-disc1 (fix104): 999 loaded, 997
+indexed, 2 skipped, marker `race=1`, Monza 57.3 FPS.
+
 **2026-12-17, 01.04 race pipelines saved once (same feature as 02.11).**
 
 01.04 now has its own numeric profile, `src/gt5p_disc_pipelines_v104.inc`
