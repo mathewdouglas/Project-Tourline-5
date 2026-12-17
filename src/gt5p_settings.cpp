@@ -486,7 +486,11 @@ void parse_into(const toml::table& tbl, Gt5pSettings& s)
         if (v && *v >= 0 && *v <= 2) s.trigger_curve = (int)*v;
         else warn("input.trigger_curve must be an integer from 0 to 2; keeping the default");
     }
-    read_bool(tbl["input"]["adaptive_triggers"], "input.adaptive_triggers", s.adaptive_triggers);
+    if (auto n = tbl["input"]["adaptive_triggers"]) {
+        if (auto b = n.value_exact<bool>()) s.adaptive_triggers = *b ? 1 : 0;
+        else if (n.value<std::string>() == "responsive") s.adaptive_triggers = 2;
+        else warn("input.adaptive_triggers must be false, true or \"responsive\"");
+    }
     read_bool(tbl["input"]["trigger_rumble"], "input.trigger_rumble", s.trigger_rumble);
     read_bool(tbl["input"]["sdl_rumble"], "input.sdl_rumble", s.sdl_rumble);
     if (auto n = tbl["input"]["right_stick_dpad"]) {
@@ -738,7 +742,7 @@ void reflect_env(Gt5pSettings& s)
     }
     if (const char* e = getenv("PAD_ADAPTIVE_TRIGGERS")) {
         char* end; long n = strtol(e, &end, 10);
-        s.adaptive_triggers = *e && !*end && n >= 0 && n <= 1 ? (int)n : 0;
+        s.adaptive_triggers = *e && !*end && n >= 0 && n <= 2 ? (int)n : 0;
     }
     if (const char* e = getenv("PAD_TRIGGER_RUMBLE")) {
         char* end; long n = strtol(e, &end, 10);
@@ -958,8 +962,8 @@ bool gt5p_settings_save(const Gt5pSettings& s, const std::string& path)
          "trigger_deadzone = " << s.trigger_deadzone << "\n"
          "# 0 linear, 1 gentle, 2 quick. [PAD_TRIGGER_CURVE] Restart to apply.\n"
          "trigger_curve = " << s.trigger_curve << "\n"
-         "# Opt-in feedback; unsupported controllers ignore it. [PAD_ADAPTIVE_TRIGGERS] Restart to apply.\n"
-         "adaptive_triggers = " << (s.adaptive_triggers ? "true" : "false") << "\n"
+         "# DualSense false (off), true (fixed) or \"responsive\" (race pedals). [PAD_ADAPTIVE_TRIGGERS=0/1/2] Restart to apply.\n"
+         "adaptive_triggers = " << (s.adaptive_triggers == 2 ? "\"responsive\"" : s.adaptive_triggers ? "true" : "false") << "\n"
          "# Opt-in feedback; unsupported controllers ignore it. [PAD_TRIGGER_RUMBLE] Restart to apply.\n"
          "trigger_rumble = " << (s.trigger_rumble ? "true" : "false") << "\n"
          "# Opt-in feedback; unsupported controllers ignore it. [PAD_SDL_RUMBLE] Restart to apply.\n"

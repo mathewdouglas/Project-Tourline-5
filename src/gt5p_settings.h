@@ -47,7 +47,7 @@ struct Gt5pSettings {
     bool modern_controls = false;  /* last requested mapping, not a boot override */
     int trigger_deadzone = 0;       /* 0..20 percent; rescale the remaining travel */
     int trigger_curve = 0;          /* 0 linear, 1 gentle, 2 quick */
-    bool adaptive_triggers = false; /* fixed DualSense resistance, experimental hardware */
+    int adaptive_triggers = 0; /* DualSense: 0 off, 1 fixed, 2 responsive */
     bool trigger_rumble = false;    /* supported Xbox triggers: existing game motor signals */
     bool sdl_rumble = false;        /* forward game body motors through dynamic SDL2 */
     int right_stick_dpad = 0;       /* 0 off, 1 in_race (RA), 2 always (PAD_RS_DPAD, #90) */

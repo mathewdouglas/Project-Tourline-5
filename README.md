@@ -84,6 +84,10 @@ Press **F1** in-game to open settings (saved in `gt5p_settings.toml` in your sto
 - **CONTROLS, FEEDBACK, WHEEL & WHEEL MAP:** trigger dead zones/curves, optional SDL vibration / Xbox trigger rumble / DualSense trigger resistance, and DirectInput steering wheels with GT5's native force feedback via emulated Logitech G27 (`Auto`, `G29/G923 PS`, `G920/G923 Xbox`, `G25/G27/DFGT`, `Thrustmaster`, `Custom`) plus interactive binding ([docs/wheels.md](docs/wheels.md)).
 - **PATCHES:** optional live gameplay patches (looser chase camera, throttle linearity, 02.11 unlock FPS).
 
+For **DualSense triggers**, enable SDL controllers, select **Responsive** in F1 or the launcher and restart. Use L2 for braking and R2 for acceleration. In races, L2 firms up as you squeeze and R2 has a lighter spring. Turn on vibration in GT5's controller options for brake pulses and extra throttle resistance. These cues use the game's vibration commands and cannot distinguish ABS from wheelspin or bumps. SDL body vibration can stay off.
+
+The default is **Off**. Existing enabled settings keep **Fixed** resistance. In `[input]`, set `adaptive_triggers = "responsive"` for the new mode. Bluetooth users may need to power-cycle the controller before using DirectInput in another app.
+
 ## Known issues
 
 - **Crowded 16-car grids:** solo races and menus hold ~60 FPS, while full 16-car Monza starts currently average ~51 FPS on the reference i5-12400F + RTX 4060. Reaching a locked 60 FPS on crowded grids is the dedicated **0.8.0** milestone ([ROADMAP.md](ROADMAP.md)).

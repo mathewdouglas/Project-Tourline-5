@@ -599,9 +599,9 @@
     },
     {
       "id": "adaptive_triggers",
-      "label": "DualSense Fixed Resistance",
+      "label": "DualSense Triggers",
       "group": "Controls",
-      "help": "Experimental fixed resistance through SDL2; no telemetry. Unsupported devices ignore it. Restart to apply.",
+      "help": "Responsive uses L2 brake and R2 throttle travel in races. Enable game vibration for extra pulses and resistance. Requires SDL2. Restart to apply.",
       "choices": [
         {
           "label": "Off",
@@ -610,9 +610,15 @@
           }
         },
         {
-          "label": "On",
+          "label": "Fixed",
           "set": {
             "input/adaptive_triggers": "true"
+          }
+        },
+        {
+          "label": "Responsive",
+          "set": {
+            "input/adaptive_triggers": "\"responsive\""
           }
         }
       ],
