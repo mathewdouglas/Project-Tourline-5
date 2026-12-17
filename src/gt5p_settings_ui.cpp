@@ -371,11 +371,13 @@ const std::vector<Item>& items()
           [](const UiSettings& s) { return s.msaa; },
           [](UiSettings& s, int v) { s.msaa = v; }, nullptr },
         { L"VIDEO", L"Upscaler",
+          L"Automatic uses NVIDIA DLSS on an RTX GPU and AMD FSR 3.1 on any other GPU (or when "
+          L"DLSS cannot start). "
           L"NVIDIA DLSS needs an RTX GPU (pt5_upscale_dlss.dll, nvngx_dlss.dll). AMD FSR 3.1 runs "
           L"on any DirectX 12 GPU (pt5_upscale_fsr.dll, amd_fidelityfx_dx12.dll). Both use the same "
           L"shaders, so switching builds nothing new. Frame Generation needs DLSS. Takes effect "
           L"after a restart.",
-          "RSX_UPSCALER", { {0, L"NVIDIA DLSS"}, {1, L"AMD FSR 3.1"} },
+          "RSX_UPSCALER", { {0, L"Automatic"}, {1, L"NVIDIA DLSS"}, {2, L"AMD FSR 3.1"} },
           [](const UiSettings& s) { return s.upscaler; },
           [](UiSettings& s, int v) { s.upscaler = v; }, nullptr },
         { L"VIDEO", L"Upscaling / AA",

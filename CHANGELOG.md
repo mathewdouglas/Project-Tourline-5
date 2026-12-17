@@ -7,7 +7,7 @@ versions follow [SemVer](https://semver.org/).
 
 ### Added
 
-- **AMD FSR 3.1 upscaler (0.7.0 work in progress):** F1 > VIDEO > Upscaler chooses NVIDIA DLSS or AMD FSR 3.1 (`video.upscaler = "dlss"|"fsr"`, `RSX_UPSCALER=fsr`; restart). The existing Upscaling / AA row (formerly NVIDIA DLSS / DLAA) picks the mode for either. FSR runs on any DirectX 12 GPU through AMD's signed `amd_fidelityfx_dx12.dll` (FidelityFX SDK 1.1.4, MIT) and the new `pt5_upscale_fsr.dll` plug-in.
+- **AMD FSR 3.1 upscaler (0.7.0 work in progress):** F1 > VIDEO > Upscaler is Automatic by default: NVIDIA DLSS on an NVIDIA RTX GPU, AMD FSR 3.1 on any other GPU or when DLSS cannot start. NVIDIA DLSS or AMD FSR 3.1 can be chosen instead (`video.upscaler = "auto"|"dlss"|"fsr"`, `RSX_UPSCALER`; restart). The existing Upscaling / AA row (formerly NVIDIA DLSS / DLAA) picks the mode for either. FSR runs on any DirectX 12 GPU through AMD's signed `amd_fidelityfx_dx12.dll` (FidelityFX SDK 1.1.4, MIT) and the new `pt5_upscale_fsr.dll` plug-in.
   - FSR takes exactly what DLSS takes: the same motion vectors, depth, camera jitter, render scales and texture LOD bias, so it needs no extra shader variants and the shader pass covers it. Measured on 2.11 Monza (720p, Quality): 50.7 FPS against 50.0 with DLSS, same p99, 3 race compiles on a warm cache.
   - Frame Generation still needs DLSS; with FSR selected it stays off.
   - Switches: `RSX_FSR_COLOR=ldr|srgb|hdr`, `RSX_FSR_SHARPNESS=<0..1>`, `RSX_FSR_DEBUG=1`.
