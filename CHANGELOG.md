@@ -11,6 +11,12 @@ versions follow [SemVer](https://semver.org/).
   - FSR takes exactly what DLSS takes: the same motion vectors, depth, camera jitter, render scales and texture LOD bias, so it needs no extra shader variants and the shader pass covers it. Measured on 2.11 Monza (720p, Quality): 50.7 FPS against 50.0 with DLSS, same p99, 3 race compiles on a warm cache.
   - Frame Generation still needs DLSS; with FSR selected it stays off.
   - Switches: `RSX_FSR_COLOR=ldr|srgb|hdr`, `RSX_FSR_SHARPNESS=<0..1>`, `RSX_FSR_DEBUG=1`.
+- **SMAA anti-aliasing (0.7.0 work in progress):** F1 > VIDEO > Upscaling / AA > SMAA (`video.dlss_mode = "smaa"`, `RSX_AA=smaa`; live). Subpixel Morphological Antialiasing (iryoku/smaa, MIT) on the race and menu 3D scene, before the HUD is drawn, for players without a temporal upscaler; any GPU. The scene is drawn single-sampled, as with DLSS/FSR, and no motion vectors or jitter are used, so it adds no shader variants. 2.11 Monza 720p: 50.4 FPS against 48.3 with the game's own MSAA, HUD unchanged. `RSX_SMAA_PRESET=low|medium|high|ultra` (default high). Shader and lookup tables ship in `smaa/` (`scripts/get_smaa.py`, pinned SHA-256).
+- **Video memory budget (opt-in, F1 > VIDEO > Video memory budget, `video.vram_budget`, `RSX_VRAM_BUDGET=1`; restart):** reads the GPU's DXGI video memory budget every 30 frames and, above `RSX_VRAM_BUDGET_PCT` (default 90) of it, frees cached textures unused for 2 seconds and empty texture heaps. Released texture heaps are now reused instead of growing the heap table. Off, the port only logs once a minute when it is over budget (`RSX_VRAM_REPORT=0` silent); F8 reports show use, budget and peak. On a 4060 (8 GB) a 720p race uses 0.5-0.9 GB of a 7.2 GB budget, so the trim was checked by forcing a 10% threshold: textures and frame rate unchanged.
+
+### Measured, not kept
+
+- `RSX_MV_KEEP_BLEND=1` (opt-in): motion-vector draws that keep the old vector blend (ZERO, ONE) instead of a zero write mask, as a hypothesis for the ~200 slow pipeline builds left with Frame Generation. It made things worse (938 builds over 5 ms, 86 s, against 166, 7.5 s on 2.11 Monza FG 2x): the changed description misses every pipeline the driver already cached.
 
 ## [0.6.4] - 2026-12-17
 

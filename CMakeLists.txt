@@ -797,6 +797,21 @@ if(WIN32)
                 "${GT5P_FFX_DIR}/LICENSE.txt" "${GT5P_FFX_DIR}/VERSION.txt"
                 "$<TARGET_FILE_DIR:pt5_upscale_fsr>/licenses/fidelityfx")
     endif()
+    # SMAA (RSX_AA=smaa): the renderer reads SMAA.hlsl and its lookup textures from
+    # <exe>\smaa at run time. scripts/get_smaa.py fetches the pinned iryoku/smaa files
+    # (MIT) into third_party/smaa (gitignored); without them SMAA turns itself off.
+    set(GT5P_SMAA_DIR "${CMAKE_SOURCE_DIR}/third_party/smaa")
+    if(EXISTS "${GT5P_SMAA_DIR}/SMAA.hlsl" AND EXISTS "${GT5P_SMAA_DIR}/AreaTex.bin")
+        add_custom_command(TARGET gt5p POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:gt5p>/smaa"
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                "${GT5P_SMAA_DIR}/SMAA.hlsl" "${GT5P_SMAA_DIR}/AreaTex.bin" "${GT5P_SMAA_DIR}/SearchTex.bin"
+                "$<TARGET_FILE_DIR:gt5p>/smaa"
+            COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:gt5p>/licenses/smaa"
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                "${GT5P_SMAA_DIR}/LICENSE.txt" "${GT5P_SMAA_DIR}/VERSION.txt"
+                "$<TARGET_FILE_DIR:gt5p>/licenses/smaa")
+    endif()
     # SDL2.dll is loaded at run time, if present, to read controllers XInput
     # does not know. scripts/get_sdl2.ps1 fetches it into third_party/.
     if(EXISTS "${CMAKE_SOURCE_DIR}/third_party/SDL2.dll")

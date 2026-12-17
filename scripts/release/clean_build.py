@@ -210,6 +210,9 @@ def main():
     # AMD FSR 3.1 plug-in: pinned public FidelityFX SDK v1.1.4 files (MIT), when the tag has the fetcher.
     if (src / 'scripts/get_fidelityfx.py').is_file():
         run(py, 'scripts/get_fidelityfx.py', cwd=src, env=env)
+    # SMAA (RSX_AA=smaa): pinned iryoku/smaa shader and lookup textures (MIT), when the tag has the fetcher.
+    if (src / 'scripts/get_smaa.py').is_file():
+        run(py, 'scripts/get_smaa.py', cwd=src, env=env)
     for script in ('get_ffmpeg.ps1', 'get_sdl2.ps1'):
         run('powershell', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', f'scripts/{script}', cwd=src, env=env)
     dlss_sdk = None

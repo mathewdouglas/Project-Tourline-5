@@ -206,6 +206,30 @@ def collect_fsr(build, files, generated):
     generated['licenses/AMD-FSR-NOTICE.txt'] = FSR_NOTICE.format(version=ffx.VERSION)
 
 
+def collect_smaa(build, files):
+    """Add SMAA's shader, lookup textures and MIT licence (smaa/ beside the engine) when built."""
+    d = build / 'smaa'
+    if not (d / 'SMAA.hlsl').is_file():
+        return
+    import importlib.util
+    spec = importlib.util.spec_from_file_location('get_smaa', ROOT / 'scripts/get_smaa.py')
+    smaa = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(smaa)
+    hlsl = regular(d / 'SMAA.hlsl')
+    if sha(hlsl) != smaa.FILES['SMAA.hlsl']:
+        raise ValueError('smaa/SMAA.hlsl beside the engine is not the pinned iryoku/smaa file')
+    lic = regular(build / 'licenses/smaa/LICENSE.txt')
+    if sha(lic) != smaa.FILES['LICENSE.txt']:
+        raise ValueError('SMAA licence beside the engine is not the pinned text')
+    for name, size in smaa.SIZES.items():
+        p = regular(d / name)
+        if p.stat().st_size != size:
+            raise ValueError(f'smaa/{name} beside the engine has the wrong size')
+        files['smaa/' + name] = p
+    files['smaa/SMAA.hlsl'] = hlsl
+    files['licenses/SMAA-LICENSE.txt'] = lic
+
+
 def collect(args, version):
     build = args.build_dir.resolve()
     cache = regular(build / 'CMakeCache.txt').read_text(encoding='utf-8', errors='replace')
@@ -257,6 +281,7 @@ def collect(args, version):
                  lic + 'at3_standalone-NOTICE.txt': AT3_NOTICE.format(version=version)}
     collect_dlss(build, deps, files, generated)
     collect_fsr(build, files, generated)
+    collect_smaa(build, files)
     # Glyph art (Kenney, CC0) and its manifest: explicit extensions only.
     glyphs = ROOT / 'assets/glyphs'
     for p in sorted(glyphs.rglob('*')):

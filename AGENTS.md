@@ -1,5 +1,14 @@
 # AGENTS.md
 
+SMAA, VRAM budget (2026-12-18, 0.7.0, runtime backend). `RSX_AA=smaa`
+(F1 Upscaling / AA > SMAA, live) runs iryoku SMAA (MIT, `scripts/get_smaa.py`,
+`<exe>/smaa`) on the scene target where DLSS would upscale, before the HUD;
+scene single-sampled, no MV/jitter. 2.11 Monza 720p 50.4 FPS vs MSAA 48.3.
+`RSX_VRAM_BUDGET=1` (opt-in) trims textures/heaps above
+`RSX_VRAM_BUDGET_PCT` (90) of the DXGI budget; 720p races use under 1 GB.
+`RSX_MV_KEEP_BLEND=1` (FG slow-build hypothesis) made 938 slow builds
+against 166: off. See progress-gt5.md.
+
 FSR 3.1 upscaler (2026-12-18, 0.7.0 start, runtime + `src/pt5_upscale_fsr.cpp`).
 `RSX_UPSCALER=auto|dlss|fsr` (F1 VIDEO > Upscaler, `video.upscaler`; auto
 default: DLSS on adapter vendor 0x10DE, FSR on others or when the DLSS

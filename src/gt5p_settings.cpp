@@ -240,7 +240,7 @@ bool known_key(std::string_view section, std::string_view key)
     static const struct { const char* section; const char* key; } kKnown[] = {
         {"video", "resolution"},     {"video", "msaa"},           {"video", "dlss"}, {"video", "upscaler"}, {"video", "frame_gen"}, {"video", "aspect"},
         {"video", "window"}, {"video", "shader_compiler"},
-        {"video", "vsync"}, {"video", "vrr"}, {"video", "shader_cache"},
+        {"video", "vsync"}, {"video", "vrr"}, {"video", "vram_budget"}, {"video", "shader_cache"},
         {"video", "shader_indicator"}, {"video", "preload_indicator"}, {"video", "fps_indicator"}, {"video", "shader_precompile"}, {"video", "shader_warmup"}, {"video", "shader_warmup_before_start"}, {"video", "disc_shaders"}, {"video", "pipeline_async"}, {"video", "race_preload"}, {"video", "shader_interp"},
         {"input", "sdl_controllers"}, {"input", "keyboard"}, {"input", "button_prompts"}, {"input", "mouse_pointer"},
         {"input", "modern_controls"},
@@ -367,8 +367,8 @@ std::string speed_key_name(int vk)
     return n ? std::string(n) : "F2";
 }
 
-const char* const kDlssNames[] = { "off", "dlaa", "quality", "balanced", "performance", "ultra" };
-const char* const kDlssEnv[]   = { "off", "dlaa", "dlss_q",  "dlss_b",   "dlss_p",      "dlss_u" };
+const char* const kDlssNames[] = { "off", "dlaa", "quality", "balanced", "performance", "ultra", "smaa" };
+const char* const kDlssEnv[]   = { "off", "dlaa", "dlss_q",  "dlss_b",   "dlss_p",      "dlss_u", "smaa" };
 int dlss_code(const char* v)
 {
     if (!v || !*v) return -1;
@@ -378,6 +378,7 @@ int dlss_code(const char* v)
     if (!_stricmp(v, "balanced") || !_stricmp(v, "dlss_b")) return 3;
     if (!_stricmp(v, "performance") || !_stricmp(v, "perf") || !_stricmp(v, "dlss_p")) return 4;
     if (!_stricmp(v, "ultra") || !_stricmp(v, "ultra_perf") || !_stricmp(v, "dlss_u")) return 5;
+    if (!_stricmp(v, "smaa")) return 6;
     return -1;
 }
 
@@ -425,7 +426,7 @@ void parse_into(const toml::table& tbl, Gt5pSettings& s)
         const auto v = n.value<std::string>();
         const int c = v ? dlss_code(v->c_str()) : -1;
         if (c >= 0) s.dlss_mode = c;
-        else warn("video.dlss must be \"off\", \"dlaa\", \"quality\", \"balanced\", \"performance\" or \"ultra\"; keeping the default");
+        else warn("video.dlss must be \"off\", \"dlaa\", \"quality\", \"balanced\", \"performance\", \"ultra\" or \"smaa\"; keeping the default");
     }
     if (auto n = tbl["video"]["upscaler"]) {
         const auto v = n.value<std::string>();
@@ -450,6 +451,7 @@ void parse_into(const toml::table& tbl, Gt5pSettings& s)
     }
     read_bool(tbl["video"]["vsync"], "video.vsync", s.vsync);
     read_bool(tbl["video"]["vrr"], "video.vrr", s.vrr);
+    read_bool(tbl["video"]["vram_budget"], "video.vram_budget", s.vram_budget);
     read_bool(tbl["video"]["shader_cache"], "video.shader_cache", s.shader_cache);
     read_bool(tbl["video"]["shader_indicator"], "video.shader_indicator", s.shader_indicator);
     read_bool(tbl["video"]["preload_indicator"], "video.preload_indicator", s.preload_indicator);
@@ -605,7 +607,7 @@ void apply_env(const Gt5pSettings& s)
     char buf[16];
     snprintf(buf, sizeof buf, "%d", s.msaa);
     set_default_env("RSX_MSAA", buf);
-    if (s.dlss_mode > 0 && s.dlss_mode < 6) set_default_env("RSX_AA", kDlssEnv[s.dlss_mode]);
+    if (s.dlss_mode > 0 && s.dlss_mode < 7) set_default_env("RSX_AA", kDlssEnv[s.dlss_mode]);
     if (s.upscaler == 1) set_default_env("RSX_UPSCALER", "dlss");
     else if (s.upscaler == 2) set_default_env("RSX_UPSCALER", "fsr");
     if (s.frame_gen > 0 && s.frame_gen < 4) set_default_env("RSX_FG", kFgNames[s.frame_gen]);
@@ -613,6 +615,7 @@ void apply_env(const Gt5pSettings& s)
     if (s.borderless) set_default_env("RSX_WINDOW_MODE", "borderless");
     set_default_env("RSX_PRESENT_SYNC", s.vsync ? "1" : "0");
     if (s.vrr) set_default_env("RSX_VRR", "1");
+    if (s.vram_budget) set_default_env("RSX_VRAM_BUDGET", "1");
     /* "0" turns the cache off; when on, leave RSX_SHADER_CACHE unset so the
      * backend keeps its own default folder. */
     set_default_env("RSX_SHADER_COMPILER", s.shader_dxc ? "dxc" : "fxc");
@@ -722,6 +725,7 @@ void reflect_env(Gt5pSettings& s)
     }
     if (const char* e = getenv("RSX_PRESENT_SYNC")) s.vsync = atoi(e) != 0;   /* as the backend reads it */
     { const char* e = getenv("RSX_VRR"); s.vrr = e && e[0] == '1' && !e[1]; }   /* only "1", as the backend */
+    { const char* e = getenv("RSX_VRAM_BUDGET"); s.vram_budget = e && e[0] == '1'; }
     { const char* e = getenv("GT5P_ULTRAWIDE"); s.ultrawide = e && e[0] && e[0] != '0'; }
     { const char* e = getenv("RSX_WINDOW_MODE"); s.borderless = e && (e[0] == 'b' || e[0] == 'B'); }
     if (const char* e = getenv("RSX_SHADER_COMPILER")) s.shader_dxc = !strcmp(e, "dxc");
@@ -888,8 +892,9 @@ bool gt5p_settings_save(const Gt5pSettings& s, const std::string& path)
          "# The console used 2. [RSX_MSAA]\n"
          "msaa = " << s.msaa << "\n"
          "# Native AA (DLAA) or upscaling with the upscaler below (Native AA with FSR):\n"
-         "# \"off\", \"dlaa\", \"quality\", \"balanced\", \"performance\" or \"ultra\". [RSX_AA]\n"
-         "dlss = \"" << kDlssNames[s.dlss_mode >= 0 && s.dlss_mode < 6 ? s.dlss_mode : 0] << "\"\n"
+         "# \"off\", \"dlaa\", \"quality\", \"balanced\", \"performance\" or \"ultra\";\n"
+         "# \"smaa\": SMAA 1x on the scene instead of MSAA, no upscaler needed. [RSX_AA]\n"
+         "dlss = \"" << kDlssNames[s.dlss_mode >= 0 && s.dlss_mode < 7 ? s.dlss_mode : 0] << "\"\n"
          "# Upscaler: \"auto\" (DLSS on an NVIDIA RTX GPU, otherwise FSR), \"dlss\" (NVIDIA RTX,\n"
          "# pt5_upscale_dlss.dll) or \"fsr\" (AMD FSR 3.1, any DirectX 12 GPU, pt5_upscale_fsr.dll).\n"
          "# Takes effect after a restart. [RSX_UPSCALER]\n"
@@ -906,6 +911,10 @@ bool gt5p_settings_save(const Gt5pSettings& s, const std::string& path)
          "# can tear. While active it replaces Vsync; generated frames use Vsync. Does not\n"
          "# change the game's speed setting. Restart to apply. [RSX_VRR]\n"
          "vrr = " << (s.vrr ? "true" : "false") << "\n"
+         "# Keep video memory under the budget Windows gives the game: when it is nearly\n"
+         "# full, textures unused for a while are released early. For 8 GB cards that\n"
+         "# hitch when memory pages to system RAM. Restart to apply. [RSX_VRAM_BUDGET]\n"
+         "vram_budget = " << (s.vram_budget ? "true" : "false") << "\n"
          "# Keep compiled shaders in the shadercache folder so they aren't rebuilt\n"
          "# every run (the first visit to a screen can stutter while they are).\n"
          "# [RSX_SHADER_CACHE, \"0\" = off]\n"

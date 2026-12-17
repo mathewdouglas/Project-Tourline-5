@@ -1,5 +1,43 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-18, SMAA, Frame Generation pipeline builds, VRAM budget (0.7.0).**
+
+The user asked for SMAA, then the shader stutter follow-up and the VRAM
+budget, with testing at the end. All runs: 2.11 Monza, 720p, RTX 4060
+(8 GB), relinked 0.6.4 release objects, `scratch/rom.ps1`, 30 s race window.
+
+- SMAA (`RSX_AA=smaa`, F1 Upscaling / AA > SMAA, live): iryoku/smaa commit
+  `71c806a8` (MIT), `scripts/get_smaa.py` fetches `SMAA.hlsl` and converts
+  the area/search tables to `AreaTex.bin`/`SearchTex.bin` (pinned SHA-256;
+  `third_party/smaa`, copied to `<exe>/smaa`, packaged with
+  `licenses/SMAA-LICENSE.txt`). The backend compiles the three passes at
+  start (FXC 5.0, 172 ms) and runs them where DLSS would upscale: on the
+  scene target (`FR->aa`, same scene scan), before the HUD; later reads of
+  the scene target are substituted with the result. The scene target is
+  single-sampled, as for DLSS. No motion vectors, jitter or new game shader
+  variants. Cold 28.7 FPS (compiling), warm 50.4 FPS, p99 35.3 ms; MSAA
+  (`RSX_AA=off`) on the same cache 48.3 FPS, p99 42.0 ms. 0 PSO FAIL,
+  0 CMD_CHECK. Shots: HUD, mirror and scene intact.
+- FG slow builds, hypothesis `RSX_MV_KEEP_BLEND=1` (non-writing MV draws
+  keep the target by blend instead of mask 0, so writer, keeper and seed
+  share one compiled shader): refuted. Same cache copies, FG 2x Quality:
+  keep=1 2,052 driver builds, 938 over 5 ms (86.3 s), 30.8 FPS; keep=0
+  2,276, 166 (7.5 s), 38.5 FPS. keep=1 ran first, so the NVIDIA driver
+  cache favoured keep=0, but any description change loses every player's
+  driver cache too. Kept as an opt-in switch, default off.
+- VRAM budget (`RSX_VRAM_BUDGET=1`, opt-in, F1 VIDEO): `IDXGIAdapter3`
+  budget read every 30 frames; above `RSX_VRAM_BUDGET_PCT` (default 90,
+  10-100) it drops texture pools, releases textures unused for 120 frames
+  (oldest first, up to 256 a pass) and empty 64 MB texture heaps; heap
+  slots are reused. A race used 541-876 MB of a 7,189 MB budget at 720p, so
+  50% never triggered. At 10%: 34 `[vram]` lines, up to 785 textures and 6
+  heaps released, 50.1 FPS, textures intact. Under such a low threshold a
+  released heap is soon allocated again; at real thresholds this needs a
+  4K/ultrawide run on an 8 GB card to judge whether it is worth defaulting.
+- Not done: the race profile refresh (`disc_pipeline_profile.py` from
+  default-settings cold races on both targets, bump `finish_race_profile`)
+  needs dedicated cold races; left for the next step.
+
 **2026-12-18, FSR 3.1 upscaler (0.7.0 start).**
 
 The user asked to start FSR for 0.7.0, with the same motion vector data as

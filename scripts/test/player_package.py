@@ -197,3 +197,26 @@ if (ffx/'amd_fidelityfx_dx12.dll').is_file() and (ffx/'LICENSE.txt').is_file():
     print('PASS: optional FSR plug-in packaging, pinned AMD DLL and licence, and clean skip when absent')
 else:
     print('SKIP: FSR packaging (run scripts/get_fidelityfx.py first)')
+
+# SMAA: pinned shader, lookup textures and licence; refuses another shader, skips when absent.
+smaa_src = ROOT/'third_party/smaa'
+if (smaa_src/'SMAA.hlsl').is_file():
+    sb = work/'smaa-build'; (sb/'smaa').mkdir(parents=True); (sb/'licenses/smaa').mkdir(parents=True)
+    for n in ('SMAA.hlsl', 'AreaTex.bin', 'SearchTex.bin'):
+        shutil.copyfile(smaa_src/n, sb/'smaa'/n)
+    shutil.copyfile(smaa_src/'LICENSE.txt', sb/'licenses/smaa/LICENSE.txt')
+    sfiles = {}
+    package.collect_smaa(sb, sfiles)
+    assert set(sfiles) == {'smaa/SMAA.hlsl', 'smaa/AreaTex.bin', 'smaa/SearchTex.bin', 'licenses/SMAA-LICENSE.txt'}
+    (sb/'smaa/SMAA.hlsl').write_bytes(b'// other shader\n')
+    try:
+        package.collect_smaa(sb, {})
+        raise AssertionError('Expected refusal for an unpinned SMAA.hlsl')
+    except ValueError:
+        pass
+    nfiles = {}
+    package.collect_smaa(empty_build, nfiles)
+    assert not nfiles
+    print('PASS: SMAA packaging, pinned shader and licence, and clean skip when absent')
+else:
+    print('SKIP: SMAA packaging (run scripts/get_smaa.py first)')

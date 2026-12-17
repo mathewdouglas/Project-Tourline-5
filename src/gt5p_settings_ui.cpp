@@ -84,6 +84,7 @@ void wheel_host_set_ffb(int gain, int invert, int spring, int min_force);   /* w
 void wheel_host_set_map(const char* steer, const char* pedals, const char* buttons); /* wheel_host_win.c */
 void rsx_d3d12_set_present_sync(int interval);  /* rsx_d3d12_backend.c */
 void rsx_d3d12_set_dlss_mode(int mode);         /* rsx_d3d12_backend.c */
+void rsx_d3d12_set_smaa(int on);                /* rsx_d3d12_backend.c */
 void rsx_d3d12_set_fg_mode(int mode);           /* rsx_d3d12_backend.c */
 void gt5p_shader_indicator_enable(int on);      /* gt5p_shaderbusy.cpp */
 void gt5p_preload_indicator_enable(int on);
@@ -383,11 +384,12 @@ const std::vector<Item>& items()
         { L"VIDEO", L"Upscaling / AA",
           L"Native anti-aliasing (DLAA, or FSR Native AA) or upscaling from a lower render size "
           L"with the upscaler above (falls back cleanly when it is unavailable). Replaces MSAA "
-          L"on the 3D scene while keeping the HUD at full resolution. Applies live.",
-          "RSX_AA", { {0, L"Off"}, {1, L"Native AA (DLAA)"}, {2, L"Quality"}, {3, L"Balanced"}, {4, L"Performance"}, {5, L"Ultra Performance"} },
+          L"on the 3D scene while keeping the HUD at full resolution. SMAA is a light edge "
+          L"smoother for any GPU, without an upscaler. Applies live.",
+          "RSX_AA", { {0, L"Off"}, {1, L"Native AA (DLAA)"}, {2, L"Quality"}, {3, L"Balanced"}, {4, L"Performance"}, {5, L"Ultra Performance"}, {6, L"SMAA"} },
           [](const UiSettings& s) { return s.dlss_mode; },
           [](UiSettings& s, int v) { s.dlss_mode = v; },
-          [](int v) { rsx_d3d12_set_dlss_mode(v); } },
+          [](int v) { rsx_d3d12_set_smaa(v == 6); rsx_d3d12_set_dlss_mode(v == 6 ? 0 : v); } },
         { L"VIDEO", L"NVIDIA Frame Generation",
           L"AI frame generation on NVIDIA RTX 40/50 GPUs (requires pt5_upscale_dlss.dll, "
           L"nvngx_dlssg.dll, and Windows Hardware-Accelerated GPU Scheduling). 2x works on RTX 40+; "
@@ -411,6 +413,13 @@ const std::vector<Item>& items()
           "RSX_VRR", kOnOff,
           [](const UiSettings& s) { return s.vrr ? 1 : 0; },
           [](UiSettings& s, int v) { s.vrr = v != 0; }, nullptr },
+        { L"VIDEO", L"Video memory budget",
+          L"Keeps video memory under the budget Windows gives the game: when it is nearly full, textures "
+          L"unused for a while are released early instead of paging to system RAM. For 8 GB cards that "
+          L"hitch in busy races. The F8 report shows use and budget. Restart to apply.",
+          "RSX_VRAM_BUDGET", kOnOff,
+          [](const UiSettings& s) { return s.vram_budget ? 1 : 0; },
+          [](UiSettings& s, int v) { s.vram_budget = v != 0; }, nullptr },
         { L"VIDEO", L"FPS indicator",
           L"Show a small see-through panel in the top-left corner. FPS only shows the game frame rate; "
           L"FPS + stats adds frame time (ms), Frame Generation (its rate, or Paused when the display is too "
