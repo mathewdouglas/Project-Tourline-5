@@ -53,6 +53,31 @@ def vp_program(be):
     return None
 
 
+def fragment_ranges(d, base, h, records):
+    """Absolute offsets. A PACB model's data section need not follow its metadata."""
+    if not d.startswith(b'PACB') or d[base:base+4] != b'MDL3':
+        return [(base + o, z) if o and z and base + o + z <= len(d) else None for o, z in records]
+    missing = [None] * len(records)
+    if len(d) < 0x150 or struct.unpack_from('>I', d, 0x3c)[0] != 17:
+        return missing
+    table, length = struct.unpack_from('>II', d, 0x48)
+    if table < 0x150 or length < 0x100 or table + length > len(d) or not table <= base <= h:
+        return missing
+    size = struct.unpack_from('>I', d, base + 4)[0]
+    split = struct.unpack_from('>I', d, h + 0x28)[0]
+    if not h + 0x44 <= base + split <= table + length or size <= split:
+        return missing
+    for slot, section in ((1, 1), (2, 2), (3, 3), (4, 4), (5, 5), (6, 12), (8, 6), (24, 9), (30, 13)):
+        if table + struct.unpack_from('>I', d, table + slot * 4)[0] != base:
+            continue
+        start, n = struct.unpack_from('>II', d, 0x48 + section * 16)
+        if start < table + length or start + n > len(d) or n != size - split:
+            return missing
+        return [(start + o - split, z) if split <= o and z and not z % 16 and o + z <= size else None
+                for o, z in records]
+    return missing
+
+
 def tables(d):
     s = 0
     while True:
@@ -75,9 +100,11 @@ def tables(d):
                 continue
             # One executable table has a vertex program of 2002 bytes: sizes
             # need not be whole instructions; the program ends at its END bit.
-            if not all(o and z and base + o + z <= len(d) for o, z in vps + fps): continue
+            if not all(o and z and base + o + z <= len(d) for o, z in vps): continue
+            ranges = fragment_ranges(d, base, h, fps)
+            if not d.startswith(b"PACB") and not all(ranges): continue
             vh = [vp_program(d[base + o:base + o + z]) for o, z in vps]
-            fh = [structure(d[base + o:base + o + z]) for o, z in fps]
+            fh = [structure(d[r[0]:r[0]+r[1]]) if r else None for r in ranges]
             yield ([vp_hash(v) if v else None for v in vh], fh,
                    [(a, b) for a, b in defs if a < nvp and b < nfp])
             break

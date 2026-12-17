@@ -472,7 +472,7 @@ set_source_files_properties(src/gt5p_achievements.cpp PROPERTIES COMPILE_DEFINIT
 set_source_files_properties(src/gt5p_patches.cpp PROPERTIES COMPILE_DEFINITIONS
     "GT5P_CHASE_CAM_BSS=${GT5P_CHASE_CAM_BSS}u;GT5P_CHASE_CAM_V211=${GT5P_CHASE_CAM_V211}")
 set_source_files_properties(src/gt5p_disc_shaders.cpp PROPERTIES COMPILE_DEFINITIONS
-    "GT5P_TARGET_KEY=\"${GT5P_TARGET}\";GT5P_VOLUME_KEY=\"${GT5P_VOLUME_KEY}\";GT5P_DISC_VERSION=\"${PROJECT_VERSION}\"")
+    "GT5P_TARGET_KEY=\"${GT5P_TARGET}\";GT5P_VOLUME_KEY=\"${GT5P_VOLUME_KEY}\"")
 set_source_files_properties(src/gt5p_syncwait.cpp PROPERTIES COMPILE_DEFINITIONS
     "GT5P_SYNCWAIT_LR=${GT5P_SYNCWAIT_LR}u")
 

@@ -1,5 +1,24 @@
 # AGENTS.md
 
+Race compiles after the disc pass (2026-12-17, cold 2.11 Monza and HSR,
+ultrawide 4x MSAA FG). The per-draw shadow unit table (`FPDYN_N`) held
+16,384 programs, so a full pass built the last 6,000 without their units
+and races compiled them again; it is 65,536 now, and 0.6.3/4 installs
+rebuild from there. Track programs' unit 13 (shadow map, never projected)
+is named by the pass and saved as learned (`GT5P_DISC_TRACK_SHADOW=0`
+off). Race-compiled programs 36 -> 14 (Monza), 32 -> 12 (HSR). The rest
+are the player car's own programs in single-sample stencil and 16-bit
+target states, plus 4 not on the disc. `scripts/diag/race_compiles.py`
+classifies them, `RSX_FP_HLSL_IDS=<dir>,<id>,...` dumps a program's texts.
+The race profile needs a refresh (1,077 of 1,097 load). See progress-gt5.md.
+
+Disc pass and race profiles (2026-12-17, after 0.6.4). The shader1
+marker follows compiler/renderer compatibility across releases. Matching
+completed 0.6.3/4 installs add the corrected PACB track programs once.
+Race profiles follow scene samples, ultrawide, motion vectors and colour
+format separately. For a shader compatibility break bump disc_tag, for
+a numeric profile change bump finish_race_profile. See docs/progress-gt5.md.
+
 Race pipelines saved once (2026-12-17, both targets). After the disc
 shader pass (or once on an install that already finished it) the game
 verifies its race-only pipeline profile (`gt5p_disc_pipelines.inc` for

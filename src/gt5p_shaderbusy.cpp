@@ -252,7 +252,7 @@ void paint_disc_page(Badge& b, HDC dc)
     text_in(dc, fNote, x0 + 28, y0 + 214, x1 - 28, y0 + 232, grey(130),
             stage >= 4 ? std::wstring(L"Saving graphics pipelines for faster race loading.") :
             stage == 3 ? std::wstring(L"Finishing the shaders already started...")
-                       : std::wstring(L"Once per version or graphics driver. Only new shaders are built next time."), DT_LEFT);
+                       : std::wstring(L"Reuses compatible shaders across updates."), DT_LEFT);
     fill(dc, x0 + 1, y1 - 34, x1 - 1, y1 - 33, grey(76));
     gt_ticks(dc, x0 + 28, y1 - 17, b.phase);
     text_in(dc, fNote, x0 + 60, y1 - 32, x1 - 28, y1 - 2, grey(190),

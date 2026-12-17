@@ -10,6 +10,7 @@ def main():
     src = Path(__file__).resolve().parents[2] / "src"
     code = (src / "gt5p_disc_shaders.cpp").read_text()
     selector = code[code.index("struct DiscPipeline {"):code.index("/* Present thread, before")]
+    tags = code[code.index("static std::string disc_tag"):code.index("struct Marker {")]
     harness = r"""
 #include <algorithm>
 #include <atomic>
@@ -20,6 +21,7 @@ def main():
 #include <cstring>
 #include <mutex>
 #include <set>
+#include <string>
 #include <thread>
 #include <vector>
 const char* GT5P_TARGET_KEY = "BCUS98114-v211";
@@ -34,16 +36,28 @@ int rsx_d3d12_backend_disc_begin(int) { return 1; }
 std::mutex lock;
 std::set<uint64_t> seen, registered;
 int register_calls, register_ok = 1, marker_writes;
-struct Marker { long next = 0, total = 0; bool done = false, race = false; };
+struct Marker { unsigned profile = 0; long next = 0, total = 0; bool done = false, race = false; };
 void write_marker(const Marker&) { ++marker_writes; }
 extern "C" int rsx_d3d12_backend_disc_register(const uint64_t* h, unsigned n) {
     ++register_calls;
     for (unsigned i = 0; i < n; ++i) assert(registered.insert(h[i]).second);
     return register_ok;
 }
-extern "C" int rsx_d3d12_backend_disc_pipeline(uint64_t h, uint64_t, uint64_t, const uint32_t*) {
+unsigned config = 4, adapted, motion;
+bool miss = false;
+extern "C" unsigned rsx_d3d12_backend_disc_settings() { return config; }
+extern "C" int rsx_d3d12_backend_disc_pipeline(uint64_t h, uint64_t vs, uint64_t ps, const uint32_t* state,
+                                              uint64_t vd, uint64_t fd, unsigned samples, int mv, uint64_t* actual) {
     std::lock_guard<std::mutex> guard(lock);
-    assert(seen.insert(h).second);
+    if (miss) return 0;
+    assert(vs && ps);
+    assert(samples == (state[119] == 4 ? (config & 15) : 1));
+    assert(bool(mv) == (state[119] == 4 && (config & 32)));
+    assert(bool(vd && fd) == bool((config & 16) || mv || ((config & 64) && state[110] == 11) || samples != state[119]));
+    if (vd) ++adapted;
+    if (mv) ++motion;
+    *actual = vd ? h ^ 1 : h;
+    assert(seen.insert(*actual).second);
     return 1;
 }
 """
@@ -116,6 +130,31 @@ int main() {
     assert(m104.race && seen == race104 && registered == race104);
     seen.clear();
 
+    auto tag = disc_tag(0x1234);
+    assert(compatible_tag(tag, tag));
+    assert(compatible_tag("0.6.3-0000000000001234", tag));
+    assert(compatible_tag("0.6.4-0000000000001234", tag));
+    assert(!compatible_tag("0.6.4-0000000000001235", tag));
+    assert(!compatible_tag("0.6.2-0000000000001234", tag));
+    assert(!compatible_tag(tag, "shader2-0000000000001234"));
+    for (auto key : {"BCUS98114-v104", "BCUS98114-v211"}) {
+        GT5P_TARGET_KEY = key;
+        Marker m; m.done = true;
+        for (unsigned opts : {1u, 2u, 8u, 20u, 36u, 49u, 52u, 68u}) {
+            config = opts; seen.clear(); registered.clear(); adapted = motion = 0;
+            finish_race_profile(m);
+            assert(m.race && adapted > 900 && registered == seen);
+            assert(!(opts & 32) || motion > 900);
+            seen.clear();
+            finish_race_profile(m);
+            assert(seen.empty());
+        }
+        miss = true; config = 4;
+        finish_race_profile(m);
+        assert(!m.race);
+        miss = false;
+    }
+
     // Any other executable has none.
     GT5P_TARGET_KEY = "BCUS98114-v217";
     mode = "1";
@@ -129,7 +168,7 @@ int main() {
     with tempfile.TemporaryDirectory() as tmp:
         cpp = Path(tmp) / "scope.cpp"
         exe = Path(tmp) / "scope.exe"
-        cpp.write_text(harness + selector + test)
+        cpp.write_text(harness + tags + selector + test)
         cxx = shutil.which("clang++") or r"C:\Program Files\LLVM\bin\clang++.exe"
         subprocess.run([cxx, "-std=c++17", "-I", str(src), str(cpp), "-o", str(exe)], check=True)
         subprocess.run([str(exe)], check=True)

@@ -1,5 +1,115 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-17, the race's own shader compiles after a cold disc pass (after 0.6.4).**
+
+The user asked for the 54 uncovered slow driver builds from the final
+smoke to be investigated on a fully cold cache with two tracks. Private
+2.11 relinks (`scratch/variant/gt5_211-var.exe`), 3440x1440 (1440p
+ultrawide), 4x MSAA, FG 2x with `RSX_FG_REFRESH_GUARD=0` (100 Hz display),
+car 37, a new empty shader cache and save per run, then the full disc
+pass and an Arcade race (`scratch/variant/cold.ps1`).
+
+- Origin of the old slow builds. 16 of the 18 slow pixel shaders in the
+  0.6.4 hotfix run were compiled in the race, not seeded with the wrong
+  state: the driver builds were the cost of new shaders.
+- Cause 1, table size. `RSX_FP_DYN_UNITS` keeps per-program shadow-unit
+  candidates in a table of `FPDYN_N` entries, frozen at a program's first
+  lookup. It held 16,384; a full 2.11 pass looks up 22,865 fragment
+  programs, so programs past the 16,384th (rare car parts, all track
+  programs, which come last) got no candidates and were built without the
+  per-draw snippet. Races then compiled the same program with it (texts
+  1,213-1,239 characters longer, `RSX_FP_HLSL_IDS` dumps). `FPDYN_N` is
+  65,536; a completed 0.6.3/0.6.4 install's top-up now starts at the
+  16,384th fragment program (`kOldFpDynPrograms`) instead of the first
+  track program.
+- Cause 2, learned units. Track programs sample the shadow map on unit
+  13 without projection, so the unit was learned only when the race drew
+  shadows, and the race compiled those programs again. In every measured
+  cache (both targets) all 27 learned unit-13 programs are track programs
+  (1,050 track programs sample unit 13 unprojected, 106 projected). The
+  pass now names unit 13 for track programs (`vol` bits 16-31 of
+  `rsx_d3d12_backend_disc_fp`, `GT5P_DISC_TRACK_SHADOW=0` off); the backend
+  records it as learned before the program's first lookup. The learned
+  file is created if missing (it was not, on a cold cache: the first run
+  of this fix learned in memory only) and read before the first learn.
+- Race pixel shader compiles after the loading gate
+  (`scripts/diag/race_compiles.py`, programs (compiles)):
+
+| run | Monza | High Speed Ring |
+|---|---:|---:|
+| before (`coldmonza`, `coldhsr`) | 36 (41) | 32 (36) |
+| table 65,536 (`coldmonza2`, `coldhsr2`) | 28 (30) | 25 (26) |
+| and track unit 13 (`coldmonza3`, `coldhsr3`) | 14 (16) | 12 (13) |
+
+- What is left, the same on both tracks: 9 programs from car 37's own
+  files (refs 1) drawn single-sample with stencil state or into a 4x
+  R16G16B16A16 target, states the pass's one profile per program (4x,
+  RGBA8, no stencil) does not predict; 4 programs not in GT.VOL (made at
+  runtime); one common program whose unit 2 is learned in the race; on
+  Monza one track program (2 states). Adding the car states would add 2-3
+  profiles to every car program; not done.
+- Second boots on the `coldhsr3` cache: after a pass rerun
+  (`GT5P_DISC_SHADERS=2`, 28 s with everything cached, 1,156 unit-13 rows
+  saved) Monza compiled 3; a further Monza boot without a pass compiled 1.
+- Full cold 2.11 pass 707-778 s (757-1,064 s in the earlier runs).
+  0 pipeline failures and 0 command reports in all runs. Race FPS (33-35)
+  is the forced FG on a 100 Hz display, not a comparison.
+- Driver build times are not comparable between these runs: the NVIDIA
+  driver's own cache (`%LOCALAPPDATA%\NVIDIA\DXCache`, about 84 GB, left
+  alone) keeps pipelines between runs. The first cold run had 23 builds
+  over 5 ms (1.1 s), the later ones 2-6 (under 0.1 s).
+- Open: the 02.11 race profile names the old texts of 20 Monza track
+  programs (`loaded 1077 missing 89`, was 1,097/69). Regenerate
+  `gt5p_disc_pipelines.inc` and `_v104.inc` with
+  `scripts/diag/disc_pipeline_profile.py` from default-settings races and
+  bump `finish_race_profile`. 01.04 was relinked but not run cold.
+
+**2026-12-17, shader compatibility, track data and race settings (after 0.6.4).**
+
+- PACB course packs split MDL3 metadata from the fragment program bytes.
+  Use the model's data slot and relative offset. In the 02.11 upgrade
+  check the reader processed 36,450 entries with zero unreadable and found
+  5,011 vertex and 22,865 fragment programs. A simulated completed 0.6.4
+  marker with a matching renderer hash selected just the 2,989 track
+  programs. The scan and preparation took 91.2 s with motion vectors on,
+  5,976 pixel seeds and zero rejects. This was a private cache.
+- The shader1 revision replaces the release number. Keep renderer, driver
+  and compiler checks. A different 1080-layout DLSS resolve path also
+  changes the shader tag. Change the profile revision separately for new
+  recipe sets. A settings change selects scene samples, colour format,
+  wide vertex shaders and motion-vector pixel shaders. Single-sample post
+  effects retain their sample count. DLSS and DLAA use one scene sample.
+  The profile stores numeric keys and digests only. Validate the local
+  bytecode before building alternate recipes and record their actual
+  hashes. Missing data falls back to live creation.
+- Regenerate src/gt5p_disc_variants.inc with scripts/diag/disc_variants.py
+  from a local DXC cache and RSX_DISC_KEYS=1 disc pass logs with motion
+  vectors on, both normal and wide layouts. Use both targets for coverage.
+  scripts/test/disc_track_catalog.py exercises the split reader and
+  scripts/test/disc_pipeline_scope.py checks selection and marker handling.
+- Both targets reached Monza RaceStart at 3440x1440 with the 1440p
+  ultrawide preset for DLSS Quality, DLAA, 2x FG, and each AA mode with
+  2x FG. scripts/test/disc_graphics_matrix.py checked actual evaluations,
+  including generated frames and 2292x960 DLSS input. This was a
+  functional check with private builds and a reduced shader fixture before
+  the final track table update. The 100 Hz display required a process-only
+  RSX_FG_REFRESH_GUARD=0 override. Normal refresh policy is unchanged.
+  Use GT5P_RESOLUTION=1440p and GT5P_ULTRAWIDE=1 together for menu checks.
+  The earlier custom output override left the guest on its 720p layout.
+- Final 02.11 wide 4x MSAA and FG profile with local compiled stages and
+  a fresh race index loaded 1,097 of 1,166 entries, zero mismatches or
+  failures. One lacked a persistable cache file. Before the race,
+  scripts/diag/disc_driver_coverage.py matched 834 of 935 older Monza
+  driver calls by diagnostic hashes, including 155 of 209 over 5 ms
+  (5,783 of 11,550 ms summed across workers). The remaining 54 slow calls
+  are unresolved. Different guest layout, cache contents and refresh
+  policy preclude an elapsed-time or FPS comparison.
+  In that final smoke all 1,096 indexed recipes were ready at loading,
+  0 rejected. RaceStart reached with active generation, no command
+  reports or pipeline failures. There were 104 logged driver builds after
+  the loading gate, four over 5 ms. The cache already contained shader
+  stages from earlier tests, so this does not measure cold-start coverage.
+
 **2026-12-17, release 0.6.4 (hotfix).** Tag `v0.6.4` = `14b8e64`: the motion-vector disc pass fix below. Built by `clean_build.py` from fresh clones with 0.6.3's training profiles (`51bbb99`; 0 functions lost their counts on either engine, 1,296 without a record). No release gate, no new measurements beyond the entry below, at the user's request. ZIP `project-tourline-5-v0.6.4-windows-x64.zip`, 134 files, 229,315,861 bytes, SHA-256 `8c91c569bf09688340472e57b1a38c9fa7dea052d7ab08aa223435c4ddc2c8c3`; Defender 0 threats; VirusTotal not run.
 
 **2026-12-17, disc pass with frame generation: motion-vector variants (after 0.6.3).**

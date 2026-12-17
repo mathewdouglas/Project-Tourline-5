@@ -8,7 +8,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from pair_coverage import vp_program, vp_hash  # noqa: E402
+from pair_coverage import fragment_ranges, vp_program, vp_hash  # noqa: E402
 from fp_coverage import structure  # noqa: E402
 
 root = Path(sys.argv[1])
@@ -37,12 +37,16 @@ for f in root.rglob('*'):
                 frec = [struct.unpack_from('>II', d, base + tfp + i * 0x20 + 4) for i in range(nfp)]
             except struct.error:
                 continue
-            if not all(o and z and base + o + z <= len(d) for o, z in vrec + frec): continue
+            if not all(o and z and base + o + z <= len(d) for o, z in vrec): continue
+            ranges = fragment_ranges(d, base, h, frec)
+            if not d.startswith(b"PACB") and not all(ranges): continue
             for o, z in vrec:
                 p = vp_program(d[base + o:base + o + z])
                 if p: vmap.setdefault(f'{vp_hash(p):08x}', set()).add(rel)
-            for o, z in frec:
-                st = structure(d[base + o:base + o + z])
+            for data in ranges:
+                if not data: continue
+                o, z = data
+                st = structure(d[o:o + z])
                 if st: fmap.setdefault(st[:16], set()).add(rel)
             break
 Path(sys.argv[2]).write_text(json.dumps(dict(vp={k: sorted(v) for k, v in vmap.items()},

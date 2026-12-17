@@ -20,7 +20,7 @@
  * Only MDL3 and PACB files hold SHDS tables (measured over the whole volume), so other entries are skipped
  * after their first bytes.
  *
- * GT5P_DISC_SHADERS: 0 off, 1 (default) when needed: never done with this version, renderer setup, driver
+ * GT5P_DISC_SHADERS: 0 off, 1 (default) when needed: never done with this shader format, renderer setup, driver
  * or disc, or left unfinished (resumes), 2 every start. F1 > SHADERS > Precompile game shaders.
  * Enter on the page stops the pass (the rest is built at the next start).
  * GT5P_DISC_VOLUME_KEY=<string address>,<polynomials address> overrides targets.json. */
@@ -87,9 +87,6 @@ volatile long long g_disc_seeded;
 #endif
 #ifndef GT5P_VOLUME_KEY
 #define GT5P_VOLUME_KEY ""
-#endif
-#ifndef GT5P_DISC_VERSION
-#define GT5P_DISC_VERSION "dev"
 #endif
 
 namespace {
@@ -283,7 +280,7 @@ bool open_volume(Volume& vol, std::string& why)
 }
 
 /* ---- programs ---- */
-struct Prog { std::string code; uint32_t cube = 0, vol = 0, refs = 0; bool vp = false; };
+struct Prog { std::string code; uint32_t cube = 0, vol = 0, refs = 0; bool vp = false, track = false; };
 
 struct Catalog {
     std::mutex lk;
@@ -298,7 +295,10 @@ bool fp_structure(const uint8_t* b, size_t n, uint64_t& id)
         uint32_t w[4];
         for (int i = 0; i < 4; i++) { const uint32_t x = be32(b + o + 4 * i); w[i] = x << 16 | x >> 16; }
         h = fnv64(b + o, 16, h); o += 16;
-        if ((w[1] & 3) == 2 || (w[2] & 3) == 2 || (w[3] & 3) == 2) o += 16;
+        if ((w[1] & 3) == 2 || (w[2] & 3) == 2 || (w[3] & 3) == 2) {
+            if (o + 16 > n) return false;
+            o += 16;
+        }
         if (w[0] & 1) { id = h; return true; }
     }
     return false;
@@ -333,10 +333,36 @@ bool sampler_name(const uint8_t* d, size_t n, size_t at)
     return k >= 2 && k <= 64 && at + k < n && !d[at + k];
 }
 
+// A track PACB splits its MDL3s across the metadata section and separate
+// data sections. SHDS+0x28 is the split point in model-relative offsets.
+// Match the model by its directory entry, never by size alone (ties exist).
+struct TrackData {
+    size_t split = 0, offset = 0, bytes = 0;
+};
+static TrackData track_data(const uint8_t* d, size_t n, size_t model, size_t h)
+{
+    if (n < 0x150 || memcmp(d, "PACB", 4) || be32(d + 0x3c) != 17 ||
+        model >= n || n - model < 8 || h < model || h > n - 0x44) return {};
+    const size_t table = be32(d + 0x48), size = be32(d + 0x4c);
+    if (table < 0x150 || table > n || size < 0x100 || size > n - table ||
+        model < table || h + 0x44 > table + size) return {};
+    const size_t split = be32(d + h + 0x28), total = be32(d + model + 4);
+    if (split < h + 0x44 - model || split > table + size - model || split >= total) return {};
+    static const unsigned slots[][2] = {{1,1}, {2,2}, {3,3}, {4,4}, {5,5}, {6,12}, {8,6}, {24,9}, {30,13}};
+    for (const auto& slot : slots) {
+        if (table + be32(d + table + 4 * slot[0]) != model) continue;
+        const uint8_t* section = d + 0x48 + 16 * slot[1];
+        const size_t off = be32(section), len = be32(section + 4);
+        if (off < table + size || off > n || len > n - off || len != total - split) return {};
+        return {split, off, len};
+    }
+    return {};
+}
+
 /* The SHDS tables of one file (scripts/diag/disc_shader_catalog.py). */
 void scan(const uint8_t* d, size_t n, Catalog& cat)
 {
-    struct Found { uint64_t id; std::string code; uint32_t cube, vol; bool vp; };
+    struct Found { uint64_t id; std::string code; uint32_t cube, vol; bool vp, track; };
     std::vector<Found> found;
     std::vector<size_t> models;   /* MDL3 positions, for the table's base */
     for (size_t s = 0; s + 4 <= n;) {
@@ -359,17 +385,21 @@ void scan(const uint8_t* d, size_t n, Catalog& cat)
         const size_t bases[2] = {model, h};
         for (size_t bi = model == SIZE_MAX ? 1 : 0; bi < 2; bi++) {
             const size_t base = bases[bi];
-            auto ok = [&](size_t o, size_t z) { return o && z && base + o + z <= n; };
-            bool good = base + tvp + (size_t)nvp * 0x28 <= n && base + tfp + (size_t)nfp * 0x20 <= n;
+            const bool packed = base == model && n >= 4 && !memcmp(d, "PACB", 4);
+            const auto data = packed ? track_data(d, n, base, h) : TrackData{};
+            const size_t limit = data.bytes ? base + data.split : n;
+            auto ok = [&](size_t o, size_t z) { return o && z && base + o + z <= limit; };
+            bool good = base + tvp + (size_t)nvp * 0x28 <= limit && base + tfp + (size_t)nfp * 0x20 <= limit;
             for (unsigned i = 0; good && i < nvp; i++) good = ok(be32(d + base + tvp + i * 0x28), be32(d + base + tvp + i * 0x28 + 4));
-            for (unsigned i = 0; good && i < nfp; i++) good = ok(be32(d + base + tfp + i * 0x20 + 4), be32(d + base + tfp + i * 0x20 + 8));
+            if (!packed)
+                for (unsigned i = 0; good && i < nfp; i++) good = ok(be32(d + base + tfp + i * 0x20 + 4), be32(d + base + tfp + i * 0x20 + 8));
             if (!good) continue;
             /* Sampler types by the fragment program's metadata offset. */
             std::unordered_map<uint32_t, std::pair<uint32_t, uint32_t>> units;
             for (unsigned i = 0; i < nfp; i++) units.emplace(be32(d + base + tfp + i * 0x20), std::make_pair(0u, 0u));
             for (unsigned i = 0; i < 4u * nfp; i++) {
                 const size_t r = base + ptab + 0x48 * (size_t)i;
-                if (r + 0x48 > n) break;
+                if (r + 0x48 > limit) break;
                 auto it = units.find(be32(d + r));
                 if (it == units.end()) continue;
                 const uint32_t f2 = be32(d + r + 8), lists[2] = {be32(d + r + 20), be32(d + r + 56)};
@@ -379,9 +409,9 @@ void scan(const uint8_t* d, size_t n, Catalog& cat)
                     if (!lists[l]) continue;
                     for (unsigned k = 0; k < counts[l] && !bad; k++) {
                         const size_t e = base + lists[l] + 16 * (size_t)k;
-                        if (e + 8 > n) { bad = true; break; }
+                        if (e + 8 > limit) { bad = true; break; }
                         const uint32_t no = be32(d + e), tw = be32(d + e + 4), u = tw & 0xFF;
-                        if (!sampler_name(d, n, base + no) || u > 15) { bad = true; break; }
+                        if (!sampler_name(d, limit, base + no) || u > 15) { bad = true; break; }
                         if (tw >> 24 == 9) cube |= 1u << u; else if (tw >> 24 == 7) volm |= 1u << u;
                     }
                 }
@@ -397,8 +427,15 @@ void scan(const uint8_t* d, size_t n, Catalog& cat)
             }
             for (unsigned i = 0; i < nfp; i++) {
                 const uint8_t* rec = d + base + tfp + i * 0x20;
-                const size_t o = base + be32(rec + 4), z = be32(rec + 8);
-                Found f{}; f.vp = false;
+                const size_t rel = be32(rec + 4), z = be32(rec + 8);
+                size_t o = base + rel;
+                Found f{};
+                if (packed) {
+                    if (!data.bytes || rel < data.split || rel - data.split >= data.bytes ||
+                        !z || z % 16 || z > data.bytes - (rel - data.split)) continue;
+                    o = data.offset + (rel - data.split);
+                    f.track = true;
+                }
                 if (!fp_structure(d + o, z, f.id)) continue;
                 f.code.assign((const char*)d + o, z);
                 const auto& u = units[be32(rec)]; f.cube = u.first; f.vol = u.second;
@@ -412,7 +449,7 @@ void scan(const uint8_t* d, size_t n, Catalog& cat)
     for (auto& f : found) {
         Prog& p = (f.vp ? cat.vp : cat.fp)[f.id];
         if (p.code.empty()) { p.code = std::move(f.code); p.vp = f.vp; }
-        p.cube |= f.cube; p.vol |= f.vol; p.refs++;
+        p.track |= f.track; p.cube |= f.cube; p.vol |= f.vol; p.refs++;
     }
 }
 
@@ -591,7 +628,7 @@ std::string cache_file(bool marker)
            (marker ? "-v1.txt" : "-v1.bin");
 }
 
-const char kCatMagic[8] = {'G', 'T', '5', 'D', 'S', 'C', '0', '1'};
+const char kCatMagic[8] = {'G', 'T', '5', 'D', 'S', 'C', '0', '2'};
 
 bool save_catalog(const std::vector<Prog>& progs, uint64_t vsize, uint32_t ident)
 {
@@ -602,7 +639,7 @@ bool save_catalog(const std::vector<Prog>& progs, uint64_t vsize, uint32_t ident
     const uint64_t hdr[2] = {vsize, ((uint64_t)ident << 32) | (uint32_t)progs.size()};
     ok = ok && fwrite(hdr, sizeof hdr, 1, f) == 1;
     for (const Prog& p : progs) {
-        const uint32_t r[5] = {p.vp ? 1u : 0u, p.cube, p.vol, p.refs, (uint32_t)p.code.size()};
+        const uint32_t r[5] = {p.vp ? 1u : p.track ? 2u : 0u, p.cube, p.vol, p.refs, (uint32_t)p.code.size()};
         ok = ok && fwrite(r, sizeof r, 1, f) == 1 && fwrite(p.code.data(), 1, p.code.size(), f) == p.code.size();
     }
     ok = fclose(f) == 0 && ok;
@@ -619,8 +656,11 @@ bool load_catalog(std::vector<Prog>& progs, uint64_t vsize, uint32_t ident)
     const uint32_t n = ok ? (uint32_t)hdr[1] : 0;
     for (uint32_t i = 0; ok && i < n; i++) {
         uint32_t r[5];
-        if (fread(r, sizeof r, 1, f) != 1 || r[4] > (1u << 20)) { ok = false; break; }
-        Prog p; p.vp = r[0] == 1; p.cube = r[1]; p.vol = r[2]; p.refs = r[3]; p.code.resize(r[4]);
+        if (fread(r, sizeof r, 1, f) != 1 || r[0] > 2 || !r[4] || r[4] > (1u << 20)) {
+            ok = false;
+            break;
+        }
+        Prog p; p.vp = r[0] == 1; p.track = r[0] == 2; p.cube = r[1]; p.vol = r[2]; p.refs = r[3]; p.code.resize(r[4]);
         if (fread(&p.code[0], 1, r[4], f) != r[4]) { ok = false; break; }
         progs.push_back(std::move(p));
     }
@@ -629,7 +669,34 @@ bool load_catalog(std::vector<Prog>& progs, uint64_t vsize, uint32_t ident)
     return ok && !progs.empty();
 }
 
-struct Marker { std::string tag; long next = 0; long total = 0; bool done = false, race = false; };
+// FPDYN_N in the 0.6.3/0.6.4 renderer (rsx_d3d12_backend.c).
+constexpr long kOldFpDynPrograms = 16384;
+// Track programs sample the track's shadow map on unit 13 without projection, so the renderer only
+// learned it as a per-draw shadow unit during a race and compiled those programs again (all 27 learned
+// unit-13 programs in measured caches are track programs, both targets). The pass names it.
+constexpr uint32_t kTrackShadowUnits = 0x2000;
+static bool track_shadow_on()
+{
+    const char* e = getenv("GT5P_DISC_TRACK_SHADOW");
+    return !(e && e[0] == '0');
+}
+// Bump only for a change to generated shader text or seed compatibility.
+// 0.6.3 and 0.6.4 used the release number. Their renderer hashes still
+// distinguish drivers, root signatures and the 0.6.4 motion-vector pass.
+static std::string disc_tag(uint64_t renderer)
+{
+    char tag[40];
+    snprintf(tag, sizeof tag, "shader1-%016llx", (unsigned long long)renderer);
+    return tag;
+}
+static bool compatible_tag(const std::string& old, const std::string& wanted)
+{
+    if (old == wanted) return true;
+    return wanted.compare(0, 8, "shader1-") == 0 &&
+           (old == "0.6.3-" + wanted.substr(8) || old == "0.6.4-" + wanted.substr(8));
+}
+
+struct Marker { unsigned profile = 0; std::string tag; long next = 0; long total = 0; bool done = false, race = false; };
 
 Marker read_marker()
 {
@@ -640,6 +707,7 @@ Marker read_marker()
     while (fgets(line, sizeof line, f)) {
         line[strcspn(line, "\r\n")] = 0;
         if (!strncmp(line, "tag=", 4)) mk.tag = line + 4;
+        else if (!strncmp(line, "profile=", 8)) mk.profile = (unsigned)strtoul(line + 8, nullptr, 10);
         else if (!strncmp(line, "next=", 5)) mk.next = atol(line + 5);
         else if (!strncmp(line, "total=", 6)) mk.total = atol(line + 6);
         else if (!strcmp(line, "done=1")) mk.done = true;
@@ -654,7 +722,7 @@ void write_marker(const Marker& mk)
     const std::string path = cache_file(true), tmp = path + ".tmp";
     FILE* f = fopen(tmp.c_str(), "w");
     if (!f) return;
-    const bool wrote = fprintf(f, "tag=%s\nnext=%ld\ntotal=%ld\n%s%s", mk.tag.c_str(), mk.next, mk.total,
+    const bool wrote = fprintf(f, "tag=%s\nnext=%ld\ntotal=%ld\nprofile=%u\n%s%s", mk.tag.c_str(), mk.next, mk.total, mk.profile,
                                mk.done ? "done=1\n" : "", mk.done && mk.race ? "race=1\n" : "") >= 0;
     if (fclose(f) == 0 && wrote) MoveFileExA(tmp.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING);
     else DeleteFileA(tmp.c_str());
@@ -695,12 +763,49 @@ static DiscProfile target_profile()
                  profile_v104::kPipelineStates };
     return { nullptr, 0, nullptr };
 }
-extern "C" int rsx_d3d12_backend_disc_pipeline(uint64_t, uint64_t, uint64_t, const uint32_t*);
+// The numeric profiles were learned at 16:9 with 4x MSAA. For a different
+// configuration verify both stages independently before hashing the new PSO.
+struct DiscVariant { uint64_t key, digest, alt, alt_digest; };
+static const DiscVariant kVariants[] = {
+#include "gt5p_disc_variants.inc"
+};
+static const DiscVariant* variant(uint64_t key)
+{
+    const auto end = kVariants + sizeof kVariants / sizeof *kVariants;
+    auto it = std::lower_bound(kVariants, end, key,
+        [](const DiscVariant& v, uint64_t k) { return v.key < k; });
+    return it != end && it->key == key ? it : nullptr;
+}
+extern "C" unsigned rsx_d3d12_backend_disc_settings();
+extern "C" int rsx_d3d12_backend_disc_pipeline(uint64_t, uint64_t, uint64_t, const uint32_t*,
+                                                uint64_t, uint64_t, unsigned, int, uint64_t*);
+
+static int load_pipeline(const DiscPipeline& p, const uint32_t* state, unsigned settings, uint64_t* actual)
+{
+    // The captured multisampled colour/depth pairs identify scene candidates.
+    // Single-sample post effects keep their original state.
+    // Indices in the packed descriptor emitted by disc_pipeline_profile.py.
+    constexpr int num_targets = 109, color = 110, depth = 118, sample_count = 119;
+    constexpr int rgba16_unorm = 11, d24s8 = 45;
+    const bool scene = state[sample_count] == 4 && state[num_targets] == 1 &&
+                       state[color] == rgba16_unorm && state[depth] == d24s8;
+    const bool wide = (settings & 16) != 0;
+    const bool mv = scene && (settings & 32);
+    const unsigned samples = scene ? (settings & 15) : state[sample_count];
+    const bool rgba8 = (settings & 64) && state[color] == rgba16_unorm;
+    if (!wide && !mv && !rgba8 && samples == state[sample_count])
+        return rsx_d3d12_backend_disc_pipeline(p.hash, p.vs, p.ps, state, 0, 0, samples, false, actual);
+    const auto v = variant(p.vs), f = variant(p.ps);
+    if (!v || !f) return 0;
+    return rsx_d3d12_backend_disc_pipeline(p.hash, wide ? v->alt : v->key, mv ? f->alt : f->key, state,
+        wide ? v->alt_digest : v->digest, mv ? f->alt_digest : f->digest, samples, mv, actual);
+}
 extern "C" int rsx_d3d12_backend_disc_register(const uint64_t*, unsigned);
 static bool prepare_pipelines(const char* opt, bool persist)
 {
     const bool race = opt && !strcmp(opt, "2");
     const DiscProfile prof = target_profile();
+    const unsigned settings = rsx_d3d12_backend_disc_settings();
     if (!opt || (!race && strcmp(opt, "1")) || !prof.n || g_disc_stop ||
         !rsx_d3d12_backend_disc_begin(0)) return false;
     const auto start = GetTickCount64();
@@ -722,8 +827,8 @@ static bool prepare_pipelines(const char* opt, bool persist)
             if (i >= count) break;
             if (stop_requested()) { g_disc_stop = 1; break; }
             const auto& p = *selected[i];
-            int r = rsx_d3d12_backend_disc_pipeline(p.hash, p.vs, p.ps, prof.states[p.state]);
-            if (r == 1) { loaded[i] = p.hash; ++ok; }
+            int r = load_pipeline(p, prof.states[p.state], settings, &loaded[i]);
+            if (r == 1) ++ok;
             else if (!r) ++missing;
             else if (r == -1) ++mismatch;
             else ++failed;
@@ -739,6 +844,9 @@ static bool prepare_pipelines(const char* opt, bool persist)
     if (g_disc_stop || failed || g_disc_done != count) return false;
     if (!persist) return true;
     loaded.erase(std::remove(loaded.begin(), loaded.end(), 0), loaded.end());
+    if (loaded.empty()) return false;
+    std::sort(loaded.begin(), loaded.end());
+    loaded.erase(std::unique(loaded.begin(), loaded.end()), loaded.end());
     return rsx_d3d12_backend_disc_register(loaded.data(), (unsigned)loaded.size()) != 0;
 }
 
@@ -756,10 +864,12 @@ extern "C" void gt5p_disc_pipelines_run(void)
 static void finish_race_profile(Marker& mk)
 {
     const char* opt = getenv("GT5P_DISC_PIPELINES");
-    if (!mk.done || mk.race || g_disc_stop || (opt && *opt) ||
+    // Profile revision and scene settings change independently of shader compatibility.
+    const unsigned profile = 0x200u | rsx_d3d12_backend_disc_settings();
+    if (!mk.done || (mk.race && mk.profile == profile) || g_disc_stop || (opt && *opt) ||
         !target_profile().n || !rsx_d3d12_backend_disc_register(nullptr, 0)) return;
     mk.race = prepare_pipelines("2", true);
-    if (mk.race) write_marker(mk);
+    if (mk.race) { mk.profile = profile; write_marker(mk); }
     else fprintf(stderr, "[disc-profile] incomplete, will retry on next start\n");
     g_disc_stage = 0;
 }
@@ -782,11 +892,16 @@ extern "C" void gt5p_disc_shaders_run(void)
             (attr & FILE_ATTRIBUTE_REPARSE_POINT)) update[0] = 0;
     }
     s_catalog_suffix = *update ? "-211-update" : v211 ? "-211" : "";
-    char tag[96];
-    snprintf(tag, sizeof tag, "%s-%016llx", GT5P_DISC_VERSION, rsx_d3d12_backend_disc_tag());
+    const auto tag = disc_tag(rsx_d3d12_backend_disc_tag());
     Marker mk = read_marker();
     const bool same = mk.tag == tag;
-    if (mode == 1 && same && mk.done) { finish_race_profile(mk); return; }
+    // The old catalog read packed fragment offsets relative to the metadata.
+    // A completed compatible installation only needs the tail (see below).
+    const bool tracks_only = mode == 1 && mk.done && !same && compatible_tag(mk.tag, tag);
+    if (mode == 1 && same && mk.done) {
+        finish_race_profile(mk);
+        return;
+    }
     const ULONGLONG t0 = GetTickCount64();
     g_disc_stop = 0; g_disc_stage = 1;
 
@@ -799,7 +914,8 @@ extern "C" void gt5p_disc_shaders_run(void)
     fprintf(stderr, "[disc-shaders] volume: %zu entries, table %08x\n", vol.entries.size(), vol.ident);
     /* A shared cache can see two engines with different embedded SHDS tables. */
     const uint32_t catalog_id = vol.ident ^ (v211 ? 0x211u : 0u) ^ (*update ? 0x10000u : 0u);
-    if (!load_catalog(progs, vol.size, catalog_id)) {
+    const bool cached = load_catalog(progs, vol.size, catalog_id);
+    if (!cached) {
         Catalog cat;
         read_image(cat);
         if (!read_disc(vol, cat, update)) { g_disc_stage = 0; return; }
@@ -807,7 +923,11 @@ extern "C" void gt5p_disc_shaders_run(void)
         for (auto& kv : cat.fp) progs.push_back(std::move(kv.second));
         /* Vertex programs first (each holds up every draw that uses it), then by how many models share a program. */
         std::stable_sort(progs.begin(), progs.end(), [](const Prog& a, const Prog& b) {
-            if (a.vp != b.vp) return a.vp; if (a.refs != b.refs) return a.refs > b.refs; return a.code < b.code; });
+            if (a.track != b.track) return !a.track;
+            if (a.vp != b.vp) return a.vp;
+            if (a.refs != b.refs) return a.refs > b.refs;
+            return a.code < b.code;
+        });
         if (!save_catalog(progs, vol.size, catalog_id)) fprintf(stderr, "[disc-shaders] catalog not saved\n");
         fprintf(stderr, "[disc-shaders] catalog: %zu vertex and %zu fragment programs, %.1f s\n",
                 cat.vp.size(), cat.fp.size(), (GetTickCount64() - t0) / 1000.0);
@@ -816,19 +936,33 @@ extern "C" void gt5p_disc_shaders_run(void)
     /* Build. Seeds on every CPU but two: the guest has not started. */
     int nt = (int)std::thread::hardware_concurrency(); nt = std::max(2, std::min(nt - 2, 12));
     rsx_d3d12_backend_disc_begin(nt);
-    long start = (same && !mk.done && mode == 1) ? std::min<long>(mk.next, (long)progs.size()) : 0;
+    const bool resume = cached && same && !mk.done && mk.total == (long)progs.size() && mode == 1;
+    long start = resume ? std::clamp<long>(mk.next, 0, (long)progs.size()) : 0;
+    if (tracks_only) {
+        // 0.6.3/0.6.4 renderers kept per-draw shadow units for 16,384 fragment programs
+        // a session, so a full pass built the rest (rare car parts, all tracks) without
+        // them and races compiled them again. Rebuild from there; tracks come last.
+        long fragments = 0;
+        while (start < (long)progs.size() && !progs[start].track &&
+               (progs[start].vp || fragments++ < kOldFpDynPrograms)) ++start;
+        fprintf(stderr, "[disc-shaders] compatible cache: adding %ld programs from %ld\n",
+                (long)progs.size() - start, start);
+    }
     mk.tag = tag; mk.total = (long)progs.size(); mk.done = false; mk.race = false;
-    g_disc_total = (long)progs.size(); g_disc_done = start; g_disc_stage = 2;
+    // Show remaining work on a top-up or resume, keeping the on-disk cursor absolute.
+    g_disc_total = (long)progs.size() - start; g_disc_done = 0; g_disc_stage = 2;
     const ULONGLONG t1 = GetTickCount64();
     long i = start, rejected = 0;
+    const bool track_shadow = track_shadow_on();
     for (; i < (long)progs.size(); i++) {
         if (stop_requested()) g_disc_stop = 1;
         if (g_disc_stop) break;
         const Prog& p = progs[i];
         const int ok = p.vp ? rsx_d3d12_backend_disc_vp((const unsigned char*)p.code.data(), (unsigned)p.code.size())
-                            : rsx_d3d12_backend_disc_fp((const unsigned char*)p.code.data(), (unsigned)p.code.size(), p.cube, p.vol);
+                            : rsx_d3d12_backend_disc_fp((const unsigned char*)p.code.data(), (unsigned)p.code.size(), p.cube,
+                                                        p.vol | (p.track && track_shadow ? kTrackShadowUnits << 16 : 0u));
         if (!ok) rejected++;
-        g_disc_done = i + 1;
+        g_disc_done = i + 1 - start;
         long long seeded; rsx_d3d12_backend_disc_progress(nullptr, nullptr, &seeded); g_disc_seeded = seeded;
         if (!(i % 256)) { mk.next = std::max(start, i - 1024); write_marker(mk); }
     }

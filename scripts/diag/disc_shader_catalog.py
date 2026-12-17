@@ -14,7 +14,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from pair_coverage import vp_program, vp_hash  # noqa: E402
+from pair_coverage import fragment_ranges, vp_program, vp_hash  # noqa: E402
 from fp_coverage import structure  # noqa: E402
 import re
 import struct
@@ -82,7 +82,9 @@ def main():
                     defs = [struct.unpack_from('>HH', d, base + tdef + i * 0x0C + 8) for i in range(ndef)]
                 except struct.error:
                     continue
-                if not all(o and z and base + o + z <= len(d) for o, z in vrec + frec): continue
+                if not all(o and z and base + o + z <= len(d) for o, z in vrec): continue
+                ranges = fragment_ranges(d, base, h, frec)
+                if not d.startswith(b"PACB") and not all(ranges): continue
                 ntab += 1
                 vh = []
                 for o, z in vrec:
@@ -92,8 +94,12 @@ def main():
                     vh.append(hh)
                 fh = []
                 su = sampler_units(d, base, h, nfp, frec3)
-                for m, o, z in frec3:
-                    raw = d[base + o:base + o + z]
+                for (m, _, _), data in zip(frec3, ranges):
+                    if not data:
+                        fh.append(None)
+                        continue
+                    o, z = data
+                    raw = d[o:o + z]
                     st = structure(raw)
                     if st and st not in fps: fps[st] = raw
                     if st and m in su:
