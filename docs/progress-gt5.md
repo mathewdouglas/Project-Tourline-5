@@ -1,5 +1,50 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-18, issues #121 and #122 (2.11, code only, not run).**
+
+The user asked for both, with no test runs before asking.
+
+- #122 (0.6.4, 2.11 + Master Mod 2.0.0, Arcade time trial, Nordschleife,
+  Nissan GT-R; exit code 1, the same scenario as #119). Log:
+  `[guest-eh] St12length_error caught by 0x009DA95C at pad 0x009DAC9C
+  (selector 2, 13 frame(s) up, 7 cleanup(s) skipped)`, then a TTY write of
+  a NULL buffer, strlen of NULL in `0x00ECBC60` (the game's own terminate
+  message) and `sys_process_exit(1)` from `std::terminate` (`func_00BBF3BC`,
+  return 0x00BBF3F0) called at 0x00BE9C7C, which is in `__cxa_rethrow`
+  (`func_00BE9BFC`).
+- So delivery worked. The wrapper's selector-2 handler (`catch (std::exception&)`,
+  0x009DAE3C) calls `what()`, formats it (format at 0x014A3200), hands it
+  to `func_009D50DC` (the script engine's error raise) and, when that returns
+  non-zero (no script handler took it), rethrows (0x009DAF50). The rethrow
+  goes `__cxa_rethrow` -> `_Unwind_Resume_or_Rethrow` (0x00BE4584; private_1
+  is 0 because our delivery skips the unwinder's phase 2) ->
+  `_Unwind_RaiseException` (0x00BE414C, the hook), but `gt5p_eh_raise`
+  returned at once with no armed site, so it never said where it would go.
+- Change (`src/gt5p_guest_eh.cpp`): every throw is searched
+  (`GT5P_GUEST_EH_LOG=0` old). Not delivered: the line names the handler
+  function and pad that would take it (`... is not a catch site`) or the
+  frame that ends the search, plus `[guest-eh]   chain` (up to 24 return
+  addresses from the throw: `__cxa_throw`'s caller, the libstdc++ thrower,
+  the game's caller...) and `what():` (std:: types: the message pointer at
+  object +4). Delivered throws print the chain too. Rethrows (header handler
+  count < 0) are named and delivered to an armed site like a throw; the
+  first catch's `__cxa_end_catch` is skipped with the other cleanups, so
+  the object stays on the caught list (small leak, a stray later `throw;`
+  would find it). No behaviour change without an armed site: such a throw
+  ended the game before and still does.
+- Open: why `length_error` is thrown (mod data, or a port fault such as a
+  bad string length). The next report's chain and `what()` name it; then
+  either fix the cause or arm the outer handler (`guest_eh.catch_sites`).
+  Callers of the wrapper: 0x009DB208, 0x009DB374, 0x00A4E794, 0x00A4EC6C.
+  Syntax-checked only (clang-cl `-fsyntax-only`); not built or run.
+- #121 (0.6.3, 2.11 + Master Mod, 4K, DLSS Quality, FG 4x, MSAA 1x):
+  "the spraying of the colour in GT Auto is not rendered properly". The
+  report's screenshot shows only the GT Auto menu page and the log has
+  nothing unusual (0 PSO failures, 0 interpreter failures). No change: needs
+  a description or picture of the wrong spray, and a run with DLSS/FG off
+  to separate an upscaler/MV fault (spray effects are often transparent
+  particles drawn without vectors) from a rendering one.
+
 **2026-12-18, SMAA, Frame Generation pipeline builds, VRAM budget (0.7.0).**
 
 The user asked for SMAA, then the shader stutter follow-up and the VRAM

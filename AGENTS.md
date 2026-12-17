@@ -1,5 +1,13 @@
 # AGENTS.md
 
+Guest exceptions, #122 (2026-12-18, 2.11, `src/gt5p_guest_eh.cpp`). A
+std::length_error was delivered to the script wrapper's catch, which
+rethrew it when no script handler took it; rethrows were not searched, so
+terminate (exit 1). Every throw is now searched and, when not delivered,
+logged with its would-be handler, return chain and `what()`
+(`GT5P_GUEST_EH_LOG=0` old); rethrows reach armed sites. The length_error's
+cause is open. #121 (GT Auto spray) needs details. See progress-gt5.md.
+
 SMAA, VRAM budget (2026-12-18, 0.7.0, runtime backend). `RSX_AA=smaa`
 (F1 Upscaling / AA > SMAA, live) runs iryoku SMAA (MIT, `scripts/get_smaa.py`,
 `<exe>/smaa`) on the scene target where DLSS would upscale, before the HUD;

@@ -34,6 +34,19 @@
  *
  * GT5P_GUEST_EH=0: nothing is delivered (the old exit). Each delivery prints
  * one `[guest-eh]` line (at most 64 a run).
+ *
+ * Every throw that reaches _Unwind_RaiseException is searched, armed sites or
+ * not (`GT5P_GUEST_EH_LOG=0`: only with an armed site, as before). One that is
+ * not delivered ends the game, so its line names where it would have gone and
+ * a `[guest-eh]   chain` line lists the return addresses from the throw up
+ * (the thrower is in the first few), with the message of a std::exception
+ * whose what() is a string member (logic_error, runtime_error). A rethrow
+ * (`throw;`, __cxa_rethrow, handler count negative) comes here too through
+ * _Unwind_Resume_or_Rethrow and is delivered like a throw when its handler is
+ * an armed site (#122: the native-call wrapper's catch reports the error to
+ * the script engine and rethrows it when no script handler takes it). The
+ * first catch's end (__cxa_end_catch in the skipped cleanup) does not run, so
+ * the exception object stays on the caught list.
  */
 #include <windows.h>
 #include <setjmp.h>
@@ -65,7 +78,7 @@ namespace {
  * the header; the _Unwind_Exception that the unwinder and the landing pad see
  * is at +0x30 and the thrown object at +0x50 (__cxa_throw 2.11 0x00BE9C90,
  * __cxa_begin_catch 0x00BE8A64). */
-constexpr uint32_t HDR_TYPE = 0x00, HDR_SWITCH = 0x18, HDR_ACTION = 0x1C, HDR_LSDA = 0x20,
+constexpr uint32_t HDR_TYPE = 0x00, HDR_COUNT = 0x14, HDR_SWITCH = 0x18, HDR_ACTION = 0x1C, HDR_LSDA = 0x20,
                    HDR_LANDING = 0x24, HDR_ADJUSTED = 0x28, HDR_UNWIND = 0x30, HDR_OBJECT = 0x50;
 
 struct site {
@@ -86,6 +99,14 @@ bool enabled()
 {
     static int on = -1;
     if (on < 0) { const char* e = getenv("GT5P_GUEST_EH"); on = !(e && e[0] == '0'); }
+    return on != 0;
+}
+
+/* Search and log throws with no armed site too (they end the game). */
+bool log_all()
+{
+    static int on = -1;
+    if (on < 0) { const char* e = getenv("GT5P_GUEST_EH_LOG"); on = !(e && e[0] == '0'); }
     return on != 0;
 }
 
@@ -196,6 +217,20 @@ bool type_matches(uint32_t want, uint32_t thrown, uint32_t obj, uint32_t si_vptr
     return false;
 }
 
+/* A guest C string into `out` (printable bytes only, at most n-1). */
+void cstr(uint32_t p, char* out, int n)
+{
+    out[0] = 0;
+    if (p < 0x10000u || p >= 0xC0000000u) return;
+    int k = 0;
+    for (; k < n - 1; k++) {
+        const char c = (char)r8(p + k);
+        if (!c) break;
+        out[k] = (c >= 0x20 && c < 0x7F) ? c : '?';
+    }
+    out[k] = 0;
+}
+
 enum class frame_result { next, handler, give_up };
 
 /* One frame of the search phase. */
@@ -279,36 +314,58 @@ extern "C" void gt5p_eh_disarm(site* s)
  * __cxa_throw, r1 __cxa_throw's frame. Returns only when nothing is delivered. */
 extern "C" void gt5p_eh_raise(ppu_context* ctx, uint32_t eh, uint32_t eh_size, uint32_t si_vptr)
 {
-    if (!t_sites || !enabled()) return;
+    if (!enabled() || (!t_sites && !log_all())) return;
     std::call_once(g_fdes_once, build_fdes, eh, eh_size);
     const uint32_t unwind = (uint32_t)ctx->gpr[3];
     const uint32_t hdr = unwind - HDR_UNWIND, obj = hdr + HDR_OBJECT;
     const uint32_t thrown = r32(hdr + HDR_TYPE);
+    const bool rethrow = (int32_t)r32(hdr + HDR_COUNT) < 0;
     uint32_t ra = (uint32_t)ctx->lr, sp = (uint32_t)ctx->gpr[1];
     int cleanups = 0;
     static volatile long printed = 0;
+    char tn[64] = {};
+    cstr(thrown ? r32(thrown + 4) : 0, tn, sizeof tn);
+    const char* kind = rethrow ? "rethrow" : "throw";
+    constexpr int CHAIN = 24;
+    uint32_t chain[CHAIN];
+    int nchain = 0;
+    /* A throw that is not delivered ends the game: say where it came from. */
+    auto report = [&]() {
+        if (InterlockedIncrement(&printed) > 64) return;
+        char line[CHAIN * 11 + 1] = {};
+        for (int k = 0, o = 0; k < nchain; k++) o += snprintf(line + o, sizeof line - o, " %08X", chain[k]);
+        fprintf(stderr, "[guest-eh]   chain (return addresses from the %s up):%s\n", kind, line);
+        /* std::logic_error / runtime_error: vtable, then the message string
+         * (one pointer to its characters). Read only for std:: types. */
+        if (!strncmp(tn, "St", 2)) {
+            char msg[128];
+            cstr(r32(obj + 4), msg, sizeof msg);
+            if (msg[0]) fprintf(stderr, "[guest-eh]   what(): %s\n", msg);
+        }
+        fflush(stderr);
+    };
     for (int depth = 0; depth < 256 && ra; depth++) {
+        if (nchain < CHAIN) chain[nchain++] = ra;
         uint32_t lp = 0, action = 0, lsda = 0, adjusted = 0, func = 0;
         int32_t selector = 0;
         const frame_result r = search_frame(ra - 1, thrown, obj, si_vptr, lp, selector, action, lsda,
                                             adjusted, func, cleanups);
         if (r == frame_result::give_up) {
             /* no FDE, terminate region or exception specification: as before */
-            if (InterlockedIncrement(&printed) <= 64)
-                fprintf(stderr, "[guest-eh] throw of type 0x%08X not delivered: frame %d (0x%08X in 0x%08X) ends the search\n",
-                        thrown, depth, ra, func);
+            if (printed < 64)
+                fprintf(stderr, "[guest-eh] %s %s not delivered: frame %d (0x%08X in 0x%08X) ends the search\n",
+                        kind, tn[0] ? tn : "(unnamed type)", depth, ra, func);
+            report();
             return;
         }
         if (r == frame_result::handler) {
             int i = t_sites;
             while (i > 0 && t_site[i - 1].sp != sp) i--;
-            const uint32_t tname = thrown ? r32(thrown + 4) : 0;
-            char tn[64] = {};
-            for (int k = 0; tname && k < 63; k++) { const char c = (char)r8(tname + k); if (!c) break; tn[k] = c; }
             if (!i || t_site[i - 1].func != func) {
-                if (InterlockedIncrement(&printed) <= 64)
-                    fprintf(stderr, "[guest-eh] %s: handler in 0x%08X (pad 0x%08X) is not a catch site; not delivered\n",
-                            tn, func, lp);
+                if (printed < 64)
+                    fprintf(stderr, "[guest-eh] %s %s: handler in 0x%08X (pad 0x%08X, selector %d, %d frame(s) up) is not a catch site; not delivered\n",
+                            kind, tn, func, lp, (int)selector, depth);
+                report();
                 return;
             }
             site* s = &t_site[i - 1];
@@ -318,9 +375,10 @@ extern "C" void gt5p_eh_raise(ppu_context* ctx, uint32_t eh, uint32_t eh_size, u
             vm_write32(hdr + HDR_LANDING, lp);
             vm_write32(hdr + HDR_ADJUSTED, adjusted);
             if (InterlockedIncrement(&printed) <= 64) {
-                fprintf(stderr, "[guest-eh] %s caught by 0x%08X at pad 0x%08X (selector %d, %d frame(s) up, %d cleanup(s) skipped)\n",
-                        tn, func, lp, (int)selector, depth, cleanups);
-                fflush(stderr);
+                fprintf(stderr, "[guest-eh] %s%s caught by 0x%08X at pad 0x%08X (selector %d, %d frame(s) up, %d cleanup(s) skipped)\n",
+                        tn, rethrow ? " (rethrown)" : "", func, lp, (int)selector, depth, cleanups);
+                InterlockedDecrement(&printed);
+                report();
             }
             ctx->gpr[1] = s->gpr[1];
             ctx->gpr[2] = s->gpr[2];
@@ -339,7 +397,12 @@ extern "C" void gt5p_eh_raise(ppu_context* ctx, uint32_t eh, uint32_t eh_size, u
         }
         /* the caller's frame: its LR was saved at 16 above this frame's back chain */
         const uint32_t back = (uint32_t)r64(sp);
-        if (!back || back <= sp) return;
+        if (!back || back <= sp) {
+            if (printed < 64)
+                fprintf(stderr, "[guest-eh] %s %s not delivered: the stack ends after frame %d\n", kind, tn, depth);
+            report();
+            return;
+        }
         ra = (uint32_t)r64(back + 16);
         sp = back;
     }
