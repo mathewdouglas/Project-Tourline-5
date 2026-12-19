@@ -14,7 +14,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from pair_coverage import fragment_ranges, vp_program, vp_hash  # noqa: E402
+from pair_coverage import param_program, fragment_ranges, vp_program, vp_hash  # noqa: E402
 from fp_coverage import structure  # noqa: E402
 import re
 import struct
@@ -106,8 +106,9 @@ def main():
                         c0, v0 = units.get(st[:16], (0, 0))
                         units[st[:16]] = (c0 | su[m][0], v0 | su[m][1])
                     fh.append(st)
+                defs = [(a, param_program(d, base, h, nfp, b)) for a, b in defs]
                 for a, b in defs:
-                    if a < nvp and b < nfp and vh[a] and fh[b]: pairs.add((vh[a], fh[b]))
+                    if b is not None and a < nvp and vh[a] and fh[b]: pairs.add((vh[a], fh[b]))
                 break
     for hh, prog in vps.items():
         (out / 'vp' / f'vp_{hh:08x}.bin').write_bytes(prog)

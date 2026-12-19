@@ -8,7 +8,9 @@ pairs-v1.txt). Vertex programs compare by the renderer's cache hash (FNV-1a
 over the stored words up to END); fragment programs by structural identity.
 
 SHDS layout: header +0x16 definition count, +0x18 vertex program count,
-+0x1C definitions (0x0C each: +0x08 vertex index, +0x0A fragment index),
++0x1C definitions (0x0C each: +0x08 vertex index, +0x0A parameter index),
++0x2C fragment parameters (0x48 each: +0x00 metadata offset, which equals
++0x00 of the fragment program it belongs to; several can share a program),
 +0x20 vertex programs (0x28 each: +0x00 offset, +0x04 size), +0x34 fragment
 program count, +0x40 fragment programs (0x20 each: +0x04 offset, +0x08 size).
 Offsets are relative to the SHDS header or the enclosing MDL3. Field names
@@ -78,6 +80,18 @@ def fragment_ranges(d, base, h, records):
     return missing
 
 
+def param_program(d, base, h, nfp, index):
+    """A definition's fragment side names a parameter record, not a program.
+    Reading it as a program index finds only a third of a race's pairs."""
+    tpar, tfp = struct.unpack_from('>I', d, h + 0x2C)[0], struct.unpack_from('>I', d, h + 0x40)[0]
+    at = base + tpar + index * 0x48
+    if at + 4 > len(d): return None
+    meta = d[at:at + 4]
+    for k in range(nfp):
+        if d[base + tfp + k * 0x20:base + tfp + k * 0x20 + 4] == meta: return k
+    return None
+
+
 def tables(d):
     s = 0
     while True:
@@ -98,6 +112,7 @@ def tables(d):
                 defs = [struct.unpack_from('>HH', d, base + tdef + i * 0x0C + 8) for i in range(ndef)]
             except struct.error:
                 continue
+            defs = [(a, f) for a, b in defs if (f := param_program(d, base, h, nfp, b)) is not None]
             # One executable table has a vertex program of 2002 bytes: sizes
             # need not be whole instructions; the program ends at its END bit.
             if not all(o and z and base + o + z <= len(d) for o, z in vps): continue

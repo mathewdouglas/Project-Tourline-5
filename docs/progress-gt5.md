@@ -1,5 +1,83 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-20, race pipelines can be listed from the disc; the 30 FPS lane theory is confirmed (01.04).**
+
+Two questions from #120: can the pipelines a race needs be known without
+driving every track, and do workload 4's lanes spin at the 30 FPS cap?
+Nothing here is in the game. The diagnostic is
+`patches/experiments/race-pipelines-dec-wait`.
+
+**Program pairs: yes.** A shader definition's second index names a record of
+the SHDS parameter table (+0x2C, 0x48 each), whose first word is the metadata
+offset of the fragment program. The readings of 24% (2026-11-13) and 26-34%
+(2026-12-17) took it for a fragment program index and are wrong.
+`pair_coverage.py` and `disc_shader_catalog.py` are fixed.
+
+| Race (Arcade, tab/track/car) | Pairs used | Defined on the disc | Distinct pipelines |
+| --- | ---: | ---: | ---: |
+| Monza 1/2/37 | 620 | 618 | 1,023 |
+| 1/5/12 | 355 | 355 | 601 |
+| 2/0/60 | 646 | 645 | 959 |
+| 0/6/25 | 628 | 624 | 963 |
+
+- No pair is in all four races, and only 24-45 of a race's pairs are in any
+  other. A profile recorded at Monza cannot help another grid much.
+- The car, track and wheel files alone hold 2,208 of the 2,249. The rest are
+  in the executable, characters and other files.
+- MDL3 +0x88 is the material table (0x28 each: name, index, pass list, pass
+  count). Each pass (0x20) points at its vertex record and parameter record.
+  Material pairs and definitions give the same counts per file.
+- Size: a race car has 58 pairs (median, 152 at most), a track up to 421, a
+  wheel 13. Distinct on the disc: 11,568 for cars, 6,144 tracks, 3,012 wheels.
+- A car used up to 70% of its own pairs; which of the rest appear is not known.
+- One pixel shader per fragment program is nearly right: 523 for 521,
+  292 for 281, 545 for 545 and 543 for 535.
+
+**Render state: a good guess, not exact.** Without the front-face winding
+(the mirrored pass), 2,052 of 2,180 pairs use one state. Each figure below
+was predicted from the three other races.
+
+- The eight commonest states cover 92-98% of what a race used.
+- Choosing states by the parameter record's word 2 finds 81-93% of the
+  pipelines and asks for 2.0-2.5 times as many as that race used.
+- The exact source was not found. The model's draw list (bytecode: `3B mesh
+  material`, `3E` + 16-bit index) probably sets it; that is a hypothesis.
+
+**What it would take (not built):** when a race loads, read the definitions of
+the track and cars the game opens, and build them in the pipeline workers.
+Estimate: 2,000-3,500 pipelines a race, 16-28 s on four workers at #120's
+32 ms each. To settle first: that the car files are opened early enough, that
+real time, and which state to build first. NVIDIA already gets cheap builds
+from the per-stage seeds, so the gain is expected on AMD, on which nothing
+was measured.
+
+**Lanes at the cap: confirmed in crowded scenes.** Monza 1/2/37, 20 s from
+2 s after the start, three alternating runs a side, one exe, means (the
+wait is the prototype, `SPU_DEC_WAIT_US=300`):
+
+| | 30 FPS cap | Cap + wait | 60 FPS | 60 FPS + wait |
+| --- | ---: | ---: | ---: | ---: |
+| FPS | 29.9 | 30.0 | 55.4 | 54.9 |
+| Process, cores | 4.96 | 4.07 | 6.70 | 6.75 |
+| All `spurs-lane`, % of a core | 282 | 196 | 342 | 344 |
+| Four busiest lanes, mean % | 40 | 19 | 35 | 34 |
+
+- The loop is the one suspected. `SPU_DEC_HIST=1` puts most decrementer reads
+  at image 1, LS 0x04600 (up to 13.1 million in 5 s; the next spinner,
+  0x0637C, 0.37 million). That histogram slows the game (12.8 FPS), so only
+  the attribution counts.
+- `SPU_DEC_POLL=1`: at the cap, delay loops took 77-274% of a core in the
+  heaviest 5 s windows (race load and the crowded start), under 6% later.
+- **An earlier sample misled.** 30 s from 15 s after the start, the cap had
+  less lane work than 60 FPS (148% against 239%) and no spinning: the field
+  had gone. The check needs the crowded part.
+- The wait saves 0.9 cores at the cap (ranges 4.91-5.02 against 3.99-4.13)
+  with the same FPS. At 60 FPS nothing clear: 54.8-55.4 FPS against 55.1-55.6.
+- #120's four lanes were at 96.6% in one 1.08 s sample; here they averaged
+  40% over 20 s. The same loop is the likely cause, not shown on that PC. It
+  does not explain the reporter's lost frames.
+- Not adopted yet. Owed: 2.11, race clock, an off switch in a normal build.
+
 **2026-12-20, issue #120: the 0.6.4 debug export (01.04, RX 570, log only).**
 
 Ryzen 7 5700X (16 logical CPUs), RX 570 8 GB, 720p, 4x MSAA, 30 FPS cap, no

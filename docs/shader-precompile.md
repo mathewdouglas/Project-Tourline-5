@@ -22,6 +22,10 @@ shader definitions was measured too: they name only 24% of a race's live
 (`scripts/diag/pair_coverage.py`; see "Building driver pipelines from the
 disc" in the progress log).
 
+**Corrected 2026-12-20:** that 24% misread the shader definitions. Read
+correctly, they name 99.7% of a race's pairs. See "race pipelines can be listed
+from the disc" in the progress log.
+
 **GT5 (2026-12-17): built in.** The game reads its programs from the
 player's GT.VOL itself and builds them before the first start (F1 >
 SHADERS > Precompile game shaders, `GT5P_DISC_SHADERS`); no external

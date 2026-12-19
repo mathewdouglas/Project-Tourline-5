@@ -1,0 +1,84 @@
+--- a/runtime/spu/spu_channels.c
++++ b/runtime/spu/spu_channels.c
+@@ -1412,6 +1412,42 @@
+     }
+     return spu_rdch_impl(ctx, channel);
+ }
++/* SPU_DEC_POLL=1: every 5 s, the time each image spent in back-to-back reads
++ * of the decrementer (a delay loop). SPU_DEC_WAIT_US=n (0): once such a run
++ * has lasted n us, sleep SPU_DEC_NAP_US (500) at a time instead. */
++static void spu_dec_run(spu_context* ctx)
++{
++    static int rep = -1; static uint64_t after, nap;
++    if (rep < 0) {
++        const char* e = getenv("SPU_DEC_WAIT_US"); after = e ? (uint64_t)atoi(e) * 1000u : 0;
++        e = getenv("SPU_DEC_NAP_US"); nap = e ? (uint64_t)atoi(e) : 500u;
++        e = getenv("SPU_DEC_POLL"); rep = e && *e != '0';
++    }
++    if (!rep && !after) return;
++    static _Thread_local uint64_t t0, last; static _Thread_local HANDLE tm;
++    uint64_t now = spu_host_ns();
++    if (now - last > 3000u) t0 = now;
++    else if (rep) {
++        static volatile LONG64 spin[64]; static volatile LONG64 next; static volatile LONG64 slept;
++        const uint64_t dt = now - last; const unsigned img = ctx->image_id & 63u;
++        InterlockedAdd64(&spin[img], (LONG64)dt);
++        LONG64 nx = next;
++        if ((LONG64)now > nx && InterlockedCompareExchange64(&next, (LONG64)now + 5000000000ll, nx) == nx && nx) {
++            char b[512]; int k = 0; b[0] = 0;
++            for (unsigned i = 0; i < 64; i++) { LONG64 v = InterlockedExchange64(&spin[i], 0);
++                if (v > 5000000 && k < 450) k += snprintf(b + k, sizeof b - k, " img%u=%.1f%%", i, (double)v / 5e7); }
++            fprintf(stderr, "[dec-poll] t=%llu%s\n", (unsigned long long)GetTickCount64(), b);
++        }
++    }
++    last = now;
++    if (after && now - t0 > after) {
++        if (!tm) tm = CreateWaitableTimerExW(NULL, NULL, 2 /* high resolution */, TIMER_ALL_ACCESS);
++        LARGE_INTEGER due; due.QuadPart = -(LONGLONG)nap * 10;
++        if (tm && SetWaitableTimer(tm, &due, 0, NULL, NULL, FALSE)) WaitForSingleObject(tm, 20);
++        last = spu_host_ns();
++        t0 = last - after + 60000u;   /* at least one whole delay and one poll before the next */
++    }
++}
+ static u128 spu_rdch_impl(spu_context* ctx, uint32_t channel)
+ {
+     /* The decrementer straight to its case: delay loops read it thousands of
+@@ -1448,6 +1484,7 @@
+         }
+     }
+     if (channel == SPU_RdDec && spu_dec_fast() && !spu_rd_diag_on()) {
++        spu_dec_run(ctx);
+         if (!ctx->dec_base_ns) ctx->dec_base_ns = spu_host_ns();
+         const uint64_t elapsed = spu_host_ns() - ctx->dec_base_ns;
+         return spu_make_preferred_u32(ctx->decrementer -
+--- a/libs/video/rsx_d3d12_backend.c
++++ b/libs/video/rsx_d3d12_backend.c
+@@ -13029,6 +13029,28 @@
+                   pd.DepthStencilState.DepthWriteMask = D3D12_DEPTH_WRITE_MASK_ZERO; } }
+     pd.SampleDesc.Count = ((cube_mask >> 16) & 0xFu) ? ((cube_mask >> 16) & 0xFu) : 1;
+ 
++    { const char* dir = getenv("RSX_FP_CATALOG");
++      if (dir && *dir && vs_idx >= 0) {
++        static u64 seen[16384];
++        char ln[512]; const D3D12_RENDER_TARGET_BLEND_DESC* b0 = &pd.BlendState.RenderTarget[0];
++        const D3D12_DEPTH_STENCIL_DESC* ds = &pd.DepthStencilState; const D3D12_RASTERIZER_DESC* rs = &pd.RasterizerState;
++        int n = snprintf(ln, sizeof ln, "%08x %016llx %d %016llx b%d.%d.%d.%d.%d.%d.%d.m%x/%x/%x d%d.%d.%d s%d.%x.%x.%d%d%d%d.%d%d%d%d r%d.%d.%d.%d.%g t%d.%d.%d z%d a%d i%d",
++            s_d3d.vp_vs[vs_idx].hash, (unsigned long long)code_identity,
++            InterlockedCompareExchange(&s_pso_race_active, 0, 0) != 0, (unsigned long long)(fp_prov ? fp_prov : fp_shc),
++            b0->BlendEnable, b0->SrcBlend, b0->DestBlend, b0->BlendOp, b0->SrcBlendAlpha, b0->DestBlendAlpha, b0->BlendOpAlpha,
++            b0->RenderTargetWriteMask, pd.BlendState.RenderTarget[1].RenderTargetWriteMask, pd.BlendState.RenderTarget[2].RenderTargetWriteMask,
++            ds->DepthEnable, ds->DepthWriteMask, ds->DepthFunc, ds->StencilEnable, ds->StencilReadMask, ds->StencilWriteMask,
++            ds->FrontFace.StencilFunc, ds->FrontFace.StencilPassOp, ds->FrontFace.StencilFailOp, ds->FrontFace.StencilDepthFailOp,
++            ds->BackFace.StencilFunc, ds->BackFace.StencilPassOp, ds->BackFace.StencilFailOp, ds->BackFace.StencilDepthFailOp,
++            rs->CullMode, rs->FrontCounterClockwise, rs->DepthClipEnable, rs->DepthBias, rs->SlopeScaledDepthBias,
++            pd.NumRenderTargets, pd.RTVFormats[0], pd.RTVFormats[1], pd.DSVFormat, pd.SampleDesc.Count, pd.InputLayout.NumElements);
++        u64 h = 1469598103934665603ull; for (int i = 0; i < n; i++) { h ^= (u8)ln[i]; h *= 1099511628211ull; }
++        u32 k = (u32)(h >> 20) & 16383u, t = 0;
++        while (t < 64 && seen[k] && seen[k] != h) { k = (k + 1) & 16383u; t++; }
++        if (seen[k] != h) { seen[k] = h;
++            char path[640]; snprintf(path, sizeof path, "%s/pso-v1.txt", dir);
++            FILE* f = fopen(path, "a"); if (f) { fprintf(f, "%llu %s%c", (unsigned long long)s_d3d.frame_count, ln, 10); fclose(f); } }
++      } }
+     if (fp_deferred) { pso_defer_put(&pd, fp_prov ? fp_prov : fp_shc, vs_pending ? t_vs_pend_shc : 0); return NULL; }
+     ID3D12PipelineState* pso = NULL;
+     if (pso_timing_on()) pt_ms_since(&s_pt_t0);
