@@ -1,5 +1,20 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-19, `build.cmd` checks its runtime; README build recipe.**
+
+- `scripts/build.cmd` runs `setup_runtime.py --check` on the runtime it is
+  about to use, and stops on a mismatch. `GT5P_RUNTIME_CHECK=0` old. Before,
+  the default `../ps3recomp-tourline5` could be behind the patch and still
+  build without a word; on the development PC it was. That shared runtime was
+  left as it is. `pgo.py gen` and `use` call CMake directly, with the runtime
+  recorded in `build/`, so they are not checked.
+- Checked with an argument CMake rejects, so nothing was built: stale and
+  missing runtimes stop, a matching one and `GT5P_RUNTIME_CHECK=0` reach CMake.
+- README: the recipe now has every post-lift step and `--insn-patches`, in the
+  order of `clean_build.py` (compared by script; the recipe was not run). The
+  crowded Monza figure in Known issues was 0.5.1's 51 FPS; it now matches the
+  0.6.2 and 0.6.3 gates (01.04 59.7-59.9, 2.11 52.6-55.1).
+
 **2026-12-18, issues #121 and #122 (2.11; one partial run).**
 
 The user asked for both, with no test runs before asking.

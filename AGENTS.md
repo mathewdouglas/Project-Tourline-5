@@ -87,8 +87,9 @@ Needs Visual Studio 2022 (C++), LLVM, CMake, Ninja and Python. Run Python as
 `.venv\Scripts\python`.
 
 1. **Runtime first.** `scripts\build.cmd` uses `../ps3recomp-tourline5` unless
-   `PS3RECOMP_DIR` is set, and does not check that it is current. Check the
-   runtime you are about to use:
+   `PS3RECOMP_DIR` is set, and stops if that runtime is not the pinned commit
+   plus this branch's patch (`GT5P_RUNTIME_CHECK=0` skips the check while you
+   edit the runtime). To check it yourself:
 
    ```powershell
    $env:PS3RECOMP_DIR = "$PWD\scratch\runtime"     # if this worktree has one
@@ -122,8 +123,8 @@ main patch; `patches/experiments/` is not applied.
 
 `generated/` is the lifted source. Re-lift after a change to the lifter, the
 seeds, or the code addresses in `config/targets.json`. The full command
-sequence, in order, is in `scripts/release/clean_build.py`; the README's recipe
-is shorter and leaves out most of the steps below.
+sequence, in order, is in `scripts/release/clean_build.py`, and for 01.04 in the
+README ("Building from source"). Keep the README's copy in step with it.
 
 Every step is required after a lift, in this order. `pgo.py` and the release
 build expect all of them:

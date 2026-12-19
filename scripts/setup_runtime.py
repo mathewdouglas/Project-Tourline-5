@@ -42,7 +42,10 @@ def main():
         print(f"{manifest['version']} + GT5 compatibility patch present: {path}")
         return
     if args.check:
-        raise SystemExit("Runtime baseline or compatibility patch does not match this GT5 branch")
+        raise SystemExit(
+            f"Runtime baseline or compatibility patch does not match this GT5 branch: {path}\n"
+            "Set PS3RECOMP_DIR to a matching runtime, or prepare a new one:\n"
+            "  python scripts/setup_runtime.py --path scratch/runtime")
     if git(path, "status", "--porcelain").stdout:
         raise SystemExit(f"Refusing to change a dirty runtime: {path}")
     git(path, "fetch", "origin", manifest["commit"])

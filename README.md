@@ -90,21 +90,21 @@ The default is **Off**. Existing enabled settings keep **Fixed** resistance. In 
 
 ## Known issues
 
-- **Crowded 16-car grids:** solo races and menus hold ~60 FPS, while full 16-car Monza starts currently average ~51 FPS on the reference i5-12400F + RTX 4060. Reaching a locked 60 FPS on crowded grids is the dedicated **0.8.0** milestone ([ROADMAP.md](ROADMAP.md)).
+- **Crowded 16-car grids:** solo races and menus hold ~60 FPS, while full 16-car Monza starts average ~59.7 FPS on 01.04 and ~52-55 FPS on 02.11 (reference i5-12400F + RTX 4060), with some late frames. Reaching a locked 60 FPS on crowded grids is the dedicated **0.8.0** milestone ([ROADMAP.md](ROADMAP.md)).
 - **02.11 update support:** shipped in the unified ZIP and supported on par with 01.04 (no longer experimental from 0.5.0).
-- **Non-RTX upscaling:** FSR and SMAA are planned for **0.7.0** alongside full mode coverage (Photo Mode, Course Maker, replays, B-Spec) and remaining rendering bug triage.
+- **Non-RTX upscaling:** AMD FSR 3.1 and SMAA are built on `main` but not in a release yet. They arrive with **0.7.0**, alongside full mode coverage (Photo Mode, Course Maker, replays, B-Spec) and remaining rendering bug triage.
 - **Online services:** PSN online features are not part of this port.
 - **Antivirus heuristics:** release builds are scanned with VirusTotal before publishing (see [docs/release-av.md](docs/release-av.md)), though generic ML heuristics on large unsigned recompiled binaries can occasionally trigger a single-vendor false positive.
 
-See [CHANGELOG.md](CHANGELOG.md), [docs/release-notes-0.5.1.md](docs/release-notes-0.5.1.md), [ROADMAP.md](ROADMAP.md), and [docs/progress-gt5.md](docs/progress-gt5.md) for details.
+See [CHANGELOG.md](CHANGELOG.md), [docs/release-notes-0.6.4.md](docs/release-notes-0.6.4.md), [ROADMAP.md](ROADMAP.md), and [docs/progress-gt5.md](docs/progress-gt5.md) for details.
 
 ## Building from source
 
 A source build requires your own game dump, Windows 10/11 x64, Visual Studio 2022 (C++ workload), LLVM 18+ (`clang-cl`), CMake 3.20+, Ninja, and Python 3.10+.
 
-Run `.venv\Scripts\python scripts/setup_runtime.py` first to prepare the pinned runtime and GT5 compatibility patch in `../ps3recomp-tourline5` (`--check` verifies it). `scripts\build.cmd` uses that checkout unless `PS3RECOMP_DIR` is set. Fetch third-party runtime DLLs with `scripts/get_dxc.py`, `scripts/get_sdl2.ps1`, and `scripts/get_ffmpeg.ps1`. Per-build addresses live in [config/targets.json](config/targets.json).
+Run `.venv\Scripts\python scripts/setup_runtime.py` first to prepare the pinned runtime and GT5 compatibility patch in `../ps3recomp-tourline5` (`--check` verifies it). `scripts\build.cmd` uses that checkout unless `PS3RECOMP_DIR` is set, and stops if it does not match (`GT5P_RUNTIME_CHECK=0` skips the check). Fetch third-party files with `scripts/get_dxc.py`, `scripts/get_fidelityfx.py`, `scripts/get_smaa.py`, `scripts/get_sdl2.ps1`, and `scripts/get_ffmpeg.ps1`. Per-build addresses live in [config/targets.json](config/targets.json).
 
-From your own disc and decrypted `01.04` executable (`BCUS98114-v104`, `code_end = 0x011752A4`):
+From your own disc and decrypted `01.04` executable (`BCUS98114-v104`, `code_end = 0x011752A4`), in Git Bash. `lift_spu_jobs.py` also needs the SPU images captured from your own game in `analysis/spu/dump` and `analysis/spu/taskdump`; its header says how to capture them.
 
 ```bash
 echo BCUS98114-v104 > input/target
@@ -115,13 +115,28 @@ T=${PS3RECOMP_DIR:-../ps3recomp-tourline5}/tools
 python $T/find_functions.py input/EMAIN.ELF --json --seed-json config/extra_seeds_bcus98114_v104.json --output analysis/functions.json
 python -c "import json; f=json.load(open('analysis/functions.json')); json.dump([x for x in f if int(x['start'],16) < 0x11752A4], open('analysis/functions_code.json','w'))"
 python scripts/gen_hle_stubs.py input/EMAIN.ELF analysis/hle_stubs.json
-python $T/ppu_lifter.py input/EMAIN.ELF --functions analysis/functions_code.json --output generated --code-end 0x11752A4 --header-name ppu_recomp.h --source-name ppu_recomp.c --hle-stubs analysis/hle_stubs.json
+python $T/ppu_lifter.py input/EMAIN.ELF --functions analysis/functions_code.json --output generated --code-end 0x11752A4 --header-name ppu_recomp.h --source-name ppu_recomp.c --hle-stubs analysis/hle_stubs.json --insn-patches config/patches_bcus98114_v104.json
+
+# Post-lift steps: all of them, in this order, after every lift
 python scripts/setjmp_patch.py
+python scripts/lift_spu_jobs.py
+python scripts/spin_patch.py
+python scripts/ppu_native_patch.py
+python scripts/ui_mask_patch.py
+python scripts/script_error_patch.py
+python scripts/guest_eh_patch.py
+python scripts/spu_native_patch.py
+python scripts/spu_regpromo.py
+python scripts/spu_region.py
+python scripts/spu_ib_direct.py
+python scripts/spu_w6_merge.py
+python scripts/spu_selfloop.py
+
 python $T/gen_hle_nids.py --all --out src/gen/ppu_hle_nids.cpp
 scripts/build.cmd -DGT5P_TARGET=BCUS98114-v104
 ```
 
-`code_labels.py --write` is required: it seeds computed-goto labels in the script VM so boot does not stop after the warning screen. Generated sources live in gitignored `generated/`. Captured SPU images are lifted with `python scripts/lift_spu_jobs.py` followed by `spu_native_patch.py`, `spu_regpromo.py`, and `spu_region.py`.
+`code_labels.py --write` is required: it seeds computed-goto labels in the script VM so boot does not stop after the warning screen. Generated sources live in gitignored `generated/`. For 02.11, use its `code_end`, seeds and instruction patches from `config/targets.json`. Release builds run the same steps from a clean clone with `scripts/release/clean_build.py`.
 
 | Target | What it is |
 |--------|------------|
