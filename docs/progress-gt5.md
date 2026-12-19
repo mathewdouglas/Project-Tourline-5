@@ -1,5 +1,35 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-20, issue #120: the 0.6.4 debug export (01.04, RX 570, log only).**
+
+Ryzen 7 5700X (16 logical CPUs), RX 570 8 GB, 720p, 4x MSAA, 30 FPS cap, no
+DLSS or Frame Generation. Nothing was run here. 790 s of 5 s windows, three
+races; 151 frames is a full window.
+
+- Lost frames follow new pipelines. In races 2 and 3 (new content), 42 of 44
+  lost frames are in the 15 windows with 10 or more new pipelines. The 42
+  windows with none lost 0. Those windows are also the first minute of each
+  race, so loading and the full grid are not separated from the builds.
+- They are combinations this install had never seen. Race 2 built 507 from
+  its load gate and 392 were new to the race index; race 3 built 497, 491
+  new. The set was full (`4096 from 6 recorded races, 0 from the race
+  index`, 5,689 listed), but a larger cap could only have helped the other
+  115 and 6. The shipped profile comes from Monza races.
+- Driver cost, whole session: 24,972 calls, 22,537 with a cached blob, 84.8 s,
+  longest 240 ms. With the prepared calls (7.1 s) taken off, about 32 ms per
+  uncached build (estimate). `[pso-hitch]` stops after 64 lines a process, so
+  its absence from this capture proves nothing.
+- Not every loss is a pipeline: one race 1 window lost 6 frames with 1 new
+  pipeline and the walker waiting 11.3 ms a frame for the GPU.
+- Four `spurs-lane` threads used 96.6% of a core each over a 1.08 s sample,
+  while the walker idled 25-28 ms a frame; process 6.7 cores at 30 FPS.
+  Workload 4 ran on four lanes. Hypothesis, not tested: the cap's
+  `flip_gate` stops the FIFO walk, so workload 4 waits for ring space by
+  polling a label (LS 0x4540-0x4600) at full speed until the next flip. The
+  snapshot's lane PCs were not in that loop. It would explain the reported
+  95 C. Check: the same race with `GT5P_FLIP_INTERVAL` 1 and 2, lane CPU and
+  poll counts; then a short wait in that poll, behind a switch.
+
 **2026-12-19, `build.cmd` checks its runtime; README build recipe.**
 
 - `scripts/build.cmd` runs `setup_runtime.py --check` on the runtime it is
