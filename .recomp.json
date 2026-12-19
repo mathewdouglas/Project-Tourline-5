@@ -1,0 +1,32 @@
+{
+  "$schema": "https://recomp.fyi/schema/v1.json",
+  "game": "Gran Turismo 5",
+  "wikidata": "Q773395",
+  "system": "PS3",
+  "type": "recomp",
+  "project": "Project Tourline 5",
+  "status": "playable",
+  "original": {
+    "region": "USA",
+    "revision": "02.00",
+    "serial": "BCUS98114"
+  },
+  "targets": ["Windows"],
+  "toolchain": "Ps3recomp",
+  "approach": "Static recompilation of the PowerPC and SPU code to native x64, with a Direct3D 12 renderer",
+  "launchers": [
+    { "path": "launcher/recomplauncher.json", "format": "RecompLauncher" }
+  ],
+  "maintainers": [
+    { "name": "mathewdouglas", "link": "https://github.com/mathewdouglas" }
+  ],
+  "links": [
+    { "label": "Roadmap", "url": "https://github.com/mathewdouglas/Project-Tourline-5/blob/main/ROADMAP.md" },
+    { "label": "Setup guide", "url": "https://github.com/mathewdouglas/Project-Tourline-5/blob/main/docs/setup.md" }
+  ],
+  "help": [
+    "Testing on AMD and Intel GPUs",
+    "Testing steering wheels"
+  ],
+  "notes": "Needs your own US disc copy, extracted to a folder. Setup installs game update 01.04 from that disc; update 02.11 is also supported if you supply it. Solo races and menus run at about 60 FPS on the reference PC. Full 16-car grids still drop some frames. PSN online features are not part of the port."
+}

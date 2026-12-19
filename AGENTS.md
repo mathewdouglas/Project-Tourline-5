@@ -261,6 +261,7 @@ Do not repeat these without a new reason. Details and numbers are in
 | `<runtime>/libs/video/rsx_d3d12_backend.c` | The renderer |
 | `<runtime>/libs/video/cellGcmSys.c`, `rsx_commands.c` | The command walker |
 | `<runtime>/libs/spurs/`, `<runtime>/runtime/spu/` | SPURS, SPU execution and coherency |
+| `.recomp.json` | Public project listing read by recomp.board; update it when the status, targets or supported game versions change |
 | `scripts/diag/` | Profilers, log readers, RenderDoc scripts, shader catalogs |
 
 Terms used in the docs: the **walker** reads the game's graphics commands on the
