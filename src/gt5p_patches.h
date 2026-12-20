@@ -45,6 +45,14 @@ bool gt5p_patches_has_throttle_linearity(void);
 void gt5p_patches_apply_event_rules(int level);
 bool gt5p_patches_has_event_rules(void);
 
+/* Live toggles for replay motion blur (SceneMotionBlurRenderer) and depth of
+ * field (DefocusEffectRenderer) (issue #118, 01.04 & 02.11). Installed via
+ * ppu_register_function() after ppu_recomp_register(). */
+void gt5p_patches_install_postfx(void);
+void gt5p_patches_set_motion_blur(bool enabled);
+void gt5p_patches_set_depth_of_field(bool enabled);
+bool gt5p_patches_has_postfx(void);
+
 #ifdef __cplusplus
 }
 #endif

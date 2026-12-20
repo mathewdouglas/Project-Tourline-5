@@ -16,6 +16,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <atomic>
 
 #ifndef GT5P_CHASE_CAM_BSS
 #define GT5P_CHASE_CAM_BSS 0u
@@ -23,8 +24,18 @@
 #ifndef GT5P_CHASE_CAM_V211
 #define GT5P_CHASE_CAM_V211 0
 #endif
+#ifndef GT5P_MOTION_BLUR_FN
+#define GT5P_MOTION_BLUR_FN 0u
+#endif
+#ifndef GT5P_DEFOCUS_FN
+#define GT5P_DEFOCUS_FN 0u
+#endif
 
 extern "C" {
+typedef struct { uint64_t addr; void (*func)(ppu_context*); const char* name; } gt5p_patch_fn_entry;
+extern const gt5p_patch_fn_entry function_table[];
+extern const uint64_t function_table_count;
+void ppu_register_function(uint64_t, void (*)(ppu_context*));
 extern uint8_t* vm_base;
 extern volatile LONG g_gt5p_game_speed;
 
@@ -368,6 +379,76 @@ extern "C" void gt5p_patches_apply_boot(void)
         if (env_flag(p.env, 0)) {
             *p.guard = 1;
             printf("[GT5P] patch: %s enabled (%s=1)\n", p.title, p.env);
+        }
+    }
+}
+
+/* ---- Live post-process effect toggles (issue #118) ----
+ * Hooks PDIScene::SceneMotionBlurRenderer::fn0 and
+ * PDIScene::DefocusEffectRenderer::fn0 via ppu_register_function() (both
+ * return void and have clean early-outs when disabled). */
+static std::atomic<bool> s_motion_blur_on{true};
+static std::atomic<bool> s_depth_of_field_on{true};
+static void (*s_orig_motion_blur)(ppu_context*) = nullptr;
+static void (*s_orig_defocus)(ppu_context*) = nullptr;
+
+static void (*find_patch_ppu_fn(uint64_t addr))(ppu_context*)
+{
+    if (!addr) return nullptr;
+    for (uint64_t i = 0; i < function_table_count; i++)
+        if (function_table[i].addr == addr) return function_table[i].func;
+    return nullptr;
+}
+
+static void motion_blur_hook(ppu_context* ctx)
+{
+    if (!s_motion_blur_on.load(std::memory_order_relaxed)) return;
+    s_orig_motion_blur(ctx);
+}
+
+static void defocus_hook(ppu_context* ctx)
+{
+    if (!s_depth_of_field_on.load(std::memory_order_relaxed)) return;
+    s_orig_defocus(ctx);
+}
+
+extern "C" void gt5p_patches_set_motion_blur(bool enabled)
+{
+    s_motion_blur_on.store(enabled, std::memory_order_relaxed);
+}
+
+extern "C" void gt5p_patches_set_depth_of_field(bool enabled)
+{
+    s_depth_of_field_on.store(enabled, std::memory_order_relaxed);
+}
+
+extern "C" bool gt5p_patches_has_postfx(void)
+{
+    return (GT5P_MOTION_BLUR_FN != 0u) || (GT5P_DEFOCUS_FN != 0u);
+}
+
+extern "C" void gt5p_patches_install_postfx(void)
+{
+    const Gt5pSettings& s = gt5p_settings();
+    const bool mb_on = env_flag("GT5P_MOTION_BLUR", s.motion_blur ? 1 : 0) != 0;
+    const bool dof_on = env_flag("GT5P_DEPTH_OF_FIELD", s.depth_of_field ? 1 : 0) != 0;
+    s_motion_blur_on.store(mb_on, std::memory_order_relaxed);
+    s_depth_of_field_on.store(dof_on, std::memory_order_relaxed);
+
+    const uint64_t mb_addr = GT5P_MOTION_BLUR_FN;
+    const uint64_t dof_addr = GT5P_DEFOCUS_FN;
+    if (mb_addr) {
+        s_orig_motion_blur = find_patch_ppu_fn(mb_addr);
+        if (s_orig_motion_blur) {
+            ppu_register_function(mb_addr, motion_blur_hook);
+            if (!mb_on) printf("[GT5P] patch: Replay motion blur disabled (0x%08llX)\n", mb_addr);
+        }
+    }
+    if (dof_addr) {
+        s_orig_defocus = find_patch_ppu_fn(dof_addr);
+        if (s_orig_defocus) {
+            ppu_register_function(dof_addr, defocus_hook);
+            if (!dof_on) printf("[GT5P] patch: Depth of field disabled (0x%08llX)\n", dof_addr);
         }
     }
 }

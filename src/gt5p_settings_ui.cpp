@@ -699,6 +699,18 @@ const std::vector<Item>& items()
           "RSX_ANISO", { {1, L"Trilinear"}, {4, L"4x anisotropic"}, {8, L"8x anisotropic"}, {16, L"16x anisotropic"} },
           [](const UiSettings& s) { return s.anisotropy; },
           [](UiSettings& s, int v) { s.anisotropy = v; }, nullptr },
+        { L"GAME", L"Replay motion blur",
+          L"GT5's replay motion blur pass. Turn off to remove replay smear and ghosting, especially with DLSS/FSR or Frame Generation. Applies live.",
+          "GT5P_MOTION_BLUR", kOnOff,
+          [](const UiSettings& s) { return s.motion_blur ? 1 : 0; },
+          [](UiSettings& s, int v) { s.motion_blur = v != 0; },
+          [](int v) { gt5p_patches_set_motion_blur(v != 0); } },
+        { L"GAME", L"Depth of field",
+          L"GT5's defocus blur pass in replays and cameras. Turn off to remove out-of-focus blur. Applies live.",
+          "GT5P_DEPTH_OF_FIELD", kOnOff,
+          [](const UiSettings& s) { return s.depth_of_field ? 1 : 0; },
+          [](UiSettings& s, int v) { s.depth_of_field = v != 0; },
+          [](int v) { gt5p_patches_set_depth_of_field(v != 0); } },
         { L"DETAIL", L"Car detail",
           L"Distance at which cars switch to simpler models (100% = game default). Lower values "
           L"(50%, 25%) cut CPU work in full-field races; higher values (200%, 400%) reduce pop-in. "

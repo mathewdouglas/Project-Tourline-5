@@ -115,6 +115,8 @@
     "insn_patches": "config/patches_bcus98114_v104.json",
     "chase_cam_bss": "0x019AFE70",
     "chase_cam_v211": false,
+    "motion_blur_fn": "0x00A02D54",
+    "defocus_fn": "0x00A02C54",
     "ui_mask_sites": [{"func": "0x00A5D384", "x": [12, 11, 13], "one": 30, "w": 31, "h": 29},
                       {"func": "0x00A5D394", "x": [12, 11, 13], "one": 30, "w": 31, "h": 29}]
   },
@@ -183,6 +185,8 @@
     "insn_patches": "config/patches_bcus98114_v211.json",
     "chase_cam_bss": "0x017FDF40",
     "chase_cam_v211": true,
+    "motion_blur_fn": "0x008A9408",
+    "defocus_fn": "0x008A931C",
     "gt5p_allocwatch": false
   }
 }

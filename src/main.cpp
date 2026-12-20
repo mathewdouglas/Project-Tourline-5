@@ -1445,6 +1445,7 @@ int main(int argc, char* argv[])
     gt5p_controls_install();
     extern void gt5p_mouse_install();
     gt5p_mouse_install();
+    gt5p_patches_install_postfx();
     extern void gt5p_cockpit_fov_install();
     gt5p_cockpit_fov_install();
     extern void gt5p_syncwait_install();

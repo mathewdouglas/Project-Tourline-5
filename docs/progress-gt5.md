@@ -1,7 +1,12 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
-**2026-12-21, 0.7.2 prep: live Spanish verification (#50), RecompLauncher parity, Steam Controller HIDAPI hint (#78), and #118/#120/#121 triage.**
+**2026-12-21, 0.7.2: Replay motion blur & depth-of-field live toggles (#118), offscreen clear scissor fix (#107), RecompLauncher parity, and Steam Controller HIDAPI (#78).**
 
+- **Live Replay Motion Blur & Depth of Field toggles (issue #118, `01.04` and `02.11`, rollbacks `GT5P_MOTION_BLUR=1`, `GT5P_DEPTH_OF_FIELD=1`):**
+  - Located `PDIScene::SceneMotionBlurRenderer::fn0` (`0x00A02D54` on 01.04, `0x008A9408` on 02.11) and `PDIScene::DefocusEffectRenderer::fn0` (`0x00A02C54` on 01.04, `0x008A931C` on 02.11) via RTTI in both ELFs. Both have identical bodies across versions, return `void`, and have clean early-out paths.
+  - Added `motion_blur_fn` / `defocus_fn` to `config/targets.json` (scoped to `src/gt5p_patches.cpp` in `CMakeLists.txt`), installed lightweight `ppu_register_function()` wrappers in `gt5p_patches_install_postfx()`, and exposed live `F1 > GAME > Replay motion blur` and `F1 > GAME > Depth of field` toggles (plus `gt5p_settings.toml` `game.motion_blur` / `game.depth_of_field` and `launcher/recomplauncher.json`).
+- **Offscreen render-target clear scissor fix (issue #107, `libs/video/rsx_d3d12_backend.c`, rollback `RSX_RT_CLEAR_SCISSOR=0`):**
+  - Previously, colour clears only recorded and applied the RSX scissor rectangle on the backbuffer (`cur_rt < 0`), unconditionally clearing the entire surface (`0, NULL`) on offscreen render targets and MRTs (unlike depth clears, which already scaled `dr->sc_x/sc_y/sc_w/sc_h` to host RT dimensions). Now partial colour clears on offscreen RTs and MRTs pass the host-scaled scissor rectangle to `ClearRenderTargetView` (full-target clears still take the `0, NULL` fast path).
 - **Issue #50 live verification:** booted `gt5-play-104.exe` with `PS3_SYSTEM_LANG=3` (Spanish) and captured `scratch/pv/lang_es_104.png`, confirming GT5 switches its UI text directly to Spanish (`"El juego online está sujeto a los Términos de uso de Gran Turismo 5..."`).
 - **RecompLauncher parity (`launcher/recomplauncher.json`):** added `Language` (`game/language`, #50) and `DualSense Trigger Strength` (`input/adaptive_trigger_strength`), and updated live-setting descriptions to match F1.
 - **Steam Controller HIDAPI (`libs/input/cellPad.c`, #78, rollback `PAD_SDL_STEAM_HIDAPI=0`):** `pad_sdl_dyn_init()` now sets `SDL_JOYSTICK_HIDAPI_STEAM=1` so Valve Steam Controllers are discovered natively by SDL2.

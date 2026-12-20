@@ -95,6 +95,8 @@ struct Gt5pSettings {
     int unlock_event_rules = 0;       /* event rules the player may change: 0 off, 1 assists, 2 assists and tyres (GT5_PATCH_UNLOCK_EVENT_RULES, #104) */
     std::string player_name;    /* the PS3 user name the game shows; "" = "User" (PS3_USER_NAME) */
     int language = 1;           /* PS3 system language (PS3_SYSTEM_LANG, CELL_SYSUTIL_LANG_*: 1=English, 0=Japanese, 2=French, 3=Spanish, 7=Portuguese, 17=Portuguese BR) */
+    bool motion_blur = true;    /* replay motion blur pass (GT5P_MOTION_BLUR=0 disables, #118) */
+    bool depth_of_field = true; /* replay/photo defocus pass (GT5P_DEPTH_OF_FIELD=0 disables, #118) */
 
     /* [audio] */
     int audio_channels = 2;     /* sound output: 2 stereo, 6 (5.1), 8 (7.1), 0 auto (AUDIO_OUTPUT_CHANNELS) */

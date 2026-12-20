@@ -44,7 +44,7 @@ const char* const kEnvNames[] = {
     "PAD_RS_DPAD", "GT5P_SPEED_PAD", "GT5P_SPEED_KEY",
     "PAD_NO_SDL", "PAD_NO_KEYBOARD", "GT5P_MOUSE_POINTER", "PS3_VERBOSE",
     "GT5P_VBLANK_HZ", "SPURS_LANE_PIN", "SPURS_JL_SPU3", "GT5P_FLIP_INTERVAL", "GT5P_LOW_END", "RSX_SHADER_ASYNC", "RSX_SHADER_WARMUP", "RSX_SHADER_WARMUP_STARTUP", "RSX_PSO_ASYNC", "RSX_RACE_PREWARM", "PAD_SKIP_MOVIE", "RSX_SHADER_INTERP",
-    "AUDIO_OUTPUT_CHANNELS", "PS3_USER_NAME", "PS3_SYSTEM_LANG",
+    "AUDIO_OUTPUT_CHANNELS", "PS3_USER_NAME", "PS3_SYSTEM_LANG", "GT5P_MOTION_BLUR", "GT5P_DEPTH_OF_FIELD",
     "GT5_PATCH_LOOSER_CHASE_CAMERA", "GT5_CHASE_CAM_DAMPER", "GT5_CHASE_CAM_MAX_ANGLE", "GT5_PATCH_UNLOCK_FPS", "GT5_PATCH_UNLOCK_EVENT_RULES",
     "GT5P_COCKPIT_FOV_MODE", "GT5P_COCKPIT_FOV_DEG", "GT5P_COCKPIT_FOV_ADD",
     "PS3_WHEEL", "PS3_WHEEL_RANGE", "PS3_WHEEL_FFB", "PS3_WHEEL_FFB_INVERT", "PS3_WHEEL_FFB_SPRING",
@@ -259,7 +259,7 @@ bool known_key(std::string_view section, std::string_view key)
         {"game", "looser_chase_camera"}, {"game", "chase_cam_damper"}, {"game", "chase_cam_max_angle"},
         {"game", "cockpit_fov_mode"}, {"game", "cockpit_fov_deg"}, {"game", "cockpit_fov_add"},
         {"game", "unlock_fps"}, {"game", "throttle_linearity"}, {"game", "unlock_event_rules"},
-        {"game", "player_name"}, {"game", "language"},
+        {"game", "player_name"}, {"game", "language"}, {"game", "motion_blur"}, {"game", "depth_of_field"},
         {"audio", "output"},
         {"performance", "vblank_hz"}, {"performance", "lane_pinning"},
         {"performance", "fifth_spu_lane"},
@@ -589,6 +589,8 @@ void parse_into(const toml::table& tbl, Gt5pSettings& s)
             warn("game.language must be a language name or integer 0..19; keeping \"english\"");
         }
     }
+    read_bool(tbl["game"]["motion_blur"], "game.motion_blur", s.motion_blur);
+    read_bool(tbl["game"]["depth_of_field"], "game.depth_of_field", s.depth_of_field);
     read_bool(tbl["wheel"]["enabled"], "wheel.enabled", s.wheel);
     read_int_range(tbl["wheel"]["rotation"], "wheel.rotation", 90, 3600, s.wheel_range);
     read_int_range(tbl["wheel"]["ffb_strength"], "wheel.ffb_strength", 0, 100, s.ffb_strength);
@@ -715,6 +717,8 @@ void apply_env(const Gt5pSettings& s)
     if (s.unlock_event_rules) set_default_env("GT5_PATCH_UNLOCK_EVENT_RULES", s.unlock_event_rules >= 2 ? "2" : "1");
     if (!s.player_name.empty()) set_default_env("PS3_USER_NAME", s.player_name.c_str());
     if (s.language != 1) { snprintf(buf, sizeof buf, "%d", s.language); set_default_env("PS3_SYSTEM_LANG", buf); }
+    if (!s.motion_blur) set_default_env("GT5P_MOTION_BLUR", "0");
+    if (!s.depth_of_field) set_default_env("GT5P_DEPTH_OF_FIELD", "0");
     if (s.verbose_log >= 0) set_default_env("PS3_VERBOSE", s.verbose_log ? "1" : "0");
     set_default_env("AUDIO_OUTPUT_CHANNELS", s.audio_channels == 6 ? "6" : s.audio_channels == 8 ? "8" : s.audio_channels == 0 ? "auto" : "2");
     set_default_env("GT5P_VBLANK_HZ", s.vblank_hz100 == 6250 ? "62.5" : "59.94");
@@ -837,6 +841,8 @@ void reflect_env(Gt5pSettings& s)
         else if (!strcmp(e, "pt") || !strcmp(e, "portuguese")) s.language = 7;
         else if (!strcmp(e, "pt-br") || !strcmp(e, "pt_br") || !strcmp(e, "br") || !strcmp(e, "portuguese_br")) s.language = 17;
     }
+    if (const char* e = getenv("GT5P_MOTION_BLUR")) s.motion_blur = e[0] != '0';
+    if (const char* e = getenv("GT5P_DEPTH_OF_FIELD")) s.depth_of_field = e[0] != '0';
     if (const char* e = getenv("RSX_ANISO")) { const int a = atoi(e); s.anisotropy = a >= 16 ? 16 : a >= 8 ? 8 : a >= 4 ? 4 : 1; }
     { const char* e = getenv("GT5_PATCH_LOOSER_CHASE_CAMERA"); s.looser_chase_camera = e && e[0] && e[0] != '0'; }
     if (const char* e = getenv("GT5_CHASE_CAM_DAMPER")) {
@@ -1138,6 +1144,12 @@ bool gt5p_settings_save(const Gt5pSettings& s, const std::string& path)
          "# Restart to apply. [PS3_SYSTEM_LANG]\n"
          "language = \"" << (s.language == 0 ? "japanese" : s.language == 2 ? "french" : s.language == 3 ? "spanish"
                              : s.language == 7 ? "portuguese" : s.language == 17 ? "portuguese_br" : "english") << "\"\n"
+         "# Replay motion blur (SceneMotionBlurRenderer). Turn off to remove replay\n"
+         "# ghosting/smear, especially with DLSS/FSR or Frame Generation. Applies live. [GT5P_MOTION_BLUR]\n"
+         "motion_blur = " << (s.motion_blur ? "true" : "false") << "\n"
+         "# Depth of field / defocus blur in replays and cameras (DefocusEffectRenderer).\n"
+         "# Turn off for a sharper picture without out-of-focus blur. Applies live. [GT5P_DEPTH_OF_FIELD]\n"
+         "depth_of_field = " << (s.depth_of_field ? "true" : "false") << "\n"
          "\n"
          "[audio]\n"
          "# Sound output: \"stereo\" (the default), \"5.1\" or \"7.1\" for surround\n"

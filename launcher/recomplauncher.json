@@ -747,6 +747,52 @@
       "defaults": {
         "game/language": "\"english\""
       }
+    },
+    {
+      "id": "motion_blur",
+      "label": "Replay Motion Blur",
+      "group": "Game",
+      "help": "GT5's replay motion blur pass. Turn off to remove replay smear and ghosting (especially with DLSS/FSR or Frame Generation). Applies live in F1.",
+      "choices": [
+        {
+          "label": "On",
+          "set": {
+            "game/motion_blur": "true"
+          }
+        },
+        {
+          "label": "Off",
+          "set": {
+            "game/motion_blur": "false"
+          }
+        }
+      ],
+      "defaults": {
+        "game/motion_blur": "true"
+      }
+    },
+    {
+      "id": "depth_of_field",
+      "label": "Depth of Field",
+      "group": "Game",
+      "help": "GT5's defocus blur pass in replays and cameras. Turn off for a sharper picture without out-of-focus blur. Applies live in F1.",
+      "choices": [
+        {
+          "label": "On",
+          "set": {
+            "game/depth_of_field": "true"
+          }
+        },
+        {
+          "label": "Off",
+          "set": {
+            "game/depth_of_field": "false"
+          }
+        }
+      ],
+      "defaults": {
+        "game/depth_of_field": "true"
+      }
     }
   ],
   "inputs": [
