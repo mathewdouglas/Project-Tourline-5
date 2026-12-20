@@ -1,5 +1,24 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-20, F1 live-swappable settings, menu mouse bounds & responsiveness fixes, and cold-cache race-start audio check.**
+
+1. **F1 live-swappable settings (9 settings converted from restart-only to live):**
+   - `RSX_UPSCALER` (`Upscaler`: Automatic / NVIDIA DLSS / AMD FSR 3.1) via `rsx_d3d12_set_upscaler()` in `libs/video/rsx_d3d12_backend.c`. On the replay thread inside `dlss_ensure_init()`, drains the GPU (`wait_for_gpu()`), tears down the active upscaler plug-in and FG resources (without releasing `s_mv_depth` mid-frame), resets init state, and loads the newly requested plug-in DLL (`pt5_upscale_dlss.dll` or `pt5_upscale_fsr.dll`). Rollback: `RSX_UPSCALER_LIVE=0` ignores live switches.
+   - `RSX_VRAM_BUDGET` (`Video memory budget`) via `rsx_d3d12_set_vram_budget()`.
+   - `PAD_TRIGGER_DEADZONE`, `PAD_TRIGGER_CURVE`, `PAD_ADAPTIVE_TRIGGERS`, `PAD_TRIGGER_RUMBLE`, `PAD_SDL_RUMBLE` via atomic setters in `libs/input/cellPad.c` (`pad_set_trigger_deadzone`, `pad_set_trigger_curve`, `pad_set_adaptive_triggers`, `pad_set_trigger_rumble`, `pad_set_sdl_rumble`); turning off vibration or trigger rumble immediately sends a zero-rumble stop packet, and turning off DualSense adaptive triggers immediately sends the clear effect packet.
+   - `PS3_WHEEL_FFB_MUTE` (`Pause forces in background`) via `wheel_host_set_ffb_mute()` in `libs/hardware/wheel_host_win.c`.
+   - `GT5P_FLIP_INTERVAL` (`Frame rate cap`: 60 fps / 30 fps) via `gt5p_set_flip_interval()` in `src/gt5p_present.cpp`, with the vblank thread polling `flip_interval()` each tick.
+   - `GT5P_MOUSE_POINTER` (`Mouse pointer in menus`) was already live via `gt5p_mouse_set_enabled()`; updated its F1 help text to state "Applies live." and made `s_on` atomic.
+
+2. **Menu mouse bounds and responsiveness (`src/gt5p_mouse.cpp`, rollback `GT5P_MOUSE_LEGACY=1`):**
+   - **Window bounds bug:** Previously `inside` only gated initial mouse takeover; once `s_p.mouse` was true, moving the cursor outside the client rect kept writing out-of-bounds `ux`/`uy` and injecting D-pad taps. Now `!inside` or `WindowFromPoint` outside the game window immediately calls `give_back(false)`, releases any in-flight tap, restores the Windows cursor, and returns.
+   - **Lag / responsiveness:** Reduced D-pad tap hold from 50 ms to 24 ms, added early settle detection (finishes a D-pad tap on the first poll after release where `rc_rect(s_p.rc)` has changed instead of waiting the full 80 ms settle, and falls through to launch the next step in the same poll), suppressed `returning` step-backs while the cursor is actively moving (`now - last_move < 60 ms`), and added a short 40 ms fast-sweep hold (`move_ui > 32 px/poll`, bypassed immediately on click) so sweeping quickly across the screen moves the in-game arrow directly without queuing D-pad steps through intermediate items.
+   - Verified both `BCUS98114-v104` and `BCUS98114-v211` compile and link cleanly against the 0.7.0 release objects, and smoke-tested boot/F1 overlay on 01.04.
+
+3. **Cold-cache race-start audio shriek reproduction check (01.04, Monza, RTX 4060 / 16-thread CPU):**
+   - Captured 159.56 s of raw 48 kHz stereo f32le output (`AUDIO_WAV`, `AUDIO_PEAK=1`, `AUDIO_GAPDBG=1`, `RSX_PSO_TIMING=1`, empty `RSX_SHADER_CACHE`, `GT5P_DISC_SHADERS=0`). Six `shader-compile` threads ran at 15-28% CPU each during race start (7.57 total cores, max frame interval 236.5 ms).
+   - **Not reproduced locally:** 0 NaN/Inf samples (`input_nan=0`, `input_inf=0`), 0 `[audio-gap]` events during race load or race start (only one 37 ms gap at 27.3 s during initial menu boot), 0 repeating 256-sample ring loops, and FFT spectral scans over `t=100..159.5 s` showed no high-frequency tonal shriek (only normal race-start audio and low-frequency collision/rumble peaks). Hypothesis for user reports: likely occurs on lower-core CPUs or AMD/Intel GPUs where shader compiles stall CPU/GPU threads much longer; needs a user capture (`AUDIO_WAV` / `AUDIO_PEAK=1` / `AUDIO_GAPDBG=1` or F8 debug report) to diagnose further.
+
 **2026-12-20, SPU lane decrementer wait adopted (on by default); per-race pipeline prediction built and left opt-in (01.04 and 02.11).**
 
 Implemented both changes for 01.04 (`gt5.exe`) and 02.11 (`gt5_211.exe`),

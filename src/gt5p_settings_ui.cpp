@@ -62,8 +62,14 @@ extern volatile int g_pad_input_blocked;        /* cellPad.c */
 extern volatile uint32_t g_pad_menu_buttons;    /* cellPad.c: bit 16 = PS button */
 extern volatile uint32_t g_pad_inject_buttons;  /* cellPad.c: pressed for the title on port 0 */
 void pad_set_keyboard_enabled(int on);          /* cellPad.c */
+void pad_set_trigger_deadzone(int pct);         /* cellPad.c */
+void pad_set_trigger_curve(int curve);          /* cellPad.c */
+void pad_set_adaptive_triggers(int mode);       /* cellPad.c */
+void pad_set_trigger_rumble(int on);            /* cellPad.c */
+void pad_set_sdl_rumble(int on);                /* cellPad.c */
 void cellPad_set_rs_dpad(int mode);             /* cellPad.c (#90) */
 void cellPad_set_in_race(int in_race);          /* cellPad.c (#90) */
+void gt5p_set_flip_interval(int interval);      /* gt5p_present.cpp */
 void gt5p_mouse_poll(void* game, int in_race, int page_up); /* gt5p_mouse.cpp */
 void gt5p_mouse_set_enabled(int on);            /* gt5p_mouse.cpp */
 struct WheelRawUi {
@@ -81,9 +87,12 @@ struct WheelRawUi {
 };
 int  wheel_host_raw(WheelRawUi* out);           /* wheel_host_win.c */
 void wheel_host_set_ffb(int gain, int invert, int spring, int min_force);   /* wheel_host_win.c */
+void wheel_host_set_ffb_mute(int on);           /* wheel_host_win.c */
 void wheel_host_set_map(const char* steer, const char* pedals, const char* buttons); /* wheel_host_win.c */
 void rsx_d3d12_set_present_sync(int interval);  /* rsx_d3d12_backend.c */
 void rsx_d3d12_set_dlss_mode(int mode);         /* rsx_d3d12_backend.c */
+void rsx_d3d12_set_upscaler(int which);         /* rsx_d3d12_backend.c */
+void rsx_d3d12_set_vram_budget(int on);         /* rsx_d3d12_backend.c */
 void rsx_d3d12_set_smaa(int on);                /* rsx_d3d12_backend.c */
 void rsx_d3d12_set_fg_mode(int mode);           /* rsx_d3d12_backend.c */
 void gt5p_shader_indicator_enable(int on);      /* gt5p_shaderbusy.cpp */
@@ -376,11 +385,11 @@ const std::vector<Item>& items()
           L"DLSS cannot start). "
           L"NVIDIA DLSS needs an RTX GPU (pt5_upscale_dlss.dll, nvngx_dlss.dll). AMD FSR 3.1 runs "
           L"on any DirectX 12 GPU (pt5_upscale_fsr.dll, amd_fidelityfx_dx12.dll). Both use the same "
-          L"shaders, so switching builds nothing new. Frame Generation needs DLSS. Takes effect "
-          L"after a restart.",
+          L"shaders, so switching builds nothing new. Frame Generation needs DLSS. Applies live.",
           "RSX_UPSCALER", { {0, L"Automatic"}, {1, L"NVIDIA DLSS"}, {2, L"AMD FSR 3.1"} },
           [](const UiSettings& s) { return s.upscaler; },
-          [](UiSettings& s, int v) { s.upscaler = v; }, nullptr },
+          [](UiSettings& s, int v) { s.upscaler = v; },
+          [](int v) { rsx_d3d12_set_upscaler(v); } },
         { L"VIDEO", L"Upscaling / AA",
           L"Native anti-aliasing (DLAA, or FSR Native AA) or upscaling from a lower render size "
           L"with the upscaler above (falls back cleanly when it is unavailable). Replaces MSAA "
@@ -416,10 +425,11 @@ const std::vector<Item>& items()
         { L"VIDEO", L"Video memory budget",
           L"Keeps video memory under the budget Windows gives the game: when it is nearly full, textures "
           L"unused for a while are released early instead of paging to system RAM. For 8 GB cards that "
-          L"hitch in busy races. The F8 report shows use and budget. Restart to apply.",
+          L"hitch in busy races. The F8 report shows use and budget. Applies live.",
           "RSX_VRAM_BUDGET", kOnOff,
           [](const UiSettings& s) { return s.vram_budget ? 1 : 0; },
-          [](UiSettings& s, int v) { s.vram_budget = v != 0; }, nullptr },
+          [](UiSettings& s, int v) { s.vram_budget = v != 0; },
+          [](int v) { rsx_d3d12_set_vram_budget(v); } },
         { L"VIDEO", L"FPS indicator",
           L"Show a small see-through panel in the top-left corner. FPS only shows the game frame rate; "
           L"FPS + stats adds frame time (ms), Frame Generation (its rate, or Paused when the display is too "
@@ -498,7 +508,7 @@ const std::vector<Item>& items()
         { L"CONTROLLERS", L"Mouse pointer in menus",
           L"Move the menus' arrow with the mouse: the highlight follows it, left click selects "
           L"and right click goes back. Any controller or keyboard button puts the arrow back on "
-          L"the highlighted item. Menus only.",
+          L"the highlighted item. Menus only. Applies live.",
           "GT5P_MOUSE_POINTER", kOnOff,
           [](const UiSettings& s) { return s.mouse_pointer ? 1 : 0; },
           [](UiSettings& s, int v) { s.mouse_pointer = v != 0; },
@@ -518,30 +528,35 @@ const std::vector<Item>& items()
           [](UiSettings& s, int v) { s.modern_controls = v != 0; },
           [](int v) { gt5p_modern_controls_request(v); } },
         { L"CONTROLLERS", L"Trigger dead zone",
-          L"Removes the start of both triggers and rescales the remaining travel. Default 0% preserves existing input. Restart to apply.",
+          L"Removes the start of both triggers and rescales the remaining travel. Default 0% preserves existing input. Applies live.",
           "PAD_TRIGGER_DEADZONE", { {0, L"0%"}, {2, L"2%"}, {5, L"5%"}, {10, L"10%"}, {15, L"15%"}, {20, L"20%"} },
           [](const UiSettings& s) { return (int)s.trigger_deadzone; },
-          [](UiSettings& s, int v) { s.trigger_deadzone = v; }, nullptr },
+          [](UiSettings& s, int v) { s.trigger_deadzone = v; },
+          [](int v) { pad_set_trigger_deadzone(v); } },
         { L"CONTROLLERS", L"Trigger response",
-          L"Linear preserves existing response. Gentle gives finer control near rest; Quick reaches high pressure sooner. Both keep full travel. Restart to apply.",
+          L"Linear preserves existing response. Gentle gives finer control near rest; Quick reaches high pressure sooner. Both keep full travel. Applies live.",
           "PAD_TRIGGER_CURVE", { {0, L"Linear"}, {1, L"Gentle"}, {2, L"Quick"} },
           [](const UiSettings& s) { return (int)s.trigger_curve; },
-          [](UiSettings& s, int v) { s.trigger_curve = v; }, nullptr },
+          [](UiSettings& s, int v) { s.trigger_curve = v; },
+          [](int v) { pad_set_trigger_curve(v); } },
         { L"CONTROLLERS", L"DualSense triggers",
-          L"Fixed gives both triggers steady resistance. Responsive firms up L2 braking and adds lighter R2 throttle resistance in races. Enable game vibration for extra pulses and load. Uses SDL2. Restart to apply.",
+          L"Fixed gives both triggers steady resistance. Responsive firms up L2 braking and adds lighter R2 throttle resistance in races. Enable game vibration for extra pulses and load. Uses SDL2. Applies live.",
           "PAD_ADAPTIVE_TRIGGERS", { {0, L"Off"}, {1, L"Fixed"}, {2, L"Responsive"} },
           [](const UiSettings& s) { return (int)s.adaptive_triggers; },
-          [](UiSettings& s, int v) { s.adaptive_triggers = v; }, nullptr },
+          [](UiSettings& s, int v) { s.adaptive_triggers = v; },
+          [](int v) { pad_set_adaptive_triggers(v); } },
         { L"CONTROLLERS", L"Xbox trigger rumble",
-          L"Experimental: sends the game's large/small motor commands to supported left/right Xbox trigger motors through SDL2. No ABS or wheel-slip telemetry. Restart to apply.",
+          L"Experimental: sends the game's large/small motor commands to supported left/right Xbox trigger motors through SDL2. No ABS or wheel-slip telemetry. Applies live.",
           "PAD_TRIGGER_RUMBLE", kOnOff,
           [](const UiSettings& s) { return (int)s.trigger_rumble; },
-          [](UiSettings& s, int v) { s.trigger_rumble = v; }, nullptr },
+          [](UiSettings& s, int v) { s.trigger_rumble = v; },
+          [](int v) { pad_set_trigger_rumble(v); } },
         { L"CONTROLLERS", L"SDL controller vibration",
-          L"Forwards the game's vibration commands to controller body motors. Also enable vibration in the game's own controller options. Bluetooth DualSense uses enhanced reports; power cycle it before using DirectInput in another app if needed. Restart to apply.",
+          L"Forwards the game's vibration commands to controller body motors. Also enable vibration in the game's own controller options. Bluetooth DualSense uses enhanced reports; power cycle it before using DirectInput in another app if needed. Applies live.",
           "PAD_SDL_RUMBLE", kOnOff,
           [](const UiSettings& s) { return (int)s.sdl_rumble; },
-          [](UiSettings& s, int v) { s.sdl_rumble = v; }, nullptr },
+          [](UiSettings& s, int v) { s.sdl_rumble = v; },
+          [](int v) { pad_set_sdl_rumble(v); } },
         { L"CONTROLLERS", L"Right stick as D-Pad (RA)",
           L"Maps right-stick deflections to the D-Pad so you can adjust in-race RA functions (TCS, torque split, brake balance) without taking your thumb off the left stick. In race keeps normal right-stick look/camera in menus and Photo Mode. Applies live.",
           "PAD_RS_DPAD", { {0, L"Off"}, {1, L"In race (RA)"}, {2, L"Always"} },
@@ -616,10 +631,11 @@ const std::vector<Item>& items()
           [](int v) { wheel_ffb_apply(kFfbMin, v); } },
         { L"WHEEL", L"Pause forces in background",
           L"No forces while this page is open or the game window is not in front, so the wheel never "
-          L"pulls while you are elsewhere. Restart to apply.",
+          L"pulls while you are elsewhere. Applies live.",
           "PS3_WHEEL_FFB_MUTE", kOnOff,
           [](const UiSettings& s) { return s.ffb_pause ? 1 : 0; },
-          [](UiSettings& s, int v) { s.ffb_pause = v != 0; }, nullptr },
+          [](UiSettings& s, int v) { s.ffb_pause = v != 0; },
+          [](int v) { wheel_host_set_ffb_mute(v); } },
         WMAP_AXIS(0, L"Steer axis"), WMAP_AXIS(1, L"Throttle"), WMAP_AXIS(2, L"Brake"), WMAP_AXIS(3, L"Clutch"),
         WMAP_BTN(4, L"Shift Up (R1)"), WMAP_BTN(5, L"Shift Down (L1)"), WMAP_BTN(6, L"Cross"), WMAP_BTN(7, L"Circle"),
         WMAP_BTN(8, L"Square"), WMAP_BTN(9, L"Triangle"), WMAP_BTN(10, L"L2"), WMAP_BTN(11, L"R2"),
@@ -839,10 +855,11 @@ const std::vector<Item>& items()
         { L"SYSTEM", L"Frame rate cap",
           L"60, or 30 for an even 30 fps on a PC that cannot hold 60: each frame is held to "
           L"every second vblank, as a console would, and races keep real time. "
-          L"Takes effect after a restart.",
+          L"Applies live.",
           "GT5P_FLIP_INTERVAL", { {60, L"60 fps"}, {30, L"30 fps"} },
           [](const UiSettings& s) { return s.frame_cap; },
-          [](UiSettings& s, int v) { s.frame_cap = v; }, nullptr },
+          [](UiSettings& s, int v) { s.frame_cap = v; },
+          [](int v) { gt5p_set_flip_interval(v == 30 ? 2 : 1); } },
         { L"SYSTEM", L"Low-end PC",
           L"Fewer shader helper threads and the console's plain shadow filter. Turning it on "
           L"also sets 1280 x 720, no MSAA, 4x filtering, Smooth colour off and no frame "

@@ -205,6 +205,7 @@ struct Ptr {
     POINT last_pos{-1, -1};
     float ux = 0, uy = 0;       /* cursor in UI pixels */
     ULONGLONG last_move = 0;
+    ULONGLONG last_fast = 0;    /* last poll with fast cursor sweep */
 
     /* D-pad tap in flight */
     uint32_t tap = 0;
@@ -379,10 +380,10 @@ void log_contexts(ULONGLONG now)
 
 }  // namespace
 
-static int s_on = -1;  /* GT5P_MOUSE_POINTER; the settings page switches it live */
+static volatile LONG s_on = -1;  /* GT5P_MOUSE_POINTER; the settings page switches it live */
 
 /* The settings page (F1 > CONTROLLERS > Mouse pointer in menus). */
-extern "C" void gt5p_mouse_set_enabled(int on) { s_on = on != 0; }
+extern "C" void gt5p_mouse_set_enabled(int on) { InterlockedExchange(&s_on, on ? 1 : 0); }
 
 /* Called by the settings page's UI thread about every 16 ms. */
 extern "C" void gt5p_mouse_poll(void* game_hwnd, int in_race, int page_up)
@@ -391,10 +392,15 @@ extern "C" void gt5p_mouse_poll(void* game_hwnd, int in_race, int page_up)
     const ULONGLONG now = GetTickCount64();
     log_contexts(now);
 
-    static int dbg = -1;
-    if (s_on < 0) s_on = env_int("GT5P_MOUSE_POINTER", 1) != 0;
+    static int dbg = -1, legacy = -1;
+    LONG on = InterlockedCompareExchange(&s_on, -1, -1);
+    if (on < 0) {
+        on = env_int("GT5P_MOUSE_POINTER", 1) != 0 ? 1 : 0;
+        InterlockedCompareExchange(&s_on, on, -1);
+    }
     if (dbg < 0) { dbg = env_int("GT5P_MOUSE_POINTER_DBG", 0); test_parse(); }
-    if (!s_on) {
+    if (legacy < 0) legacy = env_int("GT5P_MOUSE_LEGACY", 0);
+    if (!on) {
         if (s_p.mouse) { give_back(true); cursor_hidden((HWND)game_hwnd, false); }
         return;
     }
@@ -414,7 +420,7 @@ extern "C" void gt5p_mouse_poll(void* game_hwnd, int in_race, int page_up)
      * centred (the menus stay 16:9 in the middle of a 21:9 picture). */
     POINT cp;
     bool inside, lb, rb;
-    float ux, uy;
+    float ux, uy, scale = 1.f;
     if (testing) {
         if (!s_test_t0) {
             unsigned g;
@@ -426,18 +432,37 @@ extern "C" void gt5p_mouse_poll(void* game_hwnd, int in_race, int page_up)
         cp = {(LONG)ux, (LONG)uy};
     } else {
         RECT cr;
-        if (!GetCursorPos(&cp) || !ScreenToClient(game, &cp) || !GetClientRect(game, &cr)) return;
+        POINT sp;
+        if (!GetCursorPos(&sp)) return;
+        cp = sp;
+        if (!ScreenToClient(game, &cp) || !GetClientRect(game, &cr)) return;
         const int W = cr.right - cr.left, H = cr.bottom - cr.top;
         if (W <= 0 || H <= 0) return;
         inside = cp.x >= 0 && cp.y >= 0 && cp.x < W && cp.y < H;
-        const float scale = 1080.f / (float)H;
+        if (inside && !legacy) {
+            HWND under = WindowFromPoint(sp);
+            if (under && under != game && !IsChild(game, under)) inside = false;
+        }
+        if (!inside && !legacy) {
+            /* Cursor left the game window: immediately stop steering menus and
+             * release any in-flight tap so out-of-window movement never moves
+             * the menu highlight. */
+            if (s_p.mouse) give_back(false);
+            s_p.last_pos = {-1, -1};
+            s_p.lb = s_p.rb = false;
+            return;
+        }
+        scale = 1080.f / (float)H;
         ux = 960.f + ((float)cp.x - W * 0.5f) * scale;
         uy = (float)cp.y * scale;
         const bool swap = GetSystemMetrics(SM_SWAPBUTTON) != 0;
         lb = inside && (GetAsyncKeyState(swap ? VK_RBUTTON : VK_LBUTTON) & 0x8000);
         rb = inside && (GetAsyncKeyState(swap ? VK_LBUTTON : VK_RBUTTON) & 0x8000);
     }
-    const bool moved = s_p.last_pos.x >= 0 && (abs(cp.x - s_p.last_pos.x) + abs(cp.y - s_p.last_pos.y)) >= 2;
+    const int move_px = s_p.last_pos.x >= 0 ? (abs(cp.x - s_p.last_pos.x) + abs(cp.y - s_p.last_pos.y)) : 0;
+    const bool moved = move_px >= 2;
+    const float move_ui = (float)move_px * scale;
+    if (!legacy && move_ui > 32.f) s_p.last_fast = now;
     s_p.last_pos = cp;
     const bool l_down = lb && !s_p.lb, r_down = rb && !s_p.rb;
     s_p.lb = lb; s_p.rb = rb;
@@ -487,7 +512,10 @@ extern "C" void gt5p_mouse_poll(void* game_hwnd, int in_race, int page_up)
         p[O(0x32A)] = 1;
     }
 
-    const Rect r = rc_rect(s_p.rc);
+    const ULONGLONG hold_ms = legacy ? 50 : 24;
+    const ULONGLONG settle_ms = legacy ? 130 : 90;
+
+    Rect r = rc_rect(s_p.rc);
     if (r_down) {
         s_p.click_until = 0;
         if (!s_p.tap) {
@@ -496,13 +524,19 @@ extern "C" void gt5p_mouse_poll(void* game_hwnd, int in_race, int page_up)
         }
         return;
     }
-    if (l_down) s_p.click_until = now + 1000;
+    if (l_down) { s_p.click_until = now + 1000; s_p.last_fast = 0; }
 
-    /* A tap in flight: hold, release, then let the focus settle. */
+    /* A tap in flight: hold, release, then let the focus settle.
+     * In fast mode (default), finish a D-pad tap as soon as the focus rect
+     * changes after release rather than waiting out the full settle window,
+     * and fall through to start the next step in the same poll. */
     if (s_p.tap) {
         if (now < s_p.tap_release) return;
         set_inject(0);
-        if (now < s_p.tap_settle) return;
+        const bool is_click = (s_p.tap == kCross || s_p.tap == kCircle);
+        const Rect r2 = rc_rect(s_p.rc);
+        const bool moved_rect = !rect_same(r2, s_p.tap_from);
+        if (now < s_p.tap_settle && (legacy || is_click || !moved_rect)) return;
         const uint32_t was = s_p.tap;
         s_p.tap = 0;
         if (was == kCross || was == kCircle) {
@@ -511,8 +545,7 @@ extern "C" void gt5p_mouse_poll(void* game_hwnd, int in_race, int page_up)
             s_p.blocked = 0xF; s_p.settle_x = ux; s_p.settle_y = uy;
             return;
         }
-        const Rect r2 = rc_rect(s_p.rc);
-        if (rect_same(r2, s_p.tap_from)) {
+        if (!moved_rect) {
             s_p.blocked |= s_p.returning ? 0xFu : dir_bit(s_p.last_dir);  /* nothing further that way */
             s_p.returning = false;
             s_p.settle_x = ux; s_p.settle_y = uy;
@@ -526,20 +559,27 @@ extern "C" void gt5p_mouse_poll(void* game_hwnd, int in_race, int page_up)
         }
         /* Passed the cursor on the axis just moved: it is between items, or
          * the item that way lies off its line. Stay on whichever of the two
-         * items is nearer it. */
+         * items is nearer it (skip step-back while the cursor is still moving). */
         if (want_dir_axis(r2, ux, uy, 0.f, abs(s_p.last_dir)) == -s_p.last_dir) {
-            s_p.blocked = 0xF; s_p.settle_x = ux; s_p.settle_y = uy;
-            if (rect_dist(s_p.tap_from, ux, uy) < rect_dist(r2, ux, uy)) {
-                s_p.returning = true;
-                s_p.tap = dir_button(-s_p.last_dir);
-                s_p.tap_from = r2;
-                s_p.tap_release = now + 50;
-                s_p.tap_settle = now + 130;
-                set_inject(s_p.tap);
+            if (!legacy && now - s_p.last_move < 60) {
+                r = r2;
+            } else {
+                s_p.blocked = 0xF; s_p.settle_x = ux; s_p.settle_y = uy;
+                if (rect_dist(s_p.tap_from, ux, uy) < rect_dist(r2, ux, uy)) {
+                    s_p.returning = true;
+                    s_p.tap = dir_button(-s_p.last_dir);
+                    s_p.tap_from = r2;
+                    s_p.tap_release = now + hold_ms;
+                    s_p.tap_settle = now + settle_ms;
+                    set_inject(s_p.tap);
+                }
+                if (dbg) fprintf(stderr, "[mouse-ptr] %llu dir %d: passed%s, settled\n", now, s_p.last_dir, s_p.returning ? ", back" : "");
+                return;
             }
-            if (dbg) fprintf(stderr, "[mouse-ptr] %llu dir %d: passed%s, settled\n", now, s_p.last_dir, s_p.returning ? ", back" : "");
+        } else {
+            r = r2;
         }
-        return;
+        if (legacy) return;
     }
 
     if (!rect_valid(r)) {  /* no focus rect known: click is Cross as is */
@@ -560,6 +600,10 @@ extern "C" void gt5p_mouse_poll(void* game_hwnd, int in_race, int page_up)
         }
     }
     if (d == 0 || s_p.taps >= 24) return;
+    /* While sweeping fast across the screen, let the arrow glide without
+     * queuing D-pad steps through intermediate items; begin stepping as soon
+     * as the cursor slows down (or the user clicks). */
+    if (!legacy && !s_p.click_until && s_p.last_fast && now - s_p.last_fast < 40) return;
     int go = d;
     if (s_p.blocked & dir_bit(go)) {  /* that way is shut: try the other axis */
         go = want_dir_axis(r, ux, uy, 24.f, abs(d) == 1 ? 2 : 1);
@@ -570,8 +614,8 @@ extern "C" void gt5p_mouse_poll(void* game_hwnd, int in_race, int page_up)
     s_p.last_dir = go;
     s_p.taps++;
     s_p.tap_from = r;
-    s_p.tap_release = now + 50;
-    s_p.tap_settle = now + 130;
+    s_p.tap_release = now + hold_ms;
+    s_p.tap_settle = now + settle_ms;
     set_inject(s_p.tap);
     if (dbg) fprintf(stderr, "[mouse-ptr] %llu tap %d for %.0f,%.0f rect %.0f,%.0f-%.0f,%.0f\n", now, go, ux, uy, r.x0, r.y0, r.x1, r.y1);
 }

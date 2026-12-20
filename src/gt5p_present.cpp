@@ -1011,11 +1011,26 @@ extern "C" volatile LONG g_gt5p_game_speed = 1;
  * between 40 and 55 on a PC that cannot hold 60. Measured at Monza
  * (2026-11-29, with flip_gate below): 151 frames per 5 s, and the HUD race
  * timer advanced 30.300 s over 30.30 s of wall time between window shots. */
+static volatile LONG s_flip_interval_live = 0;
+
+extern "C" void gt5p_set_flip_interval(int interval)
+{
+    if (interval < 1) interval = 1;
+    if (interval > 4) interval = 4;
+    InterlockedExchange(&s_flip_interval_live, interval);
+}
+
 static unsigned flip_interval(void)
 {
-    static int n = -1;
-    if (n < 0) { const char* e = getenv("GT5P_FLIP_INTERVAL"); n = e ? atoi(e) : 1; if (n < 1) n = 1; if (n > 4) n = 4; }
-    return (unsigned)n;
+    LONG v = InterlockedCompareExchange(&s_flip_interval_live, 0, 0);
+    if (v <= 0) {
+        const char* e = getenv("GT5P_FLIP_INTERVAL");
+        v = e ? atoi(e) : 1;
+        if (v < 1) v = 1;
+        if (v > 4) v = 4;
+        InterlockedCompareExchange(&s_flip_interval_live, v, 0);
+    }
+    return (unsigned)v;
 }
 
 /* GT5 does not pace itself by flip completion (measured 2026-11-29: with only
@@ -1121,7 +1136,6 @@ static DWORD WINAPI vblank_thread(LPVOID p)
     HANDLE timer = CreateWaitableTimerExW(nullptr, nullptr, 0x00000002 /* HIGH_RESOLUTION */, TIMER_ALL_ACCESS);
     LARGE_INTEGER c; QueryPerformanceCounter(&c);
     LONGLONG next = c.QuadPart + period;
-    const unsigned flip_every = flip_interval();
     unsigned long long vbl_n = 0;
     for (;;) {
         /* Sleep to within 0.4 ms, then spin the remainder: the
@@ -1140,7 +1154,7 @@ static DWORD WINAPI vblank_thread(LPVOID p)
             else YieldProcessor();
         }
         cellGcmTickVBlank();
-        if (++vbl_n % flip_every == 0) cellGcmTickFlip();
+        if (++vbl_n % flip_interval() == 0) cellGcmTickFlip();
         InterlockedIncrement(&s_vbl_ticks);
         InterlockedIncrement(&s_vbl_total);
         ps3_tl('V', 0, 0);
