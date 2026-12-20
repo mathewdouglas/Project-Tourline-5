@@ -234,28 +234,43 @@ struct Ptr {
 
 Ptr s_p;
 
-/* ---- mRenderContextPS3::render hook for mListBox native hover ----
- * Configured via GT5P_MOUSE_LB_HOOKS="rc_render,count,item,setidx,rect,setfocus,idx_off"
- * (all hex), plus GT5P_LISTBOX_VTABLE. Piggybacks on mRenderContextPS3::render
- * (vtable +0x190 on 01.04) via ppu_register_function so no re-lifting is needed. */
+/* ---- mRenderContextPS3::render hook for native hover in all container menus ----
+ * Configured via GT5P_MOUSE_LB_HOOKS (mouse_lb_hooks in config/targets.json):
+ *   "rc_render,widget_rect,rc_set_hovered,parent_off;vt,count,slot,setidx,idx_off;..."
+ * (all hex). Supports mListBox, mListBox3D, and mIconBox (all share slot+0x0C
+ * as the instantiated child MWidget*). Piggybacks on mRenderContextPS3::render
+ * via ppu_register_function so no re-lifting is needed. */
 using PpuFn = void (*)(ppu_context*);
-struct LbHooks {
-    PpuFn orig_render = nullptr;
+struct ContainerHook {
+    uint32_t vtable = 0;
     PpuFn fn_count = nullptr;
-    PpuFn fn_item = nullptr;
+    PpuFn fn_slot = nullptr;
     PpuFn fn_setidx = nullptr;
-    PpuFn fn_rect = nullptr;
-    PpuFn fn_setfocus = nullptr;
     uint32_t idx_off = 0;
-    uint32_t lb_vtable = 0;
+};
+struct HoverHooks {
+    PpuFn orig_render = nullptr;
+    PpuFn fn_rect = nullptr;
+    PpuFn fn_set_hovered = nullptr;
+    uint32_t parent_off = 0;
+    ContainerHook containers[8];
+    int num_containers = 0;
     bool ready = false;
 };
-LbHooks s_lb;
+HoverHooks s_lb;
 std::atomic<bool>     s_nat_active{false};
 std::atomic<uint32_t> s_nat_hover_w{0};
 std::atomic<float>    s_nat_ux{0.f}, s_nat_uy{0.f};
 std::atomic<uint32_t> s_nat_lb_item{0};
+std::atomic<uint32_t> s_nat_move_gen{0};
 std::atomic<int>      s_nat_dbg{0};
+
+const ContainerHook* find_container(uint32_t vt)
+{
+    for (int i = 0; i < s_lb.num_containers; i++)
+        if (s_lb.containers[i].vtable == vt) return &s_lb.containers[i];
+    return nullptr;
+}
 
 PpuFn find_ppu_fn(uint64_t addr)
 {
@@ -285,11 +300,23 @@ void rc_render_hook(ppu_context* ctx)
 
     if (!s_lb.ready || !s_nat_active.load(std::memory_order_relaxed)) return;
     const uint32_t hover_w = (rc && readable(rc + 0x1A8, 4)) ? be32(vm_base + rc + 0x1A8) : 0;
-    if (!hover_w || !readable(hover_w, 4) || be32(vm_base + hover_w) != s_lb.lb_vtable) {
+    uint32_t lb = 0;
+    const ContainerHook* ch = nullptr;
+    bool hit_was_container = false;
+    uint32_t walk = hover_w;
+    for (int depth = 0; depth < 6 && walk && readable(walk, s_lb.parent_off + 4); depth++) {
+        if (const ContainerHook* c = find_container(be32(vm_base + walk))) {
+            lb = walk;
+            ch = c;
+            hit_was_container = (depth == 0);
+            break;
+        }
+        walk = be32(vm_base + walk + s_lb.parent_off);
+    }
+    if (!ch) {
         s_nat_lb_item.store(0, std::memory_order_relaxed);
         return;
     }
-    const uint32_t lb = hover_w;
 
     const float ux = s_nat_ux.load(std::memory_order_relaxed);
     const float uy = s_nat_uy.load(std::memory_order_relaxed);
@@ -308,10 +335,10 @@ void rc_render_hook(ppu_context* ctx)
     ctx->gpr[1] = work_sp;
     ctx->gpr[2] = saved_toc;
     ctx->gpr[3] = lb;
-    call_ppu_sync(s_lb.fn_count, ctx);
+    call_ppu_sync(ch->fn_count, ctx);
     int n = (int)(int32_t)ctx->gpr[3];
     if (n < 0) n = 0;
-    if (n > 256) n = 256;
+    if (n > 2048) n = 2048;
 
     uint32_t hit_item = 0;
     int hit_idx = -1;
@@ -320,11 +347,16 @@ void rc_render_hook(ppu_context* ctx)
         ctx->gpr[2] = saved_toc;
         ctx->gpr[3] = lb;
         ctx->gpr[4] = (uint64_t)(int64_t)i;
-        call_ppu_sync(s_lb.fn_item, ctx);
+        call_ppu_sync(ch->fn_slot, ctx);
         const uint32_t slot = (uint32_t)ctx->gpr[3];
         const uint32_t item = (slot && readable(slot + 0x0C, 4)) ? be32(vm_base + slot + 0x0C) : 0;
         if (!item) continue;
 
+        if (!hit_was_container && item == hover_w) {
+            hit_item = item;
+            hit_idx = i;
+            break;
+        }
         ctx->gpr[1] = work_sp;
         ctx->gpr[2] = saved_toc;
         ctx->gpr[3] = rect_ea;
@@ -342,25 +374,29 @@ void rc_render_hook(ppu_context* ctx)
     }
 
     s_nat_lb_item.store(hit_item, std::memory_order_relaxed);
-    if (hit_idx >= 0 && readable(lb + s_lb.idx_off, 4)) {
-        const int cur = (int)be32(vm_base + lb + s_lb.idx_off);
+    static uint32_t last_move_gen = 0, last_box = 0;
+    const uint32_t mgen = s_nat_move_gen.load(std::memory_order_relaxed);
+    if (hit_idx >= 0 && readable(lb + ch->idx_off, 4) && (mgen != last_move_gen || lb != last_box)) {
+        last_move_gen = mgen;
+        last_box = lb;
+        const int cur = (int)be32(vm_base + lb + ch->idx_off);
         if (hit_idx != cur) {
             if (s_nat_dbg.load(std::memory_order_relaxed))
-                fprintf(stderr, "[mouse-ptr] lb %08X hover idx %d -> %d (item %08X at %.0f,%.0f)\n",
-                        lb, cur, hit_idx, hit_item, ux, uy);
+                fprintf(stderr, "[mouse-ptr] box %08X(vt=%08X) hover idx %d -> %d (item %08X at %.0f,%.0f)\n",
+                        lb, ch->vtable, cur, hit_idx, hit_item, ux, uy);
             ctx->gpr[1] = work_sp;
             ctx->gpr[2] = saved_toc;
             ctx->gpr[3] = lb;
             ctx->gpr[4] = (uint64_t)(int64_t)hit_idx;
-            call_ppu_sync(s_lb.fn_setidx, ctx);
+            call_ppu_sync(ch->fn_setidx, ctx);
         }
     }
-    if (s_lb.fn_setfocus) {
+    if (hit_was_container && s_lb.fn_set_hovered) {
         ctx->gpr[1] = work_sp;
         ctx->gpr[2] = saved_toc;
         ctx->gpr[3] = rc;
         ctx->gpr[4] = hit_item;
-        call_ppu_sync(s_lb.fn_setfocus, ctx);
+        call_ppu_sync(s_lb.fn_set_hovered, ctx);
     }
 
     for (int i = 0; i < 13; i++) ctx->gpr[i] = sgpr[i];
@@ -540,23 +576,38 @@ void gt5p_mouse_install()
 {
     const char* e = getenv("GT5P_MOUSE_LB_HOOKS");
     if (!e || !*e) return;
-    unsigned long long a_ren = 0, a_cnt = 0, a_item = 0, a_set = 0, a_rect = 0, a_sf = 0, idx_off = 0;
-    if (sscanf(e, "%llx,%llx,%llx,%llx,%llx,%llx,%llx", &a_ren, &a_cnt, &a_item, &a_set, &a_rect, &a_sf, &idx_off) != 7)
+    unsigned long long a_ren = 0, a_rect = 0, a_sh = 0, p_off = 0;
+    const char* semi = strchr(e, ';');
+    if (!semi || sscanf(e, "%llx,%llx,%llx,%llx", &a_ren, &a_rect, &a_sh, &p_off) != 4)
         return;
-    const char* lv = getenv("GT5P_LISTBOX_VTABLE");
-    s_lb.lb_vtable   = (lv && *lv) ? (uint32_t)strtoul(lv, nullptr, 16) : 0;
-    s_lb.orig_render = find_ppu_fn(a_ren);
-    s_lb.fn_count    = find_ppu_fn(a_cnt);
-    s_lb.fn_item     = find_ppu_fn(a_item);
-    s_lb.fn_setidx   = find_ppu_fn(a_set);
-    s_lb.fn_rect     = find_ppu_fn(a_rect);
-    s_lb.fn_setfocus = find_ppu_fn(a_sf);
-    s_lb.idx_off     = (uint32_t)idx_off;
-    if (s_lb.orig_render && s_lb.fn_count && s_lb.fn_item && s_lb.fn_setidx && s_lb.fn_rect && s_lb.idx_off && s_lb.lb_vtable) {
+    s_lb.orig_render    = find_ppu_fn(a_ren);
+    s_lb.fn_rect        = find_ppu_fn(a_rect);
+    s_lb.fn_set_hovered = find_ppu_fn(a_sh);
+    s_lb.parent_off     = (uint32_t)p_off;
+    if (!s_lb.orig_render || !s_lb.fn_rect || !s_lb.fn_set_hovered || !s_lb.parent_off) return;
+
+    const char* p = semi + 1;
+    while (*p && s_lb.num_containers < 8) {
+        unsigned long long vt = 0, cnt = 0, slot = 0, seti = 0, off = 0;
+        if (sscanf(p, "%llx,%llx,%llx,%llx,%llx", &vt, &cnt, &slot, &seti, &off) == 5) {
+            ContainerHook ch;
+            ch.vtable    = (uint32_t)vt;
+            ch.fn_count  = find_ppu_fn(cnt);
+            ch.fn_slot   = find_ppu_fn(slot);
+            ch.fn_setidx = find_ppu_fn(seti);
+            ch.idx_off   = (uint32_t)off;
+            if (ch.vtable && ch.fn_count && ch.fn_slot && ch.fn_setidx && ch.idx_off)
+                s_lb.containers[s_lb.num_containers++] = ch;
+        }
+        const char* next = strchr(p, ';');
+        if (!next) break;
+        p = next + 1;
+    }
+    if (s_lb.num_containers > 0) {
         s_lb.ready = true;
         ppu_register_function(a_ren, rc_render_hook);
-        fprintf(stderr, "[mouse-ptr] native hover hook installed on rc_render 0x%llX (lb vt=%08X, sf=%p)\n",
-                a_ren, s_lb.lb_vtable, (void*)s_lb.fn_setfocus);
+        fprintf(stderr, "[mouse-ptr] native hover hook installed on rc_render 0x%llX (%d container classes)\n",
+                a_ren, s_lb.num_containers);
     }
 }
 
@@ -698,6 +749,7 @@ extern "C" void gt5p_mouse_poll(void* game_hwnd, int in_race, int page_up)
         s_nat_ux.store(ux, std::memory_order_relaxed);
         s_nat_uy.store(uy, std::memory_order_relaxed);
         s_nat_hover_w.store(be32(p + 0x1A8), std::memory_order_relaxed);
+        if (moved) s_nat_move_gen.fetch_add(1, std::memory_order_relaxed);
         s_nat_active.store(true, std::memory_order_relaxed);
     }
     if (fabsf(bef(p + O(0x31C)) - ux) > 0.25f || fabsf(bef(p + O(0x320)) - uy) > 0.25f) {
@@ -723,9 +775,8 @@ extern "C" void gt5p_mouse_poll(void* game_hwnd, int in_race, int page_up)
         }
         if (l_down && was_mouse) {
             const uint32_t hover_w = be32(p + 0x1A8);
-            const bool is_lb = hover_w && s_lb.ready && s_lb.lb_vtable &&
-                               readable(hover_w, 4) && be32(vm_base + hover_w) == s_lb.lb_vtable;
-            const bool ok_click = hover_w != 0 && (!is_lb || s_nat_lb_item.load(std::memory_order_relaxed) != 0);
+            const bool is_box = hover_w && s_lb.ready && readable(hover_w, 4) && find_container(be32(vm_base + hover_w)) != nullptr;
+            const bool ok_click = hover_w != 0 && (!is_box || s_nat_lb_item.load(std::memory_order_relaxed) != 0);
             if (ok_click) {
                 s_p.tap = kCross; s_p.tap_release = now + 100; s_p.tap_settle = now + 160; s_p.tap_from = r;
                 set_inject(kCross);
