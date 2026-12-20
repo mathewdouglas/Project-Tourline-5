@@ -35,10 +35,13 @@
 
 #include <algorithm>
 #include <atomic>
+#include <condition_variable>
+#include <deque>
 #include <mutex>
 #include <string>
 #include <thread>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 #include "gt5p_settings.h"
@@ -73,8 +76,16 @@ unsigned long long rsx_d3d12_backend_disc_tag(void);
 const char* rsx_d3d12_backend_disc_cache_dir(void);
 int rsx_d3d12_backend_disc_fp(const unsigned char* code, unsigned bytes, unsigned cube, unsigned vol);
 int rsx_d3d12_backend_disc_vp(const unsigned char* code, unsigned bytes);
+int rsx_d3d12_backend_disc_fp_ex(const unsigned char* code, unsigned bytes, unsigned cube, unsigned vol,
+                                 int key_only, uint64_t* out_plain, uint64_t* out_mv);
+int rsx_d3d12_backend_disc_vp_ex(const unsigned char* code, unsigned bytes, int key_only, uint64_t* out_gpu_shc);
 void rsx_d3d12_backend_disc_progress(long* compiling, long* seeding, long long* seeded);
 void rsx_d3d12_backend_disc_end(void);
+int rsx_d3d12_backend_race_active(void);
+long rsx_d3d12_backend_race_gen(void);
+void rsx_d3d12_backend_race_predict_pair(uint64_t vs_shc, uint64_t ps_plain, uint64_t ps_mv, int is_track);
+typedef void (*cellfs_open_hook_fn)(const char* guest_path, const char* host_path, uint64_t vol_off, uint64_t vol_len);
+void cellfs_set_open_hook(cellfs_open_hook_fn fn);
 
 /* Read by the preparation page (gt5p_shaderbusy.cpp). Stage 0 idle, 1 reading the disc, 2 building,
  * 3 finishing shaders, 4 race pipelines, 5 all pipelines. */
@@ -875,11 +886,12 @@ static void finish_race_profile(Marker& mk)
 }
 
 /* Present thread, before the guest starts (gt5p_present.cpp). */
+static void gt5p_race_pipelines_init();
 extern "C" void gt5p_disc_shaders_run(void)
 {
     const char* e = getenv("GT5P_DISC_SHADERS");
     const int mode = e && *e ? atoi(e) : 1;
-    if (mode <= 0) return;
+    if (mode <= 0) { gt5p_race_pipelines_init(); return; }
     if (!rsx_d3d12_backend_disc_begin(0)) return;   /* checks the renderer only */
     char update[1024] = {};
     const char* opt = getenv("GT5P_UPDATE_SHADERS");
@@ -900,6 +912,7 @@ extern "C" void gt5p_disc_shaders_run(void)
     const bool tracks_only = mode == 1 && mk.done && !same && compatible_tag(mk.tag, tag);
     if (mode == 1 && same && mk.done) {
         finish_race_profile(mk);
+        gt5p_race_pipelines_init();
         return;
     }
     const ULONGLONG t0 = GetTickCount64();
@@ -980,4 +993,437 @@ extern "C" void gt5p_disc_shaders_run(void)
         Gt5pSettings s = gt5p_settings_file(); s.disc_shaders = 1; gt5p_settings_store(s);
     }
     g_disc_stage = 0;
+    gt5p_race_pipelines_init();
+}
+
+/* ---- Per-race pipeline prediction (GT5P_RACE_PIPELINES=1 opt-in, default 0 off) ----
+ * Maps disc program identities (vp_hash, fp_structure) to the current renderer's
+ * compiled shader cache keys (<shader cache>/disc-keys*-v1.bin), then watches
+ * cellFsOpen during race loading for MDL3 (car/wheel) and PACB (track) files,
+ * extracts their SHDS (VP, FP) pairs, and hands them to the renderer's low-priority
+ * pipeline-prediction workers. */
+namespace {
+
+bool race_pipelines_on()
+{
+    const char* e = getenv("GT5P_RACE_PIPELINES");
+    const char* r = getenv("RSX_RACE_PREDICT");
+    return (e && e[0] == '1') || (r && r[0] == '1');
+}
+
+uint32_t vp_hash_code(const std::string& code)
+{
+    uint32_t hh = 2166136261u;
+    for (unsigned char c : code) hh = (hh ^ c) * 16777619u;
+    return hh ? hh : 1u;
+}
+
+struct VpKeyRec { uint32_t vp_hash, pad; uint64_t vs_shc; };
+struct FpKeyRec { uint64_t fp_id, ps_plain, ps_mv; };
+struct DiscKeyMap {
+    uint64_t tag = 0;
+    std::vector<VpKeyRec> vp;
+    std::vector<FpKeyRec> fp;
+};
+
+const char kKeysMagic[8] = {'G', 'T', '5', 'D', 'K', '0', '1', 0};
+
+std::string keys_file()
+{
+    const char* dir = rsx_d3d12_backend_disc_cache_dir();
+    return std::string(dir && *dir ? dir : "shadercache") + "/disc-keys" + s_catalog_suffix + "-v1.bin";
+}
+
+bool save_key_map(const DiscKeyMap& km)
+{
+    const std::string path = keys_file(), tmp = path + ".tmp";
+    FILE* f = fopen(tmp.c_str(), "wb");
+    if (!f) return false;
+    const uint64_t hdr[2] = { km.tag, ((uint64_t)km.vp.size() << 32) | (uint32_t)km.fp.size() };
+    bool ok = fwrite(kKeysMagic, 1, 8, f) == 8 && fwrite(hdr, sizeof hdr, 1, f) == 1 &&
+              (km.vp.empty() || fwrite(km.vp.data(), sizeof(VpKeyRec), km.vp.size(), f) == km.vp.size()) &&
+              (km.fp.empty() || fwrite(km.fp.data(), sizeof(FpKeyRec), km.fp.size(), f) == km.fp.size());
+    ok = fclose(f) == 0 && ok;
+    if (!ok || !MoveFileExA(tmp.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING)) { DeleteFileA(tmp.c_str()); return false; }
+    return true;
+}
+
+bool load_key_map(DiscKeyMap& km, uint64_t want_tag)
+{
+    FILE* f = fopen(keys_file().c_str(), "rb");
+    if (!f) return false;
+    char m[8]; uint64_t hdr[2];
+    bool ok = fread(m, 1, 8, f) == 8 && !memcmp(m, kKeysMagic, 8) && fread(hdr, sizeof hdr, 1, f) == 1 &&
+              hdr[0] == want_tag;
+    const uint32_t nvp = ok ? (uint32_t)(hdr[1] >> 32) : 0;
+    const uint32_t nfp = ok ? (uint32_t)hdr[1] : 0;
+    if (ok && nvp <= 65536 && nfp <= 131072) {
+        km.tag = hdr[0];
+        km.vp.resize(nvp);
+        km.fp.resize(nfp);
+        ok = (nvp == 0 || fread(km.vp.data(), sizeof(VpKeyRec), nvp, f) == nvp) &&
+             (nfp == 0 || fread(km.fp.data(), sizeof(FpKeyRec), nfp, f) == nfp);
+    } else ok = false;
+    fclose(f);
+    if (!ok) { km.vp.clear(); km.fp.clear(); }
+    return ok && (!km.vp.empty() || !km.fp.empty());
+}
+
+void sort_and_dedup_key_map(DiscKeyMap& km)
+{
+    std::sort(km.vp.begin(), km.vp.end(), [](const VpKeyRec& a, const VpKeyRec& b) { return a.vp_hash < b.vp_hash; });
+    km.vp.erase(std::unique(km.vp.begin(), km.vp.end(), [](const VpKeyRec& a, const VpKeyRec& b) { return a.vp_hash == b.vp_hash; }), km.vp.end());
+    std::sort(km.fp.begin(), km.fp.end(), [](const FpKeyRec& a, const FpKeyRec& b) { return a.fp_id < b.fp_id; });
+    km.fp.erase(std::unique(km.fp.begin(), km.fp.end(), [](const FpKeyRec& a, const FpKeyRec& b) { return a.fp_id == b.fp_id; }), km.fp.end());
+}
+
+bool build_key_map_from_progs(const std::vector<Prog>& progs, uint64_t tag, DiscKeyMap& km)
+{
+    const ULONGLONG t0 = GetTickCount64();
+    km.tag = tag;
+    km.vp.clear(); km.fp.clear();
+    km.vp.reserve(4096); km.fp.reserve(24576);
+    const bool track_shadow = track_shadow_on();
+    for (const Prog& p : progs) {
+        if (p.vp) {
+            uint64_t shc = 0;
+            if (rsx_d3d12_backend_disc_vp_ex((const unsigned char*)p.code.data(), (unsigned)p.code.size(), 1, &shc) && shc)
+                km.vp.push_back({ vp_hash_code(p.code), 0, shc });
+        } else {
+            uint64_t id = 0, plain = 0, mv = 0;
+            if (!fp_structure((const uint8_t*)p.code.data(), p.code.size(), id)) continue;
+            if (rsx_d3d12_backend_disc_fp_ex((const unsigned char*)p.code.data(), (unsigned)p.code.size(), p.cube,
+                                             p.vol | (p.track && track_shadow ? kTrackShadowUnits << 16 : 0u),
+                                             1, &plain, &mv) && (plain || mv))
+                km.fp.push_back({ id, plain, mv });
+        }
+    }
+    sort_and_dedup_key_map(km);
+    const bool saved = save_key_map(km);
+    fprintf(stderr, "[race-predict] key map built: %zu vp, %zu fp in %llu ms (%s)\n",
+            km.vp.size(), km.fp.size(), (unsigned long long)(GetTickCount64() - t0), saved ? "saved" : "memory-only");
+    return !km.vp.empty() && !km.fp.empty();
+}
+
+/* Extract (vp_hash, fp_id, is_track) pairs from one decoded MDL3 or PACB buffer.
+ * Mirrors scripts/diag/pair_coverage.py tables() + param_program(). */
+struct RawPair { uint32_t vp_hash; uint64_t fp_id; bool is_track; };
+
+void scan_pairs(const uint8_t* d, size_t n, std::vector<RawPair>& out)
+{
+    std::vector<size_t> models;
+    for (size_t s = 0; s + 4 <= n;) {
+        const uint8_t* mp = (const uint8_t*)memchr(d + s, 'M', n - s);
+        if (!mp) break;
+        const size_t m = (size_t)(mp - d); s = m + 1;
+        if (m + 4 <= n && !memcmp(d + m, "MDL3", 4)) models.push_back(m);
+    }
+    const bool is_pacb = n >= 4 && !memcmp(d, "PACB", 4);
+    for (size_t s = 0;;) {
+        const uint8_t* hp = (const uint8_t*)memchr(d + s, 'S', n - s);
+        if (!hp) break;
+        const size_t h = (size_t)(hp - d); s = h + 1;
+        if (h + 0x44 > n || memcmp(d + h, "SHDS", 4)) continue;
+        const uint16_t ndef = be16(d + h + 0x16), nvp = be16(d + h + 0x18), nfp = be16(d + h + 0x34);
+        const uint32_t tdef = be32(d + h + 0x1C), tvp = be32(d + h + 0x20), ptab = be32(d + h + 0x2C), tfp = be32(d + h + 0x40);
+        if (!(nvp && nvp <= 8192 && nfp && nfp <= 8192 && ndef && ndef <= 16384)) continue;
+        size_t model = SIZE_MAX;
+        { auto it = std::upper_bound(models.begin(), models.end(), h >= 4 ? h - 4 : 0);
+          if (h >= 4 && it != models.begin()) model = *(it - 1); }
+        const size_t bases[2] = {model, h};
+        for (size_t bi = model == SIZE_MAX ? 1 : 0; bi < 2; bi++) {
+            const size_t base = bases[bi];
+            const bool packed = base == model && is_pacb;
+            const auto data = packed ? track_data(d, n, base, h) : TrackData{};
+            const size_t limit = data.bytes ? base + data.split : n;
+            auto ok = [&](size_t o, size_t z) { return o && z && base + o + z <= limit; };
+            bool good = base + tvp + (size_t)nvp * 0x28 <= limit &&
+                        base + tfp + (size_t)nfp * 0x20 <= limit &&
+                        base + tdef + (size_t)ndef * 0x0C <= limit;
+            for (unsigned i = 0; good && i < nvp; i++)
+                good = ok(be32(d + base + tvp + i * 0x28), be32(d + base + tvp + i * 0x28 + 4));
+            if (!packed)
+                for (unsigned i = 0; good && i < nfp; i++)
+                    good = ok(be32(d + base + tfp + i * 0x20 + 4), be32(d + base + tfp + i * 0x20 + 8));
+            if (!good) continue;
+
+            std::vector<uint32_t> vh(nvp, 0);
+            std::string tmp_vp;
+            for (unsigned i = 0; i < nvp; i++) {
+                const size_t o = base + be32(d + base + tvp + i * 0x28), z = be32(d + base + tvp + i * 0x28 + 4);
+                if (vp_words(d + o, z, tmp_vp)) vh[i] = vp_hash_code(tmp_vp);
+            }
+            std::vector<uint64_t> fh(nfp, 0);
+            std::unordered_map<uint32_t, unsigned> meta_to_fp;
+            meta_to_fp.reserve(nfp * 2);
+            for (unsigned i = 0; i < nfp; i++) {
+                const uint8_t* rec = d + base + tfp + i * 0x20;
+                const uint32_t meta = be32(rec);
+                meta_to_fp.emplace(meta, i);
+                const size_t rel = be32(rec + 4), z = be32(rec + 8);
+                size_t o = base + rel;
+                if (packed) {
+                    if (!data.bytes || rel < data.split || rel - data.split >= data.bytes ||
+                        !z || z % 16 || z > data.bytes - (rel - data.split)) continue;
+                    o = data.offset + (rel - data.split);
+                }
+                uint64_t id = 0;
+                if (fp_structure(d + o, z, id)) fh[i] = id;
+            }
+            for (unsigned i = 0; i < ndef; i++) {
+                const uint16_t vi = be16(d + base + tdef + i * 0x0C + 8);
+                const uint16_t pi = be16(d + base + tdef + i * 0x0C + 10);
+                if (vi >= nvp || !vh[vi]) continue;
+                const size_t pr = base + ptab + (size_t)pi * 0x48;
+                if (pr + 4 > limit) continue;
+                auto it = meta_to_fp.find(be32(d + pr));
+                if (it == meta_to_fp.end()) continue;
+                const unsigned fi = it->second;
+                if (fi < nfp && fh[fi]) out.push_back({ vh[vi], fh[fi], packed });
+            }
+            break;
+        }
+    }
+}
+
+struct OpenTask {
+    std::string host_path;
+    uint64_t vol_off = 0, vol_len = 0;
+    long gen = 0;
+};
+
+struct RacePredictor {
+    Volume vol;
+    std::unordered_map<uint64_t, Entry> off_map;
+    UpdateIndex upd_idx;
+    bool has_upd_idx = false;
+    DiscKeyMap keys;
+    std::mutex lk;
+    std::condition_variable cv;
+    std::deque<OpenTask> q;
+    long cur_gen = -1;
+    ULONGLONG race_t0 = 0;
+    unsigned logged_files = 0;
+    std::unordered_set<std::string> seen_files;
+    std::unordered_set<uint64_t> seen_pairs;
+    bool ready = false;
+
+    uint64_t find_vp(uint32_t h) const
+    {
+        auto it = std::lower_bound(keys.vp.begin(), keys.vp.end(), h,
+            [](const VpKeyRec& r, uint32_t k) { return r.vp_hash < k; });
+        return it != keys.vp.end() && it->vp_hash == h ? it->vs_shc : 0;
+    }
+    const FpKeyRec* find_fp(uint64_t id) const
+    {
+        auto it = std::lower_bound(keys.fp.begin(), keys.fp.end(), id,
+            [](const FpKeyRec& r, uint64_t k) { return r.fp_id < k; });
+        return it != keys.fp.end() && it->fp_id == id ? &*it : nullptr;
+    }
+
+    void reset_for_gen_locked(long gen)
+    {
+        if (cur_gen == gen) return;
+        cur_gen = gen;
+        race_t0 = GetTickCount64();
+        logged_files = 0;
+        seen_files.clear();
+        seen_pairs.clear();
+        q.clear();
+    }
+
+    void on_open(const char* guest_path, const char* host_path, uint64_t vol_off, uint64_t vol_len)
+    {
+        if (!ready || !rsx_d3d12_backend_race_active()) return;
+        if (vol_off) {
+            if (vol_len < 512 || off_map.find(vol_off) == off_map.end()) return;
+        } else {
+            if (!host_path || !*host_path) return;
+            /* Only inspect PDIPFS or overlay model/course files; skip saves/logs/shader cache. */
+            if ((!guest_path || !strstr(guest_path, "PDIPFS")) && !strstr(host_path, "PDIPFS")) return;
+        }
+        const long gen = rsx_d3d12_backend_race_gen();
+        std::string key = vol_off ? ("v:" + std::to_string(vol_off)) : std::string(host_path);
+        std::lock_guard<std::mutex> g(lk);
+        reset_for_gen_locked(gen);
+        if (q.size() >= 1024 || !seen_files.insert(std::move(key)).second) return;
+        q.push_back({ host_path ? host_path : "", vol_off, vol_len, gen });
+        cv.notify_one();
+    }
+
+    void worker()
+    {
+        SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
+        std::vector<uint8_t> raw, out;
+        std::vector<RawPair> pairs;
+        for (;;) {
+            OpenTask task;
+            {
+                std::unique_lock<std::mutex> g(lk);
+                cv.wait(g, [&] { return !q.empty(); });
+                task = std::move(q.front());
+                q.pop_front();
+            }
+            if (!rsx_d3d12_backend_race_active() || rsx_d3d12_backend_race_gen() != task.gen) continue;
+            Entry e{};
+            Volume loose_file;
+            uint64_t off = 0;
+            bool encrypted = true;
+            if (task.vol_off) {
+                auto it = off_map.find(task.vol_off);
+                if (it == off_map.end()) continue;
+                e = it->second;
+                off = task.vol_off;
+            } else {
+                loose_file.h = CreateFileA(task.host_path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING,
+                                           FILE_FLAG_SEQUENTIAL_SCAN | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+                if (loose_file.h == INVALID_HANDLE_VALUE) continue;
+                LARGE_INTEGER sz;
+                if (!GetFileSizeEx(loose_file.h, &sz) || sz.QuadPart < 512 || sz.QuadPart > (256ll << 20)) continue;
+                e.comp = (uint32_t)sz.QuadPart;
+                e.size = e.comp;
+            }
+            const Volume& src = task.vol_off ? vol : loose_file;
+            uint8_t head[4096];
+            const uint32_t hn = std::min<uint32_t>(e.comp, sizeof head);
+            if (hn < 16 || !src.read(off, head, hn)) continue;
+            Stream st{};
+            bool want = false;
+            if (!task.vol_off && (!memcmp(head, "MDL3", 4) || !memcmp(head, "PACB", 4))) {
+                encrypted = false;
+                e.compressed = false;
+                want = true;
+            } else {
+                if (!task.vol_off && (!has_upd_idx || !upd_idx.identify(vol.key, head, e))) continue;
+                make_stream(vol.key, e.index, st);
+                xor_stream(st, head, hn, 0);
+                if (e.compressed) {
+                    uint32_t mg; int32_t ng; memcpy(&mg, head, 4); memcpy(&ng, head + 4, 4);
+                    char peek[8] = {0};
+                    if (mg == 0xFFF7EEC5u && (uint32_t)-ng == e.size && e.size <= (256u << 20)) {
+                        stbi__zbuf a; memset(&a, 0, sizeof a);
+                        a.zbuffer = head + 8; a.zbuffer_end = head + hn;
+                        stbi__do_zlib(&a, peek, sizeof peek, 0, 0);
+                        static const char zero[8] = {0};
+                        want = !memcmp(peek, "MDL3", 4) || !memcmp(peek, "PACB", 4) || !memcmp(peek, zero, 8);
+                    }
+                } else want = !memcmp(head, "MDL3", 4) || !memcmp(head, "PACB", 4);
+            }
+            if (!want) continue;
+            raw.resize(e.comp);
+            if (!src.read(off, raw.data(), e.comp)) continue;
+            if (encrypted) xor_stream(st, raw.data(), raw.size(), 0);
+            const uint8_t* d = raw.data(); size_t n = raw.size();
+            if (e.compressed) {
+                out.resize(e.size);
+                stbi__zbuf a; memset(&a, 0, sizeof a);
+                a.zbuffer = raw.data() + 8; a.zbuffer_end = raw.data() + raw.size();
+                if (!stbi__do_zlib(&a, (char*)out.data(), (int)e.size, 0, 0) || (uint32_t)(a.zout - a.zout_start) != e.size) continue;
+                d = out.data(); n = out.size();
+            }
+            if (n < 64 || (memcmp(d, "MDL3", 4) && memcmp(d, "PACB", 4))) continue;
+            pairs.clear();
+            scan_pairs(d, n, pairs);
+            unsigned matched = 0, added = 0;
+            for (const RawPair& rp : pairs) {
+                const uint64_t vs = find_vp(rp.vp_hash);
+                const FpKeyRec* fp = find_fp(rp.fp_id);
+                if (!vs || !fp) continue;
+                matched++;
+                const uint64_t pk = (vs * 1099511628211ull) ^ (fp->ps_plain + 0x9e3779b97f4a7c15ull) ^ (rp.is_track ? 1ull : 0ull);
+                bool is_new = false;
+                {
+                    std::lock_guard<std::mutex> g(lk);
+                    if (cur_gen == task.gen) is_new = seen_pairs.insert(pk).second;
+                }
+                if (is_new) {
+                    rsx_d3d12_backend_race_predict_pair(vs, fp->ps_plain, fp->ps_mv, rp.is_track ? 1 : 0);
+                    added++;
+                }
+            }
+            if (raw.capacity() > (32u << 20)) { std::vector<uint8_t>().swap(raw); std::vector<uint8_t>().swap(out); }
+            {
+                std::lock_guard<std::mutex> g(lk);
+                if (cur_gen == task.gen && logged_files < 32 && !pairs.empty()) {
+                    logged_files++;
+                    const char* tail = strrchr(task.host_path.c_str(), '/');
+                    const char* tail2 = strrchr(task.host_path.c_str(), '\\');
+                    if (tail2 && (!tail || tail2 > tail)) tail = tail2;
+                    fprintf(stderr, "[race-predict-scan] #%u %.4s %s pairs=%zu matched=%u new=%u t=%llu ms\n",
+                            logged_files, (const char*)d, tail ? tail + 1 : task.host_path.c_str(),
+                            pairs.size(), matched, added, (unsigned long long)(GetTickCount64() - race_t0));
+                }
+            }
+        }
+    }
+};
+
+RacePredictor* s_race_pred = nullptr;
+
+void race_open_hook(const char* guest_path, const char* host_path, uint64_t vol_off, uint64_t vol_len)
+{
+    if (s_race_pred) s_race_pred->on_open(guest_path, host_path, vol_off, vol_len);
+}
+
+void init_catalog_suffix(char* update, size_t update_cap)
+{
+    if (update && update_cap) update[0] = 0;
+    const char* opt = getenv("GT5P_UPDATE_SHADERS");
+    const bool v211 = !strcmp(GT5P_TARGET_KEY, "BCUS98114-v211");
+    if (v211 && opt && !strcmp(opt, "1") && update && update_cap) {
+        if (cellfs_translate_path("/dev_hdd0/game/BCUS98114/USRDIR/PDIPFS/9", update, update_cap) != 0)
+            update[0] = 0;
+        const DWORD attr = *update ? GetFileAttributesA(update) : INVALID_FILE_ATTRIBUTES;
+        if (attr == INVALID_FILE_ATTRIBUTES || !(attr & FILE_ATTRIBUTE_DIRECTORY) ||
+            (attr & FILE_ATTRIBUTE_REPARSE_POINT)) update[0] = 0;
+    }
+    s_catalog_suffix = (update && *update) ? "-211-update" : v211 ? "-211" : "";
+}
+
+}  // namespace
+
+static void gt5p_race_pipelines_init()
+{
+    if (!race_pipelines_on() || s_race_pred) return;
+    if (!rsx_d3d12_backend_disc_begin(0)) return;
+    char update[1024] = {};
+    init_catalog_suffix(update, sizeof update);
+    const uint64_t rtag = rsx_d3d12_backend_disc_tag();
+    const bool v211 = !strcmp(GT5P_TARGET_KEY, "BCUS98114-v211");
+    auto* pred = new RacePredictor();
+    std::string why;
+    if (!open_volume(pred->vol, why)) {
+        fprintf(stderr, "[race-predict] disabled: %s\n", why.c_str());
+        delete pred;
+        return;
+    }
+    if (!load_key_map(pred->keys, rtag)) {
+        const uint32_t catalog_id = pred->vol.ident ^ (v211 ? 0x211u : 0u) ^ (*update ? 0x10000u : 0u);
+        std::vector<Prog> progs;
+        if (load_catalog(progs, pred->vol.size, catalog_id) ||
+            (s_catalog_suffix[0] && [&]() {
+                const char* saved = s_catalog_suffix;
+                s_catalog_suffix = v211 ? "-211" : "";
+                bool ok = load_catalog(progs, pred->vol.size, pred->vol.ident ^ (v211 ? 0x211u : 0u));
+                if (!ok) s_catalog_suffix = saved;
+                return ok;
+            }())) {
+            build_key_map_from_progs(progs, rtag, pred->keys);
+        } else {
+            fprintf(stderr, "[race-predict] disabled: no disc shader catalog yet (run disc pass first)\n");
+            delete pred;
+            return;
+        }
+    } else {
+        fprintf(stderr, "[race-predict] key map loaded: %zu vp, %zu fp\n", pred->keys.vp.size(), pred->keys.fp.size());
+    }
+    if (pred->keys.vp.empty() || pred->keys.fp.empty()) { delete pred; return; }
+    pred->off_map.reserve(pred->vol.entries.size() * 2);
+    for (const Entry& e : pred->vol.entries)
+        pred->off_map.emplace(pred->vol.data + (uint64_t)e.seg * 0x800, e);
+    if (v211) { pred->upd_idx.init(pred->vol.key); pred->has_upd_idx = true; }
+    pred->ready = true;
+    s_race_pred = pred;
+    std::thread([pred]() { pred->worker(); }).detach();
+    cellfs_set_open_hook(race_open_hook);
 }

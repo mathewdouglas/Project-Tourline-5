@@ -1,5 +1,90 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-20, SPU lane decrementer wait adopted (on by default); per-race pipeline prediction built and left opt-in (01.04 and 02.11).**
+
+Implemented both changes for 01.04 (`gt5.exe`) and 02.11 (`gt5_211.exe`),
+tested on relinked 0.6.4 release objects with DXC and isolated bench roots
+(RTX 4060 8 GB, 720p, 4x MSAA, no DLSS/FG).
+
+**1. SPU lane decrementer wait (`SPU_DEC_WAIT_US`, default `300`, `=0` off; `SPU_DEC_NAP_US`, default `500`, clamped 50-5000).**
+
+- Production wait in `runtime/spu/spu_channels.c` (`spu_dec_wait`, called on
+  `SPU_RdDec`, reusing the same `spu_host_ns()` timestamp and with no
+  statistics in the hot path). Once back-to-back decrementer reads (<3 us
+  apart) have lasted `SPU_DEC_WAIT_US`, the thread sleeps `SPU_DEC_NAP_US`
+  via a high-resolution waitable timer (falling back to `Sleep(1)`), then
+  grants a grace window (`min(after_ns, 60 us)`) before napping again.
+- Checked all lifted SPU images on both 01.04 and 02.11: only `b0196FF40`
+  (01.04) and `b017BD780` (02.11) contain the 2,400-iteration delay loop at
+  LS `0x04600`; all other `SPU_RdDec` sites are single-shot entry/exit
+  timestamps or `wwsjob` deadline checks.
+- Monza crowded start (`Tab 1 Track 2 Car 37`), 20 s from 2 s after
+  `RaceStart`, 3 alternating runs per side, profilers off, means:
+
+| Target & cap | Switch | FPS | p99 (ms) | Walk CPU (ms/f) | Process (cores) | All `spurs-lane` (%) | Top-4 lanes (%) | Race clock (run 2) |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 01.04, 30 FPS | `SPU_DEC_WAIT_US=0` | 29.90 | 42.7 | 5.11 | 5.05 | 255.5 | 39.5 | 0:14.766 |
+| 01.04, 30 FPS | default (`300`) | 30.00 | 37.4 | 4.95 | 4.16 | 170.4 | 19.7 | 0:14.783 |
+| 01.04, 60 FPS | `SPU_DEC_WAIT_US=0` | 55.03 | 34.9 | 5.60 | 6.85 | 314.6 | 34.4 | 0:14.816 |
+| 01.04, 60 FPS | default (`300`) | 54.37 | 35.0 | 5.46 | 6.91 | 323.2 | 35.5 | 0:14.583 |
+| 02.11, 30 FPS | `SPU_DEC_WAIT_US=0` | 28.80 | 70.0 | 3.69 | 4.35 | 146.9 | 16.1 | 0:09.400 |
+| 02.11, 30 FPS | default (`300`) | 29.27 | 51.3 | 3.67 | 4.00 | 153.7 | 16.4 | 0:09.383 |
+| 02.11, 60 FPS | `SPU_DEC_WAIT_US=0` | 45.23 | 46.0 | 4.93 | 5.73 | 246.5 | 28.8 | 0:09.500 |
+| 02.11, 60 FPS | default (`300`) | 45.23 | 45.8 | 4.50 | 5.73 | 245.7 | 27.8 | 0:09.433 |
+
+- On 01.04 at the 30 FPS cap, the wait saves **0.89 cores** (range 4.98-5.10
+  against 4.08-4.22) and halves the four busiest lanes (39.5% to 19.7%) with
+  tighter p99 pacing and matching race clock. On 02.11 Monza, the lanes did
+  not hit the spin regime (runs 2-3: 3.89-3.91 against 3.92-3.97 cores;
+  run 1 off compiled random-opponent shaders), and both 30 FPS and 60 FPS
+  showed no regression. Kept **on by default**.
+
+**2. Per-race pipeline lists (`GT5P_RACE_PIPELINES=1` / `RSX_RACE_PREDICT=1`, opt-in, default `0` off).**
+
+- `src/gt5p_disc_shaders.cpp` persists `<shader cache>/disc-keys*-v1.bin`
+  (`5,012` VP + `22,863` FP keys on 01.04; `5,011` VP + `22,865` FP on 02.11,
+  built in 6.6 s once from `disc-programs*-v1.bin` via key-only decompile
+  with no DXC compile or seeding). During race load, a `cellFsOpen` hook
+  (`cellfs_set_open_hook` in `cellFs.c`) queues opened `PDIPFS` volmap and
+  loose/overlay files to a low-priority scanner thread that decodes `MDL3`
+  and `PACB` headers, extracts SHDS `(VP, FP)` pairs through the parameter
+  table (+0x2C), and submits matched shader keys to `rsx_d3d12_backend.c`.
+- Backend prediction workers (`pso_pred_worker`, up to 4 threads at
+  `THREAD_PRIORITY_BELOW_NORMAL`) wait for the recorded race-set prewarm to
+  finish, yield whenever live shader/PSO work (`g_rsx_shaders_pending`) is
+  pending, build Tier 0 (top 2 opaque back-cull states, both windings) before
+  Tier 1 (track 1x/no-cull/shadow or car/wheel blend states), honour
+  `rsx_d3d12_backend_disc_settings()` (sample count, MV/DLSS/FSR/FG, RGBA8,
+  ultrawide via `disc_tag`), retain hits in `s_pso_warm`, and never call
+  `pso_race_learn` so unused predictions cannot evict recorded entries from
+  the 4,096-entry race set.
+- Tested on two unseen races (each starting from a fresh copy of a
+  precompiled disc shader cache that had never seen those tracks or cars),
+  60 FPS, 30 s window from 2 s after `RaceStart`:
+
+| Race (`GT5P_RACE_PIPELINES`) | Load (`RaceLoad`->`RaceStart`) | Predicted (built) | Hit / race used | Live `[pso-queue]` built | FPS | p99 (ms) | Late (>20 ms) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 01.04 `1/5/12` off | 29.4 s | — | — | 1,097 | 58.5 | 31.7 | 4.5% |
+| 01.04 `1/5/12` on | 29.4 s | 5,316 (5,201) | 540 / 746 (72.4%) | 696 | 54.6 | 38.1 | 19.2% |
+| 01.04 `2/0/60` off | 29.5 s | — | — | 1,686 | 52.9 | 43.4 | 13.8% |
+| 01.04 `2/0/60` on | 29.4 s | 7,546 (7,406) | 792 / 1,170 (67.7%) | 996 | 44.9 | 66.3 | 40.6% |
+
+- **Confirmed early opens:** on 01.04, `MDL3` car/wheel/track files opened at
+  15.5-19.2 s after `RaceLoad` (~10-14 s before `RaceStart`), 100% of pairs
+  matched `disc-keys-v1.bin` (`missing_shc=0`), load time did not increase,
+  and live demand PSO builds dropped by 37-41% (peak queue in `2/0/60` fell
+  from 307 to 75).
+- **Why left off by default:** building 6-8 states per pair produced
+  5,201-7,406 speculative PSOs (5-7x what the race used) and overran
+  `RaceStart` by 22-30 s (`drained` at 51.9 s and 59.1 s), costing
+  3.9-8.0 FPS and +15-27% late frames on this NVIDIA RTX 4060 where uncached
+  live builds already average ~1 ms. On 02.11's isolated bench root,
+  `RaceLoad`/`RaceAssets` milestones did not fire (`s_pso_race_active`
+  stayed 0, `learned=0`), so 02.11 prediction did not trigger there (`52.7`
+  vs `54.0` FPS on `1/5/12`, `49.6` vs `50.0` FPS on `2/0/60`). Left opt-in
+  (`GT5P_RACE_PIPELINES=1`) pending AMD measurement and tighter state
+  pruning / stopping prediction at `RaceStart`.
+
 **2026-12-20, race pipelines can be listed from the disc; the 30 FPS lane theory is confirmed (01.04).**
 
 Two questions from #120: can the pipelines a race needs be known without

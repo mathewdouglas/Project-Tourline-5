@@ -1378,7 +1378,10 @@ extern "C" void gt5p_start_present_thread(void)
      * it returns at once when its work is done (GT5P_DISC_SHADERS=0 off). */
     const char* disc = getenv("GT5P_DISC_SHADERS");
     const char* profile = getenv("GT5P_DISC_PIPELINES");
-    if (s_startup_warm || !disc || strcmp(disc, "0") ||
+    const char* rpred = getenv("GT5P_RACE_PIPELINES");
+    const char* rpred_rt = getenv("RSX_RACE_PREDICT");
+    const bool race_pred = (rpred && rpred[0] == '1') || (rpred_rt && rpred_rt[0] == '1');
+    if (s_startup_warm || !disc || strcmp(disc, "0") || race_pred ||
         (profile && (!strcmp(profile, "1") || !strcmp(profile, "2")))) {
         s_startup_ready = CreateEventW(nullptr, TRUE, FALSE, nullptr);
         if (!s_startup_ready) fprintf(stderr, "[shader-warmup] startup barrier unavailable; skipping preload\n");
