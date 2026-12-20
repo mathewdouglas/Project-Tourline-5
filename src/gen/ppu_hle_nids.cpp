@@ -166,6 +166,7 @@ extern "C" {
     void cellfs_set_root_path(void);
     void cellfs_add_path_mapping(void);
     void cellfs_translate_path(void);
+    void cellfs_set_open_hook(void);
     void cellFsOpen(void);
     void cellFsClose(void);
     void cellFsRead(void);
@@ -1424,6 +1425,7 @@ extern "C" void ppu_hle_register_all(void) {
     ps3_hle_register(0x273EEE29u, "cellfs_set_root_path", (void*)cellfs_set_root_path);
     ps3_hle_register(0xEC4C95BBu, "cellfs_add_path_mapping", (void*)cellfs_add_path_mapping);
     ps3_hle_register(0x49D0EB77u, "cellfs_translate_path", (void*)cellfs_translate_path);
+    ps3_hle_register(0x1D8570CFu, "cellfs_set_open_hook", (void*)cellfs_set_open_hook);
     ps3_hle_register(0x718BF5F8u, "cellFsOpen", (void*)cellFsOpen);
     ps3_hle_register(0x2CB51F0Du, "cellFsClose", (void*)cellFsClose);
     ps3_hle_register(0x4D5FF8E2u, "cellFsRead", (void*)cellFsRead);
