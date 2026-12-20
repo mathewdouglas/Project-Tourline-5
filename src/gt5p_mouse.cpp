@@ -599,7 +599,7 @@ void gt5p_mouse_install()
     const char* e = getenv("GT5P_MOUSE_LB_HOOKS");
     if (!e || !*e) return;
     unsigned long long a_ren = 0, a_rect = 0, a_sh = 0, p_off = 0;
-    const char* semi = strchr(e, ';');
+    const char* semi = strpbrk(e, "/;");
     if (!semi || sscanf(e, "%llx,%llx,%llx,%llx", &a_ren, &a_rect, &a_sh, &p_off) != 4)
         return;
     s_lb.orig_render    = find_ppu_fn(a_ren);
@@ -621,7 +621,7 @@ void gt5p_mouse_install()
             if (ch.vtable && ch.fn_count && ch.fn_slot && ch.fn_setidx && ch.idx_off)
                 s_lb.containers[s_lb.num_containers++] = ch;
         }
-        const char* next = strchr(p, ';');
+        const char* next = strpbrk(p, "/;");
         if (!next) break;
         p = next + 1;
     }
