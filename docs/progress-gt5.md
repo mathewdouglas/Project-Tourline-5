@@ -1,5 +1,17 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-20, True native hover-based menu mouse selection (zero D-pad presses) on 01.04 and 02.11.**
+
+- Solved Blocker 2 without re-lifting generated code by piggybacking on `mRenderContextPS3::render` via `ppu_register_function()` (`gt5p_mouse_install()` in `src/gt5p_mouse.cpp`, called after `ppu_recomp_register()` in `src/main.cpp`), configured per executable via `mouse_lb_hooks` in `config/targets.json` (`GT5P_MOUSE_LB_HOOKS`):
+  - **01.04 (`BCUS98114-v104`):** `0067E764` (`mRenderContextPS3::render`, vtable `+0x190`), `0069FCA0` (`mListBox::getItemCount`), `0069FDC4` (`mListBox::getItemSlot`, `MWidget*` at `+0x0C`), `006A290C` (`mListBox::setFocusIndex`), `005C0498` (`MWidget::getScreenRect`), `00640A50` (`mRenderContext::setHoveredWidget`, refcount-safe swap of `+0x1A8`), `focus_index` offset `0x248`.
+  - **02.11 (`BCUS98114-v211`):** `005A4B74` (vtable `+0x198`), `005C4448`, `005C456C` (`MWidget*` at `+0x0C`), `005C6E18`, `004FFB88`, `0056CAD4`, `focus_index` offset `0x1E8`.
+- After GT5's per-frame render pass runs, when `rc + 0x1A8` is an `mListBox` (`GT5P_LISTBOX_VTABLE`), `rc_render_hook` queries each item's screen rect in 1920x1080 UI pixels, updates `focus_index` via `setFocusIndex`, and updates `rc + 0x1A8` to the hovered child item (or `0` over gaps) via `setHoveredWidget` so GT5's update pass focuses the exact child widget (`MRootWindow::setFocus`) and routes Cross/left-click directly to it. Clearing `+0x2F8` (wait cursor) when `+0x2F4` (normal arrow) is non-null keeps the normal arrow over empty space on both versions.
+- **Defaults & rollback:** `GT5P_MOUSE_NATIVE` now defaults to `1` whenever `GT5P_MOUSE_LB_HOOKS` is installed (`GT5P_MOUSE_NATIVE=0` restores fast D-pad steering; `GT5P_MOUSE_LEGACY=1` restores original D-pad steering).
+- **Live verification:** Tested with `GT5P_MOUSE_TEST="1500:845,977;3000:657,977;6500:657,977,L"` (hover Course Maker -> hover Arcade Mode -> click Arcade Mode, zero D-pad presses):
+  - **01.04 (`lb_hook_test15`):** `lb 4FF18FF0 hover idx 0 -> 1 (item 4FA54A10)`, `native click on widget 4FA54A10`, entered Arcade Mode (`Arcade +8.9`), normal arrow over empty space in `lb_hook_test15.menu3.png`.
+  - **02.11 (`lb_hook_211`):** `lb 4FD9EEE0 hover idx 0 -> 1 (item 4FA45000)`, `native click on widget 4FA45000`, entered Arcade Mode (`Arcade +7.8`), normal arrow over empty space in `lb_hook_211.menu3.png`.
+- Note: `mIconBox` (2D car/track/garage grids) is not yet hooked; ordinary buttons and `mListBox` menus work natively, and `mIconBox` can be added with the same pattern if needed.
+
 **2026-12-20, F1 live-swappable settings, menu mouse bounds & responsiveness fixes, and cold-cache race-start audio check.**
 
 1. **F1 live-swappable settings (9 settings converted from restart-only to live):**

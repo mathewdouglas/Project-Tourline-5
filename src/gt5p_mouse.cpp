@@ -58,10 +58,19 @@
 #include <thread>
 #include <vector>
 
-extern "C" uint8_t* vm_base;
-extern "C" volatile int g_pad_input_blocked;        /* cellPad.c */
-extern "C" volatile uint32_t g_pad_menu_buttons;    /* cellPad.c: physical buttons */
-extern "C" volatile uint32_t g_pad_inject_buttons;  /* cellPad.c: pressed for the title on port 0 */
+#include "ppu_context.h"
+
+extern "C" {
+typedef struct { uint64_t addr; void (*func)(ppu_context*); const char* name; } gt5p_mouse_fn_entry;
+extern const gt5p_mouse_fn_entry function_table[];
+extern const uint64_t function_table_count;
+extern __declspec(thread) void (*g_trampoline_fn)(void*);
+void ppu_register_function(uint64_t, void (*)(ppu_context*));
+extern uint8_t* vm_base;
+extern volatile int g_pad_input_blocked;        /* cellPad.c */
+extern volatile uint32_t g_pad_menu_buttons;    /* cellPad.c: physical buttons */
+extern volatile uint32_t g_pad_inject_buttons;  /* cellPad.c: pressed for the title on port 0 */
+}
 
 namespace {
 
@@ -225,6 +234,140 @@ struct Ptr {
 
 Ptr s_p;
 
+/* ---- mRenderContextPS3::render hook for mListBox native hover ----
+ * Configured via GT5P_MOUSE_LB_HOOKS="rc_render,count,item,setidx,rect,setfocus,idx_off"
+ * (all hex), plus GT5P_LISTBOX_VTABLE. Piggybacks on mRenderContextPS3::render
+ * (vtable +0x190 on 01.04) via ppu_register_function so no re-lifting is needed. */
+using PpuFn = void (*)(ppu_context*);
+struct LbHooks {
+    PpuFn orig_render = nullptr;
+    PpuFn fn_count = nullptr;
+    PpuFn fn_item = nullptr;
+    PpuFn fn_setidx = nullptr;
+    PpuFn fn_rect = nullptr;
+    PpuFn fn_setfocus = nullptr;
+    uint32_t idx_off = 0;
+    uint32_t lb_vtable = 0;
+    bool ready = false;
+};
+LbHooks s_lb;
+std::atomic<bool>     s_nat_active{false};
+std::atomic<uint32_t> s_nat_hover_w{0};
+std::atomic<float>    s_nat_ux{0.f}, s_nat_uy{0.f};
+std::atomic<uint32_t> s_nat_lb_item{0};
+std::atomic<int>      s_nat_dbg{0};
+
+PpuFn find_ppu_fn(uint64_t addr)
+{
+    if (!addr) return nullptr;
+    for (uint64_t i = 0; i < function_table_count; i++)
+        if (function_table[i].addr == addr) return function_table[i].func;
+    return nullptr;
+}
+
+void call_ppu_sync(PpuFn fn, ppu_context* ctx)
+{
+    g_trampoline_fn = nullptr;
+    fn(ctx);
+    while (g_trampoline_fn) {
+        void (*tf)(void*) = g_trampoline_fn;
+        g_trampoline_fn = nullptr;
+        tf(ctx);
+    }
+}
+
+void rc_render_hook(ppu_context* ctx)
+{
+    const uint32_t rc = (uint32_t)ctx->gpr[3];
+    const uint64_t saved_toc = ctx->gpr[2];
+    const uint64_t saved_sp  = ctx->gpr[1];
+    call_ppu_sync(s_lb.orig_render, ctx);
+
+    if (!s_lb.ready || !s_nat_active.load(std::memory_order_relaxed)) return;
+    const uint32_t hover_w = (rc && readable(rc + 0x1A8, 4)) ? be32(vm_base + rc + 0x1A8) : 0;
+    if (!hover_w || !readable(hover_w, 4) || be32(vm_base + hover_w) != s_lb.lb_vtable) {
+        s_nat_lb_item.store(0, std::memory_order_relaxed);
+        return;
+    }
+    const uint32_t lb = hover_w;
+
+    const float ux = s_nat_ux.load(std::memory_order_relaxed);
+    const float uy = s_nat_uy.load(std::memory_order_relaxed);
+
+    /* Save caller-volatile PPU state before calling helper methods. */
+    uint64_t sgpr[13];
+    double sfpr[14];
+    for (int i = 0; i < 13; i++) sgpr[i] = ctx->gpr[i];
+    for (int i = 0; i < 14; i++) sfpr[i] = ctx->fpr[i];
+    const uint64_t slr = ctx->lr, sctr = ctx->ctr;
+    const uint32_t scr = ctx->cr;
+
+    const uint32_t rect_ea = (uint32_t)(saved_sp - 0x40);
+    const uint64_t work_sp = saved_sp - 0x80;
+
+    ctx->gpr[1] = work_sp;
+    ctx->gpr[2] = saved_toc;
+    ctx->gpr[3] = lb;
+    call_ppu_sync(s_lb.fn_count, ctx);
+    int n = (int)(int32_t)ctx->gpr[3];
+    if (n < 0) n = 0;
+    if (n > 256) n = 256;
+
+    uint32_t hit_item = 0;
+    int hit_idx = -1;
+    for (int i = 0; i < n; i++) {
+        ctx->gpr[1] = work_sp;
+        ctx->gpr[2] = saved_toc;
+        ctx->gpr[3] = lb;
+        ctx->gpr[4] = (uint64_t)(int64_t)i;
+        call_ppu_sync(s_lb.fn_item, ctx);
+        const uint32_t slot = (uint32_t)ctx->gpr[3];
+        const uint32_t item = (slot && readable(slot + 0x0C, 4)) ? be32(vm_base + slot + 0x0C) : 0;
+        if (!item) continue;
+
+        ctx->gpr[1] = work_sp;
+        ctx->gpr[2] = saved_toc;
+        ctx->gpr[3] = rect_ea;
+        ctx->gpr[4] = item;
+        call_ppu_sync(s_lb.fn_rect, ctx);
+        const float x = bef(vm_base + rect_ea + 0);
+        const float y = bef(vm_base + rect_ea + 4);
+        const float w = bef(vm_base + rect_ea + 8);
+        const float h = bef(vm_base + rect_ea + 12);
+        if (w > 0.f && h > 0.f && ux >= x && ux < x + w && uy >= y && uy < y + h) {
+            hit_item = item;
+            hit_idx = i;
+            break;
+        }
+    }
+
+    s_nat_lb_item.store(hit_item, std::memory_order_relaxed);
+    if (hit_idx >= 0 && readable(lb + s_lb.idx_off, 4)) {
+        const int cur = (int)be32(vm_base + lb + s_lb.idx_off);
+        if (hit_idx != cur) {
+            if (s_nat_dbg.load(std::memory_order_relaxed))
+                fprintf(stderr, "[mouse-ptr] lb %08X hover idx %d -> %d (item %08X at %.0f,%.0f)\n",
+                        lb, cur, hit_idx, hit_item, ux, uy);
+            ctx->gpr[1] = work_sp;
+            ctx->gpr[2] = saved_toc;
+            ctx->gpr[3] = lb;
+            ctx->gpr[4] = (uint64_t)(int64_t)hit_idx;
+            call_ppu_sync(s_lb.fn_setidx, ctx);
+        }
+    }
+    if (s_lb.fn_setfocus) {
+        ctx->gpr[1] = work_sp;
+        ctx->gpr[2] = saved_toc;
+        ctx->gpr[3] = rc;
+        ctx->gpr[4] = hit_item;
+        call_ppu_sync(s_lb.fn_setfocus, ctx);
+    }
+
+    for (int i = 0; i < 13; i++) ctx->gpr[i] = sgpr[i];
+    for (int i = 0; i < 14; i++) ctx->fpr[i] = sfpr[i];
+    ctx->lr = slr; ctx->ctr = sctr; ctx->cr = scr;
+}
+
 void set_inject(uint32_t bits)
 {
     g_pad_inject_buttons = (g_pad_inject_buttons & ~kOurs) | bits;
@@ -248,6 +391,9 @@ void give_back(bool snap)
     }
     s_p.freed = 0;
     s_p.mouse = false;
+    s_nat_active.store(false, std::memory_order_relaxed);
+    s_nat_hover_w.store(0, std::memory_order_relaxed);
+    s_nat_lb_item.store(0, std::memory_order_relaxed);
     if (s_p.tap) set_inject(0);
     s_p.tap = 0;
     s_p.returning = false;
@@ -389,6 +535,31 @@ void log_contexts(ULONGLONG now)
 
 static volatile LONG s_on = -1;  /* GT5P_MOUSE_POINTER; the settings page switches it live */
 
+/* Called at startup right after ppu_recomp_register() in src/main.cpp. */
+void gt5p_mouse_install()
+{
+    const char* e = getenv("GT5P_MOUSE_LB_HOOKS");
+    if (!e || !*e) return;
+    unsigned long long a_ren = 0, a_cnt = 0, a_item = 0, a_set = 0, a_rect = 0, a_sf = 0, idx_off = 0;
+    if (sscanf(e, "%llx,%llx,%llx,%llx,%llx,%llx,%llx", &a_ren, &a_cnt, &a_item, &a_set, &a_rect, &a_sf, &idx_off) != 7)
+        return;
+    const char* lv = getenv("GT5P_LISTBOX_VTABLE");
+    s_lb.lb_vtable   = (lv && *lv) ? (uint32_t)strtoul(lv, nullptr, 16) : 0;
+    s_lb.orig_render = find_ppu_fn(a_ren);
+    s_lb.fn_count    = find_ppu_fn(a_cnt);
+    s_lb.fn_item     = find_ppu_fn(a_item);
+    s_lb.fn_setidx   = find_ppu_fn(a_set);
+    s_lb.fn_rect     = find_ppu_fn(a_rect);
+    s_lb.fn_setfocus = find_ppu_fn(a_sf);
+    s_lb.idx_off     = (uint32_t)idx_off;
+    if (s_lb.orig_render && s_lb.fn_count && s_lb.fn_item && s_lb.fn_setidx && s_lb.fn_rect && s_lb.idx_off && s_lb.lb_vtable) {
+        s_lb.ready = true;
+        ppu_register_function(a_ren, rc_render_hook);
+        fprintf(stderr, "[mouse-ptr] native hover hook installed on rc_render 0x%llX (lb vt=%08X, sf=%p)\n",
+                a_ren, s_lb.lb_vtable, (void*)s_lb.fn_setfocus);
+    }
+}
+
 /* The settings page (F1 > CONTROLLERS > Mouse pointer in menus). */
 extern "C" void gt5p_mouse_set_enabled(int on) { InterlockedExchange(&s_on, on ? 1 : 0); }
 
@@ -405,9 +576,9 @@ extern "C" void gt5p_mouse_poll(void* game_hwnd, int in_race, int page_up)
         on = env_int("GT5P_MOUSE_POINTER", 1) != 0 ? 1 : 0;
         InterlockedCompareExchange(&s_on, on, -1);
     }
-    if (dbg < 0) { dbg = env_int("GT5P_MOUSE_POINTER_DBG", 0); test_parse(); }
+    if (dbg < 0) { dbg = env_int("GT5P_MOUSE_POINTER_DBG", 0); s_nat_dbg.store(dbg, std::memory_order_relaxed); test_parse(); }
     if (legacy < 0) legacy = env_int("GT5P_MOUSE_LEGACY", 0);
-    if (native_hover < 0) native_hover = legacy ? 0 : (env_int("GT5P_MOUSE_NATIVE", 0) != 0);
+    if (native_hover < 0) native_hover = legacy ? 0 : (env_int("GT5P_MOUSE_NATIVE", s_lb.ready ? 1 : 0) != 0);
     if (!on) {
         if (s_p.mouse) { give_back(true); cursor_hidden((HWND)game_hwnd, false); }
         return;
@@ -524,6 +695,10 @@ extern "C" void gt5p_mouse_poll(void* game_hwnd, int in_race, int page_up)
          * (+0x2F4) with the wait/loading cursor (+0x2F8). Clearing +0x2F8
          * keeps the normal arrow while hovering empty space. */
         if (be32(p + 0x2F4) != 0 && be32(p + 0x2F8) != 0) wbe32(p + 0x2F8, 0);
+        s_nat_ux.store(ux, std::memory_order_relaxed);
+        s_nat_uy.store(uy, std::memory_order_relaxed);
+        s_nat_hover_w.store(be32(p + 0x1A8), std::memory_order_relaxed);
+        s_nat_active.store(true, std::memory_order_relaxed);
     }
     if (fabsf(bef(p + O(0x31C)) - ux) > 0.25f || fabsf(bef(p + O(0x320)) - uy) > 0.25f) {
         wbef(p + O(0x31C), ux); wbef(p + O(0x320), uy);
@@ -541,19 +716,24 @@ extern "C" void gt5p_mouse_poll(void* game_hwnd, int in_race, int page_up)
             return;
         }
         if (r_down) {
-            s_p.tap = kCircle; s_p.tap_release = now + 60; s_p.tap_settle = now + 120; s_p.tap_from = r;
+            s_p.tap = kCircle; s_p.tap_release = now + 100; s_p.tap_settle = now + 160; s_p.tap_from = r;
             set_inject(kCircle);
             if (dbg) fprintf(stderr, "[mouse-ptr] %llu right click: Circle\n", now);
             return;
         }
         if (l_down && was_mouse) {
             const uint32_t hover_w = be32(p + 0x1A8);
-            if (hover_w != 0) {
-                s_p.tap = kCross; s_p.tap_release = now + 60; s_p.tap_settle = now + 120; s_p.tap_from = r;
+            const bool is_lb = hover_w && s_lb.ready && s_lb.lb_vtable &&
+                               readable(hover_w, 4) && be32(vm_base + hover_w) == s_lb.lb_vtable;
+            const bool ok_click = hover_w != 0 && (!is_lb || s_nat_lb_item.load(std::memory_order_relaxed) != 0);
+            if (ok_click) {
+                s_p.tap = kCross; s_p.tap_release = now + 100; s_p.tap_settle = now + 160; s_p.tap_from = r;
                 set_inject(kCross);
-                if (dbg) fprintf(stderr, "[mouse-ptr] %llu native click on widget %08X at %.0f,%.0f\n", now, hover_w, ux, uy);
+                if (dbg) fprintf(stderr, "[mouse-ptr] %llu native click on widget %08X (item %08X) at %.0f,%.0f\n",
+                                 now, hover_w, s_nat_lb_item.load(std::memory_order_relaxed), ux, uy);
             } else if (dbg) {
-                fprintf(stderr, "[mouse-ptr] %llu native click ignored (no hovered widget at %.0f,%.0f)\n", now, ux, uy);
+                fprintf(stderr, "[mouse-ptr] %llu native click ignored (hover %08X, item %08X at %.0f,%.0f)\n",
+                        now, hover_w, s_nat_lb_item.load(std::memory_order_relaxed), ux, uy);
             }
         }
         return;

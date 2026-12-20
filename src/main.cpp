@@ -1051,8 +1051,12 @@ static void apply_env_defaults()
         {"GT5P_PROJECT_VTABLE",  GT5P_PROJECT_VT,    race_scope},
         {"GT5P_LISTBOX_VTABLE",  GT5P_LISTBOX_VT,    true},
         {"GT5P_LISTBOX_RANGE",   GT5P_LISTBOX_RANGE, true},
+#ifndef GT5P_MOUSE_LB_HOOKS_DEF
+#define GT5P_MOUSE_LB_HOOKS_DEF ""
+#endif
         {"GT5P_RC_VTABLE",       GT5P_RC_VT,         true},
         {"GT5P_RC_SHIFT",        GT5P_RC_SHIFT,      true},
+        {"GT5P_MOUSE_LB_HOOKS",  GT5P_MOUSE_LB_HOOKS_DEF, true},
         {"PAD_AUTO_INSTALL",     GT5P_INSTALL_PROMPT_FILE, auto_install},
         {"SPURS_READY_GATE",     "1",                true},
         {"PS3_LWCOND_REAL",      "1",                gt5},
@@ -1439,6 +1443,8 @@ int main(int argc, char* argv[])
     ppu_recomp_register();
     extern void gt5p_controls_install();
     gt5p_controls_install();
+    extern void gt5p_mouse_install();
+    gt5p_mouse_install();
     extern void gt5p_cockpit_fov_install();
     gt5p_cockpit_fov_install();
     extern void gt5p_syncwait_install();

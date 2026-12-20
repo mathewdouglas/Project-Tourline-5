@@ -149,6 +149,11 @@ string(JSON GT5P_RC_SHIFT ERROR_VARIABLE GT5P_RC_SHIFT_ERR GET "${GT5P_T}" rende
 if(GT5P_RC_SHIFT_ERR)
     set(GT5P_RC_SHIFT "")
 endif()
+# Native hover hooks for mListBox ("rc_render,lb_count,lb_slot,lb_setidx,widget_rect,rc_set_hovered,idx_off", hex).
+string(JSON GT5P_MOUSE_LB_HOOKS_DEF ERROR_VARIABLE GT5P_MOUSE_LB_HOOKS_ERR GET "${GT5P_T}" mouse_lb_hooks)
+if(GT5P_MOUSE_LB_HOOKS_ERR)
+    set(GT5P_MOUSE_LB_HOOKS_DEF "")
+endif()
 # Where those objects live (the guest heap); absent: the settings page's default.
 string(JSON GT5P_LISTBOX_RANGE ERROR_VARIABLE GT5P_LISTBOX_RANGE_ERR GET "${GT5P_T}" menu_listbox_range)
 if(GT5P_LISTBOX_RANGE_ERR)
@@ -432,6 +437,7 @@ set(GT5P_MAIN_DEFS
     "GT5P_LISTBOX_RANGE=\"${GT5P_LISTBOX_RANGE}\""
     "GT5P_RC_VT=\"${GT5P_RC_VT}\""
     "GT5P_RC_SHIFT=\"${GT5P_RC_SHIFT}\""
+    "GT5P_MOUSE_LB_HOOKS_DEF=\"${GT5P_MOUSE_LB_HOOKS_DEF}\""
     "GT5P_ASPECT_ADDR=\"${GT5P_ASPECT_ADDR}\""
     "GT5P_UI_ASPECT_ADDR=\"${GT5P_UI_ASPECT_ADDR}\""
     "GT5P_CAM_ASPECT_ADDR=\"${GT5P_CAM_ASPECT_ADDR}\"")
