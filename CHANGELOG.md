@@ -5,6 +5,23 @@ versions follow [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.7.2] - 2026-12-21
+
+Rendering, stability, and polish update for both `01.04` and `2.11`: sample-aware LRU eviction & expanded offscreen render-target pool (#49), scissored offscreen colour clears (#107), live replay motion blur & depth-of-field toggles (#118), automatic DXGI VRAM budget on `<= 6 GB` GPUs (#120), native Steam Controller HIDAPI support (#78), RecompLauncher parity, and updated mode status documentation.
+
+### Added
+
+- **Live Replay Motion Blur & Depth of Field toggles (`01.04` and `2.11`, #118):** `F1 > GAME > Replay motion blur` (`game.motion_blur`, `GT5P_MOTION_BLUR=0|1`) and `F1 > GAME > Depth of field` (`game.depth_of_field`, `GT5P_DEPTH_OF_FIELD=0|1`) hook `PDIScene::SceneMotionBlurRenderer` and `PDIScene::DefocusEffectRenderer` live without restarting, removing replay smear/ghosting (especially with DLSS/FSR/Frame Generation) and out-of-focus blur. Both default to On.
+- **RecompLauncher parity (`launcher/recomplauncher.json`):** added `Language` (#50), `DualSense Trigger Strength`, `Replay Motion Blur`, and `Depth of Field`, and updated live-setting help descriptions to match F1.
+- **Mode status matrix & docs refresh:** added a full Mode Status table to `README.md`, updated `ROADMAP.md`, and refreshed `.recomp.json`.
+
+### Fixed
+
+- **In-game track map disappearing mid-session (`01.04` and `2.11`, #49):** raised `MAX_OFF_RTS` from `64` to `128`, raised default `RSX_RT_SLOTS` from `48` to `96` (rollback `RSX_RT_SLOTS=48`), tracked `OffRT.last_sample` on texture binds, and switched offscreen RT eviction from lowest-index unused to true LRU over `max(last_use, last_sample)` (rollback `RSX_RT_LRU=0`) so actively sampled RTs (such as the minimap rendered once at race start) are not evicted during B-Spec/HUD churn.
+- **Scissored offscreen RT & MRT colour clears (`01.04` and `2.11`, #107):** partial RSX colour clears on offscreen render targets and MRTs (such as split-screen viewport clears) now pass the host-scaled scissor rectangle to `ClearRenderTargetView` instead of wiping the entire surface (full-target clears keep the `0, NULL` fast path; rollback `RSX_RT_CLEAR_SCISSOR=0`).
+- **Auto DXGI VRAM budget on `<= 6 GB` GPUs (#120):** when `RSX_VRAM_BUDGET` is unset and dedicated GPU VRAM is `<= 6400 MiB`, DXGI VRAM trimming now auto-enables to reduce system-RAM paging hitches on 4–6 GB cards (`RSX_VRAM_BUDGET=0` disables; 8 GB+ GPUs unchanged).
+- **Steam Controller HIDAPI hint (#78):** `pad_sdl_dyn_init()` now sets `SDL_JOYSTICK_HIDAPI_STEAM=1` so Valve Steam Controllers are discovered natively through SDL2 (rollback `PAD_SDL_STEAM_HIDAPI=0`).
+
 ## [0.7.1] - 2026-12-21
 
 Quality-of-life and input update for both `01.04` and `2.11`: native hover-based menu mouse selection with mouse wheel scrolling, live-swappable F1 settings, dynamic DualSense hardware trigger effects with a Low/Medium/Strong strength selector, in-game language selection (#50), multi-mod overlay stacking (#125), and clearer launcher setup for disc dumps (#126) and storage folders (#116).
