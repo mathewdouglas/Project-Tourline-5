@@ -70,6 +70,7 @@ constexpr uint32_t kCircle = 1u << 13, kCross = 1u << 14;
 constexpr uint32_t kOurs = kUp | kRight | kDown | kLeft | kCircle | kCross;
 
 uint32_t be32(const uint8_t* p) { uint32_t w; memcpy(&w, p, 4); return _byteswap_ulong(w); }
+void wbe32(uint8_t* p, uint32_t w) { w = _byteswap_ulong(w); memcpy(p, &w, 4); }
 float bef(const uint8_t* p) { uint32_t w = be32(p); float f; memcpy(&f, &w, 4); return f; }
 void wbef(uint8_t* p, float f) { uint32_t w; memcpy(&w, &f, 4); w = _byteswap_ulong(w); memcpy(p, &w, 4); }
 
@@ -362,11 +363,14 @@ void log_contexts(ULONGLONG now)
     for (uint32_t a : s_scan.get(&g)) {
         if (!is_rc(a)) continue;
         const uint8_t* p = vm_base + a;
-        fprintf(stderr, "[mouse-ptr] %llu rc %08X tgt %.1f,%.1f drawn %.1f,%.1f fol %u%u flags %02X%02X%02X%02X mode %u rect %.1f %.1f %.1f %.1f r %.2f %.2f hover %08X%s\n",
+        uint32_t hw = be32(p + 0x1A8);
+        uint32_t hvt = (hw && readable(hw, 0x144)) ? be32(vm_base + hw) : 0;
+        uint32_t hfl = (hw && readable(hw, 0x144)) ? be32(vm_base + hw + 0x140) : 0;
+        fprintf(stderr, "[mouse-ptr] %llu rc %08X tgt %.1f,%.1f drawn %.1f,%.1f fol %u%u flags %02X%02X%02X%02X mode %u rect %.1f %.1f %.1f %.1f hover %08X(vt=%08X fl=%08X) cur=%08X/%08X/%08X c2=%u%s\n",
                 now, a, bef(p + O(0x31C)), bef(p + O(0x320)), bef(p + O(0x1DC)), bef(p + O(0x1E8)),
                 p[O(0x328)], p[O(0x329)], p[O(0x32A)], p[O(0x32B)], p[O(0x32C)], p[O(0x32D)], be32(p + O(0x330)),
-                bef(p + O(0x300)), bef(p + O(0x304)), bef(p + O(0x308)), bef(p + O(0x30C)), bef(p + O(0x310)), bef(p + O(0x314)),
-                be32(p + 0x1A8),
+                bef(p + O(0x300)), bef(p + O(0x304)), bef(p + O(0x308)), bef(p + O(0x30C)),
+                hw, hvt, hfl, be32(p + 0x2F0), be32(p + 0x2F4), be32(p + 0x2F8), p[0xC2],
                 a == s_p.rc ? (s_p.mouse ? " <mouse" : " <active") : "");
         static int dump = -1;  /* GT5P_MOUSE_PTR_DUMP=1: raw words for layout work */
         if (dump < 0) dump = env_int("GT5P_MOUSE_PTR_DUMP", 0);
@@ -515,6 +519,11 @@ extern "C" void gt5p_mouse_poll(void* game_hwnd, int in_race, int page_up)
     if (native_hover) {
         p[O(0x328)] = 0;
         p[O(0x329)] = 0;
+        /* Blocker 1 fix: when focus is NULL (hovering empty space), GT5's
+         * func_0063EC64 falls through to loc_0063ED9C and overrides the arrow
+         * (+0x2F4) with the wait/loading cursor (+0x2F8). Clearing +0x2F8
+         * keeps the normal arrow while hovering empty space. */
+        if (be32(p + 0x2F4) != 0 && be32(p + 0x2F8) != 0) wbe32(p + 0x2F8, 0);
     }
     if (fabsf(bef(p + O(0x31C)) - ux) > 0.25f || fabsf(bef(p + O(0x320)) - uy) > 0.25f) {
         wbef(p + O(0x31C), ux); wbef(p + O(0x320), uy);
