@@ -652,6 +652,11 @@ const std::vector<Item>& items()
           "GT5P_GAME_VERSION", {{104,L"GT5 01.04"},{211,L"GT5 2.11"}},
           [](const UiSettings& s) { return s.launcher_version; },
           [](UiSettings& s,int v) { s.launcher_version=v; }, nullptr },
+        { L"GAME", L"Language",
+          L"PS3 system language for GT5 menus and text (US disc: English, Japanese, French, Spanish, Portuguese). Restart to apply.",
+          "PS3_SYSTEM_LANG", {{1, L"English"}, {0, L"Japanese"}, {2, L"French"}, {3, L"Spanish"}, {7, L"Portuguese"}, {17, L"Portuguese (BR)"}},
+          [](const UiSettings& s) { return s.language; },
+          [](UiSettings& s, int v) { s.language = v; }, nullptr },
         { L"GAME", L"Mod",
           L"A data mod loaded over this version's game data, such as GT5 Master Mod on 2.11. "
           L"Off is the unmodded game; your installed data is never changed. Mods installs or "

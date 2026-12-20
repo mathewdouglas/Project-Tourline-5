@@ -185,8 +185,35 @@ static void relocate(const fs::path& chosen, const fs::path& home) {
     if (within(destination, source) && within(source, destination)) return;
     if (within(destination, source) || within(source, destination) || within(install, destination) || within(home, destination))
         fail(L"Choose a separate storage folder outside current storage, and not a folder containing the launcher or its configuration.");
-    if (fs::exists(destination) && (!fs::is_directory(destination) || !fs::is_empty(destination)))
-        fail(L"Choose an empty storage folder. Existing files will not be overwritten.");
+    if (fs::exists(destination) && (!fs::is_directory(destination) || !fs::is_empty(destination))) {
+        if (!silent_errors && env(L"PT5_STRICT_STORAGE") != L"1" && fs::is_directory(destination)) {
+            const auto sub = fs::weakly_canonical(destination / L"Tourline 5");
+            const bool sub_safe = !within(sub, source) && !within(source, sub) && !within(install, sub) && !within(home, sub);
+            const bool sub_free = !fs::exists(sub) || (fs::is_directory(sub) && fs::is_empty(sub));
+            if (sub_safe && sub_free) {
+                const auto btn_label = L"Create \"Tourline 5\" subfolder\nUse " + sub.wstring();
+                TASKDIALOG_BUTTON buttons[] = { {100, btn_label.c_str()} };
+                TASKDIALOGCONFIG td{}; td.cbSize = sizeof td;
+                td.dwFlags = static_cast<TASKDIALOG_FLAGS>(TDF_USE_COMMAND_LINKS | TDF_ALLOW_DIALOG_CANCELLATION);
+                td.pszWindowTitle = L"Project Tourline 5 - storage folder";
+                td.pszMainInstruction = L"That folder already contains files";
+                const auto content = destination.wstring() +
+                    L"\n\nExisting files will not be overwritten. Create a new \"Tourline 5\" folder inside it for saves, settings, shaders and game data?";
+                td.pszContent = content.c_str(); td.cButtons = 1; td.pButtons = buttons;
+                td.dwCommonButtons = TDCBF_CANCEL_BUTTON; brand(td);
+                int choice = IDCANCEL;
+                if (FAILED(TaskDialogIndirect(&td, &choice, nullptr, nullptr)))
+                    fail(L"Could not open storage confirmation.");
+                if (choice != 100) throw Cancelled{};
+                destination = sub;
+                runtime_path(destination);
+            } else {
+                fail(L"Choose an empty storage folder. Existing files will not be overwritten, and \"" + sub.wstring() + L"\" is already in use.");
+            }
+        } else {
+            fail(L"Choose an empty storage folder. Existing files will not be overwritten.");
+        }
+    }
     fs::create_directories(destination);
     Handle lock(CreateFileW((destination/L"launcher.lock").c_str(), GENERIC_WRITE, 0, nullptr, OPEN_ALWAYS, 0, nullptr));
     if (lock.h == INVALID_HANDLE_VALUE) fail(L"The new storage is not writable or is already in use.");

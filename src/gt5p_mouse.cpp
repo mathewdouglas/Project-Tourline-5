@@ -70,6 +70,7 @@ extern uint8_t* vm_base;
 extern volatile int g_pad_input_blocked;        /* cellPad.c */
 extern volatile uint32_t g_pad_menu_buttons;    /* cellPad.c: physical buttons */
 extern volatile uint32_t g_pad_inject_buttons;  /* cellPad.c: pressed for the title on port 0 */
+int rsx_d3d12_take_mouse_wheel(void);           /* rsx_d3d12_backend.c */
 }
 
 namespace {
@@ -263,6 +264,7 @@ std::atomic<uint32_t> s_nat_hover_w{0};
 std::atomic<float>    s_nat_ux{0.f}, s_nat_uy{0.f};
 std::atomic<uint32_t> s_nat_lb_item{0};
 std::atomic<uint32_t> s_nat_move_gen{0};
+std::atomic<int>      s_nat_wheel_notches{0};
 std::atomic<int>      s_nat_dbg{0};
 
 const ContainerHook* find_container(uint32_t vt)
@@ -315,6 +317,7 @@ void rc_render_hook(ppu_context* ctx)
     }
     if (!ch) {
         s_nat_lb_item.store(0, std::memory_order_relaxed);
+        s_nat_wheel_notches.store(0, std::memory_order_relaxed);
         return;
     }
 
@@ -376,7 +379,25 @@ void rc_render_hook(ppu_context* ctx)
     s_nat_lb_item.store(hit_item, std::memory_order_relaxed);
     static uint32_t last_move_gen = 0, last_box = 0;
     const uint32_t mgen = s_nat_move_gen.load(std::memory_order_relaxed);
-    if (hit_idx >= 0 && readable(lb + ch->idx_off, 4) && (mgen != last_move_gen || lb != last_box)) {
+    const int wnotches = s_nat_wheel_notches.exchange(0, std::memory_order_relaxed);
+    if (wnotches != 0 && n > 0 && readable(lb + ch->idx_off, 4)) {
+        last_move_gen = mgen;
+        last_box = lb;
+        const int cur = (int)be32(vm_base + lb + ch->idx_off);
+        int target = cur - wnotches;
+        if (target < 0) target = 0;
+        if (target >= n) target = n - 1;
+        if (target != cur) {
+            if (s_nat_dbg.load(std::memory_order_relaxed))
+                fprintf(stderr, "[mouse-ptr] box %08X(vt=%08X) wheel %+d: idx %d -> %d (n=%d)\n",
+                        lb, ch->vtable, wnotches, cur, target, n);
+            ctx->gpr[1] = work_sp;
+            ctx->gpr[2] = saved_toc;
+            ctx->gpr[3] = lb;
+            ctx->gpr[4] = (uint64_t)(int64_t)target;
+            call_ppu_sync(ch->fn_setidx, ctx);
+        }
+    } else if (hit_idx >= 0 && readable(lb + ch->idx_off, 4) && (mgen != last_move_gen || lb != last_box)) {
         last_move_gen = mgen;
         last_box = lb;
         const int cur = (int)be32(vm_base + lb + ch->idx_off);
@@ -430,6 +451,7 @@ void give_back(bool snap)
     s_nat_active.store(false, std::memory_order_relaxed);
     s_nat_hover_w.store(0, std::memory_order_relaxed);
     s_nat_lb_item.store(0, std::memory_order_relaxed);
+    s_nat_wheel_notches.store(0, std::memory_order_relaxed);
     if (s_p.tap) set_inject(0);
     s_p.tap = 0;
     s_p.returning = false;
@@ -631,6 +653,7 @@ extern "C" void gt5p_mouse_poll(void* game_hwnd, int in_race, int page_up)
     if (legacy < 0) legacy = env_int("GT5P_MOUSE_LEGACY", 0);
     if (native_hover < 0) native_hover = legacy ? 0 : (env_int("GT5P_MOUSE_NATIVE", s_lb.ready ? 1 : 0) != 0);
     if (!on) {
+        (void)rsx_d3d12_take_mouse_wheel();
         if (s_p.mouse) { give_back(true); cursor_hidden((HWND)game_hwnd, false); }
         return;
     }
@@ -640,6 +663,7 @@ extern "C" void gt5p_mouse_poll(void* game_hwnd, int in_race, int page_up)
     const bool testing = !s_test.empty();
     const bool fg = game && (testing || GetForegroundWindow() == game);
     if (!fg || in_race || page_up || g_pad_input_blocked) {
+        (void)rsx_d3d12_take_mouse_wheel();
         if (s_p.mouse) give_back(false);
         s_p.last_pos = {-1, -1};
         s_p.lb = s_p.rb = false;
@@ -719,8 +743,16 @@ extern "C" void gt5p_mouse_poll(void* game_hwnd, int in_race, int page_up)
     if (!s_p.rc) return;
     uint8_t* p = vm_base + s_p.rc;
 
+    const int raw_wheel = rsx_d3d12_take_mouse_wheel();
+    static int wheel_rem = 0;
+    static int wheel_on = -1;
+    if (wheel_on < 0) { const char* e = getenv("GT5P_MOUSE_WHEEL"); wheel_on = !(e && e[0] == '0'); }
+    if (!inside && !legacy) {
+        wheel_rem = 0;
+        s_nat_wheel_notches.store(0, std::memory_order_relaxed);
+    }
     const bool was_mouse = s_p.mouse;
-    if ((moved && inside) || ((l_down || r_down) && inside)) {
+    if ((moved && inside) || ((l_down || r_down) && inside) || (wheel_on && raw_wheel != 0 && inside)) {
         if (!s_p.mouse && dbg) fprintf(stderr, "[mouse-ptr] %llu mouse takes rc %08X\n", now, s_p.rc);
         s_p.mouse = true;
         if (moved) {
@@ -729,7 +761,15 @@ extern "C" void gt5p_mouse_poll(void* game_hwnd, int in_race, int page_up)
             if (s_p.blocked && fabsf(ux - s_p.settle_x) + fabsf(uy - s_p.settle_y) > 24.f) s_p.blocked = 0;
         }
     }
-    if (!s_p.mouse) return;
+    if (!s_p.mouse) { wheel_rem = 0; return; }
+    if (wheel_on && native_hover && raw_wheel != 0) {
+        wheel_rem += raw_wheel;
+        const int notches = wheel_rem / 120;
+        if (notches != 0) {
+            wheel_rem -= notches * 120;
+            s_nat_wheel_notches.fetch_add(notches, std::memory_order_relaxed);
+        }
+    }
 
     /* Native hover mode (GT5P_MOUSE_NATIVE=1, default): clear follow_cursor_x/y
      * (+0x328/+0x329 on 01.04, +0x32C/+0x32D on 02.11) so GT5's own UI render

@@ -1352,7 +1352,7 @@ static fs::path storage_picker() {
     int choice = IDCANCEL;
     if (FAILED(TaskDialogIndirect(&td, &choice, nullptr, nullptr))) fail(L"Could not open storage selection.");
     if (choice == IDCANCEL) throw Cancelled{};
-    return choice == 100 ? data : pick(true, L"Choose an empty folder for Project Tourline 5 storage");
+    return choice == 100 ? data : pick(true, L"Choose a folder for Project Tourline 5 storage");
 }
 static void validate_setup() {
     if (profile(target_data()/L"setup.ini", L"game", L"target") != target->id) fail(L"Setup is missing. Run tourline5.exe --setup.");

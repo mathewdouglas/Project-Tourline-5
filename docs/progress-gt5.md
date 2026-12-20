@@ -1,5 +1,20 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-21, Language selector (#50), storage folder UX (#116), mouse wheel menu scrolling, DualSense Responsive trigger tuning, and #122 triage.**
+
+- **Language selector (issue #50, rollback `PS3_SYSTEM_LANG=1` / unset):**
+  - `cellSysutilGetSystemParamInt()` (`libs/system/cellSysutil.c`) now reads `PS3_SYSTEM_LANG` (integer `0..19` matching `CELL_SYSUTIL_LANG_*`, or short code `en`/`ja`/`fr`/`es`/`pt`/`pt-br`; defaults to `1` = English US).
+  - Wired `game.language` into `gt5p_settings.h` / `gt5p_settings.cpp` and added `F1 > GAME > Language` (`English`, `Japanese`, `French`, `Spanish`, `Portuguese`, `Portuguese (BR)`; restart to apply).
+- **Storage folder UX (issue #116, rollback `PT5_STRICT_STORAGE=1`):**
+  - `relocate()` in `launcher/storage.h` now offers to create a `"Tourline 5"` subfolder when the user picks a non-empty folder (instead of failing immediately with `Choose an empty storage folder. Existing files will not be overwritten.`), cancelling cleanly if declined and only failing if `"Tourline 5"` inside that folder is already in use.
+- **Mouse wheel menu scrolling (rollback `GT5P_MOUSE_WHEEL=0`):**
+  - `d3d12_wndproc` (`libs/video/rsx_d3d12_backend.c`) accumulates `WM_MOUSEWHEEL` deltas while the F1 overlay is closed (`rsx_d3d12_take_mouse_wheel()`).
+  - `src/gt5p_mouse.cpp` converts notches into direct `setFocusIndex` steps inside `rc_render_hook` for `mListBox`, `mListBox3D`, and `mIconBox` (zero D-pad presses) and drains pending wheel deltas while in race, unfocused, or in F1.
+- **DualSense `Responsive` adaptive triggers (`PAD_ADAPTIVE_TRIGGERS=2`, rollback `PAD_ADAPTIVE_LEGACY=1`):**
+  - Audited `pad_sdl_effects()` / `pad_pedal_forces()` in `libs/input/cellPad.c`: the 47-byte PS5 effect payload matches `Fixed` (`1`), but `Responsive` is gated strictly on `s_pad_in_race == 1` (off in all menus and in any race flow that does not open `RaceStart=55/04`) and used a very light R2 baseline (`24..72` vs Fixed's `110`). Raised the pedal curve (`L2: 52..184`, `R2: 44..120` + road load, clamped `0..255`; rollback `PAD_ADAPTIVE_LEGACY=1`) and added `PAD_FEEDBACK_TRACE=1` logging for adaptive trigger sends (`mode`, `in_race`, `type`, `L2`, `R2`, `rc`).
+- **Issue #122 triage (`Error exit: exited with code 1 (0x00000001)` on 02.11 + Master Mod 2.0.0, Arcade Time Trial Nürburgring):**
+  - `play.err` shows `[guest-eh] St12length_error caught by 0x009DA95C at pad 0x009DAC9C (selector 2, 13 frame(s) up, 7 cleanup(s) skipped)` followed by `[tty] suspicious len=5187380 (buf=0x00000000)` and null-read at `0x00ECBC60`. This is a guest C++ exception / cleanup-skipping issue on 02.11 + Master Mod (not a quick 0.7.1 fix; defer to 0.7.2/0.8.0).
+
 **2026-12-20, Clearer disc-folder validation and unwrapping in launcher setup (issue #126).**
 
 - `game_folder()` in `launcher/launcher.cpp` (rollback: `PT5_STRICT_GAME_FOLDER=1`) now unwraps a single nested subfolder containing `PS3_GAME`/`PARAM.SFO`, detects unextracted `.iso`/`.7z`/`.zip`/`.rar` files in the chosen folder with a direct prompt to extract first, replaces the raw `Missing or invalid PARAM.SFO:` message when no `PS3_GAME` is present, and specifically explains when a `BCUS98114` disc has `VERSION != 02.00` (e.g. `01.00` launch disc vs required `02.00` XL Edition / Spec 2.0 disc).
