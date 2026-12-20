@@ -23,7 +23,13 @@ Upscaling and anti-aliasing for all DirectX 12 GPUs (**AMD FSR 3.1** and **SMAA*
 
 ## Verification Summary
 
-- *(To be filled in after PGO builds, release gate, clean_build.py, Defender and VirusTotal scans.)*
+- **Build:** clean lift and profile-guided builds of both engines (`01.04` and `2.11`) using the 0.6.3 training profiles (`16` modified host/renderer functions stale, `0` lifted PPU/SPU functions stale).
+- **Release Gate (`f4141c7`, shipping defaults, Gates 1–4 PASS):**
+  - **Gate 1 (60-frame offline replay digest):** `0x97FC2E5D8F8F2BC4`, **PASS**
+  - **Gate 2 (600-frame per-frame backbuffer hash):** `600/600` exact (`sha256 = 630752f8fe4d7e1a...`), **PASS**
+  - **Gate 3 (B0 MFC golden test, 8,000 mid-race ops):** `mismatches=0`, **PASS**
+  - **Gate 4 (live perf, `n=3`):** `monza_104` `59.71 FPS` (`+21.14%` vs `49.30` ref, `QPC>25 = 3.7`), `solo_tt_104` `59.95 FPS` (`+0.12%`, `QPC>25 = 0.3`), `monza_211` `58.69 FPS` (`+22.29%` vs `47.99` ref, `QPC>25 = 11.3`), `0` dropped, `0` disjoint, **PASS**
+- **SPU lane decrementer wait (`SPU_DEC_WAIT_US=300`):** 01.04 Monza 30 FPS cap (2–22 s, `n=3` alternating): process CPU `5.05 -> 4.16` cores (`-0.89`), top-4 `spurs-lane` `39.5% -> 19.7%`, p99 `42.7 -> 37.4 ms`, matching `30.0 FPS` and race clock (`0:14.766` vs `0:14.783`); neutral at 60 FPS and on 02.11.
 
 ## Requirements and getting started
 
