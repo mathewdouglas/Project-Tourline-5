@@ -525,7 +525,7 @@
       "id": "trigger_deadzone",
       "label": "Trigger Dead Zone",
       "group": "Controls",
-      "help": "Removes initial travel and rescales both triggers. Restart to apply.",
+      "help": "Removes initial travel and rescales both triggers. Applies live in F1.",
       "choices": [
         {
           "label": "0%",
@@ -572,7 +572,7 @@
       "id": "trigger_curve",
       "label": "Trigger Response",
       "group": "Controls",
-      "help": "Gentle gives finer control near rest; Quick reaches high pressure sooner. Restart to apply.",
+      "help": "Gentle gives finer control near rest; Quick reaches high pressure sooner. Applies live in F1.",
       "choices": [
         {
           "label": "Linear",
@@ -601,7 +601,7 @@
       "id": "adaptive_triggers",
       "label": "DualSense Triggers",
       "group": "Controls",
-      "help": "Responsive uses L2 brake and R2 throttle travel in races. Enable game vibration for extra pulses and resistance. Requires SDL2. Restart to apply.",
+      "help": "Responsive adds hydraulic L2 braking with ABS pulse and progressive R2 throttle with surface vibration in races. Requires SDL2. Applies live in F1.",
       "choices": [
         {
           "label": "Off",
@@ -627,10 +627,39 @@
       }
     },
     {
+      "id": "adaptive_trigger_strength",
+      "label": "DualSense Trigger Strength",
+      "group": "Controls",
+      "help": "Strength of DualSense adaptive trigger resistance and vibration pulses (Low, Medium, or Strong). Applies live in F1.",
+      "choices": [
+        {
+          "label": "Low",
+          "set": {
+            "input/adaptive_trigger_strength": "\"low\""
+          }
+        },
+        {
+          "label": "Medium",
+          "set": {
+            "input/adaptive_trigger_strength": "\"medium\""
+          }
+        },
+        {
+          "label": "Strong",
+          "set": {
+            "input/adaptive_trigger_strength": "\"strong\""
+          }
+        }
+      ],
+      "defaults": {
+        "input/adaptive_trigger_strength": "\"strong\""
+      }
+    },
+    {
       "id": "trigger_rumble",
       "label": "Xbox Trigger Rumble",
       "group": "Controls",
-      "help": "Experimental: game large/small motor commands to supported left/right trigger motors through SDL2. No ABS or slip telemetry. Restart to apply.",
+      "help": "Experimental: game large/small motor commands to supported left/right trigger motors through SDL2. No ABS or slip telemetry. Applies live in F1.",
       "choices": [
         {
           "label": "Off",
@@ -653,7 +682,7 @@
       "id": "sdl_rumble",
       "label": "SDL Controller Vibration",
       "group": "Controls",
-      "help": "Forward the game's body-motor commands through SDL2. Also enable the game's Vibration Function. Bluetooth DualSense uses enhanced reports; power cycle before using DirectInput in another app if needed. Restart to apply.",
+      "help": "Forward the game's body-motor commands through SDL2. Also enable the game's Vibration Function. Bluetooth DualSense uses enhanced reports; power cycle before using DirectInput in another app if needed. Applies live in F1.",
       "choices": [
         {
           "label": "Off",
@@ -670,6 +699,53 @@
       ],
       "defaults": {
         "input/sdl_rumble": "false"
+      }
+    },
+    {
+      "id": "language",
+      "label": "Language",
+      "group": "Game",
+      "help": "PS3 system language for GT5 menus and text (US disc: English, Japanese, French, Spanish, Portuguese). Restart to apply.",
+      "choices": [
+        {
+          "label": "English",
+          "set": {
+            "game/language": "\"english\""
+          }
+        },
+        {
+          "label": "Japanese",
+          "set": {
+            "game/language": "\"japanese\""
+          }
+        },
+        {
+          "label": "French",
+          "set": {
+            "game/language": "\"french\""
+          }
+        },
+        {
+          "label": "Spanish",
+          "set": {
+            "game/language": "\"spanish\""
+          }
+        },
+        {
+          "label": "Portuguese",
+          "set": {
+            "game/language": "\"portuguese\""
+          }
+        },
+        {
+          "label": "Portuguese (BR)",
+          "set": {
+            "game/language": "\"portuguese_br\""
+          }
+        }
+      ],
+      "defaults": {
+        "game/language": "\"english\""
       }
     }
   ],

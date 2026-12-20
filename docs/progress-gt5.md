@@ -1,5 +1,15 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-21, 0.7.2 prep: live Spanish verification (#50), RecompLauncher parity, Steam Controller HIDAPI hint (#78), and #118/#120/#121 triage.**
+
+- **Issue #50 live verification:** booted `gt5-play-104.exe` with `PS3_SYSTEM_LANG=3` (Spanish) and captured `scratch/pv/lang_es_104.png`, confirming GT5 switches its UI text directly to Spanish (`"El juego online está sujeto a los Términos de uso de Gran Turismo 5..."`).
+- **RecompLauncher parity (`launcher/recomplauncher.json`):** added `Language` (`game/language`, #50) and `DualSense Trigger Strength` (`input/adaptive_trigger_strength`), and updated live-setting descriptions to match F1.
+- **Steam Controller HIDAPI (`libs/input/cellPad.c`, #78, rollback `PAD_SDL_STEAM_HIDAPI=0`):** `pad_sdl_dyn_init()` now sets `SDL_JOYSTICK_HIDAPI_STEAM=1` so Valve Steam Controllers are discovered natively by SDL2.
+- **Open issue triage:**
+  - **#120 (RX 570 4 GB + Ryzen 5700X, 2026-12-20 0.7.0 debug ZIP):** confirms FSR 3.1 (`RSX_UPSCALER=fsr`) runs on real AMD hardware and shader compilation is resolved (`compiled=24`, `interp fallback=8`), while frame times (`replay 10–12 ms`, `GPU wait 13–14 ms`) are GPU-bound from `1080p` + `RSX_AA=dlaa` (FSR Native AA) + `RSX_MSAA=8` on a 4 GB RX 570 (recommending FSR Quality or 720p + `RSX_VRAM_BUDGET=1`).
+  - **#118 (replay out-of-focus / smear, 2.11, 4K DLSS Q + FG 4x):** `game-window.bmp` shows multi-tap horizontal ghosting/accumulation smear (GT5's native replay motion blur interacting with DLSS + 4x Frame Generation).
+  - **#121 (GT Auto paint spray, 2.11, 4K DLSS Q + FG 4x):** `game-window.bmp` shows GT Auto scene rendering cleanly without paint-particle spray; needs local repro/RenderDoc capture to inspect the particle shader/blend state.
+
 **2026-12-21, Language selector (#50), storage folder UX (#116), mouse wheel menu scrolling, DualSense Responsive trigger tuning, and #122 triage.**
 
 - **Language selector (issue #50, rollback `PS3_SYSTEM_LANG=1` / unset):**
