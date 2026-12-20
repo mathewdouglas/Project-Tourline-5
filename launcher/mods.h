@@ -14,15 +14,23 @@
 // (pt5_restart::mod_select | N, pt5_restart::mods_manage).
 // PT5_MODS=0: no mod support (nothing loaded, no F1 row). A PS3_FS_OVERLAY set
 // before the launcher starts wins over the selection.
+// PT5_MOD_STACK=0: restore single-mod-only selection (no multi-mod stacking).
 #pragma once
 namespace mods {
 
 inline bool enabled() { return env(L"PT5_MODS") != L"0"; }
+inline bool stack_enabled() { return env(L"PT5_MOD_STACK") != L"0"; }
 inline fs::path root() { return target_data() / L"mods"; }
 inline fs::path selection_ini() { return root() / L"mods.ini"; }
 
+static constexpr size_t kMaxLayers = 8;   // matches cellFs.c fs_overlay dirs[8]
+
 struct Mod { std::wstring id, name; std::vector<std::wstring> addons; };
-struct Choice { std::wstring id, addon, label; };   // id empty: Off
+struct Layer {
+    std::wstring id, addon;   // addon empty: base mod; non-empty: mods/<id>/addons/<addon>
+    bool operator==(const Layer& o) const { return id == o.id && addon == o.addon; }
+};
+struct Choice { std::vector<Layer> layers; std::wstring label; };   // layers empty: Off
 
 // Deletes a launcher-owned folder. Links inside it are removed as links,
 // never followed.
@@ -111,29 +119,105 @@ static std::vector<Mod> list() {
     std::sort(out.begin(), out.end(), [](const Mod& a, const Mod& b) { return a.id < b.id; });
     return out;
 }
-// Off, each mod, then each mod with one of its add-ons.
+static const Mod* find_mod(const std::vector<Mod>& mods, const std::wstring& id) {
+    for (const auto& m : mods) if (m.id == id) return &m;
+    return nullptr;
+}
+static bool layer_exists(const std::vector<Mod>& mods, const Layer& l) {
+    const Mod* m = find_mod(mods, l.id);
+    if (!m) return false;
+    if (l.addon.empty()) return true;
+    return std::find(m->addons.begin(), m->addons.end(), l.addon) != m->addons.end();
+}
+static std::wstring layer_name(const std::vector<Mod>& mods, const Layer& l) {
+    const Mod* m = find_mod(mods, l.id);
+    const std::wstring base = m ? m->name : l.id;
+    return l.addon.empty() ? base : (base + L" (" + addon_label(l.addon) + L")");
+}
+static std::wstring short_mod_name(std::wstring s) {
+    const auto space = s.rfind(L' ');
+    if (space != std::wstring::npos && space + 1 < s.size() && iswdigit(s[space + 1])) s.erase(space);
+    return s;
+}
+static std::vector<Layer> active_layers(const std::vector<Mod>& mods) {
+    const auto active = profile(selection_ini(), L"game", L"active");
+    const auto addon = profile(selection_ini(), L"game", L"addon");
+    std::vector<Layer> out;
+    auto push = [&](const Layer& l) {
+        if (out.size() >= kMaxLayers || !layer_exists(mods, l)) return;
+        if (std::find(out.begin(), out.end(), l) == out.end()) out.push_back(l);
+    };
+    if (active.empty()) return out;
+    if (active.find(L';') != std::wstring::npos || active.find(L'/') != std::wstring::npos) {
+        for (size_t at = 0; at <= active.size();) {
+            const auto semi = active.find(L';', at);
+            const auto tok = active.substr(at, semi == std::wstring::npos ? std::wstring::npos : semi - at);
+            if (!tok.empty()) {
+                const auto slash = tok.find(L'/');
+                if (slash == std::wstring::npos) push({tok, L""});
+                else push({tok.substr(0, slash), tok.substr(slash + 1)});
+            }
+            if (semi == std::wstring::npos) break;
+            at = semi + 1;
+        }
+        if (!stack_enabled() && !out.empty()) {
+            Layer top = out[0];
+            out.clear();
+            push(top);
+            if (!top.addon.empty()) push({top.id, L""});
+        }
+    } else {
+        if (!addon.empty()) push({active, addon});
+        push({active, L""});
+    }
+    return out;
+}
+static std::wstring stack_summary(const std::vector<Mod>& mods, const std::vector<Layer>& layers) {
+    if (layers.empty()) return L"Off";
+    std::wstring s;
+    for (size_t i = 0; i < layers.size(); ++i) s += (i ? L" -> " : L"") + layer_name(mods, layers[i]);
+    return s;
+}
+static std::wstring stack_short_label(const std::vector<Mod>& mods, const std::vector<Layer>& layers) {
+    if (layers.empty()) return L"Off";
+    if (layers.size() == 1) return layer_name(mods, layers[0]);
+    std::wstring joined;
+    for (size_t i = 0; i < layers.size(); ++i) {
+        const std::wstring part = layers[i].addon.empty() ? short_mod_name(layer_name(mods, layers[i])) : addon_label(layers[i].addon);
+        joined += (i ? L" + " : L"") + part;
+    }
+    if (joined.size() <= 26) return joined;
+    return std::to_wstring(layers.size()) + L" mods stacked";
+}
+
+// Off, each mod, each mod with one of its bundled add-ons, plus the current
+// multi-mod stack if 2+ mods are layered together.
 static std::vector<Choice> choices() {
-    std::vector<Choice> c{{L"", L"", L"Off"}};
-    for (const auto& m : list()) {
-        c.push_back({m.id, L"", m.name});
+    const auto mods = list();
+    std::vector<Choice> c{{{}, L"Off"}};
+    for (const auto& m : mods) {
+        c.push_back({{{m.id, L""}}, m.name});
         for (const auto& a : m.addons) {
             // The page's value box holds about 26 characters: drop the mod's
             // version number from the pair first ("Master Mod + Debug Cam").
             std::wstring base = m.name;
-            const auto space = base.rfind(L' ');
-            if ((base + L" + " + addon_label(a)).size() > 26 && space != std::wstring::npos && iswdigit(base[space + 1]))
-                base.erase(space);
-            c.push_back({m.id, a, base + L" + " + addon_label(a)});
+            if ((base + L" + " + addon_label(a)).size() > 26) base = short_mod_name(base);
+            c.push_back({{{m.id, a}, {m.id, L""}}, base + L" + " + addon_label(a)});
         }
+    }
+    const auto cur = active_layers(mods);
+    if (!cur.empty()) {
+        bool found = false;
+        for (const auto& ch : c) if (ch.layers == cur) { found = true; break; }
+        if (!found) c.push_back({cur, stack_short_label(mods, cur)});
     }
     if (c.size() > 255) c.resize(255);   // the exit code carries the index in 8 bits
     return c;
 }
 static size_t active_index(const std::vector<Choice>& c) {
-    const auto id = profile(selection_ini(), L"game", L"active");
-    const auto addon = profile(selection_ini(), L"game", L"addon");
+    const auto cur = active_layers(list());
     for (size_t i = 0; i < c.size(); ++i)
-        if (c[i].id == id && c[i].addon == addon) return i;
+        if (c[i].layers == cur) return i;
     return 0;
 }
 
@@ -152,12 +236,33 @@ static void backup_save() {
             fs::copy(from, backup / user.path().filename() / dir, fs::copy_options::recursive);
         }
 }
+static void save_layers(const std::vector<Layer>& raw) {
+    const auto mods = list();
+    const bool was_off = active_layers(mods).empty();
+    std::vector<Layer> clean;
+    for (const auto& l : raw) {
+        if (clean.size() >= kMaxLayers || !layer_exists(mods, l)) continue;
+        if (std::find(clean.begin(), clean.end(), l) == clean.end()) clean.push_back(l);
+    }
+    if (!clean.empty() && was_off) backup_save();
+    fs::create_directories(root());
+    if (clean.empty()) {
+        atomic_ini(selection_ini(), {{L"active", L""}, {L"addon", L""}});
+    } else if (clean.size() == 1 && clean[0].addon.empty()) {
+        atomic_ini(selection_ini(), {{L"active", clean[0].id}, {L"addon", L""}});
+    } else if (clean.size() == 2 && !clean[0].addon.empty() && clean[1].addon.empty() && clean[0].id == clean[1].id) {
+        atomic_ini(selection_ini(), {{L"active", clean[0].id}, {L"addon", clean[0].addon}});
+    } else {
+        std::wstring spec;
+        for (size_t i = 0; i < clean.size(); ++i)
+            spec += (i ? L";" : L"") + (clean[i].addon.empty() ? clean[i].id : (clean[i].id + L"/" + clean[i].addon));
+        atomic_ini(selection_ini(), {{L"active", spec}, {L"addon", L""}});
+    }
+}
 static void select(size_t index) {
     const auto c = choices();
     if (index >= c.size()) fail(L"That mod is no longer installed.");
-    if (!c[index].id.empty() && c[active_index(c)].id.empty()) backup_save();
-    fs::create_directories(root());
-    atomic_ini(selection_ini(), {{L"active", c[index].id}, {L"addon", c[index].addon}});
+    save_layers(c[index].layers);
 }
 
 // The engine's environment for the next start.
@@ -168,10 +273,12 @@ static void apply_environment(const std::wstring& user_overlay) {
         const auto c = choices();
         active = active_index(c);
         for (size_t i = 0; i < c.size(); ++i) labels += (i ? L"|" : L"") + c[i].label;
-        if (user_overlay.empty() && !c[active].id.empty()) {
-            const auto dir = root() / c[active].id;
-            overlay = c[active].addon.empty() ? dir.wstring() : (dir / L"addons" / c[active].addon).wstring() + L";" + dir.wstring();
-            runtime_path(dir);
+        if (user_overlay.empty() && !c[active].layers.empty()) {
+            for (const auto& l : c[active].layers) {
+                const auto dir = l.addon.empty() ? (root() / l.id) : (root() / l.id / L"addons" / l.addon);
+                overlay += (overlay.empty() ? L"" : L";") + dir.wstring();
+                runtime_path(dir);
+            }
         }
     }
     SetEnvironmentVariableW(L"PS3_FS_OVERLAY", overlay.empty() ? nullptr : overlay.c_str());
@@ -294,37 +401,130 @@ static std::wstring install(const fs::path& zip) {
     for (const auto& a : addons) addon_list += (addon_list.empty() ? L"" : L", ") + a;
     atomic_ini(final_dir / L"mod.ini", {{L"name", name}, {L"source", zip.filename()}, {L"sha256", sha}, {L"addons", addon_list}});
     fs::rename(final_dir, root() / id);
-    const auto c = choices();
-    for (size_t i = 0; i < c.size(); ++i)
-        if (c[i].id == id && c[i].addon.empty()) { select(i); break; }
+    if (stack_enabled()) {
+        auto layers = active_layers(list());
+        layers.insert(layers.begin(), {id, L""});   // new mod wins over previously active mods (e.g. Sound Mod over Master Mod)
+        save_layers(layers);
+    } else {
+        save_layers({{id, L""}});
+    }
     fwprintf(stderr, L"[mods] installed %ls as %ls (%llu bytes)\n", zip.filename().c_str(), id.c_str(),
              static_cast<unsigned long long>(tree_bytes(root() / id)));
     return name;
 }
 
 static void remove(const std::wstring& id) {
-    bool found = false;
-    for (const auto& m : list()) found |= m.id == id;
-    if (!found) fail(L"No installed mod is called \"" + id + L"\".");
-    if (profile(selection_ini(), L"game", L"active") == id) select(0);
+    const auto mods = list();
+    if (!find_mod(mods, id)) fail(L"No installed mod is called \"" + id + L"\".");
+    auto layers = active_layers(mods);
+    layers.erase(std::remove_if(layers.begin(), layers.end(), [&](const Layer& l) { return l.id == id; }), layers.end());
+    save_layers(layers);
     remove_tree(root() / id);
 }
 
-// F1 > Game > Mods: install from a ZIP, or remove, until closed.
-static void manage() {
+static void manage_order() {
     for (;;) {
-        const auto installed_mods = list();
-        const auto c = choices();
+        const auto mods = list();
+        auto layers = active_layers(mods);
+        if (layers.size() < 2) return;
         std::vector<std::wstring> texts;
         std::vector<TASKDIALOG_BUTTON> buttons;
-        texts.push_back(L"Install a mod from a ZIP file\nFor example GT5 Master Mod for 2.11. Your installed game data is not changed; Off in F1 is the unmodded game.");
+        for (size_t i = 1; i < layers.size() && texts.size() < 28; ++i)
+            texts.push_back(L"Move #" + std::to_wstring(i + 1) + L" " + layer_name(mods, layers[i]) + L" to top (#1)\nFiles in #1 override all layers below it.");
+        texts.push_back(L"Disable all mods\nStart the unmodded game.");
+        for (size_t i = 0; i < texts.size(); ++i) buttons.push_back({static_cast<int>(100 + i), texts[i].c_str()});
+        std::wstring content = L"Current load order (top wins):\n\n";
+        for (size_t i = 0; i < layers.size(); ++i)
+            content += L"#" + std::to_wstring(i + 1) + L"  " + layer_name(mods, layers[i]) + L"\n";
+        content += L"\nFor example, put Sound Mod above Master Mod so Sound Mod's volume index and audio override Master Mod while keeping Master Mod's other files.";
+        TASKDIALOGCONFIG td{}; td.cbSize = sizeof td;
+        td.dwFlags = static_cast<TASKDIALOG_FLAGS>(TDF_USE_COMMAND_LINKS | TDF_ALLOW_DIALOG_CANCELLATION);
+        td.pszWindowTitle = L"Project Tourline 5 - mod load order";
+        td.pszMainInstruction = L"Mod load order";
+        td.pszContent = content.c_str();
+        td.pButtons = buttons.data(); td.cButtons = static_cast<UINT>(buttons.size());
+        td.dwCommonButtons = TDCBF_CLOSE_BUTTON; brand(td);
+        int choice = IDCLOSE;
+        if (FAILED(TaskDialogIndirect(&td, &choice, nullptr, nullptr)) || choice < 100) return;
+        const size_t idx = static_cast<size_t>(choice - 100);
+        if (idx + 1 == texts.size()) { save_layers({}); return; }
+        Layer moved = layers[idx + 1];
+        layers.erase(layers.begin() + static_cast<ptrdiff_t>(idx + 1));
+        layers.insert(layers.begin(), moved);
+        save_layers(layers);
+    }
+}
+
+static void manage_remove() {
+    for (;;) {
+        const auto installed_mods = list();
+        if (installed_mods.empty()) return;
+        std::vector<std::wstring> texts;
+        std::vector<TASKDIALOG_BUTTON> buttons;
         for (const auto& m : installed_mods)
             texts.push_back(L"Remove " + m.name + L"\nDeletes its files from your storage. Your save is not changed.");
         for (size_t i = 0; i < texts.size() && i < 30; ++i) buttons.push_back({static_cast<int>(100 + i), texts[i].c_str()});
-        std::wstring content = L"Mods for GT5 " + std::wstring(target->version) + L". Choose which one loads in F1 > Game > Mod.\n\nInstalled: ";
+        TASKDIALOGCONFIG td{}; td.cbSize = sizeof td;
+        td.dwFlags = static_cast<TASKDIALOG_FLAGS>(TDF_USE_COMMAND_LINKS | TDF_ALLOW_DIALOG_CANCELLATION);
+        td.pszWindowTitle = L"Project Tourline 5 - remove a mod";
+        td.pszMainInstruction = L"Remove a mod";
+        td.pszContent = L"Choose a mod to delete from your storage.";
+        td.pButtons = buttons.data(); td.cButtons = static_cast<UINT>(buttons.size());
+        td.dwCommonButtons = TDCBF_CLOSE_BUTTON; brand(td);
+        int choice = IDCLOSE;
+        if (FAILED(TaskDialogIndirect(&td, &choice, nullptr, nullptr)) || choice < 100) return;
+        const auto& m = installed_mods.at(static_cast<size_t>(choice - 100));
+        if (MessageBoxW(nullptr, (L"Remove " + m.name + L"?\n\nIf your save has cars or events from it, keep the mod or restore the save copied to the backups folder when it was turned on.").c_str(),
+                        L"Project Tourline 5 - mods", MB_OKCANCEL | MB_ICONQUESTION) == IDOK)
+            remove(m.id);
+    }
+}
+
+// F1 > Game > Mods: install from a ZIP, toggle/stack mods, reorder, or remove, until closed.
+static void manage() {
+    for (;;) {
+        const auto installed_mods = list();
+        const auto layers = active_layers(installed_mods);
+        const bool stacking = stack_enabled();
+        std::vector<std::wstring> texts;
+        std::vector<TASKDIALOG_BUTTON> buttons;
+        struct Action { int kind; Layer layer; };   // 0=install, 1=toggle, 2=order, 3=remove_menu, 4=remove_one
+        std::vector<Action> actions;
+        auto add_btn = [&](const std::wstring& label, int kind, Layer l = {}) {
+            if (texts.size() >= 30) return;
+            texts.push_back(label);
+            actions.push_back({kind, std::move(l)});
+        };
+        add_btn(L"Install a mod from a ZIP file\nFor example GT5 Master Mod or Sound Mod for 2.11. Your installed game data is not changed; Off in F1 is the unmodded game.", 0);
+        if (stacking) {
+            for (const auto& m : installed_mods) {
+                auto add_toggle = [&](const Layer& l, const std::wstring& name) {
+                    const auto it = std::find(layers.begin(), layers.end(), l);
+                    if (it != layers.end()) {
+                        const size_t pos = static_cast<size_t>(it - layers.begin()) + 1;
+                        add_btn(L"Disable " + name + L" (active #" + std::to_wstring(pos) + L")\nRemoves this layer from the active mod stack.", 1, l);
+                    } else {
+                        add_btn(L"Enable " + name + L"\nAdds this layer on top (#1) of the active mod stack.", 1, l);
+                    }
+                };
+                add_toggle({m.id, L""}, m.name);
+                for (const auto& a : m.addons)
+                    add_toggle({m.id, a}, m.name + L" + " + addon_label(a));
+            }
+            if (layers.size() >= 2)
+                add_btn(L"Change load order\nReorder the " + std::to_wstring(layers.size()) + L" active layers (top layer wins when two mods change the same file).", 2);
+            if (!installed_mods.empty())
+                add_btn(L"Remove a mod...\nDelete an installed mod's files from your storage.", 3);
+        } else {
+            for (const auto& m : installed_mods)
+                add_btn(L"Remove " + m.name + L"\nDeletes its files from your storage. Your save is not changed.", 4, {m.id, L""});
+        }
+        for (size_t i = 0; i < texts.size(); ++i) buttons.push_back({static_cast<int>(100 + i), texts[i].c_str()});
+        std::wstring content = L"Mods for GT5 " + std::wstring(target->version) + L". Toggle mods here to stack them, or pick a single mod in F1 > Game > Mod.\n\nInstalled: ";
         if (installed_mods.empty()) content += L"none.";
         for (size_t i = 0; i < installed_mods.size(); ++i) content += (i ? L", " : L"") + installed_mods[i].name;
-        content += L"\nLoaded at start: " + c[active_index(c)].label + L".\n\nTurning a mod on keeps a copy of your save in the backups folder first. "
+        content += L"\nLoaded at start" + std::wstring(layers.size() >= 2 ? L" (top wins): " : L": ") + stack_summary(installed_mods, layers) + L".\n\n"
+                   L"Turning a mod on keeps a copy of your save in the backups folder first. "
                    L"Progress made with a mod stays in this version's save.";
         TASKDIALOGCONFIG td{}; td.cbSize = sizeof td;
         td.dwFlags = static_cast<TASKDIALOG_FLAGS>(TDF_USE_COMMAND_LINKS | TDF_ALLOW_DIALOG_CANCELLATION);
@@ -336,18 +536,40 @@ static void manage() {
         int choice = IDCLOSE;
         if (FAILED(TaskDialogIndirect(&td, &choice, nullptr, nullptr))) fail(L"Could not open the mod manager.");
         if (choice < 100) return;
+        const auto& act = actions.at(static_cast<size_t>(choice - 100));
         try {
-            if (choice == 100) {
+            if (act.kind == 0) {
                 const auto zip = pick(false, L"Choose a mod ZIP file", L"Mod archive (ZIP)", L"*.zip", root());
                 if (zip.empty()) continue;
                 const auto name = install(zip);
-                MessageBoxW(nullptr, (name + L" is installed and loads when the game starts. F1 > Game > Mod turns it off or picks another.").c_str(),
-                            L"Project Tourline 5 - mods", MB_OK | MB_ICONINFORMATION);
-            } else {
-                const auto& m = installed_mods.at(static_cast<size_t>(choice - 101));
-                if (MessageBoxW(nullptr, (L"Remove " + m.name + L"?\n\nIf your save has cars or events from it, keep the mod or restore the save copied to the backups folder when it was turned on.").c_str(),
+                const auto now_layers = active_layers(list());
+                const std::wstring msg = now_layers.size() >= 2
+                    ? (name + L" is installed and enabled on top of your active stack:\n" + stack_summary(list(), now_layers) + L"\n\nUse this window to toggle mods or change load order.")
+                    : (name + L" is installed and loads when the game starts. F1 > Game > Mod turns it off or picks another.");
+                MessageBoxW(nullptr, msg.c_str(), L"Project Tourline 5 - mods", MB_OK | MB_ICONINFORMATION);
+            } else if (act.kind == 1) {
+                auto next = layers;
+                const auto it = std::find(next.begin(), next.end(), act.layer);
+                if (it != next.end()) {
+                    next.erase(it);
+                } else {
+                    if (next.size() >= kMaxLayers)
+                        fail(L"At most " + std::to_wstring(kMaxLayers) + L" mod layers can be active at once. Disable one first.");
+                    next.insert(next.begin(), act.layer);
+                    if (!act.layer.addon.empty() && std::find(next.begin(), next.end(), Layer{act.layer.id, L""}) == next.end())
+                        next.push_back({act.layer.id, L""});
+                }
+                save_layers(next);
+            } else if (act.kind == 2) {
+                manage_order();
+            } else if (act.kind == 3) {
+                manage_remove();
+            } else if (act.kind == 4) {
+                const Mod* m = find_mod(installed_mods, act.layer.id);
+                const std::wstring mname = m ? m->name : act.layer.id;
+                if (MessageBoxW(nullptr, (L"Remove " + mname + L"?\n\nIf your save has cars or events from it, keep the mod or restore the save copied to the backups folder when it was turned on.").c_str(),
                                 L"Project Tourline 5 - mods", MB_OKCANCEL | MB_ICONQUESTION) == IDOK)
-                    remove(m.id);
+                    remove(act.layer.id);
             }
         } catch (const Cancelled&) {
         } catch (const Failure& f) {

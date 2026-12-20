@@ -1,5 +1,15 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-20, Multi-mod overlay stacking in the launcher (issue #125).**
+
+- **Root cause of issue #125:** Installing GT5 Sound Mod 2.0 (`sound-mod-pdipfs`) after GT5 Master Mod 2.01 deactivated Master Mod because `launcher/mods.h` only allowed one standalone mod to be active at a time. Sound Mod 2.0 replaces `PDIPFS/K/4D` and `PDIPFS/9/BG/1X` (volume header/TOC) and expects Master Mod's files (such as `PDIPFS/9/W7/PN`) underneath it; without Master Mod mounted, bootstrap aborted into `scripts/gt5/shutdown.ad:23` (`undefined module variable 'SQLITE'`).
+- **Fix (`launcher/mods.h`, rollback `PT5_MOD_STACK=0`):**
+  - Added ordered multi-mod layer stacking (up to 8 layers, matching `cellFs.c`'s `PS3_FS_OVERLAY` `dirs[8]`), persisted in `mods.ini` as semicolon-separated `<id>` / `<id>/<addon>` entries while remaining backwards-compatible with single-mod `active=` + `addon=` files.
+  - Installing a new mod now prepends it on top (`#1`) of any already-active mods instead of deactivating them (so installing Sound Mod after Master Mod automatically layers `sound-mod;master-mod`).
+  - `mods::manage()` now supports toggling each installed mod/add-on on or off in the stack, reordering layers (`Change load order`, top wins), and removing a mod without deactivating the remaining active mods.
+  - `choices()` appends the current multi-mod stack as a choice for `F1 > Game > Mod` (e.g. `Sound Mod + Master Mod`).
+  - Verified `launcher/launcher.cpp` compiles cleanly (`/std:c++20`, 0 warnings) and offline `mod_stack_test` passes all 5 cases (single mod, legacy bundled add-on, multi-mod stack, `PT5_MOD_STACK=0` rollback, and partial removal).
+
 **2026-12-20, True native hover-based menu mouse selection across all GT5 menus (zero D-pad presses) on 01.04 and 02.11.**
 
 - Solved Blocker 2 without re-lifting generated code by piggybacking on `mRenderContextPS3::render` via `ppu_register_function()` (`gt5p_mouse_install()` in `src/gt5p_mouse.cpp`, called after `ppu_recomp_register()` in `src/main.cpp`), configured per executable via `mouse_lb_hooks` in `config/targets.json` (`GT5P_MOUSE_LB_HOOKS`):
