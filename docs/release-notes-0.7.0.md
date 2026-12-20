@@ -30,6 +30,9 @@ Upscaling and anti-aliasing for all DirectX 12 GPUs (**AMD FSR 3.1** and **SMAA*
   - **Gate 3 (B0 MFC golden test, 8,000 mid-race ops):** `mismatches=0`, **PASS**
   - **Gate 4 (live perf, `n=3`):** `monza_104` `59.71 FPS` (`+21.14%` vs `49.30` ref, `QPC>25 = 3.7`), `solo_tt_104` `59.95 FPS` (`+0.12%`, `QPC>25 = 0.3`), `monza_211` `58.69 FPS` (`+22.29%` vs `47.99` ref, `QPC>25 = 11.3`), `0` dropped, `0` disjoint, **PASS**
 - **SPU lane decrementer wait (`SPU_DEC_WAIT_US=300`):** 01.04 Monza 30 FPS cap (2–22 s, `n=3` alternating): process CPU `5.05 -> 4.16` cores (`-0.89`), top-4 `spurs-lane` `39.5% -> 19.7%`, p99 `42.7 -> 37.4 ms`, matching `30.0 FPS` and race clock (`0:14.766` vs `0:14.783`); neutral at 60 FPS and on 02.11.
+- **Unified Player ZIP:** `project-tourline-5-v0.7.0-windows-x64.zip` (`142` files, `231,454,313` bytes, no game data, built from tag `v0.7.0` / `0204a55`, SHA-256 `e850d849c38adb4e6f50841b67459b59784c6bb9998f9d5eda80b87db89881bc`).
+- **Windows Defender:** `0` threats in the extracted contents.
+- **VirusTotal (`scripts/release/vt.py scan`):** ZIP `1/64`, `gt5.exe` `1/67`, `gt5_211.exe` `1/54` (`Webroot=W32.Malware.gen`, the same single-engine heuristic as 0.4.2–0.6.4). `tourline5.exe`, `pt5_upscale_fsr.dll`, `amd_fidelityfx_dx12.dll`, `pt5_upscale_dlss.dll`, and all other DLLs were `0` detections.
 
 ## Requirements and getting started
 
