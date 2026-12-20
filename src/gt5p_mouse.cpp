@@ -233,6 +233,8 @@ void give_back(bool snap)
 {
     if (s_p.freed && is_rc(s_p.freed)) {
         uint8_t* p = vm_base + s_p.freed;
+        p[O(0x328)] = 1;
+        p[O(0x329)] = 1;
         if (snap) {
             const Rect r = rc_rect(s_p.freed);
             if (rect_valid(r)) {
@@ -360,10 +362,11 @@ void log_contexts(ULONGLONG now)
     for (uint32_t a : s_scan.get(&g)) {
         if (!is_rc(a)) continue;
         const uint8_t* p = vm_base + a;
-        fprintf(stderr, "[mouse-ptr] %llu rc %08X tgt %.1f,%.1f drawn %.1f,%.1f fol %u%u flags %02X%02X%02X%02X mode %u rect %.1f %.1f %.1f %.1f r %.2f %.2f%s\n",
+        fprintf(stderr, "[mouse-ptr] %llu rc %08X tgt %.1f,%.1f drawn %.1f,%.1f fol %u%u flags %02X%02X%02X%02X mode %u rect %.1f %.1f %.1f %.1f r %.2f %.2f hover %08X%s\n",
                 now, a, bef(p + O(0x31C)), bef(p + O(0x320)), bef(p + O(0x1DC)), bef(p + O(0x1E8)),
                 p[O(0x328)], p[O(0x329)], p[O(0x32A)], p[O(0x32B)], p[O(0x32C)], p[O(0x32D)], be32(p + O(0x330)),
                 bef(p + O(0x300)), bef(p + O(0x304)), bef(p + O(0x308)), bef(p + O(0x30C)), bef(p + O(0x310)), bef(p + O(0x314)),
+                be32(p + 0x1A8),
                 a == s_p.rc ? (s_p.mouse ? " <mouse" : " <active") : "");
         static int dump = -1;  /* GT5P_MOUSE_PTR_DUMP=1: raw words for layout work */
         if (dump < 0) dump = env_int("GT5P_MOUSE_PTR_DUMP", 0);
@@ -392,7 +395,7 @@ extern "C" void gt5p_mouse_poll(void* game_hwnd, int in_race, int page_up)
     const ULONGLONG now = GetTickCount64();
     log_contexts(now);
 
-    static int dbg = -1, legacy = -1;
+    static int dbg = -1, legacy = -1, native_hover = -1;
     LONG on = InterlockedCompareExchange(&s_on, -1, -1);
     if (on < 0) {
         on = env_int("GT5P_MOUSE_POINTER", 1) != 0 ? 1 : 0;
@@ -400,6 +403,7 @@ extern "C" void gt5p_mouse_poll(void* game_hwnd, int in_race, int page_up)
     }
     if (dbg < 0) { dbg = env_int("GT5P_MOUSE_POINTER_DBG", 0); test_parse(); }
     if (legacy < 0) legacy = env_int("GT5P_MOUSE_LEGACY", 0);
+    if (native_hover < 0) native_hover = legacy ? 0 : (env_int("GT5P_MOUSE_NATIVE", 1) != 0);
     if (!on) {
         if (s_p.mouse) { give_back(true); cursor_hidden((HWND)game_hwnd, false); }
         return;
@@ -489,6 +493,7 @@ extern "C" void gt5p_mouse_poll(void* game_hwnd, int in_race, int page_up)
     if (!s_p.rc) return;
     uint8_t* p = vm_base + s_p.rc;
 
+    const bool was_mouse = s_p.mouse;
     if ((moved && inside) || ((l_down || r_down) && inside)) {
         if (!s_p.mouse && dbg) fprintf(stderr, "[mouse-ptr] %llu mouse takes rc %08X\n", now, s_p.rc);
         s_p.mouse = true;
@@ -500,22 +505,53 @@ extern "C" void gt5p_mouse_poll(void* game_hwnd, int in_race, int page_up)
     }
     if (!s_p.mouse) return;
 
-    /* The arrow under the cursor: target and drawn position. follow_cursor
-     * stays on: with it off the D-pad no longer moves the focus (01.04), so
-     * after each focus change the title snaps the target to the item and the
-     * next poll puts it back under the cursor. */
+    /* Native hover mode (GT5P_MOUSE_NATIVE=1, default): clear follow_cursor_x/y
+     * (+0x328/+0x329 on 01.04, +0x32C/+0x32D on 02.11) so GT5's own UI render
+     * pass hit-tests every widget against (+0x31C/+0x320) and its update pass
+     * calls MRootWindow::setFocus(root, hovered_widget) directly with zero
+     * D-pad button presses. Controller/keyboard input restores follow_cursor. */
     s_p.freed = s_p.rc;
     s_p.ux = ux; s_p.uy = uy;
+    if (native_hover) {
+        p[O(0x328)] = 0;
+        p[O(0x329)] = 0;
+    }
     if (fabsf(bef(p + O(0x31C)) - ux) > 0.25f || fabsf(bef(p + O(0x320)) - uy) > 0.25f) {
         wbef(p + O(0x31C), ux); wbef(p + O(0x320), uy);
         wbef(p + O(0x1DC), ux); wbef(p + O(0x1E8), uy);
         p[O(0x32A)] = 1;
     }
 
+    Rect r = rc_rect(s_p.rc);
+    if (native_hover) {
+        if (s_p.tap) {
+            if (now < s_p.tap_release) return;
+            set_inject(0);
+            if (now < s_p.tap_settle) return;
+            s_p.tap = 0;
+            return;
+        }
+        if (r_down) {
+            s_p.tap = kCircle; s_p.tap_release = now + 60; s_p.tap_settle = now + 120; s_p.tap_from = r;
+            set_inject(kCircle);
+            if (dbg) fprintf(stderr, "[mouse-ptr] %llu right click: Circle\n", now);
+            return;
+        }
+        if (l_down && was_mouse) {
+            const uint32_t hover_w = be32(p + 0x1A8);
+            if (hover_w != 0) {
+                s_p.tap = kCross; s_p.tap_release = now + 60; s_p.tap_settle = now + 120; s_p.tap_from = r;
+                set_inject(kCross);
+                if (dbg) fprintf(stderr, "[mouse-ptr] %llu native click on widget %08X at %.0f,%.0f\n", now, hover_w, ux, uy);
+            } else if (dbg) {
+                fprintf(stderr, "[mouse-ptr] %llu native click ignored (no hovered widget at %.0f,%.0f)\n", now, ux, uy);
+            }
+        }
+        return;
+    }
+
     const ULONGLONG hold_ms = legacy ? 50 : 24;
     const ULONGLONG settle_ms = legacy ? 130 : 90;
-
-    Rect r = rc_rect(s_p.rc);
     if (r_down) {
         s_p.click_until = 0;
         if (!s_p.tap) {
