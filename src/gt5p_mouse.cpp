@@ -403,7 +403,7 @@ extern "C" void gt5p_mouse_poll(void* game_hwnd, int in_race, int page_up)
     }
     if (dbg < 0) { dbg = env_int("GT5P_MOUSE_POINTER_DBG", 0); test_parse(); }
     if (legacy < 0) legacy = env_int("GT5P_MOUSE_LEGACY", 0);
-    if (native_hover < 0) native_hover = legacy ? 0 : (env_int("GT5P_MOUSE_NATIVE", 1) != 0);
+    if (native_hover < 0) native_hover = legacy ? 0 : (env_int("GT5P_MOUSE_NATIVE", 0) != 0);
     if (!on) {
         if (s_p.mouse) { give_back(true); cursor_hidden((HWND)game_hwnd, false); }
         return;
