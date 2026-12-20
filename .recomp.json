@@ -25,8 +25,8 @@
     { "label": "Setup guide", "url": "https://github.com/mathewdouglas/Project-Tourline-5/blob/main/docs/setup.md" }
   ],
   "help": [
-    "Testing on AMD and Intel GPUs",
+    "Testing on Intel and AMD GPUs",
     "Testing steering wheels"
   ],
-  "notes": "Needs your own US disc copy, extracted to a folder. Setup installs game update 01.04 from that disc; update 02.11 is also supported if you supply it. Solo races and menus run at about 60 FPS on the reference PC. Full 16-car grids still drop some frames. PSN online features are not part of the port."
+  "notes": "Needs your own US disc copy, extracted to a folder. Setup installs game update 01.04 from that disc; update 02.11 (including multi-mod overlays such as Master Mod + Sound Mod) is also supported if you supply it. Supports NVIDIA DLSS/Frame Generation, AMD FSR 3.1, SMAA, ultrawide, wheels, DualSense triggers, native menu mouse, and US-disc languages (En/Ja/Fr/Es/Pt). Solo races and menus run at ~60 FPS on the reference PC; locked 60 FPS on crowded 16-car grids is targeted for 0.8.0. PSN online features are not part of the port."
 }

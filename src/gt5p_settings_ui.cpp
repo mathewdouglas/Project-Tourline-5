@@ -425,8 +425,8 @@ const std::vector<Item>& items()
           [](UiSettings& s, int v) { s.vrr = v != 0; }, nullptr },
         { L"VIDEO", L"Video memory budget",
           L"Keeps video memory under the budget Windows gives the game: when it is nearly full, textures "
-          L"unused for a while are released early instead of paging to system RAM. For 8 GB cards that "
-          L"hitch in busy races. The F8 report shows use and budget. Applies live.",
+          L"unused for a while are released early instead of paging to system RAM. Auto-enabled on GPUs "
+          L"with 6 GB or less VRAM (RSX_VRAM_BUDGET=0 disables). The F8 report shows use and budget. Applies live.",
           "RSX_VRAM_BUDGET", kOnOff,
           [](const UiSettings& s) { return s.vram_budget ? 1 : 0; },
           [](UiSettings& s, int v) { s.vram_budget = v != 0; },

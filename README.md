@@ -84,19 +84,33 @@ Press **F1** in-game to open settings (saved in `gt5p_settings.toml` in your sto
 - **CONTROLS, FEEDBACK, WHEEL & WHEEL MAP:** trigger dead zones/curves, optional SDL vibration / Xbox trigger rumble / DualSense trigger resistance, and DirectInput steering wheels with GT5's native force feedback via emulated Logitech G27 (`Auto`, `G29/G923 PS`, `G920/G923 Xbox`, `G25/G27/DFGT`, `Thrustmaster`, `Custom`) plus interactive binding ([docs/wheels.md](docs/wheels.md)).
 - **PATCHES:** optional live gameplay patches (looser chase camera, throttle linearity, 02.11 unlock FPS).
 
-For **DualSense triggers**, enable SDL controllers, select **Responsive** in F1 or the launcher and restart. Use L2 for braking and R2 for acceleration. In races, L2 firms up as you squeeze and R2 has a lighter spring. Turn on vibration in GT5's controller options for brake pulses and extra throttle resistance. These cues use the game's vibration commands and cannot distinguish ABS from wheelspin or bumps. SDL body vibration can stay off.
+For **DualSense triggers**, enable SDL controllers and select **Responsive** (plus **Low / Medium / Strong** strength) in **F1 > CONTROLLERS** — both apply live. Use L2 for braking and R2 for acceleration. In races, L2 has a short hydraulic bite zone followed by progressive resistance and hardware ABS pulsing over game rumble; R2 adds progressive throttle load and surface/traction vibration. Turn on vibration in GT5's controller options for the extra pulses. SDL body vibration can stay off.
 
-The default is **Off**. Existing enabled settings keep **Fixed** resistance. In `[input]`, set `adaptive_triggers = "responsive"` for the new mode. Bluetooth users may need to power-cycle the controller before using DirectInput in another app.
+The default is **Off**. Existing enabled settings keep **Fixed** resistance. In `[input]`, set `adaptive_triggers = "responsive"` and `adaptive_trigger_strength = "low"|"medium"|"strong"`. Bluetooth users may need to power-cycle the controller before using DirectInput in another app.
+
+## Mode status
+
+| Mode | Status | Notes |
+| --- | --- | --- |
+| **Arcade Mode** (Single Race, Time Trial, Drift Trial) | Playable | Solo and small grids hold ~60 FPS; crowded 16-car grids target locked 60 FPS in 0.8.0. |
+| **GT Life / Career** (A-Spec, Licences, Special Events, Dealership, Garage) | Playable | Full progression and saves supported on both `01.04` and `02.11` (with Master Mod overlay on `02.11`). |
+| **B-Spec** | Playable | Offscreen RT pool expanded with sample-aware LRU eviction (`0.7.2`) to prevent the track minimap from disappearing mid-session (#49). |
+| **Replays** | Playable | Live **Replay motion blur** and **Depth of field** toggles in `F1 > GAME` (`0.7.2`, #118) remove replay smear/ghosting with DLSS/FSR/Frame Generation. |
+| **Photo Mode** | Partial | Captures and saves JPEGs; saved photos can appear overexposed (#106) and repeated saves on 2.11 + Master Mod can hit a script error (#108). |
+| **2P Split Screen** | Partial | Playable; scissored offscreen RT colour clears added in `0.7.2` (#107). |
+| **Course Maker** | Playable | Track generation and driving work; PSN track export is out of scope. |
+| **Online / LAN** | Out of scope | PSN services for GT5 shut down in 2013. |
 
 ## Known issues
 
-- **Crowded 16-car grids:** solo races and menus hold ~60 FPS, while full 16-car Monza starts average ~59.7 FPS on 01.04 and ~52-55 FPS on 02.11 (reference i5-12400F + RTX 4060), with some late frames. Reaching a locked 60 FPS on crowded grids is the dedicated **0.8.0** milestone ([ROADMAP.md](ROADMAP.md)).
-- **02.11 update support:** shipped in the unified ZIP and supported on par with 01.04 (no longer experimental from 0.5.0).
-- **Non-RTX upscaling:** AMD FSR 3.1 and SMAA are built on `main` but not in a release yet. They arrive with **0.7.0**, alongside full mode coverage (Photo Mode, Course Maker, replays, B-Spec) and remaining rendering bug triage.
+- **Crowded 16-car grids:** solo races and menus hold ~60 FPS, while full 16-car Monza starts average ~59.7 FPS on 01.04 and ~58.7 FPS on 02.11 (reference i5-12400F + RTX 4060), with some late frames. Reaching a locked 60 FPS on crowded grids is the dedicated **0.8.0** milestone ([ROADMAP.md](ROADMAP.md)).
+- **4-6 GB GPUs (e.g. RX 570):** use **FSR Quality** (or 720p) instead of FSR Native AA (`dlaa`) at 1080p to avoid GPU bottlenecks (#120); DXGI video memory budget trimming now auto-enables on GPUs with 6 GB or less VRAM (`RSX_VRAM_BUDGET=0` to disable).
+- **02.11 update support:** shipped in the unified ZIP and supported on par with 01.04, including multi-mod overlay stacking (#125).
+- **Upscaling & AA:** NVIDIA DLSS (with optional Frame Generation), AMD FSR 3.1 (any DX12 GPU), and SMAA are all shipped and live-swappable in `F1 > VIDEO`.
 - **Online services:** PSN online features are not part of this port.
 - **Antivirus heuristics:** release builds are scanned with VirusTotal before publishing (see [docs/release-av.md](docs/release-av.md)), though generic ML heuristics on large unsigned recompiled binaries can occasionally trigger a single-vendor false positive.
 
-See [CHANGELOG.md](CHANGELOG.md), [docs/release-notes-0.6.4.md](docs/release-notes-0.6.4.md), [ROADMAP.md](ROADMAP.md), and [docs/progress-gt5.md](docs/progress-gt5.md) for details.
+See [CHANGELOG.md](CHANGELOG.md), [docs/release-notes-0.7.1.md](docs/release-notes-0.7.1.md), [ROADMAP.md](ROADMAP.md), and [docs/progress-gt5.md](docs/progress-gt5.md) for details.
 
 ## Building from source
 
