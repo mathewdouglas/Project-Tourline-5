@@ -15,6 +15,13 @@ Quality-of-life, controls, and launcher update for both **01.04** (`gt5.exe`) an
   - Choosing a non-empty storage folder now offers to create a `"Tourline 5"` subfolder inside it instead of failing (`PT5_STRICT_STORAGE=1` rollback).
   - Disc folder validation unwraps a single nested folder containing `PS3_GAME`, flags unextracted `.iso`/`.7z`/`.zip`/`.rar` files, and clearly explains when a `BCUS98114` disc is `01.00` instead of the required `02.00` (XL Edition / Spec 2.0) dump (`PT5_STRICT_GAME_FOLDER=1` rollback).
 
+## Verification Summary
+
+- **Build:** clean lift and profile-guided builds of both engines (`01.04` and `2.11`) from tag `v0.7.1` (`a280c015`) using the 0.7.0 training profiles (`0` lifted PPU/SPU functions stale).
+- **Unified Player ZIP:** `project-tourline-5-v0.7.1-windows-x64.zip` (`142` files, `231,520,392` bytes, no game data, SHA-256 `d672eda794f08e3ad426c60ad31fe562d3d2d49c75756960269bee74f93a8815`).
+- **Windows Defender:** `0` threats.
+- **VirusTotal (`scripts/release/vt.py scan`):** ZIP `1/62`, `gt5.exe` `1/64`, `gt5_211.exe` `1/67` (`Webroot=W32.Malware.gen`, the same single-engine heuristic as 0.4.2–0.7.0); `tourline5.exe` `1/68` (`APEX=Malicious`); all 14 shipped DLLs `0` detections.
+
 ## Requirements and getting started
 
 Download `project-tourline-5-v0.7.1-windows-x64.zip` from [Releases](https://github.com/mathewdouglas/Project-Tourline-5/releases), extract it, run **tourline5.exe** and follow setup. Existing installs keep their storage, saves and settings. See the [README](../README.md) and [CHANGELOG.md](../CHANGELOG.md).
