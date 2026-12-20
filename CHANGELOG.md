@@ -5,6 +5,26 @@ versions follow [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.7.1] - 2026-12-21
+
+Quality-of-life and input update for both `01.04` and `2.11`: native hover-based menu mouse selection with mouse wheel scrolling, live-swappable F1 settings, dynamic DualSense hardware trigger effects with a Low/Medium/Strong strength selector, in-game language selection (#50), multi-mod overlay stacking (#125), and clearer launcher setup for disc dumps (#126) and storage folders (#116).
+
+### Added
+
+- **True native hover-based menu mouse selection & wheel scrolling (`01.04` and `2.11`):** piggybacks on `mRenderContextPS3::render` to hit-test and focus items across `mListBox`, `mListBox3D`, and `mIconBox` (Top Menu, Arcade Mode, Difficulty, Track List, Car List, Dealership, Garage) directly with zero D-pad presses (`GT5P_MOUSE_NATIVE=0` restores fast D-pad steering; `GT5P_MOUSE_LEGACY=1` restores original D-pad steering). Mouse wheel scrolling steps list focus directly (`GT5P_MOUSE_WHEEL=0` off).
+- **PS3 system language selector (`01.04` and `2.11`, #50):** `F1 > GAME > Language` (`game.language`, `PS3_SYSTEM_LANG`; restart to apply) exposes `CELL_SYSUTIL_SYSTEMPARAM_ID_LANG` with `English`, `Japanese`, `French`, `Spanish`, `Portuguese`, and `Portuguese (BR)`.
+- **DualSense trigger strength selector (`01.04` and `2.11`):** `F1 > CONTROLLERS > DualSense trigger strength` (`Low` 40%, `Medium` 70%, `Strong` 100%, default `Strong`; `input.adaptive_trigger_strength`, `PAD_ADAPTIVE_STRENGTH=1|2|3`; applies live to both `Fixed` and `Responsive`).
+- **Multi-mod overlay stacking in launcher (`tourline5.exe`, #125):** supports up to 8 ordered mod layers in `mods.ini` (rollback `PT5_MOD_STACK=0`). Installing a new mod prepends it on top of already-active mods (e.g. Sound Mod 2.0 layered over Master Mod 2.01), and `Manage mods` supports toggling, reordering (`Change load order`), and removing individual layers.
+
+### Changed
+
+- **Dynamic DualSense `Responsive` triggers (`01.04` and `2.11`, rollback `PAD_ADAPTIVE_LEGACY=1`):** upgraded from flat continuous resistance to DualSense hardware vibration mode (`0x06`) plus realistic pedal slack/play zones — L2 brake has ~12% free slack (`0x20`), quadratic hydraulic resistance, and hardware ABS vibration (`16..28 Hz`) when braking over game rumble; R2 throttle has ~8% free play (`0x14`), progressive load, and hardware traction/surface vibration (`20..38 Hz`) under power + rumble. Added `PAD_FEEDBACK_TRACE=1` adaptive trigger logging.
+- **9 more F1 settings now apply live without restart:** `Upscaler` (`RSX_UPSCALER`, rollback `RSX_UPSCALER_LIVE=0`), `Video memory budget` (`RSX_VRAM_BUDGET`), `Trigger deadzone`, `Trigger response`, `DualSense triggers`, `Xbox trigger rumble`, `SDL controller vibration`, `Pause forces in background` (`PS3_WHEEL_FFB_MUTE`), and `Frame rate cap` (`GT5P_FLIP_INTERVAL`).
+- **Menu mouse bounds & responsiveness:** leaving the game window immediately stops steering menus and restores the cursor; fast D-pad fallback responsiveness improved.
+- **Clearer launcher setup (#116, #126):**
+  - Picking a non-empty storage folder now offers to create a `"Tourline 5"` subfolder inside it instead of failing immediately (`PT5_STRICT_STORAGE=1` rollback).
+  - Disc folder validation now unwraps a single nested subfolder containing `PS3_GAME`/`PARAM.SFO`, detects unextracted `.iso`/`.7z`/`.zip`/`.rar` archives, and specifically explains `BCUS98114` `VERSION != 02.00` (e.g. `01.00` launch disc vs required `02.00` Spec 2.0 / XL Edition disc; `PT5_STRICT_GAME_FOLDER=1` rollback).
+
 ## [0.7.0] - 2026-12-20
 
 Upscaling and anti-aliasing for all DirectX 12 GPUs (AMD FSR 3.1 and SMAA), lower CPU use at the 30 FPS cap, disc-pass and race-profile fixes for ultrawide/Frame Generation/track shadows, opt-in DualSense responsive racing triggers and DXGI VRAM budget, and better 2.11 exception logging.
