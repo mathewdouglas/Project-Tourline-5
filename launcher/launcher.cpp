@@ -241,10 +241,43 @@ static fs::path volume_of(const fs::path& game) {
     return joined_volume();
 }
 static fs::path game_folder(fs::path p) {
-    if (!fs::exists(p / L"PARAM.SFO") && fs::exists(p / L"PS3_GAME")) p /= L"PS3_GAME";
-    if (sfo_value(p / L"PARAM.SFO", "TITLE_ID") != "BCUS98114" ||
-        sfo_value(p / L"PARAM.SFO", "VERSION") != "02.00")
+    const bool strict = env(L"PT5_STRICT_GAME_FOLDER") == L"1";
+    std::error_code ec;
+    if (!fs::exists(p / L"PARAM.SFO", ec) && fs::exists(p / L"PS3_GAME", ec)) p /= L"PS3_GAME";
+    if (!strict && !fs::exists(p / L"PARAM.SFO", ec) && fs::is_directory(p, ec)) {
+        // Unwrap a single wrapping subfolder (e.g. archive extracted into an extra folder).
+        std::vector<fs::path> subdirs;
+        for (const auto& e : fs::directory_iterator(p, ec))
+            if (e.is_directory(ec)) subdirs.push_back(e.path());
+        if (subdirs.size() == 1) {
+            if (fs::exists(subdirs[0] / L"PARAM.SFO", ec)) p = subdirs[0];
+            else if (fs::exists(subdirs[0] / L"PS3_GAME" / L"PARAM.SFO", ec)) p = subdirs[0] / L"PS3_GAME";
+        }
+    }
+    if (!strict && !fs::is_regular_file(p / L"PARAM.SFO", ec)) {
+        if (fs::is_directory(p, ec)) {
+            for (const auto& e : fs::directory_iterator(p, ec)) {
+                if (!e.is_regular_file(ec)) continue;
+                auto ext = e.path().extension().wstring();
+                for (auto& ch : ext) ch = towlower(ch);
+                if (ext == L".iso" || ext == L".7z" || ext == L".zip" || ext == L".rar")
+                    fail(L"This folder contains an unextracted disc image or archive (" + e.path().filename().wstring() +
+                         L"). Extract the ISO first, then select the extracted folder or its PS3_GAME folder.");
+            }
+        }
+        fail(L"No PS3_GAME folder or PARAM.SFO was found in:\n\n" + p.wstring() +
+             L"\n\nSelect the extracted Gran Turismo 5 US disc folder (BCUS98114, disc version 02.00) or its PS3_GAME folder.");
+    }
+    const auto title_id = sfo_value(p / L"PARAM.SFO", "TITLE_ID");
+    const auto version = sfo_value(p / L"PARAM.SFO", "VERSION");
+    if (title_id != "BCUS98114")
         fail(L"Select the extracted Gran Turismo 5 US disc (BCUS98114, disc version 02.00), or its PS3_GAME folder. Prologue and other regions are not supported by this build.");
+    if (version != "02.00") {
+        if (!strict)
+            fail(L"This is Gran Turismo 5 US (BCUS98114) disc version " + std::wstring(version.begin(), version.end()) +
+                 L", but Project Tourline 5 requires disc version 02.00 (GT5 XL Edition / Spec 2.0, which includes the 01.04 update on disc).");
+        fail(L"Select the extracted Gran Turismo 5 US disc (BCUS98114, disc version 02.00), or its PS3_GAME folder. Prologue and other regions are not supported by this build.");
+    }
     if ((!fs::is_regular_file(p / L"USRDIR" / L"GT.VOL") || !fs::file_size(p / L"USRDIR" / L"GT.VOL")) && volume_parts(p).empty())
         fail(L"The selected dump is missing USRDIR\\GT.VOL. Extract the ISO first. (A dump split for a FAT32 drive has "
              L"GT.VOL.66600, GT.VOL.66601, ... instead; setup joins those itself.)");

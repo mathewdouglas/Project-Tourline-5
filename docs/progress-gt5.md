@@ -1,5 +1,9 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-20, Clearer disc-folder validation and unwrapping in launcher setup (issue #126).**
+
+- `game_folder()` in `launcher/launcher.cpp` (rollback: `PT5_STRICT_GAME_FOLDER=1`) now unwraps a single nested subfolder containing `PS3_GAME`/`PARAM.SFO`, detects unextracted `.iso`/`.7z`/`.zip`/`.rar` files in the chosen folder with a direct prompt to extract first, replaces the raw `Missing or invalid PARAM.SFO:` message when no `PS3_GAME` is present, and specifically explains when a `BCUS98114` disc has `VERSION != 02.00` (e.g. `01.00` launch disc vs required `02.00` XL Edition / Spec 2.0 disc).
+
 **2026-12-20, Multi-mod overlay stacking in the launcher (issue #125).**
 
 - **Root cause of issue #125:** Installing GT5 Sound Mod 2.0 (`sound-mod-pdipfs`) after GT5 Master Mod 2.01 deactivated Master Mod because `launcher/mods.h` only allowed one standalone mod to be active at a time. Sound Mod 2.0 replaces `PDIPFS/K/4D` and `PDIPFS/9/BG/1X` (volume header/TOC) and expects Master Mod's files (such as `PDIPFS/9/W7/PN`) underneath it; without Master Mod mounted, bootstrap aborted into `scripts/gt5/shutdown.ad:23` (`undefined module variable 'SQLITE'`).
