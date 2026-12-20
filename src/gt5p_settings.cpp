@@ -40,7 +40,7 @@ bool         g_enabled = false;
 const char* const kEnvNames[] = {
     "RSX_SHADER_COMPILER",
     "GT5P_RESOLUTION", "RSX_MSAA", "RSX_AA", "RSX_FG", "RSX_PRESENT_SYNC", "RSX_VRR", "RSX_SHADER_CACHE", "GT5P_SHADER_INDICATOR", "GT5P_PRELOAD_INDICATOR", "GT5P_FPS_INDICATOR", "GT5P_DISC_SHADERS",
-    "PAD_MODERN_CONTROLS", "PAD_TRIGGER_DEADZONE", "PAD_TRIGGER_CURVE", "PAD_ADAPTIVE_TRIGGERS", "PAD_TRIGGER_RUMBLE", "PAD_SDL_RUMBLE",
+    "PAD_MODERN_CONTROLS", "PAD_TRIGGER_DEADZONE", "PAD_TRIGGER_CURVE", "PAD_ADAPTIVE_TRIGGERS", "PAD_ADAPTIVE_STRENGTH", "PAD_TRIGGER_RUMBLE", "PAD_SDL_RUMBLE",
     "PAD_RS_DPAD", "GT5P_SPEED_PAD", "GT5P_SPEED_KEY",
     "PAD_NO_SDL", "PAD_NO_KEYBOARD", "GT5P_MOUSE_POINTER", "PS3_VERBOSE",
     "GT5P_VBLANK_HZ", "SPURS_LANE_PIN", "SPURS_JL_SPU3", "GT5P_FLIP_INTERVAL", "GT5P_LOW_END", "RSX_SHADER_ASYNC", "RSX_SHADER_WARMUP", "RSX_SHADER_WARMUP_STARTUP", "RSX_PSO_ASYNC", "RSX_RACE_PREWARM", "PAD_SKIP_MOVIE", "RSX_SHADER_INTERP",
@@ -246,7 +246,7 @@ bool known_key(std::string_view section, std::string_view key)
         {"input", "modern_controls"},
         {"input", "trigger_deadzone"},
         {"input", "trigger_curve"},
-        {"input", "adaptive_triggers"},
+        {"input", "adaptive_triggers"}, {"input", "adaptive_trigger_strength"},
         {"input", "trigger_rumble"},
         {"input", "sdl_rumble"},
         {"input", "right_stick_dpad"},
@@ -498,6 +498,18 @@ void parse_into(const toml::table& tbl, Gt5pSettings& s)
         else if (n.value<std::string>() == "responsive") s.adaptive_triggers = 2;
         else warn("input.adaptive_triggers must be false, true or \"responsive\"");
     }
+    if (auto n = tbl["input"]["adaptive_trigger_strength"]) {
+        if (auto v = n.value<std::string>()) {
+            if (*v == "low") s.adaptive_trigger_strength = 1;
+            else if (*v == "medium") s.adaptive_trigger_strength = 2;
+            else if (*v == "strong") s.adaptive_trigger_strength = 3;
+            else warn("input.adaptive_trigger_strength must be \"low\", \"medium\" or \"strong\"");
+        } else if (auto iv = n.value_exact<int64_t>(); iv && *iv >= 1 && *iv <= 3) {
+            s.adaptive_trigger_strength = (int)*iv;
+        } else {
+            warn("input.adaptive_trigger_strength must be \"low\", \"medium\" or \"strong\"");
+        }
+    }
     read_bool(tbl["input"]["trigger_rumble"], "input.trigger_rumble", s.trigger_rumble);
     read_bool(tbl["input"]["sdl_rumble"], "input.sdl_rumble", s.sdl_rumble);
     if (auto n = tbl["input"]["right_stick_dpad"]) {
@@ -654,6 +666,7 @@ void apply_env(const Gt5pSettings& s)
     snprintf(buf, sizeof buf, "%d", (int)s.trigger_deadzone); set_default_env("PAD_TRIGGER_DEADZONE", buf);
     snprintf(buf, sizeof buf, "%d", (int)s.trigger_curve); set_default_env("PAD_TRIGGER_CURVE", buf);
     snprintf(buf, sizeof buf, "%d", (int)s.adaptive_triggers); set_default_env("PAD_ADAPTIVE_TRIGGERS", buf);
+    snprintf(buf, sizeof buf, "%d", (int)s.adaptive_trigger_strength); set_default_env("PAD_ADAPTIVE_STRENGTH", buf);
     snprintf(buf, sizeof buf, "%d", (int)s.trigger_rumble); set_default_env("PAD_TRIGGER_RUMBLE", buf);
     snprintf(buf, sizeof buf, "%d", (int)s.sdl_rumble); set_default_env("PAD_SDL_RUMBLE", buf);
     set_default_env("PAD_RS_DPAD", kRsDpadNames[s.right_stick_dpad >= 0 && s.right_stick_dpad < 3 ? s.right_stick_dpad : 0]);
@@ -771,6 +784,13 @@ void reflect_env(Gt5pSettings& s)
     if (const char* e = getenv("PAD_ADAPTIVE_TRIGGERS")) {
         char* end; long n = strtol(e, &end, 10);
         s.adaptive_triggers = *e && !*end && n >= 0 && n <= 2 ? (int)n : 0;
+    }
+    if (const char* e = getenv("PAD_ADAPTIVE_STRENGTH")) {
+        char* end; long n = strtol(e, &end, 10);
+        if (*e && !*end && n >= 1 && n <= 3) s.adaptive_trigger_strength = (int)n;
+        else if (!strcmp(e, "low")) s.adaptive_trigger_strength = 1;
+        else if (!strcmp(e, "medium")) s.adaptive_trigger_strength = 2;
+        else if (!strcmp(e, "strong")) s.adaptive_trigger_strength = 3;
     }
     if (const char* e = getenv("PAD_TRIGGER_RUMBLE")) {
         char* end; long n = strtol(e, &end, 10);
@@ -1009,8 +1029,10 @@ bool gt5p_settings_save(const Gt5pSettings& s, const std::string& path)
          "trigger_deadzone = " << s.trigger_deadzone << "\n"
          "# 0 linear, 1 gentle, 2 quick. [PAD_TRIGGER_CURVE] Restart to apply.\n"
          "trigger_curve = " << s.trigger_curve << "\n"
-         "# DualSense false (off), true (fixed) or \"responsive\" (race pedals). [PAD_ADAPTIVE_TRIGGERS=0/1/2] Restart to apply.\n"
+         "# DualSense false (off), true (fixed) or \"responsive\" (race pedals). [PAD_ADAPTIVE_TRIGGERS=0/1/2]\n"
          "adaptive_triggers = " << (s.adaptive_triggers == 2 ? "\"responsive\"" : s.adaptive_triggers ? "true" : "false") << "\n"
+         "# DualSense trigger strength: \"low\", \"medium\" or \"strong\" (default). [PAD_ADAPTIVE_STRENGTH=1/2/3]\n"
+         "adaptive_trigger_strength = \"" << (s.adaptive_trigger_strength <= 1 ? "low" : s.adaptive_trigger_strength == 2 ? "medium" : "strong") << "\"\n"
          "# Opt-in feedback; unsupported controllers ignore it. [PAD_TRIGGER_RUMBLE] Restart to apply.\n"
          "trigger_rumble = " << (s.trigger_rumble ? "true" : "false") << "\n"
          "# Opt-in feedback; unsupported controllers ignore it. [PAD_SDL_RUMBLE] Restart to apply.\n"

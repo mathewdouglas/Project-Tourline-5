@@ -10081,7 +10081,7 @@ index 1dc2f955..ede7cdb3 100644
          vm_write8((unsigned long long)info_ea + i, 0);
  
 diff --git a/libs/input/cellPad.c b/libs/input/cellPad.c
-index f2b4c119..a042be6f 100644
+index f2b4c119..84842c06 100644
 --- a/libs/input/cellPad.c
 +++ b/libs/input/cellPad.c
 @@ -4,7 +4,8 @@
@@ -10164,7 +10164,7 @@ index f2b4c119..a042be6f 100644
  static int           s_pad_initialized = 0;
  static u32           s_max_connect = 0;
  static u32           s_port_setting[CELL_PAD_MAX_PORT_NUM];
-@@ -83,10 +123,203 @@ static PadHostState  s_host_state[PAD_MAX_HOST_PORTS];
+@@ -83,10 +123,210 @@ static PadHostState  s_host_state[PAD_MAX_HOST_PORTS];
  static int s_data_fresh[PAD_MAX_HOST_PORTS];
  
  #if PAD_BACKEND_SDL2
@@ -10306,6 +10306,7 @@ index f2b4c119..a042be6f 100644
 +static volatile int s_trigger_dz_live = -1;
 +static volatile int s_trigger_curve_live = -1;
 +static volatile int s_adaptive_live = -1;
++static volatile int s_adaptive_strength_live = -1;
 +static volatile int s_trigger_rumble_live = -1;
 +static volatile int s_sdl_rumble_live = -1;
 +
@@ -10326,6 +10327,12 @@ index f2b4c119..a042be6f 100644
 +    if (mode < 0) mode = 0;
 +    if (mode > 2) mode = 2;
 +    __atomic_store_n(&s_adaptive_live, mode, __ATOMIC_RELAXED);
++}
++void pad_set_adaptive_strength(int level)
++{
++    if (level < 1) level = 1;
++    if (level > 3) level = 3;
++    __atomic_store_n(&s_adaptive_strength_live, level, __ATOMIC_RELAXED);
 +}
 +void pad_set_trigger_rumble(int on)
 +{
@@ -10368,7 +10375,7 @@ index f2b4c119..a042be6f 100644
  /* ---------------------------------------------------------------------------
   * XInput backend
   * -----------------------------------------------------------------------*/
-@@ -97,6 +330,39 @@ static int s_sdl_inited = 0;
+@@ -97,6 +337,39 @@ static int s_sdl_inited = 0;
  #define PAD_STICK_DEADZONE  7849
  #define PAD_TRIGGER_THRESHOLD 30
  
@@ -10408,7 +10415,7 @@ index f2b4c119..a042be6f 100644
  static u8 pad_xinput_stick_to_u8(short raw, short deadzone)
  {
      float normalized;
-@@ -140,13 +406,360 @@ static int pad_host_window_focused(void)
+@@ -140,13 +413,360 @@ static int pad_host_window_focused(void)
      return pid == GetCurrentProcessId();
  }
  
@@ -10772,7 +10779,7 @@ index f2b4c119..a042be6f 100644
      if (!pad_host_window_focused()) {
          /* Release everything on focus loss, or a key held while alt-tabbing
           * would stay down forever. */
-@@ -157,19 +770,7 @@ static void pad_poll_keyboard(void)
+@@ -157,19 +777,7 @@ static void pad_poll_keyboard(void)
          return;
      }
  
@@ -10793,7 +10800,7 @@ index f2b4c119..a042be6f 100644
  
      hs->buttons   = btns;
      hs->connected = 1;
-@@ -188,17 +789,35 @@ static void pad_poll_keyboard(void)
+@@ -188,17 +796,35 @@ static void pad_poll_keyboard(void)
  }
  #endif
  
@@ -10831,7 +10838,7 @@ index f2b4c119..a042be6f 100644
  
          s_host_state[i].connected = 1;
          XINPUT_GAMEPAD* gp = &state.Gamepad;
-@@ -253,7 +872,8 @@ static void pad_poll_xinput(void)
+@@ -253,7 +879,8 @@ static void pad_poll_xinput(void)
  
  static void pad_init_backend(void)
  {
@@ -10841,7 +10848,7 @@ index f2b4c119..a042be6f 100644
  }
  
  static void pad_shutdown_backend(void)
-@@ -287,30 +907,142 @@ static u8 pad_sdl_trigger_to_u8(int raw)
+@@ -287,30 +914,142 @@ static u8 pad_sdl_trigger_to_u8(int raw)
      return (u8)val;
  }
  
@@ -10997,7 +11004,7 @@ index f2b4c119..a042be6f 100644
          u16 btns = 0;
          if (SDL_GameControllerGetButton(gc, SDL_CONTROLLER_BUTTON_BACK))          btns |= CELL_PAD_CTRL_SELECT;
          if (SDL_GameControllerGetButton(gc, SDL_CONTROLLER_BUTTON_LEFTSTICK))     btns |= CELL_PAD_CTRL_L3;
-@@ -362,33 +1094,593 @@ static void pad_poll_sdl2(void)
+@@ -362,33 +1101,650 @@ static void pad_poll_sdl2(void)
  static void pad_init_backend(void)
  {
      if (!s_sdl_inited) {
@@ -11124,7 +11131,7 @@ index f2b4c119..a042be6f 100644
 +static u32 s_effect_request[PAD_MAX_HOST_PORTS];
 +static unsigned long long s_effect_poll_ms;
 +static PadHostState s_sdl_state[PAD_MAX_HOST_PORTS];
-+static int s_effect_adaptive[PAD_MAX_HOST_PORTS]; /* last L2:R2 forces, -1 if uncertain */
++static u64 s_effect_adaptive[PAD_MAX_HOST_PORTS]; /* packed L2:R2 effect key, 0 off, ~0ull uncertain */
 +static unsigned long long s_adaptive_sent[PAD_MAX_HOST_PORTS];
 +static int s_effect_failed[PAD_MAX_HOST_PORTS];
 +static u32 s_effect_last[PAD_MAX_HOST_PORTS];
@@ -11132,36 +11139,81 @@ index f2b4c119..a042be6f 100644
 +static volatile LONG s_sdl_stop;
 +static HANDLE s_sdl_thread;
 +
++static inline u64 pad_ds_key(u8 lm, u8 lp0, u8 lp1, u8 lp2, u8 rm, u8 rp0, u8 rp1, u8 rp2)
++{
++    return ((u64)lm << 56) | ((u64)lp0 << 48) | ((u64)lp1 << 40) | ((u64)lp2 << 32) |
++           ((u64)rm << 24) | ((u64)rp0 << 16) | ((u64)rp1 << 8)  | (u64)rp2;
++}
 +/* SDL's documented PS5 effect payload (47 bytes). Only trigger flags are set.
-+ * Continuous resistance. R2 starts at byte 10, L2 at byte 21. */
-+static void pad_dualsense_packet(u8 packet[47], int on)
++ * R2 starts at byte 10, L2 at byte 21. Mode 0x01: [p0=start, p1=force].
++ * Mode 0x06 (vibration): [p0=freq_hz, p1=amp 0..63, p2=start]. 0x05: off. */
++static void pad_dualsense_pack_effect(u8 packet[47], u64 key)
 +{
 +    memset(packet, 0, 47);
 +    packet[0] = 0x0c;
-+    packet[10] = packet[21] = on ? 0x01 : 0x05;
-+    if (on) packet[12] = packet[23] = 110;
++    if (!key) {
++        packet[10] = packet[21] = 0x05;
++        return;
++    }
++    packet[10] = (u8)(key >> 24);
++    packet[11] = (u8)(key >> 16);
++    packet[12] = (u8)(key >> 8);
++    packet[13] = (u8)key;
++    packet[21] = (u8)(key >> 56);
++    packet[22] = (u8)(key >> 48);
++    packet[23] = (u8)(key >> 40);
++    packet[24] = (u8)(key >> 32);
 +}
-+/* Physical travel before dead zones and curves. Keep a light preload so
-+ * the first squeeze feels the pedal even between SDL reports. The brake
-+ * firms up quadratically while the accelerator has a shallower ramp.
-+ * Guest vibration is a road cue, with no ABS or slip classification. */
-+static int pad_pedal_forces(const PadHostState* pad, u32 levels, unsigned long long now)
++static int pad_adaptive_scale_pct(int level)
++{
++    return level <= 1 ? 40 : level == 2 ? 70 : 100;
++}
++/* Dynamic DualSense racing pedals: L2 has initial hydraulic slack (~12%) then
++ * progressive resistance and hardware ABS vibration (mode 0x06) when braking
++ * over game rumble; R2 has light initial play (~8%), progressive throttle load,
++ * and hardware surface/wheelspin vibration (mode 0x06) under power + rumble.
++ * PAD_ADAPTIVE_LEGACY=1 restores the flat continuous-resistance curve. */
++static u64 pad_pedal_effect(const PadHostState* pad, u32 levels, unsigned long long now, int scale_pct)
 +{
 +    static int legacy = -1;
 +    if (legacy < 0) { const char* e = getenv("PAD_ADAPTIVE_LEGACY"); legacy = e && !strcmp(e, "1"); }
 +    int brake = pad->trigger_l2, gas = pad->trigger_r2;
-+    int left = legacy ? (40 + 124 * brake * brake / (255 * 255))
-+                      : (52 + 132 * brake * brake / (255 * 255));
-+    int right = legacy ? (24 + 48 * gas / 255)
-+                       : (44 + 76 * gas / 255);
 +    int road = (levels & 0xffffu) >> 8;
 +    if ((levels >> 16) && road < 160) road = 160;
-+    /* Pulse under braking, add load under power. Scale both by travel. */
-+    if ((now / 50) & 1) left -= 60 * road * brake / (255 * 255);
-+    right += 64 * road * gas / (255 * 255);
-+    if (left < 0) left = 0; else if (left > 255) left = 255;
-+    if (right < 0) right = 0; else if (right > 255) right = 255;
-+    return ((left & ~3) << 8) | (right & ~3);
++    if (legacy) {
++        int left = (40 + 124 * brake * brake / (255 * 255));
++        int right = (24 + 48 * gas / 255);
++        if ((now / 50) & 1) left -= 60 * road * brake / (255 * 255);
++        right += 64 * road * gas / (255 * 255);
++        left = left * scale_pct / 100;
++        right = right * scale_pct / 100;
++        if (left < 0) left = 0; else if (left > 255) left = 255;
++        if (right < 0) right = 0; else if (right > 255) right = 255;
++        return pad_ds_key(0x01, 0, (u8)(left & ~3), 0, 0x01, 0, (u8)(right & ~3), 0);
++    }
++    u8 lm, lp0, lp1, lp2;
++    if (brake >= 45 && road >= 18) {
++        int freq = 16 + road * 12 / 255;
++        int amp = (18 + 45 * brake / 255) * scale_pct / 100;
++        if (amp < 6) amp = 6; else if (amp > 63) amp = 63;
++        lm = 0x06; lp0 = (u8)(freq & ~1); lp1 = (u8)(amp & ~1); lp2 = 0x20;
++    } else {
++        int force = (28 + 172 * brake * brake / (255 * 255)) * scale_pct / 100;
++        if (force < 8) force = 8; else if (force > 255) force = 255;
++        lm = 0x01; lp0 = 0x20; lp1 = (u8)(force & ~3); lp2 = 0;
++    }
++    u8 rm, rp0, rp1, rp2;
++    if (gas >= 35 && road >= 20) {
++        int freq = 20 + gas * 18 / 255;
++        int amp = (14 + 44 * road / 255) * scale_pct / 100;
++        if (amp < 6) amp = 6; else if (amp > 63) amp = 63;
++        rm = 0x06; rp0 = (u8)(freq & ~1); rp1 = (u8)(amp & ~1); rp2 = 0x14;
++    } else {
++        int force = (20 + 115 * gas / 255) * scale_pct / 100;
++        if (force < 8) force = 8; else if (force > 255) force = 255;
++        rm = 0x01; rp0 = 0x14; rp1 = (u8)(force & ~3); rp2 = 0;
++    }
++    return pad_ds_key(lm, lp0, lp1, lp2, rm, rp0, rp1, rp2);
 +}
 +
 +/* The F1 test is an explicit, bounded body-motor pulse on player one.
@@ -11219,7 +11271,7 @@ index f2b4c119..a042be6f 100644
 +        if (rc<0 && !s_body_error[i]) {
 +            printf("[cellPad] port %d: SDL vibration failed: %s\n",i,!s_sdl.GameControllerRumble?"SDL rumble API unavailable":s_sdl.GetError?s_sdl.GetError():"SDL rumble error");
 +            s_body_error[i]=1;
-         }
++        }
 +        if (testing) __atomic_store_n(&s_feedback_test_result,rc<0?-3:2,__ATOMIC_RELAXED);
 +        if (pad_feedback_trace_enabled() && body_levels && (!s_body_last[i] || now-s_body_sent[i]>=PAD_RUMBLE_RENEW_MS))
 +            printf("[pad-feedback] port %d SDL body low=%u high=%u result=%d test=%d\n",i,(u16)body_levels,(u16)(body_levels>>16),rc,testing);
@@ -11238,31 +11290,43 @@ index f2b4c119..a042be6f 100644
 +            s_sdl.GameControllerHasRumbleTriggers(gc))
 +            s_sdl.GameControllerRumbleTriggers(gc, 0, 0, 0);
 +        s_effect_last[i] = 0; s_effect_sent[i] = now;
-     }
-+    int want = 0;
++    }
++    int adaptive_str = __atomic_load_n(&s_adaptive_strength_live, __ATOMIC_RELAXED);
++    if (adaptive_str < 0) {
++        adaptive_str = pad_control_int("PAD_ADAPTIVE_STRENGTH", 3);
++        if (adaptive_str < 1) adaptive_str = 3;
++        __atomic_store_n(&s_adaptive_strength_live, adaptive_str, __ATOMIC_RELAXED);
++    }
++    int scale_pct = pad_adaptive_scale_pct(adaptive_str);
++    u64 want = 0;
 +    int in_race = __atomic_load_n(&s_pad_in_race, __ATOMIC_RELAXED);
 +    if (adaptive && (active&1) && s_sdl_type[i] == 7) {
-+        if (adaptive == 1) want = (110 << 8) | 110;
-+        else if (in_race)
-+            want = pad_pedal_forces(&s_sdl_state[i], levels, now);
-+    }
-+    /* Limit changes to 50 Hz. Always send the first effect and clears immediately. */
++        if (adaptive == 1) {
++            u8 f = (u8)(110 * scale_pct / 100);
++            want = pad_ds_key(0x01, 0, f, 0, 0x01, 0, f, 0);
++        } else if (in_race) {
++            want = pad_pedal_effect(&s_sdl_state[i], levels, now, scale_pct);
+         }
+     }
++    /* Limit same-mode updates to 50 Hz; send clears and mode transitions immediately. */
++    int mode_changed = (((want >> 56) & 0xff) != ((s_effect_adaptive[i] >> 56) & 0xff)) ||
++                       (((want >> 24) & 0xff) != ((s_effect_adaptive[i] >> 24) & 0xff));
 +    if (want != s_effect_adaptive[i] && (!s_effect_failed[i] || !want) && s_sdl.GameControllerSendEffect &&
-+        (!want || !s_effect_adaptive[i] || now - s_adaptive_sent[i] >= 20)) {
-+        u8 packet[47]; pad_dualsense_packet(packet, want != 0);
-+        packet[12] = (u8)want;
-+        packet[23] = (u8)(want >> 8);
++        (!want || !s_effect_adaptive[i] || mode_changed || now - s_adaptive_sent[i] >= 20)) {
++        u8 packet[47]; pad_dualsense_pack_effect(packet, want);
 +        s_adaptive_sent[i] = now;
 +        int rc = s_sdl.GameControllerSendEffect(gc, packet, sizeof packet);
 +        if (pad_feedback_trace_enabled())
-+            printf("[pad-feedback] port %d adaptive mode=%d in_race=%d type=%d L2=%d R2=%d rc=%d\n",
-+                   i, adaptive, in_race, s_sdl_type[i], (want >> 8) & 0xff, want & 0xff, rc);
++            printf("[pad-feedback] port %d adaptive mode=%d str=%d in_race=%d L2=(%02x:%u,%u,%u) R2=(%02x:%u,%u,%u) rc=%d\n",
++                   i, adaptive, adaptive_str, in_race,
++                   packet[21], packet[22], packet[23], packet[24],
++                   packet[10], packet[11], packet[12], packet[13], rc);
 +        if (rc < 0) {
 +            if (!s_effect_failed[i]) printf("[cellPad] port %d: adaptive triggers unavailable\n", i);
 +            s_effect_failed[i] = 1;
 +            /* A failed enable may still have reached the device. Try a clear
 +             * once on deactivation, even when further enables are suppressed. */
-+            s_effect_adaptive[i] = want ? -1 : 0;
++            s_effect_adaptive[i] = want ? ~0ull : 0ull;
 +        } else s_effect_adaptive[i] = want;
 +    }
 +    /* A focus/overlay loss must not revive an old vibration on return. */
@@ -11286,7 +11350,7 @@ index f2b4c119..a042be6f 100644
 +
 +/* SDL_GameControllerType, else the name, to a g_pad_device_family code. */
 +static int pad_sdl_family(void* gc)
- {
++{
 +    int t = s_sdl.GameControllerGetType ? s_sdl.GameControllerGetType(gc) : 0;
 +    switch (t) {
 +    case 1: case 2: return 2;                    /* Xbox 360, Xbox One/Series */
@@ -11423,7 +11487,7 @@ index f2b4c119..a042be6f 100644
 +static unsigned s_sdl_guide;
 +
 +static void pad_poll_sdl_dyn(void)
-+{
+ {
 +    s_sdl_guide = 0;
 +    static unsigned long long last_scan = 0;
 +    unsigned long long now = GetTickCount64();
@@ -11600,7 +11664,7 @@ index f2b4c119..a042be6f 100644
  
  /* ---------------------------------------------------------------------------
   * Poll dispatcher
-@@ -407,7 +1699,6 @@ static void pad_shutdown_backend(void)
+@@ -407,7 +1763,6 @@ static void pad_shutdown_backend(void)
   * 4 ms is 250 Hz, well above the 60 Hz a title can actually observe (and above
   * a real DualShock 3's own report rate), so no game can tell the difference,
   * including one sampling for button-press edges. */
@@ -11608,7 +11672,7 @@ index f2b4c119..a042be6f 100644
  
  static unsigned long long pad_now_ms(void)
  {
-@@ -421,27 +1712,191 @@ static unsigned long long pad_now_ms(void)
+@@ -421,27 +1776,191 @@ static unsigned long long pad_now_ms(void)
  #endif
  }
  
@@ -11805,7 +11869,7 @@ index f2b4c119..a042be6f 100644
  }
  
  /* ---------------------------------------------------------------------------
-@@ -465,12 +1920,23 @@ s32 cellPadInit(u32 max_connect)
+@@ -465,12 +1984,23 @@ s32 cellPadInit(u32 max_connect)
      s_pad_initialized = 1;
      s_max_connect = max_connect > CELL_PAD_MAX_PORT_NUM ? CELL_PAD_MAX_PORT_NUM : max_connect;
      memset(s_port_setting, 0, sizeof(s_port_setting));
@@ -11830,7 +11894,7 @@ index f2b4c119..a042be6f 100644
  
      return CELL_OK;
  }
-@@ -482,13 +1948,48 @@ s32 cellPadEnd(void)
+@@ -482,13 +2012,48 @@ s32 cellPadEnd(void)
      if (!s_pad_initialized)
          return CELL_PAD_ERROR_NOT_OPENED;
  
@@ -11879,7 +11943,7 @@ index f2b4c119..a042be6f 100644
  void cellPad_poll(void)
  {
      if (s_pad_initialized) {
-@@ -516,6 +2017,25 @@ s32 cellPadGetData(u32 port_no, CellPadData* data_guest)
+@@ -516,6 +2081,25 @@ s32 cellPadGetData(u32 port_no, CellPadData* data_guest)
      CellPadData _d; CellPadData* data = &_d;
      memset(data, 0, sizeof(CellPadData));
  
@@ -11905,7 +11969,7 @@ index f2b4c119..a042be6f 100644
      /* Poll fresh state */
      pad_poll_backend();
  
-@@ -581,6 +2101,17 @@ skip_inject: ;
+@@ -581,6 +2165,17 @@ skip_inject: ;
          len = CELL_PAD_LEN_CHANGE_PRESS_ON;
  
      data->len = len;
@@ -11923,7 +11987,7 @@ index f2b4c119..a042be6f 100644
      /* button[0] is reserved and 0 on hardware; button[1] carries the pad mode
       * in its high nibble (0x7) and len/2 in its low one. GH3 drops any packet
       * whose button[0] is non-zero -- with len (8) there, every press was
-@@ -610,7 +2141,7 @@ skip_inject: ;
+@@ -610,7 +2205,7 @@ skip_inject: ;
        } }
  
      /* PAD_SCRIPT="<sec>:<mask>,<sec>:<mask>,..." -- press a NAMED button at a
@@ -11932,7 +11996,7 @@ index f2b4c119..a042be6f 100644
       * CROSS and START, which is enough to clear a "press start" screen but not
       * to navigate a menu: You Don't Know Jack needs DOWN to move off its name
       * field before CROSS means anything. Masks are CELL_PAD_CTRL_* packed as
-@@ -618,7 +2149,7 @@ skip_inject: ;
+@@ -618,7 +2213,7 @@ skip_inject: ;
       * LEFT 0x0080, RIGHT 0x0020, CROSS 0x4000, CIRCLE 0x2000, TRIANGLE 0x1000.
       * Legit input simulation on the same footing as PAD_AUTOPRESS/PAD_STICK. */
      { static int s_sc = -1;
@@ -11941,7 +12005,7 @@ index f2b4c119..a042be6f 100644
        static unsigned long long t0 = 0;   /* not ULONGLONG: this builds on POSIX too */
        if (s_sc < 0) {
            s_sc = 0;
-@@ -626,32 +2157,33 @@ skip_inject: ;
+@@ -626,32 +2221,33 @@ skip_inject: ;
            if (e && *e) {
                s_sc = 1; t0 = GetTickCount64();
                const char* p = e;
@@ -11980,7 +12044,7 @@ index f2b4c119..a042be6f 100644
                    if (!said[i]) { said[i] = 1;
                        printf("[cellPad] PAD_SCRIPT t=%.1fs press 0x%04X\n", ev[i].t, ev[i].mask); }
                }
-@@ -660,14 +2192,15 @@ skip_inject: ;
+@@ -660,14 +2256,15 @@ skip_inject: ;
  
      /* PAD_FILE=<path> -- closed-loop input. Each poll, if the file holds a
       * button mask (same encoding as PAD_SCRIPT), press it for a fixed number
@@ -11999,7 +12063,7 @@ index f2b4c119..a042be6f 100644
       *                            # long hold; the default is 40)
       */
      { static int s_pf = -1; static char pf_path[512];
-@@ -691,7 +2224,8 @@ skip_inject: ;
+@@ -691,7 +2288,8 @@ skip_inject: ;
                    if (held_n > 0) { FILE* w = fopen(pf_path, "wb"); if (w) fclose(w); }
                }
            }
@@ -12009,7 +12073,7 @@ index f2b4c119..a042be6f 100644
                data->button[CELL_PAD_BTN_OFFSET_DIGITAL1] |= (u16)(held_mask & 0xFF);
                data->button[CELL_PAD_BTN_OFFSET_DIGITAL2] |= (u16)((held_mask >> 8) & 0xFF); }
        } }
-@@ -714,7 +2248,7 @@ skip_inject: ;
+@@ -714,7 +2312,7 @@ skip_inject: ;
                   sscanf(e, "%d,%d,%d,%d,%lf,%lf", &a,&b,&c,&d,&s_from,&s_until);
                   s_v[0]=(unsigned char)a; s_v[1]=(unsigned char)b;
                   s_v[2]=(unsigned char)c; s_v[3]=(unsigned char)d; } }
@@ -12018,7 +12082,7 @@ index f2b4c119..a042be6f 100644
                    hs->analog_rx = s_v[2]; hs->analog_ry = s_v[3];
                    hs->connected = 1; }
        /* PAD_SWEEP=<seconds per step>: walk the sticks through a fixed set of
-@@ -744,8 +2278,20 @@ skip_inject: ;
+@@ -744,8 +2342,20 @@ skip_inject: ;
                  fprintf(stderr, "[PADSWEEP] step %d: l=(%u,%u) r=(%u,%u)%c", k,
                          steps[k][0], steps[k][1], steps[k][2], steps[k][3], 10); } }
          } } }
@@ -12041,7 +12105,7 @@ index f2b4c119..a042be6f 100644
      data->button[CELL_PAD_BTN_OFFSET_ANALOG_LEFT_X]  = hs->analog_lx;
      data->button[CELL_PAD_BTN_OFFSET_ANALOG_LEFT_Y]  = hs->analog_ly;
  
-@@ -781,8 +2327,16 @@ skip_inject: ;
+@@ -781,8 +2391,16 @@ skip_inject: ;
              { CELL_PAD_BTN_OFFSET_DIGITAL2, 0x08, CELL_PAD_BTN_OFFSET_PRESS_R1 },
              { CELL_PAD_BTN_OFFSET_DIGITAL2, 0x01, CELL_PAD_BTN_OFFSET_PRESS_L2 },
              { CELL_PAD_BTN_OFFSET_DIGITAL2, 0x02, CELL_PAD_BTN_OFFSET_PRESS_R2 } };
@@ -12059,7 +12123,7 @@ index f2b4c119..a042be6f 100644
                  data->button[pm[k].off] = 255;
      }
  
-@@ -808,7 +2362,8 @@ emit:
+@@ -808,7 +2426,8 @@ emit:
       * call made that loop infinite: the main thread pegged one core inside
       * libpad and the title never got past its first rendered screen.
       *
@@ -12069,7 +12133,7 @@ index f2b4c119..a042be6f 100644
       * after that until the next one arrives (pad_poll_backend sets the flag when
       * it actually re-polls, every PAD_POLL_INTERVAL_MS). That is what the
       * hardware does: a pad streams reports at a fixed rate whether or not
-@@ -821,14 +2376,6 @@ emit:
+@@ -821,14 +2440,6 @@ emit:
       * attack firing once.
       *
       * PAD_ALWAYS_CHANGE=1 restores the old always-a-packet behaviour. */
@@ -12084,7 +12148,7 @@ index f2b4c119..a042be6f 100644
      {
          unsigned int ea = (unsigned int)(uintptr_t)data_guest;
          vm_write32((unsigned long long)ea + 0, (unsigned int)data->len);   /* len (s32) */
-@@ -866,8 +2413,8 @@ s32 cellPadGetInfo(CellPadInfo2* info)
+@@ -866,8 +2477,8 @@ s32 cellPadGetInfo(CellPadInfo2* info)
       * it ever finished booting. Both entry points describe the same hardware
       * and have to answer the same way. */
      u32 connected = 0;
@@ -12095,7 +12159,7 @@ index f2b4c119..a042be6f 100644
  
      vm_write32(gaddr + 0x00, s_max_connect);
      vm_write32(gaddr + 0x04, connected);
-@@ -877,11 +2424,12 @@ s32 cellPadGetInfo(CellPadInfo2* info)
+@@ -877,11 +2488,12 @@ s32 cellPadGetInfo(CellPadInfo2* info)
       * Packed for 7 ports, status landed at 0x28 and GH3 -- which reads
       * info+0x208+port -- saw port 0 disconnected and never polled the pad. */
      for (u32 i = 0; i < CELL_PAD_MAX_PORT_NUM; i++) {
@@ -12113,7 +12177,7 @@ index f2b4c119..a042be6f 100644
      }
      return CELL_OK;
  }
-@@ -903,12 +2451,26 @@ s32 cellPadGetInfo2(CellPadInfo2* info_guest)
+@@ -903,12 +2515,26 @@ s32 cellPadGetInfo2(CellPadInfo2* info_guest)
      info->max_connect = s_max_connect;
  
      u32 connected = 0;
@@ -12142,7 +12206,7 @@ index f2b4c119..a042be6f 100644
              info->port_setting[i]      = s_port_setting[i];
              info->device_capability[i] = CELL_PAD_CAPABILITY_PS3_CONFORMITY
                                         | CELL_PAD_CAPABILITY_PRESS_MODE
-@@ -918,7 +2480,7 @@ s32 cellPadGetInfo2(CellPadInfo2* info_guest)
+@@ -918,7 +2544,7 @@ s32 cellPadGetInfo2(CellPadInfo2* info_guest)
              info->device_type[i]       = CELL_PAD_DEV_TYPE_STANDARD;
              connected++;
          } else {
@@ -12151,7 +12215,7 @@ index f2b4c119..a042be6f 100644
          }
      }
      info->now_connect = connected;
-@@ -960,10 +2522,21 @@ s32 cellPadPeriphGetInfo(CellPadPeriphInfo* info_guest)
+@@ -960,10 +2586,21 @@ s32 cellPadPeriphGetInfo(CellPadPeriphInfo* info_guest)
  
      u32 connected = 0;
      for (u32 i = 0; i < s_max_connect && i < CELL_PAD_MAX_PORT_NUM; i++) {
@@ -12174,7 +12238,7 @@ index f2b4c119..a042be6f 100644
              info->port_setting[i]      = s_port_setting[i];
              info->device_capability[i] = CELL_PAD_CAPABILITY_PS3_CONFORMITY
                                         | CELL_PAD_CAPABILITY_PRESS_MODE
-@@ -975,7 +2548,7 @@ s32 cellPadPeriphGetInfo(CellPadPeriphInfo* info_guest)
+@@ -975,7 +2612,7 @@ s32 cellPadPeriphGetInfo(CellPadPeriphInfo* info_guest)
              info->pclass_profile[i]    = 0;
              connected++;
          } else {
@@ -12183,7 +12247,7 @@ index f2b4c119..a042be6f 100644
          }
      }
      info->now_connect = connected;
-@@ -985,7 +2558,7 @@ s32 cellPadPeriphGetInfo(CellPadPeriphInfo* info_guest)
+@@ -985,7 +2622,7 @@ s32 cellPadPeriphGetInfo(CellPadPeriphInfo* info_guest)
            vm_write32((unsigned long long)ea + _o, *(u32*)((char*)info + _o)); }
  
      { static int _n = 0;
@@ -12192,7 +12256,7 @@ index f2b4c119..a042be6f 100644
            printf("[cellPad] PeriphGetInfo(max=%u now=%u) -> STANDARD class\n",
                   info->max_connect, connected); }
      return CELL_OK;
-@@ -1039,6 +2612,39 @@ s32 cellPadSetPressMode(u32 port_no, u32 mode)
+@@ -1039,6 +2676,39 @@ s32 cellPadSetPressMode(u32 port_no, u32 mode)
      return CELL_OK;
  }
  
@@ -12232,7 +12296,7 @@ index f2b4c119..a042be6f 100644
  s32 cellPadGetCapabilityInfo(u32 port_no, CellPadCapabilityInfo* info)
  {
      if (!s_pad_initialized)
-@@ -1048,8 +2654,12 @@ s32 cellPadGetCapabilityInfo(u32 port_no, CellPadCapabilityInfo* info)
+@@ -1048,8 +2718,12 @@ s32 cellPadGetCapabilityInfo(u32 port_no, CellPadCapabilityInfo* info)
          return CELL_PAD_ERROR_INVALID_PARAMETER;
  
      u32 info_ea = (u32)(uintptr_t)info;
@@ -12247,7 +12311,7 @@ index f2b4c119..a042be6f 100644
  
      /* Report standard DualShock 3 capabilities */
      vm_write32(info_ea, CELL_PAD_CAPABILITY_PS3_CONFORMITY
-@@ -1071,25 +2681,46 @@ s32 cellPadSetActDirect(u32 port_no, CellPadActParam* param)
+@@ -1071,25 +2745,46 @@ s32 cellPadSetActDirect(u32 port_no, CellPadActParam* param)
  
      param = GUEST_PTR(param, CellPadActParam*);
  
@@ -12257,9 +12321,7 @@ index f2b4c119..a042be6f 100644
 +    u16 lo, hi;
 +    pad_rumble_levels(param->motor[CELL_PAD_ACTUATOR_PARAM_SMALL],
 +                      param->motor[CELL_PAD_ACTUATOR_PARAM_LARGE], &lo, &hi);
- #if PAD_BACKEND_XINPUT
--    /* Map to XInput vibration */
--    if (port_no < PAD_MAX_HOST_PORTS && s_host_state[port_no].connected) {
++#if PAD_BACKEND_XINPUT
 +    if (pad_feedback_trace_enabled()) {
 +        static u32 calls[PAD_MAX_HOST_PORTS], nonzero[PAD_MAX_HOST_PORTS];
 +        static unsigned long long last[PAD_MAX_HOST_PORTS];
@@ -12279,7 +12341,9 @@ index f2b4c119..a042be6f 100644
 +    s_rumble[port_no].lo = lo;
 +    s_rumble[port_no].hi = hi;
 +
-+#if PAD_BACKEND_XINPUT
+ #if PAD_BACKEND_XINPUT
+-    /* Map to XInput vibration */
+-    if (port_no < PAD_MAX_HOST_PORTS && s_host_state[port_no].connected) {
 +    /* XInput keeps the motors at what they were last set to: no renewal. */
 +    if (s_host_state[port_no].connected) {
          XINPUT_VIBRATION vib;
@@ -12307,7 +12371,7 @@ index f2b4c119..a042be6f 100644
  #endif
  
      return CELL_OK;
-@@ -1106,3 +2737,81 @@ s32 cellPadClearBuf(u32 port_no)
+@@ -1106,3 +2801,81 @@ s32 cellPadClearBuf(u32 port_no)
      /* Nothing to clear in our implementation -- state is polled fresh */
      return CELL_OK;
  }

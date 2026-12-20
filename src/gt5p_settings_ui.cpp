@@ -65,6 +65,7 @@ void pad_set_keyboard_enabled(int on);          /* cellPad.c */
 void pad_set_trigger_deadzone(int pct);         /* cellPad.c */
 void pad_set_trigger_curve(int curve);          /* cellPad.c */
 void pad_set_adaptive_triggers(int mode);       /* cellPad.c */
+void pad_set_adaptive_strength(int level);      /* cellPad.c */
 void pad_set_trigger_rumble(int on);            /* cellPad.c */
 void pad_set_sdl_rumble(int on);                /* cellPad.c */
 void cellPad_set_rs_dpad(int mode);             /* cellPad.c (#90) */
@@ -540,11 +541,17 @@ const std::vector<Item>& items()
           [](UiSettings& s, int v) { s.trigger_curve = v; },
           [](int v) { pad_set_trigger_curve(v); } },
         { L"CONTROLLERS", L"DualSense triggers",
-          L"Fixed gives both triggers steady resistance. Responsive firms up L2 braking and adds lighter R2 throttle resistance in races. Enable game vibration for extra pulses and load. Uses SDL2. Applies live.",
+          L"Fixed gives both triggers steady resistance. Responsive adds hydraulic L2 braking with ABS pulse and progressive R2 throttle with surface/traction vibration in races. Uses SDL2. Applies live.",
           "PAD_ADAPTIVE_TRIGGERS", { {0, L"Off"}, {1, L"Fixed"}, {2, L"Responsive"} },
           [](const UiSettings& s) { return (int)s.adaptive_triggers; },
           [](UiSettings& s, int v) { s.adaptive_triggers = v; },
           [](int v) { pad_set_adaptive_triggers(v); } },
+        { L"CONTROLLERS", L"DualSense trigger strength",
+          L"Strength of DualSense adaptive trigger resistance and vibration pulses (Low, Medium, or Strong). Applies live.",
+          "PAD_ADAPTIVE_STRENGTH", { {1, L"Low"}, {2, L"Medium"}, {3, L"Strong"} },
+          [](const UiSettings& s) { return (int)s.adaptive_trigger_strength; },
+          [](UiSettings& s, int v) { s.adaptive_trigger_strength = v; },
+          [](int v) { pad_set_adaptive_strength(v); } },
         { L"CONTROLLERS", L"Xbox trigger rumble",
           L"Experimental: sends the game's large/small motor commands to supported left/right Xbox trigger motors through SDL2. No ABS or wheel-slip telemetry. Applies live.",
           "PAD_TRIGGER_RUMBLE", kOnOff,
