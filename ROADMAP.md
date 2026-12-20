@@ -1,8 +1,8 @@
 # Project Tourline 5 — Roadmap (0.4.x to 1.0.0)
 
-**Current release:** **v0.6.4** (2026-12-17) — see [v0.6.4 release notes](docs/release-notes-0.6.4.md) and [CHANGELOG.md](CHANGELOG.md).
+**Current release:** **v0.7.0** (2026-12-20) — see [v0.7.0 release notes](docs/release-notes-0.7.0.md) and [CHANGELOG.md](CHANGELOG.md).
 
-**Next:** 0.7.0, starting with FSR (see the 0.7.0 row and [docs/plan-fsr3-xess.md](docs/plan-fsr3-xess.md)).
+**Next:** 0.8.0 (locked 60 FPS on a crowded grid) and remaining 0.7.x items (mode status matrix, rendering bug triage, language selector).
 
 **Guiding principle:** 1.0 means a newcomer with a US disc can set up, race, and file a reproducible bug. We measure before optimizing, fix what stops people from playing first, decide the supported engine before per-engine work, then widen reach and freeze.
 
