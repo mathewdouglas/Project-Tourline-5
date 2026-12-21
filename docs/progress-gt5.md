@@ -1,5 +1,10 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-21, 02.11 guest C++ EH catch site `0x00585F2C` / `func_00585F3C` (`error-20261221-192447.zip`, rollback `GT5P_GUEST_EH=0`).**
+
+- **Registered `0x00585F2C` (`func_00585F3C`, pad `0x00585F64`) in `BCUS98114-v211` `guest_eh.catch_sites` (`config/targets.json`, `scripts/guest_eh_patch.py`):**
+  - On 02.11 + Master Mod 2.0.0 (`error-20261221-192447.zip`), an Adhoc script error in `GTTopRoot.ad:1740` threw `10HException` (caught by `0x009DA95C`), which then rethrew `7HObject` up to `0x00585F2C` (pad `0x00585F64`, selector 4). Because `0x00585F2C` tail-calls `func_00585F3C` (where the call at `0x00585F5C` and landing pad `0x00585F64` are lifted), added optional `"fde"` support to `scripts/guest_eh_patch.py` so `func_00585F3C` arms `gt5p_eh_arm(ctx, 0x00585F2Cu)` and jumps to `loc_00585F64` on catch. Verified exact `patch_site` + `unpatch_site` round-trip against the real 02.11 lifted `ppu_recomp_002.cpp`.
+
 **2026-12-21, Live resolution switching (`F1 > VIDEO > Resolution`, rollback `RSX_LIVE_RES=0`).**
 
 - **Live host-side resolution switching without restart (`libs/video/rsx_d3d12_backend.c`, `src/gt5p_settings_ui.cpp`, rollback `RSX_LIVE_RES=0`):**

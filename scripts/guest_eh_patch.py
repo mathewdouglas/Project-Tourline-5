@@ -70,6 +70,7 @@ def raise_call(cfg):
 
 def patch_site(body, site):
     func, call, pad = (hexaddr(site[k]) for k in ("func", "call", "pad"))
+    fde = hexaddr(site.get("fde", site["func"]))
     call_re = re.compile(r"^( *)(ctx->lr = 0x%08X; func_[0-9A-F]{8}\(ctx\); DRAIN_TRAMPOLINE\(ctx\);)\n"
                          % (call + 4), re.M)
     m = call_re.search(body)
@@ -98,7 +99,7 @@ def patch_site(body, site):
             raise SystemExit(f"site 0x{func:08X}: line after '{site['pad_after']}' is '{nxt.strip()}', "
                              f"expected '{site['pad_check']}'")
         rest = rest[:k] + f"{label}: {MARK}\n" + rest[k:]
-    wrapped = (f"{ind}{{ gt5p_eh_site* _eh = gt5p_eh_arm(ctx, 0x{func:08X}u); {MARK}\n"
+    wrapped = (f"{ind}{{ gt5p_eh_site* _eh = gt5p_eh_arm(ctx, 0x{fde:08X}u); {MARK}\n"
                f"{ind}  if (setjmp(*gt5p_eh_host(_eh)) != 0) goto {label};\n"
                f"{ind}  {line}\n"
                f"{ind}  gt5p_eh_disarm(_eh); }}\n")
@@ -106,14 +107,14 @@ def patch_site(body, site):
 
 
 def unpatch_site(body, site):
-    func, pad = hexaddr(site["func"]), hexaddr(site["pad"])
+    fde, pad = hexaddr(site.get("fde", site["func"])), hexaddr(site["pad"])
     if "pad_body" in site:
         body = re.sub(r"loc_%08X: %s\n.*?%s\n" % (pad, re.escape(MARK), re.escape(MARK_END)),
                       "", body, flags=re.S)
     else:
         body = body.replace("loc_%08X: %s\n" % (pad, MARK), "")
     m = re.search(r"^( *)\{ gt5p_eh_site\* _eh = gt5p_eh_arm\(ctx, 0x%08Xu\); [^\n]*\n"
-                  r" *if \(setjmp[^\n]*\n *([^\n]*)\n *gt5p_eh_disarm\(_eh\); \}\n" % func, body, re.M)
+                  r" *if \(setjmp[^\n]*\n *([^\n]*)\n *gt5p_eh_disarm\(_eh\); \}\n" % fde, body, re.M)
     if m:
         body = body[:m.start()] + m.group(1) + m.group(2) + "\n" + body[m.end():]
     return body
