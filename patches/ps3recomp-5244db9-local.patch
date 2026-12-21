@@ -62550,10 +62550,10 @@ index 00000000..44b114be
 +}
 diff --git a/libs/video/rsx_rt_dxr.h b/libs/video/rsx_rt_dxr.h
 new file mode 100644
-index 00000000..1e14562d
+index 00000000..6cb5d7f6
 --- /dev/null
 +++ b/libs/video/rsx_rt_dxr.h
-@@ -0,0 +1,2100 @@
+@@ -0,0 +1,2430 @@
 +/*
 + * Stage 2+ Experimental Hardware DXR 1.1 Ray Tracing (RSX_RT=3).
 + *
@@ -62596,6 +62596,7 @@ index 00000000..1e14562d
 +#define DXR_TCACHE_SLOTS    512u
 +#define DXR_TCACHE_MASK     (DXR_TCACHE_SLOTS - 1u)
 +#define DXR_MAX_CAR_LIGHTS  12u
++#define DXR_MAX_LAMPS       16u
 +
 +typedef struct {
 +    u64 key;
@@ -62618,10 +62619,17 @@ index 00000000..1e14562d
 +} DxrCarLight;
 +
 +typedef struct {
++    float pos[4];      /* xyz world center, w = range */
++    float col[4];      /* rgb emissive colour, w = intensity */
++} DxrLampLight;
++
++typedef struct {
 +    int tried, ok, failed;
 +    ID3D12Device5* dev5;
 +    ID3D12RootSignature* cs_rs;
 +    ID3D12PipelineState* cs_pso;
++    ID3D12RootSignature* vol_rs;
++    ID3D12PipelineState* vol_pso;
 +    ID3D12RootSignature* at_rs;
 +    ID3D12PipelineState* at_pso;
 +    ID3D12RootSignature* ps_rs;
@@ -62649,9 +62657,11 @@ index 00000000..1e14562d
 +    u32* norm_dyn_map[2];
 +    u32 dyn_tris[2];
 +
-+    /* Dynamic car lights extracted per parity. */
++    /* Dynamic car lights + static overhead streetlamps/tunnel lights extracted per parity. */
 +    DxrCarLight cars[2][DXR_MAX_CAR_LIGHTS];
 +    u32 car_count[2];
++    DxrLampLight lamps[2][DXR_MAX_LAMPS];
++    u32 lamp_count[2];
 +
 +    /* Walker caches. */
 +    DxrMeshSlot mcache[DXR_MCACHE_SLOTS];
@@ -62668,25 +62678,22 @@ index 00000000..1e14562d
 +    u32 stat_blas_built_tris;
 +    u32 stat_blas_age;
 +
-+    /* Constant buffer (1024-byte slice per parity, 2048 total) for matrices, sun, car lights. */
++    /* Constant buffer (2048-byte slice per parity, 4096 total) for matrices, sun, cars, lamps. */
 +    ID3D12Resource* cb;
 +    u8* cb_map;
 +
-+    /* Ping-pong R16G16B16A16_FLOAT trace + SVGF moments + A-Trous denoiser buffers:
-+     *   trace0[2]:  float4(gi_r, gi_g, gi_b, sun_vis)
-+     *   trace1[2]:  float4(ao_vis, refl_r, refl_g, refl_b)
-+     *   moments[2]: float4(E[L], E[L^2], hist_len, variance)
-+     *   atrous0/1, atrousB0/B1: scratch ping-pong for 3-pass SVGF A-Trous wavelet filter */
++    /* Ping-pong R16G16B16A16_FLOAT trace + SVGF moments + 1/4-res volumetrics + A-Trous buffers: */
 +    ID3D12Resource* trace0[2];
 +    ID3D12Resource* trace1[2];
 +    ID3D12Resource* moments[2];
++    ID3D12Resource* vol[2];
 +    ID3D12Resource* atrous0;
 +    ID3D12Resource* atrous1;
 +    ID3D12Resource* atrousB0;
 +    ID3D12Resource* atrousB1;
 +    ID3D12Resource* out;
 +    ID3D12Resource* dummy_mv;
-+    u32 w, h, tw, th, fmt;
++    u32 w, h, tw, th, vw, vh, fmt;
 +    int hist_idx, hist_valid;
 +    float prev_vp[16];
 +    int has_prev_vp;
@@ -62900,6 +62907,7 @@ index 00000000..1e14562d
 +    s_dxr.stat_tris[p] = 0;
 +    s_dxr.dyn_tris[p] = 0;
 +    s_dxr.car_count[p] = 0;
++    s_dxr.lamp_count[p] = 0;
 +    if (ray_dxr_on() && !s_dxr.tried && s_d3d.device) dxr_init();
 +}
 +
@@ -63039,6 +63047,27 @@ index 00000000..1e14562d
 +            }
 +        }
 +        for (u32 t = 0; t < tn; t++) mdst[t] = mat_word;
++        /* Record compact bright static meshes (streetlamps, tunnel ceiling fixtures, floodlights). */
++        if (!is_dyn && tn >= 2u && tn <= 256u && s_dxr.lamp_count[par] < DXR_MAX_LAMPS &&
++            ((ar + ag + ab >= 560u && maxC >= 210u) || (dr->a3_const[0] + dr->a3_const[1] + dr->a3_const[2] >= 2.25f))) {
++            const float lx = dst[0], ly = dst[1], lz = dst[2];
++            if (fabsf(lx) < 10000.0f && fabsf(ly) < 10000.0f && fabsf(lz) < 10000.0f) {
++                int dup = 0;
++                for (u32 li = 0; li < s_dxr.lamp_count[par]; li++) {
++                    float dx = s_dxr.lamps[par][li].pos[0] - lx;
++                    float dy = s_dxr.lamps[par][li].pos[1] - ly;
++                    float dz = s_dxr.lamps[par][li].pos[2] - lz;
++                    if (dx*dx + dy*dy + dz*dz < 42.25f) { dup = 1; break; }
++                }
++                if (!dup) {
++                    DxrLampLight* lm = &s_dxr.lamps[par][s_dxr.lamp_count[par]++];
++                    lm->pos[0] = lx; lm->pos[1] = ly; lm->pos[2] = lz; lm->pos[3] = 38.0f;
++                    float cr = (float)ar / 255.0f, cg = (float)ag / 255.0f, cb = (float)ab / 255.0f;
++                    if (cr + cg + cb < 0.3f) { cr = 1.0f; cg = 0.88f; cb = 0.68f; }
++                    lm->col[0] = cr; lm->col[1] = cg; lm->col[2] = cb; lm->col[3] = 1.0f;
++                }
++            }
++        }
 +        *cur_tris += tn;
 +        memcpy(slot->last_M, M, 48);
 +        slot->has_last_M = 1;
@@ -63132,6 +63161,26 @@ index 00000000..1e14562d
 +        emitted++;
 +    }
 +    *cur_tris += emitted;
++    if (!is_dyn && emitted >= 2u && emitted <= 256u && s_dxr.lamp_count[par] < DXR_MAX_LAMPS &&
++        ((ar + ag + ab >= 560u && maxC >= 210u) || (dr->a3_const[0] + dr->a3_const[1] + dr->a3_const[2] >= 2.25f))) {
++        const float lx = dst[0], ly = dst[1], lz = dst[2];
++        if (fabsf(lx) < 10000.0f && fabsf(ly) < 10000.0f && fabsf(lz) < 10000.0f) {
++            int dup = 0;
++            for (u32 li = 0; li < s_dxr.lamp_count[par]; li++) {
++                float dx = s_dxr.lamps[par][li].pos[0] - lx;
++                float dy = s_dxr.lamps[par][li].pos[1] - ly;
++                float dz = s_dxr.lamps[par][li].pos[2] - lz;
++                if (dx*dx + dy*dy + dz*dz < 42.25f) { dup = 1; break; }
++            }
++            if (!dup) {
++                DxrLampLight* lm = &s_dxr.lamps[par][s_dxr.lamp_count[par]++];
++                lm->pos[0] = lx; lm->pos[1] = ly; lm->pos[2] = lz; lm->pos[3] = 38.0f;
++                float cr = (float)ar / 255.0f, cg = (float)ag / 255.0f, cb = (float)ab / 255.0f;
++                if (cr + cg + cb < 0.3f) { cr = 1.0f; cg = 0.88f; cb = 0.68f; }
++                lm->col[0] = cr; lm->col[1] = cg; lm->col[2] = cb; lm->col[3] = 1.0f;
++            }
++        }
++    }
 +
 +    if (cbuf) {
 +        if (emitted >= 8u) {
@@ -63170,6 +63219,10 @@ index 00000000..1e14562d
 +    "  float4 extra;      /* refl_str, num_cars, headlight_str, feat_mask */\n"
 +    "  float4 carPos[12]; /* xyz world center of dynamic cars */\n"
 +    "  float4 carDir[12]; /* xyz forward unit vector of dynamic cars */\n"
++    "  float4 extra2;     /* vol_str, lamp_str, num_lamps, feat_mask2 */\n"
++    "  float4 volDims;    /* vw, vh, 0, 0 */\n"
++    "  float4 lampPos[16];/* xyz world center of static streetlamps/tunnel lamps */\n"
++    "  float4 lampCol[16];/* rgb emissive colour of lamps */\n"
 +    "};\n"
 +    "RaytracingAccelerationStructure gScene : register(t0);\n"
 +    "Texture2D<float4> tColor    : register(t1);\n"
@@ -63327,6 +63380,7 @@ index 00000000..1e14562d
 +    "  float3 V = camToP / dist;\n"
 +    "  float3 N = reconstruct_world_normal(uv, dC, P, camPos);\n"
 +    "  uint featMask = (uint)extra.w;\n"
++    "  uint featMask2 = (uint)extra2.w;\n"
 +    "  float noise1 = ign(float2(tid.xy), params.y);\n"
 +    "  float noise2 = ign(float2(tid.xy) + float2(23.0f, 41.0f), params.y);\n"
 +    "  bool isOutdoor = (params.x > 0.5f);\n"
@@ -63433,6 +63487,7 @@ index 00000000..1e14562d
 +    "      float3 hitP = orig + hdir * ht;\n"
 +    "      float2 hitUV;\n"
 +    "      float3 offBounce = unpack_albedo(hm) * lerp(0.18f, 0.78f, dayFactor);\n"
++    "      if ((featMask2 & 8u) != 0u) offBounce += unpack_albedo(hm) * skyTint * 0.35f;\n"
 +    "      float3 bounceCol = offBounce;\n"
 +    "      if (world_to_uv(hitP, hitUV)) {\n"
 +    "        float2 bedge = smoothstep(0.01f, 0.12f, hitUV) * smoothstep(0.99f, 0.88f, hitUV);\n"
@@ -63440,6 +63495,11 @@ index 00000000..1e14562d
 +    "        float scLuma = dot(sc, float3(0.299f, 0.587f, 0.114f));\n"
 +    "        float emBoost = 1.0f + lerp(1.2f, 0.35f, dayFactor) * smoothstep(0.60f, 1.40f, scLuma);\n"
 +    "        float3 onBounce = min(sc * emBoost, float3(1.8f, 1.8f, 1.8f));\n"
++    "        /* 2nd-bounce GI: feed previous frame's indirect radiance back into bounce hits */\n"
++    "        if ((featMask2 & 8u) != 0u && params.w > 0.5f) {\n"
++    "          float3 prevGi = min(tHist0.SampleLevel(sLin, hitUV, 0).rgb, float3(1.2f, 1.2f, 1.2f));\n"
++    "          onBounce += unpack_albedo(hm) * prevGi * 0.55f;\n"
++    "        }\n"
 +    "        bounceCol = lerp(offBounce, onBounce, bedge.x * bedge.y);\n"
 +    "      }\n"
 +    "      giCol += bounceCol * bounceAtt * lerp(0.75f, 0.45f + 0.75f * sunVis, dayFactor) / float(GI_RAYS);\n"
@@ -63501,6 +63561,32 @@ index 00000000..1e14562d
 +    "    giCol += carLightSum * nightW;\n"
 +    "  }\n"
 +    "\n"
++    "  /* --- 3a. Off-Screen World-Space Streetlamps & Tunnel Lights (DXR Shadowed) --- */\n"
++    "  uint nLamps = (uint)extra2.z;\n"
++    "  float lampAct = max(1.0f - dayFactor, (isOutdoor && sunVis < 0.30f) ? 0.65f : 0.0f) * extra2.y;\n"
++    "  if ((featMask2 & 2u) != 0u && nLamps > 0u && lampAct > 0.05f && dist < 110.0f) {\n"
++    "    float3 lampSum = float3(0, 0, 0);\n"
++    "    uint maxL = min(nLamps, 16u);\n"
++    "    for (uint li = 0u; li < maxL; li++) {\n"
++    "      float3 lPos = lampPos[li].xyz;\n"
++    "      float3 toL = lPos - P;\n"
++    "      float lD2 = dot(toL, toL);\n"
++    "      if (lD2 > 1.0f && lD2 < 1444.0f) {\n"
++    "        float lD = sqrt(lD2);\n"
++    "        float3 lDir = toL / lD;\n"
++    "        float ndl = saturate(dot(N, lDir));\n"
++    "        if (ndl > 0.03f && lDir.y > -0.25f) {\n"
++    "          float ht; uint hm;\n"
++    "          if (!trace_any_hit(orig, lDir, 0.08f, lD - 0.45f, ht, hm)) {\n"
++    "            float att = 1.0f / (1.0f + 0.025f * lD2);\n"
++    "            lampSum += lampCol[li].rgb * (att * ndl * 0.85f);\n"
++    "          }\n"
++    "        }\n"
++    "      }\n"
++    "    }\n"
++    "    giCol += min(lampSum, float3(2.0f, 2.0f, 2.0f)) * lampAct;\n"
++    "  }\n"
++    "\n"
 +    "  /* --- 3b. ReSTIR-Style Screen-Space Emissive Reservoir GI (1 shadow ray) ---\n"
 +    "   * Importance-samples 8 stratified screen-space candidates to directly target\n"
 +    "   * bright headlights, brake lights, neon signs, streetlights, and tunnel lamps! */\n"
@@ -63548,9 +63634,10 @@ index 00000000..1e14562d
 +    "    }\n"
 +    "  }\n"
 +    "\n"
-+    "  /* --- 4. Hardware DXR World-Space Reflections (Dual-Lobe Car Paint, Chrome/Glass, Wet Road) --- */\n"
++    "  /* --- 4. Hardware DXR World-Space Reflections (Dual-Lobe Car Paint, Chrome/Glass, Wet Road, Studio) --- */\n"
 +    "  float3 reflCol = float3(0, 0, 0);\n"
-+    "  bool doCarRefl = (isOutdoor && extra.x > 0.01f && primGloss > 0.5f && dist < 100.0f);\n"
++    "  bool doStudioRefl = (!isOutdoor && (featMask2 & 4u) != 0u && extra.x > 0.01f && primGloss > 0.5f && dist < 80.0f);\n"
++    "  bool doCarRefl = ((isOutdoor || doStudioRefl) && extra.x > 0.01f && primGloss > 0.5f && dist < 100.0f);\n"
 +    "  bool doWetRefl = ((featMask & 4u) != 0u && isOutdoor && extra.x > 0.01f && primWetRoad > 0.5f && N.y > 0.72f && dist < 85.0f);\n"
 +    "  if (doCarRefl || doWetRefl) {\n"
 +    "    float3 rN = N;\n"
@@ -63580,24 +63667,33 @@ index 00000000..1e14562d
 +    "        rawRefl = offCol;\n"
 +    "      }\n"
 +    "    } else if (isOutdoor) {\n"
++    "      /* Physically-inspired Rayleigh/Mie horizon + sun-disc specular glint on reflection miss */\n"
 +    "      float skyH = saturate(R.y * 0.9f + 0.15f);\n"
-+    "      rawRefl = lerp(skyTint * 0.55f, skyTint * 1.25f, skyH);\n"
++    "      float horizonGlow = pow(1.0f - abs(R.y), 4.0f) * 0.35f * dayFactor;\n"
++    "      float sunSpec = pow(saturate(dot(R, normalize(sunDir.xyz))), 64.0f) * 1.4f * dayFactor;\n"
++    "      rawRefl = lerp(skyTint * 0.65f, skyTint * 1.25f, skyH) + float3(0.85f, 0.90f, 1.0f) * horizonGlow + float3(1.0f, 0.93f, 0.80f) * sunSpec;\n"
++    "    } else if (doStudioRefl) {\n"
++    "      /* Showroom / Garage dual-strip overhead softbox + cyclorama studio reflection */\n"
++    "      float softbox = smoothstep(0.45f, 0.85f, R.y) * smoothstep(0.18f, 0.65f, abs(R.x));\n"
++    "      float rim = pow(1.0f - abs(R.y), 3.0f) * 0.18f;\n"
++    "      rawRefl = float3(0.10f, 0.10f, 0.11f) + float3(0.85f, 0.88f, 0.95f) * (softbox * 0.65f + rim);\n"
 +    "    }\n"
 +    "    if (doCarRefl) {\n"
++    "      float studioScale = doStudioRefl ? 0.55f : 1.0f;\n"
 +    "      if ((featMask & 8u) != 0u) {\n"
 +    "        if (primChrome > 0.5f) {\n"
 +    "          /* Chrome / glass mirror lobe: high F0 crisp reflection */\n"
 +    "          float fMirror = 0.22f + 0.78f * pow(1.0f - ndotv, 3.2f);\n"
-+    "          reflCol = rawRefl * fMirror * rDistFade;\n"
++    "          reflCol = rawRefl * fMirror * rDistFade * studioScale;\n"
 +    "        } else {\n"
 +    "          /* Dual-lobe metallic car paint: dielectric clearcoat + albedo-tinted base-coat */\n"
 +    "          float fClear = 0.05f + 0.95f * pow(1.0f - ndotv, 4.2f);\n"
 +    "          float3 paintTint = lerp(float3(0.35f, 0.35f, 0.35f), unpack_albedo(primMat), 0.75f);\n"
-+    "          reflCol = rawRefl * (fClear + paintTint * (0.28f * (1.0f - fClear))) * rDistFade;\n"
++    "          reflCol = rawRefl * (fClear + paintTint * (0.28f * (1.0f - fClear))) * rDistFade * studioScale;\n"
 +    "        }\n"
 +    "      } else {\n"
 +    "        float fresnel = 0.06f + 0.94f * pow(1.0f - ndotv, 3.8f);\n"
-+    "        reflCol = rawRefl * fresnel * rDistFade;\n"
++    "        reflCol = rawRefl * fresnel * rDistFade * studioScale;\n"
 +    "      }\n"
 +    "    } else {\n"
 +    "      /* Wet-road puddle Fresnel (stronger at grazing angles, modulated by gentle puddle variation) */\n"
@@ -63650,6 +63746,130 @@ index 00000000..1e14562d
 +    "  uOut0[tid.xy] = cur0;\n"
 +    "  uOut1[tid.xy] = cur1;\n"
 +    "  uOutM[tid.xy] = float4(m1, m2, histLen, variance);\n"
++    "}\n";
++
++/* Pass 1b: 1/4-Res Hardware DXR Volumetric God-Rays & Headlight Beams (cs_6_5). */
++static const char k_dxr_vol_hlsl[] =
++    "cbuffer DxrCB : register(b0) {\n"
++    "  float4 dims;\n"
++    "  float4 params;     /* is_outdoor, frame_idx, has_mv, hist_valid */\n"
++    "  float4 tuning;\n"
++    "  float4 depthInfo;  /* depth_uv_scale_x, depth_uv_scale_y, vz0, vz1 */\n"
++    "  float4 sunDir;\n"
++    "  float4 invVP[4];\n"
++    "  float4 prevVP[4];\n"
++    "  float4 curVP[4];\n"
++    "  float4 extra;      /* refl_str, num_cars, headlight_str, feat_mask */\n"
++    "  float4 carPos[12];\n"
++    "  float4 carDir[12];\n"
++    "  float4 extra2;     /* vol_str, lamp_str, num_lamps, feat_mask2 */\n"
++    "  float4 volDims;    /* vw, vh, 0, 0 */\n"
++    "  float4 lampPos[16];\n"
++    "  float4 lampCol[16];\n"
++    "};\n"
++    "RaytracingAccelerationStructure gScene : register(t0);\n"
++    "Texture2D<float4> tColor   : register(t1);\n"
++    "Texture2D<float>  tDepth   : register(t2);\n"
++    "Texture2D<float4> tVolHist : register(t3);\n"
++    "RWTexture2D<float4> uVolOut : register(u0);\n"
++    "SamplerState sLin : register(s0);\n"
++    "SamplerState sPnt : register(s1);\n"
++    "\n"
++    "float sample_depth(float2 uv) { return tDepth.SampleLevel(sPnt, uv * depthInfo.xy, 0); }\n"
++    "float3 uv_to_world(float2 uv, float d) {\n"
++    "  float zndc = (depthInfo.z != 0.0f) ? ((d - depthInfo.w) / depthInfo.z) : d;\n"
++    "  float4 clip = float4(uv.x * 2.0f - 1.0f, 1.0f - uv.y * 2.0f, zndc, 1.0f);\n"
++    "  float4 w = float4(dot(invVP[0], clip), dot(invVP[1], clip), dot(invVP[2], clip), dot(invVP[3], clip));\n"
++    "  return w.xyz / (abs(w.w) > 1e-6f ? w.w : 1e-6f);\n"
++    "}\n"
++    "float ign(float2 px, float frame) {\n"
++    "  px += 5.588238f * frac(frame * 0.61803399f) * 16.0f;\n"
++    "  return frac(52.9829189f * frac(0.06711056f * px.x + 0.00583715f * px.y));\n"
++    "}\n"
++    "bool trace_shadow(float3 orig, float3 dir, float tmax) {\n"
++    "  RayDesc ray; ray.Origin = orig; ray.Direction = dir; ray.TMin = 0.12f; ray.TMax = tmax;\n"
++    "  RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES> q;\n"
++    "  q.TraceRayInline(gScene, RAY_FLAG_NONE, 0xFF, ray);\n"
++    "  q.Proceed();\n"
++    "  return q.CommittedStatus() == COMMITTED_TRIANGLE_HIT;\n"
++    "}\n"
++    "[numthreads(8, 8, 1)]\n"
++    "void main(uint3 tid : SV_DispatchThreadID) {\n"
++    "  uint vw = (uint)volDims.x, vh = (uint)volDims.y;\n"
++    "  if (tid.x >= vw || tid.y >= vh) return;\n"
++    "  uint featMask2 = (uint)extra2.w;\n"
++    "  if ((featMask2 & 1u) == 0u || extra2.x <= 0.005f || params.x < 0.5f) {\n"
++    "    uVolOut[tid.xy] = float4(0, 0, 0, 0);\n"
++    "    return;\n"
++    "  }\n"
++    "  float2 uv = (float2(tid.xy) + 0.5f) / volDims.xy;\n"
++    "  float dC = sample_depth(uv);\n"
++    "  float3 camPos = uv_to_world(float2(0.5f, 0.5f), 0.0f);\n"
++    "  float3 farP = uv_to_world(uv, min(dC, 0.9980f));\n"
++    "  float3 camToP = farP - camPos;\n"
++    "  float dist = length(camToP);\n"
++    "  if (dist < 0.25f) { uVolOut[tid.xy] = float4(0, 0, 0, 0); return; }\n"
++    "  float3 V = camToP / dist;\n"
++    "  float maxMarch = min(dist, (dC >= 0.9985f) ? 72.0f : 80.0f);\n"
++    "  /* Quick sky luma check to separate daytime sun shafts from night headlight cones */\n"
++    "  float3 skyS = tColor.SampleLevel(sLin, float2(0.5f, 0.05f), 0).rgb;\n"
++    "  float dayF = smoothstep(0.02f, 0.16f, dot(skyS, float3(0.299f, 0.587f, 0.114f)));\n"
++    "  float3 L = normalize(sunDir.xyz);\n"
++    "  /* Henyey-Greenstein forward scattering phase (peaks when looking toward/across the sun) */\n"
++    "  float cosTheta = dot(V, L);\n"
++    "  float g = 0.70f;\n"
++    "  float hg = (1.0f - g * g) / (4.0f * 3.14159f * pow(max(1.0f + g * g - 2.0f * g * cosTheta, 0.05f), 1.5f));\n"
++    "  float sunPhase = clamp(hg * 0.42f, 0.0f, 1.8f) * dayF;\n"
++    "  float nightW = (1.0f - dayF) * extra.z;\n"
++    "  uint nCars = min((uint)extra.y, 4u);\n"
++    "  float jitter = ign(float2(tid.xy), params.y);\n"
++    "  float3 volSum = float3(0, 0, 0);\n"
++    "  const int STEPS = 8;\n"
++    "  float dt = maxMarch / float(STEPS);\n"
++    "  [unroll] for (int s = 0; s < STEPS; s++) {\n"
++    "    float t = (float(s) + jitter) * dt;\n"
++    "    if (t < 1.2f) continue;\n"
++    "    float3 sp = camPos + V * t;\n"
++    "    /* 1. Sun god-rays: shafts through trees, bridges, grandstands */\n"
++    "    if (sunPhase > 0.03f) {\n"
++    "      if (!trace_shadow(sp, L, 160.0f)) {\n"
++    "        float falloff = exp(-t * 0.018f);\n"
++    "        volSum += float3(1.0f, 0.94f, 0.82f) * (sunPhase * falloff * dt * 0.0085f);\n"
++    "      }\n"
++    "    }\n"
++    "    /* 2. Night / rain volumetric headlight beams */\n"
++    "    if (nightW > 0.08f && nCars > 0u) {\n"
++    "      for (uint ci = 0u; ci < nCars; ci++) {\n"
++    "        float3 hlPos = carPos[ci].xyz + carDir[ci].xyz * 1.9f;\n"
++    "        float3 toS = sp - hlPos;\n"
++    "        float d2 = dot(toS, toS);\n"
++    "        if (d2 > 1.5f && d2 < 900.0f) {\n"
++    "          float d = sqrt(d2);\n"
++    "          float cone = dot(toS / d, carDir[ci].xyz);\n"
++    "          if (cone > 0.84f) {\n"
++    "            if (!trace_shadow(sp, -toS / d, d - 0.5f)) {\n"
++    "              float beam = smoothstep(0.84f, 0.97f, cone) / (1.0f + 0.025f * d2);\n"
++    "              volSum += float3(1.0f, 0.92f, 0.78f) * (beam * nightW * dt * 0.032f);\n"
++    "            }\n"
++    "          }\n"
++    "        }\n"
++    "      }\n"
++    "    }\n"
++    "  }\n"
++    "  volSum = min(volSum, float3(0.55f, 0.55f, 0.55f));\n"
++    "  if (params.w > 0.5f) {\n"
++    "    float3 midP = camPos + V * (maxMarch * 0.5f);\n"
++    "    float4 pw = float4(midP, 1.0f);\n"
++    "    float4 pc = float4(dot(prevVP[0], pw), dot(prevVP[1], pw), dot(prevVP[2], pw), dot(prevVP[3], pw));\n"
++    "    if (pc.w > 1e-4f) {\n"
++    "      float2 puv = float2(pc.x / pc.w * 0.5f + 0.5f, 0.5f - pc.y / pc.w * 0.5f);\n"
++    "      if (all(puv > 0.005f) && all(puv < 0.995f)) {\n"
++    "        float3 h = tVolHist.SampleLevel(sLin, puv, 0).rgb;\n"
++    "        volSum = lerp(h, volSum, 0.18f);\n"
++    "      }\n"
++    "    }\n"
++    "  }\n"
++    "  uVolOut[tid.xy] = float4(volSum, 1.0f);\n"
 +    "}\n";
 +
 +/* Pass 2: 3-Pass SVGF A-Trous Wavelet Denoiser (cs_6_0 / cs_5_0, steps 1, 2, 4). */
@@ -63752,14 +63972,19 @@ index 00000000..1e14562d
 +    "  float4 invVP[4];\n"
 +    "  float4 prevVP[4];\n"
 +    "  float4 curVP[4];\n"
-+    "  float4 extra;      /* refl_str, num_cars, headlight_str, 0 */\n"
++    "  float4 extra;      /* refl_str, num_cars, headlight_str, feat_mask */\n"
 +    "  float4 carPos[12];\n"
 +    "  float4 carDir[12];\n"
++    "  float4 extra2;     /* vol_str, lamp_str, num_lamps, feat_mask2 */\n"
++    "  float4 volDims;\n"
++    "  float4 lampPos[16];\n"
++    "  float4 lampCol[16];\n"
 +    "};\n"
 +    "Texture2D<float4> tColor  : register(t0);\n"
 +    "Texture2D<float>  tDepth  : register(t1);\n"
 +    "Texture2D<float4> tTrace0 : register(t2); /* rgb = GI+Headlights, a = sunVis */\n"
 +    "Texture2D<float4> tTrace1 : register(t3); /* r = aoVis, gba = DXR reflection */\n"
++    "Texture2D<float4> tVol    : register(t4); /* rgb = 1/4-res volumetric god-rays & headlight beams */\n"
 +    "SamplerState sLin : register(s0);\n"
 +    "SamplerState sPnt : register(s1);\n"
 +    "\n"
@@ -63777,10 +64002,11 @@ index 00000000..1e14562d
 +    "float4 ps(VOut i) : SV_Target0 {\n"
 +    "  float4 base = tColor.SampleLevel(sPnt, i.uv, 0);\n"
 +    "  float dC = sample_depth(i.uv);\n"
++    "  float3 volCol = tVol.SampleLevel(sLin, i.uv, 0).rgb * extra2.x;\n"
 +    "  if (dC >= 0.9985f || dC <= 1e-6f) {\n"
 +    "    if (tuning.z > 0.5f && tuning.z < 1.5f) return float4(0.25f, 0.25f, 0.25f, 1);\n"
-+    "    if (tuning.z >= 1.5f) return float4(0, 0, 0, 1);\n"
-+    "    return base;\n"
++    "    if (tuning.z >= 1.5f) return float4(volCol * 2.0f, 1);\n"
++    "    return float4(base.rgb + volCol, base.a);\n"
 +    "  }\n"
 +    "  float zC = lin_z(dC);\n"
 +    "  float2 stepUV = 1.0f / dims.zw;\n"
@@ -63818,6 +64044,7 @@ index 00000000..1e14562d
 +    "  float3 col = base.rgb * shTint * aoFactor;\n"
 +    "  col += (base.rgb + float3(0.04f, 0.04f, 0.04f)) * r0.rgb * tuning.y;\n"
 +    "  col += reflCol * extra.x;\n"
++    "  col += volCol;\n"
 +    "  return float4(col, base.a);\n"
 +    "}\n";
 +
@@ -63828,7 +64055,7 @@ index 00000000..1e14562d
 +    ID3D12Device* dev = s_d3d.device;
 +    if (!dev) { dxr_fail("no device"); return 0; }
 +    char why[256] = "unknown";
-+    ID3DBlob *cs = NULL, *at = NULL, *err = NULL, *sig = NULL;
++    ID3DBlob *cs = NULL, *vol = NULL, *at = NULL, *err = NULL, *sig = NULL;
 +
 +    D3D12_FEATURE_DATA_D3D12_OPTIONS5 opt5 = {0};
 +    if (FAILED(dev->lpVtbl->CheckFeatureSupport(dev, D3D12_FEATURE_D3D12_OPTIONS5, &opt5, sizeof opt5)) ||
@@ -63845,6 +64072,15 @@ index 00000000..1e14562d
 +                                "rsx_dxr_trace", "cs_6_5", D3DCOMPILE_OPTIMIZATION_LEVEL3, &cs, &err);
 +    if (FAILED(hr) || !cs) {
 +        snprintf(why, sizeof why, "cs_6_5 compile failed 0x%08lX: %.160s", (unsigned long)hr,
++                 err ? (const char*)err->lpVtbl->GetBufferPointer(err) : "");
++        goto done;
++    }
++    if (err) { err->lpVtbl->Release(err); err = NULL; }
++
++    hr = shader_compile(k_dxr_vol_hlsl, sizeof(k_dxr_vol_hlsl) - 1,
++                        "rsx_dxr_vol", "cs_6_5", D3DCOMPILE_OPTIMIZATION_LEVEL3, &vol, &err);
++    if (FAILED(hr) || !vol) {
++        snprintf(why, sizeof why, "vol cs_6_5 compile failed 0x%08lX: %.160s", (unsigned long)hr,
 +                 err ? (const char*)err->lpVtbl->GetBufferPointer(err) : "");
 +        goto done;
 +    }
@@ -63912,6 +64148,39 @@ index 00000000..1e14562d
 +        if (FAILED(hr)) { snprintf(why, sizeof why, "cs pso failed 0x%08lX", (unsigned long)hr); goto done; }
 +    }
 +
++    /* Volumetric CS root sig: b0 CBV, t0 TLAS SRV, t1..t3 SRVs (3), u0 UAV (1). */
++    {
++        D3D12_DESCRIPTOR_RANGE r_srv = { D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 3, 1, 0, 0 };
++        D3D12_DESCRIPTOR_RANGE r_uav = { D3D12_DESCRIPTOR_RANGE_TYPE_UAV, 1, 0, 0, 0 };
++        D3D12_ROOT_PARAMETER rp[4] = {{0}, {0}, {0}, {0}};
++        rp[0].ParameterType = D3D12_ROOT_PARAMETER_TYPE_CBV;
++        rp[0].Descriptor.ShaderRegister = 0; rp[0].ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
++        rp[1].ParameterType = D3D12_ROOT_PARAMETER_TYPE_SRV;
++        rp[1].Descriptor.ShaderRegister = 0; rp[1].ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
++        rp[2].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
++        rp[2].DescriptorTable.NumDescriptorRanges = 1; rp[2].DescriptorTable.pDescriptorRanges = &r_srv;
++        rp[2].ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
++        rp[3].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
++        rp[3].DescriptorTable.NumDescriptorRanges = 1; rp[3].DescriptorTable.pDescriptorRanges = &r_uav;
++        rp[3].ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
++        D3D12_ROOT_SIGNATURE_DESC rd = { 4, rp, 2, ss, D3D12_ROOT_SIGNATURE_FLAG_NONE };
++        hr = D3D12SerializeRootSignature(&rd, D3D_ROOT_SIGNATURE_VERSION_1, &sig, &err);
++        if (SUCCEEDED(hr))
++            hr = dev->lpVtbl->CreateRootSignature(dev, 0, sig->lpVtbl->GetBufferPointer(sig),
++                                                  sig->lpVtbl->GetBufferSize(sig),
++                                                  &IID_ID3D12RootSignature, (void**)&s_dxr.vol_rs);
++        if (sig) { sig->lpVtbl->Release(sig); sig = NULL; }
++        if (err) { err->lpVtbl->Release(err); err = NULL; }
++        if (FAILED(hr)) { snprintf(why, sizeof why, "vol root sig failed 0x%08lX", (unsigned long)hr); goto done; }
++
++        D3D12_COMPUTE_PIPELINE_STATE_DESC cpd = {0};
++        cpd.pRootSignature = s_dxr.vol_rs;
++        cpd.CS.pShaderBytecode = vol->lpVtbl->GetBufferPointer(vol);
++        cpd.CS.BytecodeLength  = vol->lpVtbl->GetBufferSize(vol);
++        hr = dev->lpVtbl->CreateComputePipelineState(dev, &cpd, &IID_ID3D12PipelineState, (void**)&s_dxr.vol_pso);
++        if (FAILED(hr)) { snprintf(why, sizeof why, "vol pso failed 0x%08lX", (unsigned long)hr); goto done; }
++    }
++
 +    /* A-Trous CS root sig: 8 root constants (b0), t0..t3 SRVs (4), u0..u1 UAVs (2), s0 point. */
 +    {
 +        D3D12_STATIC_SAMPLER_DESC s_pnt = ss[1]; s_pnt.ShaderRegister = 0;
@@ -63945,9 +64214,9 @@ index 00000000..1e14562d
 +        if (FAILED(hr)) { snprintf(why, sizeof why, "at pso failed 0x%08lX", (unsigned long)hr); goto done; }
 +    }
 +
-+    /* Composite PS root sig: b0 CBV, t0..t3 SRVs (4). */
++    /* Composite PS root sig: b0 CBV, t0..t4 SRVs (5). */
 +    {
-+        D3D12_DESCRIPTOR_RANGE r_srv = { D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 4, 0, 0, 0 };
++        D3D12_DESCRIPTOR_RANGE r_srv = { D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 5, 0, 0, 0 };
 +        D3D12_ROOT_PARAMETER rp[2] = {{0}, {0}};
 +        rp[0].ParameterType = D3D12_ROOT_PARAMETER_TYPE_CBV;
 +        rp[0].Descriptor.ShaderRegister = 0; rp[0].ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
@@ -64035,7 +64304,7 @@ index 00000000..1e14562d
 +            { snprintf(why, sizeof why, "inst_buf failed"); goto done; }
 +        s_dxr.inst_buf->lpVtbl->Map(s_dxr.inst_buf, 0, &rr, (void**)&s_dxr.inst_map);
 +
-+        bd.Width = 2048; bd.Flags = D3D12_RESOURCE_FLAG_NONE;
++        bd.Width = 4096; bd.Flags = D3D12_RESOURCE_FLAG_NONE;
 +        if (FAILED(dev->lpVtbl->CreateCommittedResource(dev, &hp_up, D3D12_HEAP_FLAG_NONE, &bd,
 +                D3D12_RESOURCE_STATE_GENERIC_READ, NULL, &IID_ID3D12Resource, (void**)&s_dxr.cb)))
 +            { snprintf(why, sizeof why, "cb failed"); goto done; }
@@ -64078,6 +64347,7 @@ index 00000000..1e14562d
 +
 +done:
 +    if (cs) cs->lpVtbl->Release(cs);
++    if (vol) vol->lpVtbl->Release(vol);
 +    if (at) at->lpVtbl->Release(at);
 +    if (err) err->lpVtbl->Release(err);
 +    if (sig) sig->lpVtbl->Release(sig);
@@ -64121,12 +64391,15 @@ index 00000000..1e14562d
 +    const float sc = rt_trace_scale();
 +    const u32 tw = (u32)(w * sc + 0.5f) < 64u ? 64u : (u32)(w * sc + 0.5f);
 +    const u32 th = (u32)(h * sc + 0.5f) < 64u ? 64u : (u32)(h * sc + 0.5f);
++    const u32 vw = (w / 4u) < 64u ? 64u : (w / 4u);
++    const u32 vh = (h / 4u) < 36u ? 36u : (h / 4u);
 +    if (s_dxr.out && s_dxr.w == w && s_dxr.h == h && s_dxr.tw == tw && s_dxr.th == th && s_dxr.fmt == fmt)
 +        return 1;
 +    for (int i = 0; i < 2; i++) {
 +        if (s_dxr.trace0[i])  { off_rt_defer_release(s_dxr.trace0[i]);  s_dxr.trace0[i]  = NULL; }
 +        if (s_dxr.trace1[i])  { off_rt_defer_release(s_dxr.trace1[i]);  s_dxr.trace1[i]  = NULL; }
 +        if (s_dxr.moments[i]) { off_rt_defer_release(s_dxr.moments[i]); s_dxr.moments[i] = NULL; }
++        if (s_dxr.vol[i])     { off_rt_defer_release(s_dxr.vol[i]);     s_dxr.vol[i]     = NULL; }
 +    }
 +    if (s_dxr.atrous0)  { off_rt_defer_release(s_dxr.atrous0);  s_dxr.atrous0  = NULL; }
 +    if (s_dxr.atrous1)  { off_rt_defer_release(s_dxr.atrous1);  s_dxr.atrous1  = NULL; }
@@ -64161,6 +64434,13 @@ index 00000000..1e14562d
 +            D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, NULL, &IID_ID3D12Resource, (void**)&s_dxr.atrousB1)))
 +        return 0;
 +
++    td.Width = vw; td.Height = vh;
++    for (int i = 0; i < 2; i++) {
++        if (FAILED(dev->lpVtbl->CreateCommittedResource(dev, &hp, D3D12_HEAP_FLAG_NONE, &td,
++                D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, NULL, &IID_ID3D12Resource, (void**)&s_dxr.vol[i])))
++            return 0;
++    }
++
 +    td.Width = w; td.Height = h; td.Format = (DXGI_FORMAT)fmt;
 +    td.Flags = D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
 +    D3D12_CLEAR_VALUE cv = {0}; cv.Format = (DXGI_FORMAT)fmt;
@@ -64171,7 +64451,7 @@ index 00000000..1e14562d
 +    D3D12_CPU_DESCRIPTOR_HANDLE rtv;
 +    s_dxr.rtv_heap->lpVtbl->GetCPUDescriptorHandleForHeapStart(s_dxr.rtv_heap, &rtv);
 +    dev->lpVtbl->CreateRenderTargetView(dev, s_dxr.out, NULL, rtv);
-+    s_dxr.w = w; s_dxr.h = h; s_dxr.tw = tw; s_dxr.th = th; s_dxr.fmt = fmt;
++    s_dxr.w = w; s_dxr.h = h; s_dxr.tw = tw; s_dxr.th = th; s_dxr.vw = vw; s_dxr.vh = vh; s_dxr.fmt = fmt;
 +    s_dxr.hist_valid = 0;
 +    fprintf(stderr, "[dxr] targets %ux%u (trace %ux%u) format %u\n", w, h, tw, th, fmt);
 +    return 1;
@@ -64323,9 +64603,9 @@ index 00000000..1e14562d
 +    cl->lpVtbl->ResourceBarrier(cl, 1, &uavb);
 +    cl4->lpVtbl->Release(cl4);
 +
-+    /* 2. Fill per-parity CB (1024-byte slice). */
-+    float* cb = (float*)(s_dxr.cb_map + (par ? 1024 : 0));
-+    memset(cb, 0, 1024);
++    /* 2. Fill per-parity CB (2048-byte slice). */
++    float* cb = (float*)(s_dxr.cb_map + (par ? 2048 : 0));
++    memset(cb, 0, 2048);
 +    const u32 dw = (depth_res == s_depth_copy) ? depth_copy_w() : (s_mv_depth_w ? s_mv_depth_w : r->w);
 +    const u32 dh = (depth_res == s_depth_copy) ? depth_copy_h() : (s_mv_depth_h ? s_mv_depth_h : r->h);
 +    const int has_mv = (mv_ran && s_mv_tex != NULL) ? 1 : 0;
@@ -64377,7 +64657,21 @@ index 00000000..1e14562d
 +        memcpy(cb + 72 + ci * 4, s_dxr.cars[par][ci].pos, 16);
 +        memcpy(cb + 120 + ci * 4, s_dxr.cars[par][ci].dir, 16);
 +    }
-+    const u64 cb_va = s_dxr.cb->lpVtbl->GetGPUVirtualAddress(s_dxr.cb) + (par ? 1024ull : 0ull);
++    const u32 feat_mask2 =
++        (rt_env_int("RSX_RT_VOLUMETRIC",   1) ? 1u : 0u) |
++        (rt_env_int("RSX_RT_LAMPS",        1) ? 2u : 0u) |
++        (rt_env_int("RSX_RT_STUDIO_REFL",  1) ? 4u : 0u) |
++        (rt_env_int("RSX_RT_MULTI_BOUNCE", 1) ? 8u : 0u);
++    cb[168] = rt_env_float("RSX_RT_VOL_STRENGTH", 0.35f, 0.0f, 2.0f);
++    cb[169] = rt_env_float("RSX_RT_LAMP_STRENGTH", 1.15f, 0.0f, 3.0f);
++    cb[170] = (float)s_dxr.lamp_count[par];
++    cb[171] = (float)feat_mask2;
++    cb[172] = (float)s_dxr.vw; cb[173] = (float)s_dxr.vh; cb[174] = 0.0f; cb[175] = 0.0f;
++    for (u32 li = 0; li < s_dxr.lamp_count[par] && li < DXR_MAX_LAMPS; li++) {
++        memcpy(cb + 176 + li * 4, s_dxr.lamps[par][li].pos, 16);
++        memcpy(cb + 240 + li * 4, s_dxr.lamps[par][li].col, 16);
++    }
++    const u64 cb_va = s_dxr.cb->lpVtbl->GetGPUVirtualAddress(s_dxr.cb) + (par ? 2048ull : 0ull);
 +
 +    /* 3. Descriptor slice (48 descriptors per parity, 33 used):
 +     *   0..9:   Trace CS SRVs (color, depth, hist0, hist1, mv, mat_stat, mat_dyn, norm_stat, norm_dyn, histM)
@@ -64448,15 +64742,22 @@ index 00000000..1e14562d
 +    dev->lpVtbl->CreateShaderResourceView(dev, s_dxr.atrousB1, &sv, c); c.ptr += s_dxr.srv_inc;
 +    sv.Format = DXGI_FORMAT_R24_UNORM_X8_TYPELESS; dev->lpVtbl->CreateShaderResourceView(dev, depth_res, &sv, c); c.ptr += s_dxr.srv_inc;
 +    sv.Format = DXGI_FORMAT_R16G16B16A16_FLOAT; dev->lpVtbl->CreateShaderResourceView(dev, s_dxr.moments[cur_i], &sv, c); c.ptr += s_dxr.srv_inc;
-+    /* 29..32: Comp PS SRVs (reads final A-Trous output in atrous0/atrous1) */
++    /* 29..33: Comp PS SRVs (reads final A-Trous output + 1/4-res volumetrics) */
 +    sv.Format = (DXGI_FORMAT)r->dxgi; dev->lpVtbl->CreateShaderResourceView(dev, r->res, &sv, c); c.ptr += s_dxr.srv_inc;
 +    sv.Format = DXGI_FORMAT_R24_UNORM_X8_TYPELESS; dev->lpVtbl->CreateShaderResourceView(dev, depth_res, &sv, c); c.ptr += s_dxr.srv_inc;
 +    sv.Format = DXGI_FORMAT_R16G16B16A16_FLOAT; dev->lpVtbl->CreateShaderResourceView(dev, s_dxr.atrous0, &sv, c); c.ptr += s_dxr.srv_inc;
-+    dev->lpVtbl->CreateShaderResourceView(dev, s_dxr.atrous1, &sv, c);
++    dev->lpVtbl->CreateShaderResourceView(dev, s_dxr.atrous1, &sv, c); c.ptr += s_dxr.srv_inc;
++    dev->lpVtbl->CreateShaderResourceView(dev, s_dxr.vol[cur_i], &sv, c); c.ptr += s_dxr.srv_inc;
++    /* 34..36: Vol CS SRVs (color, depth, vol[prev]) */
++    sv.Format = (DXGI_FORMAT)r->dxgi; dev->lpVtbl->CreateShaderResourceView(dev, r->res, &sv, c); c.ptr += s_dxr.srv_inc;
++    sv.Format = DXGI_FORMAT_R24_UNORM_X8_TYPELESS; dev->lpVtbl->CreateShaderResourceView(dev, depth_res, &sv, c); c.ptr += s_dxr.srv_inc;
++    sv.Format = DXGI_FORMAT_R16G16B16A16_FLOAT; dev->lpVtbl->CreateShaderResourceView(dev, s_dxr.vol[prev_i], &sv, c); c.ptr += s_dxr.srv_inc;
++    /* 37: Vol CS UAV (vol[cur]) */
++    dev->lpVtbl->CreateUnorderedAccessView(dev, s_dxr.vol[cur_i], NULL, &uv, c);
 +
-+    /* 4. Pass 1: Hardware DXR RayQuery dispatch. */
++    /* 4. Pass 1: Hardware DXR RayQuery dispatch + Pass 1b: 1/4-Res Volumetrics. */
 +    off_rt_transition(rt, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
-+    D3D12_RESOURCE_BARRIER b[6] = {{0}};
++    D3D12_RESOURCE_BARRIER b[7] = {{0}};
 +    int nb = 0;
 +    b[nb].Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
 +    b[nb].Transition.pResource = depth_res; b[nb].Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
@@ -64472,6 +64773,10 @@ index 00000000..1e14562d
 +    b[nb].Transition.StateAfter  = D3D12_RESOURCE_STATE_UNORDERED_ACCESS; nb++;
 +    b[nb].Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
 +    b[nb].Transition.pResource = s_dxr.moments[cur_i]; b[nb].Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
++    b[nb].Transition.StateBefore = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
++    b[nb].Transition.StateAfter  = D3D12_RESOURCE_STATE_UNORDERED_ACCESS; nb++;
++    b[nb].Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
++    b[nb].Transition.pResource = s_dxr.vol[cur_i]; b[nb].Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
 +    b[nb].Transition.StateBefore = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
 +    b[nb].Transition.StateAfter  = D3D12_RESOURCE_STATE_UNORDERED_ACCESS; nb++;
 +    if (has_mv) {
@@ -64492,6 +64797,18 @@ index 00000000..1e14562d
 +    D3D12_GPU_DESCRIPTOR_HANDLE g_uav = gh; g_uav.ptr += 10ull * s_dxr.srv_inc;
 +    cl->lpVtbl->SetComputeRootDescriptorTable(cl, 3, g_uav);
 +    cl->lpVtbl->Dispatch(cl, gx, gy, 1);
++
++    /* Pass 1b: 1/4-Res Volumetric God-Rays & Headlight Beams */
++    cl->lpVtbl->SetComputeRootSignature(cl, s_dxr.vol_rs);
++    cl->lpVtbl->SetPipelineState(cl, s_dxr.vol_pso);
++    cl->lpVtbl->SetComputeRootConstantBufferView(cl, 0, cb_va);
++    cl->lpVtbl->SetComputeRootShaderResourceView(cl, 1, tlas_desc.DestAccelerationStructureData);
++    D3D12_GPU_DESCRIPTOR_HANDLE g_vs = gh, g_vu = gh;
++    g_vs.ptr += 34ull * s_dxr.srv_inc;
++    g_vu.ptr += 37ull * s_dxr.srv_inc;
++    cl->lpVtbl->SetComputeRootDescriptorTable(cl, 2, g_vs);
++    cl->lpVtbl->SetComputeRootDescriptorTable(cl, 3, g_vu);
++    cl->lpVtbl->Dispatch(cl, (s_dxr.vw + 7u) / 8u, (s_dxr.vh + 7u) / 8u, 1);
 +
 +    /* 5. Pass 2: Non-destructive 3-Pass SVGF Variance-Guided A-Trous Wavelet Denoiser (steps 1, 2, 4). */
 +    cl->lpVtbl->SetComputeRootSignature(cl, s_dxr.at_rs);
@@ -64544,6 +64861,11 @@ index 00000000..1e14562d
 +    b[nb].Transition.pResource = s_dxr.atrous1;
 +    b[nb].Transition.StateBefore = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
 +    b[nb].Transition.StateAfter  = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE; nb++;
++    b[nb].Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
++    b[nb].Transition.pResource = s_dxr.vol[cur_i];
++    b[nb].Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
++    b[nb].Transition.StateBefore = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
++    b[nb].Transition.StateAfter  = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE; nb++;
 +    b[nb].Transition.pResource = depth_res;
 +    b[nb].Transition.StateBefore = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
 +    b[nb].Transition.StateAfter  = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE; nb++;
@@ -64582,7 +64904,12 @@ index 00000000..1e14562d
 +    b[2].Transition.pResource = s_dxr.atrous1;
 +    b[2].Transition.StateBefore = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
 +    b[2].Transition.StateAfter  = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
-+    cl->lpVtbl->ResourceBarrier(cl, 3, b);
++    b[3].Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
++    b[3].Transition.pResource = s_dxr.vol[cur_i];
++    b[3].Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
++    b[3].Transition.StateBefore = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
++    b[3].Transition.StateAfter  = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
++    cl->lpVtbl->ResourceBarrier(cl, 4, b);
 +    off_rt_transition(rt, D3D12_RESOURCE_STATE_COPY_DEST);
 +    cl->lpVtbl->CopyResource(cl, r->res, s_dxr.out);
 +    off_rt_transition(rt, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
@@ -64624,6 +64951,7 @@ index 00000000..1e14562d
 +        if (s_dxr.trace0[i])    { s_dxr.trace0[i]->lpVtbl->Release(s_dxr.trace0[i]);       s_dxr.trace0[i]    = NULL; }
 +        if (s_dxr.trace1[i])    { s_dxr.trace1[i]->lpVtbl->Release(s_dxr.trace1[i]);       s_dxr.trace1[i]    = NULL; }
 +        if (s_dxr.moments[i])   { s_dxr.moments[i]->lpVtbl->Release(s_dxr.moments[i]);     s_dxr.moments[i]   = NULL; }
++        if (s_dxr.vol[i])       { s_dxr.vol[i]->lpVtbl->Release(s_dxr.vol[i]);             s_dxr.vol[i]       = NULL; }
 +    }
 +    if (s_dxr.atrous0)  { s_dxr.atrous0->lpVtbl->Release(s_dxr.atrous0);   s_dxr.atrous0  = NULL; }
 +    if (s_dxr.atrous1)  { s_dxr.atrous1->lpVtbl->Release(s_dxr.atrous1);   s_dxr.atrous1  = NULL; }
@@ -64642,6 +64970,8 @@ index 00000000..1e14562d
 +    }
 +    if (s_dxr.cs_pso) { s_dxr.cs_pso->lpVtbl->Release(s_dxr.cs_pso); s_dxr.cs_pso = NULL; }
 +    if (s_dxr.cs_rs) { s_dxr.cs_rs->lpVtbl->Release(s_dxr.cs_rs); s_dxr.cs_rs = NULL; }
++    if (s_dxr.vol_pso) { s_dxr.vol_pso->lpVtbl->Release(s_dxr.vol_pso); s_dxr.vol_pso = NULL; }
++    if (s_dxr.vol_rs) { s_dxr.vol_rs->lpVtbl->Release(s_dxr.vol_rs); s_dxr.vol_rs = NULL; }
 +    if (s_dxr.at_pso) { s_dxr.at_pso->lpVtbl->Release(s_dxr.at_pso); s_dxr.at_pso = NULL; }
 +    if (s_dxr.at_rs) { s_dxr.at_rs->lpVtbl->Release(s_dxr.at_rs); s_dxr.at_rs = NULL; }
 +    if (s_dxr.ps_rs) { s_dxr.ps_rs->lpVtbl->Release(s_dxr.ps_rs); s_dxr.ps_rs = NULL; }
