@@ -10,6 +10,7 @@
   - **Live-verified on 01.04 (`dxr_race.menu1.png`, `dxr_race.menu3.png`, `dxr_fast2`):**
     - Extracted GT5's real per-track sun vector from `st->vertex_constants[466]` (`c466`), auto-detected indoor showrooms (`zonly_draws < 4` → soft studio softbox GI + tight 3.2 m contact AO without harsh sun shadow) vs outdoor tracks (`zonly_draws >= 4` → full sun shadows with cool sky-blue shadow fill), and upgraded Pass 2 to a 5×5 depth-guided bilateral denoiser.
     - Eliminated write-combined upload-heap readbacks and added a 4096-slot object-space decoded-mesh cache (`key = base_res, nverts, type, stride, first/last idx`, independent of `M`), more than doubling in-race DXR performance from ~23–28 FPS (`116 frames / 5 s`) to **50.4 FPS (`252 frames / 5 s`)** with 72K–131K triangles in the live GPU BLAS/TLAS.
+    - Added HDR-calibrated upper-sky sampling (`dayFactor = smoothstep(0.015, 0.12, skyLuma)`) for Day / Dusk / Night adaptation, 1-bounce world-space emissive/coloured GI (reprojecting DXR hit points via `curVP` into HDR `tColor` so streetlamps, headlights, tail lights, and trackside banners bounce real coloured light), and 1-ray hardware DXR world-space glossy car-paint reflections (packed into `trace1.gba`, `RSX_RT_REFL_STRENGTH` default `0.42`, keeping dry tarmac matte via `flatGround`). Live-verified on Special Stage Route 5 Night (`-Tab 2 -Track 7`, `ssr5_gi_dxr.menu2.png`/`menu3.png`) with identical frame pacing to `RSX_RT=0`.
 
 **2026-12-21, Stage 1 Experimental Ray Tracing (`RSX_RT=0|1|2`, default `0` off).**
 
