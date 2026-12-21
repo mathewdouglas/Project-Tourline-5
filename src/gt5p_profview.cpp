@@ -355,8 +355,12 @@ DWORD WINAPI view_thread(LPVOID)
         f3_was = f3;
         SHORT f8_key = GetAsyncKeyState(VK_F8);
         int f8 = (f8_key & 0x8000) != 0;
-        if (((f8_key & 1) || (f8 && !f8_was)) && s_shown && GetForegroundWindow() == s_game)
-            gt5p_debug_request(s_game);
+        {
+            static int f8_any = -1;
+            if (f8_any < 0) { const char* e = getenv("GT5P_F8_ANYTIME"); f8_any = !(e && e[0] == '0'); }
+            if (((f8_key & 1) || (f8 && !f8_was)) && (s_shown || f8_any) && GetForegroundWindow() == s_game)
+                gt5p_debug_request(s_game);
+        }
         f8_was = f8;
         ULONGLONG t = GetTickCount64();
         if (t - last_sample >= 1000) { sample_threads(); last_sample = t; }

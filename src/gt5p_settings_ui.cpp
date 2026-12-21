@@ -3128,6 +3128,24 @@ DWORD WINAPI ui_thread(LPVOID)
         }
         f1_was = f1;
 
+        /* F4 toggles Ray Tracing live (Off <-> last active mode, default DXR).
+         * Skipped if the user bound the game-speed hotkey to F4. GT5P_RT_HOTKEY=0 disables. */
+        static int f4_was = 0, f4_last_rt = 3;
+        if (s_edit.ray_tracing > 0) f4_last_rt = s_edit.ray_tracing;
+        const int f4 = (GetAsyncKeyState(VK_F4) & 0x8000) != 0;
+        {
+            static int rt_hk = -1;
+            if (rt_hk < 0) { const char* e = getenv("GT5P_RT_HOTKEY"); rt_hk = !(e && e[0] == '0'); }
+            if (rt_hk && f4 && !f4_was && game_fg && !s_open && !s_quit &&
+                InterlockedCompareExchange(&s_speed_key, 0, 0) != VK_F4) {
+                const int next_rt = s_edit.ray_tracing ? 0 : (f4_last_rt > 0 ? f4_last_rt : 3);
+                s_edit.ray_tracing = next_rt;
+                rsx_d3d12_set_rt(next_rt);
+                fprintf(stderr, "[rt] F4 hotkey -> %d\n", next_rt);
+            }
+        }
+        f4_was = f4;
+
         /* Overlay and quit question: the keyboard and mouse while the game
          * window has the focus, a held arrow repeating. A key already held
          * when either opens (the Escape that asked) is not a press. */

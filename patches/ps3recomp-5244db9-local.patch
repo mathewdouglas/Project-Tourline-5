@@ -62549,10 +62549,10 @@ index 00000000..44b114be
 +}
 diff --git a/libs/video/rsx_rt_dxr.h b/libs/video/rsx_rt_dxr.h
 new file mode 100644
-index 00000000..8da6eb5d
+index 00000000..e7a5e970
 --- /dev/null
 +++ b/libs/video/rsx_rt_dxr.h
-@@ -0,0 +1,1760 @@
+@@ -0,0 +1,1762 @@
 +/*
 + * Stage 2+ Experimental Hardware DXR 1.1 Ray Tracing (RSX_RT=3).
 + *
@@ -63154,7 +63154,7 @@ index 00000000..8da6eb5d
 +    "  float noise1 = ign(float2(tid.xy), params.y);\n"
 +    "  float noise2 = ign(float2(tid.xy) + float2(23.0f, 41.0f), params.y);\n"
 +    "  float bias = clamp(0.0022f * dist + 0.035f, 0.035f, 0.40f);\n"
-+    "  float3 orig = P + N * bias;\n"
++    "  float3 orig = P + N * bias - V * (bias * 0.45f);\n"
 +    "  bool isOutdoor = (params.x > 0.5f);\n"
 +    "\n"
 +    "  /* Primary RayQuery material lookup: restrict glossy reflections to dynamic\n"
@@ -63208,7 +63208,8 @@ index 00000000..8da6eb5d
 +    "        float rad = sqrt((float(i) + noise2) * 0.25f) * sunCone;\n"
 +    "        float3 sdir = normalize(L + (sT * cos(ang) + sB * sin(ang)) * rad);\n"
 +    "        float ht; uint hm;\n"
-+    "        if (!trace_any_hit(orig, sdir, 0.04f, 240.0f, ht, hm)) sunVis += 0.25f;\n"
++    "        float shTmin = (primGloss > 0.5f) ? 0.22f : 0.05f;\n"
++    "        if (!trace_any_hit(orig, sdir, shTmin, 240.0f, ht, hm)) sunVis += 0.25f;\n"
 +    "      }\n"
 +    "      sunVis = lerp(1.0f, sunVis, smoothstep(0.01f, 0.14f, ndotl) * dayFactor);\n"
 +    "    } else {\n"
@@ -63231,9 +63232,10 @@ index 00000000..8da6eb5d
 +    "    float sinT = sqrt(max(0.0f, 1.0f - cosT * cosT));\n"
 +    "    float3 hdir = normalize(nT * (cos(ang) * sinT) + nB * (sin(ang) * sinT) + N * cosT);\n"
 +    "    float ht; uint hm;\n"
-+    "    if (trace_any_hit(orig, hdir, max(0.06f, bias * 0.8f), aoRange, ht, hm)) {\n"
++    "    float aoTmin = (primGloss > 0.5f) ? max(0.16f, bias * 1.8f) : max(0.06f, bias * 0.8f);\n"
++    "    if (trace_any_hit(orig, hdir, aoTmin, aoRange, ht, hm)) {\n"
 +    "      /* Tight contact darkening curve so crevices pop without darkening whole interiors */\n"
-+    "      aoVis += smoothstep(0.08f, min(aoRange * 0.35f, 2.2f), ht) / float(GI_RAYS);\n"
++    "      aoVis += smoothstep(aoTmin, min(aoRange * 0.35f, 2.2f), ht) / float(GI_RAYS);\n"
 +    "      float bounceAtt = 1.0f - saturate(ht / aoRange);\n"
 +    "      float3 hitP = orig + hdir * ht;\n"
 +    "      float2 hitUV;\n"
