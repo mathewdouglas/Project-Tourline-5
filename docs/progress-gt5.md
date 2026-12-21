@@ -1,5 +1,10 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-22, Rain white dotted lines / horizontal dashes fixed via offscreen-RT `TEXTURE_CONTROL1` component remap (`RSX_OFFRT_REMAP=1`, rollback `RSX_OFFRT_REMAP=0`).**
+
+- **Root cause (proven via RenderDoc `rain_frame7719.rdc` `PixelHistory`):** GT5's rain/tire-spray soft-particle pass (`256x144` low-res buffer `74301` composited at `1920x1080`) samples a `256x144` offscreen packed-depth target (`74303`), populated from hardware `D24S8` by `rsx_dz0` as `(R=mid, G=lo, B=0, A=hi)`. The soft-particle shader unpacks depth via `dot(tex.rgb, {255/256, 255/65536, 255/16777216})` and relies on `TEXTURE_CONTROL1` (`ctrl1`) to swizzle `(A, R, G) -> (R, G, B)`. Both offscreen-RT SRV bind sites in `libs/video/rsx_d3d12_backend.c` hardcoded `D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING`, dropping `hi` (`A`) and treating the wrapping `mid` byte (`R`) as the high depth byte — clipping away normal rain spray everywhere except the thin 1-pixel `mid >= 0.984` depth-wrap contours, which flashed through as horizontal white dashes and dotted lines.
+- **Fix (`libs/video/rsx_d3d12_backend.c`, rollback `RSX_OFFRT_REMAP=0`):** apply `rsx_remap_to_d3d(dr->tex[_u].ctrl1, 0x85u)` to RGBA8-class offscreen-RT SRVs at both bind sites (leaving float/half-float targets and identity `0xAAE4` remaps unchanged).
+
 **2026-12-22, DXR showroom NaN black-artifact fix & night volumetric headlight bloom tuning (`v7_26`, `v7_34`).**
 
 - **Showroom pitch-black NaN patches (`v7_26.png`, Xanavi Nismo Z, `libs/video/rsx_rt_dxr.h`):** guarded all `pow()` bases with `max(..., 1e-4f)` (including `pow(1.0f - abs(R.y), ...)` which produced `NaN` when float precision gave `abs(R.y) > 1.0f`) and added `all(isfinite(...))` sanitizers before writing `cur0`, `cur1`, `variance`, `m1`, `m2`, and `volSum` to `R16G16B16A16_FLOAT` UAVs so a single `NaN` can no longer spread through temporal history and À-Trous into solid black shapes.
