@@ -1,5 +1,10 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-22, Upscaled 256×144 rain-spray/smoke buffer (`RSX_PARTICLE_SCALE=4`) & DXR 75 m LOD seam / sky-cable silhouette fix.**
+
+- **4× resolution rain spray & tire smoke (`libs/video/rsx_d3d12_backend.c`, `RSX_PARTICLE_SCALE=4` default -> `1024x576`, rollback `RSX_PARTICLE_SCALE=1`):** GT5 renders soft-particle rain spray and tire smoke (and its matching packed-depth target) at `256x144` (`1/7.5` of 1080p), producing blocky stairstep edges around cars in rain and smoke. Extended `rs_guest_scaled` / `uw_host_w` / `uw_host_h` / `rs_host_scaled` / `uw_guest_w` / `uw_guest_h` to scale `(256, 144)` targets by `RSX_PARTICLE_SCALE` (`1024x576`, 16× pixel count) with automatic viewport/scissor/WPOS scaling and zero shader changes.
+- **DXR distance LOD seam & bridge-cable dot fix (`libs/video/rsx_rt_dxr.h`):** replaced the hard `dist < 75.0f` primary `RayQuery` cliff (which snapped `N`, `orig`, and `slopeBias` at 75 m, creating a sharp horizontal LOD line across the road) with a C1-smooth `primFade = 1.0f - smoothstep(45.0f, 75.0f, dist)` blend; added a smooth `75–110 m` fade on ReSTIR emissive GI; and attenuated AO/GI on thin sky-adjacent silhouettes (`sample_depth >= 0.9985f` neighbors) to prevent dark dot smudging on overhead bridge cables.
+
 **2026-12-22, Native mouse pointer polish: wheel-only listbox scrolling, popups/sliders & seamless D-pad hand-back (`src/gt5p_mouse.cpp`, rollbacks `GT5P_MOUSE_HOVER_SCROLL=1`, `GT5P_MOUSE_IDLE_FOLLOW=0`).**
 
 - **Wheel-only scrolling in `mListBox`/`mListBox3D`/`mIconBox` (rollback `GT5P_MOUSE_HOVER_SCROLL=1`):** stopped calling `setFocusIndex()` on bare cursor hover in `rc_render_hook()` (which caused a runaway scroll feedback loop in the Garage / Car lists as moving a few pixels shifted new rows under the cursor). Lists now scroll strictly via the mouse wheel, and left-clicking any visible item snaps `setFocusIndex()` to that item (`s_nat_click_snap`) before pressing Cross.
