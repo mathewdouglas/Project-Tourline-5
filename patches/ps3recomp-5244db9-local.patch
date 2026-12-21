@@ -62550,10 +62550,10 @@ index 00000000..44b114be
 +}
 diff --git a/libs/video/rsx_rt_dxr.h b/libs/video/rsx_rt_dxr.h
 new file mode 100644
-index 00000000..7985af7b
+index 00000000..efadaea9
 --- /dev/null
 +++ b/libs/video/rsx_rt_dxr.h
-@@ -0,0 +1,2481 @@
+@@ -0,0 +1,2491 @@
 +/*
 + * Stage 2+ Experimental Hardware DXR 1.1 Ray Tracing (RSX_RT=3).
 + *
@@ -63498,7 +63498,9 @@ index 00000000..7985af7b
 +    "  float aoVis = 0.0f;\n"
 +    "  float3 giCol = float3(0, 0, 0);\n"
 +    "  float aoRange = isOutdoor ? lerp(5.0f, 9.0f, dayFactor) : 2.8f;\n"
++    "  bool doGi = (tuning.y > 0.001f);\n"
 +    "  int giRays = adaptRays ? ((dist > 110.0f) ? 2 : ((dist > 45.0f) ? 3 : 6)) : 6;\n"
++    "  if (!doGi) giRays = min(giRays, 4);\n"
 +    "  float invGi = 1.0f / float(giRays);\n"
 +    "  for (int r = 0; r < giRays; r++) {\n"
 +    "    float ang = (float(r) + noise1) * (2.0f * PI * invGi);\n"
@@ -63511,34 +63513,38 @@ index 00000000..7985af7b
 +    "    if (trace_any_hit(orig, hdir, aoTmin, aoRange, ht, hm)) {\n"
 +    "      /* Tight contact darkening curve so crevices pop without darkening whole interiors */\n"
 +    "      aoVis += smoothstep(aoTmin, min(aoRange * 0.35f, 2.2f), ht) * invGi;\n"
-+    "      float bounceAtt = 1.0f - saturate(ht / aoRange);\n"
-+    "      float3 hitP = orig + hdir * ht;\n"
-+    "      float2 hitUV;\n"
-+    "      float3 offBounce = unpack_albedo(hm) * lerp(0.18f, 0.78f, dayFactor);\n"
-+    "      if ((featMask2 & 8u) != 0u) offBounce += unpack_albedo(hm) * skyTint * 0.35f;\n"
-+    "      float3 bounceCol = offBounce;\n"
-+    "      if (world_to_uv(hitP, hitUV)) {\n"
-+    "        float2 bedge = smoothstep(0.01f, 0.12f, hitUV) * smoothstep(0.99f, 0.88f, hitUV);\n"
-+    "        float3 sc = tColor.SampleLevel(sLin, hitUV, 0).rgb;\n"
-+    "        float scLuma = dot(sc, float3(0.299f, 0.587f, 0.114f));\n"
-+    "        float emBoost = 1.0f + lerp(1.2f, 0.35f, dayFactor) * smoothstep(0.60f, 1.40f, scLuma);\n"
-+    "        float3 onBounce = min(sc * emBoost, float3(1.8f, 1.8f, 1.8f));\n"
-+    "        /* 2nd-bounce GI: feed previous frame's indirect radiance back into bounce hits */\n"
-+    "        if ((featMask2 & 8u) != 0u && params.w > 0.5f) {\n"
-+    "          float3 prevGi = min(tHist0.SampleLevel(sLin, hitUV, 0).rgb, float3(1.2f, 1.2f, 1.2f));\n"
-+    "          onBounce += unpack_albedo(hm) * prevGi * 0.55f;\n"
++    "      if (doGi) {\n"
++    "        float bounceAtt = 1.0f - saturate(ht / aoRange);\n"
++    "        float3 hitP = orig + hdir * ht;\n"
++    "        float2 hitUV;\n"
++    "        float3 offBounce = unpack_albedo(hm) * lerp(0.18f, 0.78f, dayFactor);\n"
++    "        if ((featMask2 & 8u) != 0u) offBounce += unpack_albedo(hm) * skyTint * 0.35f;\n"
++    "        float3 bounceCol = offBounce;\n"
++    "        if (world_to_uv(hitP, hitUV)) {\n"
++    "          float2 bedge = smoothstep(0.01f, 0.12f, hitUV) * smoothstep(0.99f, 0.88f, hitUV);\n"
++    "          float3 sc = tColor.SampleLevel(sLin, hitUV, 0).rgb;\n"
++    "          float scLuma = dot(sc, float3(0.299f, 0.587f, 0.114f));\n"
++    "          float emBoost = 1.0f + lerp(1.2f, 0.35f, dayFactor) * smoothstep(0.60f, 1.40f, scLuma);\n"
++    "          float3 onBounce = min(sc * emBoost, float3(1.8f, 1.8f, 1.8f));\n"
++    "          /* 2nd-bounce GI: feed previous frame's indirect radiance back into bounce hits */\n"
++    "          if ((featMask2 & 8u) != 0u && params.w > 0.5f) {\n"
++    "            float3 prevGi = min(tHist0.SampleLevel(sLin, hitUV, 0).rgb, float3(1.2f, 1.2f, 1.2f));\n"
++    "            onBounce += unpack_albedo(hm) * prevGi * 0.55f;\n"
++    "          }\n"
++    "          bounceCol = lerp(offBounce, onBounce, bedge.x * bedge.y);\n"
 +    "        }\n"
-+    "        bounceCol = lerp(offBounce, onBounce, bedge.x * bedge.y);\n"
++    "        giCol += bounceCol * bounceAtt * lerp(0.75f, 0.45f + 0.75f * sunVis, dayFactor) * invGi;\n"
 +    "      }\n"
-+    "      giCol += bounceCol * bounceAtt * lerp(0.75f, 0.45f + 0.75f * sunVis, dayFactor) * invGi;\n"
 +    "    } else {\n"
 +    "      aoVis += invGi;\n"
-+    "      if (isOutdoor) {\n"
-+    "        float skyH = saturate(hdir.y * 0.8f + 0.25f);\n"
-+    "        giCol += lerp(skyTint * 0.75f, skyTint * 1.15f, skyH) * invGi;\n"
-+    "      } else {\n"
-+    "        float topW = smoothstep(0.25f, 0.90f, hdir.y);\n"
-+    "        giCol += lerp(float3(0.08f, 0.08f, 0.09f), float3(0.22f, 0.22f, 0.23f), topW) * invGi;\n"
++    "      if (doGi) {\n"
++    "        if (isOutdoor) {\n"
++    "          float skyH = saturate(hdir.y * 0.8f + 0.25f);\n"
++    "          giCol += lerp(skyTint * 0.75f, skyTint * 1.15f, skyH) * invGi;\n"
++    "        } else {\n"
++    "          float topW = smoothstep(0.25f, 0.90f, hdir.y);\n"
++    "          giCol += lerp(float3(0.08f, 0.08f, 0.09f), float3(0.22f, 0.22f, 0.23f), topW) * invGi;\n"
++    "        }\n"
 +    "      }\n"
 +    "    }\n"
 +    "  }\n"
@@ -64660,11 +64666,15 @@ index 00000000..7985af7b
 +    const int sun_is_vertical = (FR->ray.has_sun && fabsf(FR->ray.sun[0]) < 0.02f && fabsf(FR->ray.sun[2]) < 0.02f);
 +    const int is_outdoor = (FR->ray.zonly_draws >= 4u && !(sun_is_vertical && FR->ray.zonly_draws < 120u)) ? 1 : 0;
 +
++    const int dxr_tier = ray_on(); /* 3 = RT Shadows, 4 = RT Standard, 5 = RT Full */
++    const int want_refl = (dxr_tier >= 4) ? 1 : 0;
++    const int want_gi   = (dxr_tier >= 5) ? 1 : 0;
++
 +    cb[0] = (float)r->w; cb[1] = (float)r->h; cb[2] = (float)s_dxr.tw; cb[3] = (float)s_dxr.th;
 +    cb[4] = (float)is_outdoor; cb[5] = (float)(s_dxr.frame_idx & 0xFFFFu);
 +    cb[6] = (float)has_mv; cb[7] = (float)(s_dxr.hist_valid && (has_mv || s_dxr.has_prev_vp));
 +    cb[8]  = rt_env_float("RSX_RT_AO_STRENGTH", is_outdoor ? 0.82f : 0.88f, 0.0f, 1.5f);
-+    cb[9]  = rt_env_float("RSX_RT_GI_STRENGTH", is_outdoor ? 0.68f : 0.35f, 0.0f, 1.5f);
++    cb[9]  = want_gi ? rt_env_float("RSX_RT_GI_STRENGTH", is_outdoor ? 0.68f : 0.35f, 0.0f, 1.5f) : 0.0f;
 +    cb[10] = (float)rt_env_int("RSX_RT_DEBUG", 0);
 +    cb[11] = rt_env_float("RSX_RT_SHADOW_STRENGTH", 0.80f, 0.0f, 1.0f);
 +    cb[12] = (float)r->w / (float)(dw ? dw : 1u);
@@ -64690,14 +64700,14 @@ index 00000000..7985af7b
 +    memcpy(cb + 20, FR->ray.inv_vp, 64);
 +    memcpy(cb + 36, s_dxr.has_prev_vp ? s_dxr.prev_vp : FR->ray.vp, 64);
 +    memcpy(cb + 52, FR->ray.vp, 64);
-+    cb[68] = rt_env_float("RSX_RT_REFL_STRENGTH", 0.42f, 0.0f, 2.0f);
++    cb[68] = want_refl ? rt_env_float("RSX_RT_REFL_STRENGTH", 0.42f, 0.0f, 2.0f) : 0.0f;
 +    cb[69] = (float)s_dxr.car_count[par];
-+    cb[70] = rt_env_float("RSX_RT_HEADLIGHT_STRENGTH", 1.65f, 0.0f, 3.0f);
++    cb[70] = want_gi ? rt_env_float("RSX_RT_HEADLIGHT_STRENGTH", 1.65f, 0.0f, 3.0f) : 0.0f;
 +    const u32 feat_mask =
 +        (rt_env_int("RSX_RT_SMOOTH_NORMALS", 1) ? 1u  : 0u) |
-+        (rt_env_int("RSX_RT_EMISSIVE_GI",    1) ? 2u  : 0u) |
-+        (rt_env_int("RSX_RT_WET_ROAD",       1) ? 4u  : 0u) |
-+        (rt_env_int("RSX_RT_DUAL_LOBE",      1) ? 8u  : 0u) |
++        ((want_gi && rt_env_int("RSX_RT_EMISSIVE_GI", 1)) ? 2u  : 0u) |
++        ((want_refl && rt_env_int("RSX_RT_WET_ROAD", 1))  ? 4u  : 0u) |
++        ((want_refl && rt_env_int("RSX_RT_DUAL_LOBE", 1)) ? 8u  : 0u) |
 +        (rt_env_int("RSX_RT_SVGF_VARIANCE",  1) ? 16u : 0u);
 +    cb[71] = (float)feat_mask;
 +    for (u32 ci = 0; ci < s_dxr.car_count[par] && ci < DXR_MAX_CAR_LIGHTS; ci++) {
@@ -64705,13 +64715,13 @@ index 00000000..7985af7b
 +        memcpy(cb + 120 + ci * 4, s_dxr.cars[par][ci].dir, 16);
 +    }
 +    const u32 feat_mask2 =
-+        (rt_env_int("RSX_RT_VOLUMETRIC",    1) ? 1u  : 0u) |
-+        (rt_env_int("RSX_RT_LAMPS",         1) ? 2u  : 0u) |
-+        (rt_env_int("RSX_RT_STUDIO_REFL",   1) ? 4u  : 0u) |
-+        (rt_env_int("RSX_RT_MULTI_BOUNCE",  1) ? 8u  : 0u) |
-+        (rt_env_int("RSX_RT_ADAPTIVE_RAYS", 1) ? 16u : 0u);
-+    cb[168] = rt_env_float("RSX_RT_VOL_STRENGTH", 0.35f, 0.0f, 2.0f);
-+    cb[169] = rt_env_float("RSX_RT_LAMP_STRENGTH", 1.15f, 0.0f, 3.0f);
++        ((want_gi && rt_env_int("RSX_RT_VOLUMETRIC", 1))    ? 1u  : 0u) |
++        ((want_gi && rt_env_int("RSX_RT_LAMPS", 1))         ? 2u  : 0u) |
++        ((want_refl && rt_env_int("RSX_RT_STUDIO_REFL", 1)) ? 4u  : 0u) |
++        ((want_gi && rt_env_int("RSX_RT_MULTI_BOUNCE", 1))  ? 8u  : 0u) |
++        (rt_env_int("RSX_RT_ADAPTIVE_RAYS", 1)              ? 16u : 0u);
++    cb[168] = want_gi ? rt_env_float("RSX_RT_VOL_STRENGTH", 0.35f, 0.0f, 2.0f) : 0.0f;
++    cb[169] = want_gi ? rt_env_float("RSX_RT_LAMP_STRENGTH", 1.15f, 0.0f, 3.0f) : 0.0f;
 +    cb[170] = (float)s_dxr.lamp_count[par];
 +    cb[171] = (float)feat_mask2;
 +    cb[172] = (float)s_dxr.vw; cb[173] = (float)s_dxr.vh; cb[174] = 0.0f; cb[175] = 0.0f;
@@ -65037,10 +65047,10 @@ index 00000000..7985af7b
 +#endif /* RSX_RT_DXR_H */
 diff --git a/libs/video/rsx_rt_stage1.h b/libs/video/rsx_rt_stage1.h
 new file mode 100644
-index 00000000..12f431e0
+index 00000000..b022aa40
 --- /dev/null
 +++ b/libs/video/rsx_rt_stage1.h
-@@ -0,0 +1,899 @@
+@@ -0,0 +1,901 @@
 +/*
 + * Stage 1 Experimental Ray Tracing (RSX_RT=0|1|2, default 0 off).
 + *
@@ -65089,7 +65099,9 @@ index 00000000..12f431e0
 +        const char* e = getenv("RSX_RT");
 +        if (!e || !e[0] || e[0] == '0' || !_stricmp(e, "off")) s_rt_live = 0;
 +        else if (e[0] == '1' || !_stricmp(e, "ao") || !_stricmp(e, "rtao")) s_rt_live = 1;
-+        else if (e[0] == '3' || !_stricmp(e, "dxr")) s_rt_live = 3;
++        else if (e[0] == '3' || !_stricmp(e, "rt_shadows") || !_stricmp(e, "shadows")) s_rt_live = 3;
++        else if (e[0] == '4' || !_stricmp(e, "rt_standard") || !_stricmp(e, "standard")) s_rt_live = 4;
++        else if (e[0] == '5' || !_stricmp(e, "rt_full") || !_stricmp(e, "dxr")) s_rt_live = 5;
 +        else s_rt_live = 2;
 +    }
 +    return s_rt_failed ? 0 : s_rt_live;
@@ -65922,7 +65934,7 @@ index 00000000..12f431e0
 +void rsx_d3d12_set_rt(int mode)
 +{
 +    if (mode < 0) mode = 0;
-+    if (mode > 3) mode = 3;
++    if (mode > 5) mode = 5;
 +    if (s_rt_live == mode) return;
 +    s_rt_live = mode;
 +    s_rt.hist_valid = 0;

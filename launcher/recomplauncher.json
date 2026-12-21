@@ -215,6 +215,82 @@
       }
     },
     {
+      "id": "ray_tracing",
+      "label": "Ray Tracing (Experimental)",
+      "group": "Video",
+      "help": "Hardware DXR 1.1 ray tracing (RT Shadows, RT Standard, RT Full) or screen-space RT on any DirectX 12 GPU. Applies live in F1 (F4 toggles).",
+      "choices": [
+        {
+          "label": "Off",
+          "set": {
+            "video/ray_tracing": "\"off\""
+          }
+        },
+        {
+          "label": "Contact AO",
+          "set": {
+            "video/ray_tracing": "\"ao\""
+          }
+        },
+        {
+          "label": "AO + Reflections",
+          "set": {
+            "video/ray_tracing": "\"full\""
+          }
+        },
+        {
+          "label": "RT Shadows",
+          "set": {
+            "video/ray_tracing": "\"rt_shadows\""
+          }
+        },
+        {
+          "label": "RT Standard",
+          "set": {
+            "video/ray_tracing": "\"rt_standard\""
+          }
+        },
+        {
+          "label": "RT Full",
+          "set": {
+            "video/ray_tracing": "\"rt_full\""
+          }
+        }
+      ],
+      "defaults": {
+        "video/ray_tracing": "\"off\""
+      }
+    },
+    {
+      "id": "rt_quality",
+      "label": "Ray Tracing Quality",
+      "group": "Video",
+      "help": "Trace resolution for ray tracing: Performance (0.5x), Balanced (0.75x), or Ultra (1.0x native). Applies live in F1.",
+      "choices": [
+        {
+          "label": "Performance (0.5x)",
+          "set": {
+            "video/rt_quality": "\"performance\""
+          }
+        },
+        {
+          "label": "Balanced (0.75x)",
+          "set": {
+            "video/rt_quality": "\"balanced\""
+          }
+        },
+        {
+          "label": "Ultra (1.0x)",
+          "set": {
+            "video/rt_quality": "\"ultra\""
+          }
+        }
+      ],
+      "defaults": {
+        "video/rt_quality": "\"performance\""
+      }
+    },
+    {
       "id": "vsync",
       "label": "V-Sync",
       "group": "Video",

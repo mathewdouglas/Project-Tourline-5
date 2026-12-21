@@ -415,10 +415,11 @@ const std::vector<Item>& items()
           [](int v) { rsx_d3d12_set_fg_mode(v); gt5p_fpshud_set_fg_request(v); } },
         { L"VIDEO", L"Ray tracing (Experimental)",
           L"Experimental ray tracing on the 3D scene before the HUD (works with DLSS, FSR, or SMAA). "
-          L"Contact AO and AO + Reflections run on any DirectX 12 GPU. DXR Shadows + GI uses hardware "
-          L"DXR 1.1 RayQuery (RTX / RX 6000+) for soft sun shadows & world-space GI and replaces "
-          L"in-game shadow maps (falls back cleanly if unsupported). Off by default. Applies live.",
-          "RSX_RT", { {0, L"Off"}, {1, L"Contact AO"}, {2, L"AO + Reflections"}, {3, L"DXR Shadows + GI"} },
+          L"Contact AO and AO + Reflections run on any DirectX 12 GPU. RT Shadows (DXR shadows + AO), "
+          L"RT Standard (+ car, wet-road & studio reflections), and RT Full (+ 2-bounce GI, streetlamps "
+          L"& volumetric beams) use hardware DXR 1.1 (RTX / RX 6000+). Off by default. Applies live.",
+          "RSX_RT", { {0, L"Off"}, {1, L"Contact AO"}, {2, L"AO + Reflections"},
+                      {3, L"RT Shadows"}, {4, L"RT Standard"}, {5, L"RT Full"} },
           [](const UiSettings& s) { return s.ray_tracing; },
           [](UiSettings& s, int v) { s.ray_tracing = v; },
           [](int v) { rsx_d3d12_set_rt(v); } },
@@ -3147,7 +3148,7 @@ DWORD WINAPI ui_thread(LPVOID)
             if (rt_hk < 0) { const char* e = getenv("GT5P_RT_HOTKEY"); rt_hk = !(e && e[0] == '0'); }
             if (rt_hk && f4 && !f4_was && game_fg && !s_open && !s_quit &&
                 InterlockedCompareExchange(&s_speed_key, 0, 0) != VK_F4) {
-                const int next_rt = s_edit.ray_tracing ? 0 : (f4_last_rt > 0 ? f4_last_rt : 3);
+                const int next_rt = s_edit.ray_tracing ? 0 : (f4_last_rt > 0 ? f4_last_rt : 5);
                 s_edit.ray_tracing = next_rt;
                 rsx_d3d12_set_rt(next_rt);
                 fprintf(stderr, "[rt] F4 hotkey -> %d\n", next_rt);

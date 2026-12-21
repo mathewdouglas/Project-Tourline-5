@@ -441,9 +441,17 @@ void parse_into(const toml::table& tbl, Gt5pSettings& s)
     }
     if (auto n = tbl["video"]["ray_tracing"]) {
         const auto v = n.value<std::string>();
-        if (v && (*v == "off" || *v == "ao" || *v == "full" || *v == "dxr"))
-            s.ray_tracing = *v == "dxr" ? 3 : *v == "full" ? 2 : *v == "ao" ? 1 : 0;
-        else warn("video.ray_tracing must be \"off\", \"ao\", \"full\" or \"dxr\"; keeping the default");
+        if (v && (*v == "off" || *v == "ao" || *v == "full" ||
+                  *v == "rt_shadows" || *v == "shadows" ||
+                  *v == "rt_standard" || *v == "standard" ||
+                  *v == "rt_full" || *v == "dxr")) {
+            if (*v == "rt_full" || *v == "dxr") s.ray_tracing = 5;
+            else if (*v == "rt_standard" || *v == "standard") s.ray_tracing = 4;
+            else if (*v == "rt_shadows" || *v == "shadows") s.ray_tracing = 3;
+            else if (*v == "full") s.ray_tracing = 2;
+            else if (*v == "ao") s.ray_tracing = 1;
+            else s.ray_tracing = 0;
+        } else warn("video.ray_tracing must be \"off\", \"ao\", \"full\", \"rt_shadows\", \"rt_standard\" or \"rt_full\"; keeping the default");
     }
     if (auto n = tbl["video"]["rt_quality"]) {
         const auto v = n.value<std::string>();
@@ -654,7 +662,9 @@ void apply_env(const Gt5pSettings& s)
     if (s.frame_gen > 0 && s.frame_gen < 4) set_default_env("RSX_FG", kFgNames[s.frame_gen]);
     if (s.ray_tracing == 1) set_default_env("RSX_RT", "1");
     else if (s.ray_tracing == 2) set_default_env("RSX_RT", "2");
-    else if (s.ray_tracing >= 3) set_default_env("RSX_RT", "3");
+    else if (s.ray_tracing == 3) set_default_env("RSX_RT", "3");
+    else if (s.ray_tracing == 4) set_default_env("RSX_RT", "4");
+    else if (s.ray_tracing >= 5) set_default_env("RSX_RT", "5");
     if (s.rt_quality == 1) set_default_env("RSX_RT_QUALITY", "1");
     else if (s.rt_quality >= 2) set_default_env("RSX_RT_QUALITY", "2");
     if (s.ultrawide) set_default_env("GT5P_ULTRAWIDE", "1");
@@ -776,7 +786,9 @@ void reflect_env(Gt5pSettings& s)
     if (const char* e = getenv("RSX_RT")) {
         if (!e[0] || e[0] == '0' || !_stricmp(e, "off")) s.ray_tracing = 0;
         else if (e[0] == '1' || !_stricmp(e, "ao") || !_stricmp(e, "rtao")) s.ray_tracing = 1;
-        else if (e[0] == '3' || !_stricmp(e, "dxr")) s.ray_tracing = 3;
+        else if (e[0] == '3' || !_stricmp(e, "rt_shadows") || !_stricmp(e, "shadows")) s.ray_tracing = 3;
+        else if (e[0] == '4' || !_stricmp(e, "rt_standard") || !_stricmp(e, "standard")) s.ray_tracing = 4;
+        else if (e[0] == '5' || !_stricmp(e, "rt_full") || !_stricmp(e, "dxr")) s.ray_tracing = 5;
         else s.ray_tracing = 2;
     }
     if (const char* e = getenv("RSX_RT_QUALITY")) {
@@ -984,9 +996,10 @@ bool gt5p_settings_save(const Gt5pSettings& s, const std::string& path)
          "# \"off\", \"2x\", \"3x\" or \"4x\". [RSX_FG]\n"
          "frame_gen = \"" << kFgNames[s.frame_gen >= 0 && s.frame_gen < 4 ? s.frame_gen : 0] << "\"\n"
          "# Experimental ray tracing on the 3D scene before the HUD:\n"
-         "# \"off\" (default), \"ao\" (screen-space contact AO), \"full\" (AO + reflections)\n"
-         "# or \"dxr\" (hardware DXR 1.1 RT shadows + GI, replaces in-game shadows). [RSX_RT]\n"
-         "ray_tracing = \"" << (s.ray_tracing >= 3 ? "dxr" : s.ray_tracing == 2 ? "full" : s.ray_tracing == 1 ? "ao" : "off") << "\"\n"
+         "# \"off\" (default), \"ao\" (screen-space contact AO), \"full\" (screen-space AO + reflections),\n"
+         "# \"rt_shadows\" (DXR shadows + AO), \"rt_standard\" (+ car/wet-road/studio reflections)\n"
+         "# or \"rt_full\" (+ 2-bounce RTGI, streetlamps & volumetric god-rays/headlights). [RSX_RT]\n"
+         "ray_tracing = \"" << (s.ray_tracing >= 5 ? "rt_full" : s.ray_tracing == 4 ? "rt_standard" : s.ray_tracing == 3 ? "rt_shadows" : s.ray_tracing == 2 ? "full" : s.ray_tracing == 1 ? "ao" : "off") << "\"\n"
          "# Ray tracing trace resolution: \"performance\" (0.5x, default), \"balanced\" (0.75x)\n"
          "# or \"ultra\" (1.0x native). RSX_RT_SCALE overrides if set. [RSX_RT_QUALITY]\n"
          "rt_quality = \"" << (s.rt_quality >= 2 ? "ultra" : s.rt_quality == 1 ? "balanced" : "performance") << "\"\n"
