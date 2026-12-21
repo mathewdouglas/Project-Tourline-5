@@ -1,5 +1,12 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-22, W6 Monza profiling + span-scoped locklines & MFC blocking transfer fast path (rollbacks `SPU_COH_SPAN_STRIPE=0`, `SPU_MFC_FAST_OPT=0`).**
+
+- **Crowded Monza W6 profile (`w6prof`, `RSX_RT=0`, `GT5P_SAMPLE=8`, `GT5P_SAMPLE_WID=6`, `3,901` W6 samples, top 60 buckets = `1,610` samples):** ~69% of W6 CPU time was SPU runtime overhead rather than lifted scene math (largest lifted leaf `gt5p_b0173BF00_spu_func_0000DB00` at 2.5%): `spu_mfc_blocking_xfer_fast` 22.4%, `spu_lockline_*` 21.8% (verified via disassembly; `widprof.py` 256-byte bucketing mis-attributed `+0x39DF700` to `spu_sn_defer_arm`), `spu_wrch_impl` 15.0%, `spu_drain_call_impl` + `spu_indirect_branch` 11.3%.
+- **Span-scoped locklines (`runtime/spu/spu_coherency.c`, `spu_coherency.h`, `spu_channels.c`, `spu_dma.h`, rollback `SPU_COH_SPAN_STRIPE=0`):** added `spu_lockline_lock_span(a0, a1)` / `spu_lockline_unlock_span(a0, a1)` locking only the distinct stripes touched by a reserved PUT in strict ascending order (0..63, deadlock-free) instead of acquiring all 64 stripes (`spu_mfc_blocking_xfer_fast` previously acquired all 64 stripes even on single-line PUTs).
+- **Streamlined `spu_mfc_blocking_xfer_fast` & AVX2 copy (`runtime/spu/spu_channels.c`, rollback `SPU_MFC_FAST_OPT=0`):** cached static DMA env guards once, gated the 4-slot `resident_code` scan behind a single OR check, and upgraded `spu_fast_copy_small()` to 256-bit AVX2 loads/stores for `<= 512 B` 16-byte-aligned transfers.
+- **Crowded Monza check (`gt5-w6opt.exe`, `RSX_RT=0`, profilers off):** `w6ab_on1` achieved `56.6 FPS` (median `16.7 ms`, p99 `34.4 ms`, max `41.5 ms`, late `7.4%`, `RaceStart +96.9 s`) vs `w6ab_off1` `56.5 FPS` (p99 `34.7 ms`, max `71.0 ms`, late `7.1%`, `RaceStart +102.6 s`; note `w6ab_off1` had `a0 == a1` single-stripe active before the rollback order fix — full 3-pair A/B with clean `SPU_COH_SPAN_STRIPE=0` rollback and fresh PGO needed for final 0.8.0 gate numbers).
+
 **2026-12-21, 02.11 guest C++ EH catch site `0x00585F2C` / `func_00585F3C` (`error-20261221-192447.zip`, rollback `GT5P_GUEST_EH=0`).**
 
 - **Registered `0x00585F2C` (`func_00585F3C`, pad `0x00585F64`) in `BCUS98114-v211` `guest_eh.catch_sites` (`config/targets.json`, `scripts/guest_eh_patch.py`):**
