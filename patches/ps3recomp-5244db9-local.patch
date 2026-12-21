@@ -62549,10 +62549,10 @@ index 00000000..44b114be
 +}
 diff --git a/libs/video/rsx_rt_dxr.h b/libs/video/rsx_rt_dxr.h
 new file mode 100644
-index 00000000..e7a5e970
+index 00000000..7894834a
 --- /dev/null
 +++ b/libs/video/rsx_rt_dxr.h
-@@ -0,0 +1,1762 @@
+@@ -0,0 +1,1770 @@
 +/*
 + * Stage 2+ Experimental Hardware DXR 1.1 Ray Tracing (RSX_RT=3).
 + *
@@ -63110,10 +63110,10 @@ index 00000000..e7a5e970
 +    "  return false;\n"
 +    "}\n"
 +    "\n"
-+    "bool trace_closest_hit(float3 orig, float3 dir, float tmin, float tmax, out float hitT, out uint hitMat) {\n"
++    "bool trace_closest_hit_mask(float3 orig, float3 dir, float tmin, float tmax, uint mask, out float hitT, out uint hitMat) {\n"
 +    "  RayDesc ray; ray.Origin = orig; ray.Direction = dir; ray.TMin = tmin; ray.TMax = tmax;\n"
 +    "  RayQuery<RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES> q;\n"
-+    "  q.TraceRayInline(gScene, RAY_FLAG_NONE, 0xFF, ray);\n"
++    "  q.TraceRayInline(gScene, RAY_FLAG_NONE, mask, ray);\n"
 +    "  q.Proceed();\n"
 +    "  if (q.CommittedStatus() == COMMITTED_TRIANGLE_HIT) {\n"
 +    "    hitT = q.CommittedRayT();\n"
@@ -63122,6 +63122,9 @@ index 00000000..e7a5e970
 +    "  }\n"
 +    "  hitT = tmax; hitMat = 0u;\n"
 +    "  return false;\n"
++    "}\n"
++    "bool trace_closest_hit(float3 orig, float3 dir, float tmin, float tmax, out float hitT, out uint hitMat) {\n"
++    "  return trace_closest_hit_mask(orig, dir, tmin, tmax, 0xFFu, hitT, hitMat);\n"
 +    "}\n"
 +    "\n"
 +    "[numthreads(8, 8, 1)]\n"
@@ -63308,16 +63311,18 @@ index 00000000..e7a5e970
 +    "    giCol += carLightSum * nightW;\n"
 +    "  }\n"
 +    "\n"
-+    "  /* --- 4. Hardware DXR World-Space Glossy Car-Paint Reflections (1 ray) --- */\n"
++    "  /* --- 4. Hardware DXR World-Space Glossy Car-Paint Reflections (1 ray) ---\n"
++    "   * Trace against static world mask 0x01 only (buildings, trees, sky) so a car\n"
++    "   * never self-reflects its own license plate, hood facets, or wheels! */\n"
 +    "  float3 reflCol = float3(0, 0, 0);\n"
-+    "  if (extra.x > 0.01f && primGloss > 0.5f && dist < 100.0f) {\n"
++    "  if (isOutdoor && extra.x > 0.01f && primGloss > 0.5f && dist < 100.0f) {\n"
 +    "    float3 R = reflect(V, N);\n"
 +    "    float ndotv = saturate(dot(N, -V));\n"
 +    "    float fresnel = 0.06f + 0.94f * pow(1.0f - ndotv, 3.8f);\n"
 +    "    float rDistFade = 1.0f - smoothstep(45.0f, 100.0f, dist);\n"
 +    "    float rht; uint rmat;\n"
-+    "    float rTmin = max(0.25f, bias * 3.0f);\n"
-+    "    if (trace_closest_hit(orig, R, rTmin, 140.0f, rht, rmat)) {\n"
++    "    float rTmin = max(0.35f, bias * 3.5f);\n"
++    "    if (trace_closest_hit_mask(orig, R, rTmin, 140.0f, 0x01u, rht, rmat)) {\n"
 +    "      float3 rHitP = orig + R * rht;\n"
 +    "      float2 rUV;\n"
 +    "      /* Off-screen hit uses real unpacked BLAS triangle albedo! */\n"
@@ -63357,8 +63362,10 @@ index 00000000..e7a5e970
 +    "      float4 h0 = tHist0.SampleLevel(sLin, prevUV, 0);\n"
 +    "      float4 h1 = tHist1.SampleLevel(sLin, prevUV, 0);\n"
 +    "      float giJump = length(h0.rgb - cur0.rgb);\n"
-+    "      float jump = abs(h0.a - cur0.a) * 0.55f + abs(h1.r - cur1.r) * 0.45f + giJump * 0.85f;\n"
-+    "      float alpha = saturate(0.18f + jump * 0.55f);\n"
++    "      float jump = abs(h0.a - cur0.a) * 0.65f + abs(h1.r - cur1.r) * 0.45f + giJump * 0.85f;\n"
++    "      /* Fast temporal reset on dynamic cars without MVs to prevent shadow ghosting */\n"
++    "      float baseAlpha = (primGloss > 0.5f && params.z < 0.5f) ? 0.65f : 0.22f;\n"
++    "      float alpha = saturate(baseAlpha + jump * 0.60f);\n"
 +    "      float3 h0Clamped = clamp(h0.rgb, cur0.rgb * 0.45f, cur0.rgb * 2.1f + float3(0.05f, 0.05f, 0.05f));\n"
 +    "      cur0 = float4(lerp(h0Clamped, cur0.rgb, alpha), lerp(h0.a, cur0.a, alpha));\n"
 +    "      float rJump = length(h1.gba - cur1.gba);\n"
@@ -63435,8 +63442,9 @@ index 00000000..e7a5e970
 +    "      float4 s0 = tIn0.Load(int3(sp, 0));\n"
 +    "      float4 s1 = tIn1.Load(int3(sp, 0));\n"
 +    "      float sGiLuma = dot(s0.rgb, float3(0.299f, 0.587f, 0.114f));\n"
-+    "      /* Edge-stop on shadow, AO, and GI luma jumps to denoise flat surfaces smoothly */\n"
-+    "      float wC = exp(-abs(s0.a - c0.a) * 4.5f - abs(s1.r - c1.r) * 3.5f - abs(sGiLuma - cGiLuma) * 1.6f);\n"
++    "      /* Do NOT edge-stop sunVis against itself (that locks in 4-ray penumbra grain);\n"
++    "       * rely on depth wZ for crisp silhouettes and gentle AO/GI luma weights. */\n"
++    "      float wC = exp(-abs(s1.r - c1.r) * 2.2f - abs(sGiLuma - cGiLuma) * 1.4f);\n"
 +    "      float w = wZ * wC * kW[abs(dx)] * kW[abs(dy)];\n"
 +    "      acc0 += s0 * w; acc1.r += s1.r * w; wSum += w;\n"
 +    "    }\n"
@@ -63959,7 +63967,7 @@ index 00000000..e7a5e970
 +            D3D12_RAYTRACING_INSTANCE_DESC* id = &s_dxr.inst_map[n_inst++];
 +            memset(id, 0, sizeof *id);
 +            id->Transform[0][0] = id->Transform[1][1] = id->Transform[2][2] = 1.0f;
-+            id->InstanceID = 0; id->InstanceMask = 0xFF;
++            id->InstanceID = 0; id->InstanceMask = 0x01;
 +            id->AccelerationStructure = bd.DestAccelerationStructureData;
 +        }
 +    }
@@ -63989,7 +63997,7 @@ index 00000000..e7a5e970
 +            D3D12_RAYTRACING_INSTANCE_DESC* id = &s_dxr.inst_map[n_inst++];
 +            memset(id, 0, sizeof *id);
 +            id->Transform[0][0] = id->Transform[1][1] = id->Transform[2][2] = 1.0f;
-+            id->InstanceID = 1; id->InstanceMask = 0xFF;
++            id->InstanceID = 1; id->InstanceMask = 0x02;
 +            id->AccelerationStructure = bd.DestAccelerationStructureData;
 +        }
 +    }

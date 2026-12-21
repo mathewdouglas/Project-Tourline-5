@@ -111,6 +111,15 @@ Badge s_speed = { L"gt5p_gamespeed", L"Speed 2x", "speed-badge", 112, 30, -13, 2
                   RGB(20, 23, 30), RGB(220, 150, 40), RGB(240, 236, 228), RGB(220, 150, 40), 225, 0,
                   &s_speed_enabled };
 
+/* Debug report export toast: top right, no spinner, auto-hides after 2.5 s. */
+volatile LONG s_dbg_enabled = 1;
+volatile ULONGLONG s_dbg_until = 0;
+wchar_t s_dbg_buf[96] = L"Debug report saved";
+SRWLOCK s_dbg_lk = SRWLOCK_INIT;
+Badge s_dbg = { L"gt5p_debugtoast", s_dbg_buf, "debug-toast", 196, 30, -13, 2, 7,
+                RGB(20, 23, 30), RGB(60, 190, 90), RGB(236, 242, 238), RGB(60, 190, 90), 230, 0,
+                &s_dbg_enabled };
+
 BOOL CALLBACK find_game(HWND h, LPARAM)
 {
     DWORD pid = 0;
@@ -305,11 +314,14 @@ void paint_gt(Badge& b, HDC dc)
     fill(dc, 0, 0, b.w, b.h, kClear);
     if (&b == &s_boot) { paint_page(b, dc); return; }
     gt_panel(dc, 0, 0, b.w, b.h, b.h / 2);
-    fill(dc, 1, 1, 4, b.h - 1, &b == &s_speed ? RGB(220, 150, 40) : &b == &s_pre ? grey(120) : RGB(200, 16, 16));
-    std::wstring s = b.label;
-    if (&b != &s_speed && b.burst > 1) s += L"  (" + std::to_wstring(b.burst) + L")";
-    const int tx = &b == &s_speed ? 14 : 38;
-    if (&b != &s_speed) gt_ticks(dc, 13, b.h / 2, b.phase);
+    const bool plain = (&b == &s_speed || &b == &s_dbg);
+    fill(dc, 1, 1, 4, b.h - 1, &b == &s_speed ? RGB(220, 150, 40) : &b == &s_dbg ? RGB(60, 190, 90) : &b == &s_pre ? grey(120) : RGB(200, 16, 16));
+    std::wstring s;
+    if (&b == &s_dbg) { AcquireSRWLockShared(&s_dbg_lk); s = s_dbg_buf; ReleaseSRWLockShared(&s_dbg_lk); }
+    else s = b.label;
+    if (!plain && b.burst > 1) s += L"  (" + std::to_wstring(b.burst) + L")";
+    const int tx = plain ? 14 : 38;
+    if (!plain) gt_ticks(dc, 13, b.h / 2, b.phase);
     text_in(dc, fRow, tx, 0, b.w - 8, b.h - 1, &b == &s_pre ? grey(178) : grey(236), s, DT_LEFT);
 }
 
@@ -330,7 +342,7 @@ void paint(Badge& b, HDC dc)
     /* Spinner: eight dots round a circle, the lit one moving (not on the speed badge). */
     const int cx = b.h / 2 + 3, cy = b.h / 2, r = b.ring;
     const int hr = GetRValue(b.hue), hg = GetGValue(b.hue), hb = GetBValue(b.hue);
-    for (int i = 0; i < (&b == &s_speed ? 0 : 8); i++) {
+    for (int i = 0; i < ((&b == &s_speed || &b == &s_dbg) ? 0 : 8); i++) {
         const double a = i * 3.14159265 / 4;
         const int x = cx + (int)lround(r * cos(a)), y = cy + (int)lround(r * sin(a));
         const int age = (b.phase - i + 8) % 8;
@@ -346,7 +358,8 @@ void paint(Badge& b, HDC dc)
     HGDIOBJ of = SelectObject(dc, b.hfont);
     SetTextColor(dc, b.text);
     std::wstring s = b.label;
-    if (&b == &s_speed) {
+    if (&b == &s_speed || &b == &s_dbg) {
+        if (&b == &s_dbg) { AcquireSRWLockShared(&s_dbg_lk); s = s_dbg_buf; ReleaseSRWLockShared(&s_dbg_lk); }
         TextOutW(dc, 14, (b.h - (-b.font + 3)) / 2, s.c_str(), (int)s.size());
         SelectObject(dc, of);
         return;
@@ -364,7 +377,7 @@ LRESULT CALLBACK wndproc(HWND h, UINT m, WPARAM w, LPARAM l)
     if (m == WM_PAINT) {
         const LONG_PTR which = GetWindowLongPtrW(h, GWLP_USERDATA);
         Badge& b = which == (LONG_PTR)&s_pre ? s_pre : which == (LONG_PTR)&s_boot ? s_boot :
-                   which == (LONG_PTR)&s_speed ? s_speed : s_main;
+                   which == (LONG_PTR)&s_speed ? s_speed : which == (LONG_PTR)&s_dbg ? s_dbg : s_main;
         PAINTSTRUCT ps; HDC dc = BeginPaint(h, &ps);
         HDC mem = CreateCompatibleDC(dc);
         HBITMAP bm = CreateCompatibleBitmap(dc, b.w, b.h);
@@ -385,7 +398,8 @@ LRESULT CALLBACK wndproc(HWND h, UINT m, WPARAM w, LPARAM l)
 void place(Badge& b, UINT show_flag)
 {
     RECT rc; GetClientRect(s_game, &rc);
-    POINT p = { rc.right - b.w - kMargin, &b == &s_speed ? kMargin : rc.bottom - b.h - kMargin };
+    const int top_y = (&b == &s_dbg && s_speed.shown) ? (kMargin + s_speed.h + 8) : kMargin;
+    POINT p = { rc.right - b.w - kMargin, (&b == &s_speed || &b == &s_dbg) ? top_y : rc.bottom - b.h - kMargin };
     if (&b == &s_boot && gt_style()) {   /* the whole client area */
         p = { 0, 0 };
         ClientToScreen(s_game, &p);
@@ -409,6 +423,7 @@ void create(Badge& b, HINSTANCE inst)
         else if (&b == &s_main) { b.w = 236; b.h = 34; }
         else if (&b == &s_pre) { b.w = 210; b.h = 30; }
         else if (&b == &s_speed) { b.w = 104; b.h = 30; }
+        else if (&b == &s_dbg) { b.w = 196; b.h = 30; }
     }
     WNDCLASSW wc = {};
     wc.lpfnWndProc = wndproc; wc.hInstance = inst;
@@ -444,7 +459,7 @@ void update(Badge& b, bool want, ULONGLONG now)
         place(b, want ? SWP_SHOWWINDOW : SWP_HIDEWINDOW);
         if (want) b.shown_at = now;
         if (&b == &s_boot) s_page_began = s_build_began = 0;
-        else fprintf(stderr, "[%s] shown %.1f s: %ld shaders and pipelines\n", b.tag,
+        else if (&b != &s_dbg) fprintf(stderr, "[%s] shown %.1f s: %ld shaders and pipelines\n", b.tag,
                      (now - b.shown_at) / 1000.0, (long)b.burst);
     }
     if (b.shown) {
@@ -463,6 +478,7 @@ DWORD WINAPI badge_thread(LPVOID)
     create(s_pre, inst);
     create(s_boot, inst);
     create(s_speed, inst);
+    create(s_dbg, inst);
 
     s_main.last_total = s_main.burst_base = g_rsx_shader_demand_total;
     s_pre.last_total = s_pre.burst_base = g_rsx_shader_preload_total;
@@ -487,11 +503,25 @@ DWORD WINAPI badge_thread(LPVOID)
         const LONG speed = g_gt5p_game_speed;
         s_speed.label = speed >= 3 ? L"Speed 3x" : L"Speed 2x";
         update(s_speed, s_speed_enabled && speed > 1, now);
+        update(s_dbg, s_dbg_enabled && s_dbg_until > now, now);
         Sleep(30);
     }
 }
 
 }  // namespace
+
+/* Show a short top-right toast when a debug report is exported (GT5P_DEBUG_TOAST=0 disables). */
+extern "C" void gt5p_debug_toast(const char* msg)
+{
+    const char* e = getenv("GT5P_DEBUG_TOAST");
+    if (e && e[0] == '0') return;
+    AcquireSRWLockExclusive(&s_dbg_lk);
+    if (msg && *msg) MultiByteToWideChar(CP_UTF8, 0, msg, -1, s_dbg_buf, 95);
+    else wcscpy(s_dbg_buf, L"Debug report saved");
+    s_dbg_buf[95] = 0;
+    ReleaseSRWLockExclusive(&s_dbg_lk);
+    s_dbg_until = GetTickCount64() + 2600;
+}
 
 /* The settings page switches them while running. */
 extern "C" void gt5p_shader_indicator_enable(int on) { s_enabled = on ? 1 : 0; }

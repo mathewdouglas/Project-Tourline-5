@@ -27,6 +27,8 @@ extern "C" int rsx_d3d12_vrr_status(void);          /* rsx_d3d12_backend.c */
 #include <string>
 #include <vector>
 
+extern "C" void gt5p_debug_toast(const char* msg);  /* gt5p_shaderbusy.cpp */
+
 namespace {
 namespace fs = std::filesystem;
 constexpr size_t kLogBytes = 2 * 1024 * 1024;
@@ -228,6 +230,8 @@ void gt5p_heap_summary(FILE* f)
     fprintf(f, "\n\n");
 }
 
+extern "C" void gt5p_debug_toast(const char* msg);  /* gt5p_shaderbusy.cpp */
+
 namespace {
 
 std::string report(HWND game) {
@@ -421,9 +425,10 @@ DWORD WINAPI export_worker(void* ptr) {
         fs::rename(partial, path, ec);
         if (ec) { fs::remove(partial); throw std::runtime_error("Cannot finish report: " + ec.message()); }
         status(3, std::string("Saved: ") + name);
+        gt5p_debug_toast("Debug report saved");
         fprintf(stderr, "[debug-export] saved logs/debug/%s\n", name);
-    } catch (const std::exception& e) { status(-1, e.what()); }
-    catch (...) { status(-1, "Could not save debug report"); }
+    } catch (const std::exception& e) { status(-1, e.what()); gt5p_debug_toast("Debug export failed"); }
+    catch (...) { status(-1, "Could not save debug report"); gt5p_debug_toast("Debug export failed"); }
     s_busy = 0; return 0;
 }
 } // namespace
