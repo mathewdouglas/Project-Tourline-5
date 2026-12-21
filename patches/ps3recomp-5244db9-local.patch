@@ -62299,10 +62299,10 @@ index 00000000..44b114be
 +}
 diff --git a/libs/video/rsx_rt_dxr.h b/libs/video/rsx_rt_dxr.h
 new file mode 100644
-index 00000000..5b3459eb
+index 00000000..ac5130e0
 --- /dev/null
 +++ b/libs/video/rsx_rt_dxr.h
-@@ -0,0 +1,1154 @@
+@@ -0,0 +1,1163 @@
 +/*
 + * Stage 2 Experimental Hardware DXR 1.1 Ray Tracing (RSX_RT=3).
 + *
@@ -62698,10 +62698,18 @@ index 00000000..5b3459eb
 +    "  float bias = clamp(0.0022f * dist + 0.035f, 0.035f, 0.40f);\n"
 +    "  float3 orig = P + N * bias;\n"
 +    "  bool isOutdoor = (params.x > 0.5f);\n"
++    "  /* Sample actual scene upper-sky colour to adapt GI & sun shadows for Day / Dusk / Night */\n"
++    "  float3 skySample = 0.25f * (\n"
++    "      tColor.SampleLevel(sLin, float2(0.18f, 0.08f), 0).rgb +\n"
++    "      tColor.SampleLevel(sLin, float2(0.40f, 0.06f), 0).rgb +\n"
++    "      tColor.SampleLevel(sLin, float2(0.62f, 0.06f), 0).rgb +\n"
++    "      tColor.SampleLevel(sLin, float2(0.84f, 0.08f), 0).rgb);\n"
++    "  float skyLuma = dot(skySample, float3(0.299f, 0.587f, 0.114f));\n"
++    "  float dayFactor = smoothstep(0.015f, 0.12f, skyLuma);\n"
 +    "\n"
-+    "  /* --- 1. Hardware DXR Soft Sun Shadows (outdoor tracks only; showroom stays studio-lit) --- */\n"
++    "  /* --- 1. Hardware DXR Soft Sun Shadows (outdoor daytime/dusk tracks only) --- */\n"
 +    "  float sunVis = 1.0f;\n"
-+    "  if (isOutdoor) {\n"
++    "  if (isOutdoor && dayFactor > 0.05f) {\n"
 +    "    float3 L = normalize(sunDir.xyz);\n"
 +    "    float3 sUp = abs(L.y) < 0.99f ? float3(0, 1, 0) : float3(1, 0, 0);\n"
 +    "    float3 sT = normalize(cross(sUp, L));\n"
@@ -62717,10 +62725,9 @@ index 00000000..5b3459eb
 +    "        float ht;\n"
 +    "        if (!trace_any_hit(orig, sdir, 0.04f, 240.0f, ht)) sunVis += 0.25f;\n"
 +    "      }\n"
-+    "      /* Smooth terminator grazing attenuation so surfaces facing away don't self-shadow harshly */\n"
-+    "      sunVis = lerp(1.0f, sunVis, smoothstep(0.01f, 0.14f, ndotl));\n"
++    "      sunVis = lerp(1.0f, sunVis, smoothstep(0.01f, 0.14f, ndotl) * dayFactor);\n"
 +    "    } else {\n"
-+    "      sunVis = 1.0f; /* Back-facing surfaces already shaded by GT5's N.L; don't double-darken */\n"
++    "      sunVis = 1.0f;\n"
 +    "    }\n"
 +    "  }\n"
 +    "\n"
@@ -62730,7 +62737,8 @@ index 00000000..5b3459eb
 +    "  float3 nB = cross(N, nT);\n"
 +    "  float aoVis = 0.0f;\n"
 +    "  float3 giCol = float3(0, 0, 0);\n"
-+    "  float aoRange = isOutdoor ? 14.0f : 3.2f;\n"
++    "  float aoRange = isOutdoor ? (lerp(6.0f, 14.0f, dayFactor)) : 3.2f;\n"
++    "  float3 skyTint = min(skySample, float3(0.85f, 0.85f, 0.95f)) * 0.55f;\n"
 +    "  const int GI_RAYS = 6;\n"
 +    "  [unroll] for (int r = 0; r < GI_RAYS; r++) {\n"
 +    "    float ang = (float(r) + noise1) * (2.0f * PI / float(GI_RAYS));\n"
@@ -62742,17 +62750,18 @@ index 00000000..5b3459eb
 +    "    if (trace_any_hit(orig, hdir, 0.03f, aoRange, ht)) {\n"
 +    "      aoVis += smoothstep(0.15f, aoRange * 0.55f, ht) / float(GI_RAYS);\n"
 +    "      float bounceAtt = 1.0f - saturate(ht / aoRange);\n"
-+    "      float3 bounceTint = isOutdoor ? float3(0.28f, 0.25f, 0.21f) : float3(0.18f, 0.18f, 0.19f);\n"
++    "      float3 bounceTint = isOutdoor\n"
++    "          ? (lerp(float3(0.06f, 0.06f, 0.08f), float3(0.28f, 0.25f, 0.21f), dayFactor))\n"
++    "          : float3(0.16f, 0.16f, 0.17f);\n"
 +    "      giCol += bounceTint * bounceAtt * (0.35f + 0.65f * sunVis) / float(GI_RAYS);\n"
 +    "    } else {\n"
 +    "      aoVis += 1.0f / float(GI_RAYS);\n"
 +    "      if (isOutdoor) {\n"
 +    "        float skyH = saturate(hdir.y * 0.8f + 0.25f);\n"
-+    "        giCol += lerp(float3(0.26f, 0.30f, 0.35f), float3(0.18f, 0.28f, 0.46f), skyH) / float(GI_RAYS);\n"
++    "        giCol += lerp(skyTint * 0.75f, skyTint * 1.15f, skyH) / float(GI_RAYS);\n"
 +    "      } else {\n"
-+    "        /* Soft neutral overhead studio softbox fill */\n"
 +    "        float topW = smoothstep(0.25f, 0.90f, hdir.y);\n"
-+    "        giCol += lerp(float3(0.10f, 0.10f, 0.11f), float3(0.24f, 0.24f, 0.25f), topW) / float(GI_RAYS);\n"
++    "        giCol += lerp(float3(0.08f, 0.08f, 0.09f), float3(0.22f, 0.22f, 0.23f), topW) / float(GI_RAYS);\n"
 +    "      }\n"
 +    "    }\n"
 +    "  }\n"
@@ -62846,7 +62855,7 @@ index 00000000..5b3459eb
 +    "  float sunVis = saturate(r0.a);\n"
 +    "  if (tuning.z > 2.5f) return float4(r0.rgb, 1.0f);               /* debug 3: world normals */\n"
 +    "  if (tuning.z > 1.5f) return float4(r0.rgb * 2.5f, 1.0f);        /* debug 2: world GI */\n"
-+    "  if (tuning.z > 0.5f) return float4(sunVis, sunVis, sunVis, 1);  /* debug 1: DXR sun shadows */\n"
++    "  if (tuning.z > 0.5f) return float4(sunVis * 0.25f, sunVis * 0.25f, sunVis * 0.25f, 1); /* debug 1: DXR shadows (HDR-scaled) */\n"
 +    "\n"
 +    "  float luma = dot(base.rgb, float3(0.299f, 0.587f, 0.114f));\n"
 +    "  /* Cool sky-tinted shadow fill instead of muddy neutral darkening */\n"
