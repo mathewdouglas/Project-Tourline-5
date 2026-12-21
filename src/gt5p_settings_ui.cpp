@@ -411,11 +411,11 @@ const std::vector<Item>& items()
           [](UiSettings& s, int v) { s.frame_gen = v; },
           [](int v) { rsx_d3d12_set_fg_mode(v); gt5p_fpshud_set_fg_request(v); } },
         { L"VIDEO", L"Ray tracing (Experimental)",
-          L"Experimental screen-space ray tracing on the 3D scene before the HUD (works on any "
-          L"DirectX 12 GPU, including with DLSS, FSR, or SMAA). Contact AO adds ray-traced contact "
-          L"shadows under cars and kerbs; AO + Reflections adds glossy screen-space reflections and "
-          L"subtle 1-bounce colour bounce. Off by default. Applies live.",
-          "RSX_RT", { {0, L"Off"}, {1, L"Contact AO"}, {2, L"AO + Reflections"} },
+          L"Experimental ray tracing on the 3D scene before the HUD (works with DLSS, FSR, or SMAA). "
+          L"Contact AO and AO + Reflections run on any DirectX 12 GPU. DXR Shadows + GI uses hardware "
+          L"DXR 1.1 RayQuery (RTX / RX 6000+) for soft sun shadows & world-space GI and replaces "
+          L"in-game shadow maps (falls back cleanly if unsupported). Off by default. Applies live.",
+          "RSX_RT", { {0, L"Off"}, {1, L"Contact AO"}, {2, L"AO + Reflections"}, {3, L"DXR Shadows + GI"} },
           [](const UiSettings& s) { return s.ray_tracing; },
           [](UiSettings& s, int v) { s.ray_tracing = v; },
           [](int v) { rsx_d3d12_set_rt(v); } },

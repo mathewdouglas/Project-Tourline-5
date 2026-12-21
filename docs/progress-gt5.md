@@ -1,5 +1,14 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-21, Stage 2 Experimental Hardware DXR 1.1 (`RSX_RT=3`, `RSX_RT_REPLACE_SHADOWS=1`).**
+
+- **Hardware DXR 1.1 `RayQuery` BLAS/TLAS (`libs/video/rsx_rt_dxr.h`, `libs/video/rsx_d3d12_backend.c`, rollback `RSX_RT=0` / `RSX_RT_REPLACE_SHADOWS=0`):**
+  - Added a Stage 2 hardware DXR 1.1 prototype (`D3D12_RAYTRACING_TIER_1_1`, `ID3D12Device5`, `ID3D12GraphicsCommandList4`, `cs_6_5` `RayQuery`) selectable via `RSX_RT=3` (`video.ray_tracing = "dxr"`, `F1 > VIDEO > Ray tracing (Experimental) > DXR Shadows + GI`), with automatic fallback to Stage 1 screen-space RT on non-DXR GPUs.
+  - **World-space geometry capture + GPU BLAS/TLAS:** hooks `scene_mv_note()` on the walker to capture 3D scene triangles (`vertex_attribs[0]` F32/F16/S1/S32K transformed by `vertex_constants[16..27]` world matrix `M`, double-buffered up to `196,608` triangles per parity) and extracts exact per-frame `VP` / `inv(VP)` into `FR->ray`. Builds a per-frame `PREFER_FAST_BUILD` GPU BLAS + 1-instance TLAS before tracing.
+  - **Hardware `RayQuery` soft sun shadows + world-space RTAO / 1-bounce GI:** traces 4 jittered sun-disc shadow rays (`RSX_RT_SUN_DIR`, `RSX_RT_SHADOW_STRENGTH`) + 6 world-space hemisphere rays (`RSX_RT_AO_STRENGTH`, `RSX_RT_GI_STRENGTH`) using exact `inv(VP)` world-space unprojection and `prevVP` / `s_mv_tex` temporal reprojection, composited through a full-res 3×3 depth-guided bilateral filter before DLSS/FSR/SMAA/HUD.
+  - **In-game shadow-map replacement (`RSX_RT_REPLACE_SHADOWS=1`, default on in DXR mode):** skips GT5's `zonly` cascaded shadow-map draw calls in replay so shadow maps stay cleared to `1.0` (unshadowed) while hardware DXR renders soft world-space shadows.
+  - **Live-verified on 01.04 (`rt_dxr.menu1.png`, `rt_dxr.menu3.png`):** initialized DXR 1.1 cleanly (`tris=196608 replace_shadows=1`), zero visual glitches, clean matte road, crisp HUD, and real soft hardware RT shadows & GI. Current prototype runs at ~28 FPS in-race because CPU walker decoding/transforming 196K triangles per frame is CPU-bound; next optimization is caching static track BLASes / moving vertex transform to a GPU compute shader to restore 60 FPS.
+
 **2026-12-21, Stage 1 Experimental Ray Tracing (`RSX_RT=0|1|2`, default `0` off).**
 
 - **Pre-HUD compute-shader screen-space ray tracing (`libs/video/rsx_rt_stage1.h`, `libs/video/rsx_d3d12_backend.c`, rollback `RSX_RT=0`):**
