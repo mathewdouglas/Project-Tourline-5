@@ -62550,10 +62550,10 @@ index 00000000..44b114be
 +}
 diff --git a/libs/video/rsx_rt_dxr.h b/libs/video/rsx_rt_dxr.h
 new file mode 100644
-index 00000000..6cb5d7f6
+index 00000000..7985af7b
 --- /dev/null
 +++ b/libs/video/rsx_rt_dxr.h
-@@ -0,0 +1,2430 @@
+@@ -0,0 +1,2481 @@
 +/*
 + * Stage 2+ Experimental Hardware DXR 1.1 Ray Tracing (RSX_RT=3).
 + *
@@ -62603,6 +62603,7 @@ index 00000000..6cb5d7f6
 +    u32 count;
 +    float* obj_tris;   /* count * 9 floats (decoded object-space triangles) */
 +    float* obj_norms;  /* count * 9 floats (decoded object-space vertex normals) */
++    u32* obj_norms_oct;/* count * 3 u32s (pre-packed octahedral normals for M==Identity memcpy) */
 +    float last_M[12];
 +    int has_last_M;
 +    int moving;        /* 1 if M changed between frames (dynamic car!) */
@@ -62676,7 +62677,10 @@ index 00000000..6cb5d7f6
 +    ID3D12Resource* inst_buf;
 +    D3D12_RAYTRACING_INSTANCE_DESC* inst_map;
 +    u32 stat_blas_built_tris;
++    u64 stat_blas_built_hash;
 +    u32 stat_blas_age;
++    u64 stat_hash[2];
++    u64 stat_blas_reuses;
 +
 +    /* Constant buffer (2048-byte slice per parity, 4096 total) for matrices, sun, cars, lamps. */
 +    ID3D12Resource* cb;
@@ -62908,6 +62912,7 @@ index 00000000..6cb5d7f6
 +    s_dxr.dyn_tris[p] = 0;
 +    s_dxr.car_count[p] = 0;
 +    s_dxr.lamp_count[p] = 0;
++    s_dxr.stat_hash[p] = 0x9e3779b97f4a7c15ull;
 +    if (ray_dxr_on() && !s_dxr.tried && s_d3d.device) dxr_init();
 +}
 +
@@ -63023,30 +63028,37 @@ index 00000000..6cb5d7f6
 +
 +    if (slot->key == key && slot->obj_tris) {
 +        const u32 tn = slot->count < cap ? slot->count : cap;
-+        const float* src = slot->obj_tris;
-+        const float* nsrc = slot->obj_norms;
-+        float* outp = dst;
-+        const u32 vn = tn * 3u;
-+        for (u32 v = 0; v < vn; v++) {
-+            const float x = src[0], y = src[1], z = src[2];
-+            outp[0] = m0*x + m1*y + m2*z  + m3;
-+            outp[1] = m4*x + m5*y + m6*z  + m7;
-+            outp[2] = m8*x + m9*y + m10*z + m11;
-+            src += 3; outp += 3;
-+            if (nsrc) {
-+                float nx = m0*nsrc[0] + m1*nsrc[1] + m2*nsrc[2];
-+                float ny = m4*nsrc[0] + m5*nsrc[1] + m6*nsrc[2];
-+                float nz = m8*nsrc[0] + m9*nsrc[1] + m10*nsrc[2];
-+                float nl2 = nx*nx + ny*ny + nz*nz;
-+                if (nl2 > 1e-8f) { float inv = 1.0f / sqrtf(nl2); nx *= inv; ny *= inv; nz *= inv; }
-+                else { nx = 0.0f; ny = 1.0f; nz = 0.0f; }
-+                ndst[v] = dxr_pack_oct_norm(nx, ny, nz);
-+                nsrc += 3;
-+            } else {
-+                ndst[v] = dxr_pack_oct_norm(0.0f, 1.0f, 0.0f);
++        if (!non_ident && slot->obj_norms_oct) {
++            /* Ultra-fast M == Identity static track path: raw memcpy, zero matrix math or sqrtf! */
++            memcpy(dst, slot->obj_tris, (size_t)tn * 36u);
++            memcpy(ndst, slot->obj_norms_oct, (size_t)tn * 12u);
++        } else {
++            const float* src = slot->obj_tris;
++            const float* nsrc = slot->obj_norms;
++            float* outp = dst;
++            const u32 vn = tn * 3u;
++            for (u32 v = 0; v < vn; v++) {
++                const float x = src[0], y = src[1], z = src[2];
++                outp[0] = m0*x + m1*y + m2*z  + m3;
++                outp[1] = m4*x + m5*y + m6*z  + m7;
++                outp[2] = m8*x + m9*y + m10*z + m11;
++                src += 3; outp += 3;
++                if (nsrc) {
++                    float nx = m0*nsrc[0] + m1*nsrc[1] + m2*nsrc[2];
++                    float ny = m4*nsrc[0] + m5*nsrc[1] + m6*nsrc[2];
++                    float nz = m8*nsrc[0] + m9*nsrc[1] + m10*nsrc[2];
++                    float nl2 = nx*nx + ny*ny + nz*nz;
++                    if (nl2 > 1e-8f) { float inv = 1.0f / sqrtf(nl2); nx *= inv; ny *= inv; nz *= inv; }
++                    else { nx = 0.0f; ny = 1.0f; nz = 0.0f; }
++                    ndst[v] = dxr_pack_oct_norm(nx, ny, nz);
++                    nsrc += 3;
++                } else {
++                    ndst[v] = dxr_pack_oct_norm(0.0f, 1.0f, 0.0f);
++                }
 +            }
 +        }
 +        for (u32 t = 0; t < tn; t++) mdst[t] = mat_word;
++        if (!is_dyn) s_dxr.stat_hash[par] = dxr_hash_u64(s_dxr.stat_hash[par], key ^ ((u64)tn << 32));
 +        /* Record compact bright static meshes (streetlamps, tunnel ceiling fixtures, floodlights). */
 +        if (!is_dyn && tn >= 2u && tn <= 256u && s_dxr.lamp_count[par] < DXR_MAX_LAMPS &&
 +            ((ar + ag + ab >= 560u && maxC >= 210u) || (dr->a3_const[0] + dr->a3_const[1] + dr->a3_const[2] >= 2.25f))) {
@@ -63095,11 +63107,13 @@ index 00000000..6cb5d7f6
 +    const u32 stride = a->stride;
 +    const u32 type = a->type;
 +    const u8* vbase = vm_base + base_res;
-+    const int want_cache = (ntris >= 8u && ntris <= 6144u);
++    const int want_cache = (ntris >= 8u && ntris <= 16384u);
 +    float* cbuf = want_cache ? (float*)malloc((size_t)ntris * 36u) : NULL;
 +    float* ncbuf = (cbuf != NULL) ? (float*)malloc((size_t)ntris * 36u) : NULL;
++    u32* noctbuf = (cbuf != NULL) ? (u32*)malloc((size_t)ntris * 12u) : NULL;
 +    float* cp = cbuf;
 +    float* ncp = ncbuf;
++    u32* nop = noctbuf;
 +
 +    u32 emitted = 0;
 +    float* outp = dst;
@@ -63151,16 +63165,20 @@ index 00000000..6cb5d7f6
 +            if (nl2 > 1e-8f) { float inv = 1.0f / sqrtf(nl2); nx *= inv; ny *= inv; nz *= inv; }
 +            else { nx = 0.0f; ny = 1.0f; nz = 0.0f; }
 +            wnrm[k*3+0] = nx; wnrm[k*3+1] = ny; wnrm[k*3+2] = nz;
-+            ndst[emitted * 3u + (u32)k] = dxr_pack_oct_norm(nx, ny, nz);
++            const u32 pk = dxr_pack_oct_norm(nx, ny, nz);
++            ndst[emitted * 3u + (u32)k] = pk;
++            if (nop) nop[k] = non_ident ? dxr_pack_oct_norm(onrm[k*3+0], onrm[k*3+1], onrm[k*3+2]) : pk;
 +        }
 +        memcpy(outp, wpos, 36);
 +        outp += 9;
 +        mdst[emitted] = mat_word;
 +        if (cp) { memcpy(cp, opos, 36); cp += 9; }
 +        if (ncp) { memcpy(ncp, onrm, 36); ncp += 9; }
++        if (nop) nop += 3;
 +        emitted++;
 +    }
 +    *cur_tris += emitted;
++    if (!is_dyn && emitted > 0u) s_dxr.stat_hash[par] = dxr_hash_u64(s_dxr.stat_hash[par], key ^ ((u64)emitted << 32));
 +    if (!is_dyn && emitted >= 2u && emitted <= 256u && s_dxr.lamp_count[par] < DXR_MAX_LAMPS &&
 +        ((ar + ag + ab >= 560u && maxC >= 210u) || (dr->a3_const[0] + dr->a3_const[1] + dr->a3_const[2] >= 2.25f))) {
 +        const float lx = dst[0], ly = dst[1], lz = dst[2];
@@ -63186,8 +63204,10 @@ index 00000000..6cb5d7f6
 +        if (emitted >= 8u) {
 +            if (slot->obj_tris) free(slot->obj_tris);
 +            if (slot->obj_norms) free(slot->obj_norms);
++            if (slot->obj_norms_oct) free(slot->obj_norms_oct);
 +            slot->obj_tris = cbuf;
 +            slot->obj_norms = ncbuf;
++            slot->obj_norms_oct = noctbuf;
 +            slot->count = emitted;
 +            slot->key = key;
 +            memcpy(slot->last_M, M, 48);
@@ -63196,6 +63216,7 @@ index 00000000..6cb5d7f6
 +        } else {
 +            free(cbuf);
 +            if (ncbuf) free(ncbuf);
++            if (noctbuf) free(noctbuf);
 +        }
 +    }
 +}
@@ -63355,8 +63376,26 @@ index 00000000..6cb5d7f6
 +    "  return trace_closest_hit_mask(orig, dir, tmin, tmax, 0xFFu, hitT, hitMat);\n"
 +    "}\n"
 +    "\n"
++    "groupshared float4 gs_skyInfo;\n"
++    "\n"
 +    "[numthreads(8, 8, 1)]\n"
-+    "void main(uint3 tid : SV_DispatchThreadID) {\n"
++    "void main(uint3 tid : SV_DispatchThreadID, uint3 gtid : SV_GroupThreadID) {\n"
++    "  /* 12-tap sky-dome probe once per 8x8 threadgroup (64x fewer texture reads!) */\n"
++    "  if (gtid.x == 0u && gtid.y == 0u) {\n"
++    "    float3 sSum = float3(0, 0, 0); float sCnt = 0.0f;\n"
++    "    [unroll] for (int si = 0; si < 6; si++) {\n"
++    "      float sx = (float(si) + 0.5f) / 6.0f;\n"
++    "      [unroll] for (int sy = 0; sy < 2; sy++) {\n"
++    "        float2 suv = float2(sx, sy == 0 ? 0.04f : 0.12f);\n"
++    "        if (sample_depth(suv) >= 0.9985f) {\n"
++    "          sSum += min(tColor.SampleLevel(sLin, suv, 0).rgb, float3(1.2f, 1.2f, 1.4f));\n"
++    "          sCnt += 1.0f;\n"
++    "        }\n"
++    "      }\n"
++    "    }\n"
++    "    gs_skyInfo = (sCnt >= 3.0f) ? float4(sSum / sCnt, 1.0f) : float4(0.24f, 0.24f, 0.26f, 0.0f);\n"
++    "  }\n"
++    "  GroupMemoryBarrierWithGroupSync();\n"
 +    "  uint tw = (uint)dims.z, th = (uint)dims.w;\n"
 +    "  if (tid.x >= tw || tid.y >= th) return;\n"
 +    "  float2 uv = (float2(tid.xy) + 0.5f) / dims.zw;\n"
@@ -63392,7 +63431,7 @@ index 00000000..6cb5d7f6
 +    "  float primWetRoad = 0.0f;\n"
 +    "  float primChrome = 0.0f;\n"
 +    "  uint primMat = 0u;\n"
-+    "  if (dist < 110.0f) {\n"
++    "  if (dist < 75.0f) {\n"
 +    "    float pt; uint pmat; float3 pN;\n"
 +    "    float ptol = clamp(dist * 0.015f, 0.04f, 0.25f);\n"
 +    "    if (trace_closest_hit_ex(camPos, V, max(0.05f, dist - ptol), dist + ptol, 0xFFu, pt, pmat, pN)) {\n"
@@ -63417,29 +63456,15 @@ index 00000000..6cb5d7f6
 +    "  float bias = clamp(0.0022f * dist + 0.035f, 0.035f, 0.40f);\n"
 +    "  float3 orig = P + N * bias - V * (bias * 0.45f);\n"
 +    "\n"
-+    "  /* Sky-only 12-tap probe: only count pixels on the actual sky dome (d >= 0.9985).\n"
-+    "   * Prevents hangar rafters, bright windows, or white studio walls from causing\n"
-+    "   * GI/dayFactor brightness flicker as the camera pans! */\n"
-+    "  float3 skySum = float3(0, 0, 0);\n"
-+    "  float skyCnt = 0.0f;\n"
-+    "  [unroll] for (int si = 0; si < 6; si++) {\n"
-+    "    float sx = (float(si) + 0.5f) / 6.0f;\n"
-+    "    [unroll] for (int sy = 0; sy < 2; sy++) {\n"
-+    "      float2 suv = float2(sx, sy == 0 ? 0.04f : 0.12f);\n"
-+    "      if (sample_depth(suv) >= 0.9985f) {\n"
-+    "        skySum += min(tColor.SampleLevel(sLin, suv, 0).rgb, float3(1.2f, 1.2f, 1.4f));\n"
-+    "        skyCnt += 1.0f;\n"
-+    "      }\n"
-+    "    }\n"
-+    "  }\n"
-+    "  bool hasOpenSky = (skyCnt >= 3.0f);\n"
-+    "  float3 skySample = hasOpenSky ? (skySum / skyCnt) : float3(0.24f, 0.24f, 0.26f);\n"
++    "  bool hasOpenSky = (gs_skyInfo.w > 0.5f);\n"
++    "  float3 skySample = gs_skyInfo.xyz;\n"
 +    "  float skyLuma = dot(skySample, float3(0.299f, 0.587f, 0.114f));\n"
 +    "  float dayFactor = hasOpenSky ? smoothstep(0.015f, 0.14f, skyLuma) : 0.60f;\n"
 +    "  float3 skyTint = hasOpenSky ? (min(skySample, float3(0.55f, 0.55f, 0.65f)) * 0.45f)\n"
 +    "                              : float3(0.13f, 0.13f, 0.14f);\n"
 +    "\n"
-+    "  /* --- 1. Hardware DXR Soft Sun Shadows (outdoor daytime/dusk) --- */\n"
++    "  /* --- 1. Hardware DXR Soft Sun Shadows (distance-adaptive 4/2/1 rays) --- */\n"
++    "  bool adaptRays = ((featMask2 & 16u) != 0u);\n"
 +    "  float sunVis = 1.0f;\n"
 +    "  if (isOutdoor && dayFactor > 0.05f) {\n"
 +    "    float3 L = normalize(sunDir.xyz);\n"
@@ -63450,13 +63475,15 @@ index 00000000..6cb5d7f6
 +    "    sunVis = 0.0f;\n"
 +    "    if (ndotl > 0.01f) {\n"
 +    "      const float sunCone = sunDir.w;\n"
-+    "      [unroll] for (int i = 0; i < 4; i++) {\n"
-+    "        float ang = (float(i) + noise1) * (0.5f * PI);\n"
-+    "        float rad = sqrt((float(i) + noise2) * 0.25f) * sunCone;\n"
++    "      int shRays = adaptRays ? ((dist > 110.0f) ? 1 : ((dist > 45.0f) ? 2 : 4)) : 4;\n"
++    "      float invSh = 1.0f / float(shRays);\n"
++    "      for (int i = 0; i < shRays; i++) {\n"
++    "        float ang = (float(i) + noise1) * (2.0f * PI * invSh);\n"
++    "        float rad = sqrt((float(i) + noise2) * invSh) * sunCone;\n"
 +    "        float3 sdir = normalize(L + (sT * cos(ang) + sB * sin(ang)) * rad);\n"
 +    "        float ht; uint hm;\n"
 +    "        float shTmin = (primGloss > 0.5f) ? 0.22f : 0.05f;\n"
-+    "        if (!trace_any_hit(orig, sdir, shTmin, 240.0f, ht, hm)) sunVis += 0.25f;\n"
++    "        if (!trace_any_hit(orig, sdir, shTmin, 240.0f, ht, hm)) sunVis += invSh;\n"
 +    "      }\n"
 +    "      sunVis = lerp(1.0f, sunVis, smoothstep(0.01f, 0.14f, ndotl) * dayFactor);\n"
 +    "    } else {\n"
@@ -63464,17 +63491,18 @@ index 00000000..6cb5d7f6
 +    "    }\n"
 +    "  }\n"
 +    "\n"
-+    "  /* --- 2. World-Space Contact AO (tight 2.5m + wide) + Coloured 1-Bounce GI (6 rays) --- */\n"
++    "  /* --- 2. World-Space Contact AO + Coloured 1/2-Bounce GI (distance-adaptive 6/3/2 rays) --- */\n"
 +    "  float3 nUp = abs(N.y) < 0.99f ? float3(0, 1, 0) : float3(1, 0, 0);\n"
 +    "  float3 nT = normalize(cross(nUp, N));\n"
 +    "  float3 nB = cross(N, nT);\n"
 +    "  float aoVis = 0.0f;\n"
 +    "  float3 giCol = float3(0, 0, 0);\n"
 +    "  float aoRange = isOutdoor ? lerp(5.0f, 9.0f, dayFactor) : 2.8f;\n"
-+    "  const int GI_RAYS = 6;\n"
-+    "  [unroll] for (int r = 0; r < GI_RAYS; r++) {\n"
-+    "    float ang = (float(r) + noise1) * (2.0f * PI / float(GI_RAYS));\n"
-+    "    float u = (float(r) + 0.5f + 0.4f * (noise2 - 0.5f)) / float(GI_RAYS);\n"
++    "  int giRays = adaptRays ? ((dist > 110.0f) ? 2 : ((dist > 45.0f) ? 3 : 6)) : 6;\n"
++    "  float invGi = 1.0f / float(giRays);\n"
++    "  for (int r = 0; r < giRays; r++) {\n"
++    "    float ang = (float(r) + noise1) * (2.0f * PI * invGi);\n"
++    "    float u = (float(r) + 0.5f + 0.4f * (noise2 - 0.5f)) * invGi;\n"
 +    "    float cosT = sqrt(saturate(u * 0.88f + 0.10f));\n"
 +    "    float sinT = sqrt(max(0.0f, 1.0f - cosT * cosT));\n"
 +    "    float3 hdir = normalize(nT * (cos(ang) * sinT) + nB * (sin(ang) * sinT) + N * cosT);\n"
@@ -63482,7 +63510,7 @@ index 00000000..6cb5d7f6
 +    "    float aoTmin = (primGloss > 0.5f) ? max(0.16f, bias * 1.8f) : max(0.06f, bias * 0.8f);\n"
 +    "    if (trace_any_hit(orig, hdir, aoTmin, aoRange, ht, hm)) {\n"
 +    "      /* Tight contact darkening curve so crevices pop without darkening whole interiors */\n"
-+    "      aoVis += smoothstep(aoTmin, min(aoRange * 0.35f, 2.2f), ht) / float(GI_RAYS);\n"
++    "      aoVis += smoothstep(aoTmin, min(aoRange * 0.35f, 2.2f), ht) * invGi;\n"
 +    "      float bounceAtt = 1.0f - saturate(ht / aoRange);\n"
 +    "      float3 hitP = orig + hdir * ht;\n"
 +    "      float2 hitUV;\n"
@@ -63502,15 +63530,15 @@ index 00000000..6cb5d7f6
 +    "        }\n"
 +    "        bounceCol = lerp(offBounce, onBounce, bedge.x * bedge.y);\n"
 +    "      }\n"
-+    "      giCol += bounceCol * bounceAtt * lerp(0.75f, 0.45f + 0.75f * sunVis, dayFactor) / float(GI_RAYS);\n"
++    "      giCol += bounceCol * bounceAtt * lerp(0.75f, 0.45f + 0.75f * sunVis, dayFactor) * invGi;\n"
 +    "    } else {\n"
-+    "      aoVis += 1.0f / float(GI_RAYS);\n"
++    "      aoVis += invGi;\n"
 +    "      if (isOutdoor) {\n"
 +    "        float skyH = saturate(hdir.y * 0.8f + 0.25f);\n"
-+    "        giCol += lerp(skyTint * 0.75f, skyTint * 1.15f, skyH) / float(GI_RAYS);\n"
++    "        giCol += lerp(skyTint * 0.75f, skyTint * 1.15f, skyH) * invGi;\n"
 +    "      } else {\n"
 +    "        float topW = smoothstep(0.25f, 0.90f, hdir.y);\n"
-+    "        giCol += lerp(float3(0.08f, 0.08f, 0.09f), float3(0.22f, 0.22f, 0.23f), topW) / float(GI_RAYS);\n"
++    "        giCol += lerp(float3(0.08f, 0.08f, 0.09f), float3(0.22f, 0.22f, 0.23f), topW) * invGi;\n"
 +    "      }\n"
 +    "    }\n"
 +    "  }\n"
@@ -63590,7 +63618,7 @@ index 00000000..6cb5d7f6
 +    "  /* --- 3b. ReSTIR-Style Screen-Space Emissive Reservoir GI (1 shadow ray) ---\n"
 +    "   * Importance-samples 8 stratified screen-space candidates to directly target\n"
 +    "   * bright headlights, brake lights, neon signs, streetlights, and tunnel lamps! */\n"
-+    "  if ((featMask & 2u) != 0u && dist < 120.0f) {\n"
++    "  if ((featMask & 2u) != 0u && dist < 110.0f && !(adaptRays && isOutdoor && dayFactor > 0.85f && sunVis > 0.5f)) {\n"
 +    "    float wSum = 0.0f, winPdf = 0.0f;\n"
 +    "    float3 winP = float3(0, 0, 0), winCol = float3(0, 0, 0);\n"
 +    "    [unroll] for (int ei = 0; ei < 8; ei++) {\n"
@@ -64526,32 +64554,51 @@ index 00000000..6cb5d7f6
 +    uavb.Type = D3D12_RESOURCE_BARRIER_TYPE_UAV;
 +
 +    if (n_stat > 0u) {
-+        D3D12_RAYTRACING_GEOMETRY_DESC g = {0};
-+        g.Type = D3D12_RAYTRACING_GEOMETRY_TYPE_TRIANGLES;
-+        g.Flags = D3D12_RAYTRACING_GEOMETRY_FLAG_OPAQUE;
-+        g.Triangles.VertexBuffer.StartAddress = s_dxr.vb_stat[par]->lpVtbl->GetGPUVirtualAddress(s_dxr.vb_stat[par]);
-+        g.Triangles.VertexBuffer.StrideInBytes = 12;
-+        g.Triangles.VertexCount = n_stat * 3u;
-+        g.Triangles.VertexFormat = DXGI_FORMAT_R32G32B32_FLOAT;
-+        D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_INPUTS bi = {0};
-+        bi.Type = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL;
-+        bi.Flags = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_PREFER_FAST_BUILD;
-+        bi.NumDescs = 1; bi.DescsLayout = D3D12_ELEMENTS_LAYOUT_ARRAY; bi.pGeometryDescs = &g;
-+        D3D12_RAYTRACING_ACCELERATION_STRUCTURE_PREBUILD_INFO info = {0};
-+        s_dxr.dev5->lpVtbl->GetRaytracingAccelerationStructurePrebuildInfo(s_dxr.dev5, &bi, &info);
-+        if (info.ResultDataMaxSizeInBytes <= DXR_BLAS_STAT_BYTES && info.ScratchDataSizeInBytes <= DXR_SCRATCH_BYTES) {
-+            D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_DESC bd = {0};
-+            bd.DestAccelerationStructureData = s_dxr.blas_stat->lpVtbl->GetGPUVirtualAddress(s_dxr.blas_stat);
-+            bd.Inputs = bi;
-+            bd.ScratchAccelerationStructureData = s_dxr.scratch->lpVtbl->GetGPUVirtualAddress(s_dxr.scratch);
-+            cl4->lpVtbl->BuildRaytracingAccelerationStructure(cl4, &bd, 0, NULL);
-+            uavb.UAV.pResource = s_dxr.blas_stat;
-+            cl->lpVtbl->ResourceBarrier(cl, 1, &uavb);
++        const int blas_cache_on = rt_env_int("RSX_RT_BLAS_CACHE", 1);
++        const u64 blas_va = s_dxr.blas_stat->lpVtbl->GetGPUVirtualAddress(s_dxr.blas_stat);
++        const int can_reuse = (blas_cache_on && s_dxr.stat_blas_built_tris == n_stat &&
++                               s_dxr.stat_blas_built_hash == s_dxr.stat_hash[par] && s_dxr.stat_blas_age < 60u);
++        int stat_ready = 0;
++        if (can_reuse) {
++            s_dxr.stat_blas_age++;
++            s_dxr.stat_blas_reuses++;
++            stat_ready = 1;
++        } else {
++            D3D12_RAYTRACING_GEOMETRY_DESC g = {0};
++            g.Type = D3D12_RAYTRACING_GEOMETRY_TYPE_TRIANGLES;
++            g.Flags = D3D12_RAYTRACING_GEOMETRY_FLAG_OPAQUE;
++            g.Triangles.VertexBuffer.StartAddress = s_dxr.vb_stat[par]->lpVtbl->GetGPUVirtualAddress(s_dxr.vb_stat[par]);
++            g.Triangles.VertexBuffer.StrideInBytes = 12;
++            g.Triangles.VertexCount = n_stat * 3u;
++            g.Triangles.VertexFormat = DXGI_FORMAT_R32G32B32_FLOAT;
++            D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_INPUTS bi = {0};
++            bi.Type = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL;
++            bi.Flags = blas_cache_on
++                ? D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_PREFER_FAST_TRACE
++                : D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_PREFER_FAST_BUILD;
++            bi.NumDescs = 1; bi.DescsLayout = D3D12_ELEMENTS_LAYOUT_ARRAY; bi.pGeometryDescs = &g;
++            D3D12_RAYTRACING_ACCELERATION_STRUCTURE_PREBUILD_INFO info = {0};
++            s_dxr.dev5->lpVtbl->GetRaytracingAccelerationStructurePrebuildInfo(s_dxr.dev5, &bi, &info);
++            if (info.ResultDataMaxSizeInBytes <= DXR_BLAS_STAT_BYTES && info.ScratchDataSizeInBytes <= DXR_SCRATCH_BYTES) {
++                D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_DESC bd = {0};
++                bd.DestAccelerationStructureData = blas_va;
++                bd.Inputs = bi;
++                bd.ScratchAccelerationStructureData = s_dxr.scratch->lpVtbl->GetGPUVirtualAddress(s_dxr.scratch);
++                cl4->lpVtbl->BuildRaytracingAccelerationStructure(cl4, &bd, 0, NULL);
++                uavb.UAV.pResource = s_dxr.blas_stat;
++                cl->lpVtbl->ResourceBarrier(cl, 1, &uavb);
++                s_dxr.stat_blas_built_tris = n_stat;
++                s_dxr.stat_blas_built_hash = s_dxr.stat_hash[par];
++                s_dxr.stat_blas_age = 0;
++                stat_ready = 1;
++            }
++        }
++        if (stat_ready) {
 +            D3D12_RAYTRACING_INSTANCE_DESC* id = &s_dxr.inst_map[n_inst++];
 +            memset(id, 0, sizeof *id);
 +            id->Transform[0][0] = id->Transform[1][1] = id->Transform[2][2] = 1.0f;
 +            id->InstanceID = 0; id->InstanceMask = 0x01;
-+            id->AccelerationStructure = bd.DestAccelerationStructureData;
++            id->AccelerationStructure = blas_va;
 +        }
 +    }
 +
@@ -64658,10 +64705,11 @@ index 00000000..6cb5d7f6
 +        memcpy(cb + 120 + ci * 4, s_dxr.cars[par][ci].dir, 16);
 +    }
 +    const u32 feat_mask2 =
-+        (rt_env_int("RSX_RT_VOLUMETRIC",   1) ? 1u : 0u) |
-+        (rt_env_int("RSX_RT_LAMPS",        1) ? 2u : 0u) |
-+        (rt_env_int("RSX_RT_STUDIO_REFL",  1) ? 4u : 0u) |
-+        (rt_env_int("RSX_RT_MULTI_BOUNCE", 1) ? 8u : 0u);
++        (rt_env_int("RSX_RT_VOLUMETRIC",    1) ? 1u  : 0u) |
++        (rt_env_int("RSX_RT_LAMPS",         1) ? 2u  : 0u) |
++        (rt_env_int("RSX_RT_STUDIO_REFL",   1) ? 4u  : 0u) |
++        (rt_env_int("RSX_RT_MULTI_BOUNCE",  1) ? 8u  : 0u) |
++        (rt_env_int("RSX_RT_ADAPTIVE_RAYS", 1) ? 16u : 0u);
 +    cb[168] = rt_env_float("RSX_RT_VOL_STRENGTH", 0.35f, 0.0f, 2.0f);
 +    cb[169] = rt_env_float("RSX_RT_LAMP_STRENGTH", 1.15f, 0.0f, 3.0f);
 +    cb[170] = (float)s_dxr.lamp_count[par];
@@ -64928,17 +64976,19 @@ index 00000000..6cb5d7f6
 +    s_dxr.hist_valid = 1;
 +    s_dxr.frame_idx++;
 +    if (!s_dxr.passes++ || s_dxr.passes % 600 == 0)
-+        fprintf(stderr, "[dxr] pass #%llu %ux%u (trace %ux%u) stat=%u dyn=%u cars=%u outdoor=%d cache=%llu/%llu\n",
++        fprintf(stderr, "[dxr] pass #%llu %ux%u (trace %ux%u) stat=%u dyn=%u cars=%u lamps=%u outdoor=%d blas_reuse=%llu cache=%llu/%llu\n",
 +                s_dxr.passes, r->w, r->h, s_dxr.tw, s_dxr.th, n_stat, n_dyn, s_dxr.car_count[par],
-+                is_outdoor, s_dxr.mcache_hits, s_dxr.mcache_hits + s_dxr.mcache_misses);
++                s_dxr.lamp_count[par], is_outdoor, s_dxr.stat_blas_reuses, s_dxr.mcache_hits,
++                s_dxr.mcache_hits + s_dxr.mcache_misses);
 +    return 1;
 +}
 +
 +static void ray_dxr_shutdown(void)
 +{
 +    for (u32 i = 0; i < DXR_MCACHE_SLOTS; i++) {
-+        if (s_dxr.mcache[i].obj_tris)  { free(s_dxr.mcache[i].obj_tris);  s_dxr.mcache[i].obj_tris  = NULL; }
-+        if (s_dxr.mcache[i].obj_norms) { free(s_dxr.mcache[i].obj_norms); s_dxr.mcache[i].obj_norms = NULL; }
++        if (s_dxr.mcache[i].obj_tris)      { free(s_dxr.mcache[i].obj_tris);      s_dxr.mcache[i].obj_tris      = NULL; }
++        if (s_dxr.mcache[i].obj_norms)     { free(s_dxr.mcache[i].obj_norms);     s_dxr.mcache[i].obj_norms     = NULL; }
++        if (s_dxr.mcache[i].obj_norms_oct) { free(s_dxr.mcache[i].obj_norms_oct); s_dxr.mcache[i].obj_norms_oct = NULL; }
 +        s_dxr.mcache[i].key = 0; s_dxr.mcache[i].count = 0;
 +    }
 +    for (int i = 0; i < 2; i++) {
@@ -64981,6 +65031,7 @@ index 00000000..6cb5d7f6
 +    if (s_dxr.rtv_heap) { s_dxr.rtv_heap->lpVtbl->Release(s_dxr.rtv_heap); s_dxr.rtv_heap = NULL; }
 +    if (s_dxr.dev5) { s_dxr.dev5->lpVtbl->Release(s_dxr.dev5); s_dxr.dev5 = NULL; }
 +    s_dxr.ok = 0; s_dxr.tried = 0; s_dxr.hist_valid = 0; s_dxr.has_prev_vp = 0;
++    s_dxr.stat_blas_built_tris = 0; s_dxr.stat_blas_built_hash = 0; s_dxr.stat_blas_age = 0; s_dxr.stat_blas_reuses = 0;
 +}
 +
 +#endif /* RSX_RT_DXR_H */
