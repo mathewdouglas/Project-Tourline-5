@@ -238,7 +238,7 @@ bool gt5p_player_name_ok(const std::string& v)
 bool known_key(std::string_view section, std::string_view key)
 {
     static const struct { const char* section; const char* key; } kKnown[] = {
-        {"video", "resolution"},     {"video", "msaa"},           {"video", "dlss"}, {"video", "upscaler"}, {"video", "frame_gen"}, {"video", "aspect"},
+        {"video", "resolution"},     {"video", "msaa"},           {"video", "dlss"}, {"video", "upscaler"}, {"video", "frame_gen"}, {"video", "ray_tracing"}, {"video", "aspect"},
         {"video", "window"}, {"video", "shader_compiler"},
         {"video", "vsync"}, {"video", "vrr"}, {"video", "vram_budget"}, {"video", "shader_cache"},
         {"video", "shader_indicator"}, {"video", "preload_indicator"}, {"video", "fps_indicator"}, {"video", "shader_precompile"}, {"video", "shader_warmup"}, {"video", "shader_warmup_before_start"}, {"video", "disc_shaders"}, {"video", "pipeline_async"}, {"video", "race_preload"}, {"video", "shader_interp"},
@@ -438,6 +438,12 @@ void parse_into(const toml::table& tbl, Gt5pSettings& s)
         const int c = v ? fg_code(v->c_str()) : -1;
         if (c >= 0) s.frame_gen = c;
         else warn("video.frame_gen must be \"off\", \"2x\", \"3x\" or \"4x\"; keeping the default");
+    }
+    if (auto n = tbl["video"]["ray_tracing"]) {
+        const auto v = n.value<std::string>();
+        if (v && (*v == "off" || *v == "ao" || *v == "full"))
+            s.ray_tracing = *v == "full" ? 2 : *v == "ao" ? 1 : 0;
+        else warn("video.ray_tracing must be \"off\", \"ao\" or \"full\"; keeping the default");
     }
     if (auto n = tbl["video"]["aspect"]) {
         const auto v = n.value<std::string>();
@@ -640,6 +646,8 @@ void apply_env(const Gt5pSettings& s)
     if (s.upscaler == 1) set_default_env("RSX_UPSCALER", "dlss");
     else if (s.upscaler == 2) set_default_env("RSX_UPSCALER", "fsr");
     if (s.frame_gen > 0 && s.frame_gen < 4) set_default_env("RSX_FG", kFgNames[s.frame_gen]);
+    if (s.ray_tracing == 1) set_default_env("RSX_RT", "1");
+    else if (s.ray_tracing >= 2) set_default_env("RSX_RT", "2");
     if (s.ultrawide) set_default_env("GT5P_ULTRAWIDE", "1");
     if (s.borderless) set_default_env("RSX_WINDOW_MODE", "borderless");
     set_default_env("RSX_PRESENT_SYNC", s.vsync ? "1" : "0");
@@ -755,6 +763,11 @@ void reflect_env(Gt5pSettings& s)
     if (const char* e = getenv("RSX_FG")) {
         const int c = fg_code(e);
         if (c >= 0) s.frame_gen = c;
+    }
+    if (const char* e = getenv("RSX_RT")) {
+        if (!e[0] || e[0] == '0' || !_stricmp(e, "off")) s.ray_tracing = 0;
+        else if (e[0] == '1' || !_stricmp(e, "ao") || !_stricmp(e, "rtao")) s.ray_tracing = 1;
+        else s.ray_tracing = 2;
     }
     if (const char* e = getenv("RSX_PRESENT_SYNC")) s.vsync = atoi(e) != 0;   /* as the backend reads it */
     { const char* e = getenv("RSX_VRR"); s.vrr = e && e[0] == '1' && !e[1]; }   /* only "1", as the backend */
@@ -955,6 +968,10 @@ bool gt5p_settings_save(const Gt5pSettings& s, const std::string& path)
          "# 2x needs a display of about 120 Hz (3x 175, 4x 240); below that it pauses.\n"
          "# \"off\", \"2x\", \"3x\" or \"4x\". [RSX_FG]\n"
          "frame_gen = \"" << kFgNames[s.frame_gen >= 0 && s.frame_gen < 4 ? s.frame_gen : 0] << "\"\n"
+         "# Experimental screen-space ray tracing on the 3D scene before the HUD:\n"
+         "# \"off\" (default), \"ao\" (ray-traced contact darkening) or \"full\"\n"
+         "# (contact AO + glossy reflections and 1-bounce colour bounce). [RSX_RT]\n"
+         "ray_tracing = \"" << (s.ray_tracing >= 2 ? "full" : s.ray_tracing == 1 ? "ao" : "off") << "\"\n"
          "# Synchronize presentation with the monitor's refresh. false requests\n"
          "# unsynchronized presentation; other frame limits still apply. [RSX_PRESENT_SYNC]\n"
          "vsync = " << (s.vsync ? "true" : "false") << "\n"

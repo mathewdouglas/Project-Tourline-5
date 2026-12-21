@@ -95,6 +95,7 @@ void rsx_d3d12_set_dlss_mode(int mode);         /* rsx_d3d12_backend.c */
 void rsx_d3d12_set_upscaler(int which);         /* rsx_d3d12_backend.c */
 void rsx_d3d12_set_vram_budget(int on);         /* rsx_d3d12_backend.c */
 void rsx_d3d12_set_smaa(int on);                /* rsx_d3d12_backend.c */
+void rsx_d3d12_set_rt(int mode);                /* rsx_d3d12_backend.c */
 void rsx_d3d12_set_fg_mode(int mode);           /* rsx_d3d12_backend.c */
 void gt5p_shader_indicator_enable(int on);      /* gt5p_shaderbusy.cpp */
 void gt5p_preload_indicator_enable(int on);
@@ -409,6 +410,15 @@ const std::vector<Item>& items()
           [](const UiSettings& s) { return s.frame_gen; },
           [](UiSettings& s, int v) { s.frame_gen = v; },
           [](int v) { rsx_d3d12_set_fg_mode(v); gt5p_fpshud_set_fg_request(v); } },
+        { L"VIDEO", L"Ray tracing (Experimental)",
+          L"Experimental screen-space ray tracing on the 3D scene before the HUD (works on any "
+          L"DirectX 12 GPU, including with DLSS, FSR, or SMAA). Contact AO adds ray-traced contact "
+          L"shadows under cars and kerbs; AO + Reflections adds glossy screen-space reflections and "
+          L"subtle 1-bounce colour bounce. Off by default. Applies live.",
+          "RSX_RT", { {0, L"Off"}, {1, L"Contact AO"}, {2, L"AO + Reflections"} },
+          [](const UiSettings& s) { return s.ray_tracing; },
+          [](UiSettings& s, int v) { s.ray_tracing = v; },
+          [](int v) { rsx_d3d12_set_rt(v); } },
         { L"VIDEO", L"Vsync",
           L"Synchronize presentation with the monitor's refresh. Off requests unsynchronized "
           L"presentation; other frame limits still apply.",

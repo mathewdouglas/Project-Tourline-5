@@ -1,5 +1,14 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-21, Stage 1 Experimental Ray Tracing (`RSX_RT=0|1|2`, default `0` off).**
+
+- **Pre-HUD compute-shader screen-space ray tracing (`libs/video/rsx_rt_stage1.h`, `libs/video/rsx_d3d12_backend.c`, rollback `RSX_RT=0`):**
+  - Added an opt-in two-pass Stage 1 ray-tracing pipeline hooking into the 3D scene target exit right after `mv_pass()` and before DLSS/FSR, SMAA, and HUD draws, so HUD elements remain crisp and untouched and all upscalers/AA modes compose cleanly on top of the ray-traced scene.
+  - **Pass 1 (`cs_6_0` via DXC with `cs_5_0` fallback, half-res default via `RSX_RT_SCALE=0.5`, `R16G16B16A16_FLOAT` ping-pong UAV):** reconstructs view-space normals via minimum-depth-delta cross derivatives, traces 8x4 hemisphere RTAO rays (contact darkening under cars, kerbs, and barriers), traces 24-step + 4-step binary-refined glossy screen-space reflections + 1-bounce colour bounce when `RSX_RT=2`, and temporally accumulates using `s_mv_tex` when available.
+  - **Pass 2 (`vs_5_0` + `ps_5_0` into `s_rt.out` RTV matching scene format + `CopyResource` back to `r->res`):** 3x3 depth-guided bilateral upsample and energy-preserving composite (`RSX_RT_AO_STRENGTH` default `0.75`, `RSX_RT_REFL_STRENGTH` default `0.38`, `RSX_RT_DEBUG=1|2|3` for AO/reflection/normal views). Zero GPU allocations or shader compiles when `RSX_RT=0`.
+  - **Live-verified on 01.04 (`rt_v2.menu1.png`, `rt_v2.menu3.png`, locked 60 FPS):** caught and fixed three visual issues during bring-up: (1) `s_depth_copy` is padded to at least `2048x2048` (`DEPTH_COPY_DIM`), which initially squished depth sampling into the top-left `1280/2048 x 720/2048` quadrant — fixed by passing `depthInfo.xy = (r->w / depth_w, r->h / depth_h)` in `RtCB`; (2) GT5's sky dome is a real 3D mesh drawn at `< 0.99985` depth — fixed by rejecting `d >= 0.9985` / `z >= 130 m` and adding smooth distance fadeouts (`45–115 m` AO, `28–80 m` reflections); (3) dry tarmac is matte rather than glossy — added a `flatMatteGround` mask (`N.y > 0.68`, low chroma, mid-dark luma) to suppress mirror SSR on dry asphalt while keeping RTAO contact shadows and 1-bounce GI on the road and preserving SSR on curved/painted car bodies, glass, and bright wet sheen.
+  - **Settings & live F1 UI:** added `video.ray_tracing` (`"off"` / `"ao"` / `"full"`) in `gt5p_settings.h` / `gt5p_settings.cpp` and live `F1 > VIDEO > Ray tracing (Experimental)` (`Off` / `Contact AO` / `AO + Reflections`) calling `rsx_d3d12_set_rt()`.
+
 **2026-12-21, 0.7.2: Replay motion blur & depth-of-field live toggles (#118), offscreen clear scissor fix (#107), RecompLauncher parity, and Steam Controller HIDAPI (#78).**
 
 - **Live Replay Motion Blur & Depth of Field toggles (issue #118, `01.04` and `02.11`, rollbacks `GT5P_MOTION_BLUR=1`, `GT5P_DEPTH_OF_FIELD=1`):**

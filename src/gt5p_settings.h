@@ -25,6 +25,7 @@ struct Gt5pSettings {
     int dlss_mode  = 0;         /* 0 off, 1 dlaa, 2 quality, 3 balanced, 4 performance, 5 ultra, 6 smaa (RSX_AA) */
     int upscaler   = 0;         /* 0 automatic (DLSS on NVIDIA RTX, else FSR), 1 NVIDIA DLSS, 2 AMD FSR 3.1 (RSX_UPSCALER) */
     int frame_gen  = 0;         /* 0 off, 1 2x, 2 3x, 3 4x (RSX_FG) */
+    int ray_tracing = 0;        /* 0 off, 1 contact AO, 2 AO + reflections (RSX_RT) */
     bool ultrawide = false;     /* 21:9 picture (GT5P_ULTRAWIDE, docs/plan-ultrawide.md) */
     bool borderless = false;    /* a borderless window over the monitor (RSX_WINDOW_MODE) */
     bool vsync        = true;   /* wait for the monitor's vblank when presenting */

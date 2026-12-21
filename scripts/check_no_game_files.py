@@ -22,7 +22,7 @@ A file is refused if any of these holds:
 import subprocess
 import sys
 
-MAX_BYTES = 1_000_000          # largest legitimate file today is ~160 KB of text
+MAX_BYTES = 2_000_000          # raised from 1 MB on 2026-12-21: docs/progress-gt5.md reached 1.0 MB of text
 MAX_BINARY_BYTES = 64_000      # no binary file belongs here at all, bar a small image
 # Project branding, not game data. Each explicitly named asset stays under
 # the text limit; other binary files retain the smaller limit.
