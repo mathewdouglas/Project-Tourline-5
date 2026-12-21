@@ -238,7 +238,7 @@ bool gt5p_player_name_ok(const std::string& v)
 bool known_key(std::string_view section, std::string_view key)
 {
     static const struct { const char* section; const char* key; } kKnown[] = {
-        {"video", "resolution"},     {"video", "msaa"},           {"video", "dlss"}, {"video", "upscaler"}, {"video", "frame_gen"}, {"video", "ray_tracing"}, {"video", "aspect"},
+        {"video", "resolution"},     {"video", "msaa"},           {"video", "dlss"}, {"video", "upscaler"}, {"video", "frame_gen"}, {"video", "ray_tracing"}, {"video", "rt_quality"}, {"video", "aspect"},
         {"video", "window"}, {"video", "shader_compiler"},
         {"video", "vsync"}, {"video", "vrr"}, {"video", "vram_budget"}, {"video", "shader_cache"},
         {"video", "shader_indicator"}, {"video", "preload_indicator"}, {"video", "fps_indicator"}, {"video", "shader_precompile"}, {"video", "shader_warmup"}, {"video", "shader_warmup_before_start"}, {"video", "disc_shaders"}, {"video", "pipeline_async"}, {"video", "race_preload"}, {"video", "shader_interp"},
@@ -445,6 +445,12 @@ void parse_into(const toml::table& tbl, Gt5pSettings& s)
             s.ray_tracing = *v == "dxr" ? 3 : *v == "full" ? 2 : *v == "ao" ? 1 : 0;
         else warn("video.ray_tracing must be \"off\", \"ao\", \"full\" or \"dxr\"; keeping the default");
     }
+    if (auto n = tbl["video"]["rt_quality"]) {
+        const auto v = n.value<std::string>();
+        if (v && (*v == "performance" || *v == "balanced" || *v == "ultra"))
+            s.rt_quality = *v == "ultra" ? 2 : *v == "balanced" ? 1 : 0;
+        else warn("video.rt_quality must be \"performance\", \"balanced\" or \"ultra\"; keeping the default");
+    }
     if (auto n = tbl["video"]["aspect"]) {
         const auto v = n.value<std::string>();
         if (v && (*v == "16:9" || *v == "21:9")) s.ultrawide = *v == "21:9";
@@ -649,6 +655,8 @@ void apply_env(const Gt5pSettings& s)
     if (s.ray_tracing == 1) set_default_env("RSX_RT", "1");
     else if (s.ray_tracing == 2) set_default_env("RSX_RT", "2");
     else if (s.ray_tracing >= 3) set_default_env("RSX_RT", "3");
+    if (s.rt_quality == 1) set_default_env("RSX_RT_QUALITY", "1");
+    else if (s.rt_quality >= 2) set_default_env("RSX_RT_QUALITY", "2");
     if (s.ultrawide) set_default_env("GT5P_ULTRAWIDE", "1");
     if (s.borderless) set_default_env("RSX_WINDOW_MODE", "borderless");
     set_default_env("RSX_PRESENT_SYNC", s.vsync ? "1" : "0");
@@ -770,6 +778,11 @@ void reflect_env(Gt5pSettings& s)
         else if (e[0] == '1' || !_stricmp(e, "ao") || !_stricmp(e, "rtao")) s.ray_tracing = 1;
         else if (e[0] == '3' || !_stricmp(e, "dxr")) s.ray_tracing = 3;
         else s.ray_tracing = 2;
+    }
+    if (const char* e = getenv("RSX_RT_QUALITY")) {
+        if (e[0] == '2' || !_stricmp(e, "ultra")) s.rt_quality = 2;
+        else if (e[0] == '1' || !_stricmp(e, "balanced")) s.rt_quality = 1;
+        else s.rt_quality = 0;
     }
     if (const char* e = getenv("RSX_PRESENT_SYNC")) s.vsync = atoi(e) != 0;   /* as the backend reads it */
     { const char* e = getenv("RSX_VRR"); s.vrr = e && e[0] == '1' && !e[1]; }   /* only "1", as the backend */
@@ -974,6 +987,9 @@ bool gt5p_settings_save(const Gt5pSettings& s, const std::string& path)
          "# \"off\" (default), \"ao\" (screen-space contact AO), \"full\" (AO + reflections)\n"
          "# or \"dxr\" (hardware DXR 1.1 RT shadows + GI, replaces in-game shadows). [RSX_RT]\n"
          "ray_tracing = \"" << (s.ray_tracing >= 3 ? "dxr" : s.ray_tracing == 2 ? "full" : s.ray_tracing == 1 ? "ao" : "off") << "\"\n"
+         "# Ray tracing trace resolution: \"performance\" (0.5x, default), \"balanced\" (0.75x)\n"
+         "# or \"ultra\" (1.0x native). RSX_RT_SCALE overrides if set. [RSX_RT_QUALITY]\n"
+         "rt_quality = \"" << (s.rt_quality >= 2 ? "ultra" : s.rt_quality == 1 ? "balanced" : "performance") << "\"\n"
          "# Synchronize presentation with the monitor's refresh. false requests\n"
          "# unsynchronized presentation; other frame limits still apply. [RSX_PRESENT_SYNC]\n"
          "vsync = " << (s.vsync ? "true" : "false") << "\n"

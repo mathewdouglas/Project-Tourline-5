@@ -96,6 +96,7 @@ void rsx_d3d12_set_upscaler(int which);         /* rsx_d3d12_backend.c */
 void rsx_d3d12_set_vram_budget(int on);         /* rsx_d3d12_backend.c */
 void rsx_d3d12_set_smaa(int on);                /* rsx_d3d12_backend.c */
 void rsx_d3d12_set_rt(int mode);                /* rsx_d3d12_backend.c */
+void rsx_d3d12_set_rt_quality(int quality);     /* rsx_d3d12_backend.c */
 void rsx_d3d12_set_fg_mode(int mode);           /* rsx_d3d12_backend.c */
 void rsx_d3d12_set_resolution(int res_p);       /* rsx_d3d12_backend.c */
 void gt5p_shader_indicator_enable(int on);      /* gt5p_shaderbusy.cpp */
@@ -421,6 +422,14 @@ const std::vector<Item>& items()
           [](const UiSettings& s) { return s.ray_tracing; },
           [](UiSettings& s, int v) { s.ray_tracing = v; },
           [](int v) { rsx_d3d12_set_rt(v); } },
+        { L"VIDEO", L"Ray tracing quality",
+          L"Trace resolution for ray tracing: Performance (0.5x) is fastest, Balanced (0.75x) "
+          L"sharpens shadows and reflections, and Ultra (1.0x) traces at full native resolution "
+          L"(recommended for RTX 40/50 GPUs). Applies live.",
+          "RSX_RT_QUALITY", { {0, L"Performance (0.5x)"}, {1, L"Balanced (0.75x)"}, {2, L"Ultra (1.0x)"} },
+          [](const UiSettings& s) { return s.rt_quality; },
+          [](UiSettings& s, int v) { s.rt_quality = v; },
+          [](int v) { rsx_d3d12_set_rt_quality(v); } },
         { L"VIDEO", L"Vsync",
           L"Synchronize presentation with the monitor's refresh. Off requests unsynchronized "
           L"presentation; other frame limits still apply.",
