@@ -236,6 +236,9 @@ struct Ptr {
     POINT click_pos{-1, -1};
     bool pending_lb_click = false;
     ULONGLONG pending_lb_at = 0;
+    bool had_rc = false;        /* true once any menu context was active */
+    ULONGLONG wake_tap_until = 0;
+    ULONGLONG wake_cooldown = 0;
 };
 
 Ptr s_p;
@@ -495,8 +498,9 @@ void give_back(bool snap)
     s_nat_wheel_notches.store(0, std::memory_order_relaxed);
     s_p.post_click_hold = false;
     s_p.pending_lb_click = false;
-    if (s_p.tap) set_inject(0);
+    if (s_p.tap || s_p.wake_tap_until) set_inject(0);
     s_p.tap = 0;
+    s_p.wake_tap_until = 0;
     s_p.returning = false;
     s_p.click_until = 0;
 }
@@ -713,7 +717,7 @@ extern "C" void gt5p_mouse_poll(void* game_hwnd, int in_race, int page_up)
     const bool fg = game && (testing || GetForegroundWindow() == game);
     if (!fg || in_race || page_up || g_pad_input_blocked) {
         (void)rsx_d3d12_take_mouse_wheel();
-        if (s_p.mouse) give_back(false);
+        if (s_p.mouse || s_p.wake_tap_until) give_back(false);
         s_p.last_pos = {-1, -1};
         s_p.lb = s_p.rb = false;
         return;
@@ -782,6 +786,12 @@ extern "C" void gt5p_mouse_poll(void* game_hwnd, int in_race, int page_up)
         return;
     }
 
+    /* Release any screensaver wake tap once its hold window expires. */
+    if (s_p.wake_tap_until && now >= s_p.wake_tap_until) {
+        set_inject(0);
+        s_p.wake_tap_until = 0;
+    }
+
     /* The context whose pointer is shown. */
     if (!rc_active(s_p.rc)) {
         uint32_t found = 0;
@@ -794,7 +804,23 @@ extern "C" void gt5p_mouse_poll(void* game_hwnd, int in_race, int page_up)
     } else if (s_p.mouse && moved) {
         s_scan.request(now, 5000);  /* a new screen's context may be shown over this one */
     }
-    if (!s_p.rc) return;
+    if (!s_p.rc) {
+        /* Top Menu idle screensaver hides the icons and pointer (!rc_active)
+         * and only wakes on pad input. Send a harmless brief D-pad Up tap on
+         * intentional mouse movement/click to bring the icons back.
+         * GT5P_MOUSE_WAKE=0 disables. */
+        static int wake_on = -1;
+        if (wake_on < 0) wake_on = env_int("GT5P_MOUSE_WAKE", 1) != 0;
+        if (wake_on && s_p.had_rc && inside && !s_p.wake_tap_until && now >= s_p.wake_cooldown &&
+            ((move_px >= 6 && now >= s_p.pad_until) || l_down || r_down)) {
+            set_inject(kUp);
+            s_p.wake_tap_until = now + 50;
+            s_p.wake_cooldown = now + 1500;
+            if (dbg) fprintf(stderr, "[mouse-ptr] %llu wake screensaver (D-pad Up)\n", now);
+        }
+        return;
+    }
+    s_p.had_rc = true;
     uint8_t* p = vm_base + s_p.rc;
 
     const int raw_wheel = rsx_d3d12_take_mouse_wheel();

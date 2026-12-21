@@ -4,6 +4,7 @@
 
 - **Wheel-only scrolling in `mListBox`/`mListBox3D`/`mIconBox` (rollback `GT5P_MOUSE_HOVER_SCROLL=1`):** stopped calling `setFocusIndex()` on bare cursor hover in `rc_render_hook()` (which caused a runaway scroll feedback loop in the Garage / Car lists as moving a few pixels shifted new rows under the cursor). Lists now scroll strictly via the mouse wheel, and left-clicking any visible item snaps `setFocusIndex()` to that item (`s_nat_click_snap`) before pressing Cross.
 - **Pre-race popups (Tires), Tuning sliders (Downforce), and seamless D-pad hand-back (rollback `GT5P_MOUSE_IDLE_FOLLOW=0`):** restored `follow_cursor_x/y = 1` automatically right before clicks (held until `>= 10 px` mouse movement) and after `150 ms` of mouse stillness over a widget; added an immediate UI-thread `g_pad_menu_buttons` check at the start of `rc_render_hook()` (eliminating the 16 ms poll race) plus a `400 ms` pad-priority cooldown (`< 16 px` mouse jitter ignored).
+- **Top Menu screensaver wake on mouse move/click (rollback `GT5P_MOUSE_WAKE=0`):** when no menu pointer is active (`!rc_active`) after a menu has been shown (`had_rc`), intentional mouse movement (`>= 6 px`) or a click injects a brief 50 ms D-pad Up tap (1.5 s cooldown) to wake GT5's faded-out Top Menu icons without requiring a physical D-pad press.
 
 **2026-12-22, Rain white dotted lines / horizontal dashes fixed via offscreen-RT `TEXTURE_CONTROL1` component remap (`RSX_OFFRT_REMAP=1`, rollback `RSX_OFFRT_REMAP=0`).**
 
