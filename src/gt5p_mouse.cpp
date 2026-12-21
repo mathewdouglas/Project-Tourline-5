@@ -231,6 +231,11 @@ struct Ptr {
 
     bool lb = false, rb = false;
     ULONGLONG click_until = 0;  /* a left click waits for the focus */
+    ULONGLONG pad_until = 0;    /* pad-priority cooldown after physical input */
+    bool post_click_hold = false; /* wait for >=10px move after click before clearing follow_cursor */
+    POINT click_pos{-1, -1};
+    bool pending_lb_click = false;
+    ULONGLONG pending_lb_at = 0;
 };
 
 Ptr s_p;
@@ -263,6 +268,9 @@ std::atomic<bool>     s_nat_active{false};
 std::atomic<uint32_t> s_nat_hover_w{0};
 std::atomic<float>    s_nat_ux{0.f}, s_nat_uy{0.f};
 std::atomic<uint32_t> s_nat_lb_item{0};
+std::atomic<int>      s_nat_lb_idx{-1};
+std::atomic<bool>     s_nat_click_snap{false};
+std::atomic<bool>     s_nat_hover_scroll{false};
 std::atomic<uint32_t> s_nat_move_gen{0};
 std::atomic<int>      s_nat_wheel_notches{0};
 std::atomic<int>      s_nat_dbg{0};
@@ -298,6 +306,18 @@ void rc_render_hook(ppu_context* ctx)
     const uint32_t rc = (uint32_t)ctx->gpr[3];
     const uint64_t saved_toc = ctx->gpr[2];
     const uint64_t saved_sp  = ctx->gpr[1];
+
+    /* Hand follow_cursor back to GT5 immediately on the UI thread if any
+     * physical controller/keyboard button is pressed, eliminating the 16 ms
+     * poll race where the first D-pad press was eaten while follow_cursor=0. */
+    if (s_nat_active.load(std::memory_order_relaxed) && (g_pad_menu_buttons & 0xFFFFu)) {
+        if (rc && is_rc(rc)) {
+            vm_base[rc + O(0x328)] = 1;
+            vm_base[rc + O(0x329)] = 1;
+        }
+        s_nat_active.store(false, std::memory_order_relaxed);
+    }
+
     call_ppu_sync(s_lb.orig_render, ctx);
 
     if (!s_lb.ready || !s_nat_active.load(std::memory_order_relaxed)) return;
@@ -317,6 +337,8 @@ void rc_render_hook(ppu_context* ctx)
     }
     if (!ch) {
         s_nat_lb_item.store(0, std::memory_order_relaxed);
+        s_nat_lb_idx.store(-1, std::memory_order_relaxed);
+        s_nat_click_snap.store(false, std::memory_order_relaxed);
         s_nat_wheel_notches.store(0, std::memory_order_relaxed);
         return;
     }
@@ -377,9 +399,12 @@ void rc_render_hook(ppu_context* ctx)
     }
 
     s_nat_lb_item.store(hit_item, std::memory_order_relaxed);
+    s_nat_lb_idx.store(hit_idx, std::memory_order_relaxed);
     static uint32_t last_move_gen = 0, last_box = 0;
     const uint32_t mgen = s_nat_move_gen.load(std::memory_order_relaxed);
     const int wnotches = s_nat_wheel_notches.exchange(0, std::memory_order_relaxed);
+    const bool click_snap = s_nat_click_snap.exchange(false, std::memory_order_relaxed);
+    const bool hover_scroll = s_nat_hover_scroll.load(std::memory_order_relaxed);
     if (wnotches != 0 && n > 0 && readable(lb + ch->idx_off, 4)) {
         last_move_gen = mgen;
         last_box = lb;
@@ -397,7 +422,21 @@ void rc_render_hook(ppu_context* ctx)
             ctx->gpr[4] = (uint64_t)(int64_t)target;
             call_ppu_sync(ch->fn_setidx, ctx);
         }
-    } else if (hit_idx >= 0 && readable(lb + ch->idx_off, 4) && (mgen != last_move_gen || lb != last_box)) {
+    } else if (click_snap && hit_idx >= 0 && readable(lb + ch->idx_off, 4)) {
+        last_move_gen = mgen;
+        last_box = lb;
+        const int cur = (int)be32(vm_base + lb + ch->idx_off);
+        if (hit_idx != cur) {
+            if (s_nat_dbg.load(std::memory_order_relaxed))
+                fprintf(stderr, "[mouse-ptr] box %08X(vt=%08X) click-snap idx %d -> %d (item %08X at %.0f,%.0f)\n",
+                        lb, ch->vtable, cur, hit_idx, hit_item, ux, uy);
+            ctx->gpr[1] = work_sp;
+            ctx->gpr[2] = saved_toc;
+            ctx->gpr[3] = lb;
+            ctx->gpr[4] = (uint64_t)(int64_t)hit_idx;
+            call_ppu_sync(ch->fn_setidx, ctx);
+        }
+    } else if (hover_scroll && hit_idx >= 0 && readable(lb + ch->idx_off, 4) && (mgen != last_move_gen || lb != last_box)) {
         last_move_gen = mgen;
         last_box = lb;
         const int cur = (int)be32(vm_base + lb + ch->idx_off);
@@ -451,7 +490,11 @@ void give_back(bool snap)
     s_nat_active.store(false, std::memory_order_relaxed);
     s_nat_hover_w.store(0, std::memory_order_relaxed);
     s_nat_lb_item.store(0, std::memory_order_relaxed);
+    s_nat_lb_idx.store(-1, std::memory_order_relaxed);
+    s_nat_click_snap.store(false, std::memory_order_relaxed);
     s_nat_wheel_notches.store(0, std::memory_order_relaxed);
+    s_p.post_click_hold = false;
+    s_p.pending_lb_click = false;
     if (s_p.tap) set_inject(0);
     s_p.tap = 0;
     s_p.returning = false;
@@ -643,15 +686,21 @@ extern "C" void gt5p_mouse_poll(void* game_hwnd, int in_race, int page_up)
     const ULONGLONG now = GetTickCount64();
     log_contexts(now);
 
-    static int dbg = -1, legacy = -1, native_hover = -1;
+    static int dbg = -1, legacy = -1, native_hover = -1, idle_follow = -1;
     LONG on = InterlockedCompareExchange(&s_on, -1, -1);
     if (on < 0) {
         on = env_int("GT5P_MOUSE_POINTER", 1) != 0 ? 1 : 0;
         InterlockedCompareExchange(&s_on, on, -1);
     }
-    if (dbg < 0) { dbg = env_int("GT5P_MOUSE_POINTER_DBG", 0); s_nat_dbg.store(dbg, std::memory_order_relaxed); test_parse(); }
+    if (dbg < 0) {
+        dbg = env_int("GT5P_MOUSE_POINTER_DBG", 0);
+        s_nat_dbg.store(dbg, std::memory_order_relaxed);
+        s_nat_hover_scroll.store(env_int("GT5P_MOUSE_HOVER_SCROLL", 0) != 0, std::memory_order_relaxed);
+        test_parse();
+    }
     if (legacy < 0) legacy = env_int("GT5P_MOUSE_LEGACY", 0);
     if (native_hover < 0) native_hover = legacy ? 0 : (env_int("GT5P_MOUSE_NATIVE", s_lb.ready ? 1 : 0) != 0);
+    if (idle_follow < 0) idle_follow = env_int("GT5P_MOUSE_IDLE_FOLLOW", 1) != 0;
     if (!on) {
         (void)rsx_d3d12_take_mouse_wheel();
         if (s_p.mouse) { give_back(true); cursor_hidden((HWND)game_hwnd, false); }
@@ -721,10 +770,15 @@ extern "C" void gt5p_mouse_poll(void* game_hwnd, int in_race, int page_up)
     const bool l_down = lb && !s_p.lb, r_down = rb && !s_p.rb;
     s_p.lb = lb; s_p.rb = rb;
 
-    /* A controller or keyboard button hands the arrow back to the focus. */
-    if (s_p.mouse && (g_pad_menu_buttons & 0xFFFFu)) {
-        if (dbg) fprintf(stderr, "[mouse-ptr] %llu pad %05X: back to focus\n", now, g_pad_menu_buttons);
-        give_back(true);
+    /* A controller or keyboard button hands the arrow back to the focus and
+     * arms a short pad-priority cooldown so small mouse sensor jitter does not
+     * steal focus back while navigating with the D-pad or adjusting sliders. */
+    if (g_pad_menu_buttons & 0xFFFFu) {
+        s_p.pad_until = now + 400;
+        if (s_p.mouse) {
+            if (dbg) fprintf(stderr, "[mouse-ptr] %llu pad %05X: back to focus\n", now, g_pad_menu_buttons);
+            give_back(true);
+        }
         return;
     }
 
@@ -752,12 +806,17 @@ extern "C" void gt5p_mouse_poll(void* game_hwnd, int in_race, int page_up)
         s_nat_wheel_notches.store(0, std::memory_order_relaxed);
     }
     const bool was_mouse = s_p.mouse;
-    if ((moved && inside) || ((l_down || r_down) && inside) || (wheel_on && raw_wheel != 0 && inside)) {
+    const bool pad_cool = (now < s_p.pad_until) && move_px < 16;
+    if (((moved && !pad_cool) && inside) || ((l_down || r_down) && inside) || (wheel_on && raw_wheel != 0 && inside)) {
         if (!s_p.mouse && dbg) fprintf(stderr, "[mouse-ptr] %llu mouse takes rc %08X\n", now, s_p.rc);
         s_p.mouse = true;
-        if (moved) {
+        if (moved && !pad_cool) {
             s_p.last_move = now;
             s_p.taps = 0;
+            if (s_p.post_click_hold &&
+                (abs(cp.x - s_p.click_pos.x) + abs(cp.y - s_p.click_pos.y)) >= 10) {
+                s_p.post_click_hold = false;
+            }
             if (s_p.blocked && fabsf(ux - s_p.settle_x) + fabsf(uy - s_p.settle_y) > 24.f) s_p.blocked = 0;
         }
     }
@@ -779,8 +838,17 @@ extern "C" void gt5p_mouse_poll(void* game_hwnd, int in_race, int page_up)
     s_p.freed = s_p.rc;
     s_p.ux = ux; s_p.uy = uy;
     if (native_hover) {
-        p[O(0x328)] = 0;
-        p[O(0x329)] = 0;
+        const uint32_t hover_w_now = be32(p + 0x1A8);
+        /* Restore follow_cursor_x/y to 1 when the mouse has been still for
+         * >= 150 ms over a focused widget, or right after a click (until the
+         * mouse moves >= 10 px). Keeping follow_cursor=1 when idle/clicked lets
+         * GT5's popups (Pre-Race Tires), sliders (Tuning Downforce), and
+         * switching back to the D-pad work 100% natively without needing to
+         * exit the menu. GT5P_MOUSE_IDLE_FOLLOW=0 restores always-off. */
+        const bool keep_follow = idle_follow &&
+            (s_p.post_click_hold || (hover_w_now != 0 && s_p.last_move && now - s_p.last_move >= 150));
+        p[O(0x328)] = keep_follow ? 1 : 0;
+        p[O(0x329)] = keep_follow ? 1 : 0;
         /* Blocker 1 fix: when focus is NULL (hovering empty space), GT5's
          * func_0063EC64 falls through to loc_0063ED9C and overrides the arrow
          * (+0x2F4) with the wait/loading cursor (+0x2F8). Clearing +0x2F8
@@ -788,11 +856,15 @@ extern "C" void gt5p_mouse_poll(void* game_hwnd, int in_race, int page_up)
         if (be32(p + 0x2F4) != 0 && be32(p + 0x2F8) != 0) wbe32(p + 0x2F8, 0);
         s_nat_ux.store(ux, std::memory_order_relaxed);
         s_nat_uy.store(uy, std::memory_order_relaxed);
-        s_nat_hover_w.store(be32(p + 0x1A8), std::memory_order_relaxed);
+        s_nat_hover_w.store(hover_w_now, std::memory_order_relaxed);
         if (moved) s_nat_move_gen.fetch_add(1, std::memory_order_relaxed);
         s_nat_active.store(true, std::memory_order_relaxed);
-    }
-    if (fabsf(bef(p + O(0x31C)) - ux) > 0.25f || fabsf(bef(p + O(0x320)) - uy) > 0.25f) {
+        if (!keep_follow && (fabsf(bef(p + O(0x31C)) - ux) > 0.25f || fabsf(bef(p + O(0x320)) - uy) > 0.25f)) {
+            wbef(p + O(0x31C), ux); wbef(p + O(0x320), uy);
+            wbef(p + O(0x1DC), ux); wbef(p + O(0x1E8), uy);
+            p[O(0x32A)] = 1;
+        }
+    } else if (fabsf(bef(p + O(0x31C)) - ux) > 0.25f || fabsf(bef(p + O(0x320)) - uy) > 0.25f) {
         wbef(p + O(0x31C), ux); wbef(p + O(0x320), uy);
         wbef(p + O(0x1DC), ux); wbef(p + O(0x1E8), uy);
         p[O(0x32A)] = 1;
@@ -800,6 +872,19 @@ extern "C" void gt5p_mouse_poll(void* game_hwnd, int in_race, int page_up)
 
     Rect r = rc_rect(s_p.rc);
     if (native_hover) {
+        if (s_p.pending_lb_click) {
+            if (now >= s_p.pending_lb_at) {
+                s_p.pending_lb_click = false;
+                if (idle_follow) {
+                    p[O(0x328)] = 1; p[O(0x329)] = 1;
+                    s_p.post_click_hold = true;
+                    s_p.click_pos = cp;
+                }
+                s_p.tap = kCross; s_p.tap_release = now + 100; s_p.tap_settle = now + 160; s_p.tap_from = r;
+                set_inject(kCross);
+            }
+            return;
+        }
         if (s_p.tap) {
             if (now < s_p.tap_release) return;
             set_inject(0);
@@ -808,6 +893,11 @@ extern "C" void gt5p_mouse_poll(void* game_hwnd, int in_race, int page_up)
             return;
         }
         if (r_down) {
+            if (idle_follow) {
+                p[O(0x328)] = 1; p[O(0x329)] = 1;
+                s_p.post_click_hold = true;
+                s_p.click_pos = cp;
+            }
             s_p.tap = kCircle; s_p.tap_release = now + 100; s_p.tap_settle = now + 160; s_p.tap_from = r;
             set_inject(kCircle);
             if (dbg) fprintf(stderr, "[mouse-ptr] %llu right click: Circle\n", now);
@@ -816,15 +906,32 @@ extern "C" void gt5p_mouse_poll(void* game_hwnd, int in_race, int page_up)
         if (l_down && was_mouse) {
             const uint32_t hover_w = be32(p + 0x1A8);
             const bool is_box = hover_w && s_lb.ready && readable(hover_w, 4) && find_container(be32(vm_base + hover_w)) != nullptr;
-            const bool ok_click = hover_w != 0 && (!is_box || s_nat_lb_item.load(std::memory_order_relaxed) != 0);
+            const uint32_t lb_item = s_nat_lb_item.load(std::memory_order_relaxed);
+            const bool ok_click = hover_w != 0 && (!is_box || lb_item != 0);
             if (ok_click) {
+                if (lb_item != 0 && s_nat_lb_idx.load(std::memory_order_relaxed) >= 0 &&
+                    !s_nat_hover_scroll.load(std::memory_order_relaxed)) {
+                    /* Snap listbox focus index to the clicked visible item
+                     * on the next UI frame, then press Cross. */
+                    s_nat_click_snap.store(true, std::memory_order_relaxed);
+                    s_p.pending_lb_click = true;
+                    s_p.pending_lb_at = now + 20;
+                    if (dbg) fprintf(stderr, "[mouse-ptr] %llu native box click-snap widget %08X (item %08X idx %d)\n",
+                                     now, hover_w, lb_item, s_nat_lb_idx.load(std::memory_order_relaxed));
+                    return;
+                }
+                if (idle_follow) {
+                    p[O(0x328)] = 1; p[O(0x329)] = 1;
+                    s_p.post_click_hold = true;
+                    s_p.click_pos = cp;
+                }
                 s_p.tap = kCross; s_p.tap_release = now + 100; s_p.tap_settle = now + 160; s_p.tap_from = r;
                 set_inject(kCross);
                 if (dbg) fprintf(stderr, "[mouse-ptr] %llu native click on widget %08X (item %08X) at %.0f,%.0f\n",
-                                 now, hover_w, s_nat_lb_item.load(std::memory_order_relaxed), ux, uy);
+                                 now, hover_w, lb_item, ux, uy);
             } else if (dbg) {
                 fprintf(stderr, "[mouse-ptr] %llu native click ignored (hover %08X, item %08X at %.0f,%.0f)\n",
-                        now, hover_w, s_nat_lb_item.load(std::memory_order_relaxed), ux, uy);
+                        now, hover_w, lb_item, ux, uy);
             }
         }
         return;
