@@ -62549,10 +62549,10 @@ index 00000000..44b114be
 +}
 diff --git a/libs/video/rsx_rt_dxr.h b/libs/video/rsx_rt_dxr.h
 new file mode 100644
-index 00000000..4857d638
+index 00000000..8da6eb5d
 --- /dev/null
 +++ b/libs/video/rsx_rt_dxr.h
-@@ -0,0 +1,1714 @@
+@@ -0,0 +1,1760 @@
 +/*
 + * Stage 2+ Experimental Hardware DXR 1.1 Ray Tracing (RSX_RT=3).
 + *
@@ -62672,6 +62672,8 @@ index 00000000..4857d638
 +    ID3D12Resource* trace1[2];
 +    ID3D12Resource* atrous0;
 +    ID3D12Resource* atrous1;
++    ID3D12Resource* atrousB0;
++    ID3D12Resource* atrousB1;
 +    ID3D12Resource* out;
 +    ID3D12Resource* dummy_mv;
 +    u32 w, h, tw, th, fmt;
@@ -63396,19 +63398,43 @@ index 00000000..4857d638
 +    "  int step = (int)info.z;\n"
 +    "  float4 c0 = tIn0.Load(int3(tid.xy, 0));\n"
 +    "  float4 c1 = tIn1.Load(int3(tid.xy, 0));\n"
++    "  /* Firefly suppressor on pass 1 (step==1): clamp isolated single-pixel spikes\n"
++    "   * on GI and reflections against the 8-neighbor average so bright headlight/\n"
++    "   * floodlight hits never leave white salt-and-pepper grain on asphalt or dark cars. */\n"
++    "  if (step == 1) {\n"
++    "    float3 nGiAvg = float3(0, 0, 0); float3 nRfAvg = float3(0, 0, 0); float nCnt = 0.0f;\n"
++    "    [unroll] for (int fy = -1; fy <= 1; fy++) {\n"
++    "      [unroll] for (int fx = -1; fx <= 1; fx++) {\n"
++    "        if (fx == 0 && fy == 0) continue;\n"
++    "        int2 fp = clamp(int2(tid.xy) + int2(fx, fy), int2(0, 0), int2(tw - 1, th - 1));\n"
++    "        nGiAvg += tIn0.Load(int3(fp, 0)).rgb;\n"
++    "        nRfAvg += tIn1.Load(int3(fp, 0)).gba;\n"
++    "        nCnt += 1.0f;\n"
++    "      }\n"
++    "    }\n"
++    "    nGiAvg /= nCnt; nRfAvg /= nCnt;\n"
++    "    float cGiL = dot(c0.rgb, float3(0.299f, 0.587f, 0.114f));\n"
++    "    float aGiL = dot(nGiAvg, float3(0.299f, 0.587f, 0.114f));\n"
++    "    if (cGiL > aGiL * 1.45f + 0.06f) c0.rgb *= (aGiL * 1.45f + 0.06f) / max(cGiL, 1e-4f);\n"
++    "    float cRfL = dot(c1.gba, float3(0.299f, 0.587f, 0.114f));\n"
++    "    float aRfL = dot(nRfAvg, float3(0.299f, 0.587f, 0.114f));\n"
++    "    if (cRfL > aRfL * 1.50f + 0.08f) c1.gba *= (aRfL * 1.50f + 0.08f) / max(cRfL, 1e-4f);\n"
++    "  }\n"
 +    "  float4 acc0 = c0; float4 acc1 = c1; float wSum = 1.0f;\n"
 +    "  static const float kW[3] = { 1.0f, 0.5f, 0.25f };\n"
++    "  float cGiLuma = dot(c0.rgb, float3(0.299f, 0.587f, 0.114f));\n"
 +    "  [unroll] for (int dy = -1; dy <= 1; dy++) {\n"
 +    "    [unroll] for (int dx = -1; dx <= 1; dx++) {\n"
 +    "      if (dx == 0 && dy == 0) continue;\n"
 +    "      int2 sp = clamp(int2(tid.xy) + int2(dx, dy) * step, int2(0, 0), int2(tw - 1, th - 1));\n"
 +    "      float2 suv = (float2(sp) + 0.5f) / info.xy;\n"
 +    "      float sz = lin_z(tDepth.SampleLevel(sPnt, suv * depthInfo.xy, 0));\n"
-+    "      float wZ = exp(-abs(sz - zC) / max(zC, 0.25f) * 60.0f);\n"
++    "      float wZ = exp(-abs(sz - zC) / max(zC, 0.25f) * 55.0f);\n"
 +    "      float4 s0 = tIn0.Load(int3(sp, 0));\n"
 +    "      float4 s1 = tIn1.Load(int3(sp, 0));\n"
-+    "      /* Edge-stop on shadow, AO, and GI colour jumps to keep crisp silhouettes */\n"
-+    "      float wC = exp(-abs(s0.a - c0.a) * 5.0f - abs(s1.r - c1.r) * 4.0f - length(s0.rgb - c0.rgb) * 3.0f);\n"
++    "      float sGiLuma = dot(s0.rgb, float3(0.299f, 0.587f, 0.114f));\n"
++    "      /* Edge-stop on shadow, AO, and GI luma jumps to denoise flat surfaces smoothly */\n"
++    "      float wC = exp(-abs(s0.a - c0.a) * 4.5f - abs(s1.r - c1.r) * 3.5f - abs(sGiLuma - cGiLuma) * 1.6f);\n"
 +    "      float w = wZ * wC * kW[abs(dx)] * kW[abs(dy)];\n"
 +    "      acc0 += s0 * w; acc1.r += s1.r * w; wSum += w;\n"
 +    "    }\n"
@@ -63791,8 +63817,10 @@ index 00000000..4857d638
 +        if (s_dxr.trace0[i]) { off_rt_defer_release(s_dxr.trace0[i]); s_dxr.trace0[i] = NULL; }
 +        if (s_dxr.trace1[i]) { off_rt_defer_release(s_dxr.trace1[i]); s_dxr.trace1[i] = NULL; }
 +    }
-+    if (s_dxr.atrous0) { off_rt_defer_release(s_dxr.atrous0); s_dxr.atrous0 = NULL; }
-+    if (s_dxr.atrous1) { off_rt_defer_release(s_dxr.atrous1); s_dxr.atrous1 = NULL; }
++    if (s_dxr.atrous0)  { off_rt_defer_release(s_dxr.atrous0);  s_dxr.atrous0  = NULL; }
++    if (s_dxr.atrous1)  { off_rt_defer_release(s_dxr.atrous1);  s_dxr.atrous1  = NULL; }
++    if (s_dxr.atrousB0) { off_rt_defer_release(s_dxr.atrousB0); s_dxr.atrousB0 = NULL; }
++    if (s_dxr.atrousB1) { off_rt_defer_release(s_dxr.atrousB1); s_dxr.atrousB1 = NULL; }
 +    if (s_dxr.out) { off_rt_defer_release(s_dxr.out); s_dxr.out = NULL; }
 +
 +    ID3D12Device* dev = s_d3d.device;
@@ -63813,7 +63841,11 @@ index 00000000..4857d638
 +    if (FAILED(dev->lpVtbl->CreateCommittedResource(dev, &hp, D3D12_HEAP_FLAG_NONE, &td,
 +            D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, NULL, &IID_ID3D12Resource, (void**)&s_dxr.atrous0)) ||
 +        FAILED(dev->lpVtbl->CreateCommittedResource(dev, &hp, D3D12_HEAP_FLAG_NONE, &td,
-+            D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, NULL, &IID_ID3D12Resource, (void**)&s_dxr.atrous1)))
++            D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, NULL, &IID_ID3D12Resource, (void**)&s_dxr.atrous1)) ||
++        FAILED(dev->lpVtbl->CreateCommittedResource(dev, &hp, D3D12_HEAP_FLAG_NONE, &td,
++            D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, NULL, &IID_ID3D12Resource, (void**)&s_dxr.atrousB0)) ||
++        FAILED(dev->lpVtbl->CreateCommittedResource(dev, &hp, D3D12_HEAP_FLAG_NONE, &td,
++            D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, NULL, &IID_ID3D12Resource, (void**)&s_dxr.atrousB1)))
 +        return 0;
 +
 +    td.Width = w; td.Height = h; td.Format = (DXGI_FORMAT)fmt;
@@ -64082,14 +64114,18 @@ index 00000000..4857d638
 +    sv.Format = DXGI_FORMAT_R16G16B16A16_FLOAT; dev->lpVtbl->CreateShaderResourceView(dev, s_dxr.atrous0, &sv, c); c.ptr += s_dxr.srv_inc;
 +    dev->lpVtbl->CreateShaderResourceView(dev, s_dxr.atrous1, &sv, c); c.ptr += s_dxr.srv_inc;
 +    sv.Format = DXGI_FORMAT_R24_UNORM_X8_TYPELESS; dev->lpVtbl->CreateShaderResourceView(dev, depth_res, &sv, c); c.ptr += s_dxr.srv_inc;
-+    /* 17..18: A-Trous even UAVs */
-+    dev->lpVtbl->CreateUnorderedAccessView(dev, s_dxr.trace0[cur_i], NULL, &uv, c); c.ptr += s_dxr.srv_inc;
-+    dev->lpVtbl->CreateUnorderedAccessView(dev, s_dxr.trace1[cur_i], NULL, &uv, c); c.ptr += s_dxr.srv_inc;
++    /* 17..18: A-Trous pass 2 UAVs (dedicated scratch atrousB0/B1; never touches trace[cur]!) */
++    dev->lpVtbl->CreateUnorderedAccessView(dev, s_dxr.atrousB0, NULL, &uv, c); c.ptr += s_dxr.srv_inc;
++    dev->lpVtbl->CreateUnorderedAccessView(dev, s_dxr.atrousB1, NULL, &uv, c); c.ptr += s_dxr.srv_inc;
 +    /* 19..22: Comp PS SRVs (reads final A-Trous output in atrous0/atrous1) */
 +    sv.Format = (DXGI_FORMAT)r->dxgi; dev->lpVtbl->CreateShaderResourceView(dev, r->res, &sv, c); c.ptr += s_dxr.srv_inc;
 +    sv.Format = DXGI_FORMAT_R24_UNORM_X8_TYPELESS; dev->lpVtbl->CreateShaderResourceView(dev, depth_res, &sv, c); c.ptr += s_dxr.srv_inc;
 +    sv.Format = DXGI_FORMAT_R16G16B16A16_FLOAT; dev->lpVtbl->CreateShaderResourceView(dev, s_dxr.atrous0, &sv, c); c.ptr += s_dxr.srv_inc;
-+    dev->lpVtbl->CreateShaderResourceView(dev, s_dxr.atrous1, &sv, c);
++    dev->lpVtbl->CreateShaderResourceView(dev, s_dxr.atrous1, &sv, c); c.ptr += s_dxr.srv_inc;
++    /* 23..25: A-Trous pass 3 SRVs (atrousB0, atrousB1, depth) */
++    sv.Format = DXGI_FORMAT_R16G16B16A16_FLOAT; dev->lpVtbl->CreateShaderResourceView(dev, s_dxr.atrousB0, &sv, c); c.ptr += s_dxr.srv_inc;
++    dev->lpVtbl->CreateShaderResourceView(dev, s_dxr.atrousB1, &sv, c); c.ptr += s_dxr.srv_inc;
++    sv.Format = DXGI_FORMAT_R24_UNORM_X8_TYPELESS; dev->lpVtbl->CreateShaderResourceView(dev, depth_res, &sv, c);
 +
 +    /* 4. Pass 1: Hardware DXR RayQuery dispatch. */
 +    off_rt_transition(rt, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
@@ -64126,30 +64162,38 @@ index 00000000..4857d638
 +    cl->lpVtbl->SetComputeRootDescriptorTable(cl, 3, g_uav);
 +    cl->lpVtbl->Dispatch(cl, gx, gy, 1);
 +
-+    /* 5. Pass 2: Edge-preserving A-Trous Wavelet Denoiser (single pass trace[cur] -> atrous).
-+     *    Never overwrites trace[cur] so temporal history stays crisp and free of blur feedback! */
++    /* 5. Pass 2: Non-destructive 3-Pass A-Trous Wavelet Denoiser (steps 1, 2, 4).
++     *    Pass 2a (step 1): trace[cur] -> atrous   (firefly clamp + 3x3)
++     *    Pass 2b (step 2): atrous     -> atrousB  (never overwrites trace[cur] history!)
++     *    Pass 2c (step 4): atrousB    -> atrous   (final silky-smooth denoised output!) */
 +    cl->lpVtbl->SetComputeRootSignature(cl, s_dxr.at_rs);
 +    cl->lpVtbl->SetPipelineState(cl, s_dxr.at_pso);
 +    float at_cb[8] = { (float)s_dxr.tw, (float)s_dxr.th, 1.0f, 0.0f, cb[12], cb[13], 0.0f, 0.0f };
-+    {
-+        b[0].Transition.pResource = s_dxr.trace0[cur_i];
++    static const float steps[3] = { 1.0f, 2.0f, 4.0f };
++    for (int p = 0; p < 3; p++) {
++        ID3D12Resource* src0 = (p == 0) ? s_dxr.trace0[cur_i] : (p == 1 ? s_dxr.atrous0 : s_dxr.atrousB0);
++        ID3D12Resource* src1 = (p == 0) ? s_dxr.trace1[cur_i] : (p == 1 ? s_dxr.atrous1 : s_dxr.atrousB1);
++        ID3D12Resource* dst0 = (p == 1) ? s_dxr.atrousB0 : s_dxr.atrous0;
++        ID3D12Resource* dst1 = (p == 1) ? s_dxr.atrousB1 : s_dxr.atrous1;
++        b[0].Transition.pResource = src0;
 +        b[0].Transition.StateBefore = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
 +        b[0].Transition.StateAfter  = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
-+        b[1].Transition.pResource = s_dxr.trace1[cur_i];
++        b[1].Transition.pResource = src1;
 +        b[1].Transition.StateBefore = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
 +        b[1].Transition.StateAfter  = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
-+        b[2].Transition.pResource = s_dxr.atrous0;
++        b[2].Transition.pResource = dst0;
 +        b[2].Transition.StateBefore = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
 +        b[2].Transition.StateAfter  = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
-+        b[3].Transition.pResource = s_dxr.atrous1;
++        b[3].Transition.pResource = dst1;
 +        b[3].Transition.StateBefore = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
 +        b[3].Transition.StateAfter  = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
 +        cl->lpVtbl->ResourceBarrier(cl, 4, b);
 +
++        at_cb[2] = steps[p];
 +        cl->lpVtbl->SetComputeRoot32BitConstants(cl, 0, 8, at_cb, 0);
 +        D3D12_GPU_DESCRIPTOR_HANDLE g_s = gh, g_u = gh;
-+        g_s.ptr += 9ull * s_dxr.srv_inc;
-+        g_u.ptr += 12ull * s_dxr.srv_inc;
++        g_s.ptr += (u64)(p == 0 ? 9u : (p == 1 ? 14u : 23u)) * s_dxr.srv_inc;
++        g_u.ptr += (u64)(p == 1 ? 17u : 12u) * s_dxr.srv_inc;
 +        cl->lpVtbl->SetComputeRootDescriptorTable(cl, 1, g_s);
 +        cl->lpVtbl->SetComputeRootDescriptorTable(cl, 2, g_u);
 +        cl->lpVtbl->Dispatch(cl, gx, gy, 1);
@@ -64240,8 +64284,10 @@ index 00000000..4857d638
 +        if (s_dxr.trace0[i]) { s_dxr.trace0[i]->lpVtbl->Release(s_dxr.trace0[i]); s_dxr.trace0[i] = NULL; }
 +        if (s_dxr.trace1[i]) { s_dxr.trace1[i]->lpVtbl->Release(s_dxr.trace1[i]); s_dxr.trace1[i] = NULL; }
 +    }
-+    if (s_dxr.atrous0) { s_dxr.atrous0->lpVtbl->Release(s_dxr.atrous0); s_dxr.atrous0 = NULL; }
-+    if (s_dxr.atrous1) { s_dxr.atrous1->lpVtbl->Release(s_dxr.atrous1); s_dxr.atrous1 = NULL; }
++    if (s_dxr.atrous0)  { s_dxr.atrous0->lpVtbl->Release(s_dxr.atrous0);   s_dxr.atrous0  = NULL; }
++    if (s_dxr.atrous1)  { s_dxr.atrous1->lpVtbl->Release(s_dxr.atrous1);   s_dxr.atrous1  = NULL; }
++    if (s_dxr.atrousB0) { s_dxr.atrousB0->lpVtbl->Release(s_dxr.atrousB0); s_dxr.atrousB0 = NULL; }
++    if (s_dxr.atrousB1) { s_dxr.atrousB1->lpVtbl->Release(s_dxr.atrousB1); s_dxr.atrousB1 = NULL; }
 +    if (s_dxr.blas_stat) { s_dxr.blas_stat->lpVtbl->Release(s_dxr.blas_stat); s_dxr.blas_stat = NULL; }
 +    if (s_dxr.blas_dyn) { s_dxr.blas_dyn->lpVtbl->Release(s_dxr.blas_dyn); s_dxr.blas_dyn = NULL; }
 +    if (s_dxr.tlas) { s_dxr.tlas->lpVtbl->Release(s_dxr.tlas); s_dxr.tlas = NULL; }
