@@ -62549,10 +62549,10 @@ index 00000000..44b114be
 +}
 diff --git a/libs/video/rsx_rt_dxr.h b/libs/video/rsx_rt_dxr.h
 new file mode 100644
-index 00000000..577d0ebb
+index 00000000..3c2dc405
 --- /dev/null
 +++ b/libs/video/rsx_rt_dxr.h
-@@ -0,0 +1,1685 @@
+@@ -0,0 +1,1703 @@
 +/*
 + * Stage 2+ Experimental Hardware DXR 1.1 Ray Tracing (RSX_RT=3).
 + *
@@ -63157,14 +63157,27 @@ index 00000000..577d0ebb
 +    "    }\n"
 +    "  }\n"
 +    "\n"
-+    "  float3 skySample = 0.25f * (\n"
-+    "      tColor.SampleLevel(sLin, float2(0.18f, 0.08f), 0).rgb +\n"
-+    "      tColor.SampleLevel(sLin, float2(0.40f, 0.06f), 0).rgb +\n"
-+    "      tColor.SampleLevel(sLin, float2(0.62f, 0.06f), 0).rgb +\n"
-+    "      tColor.SampleLevel(sLin, float2(0.84f, 0.08f), 0).rgb);\n"
++    "  /* Sky-only 12-tap probe: only count pixels on the actual sky dome (d >= 0.9985).\n"
++    "   * Prevents hangar rafters, bright windows, or white studio walls from causing\n"
++    "   * GI/dayFactor brightness flicker as the camera pans! */\n"
++    "  float3 skySum = float3(0, 0, 0);\n"
++    "  float skyCnt = 0.0f;\n"
++    "  [unroll] for (int si = 0; si < 6; si++) {\n"
++    "    float sx = (float(si) + 0.5f) / 6.0f;\n"
++    "    [unroll] for (int sy = 0; sy < 2; sy++) {\n"
++    "      float2 suv = float2(sx, sy == 0 ? 0.04f : 0.12f);\n"
++    "      if (sample_depth(suv) >= 0.9985f) {\n"
++    "        skySum += min(tColor.SampleLevel(sLin, suv, 0).rgb, float3(1.2f, 1.2f, 1.4f));\n"
++    "        skyCnt += 1.0f;\n"
++    "      }\n"
++    "    }\n"
++    "  }\n"
++    "  bool hasOpenSky = (skyCnt >= 3.0f);\n"
++    "  float3 skySample = hasOpenSky ? (skySum / skyCnt) : float3(0.24f, 0.24f, 0.26f);\n"
 +    "  float skyLuma = dot(skySample, float3(0.299f, 0.587f, 0.114f));\n"
-+    "  float dayFactor = smoothstep(0.015f, 0.12f, skyLuma);\n"
-+    "  float3 skyTint = min(skySample, float3(0.85f, 0.85f, 0.95f)) * 0.55f;\n"
++    "  float dayFactor = hasOpenSky ? smoothstep(0.015f, 0.14f, skyLuma) : 0.60f;\n"
++    "  float3 skyTint = hasOpenSky ? (min(skySample, float3(0.55f, 0.55f, 0.65f)) * 0.45f)\n"
++    "                              : float3(0.13f, 0.13f, 0.14f);\n"
 +    "\n"
 +    "  /* --- 1. Hardware DXR Soft Sun Shadows (outdoor daytime/dusk) --- */\n"
 +    "  float sunVis = 1.0f;\n"
@@ -63211,12 +63224,15 @@ index 00000000..577d0ebb
 +    "      float bounceAtt = 1.0f - saturate(ht / aoRange);\n"
 +    "      float3 hitP = orig + hdir * ht;\n"
 +    "      float2 hitUV;\n"
-+    "      float3 bounceCol = unpack_albedo(hm) * lerp(0.10f, 0.90f, dayFactor);\n"
++    "      float3 offBounce = unpack_albedo(hm) * lerp(0.18f, 0.78f, dayFactor);\n"
++    "      float3 bounceCol = offBounce;\n"
 +    "      if (world_to_uv(hitP, hitUV)) {\n"
++    "        float2 bedge = smoothstep(0.01f, 0.12f, hitUV) * smoothstep(0.99f, 0.88f, hitUV);\n"
 +    "        float3 sc = tColor.SampleLevel(sLin, hitUV, 0).rgb;\n"
 +    "        float scLuma = dot(sc, float3(0.299f, 0.587f, 0.114f));\n"
-+    "        float emBoost = lerp(3.2f, 1.4f, dayFactor) * smoothstep(0.10f, 0.55f, scLuma) + 1.0f;\n"
-+    "        bounceCol = min(sc * emBoost, float3(4.5f, 4.5f, 4.5f));\n"
++    "        float emBoost = 1.0f + lerp(1.2f, 0.35f, dayFactor) * smoothstep(0.60f, 1.40f, scLuma);\n"
++    "        float3 onBounce = min(sc * emBoost, float3(1.8f, 1.8f, 1.8f));\n"
++    "        bounceCol = lerp(offBounce, onBounce, bedge.x * bedge.y);\n"
 +    "      }\n"
 +    "      giCol += bounceCol * bounceAtt * lerp(0.75f, 0.45f + 0.75f * sunVis, dayFactor) / float(GI_RAYS);\n"
 +    "    } else {\n"
@@ -63233,8 +63249,8 @@ index 00000000..577d0ebb
 +    "\n"
 +    "  /* --- 3. Dynamic Night/Dusk DXR Headlight & Tail-Light Shadowed Illumination --- */\n"
 +    "  uint nCars = (uint)extra.y;\n"
-+    "  float nightW = (1.0f - dayFactor) * extra.z;\n"
-+    "  if (isOutdoor && nightW > 0.05f && nCars > 0u && dist < 110.0f) {\n"
++    "  float nightW = (hasOpenSky && isOutdoor) ? ((1.0f - dayFactor) * extra.z) : 0.0f;\n"
++    "  if (nightW > 0.05f && nCars > 0u && dist < 110.0f) {\n"
 +    "    float3 carLightSum = float3(0, 0, 0);\n"
 +    "    uint maxCheck = min(nCars, 8u);\n"
 +    "    for (uint ci = 0u; ci < maxCheck; ci++) {\n"
@@ -63285,7 +63301,8 @@ index 00000000..577d0ebb
 +    "    float fresnel = 0.06f + 0.94f * pow(1.0f - ndotv, 3.8f);\n"
 +    "    float rDistFade = 1.0f - smoothstep(45.0f, 100.0f, dist);\n"
 +    "    float rht; uint rmat;\n"
-+    "    if (trace_closest_hit(orig, R, 0.06f, 140.0f, rht, rmat)) {\n"
++    "    float rTmin = max(0.25f, bias * 3.0f);\n"
++    "    if (trace_closest_hit(orig, R, rTmin, 140.0f, rht, rmat)) {\n"
 +    "      float3 rHitP = orig + R * rht;\n"
 +    "      float2 rUV;\n"
 +    "      /* Off-screen hit uses real unpacked BLAS triangle albedo! */\n"
@@ -63324,11 +63341,14 @@ index 00000000..577d0ebb
 +    "    if (all(prevUV > 0.002f) && all(prevUV < 0.998f)) {\n"
 +    "      float4 h0 = tHist0.SampleLevel(sLin, prevUV, 0);\n"
 +    "      float4 h1 = tHist1.SampleLevel(sLin, prevUV, 0);\n"
-+    "      float alpha = 0.14f;\n"
-+    "      float jump = abs(h0.a - cur0.a) * 0.55f + abs(h1.r - cur1.r) * 0.45f;\n"
-+    "      alpha = saturate(alpha + jump * 0.50f);\n"
-+    "      cur0 = lerp(h0, cur0, alpha);\n"
-+    "      cur1 = lerp(h1, cur1, alpha);\n"
++    "      float giJump = length(h0.rgb - cur0.rgb);\n"
++    "      float jump = abs(h0.a - cur0.a) * 0.55f + abs(h1.r - cur1.r) * 0.45f + giJump * 0.85f;\n"
++    "      float alpha = saturate(0.18f + jump * 0.55f);\n"
++    "      float3 h0Clamped = clamp(h0.rgb, cur0.rgb * 0.45f, cur0.rgb * 2.1f + float3(0.05f, 0.05f, 0.05f));\n"
++    "      cur0 = float4(lerp(h0Clamped, cur0.rgb, alpha), lerp(h0.a, cur0.a, alpha));\n"
++    "      float rJump = length(h1.gba - cur1.gba);\n"
++    "      float rAlpha = saturate(0.55f + rJump * 2.0f);\n"
++    "      cur1 = float4(lerp(h1.r, cur1.r, alpha), lerp(h1.gba, cur1.gba, rAlpha));\n"
 +    "    }\n"
 +    "  }\n"
 +    "  uOut0[tid.xy] = cur0;\n"
@@ -63373,17 +63393,17 @@ index 00000000..577d0ebb
 +    "      int2 sp = clamp(int2(tid.xy) + int2(dx, dy) * step, int2(0, 0), int2(tw - 1, th - 1));\n"
 +    "      float2 suv = (float2(sp) + 0.5f) / info.xy;\n"
 +    "      float sz = lin_z(tDepth.SampleLevel(sPnt, suv * depthInfo.xy, 0));\n"
-+    "      float wZ = exp(-abs(sz - zC) / max(zC, 0.25f) * 34.0f);\n"
++    "      float wZ = exp(-abs(sz - zC) / max(zC, 0.25f) * 60.0f);\n"
 +    "      float4 s0 = tIn0.Load(int3(sp, 0));\n"
 +    "      float4 s1 = tIn1.Load(int3(sp, 0));\n"
-+    "      /* Edge-stop on shadow & colour jumps to keep crisp silhouettes */\n"
-+    "      float wC = exp(-abs(s0.a - c0.a) * 4.0f - abs(s1.r - c1.r) * 3.0f);\n"
++    "      /* Edge-stop on shadow, AO, and GI colour jumps to keep crisp silhouettes */\n"
++    "      float wC = exp(-abs(s0.a - c0.a) * 5.0f - abs(s1.r - c1.r) * 4.0f - length(s0.rgb - c0.rgb) * 3.0f);\n"
 +    "      float w = wZ * wC * kW[abs(dx)] * kW[abs(dy)];\n"
-+    "      acc0 += s0 * w; acc1 += s1 * w; wSum += w;\n"
++    "      acc0 += s0 * w; acc1.r += s1.r * w; wSum += w;\n"
 +    "    }\n"
 +    "  }\n"
 +    "  uOut0[tid.xy] = acc0 / wSum;\n"
-+    "  uOut1[tid.xy] = acc1 / wSum;\n"
++    "  uOut1[tid.xy] = float4(acc1.r / wSum, c1.gba);\n"
 +    "}\n";
 +
 +/* Pass 3: Full-res Depth-Guided Bilateral Upsample & HDR Composite. */
@@ -63445,7 +63465,8 @@ index 00000000..577d0ebb
 +    "  float4 r0 = (wSum > 1e-4f) ? (acc0 / wSum) : tTrace0.SampleLevel(sLin, i.uv, 0);\n"
 +    "  float4 r1 = (wSum > 1e-4f) ? (acc1 / wSum) : tTrace1.SampleLevel(sLin, i.uv, 0);\n"
 +    "  float aoVis = r1.r;\n"
-+    "  float3 reflCol = r1.gba;\n"
++    "  /* Sample glossy reflection crisply at center pixel to avoid halo/blur on car paint */\n"
++    "  float3 reflCol = tTrace1.SampleLevel(sLin, i.uv, 0).gba;\n"
 +    "  float sunVis = saturate(r0.a);\n"
 +    "  if (tuning.z > 2.5f) return float4(r0.rgb, 1.0f);\n"
 +    "  if (tuning.z > 1.5f) return float4((r0.rgb + reflCol) * 1.2f, 1.0f);\n"
@@ -63952,7 +63973,9 @@ index 00000000..577d0ebb
 +    const u32 dw = (depth_res == s_depth_copy) ? depth_copy_w() : (s_mv_depth_w ? s_mv_depth_w : r->w);
 +    const u32 dh = (depth_res == s_depth_copy) ? depth_copy_h() : (s_mv_depth_h ? s_mv_depth_h : r->h);
 +    const int has_mv = (mv_ran && s_mv_tex != NULL) ? 1 : 0;
-+    const int is_outdoor = (FR->ray.zonly_draws >= 4u) ? 1 : 0;
++    /* Menus/hangars often have zonly shadow passes (e.g. 58) with a vertical (0,1,0) c466 sun. */
++    const int sun_is_vertical = (FR->ray.has_sun && fabsf(FR->ray.sun[0]) < 0.02f && fabsf(FR->ray.sun[2]) < 0.02f);
++    const int is_outdoor = (FR->ray.zonly_draws >= 4u && !(sun_is_vertical && FR->ray.zonly_draws < 120u)) ? 1 : 0;
 +
 +    cb[0] = (float)r->w; cb[1] = (float)r->h; cb[2] = (float)s_dxr.tw; cb[3] = (float)s_dxr.th;
 +    cb[4] = (float)is_outdoor; cb[5] = (float)(s_dxr.frame_idx & 0xFFFFu);
@@ -64092,35 +64115,30 @@ index 00000000..577d0ebb
 +    cl->lpVtbl->SetComputeRootDescriptorTable(cl, 3, g_uav);
 +    cl->lpVtbl->Dispatch(cl, gx, gy, 1);
 +
-+    /* 5. Pass 2: 3-Pass SVGF A-Trous Wavelet Denoiser (steps 1, 2, 4).
-+     *    Pass 2a (step 1): trace[cur] -> atrous
-+     *    Pass 2b (step 2): atrous     -> trace[cur]
-+     *    Pass 2c (step 4): trace[cur] -> atrous (final denoised!) */
++    /* 5. Pass 2: Edge-preserving A-Trous Wavelet Denoiser (single pass trace[cur] -> atrous).
++     *    Never overwrites trace[cur] so temporal history stays crisp and free of blur feedback! */
 +    cl->lpVtbl->SetComputeRootSignature(cl, s_dxr.at_rs);
 +    cl->lpVtbl->SetPipelineState(cl, s_dxr.at_pso);
 +    float at_cb[8] = { (float)s_dxr.tw, (float)s_dxr.th, 1.0f, 0.0f, cb[12], cb[13], 0.0f, 0.0f };
-+    static const float steps[3] = { 1.0f, 2.0f, 4.0f };
-+    for (int p = 0; p < 3; p++) {
-+        const int to_at = (p != 1);
-+        b[0].Transition.pResource = to_at ? s_dxr.trace0[cur_i] : s_dxr.atrous0;
++    {
++        b[0].Transition.pResource = s_dxr.trace0[cur_i];
 +        b[0].Transition.StateBefore = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
 +        b[0].Transition.StateAfter  = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
-+        b[1].Transition.pResource = to_at ? s_dxr.trace1[cur_i] : s_dxr.atrous1;
++        b[1].Transition.pResource = s_dxr.trace1[cur_i];
 +        b[1].Transition.StateBefore = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
 +        b[1].Transition.StateAfter  = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
-+        b[2].Transition.pResource = to_at ? s_dxr.atrous0 : s_dxr.trace0[cur_i];
++        b[2].Transition.pResource = s_dxr.atrous0;
 +        b[2].Transition.StateBefore = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
 +        b[2].Transition.StateAfter  = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
-+        b[3].Transition.pResource = to_at ? s_dxr.atrous1 : s_dxr.trace1[cur_i];
++        b[3].Transition.pResource = s_dxr.atrous1;
 +        b[3].Transition.StateBefore = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
 +        b[3].Transition.StateAfter  = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
 +        cl->lpVtbl->ResourceBarrier(cl, 4, b);
 +
-+        at_cb[2] = steps[p];
 +        cl->lpVtbl->SetComputeRoot32BitConstants(cl, 0, 8, at_cb, 0);
 +        D3D12_GPU_DESCRIPTOR_HANDLE g_s = gh, g_u = gh;
-+        g_s.ptr += (u64)(to_at ? 9u : 14u) * s_dxr.srv_inc;
-+        g_u.ptr += (u64)(to_at ? 12u : 17u) * s_dxr.srv_inc;
++        g_s.ptr += 9ull * s_dxr.srv_inc;
++        g_u.ptr += 12ull * s_dxr.srv_inc;
 +        cl->lpVtbl->SetComputeRootDescriptorTable(cl, 1, g_s);
 +        cl->lpVtbl->SetComputeRootDescriptorTable(cl, 2, g_u);
 +        cl->lpVtbl->Dispatch(cl, gx, gy, 1);
