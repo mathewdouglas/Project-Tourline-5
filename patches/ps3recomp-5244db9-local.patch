@@ -62549,10 +62549,10 @@ index 00000000..44b114be
 +}
 diff --git a/libs/video/rsx_rt_dxr.h b/libs/video/rsx_rt_dxr.h
 new file mode 100644
-index 00000000..3c2dc405
+index 00000000..4857d638
 --- /dev/null
 +++ b/libs/video/rsx_rt_dxr.h
-@@ -0,0 +1,1703 @@
+@@ -0,0 +1,1714 @@
 +/*
 + * Stage 2+ Experimental Hardware DXR 1.1 Ray Tracing (RSX_RT=3).
 + *
@@ -62840,6 +62840,10 @@ index 00000000..3c2dc405
 +static void ray_dxr_record_draw(u32 d, const D3D12DrawRecord* dr, const rsx_state* st, const float* M)
 +{
 +    if (!ray_dxr_on() || !s_dxr.ok || !vm_base || !st || !M) return;
++    /* Skip alpha-blended / non-depth-writing draws (rain streaks, spray, fake
++     * under-car shadow quads, windshield decals, wet-road overlay layers) so
++     * they never pollute the DXR BLAS with ghost rectangles or Z-fighting. */
++    if (st->blend_enable || (dr->stencil & (1u << 31))) return;
 +    const u32 par = FR->parity & 1u;
 +    if (!s_dxr.vb_stat_map[par] || !s_dxr.vb_dyn_map[par]) return;
 +    const rsx_vertex_attrib* a = &st->vertex_attribs[0];
@@ -62876,7 +62880,11 @@ index 00000000..3c2dc405
 +    if (key == 0) key = 1;
 +
 +    DxrMeshSlot* slot = &s_dxr.mcache[(u32)(key ^ (key >> 16)) & DXR_MCACHE_MASK];
-+    int is_dyn = is_glossy;
++    /* Static track/road/tunnel geometry is baked in world space (M == Identity);
++     * cars and movable objects have a non-identity transform M or move between frames. */
++    const int non_ident = (fabsf(M[3]) + fabsf(M[7]) + fabsf(M[11]) > 0.05f) ||
++                          (fabsf(M[0] - 1.0f) + fabsf(M[5] - 1.0f) + fabsf(M[10] - 1.0f) > 0.01f);
++    int is_dyn = non_ident ? 1 : 0;
 +    if (slot->key == key && slot->has_last_M) {
 +        /* Detect moving objects (cars) by comparing M across frames. */
 +        float diff = fabsf(M[3] - slot->last_M[3]) + fabsf(M[7] - slot->last_M[7]) + fabsf(M[11] - slot->last_M[11]);
@@ -63147,13 +63155,16 @@ index 00000000..3c2dc405
 +    "  float3 orig = P + N * bias;\n"
 +    "  bool isOutdoor = (params.x > 0.5f);\n"
 +    "\n"
-+    "  /* Primary RayQuery material lookup: exact per-pixel glossy car-paint/glass mask! */\n"
++    "  /* Primary RayQuery material lookup: restrict glossy reflections to dynamic\n"
++    "   * glossy car bodies (InstanceID == 1, bit 6 glossy) so wet roads (which GT5\n"
++    "   * already planar-reflects) and tunnel walls never get double-reflected! */\n"
 +    "  float primGloss = 0.0f;\n"
 +    "  if (dist < 110.0f) {\n"
 +    "    float pt; uint pmat;\n"
-+    "    if (trace_closest_hit(camPos, V, max(0.05f, dist - 0.65f), dist + 0.65f, pt, pmat)) {\n"
++    "    float ptol = clamp(dist * 0.015f, 0.04f, 0.25f);\n"
++    "    if (trace_closest_hit(camPos, V, max(0.05f, dist - ptol), dist + ptol, pt, pmat)) {\n"
 +    "      uint flags = (pmat >> 24) & 255u;\n"
-+    "      if ((flags & 64u) != 0u) primGloss = 1.0f;\n"
++    "      if ((flags & 192u) == 192u) primGloss = 1.0f;\n"
 +    "    }\n"
 +    "  }\n"
 +    "\n"
@@ -63218,7 +63229,7 @@ index 00000000..3c2dc405
 +    "    float sinT = sqrt(max(0.0f, 1.0f - cosT * cosT));\n"
 +    "    float3 hdir = normalize(nT * (cos(ang) * sinT) + nB * (sin(ang) * sinT) + N * cosT);\n"
 +    "    float ht; uint hm;\n"
-+    "    if (trace_any_hit(orig, hdir, 0.03f, aoRange, ht, hm)) {\n"
++    "    if (trace_any_hit(orig, hdir, max(0.06f, bias * 0.8f), aoRange, ht, hm)) {\n"
 +    "      /* Tight contact darkening curve so crevices pop without darkening whole interiors */\n"
 +    "      aoVis += smoothstep(0.08f, min(aoRange * 0.35f, 2.2f), ht) / float(GI_RAYS);\n"
 +    "      float bounceAtt = 1.0f - saturate(ht / aoRange);\n"
@@ -64007,7 +64018,7 @@ index 00000000..3c2dc405
 +    memcpy(cb + 20, FR->ray.inv_vp, 64);
 +    memcpy(cb + 36, s_dxr.has_prev_vp ? s_dxr.prev_vp : FR->ray.vp, 64);
 +    memcpy(cb + 52, FR->ray.vp, 64);
-+    cb[68] = rt_env_float("RSX_RT_REFL_STRENGTH", 1.15f, 0.0f, 2.0f);
++    cb[68] = rt_env_float("RSX_RT_REFL_STRENGTH", 0.42f, 0.0f, 2.0f);
 +    cb[69] = (float)s_dxr.car_count[par];
 +    cb[70] = rt_env_float("RSX_RT_HEADLIGHT_STRENGTH", 1.65f, 0.0f, 3.0f);
 +    cb[71] = 0.0f;
