@@ -97,6 +97,7 @@ void rsx_d3d12_set_vram_budget(int on);         /* rsx_d3d12_backend.c */
 void rsx_d3d12_set_smaa(int on);                /* rsx_d3d12_backend.c */
 void rsx_d3d12_set_rt(int mode);                /* rsx_d3d12_backend.c */
 void rsx_d3d12_set_fg_mode(int mode);           /* rsx_d3d12_backend.c */
+void rsx_d3d12_set_resolution(int res_p);       /* rsx_d3d12_backend.c */
 void gt5p_shader_indicator_enable(int on);      /* gt5p_shaderbusy.cpp */
 void gt5p_preload_indicator_enable(int on);
 void gt5p_fpshud_set_mode(int mode);            /* gt5p_fpshud.cpp */
@@ -357,12 +358,13 @@ const std::vector<Item>& items()
 {
     static const std::vector<Item> v = {
         { L"VIDEO", L"Resolution",
-          L"The display mode the game is told it has, and the window size. The game renders "
-          L"natively at it; at 21:9, 1440p is 3440 x 1440 and 4K 5120 x 2160. The view is the same at every "
-          L"resolution, only sharper.",
+          L"Render resolution and window size. The game renders natively at it; at 21:9, "
+          L"1440p is 3440 x 1440 and 4K 5120 x 2160. The view is the same at every "
+          L"resolution, only sharper. Applies live.",
           "GT5P_RESOLUTION", { {720, L"1280 x 720"}, {1080, L"1920 x 1080"}, {1440, L"2560 x 1440"}, {2160, L"3840 x 2160 (4K)"} },
           [](const UiSettings& s) { return s.resolution; },
-          [](UiSettings& s, int v) { s.resolution = v; }, nullptr },
+          [](UiSettings& s, int v) { s.resolution = v; },
+          [](int v) { rsx_d3d12_set_resolution(v); } },
         { L"VIDEO", L"Aspect ratio",
           L"21:9 makes the window ultrawide (2560x1080 at 1080p, 3440x1440 at 1440p): races and the dealer show a "
           L"wider view, menus stay centred at 16:9. Best with 1080p. Takes effect after a restart.",
@@ -3097,6 +3099,14 @@ DWORD WINAPI ui_thread(LPVOID)
         while (PeekMessageW(&msg, NULL, 0, 0, PM_REMOVE)) { TranslateMessage(&msg); DispatchMessageW(&msg); }
         if (!IsWindow(s_game)) return 0;
 
+        // Repaint the overlay when a live resolution switch changes the backbuffer size.
+        static int ov_bw_was = 0, ov_bh_was = 0;
+        int ov_bw = 0, ov_bh = 0;
+        rsx_d3d12_backbuffer_size(&ov_bw, &ov_bh);
+        if (ov_bw != ov_bw_was || ov_bh != ov_bh_was) {
+            ov_bw_was = ov_bw; ov_bh_was = ov_bh;
+            if (s_open || s_quit) render_overlay();
+        }
         // Poll results arrive after the UI request; refresh the displayed game value.
         static int modern_was=-2;
         const int modern_now=gt5p_modern_controls_state();

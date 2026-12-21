@@ -1,5 +1,13 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-21, Live resolution switching (`F1 > VIDEO > Resolution`, rollback `RSX_LIVE_RES=0`).**
+
+- **Live host-side resolution switching without restart (`libs/video/rsx_d3d12_backend.c`, `src/gt5p_settings_ui.cpp`, rollback `RSX_LIVE_RES=0`):**
+  - Added `rsx_d3d12_set_resolution(int res_p)` (`720`, `1080`, `1440`, `2160`) and `res_apply_pending()` executed at the replay-thread frame boundary right after `wait_for_gpu()`.
+  - Cleanly drains GPU + deferred releases, shuts down swapchain-dependent upscaler/FG plugins (`dlss_shutdown_plugin()` so DLSS/FSR/FG lazily re-init at the new dimensions), releases all offscreen RTs (`s_d3d.off_rt[]`), depth-only buffers (`s_zb[]`), SRV sharing cache (`s_ssh`), auxiliary screen/depth/readback copies (`s_screen_copy`, `s_depth_copy`, `s_ms_depth`, `s_mv_depth`, `readback_buf`), and swapchain buffers/depth buffer; updates `s_rs_y`, `s_d3d.width`/`height`, and `out_setup_ex(..., live_res=1)` (preserving borderless fullscreen monitor sizing and ultrawide aspect); calls `IDXGISwapChain3::ResizeBuffers` (preserving `DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING` when `s_vrr.flagged`); recreates backbuffers/RTVs and D24S8 depth/DSV; and posts `WM_RSX_RESIZE` to resize the windowed client area (clamped to work area) on the window thread without deadlocking `RSX_WINDOW_THREAD=1`.
+  - Wired `F1 > VIDEO > Resolution` to call `rsx_d3d12_set_resolution(v)` live, and updated `ui_thread()` in `src/gt5p_settings_ui.cpp` to detect `rsx_d3d12_backbuffer_size()` changes and immediately repaint the F1 overlay at the new native resolution.
+  - **Live-verified on 01.04 (`liveres2`, `RSX_RT=3`):** stepped `720p -> 1080p -> 1440p -> 2160p -> 1440p -> 1080p -> 720p` live in a single run at 60 FPS with zero D3D12 errors, automatic window resizing with work-area clamping (`2405x1353` on a 1440p display), and crisp centered F1 overlay re-scaling (`liveres2-1080.png`, `liveres2-1440.png`).
+
 **2026-12-21, Stage 2 Experimental Hardware DXR 1.1 (`RSX_RT=3`, `RSX_RT_REPLACE_SHADOWS=1`).**
 
 - **Hardware DXR 1.1 `RayQuery` BLAS/TLAS (`libs/video/rsx_rt_dxr.h`, `libs/video/rsx_d3d12_backend.c`, rollback `RSX_RT=0` / `RSX_RT_REPLACE_SHADOWS=0`):**
