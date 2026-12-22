@@ -1,5 +1,13 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-23, v0.8.1 release build, gate and scans.**
+
+- **Build:** commit `baa08813`, both engines from clean lifts with fresh PGO profiles (0 hash mismatches). ZIP 177,112,987 bytes, 142 files, SHA-256 `b633ac9a3c8b663c173cb20b4a8640ea48db785c16873c14904888d469929684`.
+- **Release gate against 0.8.0: PASS.** Gates 1 to 3 identical. Three runs a side, RT off: 01.04 crowded Monza 59.55 against 59.55, solo 59.94 against 59.94, 02.11 crowded Monza 59.16 against 55.79 (one slow 0.8.0 run at 51.77; 57.8 without it). The 60 FPS cap hides any gain on 01.04.
+- **RT on the final programs:** car list clean, Monza right on both engines, shadows reach into the distance. Night, tunnel, dealership, garage and GT Auto were not checked.
+- **Scans:** Defender clean. VirusTotal: ZIP 2/66 (Webroot as in 0.8.0; `VirIT=Win95.Marburg` is new and on the ZIP only), both engines 1/68 (Webroot), `tourline5.exe` 1/70 (APEX, as in 0.8.0), every other DLL 0.
+- **`vt.py` trap:** VirusTotal knew four files from inside the ZIP without having scanned them, and `vt.py` printed `0/0 malicious` as if clean. `--rescan` then gave no result in 15 minutes; uploading the files directly took 3. `0/0` means not scanned.
+
 **2026-12-23, checks before 0.8.1: shadow range, car list smudge, wrong mirror rectangle (`RSX_RT_SHADOW_DIST=0`, `RSX_RT_WORLD_MIN=0`).**
 
 - **Fault:** with RT on, the car list showed a dark smudge on the car's lower half, new with the split. The room has shadow maps and a sun vector (c466 = 0.487, 0.873, 0.009), but is not lit from there: view 8 shows a fully lit door where view 1 shows a traced shadow. `RSX_RT_SPLIT=0` hid it only because its guess by N.L is near zero on that side.
