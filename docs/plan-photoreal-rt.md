@@ -333,14 +333,30 @@ tunnel, showroom and 02.11 are not checked.
 ### Next after 0.8.1 (user's decision, 2026-12-23): showroom light and mirror shadows
 
 1. **Showroom light.** The car list keeps GT5's own shadows (`RSX_RT_WORLD_MIN`), because
-   its sun vector (c466) is not what lights the car. First find what does: the constants and
-   cubes of the car's programs in that scene (**not known yet**). Then trace soft panel light,
-   a soft shadow under the car, and reflections in paint and floor. If GT5's lights cannot be
-   read, define a set of our own. Also check the dealership, garage and GT Auto.
+   its sun vector (c466) is not what lights the car.
+   - **Read from the shader dumps:** the pixel programs carry a light direction of their own.
+     The diffuse term is `saturate(dot(N, fp_constants[k])) * shadow`. Of 302 different
+     shadowed programs (High Speed Ring and Monza runs, which pass the car list), 283 have at
+     least one such saturated dot with a constant; most have two, the second for the
+     highlight with the reflected view vector. 19 have none and need another way.
+   - **Not measured yet:** which value the constant has in the car list, and whether it is one
+     direction for the whole car. **First step:** log it beside c466 in the car list and on a
+     track. On a track the two should agree, which tests the reading.
+   - **Then:** find `k` when the split variant is made (the dot that is multiplied by the
+     shadow lookup), take the direction from the draws, and trace that instead of c466. Give
+     it a wide radius for panel light. Reflections in paint and floor follow.
+   - Also check the dealership, garage and GT Auto.
 2. **Mirror shadows.** The pass leaves the rear-view mirror alone, but GT5's shadow maps are
-   left out for the whole frame, so the mirror should have no sun shadows (**hypothesis, read
-   from the code**: compare the mirror with ray tracing on and off first). Options: trace the
-   mirror with its own camera at low cost, or keep the shadow maps for the mirror's draws only.
+   left out for the whole frame.
+   - **Seen in screenshots, not a matched pair:** at Monza the front of a car in the mirror is
+     in shade with ray tracing off and evenly lit with it on.
+   - **Proposed:** draw the shadow maps again when the frame has a mirror, and let a flag for
+     each draw decide whether the lookup counts: yes in the mirror, always lit in the main
+     picture. The cost is GT5's shadow draws (200 to 500 a frame at Monza), to be measured.
+     Tracing the mirror with its own camera is the alternative.
+3. **Edges in the mirror and in foliage.** Ray tracing replaces the 4x MSAA with SMAA when no
+   upscaler is on (`ray_wants_smaa`). The mirror and distant trees look clearly rougher with
+   it. DLSS or FSR cover the main picture. Look at this together with the mirror.
 
 ### Stage 3: a real scene for the rays
 
