@@ -1,0 +1,259 @@
+--- a/libs/spurs/cellSpurs.c
++++ b/libs/spurs/cellSpurs.c
+@@ -2779,6 +2779,7 @@
+                   extern volatile int g_spu_fast;
+                   static int ab = -1; if (ab < 0) ab = getenv("SPU_FAST_AB") ? 1 : 0;
+                   extern volatile int g_spu_exp;
++                  extern void spu_gate_update(void);
+                   static int xab = -1; if (xab < 0) xab = getenv("SPU_EXP_AB") ? 1 : 0;
+                   { FILETIME ft; GetSystemTimePreciseAsFileTime(&ft);   /* wall clock, to match GT5P_FRAME_LOG */
+                     const unsigned long long t100 = ((unsigned long long)ft.dwHighDateTime << 32) | ft.dwLowDateTime;
+@@ -2798,9 +2799,9 @@
+                   }
+                   fprintf(stderr, "%c", 10);
+                   /* SPU_FAST_AB=1: the next window runs the other way. */
+-                  if (ab) g_spu_fast = !g_spu_fast;
++                  if (ab) { g_spu_fast = !g_spu_fast; spu_gate_update(); }
+                   /* SPU_EXP_AB=1: the experiment under test (g_spu_exp) flips. */
+-                  if (xab) g_spu_exp = !g_spu_exp;
++                  if (xab) { g_spu_exp = !g_spu_exp; spu_gate_update(); }
+                   { static int pab2 = -1; if (pab2 < 0) pab2 = getenv("SPURS_LANE_PIN_AB") ? 1 : 0;
+                     if (pab2) g_lane_pin = !g_lane_pin; }
+               }
+--- a/runtime/spu/spu_channels.c
++++ b/runtime/spu/spu_channels.c
+@@ -2123,6 +2123,7 @@
+         s_stack_reset[s_stack_reset_count++].image_id = image_id;
+         s_stack_reset_hint[(e >> 2) & 1023u] = 1;
+         g_spu_stack_reset_n = s_stack_reset_count;
++        spu_gate_update();
+     }
+ }
+ 
+@@ -2179,6 +2180,7 @@
+         s_task_entry[s_task_entry_count].image_id = image_id;
+         s_task_entry_count++;
+         g_spu_task_any = 1;
++        spu_gate_update();
+     }
+ }
+ static int spu_taskset_task_image(uint32_t entry)
+@@ -2199,6 +2201,7 @@
+         s_task_elf[s_task_elf_count].image_id = image_id;
+         s_task_elf[s_task_elf_count++].policy_image_id = policy_image_id;
+         g_spu_task_any = 1;
++        spu_gate_update();
+     }
+ }
+ static int spu_taskset_resident_image(const spu_context* ctx)
+@@ -2849,7 +2852,9 @@
+         const char* e = getenv("SPU_IRQ_FAST");
+         s_irq_fast = !(e && e[0] == '0');
+     }
+-    if (g_spu_fast && !(ctx->irq_saved && (ctx->int_enable || !s_irq_fast || g_spu_irqstat_on > 0)) && !s_task_elf_count && !s_task_entry_count) {
++    const unsigned gate = g_spu_gate;
++    if (gate ? g_spu_fast && !(ctx->irq_saved && (ctx->int_enable || !s_irq_fast || g_spu_irqstat_on > 0)) && !s_task_elf_count && !s_task_entry_count
++             : !(ctx->irq_saved && ctx->int_enable)) {
+         static int s_plain = -1;
+         if (s_plain < 0)
+             s_plain = !(getenv("SPU_IBCOV") || getenv("SPU_POLLTRACE") || getenv("YDKJ_POLTRACE") ||
+@@ -3710,8 +3715,8 @@
+     }
+     /* Fall back to lifted code whenever dispatcher/diagnostic/coherence/IRQ guards
+      * require the full channel + trampoline path. */
+-    if (__builtin_expect(!g_spu_fast || g_yz_lockstep_on || g_spu_tlc_fast <= 0 || g_spu_stack_reset_n ||
+-        g_pm_flow_ctx == (void*)ctx || ctx->irq_saved || g_spu_task_any || g_ps3_geotrace, 0))
++    if (__builtin_expect((g_spu_gate && (!g_spu_fast || g_yz_lockstep_on || g_spu_tlc_fast <= 0 || g_spu_stack_reset_n ||
++                        g_pm_flow_ctx == (void*)ctx || g_spu_task_any)) || ctx->irq_saved || g_ps3_geotrace, 0))
+         return 0;
+     if (__builtin_expect(s_mfc_env_ok == 0 || (s_mfc_env_ok == 2 && (!spu_dma_fast() || spu_dma_diag() || spu_rd_diag_on())), 0))
+         return 0;
+@@ -3823,8 +3828,8 @@
+                                uint32_t ea_start, uint32_t tag_lsa, uint32_t issue_pc,
+                                uint32_t resume_pc, uint32_t* out_count)
+ {
+-    if (!g_spu_fast || g_yz_lockstep_on || g_spu_tlc_fast <= 0 || g_spu_stack_reset_n ||
+-        g_pm_flow_ctx == (void*)ctx || ctx->irq_saved || g_spu_task_any ||
++    if ((g_spu_gate && (!g_spu_fast || g_yz_lockstep_on || g_spu_tlc_fast <= 0 || g_spu_stack_reset_n ||
++                        g_pm_flow_ctx == (void*)ctx || g_spu_task_any)) || ctx->irq_saved ||
+         !spu_dma_fast() || spu_dma_diag() || spu_rd_diag_on() || g_ps3_geotrace)
+         return 0;
+     if (ctx->mfc_eah != 0)
+--- a/runtime/spu/spu_context.h
++++ b/runtime/spu/spu_context.h
+@@ -806,6 +806,14 @@
+ /* SPU_FAST=0: the runtime bookkeeping around lifted SPU code as before
+  * Phase 61; SPU_FAST_AB=1 flips it every lane-timing window (cellSpurs.c). */
+ extern volatile int g_spu_fast;                       /* spu_drain.c */
++/* One test for the common case. 0: SPU_FAST is on, no lockstep, stack-reset
++ * entry, taskset task or pm-flow trace is registered, and none of the switches
++ * the dispatch paths stand aside for is set (spu_gate_update, spu_drain.c).
++ * Non-zero says only "use the separate tests", so every user keeps them behind
++ * it. SPU_GATE=0 pins it non-zero: the dispatch paths as before the gate. */
++extern volatile unsigned g_spu_gate;                  /* spu_drain.c */
++/* Recompute g_spu_gate; call after changing anything it depends on. */
++void spu_gate_update(void);
+ /* 0: chained backward transfers go through the dispatcher (spu_drain.c). */
+ extern volatile int g_spu_chain_back;                 /* spu_drain.c */
+ /* SPU_IRQSTAT=1 (spu_drain.c): every 5 s, counts of SPU interrupts taken,
+@@ -886,13 +894,14 @@
+ extern int g_spu_drain_ret_fast;
+ static inline void spu_drain_call(spu_context* ctx, uint32_t return_pc)
+ {
+-    if (g_spu_fast && ((ctx->pc ^ return_pc) & SPU_LS_MASK) == 0 && ctx->host_depth < 1000u) {
++    const unsigned gate = g_spu_gate;
++    if ((!gate || g_spu_fast) && ((ctx->pc ^ return_pc) & SPU_LS_MASK) == 0 && ctx->host_depth < 1000u) {
+         void (*const t)(spu_context*) = g_spu_trampoline_fn;
+         if (!t) {
+             ctx->drain_ret_pc = 0;
+             return;
+         }
+-        if (t == spu_indirect_branch && g_spu_drain_ret_fast > 0) {
++        if (t == spu_indirect_branch && (!gate || g_spu_drain_ret_fast > 0)) {
+             g_spu_trampoline_fn = 0;
+             ctx->drain_ret_pc = 0;
+             return;
+@@ -916,9 +925,10 @@
+ {
+     int on = g_spu_ib_direct;
+     if (__builtin_expect(on < 0, 0)) on = spu_ib_direct_init();
+-    if (!on || !g_spu_fast || g_yz_lockstep_on || g_spu_tlc_fast <= 0 || g_spu_stack_reset_n ||
+-        g_pm_flow_ctx == (void*)ctx || ctx->irq_saved || g_spu_task_any ||
+-        (ctx->int_enable && (ctx->event_status & ctx->event_mask)))
++    if (!on ||
++        (g_spu_gate && (!g_spu_fast || g_yz_lockstep_on || g_spu_tlc_fast <= 0 || g_spu_stack_reset_n ||
++                        g_pm_flow_ctx == (void*)ctx || g_spu_task_any)) ||
++        ctx->irq_saved || (ctx->int_enable && (ctx->event_status & ctx->event_mask)))
+         return 0;
+     for (unsigned s = 0; s < 4; ++s) {
+         const uint32_t lo = ctx->resident_code[s].lsa, n = ctx->resident_code[s].size;
+@@ -984,8 +994,8 @@
+ static inline void spu_tlc(spu_context* ctx, void* fn)
+ {
+     g_spu_hops++;   /* trampoline transfers on this host thread (SPURS_LANE_CYC per-workload report) */
+-    if (g_spu_fast && g_spu_tlc_fast > 0 && !g_spu_stack_reset_n &&
+-        g_pm_flow_ctx != (void*)ctx && (ctx->pc & SPU_LS_MASK) != 0) {
++    if ((!g_spu_gate || (g_spu_fast && g_spu_tlc_fast > 0 && !g_spu_stack_reset_n &&
++                         g_pm_flow_ctx != (void*)ctx)) && (ctx->pc & SPU_LS_MASK) != 0) {
+         g_spu_recent[g_spu_recent_n++ & 255] = (uint32_t)(ctx->pc & SPU_LS_MASK);
+         ctx->steps++;
+     } else
+@@ -997,7 +1007,7 @@
+ #define SPU_DRAIN(ctx) do {                                    \
+         /* SPU_FAST (Phase 61): the guard's ring is diagnostic; \
+          * only call it once the depth nears its limit. */     \
+-        if (!g_spu_fast || (ctx)->host_depth >= 1000u)         \
++        if ((g_spu_gate && !g_spu_fast) || (ctx)->host_depth >= 1000u) \
+             spu_depth_guard(ctx);                              \
+         while (g_spu_trampoline_fn) {                           \
+             /* SPU_TAILRET=1: a pending transfer whose target equals the   \
+@@ -1007,7 +1017,8 @@
+              * matching brsl/bisl never pops and a poll loop nests a frame \
+              * per iteration until the host stack dies. Off by default --  \
+              * this changes core dispatch for every title. */              \
+-            if ((ctx)->host_depth > 0 && spu_tailret_enabled() &&          \
++            const unsigned _gate = g_spu_gate;                             \
++            if (_gate && (ctx)->host_depth > 0 && spu_tailret_enabled() && \
+                 (((uint32_t)(ctx)->pc & SPU_LS_MASK) ==                    \
+                  ((ctx)->gpr[0]._u32[0] & SPU_LS_MASK))) {                 \
+                 g_spu_trampoline_fn = 0;                                   \
+@@ -1015,12 +1026,12 @@
+             }                                                              \
+             void (*_tf)(spu_context*) = g_spu_trampoline_fn;    \
+             g_spu_trampoline_fn = 0;                            \
+-            if (g_yz_lockstep_on) yz_lockstep_tick(ctx);       \
++            if (_gate && g_yz_lockstep_on) yz_lockstep_tick(ctx); \
+             spu_tlc((ctx), (void*)_tf);                        \
+             if ((ctx)->int_enable &&                            \
+                 ((ctx)->event_status & (ctx)->event_mask))      \
+                 _tf = spu_take_interrupt((ctx), _tf);          \
+-            spu_pchist_tick(ctx);                              \
++            if (_gate) spu_pchist_tick(ctx);                   \
+             g_spu_pch[g_spu_pch_n++ & 7u] =                    \
+                 (uint32_t)((ctx)->pc & SPU_LS_MASK);           \
+             _tf(ctx);                                          \
+--- a/runtime/spu/spu_drain.c
++++ b/runtime/spu/spu_drain.c
+@@ -71,6 +71,35 @@
+  * at the first dispatch, which every run passes before such a loop. */
+ volatile int g_spu_chain_back = 1;
+ volatile int g_spu_exp = 1;
++/* See spu_context.h. Non-zero until the first dispatch has read the switches
++ * (g_spu_tlc_fast) and the lockstep state is known. The lock orders updates:
++ * each one reads what it depends on after the change that caused it, so a
++ * slower thread cannot store an older answer over a newer one. */
++volatile unsigned g_spu_gate = 1;
++void spu_gate_update(void)
++{
++    static volatile int s_lock;
++    static int s_env = -1;
++    extern volatile int g_spu_task_any;
++    while (__atomic_exchange_n(&s_lock, 1, __ATOMIC_ACQUIRE)) _mm_pause();
++    if (s_env < 0 && g_spu_tlc_fast >= 0) {
++        /* Switches that some dispatch path tests on its own. */
++        static const char* const set[] = { "SPU_IBCOV", "SPU_POLLTRACE", "YDKJ_POLTRACE", "SPU_JOBTRACE",
++            "LBP_HLE_JOBDONE", "SPU_JOBEXEC", "YDKJ_CRI_CHAIN", "SPU_IRQTRACE", "SPU_IB_SLOW", "SPU_IBHIST",
++            "SPU_INTERP_OVL", "SPU_PCHIST", "SPU_IRQSTAT", "SPU_TAILRET", "SPU_BI_LOWBITS" };
++        static const char* const zero[] = { "SPU_GATE", "SPU_IRQ_FAST", "SPU_DRAIN_RET_FAST" };
++        int ok = 1;
++        for (unsigned i = 0; i < sizeof set / sizeof set[0]; i++) if (getenv(set[i])) ok = 0;
++        for (unsigned i = 0; i < sizeof zero / sizeof zero[0]; i++) {
++            const char* e = getenv(zero[i]);
++            if (e && *e == '0') ok = 0;
++        }
++        s_env = ok;
++    }
++    g_spu_gate = !(s_env > 0 && g_spu_exp && g_spu_fast && g_spu_tlc_fast > 0 && g_yz_lockstep_on == 0 &&
++                   !g_spu_stack_reset_n && !g_pm_flow_ctx && !g_spu_task_any);
++    __atomic_store_n(&s_lock, 0, __ATOMIC_RELEASE);
++}
+ volatile int g_spu_irqstat_on = -1;    /* -1 until the first bump reads SPU_IRQSTAT */
+ static volatile long long s_irqstat[SPU_IST_N];
+ static SPU_THREAD_LOCAL unsigned long long t_irq_take, t_irq_lj;
+@@ -175,6 +204,7 @@
+                              getenv("SPU_JOBDRAIN") || getenv("SPU_NO_LS0_END") || getenv("SPU_TLC_CALL"));
+           const char* cb = getenv("SPU_CHAIN_BACK");
+           if (!g_spu_tlc_fast || !g_spu_fast || (cb && *cb == '0')) g_spu_chain_back = 0;
++          spu_gate_update();
+       }
+       if (g_spu_tlc_fast && g_pm_flow_ctx != (void*)ctx && (ctx->pc & SPU_LS_MASK) != 0) {
+           ctx->steps++;
+@@ -641,7 +671,7 @@
+             void (*fn)(spu_context*) = g_spu_trampoline_fn;
+             g_spu_trampoline_fn = 0;
+             ctx->drain_ret_pc = return_pc & SPU_LS_MASK;   /* re-set: a nested drain changed it */
+-            if (!g_spu_fast || g_yz_lockstep_on) yz_lockstep_tick(ctx);
++            if (g_spu_gate && (!g_spu_fast || g_yz_lockstep_on)) yz_lockstep_tick(ctx);
+             spu_tlc(ctx, (void*)fn);
+             if (ctx->int_enable && (ctx->event_status & ctx->event_mask)) {
+                 void (*vf)(spu_context*) = spu_take_interrupt(ctx, fn);
+--- a/runtime/spu/spu_lockstep.c
++++ b/runtime/spu/spu_lockstep.c
+@@ -105,6 +105,7 @@
+     if (!atomic_flag_test_and_set_explicit(&s_init_claimed, memory_order_acq_rel)) {
+         ls_arm_now();
+         s_init_complete = 1;
++        spu_gate_update();
+     } else {
+         while (!s_init_complete) LS_RELAX();
+     }
+--- a/runtime/spu/spurs_policy.c
++++ b/runtime/spu/spurs_policy.c
+@@ -313,7 +313,7 @@
+     extern unsigned long long ps3_ms_now(void);
+     if (tracing) {
+         { extern volatile unsigned long long g_pm_flow_total; g_pm_flow_total = 0; }
+-        g_pm_flow_n = 0; g_pm_flow_ctx = ctx; g_pm_flow_arms++;
++        g_pm_flow_n = 0; g_pm_flow_ctx = ctx; g_pm_flow_arms++; spu_gate_update();
+         s_flow_arm_ms = ps3_ms_now();
+         { static int _a = 0; if ((_a < 8 && ++_a)) {
+             fprintf(stderr, "[pm-flow] ARM wid=%u spu=%u (watch=0x%08X)\n",
+@@ -474,7 +474,7 @@
+     }
+ 
+     if (tracing) {
+-        g_pm_flow_ctx = 0;
++        g_pm_flow_ctx = 0; spu_gate_update();
+         static int s_dumps = 0;
+         /* Only dump once the PPU is actually spinning on a job barrier
+          * (g_barrier_sync_watch armed by the barrier probe): boot-time idle

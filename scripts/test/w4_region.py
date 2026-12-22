@@ -35,7 +35,6 @@ SPU_THREAD_LOCAL uint32_t g_spu_recent[256];
 SPU_THREAD_LOCAL uint32_t g_spu_recent_n;
 volatile int g_spu_fast = 1, g_yz_lockstep_on = 0, g_spu_tlc_fast = 1, g_spu_chain_back = 1;
 unsigned g_spu_stack_reset_n = 0;
-volatile unsigned g_spu_gate = 1; /* the separate tests run */
 void* volatile g_pm_flow_ctx = 0;
 volatile int g_spu_task_any = 0;
 int g_spu_ib_direct = 0;

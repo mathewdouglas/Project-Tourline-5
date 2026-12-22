@@ -6,7 +6,6 @@
 
 volatile int g_spu_chain_back=1;
 unsigned g_spu_stack_reset_n;
-volatile unsigned g_spu_gate = 1; /* the separate tests run */
 int g_spu_ls_watch_n;
 SPU_THREAD_LOCAL void (*g_spu_trampoline_fn)(spu_context*);
 void spu_indirect_branch(spu_context* ctx) { (void)ctx; abort(); }

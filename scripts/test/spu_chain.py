@@ -63,7 +63,6 @@ typedef struct spu_context {
 } spu_context;
 volatile int g_gt5p_chain_ib, g_spu_fast = 1, g_yz_lockstep_on, g_spu_chain_back = 1;
 unsigned g_spu_stack_reset_n;
-volatile unsigned g_spu_gate = 1; /* the separate tests run */
 void (*g_spu_trampoline_fn)(spu_context*);
 void spu_indirect_branch(spu_context*);
 void spu_drain_call(spu_context*, uint32_t);

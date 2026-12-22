@@ -8,7 +8,6 @@
 /* Stubs needed by lifted region. */
 volatile int g_spu_chain_back = 1;
 unsigned g_spu_stack_reset_n = 0;
-volatile unsigned g_spu_gate = 1; /* the separate tests run */
 SPU_THREAD_LOCAL void (*g_spu_trampoline_fn)(spu_context*) = NULL;
 #ifdef EIGER_V211
 #define EIGER_ENTRY 0x8248u
