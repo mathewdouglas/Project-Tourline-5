@@ -19,7 +19,7 @@
 
 An unofficial port of **Gran Turismo 5** (PS3, US disc `BCUS98114`) to Windows x64. It is a static recompilation: the game's own code, translated ahead of time to native x64, then run with a Direct3D 12 renderer. No emulator runs while you play.
 
-> **Status: Playable.** The latest release is v0.6.4. Both **01.04** (default) and **02.11** ship in one unified player ZIP. Solo races and menus run at a locked ~60 FPS (`solo_tt_104` ~59.95 FPS), and full 16-car crowded Monza starts run ~59.7 FPS on 01.04 and ~52-55 FPS on 02.11 (reference i5-12400F + RTX 4060) with game shaders built from your disc once before the first start. Features include DirectInput steering wheels with force feedback ([docs/wheels.md](docs/wheels.md)), NVIDIA DLSS / DLAA / Frame Generation, render-only race FPS unlock (**F1 > PATCHES**), mouse control in menus (**F1 > CONTROLLERS**), a GT5-styled in-game FPS & telemetry indicator (**F1 > VIDEO**), RecompLauncher integration with achievements ([docs/recomplauncher.md](docs/recomplauncher.md)), live LOD/shadow controls (**F1 > DETAIL**), live cockpit FOV (**F1 > GAME**), a 30/60 FPS frame cap, and an in-game garage save repair tool (**F1 > SYSTEM**). Player builds are on the [Releases](https://github.com/mathewdouglas/Project-Tourline-5/releases) page; see the [v0.6.4 release notes](docs/release-notes-0.6.4.md), [CHANGELOG.md](CHANGELOG.md), and [ROADMAP.md](ROADMAP.md).
+> **Status: Playable.** The latest release is **v0.8.0**. Both **01.04** (default) and **02.11** ship in one unified player ZIP. Solo races and menus run at a locked ~60 FPS (`solo_tt_104` ~59.95 FPS), and full 16-car crowded Monza starts run ~59.7 FPS on 01.04 and ~58.7 FPS on 02.11 (reference i5-12400F + RTX 4060) with game shaders built from your disc once before the first start. Features include **experimental Hardware DXR 1.1 Ray Tracing** (`RT Shadows`, `RT Standard`, `RT Full` + screen-space modes, live quality selector, and `F4` live toggle), **live resolution switching** without restart (`720p`–`4K`), **4× upscaled rain spray & tire smoke**, DirectInput steering wheels with force feedback ([docs/wheels.md](docs/wheels.md)), NVIDIA DLSS / DLAA / Frame Generation & AMD FSR 3.1, native hover-based mouse control in menus with wheel scrolling (**F1 > CONTROLLERS**), DualSense hardware adaptive triggers, in-game language selection (**F1 > GAME**), live Replay Motion Blur & Depth of Field toggles, multi-mod overlay stacking in `tourline5.exe`, a GT5-styled in-game FPS & telemetry indicator (**F1 > VIDEO**), RecompLauncher integration with achievements ([docs/recomplauncher.md](docs/recomplauncher.md)), live LOD/shadow controls (**F1 > DETAIL**), live cockpit FOV (**F1 > GAME**), a 30/60 FPS frame cap, and an in-game garage save repair tool (**F1 > SYSTEM**). Player builds are on the [Releases](https://github.com/mathewdouglas/Project-Tourline-5/releases) page; see the [v0.8.0 release notes](docs/release-notes-0.8.0.md), [CHANGELOG.md](CHANGELOG.md), and [ROADMAP.md](ROADMAP.md).
 
 This tree continues [Tourline Prologue](https://github.com/mathewdouglas/Tourline-Prologue). Both are built with [ps3recomp](https://github.com/sp00nznet/ps3recomp), from the [sp00nznet/GT5P](https://github.com/sp00nznet/GT5P) port of Gran Turismo 5 Prologue.
 
@@ -34,7 +34,7 @@ This tree continues [Tourline Prologue](https://github.com/mathewdouglas/Tourlin
 
 ### With the player download
 
-1. Download the latest player ZIP (`project-tourline-5-v0.6.4-windows-x64.zip`) from [Releases](https://github.com/mathewdouglas/Project-Tourline-5/releases) and extract it anywhere, keeping the folder together.
+1. Download the latest player ZIP (`project-tourline-5-v0.8.0-windows-x64.zip`) from [Releases](https://github.com/mathewdouglas/Project-Tourline-5/releases) and extract it anywhere, keeping the folder together.
 2. Run **tourline5.exe**. Keep the default storage folder (`%LOCALAPPDATA%\ProjectTourline5`) or choose an empty folder (including an external SSD). Saves, settings, and shader caches live there.
 3. Select your extracted GT5 disc folder (the one containing `PS3_GAME`).
 4. Choose **Prepare from my disc (recommended)**. Setup downloads the pinned official RPCS3 build, installs the 01.04 update from your disc, decrypts the executable, copies the verified files into storage, and deletes RPCS3 again. An RPCS3 window opens and closes on its own — leave it alone.
@@ -65,7 +65,7 @@ Direct developer launches remain supported:
 
 Keyboard controls work when no controller is connected: arrows, `Z` Cross, `X` Circle, `A` Square, `S` Triangle, `Q`/`W` L1/R1, `1`/`2` L2/R2, `Enter` Start, `Tab` Select.
 
-Press **F1** in-game to open settings (saved in `gt5p_settings.toml` in your storage folder). Press **F3** for the performance overlay.
+Press **F1** in-game to open settings (saved in `gt5p_settings.toml` in your storage folder). Press **F3** for the performance overlay, **F4** to toggle Ray Tracing live, and **F8** anytime to export a debug report ZIP (with a top-right confirmation toast).
 
 - **DETAIL (live LOD & shadow/pass controls, 01.04 & 02.11):**
   - **Car detail** (`10–400%`) and **Track detail** (`10–400%`): independent LOD switching distance multipliers.
@@ -75,12 +75,12 @@ Press **F1** in-game to open settings (saved in `gt5p_settings.toml` in your sto
   - Zero runtime overhead when left at defaults.
 - **GAME:**
   - **Cockpit FOV mode** (`Absolute` / `Relative`) and **Cockpit field of view** (`35°–90°` vertical with 16:9 horizontal readout, or `-10°` to `+40°` relative to each car's native FOV; applies live on both `01.04` and `02.11`).
-  - Skip opening movie, player name, anisotropy, smooth colour.
+  - **Language** (`English`, `Japanese`, `French`, `Spanish`, `Portuguese`, `Portuguese (BR)`), **Replay motion blur** (live), **Depth of field** (live), skip opening movie, player name, anisotropy, smooth colour.
 - **SYSTEM:**
-  - **Frame cap**: `60 FPS` or `30 FPS` (for 4-core CPUs or consistent 30 FPS pacing).
+  - **Frame cap**: `60 FPS` or `30 FPS` (for 4-core CPUs or consistent 30 FPS pacing; applies live).
   - **Low-end mode**: lowers port extras for weaker PCs.
   - **Repair garage save**: scans `GT5.0` for corrupted/incomplete `T_GARAGE` entries that cause `Garage2.ad:75` crashes, saves a timestamped backup, and repairs the garage cleanly.
-- **DISPLAY & SHADERS:** resolution scaling, ultrawide, VSync/VRR, NVIDIA DLSS / DLAA / Frame Generation, DXC (default) or FXC shader compiler ([docs/dxc.md](docs/dxc.md)), and **Draw while compiling** (on by default).
+- **VIDEO & SHADERS:** **live resolution switching** (`720p` / `1080p` / `1440p` / `4K`, no restart required), ultrawide, VSync/VRR, live-swappable NVIDIA DLSS / DLAA / Frame Generation, AMD FSR 3.1, and SMAA, **Experimental Ray Tracing** (`Off`, `Contact AO`, `AO + Reflections`, `RT Shadows`, `RT Standard`, `RT Full` + `Performance 0.5x` / `Balanced 0.75x` / `Ultra 1.0x` quality selector, live `F4` toggle), DXC (default) or FXC shader compiler ([docs/dxc.md](docs/dxc.md)), and **Draw while compiling** (on by default).
 - **CONTROLS, FEEDBACK, WHEEL & WHEEL MAP:** trigger dead zones/curves, optional SDL vibration / Xbox trigger rumble / DualSense trigger resistance, and DirectInput steering wheels with GT5's native force feedback via emulated Logitech G27 (`Auto`, `G29/G923 PS`, `G920/G923 Xbox`, `G25/G27/DFGT`, `Thrustmaster`, `Custom`) plus interactive binding ([docs/wheels.md](docs/wheels.md)).
 - **PATCHES:** optional live gameplay patches (looser chase camera, throttle linearity, 02.11 unlock FPS).
 
@@ -110,7 +110,7 @@ The default is **Off**. Existing enabled settings keep **Fixed** resistance. In 
 - **Online services:** PSN online features are not part of this port.
 - **Antivirus heuristics:** release builds are scanned with VirusTotal before publishing (see [docs/release-av.md](docs/release-av.md)), though generic ML heuristics on large unsigned recompiled binaries can occasionally trigger a single-vendor false positive.
 
-See [CHANGELOG.md](CHANGELOG.md), [docs/release-notes-0.7.1.md](docs/release-notes-0.7.1.md), [ROADMAP.md](ROADMAP.md), and [docs/progress-gt5.md](docs/progress-gt5.md) for details.
+See [CHANGELOG.md](CHANGELOG.md), [docs/release-notes-0.8.0.md](docs/release-notes-0.8.0.md), [ROADMAP.md](ROADMAP.md), and [docs/progress-gt5.md](docs/progress-gt5.md) for details.
 
 ## Building from source
 
