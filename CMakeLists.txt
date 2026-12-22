@@ -200,8 +200,8 @@ message(STATUS "lifted PPU chunks: ${N_CHUNKS}")
 # Rewrite lifted PPU code before compilation for register promotion, dead CR
 # elimination, [[clang::musttail]] tail calls, and fast page-flagged stores /
 # cached indirect calls (adapted from MormonFTP-hub/gt5-recomp, MIT).
-# Off until it is measured in the game: OFF builds the lifted chunks as they are, with ppu_vm_inline.h.
-option(GT5P_PPU_FAST "Rewrite lifted PPU code with scripts/ppu_opt.py" OFF)
+# OFF builds the lifted chunks as they are, with ppu_vm_inline.h. A PGO profile fits only the setting it was made with.
+option(GT5P_PPU_FAST "Rewrite lifted PPU code with scripts/ppu_opt.py" ON)
 set(GT5P_PPU_FAST_ACTIVE OFF)
 if(GT5P_PPU_FAST AND CMAKE_C_COMPILER_ID MATCHES "Clang")
     find_program(GT5P_PPU_OPT_PYTHON NAMES python python3
@@ -236,6 +236,10 @@ if(GT5P_PPU_FAST AND CMAKE_C_COMPILER_ID MATCHES "Clang")
             message(STATUS "lifted PPU chunks: ${_n_fast} files rewritten with ppu_opt.py (-DGT5P_PPU_FAST=OFF to disable)")
         endif()
     endif()
+endif()
+if(GT5P_PPU_FAST AND NOT GT5P_PPU_FAST_ACTIVE)
+    message(WARNING "GT5P_PPU_FAST is on but the lifted PPU code is not rewritten (it needs clang, Python and "
+                    "scripts/ppu_opt.py). The game works, only slower on PCs with few CPU cores.")
 endif()
 
 # Guest loads and stores inline in the lifted chunks (plan-30fps step 5a).

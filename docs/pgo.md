@@ -25,6 +25,9 @@ compiler launchers take precedence. The private profile is copied by content has
 so changing it rebuilds affected objects. Refresh it after changing compiled sources.
 `pgo.py ab` always disables automatic PGO for its baseline.
 
+A profile fits only the `GT5P_PPU_FAST` setting it was made with (on by default since
+2026-12-23): make a new one after changing it.
+
 ```
 .venv\Scripts\python scripts\pgo\pgo.py gen          # build_pgo_gen\gt5.exe, instrumented (2 jobs)
 .venv\Scripts\python scripts\pgo\pgo.py play         # High Speed Ring race route; counts -> scratch\pgo\profraw

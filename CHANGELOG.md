@@ -15,6 +15,7 @@ versions follow [SemVer](https://semver.org/).
 
 ### Changed
 
+- **Faster on PCs with few CPU cores:** the game's own code is rewritten into a faster form when it is built. Crowded Monza limited to 4 cores: 01.04 +6%, 02.11 +8%. PCs that were already fast see no real change in frame rate. Builders can go back with `-DGT5P_PPU_FAST=OFF`.
 - **Correction to the 0.8.0 notes:** bounced light (one-bounce GI) is part of RT Full only, not RT Standard.
 
 ## [0.8.0] - 2026-12-22

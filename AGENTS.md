@@ -229,7 +229,7 @@ The source decides, not this table. Port defaults are the `defaults[]` table in
 | `RSX_UPSCALER` | `auto`: DLSS on NVIDIA, FSR 3.1 otherwise. Frame Generation needs DLSS |
 | `RSX_AA=smaa`, `RSX_VRAM_BUDGET` | Off, opt-in |
 | `RSX_RT` (ray tracing) | Off, opt-in. When on: `RSX_RT_FIX`, `RSX_RT_MESH` and `RSX_RT_CUTOUT` are on |
-| `GT5P_PPU_FAST` (CMake: PPU rewriter) | Off |
+| `GT5P_PPU_FAST` (CMake: PPU rewriter, run by the build itself) | On. A PGO profile fits only the setting it was made with |
 | `GT5P_GUEST_EH_LOG` | On: logs guest exceptions (2.11) |
 
 If you change compiled shader text, the root signature or a pipeline key, every
