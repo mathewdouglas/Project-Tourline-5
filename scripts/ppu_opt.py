@@ -913,9 +913,10 @@ def worker(conn, files, out, natives, jumps, strict, so):
                 return
             mine.append((p, s, fs))
             calls_jumps |= {int(m[1], 16) for m in re.finditer(r"\bgt5p_orig_func_([0-9A-F]{8})", s)}
-            # a function guest_eh_patch.py put a catch site in: write_file keeps the plain ctx there, so must the header
-            for e in re.finditer(r"= gt5p_eh_arm\(", s):
-                calls_jumps.add(int(re.match(r"\nvoid func_([0-9A-F]{8})\(", s[s.rindex("\nvoid func_", 0, e.start()):])[1], 16))
+            # write_file keeps the plain ctx in these (guest_eh_patch.py's catch and rethrow sites, too), so must the header
+            for m in re.finditer(r"^void func_([0-9A-F]{8})\(ppu_context\* ctx\)\s*\{\n.*?^\}", s, re.M | re.S):
+                if JUMPS.search(m[0]):
+                    calls_jumps.add(int(m[1], 16))
             hooks += h
             raw |= w
             vscr = vscr or "ctx->vscr = " in s
