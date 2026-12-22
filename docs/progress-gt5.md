@@ -1,5 +1,18 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-23, Ray tracing Stage 2: GT5's shaders report what the sun and the reflection cube added, and the traced versions replace exactly that (`RSX_RT_SPLIT=0`).**
+
+- **Offline count first** (`scripts/diag/rt_split_coverage.py`, 526 different scene programs dumped at High Speed Ring and Monza): 354 use the sun's shadow map, 337 of them in first degree; 184 use the reflection cube, 180 of them in first degree. The other shadow programs do not matter: "lit" and "in shadow" are both evaluated, so both ends are right for any program.
+- **How:** with ray tracing on, a scene draw runs its program again with the shadow lookup at 0 and with the cube's colour raised by 1. The differences, and the cube's lookup direction, go to three more targets beside the motion vectors (`rsx_rt_split.h`). Blended draws blend them like their colour. The scene target is 16-bit UNORM (format 11), so the sun's part has that format too.
+- **Shader cost** (`scripts/test/rt_split.py`, DXC): all 526 fit and compile, median 1.27x instructions, texture reads 8990 to 9222. Repeating the program plainly cost 1.42x: the per-draw samplers and sRGB branches kept the compiler from merging it.
+- **Shadows** now take away only the sun's part; sky light, lightmap and lamps stay. **Reflections** on paint, glass and chrome follow GT5's own normal maps, tint and Fresnel, and take the place of the cube's instead of coming on top. They show other cars, the road and kerbs where those are on screen, and the cube elsewhere.
+- **Checks:** `RSX_RT_DEBUG=8` the sun's part, `9` four times the cube's weight, `10` the picture without the sun, `11` the picture without GT5's own reflections, magenta where more was taken than there was. In view 11 car bodies go matte and magenta is left only on thin edges, where the half-resolution filter mixes neighbours. These views blank the rear-view mirror; the normal picture does not.
+- **Speed, uncapped Monza, RT Full, 720p, no PGO:** 61.0 and 62.2 FPS with it, 62.9 and 63.6 without (two pairs), so about 1.5-2 FPS, with GPU time 6.50 against 6.40 ms and the walker and replay each about 0.3 ms longer. A third pair is void: its first run stayed in a menu until the time ran out, before any 3D scene.
+- **Shader build before the first start:** with ray tracing on it now builds the split variant, under its own tag. The race pipeline profile knows no split shader, so those pipelines are made on demand. That build has not been run with ray tracing on.
+- **With ray tracing off:** a Monza race start added no file to the shader cache and logged nothing from this code.
+- **Known flaw:** speckle on the rear quarter of one close car in one shot, not seen again in 22 later shots; cause unknown, left for the denoising stage. **Not checked:** 02.11, night, rain, tunnel, showroom.
+- **Switches:** `RSX_RT_SPLIT=0` all of it, `RSX_RT_SUN_REPLACE=0`, `RSX_RT_REFL_REPLACE=0`; `RSX_RT_REFL_MASK=1` reflects only what stands still.
+
 **2026-12-23, 02.11 with the PPU rewriter: +8.5% on 4 cores; event wait mode 5 gives nothing; ray tracing works there.**
 
 - **Rewriter (`GT5P_PPU_FAST`) on 02.11,** own fresh PGO profile (0 stale, 21 functions without data), against the v0.8.0 build. Crowded Monza, three runs each, order rotated. The new build also has the controls check fix.

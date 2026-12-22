@@ -228,7 +228,7 @@ The source decides, not this table. Port defaults are the `defaults[]` table in
 | `GT5P_DISC_SHADERS` | 1: builds the game's shaders from the player's disc once, before the first start |
 | `RSX_UPSCALER` | `auto`: DLSS on NVIDIA, FSR 3.1 otherwise. Frame Generation needs DLSS |
 | `RSX_AA=smaa`, `RSX_VRAM_BUDGET` | Off, opt-in |
-| `RSX_RT` (ray tracing) | Off, opt-in. When on: `RSX_RT_FIX`, `RSX_RT_MESH` and `RSX_RT_CUTOUT` are on |
+| `RSX_RT` (ray tracing) | Off, opt-in. When on: `RSX_RT_FIX`, `RSX_RT_MESH`, `RSX_RT_CUTOUT` and `RSX_RT_SPLIT` are on |
 | `GT5P_PPU_FAST` (CMake: PPU rewriter, run by the build itself) | On. A PGO profile fits only the setting it was made with |
 | `GT5P_GUEST_EH_LOG` | On: logs guest exceptions (2.11) |
 

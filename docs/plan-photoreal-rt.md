@@ -311,6 +311,11 @@ M = one to two weeks, L = several weeks, for a person working on it full time.
 
 ### Stage 2: correct shadows and reflections (section 4)
 
+**Done 2026-12-23** (`RSX_RT_SPLIT`, see [progress-gt5.md](progress-gt5.md)): 337 of 354 shadowed
+programs and 180 of 184 with the cube are first degree, and all 526 have a split variant. The scene
+target already has 16 bits a channel but still stops at 1.0; making it float is open. Night, rain,
+tunnel, showroom and 02.11 are not checked.
+
 - First, offline: count the scene programs that fit the pattern.
 - Then add the outputs. Do reflections on cars first, because they are the most
   visible and concern few programs. Sun shadows follow.

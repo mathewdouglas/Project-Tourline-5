@@ -15,6 +15,7 @@ versions follow [SemVer](https://semver.org/).
 
 ### Changed
 
+- **Ray traced shadows and reflections now replace GT5's own lighting instead of being laid over it:** a shadow takes away only the sunlight, so shaded areas keep their colour, and car paint, glass and chrome show the real road, kerbs and other cars where the game used one general reflection. Turning ray tracing on builds its shaders once. Rollback: `RSX_RT_SPLIT=0`.
 - **Faster on PCs with few CPU cores:** the game's own code is rewritten into a faster form when it is built. Crowded Monza limited to 4 cores: 01.04 +6%, 02.11 +8%. PCs that were already fast see no real change in frame rate. Builders can go back with `-DGT5P_PPU_FAST=OFF`.
 - **Correction to the 0.8.0 notes:** bounced light (one-bounce GI) is part of RT Full only, not RT Standard.
 
