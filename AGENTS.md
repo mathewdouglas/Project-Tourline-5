@@ -277,6 +277,7 @@ workloads 4 to 6: car geometry, the stage feeding it, and scene processing.
 | Setup, 2.11, mods, RecompLauncher | [setup.md](docs/setup.md), [setup-v211.md](docs/setup-v211.md), [recomplauncher.md](docs/recomplauncher.md) |
 | Shaders | [dxc.md](docs/dxc.md), [plan-0.6.3-shaders.md](docs/plan-0.6.3-shaders.md), [shader-precompile.md](docs/shader-precompile.md) |
 | Upscaling and display | [plan-fsr3-xess.md](docs/plan-fsr3-xess.md), [plan-dlss.md](docs/plan-dlss.md), [plan-ultrawide.md](docs/plan-ultrawide.md), [plan-vrr.md](docs/plan-vrr.md) |
+| Photorealistic ray tracing | [plan-photoreal-rt.md](docs/plan-photoreal-rt.md) |
 | SPU and scene work | [spu-codegen.md](docs/spu-codegen.md), [dma-fastpaths.md](docs/dma-fastpaths.md), [v035-scene-producer-contract.md](docs/v035-scene-producer-contract.md), [w4-whole-job-contract.md](docs/w4-whole-job-contract.md) |
 | Scheduling | [diagnosis-m128.md](docs/diagnosis-m128.md), [w6-scheduling-reentry.md](docs/w6-scheduling-reentry.md), [cwake-prototype.md](docs/cwake-prototype.md) |
 | Benchmarks | [replay-benchmark.md](docs/replay-benchmark.md), [release-gate.md](docs/release-gate.md) |
