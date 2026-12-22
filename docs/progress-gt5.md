@@ -1,5 +1,11 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-22, v0.8.0 release build, Release Gate (Gates 0–4), and AV scans.**
+
+- **Build (`v0.8.0` = `d7ac4e50`):** fresh 0-stale PGO profiles for both `01.04` (`62,872,616` B, `0` hash mismatches) and `02.11` (`59,023,040` B, `0` hash mismatches), clean-built into unified player ZIP `project-tourline-5-v0.8.0-windows-x64.zip` (`142` files, `232,179,745` bytes, SHA-256 `24ba088e49a4f37c979e89aebb716ad234ec21b7fa7e210e888eabe7e50eaeb1`).
+- **Release Gate (`scripts/test/release_gate.py`, `n=3`, shipping defaults):** **ALL PASS** — Gate 0 (`hash_mismatch=0`, `hot_stale=0`), Gate 1 (`0x97FC2E5D8F8F2BC4`), Gate 2 (`600/600`, `sha256=630752f8fe4d7e1a...`), Gate 3 (`8000` ops, `0` mismatches), Gate 4: `monza_104` **58.23 FPS** (`+18.12%` vs `49.30` ref, `wa=7.89/27.73`, `ws=2.52`, `gpu=4.18`, `drop=0`, `disj=0`), `solo_tt_104` **59.91 FPS** (`+0.06%` vs `59.88` ref, `wa=3.32/5.86`, `gpu=5.37`, `drop=0`, `disj=0`), `monza_211` **58.13 FPS** (`+21.13%` vs `47.99` ref, `wa=7.07/19.46`, `ws=4.65`, `gpu=3.88`, `drop=0`, `disj=0`). (First gate run failed `monza_104` at `20.77 FPS` only because `D:\pt5-release\bench-775e252-monza\v104\shadercache` was a broken symlink; pointing `RSX_SHADER_CACHE` at the warm `v104\root\shadercache` resolved it.)
+- **AV scans:** Windows Defender `0` threats; VirusTotal `1/65` on ZIP and `1/68` on `gt5.exe`/`gt5_211.exe` (`Webroot=W32.Malware.gen`), `2/70` on unchanged `tourline5.exe` (`APEX` + `DeepInstinct`), `0` on all 14 shipped DLLs.
+
 **2026-12-22, Upscaled 256×144 rain-spray/smoke buffer (`RSX_PARTICLE_SCALE=4`) & DXR 75 m LOD seam / sky-cable silhouette fix.**
 
 - **4× resolution rain spray & tire smoke (`libs/video/rsx_d3d12_backend.c`, `RSX_PARTICLE_SCALE=4` default -> `1024x576`, rollback `RSX_PARTICLE_SCALE=1`):** GT5 renders soft-particle rain spray and tire smoke (and its matching packed-depth target) at `256x144` (`1/7.5` of 1080p), producing blocky stairstep edges around cars in rain and smoke. Extended `rs_guest_scaled` / `uw_host_w` / `uw_host_h` / `rs_host_scaled` / `uw_guest_w` / `uw_guest_h` to scale `(256, 144)` targets by `RSX_PARTICLE_SCALE` (`1024x576`, 16× pixel count) with automatic viewport/scissor/WPOS scaling and zero shader changes.

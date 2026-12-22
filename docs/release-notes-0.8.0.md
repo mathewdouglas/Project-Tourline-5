@@ -21,10 +21,25 @@ Major rendering, input, and performance update for both **01.04** (`gt5.exe`) an
 
 ## Verification Summary
 
-- **Build:** *(pending `v0.8.0` tag & `clean_build.py`)*
-- **Unified Player ZIP:** *(pending)*
-- **Windows Defender:** *(pending)*
-- **VirusTotal (`scripts/release/vt.py scan`):** *(pending)*
+- **Build:** tag `v0.8.0` (`d7ac4e50`), built cleanly from source with `scripts/release/clean_build.py` and fresh 0-stale PGO profiles for both `gt5.exe` (`0` hash mismatches) and `gt5_211.exe` (`0` hash mismatches).
+- **Release Gate (`scripts/test/release_gate.py`, Gates 0–4, `n=3`):** **ALL PASS**
+  - **Gate 0 (PGO stale guard):** PASS (`hash_mismatch=0`, `hot_stale=0`)
+  - **Gate 1 (60f offline replay digest):** PASS (`0x97FC2E5D8F8F2BC4`)
+  - **Gate 2 (600f per-frame backbuffer hash):** PASS (`600/600`, `sha256=630752f8fe4d7e1a...`)
+  - **Gate 3 (B0 MFC golden, 8,000 mid-race ops):** PASS (`mismatches=0`)
+  - **Gate 4 (`n=3` live perf suite, shipping defaults):**
+    - `monza_104`: **58.23 FPS** (`+18.12%` vs `49.30` ref, `wa=7.89/27.73 ms`, `ws=2.52 ms`, `gpu=4.18 ms`, `drop=0`, `disj=0`) — **PASS**
+    - `solo_tt_104`: **59.91 FPS** (`+0.06%` vs `59.88` ref, `wa=3.32/5.86 ms`, `ws=0.04 ms`, `gpu=5.37 ms`, `drop=0`, `disj=0`) — **PASS**
+    - `monza_211`: **58.13 FPS** (`+21.13%` vs `47.99` ref, `wa=7.07/19.46 ms`, `ws=4.65 ms`, `gpu=3.88 ms`, `drop=0`, `disj=0`) — **PASS**
+- **Unified Player ZIP:** `project-tourline-5-v0.8.0-windows-x64.zip` (`142` files, `232,179,745` bytes, no game data)
+  - SHA-256: `24ba088e49a4f37c979e89aebb716ad234ec21b7fa7e210e888eabe7e50eaeb1`
+- **Windows Defender:** `0` threats (`MpCmdRun.exe -Scan -ScanType 3`).
+- **VirusTotal (`scripts/release/vt.py scan`):**
+  - `project-tourline-5-v0.8.0-windows-x64.zip` (`24ba088e49a4`): `1/65` (`Webroot=W32.Malware.gen`, false positive)
+  - `gt5.exe` (`a825678ab218`): `1/68` (`Webroot=W32.Malware.gen`, false positive)
+  - `gt5_211.exe` (`171539b82938`): `1/68` (`Webroot=W32.Malware.gen`, false positive)
+  - `tourline5.exe` (`aadd059e7b74`, unchanged): `2/70` (`APEX=Malicious`, `DeepInstinct=MALICIOUS`, known false positives)
+  - All 14 shipped DLLs (`SDL2.dll`, `avcodec-61.dll`, `avutil-59.dll`, `swresample-5.dll`, `dxcompiler.dll`, `dxil.dll`, `msvcp140.dll`, `vcruntime140.dll`, `vcruntime140_1.dll`, `pt5_upscale_dlss.dll`, `nvngx_dlss.dll`, `nvngx_dlssg.dll`, `pt5_upscale_fsr.dll`, `amd_fidelityfx_dx12.dll`): **`0` detections**.
 
 ## Requirements and getting started
 
