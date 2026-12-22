@@ -5,6 +5,34 @@ versions follow [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-22
+
+Major rendering, input, and performance update for both `01.04` and `2.11`: experimental **Hardware DXR 1.1 Ray Tracing** (`RT Shadows`, `RT Standard`, `RT Full` + screen-space modes, live quality selector, `F4` live toggle), **live resolution switching** without restart (`F1 > VIDEO > Resolution`), **4× upscaled rain spray & tire smoke** (`256×144 -> 1024×576`) plus fixed rain white dotted lines (`TEXTURE_CONTROL1` offscreen-RT remap), **native mouse pointer polish** (wheel-only list scrolling, working Tires popups & Downforce sliders, seamless D-pad hand-back, Top Menu screensaver wake), **F8 anytime debug export** with top-right toast, **SPU W6 coherency & MFC transfer optimizations**, and a new `02.11` guest C++ exception catch site.
+
+### Added
+
+- **Experimental Hardware DXR 1.1 & Screen-Space Ray Tracing (`01.04` and `2.11`, `F1 > VIDEO > Ray tracing (Experimental)`, `RSX_RT=0..5`, `F4` live toggle):**
+  - Six live-selectable tiers: `Off` (`0`), `Contact AO` (`1`, screen-space), `AO + Reflections` (`2`, screen-space), **`RT Shadows`** (`3`, hardware DXR soft sun shadows + contact AO replacing GT5's cascaded shadow maps), **`RT Standard`** (`4`, + 1-bounce RTGI + dual-lobe metallic car-paint clearcoat/chrome/glass reflections + smooth interpolated per-vertex BLAS normals + SVGF variance-guided 3-pass À-Trous denoiser), and **`RT Full`** (`5` / `"dxr"`, + 2-bounce RTGI, ReSTIR-style emissive light sampling, off-screen static streetlamps/tunnel lights, showroom studio softbox reflections, and 1/4-res DXR volumetric god-rays & headlight beams). Automatically falls back to screen-space RT on non-DXR GPUs.
+  - **Live Ray Tracing Quality selector (`F1 > VIDEO > Ray tracing quality`, `video.rt_quality`, `RSX_RT_QUALITY=0|1|2`):** `Performance (0.5x)`, `Balanced (0.75x)`, and `Ultra (1.0x)` (`RSX_RT_SCALE` override).
+  - **DXR performance & quality engineering:** 2-BLAS (cached static track + dynamic cars) / 2-instance TLAS with `InstanceMask` car self-reflection split, 4096-slot object-space decoded-mesh cache with `M == Identity` fast `memcpy`, `groupshared` 12-tap sky-dome probe, distance-adaptive ray budget (`RSX_RT_ADAPTIVE_RAYS=0` rollback), C1-smooth `45–75 m` primary-hit fade (no distance LOD seam), NaN-safe `pow()`/`isfinite` guards, and individual env rollback switches (`RSX_RT_REPLACE_SHADOWS`, `RSX_RT_SMOOTH_NORMALS`, `RSX_RT_EMISSIVE_GI`, `RSX_RT_DUAL_LOBE`, `RSX_RT_SVGF_VARIANCE`, `RSX_RT_VOLUMETRIC`, `RSX_RT_LAMPS`, `RSX_RT_STUDIO_REFL`, `RSX_RT_MULTI_BOUNCE`, `RSX_RT_BLAS_CACHE`, `RSX_RT_WET_ROAD`).
+  - Exposed both `Ray Tracing` (all 6 tiers) and `Ray Tracing Quality` in `launcher/recomplauncher.json`.
+- **Live resolution switching without restart (`01.04` and `2.11`, `F1 > VIDEO > Resolution`, rollback `RSX_LIVE_RES=0`):** switching between `720p`, `1080p`, `1440p`, and `4K` now drains the GPU cleanly at the frame boundary, resizes swapchain/offscreen targets, re-initializes DLSS/FSR/FG, resizes the game window (clamped to work area), and repaints the F1 overlay at native resolution.
+- **F8 anytime debug export & top-right toast (`src/gt5p_debug_export.cpp`, `src/gt5p_shaderbusy.cpp`, rollbacks `GT5P_F8_ANYTIME=0`, `GT5P_DEBUG_TOAST=0`):** pressing `F8` exports a debug ZIP anytime the game window is focused (without requiring `F3` open), displays a brief top-right `"Debug report saved"` toast badge, and includes active `ray_tracing`, `rt_quality`, and `RSX_RT*` settings in `report.txt`.
+
+### Changed
+
+- **4× upscaled rain spray & tire smoke (`01.04` and `2.11`, `RSX_PARTICLE_SCALE=4` default -> `1024×576`, rollback `RSX_PARTICLE_SCALE=1`):** upscales GT5's `256×144` soft-particle spray/smoke buffer and its matching `256×144` packed-depth target by 4× (16× more pixels), eliminating the blocky stairstep silhouette around cars in rain and tire smoke at `1080p`/`1440p`/`4K`.
+- **SPU W6 coherency & MFC blocking transfer optimizations (`runtime/spu/spu_coherency.c`, `spu_channels.c`, rollbacks `SPU_COH_SPAN_STRIPE=0`, `SPU_MFC_FAST_OPT=0`):** span-scoped locklines lock only the stripes touched by a reserved PUT in ascending order instead of all 64 stripes, and `spu_mfc_blocking_xfer_fast` caches static DMA env guards with AVX2 small-copy acceleration (cut crowded Monza max frame time from `71.0 ms` to `41.5 ms`).
+
+### Fixed
+
+- **White dotted lines & horizontal dashes in rain (`01.04` and `2.11`, rollback `RSX_OFFRT_REMAP=0`):** applied `TEXTURE_CONTROL1` component remap (`rsx_remap_to_d3d`) to RGBA8-class offscreen-RT SRVs so GT5's soft-particle rain-spray shader reads `(hi, mid, lo)` depth bytes in the right channels instead of treating the wrapping `mid` byte as high depth. Also restores GT5's real soft tire spray.
+- **Native mouse pointer polish (`src/gt5p_mouse.cpp`, rollbacks `GT5P_MOUSE_HOVER_SCROLL=1`, `GT5P_MOUSE_IDLE_FOLLOW=0`, `GT5P_MOUSE_WAKE=0`):**
+  - Stopped calling `setFocusIndex()` on bare cursor hover in `mListBox`/`mListBox3D`/`mIconBox` (eliminates runaway scrolling in Garage/Car lists); lists now scroll strictly with the mouse wheel and click-snap on left-click.
+  - Automatically restores `follow_cursor_x/y = 1` on clicks and after `150 ms` of mouse stillness over a widget, plus an immediate UI-thread `g_pad_menu_buttons` check and `400 ms` pad-priority cooldown — fixing Pre-Race dropdowns (Tires), Tuning sliders (Downforce), and seamless mouse-to-D-pad switching without exiting menus.
+  - Moving or clicking the mouse while the Top Menu idle screensaver has hidden the icons now wakes them automatically.
+- **02.11 guest C++ EH catch site (`config/targets.json`, `scripts/guest_eh_patch.py`, rollback `GT5P_GUEST_EH=0`):** registered `0x00585F2C` (`func_00585F3C`, pad `0x00585F64`) to catch rethrown `7HObject` Adhoc script exceptions in `GTTopRoot.ad` on 02.11 + Master Mod 2.0.0.
+
 ## [0.7.2] - 2026-12-21
 
 Rendering, stability, and polish update for both `01.04` and `2.11`: sample-aware LRU eviction & expanded offscreen render-target pool (#49), scissored offscreen colour clears (#107), live replay motion blur & depth-of-field toggles (#118), automatic DXGI VRAM budget on `<= 6 GB` GPUs (#120), native Steam Controller HIDAPI support (#78), RecompLauncher parity, and updated mode status documentation.
