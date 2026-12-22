@@ -1,5 +1,13 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-23, first probe run, crowded Monza, uncapped (one run, 0.8.1 profile, 70.2 FPS): where W4's time goes (`GT5P_W4_TRI_CULL=0`, a test switch).**
+
+- **`rsx-prep` is the unnamed half core** (6.96 ms a frame), and it works: 45 to 49% of the time busy, 3 to 5% spinning, the rest asleep. `RSX_PREP_SPIN` has nothing to win. Dropped.
+- **W4 vertex reuse:** 98% of the unpack, skin and pack time is on a mesh seen within 60 ms, but only about 35% on a mesh in the same pose, and 7% in the same view. No pose hit had different vertices (about 370,000 hits). A vertex cache could therefore save about a third of these steps at most, before the cost of its lookup.
+- **The largest compute step is index work and triangle culling,** about 30% of W4's wall time, against 37% for unpack, skin and pack together. Op `0x2C` drops what is hidden behind occluder planes, whole jobs included, and helps the renderer. Op `0x25` tests each triangle for facing and view, which a GPU does itself; some of the game's own programs run without it. `GT5P_W4_TRI_CULL=0` leaves `0x25` out, to measure the saving against the cost of longer index lists and of parts that now draw. Default 1, the game's behaviour. Not run yet.
+- **The probe's times are wall time in the lanes,** so they include waits and preemption. The next build also counts CPU cycles, time per op, and triangles and jobs dropped.
+- **Test root:** `D:\pt5-perf\root`, no links. The 01.04 install came from `D:\pt5-variants-104`; the copy in `GT5-work\gamedata` is incomplete and stops at a prompt.
+
 **2026-12-23, more performance leads from saved runs and the notes; test switches built, nothing measured yet (`RSX_PREP_SPIN`, `RSX_PREP_SPINSTAT=1`).**
 
 - **Unnamed half core:** Monza and time trial CPU tables show one unnamed thread at 0.43 to 0.55 of a core. The renderer's draw preparation worker never set a name and is the likely match (hypothesis). It is now `rsx-prep`. On an empty queue it spins 1,024 pauses, then sleeps up to 2 ms. `RSX_PREP_SPIN=<n>` changes the count and `RSX_PREP_SPINSTAT=1` prints how much of its time is work, spinning and sleep. Less spinning means more wakes on the walker, so both need measuring.

@@ -15,6 +15,7 @@
  */
 #include <time.h>
 #include <intrin.h>
+#include <windows.h>
 
 enum { RP_MESH, RP_POSE, RP_VIEW, RP_N };
 enum { RP_G_UNPACK, RP_G_SKIN, RP_G_PACK, RP_G_INDEX, RP_G_PUBLISH, RP_G_REST, RP_GN };
@@ -23,8 +24,9 @@ enum { RP_G_UNPACK, RP_G_SKIN, RP_G_PACK, RP_G_INDEX, RP_G_PUBLISH, RP_G_REST, R
 typedef struct {
     uint64_t key[RP_N];
     uint64_t cyc[RP_GN];
-    uint64_t out;
-    uint32_t vertices;
+    uint64_t out, op[45], cpu0;
+    uint32_t vertices, tri[3];   /* triangles after 0x0C, after 0x2C, after 0x25 */
+    int occl, cull;
 } RpJob;
 
 typedef struct { uint64_t key, out; uint32_t ms; } RpEntry;
@@ -32,6 +34,7 @@ typedef struct { uint64_t key, out; uint32_t ms; } RpEntry;
 static RpEntry s_rp_tab[RP_N][RP_SLOTS];
 static volatile long s_rp_lock;
 static uint64_t s_rp_cyc[RP_GN], s_rp_hit[RP_N][4], s_rp_jobs, s_rp_vertices, s_rp_bad, s_rp_same;
+static uint64_t s_rp_op[45], s_rp_opn[45], s_rp_cpu, s_rp_tri[3], s_rp_none[2];
 static uint32_t s_rp_ms0;
 static uint64_t s_rp_tsc0;
 
@@ -88,6 +91,12 @@ static inline int rp_group(uint8_t op)
 static void rp_after(RpJob* j, const uint8_t* ls, uint32_t w, uint32_t pc, uint8_t op, uint32_t streams)
 {
     uint64_t* k = j->key;
+    if (op == 0x0C || op == 0x2C || op == 0x25) {
+        const uint32_t n = (w4_rd32(ls, w + 0x114u) - w4_rd32(ls, w + 0x118u)) / 3u;
+        if (op == 0x0C) j->tri[0] = j->tri[1] = j->tri[2] = n;
+        else if (op == 0x2C) { j->tri[1] = j->tri[2] = n; j->occl = 1; }
+        else { j->tri[2] = n; j->cull = 1; }
+    }
     switch (op) {
     case 0x07:
         k[RP_MESH] = rp_hash(k[RP_MESH], ls, w + 0x100u, 12u);
@@ -152,6 +161,13 @@ static void rp_report(uint32_t ms)
             s_rp_jobs / s, s_rp_vertices / s / 1e6, s_rp_cyc[RP_G_UNPACK] / tick * 1e3, s_rp_cyc[RP_G_SKIN] / tick * 1e3,
             s_rp_cyc[RP_G_PACK] / tick * 1e3, s_rp_cyc[RP_G_INDEX] / tick * 1e3, s_rp_cyc[RP_G_PUBLISH] / tick * 1e3,
             s_rp_cyc[RP_G_REST] / tick * 1e3);
+    fprintf(stderr, "[w4-reuse]   real CPU of the jobs %.1f ms/s | triangles/s in %.2fM, after occluders %.2fM, after facing+view %.2fM | jobs/s emptied by occluders %.0f, by facing+view %.0f\n",
+            s_rp_cpu / tick * 1e3, s_rp_tri[0] / s / 1e6, s_rp_tri[1] / s / 1e6, s_rp_tri[2] / s / 1e6, s_rp_none[0] / s, s_rp_none[1] / s);
+    fprintf(stderr, "[w4-reuse]   per op, ms/s (calls/s):");
+    for (int i = 0; i < 45; i++) if (s_rp_opn[i]) fprintf(stderr, " %02X %.0f (%.0f)", i, s_rp_op[i] / tick * 1e3, s_rp_opn[i] / s);
+    fprintf(stderr, "\n");
+    memset(s_rp_op, 0, sizeof s_rp_op); memset(s_rp_opn, 0, sizeof s_rp_opn); memset(s_rp_tri, 0, sizeof s_rp_tri);
+    s_rp_cpu = s_rp_none[0] = s_rp_none[1] = 0;
     static const char* const name[RP_N] = { "mesh", "pose", "view" };
     for (int l = 0; l < RP_N; l++)
         fprintf(stderr, "[w4-reuse]   %s seen: <=10ms %.1f%%, <=60ms %.1f%%, older %.1f%%, new %.1f%% of unpack+skin+pack\n", name[l],
@@ -169,6 +185,8 @@ static void rp_finish(RpJob* j)
 {
     const uint64_t vtx = j->cyc[RP_G_UNPACK] + j->cyc[RP_G_SKIN] + j->cyc[RP_G_PACK];
     const uint32_t ms = (uint32_t)clock();
+    ULONG64 cpu1 = 0;
+    QueryThreadCycleTime(GetCurrentThread(), &cpu1);
     j->key[RP_POSE] = rp_mix(j->key[RP_POSE], j->key[RP_MESH]);
     j->key[RP_VIEW] = rp_mix(j->key[RP_VIEW], j->key[RP_POSE]);
     while (_InterlockedCompareExchange(&s_rp_lock, 1, 0)) _mm_pause();
@@ -184,6 +202,10 @@ static void rp_finish(RpJob* j)
         e->key = j->key[l]; e->out = j->out; e->ms = ms;
     }
     for (int g = 0; g < RP_GN; g++) s_rp_cyc[g] += j->cyc[g];
+    for (int i = 0; i < 45; i++) if (j->op[i]) { s_rp_op[i] += j->op[i]; s_rp_opn[i]++; }
+    for (int i = 0; i < 3; i++) s_rp_tri[i] += j->tri[i];
+    s_rp_none[0] += j->tri[0] && !j->tri[1]; s_rp_none[1] += j->tri[1] && !j->tri[2];
+    s_rp_cpu += cpu1 - j->cpu0;
     s_rp_jobs++; s_rp_vertices += j->vertices;
     if (ms - s_rp_ms0 >= 5000u) rp_report(ms);
     _InterlockedExchange(&s_rp_lock, 0);

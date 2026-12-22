@@ -1386,6 +1386,18 @@ uint64_t g_w4_nat_op_cyc[48];
 uint32_t g_w4_nat_op_cnt[48];
 #endif
 
+/* GT5P_W4_TRI_CULL=0: leave op 0x25 out. It only shortens the index list (triangles facing away
+ * or out of view), which the GPU rejects by itself; the game's own programs without 0x25 publish
+ * the same way. Default 1: as the game does. */
+static int w4_tri_cull_on(void) {
+    static int on = -1;
+    if (__builtin_expect(on < 0, 0)) {
+        const char* e = getenv("GT5P_W4_TRI_CULL");
+        on = !(e && e[0] == '0');
+    }
+    return on;
+}
+
 /* Entry hook for b0196FF40 func_00005340(w4_ctx).
  * Returns 1 if handled natively, 0 to fall back untouched to lifted 0x05340. */
 int gt5p_native_w4_vm(spu_context* ctx) {
@@ -1427,7 +1439,7 @@ int gt5p_native_w4_vm(spu_context* ctx) {
 #ifdef GT5P_W4_REUSE_PROBE
     const int rp = rp_on();
     RpJob rpj;
-    if (rp) memset(&rpj, 0, sizeof rpj);
+    if (rp) { memset(&rpj, 0, sizeof rpj); QueryThreadCycleTime(GetCurrentThread(), &rpj.cpu0); }
 #endif
     for (int step = 0; step < n_ops; step++) {
         uint8_t op = ls[pc];
@@ -1486,6 +1498,7 @@ int gt5p_native_w4_vm(spu_context* ctx) {
             else { if (st) _InterlockedIncrement64(&s_op_nat_fb[0x23]); w4_call_lifted(ctx, w4_ctx, pc, W4_SPU_FN(00007610)); }
             break;
         case 0x25:
+            if (!w4_tri_cull_on()) break;
             if (gt5p_w4_op_25_cull(ctx, w4_ctx)) { if (st) _InterlockedIncrement64(&s_op_nat_hit[0x25]); }
             else { if (st) _InterlockedIncrement64(&s_op_nat_fb[0x25]); w4_call_lifted(ctx, w4_ctx, pc, W4_SPU_FN(00007B08)); }
             break;
@@ -1510,7 +1523,9 @@ int gt5p_native_w4_vm(spu_context* ctx) {
 #endif
 #ifdef GT5P_W4_REUSE_PROBE
         if (rp) {
-            rpj.cyc[rp_group(op)] += __rdtsc() - rp_t0;
+            const uint64_t rp_dt = __rdtsc() - rp_t0;
+            rpj.cyc[rp_group(op)] += rp_dt;
+            if (op < 45u) rpj.op[op] += rp_dt;
             rp_after(&rpj, ls, w4_ctx, pc, op, rp_streams);
         }
 #endif
