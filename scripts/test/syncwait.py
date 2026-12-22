@@ -34,6 +34,8 @@ env["PS3_USLEEP_SYNCWAIT"] = "3"
 subprocess.run([exe, "dependency"], env=env, check=True, timeout=20)
 env["PS3_USLEEP_SYNCWAIT"] = "4"
 subprocess.run([exe, "event"], env=env, check=True, timeout=20)
+env["PS3_USLEEP_SYNCWAIT"] = "5"
+subprocess.run([exe, "event"], env=env, check=True, timeout=20)
 env["PS3_USLEEP_SYNCWAIT"] = "0"
 subprocess.run([exe, "off"], env=env, check=True, timeout=20)
 print("syncwait: count, park, wake and rollback passed")

@@ -11,7 +11,8 @@
  * the row. An SPU store into the row wakes the thread only when the lane
  * minimum moves up and meets the target, which is the moment the poll is
  * over. PS3_USLEEP_SYNCWAIT=0 keeps the spin. =2 parks but does not wake
- * early. Other usleep callers are unchanged. 01.04 does not install it.
+ * early. =4 waits on the event alone, 1 ms at most; =5 the same with a 300 us
+ * high-resolution limit. Other usleep callers are unchanged. 01.04 does not install it.
  */
 #include "syncwait.h"
 #include "ppu_context.h"
@@ -70,9 +71,9 @@ static uint32_t sync_floor(uint32_t row)
  * the sleep between its checks. The row is a wake condition, never an
  * authorization to swap buffers. Allow only one waiter on the shared event. */
 static int wait_for_progress(uint32_t obj, uint32_t base, uint32_t row,
-                             uint32_t head, uint32_t need, uint32_t floor)
+                             uint32_t head, uint32_t need, uint32_t floor, int fine)
 {
-    static thread_local unsigned wakes, timeouts, changed;
+    static thread_local unsigned wakes, timeouts, changed, missed;
     HANDLE event = (HANDLE)g_ps3_syncwait_event;
     if (!event) {
         event = CreateEventW(NULL, FALSE, FALSE, NULL);
@@ -94,14 +95,29 @@ static int wait_for_progress(uint32_t obj, uint32_t base, uint32_t row,
         /* Unobserved stores or a replaced command list must not deadlock.
          * Keep the fallback at 1 ms so unobserved waits don't stall capped
          * or 4-CPU frames while avoiding SetWaitableTimer syscall overhead. */
-        rc = WaitForSingleObject(event, 1);
+        static thread_local HANDLE timer;
+        if (fine && !timer)
+            timer = CreateWaitableTimerExW(NULL, NULL, 0x00000002 /* high resolution */, TIMER_ALL_ACCESS);
+        LARGE_INTEGER due;
+        due.QuadPart = -3000;   /* 300 us: Windows' millisecond waits held capped frames 1-2 ms */
+        if (fine && timer && SetWaitableTimer(timer, &due, 0, NULL, NULL, FALSE)) {
+            HANDLE hs[2] = {event, timer};
+            rc = WaitForMultipleObjects(2, hs, FALSE, INFINITE);
+            if (rc == WAIT_OBJECT_0 + 1) rc = WAIT_TIMEOUT;
+        } else {
+            rc = WaitForSingleObject(event, 1);
+        }
         if (rc == WAIT_OBJECT_0) ++wakes;
-        else if (rc == WAIT_TIMEOUT) ++timeouts;
+        else if (rc == WAIT_TIMEOUT) {
+            ++timeouts;
+            /* The row was done but nothing woke this thread: a store the note does not see. */
+            if (vm_read32(obj) == base && vm_read16(row) == head && sync_floor(row) >= need) ++missed;
+        }
     }
     g_ps3_syncwait_ea = 0;
     const unsigned calls = wakes + timeouts + changed;
     if (calls == 1 || !(calls & 4095))
-        fprintf(stderr, "[sync-event] wakes=%u timeout=%u changed=%u\n", wakes, timeouts, changed);
+        fprintf(stderr, "[sync-event] wakes=%u timeout=%u (row already done %u) changed=%u\n", wakes, timeouts, missed, changed);
     return rc == WAIT_OBJECT_0 || rc == WAIT_TIMEOUT;
 }
 #endif
@@ -116,12 +132,12 @@ static int gt5p_usleep_hook(void* vctx, uint64_t usec)
     if (mode < 0) {
         const char* e = getenv("PS3_USLEEP_SYNCWAIT");
         mode = !e || !e[0] || e[0] == '1' ? 1 : e[0] == '2' ? 2 :
-            e[0] == '3' && !e[1] ? 3 : e[0] == '4' && !e[1] ? 4 : 0;
+            e[0] == '3' && !e[1] ? 3 : e[0] == '4' && !e[1] ? 4 : e[0] == '5' && !e[1] ? 5 : 0;
     }
     if (!mode || (uint32_t)ctx->lr != (uint32_t)GT5P_SYNCWAIT_LR) return 0;
     if (!usec || usec >= 1000ull) return 0;
 #ifdef _WIN32
-    if (mode == 4) {
+    if (mode >= 4) {
         static volatile LONG owner;
         const LONG tid = (LONG)GetCurrentThreadId();
         LONG prior = InterlockedCompareExchange(&owner, tid, 0);
@@ -151,8 +167,8 @@ static int gt5p_usleep_hook(void* vctx, uint64_t usec)
     need = need_c;
     floor = sync_floor(row);
 #ifdef _WIN32
-    if (mode == 4 && usec == 100 && idx <= 1 && floor < need && need < 0xFFFFu)
-        return wait_for_progress(obj, base, row, head, need, floor);
+    if (mode >= 4 && usec == 100 && idx <= 1 && floor < need && need < 0xFFFFu)
+        return wait_for_progress(obj, base, row, head, need, floor, mode == 5);
 #endif
     /* Only coalesce the known 100 us poll with a stable outstanding
      * dependency. A bounded timeout returns to the guest predicate even

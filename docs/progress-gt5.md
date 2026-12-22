@@ -12,7 +12,16 @@
   | Without the fix (two runs) | 178.0, 179.1 | 11.5, 11.5 ms | 202, 181 |
   | With the fix (two runs) | 186.0, 188.1 | 7.4, 7.4 ms | 2, 1 |
 
-  An alternating comparison without the log, also at Monza, is running.
+  Alternating comparison without the log, three runs a side, uncapped, build without PGO:
+
+  | Scene | Old check | Fix | Fix, plus `RSX_MATERIAL=3 RSX_PREP_DELTA=3 RSX_SCENE_LIST=3` |
+  | --- | --- | --- | --- |
+  | Time trial | 180.6 FPS, p99 11.2 ms | 184.7 FPS, p99 7.9 ms | 188.2 FPS, p99 7.5 ms |
+  | Monza | 67.5 FPS, p99 26.8 ms | 68.0 FPS, p99 24.1 ms | 68.7 FPS, p99 23.9 ms |
+
+  p99 is better with the fix in all six pairs. The FPS gain at Monza is inside the noise. In the time trial one run with the fix was slow (177.1 FPS, against 189.7 and 187.5) and pulls its average down. 02.11 uses the same check and is not measured yet.
+- **The three scene switches stay off:** against the fix alone they won or lost by under 1 FPS in the time trial except in the pair with that slow run, and by -0.9, +0.2 and +2.6 FPS at Monza. Replay work fell by about 0.15 ms there.
+- **02.11 event wait, new mode (`PS3_USLEEP_SYNCWAIT=5`, default still 1):** mode 4 with a 300 us high-resolution limit instead of 1 ms, because its timeouts held capped frames. `[sync-event]` now also counts timeouts whose row was already done. `scripts/test/syncwait.py` passes; not tried in the game yet.
 - **Submitting the replay in more pieces, not built:** moving the existing single split changes nothing measurable (three runs each, rewriter build with PGO). Time trial: none 187.1, default 189.1, at draw 430 189.1 FPS. Monza: none 71.8, default 73.4, at 1400 70.8, at 1700 71.6 FPS, while single runs of one setting ranged from 66.8 to 77.5, so a small effect there could be hidden. Overlapping whole frames depended on this test showing the GPU wait as the limit, so it is left out too.
 
 **2026-12-22, Ray tracing Stage 1: hardware ray tracing starts again, sees the whole scene, and costs the walker 0.13 ms (`RSX_RT_FIX=0`, `RSX_RT_MESH=0`).**

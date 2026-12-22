@@ -250,7 +250,7 @@ static void test_hook(int off)
         assert(g_ps3_syncwait_need == 2 && g_ps3_syncwait_floor == 1);
         assert(!g_ps3_syncwait_ea);
     }
-    if (getenv("PS3_USLEEP_SYNCWAIT") && !strcmp(getenv("PS3_USLEEP_SYNCWAIT"), "4")) {
+    if (getenv("PS3_USLEEP_SYNCWAIT") && getenv("PS3_USLEEP_SYNCWAIT")[0] >= '4') {
         /* Mode 4: event-based wait for 100 us poll with outstanding work.
          * Main thread is the single owner; side thread simulates the SPU store. */
         be16(0x1200A, 1);
@@ -281,8 +281,8 @@ static void test_hook(int off)
         uint64_t tw = qpc_us();
         assert(gt5p_usleep_hook(&ctx, 100) == 1);
         uint64_t dtw = qpc_us() - tw;
-        assert(dtw >= 400 && dtw < 20000 && !g_ps3_syncwait_ea);
-        printf("sync event mode 4: wake %llu us, timeout %llu us\n",
+        assert(dtw >= (getenv("PS3_USLEEP_SYNCWAIT")[0] == '5' ? 200u : 400u) && dtw < 20000 && !g_ps3_syncwait_ea);
+        printf("sync event mode %s: wake %llu us, timeout %llu us\n", getenv("PS3_USLEEP_SYNCWAIT"),
                (unsigned long long)dt_ev, (unsigned long long)dtw);
     }
     puts("sync hook: other callers spin; this poll parks on the row");
