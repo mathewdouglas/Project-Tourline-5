@@ -330,6 +330,18 @@ tunnel, showroom and 02.11 are not checked.
 | Depends on | Stage 1 |
 | Rollback | `RSX_RT_SPLIT=0`; `RSX_RT_REFL_REPLACE=0` and `RSX_RT_SUN_REPLACE=0` separately |
 
+### Next after 0.8.1 (user's decision, 2026-12-23): showroom light and mirror shadows
+
+1. **Showroom light.** The car list keeps GT5's own shadows (`RSX_RT_WORLD_MIN`), because
+   its sun vector (c466) is not what lights the car. First find what does: the constants and
+   cubes of the car's programs in that scene (**not known yet**). Then trace soft panel light,
+   a soft shadow under the car, and reflections in paint and floor. If GT5's lights cannot be
+   read, define a set of our own. Also check the dealership, garage and GT Auto.
+2. **Mirror shadows.** The pass leaves the rear-view mirror alone, but GT5's shadow maps are
+   left out for the whole frame, so the mirror should have no sun shadows (**hypothesis, read
+   from the code**: compare the mirror with ray tracing on and off first). Options: trace the
+   mirror with its own camera at low cost, or keep the shadow maps for the mirror's draws only.
+
 ### Stage 3: a real scene for the rays
 
 **Done 2026-12-22:** the first point below (`RSX_RT_MESH`), and an average instead of a
