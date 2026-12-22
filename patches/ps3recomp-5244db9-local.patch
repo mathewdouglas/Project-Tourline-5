@@ -21773,10 +21773,10 @@ index 0000000..217f92b
 +#endif /* GCM_2D_FAST_H */
 diff --git a/libs/video/rsx_async_prep.h b/libs/video/rsx_async_prep.h
 new file mode 100644
-index 0000000..2c9f2a4
+index 0000000..a0c4ec6
 --- /dev/null
 +++ b/libs/video/rsx_async_prep.h
-@@ -0,0 +1,697 @@
+@@ -0,0 +1,720 @@
 +/* Decoupled RSX Draw-Prep Worker (RSX_ASYNC_PREP=1, default OFF; =0 rollback).
 + *
 + * Splits the single-threaded RSX FIFO walker into two pipelined stages:
@@ -21809,6 +21809,7 @@ index 0000000..2c9f2a4
 +#ifdef _WIN32
 +#include <windows.h>
 +#include <intrin.h>
++#include "ps3emu/thread_name.h"
 +
 +#define RSX_PREP_RING_SZ   (16u << 20)   /* 16 MiB SPSC byte ring */
 +#define RSX_PREP_RING_MASK (RSX_PREP_RING_SZ - 1u)
@@ -22297,6 +22298,16 @@ index 0000000..2c9f2a4
 +    RsxPrepQueue* q = (RsxPrepQueue*)arg;
 +    rsx_state* ws = &q->worker_state;
 +    q->worker_tid = GetCurrentThreadId();
++    ps3_name_thread(L"rsx-prep");
++    /* RSX_PREP_SPIN=<n>: pauses on an empty queue before sleeping (default 1024).
++     * RSX_PREP_SPINSTAT=1: every 5 s, the share of the time spent spinning and asleep. */
++    const char* spin_e = getenv("RSX_PREP_SPIN");
++    const int spin_max = spin_e ? atoi(spin_e) : 1024;
++    const char* stat_e = getenv("RSX_PREP_SPINSTAT");
++    const int stat = stat_e && stat_e[0] == '1';
++    unsigned long long st_t0 = stat ? __rdtsc() : 0, st_spin = 0, st_sleep = 0, st_a = 0;
++    unsigned st_hit = 0, st_waits = 0;
++    ULONGLONG st_ms = GetTickCount64();
 +    rsx_state_init(ws);
 +    if (q->cb.set_state) q->cb.set_state(q->cb.ud, ws);
 +
@@ -22307,17 +22318,29 @@ index 0000000..2c9f2a4
 +            if (q->draining) SetEvent(q->done_evt);
 +            if (q->stop) break;
 +            int got = 0;
-+            for (int spin = 0; spin < 1024; spin++) {
++            if (stat) {
++                st_a = __rdtsc();
++                if (GetTickCount64() - st_ms >= 5000) {
++                    const double all = (double)(st_a - st_t0);
++                    fprintf(stderr, "[rsx-prep] working %.1f%%, spinning %.1f%%, asleep %.1f%% | spins that found work %u, sleeps %u\n",
++                            100.0 * (all - st_spin - st_sleep) / all, 100.0 * st_spin / all, 100.0 * st_sleep / all, st_hit, st_waits);
++                    st_t0 = st_a; st_spin = st_sleep = 0; st_hit = st_waits = 0; st_ms = GetTickCount64();
++                }
++            }
++            for (int spin = 0; spin < spin_max; spin++) {
 +                h = rsx_prep_load64_acq(&q->head);
 +                if (h != t) { got = 1; break; }
 +                _mm_pause();
 +            }
++            if (stat) { st_spin += __rdtsc() - st_a; st_hit += (unsigned)got; }
 +            if (got) continue;
 +            InterlockedExchange(&q->sleeping, 1);
 +            h = rsx_prep_load64_acq(&q->head);
 +            if (h == t && !q->stop) {
 +                if (q->draining) SetEvent(q->done_evt);
++                if (stat) { st_a = __rdtsc(); st_waits++; }
 +                WaitForSingleObject(q->wake_evt, 2);
++                if (stat) st_sleep += __rdtsc() - st_a;
 +            }
 +            InterlockedExchange(&q->sleeping, 0);
 +            continue;

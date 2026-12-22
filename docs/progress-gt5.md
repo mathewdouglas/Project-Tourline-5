@@ -1,5 +1,13 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-23, more performance leads from saved runs and the notes; test switches built, nothing measured yet (`RSX_PREP_SPIN`, `RSX_PREP_SPINSTAT=1`).**
+
+- **Unnamed half core:** Monza and time trial CPU tables show one unnamed thread at 0.43 to 0.55 of a core. The renderer's draw preparation worker never set a name and is the likely match (hypothesis). It is now `rsx-prep`. On an empty queue it spins 1,024 pauses, then sleeps up to 2 ms. `RSX_PREP_SPIN=<n>` changes the count and `RSX_PREP_SPINSTAT=1` prints how much of its time is work, spinning and sleep. Less spinning means more wakes on the walker, so both need measuring.
+- **Function order in the exe:** `.text` is 133 MB and lld's call-graph sort is off since 0.1.10, because it moved `main.cpp` off the start and Bitdefender flagged the exe (`GT5P_PGO_CG_SORT`). The only speed check then was three capped High Speed Ring pairs (57.3/58.0/58.4 with the sort, 54.3/58.3/58.2 without). To be measured uncapped, as CPU per frame, from the same objects. If it pays, `/order` can keep `main.cpp` first and still group the hot functions.
+- **"1.0 to 1.4 cores in the kernel" is not a reliable number.** Windows charges these times by the clock tick, 1/64 s at a time. In ten saved uncapped Monza runs the lanes' kernel share was 9 to 15 s of 20 s, except one with 2.6 s; in that run `gFKsE`, `9qstY` and `spurs-jc` showed 25% kernel instead of 2 to 16%, while every thread's total stayed the same. That looks like the tick landing on different threads, not different work (not proven). This may also be the "unknown cause" of the replay's 14% to 33% (2026-12-15). Do not pick work from the kernel column.
+- **Harness:** `gt5boot.ps1 -Cpu` now also records exact cycles per process and thread (`Mcycles`). Use them for CPU per frame.
+- **Test fix:** `scripts/test/rsx_async_prep.py` did not link since `rsx_take_written` was added; it has a stand-in now and passes (28,015 commands).
+
 **2026-12-23, performance work after 0.8.1, not measured yet: reflection cube faces over several frames (`GT5P_REFLECT_FACES`), and a probe for repeated W4 vertex work.**
 
 - **Reflections:** GT5 redraws all six 256x256 faces of the car reflection cube every frame, each with its own scene walk, SPU jobs and draws. The renderer keeps each face between frames, so a face that is skipped shows its last picture. `GT5P_REFLECT_FACES=1..6` sets how many are drawn per frame; 6, the default, is GT5's behaviour. A cube is drawn in full until 8 consecutive frames have used it, and is never split when it is drawn twice in a frame. `GT5P_REFLECT_STATS=1` counts. Both engines (hook in `ppu_native_hooks`). Schedule test: `scripts/test/reflect_faces.py`.
