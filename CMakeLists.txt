@@ -336,6 +336,11 @@ if(GT5P_ENABLE_SPU)
         set_source_files_properties(${GT5P_NATIVE_W4_SOURCES} PROPERTIES
             INCLUDE_DIRECTORIES "${PS3RECOMP_DIR}/runtime/spu" COMPILE_OPTIONS "-msse4.1"
             COMPILE_DEFINITIONS "SPU_LS_NO_PROBES;SPU_CODEGEN_HELPERS;GT5P_W4_IMG=${GT5P_W4_IMG_NAME}")
+        # Diagnostic: how often W4's vertex work repeats (GT5P_W4_REUSE=1 at run time).
+        option(GT5P_W4_REUSE_PROBE "Build the W4 vertex reuse probe" OFF)
+        if(GT5P_W4_REUSE_PROBE)
+            set_property(SOURCE src/gt5p_native_w4_vm.c APPEND PROPERTY COMPILE_DEFINITIONS GT5P_W4_REUSE_PROBE)
+        endif()
     endif()
     set_source_files_properties(src/gt5p_native_eiger.c PROPERTIES
         INCLUDE_DIRECTORIES "${PS3RECOMP_DIR}/runtime/spu" COMPILE_OPTIONS "-msse4.1")
@@ -411,6 +416,7 @@ add_executable(gt5p
     src/gt5p_mouse.cpp
     src/gt5p_garage_repair.cpp
     src/gt5p_lod.cpp
+    src/gt5p_reflect.cpp
     src/gt5p_shaderbusy.cpp
     src/gt5p_disc_shaders.cpp
     src/gt5p_fpshud.cpp

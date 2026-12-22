@@ -1,5 +1,11 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-23, performance work after 0.8.1, not measured yet: reflection cube faces over several frames (`GT5P_REFLECT_FACES`), and a probe for repeated W4 vertex work.**
+
+- **Reflections:** GT5 redraws all six 256x256 faces of the car reflection cube every frame, each with its own scene walk, SPU jobs and draws. The renderer keeps each face between frames, so a face that is skipped shows its last picture. `GT5P_REFLECT_FACES=1..6` sets how many are drawn per frame; 6, the default, is GT5's behaviour. A cube is drawn in full until 8 consecutive frames have used it, and is never split when it is drawn twice in a frame. `GT5P_REFLECT_STATS=1` counts. Both engines (hook in `ppu_native_hooks`). Schedule test: `scripts/test/reflect_faces.py`.
+- **Probe:** `-DGT5P_W4_REUSE_PROBE=ON` and `GT5P_W4_REUSE=1` print how much of W4's unpack, skin and pack time has inputs seen before (same mesh, same mesh and pose, same view), and check that equal inputs gave equal vertices. It decides whether a vertex cache is worth building.
+- **Dropped after reading the code:** drawing distant shadow cascades less often. All cascades are drawn in one scene walk (0x00A19868 to 0x00A1920C), so they cannot be skipped one by one cheaply. Skipping GT5's shadow draws while ray tracing is on: ray tracing finds the sun from those draws.
+
 **2026-12-23, launcher: automatic save backups and an update notice (`PT5_SAVE_BACKUPS=0`, `PT5_UPDATE_CHECK=0`).**
 
 - **Why:** `cellSaveData.c` opens save files with `fopen("wb")` and writes in place, so a stop while saving can leave a career save empty or cut short, and nothing kept an earlier copy. No such report is confirmed; the known garage fault (#64, #73, #98, #105) has another cause.

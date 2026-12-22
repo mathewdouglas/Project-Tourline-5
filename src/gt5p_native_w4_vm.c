@@ -1377,6 +1377,10 @@ int gt5p_w4_vm_prescan(const uint8_t* ls, uint32_t cmd_buf, uint64_t supported_m
     return 0;
 }
 
+#ifdef GT5P_W4_REUSE_PROBE
+#include "gt5p_w4_reuse_probe.h"
+#endif
+
 #ifdef W4_VM_PROF
 uint64_t g_w4_nat_op_cyc[48];
 uint32_t g_w4_nat_op_cnt[48];
@@ -1420,8 +1424,17 @@ int gt5p_native_w4_vm(spu_context* ctx) {
     uint32_t pc = (cmd_buf + 2u) & 0x3FFFFu;
     w4_wr32(ls, w4_ctx + 0xF0u, pc);
 
+#ifdef GT5P_W4_REUSE_PROBE
+    const int rp = rp_on();
+    RpJob rpj;
+    if (rp) memset(&rpj, 0, sizeof rpj);
+#endif
     for (int step = 0; step < n_ops; step++) {
         uint8_t op = ls[pc];
+#ifdef GT5P_W4_REUSE_PROBE
+        const uint32_t rp_streams = rp ? w4_rd32(ls, w4_ctx + 0x250u) : 0u;
+        const uint64_t rp_t0 = rp ? __rdtsc() : 0u;
+#endif
 #ifdef W4_VM_PROF
         uint64_t _t0 = __rdtsc();
 #endif
@@ -1495,10 +1508,19 @@ int gt5p_native_w4_vm(spu_context* ctx) {
         g_w4_nat_op_cyc[op] += __rdtsc() - _t0;
         g_w4_nat_op_cnt[op]++;
 #endif
+#ifdef GT5P_W4_REUSE_PROBE
+        if (rp) {
+            rpj.cyc[rp_group(op)] += __rdtsc() - rp_t0;
+            rp_after(&rpj, ls, w4_ctx, pc, op, rp_streams);
+        }
+#endif
         pc = (pc + (uint32_t)k_w4_op_hw[op] * 2u) & 0x3FFFFu;
         w4_wr32(ls, w4_ctx + 0xF0u, pc);
         if (op == 0x00) break;
     }
+#ifdef GT5P_W4_REUSE_PROBE
+    if (rp) rp_finish(&rpj);
+#endif
     ctx->gpr[0] = saved_r0;
     return 1;
 }
