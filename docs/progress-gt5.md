@@ -1,5 +1,14 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-23, checks before 0.8.1: shadow range, car list smudge, wrong mirror rectangle (`RSX_RT_SHADOW_DIST=0`, `RSX_RT_WORLD_MIN=0`).**
+
+- **Fault:** with RT on, the car list showed a dark smudge on the car's lower half, new with the split. The room has shadow maps and a sun vector (c466 = 0.487, 0.873, 0.009), but is not lit from there: view 8 shows a fully lit door where view 1 shows a traced shadow. `RSX_RT_SPLIT=0` hid it only because its guess by N.L is near zero on that side.
+- **Fix:** the sun is traced only with a world around the car: 120 or more instances in the ray geometry, off again below 60. The car list has 20 to 64, tracks 240 and more, logged every tenth frame over whole routes. The count of draws fixed to the world does not separate them (1 to 45 in some race replays). (A first try tested the collected draws, about 600 in the car list, and changed nothing.) GT5 keeps its own shadows there.
+- **Shadows ended at a hard line (seen by the user):** the pass took depth 0.9985 and above for sky. GT5's race camera (far plane about 6,000 m) reaches that at 71.5 m, before the 140 to 320 m fade even began, and GT5's own shadow maps are left out meanwhile. The limit is now 0.99999, and the sun is traced to 1,200 m with a fade from 600 m; AO and bounce light keep their fade to 320 m. Pass time at Monza 2.22 ms against 2.37 before, High Speed Ring 2.85 against 2.64 (one run each). The sky colour probe and the volumetric pass still use 0.9985.
+- **Also:** the car list's second viewport (512x256, top left) was taken for a rear-view mirror and left out of the ray pass. Same rule.
+- **Shader build before the first start, RT on, empty cache (01.04):** 27,875 programs, none rejected, about 17 minutes. It was closed four times on the way and went on each time.
+- **02.11 with the split, crowded Monza, no PGO, one run each:** RT Full draws correctly, 43.7 FPS; off 57.2. Eiger in the rain and High Speed Ring on 01.04 look right.
+
 **2026-12-23, Ray tracing Stage 2: GT5's shaders report what the sun and the reflection cube added, and the traced versions replace exactly that (`RSX_RT_SPLIT=0`).**
 
 - **Offline count first** (`scripts/diag/rt_split_coverage.py`, 526 different scene programs dumped at High Speed Ring and Monza): 354 use the sun's shadow map, 337 of them in first degree; 184 use the reflection cube, 180 of them in first degree. The other shadow programs do not matter: "lit" and "in shadow" are both evaluated, so both ends are right for any program.

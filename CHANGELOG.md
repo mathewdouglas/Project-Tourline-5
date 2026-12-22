@@ -10,12 +10,13 @@ versions follow [SemVer](https://semver.org/).
 - **Hardware ray tracing (RT Shadows, RT Standard, RT Full) did not start in 0.8.0:** the game quietly used the simpler screen-space effect instead. It works now, and `F1` shows which mode is running, or why it is not. Rollback for the corrections: `RSX_RT_FIX=0`.
 - **Ray traced shadows and reflections missed about half of the scene:** all of it is traced now, and with far less work for the CPU. Rollback: `RSX_RT_MESH=0`.
 - **See-through fences and foliage no longer cast solid shadows with ray tracing on** (rollback: `RSX_RT_CUTOUT=0`), the rear-view mirror keeps its own picture, and the sun's shadows have realistic edges.
+- **Ray traced shadows stopped at a hard line about 70 m ahead:** they now reach 1,200 m and fade out softly from 600 m. Rollback: `RSX_RT_SHADOW_DIST=0`.
 - **The `RSX_RT_*` tuning switches had no effect.**
 - **A short stall about ten times a second**, most visible with the frame rate uncapped: the check for the game's Modern controls setting blocked the graphics thread for 3-8 ms each time. Rollback: `GT5P_CONTROLS_RANGE_CACHE=0`.
 
 ### Changed
 
-- **Ray traced shadows and reflections now replace GT5's own lighting instead of being laid over it:** a shadow takes away only the sunlight, so shaded areas keep their colour, and car paint, glass and chrome show the real road, kerbs and other cars where the game used one general reflection. Turning ray tracing on builds its shaders once. Rollback: `RSX_RT_SPLIT=0`.
+- **Ray traced shadows and reflections now replace GT5's own lighting instead of being laid over it:** a shadow takes away only the sunlight, so shaded areas keep their colour, and car paint, glass and chrome show the real road, kerbs and other cars where the game used one general reflection. The first start after turning it on prepares the game's shaders again for ray tracing: about 17 minutes on a 6-core CPU, against about 9 without it. Press Enter to skip, and the rest continues at the next start. Rollback: `RSX_RT_SPLIT=0`.
 - **Faster on PCs with few CPU cores:** the game's own code is rewritten into a faster form when it is built. Crowded Monza limited to 4 cores: 01.04 +6%, 02.11 +8%. PCs that were already fast see no real change in frame rate. Builders can go back with `-DGT5P_PPU_FAST=OFF`.
 - **Correction to the 0.8.0 notes:** bounced light (one-bounce GI) is part of RT Full only, not RT Standard.
 

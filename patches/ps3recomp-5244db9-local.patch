@@ -62717,10 +62717,10 @@ index 0000000..44b114b
 +}
 diff --git a/libs/video/rsx_rt_dxr.h b/libs/video/rsx_rt_dxr.h
 new file mode 100644
-index 0000000..c2da57e
+index 0000000..5c76b01
 --- /dev/null
 +++ b/libs/video/rsx_rt_dxr.h
-@@ -0,0 +1,3282 @@
+@@ -0,0 +1,3292 @@
 +/*
 + * Stage 2+ Experimental Hardware DXR 1.1 Ray Tracing (RSX_RT=3).
 + *
@@ -62883,7 +62883,7 @@ index 0000000..c2da57e
 +    ID3D12Resource* sky_rb;
 +    int sky_pending[2];
 +    float sky[3];
-+    int sky_valid, sun_on;
++    int sky_valid, sun_on, world_on;
 +    /* GPU time per pass, CPU time of the geometry collection. */
 +    ID3D12QueryHeap* qh;
 +    ID3D12Resource* q_rb;
@@ -63575,7 +63575,7 @@ index 0000000..c2da57e
 +    "  float4 carPos[12]; /* xyz world center of dynamic cars */\n"
 +    "  float4 carDir[12]; /* xyz forward unit vector of dynamic cars */\n"
 +    "  float4 extra2;     /* vol_str, lamp_str, num_lamps, feat_mask2 */\n"
-+    "  float4 volDims;    /* vw, vh, 0, 0 */\n"
++    "  float4 volDims;    /* vw, vh, how far sun shadows are traced (0 = the old 70 m), 0 */\n"
 +    "  float4 lampPos[16];/* xyz world center of static streetlamps/tunnel lamps */\n"
 +    "  float4 lampCol[16];/* rgb emissive colour of lamps */\n"
 +    "  float4 fxSky;      /* RT_FIX: sky colour, w = 1 when one was seen */\n"
@@ -63827,7 +63827,7 @@ index 0000000..c2da57e
 +    "  uOutG[tid.xy] = float4(0, 0, 0, 0);\n"
 +    "  if (in_mirror(uv)) dC = 1.0f;\n"
 +    "#endif\n"
-+    "  if (dC >= 0.9985f || dC <= 1e-6f) {\n"
++    "  if (dC >= (volDims.z > 0.0f ? 0.99999f : 0.9985f) || dC <= 1e-6f) {\n"
 +    "    uOut0[tid.xy] = float4(0, 0, 0, 1);\n"
 +    "    uOut1[tid.xy] = float4(1, 0, 0, 0);\n"
 +    "    uOutM[tid.xy] = float4(0, 0, 0, 0);\n"
@@ -63837,7 +63837,7 @@ index 0000000..c2da57e
 +    "  float3 P = uv_to_world(uv, dC);\n"
 +    "  float3 camToP = P - camPos;\n"
 +    "  float dist = length(camToP);\n"
-+    "  if (dist > 350.0f || dist < 1e-3f) {\n"
++    "  if (dist > max(350.0f, volDims.z) || dist < 1e-3f) {\n"
 +    "    uOut0[tid.xy] = float4(0, 0, 0, 1);\n"
 +    "    uOut1[tid.xy] = float4(1, 0, 0, 0);\n"
 +    "    uOutM[tid.xy] = float4(0, 0, 0, 0);\n"
@@ -64004,7 +64004,8 @@ index 0000000..c2da57e
 +    "  bool doGi = (tuning.y > 0.001f);\n"
 +    "  int giRays = adaptRays ? ((dist > 110.0f) ? 2 : ((dist > 45.0f) ? 3 : 6)) : 6;\n"
 +    "  if (!doGi) giRays = min(giRays, 4);\n"
-+    "  float invGi = 1.0f / float(giRays);\n"
++    "  if (dist > 320.0f) giRays = 0;   /* faded out by then: only the sun is left */\n"
++    "  float invGi = 1.0f / float(max(giRays, 1));\n"
 +    "  for (int r = 0; r < giRays; r++) {\n"
 +    "    float ang = (float(r) + noise1) * (2.0f * PI * invGi);\n"
 +    "    float u = (float(r) + 0.5f + 0.4f * (noise2 - 0.5f)) * invGi;\n"
@@ -64323,7 +64324,8 @@ index 0000000..c2da57e
 +    "  float distFade = 1.0f - smoothstep(140.0f, 320.0f, dist);\n"
 +    "  /* Keep seamless indoor studio cyclorama walls bright and clean */\n"
 +    "  if (!isTrueOutdoor && dist > 14.0f) aoVis = lerp(aoVis, 1.0f, smoothstep(14.0f, 24.0f, dist));\n"
-+    "  sunVis = lerp(1.0f, sunVis, distFade);\n"
++    "  float sunFade = volDims.z > 0.0f ? 1.0f - smoothstep(volDims.z * 0.5f, volDims.z, dist) : distFade;\n"
++    "  sunVis = lerp(1.0f, sunVis, sunFade);\n"
 +    "  aoVis  = lerp(1.0f, aoVis, distFade);\n"
 +    "  giCol *= distFade;\n"
 +    "\n"
@@ -64433,7 +64435,7 @@ index 0000000..c2da57e
 +    "  float4 carPos[12];\n"
 +    "  float4 carDir[12];\n"
 +    "  float4 extra2;     /* vol_str, lamp_str, num_lamps, feat_mask2 */\n"
-+    "  float4 volDims;    /* vw, vh, 0, 0 */\n"
++    "  float4 volDims;    /* vw, vh, how far sun shadows are traced (0 = the old 70 m), 0 */\n"
 +    "  float4 lampPos[16];\n"
 +    "  float4 lampCol[16];\n"
 +    "  float4 fxSky;      /* RT_FIX: sky colour, w = 1 when one was seen */\n"
@@ -64559,7 +64561,7 @@ index 0000000..c2da57e
 +static const char k_dxr_atrous_hlsl[] =
 +    "cbuffer AtCB : register(b0) {\n"
 +    "  float4 info; /* trace_w, trace_h, step_size, svgf_var_on */\n"
-+    "  float4 depthInfo; /* depth_uv_scale_x, depth_uv_scale_y, 0, 0 */\n"
++    "  float4 depthInfo; /* depth_uv_scale_x, depth_uv_scale_y, volDims.z, 0 */\n"
 +    "};\n"
 +    "Texture2D<float4> tIn0     : register(t0);\n"
 +    "Texture2D<float4> tIn1     : register(t1);\n"
@@ -64577,7 +64579,7 @@ index 0000000..c2da57e
 +    "  if (tid.x >= tw || tid.y >= th) return;\n"
 +    "  float2 uv = (float2(tid.xy) + 0.5f) / info.xy;\n"
 +    "  float dC = tDepth.SampleLevel(sPnt, uv * depthInfo.xy, 0);\n"
-+    "  if (dC >= 0.9985f || dC <= 1e-6f) {\n"
++    "  if (dC >= (depthInfo.z > 0.0f ? 0.99999f : 0.9985f) || dC <= 1e-6f) {\n"
 +    "    uOut0[tid.xy] = tIn0.Load(int3(tid.xy, 0));\n"
 +    "    uOut1[tid.xy] = tIn1.Load(int3(tid.xy, 0));\n"
 +    "    return;\n"
@@ -64711,7 +64713,7 @@ index 0000000..c2da57e
 +    "#endif\n"
 +    "  float dC = sample_depth(i.uv);\n"
 +    "  float3 volCol = tVol.SampleLevel(sLin, i.uv, 0).rgb * extra2.x;\n"
-+    "  if (dC >= 0.9985f || dC <= 1e-6f) {\n"
++    "  if (dC >= (volDims.z > 0.0f ? 0.99999f : 0.9985f) || dC <= 1e-6f) {\n"
 +    "    if (tuning.z > 0.5f && tuning.z < 1.5f) return float4(0.25f, 0.25f, 0.25f, 1);\n"
 +    "    if (tuning.z >= 1.5f) return float4(tuning.z > 3.5f ? base.rgb : volCol * 2.0f, 1);\n"
 +    "    return float4(base.rgb + volCol, base.a);\n"
@@ -65287,6 +65289,13 @@ index 0000000..c2da57e
 +    if (!s_dxr.sky_valid) s_dxr.sun_on = 0;
 +    else if (l > 0.055f) s_dxr.sun_on = 1;
 +    else if (l < 0.035f) s_dxr.sun_on = 0;
++    /* A car on a turntable (car list, dealership) has shadow maps and a sun vector too, but
++     * is not lit from there: a traced shadow falls on lit panels. Such rooms are 20 to
++     * 64 instances, a track 240 and more. GT5 keeps its own shadows there. RSX_RT_WORLD_MIN=0: any. */
++    const u32 world = (u32)rt_env_int("RSX_RT_WORLD_MIN", 120), n = s_rtm.ninst;
++    if (!rtm_on() || n >= world) s_dxr.world_on = 1;
++    else if (n < world / 2u) s_dxr.world_on = 0;
++    if (!s_dxr.world_on) s_dxr.sun_on = 0;
 +}
 +
 +/* This frame's geometry target and the game's cube, into the trace pass's states and back. */
@@ -65558,7 +65567,7 @@ index 0000000..c2da57e
 +    cb[169] = want_gi ? rt_env_float("RSX_RT_LAMP_STRENGTH", 1.15f, 0.0f, 3.0f) : 0.0f;
 +    cb[170] = (float)s_dxr.lamp_count[par];
 +    cb[171] = (float)feat_mask2;
-+    cb[172] = (float)s_dxr.vw; cb[173] = (float)s_dxr.vh; cb[174] = 0.0f; cb[175] = 0.0f;
++    cb[172] = (float)s_dxr.vw; cb[173] = (float)s_dxr.vh; cb[174] = ray_fix_on() ? rt_env_float("RSX_RT_SHADOW_DIST", 1200.0f, 0.0f, 5000.0f) : 0.0f; cb[175] = 0.0f;
 +    for (u32 li = 0; li < s_dxr.lamp_count[par] && li < DXR_MAX_LAMPS; li++) {
 +        memcpy(cb + 176 + li * 4, s_dxr.lamps[par][li].pos, 16);
 +        memcpy(cb + 240 + li * 4, s_dxr.lamps[par][li].col, 16);
@@ -65573,7 +65582,8 @@ index 0000000..c2da57e
 +    cb[308] = (float)(sun_traced && ray_replace_shadows_on());
 +    cb[309] = (float)rt_env_int("RSX_RT_CUBE_FLIP", 0);
 +    cb[310] = cube_i >= 0 ? 1.0f : 0.0f;
-+    cb[311] = (float)FR->ray.nrect;
++    /* The car list draws in a second viewport too, but that is no mirror and not on screen */
++    cb[311] = (float)(s_dxr.world_on || !ray_fix_on() ? FR->ray.nrect : 0);
 +    memcpy(cb + 312, FR->ray.rect, sizeof FR->ray.rect);
 +    if (cb[308] > 0.5f) s_dxr.sun_frames++;
 +    /* GT5's own parts of this frame's scene (rsx_rt_split.h). RSX_RT_REFL_REPLACE=0 and
@@ -65771,7 +65781,7 @@ index 0000000..c2da57e
 +    /* 5. Pass 2: Non-destructive 3-Pass SVGF Variance-Guided A-Trous Wavelet Denoiser (steps 1, 2, 4). */
 +    cl->lpVtbl->SetComputeRootSignature(cl, s_dxr.at_rs);
 +    cl->lpVtbl->SetPipelineState(cl, s_dxr.at_pso);
-+    float at_cb[8] = { (float)s_dxr.tw, (float)s_dxr.th, 1.0f, (feat_mask & 16u) ? 1.0f : 0.0f, cb[12], cb[13], 0.0f, 0.0f };
++    float at_cb[8] = { (float)s_dxr.tw, (float)s_dxr.th, 1.0f, (feat_mask & 16u) ? 1.0f : 0.0f, cb[12], cb[13], cb[174], 0.0f };
 +    static const float steps[3] = { 1.0f, 2.0f, 4.0f };
 +    for (int p = 0; p < 3; p++) {
 +        ID3D12Resource* src0 = (p == 0) ? s_dxr.trace0[cur_i] : (p == 1 ? s_dxr.atrous0 : s_dxr.atrousB0);
