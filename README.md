@@ -19,7 +19,7 @@
 
 An unofficial port of **Gran Turismo 5** (PS3, US disc `BCUS98114`) to Windows x64. It is a static recompilation: the game's own code, translated ahead of time to native x64, then run with a Direct3D 12 renderer. No emulator runs while you play.
 
-> **Status: Playable.** The latest release is **v0.8.0**. Both **01.04** (default) and **02.11** ship in one unified player ZIP. Solo races and menus run at a locked ~60 FPS (`solo_tt_104` ~59.95 FPS), and full 16-car crowded Monza starts run ~59.7 FPS on 01.04 and ~58.7 FPS on 02.11 (reference i5-12400F + RTX 4060) with game shaders built from your disc once before the first start. Features include **experimental Hardware DXR 1.1 Ray Tracing** (`RT Shadows`, `RT Standard`, `RT Full` + screen-space modes, live quality selector, and `F4` live toggle), **live resolution switching** without restart (`720p`–`4K`), **4× upscaled rain spray & tire smoke**, DirectInput steering wheels with force feedback ([docs/wheels.md](docs/wheels.md)), NVIDIA DLSS / DLAA / Frame Generation & AMD FSR 3.1, native hover-based mouse control in menus with wheel scrolling (**F1 > CONTROLLERS**), DualSense hardware adaptive triggers, in-game language selection (**F1 > GAME**), live Replay Motion Blur & Depth of Field toggles, multi-mod overlay stacking in `tourline5.exe`, a GT5-styled in-game FPS & telemetry indicator (**F1 > VIDEO**), RecompLauncher integration with achievements ([docs/recomplauncher.md](docs/recomplauncher.md)), live LOD/shadow controls (**F1 > DETAIL**), live cockpit FOV (**F1 > GAME**), a 30/60 FPS frame cap, and an in-game garage save repair tool (**F1 > SYSTEM**). Player builds are on the [Releases](https://github.com/mathewdouglas/Project-Tourline-5/releases) page; see the [v0.8.0 release notes](docs/release-notes-0.8.0.md), [CHANGELOG.md](CHANGELOG.md), and [ROADMAP.md](ROADMAP.md).
+> **Status: Playable.** The latest release is **v0.8.1**. Both **01.04** (default) and **02.11** ship in one unified player ZIP. Solo races and menus run at a locked ~60 FPS (`solo_tt_104` ~59.95 FPS), and full 16-car crowded Monza starts run ~59.7 FPS on 01.04 and ~58.7 FPS on 02.11 (reference i5-12400F + RTX 4060) with game shaders built from your disc once before the first start. Features include **experimental Hardware DXR 1.1 Ray Tracing** (`RT Shadows`, `RT Standard`, `RT Full` + screen-space modes, live quality selector, and `F4` live toggle), **live resolution switching** without restart (`720p`–`4K`), **4× upscaled rain spray & tire smoke**, DirectInput steering wheels with force feedback ([docs/wheels.md](docs/wheels.md)), NVIDIA DLSS / DLAA / Frame Generation & AMD FSR 3.1, native hover-based mouse control in menus with wheel scrolling (**F1 > CONTROLLERS**), DualSense hardware adaptive triggers, in-game language selection (**F1 > GAME**), live Replay Motion Blur & Depth of Field toggles, multi-mod overlay stacking in `tourline5.exe`, a GT5-styled in-game FPS & telemetry indicator (**F1 > VIDEO**), RecompLauncher integration with achievements ([docs/recomplauncher.md](docs/recomplauncher.md)), live LOD/shadow controls (**F1 > DETAIL**), live cockpit FOV (**F1 > GAME**), a 30/60 FPS frame cap, and an in-game garage save repair tool (**F1 > SYSTEM**). Player builds are on the [Releases](https://github.com/mathewdouglas/Project-Tourline-5/releases) page; see the [v0.8.1 release notes](docs/release-notes-0.8.1.md), [CHANGELOG.md](CHANGELOG.md), and [ROADMAP.md](ROADMAP.md).
 
 This tree continues [Tourline Prologue](https://github.com/mathewdouglas/Tourline-Prologue). Both are built with [ps3recomp](https://github.com/sp00nznet/ps3recomp), from the [sp00nznet/GT5P](https://github.com/sp00nznet/GT5P) port of Gran Turismo 5 Prologue.
 
@@ -34,7 +34,7 @@ This tree continues [Tourline Prologue](https://github.com/mathewdouglas/Tourlin
 
 ### With the player download
 
-1. Download the latest player ZIP (`project-tourline-5-v0.8.0-windows-x64.zip`) from [Releases](https://github.com/mathewdouglas/Project-Tourline-5/releases) and extract it anywhere, keeping the folder together.
+1. Download the latest player ZIP (`project-tourline-5-v0.8.1-windows-x64.zip`) from [Releases](https://github.com/mathewdouglas/Project-Tourline-5/releases) and extract it anywhere, keeping the folder together.
 2. Run **tourline5.exe**. Keep the default storage folder (`%LOCALAPPDATA%\ProjectTourline5`) or choose an empty folder (including an external SSD). Saves, settings, and shader caches live there.
 3. Select your extracted GT5 disc folder (the one containing `PS3_GAME`).
 4. Choose **Prepare from my disc (recommended)**. Setup downloads the pinned official RPCS3 build, installs the 01.04 update from your disc, decrypts the executable, copies the verified files into storage, and deletes RPCS3 again. An RPCS3 window opens and closes on its own — leave it alone.
@@ -92,7 +92,7 @@ The default is **Off**. Existing enabled settings keep **Fixed** resistance. In 
 
 | Mode | Status | Notes |
 | --- | --- | --- |
-| **Arcade Mode** (Single Race, Time Trial, Drift Trial) | Playable | Solo and small grids hold ~60 FPS; crowded 16-car grids target locked 60 FPS in 0.8.0. |
+| **Arcade Mode** (Single Race, Time Trial, Drift Trial) | Playable | Solo and small grids hold ~60 FPS; crowded 16-car grids average just under 60 FPS, with some late frames. |
 | **GT Life / Career** (A-Spec, Licences, Special Events, Dealership, Garage) | Playable | Full progression and saves supported on both `01.04` and `02.11` (with Master Mod overlay on `02.11`). |
 | **B-Spec** | Playable | Offscreen RT pool expanded with sample-aware LRU eviction (`0.7.2`) to prevent the track minimap from disappearing mid-session (#49). |
 | **Replays** | Playable | Live **Replay motion blur** and **Depth of field** toggles in `F1 > GAME` (`0.7.2`, #118) remove replay smear/ghosting with DLSS/FSR/Frame Generation. |
@@ -103,14 +103,14 @@ The default is **Off**. Existing enabled settings keep **Fixed** resistance. In 
 
 ## Known issues
 
-- **Crowded 16-car grids:** solo races and menus hold ~60 FPS, while full 16-car Monza starts average ~59.7 FPS on 01.04 and ~58.7 FPS on 02.11 (reference i5-12400F + RTX 4060), with some late frames. Reaching a locked 60 FPS on crowded grids is the dedicated **0.8.0** milestone ([ROADMAP.md](ROADMAP.md)).
+- **Crowded 16-car grids:** solo races and menus hold ~60 FPS, while full 16-car Monza starts average ~59.7 FPS on 01.04 and ~58.7 FPS on 02.11 (reference i5-12400F + RTX 4060), with some late frames. Reaching a locked 60 FPS on crowded grids is still open ([ROADMAP.md](ROADMAP.md)).
 - **4-6 GB GPUs (e.g. RX 570):** use **FSR Quality** (or 720p) instead of FSR Native AA (`dlaa`) at 1080p to avoid GPU bottlenecks (#120); DXGI video memory budget trimming now auto-enables on GPUs with 6 GB or less VRAM (`RSX_VRAM_BUDGET=0` to disable).
 - **02.11 update support:** shipped in the unified ZIP and supported on par with 01.04, including multi-mod overlay stacking (#125).
 - **Upscaling & AA:** NVIDIA DLSS (with optional Frame Generation), AMD FSR 3.1 (any DX12 GPU), and SMAA are all shipped and live-swappable in `F1 > VIDEO`.
 - **Online services:** PSN online features are not part of this port.
 - **Antivirus heuristics:** release builds are scanned with VirusTotal before publishing (see [docs/release-av.md](docs/release-av.md)), though generic ML heuristics on large unsigned recompiled binaries can occasionally trigger a single-vendor false positive.
 
-See [CHANGELOG.md](CHANGELOG.md), [docs/release-notes-0.8.0.md](docs/release-notes-0.8.0.md), [ROADMAP.md](ROADMAP.md), and [docs/progress-gt5.md](docs/progress-gt5.md) for details.
+See [CHANGELOG.md](CHANGELOG.md), [docs/release-notes-0.8.1.md](docs/release-notes-0.8.1.md), [ROADMAP.md](ROADMAP.md), and [docs/progress-gt5.md](docs/progress-gt5.md) for details.
 
 ## Building from source
 
