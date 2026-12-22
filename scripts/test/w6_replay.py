@@ -186,6 +186,7 @@ volatile int g_spu_fast = 1;
 volatile int g_spu_chain_back = 1;
 int g_spu_drain_ret_fast = 1;
 unsigned g_spu_stack_reset_n = 0;
+volatile unsigned g_spu_gate = 1; /* the separate tests run */
 int g_spu_ib_direct = 0;
 volatile int g_yz_lockstep_on = 0;
 volatile int g_spu_tlc_fast = 0;

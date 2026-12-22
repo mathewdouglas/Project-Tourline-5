@@ -5,6 +5,7 @@
 volatile int g_spu_fast = 1;
 volatile int g_spu_chain_back = 1;
 unsigned g_spu_stack_reset_n;
+volatile unsigned g_spu_gate = 1; /* the separate tests run */
 int g_spu_ls_watch_n;
 void spu_ls_watch_slow(uint32_t a, int b, const uint8_t* p, uint32_t pc, uint32_t lr) { abort(); }
 #include "../../src/gt5p_spu_native.c"
