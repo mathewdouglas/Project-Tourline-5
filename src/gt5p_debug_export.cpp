@@ -10,6 +10,7 @@
 
 extern "C" volatile int g_pad_device_family;   /* cellPad.c */
 extern "C" int rsx_d3d12_vrr_status(void);          /* rsx_d3d12_backend.c */
+extern "C" int rsx_d3d12_rt_status(char* buf, size_t n);   /* rsx_rt_dxr.h */
 #include <shellapi.h>
 #include <psapi.h>
 #include <io.h>
@@ -278,6 +279,9 @@ std::string report(HWND game) {
         "port 0 device family %d\n", s.button_prompts, gt5p_glyphs_effective(), (int)g_pad_device_family);
     {
         static const char* const vrr[] = {"off", "unsupported", "refused at creation", "selected", "idle (generated frames shown)", "fell back to Vsync"};
+        char rt[256];
+        rsx_d3d12_rt_status(rt, sizeof rt);
+        fprintf(f, "Ray tracing: %s\n", rt);
         const int v = rsx_d3d12_vrr_status();
         fprintf(f, "Allow-tearing path (RSX_VRR): %s; not evidence that the monitor runs variable refresh\n", vrr[v >= 0 && v < 6 ? v : 0]);
     }

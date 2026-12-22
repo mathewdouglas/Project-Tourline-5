@@ -97,6 +97,7 @@ void rsx_d3d12_set_vram_budget(int on);         /* rsx_d3d12_backend.c */
 void rsx_d3d12_set_smaa(int on);                /* rsx_d3d12_backend.c */
 void rsx_d3d12_set_rt(int mode);                /* rsx_d3d12_backend.c */
 void rsx_d3d12_set_rt_quality(int quality);     /* rsx_d3d12_backend.c */
+int  rsx_d3d12_rt_status(char* buf, size_t n);  /* rsx_rt_dxr.h */
 void rsx_d3d12_set_fg_mode(int mode);           /* rsx_d3d12_backend.c */
 void rsx_d3d12_set_resolution(int res_p);       /* rsx_d3d12_backend.c */
 void gt5p_shader_indicator_enable(int on);      /* gt5p_shaderbusy.cpp */
@@ -415,9 +416,9 @@ const std::vector<Item>& items()
           [](int v) { rsx_d3d12_set_fg_mode(v); gt5p_fpshud_set_fg_request(v); } },
         { L"VIDEO", L"Ray tracing (Experimental)",
           L"Experimental ray tracing on the 3D scene before the HUD (works with DLSS, FSR, or SMAA). "
-          L"Contact AO and AO + Reflections run on any DirectX 12 GPU. RT Shadows (DXR shadows + AO), "
-          L"RT Standard (+ car, wet-road & studio reflections), and RT Full (+ 2-bounce GI, streetlamps "
-          L"& volumetric beams) use hardware DXR 1.1 (RTX / RX 6000+). Off by default. Applies live.",
+          L"Contact AO and AO + Reflections run on any DirectX 12 GPU. RT Shadows (sun shadows + AO), "
+          L"RT Standard (+ car reflections), and RT Full (+ bounce light, night lights & light beams) "
+          L"use hardware ray tracing (RTX / RX 6000+). Off by default. Applies live.",
           "RSX_RT", { {0, L"Off"}, {1, L"Contact AO"}, {2, L"AO + Reflections"},
                       {3, L"RT Shadows"}, {4, L"RT Standard"}, {5, L"RT Full"} },
           [](const UiSettings& s) { return s.ray_tracing; },
@@ -2028,6 +2029,10 @@ void paint(HDC dc)
         HGDIOBJ o = SelectObject(dc, fHelp);
         SetTextColor(dc, grey(150)); SetTextAlign(dc, TA_LEFT | TA_TOP);
         std::wstring help = items()[r[s_sel]].help;
+        if (env_is(items()[r[s_sel]], "RSX_RT")) {   /* what runs, or why it does not */
+            char rt[256];
+            if (rsx_d3d12_rt_status(rt, sizeof rt)) help = L"Now: " + widen(rt) + L"\n" + help;
+        }
         if (s_capture >= 0)
             help = std::wstring(L"Press the key for ") + items()[s_capture].label +
                    L". Escape (or Circle) cancels.";

@@ -25,6 +25,7 @@ PROFILES = {
     'k_dxr_vol_hlsl': [('main', 'cs_6_5')],
     'k_dxr_atrous_hlsl': [('main', 'cs_6_0')],
     'k_dxr_comp_hlsl': [('vs', 'vs_5_0'), ('ps', 'ps_5_0')],
+    'k_rtm_decode_hlsl': [('main', 'cs_6_5')],
     'k_rt_trace_hlsl': [('main', 'cs_6_0')],
     'k_rt_comp_hlsl': [('vs', 'vs_5_0'), ('ps', 'ps_5_0')],
 }
@@ -63,9 +64,10 @@ def main():
                 failed += 1
                 continue
             src = literal(m[2] + '"', m[1])
-            # RSX_RT_FIX=0 and 1 are two texts of the same shader
-            for fix in ('0', '1') if '#if RT_FIX' in src else ('',):
-                text_ = f'#define RT_FIX {fix}\n{src}' if fix else src
+            # RSX_RT_FIX and RSX_RT_MESH make different texts of the same shader
+            texts = ('00', '10', '11') if '#if RT_MESH' in src else ('00', '11') if '#if RT_FIX' in src else ('',)
+            for fix in texts:
+                text_ = f'#define RT_FIX {fix[0]}\n#define RT_MESH {fix[1]}\n{src}' if fix else src
                 jobs += [(m[1], text_, e, p, fix) for e, p in PROFILES[m[1]]]
     missing = set(PROFILES) - {j[0] for j in jobs}
     for name in sorted(missing):
@@ -80,7 +82,7 @@ def main():
                                        capture_output=True, text=True)
         with ThreadPoolExecutor(4) as ex:
             for (name, _, entry, prof, fix), r in ex.map(run, jobs):
-                print(f'{"FAIL" if r.returncode else "ok  "} {name} {entry} {prof}{" RT_FIX=" + fix if fix else ""}')
+                print(f'{"FAIL" if r.returncode else "ok  "} {name} {entry} {prof}{f" RT_FIX={fix[0]} RT_MESH={fix[1]}" if fix else ""}')
                 if r.returncode:
                     failed += 1
                     print('\n'.join('     ' + l.replace(tmp, '') for l in r.stderr.splitlines() if 'error' in l))

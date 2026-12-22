@@ -5,6 +5,17 @@ versions follow [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+
+- **Hardware ray tracing (RT Shadows, RT Standard, RT Full) did not start in 0.8.0:** the game quietly used the simpler screen-space effect instead. It works now, and `F1` shows which mode is running, or why it is not. Rollback for the corrections: `RSX_RT_FIX=0`.
+- **Ray traced shadows and reflections missed about half of the scene:** all of it is traced now, and with far less work for the CPU. Rollback: `RSX_RT_MESH=0`.
+- **See-through fences and foliage no longer cast solid shadows with ray tracing on** (rollback: `RSX_RT_CUTOUT=0`), the rear-view mirror keeps its own picture, and the sun's shadows have realistic edges.
+- **The `RSX_RT_*` tuning switches had no effect.**
+
+### Changed
+
+- **Correction to the 0.8.0 notes:** bounced light (one-bounce GI) is part of RT Full only, not RT Standard.
+
 ## [0.8.0] - 2026-12-22
 
 Major rendering, input, and performance update for both `01.04` and `2.11`: experimental **Hardware DXR 1.1 Ray Tracing** (`RT Shadows`, `RT Standard`, `RT Full` + screen-space modes, live quality selector, `F4` live toggle), **live resolution switching** without restart (`F1 > VIDEO > Resolution`), **4× upscaled rain spray & tire smoke** (`256×144 -> 1024×576`) plus fixed rain white dotted lines (`TEXTURE_CONTROL1` offscreen-RT remap), **native mouse pointer polish** (wheel-only list scrolling, working Tires popups & Downforce sliders, seamless D-pad hand-back, Top Menu screensaver wake), **F8 anytime debug export** with top-right toast, **SPU W6 coherency & MFC transfer optimizations**, and a new `02.11` guest C++ exception catch site.

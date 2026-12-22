@@ -1,5 +1,42 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-22, Ray tracing Stage 1: hardware ray tracing starts again, sees the whole scene, and costs the walker 0.13 ms (`RSX_RT_FIX=0`, `RSX_RT_MESH=0`).**
+
+- **v0.8.0's hardware ray tracing never ran.** Its trace shader used two undeclared names, so RT Shadows, Standard and Full all fell back to the screen-space effect. Fixed. `scripts/test/rt_shaders.py` now compiles every built-in ray tracing shader offline, and F1 and the F8 report say what is running, or why it is not.
+- **No `RSX_RT_*` number worked in v0.8.0.** `rt_env_int(name)` called `getenv(name)`, and `ps3emu/getenv_cache.h` remembers one result per call site: every switch got the value of whichever was asked for first. `RSX_RT`, `RSX_RT_QUALITY` and switches read by a literal name were not affected. Earlier readings here made with those switches compared a build with itself. `RSX_SHADER_LIBRARY_RULE_U<n>` had the same fault.
+- **Only part of the scene was traced.** The game sends triangle lists in batches of 256 indices, which the walker appends to one record, but the collection ran when the record was opened. In a High Speed Ring race it held 48-59% of the triangles, and about a quarter of the draws read their vertices without the index base (measured with a temporary counter).
+- **New collection (`libs/video/rsx_rt_mesh.h`, `RSX_RT_MESH`, part of the plan's Stage 3):** the walker only notes the draw. A compute shader decodes the guest's vertices, which the GPU already has. A mesh in the persistent vertex cache gets one structure, built once and placed by the draw's matrix; the SPU's new vertices go into one structure built each frame. The key is a hash of the index values and the place of the vertices.
+
+  | High Speed Ring race, 1080p, RT Full, trace 960x540 | Copied triangles (`RSX_RT_MESH=0`) | One structure per mesh |
+  | --- | --- | --- |
+  | Walker | 5.3-9.7 ms a frame | 0.12-0.13 ms |
+  | Replay thread | not measured | 0.14-0.23 ms |
+  | GPU, whole pass | 1.9-3.1 ms | 3.2-3.5 ms, with all the geometry |
+  | Triangles decoded a frame | all | about 30 while driving, plus 9,000-10,000 new ones from the SPU |
+
+  The hash of each index batch is taken where the walker writes it. Reading the indices back from the upload buffer cost the replay thread 2 ms.
+- **Check (`RSX_RT_DEBUG=7`):** the first hit along each view ray against the picture's depth. Green everywhere except distant road at a grazing angle, and see-through fences.
+- **Fences and foliage (`RSX_RT_CUTOUT=0`: solid):** rays pass through an alpha-tested mesh at random, in proportion to the share of its texture that fails the test. Real textures at hits remain Stage 3 work.
+- **Corrections (`RSX_RT_FIX=0` for all of them):** nearest hits for ambient light and occlusion; no sunlit boost on surfaces facing away; one decision per frame about the sun, for GT5's shadow maps and the traced ones; the sky measured on the GPU and kept while none is in view; the rear mirror left alone; the sun's real size (`RSX_RT_SUN_RADIUS`, 0.0047); history checked against depth, normal and movement; reflections add only what differs from GT5's own cube (`RSX_RT_CUBE_SKY=0`); no lamps by day; SMAA stands in when RT is on and no upscaler is. Pass times are in the log as `[dxr-time]`.
+- **Checked in the game (01.04):** RT Shadows, Standard with DLSS, and Full; both rollbacks. High Speed Ring, and Tokyo by day (3.2 ms GPU). GT5's cube seen along the view ray (`RSX_RT_DEBUG=5`) looks like the scene, so its axes are right. Crowded Monza, uncapped, one run each on a build without PGO, first 40 s of the race: 67.6 FPS without ray tracing, 52.6 with RT Full (GPU 4.0 ms for the pass; the present thread's wait for the GPU rose from 1.8 to 5.3 ms a frame). Night, rain, tunnels and the showroom are not checked with this build.
+- **Still open:** objects outside the view cast no shadow and show in no reflection; the shadow of a bridge behind the camera is still there in the picture although the traced view has only its edge, so it probably comes from the track's own baked light (not confirmed). 02.11 is not checked.
+
+**2026-12-22, Three ideas from gt5-recomp: PPU rewriter (`GT5P_PPU_FAST`, off), SPU helpers, event queue drain; SPU dispatch gate dropped (`SPU_GATE`).**
+
+- **PPU rewriter (`scripts/ppu_opt.py`, CMake `GT5P_PPU_FAST`, off by default; CMake runs it on the lifted chunks during the build, so there is no extra post-lift step).** 01.04, own fresh PGO profile, against the v0.8.0 build:
+
+  | Scene | v0.8.0 | Rewriter |
+  | --- | --- | --- |
+  | Monza, capped | 58.99 FPS, 120.3 ms CPU a frame | 59.17 FPS, 109.6 ms |
+  | Monza, uncapped | 73.40 FPS, 108.8 ms | 73.92 FPS, 100.7 ms |
+  | Time trial, uncapped | 183.44 FPS | 183.61 FPS |
+  | Monza on 4 cores, 4 threads (affinity 55) | 40.58 FPS, p99 42.9 ms | **42.97 FPS (+5.9%)**, p99 39.2 ms |
+  | Monza on 4 cores, 8 threads (affinity FF) | 46.08 FPS, p99 42.5 ms | 46.39 FPS (+0.7%, inside the noise), p99 43.9 ms |
+
+  Three pairs a row. The game's frame thread `gFKsE` went from 8.90 to 5.18 ms and the simulation thread `9qstY` from 8.71 to 5.38 ms. A fast PC gains nothing in FPS because these threads are not its limit; a 4-thread PC does. No dropped frames. Still to do before it can be the default: the same on 02.11, and a long stability run.
+- **SPU helpers:** SIMD versions of the lifter's helpers (rollback: build with `SPU_INT_SCALAR`), and no 2 KB register copy around the job manager's interrupt handler, which saves the registers itself (`SPU_IRQ_REGCOPY=1` copies as before, `=2` checks: 0 mismatches). `PS3_EVT_DESTROY_DRAIN=0` restores the old event queue destroy.
+- **SPU dispatch gate (`SPU_GATE`), not kept:** correct offline over 4,096 states, but no gain in two game runs (W0 0.997/1.015, W1 0.982/0.971, W2 0.957/1.031, W6 1.03/1.04 of the time without it). Kept as a patch in `patches/experiments/spu-gate/`.
+
 **2026-12-22, v0.8.0 release build, Release Gate (Gates 0–4), and AV scans.**
 
 - **Build (`v0.8.0` = `d7ac4e50`):** fresh 0-stale PGO profiles for both `01.04` (`62,872,616` B, `0` hash mismatches) and `02.11` (`59,023,040` B, `0` hash mismatches), clean-built into unified player ZIP `project-tourline-5-v0.8.0-windows-x64.zip` (`142` files, `232,179,745` bytes, SHA-256 `24ba088e49a4f37c979e89aebb716ad234ec21b7fa7e210e888eabe7e50eaeb1`).

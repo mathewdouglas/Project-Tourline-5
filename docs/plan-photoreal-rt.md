@@ -289,7 +289,7 @@ Every stage is off by default until accepted, has a switch that restores the old
 picture, and is judged on fixed scenes (section 8). Effort: S = days,
 M = one to two weeks, L = several weeks, for a person working on it full time.
 
-### Stage 1: repair, measure, correct (**start here**)
+### Stage 1: repair, measure, correct (**done 2026-12-22**, see [progress-gt5.md](progress-gt5.md))
 
 - Fix D1. Add an offline test that compiles every built-in shader, so this
   cannot ship again. Show the active mode in F1, F3 and the F8 report, and say
@@ -326,6 +326,9 @@ M = one to two weeks, L = several weeks, for a person working on it full time.
 | Rollback | `RSX_RT_SPLIT=0`; `RSX_RT_REFL_REPLACE=0` and `RSX_RT_SUN_REPLACE=0` separately |
 
 ### Stage 3: a real scene for the rays
+
+**Done 2026-12-22:** the first point below (`RSX_RT_MESH`), and an average instead of a
+real alpha test for fences and trees (`RSX_RT_CUTOUT`). The rest is open.
 
 - One structure per mesh, built once and reused, with the object's matrix in the
   instance. This ends the per-frame rebuild and moves vertex work to the GPU or a
