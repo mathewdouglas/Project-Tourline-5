@@ -3,6 +3,13 @@
 All notable changes to this port. Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/);
 versions follow [SemVer](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- **Automatic save backups (`01.04` and `2.11`):** starting the game with `tourline5.exe` first copies your career save if it changed since the last backup. The newest 10 backups are kept, plus one a day for up to 7 days. **Restore a save.cmd** puts one back, and backs up the save it replaces first. `PT5_SAVE_BACKUPS=<n>` changes how many are kept; `0` turns backups off.
+- **Update notice:** `tourline5.exe` looks for a newer release on GitHub at most once a day, in the background, and tells you before the game starts. You can open the download page, play now, skip that version or turn the check off. Nothing is downloaded or installed for you. **Check for updates.cmd** checks at once and turns the automatic check back on. Not used under RecompLauncher, which updates the port itself. `PT5_UPDATE_CHECK=0` turns it off.
+
 ## [0.8.1] - 2026-12-23
 
 ### Fixed

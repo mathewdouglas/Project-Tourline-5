@@ -1560,14 +1560,16 @@ static void copy_104_save_command() {
     if (!silent_errors) MessageBoxW(nullptr, L"Your 01.04 save was copied to GT5 2.11.", L"Project Tourline 5", MB_OK | MB_ICONINFORMATION);
 }
 #include "mods.h"
+#include "save_backups.h"
+#include "update_check.h"
 int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
     const HRESULT com = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
     struct Com { HRESULT result; ~Com() { if (SUCCEEDED(result)) CoUninitialize(); } } apartment{com};
     silent_errors = env(L"PT5_SETUP_UI") == L"0";
     try {
-        bool force = false, open = false, change_storage = false, configure_only = false, copy_save = false, mods_ui = false, verify_disc = false;
+        bool force = false, open = false, change_storage = false, configure_only = false, copy_save = false, mods_ui = false, verify_disc = false, restore_save = false, check_updates = false;
         fs::path storage, disc, installed, elf, mod_zip;
-        std::wstring mod_remove;
+        std::wstring mod_remove, restore_name;
         bool explicit_target = false;
         int argc = 0; auto argv = CommandLineToArgvW(GetCommandLineW(), &argc);
         if (!argv) fail(L"Could not read launcher options.");
@@ -1586,6 +1588,9 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
             else if (arg == L"--open-data") open = true;
             else if (arg == L"--copy-104-save") copy_save = true;
             else if (arg == L"--verify-disc") verify_disc = true;
+            else if (arg == L"--restore-save") restore_save = true;
+            else if (arg.rfind(L"--restore-save=", 0) == 0) { restore_save = true; restore_name = arg.substr(15); }
+            else if (arg == L"--check-updates") check_updates = true;
             else if (arg == L"--mods") mods_ui = true;
             else if (arg == L"--install-mod" && i+1 < argc) mod_zip = fs::absolute(argv[++i]);
             else if (arg == L"--remove-mod" && i+1 < argc) mod_remove = argv[++i];
@@ -1604,7 +1609,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
                 else if (arg == L"--game") disc = value;
                 else if (arg == L"--game-data") installed = value;
                 else elf = value;
-            } else fail(L"Supported options: --setup, --check, --open-data, --copy-104-save, --verify-disc, --mods, --install-mod <zip>, --remove-mod <id>, --choose-storage, --set-storage <empty folder>, --configure --game <dump> [--elf <ELF or rpcs3.exe>] [--game-data <installation> --elf <ELF or rpcs3.exe>], --recomplauncher-prepare --game <dump> [--game-data=<installation>] [--executable=<ELF or rpcs3.exe>].");
+            } else fail(L"Supported options: --setup, --check, --open-data, --copy-104-save, --restore-save[=<backup>], --check-updates, --verify-disc, --mods, --install-mod <zip>, --remove-mod <id>, --choose-storage, --set-storage <empty folder>, --configure --game <dump> [--elf <ELF or rpcs3.exe>] [--game-data <installation> --elf <ELF or rpcs3.exe>], --recomplauncher-prepare --game <dump> [--game-data=<installation>] [--executable=<ELF or rpcs3.exe>].");
         }
         if (!package_folder.empty() && target != &targets[1]) fail(L"Update packages select GT5 2.11; remove the conflicting --target option.");
         if ((quiet && (force || open || change_storage || !storage.empty())) ||
@@ -1613,6 +1618,8 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
             (verify_disc && (quiet || open || force || copy_save || change_storage || !storage.empty() || mods_ui || !mod_zip.empty() || !mod_remove.empty())) ||
             ((mods_ui || !mod_zip.empty() || !mod_remove.empty()) &&
              (quiet || open || force || copy_save || change_storage || !storage.empty() || (mods_ui + !mod_zip.empty() + !mod_remove.empty()) > 1)) ||
+            ((restore_save || check_updates) &&
+             (quiet || open || force || copy_save || verify_disc || change_storage || !storage.empty() || mods_ui || !mod_zip.empty() || !mod_remove.empty() || (restore_save && check_updates))) ||
             (force && (change_storage || !storage.empty())) ||
             (change_storage && !storage.empty()) ||
             (configure_only && (disc.empty() || (!easy_setup && elf.empty() && !installed.empty()))) ||
@@ -1651,12 +1658,13 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
             if(!selected.empty()) target=find_target(selected);
         }
         if (quiet) { validate_setup(); validate_engine(); return 0; }
+        if (check_updates) { fs::create_directories(home); return update_check::command(home) ? 0 : 1; }
         // A Play start is timed, with a status window once it is slow (start_status.h).
-        const bool play_start = !open && !change_storage && storage.empty() && !copy_save && !verify_disc &&
+        const bool play_start = !open && !change_storage && storage.empty() && !copy_save && !restore_save && !verify_disc &&
             !mods_ui && mod_zip.empty() && mod_remove.empty() && !configure_only && !force;
         struct EndStart { ~EndStart() { start_status::end(L"stopped"); } } end_start;
         if (play_start) start_status::begin(L"Checking the game engine");
-        if (!open && !change_storage && storage.empty()) {
+        if (!open && !change_storage && storage.empty() && !restore_save) {
             if (!force || configure_only || explicit_target) validate_engine(); // Native setup chooses its version below.
             if (!fs::is_directory(install/L"assets/glyphs")) fail(L"The player assets folder is missing. Rebuild or re-extract the complete player folder.");
         }
@@ -1672,6 +1680,8 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
             fail(L"Project Tourline 5 is already running, or this storage is not writable.");
         if (!override_data) link_storage(home);
         if (copy_save) { copy_104_save_command(); return 0; }
+        if (restore_save) { save_backups::restore_command(restore_name, explicit_target); return 0; }
+        if (play_start) update_check::start(home);
         if (verify_disc) {   // "Verify game files": reads every disc file again
             validate_setup();
             check_disc(game_folder(profile(target_data()/L"setup.ini", L"game", L"directory")), DiscCheck::verify);
@@ -1771,12 +1781,17 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
         setenv(L"GT5P_VERSION_211_READY", target_ready(targets[1]) ? L"1" : L"0");
         setenv(L"GT5P_LAUNCHER_RESTART", L"1");
         if (env(L"PS3_VERBOSE").empty()) setenv(L"PS3_VERBOSE", L"0");
+        static bool update_offered = false;   // once per launcher run, not after F1 restarts
+        if (play_start && !std::exchange(update_offered, true) && update_check::offer(home)) return 0;
         bool version_change = false;
         for (;;) {
+            if (start_status::active()) start_status::step(L"Backing up your save");
+            save_backups::before_play();
             mods::apply_environment(overlay_override);
             if (start_status::active()) start_status::step(L"Starting the game");
             else start_status::begin(L"Starting the game");   // F1 restarts and mod changes
             const auto code = run(engine, quote(target_data()/L"input/EMAIN.ELF"), target_data(), L"play");
+            update_check::collect(home);
             if (code == pt5_restart::exit_code) continue;
             if (code == pt5_restart::mods_manage || (code & pt5_restart::mod_select_mask) == pt5_restart::mod_select) {
                 try {

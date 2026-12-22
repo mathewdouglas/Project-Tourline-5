@@ -119,6 +119,47 @@ start names its step. `PT5_START_STATUS=0` hides the window; runs without UI
 (`PT5_SETUP_UI=0`) never show it. Test: `player_setup.py` (fixture game
 window after 5 s: status shown at 1.7 s, gone at 5.4 s).
 
+## Save backups
+
+`launcher/save_backups.h`. Before each engine start, F1 restarts included, the
+selected version's `BCUS98114-GAME` and `BCUS98114-BKUP` folders are copied to
+`backups/saves/<target>/<UTC time>/<user>/` when their contents differ from the
+newest backup. The launcher holds the storage lock and the engine is not
+running, so a copy never catches a save half written. Each file is hashed after
+copying, and the folder is renamed into place only when complete.
+
+- Kept: the newest 10 (`PT5_SAVE_BACKUPS=<n>`, `0` off), plus the last backup of
+  each day until 7 days are covered. Only folders with this launcher's
+  `backup.ini` are ever removed.
+- A save whose `PARAM.SFO` or `GT5.0` is missing or empty is not backed up. A
+  file cut short part-way is not recognised; earlier backups cover that.
+- **Restore a save.cmd** (`--restore-save`) lists the backups.
+  `--restore-save=<folder name>` restores one without asking, for the selected
+  version or `--target=`. The current save is backed up first, both save folders
+  are swapped as a set, and a failure puts the old ones back. The game's cached
+  `dev_hdd1/game*.db` files are cleared, as F1's garage repair does.
+- A failed backup never stops the game. Results: `logs/save-backups.txt`.
+- Limit: nothing is copied while the game runs, so a crash while saving can
+  still cost that session. The runtime writes save files in place
+  (`cellSaveData.c`).
+
+## Update notice
+
+`launcher/update_check.h`. While the game starts, a background thread asks
+GitHub's API for the newest release (`PT5_UPDATE_API` in `CMakeLists.txt`) at
+most every 20 hours, and only its version number is used. A start never waits:
+an answer that comes too late is kept in `update.ini`, beside `storage.ini`, for
+the next start. A newer version shows a notice before the game starts: open the
+download page, play now (reminder in 3 days), skip this version, or don't check.
+The page opened is fixed at build time, not taken from the answer.
+
+**Check for updates.cmd** (`--check-updates`) checks at once and clears "don't
+check" and "skip". No automatic check runs with `PT5_UPDATE_CHECK=0`, without UI
+(`PT5_SETUP_UI=0`) or under RecompLauncher (`RL_SESSION`).
+
+Test for both: `scripts/test/launcher_saves_updates.py`. Its dialogs open on an
+invisible desktop, so it can run beside other work.
+
 ## Game copy check
 
 Setup compares the disc folder with the retail BCUS98114 v02.00 disc: the
@@ -164,6 +205,7 @@ instead of a generic "damaged" file.
 | `disc-check.ini` | Stored game copy check results per disc file |
 | `input/EMAIN.ELF` | Verified imported update executable |
 | `gamedata/` | Installed data, saves and guest writable files |
+| `backups/saves/` | Automatic career save backups per game version |
 | `gt5p_settings.toml` | F1 settings |
 | `shadercache/` | Locally generated shaders and pipelines |
 | `logs/` | Play, setup and decryption diagnostics |

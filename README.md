@@ -50,6 +50,8 @@ Import the player folder, open **Easy Setup**, drop your extracted disc folder i
 
 - **Change storage.cmd** moves storage to another folder, copying and verifying it while keeping the original as a backup.
 - **Change game files.cmd** re-selects the game files.
+- **Restore a save.cmd** goes back to an earlier career save. The launcher backs your save up before each start when it has changed (the newest 10, plus one a day for up to 7 days).
+- **Check for updates.cmd** looks for a newer release. The launcher also checks once a day and tells you; it never downloads or installs anything itself.
 - See [docs/setup.md](docs/setup.md) for the full setup flow and switches. Source builds put the same launcher in `build\tourline5.exe` (also opened by **Setup and play.cmd**).
 
 ### Developer layout

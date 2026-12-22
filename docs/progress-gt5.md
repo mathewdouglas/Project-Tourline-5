@@ -1,5 +1,13 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-23, launcher: automatic save backups and an update notice (`PT5_SAVE_BACKUPS=0`, `PT5_UPDATE_CHECK=0`).**
+
+- **Why:** `cellSaveData.c` opens save files with `fopen("wb")` and writes in place, so a stop while saving can leave a career save empty or cut short, and nothing kept an earlier copy. No such report is confirmed; the known garage fault (#64, #73, #98, #105) has another cause.
+- **Launcher only.** Design and limits: [setup.md](setup.md), "Save backups" and "Update notice". No engine, runtime or patch change.
+- **Checked** with the production launcher, synthetic saves and a local web server (`scripts/test/launcher_saves_updates.py`): backup, retention, restore, failed restore, both versions, every notice button, no answer, slow answer. `--check-updates` was also run once against GitHub: 0.8.0 found, 0.8.1 up to date. A copy of a real 01.04 development save was backed up, damaged and restored byte for byte. **Not checked:** the game loading a restored save.
+- **Open:** writing save files to a temporary copy and swapping them in (runtime). Until then a crash while saving can still cost that session's progress.
+- **Two tests already failed before this change:** `issue_103_headless_pkg.py` (compiles as C++17; `crash_report.h` needs C++20) and `recomplauncher_manifest.py` ("ray_tracing: lines added").
+
 **2026-12-23, checks before 0.8.1: shadow range, car list smudge, wrong mirror rectangle (`RSX_RT_SHADOW_DIST=0`, `RSX_RT_WORLD_MIN=0`).**
 
 - **Fault:** with RT on, the car list showed a dark smudge on the car's lower half, new with the split. The room has shadow maps and a sun vector (c466 = 0.487, 0.873, 0.009), but is not lit from there: view 8 shows a fully lit door where view 1 shows a traced shadow. `RSX_RT_SPLIT=0` hid it only because its guess by N.L is near zero on that side.

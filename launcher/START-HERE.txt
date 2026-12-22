@@ -42,6 +42,17 @@ by default; surround speakers: F1 > AUDIO > Sound output (5.1, 7.1 or Auto,
 restart to apply). An incomplete GT5 install is finished
 by the game itself on first boot and may take several minutes.
 
+Save backups: when you start the game, tourline5.exe first copies your career
+save to backups\saves in your storage if it has changed. It keeps the newest
+10, plus one a day for up to 7 days. To go back to one, close the game and run
+"Restore a save.cmd". The save you have then is backed up first.
+
+Updates: once a day tourline5.exe asks GitHub for the newest version number and
+tells you if there is a newer one. Nothing is downloaded or installed by
+itself. To update, extract the new version to a folder of your choice and run
+its tourline5.exe; your storage is found again. "Check for updates.cmd" checks
+at once, and turns the check back on if you turned it off.
+
 To change drives, close the game and run Change storage.cmd. Choose an empty
 folder. Existing storage is copied and verified; the previous folder remains
 as a backup. Reconnect an external drive before launching.
