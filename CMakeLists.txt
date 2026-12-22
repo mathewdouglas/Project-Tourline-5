@@ -197,6 +197,47 @@ endif()
 list(LENGTH GENERATED_SOURCES N_CHUNKS)
 message(STATUS "lifted PPU chunks: ${N_CHUNKS}")
 
+# Rewrite lifted PPU code before compilation for register promotion, dead CR
+# elimination, [[clang::musttail]] tail calls, and fast page-flagged stores /
+# cached indirect calls (adapted from MormonFTP-hub/gt5-recomp, MIT).
+# Off until it is measured in the game: OFF builds the lifted chunks as they are, with ppu_vm_inline.h.
+option(GT5P_PPU_FAST "Rewrite lifted PPU code with scripts/ppu_opt.py" OFF)
+set(GT5P_PPU_FAST_ACTIVE OFF)
+if(GT5P_PPU_FAST AND CMAKE_C_COMPILER_ID MATCHES "Clang")
+    find_program(GT5P_PPU_OPT_PYTHON NAMES python python3
+        HINTS "${CMAKE_SOURCE_DIR}/.venv/Scripts" "${CMAKE_SOURCE_DIR}/.venv/bin")
+    if(GT5P_PPU_OPT_PYTHON AND EXISTS "${CMAKE_SOURCE_DIR}/scripts/ppu_opt.py")
+        set(_ppu_fast_dir "${CMAKE_BINARY_DIR}/ppu_fast")
+        set(_ppu_fast_in "")
+        set(_ppu_fast_out "")
+        foreach(_s ${GENERATED_SOURCES})
+            get_filename_component(_n "${_s}" NAME)
+            if(_n MATCHES "^ppu_recomp_([0-9]+|table)\\.cpp$")
+                list(APPEND _ppu_fast_in "${_s}")
+                list(APPEND _ppu_fast_out "${_ppu_fast_dir}/${_n}")
+            endif()
+        endforeach()
+        if(_ppu_fast_in)
+            set(_ppu_rest ${GENERATED_SOURCES})
+            list(REMOVE_ITEM _ppu_rest ${_ppu_fast_in})
+            add_custom_command(
+                OUTPUT ${_ppu_fast_out} "${_ppu_fast_dir}/ppu_recomp.h"
+                COMMAND "${GT5P_PPU_OPT_PYTHON}" "${CMAKE_SOURCE_DIR}/scripts/ppu_opt.py"
+                        "${GENERATED_DIR}" "${_ppu_fast_dir}"
+                DEPENDS ${_ppu_fast_in} "${GENERATED_DIR}/ppu_recomp.h"
+                        "${CMAKE_SOURCE_DIR}/scripts/ppu_opt.py"
+                COMMENT "Rewriting lifted PPU code with scripts/ppu_opt.py" VERBATIM
+            )
+            set(GENERATED_SOURCES ${_ppu_fast_out} ${_ppu_rest})
+            set_property(SOURCE ${_ppu_fast_out} APPEND PROPERTY
+                COMPILE_DEFINITIONS "PPU_POLL_EA=(${GT5P_GCM_CTRL_BASE}u+0x2008u)")
+            set(GT5P_PPU_FAST_ACTIVE ON)
+            list(LENGTH _ppu_fast_in _n_fast)
+            message(STATUS "lifted PPU chunks: ${_n_fast} files rewritten with ppu_opt.py (-DGT5P_PPU_FAST=OFF to disable)")
+        endif()
+    endif()
+endif()
+
 # Guest loads and stores inline in the lifted chunks (plan-30fps step 5a).
 # ppu_vm_inline.h is force-included ahead of the generated ppu_recomp.h and
 # turns each vm_read*/vm_write* call into a range test and a byte-swapped
@@ -208,7 +249,7 @@ message(STATUS "lifted PPU chunks: ${N_CHUNKS}")
 # race render thread's CPU (14.1 -> 5.8 ms a frame inline). The exe is about
 # 176 MB instead of 97. -DGT5P_VM_INLINE=OFF builds the old way.
 option(GT5P_VM_INLINE "Inline guest memory access in the lifted PPU code" ON)
-if(GT5P_VM_INLINE)
+if(GT5P_VM_INLINE AND NOT GT5P_PPU_FAST_ACTIVE)
     set(GT5P_VM_INLINE_H "${PS3RECOMP_DIR}/runtime/ppu/ppu_vm_inline.h")
     if(MSVC)
         set_source_files_properties(${GENERATED_SOURCES} PROPERTIES

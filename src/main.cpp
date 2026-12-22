@@ -77,6 +77,8 @@ uint32_t vm_read32(uint64_t addr);
 extern uint32_t ppu_hle_inject_base;      /* HLE-visible GCM window base */
 uint32_t ppu_prof_resolve_host(void* ra);  /* host RIP -> guest function addr */
 void ppu_ww_dump_tail(void);              /* PPU_WWATCH_TAIL ring, if armed */
+void ppu_st_flags_start(void);            /* ppu_fast.h store-flag table below vm_base */
+void ppu_fast_check(void);                /* validate ppu_fast assumptions */
 int  ppu_stwcx32(uint64_t ea, uint32_t expected, uint32_t val);
 void ps3_indirect_call(ppu_context* ctx);
 void ps3_hle_call(unsigned nid, ppu_context* ctx);
@@ -1267,6 +1269,8 @@ int main(int argc, char* argv[])
         return EXIT_FAILURE;
     }
     printf("[GT5P] VM initialised (base=%p)\n", (void*)vm_base);
+    ppu_st_flags_start();
+    ppu_fast_check();
 
     vm_commit(0, 0x10000);                                   /* null-page guard  */
     vm_commit(GT5P_GCM_CTRL_BASE, GT5P_GCM_CTRL_SIZE);
