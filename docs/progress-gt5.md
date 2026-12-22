@@ -57,7 +57,7 @@
   | Monza on 4 cores, 4 threads (affinity 55) | 40.58 FPS, p99 42.9 ms | **42.97 FPS (+5.9%)**, p99 39.2 ms |
   | Monza on 4 cores, 8 threads (affinity FF) | 46.08 FPS, p99 42.5 ms | 46.39 FPS (+0.7%, inside the noise), p99 43.9 ms |
 
-  Three pairs a row. The game's frame thread `gFKsE` went from 8.90 to 5.18 ms and the simulation thread `9qstY` from 8.71 to 5.38 ms. A fast PC gains nothing in FPS because these threads are not its limit; a 4-thread PC does. No dropped frames. Still to do before it can be the default: the same on 02.11, and a long stability run.
+  Three pairs a row. The game's frame thread `gFKsE` went from 8.90 to 5.18 ms and the simulation thread `9qstY` from 8.71 to 5.38 ms. A fast PC gains nothing in FPS because these threads are not its limit; a 4-thread PC does. No dropped frames. Still to do before it can be the default: the same on 02.11, and a long stability run. (2026-12-23: 02.11 did not compile with the rewriter at first. A function `guest_eh_patch.py` put a catch site in kept the plain `ctx` in its body but not in the header. Fixed; `ppu_opt_check.py` on the 02.11 lift: 9,000 functions, 216,000 runs, 0 differ.)
 - **SPU helpers:** SIMD versions of the lifter's helpers (rollback: build with `SPU_INT_SCALAR`), and no 2 KB register copy around the job manager's interrupt handler, which saves the registers itself (`SPU_IRQ_REGCOPY=1` copies as before, `=2` checks: 0 mismatches). `PS3_EVT_DESTROY_DRAIN=0` restores the old event queue destroy.
 - **SPU dispatch gate (`SPU_GATE`), not kept:** correct offline over 4,096 states, but no gain in two game runs (W0 0.997/1.015, W1 0.982/0.971, W2 0.957/1.031, W6 1.03/1.04 of the time without it). Kept as a patch in `patches/experiments/spu-gate/`.
 

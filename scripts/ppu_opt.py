@@ -913,6 +913,9 @@ def worker(conn, files, out, natives, jumps, strict, so):
                 return
             mine.append((p, s, fs))
             calls_jumps |= {int(m[1], 16) for m in re.finditer(r"\bgt5p_orig_func_([0-9A-F]{8})", s)}
+            # a function guest_eh_patch.py put a catch site in: write_file keeps the plain ctx there, so must the header
+            for e in re.finditer(r"= gt5p_eh_arm\(", s):
+                calls_jumps.add(int(re.match(r"\nvoid func_([0-9A-F]{8})\(", s[s.rindex("\nvoid func_", 0, e.start()):])[1], 16))
             hooks += h
             raw |= w
             vscr = vscr or "ctx->vscr = " in s
@@ -1004,7 +1007,7 @@ def rewrite(gdir, out, natives, jobs, strict, so=False):
     n = min(n, len(files))
     files.sort(key=lambda p: -os.path.getsize(p))
     share = [files[i::n] for i in range(n)]
-    jumps = set()                       # filled in from what setjmp_patch.py renamed
+    jumps = set()                       # filled in from what setjmp_patch.py renamed and guest_eh_patch.py patched
     procs = []
     for sh in share:
         here, there = mp.Pipe()
