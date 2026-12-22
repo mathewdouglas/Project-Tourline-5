@@ -1,5 +1,19 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-23, 02.11 with the PPU rewriter: +8.5% on 4 cores; event wait mode 5 gives nothing; ray tracing works there.**
+
+- **Rewriter (`GT5P_PPU_FAST`) on 02.11,** own fresh PGO profile (0 stale, 21 functions without data), against the v0.8.0 build. Crowded Monza, three runs each, order rotated. The new build also has the controls check fix.
+
+  | Monza, 02.11 | v0.8.0 | Rewriter | Rewriter, `PS3_USLEEP_SYNCWAIT=5` |
+  | --- | --- | --- | --- |
+  | Uncapped | 72.8 FPS, p99 27.2 ms | 73.3 FPS, p99 25.7 ms | 73.5 FPS, p99 26.1 ms |
+  | Capped | 59.17 FPS, p99 30.1 ms | 59.56 FPS, p99 30.6 ms | 59.45 FPS, p99 30.7 ms |
+  | 4 cores, 4 threads (affinity 55) | 40.8 FPS, p99 40.3 ms | **44.3 FPS (+8.5%)**, p99 39.1 ms | 44.0 FPS, p99 38.4 ms |
+
+  On 4 cores it won all three rounds; the other rows are inside the noise. No crash or guest exception in 28 runs. A 55-minute race on each engine comes before it can be the default.
+- **`PS3_USLEEP_SYNCWAIT=5` stays off:** no gain over the default. It timed out about 17 times for each wake, with "row already done" 0 every time, so no wake is missed: the SPU work is simply still running. The earlier +10.9% for mode 4 (two pairs, 0.6.1) did not show here with mode 5; mode 4 itself was not run again.
+- **Ray tracing on 02.11 (one run each, capped, 720p with a 640x360 trace):** RT Full and RT Standard start and draw correctly at Monza, about 0.3-0.4 ms on the walker, 1.2-1.7 ms GPU for the pass. `RSX_RT_DEBUG=7` is green on road, walls and posts, with foliage, fences and the far road differing. RT Full ran at 52.7 FPS against 59.6 without; RT Standard at 58.3.
+
 **2026-12-23, A 3-8 ms stall ten times a second came from the port's own controls check (`GT5P_CONTROLS_RANGE_CACHE=0` restores it); splitting the replay further is dropped.**
 
 - **Symptom:** with the frame cap off, one frame setup about every 100 ms took 3-8 ms longer on the replay thread. `RSX_HITCH_SETUP_MS=1.5` with `RSX_HITCH_LOG` now splits the "write-back" step and times each `GetWriteWatch` call: one call over 64 pages took up to 8 ms, against 0.04 ms normally, for the same work. `RSX_RT_EVICT_WW=0` only moved the stall to the next such call.
