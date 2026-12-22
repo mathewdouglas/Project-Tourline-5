@@ -87,6 +87,17 @@ int main(){
  fixture();profile_ready=false;before.assign(vm_base,vm_base+0x40000);CHECK(gt5p_modern_controls_request(1));poll();CHECK(std::equal(before.begin(),before.end(),vm_base));
  enabled=false;CHECK(!gt5p_modern_controls_request(1));
 #ifdef _WIN32
+ /* Every range a poll reads is remembered wherever it starts in its page or
+  * 64 KB block, so later polls make no VirtualQuery; bad ranges are not. */
+ { uint8_t* old=vm_base; vm_base=(uint8_t*)VirtualAlloc(nullptr,0x60000,MEM_RESERVE,PAGE_READWRITE);
+   CHECK(vm_base && VirtualAlloc(vm_base+0x20000,0x20000,MEM_COMMIT,PAGE_READWRITE));
+   memset(known_pages,0,sizeof known_pages);
+   CHECK(!known(0x25004,16) && range(0x25004,16) && known(0x25004,16));
+   CHECK(!known(0x33ff8,16) && range(0x33ff8,16) && known(0x33ff8,16));
+   CHECK(!known(0x24ffc,8));                      /* below the page asked about: unknown */
+   CHECK(!range(0x3fff8,16) && !known(0x40000,8)); /* runs into uncommitted memory */
+   CHECK(!range(0x45000,8) && !known(0x45000,8));
+   VirtualFree(vm_base,0,MEM_RELEASE); vm_base=old; }
  _putenv_s("GT5P_NATIVE_CONTROLS","0");gt5p_controls_install();CHECK(gt5p_modern_controls_state()==-2 && !gt5p_modern_controls_request(1));
  _putenv_s("GT5P_NATIVE_CONTROLS","");_putenv_s("PAD_CONTROLS_POLISH","0");gt5p_controls_install();CHECK(gt5p_modern_controls_state()==-2 && !gt5p_modern_controls_request(1));
  _putenv_s("PAD_CONTROLS_POLISH","");

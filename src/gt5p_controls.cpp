@@ -50,14 +50,37 @@ constexpr uint8_t button_keys[4]={10,12,25,26};
 constexpr uint8_t modern[4]={9,10,5,4};
 constexpr uint8_t defaults[4]={4,5,10,9};
 struct Mapping { uint32_t analog[4]{},button[4]{}; };
+bool off(const char* key){const char* e=getenv(key);return e && !strcmp(e,"0");}
+#ifdef _WIN32
+/* 4 KB pages of guest memory a query found readable. VirtualQuery walks to
+ * the end of a region, which takes milliseconds in GT5's large ones and holds
+ * the process's memory lock meanwhile: polled ten times a second, it stalled
+ * the replay thread's GetWriteWatch 3-8 ms each time. A page released later
+ * is recommitted as zeros by the port's fault handler, so a stale entry reads
+ * as "no mapping". Under mapping_mu. GT5P_CONTROLS_RANGE_CACHE=0: query always. */
+uint8_t known_pages[(1u<<20)/8];
+bool known(uint32_t a,uint32_t bytes) {
+ for(uint32_t b=a>>12;b<=(a+bytes-1)>>12;b++)if(!(known_pages[b>>3]>>(b&7)&1))return false;
+ return true;
+}
+#endif
 bool range(uint32_t a,uint32_t bytes) {
  if(!vm_base || a<0x10000 || a>=0xf0000000 || !bytes || bytes>0xf0000000u-a)return false;
 #ifdef _WIN32
+ static const bool cache=!off("GT5P_CONTROLS_RANGE_CACHE");
+ if(cache && known(a,bytes))return true;
  uintptr_t p=(uintptr_t)vm_base+a,end=p+bytes;
  while(p<end) {
   MEMORY_BASIC_INFORMATION m{};
   if(!VirtualQuery((void*)p,&m,sizeof m) || m.State!=MEM_COMMIT || (m.Protect&(PAGE_NOACCESS|PAGE_GUARD)))return false;
-  uintptr_t next=(uintptr_t)m.BaseAddress+m.RegionSize;if(next<=p)return false;p=next;
+  uintptr_t next=(uintptr_t)m.BaseAddress+m.RegionSize;if(next<=p)return false;
+  if(cache) {
+   /* The answer covers the page asked about up to the region's end: keep the
+    * rest of this 64 KB, so neighbouring vectors need no query of their own. */
+   uint32_t k=(uint32_t)(p-(uintptr_t)vm_base)>>12,last=(a+bytes-1)>>12|15u;
+   for(;k<=last && ((uintptr_t)vm_base+((uintptr_t)(k+1)<<12))<=next;k++)known_pages[k>>3]|=(uint8_t)(1u<<(k&7));
+  }
+  p=next;
  }
 #endif
  return true;
@@ -131,7 +154,6 @@ void get_hook(ppu_context* c){std::lock_guard<std::recursive_mutex> lock(mapping
 void set_hook(ppu_context* c){std::lock_guard<std::recursive_mutex> lock(mapping_mu);setter(c);profile_ready.store(true,std::memory_order_release);next_sample={};poll();}
 void load_hook(ppu_context* c){std::lock_guard<std::recursive_mutex> lock(mapping_mu);loader(c);profile_ready.store(true,std::memory_order_release);next_sample={};poll();}
 void save_hook(ppu_context* c){std::lock_guard<std::recursive_mutex> lock(mapping_mu);poll();saver(c);}
-bool off(const char* key){const char* e=getenv(key);return e && !strcmp(e,"0");}
 }
 int gt5p_modern_controls_state(){return mapping_state.load(std::memory_order_acquire);}
 bool gt5p_modern_controls_pending(){return request.load(std::memory_order_acquire)>=0;}

@@ -1,5 +1,20 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-23, A 3-8 ms stall ten times a second came from the port's own controls check (`GT5P_CONTROLS_RANGE_CACHE=0` restores it); splitting the replay further is dropped.**
+
+- **Symptom:** with the frame cap off, one frame setup about every 100 ms took 3-8 ms longer on the replay thread. `RSX_HITCH_SETUP_MS=1.5` with `RSX_HITCH_LOG` now splits the "write-back" step and times each `GetWriteWatch` call: one call over 64 pages took up to 8 ms, against 0.04 ms normally, for the same work. `RSX_RT_EVICT_WW=0` only moved the stall to the next such call.
+- **Cause:** a temporary sampler (not kept) found the guest thread `9ZWAM` inside `VirtualQuery` in about half of the 60 stalls sampled. `gt5p_controls.cpp` finds the game's button mapping every 100 ms and called `VirtualQuery` for each range it read. A likely reason for the cost is that the query walks to the end of GT5's large regions while holding the process's memory lock (not traced: kernel tracing needs administrator rights). `GT5P_NATIVE_CONTROLS=0` removed the stalls, which confirms the source.
+- **Not the cause:** the DXGI memory query, the zpass counts, the large readbacks, the profiler view (`GT5P_PROFVIEW=0`: 202 stalls, as without it).
+- **Fix:** pages a query found readable are remembered. A first version kept 64 KB blocks and rarely remembered anything, because `VirtualQuery` reports a region from the page asked about, not from its real start; its three-pair comparison showed no change in p99 and is void. `scripts/test/modern_controls.py` now covers this.
+
+  | Time trial, uncapped, one run each, with the hitch log on | FPS | p99 | Stalls of 2 ms or more in the readback step |
+  | --- | --- | --- | --- |
+  | Without the fix (two runs) | 178.0, 179.1 | 11.5, 11.5 ms | 202, 181 |
+  | With the fix (two runs) | 186.0, 188.1 | 7.4, 7.4 ms | 2, 1 |
+
+  An alternating comparison without the log, also at Monza, is running.
+- **Submitting the replay in more pieces, not built:** moving the existing single split changes nothing measurable (three runs each, rewriter build with PGO). Time trial: none 187.1, default 189.1, at draw 430 189.1 FPS. Monza: none 71.8, default 73.4, at 1400 70.8, at 1700 71.6 FPS, while single runs of one setting ranged from 66.8 to 77.5, so a small effect there could be hidden. Overlapping whole frames depended on this test showing the GPU wait as the limit, so it is left out too.
+
 **2026-12-22, Ray tracing Stage 1: hardware ray tracing starts again, sees the whole scene, and costs the walker 0.13 ms (`RSX_RT_FIX=0`, `RSX_RT_MESH=0`).**
 
 - **v0.8.0's hardware ray tracing never ran.** Its trace shader used two undeclared names, so RT Shadows, Standard and Full all fell back to the screen-space effect. Fixed. `scripts/test/rt_shaders.py` now compiles every built-in ray tracing shader offline, and F1 and the F8 report say what is running, or why it is not.

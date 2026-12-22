@@ -11,6 +11,7 @@ versions follow [SemVer](https://semver.org/).
 - **Ray traced shadows and reflections missed about half of the scene:** all of it is traced now, and with far less work for the CPU. Rollback: `RSX_RT_MESH=0`.
 - **See-through fences and foliage no longer cast solid shadows with ray tracing on** (rollback: `RSX_RT_CUTOUT=0`), the rear-view mirror keeps its own picture, and the sun's shadows have realistic edges.
 - **The `RSX_RT_*` tuning switches had no effect.**
+- **A short stall about ten times a second**, most visible with the frame rate uncapped: the check for the game's Modern controls setting blocked the graphics thread for 3-8 ms each time. Rollback: `GT5P_CONTROLS_RANGE_CACHE=0`.
 
 ### Changed
 
