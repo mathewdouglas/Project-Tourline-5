@@ -50,7 +50,8 @@
 #include "gt5p_cockpit_fov.h"
 #include "gt5p_debug_export.h"
 extern "C" { int gt5p_ai_driver_available(void); int gt5p_ai_driver_on(void); void gt5p_ai_driver_set(int on);  /* gt5p_ai_driver.cpp */
-void gt5p_debug_toast(const char* msg); }
+int gt5p_ai_driver_ready(void);
+void gt5p_key_toast(const char* msg);  /* gt5p_shaderbusy.cpp */ }
 #include "gt5p_glyphs.h"
 #include "gt5p_keymap.h"
 #include "gt5p_garage_repair.h"
@@ -2657,7 +2658,11 @@ void game_speed_poll(bool game_fg, uint32_t pad_down)
     const uint32_t pad_mask = (uint32_t)(s_speed_pad > 0 ? s_speed_pad : 0);
     const bool hit_key = key_now && !key_was;
     const bool hit_pad = pad_mask != 0 && (pad_down & pad_mask) != 0;
-    if ((hit_key || hit_pad) && game_fg && !s_open && !s_quit) set_game_speed(g_gt5p_game_speed % 3 + 1);
+    if ((hit_key || hit_pad) && game_fg && !s_open && !s_quit) {
+        set_game_speed(g_gt5p_game_speed % 3 + 1);
+        const LONG now_x = g_gt5p_game_speed;
+        gt5p_key_toast(now_x == 1 ? "Game speed: 1x (normal)" : now_x == 2 ? "Game speed: 2x" : "Game speed: 3x");
+    }
     key_was = key_now;
 }
 
@@ -3181,7 +3186,9 @@ DWORD WINAPI ui_thread(LPVOID)
                 InterlockedCompareExchange(&s_speed_key, 0, 0) != vk) {
                 const int on = !gt5p_ai_driver_on();
                 gt5p_ai_driver_set(on);
-                gt5p_debug_toast(on ? "AI driver: on" : "AI driver: off");
+                gt5p_key_toast(!on ? (s_in_race ? "AI driver: off, you drive" : "AI driver: off") :
+                               !s_in_race ? "AI driver: on when you race" :
+                               gt5p_ai_driver_ready() ? "AI driver: on" : "AI driver: not in this race");
             }
             ai_was = now;
         }

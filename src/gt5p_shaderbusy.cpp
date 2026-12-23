@@ -423,7 +423,7 @@ void create(Badge& b, HINSTANCE inst)
         else if (&b == &s_main) { b.w = 236; b.h = 34; }
         else if (&b == &s_pre) { b.w = 210; b.h = 30; }
         else if (&b == &s_speed) { b.w = 104; b.h = 30; }
-        else if (&b == &s_dbg) { b.w = 196; b.h = 30; }
+        else if (&b == &s_dbg) { b.w = 236; b.h = 30; }
     }
     WNDCLASSW wc = {};
     wc.lpfnWndProc = wndproc; wc.hInstance = inst;
@@ -510,17 +510,30 @@ DWORD WINAPI badge_thread(LPVOID)
 
 }  // namespace
 
-/* Show a short top-right toast when a debug report is exported (GT5P_DEBUG_TOAST=0 disables). */
-extern "C" void gt5p_debug_toast(const char* msg)
+static void toast(const char* msg)
 {
-    const char* e = getenv("GT5P_DEBUG_TOAST");
-    if (e && e[0] == '0') return;
     AcquireSRWLockExclusive(&s_dbg_lk);
     if (msg && *msg) MultiByteToWideChar(CP_UTF8, 0, msg, -1, s_dbg_buf, 95);
     else wcscpy(s_dbg_buf, L"Debug report saved");
     s_dbg_buf[95] = 0;
     ReleaseSRWLockExclusive(&s_dbg_lk);
     s_dbg_until = GetTickCount64() + 2600;
+}
+
+/* Show a short top-right toast when a debug report is exported (GT5P_DEBUG_TOAST=0 disables). */
+extern "C" void gt5p_debug_toast(const char* msg)
+{
+    const char* e = getenv("GT5P_DEBUG_TOAST");
+    if (e && e[0] == '0') return;
+    toast(msg);
+}
+
+/* What a hotkey just did (F2 speed, F7 AI driver), in the same toast. GT5P_KEY_TOAST=0 disables. */
+extern "C" void gt5p_key_toast(const char* msg)
+{
+    static int on = -1;
+    if (on < 0) { const char* e = getenv("GT5P_KEY_TOAST"); on = !(e && e[0] == '0'); }
+    if (on) toast(msg);
 }
 
 /* The settings page switches them while running. */

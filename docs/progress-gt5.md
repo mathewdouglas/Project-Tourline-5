@@ -9,7 +9,8 @@
 - **Checked on 01.04, High Speed Ring, 16 cars:** the AI drove for 86 s, stayed in the pack and went from 8th to 6th. In a second race it changed every 15 s: without input the car ran wide to 16 mph, then the AI brought it back to the line and sped up again.
 - **Checked on 02.11, Monza, 16 cars:** the AI drove 37 s, braked for the chicane, kept to the line and went from 8th to 4th. It was built from a separate test folder with this branch's source.
 - **Tests:** `gt5boot.ps1 -Monza` and the release gate's `monza_104` and `monza_211` now let the AI drive (`GT5P_AI_DRIVER=0` for the old lone car). The gate falls back to the lone car when a build or stored baseline in the comparison has no AI driver. **New Monza figures cannot be compared with earlier ones**, and a gate run against the stored baseline stays with the lone car until that baseline is recorded again. The soak and the few-CPU scenes keep the lone car, because their limits were set with it.
-- **Not checked:** a pit stop, a whole race to the results and prizes, two-player races, online, a real key press (the runs used the switches above).
+- **Not checked:** a pit stop, a whole race to the results and prizes, two-player races, online.
+- **Messages for `F2` and `F7`** (`GT5P_KEY_TOAST=0` turns them off), in the debug report's toast at the top right: the new game speed, also back at 1x, and who drives. Checked on 01.04 with real key presses during a load and in a race: seven presses, seven correct messages, and the driver and the speed followed each time.
 
 **2026-12-23, issue #128 (i5-10400F, RTX 3060, 01.04 on 0.8.0): in traffic, replay and the GPU take turns.**
 
