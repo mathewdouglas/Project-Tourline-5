@@ -1,15 +1,16 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
-**2026-12-24, open: the GPU hung at a race start in 2 of 25 runs of 02.11, never in a release.** `DXGI_ERROR_DEVICE_HUNG`, within the first second of the race, on builds with `RSX_FRAMES_IN_FLIGHT=2` (0.8.1 waits for the GPU between frames). The breadcrumbs (`RSX_DRED=1`) show a page fault at 0x309BF1000, with one live and seven freed resources at that address. The cause is not known. Four real faults were found on the way and fixed; none is shown to be the cause:
+**2026-12-24, open: the GPU hung at a race start in 2 of 37 runs of 02.11, never in a release.** `DXGI_ERROR_DEVICE_HUNG`, within the first second of the race, on builds with `RSX_FRAMES_IN_FLIGHT=2` (0.8.1 waits for the GPU between frames). The breadcrumbs (`RSX_DRED=1`) show a page fault at 0x309BF1000, with one live and seven freed resources at that address. The cause is not known. Four real faults were found on the way and fixed; none is shown to be the cause:
 
 | Fault | Rollback |
 | --- | --- |
 | The depth copy of a multisampled scene was drawn with the shader interpreter's root signature when the draw before had used it (D3D12 error 201, seen with `D3D12_DBG=1` at every race start, while pipelines are still built) | `RSX_DEPTH_COPY_SIG=0` |
 | Unused texture staging was given up before the release list was emptied, so it could be freed while the frame before still copied from it. Not seen to happen in the 8 runs that logged it | `RSX_TEX_SWEEP_LATE=0` |
-| A wait inside a frame left the next frame fence at a value already reached. Both hangs were in the 8 runs before this fix, none in the 17 after it, which is not enough to tell | `RSX_FRAME_FENCE_NEW=0` |
+| A wait inside a frame left the next frame fence at a value already reached | `RSX_FRAME_FENCE_NEW=0` |
 | The old font atlas was freed at once, although the other thread can bind one after the check that makes such a frame wait | none: it now goes through the release list |
 
-- **Runs without a hang:** all 17 with the fence fix: 12 alternating the old and new staging order, 3 with an 8 MB texture pool, 2 under the debug layer, which reports no resource freed while in use.
+- **Both hangs were in the first build tried, in 8 runs.** The builds after it had none in 29. That is not because of the three fixes with a switch: nine of those runs had all three off, on the setup that had hung. What is left is the atlas change, resetting the state after the depth copy, or chance.
+- **Ruled out as the only cause:** the depth copy fault also happens without overlapping frames, and with the interpreter forced on for every draw a race ran through with the old code. The debug layer reports no resource freed while in use, and with the fix no error at all.
 - **New for the next one:** with `RSX_DRED=1` every texture, target and staging buffer has a name with the frame it was made and freed in, and the report lists the last 16 submissions. `D3D12_DBG=2` turns on GPU-based validation.
 
 **2026-12-24, 4 logical CPUs: four renderer fast paths are on there too, 42.7 to 48.6 FPS.** `RSX_PACKET_STATE`, `RSX_TS_HASH`, `RSX_IX_FAST` and `RSX_VCB_WB` were off with up to four CPUs because they had lost there. That was before the lanes shared the PPU cores; now they win. Rollback: set each to `0`.
