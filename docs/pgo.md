@@ -152,13 +152,19 @@ profile-guided. The profile is one more private input, like the ELF: the clean
 clone's own `scripts\pgo\pgocc.py` compiles everything with it, and
 `release.ini` in the ZIP records its SHA-256 (`pgo_profile_sha256`).
 
-Make the profile from the release's sources:
+Releases use `scripts/release/release.py`, which does all of this in order
+([release-process.md](release-process.md)). By hand, make the profile from the
+release's sources:
 
 1. Check out the release tag in a development checkout. Its `generated\` must
    be the tag's lift with every post-lift step applied. `pgo.py gen` and
    `use` refuse a lift that misses one.
 2. `pgo.py gen`, `play`, `merge` (about 25 minutes).
 3. `clean_build.py --private <checkout> --work <new folder> --profile <checkout>\scratch\pgo\gt5.profdata`.
+
+`clean_build.py --prepare-only` makes a folder where `pgo.py gen`, `play` and
+`merge` can run without compiling the ordinary build first, and
+`--from-prepared --profile ...` then builds that same folder.
 
 `clean_build.py` reads clang's per-function warnings from the build log
 (`build.log` in the work folder):

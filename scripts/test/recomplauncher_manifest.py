@@ -32,6 +32,11 @@ ACCEPTED = {
     ('input', 'trigger_curve'): {0, 1, 2},
     ('audio', 'output'): {'stereo', '5.1', '7.1', 'auto'},   # read_audio_output()
     ('performance', 'frame_cap'): {30, 60},                  # read_frame_cap()
+    ('video', 'ray_tracing'): {'off', 'ao', 'full', 'rt_shadows', 'rt_standard', 'rt_full'},
+    ('video', 'rt_quality'): {'performance', 'balanced', 'ultra'},
+    ('input', 'adaptive_triggers'): {False, True, 'responsive'},
+    ('input', 'adaptive_trigger_strength'): {'low', 'medium', 'strong'},
+    ('game', 'language'): {'english', 'japanese', 'french', 'spanish', 'portuguese', 'portuguese_br'},
 }
 BOOLEAN = {True, False}
 
@@ -44,6 +49,8 @@ resolution = "1080p"
 aspect = "16:9"
 window = "windowed"
 msaa = 4
+ray_tracing = "off"
+rt_quality = "performance"
 vsync = true
 vrr = false
 shader_cache = true
@@ -64,6 +71,7 @@ button_prompts = "auto"
 trigger_deadzone = 0
 trigger_curve = 0
 adaptive_triggers = false
+adaptive_trigger_strength = "strong"
 trigger_rumble = false
 sdl_rumble = false
 
@@ -71,7 +79,10 @@ sdl_rumble = false
 cross = "Z"
 
 [game]
+language = "english"
 skip_movie = false
+motion_blur = true
+depth_of_field = true
 smooth_colour = true
 anisotropy = 16
 

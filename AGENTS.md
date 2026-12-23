@@ -198,17 +198,20 @@ mis-attribute work; treat them as a place to look, not proof.
 
 ## Release
 
+`scripts/release/release.py` runs steps 2 to 4 and goes on where it stopped.
+See [docs/release-process.md](docs/release-process.md).
+
 1. Set the version in `CMakeLists.txt`, and write the CHANGELOG entry and
    `docs/release-notes-<version>.md` first: the ZIP carries the changelog.
-2. Make PGO profiles from the release's own sources, for both engines.
-3. Run the release gate, unless the user skips it.
-4. Tag `v<version>` on the user's go. Build from the tag with
-   `scripts/release/clean_build.py`: 2.11 with `--engine-only`, then 01.04 with
-   `--build-211 --elf-211`.
-5. Scan the ZIP (`--vt-key-file` or `scripts/release/vt.py scan`) before
-   publishing. Upload only release files. See
-   [docs/release-av.md](docs/release-av.md).
-6. Publish on the user's go.
+   Commit and push.
+2. `release.py --ref HEAD --until freeze`: clean lift, every shader, launcher
+   tests, instrumented build and a short race per engine. Look at the shots. A
+   fix after this point is a new commit and a new run.
+3. `release.py --ref HEAD`: fresh PGO profiles for both engines, final builds,
+   ZIP, release gate and virus scan ([docs/release-av.md](docs/release-av.md)).
+   Skip or accept a failed gate or scan only when the user says so (`--accept`).
+4. It stops with the tag and publish commands. Tag the built commit, and
+   publish, on the user's go. Upload only release files.
 
 ## Current defaults worth knowing
 
@@ -282,6 +285,7 @@ workloads 4 to 6: car geometry, the stage feeding it, and scene processing.
 | Photorealistic ray tracing | [plan-photoreal-rt.md](docs/plan-photoreal-rt.md) |
 | SPU and scene work | [spu-codegen.md](docs/spu-codegen.md), [dma-fastpaths.md](docs/dma-fastpaths.md), [v035-scene-producer-contract.md](docs/v035-scene-producer-contract.md), [w4-whole-job-contract.md](docs/w4-whole-job-contract.md) |
 | Scheduling | [diagnosis-m128.md](docs/diagnosis-m128.md), [w6-scheduling-reentry.md](docs/w6-scheduling-reentry.md), [cwake-prototype.md](docs/cwake-prototype.md) |
+| Releases | [release-process.md](docs/release-process.md), [release-av.md](docs/release-av.md) |
 | Benchmarks | [replay-benchmark.md](docs/replay-benchmark.md), [release-gate.md](docs/release-gate.md) |
 | Audio, wheels, controls, renderer errors | [audio.md](docs/audio.md), [wheels.md](docs/wheels.md), [modern-controls.md](docs/modern-controls.md), [renderer-errors.md](docs/renderer-errors.md) |
 
