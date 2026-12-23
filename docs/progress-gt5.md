@@ -1,5 +1,25 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-24, the page before a race at 60 FPS moves at the right speed.** 01.04, High Speed Ring, a shot a second for 48 s with `GT5P_GAME_30FPS` 0 and 1: loading bar, fade and camera path are at the same place at the same time. Dealers, Photo Mode and 02.11 were not compared this way.
+
+**2026-12-24, frames in flight without ray tracing: a clear gain at 4K, a small one at 1440p. On 8 threads two reflection faces give about 5%; more car workers and no triangle cull give nothing.** 01.04, crowded Monza, `release/0.8.2` without PGO, uncapped, AI driving, three alternating runs each. Race clock 99.8 to 99.9% throughout.
+
+| Setting | FPS, each run | Mean | p99, ms | Frames over 25 ms |
+| --- | --- | --- | --- | --- |
+| 2160p, overlap | 51.1, 55.0, 55.0 | 53.7 | 29.4 | 37 |
+| 2160p, `RSX_FRAMES_IN_FLIGHT=1` | 44.4, 44.1, 36.9 | 41.8 | 33.4 | 143 |
+| 1440p, overlap | 65.0, 67.6, 64.3 | 65.7 | 27.9 | 19 |
+| 1440p, `RSX_FRAMES_IN_FLIGHT=1` | 60.6, 62.5, 61.7 | 61.6 | 25.4 | 9 |
+| 1080p, `GT5P_CPU_MASK=FF` | 54.5, 54.1, 56.5 | 55.0 | 30.3 | 52 |
+| the same, `GT5P_CAR_WORKERS=5` | 53.4, 53.7, 55.5 | 54.2 | 31.7 | 62 |
+| the same, `GT5P_CAR_WORKERS=6` | 55.0, 54.1, 54.0 | 54.4 | 31.8 | 63 |
+| the same, `GT5P_REFLECT_FACES=2` | 57.6, 57.3, 57.7 | 57.5 | 28.4 | 29 |
+| the same, `GT5P_W4_TRI_CULL=0` | 48.7, 55.2, 55.7 | 53.2 | 30.4 | 58 |
+
+- The third 2160p run without the overlap was slow for a reason not found; without it the mean is 44.2, and the gain 21% instead of 28%.
+- At 1440p the mean is 7% better but the slowest frames are 2.5 ms longer.
+- Two reflection faces are already a step of automatic detail, so the default stays at the game's own.
+
 **2026-12-24, combined test of `release/0.8.2` (dd305cd, i5-12400F + RTX 4060, no PGO): 32 runs, no crash, no GPU hang, no picture fault seen.** 18 of them with `RSX_DRED=1` and the overlap on or off by its new rule.
 
 - **Page before a race with automatic detail (`GT5P_CPU_MASK=55`, `GT5P_LOAD_LOG=1`):** the game holds 30 FPS there for about 4 s after the race screen is up, on both versions; automatic detail now leaves those out and starts at the race.

@@ -5,6 +5,8 @@ versions follow [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.8.2] - 2026-12-24
+
 ### Added
 
 - **Automatic save backups (`01.04` and `2.11`):** starting the game with `tourline5.exe` first copies your career save if it changed since the last backup. The newest 10 backups are kept, plus one a day for up to 7 days. **Restore a save.cmd** puts one back, and backs up the save it replaces first. `PT5_SAVE_BACKUPS=<n>` changes how many are kept; `0` turns backups off.
@@ -21,7 +23,7 @@ versions follow [SemVer](https://semver.org/).
 - **A little less work for the graphics card (`01.04` and `2.11`):** glass, haze and similar effects copy only the part of the picture they need, and built-in graphics no longer copy each frame's data twice. Rollback: `RSX_SELF_BOX=0` and `RSX_VRAM_FRAME=1`.
 - **Automatic detail is on by default (`01.04` and `2.11`):** when a race cannot hold the frame rate, car detail, reflections and at last the mirror and car shadows are lowered step by step, and come back when there is room. A race starts at the level the last one settled at. Off: `F1` or `GT5P_AUTO_DETAIL=0`.
 - **Shorter loading:** on `01.04` a race starts about 5 seconds sooner (Monza, 16 cars: 27 to 29 s instead of 32). On both versions the start-up logos end as soon as the game is ready. Rollback: `GT5P_FAST_LOAD=1`, `GT5P_LOGOS=1`.
-- **Faster when the graphics card is the limit (`01.04` and `2.11`):** the processor now prepares the next frame while the card still draws the one before, instead of taking turns. Crowded Monza with RT Full at 1440p and DLSS Quality: 46.7 to 56.0 FPS on an RTX 4060. Used with ray tracing on or a resolution above 1080p, where the card is the limit; not while Frame Generation is on, or with four or fewer CPU threads. Known issue: in testing, the graphics driver stopped responding twice at a race start with this on, and the cause is not confirmed. If the game closes with a graphics device error, set `RSX_FRAMES_IN_FLIGHT=1` to turn it off (`2` uses it everywhere).
+- **Faster when the graphics card is the limit (`01.04` and `2.11`):** the processor now prepares the next frame while the card still draws the one before, instead of taking turns. Crowded Monza on an RTX 4060: 46.7 to 56.0 FPS with RT Full at 1440p and DLSS Quality; without ray tracing about 44 to 54 FPS at 4K and 62 to 66 at 1440p. Used with ray tracing on or a resolution above 1080p, where the card is the limit; not while Frame Generation is on, or with four or fewer CPU threads. Known issue: in testing, the graphics driver stopped responding twice at a race start with this on, and the cause is not confirmed. If the game closes with a graphics device error, set `RSX_FRAMES_IN_FLIGHT=1` to turn it off (`2` uses it everywhere).
 - **Ray tracing looks better (`01.04` and `2.11`):** the showroom has traced shadows with the game's own light, reflections are drawn at the full resolution without the regular bars, and things that leave the picture keep casting their shadows. Turning wheels keep the game's own look. Rollback: `RSX_RT_PROGRAM_LIGHT=0`, `RSX_RT_REFL_FULL=0`, `RSX_RT_KEEP=0`, `RSX_RT_WHEELS=0`.
 - **Screens the game holds at 30 FPS run at up to 60 (`01.04` and `2.11`):** dealers, the page before a race and Photo Mode. While automatic detail is on, a page or Photo Mode reached from inside a race keeps 30. Rollback: `GT5P_GAME_30FPS=1`.
 

@@ -34,7 +34,7 @@ This tree continues [Tourline Prologue](https://github.com/mathewdouglas/Tourlin
 
 ### With the player download
 
-1. Download the latest player ZIP (`project-tourline-5-v0.8.1-windows-x64.zip`) from [Releases](https://github.com/mathewdouglas/Project-Tourline-5/releases) and extract it anywhere, keeping the folder together.
+1. Download the latest player ZIP (`project-tourline-5-v0.8.2-windows-x64.zip`) from [Releases](https://github.com/mathewdouglas/Project-Tourline-5/releases) and extract it anywhere, keeping the folder together.
 2. Run **tourline5.exe**. Keep the default storage folder (`%LOCALAPPDATA%\ProjectTourline5`) or choose an empty folder (including an external SSD). Saves, settings, and shader caches live there.
 3. Select your extracted GT5 disc folder (the one containing `PS3_GAME`).
 4. Choose **Prepare from my disc (recommended)**. Setup downloads the pinned official RPCS3 build, installs the 01.04 update from your disc, decrypts the executable, copies the verified files into storage, and deletes RPCS3 again. An RPCS3 window opens and closes on its own — leave it alone.
