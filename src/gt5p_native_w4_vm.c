@@ -1377,10 +1377,26 @@ int gt5p_w4_vm_prescan(const uint8_t* ls, uint32_t cmd_buf, uint64_t supported_m
     return 0;
 }
 
+#ifdef GT5P_W4_REUSE_PROBE
+#include "gt5p_w4_reuse_probe.h"
+#endif
+
 #ifdef W4_VM_PROF
 uint64_t g_w4_nat_op_cyc[48];
 uint32_t g_w4_nat_op_cnt[48];
 #endif
+
+/* GT5P_W4_TRI_CULL=0: leave op 0x25 out. It only shortens the index list (triangles facing away
+ * or out of view), which the GPU rejects by itself; the game's own programs without 0x25 publish
+ * the same way. Default 1: as the game does. */
+static int w4_tri_cull_on(void) {
+    static int on = -1;
+    if (__builtin_expect(on < 0, 0)) {
+        const char* e = getenv("GT5P_W4_TRI_CULL");
+        on = !(e && e[0] == '0');
+    }
+    return on;
+}
 
 /* Entry hook for b0196FF40 func_00005340(w4_ctx).
  * Returns 1 if handled natively, 0 to fall back untouched to lifted 0x05340. */
@@ -1420,8 +1436,17 @@ int gt5p_native_w4_vm(spu_context* ctx) {
     uint32_t pc = (cmd_buf + 2u) & 0x3FFFFu;
     w4_wr32(ls, w4_ctx + 0xF0u, pc);
 
+#ifdef GT5P_W4_REUSE_PROBE
+    const int rp = rp_on();
+    RpJob rpj;
+    if (rp) { memset(&rpj, 0, sizeof rpj); QueryThreadCycleTime(GetCurrentThread(), &rpj.cpu0); }
+#endif
     for (int step = 0; step < n_ops; step++) {
         uint8_t op = ls[pc];
+#ifdef GT5P_W4_REUSE_PROBE
+        const uint32_t rp_streams = rp ? w4_rd32(ls, w4_ctx + 0x250u) : 0u;
+        const uint64_t rp_t0 = rp ? __rdtsc() : 0u;
+#endif
 #ifdef W4_VM_PROF
         uint64_t _t0 = __rdtsc();
 #endif
@@ -1473,6 +1498,7 @@ int gt5p_native_w4_vm(spu_context* ctx) {
             else { if (st) _InterlockedIncrement64(&s_op_nat_fb[0x23]); w4_call_lifted(ctx, w4_ctx, pc, W4_SPU_FN(00007610)); }
             break;
         case 0x25:
+            if (!w4_tri_cull_on()) break;
             if (gt5p_w4_op_25_cull(ctx, w4_ctx)) { if (st) _InterlockedIncrement64(&s_op_nat_hit[0x25]); }
             else { if (st) _InterlockedIncrement64(&s_op_nat_fb[0x25]); w4_call_lifted(ctx, w4_ctx, pc, W4_SPU_FN(00007B08)); }
             break;
@@ -1495,10 +1521,21 @@ int gt5p_native_w4_vm(spu_context* ctx) {
         g_w4_nat_op_cyc[op] += __rdtsc() - _t0;
         g_w4_nat_op_cnt[op]++;
 #endif
+#ifdef GT5P_W4_REUSE_PROBE
+        if (rp) {
+            const uint64_t rp_dt = __rdtsc() - rp_t0;
+            rpj.cyc[rp_group(op)] += rp_dt;
+            if (op < 45u) rpj.op[op] += rp_dt;
+            rp_after(&rpj, ls, w4_ctx, pc, op, rp_streams);
+        }
+#endif
         pc = (pc + (uint32_t)k_w4_op_hw[op] * 2u) & 0x3FFFFu;
         w4_wr32(ls, w4_ctx + 0xF0u, pc);
         if (op == 0x00) break;
     }
+#ifdef GT5P_W4_REUSE_PROBE
+    if (rp) rp_finish(&rpj);
+#endif
     ctx->gpr[0] = saved_r0;
     return 1;
 }

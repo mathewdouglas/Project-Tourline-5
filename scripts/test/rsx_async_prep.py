@@ -23,6 +23,8 @@ TEST_C = r"""
 #include "rsx_async_prep.h"
 
 void rsx_state_init(rsx_state* s) { memset(s, 0, sizeof(*s)); }
+/* The walker reports which attribute groups changed; all of them is always right. */
+u32 rsx_take_written(const rsx_state* s) { (void)s; return 0xFFFFFFFFu; }
 
 static uint64_t fnv64(uint64_t h, const void* p, size_t n) {
     const uint8_t* b = (const uint8_t*)p;

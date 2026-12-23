@@ -4,6 +4,7 @@ REM Usage: scripts\build.cmd [extra cmake args]
 REM Refuses a runtime that is not the pinned commit plus this branch's patch
 REM (setup_runtime.py --check). GT5P_RUNTIME_CHECK=0 skips that, for example
 REM while editing the runtime before its patch is refreshed.
+REM GT5P_CONFIGURE_ONLY=1 stops after CMake has configured build\.
 setlocal
 REM PS3RECOMP_DIR defaults to a checkout used only by this port. Building
 REM against a copy keeps a half-finished edit in a shared ps3recomp tree from
@@ -30,4 +31,5 @@ cmake -S "%~dp0.." -B "%~dp0..\build" -G Ninja ^
   -DGT5P_PGO_AUTO=ON ^
   -DCMAKE_C_COMPILER="C:/Program Files/LLVM/bin/clang-cl.exe" ^
   -DCMAKE_CXX_COMPILER="C:/Program Files/LLVM/bin/clang-cl.exe" %* || exit /b 1
+if "%GT5P_CONFIGURE_ONLY%"=="1" exit /b 0
 cmake --build "%~dp0..\build" || exit /b 1

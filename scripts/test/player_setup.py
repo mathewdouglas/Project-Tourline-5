@@ -625,7 +625,9 @@ with zipfile.ZipFile(crash) as z:
     assert {'README.txt', 'summary.md', 'system.txt', 'play.err', 'play.out', 'gt5p_settings.toml', 'setup.ini'} <= names, names
     raw = b''.join(z.read(n) for n in names)
     err = z.read('play.err').decode()
-    assert '%USERPROFILE%' in z.read('setup.ini').decode('utf-8'), 'setup.ini must be UTF-8 and scrubbed'
+    # Only a storage folder under the profile puts its name in setup.ini (a clean release clone is elsewhere).
+    in_profile = str(new_storage).lower().startswith((os.environ.get('USERPROFILE') or '?').lower())
+    assert ('%USERPROFILE%' in z.read('setup.ini').decode('utf-8')) == in_profile, 'setup.ini must be UTF-8 and scrubbed'
     system = z.read('system.txt').decode()
     assert 'Game version: 01.04' in system and 'Game copy: verified' in system and 'Mods: none' in system, system
     assert '**Game:**' in z.read('summary.md').decode()

@@ -69,6 +69,9 @@ def main():
             for fix in texts:
                 text_ = f'#define RT_FIX {fix[0]}\n#define RT_MESH {fix[1]}\n{src}' if fix else src
                 jobs += [(m[1], text_, e, p, fix) for e, p in PROFILES[m[1]]]
+                # RSX_RT_REFL_FULL: the same text holds the reflection pass
+                if '#ifdef RT_REFL' in src and fix[0] == '1':
+                    jobs += [(m[1] + '+RT_REFL', '#define RT_REFL 1\n' + text_, e, p, fix) for e, p in PROFILES[m[1]]]
     missing = set(PROFILES) - {j[0] for j in jobs}
     for name in sorted(missing):
         print(f'FAIL {name}: not found in {a.runtime}')

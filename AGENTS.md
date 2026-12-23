@@ -168,6 +168,7 @@ crash when commit runs out. Run one game exe at a time.
 scripts\test\gt5boot.ps1 -Tag t1                    # boot to the menu
 scripts\test\gt5boot.ps1 -Tag t2 -Route race -FrameTest
 scripts\test\gt5boot.ps1 -Tag t3 -Monza -Exe <path> NAME=VALUE   # crowded grid
+scripts\test\gt5boot.ps1 -Tag t4 -Route race -AiDriver   # the game's AI drives the car
 ```
 
 Logs and shots go to `scratch\pv\<tag>.*`. For 2.11, set up the run as
@@ -198,17 +199,20 @@ mis-attribute work; treat them as a place to look, not proof.
 
 ## Release
 
+`scripts/release/release.py` runs steps 2 to 4 and goes on where it stopped.
+See [docs/release-process.md](docs/release-process.md).
+
 1. Set the version in `CMakeLists.txt`, and write the CHANGELOG entry and
    `docs/release-notes-<version>.md` first: the ZIP carries the changelog.
-2. Make PGO profiles from the release's own sources, for both engines.
-3. Run the release gate, unless the user skips it.
-4. Tag `v<version>` on the user's go. Build from the tag with
-   `scripts/release/clean_build.py`: 2.11 with `--engine-only`, then 01.04 with
-   `--build-211 --elf-211`.
-5. Scan the ZIP (`--vt-key-file` or `scripts/release/vt.py scan`) before
-   publishing. Upload only release files. See
-   [docs/release-av.md](docs/release-av.md).
-6. Publish on the user's go.
+   Commit and push.
+2. `release.py --ref HEAD --until freeze`: clean lift, every shader, launcher
+   tests, instrumented build and a short race per engine. Look at the shots. A
+   fix after this point is a new commit and a new run.
+3. `release.py --ref HEAD`: fresh PGO profiles for both engines, final builds,
+   ZIP, release gate and virus scan ([docs/release-av.md](docs/release-av.md)).
+   Skip or accept a failed gate or scan only when the user says so (`--accept`).
+4. It stops with the tag and publish commands. Tag the built commit, and
+   publish, on the user's go. Upload only release files.
 
 ## Current defaults worth knowing
 
@@ -220,6 +224,7 @@ The source decides, not this table. Port defaults are the `defaults[]` table in
 | --- | --- |
 | `RSX_PACKET_STATE`, `RSX_TS_HASH`, `RSX_ASYNC_PREP` | On, except with few CPUs |
 | `RSX_IX_FAST`, `RSX_VCB_WB` | On, except with few CPUs |
+| `RSX_FRAMES_IN_FLIGHT` | 2: replay overlaps the GPU's work on the frame before (`1` waits, as before). 1 with few CPUs |
 | `GT5P_WALKER_CPUS` (the walker gets its own CPU) | The highest CPU, with 10 or more logical CPUs |
 | `GT5P_W6_SPLIT` | 3 lanes, with 10 or more logical CPUs |
 | `GT5P_NATIVE_W4_VM`, `GT5P_W4_VM_FMA`, `SPU_IB_DIRECT`, `SPU_WRCH_INLINE` | On |
@@ -228,8 +233,9 @@ The source decides, not this table. Port defaults are the `defaults[]` table in
 | `GT5P_DISC_SHADERS` | 1: builds the game's shaders from the player's disc once, before the first start |
 | `RSX_UPSCALER` | `auto`: DLSS on NVIDIA, FSR 3.1 otherwise. Frame Generation needs DLSS |
 | `RSX_AA=smaa`, `RSX_VRAM_BUDGET` | Off, opt-in |
-| `RSX_RT` (ray tracing) | Off, opt-in. When on: `RSX_RT_FIX`, `RSX_RT_MESH`, `RSX_RT_CUTOUT` and `RSX_RT_SPLIT` are on |
+| `RSX_RT` (ray tracing) | Off, opt-in. When on: `RSX_RT_FIX`, `RSX_RT_MESH`, `RSX_RT_CUTOUT`, `RSX_RT_SPLIT`, `RSX_RT_KEEP`, `RSX_RT_REFL_FULL`, `RSX_RT_WHEELS` and `RSX_RT_PROGRAM_LIGHT` are on |
 | `GT5P_PPU_FAST` (CMake: PPU rewriter, run by the build itself) | On. A PGO profile fits only the setting it was made with |
+| `GT5P_AI_DRIVER` | 1: `F7` hands the car to the game's AI. 2 starts with it (tests), 0 removes it |
 | `GT5P_GUEST_EH_LOG` | On: logs guest exceptions (2.11) |
 
 If you change compiled shader text, the root signature or a pipeline key, every
@@ -246,10 +252,10 @@ Do not repeat these without a new reason. Details and numbers are in
 | --- | --- | --- |
 | Walker, vertices | `RSX_VP_REUSE`, `RSX_VRAW_BATCH`, `RSX_VCB_RANGE`, `RSX_VC_COMPACT`, `RSX_VC_WW`, `RSX_VTXCACHE_WRITE_WATCH`, `GCM_2D_DRAIN_EFFECTS` | No gain, or slower |
 | Shaders | `RSX_SHADER_TIER`, `RSX_SHADER_WORKERS_RACE=auto`, `RSX_PSO_SEED_EARLY` and `_GATE` in a race, `RSX_MV_KEEP_BLEND` | No gain; keep-blend made slow builds worse |
-| Scheduling | `GT5P_W6_REENTER`, `GT5P_WALKER_PRIO`, thread priority changes for `9qstY`, completion wake (`GT5P_CWAKE`) | Race clock lost, or no gain shown |
+| Scheduling | `GT5P_W6_REENTER`, `GT5P_WALKER_PRIO`, thread priority changes for `9qstY`, completion wake (`GT5P_CWAKE`), `RSX_PREP_SPIN`, `RSX_REPLAY_PARTS` | Race clock lost, or no gain shown |
 | Native SPU work | `GT5P_NATIVE_SKIN`, `GT5P_CAR_BATCH`, `GT5P_NATIVE_GEOMETRY`, `GT5P_W4_IX`, live native W6 | Exact offline, no gain in the game or not proven safe |
 | SPU code | `GT5P_SPU_REGPROMO`, `SPU_LS_DIRECT`, `SPU_MFC_FASTCOPY`, `GT5P_SPU_FMA`, `SPU_GATE` | Slower, no gain, or rounding differs |
-| PPU | `GT5P_PPU_MEMMOVE`, `GT5P_NATIVE_FILL` | No FPS change |
+| PPU | `GT5P_PPU_MEMMOVE`, `GT5P_NATIVE_FILL`, `GT5P_PGO_CG_SORT` | No FPS change, or slower |
 
 ## Where things are
 
@@ -282,6 +288,7 @@ workloads 4 to 6: car geometry, the stage feeding it, and scene processing.
 | Photorealistic ray tracing | [plan-photoreal-rt.md](docs/plan-photoreal-rt.md) |
 | SPU and scene work | [spu-codegen.md](docs/spu-codegen.md), [dma-fastpaths.md](docs/dma-fastpaths.md), [v035-scene-producer-contract.md](docs/v035-scene-producer-contract.md), [w4-whole-job-contract.md](docs/w4-whole-job-contract.md) |
 | Scheduling | [diagnosis-m128.md](docs/diagnosis-m128.md), [w6-scheduling-reentry.md](docs/w6-scheduling-reentry.md), [cwake-prototype.md](docs/cwake-prototype.md) |
+| Releases | [release-process.md](docs/release-process.md), [release-av.md](docs/release-av.md) |
 | Benchmarks | [replay-benchmark.md](docs/replay-benchmark.md), [release-gate.md](docs/release-gate.md) |
 | Audio, wheels, controls, renderer errors | [audio.md](docs/audio.md), [wheels.md](docs/wheels.md), [modern-controls.md](docs/modern-controls.md), [renderer-errors.md](docs/renderer-errors.md) |
 

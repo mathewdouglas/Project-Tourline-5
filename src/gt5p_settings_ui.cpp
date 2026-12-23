@@ -49,6 +49,9 @@
 #include "gt5p_controls.h"
 #include "gt5p_cockpit_fov.h"
 #include "gt5p_debug_export.h"
+extern "C" { int gt5p_ai_driver_available(void); int gt5p_ai_driver_on(void); void gt5p_ai_driver_set(int on);  /* gt5p_ai_driver.cpp */
+int gt5p_ai_driver_ready(void);
+void gt5p_key_toast(const char* msg);  /* gt5p_shaderbusy.cpp */ }
 #include "gt5p_glyphs.h"
 #include "gt5p_keymap.h"
 #include "gt5p_garage_repair.h"
@@ -117,6 +120,7 @@ namespace {
 /* Live speed-toggle bindings (#90), initialized from gt5p_settings(). */
 volatile LONG s_speed_pad = -1;
 volatile LONG s_speed_key = -1;
+volatile LONG s_ai_key = -1;
 
 /* CELL_PAD_CTRL_* (cellPad.h) */
 const uint32_t kSelect = 1u << 0, kStart = 1u << 3, kUp = 1u << 4, kRight = 1u << 5, kDown = 1u << 6, kLeft = 1u << 7,
@@ -608,6 +612,12 @@ const std::vector<Item>& items()
           [](const UiSettings& s) { return s.speed_hotkey_key; },
           [](UiSettings& s, int v) { s.speed_hotkey_key = v; },
           [](int v) { InterlockedExchange(&s_speed_key, v); } },
+        { L"CONTROLLERS", L"AI driver (keyboard)",
+          L"Keyboard key that lets the game's own racing AI drive your car, and gives it back when pressed again. Works at any point in a race. Default F7. Applies live.",
+          "GT5P_AI_DRIVER_KEY", { {VK_F7, L"F7"}, {VK_F5, L"F5"}, {VK_F6, L"F6"}, {0, L"Off"} },
+          [](const UiSettings& s) { return s.ai_driver_key; },
+          [](UiSettings& s, int v) { s.ai_driver_key = v; },
+          [](int v) { InterlockedExchange(&s_ai_key, v); } },
         { L"WHEEL", L"Steering wheel",
           L"A steering wheel (Logitech, Thrustmaster, Fanatec and others) is shown to the game as a "
           L"Logitech G27, with force feedback. Plug it in before starting; a controller or the keyboard "
@@ -2648,7 +2658,11 @@ void game_speed_poll(bool game_fg, uint32_t pad_down)
     const uint32_t pad_mask = (uint32_t)(s_speed_pad > 0 ? s_speed_pad : 0);
     const bool hit_key = key_now && !key_was;
     const bool hit_pad = pad_mask != 0 && (pad_down & pad_mask) != 0;
-    if ((hit_key || hit_pad) && game_fg && !s_open && !s_quit) set_game_speed(g_gt5p_game_speed % 3 + 1);
+    if ((hit_key || hit_pad) && game_fg && !s_open && !s_quit) {
+        set_game_speed(g_gt5p_game_speed % 3 + 1);
+        const LONG now_x = g_gt5p_game_speed;
+        gt5p_key_toast(now_x == 1 ? "Game speed: 1x (normal)" : now_x == 2 ? "Game speed: 2x" : "Game speed: 3x");
+    }
     key_was = key_now;
 }
 
@@ -3160,6 +3174,48 @@ DWORD WINAPI ui_thread(LPVOID)
             }
         }
         f4_was = f4;
+
+        /* GT5P_LIVE_TEST=<s> (a test): every s seconds, the next live renderer change, as from
+         * this page but without touching the saved settings. */
+        {
+            static int every = -1, step = 0;
+            static ULONGLONG next = 0;
+            if (every < 0) { const char* e = getenv("GT5P_LIVE_TEST"); every = e ? atoi(e) : 0; }
+            const ULONGLONG t = every > 0 ? GetTickCount64() : 0;
+            if (every > 0 && !next) next = t + (ULONGLONG)every * 1000;
+            if (every > 0 && !s_quit && t >= next) {
+                static const struct { const char* what; void (*set)(int); int v; } seq[] = {
+                    { "resolution", rsx_d3d12_set_resolution, 1440 }, { "upscaling", rsx_d3d12_set_dlss_mode, 2 },
+                    { "upscaler", rsx_d3d12_set_upscaler, 2 },        { "ray tracing", rsx_d3d12_set_rt, 5 },
+                    { "resolution", rsx_d3d12_set_resolution, 1080 }, { "upscaler", rsx_d3d12_set_upscaler, 1 },
+                    { "upscaling", rsx_d3d12_set_dlss_mode, 4 },      { "RT quality", rsx_d3d12_set_rt_quality, 2 },
+                    { "frame generation", rsx_d3d12_set_fg_mode, 1 }, { "frame generation", rsx_d3d12_set_fg_mode, 0 },
+                    { "ray tracing", rsx_d3d12_set_rt, 3 },           { "upscaling", rsx_d3d12_set_dlss_mode, 0 },
+                    { "ray tracing", rsx_d3d12_set_rt, 0 },           { "resolution", rsx_d3d12_set_resolution, 720 } };
+                const auto& c = seq[step++ % (sizeof seq / sizeof seq[0])];
+                fprintf(stderr, "[live-test] %d: %s -> %d\n", step, c.what, c.v);
+                c.set(c.v);
+                next = t + (ULONGLONG)every * 1000;
+            }
+        }
+
+        /* F7 (input.ai_driver_key): the game's own AI drives the player's car, or gives it back.
+         * Skipped if the user bound the game-speed hotkey to the same key. */
+        {
+            static int ai_was = 0;
+            if (s_ai_key < 0) InterlockedExchange(&s_ai_key, gt5p_settings().ai_driver_key);
+            const int vk = (int)s_ai_key;
+            const int now = vk > 0 && (GetAsyncKeyState(vk) & 0x8000) != 0;
+            if (now && !ai_was && game_fg && !s_open && !s_quit && gt5p_ai_driver_available() &&
+                InterlockedCompareExchange(&s_speed_key, 0, 0) != vk) {
+                const int on = !gt5p_ai_driver_on();
+                gt5p_ai_driver_set(on);
+                gt5p_key_toast(!on ? (s_in_race ? "AI driver: off, you drive" : "AI driver: off") :
+                               !s_in_race ? "AI driver: on when you race" :
+                               gt5p_ai_driver_ready() ? "AI driver: on" : "AI driver: not in this race");
+            }
+            ai_was = now;
+        }
 
         /* Overlay and quit question: the keyboard and mouse while the game
          * window has the focus, a held arrow repeating. A key already held

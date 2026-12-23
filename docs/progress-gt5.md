@@ -6,6 +6,135 @@
 - The update packages only add to each other: 02.11's 21,664 files still come from 21 of the 22 packages, 133 of them (29.6 MB) only from the 01.04 package on the 02.00 disc. An XL disc has to supply those itself.
 - Sony's server still serves the BCUS98114 packages; there is no list for BCUS98394.
 - Open: what the 04.00 disc's own package holds. No disc here to check.
+**2026-12-23, review of gt5-recomp v0.1.255 to v1.0.1 and test builds 39 to 58 (MIT; `main` `049d822`, `test` `1d96646`). Read only, nothing built. They say most of their own speed figures were not measured in a race.**
+
+- **Worth testing here, in this order:**
+  1. **More workers for the car jobs** (their `GT5_CAR_WORKERS`, `gt5_carworkers.cpp`). The game asks its SPU manager for a number once at start and sizes the W4 job list, its output rings and labels by it: 4, with room for 6. They raise it to 6, with rings of 683 KB instead of 1 MB. Our runtime starts as many lanes as the guest asks for, and W4's pass is on our frame's critical path (2026-12-03). More lanes can also take CPU from the other threads. To check first: the same code in 01.04 and 02.11.
+  2. **The game's 30 FPS screens at 60** (`gt5_framerate.cpp`): the application object's refreshes per frame, +0x1C, is 2 in the pre-race view, dealers and Photo Mode.
+  3. **Shorter waits** (test branch, `gt5_loadwait.cpp`): race loading takes one step per vertical blank and looks every 100 ms whether it may go on; the logos run about 8 s after the files are read.
+  4. **Controller read later** (test branch, `gt5_padtime.cpp`): the game reads it 12 ms after a vertical blank, 4.7 ms before use. They gain about 3 ms.
+  5. **A guard for "pure virtual method called"** (`gt5_purecall.cpp`): a sound effect freed while the sound driver used it ended a 2.11 Master Mod game after 1.5 hours.
+  6. **Car jobs waiting on a full ring** are woken by the walker (`gt5_ringwait.cpp`). Ours nap 500 us at a time after 300 us of polling (`SPU_DEC_WAIT_US`), so we have most of the CPU saving but wake later.
+- **To check by eye:** hedge corners at Madrid with an upscaler (an alpha test that is on but always passes), and the glow around the sun on AMD cards (sky and glow at the same depth).
+- **Already here in some form:** the PPU rewriter, a draw preparation thread, clamped shader operands, a texture pool, "keep running" as the answer to a SPURS poll, smoke at a higher resolution, drawing above 60 FPS, locks per 128 byte line for the game's copy (`GT5P_PPU_MEMMOVE`, no FPS gain here).
+- **Does not carry over:** their list order (`GT5_MODEL_FIRST`) is for a shared pool of SPU workers taken by priority; to be confirmed against our lane pool.
+
+**2026-12-23, frames in flight: replay runs while the GPU still draws the frame before (`RSX_FRAMES_IN_FLIGHT`, 2 by default; `=1` for the old full wait).**
+
+- **Why:** every replay began with a wait for an idle GPU, so replay and GPU took turns (issue #128, entry below).
+- **Change (runtime):** what that wait protected is kept twice, by frame parity: command allocators, each draw's texture views, the passes' reserved views, small read-backs, zpass counts, GPU timers and the list of resources to release. The upload memory already had two halves. The results of the frame before reach guest memory when its fence passes, or when something needs an idle GPU. `[fif]` prints every 5 s how many replays overlapped and why the others did not.
+- **Still waits as before:** large read-backs, a resolution change, Frame Generation set to on (also while it is paused), a font atlas change, new pipelines being provided, and `RSX_CAP`, `GCM_GUEST_FB`, `RSX_GPU_DRAWTIME=1` or `RSX_FRAME_COPY_EARLY=0`.
+- **Speed:** crowded Monza, 01.04, AI driving, uncapped, 3 alternating runs a side, same exe without PGO:
+
+  | Scene | FPS, old to new | Replay, ms | p99, ms | Frames over 25 ms | CPU, ms a frame |
+  | --- | --- | --- | --- | --- | --- |
+  | RT Full, 1440p, DLSS Quality (GPU 12.7 ms) | **46.7 to 56.0 (+20%)** | 18.8 to 11.7 | 30.9, 30.9 | 70 to 43 | 137.3 to 134.9 |
+  | RT Full, 1080p, DLSS Quality | 58.8 to 60.3 | 14.4 to 11.9 | 29.5 to 32.6 | 28 to 39 | 133.4 to 137.4 |
+  | 720p, no ray tracing, first batch | 65.6 to 64.6 | 11.2 to 11.0 | 26.8 to 31.1 | 17 to 37 | 125.4 to 127.1 |
+  | 720p, no ray tracing, repeat in the other order | 65.8 to 65.6 | 10.9 to 10.8 | 28.0 to 27.1 | 18 to 16 | 125.1 to 125.6 |
+  | 4 cores, 720p, no ray tracing | 38.4 to 36.1 | 8.2 to 8.8 | 56.1 to 47.3 | 189 to 215 | 99.5 to 107.1 |
+
+  **On 4 cores the result is unclear** (34.6, 42.1, 38.4 against 35.1, 39.5, 33.6 FPS; file searches ran beside the first runs), so with four or fewer logical CPUs the old wait stays the default.
+
+  Race clock 0.998 to 0.999 throughout. At 1440p all six runs are clear of each other (46.2 to 47.3 against 55.8 to 56.1). The new side ran first in the 1080p and the first 720p batch, with cold caches; the repeat shows no loss.
+- **Checked:** debug-layer race with the switch on and off: the same 4 old messages (id 201), none new. Zpass counts and the small read-backs arrive alike (60 reports a second, same surfaces). 02.11 at Monza overlapped in 250 of 261 replays with a correct picture. Menus, and Frame Generation, which falls back to the old wait.
+- **Live changes:** `GT5P_LIVE_TEST=<s>` (new, a test) makes the next F1 renderer change every s seconds: resolution, upscaler, mode, ray tracing, its quality, Frame Generation. 39 changes in menus, loading and a whole Monza lap: no error, correct pictures. It found one fault, now fixed: after an upscaler change with upscaling off, overlap stayed off.
+- **Not measured:** input delay, and the reporter's PC. With the GPU as the limit a frame can now queue behind the one before.
+- **Why first runs were slow:** the saved pipeline lookup is keyed by the `RSX_*` settings, so a changed switch starts with an empty table. This switch, `RSX_STAGE_DELAY` and `RSX_VTX_SKIP` no longer count.
+- **`RSX_CMD_CHECK` fix:** it counted rows of block-compressed textures as pixels and reported false "footprint past buffer end" errors.
+
+**2026-12-23, AI driver: the game's own AI drives the player's car (`F7`; `GT5P_AI_DRIVER=0` removes it).**
+
+- **Why:** in our test races nobody steers, so the car slows down or runs wide and the grid leaves. Longer crowded measurements thin out.
+- **How the game does it (01.04):** the race organiser's constructor (0x0017470C) registers four driver factories by entry type: 0 a person, 1 the opponents' AI (script name "Grove"), 2 a simple one, 3 a GPS one. A car holds up to four drivers and a "current" one, for driver changes in endurance races. Each step asks the current driver whether it is a person or an AI (0x002F1D34).
+- **What we do** (`src/gt5p_ai_driver.cpp`): when the player's own driver is built, the game's creation function (0x0016DEE8) also builds an AI driver for that car, in the second place. `F7` changes the "current" byte, on the game's own thread. The game frees both at the end of the race. No lifted code changes. The four addresses and one field per game version are `ai_driver_fns` in `config/targets.json`.
+- **Switches:** `GT5P_AI_DRIVER=2` starts with the AI (tests; `gt5boot.ps1 -AiDriver`), `GT5P_AI_DRIVER_FLIP=<s>` changes every s seconds, `GT5P_AI_DRIVER_KEY` or `ai_driver_key` sets the key.
+- **Checked on 01.04, High Speed Ring, 16 cars:** the AI drove for 86 s, stayed in the pack and went from 8th to 6th. In a second race it changed every 15 s: without input the car ran wide to 16 mph, then the AI brought it back to the line and sped up again.
+- **Checked on 02.11, Monza, 16 cars:** the AI drove 37 s, braked for the chicane, kept to the line and went from 8th to 4th. It was built from a separate test folder with this branch's source.
+- **Tests:** `gt5boot.ps1 -Monza` and the release gate's `monza_104` and `monza_211` now let the AI drive (`GT5P_AI_DRIVER=0` for the old lone car). The gate falls back to the lone car when a build or stored baseline in the comparison has no AI driver. **New Monza figures cannot be compared with earlier ones**, and a gate run against the stored baseline stays with the lone car until that baseline is recorded again. The soak and the few-CPU scenes keep the lone car, because their limits were set with it.
+- **Not checked:** a pit stop, a whole race to the results and prizes, two-player races, online.
+- **Messages for `F2` and `F7`** (`GT5P_KEY_TOAST=0` turns them off), in the debug report's toast at the top right: the new game speed, also back at 1x, and who drives. Checked on 01.04 with real key presses during a load and in a race: seven presses, seven correct messages, and the driver and the speed followed each time.
+
+**2026-12-23, issue #128 (i5-10400F, RTX 3060, 01.04 on 0.8.0): in traffic, replay and the GPU take turns.**
+
+- **Source:** the reporter's debug export: two 16-car races, 1080p, V-Sync on, ray tracing off. Read only, no new run.
+- **Measured from its `[present-thread]` lines:** 60 FPS with few cars, 39 to 58 with many. In the full-speed race stretches below 60 the frame time is the replay time plus the walker's GPU wait plus 0 to 2 ms: for example 13.0 + 6.9 = 19.9 of 21.0 ms, and 12.0 + 8.2 = 20.2 of 20.9 ms. Our RTX 4060 PC waits about 1 ms in crowded Monza at 720p.
+- **Read in the code:** the walker hands over a frame only when the GPU has finished the one before, and `render_frame_body_inner` starts every replay with a full `wait_for_gpu()`. So a new replay never overlaps the previous frame's GPU work.
+- **Not the cause:** resolution (DLSS Quality waited about 7 ms, DLAA 7 to 8, at similar FPS), shaders (the second race had one 66 ms pipeline build and the same FPS; the first had 14 of 59 to 388 ms), memory (1.6 of 11.3 GB of video memory, 8 GB of RAM free).
+- **Display timing** explains the 10 to 13 ms waits in a menu with 79 draws at a steady 60 FPS: they drift slowly from second to second. The race waits do not look like that, but a run without V-Sync would settle it.
+- **Hypothesis, not tested:** `RSX_GPU_WAIT_LATE` helps this PC only a little, because the replay's own wait stays. Two frames in flight (upload memory, textures, read-backs and descriptors kept per frame) would let replay run during that time. It was set aside because this machine hardly waits; this report is a case for it. Test it with a heavier GPU load, for example RT Full at a higher resolution.
+
+**2026-12-23, release tooling: no thrown-away compile, checks before the freeze, one resumable script.**
+
+- `clean_build.py --prepare-only` and `--from-prepared`; `scripts/release/release.py`. How to use them: [release-process.md](release-process.md).
+- **Trial on `b3e0d19` (never tagged, scanned by VirusTotal or published):** 78 minutes from the commit to the ZIP, against about 102 for 0.8.1. Both lifts at once 5.1 minutes, tests 1.6, instrumented builds 14.5 and 13.6, boot races 2.0 and 1.9, training 9.4 and 11.0, final builds 8.6 and 9.7. 0 stale functions for both engines, 742 without a record. The ZIP holds 0.8.1's 142 files and the two new launcher shortcuts. Defender: no threats.
+- **What the trial found:** `player_setup.py` and the script's test step assumed a checkout under the user profile with a `scratch` folder. The RecompLauncher manifest test had not followed the ray tracing, trigger, language and blur settings.
+- **02.11 ran with today's ray tracing for the first time** (High Speed Ring, RT Full, the instrumented engine): correct picture, no errors.
+- **Not tried yet:** the `gate`, `scan` and `report` steps with real data (only with stand-ins in `scripts/test/release_steps.py`).
+
+**2026-12-23, turning wheels with ray tracing keep GT5's own look (`RSX_RT_WHEELS`, on; `=0` for the old behaviour).**
+
+- **Problem (reported by the user):** GT5 lays a soft blurred disc over a turning wheel. The traced reflection on the spokes and rim behind it was sharp and broken, and the traced shade made the wheel dark.
+- **Fix:** a mesh whose matrix turns more than 0.084 radians a frame is a wheel, and one that turned twice round without a break stays one. A pixel on such a mesh, or with the tyre both above and below it, keeps GT5's own reflection, light and shadow.
+- **Checked by eye** at Rome, RT Full, 1080p with DLSS Quality: SLR, Corvette ZR1, Murcielago and GT by Citroen have smooth, bright wheels, as without ray tracing. Not checked: other tracks, 02.11, standing cars.
+- **Known limit:** a wheel seen for the first time can look wrong for a frame, until it has turned.
+- **For testing:** `RSX_RT_DEBUG=12` colours what the reflection pass did (red a wheel, green traced, magenta traced without a mesh, cyan no reflection cube, blue nothing known). `RSX_RT_REFL_REPLACE=2` alternates every 32 frames.
+
+**2026-12-23, the walker no longer waits for the graphics card at the hand-over (`RSX_GPU_WAIT_LATE`, on; `=0` for the old behaviour).**
+
+- **Cause (measured from saved frame tables):** at every hand-over the walker waited until the GPU had finished the frame before, because the next frame is recorded into that frame's upload memory. That was 1.9 ms a frame at 1080p with RT Full while capped at 60, and 4.0 ms uncapped; 0.7 ms without ray tracing. The game's frame thread waits for the walker, so it lost the same time.
+- **Change:** only draws write to that memory, so the first draw of the next frame waits instead. With `RSX_ASYNC_PREP` that is the preparation thread, and the walker goes on. No extra memory and no extra frame of delay.
+- **Speed,** crowded Monza, RT Full, 1080p with DLSS Quality, uncapped, 3 alternating runs a side, same exe: **61.8 against 58.3 FPS**, 104.6 against 108.0 ms CPU a frame, p99 23.2 against 27.6 ms, race clock 1.000 and 0.996. Runs: 61.2, 62.2, 61.9 against 56.8, 57.8, 60.4.
+- **Without ray tracing** (same scene, 720p defaults, uncapped, 3 alternating runs a side): 74.0 against 70.1 FPS (69.3, 75.5, 77.3 against 71.9, 71.4, 66.9), 102.6 against 103.1 ms CPU a frame, p99 23.5 against 27.1 ms, race clock 0.999 and 0.997. The runs overlap, so no loss is shown and the gain is not certain.
+- **What limits it now:** the replay thread, which waits about 4 ms for the GPU at its own start.
+- **Submitting the frame in five parts (`RSX_REPLAY_PARTS`, removed) was slower.** The idea was to let the GPU start sooner. Crowded Monza, uncapped, 3 alternating runs a side, same exe: 58.5 against 60.2 FPS with RT Full, 109.1 against 106.6 ms CPU a frame, GPU 10.3 against 8.0 ms.
+- **`GT5P_VBLANK_HZ=120` is not a way to lift the cap for a speed test:** the race clock ran at 1.95. Use `GT5_PATCH_UNLOCK_FPS=1`.
+- **Correction to the entry below:** its 13 to 14% late frames include the camera before the start, which GT5 itself runs at 30 FPS. In the race alone it was 7 to 12% with the kept meshes and 10 to 13% without.
+
+**2026-12-23, ray tracing after 0.8.1: showroom light, sharp reflections, track meshes out of view (all on by default, 01.04; 02.11 not run yet).**
+
+Pictures and speed runs are at 1080p output with DLSS Quality (720p inside).
+
+- **Showroom light (`RSX_RT_PROGRAM_LIGHT`, `=0` for the old behaviour).** The light direction is read from the game's own pixel programs instead of the scene's sun vector (c466). In the car list it is fixed, about (-0.66, 0.66, -0.37); on the track it equals c466 (measured), which was the test of the reading. The car list now has traced shadows with GT5's own shading: they show in the wheel arches, with no smudge, on two cars from several angles. `RSX_RT_ROOM_RADIUS` (0.10) and `RSX_RT_ROOM_DIST` (6 m) set the softness and the reach of panel light. `RSX_RT_LIGHTLOG=<n>` logs the directions (slow). Test: `scripts/test/rt_light.py`. Not checked: dealership, garage, GT Auto.
+- **Regular bars in reflections: fixed (`RSX_RT_REFL_FULL`, `=0` for the old behaviour).** The composite swaps GT5's cube for the traced reflection by adding the difference of the two. At half resolution the cube's fine detail did not cancel and stayed behind as bars. Reflections now have their own pass at the full internal resolution. At Rome the bars are gone, and barriers, kerbs and cars reflect sharply. Trace time there: 2.31 ms, against 2.24 ms before and 8.35 ms for tracing everything at that size (single runs). Two earlier explanations (nearest-pixel depth, stretched screen pixels) were wrong.
+- **Track meshes stay in the traced scene when they leave the view (`RSX_RT_KEEP`, `=0` for the old behaviour; `RSX_RT_KEEP_DIST`, 250 m).** Only meshes wholly out of view are kept, so nothing is there twice. 20 to 279 were kept at Monza. On a parked view it adds small, correct shadows; no false ones seen at Monza or Rome. `=2` alternates every 64 frames for comparing.
+- **Speed of the kept meshes,** crowded Monza, RT Full, 3 alternating runs a side, FPS capped at 60: 57.38 against 56.83 FPS, 113.2 against 115.4 ms CPU a frame, GPU 7.79 ms both, p99 24.3 against 26.6 ms, race clock 0.999 and 0.998. So no cost was found; the gain is within what runs differ by. The new side also had the mirror experiment below, since removed. Reflections at full size were not in this batch.
+- **Moving objects are found by hash, and the table holds 512 instead of 192 (`RSX_MV_FIND`, `=0` for the old search; `RSX_MV_LOG=1`).** Up to 155 objects were seen. The CPU cost of noting a draw hardly changed (0.93 to 1.0 thousand cycles).
+- **Mirror shadows were never missing.** GT5's sun shadow map is 1024x2048, three stacked cascades. The code that leaves out *square* shadow maps has therefore never left one out, and the mirror always had GT5's shadows. The earlier impression came from pictures of different moments. It also means GT5's shadows lie under the traced ones in the main picture. Taking them out (tried as `RSX_RT_LIT`, removed) made no visible difference, and would risk the player's own car shadow in bumper view.
+- **Not good enough yet:** crowded Monza with RT Full is mostly at 60 FPS, but 13 to 14% of frames are late (over 20 ms).
+
+**2026-12-23, two CPU ideas measured and dropped (crowded Monza, no ray tracing).**
+
+- **Code layout sorted by call graph (`GT5P_PGO_CG_SORT`):** 73.07 FPS and 102.46 ms CPU a frame, against 75.17 and 100.80 without it. Slower.
+- **`RSX_PREP_SPIN`:** no gain.
+
+**2026-12-23, reflection cube over several frames never took effect: fixed (`GT5P_REFLECT_FACES`, still 6 by default).**
+
+- **Cause (measured):** the flip count that stands for the game's frame rises by two a frame, and the schedule wanted a step of one, so every cube counted as new and was drawn in full. The first A/B runs with 2 and 3 faces therefore compared nothing and are void.
+- **Fix:** a step of one or two is the next frame. Live at Monza with 2 faces a frame: 1,200 faces drawn, 2,400 kept, no full passes. `scripts/test/reflect_faces.py` passes.
+- **Speed and picture:** not measured yet, so the default stays GT5's own six.
+
+**2026-12-23, first probe run, crowded Monza, uncapped (one run, 0.8.1 profile, 70.2 FPS): where W4's time goes (`GT5P_W4_TRI_CULL=0`, a test switch).**
+
+- **`rsx-prep` is the unnamed half core** (6.96 ms a frame), and it works: 45 to 49% of the time busy, 3 to 5% spinning, the rest asleep. `RSX_PREP_SPIN` has nothing to win. Dropped.
+- **W4 vertex reuse:** 98% of the unpack, skin and pack time is on a mesh seen within 60 ms, but only about 35% on a mesh in the same pose, and 7% in the same view. No pose hit had different vertices (about 370,000 hits). A vertex cache could therefore save about a third of these steps at most, before the cost of its lookup.
+- **The largest compute step is index work and triangle culling,** about 30% of W4's wall time, against 37% for unpack, skin and pack together. Op `0x2C` drops what is hidden behind occluder planes, whole jobs included, and helps the renderer. Op `0x25` tests each triangle for facing and view, which a GPU does itself; some of the game's own programs run without it. `GT5P_W4_TRI_CULL=0` leaves `0x25` out, to measure the saving against the cost of longer index lists and of parts that now draw. Default 1, the game's behaviour. Not run yet.
+- **The probe's times are wall time in the lanes,** so they include waits and preemption. The next build also counts CPU cycles, time per op, and triangles and jobs dropped.
+- **Test root:** `D:\pt5-perf\root`, no links. The 01.04 install came from `D:\pt5-variants-104`; the copy in `GT5-work\gamedata` is incomplete and stops at a prompt.
+
+**2026-12-23, more performance leads from saved runs and the notes; test switches built, nothing measured yet (`RSX_PREP_SPIN`, `RSX_PREP_SPINSTAT=1`).**
+
+- **Unnamed half core:** Monza and time trial CPU tables show one unnamed thread at 0.43 to 0.55 of a core. The renderer's draw preparation worker never set a name and is the likely match (hypothesis). It is now `rsx-prep`. On an empty queue it spins 1,024 pauses, then sleeps up to 2 ms. `RSX_PREP_SPIN=<n>` changes the count and `RSX_PREP_SPINSTAT=1` prints how much of its time is work, spinning and sleep. Less spinning means more wakes on the walker, so both need measuring.
+- **Function order in the exe:** `.text` is 133 MB and lld's call-graph sort is off since 0.1.10, because it moved `main.cpp` off the start and Bitdefender flagged the exe (`GT5P_PGO_CG_SORT`). The only speed check then was three capped High Speed Ring pairs (57.3/58.0/58.4 with the sort, 54.3/58.3/58.2 without). To be measured uncapped, as CPU per frame, from the same objects. If it pays, `/order` can keep `main.cpp` first and still group the hot functions.
+- **"1.0 to 1.4 cores in the kernel" is not a reliable number.** Windows charges these times by the clock tick, 1/64 s at a time. In ten saved uncapped Monza runs the lanes' kernel share was 9 to 15 s of 20 s, except one with 2.6 s; in that run `gFKsE`, `9qstY` and `spurs-jc` showed 25% kernel instead of 2 to 16%, while every thread's total stayed the same. That looks like the tick landing on different threads, not different work (not proven). This may also be the "unknown cause" of the replay's 14% to 33% (2026-12-15). Do not pick work from the kernel column.
+- **Harness:** `gt5boot.ps1 -Cpu` now also records exact cycles per process and thread (`Mcycles`). Use them for CPU per frame.
+- **Test fix:** `scripts/test/rsx_async_prep.py` did not link since `rsx_take_written` was added; it has a stand-in now and passes (28,015 commands).
+
+**2026-12-23, performance work after 0.8.1, not measured yet: reflection cube faces over several frames (`GT5P_REFLECT_FACES`), and a probe for repeated W4 vertex work.**
+
+- **Reflections:** GT5 redraws all six 256x256 faces of the car reflection cube every frame, each with its own scene walk, SPU jobs and draws. The renderer keeps each face between frames, so a face that is skipped shows its last picture. `GT5P_REFLECT_FACES=1..6` sets how many are drawn per frame; 6, the default, is GT5's behaviour. A cube is drawn in full until 8 consecutive frames have used it, and is never split when it is drawn twice in a frame. `GT5P_REFLECT_STATS=1` counts. Both engines (hook in `ppu_native_hooks`). Schedule test: `scripts/test/reflect_faces.py`.
+- **Probe:** `-DGT5P_W4_REUSE_PROBE=ON` and `GT5P_W4_REUSE=1` print how much of W4's unpack, skin and pack time has inputs seen before (same mesh, same mesh and pose, same view), and check that equal inputs gave equal vertices. It decides whether a vertex cache is worth building.
+- **Dropped after reading the code:** drawing distant shadow cascades less often. All cascades are drawn in one scene walk (0x00A19868 to 0x00A1920C), so they cannot be skipped one by one cheaply. Skipping GT5's shadow draws while ray tracing is on: ray tracing finds the sun from those draws.
 
 **2026-12-23, v0.8.1 release build, gate and scans.**
 

@@ -97,7 +97,7 @@
     "spu_audio_round_zero_calls": [["j9804ABA8", "0x4E8", 5]],
     "spu_registry": "src/gen/spu_workloads_bcus98114_v104.c",
     "script_error_func": "0x00B3FE1C",
-    "ppu_native_hooks": [["0x00D42090", "gt5p_ppu_memmove"]],
+    "ppu_native_hooks": [["0x00D42090", "gt5p_ppu_memmove"], ["0x00A15554", "gt5p_reflect_face"]],
     "spin_waits": [["0x00D1B930", "0x00D1B9B0"], ["0x00D1DE20", "0x00D1DE48"], ["0x00C34BDC", "0x00C34BDC"], ["0x00C350C0", "0x00C350C0"], ["0x00C35254", "0x00C35254"], ["0x00C357FC", "0x00C357FC"]],
     "spu_regions": [["b01697100", ["0x8298", "0x83C8", "0x83D8", "0x860C", "0x8800", "0x88A0", "0x890C", "0x891C"]], ["b01697100", ["0x7E58", "0x7F10", "0x7FC4"]]],
     "spu_fma_images": [["b0196FF40", "0x76FF30204F3B9A9E", 51, "0x0196FF40", 55488], ["b01697100", "0xB486E73B279C6736", 21, "0x01697100", 31936], ["b016B5B00", "0x55DB259533AE5E94", 27, "0x016B5B00", 92752], ["b016D2700", "0x9A7889F594D8CC96", 30, "0x016D2700", 62240]],
@@ -117,6 +117,7 @@
     "chase_cam_v211": false,
     "motion_blur_fn": "0x00A02D54",
     "defocus_fn": "0x00A02C54",
+    "ai_driver_fns": ["0x0016F5CC", "0x0016F3FC", "0x0016DEE8", "0x002F1D34", "0x3348"],
     "ui_mask_sites": [{"func": "0x00A5D384", "x": [12, 11, 13], "one": 30, "w": 31, "h": 29},
                       {"func": "0x00A5D394", "x": [12, 11, 13], "one": 30, "w": 31, "h": 29}]
   },
@@ -182,11 +183,13 @@
     "aspect_16_9_float": "0x0148EF40",
     "ui_aspect_16_9_float": "0x014941CC,0x014941D0",
     "scene_camera_aspect_16_9_float": "0x014196C8,0x014196F4",
+    "ppu_native_hooks": [["0x008B5A28", "gt5p_reflect_face"]],
     "insn_patches": "config/patches_bcus98114_v211.json",
     "chase_cam_bss": "0x017FDF40",
     "chase_cam_v211": true,
     "motion_blur_fn": "0x008A9408",
     "defocus_fn": "0x008A931C",
+    "ai_driver_fns": ["0x00170A50", "0x001708A0", "0x0016F3CC", "0x00290C78", "0x31A8"],
     "gt5p_allocwatch": false
   }
 }

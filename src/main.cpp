@@ -42,6 +42,7 @@
 #include "gt5p_keymap.h"
 #include "gt5p_dpi.h"
 #include "gt5p_lod.h"
+#include "gt5p_reflect.h"
 
 /* The lifter's function table, defined in the generated sources. Declared here
  * rather than including generated/ppu_recomp.h: that header defines its own
@@ -1041,6 +1042,9 @@ static void apply_env_defaults()
          * Explicit environment/settings values still win in the loop below. */
         {"RSX_IX_FAST",          "0",                gt5 && ncpu > 0 && ncpu <= 4},
         {"RSX_VCB_WB",           "0",                gt5 && ncpu > 0 && ncpu <= 4},
+        /* Frames in flight showed no gain on four CPUs (36.1 against 38.4 FPS, runs
+         * from 34 to 42): the old wait stays there until that is settled. */
+        {"RSX_FRAMES_IN_FLIGHT", "1",                gt5 && ncpu > 0 && ncpu <= 4},
         {"PS3_PPU_CORES",        "topo-ht",          true},
         {"PS3_PPU_PRIO_LOW",     "lowest",           gt5},
         {"PS3_PPU_PRIO_LOW_MAX", "2240",             gt5},
@@ -1450,6 +1454,8 @@ int main(int argc, char* argv[])
     extern void gt5p_mouse_install();
     gt5p_mouse_install();
     gt5p_patches_install_postfx();
+    extern void gt5p_ai_driver_install();
+    gt5p_ai_driver_install();
     extern void gt5p_cockpit_fov_install();
     gt5p_cockpit_fov_install();
     extern void gt5p_syncwait_install();
@@ -1468,6 +1474,7 @@ int main(int argc, char* argv[])
     spu_sn_defer_set_default(GT5P_SPU_SN_DEFER);
     gt5p_spu_register_all();   /* after the ELF load: fingerprints the loaded image */
     gt5p_lod_init();           /* live LOD / shadow-pass hooks (neutral at default) */
+    gt5p_reflect_init();       /* reflection cube faces per frame (all, by default) */
     gt5p_audio_select_native(); /* before any SPU job or lookup cache can run */
 
     uint32_t entry_addr = (uint32_t)elf.func_addr;
