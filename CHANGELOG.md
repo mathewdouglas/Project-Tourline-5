@@ -14,7 +14,7 @@ versions follow [SemVer](https://semver.org/).
 
 ### Changed
 
-- **Shorter loading (`01.04` and `2.11`):** a race starts about 5 seconds sooner (Monza, 16 cars: 27 to 29 s instead of 32), and the start-up logos end as soon as the game is ready. Rollback: `GT5P_FAST_LOAD=1`, `GT5P_LOGOS=1`.
+- **Shorter loading:** on `01.04` a race starts about 5 seconds sooner (Monza, 16 cars: 27 to 29 s instead of 32). On both versions the start-up logos end as soon as the game is ready. Rollback: `GT5P_FAST_LOAD=1`, `GT5P_LOGOS=1`.
 - **Faster when the graphics card is the limit (`01.04` and `2.11`):** the processor now prepares the next frame while the card still draws the one before, instead of taking turns. Crowded Monza with RT Full at 1440p and DLSS Quality: 46.7 to 56.0 FPS on an RTX 4060. No change where the card is not the limit. Not used while Frame Generation is on, or with four or fewer CPU threads. Rollback: `RSX_FRAMES_IN_FLIGHT=1`.
 
 ### Fixed

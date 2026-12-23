@@ -5,7 +5,8 @@
 - **What it does:** a race loads one step per vertical blank, and the game's script looks every 100 ms whether the next stage may begin. While such a wait lasts, four vertical blanks come in the time of one and the script looks every 10 ms. `GT5P_FAST_LOAD=1`: as on a PS3. The start-up logos end when the game's files are ready, 12 to 13 s sooner (`GT5P_LOGOS=1`: as before).
 - **Measured (01.04, Monza, 16 cars, 1080p, alternating, 3 runs each), from the race load to the race start:** 29.4, 27.0 and 26.6 s with it; 32.3, 32.4 and 32.4 s without. The first of the three fast runs wrote no reason for its 2.5 s more. The race clock and the picture 4 s into the race are the same.
 - **It did nothing at first.** The answer of the script's functions is written to the caller's stack, above 0xC0000000, and the hook took only main memory for an address. `GT5P_LOAD_LOG=1` showed "no" for every answer.
-- **Not checked:** 02.11 (same code, its own addresses), other modes than Arcade, a load behind a page (the "scene behind a page" line).
+- **02.11: no gain yet.** Race load to race start 24.2 and 23.8 s with it, 24.3 and 23.7 s without. It waits 6.4 s for the same stage (0x00083F90), but asks without the 100 ms sleep that starts the faster vertical blanks. Now the question itself starts them (not built or tested yet). The logos are shorter there too.
+- **Not checked:** other modes than Arcade, a load behind a page (the "scene behind a page" line).
 
 **2026-12-24, issue #129 (21:9 blurry at 4K, 16:9 sharp): not reproduced.** 01.04, 4K internal, upscaler at Performance: 21:9 with FSR (borderless, 3440x1440) and with DLSS (window) is as sharp as 16:9 with FSR in cut-outs at full size. Not tried: a screen with more than 1440 lines. To ask: the screen's resolution, card, window mode and upscaler.
 

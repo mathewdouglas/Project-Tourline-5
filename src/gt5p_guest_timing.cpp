@@ -91,6 +91,7 @@ thread_local int t_poll = -1;                       /* the "ready?" that just sa
 thread_local bool t_checkin = false;
 Fn s_native[kAddrs];
 unsigned s_looks;
+std::atomic<unsigned> s_asks{0};                     /* answers "not yet" while a race loads */
 
 void faster(unsigned hold_ms) { s_fast_until.store(GetTickCount64() + hold_ms); }
 void normal() { s_fast_until.store(0); }
@@ -109,7 +110,7 @@ void load_begin()
 {
     if (s_loading.load() && GetTickCount64() - s_load_t0.load() < 120000) return;
     s_load_t0.store(GetTickCount64());
-    s_behind.store(false); s_looks = 0;
+    s_behind.store(false); s_looks = 0; s_asks.store(0);
     s_loading.store(true);
 }
 
@@ -132,13 +133,24 @@ template <int K> void poll_hook(ppu_context* c)
         t_said = NATIVES + K; t_sleeps = 3;
     }
     if (!object(o)) return;
-    if (!vm_base[o + 0x14]) { t_poll = K; return; }
+    if (!vm_base[o + 0x14]) {
+        t_poll = K;
+        /* 02.11 asks for the stages of the load without a sleep in between, so the
+         * vblanks are hurried here too. Not for the last one: by itself it is a
+         * scene behind a page. */
+        if (K != kPolls - 1 && s_fast > 1 && s_loading.load(std::memory_order_relaxed) && GetTickCount64() - s_load_t0.load() < 120000) {
+            s_behind.store(true, std::memory_order_relaxed);
+            s_asks.fetch_add(1, std::memory_order_relaxed);
+            faster(150);
+        }
+        return;
+    }
     if (!s_loading.load(std::memory_order_relaxed)) return;
     if (K >= 4) normal();          /* in the session the race's own clock counts */
     if (K == kPolls - 1) {
         s_loading.store(false);
-        fprintf(stderr, "[load] %s: %.1f s, %u looks\n", s_behind.load() ? "race" : "scene behind a page",
-                (double)(GetTickCount64() - s_load_t0.load()) / 1000.0, s_looks);
+        fprintf(stderr, "[load] %s: %.1f s, %u looks, %u times not yet\n", s_behind.load() ? "race" : "scene behind a page",
+                (double)(GetTickCount64() - s_load_t0.load()) / 1000.0, s_looks, s_asks.load());
     }
 }
 void checkin_hook(ppu_context* c)
