@@ -86,12 +86,20 @@ def sha256(path):
     return h.hexdigest()
 
 
-def report(name, attrs):
+def engines(attrs):
+    """How many engines gave a verdict. 0: VirusTotal knows the file but never scanned it."""
     stats = attrs.get('last_analysis_stats') or attrs.get('stats') or {}
+    return sum(stats.get(k, 0) for k in ('malicious', 'suspicious', 'undetected', 'harmless'))
+
+
+def report(name, attrs):
     res = attrs.get('last_analysis_results') or attrs.get('results') or {}
     hits = sorted((k, v.get('result')) for k, v in res.items() if v.get('category') == 'malicious')
     bad = [h for h in hits if h not in ALLOWED]
-    total = sum(stats.get(k, 0) for k in ('malicious', 'suspicious', 'undetected', 'harmless'))
+    total = engines(attrs)
+    if not total:
+        print(f'{name}: NOT SCANNED (no engine gave a verdict)', flush=True)
+        return [('VirusTotal', 'not scanned')]
     print(f'{name}: {len(hits)}/{total} malicious' +
           ''.join(f' {k}={v}' + (' (allowed)' if (k, v) in ALLOWED else '') for k, v in hits), flush=True)
     return bad
@@ -119,7 +127,9 @@ def upload(key, path):
 def scan_one(key, path, name, rescan):
     h = sha256(path)
     d = curl(key, [f'{API}/files/{h}'])
-    known = d and 'data' in d
+    # A file from inside an archive can be known without a scan; asking for a new analysis of one
+    # of those gave no answer (0.8.1), an upload took minutes.
+    known = d and 'data' in d and engines(d['data']['attributes']) > 0
     if known and not rescan:
         return report(f'{name} ({h[:12]}, known)', d['data']['attributes'])
     if known:
