@@ -9,6 +9,7 @@ versions follow [SemVer](https://semver.org/).
 
 - **Automatic save backups (`01.04` and `2.11`):** starting the game with `tourline5.exe` first copies your career save if it changed since the last backup. The newest 10 backups are kept, plus one a day for up to 7 days. **Restore a save.cmd** puts one back, and backs up the save it replaces first. `PT5_SAVE_BACKUPS=<n>` changes how many are kept; `0` turns backups off.
 - **Update notice:** `tourline5.exe` looks for a newer release on GitHub at most once a day, in the background, and tells you before the game starts. You can open the download page, play now, skip that version or turn the check off. Nothing is downloaded or installed for you. **Check for updates.cmd** checks at once and turns the automatic check back on. Not used under RecompLauncher, which updates the port itself. `PT5_UPDATE_CHECK=0` turns it off.
+- **AI driver (`01.04` and `2.11`):** press `F7` in a race and the game's own racing AI drives your car; press it again to take over. Choose another key or turn it off with `F1 > CONTROLLERS > AI driver (keyboard)` or `ai_driver_key` in `gt5p_settings.toml`. `GT5P_AI_DRIVER=0` removes it.
 
 ## [0.8.1] - 2026-12-23
 

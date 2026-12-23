@@ -20,6 +20,11 @@
 #   -Track <n> / -Car <n> (with -Route race): Rights on the track list / car
 #   list (Get-GT5RaceRoute; -Track 6 is Eiger Nordwand). -Tab <n>: the track
 #   list tab first (2 = City; -Tab 2 alone is Rome). Check the shots.
+#   -AiDriver (with -Route race): the game's own AI drives the car
+#   (GT5P_AI_DRIVER=2), so it stays with the other cars; it ignores
+#   -FrameTest's held throttle. -Monza does this by itself, and
+#   GT5P_AI_DRIVER=0 gives the old lone car. Compare only runs that both use it,
+#   or both do not: builds before 2026-12-23 have no AI driver.
 #   -Exe <path>: run another build of gt5.exe (default build\gt5.exe), e.g.
 #   build_pgo_use\gt5.exe (scripts\pgo\pgo.py).
 #   -ExtraHold "<presses>": appended to the PAD_HOLD script (e.g. a camera
@@ -42,7 +47,7 @@ param([string]$Tag = "gt5", [int]$Settle = 60, [int]$Gap = 10, [switch]$Fresh, [
       [ValidateSet("menu", "carlist", "grid", "race", "replay")][string]$Route = "menu", [string]$ShotsFrom = "",
       [switch]$FrameTest, [int]$SampleDelay = 20, [switch]$Cpu, [string]$ExtraHold = "", [string]$Exe = "",
       [int]$Track = 0, [int]$Car = 0, [int]$Tab = 0, [switch]$Monza, [string]$ReplayFixture = "",
-      [switch]$NoFrameStats,
+      [switch]$NoFrameStats, [switch]$AiDriver,
       [Parameter(ValueFromRemainingArguments = $true)] $Vars)
 if ($Monza) {
     $Route = "race"; $FrameTest = $true
@@ -110,6 +115,7 @@ if ($FrameTest) {
     $set.GT5P_FRAME_LOG = "$dir\$Tag.frames.csv"
     if ($Route -ne 'replay') { $set.PAD_HOLD += ",@RaceStart+1000-900000:CROSS" }
 }
+if ($AiDriver -or $Monza) { $set.GT5P_AI_DRIVER = "2" }
 if ($ExtraHold) { $set.PAD_HOLD += ",$ExtraHold" }
 if ($Monza) { $set.GT5P_PRESENT_PROF = "1"; $set.RSX_DRAWPROF = "1"; $set.RSX_REPLAYPROF = "1" }
 foreach ($v in $Vars) {

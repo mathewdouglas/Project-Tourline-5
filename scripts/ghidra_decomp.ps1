@@ -15,12 +15,23 @@ $local = Get-Content "$root\AGENTS.local.md" -ErrorAction Stop
 $ghidra = ($local | Select-String 'Ghidra[^`]*`([^`]+)`').Matches[0].Groups[1].Value
 $jdk = ($local | Select-String 'JDK 21: `([^`]+)`').Matches[0].Groups[1].Value
 $env:JAVA_HOME = $jdk
-$proj = "$root\analysis\ghidra"
+# Ghidra refuses a project under a folder whose name starts with a dot (.t3 worktrees): GT5P_GHIDRA_DIR=<folder>.
+$proj = if ($env:GT5P_GHIDRA_DIR) { $env:GT5P_GHIDRA_DIR } else { "$root\analysis\ghidra" }
 $out = "$proj\out"
 New-Item -ItemType Directory -Force $proj, $out | Out-Null
 $tgt = Get-Content "$root\config\targets.json" -Raw | ConvertFrom-Json
 $name = if (Test-Path "$root\input\target") { (Get-Content "$root\input\target" -TotalCount 1).Trim() } else { "NPUA80075" }
-$toc = "0x0133BC58"   # BCUS98158; read from a crash report's r2
+# The entry point's descriptor holds the TOC. Code that uses another (2.x and later link several) needs GT5P_TOC=<hex>.
+$b = [IO.File]::ReadAllBytes("$root\input\EMAIN.ELF")
+function Get-Be([int]$o, [int]$n) { $v = [uint64]0; for ($i = 0; $i -lt $n; $i++) { $v = $v * 256 + $b[$o + $i] }; $v }
+$toc = $env:GT5P_TOC
+for ($i = 0; -not $toc -and $i -lt (Get-Be 56 2); $i++) {
+    $h = [int](Get-Be 32 8) + 56 * $i; $va = Get-Be ($h + 16) 8; $e = Get-Be 24 8
+    if ((Get-Be $h 4) -eq 1 -and $e -ge $va -and $e -lt $va + (Get-Be ($h + 32) 8)) {
+        $toc = "0x{0:X8}" -f (Get-Be ([int]((Get-Be ($h + 8) 8) + $e - $va) + 4) 4)
+    }
+}
+"TOC $toc"
 $headless = "$ghidra\support\analyzeHeadless.bat"
 $elf = "$root\input\EMAIN.ELF"
 if (-not (Test-Path "$proj\gt5p_$name.rep")) {

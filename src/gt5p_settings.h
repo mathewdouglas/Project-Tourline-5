@@ -57,6 +57,7 @@ struct Gt5pSettings {
     bool sdl_rumble = false;        /* forward game body motors through dynamic SDL2 */
     int right_stick_dpad = 0;       /* 0 off, 1 in_race (RA), 2 always (PAD_RS_DPAD, #90) */
     int speed_hotkey_pad = 0;       /* controller button bitmask (CELL_PAD_CTRL_*) for speed toggle, 0 off (#90) */
+    int ai_driver_key = 0x76;       /* keyboard VK that hands the car to the game's AI and back (default VK_F7; 0 off) */
     int speed_hotkey_key = 0x71;    /* keyboard VK for speed toggle (default VK_F2 = 0x71; 0 off, #90) */
     int button_prompts   = 0;       /* 0 auto, 1 PlayStation, 2 Xbox, 3 Nintendo, 4 keyboard (gt5p_glyphs.h) */
     bool mouse_pointer   = true;    /* the PC mouse moves the menus' arrow and clicks (gt5p_mouse.cpp, GT5P_MOUSE_POINTER) */

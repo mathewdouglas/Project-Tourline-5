@@ -1,5 +1,16 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-23, AI driver: the game's own AI drives the player's car (`F7`; `GT5P_AI_DRIVER=0` removes it).**
+
+- **Why:** in our test races nobody steers, so the car slows down or runs wide and the grid leaves. Longer crowded measurements thin out.
+- **How the game does it (01.04):** the race organiser's constructor (0x0017470C) registers four driver factories by entry type: 0 a person, 1 the opponents' AI (script name "Grove"), 2 a simple one, 3 a GPS one. A car holds up to four drivers and a "current" one, for driver changes in endurance races. Each step asks the current driver whether it is a person or an AI (0x002F1D34).
+- **What we do** (`src/gt5p_ai_driver.cpp`): when the player's own driver is built, the game's creation function (0x0016DEE8) also builds an AI driver for that car, in the second place. `F7` changes the "current" byte, on the game's own thread. The game frees both at the end of the race. No lifted code changes. The four addresses and one field per game version are `ai_driver_fns` in `config/targets.json`.
+- **Switches:** `GT5P_AI_DRIVER=2` starts with the AI (tests; `gt5boot.ps1 -AiDriver`), `GT5P_AI_DRIVER_FLIP=<s>` changes every s seconds, `GT5P_AI_DRIVER_KEY` or `ai_driver_key` sets the key.
+- **Checked on 01.04, High Speed Ring, 16 cars:** the AI drove for 86 s, stayed in the pack and went from 8th to 6th. In a second race it changed every 15 s: without input the car ran wide to 16 mph, then the AI brought it back to the line and sped up again.
+- **Checked on 02.11, Monza, 16 cars:** the AI drove 37 s, braked for the chicane, kept to the line and went from 8th to 4th. It was built from a separate test folder with this branch's source.
+- **Tests:** `gt5boot.ps1 -Monza` and the release gate's `monza_104` and `monza_211` now let the AI drive (`GT5P_AI_DRIVER=0` for the old lone car). The gate falls back to the lone car when a build or stored baseline in the comparison has no AI driver. **New Monza figures cannot be compared with earlier ones**, and a gate run against the stored baseline stays with the lone car until that baseline is recorded again. The soak and the few-CPU scenes keep the lone car, because their limits were set with it.
+- **Not checked:** a pit stop, a whole race to the results and prizes, two-player races, online, a real key press (the runs used the switches above).
+
 **2026-12-23, issue #128 (i5-10400F, RTX 3060, 01.04 on 0.8.0): in traffic, replay and the GPU take turns.**
 
 - **Source:** the reporter's debug export: two 16-car races, 1080p, V-Sync on, ray tracing off. Read only, no new run.

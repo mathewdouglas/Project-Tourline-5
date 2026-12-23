@@ -255,6 +255,16 @@ def aggregate_runs(runs: list[dict]) -> dict:
     }
 
 
+# The game's AI drives the player's car in the crowded Monza scenes, so it stays
+# in the pack. main() turns this off when a build or a stored baseline in the
+# comparison is older than the AI driver: a lone car draws far less.
+AI_DRIVER = True
+
+
+def has_ai_driver(exe: Path) -> bool:
+    return b"GT5P_AI_DRIVER" in exe.read_bytes()
+
+
 def run_scene_once(scene: str, exe: Path, tag: str, csv_out: Path, out_dir: Path, timeout_s: int = 360,
                    extra_kv: list[str] | None = None, settle_s: int | None = None, gap_s: int | None = None,
                    throttle_ms: int | None = None, parse: bool = True) -> dict:
@@ -335,6 +345,8 @@ def run_scene_once(scene: str, exe: Path, tag: str, csv_out: Path, out_dir: Path
     else:
         raise ValueError(f"Unknown scene: {scene}")
 
+    if scene != "solo_tt_104":
+        cmd.append(f"GT5P_AI_DRIVER={2 if AI_DRIVER and throttle_ms is None else 0}")
     if settle_s is not None:
         cmd[cmd.index("-Settle") + 1] = str(int(settle_s))
     if gap_s is not None:
@@ -895,6 +907,12 @@ def main() -> int:
             ("monza_211", args.exe211, args.baseline_exe211),
         ]
         for scene, cand_exe, base_exe in scene_defs:
+            global AI_DRIVER
+            live = base_exe is not None and not args.record_baseline
+            stored_ai = args.record_baseline or bool(baseline["scenes"][scene].get("ai_driver"))
+            AI_DRIVER = has_ai_driver(cand_exe) and (has_ai_driver(base_exe) if live else stored_ai)
+            if scene != "solo_tt_104":
+                print(f"  {scene}: {'the AI drives' if AI_DRIVER else 'a lone car (a build or baseline without the AI driver)'}", flush=True)
             cand_runs: list[dict] = []
             base_runs: list[dict] = []
             if base_exe is not None and not args.record_baseline:
@@ -924,11 +942,13 @@ def main() -> int:
             scenes_report[scene] = {
                 "ok": scene_ok,
                 "ref_source": ref_source,
+                "ai_driver": AI_DRIVER and scene != "solo_tt_104",
                 "ref_fps": ref_fps,
                 "fps_delta_pct": round(delta_pct, 2),
                 **cand_agg,
             }
 
+    AI_DRIVER = False   # the few-CPU scenes below keep the lone car their limits were set with
     report["scenes"] = scenes_report
 
     # Gate 5 (optional --low-core): 4c/8t, 4c/4t cold boot, and 4c/4t + 30 FPS cap

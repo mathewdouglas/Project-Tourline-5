@@ -117,6 +117,7 @@
     "chase_cam_v211": false,
     "motion_blur_fn": "0x00A02D54",
     "defocus_fn": "0x00A02C54",
+    "ai_driver_fns": ["0x0016F5CC", "0x0016F3FC", "0x0016DEE8", "0x002F1D34", "0x3348"],
     "ui_mask_sites": [{"func": "0x00A5D384", "x": [12, 11, 13], "one": 30, "w": 31, "h": 29},
                       {"func": "0x00A5D394", "x": [12, 11, 13], "one": 30, "w": 31, "h": 29}]
   },
@@ -188,6 +189,7 @@
     "chase_cam_v211": true,
     "motion_blur_fn": "0x008A9408",
     "defocus_fn": "0x008A931C",
+    "ai_driver_fns": ["0x00170A50", "0x001708A0", "0x0016F3CC", "0x00290C78", "0x31A8"],
     "gt5p_allocwatch": false
   }
 }

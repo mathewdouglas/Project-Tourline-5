@@ -168,6 +168,7 @@ crash when commit runs out. Run one game exe at a time.
 scripts\test\gt5boot.ps1 -Tag t1                    # boot to the menu
 scripts\test\gt5boot.ps1 -Tag t2 -Route race -FrameTest
 scripts\test\gt5boot.ps1 -Tag t3 -Monza -Exe <path> NAME=VALUE   # crowded grid
+scripts\test\gt5boot.ps1 -Tag t4 -Route race -AiDriver   # the game's AI drives the car
 ```
 
 Logs and shots go to `scratch\pv\<tag>.*`. For 2.11, set up the run as
@@ -233,6 +234,7 @@ The source decides, not this table. Port defaults are the `defaults[]` table in
 | `RSX_AA=smaa`, `RSX_VRAM_BUDGET` | Off, opt-in |
 | `RSX_RT` (ray tracing) | Off, opt-in. When on: `RSX_RT_FIX`, `RSX_RT_MESH`, `RSX_RT_CUTOUT`, `RSX_RT_SPLIT`, `RSX_RT_KEEP`, `RSX_RT_REFL_FULL`, `RSX_RT_WHEELS` and `RSX_RT_PROGRAM_LIGHT` are on |
 | `GT5P_PPU_FAST` (CMake: PPU rewriter, run by the build itself) | On. A PGO profile fits only the setting it was made with |
+| `GT5P_AI_DRIVER` | 1: `F7` hands the car to the game's AI. 2 starts with it (tests), 0 removes it |
 | `GT5P_GUEST_EH_LOG` | On: logs guest exceptions (2.11) |
 
 If you change compiled shader text, the root signature or a pipeline key, every

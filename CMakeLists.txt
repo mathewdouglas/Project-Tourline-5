@@ -177,6 +177,18 @@ if(GT5P_CHASE_CAM_V211_ERR OR NOT GT5P_CHASE_CAM_V211)
 else()
     set(GT5P_CHASE_CAM_V211 1)
 endif()
+# The AI driver's functions and one field (src/gt5p_ai_driver.cpp); absent: no AI driver.
+set(GT5P_AI_DRIVER_ADDRS "")
+string(JSON GT5P_AI_DRIVER_N ERROR_VARIABLE GT5P_AI_DRIVER_ERR LENGTH "${GT5P_T}" ai_driver_fns)
+if(NOT GT5P_AI_DRIVER_ERR AND GT5P_AI_DRIVER_N EQUAL 5)
+    foreach(i RANGE 4)
+        string(JSON fn GET "${GT5P_T}" ai_driver_fns ${i})
+        list(APPEND GT5P_AI_DRIVER_ADDRS "${fn}u")
+    endforeach()
+    list(JOIN GT5P_AI_DRIVER_ADDRS "," GT5P_AI_DRIVER_ADDRS)
+else()
+    set(GT5P_AI_DRIVER_ADDRS "0,0,0,0,0")
+endif()
 string(JSON GT5P_SYNCWAIT_LR ERROR_VARIABLE GT5P_SYNCWAIT_LR_ERR GET "${GT5P_T}" usleep_sync_lr)
 if(GT5P_SYNCWAIT_LR_ERR OR GT5P_SYNCWAIT_LR STREQUAL "")
     set(GT5P_SYNCWAIT_LR "0")
@@ -407,6 +419,7 @@ add_executable(gt5p
     src/gt5p_native_scene.c
     src/gt5p_settings.cpp
     src/gt5p_patches.cpp
+    src/gt5p_ai_driver.cpp
     src/gt5p_controls.cpp
     src/gt5p_cockpit_fov.cpp
     src/gt5p_achievements.cpp
@@ -534,6 +547,8 @@ endforeach()
 set_source_files_properties(src/gt5p_cockpit_fov.cpp PROPERTIES COMPILE_DEFINITIONS "${GT5P_COCKPIT_DEFS}")
 set_source_files_properties(src/gt5p_achievements.cpp PROPERTIES COMPILE_DEFINITIONS
     "GT5P_TITLE_ID=\"${GT5P_TITLE}\";GT5P_ACH_VERSION=\"${PROJECT_VERSION}\"")
+set_source_files_properties(src/gt5p_ai_driver.cpp PROPERTIES COMPILE_DEFINITIONS
+    "GT5P_AI_DRIVER_ADDRS=${GT5P_AI_DRIVER_ADDRS}")
 set_source_files_properties(src/gt5p_patches.cpp PROPERTIES COMPILE_DEFINITIONS
     "GT5P_CHASE_CAM_BSS=${GT5P_CHASE_CAM_BSS}u;GT5P_CHASE_CAM_V211=${GT5P_CHASE_CAM_V211};GT5P_MOTION_BLUR_FN=${GT5P_MOTION_BLUR_FN}u;GT5P_DEFOCUS_FN=${GT5P_DEFOCUS_FN}u")
 set_source_files_properties(src/gt5p_disc_shaders.cpp PROPERTIES COMPILE_DEFINITIONS

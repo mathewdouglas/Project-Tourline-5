@@ -252,6 +252,7 @@ bool known_key(std::string_view section, std::string_view key)
         {"input", "right_stick_dpad"},
         {"input", "speed_hotkey_pad"},
         {"input", "speed_hotkey_key"},
+        {"input", "ai_driver_key"},
         {"wheel", "enabled"}, {"wheel", "rotation"}, {"wheel", "ffb_strength"}, {"wheel", "ffb_invert"},
         {"wheel", "ffb_springs"}, {"wheel", "ffb_min_force"}, {"wheel", "ffb_pause"},
         {"wheel", "preset"}, {"wheel", "steer"}, {"wheel", "pedals"}, {"wheel", "buttons"}, {"wheel", "aux_devices"},
@@ -554,6 +555,12 @@ void parse_into(const toml::table& tbl, Gt5pSettings& s)
         if (vk >= 0) s.speed_hotkey_key = vk;
         else warn("input.speed_hotkey_key: unknown key; keeping the default");
     }
+    if (auto n = tbl["input"]["ai_driver_key"]) {
+        auto v = n.value<std::string>();
+        int vk = v ? speed_key_code(v->c_str()) : -1;
+        if (vk >= 0) s.ai_driver_key = vk;
+        else warn("input.ai_driver_key: unknown key; keeping the default");
+    }
     read_prompts(tbl["input"]["button_prompts"], s.button_prompts);
     for (int i = 0; i < GT5P_KEY_BUTTONS; i++) {
         const char* k = gt5p_key_button(i).key;
@@ -701,6 +708,7 @@ void apply_env(const Gt5pSettings& s)
     set_default_env("PAD_RS_DPAD", kRsDpadNames[s.right_stick_dpad >= 0 && s.right_stick_dpad < 3 ? s.right_stick_dpad : 0]);
     set_default_env("GT5P_SPEED_PAD", pad_btn_name(s.speed_hotkey_pad));
     set_default_env("GT5P_SPEED_KEY", speed_key_name(s.speed_hotkey_key).c_str());
+    set_default_env("GT5P_AI_DRIVER_KEY", speed_key_name(s.ai_driver_key).c_str());
     set_default_env("PAD_KEYMAP", gt5p_keymap_format(s.keys).c_str());
     set_default_env("GT5P_GLYPHS", kPromptNames[s.button_prompts >= 0 && s.button_prompts < 5 ? s.button_prompts : 0]);
     /* The steering wheel (ps3recomp libs/hardware/wheel_host_win.c). */
@@ -847,6 +855,7 @@ void reflect_env(Gt5pSettings& s)
     if (const char* e = getenv("PAD_RS_DPAD")) { int c = rs_dpad_code(e); if (c >= 0) s.right_stick_dpad = c; }
     if (const char* e = getenv("GT5P_SPEED_PAD")) { int c = pad_btn_code(e); if (c >= 0) s.speed_hotkey_pad = c; }
     if (const char* e = getenv("GT5P_SPEED_KEY")) { int vk = speed_key_code(e); if (vk >= 0) s.speed_hotkey_key = vk; }
+    if (const char* e = getenv("GT5P_AI_DRIVER_KEY")) { int vk = speed_key_code(e); if (vk >= 0) s.ai_driver_key = vk; }
     if (const char* e = getenv("PAD_KEYMAP")) gt5p_keymap_parse(e, s.keys);
     if (const char* e = getenv("PS3_WHEEL"))
         s.wheel = !(!strcmp(e, "off") || !strcmp(e, "0") || !strcmp(e, "no") || !strcmp(e, "OFF"));
@@ -1097,6 +1106,8 @@ bool gt5p_settings_save(const Gt5pSettings& s, const std::string& path)
          "speed_hotkey_pad = \"" << pad_btn_name(s.speed_hotkey_pad) << "\"\n"
          "# Keyboard key that cycles game speed 1x/2x/3x (default \"F2\", or \"Off\"). [GT5P_SPEED_KEY]\n"
          "speed_hotkey_key = \"" << speed_key_name(s.speed_hotkey_key) << "\"\n"
+         "# Keyboard key that lets the game's own AI drive your car in a race, and takes it back (default \"F7\", or \"Off\"). [GT5P_AI_DRIVER_KEY]\n"
+         "ai_driver_key = \"" << speed_key_name(s.ai_driver_key) << "\"\n"
          "\n"
          "[keyboard]\n"
          "# The key for each button when playing with the keyboard (also the F1 page's\n"
