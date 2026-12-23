@@ -1,5 +1,12 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-24, a tester's report on 0.8.1: "a lot of flickering" (02.11 with Master Mod 2.0.0, RTX 4070 SUPER, 4K at 120 Hz, DLSS Quality). Open: not reproduced yet.**
+
+- **From their debug export (read only):** they raced for minutes with the screen-space ray tracing mode (`full`) at 50 to 60 FPS, then changed to RT Full in `F1`; after that 35 to 43 FPS, the walker waiting 16 to 21 ms a frame for the GPU. Frame Generation was set to 4x and ran at 2x, the most a 120 Hz screen allows. No lost device, no draw or pipeline error, 4.0 of 11.2 GB of video memory. The one picture in the export looks right.
+- **Suspect 1, not tested: Frame Generation.** Every second picture shown is a generated one, so a steady difference from the real ones flickers at the full rate. This PC's 100 Hz screen pauses Frame Generation (`RSX_FG_REFRESH_GUARD`), so our races hardly cover it.
+- **Suspect 2, seen in logs: frames without a traced sun.** With RT on, such a frame shows the game's own shadows. Theirs: 45 of the first 600 frames, 2 of the next 600. Ours at Monza: mostly 0 to 5 of 600 after the first window, which also holds menus and loading.
+- **New tests:** `RSX_SEQ=<milestone>,<ms>,<presents>,<file>` keeps a small copy of every picture presented, generated ones marked; `[dxr-sun]` says when and why the sun's tracing starts or stops (at most 60 lines). Built and run: not yet.
+
 **2026-12-24, issue #127 (02.11, 0.8.0: "Insufficient free space on Hard Disk Drive (HDD). At least 32MB required", `0x00000001 [333]`, again and again, and the new car dealer waits for ever). A reinstall solved it for the reporter. Likely cause found, not yet tested in the game.**
 
 - **From the reporter's log:** the game asks for the free space, opens `USRDIR/db/system.db`, then shows the message 296 times, then once with `0x00000000 [193]`, and goes on.
