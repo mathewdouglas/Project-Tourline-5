@@ -1,5 +1,11 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-23, reflection cube over several frames never took effect: fixed (`GT5P_REFLECT_FACES`, still 6 by default).**
+
+- **Cause (measured):** the flip count that stands for the game's frame rises by two a frame, and the schedule wanted a step of one, so every cube counted as new and was drawn in full. The first A/B runs with 2 and 3 faces therefore compared nothing and are void.
+- **Fix:** a step of one or two is the next frame. Live at Monza with 2 faces a frame: 1,200 faces drawn, 2,400 kept, no full passes. `scripts/test/reflect_faces.py` passes.
+- **Speed and picture:** not measured yet, so the default stays GT5's own six.
+
 **2026-12-23, first probe run, crowded Monza, uncapped (one run, 0.8.1 profile, 70.2 FPS): where W4's time goes (`GT5P_W4_TRI_CULL=0`, a test switch).**
 
 - **`rsx-prep` is the unnamed half core** (6.96 ms a frame), and it works: 45 to 49% of the time busy, 3 to 5% spinning, the rest asleep. `RSX_PREP_SPIN` has nothing to win. Dropped.

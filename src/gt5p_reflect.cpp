@@ -10,6 +10,9 @@
  *   r3 the renderer's parameters (scene list, second list, near/far, +0x28 self-filter flag)
  *   r5 the cube texture   r7 the face, 0..5 in order
  *
+ * The flip count that stands for the guest frame rises by two a frame in GT5 (measured at Monza),
+ * so a pass one or two counts after the last one is the next frame.
+ *
  * A cube is redrawn in full until it has been drawn in WARM consecutive guest frames, so one-off
  * and first uses (car select, a new screen, a replay cut that rebuilds the renderer) are always
  * complete. A cube drawn more than once in a frame, or by two renderers, is never split.
@@ -62,7 +65,10 @@ uint32_t begin_pass(Cube& c, uint32_t owner, bool self_filter, int faces)
 {
     const uint32_t frame = cellGcm_flip_request_count();
     const uint32_t gap = frame - c.frame;
-    if (c.owner == owner && gap == 1u && !self_filter) c.streak++;
+    if (s_stats && s_report % 600u < 6u)
+        fprintf(stderr, "[reflect] pass: cube %08X owner %08X (last %08X) frame %u gap %u self-filter %d streak %u\n",
+                c.cube, owner, c.owner, frame, gap, self_filter, c.streak);
+    if (c.owner == owner && (gap == 1u || gap == 2u) && !self_filter) c.streak++;
     else {
         if (c.owner == owner && gap == 0u) s_shared++;
         c.streak = 0;

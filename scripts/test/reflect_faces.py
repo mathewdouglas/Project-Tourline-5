@@ -61,7 +61,7 @@ int main() {
     }
     gt5p_reflect_set_faces(3);
     fr += 1; CHECK(pass(0x100, 0x200) != 0x3F, "running cube is split");
-    fr += 2; CHECK(pass(0x100, 0x200) == 0x3F, "a missed frame redraws everything");
+    fr += 4; CHECK(pass(0x100, 0x200) == 0x3F, "a missed frame redraws everything");
     for (int i = 0; i < 20; i++) { fr++; pass(0x100, 0x200); }
     fr++; CHECK(pass(0x100, 0x300) == 0x3F, "another renderer redraws everything");
     all = true;
