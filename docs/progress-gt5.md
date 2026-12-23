@@ -1,5 +1,19 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-24, 4 logical CPUs: four renderer fast paths are on there too, 42.7 to 48.6 FPS.** `RSX_PACKET_STATE`, `RSX_TS_HASH`, `RSX_IX_FAST` and `RSX_VCB_WB` were off with up to four CPUs because they had lost there. That was before the lanes shared the PPU cores; now they win. Rollback: set each to `0`.
+
+Crowded Monza, 4 cores / 4 threads (`GT5P_CPU_MASK=55`), 01.04, uncapped, full detail, alternating runs:
+
+| | FPS | Runs | CPU a frame, ms |
+| --- | --- | --- | --- |
+| as before | 42.7 | 42.4, 41.6, 42.8, 43.7, 42.8 | 84 |
+| **the four on** | **48.6** | 47.9, 48.7, 46.7, 49.3, 50.5 | 77 |
+| and `RSX_ASYNC_PREP=1` | 48.5 | 50.2, 44.0, 47.2, 50.9, 50.3 | 79 |
+| and `RSX_FRAMES_IN_FLIGHT=2` | 49.3 | 49.3, 49.2 | |
+| and all as on a big PC (`GT5P_FEW_CPUS=0`) | 47.0 | 47.4, 46.6 | |
+
+The last three show no further gain and stay off there.
+
 **2026-12-24, 02.11 gains more than 01.04: 29.2 to 46.0 FPS.** Crowded Monza (`monza_211`), 8 logical CPUs, AI driving, uncapped, automatic detail off, no PGO profile, one exe, two alternating runs each. "Before" is the old scheduling set back by switches: `PS3_HOST_AVOID_PPU=1 SPURS_LANE_RACE_FREE=none PS3_PPU_PRIO_LOW=lowest RSX_FP_BUILD_BUDGET_US=0 RSX_SELF_BOX=0 GT5P_W6_SPLIT=1`.
 
 | | FPS | p99, ms | Frames over 25 ms |

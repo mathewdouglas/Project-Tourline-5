@@ -223,8 +223,8 @@ The source decides, not this table. Port defaults are the `defaults[]` table in
 
 | Switch | Default |
 | --- | --- |
-| `RSX_PACKET_STATE`, `RSX_TS_HASH`, `RSX_ASYNC_PREP` | On, except with few CPUs |
-| `RSX_IX_FAST`, `RSX_VCB_WB` | On, except with few CPUs |
+| `RSX_PACKET_STATE`, `RSX_TS_HASH`, `RSX_IX_FAST`, `RSX_VCB_WB` | On |
+| `RSX_ASYNC_PREP` | On, except with few CPUs |
 | `RSX_FRAMES_IN_FLIGHT` | 2: replay overlaps the GPU's work on the frame before (`1` waits, as before). 1 with few CPUs |
 | `GT5P_WALKER_CPUS` (the walker gets its own CPU) | The highest CPU, with 10 or more logical CPUs |
 | `GT5P_W6_SPLIT` | 3 lanes, with 6 or more logical CPUs |

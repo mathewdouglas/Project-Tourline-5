@@ -1035,8 +1035,8 @@ static void apply_env_defaults()
          * SPU branches and W6 in-TU IB/bisl tables jump straight to their target. */
         {"SPU_IB_DIRECT",        "1",                gt5 || few_cpus},
         /* 0.6.0 active render + SPU performance defaults (explicit =0 rolls back). */
-        {"RSX_PACKET_STATE",     "1",                gt5 && !few_cpus},
-        {"RSX_TS_HASH",          "1",                gt5 && !few_cpus},
+        {"RSX_PACKET_STATE",     "1",                gt5},
+        {"RSX_TS_HASH",          "1",                gt5},
         {"RSX_ASYNC_PREP",       "1",                gt5 && !few_cpus},
         {"RSX_ASYNC_PREP_PRIO",  "above",            gt5 && ncpu >= 10},
         {"RSX_ASYNC_PREP_CPUS",  prep_hex,           gt5 && ncpu >= 10 && prep_hex[0] != '\0'},
@@ -1049,12 +1049,9 @@ static void apply_env_defaults()
         {"PS3_HOST_AVOID_PPU",   "0",                gt5},
         {"GT5P_NATIVE_W4_VM",    "1",                gt5},
         {"GT5P_W4_VM_FMA",       "1",                gt5},
-        /* The paired renderer fast paths saved renderer CPU but regressed
-         * FPS/work per frame in both four-thread comparisons. Preserve the
-         * old paths on small process masks until the cause is understood.
-         * Explicit environment/settings values still win in the loop below. */
-        {"RSX_IX_FAST",          "0",                gt5 && ncpu > 0 && ncpu <= 4},
-        {"RSX_VCB_WB",           "0",                gt5 && ncpu > 0 && ncpu <= 4},
+        /* RSX_IX_FAST and RSX_VCB_WB (runtime, on) were off here with up to four CPUs, and the
+         * two above too: slower there before the lanes shared the PPU cores. Now all four
+         * together: 42.7 -> 48.6 FPS, five rounds at 4 cores / 4 threads (2026-12-24). */
         /* Frames in flight showed no gain on four CPUs (36.1 against 38.4 FPS, runs
          * from 34 to 42): the old wait stays there until that is settled. */
         {"RSX_FRAMES_IN_FLIGHT", "1",                gt5 && ncpu > 0 && ncpu <= 4},
