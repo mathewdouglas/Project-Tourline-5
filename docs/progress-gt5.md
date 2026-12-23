@@ -15,6 +15,8 @@
 - **No further gain on 8 threads (one run each, base 59.9 and 60.8):** W4 lanes above normal (`SPURS_LANE_PRIO_WIDS=4`) 58.2, no pinned lanes for workloads 0 and 1 60.7, four W6 lanes 60.8. All eight CPUs are busy: only less work per frame helps from here.
 - **Why the older result differed:** on 2026-12-13 `=0` looked like no gain on 12 threads, measured only together with a whole core kept for the walker.
 
+**2026-12-24, optional compile cache for builds (`scripts/get_ccache.py`, ccache 4.14.4; `-DGT5P_CCACHE=OFF` turns it off).** With every object file deleted, a 01.04 build took 280 of 283 files from the cache: under 3 minutes with linking and staging, against about 6. ccache cannot handle the dependency flags CMake gives clang-cl (`-clang:-MD`), so these builds use `/showIncludes`. PGO profiles count as part of the input. Release and instrumented builds do not use it. A hit from a second checkout was not tried.
+
 **2026-12-23, tried and not kept (same scene).**
 
 - **Waking the walker as soon as the game moves `put`:** 59.9 with, 60.8 without. The late start was missing CPU time, not the 1 ms poll.
