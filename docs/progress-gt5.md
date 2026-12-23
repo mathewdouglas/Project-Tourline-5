@@ -22,6 +22,14 @@
 - **Probe:** `-DGT5P_W4_REUSE_PROBE=ON` and `GT5P_W4_REUSE=1` print how much of W4's unpack, skin and pack time has inputs seen before (same mesh, same mesh and pose, same view), and check that equal inputs gave equal vertices. It decides whether a vertex cache is worth building.
 - **Dropped after reading the code:** drawing distant shadow cascades less often. All cascades are drawn in one scene walk (0x00A19868 to 0x00A1920C), so they cannot be skipped one by one cheaply. Skipping GT5's shadow draws while ray tracing is on: ray tracing finds the sun from those draws.
 
+**2026-12-23, v0.8.1 release build, gate and scans.**
+
+- **Build:** commit `baa08813`, both engines from clean lifts with fresh PGO profiles (0 hash mismatches). ZIP 177,112,987 bytes, 142 files, SHA-256 `b633ac9a3c8b663c173cb20b4a8640ea48db785c16873c14904888d469929684`.
+- **Release gate against 0.8.0: PASS.** Gates 1 to 3 identical. Three runs a side, RT off: 01.04 crowded Monza 59.55 against 59.55, solo 59.94 against 59.94, 02.11 crowded Monza 59.16 against 55.79 (one slow 0.8.0 run at 51.77; 57.8 without it). The 60 FPS cap hides any gain on 01.04.
+- **RT on the final programs:** car list clean, Monza right on both engines, shadows reach into the distance. Night, tunnel, dealership, garage and GT Auto were not checked.
+- **Scans:** Defender clean. VirusTotal: ZIP 2/66 (Webroot as in 0.8.0; `VirIT=Win95.Marburg` is new and on the ZIP only), both engines 1/68 (Webroot), `tourline5.exe` 1/70 (APEX, as in 0.8.0), every other DLL 0.
+- **`vt.py` trap:** VirusTotal knew four files from inside the ZIP without having scanned them, and `vt.py` printed `0/0 malicious` as if clean. `--rescan` then gave no result in 15 minutes; uploading the files directly took 3. `0/0` means not scanned.
+
 **2026-12-23, launcher: automatic save backups and an update notice (`PT5_SAVE_BACKUPS=0`, `PT5_UPDATE_CHECK=0`).**
 
 - **Why:** `cellSaveData.c` opens save files with `fopen("wb")` and writes in place, so a stop while saving can leave a career save empty or cut short, and nothing kept an earlier copy. No such report is confirmed; the known garage fault (#64, #73, #98, #105) has another cause.
