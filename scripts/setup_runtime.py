@@ -39,6 +39,14 @@ def main():
         raise SystemExit(f"Destination must be a separate runtime checkout: {path}")
     head = git(path, "rev-parse", "HEAD", check=False).stdout.strip()
     if head == manifest["commit"] and not git(path, "apply", "--reverse", "--check", str(patch), check=False).returncode:
+        # A new source file nobody told Git about is not in the patch: this checkout builds, a fresh one doesn't.
+        with open(patch, encoding="utf-8", errors="replace") as lines:
+            known = {line[6:].rstrip() for line in lines if line.startswith("+++ b/")}
+        lost = [f for f in git(path, "ls-files", "--others", "--exclude-standard").stdout.splitlines()
+                if f.endswith((".c", ".h", ".cpp", ".hpp", ".inc", ".py")) and f not in known]
+        if lost:
+            raise SystemExit("Not in the compatibility patch: " + ", ".join(lost) +
+                             "\nAdd them (git add -N) and refresh the patch.")
         print(f"{manifest['version']} + GT5 compatibility patch present: {path}")
         return
     if args.check:

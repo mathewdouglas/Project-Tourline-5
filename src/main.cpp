@@ -1484,6 +1484,8 @@ int main(int argc, char* argv[])
     gt5p_patches_install_postfx();
     extern void gt5p_ai_driver_install();
     gt5p_ai_driver_install();
+    extern void gt5p_car_data_install();
+    gt5p_car_data_install();
     extern void gt5p_guest_timing_install();
     gt5p_guest_timing_install();
     extern void gt5p_unpark_start(void);

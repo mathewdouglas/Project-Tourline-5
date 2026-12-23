@@ -13,7 +13,7 @@ Copy-Item -LiteralPath $Sdl -Destination "$dir/SDL2.dll"
 set "PATH=C:\Program Files (x86)\Microsoft Visual Studio\Installer;%PATH%"
 call "C:\Program Files\Microsoft Visual Studio\2022\Community\VC\Auxiliary\Build\vcvars64.bat" >nul
 if errorlevel 1 exit /b 1
-"C:\Program Files\LLVM\bin\clang-cl.exe" /nologo /O2 /Gy /MD /std:c17 /D_CRT_SECURE_NO_WARNINGS /I"$Runtime" /I"$Runtime/include" /Fo"$dir/test.obj" /Fe"$dir/test.exe" "$PSScriptRoot/controls_polish.c" /link /OPT:REF user32.lib
+"C:\Program Files\LLVM\bin\clang-cl.exe" /nologo /O2 /Gy /MD /std:c17 /D_CRT_SECURE_NO_WARNINGS /I"$Runtime" /I"$Runtime/include" /Fo"$dir/" /Fe"$dir/test.exe" "$PSScriptRoot/controls_polish.c" "$Runtime/libs/input/pad_haptics.c" /link /OPT:REF user32.lib ole32.lib
 "@ | Set-Content -LiteralPath "$dir/build.cmd" -Encoding ASCII
 & cmd /c "$dir/build.cmd"
 if ($LASTEXITCODE) { throw 'Controls fixture build failed' }

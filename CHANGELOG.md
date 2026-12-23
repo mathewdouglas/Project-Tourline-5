@@ -7,6 +7,11 @@ versions follow [SemVer](https://semver.org/).
 
 ### 0.8.3
 
+- **DualSense: feel the car (`01.04` and `2.11`):** `F1 > CONTROLLERS > DualSense haptics` (Light, Medium, Strong) replaces plain vibration in races with a feeling for each wheel, over USB or Bluetooth. Left wheels are on the left and right wheels on the right; the front ones are a high buzz, the rear ones a low rumble. You feel kerbs and bumps, a tyre about to let go, locked and spinning wheels, grass, gear changes, landings, hits, and the engine on the grid. Choosing a strength plays a short sample.
+- **DualSense triggers follow the car (`01.04` and `2.11`):** with `Responsive`, the brake firms up along its travel and pulses when ABS works or a wheel locks. The throttle flutters with wheelspin, kicks on a gear change and stutters on the limiter. If your triggers change gears, they click like paddles. Rollback: `PAD_DS_CAR=0`.
+- **DualSense lights as a rev counter (`01.04` and `2.11`):** `F1 > CONTROLLERS > DualSense lights`. Off by default.
+- **Xbox trigger rumble follows the car (`01.04` and `2.11`):** left for locking brakes, right for wheelspin, gear changes and the limiter. Rollback: `PAD_DS_CAR=0`.
+- **Data for dashboards, bass shakers and motion rigs (`01.04` and `2.11`):** `GT5P_TELEMETRY=dirt` or `outgauge` sends speed, revs, gear, pedals and wheels to programs such as SimHub. Off by default, and sent to your own PC only unless you give an address.
 - **Black cars at Le Mans and other tracks with changing weather (`01.04` and `2.11`, #117):** the cars' reflections had no room next to the track's own light pictures and were left out. Rollback: `RSX_CUBE_RT_SLOTS=4`.
 - **GT5 XL Edition (US disc `04.00`):** setup accepts this disc and makes `2.11` from it, with the official update packages you provide. It names the ones your disc still needs. Not tried on a real disc yet. Rollback: `PT5_DISC_0400=0`.
 - **Wakes sleeping CPU cores (`01.04` and `2.11`):** Windows can put cores to sleep even while the game is slow. The game now notices this and puts its helper threads on them. Rollback: `GT5P_UNPARK=0`.

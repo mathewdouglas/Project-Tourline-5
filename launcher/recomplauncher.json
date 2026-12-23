@@ -732,6 +732,64 @@
       }
     },
     {
+      "id": "dualsense_haptics",
+      "label": "DualSense Haptics",
+      "group": "Controls",
+      "help": "In races, feel each wheel instead of plain vibration: kerbs, bumps, grip, gear changes and hits, over USB or Bluetooth. Applies live in F1.",
+      "choices": [
+        {
+          "label": "Off",
+          "set": {
+            "input/dualsense_haptics": "\"off\""
+          }
+        },
+        {
+          "label": "Light",
+          "set": {
+            "input/dualsense_haptics": "\"light\""
+          }
+        },
+        {
+          "label": "Medium",
+          "set": {
+            "input/dualsense_haptics": "\"medium\""
+          }
+        },
+        {
+          "label": "Strong",
+          "set": {
+            "input/dualsense_haptics": "\"strong\""
+          }
+        }
+      ],
+      "defaults": {
+        "input/dualsense_haptics": "\"off\""
+      }
+    },
+    {
+      "id": "dualsense_lights",
+      "label": "DualSense Lights",
+      "group": "Controls",
+      "help": "Light bar and player lights as a rev counter in races. Applies live in F1.",
+      "choices": [
+        {
+          "label": "Normal",
+          "set": {
+            "input/dualsense_lights": "false"
+          }
+        },
+        {
+          "label": "Rev counter",
+          "set": {
+            "input/dualsense_lights": "true"
+          }
+        }
+      ],
+      "defaults": {
+        "input/dualsense_lights": "false"
+      }
+    },
+    {
       "id": "trigger_rumble",
       "label": "Xbox Trigger Rumble",
       "group": "Controls",

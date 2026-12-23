@@ -36,6 +36,7 @@ ACCEPTED = {
     ('video', 'rt_quality'): {'performance', 'balanced', 'ultra'},
     ('input', 'adaptive_triggers'): {False, True, 'responsive'},
     ('input', 'adaptive_trigger_strength'): {'low', 'medium', 'strong'},
+    ('input', 'dualsense_haptics'): {'off', 'light', 'medium', 'strong'},
     ('game', 'language'): {'english', 'japanese', 'french', 'spanish', 'portuguese', 'portuguese_br'},
 }
 BOOLEAN = {True, False}
@@ -72,6 +73,8 @@ trigger_deadzone = 0
 trigger_curve = 0
 adaptive_triggers = false
 adaptive_trigger_strength = "strong"
+dualsense_haptics = "off"
+dualsense_lights = false
 trigger_rumble = false
 sdl_rumble = false
 

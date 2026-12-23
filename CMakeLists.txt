@@ -189,6 +189,19 @@ if(NOT GT5P_AI_DRIVER_ERR AND GT5P_AI_DRIVER_N EQUAL 5)
 else()
     set(GT5P_AI_DRIVER_ADDRS "0,0,0,0,0")
 endif()
+# The player's car (src/gt5p_cardata.cpp): three vptrs, the driver's getter and its field, and the two
+# offsets that differ between versions. scripts/diag/car_data_layout.py finds them. Absent: no car data.
+set(GT5P_CAR_DATA_ADDRS "")
+string(JSON GT5P_CAR_DATA_N ERROR_VARIABLE GT5P_CAR_DATA_ERR LENGTH "${GT5P_T}" car_data)
+if(NOT GT5P_CAR_DATA_ERR AND GT5P_CAR_DATA_N EQUAL 7)
+    foreach(i RANGE 6)
+        string(JSON fn GET "${GT5P_T}" car_data ${i})
+        list(APPEND GT5P_CAR_DATA_ADDRS "${fn}u")
+    endforeach()
+    list(JOIN GT5P_CAR_DATA_ADDRS "," GT5P_CAR_DATA_ADDRS)
+else()
+    set(GT5P_CAR_DATA_ADDRS "0,0,0,0,0,0,0")
+endif()
 # Waits and limits sized for a PS3 (src/gt5p_guest_timing.cpp): the application object's pointer, the pure
 # virtual call, the logos' step and wait, seven "is it loaded" script functions, checkIn, requestLoadingCourse, exitCourse, and the size of the drawing commands' memory. Absent: nothing is changed.
 set(GT5P_GUEST_TIMING_ADDRS "")
@@ -433,6 +446,7 @@ add_executable(gt5p
     src/gt5p_settings.cpp
     src/gt5p_patches.cpp
     src/gt5p_ai_driver.cpp
+    src/gt5p_cardata.cpp
     src/gt5p_guest_timing.cpp
     src/gt5p_unpark.cpp
     src/gt5p_controls.cpp
@@ -565,6 +579,8 @@ set_source_files_properties(src/gt5p_achievements.cpp PROPERTIES COMPILE_DEFINIT
     "GT5P_TITLE_ID=\"${GT5P_TITLE}\";GT5P_ACH_VERSION=\"${PROJECT_VERSION}\"")
 set_source_files_properties(src/gt5p_guest_timing.cpp PROPERTIES COMPILE_DEFINITIONS
     "GT5P_GUEST_TIMING_ADDRS=${GT5P_GUEST_TIMING_ADDRS}")
+set_source_files_properties(src/gt5p_cardata.cpp PROPERTIES COMPILE_DEFINITIONS
+    "GT5P_CAR_DATA_ADDRS=${GT5P_CAR_DATA_ADDRS}")
 set_source_files_properties(src/gt5p_ai_driver.cpp PROPERTIES COMPILE_DEFINITIONS
     "GT5P_AI_DRIVER_ADDRS=${GT5P_AI_DRIVER_ADDRS}")
 set_source_files_properties(src/gt5p_patches.cpp PROPERTIES COMPILE_DEFINITIONS

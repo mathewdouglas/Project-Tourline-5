@@ -204,7 +204,7 @@ static void test_guest_feedback(void) {
     s_sdl_pad[0]=(void*)1;CHECK(pad_feedback_test()==1);pad_sdl_effects(0,s_feedback_test_until+1,2);CHECK(pad_feedback_test_status()==-6);
     fail_body=1;CHECK(pad_feedback_test()==1);pad_sdl_effects(0,s_feedback_test_until-249,2);CHECK(pad_feedback_test_status()==-3 && s_body_error[0]);
     pad_sdl_effects(0,s_feedback_test_until,2);CHECK(!got_left && !got_right);fail_body=0;
-    _putenv_s("PAD_CONTROLS_POLISH","0");CHECK(pad_feedback_test()==-4);_putenv_s("PAD_CONTROLS_POLISH","");
+    s_sdl_rumble_live=-1;_putenv_s("PAD_CONTROLS_POLISH","0");CHECK(pad_feedback_test()==-4);_putenv_s("PAD_CONTROLS_POLISH","");s_sdl_rumble_live=-1;
     _putenv_s("PAD_FEEDBACK_TEST","0");CHECK(pad_feedback_test()==-7);
     s_sdl_pad[0]=NULL;s_sdl_ok=0;free(vm_base);vm_base=NULL;
     puts("PASS: real guest actuator bytes to SDL, F1-only 250ms body test, timed stop, focus loss, no device, expiry, API failure and rollbacks");
@@ -247,10 +247,10 @@ static void test_hardware(void)
     for(int i=0;i<PAD_MAX_HOST_PORTS;i++) if(s_sdl_pad[i] && s_sdl_type[i]==7) {
         found++;
         CHECK(s_sdl.GameControllerSendEffect);
-        u8 packet[47];pad_dualsense_packet(packet,1);
+        u8 packet[47];pad_dualsense_pack_effect(packet,pad_ds_key(1,0,110,0,1,0,110,0));
         int on=s_sdl.GameControllerSendEffect(s_sdl_pad[i],packet,47);
         Sleep(350);
-        pad_dualsense_packet(packet,0);
+        pad_dualsense_pack_effect(packet,0);
         int off=s_sdl.GameControllerSendEffect(s_sdl_pad[i],packet,47);
         int triggers=s_sdl.GameControllerHasRumbleTriggers ? s_sdl.GameControllerHasRumbleTriggers(s_sdl_pad[i]) : 0;
         printf("HARDWARE DualSense port=%d enable=%d clear=%d trigger_rumble_capability=%d\n",i,on,off,triggers);

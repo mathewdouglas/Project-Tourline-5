@@ -10107,7 +10107,7 @@ index 1dc2f95..ede7cdb 100644
          vm_write8((unsigned long long)info_ea + i, 0);
  
 diff --git a/libs/input/cellPad.c b/libs/input/cellPad.c
-index f2b4c11..187c700 100644
+index f2b4c11..ddf0fc7 100644
 --- a/libs/input/cellPad.c
 +++ b/libs/input/cellPad.c
 @@ -4,7 +4,8 @@
@@ -10120,11 +10120,13 @@ index f2b4c11..187c700 100644
   *   - Everywhere else / if PS3RECOMP_PAD_USE_SDL2 is defined: SDL2 GameController
   *
   * Define PS3RECOMP_PAD_USE_SDL2 to force SDL2 backend on Windows.
-@@ -18,6 +19,20 @@
+@@ -18,6 +19,22 @@
  #include <math.h>
  #include "../../runtime/platform/win32_compat.h"   /* GetTickCount64 on POSIX */
  #include "../../runtime/ppu/ppu_memory.h"   /* GUEST_PTR, vm_write*: guest EA -> host */
 +#include "ps3emu/log_first.h"
++#include "pad_car.h"
++#include "ds_feel.h"                  /* feel_triggers, feel_lights */
 +
 +/* PAD_CLOCK=flips: PAD_SCRIPT and PAD_STICK times count guest flips instead of
 + * wall-clock seconds. A loaded machine runs a title at a third of its usual
@@ -10141,7 +10143,7 @@ index f2b4c11..187c700 100644
  
  /* ---------------------------------------------------------------------------
   * Backend selection
-@@ -39,8 +54,11 @@
+@@ -39,8 +56,11 @@
      #define WIN32_LEAN_AND_MEAN
    #endif
    #include <windows.h>
@@ -10154,7 +10156,7 @@ index f2b4c11..187c700 100644
  #endif
  
  #if PAD_BACKEND_SDL2
-@@ -52,6 +70,7 @@
+@@ -52,6 +72,7 @@
   * -----------------------------------------------------------------------*/
  
  #define PAD_MAX_HOST_PORTS  4  /* XInput supports max 4; SDL may support more */
@@ -10162,7 +10164,7 @@ index f2b4c11..187c700 100644
  
  typedef struct {
      int  connected;
-@@ -75,6 +94,27 @@ typedef struct {
+@@ -75,6 +96,27 @@ typedef struct {
      u8   press_r1;
  } PadHostState;
  
@@ -10190,7 +10192,7 @@ index f2b4c11..187c700 100644
  static int           s_pad_initialized = 0;
  static u32           s_max_connect = 0;
  static u32           s_port_setting[CELL_PAD_MAX_PORT_NUM];
-@@ -83,10 +123,210 @@ static PadHostState  s_host_state[PAD_MAX_HOST_PORTS];
+@@ -83,10 +125,210 @@ static PadHostState  s_host_state[PAD_MAX_HOST_PORTS];
  static int s_data_fresh[PAD_MAX_HOST_PORTS];
  
  #if PAD_BACKEND_SDL2
@@ -10401,7 +10403,7 @@ index f2b4c11..187c700 100644
  /* ---------------------------------------------------------------------------
   * XInput backend
   * -----------------------------------------------------------------------*/
-@@ -97,6 +337,39 @@ static int s_sdl_inited = 0;
+@@ -97,6 +339,39 @@ static int s_sdl_inited = 0;
  #define PAD_STICK_DEADZONE  7849
  #define PAD_TRIGGER_THRESHOLD 30
  
@@ -10441,7 +10443,7 @@ index f2b4c11..187c700 100644
  static u8 pad_xinput_stick_to_u8(short raw, short deadzone)
  {
      float normalized;
-@@ -140,13 +413,360 @@ static int pad_host_window_focused(void)
+@@ -140,13 +415,360 @@ static int pad_host_window_focused(void)
      return pid == GetCurrentProcessId();
  }
  
@@ -10805,7 +10807,7 @@ index f2b4c11..187c700 100644
      if (!pad_host_window_focused()) {
          /* Release everything on focus loss, or a key held while alt-tabbing
           * would stay down forever. */
-@@ -157,19 +777,7 @@ static void pad_poll_keyboard(void)
+@@ -157,19 +779,7 @@ static void pad_poll_keyboard(void)
          return;
      }
  
@@ -10826,7 +10828,7 @@ index f2b4c11..187c700 100644
  
      hs->buttons   = btns;
      hs->connected = 1;
-@@ -188,17 +796,35 @@ static void pad_poll_keyboard(void)
+@@ -188,17 +798,35 @@ static void pad_poll_keyboard(void)
  }
  #endif
  
@@ -10864,7 +10866,7 @@ index f2b4c11..187c700 100644
  
          s_host_state[i].connected = 1;
          XINPUT_GAMEPAD* gp = &state.Gamepad;
-@@ -253,7 +879,8 @@ static void pad_poll_xinput(void)
+@@ -253,7 +881,8 @@ static void pad_poll_xinput(void)
  
  static void pad_init_backend(void)
  {
@@ -10874,7 +10876,7 @@ index f2b4c11..187c700 100644
  }
  
  static void pad_shutdown_backend(void)
-@@ -287,30 +914,142 @@ static u8 pad_sdl_trigger_to_u8(int raw)
+@@ -287,30 +916,142 @@ static u8 pad_sdl_trigger_to_u8(int raw)
      return (u8)val;
  }
  
@@ -11030,7 +11032,7 @@ index f2b4c11..187c700 100644
          u16 btns = 0;
          if (SDL_GameControllerGetButton(gc, SDL_CONTROLLER_BUTTON_BACK))          btns |= CELL_PAD_CTRL_SELECT;
          if (SDL_GameControllerGetButton(gc, SDL_CONTROLLER_BUTTON_LEFTSTICK))     btns |= CELL_PAD_CTRL_L3;
-@@ -362,33 +1101,654 @@ static void pad_poll_sdl2(void)
+@@ -362,33 +1103,766 @@ static void pad_poll_sdl2(void)
  static void pad_init_backend(void)
  {
      if (!s_sdl_inited) {
@@ -11115,6 +11117,8 @@ index f2b4c11..187c700 100644
 +    int   (*GameControllerHasRumbleTriggers)(void*);
 +    int   (*GameControllerHasRumble)(void*);
 +    int   (*GameControllerSendEffect)(void*, const void*, int);
++    int   (*GameControllerSetLED)(void*, u8, u8, u8);   /* optional: SDL 2.0.14 */
++    const char* (*GameControllerPath)(void*);            /* optional: SDL 2.24 */
 +    int   (*GameControllerGetType)(void*);   /* optional: SDL 2.0.12 */
 +    int   (*JoystickGetDeviceType)(int);     /* optional: SDL 2.0.6 */
 +    unsigned short (*JoystickGetDeviceVendor)(int);    /* optional: SDL 2.0.6 */
@@ -11255,16 +11259,98 @@ index f2b4c11..187c700 100644
 +    if (on < 0) { const char* e=getenv("PAD_FEEDBACK_TRACE"); on=e && !strcmp(e,"1"); }
 +    return on;
 +}
++static volatile int s_ds_lights_live = -1;
++static volatile LONG s_hints_dirty;
++/* PAD_DS_LIGHTS=1: a DualSense's light bar and player lights are a rev counter in a race. */
++static int pad_ds_lights(void)
++{
++    int v = __atomic_load_n(&s_ds_lights_live, __ATOMIC_RELAXED);
++    if (v < 0) {
++        v = pad_control_int("PAD_DS_LIGHTS", 1);
++        __atomic_store_n(&s_ds_lights_live, v, __ATOMIC_RELAXED);
++    }
++    return v;
++}
++void pad_set_ds_lights(int on)
++{
++    __atomic_store_n(&s_ds_lights_live, on ? 1 : 0, __ATOMIC_RELAXED);
++    InterlockedExchange(&s_hints_dirty, 1);
++}
++void pad_set_ds_haptics(int level) { pad_haptics_set_strength(level); InterlockedExchange(&s_hints_dirty, 1); }
 +static void pad_feedback_hints(void)
 +{
 +    /* Opting into feedback also opts into the reports that Bluetooth PS4/PS5
 +     * controllers need. SDL environment hints still have higher priority. */
 +    const char* rollback=getenv("PAD_SDL_ENHANCED_REPORTS");
 +    if ((!rollback || strcmp(rollback,"0")) &&
-+        (pad_control_int("PAD_SDL_RUMBLE",1) || pad_control_int("PAD_ADAPTIVE_TRIGGERS",2))) {
++        (pad_control_int("PAD_SDL_RUMBLE",1) || pad_control_int("PAD_ADAPTIVE_TRIGGERS",2) ||
++         pad_haptics_strength() > 0 || pad_ds_lights() > 0)) {
 +        s_sdl.SetHint("SDL_JOYSTICK_HIDAPI_PS5_RUMBLE","1");
 +        s_sdl.SetHint("SDL_JOYSTICK_HIDAPI_PS4_RUMBLE","1");
 +    }
++}
++/* A DualSense's triggers and lights from the player's car (ds_feel.h), one packet for both. PAD_DS_CAR=0: the triggers
++ * go by the game's one vibration level, as before 0.8.3. Returns 1 while it owns the triggers. */
++static FeelTriggers s_feel_trig;
++static u8  s_car_sent[27];                  /* right, left, rgb, dots, what is set: 1 triggers, 2 lights */
++static unsigned long long s_car_sent_ms;
++static int pad_ds_car(void)
++{
++    static int on = -1;
++    if (on < 0) { const char* e = getenv("PAD_DS_CAR"); on = !e || strcmp(e, "0"); }
++    return on;
++}
++/* Left: a wheel locking or ABS. Right: wheelspin, a gear going in, the limiter. */
++static u32 pad_xbox_triggers(const PadCar* c)
++{
++    static double kick_at, last_t;
++    static int gear;
++    if (c->t < last_t || c->t - last_t > 0.5) gear = c->gear;
++    if (c->gear != gear) { kick_at = c->t; gear = c->gear; }
++    last_t = c->t;
++    const float b = feel_unit((feel_brake_slip(c) - 0.10f) / 0.20f), s = feel_unit((feel_drive_slip(c) - 0.10f) / 0.40f);
++    const int beat = fmod(c->t, 0.08) < 0.045;
++    const u32 l = b > 0.0f && beat ? (u32)(65535.0f * (0.25f + 0.55f * b)) : 0;
++    u32 r = s > 0.0f ? (u32)(65535.0f * (0.15f + 0.55f * s)) : 0;
++    if (c->shift_light && c->throttle > 0.5f && beat && r < 20000u) r = 20000u;
++    if (c->t - kick_at < 0.06 && c->throttle > 0.15f) r = 45000u;
++    return (l & 0xF000u) | (r & 0xF000u) << 16;
++}
++static int pad_ds_drive(void* gc, int adaptive, int strength, int active, unsigned long long now)
++{
++    PadCar car;
++    u8 want[27];
++    memset(want, 0, sizeof want);
++    const int got = pad_ds_car() && (active & 2) && pad_car_get(&car);
++    if (got && adaptive == 2) {
++        feel_triggers(&s_feel_trig, &car, s_sdl_state[0].trigger_l2 / 255.0f, s_sdl_state[0].trigger_r2 / 255.0f, strength, want + 11, want);
++        want[26] |= 1;
++    }
++    if (got && pad_ds_lights() > 0 && feel_lights(&car, want + 22, want + 25)) want[26] |= 2;
++    /* Changes of strength or colour at most 50 times a second; another kind of effect, and the end, at once. */
++    const int kind = want[0] != s_car_sent[0] || want[11] != s_car_sent[11] || want[26] != s_car_sent[26];
++    if (memcmp(want, s_car_sent, sizeof want) && s_sdl.GameControllerSendEffect && (kind || now - s_car_sent_ms >= 20)) {
++        u8 p[47];
++        memset(p, 0, sizeof p);
++        if ((want[26] | s_car_sent[26]) & 1) {
++            p[0] = 0x0c;
++            memcpy(p + 10, want, 22);
++            if (!(want[26] & 1)) p[10] = p[21] = FEEL_OFF;
++        }
++        if (want[26] & 2) {
++            p[1] = 0x14;                    /* the light bar and the player lights */
++            p[43] = want[25] | 0x20;        /* at once, no fade */
++            memcpy(p + 44, want + 22, 3);
++        } else if (s_car_sent[26] & 2) { p[1] = 0x14; p[43] = 0x24; p[46] = 0x40; }   /* SDL's own for player one */
++        const int rc = s_sdl.GameControllerSendEffect(gc, p, sizeof p);
++        if (pad_feedback_trace_enabled())
++            printf("[pad-feedback] car L2=%02x:%02x%02x:%02x%02x%02x%02x@%u R2=%02x:%02x%02x:%02x%02x%02x%02x@%u rgb=%02x%02x%02x dots=%02x rc=%d\n",
++                   p[21], p[23], p[22], p[27], p[26], p[25], p[24], p[30], p[10], p[12], p[11], p[16], p[15], p[14], p[13], p[19],
++                   p[44], p[45], p[46], p[43], rc);
++        memcpy(s_car_sent, want, sizeof want);
++        s_car_sent_ms = now;
++    }
++    return want[26] & 1;
 +}
 +static void pad_sdl_effects(int i, unsigned long long now, int active)
 +{
@@ -11291,6 +11377,14 @@ index f2b4c11..187c700 100644
 +    }
 +    if (!gc) return;
 +    u32 levels = (active&1) ? __atomic_load_n(&s_effect_request[i], __ATOMIC_RELAXED) : 0;
++    u32 trigger_levels = levels;
++    if (i == 0 && triggers && s_sdl_type[0] != 7 && pad_ds_car()) {
++        /* Xbox triggers: the brake's motor for the brake, the throttle's for the throttle. */
++        PadCar car;
++        if ((active&1) && pad_car_get(&car)) trigger_levels = pad_xbox_triggers(&car);
++    }
++    /* A DualSense's motors and its haptics are the same hardware: any motor level would switch them off. */
++    if (i == 0 && s_sdl_type[0] == 7 && pad_haptics_playing()) { levels = 0; testing = 0; }
 +    u32 body_levels=testing ? 0x60006000u : levels;
 +    if (body && ((testing && __atomic_load_n(&s_feedback_test_result,__ATOMIC_RELAXED)==1) || body_levels!=s_body_last[i] || (body_levels && now-s_body_sent[i]>=PAD_RUMBLE_RENEW_MS))) {
 +        int rc=s_sdl.GameControllerRumble ? s_sdl.GameControllerRumble(gc,(u16)body_levels,(u16)(body_levels>>16),testing?250:PAD_RUMBLE_HOLD_MS) : -1;
@@ -11306,11 +11400,11 @@ index f2b4c11..187c700 100644
 +        if (s_sdl.GameControllerRumble) s_sdl.GameControllerRumble(gc, 0, 0, 0);
 +        s_body_last[i] = 0; s_body_sent[i] = now;
 +    }
-+    if (triggers && (levels != s_effect_last[i] || (levels && now - s_effect_sent[i] >= PAD_RUMBLE_RENEW_MS))) {
++    if (triggers && (trigger_levels != s_effect_last[i] || (trigger_levels && now - s_effect_sent[i] >= PAD_RUMBLE_RENEW_MS))) {
 +        if (s_sdl.GameControllerRumbleTriggers && s_sdl.GameControllerHasRumbleTriggers &&
 +            s_sdl.GameControllerHasRumbleTriggers(gc))
-+            s_sdl.GameControllerRumbleTriggers(gc, (u16)levels, (u16)(levels >> 16), PAD_RUMBLE_HOLD_MS);
-+        s_effect_last[i] = levels; s_effect_sent[i] = now;
++            s_sdl.GameControllerRumbleTriggers(gc, (u16)trigger_levels, (u16)(trigger_levels >> 16), PAD_RUMBLE_HOLD_MS);
++        s_effect_last[i] = trigger_levels; s_effect_sent[i] = now;
 +    } else if (!triggers && s_effect_last[i]) {
 +        if (s_sdl.GameControllerRumbleTriggers && s_sdl.GameControllerHasRumbleTriggers &&
 +            s_sdl.GameControllerHasRumbleTriggers(gc))
@@ -11325,12 +11419,16 @@ index f2b4c11..187c700 100644
 +    }
 +    int scale_pct = pad_adaptive_scale_pct(adaptive_str);
 +    u64 want = 0;
++    if (i == 0 && s_sdl_type[0] == 7 && pad_ds_drive(gc, adaptive, adaptive_str, active, now)) {
++        s_effect_adaptive[0] = 0;           /* the car has the triggers; the packet above says how they end */
++        goto done;
++    }
 +    int in_race = __atomic_load_n(&s_pad_in_race, __ATOMIC_RELAXED);
 +    if (adaptive && (active&1) && s_sdl_type[i] == 7) {
 +        if (adaptive == 1) {
 +            u8 f = (u8)(110 * scale_pct / 100);
 +            want = pad_ds_key(0x01, 0, f, 0, 0x01, 0, f, 0);
-+        } else if (in_race) {
++        } else if (in_race && !(i == 0 && pad_ds_car() && pad_car_known())) {
 +            want = pad_pedal_effect(&s_sdl_state[i], levels, now, scale_pct);
          }
      }
@@ -11355,6 +11453,7 @@ index f2b4c11..187c700 100644
 +            s_effect_adaptive[i] = want ? ~0ull : 0ull;
 +        } else s_effect_adaptive[i] = want;
 +    }
++done:
 +    /* A focus/overlay loss must not revive an old vibration on return. */
 +    if (!(active&1)) __atomic_store_n(&s_effect_request[i], 0, __ATOMIC_RELAXED);
 +}
@@ -11367,6 +11466,7 @@ index f2b4c11..187c700 100644
 +}
 +static void pad_sdl_effects_exit(void)
 +{
++    pad_haptics_stop();
 +    InterlockedExchange(&s_sdl_stop, 1);
 +    if (s_sdl_thread) { WaitForSingleObject(s_sdl_thread, INFINITE); CloseHandle(s_sdl_thread); }
 +    else for (int i = 0; i < PAD_MAX_HOST_PORTS; i++) pad_sdl_effects(i, GetTickCount64(), 0);
@@ -11376,7 +11476,7 @@ index f2b4c11..187c700 100644
 +
 +/* SDL_GameControllerType, else the name, to a g_pad_device_family code. */
 +static int pad_sdl_family(void* gc)
-+{
+ {
 +    int t = s_sdl.GameControllerGetType ? s_sdl.GameControllerGetType(gc) : 0;
 +    switch (t) {
 +    case 1: case 2: return 2;                    /* Xbox 360, Xbox One/Series */
@@ -11434,6 +11534,8 @@ index f2b4c11..187c700 100644
 +    *(FARPROC*)&s_sdl.GameControllerHasRumbleTriggers = GetProcAddress(m, "SDL_GameControllerHasRumbleTriggers");
 +    *(FARPROC*)&s_sdl.GameControllerHasRumble = GetProcAddress(m, "SDL_GameControllerHasRumble");
 +    *(FARPROC*)&s_sdl.GameControllerSendEffect = GetProcAddress(m, "SDL_GameControllerSendEffect");
++    *(FARPROC*)&s_sdl.GameControllerSetLED = GetProcAddress(m, "SDL_GameControllerSetLED");
++    *(FARPROC*)&s_sdl.GameControllerPath = GetProcAddress(m, "SDL_GameControllerPath");
 +    *(FARPROC*)&s_sdl.JoystickGetDeviceType = GetProcAddress(m, "SDL_JoystickGetDeviceType");
 +    *(FARPROC*)&s_sdl.JoystickGetDeviceVendor = GetProcAddress(m, "SDL_JoystickGetDeviceVendor");
 +    *(FARPROC*)&s_sdl.JoystickGetDeviceProduct = GetProcAddress(m, "SDL_JoystickGetDeviceProduct");
@@ -11464,7 +11566,7 @@ index f2b4c11..187c700 100644
 +/* Open controllers that have appeared; a device already open is recognised
 + * by its instance id, since device indices shift as things are plugged in. */
 +static void pad_sdl_dyn_scan(void)
- {
++{
 +    int n = s_sdl.NumJoysticks();
 +    for (int d = 0; d < n; d++) {
 +        if (!s_sdl.IsGameController(d)) continue;
@@ -11491,6 +11593,8 @@ index f2b4c11..187c700 100644
 +                   s_sdl.GameControllerHasRumble?s_sdl.GameControllerHasRumble(s_sdl_pad[slot]):-1,
 +                   s_sdl.GameControllerHasRumbleTriggers?s_sdl.GameControllerHasRumbleTriggers(s_sdl_pad[slot]):-1,
 +                   pad_control_int("PAD_SDL_RUMBLE",1));
++            if (slot == 0 && s_sdl_type[0] == 7)
++                pad_haptics_device(s_sdl.GameControllerPath ? s_sdl.GameControllerPath(s_sdl_pad[0]) : NULL);
 +            fflush(stdout);
 +        }
 +    }
@@ -11503,6 +11607,7 @@ index f2b4c11..187c700 100644
 +    s_effect_adaptive[i]=s_effect_failed[i]=0;
 +    s_adaptive_sent[i]=0;
 +    s_body_last[i]=0; s_body_sent[i]=0; s_body_error[i]=0;
++    if (i == 0) { memset(s_car_sent, 0, sizeof s_car_sent); memset(&s_feel_trig, 0, sizeof s_feel_trig); pad_haptics_device(NULL); }
 +    if(i==0 && __atomic_exchange_n(&s_feedback_test_until,0,__ATOMIC_RELAXED))
 +        __atomic_store_n(&s_feedback_test_result,-2,__ATOMIC_RELAXED);
 +}
@@ -11522,12 +11627,10 @@ index f2b4c11..187c700 100644
 +    static unsigned long long last_scan = 0;
 +    unsigned long long now = GetTickCount64();
 +    s_sdl.GameControllerUpdate();
++    if (InterlockedExchange(&s_hints_dirty, 0)) pad_feedback_hints();
 +    /* Retire removed handles BEFORE assigning new devices to ports. A rapid
 +     * unplug/replug must not move player one into the next empty port. */
-     for (int i = 0; i < PAD_MAX_HOST_PORTS; i++) {
--        if (s_sdl_controllers[i]) {
--            SDL_GameControllerClose(s_sdl_controllers[i]);
--            s_sdl_controllers[i] = NULL;
++    for (int i = 0; i < PAD_MAX_HOST_PORTS; i++) {
 +        if (s_sdl_pad[i] && !s_sdl.GameControllerGetAttached(s_sdl_pad[i])) {
 +            s_sdl.GameControllerClose(s_sdl_pad[i]);
 +            s_sdl_pad[i] = NULL;
@@ -11535,11 +11638,14 @@ index f2b4c11..187c700 100644
 +            last_scan = 0;
 +            printf("[cellPad] port %d: controller removed\n", i);
 +            fflush(stdout);
-         }
-     }
++        }
++    }
 +    if (!last_scan || now - last_scan >= 1000) { last_scan = now; pad_sdl_dyn_scan(); }
 +
-+    for (int i = 0; i < PAD_MAX_HOST_PORTS; i++) {
+     for (int i = 0; i < PAD_MAX_HOST_PORTS; i++) {
+-        if (s_sdl_controllers[i]) {
+-            SDL_GameControllerClose(s_sdl_controllers[i]);
+-            s_sdl_controllers[i] = NULL;
 +        void* gc = s_sdl_pad[i];
 +        PadHostState* hs = &s_sdl_state[i];
 +        memset(hs, 0, sizeof(*hs));
@@ -11555,7 +11661,7 @@ index f2b4c11..187c700 100644
 +            if(i==0 && __atomic_exchange_n(&s_feedback_test_until,0,__ATOMIC_RELAXED))
 +                __atomic_store_n(&s_feedback_test_result,-2,__ATOMIC_RELAXED);
 +            continue;
-+        }
+         }
 +        static const struct { int sdl; u16 btn; } map[] = {
 +            { 0, CELL_PAD_CTRL_CROSS },    { 1, CELL_PAD_CTRL_CIRCLE },
 +            { 2, CELL_PAD_CTRL_SQUARE },   { 3, CELL_PAD_CTRL_TRIANGLE },
@@ -11593,8 +11699,14 @@ index f2b4c11..187c700 100644
 +        hs->press_square   = (btns & CELL_PAD_CTRL_SQUARE)   ? 255 : 0;
 +        hs->press_l1       = (btns & CELL_PAD_CTRL_L1)       ? 255 : 0;
 +        hs->press_r1       = (btns & CELL_PAD_CTRL_R1)       ? 255 : 0;
++        if (i == 0) {
++            const int active = pad_effects_active(now);
++            /* In use: a button, a trigger, or a stick off its middle. */
++            if (btns || hs->trigger_l2 > 12 || hs->trigger_r2 > 12 || hs->analog_lx != 128 || hs->analog_ly != 128) pad_haptics_used();
++            pad_haptics_allow(active & 1, active & 2);
++        }
 +        pad_sdl_effects(i, now, pad_effects_active(now));
-+    }
+     }
  }
  
 -#endif /* PAD_BACKEND_SDL2 */
@@ -11674,6 +11786,8 @@ index f2b4c11..187c700 100644
 +#if PAD_BACKEND_XINPUT
 +    const char* test=getenv("PAD_FEEDBACK_TEST");
 +    if (test && !strcmp(test,"0")) return -7;
++    /* With haptics on, the test is a few seconds of made-up driving. */
++    if (s_sdl_ok && pad_haptics_demo()) { __atomic_store_n(&s_feedback_test_result,2,__ATOMIC_RELAXED); return 1; }
 +    if (!pad_sdl_rumble_enabled()) return -4;
 +    if (!s_sdl_ok) return -2;
 +    __atomic_store_n(&s_feedback_test_result,1,__ATOMIC_RELAXED);
@@ -11694,7 +11808,7 @@ index f2b4c11..187c700 100644
  
  /* ---------------------------------------------------------------------------
   * Poll dispatcher
-@@ -407,7 +1767,6 @@ static void pad_shutdown_backend(void)
+@@ -407,7 +1881,6 @@ static void pad_shutdown_backend(void)
   * 4 ms is 250 Hz, well above the 60 Hz a title can actually observe (and above
   * a real DualShock 3's own report rate), so no game can tell the difference,
   * including one sampling for button-press edges. */
@@ -11702,7 +11816,7 @@ index f2b4c11..187c700 100644
  
  static unsigned long long pad_now_ms(void)
  {
-@@ -421,27 +1780,191 @@ static unsigned long long pad_now_ms(void)
+@@ -421,27 +1894,191 @@ static unsigned long long pad_now_ms(void)
  #endif
  }
  
@@ -11899,7 +12013,7 @@ index f2b4c11..187c700 100644
  }
  
  /* ---------------------------------------------------------------------------
-@@ -465,12 +1988,23 @@ s32 cellPadInit(u32 max_connect)
+@@ -465,12 +2102,23 @@ s32 cellPadInit(u32 max_connect)
      s_pad_initialized = 1;
      s_max_connect = max_connect > CELL_PAD_MAX_PORT_NUM ? CELL_PAD_MAX_PORT_NUM : max_connect;
      memset(s_port_setting, 0, sizeof(s_port_setting));
@@ -11924,7 +12038,7 @@ index f2b4c11..187c700 100644
  
      return CELL_OK;
  }
-@@ -482,13 +2016,48 @@ s32 cellPadEnd(void)
+@@ -482,13 +2130,48 @@ s32 cellPadEnd(void)
      if (!s_pad_initialized)
          return CELL_PAD_ERROR_NOT_OPENED;
  
@@ -11973,7 +12087,7 @@ index f2b4c11..187c700 100644
  void cellPad_poll(void)
  {
      if (s_pad_initialized) {
-@@ -516,6 +2085,25 @@ s32 cellPadGetData(u32 port_no, CellPadData* data_guest)
+@@ -516,6 +2199,25 @@ s32 cellPadGetData(u32 port_no, CellPadData* data_guest)
      CellPadData _d; CellPadData* data = &_d;
      memset(data, 0, sizeof(CellPadData));
  
@@ -11999,7 +12113,7 @@ index f2b4c11..187c700 100644
      /* Poll fresh state */
      pad_poll_backend();
  
-@@ -581,6 +2169,17 @@ skip_inject: ;
+@@ -581,6 +2283,17 @@ skip_inject: ;
          len = CELL_PAD_LEN_CHANGE_PRESS_ON;
  
      data->len = len;
@@ -12017,7 +12131,7 @@ index f2b4c11..187c700 100644
      /* button[0] is reserved and 0 on hardware; button[1] carries the pad mode
       * in its high nibble (0x7) and len/2 in its low one. GH3 drops any packet
       * whose button[0] is non-zero -- with len (8) there, every press was
-@@ -610,7 +2209,7 @@ skip_inject: ;
+@@ -610,7 +2323,7 @@ skip_inject: ;
        } }
  
      /* PAD_SCRIPT="<sec>:<mask>,<sec>:<mask>,..." -- press a NAMED button at a
@@ -12026,7 +12140,7 @@ index f2b4c11..187c700 100644
       * CROSS and START, which is enough to clear a "press start" screen but not
       * to navigate a menu: You Don't Know Jack needs DOWN to move off its name
       * field before CROSS means anything. Masks are CELL_PAD_CTRL_* packed as
-@@ -618,7 +2217,7 @@ skip_inject: ;
+@@ -618,7 +2331,7 @@ skip_inject: ;
       * LEFT 0x0080, RIGHT 0x0020, CROSS 0x4000, CIRCLE 0x2000, TRIANGLE 0x1000.
       * Legit input simulation on the same footing as PAD_AUTOPRESS/PAD_STICK. */
      { static int s_sc = -1;
@@ -12035,7 +12149,7 @@ index f2b4c11..187c700 100644
        static unsigned long long t0 = 0;   /* not ULONGLONG: this builds on POSIX too */
        if (s_sc < 0) {
            s_sc = 0;
-@@ -626,32 +2225,33 @@ skip_inject: ;
+@@ -626,32 +2339,33 @@ skip_inject: ;
            if (e && *e) {
                s_sc = 1; t0 = GetTickCount64();
                const char* p = e;
@@ -12074,7 +12188,7 @@ index f2b4c11..187c700 100644
                    if (!said[i]) { said[i] = 1;
                        printf("[cellPad] PAD_SCRIPT t=%.1fs press 0x%04X\n", ev[i].t, ev[i].mask); }
                }
-@@ -660,14 +2260,15 @@ skip_inject: ;
+@@ -660,14 +2374,15 @@ skip_inject: ;
  
      /* PAD_FILE=<path> -- closed-loop input. Each poll, if the file holds a
       * button mask (same encoding as PAD_SCRIPT), press it for a fixed number
@@ -12093,7 +12207,7 @@ index f2b4c11..187c700 100644
       *                            # long hold; the default is 40)
       */
      { static int s_pf = -1; static char pf_path[512];
-@@ -691,7 +2292,8 @@ skip_inject: ;
+@@ -691,7 +2406,8 @@ skip_inject: ;
                    if (held_n > 0) { FILE* w = fopen(pf_path, "wb"); if (w) fclose(w); }
                }
            }
@@ -12103,7 +12217,7 @@ index f2b4c11..187c700 100644
                data->button[CELL_PAD_BTN_OFFSET_DIGITAL1] |= (u16)(held_mask & 0xFF);
                data->button[CELL_PAD_BTN_OFFSET_DIGITAL2] |= (u16)((held_mask >> 8) & 0xFF); }
        } }
-@@ -714,7 +2316,7 @@ skip_inject: ;
+@@ -714,7 +2430,7 @@ skip_inject: ;
                   sscanf(e, "%d,%d,%d,%d,%lf,%lf", &a,&b,&c,&d,&s_from,&s_until);
                   s_v[0]=(unsigned char)a; s_v[1]=(unsigned char)b;
                   s_v[2]=(unsigned char)c; s_v[3]=(unsigned char)d; } }
@@ -12112,7 +12226,7 @@ index f2b4c11..187c700 100644
                    hs->analog_rx = s_v[2]; hs->analog_ry = s_v[3];
                    hs->connected = 1; }
        /* PAD_SWEEP=<seconds per step>: walk the sticks through a fixed set of
-@@ -744,8 +2346,20 @@ skip_inject: ;
+@@ -744,8 +2460,20 @@ skip_inject: ;
                  fprintf(stderr, "[PADSWEEP] step %d: l=(%u,%u) r=(%u,%u)%c", k,
                          steps[k][0], steps[k][1], steps[k][2], steps[k][3], 10); } }
          } } }
@@ -12135,7 +12249,7 @@ index f2b4c11..187c700 100644
      data->button[CELL_PAD_BTN_OFFSET_ANALOG_LEFT_X]  = hs->analog_lx;
      data->button[CELL_PAD_BTN_OFFSET_ANALOG_LEFT_Y]  = hs->analog_ly;
  
-@@ -781,8 +2395,16 @@ skip_inject: ;
+@@ -781,8 +2509,16 @@ skip_inject: ;
              { CELL_PAD_BTN_OFFSET_DIGITAL2, 0x08, CELL_PAD_BTN_OFFSET_PRESS_R1 },
              { CELL_PAD_BTN_OFFSET_DIGITAL2, 0x01, CELL_PAD_BTN_OFFSET_PRESS_L2 },
              { CELL_PAD_BTN_OFFSET_DIGITAL2, 0x02, CELL_PAD_BTN_OFFSET_PRESS_R2 } };
@@ -12153,7 +12267,7 @@ index f2b4c11..187c700 100644
                  data->button[pm[k].off] = 255;
      }
  
-@@ -808,7 +2430,8 @@ emit:
+@@ -808,7 +2544,8 @@ emit:
       * call made that loop infinite: the main thread pegged one core inside
       * libpad and the title never got past its first rendered screen.
       *
@@ -12163,7 +12277,7 @@ index f2b4c11..187c700 100644
       * after that until the next one arrives (pad_poll_backend sets the flag when
       * it actually re-polls, every PAD_POLL_INTERVAL_MS). That is what the
       * hardware does: a pad streams reports at a fixed rate whether or not
-@@ -821,14 +2444,6 @@ emit:
+@@ -821,14 +2558,6 @@ emit:
       * attack firing once.
       *
       * PAD_ALWAYS_CHANGE=1 restores the old always-a-packet behaviour. */
@@ -12178,7 +12292,7 @@ index f2b4c11..187c700 100644
      {
          unsigned int ea = (unsigned int)(uintptr_t)data_guest;
          vm_write32((unsigned long long)ea + 0, (unsigned int)data->len);   /* len (s32) */
-@@ -866,8 +2481,8 @@ s32 cellPadGetInfo(CellPadInfo2* info)
+@@ -866,8 +2595,8 @@ s32 cellPadGetInfo(CellPadInfo2* info)
       * it ever finished booting. Both entry points describe the same hardware
       * and have to answer the same way. */
      u32 connected = 0;
@@ -12189,7 +12303,7 @@ index f2b4c11..187c700 100644
  
      vm_write32(gaddr + 0x00, s_max_connect);
      vm_write32(gaddr + 0x04, connected);
-@@ -877,11 +2492,12 @@ s32 cellPadGetInfo(CellPadInfo2* info)
+@@ -877,11 +2606,12 @@ s32 cellPadGetInfo(CellPadInfo2* info)
       * Packed for 7 ports, status landed at 0x28 and GH3 -- which reads
       * info+0x208+port -- saw port 0 disconnected and never polled the pad. */
      for (u32 i = 0; i < CELL_PAD_MAX_PORT_NUM; i++) {
@@ -12207,7 +12321,7 @@ index f2b4c11..187c700 100644
      }
      return CELL_OK;
  }
-@@ -903,12 +2519,26 @@ s32 cellPadGetInfo2(CellPadInfo2* info_guest)
+@@ -903,12 +2633,26 @@ s32 cellPadGetInfo2(CellPadInfo2* info_guest)
      info->max_connect = s_max_connect;
  
      u32 connected = 0;
@@ -12236,7 +12350,7 @@ index f2b4c11..187c700 100644
              info->port_setting[i]      = s_port_setting[i];
              info->device_capability[i] = CELL_PAD_CAPABILITY_PS3_CONFORMITY
                                         | CELL_PAD_CAPABILITY_PRESS_MODE
-@@ -918,7 +2548,7 @@ s32 cellPadGetInfo2(CellPadInfo2* info_guest)
+@@ -918,7 +2662,7 @@ s32 cellPadGetInfo2(CellPadInfo2* info_guest)
              info->device_type[i]       = CELL_PAD_DEV_TYPE_STANDARD;
              connected++;
          } else {
@@ -12245,7 +12359,7 @@ index f2b4c11..187c700 100644
          }
      }
      info->now_connect = connected;
-@@ -960,10 +2590,21 @@ s32 cellPadPeriphGetInfo(CellPadPeriphInfo* info_guest)
+@@ -960,10 +2704,21 @@ s32 cellPadPeriphGetInfo(CellPadPeriphInfo* info_guest)
  
      u32 connected = 0;
      for (u32 i = 0; i < s_max_connect && i < CELL_PAD_MAX_PORT_NUM; i++) {
@@ -12268,7 +12382,7 @@ index f2b4c11..187c700 100644
              info->port_setting[i]      = s_port_setting[i];
              info->device_capability[i] = CELL_PAD_CAPABILITY_PS3_CONFORMITY
                                         | CELL_PAD_CAPABILITY_PRESS_MODE
-@@ -975,7 +2616,7 @@ s32 cellPadPeriphGetInfo(CellPadPeriphInfo* info_guest)
+@@ -975,7 +2730,7 @@ s32 cellPadPeriphGetInfo(CellPadPeriphInfo* info_guest)
              info->pclass_profile[i]    = 0;
              connected++;
          } else {
@@ -12277,7 +12391,7 @@ index f2b4c11..187c700 100644
          }
      }
      info->now_connect = connected;
-@@ -985,7 +2626,7 @@ s32 cellPadPeriphGetInfo(CellPadPeriphInfo* info_guest)
+@@ -985,7 +2740,7 @@ s32 cellPadPeriphGetInfo(CellPadPeriphInfo* info_guest)
            vm_write32((unsigned long long)ea + _o, *(u32*)((char*)info + _o)); }
  
      { static int _n = 0;
@@ -12286,7 +12400,7 @@ index f2b4c11..187c700 100644
            printf("[cellPad] PeriphGetInfo(max=%u now=%u) -> STANDARD class\n",
                   info->max_connect, connected); }
      return CELL_OK;
-@@ -1039,6 +2680,39 @@ s32 cellPadSetPressMode(u32 port_no, u32 mode)
+@@ -1039,6 +2794,39 @@ s32 cellPadSetPressMode(u32 port_no, u32 mode)
      return CELL_OK;
  }
  
@@ -12326,7 +12440,7 @@ index f2b4c11..187c700 100644
  s32 cellPadGetCapabilityInfo(u32 port_no, CellPadCapabilityInfo* info)
  {
      if (!s_pad_initialized)
-@@ -1048,8 +2722,12 @@ s32 cellPadGetCapabilityInfo(u32 port_no, CellPadCapabilityInfo* info)
+@@ -1048,8 +2836,12 @@ s32 cellPadGetCapabilityInfo(u32 port_no, CellPadCapabilityInfo* info)
          return CELL_PAD_ERROR_INVALID_PARAMETER;
  
      u32 info_ea = (u32)(uintptr_t)info;
@@ -12341,7 +12455,7 @@ index f2b4c11..187c700 100644
  
      /* Report standard DualShock 3 capabilities */
      vm_write32(info_ea, CELL_PAD_CAPABILITY_PS3_CONFORMITY
-@@ -1071,25 +2749,46 @@ s32 cellPadSetActDirect(u32 port_no, CellPadActParam* param)
+@@ -1071,25 +2863,46 @@ s32 cellPadSetActDirect(u32 port_no, CellPadActParam* param)
  
      param = GUEST_PTR(param, CellPadActParam*);
  
@@ -12351,7 +12465,9 @@ index f2b4c11..187c700 100644
 +    u16 lo, hi;
 +    pad_rumble_levels(param->motor[CELL_PAD_ACTUATOR_PARAM_SMALL],
 +                      param->motor[CELL_PAD_ACTUATOR_PARAM_LARGE], &lo, &hi);
-+#if PAD_BACKEND_XINPUT
+ #if PAD_BACKEND_XINPUT
+-    /* Map to XInput vibration */
+-    if (port_no < PAD_MAX_HOST_PORTS && s_host_state[port_no].connected) {
 +    if (pad_feedback_trace_enabled()) {
 +        static u32 calls[PAD_MAX_HOST_PORTS], nonzero[PAD_MAX_HOST_PORTS];
 +        static unsigned long long last[PAD_MAX_HOST_PORTS];
@@ -12371,9 +12487,7 @@ index f2b4c11..187c700 100644
 +    s_rumble[port_no].lo = lo;
 +    s_rumble[port_no].hi = hi;
 +
- #if PAD_BACKEND_XINPUT
--    /* Map to XInput vibration */
--    if (port_no < PAD_MAX_HOST_PORTS && s_host_state[port_no].connected) {
++#if PAD_BACKEND_XINPUT
 +    /* XInput keeps the motors at what they were last set to: no renewal. */
 +    if (s_host_state[port_no].connected) {
          XINPUT_VIBRATION vib;
@@ -12401,7 +12515,7 @@ index f2b4c11..187c700 100644
  #endif
  
      return CELL_OK;
-@@ -1106,3 +2805,81 @@ s32 cellPadClearBuf(u32 port_no)
+@@ -1106,3 +2919,81 @@ s32 cellPadClearBuf(u32 port_no)
      /* Nothing to clear in our implementation -- state is polled fresh */
      return CELL_OK;
  }
@@ -12525,6 +12639,1036 @@ index 89c58ab..70831bb 100644
  #ifdef __cplusplus
  }
  #endif
+diff --git a/libs/input/ds_feel.h b/libs/input/ds_feel.h
+new file mode 100644
+index 0000000..4f46ab1
+--- /dev/null
++++ b/libs/input/ds_feel.h
+@@ -0,0 +1,487 @@
++/*
++ * ps3recomp - what a DualSense does while the player drives: the sound its two
++ * actuators play, its triggers' effects and its lights, all from a PadCar.
++ *
++ * Nothing here knows about controllers, threads or Windows:
++ *   feel_feed      one update of the car: decides what is felt, and how much
++ *   feel_render    the next 32 stereo samples at 3000 Hz, -1..1
++ *   feel_triggers  both triggers' 11-byte effects
++ *   feel_lights    the light bar and the five player lights, as a rev counter
++ *
++ * The idea of one voice per wheel, how slip is measured, and the voices for
++ * wheels, bumps and hits are adapted from gt5-recomp's ds_haptics.h (MIT,
++ * Copyright (c) 2026 MormonFTP-hub; see third_party_notices/ of the port).
++ * Added here: the engine on the grid, the limiter, landings, up and down
++ * shifts that differ, the trigger effects beyond one level, and the lights.
++ *
++ * What can be told apart:
++ *   side     left wheels on the left, right wheels on the right
++ *   pitch    front wheels 95 Hz, rear wheels 48 Hz: an octave, unmistakable
++ *   road     how fast a wheel's spring moves: a kerb reaches the front wheel,
++ *            then the rear one behind it
++ *   grip     starts at 0.8 of what the tyre can do and shudders past it. Front
++ *            only: understeer. Rear only: oversteer. A locked wheel beats 14
++ *            times a second; a spinning one rises in pitch
++ *   surface  a wheel on grass, sand or a kerb is rough all the time
++ * A car that rolls quietly is silent: a constant hum is what makes ordinary
++ * vibration tiring, and it hides everything above.
++ */
++#ifndef DS_FEEL_H
++#define DS_FEEL_H
++#include <math.h>
++#include <string.h>
++#include "pad_car.h"
++
++#define FEEL_RATE   3000
++#define FEEL_FRAMES 32          /* 10.67 ms, one Bluetooth report */
++#define FEEL_TAU    6.2831853f
++
++typedef struct {
++    float want_road, want_slide, want_rough, past, beat, rise;
++    float road, slide, rough, ph, ph_slide, ph_beat, hz;
++} FeelWheel;
++
++typedef struct { float amp, ph, hz, keep; int wait; } FeelStrike;   /* a tone that dies away; wait: samples until it starts */
++
++typedef struct {
++    FeelWheel wheel[4];
++    /* without the wheels' own numbers: slip by side, and the body on its springs */
++    float want_lock[2], want_spin[2], want_bump, spin_rise;
++    float lock[2], spin[2], bump, ph_lock, ph_pulse, ph_spin[2], ph_bump, spin_hz;
++    float up, up_once, up_fast;
++    float want_engine, engine, engine_hz, ph_engine;
++    float want_limit, limit, ph_limit, ph_gate, light_s;
++    float lat, side_sum, vel[3], load[2];
++    float air_s;                /* how long the car has been off the ground */
++    int   gear, have, have_vel;
++    double t;
++    float hit_wait, shift_wait;
++    FeelStrike shift[2], hit[2], land[2];
++    float noise;
++    unsigned rnd;
++} Feel;
++
++static inline float feel_unit(float v) { return v > 0.0f ? (v < 1.0f ? v : 1.0f) : 0.0f; }   /* NaN: 0 */
++static inline float feel_max(float a, float b) { return a > b ? a : b; }
++
++static inline void feel_reset(Feel* h)
++{
++    memset(h, 0, sizeof *h);
++    h->rnd = 0x5EED1234u;
++    h->load[0] = h->load[1] = 1.0f;
++    h->spin_hz = 60.0f;
++    h->engine_hz = 40.0f;
++}
++
++static inline void feel_strike(FeelStrike* s, float amp, float hz, float ms, int wait_ms)
++{
++    s->amp = amp; s->ph = 0.0f; s->hz = hz;
++    s->keep = expf(-1000.0f / (ms * FEEL_RATE));       /* to a third in ms */
++    s->wait = wait_ms * FEEL_RATE / 1000;
++}
++
++/* A tyre's slip along the road, over at least 15 m/s, as the game's tyres count it: half the brakes 0.07 to 0.09, full
++ * ones with ABS 0.13 to 0.14 (the most grip), full throttle without wheelspin 0.03 to 0.05. */
++static inline float feel_along(const PadCar* c, int i)
++{
++    const float road = fabsf(c->road[i]), rim = c->road[i] < 0.0f ? -c->rim[i] : c->rim[i];
++    return (rim - road) / feel_max(road, 15.0f);
++}
++static inline float feel_brake_slip(const PadCar* c)
++{
++    float s = 0.0f;
++    if (c->wheels && c->brake > 0.08f) for (int i = 0; i < 4; i++) s = feel_max(s, -feel_along(c, i));
++    return s;
++}
++static inline float feel_drive_slip(const PadCar* c)
++{
++    float s = 0.0f;
++    if (c->wheels && c->throttle > 0.08f) for (int i = 0; i < 4; i++) s = feel_max(s, feel_along(c, i));
++    return s;
++}
++
++static inline void feel_wheels(Feel* h, const PadCar* c)
++{
++    float all = 0.0f;
++    for (int i = 0; i < 4; i++) all += c->load[i];
++    const float moving = feel_unit((c->speed - 1.0f) / 9.0f);
++    for (int i = 0; i < 4; i++) {
++        FeelWheel* w = &h->wheel[i];
++        const float part = all > 100.0f ? 4.0f * c->load[i] / all : 0.0f;       /* 1: a quarter of the car */
++        const float weight = part > 0.02f ? feel_unit(sqrtf(part)) : 0.0f;
++        /* On a good road the spring moves slower than 0.07 m/s half of the time and hardly ever faster than 0.3; on
++         * kerbs 0.3 to 1 and more. */
++        w->want_road = moving * powf(feel_unit((fabsf(c->spring[i]) - 0.13f) / 0.90f), 0.65f);
++        /* Most grip: 4.5 degrees sideways, 0.13 along. The game's angle has some 0.8 of the slide along in it. */
++        const float along = feel_along(c, i) / 0.13f;
++        const float all_t = tanf(fminf(feel_max(c->angle[i], 0.0f), 80.0f) / 57.29578f), along_t = 0.8f * 0.13f * along;
++        const float side_t = all_t * all_t - along_t * along_t;
++        const float across = (side_t > 0.0f ? atanf(sqrtf(side_t)) * 57.29578f : 0.0f) / 4.5f * feel_unit((c->speed - 3.0f) / 7.0f);
++        const float slide = sqrtf(along * along + across * across);
++        w->past = feel_unit((slide - 1.0f) / 1.8f);
++        w->want_slide = weight * (slide > 1.0f ? 0.22f + 0.78f * w->past : 0.22f * feel_unit((slide - 0.80f) / 0.20f));
++        w->beat = along < -0.6f && c->brake > 0.05f ? 1.0f : 0.0f;
++        w->rise = along > 1.0f ? 0.45f * feel_unit((along - 1.0f) / 4.0f) : 0.0f;
++        w->want_rough = weight * moving * (c->grip[i] < 0.9f ? 0.45f : c->kerb[i] ? 0.22f : 0.0f);
++    }
++}
++
++static inline void feel_rest(Feel* h)
++{
++    h->want_lock[0] = h->want_lock[1] = h->want_spin[0] = h->want_spin[1] = h->want_bump = 0.0f;
++    h->want_engine = h->want_limit = h->light_s = h->air_s = 0.0f;
++    for (int i = 0; i < 4; i++) h->wheel[i].want_road = h->wheel[i].want_slide = h->wheel[i].want_rough = 0.0f;
++    h->have = h->have_vel = 0;
++}
++
++static inline void feel_feed(Feel* h, const PadCar* c)
++{
++    const float dt = (float)(c->t - h->t);
++    const int next = h->have && dt > 0.0f && dt <= 0.2f;
++    h->t = c->t;
++    if (!next) {                                     /* a new drive, or a pause: nothing to compare with */
++        h->up_once = h->up_fast = h->lat = h->air_s = h->light_s = 0.0f;
++        h->have_vel = 0;
++    }
++
++    if (c->wheels) {                                 /* the outer wheels have the longer way; 1.5 m apart */
++        const float left = 0.5f * (fabsf(c->road[0]) + fabsf(c->road[2])), right = 0.5f * (fabsf(c->road[1]) + fabsf(c->road[3]));
++        const float lat = c->speed * (left - right) / 1.5f;
++        h->lat += ((fabsf(lat) < 60.0f ? lat : 0.0f) - h->lat) * (next ? dt / (dt + 0.05f) : 1.0f);
++    } else h->lat = 0.0f;
++    h->want_lock[0] = h->want_lock[1] = h->want_spin[0] = h->want_spin[1] = h->want_bump = h->spin_rise = 0.0f;
++
++    if (c->wheels && c->corners) feel_wheels(h, c);
++    else {
++        for (int i = 0; i < 4; i++) h->wheel[i].want_road = h->wheel[i].want_slide = h->wheel[i].want_rough = 0.0f;
++        const float lean = h->lat > 12.0f ? 1.0f : h->lat < -12.0f ? -1.0f : h->lat / 12.0f;
++        h->load[0] = lean < 0.0f ? 1.0f + 0.65f * lean : 1.0f;
++        h->load[1] = lean > 0.0f ? 1.0f - 0.65f * lean : 1.0f;
++        for (int k = 0; c->wheels && k < 2; k++) {
++            const float a = feel_along(c, k), b = feel_along(c, k + 2);
++            const float l = c->brake > 0.05f ? feel_unit((-fminf(a, b) - 0.07f) / 0.13f) : 0.0f;
++            const float s = c->throttle > 0.05f ? feel_unit((feel_max(a, b) - 0.07f) / 0.45f) : 0.0f;
++            h->want_lock[k] = l * h->load[k];
++            h->want_spin[k] = s > 0.0f ? (0.18f + 0.82f * s) * h->load[k] : 0.0f;
++            h->spin_rise = feel_max(h->spin_rise, s);
++        }
++        /* Kerbs and bumps from the body: two 0.1 s high-passes take the hills out of its speed up and down. */
++        if (c->has_vel) {
++            if (next && h->have_vel && fabsf(c->vel[1] - h->up) <= 8.0f) {
++                const float keep = 0.1f / (0.1f + dt), once = keep * (h->up_once + c->vel[1] - h->up);
++                h->up_fast = keep * (h->up_fast + once - h->up_once);
++                h->up_once = once;
++                const float b = feel_unit((fabsf(h->up_fast) - 0.055f) / 0.50f);
++                h->want_bump = c->speed > 1.0f ? b * sqrtf(b) : 0.0f;
++            } else h->up_once = h->up_fast = 0.0f;
++            h->up = c->vel[1];
++        }
++    }
++
++    /* The engine, only where there is nothing else to feel: on the grid and just off it. */
++    const float rev = c->redline > 500.0f ? feel_unit(c->rpm / c->redline) : feel_unit(c->rpm / 8000.0f);
++    h->want_engine = c->rpm > 200.0f ? (0.05f + 0.17f * rev * rev + 0.06f * feel_unit(c->throttle)) * (1.0f - feel_unit((c->speed - 2.0f) / 10.0f)) : 0.0f;
++    h->engine_hz = 30.0f + 70.0f * rev;
++
++    /* The limiter: the shift light has stayed on under power. An automatic box shifts before that. */
++    h->light_s = c->shift_light && c->throttle > 0.5f ? h->light_s + (next ? dt : 0.0f) : 0.0f;
++    h->want_limit = h->light_s > 0.25f ? 0.30f : 0.0f;
++
++    /* Another gear. Up: one sharp knock. Down: a softer one, and the box taking up the load behind it. */
++    h->shift_wait -= dt;
++    if (next && c->gear != h->gear && c->speed > 2.0f && !(h->shift_wait > 0.0f)) {
++        const float a = 0.34f + 0.36f * feel_unit(c->throttle);
++        if (c->gear > h->gear) { feel_strike(&h->shift[0], a, 74.0f, 20.0f, 0); feel_strike(&h->shift[1], 0.45f * a, 46.0f, 26.0f, 34); }
++        else { feel_strike(&h->shift[0], 0.36f, 52.0f, 24.0f, 0); feel_strike(&h->shift[1], 0.30f, 66.0f, 16.0f, 48); }
++        h->shift_wait = 0.09f;
++    }
++    h->gear = c->gear;
++
++    /* Off the ground, and down again. */
++    if (c->corners) {
++        const float all = c->load[0] + c->load[1] + c->load[2] + c->load[3];
++        if (all < 400.0f && c->speed > 5.0f) h->air_s += next ? dt : 0.0f;
++        else {
++            if (h->air_s > 0.12f && next) {
++                const float a = 0.45f + 0.55f * feel_unit(h->air_s / 0.8f);
++                for (int k = 0; k < 2; k++) feel_strike(&h->land[k], a, 38.0f, 70.0f, 0);
++            }
++            h->air_s = 0.0f;
++        }
++    }
++
++    /* A hit: tyres, brakes and wings change the car's speed along the road by some 3 g at most. A frame that came early
++     * must not look like one, so no update counts as shorter than a 60th of a second. */
++    h->hit_wait -= dt;
++    if (c->has_vel) {
++        if (next && h->have_vel) {
++            const float dx = c->vel[0] - h->vel[0], dz = c->vel[2] - h->vel[2], dv = sqrtf(dx * dx + dz * dz);
++            const float was = sqrtf(h->vel[0] * h->vel[0] + h->vel[2] * h->vel[2]);
++            const float g = dv / feel_max(dt, 1.0f / 60.0f) / 9.80665f;
++            const float side = was > 3.0f ? (h->vel[0] * dz - h->vel[2] * dx) / was : 0.0f;
++            if (g < 4.0f && fabsf(h->lat) > 3.0f && fabsf(side) > 0.02f) {   /* corners tell which way round the frame is */
++                h->side_sum += (side > 0.0f) == (h->lat > 0.0f) ? 1.0f : -1.0f;
++                h->side_sum = h->side_sum > 60.0f ? 60.0f : h->side_sum < -60.0f ? -60.0f : h->side_sum;
++            }
++            if (g > 5.0f && dv < 40.0f && !(h->hit_wait > 0.0f)) {
++                const float a = 0.45f + 0.55f * feel_unit((g - 5.0f) / 20.0f);
++                float to_right = side / dv;                                  /* 1: pushed right, so hit on the left */
++                if (h->side_sum < 0.0f) to_right = -to_right;
++                if (fabsf(h->side_sum) < 20.0f) to_right = 0.0f;
++                feel_strike(&h->hit[0], a * (to_right < 0.0f ? 1.0f + 0.75f * to_right : 1.0f), 45.0f, 48.0f, 0);
++                feel_strike(&h->hit[1], a * (to_right > 0.0f ? 1.0f - 0.75f * to_right : 1.0f), 45.0f, 48.0f, 0);
++                h->hit_wait = 0.15f;                                         /* one thud, not one per update of a scrape */
++            }
++        }
++        memcpy(h->vel, c->vel, sizeof h->vel);
++        h->have_vel = 1;
++    } else h->have_vel = 0;
++    h->have = 1;
++}
++
++static inline float feel_go(float now, float want, float up_s, float down_s)
++{
++    return now + (want - now) / ((want > now ? up_s : down_s) * FEEL_RATE);
++}
++static inline float feel_turn(float ph, float hz)
++{
++    ph += hz / FEEL_RATE;
++    return ph >= 1.0f ? ph - 1.0f : ph;
++}
++static inline float feel_struck(FeelStrike* s)
++{
++    if (s->wait > 0) { s->wait--; return 0.0f; }
++    if (s->amp < 0.004f) { s->amp = 0.0f; return 0.0f; }
++    const float v = s->amp * sinf(FEEL_TAU * s->ph);
++    s->ph = feel_turn(s->ph, s->hz);
++    s->amp *= s->keep;
++    return v;
++}
++
++static inline float feel_wheel(FeelWheel* w, int i, float rough)
++{
++    const int front = i < 2;
++    w->road = feel_go(w->road, w->want_road, 0.005f, front ? 0.040f : 0.060f);
++    w->slide = feel_go(w->slide, w->want_slide, 0.025f, 0.060f);
++    w->rough = feel_go(w->rough, w->want_rough, 0.010f, 0.040f);
++    if (w->road < 0.002f && w->slide < 0.002f && w->rough < 0.002f) return 0.0f;
++    const float base = front ? 95.0f : 48.0f;
++    w->ph = feel_turn(w->ph, base);
++    w->hz = feel_go(w->hz > 0.0f ? w->hz : base, base * (1.0f + w->rise), 0.040f, 0.080f);
++    w->ph_slide = feel_turn(w->ph_slide, w->hz);
++    w->ph_beat = feel_turn(w->ph_beat, w->beat > 0.0f ? 14.0f : front ? 23.0f : 10.0f);
++    const float swing = 0.5f - 0.5f * cosf(FEEL_TAU * w->ph_beat), deep = w->beat > 0.0f ? 1.0f : 0.35f + 0.35f * w->past;
++    const float shudder = (1.0f - deep + deep * swing) * (0.70f + 0.30f * rough);
++    const float road = w->road * (1.0f - 0.60f * feel_unit(1.5f * w->slide)) + 0.8f * w->rough * rough;
++    return (front ? 0.62f : 0.80f) * (road * sinf(FEEL_TAU * w->ph) + w->slide * shudder * sinf(FEEL_TAU * w->ph_slide));
++}
++
++/* The next samples, left and right in turn; returns the largest (0: silent). gain: 1 = as made here. */
++static inline float feel_render(Feel* h, float gain, float out[2 * FEEL_FRAMES])
++{
++    float peak = 0.0f;
++    for (int i = 0; i < FEEL_FRAMES; i++) {
++        h->rnd = h->rnd * 1664525u + 1013904223u;
++        h->noise += ((float)(int)h->rnd / 2147483648.0f - h->noise) * 0.10f;            /* below some 50 Hz */
++        const float rough = feel_unit(0.5f + 1.5f * h->noise);
++
++        h->bump = feel_go(h->bump, h->want_bump, 0.008f, 0.070f);
++        h->ph_bump = feel_turn(h->ph_bump, 62.0f);
++        const float bump = 0.75f * h->bump * (sinf(FEEL_TAU * h->ph_bump) + 0.28f * sinf(2.0f * FEEL_TAU * h->ph_bump + 0.7f));
++        h->ph_lock = feel_turn(h->ph_lock, 64.0f);
++        h->ph_pulse = feel_turn(h->ph_pulse, 14.0f);
++        const float lock = 0.60f * (0.5f - 0.5f * cosf(FEEL_TAU * h->ph_pulse)) * sinf(FEEL_TAU * h->ph_lock);
++        h->spin_hz = feel_go(h->spin_hz, 55.0f + 75.0f * h->spin_rise, 0.040f, 0.080f);
++
++        h->engine = feel_go(h->engine, h->want_engine, 0.030f, 0.090f);
++        h->ph_engine = feel_turn(h->ph_engine, h->engine_hz);
++        h->limit = feel_go(h->limit, h->want_limit, 0.004f, 0.030f);
++        h->ph_limit = feel_turn(h->ph_limit, 82.0f);
++        h->ph_gate = feel_turn(h->ph_gate, 15.0f);
++        const float engine = h->engine < 0.002f ? 0.0f : h->engine * (0.75f + 0.25f * rough) *
++                             (sinf(FEEL_TAU * h->ph_engine) + 0.35f * sinf(2.0f * FEEL_TAU * h->ph_engine));
++        const float limit = h->limit < 0.002f || h->ph_gate > 0.55f ? 0.0f : h->limit * sinf(FEEL_TAU * h->ph_limit);
++
++        const float strike = h->shift[0].amp + feel_max(h->hit[0].amp, h->hit[1].amp) + h->land[0].amp;
++        const float back = 1.0f - 0.55f * feel_unit(2.0f * strike);                      /* the wheels step back for a knock */
++        const float knock = feel_struck(&h->shift[0]) + feel_struck(&h->shift[1]);
++        for (int k = 0; k < 2; k++) {
++            const float wheels = feel_wheel(&h->wheel[k], k, rough) + feel_wheel(&h->wheel[k + 2], k + 2, 1.0f - rough);
++            h->lock[k] = feel_go(h->lock[k], h->want_lock[k], 0.018f, 0.055f);
++            h->spin[k] = feel_go(h->spin[k], h->want_spin[k], 0.020f, 0.070f);
++            h->ph_spin[k] = feel_turn(h->ph_spin[k], k ? h->spin_hz * 1.07f : h->spin_hz);
++            const float ph = FEEL_TAU * h->ph_spin[k];
++            const float spin = 0.55f * h->spin[k] * (0.35f + 0.65f * rough) * (sinf(ph) + 0.25f * sinf(2.0f * ph));
++            float v = back * (wheels + engine) + bump + lock * h->lock[k] + spin + limit + knock +
++                      feel_struck(&h->hit[k]) + feel_struck(&h->land[k]);
++            v *= gain * 0.8f;
++            if (!(fabsf(v) < 100.0f)) v = 0.0f;
++            if (v > 0.6f) v = 0.6f + 0.4f * tanhf((v - 0.6f) / 0.4f);                    /* round off, don't clip */
++            if (v < -0.6f) v = -0.6f + 0.4f * tanhf((v + 0.6f) / 0.4f);
++            if (fabsf(v) < 0.0015f) v = 0.0f;
++            out[2 * i + k] = v;
++            peak = feel_max(peak, fabsf(v));
++        }
++    }
++    return peak;
++}
++
++/* ---- The triggers -------------------------------------------------------------------------------------------------
++ * Each has 11 bytes: the effect, which of ten zones of its travel are on, three bits of strength for each, and for a
++ * vibration its beats a second. The controller applies the zones itself, so resistance follows the finger with no
++ * delay; the host only says when the shape changes. */
++enum { FEEL_OFF = 0x05, FEEL_RESIST = 0x21, FEEL_CLICK = 0x25, FEEL_SHAKE = 0x26 };
++
++static inline void feel_zones(unsigned char p[11], int effect, const unsigned char strength[10] /* 0..8 */, int hz)
++{
++    unsigned zones = 0, force = 0;
++    for (int i = 0; i < 10; i++)
++        if (strength[i]) { zones |= 1u << i; force |= (unsigned)((strength[i] - 1) & 7) << (3 * i); }
++    memset(p, 0, 11);
++    p[0] = (unsigned char)(zones ? effect : FEEL_OFF);
++    p[1] = (unsigned char)zones; p[2] = (unsigned char)(zones >> 8);
++    p[3] = (unsigned char)force; p[4] = (unsigned char)(force >> 8); p[5] = (unsigned char)(force >> 16); p[6] = (unsigned char)(force >> 24);
++    if (effect == FEEL_SHAKE && zones) p[9] = (unsigned char)hz;
++}
++static inline void feel_shake(unsigned char p[11], int amp, int hz)
++{
++    unsigned char s[10];
++    amp = amp < 1 ? 1 : amp > 8 ? 8 : amp;
++    s[0] = 0;
++    memset(s + 1, amp, 9);
++    feel_zones(p, FEEL_SHAKE, s, hz);
++}
++static inline void feel_click(unsigned char p[11], int force)   /* a paddle: free, then a wall that gives way */
++{
++    memset(p, 0, 11);
++    p[0] = FEEL_CLICK;
++    p[1] = 1 << 2 | 1 << 5;
++    p[3] = (unsigned char)((force < 1 ? 1 : force > 8 ? 8 : force) - 1);
++}
++
++typedef struct {
++    double t, brake_at, spin_at, kick_at, light_at;
++    float  brake, spin;          /* the slip's size, held for a moment */
++    int    gear, lit, kick;
++    float  pedal, paddle;        /* seconds that spoke for each: is the trigger a pedal, or a gear paddle? */
++} FeelTriggers;
++
++static inline int feel_is_paddle(const FeelTriggers* s) { return s->paddle > 0.35f && s->paddle > s->pedal; }
++
++/* l2, r2: how far the player holds them, 0..1. strength 1..3. */
++static inline void feel_triggers(FeelTriggers* s, const PadCar* c, float l2, float r2, int strength,
++                                 unsigned char left[11], unsigned char right[11])
++{
++    static const unsigned char brake[3][10] = { { 0, 1, 1, 2, 2, 3, 3, 4, 4, 5 }, { 0, 1, 2, 3, 4, 4, 5, 6, 7, 7 }, { 0, 2, 3, 4, 5, 6, 6, 7, 8, 8 } };
++    static const unsigned char gas[3][10]   = { { 0, 0, 1, 1, 1, 1, 1, 1, 1, 2 }, { 0, 1, 1, 1, 2, 2, 2, 2, 3, 3 }, { 0, 1, 2, 2, 2, 3, 3, 3, 4, 5 } };
++    const int lv = strength <= 1 ? 0 : strength == 2 ? 1 : 2;
++    const double now = c->t;
++    const float dt = (float)(now - s->t);
++    const int next = s->t > 0.0 && dt >= 0.0f && dt < 0.5f;
++    s->t = now;
++    if (!next) { s->brake = s->spin = 0.0f; s->brake_at = s->spin_at = s->kick_at = s->light_at = -10.0; s->gear = c->gear; s->lit = 0; }
++    else {
++        /* Held far down with the pedal in the car up, or the two together. */
++        if ((r2 > 0.7f && c->throttle < 0.05f) || (l2 > 0.7f && c->brake < 0.05f)) s->paddle += dt;
++        if ((r2 > 0.5f && c->throttle > 0.3f && l2 < 0.1f) || (l2 > 0.5f && c->brake > 0.3f && r2 < 0.1f)) s->pedal += 2.0f * dt;
++        s->paddle = fminf(s->paddle, 3.0f); s->pedal = fminf(s->pedal, 3.0f);
++    }
++
++    /* A slip comes and goes from one update to the next: each is held, so the trigger gets an effect and not a stream. */
++    const float bs = feel_brake_slip(c), ds = feel_drive_slip(c);
++    if (bs > 0.11f) { s->brake_at = now; s->brake = feel_max(bs, s->brake * 0.9f); }
++    if (ds > 0.11f) { s->spin_at = now; s->spin = feel_max(ds, s->spin * 0.9f); }
++    if (now - s->brake_at > 0.15) s->brake = 0.0f;
++    if (now - s->spin_at > 0.15) s->spin = 0.0f;
++    if (next && c->gear != s->gear && c->speed > 2.0f) { s->kick_at = now; s->kick = c->gear > s->gear; }
++    s->gear = c->gear;
++    if (!c->shift_light || c->throttle < 0.5f) s->light_at = now;
++
++    if (feel_is_paddle(s)) {
++        feel_click(left, 3 + 2 * lv);
++        feel_click(right, 3 + 2 * lv);
++        return;
++    }
++    if (s->brake > 0.35f)      feel_shake(left, 4 + 2 * lv, 11);              /* locked: slow and hard */
++    else if (s->brake > 0.0f)  feel_shake(left, 2 + 2 * lv, 22);              /* ABS at work, or just at the limit */
++    else                       feel_zones(left, FEEL_RESIST, brake[lv], 0);
++
++    if (now - s->kick_at < 0.07 && c->throttle > 0.15f)
++        feel_shake(right, (s->kick ? 4 : 3) + 2 * lv, 14);                    /* one beat: the gear going in */
++    else if (s->spin > 0.0f) {
++        const int sev = s->spin > 0.6f ? 2 : s->spin > 0.28f ? 1 : 0;
++        feel_shake(right, 2 + sev + lv, 28 + 8 * sev);
++    } else if (now - s->light_at > 0.25) feel_shake(right, 3 + lv, 15);       /* on the limiter */
++    else if (c->corners && c->throttle > 0.1f && c->speed > 5.0f && c->grip[2] < 0.9f && c->grip[3] < 0.9f)
++        feel_shake(right, 1 + lv, 34);                                        /* driving on grass or sand */
++    else feel_zones(right, FEEL_RESIST, gas[lv], 0);
++}
++
++/* ---- The lights --------------------------------------------------------------------------------------------------- */
++/* 1: rgb and dots (the five lights, bit 0 the left one) are the engine's; 0: its redline is not known. */
++static inline int feel_lights(const PadCar* c, unsigned char rgb[3], unsigned char* dots)
++{
++    static const unsigned char k[6][4] = { { 0, 0, 24, 0 }, { 0, 40, 8, 0x04 }, { 0, 110, 0, 0x04 }, { 120, 90, 0, 0x0E }, { 180, 40, 0, 0x1F }, { 220, 0, 0, 0x1F } };
++    if (!(c->redline > 500.0f)) return 0;
++    const float r = c->rpm / c->redline;
++    int i = r < 0.55f ? 0 : r < 0.72f ? 1 : r < 0.84f ? 2 : r < 0.92f ? 3 : r < 0.98f ? 4 : 5;
++    if (c->shift_light) i = 5;
++    memcpy(rgb, k[i], 3);
++    *dots = k[i][3];
++    if (c->shift_light && fmod(c->t, 0.25) > 0.125) *dots = 0;                 /* four times a second, the small ones only */
++    return 1;
++}
++
++/* Who drives. The race engine also runs the car behind menus, in demos and in replays, with its pedals down and nobody
++ * at the controller. A pedal down and the controller in use, together, for 0.4 s in all: the player. A throttle that
++ * stays down for a second with the controller untouched isn't theirs. */
++typedef struct { float with, without; int on; } FeelDriver;
++static inline int feel_driver(FeelDriver* d, float dt, const PadCar* c, int in_use)
++{
++    const int pedal = c->throttle > 0.1f || c->brake > 0.1f;
++    if (!(dt > 0.0f) || dt > 0.2f) dt = 0.0f;
++    if (pedal && in_use) {
++        d->without = 0.0f;
++        d->with += dt;
++        if (d->with >= 0.4f) d->on = 1;
++    } else if (pedal) {
++        d->without += dt;
++        if (d->without >= 1.0f) { d->on = 0; d->with = 0.0f; }
++        else if (!d->on && d->without >= 0.25f) d->with = 0.0f;
++    }
++    return d->on;
++}
++
++/* A few seconds of made-up driving, to feel what is what: revving, a start with wheelspin, two gears, a kerb on the
++ * left and one on the right, the rear sliding, ABS, a hit. t: seconds since the start; 0 when it is over. */
++#define FEEL_DEMO_S 8.5
++static inline int feel_demo(double t, PadCar* c)
++{
++    memset(c, 0, sizeof *c);
++    if (!(t >= 0.0) || t >= FEEL_DEMO_S) return 0;
++    c->redline = 7000.0f; c->wheels = c->corners = c->has_vel = 1; c->gear = 1;
++    float slip = 0.0f;
++    if (t < 1.2) c->rpm = 1000.0f + 5000.0f * feel_unit((float)sin(t * 5.2));
++    else {
++        const float u = (float)(t - 1.2);
++        c->speed = u < 5.3f ? 7.0f * u : feel_max(37.1f - 22.0f * (u - 5.3f), 8.0f);
++        c->throttle = u < 5.0f ? 1.0f : 0.0f;
++        c->gear = u < 1.4f ? 1 : u < 2.6f ? 2 : 3;
++        const float in_gear = u < 1.4f ? u / 1.4f : u < 2.6f ? (u - 1.4f) / 1.2f : feel_unit((u - 2.6f) / 3.0f);
++        c->rpm = (c->gear == 1 ? 4000.0f : 4600.0f) + 2700.0f * in_gear;
++        if (u < 0.9f) slip = 0.6f * (1.0f - u / 0.9f);
++        if (u > 5.3f && u < 6.7f) c->brake = 1.0f;
++    }
++    c->shift_light = c->rpm > 6950.0f;
++    c->vel[2] = c->speed;
++    if (t > 7.9) c->vel[2] -= 6.0f;
++    for (int i = 0; i < 4; i++) {
++        c->load[i] = 3300.0f; c->grip[i] = 1.0f; c->road[i] = c->speed;
++        c->rim[i] = c->speed + (i > 1 ? slip * 15.0f : 0.0f) - (c->brake > 0.0f ? 0.14f * feel_max(c->speed, 15.0f) : 0.0f);
++    }
++    if (t > 4.0 && t < 4.7) { const int i = t < 4.35 ? 0 : 2; c->spring[i] = 0.9f; c->kerb[i] = 1; }
++    if (t > 4.9 && t < 5.6) { const int i = t < 5.25 ? 1 : 3; c->spring[i] = 0.9f; c->kerb[i] = 1; }
++    if (t > 5.7 && t < 6.3) c->angle[2] = c->angle[3] = 9.0f;
++    return 1;
++}
++#endif
+diff --git a/libs/input/pad_car.h b/libs/input/pad_car.h
+new file mode 100644
+index 0000000..697e410
+--- /dev/null
++++ b/libs/input/pad_car.h
+@@ -0,0 +1,53 @@
++/*
++ * ps3recomp - the player's car, as a port knows it, for controllers that can
++ * show more than two motor levels (pad_haptics.c, cellPad.c).
++ *
++ * A port fills one PadCar per update of its game and hands it to
++ * pad_car_feed(). Without one, controllers do what the game asks, as always.
++ */
++#ifndef PS3EMU_PAD_CAR_H
++#define PS3EMU_PAD_CAR_H
++
++#ifdef __cplusplus
++extern "C" {
++#endif
++
++typedef struct PadCar {
++    double t;                /* seconds, any steady clock */
++    float  speed;            /* m/s, 0.. */
++    float  throttle, brake;  /* 0..1, as the car has them */
++    float  rpm, redline;     /* redline 0: not known */
++    int    gear;             /* 0 reverse, 1.. */
++    int    shift_light;      /* the game's own "shift now" */
++    int    has_vel;
++    float  vel[3];           /* m/s in the game's frame, [1] is up */
++    int    wheels;           /* road and rim are known. Order: front left, front right, rear left, rear right */
++    float  road[4], rim[4];  /* m/s: the road under each tyre, the tyre's tread */
++    int    corners;          /* the rest is known too */
++    float  load[4];          /* N on the tyre */
++    float  spring[4];        /* m/s, how fast the spring moves */
++    float  angle[4];         /* degrees the tyre slides at, 0.. */
++    float  grip[4];          /* the surface: 1 tarmac, less beside it */
++    int    kerb[4];
++} PadCar;
++
++/* One update of the car the player is in. player: 0 while something else
++ * drives it (a replay, an AI driver): nothing is felt then. */
++void pad_car_feed(const PadCar* car, int player);
++
++/* cellPad.c -> pad_haptics.c */
++int  pad_car_get(PadCar* out);                          /* 1: the player is driving now */
++int  pad_car_known(void);                               /* 1: this port tells about its car at all */
++void pad_haptics_used(void);                            /* something on the controller moved */
++void pad_haptics_device(const char* hid_path);          /* player one's DualSense, NULL: none */
++void pad_haptics_allow(int on, int demo);               /* the game has the controller; a demo may play */
++void pad_haptics_set_strength(int level);               /* 0 off, 1..3 */
++int  pad_haptics_strength(void);
++int  pad_haptics_playing(void);                         /* 1: the actuators are in use, no motor levels please */
++int  pad_haptics_demo(void);                            /* a few seconds of made-up driving; 1: started */
++void pad_haptics_stop(void);
++
++#ifdef __cplusplus
++}
++#endif
++#endif
+diff --git a/libs/input/pad_haptics.c b/libs/input/pad_haptics.c
+new file mode 100644
+index 0000000..d44fc4c
+--- /dev/null
++++ b/libs/input/pad_haptics.c
+@@ -0,0 +1,472 @@
++/*
++ * ps3recomp - plays ds_feel.h's haptics on player one's DualSense.
++ *
++ * Bluetooth: output report 0x32, 142 bytes, each with 32 stereo samples of
++ * signed bytes at 3000 Hz. The report's layout is the one SAxense (egormanga)
++ * described and gt5-recomp uses; no code of SAxense is used. The report
++ * builder follows gt5-recomp's (MIT, Copyright (c) 2026 MormonFTP-hub).
++ * USB: the controller is a sound card with four channels, and the actuators
++ * are the third and fourth. The first two, its speaker, stay silent.
++ *
++ * The motors a game asks for and the actuators are the same hardware: any
++ * motor level switches the sound off, so cellPad.c sends none while
++ * pad_haptics_playing().
++ *
++ * PAD_DS_HAPTICS=0..3 (0). PAD_DS_HAPTICS_FILE=<file>: also write what is
++ * played, 3000 Hz stereo floats (tests).
++ */
++#include "pad_car.h"
++#include <stdlib.h>
++
++#ifndef _WIN32
++void pad_car_feed(const PadCar* car, int player) { (void)car; (void)player; }
++int  pad_car_get(PadCar* out) { (void)out; return 0; }
++int  pad_car_known(void) { return 0; }
++void pad_haptics_used(void) {}
++void pad_haptics_device(const char* p) { (void)p; }
++void pad_haptics_allow(int on, int demo) { (void)on; (void)demo; }
++void pad_haptics_set_strength(int l) { (void)l; }
++int  pad_haptics_strength(void) { return 0; }
++int  pad_haptics_playing(void) { return 0; }
++int  pad_haptics_demo(void) { return 0; }
++void pad_haptics_stop(void) {}
++#else
++#define WIN32_LEAN_AND_MEAN
++#define COBJMACROS
++#include <windows.h>
++#include <objbase.h>
++#include <mmreg.h>
++#include <mmdeviceapi.h>
++#include <audioclient.h>
++#include <stdio.h>
++#include <stdint.h>
++#include "ds_feel.h"
++
++static const GUID k_enumerator   = { 0xBCDE0395, 0xE52F, 0x467C, { 0x8E, 0x3D, 0xC4, 0x57, 0x92, 0x91, 0x69, 0x2E } };
++static const GUID k_i_enumerator = { 0xA95664D2, 0x9614, 0x4F35, { 0xA7, 0x46, 0xDE, 0x8D, 0xB6, 0x36, 0x17, 0xE6 } };
++static const GUID k_i_client     = { 0x1CB9AD4C, 0xDBFA, 0x4C32, { 0xB1, 0x78, 0xC2, 0xF5, 0x68, 0xA7, 0x03, 0xB2 } };
++static const GUID k_i_render     = { 0xF294ACFC, 0x3146, 0x4483, { 0xA7, 0xBF, 0xAD, 0xDC, 0xA7, 0xC2, 0x60, 0xE2 } };
++/* The device behind an endpoint, "{1}.USB\VID_054C&PID_0CE6&MI_00\...". */
++static const PROPERTYKEY k_hardware = { { 0xB3F8FA53, 0x0004, 0x438E, { 0x90, 0x03, 0x51, 0xA4, 0x6E, 0x13, 0x9B, 0xFC } }, 2 };
++static const GUID k_float = { 0x00000003, 0x0000, 0x0010, { 0x80, 0x00, 0x00, 0xAA, 0x00, 0x38, 0x9B, 0x71 } };
++
++static SRWLOCK s_lock = SRWLOCK_INIT;   /* everything down to s_path */
++static Feel s_feel;
++static FeelDriver s_driver;
++static PadCar s_car;
++static double s_fed;                    /* the last update of a car the player drives; 0 none */
++static double s_seen;                   /* the last update of any car */
++static double s_same;                   /* since when nothing in it changed (a pause) */
++static double s_demo;                   /* start of the demo, 0 none */
++static char s_path[512];
++static volatile LONG s_path_gen, s_level = -1, s_allow, s_open, s_stop, s_idle;
++static volatile LONG64 s_used_ms;
++static HANDLE s_wake;
++
++static double now_s(void)
++{
++    static LARGE_INTEGER f;
++    LARGE_INTEGER t;
++    if (!f.QuadPart) QueryPerformanceFrequency(&f);
++    QueryPerformanceCounter(&t);
++    return (double)t.QuadPart / (double)f.QuadPart;
++}
++
++int pad_haptics_strength(void)
++{
++    LONG v = s_level;
++    if (v < 0) {
++        const char* all = getenv("PAD_CONTROLS_POLISH");
++        const char* e = getenv("PAD_DS_HAPTICS");
++        v = e && *e >= '0' && *e <= '3' && !e[1] && !(all && !strcmp(all, "0")) ? *e - '0' : 0;
++        InterlockedCompareExchange(&s_level, v, -1);
++        v = s_level;
++    }
++    return (int)v;
++}
++
++/* ---- Bluetooth ---- */
++static uint32_t bt_crc(uint32_t crc, const uint8_t* p, size_t n)
++{
++    crc = ~crc;
++    while (n--) {
++        crc ^= *p++;
++        for (int k = 0; k < 8; k++) crc = (crc >> 1) ^ (0xEDB88320u & (0u - (crc & 1u)));
++    }
++    return ~crc;
++}
++static int bt_report(uint8_t count, const float* pcm, uint8_t* buf /* 142 */)
++{
++    const uint8_t header = 0xA2;           /* the Bluetooth HID header, part of the sum */
++    memset(buf, 0, 142);
++    buf[0] = 0x32;
++    buf[2] = 0x91; buf[3] = 0x07; buf[4] = 0xFE; buf[9] = 0xFF; buf[10] = count;
++    buf[11] = 0x92; buf[12] = 2 * FEEL_FRAMES;
++    for (int i = 0; i < 2 * FEEL_FRAMES; i++) buf[13 + i] = (uint8_t)(int8_t)lrintf(pcm[i] * 127.0f);
++    const uint32_t crc = bt_crc(bt_crc(0, &header, 1), buf, 138);
++    buf[138] = (uint8_t)crc; buf[139] = (uint8_t)(crc >> 8); buf[140] = (uint8_t)(crc >> 16); buf[141] = (uint8_t)(crc >> 24);
++    return 142;
++}
++static int is_bluetooth(const char* path)
++{
++    /* The Bluetooth HID service's GUID is in the path of every such device. */
++    char low[512];
++    size_t i = 0;
++    for (; path[i] && i < sizeof low - 1; i++) low[i] = (char)(path[i] >= 'A' && path[i] <= 'Z' ? path[i] + 32 : path[i]);
++    low[i] = 0;
++    return strstr(low, "{00001124-0000-1000-8000-00805f9b34fb}") != NULL;
++}
++/* Windows takes a HID report only at the length of the device's longest one. */
++typedef struct { USHORT usage, page, in_len, out_len, feature_len, rest[27]; } HidCaps;
++static USHORT hid_out_len(HANDLE h)
++{
++    USHORT len = 0;
++    HMODULE m = LoadLibraryExA("hid.dll", NULL, LOAD_LIBRARY_SEARCH_SYSTEM32);
++    if (!m) return 0;
++    BOOLEAN (WINAPI *get)(HANDLE, void**) = (BOOLEAN (WINAPI*)(HANDLE, void**))(void*)GetProcAddress(m, "HidD_GetPreparsedData");
++    BOOLEAN (WINAPI *drop)(void*) = (BOOLEAN (WINAPI*)(void*))(void*)GetProcAddress(m, "HidD_FreePreparsedData");
++    LONG (WINAPI *caps)(void*, HidCaps*) = (LONG (WINAPI*)(void*, HidCaps*))(void*)GetProcAddress(m, "HidP_GetCaps");
++    void* pp = NULL;
++    if (get && drop && caps && get(h, &pp)) {
++        HidCaps c;
++        memset(&c, 0, sizeof c);
++        if (caps(pp, &c) == 0x00110000L) len = c.out_len;
++        drop(pp);
++    }
++    FreeLibrary(m);
++    return len;
++}
++
++/* ---- USB ---- */
++typedef struct {
++    IAudioClient* client;
++    IAudioRenderClient* render;
++    UINT32 frames, rate, target;
++    int channels;
++    float pos, last[4][2];           /* the last four samples at 3000 Hz, for the curve through them */
++} Usb;
++
++static void usb_close(Usb* u)
++{
++    if (u->client) IAudioClient_Stop(u->client);
++    if (u->render) IAudioRenderClient_Release(u->render);
++    if (u->client) IAudioClient_Release(u->client);
++    memset(u, 0, sizeof *u);
++}
++static int usb_is_dualsense(IMMDevice* d)
++{
++    IPropertyStore* ps = NULL;
++    int yes = 0;
++    if (FAILED(IMMDevice_OpenPropertyStore(d, STGM_READ, &ps))) return 0;
++    PROPVARIANT v;
++    memset(&v, 0, sizeof v);
++    if (SUCCEEDED(IPropertyStore_GetValue(ps, &k_hardware, &v)) && v.vt == VT_LPWSTR && v.pwszVal)
++        yes = wcsstr(v.pwszVal, L"VID_054C&PID_0CE6") || wcsstr(v.pwszVal, L"VID_054C&PID_0DF2");
++    PropVariantClear(&v);
++    IPropertyStore_Release(ps);
++    return yes;
++}
++/* NULL: open. Else why not. */
++static const char* usb_open(Usb* u)
++{
++    const char* why = "it has no sound device";
++    IMMDeviceEnumerator* en = NULL;
++    IMMDeviceCollection* all = NULL;
++    WAVEFORMATEX* mix = NULL;
++    IMMDevice* dev = NULL;
++    memset(u, 0, sizeof *u);
++    if (FAILED(CoCreateInstance(&k_enumerator, NULL, CLSCTX_ALL, &k_i_enumerator, (void**)&en))) return "no audio service";
++    if (SUCCEEDED(IMMDeviceEnumerator_EnumAudioEndpoints(en, eRender, DEVICE_STATE_ACTIVE, &all))) {
++        UINT n = 0;
++        IMMDeviceCollection_GetCount(all, &n);
++        for (UINT i = 0; i < n && !dev; i++) {
++            IMMDevice* d = NULL;
++            if (FAILED(IMMDeviceCollection_Item(all, i, &d))) continue;
++            if (usb_is_dualsense(d)) dev = d; else IMMDevice_Release(d);
++        }
++        IMMDeviceCollection_Release(all);
++    }
++    IMMDeviceEnumerator_Release(en);
++    if (!dev) return why;
++    if (FAILED(IMMDevice_Activate(dev, &k_i_client, CLSCTX_ALL, NULL, (void**)&u->client))) why = "its sound device can't be opened";
++    else if (FAILED(IAudioClient_GetMixFormat(u->client, &mix))) why = "its sound format can't be read";
++    else if (mix->nChannels < 4) why = "Windows has it set to stereo; the actuators are channels 3 and 4 (Sound settings, configure as Quadraphonic)";
++    else if (mix->wBitsPerSample != 32 || !(mix->wFormatTag == WAVE_FORMAT_IEEE_FLOAT ||
++             (mix->wFormatTag == WAVE_FORMAT_EXTENSIBLE && !memcmp(&((WAVEFORMATEXTENSIBLE*)mix)->SubFormat, &k_float, sizeof k_float))))
++        why = "its sound format isn't float";
++    else if (FAILED(IAudioClient_Initialize(u->client, AUDCLNT_SHAREMODE_SHARED, 0, 1000000 /* 100 ms */, 0, mix, NULL)) ||
++             FAILED(IAudioClient_GetBufferSize(u->client, &u->frames)) ||
++             FAILED(IAudioClient_GetService(u->client, &k_i_render, (void**)&u->render)) ||
++             FAILED(IAudioClient_Start(u->client))) why = "its sound device refused to start";
++    else {
++        u->channels = mix->nChannels;
++        u->rate = mix->nSamplesPerSec;
++        u->target = u->rate * 24 / 1000;
++        why = NULL;
++    }
++    if (mix) CoTaskMemFree(mix);
++    IMMDevice_Release(dev);
++    if (why) usb_close(u);
++    return why;
++}
++/* 1: takes another block now; 0: enough is waiting; -1: gone. */
++static int usb_wants(Usb* u)
++{
++    UINT32 pad = 0;
++    if (FAILED(IAudioClient_GetCurrentPadding(u->client, &pad))) return -1;
++    return pad < u->target;
++}
++static int usb_write(Usb* u, const float* pcm)
++{
++    const float step = (float)FEEL_RATE / (float)u->rate;
++    /* How many of the device's samples these 32 make. */
++    UINT32 n = 0;
++    for (float p = u->pos; p < (float)FEEL_FRAMES; p += step) n++;
++    BYTE* raw = NULL;
++    if (FAILED(IAudioRenderClient_GetBuffer(u->render, n, &raw))) return 0;
++    float* o = (float*)raw;
++    float p = u->pos;
++    int at = -1;
++    for (UINT32 i = 0; i < n; i++, p += step, o += u->channels) {
++        while (at < (int)p) {
++            at++;
++            memmove(u->last[0], u->last[1], 3 * sizeof u->last[0]);
++            memcpy(u->last[3], pcm + 2 * at, sizeof u->last[0]);
++        }
++        const float x = p - (float)(int)p;
++        memset(o, 0, sizeof(float) * (size_t)u->channels);
++        for (int k = 0; k < 2; k++) {      /* Catmull-Rom between the middle two */
++            const float a = u->last[0][k], b = u->last[1][k], c = u->last[2][k], d = u->last[3][k];
++            o[2 + k] = b + 0.5f * x * (c - a + x * (2.0f * a - 5.0f * b + 4.0f * c - d + x * (3.0f * (b - c) + d - a)));
++        }
++    }
++    while (at < FEEL_FRAMES - 1) {
++        at++;
++        memmove(u->last[0], u->last[1], 3 * sizeof u->last[0]);
++        memcpy(u->last[3], pcm + 2 * at, sizeof u->last[0]);
++    }
++    u->pos = p - (float)FEEL_FRAMES;
++    return SUCCEEDED(IAudioRenderClient_ReleaseBuffer(u->render, n, 0));
++}
++
++/* ---- The thread ---- */
++static int driving(double now) { return s_fed > 0.0 && now - s_fed < 0.25; }   /* under s_lock */
++
++static DWORD WINAPI haptics_thread(LPVOID unused)
++{
++    (void)unused;
++    SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL);
++    CoInitializeEx(NULL, COINIT_MULTITHREADED);
++    HANDLE timer = CreateWaitableTimerExW(NULL, NULL, 2 /* high resolution, Windows 10 1803 */, TIMER_ALL_ACCESS);
++    if (!timer) timer = CreateWaitableTimerW(NULL, FALSE, NULL);
++    const double tick = (double)FEEL_FRAMES / FEEL_RATE;
++    const char* dump = getenv("PAD_DS_HAPTICS_FILE");
++    FILE* file = dump && *dump ? fopen(dump, "wb") : NULL;
++    HANDLE bt = NULL;
++    USHORT bt_len = 0;
++    uint8_t count = 0;
++    Usb usb;
++    memset(&usb, 0, sizeof usb);
++    LONG gen = -1;
++    double next = 0.0, retry = 0.0, last_live = 0.0;
++    const char* said = NULL;
++    int quiet = 99;
++    while (!s_stop) {
++        double now = now_s();
++        /* No car for a while: the controller is given back, and the thread sleeps until one comes. */
++        AcquireSRWLockShared(&s_lock);
++        const int busy = (driving(now) || s_demo > 0.0) && s_level > 0;
++        ReleaseSRWLockShared(&s_lock);
++        if (!busy && quiet >= 4 && now - last_live > 2.0) {
++            if (bt) { CloseHandle(bt); bt = NULL; }
++            if (usb.client) usb_close(&usb);
++            InterlockedExchange(&s_open, 0);
++            gen = -1;
++            InterlockedExchange(&s_idle, 1);
++            WaitForSingleObject(s_wake, 1000);
++            InterlockedExchange(&s_idle, 0);
++            now = now_s();
++        }
++        if (busy) last_live = now;
++        if (now > next + 0.1) next = now;
++        else if (now < next && timer) {
++            LARGE_INTEGER due;
++            due.QuadPart = -(LONGLONG)((next - now) * 1e7) - 1;
++            if (SetWaitableTimer(timer, &due, 0, NULL, NULL, FALSE)) WaitForSingleObject(timer, 100);
++            now = now_s();
++        }
++        next += tick;
++
++        /* The controller. */
++        char path[sizeof s_path];
++        const LONG level = pad_haptics_strength(), want = s_path_gen;
++        AcquireSRWLockExclusive(&s_lock);
++        memcpy(path, s_path, sizeof path);
++        const int live = driving(now) || s_demo > 0.0;
++        ReleaseSRWLockExclusive(&s_lock);
++        if (want != gen) {
++            if (bt) { CloseHandle(bt); bt = NULL; }
++            if (usb.client) usb_close(&usb);
++            InterlockedExchange(&s_open, 0);
++            gen = want; retry = 0.0;
++        }
++        if (path[0] && level > 0 && live && !bt && !usb.client && now >= retry) {
++            const char* why = NULL;
++            char err[64];
++            if (is_bluetooth(path)) {
++                bt = CreateFileA(path, GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
++                if (bt == INVALID_HANDLE_VALUE) { bt = NULL; snprintf(err, sizeof err, "it can't be written to (error %lu)", GetLastError()); why = err; }
++                else bt_len = hid_out_len(bt);
++            } else why = usb_open(&usb);
++            if (why) {
++                retry = now + 2.0;
++                if (!said) { said = "no"; fprintf(stderr, "[haptics] not on this DualSense: %s\n", why); }
++            } else {
++                fprintf(stderr, "[haptics] the DualSense plays the car over %s\n", bt ? "Bluetooth" : "USB");
++                said = NULL;
++            }
++            InterlockedExchange(&s_open, bt || usb.client);
++        }
++
++        /* The sound. USB takes what it needs to stay some 24 ms ahead; Bluetooth one report a tick. */
++        for (int blocks = 0; blocks < 6; blocks++) {
++            if (usb.client) {
++                const int w = usb_wants(&usb);
++                if (w < 0) { usb_close(&usb); InterlockedExchange(&s_open, 0); retry = now + 0.5; break; }
++                if (!w) break;
++            } else if (blocks) break;
++            float pcm[2 * FEEL_FRAMES];
++            AcquireSRWLockExclusive(&s_lock);
++            if (s_demo > 0.0) {
++                PadCar c;
++                const double t = now - s_demo + blocks * tick;
++                if (s_allow & 2 && level > 0 && feel_demo(t, &c)) { c.t = now + blocks * tick; feel_feed(&s_feel, &c); s_car = c; }
++                else { s_demo = 0.0; feel_rest(&s_feel); }
++            } else if (!driving(now) || !(s_allow & 1) || level <= 0) feel_rest(&s_feel);
++            const float peak = feel_render(&s_feel, level >= 3 ? 1.25f : level == 2 ? 0.85f : 0.5f, pcm);
++            ReleaseSRWLockExclusive(&s_lock);
++            if (peak > 0.0f) quiet = 0;
++            else if (quiet < 99) quiet++;
++            if (file) { fwrite(pcm, sizeof pcm, 1, file); fflush(file); }
++            if (usb.client) { if (!usb_write(&usb, pcm)) { usb_close(&usb); InterlockedExchange(&s_open, 0); retry = now + 0.5; } }
++            else if (bt && quiet < 4) {                       /* a few silent ones end it, then none */
++                uint8_t rep[1024];
++                memset(rep, 0, sizeof rep);
++                const int n = bt_report(count++, pcm, rep);
++                DWORD wrote = 0;
++                if (!WriteFile(bt, rep, bt_len >= n && bt_len <= sizeof rep ? bt_len : (DWORD)n, &wrote, NULL)) {
++                    if (!said) { said = "no"; fprintf(stderr, "[haptics] the DualSense refused a report (error %lu)\n", GetLastError()); }
++                    CloseHandle(bt); bt = NULL;
++                    InterlockedExchange(&s_open, 0);
++                    retry = now + 0.5;
++                }
++            }
++        }
++    }
++    if (bt) CloseHandle(bt);
++    if (usb.client) usb_close(&usb);
++    if (file) fclose(file);
++    InterlockedExchange(&s_open, 0);
++    return 0;
++}
++
++static void haptics_start(void)
++{
++    static volatile LONG once;
++    if (InterlockedCompareExchange(&once, 1, 0)) return;
++    AcquireSRWLockExclusive(&s_lock);
++    feel_reset(&s_feel);
++    ReleaseSRWLockExclusive(&s_lock);
++    s_wake = CreateEventW(NULL, FALSE, FALSE, NULL);
++    HANDLE t = s_wake ? CreateThread(NULL, 0, haptics_thread, NULL, 0, NULL) : NULL;
++    if (!t) { fprintf(stderr, "[haptics] no thread (error %lu)\n", GetLastError()); return; }
++    HRESULT (WINAPI *name)(HANDLE, PCWSTR) = (HRESULT (WINAPI*)(HANDLE, PCWSTR))(void*)GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "SetThreadDescription");
++    if (name) name(t, L"pad-haptics");
++    CloseHandle(t);
++}
++
++/* ---- The two sides ---- */
++void pad_haptics_used(void) { InterlockedExchange64(&s_used_ms, (LONG64)GetTickCount64()); }
++
++void pad_car_feed(const PadCar* car, int player)
++{
++    const double now = now_s();
++    const LONG64 used = s_used_ms;
++    const int in_use = used && (LONG64)GetTickCount64() - used < 100;
++    AcquireSRWLockExclusive(&s_lock);
++    const double dt = now - s_seen;
++    if (dt < 0.004) { ReleaseSRWLockExclusive(&s_lock); return; }          /* the same update read twice */
++    s_seen = now;
++    PadCar c = *car;
++    c.t = s_car.t;
++    /* A paused race leaves every number as it was; a moving car never does, and a standing one's engine turns. */
++    if (dt > 0.5 || memcmp(&c, &s_car, sizeof c)) s_same = now;
++    const int drives = feel_driver(&s_driver, (float)(dt > 1.0 ? 1.0 : dt), car, in_use);
++    c.t = now;
++    if (!(s_demo > 0.0)) {
++        s_car = c;
++        if (player && drives && now - s_same < 0.1) {
++            feel_feed(&s_feel, &c);
++            s_fed = now;
++        } else { s_fed = 0.0; feel_rest(&s_feel); }
++    }
++    const int wake = s_fed > 0.0;
++    ReleaseSRWLockExclusive(&s_lock);
++    if (wake && pad_haptics_strength() > 0) {
++        haptics_start();
++        if (s_idle && s_wake) SetEvent(s_wake);
++    }
++}
++
++int pad_car_get(PadCar* out)
++{
++    const double now = now_s();
++    AcquireSRWLockShared(&s_lock);
++    const int on = driving(now) || s_demo > 0.0;
++    if (on) { *out = s_car; out->t = now; }
++    ReleaseSRWLockShared(&s_lock);
++    return on;
++}
++int pad_car_known(void)
++{
++    AcquireSRWLockShared(&s_lock);
++    const int known = s_seen > 0.0;
++    ReleaseSRWLockShared(&s_lock);
++    return known;
++}
++
++void pad_haptics_device(const char* p)
++{
++    AcquireSRWLockExclusive(&s_lock);
++    if (strncmp(s_path, p ? p : "", sizeof s_path - 1)) {
++        snprintf(s_path, sizeof s_path, "%s", p ? p : "");
++        InterlockedIncrement(&s_path_gen);
++    }
++    ReleaseSRWLockExclusive(&s_lock);
++}
++void pad_haptics_allow(int on, int demo) { InterlockedExchange(&s_allow, (on ? 1 : 0) | (demo ? 2 : 0)); }
++void pad_haptics_set_strength(int level) { InterlockedExchange(&s_level, level < 0 ? 0 : level > 3 ? 3 : level); }
++int pad_haptics_playing(void)
++{
++    if (!s_open || pad_haptics_strength() <= 0) return 0;
++    AcquireSRWLockShared(&s_lock);
++    const int on = driving(now_s()) || s_demo > 0.0;
++    ReleaseSRWLockShared(&s_lock);
++    return on;
++}
++int pad_haptics_demo(void)
++{
++    AcquireSRWLockExclusive(&s_lock);
++    const int ok = s_path[0] && pad_haptics_strength() > 0;
++    ReleaseSRWLockExclusive(&s_lock);
++    if (!ok) return 0;
++    haptics_start();
++    AcquireSRWLockExclusive(&s_lock);
++    feel_reset(&s_feel);
++    s_demo = now_s();
++    ReleaseSRWLockExclusive(&s_lock);
++    if (s_wake) SetEvent(s_wake);
++    return 1;
++}
++void pad_haptics_stop(void) { InterlockedExchange(&s_stop, 1); if (s_wake) SetEvent(s_wake); }
++#endif
 diff --git a/libs/misc/cellAvconfExt.c b/libs/misc/cellAvconfExt.c
 index 50e6fe8..6cb7488 100644
 --- a/libs/misc/cellAvconfExt.c
@@ -72124,6 +73268,67 @@ index 9ea87db..79bd550 100644
  #else
      if (vm__mprotect_pages(addr, size, PROT_READ | PROT_WRITE) != 0)
          return CELL_ENOMEM;
+diff --git a/runtime/memory/vm_pages.h b/runtime/memory/vm_pages.h
+new file mode 100644
+index 0000000..3c3bbdd
+--- /dev/null
++++ b/runtime/memory/vm_pages.h
+@@ -0,0 +1,55 @@
++/* Which 64 KB pages of guest memory are committed, one bit a page.
++ *
++ * The first SPU transfer to a page used to ask Windows (VirtualQuery). That walks
++ * the page table from the page to the end of the memory that is alike, and the
++ * game's main and video memory are 256 MB pieces; meanwhile it holds the lock of
++ * the whole 4 GB reservation, and the renderer's GetWriteWatch and every first
++ * touch by another thread wait behind it. A race start meets hundreds of new
++ * pages. (Cause and remedy found by gt5-recomp, MIT; third_party_notices/.)
++ *
++ * Whoever commits guest memory notes it here: vm_init, vm_commit, the program's
++ * first-touch fault handler and the SPU transfers. With g_vm_pages_exact set
++ * (vm_init) a page without a bit is one nobody committed, and nothing asks.
++ * PS3_VM_PAGES=0: the bits are a cache and a miss asks Windows, as before.
++ * PS3_VM_PAGES=2: a miss asks as well and reports a page that was there without
++ * its bit, at most 20 times: a check that every commit is noted. */
++#ifndef PS3_VM_PAGES_H
++#define PS3_VM_PAGES_H
++
++#include <stdint.h>
++
++#ifdef __cplusplus
++extern "C" {
++#endif
++
++/* Defined in every file that includes this, one copy is kept: test programs
++ * include vm.h without spu_vm_pagemap.c. */
++#if defined(_WIN32)
++  #define VM_PAGES_ONE __declspec(selectany)
++#else
++  #define VM_PAGES_ONE __attribute__((weak))
++#endif
++VM_PAGES_ONE unsigned char g_vm_page_bitmap[65536 / 8] = {0};
++VM_PAGES_ONE volatile int g_vm_pages_exact = 0;
++
++static inline int vm_page_there(uint32_t page)
++{
++    return (__atomic_load_n(&g_vm_page_bitmap[(page & 0xFFFFu) >> 3], __ATOMIC_ACQUIRE) >> (page & 7u)) & 1;
++}
++static inline void vm_page_note(uint32_t page)
++{
++    __atomic_fetch_or(&g_vm_page_bitmap[(page & 0xFFFFu) >> 3], (unsigned char)(1u << (page & 7u)), __ATOMIC_RELEASE);
++}
++/* Every page with a byte of [ea, ea + size). One that is committed only in part
++ * is noted too: the rest comes with the fault handler, as for any first touch. */
++static inline void vm_pages_note(uint32_t ea, uint32_t size)
++{
++    if (!size) return;
++    const uint32_t last = (uint32_t)(((uint64_t)ea + size - 1u) >> 16);
++    for (uint32_t p = ea >> 16; p <= last && p < 65536u; p++) vm_page_note(p);
++}
++
++#ifdef __cplusplus
++}
++#endif
++#endif
 diff --git a/runtime/ppu/ppu_fast.h b/runtime/ppu/ppu_fast.h
 new file mode 100644
 index 0000000..0cbc865

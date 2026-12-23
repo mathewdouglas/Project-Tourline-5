@@ -36,6 +36,7 @@ extern const gt5p_ai_fn_entry function_table[];
 extern const uint64_t function_table_count;
 void ppu_register_function(uint64_t, void (*)(ppu_context*));
 extern uint8_t* vm_base;
+void gt5p_car_data_poll(uint32_t human_driver);   /* gt5p_cardata.cpp */
 }
 
 namespace {
@@ -47,6 +48,7 @@ std::atomic<int> s_want{0};             /* 1: the AI drives */
 std::atomic<uint32_t> s_table{0};       /* the race's driver table, once both drivers exist */
 std::atomic<int> s_car{-1};
 std::atomic<uint32_t> s_ai_obj{0};
+std::atomic<uint32_t> s_person_obj{0};
 thread_local int s_making = 0;
 int s_flip_ms = 0;
 
@@ -86,7 +88,7 @@ void person_hook(ppu_context* c)
     const uint32_t ai = rd32(table + 4 + ((uint32_t)car * 4 + kAiSeat) * 4);
     fprintf(stderr, "[ai-driver] car %d: person %08X, AI %08X, table %08X\n", (int)car, me, ai, table);
     if (!ai) return;
-    s_ai_obj.store(ai); s_car.store((int)car); s_table.store(table);
+    s_ai_obj.store(ai); s_person_obj.store(me); s_car.store((int)car); s_table.store(table);
 }
 
 /* r3 the session's control source, r4 car. */
@@ -101,6 +103,7 @@ void kind_hook(ppu_context* c)
             *seat = want ? kAiSeat : 0;
             fprintf(stderr, "[ai-driver] car %d: %s\n", (int)c->gpr[4], want ? "the AI drives" : "the player drives");
         }
+        if (want) gt5p_car_data_poll(s_person_obj.load(std::memory_order_relaxed));
     }
     s_kind(c);
 }

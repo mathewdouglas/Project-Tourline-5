@@ -1,5 +1,16 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-24, `feature/0.8.3`: DualSense haptics, triggers and lights from the car itself; telemetry. Offline tests pass; NOT RUN IN THE GAME and not felt on a controller yet.**
+
+- **Before:** everything came from the one vibration level GT5 sends, so the "ABS" pulse was any rumble while braking. No haptics at all.
+- **Car data (`src/gt5p_cardata.cpp`, `GT5P_CAR_DATA=0` off).** The human driver's one-line getter is hooked and the car behind it read once per update. `scripts/diag/car_data_layout.py` found the classes by RTTI name and each field by the game's own getters, in both ELFs: all found; only the gear (`+0x6DC` / `+0x6E0`) and the redline (`+0x2BE` / `+0x2AA`) differ. The method, the per-wheel block (load, spring, slip angle, grip, ground) and its meaning are gt5-recomp's (MIT), from its recordings on 1.00; **on 01.04 and 02.11 the per-wheel block is a hypothesis until a trace shows it** (`GT5P_CAR_TRACE=<file>`). It is used only after two seconds of agreeing with the car's speed.
+- **Haptics (`libs/input/ds_feel.h`, `pad_haptics.c`, `PAD_DS_HAPTICS=0..3`, default 0).** Bluetooth: report `0x32`, 3000 Hz signed bytes. USB: channels 3 and 4 of the controller's sound device, found by hardware id; needs Windows to have it as four channels. While they play, no motor level is sent, as that switches them off. Silent in replays, menus, pauses and with the AI driving (`GT5P_CAR_AI=1`: also then).
+- **Triggers:** zone effects the controller applies itself, so resistance has no delay; the host only changes the shape. **Lights:** `PAD_DS_LIGHTS=1`.
+- **Telemetry (`GT5P_TELEMETRY=dirt|outgauge[,address[:port]]`).** Laps, position and fuel are not sent.
+- **Tests:** `scripts/test/ds_feel.py` (sides, pitches, silence, ranges, bad numbers, trigger bytes, who drives, Bluetooth checksum), `controls_ports.ps1`. The latter had not compiled since the trigger rewrite in 0.7.1; repaired.
+- **Fault of ours, fixed:** the runtime patch in cd2e524 lacked the new `runtime/memory/vm_pages.h`, so a fresh runtime did not build. `setup_runtime.py --check` now refuses source files that are not in the patch.
+- **SDL 3, looked at:** not needed for this. It would bring newer controllers (the 2026 Steam Controller, #78, and Switch 2). To be done after 0.8.3, loading SDL 3 when present and SDL 2 otherwise.
+
 **2026-12-24, `feature/0.8.3` (from `release/0.8.2`): five items. Written while the 0.8.2 tests held the PC: NOT COMPILED OR RUN YET unless a line says so.**
 
 - **#117, black cars at Le Mans with changing weather: cause found by reading and from the report's log; to be confirmed in the game.** The renderer kept at most four cubes made from the game's own targets (`RTCUBE_MAX`), and never gave one back. A track with changing weather or time draws four 32x32 light cubes. The report's log has exactly those four (`0x5780000`, `0x5798000`, `0x57B0000`, `0x57C8000`) and never the cars' 256x256 reflection cube at `0x4D40000`, which 445 of our own logs with right-looking cars have. Without a place its single face was bound where a cube is expected: no reflection. Also, a draw refreshed only the last of its cubes, while these tracks' programs sample four.

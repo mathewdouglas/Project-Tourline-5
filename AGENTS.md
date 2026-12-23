@@ -240,6 +240,7 @@ The source decides, not this table. Port defaults are the `defaults[]` table in
 | `RSX_RT` (ray tracing) | Off, opt-in. When on: `RSX_RT_FIX`, `RSX_RT_MESH`, `RSX_RT_CUTOUT`, `RSX_RT_SPLIT`, `RSX_RT_KEEP`, `RSX_RT_REFL_FULL`, `RSX_RT_WHEELS`, `RSX_RT_PROGRAM_LIGHT`, `RSX_RT_SUN_VOTE`, `RSX_RT_COCKPIT` and `RSX_CAM_WORLD` are on |
 | `GT5P_PPU_FAST` (CMake: PPU rewriter, run by the build itself) | On. A PGO profile fits only the setting it was made with |
 | `GT5P_AI_DRIVER` | 1: `F7` hands the car to the game's AI. 2 starts with it (tests), 0 removes it |
+| `PAD_DS_HAPTICS`, `PAD_DS_LIGHTS`, `GT5P_TELEMETRY` | Off, opt-in. `GT5P_CAR_DATA=0` stops reading the player's car, `PAD_DS_CAR=0` keeps the triggers on the game's vibration |
 | `GT5P_UNPARK` | 1: wakes sleeping CPU cores while the game is slow; 2 only logs |
 | `PS3_VM_PAGES` | 1: our own list of committed guest pages instead of `VirtualQuery`; 2 checks it |
 | `RSX_CUBE_RT_SLOTS` | 16 cubes made from the game's targets; 4 as before |
@@ -297,7 +298,7 @@ workloads 4 to 6: car geometry, the stage feeding it, and scene processing.
 | Scheduling | [diagnosis-m128.md](docs/diagnosis-m128.md), [w6-scheduling-reentry.md](docs/w6-scheduling-reentry.md), [cwake-prototype.md](docs/cwake-prototype.md) |
 | Releases | [release-process.md](docs/release-process.md), [release-av.md](docs/release-av.md) |
 | Benchmarks | [replay-benchmark.md](docs/replay-benchmark.md), [release-gate.md](docs/release-gate.md) |
-| Audio, wheels, controls, renderer errors | [audio.md](docs/audio.md), [wheels.md](docs/wheels.md), [modern-controls.md](docs/modern-controls.md), [renderer-errors.md](docs/renderer-errors.md) |
+| Audio, wheels, controls, DualSense, renderer errors | [audio.md](docs/audio.md), [wheels.md](docs/wheels.md), [modern-controls.md](docs/modern-controls.md), [dualsense.md](docs/dualsense.md), [renderer-errors.md](docs/renderer-errors.md) |
 
 ## Open work
 

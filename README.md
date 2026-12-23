@@ -86,7 +86,9 @@ Press **F1** in-game to open settings (saved in `gt5p_settings.toml` in your sto
 - **CONTROLS, FEEDBACK, WHEEL & WHEEL MAP:** trigger dead zones/curves, optional SDL vibration / Xbox trigger rumble / DualSense trigger resistance, and DirectInput steering wheels with GT5's native force feedback via emulated Logitech G27 (`Auto`, `G29/G923 PS`, `G920/G923 Xbox`, `G25/G27/DFGT`, `Thrustmaster`, `Custom`) plus interactive binding ([docs/wheels.md](docs/wheels.md)).
 - **PATCHES:** optional live gameplay patches (looser chase camera, throttle linearity, 02.11 unlock FPS).
 
-For **DualSense triggers**, enable SDL controllers and select **Responsive** (plus **Low / Medium / Strong** strength) in **F1 > CONTROLLERS** — both apply live. Use L2 for braking and R2 for acceleration. In races, L2 has a short hydraulic bite zone followed by progressive resistance and hardware ABS pulsing over game rumble; R2 adds progressive throttle load and surface/traction vibration. Turn on vibration in GT5's controller options for the extra pulses. SDL body vibration can stay off.
+For **DualSense triggers**, enable SDL controllers and select **Responsive** (plus **Low / Medium / Strong** strength) in **F1 > CONTROLLERS** — both apply live. Use L2 for braking and R2 for acceleration. In races they follow the car: L2 firms up along its travel and pulses when ABS works or a wheel locks; R2 flutters with wheelspin, kicks on a gear change and stutters on the limiter. If your triggers change gears instead, they click.
+
+**DualSense haptics** (Light / Medium / Strong) replace plain vibration in races with a feeling for each wheel, over USB or Bluetooth: kerbs, bumps, grip going away, grass, gear changes and hits, each on its own side. **DualSense lights** can show the revs. Details: [docs/dualsense.md](docs/dualsense.md).
 
 The default is **Off**. Existing enabled settings keep **Fixed** resistance. In `[input]`, set `adaptive_triggers = "responsive"` and `adaptive_trigger_strength = "low"|"medium"|"strong"`. Bluetooth users may need to power-cycle the controller before using DirectInput in another app.
 

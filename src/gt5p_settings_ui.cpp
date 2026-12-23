@@ -70,6 +70,9 @@ void pad_set_keyboard_enabled(int on);          /* cellPad.c */
 void pad_set_trigger_deadzone(int pct);         /* cellPad.c */
 void pad_set_trigger_curve(int curve);          /* cellPad.c */
 void pad_set_adaptive_triggers(int mode);       /* cellPad.c */
+void pad_set_ds_haptics(int level);             /* cellPad.c */
+void pad_set_ds_lights(int on);                 /* cellPad.c */
+int pad_haptics_demo(void);                     /* pad_haptics.c */
 void pad_set_adaptive_strength(int level);      /* cellPad.c */
 void pad_set_trigger_rumble(int on);            /* cellPad.c */
 void pad_set_sdl_rumble(int on);                /* cellPad.c */
@@ -604,11 +607,23 @@ const std::vector<Item>& items()
           [](UiSettings& s, int v) { s.trigger_curve = v; },
           [](int v) { pad_set_trigger_curve(v); } },
         { L"CONTROLLERS", L"DualSense triggers",
-          L"Fixed gives both triggers steady resistance. Responsive adds hydraulic L2 braking with ABS pulse and progressive R2 throttle with surface/traction vibration in races. Uses SDL2. Applies live.",
+          L"Fixed gives both triggers steady resistance. Responsive follows the car in races: the brake firms up and pulses when ABS works or a wheel locks; the throttle flutters with wheelspin, kicks on a gear change and stutters on the limiter. If your triggers change gears, they click. Applies live.",
           "PAD_ADAPTIVE_TRIGGERS", { {0, L"Off"}, {1, L"Fixed"}, {2, L"Responsive"} },
           [](const UiSettings& s) { return (int)s.adaptive_triggers; },
           [](UiSettings& s, int v) { s.adaptive_triggers = v; },
           [](int v) { pad_set_adaptive_triggers(v); } },
+        { L"CONTROLLERS", L"DualSense haptics",
+          L"In races, feel each wheel instead of plain vibration: kerbs and bumps on their own side, front tyres as a high buzz, rear tyres as a low rumble, grip going away, gear changes, landings and hits. USB or Bluetooth. Applies live.",
+          "PAD_DS_HAPTICS", { {0, L"Off"}, {1, L"Light"}, {2, L"Medium"}, {3, L"Strong"} },
+          [](const UiSettings& s) { return (int)s.dualsense_haptics; },
+          [](UiSettings& s, int v) { s.dualsense_haptics = v; },
+          [](int v) { pad_set_ds_haptics(v); if (v) pad_haptics_demo(); } },
+        { L"CONTROLLERS", L"DualSense lights",
+          L"Rev counter turns the light bar from green to red with the engine and fills the five small lights, which blink when it is time to shift. Races only. Applies live.",
+          "PAD_DS_LIGHTS", { {0, L"Normal"}, {1, L"Rev counter"} },
+          [](const UiSettings& s) { return s.dualsense_lights ? 1 : 0; },
+          [](UiSettings& s, int v) { s.dualsense_lights = v != 0; },
+          [](int v) { pad_set_ds_lights(v); } },
         { L"CONTROLLERS", L"DualSense trigger strength",
           L"Strength of DualSense adaptive trigger resistance and vibration pulses (Low, Medium, or Strong). Applies live.",
           "PAD_ADAPTIVE_STRENGTH", { {1, L"Low"}, {2, L"Medium"}, {3, L"Strong"} },
