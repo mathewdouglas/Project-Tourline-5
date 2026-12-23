@@ -1,5 +1,42 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-23, review of gt5-recomp v0.1.255 to v1.0.1 and test builds 39 to 58 (MIT; `main` `049d822`, `test` `1d96646`). Read only, nothing built. They say most of their own speed figures were not measured in a race.**
+
+- **Worth testing here, in this order:**
+  1. **More workers for the car jobs** (their `GT5_CAR_WORKERS`, `gt5_carworkers.cpp`). The game asks its SPU manager for a number once at start and sizes the W4 job list, its output rings and labels by it: 4, with room for 6. They raise it to 6, with rings of 683 KB instead of 1 MB. Our runtime starts as many lanes as the guest asks for, and W4's pass is on our frame's critical path (2026-12-03). More lanes can also take CPU from the other threads. To check first: the same code in 01.04 and 02.11.
+  2. **The game's 30 FPS screens at 60** (`gt5_framerate.cpp`): the application object's refreshes per frame, +0x1C, is 2 in the pre-race view, dealers and Photo Mode.
+  3. **Shorter waits** (test branch, `gt5_loadwait.cpp`): race loading takes one step per vertical blank and looks every 100 ms whether it may go on; the logos run about 8 s after the files are read.
+  4. **Controller read later** (test branch, `gt5_padtime.cpp`): the game reads it 12 ms after a vertical blank, 4.7 ms before use. They gain about 3 ms.
+  5. **A guard for "pure virtual method called"** (`gt5_purecall.cpp`): a sound effect freed while the sound driver used it ended a 2.11 Master Mod game after 1.5 hours.
+  6. **Car jobs waiting on a full ring** are woken by the walker (`gt5_ringwait.cpp`). Ours nap 500 us at a time after 300 us of polling (`SPU_DEC_WAIT_US`), so we have most of the CPU saving but wake later.
+- **To check by eye:** hedge corners at Madrid with an upscaler (an alpha test that is on but always passes), and the glow around the sun on AMD cards (sky and glow at the same depth).
+- **Already here in some form:** the PPU rewriter, a draw preparation thread, clamped shader operands, a texture pool, "keep running" as the answer to a SPURS poll, smoke at a higher resolution, drawing above 60 FPS, locks per 128 byte line for the game's copy (`GT5P_PPU_MEMMOVE`, no FPS gain here).
+- **Does not carry over:** their list order (`GT5_MODEL_FIRST`) is for a shared pool of SPU workers taken by priority; to be confirmed against our lane pool.
+
+**2026-12-23, frames in flight: replay runs while the GPU still draws the frame before (`RSX_FRAMES_IN_FLIGHT`, 2 by default; `=1` for the old full wait).**
+
+- **Why:** every replay began with a wait for an idle GPU, so replay and GPU took turns (issue #128, entry below).
+- **Change (runtime):** what that wait protected is kept twice, by frame parity: command allocators, each draw's texture views, the passes' reserved views, small read-backs, zpass counts, GPU timers and the list of resources to release. The upload memory already had two halves. The results of the frame before reach guest memory when its fence passes, or when something needs an idle GPU. `[fif]` prints every 5 s how many replays overlapped and why the others did not.
+- **Still waits as before:** large read-backs, a resolution change, Frame Generation set to on (also while it is paused), a font atlas change, new pipelines being provided, and `RSX_CAP`, `GCM_GUEST_FB`, `RSX_GPU_DRAWTIME=1` or `RSX_FRAME_COPY_EARLY=0`.
+- **Speed:** crowded Monza, 01.04, AI driving, uncapped, 3 alternating runs a side, same exe without PGO:
+
+  | Scene | FPS, old to new | Replay, ms | p99, ms | Frames over 25 ms | CPU, ms a frame |
+  | --- | --- | --- | --- | --- | --- |
+  | RT Full, 1440p, DLSS Quality (GPU 12.7 ms) | **46.7 to 56.0 (+20%)** | 18.8 to 11.7 | 30.9, 30.9 | 70 to 43 | 137.3 to 134.9 |
+  | RT Full, 1080p, DLSS Quality | 58.8 to 60.3 | 14.4 to 11.9 | 29.5 to 32.6 | 28 to 39 | 133.4 to 137.4 |
+  | 720p, no ray tracing, first batch | 65.6 to 64.6 | 11.2 to 11.0 | 26.8 to 31.1 | 17 to 37 | 125.4 to 127.1 |
+  | 720p, no ray tracing, repeat in the other order | 65.8 to 65.6 | 10.9 to 10.8 | 28.0 to 27.1 | 18 to 16 | 125.1 to 125.6 |
+  | 4 cores, 720p, no ray tracing | 38.4 to 36.1 | 8.2 to 8.8 | 56.1 to 47.3 | 189 to 215 | 99.5 to 107.1 |
+
+  **On 4 cores the result is unclear** (34.6, 42.1, 38.4 against 35.1, 39.5, 33.6 FPS; file searches ran beside the first runs), so with four or fewer logical CPUs the old wait stays the default.
+
+  Race clock 0.998 to 0.999 throughout. At 1440p all six runs are clear of each other (46.2 to 47.3 against 55.8 to 56.1). The new side ran first in the 1080p and the first 720p batch, with cold caches; the repeat shows no loss.
+- **Checked:** debug-layer race with the switch on and off: the same 4 old messages (id 201), none new. Zpass counts and the small read-backs arrive alike (60 reports a second, same surfaces). 02.11 at Monza overlapped in 250 of 261 replays with a correct picture. Menus, and Frame Generation, which falls back to the old wait.
+- **Live changes:** `GT5P_LIVE_TEST=<s>` (new, a test) makes the next F1 renderer change every s seconds: resolution, upscaler, mode, ray tracing, its quality, Frame Generation. 39 changes in menus, loading and a whole Monza lap: no error, correct pictures. It found one fault, now fixed: after an upscaler change with upscaling off, overlap stayed off.
+- **Not measured:** input delay, and the reporter's PC. With the GPU as the limit a frame can now queue behind the one before.
+- **Why first runs were slow:** the saved pipeline lookup is keyed by the `RSX_*` settings, so a changed switch starts with an empty table. This switch, `RSX_STAGE_DELAY` and `RSX_VTX_SKIP` no longer count.
+- **`RSX_CMD_CHECK` fix:** it counted rows of block-compressed textures as pixels and reported false "footprint past buffer end" errors.
+
 **2026-12-23, AI driver: the game's own AI drives the player's car (`F7`; `GT5P_AI_DRIVER=0` removes it).**
 
 - **Why:** in our test races nobody steers, so the car slows down or runs wide and the grid leaves. Longer crowded measurements thin out.

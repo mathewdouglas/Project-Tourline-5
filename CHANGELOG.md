@@ -12,6 +12,10 @@ versions follow [SemVer](https://semver.org/).
 - **AI driver (`01.04` and `2.11`):** press `F7` in a race and the game's own racing AI drives your car; press it again to take over. Choose another key or turn it off with `F1 > CONTROLLERS > AI driver (keyboard)` or `ai_driver_key` in `gt5p_settings.toml`. `GT5P_AI_DRIVER=0` removes it.
 - **A short message when a hotkey changes something:** `F2` shows the new game speed, also when it returns to 1x, and `F7` shows whether the AI or you are driving. `GT5P_KEY_TOAST=0` turns the messages off.
 
+### Changed
+
+- **Faster when the graphics card is the limit (`01.04` and `2.11`):** the processor now prepares the next frame while the card still draws the one before, instead of taking turns. Crowded Monza with RT Full at 1440p and DLSS Quality: 46.7 to 56.0 FPS on an RTX 4060. No change where the card is not the limit. Not used while Frame Generation is on, or with four or fewer CPU threads. Rollback: `RSX_FRAMES_IN_FLIGHT=1`.
+
 ## [0.8.1] - 2026-12-23
 
 ### Fixed

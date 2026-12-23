@@ -3175,6 +3175,30 @@ DWORD WINAPI ui_thread(LPVOID)
         }
         f4_was = f4;
 
+        /* GT5P_LIVE_TEST=<s> (a test): every s seconds, the next live renderer change, as from
+         * this page but without touching the saved settings. */
+        {
+            static int every = -1, step = 0;
+            static ULONGLONG next = 0;
+            if (every < 0) { const char* e = getenv("GT5P_LIVE_TEST"); every = e ? atoi(e) : 0; }
+            const ULONGLONG t = every > 0 ? GetTickCount64() : 0;
+            if (every > 0 && !next) next = t + (ULONGLONG)every * 1000;
+            if (every > 0 && !s_quit && t >= next) {
+                static const struct { const char* what; void (*set)(int); int v; } seq[] = {
+                    { "resolution", rsx_d3d12_set_resolution, 1440 }, { "upscaling", rsx_d3d12_set_dlss_mode, 2 },
+                    { "upscaler", rsx_d3d12_set_upscaler, 2 },        { "ray tracing", rsx_d3d12_set_rt, 5 },
+                    { "resolution", rsx_d3d12_set_resolution, 1080 }, { "upscaler", rsx_d3d12_set_upscaler, 1 },
+                    { "upscaling", rsx_d3d12_set_dlss_mode, 4 },      { "RT quality", rsx_d3d12_set_rt_quality, 2 },
+                    { "frame generation", rsx_d3d12_set_fg_mode, 1 }, { "frame generation", rsx_d3d12_set_fg_mode, 0 },
+                    { "ray tracing", rsx_d3d12_set_rt, 3 },           { "upscaling", rsx_d3d12_set_dlss_mode, 0 },
+                    { "ray tracing", rsx_d3d12_set_rt, 0 },           { "resolution", rsx_d3d12_set_resolution, 720 } };
+                const auto& c = seq[step++ % (sizeof seq / sizeof seq[0])];
+                fprintf(stderr, "[live-test] %d: %s -> %d\n", step, c.what, c.v);
+                c.set(c.v);
+                next = t + (ULONGLONG)every * 1000;
+            }
+        }
+
         /* F7 (input.ai_driver_key): the game's own AI drives the player's car, or gives it back.
          * Skipped if the user bound the game-speed hotkey to the same key. */
         {

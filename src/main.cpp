@@ -1042,6 +1042,9 @@ static void apply_env_defaults()
          * Explicit environment/settings values still win in the loop below. */
         {"RSX_IX_FAST",          "0",                gt5 && ncpu > 0 && ncpu <= 4},
         {"RSX_VCB_WB",           "0",                gt5 && ncpu > 0 && ncpu <= 4},
+        /* Frames in flight showed no gain on four CPUs (36.1 against 38.4 FPS, runs
+         * from 34 to 42): the old wait stays there until that is settled. */
+        {"RSX_FRAMES_IN_FLIGHT", "1",                gt5 && ncpu > 0 && ncpu <= 4},
         {"PS3_PPU_CORES",        "topo-ht",          true},
         {"PS3_PPU_PRIO_LOW",     "lowest",           gt5},
         {"PS3_PPU_PRIO_LOW_MAX", "2240",             gt5},
