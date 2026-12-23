@@ -45,8 +45,18 @@ static void leave() { in_race = 0; for (int i = 0; i < 60; i++) { g_test_now += 
 static int bad;
 #define CHECK(x) do { if (!(x)) { printf("FAIL line %d: %s\n", __LINE__, #x); bad++; } } while (0)
 static void show(const char* n, Result r) { printf("%-34s second half %.1f%%, step %d, %d changes, deepest %d\n", n, r.share * 100, r.step, r.changes, r.deepest); }
-int main() {
-    _putenv_s("GT5P_AUTO_DETAIL", "1"); gt5p_autodetail_init();
+/* h.exe SETTINGS_PATH FPS: one race of one session. */
+static int session(const char* path, double fps) {
+    _putenv_s("GT5P_AUTO_DETAIL", "1"); gt5p_autodetail_init(path);
+    leave(); gt5p_autodetail_frame(); gt5p_autodetail_frame();
+    const int first = gt5p_autodetail_step();
+    Result r = race(60, [fps](int s, double) { return fps + 6.0 * s; });
+    leave(); printf("first %d last %d share %.3f\n", first, r.step, r.share); return 0;
+}
+int main(int argc, char** argv) {
+    if (argc > 2) return session(argv[1], atof(argv[2]));
+    _putenv_s("GT5P_AUTO_DETAIL_START", "0");
+    _putenv_s("GT5P_AUTO_DETAIL", "1"); gt5p_autodetail_init(nullptr);
     Result r = race(120, [](int, double) { return 80.0; });
     show("fast PC", r); CHECK(r.changes == 0);
     r = race(300, [](int s, double) { return 44.0 + 6.0 * s; });
@@ -86,7 +96,24 @@ def main():
         print(r.stdout, end="")
         if "-v" in sys.argv:
             print(r.stderr, end="")
-        return r.returncode
+        # The step a race settled at is where the next session starts.
+        ini = td / "gt5p_settings.toml"
+        kept = td / "gt5p_autodetail.txt"
+        def session(fps):
+            out = subprocess.run([str(td / "h.exe"), str(ini), str(fps)], capture_output=True, text=True, check=True).stdout
+            print("session", out.strip())
+            w = out.split()
+            return int(w[1]), int(w[3]), float(w[5])
+        kept.write_text("step 0\n")
+        a = session(38.0)
+        b = session(38.0)
+        kept.write_text("step 5\n")
+        c = [session(90.0)[0] for _ in range(8)]
+        ok = a[0] == 0 and b[0] >= 3 and b[2] > 0.97 and c[-1] < 5 and c == sorted(c, reverse=True)
+        kept.write_text("rubbish")
+        session(90.0)
+        print("sessions", "PASS" if ok else "FAILED")
+        return r.returncode or not ok
 
 
 if __name__ == "__main__":

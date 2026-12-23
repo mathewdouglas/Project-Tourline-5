@@ -1,5 +1,32 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-24, 02.11 gains more than 01.04: 29.2 to 46.0 FPS.** Crowded Monza (`monza_211`), 8 logical CPUs, AI driving, uncapped, automatic detail off, no PGO profile, one exe, two alternating runs each. "Before" is the old scheduling set back by switches: `PS3_HOST_AVOID_PPU=1 SPURS_LANE_RACE_FREE=none PS3_PPU_PRIO_LOW=lowest RSX_FP_BUILD_BUDGET_US=0 RSX_SELF_BOX=0 GT5P_W6_SPLIT=1`.
+
+| | FPS | p99, ms | Frames over 25 ms |
+| --- | --- | --- | --- |
+| before | 27.6, 30.7 | 68.6 | 228 |
+| now | 44.7, 47.3 | 37.4 | 115 |
+
+The first new run built its shader cache from nothing, and its race clock ran at 85%; the second at 98%.
+
+**2026-12-24, automatic detail starts where the last race settled (`gt5p_autodetail.txt` beside the settings; `GT5P_AUTO_DETAIL_START=0` for the old start at full detail).**
+
+- **Why:** the first seconds of a race are its heaviest, and until now each session's first race began them at full detail. The step 20 s into a race is kept and used for the next one, in the next session too. If it is lower than needed, races start one step higher each time.
+- **First race ever:** a guess by CPU count: step 5 with up to 4 logical CPUs, 3 with up to 8, else 0.
+- **Also fixed:** the step was not remembered when a 30 FPS replay came between the race and the menu. A race that starts part of the way down and does not get faster at the lowest step now gets all its detail back.
+- **Room on a small PC (4 cores, 4 threads, uncapped, one run each):** full detail 42.8 FPS and 86 ms CPU a frame, step 4 63.2 and 59, step 7 **106** and **35**.
+- **Crowded Monza capped at 60, first race of a session (one run each):**
+
+  | CPUs | From full detail | From the guess | CPU a frame, ms |
+  | --- | --- | --- | --- |
+  | 4 cores, 4 threads | 58.2 FPS, 11 frames over 25 ms | **59.5**, 8 | 58 to 52 |
+  | 4 cores, 8 threads | 59.0, 3 | **59.4**, 3 | 113 to 95 |
+  | 6 cores, 6 threads | 58.9 (earlier build) | **59.6**, 4 | 76 |
+
+- **Test:** `auto_detail.py`, with several sessions in a row.
+
+**2026-12-24, no gain: a shorter wait on the SPU clock (`SPU_DEC_WAIT_US=60 SPU_DEC_NAP_US=100`).** Polling the decrementer takes 5.6% of the CPU time on 4 cores / 4 threads and 2% on 6 cores. Two runs each: 41.5 against 42.1 FPS on 4 threads, 62.2 against 62.8 on 8 (warm runs).
+
 **2026-12-24, single slow frames in a player's first races: building the shader text of new pipelines is limited to 3 ms a frame (`RSX_FP_BUILD_BUDGET_US=3000`; `0` = no limit, as before).**
 
 - **What it was:** the first time a pipeline is needed, its shader text is built on the walker, even if the finished pipeline then comes from the cache. The fast lookup avoids that from the second session on. In the first one, tens of new pipelines can fall into one frame.

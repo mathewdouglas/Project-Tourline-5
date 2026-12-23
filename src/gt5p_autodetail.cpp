@@ -17,6 +17,10 @@
  *   GT5P_AUTO_DETAIL=0|1        off / on
  *   GT5P_AUTO_DETAIL_MAX=N      deepest step (default: all)
  *   GT5P_AUTO_DETAIL_HOLD=N     hold step N, for measuring one step
+ *   GT5P_AUTO_DETAIL_START=N    every session's first race starts at step N (0 = as
+ *                               in the first version). Default: where the last race
+ *                               was after 20 s, kept in gt5p_autodetail.txt beside
+ *                               the settings; without that, a guess by CPU count
  *   GT5P_AUTO_DETAIL_TARGET=N   frames a second to hold (default: the display
  *                               beat, 59.94, or half of it with the 30 cap)
  */
@@ -26,6 +30,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <string>
 
 #include <windows.h>
 
@@ -76,11 +81,15 @@ constexpr double kUpWaitMax = 240.0;
 constexpr double kFailIn    = 6.0;    /* a step down this soon after one up: that try failed */
 constexpr double kStall     = 90.0;   /* no steps down for this long after a run that did not help */
 constexpr double kGain      = 0.03;   /* what all the steps must have won, in share of the beat */
+constexpr double kLearnAt   = 20.0;   /* the step this long into a race is where the next one starts */
 constexpr double kJudge     = 4.0;    /* at the lowest step this long before saying it did not help */
 
 std::atomic<bool> s_on{false};
 std::atomic<int>  s_step{0};
 int    s_max = kN - 1, s_hold = -1, s_applied = 0;
+bool   s_remember = true;
+int    s_saved = -1;         /* what the file says */
+std::string s_file;
 double s_target = 0.0;
 
 #ifdef GT5P_AUTODETAIL_TEST
@@ -105,8 +114,40 @@ struct State {
     double last_change = 0, up_at = 0, up_wait = kUpWait, stall_until = 0;
     int    run_from = -1;       /* the step before the current run of steps down */
     double run_share = 0;
-    int    learned = 0;         /* where the last race ended */
+    int    learned = 0;         /* where the next race starts */
+    int    start = 0;           /* this race's first step */
+    double race = 0;            /* seconds of this race so far, at the game's full rate */
 } st;
+
+/* A PC that has not raced yet starts where PCs of its size ended up (crowded Monza,
+ * 2026-12-24): the steps down in the first seconds are the slowest part of a race. */
+int first_guess()
+{
+    DWORD_PTR mine = 0, all = 0;
+    if (!GetProcessAffinityMask(GetCurrentProcess(), &mine, &all) || !mine) return 0;
+    int n = 0;
+    for (; mine; mine &= mine - 1) n++;
+    return n <= 4 ? 5 : n <= 8 ? 3 : 0;
+}
+
+void load_start()
+{
+    int v = -1;
+    if (!s_file.empty())
+        if (FILE* f = fopen(s_file.c_str(), "r")) { if (fscanf(f, "step %d", &v) != 1) v = -1; fclose(f); }
+    if (v >= 0 && v < kN) st.learned = s_saved = v;
+    else st.learned = first_guess();
+}
+
+void save_start()
+{
+    if (!s_remember || s_file.empty() || st.learned == s_saved) return;
+    s_saved = st.learned;
+    if (FILE* f = fopen(s_file.c_str(), "w")) {
+        fprintf(f, "step %d\n# Where automatic detail starts the next race (0 = your own detail). Safe to delete.\n", s_saved);
+        fclose(f);
+    }
+}
 
 void apply(int step, double t, double share)
 {
@@ -146,10 +187,11 @@ void window(double t, double share)
         }
         /* Judged at the lowest step only: a few steps can be eaten up by the scene getting
          * heavier at the same time, which in the first races looked like "no help". */
-        if (st.run_from >= 0 && s_applied >= s_max && s_applied - st.run_from >= 3 &&
+        const bool all = st.run_from > 0 && st.run_from == st.start;     /* a race begun part of the way down */
+        if (st.run_from >= 0 && s_applied >= s_max && s_applied - st.run_from >= (all ? 1 : 3) &&
             last2 < st.run_share + kGain) {
             if (t - st.last_change < kJudge) return;
-            const int back = st.run_from;
+            const int back = all ? 0 : st.run_from;
             fprintf(stderr, "[auto-detail] simpler detail did not help (%.0f%% then, %.0f%% now): given back\n",
                     st.run_share * 100.0, last2 * 100.0);
             st.run_from = -1;
@@ -186,8 +228,11 @@ extern "C" void gt5p_autodetail_frame(void)
     const double t = now_s();
     if (!on || !gt5p_patches_in_race()) {
         /* Menus, loading and replays keep the player's own detail. */
-        /* The next race starts where this one settled. */
-        if (st.win_t0 && s_hold < 0) st.learned = s_applied;
+        /* The next race starts where this one was after its first seconds, or at its end if that
+         * was sooner. A replay at 30 fps may come between. */
+        if (st.race > 3.0 && st.race < kLearnAt && s_hold < 0 && s_applied) st.learned = s_applied;
+        st.race = 0;
+        if (on) save_start();
         st.run_from = -1;
         if (s_applied) apply(0, t, 1.0);
         st.win_t0 = 0;
@@ -200,9 +245,11 @@ extern "C" void gt5p_autodetail_frame(void)
     /* A gap (loading, a pause, a debugger) starts over. */
     if (!st.win_t0 || t - st.last > 0.4) { 
         if (!st.win_t0 && st.learned && !s_applied) apply(st.learned > s_max ? s_max : st.learned, t, 1.0);
+        if (!st.win_t0 && st.race == 0) st.start = s_applied;
         st.win_t0 = st.last = t; st.frames = 0; st.n = 0;
         return;
     }
+    if (st.race < kLearnAt && (st.race += t - st.last) >= kLearnAt) st.learned = s_applied;
     st.last = t;
     st.frames++;
     const double span = t - st.win_t0;
@@ -217,8 +264,19 @@ extern "C" void gt5p_autodetail_frame(void)
 void gt5p_autodetail_enable(bool on) { s_on.store(on, std::memory_order_relaxed); }
 int  gt5p_autodetail_step(void) { return s_step.load(std::memory_order_relaxed); }
 
-void gt5p_autodetail_init(void)
+void gt5p_autodetail_init(const char* settings_path)
 {
+    if (settings_path && *settings_path) {
+        s_file = settings_path;
+        const size_t cut = s_file.find_last_of("/\\");
+        s_file = (cut == std::string::npos ? std::string() : s_file.substr(0, cut + 1)) + "gt5p_autodetail.txt";
+    }
+    /* GT5P_AUTO_DETAIL_START=<step>: every session starts there; 0 = as before 2026-12-24. */
+    if (const char* e = getenv("GT5P_AUTO_DETAIL_START")) {
+        const int v = atoi(e);
+        s_remember = false;
+        st.learned = v < 0 ? 0 : v < kN ? v : kN - 1;
+    } else load_start();
     if (const char* e = getenv("GT5P_AUTO_DETAIL_MAX"))    { const int v = atoi(e); s_max = v < 1 ? 1 : v < kN ? v : kN - 1; }
     if (const char* e = getenv("GT5P_AUTO_DETAIL_HOLD"))   { const int v = atoi(e); s_hold = v < 0 ? -1 : v < kN ? v : kN - 1; }
     if (const char* e = getenv("GT5P_AUTO_DETAIL_TARGET")) s_target = atof(e);

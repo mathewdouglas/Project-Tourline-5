@@ -14,11 +14,12 @@ versions follow [SemVer](https://semver.org/).
 
 ### Changed
 
-- **Much faster on PCs with 4 to 8 CPU cores (`01.04` and `2.11`):** two cores were kept free for the game's own threads, which left them mostly idle. All cores are shared now. Crowded Monza on 4 cores / 8 threads: about 43 to 60 FPS; on 6 cores / 12 threads: about 64 to 73 FPS. The picture is the same. Rollback: `PS3_HOST_AVOID_PPU=1`.
+- **Much faster on PCs with 4 to 8 CPU cores (`01.04` and `2.11`):** two cores were kept free for the game's own threads, which left them mostly idle. All cores are shared now. Crowded Monza on 4 cores / 8 threads: about 43 to 60 FPS; on 6 cores / 12 threads: about 64 to 73 FPS; `2.11` on 4 cores / 8 threads: 29 to 46 FPS. The picture is the same. Rollback: `PS3_HOST_AVOID_PPU=1`.
 - **Steadier frame times in crowded races (`01.04` and `2.11`):** work on the next frame could get stuck behind the graphics thread, so slow and fast frames took turns. The slowest frames are about 10% shorter. Rollback: `SPURS_LANE_RACE_FREE=none`.
+- **Not slowed down behind other windows (`01.04` and `2.11`):** the game asks Windows 11 not to save power on it while another window, such as a handheld's quick menu, is in front. Rollback: `GT5P_POWER_THROTTLE=1`.
 - **Fewer single slow frames, most of all in the first races after an update (`01.04` and `2.11`):** preparing new graphics effects is spread over several frames, and the game's main thread no longer waits behind helper threads. Rollback: `RSX_FP_BUILD_BUDGET_US=0` and `PS3_PPU_PRIO_LOW=lowest`.
 - **A little less work for the graphics card (`01.04` and `2.11`):** glass, haze and similar effects copy only the part of the picture they need, and built-in graphics no longer copy each frame's data twice. Rollback: `RSX_SELF_BOX=0` and `RSX_VRAM_FRAME=1`.
-- **Automatic detail is on by default (`01.04` and `2.11`):** when a race cannot hold the frame rate, car detail, reflections and at last the mirror and car shadows are lowered step by step, and come back when there is room. Off: `F1` or `GT5P_AUTO_DETAIL=0`.
+- **Automatic detail is on by default (`01.04` and `2.11`):** when a race cannot hold the frame rate, car detail, reflections and at last the mirror and car shadows are lowered step by step, and come back when there is room. A race starts at the level the last one settled at. Off: `F1` or `GT5P_AUTO_DETAIL=0`.
 - **Faster when the graphics card is the limit (`01.04` and `2.11`):** the processor now prepares the next frame while the card still draws the one before, instead of taking turns. Crowded Monza with RT Full at 1440p and DLSS Quality: 46.7 to 56.0 FPS on an RTX 4060. No change where the card is not the limit. Not used while Frame Generation is on, or with four or fewer CPU threads. Rollback: `RSX_FRAMES_IN_FLIGHT=1`.
 
 ## [0.8.1] - 2026-12-23

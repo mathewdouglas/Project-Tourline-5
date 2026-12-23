@@ -1228,6 +1228,22 @@ int main(int argc, char* argv[])
         if (!tr || tr[0] != '0') timeBeginPeriod(1);
     }
 
+    /* Windows 11 may run a program at reduced speed, and ignore the resolution
+     * above, while another window covers it or has the focus (a handheld's quick
+     * menu does that). Ask it not to. GT5P_POWER_THROTTLE=1 leaves it to Windows. */
+    {
+        const char* pt = getenv("GT5P_POWER_THROTTLE");
+        if (!pt || pt[0] != '1') {
+            PROCESS_POWER_THROTTLING_STATE s = {};
+            s.Version = PROCESS_POWER_THROTTLING_CURRENT_VERSION;
+            s.ControlMask = 0x1u | 0x4u;   /* execution speed, ignore timer resolution */
+            if (!SetProcessInformation(GetCurrentProcess(), ProcessPowerThrottling, &s, sizeof s)) {
+                s.ControlMask = 0x1u;      /* Windows 10 knows only the first */
+                SetProcessInformation(GetCurrentProcess(), ProcessPowerThrottling, &s, sizeof s);
+            }
+        }
+    }
+
     /* A run that is killed, as the test scripts stop one, loses whatever is
      * still in those buffers: up to 64 KB, which hid everything the title
      * logged after choosing a manufacturer (Phase 41). Flush both every
@@ -1489,7 +1505,7 @@ int main(int argc, char* argv[])
     gt5p_spu_register_all();   /* after the ELF load: fingerprints the loaded image */
     gt5p_lod_init();           /* live LOD / shadow-pass hooks (neutral at default) */
     gt5p_reflect_init();       /* reflection cube faces per frame (all, by default) */
-    gt5p_autodetail_init();    /* hold the frame rate by lowering detail (off by default) */
+    gt5p_autodetail_init(gt5p_settings_path().c_str());    /* hold the frame rate by lowering detail (off by default) */
     gt5p_audio_select_native(); /* before any SPU job or lookup cache can run */
 
     uint32_t entry_addr = (uint32_t)elf.func_addr;
