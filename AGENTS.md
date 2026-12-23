@@ -233,7 +233,7 @@ The source decides, not this table. Port defaults are the `defaults[]` table in
 | `GT5P_DISC_SHADERS` | 1: builds the game's shaders from the player's disc once, before the first start |
 | `RSX_UPSCALER` | `auto`: DLSS on NVIDIA, FSR 3.1 otherwise. Frame Generation needs DLSS |
 | `RSX_AA=smaa`, `RSX_VRAM_BUDGET` | Off, opt-in |
-| `RSX_RT` (ray tracing) | Off, opt-in. When on: `RSX_RT_FIX`, `RSX_RT_MESH`, `RSX_RT_CUTOUT`, `RSX_RT_SPLIT`, `RSX_RT_KEEP`, `RSX_RT_REFL_FULL`, `RSX_RT_WHEELS` and `RSX_RT_PROGRAM_LIGHT` are on |
+| `RSX_RT` (ray tracing) | Off, opt-in. When on: `RSX_RT_FIX`, `RSX_RT_MESH`, `RSX_RT_CUTOUT`, `RSX_RT_SPLIT`, `RSX_RT_KEEP`, `RSX_RT_REFL_FULL`, `RSX_RT_WHEELS`, `RSX_RT_PROGRAM_LIGHT`, `RSX_RT_SUN_VOTE`, `RSX_RT_COCKPIT` and `RSX_CAM_WORLD` are on |
 | `GT5P_PPU_FAST` (CMake: PPU rewriter, run by the build itself) | On. A PGO profile fits only the setting it was made with |
 | `GT5P_AI_DRIVER` | 1: `F7` hands the car to the game's AI. 2 starts with it (tests), 0 removes it |
 | `GT5P_GUEST_EH_LOG` | On: logs guest exceptions (2.11) |

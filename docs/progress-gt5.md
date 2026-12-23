@@ -1,5 +1,23 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-24, ray traced shadows that jumped with the camera view and with passing cars (a tester's report on 0.8.1, entry below). Three causes found and fixed; checked on 02.11 at Monza, not yet on 01.04 or by the tester.**
+
+- **The report:** nothing happens standing still; shadows of the surroundings change when cars pass, and with the camera view. Their pictures of one spot: bumper view right, bonnet view with one straight-edged shadow over the whole track, cockpit view dark outside.
+- **Cause 1, the sun.** 0.8.1 took it from c466 of the first draw of the scene. In the cockpit view that draw is the car's inside, with a light of its own: (0.5, 0.25, 0.75), 15 degrees over the horizon, on 1 draw; about 480 draws after it hold the real one, 57 degrees up. Every tree then threw its shadow over the road. The programs' light (`RSX_RT_PROGRAM_LIGHT`) hid this only when enough of the first draws had it. Now the sun is what most draws carry (at least 8, and 1 in 20). `RSX_RT_SUN_VOTE=0`: as before.
+- **Cause 2, the camera and the place of the track.** An object's world matrix was read from c[16..18]. The track's programs do not use those registers and leave in them what the last car part had. The rays' track then stood turned by 90 degrees and moved by 5 m (seen at the race start), and since the track is drawn most, the frame's camera was wrong too: 2 of 14 sampled race frames. Now the camera is the one that explains the most objects, taken from the track's own matrix: worked out through a car it was some centimetres off, and GT5's identity for the track is off by up to 1e-4, 5 cm at 500 m. What a camera does not explain is placed by its own matrix. The motion vectors for DLSS and Frame Generation took their camera the same way and use the new one. `RSX_CAM_WORLD=0`: as before.
+- **Cause 3, the cockpit.** GT5 draws the inside of the player's car in the car's own space; the rays had it at the track's origin. In its right place its roof shaded it black, with ragged edges that moved, while GT5 lights it without shadows. It is now left out of the rays' scene and keeps the game's light within 2.4 m of the eye (`RSX_RT_COCKPIT_REACH`). `RSX_RT_COCKPIT=0`: as any other object.
+- **Measured (02.11, Monza, 1440p, RT Full, DLSS Quality, AI driving, 900 consecutive pictures through bumper, cockpit, bonnet and chase; one run each):** blocks that jump away from both neighbours by more than 10 of 255, with only the shadows shown. "Before" is the new exe with the new switches off, not the 0.8.1 release.
+
+  | | Worst picture | p99 | Mean |
+  | --- | --- | --- | --- |
+  | Before | 51.1% of the picture | 6.5% | 0.66% |
+  | After | 5.5% | 2.6% | 0.36% |
+
+  In the finished picture the difference is small in these recordings (worst 11.4% to 9.4%, mean 0.90% and 0.98%, mostly movement).
+- **Refuted on the way:** a car part with one far corner (no mesh was out of size), and the shadows of things out of view (`RSX_RT_KEEP`) as the main cause.
+- **Not checked:** 01.04, other tracks, night, RT Shadows and RT Standard (same code), the cost (expected: some microseconds a frame), and the tester's own spot at Tsukuba.
+- **New tests:** `RSX_RT_BIG=<metres>` lists the frame's cameras, large or misplaced meshes and everything between the eye and the sun (`RSX_RT_BIG_EVERY=<frames>`). The camera button is Select.
+
 **2026-12-24, a tester's report on 0.8.1: "a lot of flickering" (02.11 with Master Mod 2.0.0, RTX 4070 SUPER, 4K at 120 Hz, DLSS Quality). Open: not reproduced yet.**
 
 - **From their debug export (read only):** they raced for minutes with the screen-space ray tracing mode (`full`) at 50 to 60 FPS, then changed to RT Full in `F1`; after that 35 to 43 FPS, the walker waiting 16 to 21 ms a frame for the GPU. Frame Generation was set to 4x and ran at 2x, the most a 120 Hz screen allows. No lost device, no draw or pipeline error, 4.0 of 11.2 GB of video memory. The one picture in the export looks right.
