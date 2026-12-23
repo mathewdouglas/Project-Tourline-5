@@ -5534,7 +5534,7 @@ index 0000000..e8aa9f7
 +
 +#endif
 diff --git a/libs/filesystem/cellFs.c b/libs/filesystem/cellFs.c
-index 5166a47..6a995d5 100644
+index 5166a47..20e0297 100644
 --- a/libs/filesystem/cellFs.c
 +++ b/libs/filesystem/cellFs.c
 @@ -6,6 +6,7 @@
@@ -6542,7 +6542,32 @@ index 5166a47..6a995d5 100644
  /* NID: 0xC1C507E7 */
  s32 cellFsGetBlockSize(const char* path, u64* sector_size, u64* block_size)
  {
-@@ -926,6 +1680,7 @@ s32 cellFsRename(const char* from, const char* to)
+@@ -735,6 +1489,24 @@ s32 cellFsGetFreeSize(const char* path, u32* block_size, u64* free_block_count)
+     }
+ #endif
+ 
++    /* A console's disk was far below 2 TB, and a title may keep the free KB in a
++     * signed 32-bit number: 2 to 4 TB free then reads as less than nothing. Report
++     * at most PS3_HDD_FREE_MAX_GB (1000; 0: the real figure).
++     * PS3_HDD_FREE_TEST_GB=<n> pretends the host has n GB free. */
++    {
++        static long long max_gb = -1, test_gb = -1;
++        if (max_gb < 0) {
++            const char* e = getenv("PS3_HDD_FREE_TEST_GB");
++            test_gb = e && *e ? atoll(e) : 0;
++            e = getenv("PS3_HDD_FREE_MAX_GB");
++            max_gb = e && *e ? atoll(e) : 1000;
++            if (max_gb < 0) max_gb = 0;
++        }
++        if (test_gb > 0) free_blocks = (u64)test_gb * (1024ULL * 1024 * 1024 / 4096);
++        if (max_gb > 0 && free_blocks > (u64)max_gb * (1024ULL * 1024 * 1024 / 4096))
++            free_blocks = (u64)max_gb * (1024ULL * 1024 * 1024 / 4096);
++    }
++
+     if (free_block_count) vm_write64((u32)(uintptr_t)free_block_count, free_blocks);
+ 
+     return CELL_OK;
+@@ -926,6 +1698,7 @@ s32 cellFsRename(const char* from, const char* to)
      char host_from[CELL_FS_MAX_FS_PATH_LENGTH];
      char host_to[CELL_FS_MAX_FS_PATH_LENGTH];
  

@@ -1,12 +1,13 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
-**2026-12-24, issue #127 (02.11, 0.8.0: a message with `0x00000001 [333]` again and again, the new car dealer waits for ever): solved for the reporter by a reinstall. Cause not found.**
+**2026-12-24, issue #127 (02.11, 0.8.0: "Insufficient free space on Hard Disk Drive (HDD). At least 32MB required", `0x00000001 [333]`, again and again, and the new car dealer waits for ever). A reinstall solved it for the reporter. Likely cause found, not yet tested in the game.**
 
-- **From the reporter's log:** the message appears 296 times right after the game opens `USRDIR/db/system.db`, then once `0x00000000 [193]`, and the game goes on.
-- **`system.db`** holds news, GT TV and museum pages, no player progress. The game creates its 18 tables only when they are missing. The table layouts are the same in 01.00, 01.04 and 02.11.
-- **Theory tested and refuted: a half-made or damaged `system.db`.** 02.11 was started with 18 damaged versions (cut off while being written at 13 different points, all zeros, a cut file, a damaged page, the file from 01.04). None showed the message; the game built the file again each time.
-- **Dropped:** a repair that set the file aside after that message. It was never seen to help, so it is not in the port.
-- **If it comes back:** ask for the reporter's `system.db` and the list of files under `gamedata` before they reinstall.
+- **From the reporter's log:** the game asks for the free space, opens `USRDIR/db/system.db`, then shows the message 296 times, then once with `0x00000000 [193]`, and goes on.
+- **Read in the 02.11 code:** the script function `getDiskFreeSizeKB` (0x006DC978, value from 0x007D7C5C) divides the free bytes by 1024 and keeps 32 bits with a sign. **With 2 to 4 TB free the result is negative** (and again at 6 to 8 TB). `getDiskFreeSizeMB` (0x006D7868) has no such limit in practice. 01.04 has functions of the same names. The runtime passed on the PC's real free space; a console's disk was far smaller.
+- **Hypothesis:** the reporter's drive had that much free space. It fits a cure by a reinstall if that went to another drive or used up space. This PC's drives are smaller than 1 TB, so the fault could not appear here.
+- **Change (runtime):** the game is told at most 1000 GB (`PS3_HDD_FREE_MAX_GB`; `0` = the real figure, as before). `PS3_HDD_FREE_TEST_GB=<n>` pretends the PC has n GB free, for tests.
+- **Refuted: a damaged `system.db`.** It holds news, GT TV and museum pages, no player progress. 02.11 started with 16 damaged versions (cut off at 12 points while being written, all zeros, a cut file, a damaged page, the file from 01.04) without a message, and built the file again. An empty file (0 bytes) gives another message, `[014]`, and the game deletes its system files.
+- **Dropped:** a repair that set `system.db` aside after the message.
 
 **2026-12-23, review of gt5-recomp v0.1.255 to v1.0.1 and test builds 39 to 58 (MIT; `main` `049d822`, `test` `1d96646`). Read only, nothing built. They say most of their own speed figures were not measured in a race.**
 
