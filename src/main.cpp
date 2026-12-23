@@ -951,6 +951,10 @@ static int locate_project_root(void)
  * - SPURS_LANE_PIN_SCOPE=1, GT5 with race scope: outside races pin workload
  *   4's lanes (the car list's render pass) instead of 0 and 1 (GT5 Phase 46);
  *   =0 the fixed SPURS_LANE_CPU_WIDS set.
+ * - SPURS_LANE_RACE_FREE=0,1,6, GT5 with race scope: in a race the lanes of
+ *   workloads 0, 1 and 6 run above normal on any CPU (empty = 0 and 1 pinned, 6 at
+ *   normal, as before). They build the
+ *   next frame's scene, and pinned ones waited up to 14 ms for whatever held their CPU.
  * - SPURS_LANE_RETRY=0, GT5 only: a lane that finds no job leaves instead of
  *   sleeping 1 ms and retrying. The runtime's SPURS_LANE_JOIN (default on)
  *   sends lanes back while the ready count stands, as idle SPUs would; the
@@ -1081,6 +1085,7 @@ static void apply_env_defaults()
         {"SPURS_LANE_PIN",       "2",                true},
         {"SPURS_LANE_STAGGER_MS", "0",               stagger},
         {"SPURS_LANE_PIN_SCOPE", "1",                gt5 && race_scope},
+        {"SPURS_LANE_RACE_FREE", "0,1,6",            gt5 && race_scope},
         {"SPURS_LANE_RETRY",     "0",                gt5},
         {"SPURS_SPU_KICK_WAKE",  "1",                gt5},
         {"SPURS_KEVLOG",         "4",                gt5},

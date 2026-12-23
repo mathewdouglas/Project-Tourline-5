@@ -66,11 +66,11 @@ const Step kSteps[] = {
 constexpr int kN = (int)(sizeof kSteps / sizeof kSteps[0]);
 
 constexpr double kWindow    = 0.5;    /* seconds */
-constexpr double kBehind    = 0.955;  /* share of the beat, over a second and in its newer half */
+constexpr double kBehind    = 0.975;  /* share of the beat, over a second and in its newer half */
 constexpr double kFar       = 0.92;   /* two steps at once: the cap hides how far behind a frame is */
 constexpr double kSteady    = 0.985;  /* over kSteadyFor windows */
 constexpr int    kSteadyFor = 8;
-constexpr double kSettle    = 1.5;    /* after a step down, before the next look */
+constexpr double kSettle    = 1.0;    /* after a step down, before the next look */
 constexpr double kUpWait    = 12.0;   /* first try back; doubles with each failure */
 constexpr double kUpWaitMax = 240.0;
 constexpr double kFailIn    = 6.0;    /* a step down this soon after one up: that try failed */

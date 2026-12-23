@@ -228,6 +228,8 @@ The source decides, not this table. Port defaults are the `defaults[]` table in
 | `RSX_FRAMES_IN_FLIGHT` | 2: replay overlaps the GPU's work on the frame before (`1` waits, as before). 1 with few CPUs |
 | `GT5P_WALKER_CPUS` (the walker gets its own CPU) | The highest CPU, with 10 or more logical CPUs |
 | `GT5P_W6_SPLIT` | 3 lanes, with 6 or more logical CPUs |
+| `SPURS_LANE_RACE_FREE` | `0,1,6`: in races these workloads' lanes run above normal on any CPU. `none`: 0 and 1 pinned |
+| `GT5P_AUTO_DETAIL` | On with a settings file: lowers detail step by step when a race misses its frame rate. Tests: set `0` |
 | `PS3_HOST_AVOID_PPU` | 0: SPU lanes, walker and replay may use the guest PPU threads' two cores |
 | `GT5P_NATIVE_W4_VM`, `GT5P_W4_VM_FMA`, `SPU_IB_DIRECT`, `SPU_WRCH_INLINE` | On |
 | `GT5P_FEW_CPUS` | On: guest thread priorities are not mapped with few CPUs |

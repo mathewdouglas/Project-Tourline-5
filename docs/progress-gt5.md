@@ -1,5 +1,24 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-24, uneven race frames: the lanes that start the next frame's scene were pinned behind the replay thread (`SPURS_LANE_RACE_FREE`, `0,1,6` by default; `none` for the old placement).**
+
+- **What it looked like:** in heavy stretches slow and fast frames took turns (27 ms, 11 ms, 24 ms, 14 ms). A recording shows one of the two doing the scene work (W6) of both frames and the other nearly none.
+- **Cause:** in a race the lanes of workloads 0 and 1 were pinned to one logical CPU each, a rule from Prologue, where those were the render lists. In GT5 one lane of workload 1 starts the next frame's W6. In the frame looked at it was dispatched at 3.0 ms and began at 15.65 ms, 7 us after the replay thread ended, with 12 logical CPUs in the PC. The scene build that should overlap the frame before ran after it.
+- **Now:** lanes of workloads 0, 1 and 6 run above normal on any CPU in a race. Menus keep their pins.
+- **Speed (crowded Monza, uncapped, full detail, one run each):**
+
+  | CPUs | Lanes | FPS | p99, ms | Frames over 25 ms |
+  | --- | --- | --- | --- | --- |
+  | 6 cores, 12 threads | pinned | 75.2 | 26.2 | 8 |
+  | | `0,1` free | 77.0 | 26.0 | 12 |
+  | | `0,1,6` free | **77.2** | **23.6** | 4 |
+  | 4 cores, 8 threads | pinned | 62.4 | 28.4 | 22 |
+  | | `0,1` free | 62.6 | 26.6 | 15 |
+  | | `0,1,6` free | **63.6** | **25.6** | 12 |
+
+- **No gain:** guest threads on every CPU (`PS3_PPU_CORES=FFF` / `FF`): 75.5 and 62.9.
+- **Correction:** the test "W4 lanes above normal, 58.2" in the entry below changed nothing. The pin code set those lanes back to normal at their first run. So 58.2 against 60 is only the spread between runs. `SPURS_LANE_RACE_FREE` works for any workload.
+
 **2026-12-23, the two cores kept for the game's own threads cost up to a third of the frame rate: now shared (`PS3_HOST_AVOID_PPU`, 0 by default; `=1` for the old split).**
 
 - **What was wrong:** guest PPU threads are pinned to two physical cores, both hardware threads of each (`PS3_PPU_CORES=topo-ht`). With `GT5P_W6_SPLIT` on, the lanes, walker and replay were kept off those cores. They need only about 10 ms of CPU a frame, so four logical CPUs sat mostly idle. On 4 cores / 8 threads everything else shared the other four.
