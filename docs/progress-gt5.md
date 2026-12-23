@@ -1,5 +1,16 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-24, review of gt5-recomp v1.0.2 and test builds 59 to 65 (MIT; `test-build-65`). Release notes and parts of the source read, nothing built. By their own words most of it was not seen in the game or measured in a race.**
+
+- **To test here:**
+  1. **Memory for a picture's drawing commands** (`gt5_cmdpool.cpp`): two pools of 9,088 KB. With more or finer cars than fit, a model job gets no memory and stops, and the race hangs while the sound goes on (their case: 46 cars, detail distance x 1.6; they use 24 MB now). The same size, 0x008E0000 behind the same words, stands in our executables (01.04 0x0195870C, 02.11 0x017A4E8C), and F1 offers 400% car and track detail. **Hypothesis: our high detail settings can hang the same way.** Not tested.
+  2. **Loading at 8 vertical blanks for one** where the game keeps up (`gt5_loadwait.cpp`). Ours are fixed at 4 (`GT5P_FAST_LOAD`, up to 8). Our longest stage takes 6.0 s in every run at 4, so it seems to wait for vertical blanks only.
+  3. **Menu pages:** fade twice as fast, faster vertical blanks while the page is empty. They needed two tries to find the place.
+  4. **30 FPS before a race:** the game asks again in every picture, from two places; they change the number where it is set. We put it back once a vertical blank, which may come too late. To check in the frame times.
+  5. **Sleeping processor cores** (`gt5_squeeze.cpp`): Windows kept 6 to 8 of 10 cores parked at 8 to 47 FPS on one PC. They tie busy job threads to idle cores for a while. We neither notice nor log this.
+- **Passed to the thread that owns the SPU translation:** leaving out register stores nobody reads after a return (13 to 19% less time in three big jobs, on recordings), fewer interrupt tests, fill and copy loops in one go.
+- **Not needed here:** the tree job that napped after 256 equal reads (`SPU_DMA_REPEAT_LIMIT`; ours counts but does not nap), a list of work found 34 to 50 ms late (their own scheduler), the next picture's list first (we have `GT5P_W6_SPLIT`), more sampler tables (our D3D12 backend has no sampler heap that fills up), larger smoke pictures (`RSX_PARTICLE_SCALE=4`), looking again at a command word that makes no sense (`GCM_BAD_BRANCH_RETRY_MS`).
+
 **2026-12-24, shorter loading (idea and rules from gt5-recomp, MIT; `src/gt5p_guest_timing.cpp`). 01.04: a race loads about 5 s sooner.**
 
 - **What it does:** a race loads one step per vertical blank, and the game's script looks every 100 ms whether the next stage may begin. While such a wait lasts, four vertical blanks come in the time of one and the script looks every 10 ms. `GT5P_FAST_LOAD=1`: as on a PS3. The start-up logos end when the game's files are ready, 12 to 13 s sooner (`GT5P_LOGOS=1`: as before).
