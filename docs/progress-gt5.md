@@ -1,5 +1,34 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-24, single slow frames in a player's first races: building the shader text of new pipelines is limited to 3 ms a frame (`RSX_FP_BUILD_BUDGET_US=3000`; `0` = no limit, as before).**
+
+- **What it was:** the first time a pipeline is needed, its shader text is built on the walker, even if the finished pipeline then comes from the cache. The fast lookup avoids that from the second session on. In the first one, tens of new pipelines can fall into one frame.
+- **Now:** over the limit, the rest waits for the next frame and the draw uses the general shader (`RSX_FP_INTERP`), which gives the same picture. Draws it cannot stand in for are never put off, nor are small one-time pictures outside a race. The `[fast-lookup]` line shows how many were put off.
+- **Crowded Monza, 8 logical CPUs, uncapped, empty lookup table, one run each:** 59.6 FPS, p99 28.1 ms, 25 frames over 25 ms, worst 39 ms, against 56.6, 35.2, 60 and 82 ms without the limit.
+
+**2026-12-24, the game's frame thread runs above normal (`PS3_PPU_PRIO_LOW=above`; `lowest` = as in 0.8.1).**
+
+- **Why:** since the lanes share its two cores (`PS3_HOST_AVOID_PPU=0`), a thread at the lowest level can wait behind all of them. In the one race that froze for 1.0 s, a call that only sets this thread's own priority took 492 ms. That this was the cause of the freeze is likely, not proven: it did not come back in three 5-minute races with the old level either (59 to 60 FPS in every 10 s, capped).
+- **Crowded Monza, 8 logical CPUs, uncapped, three alternating runs each:**
+
+  | Level | FPS | p99, ms | Frames over 25 ms |
+  | --- | --- | --- | --- |
+  | lowest | 60.7 (61.5, 63.3, 57.2) | 29.3 | 25 |
+  | normal | 62.2 | 26.1 | 15 |
+  | **above** | **62.8** (63.0, 62.4, 63.0) | **25.8** | 12 |
+
+  12 logical CPUs, one run each: 78.9, 77.8, 78.7.
+
+**2026-12-24, tried and not kept: the bumper view's mirror drawn every second frame, its last picture repeated in between.** The picture was right, but the gain small: the game still drew it in nearly 60% of the frames, and heavy and light frames took turns. 8 logical CPUs, uncapped, two runs each:
+
+| Mirror | FPS | p99, ms | Frames over 25 ms | CPU a frame, ms |
+| --- | --- | --- | --- | --- |
+| every frame | 63.7 | 26.2 | 14 | 114.5 |
+| every second frame | 65.9 | 26.5 | 22 | 110.9 |
+| none (`GT5P_MIRROR=0`) | **72.5** | **22.5** | 1 | 101.0 |
+
+So the mirror costs 12% of the CPU time and removing it gives 14% more FPS (24% in the older build).
+
 **2026-12-24, crowded Monza capped at 60 with automatic detail, after the lane fix (one run each, AI driving, no PGO refresh).**
 
 | CPUs | FPS over the race's first 20 s | Before the lane fix | Detail step at the end |

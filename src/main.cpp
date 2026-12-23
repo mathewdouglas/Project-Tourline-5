@@ -915,11 +915,14 @@ static int locate_project_root(void)
  *   start-up (Phase 22). Must be set before the first runtime thread.
  * - PS3_PPU_CORES=topo-ht: separate physical cores, both hardware threads of
  *   each (Phases 91, 102). =3 old placement, =topo one thread per core.
- * - PS3_PPU_PRIO_LOW=lowest, GT5 only: the guest's lowest band (priority
- *   above 1001, where GT5 puts its frame thread at 2240) runs at LOWEST
+ * - PS3_PPU_PRIO_LOW=above, GT5 only: the guest's lowest band (priority
+ *   above 1001, where GT5 puts its frame thread at 2240) runs above normal
  *   instead of IDLE. At IDLE the frame thread got no CPU for 150-360 ms in
  *   the worst race frames while other programs and the shader builders ran
- *   (WPR trace, docs/progress-gt5.md). =idle the old level.
+ *   (WPR trace, docs/progress-gt5.md). LOWEST was enough while its two cores
+ *   were its own; now that the lanes share them it once got no CPU for
+ *   half a second (8 logical CPUs). =lowest the level of 0.8.1, =idle the
+ *   one before.
  *   PS3_PPU_PRIO_LOW_MAX=2240: only up to the frame thread's priority; the
  *   whole band (=0) cost about 1 FPS in quiet races.
  * - PS3_USLEEP_SKIP_LR: skip the title's frame-pacer sleep (Phase 106);
@@ -1056,7 +1059,7 @@ static void apply_env_defaults()
          * from 34 to 42): the old wait stays there until that is settled. */
         {"RSX_FRAMES_IN_FLIGHT", "1",                gt5 && ncpu > 0 && ncpu <= 4},
         {"PS3_PPU_CORES",        "topo-ht",          true},
-        {"PS3_PPU_PRIO_LOW",     "lowest",           gt5},
+        {"PS3_PPU_PRIO_LOW",     "above",            gt5},
         {"PS3_PPU_PRIO_LOW_MAX", "2240",             gt5},
         {"PS3_USLEEP_SKIP_LR",   GT5P_PACER_LR,      pacer},
         {"PAD_MILESTONE_FILES",  GT5P_SCREEN_FILES,  race_scope},
