@@ -874,7 +874,7 @@
   "inputs": [
     {
       "id": "disc",
-      "label": "GT5 US disc BCUS98114 v02.00: the extracted game folder (the one containing PS3_GAME)",
+      "label": "GT5 US disc BCUS98114 v02.00, or v04.00 (XL Edition, plays as 2.11): the extracted game folder (the one containing PS3_GAME)",
       "role": "disc",
       "check": {
         "ids": ["BCUS98114"]
@@ -912,7 +912,7 @@
     },
     {
       "id": "updates211",
-      "label": "GT5 2.11 (optional): folder with all 21 BCUS98114 update PKGs (01.05-02.11, any names, subfolders OK), or an installed 2.11 game folder",
+      "label": "GT5 2.11 (optional; needed for a v04.00 disc): your folder of BCUS98114 update PKGs (01.05-02.11, or only those after the update on a v04.00 disc; any names, subfolders OK), or an installed 2.11 game folder",
       "optional": true,
       "role": "update",
       "formats": [

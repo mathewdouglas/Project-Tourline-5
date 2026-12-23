@@ -493,11 +493,12 @@ static LONG CALLBACK fault_commit(EXCEPTION_POINTERS* ep)
      * and fills it, then the access is retried. The commit below is then a
      * no-op on the mapped page. */
     { if (ps3_pager_fault((uint32_t)(at - (uintptr_t)vm_base), er->ExceptionInformation[0] == 1)) {
-          VirtualAlloc(page, 0x10000, MEM_COMMIT, PAGE_READWRITE);
+          if (VirtualAlloc(page, 0x10000, MEM_COMMIT, PAGE_READWRITE)) vm_page_note((uint32_t)((at - (uintptr_t)vm_base) >> 16));
           return EXCEPTION_CONTINUE_EXECUTION;
       } }
     if (!VirtualAlloc(page, 0x10000, MEM_COMMIT, PAGE_READWRITE))
         return EXCEPTION_CONTINUE_SEARCH;
+    vm_page_note((uint32_t)((at - (uintptr_t)vm_base) >> 16));   /* PS3_VM_PAGES, runtime/memory/vm_pages.h */
     static LONG n = 0, limit = -1;   /* GT5P_FAULT_LOG=<n>: log the first n (24) */
     if (limit < 0) { const char* e = getenv("GT5P_FAULT_LOG"); limit = e ? atol(e) : 24; }
     if (InterlockedIncrement(&n) <= limit)
@@ -1485,6 +1486,8 @@ int main(int argc, char* argv[])
     gt5p_ai_driver_install();
     extern void gt5p_guest_timing_install();
     gt5p_guest_timing_install();
+    extern void gt5p_unpark_start(void);
+    gt5p_unpark_start();
     extern void gt5p_cockpit_fov_install();
     gt5p_cockpit_fov_install();
     extern void gt5p_syncwait_install();

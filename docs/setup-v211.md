@@ -61,6 +61,26 @@ contain about 3.88 GiB of additional files that cannot generally be replaced
 by disc-range records. Package setup needs about 8.3 GiB free temporarily for
 the isolated installation plus verified import.
 
+## The 04.00 disc (US XL Edition)
+
+This disc carries a later update than 01.04 (02.00, 02.01 or 02.02; reports
+differ), so it is set up as 2.11 only. **No such disc has been examined or
+tried yet**; the steps are tested with made-up files (`player_setup.py`).
+
+- Select the disc as usual; no version has to be chosen. Setup reads the
+  update's version from `PS3_GAME\INSDIR\DATA000.PKG` and asks only for the
+  official packages after it, for example 02.02 to 02.11. The player provides
+  them, as for the 02.00 disc: setup downloads no game files.
+- Setup installs the disc's own package first, then the player's. An installed
+  2.11 folder can be imported instead.
+- There are no hashes of this disc yet. Checked instead: the package's own
+  header and SHA-1 footer, that `GT.VOL` starts as every GT5 volume does (a copy
+  from an encrypted image does not), and after each step the version and amount
+  of data. `logs/disc-0400.txt` (file sizes and sample hashes) and
+  `logs/disc-0400-install.txt` (files installed, against the 02.00 disc's chain)
+  go into problem reports, so that a real list can be made from the first one.
+- F1 does not offer 01.04 with this disc. `PT5_DISC_0400=0`: disc 02.00 only.
+
 ## Installation and recovery
 
 All package names, sizes and SHA-1 values are pinned in

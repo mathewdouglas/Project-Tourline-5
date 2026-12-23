@@ -1,6 +1,7 @@
 # Plan: the 04.00 disc (US XL Edition), set up as 02.11
 
-Status: investigated 2026-12-23, nothing built. No 04.00 disc has been examined.
+Status: built on `feature/0.8.3` (2026-12-24, `launcher/disc_0400.h`); no 04.00 disc has been examined.
+Decided by the user: the player provides the update packages, setup downloads none (step 4 below is dropped).
 Goal (user): a player picks their extracted 04.00 disc and setup brings it to 02.11.
 
 ## What is known

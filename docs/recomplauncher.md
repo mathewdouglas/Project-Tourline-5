@@ -19,7 +19,8 @@ are separate.
 Drop the following into RecompLauncher's Easy Setup inputs:
 
 1. The extracted **BCUS98114 v02.00 disc folder**, or its `PS3_GAME` folder.
-   That is all: leave the optional inputs empty.
+   That is all: leave the optional inputs empty. A **v04.00 disc** (XL Edition)
+   also needs your update packages: see [setup-v211.md](setup-v211.md).
 
 Preparation then downloads one pinned official RPCS3 build into
 `<storage>\tools\rpcs3`, installs the disc's bundled 01.04 package with it

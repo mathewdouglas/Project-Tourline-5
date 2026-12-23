@@ -1366,7 +1366,10 @@ void set_value(int id, int v)
     const Item& it = items()[id];
     if (env_is(it,"GT5P_GAME_VERSION")) {
         const char* ready=getenv(v == 211 ? "GT5P_VERSION_211_READY" : "GT5P_VERSION_104_READY");
-        if (!pt5_restart::managed() || !ready || strcmp(ready,"1")) { s_status=L"Set up this game version in the launcher first.";return; }
+        if (!pt5_restart::managed() || !ready || strcmp(ready,"1")) { 
+            const char* has104=getenv("GT5P_VERSION_104_SUPPORTED");   /* a 04.00 disc carries no 01.04 */
+            s_status=v != 211 && has104 && !strcmp(has104,"0") ? L"Your disc (04.00) is set up as 2.11 only." : L"Set up this game version in the launcher first.";
+            return; }
         it.set(s_edit,v); s_status=L"Select Restart to change game version. Saves stay separate.";return;
     }
     if (env_is(it,"GT5P_MOD")) {

@@ -1043,6 +1043,7 @@ extern "C" int gt5p_flip_interval(void) { return (int)flip_interval(); }
  * the FIFO is not walked past it, until n vblanks have passed since the last
  * present. s_vbl_total counts every vblank (the vblank thread or the loop). */
 static volatile LONG s_vbl_total = 0;
+extern "C" volatile LONG g_gt5p_frames = 0;   /* the game's own frames so far (gt5p_unpark.cpp) */
 static int s_flip_held = 0;
 static LONG s_flip_last_vbl = 0;
 /* 1: a held or newly reached flip may be presented now (it is taken). 0: no
@@ -1332,7 +1333,7 @@ static DWORD WINAPI present_thread(LPVOID)
             int held = 0;
             if (rsx_ok && flip_gate(&held)) {
                 sim_prio_catchup_tick(s_vbl_total);
-                PROF_T(p_pres, backend_present()); p_pres_n++; p_pres_total++; log_frame();
+                PROF_T(p_pres, backend_present()); p_pres_n++; p_pres_total++; InterlockedIncrement(&g_gt5p_frames); log_frame();
                 gt5p_fpshud_frame();
                 gt5p_autodetail_frame();
                 gt5p_pv_frame(c_p_fifo, c_p_pres, c_p_pump, c_p_vbl, c_p_flip, c_p_wait);
@@ -1360,7 +1361,7 @@ static DWORD WINAPI present_thread(LPVOID)
             int held = 0;
             if (flip_gate(&held) && rsx_ok) {
                 sim_prio_catchup_tick(s_vbl_total);
-                PROF_T(p_pres, backend_present()); p_pres_n++; p_pres_total++; log_frame();
+                PROF_T(p_pres, backend_present()); p_pres_n++; p_pres_total++; InterlockedIncrement(&g_gt5p_frames); log_frame();
                 gt5p_fpshud_frame();
                 gt5p_autodetail_frame();
                 gt5p_pv_frame(c_p_fifo, c_p_pres, c_p_pump, c_p_vbl, c_p_flip, c_p_wait);

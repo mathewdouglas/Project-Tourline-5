@@ -240,6 +240,9 @@ The source decides, not this table. Port defaults are the `defaults[]` table in
 | `RSX_RT` (ray tracing) | Off, opt-in. When on: `RSX_RT_FIX`, `RSX_RT_MESH`, `RSX_RT_CUTOUT`, `RSX_RT_SPLIT`, `RSX_RT_KEEP`, `RSX_RT_REFL_FULL`, `RSX_RT_WHEELS`, `RSX_RT_PROGRAM_LIGHT`, `RSX_RT_SUN_VOTE`, `RSX_RT_COCKPIT` and `RSX_CAM_WORLD` are on |
 | `GT5P_PPU_FAST` (CMake: PPU rewriter, run by the build itself) | On. A PGO profile fits only the setting it was made with |
 | `GT5P_AI_DRIVER` | 1: `F7` hands the car to the game's AI. 2 starts with it (tests), 0 removes it |
+| `GT5P_UNPARK` | 1: wakes sleeping CPU cores while the game is slow; 2 only logs |
+| `PS3_VM_PAGES` | 1: our own list of committed guest pages instead of `VirtualQuery`; 2 checks it |
+| `RSX_CUBE_RT_SLOTS` | 16 cubes made from the game's targets; 4 as before |
 | `GT5P_GUEST_EH_LOG` | On: logs guest exceptions (2.11) |
 
 If you change compiled shader text, the root signature or a pipeline key, every

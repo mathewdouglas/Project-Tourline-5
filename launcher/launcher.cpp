@@ -240,6 +240,9 @@ static fs::path volume_of(const fs::path& game) {
     if (fs::is_regular_file(own, ec) || volume_parts(game).empty()) return own;
     return joined_volume();
 }
+// The accepted disc versions, for messages. PT5_DISC_0400=0: 02.00 only (disc_0400.h).
+static bool disc_0400_enabled() { return env(L"PT5_DISC_0400") != L"0"; }
+static std::wstring disc_versions() { return disc_0400_enabled() ? L"02.00 or 04.00" : L"02.00"; }
 static fs::path game_folder(fs::path p) {
     const bool strict = env(L"PT5_STRICT_GAME_FOLDER") == L"1";
     std::error_code ec;
@@ -266,17 +269,18 @@ static fs::path game_folder(fs::path p) {
             }
         }
         fail(L"No PS3_GAME folder or PARAM.SFO was found in:\n\n" + p.wstring() +
-             L"\n\nSelect the extracted Gran Turismo 5 US disc folder (BCUS98114, disc version 02.00) or its PS3_GAME folder.");
+             L"\n\nSelect the extracted Gran Turismo 5 US disc folder (BCUS98114, disc version " + disc_versions() + L") or its PS3_GAME folder.");
     }
     const auto title_id = sfo_value(p / L"PARAM.SFO", "TITLE_ID");
     const auto version = sfo_value(p / L"PARAM.SFO", "VERSION");
     if (title_id != "BCUS98114")
-        fail(L"Select the extracted Gran Turismo 5 US disc (BCUS98114, disc version 02.00), or its PS3_GAME folder. Prologue and other regions are not supported by this build.");
-    if (version != "02.00") {
+        fail(L"Select the extracted Gran Turismo 5 US disc (BCUS98114, disc version " + disc_versions() + L"), or its PS3_GAME folder. Prologue and other regions are not supported by this build.");
+    if (version != "02.00" && !(version == "04.00" && disc_0400_enabled())) {
         if (!strict)
             fail(L"This is Gran Turismo 5 US (BCUS98114) disc version " + std::wstring(version.begin(), version.end()) +
-                 L", but Project Tourline 5 requires disc version 02.00 (GT5 XL Edition / Spec 2.0, which includes the 01.04 update on disc).");
-        fail(L"Select the extracted Gran Turismo 5 US disc (BCUS98114, disc version 02.00), or its PS3_GAME folder. Prologue and other regions are not supported by this build.");
+                 (disc_0400_enabled() ? L", but Project Tourline 5 needs disc version 02.00 (which includes the 01.04 update) or 04.00 (GT5 XL Edition, set up as 2.11)."
+                                          : L", but Project Tourline 5 requires disc version 02.00 (which includes the 01.04 update on disc)."));
+        fail(L"Select the extracted Gran Turismo 5 US disc (BCUS98114, disc version " + disc_versions() + L"), or its PS3_GAME folder. Prologue and other regions are not supported by this build.");
     }
     if ((!fs::is_regular_file(p / L"USRDIR" / L"GT.VOL") || !fs::file_size(p / L"USRDIR" / L"GT.VOL")) && volume_parts(p).empty())
         fail(L"The selected dump is missing USRDIR\\GT.VOL. Extract the ISO first. (A dump split for a FAT32 drive has "
@@ -364,6 +368,7 @@ static std::wstring quote(const fs::path& p) {
 #include "volmap.h"
 #include "storage.h"
 #include "disc_check.h"
+#include "disc_0400.h"
 #include "start_status.h"
 
 // Starts a child in a kill-on-close job with its output in logs/<tag>.*.
@@ -732,12 +737,23 @@ static bool press_install(IUIAutomation* uia, DWORD pid) {
     return false;
 }
 // The package's files are all present: the pinned count and total size.
+// Files and bytes under a folder; {0, 0} when it cannot be read.
+struct Inventory { uint64_t files = 0, bytes = 0; };
+static Inventory inventory(const fs::path& folder) {
+    Inventory r; std::error_code error;
+    for (fs::recursive_directory_iterator it(folder, error), end; !error && it != end; it.increment(error))
+        if (it->is_regular_file(error)) { ++r.files; r.bytes += it->file_size(error); }
+    return error ? Inventory{} : r;
+}
+// Set while a 04.00 disc's files are installed (disc_0400.h): their number is
+// not known beforehand, so the version and a least amount of data are checked.
+struct Loose { std::string version; uint64_t least_files = 0, least_bytes = 0; };
+static const Loose* loose = nullptr;
 static bool package_installed(const fs::path& game, uint64_t expected_files = PT5_DISC_PKG_INSTALLED_FILES, uint64_t expected_bytes = PT5_DISC_PKG_INSTALLED_BYTES) {
     if (!fs::is_regular_file(game / L"PARAM.SFO")) return false;
-    uint64_t files = 0, bytes = 0; std::error_code error;
-    for (fs::recursive_directory_iterator it(game, error), end; !error && it != end; it.increment(error))
-        if (it->is_regular_file(error)) { ++files; bytes += it->file_size(error); }
-    return !error && files == expected_files && bytes == expected_bytes;
+    const auto have = inventory(game);
+    if (loose) return have.files >= loose->least_files && have.bytes >= loose->least_bytes && sfo_value(game / L"PARAM.SFO", "APP_VER") == loose->version;
+    return have.files && have.files == expected_files && have.bytes == expected_bytes;
 }
 static BOOL CALLBACK close_window(HWND window, LPARAM pid) {
     DWORD owner = 0; GetWindowThreadProcessId(window, &owner);
@@ -911,20 +927,23 @@ static fs::path disc_update(const fs::path& disc, const fs::path& rpcs3, bool ma
 // Packages are matched by size and SHA-1, so their file names do not matter, in
 // the chosen folder and up to three folders below it (links are not followed).
 // PT5_UPDATE_SCAN=0: only the official file names at the top level (the old rule).
-static void verify_packages(const fs::path& folder) {
+// first: the packages before it are on the player's disc already (disc 04.00).
+static void verify_packages(const fs::path& folder, size_t first = 0) {
     const size_t count = std::size(update_packages);
+    const std::wstring all = std::to_wstring(count - first) + L" BCUS98114 update packages, " +
+        (first < count ? update_packages[first].version : L"") + L" through 02.11";
     package_files.assign(count, {});
     if (env(L"PT5_UPDATE_SCAN") == L"0") {
-        CopyState state; state.total = count;
+        CopyState state; state.total = count - first;
         with_progress(L"Checking GT5 2.11 update packages", L"Checking every required package before installation. No game files are downloaded.", state, [&] {
-            for (size_t i = 0; i < count; ++i) {
+            for (size_t i = first; i < count; ++i) {
                 const auto& pkg = update_packages[i];
                 if (state.cancel) throw Cancelled{};
                 const auto file = folder/pkg.file;
                 if (fs::exists(file) && (GetFileAttributesW(file.c_str()) & FILE_ATTRIBUTE_REPARSE_POINT))
                     fail(L"Update package links are not supported: " + file.wstring());
                 if (!fs::is_regular_file(file) || fs::file_size(file) != pkg.bytes || hash(file, true, 32) != pkg.sha1)
-                    fail(L"Missing or damaged GT5 update " + std::wstring(pkg.version) + L":\n\n" + file.wstring() + L"\n\nProvide all 21 BCUS98114 packages from 01.05 through 02.11. No installed version has been changed.");
+                    fail(L"Missing or damaged GT5 update " + std::wstring(pkg.version) + L":\n\n" + file.wstring() + L"\n\nProvide all " + all + L". No installed version has been changed.");
                 package_files[i] = file;
                 ++state.copied;
             }
@@ -952,7 +971,8 @@ static void verify_packages(const fs::path& folder) {
             const auto size = it->file_size(e2);
             if (e2) continue;
             bool sized = false;
-            for (const auto& pkg : update_packages) {
+            for (size_t i = first; i < count; ++i) {
+                const auto& pkg = update_packages[i];
                 if (size == pkg.bytes) sized = true;
                 else if (_wcsicmp(p.filename().c_str(), pkg.file) == 0) damaged.push_back(std::wstring(pkg.version) + L": " + p.wstring());
             }
@@ -966,12 +986,12 @@ static void verify_packages(const fs::path& folder) {
         for (const auto& file : candidates) {
             if (state.cancel) throw Cancelled{};
             bool open = false;
-            for (size_t i = 0; i < count; ++i)
+            for (size_t i = first; i < count; ++i)
                 if (package_files[i].empty() && fs::file_size(file) == update_packages[i].bytes) open = true;
             if (open) {
                 const auto sha1 = hash(file, true, 32);
                 bool matched = false;
-                for (size_t i = 0; i < count; ++i)
+                for (size_t i = first; i < count; ++i)
                     if (package_files[i].empty() && fs::file_size(file) == update_packages[i].bytes && sha1 == update_packages[i].sha1) {
                         package_files[i] = file; matched = true; break;
                     }
@@ -982,13 +1002,13 @@ static void verify_packages(const fs::path& folder) {
     });
     std::wstring missing;
     size_t missing_n = 0;
-    for (size_t i = 0; i < count; ++i)
+    for (size_t i = first; i < count; ++i)
         if (package_files[i].empty()) { missing += (missing.empty() ? L"" : L", ") + std::wstring(update_packages[i].version); ++missing_n; }
     for (size_t i = 0; i < count; ++i)
         if (!package_files[i].empty())
             fwprintf(stderr, L"[updates] %ls: %ls\n", update_packages[i].version, package_files[i].c_str());
     if (!missing_n) return;
-    std::wstring message = L"GT5 2.11 setup needs all 21 BCUS98114 update packages, 01.05 through 02.11. " +
+    std::wstring message = L"GT5 2.11 setup needs all " + all + L". " +
         std::to_wstring(missing_n) + L" of them " + (missing_n == 1 ? L"was" : L"were") + L" not found in\n\n" + folder.wstring() +
         L"\n\nMissing: " + missing + L".\n\nSetup looks in that folder and up to three folders below it, and recognises each package by its "
         L"contents, so the file names do not matter.";
@@ -997,13 +1017,80 @@ static void verify_packages(const fs::path& folder) {
     message += L"\n\nNo installed version has been changed.";
     fail(message);
 }
+// Disc 04.00: its own package first, then the player's packages after it. Each
+// completed step is recorded (tools-v211/rpcs3/disc-0400.ini), so a retry goes
+// on only from a folder that still holds exactly what that step left.
+static void install_updates_0400(const fs::path& disc, const disc0400::Bundled& own, size_t first, const fs::path& rpc, const fs::path& game) {
+    const size_t count = std::size(update_packages);
+    const auto record = rpc.parent_path()/L"disc-0400.ini";
+    const auto narrow = [](const wchar_t* v) { return std::string(v, v + wcslen(v)); };
+    size_t done = 0;   // steps completed: 1 = the disc's package, then one per update
+    if (fs::exists(game)) {
+        const auto have = inventory(game);
+        const auto stored = profile(record, L"game", L"step");
+        if (have.files && fs::is_regular_file(game/L"PARAM.SFO")) {
+            const auto version = sfo_value(game/L"PARAM.SFO", "APP_VER");
+            for (size_t step = 1; step <= 1 + count - first; ++step)
+                if (version == (step == 1 ? own.app_ver : narrow(update_packages[first + step - 2].version)) &&
+                    stored == std::wstring(version.begin(), version.end()) + L"|" + std::to_wstring(have.files) + L"|" + std::to_wstring(have.bytes)) done = step;
+        }
+        if (!done) fs::rename(game, game.parent_path()/(L"incomplete-"+unique_name()));
+    }
+    CopyState progress; progress.total = 1 + count - first; progress.copied = done;
+    with_progress(L"Installing GT5 2.11", L"Installing your disc's update and your update packages in the background. RPCS3 does not open a window.", progress, [&] {
+    struct Scope { explicit Scope(CopyState& p) { package_progress = &p; } ~Scope() { package_progress = nullptr; loose = nullptr; } } scope(progress);
+    for (size_t step = done; step <= count - first; ++step) {
+        if (progress.cancel) throw Cancelled{};
+        const bool base = step == 0;
+        const std::string version = base ? own.app_ver : narrow(update_packages[first + step - 1].version);
+        const std::wstring wide(version.begin(), version.end());
+        const auto before = base ? Inventory{} : inventory(game);
+        // The disc package's data is its files plus a table of about 70 bytes a file.
+        const uint64_t table = own.items * 400 + 65536;
+        const Loose expect{version, base ? 1 : before.files, base && own.data > table ? own.data - table : 0};
+        loose = &expect;
+        { std::lock_guard<std::mutex> guard(progress.mutex); progress.current = base ? L"Installing update " + wide + L" from your disc" : L"Installing GT5 update " + wide; }
+        setup_progress(0.06 + 0.035 * step / (1 + count - first), ((base ? "Installing from your disc: update " : "Installing GT5 update ") + version).c_str());
+        const auto package = base ? disc/L"INSDIR/DATA000.PKG" : package_files[first + step - 1];
+        if (install_package(rpc, L"--allow-any-location --installpkg " + quote(package), game) != 0 || !package_installed(game))
+            fail(L"RPCS3 did not finish GT5 update " + wide + (base ? L" from your disc" : L"") + L". See logs\\install-package.err and retry. Existing playable installations are unchanged.");
+        loose = nullptr;
+        const auto now = inventory(game);
+        fwprintf(stderr, L"[disc-0400] %ls: %llu files, %llu bytes\n", wide.c_str(), static_cast<unsigned long long>(now.files), static_cast<unsigned long long>(now.bytes));
+        atomic_ini(record, {{L"step", wide + L"|" + std::to_wstring(now.files) + L"|" + std::to_wstring(now.bytes)}});
+        progress.copied = step + 1;
+    }
+    });
+    // The 02.00 disc's chain ends at a known number of files. This one should
+    // too; a difference is not an error (nobody has measured it) but is logged.
+    const auto end = inventory(game); const auto& last = update_packages[count - 1];
+    const bool same = end.files == last.files && end.bytes == last.installed_bytes;
+    fwprintf(stderr, L"[disc-0400] finished: %llu files, %llu bytes; the 02.00 disc's chain ends at %llu files, %llu bytes (%ls)\n",
+             static_cast<unsigned long long>(end.files), static_cast<unsigned long long>(end.bytes), last.files, last.installed_bytes, same ? L"the same" : L"DIFFERENT");
+    try {
+        std::ofstream f(data/L"logs/disc-0400-install.txt", std::ios::binary);
+        f << "disc update " << own.app_ver << "\ninstalled files " << end.files << " bytes " << end.bytes << "\n02.00 disc's chain files " << last.files << " bytes " << last.installed_bytes
+          << (same ? "\nthe same\n" : "\nDIFFERENT\n");
+    } catch (...) {}
+}
 static fs::path install_updates(const fs::path& disc, fs::path& executable) {
-    verify_packages(package_folder);
+    const bool disc04 = disc0400::is(disc);
+    disc0400::Bundled own;
+    size_t first = 0;
+    if (disc04) { setup_progress(0.03, "Checking the update on your disc"); own = disc0400::bundled(disc); first = disc0400::covered(own); }
+    if (first < std::size(update_packages)) {
+        if (package_folder.empty())
+            fail(L"Your disc is GT5 04.00 (XL Edition) and carries update " + std::wstring(own.app_ver.begin(), own.app_ver.end()) +
+                 L". It is set up as GT5 2.11, which also needs these official BCUS98114 update packages from you:\n\n" + disc0400::wanted(first) +
+                 L"\n\nPut them in one folder and select it as the GT5 2.11 update packages. Setup does not download them.");
+        verify_packages(package_folder, first);
+    } else package_files.assign(std::size(update_packages), {});
     if (!managed_rpcs3_enabled()) fail(L"2.11 package installation requires setup's isolated RPCS3. Enable it, supply its pinned archive with PT5_RPCS3_ARCHIVE, or import an existing 2.11 installation.");
     if (fs::space(data).available < 2ull * update_packages[std::size(update_packages)-1].installed_bytes + (512ull<<20))
         fail(L"GT5 2.11 setup needs about 8.3 GiB free for its isolated installation and verified import. Free some space and retry.");
     const auto rpc = managed_rpcs3();
     const auto game = rpc.parent_path()/L"dev_hdd0/game/BCUS98114";
+    if (disc04) { install_updates_0400(disc, own, first, rpc, game); executable = rpc; return game; }
     int completed = -1;
     if (fs::exists(game)) {
         if (fs::is_regular_file(game/L"PARAM.SFO") && sfo_value(game/L"PARAM.SFO", "TITLE_ID") == "BCUS98114") {
@@ -1061,7 +1148,13 @@ static void join_split_volume(const fs::path& game) {
     std::error_code ec;
     if (fs::file_size(out, ec) == total && !ec && profile(ini, L"game", L"parts") == signature) return;
     uint64_t expected = 0;
-    for (const auto& e : disc_check::reference()) if (e.path == L"USRDIR/GT.VOL") expected = e.bytes;
+    if (!disc0400::is(game))   // that disc's size is not known: its parts must look complete instead
+        for (const auto& e : disc_check::reference()) if (e.path == L"USRDIR/GT.VOL") expected = e.bytes;
+    if (!expected && parts.size() > 1)
+        for (size_t i = 0; i < parts.size(); ++i)
+            if (i + 1 < parts.size() ? fs::file_size(parts[i]) != fs::file_size(parts[0]) : fs::file_size(parts[i]) > fs::file_size(parts[0]))
+                fail(L"Your disc copy has GT.VOL split into " + std::to_wstring(parts.size()) + L" parts (GT.VOL.66600 ...) in\n  " +
+                     (game / L"USRDIR").wstring() + L"\nbut part " + std::to_wstring(i + 1) + L" has an unexpected size. Copy the GT.VOL.666xx files again, then run setup again.");
     if (expected && total != expected)
         fail(L"Your disc copy has GT.VOL split into " + std::to_wstring(parts.size()) + L" parts (GT.VOL.66600 ...) in\n  " +
              (game / L"USRDIR").wstring() + L"\nbut they add up to " + std::to_wstring(total) + L" bytes, and the retail GT.VOL is " +
@@ -1135,6 +1228,21 @@ static std::wstring check_disc(const fs::path& game, DiscCheck mode) {
     join_split_volume(game);
     disc_check::volume_override() = volume_of(game) == game / L"USRDIR" / L"GT.VOL" ? fs::path{} : volume_of(game);
     if (!disc_check::enabled()) return L"not checked (PT5_DISC_CHECK=0)";
+    if (disc0400::is(game)) {   // no reference list yet: disc_0400.h says what is checked
+        if (mode != DiscCheck::play) disc0400::describe(game, volume_of(game), data/L"logs/disc-0400.txt");
+        if (!disc0400::volume_header_ok(volume_of(game))) {
+            if (mode == DiscCheck::play) return L"problems: USRDIR/GT.VOL is not a GT5 volume (disc 04.00)";
+            fail(L"USRDIR\\GT.VOL in your disc copy is damaged: it does not start like a Gran Turismo 5 volume. Files extracted from an encrypted "
+                 L"PS3 disc image (ISO) look like this. Extract the files from a decrypted disc image, or dump the disc again, then select the new folder.");
+        }
+        if (mode == DiscCheck::verify) {
+            disc0400::bundled(game);
+            if (!silent_errors)
+                MessageBoxW(nullptr, L"The parts of your Gran Turismo 5 disc (04.00) that can be checked are fine: GT.VOL's start and the update package on the disc.\n\n"
+                            L"There is no list of this disc's retail files yet, so the rest was not compared.", L"Project Tourline 5", MB_OK | MB_ICONINFORMATION);
+        }
+        return L"not checked (disc 04.00 has no reference list yet)";
+    }
     const auto cache = data / L"disc-check.ini";
     const bool refresh = mode == DiscCheck::verify;
     CopyState state; state.total = 1000;
@@ -1210,32 +1318,50 @@ static void configure(fs::path disc, fs::path installed, fs::path executable) {
     if (disc.empty()) disc = pick(true, L"Select your extracted Gran Turismo 5 disc or PS3_GAME folder");
     if (disc.empty()) throw Cancelled{};
     disc = game_folder(disc);
+    const bool disc04 = disc0400::is(disc);
+    if (disc04 && target != &targets[1]) {   // it carries no 01.04
+        target = &targets[1];
+        fwprintf(stderr, L"[disc-0400] this disc is set up as GT5 2.11\n");
+    }
     check_disc(disc, DiscCheck::setup);
     bool managed = false;
-    if (!package_folder.empty()) {
+    // A 04.00 disc without another choice from the player: its own package plus theirs
+    // (install_updates names the ones to provide when none were given).
+    const bool own_chain = disc04 && package_folder.empty() && installed.empty() && (easy_setup || silent_errors || !executable.empty());
+    if (!package_folder.empty() || own_chain) {
         if (!installed.empty()) fail(L"Choose update packages or an existing installation, not both.");
         // An installed or unpacked 2.11 game folder (RPCS3's dev_hdd0\game\BCUS98114,
         // a console backup, an RPCS3 folder) in the packages input is imported as an
         // installation. PT5_UPDATES_INSTALLED=0: packages only.
-        if (env(L"PT5_UPDATES_INSTALLED") != L"0" && !installation_in(package_folder).empty()) {
+        if (!own_chain && env(L"PT5_UPDATES_INSTALLED") != L"0" && !installation_in(package_folder).empty()) {
             installed = package_folder;
             fwprintf(stderr, L"[updates] %ls holds an installed GT5 2.11; importing it\n", package_folder.c_str());
             setup_progress(0.05, "Importing your installed GT5 2.11");
         } else { installed = install_updates(disc, executable); managed = true; }
     }
     if (target == &targets[1] && installed.empty() && !easy_setup && executable.empty() && !silent_errors) {
-        TASKDIALOG_BUTTON buttons[] = {{100,L"Install my 01.05-2.11 update packages"}, {101,L"Import my existing 2.11 installation"}};
+        const disc0400::Bundled own = disc04 ? disc0400::bundled(disc, false) : disc0400::Bundled{};
+        const size_t first = disc04 ? disc0400::covered(own) : 0;
+        const bool complete = first == std::size(update_packages);   // the disc's own update is 2.11
+        const std::wstring span = complete ? std::wstring{} : std::wstring(update_packages[first].version) + L"-2.11";
+        const std::wstring install_label = complete ? std::wstring(L"Install 2.11 from my disc") : L"Install my " + span + L" update packages";
+        TASKDIALOG_BUTTON buttons[] = {{100,install_label.c_str()}, {101,L"Import my existing 2.11 installation"}};
         TASKDIALOGCONFIG td{}; td.cbSize=sizeof td;
         td.dwFlags=static_cast<TASKDIALOG_FLAGS>(TDF_USE_COMMAND_LINKS|TDF_ALLOW_DIALOG_CANCELLATION);
         td.pszWindowTitle=L"Project Tourline 5 - GT5 2.11 setup";
         td.pszMainInstruction=L"Set up GT5 2.11";
-        td.pszContent=L"2.11 keeps separate game data, saves and shaders. Your 01.04 progression is retained. Supply the full official update chain; no game files are downloaded.";
+        const std::wstring content04 = L"Your disc is GT5 04.00 (XL Edition). It carries update " + std::wstring(own.app_ver.begin(), own.app_ver.end()) + L" and is set up as GT5 2.11." +
+            (complete ? std::wstring{} : L" Provide these official BCUS98114 update packages in one folder:\n\n" + disc0400::wanted(first) + L"\n\nNo game files are downloaded.");
+        td.pszContent=disc04 ? content04.c_str() : L"2.11 keeps separate game data, saves and shaders. Your 01.04 progression is retained. Supply the full official update chain; no game files are downloaded.";
         td.pButtons=buttons;td.cButtons=2;td.dwCommonButtons=TDCBF_CANCEL_BUTTON;brand(td);
         int choice=IDCANCEL; if(FAILED(TaskDialogIndirect(&td,&choice,nullptr,nullptr))) fail(L"Could not open 2.11 setup.");
         if(choice==IDCANCEL) throw Cancelled{};
         if(choice==100) {
-            package_folder=pick(true,L"Select the folder with your 21 GT5 BCUS98114 update packages (01.05 through 02.11; any file names)");
-            if(package_folder.empty()) throw Cancelled{};
+            if(!complete) {
+                const std::wstring title=L"Select the folder with your "+std::to_wstring(std::size(update_packages)-first)+L" GT5 BCUS98114 update packages ("+update_packages[first].version+L" through 02.11; any file names)";
+                package_folder=pick(true,title.c_str());
+                if(package_folder.empty()) throw Cancelled{};
+            }
             installed=install_updates(disc,executable);managed=true;
         } else {
             installed=pick(true,L"Select installed GT5 2.11 data or its RPCS3 folder");
@@ -1356,7 +1482,8 @@ static fs::path storage_picker() {
 }
 static void validate_setup() {
     if (profile(target_data()/L"setup.ini", L"game", L"target") != target->id) fail(L"Setup is missing. Run tourline5.exe --setup.");
-    game_folder(profile(target_data()/L"setup.ini", L"game", L"directory"));
+    const auto disc = game_folder(profile(target_data()/L"setup.ini", L"game", L"directory"));
+    if (target == &targets[0] && disc0400::is(disc)) fail(L"Your disc is GT5 04.00 (XL Edition), which is set up as GT5 2.11 only. Run tourline5.exe --setup.");
     installed_folder(target_data()/L"gamedata/dev_hdd0/game/BCUS98114");
     const auto elf = target_data()/L"input/EMAIN.ELF";
     if (!fs::is_regular_file(elf) || fs::file_size(elf) != target->bytes || hash(elf) != target->sha256)
@@ -1657,6 +1784,8 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
             auto selected=profile(data/L"selection.ini",L"game",L"target");
             if(!selected.empty()) target=find_target(selected);
         }
+        if (explicit_target && target == &targets[0] && !disc.empty() && disc0400::is(game_folder(disc)))
+            fail(L"Your disc is GT5 04.00 (XL Edition). It carries no 01.04 and is set up as GT5 2.11 only: remove --target=01.04, or select a 2.11 installation.");
         if (quiet) { validate_setup(); validate_engine(); return 0; }
         if (check_updates) { fs::create_directories(home); return update_check::command(home) ? 0 : 1; }
         // A Play start is timed, with a status window once it is slow (start_status.h).
@@ -1777,6 +1906,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
         setenv(L"GT5P_GAME_VERSION", target->version);
         start_status::step(L"Checking both game versions");
         setenv(L"GT5P_VERSION_211_SUPPORTED", target_ready(targets[1], false) ? L"1" : L"0");
+        setenv(L"GT5P_VERSION_104_SUPPORTED", disc0400::is(selected_game) && !target_ready(targets[0]) ? L"0" : L"1");
         setenv(L"GT5P_VERSION_104_READY", target_ready(targets[0]) ? L"1" : L"0");
         setenv(L"GT5P_VERSION_211_READY", target_ready(targets[1]) ? L"1" : L"0");
         setenv(L"GT5P_LAUNCHER_RESTART", L"1");

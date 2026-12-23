@@ -25,7 +25,7 @@ This tree continues [Tourline Prologue](https://github.com/mathewdouglas/Tourlin
 
 ## Requirements
 
-- **Your own US disc copy** of Gran Turismo 5, **BCUS98114** (disc version `02.00`), extracted to a folder containing `PS3_GAME` (with `PS3_GAME\INSDIR` and the full `USRDIR\GT.VOL`). ISO files must be extracted first. By default the port runs the **01.04 update** from your disc's `INSDIR/DATA000.PKG`; **02.11** is also supported when you supply your own 2.11 update installation.
+- **Your own US disc copy** of Gran Turismo 5, **BCUS98114** (disc version `02.00`; setup also takes the `04.00` XL Edition, for 02.11 with your own update packages; not tried on a real one yet), extracted to a folder containing `PS3_GAME` (with `PS3_GAME\INSDIR` and the full `USRDIR\GT.VOL`). ISO files must be extracted first. By default the port runs the **01.04 update** from your disc's `INSDIR/DATA000.PKG`; **02.11** is also supported when you supply your own 2.11 update installation.
 - **Windows 10 or 11, 64-bit** and a **Direct3D 12** GPU.
 - **CPU:** 6-core / 12-thread or better for the 60 FPS tier; 4-core CPUs can use the 30 FPS cap (**F1 > SYSTEM > Frame cap**).
 - **Internet connection during first-time setup** (to fetch the pinned official RPCS3 build used only to unpack your disc's update). No game files, firmware, or keys are included, and your disc folder is never modified.

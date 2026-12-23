@@ -12,7 +12,8 @@ folder. Setup follows Tourline Prologue's storage and file-selection flow:
 1. Keep the default storage, or choose an empty folder on another drive,
    including an external SSD. Default: `%LOCALAPPDATA%\ProjectTourline5`.
 2. Select the extracted **GT5 US disc, BCUS98114, disc version 02.00**, or its
-   `PS3_GAME` folder. The disc stays in place; `GT.VOL` is not copied.
+   `PS3_GAME` folder. (Disc 04.00, the XL Edition, plays as 2.11 only: see
+   [setup-v211.md](setup-v211.md).) The disc stays in place; `GT.VOL` is not copied.
 3. Choose **Prepare from my disc**. Nothing else is selected or clicked:
    setup downloads one pinned official RPCS3 build (37 MB, SHA-256 checked)
    into `<storage>\tools\rpcs3`, opens the disc's bundled

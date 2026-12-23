@@ -995,6 +995,85 @@ packages_only=run(*unpacked_args,success=False,extra={**unpacked_env,'PT5_LAUNCH
 assert b'Missing: 01.05' in packages_only.stderr, packages_only.stderr[-2000:]
 print('PASS: installed 2.11 folder in the packages input imported, decrypted by setup RPCS3; PT5_IMPORT_MANAGED_DECRYPT=0 and PT5_UPDATES_INSTALLED=0 roll back')
 
+# The 04.00 disc (US XL Edition, launcher/disc_0400.h): 2.11 only, from the package on the
+# disc (here 02.01) and the player's packages after it; nothing is downloaded.
+disc04=WORK/'xl disc/PS3_GAME'
+sfo(disc04/'PARAM.SFO',TITLE_ID='BCUS98114',VERSION='04.00',APP_VER='01.00')
+(disc04/'USRDIR').mkdir(); (disc04/'USRDIR/GT.VOL').write_bytes(bytes.fromhex('49c16950')+b'synthetic volume')
+
+
+def bundled_pkg(version, data, content=b'UP9000-BCUS98114_00-0000000000000000'):
+    """A package as the launcher reads one: header, metadata 4 (data size) and 8 (versions), SHA-1 footer."""
+    meta=struct.pack('>IIQ',4,8,data)+struct.pack('>II',8,8)+bytes.fromhex('020370000100'+version.replace('.',''))
+    payload=b'fixture package '+version.encode()   # what the fixture RPCS3 names the stage by, when it reads the start
+    size=0x100+len(meta)+len(payload)+32
+    head=struct.pack('>IHHIIIIQQQ',0x7F504B47,0x8000,1,0x100,2,len(meta),2,size,0x200,data)
+    body=(head.ljust(0x30,b'\0')+content).ljust(0x100,b'\0')+meta+payload
+    return body+hashlib.sha1(body).digest()+b'\0'*12
+
+
+stage0201=chain_source/'fixture-02.01'
+data0201=sum(p.stat().st_size for p in stage0201.rglob('*') if p.is_file())
+(disc04/'INSDIR').mkdir(); pkg04=disc04/'INSDIR/DATA000.PKG'; pkg04.write_bytes(bundled_pkg('02.01',data0201))
+xl_packages=WORK/'xl packages'; xl_packages.mkdir()
+for pkg in chain_folder.glob('*.pkg'):
+    if pkg.stem>'fixture-02.01': shutil.copyfile(pkg,xl_packages/pkg.name)
+assert len(list(xl_packages.iterdir()))==10
+xl_log=WORK/'xl log'; xl_home=WORK/'xl profile'
+xl_env={**chain_env,'PT5_LAUNCHER_HOME':str(xl_home),'PT5_TEST_INSTALL_SOURCE':str(stage0201),'PT5_TEST_CHAIN_LOG':str(xl_log)}
+xl_args=('--recomplauncher-prepare','--game',disc04.parent)
+before04=snapshot(disc04)
+# Without packages the message names exactly the ones to provide, and nothing is started.
+asked=run(*xl_args,success=False,extra=xl_env).stderr.decode(errors='replace')
+assert 'carries update 02.01' in asked and '02.02, 02.03, 02.04' in asked and 'does not download' in asked, asked[-2000:]
+assert not xl_log.exists() and not (xl_home/'tools-v211').exists()
+# A failed stage keeps the completed ones for the retry; no --target is needed.
+run(*xl_args,'--updates='+str(xl_packages),success=False,extra={**xl_env,'PT5_TEST_CHAIN_FAIL':'fixture-02.05.pkg'})
+assert not (xl_home/'targets/BCUS98114-v211/setup.ini').exists()
+done=run(*xl_args,'--updates='+str(xl_packages),extra=xl_env).stderr.decode(errors='replace')
+log=xl_log.read_text().splitlines()
+assert log==['DATA000.PKG']+['fixture-02.%02d.pkg'%n for n in range(2,12)],log
+assert '[disc-0400] finished' in done and '(the same)' in done, done[-2000:]
+run('--check',extra=xl_env); run('--check','--target=01.04',success=False,extra=xl_env)
+listing=(xl_home/'logs/disc-0400.txt').read_text()
+assert 'USRDIR/GT.VOL' in listing and 'INSDIR/DATA000.PKG' in listing, listing
+run(extra=xl_env)
+assert 'GT5P_DISC_CHECK=not checked (disc 04.00' in (xl_home/'logs/play.out').read_text(errors='replace')
+assert snapshot(disc04)==before04, 'the disc is only read'
+# An interrupted folder whose contents changed since its last step is not continued.
+half=WORK/'xl half'; half_env={**xl_env,'PT5_LAUNCHER_HOME':str(half)}
+run(*xl_args,'--updates='+str(xl_packages),success=False,extra={**half_env,'PT5_TEST_CHAIN_FAIL':'fixture-02.05.pkg'})
+(half/'tools-v211/rpcs3/dev_hdd0/game/BCUS98114/USRDIR/stray').write_bytes(b'x')
+xl_log.unlink(); run(*xl_args,'--updates='+str(xl_packages),extra=half_env)
+assert xl_log.read_text().splitlines()[0]=='DATA000.PKG' and list((half/'tools-v211/rpcs3/dev_hdd0/game').glob('incomplete-*'))
+# An installed 2.11 works with this disc as with the other.
+run(*xl_args,'--updates='+str(unpacked),extra={**xl_env,'PT5_LAUNCHER_HOME':str(WORK/'xl import')})
+# Refusals: 01.04 asked for, a missing package, a damaged or foreign disc package, a disc newer
+# than 2.11, a volume from an encrypted image, and the switch that restores the old rule.
+def refused(text, *more, extra=None):
+    out=run(*xl_args,*more,success=False,extra={**xl_env,'PT5_LAUNCHER_HOME':str(WORK/'xl refused'),**(extra or {})}).stderr.decode(errors='replace')
+    assert text in out,(text,out[-2000:])
+packages='--updates='+str(xl_packages)
+refused('carries no 01.04','--target=01.04')
+held=xl_packages/'fixture-02.07.pkg'; held.rename(WORK/'xl held'); refused('Missing: 02.07.',packages); (WORK/'xl held').rename(held)
+good=pkg04.read_bytes()
+pkg04.write_bytes(good[:-40]+b'\1'+good[-39:]); refused('is damaged or incomplete',packages)
+pkg04.write_bytes(good[:-1]); refused('is damaged or incomplete',packages)
+pkg04.write_bytes(bundled_pkg('02.01',data0201,b'EP9001-BCES00569_00-0000000000000000')); refused('another game or region',packages)
+pkg04.write_bytes(bundled_pkg('02.17',data0201)); refused('carries GT5 update 02.17',packages)
+# Less data than the package says it holds: the installation is not accepted.
+pkg04.write_bytes(bundled_pkg('02.01',data0201+(1<<20))); refused('did not finish GT5 update 02.01 from your disc',packages)
+pkg04.write_bytes(good)
+vol04=disc04/'USRDIR/GT.VOL'; held04=vol04.read_bytes(); vol04.write_bytes(b'\0'+held04[1:]); refused('does not start like',packages); vol04.write_bytes(held04)
+refused('requires disc version 02.00',packages,extra={'PT5_DISC_0400':'0'})
+# A disc that carries 2.11 itself needs no packages.
+stage0211=chain_source/'fixture-02.11'
+pkg04.write_bytes(bundled_pkg('02.11',sum(p.stat().st_size for p in stage0211.rglob('*') if p.is_file())))
+full_env={**xl_env,'PT5_LAUNCHER_HOME':str(WORK/'xl full'),'PT5_TEST_INSTALL_SOURCE':str(stage0211)}
+run(*xl_args,extra=full_env); run('--check',extra=full_env)
+pkg04.write_bytes(good)
+print('PASS: 04.00 disc: 2.11 from its own package plus the player packages after it, missing ones named, resume, refusals, PT5_DISC_0400=0')
+
 # Game copy check (launcher/disc_check.h) against the fixture's reference list.
 check_disc = WORK/'disc check copy/PS3_GAME'
 shutil.copytree(disc, check_disc)
