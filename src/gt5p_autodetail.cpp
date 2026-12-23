@@ -5,8 +5,8 @@
  * down kSteps, two when far behind. On the beat for a while: one step back up;
  * if that step fails within a few seconds it is taken down again and the next
  * try waits twice as long, so the picture settles instead of swinging.
- * Several steps that did not raise the frame rate are undone: then something
- * else is the limit (often the GPU), and simpler cars would be for nothing.
+ * If even the lowest step does not raise the frame rate, all are undone:
+ * something else is the limit, and simpler cars would be for nothing.
  *
  * The steps are caps over the player's own settings (gt5p_lod_set_caps,
  * gt5p_reflect_cap_faces): whatever the player has set lower stays. Nothing
@@ -67,7 +67,7 @@ constexpr int kN = (int)(sizeof kSteps / sizeof kSteps[0]);
 
 constexpr double kWindow    = 0.5;    /* seconds */
 constexpr double kBehind    = 0.955;  /* share of the beat, over a second and in its newer half */
-constexpr double kFar       = 0.80;   /* two steps at once */
+constexpr double kFar       = 0.92;   /* two steps at once: the cap hides how far behind a frame is */
 constexpr double kSteady    = 0.985;  /* over kSteadyFor windows */
 constexpr int    kSteadyFor = 8;
 constexpr double kSettle    = 1.5;    /* after a step down, before the next look */
@@ -75,7 +75,8 @@ constexpr double kUpWait    = 12.0;   /* first try back; doubles with each failu
 constexpr double kUpWaitMax = 240.0;
 constexpr double kFailIn    = 6.0;    /* a step down this soon after one up: that try failed */
 constexpr double kStall     = 90.0;   /* no steps down for this long after a run that did not help */
-constexpr double kGain      = 0.03;   /* what three steps must have won, in share of the beat */
+constexpr double kGain      = 0.03;   /* what all the steps must have won, in share of the beat */
+constexpr double kJudge     = 4.0;    /* at the lowest step this long before saying it did not help */
 
 std::atomic<bool> s_on{false};
 std::atomic<int>  s_step{0};
@@ -143,7 +144,11 @@ void window(double t, double share)
             apply(s_applied + 1, t, last2);
             return;
         }
-        if (st.run_from >= 0 && s_applied - st.run_from >= 3 && last2 < st.run_share + kGain) {
+        /* Judged at the lowest step only: a few steps can be eaten up by the scene getting
+         * heavier at the same time, which in the first races looked like "no help". */
+        if (st.run_from >= 0 && s_applied >= s_max && s_applied - st.run_from >= 3 &&
+            last2 < st.run_share + kGain) {
+            if (t - st.last_change < kJudge) return;
             const int back = st.run_from;
             fprintf(stderr, "[auto-detail] simpler detail did not help (%.0f%% then, %.0f%% now): given back\n",
                     st.run_share * 100.0, last2 * 100.0);
