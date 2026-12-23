@@ -1,5 +1,14 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-23, issue #128 (i5-10400F, RTX 3060, 01.04 on 0.8.0): in traffic, replay and the GPU take turns.**
+
+- **Source:** the reporter's debug export: two 16-car races, 1080p, V-Sync on, ray tracing off. Read only, no new run.
+- **Measured from its `[present-thread]` lines:** 60 FPS with few cars, 39 to 58 with many. In the full-speed race stretches below 60 the frame time is the replay time plus the walker's GPU wait plus 0 to 2 ms: for example 13.0 + 6.9 = 19.9 of 21.0 ms, and 12.0 + 8.2 = 20.2 of 20.9 ms. Our RTX 4060 PC waits about 1 ms in crowded Monza at 720p.
+- **Read in the code:** the walker hands over a frame only when the GPU has finished the one before, and `render_frame_body_inner` starts every replay with a full `wait_for_gpu()`. So a new replay never overlaps the previous frame's GPU work.
+- **Not the cause:** resolution (DLSS Quality waited about 7 ms, DLAA 7 to 8, at similar FPS), shaders (the second race had one 66 ms pipeline build and the same FPS; the first had 14 of 59 to 388 ms), memory (1.6 of 11.3 GB of video memory, 8 GB of RAM free).
+- **Display timing** explains the 10 to 13 ms waits in a menu with 79 draws at a steady 60 FPS: they drift slowly from second to second. The race waits do not look like that, but a run without V-Sync would settle it.
+- **Hypothesis, not tested:** `RSX_GPU_WAIT_LATE` helps this PC only a little, because the replay's own wait stays. Two frames in flight (upload memory, textures, read-backs and descriptors kept per frame) would let replay run during that time. It was set aside because this machine hardly waits; this report is a case for it. Test it with a heavier GPU load, for example RT Full at a higher resolution.
+
 **2026-12-23, release tooling: no thrown-away compile, checks before the freeze, one resumable script.**
 
 - `clean_build.py --prepare-only` and `--from-prepared`; `scripts/release/release.py`. How to use them: [release-process.md](release-process.md).
