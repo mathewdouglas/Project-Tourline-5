@@ -1,5 +1,23 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-23, turning wheels with ray tracing keep GT5's own look (`RSX_RT_WHEELS`, on; `=0` for the old behaviour).**
+
+- **Problem (reported by the user):** GT5 lays a soft blurred disc over a turning wheel. The traced reflection on the spokes and rim behind it was sharp and broken, and the traced shade made the wheel dark.
+- **Fix:** a mesh whose matrix turns more than 0.084 radians a frame is a wheel, and one that turned twice round without a break stays one. A pixel on such a mesh, or with the tyre both above and below it, keeps GT5's own reflection, light and shadow.
+- **Checked by eye** at Rome, RT Full, 1080p with DLSS Quality: SLR, Corvette ZR1, Murcielago and GT by Citroen have smooth, bright wheels, as without ray tracing. Not checked: other tracks, 02.11, standing cars.
+- **Known limit:** a wheel seen for the first time can look wrong for a frame, until it has turned.
+- **For testing:** `RSX_RT_DEBUG=12` colours what the reflection pass did (red a wheel, green traced, magenta traced without a mesh, cyan no reflection cube, blue nothing known). `RSX_RT_REFL_REPLACE=2` alternates every 32 frames.
+
+**2026-12-23, the walker no longer waits for the graphics card at the hand-over (`RSX_GPU_WAIT_LATE`, on; `=0` for the old behaviour).**
+
+- **Cause (measured from saved frame tables):** at every hand-over the walker waited until the GPU had finished the frame before, because the next frame is recorded into that frame's upload memory. That was 1.9 ms a frame at 1080p with RT Full while capped at 60, and 4.0 ms uncapped; 0.7 ms without ray tracing. The game's frame thread waits for the walker, so it lost the same time.
+- **Change:** only draws write to that memory, so the first draw of the next frame waits instead. With `RSX_ASYNC_PREP` that is the preparation thread, and the walker goes on. No extra memory and no extra frame of delay.
+- **Speed,** crowded Monza, RT Full, 1080p with DLSS Quality, uncapped, 3 alternating runs a side, same exe: **61.8 against 58.3 FPS**, 104.6 against 108.0 ms CPU a frame, p99 23.2 against 27.6 ms, race clock 1.000 and 0.996. Runs: 61.2, 62.2, 61.9 against 56.8, 57.8, 60.4.
+- **What limits it now:** the replay thread, which waits about 4 ms for the GPU at its own start.
+- **Submitting the frame in five parts (`RSX_REPLAY_PARTS`, removed) was slower.** The idea was to let the GPU start sooner. Crowded Monza, uncapped, 3 alternating runs a side, same exe: 58.5 against 60.2 FPS with RT Full, 109.1 against 106.6 ms CPU a frame, GPU 10.3 against 8.0 ms.
+- **`GT5P_VBLANK_HZ=120` is not a way to lift the cap for a speed test:** the race clock ran at 1.95. Use `GT5_PATCH_UNLOCK_FPS=1`.
+- **Correction to the entry below:** its 13 to 14% late frames include the camera before the start, which GT5 itself runs at 30 FPS. In the race alone it was 7 to 12% with the kept meshes and 10 to 13% without.
+
 **2026-12-23, ray tracing after 0.8.1: showroom light, sharp reflections, track meshes out of view (all on by default, 01.04; 02.11 not run yet).**
 
 Pictures and speed runs are at 1080p output with DLSS Quality (720p inside).
