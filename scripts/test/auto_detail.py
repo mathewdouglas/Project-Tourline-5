@@ -23,6 +23,8 @@ void gt5p_lod_set_caps(const Gt5pLodConfig& c) { caps = c; }
 void gt5p_reflect_cap_faces(int f) { faces = f; }
 extern "C" int gt5p_flip_interval(void) { return 1; }
 extern "C" int gt5p_patches_in_race(void) { return in_race; }
+static int interval = 1;
+extern "C" int gt5p_game_frame_interval(void) { return interval; }
 struct Result { double share; int step, changes, deepest; };
 /* fps(step, t): what the PC could reach; the display holds it to 59.94. */
 template <class F> static Result race(double secs, F fps) {
@@ -54,6 +56,11 @@ int main() {
     show("its next race starts lower", r); CHECK(r.share > 0.97);
     r = race(400, [](int s, double t) { return (t < 60 ? 44.0 : 80.0) + 6.0 * s; });
     show("the field spreads out", r); CHECK(r.step == 0);
+    leave(); race(100, [](int, double) { return 90.0; }); leave();
+    interval = 2; r = race(20, [](int, double) { return 29.97; }); interval = 1;
+    show("the 30 fps page before a race", r); CHECK(r.changes == 0);
+    r = race(20, [](int s, double) { return 50.0 + 5.0 * s; });
+    show("a slow race right after it", r); CHECK(r.share > 0.97 && r.deepest >= 1);
     leave(); race(100, [](int, double) { return 90.0; }); leave();
     r = race(80, [](int, double) { return 45.0; });
     show("the GPU is the limit", r); CHECK(r.step == 0);

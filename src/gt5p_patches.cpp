@@ -134,6 +134,10 @@ static int unlock_fps_root_interval(void)
     return (iv >= 1 && iv <= 4) ? iv : 1;
 }
 
+/* Screen refreshes the game itself gives each frame here: 1 in a race, 2 on its
+ * 30 fps screens, such as the page before a race with the track behind it. */
+extern "C" int gt5p_game_frame_interval(void) { return unlock_fps_root_interval(); }
+
 /* Unlock FPS real-time 3D scene dt hook (01.04 func_00185E20 @ 0x00185E44,
  * 02.11 func_001855A0 @ 0x001855CC): replaces hardcoded 1/59.94 s in fpr[1]
  * right before `fmr f31, f1` with actual elapsed wall-clock seconds divided by

@@ -125,7 +125,7 @@ struct Gt5pSettings {
     bool crowd           = true;  /* spectators (GT5P_CROWD) */
     bool window_fx       = true;  /* rain and dirt particles on the cockpit glass (GT5P_WINDOW_FX) */
     bool mirror          = true;  /* the bumper view's rear-view mirror (GT5P_MIRROR) */
-    bool auto_detail     = false; /* lower detail while a race misses its frame rate (GT5P_AUTO_DETAIL) */
+    bool auto_detail     = true;  /* lower detail while a race misses its frame rate (GT5P_AUTO_DETAIL) */
 
     /* [debug] */
     int verbose_log = -1;       /* -1 auto (quiet), 0 off, 1 on */
@@ -148,6 +148,11 @@ void gt5p_settings_load();
 /* Write `s` to `path` in the commented layout. Returns false on I/O failure.
  * For a settings screen to persist changes; load uses it for the default file. */
 bool gt5p_settings_save(const Gt5pSettings& s, const std::string& path);
+
+/* What "Low-end PC" sets when it is switched on: 1280 x 720, no MSAA, 4x filtering,
+ * no smooth colour, no frame generation. Also done once by gt5p_settings_load on a
+ * PC with built-in graphics (GT5P_WEAK_PC). */
+void gt5p_settings_low_end(Gt5pSettings& s);
 
 /* For the in-game settings page (F1, gt5p_settings_ui.cpp). */
 

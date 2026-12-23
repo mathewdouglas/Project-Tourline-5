@@ -34,6 +34,7 @@
 
 extern "C" int gt5p_flip_interval(void);      /* gt5p_present.cpp */
 extern "C" int gt5p_patches_in_race(void);    /* gt5p_patches.cpp */
+extern "C" int gt5p_game_frame_interval(void);
 
 #ifdef GT5P_AUTODETAIL_TEST
 extern double g_test_now;               /* scripts/test/auto_detail.py */
@@ -48,19 +49,19 @@ struct Step {
     int  cascades;            /* -1 = the game's */
     int  lights;              /* -1 = the game's */
     int  faces;               /* reflection cube faces a frame */
-    bool simple_shadow, crowd, window_fx, reflections, car_shadows;
+    bool simple_shadow, crowd, window_fx, reflections, mirror, car_shadows;
 };
 
 /* Least visible first. Every step keeps what the one above gave up. */
 const Step kSteps[] = {
-    {"your own detail",                       100, 100, 100, -1, -1, 6, false, true,  true,  true,  true},
-    {"simple cars in shadows, far cars simpler", 70, 100, 100, -1, 2, 3, true,  true,  true,  true,  true},
-    {"far cars and shadows shorter",           50,  80,  75, -1,  1, 2, true,  true,  true,  true,  true},
-    {"two shadow layers, scenery simpler",     40,  60,  60,  2,  1, 2, true,  true,  false, true,  true},
-    {"no crowd, reflections once in six",      35,  50,  50,  2,  1, 1, true,  false, false, true,  true},
-    {"no cars in reflections",                 30,  40,  50,  2,  0, 1, true,  false, false, false, true},
-    {"no car shadows",                         25,  35,  50,  2,  0, 1, true,  false, false, false, false},
-    {"the lowest",                             15,  25,  30,  1,  0, 1, true,  false, false, false, false},
+    {"your own detail",                       100, 100, 100, -1, -1, 6, false, true,  true,  true,  true,  true},
+    {"simple cars in shadows, far cars simpler", 70, 100, 100, -1, 2, 3, true,  true,  true,  true,  true,  true},
+    {"far cars and shadows shorter",           50,  80,  75, -1,  1, 2, true,  true,  true,  true,  true,  true},
+    {"two shadow layers, scenery simpler",     40,  60,  60,  2,  1, 2, true,  true,  false, true,  true,  true},
+    {"no crowd, reflections once in six",      35,  50,  50,  2,  1, 1, true,  false, false, true,  true,  true},
+    {"no cars in reflections",                 30,  40,  50,  2,  0, 1, true,  false, false, false, true,  true},
+    {"no mirror in the bumper view",           25,  35,  50,  2,  0, 1, true,  false, false, false, false, true},
+    {"the lowest: no car shadows",             15,  25,  30,  1,  0, 1, true,  false, false, false, false, false},
 };
 constexpr int kN = (int)(sizeof kSteps / sizeof kSteps[0]);
 
@@ -113,7 +114,7 @@ void apply(int step, double t, double share)
     c.car_detail = s.car; c.track_detail = s.track; c.shadow_dist = s.shadow_dist;
     c.shadow_cascades = s.cascades; c.light_shadows = s.lights;
     c.car_shadow_simple = s.simple_shadow; c.crowd = s.crowd; c.window_fx = s.window_fx;
-    c.car_reflections = s.reflections; c.car_shadows = s.car_shadows;
+    c.car_reflections = s.reflections; c.car_shadows = s.car_shadows; c.mirror = s.mirror;
     gt5p_lod_set_caps(c);
     gt5p_reflect_cap_faces(s.faces);
     if (step != s_applied)
@@ -188,6 +189,9 @@ extern "C" void gt5p_autodetail_frame(void)
         return;
     }
     if (s_hold >= 0) { if (s_applied != s_hold) apply(s_hold, t, 1.0); return; }
+    /* The page before a race shows the track at a fixed 30 fps. Taken for a slow race, it
+     * went through several steps, "none helped", and the race itself began without any. */
+    if (gt5p_game_frame_interval() > 1) { st.win_t0 = 0; st.run_from = -1; return; }
     /* A gap (loading, a pause, a debugger) starts over. */
     if (!st.win_t0 || t - st.last > 0.4) { 
         if (!st.win_t0 && st.learned && !s_applied) apply(st.learned > s_max ? s_max : st.learned, t, 1.0);

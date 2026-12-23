@@ -1011,14 +1011,12 @@ const std::vector<Item>& items()
         { L"SYSTEM", L"Low-end PC",
           L"Fewer shader helper threads and the console's plain shadow filter. Turning it on "
           L"also sets 1280 x 720, no MSAA, 4x filtering, Smooth colour off and no frame "
-          L"generation; change them after if you like. Takes effect after a restart.",
+          L"generation; change them after if you like. Set by itself once on a PC with built-in "
+          L"graphics. Takes effect after a restart.",
           "GT5P_LOW_END", kOnOff,
           [](const UiSettings& s) { return s.low_end ? 1 : 0; },
           [](UiSettings& s, int v) {
-              if (v && !s.low_end) {
-                  s.resolution = 720; s.msaa = 1; s.anisotropy = 4;
-                  s.smooth_colour = false; s.frame_gen = 0;
-              }
+              if (v && !s.low_end) gt5p_settings_low_end(s);
               s.low_end = v != 0;
           }, nullptr },
         /* "Fifth SPU lane" (fifth_spu_lane, SPURS_JL_SPU3) is left off the page:

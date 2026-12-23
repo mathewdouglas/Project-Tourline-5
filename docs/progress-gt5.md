@@ -15,6 +15,13 @@
 - **No further gain on 8 threads (one run each, base 59.9 and 60.8):** W4 lanes above normal (`SPURS_LANE_PRIO_WIDS=4`) 58.2, no pinned lanes for workloads 0 and 1 60.7, four W6 lanes 60.8. All eight CPUs are busy: only less work per frame helps from here.
 - **Why the older result differed:** on 2026-12-13 `=0` looked like no gain on 12 threads, measured only together with a whole core kept for the walker.
 
+**2026-12-24, automatic detail: on by default with a settings file, and it no longer gives up before the race.**
+
+- **Fault found in the first capped race (4 cores / 8 threads, 56.3 FPS):** the page before a race shows the track at a fixed 30 FPS. Automatic detail took that for a slow race, went through four steps, "none helped", and then changed nothing for 90 s, so the race ran without it. It now skips screens where the game itself gives a frame more than one refresh (application object +0x1C).
+- **Steps:** the rear-view mirror of the bumper view goes at step 6 (24% more FPS on 8 threads, measured with `GT5P_MIRROR=0`); car shadows only at the last step, 7.
+- **First start on built-in graphics:** the "Low-end PC" settings are applied once (720p, no MSAA, 4x anisotropic filtering). `GT5P_WEAK_PC=0|1` overrides the check. Not tried on such a PC.
+- **Test:** `auto_detail.py`, with the 30 FPS page and a slow race after it.
+
 **2026-12-24, optional compile cache for builds (`scripts/get_ccache.py`, ccache 4.14.4; `-DGT5P_CCACHE=OFF` turns it off).** With every object file deleted, a 01.04 build took 280 of 283 files from the cache: under 3 minutes with linking and staging, against about 6. ccache cannot handle the dependency flags CMake gives clang-cl (`-clang:-MD`), so these builds use `/showIncludes`. PGO profiles count as part of the input. Release and instrumented builds do not use it. A hit from a second checkout was not tried.
 
 **2026-12-23, tried and not kept (same scene).**

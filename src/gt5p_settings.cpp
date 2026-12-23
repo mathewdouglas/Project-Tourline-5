@@ -17,6 +17,8 @@
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#include <d3d12.h>
+#include <dxgi1_6.h>
 #endif
 
 /* toml++ reports parse errors through its result type instead of throwing,
@@ -784,7 +786,7 @@ void apply_env(const Gt5pSettings& s)
     if (!s.crowd) set_default_env("GT5P_CROWD", "0");
     if (!s.window_fx) set_default_env("GT5P_WINDOW_FX", "0");
     if (!s.mirror) set_default_env("GT5P_MIRROR", "0");
-    if (s.auto_detail) set_default_env("GT5P_AUTO_DETAIL", "1");
+    if (s.auto_detail) set_default_env("GT5P_AUTO_DETAIL", "1");   /* src/gt5p_autodetail.cpp; off without a settings file */
 }
 
 /* After apply_env: make the struct say what is actually in effect, so code
@@ -1306,6 +1308,66 @@ static void apply_resolution_env(Gt5pSettings& s)
     }
 }
 
+void gt5p_settings_low_end(Gt5pSettings& s)
+{
+    s.low_end = true;
+    s.resolution = 720; s.msaa = 1; s.anisotropy = 4;
+    s.smooth_colour = false; s.frame_gen = 0;
+}
+
+/* True when the GPU the renderer picks (the first high-performance adapter) shares
+ * the system memory: a handheld, or a laptop or desktop without a graphics card.
+ * The DLLs are loaded here so that the tools that link this file need no D3D. */
+static bool built_in_graphics(std::string& name)
+{
+    bool uma = false;
+#ifdef _WIN32
+    HMODULE dxgi = LoadLibraryExA("dxgi.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+    HMODULE d3d = LoadLibraryExA("d3d12.dll", nullptr, LOAD_LIBRARY_SEARCH_DEFAULT_DIRS);
+    auto make = dxgi ? (HRESULT(WINAPI*)(REFIID, void**))GetProcAddress(dxgi, "CreateDXGIFactory1") : nullptr;
+    auto dev = d3d ? (PFN_D3D12_CREATE_DEVICE)GetProcAddress(d3d, "D3D12CreateDevice") : nullptr;
+    IDXGIFactory6* f = nullptr;
+    if (!make || !dev || FAILED(make(__uuidof(IDXGIFactory6), (void**)&f))) return false;
+    IDXGIAdapter1* a = nullptr;
+    for (UINT i = 0; f->EnumAdapterByGpuPreference(i, DXGI_GPU_PREFERENCE_HIGH_PERFORMANCE, __uuidof(IDXGIAdapter1), (void**)&a) == S_OK; i++) {
+        DXGI_ADAPTER_DESC1 d = {};
+        ID3D12Device* p = nullptr;
+        a->GetDesc1(&d);
+        const bool ok = !(d.Flags & DXGI_ADAPTER_FLAG_SOFTWARE) &&
+                        SUCCEEDED(dev(a, D3D_FEATURE_LEVEL_11_0, __uuidof(ID3D12Device), (void**)&p));
+        a->Release();
+        if (!ok) continue;
+        D3D12_FEATURE_DATA_ARCHITECTURE arch = {};
+        uma = SUCCEEDED(p->CheckFeatureSupport(D3D12_FEATURE_ARCHITECTURE, &arch, sizeof arch)) && arch.UMA;
+        p->Release();
+        char n[256] = "";
+        WideCharToMultiByte(CP_UTF8, 0, d.Description, -1, n, sizeof n, nullptr, nullptr);
+        name = n;
+        break;
+    }
+    f->Release();
+#else
+    (void)name;
+#endif
+    return uma;
+}
+
+/* Once per settings file, while it does not have a performance.low_end line yet (the
+ * launcher's first file has none): a PC with built-in graphics gets "Low-end PC". The
+ * file is then written whole, so the choice is the player's from there on.
+ * GT5P_WEAK_PC=0: never; =1: as if such a PC. */
+static bool first_start_profile(Gt5pSettings& s)
+{
+    const char* e = getenv("GT5P_WEAK_PC");
+    if ((e && *e == '0') || getenv("GT5P_LOW_END")) return false;
+    std::string gpu;
+    const bool weak = (e && *e == '1') || built_in_graphics(gpu);
+    printf("[settings] first start: graphics \"%s\"%s\n", gpu.c_str(),
+           weak ? ", built in: Low-end PC settings (F1 > SYSTEM changes them)" : "");
+    if (weak) gt5p_settings_low_end(s);
+    return true;
+}
+
 void gt5p_settings_load()
 {
     g_settings = Gt5pSettings{};
@@ -1327,6 +1389,7 @@ void gt5p_settings_load()
     g_path = to_utf8(path);
 
     if (!exists) {
+        first_start_profile(g_settings);
         if (gt5p_settings_save(g_settings, g_path))
             printf("[settings] wrote defaults to %s\n", g_path.c_str());
         else
@@ -1343,6 +1406,8 @@ void gt5p_settings_load()
                  std::string(err.description()) + " -- using defaults");
         } else {
             parse_into(res.table(), g_settings);
+            if (!res.table()["performance"]["low_end"] && first_start_profile(g_settings))
+                gt5p_settings_save(g_settings, g_path);
         }
     }
 
