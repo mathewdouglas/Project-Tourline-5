@@ -1,6 +1,6 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
-**2026-12-24, frames in flight: now only with ray tracing or above 1080p. The GPU hang is still unexplained and no longer holds up 0.8.2 (the user's decision). Correction to the audit below. Not built or run yet.**
+**2026-12-24, frames in flight: now only with ray tracing or above 1080p. The GPU hang is still unexplained and no longer holds up 0.8.2 (both the user's decision). Correction to the audit below. Not built or run yet.**
 
 - **Rule (`fif_wanted`).** `RSX_FRAMES_IN_FLIGHT` unset: overlap when ray tracing is on or the render height is above 1080, else the full wait as before. `2`: always (the old default). `1`: never. Checked each frame, as both settings change live. `[fif]` counts the skipped frames as "not wanted".
 - **Why not ray tracing alone.** In the runs of the entry below (01.04 Monza, no ray tracing, overlap on), the GPU was still drawing the frame before at this many of about 250 replay starts per report: 1080p 32 to 64, 1440p 124 to 162, 2160p 232 to 252. Replay takes about 13 ms and the GPU 5.0, 9.4 and 14.3 ms. **Estimate, not measured:** taking turns at 2160p would be about 27 ms a frame, against the 51.8 FPS seen. At 1080p little is lost.
