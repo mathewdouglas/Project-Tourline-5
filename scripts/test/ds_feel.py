@@ -119,12 +119,20 @@ int main(int argc, char** argv) {
     c.throttle = 0; for (int i = 0; i < 300; i++) on = feel_driver(&d, 1/60.f, &c, 0); CHECK(on);
     c.throttle = 1; for (int i = 0; i < 70; i++) on = feel_driver(&d, 1/60.f, &c, 0); CHECK(!on);
 
+    /* Two plain motors: still when rolling, front on the quick one, rear on the slow one, a hit on the slow one that ends. */
+    float lo, hi, ml = 0; feel_reset(&h); c = car(40);
+#define MOTORS(secs) for (double e = T + secs; T < e; T += 1 / 60.0) { c.t = T; feel_motors(&h, &c, &lo, &hi); ml = fmaxf(ml, lo); }
+    MOTORS(0.5); CHECK(lo == 0 && hi == 0);
+    c.angle[0] = c.angle[1] = 11; MOTORS(0.3); CHECK(hi > 0.4f && lo == 0);
+    c = car(40); c.spring[3] = 0.8f; MOTORS(0.3); CHECK(lo > 0.4f && hi == 0);
+    c = car(40); MOTORS(0.3); ml = 0; c.vel[2] = 33; MOTORS(0.1); CHECK(ml > 0.7f); MOTORS(1.5); CHECK(lo == 0 && hi == 0);
+
     /* The Bluetooth report: its checksum, and samples where they belong. */
     float pcm[64]; for (int i = 0; i < 64; i++) pcm[i] = i & 1 ? -1.f : 1.f;
     uint8_t rep[142]; CHECK(bt_report(7, pcm, rep) == 142 && rep[0] == 0x32 && rep[10] == 7 && rep[13] == 127 && rep[14] == 0x81);
     CHECK(bt_crc(0, (const uint8_t*)"123456789", 9) == 0xCBF43926u);
     CHECK(is_bluetooth("\\\\?\\HID#{00001124-0000-1000-8000-00805F9B34FB}_VID&0002054c_PID&0ce6#9") && !is_bluetooth("\\\\?\\hid#vid_054c&pid_0ce6&mi_03#8"));
-    printf(bad ? "%d check(s) failed\n" : "PASS: voices, sides, pitches, triggers, lights, who drives, Bluetooth report\n", bad);
+    printf(bad ? "%d check(s) failed\n" : "PASS: voices, sides, pitches, triggers, lights, who drives, two motors, Bluetooth report\n", bad);
     return bad != 0;
 }
 """

@@ -56,7 +56,7 @@ struct Gt5pSettings {
     int dualsense_haptics = 0;      /* DualSense: 0 off, 1 light, 2 medium, 3 strong (PAD_DS_HAPTICS) */
     bool dualsense_lights = false;  /* DualSense lights as a rev counter in races (PAD_DS_LIGHTS) */
     bool trigger_rumble = false;    /* supported Xbox triggers: existing game motor signals */
-    bool sdl_rumble = false;        /* forward game body motors through dynamic SDL2 */
+    int sdl_rumble = 0;             /* body motors through SDL2: 0 off, 1 the game's level, 2 from the car */
     int right_stick_dpad = 0;       /* 0 off, 1 in_race (RA), 2 always (PAD_RS_DPAD, #90) */
     int speed_hotkey_pad = 0;       /* controller button bitmask (CELL_PAD_CTRL_*) for speed toggle, 0 off (#90) */
     int ai_driver_key = 0x76;       /* keyboard VK that hands the car to the game's AI and back (default VK_F7; 0 off) */

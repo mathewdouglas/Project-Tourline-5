@@ -28,6 +28,12 @@ Over **USB**, Windows treats the controller as a sound device with four channels
 nothing is felt, open Windows' sound settings for *Wireless Controller* and make sure it is set to Quadraphonic, not
 Stereo, and that its volume is up. The game's log says `[haptics]` and why.
 
+## Other controllers
+
+`SDL controller vibration`: Off (default), Game or From the car. *From the car* plays the same things on the two motors
+of an Xbox, DualShock 4, Switch or other controller: the front tyres on the small motor, the rear ones on the large one,
+with kerbs, gear changes, landings and hits. In the settings file: `sdl_rumble = "car"`.
+
 ## Triggers
 
 `DualSense triggers`: Off (default), Fixed, Responsive. `DualSense trigger strength`: Low, Medium, Strong.

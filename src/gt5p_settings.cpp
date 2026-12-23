@@ -546,7 +546,11 @@ void parse_into(const toml::table& tbl, Gt5pSettings& s)
     }
     read_bool(tbl["input"]["dualsense_lights"], "input.dualsense_lights", s.dualsense_lights);
     read_bool(tbl["input"]["trigger_rumble"], "input.trigger_rumble", s.trigger_rumble);
-    read_bool(tbl["input"]["sdl_rumble"], "input.sdl_rumble", s.sdl_rumble);
+    if (auto n = tbl["input"]["sdl_rumble"]) {
+        if (auto b = n.value_exact<bool>()) s.sdl_rumble = *b ? 1 : 0;
+        else if (n.value<std::string>() == "car") s.sdl_rumble = 2;
+        else warn("input.sdl_rumble must be false, true or \"car\"");
+    }
     if (auto n = tbl["input"]["right_stick_dpad"]) {
         if (auto v = n.value<std::string>()) {
             int c = rs_dpad_code(v->c_str());
@@ -882,7 +886,7 @@ void reflect_env(Gt5pSettings& s)
     }
     if (const char* e = getenv("PAD_SDL_RUMBLE")) {
         char* end; long n = strtol(e, &end, 10);
-        s.sdl_rumble = *e && !*end && n >= 0 && n <= 1 ? (int)n : 0;
+        s.sdl_rumble = *e && !*end && n >= 0 && n <= 2 ? (int)n : 0;
     }
     if (const char* e = getenv("PAD_RS_DPAD")) { int c = rs_dpad_code(e); if (c >= 0) s.right_stick_dpad = c; }
     if (const char* e = getenv("GT5P_SPEED_PAD")) { int c = pad_btn_code(e); if (c >= 0) s.speed_hotkey_pad = c; }
@@ -1141,8 +1145,8 @@ bool gt5p_settings_save(const Gt5pSettings& s, const std::string& path)
          "dualsense_lights = " << (s.dualsense_lights ? "true" : "false") << "\n"
          "# Opt-in feedback; unsupported controllers ignore it. [PAD_TRIGGER_RUMBLE] Restart to apply.\n"
          "trigger_rumble = " << (s.trigger_rumble ? "true" : "false") << "\n"
-         "# Opt-in feedback; unsupported controllers ignore it. [PAD_SDL_RUMBLE] Restart to apply.\n"
-         "sdl_rumble = " << (s.sdl_rumble ? "true" : "false") << "\n"
+         "# Body vibration: false (off), true (the game's) or \"car\" (tyres, kerbs, gears and hits). [PAD_SDL_RUMBLE=0/1/2]\n"
+         "sdl_rumble = " << (s.sdl_rumble == 2 ? "\"car\"" : s.sdl_rumble ? "true" : "false") << "\n"
          "# Map the right stick to the D-Pad for in-race RA functions (\"off\", \"in_race\" or \"always\"). [PAD_RS_DPAD]\n"
          "right_stick_dpad = \"" << kRsDpadNames[s.right_stick_dpad >= 0 && s.right_stick_dpad < 3 ? s.right_stick_dpad : 0] << "\"\n"
          "# Controller button that cycles game speed 1x/2x/3x (\"off\", \"l3\", \"r3\", \"select\", ...). [GT5P_SPEED_PAD]\n"

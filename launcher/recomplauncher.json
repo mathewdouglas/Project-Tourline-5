@@ -816,7 +816,7 @@
       "id": "sdl_rumble",
       "label": "SDL Controller Vibration",
       "group": "Controls",
-      "help": "Forward the game's body-motor commands through SDL2. Also enable the game's Vibration Function. Bluetooth DualSense uses enhanced reports; power cycle before using DirectInput in another app if needed. Applies live in F1.",
+      "help": "Game: the game's own vibration; also enable its Vibration Function. From the car: tyres, kerbs, gear changes and hits in races. Bluetooth DualSense uses enhanced reports; power cycle before using DirectInput in another app if needed. Applies live in F1.",
       "choices": [
         {
           "label": "Off",
@@ -825,9 +825,15 @@
           }
         },
         {
-          "label": "On",
+          "label": "Game",
           "set": {
             "input/sdl_rumble": "true"
+          }
+        },
+        {
+          "label": "From the car",
+          "set": {
+            "input/sdl_rumble": "\"car\""
           }
         }
       ],

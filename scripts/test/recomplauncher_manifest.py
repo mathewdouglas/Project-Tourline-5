@@ -36,6 +36,7 @@ ACCEPTED = {
     ('video', 'rt_quality'): {'performance', 'balanced', 'ultra'},
     ('input', 'adaptive_triggers'): {False, True, 'responsive'},
     ('input', 'adaptive_trigger_strength'): {'low', 'medium', 'strong'},
+    ('input', 'sdl_rumble'): {False, True, 'car'},
     ('input', 'dualsense_haptics'): {'off', 'light', 'medium', 'strong'},
     ('game', 'language'): {'english', 'japanese', 'french', 'spanish', 'portuguese', 'portuguese_br'},
 }
