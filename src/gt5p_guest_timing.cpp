@@ -2,7 +2,7 @@
  *
  * The ideas and most of the rules come from gt5-recomp (MIT, MormonFTP-hub;
  * third_party_notices/gt5-recomp-LICENSE.txt): gt5_carworkers.cpp,
- * gt5_framerate.cpp, gt5_loadwait.cpp and gt5_purecall.cpp.
+ * gt5_framerate.cpp, gt5_loadwait.cpp, gt5_purecall.cpp and gt5_cmdpool.cpp.
  *
  * GT5P_CAR_WORKERS=4|5|6: SPU lanes for the car render jobs. The game asks its
  *   SPU manager once, at start, and sizes the job list and the output rings by
@@ -17,6 +17,11 @@
  *   files are ready.
  * GT5P_PURE_CALL=0: let "pure virtual method called" end the game. By default
  *   such a call on a half-destroyed object does nothing and is logged.
+ *
+ * GT5P_CMD_POOL_MB=<10..48>: room for the drawing commands of a picture, in two
+ *   pools; 0 or unset = the game's own 8.9 MB. A model job that finds no room
+ *   stops for good, and the picture with it (gt5_cmdpool.cpp).
+ * GT5P_CMD_POOL_LOG=1: how much of it a picture used at most.
  *
  * Per-target addresses: guest_timing in config/targets.json. */
 #include "ppu_context.h"
@@ -45,7 +50,7 @@ extern uint64_t (*ps3_usleep_len_hook)(void* ctx, uint64_t usec);   /* runtime/s
 namespace {
 typedef void (*Fn)(ppu_context*);
 
-enum { APP, PURE, LOGO_STEP, LOGO_WAIT, NATIVES, kPolls = 7, CHECKIN = NATIVES + kPolls, COURSE, EXIT, kAddrs };
+enum { APP, PURE, LOGO_STEP, LOGO_WAIT, NATIVES, kPolls = 7, CHECKIN = NATIVES + kPolls, COURSE, EXIT, kFns, CMD_POOL = kFns, kAddrs };
 const uint32_t kAddrList[] = { GT5P_GUEST_TIMING_ADDRS };
 const bool kHave = sizeof kAddrList / sizeof kAddrList[0] == kAddrs;
 uint32_t addr(int i) { return kHave ? kAddrList[i] : 0u; }
@@ -243,6 +248,58 @@ void pure_hook(ppu_context* c)
     c->gpr[3] = 0;
 }
 
+/* ---- the drawing commands' memory ----
+ * A pool's first line: {low end, high end, the pool, its offset, size}; what is
+ * between the ends is free. */
+const uint32_t kPoolOwn = 0x008E0000u;
+uint32_t s_pool_size = kPoolOwn;
+DWORD WINAPI cmd_pool_log(void*)
+{
+    uint32_t pool[2] = {}; int n = 0; uint32_t most = 0, second = 0; unsigned tick = 0, full = 0;
+    for (;; tick++) {
+        if (n < 2 && tick % 2000 == 0) {
+            for (uint64_t a = 0x10000; a < 0xC0000000ull && n < 2;) {
+                MEMORY_BASIC_INFORMATION m;
+                if (!VirtualQuery(vm_base + a, &m, sizeof m)) break;
+                const uint64_t end = (uint64_t)((uint8_t*)m.BaseAddress - vm_base) + m.RegionSize;
+                if (m.State == MEM_COMMIT && !(m.Protect & (PAGE_NOACCESS | PAGE_GUARD)))
+                    for (uint64_t p = (a + 0xFFF) & ~0xFFFull; p + 0x1000 <= end && n < 2; p += 0x1000)
+                        if (rd32((uint32_t)p + 8) == (uint32_t)p && rd32((uint32_t)p + 16) == s_pool_size && (!n || pool[0] != (uint32_t)p)) {
+                            pool[n++] = (uint32_t)p;
+                            fprintf(stderr, "[cmd-pool] pool %d at 0x%08X\n", n, (uint32_t)p);
+                        }
+                a = end;
+            }
+        }
+        for (int i = 0; i < n; i++) {
+            const uint32_t p = pool[i], lo = rd32(p), hi = rd32(p + 4);
+            if (lo < p || hi < lo || hi > p + s_pool_size) continue;      /* being set up */
+            const uint32_t used = lo - p + (p + s_pool_size - hi);
+            if (used > second) second = used;
+            if (hi - lo < 0x4000u) full++;
+        }
+        if (tick % 5000 == 4999) {
+            if (second > most) most = second;
+            if (n) fprintf(stderr, "[cmd-pool] 5 s: at most %.2f of %.2f MB; so far %.2f; full in %u looks\n",
+                           second / 1048576.0, s_pool_size / 1048576.0, most / 1048576.0, full);
+            second = 0;
+        }
+        Sleep(1);
+    }
+}
+void cmd_pool_install()
+{
+    const uint32_t at = addr(CMD_POOL);
+    if (!at || !vm_base || rd32(at) != kPoolOwn || rd32(at - 4) != 1u) return;
+    const int mb = env_int("GT5P_CMD_POOL_MB", 0);
+    if (mb > 0) {
+        s_pool_size = (uint32_t)(mb < 10 ? 10 : mb > 48 ? 48 : mb) << 20;
+        wr32(at, s_pool_size);
+        fprintf(stderr, "[cmd-pool] %u MB for a picture's drawing commands\n", s_pool_size >> 20);
+    }
+    if (env_int("GT5P_CMD_POOL_LOG", 0)) CloseHandle(CreateThread(nullptr, 0, cmd_pool_log, nullptr, 0, nullptr));
+}
+
 bool s_screens60 = true;
 } // namespace
 
@@ -287,9 +344,10 @@ void gt5p_guest_timing_install()
     s_screens60 = env_int("GT5P_GAME_30FPS", 0) == 0;
     s_fast = env_int("GT5P_FAST_LOAD", 4);
     s_fast = s_fast < 1 ? 1 : s_fast > 8 ? 8 : s_fast;
-    for (int i = LOGO_STEP; i < kAddrs; i++) s_native[i] = find(addr(i));
+    cmd_pool_install();
+    for (int i = LOGO_STEP; i < kFns; i++) s_native[i] = find(addr(i));
     bool all = true;
-    for (int i = NATIVES; i < kAddrs; i++) all = all && s_native[i];
+    for (int i = NATIVES; i < kFns; i++) all = all && s_native[i];
     if (all && s_fast > 1) {
         static const Fn hooks[kPolls] = { poll_hook<0>, poll_hook<1>, poll_hook<2>, poll_hook<3>, poll_hook<4>, poll_hook<5>, poll_hook<6> };
         for (int k = 0; k < kPolls; k++) ppu_register_function(addr(NATIVES + k), hooks[k]);
