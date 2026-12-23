@@ -15,7 +15,16 @@
  *   GT5P_CAR_REFLECTIONS  0/1     (default 1, draw cars in reflection pass)
  *   GT5P_SHADOW_DIST      10..100 (default 100, percent of sun shadow far dist)
  *   GT5P_SHADOW_CASCADES  -1..4   (default -1 = Auto; 0..4 caps splitCount)
+ *   GT5P_CAR_SHADOW_SIMPLE 0/1    (default 0, simplest car models in the sun shadow only)
+ *   GT5P_LIGHT_SHADOWS    -1..64  (default -1 = Auto; caps the extra lights that cast shadows)
+ *   GT5P_CROWD            0/1     (default 1, draw the spectators)
+ *   GT5P_WINDOW_FX        0/1     (default 1, rain and dirt particles on the cockpit glass)
+ *   GT5P_MIRROR           0/1     (default 1, the rear-view mirror of the bumper view)
  *   GT5P_LOD_PROBE        0/1     (default 0, diagnostic logging every 600 calls)
+ *
+ * Two layers: the player's settings (gt5p_lod_apply) and automatic detail's
+ * caps (gt5p_lod_set_caps, src/gt5p_autodetail.cpp). The game draws the lower
+ * detail of the two, so a cap never raises what the player has lowered.
  */
 
 struct Gt5pLodConfig {
@@ -26,6 +35,11 @@ struct Gt5pLodConfig {
     bool car_reflections = true;
     int  shadow_dist     = 100;  /* 10..100% */
     int  shadow_cascades = -1;   /* -1 = Auto, 0..4 */
+    bool car_shadow_simple = false; /* the cars' simplest models in the shadow pass */
+    int  light_shadows   = -1;   /* -1 = Auto, else at most this many */
+    bool crowd           = true;
+    bool window_fx       = true;
+    bool mirror          = true;
 };
 
 /* Discover LOD/environment targets in the loaded guest ELF and apply env/initial
@@ -35,5 +49,11 @@ void gt5p_lod_init(void);
 /* Live-update LOD settings (safe to call from the F1 settings UI thread mid-race). */
 void gt5p_lod_apply(const Gt5pLodConfig& cfg);
 
-/* Read back the currently active config. */
+/* Automatic detail's caps, over the player's settings. Defaults = no caps. */
+void gt5p_lod_set_caps(const Gt5pLodConfig& caps);
+
+/* Read back the player's settings, without the caps. */
 Gt5pLodConfig gt5p_lod_current(void);
+
+/* Car render calls so far (counted only while a car setting or cap is active). */
+unsigned gt5p_lod_car_draws(void);

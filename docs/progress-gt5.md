@@ -5,7 +5,7 @@
 - **Rule (`fif_wanted`).** `RSX_FRAMES_IN_FLIGHT` unset: overlap when ray tracing is on or the render height is above 1080, else the full wait as before. `2`: always (the old default). `1`: never. Checked each frame, as both settings change live. `[fif]` counts the skipped frames as "not wanted".
 - **Why not ray tracing alone.** In the runs of the entry below (01.04 Monza, no ray tracing, overlap on), the GPU was still drawing the frame before at this many of about 250 replay starts per report: 1080p 32 to 64, 1440p 124 to 162, 2160p 232 to 252. Replay takes about 13 ms and the GPU 5.0, 9.4 and 14.3 ms. **Estimate, not measured:** taking turns at 2160p would be about 27 ms a frame, against the 51.8 FPS seen. At 1080p little is lost.
 - **Correction.** The audit below says the texture and staging pools are safe under the overlap. They are not: `tex_upload_sweep()` ran before the release list of this bank was emptied, so a staging buffer it dropped could be freed at once while the frame before still copied from it. The other branch found this. Its fixes: the sweep after both lists (`RSX_TEX_SWEEP_LATE`), and the root signature in the multisampled depth copy (`RSX_DEPTH_COPY_SIG`). Both are now in this branch's runtime patch too.
-- **The hang so far:** 2 in 8 runs of one build (02.11 race start, 12 threads), 0 in 29 on later builds, 9 of those with the three fixes switched off. So none of the three is shown to be the cause. A repeat of the first build is running.
+- **The hang so far:** 2 in 18 race starts of one build (02.11, 12 threads; the last ten were clean), 0 in 29 on later builds, 9 of those with the three fixes switched off. So none of the three is shown to be the cause.
 
 **2026-12-24, player report "the resolution setting only scales the interface": not reproduced. The 3D scene follows it on both versions.**
 
@@ -106,6 +106,165 @@ One run each, i5-12400F + RTX 4060, MSAA 4x (the default), no upscaler, frame ra
 - **Change (runtime):** the game is told at most 1000 GB (`PS3_HDD_FREE_MAX_GB`; `0` = the real figure, as before). `PS3_HDD_FREE_TEST_GB=<n>` pretends the PC has n GB free, for tests.
 - **Refuted: a damaged `system.db`.** It holds news, GT TV and museum pages, no player progress. 02.11 started with 16 damaged versions (cut off at 12 points while being written, all zeros, a cut file, a damaged page, the file from 01.04) without a message, and built the file again. An empty file (0 bytes) gives another message, `[014]`, and the game deletes its system files.
 - **Dropped:** a repair that set `system.db` aside after the message.
+
+**2026-12-24, open: the GPU hung at a race start in 2 of 47 runs of 02.11, never in a release.** `DXGI_ERROR_DEVICE_HUNG`, within the first second of the race, on builds with `RSX_FRAMES_IN_FLIGHT=2` (0.8.1 waits for the GPU between frames). The breadcrumbs (`RSX_DRED=1`) show a page fault at 0x309BF1000, with one live and seven freed resources at that address. The cause is not known. Four real faults were found on the way and fixed; none is shown to be the cause:
+
+| Fault | Rollback |
+| --- | --- |
+| The depth copy of a multisampled scene was drawn with the shader interpreter's root signature when the draw before had used it (D3D12 error 201, seen with `D3D12_DBG=1` at every race start, while pipelines are still built) | `RSX_DEPTH_COPY_SIG=0` |
+| Unused texture staging was given up before the release list was emptied, so it could be freed while the frame before still copied from it. Not seen to happen in the 8 runs that logged it | `RSX_TEX_SWEEP_LATE=0` |
+| A wait inside a frame left the next frame fence at a value already reached | `RSX_FRAME_FENCE_NEW=0` |
+| The old font atlas was freed at once, although the other thread can bind one after the check that makes such a frame wait | none: it now goes through the release list |
+
+- **It is rare, not fixed.** Both hangs were in the first build tried, within 20 minutes of each other. The same exe then ran ten race starts without one (2 in 18 in all), and later builds 29, nine of them with the three switches above at `0`. So no change can be called the cure.
+- **Ruled out as the only cause:** the depth copy fault also happens without overlapping frames, and with the interpreter forced on for every draw a race ran through with the old code. The debug layer reports no resource freed while in use, and with the fix no error at all.
+- **New for the next one:** with `RSX_DRED=1` every texture, target and staging buffer has a name with the frame it was made and freed in, and the report lists the last 16 submissions. `D3D12_DBG=2` turns on GPU-based validation.
+
+**2026-12-24, 4 logical CPUs: four renderer fast paths are on there too, 42.7 to 48.6 FPS.** `RSX_PACKET_STATE`, `RSX_TS_HASH`, `RSX_IX_FAST` and `RSX_VCB_WB` were off with up to four CPUs because they had lost there. That was before the lanes shared the PPU cores; now they win. Rollback: set each to `0`.
+
+Crowded Monza, 4 cores / 4 threads (`GT5P_CPU_MASK=55`), 01.04, uncapped, full detail, alternating runs:
+
+| | FPS | Runs | CPU a frame, ms |
+| --- | --- | --- | --- |
+| as before | 42.7 | 42.4, 41.6, 42.8, 43.7, 42.8 | 84 |
+| **the four on** | **48.6** | 47.9, 48.7, 46.7, 49.3, 50.5 | 77 |
+| and `RSX_ASYNC_PREP=1` | 48.5 | 50.2, 44.0, 47.2, 50.9, 50.3 | 79 |
+| and `RSX_FRAMES_IN_FLIGHT=2` | 49.3 | 49.3, 49.2 | |
+| and all as on a big PC (`GT5P_FEW_CPUS=0`) | 47.0 | 47.4, 46.6 | |
+
+The last three show no further gain and stay off there.
+
+**2026-12-24, 02.11 gains more than 01.04: 29.2 to 46.0 FPS.** Crowded Monza (`monza_211`), 8 logical CPUs, AI driving, uncapped, automatic detail off, no PGO profile, one exe, two alternating runs each. "Before" is the old scheduling set back by switches: `PS3_HOST_AVOID_PPU=1 SPURS_LANE_RACE_FREE=none PS3_PPU_PRIO_LOW=lowest RSX_FP_BUILD_BUDGET_US=0 RSX_SELF_BOX=0 GT5P_W6_SPLIT=1`.
+
+| | FPS | p99, ms | Frames over 25 ms |
+| --- | --- | --- | --- |
+| before | 27.6, 30.7 | 68.6 | 228 |
+| now | 44.7, 47.3 | 37.4 | 115 |
+
+The first new run built its shader cache from nothing, and its race clock ran at 85%; the second at 98%.
+
+**2026-12-24, automatic detail starts where the last race settled (`gt5p_autodetail.txt` beside the settings; `GT5P_AUTO_DETAIL_START=0` for the old start at full detail).**
+
+- **Why:** the first seconds of a race are its heaviest, and until now each session's first race began them at full detail. The step 20 s into a race is kept and used for the next one, in the next session too. If it is lower than needed, races start one step higher each time.
+- **First race ever:** a guess by CPU count: step 5 with up to 4 logical CPUs, 3 with up to 8, else 0.
+- **Also fixed:** the step was not remembered when a 30 FPS replay came between the race and the menu. A race that starts part of the way down and does not get faster at the lowest step now gets all its detail back.
+- **Room on a small PC (4 cores, 4 threads, uncapped, one run each):** full detail 42.8 FPS and 86 ms CPU a frame, step 4 63.2 and 59, step 7 **106** and **35**.
+- **Crowded Monza capped at 60, first race of a session (one run each):**
+
+  | CPUs | From full detail | From the guess | CPU a frame, ms |
+  | --- | --- | --- | --- |
+  | 4 cores, 4 threads | 58.2 FPS, 11 frames over 25 ms | **59.5**, 8 | 58 to 52 |
+  | 4 cores, 8 threads | 59.0, 3 | **59.4**, 3 | 113 to 95 |
+  | 6 cores, 6 threads | 58.9 (earlier build) | **59.6**, 4 | 76 |
+
+- **Test:** `auto_detail.py`, with several sessions in a row.
+
+**2026-12-24, no gain: a shorter wait on the SPU clock (`SPU_DEC_WAIT_US=60 SPU_DEC_NAP_US=100`).** Polling the decrementer takes 5.6% of the CPU time on 4 cores / 4 threads and 2% on 6 cores. Two runs each: 41.5 against 42.1 FPS on 4 threads, 62.2 against 62.8 on 8 (warm runs).
+
+**2026-12-24, single slow frames in a player's first races: building the shader text of new pipelines is limited to 3 ms a frame (`RSX_FP_BUILD_BUDGET_US=3000`; `0` = no limit, as before).**
+
+- **What it was:** the first time a pipeline is needed, its shader text is built on the walker, even if the finished pipeline then comes from the cache. The fast lookup avoids that from the second session on. In the first one, tens of new pipelines can fall into one frame.
+- **Now:** over the limit, the rest waits for the next frame and the draw uses the general shader (`RSX_FP_INTERP`), which gives the same picture. Draws it cannot stand in for are never put off, nor are small one-time pictures outside a race. The `[fast-lookup]` line shows how many were put off.
+- **Crowded Monza, 8 logical CPUs, uncapped, empty lookup table, one run each:** 59.6 FPS, p99 28.1 ms, 25 frames over 25 ms, worst 39 ms, against 56.6, 35.2, 60 and 82 ms without the limit.
+
+**2026-12-24, the game's frame thread runs above normal (`PS3_PPU_PRIO_LOW=above`; `lowest` = as in 0.8.1).**
+
+- **Why:** since the lanes share its two cores (`PS3_HOST_AVOID_PPU=0`), a thread at the lowest level can wait behind all of them. In the one race that froze for 1.0 s, a call that only sets this thread's own priority took 492 ms. That this was the cause of the freeze is likely, not proven: it did not come back in three 5-minute races with the old level either (59 to 60 FPS in every 10 s, capped).
+- **Crowded Monza, 8 logical CPUs, uncapped, three alternating runs each:**
+
+  | Level | FPS | p99, ms | Frames over 25 ms |
+  | --- | --- | --- | --- |
+  | lowest | 60.7 (61.5, 63.3, 57.2) | 29.3 | 25 |
+  | normal | 62.2 | 26.1 | 15 |
+  | **above** | **62.8** (63.0, 62.4, 63.0) | **25.8** | 12 |
+
+  12 logical CPUs, one run each: 78.9, 77.8, 78.7.
+
+**2026-12-24, tried and not kept: the bumper view's mirror drawn every second frame, its last picture repeated in between.** The picture was right, but the gain small: the game still drew it in nearly 60% of the frames, and heavy and light frames took turns. 8 logical CPUs, uncapped, two runs each:
+
+| Mirror | FPS | p99, ms | Frames over 25 ms | CPU a frame, ms |
+| --- | --- | --- | --- | --- |
+| every frame | 63.7 | 26.2 | 14 | 114.5 |
+| every second frame | 65.9 | 26.5 | 22 | 110.9 |
+| none (`GT5P_MIRROR=0`) | **72.5** | **22.5** | 1 | 101.0 |
+
+So the mirror costs 12% of the CPU time and removing it gives 14% more FPS (24% in the older build).
+
+**2026-12-24, crowded Monza capped at 60 with automatic detail, after the lane fix (one run each, AI driving, no PGO refresh).**
+
+| CPUs | FPS over the race's first 20 s | Before the lane fix | Detail step at the end |
+| --- | --- | --- | --- |
+| 6 cores, 12 threads | 59.5, 59.6 | 57.9 (full detail) | 1 to 2 of 7 |
+| 6 cores, 6 threads | 58.9 | 59.1 | 4 |
+| 4 cores, 4 threads | 58.6 | 57.3 | 7 |
+| 4 cores, 8 threads | 59 outside one freeze | 58.4 | 4 |
+
+The start is the heaviest part; from about 10 s on all of them hold 59 to 60. The 4 core / 8 thread run froze once for 1.0 s, waiting on the car geometry lanes (W4). Not explained yet; seen in 1 of about 75 races.
+
+**2026-12-24, what the graphics card really has to do: 2.5 ms a frame, not 3.8; smaller self copies (`RSX_SELF_BOX`, on; `=0` copies the whole target).**
+
+- **The "gpu" number was misleading:** with `RSX_REPLAY_SPLIT` (on) a frame goes to the card in two parts, and the time the card waits for the second part counts as GPU time. Crowded Monza, 720p with 4x MSAA, RTX 4060: 3.8 to 4.0 ms with the split, **2.46 ms** without. `RSX_GPU_DRAWTIME=1` now also lists the gaps between draws with their reason.
+- **Self copies:** a draw that samples the target it draws to needs a copy first. It now copies only the part the draw can sample, plus 8 pixels. Only for unscaled targets with one sample. Gaps before these draws: about 0.45 to 0.25 ms a frame. Test: `self_read_share.py`.
+- **Picture:** the same at the same spot with `RSX_SELF_BOX` 1 and 0 (Monza, bumper view, with the mirror).
+- **Built-in graphics (shared memory):** per-frame buffers are read where the processor wrote them, without a second copy in "video memory". `RSX_VRAM_FRAME=1` makes the copies anyway. Not tried on such a PC: there is none here.
+- **No gain, not kept:** one barrier for a batch of reflection cube faces (3.72 against 3.76 ms); telling the game sooner that the card is done (`PS3_USLEEP_GCM_WAKE=1`: 70.5 FPS on 12 threads, 62.5 against 61.8 on 8).
+
+**2026-12-24, uneven race frames: the lanes that start the next frame's scene were pinned behind the replay thread (`SPURS_LANE_RACE_FREE`, `0,1,6` by default; `none` for the old placement).**
+
+- **What it looked like:** in heavy stretches slow and fast frames took turns (27 ms, 11 ms, 24 ms, 14 ms). A recording shows one of the two doing the scene work (W6) of both frames and the other nearly none.
+- **Cause:** in a race the lanes of workloads 0 and 1 were pinned to one logical CPU each, a rule from Prologue, where those were the render lists. In GT5 one lane of workload 1 starts the next frame's W6. In the frame looked at it was dispatched at 3.0 ms and began at 15.65 ms, 7 us after the replay thread ended, with 12 logical CPUs in the PC. The scene build that should overlap the frame before ran after it.
+- **Now:** lanes of workloads 0, 1 and 6 run above normal on any CPU in a race. Menus keep their pins.
+- **Speed (crowded Monza, uncapped, full detail, one run each):**
+
+  | CPUs | Lanes | FPS | p99, ms | Frames over 25 ms |
+  | --- | --- | --- | --- | --- |
+  | 6 cores, 12 threads | pinned | 75.2 | 26.2 | 8 |
+  | | `0,1` free | 77.0 | 26.0 | 12 |
+  | | `0,1,6` free | **77.2** | **23.6** | 4 |
+  | 4 cores, 8 threads | pinned | 62.4 | 28.4 | 22 |
+  | | `0,1` free | 62.6 | 26.6 | 15 |
+  | | `0,1,6` free | **63.6** | **25.6** | 12 |
+
+- **No gain:** guest threads on every CPU (`PS3_PPU_CORES=FFF` / `FF`): 75.5 and 62.9.
+- **Correction:** the test "W4 lanes above normal, 58.2" in the entry below changed nothing. The pin code set those lanes back to normal at their first run. So 58.2 against 60 is only the spread between runs. `SPURS_LANE_RACE_FREE` works for any workload.
+
+**2026-12-23, the two cores kept for the game's own threads cost up to a third of the frame rate: now shared (`PS3_HOST_AVOID_PPU`, 0 by default; `=1` for the old split).**
+
+- **What was wrong:** guest PPU threads are pinned to two physical cores, both hardware threads of each (`PS3_PPU_CORES=topo-ht`). With `GT5P_W6_SPLIT` on, the lanes, walker and replay were kept off those cores. They need only about 10 ms of CPU a frame, so four logical CPUs sat mostly idle. On 4 cores / 8 threads everything else shared the other four.
+- **How it showed:** a frame recording (`GT5P_FRAMEREC`) with `GT5P_CPU_MASK=FF`: only 5 of 8 CPUs busy, yet W4 lanes started 3 to 8 ms after they were released, and the walker saw a frame's commands 5.1 ms after the game posted them (1.0 ms on 12 threads).
+- **Speed:** crowded Monza, 01.04, AI driving, uncapped, automatic detail off, full detail, one run each:
+
+  | CPUs | Before | Shared cores | Shared, three W6 lanes | p99, ms |
+  | --- | --- | --- | --- | --- |
+  | 4 cores, 8 threads (`GT5P_CPU_MASK=FF`) | 41.7 to 43.4 FPS | 59.6 | **63.1** (next build 59.9, 60.8) | 43 to 26-29 |
+  | 6 cores, 12 threads | 61.7, 65.6 | | **71.4, 75.0** | 27-34 to 25-26 |
+
+  CPU time a frame is the same, so this is idle time put to use. `GT5P_W6_SPLIT=3` now starts at 6 logical CPUs (was 10).
+- **No further gain on 8 threads (one run each, base 59.9 and 60.8):** W4 lanes above normal (`SPURS_LANE_PRIO_WIDS=4`) 58.2, no pinned lanes for workloads 0 and 1 60.7, four W6 lanes 60.8. All eight CPUs are busy: only less work per frame helps from here.
+- **Why the older result differed:** on 2026-12-13 `=0` looked like no gain on 12 threads, measured only together with a whole core kept for the walker.
+
+**2026-12-24, automatic detail: on by default with a settings file, and it no longer gives up before the race.**
+
+- **Fault found in the first capped race (4 cores / 8 threads, 56.3 FPS):** the page before a race shows the track at a fixed 30 FPS. Automatic detail took that for a slow race, went through four steps, "none helped", and then changed nothing for 90 s, so the race ran without it. It now skips screens where the game itself gives a frame more than one refresh (application object +0x1C).
+- **Steps:** the rear-view mirror of the bumper view goes at step 6 (24% more FPS on 8 threads, measured with `GT5P_MIRROR=0`); car shadows only at the last step, 7.
+- **First start on built-in graphics:** the "Low-end PC" settings are applied once (720p, no MSAA, 4x anisotropic filtering). `GT5P_WEAK_PC=0|1` overrides the check. Not tried on such a PC.
+- **Test:** `auto_detail.py`, with the 30 FPS page and a slow race after it.
+
+**2026-12-24, optional compile cache for builds (`scripts/get_ccache.py`, ccache 4.14.4; `-DGT5P_CCACHE=OFF` turns it off).** With every object file deleted, a 01.04 build took 280 of 283 files from the cache: under 3 minutes with linking and staging, against about 6. ccache cannot handle the dependency flags CMake gives clang-cl (`-clang:-MD`), so these builds use `/showIncludes`. PGO profiles count as part of the input. Release and instrumented builds do not use it. A hit from a second checkout was not tried.
+
+**2026-12-23, tried and not kept (same scene).**
+
+- **Waking the walker as soon as the game moves `put`:** 59.9 with, 60.8 without. The late start was missing CPU time, not the 1 ms poll.
+- **Telling the game early that the frame is drawn, to overlap more:** not built. The frame loop (0x009AE104) already overlaps: it submits frame N, builds N+1, then waits for N. SPU command memory has two halves, so an earlier signal would let N+2 overwrite what N is still read from.
+- **`rdch` compiled into the lifted SPU code:** lane time 64 to 68 ms a frame (the PGO profile no longer fits the changed functions). Removed.
+- **Lock-free event acknowledge and reservation removal in the SPU runtime:** about 3% less CPU, no FPS gain, and the only race in 93 recordings that stayed on the loading screen happened with it. Not shown to be the cause. Removed.
+
+**2026-12-23, the 04.00 disc (US XL Edition): looked into, not built.** Plan and evidence: [plan-disc-0400.md](plan-disc-0400.md).
+
+- The 02.00 disc we support is not the XL Edition, as the launcher says; it is an early 2011 pressing with 01.04.
+- The update packages only add to each other: 02.11's 21,664 files still come from 21 of the 22 packages, 133 of them (29.6 MB) only from the 01.04 package on the 02.00 disc. An XL disc has to supply those itself.
+- Sony's server still serves the BCUS98114 packages; there is no list for BCUS98394.
+- Open: what the 04.00 disc's own package holds. No disc here to check.
 
 **2026-12-23, review of gt5-recomp v0.1.255 to v1.0.1 and test builds 39 to 58 (MIT; `main` `049d822`, `test` `1d96646`). Read only, nothing built. They say most of their own speed figures were not measured in a race.**
 

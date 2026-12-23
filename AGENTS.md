@@ -101,7 +101,8 @@ Needs Visual Studio 2022 (C++), LLVM, CMake, Ninja and Python. Run Python as
    never overwrites an existing one. Do not edit or reset a runtime that
    another checkout uses.
 2. **Third-party files:** `scripts/get_dxc.py`, `get_ffmpeg.ps1`,
-   `get_sdl2.ps1`, `get_fidelityfx.py`, `get_smaa.py`.
+   `get_sdl2.ps1`, `get_fidelityfx.py`, `get_smaa.py`. Optional: `get_ccache.py`, a
+   compile cache shared by all checkouts (`-DGT5P_CCACHE=OFF`).
 3. **Build:**
 
    ```powershell
@@ -222,11 +223,14 @@ The source decides, not this table. Port defaults are the `defaults[]` table in
 
 | Switch | Default |
 | --- | --- |
-| `RSX_PACKET_STATE`, `RSX_TS_HASH`, `RSX_ASYNC_PREP` | On, except with few CPUs |
-| `RSX_IX_FAST`, `RSX_VCB_WB` | On, except with few CPUs |
+| `RSX_PACKET_STATE`, `RSX_TS_HASH`, `RSX_IX_FAST`, `RSX_VCB_WB` | On |
+| `RSX_ASYNC_PREP` | On, except with few CPUs |
 | `RSX_FRAMES_IN_FLIGHT` | Unset: replay overlaps the GPU's work on the frame before, with ray tracing on or above 1080p. `2` always, `1` never. 1 with few CPUs |
 | `GT5P_WALKER_CPUS` (the walker gets its own CPU) | The highest CPU, with 10 or more logical CPUs |
-| `GT5P_W6_SPLIT` | 3 lanes, with 10 or more logical CPUs |
+| `GT5P_W6_SPLIT` | 3 lanes, with 6 or more logical CPUs |
+| `SPURS_LANE_RACE_FREE` | `0,1,6`: in races these workloads' lanes run above normal on any CPU. `none`: 0 and 1 pinned |
+| `GT5P_AUTO_DETAIL` | On with a settings file: lowers detail step by step when a race misses its frame rate, and starts the next race at that step (`GT5P_AUTO_DETAIL_START`). Tests: set `0` |
+| `PS3_HOST_AVOID_PPU` | 0: SPU lanes, walker and replay may use the guest PPU threads' two cores |
 | `GT5P_NATIVE_W4_VM`, `GT5P_W4_VM_FMA`, `SPU_IB_DIRECT`, `SPU_WRCH_INLINE` | On |
 | `GT5P_FEW_CPUS` | On: guest thread priorities are not mapped with few CPUs |
 | `RSX_SHADER_COMPILER` | DXC (`fxc` to go back) |
@@ -252,7 +256,7 @@ Do not repeat these without a new reason. Details and numbers are in
 | --- | --- | --- |
 | Walker, vertices | `RSX_VP_REUSE`, `RSX_VRAW_BATCH`, `RSX_VCB_RANGE`, `RSX_VC_COMPACT`, `RSX_VC_WW`, `RSX_VTXCACHE_WRITE_WATCH`, `GCM_2D_DRAIN_EFFECTS` | No gain, or slower |
 | Shaders | `RSX_SHADER_TIER`, `RSX_SHADER_WORKERS_RACE=auto`, `RSX_PSO_SEED_EARLY` and `_GATE` in a race, `RSX_MV_KEEP_BLEND` | No gain; keep-blend made slow builds worse |
-| Scheduling | `GT5P_W6_REENTER`, `GT5P_WALKER_PRIO`, thread priority changes for `9qstY`, completion wake (`GT5P_CWAKE`), `RSX_PREP_SPIN`, `RSX_REPLAY_PARTS` | Race clock lost, or no gain shown |
+| Scheduling | `GT5P_W6_REENTER`, `GT5P_WALKER_PRIO`, thread priority changes for `9qstY`, completion wake (`GT5P_CWAKE`), the mirror every second frame, `RSX_PREP_SPIN`, `RSX_REPLAY_PARTS` | Race clock lost, or no gain shown |
 | Native SPU work | `GT5P_NATIVE_SKIN`, `GT5P_CAR_BATCH`, `GT5P_NATIVE_GEOMETRY`, `GT5P_W4_IX`, live native W6 | Exact offline, no gain in the game or not proven safe |
 | SPU code | `GT5P_SPU_REGPROMO`, `SPU_LS_DIRECT`, `SPU_MFC_FASTCOPY`, `GT5P_SPU_FMA`, `SPU_GATE` | Slower, no gain, or rounding differs |
 | PPU | `GT5P_PPU_MEMMOVE`, `GT5P_NATIVE_FILL`, `GT5P_PGO_CG_SORT` | No FPS change, or slower |
@@ -282,7 +286,7 @@ workloads 4 to 6: car geometry, the stage feeding it, and scene processing.
 | --- | --- |
 | Findings, newest first | [progress-gt5.md](docs/progress-gt5.md) |
 | This file before 2026-12-19, and Prologue's log | [agents-history.md](docs/agents-history.md), [progress.md](docs/progress.md) |
-| Setup, 2.11, mods, RecompLauncher | [setup.md](docs/setup.md), [setup-v211.md](docs/setup-v211.md), [recomplauncher.md](docs/recomplauncher.md) |
+| Setup, 2.11, mods, RecompLauncher | [setup.md](docs/setup.md), [plan-disc-0400.md](docs/plan-disc-0400.md), [setup-v211.md](docs/setup-v211.md), [recomplauncher.md](docs/recomplauncher.md) |
 | Shaders | [dxc.md](docs/dxc.md), [plan-0.6.3-shaders.md](docs/plan-0.6.3-shaders.md), [shader-precompile.md](docs/shader-precompile.md) |
 | Upscaling and display | [plan-fsr3-xess.md](docs/plan-fsr3-xess.md), [plan-dlss.md](docs/plan-dlss.md), [plan-ultrawide.md](docs/plan-ultrawide.md), [plan-vrr.md](docs/plan-vrr.md) |
 | Photorealistic ray tracing | [plan-photoreal-rt.md](docs/plan-photoreal-rt.md) |

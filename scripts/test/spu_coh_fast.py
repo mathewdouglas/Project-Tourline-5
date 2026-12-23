@@ -14,6 +14,7 @@ TEST_C = r"""
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <windows.h>
 #include "spu_coherency.h"
 
 static int s_wakes[32];
@@ -39,6 +40,13 @@ static uint32_t xorshift32(void) {
     uint32_t x = rng_state;
     x ^= x << 13; x ^= x >> 17; x ^= x << 5;
     return rng_state = x;
+}
+
+static DWORD WINAPI notifier(void* p) {
+    while (!*(volatile LONG*)p)
+        for (uint32_t k = 0; k < 8; k++) { const uint32_t ea = 0x45000000u + k * 128u;
+            spu_lockline_lock_ea(ea); spu_coh_notify_write(ea); spu_lockline_unlock_ea(ea); }
+    return 0;
 }
 
 int main(void) {
@@ -102,18 +110,39 @@ int main(void) {
     for (int i = 0; i < 32; i++) {
         int expect = (i >= 12 && i <= 15 && i != 13) ? 1 : 0;
         assert(s_wakes[i] == expect);
-        assert(ctxs[i].resv_valid == (expect ? 0 : 1));
+        /* has_resv: with striped locks the loss is kept in the line mirror */
+        assert(spu_coh_has_resv(&ctxs[i], ctxs[i].resv_ea) == (expect ? 0 : 1));
         assert((ctxs[i].event_status & SPU_EVENT_LR) == (expect ? SPU_EVENT_LR : 0u));
     }
     /* Notify slot 13 via notify_write (no exclusion) */
     spu_coh_notify_write(0x42000000u + 3u * 128u);
-    assert(s_wakes[13] == 1 && ctxs[13].resv_valid == 0);
+    assert(s_wakes[13] == 1 && !spu_coh_has_resv(&ctxs[13], ctxs[13].resv_ea));
     /* Notify unreserved line -> 0 wakes */
     spu_coh_notify_write(0x43000000u);
     for (int i = 0; i < 32; i++) {
         int expect = (i >= 12 && i <= 15) ? 1 : 0;
         assert(s_wakes[i] == expect);
     }
+
+    /* 5b. A context may be gone the moment unregister returns: two threads notify
+     * its lines while it registers and unregisters; none may touch it after. */
+    for (int i = 0; i < 32; i++) spu_coh_unregister(&ctxs[i]);
+    HANDLE th[2]; volatile LONG stop = 0;
+    for (int i = 0; i < 2; i++) th[i] = CreateThread(NULL, 0, notifier, (void*)&stop, 0, NULL);
+    static spu_context gone; unsigned hits = 0;
+    for (int t = 0; t < 400000; t++) {
+        const uint32_t ea = 0x45000000u + (uint32_t)(t & 7) * 128u;
+        memset(&gone.event_status, 0, sizeof gone.event_status);
+        gone.resv_valid = 1; gone.resv_ea = ea;
+        spu_coh_reserve(&gone, ea);
+        for (int k = 0; k < (t & 31); k++) _mm_pause();
+        spu_coh_unregister(&gone);
+        if (gone.event_status & SPU_EVENT_LR) hits++;
+        __atomic_store_n(&gone.event_status, 0x5A5A0000u, __ATOMIC_SEQ_CST);
+        for (int k = 0; k < 8; k++) { _mm_pause(); assert(gone.event_status == 0x5A5A0000u); }
+    }
+    stop = 1; WaitForMultipleObjects(2, th, TRUE, INFINITE);
+    assert(hits > 100);
 
     /* 6. Microbenchmark: 100,000 x 16 KB unreserved PUT span checks */
     volatile int sink = 0;
@@ -153,6 +182,6 @@ with tempfile.TemporaryDirectory(dir=root / "scratch") as td:
         encoding="ascii",
     )
     subprocess.run(["cmd", "/c", str(batch)], cwd=out, check=True)
-    for mir in ("1", "0"):
-        env = dict(os.environ, SPU_COH_MIRROR=mir)
+    for extra in ({}, {"SPU_COH_MIRROR": "0"}, {"SPU_COH_STRIPE": "0"}):
+        env = dict(os.environ, **extra)
         subprocess.run([str(out / "test_coh.exe")], env=env, check=True, timeout=20)

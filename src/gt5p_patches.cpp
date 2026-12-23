@@ -110,6 +110,8 @@ extern "C" void gt5p_patches_set_in_race(int in_race)
     unlock_fps_refresh();
 }
 
+extern "C" int gt5p_patches_in_race(void) { return s_unlock_fps_in_race; }
+
 static uint32_t read_be_u32(uint32_t ea)
 {
     if (!vm_base || ea < 0x10000u || ea > 0xFFFFFFFBu) return 0u;
@@ -131,6 +133,10 @@ static int unlock_fps_root_interval(void)
     const int iv = (int)read_be_u32(root + 0x1Cu);
     return (iv >= 1 && iv <= 4) ? iv : 1;
 }
+
+/* Screen refreshes the game itself gives each frame here: 1 in a race, 2 on its
+ * 30 fps screens, such as the page before a race with the track behind it. */
+extern "C" int gt5p_game_frame_interval(void) { return unlock_fps_root_interval(); }
 
 /* Unlock FPS real-time 3D scene dt hook (01.04 func_00185E20 @ 0x00185E44,
  * 02.11 func_001855A0 @ 0x001855CC): replaces hardcoded 1/59.94 s in fpr[1]

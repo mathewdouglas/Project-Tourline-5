@@ -52,29 +52,29 @@ int main(void)
     const int glass = self_can_share(0x01100000, 1);
     CHECK(glass && self_can_share(0x01100000, 0) && self_can_share(0, 1));
     /* three glass layers after one invalidate */
-    self_capture_at(1, 7, full, &sc, glass); self_capture_at(1, 7, full, &sc, glass); self_capture_at(1, 7, full, &sc, glass);
+    self_capture_at(1, 7, full, &sc, glass, NULL); self_capture_at(1, 7, full, &sc, glass, NULL); self_capture_at(1, 7, full, &sc, glass, NULL);
     CHECK(copies == (share ? 1 : 3));
     CHECK(s_self_shared == (share ? 2 : 0));
     /* the next car invalidates first */
-    copies = 0; self_capture_at(1, 8, full, &sc, glass); CHECK(copies == 1);
+    copies = 0; self_capture_at(1, 8, full, &sc, glass, NULL); CHECK(copies == 1);
     /* a mip level drawn after the one above it: another viewport */
     const float lvl[4] = {0, 0, 1720, 720};
-    copies = 0; self_capture_at(1, 8, lvl, &sc, glass); CHECK(copies == 1);
+    copies = 0; self_capture_at(1, 8, lvl, &sc, glass, NULL); CHECK(copies == 1);
     /* another scissor */
     const D3D12_RECT msc = {0, 0, 1376, 341};
-    copies = 0; self_capture_at(1, 8, lvl, &msc, glass); CHECK(copies == 1);
+    copies = 0; self_capture_at(1, 8, lvl, &msc, glass, NULL); CHECK(copies == 1);
     /* the snapshot was re-created */
     s_d3d.off_rt[1].self = &self2;
-    copies = 0; self_capture_at(1, 8, lvl, &msc, glass); CHECK(copies == 1);
+    copies = 0; self_capture_at(1, 8, lvl, &msc, glass, NULL); CHECK(copies == 1);
     /* a new replay starts empty */
     memset(s_self_last, 0, sizeof s_self_last);
-    copies = 0; self_capture_at(1, 8, lvl, &msc, glass); CHECK(copies == 1);
+    copies = 0; self_capture_at(1, 8, lvl, &msc, glass, NULL); CHECK(copies == 1);
     /* whole-target copies unless the experiment is on */
     CHECK(regions == (getenv("RSX_SELF_SCISSOR") ? 4 : 0));
     if (getenv("RSX_SELF_SCISSOR")) {
         CHECK(last_box.right == 1376 && last_box.bottom == 341);
         const float off[4] = {4000, 0, 100, 100};
-        copies = 0; self_capture_at(1, 9, off, &sc, glass); CHECK(copies == 0);   /* draws nothing */
+        copies = 0; self_capture_at(1, 9, off, &sc, glass, NULL); CHECK(copies == 0);   /* draws nothing */
     }
     /* TrackList: two filter quads ping-pong through one RT. Neither
      * consumes nor seeds a cached copy, even between compatible draws. */
@@ -83,13 +83,21 @@ int main(void)
     const float blur[4] = {0, 0, 1136, 268};
     const D3D12_RECT clip = {0, 0, 1136, 268};
     copies = 0;
-    self_capture_at(1, 42, blur, &clip, glass);
-    self_capture_at(1, 42, blur, &clip, filter);
-    self_capture_at(1, 42, blur, &clip, filter);
-    self_capture_at(1, 42, blur, &clip, glass);
+    self_capture_at(1, 42, blur, &clip, glass, NULL);
+    self_capture_at(1, 42, blur, &clip, filter, NULL);
+    self_capture_at(1, 42, blur, &clip, filter, NULL);
+    self_capture_at(1, 42, blur, &clip, glass, NULL);
     CHECK(copies == 4);
-    self_capture_at(1, 42, blur, &clip, glass);
+    self_capture_at(1, 42, blur, &clip, glass, NULL);
     CHECK(copies == (share ? 4 : 5));
+    /* RSX_SELF_BOX: a partial snapshot is always taken and never shared, and a whole one after it is too */
+    { const D3D12_BOX part = {0, 256, 0, 136, 392, 1};
+      copies = regions = 0;
+      self_capture_at(1, 43, lvl, &sc, glass, &part); self_capture_at(1, 43, lvl, &sc, glass, &part);
+      CHECK(copies == 2 && regions == 2 && last_box.top == 256 && last_box.bottom == 392);
+      self_capture_at(1, 43, lvl, &sc, glass, NULL); CHECK(copies == 3);
+      const LONG was = s_self_shared;
+      self_capture_at(1, 43, lvl, &sc, glass, &part); CHECK(copies == (share ? 3 : 4) && s_self_shared == was + (share ? 1 : 0)); }
     printf("ok copies shared=%ld\n", (long)s_self_shared);
     return 0;
 }
@@ -133,7 +141,7 @@ def test_wiring():
     assert "if (data & 1u) g_rsx_tex_inval++;" in inv
     rep = src[src.index("if (dr->tex_self && cur_rt >= 0) {"):][:2600]
     assert "self_can_share(dr->zeta_off, dr->blend)" in rep
-    assert rep.count("dr->inv_epoch, _svp, &last_sc, share)") == 2
+    assert rep.count("dr->inv_epoch, _svp, &last_sc, share,") == 2 and rep.count("self_src_box(dr, ") == 2
     assert "want |= 1u << ((dr->self_tgt >> (2 * _u)) & 3u);" in rep
     assert "memset(s_self_last, 0, sizeof s_self_last);" in src
     cap = src[src.index("static void off_rt_self_capture_box(int slot, const D3D12_BOX* box)\n{"):][:2400]

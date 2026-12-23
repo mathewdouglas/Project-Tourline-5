@@ -21,6 +21,7 @@ HEAD = r'''
 #include <stdlib.h>
 #include <stdint.h>
 #include <string.h>
+#include <thread>
 typedef uint32_t u32;
 '''
 
@@ -28,6 +29,7 @@ typedef uint32_t u32;
 def lane_source():
     s = (ROOT / 'scratch/runtime/libs/spurs/cellSpurs.c').read_text()
     helper = s[s.index('volatile DWORD_PTR g_spurs_lane_allowed_mask'):s.index('static DWORD WINAPI spurs_pm_worker')]
+    helper += s[s.index('static unsigned spurs_lane_race_free(void)'):s.index('struct spurs_pool_slot {')]
     pool = s[s.index('static DWORD WINAPI spurs_pool_lane'):]
     startup = pool[pool.index('    { const char* e = getenv("SPURS_LANE_CPUS")'):pool.index('    for (;;) {')]
     wake = pool[pool.index('        { static int pab = -1;'):pool.index('        /* SPURS_LANE_CYC=1:')]
@@ -98,6 +100,13 @@ int main(int argc,char** argv) {
         g_spurs_race_scope=1;wake(4,0);CHECK(mask==free_mask);CHECK(prio==THREAD_PRIORITY_NORMAL);
         wake(0,0);CHECK(mask==1);
         g_spurs_race_scope=0;wake(0,0);CHECK(mask==free_mask);
+    } else if(!strcmp(mode,"race_free")) { /* SPURS_LANE_RACE_FREE: any CPU, above normal, in a race only */
+        _putenv_s("SPURS_LANE_PIN_SCOPE","1");_putenv_s("SPURS_LANE_RACE_FREE","0,1,6");
+        g_spurs_race_scope=1;const int w[]={0,1,6};
+        for(int k=0;k<3;k++) {mask=4;prio=-99;std::thread([&]{wake(w[k],0);}).join();CHECK(mask==0xFC3);CHECK(prio==THREAD_PRIORITY_ABOVE_NORMAL);}
+        wake(4,0);CHECK(mask==0xFC3);CHECK(prio==THREAD_PRIORITY_NORMAL);
+        g_spurs_race_scope=0;wake(0,0);CHECK(mask==0xFC3);CHECK(prio==THREAD_PRIORITY_NORMAL);
+        wake(4,0);CHECK(mask==1);CHECK(prio==THREAD_PRIORITY_ABOVE_NORMAL);
     } else if(!strcmp(mode,"late")) { /* a lane that woke before the ceiling was published comes under it at its next wake */
         _putenv_s("SPURS_LANE_PIN_SCOPE","1");g_spurs_lane_allowed_mask=0;g_spurs_race_scope=1;
         wake(6,0);CHECK(mask==0xFFF);g_spurs_lane_allowed_mask=0xFC3;wake(6,0);CHECK(mask==0xFC3);
@@ -137,7 +146,7 @@ def port_source():
     main = (ROOT / 'src/main.cpp').read_text(encoding='utf-8')
     assert main.index('ppu_thread_register_main()') < main.index('    gt5p_start_present_thread();')
     return HEAD + r'''
-extern "C" {void (*g_spurs_lane_start_hook)(void); volatile DWORD_PTR g_spurs_lane_allowed_mask;}
+extern "C" {void (*g_spurs_lane_start_hook)(void); volatile DWORD_PTR g_spurs_lane_allowed_mask, g_rsx_replay_allowed_mask;}
 static DWORD_PTR guest=0x3C, process_cpus=0xFFF, set_to; static int sampled;
 static BOOL fake_process(HANDLE,PDWORD_PTR p,PDWORD_PTR q) {*p=*q=process_cpus;return TRUE;}
 static DWORD_PTR fake_set(HANDLE,DWORD_PTR m) {set_to=m;return 1;}
@@ -148,7 +157,8 @@ extern "C" DWORD_PTR ppu_sched_mask(void) {return guest;}
 #define CHECK(x) do {if(!(x)) {fprintf(stderr,"FAIL line %d: %s\n",__LINE__,#x);return 1;}}while(0)
 int main(int argc,char** argv) {
     CHECK(argc==2);const char* mode=argv[1];DWORD_PTR want=0;
-    if(!strcmp(mode,"unset")) {}
+    if(!strcmp(mode,"unset")) want=0xFC3; /* follows GT5P_W6_SPLIT, which is on when unset */
+    else if(!strcmp(mode,"split0")) _putenv_s("GT5P_W6_SPLIT","0");
     else if(!strcmp(mode,"zero")) _putenv_s("PS3_HOST_AVOID_PPU","0");
     else if(!strcmp(mode,"on")) {_putenv_s("PS3_HOST_AVOID_PPU","1");want=0xFC3;}
     else if(!strcmp(mode,"restricted")) {_putenv_s("PS3_HOST_AVOID_PPU","1");process_cpus=0x55;guest=0x14;want=0x41;}
@@ -156,7 +166,7 @@ int main(int argc,char** argv) {
     else if(!strcmp(mode,"unpinned")) {_putenv_s("PS3_HOST_AVOID_PPU","1");guest=0;want=0xFFC;}
     else return 2;
     host_avoid_publish();
-    CHECK(g_spurs_lane_allowed_mask==want);CHECK((g_spurs_lane_start_hook!=0)==(want!=0));
+    CHECK(g_spurs_lane_allowed_mask==want);CHECK(g_rsx_replay_allowed_mask==want);CHECK((g_spurs_lane_start_hook!=0)==(want!=0));
     if(want) {g_spurs_lane_start_hook();CHECK(set_to==want);CHECK(!sampled);s_sampler_lanes=1;g_spurs_lane_start_hook();CHECK(sampled==1);}
     guest=1;CHECK(host_avoid_mask()==want); /* decided once */
     printf("PASS port %s\n",mode);return 0;
@@ -165,8 +175,8 @@ int main(int argc,char** argv) {
 
 
 def main():
-    cases = ('masks', 'scope', 'off', 'failure', 'late', 'explicit', 'static', 'ab1', 'ab3', 'device')
-    port = ('unset', 'zero', 'on', 'restricted', 'covered', 'unpinned')
+    cases = ('masks', 'scope', 'off', 'failure', 'race_free', 'late', 'explicit', 'static', 'ab1', 'ab3', 'device')
+    port = ('unset', 'split0', 'zero', 'on', 'restricted', 'covered', 'unpinned')
     with tempfile.TemporaryDirectory(prefix='host-avoid-') as tmp:
         p = pathlib.Path(tmp)
         (p / 'lane.cpp').write_text(lane_source())

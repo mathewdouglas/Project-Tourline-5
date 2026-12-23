@@ -43,6 +43,7 @@
 #include "gt5p_dpi.h"
 #include "gt5p_lod.h"
 #include "gt5p_reflect.h"
+#include "gt5p_autodetail.h"
 
 /* The lifter's function table, defined in the generated sources. Declared here
  * rather than including generated/ppu_recomp.h: that header defines its own
@@ -914,11 +915,14 @@ static int locate_project_root(void)
  *   start-up (Phase 22). Must be set before the first runtime thread.
  * - PS3_PPU_CORES=topo-ht: separate physical cores, both hardware threads of
  *   each (Phases 91, 102). =3 old placement, =topo one thread per core.
- * - PS3_PPU_PRIO_LOW=lowest, GT5 only: the guest's lowest band (priority
- *   above 1001, where GT5 puts its frame thread at 2240) runs at LOWEST
+ * - PS3_PPU_PRIO_LOW=above, GT5 only: the guest's lowest band (priority
+ *   above 1001, where GT5 puts its frame thread at 2240) runs above normal
  *   instead of IDLE. At IDLE the frame thread got no CPU for 150-360 ms in
  *   the worst race frames while other programs and the shader builders ran
- *   (WPR trace, docs/progress-gt5.md). =idle the old level.
+ *   (WPR trace, docs/progress-gt5.md). LOWEST was enough while its two cores
+ *   were its own; now that the lanes share them it once got no CPU for
+ *   half a second (8 logical CPUs). =lowest the level of 0.8.1, =idle the
+ *   one before.
  *   PS3_PPU_PRIO_LOW_MAX=2240: only up to the frame thread's priority; the
  *   whole band (=0) cost about 1 FPS in quiet races.
  * - PS3_USLEEP_SKIP_LR: skip the title's frame-pacer sleep (Phase 106);
@@ -950,6 +954,10 @@ static int locate_project_root(void)
  * - SPURS_LANE_PIN_SCOPE=1, GT5 with race scope: outside races pin workload
  *   4's lanes (the car list's render pass) instead of 0 and 1 (GT5 Phase 46);
  *   =0 the fixed SPURS_LANE_CPU_WIDS set.
+ * - SPURS_LANE_RACE_FREE=0,1,6, GT5 with race scope: in a race the lanes of
+ *   workloads 0, 1 and 6 run above normal on any CPU (empty = 0 and 1 pinned, 6 at
+ *   normal, as before). They build the
+ *   next frame's scene, and pinned ones waited up to 14 ms for whatever held their CPU.
  * - SPURS_LANE_RETRY=0, GT5 only: a lane that finds no job leaves instead of
  *   sleeping 1 ms and retrying. The runtime's SPURS_LANE_JOIN (default on)
  *   sends lanes back while the ready count stands, as idle SPUs would; the
@@ -1027,26 +1035,28 @@ static void apply_env_defaults()
          * SPU branches and W6 in-TU IB/bisl tables jump straight to their target. */
         {"SPU_IB_DIRECT",        "1",                gt5 || few_cpus},
         /* 0.6.0 active render + SPU performance defaults (explicit =0 rolls back). */
-        {"RSX_PACKET_STATE",     "1",                gt5 && !few_cpus},
-        {"RSX_TS_HASH",          "1",                gt5 && !few_cpus},
+        {"RSX_PACKET_STATE",     "1",                gt5},
+        {"RSX_TS_HASH",          "1",                gt5},
         {"RSX_ASYNC_PREP",       "1",                gt5 && !few_cpus},
         {"RSX_ASYNC_PREP_PRIO",  "above",            gt5 && ncpu >= 10},
         {"RSX_ASYNC_PREP_CPUS",  prep_hex,           gt5 && ncpu >= 10 && prep_hex[0] != '\0'},
         {"GT5P_WALKER_CPUS",     walker_hex,         gt5 && ncpu >= 10 && walker_hex[0] != '\0'},
-        {"GT5P_W6_SPLIT",        "3",                gt5 && ncpu >= 10},
+        {"GT5P_W6_SPLIT",        "3",                gt5 && ncpu >= 6},
+        /* SPU lanes, the walker and replay may run on the guest PPU threads' two cores.
+         * Kept off them (=1), those four logical CPUs sat about 90% idle while the frame's SPU
+         * chain queued for the rest: crowded Monza, 4 cores / 8 threads 43 -> 60 FPS
+         * (63 with three W6 lanes), 6 / 12 threads 65 -> 71 (2026-12-23). */
+        {"PS3_HOST_AVOID_PPU",   "0",                gt5},
         {"GT5P_NATIVE_W4_VM",    "1",                gt5},
         {"GT5P_W4_VM_FMA",       "1",                gt5},
-        /* The paired renderer fast paths saved renderer CPU but regressed
-         * FPS/work per frame in both four-thread comparisons. Preserve the
-         * old paths on small process masks until the cause is understood.
-         * Explicit environment/settings values still win in the loop below. */
-        {"RSX_IX_FAST",          "0",                gt5 && ncpu > 0 && ncpu <= 4},
-        {"RSX_VCB_WB",           "0",                gt5 && ncpu > 0 && ncpu <= 4},
+        /* RSX_IX_FAST and RSX_VCB_WB (runtime, on) were off here with up to four CPUs, and the
+         * two above too: slower there before the lanes shared the PPU cores. Now all four
+         * together: 42.7 -> 48.6 FPS, five rounds at 4 cores / 4 threads (2026-12-24). */
         /* Frames in flight showed no gain on four CPUs (36.1 against 38.4 FPS, runs
          * from 34 to 42): the old wait stays there until that is settled. */
         {"RSX_FRAMES_IN_FLIGHT", "1",                gt5 && ncpu > 0 && ncpu <= 4},
         {"PS3_PPU_CORES",        "topo-ht",          true},
-        {"PS3_PPU_PRIO_LOW",     "lowest",           gt5},
+        {"PS3_PPU_PRIO_LOW",     "above",            gt5},
         {"PS3_PPU_PRIO_LOW_MAX", "2240",             gt5},
         {"PS3_USLEEP_SKIP_LR",   GT5P_PACER_LR,      pacer},
         {"PAD_MILESTONE_FILES",  GT5P_SCREEN_FILES,  race_scope},
@@ -1075,6 +1085,7 @@ static void apply_env_defaults()
         {"SPURS_LANE_PIN",       "2",                true},
         {"SPURS_LANE_STAGGER_MS", "0",               stagger},
         {"SPURS_LANE_PIN_SCOPE", "1",                gt5 && race_scope},
+        {"SPURS_LANE_RACE_FREE", "0,1,6",            gt5 && race_scope},
         {"SPURS_LANE_RETRY",     "0",                gt5},
         {"SPURS_SPU_KICK_WAKE",  "1",                gt5},
         {"SPURS_KEVLOG",         "4",                gt5},
@@ -1212,6 +1223,22 @@ int main(int argc, char* argv[])
     {
         const char* tr = getenv("GT5P_TIMER_RES");
         if (!tr || tr[0] != '0') timeBeginPeriod(1);
+    }
+
+    /* Windows 11 may run a program at reduced speed, and ignore the resolution
+     * above, while another window covers it or has the focus (a handheld's quick
+     * menu does that). Ask it not to. GT5P_POWER_THROTTLE=1 leaves it to Windows. */
+    {
+        const char* pt = getenv("GT5P_POWER_THROTTLE");
+        if (!pt || pt[0] != '1') {
+            PROCESS_POWER_THROTTLING_STATE s = {};
+            s.Version = PROCESS_POWER_THROTTLING_CURRENT_VERSION;
+            s.ControlMask = 0x1u | 0x4u;   /* execution speed, ignore timer resolution */
+            if (!SetProcessInformation(GetCurrentProcess(), ProcessPowerThrottling, &s, sizeof s)) {
+                s.ControlMask = 0x1u;      /* Windows 10 knows only the first */
+                SetProcessInformation(GetCurrentProcess(), ProcessPowerThrottling, &s, sizeof s);
+            }
+        }
     }
 
     /* A run that is killed, as the test scripts stop one, loses whatever is
@@ -1477,6 +1504,7 @@ int main(int argc, char* argv[])
     gt5p_spu_register_all();   /* after the ELF load: fingerprints the loaded image */
     gt5p_lod_init();           /* live LOD / shadow-pass hooks (neutral at default) */
     gt5p_reflect_init();       /* reflection cube faces per frame (all, by default) */
+    gt5p_autodetail_init(gt5p_settings_path().c_str());    /* hold the frame rate by lowering detail (off by default) */
     gt5p_audio_select_native(); /* before any SPU job or lookup cache can run */
 
     uint32_t entry_addr = (uint32_t)elf.func_addr;

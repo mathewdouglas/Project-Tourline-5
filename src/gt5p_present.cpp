@@ -967,6 +967,7 @@ extern "C" void gt5p_start_profview(void);
 extern "C" void gt5p_start_settings_ui(void);   /* F1 settings page: gt5p_settings_ui.cpp */
 extern "C" void gt5p_start_shader_indicator(void);   /* gt5p_shaderbusy.cpp */
 extern "C" void gt5p_start_fpshud(void);             /* gt5p_fpshud.cpp */
+extern "C" void gt5p_autodetail_frame(void);         /* gt5p_autodetail.cpp */
 extern "C" void gt5p_fpshud_frame(void);             /* gt5p_fpshud.cpp */
 extern "C" void gt5p_pv_frame(double fifo_total, double pres_total, double pump_total,
                              double vblank_total, double flip_total, double wait_total);
@@ -1032,6 +1033,7 @@ static unsigned flip_interval(void)
     }
     return (unsigned)v;
 }
+extern "C" int gt5p_flip_interval(void) { return (int)flip_interval(); }
 
 /* GT5 does not pace itself by flip completion (measured 2026-11-29: with only
  * the flip status held to every second vblank, Monza still presented 301
@@ -1332,6 +1334,7 @@ static DWORD WINAPI present_thread(LPVOID)
                 sim_prio_catchup_tick(s_vbl_total);
                 PROF_T(p_pres, backend_present()); p_pres_n++; p_pres_total++; log_frame();
                 gt5p_fpshud_frame();
+                gt5p_autodetail_frame();
                 gt5p_pv_frame(c_p_fifo, c_p_pres, c_p_pump, c_p_vbl, c_p_flip, c_p_wait);
                 gt5p_achievements_frame();
                 if (g_gt5p_game_speed > 1) gt5p_achievements_casual("speedhack");
@@ -1359,6 +1362,7 @@ static DWORD WINAPI present_thread(LPVOID)
                 sim_prio_catchup_tick(s_vbl_total);
                 PROF_T(p_pres, backend_present()); p_pres_n++; p_pres_total++; log_frame();
                 gt5p_fpshud_frame();
+                gt5p_autodetail_frame();
                 gt5p_pv_frame(c_p_fifo, c_p_pres, c_p_pump, c_p_vbl, c_p_flip, c_p_wait);
                 gt5p_achievements_frame();
                 if (g_gt5p_game_speed > 1) gt5p_achievements_casual("speedhack");

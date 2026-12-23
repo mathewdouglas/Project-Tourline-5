@@ -6,6 +6,9 @@ a private local profile; GT5P_PGO_AUTO=OFF keeps an unprofiled baseline.
     pgocc.py gen <dir>        <compiler> <args...>   IR instrumentation
     pgocc.py use <profdata>   <compiler> <args...>   optimise from a profile
 
+<compiler> may be ccache.exe and its KEY=VALUE settings before the compiler
+itself (cmake/LocalPGO.cmake).
+
 The profile flags go right after the compiler, so they are part of every
 command ninja hashes: a new profile path recompiles everything, and no CMake
 file carries them. CMake's own try_compile checks (CMakeScratch, CMakeTmp) run
@@ -66,7 +69,12 @@ def main() -> int:
     else:
         sys.stderr.write(f'pgocc.py: unknown mode {mode}\n')
         return 2
-    return subprocess.call(cmd[:1] + extra + cmd[1:])
+    n = 1
+    if os.path.basename(cmd[0]).lower() == 'ccache.exe':
+        while '=' in cmd[n]:
+            n += 1
+        n += 1
+    return subprocess.call(cmd[:n] + extra + cmd[n:])
 
 
 if __name__ == '__main__':

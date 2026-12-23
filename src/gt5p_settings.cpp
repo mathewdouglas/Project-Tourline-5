@@ -17,6 +17,8 @@
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#include <d3d12.h>
+#include <dxgi1_6.h>
 #endif
 
 /* toml++ reports parse errors through its result type instead of throwing,
@@ -43,7 +45,7 @@ const char* const kEnvNames[] = {
     "PAD_MODERN_CONTROLS", "PAD_TRIGGER_DEADZONE", "PAD_TRIGGER_CURVE", "PAD_ADAPTIVE_TRIGGERS", "PAD_ADAPTIVE_STRENGTH", "PAD_TRIGGER_RUMBLE", "PAD_SDL_RUMBLE",
     "PAD_RS_DPAD", "GT5P_SPEED_PAD", "GT5P_SPEED_KEY",
     "PAD_NO_SDL", "PAD_NO_KEYBOARD", "GT5P_MOUSE_POINTER", "PS3_VERBOSE",
-    "GT5P_VBLANK_HZ", "SPURS_LANE_PIN", "SPURS_JL_SPU3", "GT5P_FLIP_INTERVAL", "GT5P_LOW_END", "RSX_SHADER_ASYNC", "RSX_SHADER_WARMUP", "RSX_SHADER_WARMUP_STARTUP", "RSX_PSO_ASYNC", "RSX_RACE_PREWARM", "PAD_SKIP_MOVIE", "RSX_SHADER_INTERP",
+    "GT5P_VBLANK_HZ", "SPURS_LANE_PIN", "SPURS_JL_SPU3", "GT5P_FLIP_INTERVAL", "GT5P_LOW_END", "GT5P_AUTO_DETAIL", "RSX_SHADER_ASYNC", "RSX_SHADER_WARMUP", "RSX_SHADER_WARMUP_STARTUP", "RSX_PSO_ASYNC", "RSX_RACE_PREWARM", "PAD_SKIP_MOVIE", "RSX_SHADER_INTERP",
     "AUDIO_OUTPUT_CHANNELS", "PS3_USER_NAME", "PS3_SYSTEM_LANG", "GT5P_MOTION_BLUR", "GT5P_DEPTH_OF_FIELD",
     "GT5_PATCH_LOOSER_CHASE_CAMERA", "GT5_CHASE_CAM_DAMPER", "GT5_CHASE_CAM_MAX_ANGLE", "GT5_PATCH_UNLOCK_FPS", "GT5_PATCH_UNLOCK_EVENT_RULES",
     "GT5P_COCKPIT_FOV_MODE", "GT5P_COCKPIT_FOV_DEG", "GT5P_COCKPIT_FOV_ADD",
@@ -268,6 +270,8 @@ bool known_key(std::string_view section, std::string_view key)
         {"detail", "car_detail"}, {"detail", "track_detail"}, {"detail", "simplest_models"},
         {"detail", "car_shadows"}, {"detail", "car_reflections"},
         {"detail", "shadow_dist"}, {"detail", "shadow_cascades"},
+        {"detail", "car_shadow_simple"}, {"detail", "light_shadows"}, {"detail", "reflect_faces"},
+        {"detail", "crowd"}, {"detail", "window_fx"}, {"detail", "mirror"}, {"detail", "auto"},
         {"performance", "lane_cores"},   /* the old key (off by default then): read no more */
         {"debug", "verbose_log"},
         {"debug", "export_enabled"},
@@ -653,6 +657,13 @@ void parse_into(const toml::table& tbl, Gt5pSettings& s)
     read_bool(tbl["detail"]["car_reflections"], "detail.car_reflections", s.car_reflections);
     read_int_range(tbl["detail"]["shadow_dist"], "detail.shadow_dist", 10, 100, s.shadow_dist);
     read_int_range(tbl["detail"]["shadow_cascades"], "detail.shadow_cascades", -1, 4, s.shadow_cascades);
+    read_bool(tbl["detail"]["car_shadow_simple"], "detail.car_shadow_simple", s.car_shadow_simple);
+    read_int_range(tbl["detail"]["light_shadows"], "detail.light_shadows", -1, 8, s.light_shadows);
+    read_int_range(tbl["detail"]["reflect_faces"], "detail.reflect_faces", 1, 6, s.reflect_faces);
+    read_bool(tbl["detail"]["crowd"], "detail.crowd", s.crowd);
+    read_bool(tbl["detail"]["window_fx"], "detail.window_fx", s.window_fx);
+    read_bool(tbl["detail"]["mirror"], "detail.mirror", s.mirror);
+    read_bool(tbl["detail"]["auto"], "detail.auto", s.auto_detail);
     read_tristate(tbl["debug"]["verbose_log"], "debug.verbose_log", s.verbose_log);
     read_bool(tbl["debug"]["export_enabled"], "debug.export_enabled", s.debug_export);
 }
@@ -769,6 +780,13 @@ void apply_env(const Gt5pSettings& s)
     if (!s.car_reflections) set_default_env("GT5P_CAR_REFLECTIONS", "0");
     if (s.shadow_dist != 100) { snprintf(buf, sizeof buf, "%d", s.shadow_dist); set_default_env("GT5P_SHADOW_DIST", buf); }
     if (s.shadow_cascades >= 0) { snprintf(buf, sizeof buf, "%d", s.shadow_cascades); set_default_env("GT5P_SHADOW_CASCADES", buf); }
+    if (s.car_shadow_simple) set_default_env("GT5P_CAR_SHADOW_SIMPLE", "1");
+    if (s.light_shadows >= 0) { snprintf(buf, sizeof buf, "%d", s.light_shadows); set_default_env("GT5P_LIGHT_SHADOWS", buf); }
+    if (s.reflect_faces != 6) { snprintf(buf, sizeof buf, "%d", s.reflect_faces); set_default_env("GT5P_REFLECT_FACES", buf); }
+    if (!s.crowd) set_default_env("GT5P_CROWD", "0");
+    if (!s.window_fx) set_default_env("GT5P_WINDOW_FX", "0");
+    if (!s.mirror) set_default_env("GT5P_MIRROR", "0");
+    if (s.auto_detail) set_default_env("GT5P_AUTO_DETAIL", "1");   /* src/gt5p_autodetail.cpp; off without a settings file */
 }
 
 /* After apply_env: make the struct say what is actually in effect, so code
@@ -929,6 +947,13 @@ void reflect_env(Gt5pSettings& s)
     if (const char* e = getenv("GT5P_CAR_REFLECTIONS")) s.car_reflections = e[0] != '0';
     if (const char* e = getenv("GT5P_SHADOW_DIST")) { int v = atoi(e); s.shadow_dist = v < 10 ? 10 : v > 100 ? 100 : v; }
     if (const char* e = getenv("GT5P_SHADOW_CASCADES")) { int v = atoi(e); s.shadow_cascades = (v >= 0 && v <= 4) ? v : -1; }
+    if (const char* e = getenv("GT5P_CAR_SHADOW_SIMPLE")) s.car_shadow_simple = e[0] == '1';
+    if (const char* e = getenv("GT5P_LIGHT_SHADOWS")) { int v = atoi(e); s.light_shadows = (v >= 0 && v <= 8) ? v : -1; }
+    if (const char* e = getenv("GT5P_REFLECT_FACES")) { int v = atoi(e); s.reflect_faces = v < 1 ? 1 : v > 6 ? 6 : v; }
+    if (const char* e = getenv("GT5P_CROWD")) s.crowd = e[0] != '0';
+    if (const char* e = getenv("GT5P_WINDOW_FX")) s.window_fx = e[0] != '0';
+    if (const char* e = getenv("GT5P_MIRROR")) s.mirror = e[0] != '0';
+    if (const char* e = getenv("GT5P_AUTO_DETAIL")) s.auto_detail = e[0] == '1';
 }
 
 }  // namespace
@@ -1248,6 +1273,18 @@ bool gt5p_settings_save(const Gt5pSettings& s, const std::string& path)
          "car_reflections = " << (s.car_reflections ? "true" : "false") << "\n"
          "shadow_dist = " << s.shadow_dist << "\n"
          "shadow_cascades = " << s.shadow_cascades << "\n"
+         "# Simplest cars in the sun shadow only; extra lights that cast shadows (-1 = the\n"
+         "# game's); car reflection faces drawn a frame (6 = the game's); spectators;\n"
+         "# rain and dirt particles on the cockpit glass; the bumper view's mirror.\n"
+         "car_shadow_simple = " << (s.car_shadow_simple ? "true" : "false") << "\n"
+         "light_shadows = " << s.light_shadows << "\n"
+         "reflect_faces = " << s.reflect_faces << "\n"
+         "crowd = " << (s.crowd ? "true" : "false") << "\n"
+         "window_fx = " << (s.window_fx ? "true" : "false") << "\n"
+         "mirror = " << (s.mirror ? "true" : "false") << "\n"
+         "# Automatic: while a race misses its frame rate, lower the least visible detail\n"
+         "# step by step, and give it back when there is room. [GT5P_AUTO_DETAIL]\n"
+         "auto = " << (s.auto_detail ? "true" : "false") << "\n"
          "\n"
          "[debug]\n"
          "# Full runtime log: \"auto\" (off for all launch methods), true or false.\n"
@@ -1271,6 +1308,66 @@ static void apply_resolution_env(Gt5pSettings& s)
     }
 }
 
+void gt5p_settings_low_end(Gt5pSettings& s)
+{
+    s.low_end = true;
+    s.resolution = 720; s.msaa = 1; s.anisotropy = 4;
+    s.smooth_colour = false; s.frame_gen = 0;
+}
+
+/* True when the GPU the renderer picks (the first high-performance adapter) shares
+ * the system memory: a handheld, or a laptop or desktop without a graphics card.
+ * The DLLs are loaded here so that the tools that link this file need no D3D. */
+static bool built_in_graphics(std::string& name)
+{
+    bool uma = false;
+#ifdef _WIN32
+    HMODULE dxgi = LoadLibraryExA("dxgi.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+    HMODULE d3d = LoadLibraryExA("d3d12.dll", nullptr, LOAD_LIBRARY_SEARCH_DEFAULT_DIRS);
+    auto make = dxgi ? (HRESULT(WINAPI*)(REFIID, void**))GetProcAddress(dxgi, "CreateDXGIFactory1") : nullptr;
+    auto dev = d3d ? (PFN_D3D12_CREATE_DEVICE)GetProcAddress(d3d, "D3D12CreateDevice") : nullptr;
+    IDXGIFactory6* f = nullptr;
+    if (!make || !dev || FAILED(make(__uuidof(IDXGIFactory6), (void**)&f))) return false;
+    IDXGIAdapter1* a = nullptr;
+    for (UINT i = 0; f->EnumAdapterByGpuPreference(i, DXGI_GPU_PREFERENCE_HIGH_PERFORMANCE, __uuidof(IDXGIAdapter1), (void**)&a) == S_OK; i++) {
+        DXGI_ADAPTER_DESC1 d = {};
+        ID3D12Device* p = nullptr;
+        a->GetDesc1(&d);
+        const bool ok = !(d.Flags & DXGI_ADAPTER_FLAG_SOFTWARE) &&
+                        SUCCEEDED(dev(a, D3D_FEATURE_LEVEL_11_0, __uuidof(ID3D12Device), (void**)&p));
+        a->Release();
+        if (!ok) continue;
+        D3D12_FEATURE_DATA_ARCHITECTURE arch = {};
+        uma = SUCCEEDED(p->CheckFeatureSupport(D3D12_FEATURE_ARCHITECTURE, &arch, sizeof arch)) && arch.UMA;
+        p->Release();
+        char n[256] = "";
+        WideCharToMultiByte(CP_UTF8, 0, d.Description, -1, n, sizeof n, nullptr, nullptr);
+        name = n;
+        break;
+    }
+    f->Release();
+#else
+    (void)name;
+#endif
+    return uma;
+}
+
+/* Once per settings file, while it does not have a performance.low_end line yet (the
+ * launcher's first file has none): a PC with built-in graphics gets "Low-end PC". The
+ * file is then written whole, so the choice is the player's from there on.
+ * GT5P_WEAK_PC=0: never; =1: as if such a PC. */
+static bool first_start_profile(Gt5pSettings& s)
+{
+    const char* e = getenv("GT5P_WEAK_PC");
+    if ((e && *e == '0') || getenv("GT5P_LOW_END")) return false;
+    std::string gpu;
+    const bool weak = (e && *e == '1') || built_in_graphics(gpu);
+    printf("[settings] first start: graphics \"%s\"%s\n", gpu.c_str(),
+           weak ? ", built in: Low-end PC settings (F1 > SYSTEM changes them)" : "");
+    if (weak) gt5p_settings_low_end(s);
+    return true;
+}
+
 void gt5p_settings_load()
 {
     g_settings = Gt5pSettings{};
@@ -1292,6 +1389,7 @@ void gt5p_settings_load()
     g_path = to_utf8(path);
 
     if (!exists) {
+        first_start_profile(g_settings);
         if (gt5p_settings_save(g_settings, g_path))
             printf("[settings] wrote defaults to %s\n", g_path.c_str());
         else
@@ -1308,6 +1406,8 @@ void gt5p_settings_load()
                  std::string(err.description()) + " -- using defaults");
         } else {
             parse_into(res.table(), g_settings);
+            if (!res.table()["performance"]["low_end"] && first_start_profile(g_settings))
+                gt5p_settings_save(g_settings, g_path);
         }
     }
 
