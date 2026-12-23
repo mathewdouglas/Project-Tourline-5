@@ -43,6 +43,7 @@
 #include "gt5p_dpi.h"
 #include "gt5p_lod.h"
 #include "gt5p_reflect.h"
+#include "gt5p_autodetail.h"
 
 /* The lifter's function table, defined in the generated sources. Declared here
  * rather than including generated/ppu_recomp.h: that header defines its own
@@ -1475,6 +1476,7 @@ int main(int argc, char* argv[])
     gt5p_spu_register_all();   /* after the ELF load: fingerprints the loaded image */
     gt5p_lod_init();           /* live LOD / shadow-pass hooks (neutral at default) */
     gt5p_reflect_init();       /* reflection cube faces per frame (all, by default) */
+    gt5p_autodetail_init();    /* hold the frame rate by lowering detail (off by default) */
     gt5p_audio_select_native(); /* before any SPU job or lookup cache can run */
 
     uint32_t entry_addr = (uint32_t)elf.func_addr;

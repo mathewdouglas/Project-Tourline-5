@@ -9,6 +9,11 @@
  *    (and primary vtable slot) + parameter object's lod / lodEnv / shadowMap
  *    offsets
  *
+ *  - GTCourse::CrowdRenderObject's render, GTRender::CarGraphics::Impl::
+ *    WindowTextureRender's gate, addLight.enableShadowCount and the render
+ *    state's "roughest level" bit (how to find these four, and what each does,
+ *    comes from gt5-recomp's gt5_carlod.cpp, MIT: third_party_notices/)
+ *
  * When all settings are at their defaults (and GT5P_LOD_PROBE is off), no
  * guest OPDs are patched. Changing any setting live from the F1 menu updates
  * atomic parameters and patches/restores OPDs safely.
@@ -21,6 +26,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <mutex>
 
 #include "ppu_context.h"
 
@@ -320,6 +326,17 @@ int      s_env_count   = 0;
 uint32_t s_push_tail   = 0;
 uint32_t s_lod_off     = 0;
 
+/* Extra lights: offset of light.addLight.enableShadowCount in the parameter object. */
+uint32_t s_light_sc    = 0;
+/* Render state's "roughest level" bit: its byte and mask. */
+uint32_t s_rough_ea    = 0;
+uint8_t  s_rough_mask  = 0;
+/* Whole calls: the crowd's render, and the cockpit glass effect. */
+CarSlot  s_crowd       = {};
+CarSlot  s_window      = {};
+uint32_t s_win_gate    = 0;   /* outer gate byte from the Impl; 0 = none in this build */
+uint32_t s_win_mgr     = 0;   /* window manager pointer from the Impl; its byte +8 is the gate then */
+
 bool     s_inited      = false;
 bool     s_probe       = false;
 
@@ -331,6 +348,15 @@ std::atomic<int>  s_car_shadows{1};
 std::atomic<int>  s_car_reflections{1};
 std::atomic<int>  s_shadow_dist{100};
 std::atomic<int>  s_shadow_cascades{-1};
+std::atomic<int>  s_shadow_simple{0};
+std::atomic<int>  s_light_shadows{-1};
+std::atomic<int>  s_crowd_on{1};
+std::atomic<int>  s_window_on{1};
+std::atomic<unsigned> s_draws{0};
+
+/* The two layers behind the values above. */
+std::mutex    s_cfg_lock;
+Gt5pLodConfig s_player, s_caps;
 
 /* Last track LOD factor pushed into K, so car_render can cancel it out and
  * apply car_detail independently of track_detail. */
@@ -377,6 +403,7 @@ void car_render(int idx, ppu_context* ctx) {
                 s_track_detail.load(std::memory_order_relaxed));
     }
 
+    if (idx <= kCallWheels) s_draws.fetch_add(1, std::memory_order_relaxed);
     if (idx == kCallShadow  && !s_car_shadows.load(std::memory_order_relaxed))     return;
     if (idx == kCallReflect && !s_car_reflections.load(std::memory_order_relaxed)) return;
 
@@ -409,10 +436,47 @@ void car_render(int idx, ppu_context* ctx) {
         if (plausible(sf)) save32(sv, s_small_ea, fbits(sf * car_m));
     }
 
+    /* The simplest models, in this shadow layer only. */
+    bool rough_set = false;
+    if (idx == kCallShadow && s_rough_ea && s_shadow_simple.load(std::memory_order_relaxed)) {
+        const uint8_t b = rd8(s_rough_ea);
+        if (!(b & s_rough_mask)) { wr8(s_rough_ea, (uint8_t)(b | s_rough_mask)); rough_set = true; }
+    }
+
     s_car[idx].fn(ctx);
     drain_trampolines(ctx);
 
+    if (rough_set) wr8(s_rough_ea, (uint8_t)(rd8(s_rough_ea) & ~s_rough_mask));
     if (sv.n) restore_saved(sv);
+}
+
+void crowd_render(ppu_context* ctx) {
+    if (!s_crowd_on.load(std::memory_order_relaxed)) return;
+    s_crowd.fn(ctx);
+    drain_trampolines(ctx);
+}
+
+/* The call also binds the glass textures, so it always runs; only the gate of
+ * the particle jobs is cleared around it. */
+void window_render(ppu_context* ctx) {
+    uint32_t ea = 0;
+    if (!s_window_on.load(std::memory_order_relaxed)) {
+        auto ptr = [](uint32_t a) { return a >= kImageLo && a < 0xF0000000u && !(a & 3u); };
+        const uint32_t self = (uint32_t)ctx->gpr[3];
+        const uint32_t impl = ptr(self) ? rd32(self + 4u) : 0;
+        if (ptr(impl)) {
+            if (s_win_gate) ea = impl + s_win_gate;
+            else {
+                const uint32_t mgr = rd32(impl + s_win_mgr);
+                if (ptr(mgr)) ea = mgr + 8u;
+            }
+        }
+    }
+    const uint8_t was = ea ? rd8(ea) : 0;
+    if (was) wr8(ea, 0);
+    s_window.fn(ctx);
+    drain_trampolines(ctx);
+    if (was && rd8(ea) == 0) wr8(ea, was);
 }
 
 template <int I> void car_render_n(ppu_context* ctx) { car_render(I, ctx); }
@@ -470,6 +534,11 @@ void env_push(int idx, ppu_context* ctx) {
                 if (plausible(sf)) save32(sv, sh + 0x14u, fbits(sf * shad_m));
             }
         }
+        const int lights = s_light_shadows.load(std::memory_order_relaxed);
+        if (lights >= 0 && s_light_sc) {
+            const int32_t cur = (int32_t)rd32(param + s_light_sc);
+            if (cur > lights && cur <= 64) save32(sv, param + s_light_sc, (uint32_t)lights);
+        }
     }
 
     if (s.thunk_here) {
@@ -494,6 +563,77 @@ template <int I> void env_push_n(ppu_context* ctx) { env_push(I, ctx); }
 void (*const kEnvWraps[kEnvSlotsMax])(ppu_context*) = {
     env_push_n<0>, env_push_n<1>, env_push_n<2>, env_push_n<3>
 };
+
+/* The extra lights' push: soon after the lod push's tail, addi r3,rX,<light block>
+ * then a bl to code holding lwz r4,0x1B0(r31) (addLight.enableShadowCount). */
+void find_light_shadows() {
+    for (uint32_t ea = s_push_tail; ea < s_push_tail + 0x400u && !s_light_sc; ea += 4u) {
+        const uint32_t w = rd32(ea);
+        if ((w >> 26) != 14u || ((w >> 21) & 31u) != 3u || s16(w) < 0x80 || s16(w) >= 0x100) continue;
+        for (uint32_t q = 1; q <= 4; q++) {
+            const uint32_t t0 = bl_target(ea + 4u * q);
+            if (!t0) continue;
+            const uint32_t t = through_stub(t0);
+            for (uint32_t j = 0; j < 32 && in_image(t); j++)
+                if (rd32(t + 4u * j) == 0x809F01B0u) { s_light_sc = (uint32_t)s16(w) + 0x1B0u; break; }
+            break;
+        }
+    }
+}
+
+/* The model interpreters' level command: ld r0,0x30(rState); rldicl r9,r0,2,63
+ * (levels on); rldicl r0,r0,SH,63 (roughest). Every copy must name one bit. */
+void find_roughest_bit() {
+    if (!s_k_ea) return;
+    int sh = -1;
+    for (uint32_t ea = kImageLo; ea + 12u <= kImageHi; ea += 4u) {
+        if ((rd32(ea) & 0xFFE0FFFFu) != 0xE8000030u || rd32(ea + 4u) != 0x780917E0u) continue;
+        const uint32_t w = rd32(ea + 8u);
+        if ((w & 0xFFFF07FFu) != 0x780007E0u) continue;
+        const int v = (int)((w >> 11) & 31u);
+        if (sh >= 0 && v != sh) return;
+        sh = v;
+    }
+    if (sh < 1) return;
+    s_rough_ea   = s_k_ea - 0x14u + 0x30u + (uint32_t)((sh - 1) / 8);
+    s_rough_mask = (uint8_t)(0x80u >> ((sh - 1) % 8));
+}
+
+/* A class's render (vtable slot 0) whose descriptor only that vtable uses. */
+CarSlot find_render(const char* type) {
+    uint32_t vts[4] = {};
+    if (find_vtables(type, vts, 4) != 1) return {};
+    const uint32_t opd = rd32(vts[0] + 8u);
+    if (!in_image(opd) || !in_image(rd32(opd)) || count_words(opd) != 1) return {};
+    return CarSlot{opd, rd32(opd), lookup_lifted(rd32(opd)), false};
+}
+
+void find_skip_calls() {
+    CarSlot c = find_render("N8GTCourse17CrowdRenderObjectE");
+    if (c.fn) {
+        bool li = false, an = false;   /* tests its pass flags first: li r0,0x89; and r0,r3,r0 */
+        for (uint32_t k = 0; k < 40; k++) {
+            li |= rd32(c.orig_code + 4u * k) == 0x38000089u;
+            an |= rd32(c.orig_code + 4u * k) == 0x7C600038u;
+        }
+        if (li && an) { s_crowd = c; ppu_register_function(c.opd, crowd_render); }
+    }
+    c = find_render("N8GTRender11CarGraphics4Impl19WindowTextureRenderE");
+    if (!c.fn) return;
+    uint32_t at = 0, impl = 0;
+    for (uint32_t k = 0; k < 24 && !at; k++) {       /* lwz rImpl,4(r3) */
+        const uint32_t w = rd32(c.orig_code + 4u * k);
+        if ((w >> 26) == 32u && ((w >> 16) & 31u) == 3u && (w & 0xFFFFu) == 4u) { at = k + 1; impl = (w >> 21) & 31u; }
+    }
+    if (!at) return;
+    for (uint32_t k = at; k < at + 10u; k++) {
+        const uint32_t w = rd32(c.orig_code + 4u * k), d = w & 0xFFFFu;
+        if (((w >> 16) & 31u) != impl) continue;
+        if (!s_win_mgr  && k < at + 4u && (w >> 26) == 32u && d >= 0x40u && d <= 0x200u) s_win_mgr = d;
+        if (!s_win_gate && (w >> 26) == 34u && d >= 0x1000u && d <= 0x1400u) s_win_gate = d;
+    }
+    if (s_win_mgr || s_win_gate) { s_window = c; ppu_register_function(c.opd, window_render); }
+}
 
 void discover_targets() {
     /* 1. Car render vtables (slot 0). */
@@ -634,46 +774,73 @@ void discover_targets() {
         }
     }
 
+    if (s_push_tail) find_light_shadows();
+    find_roughest_bit();
+    find_skip_calls();
+
+    fprintf(stderr, "[lod] discovered: crowd=0x%08X window=0x%08X (gate 0x%X manager 0x%X) light-shadows=+0x%X roughest=0x%08X/%02X\n",
+            s_crowd.orig_code, s_window.orig_code, s_win_gate, s_win_mgr, s_light_sc, s_rough_ea, s_rough_mask);
     fprintf(stderr, "[lod] discovered: cars=%d/4 T=0x%08X K=0x%08X small=0x%08X env_slots=%d lod_off=0x%X\n",
             s_car_found, s_t_ea, s_k_ea, s_small_ea, s_env_count, s_lod_off);
 }
 
 int clamp_int(int v, int lo, int hi) { return v < lo ? lo : (v > hi ? hi : v); }
 
-void update_arms() {
-    const int  cd   = s_car_detail.load(std::memory_order_relaxed);
-    const int  td   = s_track_detail.load(std::memory_order_relaxed);
-    const int  rm   = s_simplest.load(std::memory_order_relaxed);
-    const int  cs   = s_car_shadows.load(std::memory_order_relaxed);
-    const int  cr   = s_car_reflections.load(std::memory_order_relaxed);
-    const int  sd   = s_shadow_dist.load(std::memory_order_relaxed);
-    const int  sc   = s_shadow_cascades.load(std::memory_order_relaxed);
+void arm(uint32_t opd, uint32_t code, bool& armed, bool want) {
+    if (!opd || want == armed) return;
+    wr32(opd, want ? opd : code);
+    armed = want;
+}
 
-    const bool need_env = s_probe || td != 100 || rm != 0 || sd != 100 || sc >= 0;
+/* Combine the two layers and point the descriptors that are needed at the
+ * wrappers. Under s_cfg_lock. */
+void refresh() {
+    const Gt5pLodConfig& p = s_player;
+    const Gt5pLodConfig& c = s_caps;
+    auto least = [](int a, int b) { return a < b ? a : b; };
+    auto cap   = [](int a, int b) { return a < 0 ? b : b < 0 ? a : a < b ? a : b; };   /* -1 = none */
+    const int  cd = c.car_detail   < 100 ? least(p.car_detail, c.car_detail)     : p.car_detail;
+    const int  td = c.track_detail < 100 ? least(p.track_detail, c.track_detail) : p.track_detail;
+    const int  sd = least(p.shadow_dist, c.shadow_dist);
+    const int  sc = cap(p.shadow_cascades, c.shadow_cascades);
+    const int  ls = cap(p.light_shadows, c.light_shadows);
+    const bool rm = p.simplest_models || c.simplest_models;
+    const bool cs = p.car_shadows && c.car_shadows;
+    const bool cr = p.car_reflections && c.car_reflections;
+    const bool ss = p.car_shadow_simple || c.car_shadow_simple;
+    const bool cw = p.crowd && c.crowd;
+    const bool wf = p.window_fx && c.window_fx;
+
+    s_car_detail.store(cd, std::memory_order_relaxed);
+    s_track_detail.store(td, std::memory_order_relaxed);
+    s_simplest.store(rm, std::memory_order_relaxed);
+    s_car_shadows.store(cs, std::memory_order_relaxed);
+    s_car_reflections.store(cr, std::memory_order_relaxed);
+    s_shadow_dist.store(sd, std::memory_order_relaxed);
+    s_shadow_cascades.store(sc, std::memory_order_relaxed);
+    s_shadow_simple.store(ss, std::memory_order_relaxed);
+    s_light_shadows.store(ls, std::memory_order_relaxed);
+    s_crowd_on.store(cw, std::memory_order_relaxed);
+    s_window_on.store(wf, std::memory_order_relaxed);
+    if (!s_inited) return;
+
+    const bool need_env = s_probe || td != 100 || rm || sd != 100 || sc >= 0 || ls >= 0;
     /* Cars also need wrapping whenever track_detail != 100 so they cancel out
      * the track factor and keep their own car_detail. */
-    const bool need_car = s_probe || cd != 100 || td != 100 || !cs || !cr;
+    const bool need_car = s_probe || cd != 100 || td != 100 || !cs || !cr || ss;
+    for (CarSlot& k : s_car) arm(k.opd, k.orig_code, k.armed, need_car);
+    for (int i = 0; i < s_env_count; i++) arm(s_env[i].opd, s_env[i].orig_code, s_env[i].armed, need_env);
+    arm(s_crowd.opd, s_crowd.orig_code, s_crowd.armed, !cw);
+    arm(s_window.opd, s_window.orig_code, s_window.armed, !wf);
+}
 
-    for (int i = 0; i < kCalls; i++) {
-        if (!s_car[i].opd) continue;
-        if (need_car && !s_car[i].armed) {
-            wr32(s_car[i].opd, s_car[i].opd);
-            s_car[i].armed = true;
-        } else if (!need_car && s_car[i].armed) {
-            wr32(s_car[i].opd, s_car[i].orig_code);
-            s_car[i].armed = false;
-        }
-    }
-    for (int i = 0; i < s_env_count; i++) {
-        if (!s_env[i].opd) continue;
-        if (need_env && !s_env[i].armed) {
-            wr32(s_env[i].opd, s_env[i].opd);
-            s_env[i].armed = true;
-        } else if (!need_env && s_env[i].armed) {
-            wr32(s_env[i].opd, s_env[i].orig_code);
-            s_env[i].armed = false;
-        }
-    }
+Gt5pLodConfig clamped(Gt5pLodConfig c) {
+    c.car_detail   = clamp_int(c.car_detail, 10, 400);
+    c.track_detail = clamp_int(c.track_detail, 10, 400);
+    c.shadow_dist  = clamp_int(c.shadow_dist, 10, 100);
+    if (c.shadow_cascades < 0 || c.shadow_cascades > 4) c.shadow_cascades = -1;
+    if (c.light_shadows < 0 || c.light_shadows > 64) c.light_shadows = -1;
+    return c;
 }
 
 Gt5pLodConfig read_env_config() {
@@ -688,6 +855,10 @@ Gt5pLodConfig read_env_config() {
         int v = atoi(e);
         c.shadow_cascades = (v >= 0 && v <= 4) ? v : -1;
     }
+    if (const char* e = getenv("GT5P_CAR_SHADOW_SIMPLE")) c.car_shadow_simple = (e[0] == '1');
+    if (const char* e = getenv("GT5P_LIGHT_SHADOWS"))     c.light_shadows     = atoi(e);
+    if (const char* e = getenv("GT5P_CROWD"))             c.crowd             = (e[0] != '0');
+    if (const char* e = getenv("GT5P_WINDOW_FX"))         c.window_fx         = (e[0] != '0');
     return c;
 }
 
@@ -703,25 +874,20 @@ void gt5p_lod_init(void) {
 }
 
 void gt5p_lod_apply(const Gt5pLodConfig& cfg) {
-    s_car_detail.store(clamp_int(cfg.car_detail, 10, 400), std::memory_order_relaxed);
-    s_track_detail.store(clamp_int(cfg.track_detail, 10, 400), std::memory_order_relaxed);
-    s_simplest.store(cfg.simplest_models ? 1 : 0, std::memory_order_relaxed);
-    s_car_shadows.store(cfg.car_shadows ? 1 : 0, std::memory_order_relaxed);
-    s_car_reflections.store(cfg.car_reflections ? 1 : 0, std::memory_order_relaxed);
-    s_shadow_dist.store(clamp_int(cfg.shadow_dist, 10, 100), std::memory_order_relaxed);
-    const int sc = (cfg.shadow_cascades >= 0 && cfg.shadow_cascades <= 4) ? cfg.shadow_cascades : -1;
-    s_shadow_cascades.store(sc, std::memory_order_relaxed);
-    if (s_inited) update_arms();
+    std::lock_guard<std::mutex> g(s_cfg_lock);
+    s_player = clamped(cfg);
+    refresh();
+}
+
+void gt5p_lod_set_caps(const Gt5pLodConfig& caps) {
+    std::lock_guard<std::mutex> g(s_cfg_lock);
+    s_caps = clamped(caps);
+    refresh();
 }
 
 Gt5pLodConfig gt5p_lod_current(void) {
-    Gt5pLodConfig c;
-    c.car_detail      = s_car_detail.load(std::memory_order_relaxed);
-    c.track_detail    = s_track_detail.load(std::memory_order_relaxed);
-    c.simplest_models = s_simplest.load(std::memory_order_relaxed) != 0;
-    c.car_shadows     = s_car_shadows.load(std::memory_order_relaxed) != 0;
-    c.car_reflections = s_car_reflections.load(std::memory_order_relaxed) != 0;
-    c.shadow_dist     = s_shadow_dist.load(std::memory_order_relaxed);
-    c.shadow_cascades = s_shadow_cascades.load(std::memory_order_relaxed);
-    return c;
+    std::lock_guard<std::mutex> g(s_cfg_lock);
+    return s_player;
 }
+
+unsigned gt5p_lod_car_draws(void) { return s_draws.load(std::memory_order_relaxed); }

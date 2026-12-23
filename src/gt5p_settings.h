@@ -119,6 +119,12 @@ struct Gt5pSettings {
     bool car_reflections = true;  /* draw cars in reflection pass (GT5P_CAR_REFLECTIONS) */
     int  shadow_dist     = 100; /* 10..100% sun shadow reach (GT5P_SHADOW_DIST) */
     int  shadow_cascades = -1;  /* -1 auto, 0..4 max cascades (GT5P_SHADOW_CASCADES) */
+    bool car_shadow_simple = false; /* simplest cars in the shadow pass (GT5P_CAR_SHADOW_SIMPLE) */
+    int  light_shadows   = -1;  /* -1 auto, 0..8 extra lights that cast shadows (GT5P_LIGHT_SHADOWS) */
+    int  reflect_faces   = 6;   /* car reflection cube faces drawn a frame, 1..6 (GT5P_REFLECT_FACES) */
+    bool crowd           = true;  /* spectators (GT5P_CROWD) */
+    bool window_fx       = true;  /* rain and dirt particles on the cockpit glass (GT5P_WINDOW_FX) */
+    bool auto_detail     = false; /* lower detail while a race misses its frame rate (GT5P_AUTO_DETAIL) */
 
     /* [debug] */
     int verbose_log = -1;       /* -1 auto (quiet), 0 off, 1 on */

@@ -429,6 +429,7 @@ add_executable(gt5p
     src/gt5p_mouse.cpp
     src/gt5p_garage_repair.cpp
     src/gt5p_lod.cpp
+    src/gt5p_autodetail.cpp
     src/gt5p_reflect.cpp
     src/gt5p_shaderbusy.cpp
     src/gt5p_disc_shaders.cpp

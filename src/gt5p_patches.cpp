@@ -110,6 +110,8 @@ extern "C" void gt5p_patches_set_in_race(int in_race)
     unlock_fps_refresh();
 }
 
+extern "C" int gt5p_patches_in_race(void) { return s_unlock_fps_in_race; }
+
 static uint32_t read_be_u32(uint32_t ea)
 {
     if (!vm_base || ea < 0x10000u || ea > 0xFFFFFFFBu) return 0u;

@@ -56,6 +56,8 @@ void gt5p_key_toast(const char* msg);  /* gt5p_shaderbusy.cpp */ }
 #include "gt5p_keymap.h"
 #include "gt5p_garage_repair.h"
 #include "gt5p_lod.h"
+#include "gt5p_reflect.h"
+#include "gt5p_autodetail.h"
 #include "pt5_restart.h"
 
 #pragma comment(lib, "msimg32.lib")   /* AlphaBlend */
@@ -188,6 +190,40 @@ const std::vector<Choice>& mod_choices()
 bool mods_available() { return pt5_restart::managed() && !mod_choices().empty(); }
 
 const std::vector<Choice> kOnOff = { {1, L"On"}, {0, L"Off"} };
+
+/* The detail rows set together. Game is the defaults of Gt5pSettings. */
+struct DetailPreset {
+    int car, track, shadow_dist, cascades, lights, faces;
+    bool simple_shadow, reflections, shadows, crowd, window_fx;
+};
+const DetailPreset kDetailPresets[] = {
+    { 100, 100, 100, -1, -1, 6, false, true,  true,  true,  true },
+    {  70, 100, 100, -1,  2, 2, true,  true,  true,  true,  true },
+    {  50,  60,  60,  2,  1, 1, true,  true,  true,  true,  false },
+    {  35,  35,  50,  2,  1, 1, true,  false, false, false, false },
+};
+int detail_preset_of(const Gt5pSettings& s)
+{
+    int i = 0;
+    for (const DetailPreset& p : kDetailPresets) {
+        if (!s.simplest_models && s.car_detail == p.car && s.track_detail == p.track &&
+            s.shadow_dist == p.shadow_dist && s.shadow_cascades == p.cascades && s.light_shadows == p.lights &&
+            s.reflect_faces == p.faces && s.car_shadow_simple == p.simple_shadow &&
+            s.car_reflections == p.reflections && s.car_shadows == p.shadows && s.crowd == p.crowd &&
+            s.window_fx == p.window_fx) return i;
+        i++;
+    }
+    return -1;
+}
+void detail_preset_set(Gt5pSettings& s, int v)
+{
+    const DetailPreset& p = kDetailPresets[v < 0 ? 0 : v];   /* past Custom comes Game again */
+    s.simplest_models = false;
+    s.car_detail = p.car; s.track_detail = p.track; s.shadow_dist = p.shadow_dist;
+    s.shadow_cascades = p.cascades; s.light_shadows = p.lights; s.reflect_faces = p.faces;
+    s.car_shadow_simple = p.simple_shadow; s.car_reflections = p.reflections; s.car_shadows = p.shadows;
+    s.crowd = p.crowd; s.window_fx = p.window_fx;
+}
 
 /* Keyboard bindings: one item per button, the value a virtual-key code. */
 template <int N> int key_get(const UiSettings& s) { return s.keys[N]; }
@@ -744,6 +780,21 @@ const std::vector<Item>& items()
           [](const UiSettings& s) { return s.depth_of_field ? 1 : 0; },
           [](UiSettings& s, int v) { s.depth_of_field = v != 0; },
           [](int v) { gt5p_patches_set_depth_of_field(v != 0); } },
+        { L"DETAIL", L"Automatic detail",
+          L"While a race cannot hold its frame rate, lowers the least visible detail step by step "
+          L"(far cars, shadows, reflections, crowd) and gives it back when there is room. Never "
+          L"raises what you set lower below. Applies live.",
+          "GT5P_AUTO_DETAIL", kOnOff,
+          [](const UiSettings& s) { return s.auto_detail ? 1 : 0; },
+          [](UiSettings& s, int v) { s.auto_detail = v != 0; },
+          [](int v) { gt5p_autodetail_enable(v != 0); } },
+        { L"DETAIL", L"Detail preset",
+          L"Sets the rows below together. Handheld is for a Steam Deck, ROG Ally or a four-core PC. "
+          L"Applies live.",
+          "GT5P_DETAIL_PRESET", { {0, L"Game"}, {1, L"Balanced"}, {2, L"Light"}, {3, L"Handheld"}, {-1, L"Custom"} },
+          [](const UiSettings& s) { return detail_preset_of(s); },
+          [](UiSettings& s, int v) { detail_preset_set(s, v); },
+          [](int) { /* pushed in set_value via gt5p_lod_apply */ } },
         { L"DETAIL", L"Car detail",
           L"Distance at which cars switch to simpler models (100% = game default). Lower values "
           L"(50%, 25%) cut CPU work in full-field races; higher values (200%, 400%) reduce pop-in. "
@@ -795,6 +846,39 @@ const std::vector<Item>& items()
           "GT5P_SHADOW_CASCADES", { {-1, L"Auto"}, {0, L"0 (Single)"}, {1, L"1"}, {2, L"2"}, {3, L"3"}, {4, L"4"} },
           [](const UiSettings& s) { return s.shadow_cascades; },
           [](UiSettings& s, int v) { s.shadow_cascades = v; },
+          [](int) { /* pushed in set_value via gt5p_lod_apply */ } },
+        { L"DETAIL", L"Simple cars in shadows",
+          L"Draws the cars' simplest models into the sun shadow map only; the cars themselves stay as "
+          L"they are. Hard to see, and saves work in full fields. Applies live.",
+          "GT5P_CAR_SHADOW_SIMPLE", kOnOff,
+          [](const UiSettings& s) { return s.car_shadow_simple ? 1 : 0; },
+          [](UiSettings& s, int v) { s.car_shadow_simple = v != 0; },
+          [](int) { /* pushed in set_value via gt5p_lod_apply */ } },
+        { L"DETAIL", L"Reflection refresh",
+          L"The cars' reflections are a cube of six pictures of the track. All six are redrawn every "
+          L"frame in the game; fewer a frame saves a lot of work and only lags a little. Applies live.",
+          "GT5P_REFLECT_FACES", { {6, L"6 a frame (Default)"}, {3, L"3 a frame"}, {2, L"2 a frame"}, {1, L"1 a frame"} },
+          [](const UiSettings& s) { return s.reflect_faces; },
+          [](UiSettings& s, int v) { s.reflect_faces = v; },
+          [](int) { /* pushed in set_value */ } },
+        { L"DETAIL", L"Light shadows",
+          L"How many of a track's extra lights (floodlights, headlights at night) cast shadows. "
+          L"Auto = game default. Applies live.",
+          "GT5P_LIGHT_SHADOWS", { {-1, L"Auto"}, {0, L"0"}, {1, L"1"}, {2, L"2"}, {4, L"4"} },
+          [](const UiSettings& s) { return s.light_shadows; },
+          [](UiSettings& s, int v) { s.light_shadows = v; },
+          [](int) { /* pushed in set_value via gt5p_lod_apply */ } },
+        { L"DETAIL", L"Crowd",
+          L"The spectators beside the track. Applies live.",
+          "GT5P_CROWD", kOnOff,
+          [](const UiSettings& s) { return s.crowd ? 1 : 0; },
+          [](UiSettings& s, int v) { s.crowd = v != 0; },
+          [](int) { /* pushed in set_value via gt5p_lod_apply */ } },
+        { L"DETAIL", L"Cockpit glass effects",
+          L"Rain drops and dirt running over the windows in the cockpit view. Applies live.",
+          "GT5P_WINDOW_FX", kOnOff,
+          [](const UiSettings& s) { return s.window_fx ? 1 : 0; },
+          [](UiSettings& s, int v) { s.window_fx = v != 0; },
           [](int) { /* pushed in set_value via gt5p_lod_apply */ } },
         { L"GAME", L"Cockpit FOV mode",
           L"Absolute sets the cockpit view's field of view itself, the same for every car (the "
@@ -1305,7 +1389,10 @@ void set_value(int id, int v)
         else if (it.env && (!strcmp(it.env, "GT5P_CAR_DETAIL") || !strcmp(it.env, "GT5P_TRACK_DETAIL") ||
                             !strcmp(it.env, "GT5P_SIMPLEST_MODELS") || !strcmp(it.env, "GT5P_CAR_SHADOWS") ||
                             !strcmp(it.env, "GT5P_CAR_REFLECTIONS") || !strcmp(it.env, "GT5P_SHADOW_DIST") ||
-                            !strcmp(it.env, "GT5P_SHADOW_CASCADES"))) {
+                            !strcmp(it.env, "GT5P_SHADOW_CASCADES") || !strcmp(it.env, "GT5P_DETAIL_PRESET") ||
+                            !strcmp(it.env, "GT5P_CAR_SHADOW_SIMPLE") || !strcmp(it.env, "GT5P_REFLECT_FACES") ||
+                            !strcmp(it.env, "GT5P_LIGHT_SHADOWS") || !strcmp(it.env, "GT5P_CROWD") ||
+                            !strcmp(it.env, "GT5P_WINDOW_FX"))) {
             Gt5pLodConfig lc;
             lc.car_detail      = s_edit.car_detail;
             lc.track_detail    = s_edit.track_detail;
@@ -1314,6 +1401,11 @@ void set_value(int id, int v)
             lc.car_reflections = s_edit.car_reflections;
             lc.shadow_dist     = s_edit.shadow_dist;
             lc.shadow_cascades = s_edit.shadow_cascades;
+            lc.car_shadow_simple = s_edit.car_shadow_simple;
+            lc.light_shadows   = s_edit.light_shadows;
+            lc.crowd           = s_edit.crowd;
+            lc.window_fx       = s_edit.window_fx;
+            gt5p_reflect_set_faces(s_edit.reflect_faces);
             gt5p_lod_apply(lc);
         }
         else it.apply(v);
