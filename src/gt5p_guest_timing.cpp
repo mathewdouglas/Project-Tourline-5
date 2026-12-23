@@ -2,7 +2,7 @@
  *
  * The ideas and most of the rules come from gt5-recomp (MIT, MormonFTP-hub;
  * third_party_notices/gt5-recomp-LICENSE.txt): gt5_carworkers.cpp,
- * gt5_framerate.cpp, gt5_loadwait.cpp, gt5_padtime.cpp and gt5_purecall.cpp.
+ * gt5_framerate.cpp, gt5_loadwait.cpp and gt5_purecall.cpp.
  *
  * GT5P_CAR_WORKERS=4|5|6: SPU lanes for the car render jobs. The game asks its
  *   SPU manager once, at start, and sizes the job list and the output rings by
@@ -15,8 +15,6 @@
  *   script looks every 100 ms.
  * GT5P_LOGOS=1: play the start-up logos to their end, also when the game's
  *   files are ready.
- * GT5P_PAD_LATE=0: read the controller where the game does, 12.5 ms after a
- *   vblank. By default the read moves closer to the vblank that uses it.
  * GT5P_PURE_CALL=0: let "pure virtual method called" end the game. By default
  *   such a call on a half-destroyed object does nothing and is logged.
  *
@@ -42,14 +40,12 @@ extern PPU_THREAD_LOCAL void (*g_trampoline_fn)(void*);
 void ppu_register_function(uint64_t, void (*)(ppu_context*));
 extern uint8_t* vm_base;
 extern uint64_t (*ps3_usleep_len_hook)(void* ctx, uint64_t usec);   /* runtime/syscalls/syncwait.h */
-extern volatile unsigned long long g_pad_last_read_us;               /* libs/input/cellPad.c */
-unsigned long long ps3_qpc_us(void);
 }
 
 namespace {
 typedef void (*Fn)(ppu_context*);
 
-enum { APP, PAD_LR, PURE, LOGO_STEP, LOGO_WAIT, NATIVES, kPolls = 7, CHECKIN = NATIVES + kPolls, COURSE, EXIT, kAddrs };
+enum { APP, PURE, LOGO_STEP, LOGO_WAIT, NATIVES, kPolls = 7, CHECKIN = NATIVES + kPolls, COURSE, EXIT, kAddrs };
 const uint32_t kAddrList[] = { GT5P_GUEST_TIMING_ADDRS };
 const bool kHave = sizeof kAddrList / sizeof kAddrList[0] == kAddrs;
 uint32_t addr(int i) { return kHave ? kAddrList[i] : 0u; }
@@ -97,6 +93,14 @@ unsigned s_looks;
 void faster(unsigned hold_ms) { s_fast_until.store(GetTickCount64() + hold_ms); }
 void normal() { s_fast_until.store(0); }
 
+/* GT5P_LOAD_LOG=1: one line the first time the game calls each hooked native. */
+void called(int i)
+{
+    static const bool on = env_int("GT5P_LOAD_LOG", 0) != 0;
+    static bool seen[kAddrs];
+    if (on && !seen[i]) { seen[i] = true; fprintf(stderr, "[load] native %d (0x%08X) called\n", i, addr(i)); }
+}
+
 void load_begin()
 {
     if (s_loading.load() && GetTickCount64() - s_load_t0.load() < 120000) return;
@@ -109,6 +113,7 @@ void load_begin()
 template <int K> void poll_hook(ppu_context* c)
 {
     const uint32_t out = (uint32_t)c->gpr[3];
+    called(NATIVES + K);
     call(s_native[NATIVES + K], c);
     t_poll = -1;
     const uint32_t o = object(out) ? rd32(out) : 0;
@@ -127,15 +132,15 @@ void checkin_hook(ppu_context* c)
     t_poll = -1;
     load_begin();
     t_checkin = true;
-    call(s_native[CHECKIN], c);
+    called(CHECKIN); call(s_native[CHECKIN], c);
     t_checkin = false;
 }
-void course_hook(ppu_context* c) { t_poll = -1; load_begin(); call(s_native[COURSE], c); }
+void course_hook(ppu_context* c) { t_poll = -1; load_begin(); called(COURSE); call(s_native[COURSE], c); }
 void exit_hook(ppu_context* c)
 {
     t_poll = -1;
     if (s_fast > 1) faster(1000);
-    call(s_native[EXIT], c);
+    called(EXIT); call(s_native[EXIT], c);
     if (s_fast > 1) normal();
 }
 
@@ -172,37 +177,10 @@ void logo_wait_hook(ppu_context* c)
     call(s_native[LOGO_WAIT], c);
 }
 
-/* ---- the controller's read time ---- */
-bool s_pad_late = true;
-std::atomic<unsigned long long> s_next_beat{0};    /* ps3_qpc_us of the next vblank */
-
-uint64_t pad_sleep(uint64_t own)
-{
-    static unsigned long long planned = 0; static float late = 3000.0f; static unsigned n = 0; static int said = 0;
-    const unsigned long long now = ps3_qpc_us(), beat = s_next_beat.load(std::memory_order_relaxed), read_at = g_pad_last_read_us;
-    late *= 0.9990f;                               /* half after 12 seconds */
-    if (planned && read_at > planned && read_at - planned < 100000 && (float)(read_at - planned) > late)
-        late = (float)(read_at - planned);
-    planned = 0;
-    if (beat <= now || beat - now > 25000 || beat - now <= own) return own;
-    const uint64_t to_beat = beat - now;
-    float gap = 1000.0f + late * 1.5f;             /* the worst read of the last seconds decides */
-    if (gap < 1500.0f) gap = 1500.0f;
-    uint64_t us = (float)to_beat > gap ? to_beat - (uint64_t)gap : 0;
-    if (us < own) us = own;                        /* never earlier than the game */
-    planned = now + us;
-    if (++n >= 3600 && said < 3) {
-        n = 0; said++;
-        fprintf(stderr, "[pad-late] the controller is read %.1f ms before the vblank that uses it (the game's own: %.1f)\n",
-                (double)(to_beat - us) / 1000.0, (double)(to_beat - own) / 1000.0);
-    }
-    return us;
-}
-
 uint64_t sleep_len(void* vc, uint64_t usec)
 {
     if (usec < 1000) return usec;
-    if (s_pad_late && (uint32_t)((ppu_context*)vc)->lr == addr(PAD_LR) && addr(PAD_LR)) return pad_sleep(usec);
+    (void)vc;
     if (t_poll >= 0) {
         const int k = t_poll;
         t_poll = -1;
@@ -253,10 +231,9 @@ extern "C" int gt5p_car_workers(void* vc)
     return 0;
 }
 
-/* Every vblank, on its thread; next_us: when the next one is due. */
-extern "C" void gt5p_timing_vblank(unsigned long long next_us)
+/* Every vblank, on its thread. */
+extern "C" void gt5p_timing_vblank(void)
 {
-    s_next_beat.store(next_us, std::memory_order_relaxed);
     if (!s_screens60 || !addr(APP) || !vm_base) return;
     const uint32_t app = rd32(addr(APP));
     if (!object(app)) return;
@@ -264,7 +241,7 @@ extern "C" void gt5p_timing_vblank(unsigned long long next_us)
     if (v < 2 || v > 4) return;
     wr32(app + 0x1C, 1);
     static int said = 0;
-    if (said < 20) { said++; fprintf(stderr, "[screens60] the game asked for %u fps: stays at 60\n", 60 / v); }
+    if (said < 3) { said++; fprintf(stderr, "[screens60] the game asked for %u fps: stays at 60\n", 60 / v); }
 }
 /* How many vblanks to fire in the time of one. */
 extern "C" int gt5p_timing_speed(void)
@@ -279,7 +256,6 @@ void gt5p_guest_timing_install()
     s_screens60 = env_int("GT5P_GAME_30FPS", 0) == 0;
     s_fast = env_int("GT5P_FAST_LOAD", 4);
     s_fast = s_fast < 1 ? 1 : s_fast > 8 ? 8 : s_fast;
-    s_pad_late = env_int("GT5P_PAD_LATE", 1) != 0;
     for (int i = LOGO_STEP; i < kAddrs; i++) s_native[i] = find(addr(i));
     bool all = true;
     for (int i = NATIVES; i < kAddrs; i++) all = all && s_native[i];
@@ -297,7 +273,7 @@ void gt5p_guest_timing_install()
     }
     s_pure = find(addr(PURE));
     if (s_pure && env_int("GT5P_PURE_CALL", 1)) ppu_register_function(addr(PURE), pure_hook);
-    if (s_fast > 1 || s_pad_late) ps3_usleep_len_hook = sleep_len;
-    fprintf(stderr, "[guest-timing] 60 fps screens %d, loading x%d, short logos %d, late controller read %d, pure-call guard %d\n",
-            s_screens60, s_fast, logos, s_pad_late, s_pure != nullptr);
+    if (s_fast > 1) ps3_usleep_len_hook = sleep_len;
+    fprintf(stderr, "[guest-timing] 60 fps screens %d, loading x%d, short logos %d, pure-call guard %d\n",
+            s_screens60, s_fast, logos, s_pure != nullptr);
 }

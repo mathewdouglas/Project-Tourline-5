@@ -189,13 +189,12 @@ if(NOT GT5P_AI_DRIVER_ERR AND GT5P_AI_DRIVER_N EQUAL 5)
 else()
     set(GT5P_AI_DRIVER_ADDRS "0,0,0,0,0")
 endif()
-# Waits and limits sized for a PS3 (src/gt5p_guest_timing.cpp): the application object's pointer, the controller
-# thread's sleep (return address), the pure virtual call, the logos' step and wait, seven "is it loaded" script
-# functions, checkIn, requestLoadingCourse, exitCourse. Absent: nothing is changed.
+# Waits and limits sized for a PS3 (src/gt5p_guest_timing.cpp): the application object's pointer, the pure
+# virtual call, the logos' step and wait, seven "is it loaded" script functions, checkIn, requestLoadingCourse, exitCourse. Absent: nothing is changed.
 set(GT5P_GUEST_TIMING_ADDRS "")
 string(JSON GT5P_GUEST_TIMING_N ERROR_VARIABLE GT5P_GUEST_TIMING_ERR LENGTH "${GT5P_T}" guest_timing)
-if(NOT GT5P_GUEST_TIMING_ERR AND GT5P_GUEST_TIMING_N EQUAL 15)
-    foreach(i RANGE 14)
+if(NOT GT5P_GUEST_TIMING_ERR AND GT5P_GUEST_TIMING_N EQUAL 14)
+    foreach(i RANGE 13)
         string(JSON fn GET "${GT5P_T}" guest_timing ${i})
         list(APPEND GT5P_GUEST_TIMING_ADDRS "${fn}u")
     endforeach()
