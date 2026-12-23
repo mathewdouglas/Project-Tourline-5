@@ -228,7 +228,7 @@ The source decides, not this table. Port defaults are the `defaults[]` table in
 | `GT5P_DISC_SHADERS` | 1: builds the game's shaders from the player's disc once, before the first start |
 | `RSX_UPSCALER` | `auto`: DLSS on NVIDIA, FSR 3.1 otherwise. Frame Generation needs DLSS |
 | `RSX_AA=smaa`, `RSX_VRAM_BUDGET` | Off, opt-in |
-| `RSX_RT` (ray tracing) | Off, opt-in. When on: `RSX_RT_FIX`, `RSX_RT_MESH`, `RSX_RT_CUTOUT` and `RSX_RT_SPLIT` are on |
+| `RSX_RT` (ray tracing) | Off, opt-in. When on: `RSX_RT_FIX`, `RSX_RT_MESH`, `RSX_RT_CUTOUT`, `RSX_RT_SPLIT`, `RSX_RT_KEEP`, `RSX_RT_REFL_FULL` and `RSX_RT_PROGRAM_LIGHT` are on |
 | `GT5P_PPU_FAST` (CMake: PPU rewriter, run by the build itself) | On. A PGO profile fits only the setting it was made with |
 | `GT5P_GUEST_EH_LOG` | On: logs guest exceptions (2.11) |
 
@@ -246,10 +246,10 @@ Do not repeat these without a new reason. Details and numbers are in
 | --- | --- | --- |
 | Walker, vertices | `RSX_VP_REUSE`, `RSX_VRAW_BATCH`, `RSX_VCB_RANGE`, `RSX_VC_COMPACT`, `RSX_VC_WW`, `RSX_VTXCACHE_WRITE_WATCH`, `GCM_2D_DRAIN_EFFECTS` | No gain, or slower |
 | Shaders | `RSX_SHADER_TIER`, `RSX_SHADER_WORKERS_RACE=auto`, `RSX_PSO_SEED_EARLY` and `_GATE` in a race, `RSX_MV_KEEP_BLEND` | No gain; keep-blend made slow builds worse |
-| Scheduling | `GT5P_W6_REENTER`, `GT5P_WALKER_PRIO`, thread priority changes for `9qstY`, completion wake (`GT5P_CWAKE`) | Race clock lost, or no gain shown |
+| Scheduling | `GT5P_W6_REENTER`, `GT5P_WALKER_PRIO`, thread priority changes for `9qstY`, completion wake (`GT5P_CWAKE`), `RSX_PREP_SPIN` | Race clock lost, or no gain shown |
 | Native SPU work | `GT5P_NATIVE_SKIN`, `GT5P_CAR_BATCH`, `GT5P_NATIVE_GEOMETRY`, `GT5P_W4_IX`, live native W6 | Exact offline, no gain in the game or not proven safe |
 | SPU code | `GT5P_SPU_REGPROMO`, `SPU_LS_DIRECT`, `SPU_MFC_FASTCOPY`, `GT5P_SPU_FMA`, `SPU_GATE` | Slower, no gain, or rounding differs |
-| PPU | `GT5P_PPU_MEMMOVE`, `GT5P_NATIVE_FILL` | No FPS change |
+| PPU | `GT5P_PPU_MEMMOVE`, `GT5P_NATIVE_FILL`, `GT5P_PGO_CG_SORT` | No FPS change, or slower |
 
 ## Where things are
 

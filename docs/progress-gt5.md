@@ -1,5 +1,22 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-23, ray tracing after 0.8.1: showroom light, sharp reflections, track meshes out of view (all on by default, 01.04; 02.11 not run yet).**
+
+Pictures and speed runs are at 1080p output with DLSS Quality (720p inside).
+
+- **Showroom light (`RSX_RT_PROGRAM_LIGHT`, `=0` for the old behaviour).** The light direction is read from the game's own pixel programs instead of the scene's sun vector (c466). In the car list it is fixed, about (-0.66, 0.66, -0.37); on the track it equals c466 (measured), which was the test of the reading. The car list now has traced shadows with GT5's own shading: they show in the wheel arches, with no smudge, on two cars from several angles. `RSX_RT_ROOM_RADIUS` (0.10) and `RSX_RT_ROOM_DIST` (6 m) set the softness and the reach of panel light. `RSX_RT_LIGHTLOG=<n>` logs the directions (slow). Test: `scripts/test/rt_light.py`. Not checked: dealership, garage, GT Auto.
+- **Regular bars in reflections: fixed (`RSX_RT_REFL_FULL`, `=0` for the old behaviour).** The composite swaps GT5's cube for the traced reflection by adding the difference of the two. At half resolution the cube's fine detail did not cancel and stayed behind as bars. Reflections now have their own pass at the full internal resolution. At Rome the bars are gone, and barriers, kerbs and cars reflect sharply. Trace time there: 2.31 ms, against 2.24 ms before and 8.35 ms for tracing everything at that size (single runs). Two earlier explanations (nearest-pixel depth, stretched screen pixels) were wrong.
+- **Track meshes stay in the traced scene when they leave the view (`RSX_RT_KEEP`, `=0` for the old behaviour; `RSX_RT_KEEP_DIST`, 250 m).** Only meshes wholly out of view are kept, so nothing is there twice. 20 to 279 were kept at Monza. On a parked view it adds small, correct shadows; no false ones seen at Monza or Rome. `=2` alternates every 64 frames for comparing.
+- **Speed of the kept meshes,** crowded Monza, RT Full, 3 alternating runs a side, FPS capped at 60: 57.38 against 56.83 FPS, 113.2 against 115.4 ms CPU a frame, GPU 7.79 ms both, p99 24.3 against 26.6 ms, race clock 0.999 and 0.998. So no cost was found; the gain is within what runs differ by. The new side also had the mirror experiment below, since removed. Reflections at full size were not in this batch.
+- **Moving objects are found by hash, and the table holds 512 instead of 192 (`RSX_MV_FIND`, `=0` for the old search; `RSX_MV_LOG=1`).** Up to 155 objects were seen. The CPU cost of noting a draw hardly changed (0.93 to 1.0 thousand cycles).
+- **Mirror shadows were never missing.** GT5's sun shadow map is 1024x2048, three stacked cascades. The code that leaves out *square* shadow maps has therefore never left one out, and the mirror always had GT5's shadows. The earlier impression came from pictures of different moments. It also means GT5's shadows lie under the traced ones in the main picture. Taking them out (tried as `RSX_RT_LIT`, removed) made no visible difference, and would risk the player's own car shadow in bumper view.
+- **Not good enough yet:** crowded Monza with RT Full is mostly at 60 FPS, but 13 to 14% of frames are late (over 20 ms).
+
+**2026-12-23, two CPU ideas measured and dropped (crowded Monza, no ray tracing).**
+
+- **Code layout sorted by call graph (`GT5P_PGO_CG_SORT`):** 73.07 FPS and 102.46 ms CPU a frame, against 75.17 and 100.80 without it. Slower.
+- **`RSX_PREP_SPIN`:** no gain.
+
 **2026-12-23, reflection cube over several frames never took effect: fixed (`GT5P_REFLECT_FACES`, still 6 by default).**
 
 - **Cause (measured):** the flip count that stands for the game's frame rises by two a frame, and the schedule wanted a step of one, so every cube counted as new and was drawn in full. The first A/B runs with 2 and 3 faces therefore compared nothing and are void.
