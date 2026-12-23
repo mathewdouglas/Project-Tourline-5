@@ -81866,7 +81866,7 @@ index 9cc3670..5ca4416 100644
          if (s_export_reg[i].nid == nid) {
              s_export_reg[i].guest_addr = guest_addr;
 diff --git a/runtime/spu/spu_channels.c b/runtime/spu/spu_channels.c
-index 0b235d0..61afa17 100644
+index 0b235d0..55b52a7 100644
 --- a/runtime/spu/spu_channels.c
 +++ b/runtime/spu/spu_channels.c
 @@ -1,70 +1,169 @@
@@ -82103,7 +82103,7 @@ index 0b235d0..61afa17 100644
  /* Called after an SPU atomic commits a 128-byte line, with the lock-line lock
   * released. cellSpurs sets it so a PPU blocked in cellSpursEventFlagWait wakes
   * when a task sets the flag, instead of on its next 2 ms poll. */
-@@ -105,2667 +204,3791 @@ void spu_ls_watch_slow(uint32_t lsa, int is_write, const uint8_t* p, uint32_t pc
+@@ -105,2667 +204,3787 @@ void spu_ls_watch_slow(uint32_t lsa, int is_write, const uint8_t* p, uint32_t pc
      }
  }
  
@@ -84919,7 +84919,7 @@ index 0b235d0..61afa17 100644
 +        if (channel == MFC_WrTagUpdate && s_b0_fast_tag) {
 +            ctx->mfc_tag_status = mfc_for(ctx)->tag_completed & ctx->mfc_tag_mask;
 +            if (__builtin_expect(v != 0 && (ctx->event_mask & 0x1u), 0)) {
-+                ctx->event_status |= 0x1u;
++                __atomic_fetch_or(&ctx->event_status, 0x1u, __ATOMIC_RELEASE);
 +                spu_ch_wake(ctx);
 +            }
 +            return;
@@ -85029,7 +85029,7 @@ index 0b235d0..61afa17 100644
 +         * long-missing producer for event_status (previously only ever cleared
 +         * via WrEventAck -> RdEventStat waits could never complete). */
 +        if (channel == MFC_WrTagUpdate && v != 0 && (ctx->event_mask & 0x1u)) {
-+            ctx->event_status |= 0x1u;
++            __atomic_fetch_or(&ctx->event_status, 0x1u, __ATOMIC_RELEASE);
 +            spu_ch_wake(ctx);
 +        }
 +        return;
@@ -85086,7 +85086,7 @@ index 0b235d0..61afa17 100644
 +         * it still holds a reservation it has already lost, which is the parked
 +         * SPURS kernel this whole mechanism exists to wake. */
 +        spu_lockline_lock();
-+        ctx->event_status &= ~v;
++        __atomic_fetch_and(&ctx->event_status, ~v, __ATOMIC_ACQ_REL);
 +        spu_lockline_unlock();
 +        break;
 +    case SPU_WrSRR0:         ctx->srr0 = v;                                 break;
@@ -86456,6 +86456,14 @@ index 0b235d0..61afa17 100644
 +        int32_t  i16 = (int32_t)(int16_t)((w >> 7) & 0xFFFF);
 +        (void)rb;
 +
++        /* The job manager's save and restore runs, 76 of these in a row on
++         * every interrupt, first: stqa/lqa (absolute) and stqr/lqr (relative). */
++        if ((op9 & ~0x20u) == 0x041 || (op9 & ~0x20u) == 0x047) {
++            uint32_t a = (((op9 & 7u) == 1u ? 0u : pc) + ((uint32_t)i16 << 2)) & SPU_LS_MASK & ~15u;
++            if (op9 & 0x20u) ctx->gpr[rt] = spu_ls_read128(ctx, a);
++            else             spu_ls_write128(ctx, a, ctx->gpr[rt]);
++            pc += 4; continue;
++        }
 +        if (op11 == 0x1A8 || op11 == 0x1A9 || op11 == 0x1AA || op11 == 0x1AB) {
 +            /* bi / bisl / iret / bisled (+E/D interrupt bits) */
 +            if (op11 == 0x1AB &&                       /* bisled: only on event */
@@ -86523,21 +86531,9 @@ index 0b235d0..61afa17 100644
 +            ctx->gpr[rt] = spu_ls_read128(ctx, a);
 +            pc += 4; continue;
 +        }
-+        if (op9 == 0x041 || op9 == 0x061) {                   /* stqa / lqa (abs) */
-+            /* I16 is a word address: shift by 2. This shifted by 4, which put the
-+             * job manager's register save (76 quadwords, written on every
-+             * interrupt) at 64-byte steps across the running job's stack. */
-+            uint32_t a = (((w >> 7) & 0xFFFF) << 2) & SPU_LS_MASK & ~15u;
-+            if (op9 == 0x041) spu_ls_write128(ctx, a, ctx->gpr[rt]);
-+            else              ctx->gpr[rt] = spu_ls_read128(ctx, a);
-+            pc += 4; continue;
-+        }
-+        if (op9 == 0x047 || op9 == 0x067) {                   /* stqr / lqr (rel) */
-+            uint32_t a = (pc + ((uint32_t)i16 << 2)) & SPU_LS_MASK & ~15u;
-+            if (op9 == 0x047) spu_ls_write128(ctx, a, ctx->gpr[rt]);
-+            else              ctx->gpr[rt] = spu_ls_read128(ctx, a);
-+            pc += 4; continue;
-+        }
++        /* stqa/lqa and stqr/lqr: above. I16 is a word address: shift by 2. It was
++         * shifted by 4 once, which put the job manager's register save at 64-byte
++         * steps across the running job's stack. */
 +        if (op8 == 0x44) {                                    /* xori rt,ra,i10 */
 +            /* Runtime-generated job stubs toggle their own instruction words.
 +             * Use the signed RI10 immediate, just like statically lifted xori. */
@@ -91452,7 +91448,7 @@ index 8d8e4aa..cb88f05 100644
 +
 +#endif /* SPU_CONTEXT_H */
 diff --git a/runtime/spu/spu_dma.h b/runtime/spu/spu_dma.h
-index 90f3221..2c3bc06 100644
+index 90f3221..2c12593 100644
 --- a/runtime/spu/spu_dma.h
 +++ b/runtime/spu/spu_dma.h
 @@ -16,12 +16,18 @@
@@ -91523,7 +91519,7 @@ index 90f3221..2c3bc06 100644
 +    int value = __atomic_load_n(&cache.value, __ATOMIC_ACQUIRE);
 +    if (value < 0) {
 +        static const char* const names[] = {
-+            "SPU_DMA_DIAG", "SPU_DMA_WATCH", "SPU_DMA_RANGE", "SPU_DMA_RANGE_HIST",
++            "SPU_DMA_DIAG", "SPU_POISON_SCAN", "SPU_DMA_WATCH", "SPU_DMA_RANGE", "SPU_DMA_RANGE_HIST",
 +            "SPU_JOBDESC", "SPU_SPINDBG", "SPU_DMACHK", "SPU_GETHIST",
 +            "SPU_PUTHIST", "SPU_MFC_TRACE", "SPU_STACKEA_WATCH", "SPU_DMATRACE_ALL",
 +            "SPU_DUMP_GET", "SPU_OVL_DIAG", "SPU_SMC_WATCH", "SPU_LS_WATCH",
@@ -92043,7 +92039,20 @@ index 90f3221..2c3bc06 100644
                    /* spuNum lives in the kernel context at LS 0x1C8 (BE u32). */
                    uint32_t sn = ((uint32_t)spu->ls[0x1C8]<<24)|((uint32_t)spu->ls[0x1C9]<<16)|
                                  ((uint32_t)spu->ls[0x1CA]<<8)|spu->ls[0x1CB];
-@@ -703,12 +962,14 @@ static inline int mfc_do_transfer(spu_context* spu, uint32_t lsa, uint64_t ea,
+@@ -693,8 +952,10 @@ static inline int mfc_do_transfer(spu_context* spu, uint32_t lsa, uint64_t ea,
+         /* POISON-DMA detector: does an SPU PUT write the singleton object region
+          * (0x40003000-0x40005000) or carry the 0xC708C708 poison? This host-side
+          * memcpy bypasses vm_write32/AWATCH, so it's the prime suspect for the
+-         * garbage fn-ptr fields that cause the 0xC708C708 vcall crash. */
+-        { uint32_t e = (uint32_t)ea;
++         * garbage fn-ptr fields that cause the 0xC708C708 vcall crash.
++         * It read every PUT's payload word by word, about 1 % of a GT5 race
++         * frame's CPU: only with SPU_POISON_SCAN set (or SPU_DMA_DIAG). */
++        if (spu_dma_diag()) { uint32_t e = (uint32_t)ea;
+           int hitregion = (e < 0x40005000u && e + size > 0x40003000u);
+           int haspoison = 0;
+           for (uint32_t o = 0; o + 4 <= size; o += 4) {
+@@ -703,12 +964,14 @@ static inline int mfc_do_transfer(spu_context* spu, uint32_t lsa, uint64_t ea,
            }
            if (hitregion || haspoison) {
                static int _n = 0;
@@ -92059,7 +92068,15 @@ index 90f3221..2c3bc06 100644
      return 0;
  }
  
-@@ -767,13 +1028,12 @@ static inline int mfc_run_list(spu_context* spu, uint32_t elem_lsa,
+@@ -760,20 +1023,19 @@ static inline int mfc_run_list(spu_context* spu, uint32_t elem_lsa,
+             spu->list_stall_cmd[t]       = base_cmd;
+             spu->list_stall_mask |= (1u << t);  /* this tag now has a parked list */
+             spu->list_stall_stat |= (1u << t);  /* accumulate into the notify mask */
+-            spu->event_status    |= 0x2u;       /* SPU_EVENT_SN stall-and-notify */
++            __atomic_fetch_or(&spu->event_status, 0x2u, __ATOMIC_RELEASE);       /* SPU_EVENT_SN stall-and-notify */
+             /* Real MFC runs a queued list asynchronously, so the notify lands
+              * AFTER the arming code finishes. We run it inline here, so hold the
+              * resulting interrupt off for a few drain ticks -- otherwise the WWS
               * handler sees g_WwsJob_loadJobState still kNone and (correctly)
               * declines the Load->Run advance, and clear-on-read ch25 eats the
               * only stall. See spu_drain.c: g_sn_defer / SPU_SN_DEFER. */
@@ -92077,7 +92094,7 @@ index 90f3221..2c3bc06 100644
                  fprintf(stderr, "[mfc-list] STALL img=%d tag=%u elem@0x%05X "
                          "left=%u dest=0x%05X (SN raised, parked mask=0x%X) "
                          "loadJobState@12A0=%02X%02X%02X%02X %02X%02X%02X%02X\n",
-@@ -797,13 +1057,13 @@ static inline int mfc_list_stall_ack(struct mfc_engine* mfc, spu_context* spu,
+@@ -797,13 +1059,13 @@ static inline int mfc_list_stall_ack(struct mfc_engine* mfc, spu_context* spu,
      uint32_t t = tag & 0x1F;
      if (!(spu->list_stall_mask & (1u << t))) {
          static int _n = 0;
@@ -92093,7 +92110,7 @@ index 90f3221..2c3bc06 100644
          fprintf(stderr, "[mfc-list] RESUME img=%d tag=%u elem@0x%05X left=%u\n",
                  spu->image_id, t, spu->list_stall_elem_lsa[t],
                  spu->list_stall_remaining[t]); }
-@@ -811,7 +1071,10 @@ static inline int mfc_list_stall_ack(struct mfc_engine* mfc, spu_context* spu,
+@@ -811,7 +1073,10 @@ static inline int mfc_list_stall_ack(struct mfc_engine* mfc, spu_context* spu,
       * about to land. If the handler was supposed to fill in the claimed job's
       * EA and did not, the elements read back empty and the transfer is a no-op
       * -- which looks identical to "the pipeline never ran" from the PPU side. */
@@ -92105,7 +92122,7 @@ index 90f3221..2c3bc06 100644
        fprintf(stderr, "[mfc-list] RESUME-ELEMS dest=0x%05X elems\n0x%05X:",
                spu->list_stall_dest_lsa[t], _e);
        for (uint32_t _o = 0; _o < 16 && (_e + _o) + 3 < SPU_LS_SIZE; _o += 4)
-@@ -868,7 +1131,7 @@ static inline int mfc_submit(mfc_engine* mfc, spu_context* spu, uint32_t cmd)
+@@ -868,7 +1133,7 @@ static inline int mfc_submit(mfc_engine* mfc, spu_context* spu, uint32_t cmd)
      /* SPU_CMDHIST=1: every MFC command that reaches the engine, by opcode and
       * SPU image. Catches list DMAs (putl/getl) that never reach
       * mfc_do_transfer's per-element path. */
@@ -92114,7 +92131,7 @@ index 90f3221..2c3bc06 100644
        if (s_ch) { static unsigned long long h[256][8]; static unsigned long long n;
            h[cmd & 0xFF][spu->image_id & 7]++;
            if ((++n % 300) == 0) {
-@@ -897,7 +1160,7 @@ static inline int mfc_submit(mfc_engine* mfc, spu_context* spu, uint32_t cmd)
+@@ -897,7 +1162,7 @@ static inline int mfc_submit(mfc_engine* mfc, spu_context* spu, uint32_t cmd)
       * Nothing in that module's code stores +0x88, so the consumer count is
       * written from outside -- an SPU DMA is the obvious candidate, and this
       * says outright whether that is true. Watch 0x002DF008. */
@@ -92123,7 +92140,7 @@ index 90f3221..2c3bc06 100644
        if (s_we == -2) { const char* e = getenv("SPU_WATCHEA");
                          s_we = e ? 1 : 0;
                          s_wa = e ? (uint32_t)strtoul(e, 0, 16) : 0u; }
-@@ -933,13 +1196,20 @@ static inline int mfc_submit(mfc_engine* mfc, spu_context* spu, uint32_t cmd)
+@@ -933,13 +1198,20 @@ static inline int mfc_submit(mfc_engine* mfc, spu_context* spu, uint32_t cmd)
       * writes that mirror back to a stale value AFTER the GETLLAR, and a DMA is
       * the only thing that can do it without going through spu_ls_write128.
       * Watch LS 0x10800. */
@@ -92147,7 +92164,7 @@ index 90f3221..2c3bc06 100644
                const uint8_t* q = spu->ls + (s_wlsa & SPU_LS_MASK);
                fprintf(stderr, "[watchlsa] n=%lu spu%u cmd=0x%02X ea=0x%08X"
                                " lsa=0x%05X size=%u pc=0x%05X ->"
-@@ -960,7 +1230,7 @@ static inline int mfc_submit(mfc_engine* mfc, spu_context* spu, uint32_t cmd)
+@@ -960,7 +1232,7 @@ static inline int mfc_submit(mfc_engine* mfc, spu_context* spu, uint32_t cmd)
       * covering it. Those cannot both be true as stated. Coverage per block over
       * a whole row says whether the row is fully written with wrong DATA, or
       * partly written, and those are completely different bugs. */
@@ -92156,7 +92173,7 @@ index 90f3221..2c3bc06 100644
        if (s_rc == -2) { const char* e8 = getenv("SPU_ROWCOV");
                          s_rc = e8 ? 1 : 0;
                          s_rcb = e8 ? (uint32_t)strtoul(e8, 0, 16) : 0u; }
-@@ -1004,7 +1274,7 @@ static inline int mfc_submit(mfc_engine* mfc, spu_context* spu, uint32_t cmd)
+@@ -1004,7 +1276,7 @@ static inline int mfc_submit(mfc_engine* mfc, spu_context* spu, uint32_t cmd)
       * 0x004DC/0x00598 (Host2Local_Body) and none from the DrawRect/DrawEdge
       * range, which would mean no geometry is rasterised at all -- the missing
       * 3D. That was noticed from three sampled addresses, so count them all. */
@@ -92165,7 +92182,7 @@ index 90f3221..2c3bc06 100644
        if (s_vp < 0) s_vp = getenv("SPU_VRAMPC") ? 1 : 0;
        if (s_vp && mfc_is_put(cmd) &&
            (uint32_t)ea >= 0x40600000u && (uint32_t)ea < 0x40700000u) {
-@@ -1061,14 +1331,14 @@ static inline int mfc_submit(mfc_engine* mfc, spu_context* spu, uint32_t cmd)
+@@ -1061,14 +1333,14 @@ static inline int mfc_submit(mfc_engine* mfc, spu_context* spu, uint32_t cmd)
       *   LS holds real pixels   -> the destination comparison was wrong
       *
       * Host2Local_Body is LS 0x00350..0x00757 (from the firmware .symtab). */
@@ -92182,7 +92199,7 @@ index 90f3221..2c3bc06 100644
                    const uint8_t* src = spu->ls + (lsa & SPU_LS_MASK);
                    const uint8_t* dst = vm_base + (uint32_t)ea;
                    int same = 1;
-@@ -1090,7 +1360,7 @@ static inline int mfc_submit(mfc_engine* mfc, spu_context* spu, uint32_t cmd)
+@@ -1090,7 +1362,7 @@ static inline int mfc_submit(mfc_engine* mfc, spu_context* spu, uint32_t cmd)
       * (RSX local + 0x400000). Buckets keep only 4 address bits, so that may be
       * an artifact of where RSX local memory actually sits; the full EA settles
       * it. */
@@ -92191,7 +92208,7 @@ index 90f3221..2c3bc06 100644
        if (s_pe && (cmd & 0xFF) >= 0x20u && (cmd & 0xFF) <= 0x2Fu) {
            static int shown[8];
            const unsigned sp2 = spu->spu_id & 7u;
-@@ -1108,7 +1378,7 @@ static inline int mfc_submit(mfc_engine* mfc, spu_context* spu, uint32_t cmd)
+@@ -1108,7 +1380,7 @@ static inline int mfc_submit(mfc_engine* mfc, spu_context* spu, uint32_t cmd)
       * of VRAM decodes to correct game art -- so the rasteriser runs and the
       * asset upload works, and the question is what geometry these transfers
       * actually have. */
@@ -92200,7 +92217,7 @@ index 90f3221..2c3bc06 100644
        if (s_ph && (cmd & 0xFF) >= 0x20u && (cmd & 0xFF) <= 0x2Fu) {
            static unsigned long long n[8][16], byt[8][16], nsz[8][8], tot;
            const unsigned sp = spu->spu_id & 7u;
-@@ -1176,18 +1446,68 @@ static inline int mfc_submit(mfc_engine* mfc, spu_context* spu, uint32_t cmd)
+@@ -1176,18 +1448,68 @@ static inline int mfc_submit(mfc_engine* mfc, spu_context* spu, uint32_t cmd)
       * pages on demand the counter never advanced and a spinning job simply hung
       * the chain walker instead. Count repeats whether or not the transfer
       * succeeds, and halt at a known pc rather than hanging silently. */
@@ -92271,7 +92288,7 @@ index 90f3221..2c3bc06 100644
                fflush(stderr);
                spu_halt(spu);
            }
-@@ -1207,7 +1527,7 @@ static inline int mfc_submit(mfc_engine* mfc, spu_context* spu, uint32_t cmd)
+@@ -1207,7 +1529,7 @@ static inline int mfc_submit(mfc_engine* mfc, spu_context* spu, uint32_t cmd)
      /* DMA trace for the cri task (image 22): log each transfer's LS/EA/size so we
       * can see the work-fetch GET (func_000040F0) that precedes the branch-to-0 and
       * whether its source EA holds valid work-queue data. Env SPU_DMATRACE_ALL. */
@@ -92280,7 +92297,7 @@ index 90f3221..2c3bc06 100644
          static int64_t dt=-2; if (dt==-2){ const char* e=getenv("SPU_DMATRACE_ALL"); dt=e?1:0; }
          /* SPU_DMATRACE=<img> traces one image; SPU_DMATRACE_ALL keeps the old
           * hardcoded pair. Seeing a job's FIRST transfers is how you tell a bad
-@@ -1228,7 +1548,7 @@ static inline int mfc_submit(mfc_engine* mfc, spu_context* spu, uint32_t cmd)
+@@ -1228,7 +1550,7 @@ static inline int mfc_submit(mfc_engine* mfc, spu_context* spu, uint32_t cmd)
          }
          if ((dt && (spu->image_id==22 || spu->image_id==23)) ||
              only==-3 || (only >= 0 && spu->image_id == only)) {
@@ -92289,7 +92306,7 @@ index 90f3221..2c3bc06 100644
                  fprintf(stderr, "[DMA] img%d cmd=0x%02X lsa=0x%05X ea=0x%09llX size=0x%X tag=%u\n",
                          spu->image_id, cmd, lsa, (unsigned long long)ea, size, tag);
              /* Show what a GET actually delivered. A job that reads its parameter
-@@ -1247,7 +1567,7 @@ static inline int mfc_submit(mfc_engine* mfc, spu_context* spu, uint32_t cmd)
+@@ -1247,7 +1569,7 @@ static inline int mfc_submit(mfc_engine* mfc, spu_context* spu, uint32_t cmd)
               * SpursTasksetContext (LS 0x2700..0x27E0) so we can see which field
               * fed the bad EA. taskset@0x27B8, kernelMgmt@0x27C0, syscall@0x27C4. */
              if (spu->image_id==23 && lsa==0x2780u && ((ea>>32)&0xFFFF)) {
@@ -92298,7 +92315,7 @@ index 90f3221..2c3bc06 100644
                      fprintf(stderr, "[cri-r4] BAD-DMA ea=0x%09llX; SpursTasksetContext LS[0x2700..0x27E0]:\n",
                              (unsigned long long)ea);
                      for (uint32_t o=0x2700; o<0x27E0; o+=16)
-@@ -1259,7 +1579,7 @@ static inline int mfc_submit(mfc_engine* mfc, spu_context* spu, uint32_t cmd)
+@@ -1259,7 +1581,7 @@ static inline int mfc_submit(mfc_engine* mfc, spu_context* spu, uint32_t cmd)
              /* kernel bootstrap DMA: dump LS[0x1C0] (=r17, the packed instance EA via
               * the entry's cdd/cwd/shufb) to check if the EA got byte-mangled. */
              if (cmd==0x40 && lsa==0x3FFE0) {
@@ -92307,7 +92324,7 @@ index 90f3221..2c3bc06 100644
                      const uint8_t* p=&spu->ls[0x1C0];
                      fprintf(stderr, "[DMA] LS[0x1C0] (r17, packed instance) = %02X%02X%02X%02X %02X%02X%02X%02X %02X%02X%02X%02X %02X%02X%02X%02X\n",
                          p[0],p[1],p[2],p[3],p[4],p[5],p[6],p[7],p[8],p[9],p[10],p[11],p[12],p[13],p[14],p[15]);
-@@ -1283,7 +1603,7 @@ static inline int mfc_submit(mfc_engine* mfc, spu_context* spu, uint32_t cmd)
+@@ -1283,7 +1605,7 @@ static inline int mfc_submit(mfc_engine* mfc, spu_context* spu, uint32_t cmd)
       * stays empty the task only ever does <=128B control DMAs (stuck in the
       * SPURS job-queue kernel, never dispatching decode); if plane-sized PUTs
       * appear we learn where the decoded frame actually lands. Env SPU_DMATRACE_RAW. */
@@ -92316,7 +92333,7 @@ index 90f3221..2c3bc06 100644
          static int64_t bt=-2; if (bt==-2){ const char* e=getenv("SPU_DMATRACE_RAW"); bt=e?1:0; }
          if (bt && spu->image_id==3) {
              uint32_t ea32 = (uint32_t)ea;
-@@ -1373,7 +1693,10 @@ static inline int mfc_submit(mfc_engine* mfc, spu_context* spu, uint32_t cmd)
+@@ -1373,7 +1695,10 @@ static inline int mfc_submit(mfc_engine* mfc, spu_context* spu, uint32_t cmd)
                      cmd, lsa, (unsigned long long)ea, size, tag);
          } else if (_pn == 96)
              fprintf(stderr, "[spurs-pm] DMA trace suppressed from here\n");
@@ -92328,7 +92345,7 @@ index 90f3221..2c3bc06 100644
      }
  
      /* Execute the transfer.
-@@ -1386,7 +1709,7 @@ static inline int mfc_submit(mfc_engine* mfc, spu_context* spu, uint32_t cmd)
+@@ -1386,7 +1711,7 @@ static inline int mfc_submit(mfc_engine* mfc, spu_context* spu, uint32_t cmd)
           * they are easy to miss entirely while diagnosing a pipeline that
           * never fills. Always report the issue: the DESTINATION lsa is the
           * value the whole transfer hangs on. */
@@ -92337,7 +92354,7 @@ index 90f3221..2c3bc06 100644
              fprintf(stderr, "[mfc-list] ISSUE img=%d cmd=0x%02X dest_lsa=0x%05X "
                      "list\n0x%05X size=0x%X (%u elems) tag=%u\n",
                      spu->image_id, cmd, lsa, (uint32_t)ea & SPU_LS_MASK,
-@@ -1406,7 +1729,7 @@ static inline int mfc_submit(mfc_engine* mfc, spu_context* spu, uint32_t cmd)
+@@ -1406,7 +1731,7 @@ static inline int mfc_submit(mfc_engine* mfc, spu_context* spu, uint32_t cmd)
           * dispatch that CLAIMS a ticket but never stages its job. */
          { extern volatile unsigned g_wws_batch_gets; g_wws_batch_gets++; }
          static int _n = 0;
@@ -92346,7 +92363,7 @@ index 90f3221..2c3bc06 100644
              const uint8_t* p = spu->ls + 0xC00;
              fprintf(stderr, "[wws-batch] GET 0xC00 ea=0x%09llX size=0x%X:",
                      (unsigned long long)ea, size);
-@@ -1420,7 +1743,7 @@ static inline int mfc_submit(mfc_engine* mfc, spu_context* spu, uint32_t cmd)
+@@ -1420,7 +1745,7 @@ static inline int mfc_submit(mfc_engine* mfc, spu_context* spu, uint32_t cmd)
           * Answers lifter-vs-builder: are shareable-output UseBuffer + kRunJob +
           * store commands PRESENT in the list the PPU built? */
          { static int s_cd = -1; if (s_cd < 0) s_cd = getenv("SPU_CMDDUMP") ? 1 : 0;
@@ -92355,7 +92372,7 @@ index 90f3221..2c3bc06 100644
              static const char* NM[8] = {"kNop","kReserveBufSet","kUseBuffer",
                  "kUnreserveBufSets","kReqDepDec","kRunJob","kEndCommand","kInvalid"};
              const uint8_t* p = spu->ls + 0xC00;
-@@ -1438,10 +1761,10 @@ static inline int mfc_submit(mfc_engine* mfc, spu_context* spu, uint32_t cmd)
+@@ -1438,10 +1763,10 @@ static inline int mfc_submit(mfc_engine* mfc, spu_context* spu, uint32_t cmd)
  
      /* After a cri-task GET, dump the bytes it just read (the task context) so we
       * can tell if eaContext holds valid SPURS work data or garbage. */
@@ -92368,7 +92385,7 @@ index 90f3221..2c3bc06 100644
                  const uint8_t* p = spu->ls + (lsa & 0x3FFFF);
                  fprintf(stderr, "[DMA] GET data @LS0x%05X (from ea=0x%09llX):", lsa, (unsigned long long)ea);
                  for (uint32_t i=0;i<size && i<0x40;i+=4)
-@@ -1539,9 +1862,9 @@ static inline void mfc_channel_write(mfc_engine* mfc, spu_context* spu,
+@@ -1539,9 +1864,9 @@ static inline void mfc_channel_write(mfc_engine* mfc, spu_context* spu,
           * RdTagStat must equal the mask EXACTLY (mask 2 = tag 1 =
           * kLoadJob_readBuffers). Log the inputs so we can see whether the tag
           * really is reported complete. Env SPU_TAGPROBE=1. */
@@ -102225,7 +102242,7 @@ index 2e760ea..7788f6f 100644
  
  #ifdef _WIN32
 diff --git a/runtime/syscalls/sys_ppu_thread.c b/runtime/syscalls/sys_ppu_thread.c
-index fb3906a..efc2bc1 100644
+index fb3906a..69deda0 100644
 --- a/runtime/syscalls/sys_ppu_thread.c
 +++ b/runtime/syscalls/sys_ppu_thread.c
 @@ -44,6 +44,23 @@ static PPU_TLS int     s_exit_armed = 0;
@@ -102335,7 +102352,7 @@ index fb3906a..efc2bc1 100644
      *name = t->name;
      return 1;
  }
-@@ -314,13 +363,275 @@ void ppu_prof_stamp(void* vctx, unsigned lr)
+@@ -314,13 +363,277 @@ void ppu_prof_stamp(void* vctx, unsigned lr)
      ppu_thread_info* t = (ppu_thread_info*)p;
      int in_range = (t >= g_ppu_threads && t < g_ppu_threads + PPU_THREAD_MAX);
      if (!in_range) { s_prof_main_pc = lr; return; }
@@ -102513,7 +102530,9 @@ index fb3906a..efc2bc1 100644
 +     * pool then took CPU from more important threads); GT5's frame thread is 2240. 0: no limit. */
 +    static int low = -1, low_max = -1;
 +    if (low < 0) {
-+        const char* e = getenv("PS3_PPU_PRIO_LOW"); low = e && !_stricmp(e, "lowest") ? THREAD_PRIORITY_LOWEST : THREAD_PRIORITY_IDLE;
++        const char* e = getenv("PS3_PPU_PRIO_LOW"); low = e && !_stricmp(e, "lowest") ? THREAD_PRIORITY_LOWEST
++            : e && !_stricmp(e, "normal") ? THREAD_PRIORITY_NORMAL
++            : e && !_stricmp(e, "above") ? THREAD_PRIORITY_ABOVE_NORMAL : THREAD_PRIORITY_IDLE;
 +        const char* m = getenv("PS3_PPU_PRIO_LOW_MAX"); low_max = m ? atoi(m) : 0;
 +    }
 +    const int lvl = prio <= 1    ? THREAD_PRIORITY_TIME_CRITICAL
@@ -102614,7 +102633,7 @@ index fb3906a..efc2bc1 100644
  int64_t sys_ppu_thread_create(ppu_context* ctx)
  {
      uint32_t tid_out_addr = LV2_ARG_PTR(ctx, 0);
-@@ -404,9 +715,9 @@ int64_t sys_ppu_thread_create(ppu_context* ctx)
+@@ -404,9 +717,9 @@ int64_t sys_ppu_thread_create(ppu_context* ctx)
          *out = be_id;
      }
  
@@ -102626,7 +102645,7 @@ index fb3906a..efc2bc1 100644
      /* YDKJ: dump the worker arg-object: func_000750A8 (thread body) does
       * this=[arg+0x8], vtable=[arg+0xC], method=[vtable+0]. If this(+0x8) is null
       * the worker dispatches its job on a null object -> construction never runs. */
-@@ -441,6 +752,9 @@ int64_t sys_ppu_thread_create(ppu_context* ctx)
+@@ -441,6 +754,9 @@ int64_t sys_ppu_thread_create(ppu_context* ctx)
      unsigned _initflag = STACK_SIZE_PARAM_IS_A_RESERVATION;
      int _gate_this = (g_gate_on > 0 && entry >= 0x10000 && entry < 0x10000000);
      if (_gate_this) _initflag |= CREATE_SUSPENDED;
@@ -102636,7 +102655,7 @@ index fb3906a..efc2bc1 100644
      t->host_thread = (HANDLE)_beginthreadex(NULL, 256u * 1024 * 1024,
                                    (unsigned (__stdcall*)(void*))ppu_host_thread_proc, t,
                                    _initflag, (unsigned*)&t->host_tid);
-@@ -460,6 +774,8 @@ int64_t sys_ppu_thread_create(ppu_context* ctx)
+@@ -460,6 +776,8 @@ int64_t sys_ppu_thread_create(ppu_context* ctx)
       * ponytail: two host levels only; map the full range if a title needs it. */
      if (priority < 256)
          SetThreadPriority(t->host_thread, THREAD_PRIORITY_ABOVE_NORMAL);
@@ -102645,7 +102664,7 @@ index fb3906a..efc2bc1 100644
  #else
      /* Same reservation, for the same reason. This is the HOST stack the
       * recompiled C frames run on, not the guest stack (allocated above out of
-@@ -499,6 +815,12 @@ int64_t sys_ppu_thread_create(ppu_context* ctx)
+@@ -499,6 +817,12 @@ int64_t sys_ppu_thread_create(ppu_context* ctx)
  #endif
  
      table_unlock();
@@ -102658,7 +102677,7 @@ index fb3906a..efc2bc1 100644
      return CELL_OK;
  }
  
-@@ -555,7 +877,7 @@ int64_t sys_ppu_thread_join(ppu_context* ctx)
+@@ -555,7 +879,7 @@ int64_t sys_ppu_thread_join(ppu_context* ctx)
  {
      uint64_t tid          = LV2_ARG_U64(ctx, 0);
      uint32_t status_addr  = LV2_ARG_PTR(ctx, 1);
@@ -102667,7 +102686,7 @@ index fb3906a..efc2bc1 100644
  
      table_lock();
      ppu_thread_info* t = find_thread(tid);
-@@ -600,8 +922,17 @@ int64_t sys_ppu_thread_join(ppu_context* ctx)
+@@ -600,8 +924,17 @@ int64_t sys_ppu_thread_join(ppu_context* ctx)
  #endif
      }
  
@@ -102686,7 +102705,7 @@ index fb3906a..efc2bc1 100644
      table_lock();
      CloseHandle(t->host_thread);
      CloseHandle(t->finish_event);
-@@ -710,7 +1041,7 @@ int64_t sys_ppu_thread_yield(ppu_context* ctx)
+@@ -710,7 +1043,7 @@ int64_t sys_ppu_thread_yield(ppu_context* ctx)
            static unsigned long n;
            extern uint32_t vm_read32(uint64_t);
            const uint32_t r30 = (uint32_t)ctx->gpr[30];
@@ -102695,7 +102714,7 @@ index fb3906a..efc2bc1 100644
                fprintf(stderr, "[spinwait] n=%lu lr=%08X ctr=%08X r2=%08X"
                                " r30=%08X w0=%08X w88=%08X r31=%08X\n",
                        n, (uint32_t)ctx->lr, (uint32_t)ctx->ctr,
-@@ -891,7 +1222,7 @@ int64_t sys_ppu_thread_yield(ppu_context* ctx)
+@@ -891,7 +1224,7 @@ int64_t sys_ppu_thread_yield(ppu_context* ctx)
                        for (int z = 0; z < n1; z++) if (seen_a1[z] == a1) f1 = 1;
                        if (!f0 && n0 < 8) seen_a0[n0++] = a0;
                        if (!f1 && n1 < 8) seen_a1[n1++] = a1;
@@ -102704,7 +102723,7 @@ index fb3906a..efc2bc1 100644
                            fprintf(stderr, "[loopwatch] n=%lu pc=0x%08X"
                                            " a0=%08X a1=%08X a3=%08X"
                                            " distinct[a0=%d a1=%d]\n",
-@@ -1155,6 +1486,9 @@ int64_t sys_ppu_thread_set_priority(ppu_context* ctx)
+@@ -1155,6 +1488,9 @@ int64_t sys_ppu_thread_set_priority(ppu_context* ctx)
      }
  
      t->priority = priority;
@@ -102714,7 +102733,7 @@ index fb3906a..efc2bc1 100644
      table_unlock();
      return CELL_OK;
  }
-@@ -1303,3 +1637,14 @@ void sys_ppu_thread_init(lv2_syscall_table* tbl)
+@@ -1303,3 +1639,14 @@ void sys_ppu_thread_init(lv2_syscall_table* tbl)
      lv2_syscall_register(tbl, SYS_PPU_THREAD_GET_STACK_INFORMATION, sys_ppu_thread_get_stack_information);
      lv2_syscall_register(tbl, SYS_PPU_THREAD_RENAME,              sys_ppu_thread_rename);
  }
