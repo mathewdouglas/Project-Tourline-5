@@ -16111,28 +16111,6 @@ index 071b9ec..74fc692 100644
      return CELL_OK;
  }
  
-diff --git a/libs/system/cellMsgDialog.c b/libs/system/cellMsgDialog.c
-index d1fa7b2..91738cf 100644
---- a/libs/system/cellMsgDialog.c
-+++ b/libs/system/cellMsgDialog.c
-@@ -109,6 +109,9 @@ static int msg_offers_to_abort(const char* msg)
-     return 0;
- }
- 
-+/* The title may watch the messages it shows (NULL: none). */
-+void (*g_msgdialog_open_hook)(const char* text) = NULL;
-+
- s32 cellMsgDialogOpen2(CellMsgDialogType type, const char* msgString,
-                         CellMsgDialogCallback callback, void* userdata,
-                         void* extParam)
-@@ -127,6 +130,7 @@ s32 cellMsgDialogOpen2(CellMsgDialogType type, const char* msgString,
-     memset(s_progress, 0, sizeof(s_progress));
- 
-     /* Print the message so developers can see it */
-+    if (msgString && g_msgdialog_open_hook) g_msgdialog_open_hook(guest_str(msgString));
-     if (msgString) {
-         printf("========================================\n");
-         printf("[DIALOG] %s\n", guest_str(msgString));
 diff --git a/libs/system/cellRtc.c b/libs/system/cellRtc.c
 index d1e776c..e6524b3 100644
 --- a/libs/system/cellRtc.c

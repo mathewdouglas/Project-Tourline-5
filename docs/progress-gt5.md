@@ -1,5 +1,13 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-24, issue #127 (02.11, 0.8.0: a message with `0x00000001 [333]` again and again, the new car dealer waits for ever): solved for the reporter by a reinstall. Cause not found.**
+
+- **From the reporter's log:** the message appears 296 times right after the game opens `USRDIR/db/system.db`, then once `0x00000000 [193]`, and the game goes on.
+- **`system.db`** holds news, GT TV and museum pages, no player progress. The game creates its 18 tables only when they are missing. The table layouts are the same in 01.00, 01.04 and 02.11.
+- **Theory tested and refuted: a half-made or damaged `system.db`.** 02.11 was started with 18 damaged versions (cut off while being written at 13 different points, all zeros, a cut file, a damaged page, the file from 01.04). None showed the message; the game built the file again each time.
+- **Dropped:** a repair that set the file aside after that message. It was never seen to help, so it is not in the port.
+- **If it comes back:** ask for the reporter's `system.db` and the list of files under `gamedata` before they reinstall.
+
 **2026-12-23, review of gt5-recomp v0.1.255 to v1.0.1 and test builds 39 to 58 (MIT; `main` `049d822`, `test` `1d96646`). Read only, nothing built. They say most of their own speed figures were not measured in a race.**
 
 - **Worth testing here, in this order:**

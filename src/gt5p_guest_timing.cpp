@@ -93,10 +93,12 @@ unsigned s_looks;
 void faster(unsigned hold_ms) { s_fast_until.store(GetTickCount64() + hold_ms); }
 void normal() { s_fast_until.store(0); }
 
-/* GT5P_LOAD_LOG=1: one line the first time the game calls each hooked native. */
+/* GT5P_LOAD_LOG=1: the first call of each hooked native, each change of an answer, and the first sleeps after a no. */
+bool load_log() { static const bool on = env_int("GT5P_LOAD_LOG", 0) != 0; return on; }
+thread_local int t_said = -1, t_sleeps = 0;
 void called(int i)
 {
-    static const bool on = env_int("GT5P_LOAD_LOG", 0) != 0;
+    const bool on = load_log();
     static bool seen[kAddrs];
     if (on && !seen[i]) { seen[i] = true; fprintf(stderr, "[load] native %d (0x%08X) called\n", i, addr(i)); }
 }
@@ -117,6 +119,16 @@ template <int K> void poll_hook(ppu_context* c)
     call(s_native[NATIVES + K], c);
     t_poll = -1;
     const uint32_t o = object(out) ? rd32(out) : 0;
+    if (load_log()) {
+        static int last[kPolls] = { -2, -2, -2, -2, -2, -2, -2 };
+        const int a = object(o) ? vm_base[o + 0x14] : -1;
+        if (a != last[K]) {
+            last[K] = a;
+            fprintf(stderr, "[load] %llu native %d answers %d (out %08X object %08X) loading %d tid %u\n", GetTickCount64(),
+                    NATIVES + K, a, out, o, (int)s_loading.load(), (unsigned)c->thread_id);
+        }
+        t_said = NATIVES + K; t_sleeps = 3;
+    }
     if (!object(o)) return;
     if (!vm_base[o + 0x14]) { t_poll = K; return; }
     if (!s_loading.load(std::memory_order_relaxed)) return;
@@ -179,8 +191,13 @@ void logo_wait_hook(ppu_context* c)
 
 uint64_t sleep_len(void* vc, uint64_t usec)
 {
+    if (t_sleeps > 0) {
+        static int lines = 0;
+        t_sleeps--;
+        if (lines < 200) { lines++; fprintf(stderr, "[load] %llu sleep %llu us after native %d, lr %08X\n", GetTickCount64(),
+                (unsigned long long)usec, t_said, (unsigned)((ppu_context*)vc)->lr); }
+    }
     if (usec < 1000) return usec;
-    (void)vc;
     if (t_poll >= 0) {
         const int k = t_poll;
         t_poll = -1;
