@@ -31,7 +31,7 @@ Ray traced shadows no longer jump or cover the track, crowded races run faster, 
 | --- | --- |
 | Sun, camera and cockpit of the ray traced shadows | `RSX_RT_SUN_VOTE=0`, `RSX_CAM_WORLD=0`, `RSX_RT_COCKPIT=0` |
 | Showroom light, sharp reflections, things out of view, wheels | `RSX_RT_PROGRAM_LIGHT=0`, `RSX_RT_REFL_FULL=0`, `RSX_RT_KEEP=0`, `RSX_RT_WHEELS=0` |
-| Next frame prepared while the card draws | `RSX_FRAMES_IN_FLIGHT=1` |
+| Next frame prepared while the card draws (known issue: a rare graphics device error at a race start) | `RSX_FRAMES_IN_FLIGHT=1` |
 | Shorter loading and logos | `GT5P_FAST_LOAD=1`, `GT5P_LOGOS=1` |
 | 60 FPS screens | `GT5P_GAME_30FPS=1` |
 | AI driver | `GT5P_AI_DRIVER=0` |
