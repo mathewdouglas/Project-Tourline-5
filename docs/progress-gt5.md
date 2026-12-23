@@ -1,5 +1,12 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-24, `release/0.8.2`: both branches merged; two faults found in review and fixed.**
+
+- **Merge:** the runtime from its sources, three-way against the patch of 831f744, no conflicts; only CHANGELOG, AGENTS and this file by hand. Both engines build.
+- **Everything in `gt5p_guest_timing.cpp` was off, without a word,** since the commit that added the drawing command memory (2634526): `CMakeLists.txt` passed 14 of the 15 `guest_timing` addresses. That is the 60 FPS screens, faster loading, short logos and the guard for pure virtual calls. A `static_assert` now stops a build with another count. Sign that it is on: the `[guest-timing]` line at the start.
+- **60 FPS screens (`GT5P_GAME_30FPS=1`: as the game has them) defeated automatic detail's check for the page before a race.** It knows that page by the application object's refreshes per frame (+0x1C), which this feature puts back to 1. Found by the other branch's review, by reading; not seen in a run. Now the number is left alone while a race screen is up and automatic detail is on. `GT5P_LOAD_LOG=1` logs each change of it.
+- **Two picture fixes from 1c734c3 that had no entry (ideas from gt5-recomp, MIT).** `RSX_SKY_TIE`: the sun's glow, which the game draws at exactly the sky's depth, is drawn a hair nearer, so that it does not flicker on cards that round differently; on unless the card is NVIDIA's (`1` on, `0` off). `RSX_A2C_ALWAYS`: an alpha test that always passes counts as none, so the see-through corners of Madrid's hedges are not drawn grey (`0`: as before). Neither was tried on an AMD or Intel card.
+
 **2026-12-24, frames in flight: now only with ray tracing or above 1080p. The GPU hang is still unexplained and no longer holds up 0.8.2 (both the user's decision). Correction to the audit below. Not built or run yet.**
 
 - **Rule (`fif_wanted`).** `RSX_FRAMES_IN_FLIGHT` unset: overlap when ray tracing is on or the render height is above 1080, else the full wait as before. `2`: always (the old default). `1`: never. Checked each frame, as both settings change live. `[fif]` counts the skipped frames as "not wanted".

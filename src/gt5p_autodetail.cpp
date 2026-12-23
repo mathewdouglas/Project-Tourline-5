@@ -240,7 +240,8 @@ extern "C" void gt5p_autodetail_frame(void)
     }
     if (s_hold >= 0) { if (s_applied != s_hold) apply(s_hold, t, 1.0); return; }
     /* The page before a race shows the track at a fixed 30 fps. Taken for a slow race, it
-     * went through several steps, "none helped", and the race itself began without any. */
+     * went through several steps, "none helped", and the race itself began without any.
+     * gt5p_timing_vblank leaves the page at 30 for this check while automatic detail is on. */
     if (gt5p_game_frame_interval() > 1) { st.win_t0 = 0; st.run_from = -1; return; }
     /* A gap (loading, a pause, a debugger) starts over. */
     if (!st.win_t0 || t - st.last > 0.4) { 
@@ -262,6 +263,7 @@ extern "C" void gt5p_autodetail_frame(void)
 }
 
 void gt5p_autodetail_enable(bool on) { s_on.store(on, std::memory_order_relaxed); }
+bool gt5p_autodetail_on(void) { return s_on.load(std::memory_order_relaxed); }
 int  gt5p_autodetail_step(void) { return s_step.load(std::memory_order_relaxed); }
 
 void gt5p_autodetail_init(const char* settings_path)

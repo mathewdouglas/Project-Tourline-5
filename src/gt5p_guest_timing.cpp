@@ -9,7 +9,9 @@
  *   the answer, 4. The rings share the same 4 MB whatever their number.
  * GT5P_GAME_30FPS=1: keep the game's own 30 fps screens (dealers, the page
  *   before a race, Photo Mode). By default they run at 60: the application's
- *   "refreshes per frame" is put back to 1 at every vblank.
+ *   "refreshes per frame" is put back to 1 at every vblank. Not between the
+ *   first race screen and the next menu while automatic detail is on: it tells
+ *   the page before a race from the race by that number.
  * GT5P_FAST_LOAD=<n>: vblanks per vblank while a loading screen waits for the
  *   next stage (4; 1 = as on a PS3). The load takes one step a vblank and its
  *   script looks every 100 ms.
@@ -33,6 +35,8 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "gt5p_autodetail.h"
+
 #ifndef GT5P_GUEST_TIMING_ADDRS
 #define GT5P_GUEST_TIMING_ADDRS 0
 #endif
@@ -44,6 +48,7 @@ extern const uint64_t function_table_count;
 extern PPU_THREAD_LOCAL void (*g_trampoline_fn)(void*);
 void ppu_register_function(uint64_t, void (*)(ppu_context*));
 extern uint8_t* vm_base;
+int gt5p_patches_in_race(void);
 extern uint64_t (*ps3_usleep_len_hook)(void* ctx, uint64_t usec);   /* runtime/syscalls/syncwait.h */
 }
 
@@ -53,6 +58,8 @@ typedef void (*Fn)(ppu_context*);
 enum { APP, PURE, LOGO_STEP, LOGO_WAIT, NATIVES, kPolls = 7, CHECKIN = NATIVES + kPolls, COURSE, EXIT, kFns, CMD_POOL = kFns, kAddrs };
 const uint32_t kAddrList[] = { GT5P_GUEST_TIMING_ADDRS };
 const bool kHave = sizeof kAddrList / sizeof kAddrList[0] == kAddrs;
+/* A list of another length would turn everything here off without a word. */
+static_assert(kHave || sizeof kAddrList / sizeof kAddrList[0] == 1, "guest_timing: CMakeLists.txt passes another number of addresses");
 uint32_t addr(int i) { return kHave ? kAddrList[i] : 0u; }
 
 int env_int(const char* name, int otherwise)
@@ -326,7 +333,13 @@ extern "C" void gt5p_timing_vblank(void)
     const uint32_t app = rd32(addr(APP));
     if (!object(app)) return;
     const uint32_t v = rd32(app + 0x1C);           /* refreshes per frame */
-    if (v < 2 || v > 4) return;
+    const int race = gt5p_patches_in_race();
+    if (load_log()) {
+        static uint32_t was_v = 0; static int was_race = -1;
+        if (v != was_v || race != was_race) fprintf(stderr, "[load] %llu refreshes per frame %u, in a race %d\n", GetTickCount64(), v, race);
+        was_v = v; was_race = race;
+    }
+    if (v < 2 || v > 4 || (race && gt5p_autodetail_on())) return;
     wr32(app + 0x1C, 1);
     static int said = 0;
     if (said < 3) { said++; fprintf(stderr, "[screens60] the game asked for %u fps: stays at 60\n", 60 / v); }

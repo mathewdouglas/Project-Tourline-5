@@ -23,7 +23,7 @@ Ray traced shadows no longer jump or cover the track, crowded races run faster, 
 - **AI driver:** press `F7` in a race and the game's own AI drives your car. Press it again to take over.
 - **Short messages** for `F2` (game speed) and `F7`.
 - **Shorter waits:** a race on 01.04 starts about 5 seconds sooner, and the start-up logos end as soon as the game is ready. CHECK: 02.11 race loading.
-- CHECK: screens the game holds at 30 FPS run at 60 (animation speed).
+- Dealers, the page before a race and Photo Mode run at up to 60 FPS instead of 30. CHECK: animation speed.
 
 ## Going back
 
