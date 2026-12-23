@@ -1,6 +1,6 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
-**2026-12-24, ray traced shadows that jumped with the camera view and with passing cars (a tester's report on 0.8.1, entry below). Three causes found and fixed; checked on 02.11 at Monza, not yet on 01.04 or by the tester.**
+**2026-12-24, ray traced shadows that jumped with the camera view and with passing cars (a tester's report on 0.8.1, entry below). Three causes found and fixed; checked on 02.11 and 01.04 at Monza, not yet by the tester.**
 
 - **The report:** nothing happens standing still; shadows of the surroundings change when cars pass, and with the camera view. Their pictures of one spot: bumper view right, bonnet view with one straight-edged shadow over the whole track, cockpit view dark outside.
 - **Cause 1, the sun.** 0.8.1 took it from c466 of the first draw of the scene. In the cockpit view that draw is the car's inside, with a light of its own: (0.5, 0.25, 0.75), 15 degrees over the horizon, on 1 draw; about 480 draws after it hold the real one, 57 degrees up. Every tree then threw its shadow over the road. The programs' light (`RSX_RT_PROGRAM_LIGHT`) hid this only when enough of the first draws had it. Now the sun is what most draws carry (at least 8, and 1 in 20). `RSX_RT_SUN_VOTE=0`: as before.
@@ -15,7 +15,8 @@
 
   In the finished picture the difference is small in these recordings (worst 11.4% to 9.4%, mean 0.90% and 0.98%, mostly movement).
 - **Refuted on the way:** a car part with one far corner (no mesh was out of size), and the shadows of things out of view (`RSX_RT_KEEP`) as the main cause.
-- **Not checked:** 01.04, other tracks, night, RT Shadows and RT Standard (same code), the cost (expected: some microseconds a frame), and the tester's own spot at Tsukuba.
+- **01.04, and the other modes (one run each, looked at in every camera view):** 01.04 with RT Full, and 02.11 with RT Shadows and RT Standard, look right in every view. On 01.04 the most drawn object had another camera than the frame in 5 of 42 samples of the run with the switches off, menus included: the same fault. The sun is (0.362, 0.835, 0.414) there too.
+- **Not checked:** other tracks, night, Frame Generation, the cost (expected: some microseconds a frame), and the tester's own spot at Tsukuba.
 - **New tests:** `RSX_RT_BIG=<metres>` lists the frame's cameras, large or misplaced meshes and everything between the eye and the sun (`RSX_RT_BIG_EVERY=<frames>`). The camera button is Select.
 
 **2026-12-24, a tester's report on 0.8.1: "a lot of flickering" (02.11 with Master Mod 2.0.0, RTX 4070 SUPER, 4K at 120 Hz, DLSS Quality). Open: not reproduced yet.**

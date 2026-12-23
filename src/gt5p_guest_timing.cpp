@@ -62,6 +62,8 @@ float rdf(uint32_t a) { const uint32_t v = rd32(a); float f; memcpy(&f, &v, 4); 
 void wrf(uint32_t a, float f) { uint32_t v; memcpy(&v, &f, 4); wr32(a, v); }
 /* A guest object in main memory. */
 bool object(uint32_t a) { return a >= 0x10000u && a < 0xC0000000u && !(a & 3u); }
+/* The same or a place on a thread's stack, which is above main memory. */
+bool slot(uint32_t a) { return a >= 0x10000u && a < 0xE0000000u && !(a & 3u); }
 
 Fn find(uint32_t a)
 {
@@ -118,7 +120,7 @@ template <int K> void poll_hook(ppu_context* c)
     called(NATIVES + K);
     call(s_native[NATIVES + K], c);
     t_poll = -1;
-    const uint32_t o = object(out) ? rd32(out) : 0;
+    const uint32_t o = slot(out) ? rd32(out) : 0;
     if (load_log()) {
         static int last[kPolls] = { -2, -2, -2, -2, -2, -2, -2 };
         const int a = object(o) ? vm_base[o + 0x14] : -1;
