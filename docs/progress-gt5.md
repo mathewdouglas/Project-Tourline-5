@@ -7,6 +7,7 @@
 - **RT on the final programs:** car list clean, Monza right on both engines, shadows reach into the distance. Night, tunnel, dealership, garage and GT Auto were not checked.
 - **Scans:** Defender clean. VirusTotal: ZIP 2/66 (Webroot as in 0.8.0; `VirIT=Win95.Marburg` is new and on the ZIP only), both engines 1/68 (Webroot), `tourline5.exe` 1/70 (APEX, as in 0.8.0), every other DLL 0.
 - **`vt.py` trap:** VirusTotal knew four files from inside the ZIP without having scanned them, and `vt.py` printed `0/0 malicious` as if clean. `--rescan` then gave no result in 15 minutes; uploading the files directly took 3. `0/0` means not scanned.
+
 **2026-12-23, launcher: automatic save backups and an update notice (`PT5_SAVE_BACKUPS=0`, `PT5_UPDATE_CHECK=0`).**
 
 - **Why:** `cellSaveData.c` opens save files with `fopen("wb")` and writes in place, so a stop while saving can leave a career save empty or cut short, and nothing kept an earlier copy. No such report is confirmed; the known garage fault (#64, #73, #98, #105) has another cause.
