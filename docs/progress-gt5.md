@@ -1,5 +1,16 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-24, shorter loading (idea and rules from gt5-recomp, MIT; `src/gt5p_guest_timing.cpp`). 01.04: a race loads about 5 s sooner.**
+
+- **What it does:** a race loads one step per vertical blank, and the game's script looks every 100 ms whether the next stage may begin. While such a wait lasts, four vertical blanks come in the time of one and the script looks every 10 ms. `GT5P_FAST_LOAD=1`: as on a PS3. The start-up logos end when the game's files are ready, 12 to 13 s sooner (`GT5P_LOGOS=1`: as before).
+- **Measured (01.04, Monza, 16 cars, 1080p, alternating, 3 runs each), from the race load to the race start:** 29.4, 27.0 and 26.6 s with it; 32.3, 32.4 and 32.4 s without. The first of the three fast runs wrote no reason for its 2.5 s more. The race clock and the picture 4 s into the race are the same.
+- **It did nothing at first.** The answer of the script's functions is written to the caller's stack, above 0xC0000000, and the hook took only main memory for an address. `GT5P_LOAD_LOG=1` showed "no" for every answer.
+- **Not checked:** 02.11 (same code, its own addresses), other modes than Arcade, a load behind a page (the "scene behind a page" line).
+
+**2026-12-24, issue #129 (21:9 blurry at 4K, 16:9 sharp): not reproduced.** 01.04, 4K internal, upscaler at Performance: 21:9 with FSR (borderless, 3440x1440) and with DLSS (window) is as sharp as 16:9 with FSR in cut-outs at full size. Not tried: a screen with more than 1440 lines. To ask: the screen's resolution, card, window mode and upscaler.
+
+**2026-12-24, issue #127: the free space theory is refuted for the start of the game.** With 3000 GB free and no limit (`PS3_HDD_FREE_TEST_GB=3000 PS3_HDD_FREE_MAX_GB=0`) 02.11 starts without a message, as with 1, 3000 (limit 1000) and 5000 GB. The control works: with 10 MB (`0.01`) it says "At least 22MB required", `0x00a3d000 [667]`; that number is the free space in bytes. The reporter's `0x00000001 [333]` is thus another check. `[667]` is not in the compiled code, so these come from scripts. The cause stays unknown. The limit of 1000 GB stays: the script function still overflows as read below, and a console never had more.
+
 **2026-12-24, ray traced shadows that jumped with the camera view and with passing cars (a tester's report on 0.8.1, entry below). Three causes found and fixed; checked on 02.11 and 01.04 at Monza, not yet by the tester.**
 
 - **The report:** nothing happens standing still; shadows of the surroundings change when cars pass, and with the camera view. Their pictures of one spot: bumper view right, bonnet view with one straight-edged shadow over the whole track, cockpit view dark outside.
