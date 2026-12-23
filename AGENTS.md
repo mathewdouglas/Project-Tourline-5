@@ -276,7 +276,7 @@ workloads 4 to 6: car geometry, the stage feeding it, and scene processing.
 | --- | --- |
 | Findings, newest first | [progress-gt5.md](docs/progress-gt5.md) |
 | This file before 2026-12-19, and Prologue's log | [agents-history.md](docs/agents-history.md), [progress.md](docs/progress.md) |
-| Setup, 2.11, mods, RecompLauncher | [setup.md](docs/setup.md), [setup-v211.md](docs/setup-v211.md), [recomplauncher.md](docs/recomplauncher.md) |
+| Setup, 2.11, mods, RecompLauncher | [setup.md](docs/setup.md), [plan-disc-0400.md](docs/plan-disc-0400.md), [setup-v211.md](docs/setup-v211.md), [recomplauncher.md](docs/recomplauncher.md) |
 | Shaders | [dxc.md](docs/dxc.md), [plan-0.6.3-shaders.md](docs/plan-0.6.3-shaders.md), [shader-precompile.md](docs/shader-precompile.md) |
 | Upscaling and display | [plan-fsr3-xess.md](docs/plan-fsr3-xess.md), [plan-dlss.md](docs/plan-dlss.md), [plan-ultrawide.md](docs/plan-ultrawide.md), [plan-vrr.md](docs/plan-vrr.md) |
 | Photorealistic ray tracing | [plan-photoreal-rt.md](docs/plan-photoreal-rt.md) |

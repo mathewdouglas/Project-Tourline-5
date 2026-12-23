@@ -1,5 +1,12 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-23, the 04.00 disc (US XL Edition): looked into, not built.** Plan and evidence: [plan-disc-0400.md](plan-disc-0400.md).
+
+- The 02.00 disc we support is not the XL Edition, as the launcher says; it is an early 2011 pressing with 01.04.
+- The update packages only add to each other: 02.11's 21,664 files still come from 21 of the 22 packages, 133 of them (29.6 MB) only from the 01.04 package on the 02.00 disc. An XL disc has to supply those itself.
+- Sony's server still serves the BCUS98114 packages; there is no list for BCUS98394.
+- Open: what the 04.00 disc's own package holds. No disc here to check.
+
 **2026-12-23, v0.8.1 release build, gate and scans.**
 
 - **Build:** commit `baa08813`, both engines from clean lifts with fresh PGO profiles (0 hash mismatches). ZIP 177,112,987 bytes, 142 files, SHA-256 `b633ac9a3c8b663c173cb20b4a8640ea48db785c16873c14904888d469929684`.
