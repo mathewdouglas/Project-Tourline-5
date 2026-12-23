@@ -940,12 +940,13 @@ const std::vector<Item>& items()
           [](const UiSettings& s) { return s.verbose_log; },
           [](UiSettings& s, int v) { s.verbose_log = v; }, nullptr },
         { L"SYSTEM", L"Debug export",
-          L"Keep recent logs and enable Export debug report in F3 (or F8 while F3 is open). "
-          L"Saves a ZIP to logs/debug to attach to bug reports. Capture starts when enabled.",
+          L"Keeps recent logs. After the problem shows, press F8 to save a report. "
+          L"The ZIP goes to logs/debug: attach it to your bug report. F3 has an Export button too.",
           nullptr, kOnOff,
           [](const UiSettings& s) { return s.debug_export ? 1 : 0; },
           [](UiSettings& s, int v) { s.debug_export = v != 0; },
-          [](int v) { gt5p_debug_enable(v); } },
+          [](int v) { gt5p_debug_enable(v);
+                       if (v && gt5p_debug_enabled()) gt5p_key_toast("Debug export is on: press F8 to save a report"); } },
     };
     return v;
 }

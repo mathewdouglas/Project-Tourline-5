@@ -492,7 +492,11 @@ void gt5p_debug_shutdown() {
     s_started = false;
 }
 void gt5p_debug_request(HWND game) {
-    if (!s_enabled.load() || s_busy.exchange(1)) return;
+    if (!s_enabled.load()) {   /* F8 did nothing at all here (#127) */
+        gt5p_debug_toast("Turn on F1 > SYSTEM > Debug export first");
+        return;
+    }
+    if (s_busy.exchange(1)) return;
     status(2, "Saving debug report...");
     HANDLE h = CreateThread(nullptr, 0, export_worker, game, 0, nullptr);
     if (h) CloseHandle(h); else { status(-1, "Could not start export worker"); s_busy = 0; }

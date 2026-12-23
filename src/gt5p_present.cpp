@@ -1125,6 +1125,10 @@ static void sim_prio_catchup_tick(LONG vbl_now)
     }
 }
 
+extern "C" void gt5p_timing_vblank(unsigned long long next_us);   /* gt5p_guest_timing.cpp */
+extern "C" int gt5p_timing_speed(void);
+extern "C" unsigned long long ps3_qpc_us(void);
+
 static DWORD WINAPI vblank_thread(LPVOID p)
 {
     fprintf(stderr, "[hostthread] vblank hosttid=%lu\n", (unsigned long)GetCurrentThreadId());
@@ -1159,9 +1163,12 @@ static DWORD WINAPI vblank_thread(LPVOID p)
         InterlockedIncrement(&s_vbl_total);
         ps3_tl('V', 0, 0);
         const LONG speed = g_gt5p_game_speed;
-        next += speed > 1 && speed <= 3 ? period / speed : period;
+        const int load = gt5p_timing_speed();                              /* faster while a load waits */
+        const LONGLONG div = speed > 1 && speed <= 3 && speed > load ? speed : load;
+        next += div > 1 ? period / div : period;
         QueryPerformanceCounter(&c);
         if (c.QuadPart - next > 6 * period) next = c.QuadPart + period;   /* suspended: resync */
+        gt5p_timing_vblank(next > c.QuadPart ? ps3_qpc_us() + (unsigned long long)((next - c.QuadPart) * 1000000 / qf.QuadPart) : 0);
     }
 }
 
