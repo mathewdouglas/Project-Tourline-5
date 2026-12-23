@@ -1,5 +1,24 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-24, crowded Monza capped at 60 with automatic detail, after the lane fix (one run each, AI driving, no PGO refresh).**
+
+| CPUs | FPS over the race's first 20 s | Before the lane fix | Detail step at the end |
+| --- | --- | --- | --- |
+| 6 cores, 12 threads | 59.5, 59.6 | 57.9 (full detail) | 1 to 2 of 7 |
+| 6 cores, 6 threads | 58.9 | 59.1 | 4 |
+| 4 cores, 4 threads | 58.6 | 57.3 | 7 |
+| 4 cores, 8 threads | 59 outside one freeze | 58.4 | 4 |
+
+The start is the heaviest part; from about 10 s on all of them hold 59 to 60. The 4 core / 8 thread run froze once for 1.0 s, waiting on the car geometry lanes (W4). Not explained yet; seen in 1 of about 75 races.
+
+**2026-12-24, what the graphics card really has to do: 2.5 ms a frame, not 3.8; smaller self copies (`RSX_SELF_BOX`, on; `=0` copies the whole target).**
+
+- **The "gpu" number was misleading:** with `RSX_REPLAY_SPLIT` (on) a frame goes to the card in two parts, and the time the card waits for the second part counts as GPU time. Crowded Monza, 720p with 4x MSAA, RTX 4060: 3.8 to 4.0 ms with the split, **2.46 ms** without. `RSX_GPU_DRAWTIME=1` now also lists the gaps between draws with their reason.
+- **Self copies:** a draw that samples the target it draws to needs a copy first. It now copies only the part the draw can sample, plus 8 pixels. Only for unscaled targets with one sample. Gaps before these draws: about 0.45 to 0.25 ms a frame. Test: `self_read_share.py`.
+- **Picture:** the same at the same spot with `RSX_SELF_BOX` 1 and 0 (Monza, bumper view, with the mirror).
+- **Built-in graphics (shared memory):** per-frame buffers are read where the processor wrote them, without a second copy in "video memory". `RSX_VRAM_FRAME=1` makes the copies anyway. Not tried on such a PC: there is none here.
+- **No gain, not kept:** one barrier for a batch of reflection cube faces (3.72 against 3.76 ms); telling the game sooner that the card is done (`PS3_USLEEP_GCM_WAKE=1`: 70.5 FPS on 12 threads, 62.5 against 61.8 on 8).
+
 **2026-12-24, uneven race frames: the lanes that start the next frame's scene were pinned behind the replay thread (`SPURS_LANE_RACE_FREE`, `0,1,6` by default; `none` for the old placement).**
 
 - **What it looked like:** in heavy stretches slow and fast frames took turns (27 ms, 11 ms, 24 ms, 14 ms). A recording shows one of the two doing the scene work (W6) of both frames and the other nearly none.
