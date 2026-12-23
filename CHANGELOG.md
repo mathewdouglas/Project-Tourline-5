@@ -23,6 +23,7 @@ versions follow [SemVer](https://semver.org/).
 ### Fixed
 
 - **Ray traced shadows jumped or covered the whole track (`01.04` and `2.11`):** depending on the camera view and on cars passing by, the traced sun could point another way and the track could be in the wrong place for the rays. Both now stay put, and the inside of your car keeps the game's own light in the cockpit view. Rollback: `RSX_RT_SUN_VOTE=0`, `RSX_CAM_WORLD=0`, `RSX_RT_COCKPIT=0`.
+- **Driver names in the race list were a third too wide at 21:9 (`01.04` and `2.11`):** they have their normal width now. Rollback: `RSX_ULTRAWIDE_NAMES=0`.
 - **"pure virtual method called" no longer ends the game (`01.04` and `2.11`):** a call on an object that is already half gone is left out and logged. Rollback: `GT5P_PURE_CALL=0`.
 
 ## [0.8.1] - 2026-12-23
