@@ -1,5 +1,14 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-24, combined test of `release/0.8.2` (dd305cd, i5-12400F + RTX 4060, no PGO): 32 runs, no crash, no GPU hang, no picture fault seen.** 18 of them with `RSX_DRED=1` and the overlap on or off by its new rule.
+
+- **Page before a race with automatic detail (`GT5P_CPU_MASK=55`, `GT5P_LOAD_LOG=1`):** the game holds 30 FPS there for about 4 s after the race screen is up, on both versions; automatic detail now leaves those out and starts at the race.
+- **Drawing command memory (`GT5P_CMD_POOL_LOG=1`):** at most 5.14 of 8.88 MB on 01.04 and 4.29 on 02.11, with car and track detail at 400%, never full. The size stays the game's own.
+- **Race loading, race load to race start:** 02.11 23.2, 23.4 and 23.4 s with `GT5P_FAST_LOAD` at 4, 23.5, 23.4 and 23.4 s at 1: no gain, no harm. 01.04 26.4 to 30.4 s in these runs (none at 1 today; 32.3 to 32.4 s in the entry below). The test's presses are 3 s apart, so the numbers come in steps.
+- **Also run:** ray tracing modes 3 and 5 through the camera views, race starts at `GT5P_CPU_MASK=FF` and `55`, `GT5P_LIVE_TEST=5` (36 and 30 changes), automatic detail over 40 s.
+- **Not covered:** `RSX_SKY_TIE=1` never matched at Monza, where the sun was not in view; Frame Generation was paused, as this display has 100 Hz.
+- **For 0.8.3 (the user's decision): Frame Generation that is on but paused still turns the overlap off.** 02.11 with RT Full: about 35 FPS, against about 60 with Frame Generation off (one run each). `fif_begin` asks for the setting (`fg_want_mode`), not for whether frames are being made.
+
 **2026-12-24, `release/0.8.2`: both branches merged; two faults found in review and fixed.**
 
 - **Merge:** the runtime from its sources, three-way against the patch of 831f744, no conflicts; only CHANGELOG, AGENTS and this file by hand. Both engines build.

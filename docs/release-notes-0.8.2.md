@@ -13,7 +13,8 @@ Ray traced shadows no longer jump or cover the track, crowded races run faster, 
 
 ## Performance
 
-- **Faster when the graphics card is the limit:** crowded Monza with RT Full at 1440p and DLSS Quality went from 46.7 to 56.0 FPS on an RTX 4060. Not used while Frame Generation is on, or with four or fewer CPU threads.
+- **Faster when the graphics card is the limit:** crowded Monza with RT Full at 1440p and DLSS Quality went from 46.7 to 56.0 FPS on an RTX 4060. Used with ray tracing on or above 1080p. Not used while Frame Generation is on, or with four or fewer CPU threads.
+- **On a display below 120 Hz, keep Frame Generation off:** it pauses itself there, but still keeps the change above from working.
 - CHECK: the CPU changes of the other branch, measured again on the merged build.
 
 ## New
@@ -22,7 +23,7 @@ Ray traced shadows no longer jump or cover the track, crowded races run faster, 
 - **Update notice:** it tells you when a newer release is out. Nothing is downloaded for you.
 - **AI driver:** press `F7` in a race and the game's own AI drives your car. Press it again to take over.
 - **Short messages** for `F2` (game speed) and `F7`.
-- **Shorter waits:** a race on 01.04 starts about 5 seconds sooner, and the start-up logos end as soon as the game is ready. CHECK: 02.11 race loading.
+- **Shorter waits:** a race on 01.04 starts about 5 seconds sooner, and the start-up logos end as soon as the game is ready. Races on 02.11 load as before.
 - Dealers, the page before a race and Photo Mode run at up to 60 FPS instead of 30. CHECK: animation speed.
 
 ## Going back
