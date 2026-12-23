@@ -19,6 +19,7 @@
  *   GT5P_LIGHT_SHADOWS    -1..64  (default -1 = Auto; caps the extra lights that cast shadows)
  *   GT5P_CROWD            0/1     (default 1, draw the spectators)
  *   GT5P_WINDOW_FX        0/1     (default 1, rain and dirt particles on the cockpit glass)
+ *   GT5P_MIRROR           0/1     (default 1, the rear-view mirror of the bumper view)
  *   GT5P_LOD_PROBE        0/1     (default 0, diagnostic logging every 600 calls)
  *
  * Two layers: the player's settings (gt5p_lod_apply) and automatic detail's
@@ -38,6 +39,7 @@ struct Gt5pLodConfig {
     int  light_shadows   = -1;   /* -1 = Auto, else at most this many */
     bool crowd           = true;
     bool window_fx       = true;
+    bool mirror          = true;
 };
 
 /* Discover LOD/environment targets in the loaded guest ELF and apply env/initial

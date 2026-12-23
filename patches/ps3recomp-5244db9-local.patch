@@ -102831,7 +102831,7 @@ index 19ecafc..7cbcb5a 100644
                      sem_id, s->value, count, s->max_value); }
          LeaveCriticalSection(&s->value_lock);
 diff --git a/runtime/syscalls/sys_timer.c b/runtime/syscalls/sys_timer.c
-index d8f4081..46fe97b 100644
+index d8f4081..335454a 100644
 --- a/runtime/syscalls/sys_timer.c
 +++ b/runtime/syscalls/sys_timer.c
 @@ -2,7 +2,9 @@
@@ -102900,13 +102900,21 @@ index d8f4081..46fe97b 100644
            /* Dump the words at EVERY plausible object register, not just r29.
             * Which register holds the object is per-title -- r29 was right for
             * the title this was written for and is a spin COUNTER in Guitar
-@@ -214,14 +236,45 @@ int64_t sys_timer_usleep(ppu_context* ctx)
+@@ -214,14 +236,52 @@ int64_t sys_timer_usleep(ppu_context* ctx)
  
  #ifdef _WIN32
      /* Use high-resolution sleep via waitable timer for better precision */
-+    uint64_t tl0 = g_tl_on ? ps3_tl_us() : 0;
-     if (usec >= 1000) {
+-    if (usec >= 1000) {
 -        HANDLE timer = CreateWaitableTimerW(NULL, TRUE, NULL);
++    uint64_t tl0 = g_tl_on ? ps3_tl_us() : 0;
++    /* PS3_USLEEP_PARK_US (default 300): a sleep this long or longer waits on
++     * the high-resolution timer like the ones of 1 ms and over; shorter ones
++     * keep the yield-spin below. Gran Turismo 5's Z11K6 thread sleeps 520 us
++     * between looks at an SPU DMA almost all the time, and the spin held a
++     * whole core for it. 1000: spin for everything under 1 ms, as before. */
++    static int park_us = -1;
++    if (park_us < 0) { const char* e = getenv("PS3_USLEEP_PARK_US"); park_us = (e && *e) ? atoi(e) : 300; if (park_us < 1) park_us = 1000; }
++    if (usec >= 1000 || usec >= (uint64_t)park_us) {
 +        /* A plain waitable timer fires on the next scheduler tick after the
 +         * due time, so a 2 ms sleep could take over 3. The high-resolution
 +         * timer (Windows 10 1803+) fires close to the due time; one per
@@ -102949,7 +102957,7 @@ index d8f4081..46fe97b 100644
          } else {
              Sleep((DWORD)(usec / 1000));
          }
-@@ -233,17 +286,26 @@ int64_t sys_timer_usleep(ppu_context* ctx)
+@@ -233,17 +293,26 @@ int64_t sys_timer_usleep(ppu_context* ctx)
           * and busy-spins at full speed (so the wait is effectively a no-op).
           * Busy-wait to a precise QPC deadline, yielding inside the spin
           * (SwitchToThread) so a sibling host thread the guest may be waiting on
@@ -102986,7 +102994,7 @@ index d8f4081..46fe97b 100644
  #else
      if (usec > 0) {
          struct timespec ts;
-@@ -274,6 +336,43 @@ int64_t sys_timer_sleep(ppu_context* ctx)
+@@ -274,6 +343,43 @@ int64_t sys_timer_sleep(ppu_context* ctx)
      return CELL_OK;
  }
  
@@ -103030,7 +103038,7 @@ index d8f4081..46fe97b 100644
  /* ---------------------------------------------------------------------------
   * sys_time_get_current_time
   *
-@@ -288,14 +387,29 @@ int64_t sys_time_get_current_time(ppu_context* ctx)
+@@ -288,14 +394,29 @@ int64_t sys_time_get_current_time(ppu_context* ctx)
      uint64_t sec, nsec;
  
  #ifdef _WIN32
@@ -103068,7 +103076,7 @@ index d8f4081..46fe97b 100644
  #else
      struct timespec ts;
      clock_gettime(CLOCK_REALTIME, &ts);
-@@ -329,9 +443,57 @@ int64_t sys_time_get_timebase_frequency(ppu_context* ctx)
+@@ -329,9 +450,57 @@ int64_t sys_time_get_timebase_frequency(ppu_context* ctx)
   * -----------------------------------------------------------------------*/
  
  /* Forward declaration */
@@ -103127,7 +103135,7 @@ index d8f4081..46fe97b 100644
  static DWORD WINAPI timer_thread_proc(LPVOID param)
  {
      sys_timer_info* t = (sys_timer_info*)param;
-@@ -346,7 +508,7 @@ static DWORD WINAPI timer_thread_proc(LPVOID param)
+@@ -346,7 +515,7 @@ static DWORD WINAPI timer_thread_proc(LPVOID param)
          }
  
          if (t->running) {
@@ -103136,7 +103144,7 @@ index d8f4081..46fe97b 100644
          }
      }
  
-@@ -373,7 +535,7 @@ static void* timer_thread_proc(void* param)
+@@ -373,7 +542,7 @@ static void* timer_thread_proc(void* param)
  
          if (rc == ETIMEDOUT) {
              pthread_mutex_unlock(&t->mtx);
@@ -103145,7 +103153,7 @@ index d8f4081..46fe97b 100644
              pthread_mutex_lock(&t->mtx);
          }
      }
-@@ -383,44 +545,15 @@ static void* timer_thread_proc(void* param)
+@@ -383,44 +552,15 @@ static void* timer_thread_proc(void* param)
  }
  #endif
  
@@ -103195,7 +103203,7 @@ index d8f4081..46fe97b 100644
  }
  
  /* ---------------------------------------------------------------------------
-@@ -532,6 +665,7 @@ int64_t sys_timer_connect_event_queue(ppu_context* ctx)
+@@ -532,6 +672,7 @@ int64_t sys_timer_connect_event_queue(ppu_context* ctx)
      t->event_queue_id = (int32_t)queue_id;
      t->source         = source;
      t->data1          = data1;
@@ -103203,7 +103211,7 @@ index d8f4081..46fe97b 100644
  
      return CELL_OK;
  }
-@@ -579,6 +713,28 @@ int64_t sys_timer_start(ppu_context* ctx)
+@@ -579,6 +720,28 @@ int64_t sys_timer_start(ppu_context* ctx)
      if (t->running)
          return (int64_t)(int32_t)CELL_EBUSY;
  
@@ -103232,7 +103240,7 @@ index d8f4081..46fe97b 100644
      if (period == 0)
          return (int64_t)(int32_t)CELL_EINVAL;
  
-@@ -677,4 +833,5 @@ void sys_timer_init(lv2_syscall_table* tbl)
+@@ -677,4 +840,5 @@ void sys_timer_init(lv2_syscall_table* tbl)
      lv2_syscall_register(tbl, SYS_TIMER_USLEEP,            sys_timer_usleep);
      lv2_syscall_register(tbl, SYS_TIMER_SLEEP,             sys_timer_sleep);
      lv2_syscall_register(tbl, SYS_TIME_GET_CURRENT_TIME,   sys_time_get_current_time);

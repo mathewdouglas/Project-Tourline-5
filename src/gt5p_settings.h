@@ -124,6 +124,7 @@ struct Gt5pSettings {
     int  reflect_faces   = 6;   /* car reflection cube faces drawn a frame, 1..6 (GT5P_REFLECT_FACES) */
     bool crowd           = true;  /* spectators (GT5P_CROWD) */
     bool window_fx       = true;  /* rain and dirt particles on the cockpit glass (GT5P_WINDOW_FX) */
+    bool mirror          = true;  /* the bumper view's rear-view mirror (GT5P_MIRROR) */
     bool auto_detail     = false; /* lower detail while a race misses its frame rate (GT5P_AUTO_DETAIL) */
 
     /* [debug] */

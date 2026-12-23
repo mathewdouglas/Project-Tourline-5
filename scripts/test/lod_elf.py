@@ -93,7 +93,7 @@ def main(paths):
             print(f"{p} (exit {r.returncode & 0xffffffff:#x})", r.stderr, sep="\n")
             out = r.stderr
             ok = r.returncode == 0 and "cars=4/4" in out and "env_slots=0" not in out
-            ok = ok and "=0x00000000" not in out and "light-shadows=+0x0 " not in out and "manager 0x0)" not in out
+            ok = ok and "=0x00000000" not in out and "light-shadows=+0x0 " not in out and "manager 0x0)" not in out and "no-mirror=+0x37C" in out
             print("PASS" if ok else "FAIL")
             bad += not ok
     return bad

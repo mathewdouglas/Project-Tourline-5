@@ -880,6 +880,13 @@ const std::vector<Item>& items()
           [](const UiSettings& s) { return s.window_fx ? 1 : 0; },
           [](UiSettings& s, int v) { s.window_fx = v != 0; },
           [](int) { /* pushed in set_value via gt5p_lod_apply */ } },
+        { L"DETAIL", L"Mirror in bumper view",
+          L"The rear-view mirror at the top of the bumper view. It draws the cars and track behind "
+          L"you again every frame. Applies live.",
+          "GT5P_MIRROR", kOnOff,
+          [](const UiSettings& s) { return s.mirror ? 1 : 0; },
+          [](UiSettings& s, int v) { s.mirror = v != 0; },
+          [](int) { /* pushed in set_value via gt5p_lod_apply */ } },
         { L"GAME", L"Cockpit FOV mode",
           L"Absolute sets the cockpit view's field of view itself, the same for every car (the "
           L"number FOV calculators give). Relative adds degrees to the game's own, which keeps the "
@@ -1405,6 +1412,7 @@ void set_value(int id, int v)
             lc.light_shadows   = s_edit.light_shadows;
             lc.crowd           = s_edit.crowd;
             lc.window_fx       = s_edit.window_fx;
+            lc.mirror          = s_edit.mirror;
             gt5p_reflect_set_faces(s_edit.reflect_faces);
             gt5p_lod_apply(lc);
         }

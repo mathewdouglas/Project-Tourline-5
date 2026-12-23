@@ -331,6 +331,9 @@ uint32_t s_light_sc    = 0;
 /* Render state's "roughest level" bit: its byte and mask. */
 uint32_t s_rough_ea    = 0;
 uint8_t  s_rough_mask  = 0;
+/* The race camera's update, and its own "no back mirror" byte. */
+CarSlot  s_camera      = {};
+uint32_t s_nomirror    = 0;
 /* Whole calls: the crowd's render, and the cockpit glass effect. */
 CarSlot  s_crowd       = {};
 CarSlot  s_window      = {};
@@ -352,6 +355,7 @@ std::atomic<int>  s_shadow_simple{0};
 std::atomic<int>  s_light_shadows{-1};
 std::atomic<int>  s_crowd_on{1};
 std::atomic<int>  s_window_on{1};
+std::atomic<int>  s_mirror_on{1};
 std::atomic<unsigned> s_draws{0};
 
 /* The two layers behind the values above. */
@@ -454,6 +458,20 @@ void crowd_render(ppu_context* ctx) {
     if (!s_crowd_on.load(std::memory_order_relaxed)) return;
     s_crowd.fn(ctx);
     drain_trampolines(ctx);
+}
+
+/* GTCamera::CameraOnboard builds each view's draw flags in its update; its byte
+ * noDispBackMirror (a script switch of the game) keeps the mirror out of them,
+ * so the frame is planned without the mirror's pass. Set only around the
+ * update, and only where the game has it clear. */
+void camera_update(ppu_context* ctx) {
+    const uint32_t cam = (uint32_t)ctx->gpr[3];
+    const bool set = !s_mirror_on.load(std::memory_order_relaxed) && cam >= kImageLo && cam < 0xF0000000u &&
+                     rd8(cam + s_nomirror) == 0;
+    if (set) wr8(cam + s_nomirror, 1);
+    s_camera.fn(ctx);
+    drain_trampolines(ctx);
+    if (set && rd8(cam + s_nomirror) == 1) wr8(cam + s_nomirror, 0);
 }
 
 /* The call also binds the glass textures, so it always runs; only the gate of
@@ -635,6 +653,32 @@ void find_skip_calls() {
     if (s_win_mgr || s_win_gate) { s_window = c; ppu_register_function(c.opd, window_render); }
 }
 
+/* The view flags' switch: lbz r0,D(r3); cmpwi cr7,r0,0; bne cr7; ori rA,rS,0x14, with
+ * an ori rB,rS,4 shortly before. The update is the camera's vtable slot 29. */
+void find_mirror() {
+    uint32_t off = 0; int hits = 0;
+    for (uint32_t ea = kImageLo + 0x30u; ea + 4u <= kImageHi; ea += 4u) {
+        const uint32_t w = rd32(ea), l = rd32(ea - 12u);
+        if ((w >> 26) != 24u || (w & 0xFFFFu) != 0x14u || (l & 0xFFFF0000u) != 0x88030000u) continue;
+        if ((l & 0xFFFFu) < 0x200u || (l & 0xFFFFu) >= 0x800u) continue;
+        if (rd32(ea - 8u) != 0x2F800000u || (rd32(ea - 4u) & 0xFFFF0000u) != 0x409E0000u) continue;
+        bool four = false;
+        for (uint32_t k = 4; k < 12 && !four; k++) {
+            const uint32_t v = rd32(ea - 4u * k);
+            four = (v >> 26) == 24u && (v & 0xFFFFu) == 4u && ((v >> 21) & 31u) == ((w >> 21) & 31u);
+        }
+        if (four) { off = l & 0xFFFFu; hits++; }
+    }
+    uint32_t vts[4] = {};
+    if (hits != 1 || find_vtables("N8GTCamera13CameraOnboardE", vts, 4) != 1) return;
+    const uint32_t opd = rd32(vts[0] + 8u + 29u * 4u);
+    if (!in_image(opd) || !in_image(rd32(opd))) return;
+    s_camera = CarSlot{opd, rd32(opd), lookup_lifted(rd32(opd)), false};
+    if (!s_camera.fn) { s_camera = {}; return; }
+    s_nomirror = off;
+    ppu_register_function(opd, camera_update);
+}
+
 void discover_targets() {
     /* 1. Car render vtables (slot 0). */
     for (int i = 0; i < kCalls; i++) {
@@ -777,7 +821,9 @@ void discover_targets() {
     if (s_push_tail) find_light_shadows();
     find_roughest_bit();
     find_skip_calls();
+    find_mirror();
 
+    fprintf(stderr, "[lod] discovered: camera-update=0x%08X no-mirror=+0x%X\n", s_camera.orig_code, s_nomirror);
     fprintf(stderr, "[lod] discovered: crowd=0x%08X window=0x%08X (gate 0x%X manager 0x%X) light-shadows=+0x%X roughest=0x%08X/%02X\n",
             s_crowd.orig_code, s_window.orig_code, s_win_gate, s_win_mgr, s_light_sc, s_rough_ea, s_rough_mask);
     fprintf(stderr, "[lod] discovered: cars=%d/4 T=0x%08X K=0x%08X small=0x%08X env_slots=%d lod_off=0x%X\n",
@@ -810,6 +856,7 @@ void refresh() {
     const bool ss = p.car_shadow_simple || c.car_shadow_simple;
     const bool cw = p.crowd && c.crowd;
     const bool wf = p.window_fx && c.window_fx;
+    const bool mi = p.mirror && c.mirror;
 
     s_car_detail.store(cd, std::memory_order_relaxed);
     s_track_detail.store(td, std::memory_order_relaxed);
@@ -822,6 +869,7 @@ void refresh() {
     s_light_shadows.store(ls, std::memory_order_relaxed);
     s_crowd_on.store(cw, std::memory_order_relaxed);
     s_window_on.store(wf, std::memory_order_relaxed);
+    s_mirror_on.store(mi, std::memory_order_relaxed);
     if (!s_inited) return;
 
     const bool need_env = s_probe || td != 100 || rm || sd != 100 || sc >= 0 || ls >= 0;
@@ -832,6 +880,7 @@ void refresh() {
     for (int i = 0; i < s_env_count; i++) arm(s_env[i].opd, s_env[i].orig_code, s_env[i].armed, need_env);
     arm(s_crowd.opd, s_crowd.orig_code, s_crowd.armed, !cw);
     arm(s_window.opd, s_window.orig_code, s_window.armed, !wf);
+    arm(s_camera.opd, s_camera.orig_code, s_camera.armed, !mi);
 }
 
 Gt5pLodConfig clamped(Gt5pLodConfig c) {
@@ -859,6 +908,7 @@ Gt5pLodConfig read_env_config() {
     if (const char* e = getenv("GT5P_LIGHT_SHADOWS"))     c.light_shadows     = atoi(e);
     if (const char* e = getenv("GT5P_CROWD"))             c.crowd             = (e[0] != '0');
     if (const char* e = getenv("GT5P_WINDOW_FX"))         c.window_fx         = (e[0] != '0');
+    if (const char* e = getenv("GT5P_MIRROR"))            c.mirror            = (e[0] != '0');
     return c;
 }
 

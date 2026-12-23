@@ -269,7 +269,7 @@ bool known_key(std::string_view section, std::string_view key)
         {"detail", "car_shadows"}, {"detail", "car_reflections"},
         {"detail", "shadow_dist"}, {"detail", "shadow_cascades"},
         {"detail", "car_shadow_simple"}, {"detail", "light_shadows"}, {"detail", "reflect_faces"},
-        {"detail", "crowd"}, {"detail", "window_fx"}, {"detail", "auto"},
+        {"detail", "crowd"}, {"detail", "window_fx"}, {"detail", "mirror"}, {"detail", "auto"},
         {"performance", "lane_cores"},   /* the old key (off by default then): read no more */
         {"debug", "verbose_log"},
         {"debug", "export_enabled"},
@@ -660,6 +660,7 @@ void parse_into(const toml::table& tbl, Gt5pSettings& s)
     read_int_range(tbl["detail"]["reflect_faces"], "detail.reflect_faces", 1, 6, s.reflect_faces);
     read_bool(tbl["detail"]["crowd"], "detail.crowd", s.crowd);
     read_bool(tbl["detail"]["window_fx"], "detail.window_fx", s.window_fx);
+    read_bool(tbl["detail"]["mirror"], "detail.mirror", s.mirror);
     read_bool(tbl["detail"]["auto"], "detail.auto", s.auto_detail);
     read_tristate(tbl["debug"]["verbose_log"], "debug.verbose_log", s.verbose_log);
     read_bool(tbl["debug"]["export_enabled"], "debug.export_enabled", s.debug_export);
@@ -782,6 +783,7 @@ void apply_env(const Gt5pSettings& s)
     if (s.reflect_faces != 6) { snprintf(buf, sizeof buf, "%d", s.reflect_faces); set_default_env("GT5P_REFLECT_FACES", buf); }
     if (!s.crowd) set_default_env("GT5P_CROWD", "0");
     if (!s.window_fx) set_default_env("GT5P_WINDOW_FX", "0");
+    if (!s.mirror) set_default_env("GT5P_MIRROR", "0");
     if (s.auto_detail) set_default_env("GT5P_AUTO_DETAIL", "1");
 }
 
@@ -948,6 +950,7 @@ void reflect_env(Gt5pSettings& s)
     if (const char* e = getenv("GT5P_REFLECT_FACES")) { int v = atoi(e); s.reflect_faces = v < 1 ? 1 : v > 6 ? 6 : v; }
     if (const char* e = getenv("GT5P_CROWD")) s.crowd = e[0] != '0';
     if (const char* e = getenv("GT5P_WINDOW_FX")) s.window_fx = e[0] != '0';
+    if (const char* e = getenv("GT5P_MIRROR")) s.mirror = e[0] != '0';
     if (const char* e = getenv("GT5P_AUTO_DETAIL")) s.auto_detail = e[0] == '1';
 }
 
@@ -1270,12 +1273,13 @@ bool gt5p_settings_save(const Gt5pSettings& s, const std::string& path)
          "shadow_cascades = " << s.shadow_cascades << "\n"
          "# Simplest cars in the sun shadow only; extra lights that cast shadows (-1 = the\n"
          "# game's); car reflection faces drawn a frame (6 = the game's); spectators;\n"
-         "# rain and dirt particles on the cockpit glass.\n"
+         "# rain and dirt particles on the cockpit glass; the bumper view's mirror.\n"
          "car_shadow_simple = " << (s.car_shadow_simple ? "true" : "false") << "\n"
          "light_shadows = " << s.light_shadows << "\n"
          "reflect_faces = " << s.reflect_faces << "\n"
          "crowd = " << (s.crowd ? "true" : "false") << "\n"
          "window_fx = " << (s.window_fx ? "true" : "false") << "\n"
+         "mirror = " << (s.mirror ? "true" : "false") << "\n"
          "# Automatic: while a race misses its frame rate, lower the least visible detail\n"
          "# step by step, and give it back when there is room. [GT5P_AUTO_DETAIL]\n"
          "auto = " << (s.auto_detail ? "true" : "false") << "\n"

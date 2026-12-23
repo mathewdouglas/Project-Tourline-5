@@ -1,10 +1,14 @@
 """Read an extprof capture against the build's map.
   python scripts/diag/extprof.py OUT.txt BUILD.map FRAMES [--top N] [--thread NAME] [--raw REGEX]
+A sample that finds its thread inside a system call says where it stopped, not where its cycles went, so
+those are left out and each thread's exact cycles are shared over the samples that found it running (its
+kernel time is spread the same way). --waits keeps them, with the cycles since the look before.
 Prints Mcycles a frame by thread, by class of work and by function. --raw lists the hottest addresses in
 functions that match. Classes for lifted SPU code come from its symbol names (gt5p_<image>_spu_func_<addr>)."""
 import argparse, bisect, collections, re
 a = argparse.ArgumentParser(); a.add_argument("out"); a.add_argument("map"); a.add_argument("frames", type=float)
-a.add_argument("--top", type=int, default=60); a.add_argument("--thread"); a.add_argument("--raw"); a = a.parse_args()
+a.add_argument("--top", type=int, default=60); a.add_argument("--thread"); a.add_argument("--raw"); a.add_argument("--waits", action="store_true", help="keep samples of threads found waiting")
+a = a.parse_args()
 syms = {}
 for l in open(a.map, errors="replace"):
     m = re.match(r"\s*([0-9a-f]{4}):[0-9a-f]{8}\s+(\S+)\s+([0-9a-f]{16})\s*(.*)", l)
@@ -14,7 +18,7 @@ def name(rva):
     i = bisect.bisect_right(ad, rva) - 1
     return syms[ad[i]] if i >= 0 else ("?", "")
 def cls(n, o):
-    m = re.match(r"(?:gt5p_)?([bj][0-9A-F]{8}|wwsjob|wwstask)_?.*spu_func", n)
+    m = re.match(r"(?:gt5p_)?(?:audio_)?([bj][0-9A-F]{8}|wwsjob|wwstask)_?.*(?:spu_func|w6reg|region)", n)
     if m: return "spu:" + m[1]
     if "spu_func" in n: return "spu:" + n.split("_spu_func")[0]
     if re.match(r"\??func_[0-9A-F]{8}", n) or "ppu_recomp" in o: return "ppu lifted"
@@ -29,7 +33,15 @@ for l in open(a.out):
     f = l.rstrip("\n").split(",")
     if f[0] == "T": th[f[1]] = f[2] or "-"
     elif f[0] == "P": print(f"{f[1]} s, {int(f[3])} samples, {int(f[2])/1e6/a.frames:.1f} Mcycles a frame")
-    elif f[0] == "S": S.append((f[1], int(f[2], 16), int(f[3], 16), f[4], int(f[5])))
+    elif f[0] == "S": S.append((f[1], int(f[2], 16), int(f[3], 16), f[4], int(f[5]), int(f[6])))
+if not a.waits:
+    total, run = collections.Counter(), collections.Counter()
+    for x in S: total[x[0]] += x[4]
+    # A system call stub: 32 bytes, its return address at +0x14 (ntdll, win32u).
+    live = [x for x in S if not (x[3].lower() in ("ntdll.dll", "win32u.dll") and x[1] % 32 in (0x14, 4) and x[1] > 0x100000 - 0x100000 * (x[3][0] == "w"))]
+    for x in live: run[x[0]] += x[5]
+    S = [x[:4] + (x[5] * total[x[0]] / run[x[0]],) for x in live]
+else: S = [x[:5] for x in S]
 bt, bc, bf, raw = (collections.Counter() for _ in range(4)); per = collections.defaultdict(collections.Counter)
 for tid, rva, cal, mod, cy in S:
     t = th.get(tid, "-")
