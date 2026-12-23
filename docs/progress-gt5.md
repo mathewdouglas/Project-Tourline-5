@@ -1,5 +1,11 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-24, one GPU hang at a race start (02.11): what frames in flight shares, checked by reading. Cause not found yet; one weak fence fixed, not yet built or tested.**
+
+- **The event:** the 0.7.0 branch's test build lost the GPU once in the first frames of a race (`DXGI_ERROR_DEVICE_HUNG`, 08:05:58), in about 137 race starts. 0.8.2 is not merged until this is understood.
+- **Read and found safe under `RSX_FRAMES_IN_FLIGHT=2`:** the walker's upload halves, command allocators, each draw's views, the interpreter's program memory and tables (a frame that spills into the other half waits first, and the next one does not overlap), the texture upload ring and pools, placed texture memory, released targets, read-backs, queries, motion vector constants. Views of targets and texture slots exist once, but draws only copy from them. Pipelines dropped at a race load keep a reference in the renderer's cache.
+- **Weak spot, fixed:** after a wait in the middle of a frame (a target evicted, as at a race start) the frame's end signalled the same fence value again, so the frame looked finished before its last commands had run. That matters only if Present keeps the same buffer index, which was not seen, so this is **not shown to be the cause**. The end of a frame now always signals a new value. `RSX_FRAME_FENCE_NEW=0`: as before.
+
 **2026-12-24, more workers for the car jobs, fewer reflection faces, triangle cull: no gain shown on 12 threads. The defaults stay.**
 
 01.04 at Monza, the AI driving, frame rate unlocked, same exe without PGO, 3 rounds in turn, i5-12400F. Boot to boot the same setting spreads by 3 to 8 FPS, so none of these differences is shown.
