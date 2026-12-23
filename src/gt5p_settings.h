@@ -124,6 +124,8 @@ struct Gt5pSettings {
     bool car_shadow_simple = false; /* simplest cars in the shadow pass (GT5P_CAR_SHADOW_SIMPLE) */
     int  light_shadows   = -1;  /* -1 auto, 0..8 extra lights that cast shadows (GT5P_LIGHT_SHADOWS) */
     int  reflect_faces   = 6;   /* car reflection cube faces drawn a frame, 1..6 (GT5P_REFLECT_FACES) */
+    int  reflection_scale = 0;  /* that cube's size: 0 automatic, 1 the game's, 2 or 4 times (RSX_REFLECTION_SCALE) */
+    int  smoke_scale     = 0;   /* thick smoke, dust, spray: 0 automatic, 1 the game's size, 2..4 at most (RSX_SMOKE_SCALE) */
     bool crowd           = true;  /* spectators (GT5P_CROWD) */
     bool window_fx       = true;  /* rain and dirt particles on the cockpit glass (GT5P_WINDOW_FX) */
     bool mirror          = true;  /* the bumper view's rear-view mirror (GT5P_MIRROR) */

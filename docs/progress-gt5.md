@@ -1,5 +1,16 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-24, `feature/0.8.3`: sharper car reflections and tyre smoke. The renderer passes a syntax check and the rules pass their test; NOT BUILT, NOT SEEN IN THE GAME and not measured yet.**
+
+- **Smoke, dust, spray (`RSX_SMOKE_SCALE`; unset automatic, 1 as before, 2 to 4 at most this much).** GT5 draws thick smoke at 640x360, 512x288, 384x216 or 256x144, smaller the more there is. `RSX_PARTICLE_SCALE=4` covered only 256x144. The other three now get the 3D picture's height / 360, 4x at most (3/4 of it and 2x at most on graphics that share the computer's memory). Correction to the 0.8.2 note below that called this "not needed here".
+  - **By use, not by size:** 384x216 is also the size of the car thumbnails, which are read back. A pair counts only when the scene's depth is drawn into picture D and the next pass draws blended puffs into C, of the same size, with its depth buffer at D's address. Our records keep no depth address for a pass that does not test depth, so the first pass is recognised by D's address alone. The frame's list is read before its targets are made: no frame late, and the memory's later uses keep the game's size.
+  - **Never the window's or the scene's height:** targets of that size are taken for the 3D scene (shared depth buffer, forced antialiasing). The scale steps down an eighth: 1035 rows, not 1080.
+- **Reflection cube (`RSX_REFLECTION_SCALE=1|2|4`; unset: 2 with a video memory budget of 5 GB or more, else 1).** The six 256x511 faces, their depth buffer, the mip passes' reads and the host cube are held at the scale. The cube keeps its old picture until all six faces have been drawn at the new one. About 9, 35 and 140 MB. With ray traced reflections on, the cube is only the fallback.
+- **One table by address (`libs/video/rsx_target_scale.h`).** Lookups in guest memory use the game's size, or a face would claim part of the next. A target remade too often, or not made for lack of memory, goes back to the game's size and says so (`[scale]`). Depth buffer places 12 to 24, as enlarged pictures need their own.
+- No shader text, root signature or pipeline key changed: no shaders are rebuilt.
+- How the smoke's passes and the cube are recognised, and the scale by picture height, follow gt5-recomp (MIT).
+- **Test:** `scripts/test/target_scale.py`. **To check in the game:** the `[scale]` lines, a burnout and gravel at each size, paint at 1x, 2x and 4x, thumbnails and standings names, and GPU time.
+
 **2026-12-24, `feature/0.8.3`: DualSense haptics, triggers and lights from the car itself; telemetry. Offline tests pass; NOT RUN IN THE GAME and not felt on a controller yet.**
 
 - **Before:** everything came from the one vibration level GT5 sends, so the "ABS" pulse was any rumble while braking. No haptics at all.

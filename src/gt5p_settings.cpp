@@ -272,6 +272,7 @@ bool known_key(std::string_view section, std::string_view key)
         {"detail", "car_shadows"}, {"detail", "car_reflections"},
         {"detail", "shadow_dist"}, {"detail", "shadow_cascades"},
         {"detail", "car_shadow_simple"}, {"detail", "light_shadows"}, {"detail", "reflect_faces"},
+        {"detail", "reflection_scale"}, {"detail", "smoke_scale"},
         {"detail", "crowd"}, {"detail", "window_fx"}, {"detail", "mirror"}, {"detail", "auto"},
         {"performance", "lane_cores"},   /* the old key (off by default then): read no more */
         {"debug", "verbose_log"},
@@ -674,6 +675,9 @@ void parse_into(const toml::table& tbl, Gt5pSettings& s)
     read_bool(tbl["detail"]["car_shadow_simple"], "detail.car_shadow_simple", s.car_shadow_simple);
     read_int_range(tbl["detail"]["light_shadows"], "detail.light_shadows", -1, 8, s.light_shadows);
     read_int_range(tbl["detail"]["reflect_faces"], "detail.reflect_faces", 1, 6, s.reflect_faces);
+    read_int_range(tbl["detail"]["reflection_scale"], "detail.reflection_scale", 0, 4, s.reflection_scale);
+    if (s.reflection_scale == 3) s.reflection_scale = 2;
+    read_int_range(tbl["detail"]["smoke_scale"], "detail.smoke_scale", 0, 4, s.smoke_scale);
     read_bool(tbl["detail"]["crowd"], "detail.crowd", s.crowd);
     read_bool(tbl["detail"]["window_fx"], "detail.window_fx", s.window_fx);
     read_bool(tbl["detail"]["mirror"], "detail.mirror", s.mirror);
@@ -799,6 +803,8 @@ void apply_env(const Gt5pSettings& s)
     if (s.car_shadow_simple) set_default_env("GT5P_CAR_SHADOW_SIMPLE", "1");
     if (s.light_shadows >= 0) { snprintf(buf, sizeof buf, "%d", s.light_shadows); set_default_env("GT5P_LIGHT_SHADOWS", buf); }
     if (s.reflect_faces != 6) { snprintf(buf, sizeof buf, "%d", s.reflect_faces); set_default_env("GT5P_REFLECT_FACES", buf); }
+    if (s.reflection_scale) { snprintf(buf, sizeof buf, "%d", s.reflection_scale); set_default_env("RSX_REFLECTION_SCALE", buf); }
+    if (s.smoke_scale) { snprintf(buf, sizeof buf, "%d", s.smoke_scale); set_default_env("RSX_SMOKE_SCALE", buf); }
     if (!s.crowd) set_default_env("GT5P_CROWD", "0");
     if (!s.window_fx) set_default_env("GT5P_WINDOW_FX", "0");
     if (!s.mirror) set_default_env("GT5P_MIRROR", "0");
@@ -968,6 +974,8 @@ void reflect_env(Gt5pSettings& s)
     if (const char* e = getenv("GT5P_CAR_SHADOW_SIMPLE")) s.car_shadow_simple = e[0] == '1';
     if (const char* e = getenv("GT5P_LIGHT_SHADOWS")) { int v = atoi(e); s.light_shadows = (v >= 0 && v <= 8) ? v : -1; }
     if (const char* e = getenv("GT5P_REFLECT_FACES")) { int v = atoi(e); s.reflect_faces = v < 1 ? 1 : v > 6 ? 6 : v; }
+    if (const char* e = getenv("RSX_REFLECTION_SCALE")) { int v = atoi(e); s.reflection_scale = v == 1 || v == 2 || v == 4 ? v : 0; }
+    if (const char* e = getenv("RSX_SMOKE_SCALE")) { int v = atoi(e); s.smoke_scale = v < 0 || v > 4 ? 0 : v; }
     if (const char* e = getenv("GT5P_CROWD")) s.crowd = e[0] != '0';
     if (const char* e = getenv("GT5P_WINDOW_FX")) s.window_fx = e[0] != '0';
     if (const char* e = getenv("GT5P_MIRROR")) s.mirror = e[0] != '0';
@@ -1301,6 +1309,12 @@ bool gt5p_settings_save(const Gt5pSettings& s, const std::string& path)
          "car_shadow_simple = " << (s.car_shadow_simple ? "true" : "false") << "\n"
          "light_shadows = " << s.light_shadows << "\n"
          "reflect_faces = " << s.reflect_faces << "\n"
+         "# How sharp the cars' reflections are: 0 = automatic (2 on graphics cards with 6 GB or\n"
+         "# more), 1 = the game's size, 2 or 4 times it. [RSX_REFLECTION_SCALE]\n"
+         "reflection_scale = " << s.reflection_scale << "\n"
+         "# Thick tyre smoke, dust and spray: 0 = automatic (about as sharp as the 3D picture),\n"
+         "# 1 = the game's size, 2 to 4 = at most this many times it. [RSX_SMOKE_SCALE]\n"
+         "smoke_scale = " << s.smoke_scale << "\n"
          "crowd = " << (s.crowd ? "true" : "false") << "\n"
          "window_fx = " << (s.window_fx ? "true" : "false") << "\n"
          "mirror = " << (s.mirror ? "true" : "false") << "\n"

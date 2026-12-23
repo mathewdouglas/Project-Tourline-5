@@ -102,6 +102,8 @@ void rsx_d3d12_set_present_sync(int interval);  /* rsx_d3d12_backend.c */
 void rsx_d3d12_set_dlss_mode(int mode);         /* rsx_d3d12_backend.c */
 void rsx_d3d12_set_upscaler(int which);         /* rsx_d3d12_backend.c */
 void rsx_d3d12_set_vram_budget(int on);         /* rsx_d3d12_backend.c */
+void rsx_d3d12_set_reflection_scale(int v);     /* 0 automatic, 1, 2, 4 */
+void rsx_d3d12_set_smoke_scale(int v);          /* 0 automatic, 1 to 4 */
 void rsx_d3d12_set_smaa(int on);                /* rsx_d3d12_backend.c */
 void rsx_d3d12_set_rt(int mode);                /* rsx_d3d12_backend.c */
 void rsx_d3d12_set_rt_quality(int quality);     /* rsx_d3d12_backend.c */
@@ -876,6 +878,20 @@ const std::vector<Item>& items()
           [](const UiSettings& s) { return s.reflect_faces; },
           [](UiSettings& s, int v) { s.reflect_faces = v; },
           [](int) { /* pushed in set_value */ } },
+        { L"DETAIL", L"Reflection sharpness",
+          L"The size of the pictures the cars reflect. Auto = twice the game's on graphics cards with 6 GB "
+          L"or more, the game's on others. 4x costs graphics power and about 140 MB. Applies live.",
+          "RSX_REFLECTION_SCALE", { {0, L"Auto (Default)"}, {1, L"As the game"}, {2, L"2x"}, {4, L"4x"} },
+          [](const UiSettings& s) { return s.reflection_scale; },
+          [](UiSettings& s, int v) { s.reflection_scale = v; },
+          [](int v) { rsx_d3d12_set_reflection_scale(v); } },
+        { L"DETAIL", L"Smoke and dust",
+          L"Thick tyre smoke, dust and spray are drawn small and stretched over the screen in the game. "
+          L"Auto = about as sharp as the 3D picture, a little less on built-in graphics. Applies live.",
+          "RSX_SMOKE_SCALE", { {0, L"Auto (Default)"}, {1, L"As the game"}, {2, L"Up to 2x"}, {4, L"Full"} },
+          [](const UiSettings& s) { return s.smoke_scale; },
+          [](UiSettings& s, int v) { s.smoke_scale = v; },
+          [](int v) { rsx_d3d12_set_smoke_scale(v); } },
         { L"DETAIL", L"Light shadows",
           L"How many of a track's extra lights (floodlights, headlights at night) cast shadows. "
           L"Auto = game default. Applies live.",

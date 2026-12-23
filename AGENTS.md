@@ -243,6 +243,7 @@ The source decides, not this table. Port defaults are the `defaults[]` table in
 | `PAD_DS_HAPTICS`, `PAD_DS_LIGHTS`, `GT5P_TELEMETRY` | Off, opt-in. `GT5P_CAR_DATA=0` stops reading the player's car, `PAD_DS_CAR=0` keeps the triggers on the game's vibration |
 | `GT5P_UNPARK` | 1: wakes sleeping CPU cores while the game is slow; 2 only logs |
 | `PS3_VM_PAGES` | 1: our own list of committed guest pages instead of `VirtualQuery`; 2 checks it |
+| `RSX_SMOKE_SCALE`, `RSX_REFLECTION_SCALE` | Automatic: smoke pictures about as high as the 3D picture; the reflection cube at 2x with a video memory budget of 5 GB or more. `1`: the game's sizes |
 | `RSX_CUBE_RT_SLOTS` | 16 cubes made from the game's targets; 4 as before |
 | `GT5P_GUEST_EH_LOG` | On: logs guest exceptions (2.11) |
 

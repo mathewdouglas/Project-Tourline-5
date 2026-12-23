@@ -215,6 +215,76 @@
       }
     },
     {
+      "id": "reflection_scale",
+      "label": "Car Reflections",
+      "group": "Video",
+      "help": "Size of the pictures the cars reflect. Auto is twice the game's on graphics cards with 6 GB or more. 4x costs graphics power and about 140 MB. Applies live in F1.",
+      "choices": [
+        {
+          "label": "Auto",
+          "set": {
+            "detail/reflection_scale": "0"
+          }
+        },
+        {
+          "label": "As the Game",
+          "set": {
+            "detail/reflection_scale": "1"
+          }
+        },
+        {
+          "label": "2x",
+          "set": {
+            "detail/reflection_scale": "2"
+          }
+        },
+        {
+          "label": "4x",
+          "set": {
+            "detail/reflection_scale": "4"
+          }
+        }
+      ],
+      "defaults": {
+        "detail/reflection_scale": "0"
+      }
+    },
+    {
+      "id": "smoke_scale",
+      "label": "Smoke and Dust",
+      "group": "Video",
+      "help": "Thick tyre smoke, dust and spray. Auto is about as sharp as the 3D picture, a little less on built-in graphics. Applies live in F1.",
+      "choices": [
+        {
+          "label": "Auto",
+          "set": {
+            "detail/smoke_scale": "0"
+          }
+        },
+        {
+          "label": "As the Game",
+          "set": {
+            "detail/smoke_scale": "1"
+          }
+        },
+        {
+          "label": "Up to 2x",
+          "set": {
+            "detail/smoke_scale": "2"
+          }
+        },
+        {
+          "label": "Full",
+          "set": {
+            "detail/smoke_scale": "4"
+          }
+        }
+      ],
+      "defaults": {
+        "detail/smoke_scale": "0"
+      }
+    },
+    {
       "id": "ray_tracing",
       "label": "Ray Tracing (Experimental)",
       "group": "Video",
