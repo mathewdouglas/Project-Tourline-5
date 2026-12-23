@@ -17,9 +17,13 @@ versions follow [SemVer](https://semver.org/).
 - **Shorter loading:** on `01.04` a race starts about 5 seconds sooner (Monza, 16 cars: 27 to 29 s instead of 32). On both versions the start-up logos end as soon as the game is ready. Rollback: `GT5P_FAST_LOAD=1`, `GT5P_LOGOS=1`.
 - **Faster when the graphics card is the limit (`01.04` and `2.11`):** the processor now prepares the next frame while the card still draws the one before, instead of taking turns. Crowded Monza with RT Full at 1440p and DLSS Quality: 46.7 to 56.0 FPS on an RTX 4060. No change where the card is not the limit. Not used while Frame Generation is on, or with four or fewer CPU threads. Rollback: `RSX_FRAMES_IN_FLIGHT=1`.
 
+- **Ray tracing looks better (`01.04` and `2.11`):** the showroom has traced shadows with the game's own light, reflections are drawn at the full resolution without the regular bars, and things that leave the picture keep casting their shadows. Turning wheels keep the game's own look. Rollback: `RSX_RT_PROGRAM_LIGHT=0`, `RSX_RT_REFL_FULL=0`, `RSX_RT_KEEP=0`, `RSX_RT_WHEELS=0`.
+- **Screens the game holds at 30 FPS run at 60 (`01.04` and `2.11`):** dealers, the page before a race and Photo Mode. Rollback: `GT5P_GAME_30FPS=1`.
+
 ### Fixed
 
 - **Ray traced shadows jumped or covered the whole track (`01.04` and `2.11`):** depending on the camera view and on cars passing by, the traced sun could point another way and the track could be in the wrong place for the rays. Both now stay put, and the inside of your car keeps the game's own light in the cockpit view. Rollback: `RSX_RT_SUN_VOTE=0`, `RSX_CAM_WORLD=0`, `RSX_RT_COCKPIT=0`.
+- **"pure virtual method called" no longer ends the game (`01.04` and `2.11`):** a call on an object that is already half gone is left out and logged. Rollback: `GT5P_PURE_CALL=0`.
 
 ## [0.8.1] - 2026-12-23
 
