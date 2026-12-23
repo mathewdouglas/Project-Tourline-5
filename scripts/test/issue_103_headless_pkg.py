@@ -43,6 +43,8 @@ def make_config_header(out_dir: pathlib.Path) -> None:
         "@PT5_SEVENZIP_SHA256@": cfg["sevenzip_sha256"],
         "@PT5_SEVENZIP_BYTES@": str(cfg["sevenzip_bytes"]),
         "@PT5_ISSUES_URL@": "https://github.com/mathewdouglas/Project-Tourline-5/issues/new",
+        "@PT5_UPDATE_API@": "",
+        "@PT5_RELEASES_URL@": "https://github.com/mathewdouglas/Project-Tourline-5/releases/latest",
         "@PROJECT_VERSION@": "0.4.0",
     }
     for k, v in subs.items():

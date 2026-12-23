@@ -773,6 +773,12 @@ if(WIN32)
         # Where the launcher's crash report opens a new issue (launcher/crash_report.h).
         set(PT5_ISSUES_URL "https://github.com/mathewdouglas/Project-Tourline-5/issues/new"
             CACHE STRING "New-issue page the crash report opens")
+        # Where the launcher looks for a newer release, and the page its notice opens (launcher/update_check.h).
+        # An empty PT5_UPDATE_API builds a launcher that never checks.
+        set(PT5_UPDATE_API "https://api.github.com/repos/mathewdouglas/Project-Tourline-5/releases/latest"
+            CACHE STRING "Newest-release address the launcher checks")
+        set(PT5_RELEASES_URL "https://github.com/mathewdouglas/Project-Tourline-5/releases/latest"
+            CACHE STRING "Download page the update notice opens")
         configure_file(launcher/pt5_launcher_config.h.in pt5_launcher_config.h @ONLY)
         configure_file(launcher/launcher.rc.in pt5_launcher.rc @ONLY)
         set_source_files_properties("${CMAKE_CURRENT_BINARY_DIR}/pt5_launcher.rc" PROPERTIES
