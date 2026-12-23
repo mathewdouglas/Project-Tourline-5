@@ -1,5 +1,20 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-24, more workers for the car jobs, fewer reflection faces, triangle cull: no gain shown on 12 threads. The defaults stay.**
+
+01.04 at Monza, the AI driving, frame rate unlocked, same exe without PGO, 3 rounds in turn, i5-12400F. Boot to boot the same setting spreads by 3 to 8 FPS, so none of these differences is shown.
+
+| Setting | FPS of each run | Mean | p99 ms | CPU ms a frame |
+| --- | --- | --- | --- | --- |
+| Default | 69.4, 69.6, 66.4 | 68.4 | 26.5 | 130.5 |
+| `GT5P_CAR_WORKERS=5` | 70.1, 69.8, 68.8 | 69.6 | 25.8 | 131.6 |
+| `GT5P_CAR_WORKERS=6` | 63.2, 67.1, 68.7 | 66.3 | 27.9 | 134.0 |
+| `GT5P_REFLECT_FACES=2` | 70.7, 70.7, 62.9 | 68.1 | 27.9 | 129.7 |
+| `GT5P_W4_TRI_CULL=0` | 67.3, 67.2, 68.3 | 67.6 | 27.2 | 130.2 |
+
+- 5 workers is the only one ahead in the mean, by 1.6%, less than the spread; 6 costs 3.5 ms more CPU a frame. The race clock held in all runs (0.996 to 0.998).
+- Not measured: 8 threads or fewer, where the CPU time of a frame counts more.
+
 **2026-12-24, review of gt5-recomp v1.0.2 and test builds 59 to 65 (MIT; `test-build-65`). Release notes and parts of the source read, nothing built. By their own words most of it was not seen in the game or measured in a race.**
 
 - **To test here:**
