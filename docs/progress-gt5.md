@@ -1,5 +1,24 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-24, player report "the resolution setting only scales the interface": not reproduced. The 3D scene follows it on both versions.**
+
+One run each, i5-12400F + RTX 4060, MSAA 4x (the default), no upscaler, frame rate capped at 60, own test exes. GPU use and clock from `nvidia-smi`, mean of the last 18 s.
+
+| Scene | GPU ms a frame | GPU use | Clock, MHz |
+| --- | --- | --- | --- |
+| 01.04 Monza, 1080p | 5.0 | 44% | 2819 |
+| 01.04 Monza, 1440p | 9.4 | 69% | 2811 |
+| 01.04 Monza, 2160p | 14.3 | 93% | 2790 |
+| 01.04 Monza, started at 1080p, changed live to 1440p | about 4 before, 9.1 after | 70% after | 2805 |
+| 01.04 car list, 1080p | | 31% | 1033 |
+| 01.04 car list, 2160p | | 54% | 1829 |
+| 02.11 Monza, 2160p | 19.6 | 94% | 2803 |
+
+- The game draws its scene at 1280x1080 in all of these (`RSX_SCENE_LOG=2`), a size the scaling covers. Shots at 2160p are finer than at 1080p in the race and the car list. The scaling functions are the same as in 0.8.1.
+- In the car list the clock rose with the resolution, so GPU use alone understates the change there.
+- **Not checked:** My Home and the dealer (an older note has a 02.11 dealer scene at 1280x720, which the scaling would skip if the display is 1080p), DLSS outside races, borderless on a 1080p monitor, other graphics cards.
+- Asked for: version, where it was compared, monitor, graphics card, a debug report.
+
 **2026-12-24, one GPU hang at a race start (02.11): what frames in flight shares, checked by reading. Cause not found yet; one weak fence fixed, not yet built or tested.**
 
 - **The event:** the 0.7.0 branch's test build lost the GPU once in the first frames of a race (`DXGI_ERROR_DEVICE_HUNG`, 08:05:58), in about 137 race starts. 0.8.2 is not merged until this is understood.
