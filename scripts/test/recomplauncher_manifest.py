@@ -39,6 +39,8 @@ ACCEPTED = {
     ('input', 'sdl_rumble'): {False, True, 'car'},
     ('input', 'dualsense_haptics'): {'off', 'light', 'medium', 'strong'},
     ('game', 'language'): {'english', 'japanese', 'french', 'spanish', 'portuguese', 'portuguese_br'},
+    ('detail', 'reflection_scale'): {0, 1, 2, 4},
+    ('detail', 'smoke_scale'): {0, 1, 2, 3, 4},
 }
 BOOLEAN = {True, False}
 
@@ -96,6 +98,10 @@ output = "stereo"
 [performance]
 vblank_hz = 59.94
 frame_cap = 60
+
+[detail]
+reflection_scale = 0
+smoke_scale = 0
 
 [debug]
 verbose_log = "auto"
