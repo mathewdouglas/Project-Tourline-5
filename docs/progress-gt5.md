@@ -1,5 +1,13 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-23, release tooling: no thrown-away compile, checks before the freeze, one resumable script.**
+
+- `clean_build.py --prepare-only` and `--from-prepared`; `scripts/release/release.py`. How to use them: [release-process.md](release-process.md).
+- **Trial on `b3e0d19` (never tagged, scanned by VirusTotal or published):** 78 minutes from the commit to the ZIP, against about 102 for 0.8.1. Both lifts at once 5.1 minutes, tests 1.6, instrumented builds 14.5 and 13.6, boot races 2.0 and 1.9, training 9.4 and 11.0, final builds 8.6 and 9.7. 0 stale functions for both engines, 742 without a record. The ZIP holds 0.8.1's 142 files and the two new launcher shortcuts. Defender: no threats.
+- **What the trial found:** `player_setup.py` and the script's test step assumed a checkout under the user profile with a `scratch` folder. The RecompLauncher manifest test had not followed the ray tracing, trigger, language and blur settings.
+- **02.11 ran with today's ray tracing for the first time** (High Speed Ring, RT Full, the instrumented engine): correct picture, no errors.
+- **Not tried yet:** the `gate`, `scan` and `report` steps with real data (only with stand-ins in `scripts/test/release_steps.py`).
+
 **2026-12-23, turning wheels with ray tracing keep GT5's own look (`RSX_RT_WHEELS`, on; `=0` for the old behaviour).**
 
 - **Problem (reported by the user):** GT5 lays a soft blurred disc over a turning wheel. The traced reflection on the spokes and rim behind it was sharp and broken, and the traced shade made the wheel dark.

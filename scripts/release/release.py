@@ -340,7 +340,7 @@ class Release:
         for step in [s for group in self.plan() for s in group]:
             s = self.state['steps'].get(step, {})
             t = f'{s["seconds"] / 60:6.1f} min' if s.get('seconds') is not None else ''
-            rows.append(f'{step:<26}{s.get("status", "-"):<10}{t:>11}  {s.get("note", "")}'.rstrip())
+            rows.append(f'{step:<32}{s.get("status", "-"):<10}{t:>11}  {s.get("note", "")}'.rstrip())
         return rows
 
     def plan(self):

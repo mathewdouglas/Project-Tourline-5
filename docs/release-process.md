@@ -57,6 +57,11 @@ that same folder after checking by content that nothing in it changed. The two
 lifts run at the same time, and the scan beside the gate. The shipped files are
 made by the same commands as before.
 
+Measured on an i5-12400F with 16 GB (trial on `b3e0d19`, 2026-12-23): 39
+minutes to the freeze and 39 more to the ZIP. 0.8.1 took about 102 minutes to
+the ZIP, without the 6 minutes of shader, launcher and boot checks. The gate
+comes on top.
+
 ## Configuration
 
 `scratch/release.json` (ignored by git; `--config` names another file):
