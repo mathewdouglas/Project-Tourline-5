@@ -14,6 +14,7 @@ versions follow [SemVer](https://semver.org/).
 
 ### Changed
 
+- **Much faster on PCs with 4 to 8 CPU cores (`01.04` and `2.11`):** two cores were kept free for the game's own threads, which left them mostly idle. All cores are shared now. Crowded Monza on 4 cores / 8 threads: about 43 to 60 FPS; on 6 cores / 12 threads: about 64 to 73 FPS. The picture is the same. Rollback: `PS3_HOST_AVOID_PPU=1`.
 - **Faster when the graphics card is the limit (`01.04` and `2.11`):** the processor now prepares the next frame while the card still draws the one before, instead of taking turns. Crowded Monza with RT Full at 1440p and DLSS Quality: 46.7 to 56.0 FPS on an RTX 4060. No change where the card is not the limit. Not used while Frame Generation is on, or with four or fewer CPU threads. Rollback: `RSX_FRAMES_IN_FLIGHT=1`.
 
 ## [0.8.1] - 2026-12-23

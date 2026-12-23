@@ -1,11 +1,34 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-23, the two cores kept for the game's own threads cost up to a third of the frame rate: now shared (`PS3_HOST_AVOID_PPU`, 0 by default; `=1` for the old split).**
+
+- **What was wrong:** guest PPU threads are pinned to two physical cores, both hardware threads of each (`PS3_PPU_CORES=topo-ht`). With `GT5P_W6_SPLIT` on, the lanes, walker and replay were kept off those cores. They need only about 10 ms of CPU a frame, so four logical CPUs sat mostly idle. On 4 cores / 8 threads everything else shared the other four.
+- **How it showed:** a frame recording (`GT5P_FRAMEREC`) with `GT5P_CPU_MASK=FF`: only 5 of 8 CPUs busy, yet W4 lanes started 3 to 8 ms after they were released, and the walker saw a frame's commands 5.1 ms after the game posted them (1.0 ms on 12 threads).
+- **Speed:** crowded Monza, 01.04, AI driving, uncapped, automatic detail off, full detail, one run each:
+
+  | CPUs | Before | Shared cores | Shared, three W6 lanes | p99, ms |
+  | --- | --- | --- | --- | --- |
+  | 4 cores, 8 threads (`GT5P_CPU_MASK=FF`) | 41.7 to 43.4 FPS | 59.6 | **63.1** (next build 59.9, 60.8) | 43 to 26-29 |
+  | 6 cores, 12 threads | 61.7, 65.6 | | **71.4, 75.0** | 27-34 to 25-26 |
+
+  CPU time a frame is the same, so this is idle time put to use. `GT5P_W6_SPLIT=3` now starts at 6 logical CPUs (was 10).
+- **No further gain on 8 threads (one run each, base 59.9 and 60.8):** W4 lanes above normal (`SPURS_LANE_PRIO_WIDS=4`) 58.2, no pinned lanes for workloads 0 and 1 60.7, four W6 lanes 60.8. All eight CPUs are busy: only less work per frame helps from here.
+- **Why the older result differed:** on 2026-12-13 `=0` looked like no gain on 12 threads, measured only together with a whole core kept for the walker.
+
+**2026-12-23, tried and not kept (same scene).**
+
+- **Waking the walker as soon as the game moves `put`:** 59.9 with, 60.8 without. The late start was missing CPU time, not the 1 ms poll.
+- **Telling the game early that the frame is drawn, to overlap more:** not built. The frame loop (0x009AE104) already overlaps: it submits frame N, builds N+1, then waits for N. SPU command memory has two halves, so an earlier signal would let N+2 overwrite what N is still read from.
+- **`rdch` compiled into the lifted SPU code:** lane time 64 to 68 ms a frame (the PGO profile no longer fits the changed functions). Removed.
+- **Lock-free event acknowledge and reservation removal in the SPU runtime:** about 3% less CPU, no FPS gain, and the only race in 93 recordings that stayed on the loading screen happened with it. Not shown to be the cause. Removed.
+
 **2026-12-23, the 04.00 disc (US XL Edition): looked into, not built.** Plan and evidence: [plan-disc-0400.md](plan-disc-0400.md).
 
 - The 02.00 disc we support is not the XL Edition, as the launcher says; it is an early 2011 pressing with 01.04.
 - The update packages only add to each other: 02.11's 21,664 files still come from 21 of the 22 packages, 133 of them (29.6 MB) only from the 01.04 package on the 02.00 disc. An XL disc has to supply those itself.
 - Sony's server still serves the BCUS98114 packages; there is no list for BCUS98394.
 - Open: what the 04.00 disc's own package holds. No disc here to check.
+
 **2026-12-23, review of gt5-recomp v0.1.255 to v1.0.1 and test builds 39 to 58 (MIT; `main` `049d822`, `test` `1d96646`). Read only, nothing built. They say most of their own speed figures were not measured in a race.**
 
 - **Worth testing here, in this order:**

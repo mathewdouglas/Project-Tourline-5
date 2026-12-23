@@ -1034,7 +1034,12 @@ static void apply_env_defaults()
         {"RSX_ASYNC_PREP_PRIO",  "above",            gt5 && ncpu >= 10},
         {"RSX_ASYNC_PREP_CPUS",  prep_hex,           gt5 && ncpu >= 10 && prep_hex[0] != '\0'},
         {"GT5P_WALKER_CPUS",     walker_hex,         gt5 && ncpu >= 10 && walker_hex[0] != '\0'},
-        {"GT5P_W6_SPLIT",        "3",                gt5 && ncpu >= 10},
+        {"GT5P_W6_SPLIT",        "3",                gt5 && ncpu >= 6},
+        /* SPU lanes, the walker and replay may run on the guest PPU threads' two cores.
+         * Kept off them (=1), those four logical CPUs sat about 90% idle while the frame's SPU
+         * chain queued for the rest: crowded Monza, 4 cores / 8 threads 43 -> 60 FPS
+         * (63 with three W6 lanes), 6 / 12 threads 65 -> 71 (2026-12-23). */
+        {"PS3_HOST_AVOID_PPU",   "0",                gt5},
         {"GT5P_NATIVE_W4_VM",    "1",                gt5},
         {"GT5P_W4_VM_FMA",       "1",                gt5},
         /* The paired renderer fast paths saved renderer CPU but regressed
