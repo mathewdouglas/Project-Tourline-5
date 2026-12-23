@@ -226,7 +226,8 @@ class Release:
         file = f'scripts/test/{name}.py'
         if not (self.src('104') / file).is_file():
             raise Failed(f'the commit has no {file}')
-        self.run(step, PY, file, cwd=self.src('104'), env=self.env('104'))
+        (self.src('104') / 'scratch').mkdir(exist_ok=True)      # the tests work there; a clean clone has none
+        self.run(step, PY, file, cwd=self.src('104'), env=self.env(PS3RECOMP_DIR=self.work('104') / 'ps3recomp'))
 
     def gen(self, step, e):
         self.run(step, PY, 'scripts/pgo/pgo.py', 'gen', '--jobs', self.cfg.get('jobs_gen', 2), cwd=self.src(e), env=self.env(e))
