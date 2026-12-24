@@ -1,4 +1,4 @@
-# Project Tourline 5 — v0.8.2 Release Notes
+# Project Tourline 5 — v0.8.2 Release Notes (2026-12-24)
 
 Ray traced shadows no longer jump or cover the track, crowded races run faster, and `tourline5.exe` now backs up your save. It covers both **01.04** (`gt5.exe`) and **02.11** (`gt5_211.exe`).
 
@@ -54,7 +54,7 @@ SHA-256 `88d43a7c64a3379ca22d81906ccedbb8c4581367f4856d2005f526801571f879`
 
 ## Checks
 
-- Built from `a8dffa89` with fresh profiles for both engines, 0 stale functions.
+- Built from the tag `v0.8.2` (`a8dffa89`) with fresh profiles for both engines, 0 stale functions.
 - Release gate: passed. Replay pictures identical over 60 and 600 frames, 8,000 SPU memory operations with no mismatch.
 - Races, three runs each, alternating with 0.8.1 on an i5-12400F and RTX 4060, capped at 60, ray tracing off:
 
