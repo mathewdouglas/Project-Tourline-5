@@ -59,6 +59,8 @@ struct Gt5pSettings {
     int sdl_rumble = 0;             /* body motors through SDL2: 0 off, 1 the game's level, 2 from the car */
     int right_stick_dpad = 0;       /* 0 off, 1 in_race (RA), 2 always (PAD_RS_DPAD, #90) */
     int speed_hotkey_pad = 0;       /* controller buttons (CELL_PAD_CTRL_*, one or two together) for speed toggle, 0 off (#90) */
+    int picture_key = 0x7B;         /* keyboard VK that saves the picture as a PNG (default VK_F12; 0 off, GT5P_PICTURE_KEY) */
+    int picture_pad = 0;            /* controller buttons for the same, 0 off (GT5P_PICTURE_PAD) */
     int ai_driver_pad = 0;          /* controller buttons for the same, 0 off (GT5P_AI_DRIVER_PAD) */
     int ray_tracing_key = 0x73;     /* keyboard VK that turns ray tracing off and on (default VK_F4; 0 off, GT5P_RT_KEY) */
     int ray_tracing_pad = 0;        /* controller buttons for the same, 0 off (GT5P_RT_PAD) */

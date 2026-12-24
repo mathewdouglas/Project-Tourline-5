@@ -52,7 +52,8 @@
 #include "gt5p_debug_export.h"
 extern "C" { int gt5p_ai_driver_available(void); int gt5p_ai_driver_on(void); void gt5p_ai_driver_set(int on);  /* gt5p_ai_driver.cpp */
 int gt5p_ai_driver_ready(void);
-void gt5p_key_toast(const char* msg);  /* gt5p_shaderbusy.cpp */ }
+void gt5p_key_toast(const char* msg);  /* gt5p_shaderbusy.cpp */
+    void gt5p_picture_take(void);  /* gt5p_picture.cpp */ }
 #include "gt5p_glyphs.h"
 #include "gt5p_keymap.h"
 #include "gt5p_garage_repair.h"
@@ -134,6 +135,8 @@ volatile LONG s_ai_key = -1;
 volatile LONG s_ai_pad = -1;
 volatile LONG s_rt_key = -1;
 volatile LONG s_rt_pad = -1;
+volatile LONG s_pic_key = -1;
+volatile LONG s_pic_pad = -1;
 
 /* CELL_PAD_CTRL_* (cellPad.h) */
 const uint32_t kSelect = 1u << 0, kStart = 1u << 3, kUp = 1u << 4, kRight = 1u << 5, kDown = 1u << 6, kLeft = 1u << 7,
@@ -703,6 +706,18 @@ const std::vector<Item>& items()
           [](const UiSettings& s) { return s.ray_tracing_pad; },
           [](UiSettings& s, int v) { s.ray_tracing_pad = v; },
           [](int v) { InterlockedExchange(&s_rt_pad, v); } },
+        { L"CONTROLLERS", L"Save picture (keyboard)",
+          L"Saves the game's picture as a PNG in Pictures\\Tourline 5, at the resolution the game is drawn at and without this page or other messages. Works in races, replays, Photo Mode and menus. Default F12. Applies live.",
+          "GT5P_PICTURE_KEY", { {VK_F12, L"F12"}, {VK_F5, L"F5"}, {VK_F6, L"F6"}, {VK_F11, L"F11"}, {0, L"Off"} },
+          [](const UiSettings& s) { return s.picture_key; },
+          [](UiSettings& s, int v) { s.picture_key = v; },
+          [](int v) { InterlockedExchange(&s_pic_key, v); } },
+        { L"CONTROLLERS", L"Save picture (controller)",
+          L"Controller buttons that save the game's picture, like F12 on the keyboard. Applies live.",
+          "GT5P_PICTURE_PAD", kPadHotkeys,
+          [](const UiSettings& s) { return s.picture_pad; },
+          [](UiSettings& s, int v) { s.picture_pad = v; },
+          [](int v) { InterlockedExchange(&s_pic_pad, v); } },
         { L"WHEEL", L"Steering wheel",
           L"A steering wheel (Logitech, Thrustmaster, Fanatec and others) is shown to the game as a "
           L"Logitech G27, with force feedback. Plug it in before starting; a controller or the keyboard "
@@ -2855,10 +2870,16 @@ void hotkeys_poll(bool game_fg, uint32_t pad, uint32_t pad_down)
     if (s_ai_pad < 0) InterlockedExchange(&s_ai_pad, gt5p_settings().ai_driver_pad);
     if (s_rt_key < 0) InterlockedExchange(&s_rt_key, gt5p_settings().ray_tracing_key);
     if (s_rt_pad < 0) InterlockedExchange(&s_rt_pad, gt5p_settings().ray_tracing_pad);
+    if (s_pic_key < 0) InterlockedExchange(&s_pic_key, gt5p_settings().picture_key);
+    if (s_pic_pad < 0) InterlockedExchange(&s_pic_pad, gt5p_settings().picture_pad);
     g_pad_chords[0] = (unsigned)(s_speed_pad > 0 ? s_speed_pad : 0);
     g_pad_chords[1] = (unsigned)(s_ai_pad > 0 ? s_ai_pad : 0);
     g_pad_chords[2] = (unsigned)(s_rt_pad > 0 ? s_rt_pad : 0);
+    g_pad_chords[3] = (unsigned)(s_pic_pad > 0 ? s_pic_pad : 0);
     const bool ok = game_fg && !s_open && !s_quit;
+
+    static int pic_was = 0;
+    if (hotkey_pressed(&s_pic_key, &s_pic_pad, &pic_was, ok, pad, pad_down)) gt5p_picture_take();
 
     /* Ray tracing off, or back to the last mode. GT5P_RT_HOTKEY=0 disables both. */
     static int rt_on = -1, rt_was = 0, rt_last = 3;

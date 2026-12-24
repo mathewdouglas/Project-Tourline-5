@@ -257,6 +257,7 @@ bool known_key(std::string_view section, std::string_view key)
         {"input", "speed_hotkey_key"},
         {"input", "ai_driver_key"},
         {"input", "ai_driver_pad"}, {"input", "ray_tracing_key"}, {"input", "ray_tracing_pad"},
+        {"input", "picture_key"}, {"input", "picture_pad"},
         {"wheel", "enabled"}, {"wheel", "rotation"}, {"wheel", "ffb_strength"}, {"wheel", "ffb_invert"},
         {"wheel", "ffb_springs"}, {"wheel", "ffb_min_force"}, {"wheel", "ffb_pause"},
         {"wheel", "preset"}, {"wheel", "steer"}, {"wheel", "pedals"}, {"wheel", "buttons"}, {"wheel", "aux_devices"},
@@ -611,6 +612,18 @@ void parse_into(const toml::table& tbl, Gt5pSettings& s)
         if (c >= 0) s.ray_tracing_pad = c;
         else warn("input.ray_tracing_pad: unknown controller button; keeping the default");
     }
+    if (auto n = tbl["input"]["picture_key"]) {
+        auto v = n.value<std::string>();
+        int vk = v ? speed_key_code(v->c_str()) : -1;
+        if (vk >= 0) s.picture_key = vk;
+        else warn("input.picture_key: unknown key; keeping the default");
+    }
+    if (auto n = tbl["input"]["picture_pad"]) {
+        auto v = n.value<std::string>();
+        int c = v ? pad_btn_code(v->c_str()) : -1;
+        if (c >= 0) s.picture_pad = c;
+        else warn("input.picture_pad: unknown controller button; keeping the default");
+    }
     read_prompts(tbl["input"]["button_prompts"], s.button_prompts);
     for (int i = 0; i < GT5P_KEY_BUTTONS; i++) {
         const char* k = gt5p_key_button(i).key;
@@ -776,6 +789,8 @@ void apply_env(const Gt5pSettings& s)
     set_default_env("GT5P_AI_DRIVER_PAD", pad_btn_name(s.ai_driver_pad).c_str());
     set_default_env("GT5P_RT_KEY", speed_key_name(s.ray_tracing_key).c_str());
     set_default_env("GT5P_RT_PAD", pad_btn_name(s.ray_tracing_pad).c_str());
+    set_default_env("GT5P_PICTURE_KEY", speed_key_name(s.picture_key).c_str());
+    set_default_env("GT5P_PICTURE_PAD", pad_btn_name(s.picture_pad).c_str());
     set_default_env("PAD_KEYMAP", gt5p_keymap_format(s.keys).c_str());
     set_default_env("GT5P_GLYPHS", kPromptNames[s.button_prompts >= 0 && s.button_prompts < 5 ? s.button_prompts : 0]);
     /* The steering wheel (ps3recomp libs/hardware/wheel_host_win.c). */
@@ -938,6 +953,8 @@ void reflect_env(Gt5pSettings& s)
     if (const char* e = getenv("GT5P_AI_DRIVER_PAD")) { int c = pad_btn_code(e); if (c >= 0) s.ai_driver_pad = c; }
     if (const char* e = getenv("GT5P_RT_KEY")) { int vk = speed_key_code(e); if (vk >= 0) s.ray_tracing_key = vk; }
     if (const char* e = getenv("GT5P_RT_PAD")) { int c = pad_btn_code(e); if (c >= 0) s.ray_tracing_pad = c; }
+    if (const char* e = getenv("GT5P_PICTURE_KEY")) { int vk = speed_key_code(e); if (vk >= 0) s.picture_key = vk; }
+    if (const char* e = getenv("GT5P_PICTURE_PAD")) { int c = pad_btn_code(e); if (c >= 0) s.picture_pad = c; }
     if (const char* e = getenv("PAD_KEYMAP")) gt5p_keymap_parse(e, s.keys);
     if (const char* e = getenv("PS3_WHEEL"))
         s.wheel = !(!strcmp(e, "off") || !strcmp(e, "0") || !strcmp(e, "no") || !strcmp(e, "OFF"));
@@ -1209,6 +1226,9 @@ bool gt5p_settings_save(const Gt5pSettings& s, const std::string& path)
          "# Keyboard key and controller buttons that turn ray tracing off and on again. [GT5P_RT_KEY, GT5P_RT_PAD]\n"
          "ray_tracing_key = \"" << speed_key_name(s.ray_tracing_key) << "\"\n"
          "ray_tracing_pad = \"" << pad_btn_name(s.ray_tracing_pad) << "\"\n"
+         "# Key and buttons that save the game's picture as a PNG in Pictures\\Tourline 5. [GT5P_PICTURE_KEY, GT5P_PICTURE_PAD]\n"
+         "picture_key = \"" << speed_key_name(s.picture_key) << "\"\n"
+         "picture_pad = \"" << pad_btn_name(s.picture_pad) << "\"\n"
          "\n"
          "[keyboard]\n"
          "# The key for each button when playing with the keyboard (also the F1 page's\n"

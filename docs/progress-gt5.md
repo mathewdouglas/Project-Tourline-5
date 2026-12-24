@@ -1,5 +1,12 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-24, `feature/0.8.3`: a key that saves the picture (`GT5P_PICTURE_KEY`, `F12`; `off` as before). NOT BUILT and not tried in the game yet.**
+
+- `F12`, or controller buttons (`GT5P_PICTURE_PAD`, off), writes a PNG to `Pictures\Tourline 5` (`GT5P_PICTURE_DIR`: another folder). It is the frame at the internal resolution, copied before the settings page is drawn over it. The badges are windows of their own and are never in it.
+- `rsx_d3d12_request_picture`: one copy at the end of a frame, read nine frames later on a thread of its own, where `src/gt5p_picture.cpp` also writes the file (Windows' own PNG writer). One picture at a time; a press during that is ignored.
+- 21:9 is drawn squeezed (`RSX_ULTRAWIDE=1`), so the writer widens the picture to the shape it is shown in.
+- **To check in the game:** 1080p, 4K and 21:9, with DLSS and frame generation, in Photo Mode, and the frame time at the press.
+
 **2026-12-24, `feature/0.8.3`: hotkeys on the controller (#90). Offline test passes; NOT BUILT and not tried with a controller yet.**
 
 - `[input] ai_driver_pad`, `ray_tracing_pad` and `ray_tracing_key` (`GT5P_AI_DRIVER_PAD`, `GT5P_RT_PAD`, `GT5P_RT_KEY`) join the speed toggle's two. The pad ones are off and the key is `F4`, as before. A pad setting takes one button or two: `"l3+r3"`.
