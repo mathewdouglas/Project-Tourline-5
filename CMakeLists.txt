@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.20)
 project(gt5p_recompiled
-    VERSION 0.8.1
+    VERSION 0.8.2
     DESCRIPTION "Gran Turismo 5 Prologue - Static Recompilation for PC"
     LANGUAGES C CXX
 )

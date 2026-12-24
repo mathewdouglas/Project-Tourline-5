@@ -108,6 +108,43 @@
 - **Drawing command memory (`GT5P_CMD_POOL_MB`) needs no more room:** 5.1 of 8.9 MB at 400% car and track detail with 16 cars (measured on the 0.8.2 branch). Larger grids were not measured.
 - **Register writes nobody reads in translated SPU code: looked into, not done.** Offline, on the 01.04 scene job (`b0173BF00`) weighted with the PGO profile: 32 register writes per block entry, 53% of all writes; in the best case (every jump target known) 55% of them are never read. Without that knowledge none can be left out: its 430 blocks that a computed jump may reach read all 128 registers between them. gt5-recomp gets 13 to 19% of three jobs with a list of each program's jump targets (`spu_jumps.txt`, MIT); by content hash it fits 02.11's scene job (`w01599C80`), 02.11's `0x01538880` and the shared `0x01968CC0`/`0x017B6500`, not 01.04's scene job. For the 15 to 18 ms scene job that is about 2 of 130 ms CPU a frame, against a risk of silently wrong geometry. Worth taking up only together with the other large jobs.
 
+**2026-12-24, v0.8.2 published.** Tag `v0.8.2` = `a8dffa89`, `main` moved up to `release/0.8.2`. GitHub's SHA-256 of the ZIP equals the built one. The user accepted the scan (entry below); the two files with the Microsoft label are to be submitted to Microsoft as false positives. Note: `tourline5.exe` with an option it does not know shows a message box and waits, so never call it like that from a script.
+
+**2026-12-24, 0.8.2 built from a8dffa89 with `release.py`: gate passed, scan flagged, not tagged or published.** ZIP 177,359,160 bytes, SHA-256 `88d43a7c64a3379ca22d81906ccedbb8c4581367f4856d2005f526801571f879`. 38 minutes to the freeze, 38 to the ZIP, 39 for the gate.
+
+- **Gate (3 runs a side against 0.8.1, capped, no AI driver):** crowded Monza 59.88 against 58.28 FPS on 01.04 and 59.39 against 57.50 on 02.11; solo 59.95 on both.
+- **8 logical CPUs (`GT5P_CPU_MASK=FF`), release engines, uncapped, no AI driver, 01.04 crowded Monza:** 58.4, 66.3, 65.5 (mean 63.4) against 44.0, 45.2, 45.3 (mean 44.8) for 0.8.1. p99 30.5, 23.0, 23.3 ms against 42.3, 39.8, 38.4. The first 0.8.2 run was slower for a reason not found.
+- **VirusTotal:** Webroot on the ZIP and both engines and APEX on the launcher, as in 0.8.1. New against 0.8.1: `Microsoft=Trojan:Win32/Wacatac.B!ml` on `tourline5.exe` and on `pt5_upscale_dlss.dll`, whose source is unchanged since 0.8.1. The launcher had the same label in 0.1.15, 0.6.0 and 0.6.1. Local Defender (signatures 1.467.144.0): no threats in the ZIP or in the two files by themselves.
+
+**2026-12-24, the page before a race at 60 FPS moves at the right speed.** 01.04, High Speed Ring, a shot a second for 48 s with `GT5P_GAME_30FPS` 0 and 1: loading bar, fade and camera path are at the same place at the same time. Dealers, Photo Mode and 02.11 were not compared this way.
+
+**2026-12-24, frames in flight without ray tracing: a clear gain at 4K, a small one at 1440p. On 8 threads two reflection faces give about 5%; more car workers and no triangle cull give nothing.** 01.04, crowded Monza, `release/0.8.2` without PGO, uncapped, AI driving, three alternating runs each. Race clock 99.8 to 99.9% throughout.
+
+| Setting | FPS, each run | Mean | p99, ms | Frames over 25 ms |
+| --- | --- | --- | --- | --- |
+| 2160p, overlap | 51.1, 55.0, 55.0 | 53.7 | 29.4 | 37 |
+| 2160p, `RSX_FRAMES_IN_FLIGHT=1` | 44.4, 44.1, 36.9 | 41.8 | 33.4 | 143 |
+| 1440p, overlap | 65.0, 67.6, 64.3 | 65.7 | 27.9 | 19 |
+| 1440p, `RSX_FRAMES_IN_FLIGHT=1` | 60.6, 62.5, 61.7 | 61.6 | 25.4 | 9 |
+| 1080p, `GT5P_CPU_MASK=FF` | 54.5, 54.1, 56.5 | 55.0 | 30.3 | 52 |
+| the same, `GT5P_CAR_WORKERS=5` | 53.4, 53.7, 55.5 | 54.2 | 31.7 | 62 |
+| the same, `GT5P_CAR_WORKERS=6` | 55.0, 54.1, 54.0 | 54.4 | 31.8 | 63 |
+| the same, `GT5P_REFLECT_FACES=2` | 57.6, 57.3, 57.7 | 57.5 | 28.4 | 29 |
+| the same, `GT5P_W4_TRI_CULL=0` | 48.7, 55.2, 55.7 | 53.2 | 30.4 | 58 |
+
+- The third 2160p run without the overlap was slow for a reason not found; without it the mean is 44.2, and the gain 21% instead of 28%.
+- At 1440p the mean is 7% better but the slowest frames are 2.5 ms longer.
+- Two reflection faces are already a step of automatic detail, so the default stays at the game's own.
+
+**2026-12-24, combined test of `release/0.8.2` (dd305cd, i5-12400F + RTX 4060, no PGO): 32 runs, no crash, no GPU hang, no picture fault seen.** 18 of them with `RSX_DRED=1` and the overlap on or off by its new rule.
+
+- **Page before a race with automatic detail (`GT5P_CPU_MASK=55`, `GT5P_LOAD_LOG=1`):** the game holds 30 FPS there for about 4 s after the race screen is up, on both versions; automatic detail now leaves those out and starts at the race.
+- **Drawing command memory (`GT5P_CMD_POOL_LOG=1`):** at most 5.14 of 8.88 MB on 01.04 and 4.29 on 02.11, with car and track detail at 400%, never full. The size stays the game's own.
+- **Race loading, race load to race start:** 02.11 23.2, 23.4 and 23.4 s with `GT5P_FAST_LOAD` at 4, 23.5, 23.4 and 23.4 s at 1: no gain, no harm. 01.04 26.4 to 30.4 s in these runs (none at 1 today; 32.3 to 32.4 s in the entry below). The test's presses are 3 s apart, so the numbers come in steps.
+- **Also run:** ray tracing modes 3 and 5 through the camera views, race starts at `GT5P_CPU_MASK=FF` and `55`, `GT5P_LIVE_TEST=5` (36 and 30 changes), automatic detail over 40 s.
+- **Not covered:** `RSX_SKY_TIE=1` never matched at Monza, where the sun was not in view; Frame Generation was paused, as this display has 100 Hz.
+- **For 0.8.3 (the user's decision): Frame Generation that is on but paused still turns the overlap off.** 02.11 with RT Full: about 35 FPS, against about 60 with Frame Generation off (one run each). `fif_begin` asks for the setting (`fg_want_mode`), not for whether frames are being made.
+
 **2026-12-24, `release/0.8.2`: both branches merged; two faults found in review and fixed.**
 
 - **Merge:** the runtime from its sources, three-way against the patch of 831f744, no conflicts; only CHANGELOG, AGENTS and this file by hand. Both engines build.
