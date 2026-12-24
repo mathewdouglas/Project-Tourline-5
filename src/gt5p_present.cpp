@@ -260,10 +260,10 @@ static void backend_present(void)
     if (s_rsx_live) rsx_live_draw_present(cellGcmGetCurrentDisplayBufferId());
     else {
         rsx_d3d12_backend_present();
-        /* GT5P_KEEP_SMALL_TRIS (1; 0 as the game does): the car jobs keep triangles too small
+        /* GT5P_KEEP_SMALL_TRIS (1; 0 as the game does; 2 far cars too): the car jobs keep triangles too small
          * for a 720p pixel while the picture is finer than that. */
-        static const bool keep = [] { const char* e = getenv("GT5P_KEEP_SMALL_TRIS"); return !e || strcmp(e, "0"); }();
-        g_gt5p_keep_small = keep && rsx_d3d12_finer_than_game();
+        static const int keep = [] { const char* e = getenv("GT5P_KEEP_SMALL_TRIS"); return e && *e ? atoi(e) : 1; }();
+        g_gt5p_keep_small = rsx_d3d12_finer_than_game() ? keep : 0;
     }
 }
 

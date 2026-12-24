@@ -1056,6 +1056,10 @@ static void w4_vm_stats_dump(void) {
     fprintf(stderr, "[w4-vm] 25_fail: rdy=%lld bat=%lld f240=%lld cull=%lld | 2c_fail: rdy=%lld bat=%lld spn=%lld n=%lld ovl=%lld dyn=%lld\n",
             g_w4_25_fail[0], g_w4_25_fail[1], g_w4_25_fail[2], g_w4_25_fail[3],
             g_w4_2c_fail[0], g_w4_2c_fail[1], g_w4_2c_fail[2], g_w4_2c_fail[3], g_w4_2c_fail[4], g_w4_2c_fail[5]);
+    extern volatile long long g_w4_25_pat[16];
+    fprintf(stderr, "[w4-vm] 25 declined by sample pattern:");
+    for (int i = 0; i < 16; i++) if (g_w4_25_pat[i]) fprintf(stderr, " %d=%lld", i, g_w4_25_pat[i]);
+    fprintf(stderr, "\n");
     fflush(stderr);
 }
 
@@ -1501,8 +1505,8 @@ int gt5p_native_w4_vm(spu_context* ctx) {
         case 0x25:
             if (!w4_tri_cull_on()) break;
             if (gt5p_w4_op_25_cull(ctx, w4_ctx)) { if (st) _InterlockedIncrement64(&s_op_nat_hit[0x25]); }
-            /* What our own cull does not know (the menus' antialiasing patterns) would run the
-             * game's, which drops the small triangles: leave the step out, as above. */
+            /* What our own cull does not know would run the game's, which drops the small
+             * triangles: leave the step out, as above. */
             else if (g_gt5p_keep_small) { if (st) _InterlockedIncrement64(&s_op_nat_fb[0x25]); }
             else { if (st) _InterlockedIncrement64(&s_op_nat_fb[0x25]); w4_call_lifted(ctx, w4_ctx, pc, W4_SPU_FN(00007B08)); }
             break;

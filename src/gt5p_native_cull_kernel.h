@@ -16,7 +16,11 @@ typedef struct {
  * larger, those triangles do hit pixels, and the car bodies showed dots along
  * their gaps. Set while the picture is finer than the game's (gt5p_present.cpp,
  * GT5P_KEEP_SMALL_TRIS=0: never): such triangles stay. The other tests (facing
- * away, out of view, no area) are as before. 0 is bit-exact with the game. */
+ * away, out of view, no area) are as before. 0 is bit-exact with the game.
+ * 1: only in a batch of a car near the camera, where they are at most a quarter
+ * of what is drawn, or the batch covers 8 pixels (of 1280x720) or more for each
+ * triangle (thin trim is nearly all small ones). Far cars are mostly such
+ * triangles; 2 keeps those too. */
 __declspec(selectany) volatile int g_gt5p_keep_small = 0;
 
 #ifndef NC_DOUBLE_ONLY
@@ -139,7 +143,10 @@ static int nc_decide(const uint8_t* ls, uint32_t list, uint32_t scratch, uint32_
     const __m256i flip = _mm256_set1_epi32((int)k->flip);
     const __m256i expmask = _mm256_set1_epi32(0x7F800000);
     __m256i bad = _mm256_setzero_si256();
-    int kept = 0;
+    int kept = 0, small = 0;
+    uint8_t strict[4096];   /* the game's own choice, while small ones are kept */
+    __m256 bx0 = xlim, by0 = ylim, bx1 = _mm256_setzero_ps(), by1 = _mm256_setzero_ps();   /* what the kept ones cover */
+    const int keep_small = ntri <= 8u * sizeof strict ? k->keep_small : 0;
     const uint32_t nv4 = (nvert + 3u) & ~3u;
     if (scratch > SPU_LS_SIZE - 16u * nv4 || (scratch & 15u)) return -1;
     if ((list & 7u) || list > SPU_LS_SIZE - 8u * ((ntri + 7u) & ~7u)) return -1;
@@ -229,7 +236,6 @@ static int nc_decide(const uint8_t* ls, uint32_t list, uint32_t scratch, uint32_
             }
             cover = _mm256_loadu_si256((const __m256i*)hit);
         }
-        if (k->keep_small) cover = _mm256_set1_epi32(-1);
         const __m256i top = _mm256_set1_epi32((int)0xFF000000u);
         const __m256i nA = _mm256_cmpeq_epi32(_mm256_and_si256(An, top), top), nB = _mm256_cmpeq_epi32(_mm256_and_si256(Bn, top), top);
         const __m256i nC = _mm256_cmpeq_epi32(_mm256_and_si256(Cn, top), top);
@@ -244,19 +250,46 @@ static int nc_decide(const uint8_t* ls, uint32_t list, uint32_t scratch, uint32_
         __m256i facing = _mm256_xor_si256(_mm256_castps_si256(uu), flip);
         if (k->two_sided) facing = _mm256_setzero_si256();
         facing = _mm256_and_si256(facing, facing_on);
-        __m256i rej = _mm256_or_si256(degenerate, _mm256_andnot_si256(cover, _mm256_set1_epi32(-1)));
-        rej = _mm256_or_si256(rej, facing);
+        __m256i rej = _mm256_or_si256(degenerate, facing);
         rej = _mm256_or_si256(rej, allnear);
         rej = _mm256_or_si256(rej, allfar);
         rej = _mm256_or_si256(rej, _mm256_castps_si256(xmaxb));
         rej = _mm256_or_si256(rej, _mm256_castps_si256(ymaxb));
         rej = _mm256_or_si256(rej, _mm256_castps_si256(_mm256_cmp_ps(xmin, xlim, _CMP_GT_OQ)));
         rej = _mm256_or_si256(rej, _mm256_castps_si256(_mm256_cmp_ps(ymin, ylim, _CMP_GT_OQ)));
-        const uint32_t km = (~(uint32_t)_mm256_movemask_ps(_mm256_castsi256_ps(rej))) & ((1u << n) - 1u);
+        uint32_t km = (~(uint32_t)_mm256_movemask_ps(_mm256_castsi256_ps(rej))) & ((1u << n) - 1u);
+        const uint32_t hit = km & (uint32_t)_mm256_movemask_ps(_mm256_castsi256_ps(cover));
+        if (keep_small) {
+            strict[t0 >> 3] = (uint8_t)hit; small += __builtin_popcount(km ^ hit);
+            const __m256 drop = _mm256_castsi256_ps(_mm256_or_si256(rej,
+                _mm256_cmpgt_epi32(_mm256_setr_epi32(0, 1, 2, 3, 4, 5, 6, 7), _mm256_set1_epi32((int)n - 1))));
+            bx0 = _mm256_min_ps(bx0, _mm256_blendv_ps(xmin, bx0, drop)); by0 = _mm256_min_ps(by0, _mm256_blendv_ps(ymin, by0, drop));
+            bx1 = _mm256_max_ps(bx1, _mm256_blendv_ps(xmax, bx1, drop)); by1 = _mm256_max_ps(by1, _mm256_blendv_ps(ymax, by1, drop));
+        }
+        else km = hit;
         keep[t0 >> 3] = (uint8_t)km;
         kept += __builtin_popcount(km);
     }
     if (_mm256_movemask_ps(_mm256_castsi256_ps(bad))) return -1;
+    float area = 0;
+    if (keep_small == 1 && small * 4 > kept) {
+        float x0[8], y0[8], x1[8], y1[8];
+        _mm256_storeu_ps(x0, bx0); _mm256_storeu_ps(y0, by0);
+        _mm256_storeu_ps(x1, _mm256_min_ps(bx1, xlim)); _mm256_storeu_ps(y1, _mm256_min_ps(by1, ylim));
+        for (int i = 1; i < 8; i++) {
+            if (x0[i] < x0[0]) x0[0] = x0[i];
+            if (y0[i] < y0[0]) y0[0] = y0[i];
+            if (x1[i] > x1[0]) x1[0] = x1[i];
+            if (y1[i] > y1[0]) y1[0] = y1[i];
+        }
+        if (x0[0] < 0) x0[0] = 0;
+        if (y0[0] < 0) y0[0] = 0;
+        if (x1[0] > x0[0] && y1[0] > y0[0]) area = (x1[0] - x0[0]) * (y1[0] - y0[0]);
+    }
+    if (keep_small == 1 && small * 4 > kept && area < 8.0f * (float)kept) {
+        memcpy(keep, strict, (ntri + 7u) >> 3);
+        kept -= small;
+    }
     return kept;
 }
 

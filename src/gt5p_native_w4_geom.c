@@ -52,6 +52,7 @@ __attribute__((target("xsave"), noinline)) static int check_cpu(void)
 /* Diagnostic decline counters (printed by gt5p_w4_vm_stats_dump when GT5P_W4_VM_STATS=1) */
 volatile long long g_w4_21_fail[12];
 volatile long long g_w4_25_fail[8];
+volatile long long g_w4_25_pat[16];   /* declined culls by the view's sample pattern */
 volatile long long g_w4_2c_fail[8];
 
 static int ready(const spu_context* ctx, uint32_t base, uint32_t* out_limit)
@@ -619,7 +620,12 @@ INLINE void load4(const uint8_t* p, __m128* x, __m128* y, __m128* z)
 static AVX int cull(uint8_t* ls, uint32_t base, const Batch* b)
 {
     const uint8_t* view = ls + b->view;
-    if (view[0] != 5 && view[0] != 0) return 0;
+    /* Pattern 3, two samples on the diagonal, is most of the game's drawing. Our arithmetic
+     * for it is not checked against the game's, so it is used only while small triangles
+     * are kept. Dropped then is what crosses no sample row or no sample column: never
+     * more than the game drops. */
+    const int keep_small = g_gt5p_keep_small, two = view[0] == 3 && keep_small;
+    if (view[0] != 5 && view[0] != 0 && !two) return 0;
     Matrix m = product(view, ls + b->model);
     __m128 bounds =
         _mm_cvtepi32_ps(_mm_setr_epi32(sk_hw(view, 8), sk_hw(view, 10), sk_hw(view, 12), sk_hw(view, 14)));
@@ -629,6 +635,7 @@ static AVX int cull(uint8_t* ls, uint32_t base, const Batch* b)
     /* AB00 forms a bias from ilh 0xBE80 and the sample pattern. */
     __m128 bias = view[0] ? _mm_add_ps(_mm_set1_ps(0.3125f), _mm_castsi128_ps(_mm_set1_epi32(0xbe80be80)))
                           : _mm_set1_ps(0.5f);
+    if (two) bias = _mm_set1_ps(0.25f);
     __m128 scale = _mm_add_ps(_mm_sub_ps(sk_ld(view + 80), origin), _mm_blend_ps(bias, _mm_setzero_ps(), 5));
     for (int i = 0; i < 2; ++i)
         m.row[i] = madd(m.row[3], sk_splat(scale, 2 * i + 1), _mm_mul_ps(m.row[i], sk_splat(scale, 2 * i)));
@@ -695,8 +702,8 @@ static AVX int cull(uint8_t* ls, uint32_t base, const Batch* b)
                    0,
                    view[0] ? ~0u : ~1u,
                    (int8_t)view[2] > 0 ? ~0u : 0,
-                   g_gt5p_keep_small};
-    int kept = nc_decide(ls, b->list, b->scratch, b->nt, b->nv, &k, keep, fma, view[0] ? ls + 0x10d40 : NULL,
+                   keep_small};
+    int kept = nc_decide(ls, b->list, b->scratch, b->nt, b->nv, &k, keep, fma, view[0] == 5 ? ls + 0x10d40 : NULL,
                          projected);
     if (kept < 0) return 0;
     /* b->scratch is ephemeral above w4_ctx->bump (restored on exit); skip dead write-back. */
@@ -714,7 +721,7 @@ int gt5p_w4_op_25_cull(spu_context* ctx, uint32_t w4_ctx)
     if (word(ctx->ls + w4_ctx + 0x240)) { _InterlockedIncrement64(&g_w4_25_fail[2]); return 0; }
     if (!b.nt) return 1;
     int r = cull(ctx->ls, w4_ctx, &b);
-    if (!r) _InterlockedIncrement64(&g_w4_25_fail[3]);
+    if (!r) { _InterlockedIncrement64(&g_w4_25_fail[3]); _InterlockedIncrement64(&g_w4_25_pat[ctx->ls[b.view] & 15u]); }
     return r;
 }
 
