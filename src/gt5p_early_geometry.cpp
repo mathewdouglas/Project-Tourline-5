@@ -11,6 +11,8 @@
  * before is drawn. With the early start a frame goes on in each ring where the frame before stopped.
  * The label the RSX writes behind each car says how far a ring is free again, and a job already waits
  * for it. The reset of those labels at the end of each frame's command list is left out for that.
+ * Each half also has four labels of its own, while the rings are shared: a frame would not see what the
+ * one before still needs. The second half gets the first one's labels.
  *
  * GT5P_EARLY_GEOMETRY=1 turns it on. Off (the default): they start after the wait, as on a PS3.
  * GT5P_EARLY_GEOMETRY_LOG=1: every 5 s how often and how much earlier.
@@ -66,6 +68,7 @@ int env_int(const char* name, int otherwise)
 /* All of this belongs to the game's frame thread. */
 bool s_started, s_inside;
 bool s_skipped, s_skipped_before;         /* the label resets left out: of the frame being built, of the one started last */
+bool s_one_label; uint32_t s_low;                           /* the lower half: +0x108 is the number of its first label */
 uint32_t s_half;                          /* the half the last start set up */
 unsigned s_rings, s_behind;
 bool on_now(void)
@@ -198,7 +201,7 @@ extern "C" int gt5p_geo_before_wait(void* vc)
     const uint32_t rec = app + 0x348u + n * 64u;
     s_stat.frames++;
     if (!rd32(rec + 4u) || !vm_base[rec + 8u]) return 0;
-    if (!s_skipped_before || gt5p_car_gate_filling()) return 0;
+    if (!s_one_label || !s_skipped_before || gt5p_car_gate_filling()) return 0;
     void (*fn)(ppu_context*) = start_fn();
     if (!fn) return 0;
     const ppu_context saved = *c;
@@ -246,15 +249,31 @@ extern "C" int gt5p_geo_rings(void* vc)
     const ppu_context* c = (const ppu_context*)vc;
     if (!on_now() || (uint32_t)c->lr != addr(RINGS_LR)) return 0;
     const uint32_t half = (uint32_t)c->gpr[31], lanes = (uint32_t)c->gpr[28], last = s_half;
-    const bool go_on = s_skipped_before && last && last != half;
+    const bool go_on = s_one_label && s_skipped_before && last && last != half;
+    const bool drawn = !s_inside;
     s_half = half; s_skipped_before = s_skipped; s_skipped = false;
-    if (!go_on || lanes > 8u) return 0;
+    if (!s_one_label || lanes > 8u) return 0;
     for (uint32_t i = 0; i < lanes; i++) {
-        const uint32_t to = half + 0x80u + i * 16u, from = last + 0x80u + i * 16u, at = rd32(from + 8u);
-        if (rd32(from) != rd32(to) || rd32(from + 4u) != rd32(to + 4u) || at < rd32(to) || at > rd32(to + 4u)) continue;
-        memcpy(vm_base + to + 8u, vm_base + from + 8u, 4);
-        s_rings++;
-        if (!s_inside && rd32(rd32(to + 12u)) != at) s_behind++;
+        const uint32_t to = half + 0x80u + i * 16u, from = last + 0x80u + i * 16u, label = rd32(to + 12u);
+        if (go_on) {
+            memcpy(vm_base + to + 8u, vm_base + from + 8u, 4);
+            s_rings++;
+            if (drawn && memcmp(vm_base + label, vm_base + from + 8u, 4)) s_behind++;
+        } else if (drawn) memcpy(vm_base + label, vm_base + to, 4);   /* all free */
     }
     return 0;
+}
+
+/* The start sets up a half (0x00D18894, called by gt5p_car_gate_half). */
+extern "C" void gt5p_geo_half(uint32_t half)
+{
+    if (!on_now()) return;
+    if (!s_low || half < s_low) s_low = half;
+    if (!gt5p_patches_in_race() || half == s_low || half != s_low + 0x380u) return;
+    if (rd32(half + 0x108u) != rd32(s_low + 0x108u)) {
+        fprintf(stderr, "[early-geometry] one set of labels: %02X, was %02X\n", rd32(s_low + 0x108u), rd32(half + 0x108u));
+        memcpy(vm_base + half + 0x108u, vm_base + s_low + 0x108u, 4);
+        s_skipped_before = false;         /* this start begins at the start of the rings */
+    }
+    s_one_label = true;
 }

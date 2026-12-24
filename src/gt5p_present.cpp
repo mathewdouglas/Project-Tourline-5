@@ -833,7 +833,20 @@ extern "C" unsigned long spu_lockline_holder(unsigned long long* held_ms);
 /* One host thread's call stack (offsets from the executable base, or
  * module!offset), suspended while it is walked. Resolve with
  * scripts/diag/maplook.py against build/gt5.map. */
-static void stall_print_stack(const char* tag, DWORD tid)
+typedef struct { uint64_t addr; void (*func)(ppu_context*); const char* name; } stall_fn_entry;
+extern "C" const stall_fn_entry function_table[];
+extern "C" const uint64_t function_table_count;
+/* The game function whose translated code begins last before a host address; 0: none near. */
+static uint32_t stall_guest_fn(unsigned long long rip)
+{
+    unsigned long long best = 0; uint32_t fn = 0;
+    for (uint64_t i = 0; i < function_table_count; i++) {
+        const unsigned long long f = (unsigned long long)(uintptr_t)function_table[i].func;
+        if (f <= rip && f > best) { best = f; fn = (uint32_t)function_table[i].addr; }
+    }
+    return best && rip - best < 0x20000ull ? fn : 0u;
+}
+static void stall_print_stack(const char* tag, DWORD tid, bool guest = false)
 {
     const unsigned long long base = (unsigned long long)GetModuleHandleA(NULL);
     HANDLE th = OpenThread(THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT | THREAD_QUERY_INFORMATION, FALSE, tid);
@@ -860,6 +873,12 @@ static void stall_print_stack(const char* tag, DWORD tid)
         ResumeThread(th);
     }
     CloseHandle(th);
+    if (guest)                            /* after the thread runs again: which game functions those are */
+        for (const char* p = strstr(line, " +"); p && n < (int)sizeof line - 24; p = strstr(p + 2, " +")) {
+            const uint32_t fn = stall_guest_fn(base + strtoull(p + 2, NULL, 16));
+            if (fn) n += snprintf(line + n, sizeof line - n, "%s%08X", strstr(line, " game ") ? " " : " game ", fn);
+            if (p > strstr(line, " game ") && strstr(line, " game ")) break;
+        }
     fprintf(stderr, "%s\n", line);
 }
 
@@ -946,6 +965,13 @@ static void stall_dump_check(unsigned long long presents_total, bool suspended =
         if (!tid) continue;
         char tag[64]; snprintf(tag, sizeof tag, "lane-stack wid=%d lane=%d", w, l);
         stall_print_stack(tag, tid);
+    }
+    /* The game's frame thread and its simulation thread: where they are. The registers above can be old. */
+    for (int i = 0; i < PPU_THREAD_MAX; i++) {
+        const ppu_thread_info* t = &g_ppu_threads[i];
+        if (t->state != PPU_THREAD_STATE_RUNNING || !t->host_tid || (strcmp(t->name, "gFKsE") && strcmp(t->name, "9qstY"))) continue;
+        char tag[96]; snprintf(tag, sizeof tag, "ppu-stack %s", t->name);
+        stall_print_stack(tag, t->host_tid, true);
     }
     /* The SPU lock-line lock's holder (Phase 32: every lane of a frozen race
      * waits on it). Its thread id matches a [THREAD] hosttid above. */

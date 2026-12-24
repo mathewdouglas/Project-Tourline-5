@@ -36,6 +36,7 @@ int gt5p_patches_in_race(void);
 int cellSpurs_cur_tid_wid(void);
 uint32_t cellSpurs_wkl_hd_ea(uint32_t wid);
 int cellSpurs_kick(uint32_t wid, uint32_t ready);   /* libs/spurs: a ready-count store, unless it is there already */
+void gt5p_geo_half(uint32_t half);        /* gt5p_early_geometry.cpp */
 extern void (*g_spu_put_hook)(uint32_t ea, uint32_t size);
 }
 
@@ -251,6 +252,7 @@ extern "C" int gt5p_car_gate_half(void* vc)
     static const bool check = [] { const char* e = getenv("GT5P_CAR_GATE_CHECK"); return e && *e == '1'; }();
     static const bool on = gate_on();
     const uint32_t gate = (uint32_t)((ppu_context*)vc)->gpr[3] + 0x300u;
+    gt5p_geo_half(gate - 0x300u);
     if (gate != s_gate[0] && gate != s_gate[1]) {
         const uint32_t a = s_gate[0] ? s_gate[0] : gate;
         s_gate[0] = std::min(a, gate); s_gate[1] = std::max(a, gate);
@@ -380,4 +382,17 @@ extern "C" int gt5p_car_gate_filling(void)
     if (!s_open) return 0;
     const uint32_t h = rd32(s_hd + 8u);
     return h < 2u && rd16(s_gate[h]) != 0;
+}
+
+/* The start waits until the jobs of the frame before are done, by looking at their list (0x00D15F80;
+ * 02.11: 0x00B95248). While the barrier held the list up that could not go wrong. Now a list that is
+ * still being filled can be worked off to its end for a moment: wait for the last preparing job first. */
+extern "C" int gt5p_car_gate_wait(void*)
+{
+    if (!gt5p_car_gate_filling()) return 0;
+    const ULONGLONG t = GetTickCount64();
+    for (int i = 0; gt5p_car_gate_filling() && GetTickCount64() - t < 200; i++) {
+        if (i < 64) YieldProcessor(); else if (i < 256) SwitchToThread(); else Sleep(1);
+    }
+    return 0;
 }
