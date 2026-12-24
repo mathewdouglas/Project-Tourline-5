@@ -5,6 +5,7 @@ versions follow [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+- **Sharp picture also with a smaller Screen Size (`01.04` and `2.11`, #130):** with the game's own Screen Size setting below 100%, races were still drawn from 1280 columns and looked soft at 1440p and 4K. Every column counts now. Rollback: `RSX_SCENE_COPY=0`.
 - **Wet roads reflect the whole scene (`01.04` and `2.11`):** in the rain the road now mirrors the lamps, towers, buildings and cars in front of you, as the game means it to. Before, only a few patches in the wrong place shone, cut off at a straight line, and coloured specks danced on the road in the rear mirror. No ray tracing needed. Rollback: `RSX_PART_TEX=0`.
 - **Ray tracing: cleaner sun shadows (`01.04` and `2.11`):** no more grey rim around trees and under cars, and shade is evenly dark. Rollback: `RSX_RT_SUN_CRISP=0`.
 - **Ray tracing: no blue glow around the driving line at night (`01.04` and `2.11`):** light from other surfaces no longer adds to things that shine by themselves, and night tracks get the light of the open sky instead of a showroom's. Rollback: `RSX_RT_GLOW_KEEP=0`, `RSX_RT_NIGHT_TRACK=0`.

@@ -1,5 +1,15 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-25, `feature/0.8.5-visuals`: #130 again: with a Screen Size below 100% a race still had only 1280 columns. Cause proven, fixed and seen at 4K (01.04). Corrects "one program" and "DLSS did not run there" in the entries of 0.8.3.**
+
+- **The report:** still not sharp in 0.8.3, in the cockpit, chase and bumper views. All of the reporter's pictures have a thin black border: the game's picture is 3800x2138 of 3840x2160, which is the game's own Screen Size at 99%. Ours were all taken at 100%. Neither the view, the windscreen nor MSAA matters.
+- **Cause:** the game picks its copy program by the size it has to fill. Same height as the scene: the program with two reads that 0.8.3 knows. Any other size: one with four reads (far, near, near, far), and that one still read 1280 stretched columns. Each executable holds five programs of the two kinds.
+- **Fix (`rsx_scene_copy.h`, under the same `RSX_SCENE_COPY`, 1; `0` as before):** the second shape is recognised too, and its four reads become one: Catmull-Rom held to the four pixels round it, or an average over the area when the picture gets much smaller. The first program's text did not change, so nobody rebuilds shaders for it.
+- **Offline (`scripts/test/scene_copy.py`):** detail left at the worst place, 99% at 4K: 0.10 before, 0.46 with one plain read, 0.53 now; 95% 0.11 to 0.61, 90% 0.11 to 0.63, 99% at 1080p 0.27 to 0.60. Flat pictures are exact. All programs of both executables take it.
+- **In the game (4K, no anti-aliasing, margin 0.01):** the same border to the pixel; the second difference across, by column modulo 3, is 2.7 / 2.8 / 12.1 without the fix (every third column has all of it) and 18.8 / 14.8 / 7.6 with it.
+- **For tests:** the margin is a float, 0 = 100%, 0.01 = 99%: 01.04 `[[0x19B950C]+0x9C]+0x614`, 02.11 through `[0x1807AB4]` and the setter `0x85B3EC`. `GT5P_POKE` and `GT5P_WATCH` now take such paths: `GT5P_POKE=RaceStart+100:!19b950c>9c>614=3C23D70A`.
+- **Take care:** `input/EMAIN.ELF` of a worktree can be Prologue's (`input/target` says which).
+
 **2026-12-25, `feature/0.8.5-visuals`: wet roads had never shown the game's own reflection right. Fixed and seen on Route 7 (01.04).**
 
 - **Seen:** at night in the rain the wet road shone only in blotches on the left, cut off at a straight line; the road in the rear mirror had coloured specks. The same with ray tracing off, at 720p and with every upgrade off.
