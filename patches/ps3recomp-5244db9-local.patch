@@ -88853,7 +88853,7 @@ index b3bc534..d78b9b3 100644
          ok = atomic_compare_exchange_strong_explicit(
              atom, &expected, desired,
 diff --git a/runtime/ppu/ppu_sysprx.cpp b/runtime/ppu/ppu_sysprx.cpp
-index d857f30..e7591a4 100644
+index d857f30..af50b7d 100644
 --- a/runtime/ppu/ppu_sysprx.cpp
 +++ b/runtime/ppu/ppu_sysprx.cpp
 @@ -16,6 +16,9 @@
@@ -88884,7 +88884,7 @@ index d857f30..e7591a4 100644
      fprintf(stderr, "[crt] sys_initialize_tls: block 0x%08X, r13=0x%08X (seg 0x%X+%u, mem %u)\n",
              block, (uint32_t)ctx->gpr[13], seg_addr, seg_size, mem_size);
  }
-@@ -61,18 +68,30 @@ static void sys_initialize_tls(ppu_context* ctx)
+@@ -61,18 +68,36 @@ static void sys_initialize_tls(ppu_context* ctx)
   * lands here) paced the intro at ~1/10th speed: video decoded at <1 fps,
   * the audio preload threshold took forever to fill (movie stayed silent),
   * and every frontend animation timed off it crawled. */
@@ -88913,14 +88913,20 @@ index d857f30..e7591a4 100644
 +    return (uint64_t)ts.tv_sec * 1000000ull + (uint64_t)ts.tv_nsec / 1000ull;
  #endif
  }
++#ifdef _WIN32
++extern "C" void ps3_clock_log(const char* what);   /* sys_timer.c */
++#endif
 +static void sys_time_get_system_time(ppu_context* ctx)
 +{
++#ifdef _WIN32
++    ps3_clock_log("system_time");
++#endif
 +    ctx->gpr[3] = ps3_system_time_us();
 +}
  
  /* sys_process_is_stack(u32 addr) -> 1 if addr is in the stack region. We model
   * a single stack just below the TLS region; good enough for boot checks. */
-@@ -109,7 +128,11 @@ static void sys_process_is_stack(ppu_context* ctx)
+@@ -109,7 +134,11 @@ static void sys_process_is_stack(ppu_context* ctx)
  
  #ifdef _WIN32
  static HANDLE lwm_sem(uint32_t addr);   /* fwd (defined below) */
@@ -88932,7 +88938,7 @@ index d857f30..e7591a4 100644
  static void sys_lwmutex_create(ppu_context* ctx)
  {
      uint32_t lwm  = (uint32_t)ctx->gpr[3];
-@@ -128,7 +151,7 @@ static void sys_lwmutex_create(ppu_context* ctx)
+@@ -128,7 +157,7 @@ static void sys_lwmutex_create(ppu_context* ctx)
      /* A recreate at a reused address must not inherit a locked slot (e.g. the
       * previous holder exited while holding). Force the semaphore signaled;
       * over-release of an already-free sem fails harmlessly at max count 1. */
@@ -88941,7 +88947,7 @@ index d857f30..e7591a4 100644
  #endif
      ctx->gpr[3] = 0;
  }
-@@ -147,9 +170,14 @@ static void sys_lwmutex_create(ppu_context* ctx)
+@@ -147,9 +176,14 @@ static void sys_lwmutex_create(ppu_context* ctx)
   * race-free). Keyed by guest address in an open-addressed table. */
  #ifdef _WIN32
  #define LWM_HASH 65536u
@@ -88958,7 +88964,7 @@ index d857f30..e7591a4 100644
  extern "C" { extern volatile long long g_gcm_ref_pub_count;    /* cellGcmSys.c */
               unsigned long long ppu_thread_cpu_us(unsigned tid);   /* sys_ppu_thread.c */
               unsigned ppu_thread_prof_pc(unsigned tid); }
-@@ -159,7 +187,42 @@ static volatile long g_lwm_tab_lock = 0;
+@@ -159,7 +193,42 @@ static volatile long g_lwm_tab_lock = 0;
   * contended block it logs who holds it and for how long; on unlock it flags a
   * long hold. The leaf holder (the one blocked on a non-lwmutex wait) is the
   * convoy root. Default OFF. */
@@ -89001,7 +89007,7 @@ index d857f30..e7591a4 100644
  static long long lwm_now_us(void){
  #ifdef _WIN32
      static LARGE_INTEGER freq={0}; if(!freq.QuadPart) QueryPerformanceFrequency(&freq);
-@@ -169,43 +232,216 @@ static long long lwm_now_us(void){
+@@ -169,43 +238,216 @@ static long long lwm_now_us(void){
      return 0;
  #endif
  }
@@ -89063,10 +89069,7 @@ index d857f30..e7591a4 100644
 +            if (tomb->addr == 0) {
 +                tomb->sem = CreateSemaphoreA(NULL, 1, 1, NULL); /* free */
 +                g_lwm_used++;
-             }
--            _InterlockedExchange(&g_lwm_tab_lock, 0);
--            if (r) return r;
--            /* someone else claimed this slot for a different addr -> keep probing */
++            }
 +            tomb->st = 0; tomb->qlock = 0; tomb->qhead = nullptr; tomb->qtail = nullptr;
 +            tomb->own = 0; tomb->rec = 0; tomb->chk = 0; tomb->holder = 0;
 +            tomb->addr = (long)addr;   /* publish AFTER init (x86 TSO: readers see init) */
@@ -89086,9 +89089,8 @@ index d857f30..e7591a4 100644
 +        } else {
 +            static long full = 0;
 +            if (full++ == 0) fprintf(stderr, "[lwm] slot table full: lwmutex 0x%08X is a no-op\n", addr);
-         }
-     }
--    return nullptr;   /* table full (raise LWM_HASH) */
++        }
++    }
 +    _InterlockedExchange(&g_lwm_tab_lock, 0);
 +    return r;
 +}
@@ -89172,9 +89174,12 @@ index d857f30..e7591a4 100644
 +                if (!sl->qhead) InterlockedCompareExchange(&sl->st, 1, 2);
 +                lwm_qunlock(sl);
 +                return WAIT_TIMEOUT;
-+            }
+             }
+-            _InterlockedExchange(&g_lwm_tab_lock, 0);
+-            if (r) return r;
+-            /* someone else claimed this slot for a different addr -> keep probing */
 +            rem = (DWORD)(deadline - now);
-+        }
+         }
 +        WaitForSingleObject(w.ev, rem);         /* a stale signal just loops */
 +    }
 +    return WAIT_OBJECT_0;
@@ -89191,7 +89196,8 @@ index d857f30..e7591a4 100644
 +        InterlockedExchange(&sl->st, 0);
 +        lwm_qunlock(sl);
 +        return;
-+    }
+     }
+-    return nullptr;   /* table full (raise LWM_HASH) */
 +    sl->qhead = w->next;
 +    if (!sl->qhead) { sl->qtail = nullptr; InterlockedExchange(&sl->st, 1); }
 +    const HANDLE ev = w->ev;                    /* w lives on the waiter's stack: read it first */
@@ -89237,7 +89243,7 @@ index d857f30..e7591a4 100644
  #endif
  /* Contention-probe window flag: 0 by default (prints stay bounded). A title's
   * diagnostic code may set it around a suspect wait to uncap the [LWM-BLOCK]
-@@ -226,18 +462,20 @@ static void sys_lwmutex_lock(ppu_context* ctx)
+@@ -226,18 +468,20 @@ static void sys_lwmutex_lock(ppu_context* ctx)
      if (s) {
          /* Recursive re-lock by the current holder: bump the count, no wait.
           * Only the holder ever stamps owner=self, so this check is race-free. */
@@ -89262,7 +89268,7 @@ index d857f30..e7591a4 100644
                  (unsigned long long)timeout_us);
              if (lwm_trace()) { struct LwmSlot* sl = lwm_find(lwm);
                  long h = sl ? sl->holder : 0; long long held = (sl && h) ? (lwm_now_us() - sl->acq_us) : 0;
-@@ -246,7 +484,7 @@ static void sys_lwmutex_lock(ppu_context* ctx)
+@@ -246,7 +490,7 @@ static void sys_lwmutex_lock(ppu_context* ctx)
              long long _blk_start = lwm_trace() ? lwm_now_us() : 0;
              DWORD ms = INFINITE;
              if (timeout_us) { uint64_t m = (timeout_us + 999) / 1000; ms = m > 0xFFFFFFFEull ? 0xFFFFFFFEu : (DWORD)m; }
@@ -89271,7 +89277,7 @@ index d857f30..e7591a4 100644
              if (wr == WAIT_TIMEOUT) {           /* honor the timeout: ETIMEDOUT, no acquire */
                  if (lwm_trace()) fprintf(stderr, "[LWM-CONVOY] tid=%llu TIMED-OUT on lwm=0x%08X after %lldus (ETIMEDOUT, retry)\n",
                      (unsigned long long)ctx->thread_id, lwm, lwm_now_us() - _blk_start);
-@@ -259,9 +497,10 @@ static void sys_lwmutex_lock(ppu_context* ctx)
+@@ -259,9 +503,10 @@ static void sys_lwmutex_lock(ppu_context* ctx)
          }
      }
      if (lwm_trace()) { struct LwmSlot* sl = lwm_find(lwm); if (sl) { sl->holder = (long)self; sl->acq_us = lwm_now_us(); sl->acq_fences = g_gcm_ref_pub_count; sl->acq_cpu_us = ppu_thread_cpu_us(self); } }
@@ -89284,7 +89290,7 @@ index d857f30..e7591a4 100644
      ctx->gpr[3] = 0;   // CELL_OK
  }
  static void sys_lwmutex_trylock(ppu_context* ctx)
-@@ -271,31 +510,33 @@ static void sys_lwmutex_trylock(ppu_context* ctx)
+@@ -271,31 +516,33 @@ static void sys_lwmutex_trylock(ppu_context* ctx)
  #ifdef _WIN32
      HANDLE s = lwm_sem(lwm);
      if (s) {
@@ -89327,7 +89333,7 @@ index d857f30..e7591a4 100644
      if (lwm_trace()) { struct LwmSlot* sl = lwm_find(lwm);
          if (sl && sl->holder) { long long held = lwm_now_us() - sl->acq_us;
              if (held > 100000) {
-@@ -327,7 +568,7 @@ static void sys_lwmutex_unlock(ppu_context* ctx)
+@@ -327,7 +574,7 @@ static void sys_lwmutex_unlock(ppu_context* ctx)
      /* Semaphore release works from ANY thread (unlike a CS) -- guest code
       * hands lwmutex ownership across threads. Over-release (unlock of a free
       * mutex) fails harmlessly at the max count of 1. */
@@ -89336,7 +89342,7 @@ index d857f30..e7591a4 100644
  #endif
      ctx->gpr[3] = 0;
  }
-@@ -349,35 +590,381 @@ static void sys_lwcond_create(ppu_context* ctx)
+@@ -349,35 +596,381 @@ static void sys_lwcond_create(ppu_context* ctx)
      vm_write32(lwcond + 0x08, ++s_lwcond_id);
      ctx->gpr[3] = 0;
  }
@@ -89729,7 +89735,7 @@ index d857f30..e7591a4 100644
  /* sys_ppu_thread_get_id(vm::ptr<u64> id) -> *id = calling thread's real id.
   * The old fixed "1" broke every am-I-the-designated-thread check in
   * multithreaded titles (LBP's job system routes work by thread identity, so
-@@ -397,26 +984,210 @@ static void sys_ppu_thread_get_id(ppu_context* ctx)
+@@ -397,26 +990,210 @@ static void sys_ppu_thread_get_id(ppu_context* ctx)
   * search_and_map just needs a non-zero id to track. */
  /* id -> size so sys_mmapper_search_and_map (lv2 337) can lay blocks out
   * without overlap. Ids are dense from 0x1000. */
@@ -89946,7 +89952,7 @@ index d857f30..e7591a4 100644
      if (getenv("PS3_MEMTRACE"))
          fprintf(stderr, "[mmapper] allocate_memory(size=0x%X flags=0x%llX id_ptr=0x%X) -> id 0x%X\n",
                  size, (unsigned long long)ctx->gpr[4], mem_id_ptr, id);
-@@ -430,7 +1201,7 @@ static void sys_mmapper_allocate_memory_from_container(ppu_context* ctx)
+@@ -430,7 +1207,7 @@ static void sys_mmapper_allocate_memory_from_container(ppu_context* ctx)
  {
      uint32_t size = (uint32_t)ctx->gpr[3];
      uint32_t mem_id_ptr = (uint32_t)ctx->gpr[6];
@@ -89955,7 +89961,7 @@ index d857f30..e7591a4 100644
      if (getenv("PS3_MEMTRACE"))
          fprintf(stderr, "[mmapper] alloc_from_container(size=0x%X cid=0x%X flags=0x%llX id_ptr=0x%X) -> id 0x%X\n",
                  size, (uint32_t)ctx->gpr[4], (unsigned long long)ctx->gpr[5], mem_id_ptr, id);
-@@ -446,6 +1217,9 @@ static void sys_lwmutex_destroy_counted(ppu_context* ctx)
+@@ -446,6 +1223,9 @@ static void sys_lwmutex_destroy_counted(ppu_context* ctx)
        if (getenv("LWM_COUNT") && (_n<=24 || (_n%50000)==0))
          fprintf(stderr, "[LWM] destroy #%lld lwm=0x%08X r4=0x%08X r5=0x%08X\n", _n,
                  (uint32_t)ctx->gpr[3], (uint32_t)ctx->gpr[4], (uint32_t)ctx->gpr[5]); }
@@ -89965,7 +89971,7 @@ index d857f30..e7591a4 100644
      ctx->gpr[3] = 0;
  }
  
-@@ -584,6 +1358,38 @@ static void hle_net_socket(ppu_context* ctx) { static uint32_t s_fd = 3; ctx->gp
+@@ -584,6 +1364,38 @@ static void hle_net_socket(ppu_context* ctx) { static uint32_t s_fd = 3; ctx->gp
  /* sendto: report the full length as sent (packets vanish into the void, matching
   * the RPCS3-offline oracle where broadcasts go out and nothing answers). */
  static void hle_net_sendto(ppu_context* ctx) { ctx->gpr[3] = (uint32_t)ctx->gpr[5]; }
@@ -90004,7 +90010,7 @@ index d857f30..e7591a4 100644
  
  /* _sys_spu_image_import (sysPrxForUser NID 0xEBE5F72F) -- the user-space wrapper
   * libsre calls during cellSpursInitialize to load the SPURS SPU kernel into the
-@@ -822,7 +1628,7 @@ static void sys_spinlock_lock(ppu_context* ctx)
+@@ -822,7 +1634,7 @@ static void sys_spinlock_lock(ppu_context* ctx)
              unsigned long owner = spin_owner_of(ea);
              unsigned long me    = GetCurrentThreadId();
              static int reported = 0;
@@ -90013,7 +90019,7 @@ index d857f30..e7591a4 100644
                  fprintf(stderr,
                          "[spinlock] STUCK on 0x%08X after 200k spins: guest lr=0x%08X, "
                          "held by tid %lu, this is tid %lu%s\n",
-@@ -875,6 +1681,9 @@ extern "C" void ppu_sysprx_register(void)
+@@ -875,6 +1687,9 @@ extern "C" void ppu_sysprx_register(void)
      ps3_hle_register_ctx(0x3F09E20Au, "sys_net_bnet_select",    hle_net_select);
      ps3_hle_register_ctx(0x139A9E9Bu, "netInitializeNetworkEx", hle_net_zero);   /* lib init ok */
      ps3_hle_register_ctx(0x9C056962u, "netSocket",              hle_net_socket);
@@ -90023,7 +90029,7 @@ index d857f30..e7591a4 100644
      ps3_hle_register_ctx(0xB0A59804u, "netBind",                hle_net_zero);
      ps3_hle_register_ctx(0x88F03575u, "netSetSockOpt",          hle_net_zero);
      ps3_hle_register_ctx(0x9647570Bu, "netSendTo",              hle_net_sendto);
-@@ -911,6 +1720,14 @@ extern "C" void ppu_sysprx_register(void)
+@@ -911,6 +1726,14 @@ extern "C" void ppu_sysprx_register(void)
      ps3_hle_register_ctx(ps3_compute_nid("sys_lwcond_signal_all"), "sys_lwcond_signal_all", sys_lwcond_signal_all);
      ps3_hle_register_ctx(ps3_compute_nid("sys_lwcond_signal_to"),  "sys_lwcond_signal_to",  sys_lwcond_signal_to);
      ps3_hle_register_ctx(ps3_compute_nid("sys_lwcond_wait"),       "sys_lwcond_wait",       sys_lwcond_wait);
@@ -90038,7 +90044,7 @@ index d857f30..e7591a4 100644
  
      /* Thread id + memory manager (high-frequency boot imports). The flat VM
       * means map/unmap/free are no-ops: the memory already exists everywhere. */
-@@ -919,7 +1736,7 @@ extern "C" void ppu_sysprx_register(void)
+@@ -919,7 +1742,7 @@ extern "C" void ppu_sysprx_register(void)
      ps3_hle_register_ctx(ps3_compute_nid("sys_ppu_thread_exit"),        "sys_ppu_thread_exit",        hle_ppu_thread_exit);
      ps3_hle_register_ctx(ps3_compute_nid("sys_mmapper_allocate_memory"), "sys_mmapper_allocate_memory", sys_mmapper_allocate_memory);
      ps3_hle_register_ctx(ps3_compute_nid("sys_mmapper_allocate_memory_from_container"), "sys_mmapper_allocate_memory_from_container", sys_mmapper_allocate_memory_from_container);
@@ -111420,10 +111426,10 @@ index 19ecafc..7cbcb5a 100644
                      sem_id, s->value, count, s->max_value); }
          LeaveCriticalSection(&s->value_lock);
 diff --git a/runtime/syscalls/sys_timer.c b/runtime/syscalls/sys_timer.c
-index d8f4081..2c8afb0 100644
+index d8f4081..c3e7e00 100644
 --- a/runtime/syscalls/sys_timer.c
 +++ b/runtime/syscalls/sys_timer.c
-@@ -2,7 +2,9 @@
+@@ -2,11 +2,14 @@
   * ps3recomp - Timer and time syscalls (implementation)
   */
  
@@ -111433,11 +111439,58 @@ index d8f4081..2c8afb0 100644
  #include "sys_event.h"
  #include "../memory/vm.h"
  #include <stdlib.h>   /* getenv -- an implicit decl returns int, truncating the pointer */
-@@ -57,12 +59,14 @@ int lv2_deadline_passed(int64_t deadline)
+ #include <string.h>
++#include <stdio.h>
+ #include <stdlib.h>
+ 
+ /* ---------------------------------------------------------------------------
+@@ -54,15 +57,56 @@ int lv2_deadline_passed(int64_t deadline)
+  * polled. Overflow-safe split multiply (rem < qpf, so
+  * rem * 79.8e6 < ~8e14 << 2^63).
+  * -----------------------------------------------------------------------*/
++/* PS3_CLOCK_LOG=<s>: which code reads the guest's clocks (this one and sys_time_get_system_time), per thread and
++ * call path (offsets in the exe, see its .map), counted over every <s> seconds. */
++#ifdef _WIN32
++void ps3_clock_log(const char* what)
++{
++    static int sec = -1;
++    static struct { uint64_t key; const char* what; DWORD tid; uint32_t n, at[7]; } t[512];
++    static SRWLOCK lk = SRWLOCK_INIT; static LONGLONG next, freq;
++    if (sec < 0) { const char* e = getenv("PS3_CLOCK_LOG"); sec = e ? atoi(e) : 0; }
++    if (sec <= 0) return;
++    void* f[8]; const DWORD tid = GetCurrentThreadId();
++    const USHORT n = CaptureStackBackTrace(2, 7, f, NULL);
++    uint64_t key = tid; for (USHORT i = 0; i < n; i++) key = key * 1099511628211ull ^ (uint64_t)(uintptr_t)f[i];
++    const uint64_t base = (uint64_t)(uintptr_t)GetModuleHandleA(NULL);
++    LARGE_INTEGER now; QueryPerformanceCounter(&now);
++    AcquireSRWLockExclusive(&lk);
++    if (!freq) { LARGE_INTEGER q; QueryPerformanceFrequency(&q); freq = q.QuadPart; next = now.QuadPart + sec * freq; }
++    if (now.QuadPart > next) {
++        next = now.QuadPart + sec * freq;
++        for (int i = 0; i < 512; i++) if (t[i].n) {
++            fprintf(stderr, "[clock-log] %s tid %lu n %u at", t[i].what, t[i].tid, t[i].n);
++            for (int k = 0; k < 7; k++) fprintf(stderr, " %X", t[i].at[k]);
++            fputc(10, stderr);
++        }
++        fprintf(stderr, "[clock-log] ----%c", 10);
++        memset(t, 0, sizeof t);
++    }
++    for (uint32_t i = (uint32_t)(key ^ key >> 32) % 512u, c = 0; c < 512u; i = (i + 1u) % 512u, c++) {
++        if (t[i].n && t[i].key != key) continue;
++        if (!t[i].n++) { t[i].key = key; t[i].what = what; t[i].tid = tid;
++            for (USHORT k = 0; k < 7; k++) t[i].at[k] = k < n ? (uint32_t)((uint64_t)(uintptr_t)f[k] - base) : 0; }
++        break;
++    }
++    ReleaseSRWLockExclusive(&lk);
++}
++#endif
  uint64_t ppu_timebase_now(void)
  {
  #ifdef _WIN32
 -    static LONGLONG t0 = 0;
++    ps3_clock_log("mftb");
++#endif
++#ifdef _WIN32
 +    /* Counted from HOST boot, as the PS3 timebase counts from console boot
 +     * and as the POSIX path below does. A per-process anchor made every
 +     * launch start at 0, so the upper word read 0 for the first ~54 s and
@@ -111451,7 +111504,7 @@ index d8f4081..2c8afb0 100644
      uint64_t q = (uint64_t)s_qpc_freq.QuadPart;
      return (d / q) * PS3_TIMEBASE_FREQ + (d % q) * PS3_TIMEBASE_FREQ / q;
  #else
-@@ -107,10 +111,29 @@ static void write_be64(uint32_t addr, uint64_t val)
+@@ -107,10 +151,29 @@ static void write_be64(uint32_t addr, uint64_t val)
  int64_t sys_timer_usleep(ppu_context* ctx)
  {
      uint64_t usec = LV2_ARG_U64(ctx, 0);
@@ -111482,7 +111535,7 @@ index d8f4081..2c8afb0 100644
      /* PS3_POLLTOP=<seconds>: name the usleep poll sites.
       *
       * A title that is "hung" is usually not blocked on anything -- every thread
-@@ -175,7 +198,7 @@ int64_t sys_timer_usleep(ppu_context* ctx)
+@@ -175,7 +238,7 @@ int64_t sys_timer_usleep(ppu_context* ctx)
                        s_wo = e ? (long)strtoul(e, 0, 16) : 0; }
        if (s_wo && (uint32_t)ctx->lr == (uint32_t)s_wo) {
          static int _n = 0;
@@ -111491,7 +111544,7 @@ index d8f4081..2c8afb0 100644
            /* Dump the words at EVERY plausible object register, not just r29.
             * Which register holds the object is per-title -- r29 was right for
             * the title this was written for and is a spin COUNTER in Guitar
-@@ -214,14 +237,52 @@ int64_t sys_timer_usleep(ppu_context* ctx)
+@@ -214,14 +277,52 @@ int64_t sys_timer_usleep(ppu_context* ctx)
  
  #ifdef _WIN32
      /* Use high-resolution sleep via waitable timer for better precision */
@@ -111548,7 +111601,7 @@ index d8f4081..2c8afb0 100644
          } else {
              Sleep((DWORD)(usec / 1000));
          }
-@@ -233,17 +294,26 @@ int64_t sys_timer_usleep(ppu_context* ctx)
+@@ -233,17 +334,26 @@ int64_t sys_timer_usleep(ppu_context* ctx)
           * and busy-spins at full speed (so the wait is effectively a no-op).
           * Busy-wait to a precise QPC deadline, yielding inside the spin
           * (SwitchToThread) so a sibling host thread the guest may be waiting on
@@ -111585,7 +111638,7 @@ index d8f4081..2c8afb0 100644
  #else
      if (usec > 0) {
          struct timespec ts;
-@@ -274,6 +344,43 @@ int64_t sys_timer_sleep(ppu_context* ctx)
+@@ -274,6 +384,43 @@ int64_t sys_timer_sleep(ppu_context* ctx)
      return CELL_OK;
  }
  
@@ -111629,7 +111682,7 @@ index d8f4081..2c8afb0 100644
  /* ---------------------------------------------------------------------------
   * sys_time_get_current_time
   *
-@@ -288,14 +395,29 @@ int64_t sys_time_get_current_time(ppu_context* ctx)
+@@ -288,14 +435,29 @@ int64_t sys_time_get_current_time(ppu_context* ctx)
      uint64_t sec, nsec;
  
  #ifdef _WIN32
@@ -111667,7 +111720,7 @@ index d8f4081..2c8afb0 100644
  #else
      struct timespec ts;
      clock_gettime(CLOCK_REALTIME, &ts);
-@@ -329,9 +451,57 @@ int64_t sys_time_get_timebase_frequency(ppu_context* ctx)
+@@ -329,9 +491,57 @@ int64_t sys_time_get_timebase_frequency(ppu_context* ctx)
   * -----------------------------------------------------------------------*/
  
  /* Forward declaration */
@@ -111726,7 +111779,7 @@ index d8f4081..2c8afb0 100644
  static DWORD WINAPI timer_thread_proc(LPVOID param)
  {
      sys_timer_info* t = (sys_timer_info*)param;
-@@ -346,7 +516,7 @@ static DWORD WINAPI timer_thread_proc(LPVOID param)
+@@ -346,7 +556,7 @@ static DWORD WINAPI timer_thread_proc(LPVOID param)
          }
  
          if (t->running) {
@@ -111735,7 +111788,7 @@ index d8f4081..2c8afb0 100644
          }
      }
  
-@@ -373,7 +543,7 @@ static void* timer_thread_proc(void* param)
+@@ -373,7 +583,7 @@ static void* timer_thread_proc(void* param)
  
          if (rc == ETIMEDOUT) {
              pthread_mutex_unlock(&t->mtx);
@@ -111744,7 +111797,7 @@ index d8f4081..2c8afb0 100644
              pthread_mutex_lock(&t->mtx);
          }
      }
-@@ -383,44 +553,15 @@ static void* timer_thread_proc(void* param)
+@@ -383,44 +593,15 @@ static void* timer_thread_proc(void* param)
  }
  #endif
  
@@ -111794,7 +111847,7 @@ index d8f4081..2c8afb0 100644
  }
  
  /* ---------------------------------------------------------------------------
-@@ -532,6 +673,7 @@ int64_t sys_timer_connect_event_queue(ppu_context* ctx)
+@@ -532,6 +713,7 @@ int64_t sys_timer_connect_event_queue(ppu_context* ctx)
      t->event_queue_id = (int32_t)queue_id;
      t->source         = source;
      t->data1          = data1;
@@ -111802,7 +111855,7 @@ index d8f4081..2c8afb0 100644
  
      return CELL_OK;
  }
-@@ -579,6 +721,28 @@ int64_t sys_timer_start(ppu_context* ctx)
+@@ -579,6 +761,28 @@ int64_t sys_timer_start(ppu_context* ctx)
      if (t->running)
          return (int64_t)(int32_t)CELL_EBUSY;
  
@@ -111831,7 +111884,7 @@ index d8f4081..2c8afb0 100644
      if (period == 0)
          return (int64_t)(int32_t)CELL_EINVAL;
  
-@@ -677,4 +841,5 @@ void sys_timer_init(lv2_syscall_table* tbl)
+@@ -677,4 +881,5 @@ void sys_timer_init(lv2_syscall_table* tbl)
      lv2_syscall_register(tbl, SYS_TIMER_USLEEP,            sys_timer_usleep);
      lv2_syscall_register(tbl, SYS_TIMER_SLEEP,             sys_timer_sleep);
      lv2_syscall_register(tbl, SYS_TIME_GET_CURRENT_TIME,   sys_time_get_current_time);

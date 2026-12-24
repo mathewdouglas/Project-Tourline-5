@@ -1,5 +1,14 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-25, `feature/0.8.5-visuals`: #130, the second half: with a Screen Size below 100% the scene has another size, and our rules for full-size surfaces did not know it. Fixed, seen at 4K without anti-aliasing (01.04). Corrects "every column counts now" in the entry of the same day below.**
+
+- **Seen:** the fix of the copy program (`RSX_SCENE_COPY`) alone left one column in three softer at 99% (strength of the period-3 pattern 57 to 74, clean is 1 to 3), and with DLAA the whole picture was smeared.
+- **Cause:** at 99% the game draws its scene as 1266x1069, not 1280x1080, in the same surface. Our scaling, WPOS, motion vectors, jitter and ray tracing went by 1280x1080 or by the size of the surface over the size drawn, which is 1% off here.
+- **Fix (`RSX_SCREEN_MARGIN`, 1; `0` as before):** a surface that is 1280x1080 or 1920x1080 made a little smaller in both directions is recorded as the full one; the viewport keeps the draws to their part. Ray tracing gets a camera that says which part of the target it fills.
+- **In the game (Monza, 4K, 99%, no anti-aliasing):** strength 1 and 2 in the race.
+- **The view before a race still shows the pattern (75), at 100% too, and that is not this fault:** the game's depth of field reads a 1280x540 copy of the scene (`0x02EC0000`, programs `0xFFFFD41` and `0x581BA41`). Only what is out of focus comes from it; the rest is sharp. Drawing that copy larger is possible later.
+- **For tests:** `RSX_RT_DRAWLOG` takes two frames; `PS3_CLOCK_LOG=<s>` lists which code reads the guest's clocks.
+
 **2026-12-25, `feature/0.8.5`: the 2.11 car list loses the graphics card at 1440p with ray tracing. It needs the reflection faces at 2x (the default since 0.8.3); automatic is now the game's size while ray tracing is on. The cause itself is NOT found.**
 
 - **Seen:** `DXGI_ERROR_DEVICE_HUNG`, no page fault, about 3 s after the 2.11 car list opens. 2560x1440, DLSS Quality, `RSX_RT=5`, `RSX_RT_QUALITY=2`, RTX 4060, driver 610.88. 0.8.3 and 0.8.4 have it; 0.8.1 passed its one run; 0.8.2 was not run (its test exe was broken). At 720p it was never seen.
