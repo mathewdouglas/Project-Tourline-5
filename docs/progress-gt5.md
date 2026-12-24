@@ -6,6 +6,11 @@
 - **01.04, crowded Monza at 4K (`gt5_b83`), no PGO:** the scene copy is found on every display buffer, the shadow map and the reflection cube are drawn at 2x, smoke at 4x. No error in the log.
 - **`PS3_VM_PAGES=2` reported 20 pages "committed without a note".** Two lanes on one new page at the same time: one had committed it and not yet noted it. The check now waits 2 ms and looks again; no report in the next run. With 1, the default, such a page is only committed twice, which does nothing.
 - **Display lock at 99.99 Hz:** leaves the clock alone, as meant.
+- **Sharpness proven in the game at 4K** (second difference by column, the same place in the race): the game's own copy 6.1 / 9.9 / 22.9 across at period 3 against 34.5 down; now 44.8 / 45.1 / 45.2 across and 44.7 down.
+- **02.11, Monza at 4K (`gt5_211_b83c`):** the same lines in the log, clean pictures. **Eiger Nordwand (01.04, #117):** cars, rain and mirror look right; one run, no black car seen.
+- **Pictures** (`GT5P_PICTURE_PAD=l3+r3`): 3840x2160 and 1280x720 on both versions. `F12` itself and 21:9 are not tried yet.
+- **Cost of the picture settings,** crowded Monza, 1440p, three runs a side, capped at 60, no PGO: 58.8 FPS against 58.9 with `RSX_SCENE_COPY=0` and all three scales at 1; GPU 7.5, 7.6 and 9.5 ms against 7.2, 7.2 and 7.2; p99 25.7 ms on both.
+- **Paused Frame Generation, RT Full at 1440p on the 100 Hz display,** two runs a side: 52.7 and 56.1 FPS against 46.7 and 47.8 with `RSX_FG_PAUSE_FREE=0`.
 - Hotkeys' variables are read under `GT5P_NO_SETTINGS` too, and `GT5P_PAD_HOTKEYS_ANYWHERE=1` (tests) takes the controller's without the focus.
 
 **2026-12-24, `feature/0.8.3`: a key that saves the picture (`GT5P_PICTURE_KEY`, `F12`; `off` as before). The file writer passes its test (`scripts/test/picture.py`); not tried in the game yet.**
@@ -41,7 +46,7 @@
 - The fill and the joins follow gt5-recomp (MIT). Its longer lead when gaps repeat (`AUDIO_LEAD_ADAPT`) is not taken: our device buffer and jitter buffer work differently.
 - **Test:** `scripts/test/audio_conceal.py`: gaps of 1 to 29 blocks in tones at full jump 0.5: largest step now 0.018, the tone's own. **To check in the game:** a race on few CPUs, menu sounds and movie ends by ear.
 
-**2026-12-24, `feature/0.8.3`: sharper shadows, and a family of materials without a shadow test. Both pass their drawing tests; NOT BUILT, NOT SEEN IN THE GAME and not measured yet.**
+**2026-12-24, `feature/0.8.3`: sharper shadows, and a family of materials without a shadow test. Both pass their drawing tests; seen in the game since (entry above).**
 
 - **Shadow maps above the game's size (`RSX_SHADOW_SCALE`; unset: 2 with a video memory budget of 5 GB or more, else 1; 1 as before; 2 or 4).** The sun's map is 1024x2048 in three parts. A map is told by its use: drawn by a depth-only pass and read by a depth-format unit in the same frame, eight frames running (`libs/video/rsx_shadow_scale.h`). It changes size only in the batch that starts to draw it again, so a map drawn once and kept is never lost. 24 MB more at 2x, about 120 MB at 4x. If a pass that does not fit draws at that address, the map goes back to the game's size for 600 frames (`[scale]` line).
   - The compare in the pixel shaders asks the texture for its size, so no shader text, root signature or key changes. A finer map also makes the filter narrower: edges are sharper, not only smoother.
@@ -52,7 +57,7 @@
   - **Open:** the interpreter has the same gap: it reads outside the map and shows these surfaces lit until their shader is ready. Not changed, as every player would build the interpreter again. Which pages show these materials is not known yet.
 - **Tests:** `scripts/test/shadow_scale.py` (the rules), `scripts/test/shadow_sites.py` (software renderer, random maps at 1x, 2x and 4x: 0.0000 off; before, up to 0.23 with four taps; `--cat` checks the player's own programs: all 5,078 reads understood). **To check in the game:** the `[scale]` lines, near and far shadows and the borders between the three parts at 1x, 2x and 4x, night tracks, shadow acne, a showroom with `RSX_SHADOW_TEXEL=0` and 1, GPU time.
 
-**2026-12-24, `feature/0.8.3`: at every resolution a race had only 1280 columns (#129, #130). Cause proven and fixed in the drawing test; NOT BUILT or seen in the game yet. Corrects the "not reproduced" entry below.**
+**2026-12-24, `feature/0.8.3`: at every resolution a race had only 1280 columns (#129, #130). Cause proven and fixed in the drawing test; proven in the game since (entry above). Corrects the "not reproduced" entry below.**
 
 - **Cause.** In 1080p mode the game draws its 3D picture 1280 pixels wide with two samples each, and its copy to the display takes `floor()` of the coordinate and blends from pixel to pixel. We hold that picture at the full width (`RSX_RACE_FULLWIDTH`), but this copy still brought it down to 1280 columns and stretched them. We undid that only while DLSS or FSR ran (`RSX_DLSS_RESOLVE_FIX`). With MSAA (the default), SMAA or none, 4K was sharp down and 1280 wide across; at 21:9 1720 columns were stretched over 3440 or 5120.
 - **Proof, in the shot of #130 (3840x2160):** the second difference across is 10.7 at every third column and 3.4 at the others; down there is no pattern (9.1 to 9.3). One of our own 3440x1440 shots without an upscaler shows the same at every second column.
