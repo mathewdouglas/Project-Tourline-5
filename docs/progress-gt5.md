@@ -1,5 +1,11 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-25, version 0.8.4: both branches merged and run (builds without PGO).**
+
+- **Four races, one per version with ray tracing at its highest level and one without:** all ended by themselves, no error, exception or lost device in the logs. Shots looked at: no flicker, holes or wrong trees.
+- **Tree shadows work on 02.11 too:** its log has the cut-outs made from the graphics card's own pictures (`[dxr] cells of a cut-out ...`). The Monza trees look as on 01.04.
+- **Not run for this version:** split screen (#107), GT Auto paint (#121), a slow driver with `GT5P_RACE_PIPELINES` on and off, `RSX_TEX_SLOTS_SOFT` 1024 against 2048.
+
 **2026-12-25, `feature/0.8.4`: first runs of this version's switches in the game. Races load in 3.9 s instead of 6.6 s with vsync on (`GT5P_LOAD_UNSYNCED`, 1; `0` as before); the faster menu pages now work.**
 
 - **Race loading counts pictures, not time.** Loading takes 650 to 730 pictures at Monza and 335 to 450 elsewhere. With vsync on, 100 pictures a second is the limit on a 100 Hz monitor, so 4 or 8 steps a vertical blank made no difference (6.9 and 6.6 s; the hypothesis in the `GT5P_FAST_LOAD` entry below was wrong). Now pictures are shown without waiting for the monitor while the loading is hurried: 3.9 s against 6.6 s on the same track, 1 run each, and 3.7 to 3.8 s with vsync off. Generated frames are left out meanwhile.
