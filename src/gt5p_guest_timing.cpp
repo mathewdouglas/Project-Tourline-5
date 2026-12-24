@@ -13,8 +13,10 @@
  *   first race screen and the next menu while automatic detail is on: it tells
  *   the page before a race from the race by that number.
  * GT5P_FAST_LOAD=<n>: vblanks per vblank while a loading screen waits for the
- *   next stage (4; 1 = as on a PS3). The load takes one step a vblank and its
- *   script looks every 100 ms.
+ *   next stage (1 = as on a PS3). The load takes one step a vblank and its
+ *   script looks every 100 ms. Unset: 4, and up to 8 while the game draws a
+ *   picture for nearly every one (gt5p_load_rate.h); 4 where the driver builds
+ *   pipelines slowly, because the load is the time to build them in.
  * GT5P_LOGOS=1: play the start-up logos to their end, also when the game's
  *   files are ready.
  * GT5P_PURE_CALL=0: let "pure virtual method called" end the game. By default
@@ -36,6 +38,7 @@
 #include <string.h>
 
 #include "gt5p_autodetail.h"
+#include "gt5p_load_rate.h"
 
 #ifndef GT5P_GUEST_TIMING_ADDRS
 #define GT5P_GUEST_TIMING_ADDRS 0
@@ -49,6 +52,8 @@ extern PPU_THREAD_LOCAL void (*g_trampoline_fn)(void*);
 void ppu_register_function(uint64_t, void (*)(ppu_context*));
 extern uint8_t* vm_base;
 int gt5p_patches_in_race(void);
+int rsx_d3d12_backend_slow_pipelines(void);
+extern volatile LONG g_gt5p_frames;                  /* the pictures so far (gt5p_present.cpp) */
 extern uint64_t (*ps3_usleep_len_hook)(void* ctx, uint64_t usec);   /* runtime/syscalls/syncwait.h */
 }
 
@@ -95,7 +100,10 @@ void call(Fn f, ppu_context* c)
 }
 
 /* ---- loading ---- */
-int s_fast = 4;
+int s_fast = 4;                                     /* the lowest rate, 1 = off */
+bool s_fast_auto = false;                           /* may go up to 8 */
+std::atomic<int> s_rate_hi{4};
+std::atomic<unsigned> s_load_no{0}, s_load_most{0}, s_load_vblanks{0}, s_load_pictures{0};
 std::atomic<unsigned long long> s_fast_until{0};   /* GetTickCount64 until when the vblanks come faster */
 std::atomic<bool> s_loading{false}, s_behind{false};
 std::atomic<unsigned long long> s_load_t0{0};
@@ -123,6 +131,8 @@ void load_begin()
     if (s_loading.load() && GetTickCount64() - s_load_t0.load() < 120000) return;
     s_load_t0.store(GetTickCount64());
     s_behind.store(false); s_looks = 0; s_asks.store(0);
+    s_rate_hi.store(s_fast_auto && !rsx_d3d12_backend_slow_pipelines() ? 8 : s_fast);
+    s_load_no.fetch_add(1);                         /* the vblank thread starts a new count */
     s_loading.store(true);
 }
 
@@ -163,6 +173,7 @@ template <int K> void poll_hook(ppu_context* c)
         s_loading.store(false);
         fprintf(stderr, "[load] %s: %.1f s, %u looks, %u times not yet\n", s_behind.load() ? "race" : "scene behind a page",
                 (double)(GetTickCount64() - s_load_t0.load()) / 1000.0, s_looks, s_asks.load());
+        fprintf(stderr, "[load] hurried vblanks %u, pictures %u, at most x%u\n", s_load_vblanks.load(), s_load_pictures.load(), s_load_most.load());
     }
 }
 void checkin_hook(ppu_context* c)
@@ -344,18 +355,27 @@ extern "C" void gt5p_timing_vblank(void)
     static int said = 0;
     if (said < 3) { said++; fprintf(stderr, "[screens60] the game asked for %u fps: stays at 60\n", 60 / v); }
 }
-/* How many vblanks to fire in the time of one. */
+/* How many vblanks to fire in the time of one. Asked once after each, by their thread. */
 extern "C" int gt5p_timing_speed(void)
 {
     const unsigned long long until = s_fast_until.load(std::memory_order_relaxed);
-    return until && GetTickCount64() < until ? s_fast : 1;
+    static LoadRate rate; static unsigned load_no = ~0u;
+    const unsigned no = s_load_no.load(std::memory_order_relaxed);
+    if (no != load_no) { load_no = no; rate.begin(s_fast, s_rate_hi.load(std::memory_order_relaxed)); }
+    if (!until || GetTickCount64() >= until) { rate.pause(); return 1; }
+    rate.tick((unsigned)g_gt5p_frames);
+    s_load_most.store((unsigned)rate.most, std::memory_order_relaxed);
+    s_load_vblanks.store(rate.vblanks, std::memory_order_relaxed);
+    s_load_pictures.store(rate.pictures, std::memory_order_relaxed);
+    return rate.rate;
 }
 
 void gt5p_guest_timing_install()
 {
     if (!kHave) return;
     s_screens60 = env_int("GT5P_GAME_30FPS", 0) == 0;
-    s_fast = env_int("GT5P_FAST_LOAD", 4);
+    s_fast = env_int("GT5P_FAST_LOAD", -1);
+    if (s_fast < 0) { s_fast = 4; s_fast_auto = true; }
     s_fast = s_fast < 1 ? 1 : s_fast > 8 ? 8 : s_fast;
     cmd_pool_install();
     for (int i = LOGO_STEP; i < kFns; i++) s_native[i] = find(addr(i));
@@ -367,7 +387,8 @@ void gt5p_guest_timing_install()
         ppu_register_function(addr(CHECKIN), checkin_hook);
         ppu_register_function(addr(COURSE), course_hook);
         ppu_register_function(addr(EXIT), exit_hook);
-    } else s_fast = 1;
+    } else { s_fast = 1; s_fast_auto = false; }
+    s_rate_hi.store(s_fast_auto ? 8 : s_fast);
     const bool logos = env_int("GT5P_LOGOS", 0) == 0 && s_native[LOGO_STEP] && s_native[LOGO_WAIT];
     if (logos) {
         ppu_register_function(addr(LOGO_STEP), logo_step_hook);
@@ -376,6 +397,6 @@ void gt5p_guest_timing_install()
     s_pure = find(addr(PURE));
     if (s_pure && env_int("GT5P_PURE_CALL", 1)) ppu_register_function(addr(PURE), pure_hook);
     if (s_fast > 1) ps3_usleep_len_hook = sleep_len;
-    fprintf(stderr, "[guest-timing] 60 fps screens %d, loading x%d, short logos %d, pure-call guard %d\n",
-            s_screens60, s_fast, logos, s_pure != nullptr);
+    fprintf(stderr, "[guest-timing] 60 fps screens %d, loading x%d%s, short logos %d, pure-call guard %d\n",
+            s_screens60, s_fast, s_fast_auto ? " to 8" : "", logos, s_pure != nullptr);
 }

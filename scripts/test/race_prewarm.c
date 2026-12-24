@@ -2,54 +2,7 @@
  * Synthetic pipelines only. Unlike pso_async.c nothing below the driver is a
  * stand-in: the extracted backend block (race_prewarm.py) holds the real
  * hashing, driver-blob cache, recipe files, queue, pack and helper code. */
-#define CINTERFACE
-#define COBJMACROS
-#define WIN32_LEAN_AND_MEAN
-#include <windows.h>
-#include <initguid.h>
-#include <d3d12.h>
-#include <dxgi1_4.h>
-#include <d3dcompiler.h>
-#include <stddef.h>
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
-#include <stdint.h>
-typedef uint8_t u8; typedef uint32_t u32; typedef uint64_t u64;
-#define CHECK(c) do {if(!(c)){fprintf(stderr,"FAIL line %d: %s\n",__LINE__,#c);exit(1);}}while(0)
-static struct {ID3D12Device* device;ID3D12RootSignature *vp_root_sig,*root_signature;u64 frame_count;} s_d3d;
-static unsigned long long s_vp_rs_hash=0x1234,s_rs_hash=0x5678;
-static volatile LONG g_rsx_shaders_pending,g_rsx_shader_busy,g_rsx_shader_preload_busy,g_rsx_pipelines_built;
-static volatile LONG preload_work,demand_work;
-static volatile LONG64 s_driver_pso_calls,s_driver_pso_cached,s_driver_pso_us,s_driver_pso_max_us;
-static __declspec(thread) int t_shader_preload;
-static volatile LONG* shader_busy_ctr(int preload){return preload?&g_rsx_shader_preload_busy:&g_rsx_shader_busy;}
-static void shader_work_done(int preload){InterlockedIncrement(preload?&preload_work:&demand_work);}
-static int shc_async_on(void){return 1;}
-static const char* shader_cache_dir(void){return getenv("RSX_SHADER_CACHE");}
-static void ps3_name_thread(const wchar_t* s){(void)s;}
-/* Renderer pieces the extracted block now calls (background priority and CPU set,
- * frame-wait priority, frame-thread driver timing, interpreter root signatures). */
-static int rsx_bg_build_prio(void){return THREAD_PRIORITY_BELOW_NORMAL;}
-static void rsx_bg_affinity(HANDLE t){(void)t;}
-static __declspec(thread) int t_pso_urgent;
-static int pso_wait_priority_on(void){return 1;}
-DWORD_PTR ppu_sched_mask(void){return 0;}   /* no PPU CPU set: helpers keep the default placement */
-static void rsx_bg_prio_sync(void){}   /* race-scope builder priority: no scheduling change in the harness */
-static volatile int g_tl_on;   /* PS3_TIMELINE off in the harness */
-static unsigned long long ps3_tl_us(void){return 0;}
-static void ps3_tl_rec(char k,unsigned a,unsigned b){(void)k;(void)a;(void)b;}
-static __declspec(thread) int t_frame_thread;
-static volatile LONG64 s_hitch_rt_driver_us, s_hitch_rt_driver_calls;
-static u64 interp_rs_hash(const void* rs){(void)rs;return 0;}
-volatile long g_spurs_race_scope;
-static void spack_race_begin(void){}
-static void spack_race_end(void){}
-static volatile LONG s_spack_active=1;
-static void spack_begin(int scope){(void)scope;}
-static volatile LONG s_device_lost;
-static void pso_wait_notify(void){}
-#include "backend.inc"
+#include "backend_whole.h"
 
 enum {N=48,SHADERS=3};
 static D3D12_GRAPHICS_PIPELINE_STATE_DESC descs[N+1];
@@ -210,8 +163,8 @@ int main(int argc,char** argv){
     CHECK(g_rsx_race_load_done==N && g_rsx_race_load_total==N);
     wait_stored(stored);wait_released();CHECK(pack_count()==N && !s_pack_hits);
     {size_t n=0;unsigned char* p=slurp(packp,&n);CHECK(p && pack_version(p)==2);free(p);}
-    CHECK(preload_work>=N);   /* helper work is counted as preload, never as a waiting draw's */
-    const LONG demand_before=demand_work;
+    CHECK(g_rsx_shader_preload_total>=N);   /* helper work is counted as preload, never as a waiting draw's */
+    const LONG demand_before=g_rsx_shader_demand_total;
     session_end();
     puts("PASS: default four helpers prepare the set from files, count it as preload and write race-pack-v1.bin");
 
@@ -226,7 +179,7 @@ int main(int argc,char** argv){
     CHECK(s_driver_pso_calls-calls>=N);
     if(blobs)CHECK(s_driver_pso_cached-cached==N && s_driver_pso_calls-calls==N && !s_pack_stale);
     wait_released();CHECK(s_pack_stored==stored || !blobs);
-    CHECK(demand_work==demand_before);
+    CHECK(g_rsx_shader_demand_total==demand_before);
     session_end();hide_files(0);
     puts("PASS: a matching pack prepares all 48 with no recipe, bytecode or blob file present, then its bytes are released");
 

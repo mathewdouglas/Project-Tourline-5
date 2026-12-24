@@ -22,17 +22,17 @@ cache = work / 'cache'
 if cache.exists():
     shutil.rmtree(cache)
 (cache / 'warmup-v1').mkdir(parents=True)
-source = (runtime / 'libs/video/rsx_d3d12_backend.c').read_text(encoding='utf-8')
-block = source[source.index('static u64 pso_hash_bytes('):source.index('/* PSO_ASYNC_END */')]
-(work / 'backend.inc').write_text(block, encoding='utf-8')
 cmd = work / 'build.cmd'
 cmd.write_text(f'''@echo off
 call "C:\\Program Files\\Microsoft Visual Studio\\2022\\Community\\VC\\Auxiliary\\Build\\vcvars64.bat" >nul
-"C:\\Program Files\\LLVM\\bin\\clang-cl.exe" /nologo /TC /O2 /MD /D_CRT_SECURE_NO_WARNINGS /I"{work}" /Fo"{work}/test.obj" /Fe"{work}/test.exe" "{root}/scripts/test/race_prewarm.c" /link d3d12.lib dxgi.lib d3dcompiler.lib uuid.lib
+"C:\\Program Files\\LLVM\\bin\\clang-cl.exe" /nologo /TC /w /O1 /MD /D_CRT_SECURE_NO_WARNINGS /I"{runtime}/libs/video" /I"{runtime}/include" /I"{runtime}/libs/system" /I"{runtime}/runtime/spu" /I"{runtime}" /Fo"{work}/test.obj" /Fe"{work}/test.exe" "{root}/scripts/test/race_prewarm.c" /link /FORCE:UNRESOLVED /ERRORLIMIT:0 user32.lib gdi32.lib d3d12.lib dxgi.lib d3dcompiler.lib dxguid.lib uuid.lib
 if errorlevel 1 exit /b 1
 "{work}/test.exe" "{cache.as_posix()}"
 ''', encoding='ascii')
-subprocess.run(['cmd', '/c', str(cmd)], cwd=root, check=True)
+clean = {k: v for k, v in os.environ.items() if not k.startswith(('RSX_', 'GT5P_'))}
+clean['RSX_SHADER_ASYNC'] = '1'   # as the game sets it
+clean['RSX_PSO_SCOPE_SWAP'] = '0'   # otherwise it depends on this PC's memory
+subprocess.run(['cmd', '/c', str(cmd)], cwd=root, check=True, env=clean)
 
 warm = cache / 'warmup-v1'
 native = (warm / 'race-pack-v1.bin').read_bytes()

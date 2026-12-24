@@ -1,56 +1,18 @@
-/* Synthetic pipeline only: tests the extracted production queue on D3D12 WARP. */
-#define CINTERFACE
-#define COBJMACROS
-#define WIN32_LEAN_AND_MEAN
-#include <windows.h>
-#include <initguid.h>
-#include <d3d12.h>
-#include <dxgi1_4.h>
-#include <d3dcompiler.h>
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
-#include <stdint.h>
-typedef uint32_t u32; typedef uint64_t u64;
-#define CHECK(c) do {if(!(c)){fprintf(stderr,"FAIL line %d: %s\n",__LINE__,#c);exit(1);}}while(0)
-#define PSO_WARM_MAX 4096
-#define PSO_WARM_INPUTS 32
-#define PSO_WARM_CODE_MAX (4u*1024u*1024u)
-typedef struct {D3D12_INPUT_ELEMENT_DESC desc;char name[32];} PsoWarmInput;
-typedef struct {u64 hash,vs_hash,ps_hash;u32 vs_bytes,ps_bytes;D3D12_GRAPHICS_PIPELINE_STATE_DESC desc;PsoWarmInput input[32];} PsoWarmRecipe;
-static struct {ID3D12Device* device;ID3D12RootSignature* vp_root_sig;} s_d3d;
-static volatile LONG g_rsx_shaders_pending, g_rsx_shader_busy, g_rsx_shader_preload_busy, calls;
-/* Mirrors the backend: preload work counts apart from a waiting draw's. */
-static __declspec(thread) int t_shader_preload;
-static volatile LONG* shader_busy_ctr(int preload){return preload?&g_rsx_shader_preload_busy:&g_rsx_shader_busy;}
-static volatile LONG preload_calls,demand_calls;
-static u32 s_pso_warm_loaded,s_pso_warm_rejected;
+/* Synthetic pipeline only: tests the renderer's own queue on D3D12 WARP. pso_async.py
+ * renames the functions that stand here as stand-ins (backend.inc.c). */
+#define BACKEND_SOURCE "backend.inc.c"
+#include "backend_whole.h"
+static volatile LONG calls,preload_calls,demand_calls;
 static volatile LONG trace_count;
 static u32 trace[1024];
 static DWORD caller,driver;
 static DWORD delay_ms=100;
 static HANDLE allow_driver;
 static char folder[1024];
-static const char* shader_cache_dir(void){return getenv("RSX_SHADER_CACHE");}
 static D3D12_GRAPHICS_PIPELINE_STATE_DESC template;
 static void* vertex;static void* pixel;
 static SRWLOCK warm_lock=SRWLOCK_INIT;
-static SRWLOCK s_pso_warm_lock=SRWLOCK_INIT;
-static u32 s_pso_warm_n;
 static ID3D12PipelineState* warm;
-static int shc_async_on(void){return 1;}
-static void ps3_name_thread(const wchar_t* s){(void)s;}
-/* Renderer helpers the queue block calls (background priority, CPU set, frame-wait priority). */
-static int rsx_bg_build_prio(void){return THREAD_PRIORITY_BELOW_NORMAL;}
-static void rsx_bg_affinity(HANDLE t){(void)t;}
-static __declspec(thread) int t_pso_urgent;
-static int pso_wait_priority_on(void){return 1;}
-DWORD_PTR ppu_sched_mask(void){return 0;}   /* no PPU CPU set: helpers keep the default placement */
-static void rsx_bg_prio_sync(void){}   /* race-scope builder priority: no scheduling change in the harness */
-static volatile int g_tl_on;   /* PS3_TIMELINE off in the harness */
-static unsigned long long ps3_tl_us(void){return 0;}
-static void ps3_tl_rec(char k,unsigned a,unsigned b){(void)k;(void)a;(void)b;}
-volatile long g_spurs_race_scope;   /* the SPURS lane scope the race notification sets (Phase 46) */
 static int pso_warm_dir(char* p,size_t n){snprintf(p,n,"%s",folder);return 1;}
 static int pso_warm_get(u64 hash,ID3D12PipelineState** out){
     int hit=0;AcquireSRWLockShared(&warm_lock);
@@ -76,14 +38,6 @@ static HRESULT create_guest_pso_cached(const D3D12_GRAPHICS_PIPELINE_STATE_DESC*
 static HRESULT create_guest_pso_job(const D3D12_GRAPHICS_PIPELINE_STATE_DESC* pd,ID3D12PipelineState** out){
     return create_guest_pso_cached(pd,out);
 }
-static u32 pso_resident_max(void){return PSO_WARM_MAX;}
-static void pso_touch_file(const char* path){(void)path;}
-static u32 pso_warm_keep_only(const char* index){(void)index;return 0;}
-static int u64_cmp(const void* a,const void* b){const u64 x=*(const u64*)a,y=*(const u64*)b;return x<y?-1:x>y;}
-static void spack_race_begin(void){}
-static void spack_race_end(void){}
-static volatile LONG s_spack_active=1;   /* the menu pack is not under test */
-static void spack_begin(int scope){(void)scope;}
 static int pso_warm_read_recipe(const char* path,PsoWarmRecipe* r){
     if(!strstr(path,"0000000000000222.recipe"))return 0;
     memset(r,0,sizeof *r);r->hash=0x222;r->vs_hash=1;r->ps_hash=2;
@@ -95,20 +49,10 @@ static void* pso_warm_read_code(const char* dir,u64 hash,u32 bytes){
 }
 /* The race pack and helper threads have their own end-to-end test
  * (race_prewarm.py); this one keeps the one-recipe-per-turn worker path. */
-static volatile LONG64 s_prep_us_blob,s_prep_us_pack;
-static u64 pso_hash_bytes(u64 h,const void* bytes,size_t n){
-    const unsigned char* p=(const unsigned char*)bytes;while(n--){h^=*p++;h*=1099511628211ull;}return h;
-}
-static int pso_warm_recipe_valid(const PsoWarmRecipe* r){(void)r;return 0;}
-static int pso_warm_write(const char* path,const void* data,size_t bytes){(void)path;(void)data;(void)bytes;return 0;}
 static HRESULT create_guest_pso_with_blob(const D3D12_GRAPHICS_PIPELINE_STATE_DESC* pd,const void* blob,size_t n,
     ID3D12PipelineState** out,int retain,int* refused){
     (void)blob;(void)n;(void)retain;if(refused)*refused=0;return create_guest_pso_cached(pd,out);
 }
-/* GPU/driver stamp (GT5 Phase 44): exercised by gpu_stamp.py, absent here. */
-static char s_gpu_stamp[400],s_gpu_stamp_old[400];static int s_gpu_changed;static u64 s_blob_since;static volatile LONG s_blob_stale;
-static int pso_file_predates_driver(const char* path){(void)path;return 0;}
-#include "queue.inc"
 static ID3DBlob* compile(const char* text,const char* target){
     ID3DBlob *blob=NULL,*err=NULL;
     HRESULT hr=D3DCompile(text,strlen(text),NULL,NULL,NULL,"main",target,0,0,&blob,&err);

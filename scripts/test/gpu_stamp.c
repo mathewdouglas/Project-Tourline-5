@@ -9,37 +9,7 @@
  *   after    stamp B: the rebuilt blobs are read again
  *   off      RSX_PSO_GPU_STAMP=0 with stamp C: nothing skipped, file kept
  *   empty    nothing learned: the pass declines and the guest is not held */
-#define CINTERFACE
-#define COBJMACROS
-#define WIN32_LEAN_AND_MEAN
-#include <windows.h>
-#include <initguid.h>
-#include <d3d12.h>
-#include <dxgi1_4.h>
-#include <d3dcompiler.h>
-#include <stddef.h>
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
-#include <stdint.h>
-typedef uint8_t u8; typedef uint32_t u32; typedef uint64_t u64;
-#define CHECK(c) do {if(!(c)){fprintf(stderr,"FAIL line %d: %s\n",__LINE__,#c);exit(1);}}while(0)
-static struct {ID3D12Device* device;ID3D12RootSignature *vp_root_sig,*root_signature;u64 frame_count;} s_d3d;
-static unsigned long long s_vp_rs_hash=0x1234,s_rs_hash=0x5678;
-static volatile LONG g_rsx_shaders_pending,g_rsx_shader_busy,g_rsx_shader_preload_busy,g_rsx_pipelines_built;
-static volatile LONG preload_work,demand_work;
-static volatile LONG64 s_driver_pso_calls,s_driver_pso_cached,s_driver_pso_us,s_driver_pso_max_us;
-static __declspec(thread) int t_shader_preload;
-static volatile LONG* shader_busy_ctr(int preload){return preload?&g_rsx_shader_preload_busy:&g_rsx_shader_busy;}
-static void shader_work_done(int preload){InterlockedIncrement(preload?&preload_work:&demand_work);}
-static int shc_async_on(void){return 1;}
-static const char* shader_cache_dir(void){return getenv("RSX_SHADER_CACHE");}
-static void ps3_name_thread(const wchar_t* s){(void)s;}
-static void spack_race_begin(void){}
-static void spack_race_end(void){}
-static volatile LONG s_spack_active=1;
-static void spack_begin(int scope){(void)scope;}
-#include "backend.inc"
+#include "backend_whole.h"
 
 enum {N=48,MENU=16,SHADERS=3};
 static D3D12_GRAPHICS_PIPELINE_STATE_DESC descs[N];
