@@ -14,6 +14,7 @@
 - **Proof:** `+0x94` times 16.68 ms against the car's movement in the same picture: correlation 1.00 over 2400 pictures, cockpit and Monza.
 - **Not the cause:** the cockpit camera (constant 16.68 ms), the head movement, the port's own scene `dt`. Smoothing that `dt` changed nothing in the movement and was dropped.
 - **Fix being measured:** a picture that is early waits until the time that passes in it has passed since the one before.
+- **So far (one run each, on and off every 150 pictures, 1440p 21:9, FSR DLAA):** pictures more than 4 ms off fall from 28% to 2% in the cockpit and from 16% to 3% at Monza. FPS 73.8 without and 75.9 with, and 72.8 and 69.3: whether it costs anything is open. `RSX_SCENE_PACE_EASE` (0.985) sets how fast the waits get shorter again; 0.96 is to be compared in longer runs.
 - **Found on the way (`GT5P_UNLOCK_OWN_DT`, 1; `0` as before):** the number our Unlock FPS hook replaces (01.04 `0x185E44`, 02.11 `0x1855CC`) is multiplied by `+0x94` right after, so the game's own 1/59.94 is right at any frame rate, and the elapsed time took the frame rate off twice. Over 600 pictures the game's steps came to 8.70 s of 8.70, with our `dt` 7.67 s; 7.16 and 3.85 at a high frame rate. Sky and scenery ran that much too slow in unlocked races.
 - **For tests:** `RSX_SCENE_PACE=3` turns the fix on and off every 150 pictures, `RSX_CAM_LOG` has the times each picture was ready and shown (the present count it had before was read on another thread and one off at times: readings with it are not to be trusted), `GT5P_UNLOCK_DT_LOG=1`, `RSX_RT_TURNS`.
 
@@ -22,7 +23,7 @@
 - **Seen:** the fix of the copy program (`RSX_SCENE_COPY`) alone left one column in three softer at 99% (strength of the period-3 pattern 57 to 74, clean is 1 to 3), and with DLAA the whole picture was smeared.
 - **Cause:** at 99% the game draws its scene as 1266x1069, not 1280x1080, in the same surface. Our scaling, WPOS, motion vectors, jitter and ray tracing went by 1280x1080 or by the size of the surface over the size drawn, which is 1% off here.
 - **Fix (`RSX_SCREEN_MARGIN`, 1; `0` as before):** a surface that is 1280x1080 or 1920x1080 made a little smaller in both directions is recorded as the full one; the viewport keeps the draws to their part. Ray tracing gets a camera that says which part of the target it fills.
-- **In the game (Monza, 4K, 99%, no anti-aliasing):** strength 1 and 2 in the race.
+- **In the game (Monza, 4K, 99%, no anti-aliasing):** strength 1 and 2 in the race. With DLAA, and with DLAA and ray tracing, 1 to 2 as well. 02.11, no anti-aliasing: 2 in the race.
 - **The view before a race still shows the pattern (75), at 100% too, and that is not this fault:** the game's depth of field reads a 1280x540 copy of the scene (`0x02EC0000`, programs `0xFFFFD41` and `0x581BA41`). Only what is out of focus comes from it; the rest is sharp. Drawing that copy larger is possible later.
 - **For tests:** `RSX_RT_DRAWLOG` takes two frames; `PS3_CLOCK_LOG=<s>` lists which code reads the guest's clocks.
 
