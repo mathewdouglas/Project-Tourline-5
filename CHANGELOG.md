@@ -6,7 +6,7 @@ versions follow [SemVer](https://semver.org/).
 ## [Unreleased]
 
 - **A crash while saving no longer costs you the save (`01.04` and `2.11`):** the game used to write over your old save, so a crash or a power cut at that moment could leave neither. The new save is now written next to the old one, and takes its place only when it is complete. Stopped at any moment, you have the old save or the new one. Rollback: `PS3_SAVEDATA_ATOMIC=0`.
-- **Races load faster with vsync on (`01.04` and `2.11`):** loading a race waited for the monitor between its steps. On a 100 Hz monitor the last part of it takes 3.9 seconds instead of 6.6; slower monitors should gain more. Rollback: `GT5P_LOAD_UNSYNCED=0`.
+- **Races load faster with vsync on (`01.04`):** loading a race waited for the monitor between its steps. On a 100 Hz monitor the last part of it takes 3.9 seconds instead of 6.6; slower monitors should gain more. Rollback: `GT5P_LOAD_UNSYNCED=0`.
 - **Menus change pages faster (`01.04` and `2.11`):** the old page fades out and the next one fades in twice as fast. Everything else in the menus keeps its speed. Rollback: `GT5P_PAGE_SPEED=1`.
 - **The page before a race runs at 60 FPS (`01.04` and `2.11`):** it was held at 30. Rollback: `GT5P_30FPS_AT_SET=0`.
 - **Fewer lost frames at race starts on graphics cards with a slow driver (`01.04` and `2.11`, #120):** the game notices when the driver takes long to prepare what a race draws. From the next start on, it prepares most of it while the race loads. Other cards are not affected. Rollback: `GT5P_RACE_PIPELINES=0`.
