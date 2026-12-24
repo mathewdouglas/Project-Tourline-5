@@ -1,5 +1,15 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-25, `feature/0.8.5-visuals`: the cockpit shakes with Unlock FPS on. Cause proven on 01.04; the fix (`RSX_SCENE_PACE`) is being measured.**
+
+- **Seen:** the world shakes behind a steady cockpit; not with Unlock FPS off, where the car goes on by the same distance every picture.
+- **How the game places a car:** physics runs at 60 Hz on `9qstY`. The frame thread takes a phase, the time since the last step over the length of that step (`func_00C14590`; object at race `+0xA8`: `+0x8C` phase, `+0x94` steps since the picture before, `+0x98` whole steps, in 1/64), and draws between the last two steps. So a car is where it belongs when the picture is *begun*. The picture is shown two pictures later, and the time from picture to picture is another one by then.
+- **Proof:** `+0x94` times 16.68 ms against the car's movement in the same picture: correlation 1.00 over 2400 pictures, cockpit and Monza.
+- **Not the cause:** the cockpit camera (constant 16.68 ms), the head movement, the port's own scene `dt`. Smoothing that `dt` changed nothing in the movement and was dropped.
+- **Fix being measured:** a picture that is early waits until the time that passes in it has passed since the one before.
+- **Found on the way (`GT5P_UNLOCK_OWN_DT`, 1; `0` as before):** the number our Unlock FPS hook replaces (01.04 `0x185E44`, 02.11 `0x1855CC`) is multiplied by `+0x94` right after, so the game's own 1/59.94 is right at any frame rate, and the elapsed time took the frame rate off twice. Over 600 pictures the game's steps came to 8.70 s of 8.70, with our `dt` 7.67 s; 7.16 and 3.85 at a high frame rate. Sky and scenery ran that much too slow in unlocked races.
+- **For tests:** `RSX_SCENE_PACE=3` turns the fix on and off every 150 pictures, `RSX_CAM_LOG` has the times each picture was ready and shown (the present count it had before was read on another thread and one off at times: readings with it are not to be trusted), `GT5P_UNLOCK_DT_LOG=1`, `RSX_RT_TURNS`.
+
 **2026-12-25, `feature/0.8.5-visuals`: #130, the second half: with a Screen Size below 100% the scene has another size, and our rules for full-size surfaces did not know it. Fixed, seen at 4K without anti-aliasing (01.04). Corrects "every column counts now" in the entry of the same day below.**
 
 - **Seen:** the fix of the copy program (`RSX_SCENE_COPY`) alone left one column in three softer at 99% (strength of the period-3 pattern 57 to 74, clean is 1 to 3), and with DLAA the whole picture was smeared.

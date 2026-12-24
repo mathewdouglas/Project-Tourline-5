@@ -157,8 +157,11 @@ static double unlock_fps_picture_ms(const ppu_context* ctx)
 /* Unlock FPS real-time 3D scene dt hook (01.04 func_00185E20 @ 0x00185E44,
  * 02.11 func_001855A0 @ 0x001855CC): replaces hardcoded 1/59.94 s in fpr[1]
  * right before `fmr f31, f1` with actual elapsed wall-clock seconds divided by
- * [root + 0x1C] (scaled by F2 game speed). Keeps in-race sky, clouds, track
- * ambient animations, and cameras at exact 1.0x speed at any unlocked FPS. */
+ * [root + 0x1C] (scaled by F2 game speed). Meant to keep in-race sky, clouds, track
+ * ambient animations, and cameras at exact 1.0x speed at any unlocked FPS.
+ * GT5P_UNLOCK_OWN_DT (1; 0 = that): the game multiplies this number by the part of a 60 Hz step that passed
+ * (unlock_fps_picture_ms), so its own 1/59.94 is right at any frame rate, and ours took the frame rate off twice:
+ * at 70 FPS the scenery ran at 0.87 of its speed. */
 extern "C" void gt5p_patch_unlock_fps_scene_dt(ppu_context* ctx)
 {
     static thread_local LONGLONG s_last = 0;
@@ -193,6 +196,9 @@ extern "C" void gt5p_patch_unlock_fps_scene_dt(ppu_context* ctx)
     if (spd > 1 && spd <= 3) dt *= (double)spd;
     if (dt < 0.00005) dt = 0.00005;
     if (dt > 0.05) dt = 0.05;
+    static int own_dt = -1;
+    if (own_dt < 0) own_dt = env_flag("GT5P_UNLOCK_OWN_DT", 1);
+    if (own_dt) return;
     ctx->fpr[1] = (double)(float)dt;
 }
 
