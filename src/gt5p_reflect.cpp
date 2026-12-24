@@ -47,6 +47,7 @@ struct Cube {
 
 std::atomic<int> s_faces{kFaces};
 std::atomic<int> s_cap{kFaces};      /* automatic detail's */
+std::atomic<int> s_rt{kFaces};       /* while ray tracing draws the reflections */
 bool     s_stats = false;
 /* Only the game's frame thread renders, so the table needs no lock. */
 Cube     s_cube[4];
@@ -89,7 +90,7 @@ uint32_t begin_pass(Cube& c, uint32_t owner, bool self_filter, int faces)
 extern "C" int gt5p_reflect_face(void* vctx)
 {
     const int set = s_faces.load(std::memory_order_relaxed), cap = s_cap.load(std::memory_order_relaxed);
-    const int faces = set < cap ? set : cap;
+    const int rt = s_rt.load(std::memory_order_relaxed), low = set < cap ? set : cap, faces = low < rt ? low : rt;
     if (faces >= kFaces && !s_stats) return 0;
     const ppu_context* ctx = (const ppu_context*)vctx;
     const uint32_t face = (uint32_t)ctx->gpr[7];
@@ -117,6 +118,11 @@ void gt5p_reflect_set_faces(int faces)
 void gt5p_reflect_cap_faces(int faces)
 {
     s_cap.store(faces < 1 ? 1 : faces > kFaces ? kFaces : faces, std::memory_order_relaxed);
+}
+
+void gt5p_reflect_rt_faces(int faces)
+{
+    s_rt.store(faces < 1 ? 1 : faces > kFaces ? kFaces : faces, std::memory_order_relaxed);
 }
 
 void gt5p_reflect_init(void)

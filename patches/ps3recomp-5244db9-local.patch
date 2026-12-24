@@ -70236,10 +70236,10 @@ index 0000000..b9ffd4e
 +#endif
 diff --git a/libs/video/rsx_rt_dxr.h b/libs/video/rsx_rt_dxr.h
 new file mode 100644
-index 0000000..dc5c9e9
+index 0000000..5e1b522
 --- /dev/null
 +++ b/libs/video/rsx_rt_dxr.h
-@@ -0,0 +1,3932 @@
+@@ -0,0 +1,3938 @@
 +/*
 + * Stage 2+ Experimental Hardware DXR 1.1 Ray Tracing (RSX_RT=3).
 + *
@@ -70419,6 +70419,10 @@ index 0000000..dc5c9e9
 +} RsxDxrState;
 +
 +static RsxDxrState s_dxr;
++
++/* What the rays take over from the game, for the port (GT5: src/gt5p_rt_save.cpp draws less of it):
++ * bit 0 the sun's shadows, bit 1 the reflection cube on car paint; above them a count of the frames traced. */
++volatile long g_rsx_rt_takes;
 +
 +static int ray_dxr_on(void)
 +{
@@ -73708,6 +73712,8 @@ index 0000000..dc5c9e9
 +        cb[339] = 10.0f * (float)rays + powf(2.0f, s_dlss_disabled ? 0.0f : mip_bias_of(dlss_want_mode()));
 +    }
 +    const int full_pass = refl_full || cb[336] > 0.5f;
++    g_rsx_rt_takes = (long)((((u32)g_rsx_rt_takes & ~3u) + 4u) |
++        (s_dxr.world_on && cb[308] > 0.5f && ray_on() >= 3 ? 1u : 0u) | (s_dxr.world_on && refl_full && refl_rep == 1 ? 2u : 0u));
 +    cb[332] = FR->ray.cockpit ? rt_env_float("RSX_RT_COCKPIT_REACH", 2.4f, 0.0f, 10.0f) : 0.0f;
 +    cb[333] = dxr_mem_on() ? rt_env_float("RSX_RT_MEMORY_CELL", 0.25f, 0.05f, 4.0f) : 0.0f;
 +    cb[334] = (float)(s_rtm.epoch & 0xFFFFu);

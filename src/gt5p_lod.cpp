@@ -21,6 +21,7 @@
 #include "gt5p_lod.h"
 
 #include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -342,6 +343,8 @@ uint32_t s_win_mgr     = 0;   /* window manager pointer from the Impl; its byte 
 
 bool     s_inited      = false;
 bool     s_probe       = false;
+bool     s_views       = false;   /* GT5P_LOD_PROBE=2: list a few frames view by view */
+std::atomic<int> s_views_left{0};
 
 /* Active atomic config (read on PPU render thread, written by UI/init). */
 std::atomic<int>  s_car_detail{100};
@@ -361,6 +364,7 @@ std::atomic<unsigned> s_draws{0};
 /* The two layers behind the values above. */
 std::mutex    s_cfg_lock;
 Gt5pLodConfig s_player, s_caps;
+bool          s_rt_shadow = false;   /* rays draw the sun's shadows: gt5p_lod_rt_shadow */
 
 /* Last track LOD factor pushed into K, so car_render can cancel it out and
  * apply car_detail independently of track_detail. */
@@ -394,7 +398,29 @@ void restore_saved(const Saved& sv) {
     }
 }
 
+/* GT5P_LOD_PROBE=2: every 6000 pushes the next 160 calls are listed in order,
+ * with who called them, to tell the views of a frame apart (the mirror's). */
+void view_note(const char* what, uint32_t param, ppu_context* ctx) {
+    if (!s_views || s_views_left.load(std::memory_order_relaxed) <= 0) return;
+    if (s_views_left.fetch_sub(1, std::memory_order_relaxed) <= 0) return;
+    const uint32_t sp = (uint32_t)ctx->gpr[1];
+    uint32_t up[4] = {0, 0, 0, 0};
+    uint32_t f = sp;
+    for (int i = 0; i < 4; i++) {
+        if (f < kImageLo || f >= 0xF0000000u || (f & 7u)) break;
+        f = rd32(f + 4u);
+        if (f < kImageLo || f >= 0xF0000000u || (f & 7u)) break;
+        up[i] = rd32(f + 0x14u);
+    }
+    static const auto t0 = std::chrono::steady_clock::now();
+    const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+    fprintf(stderr, "[lod-view] %.3f %s param=%08X K=%.4g T=%.4g r3=%08X lr=%08X up=%08X %08X %08X %08X\n",
+            ms, what, param, s_k_ea ? rdf(s_k_ea) : 0.0f, s_t_ea ? rdf(s_t_ea) : 0.0f,
+            (uint32_t)ctx->gpr[3], (uint32_t)ctx->lr, up[0], up[1], up[2], up[3]);
+}
+
 void car_render(int idx, ppu_context* ctx) {
+    view_note(kCallShort[idx], 0, ctx);
     static std::atomic<uint32_t> s_cnt[kCalls];
     const uint32_t n = s_cnt[idx].fetch_add(1, std::memory_order_relaxed);
     if (s_probe && (n % 600u) == 0u) {
@@ -519,6 +545,8 @@ void env_push(int idx, ppu_context* ctx) {
 
     static std::atomic<uint32_t> s_ecnt[kEnvSlotsMax];
     const uint32_t en = s_ecnt[idx].fetch_add(1, std::memory_order_relaxed);
+    if (s_views && (en % 6000u) == 5999u) s_views_left.store(160, std::memory_order_relaxed);
+    view_note("env", param, ctx);
     if (s_probe && (en % 600u) == 0u) {
         if (param) {
             fprintf(stderr, "[lod-probe] env[%d] #%u | param=0x%08X lod=%.4g lodEnv=%.4g rough=%d | shFar=%.4g casc=%d\n",
@@ -853,7 +881,7 @@ void refresh() {
     const bool rm = p.simplest_models || c.simplest_models;
     const bool cs = p.car_shadows && c.car_shadows;
     const bool cr = p.car_reflections && c.car_reflections;
-    const bool ss = p.car_shadow_simple || c.car_shadow_simple;
+    const bool ss = p.car_shadow_simple || c.car_shadow_simple || s_rt_shadow;
     const bool cw = p.crowd && c.crowd;
     const bool wf = p.window_fx && c.window_fx;
     const bool mi = p.mirror && c.mirror;
@@ -918,7 +946,8 @@ void gt5p_lod_init(void) {
     if (s_inited || !vm_base) return;
     s_inited = true;
     const char* pe = getenv("GT5P_LOD_PROBE");
-    s_probe = (pe && pe[0] == '1');
+    s_views = (pe && pe[0] == '2');
+    s_probe = s_views || (pe && pe[0] == '1');
     discover_targets();
     gt5p_lod_apply(read_env_config());
 }
@@ -932,6 +961,13 @@ void gt5p_lod_apply(const Gt5pLodConfig& cfg) {
 void gt5p_lod_set_caps(const Gt5pLodConfig& caps) {
     std::lock_guard<std::mutex> g(s_cfg_lock);
     s_caps = clamped(caps);
+    refresh();
+}
+
+void gt5p_lod_rt_shadow(bool simple) {
+    std::lock_guard<std::mutex> g(s_cfg_lock);
+    if (s_rt_shadow == simple) return;
+    s_rt_shadow = simple;
     refresh();
 }
 

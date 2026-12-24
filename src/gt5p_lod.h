@@ -52,6 +52,9 @@ void gt5p_lod_apply(const Gt5pLodConfig& cfg);
 /* Automatic detail's caps, over the player's settings. Defaults = no caps. */
 void gt5p_lod_set_caps(const Gt5pLodConfig& caps);
 
+/* The cars' simplest models in the sun shadow while rays draw it (src/gt5p_rt_save.cpp). */
+void gt5p_lod_rt_shadow(bool simple);
+
 /* Read back the player's settings, without the caps. */
 Gt5pLodConfig gt5p_lod_current(void);
 

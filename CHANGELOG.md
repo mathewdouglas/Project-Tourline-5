@@ -11,6 +11,7 @@ versions follow [SemVer](https://semver.org/).
 - **Wet roads reflect the whole scene (`01.04` and `2.11`):** in the rain the road now mirrors the lamps, towers, buildings and cars in front of you, as the game means it to. Before, only a few patches in the wrong place shone, cut off at a straight line, and coloured specks danced on the road in the rear mirror. No ray tracing needed. Rollback: `RSX_PART_TEX=0`.
 - **Ray tracing: cleaner sun shadows (`01.04` and `2.11`):** no more grey rim around trees and under cars, and shade is evenly dark. Rollback: `RSX_RT_SUN_CRISP=0`.
 - **Ray tracing: no blue glow around the driving line at night (`01.04` and `2.11`):** light from other surfaces no longer adds to things that shine by themselves, and night tracks get the light of the open sky instead of a showroom's. Rollback: `RSX_RT_GLOW_KEEP=0`, `RSX_RT_NIGHT_TRACK=0`.
+- **Ray tracing leaves out work the picture does not need (`01.04` and `2.11`):** with traced sun shadows and reflections on, the game drew its own shadows and reflections in full underneath. In a race they are drawn in a simpler form now, which leaves the processor more time. Rollback: `GT5P_RT_SAVE=0`.
 
 ## [0.8.4] - 2026-12-25
 

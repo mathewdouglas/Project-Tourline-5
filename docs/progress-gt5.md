@@ -1,5 +1,15 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-25, `feature/0.8.5-visuals`: where a frame's CPU time goes at crowded Monza, and work ray tracing makes pointless (`GT5P_RT_SAVE`). Written, NOT compiled or run yet.**
+
+- **CPU time per frame, 8 threads, every CPU full (129 ms in all, so only less work per frame helps):** SPU lanes 72 to 75, replay 11.3, texture preparation 9.3, the game's audio 8.6, walker 7.2, `gFKsE` 6.1, `9qstY` 5.5.
+- **The lanes by workload (from the recordings of the performance branch):** W6 (scene) 24 to 26, W4 (car geometry) 24 to 26, W0 7.5 to 9.5 (not identified yet), W5 4.4 to 5.1, W1 4.3 to 4.8, W3 1.0 to 1.7, W2 1.3. Building the scene costs as much as all car geometry.
+- **W6:** about 41,600 reads (9.9 MB) and 3,300 writes a frame, one every 540 ns with the work between them.
+- **Not so: "W6 lanes wait inside their long runs".** Transfers per ms are even across lanes and lengths of run.
+- **Change (`GT5P_RT_SAVE`, 1; `0` as before):** with ray tracing the game still draws all six faces of the car reflection cube and every car's full model in the sun's shadow map. While a race's frames are traced it draws two faces a frame (`GT5P_RT_SAVE_FACES`) and the cars' simplest models. All comes back within 8 pictures of one that was not traced. Two faces alone gave 4.5 to 5% on 8 threads without ray tracing, and nothing on 12.
+- **To check in the game:** CPU time and FPS (`GT5P_RT_SAVE=3` turns it on and off every 5 s and logs both), the rear mirror, glass, wheels, and shadow edges. Offline: `scripts/test/rt_save.py`.
+- **Next leads:** simpler models in the rear mirror's 512x256 picture (the mirror is 12% of the CPU time; `GT5P_LOD_PROBE=2` lists a frame's calls to find its view), W6's own work (profile and captured jobs), W0.
+
 **2026-12-25, `feature/0.8.5-visuals`: ray tracing took GT5's reflection off cars at the wrong sharpness. `RSX_RT_CUBE_LOD`, being compared.**
 
 - **Seen:** at 4K with ray tracing Full, dark and bright dashes along the sides of a car some way ahead; not with shadows only (`RSX_RT=3`).
