@@ -43,6 +43,15 @@ TARGETS = (
     # Shared (01.04 & 02.11)
     "jFE031AF6",  # 1.88B/2.18B PGO
 )
+# Later additions. These keep the unmerged blocks next to the merged ones, and GT5P_SPU_MERGE chooses (1; 0 as
+# before; 3 follows a GT5P_AB test). Tested by scripts/test/spu_merge_fuzz.py.
+TARGETS_SWITCHED = (
+    # 01.04
+    "b0177D900", "b01697100", "b01968CC0", "b01764200", "b01769000", "b01783080", "b016AD700",
+    "b01673D80", "b01765480", "b016E1B00", "b01711A80",
+    # Shared (01.04 & 02.11)
+    "jD58063CD", "jEB79FDFC", "jF523F26F", "j5DA19516",
+)
 MARK = "/* spu_w6_merge */"
 FN_RE = re.compile(r"^void (gt5p_([A-Za-z0-9_]+)_spu_func_([0-9A-Fa-f]{8}))\(spu_context\* ctx\) \{\s*$")
 GPR_REF = re.compile(r"ctx->gpr\[(\d+)\]")
@@ -331,7 +340,7 @@ def promote_region_lines(members, reg_lines, use_avx2=False):
     return decls, body, len(promo), len(pwrites)
 
 
-def merge_file(path: Path, mode: str, max_blocks: int = 16, max_indeg: int = 4):
+def merge_file(path: Path, mode: str, max_blocks: int = 16, max_indeg: int = 4, switched: bool = False):
     orig = path.with_suffix(".c.w6merge.orig")
     text = path.read_text(encoding="utf-8", errors="replace")
     already = MARK in text
@@ -354,6 +363,13 @@ def merge_file(path: Path, mode: str, max_blocks: int = 16, max_indeg: int = 4):
     header, funcs, footer = parse_functions(lines)
     if not funcs:
         return
+    if switched:   # spu_region.py's functions stand between the blocks that call them: before all of them here
+        keep, region = [], False
+        for l in footer:
+            region = region or l.startswith("/* spu_region begin */")
+            (header if region or "/* spu_region */" in l else keep).append(l)
+            region = region and not l.startswith("/* spu_region end */")
+        footer = keep
     img = funcs[0][1]
     fn_prefix = f"gt5p_{img}_spu_func_"
     tail_re = re.compile(rf"__attribute__\(\(musttail\)\) return {fn_prefix}([0-9A-Fa-f]{{8}})\(ctx\);")
@@ -407,6 +423,8 @@ def merge_file(path: Path, mode: str, max_blocks: int = 16, max_indeg: int = 4):
         comps[find(a)].append(a)
 
     out = [f"{MARK}\n"] + list(header) + [PROMO_PREAMBLE + "\n"]
+    if switched:
+        out.append("extern volatile int g_gt5p_spu_merge;   /* gt5p_ab.cpp */\n")
     region_of = {}
     merged_count = 0
     promo_count = 0
@@ -519,7 +537,12 @@ def merge_file(path: Path, mode: str, max_blocks: int = 16, max_indeg: int = 4):
         out.append("}\n\n")
 
     for full_name, _, addr, body in funcs:
-        if addr in region_of:
+        if addr in region_of and switched:
+            out.append(f"void {full_name}(spu_context* ctx) {{\n"
+                       f"        if (__builtin_expect(g_gt5p_spu_merge, 1)) {{ ctx->pc = 0x{addr}u; __attribute__((musttail)) return {region_of[addr]}(ctx); }}\n")
+            out.extend(body)
+            out.append("}\n")
+        elif addr in region_of:
             out.append(f"void {full_name}(spu_context* ctx) {{ ctx->pc = 0x{addr}u; __attribute__((musttail)) return {region_of[addr]}(ctx); }}\n")
         else:
             out.append(f"void {full_name}(spu_context* ctx) {{\n")
@@ -540,6 +563,10 @@ def main():
         f = GEN / name / "spu_recomp.c"
         if f.exists():
             merge_file(f, mode)
+    for name in TARGETS_SWITCHED:
+        f = GEN / name / "spu_recomp.c"
+        if f.exists():
+            merge_file(f, mode, switched=True)
 
 
 if __name__ == "__main__":
