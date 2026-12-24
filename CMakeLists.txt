@@ -217,6 +217,18 @@ if(NOT GT5P_GUEST_TIMING_ERR AND GT5P_GUEST_TIMING_N EQUAL 25)
 else()
     set(GT5P_GUEST_TIMING_ADDRS "0")
 endif()
+# The car geometry's early start (src/gt5p_early_geometry.cpp): where the frame loop waits for the frame before (two
+# return addresses), where the hand-over starts the jobs (a return address), and the function that does.
+set(GT5P_EARLY_GEOMETRY_ADDRS "0")
+string(JSON GT5P_EARLY_GEOMETRY_N ERROR_VARIABLE GT5P_EARLY_GEOMETRY_ERR LENGTH "${GT5P_T}" early_geometry)
+if(NOT GT5P_EARLY_GEOMETRY_ERR AND GT5P_EARLY_GEOMETRY_N EQUAL 6)
+    set(GT5P_EARLY_GEOMETRY_ADDRS "")
+    foreach(i RANGE 5)
+        string(JSON fn GET "${GT5P_T}" early_geometry ${i})
+        list(APPEND GT5P_EARLY_GEOMETRY_ADDRS "${fn}u")
+    endforeach()
+    list(JOIN GT5P_EARLY_GEOMETRY_ADDRS "," GT5P_EARLY_GEOMETRY_ADDRS)
+endif()
 string(JSON GT5P_SYNCWAIT_LR ERROR_VARIABLE GT5P_SYNCWAIT_LR_ERR GET "${GT5P_T}" usleep_sync_lr)
 if(GT5P_SYNCWAIT_LR_ERR OR GT5P_SYNCWAIT_LR STREQUAL "")
     set(GT5P_SYNCWAIT_LR "0")
@@ -451,6 +463,8 @@ add_executable(gt5p
     src/gt5p_cardata.cpp
     src/gt5p_picture.cpp
     src/gt5p_guest_timing.cpp
+    src/gt5p_early_geometry.cpp
+    src/gt5p_car_gate.cpp
     src/gt5p_unpark.cpp
     src/gt5p_controls.cpp
     src/gt5p_cockpit_fov.cpp
@@ -580,6 +594,8 @@ endforeach()
 set_source_files_properties(src/gt5p_cockpit_fov.cpp PROPERTIES COMPILE_DEFINITIONS "${GT5P_COCKPIT_DEFS}")
 set_source_files_properties(src/gt5p_achievements.cpp PROPERTIES COMPILE_DEFINITIONS
     "GT5P_TITLE_ID=\"${GT5P_TITLE}\";GT5P_ACH_VERSION=\"${PROJECT_VERSION}\"")
+set_source_files_properties(src/gt5p_early_geometry.cpp PROPERTIES COMPILE_DEFINITIONS
+    "GT5P_EARLY_GEOMETRY_ADDRS=${GT5P_EARLY_GEOMETRY_ADDRS}")
 set_source_files_properties(src/gt5p_guest_timing.cpp PROPERTIES COMPILE_DEFINITIONS
     "GT5P_GUEST_TIMING_ADDRS=${GT5P_GUEST_TIMING_ADDRS}")
 # Headers shared with the runtime's controller code (pad_car.h, pad_chords.h).
