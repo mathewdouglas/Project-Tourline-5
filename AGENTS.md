@@ -244,6 +244,7 @@ The source decides, not this table. Port defaults are the `defaults[]` table in
 | `GT5P_UNPARK` | 1: wakes sleeping CPU cores while the game is slow; 2 only logs |
 | `PS3_VM_PAGES` | 1: our own list of committed guest pages instead of `VirtualQuery`; 2 checks it |
 | `RSX_SMOKE_SCALE`, `RSX_REFLECTION_SCALE` | Automatic: smoke pictures about as high as the 3D picture; the reflection cube at 2x with a video memory budget of 5 GB or more. `1`: the game's sizes |
+| `RSX_SCENE_COPY` | 1: the game's copy of its 3D picture reads every column (it stretched 1280 of them); `0` only with DLSS or FSR |
 | `RSX_CUBE_RT_SLOTS` | 16 cubes made from the game's targets; 4 as before |
 | `GT5P_GUEST_EH_LOG` | On: logs guest exceptions (2.11) |
 

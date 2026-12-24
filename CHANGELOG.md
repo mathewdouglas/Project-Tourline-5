@@ -7,6 +7,7 @@ versions follow [SemVer](https://semver.org/).
 
 ### 0.8.3
 
+- **A sharper picture at every resolution (`01.04` and `2.11`, #129, #130):** races, replays and 3D menus had only 1280 columns of real detail across, even at 4K, and looked blurry, most of all at 21:9. Only DLSS and FSR avoided most of it. Now every column is shown, and DLSS and FSR pictures are sharper too. Rollback: `RSX_SCENE_COPY=0`.
 - **Sharper car reflections (`01.04` and `2.11`):** the pictures the cars reflect are drawn at twice the game's size on graphics cards with 6 GB or more, so paint looks less blocky, most of all at 1440p and 4K. `F1 > DETAIL > Reflection sharpness` also has 4x. Rollback: `RSX_REFLECTION_SCALE=1`.
 - **Sharper tyre smoke, dust and spray (`01.04` and `2.11`):** the game draws thick smoke into one of four small pictures and stretches it over the screen. Only the smallest was enlarged before; now all four are, up to about the height of the 3D picture. `F1 > DETAIL > Smoke and dust`. Rollback: `RSX_SMOKE_SCALE=1`.
 - **DualSense: feel the car (`01.04` and `2.11`):** `F1 > CONTROLLERS > DualSense haptics` (Light, Medium, Strong) replaces plain vibration in races with a feeling for each wheel, over USB or Bluetooth. Left wheels are on the left and right wheels on the right; the front ones are a high buzz, the rear ones a low rumble. You feel kerbs and bumps, a tyre about to let go, locked and spinning wheels, grass, gear changes, landings, hits, and the engine on the grid. Choosing a strength plays a short sample.

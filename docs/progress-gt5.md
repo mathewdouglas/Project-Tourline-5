@@ -1,5 +1,25 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-24, `feature/0.8.3`: at every resolution a race had only 1280 columns (#129, #130). Cause proven and fixed in the drawing test; NOT BUILT or seen in the game yet. Corrects the "not reproduced" entry below.**
+
+- **Cause.** In 1080p mode the game draws its 3D picture 1280 pixels wide with two samples each, and its copy to the display takes `floor()` of the coordinate and blends from pixel to pixel. We hold that picture at the full width (`RSX_RACE_FULLWIDTH`), but this copy still brought it down to 1280 columns and stretched them. We undid that only while DLSS or FSR ran (`RSX_DLSS_RESOLVE_FIX`). With MSAA (the default), SMAA or none, 4K was sharp down and 1280 wide across; at 21:9 1720 columns were stretched over 3440 or 5120.
+- **Proof, in the shot of #130 (3840x2160):** the second difference across is 10.7 at every third column and 3.4 at the others; down there is no pattern (9.1 to 9.3). One of our own 3440x1440 shots without an upscaler shows the same at every second column.
+- **Why it was missed:** the entry below compared how finely the scene is drawn and GPU time, both of which do follow the resolution. Nobody measured across and down apart.
+- **A second fault, also with DLSS and FSR:** the copy's coordinate is `2/3 (x - 1/2) + 1/2` of the game's pixels (read from the bends' place in the shot), so our one tap lay 1/4 of a column off at 1080p, 1/3 at 1440p and 1/2 at 4K, and averaged two columns.
+- **Fix (`rsx_scene_copy.h`, `RSX_SCENE_COPY`, 1; 0 as before):** the copy is told by its program's shape, on every frame. At the same scale the pixel's own column is read by number; an inset averages what each pixel covers. While its shader is being made the game's own copy stands in. The shapes in the two executables: 2 programs in 01.04, 3 in 02.11; none among 3,139 other programs of ours.
+- **Drawing test (`scripts/test/scene_copy.py`, software renderer, random columns), mean error of 255:**
+
+| Size | The game's copy | One tap (DLSS, FSR until 0.8.2) | Now, at most |
+| --- | --- | --- | --- |
+| 1080p | 38.2 | 21.4 | 0.000 |
+| 1440p | 47.0 | 28.5 | 0.000 |
+| 4K | 53.5 | 42.5 | 0.000 |
+| 3440x1440 | 46.9 | 28.3 | 0.000 |
+
+- One small shader per engine is made anew; no other shader, pipeline key or disc pass changes.
+- **Open:** #130 has DLAA chosen, yet the shot shows the game's copy. So DLSS did not run there; why needs that player's log. **To check in the game:** the `[scene-copy]` line, the bends in a 4K shot, edges with antialiasing off (the game's copy also smoothed them), split screen, Photo Mode, a page with a 3D inset.
+- The fault and the way to recognise the program are gt5-recomp's finding (test build 67, MIT); the exact read is ours.
+
 **2026-12-24, `feature/0.8.3`: sharper car reflections and tyre smoke. The renderer passes a syntax check and the rules pass their test; NOT BUILT, NOT SEEN IN THE GAME and not measured yet.**
 
 - **Smoke, dust, spray (`RSX_SMOKE_SCALE`; unset automatic, 1 as before, 2 to 4 at most this much).** GT5 draws thick smoke at 640x360, 512x288, 384x216 or 256x144, smaller the more there is. `RSX_PARTICLE_SCALE=4` covered only 256x144. The other three now get the 3D picture's height / 360, 4x at most (3/4 of it and 2x at most on graphics that share the computer's memory). Correction to the 0.8.2 note below that called this "not needed here".
