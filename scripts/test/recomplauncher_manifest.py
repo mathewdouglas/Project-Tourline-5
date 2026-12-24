@@ -40,6 +40,7 @@ ACCEPTED = {
     ('input', 'dualsense_haptics'): {'off', 'light', 'medium', 'strong'},
     ('game', 'language'): {'english', 'japanese', 'french', 'spanish', 'portuguese', 'portuguese_br'},
     ('detail', 'reflection_scale'): {0, 1, 2, 4},
+    ('detail', 'shadow_scale'): {0, 1, 2, 4},
     ('detail', 'smoke_scale'): {0, 1, 2, 3, 4},
 }
 BOOLEAN = {True, False}
@@ -101,6 +102,7 @@ frame_cap = 60
 
 [detail]
 reflection_scale = 0
+shadow_scale = 0
 smoke_scale = 0
 
 [debug]

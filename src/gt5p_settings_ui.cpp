@@ -103,6 +103,7 @@ void rsx_d3d12_set_dlss_mode(int mode);         /* rsx_d3d12_backend.c */
 void rsx_d3d12_set_upscaler(int which);         /* rsx_d3d12_backend.c */
 void rsx_d3d12_set_vram_budget(int on);         /* rsx_d3d12_backend.c */
 void rsx_d3d12_set_reflection_scale(int v);     /* 0 automatic, 1, 2, 4 */
+void rsx_d3d12_set_shadow_scale(int v);         /* 0 automatic, 1, 2, 4 */
 void rsx_d3d12_set_smoke_scale(int v);          /* 0 automatic, 1 to 4 */
 void rsx_d3d12_set_smaa(int on);                /* rsx_d3d12_backend.c */
 void rsx_d3d12_set_rt(int mode);                /* rsx_d3d12_backend.c */
@@ -885,6 +886,13 @@ const std::vector<Item>& items()
           [](const UiSettings& s) { return s.reflection_scale; },
           [](UiSettings& s, int v) { s.reflection_scale = v; },
           [](int v) { rsx_d3d12_set_reflection_scale(v); } },
+        { L"DETAIL", L"Shadow sharpness",
+          L"The size of the pictures the game draws its shadows into. Auto = twice the game's on graphics "
+          L"cards with 6 GB or more, the game's on others. 4x costs graphics power and about 130 MB. Applies live.",
+          "RSX_SHADOW_SCALE", { {0, L"Auto (Default)"}, {1, L"As the game"}, {2, L"2x"}, {4, L"4x"} },
+          [](const UiSettings& s) { return s.shadow_scale; },
+          [](UiSettings& s, int v) { s.shadow_scale = v; },
+          [](int v) { rsx_d3d12_set_shadow_scale(v); } },
         { L"DETAIL", L"Smoke and dust",
           L"Thick tyre smoke, dust and spray are drawn small and stretched over the screen in the game. "
           L"Auto = about as sharp as the 3D picture, a little less on built-in graphics. Applies live.",

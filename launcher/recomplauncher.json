@@ -250,6 +250,41 @@
       }
     },
     {
+      "id": "shadow_scale",
+      "label": "Shadows",
+      "group": "Video",
+      "help": "Size of the pictures the game draws its shadows into. Auto is twice the game's on graphics cards with 6 GB or more. 4x costs graphics power and about 130 MB. Applies live in F1.",
+      "choices": [
+        {
+          "label": "Auto",
+          "set": {
+            "detail/shadow_scale": "0"
+          }
+        },
+        {
+          "label": "As the Game",
+          "set": {
+            "detail/shadow_scale": "1"
+          }
+        },
+        {
+          "label": "2x",
+          "set": {
+            "detail/shadow_scale": "2"
+          }
+        },
+        {
+          "label": "4x",
+          "set": {
+            "detail/shadow_scale": "4"
+          }
+        }
+      ],
+      "defaults": {
+        "detail/shadow_scale": "0"
+      }
+    },
+    {
       "id": "smoke_scale",
       "label": "Smoke and Dust",
       "group": "Video",
