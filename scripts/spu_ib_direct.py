@@ -57,6 +57,8 @@ def patch_file(path, mode):
     text = path.read_text(encoding="utf-8", errors="replace")
     use_tbl = path.parent.name in W6_TABLE_IMAGES
     lines = text.split("\n")
+    if mode != "--restore" and "/* spu_w6_merge */" in text:
+        return 0, 0, 0      # this step ran before the merge; its copies of a block are not to be patched again
     if mode == "--restore":
         n = 0
         out = []

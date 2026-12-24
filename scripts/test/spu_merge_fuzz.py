@@ -24,15 +24,17 @@ L_MARK = "/* spu_selfloop begin */"
 
 # Of two NaNs x86 keeps the first operand, and which one that is is the compiler's choice. Random states are full of
 # them, so here every float result that is a NaN gets the same bits on both sides.
-FLOATS = ("fa", "fs", "fm", "fma", "fms", "fnms", "fi")
+FLOATS = ("fa", "fs", "fm", "fma", "fms", "fnms", "fi", "frds"); DOUBLES = ("dfa", "dfs", "dfm", "dfma", "dfms", "dfnms", "dfnma", "fesd")
 INCLUDE = '#include "../../runtime/spu/spu_helpers.h"'
 def one_nan(f):
     t = f.read_text(encoding="utf-8"); assert t.count(INCLUDE) == 1
-    t = re.sub(r"\bspu_(fa|fs|fm|fma|fms|fnms|fi)\(", r"cz_\1(", t)
+    t = re.sub(rf"\bspu_({'|'.join(FLOATS + DOUBLES)})\(", r"cz_\1(", t)
     for fn, un in (("w6_around", "w6_au"), ("spu_sl_round", "spu_sl_u")):
         t = re.sub(rf"(u128 {fn}\(__m256d v\) \{{ return ){un}\((.*?)\); \}}", rf"\1cz({un}(\2)); }}", t)
     w = "static __forceinline u128 cz(u128 v) { for (int i = 0; i < 4; i++) if ((v._u32[i] & 0x7FFFFFFFu) > 0x7F800000u) v._u32[i] = 0x7FC00000u; return v; }\n"
     w += "".join(f"#define cz_{x}(...) cz(spu_{x}(__VA_ARGS__))\n" for x in FLOATS)
+    w += "static __forceinline u128 czd(u128 v) { for (int i = 0; i < 4; i += 2) if ((v._u32[i] & 0x7FFFFFFFu) > 0x7FF00000u || ((v._u32[i] & 0x7FFFFFFFu) == 0x7FF00000u && v._u32[i + 1])) v._u32[i] = 0x7FF80000u, v._u32[i + 1] = 0; return v; }\n"
+    w += "".join(f"#define cz_{x}(...) czd(spu_{x}(__VA_ARGS__))\n" for x in DOUBLES)
     f.write_text(t.replace(INCLUDE, INCLUDE + "\n" + w), encoding="utf-8", newline="")
 
 def one(name, tmp):
