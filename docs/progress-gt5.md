@@ -1,5 +1,50 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-25, `feature/0.8.5-visuals`: wet roads had never shown the game's own reflection right. Fixed and seen on Route 7 (01.04).**
+
+- **Seen:** at night in the rain the wet road shone only in blotches on the left, cut off at a straight line; the road in the rear mirror had coloured specks. The same with ray tracing off, at 720p and with every upgrade off.
+- **Cause:** GT5 draws what the road reflects into a 256x128 picture (main view, `0x03FC0000`) and a 128x64 one (mirror, `0x057F0000`), with the smaller levels stacked under level 0 in the same surface. Our targets are therefore 256x256 and 128x128. The road reads the picture on unit 8, by the pixel's place on the screen and with a level bias for roughness. Units 0 to 3 have a scale and an origin a draw for such a case; units 4 to 15 have none and got the whole target as one level: the road read rows twice as far down, half of them empty or smaller levels.
+- **Fix (`RSX_PART_TEX`, 1; `0` as before; `rsx_part_tex.h`):** a texture on units 4 to 15 that is the upper part of a target of the same width gets a resource of its own with its own levels, copied when a draw reads it, once a frame and again when the target was drawn to since. `RSX_PART_TEX_LOG=1` names them. At Monza there is none, so nothing changes there.
+- **`RSX_RT_SUN_CRISP`** (1; `0` as before): away from a shadow's edge the smaller trace's own answer is used, not the filtered one. The filter spread a grey rim round trees and under cars. GPU time the same.
+- **Night tracks for tests:** `gt5boot` city tab (`-tab 2`), track 2 = Special Stage Route 7 (night, rain), 6 = Special Stage Route 5 (night, dry, tunnel).
+- **`RSX_RT_DRAWLOG=<frame>`** lists that frame's draws into small targets and every read of a target as a texture.
+- **Being tested:** at night a track has few shadow draws and ray tracing took it for a showroom: grey room light, no open sky, and a blue glare round the driving line. `RSX_RT_NIGHT_TRACK` (1; `0` as before) goes by the size of the scene; `RSX_RT_GLOW_KEEP` (1) adds no bounced light to what is near white for the scene. The latter alone did nothing at night, because it was only in the outdoor branch.
+
+**2026-12-25, `feature/0.8.5`: Monza +7.4% FPS with 12 threads, slowest 1% of frames 23.8 to 21.2 ms; nothing with 8. Measured, 3 runs a side.**
+
+| Monza, 20 cars, AI driver, unlocked, 01.04, no PGO | FPS of each run | mean | p99 ms | replay ms | CPU ms a frame |
+| --- | --- | ---: | ---: | ---: | ---: |
+| 12 threads, all three off (0.8.4) | 70.6, 71.9, 71.3 | 71.3 | 23.8 | 11.3 | 123.9 |
+| + car geometry early, pipeline memo | 75.1, 74.9, 75.2 | 75.0 | 23.4 | 11.8 | 124.7 |
+| + texture tables thread | 76.9, 75.6, 77.1 | 76.6 | 21.2 | 8.4 | 127.8 |
+| 8 threads (`GT5P_CPU_MASK=FF`), 0.8.4 | 57.3, 56.6, 58.9 | 57.6 | 27.2 | 10.9 | 129.1 |
+| + pipeline memo | 58.0, 56.8, 55.9 | 56.9 | 30.5 | 11.0 | 129.0 |
+| + texture tables thread | 55.8, 57.7, 56.2 | 56.6 | 28.4 | 7.8 | 130.5 |
+
+- Same exe, order rotated, race clock 0.98 to 1.0. The first reading of early car geometry (+15%, single runs) was too high: it is about +5%. With 8 threads the frame is CPU time divided by 8; only less work helps there.
+- **`RSX_PREDRAW_THREAD`** (1 with 10 or more logical CPUs, else 0): which picture each texture unit of each draw reads, and the uploads of textures that changed, are worked out on a thread of their own (`present-tables`) beside the draw loop instead of before it. The first version gained nothing: the loop stopped once a frame for 3 to 4 ms until the pass was through. Three causes, all gone:
+  - the reflection cube's look at its faces, once a frame, made both sides stand still although it changes nothing;
+  - the mid-frame submission waited for all uploads. Now the pass hands over those recorded so far and goes on in a second list (`RSX_PREDRAW_CUT=0`: as before);
+  - leaving a depth surface asked which one a texture reads. That is now worked out before the pass (`pre_scan_depth`); the frame's end compares, and `[predraw]` counts wrong ones: none so far.
+- **`RSX_PSO_FRAME_MEMO`** (1; `0` as before): a pipeline looked up once in a frame is found again by all of its inputs, not only the last draw's.
+- **The limit now** (12 threads, 13.1 ms a frame): the walker with its waits for car geometry, 11.6 ms; the CPU as a whole is at 128 ms of 157.
+
+**2026-12-25, `feature/0.8.5`: a rare freeze that is older than this version: the walker goes into a command block whose copy is not finished. Two fixes, one patch (`patches/incremental/walker-half-written-block.patch`). Offline test passes; NOT RUN in the game yet.**
+
+- **Seen:** `FIFO resync (stuck-get)`, then no picture for good, because the car geometry lanes wait for room in a ring the walker has left. Three logs: Monza with 8 logical CPUs and 0.8.4's settings (`perf-W6e-old-3`, 1 of 9 runs; word `34000A00`), and two of 2026-12-23 and 24 on the visuals branch (`27000200` while a race loaded, `37000A00` in the race). 1 in several hundred runs over all. #85 stopped at `2C000000`.
+- **Cause:** a job releases a block with one PUT that starts with the word the walker waits at. We copied it in order, so the walker, on another CPU, could follow the new head into last frame's words. All four stops are at `+0x44` or `+0x74` of a 128-byte line, behind a whole number of vector stores. It needs the copying thread to be stopped by Windows at that moment, or the walker to overtake it.
+- **Fix 1, the writer (`SPU_PUT_HEAD_LAST`, 1; `0` as before):** a PUT over `FFFFFFFF` or a JUMP writes its first 16 bytes last. `scripts/test/spu_put_head_last.py` runs the runtime's own function with a reader on another CPU: in order, 509 of 2.7 million blocks are read with old words; head last, none of 2.5 million.
+- **Fix 2, the walker (`GCM_STUCK_BAD_BRANCH=1`: as before):** a jump out of the map in an SPU list has been waited at for 50 ms since 0.3.1 (`GCM_BAD_BRANCH_RETRY_MS`), but the older rule for a walker that does not move counted these passes too and dropped the list after 8, about 8 ms. They no longer count, and the wait is 500 ms, as for a parked list.
+- **Log:** a list dropped for a word that makes no sense prints the last 64 words walked and those around it (`[FIFOSTEP]`, `[FIFODUMP]`, three times a run).
+
+**2026-12-25, `feature/0.8.5`: the freeze at race starts with early car geometry is explained and fixed. Offline test passes; NOT RUN in the game yet. `GT5P_CAR_GATE` and `GT5P_EARLY_GEOMETRY` are now on with 10 or more logical CPUs (`0`: as before).**
+
+- **Cause:** `cellSpurs_cur_tid_wid` looked up a thread's workload in a table by thread id modulo 4096. Two lanes on one entry read each other's workload. A lane of workload 0 that shared its entry with one of workload 4 was held by workload 4's gate: it took the list for finished, set the ready count to 0 and left with jobs waiting.
+- **Evidence:** the dumps of both frozen starts (`q12-ck-1`, `r5-guest-2`) have such a pair, lane 0 of workload 0 with a lane of workload 4. The two other stops on file, which had other causes, have none. Workload 0's list in both dumps stops in the middle of what is submitted every frame, with ready count 0. By chance alone 80 pairs of lanes share an entry in about 8% of starts; we saw 2 in 39.
+- **Fix:** the thread keeps its own workload (`SPURS_TID_WID=1`: the table, as before). `scripts/test/spurs_lane_wid.py` makes threads until two share an entry and runs the runtime's own code on both; the old way still shows the fault there.
+- **0.8.4 is not affected:** with the gate off only diagnostics ask.
+- **Corrects the entry below:** the job lists were not empty at the freeze, and the job is not `b01788E00` of workload 3 but `b01783080` of workload 0 (animation, `PDIMotion::CMotionEx`). `b01788E00` unpacks data.
+
 **2026-12-25, v0.8.4 built from `118ba13c`; release gate passed, virus scan failed; not published, waits for the user.**
 
 - ZIP 177,760,965 bytes, SHA-256 `bf12d8d8e19cebc0647da897618f0384b88318dca34a50a85edee4a7c2e5cc22`. Defender: nothing.

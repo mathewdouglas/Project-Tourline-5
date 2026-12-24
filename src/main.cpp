@@ -1043,6 +1043,12 @@ static void apply_env_defaults()
         {"RSX_ASYNC_PREP_CPUS",  prep_hex,           gt5 && ncpu >= 10 && prep_hex[0] != '\0'},
         {"GT5P_WALKER_CPUS",     walker_hex,         gt5 && ncpu >= 10 && walker_hex[0] != '\0'},
         {"GT5P_W6_SPLIT",        "3",                gt5 && ncpu >= 6},
+        /* Car geometry as soon as it is safe, and before the frame wait; the replay's texture tables on
+         * a thread of their own. Monza, 12 threads, 3 runs a side: 71.3 -> 75.0 -> 76.6 FPS and the
+         * slowest 1% of frames 23.8 -> 23.4 -> 21.2 ms. With 8 threads the CPU is full: nothing. */
+        {"GT5P_CAR_GATE",        "1",                gt5 && ncpu >= 10},
+        {"GT5P_EARLY_GEOMETRY",  "1",                gt5 && ncpu >= 10},
+        {"RSX_PREDRAW_THREAD",   "1",                gt5 && ncpu >= 10},
         /* SPU lanes, the walker and replay may run on the guest PPU threads' two cores.
          * Kept off them (=1), those four logical CPUs sat about 90% idle while the frame's SPU
          * chain queued for the rest: crowded Monza, 4 cores / 8 threads 43 -> 60 FPS

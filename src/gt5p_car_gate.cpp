@@ -12,7 +12,7 @@
  * above it look like the end of the list, and at the counter's zero everything is as it always was.
  * The entries keep their order.
  *
- * GT5P_CAR_GATE=1 turns it on (off by default while it is being tested).
+ * GT5P_CAR_GATE=1 turns it on (the default with 10 or more logical CPUs); 0: as on a PS3.
  *
  * GT5P_CAR_GATE_CHECK=1: what a job that starts right after it was put in the list would have found.
  *   For every job of workload 4: when its entry was written, whether the command slot it fills held

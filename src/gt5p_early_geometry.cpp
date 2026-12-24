@@ -14,7 +14,7 @@
  * Each half also has four labels of its own, while the rings are shared: a frame would not see what the
  * one before still needs. The second half gets the first one's labels.
  *
- * GT5P_EARLY_GEOMETRY=1 turns it on. Off (the default): they start after the wait, as on a PS3.
+ * GT5P_EARLY_GEOMETRY=1 turns it on (the default with 10 or more logical CPUs). 0: they start after the wait, as on a PS3.
  * GT5P_EARLY_GEOMETRY_LOG=1: every 5 s how often and how much earlier.
  * GT5P_EARLY_GEOMETRY_CHECK=1: record what the jobs of both workloads write. Every 5 s: how much of
  *   what was written before the frame before was drawn lies where that frame's own jobs wrote (it
