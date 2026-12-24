@@ -465,6 +465,7 @@ add_executable(gt5p
     src/gt5p_guest_timing.cpp
     src/gt5p_early_geometry.cpp
     src/gt5p_car_gate.cpp
+    src/gt5p_done_watch.cpp
     src/gt5p_unpark.cpp
     src/gt5p_controls.cpp
     src/gt5p_cockpit_fov.cpp

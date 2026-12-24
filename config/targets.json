@@ -97,7 +97,7 @@
     "spu_audio_round_zero_calls": [["j9804ABA8", "0x4E8", 5]],
     "spu_registry": "src/gen/spu_workloads_bcus98114_v104.c",
     "script_error_func": "0x00B3FE1C",
-    "ppu_native_hooks": [["0x00D42090", "gt5p_ppu_memmove"], ["0x00A15554", "gt5p_reflect_face"], ["0x00D16324", "gt5p_car_workers"], ["0x00D19068", "gt5p_car_workers"], ["0x00D318B4", "gt5p_geo_before_wait"], ["0x00D189F8", "gt5p_geo_start"], ["0x00D18894", "gt5p_car_gate_half"], ["0x00D15FE4", "gt5p_car_gate_clear"], ["0x00D1AAC0", "gt5p_car_gate_cleared"], ["0x00D2EA50", "gt5p_geo_label"], ["0x00D15EA4", "gt5p_geo_rings"], ["0x00D15F80", "gt5p_car_gate_wait"]],
+    "ppu_native_hooks": [["0x00D42090", "gt5p_ppu_memmove"], ["0x00A15554", "gt5p_reflect_face"], ["0x00D16324", "gt5p_car_workers"], ["0x00D19068", "gt5p_car_workers"], ["0x00D318B4", "gt5p_geo_before_wait"], ["0x00D189F8", "gt5p_geo_start"], ["0x00D18894", "gt5p_car_gate_half"], ["0x00D15FE4", "gt5p_car_gate_clear"], ["0x00D1AAC0", "gt5p_car_gate_cleared"], ["0x00D2EA50", "gt5p_geo_label"], ["0x00D15EA4", "gt5p_geo_rings"], ["0x00D15F80", "gt5p_car_gate_wait"], ["0x00A85758", "gt5p_done_submit"], ["0x00A7F82C", "gt5p_done_poll"]],
     "early_geometry": ["0x009AE514", "0x009AE624", "0x009AC0CC", "0x00D189F8", "0x00D18A90", "0x00D18924"],
     "guest_timing": ["0x019B950C", "0x00D669EC", "0x009C7C4C", "0x009C79EC", "0x0006C98C", "0x00087DB8", "0x00087BE0", "0x00087AF4", "0x00086368", "0x000877D4", "0x00089348", "0x0006CA74", "0x00088438", "0x00088228", "0x0195870C",
       "0x005B8EAC", "0x00185E20", "0x0061000C", "0x006622BC", "0x006E42E8", "0x0067A674", "0x006B2730", "0x0", "0x2B0", "0x0186D3C0"],
