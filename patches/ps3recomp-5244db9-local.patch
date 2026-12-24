@@ -522,19 +522,94 @@ index 0000000..4911eb9
 +}
 +#endif
 +#endif
+diff --git a/libs/audio/audio_conceal.h b/libs/audio/audio_conceal.h
+new file mode 100644
+index 0000000..a46f35f
+--- /dev/null
++++ b/libs/audio/audio_conceal.h
+@@ -0,0 +1,67 @@
++/* audio_conceal.h -- a gap in a sound port is faded over instead of cut (AUDIO_CONCEAL, on; 0 = silence, as before).
++ *
++ * When the game's sound jobs are late the mixer finds no block and played silence, with a hard edge, heard as a
++ * click, on both sides. The gap is filled with the last block played, backwards, forwards, backwards, forwards, so
++ * it carries on from the very sample the sound stopped at, fading out over those four blocks (21 ms). The first
++ * block after it fades in over 2.7 ms while the rest of the fill goes out. A sound that begins softly by itself
++ * after a silence is left alone, and so is every block that has a sounding one before it.
++ *
++ * The fill and the joins follow gt5-recomp (MIT, third_party_notices/gt5-recomp-LICENSE.txt); here they work on
++ * each port, before the ports are mixed. Test: scripts/test/audio_conceal.py. */
++#ifndef AUDIO_CONCEAL_H
++#define AUDIO_CONCEAL_H
++#include <math.h>
++#include <string.h>
++
++#define AC_N    256u           /* frames a block */
++#define AC_FILL (4u * AC_N)
++#define AC_JOIN 128u
++
++typedef struct {
++    float last[AC_N * 8];
++    unsigned ch;               /* channels of last; 0: nothing played yet */
++    unsigned pos;              /* frames of the fill played */
++    int gap;                   /* the block before this one was a gap */
++    unsigned long long gaps;   /* gaps that began */
++} AudioConceal;
++
++static inline float ac_fill(const AudioConceal* a, unsigned t, unsigned k)
++{
++    if (t >= AC_FILL) return 0.0f;
++    const unsigned i = t % AC_N, f = (t / AC_N) & 1u ? i : AC_N - 1u - i;
++    return a->last[f * a->ch + k] * (0.5f + 0.5f * cosf(3.14159265f * (float)t / (float)AC_FILL));
++}
++
++/* mix: this block of the port, ch channels a frame, all zero when there was none. */
++static inline void audio_conceal(AudioConceal* a, float* mix, unsigned ch)
++{
++    int empty = 1;
++    for (unsigned i = 0; i < AC_N * ch && empty; i++) empty = mix[i] == 0.0f;
++    if (a->ch != ch) { a->ch = 0; a->gap = 0; a->pos = 0; }
++    if (empty) {
++        if (!a->ch) return;
++        if (!a->gap) { a->gap = 1; a->pos = 0; a->gaps++; }
++        if (a->pos >= AC_FILL) return;
++        for (unsigned f = 0; f < AC_N; f++, a->pos++)
++            for (unsigned k = 0; k < ch; k++) mix[f * ch + k] = ac_fill(a, a->pos, k);
++        return;
++    }
++    float next[AC_JOIN * 8];
++    const int join = a->gap;
++    if (join) {
++        float most = 0.0f;
++        for (unsigned k = 0; k < ch; k++) { const float v = fabsf(mix[k]); if (v > most) most = v; }
++        memcpy(next, mix, AC_JOIN * ch * sizeof(float));
++        if (a->pos < AC_FILL || most >= 1.0f / 512.0f)
++            for (unsigned f = 0; f < AC_JOIN; f++) {
++                const float g = 0.5f - 0.5f * cosf(3.14159265f * ((float)f + 0.5f) / (float)AC_JOIN);
++                for (unsigned k = 0; k < ch; k++)
++                    next[f * ch + k] = mix[f * ch + k] * g + ac_fill(a, a->pos + f, k) * (1.0f - g);
++            }
++        memcpy(mix, next, AC_JOIN * ch * sizeof(float));
++        a->gap = 0; a->pos = 0;
++    }
++    memcpy(a->last, mix, AC_N * ch * sizeof(float));
++    a->ch = ch;
++}
++#endif
 diff --git a/libs/audio/cellAudio.c b/libs/audio/cellAudio.c
-index b51fb7c..042753a 100644
+index b51fb7c..e80538b 100644
 --- a/libs/audio/cellAudio.c
 +++ b/libs/audio/cellAudio.c
-@@ -15,6 +15,7 @@
+@@ -14,7 +14,9 @@
+ 
  #include "../../runtime/memory/vm.h"   /* vm_commit */
  #include "cellAudio.h"
++#include "audio_conceal.h"
  #include "../../runtime/ppu/ppu_memory.h"   /* vm_base, vm_read64, vm_write32 */
 +#include "../../runtime/ppu/ppu_context.h"  /* g_active_ctx: float arguments (f1) */
  #include <stdio.h>
  #include <string.h>
  #include <stdlib.h>
-@@ -73,12 +74,16 @@ extern uint32_t sys_event_queue_create_direct(uint64_t key, int32_t size);
+@@ -73,12 +75,16 @@ extern uint32_t sys_event_queue_create_direct(uint64_t key, int32_t size);
    DEFINE_AUDIO_GUID(ps3r_IID_IMMDeviceEnumerator,  0xA95664D2,0x9614,0x4F35,0xA7,0x46,0xDE,0x8D,0xB6,0x36,0x17,0xE6);
    DEFINE_AUDIO_GUID(ps3r_IID_IAudioClient,         0x1CB9AD4C,0xDBFA,0x4c32,0xB1,0x78,0xC2,0xF5,0x68,0xA7,0x03,0xB2);
    DEFINE_AUDIO_GUID(ps3r_IID_IAudioRenderClient,   0xF294ACFC,0x3146,0x4483,0xA7,0xBF,0xAD,0xDC,0xA7,0xC2,0x60,0xE2);
@@ -551,7 +626,7 @@ index b51fb7c..042753a 100644
  #endif
  
  #if AUDIO_BACKEND_SDL2
-@@ -154,7 +159,61 @@ static int           s_mix_thread_live = 0;
+@@ -154,7 +160,61 @@ static int           s_mix_thread_live = 0;
  static mutex_t       s_audio_mutex;
  
  /* Output mix buffer (stereo, one block worth) */
@@ -614,7 +689,7 @@ index b51fb7c..042753a 100644
  
  /* ---------------------------------------------------------------------------
   * Host audio output backend
-@@ -233,43 +292,61 @@ static IAudioClient*        s_wasapi_client = NULL;
+@@ -233,43 +293,61 @@ static IAudioClient*        s_wasapi_client = NULL;
  static IAudioRenderClient*  s_wasapi_render = NULL;
  static HANDLE               s_wasapi_event  = NULL;
  static UINT32               s_wasapi_buf_frames = 0;
@@ -702,7 +777,7 @@ index b51fb7c..042753a 100644
      wfx.wFormatTag      = WAVE_FORMAT_IEEE_FLOAT;
      wfx.nChannels       = 2;
      wfx.nSamplesPerSec  = CELL_AUDIO_SAMPLE_RATE;
-@@ -277,68 +354,211 @@ static int audio_backend_init(void)
+@@ -277,68 +355,211 @@ static int audio_backend_init(void)
      wfx.nBlockAlign     = wfx.nChannels * (wfx.wBitsPerSample / 8);
      wfx.nAvgBytesPerSec = wfx.nSamplesPerSec * wfx.nBlockAlign;
      wfx.cbSize          = 0;
@@ -941,7 +1016,7 @@ index b51fb7c..042753a 100644
      }
  }
  
-@@ -347,7 +567,8 @@ static void audio_backend_submit(const float* stereo_samples, u32 num_samples)
+@@ -347,7 +568,8 @@ static void audio_backend_submit(const float* stereo_samples, u32 num_samples)
      if (!s_wasapi_render) return;
  
      UINT32 padding = 0;
@@ -951,7 +1026,7 @@ index b51fb7c..042753a 100644
  
      UINT32 available = s_wasapi_buf_frames - padding;
      if (num_samples > available) {
-@@ -357,11 +578,12 @@ static void audio_backend_submit(const float* stereo_samples, u32 num_samples)
+@@ -357,11 +579,12 @@ static void audio_backend_submit(const float* stereo_samples, u32 num_samples)
      if (num_samples == 0) return;
  
      BYTE* buf = NULL;
@@ -967,7 +1042,7 @@ index b51fb7c..042753a 100644
  }
  
  /* Frames the device can take right now; -1 with no device open. */
-@@ -371,10 +593,7 @@ static int audio_backend_room(void)
+@@ -371,10 +594,7 @@ static int audio_backend_room(void)
      UINT32 padding = 0;
      const HRESULT hr = s_wasapi_client->lpVtbl->GetCurrentPadding(s_wasapi_client, &padding);
      if (FAILED(hr)) {
@@ -979,7 +1054,7 @@ index b51fb7c..042753a 100644
          return -1;
      }
      return (int)(s_wasapi_buf_frames - padding);
-@@ -403,20 +622,40 @@ static inline float ld_be_f32(const float* p)
+@@ -403,20 +623,40 @@ static inline float ld_be_f32(const float* p)
      u32 v;
      memcpy(&v, p, 4);
      v = (v >> 24) | ((v >> 8) & 0xFF00u) | ((v << 8) & 0xFF0000u) | (v << 24);
@@ -1020,7 +1095,7 @@ index b51fb7c..042753a 100644
          /* Diagnostic: a port that HOLDS PCM but was never started is inaudible
           * by design -- flag it once so "no PortStart" vs "no data" is decidable
           * from the log (LBP's Bink movie audio port sat exactly there). */
-@@ -444,9 +683,75 @@ static void audio_mix_one_block(void)
+@@ -444,9 +684,75 @@ static void audio_mix_one_block(void)
          if (level > 1.0f) level = 1.0f;
  
          /* Read one block at the current read_index */
@@ -1097,7 +1172,7 @@ index b51fb7c..042753a 100644
  
          /* AUDIO_PEAK diag: which blocks of this port's WHOLE ring hold data,
           * vs which block the read cursor is on -- distinguishes "writer never
-@@ -467,7 +772,44 @@ static void audio_mix_one_block(void)
+@@ -467,7 +773,44 @@ static void audio_mix_one_block(void)
                          p, (unsigned long long)port->read_index, block_idx, map);
              } } }
  
@@ -1143,7 +1218,7 @@ index b51fb7c..042753a 100644
              float left, right;
              if (nch >= 2) {
                  left  = ld_be_f32(&src[s * nch + 0]) * level;
-@@ -489,14 +831,21 @@ static void audio_mix_one_block(void)
+@@ -489,14 +832,25 @@ static void audio_mix_one_block(void)
                  right += center + lfe + rr + sr;
              }
  
@@ -1156,9 +1231,13 @@ index b51fb7c..042753a 100644
 +        /* An invalid block can contain clipped/oscillating finite garbage too.
 +         * Discard that port's entire block, while consuming it normally and
 +         * retaining healthy ports such as movie audio. */
-+        if (!audio_scrub_enabled() || !(s_input_nan[p] || s_input_inf[p]))
-+            for (u32 s = 0; s < CELL_AUDIO_BLOCK_SAMPLES * och; s++)
-+                s_mix_buffer[s] += port_mix[s];
++        if (audio_scrub_enabled() && (s_input_nan[p] || s_input_inf[p])) memset(port_mix, 0, sizeof port_mix);
++        /* AUDIO_CONCEAL (on): a missing block fades out and in again instead of cutting (audio_conceal.h). */
++        { static int cc = -1; static AudioConceal ac[CELL_AUDIO_PORT_MAX];
++          if (cc < 0) { const char* e = getenv("AUDIO_CONCEAL"); cc = !(e && e[0] == '0'); }
++          if (cc) audio_conceal(&ac[p], port_mix, och); }
++        for (u32 s = 0; s < CELL_AUDIO_BLOCK_SAMPLES * och; s++)
++            s_mix_buffer[s] += port_mix[s];
 +
          /* Firmware clears a ring-buffer block after consuming it. Besides
           * preventing stale PCM from replaying when a producer stalls, the
@@ -1168,7 +1247,7 @@ index b51fb7c..042753a 100644
  
          /* Keep the monotonic counter for tags/timestamps, but publish the
           * ring slot to the guest. SurMixer multiplies this value by the block
-@@ -509,7 +858,7 @@ static void audio_mix_one_block(void)
+@@ -509,7 +863,7 @@ static void audio_mix_one_block(void)
      mutex_unlock(&s_audio_mutex);
  
      /* Clip to [-1.0, 1.0] */
@@ -1177,7 +1256,7 @@ index b51fb7c..042753a 100644
          if (s_mix_buffer[i] > 1.0f) s_mix_buffer[i] = 1.0f;
          if (s_mix_buffer[i] < -1.0f) s_mix_buffer[i] = -1.0f;
      }
-@@ -535,10 +884,35 @@ static void audio_notify_event_queues(void)
+@@ -535,10 +889,35 @@ static void audio_notify_event_queues(void)
  }
  
  #ifdef _WIN32
@@ -1213,7 +1292,7 @@ index b51fb7c..042753a 100644
  
      /* Pace to the device clock. The PS3 consumes one block every 5.33 ms;
       * the old Sleep(2)/Sleep(5) loop keyed on a queue depth the 1056-frame
-@@ -549,7 +923,42 @@ static unsigned __stdcall audio_mix_thread_func(void* arg)
+@@ -549,7 +928,42 @@ static unsigned __stdcall audio_mix_thread_func(void* arg)
      LARGE_INTEGER qf, q0; QueryPerformanceFrequency(&qf); QueryPerformanceCounter(&q0);
      unsigned long long blocks = 0;
      while (s_mix_thread_running) {
@@ -1256,7 +1335,7 @@ index b51fb7c..042753a 100644
          if (room >= 0 && room < CELL_AUDIO_BLOCK_SAMPLES) { audio_backend_wait(); continue; }
          if (room < 0) {
              LARGE_INTEGER now; QueryPerformanceCounter(&now);
-@@ -562,30 +971,109 @@ static unsigned __stdcall audio_mix_thread_func(void* arg)
+@@ -562,30 +976,109 @@ static unsigned __stdcall audio_mix_thread_func(void* arg)
                  q0.QuadPart = now.QuadPart -
                      (long long)(blocks * CELL_AUDIO_BLOCK_SAMPLES * qf.QuadPart / CELL_AUDIO_SAMPLE_RATE);
          }
@@ -1375,7 +1454,7 @@ index b51fb7c..042753a 100644
                  fprintf(stderr, "[audio-rate] %.1f blocks/s (real time 187.5), silent %.1f%%, dropped %.0f frames/s, device buf %u%c",
                          n * 1000.0 / (now - t0), n ? 100.0 * z / n : 0.0, (g_audio_dropped - d0) * 1000.0 / (now - t0),
                  #if AUDIO_BACKEND_WASAPI
-@@ -593,12 +1081,18 @@ static unsigned __stdcall audio_mix_thread_func(void* arg)
+@@ -593,12 +1086,18 @@ static unsigned __stdcall audio_mix_thread_func(void* arg)
  #else
                          0u, 10);
  #endif
@@ -1395,7 +1474,7 @@ index b51fb7c..042753a 100644
      printf("[cellAudio] Mixing thread stopped\n");
      return 0;
  }
-@@ -693,10 +1187,12 @@ s32 cellAudioInit(void)
+@@ -693,10 +1192,12 @@ s32 cellAudioInit(void)
      memset(s_notify_queues, 0, sizeof(s_notify_queues));
      mutex_init(&s_audio_mutex);
  
@@ -1408,7 +1487,7 @@ index b51fb7c..042753a 100644
  
  
  #ifdef _WIN32
-@@ -724,7 +1220,9 @@ s32 cellAudioQuit(void)
+@@ -724,7 +1225,9 @@ s32 cellAudioQuit(void)
          return CELL_AUDIO_ERROR_NOT_INIT;
  
      audio_stop_mix_thread();
@@ -1418,7 +1497,7 @@ index b51fb7c..042753a 100644
  
      /* Port buffers live in the guest vm_base arena (bump-allocated, not host
       * malloc) -- just drop the references; never free() them. */
-@@ -888,6 +1386,26 @@ s32 cellAudioPortStop(u32 portNum)
+@@ -888,6 +1391,26 @@ s32 cellAudioPortStop(u32 portNum)
      return CELL_OK;
  }
  
@@ -1445,7 +1524,7 @@ index b51fb7c..042753a 100644
  s32 cellAudioGetPortBlockTag(u32 portNum, u64 blockNo, u64* tag)
  {
      uint32_t tag_ea = (uint32_t)(uintptr_t)tag;
-@@ -1074,7 +1592,7 @@ s32 cellAudioGetPortConfig(u32 portNum, CellAudioPortConfig* config)
+@@ -1074,7 +1597,7 @@ s32 cellAudioGetPortConfig(u32 portNum, CellAudioPortConfig* config)
      vm_write32(cfg + 24, port->buf_size);                                   /* portSize */
      vm_write32(cfg + 28, (u32)port->port_addr);                             /* portAddr */
  

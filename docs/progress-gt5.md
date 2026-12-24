@@ -1,5 +1,13 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-24, `feature/0.8.3`: a gap in the sound is faded over (`AUDIO_CONCEAL`, 1; 0 as before). Offline test passes; NOT BUILT and not heard in the game yet.**
+
+- When a sound port has no block ready, the mixer played silence with a hard edge on both sides, heard as a click. The last block now plays on backwards and forwards for four blocks (21 ms), fading out, and the next one fades in over 2.7 ms (`libs/audio/audio_conceal.h`, per port, before mixing). Sound without gaps is bit for bit the same.
+- This hides the edges only. How often gaps happen, and the jitter buffer's 8 blocks before it starts again, are unchanged. A sound the game cuts off hard is faded the same way.
+- `AUDIO_GAPDBG` and the silent share of `AUDIO_RATE` see the filled mix: set `AUDIO_CONCEAL=0` when measuring gaps with them. The underrun count is not affected.
+- The fill and the joins follow gt5-recomp (MIT). Its longer lead when gaps repeat (`AUDIO_LEAD_ADAPT`) is not taken: our device buffer and jitter buffer work differently.
+- **Test:** `scripts/test/audio_conceal.py`: gaps of 1 to 29 blocks in tones at full jump 0.5: largest step now 0.018, the tone's own. **To check in the game:** a race on few CPUs, menu sounds and movie ends by ear.
+
 **2026-12-24, `feature/0.8.3`: sharper shadows, and a family of materials without a shadow test. Both pass their drawing tests; NOT BUILT, NOT SEEN IN THE GAME and not measured yet.**
 
 - **Shadow maps above the game's size (`RSX_SHADOW_SCALE`; unset: 2 with a video memory budget of 5 GB or more, else 1; 1 as before; 2 or 4).** The sun's map is 1024x2048 in three parts. A map is told by its use: drawn by a depth-only pass and read by a depth-format unit in the same frame, eight frames running (`libs/video/rsx_shadow_scale.h`). It changes size only in the batch that starts to draw it again, so a map drawn once and kept is never lost. 24 MB more at 2x, about 120 MB at 4x. If a pass that does not fit draws at that address, the map goes back to the game's size for 600 frames (`[scale]` line).
