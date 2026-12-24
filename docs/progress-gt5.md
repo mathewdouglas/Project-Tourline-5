@@ -1,5 +1,16 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-25, `feature/0.8.4`: car geometry as soon as it is safe, and before the frame wait: about +15% FPS at Monza with 12 threads, nothing with 8. OFF by default: two race starts froze and the cause is not known.**
+
+- **What it does.** `GT5P_CAR_GATE=1`: a car geometry job (W4) starts once every scene and feeder job (W6, W5) that ran when its entry was written is done, instead of when the last job of the frame is. `GT5P_EARLY_GEOMETRY=1`: the jobs of the next frame start before the frame thread waits for the picture before. The four vertex rings go on where the frame before stopped, and both halves use one set of labels. `0` or unset: the game's own order.
+- **Checked while running** (`GT5P_CAR_GATE_CHECK=1`): no job read anything that was written after it began. The early start works in about 95% of the frames, 2 to 3 ms earlier.
+- **Speed** (Monza, 20 cars, AI driver, 1 run per side, builds without PGO, so this is a first reading, not a result): 12 threads 63.7 to 73.3 FPS; 8 threads (`GT5P_CPU_MASK=FF`) 56.2 to 56.0. With 8 threads the CPU is full: about 130 ms of work per frame, 73 of it in the SPU lanes. The race clock stays at 0.998.
+- **The freeze:** 2 in about 28 race starts with the switches on, none seen without. The frame thread asks `0x00A7F82C` for ever whether one picture job of workload 3 (`b01788E00`) is done; its word stays 0 and every job list is empty. `GT5P_DONE_WATCH=1` (off) keeps the submits and the SPU writes over that word and prints them when the wait passes 300 ms. An earlier freeze had another cause (a start before the list was full) and is fixed: `gt5p_car_gate_wait`.
+- **02.11 starts these jobs early by itself.** Its frame loop (`0x0085D638`) does what `GT5P_EARLY_GEOMETRY` does for 01.04, so that switch has no addresses there. The gate has: `config/targets.json`.
+- **No gain, measured** (2 runs a side, all 70 to 75 FPS): `PS3_PPU_PRIO_LOW=highest`, `RSX_ASYNC_PREP_PRIO=highest`, `RSX_ASYNC_PREP_CPUS=7FF`. The values stay as switches, the defaults do not change.
+- **`GCM_PUT_WAKE`** (1; `0` as before): the walker, asleep because the game had sent nothing, is woken when the game sends something instead of by its timer. No FPS gain (73.3 against 73.3); it stays because the recording showed up to 1.7 ms of such sleep a frame. `GCM_PARK_RECHECK` (1; `0` as before): it looks once more before it sleeps.
+- **What limits it now** (recording, 13.7 ms a frame): replay 11.5 ms, prep 9.5 ms, walker 9.7 ms, lanes 73 ms over 6 to 7 CPUs. No single one is far ahead any more.
+
 **2026-12-24, `feature/0.8.4`: the limit on held textures never worked with `RSX_TEX_LRU` (the default). Repaired; a player's picture and memory use stay as they are. Offline test passes; NOT RUN in the game yet.**
 
 - **Fault:** the oldest unused texture is replaced first, and a slot that never held one counted as the oldest. So the renderer filled all 2,048 slots instead of stopping at `RSX_TEX_SLOTS_SOFT` (1024), and went on filling them when video memory was short (`RSX_VRAM_BUDGET=1`).
