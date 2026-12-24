@@ -694,7 +694,8 @@ static AVX int cull(uint8_t* ls, uint32_t base, const Batch* b)
                    (int8_t)view[1] > 0 ? 0x80000000u : 0,
                    0,
                    view[0] ? ~0u : ~1u,
-                   (int8_t)view[2] > 0 ? ~0u : 0};
+                   (int8_t)view[2] > 0 ? ~0u : 0,
+                   g_gt5p_keep_small};
     int kept = nc_decide(ls, b->list, b->scratch, b->nt, b->nv, &k, keep, fma, view[0] ? ls + 0x10d40 : NULL,
                          projected);
     if (kept < 0) return 0;

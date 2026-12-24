@@ -9,7 +9,15 @@ typedef struct {
     int two_sided;          /* r10 == 16 */
     uint32_t cover_mask;    /* r58 */
     uint32_t near_off;      /* r50: ~0 = no near-plane test */
+    int keep_small;         /* not the game's: g_gt5p_keep_small */
 } nc_consts;
+
+/* The game drops triangles that hit no sample of a 1280x720 picture. Drawn
+ * larger, those triangles do hit pixels, and the car bodies showed dots along
+ * their gaps. Set while the picture is finer than the game's (gt5p_present.cpp,
+ * GT5P_KEEP_SMALL_TRIS=0: never): such triangles stay. The other tests (facing
+ * away, out of view, no area) are as before. 0 is bit-exact with the game. */
+__declspec(selectany) volatile int g_gt5p_keep_small = 0;
 
 #ifndef NC_DOUBLE_ONLY
 /* One worker's projection cache. A batch can pass the host-order lines directly
@@ -221,6 +229,7 @@ static int nc_decide(const uint8_t* ls, uint32_t list, uint32_t scratch, uint32_
             }
             cover = _mm256_loadu_si256((const __m256i*)hit);
         }
+        if (k->keep_small) cover = _mm256_set1_epi32(-1);
         const __m256i top = _mm256_set1_epi32((int)0xFF000000u);
         const __m256i nA = _mm256_cmpeq_epi32(_mm256_and_si256(An, top), top), nB = _mm256_cmpeq_epi32(_mm256_and_si256(Bn, top), top);
         const __m256i nC = _mm256_cmpeq_epi32(_mm256_and_si256(Cn, top), top);

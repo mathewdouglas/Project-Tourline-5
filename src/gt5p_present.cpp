@@ -171,6 +171,8 @@ unsigned rsx_d3d12_backend_failure(void);
 unsigned long long rsx_d3d12_backend_present_count(void);
 int rsx_d3d12_backend_present_suspended(void);
 int  rsx_d3d12_backend_pump_messages(void);
+int  rsx_d3d12_finer_than_game(void);
+extern volatile int g_gt5p_keep_small;   /* gt5p_native_cull_kernel.h */
 void cellGcmTickVBlank(void);
 void cellGcmTickFlip(void);
 void cellGcm_rsx_process_fifo(void);
@@ -256,7 +258,13 @@ static int backend_init(const char* title)
 static void backend_present(void)
 {
     if (s_rsx_live) rsx_live_draw_present(cellGcmGetCurrentDisplayBufferId());
-    else            rsx_d3d12_backend_present();
+    else {
+        rsx_d3d12_backend_present();
+        /* GT5P_KEEP_SMALL_TRIS (1; 0 as the game does): the car jobs keep triangles too small
+         * for a 720p pixel while the picture is finer than that. */
+        static const bool keep = [] { const char* e = getenv("GT5P_KEEP_SMALL_TRIS"); return !e || strcmp(e, "0"); }();
+        g_gt5p_keep_small = keep && rsx_d3d12_finer_than_game();
+    }
 }
 
 static int backend_pump(void)

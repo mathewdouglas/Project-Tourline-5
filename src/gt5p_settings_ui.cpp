@@ -3416,9 +3416,15 @@ DWORD WINAPI ui_thread(LPVOID)
                     { "frame generation", rsx_d3d12_set_fg_mode, 1 }, { "frame generation", rsx_d3d12_set_fg_mode, 0 },
                     { "ray tracing", rsx_d3d12_set_rt, 3 },           { "upscaling", rsx_d3d12_set_dlss_mode, 0 },
                     { "ray tracing", rsx_d3d12_set_rt, 0 },           { "resolution", rsx_d3d12_set_resolution, 720 } };
-                const auto& c = seq[step++ % (sizeof seq / sizeof seq[0])];
+                /* GT5P_LIVE_TEST_AA=<mode>: only this, once: the upscaler's mode (0..6). */
+                const char* aa = getenv("GT5P_LIVE_TEST_AA");
+                const auto c = aa && *aa ? std::remove_cv_t<std::remove_reference_t<decltype(seq[0])>>{
+                                               "upscaling", rsx_d3d12_set_dlss_mode, atoi(aa) }
+                                         : seq[step % (sizeof seq / sizeof seq[0])];
+                step++;
                 fprintf(stderr, "[live-test] %d: %s -> %d\n", step, c.what, c.v);
                 c.set(c.v);
+                if (aa && *aa) every = 0;
                 next = t + (ULONGLONG)every * 1000;
             }
         }

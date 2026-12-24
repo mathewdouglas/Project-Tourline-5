@@ -568,6 +568,7 @@ static int nc_try_cull(spu_context* ctx, int fused, int coverage, const nc_proje
     u = ctx->gpr[14]._u32[0]; memcpy(&k.ylim, &u, 4);
     k.flip = ctx->gpr[36]._u32[0]; k.two_sided = ctx->gpr[10]._u32[0] == 16u;
     k.cover_mask = ctx->gpr[58]._u32[0]; k.near_off = ctx->gpr[50]._u32[0];
+    k.keep_small = g_gt5p_keep_small;
     if (coverage) {
         const unsigned constants[] = {5, 6, 34, 55, 14};
         for (unsigned i = 0; i < sizeof constants / sizeof *constants; i++)

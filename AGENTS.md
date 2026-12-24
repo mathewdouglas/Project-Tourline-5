@@ -249,6 +249,8 @@ The source decides, not this table. Port defaults are the `defaults[]` table in
 | `RSX_DISPLAY_LOCK` | 1: the 59.94 Hz clock follows a monitor of about 60 Hz or a multiple (vsync on, no frame generation, no variable refresh); 2 also logs |
 | `RSX_SHADOW_SCALE` | Automatic: shadow maps at 2x with a video memory budget of 5 GB or more. `1`: the game's size |
 | `RSX_SCENE_COPY` | 1: the game's copy of its 3D picture reads every column (it stretched 1280 of them); `0` only with DLSS or FSR |
+| `RSX_LIVE_MIP_BIAS`, `RSX_GAME_LOD_BIAS` | 1: texture sharpness follows the upscaler mode live, and the game's own request for finer mips. `RSX_MIP_BIAS_EXTRA` (0, user's decision) adds a level |
+| `GT5P_KEEP_SMALL_TRIS` | 1: car triangles too small for a 720p pixel stay when the picture is finer |
 | `RSX_CUBE_RT_SLOTS` | 16 cubes made from the game's targets; 4 as before |
 | `GT5P_GUEST_EH_LOG` | On: logs guest exceptions (2.11) |
 

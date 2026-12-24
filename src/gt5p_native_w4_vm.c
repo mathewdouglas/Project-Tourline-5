@@ -1386,6 +1386,7 @@ uint64_t g_w4_nat_op_cyc[48];
 uint32_t g_w4_nat_op_cnt[48];
 #endif
 
+extern volatile int g_gt5p_keep_small;   /* gt5p_native_cull_kernel.h */
 /* GT5P_W4_TRI_CULL=0: leave op 0x25 out. It only shortens the index list (triangles facing away
  * or out of view), which the GPU rejects by itself; the game's own programs without 0x25 publish
  * the same way. Default 1: as the game does. */
@@ -1500,6 +1501,9 @@ int gt5p_native_w4_vm(spu_context* ctx) {
         case 0x25:
             if (!w4_tri_cull_on()) break;
             if (gt5p_w4_op_25_cull(ctx, w4_ctx)) { if (st) _InterlockedIncrement64(&s_op_nat_hit[0x25]); }
+            /* What our own cull does not know (the menus' antialiasing patterns) would run the
+             * game's, which drops the small triangles: leave the step out, as above. */
+            else if (g_gt5p_keep_small) { if (st) _InterlockedIncrement64(&s_op_nat_fb[0x25]); }
             else { if (st) _InterlockedIncrement64(&s_op_nat_fb[0x25]); w4_call_lifted(ctx, w4_ctx, pc, W4_SPU_FN(00007B08)); }
             break;
         case 0x2A:
