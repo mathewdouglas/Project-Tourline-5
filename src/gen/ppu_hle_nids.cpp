@@ -246,6 +246,7 @@ extern "C" {
     void cellGcm_trace_io2ea(void);
     void cellGcm_take_flip_pending_synced(void);
     void cellGcm_fifo_kick_event(void);
+    void cellGcm_put_check(void);
     void cellGcm_fifo_kick_wait(void);
     void cellGcm_ref_on_poll(void);
     void cellGcm_debug_dump_to(void);
@@ -1505,6 +1506,7 @@ extern "C" void ppu_hle_register_all(void) {
     ps3_hle_register(0x565DE305u, "cellGcm_trace_io2ea", (void*)cellGcm_trace_io2ea);
     ps3_hle_register(0xE0252286u, "cellGcm_take_flip_pending_synced", (void*)cellGcm_take_flip_pending_synced);
     ps3_hle_register(0xAD1F71FCu, "cellGcm_fifo_kick_event", (void*)cellGcm_fifo_kick_event);
+    ps3_hle_register(0x8B7D8087u, "cellGcm_put_check", (void*)cellGcm_put_check);
     ps3_hle_register(0x9D310E99u, "cellGcm_fifo_kick_wait", (void*)cellGcm_fifo_kick_wait);
     ps3_hle_register(0x574A78E2u, "cellGcm_ref_on_poll", (void*)cellGcm_ref_on_poll);
     ps3_hle_register(0x5856A324u, "cellGcm_debug_dump_to", (void*)cellGcm_debug_dump_to);
