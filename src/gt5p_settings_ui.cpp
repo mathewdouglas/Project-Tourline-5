@@ -47,6 +47,7 @@
 #include "gt5p_settings.h"
 #include "gt5p_patches.h"
 #include "gt5p_controls.h"
+#include "pad_chords.h"
 #include "gt5p_cockpit_fov.h"
 #include "gt5p_debug_export.h"
 extern "C" { int gt5p_ai_driver_available(void); int gt5p_ai_driver_on(void); void gt5p_ai_driver_set(int on);  /* gt5p_ai_driver.cpp */
@@ -65,6 +66,7 @@ void gt5p_key_toast(const char* msg);  /* gt5p_shaderbusy.cpp */ }
 extern "C" {
 extern volatile int g_pad_input_blocked;        /* cellPad.c */
 extern volatile uint32_t g_pad_menu_buttons;    /* cellPad.c: bit 16 = PS button */
+extern volatile unsigned g_pad_chords[];         /* cellPad.c: combinations hidden from the title (pad_chords.h) */
 extern volatile uint32_t g_pad_inject_buttons;  /* cellPad.c: pressed for the title on port 0 */
 void pad_set_keyboard_enabled(int on);          /* cellPad.c */
 void pad_set_trigger_deadzone(int pct);         /* cellPad.c */
@@ -129,6 +131,9 @@ namespace {
 volatile LONG s_speed_pad = -1;
 volatile LONG s_speed_key = -1;
 volatile LONG s_ai_key = -1;
+volatile LONG s_ai_pad = -1;
+volatile LONG s_rt_key = -1;
+volatile LONG s_rt_pad = -1;
 
 /* CELL_PAD_CTRL_* (cellPad.h) */
 const uint32_t kSelect = 1u << 0, kStart = 1u << 3, kUp = 1u << 4, kRight = 1u << 5, kDown = 1u << 6, kLeft = 1u << 7,
@@ -195,6 +200,16 @@ const std::vector<Choice>& mod_choices()
 }
 bool mods_available() { return pt5_restart::managed() && !mod_choices().empty(); }
 
+/* Controller buttons for a hotkey: two together (kept from the game), or one. */
+const std::vector<Choice> kPadHotkeys = {
+    {0, L"Off"}, {1 << 1 | 1 << 2, L"L3 + R3"},
+    {1 << 0 | 1 << 1, L"Select + L3"}, {1 << 0 | 1 << 2, L"Select + R3"},
+    {1 << 0 | 1 << 10, L"Select + L1"}, {1 << 0 | 1 << 11, L"Select + R1"},
+    {1 << 0 | 1 << 12, L"Select + Triangle"}, {1 << 0 | 1 << 15, L"Select + Square"},
+    {1 << 0 | 1 << 13, L"Select + Circle"}, {1 << 0 | 1 << 4, L"Select + Up"}, {1 << 0 | 1 << 6, L"Select + Down"},
+    {1 << 1, L"L3"}, {1 << 2, L"R3"}, {1 << 0, L"Select"}, {1 << 10, L"L1"}, {1 << 11, L"R1"},
+    {1 << 8, L"L2"}, {1 << 9, L"R2"}, {1 << 12, L"Triangle"}, {1 << 13, L"Circle"},
+    {1 << 14, L"Cross"}, {1 << 15, L"Square"} };
 const std::vector<Choice> kOnOff = { {1, L"On"}, {0, L"Off"} };
 
 /* The detail rows set together. Game is the defaults of Gt5pSettings. */
@@ -652,10 +667,8 @@ const std::vector<Item>& items()
           [](UiSettings& s, int v) { s.right_stick_dpad = v; },
           [](int v) { cellPad_set_rs_dpad(v); } },
         { L"CONTROLLERS", L"Speed toggle (controller)",
-          L"Controller button that cycles game speed (1x / 2x / 3x) while playing, like F2 on the keyboard. Handy for speeding through menus without reaching for the keyboard. Applies live.",
-          "GT5P_SPEED_PAD", { {0, L"Off"}, {1 << 1, L"L3"}, {1 << 2, L"R3"}, {1 << 0, L"Select"},
-                              {1 << 10, L"L1"}, {1 << 11, L"R1"}, {1 << 8, L"L2"}, {1 << 9, L"R2"},
-                              {1 << 12, L"Triangle"}, {1 << 13, L"Circle"}, {1 << 14, L"Cross"}, {1 << 15, L"Square"} },
+          L"Controller button that cycles game speed (1x / 2x / 3x) while playing, like F2 on the keyboard. A single button still does its job in the game too; of two pressed together, the game never sees the second. Applies live.",
+          "GT5P_SPEED_PAD", kPadHotkeys,
           [](const UiSettings& s) { return s.speed_hotkey_pad; },
           [](UiSettings& s, int v) { s.speed_hotkey_pad = v; },
           [](int v) { InterlockedExchange(&s_speed_pad, v); } },
@@ -672,6 +685,24 @@ const std::vector<Item>& items()
           [](const UiSettings& s) { return s.ai_driver_key; },
           [](UiSettings& s, int v) { s.ai_driver_key = v; },
           [](int v) { InterlockedExchange(&s_ai_key, v); } },
+        { L"CONTROLLERS", L"AI driver (controller)",
+          L"Controller buttons that hand your car to the game's own racing AI and take it back, like F7 on the keyboard. Applies live.",
+          "GT5P_AI_DRIVER_PAD", kPadHotkeys,
+          [](const UiSettings& s) { return s.ai_driver_pad; },
+          [](UiSettings& s, int v) { s.ai_driver_pad = v; },
+          [](int v) { InterlockedExchange(&s_ai_pad, v); } },
+        { L"CONTROLLERS", L"Ray tracing (keyboard)",
+          L"Keyboard key that turns ray tracing off and on again while playing. Default F4. Applies live.",
+          "GT5P_RT_KEY", { {VK_F4, L"F4"}, {VK_F5, L"F5"}, {VK_F6, L"F6"}, {VK_F7, L"F7"}, {0, L"Off"} },
+          [](const UiSettings& s) { return s.ray_tracing_key; },
+          [](UiSettings& s, int v) { s.ray_tracing_key = v; },
+          [](int v) { InterlockedExchange(&s_rt_key, v); } },
+        { L"CONTROLLERS", L"Ray tracing (controller)",
+          L"Controller buttons that turn ray tracing off and on again while playing. Applies live.",
+          "GT5P_RT_PAD", kPadHotkeys,
+          [](const UiSettings& s) { return s.ray_tracing_pad; },
+          [](UiSettings& s, int v) { s.ray_tracing_pad = v; },
+          [](int v) { InterlockedExchange(&s_rt_pad, v); } },
         { L"WHEEL", L"Steering wheel",
           L"A steering wheel (Logitech, Thrustmaster, Fanatec and others) is shown to the game as a "
           L"Logitech G27, with force feedback. Plug it in before starting; a controller or the keyboard "
@@ -2771,7 +2802,7 @@ static void set_game_speed(LONG speed)
     InterlockedExchange(&g_gt5p_game_speed, speed);
     fprintf(stderr, "[game-speed] %ldx\n", (long)speed);
 }
-void game_speed_poll(bool game_fg, uint32_t pad_down)
+void game_speed_poll(bool game_fg, uint32_t pad, uint32_t pad_down)
 {
     static int on = -1, key_was = 0;
     struct At { std::string ms; long long after; LONG speed; bool done; };
@@ -2798,13 +2829,58 @@ void game_speed_poll(bool game_fg, uint32_t pad_down)
     const int key_now = (vk > 0) ? ((GetAsyncKeyState(vk) & 0x8000) != 0) : 0;
     const uint32_t pad_mask = (uint32_t)(s_speed_pad > 0 ? s_speed_pad : 0);
     const bool hit_key = key_now && !key_was;
-    const bool hit_pad = pad_mask != 0 && (pad_down & pad_mask) != 0;
+    const bool hit_pad = pad_chord_hit(pad, pad_down, pad_mask) != 0;
     if ((hit_key || hit_pad) && game_fg && !s_open && !s_quit) {
         set_game_speed(g_gt5p_game_speed % 3 + 1);
         const LONG now_x = g_gt5p_game_speed;
         gt5p_key_toast(now_x == 1 ? "Game speed: 1x (normal)" : now_x == 2 ? "Game speed: 2x" : "Game speed: 3x");
     }
     key_was = key_now;
+}
+
+/* The other hotkeys over the game: a key, or one or two controller buttons (#90). Left out if the player
+ * bound the game-speed key to the same key. */
+bool hotkey_pressed(volatile LONG* key, volatile LONG* pad_set, int* was, bool ok, uint32_t pad, uint32_t pad_down)
+{
+    const int vk = (int)*key;
+    const int now = vk > 0 && (GetAsyncKeyState(vk) & 0x8000) != 0;
+    const bool hit = (now && !*was && s_speed_key != vk) ||
+                     pad_chord_hit(pad, pad_down, (uint32_t)(*pad_set > 0 ? *pad_set : 0));
+    *was = now;
+    return hit && ok;
+}
+void hotkeys_poll(bool game_fg, uint32_t pad, uint32_t pad_down)
+{
+    if (s_ai_key < 0) InterlockedExchange(&s_ai_key, gt5p_settings().ai_driver_key);
+    if (s_ai_pad < 0) InterlockedExchange(&s_ai_pad, gt5p_settings().ai_driver_pad);
+    if (s_rt_key < 0) InterlockedExchange(&s_rt_key, gt5p_settings().ray_tracing_key);
+    if (s_rt_pad < 0) InterlockedExchange(&s_rt_pad, gt5p_settings().ray_tracing_pad);
+    g_pad_chords[0] = (unsigned)(s_speed_pad > 0 ? s_speed_pad : 0);
+    g_pad_chords[1] = (unsigned)(s_ai_pad > 0 ? s_ai_pad : 0);
+    g_pad_chords[2] = (unsigned)(s_rt_pad > 0 ? s_rt_pad : 0);
+    const bool ok = game_fg && !s_open && !s_quit;
+
+    /* Ray tracing off, or back to the last mode. GT5P_RT_HOTKEY=0 disables both. */
+    static int rt_on = -1, rt_was = 0, rt_last = 3;
+    if (rt_on < 0) { const char* e = getenv("GT5P_RT_HOTKEY"); rt_on = !(e && e[0] == '0'); }
+    if (s_edit.ray_tracing > 0) rt_last = s_edit.ray_tracing;
+    if (hotkey_pressed(&s_rt_key, &s_rt_pad, &rt_was, ok && rt_on, pad, pad_down)) {
+        const int next = s_edit.ray_tracing ? 0 : rt_last;
+        s_edit.ray_tracing = next;
+        rsx_d3d12_set_rt(next);
+        fprintf(stderr, "[rt] hotkey -> %d\n", next);
+        gt5p_key_toast(next ? "Ray tracing: on" : "Ray tracing: off");
+    }
+
+    /* The game's own AI drives the player's car, or gives it back. */
+    static int ai_was = 0;
+    if (hotkey_pressed(&s_ai_key, &s_ai_pad, &ai_was, ok && gt5p_ai_driver_available(), pad, pad_down)) {
+        const int on = !gt5p_ai_driver_on();
+        gt5p_ai_driver_set(on);
+        gt5p_key_toast(!on ? (s_in_race ? "AI driver: off, you drive" : "AI driver: off") :
+                       !s_in_race ? "AI driver: on when you race" :
+                       gt5p_ai_driver_ready() ? "AI driver: on" : "AI driver: not in this race");
+    }
 }
 
 /* GT5P_WATCH=addr[,addr...]: print each guest word there whenever it
@@ -3298,24 +3374,6 @@ DWORD WINAPI ui_thread(LPVOID)
         }
         f1_was = f1;
 
-        /* F4 toggles Ray Tracing live (Off <-> last active mode, default DXR).
-         * Skipped if the user bound the game-speed hotkey to F4. GT5P_RT_HOTKEY=0 disables. */
-        static int f4_was = 0, f4_last_rt = 3;
-        if (s_edit.ray_tracing > 0) f4_last_rt = s_edit.ray_tracing;
-        const int f4 = (GetAsyncKeyState(VK_F4) & 0x8000) != 0;
-        {
-            static int rt_hk = -1;
-            if (rt_hk < 0) { const char* e = getenv("GT5P_RT_HOTKEY"); rt_hk = !(e && e[0] == '0'); }
-            if (rt_hk && f4 && !f4_was && game_fg && !s_open && !s_quit &&
-                InterlockedCompareExchange(&s_speed_key, 0, 0) != VK_F4) {
-                const int next_rt = s_edit.ray_tracing ? 0 : (f4_last_rt > 0 ? f4_last_rt : 5);
-                s_edit.ray_tracing = next_rt;
-                rsx_d3d12_set_rt(next_rt);
-                fprintf(stderr, "[rt] F4 hotkey -> %d\n", next_rt);
-            }
-        }
-        f4_was = f4;
-
         /* GT5P_LIVE_TEST=<s> (a test): every s seconds, the next live renderer change, as from
          * this page but without touching the saved settings. */
         {
@@ -3338,24 +3396,6 @@ DWORD WINAPI ui_thread(LPVOID)
                 c.set(c.v);
                 next = t + (ULONGLONG)every * 1000;
             }
-        }
-
-        /* F7 (input.ai_driver_key): the game's own AI drives the player's car, or gives it back.
-         * Skipped if the user bound the game-speed hotkey to the same key. */
-        {
-            static int ai_was = 0;
-            if (s_ai_key < 0) InterlockedExchange(&s_ai_key, gt5p_settings().ai_driver_key);
-            const int vk = (int)s_ai_key;
-            const int now = vk > 0 && (GetAsyncKeyState(vk) & 0x8000) != 0;
-            if (now && !ai_was && game_fg && !s_open && !s_quit && gt5p_ai_driver_available() &&
-                InterlockedCompareExchange(&s_speed_key, 0, 0) != vk) {
-                const int on = !gt5p_ai_driver_on();
-                gt5p_ai_driver_set(on);
-                gt5p_key_toast(!on ? (s_in_race ? "AI driver: off, you drive" : "AI driver: off") :
-                               !s_in_race ? "AI driver: on when you race" :
-                               gt5p_ai_driver_ready() ? "AI driver: on" : "AI driver: not in this race");
-            }
-            ai_was = now;
         }
 
         /* Overlay and quit question: the keyboard and mouse while the game
@@ -3530,7 +3570,8 @@ DWORD WINAPI ui_thread(LPVOID)
         toggle_poll();
         cellPad_set_in_race(s_in_race);
         gt5p_patches_set_in_race(s_in_race);
-        game_speed_poll(GetForegroundWindow() == s_game, down);
+        game_speed_poll(GetForegroundWindow() == s_game, pad, down);
+        hotkeys_poll(GetForegroundWindow() == s_game, pad, down);
         top_menu_poll();
         if (s_open && !s_overlay) place();
         Sleep(16);

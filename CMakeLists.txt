@@ -579,6 +579,9 @@ set_source_files_properties(src/gt5p_achievements.cpp PROPERTIES COMPILE_DEFINIT
     "GT5P_TITLE_ID=\"${GT5P_TITLE}\";GT5P_ACH_VERSION=\"${PROJECT_VERSION}\"")
 set_source_files_properties(src/gt5p_guest_timing.cpp PROPERTIES COMPILE_DEFINITIONS
     "GT5P_GUEST_TIMING_ADDRS=${GT5P_GUEST_TIMING_ADDRS}")
+# Headers shared with the runtime's controller code (pad_car.h, pad_chords.h).
+set_property(SOURCE src/gt5p_cardata.cpp src/gt5p_settings_ui.cpp APPEND PROPERTY
+    INCLUDE_DIRECTORIES "${PS3RECOMP_DIR}/libs/input")
 set_source_files_properties(src/gt5p_cardata.cpp PROPERTIES COMPILE_DEFINITIONS
     "GT5P_CAR_DATA_ADDRS=${GT5P_CAR_DATA_ADDRS}")
 set_source_files_properties(src/gt5p_ai_driver.cpp PROPERTIES COMPILE_DEFINITIONS

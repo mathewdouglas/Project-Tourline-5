@@ -1,5 +1,13 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-24, `feature/0.8.3`: hotkeys on the controller (#90). Offline test passes; NOT BUILT and not tried with a controller yet.**
+
+- `[input] ai_driver_pad`, `ray_tracing_pad` and `ray_tracing_key` (`GT5P_AI_DRIVER_PAD`, `GT5P_RT_PAD`, `GT5P_RT_KEY`) join the speed toggle's two. The pad ones are off and the key is `F4`, as before. A pad setting takes one button or two: `"l3+r3"`.
+- **Two together are hidden from the game** (`libs/input/pad_chords.h`) from the moment both are down until each is let go. The first one has reached it by then, so it should be harmless alone. A single button still does its job in the game as well, as before.
+- The hotkeys share one poll now, and ray tracing shows a message when it changes.
+- **Build fault found on the way:** `src/gt5p_cardata.cpp` includes `pad_car.h` from the runtime's `libs/input`, which is not on the game's include path. `CMakeLists.txt` now adds it for that file and the settings page.
+- **Test:** `scripts/test/pad_chords.py`. **To check in the game:** L3 + R3 and Select + a face button in a race and in menus, over XInput and SDL.
+
 **2026-12-24, `feature/0.8.3`: the game's clock follows the monitor (`RSX_DISPLAY_LOCK`, 1; 0 as before; 2 also logs). Simulator passes; NOT BUILT and not run in the game yet.**
 
 - **The fault.** The vblank clock is our own 59.94 Hz timer and knows nothing of the monitor. On a monitor a little faster, one frame is shown twice every 17 s (60.00 Hz) to 30 s (59.97). On one a little slower, finished frames pile up in the swap chain within minutes: 2 to 3 frames of input delay that stay. At 120 Hz a frame stays 1 or 3 refreshes instead of 2.
