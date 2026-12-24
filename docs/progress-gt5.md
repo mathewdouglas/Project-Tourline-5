@@ -55,6 +55,14 @@
 - **Tests:** `scripts/test/savedata_split.py` stops the production code at every step (15 for a save over a save, 13 for a first save), then again at every step of the recovery. The result is always the whole old or the whole new save. It also runs all earlier checks with the switch at 0. `scripts/test/launcher_saves_updates.py` covers the launcher.
 - **Owed:** a real save and load on 01.04 and 02.11, and the time a save takes.
 
+**2026-12-24, v0.8.3 published.** Tag `v0.8.3` = `82bc3a3f`, `main` moved up to `feature/0.8.3`. GitHub's SHA-256 of the ZIP equals the built one. The user accepted the scan (entry below).
+
+**2026-12-24, v0.8.3 built from `82bc3a3f`; release gate passed; not published yet.**
+
+- ZIP 177,642,090 bytes, SHA-256 `13eca156edb2988fbb04e0c67544eed60d7e6726c70f699208452375fd8e5598`. Defender: nothing.
+- **Speed, three runs a side against 0.8.2, average (middle run):** 01.04 Monza 58.3 (58.1) against 56.9 (58.5) FPS, solo 59.9 on both, 02.11 Monza 58.4 (58.3) against 56.5 (58.5). Level: 0.8.2 had one slow run in each Monza. Both are 1 to 1.5 FPS below the 0.8.2 gate's candidate runs earlier that day; cause not looked into.
+- **VirusTotal:** Webroot on the ZIP, `gt5.exe` and `gt5_211.exe`, APEX on `tourline5.exe`, all as in 0.8.2. The two Microsoft labels of 0.8.2 did not come back. `scan` counts as failed until the user accepts it.
+
 **2026-12-24, `feature/0.8.3`: the display lock in races at 60 Hz (`RSX_DISPLAY_LOCK`, 1). Steadier delay; not fewer frames shown twice.**
 
 - **New for tests:** `RSX_DISPLAY_LOCK=3` only counts and leaves the clock free; 2 and 3 log each frame shown too long, with the longest gap between frames.
