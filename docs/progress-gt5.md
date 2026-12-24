@@ -1,5 +1,14 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-24, `feature/0.8.4-visuals`: AMD Frame Generation, and ray tracing that knows more of the track.** All on 01.04, RTX 4060, 1080p; RT Full, DLSS Quality unless said.
+
+- **FSR 3.1 Frame Generation (`RSX_FG_BACKEND=auto|dlss|fsr`, `RSX_FG_AMD=0` as before).** Runs without AMD's swap chain (`FFX_FRAMEGENERATION_FLAG_NO_SWAPCHAIN_CONTEXT_NOTIFY`); the picture made is presented by the same code as NVIDIA's. 40 presents at Monza, 20 of them made, mean difference made-to-previous / made-to-next / previous-to-next: FSR with AMD's 9.0 / 8.2 / 11.3, DLSS with AMD's 8.5 / 7.8 / 10.7, DLSS with NVIDIA's 7.8 / 7.6 / 10.6. AMD's keeps the HUD cleaner in the made frames, NVIDIA's the moving scene. `RSX_FG_REFRESH_GUARD=0` was needed: this monitor ends at 100 Hz, so pacing at 120 Hz is not checked. Tests: `RSX_FSR_FG_VIEW`, `RSX_FSR_DEBUG`, `RSX_SEQ_DIV=1`.
+- **Memory (`RSX_RT_MEMORY`, 1; `RSX_RT_MEMORY_CELL`, 0.25 m).** 16 MB: the colour of cells of 0.25 to 2 m, by distance, for six facings, and of each part of each car. A quarter of the trace pixels write each frame, up to 200 m, with the traced shadow taken off. Reflections and bounce light read it where the screen shows nothing. `RSX_RT_DEBUG=13` draws the picture from it alone, 14 shows where a reflection comes from.
+- **Real holes in fences and leaves (`RSX_RT_ALPHA`, 1; 0 the average share).** Hits get the game's own texture coordinate: `rsx_rt_alpha.h` follows the vertex program with each value as a linear function of one attribute. In a Monza race all 20 cut-out programs take it from attribute 8, some times 2, 4 or 8. Each texture becomes up to 256 x 256 cells of 4 bits. `RSX_RT_ALPHA_LOG=<folder>` lists the programs. Also fixed: the average was taken from the first texture bound, though some programs read only the second (62% solid instead of 49% in one case).
+- **GPU time:** 1.93 ms a frame in the race against 1.92 before the holes, 1.85 to 2.1 in all runs of the evening.
+- **Bounce light without the sky (`RSX_RT_GI_SKY`, 0; 1 as before).** Rays that hit nothing added the sky's light on top of GT5's own ambient light. Now only light from other surfaces is added, on the lit colour of the surface, so it reaches the shade. Sunlit concrete at Monza is less washed out. `RSX_RT_AO_SKY` (1): recesses no longer darken sunlight.
+- Tests: `scripts/test/rt_alpha.py` (new), `rt_shaders.py` (26 texts).
+
 **2026-12-24, v0.8.3 published.** Tag `v0.8.3` = `82bc3a3f`, `main` moved up to `feature/0.8.3`. GitHub's SHA-256 of the ZIP equals the built one. The user accepted the scan (entry below).
 
 **2026-12-24, v0.8.3 built from `82bc3a3f`; release gate passed; not published yet.**

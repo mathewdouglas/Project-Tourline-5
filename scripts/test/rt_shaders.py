@@ -64,10 +64,10 @@ def main():
                 failed += 1
                 continue
             src = literal(m[2] + '"', m[1])
-            # RSX_RT_FIX, RSX_RT_MESH and RSX_RT_MEMORY make different texts of the same shader
-            texts = ('000', '100', '110', '111') if '#if RT_MESH' in src else ('000', '110') if '#if RT_FIX' in src else ('',)
+            # RSX_RT_FIX, RSX_RT_MESH, RSX_RT_MEMORY and RSX_RT_ALPHA make different texts of the same shader
+            texts = ('0000', '1000', '1100', '1110', '1101', '1111') if '#if RT_MESH' in src else ('0000', '1100') if '#if RT_FIX' in src else ('',)
             for fix in texts:
-                text_ = f'#define RT_FIX {fix[0]}\n#define RT_MESH {fix[1]}\n#define RT_MEM {fix[2]}\n{src}' if fix else src
+                text_ = f'#define RT_FIX {fix[0]}\n#define RT_MESH {fix[1]}\n#define RT_MEM {fix[2]}\n#define RT_ALPHA {fix[3]}\n{src}' if fix else src
                 jobs += [(m[1], text_, e, p, fix) for e, p in PROFILES[m[1]]]
                 # RSX_RT_REFL_FULL: the same text holds the reflection pass
                 if '#ifdef RT_REFL' in src and fix[0] == '1':

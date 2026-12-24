@@ -5,6 +5,11 @@ versions follow [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+- **Frame Generation on every graphics card (`01.04` and `2.11`):** AMD's FSR 3.1 Frame Generation now works next to NVIDIA's, on AMD, Intel and older NVIDIA cards, with FSR or DLSS as the upscaler. `F1 > VIDEO > Frame Generation type` chooses; automatic follows the upscaler, and takes AMD's where NVIDIA's cannot run. It needs a display of about 120 Hz. Rollback: `RSX_FG_AMD=0`.
+- **Ray tracing sees more of the track (`01.04` and `2.11`):** the rays now remember the colours of the track and the cars from when they were last in the picture. Cars reflect what is behind the camera or hidden, in its own colours, instead of the game's blurry surroundings, and light bouncing off the track has the right colour there too. Rollback: `RSX_RT_MEMORY=0`.
+- **Ray tracing: real shadows of leaves and fences (`01.04` and `2.11`):** rays now go through the holes of the actual fence or leaf picture. Before, such a surface let a fixed share of them through anywhere. Rollback: `RSX_RT_ALPHA=0`.
+- **Ray tracing: sunlight is not darkened by corners, and sky light is not counted twice (`01.04` and `2.11`):** the shading of recesses only takes from the light of the sky, and light from other surfaces now reaches the shade. Rollback: `RSX_RT_AO_SKY=0`, `RSX_RT_GI_SKY=1`.
+
 ## [0.8.3] - 2026-12-24
 
 - **Steadier input delay with vsync on (`01.04` and `2.11`):** the game ran on a clock of its own, next to the monitor's, and the two drifted apart. The clock now follows monitors of about 60, 120, 180 or 240 Hz. In a race on a 60 Hz monitor, frames wait a steady 18 ms or so for the screen, where that drifted between 11 and 43 ms before. A late frame can still be shown twice, about as often as before in that test. In simulation it also removes the two to three frames of delay that build up on a monitor a little slower than 59.94 Hz, and the uneven frames on 120 and 240 Hz. Rollback: `RSX_DISPLAY_LOCK=0`.
