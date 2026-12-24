@@ -38,6 +38,7 @@ extern const uint64_t function_table_count;
 void ppu_register_function(uint64_t, void (*)(ppu_context*));
 extern uint8_t* vm_base;
 extern volatile LONG g_gt5p_game_speed;
+void rsx_d3d12_scene_step(double ms);
 
 int g_gt5_patch_looser_chase_camera = 0;
 int g_gt5_patch_disable_dithering = 0;
@@ -138,6 +139,33 @@ static int unlock_fps_root_interval(void)
  * 30 fps screens, such as the page before a race with the track behind it. */
 extern "C" int gt5p_game_frame_interval(void) { return unlock_fps_root_interval(); }
 
+/* GT5P_UNLOCK_SMOOTH (default 1; 0 = as before): the time the game moves the scene on by, evened out.
+ * The game works on a picture about two pictures before it is shown, so the time measured here, say 9 ms
+ * and then 17, moved the cars in two pictures whose own distance on the screen had nothing to do with it:
+ * at 78 FPS and 100 km/h the car went on by anything from 24 to 55 cm a picture, and seen from the
+ * cockpit the world shook. Pictures are shown evenly on the whole, so each now gets the average of
+ * those before it. What that leaves over or short is paid back a little with each one: the scene
+ * never runs away from the clock. A real stop (more than twice the average) passes as it is. */
+static double unlock_fps_smooth(double raw)
+{
+    static int on = -1;
+    static double avg = 0.0, debt = 0.0;
+    if (on < 0) { const char* e = getenv("GT5P_UNLOCK_SMOOTH"); on = !(e && e[0] == '0'); }
+    if (!on) return raw;
+    if (avg <= 0.0 || raw > 2.0 * avg + 0.004 || raw > 0.1) {
+        const double out = raw + debt;
+        avg = avg <= 0.0 || raw > 0.1 ? (raw < 0.05 ? raw : 1.0 / 59.94) : avg;
+        debt = 0.0;
+        return out > 0.0 ? out : raw;
+    }
+    avg += (raw - avg) * (1.0 / 24.0);
+    double out = avg + debt * (1.0 / 16.0);
+    if (out < 0.6 * avg) out = 0.6 * avg;
+    if (out > 1.5 * avg) out = 1.5 * avg;
+    debt += raw - out;
+    return out;
+}
+
 /* Unlock FPS real-time 3D scene dt hook (01.04 func_00185E20 @ 0x00185E44,
  * 02.11 func_001855A0 @ 0x001855CC): replaces hardcoded 1/59.94 s in fpr[1]
  * right before `fmr f31, f1` with actual elapsed wall-clock seconds divided by
@@ -160,7 +188,11 @@ extern "C" void gt5p_patch_unlock_fps_scene_dt(ppu_context* ctx)
     double dt = 1.0 / 59.94;
     if (prev != 0 && now.QuadPart > prev) {
         const double raw = (double)(now.QuadPart - prev) * inv_freq;
-        if (raw > 0.0 && raw < 0.25) dt = raw / (double)iv;
+        if (raw > 0.0 && raw < 0.25) {
+            const double step = unlock_fps_smooth(raw);
+            rsx_d3d12_scene_step(step * 1000.0);   /* the picture is shown when this much has passed */
+            dt = step / (double)iv;
+        }
     }
     const LONG spd = g_gt5p_game_speed;
     if (spd > 1 && spd <= 3) dt *= (double)spd;
