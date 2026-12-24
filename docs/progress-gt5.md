@@ -8,7 +8,7 @@
 - **`RSX_RT_SUN_CRISP`** (1; `0` as before): away from a shadow's edge the smaller trace's own answer is used, not the filtered one. The filter spread a grey rim round trees and under cars. GPU time the same.
 - **Night tracks for tests:** `gt5boot` city tab (`-tab 2`), track 2 = Special Stage Route 7 (night, rain), 6 = Special Stage Route 5 (night, dry, tunnel).
 - **`RSX_RT_DRAWLOG=<frame>`** lists that frame's draws into small targets and every read of a target as a texture.
-- **Being tested:** at night a track has few shadow draws and ray tracing took it for a showroom: grey room light, no open sky, and a blue glare round the driving line. `RSX_RT_NIGHT_TRACK` (1; `0` as before) goes by the size of the scene; `RSX_RT_GLOW_KEEP` (1) adds no bounced light to what is near white for the scene. The latter alone did nothing at night, because it was only in the outdoor branch.
+- **The blue glare round the driving line at night is gone** (Route 5, `gk0_s6` against `nt0_s6` and `r1_s6`). A night track draws few shadow maps, and ray tracing took it for a showroom: grey room light, no open sky, and another branch of the last pass, where `RSX_RT_GLOW_KEEP` (1; `0` as before: no bounced light on what is near white for the scene) had no effect. It is in both branches now, and `RSX_RT_NIGHT_TRACK` (1; `0` as before) calls a scene as large as a track outdoors. The first alone removes the glare; the second changes little to see there. The guessed headlights (`RSX_RT_HEADLIGHT_STRENGTH`) now run at night too; no difference to see against `0`.
 
 **2026-12-25, `feature/0.8.5`: Monza +7.4% FPS with 12 threads, slowest 1% of frames 23.8 to 21.2 ms; nothing with 8. Measured, 3 runs a side.**
 
