@@ -20,7 +20,6 @@ Frame Generation for every graphics card, ray tracing that knows more of the tra
 
 - **A crash while saving no longer costs you the save.** The new one takes the old one's place only when it is complete.
 - **Fewer lost frames at race starts on graphics cards with a slow driver** (#120): from the second start on, the game prepares most of what a race draws while it loads. We could only test this with a simulated slow driver, so please tell us.
-
 - **The 02.11 car list no longer loses the graphics card.** With ray tracing at 1440p, the game stopped with a graphics error a few seconds after the list opened. 0.8.3 has this too.
 - **A rare freeze in races is fixed.** The picture could stop for good when the game's drawing commands were read before they were fully written.
 
