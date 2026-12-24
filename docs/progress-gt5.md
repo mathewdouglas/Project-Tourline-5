@@ -1,5 +1,16 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-24, `feature/0.8.4`: race pipelines prepared by themselves on cards with a slow driver (#120). NOT RUN yet; its table of states is still a placeholder.**
+
+- **What #120's 0.8.0 log says** (RX 570, 30 FPS cap, 351 windows of 5 s in races): lost frames follow new pipelines. None new: 0.1 lost frames a window; 1 to 10: 0.6; 10 to 40: 3.0; 40 to 100: 6.3; 100 or more: 15.3. The race set is full at 4,096, and each race still builds about 430 to 730 new ones.
+- **Why the prediction of 2026-12-20 stayed off:** here a build takes about 1 ms, and it made 5 to 7 times too many, until long after the start. Three changes:
+  - **It decides for itself.** Unset, `GT5P_RACE_PIPELINES` is now on where the driver is slow: half of the last race's builds without a driver file took 8 ms or more, 100 builds at least (`<cache>/pso-speed-v1.txt`, for this GPU and driver). So it starts with the next start of the game after the first race. `0` is never, `1` always.
+  - **Likely states first.** Which states a pair is asked for follows the disc's parameter record (word 2), by how often such pairs were drawn with each: every pair's likely one, then the next. Under 10%: not built.
+  - **Half the CPUs (at most 8) while the race loads; one thread after the start,** without the unlikely ones (`RSX_RACE_PREDICT_THREADS`).
+- **To make the table** (`rsx_race_states.inc`): a few races with `GT5P_RACE_PIPELINES=1 RSX_RACE_PREDICT_LOG=1` (builds nothing, writes the pairs), then `scripts/diag/race_states.py`, which also predicts each race from the others.
+- **To test it here:** `RSX_PSO_TEST_MS=<n>` makes every race pipeline without a driver file take n ms of processor time.
+- **Test:** `scripts/test/race_predict.py`. `gpu_stamp.py`, `pso_async.py` and `race_prewarm.py` do not compile, on names of older changes (`ShcJob`, `t_pso_norecord`).
+
 **2026-12-24, `feature/0.8.4`: a save is all or nothing (`PS3_SAVEDATA_ATOMIC`, 1; 0 writes over the old save as before). Passes its offline test; not run in the game yet.**
 
 - **Fault, by reading:** `cellSaveData.c` wrote `PARAM.SFO` first, then each part of `GT5.0` straight over the old one, and removed what was left over last. A crash or power cut in between left a cut-off or mixed career save.

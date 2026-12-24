@@ -25,11 +25,63 @@ def recipe(path):
     vs, ps = struct.unpack_from('<QQ', b, 24)
     u = lambda o: struct.unpack_from('<I', b, DESC + o)[0]
     blend = tuple(u(128 + 4 * i) for i in (0, 2, 3, 4, 5, 6, 7))   # enable, src, dst, op, src a, dst a, op a
-    if not blend[0]: blend = (0,) * 7
     state = dict(a2c=u(120), blend=blend, mask=b[DESC + 164], cull=u(456), ccw=u(460), bias=(u(464), u(472)),
                  depth=(u(496), u(500), u(504)), stencil=u(508), rts=u(576), fmt=u(580), dsv=u(612), samples=u(616),
                  topo=u(572), inputs=u(560))
     return vs, ps, tuple(sorted(state.items()))
+
+
+def usable(s):
+    """What the renderer's prediction can build: one target with depth, no
+    vertex inputs, no stencil or depth bias."""
+    return (s['rts'] == 1 and s['dsv'] == 45 and s['depth'][0] and not s['stencil'] and s['bias'] == (0, 0)
+            and not s['inputs'] and s['topo'] == 3 and not s['a2c'])
+
+
+def table(c, n, out):
+    """The C table. The commonest state's format and sample count are the scene's."""
+    every = Counter()
+    for s in c.values(): every.update(s)
+    scene = next(dict(s) for s, _ in every.most_common() if usable(dict(s)))
+    scene = scene['fmt'], scene['samples']
+    states = {}
+
+    def line(s):
+        s = dict(s)
+        if not usable(s): return None
+        if (s['fmt'], s['samples']) == scene: where = 1, 0
+        elif s['samples'] != 1: return None
+        elif s['fmt'] == scene[0]: where = 0, 0
+        elif s['fmt'] == 28: where = 0, 1
+        else: return None
+        e, src, dst, op, sa, da, oa = s['blend']
+        return e, src, dst, op, sa, da, oa, s['mask'], s['cull'], s['ccw'], s['depth'][1], s['depth'][2], *where
+
+    rows = []
+    def row(kind, track, counts, pairs):
+        got = Counter()
+        for s, hits in counts.items():
+            if (l := line(s)): got[l] += hits
+        best = [(l, min(100, round(100 * h / pairs))) for l, h in got.most_common(8)]
+        best = [(l, p) for l, p in best if p >= 10]
+        if best: rows.append((kind, track, pairs, [(states.setdefault(l, len(states)), p) for l, p in best]))
+    for k in sorted(n):
+        if n[k] >= 8: row(*k, c[k], n[k])
+    for track in (0, 1):
+        both = Counter()
+        for k in n:
+            if k[1] == track: both.update(c[k])
+        row(0xFFFFFFFF, track, both, sum(v for k, v in n.items() if k[1] == track))
+    text = ['/* Made by scripts/diag/race_states.py from recorded races. blend (enable, source, destination,',
+            ' * op, alpha source, destination, op), write mask, cull, counter-clockwise, depth write, depth',
+            ' * function, scene, rgba8. */', 'static const RacePredState k_pred_states[] = {']
+    text += ['    { ' + ', '.join(map(str, l)) + ' },' for l in states]
+    text += ['};', '/* 0xFFFFFFFF: every other kind of a model (0) or a track (1). */',
+             'static const RacePredKind k_pred_kinds[] = {']
+    text += [f'    {{ 0x{k:08X}u, {t}, {{ ' + ', '.join(f'{{{i}, {p}}}' for i, p in best) + f' }} }},   /* {pairs} pairs */'
+             for k, t, pairs, best in rows]
+    out.write_text('\n'.join(text + ['};', '']), newline='\n')
+    print(f'{out}: {len(states)} states, {len(rows)} kinds')
 
 
 def main():
@@ -96,6 +148,7 @@ def main():
     every = Counter()
     for s in c.values(): every.update(s)
     print('\nstates, all kinds')
+    if out: table(c, n, out)
     for s, v in every.most_common(24): print(f'{v:5}  ' + ' '.join(f'{a}={b}' for a, b in s))
 
 
