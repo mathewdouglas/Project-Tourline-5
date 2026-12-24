@@ -75940,10 +75940,10 @@ index 0000000..bfc8826
 +#endif /* RSX_RT_STAGE1_H */
 diff --git a/libs/video/rsx_scene_copy.h b/libs/video/rsx_scene_copy.h
 new file mode 100644
-index 0000000..2e4dc92
+index 0000000..493af02
 --- /dev/null
 +++ b/libs/video/rsx_scene_copy.h
-@@ -0,0 +1,127 @@
+@@ -0,0 +1,207 @@
 +/* rsx_scene_copy.h: the game's copy of its 3D picture to the display in 1080p mode.
 + *
 + * GT5 draws that picture 1280 pixels wide with two samples side by side, and its copy to the display goes back to
@@ -75958,6 +75958,11 @@ index 0000000..2e4dc92
 + * therefore read by number. Where the picture has more columns than what it is drawn into (a page's inset, half a
 + * split screen), what each pixel covers is averaged.
 + *
++ * A second program does the same job when the player's Screen Size (in the game's options) is not 100%: the picture
++ * is then drawn a little smaller than the display, and the game interpolates each of the two samples by itself, from
++ * pixel to pixel: four taps, 1280 columns again. With the floor() gone, two of the taps weigh nothing and the other
++ * two are at one place, where _rsx_copy_n reads the picture with a filter that keeps it sharp at a scale near 1.
++ *
 + * The copy is recognised by its program, whatever it draws into. The fault and the way to recognise the program
 + * are gt5-recomp's (MIT, third_party_notices/gt5-recomp-LICENSE.txt). Test: scripts/test/scene_copy.py. */
 +#ifndef RSX_SCENE_COPY_H
@@ -75968,10 +75973,49 @@ index 0000000..2e4dc92
 +#include <stdio.h>
 +#include <string.h>
 +
-+/* 0: another program; else 1 | (the next pixel's tap comes first in the program) << 1 | the picture's unit << 4. */
++/* The program for a Screen Size below 100%: one FLR of two components (the two samples' columns), ADDs of
++ * (1.5, 0, 2.5, 0) and of -0.5 and 0.5, and four taps of one unit: the first sample's next pixel, its own, the second
++ * sample's own, its next. Returns 5 | unit << 4, or 0. */
++static u32 scene_copy_shape_n(const u8* uc, u32 size)
++{
++    u32 floors = 0, taps = 0, unit = 0, near_dst = ~0u, far_dst = ~0u, src[4] = { 0 };
++    for (u32 at = 0; at + 16u <= size; ) {
++        u32 w[4], k[4] = { 0 };
++        for (u32 i = 0; i < 4u; i++) w[i] = rsx_fp_read_word(uc + at + i * 4u);
++        at += 16u;
++        if ((w[1] & 3u) == 2u || (w[2] & 3u) == 2u || (w[3] & 3u) == 2u) {     /* a constant follows */
++            if (at + 16u > size) return 0;
++            for (u32 i = 0; i < 4u; i++) k[i] = rsx_fp_read_word(uc + at + i * 4u);
++            at += 16u;
++        }
++        const u32 op = (w[0] >> 24) & 0x3Fu, mask = (w[0] >> 9) & 15u, dst = (w[0] >> 1) & 0x7Fu;
++        if (op == 0x11u) {
++            const u32 one = mask & (mask - 1u);
++            if (floors++ || !one || (one & (one - 1u))) return 0;
++        } else if (op == 0x03u && k[0] == 0x3FC00000u && !k[1] && k[2] == 0x40200000u && !k[3]) {
++            if (far_dst != ~0u) return 0;
++            far_dst = dst;
++        } else if (op == 0x03u) {
++            u32 lo = 0, hi = 0, other = 0;
++            for (u32 i = 0; i < 4u; i++) if (k[i] == 0xBF000000u) lo++; else if (k[i] == 0x3F000000u) hi++; else if (k[i]) other++;
++            if (lo == 1u && hi == 1u && !other) { if (near_dst != ~0u) return 0; near_dst = dst; }
++        } else if (op == 0x17u) {
++            const u32 u = (w[0] >> 17) & 15u;
++            if (taps == 4u || (taps && u != unit) || (w[1] & 3u)) return 0;
++            unit = u; src[taps++] = (w[1] >> 2) & 0x7Fu;
++        }
++        if (w[0] & 1u) break;                                                  /* END */
++    }
++    if (floors != 1u || taps != 4u || near_dst == ~0u || far_dst == ~0u || near_dst == far_dst) return 0;
++    return src[0] == far_dst && src[1] == near_dst && src[2] != far_dst && src[3] == far_dst ? 5u | unit << 4 : 0;
++}
++
++/* 0: another program; else 1 | (the next pixel's tap comes first in the program) << 1 | (the program for a smaller
++ * Screen Size) << 2 | the picture's unit << 4. */
 +static u32 scene_copy_shape(const u8* uc, u32 size)
 +{
 +    if (!uc || size < 96u || size > 1024u) return 0;
++    { const u32 n = scene_copy_shape_n(uc, size); if (n) return n; }
 +    u32 floors = 0, adds = 0, add_dst = 0, taps[16] = { 0 }, far_tap[16] = { 0 }, far_first[16] = { 0 };
 +    for (u32 at = 0; at + 16u <= size; ) {
 +        u32 w[4], k[4] = { 0 };
@@ -76023,6 +76067,41 @@ index 0000000..2e4dc92
 +    "    return c / max(t, 0.0001);\n"
 +    "}\n";
 +
++/* For the other program. Cubic (Catmull-Rom) within the range of the four nearest pixels while the scale is near 1,
++ * where a bilinear tap would be sharp and soft in turns across the picture; else as above. */
++static const char k_scene_copy_n_hlsl[] =
++    "#define _rid_(x) (x)\n"
++    "float4 _rsx_copy0(float2 p) { return (float4)0; }\n"
++    "float4 _rsx_cub(float f) { return float4(((2.0 - f) * f - 1.0) * f, (3.0 * f - 5.0) * f * f + 2.0,"
++    " ((4.0 - 3.0 * f) * f + 1.0) * f, (f - 1.0) * f * f) * 0.5; }\n"
++    "float4 _rsx_copy_n(float2 p) {\n"
++    "    uint w, h; @.GetDimensions(w, h);\n"
++    "    const int2 m = int2(w, h) - 1;\n"
++    "    const float2 q = p * float2(w, h);\n"
++    "    const float2 f = float2(abs(ddx(q.x)), abs(ddy(q.y)));\n"
++    "    float4 c = (float4)0;\n"
++    "    if (f.x <= 1.25 && f.y <= 1.25) {\n"
++    "        const float2 b = floor(q - 0.5), t = q - 0.5 - b;\n"
++    "        const float4 wx = _rsx_cub(t.x), wy = _rsx_cub(t.y);\n"
++    "        float4 lo = (float4)1e9, hi = (float4)-1e9;\n"
++    "        [loop] for (int j = 0; j < 4; j++) [loop] for (int i = 0; i < 4; i++) {\n"
++    "            const float4 s = @.Load(int3(clamp(int2(b) + int2(i, j) - 1, int2(0, 0), m), 0));\n"
++    "            c += s * wx[i] * wy[j];\n"
++    "            if (i > 0 && i < 3 && j > 0 && j < 3) { lo = min(lo, s); hi = max(hi, s); }\n"
++    "        }\n"
++    "        return 2.0 * clamp(c, lo, hi);\n"
++    "    }\n"
++    "    const float2 r = clamp(f * 0.5, 0.5, 4.0);\n"
++    "    const int2 a = int2(floor(q - r + 0.002)), e = int2(ceil(q + r - 0.002));\n"
++    "    float t = 0.0;\n"
++    "    [loop] for (int y = a.y; y < e.y; y++) [loop] for (int x = a.x; x < e.x; x++) {\n"
++    "        const float2 l = min(float2(x, y) + 1.0, q + r) - max(float2(x, y), q - r);\n"
++    "        const float g = max(l.x, 0.0) * max(l.y, 0.0);\n"
++    "        c += g * @.Load(int3(clamp(int2(x, y), int2(0, 0), m), 0)); t += g;\n"
++    "    }\n"
++    "    return 2.0 * c / max(t, 0.0001);\n"
++    "}\n";
++
 +/* Changes the copy's pixel program `ps` (shape: scene_copy_shape of its microcode). 1 when done; 0, and the text as it
 + * was, when it does not look as expected. */
 +static int scene_copy_apply(char* ps, size_t cap, u32 shape)
@@ -76038,21 +76117,21 @@ index 0000000..2e4dc92
 +        hit = f;
 +    }
 +    if (!hit) return 0;
-+    const unsigned unit = (shape >> 4) & 15u;
++    const unsigned unit = (shape >> 4) & 15u, want = shape & 4u ? 4u : 2u;
 +    char name[16], call[48];
-+    char* tap[2] = { NULL, NULL };
++    char* tap[4] = { NULL, NULL, NULL, NULL };
 +    size_t cl = 0;
 +    for (int form = 0; form < 2 && !tap[0]; form++) {
 +        snprintf(name, sizeof name, form ? "rsx_tex%u" : "rsx_tex[%u]", unit);
 +        cl = (size_t)snprintf(call, sizeof call, "%s.Sample(rsx_samp[%u],", name, unit);
 +        unsigned n = 0;
-+        for (char* q = strstr(m, call); q; q = strstr(q + 1, call), n++) if (n < 2u) tap[n] = q;
-+        if (n && n != 2u) return 0;
++        for (char* q = strstr(m, call); q; q = strstr(q + 1, call), n++) if (n < 4u) tap[n] = q;
++        if (n && n != want) return 0;
 +    }
 +    if (!tap[1]) return 0;
-+    char fn[sizeof k_scene_copy_hlsl + 160];
++    char fn[sizeof k_scene_copy_n_hlsl + 160];
 +    size_t n = 0;
-+    for (const char* q = k_scene_copy_hlsl; *q; q++) {
++    for (const char* q = shape & 4u ? k_scene_copy_n_hlsl : k_scene_copy_hlsl; *q; q++) {
 +        if (*q == '@') { memcpy(fn + n, name, strlen(name)); n += strlen(name); }
 +        else if (*q == '$') n += (size_t)snprintf(fn + n, sizeof fn - n, "%u", unit);
 +        else fn[n++] = *q;
@@ -76060,8 +76139,9 @@ index 0000000..2e4dc92
 +    const size_t len = strlen(ps);
 +    if (len + n + 1u > cap) return 0;
 +    memcpy(hit, "_rid_(", 6);                                    /* as long as "floor(" */
-+    for (unsigned k = 0; k < 2u; k++) {                         /* "rsx_tex[0].Sample(rsx_samp[0], (..))" -> "_rsx_copy(  (..))" */
-+        const char* const f = k == ((shape >> 1) & 1u) ? "_rsx_copy(" : "_rsx_copy0(";
++    for (unsigned k = 0; k < want; k++) {                       /* "rsx_tex[0].Sample(rsx_samp[0], (..))" -> "_rsx_copy(  (..))" */
++        /* Of four taps the program takes half the sum of the second and the third: _rsx_copy_n is twice the colour. */
++        const char* const f = shape & 4u ? (k == 1u ? "_rsx_copy_n(" : "_rsx_copy0(") : k == ((shape >> 1) & 1u) ? "_rsx_copy(" : "_rsx_copy0(";
 +        memset(tap[k], ' ', cl);
 +        memcpy(tap[k], f, strlen(f));
 +    }
