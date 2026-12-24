@@ -5,13 +5,11 @@ versions follow [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
-### 0.8.4
-
 - **A crash while saving no longer costs you the save (`01.04` and `2.11`):** the game used to write over your old save, so a crash or a power cut at that moment could leave neither. The new save is now written next to the old one, and takes its place only when it is complete. Stopped at any moment, you have the old save or the new one. Rollback: `PS3_SAVEDATA_ATOMIC=0`.
 
-### 0.8.3
+## [0.8.3] - 2026-12-24
 
-- **The game keeps step with your monitor (`01.04` and `2.11`):** the game ran on a clock of its own, next to the monitor's. On a 60 Hz monitor that showed one frame twice every 17 to 30 seconds. On a monitor a little slower than 59.94 Hz, input delay grew by two to three frames within minutes and stayed. On 120 Hz, frames took turns being shown for one, two or three refreshes. The clock now follows monitors of about 60, 120, 180 or 240 Hz with vsync on. Rollback: `RSX_DISPLAY_LOCK=0`.
+- **Steadier input delay with vsync on (`01.04` and `2.11`):** the game ran on a clock of its own, next to the monitor's, and the two drifted apart. The clock now follows monitors of about 60, 120, 180 or 240 Hz. In a race on a 60 Hz monitor, frames wait a steady 18 ms or so for the screen, where that drifted between 11 and 43 ms before. A late frame can still be shown twice, about as often as before in that test. In simulation it also removes the two to three frames of delay that build up on a monitor a little slower than 59.94 Hz, and the uneven frames on 120 and 240 Hz. Rollback: `RSX_DISPLAY_LOCK=0`.
 - **Save the picture (`01.04` and `2.11`):** `F12` saves what the game shows as a PNG in `Pictures\Tourline 5`, at the resolution the game is drawn at and without the port's own messages. It works in races, replays, Photo Mode and menus; the game's own photos are 1620x1080. Choose another key or controller buttons with `F1 > CONTROLLERS > Save picture`.
 - **Hotkeys on the controller (`01.04` and `2.11`, #90):** the AI driver and ray tracing can be switched with controller buttons too, and all hotkeys (with game speed) take two buttons pressed together, such as L3 + R3. The key for ray tracing can be changed. `F1 > CONTROLLERS`. Off by default.
 - **A sharper picture at every resolution (`01.04` and `2.11`, #129, #130):** races, replays and 3D menus had only 1280 columns of real detail across, even at 4K, and looked blurry, most of all at 21:9. Only DLSS and FSR avoided most of it. Now every column is shown, and DLSS and FSR pictures are sharper too. Rollback: `RSX_SCENE_COPY=0`.
