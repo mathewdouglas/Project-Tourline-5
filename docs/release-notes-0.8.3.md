@@ -55,8 +55,25 @@ A sharper picture at every resolution, controllers that feel the car, and steadi
 
 ## Download
 
-To be filled in from the build.
+`project-tourline-5-v0.8.3-windows-x64.zip`: 177,642,090 bytes, no game data.
+SHA-256 `13eca156edb2988fbb04e0c67544eed60d7e6726c70f699208452375fd8e5598`
 
 ## Checks
 
-To be filled in from the build.
+- Built from the tag `v0.8.3` (`82bc3a3f`) with fresh profiles for both engines, 0 stale functions.
+- Release gate: passed. Replay pictures identical over 60 and 600 frames, 8,000 SPU memory operations with no mismatch.
+- Races, three runs each, alternating with 0.8.2 on an i5-12400F and RTX 4060, capped at 60, ray tracing off. Average, and the middle run in brackets:
+
+| Scene | 0.8.3 | 0.8.2 |
+| --- | ---: | ---: |
+| 01.04 crowded Monza | 58.3 FPS (58.1) | 56.9 FPS (58.5) |
+| 01.04 solo time trial | 59.9 FPS (59.9) | 59.9 FPS (59.9) |
+| 02.11 crowded Monza | 58.4 FPS (58.3) | 56.5 FPS (58.5) |
+
+- That is about the same speed: 0.8.2 had one slow run at each Monza, which lowers its average.
+- Windows Defender: no threats found.
+- VirusTotal:
+  - The ZIP: 1 of 63 engines (`Webroot=W32.Malware.gen`). `gt5.exe`: 1 of 68, and `gt5_211.exe`: 1 of 65, the same label as in 0.8.2.
+  - `tourline5.exe`: 1 of 69 (`APEX=Malicious`, as in 0.8.2).
+  - All DLLs in the ZIP: no detections. The two Microsoft detections of 0.8.2 are gone.
+  - We believe these are false positives.
