@@ -45,3 +45,30 @@ Frame Generation for every graphics card, ray tracing that knows more of the tra
 | Slow drivers | `GT5P_RACE_PIPELINES=0` |
 | Reflections at 2x with ray tracing | `RSX_REFLECTION_SCALE=2` |
 | The rare freeze | `SPU_PUT_HEAD_LAST=0`, `GCM_STUCK_BAD_BRANCH=1` |
+
+## Download
+
+`project-tourline-5-v0.8.4-windows-x64.zip`: 177,797,575 bytes, no game data.
+SHA-256 `d6f6a953ac9bbb4a66f517aba321f257ccc9e2aab74be129466c5edec36e60a5`
+
+## Checks
+
+- Built from the tag `v0.8.4` (`e430043d`) with fresh profiles for both engines.
+- Release gate: passed. Replay pictures identical over 60 and 600 frames.
+- The 02.11 car list with ray tracing at 1440p, on this build: opened 4 times, no graphics error.
+- Races, three runs each, alternating with 0.8.3 on an i5-12400F and RTX 4060, capped at 60, ray tracing off (average):
+
+| Scene | 0.8.4 | 0.8.3 |
+| --- | ---: | ---: |
+| 01.04 crowded Monza | 59.7 FPS | 59.3 FPS |
+| 01.04 solo time trial | 59.9 FPS | 59.9 FPS |
+| 02.11 crowded Monza | 57.9 FPS | 55.8 FPS |
+
+- That is about the same speed: single runs at Monza on 02.11 differ by several FPS.
+- Windows Defender on our PC: no threats found.
+- VirusTotal:
+  - `gt5.exe` and `gt5_211.exe`: 1 of 68 engines each (`Webroot=W32.Malware.gen`, the same label as in 0.8.3).
+  - `tourline5.exe`: 2 of 70 (`Bkav=W32.Malware.3496246`, `Microsoft=Trojan:Win32/Wacatac.B!ml`). 0.8.2 had this Microsoft label on the launcher too. Windows may warn about the launcher.
+  - The ZIP: 2 of 63 (Bkav and Webroot).
+  - All DLLs in the ZIP: no detections.
+  - We believe these are false positives.

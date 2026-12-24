@@ -5,6 +5,10 @@
 - **Why:** the 2.11 car list lost the graphics card (`DXGI_ERROR_DEVICE_HUNG`) in most runs at 1440p with ray tracing, in 0.8.3 too. It needs the reflection faces at 2x. The cause is not found. `RSX_REFLECTION_SCALE` unset is now 1 with ray tracing on: 0 of 8 runs lost at the game's size, 3 of 4 with 2x forced on the same exe (test builds of `feature/0.8.5`, where the full table is).
 - **The rare freeze** (`patches/incremental/walker-half-written-block.patch`, `SPU_PUT_HEAD_LAST`, `GCM_STUCK_BAD_BRANCH`): a command block is released with its head written last, and the walker waits at a half-written jump. `scripts/test/spu_put_head_last.py` passes on this runtime. In the game its path was seen; too few runs to prove a freeze this rare gone.
 - Nothing else of `feature/0.8.5` is in it.
+- **Built from `e430043d`:** ZIP 177,797,575 bytes, SHA-256 `d6f6a953ac9bbb4a66f517aba321f257ccc9e2aab74be129466c5edec36e60a5`. Release gate PASS, Defender: nothing.
+- **Car list on the finished `gt5_211.exe`** (1440p, DLSS Quality, ray tracing 5): 0 of 4 runs lost the card.
+- **Speed, three runs a side against 0.8.3, average:** 01.04 Monza 59.7 against 59.3 FPS, solo 59.9 on both, 02.11 Monza 57.9 (55.9 to 59.5) against 55.8 (54.3 to 58.2). Capped at 60 and within the spread, so level.
+- **VirusTotal:** Webroot on the ZIP and both engines, as in `118ba13c`. `tourline5.exe`, whose source is the same as there: Bkav with another number (`W32.Malware.3496246`) and, **new, `Microsoft=Trojan:Win32/Wacatac.B!ml`**, which 0.8.2's launcher had too. Asked the user before accepting.
 
 **2026-12-25, v0.8.4 built from `118ba13c`; release gate passed, virus scan failed; not published, waits for the user.**
 
