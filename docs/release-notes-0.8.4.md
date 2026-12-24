@@ -42,5 +42,26 @@ Frame Generation for every graphics card, ray tracing that knows more of the tra
 
 ## Download
 
-`project-tourline-5-v0.8.4-windows-x64.zip`: @SIZE@ bytes, no game data.
-SHA-256 `@SHA@`
+`project-tourline-5-v0.8.4-windows-x64.zip`: 177,760,965 bytes, no game data.
+SHA-256 `bf12d8d8e19cebc0647da897618f0384b88318dca34a50a85edee4a7c2e5cc22`
+
+## Checks
+
+- Built from the tag `v0.8.4` (`118ba13c`) with fresh profiles for both engines, 0 stale functions.
+- Release gate: passed. Replay pictures identical over 60 and 600 frames, 8,000 SPU memory operations with no mismatch.
+- Races, three runs each, alternating with 0.8.3 on an i5-12400F and RTX 4060, capped at 60, ray tracing off. Average, and the middle run in brackets:
+
+| Scene | 0.8.4 | 0.8.3 |
+| --- | ---: | ---: |
+| 01.04 crowded Monza | 59.6 FPS (59.6) | 59.3 FPS (59.3) |
+| 01.04 solo time trial | 59.9 FPS (59.9) | 59.9 FPS (59.9) |
+| 02.11 crowded Monza | 58.8 FPS (59.1) | 57.0 FPS (58.3) |
+
+- That is about the same speed on this PC: 0.8.3 had one slow run at Monza on 02.11, which lowers its average.
+- Windows Defender: no threats found.
+- VirusTotal:
+  - `gt5.exe` and `gt5_211.exe`: 1 of 67 engines each (`Webroot=W32.Malware.gen`, the same label as in 0.8.3).
+  - `tourline5.exe`: 1 of 70 (`Bkav=W32.Malware.1C6AE1E4`). This one is new; `APEX`, which flagged the launcher in 0.8.3, no longer does.
+  - The ZIP: 2 of 62, the same two engines.
+  - All DLLs in the ZIP: no detections.
+  - We believe these are false positives.

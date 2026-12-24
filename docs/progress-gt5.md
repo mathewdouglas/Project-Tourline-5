@@ -1,5 +1,12 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-25, v0.8.4 built from `118ba13c`; release gate passed, virus scan failed; not published, waits for the user.**
+
+- ZIP 177,760,965 bytes, SHA-256 `bf12d8d8e19cebc0647da897618f0384b88318dca34a50a85edee4a7c2e5cc22`. Defender: nothing.
+- **Speed, three runs a side against 0.8.3, average (middle run):** 01.04 Monza 59.6 (59.6) against 59.3 (59.3) FPS, solo 59.9 on both, 02.11 Monza 58.8 (59.1) against 57.0 (58.3), where 0.8.3 had one slow run (53.8). Capped at 60, so level.
+- **VirusTotal:** `Webroot=W32.Malware.gen` on `gt5.exe` and `gt5_211.exe` (1 of 67 each), as in 0.8.3. **New:** `Bkav=W32.Malware.1C6AE1E4` on `tourline5.exe` (1 of 70), where 0.8.3 had APEX. The ZIP has both (2 of 62). All DLLs 0. That these are false positives is our belief, not proven.
+- A first try from `a520fca4` stopped at `prepare`: `src/gen/ppu_hle_nids.cpp` had not been regenerated for `cellGcm_put_check`.
+
 **2026-12-25, version 0.8.4: both branches merged and run (builds without PGO).**
 
 - **Four races, one per version with ray tracing at its highest level and one without:** all ended by themselves, no error, exception or lost device in the logs. Shots looked at: no flicker, holes or wrong trees.
