@@ -1,5 +1,7 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-25, v0.8.4 published.** Tag `v0.8.4` = `e430043d`, `main` moved up to `feature/0.8.4`. GitHub's SHA-256 of the ZIP equals the built one. The user accepted the scan with the new Microsoft label on `tourline5.exe` (entry below); a second analysis did not finish. The file is to be submitted to Microsoft as a false positive.
+
 **2026-12-25, v0.8.4 is built again, with two fixes: the 2.11 car list with ray tracing, and a rare freeze. The build from `118ba13c` was not published.**
 
 - **Why:** the 2.11 car list lost the graphics card (`DXGI_ERROR_DEVICE_HUNG`) in most runs at 1440p with ray tracing, in 0.8.3 too. It needs the reflection faces at 2x. The cause is not found. `RSX_REFLECTION_SCALE` unset is now 1 with ray tracing on: 0 of 8 runs lost at the game's size, 3 of 4 with 2x forced on the same exe (test builds of `feature/0.8.5`, where the full table is).
