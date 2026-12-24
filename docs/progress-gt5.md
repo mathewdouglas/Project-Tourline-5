@@ -1,5 +1,15 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-25, `feature/0.8.4`: first runs of this version's switches in the game. Races load in 3.9 s instead of 6.6 s with vsync on (`GT5P_LOAD_UNSYNCED`, 1; `0` as before); the faster menu pages now work.**
+
+- **Race loading counts pictures, not time.** Loading takes 650 to 730 pictures at Monza and 335 to 450 elsewhere. With vsync on, 100 pictures a second is the limit on a 100 Hz monitor, so 4 or 8 steps a vertical blank made no difference (6.9 and 6.6 s; the hypothesis in the `GT5P_FAST_LOAD` entry below was wrong). Now pictures are shown without waiting for the monitor while the loading is hurried: 3.9 s against 6.6 s on the same track, 1 run each, and 3.7 to 3.8 s with vsync off. Generated frames are left out meanwhile.
+- **Menu pages did nothing on either version:** the page change object was looked for one step too shallow. It hangs in the page's drawing context (`+0x1FC`, `+0x200`, `+0x204` of the page's context, then `+0x1CC`; found by class at run time). Now the old page fades in 0.14 to 0.16 s. `GT5P_PAGE_LOG=1` (off) prints what is found.
+- **Race pipelines (#120):** `rsx_race_states.inc` is made from four recorded races (14 states, 46 kinds). Each race predicted from the other three: 68, 83, 88 and 83% of its pipelines found, with 1.7 to 2.5 times as many asked for (5 to 7 before).
+- **The start freeze with early car geometry:** 11 more starts with `GT5P_DONE_WATCH=1`, none froze. 2 in about 39 now. It stays off.
+- **02.11 with `GT5P_CAR_GATE=1`:** 64.6 against 60.4 FPS, 1 run each, race clock 0.999.
+- **With both switches on the replay thread is the limit:** 13.5 of 13.7 ms a frame. 3.9 ms are texture tables made before the first draw, 3.9 ms are pipelines (about 880 changes in 2,000 draws). `RSX_REPLAY_PARTS` was five submits from the same thread, so giving part of this to another thread has not been tried.
+- **SPU registers written and never read** (counted offline): 4% of the writes in car geometry, up to 4% in scene work, 48% in the feeder, which is a small part of the time. Not worth doing.
+
 **2026-12-25, `feature/0.8.4`: car geometry as soon as it is safe, and before the frame wait: about +15% FPS at Monza with 12 threads, nothing with 8. OFF by default: two race starts froze and the cause is not known.**
 
 - **What it does.** `GT5P_CAR_GATE=1`: a car geometry job (W4) starts once every scene and feeder job (W6, W5) that ran when its entry was written is done, instead of when the last job of the frame is. `GT5P_EARLY_GEOMETRY=1`: the jobs of the next frame start before the frame thread waits for the picture before. The four vertex rings go on where the frame before stopped, and both halves use one set of labels. `0` or unset: the game's own order.
@@ -19,7 +29,7 @@
 - **Found by** `texture_slot_policy_native.py`, repaired: it now runs the whole renderer's own code. Of the tests that no longer worked, `vertex_write_watch.py` (an idea we dropped) and `spurs_arg.py` are left.
 - **Looked at and left for a measurement:** reading the controller later, as gt5-recomp 1.0.2 does. It gains at most about 3 ms and depends on how well a PC keeps time.
 
-**2026-12-24, `feature/0.8.4`: menu pages change twice as fast (`GT5P_PAGE_SPEED`, 2; `1` as before), and the page before a race runs at 60 (`GT5P_30FPS_AT_SET`, 1; `0` as in 0.8.3). Offline test passes; NOT RUN in the game yet.**
+**2026-12-24, `feature/0.8.4`: menu pages change twice as fast (`GT5P_PAGE_SPEED`, 2; `1` as before), and the page before a race runs at 60 (`GT5P_30FPS_AT_SET`, 1; `0` as in 0.8.3). Offline test passes; run on 2026-12-25, entry above.**
 
 - **From gt5-recomp 1.0.x** (MIT, `gt5_loadwait.cpp` and `gt5_framerate.cpp`): the idea and the rules. The addresses were found again for 01.04 and 02.11 and are in `guest_timing` (`config/targets.json`, now 25 entries).
 - **Pages:** the fade out of the old page and the fade in of the next get a larger time step; everything else on a page keeps its pace. Between the two, the vertical blanks come 4 times as fast, for 5 s at most and never in a race. With `GT5P_FAST_LOAD=1` only the fades are faster.
@@ -29,7 +39,7 @@
 - **To check in the game, both versions:** the two log lines; the page before a race at 60 with and without automatic detail; that no detail step is taken on that page; that menu sounds and held buttons feel right.
 - **Test:** `scripts/test/guest_timing_pages.cpp`.
 
-**2026-12-24, `feature/0.8.4`: race loading takes up to 8 steps a vertical blank (`GT5P_FAST_LOAD`; `4` as in 0.8.3, `1` as on a PS3). Offline test passes; NOT RUN in the game yet.**
+**2026-12-24, `feature/0.8.4`: race loading takes up to 8 steps a vertical blank (`GT5P_FAST_LOAD`; `4` as in 0.8.3, `1` as on a PS3). Offline test passes; run on 2026-12-25, no gain by itself, entry above.**
 
 - **Why:** the longest stage takes 6.0 s in every run at 4 vertical blanks for one. Hypothesis: it waits for nothing else, so 8 would save about 3 s on 01.04. On 02.11, 4 already showed no gain.
 - **What it does** (`src/gt5p_load_rate.h`): unset, a load starts at 4 as before. When the game drew a picture for 9 of 10 of the last 48 hurried vertical blanks, it goes to 6 and then 8. Under 7 of 10 it goes one step back and waits a while before the next try. A number set by hand is fixed.
@@ -45,7 +55,7 @@
 - Also repaired: `rt_self_read.py`, `gcm_report_memory.py`, `vrr_policy.py`, `dma_fastpaths.py`, `ppu_join_lifetime.py`.
 - **Still broken:** `texture_slot_policy_native.py` (needs new stand-ins), `vertex_write_watch.py` (an idea we dropped) and `spurs_arg.py` (looks for functions that a later step after the lift renames or merges).
 
-**2026-12-24, `feature/0.8.4`: race pipelines prepared by themselves on cards with a slow driver (#120). NOT RUN yet; its table of states is still a placeholder.**
+**2026-12-24, `feature/0.8.4`: race pipelines prepared by themselves on cards with a slow driver (#120). Table made on 2026-12-25, entry above.**
 
 - **What #120's 0.8.0 log says** (RX 570, 30 FPS cap, 351 windows of 5 s in races): lost frames follow new pipelines. None new: 0.1 lost frames a window; 1 to 10: 0.6; 10 to 40: 3.0; 40 to 100: 6.3; 100 or more: 15.3. The race set is full at 4,096, and each race still builds about 430 to 730 new ones.
 - **Why the prediction of 2026-12-20 stayed off:** here a build takes about 1 ms, and it made 5 to 7 times too many, until long after the start. Three changes:

@@ -359,11 +359,10 @@ void race_draw_hook(ppu_context* c)
 /* ---- menu pages (gt5_loadwait.cpp) ----
  * What moves on a page is an actor its window steps once a picture: r3 the actor,
  * r4 the page's context, whose object at +0x14 holds the seconds since the last
- * picture and the page change (mRootTransition). That has two actors of its own,
+ * picture; the page change (mRootTransition) hangs in it or one step further. That has two actors of its own,
  * out (+0x20) and in (+0x24), and a state (+0x18: 2 the next page comes, 3 over).
  * Around the step of one of the two the seconds are more. */
 float s_page_speed = 2.0f;
-std::atomic<uint32_t> s_tr_off{0};                   /* where the object holds the page change; found by its class */
 std::atomic<unsigned long long> s_page_until{0};     /* the old page is gone: hurry until then at the latest */
 std::atomic<uint32_t> s_page_at{0}, s_page_tr{0};
 struct { uint32_t out; unsigned long long t0, seen, gone; bool told; } s_change;   /* the thread that steps the menus */
@@ -374,25 +373,48 @@ bool readable(uint32_t a)
     MEMORY_BASIC_INFORMATION m;
     return VirtualQuery(vm_base + a, &m, sizeof m) && m.State == MEM_COMMIT && !(m.Protect & (PAGE_NOACCESS | PAGE_GUARD));
 }
-/* The object's field that points at a page change; looked for now and then until found. */
-uint32_t transition_of(uint32_t n)
+/* The same for every actor of every picture: a page once seen is remembered. */
+bool known(uint32_t a)
 {
-    const uint32_t off = s_tr_off.load(std::memory_order_relaxed);
-    if (off) { const uint32_t t = rd32(n + off); return object(t) && readable(t) && transition(t) ? t : 0; }
+    static std::atomic<uint32_t> seen[256];
+    std::atomic<uint32_t>& e = seen[(a >> 12) & 255];
+    if (e.load(std::memory_order_relaxed) == (a >> 12)) return true;
+    if (!readable(a)) return false;
+    e.store(a >> 12, std::memory_order_relaxed);
+    return true;
+}
+/* Where the page changes hang: in the object itself, or in one of the drawing contexts it points at (01.04:
+ * three of them, each with its own). Looked for now and then by class until found; then the places are known. */
+struct Place { uint32_t o, p; };                     /* the object's field; the drawing context's, or 0 */
+Place s_place[8]; std::atomic<int> s_places{0};
+uint32_t place_of(uint32_t n, const Place& w)        /* the address that holds the pointer */
+{
+    if (!w.p) return n + w.o;
+    const uint32_t d = rd32(n + w.o);
+    return object(d) && known(d + w.p) ? d + w.p : 0;
+}
+void look_for_transitions(uint32_t n)
+{
     static std::atomic<unsigned long long> next{0};
     static std::atomic<int> tries{0};
     const unsigned long long now = GetTickCount64();
     unsigned long long at = next.load(std::memory_order_relaxed);
-    if (now < at || tries.load(std::memory_order_relaxed) >= 2000 || !next.compare_exchange_strong(at, now + 100)) return 0;
+    if (now < at || tries.load(std::memory_order_relaxed) >= 2000 || !next.compare_exchange_strong(at, now + 100)) return;
     tries.fetch_add(1);
-    for (uint32_t o = 0x180; o < 0x240; o += 4) {
+    int k = 0;
+    for (uint32_t o = 0x180; o < 0x240 && k < 8; o += 4) {
         const uint32_t t = rd32(n + o);
-        if (!object(t) || !readable(t) || !transition(t)) continue;
-        s_tr_off.store(o);
-        fprintf(stderr, "[load] page change found at +0x%X of the page's context\n", o);
-        return t;
+        if (!object(t) || !readable(t)) continue;
+        if (transition(t)) { s_place[k++] = { o, 0 }; continue; }
+        if (!readable(t + 0x240)) continue;
+        for (uint32_t p = 0x180; p < 0x240 && k < 8; p += 4) {
+            const uint32_t u = rd32(t + p);
+            if (object(u) && readable(u) && transition(u)) s_place[k++] = { o, p };
+        }
     }
-    return 0;
+    if (!k) return;
+    for (int i = 0; i < k; i++) fprintf(stderr, "[load] page change found at +0x%X, +0x%X of the page's context\n", s_place[i].o, s_place[i].p);
+    s_places.store(k, std::memory_order_release);
 }
 void page_gone(uint32_t at, uint32_t tr)
 {
@@ -404,8 +426,16 @@ template <int I> void step_hook(ppu_context* c)
 {
     const uint32_t self = (uint32_t)c->gpr[3], context = (uint32_t)c->gpr[4];
     const uint32_t n = object(context) ? rd32(context + 0x14) : 0;      /* the step reads it too */
-    const uint32_t tr = object(n) ? transition_of(n) : 0;
-    const bool out = tr && rd32(tr + 0x20) == self, in = tr && !out && rd32(tr + 0x24) == self;
+    uint32_t tr = 0, held = 0; bool out = false, in = false;
+    if (object(n) && object(self)) {
+        const int places = s_places.load(std::memory_order_acquire);
+        if (!places) look_for_transitions(n);
+        for (int i = 0; i < places && !out && !in; i++) {
+            held = place_of(n, s_place[i]); tr = held ? rd32(held) : 0;
+            if (!object(tr) || !known(tr) || !transition(tr)) continue;
+            out = rd32(tr + 0x20) == self; in = !out && rd32(tr + 0x24) == self;
+        }
+    }
     if (!out && !in) { call(s_native[STEPS + I], c); return; }
     const unsigned long long t = GetTickCount64();
     if (in) {
@@ -428,7 +458,7 @@ template <int I> void step_hook(ppu_context* c)
     if (more) wrf(at, dt);
     if (out && (c->gpr[3] & 0xFF) && !s_change.gone) {      /* faded out */
         s_change.gone = GetTickCount64();
-        if (s_fast > 1) page_gone(n + s_tr_off.load(std::memory_order_relaxed), tr);
+        if (s_fast > 1) page_gone(held, tr);
     }
 }
 /* Vblank thread: the old page is gone. A page may come without a fade of its own; then only the state says so. */

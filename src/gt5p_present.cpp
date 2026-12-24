@@ -1164,6 +1164,7 @@ static void sim_prio_catchup_tick(LONG vbl_now)
 
 extern "C" void gt5p_timing_vblank(void);   /* gt5p_guest_timing.cpp */
 extern "C" int gt5p_timing_speed(void);
+extern "C" void rsx_d3d12_set_present_hurry(int on);     /* libs/video/rsx_d3d12_backend.c */
 
 /* The renderer's measure of the monitor (RSX_DISPLAY_LOCK): ns between vblanks, 0 = our own clock. */
 extern "C" volatile LONG64 g_rsx_frame_period_ns;
@@ -1210,6 +1211,10 @@ static DWORD WINAPI vblank_thread(LPVOID p)
         ps3_tl('V', 0, 0);
         const LONG speed = g_gt5p_game_speed;
         const int load = gt5p_timing_speed();                              /* faster while a load waits */
+        /* A race's load is a number of pictures, not of refreshes: they do not wait for the monitor either.
+         * GT5P_LOAD_UNSYNCED=0: they do, as before. */
+        static const bool unsynced = [] { const char* e = getenv("GT5P_LOAD_UNSYNCED"); return !(e && *e == '0'); }();
+        if (unsynced) rsx_d3d12_set_present_hurry(load > 1);
         const LONGLONG div = speed > 1 && speed <= 3 && speed > load ? speed : load;
         next += div > 1 ? period / div : period;
         QueryPerformanceCounter(&c);

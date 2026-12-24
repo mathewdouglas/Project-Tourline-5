@@ -61,11 +61,13 @@ int main()
     wr32(kN + 0x18C, kOther);                     /* an object of another class */
     wr32(kN + 0x1D0, kTr); wr32(kTr, 0x30000);
     wr32(kTr + 0x20, kOut); wr32(kTr + 0x24, kIn);
+    const uint32_t kDraw = 0x50000, kTr2 = 0x51000, kOut2 = 0x52000, kIn2 = 0x53000;     /* 01.04: in a drawing context */
+    wr32(kN + 0x1FC, kDraw); wr32(kDraw + 0x1CC, kTr2); wr32(kTr2, 0x30000); wr32(kTr2 + 0x20, kOut2); wr32(kTr2 + 0x24, kIn2);
     gt5p_guest_timing_install();
     CHECK(s_hook[0x300] && s_hook[0x301] && s_hook[0x200] && s_hook[0x201]);
 
     puts("-- pages");
-    run(0x300, kOther);  CHECK(s_seen == 0.016f && s_tr_off == 0x1D0);
+    run(0x300, kOther);  CHECK(s_seen == 0.016f && s_places == 2);
     CHECK(!run(0x300, kOut) && s_seen == 0.032f && rdf(kN + 0x2B0) == 0.016f);
     gt5p_timing_vblank(); CHECK(gt5p_timing_speed() == 1);
     s_done = true;       CHECK(run(0x301, kOut) && s_page_until != 0);
@@ -73,6 +75,9 @@ int main()
     gt5p_timing_vblank(); CHECK(gt5p_timing_speed() == 4);
     s_done = false;      run(0x301, kIn);  CHECK(s_seen == 0.032f && s_page_until == 0);
     Sleep(80);           gt5p_timing_vblank(); CHECK(gt5p_timing_speed() == 1);
+    CHECK(!run(0x300, kOut2) && s_seen == 0.032f);
+    s_done = true;       CHECK(run(0x301, kOut2) && s_page_at == kDraw + 0x1CC && s_page_tr == kTr2);
+    s_done = false;      run(0x301, kIn2); CHECK(s_seen == 0.032f && s_page_until == 0);
     wrf(kN + 0x2B0, 0.5f); run(0x300, kOut); CHECK(s_seen == 0.5f);      /* a long gap is left alone */
     wrf(kN + 0x2B0, 0.016f);
     /* the next page without a fade; a race; the context gone with its memory */
