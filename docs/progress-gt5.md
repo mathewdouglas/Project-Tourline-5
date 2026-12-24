@@ -1,5 +1,15 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-24, `feature/0.8.3`: the game's clock follows the monitor (`RSX_DISPLAY_LOCK`, 1; 0 as before; 2 also logs). Simulator passes; NOT BUILT and not run in the game yet.**
+
+- **The fault.** The vblank clock is our own 59.94 Hz timer and knows nothing of the monitor. On a monitor a little faster, one frame is shown twice every 17 s (60.00 Hz) to 30 s (59.97). On one a little slower, finished frames pile up in the swap chain within minutes: 2 to 3 frames of input delay that stay. At 120 Hz a frame stays 1 or 3 refreshes instead of 2.
+- **#72** ("input delay after about 30 minutes") would fit a monitor just below 59.94 Hz. That is a hypothesis: that player's refresh rate is not known.
+- **The change.** `libs/video/rsx_display_lock.h` measures the monitor from `GetFrameStatistics` and gives the clock its period: the nearest multiple of the refresh, at most 0.6 % from 59.94 Hz, and up to 0.3 % more to keep the wait between a frame and the screen near what the graphics card needs plus a margin. The margin grows when frames come late. On 120 to 240 Hz each frame also asks to stay for its 2 to 4 refreshes.
+- Off with frame generation, variable refresh, vsync off or half rate, on monitors that are no multiple of about 60 Hz (100, 144, 165), and with a vblank rate chosen by hand (62.5).
+- **Simulator** (`scripts/test/display_lock.py`; 59.88 to 240 Hz, three loads, 10 minutes each). At 60 Hz no repeated frame beyond the hitches themselves; the wait for the screen is about 10 ms under a light load (15 to 50 without) and 24 busy (27 to 42 without). At 120 Hz at most 12 repeats a minute instead of 121 to 890. The price at 120 and 240 Hz is up to 10 ms more wait than a free clock.
+- **Wrong assumption on the way:** single slow frames do not fill the present queue. In 1,499 of them from earlier recordings the game lost those frames and did not catch up. Only the drift fills it.
+- **To check in the game:** the `[display-lock]` lines at 59.97 and 119.9 Hz, repeats and wait from the frame CSV against `=0`, the race clock, and sound after an hour (the clock may now be up to 0.9 % off the sound's).
+
 **2026-12-24, `feature/0.8.3`: a gap in the sound is faded over (`AUDIO_CONCEAL`, 1; 0 as before). Offline test passes; NOT BUILT and not heard in the game yet.**
 
 - When a sound port has no block ready, the mixer played silence with a hard edge on both sides, heard as a click. The last block now plays on backwards and forwards for four blocks (21 ms), fading out, and the next one fades in over 2.7 ms (`libs/audio/audio_conceal.h`, per port, before mixing). Sound without gaps is bit for bit the same.

@@ -1131,6 +1131,9 @@ static void sim_prio_catchup_tick(LONG vbl_now)
 extern "C" void gt5p_timing_vblank(void);   /* gt5p_guest_timing.cpp */
 extern "C" int gt5p_timing_speed(void);
 
+/* The renderer's measure of the monitor (RSX_DISPLAY_LOCK): ns between vblanks, 0 = our own clock. */
+extern "C" volatile LONG64 g_rsx_frame_period_ns;
+
 static DWORD WINAPI vblank_thread(LPVOID p)
 {
     fprintf(stderr, "[hostthread] vblank hosttid=%lu\n", (unsigned long)GetCurrentThreadId());
@@ -1138,7 +1141,9 @@ static DWORD WINAPI vblank_thread(LPVOID p)
     SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL);
     const double hz = *(const double*)p;
     LARGE_INTEGER qf; QueryPerformanceFrequency(&qf);
-    const LONGLONG period = (LONGLONG)((double)qf.QuadPart / hz);
+    const LONGLONG own = (LONGLONG)((double)qf.QuadPart / hz);
+    LONGLONG period = own;
+    const bool follow = hz > 59.9 && hz < 60.0;            /* a rate chosen by hand (62.5) is kept */
     HANDLE timer = CreateWaitableTimerExW(nullptr, nullptr, 0x00000002 /* HIGH_RESOLUTION */, TIMER_ALL_ACCESS);
     LARGE_INTEGER c; QueryPerformanceCounter(&c);
     LONGLONG next = c.QuadPart + period;
@@ -1158,6 +1163,11 @@ static DWORD WINAPI vblank_thread(LPVOID p)
                 WaitForSingleObject(timer, INFINITE);
             } else if (left_100ns > 15000) Sleep(1);
             else YieldProcessor();
+        }
+        if (follow) {
+            const LONG64 ns = InterlockedCompareExchange64(&g_rsx_frame_period_ns, 0, 0);
+            const LONGLONG q = ns > 0 ? (LONGLONG)((double)ns * 1e-9 * (double)qf.QuadPart) : 0;
+            period = q > own - own / 100 && q < own + own / 100 ? q : own;
         }
         cellGcmTickVBlank();
         if (++vbl_n % flip_interval() == 0) cellGcmTickFlip();
