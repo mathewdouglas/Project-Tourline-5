@@ -1,5 +1,11 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-24, 0.8.2 built from a8dffa89 with `release.py`: gate passed, scan flagged, not tagged or published.** ZIP 177,359,160 bytes, SHA-256 `88d43a7c64a3379ca22d81906ccedbb8c4581367f4856d2005f526801571f879`. 38 minutes to the freeze, 38 to the ZIP, 39 for the gate.
+
+- **Gate (3 runs a side against 0.8.1, capped, no AI driver):** crowded Monza 59.88 against 58.28 FPS on 01.04 and 59.39 against 57.50 on 02.11; solo 59.95 on both.
+- **8 logical CPUs (`GT5P_CPU_MASK=FF`), release engines, uncapped, no AI driver, 01.04 crowded Monza:** 58.4, 66.3, 65.5 (mean 63.4) against 44.0, 45.2, 45.3 (mean 44.8) for 0.8.1. p99 30.5, 23.0, 23.3 ms against 42.3, 39.8, 38.4. The first 0.8.2 run was slower for a reason not found.
+- **VirusTotal:** Webroot on the ZIP and both engines and APEX on the launcher, as in 0.8.1. New against 0.8.1: `Microsoft=Trojan:Win32/Wacatac.B!ml` on `tourline5.exe` and on `pt5_upscale_dlss.dll`, whose source is unchanged since 0.8.1. The launcher had the same label in 0.1.15, 0.6.0 and 0.6.1. Local Defender (signatures 1.467.144.0): no threats in the ZIP or in the two files by themselves.
+
 **2026-12-24, the page before a race at 60 FPS moves at the right speed.** 01.04, High Speed Ring, a shot a second for 48 s with `GT5P_GAME_30FPS` 0 and 1: loading bar, fade and camera path are at the same place at the same time. Dealers, Photo Mode and 02.11 were not compared this way.
 
 **2026-12-24, frames in flight without ray tracing: a clear gain at 4K, a small one at 1440p. On 8 threads two reflection faces give about 5%; more car workers and no triangle cull give nothing.** 01.04, crowded Monza, `release/0.8.2` without PGO, uncapped, AI driving, three alternating runs each. Race clock 99.8 to 99.9% throughout.

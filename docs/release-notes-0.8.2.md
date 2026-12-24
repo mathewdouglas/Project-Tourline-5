@@ -11,7 +11,7 @@ Ray traced shadows no longer jump or cover the track, crowded races run faster, 
 
 ## Performance
 
-- **Much faster on PCs with 4 to 8 CPU cores:** the game now shares all cores. Crowded Monza limited to 4 cores / 8 threads went from about 43 to 60 FPS on 01.04 and from 29 to 46 on 02.11.
+- **Much faster on PCs with 4 to 8 CPU cores:** the game now shares all cores. Crowded Monza limited to 4 cores / 8 threads went from about 45 FPS in 0.8.1 to 63 on 01.04. On 02.11 a test build went from 29 to 46.
 - **Automatic detail is on by default:** when a race cannot hold the frame rate, the least visible detail is lowered step by step, and comes back when there is room. Turn it off in `F1`.
 - **Steadier frames:** work on the next frame no longer gets stuck behind the graphics thread, and new effects are prepared over several frames instead of one.
 - **Faster when the graphics card is the limit:** crowded Monza on an RTX 4060 went from 46.7 to 56.0 FPS with RT Full at 1440p and DLSS Quality. Without ray tracing it gained about 20% at 4K (44 to 54 FPS) and 7% at 1440p (62 to 66). Used with ray tracing on or above 1080p. Not used while Frame Generation is on, or with four or fewer CPU threads.
@@ -49,8 +49,26 @@ Ray traced shadows no longer jump or cover the track, crowded races run faster, 
 
 ## Download
 
-To be filled in from the build.
+`project-tourline-5-v0.8.2-windows-x64.zip`: 177,359,160 bytes, no game data.
+SHA-256 `88d43a7c64a3379ca22d81906ccedbb8c4581367f4856d2005f526801571f879`
 
 ## Checks
 
-To be filled in from the build.
+- Built from `a8dffa89` with fresh profiles for both engines, 0 stale functions.
+- Release gate: passed. Replay pictures identical over 60 and 600 frames, 8,000 SPU memory operations with no mismatch.
+- Races, three runs each, alternating with 0.8.1 on an i5-12400F and RTX 4060, capped at 60, ray tracing off:
+
+| Scene | 0.8.2 | 0.8.1 |
+| --- | ---: | ---: |
+| 01.04 crowded Monza | 59.9 FPS | 58.3 FPS |
+| 01.04 solo time trial | 59.9 FPS | 59.9 FPS |
+| 02.11 crowded Monza | 59.4 FPS | 57.5 FPS |
+| 01.04 crowded Monza, 4 cores / 8 threads, uncapped | 63.4 FPS | 44.8 FPS |
+
+- Windows Defender: no threats found.
+- VirusTotal:
+  - The ZIP: 1 of 63 engines (`Webroot=W32.Malware.gen`, as in 0.8.1). `gt5.exe` and `gt5_211.exe`: 1 of 68 each, the same label.
+  - `tourline5.exe`: 2 of 70 (`APEX=Malicious`, as in 0.8.1, and `Microsoft=Trojan:Win32/Wacatac.B!ml`).
+  - `pt5_upscale_dlss.dll`: 1 of 70 (the same Microsoft label). Its source has not changed since 0.8.1, where it had none.
+  - All other DLLs in the ZIP: no detections.
+  - The Microsoft label comes from machine learning (`!ml`) and has been on our launcher before (0.1.15, 0.6.0, 0.6.1). Windows Defender on our PC finds nothing in the same files. We believe these are false positives.
