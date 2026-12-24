@@ -1,5 +1,10 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-25, `feature/0.8.5`: two changes to the replay thread, the limit once car geometry starts early. Compiled only, NOT RUN yet.**
+
+- **`RSX_PREDRAW_THREAD` (0; `1` turns it on):** which picture each texture unit of each draw reads, and the uploads of textures that changed, are worked out on a thread of their own (`present-tables`) ahead of the draw loop. It took 3.9 of 13.5 ms before the first draw. Uploads go into their own command list, submitted before the frame's first. The log has a `[predraw]` line every 5 s.
+- **`RSX_PSO_FRAME_MEMO` (1; `0` as before):** a pipeline looked up once in a frame is found again by all of its inputs. Before, only the last draw's was remembered; about 880 of 2,000 draws change it, 3.9 ms.
+
 **2026-12-25, `feature/0.8.5`: the freeze at race starts with early car geometry is explained and fixed. Offline test passes; NOT RUN in the game yet. `GT5P_CAR_GATE` and `GT5P_EARLY_GEOMETRY` are now on with 10 or more logical CPUs (`0`: as before).**
 
 - **Cause:** `cellSpurs_cur_tid_wid` looked up a thread's workload in a table by thread id modulo 4096. Two lanes on one entry read each other's workload. A lane of workload 0 that shared its entry with one of workload 4 was held by workload 4's gate: it took the list for finished, set the ready count to 0 and left with jobs waiting.
