@@ -70219,10 +70219,10 @@ index 0000000..b9ffd4e
 +#endif
 diff --git a/libs/video/rsx_rt_dxr.h b/libs/video/rsx_rt_dxr.h
 new file mode 100644
-index 0000000..626800b
+index 0000000..abd0155
 --- /dev/null
 +++ b/libs/video/rsx_rt_dxr.h
-@@ -0,0 +1,3881 @@
+@@ -0,0 +1,3882 @@
 +/*
 + * Stage 2+ Experimental Hardware DXR 1.1 Ray Tracing (RSX_RT=3).
 + *
@@ -73520,6 +73520,7 @@ index 0000000..626800b
 +    cl->lpVtbl->ResourceBarrier(cl, 1, &uavb);
 +    cl4->lpVtbl->Release(cl4);
 +
++    rt_turn_frame();
 +    /* 2. Fill per-parity CB (2048-byte slice). */
 +    float* cb = (float*)(s_dxr.cb_map + (par ? 2048 : 0));
 +    memset(cb, 0, 2048);
@@ -75322,10 +75323,10 @@ index 0000000..ae15d83
 +#endif
 diff --git a/libs/video/rsx_rt_stage1.h b/libs/video/rsx_rt_stage1.h
 new file mode 100644
-index 0000000..bfc8826
+index 0000000..1194324
 --- /dev/null
 +++ b/libs/video/rsx_rt_stage1.h
-@@ -0,0 +1,914 @@
+@@ -0,0 +1,950 @@
 +/*
 + * Stage 1 Experimental Ray Tracing (RSX_RT=0|1|2, default 0 off).
 + *
@@ -75395,8 +75396,44 @@ index 0000000..bfc8826
 +/* Macros, because getenv() here remembers one name per call site
 + * (ps3emu/getenv_cache.h): one shared getenv(name) gave every switch the
 + * first one's value, so in v0.8.0 none of the RSX_RT_* numbers worked. */
-+#define rt_env_float(name, def, lo, hi) rt_env_float_(getenv(name), def, lo, hi)
-+#define rt_env_int(name, def)           rt_env_int_(getenv(name), def)
++#define rt_env_float(name, def, lo, hi) rt_env_float_(s_rt_turn >= 0 ? rt_turn_get(name, getenv(name)) : getenv(name), def, lo, hi)
++#define rt_env_int(name, def)           rt_env_int_(s_rt_turn >= 0 ? rt_turn_get(name, getenv(name)) : getenv(name), def)
++/* RSX_RT_TURNS=<milestone>,<ms>,<ms each>,<A=1&B=0|C=2||...>: from <ms> after that screen came up, each group of
++ * numbers in turn for so long (an empty one: as set). Only for switches read every frame. A test: the same car and
++ * the same place under several settings. */
++static int s_rt_turn = -2;                /* -1 off, else which group */
++static char s_rt_turns[1024];
++static void rt_turn_frame(void)
++{
++    static char name[48]; static long long after; static unsigned each; static int shown = -1;
++    if (s_rt_turn == -1) return;
++    if (s_rt_turn == -2) {
++        const char* e = getenv("RSX_RT_TURNS");
++        s_rt_turn = e && sscanf(e, "%47[^,],%lld,%u,%1023[^\n]", name, &after, &each, s_rt_turns) == 4 && each ? 0 : -1;
++        if (s_rt_turn < 0) return;
++    }
++    extern long long pad_milestone_age_ms(const char*);
++    const long long age = pad_milestone_age_ms(name);
++    s_rt_turn = age < after ? 0 : (int)((age - after) / each) + 1;
++    if (s_rt_turn != shown) { shown = s_rt_turn; fprintf(stderr, "[rt-turn] %d at %lld ms\n", shown, age); }
++}
++static const char* rt_turn_get(const char* name, const char* set)
++{
++    static __declspec(thread) char v[32];
++    const char* g = s_rt_turns;
++    if (s_rt_turn < 1) return set;
++    for (int k = 1; g && k < s_rt_turn; k++) { g = strchr(g, '|'); if (g) g++; }
++    const size_t n = strlen(name);
++    while (g && *g && *g != '|') {
++        if (!strncmp(g, name, n) && g[n] == '=') {
++            size_t k = 0; for (g += n + 1; *g && *g != '&' && *g != '|' && k < sizeof v - 1; ) v[k++] = *g++;
++            v[k] = 0; return v;
++        }
++        while (*g && *g != '&' && *g != '|') g++;
++        if (*g == '&') g++;
++    }
++    return set;
++}
 +static float rt_env_float_(const char* e, float def, float lo, float hi)
 +{
 +    if (!e || !e[0]) return def;
