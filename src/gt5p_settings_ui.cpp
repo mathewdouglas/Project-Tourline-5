@@ -2876,7 +2876,11 @@ void hotkeys_poll(bool game_fg, uint32_t pad, uint32_t pad_down)
     g_pad_chords[1] = (unsigned)(s_ai_pad > 0 ? s_ai_pad : 0);
     g_pad_chords[2] = (unsigned)(s_rt_pad > 0 ? s_rt_pad : 0);
     g_pad_chords[3] = (unsigned)(s_pic_pad > 0 ? s_pic_pad : 0);
-    const bool ok = game_fg && !s_open && !s_quit;
+    /* GT5P_PAD_HOTKEYS_ANYWHERE=1 (tests): the controller's work without the focus, as its presses do. */
+    static int anywhere = -1;
+    if (anywhere < 0) { const char* e = getenv("GT5P_PAD_HOTKEYS_ANYWHERE"); anywhere = e && e[0] == '1'; }
+    if (!game_fg && !anywhere) pad_down = 0;
+    const bool ok = (game_fg || (anywhere && pad_down)) && !s_open && !s_quit;
 
     static int pic_was = 0;
     if (hotkey_pressed(&s_pic_key, &s_pic_pad, &pic_was, ok, pad, pad_down)) gt5p_picture_take();

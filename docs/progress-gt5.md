@@ -1,5 +1,13 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-24, `feature/0.8.3`: first game runs, and the overlap stays on while Frame Generation is paused (`RSX_FG_PAUSE_FREE`, 1; 0 as before).**
+
+- **Frame Generation paused:** on a display too slow for generated frames the setting is on but no frame is made, and `fif_begin` still kept replay and GPU apart. It now asks whether frames are being made. The frame that starts generating again shares nothing with the one before; the one after it waits, as before. The motion vectors stay on while paused: the disc pass makes its shaders for that variant.
+- **01.04, crowded Monza at 4K (`gt5_b83`), no PGO:** the scene copy is found on every display buffer, the shadow map and the reflection cube are drawn at 2x, smoke at 4x. No error in the log.
+- **`PS3_VM_PAGES=2` reported 20 pages "committed without a note".** Two lanes on one new page at the same time: one had committed it and not yet noted it. The check now waits 2 ms and looks again; no report in the next run. With 1, the default, such a page is only committed twice, which does nothing.
+- **Display lock at 99.99 Hz:** leaves the clock alone, as meant.
+- Hotkeys' variables are read under `GT5P_NO_SETTINGS` too, and `GT5P_PAD_HOTKEYS_ANYWHERE=1` (tests) takes the controller's without the focus.
+
 **2026-12-24, `feature/0.8.3`: a key that saves the picture (`GT5P_PICTURE_KEY`, `F12`; `off` as before). The file writer passes its test (`scripts/test/picture.py`); not tried in the game yet.**
 
 - `F12`, or controller buttons (`GT5P_PICTURE_PAD`, off), writes a PNG to `Pictures\Tourline 5` (`GT5P_PICTURE_DIR`: another folder). It is the frame at the internal resolution, copied before the settings page is drawn over it. The badges are windows of their own and are never in it.

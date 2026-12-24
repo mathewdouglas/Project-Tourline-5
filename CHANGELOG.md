@@ -24,6 +24,7 @@ versions follow [SemVer](https://semver.org/).
 - **Data for dashboards, bass shakers and motion rigs (`01.04` and `2.11`):** `GT5P_TELEMETRY=dirt` or `outgauge` sends speed, revs, gear, pedals and wheels to programs such as SimHub. Off by default, and sent to your own PC only unless you give an address.
 - **Black cars at Le Mans and other tracks with changing weather (`01.04` and `2.11`, #117):** the cars' reflections had no room next to the track's own light pictures and were left out. Rollback: `RSX_CUBE_RT_SLOTS=4`.
 - **GT5 XL Edition (US disc `04.00`):** setup accepts this disc and makes `2.11` from it, with the official update packages you provide. It names the ones your disc still needs. Not tried on a real disc yet. Rollback: `PT5_DISC_0400=0`.
+- **Frame Generation no longer costs speed while it is paused (`01.04` and `2.11`):** on a display that is too slow for generated frames, leaving the setting on kept the graphics card and the processor taking turns. Rollback: `RSX_FG_PAUSE_FREE=0`.
 - **Wakes sleeping CPU cores (`01.04` and `2.11`):** Windows can put cores to sleep even while the game is slow. The game now notices this and puts its helper threads on them. Rollback: `GT5P_UNPARK=0`.
 - **Fewer single slow frames while a race loads its first scenes (`01.04` and `2.11`):** helper threads no longer ask Windows whether memory is there. Rollback: `PS3_VM_PAGES=0`.
 

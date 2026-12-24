@@ -863,6 +863,19 @@ void apply_env(const Gt5pSettings& s)
     if (s.auto_detail) set_default_env("GT5P_AUTO_DETAIL", "1");   /* src/gt5p_autodetail.cpp; off without a settings file */
 }
 
+/* The hotkeys' variables: also without a settings file (GT5P_NO_SETTINGS, test runs). */
+void hotkeys_env(Gt5pSettings& s)
+{
+    if (const char* e = getenv("GT5P_SPEED_PAD")) { int c = pad_btn_code(e); if (c >= 0) s.speed_hotkey_pad = c; }
+    if (const char* e = getenv("GT5P_SPEED_KEY")) { int vk = speed_key_code(e); if (vk >= 0) s.speed_hotkey_key = vk; }
+    if (const char* e = getenv("GT5P_AI_DRIVER_KEY")) { int vk = speed_key_code(e); if (vk >= 0) s.ai_driver_key = vk; }
+    if (const char* e = getenv("GT5P_AI_DRIVER_PAD")) { int c = pad_btn_code(e); if (c >= 0) s.ai_driver_pad = c; }
+    if (const char* e = getenv("GT5P_RT_KEY")) { int vk = speed_key_code(e); if (vk >= 0) s.ray_tracing_key = vk; }
+    if (const char* e = getenv("GT5P_RT_PAD")) { int c = pad_btn_code(e); if (c >= 0) s.ray_tracing_pad = c; }
+    if (const char* e = getenv("GT5P_PICTURE_KEY")) { int vk = speed_key_code(e); if (vk >= 0) s.picture_key = vk; }
+    if (const char* e = getenv("GT5P_PICTURE_PAD")) { int c = pad_btn_code(e); if (c >= 0) s.picture_pad = c; }
+}
+
 /* After apply_env: make the struct say what is actually in effect, so code
  * reading gt5p_settings() agrees with the runtime when a variable overrode
  * the file. Values the runtime itself would reject are left as they were. */
@@ -947,14 +960,7 @@ void reflect_env(Gt5pSettings& s)
         s.sdl_rumble = *e && !*end && n >= 0 && n <= 2 ? (int)n : 0;
     }
     if (const char* e = getenv("PAD_RS_DPAD")) { int c = rs_dpad_code(e); if (c >= 0) s.right_stick_dpad = c; }
-    if (const char* e = getenv("GT5P_SPEED_PAD")) { int c = pad_btn_code(e); if (c >= 0) s.speed_hotkey_pad = c; }
-    if (const char* e = getenv("GT5P_SPEED_KEY")) { int vk = speed_key_code(e); if (vk >= 0) s.speed_hotkey_key = vk; }
-    if (const char* e = getenv("GT5P_AI_DRIVER_KEY")) { int vk = speed_key_code(e); if (vk >= 0) s.ai_driver_key = vk; }
-    if (const char* e = getenv("GT5P_AI_DRIVER_PAD")) { int c = pad_btn_code(e); if (c >= 0) s.ai_driver_pad = c; }
-    if (const char* e = getenv("GT5P_RT_KEY")) { int vk = speed_key_code(e); if (vk >= 0) s.ray_tracing_key = vk; }
-    if (const char* e = getenv("GT5P_RT_PAD")) { int c = pad_btn_code(e); if (c >= 0) s.ray_tracing_pad = c; }
-    if (const char* e = getenv("GT5P_PICTURE_KEY")) { int vk = speed_key_code(e); if (vk >= 0) s.picture_key = vk; }
-    if (const char* e = getenv("GT5P_PICTURE_PAD")) { int c = pad_btn_code(e); if (c >= 0) s.picture_pad = c; }
+    hotkeys_env(s);
     if (const char* e = getenv("PAD_KEYMAP")) gt5p_keymap_parse(e, s.keys);
     if (const char* e = getenv("PS3_WHEEL"))
         s.wheel = !(!strcmp(e, "off") || !strcmp(e, "0") || !strcmp(e, "no") || !strcmp(e, "OFF"));
@@ -1481,6 +1487,7 @@ void gt5p_settings_load()
     for (size_t i = 0; i < sizeof kEnvNames / sizeof kEnvNames[0]; i++)
         g_env_set[i] = getenv(kEnvNames[i]) != nullptr;
     if (getenv("GT5P_NO_SETTINGS")) {
+        hotkeys_env(g_settings);
         /* Test runs still choose the display mode: no runtime variable can. */
         apply_resolution_env(g_settings);
         printf("[settings] GT5P_NO_SETTINGS: built-in defaults, file ignored (resolution=%dp)\n",
