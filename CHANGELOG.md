@@ -5,6 +5,10 @@ versions follow [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+### 0.8.4
+
+- **A crash while saving no longer costs you the save (`01.04` and `2.11`):** the game used to write over your old save, so a crash or a power cut at that moment could leave neither. The new save is now written next to the old one, and takes its place only when it is complete. Stopped at any moment, you have the old save or the new one. Rollback: `PS3_SAVEDATA_ATOMIC=0`.
+
 ### 0.8.3
 
 - **The game keeps step with your monitor (`01.04` and `2.11`):** the game ran on a clock of its own, next to the monitor's. On a 60 Hz monitor that showed one frame twice every 17 to 30 seconds. On a monitor a little slower than 59.94 Hz, input delay grew by two to three frames within minutes and stayed. On 120 Hz, frames took turns being shown for one, two or three refreshes. The clock now follows monitors of about 60, 120, 180 or 240 Hz with vsync on. Rollback: `RSX_DISPLAY_LOCK=0`.

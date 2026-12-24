@@ -204,6 +204,17 @@ if PART == 'saves':
     assert not [b for b in root.iterdir() if b.name.startswith('.')], list(root.iterdir())
     print('PASS: unknown name and a failed restore leave the save as it was')
 
+    # The game was stopped while it put a finished save in place (cellSaveData.c).
+    wait = save / '.BCUS98114-GAME.new'; wait.mkdir(); (wait / 'savedata-commit.txt').write_text('END\n'); (wait / 'GT5.0').write_text('newer')
+    write_save('mixed'); before = backups(); run()
+    assert backups() == before and tree(wait), 'no backup of a save that is not in place yet'
+    held = open(save / 'BCUS98114-BKUP/GT5.0', 'rb'); live = tree(save)
+    run(f'--restore-save={r}', code=1); held.close(); assert tree(save) == live, 'a failed restore puts it back too'
+    run(f'--restore-save={r}')
+    assert not wait.exists() and (save / 'BCUS98114-GAME/GT5.0').read_text() == 'oneBCUS98114-GAME'
+    assert not [b for b in root.iterdir() if b.name.startswith('.')], list(root.iterdir())
+    print('PASS: a save still being put in place is not backed up, and cannot replace a restored one')
+
     for i in range(6): write_save(f'many{i}'); run(PT5_SAVE_BACKUPS='4')
     kept = backups(); assert len(kept) == 4, kept
     for i, b in enumerate(reversed(kept)): age(b, i)      # one a day, newest first

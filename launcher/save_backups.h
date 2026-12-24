@@ -82,8 +82,18 @@ static bool same(const std::vector<File>& a, const std::vector<File>& b) {
         if (hash_file(a[i].from, false, 0) != hash_file(b[i].from, false, 0)) return false;
     return true;
 }
-// The game writes its files in place, so a stop while saving can leave one
-// empty or missing. A file cut short part-way is not detected here.
+// The game puts a finished save in place from .<save folder>.new. Stopped
+// there, it leaves a commit file, and finishes at the next start (cellSaveData.c).
+static fs::path pending(const fs::path& savedata, const wchar_t* dir) { return savedata / (L"." + std::wstring(dir) + L".new"); }
+static bool any_pending(const Target& v) {
+    if (!fs::is_directory(save_home(v))) return false;
+    for (const auto& user : fs::directory_iterator(save_home(v)))
+        for (const auto* dir : save_dirs)
+            if (fs::exists(pending(user.path() / L"savedata", dir) / L"savedata-commit.txt")) return true;
+    return false;
+}
+// Versions before 0.8.4 wrote their files in place, so a stop while saving can
+// have left one empty or missing. A file cut short part-way is not detected here.
 static bool complete(const std::vector<File>& files) {
     bool any = false;
     for (const auto& f : files) {
@@ -185,6 +195,10 @@ static void before_play() {
                 if (e.is_directory() && e.path().filename().wstring().rfind(L".partial-", 0) == 0) partial.push_back(e.path());
             for (const auto& p : partial) remove_own(*target, p);
         }
+        if (any_pending(*target)) {
+            log(L"not backed up: the game was stopped while it put a GT5 " + std::wstring(target->version) + L" save in place. It finishes that now.");
+            return;
+        }
         const auto files = current_files(*target);
         if (files.empty()) return;
         if (!complete(files)) {
@@ -210,8 +224,13 @@ static void restore(const Snapshot& s) {
         for (const auto& user : fs::directory_iterator(s.path)) {
             if (!user.is_directory()) continue;
             const auto name = user.path().filename();
-            for (const auto* dir : save_dirs)
-                swaps.push_back({save_home(v) / name / L"savedata" / dir, staged / name / dir, replaced / name / dir});
+            const auto live = save_home(v) / name / L"savedata";
+            for (const auto* dir : save_dirs) {
+                swaps.push_back({live / dir, staged / name / dir, replaced / name / dir});
+                // A save still waiting to be put in place would go over the restored one.
+                const auto wait = pending(live, dir);
+                swaps.push_back({wait, staged / name / wait.filename(), replaced / name / wait.filename()});
+            }
         }
         if (!current_files(v).empty()) create(v);
         for (auto& w : swaps) {

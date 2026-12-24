@@ -1,5 +1,15 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-24, `feature/0.8.4`: a save is all or nothing (`PS3_SAVEDATA_ATOMIC`, 1; 0 writes over the old save as before). Passes its offline test; not run in the game yet.**
+
+- **Fault, by reading:** `cellSaveData.c` wrote `PARAM.SFO` first, then each part of `GT5.0` straight over the old one, and removed what was left over last. A crash or power cut in between left a cut-off or mixed career save.
+- **Now** everything a save writes goes to the hidden folder `savedata/.<save folder>.new`. When the game has finished, the files are flushed to the disk and `savedata-commit.txt` is written (the files to delete, then `END`). Only then is each file moved over the old one in one step. Without a complete commit file the leftovers are dropped at the next access and the old save stands; with it, the moves are finished.
+- An error reported by the game, a full disk or a bad file name now also leaves the old save untouched.
+- **A file somebody holds open** (virus scanner, backup program): two seconds of tries per file, then the save counts as made and is put in place at the next access. Another save before that is refused, because the waiting one would replace it.
+- **Launcher:** no backup while a save waits to be put in place, and restoring a backup sets the waiting one aside, or it would replace the restored save.
+- **Tests:** `scripts/test/savedata_split.py` stops the production code at every step (15 for a save over a save, 13 for a first save), then again at every step of the recovery. The result is always the whole old or the whole new save. It also runs all earlier checks with the switch at 0. `scripts/test/launcher_saves_updates.py` covers the launcher.
+- **Owed:** a real save and load on 01.04 and 02.11, and the time a save takes.
+
 **2026-12-24, `feature/0.8.3`: texture sharpness follows a live change of DLSS or FSR; the game's own finer mips; small triangles of the cars.**
 
 - **Live change (`RSX_LIVE_MIP_BIAS`, 1; 0 as before).** The fault found by reading (entry below) is real: with DLSS Quality turned on in F1 the wire fence in front of Monza's stands nearly disappears. The suggested new root signature is not needed: compiled programs read their samplers from the interpreter's sampler heap already (`RSX_FP_DYN_SAMPLERS=2`). That heap now holds one bank of 16 for each upscaler mode, filled at the start and never rewritten, so a frame still on the GPU keeps its own. A draw binds the bank of the mode in use, bank 0 when the upscaler is disabled. **No shader or pipeline is rebuilt.**

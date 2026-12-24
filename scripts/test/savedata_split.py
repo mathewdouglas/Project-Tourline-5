@@ -4,12 +4,14 @@ GT5 2.11 splits a save over 2 MiB into GT5.0, GT5.1, ... Loading: the file
 list must be in the game's setBuf->buf, where its part loop looks for GT5.1
 (#94/#95/#99; PS3_SAVEDATA_LIST_IN_BUF=0 old). Saving: reCreateMode YES must
 remove files the save did not write, only after it succeeded
-(PS3_SAVEDATA_RECREATE=0 old). No game, GPU or private inputs. --build-only
+(PS3_SAVEDATA_RECREATE=0 old). A save stopped at any step must leave the old
+save or the new one, whole (PS3_SAVEDATA_ATOMIC=0 old). No game, GPU or private inputs. --build-only
 compiles without running the test.
 """
 import argparse
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import tempfile
 
@@ -30,4 +32,7 @@ batch.write_text('@echo off\n'
 subprocess.run(['cmd', '/c', str(batch)], check=True)
 print(f'Built {folder / "test.exe"}')
 if not args.build_only:
-    subprocess.run([str(folder / 'test.exe'), str(folder / 'savedata')], check=True, timeout=60)
+    for atomic in ('', '0'):
+        subprocess.run([str(folder / 'test.exe'), str(folder / f'savedata{atomic}')], check=True, timeout=100,
+                       env={**os.environ, 'PS3_SAVEDATA_ATOMIC': atomic})
+    shutil.rmtree(folder)   # made by this test; holds no links
