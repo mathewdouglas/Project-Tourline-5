@@ -65952,10 +65952,10 @@ index 0000000..44b114b
 +}
 diff --git a/libs/video/rsx_rt_alpha.h b/libs/video/rsx_rt_alpha.h
 new file mode 100644
-index 0000000..48e407b
+index 0000000..b9ffd4e
 --- /dev/null
 +++ b/libs/video/rsx_rt_alpha.h
-@@ -0,0 +1,384 @@
+@@ -0,0 +1,510 @@
 +/* RSX_RT_ALPHA (on with RSX_RT_MESH; =0: RSX_RT_CUTOUT's average): real holes in fences and leaves for the rays.
 + *
 + * A hit needs the texture coordinate the game's own programs would give it. Most cut-out draws take it from one
@@ -65967,9 +65967,10 @@ index 0000000..48e407b
 +#define RTM_MASKS       256u
 +#define RTM_MASK_BYTES  32768u
 +#define RTM_MASK_NEW    2u            /* textures read a frame, about 1 ms for a large one */
++#define RTM_MASK_GPU    4u            /* and those the graphics card reads */
 +
 +typedef struct { s32 attr; float m[2][5]; } RtmUv;           /* attr -1: not known; u, v = m[0..1] . (x, y, z, w, 1) */
-+typedef struct { u32 off, fmt, w, h, ref, wrap; } RtmTex;    /* off 0: none. wrap: 2 bits each for u, v: 0 clamp, 1 repeat, 2 mirror */
++typedef struct { u32 off, fmt, w, h, ref, wrap, raw; } RtmTex;    /* off 0: none. wrap: 2 bits each for u, v: 0 clamp, 1 repeat, 2 mirror */
 +
 +static struct {
 +    struct { u32 off, key, sum, frame, epoch; u8 lw, lh; } t[RTM_MASKS];
@@ -65977,6 +65978,12 @@ index 0000000..48e407b
 +    u8* map;
 +    u32 slot[2], n, made, late;       /* this frame's uploads */
 +    ID3D12Resource* uv;
++    /* Pictures the graphics card draws itself (GT5's trees): their cells are made there too. */
++    struct { u32 slot, ref; int rt; } gpu[RTM_MASK_GPU];
++    u32 ngpu, gmade;
++    ID3D12RootSignature* rs;
++    ID3D12PipelineState* pso;
++    ID3D12DescriptorHeap* heap;
 +} s_rtk;
 +
 +static int rtm_alpha_on(void)
@@ -66307,6 +66314,109 @@ index 0000000..48e407b
 +    for (u32 i = 0; i < 24u; i++) { u64 v; memcpy(&v, vm_base + t->off + (size_t)((u64)n * (i * 2u + 1u) / 48u) * bs, 8); h = dxr_hash_u64(h, v); }
 +    return (u32)(h ^ (h >> 32));
 +}
++#ifndef RTK_NO_GPU   /* scripts/test/rt_alpha.py has no Direct3D */
++static const char k_rtk_mask_hlsl[] =
++    "cbuffer C : register(b0) { uint4 p; };   /* log2 of the cells across and down, first byte, alpha that passes */\n"
++    "Texture2D<float4> t : register(t0);\n"
++    "RWByteAddressBuffer u : register(u0);\n"
++    "[numthreads(8, 8, 1)]\n"
++    "void main(uint3 id : SV_DispatchThreadID) {\n"
++    "  uint2 n = uint2(1u << p.x, 1u << p.y), d;\n"
++    "  if (id.x * 8u >= n.x || id.y >= n.y) return;\n"
++    "  t.GetDimensions(d.x, d.y);\n"
++    "  uint v = 0u;\n"
++    "  for (uint i = 0u; i < 8u; i++) {\n"
++    "    uint c = 0u;\n"
++    "    for (uint k = 0u; k < 4u; k++) {\n"
++    "      float2 at = (float2(id.x * 8u + i, id.y) + 0.25f + 0.5f * float2(k & 1u, k >> 1)) / float2(n);\n"
++    "      c += t.Load(int3(int2(at * float2(d)), 0)).a * 255.0f + 0.5f >= (float)p.w ? 1u : 0u;\n"
++    "    }\n"
++    "    v |= ((c * 15u + 2u) / 4u) << (i * 4u);\n"
++    "  }\n"
++    "  u.Store(p.z + (id.y * n.x / 8u + id.x) * 4u, v);\n"
++    "}\n";
++static int rtk_gpu_init(void)
++{
++    static int st = -1;
++    if (st >= 0) return st;
++    st = 0;
++    ID3D12Device* dev = s_d3d.device;
++    ID3DBlob *cs = NULL, *err = NULL, *sig = NULL;
++    D3D12_DESCRIPTOR_RANGE r = { D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 1, 0, 0, 0 };
++    D3D12_ROOT_PARAMETER rp[3] = {{0}, {0}, {0}};
++    rp[0].ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS; rp[0].Constants.Num32BitValues = 4;
++    rp[1].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
++    rp[1].DescriptorTable.NumDescriptorRanges = 1; rp[1].DescriptorTable.pDescriptorRanges = &r;
++    rp[2].ParameterType = D3D12_ROOT_PARAMETER_TYPE_UAV;
++    D3D12_ROOT_SIGNATURE_DESC rd = { 3, rp, 0, NULL, D3D12_ROOT_SIGNATURE_FLAG_NONE };
++    HRESULT hr = D3DCompile(k_rtk_mask_hlsl, sizeof k_rtk_mask_hlsl - 1, "rsx_rt_mask", NULL, NULL, "main", "cs_5_0", D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &cs, &err);
++    if (SUCCEEDED(hr)) hr = D3D12SerializeRootSignature(&rd, D3D_ROOT_SIGNATURE_VERSION_1, &sig, NULL);
++    if (SUCCEEDED(hr)) hr = dev->lpVtbl->CreateRootSignature(dev, 0, sig->lpVtbl->GetBufferPointer(sig), sig->lpVtbl->GetBufferSize(sig), &IID_ID3D12RootSignature, (void**)&s_rtk.rs);
++    if (SUCCEEDED(hr)) {
++        D3D12_COMPUTE_PIPELINE_STATE_DESC cpd = {0};
++        cpd.pRootSignature = s_rtk.rs;
++        cpd.CS.pShaderBytecode = cs->lpVtbl->GetBufferPointer(cs); cpd.CS.BytecodeLength = cs->lpVtbl->GetBufferSize(cs);
++        hr = dev->lpVtbl->CreateComputePipelineState(dev, &cpd, &IID_ID3D12PipelineState, (void**)&s_rtk.pso);
++    }
++    if (SUCCEEDED(hr)) {
++        D3D12_DESCRIPTOR_HEAP_DESC hd = { D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, 2u * RTM_MASK_GPU, D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE, 0 };
++        hr = dev->lpVtbl->CreateDescriptorHeap(dev, &hd, &IID_ID3D12DescriptorHeap, (void**)&s_rtk.heap);
++    }
++    st = SUCCEEDED(hr);
++    if (!st) fprintf(stderr, "[dxr] no masks of the pictures of trees (0x%08lX): %.200s\n", (unsigned long)hr, err ? (const char*)err->lpVtbl->GetBufferPointer(err) : "");
++    if (cs) cs->lpVtbl->Release(cs);
++    if (sig) sig->lpVtbl->Release(sig);
++    if (err) err->lpVtbl->Release(err);
++    return st;
++}
++/* s_rtk.buf is open for unordered writes. */
++static void rtk_gpu_masks(ID3D12GraphicsCommandList* cl, u32 par)
++{
++    ID3D12Device* dev = s_d3d.device;
++    D3D12_CPU_DESCRIPTOR_HANDLE c; D3D12_GPU_DESCRIPTOR_HANDLE g;
++    s_rtk.heap->lpVtbl->GetCPUDescriptorHandleForHeapStart(s_rtk.heap, &c);
++    s_rtk.heap->lpVtbl->GetGPUDescriptorHandleForHeapStart(s_rtk.heap, &g);
++    const u32 inc = dev->lpVtbl->GetDescriptorHandleIncrementSize(dev, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
++    cl->lpVtbl->SetDescriptorHeaps(cl, 1, &s_rtk.heap);
++    cl->lpVtbl->SetComputeRootSignature(cl, s_rtk.rs);
++    cl->lpVtbl->SetPipelineState(cl, s_rtk.pso);
++    cl->lpVtbl->SetComputeRootUnorderedAccessView(cl, 2, s_rtk.buf->lpVtbl->GetGPUVirtualAddress(s_rtk.buf));
++    for (u32 i = 0; i < s_rtk.ngpu; i++) {
++        const u32 s = s_rtk.gpu[i].slot, at = par * RTM_MASK_GPU + i;
++        const OffRT* r = &s_d3d.off_rt[s_rtk.gpu[i].rt];
++        D3D12_SHADER_RESOURCE_VIEW_DESC sv = {0};
++        sv.Format = (DXGI_FORMAT)r->dxgi; sv.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
++        sv.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING; sv.Texture2D.MipLevels = 1;
++        D3D12_CPU_DESCRIPTOR_HANDLE ci = c; ci.ptr += (SIZE_T)at * inc;
++        D3D12_GPU_DESCRIPTOR_HANDLE gi = g; gi.ptr += (u64)at * inc;
++        dev->lpVtbl->CreateShaderResourceView(dev, r->res, &sv, ci);
++        off_rt_transition(s_rtk.gpu[i].rt, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
++        const u32 k[4] = { s_rtk.t[s].lw, s_rtk.t[s].lh, s * RTM_MASK_BYTES, s_rtk.gpu[i].ref };
++        cl->lpVtbl->SetComputeRoot32BitConstants(cl, 0, 4, k, 0);
++        cl->lpVtbl->SetComputeRootDescriptorTable(cl, 1, gi);
++        cl->lpVtbl->Dispatch(cl, ((1u << k[0]) / 8u + 7u) / 8u, ((1u << k[1]) + 7u) / 8u, 1);
++        off_rt_transition(s_rtk.gpu[i].rt, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
++    }
++}
++/* The target a texture's picture is drawn into on the graphics card, else -1. */
++static int rtk_gpu_rt(const RtmTex* t)
++{
++    static int on = -1;
++    if (on < 0) on = rt_env_int("RSX_RT_TREES", 1) > 0;
++    if (!on || (t->fmt & 0x1Fu) != 5u || t->w < 8u || t->h < 8u) return -1;
++    const int rt = off_rt_find(t->raw);
++    if (rt < 0) {
++        static u32 no; u32 x, y;
++        if (no < 12u && getenv("RSX_RT_ALPHA_LOG")) { no++; fprintf(stderr, "[rt-alpha] picture 0x%X %ux%u is no target, inside %d, frame %llu\n", t->raw, t->w, t->h, off_rt_find_in(t->raw, &x, &y), (unsigned long long)s_d3d.frame_count); }
++        return -1;
++    }
++    const OffRT* r = &s_d3d.off_rt[rt];
++    const u32 w = r->ls ? r->gw : r->w, h = r->ls ? r->gh : r->h;
++    { static u32 said; if (said < 12u && getenv("RSX_RT_ALPHA_LOG")) { said++;
++        fprintf(stderr, "[rt-alpha] picture 0x%X %ux%u is target %d: %ux%u (%ux%u) dxgi %u ms %d, drawn %llu, now %llu\n", t->raw, t->w, t->h, rt, r->w, r->h, r->gw, r->gh,
++                r->dxgi, r->ms != NULL, (unsigned long long)r->last_use, (unsigned long long)s_d3d.frame_count); } }
++    return r->res && w == t->w && h == t->h && (r->dxgi == (u32)DXGI_FORMAT_R16G16B16A16_UNORM || r->dxgi == (u32)DXGI_FORMAT_R8G8B8A8_UNORM || r->dxgi == (u32)DXGI_FORMAT_B8G8R8A8_UNORM) ? rt : -1;
++}
 +/* Replay thread: the word for RtmInfo.solid's upper bits, 0 when this texture has no cells yet. */
 +static u32 rtm_mask(const RtmTex* t, u32 par, u32 frame, u32 epoch)
 +{
@@ -66319,7 +66429,22 @@ index 0000000..48e407b
 +        if (!n || frame - s_rtk.t[s].frame > frame - s_rtk.t[old].frame) old = s;
 +        if (!s_rtk.t[s].off) { old = s; break; }
 +    }
-+    const int have = at < RTM_MASKS;
++    const int have = at < RTM_MASKS, rt = !have || s_rtk.t[at].frame != frame ? rtk_gpu_rt(t) : -1;
++    if (rt >= 0) {
++        const u32 drawn = (u32)s_d3d.off_rt[rt].last_use | 1u;
++        if (!have || s_rtk.t[at].sum != drawn) {
++            if ((!have && s_rtk.t[old].off && frame - s_rtk.t[old].frame < 8u) || s_rtk.ngpu >= RTM_MASK_GPU || !rtk_gpu_init()) { if (!have) { s_rtk.late++; return 0; } }
++            else {
++                if (!have) at = old;
++                s_rtk.t[at].off = t->off; s_rtk.t[at].key = key; s_rtk.t[at].sum = drawn;
++                s_rtk.t[at].lw = (u8)rtm_log2(t->w); s_rtk.t[at].lh = (u8)rtm_log2(t->h);
++                s_rtk.gpu[s_rtk.ngpu].slot = at; s_rtk.gpu[s_rtk.ngpu].ref = t->ref; s_rtk.gpu[s_rtk.ngpu++].rt = rt;
++                if (!s_rtk.gmade++) fprintf(stderr, "[dxr] cells of a cut-out made from the picture the graphics card drew at 0x%X (%ux%u)\n", t->raw, t->w, t->h);
++            }
++        }
++        s_rtk.t[at].frame = frame; s_rtk.t[at].epoch = epoch;
++        return ((at + 1u) << 8) | ((u32)s_rtk.t[at].lw << 17) | ((u32)s_rtk.t[at].lh << 21) | (t->wrap << 25);
++    }
 +    int make = !have;
 +    if (have && s_rtk.t[at].frame != frame && (s_rtk.t[at].epoch != epoch || !((frame + at) & 63u))) make = rtm_tex_sum(t) != s_rtk.t[at].sum;
 +    if (make) {
@@ -66340,12 +66465,13 @@ index 0000000..48e407b
 +    const u32 s = (word >> 8) & 511u;
 +    return s && s_rtk.t[s - 1u].off == off;
 +}
++#endif
 diff --git a/libs/video/rsx_rt_dxr.h b/libs/video/rsx_rt_dxr.h
 new file mode 100644
-index 0000000..cc134e1
+index 0000000..389a97f
 --- /dev/null
 +++ b/libs/video/rsx_rt_dxr.h
-@@ -0,0 +1,3780 @@
+@@ -0,0 +1,3862 @@
 +/*
 + * Stage 2+ Experimental Hardware DXR 1.1 Ray Tracing (RSX_RT=3).
 + *
@@ -66819,7 +66945,7 @@ index 0000000..cc134e1
 +      if (u >= 0 && (dr->tex[u].fmt & 0x9Fu) == 0x85u) {
 +          u32 sum[4] = {0}, n4 = dr->tex[u].w * dr->tex[u].h / 256u;
 +          for (u32 i = 0; i < 256u; i++) for (int k = 0; k < 4; k++) sum[k] += vm_base[dr->tex[u].off + i * n4 * 4u + k];
-+          fprintf(stderr, " | ARGB at %08X local %d target %d mean %u %u %u %u", dr->tex[u].off, dr->tex[u].local, off_rt_find_in(dr->tex[u].raw, &n4, &n4), sum[0] >> 8, sum[1] >> 8, sum[2] >> 8, sum[3] >> 8);
++          fprintf(stderr, " | ARGB at %08X local %d target %d mean %u %u %u %u", dr->tex[u].off, dr->tex[u].local, off_rt_find_slow(dr->tex[u].raw), sum[0] >> 8, sum[1] >> 8, sum[2] >> 8, sum[3] >> 8);
 +      }
 +      if (uv.attr >= 0) fprintf(stderr, " (%.3g %.3g %.3g %.3g + %.3g; %.3g %.3g %.3g %.3g + %.3g)", uv.m[0][0], uv.m[0][1], uv.m[0][2], uv.m[0][3], uv.m[0][4],
 +                                uv.m[1][0], uv.m[1][1], uv.m[1][2], uv.m[1][3], uv.m[1][4]); }
@@ -67015,7 +67141,7 @@ index 0000000..cc134e1
 +                rtm_uv_find(dr, st, (u32)u, &uv);
 +                if (uv.attr >= 0) {
 +                    const u32 au = dr->tex_address[u] & 15u, av = (dr->tex_address[u] >> 8) & 15u;
-+                    tex.off = dr->tex[u].off; tex.fmt = f; tex.w = dr->tex[u].w; tex.h = dr->tex[u].h;
++                    tex.off = dr->tex[u].off; tex.raw = dr->tex[u].raw; tex.fmt = f; tex.w = dr->tex[u].w; tex.h = dr->tex[u].h;
 +                    tex.ref = (dr->alpha_ctl & 0xFFu) ? (dr->alpha_ctl & 0xFFu) : 1u;
 +                    tex.wrap = (au == 1u ? 1u : au == 2u ? 2u : 0u) | (av == 1u ? 4u : av == 2u ? 8u : 0u);
 +                }
@@ -67303,6 +67429,7 @@ index 0000000..cc134e1
 +    "  float4 fxRect[4];  /* the scene's other viewports: uv min, uv max */\n"
 +    "  float4 fxSplit;    /* x = reflections and y = sunlight replaced in GT5's own shading, z = its parts are there */\n"
 +    "  float4 fxNear;     /* x = the cockpit view: how far its inside reaches from the eye, 0 = another view; y = size of a memory cell, z = which track */\n"
++    "  float4 fxMore;     /* x = rays for sun shadows at the picture's own size, 0 = the trace's size alone (RSX_RT_SUN_FULL) */\n"
 +    "};\n"
 +    "RaytracingAccelerationStructure gScene : register(t0);\n"
 +    "Texture2D<float4> tColor    : register(t1);\n"
@@ -67325,6 +67452,7 @@ index 0000000..cc134e1
 +    "TextureCube<float4> tCube   : register(t12); /* GT5's reflection cube */\n"
 +    "Texture2D<float4> tSpW     : register(t13); /* what one unit of the cube adds here (rsx_rt_split.h) */\n"
 +    "Texture2D<float4> tSpD     : register(t14); /* the cube lookup's direction */\n"
++    "Texture2D<float4> tTrace0  : register(t18); /* RT_REFL: the main pass's own answer, a = sunVis */\n"
 +    "RWTexture2D<float4> uOutG   : register(u3);\n"
 +    "RWByteAddressBuffer uSky    : register(u4);\n"
 +    "#endif\n"
@@ -67683,10 +67811,66 @@ index 0000000..cc134e1
 +    "/* The reflections alone, at the picture's own size (RSX_RT_REFL_FULL). GT5's cube reflection is\n"
 +    " * in the picture at that size; taking it away at half size left its fine detail behind, as bars\n"
 +    " * along a car's doors. */\n"
++    "/* Sun shadows at the picture's own size: where the smaller trace saw both sun and shade nearby,\n"
++    " * i.e. along a shadow's edge, ask again for this very pixel. Handed over in alpha as\n"
++    " * -(1 + shade in 64 steps + 64 x how much it counts in 16 steps); 0 where the smaller trace will do. */\n"
++    "float sun_edge(uint2 px, float2 uv) {\n"
++    "  int2 lo = int2(uv * dims.zw), hi = int2(dims.zw) - 1;\n"
++    "  float mn = 1.0f, mx = 0.0f;\n"
++    "  for (int k = 0; k < 9; k++) {\n"
++    "    float v = tTrace0.Load(int3(clamp(lo + int2(k % 3 - 1, k / 3 - 1), 0, hi), 0)).a;\n"
++    "    mn = min(mn, v); mx = max(mx, v);\n"
++    "  }\n"
++    "  float count = smoothstep(0.10f, 0.45f, mx - mn);\n"
++    "  if (count < 0.03f) return 0.0f;\n"
++    "  float dC = sample_depth(uv);\n"
++    "  if (dC >= 0.99999f || dC <= 1e-6f) return 0.0f;\n"
++    "  float3 camPos = uv_to_world(float2(0.5f, 0.5f), 0.0f), P = uv_to_world(uv, dC);\n"
++    "  float dist = length(P - camPos);\n"
++    "  if (dist < 1e-3f || dist >= volDims.z) return 0.0f;\n"
++    "  float3 V = (P - camPos) / dist, N = reconstruct_world_normal(uv, dC, P, camPos), P_exact = P;\n"
++    "  float primFade = 1.0f - smoothstep(45.0f, 75.0f, dist), pf = 0.0f;\n"
++    "  if (primFade > 0.001f) {\n"
++    "    float pt, ptol = clamp(dist * 0.018f, 0.05f, 0.30f); uint pmat; float3 pN;\n"
++    "    g_all_solid = true;\n"
++    "    bool phit = trace_closest_hit_ex(camPos, V, max(0.05f, dist - ptol), dist + ptol, 0xFFu, pt, pmat, pN);\n"
++    "    g_all_solid = false;\n"
++    "    if (phit) {\n"
++    "      pf = primFade;\n"
++    "      P_exact = lerp(P, camPos + V * pt, primFade);\n"
++    "    }\n"
++    "  }\n"
++    "  g_rnd = ign(float2(px) + float2(61.0f, 7.0f), params.y);\n"
++    "  float noise1 = ign(float2(px), params.y), noise2 = ign(float2(px) + float2(23.0f, 41.0f), params.y);\n"
++    "  float ndv = max(abs(dot(N, -V)), 0.14f), bias = clamp(0.0022f * dist + 0.035f, 0.035f, 0.40f);\n"
++    "  float hitSlope = clamp(0.0018f * dist + 0.025f, 0.025f, 0.25f) / sqrt(ndv);\n"
++    "  float missSlope = clamp((0.0035f * dist + 0.055f) / ndv, 0.055f, 0.85f);\n"
++    "  float3 orig = lerp(P + N * missSlope - V * (bias * 0.65f), P_exact + N * hitSlope, pf);\n"
++    "  float shTmin = max(0.10f, lerp(missSlope, hitSlope, pf) * 0.85f);\n"
++    "  float3 L = normalize(sunDir.xyz);\n"
++    "  float3 sT = normalize(cross(abs(L.y) < 0.99f ? float3(0, 1, 0) : float3(1, 0, 0), L)), sB = cross(L, sT);\n"
++    "  int rays = dist > 60.0f ? 2 : (int)fxMore.x;\n"
++    "  float vis = 0.0f;\n"
++    "  for (int i = 0; i < rays; i++) {\n"
++    "    float ang = (float(i) + noise1) * (2.0f * PI / float(rays)), rad = sqrt((float(i) + noise2) / float(rays)) * sunDir.w;\n"
++    "    float ht; uint hm;\n"
++    "    if (!trace_any_hit(orig, normalize(L + (sT * cos(ang) + sB * sin(ang)) * rad), shTmin, volDims.w, ht, hm)) vis += 1.0f / float(rays);\n"
++    "  }\n"
++    "  vis = lerp(1.0f, vis, 1.0f - smoothstep(volDims.z * 0.5f, volDims.z, dist));\n"
++    "  if (fxNear.x > 0.0f) vis = lerp(1.0f, vis, smoothstep(fxNear.x * 0.75f, fxNear.x, dist));\n"
++    "  return -(1.0f + round(saturate(vis) * 63.0f) + 64.0f * round(count * 15.0f));\n"
++    "}\n"
++    "\n"
 +    "[numthreads(8, 8, 1)]\n"
 +    "void main(uint3 tid : SV_DispatchThreadID) {\n"
 +    "  if (any(tid.xy >= (uint2)dims.xy)) return;\n"
-+    "  uOut1[tid.xy] = float4(0, 0, 0, 0);\n"
++    "  float sun = 0.0f;\n"
++    "  if (fxMore.x > 0.5f) {\n"
++    "    float2 suv = (float2(tid.xy) + 0.5f) / dims.xy;\n"
++    "    if (tSpD.Load(int3(tid.xy, 0)).x < 3.0f && !in_mirror(suv)) sun = sun_edge(tid.xy, suv);\n"
++    "  }\n"
++    "  uOut1[tid.xy] = float4(0, 0, 0, sun);\n"
++    "  if (fxSplit.x < 1.5f) return;\n"
 +    "  int3 px = int3(tid.xy, 0);\n"
 +    "  float2 spDir = tSpD.Load(px).xy, uv = (float2(tid.xy) + 0.5f) / dims.xy;\n"
 +    "  bool view12 = tuning.z > 11.5f && tuning.z < 12.5f;   /* 12: blue no draw told, cyan no cube, green traced, red a wheel, by the instance's id */\n"
@@ -67730,7 +67914,7 @@ index 0000000..cc134e1
 +    "  float missSlope = clamp((0.0035f * dist + 0.055f) / ndv, 0.055f, 0.85f);\n"
 +    "  float3 orig = lerp(P + N * missSlope - V * (bias * 0.65f), P_exact + N * hitSlope, pf);\n"
 +    "  if (view12) { uOut1[tid.xy] = float4(pf > 0 ? float3(frac(g_hit * 0.37f) * 0.5f, 0.5f + 0.5f * frac(g_hit * 0.61f), 0) : float3(1, 0, 1), 1); return; }\n"
-+    "  uOut1[tid.xy] = float4(split_reflection(spDir, orig, N, camPos, dist, bias), 1.0f);\n"
++    "  uOut1[tid.xy] = float4(split_reflection(spDir, orig, N, camPos, dist, bias), sun < 0.0f ? sun : 1.0f);\n"
 +    "}\n"
 +    "#else\n"
 +    "groupshared float4 gs_skyInfo;\n"
@@ -68655,6 +68839,7 @@ index 0000000..cc134e1
 +    "  float4 fxRect[4];  /* the scene's other viewports: uv min, uv max */\n"
 +    "  float4 fxSplit;    /* x = reflections and y = sunlight replaced in GT5's own shading, z = its parts are there */\n"
 +    "  float4 fxNear;     /* w = the traced corners darken the sky's light alone */\n"
++    "  float4 fxMore;     /* x = sun shadows at the picture's own size */\n"
 +    "};\n"
 +    "Texture2D<float4> tColor  : register(t0);\n"
 +    "Texture2D<float>  tDepth  : register(t1);\n"
@@ -68731,6 +68916,13 @@ index 0000000..cc134e1
 +    "#endif\n"
 +    "  float sunVis = saturate(r0.a);\n"
 +    "#if RT_FIX\n"
++    "  if (fxMore.x > 0.5f) {\n"
++    "    float edge = -tRefl.Load(int3(i.pos.xy, 0)).a - 1.0f;\n"
++    "    if (edge >= 0.0f) {\n"
++    "      float count = floor(edge / 64.0f);\n"
++    "      sunVis = lerp(sunVis, (edge - count * 64.0f) / 63.0f, count / 15.0f);\n"
++    "    }\n"
++    "  }\n"
 +    "  if (tuning.z > 12.5f && tuning.z < 13.5f) return float4(r0.rgb, 1);\n"
 +    "  if (tuning.z > 11.5f) return float4(tRefl.Load(int3(i.pos.xy, 0)).rgb, 1);   /* 14: where a reflection comes from: green the screen, blue the memory, red neither, grey the sky */\n"
 +    "  if (tuning.z > 10.5f) {   /* 11: without GT5's own reflections; magenta = more taken away than there was */\n"
@@ -68882,10 +69074,11 @@ index 0000000..cc134e1
 +    /* Trace CS root sig: b0 CBV, t0 TLAS SRV, t1..t10 SRV table (10), u0..u2 UAV table (3). */
 +    {
 +        /* t11..t12 and u3 sit in slots 38..40 of the slice, past the older ones. */
-+        D3D12_DESCRIPTOR_RANGE r_srv[4] = { { D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 10, 1, 0, 0 },
++        D3D12_DESCRIPTOR_RANGE r_srv[5] = { { D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 10, 1, 0, 0 },
 +                                            { D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 2, 11, 0, 38 },
 +                                            { D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 2, 13, 0, 42 },
-+                                            { D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 1, 15, 0, 41 } };
++                                            { D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 1, 15, 0, 41 },
++                                            { D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 1, 18, 0, 45 } };
 +        D3D12_DESCRIPTOR_RANGE r_uav[2] = { { D3D12_DESCRIPTOR_RANGE_TYPE_UAV, 3, 0, 0, 0 },
 +                                            { D3D12_DESCRIPTOR_RANGE_TYPE_UAV, 1, 3, 0, 30 } };
 +        D3D12_ROOT_PARAMETER rp[8] = {{0}, {0}, {0}, {0}, {0}, {0}, {0}, {0}};
@@ -68895,7 +69088,7 @@ index 0000000..cc134e1
 +        rp[1].Descriptor.ShaderRegister = 0; rp[1].ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
 +        rp[6] = rp[7] = rp[1]; rp[6].Descriptor.ShaderRegister = 16; rp[7].Descriptor.ShaderRegister = 17;
 +        rp[2].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
-+        rp[2].DescriptorTable.NumDescriptorRanges = 4; rp[2].DescriptorTable.pDescriptorRanges = r_srv;
++        rp[2].DescriptorTable.NumDescriptorRanges = 5; rp[2].DescriptorTable.pDescriptorRanges = r_srv;
 +        rp[2].ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
 +        rp[3].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
 +        rp[3].DescriptorTable.NumDescriptorRanges = 2; rp[3].DescriptorTable.pDescriptorRanges = r_uav;
@@ -68920,7 +69113,7 @@ index 0000000..cc134e1
 +        hr = dev->lpVtbl->CreateComputePipelineState(dev, &cpd, &IID_ID3D12PipelineState, (void**)&s_dxr.cs_pso);
 +        if (FAILED(hr)) { snprintf(why, sizeof why, "cs pso failed 0x%08lX", (unsigned long)hr); goto done; }
 +
-+        if (ray_fix_on() && rt_env_int("RSX_RT_REFL_FULL", 1)) {
++        if (ray_fix_on() && (rt_env_int("RSX_RT_REFL_FULL", 1) || rt_env_int("RSX_RT_SUN_FULL", 2))) {
 +            static const char def[] = "#define RT_REFL 1\n";
 +            char* st = (char*)malloc(n_tr + sizeof def);
 +            ID3DBlob* rb = NULL;
@@ -69668,10 +69861,15 @@ index 0000000..cc134e1
 +    const int refl_rep = rt_env_int("RSX_RT_REFL_REPLACE", 1);   /* 2: on and off every 32 frames, to compare */
 +    cb[328] = (float)(split && want_refl && refl_rep && (refl_rep != 2 || (s_d3d.frame_count & 32u)));
 +    /* 2: the reflections have their own pass, at the picture's size. */
-+    const int refl_full = cb[328] > 0.5f && cb[310] > 0.5f && s_dxr.refl && s_dxr.refl_pso;
++    const int refl_full = cb[328] > 0.5f && cb[310] > 0.5f && s_dxr.refl && s_dxr.refl_pso && rt_env_int("RSX_RT_REFL_FULL", 1);
 +    if (refl_full) cb[328] = 2.0f;
 +    cb[329] = (float)(split && rt_env_int("RSX_RT_SUN_REPLACE", 1));
 +    cb[330] = (float)split;
++    /* RSX_RT_SUN_FULL: rays for a pixel on a shadow's edge at the picture's own size; =0 as before. */
++    const int sun_full = split && cb[329] > 0.5f && cb[308] > 0.5f && s_dxr.tw < r->w && s_dxr.refl && s_dxr.refl_pso;
++    cb[336] = sun_full ? (float)rt_env_int("RSX_RT_SUN_FULL", 2) : 0.0f;
++    cb[337] = cb[338] = cb[339] = 0.0f;
++    const int full_pass = refl_full || cb[336] > 0.5f;
 +    cb[332] = FR->ray.cockpit ? rt_env_float("RSX_RT_COCKPIT_REACH", 2.4f, 0.0f, 10.0f) : 0.0f;
 +    cb[333] = dxr_mem_on() ? rt_env_float("RSX_RT_MEMORY_CELL", 0.25f, 0.05f, 4.0f) : 0.0f;
 +    cb[334] = (float)(s_rtm.epoch & 0xFFFFu);
@@ -69789,10 +69987,12 @@ index 0000000..cc134e1
 +        sv.Format = rt_split_format(k, (DXGI_FORMAT)r->dxgi);
 +        dev->lpVtbl->CreateShaderResourceView(dev, split ? s_split_tex[k] : NULL, &sv, c);
 +    }
-+    /* 44: the reflections at the picture's size, for the composite; 46: the same as u1 of a table at 45 */
++    /* 44: the reflections at the picture's size, for the composite; 45: the main pass's sun for that pass;
++     * 46: the same as u1 of a table at 45 */
 +    sv.Format = DXGI_FORMAT_R16G16B16A16_FLOAT;
-+    dev->lpVtbl->CreateShaderResourceView(dev, s_dxr.refl, &sv, c); c.ptr += 2u * s_dxr.srv_inc;
-+    if (refl_full) dev->lpVtbl->CreateUnorderedAccessView(dev, s_dxr.refl, NULL, &uv, c);
++    dev->lpVtbl->CreateShaderResourceView(dev, s_dxr.refl, &sv, c); c.ptr += s_dxr.srv_inc;
++    dev->lpVtbl->CreateShaderResourceView(dev, s_dxr.trace0[cur_i], &sv, c); c.ptr += s_dxr.srv_inc;
++    if (full_pass) dev->lpVtbl->CreateUnorderedAccessView(dev, s_dxr.refl, NULL, &uv, c);
 +
 +    /* 4. Pass 1: Hardware DXR RayQuery dispatch + Pass 1b: 1/4-Res Volumetrics. */
 +    off_rt_transition(rt, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
@@ -69846,13 +70046,18 @@ index 0000000..cc134e1
 +    dxr_stamp(cl, par, 1);
 +    cl->lpVtbl->Dispatch(cl, gx, gy, 1);
 +    if (dxr_mem_on()) { uavb.UAV.pResource = s_dxr.mem; cl->lpVtbl->ResourceBarrier(cl, 1, &uavb); }
-+    if (refl_full) {
-+        D3D12_RESOURCE_BARRIER fb = {0};
++    if (full_pass) {
++        D3D12_RESOURCE_BARRIER fb = {0}, tb;
 +        fb.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
 +        fb.Transition.pResource = s_dxr.refl; fb.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
 +        fb.Transition.StateBefore = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
 +        fb.Transition.StateAfter = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
 +        cl->lpVtbl->ResourceBarrier(cl, 1, &fb);
++        tb = fb;
++        tb.Transition.pResource = s_dxr.trace0[cur_i];
++        tb.Transition.StateBefore = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
++        tb.Transition.StateAfter = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
++        cl->lpVtbl->ResourceBarrier(cl, 1, &tb);
 +        D3D12_GPU_DESCRIPTOR_HANDLE g_ru = gh; g_ru.ptr += 45ull * s_dxr.srv_inc;
 +        cl->lpVtbl->SetPipelineState(cl, s_dxr.refl_pso);
 +        cl->lpVtbl->SetComputeRootDescriptorTable(cl, 3, g_ru);
@@ -69860,6 +70065,9 @@ index 0000000..cc134e1
 +        fb.Transition.StateBefore = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
 +        fb.Transition.StateAfter = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
 +        cl->lpVtbl->ResourceBarrier(cl, 1, &fb);
++        tb.Transition.StateBefore = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
++        tb.Transition.StateAfter = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
++        cl->lpVtbl->ResourceBarrier(cl, 1, &tb);
 +    }
 +    dxr_geom_barriers(cl, cur_i, cube_i, 0);
 +    if (ray_fix_on()) {
@@ -70258,10 +70466,10 @@ index 0000000..5442f74
 +#endif
 diff --git a/libs/video/rsx_rt_mesh.h b/libs/video/rsx_rt_mesh.h
 new file mode 100644
-index 0000000..483c49e
+index 0000000..777c0d0
 --- /dev/null
 +++ b/libs/video/rsx_rt_mesh.h
-@@ -0,0 +1,888 @@
+@@ -0,0 +1,894 @@
 +/* RSX_RT_MESH (on with RSX_RT_FIX; =0 the older copied triangles): the scene
 + * for hardware ray tracing as one structure per mesh.
 + *
@@ -70987,7 +71195,7 @@ index 0000000..483c49e
 +    static u32 dyn_i[RTM_DYN_GEOMS];
 +    u64 scratch = RTM_TLAS_SCR;
 +    u32 gen = 0;
-+    s_rtk.n = 0;
++    s_rtk.n = s_rtk.ngpu = 0;
 +    if (FR->ray.has_sun) {
 +        const float a = atan2f(FR->ray.sun[2], FR->ray.sun[0]) + (FR->ray.sun[1] < 0.0f ? 3.14159265f : 0.0f);
 +        const float now = atan2f(s_rtm_sun[2], s_rtm_sun[0]);
@@ -71135,13 +71343,19 @@ index 0000000..483c49e
 +        ub[0].UAV.pResource = s_dxr.blas_stat; ub[1].UAV.pResource = s_dxr.blas_dyn;
 +        cl->lpVtbl->ResourceBarrier(cl, 2, ub);
 +    }
-+    if (s_rtk.n) {
++    if (s_rtk.n || s_rtk.ngpu) {
 +        for (u32 i = 0; i < s_rtk.n; i++)
 +            cl->lpVtbl->CopyBufferRegion(cl, s_rtk.buf, (u64)s_rtk.slot[i] * RTM_MASK_BYTES, s_rtk.up, (u64)(par * RTM_MASK_NEW + i) * RTM_MASK_BYTES, RTM_MASK_BYTES);
 +        D3D12_RESOURCE_BARRIER b = {0};
 +        b.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
 +        b.Transition.pResource = s_rtk.buf; b.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
 +        b.Transition.StateBefore = D3D12_RESOURCE_STATE_COPY_DEST; b.Transition.StateAfter = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
++        if (s_rtk.ngpu) {
++            b.Transition.StateAfter = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;      /* on its own the first write opens the buffer */
++            if (s_rtk.n) cl->lpVtbl->ResourceBarrier(cl, 1, &b);
++            rtk_gpu_masks(cl, par);
++            b.Transition.StateBefore = D3D12_RESOURCE_STATE_UNORDERED_ACCESS; b.Transition.StateAfter = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
++        }
 +        cl->lpVtbl->ResourceBarrier(cl, 1, &b);
 +    }
 +    s_rtm.tris_kept = kept; s_rtm.tris_dyn = dyn_tris; s_rtm.tris_new += new_tris; s_rtm.waiting += waiting;

@@ -26,6 +26,7 @@ PROFILES = {
     'k_dxr_atrous_hlsl': [('main', 'cs_6_0')],
     'k_dxr_comp_hlsl': [('vs', 'vs_5_0'), ('ps', 'ps_5_0')],
     'k_rtm_decode_hlsl': [('main', 'cs_6_5')],
+    'k_rtk_mask_hlsl': [('main', 'cs_5_0')],
     'k_rt_trace_hlsl': [('main', 'cs_6_0')],
     'k_rt_comp_hlsl': [('vs', 'vs_5_0'), ('ps', 'ps_5_0')],
 }

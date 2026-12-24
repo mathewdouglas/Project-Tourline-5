@@ -7,7 +7,8 @@ versions follow [SemVer](https://semver.org/).
 
 - **Frame Generation on every graphics card (`01.04` and `2.11`):** AMD's FSR 3.1 Frame Generation now works next to NVIDIA's, on AMD, Intel and older NVIDIA cards, with FSR or DLSS as the upscaler. `F1 > VIDEO > Frame Generation type` chooses; automatic follows the upscaler, and takes AMD's where NVIDIA's cannot run. It needs a display of about 120 Hz. Rollback: `RSX_FG_AMD=0`.
 - **Ray tracing sees more of the track (`01.04` and `2.11`):** the rays now remember the colours of the track and the cars from when they were last in the picture. Cars reflect what is behind the camera or hidden, in its own colours, instead of the game's blurry surroundings, and light bouncing off the track has the right colour there too. Rollback: `RSX_RT_MEMORY=0`.
-- **Ray tracing: real shadows of leaves and fences (`01.04` and `2.11`):** rays now go through the holes of the actual fence or leaf picture. Before, such a surface let a fixed share of them through anywhere. Rollback: `RSX_RT_ALPHA=0`.
+- **Ray tracing: real shadows of leaves, fences and trees (`01.04` and `2.11`):** rays now go through the holes of the actual fence, leaf or tree picture. Before, fences and leaves let a fixed share of them through anywhere, and trees near the track cast no shadow. Rollback: `RSX_RT_ALPHA=0`, for trees alone `RSX_RT_TREES=0`.
+- **Ray tracing: sharper shadow edges (`01.04` and `2.11`):** the edges of sun shadows are traced at the picture's full size, also with `Performance` quality. Rollback: `RSX_RT_SUN_FULL=0`.
 - **Ray tracing: sunlight is not darkened by corners, and sky light is not counted twice (`01.04` and `2.11`):** the shading of recesses only takes from the light of the sky, and light from other surfaces now reaches the shade. Rollback: `RSX_RT_AO_SKY=0`, `RSX_RT_GI_SKY=1`.
 
 ## [0.8.3] - 2026-12-24

@@ -16,7 +16,9 @@ HARNESS = r'''
 #include <string.h>
 #include <math.h>
 typedef uint8_t u8; typedef uint16_t u16; typedef uint32_t u32; typedef uint64_t u64; typedef int32_t s32;
-typedef struct ID3D12Resource ID3D12Resource;
+typedef struct ID3D12Resource ID3D12Resource; typedef struct ID3D12RootSignature ID3D12RootSignature;
+typedef struct ID3D12PipelineState ID3D12PipelineState; typedef struct ID3D12DescriptorHeap ID3D12DescriptorHeap;
+#define RTK_NO_GPU
 static u32 s_gf_desc[16][4];
 typedef struct { u32 fp_addr, vp_hash; } D3D12DrawRecord;
 typedef struct { u32 transform_program_start, vp_ucode_bytes; u8 vp_ucode[8192]; float vertex_constants[512][4]; } rsx_state;
