@@ -936,7 +936,7 @@ const std::vector<Item>& items()
           [](int) { /* pushed in set_value */ } },
         { L"DETAIL", L"Reflection sharpness",
           L"The size of the pictures the cars reflect. Auto = twice the game's on graphics cards with 6 GB "
-          L"or more, the game's on others. 4x costs graphics power and about 140 MB. Applies live.",
+          L"or more, the game's on others and with ray tracing. 4x costs graphics power and about 140 MB. Applies live.",
           "RSX_REFLECTION_SCALE", { {0, L"Auto (Default)"}, {1, L"As the game"}, {2, L"2x"}, {4, L"4x"} },
           [](const UiSettings& s) { return s.reflection_scale; },
           [](UiSettings& s, int v) { s.reflection_scale = v; },

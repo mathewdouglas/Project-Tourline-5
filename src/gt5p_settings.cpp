@@ -1392,7 +1392,7 @@ bool gt5p_settings_save(const Gt5pSettings& s, const std::string& path)
          "light_shadows = " << s.light_shadows << "\n"
          "reflect_faces = " << s.reflect_faces << "\n"
          "# How sharp the cars' reflections are: 0 = automatic (2 on graphics cards with 6 GB or\n"
-         "# more), 1 = the game's size, 2 or 4 times it. [RSX_REFLECTION_SCALE]\n"
+         "# more, without ray tracing), 1 = the game's size, 2 or 4 times it. [RSX_REFLECTION_SCALE]\n"
          "reflection_scale = " << s.reflection_scale << "\n"
          "# How sharp the game's shadows are: 0 = automatic (2 on graphics cards with 6 GB or\n"
          "# more), 1 = the game's size, 2 or 4 times it. [RSX_SHADOW_SCALE]\n"

@@ -1,5 +1,11 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-25, v0.8.4 is built again, with two fixes: the 2.11 car list with ray tracing, and a rare freeze. The build from `118ba13c` was not published.**
+
+- **Why:** the 2.11 car list lost the graphics card (`DXGI_ERROR_DEVICE_HUNG`) in most runs at 1440p with ray tracing, in 0.8.3 too. It needs the reflection faces at 2x. The cause is not found. `RSX_REFLECTION_SCALE` unset is now 1 with ray tracing on: 0 of 8 runs lost at the game's size, 3 of 4 with 2x forced on the same exe (test builds of `feature/0.8.5`, where the full table is).
+- **The rare freeze** (`patches/incremental/walker-half-written-block.patch`, `SPU_PUT_HEAD_LAST`, `GCM_STUCK_BAD_BRANCH`): a command block is released with its head written last, and the walker waits at a half-written jump. `scripts/test/spu_put_head_last.py` passes on this runtime. In the game its path was seen; too few runs to prove a freeze this rare gone.
+- Nothing else of `feature/0.8.5` is in it.
+
 **2026-12-25, v0.8.4 built from `118ba13c`; release gate passed, virus scan failed; not published, waits for the user.**
 
 - ZIP 177,760,965 bytes, SHA-256 `bf12d8d8e19cebc0647da897618f0384b88318dca34a50a85edee4a7c2e5cc22`. Defender: nothing.

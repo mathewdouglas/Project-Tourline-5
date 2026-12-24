@@ -21,9 +21,13 @@ Frame Generation for every graphics card, ray tracing that knows more of the tra
 - **A crash while saving no longer costs you the save.** The new one takes the old one's place only when it is complete.
 - **Fewer lost frames at race starts on graphics cards with a slow driver** (#120): from the second start on, the game prepares most of what a race draws while it loads. We could only test this with a simulated slow driver, so please tell us.
 
+- **The 02.11 car list no longer loses the graphics card.** With ray tracing at 1440p, the game stopped with a graphics error a few seconds after the list opened. 0.8.3 has this too.
+- **A rare freeze in races is fixed.** The picture could stop for good when the game's drawing commands were read before they were fully written.
+
 ## Known issues
 
 - **The first start after the update builds a few shaders again.** This can cause a few short stutters.
+- **Reflection sharpness with ray tracing.** The car list error came with the sharper reflections of 0.8.3, but we do not know why. With ray tracing on, automatic is now the game's own size. Choosing 2x or 4x in F1 there can bring the error back.
 - **A rare graphics error at a race start** (from 0.8.2, cause not known). If it happens to you, set `RSX_FRAMES_IN_FLIGHT=1` and please send a debug report.
 
 ## Going back
@@ -39,29 +43,5 @@ Frame Generation for every graphics card, ray tracing that knows more of the tra
 | Menu pages, page before a race | `GT5P_PAGE_SPEED=1`, `GT5P_30FPS_AT_SET=0` |
 | Saves | `PS3_SAVEDATA_ATOMIC=0` |
 | Slow drivers | `GT5P_RACE_PIPELINES=0` |
-
-## Download
-
-`project-tourline-5-v0.8.4-windows-x64.zip`: 177,760,965 bytes, no game data.
-SHA-256 `bf12d8d8e19cebc0647da897618f0384b88318dca34a50a85edee4a7c2e5cc22`
-
-## Checks
-
-- Built from the tag `v0.8.4` (`118ba13c`) with fresh profiles for both engines, 0 stale functions.
-- Release gate: passed. Replay pictures identical over 60 and 600 frames, 8,000 SPU memory operations with no mismatch.
-- Races, three runs each, alternating with 0.8.3 on an i5-12400F and RTX 4060, capped at 60, ray tracing off. Average, and the middle run in brackets:
-
-| Scene | 0.8.4 | 0.8.3 |
-| --- | ---: | ---: |
-| 01.04 crowded Monza | 59.6 FPS (59.6) | 59.3 FPS (59.3) |
-| 01.04 solo time trial | 59.9 FPS (59.9) | 59.9 FPS (59.9) |
-| 02.11 crowded Monza | 58.8 FPS (59.1) | 57.0 FPS (58.3) |
-
-- That is about the same speed on this PC: 0.8.3 had one slow run at Monza on 02.11, which lowers its average.
-- Windows Defender: no threats found.
-- VirusTotal:
-  - `gt5.exe` and `gt5_211.exe`: 1 of 67 engines each (`Webroot=W32.Malware.gen`, the same label as in 0.8.3).
-  - `tourline5.exe`: 1 of 70 (`Bkav=W32.Malware.1C6AE1E4`). This one is new; `APEX`, which flagged the launcher in 0.8.3, no longer does.
-  - The ZIP: 2 of 62, the same two engines.
-  - All DLLs in the ZIP: no detections.
-  - We believe these are false positives.
+| Reflections at 2x with ray tracing | `RSX_REFLECTION_SCALE=2` |
+| The rare freeze | `SPU_PUT_HEAD_LAST=0`, `GCM_STUCK_BAD_BRANCH=1` |

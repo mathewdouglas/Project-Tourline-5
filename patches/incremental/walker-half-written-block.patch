@@ -1,0 +1,192 @@
+diff --git a/libs/video/cellGcmSys.c b/libs/video/cellGcmSys.c
+index cbc411b..f500270 100644
+--- a/libs/video/cellGcmSys.c
++++ b/libs/video/cellGcmSys.c
+@@ -1894,10 +1894,13 @@ static void gcm_fifo_resync_why(const char* why, u32* getoff, u32 put)
+     *getoff = land;
+ }
+ 
+-static void gcm_fifo_dump_around(u32 getoff)
++static int s_bad_branch_wait;   /* this pass stopped at a jump or call out of the map and will read it again */
++/* The last words walked and those around the one the walker gives up at: on every list it drops for a word
++ * that makes no sense (three times a run), and with GCM_RECDBG on the others. */
++static void gcm_fifo_dump_around(u32 getoff, int always)
+ {
+     static int d = 0;
+-    if (!getenv("GCM_RECDBG") || d++ >= 3) return;
++    if ((!always && !getenv("GCM_RECDBG")) || d++ >= 3) return;
+     for (u32 t = 0; t < GCM_TRACE_N; t++) {
+         u32 k = (s_tr_i + t) % GCM_TRACE_N;
+         if (!s_tr_w[k]) continue;
+@@ -2462,10 +2465,14 @@ static void gcm_rsx_process_fifo_unlocked(void)
+                    * must not immediately resync to PPU `put`: that drops the
+                    * rest of the SPU list and its backend label write, stalling
+                    * the render thread (#85). Park and re-read briefly first.
+-                   * GCM_BAD_BRANCH_RETRY_MS=<ms> (default 50; 0: old resync). */
++                   * GCM_BAD_BRANCH_RETRY_MS=<ms> (default 500, as for a park; it was 50; 0: old
++                   * resync). The stuck-get rule below ended this wait after 8 passes, about
++                   * 8 ms, dropped the list and froze a race (Monza with 8 logical CPUs,
++                   * 2026-12-25), so such a pass does not count there
++                   * (GCM_STUCK_BAD_BRANCH=1: it does, as before). */
+                   static int retry_ms = -1; static u32 b_io = 0xFFFFFFFFu, b_w = 0;
+                   static ULONGLONG b_since = 0, b_seen = 0; static unsigned long long b_methods = 0;
+-                  if (retry_ms < 0) { const char* e = getenv("GCM_BAD_BRANCH_RETRY_MS"); retry_ms = e ? atoi(e) : 50; }
++                  if (retry_ms < 0) { const char* e = getenv("GCM_BAD_BRANCH_RETRY_MS"); retry_ms = e ? atoi(e) : 500; }
+                   if (retry_ms > 0) {
+                       const ULONGLONG nowb = GetTickCount64();
+                       const int moved = s_walk_methods != b_methods;
+@@ -2474,10 +2481,10 @@ static void gcm_rsx_process_fifo_unlocked(void)
+                           b_io = s_fifo_getoff; b_w = w; b_since = nowb;
+                       }
+                       b_seen = nowb;
+-                      if (nowb - b_since < (ULONGLONG)retry_ms) { why = "unmapped-jump-retry"; break; }
++                      if (nowb - b_since < (ULONGLONG)retry_ms) { why = "unmapped-jump-retry"; s_bad_branch_wait = 1; break; }
+                       b_io = 0xFFFFFFFFu;
+                   }
+-                  gcm_fifo_bad_branch("JUMP", tgt, w); gcm_fifo_dump_around(s_fifo_getoff); gcm_fifo_resync_why("unmapped-JUMP", &s_fifo_getoff, put); break;
++                  gcm_fifo_bad_branch("JUMP", tgt, w); gcm_fifo_dump_around(s_fifo_getoff, 1); gcm_fifo_resync_why("unmapped-JUMP", &s_fifo_getoff, put); break;
+               }
+               /* A JUMP to its own address is the "park the RSX here" idiom:
+                * the title leaves it at the write head so the GPU stops if it
+@@ -2522,7 +2529,7 @@ static void gcm_rsx_process_fifo_unlocked(void)
+                     const int in_put_ring = gcm_io_same_ring(s_fifo_getoff, put) &&
+                         (!putwin || (s_fifo_getoff + 0x10000u >= put_lo && s_fifo_getoff <= put_hi + 0x10000u));
+                     if (put != s_fifo_getoff && (mode == 1 || (mode == 2 && in_put_ring))) {
+-                        gcm_fifo_dump_around(s_fifo_getoff);
++                        gcm_fifo_dump_around(s_fifo_getoff, 0);
+                         gcm_fifo_resync_why("jump-park", &s_fifo_getoff, put);
+                     } else if (put != s_fifo_getoff && mode == 2) {
+                         static unsigned kept = 0;
+@@ -2589,7 +2596,7 @@ static void gcm_rsx_process_fifo_unlocked(void)
+               if (!gcm_io2ea(tgt)) {
+                   static int retry_ms = -1; static u32 b_io = 0xFFFFFFFFu, b_w = 0;
+                   static ULONGLONG b_since = 0, b_seen = 0; static unsigned long long b_methods = 0;
+-                  if (retry_ms < 0) { const char* e = getenv("GCM_BAD_BRANCH_RETRY_MS"); retry_ms = e ? atoi(e) : 50; }
++                  if (retry_ms < 0) { const char* e = getenv("GCM_BAD_BRANCH_RETRY_MS"); retry_ms = e ? atoi(e) : 500; }
+                   if (retry_ms > 0) {
+                       const ULONGLONG nowb = GetTickCount64();
+                       const int moved = s_walk_methods != b_methods;
+@@ -2598,10 +2605,10 @@ static void gcm_rsx_process_fifo_unlocked(void)
+                           b_io = s_fifo_getoff; b_w = w; b_since = nowb;
+                       }
+                       b_seen = nowb;
+-                      if (nowb - b_since < (ULONGLONG)retry_ms) { why = "unmapped-call-retry"; break; }
++                      if (nowb - b_since < (ULONGLONG)retry_ms) { why = "unmapped-call-retry"; s_bad_branch_wait = 1; break; }
+                       b_io = 0xFFFFFFFFu;
+                   }
+-                  gcm_fifo_bad_branch("CALL", tgt, w); gcm_fifo_resync_why("unmapped-CALL", &s_fifo_getoff, put); break;
++                  gcm_fifo_bad_branch("CALL", tgt, w); gcm_fifo_dump_around(s_fifo_getoff, 1); gcm_fifo_resync_why("unmapped-CALL", &s_fifo_getoff, put); break;
+               }
+               gcm_brdbg("CALL", s_fifo_getoff, tgt);
+               PS3_GEOTRACE('C', 0, s_fifo_getoff, tgt, 0, 0);
+@@ -3209,8 +3216,12 @@ static void gcm_rsx_process_fifo_unlocked(void)
+             if (!ffff_since) ffff_since = now;
+             if (now - ffff_since < (ULONGLONG)ffff_ms) stuck = 0;
+         } else ffff_since = 0; }
++      { static int bb = -1;
++        if (bb < 0) { const char* e = getenv("GCM_STUCK_BAD_BRANCH"); bb = e && e[0] == '1'; }
++        if (s_bad_branch_wait && !bb) stuck = 0;   /* it has its own limit */
++        s_bad_branch_wait = 0; }
+       if (s_fifo_getoff == last && s_fifo_getoff != put) {
+-          if (++stuck >= 8) { gcm_fifo_dump_around(s_fifo_getoff);
++          if (++stuck >= 8) { gcm_fifo_dump_around(s_fifo_getoff, 1);
+                              { static int nw = 0; u32 sea = gcm_io2ea(s_fifo_getoff);
+                                if ((nw < 8 && ++nw)) fprintf(stderr, "[cellGcmSys] stuck at io %08X on word %08X%c",
+                                                      s_fifo_getoff, sea ? vm_read32(sea) : 0u, 10); }
+diff --git a/runtime/spu/spu_channels.c b/runtime/spu/spu_channels.c
+index 3448236..57754af 100644
+--- a/runtime/spu/spu_channels.c
++++ b/runtime/spu/spu_channels.c
+@@ -1126,14 +1126,14 @@ void spu_wrch(spu_context* ctx, uint32_t channel, u128 value)
+                     uint32_t a1 = (eal + size - 1u) & ~127u;
+                     if (__builtin_expect(spu_coh_span_reserved(a0, a1), 0)) {
+                         spu_lockline_lock_span(a0, a1);
+-                        memcpy(dst, src, size);
++                        if (!spu_put_head_last(dst, src, size)) memcpy(dst, src, size);
+                         for (uint32_t a = a0; ; a += 128u) {
+                             if (spu_coh_is_reserved_fast(a)) spu_coh_notify_write_except(a, ctx);
+                             if (a == a1) break;
+                         }
+                         spu_lockline_unlock_span(a0, a1);
+                     } else {
+-                        memcpy(dst, src, size);
++                        if (!spu_put_head_last(dst, src, size)) memcpy(dst, src, size);
+                         if (__builtin_expect(spu_coh_span_reserved(a0, a1), 0)) {
+                             spu_lockline_lock_span(a0, a1);
+                             for (uint32_t a = a0; ; a += 128u) {
+@@ -3789,14 +3789,14 @@ int spu_mfc_blocking_xfer_fast(spu_context* ctx, uint32_t lsa, uint32_t eal,
+         const uint32_t a1 = (eal + size - 1u) & ~127u;
+         if (__builtin_expect(spu_coh_span_reserved(a0, a1), 0)) {
+             spu_lockline_lock_span(a0, a1);
+-            spu_fast_copy_small(ea_ptr, ls_ptr, size);
++            if (!spu_put_head_last((uint8_t*)ea_ptr, (const uint8_t*)ls_ptr, size)) spu_fast_copy_small(ea_ptr, ls_ptr, size);
+             for (uint32_t a = a0; ; a += 128u) {
+                 if (spu_coh_is_reserved_fast(a)) spu_coh_notify_write_except(a, ctx);
+                 if (a == a1) break;
+             }
+             spu_lockline_unlock_span(a0, a1);
+         } else {
+-            spu_fast_copy_small(ea_ptr, ls_ptr, size);
++            if (!spu_put_head_last((uint8_t*)ea_ptr, (const uint8_t*)ls_ptr, size)) spu_fast_copy_small(ea_ptr, ls_ptr, size);
+             if (__builtin_expect(spu_coh_span_reserved(a0, a1), 0)) {
+                 spu_lockline_lock_span(a0, a1);
+                 for (uint32_t a = a0; ; a += 128u) {
+diff --git a/runtime/spu/spu_dma.h b/runtime/spu/spu_dma.h
+index 32f9f27d..9c825d39 100644
+--- a/runtime/spu/spu_dma.h
++++ b/runtime/spu/spu_dma.h
+@@ -260,6 +260,37 @@ static inline int mfc_context_write(spu_context* spu, uint32_t channel, uint32_t
+     }
+ }
+ 
++/* A PUT over a word the RSX walker may be waiting at: 0xFFFFFFFF at the head of a block still to be filled,
++ * or a park JUMP at a list's write head. GT5's jobs release a block with one PUT that starts with that word.
++ * The copy writes it first, and the walker, on another CPU, goes in at once: when Windows stops this thread
++ * in the middle, it reads last frame's words behind the new ones. Four freezes on file stop at such a word,
++ * +0x44 or +0x74 in a 128-byte line (#85 and Monza, 2026-12-23 to 25). So the first 16 bytes go last.
++ * SPU_PUT_HEAD_LAST=0: in order, as before. Returns 1 when it did the copy. */
++static inline int spu_put_head_last(uint8_t* dst, const uint8_t* src, uint32_t size)
++{
++    if (size <= 16u) return 0;
++    uint32_t w; memcpy(&w, dst, 4);
++    if (__builtin_expect(w != 0xFFFFFFFFu && (w & 0x030000E0u) != 0x20u, 1)) return 0;   /* a big-endian JUMP */
++    static int on = -1;
++    if (on < 0) { const char* e = getenv("SPU_PUT_HEAD_LAST"); on = !(e && e[0] == '0'); }
++    /* The first of each kind in the log. A jump to itself is a park word; any other one is most likely plain
++     * data that looks like a jump, for which the order does not matter. (vm_base is 64 KB aligned.) */
++    static volatile char seen[3];
++    const uint32_t be = __builtin_bswap32(w), kind = w == 0xFFFFFFFFu ? 0u : ((be ^ (uint32_t)(uintptr_t)dst) & 0xFFFCu) ? 2u : 1u;
++    if (__builtin_expect(!seen[kind], 0)) {
++        seen[kind] = 1;
++        static const char* const what[3] = { "a block still to be filled", "a park jump", "a word like a jump" };
++        fprintf(stderr, "[spu] a PUT of %u bytes over %s (%08X)%s%c", size, what[kind], be, on ? ": its head is written last" : "", 10);
++    }
++    if (!on) return 0;
++    uint64_t q[2]; memcpy(q, src, 16);
++    memcpy(dst + 16, src + 16, size - 16u);
++    __atomic_thread_fence(__ATOMIC_SEQ_CST);
++    __atomic_store_n((uint64_t*)(void*)(dst + 8), q[1], __ATOMIC_RELEASE);
++    __atomic_store_n((uint64_t*)(void*)dst, q[0], __ATOMIC_RELEASE);
++    return 1;
++}
++
+ static inline int mfc_do_transfer(spu_context* spu, uint32_t lsa, uint64_t ea,
+                                    uint32_t size, uint32_t cmd)
+ {
+@@ -880,14 +911,14 @@ static inline int mfc_do_transfer(spu_context* spu, uint32_t lsa, uint64_t ea,
+             uint32_t a1 = ((uint32_t)ea + size - 1u) & ~127u;
+             if (__builtin_expect(spu_coh_span_reserved(a0, a1), 0)) {
+                 spu_lockline_lock_span(a0, a1);
+-                memcpy(ea_ptr, ls_ptr, size);
++                if (!spu_put_head_last((uint8_t*)ea_ptr, (const uint8_t*)ls_ptr, size)) memcpy(ea_ptr, ls_ptr, size);
+                 for (uint32_t a = a0; ; a += 128u) {
+                     if (spu_coh_is_reserved_fast(a)) spu_coh_notify_write_except(a, spu);
+                     if (a == a1) break;
+                 }
+                 spu_lockline_unlock_span(a0, a1);
+             } else {
+-                memcpy(ea_ptr, ls_ptr, size);
++                if (!spu_put_head_last((uint8_t*)ea_ptr, (const uint8_t*)ls_ptr, size)) memcpy(ea_ptr, ls_ptr, size);
+                 if (__builtin_expect(spu_coh_span_reserved(a0, a1), 0)) {
+                     spu_lockline_lock_span(a0, a1);
+                     for (uint32_t a = a0; ; a += 128u) {

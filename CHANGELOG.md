@@ -15,6 +15,8 @@ versions follow [SemVer](https://semver.org/).
 - **Menus change pages faster (`01.04` and `2.11`):** the old page fades out and the next one fades in twice as fast. Everything else in the menus keeps its speed. Rollback: `GT5P_PAGE_SPEED=1`.
 - **The page before a race runs at 60 FPS (`01.04` and `2.11`):** it was held at 30. Rollback: `GT5P_30FPS_AT_SET=0`.
 - **Fewer lost frames at race starts on graphics cards with a slow driver (`01.04` and `2.11`, #120):** the game notices when the driver takes long to prepare what a race draws. From the next start on, it prepares most of it while the race loads. Other cards are not affected. Rollback: `GT5P_RACE_PIPELINES=0`.
+- **The car list no longer loses the graphics card with ray tracing (`2.11`):** at 1440p with ray tracing on, the game stopped with a graphics error a few seconds after the car list opened. 0.8.3 has this too. It came with the sharper car reflections, so with ray tracing on they are now drawn at the game's own size by default; rays make the cars' reflections there. `F1 > DETAIL > Reflection sharpness` still has 2x and 4x. Rollback: `RSX_REFLECTION_SCALE=2`.
+- **A rare freeze in races is fixed (`01.04` and `2.11`):** the picture could stop for good when a part of the game's drawing commands was read before it was fully written. Rollback: `SPU_PUT_HEAD_LAST=0`, `GCM_STUCK_BAD_BRANCH=1`.
 
 ## [0.8.3] - 2026-12-24
 
