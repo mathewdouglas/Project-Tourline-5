@@ -14,6 +14,8 @@ if start < 0:
     start = source.index('void cellGcmProcessReportMethod(')
 end = source.index('/* Whether IO offsets', start)
 harness = r'''
+#include <windows.h>
+#undef NDEBUG
 #include <assert.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -48,6 +50,8 @@ static void vm_write64(u32 ea, u64 value) {
 harness += source[start:end]
 harness += r'''
 unsigned long long ps3_ms_now(void) { return 0; }
+void (*g_rsx_prep_drain_fn)(void);
+int rsx_d3d12_zpass_report(u32 off, u32 gen) { (void)off; (void)gen; return 0; }   /* the renderer measures nothing */
 int main(void) {
     int rollback = getenv("GCM_REPORT_MEMORY") != NULL;
     memset(mem, 0xA5, sizeof mem);

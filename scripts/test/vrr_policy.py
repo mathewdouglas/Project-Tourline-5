@@ -33,9 +33,9 @@ def backend_cut(source):
         assert source.count(head) == 1, head
         k = source.index(head)
         return source[k:source.index('\n}\n', k) + 3]
-    first = re.search(r'const UINT first_sync = \(fg_gen > 0\) \? 0u : \(UINT\)s_psync;\n.*?'
+    first = re.search(r'const UINT first_sync = \(fg_gen > 0\) \? 0u : dl && dl != 3 \? dl_sync\(&s_dl\) : \(UINT\)s_psync;\n.*?'
                       r'(fail_test_due\(FAIL_TEST_PRESENT\) \? DXGI_ERROR_DEVICE_HUNG\n\s*: swap_present\(first_sync, fg_gen\);)', source, re.S)
-    assert first and len(first[0]) < 400, 'the first Present site changed: update this test'
+    assert first and len(first[0]) < 700, 'the first Present site changed: update this test'
     resource = func('static void fg_present_resource(ID3D12Resource* src_tex, UINT sync_interval, int fg_gen)\n')
     line = re.findall(r'HRESULT hr = swap_present\(sync_interval, fg_gen\);', resource)
     assert len(line) == 1 and 'FAILED(hr)) { renderer_fail("FG Present", hr)' in resource
@@ -47,7 +47,7 @@ def backend_cut(source):
     assert 's_vrr.' not in status, 'other threads must not read the presentation state'
     assert source.count('    vrr_publish(0);\n    if (s_vrr.requested)') == 1 and source.count('vrr_publish(') == 3 and source.count('s_vrr_status') == 4
     return (publish + status + func('static HRESULT swap_present(UINT sync, int fg_gen)\n') + extra +
-            'static HRESULT first_present(int fg_gen) { const UINT first_sync = (fg_gen > 0) ? 0u : (UINT)s_psync; return ' + first[1] + ' }\n'
+            'static HRESULT first_present(int fg_gen) { const UINT first_sync = (fg_gen > 0) ? 0u : (UINT)s_psync;   /* no display lock with VRR */ return ' + first[1] + ' }\n'
             'static HRESULT resource_present(UINT sync_interval, int fg_gen) { ' + line[0] + ' return hr; }\n')
 
 

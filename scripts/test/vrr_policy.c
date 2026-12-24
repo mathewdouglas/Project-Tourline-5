@@ -69,6 +69,7 @@ enum { FAIL_TEST_PRESENT = 2, FAIL_TEST_TEARING = 4 };
 static int g_test_tearing, g_test_asked;      /* RSX_FAIL_TEST=tearing is armed; fires once */
 static int fail_test_due(int op) { if (op != FAIL_TEST_TEARING) return 0; g_test_asked++; if (!g_test_tearing) return 0; g_test_tearing = 0; return 1; }
 static void fg_present_resource(void* src, UINT sync_interval, int fg_gen);
+static void seq_present(void) {}              /* a diagnostic of the picture order */
 #include "gen_backend.inc"     /* vrr_publish, rsx_d3d12_vrr_status, swap_present, fg_present_extra, first_present, resource_present */
 static void fg_present_resource(void* src, UINT sync_interval, int fg_gen) { (void)src; resource_present(sync_interval, fg_gen); }
 static HRESULT frame(int fg_gen)

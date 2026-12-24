@@ -29,6 +29,8 @@ void ps3_tprof_thread_exit(void) {
 }
 int ps3_intr_is_handler(unsigned long long tid) { (void)tid; return 0; }
 int ps3_intr_wait(unsigned long long tid) { (void)tid; return 0; }
+volatile unsigned long g_s2b_gfkse_tid;
+void (*g_ppu_tls_free_fn)(uint32_t tp);
 #include "runtime_join.inc"
 static void require(int ok, const char* message) {
     if (!ok) { fprintf(stderr,"FAIL: %s\n",message); exit(1); }

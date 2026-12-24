@@ -11,7 +11,7 @@ source = (runtime / 'libs/video/rsx_d3d12_backend.c').read_text()
 start = source.index('static int display_rect_clear(')
 end = source.index('static void d3d12_set_render_target(', start)
 recording = source[start:end]
-start = source.index('                    D3D12_RECT cr =')
+start = source.index('                    const u32 _ctw = cur_rt >= 0')
 end = source.index('                    /* RT_CLEARDBG=1:', start)
 rectangle = source[start:end]
 harness = r'''
@@ -39,7 +39,11 @@ static struct {
     unsigned long long frame_count;
     u32 vb_offset, vp_vb_offset, width, height;
     int initialized;
+    struct { u32 w, h; } off_rt[2];
 } s_d3d;
+static u32 display_w = 1280, display_h = 720;
+static u32 rt_gw(int rt) { (void)rt; return 1024; }   /* the game's size of a target; off_rt holds ours */
+static u32 rt_gh(int rt) { (void)rt; return 512; }
 static u32 s_mask_zeta_off, s_clear_presents, s_dbg_clears_since_present;
 static unsigned s_clear_present_flip, flips = 1;
 static int presents, resets;
@@ -64,9 +68,9 @@ static void render_frame(void) { presents++; }
 static void ix_frame_reset(void) { resets++; }
 '''
 harness += recording
-harness += '\nstatic int replay_rect(D3D12DrawRecord* dr, D3D12_RECT* out) {\nint cur_rt=-1;\nfor(int once=1;once;once=0) {\n'
+harness += '\nstatic int replay_rect_on(int cur_rt, D3D12DrawRecord* dr, D3D12_RECT* out) {\nfor(int once=1;once;once=0) {\n'
 harness += rectangle
-harness += '\n*out=cr; return nr;\n}\nreturn -1;\n}\n'
+harness += '\n*out=cr; return nr;\n}\nreturn -1;\n}\n#define replay_rect(dr,out) replay_rect_on(-1,dr,out)\n'
 harness += r'''
 #define CHECK(x) do { if (!(x)) { fprintf(stderr,"FAIL line %d: %s\n",__LINE__,#x); return 1; } } while(0)
 static void seed(void) {
@@ -114,6 +118,11 @@ int main(void) {
     CHECK(replay_rect(&dr,&r)==1 && r.right==3840 && r.bottom==2160);
     dr.sc_x=1300; CHECK(replay_rect(&dr,&r)==-1);
     memset(&dr,0,sizeof dr); CHECK(replay_rect(&dr,&r)==0);
+    /* A target kept at twice the game's size: a part scales, the whole takes no rectangle. */
+    s_d3d.off_rt[1].w=2048; s_d3d.off_rt[1].h=1024;
+    dr.sc_x=100; dr.sc_y=50; dr.sc_w=200; dr.sc_h=100;
+    CHECK(replay_rect_on(1,&dr,&r)==1 && r.left==200 && r.top==100 && r.right==600 && r.bottom==300);
+    dr.sc_x=dr.sc_y=0; dr.sc_w=1024; dr.sc_h=512; CHECK(replay_rect_on(1,&dr,&r)==0);
     puts(fixed ? "PASS scissored clears: ordered colour/depth, no mid-frame present, scaled/clipped rectangles" :
                  "PASS rollback reproduces mid-frame presentation; rectangle replay checks pass");
     return 0;

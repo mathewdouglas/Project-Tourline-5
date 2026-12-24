@@ -4,7 +4,8 @@ with fake heaps. Ported from Tourline Prologue (Phase 221); GT5 adds the deferre
 Compiles the production functions from a patched runtime tree (no GPU, no game) and runs randomized
 allocate/free sequences against an independent byte-map reference: no overlap, alignment honoured,
 free bytes conserved, full coalescing after everything is freed. Half the frees go through the deferred
-list (as tex_res_release does); such a range must stay unavailable until the batch-start flush.
+list (as tex_res_release does); such a range must stay unavailable until the batch-start flush, and with
+overlapping frames until the flush after that: the GPU may still draw the frame before.
 Usage: texture_heap_alloc_native.py [--runtime <tree with the GT5 patch applied>]
 (default: PS3RECOMP_DIR, else ../ps3recomp-tourline5)
 """
@@ -41,6 +42,7 @@ typedef struct ID3D12Heap ID3D12Heap;
 ''' + types + r'''
 static TexHeap s_texh[TEXH_MAX];
 static u32 s_texh_n;
+static int s_fif_overlap; static u32 s_fif_bank;   /* RSX_FRAMES_IN_FLIGHT */
 ''' + pend + funcs + r'''
 #define HEAPS 3
 #define HB (1u << 20)
@@ -56,7 +58,7 @@ int main(void)
     }
     s_texh_n = HEAPS;
     static Al al[4096]; int nal = 0, ops = 0, fails = 0, deferred = 0;
-    static Al pend[TEXH_PEND_MAX]; int npend = 0;
+    static Al pend[TEXH_PEND_MAX]; static u32 pbank[TEXH_PEND_MAX]; int npend = 0, overlaps = 0;
     for (int step = 0; step < 200000; step++) {
         int do_alloc = nal < 4096 && (rnd() % 100) < 55;
         if (do_alloc) {
@@ -74,7 +76,8 @@ int main(void)
             int k = rnd() % nal;
             if ((rnd() & 1) && npend < TEXH_PEND_MAX) {   /* tex_res_release: back at the next batch start */
                 s_texh_pend[s_texh_pend_n].heap = al[k].heap; s_texh_pend[s_texh_pend_n].off = al[k].off;
-                s_texh_pend[s_texh_pend_n].size = al[k].size; s_texh_pend_n++;
+                s_texh_pend[s_texh_pend_n].size = al[k].size;
+                s_texh_pend[s_texh_pend_n].bank = (int)s_fif_bank; pbank[npend] = s_fif_bank; s_texh_pend_n++;
                 memset(&owner[al[k].heap][al[k].off], 2, al[k].size);
                 pend[npend++] = al[k]; deferred++;
             } else {
@@ -84,9 +87,16 @@ int main(void)
             al[k] = al[--nal]; ops++;
         }
         if ((rnd() % 50) == 0) {   /* batch start */
+            s_fif_overlap = (rnd() % 3) != 0;             /* the other bank, or everything after the GPU wait */
+            if (s_fif_overlap) { s_fif_bank ^= 1; overlaps++; }
             texh_flush_pending();
-            for (int q = 0; q < npend; q++) memset(&owner[pend[q].heap][pend[q].off], 0, pend[q].size);
-            npend = 0;
+            int kept = 0;
+            for (int q = 0; q < npend; q++) {
+                if (s_fif_overlap && pbank[q] != s_fif_bank) { pend[kept] = pend[q]; pbank[kept++] = pbank[q]; continue; }
+                memset(&owner[pend[q].heap][pend[q].off], 0, pend[q].size);
+            }
+            npend = kept;
+            if ((u32)npend != s_texh_pend_n) { printf("FAIL pending count\n"); return 1; }
         }
         if ((step % 997) == 0) {
             for (int i = 0; i < HEAPS; i++) {
@@ -100,12 +110,12 @@ int main(void)
             }
         }
     }
-    texh_flush_pending();
+    s_fif_overlap = 0; texh_flush_pending();
     while (nal) { nal--; texh_give(al[nal].heap, al[nal].off, al[nal].size); }
     for (int i = 0; i < HEAPS; i++)
         if (s_texh[i].nfr != 1 || s_texh[i].fr[0].off != 0 || s_texh[i].fr[0].size != HB || s_texh[i].free_bytes != HB) {
             printf("FAIL final coalescing heap %d (%u ranges)\n", i, s_texh[i].nfr); return 1; }
-    printf("texture heap allocator: %d operations (%d deferred releases), %d full-heap refusals, all checks passed\n", ops, deferred, fails);
+    printf("texture heap allocator: %d operations (%d deferred releases, %d overlapping frames), %d full-heap refusals, all checks passed\n", ops, deferred, overlaps, fails);
     return 0;
 }
 '''

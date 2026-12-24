@@ -1,5 +1,21 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-24, `feature/0.8.4`: race loading takes up to 8 steps a vertical blank (`GT5P_FAST_LOAD`; `4` as in 0.8.3, `1` as on a PS3). Offline test passes; NOT RUN in the game yet.**
+
+- **Why:** the longest stage takes 6.0 s in every run at 4 vertical blanks for one. Hypothesis: it waits for nothing else, so 8 would save about 3 s on 01.04. On 02.11, 4 already showed no gain.
+- **What it does** (`src/gt5p_load_rate.h`): unset, a load starts at 4 as before. When the game drew a picture for 9 of 10 of the last 48 hurried vertical blanks, it goes to 6 and then 8. Under 7 of 10 it goes one step back and waits a while before the next try. A number set by hand is fixed.
+- **It stays at 4 where the driver builds pipelines slowly** (`rsx_d3d12_backend_slow_pipelines`, #120): there the load is the time to build them in.
+- **New log line** after each load: `[load] hurried vblanks N, pictures M, at most xK`. If M is far below N already at 4, the hypothesis is wrong or the present thread is the limit.
+- **To measure:** race load to race start at 4, 8 and unset, on both versions.
+- **Test:** `scripts/test/load_rate.cpp` (made-up games: one that keeps up, 100 and 270 pictures a second, one that slows down, one that draws nothing).
+
+**2026-12-24, `feature/0.8.4`: ten offline tests that no longer built or passed work again. None of them found a fault in the game's code.**
+
+- `gpu_stamp.py`, `race_prewarm.py` and `pso_async.py` cut a piece out of the renderer and imitated the rest, so every new name broke them. They now compile the whole renderer (`scripts/test/backend_whole.h`) and leave unresolved what it calls elsewhere. Two traps: the renderer reads each switch once per place (`PS3EMU_GETENV_LIVE` turns that off), and under 24 GB of memory the menu pass leaves out the race set (`RSX_PSO_SCOPE_SWAP=0` in the tests).
+- `texture_heap_alloc_native.py` now also covers overlapping frames (`RSX_FRAMES_IN_FLIGHT`): 2,773 of them, and no released range came back while the GPU could still draw from it. `scissored_clear.py` covers enlarged targets.
+- Also repaired: `rt_self_read.py`, `gcm_report_memory.py`, `vrr_policy.py`, `dma_fastpaths.py`, `ppu_join_lifetime.py`.
+- **Still broken:** `texture_slot_policy_native.py` (needs new stand-ins), `vertex_write_watch.py` (an idea we dropped) and `spurs_arg.py` (looks for functions that a later step after the lift renames or merges).
+
 **2026-12-24, `feature/0.8.4`: race pipelines prepared by themselves on cards with a slow driver (#120). NOT RUN yet; its table of states is still a placeholder.**
 
 - **What #120's 0.8.0 log says** (RX 570, 30 FPS cap, 351 windows of 5 s in races): lost frames follow new pipelines. None new: 0.1 lost frames a window; 1 to 10: 0.6; 10 to 40: 3.0; 40 to 100: 6.3; 100 or more: 15.3. The race set is full at 4,096, and each race still builds about 430 to 730 new ones.
@@ -9,7 +25,7 @@
   - **Half the CPUs (at most 8) while the race loads; one thread after the start,** without the unlikely ones (`RSX_RACE_PREDICT_THREADS`).
 - **To make the table** (`rsx_race_states.inc`): a few races with `GT5P_RACE_PIPELINES=1 RSX_RACE_PREDICT_LOG=1` (builds nothing, writes the pairs), then `scripts/diag/race_states.py`, which also predicts each race from the others.
 - **To test it here:** `RSX_PSO_TEST_MS=<n>` makes every race pipeline without a driver file take n ms of processor time.
-- **Test:** `scripts/test/race_predict.py`. `gpu_stamp.py`, `pso_async.py` and `race_prewarm.py` do not compile, on names of older changes (`ShcJob`, `t_pso_norecord`).
+- **Test:** `scripts/test/race_predict.py`.
 
 **2026-12-24, `feature/0.8.4`: a save is all or nothing (`PS3_SAVEDATA_ATOMIC`, 1; 0 writes over the old save as before). Passes its offline test; not run in the game yet.**
 

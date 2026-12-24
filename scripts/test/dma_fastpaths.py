@@ -47,7 +47,7 @@ def main():
     gate = source[source.index("static inline int spu_dma_diag"):source.index("static inline int mfc_context_write")]
     names = re.findall(r'"(SPU_[A-Z0-9_]+)"', gate)
     names = sorted(set(names))
-    assert len(names) == 27, names
+    assert len(names) == 29, names   # every diagnostic the fast path asks for
     # Detect accidental behavior edits to the header while adapting the gates.
     if args.baseline_header:
         original = args.baseline_header.read_text(encoding="utf-8")

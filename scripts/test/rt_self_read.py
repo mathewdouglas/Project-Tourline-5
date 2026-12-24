@@ -25,8 +25,11 @@ typedef unsigned short u16;
 typedef unsigned u32;
 typedef int ID3D12Resource;
 typedef int DXGI_FORMAT;
+typedef unsigned UINT;
 #define D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING 0
-typedef struct { u32 stencil, rt_off, rt_mrt[3]; int tex_rt[16]; u32 self_tgt; FIELD } Draw;
+typedef struct { u32 stencil, rt_off, rt_mrt[3]; int tex_rt[16]; u32 self_tgt; struct { u32 ctrl1; } tex[16]; FIELD } Draw;
+static int dxgi_is_rgba8_class(int f) { return f == 28; }
+static unsigned rsx_remap_to_d3d(u32 ctrl1, u32 d) { (void)d; return ctrl1; }
 static ID3D12Resource original, snapshot;
 static struct { struct { ID3D12Resource *res, *ms; int dxgi, ms_dirty; } off_rt[4]; } s_d3d;
 static ID3D12Resource *bound;

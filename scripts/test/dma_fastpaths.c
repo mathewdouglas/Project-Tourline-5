@@ -28,6 +28,21 @@ void spu_coh_notify_write(uint32_t ea) { notifications++; }
 void spu_coh_notify_write_except(uint32_t ea, const void* c) { notifications++; }
 void spu_lockline_lock(void) { locks++; }
 void spu_lockline_unlock(void) { assert(locks); }
+void spu_lockline_lock_span(uint32_t a, uint32_t b) { spu_lockline_lock(); }
+void spu_lockline_unlock_span(uint32_t a, uint32_t b) { spu_lockline_unlock(); }
+/* main sets every line's bit: spu_coh_is_reserved above decides. */
+int g_spu_coh_armed = 1;
+unsigned char g_spu_coh_bitmap[1u << 22];
+/* Recorders and counters, off. */
+volatile int g_s2b_frame_csv_on, g_s2b_w6_diag_on;
+__declspec(thread) int g_s2b_tls_wid;
+volatile signed char g_spurs_tid_wid[4096];
+SPU_THREAD_LOCAL unsigned long long g_frec_dma[4];
+ps3_frec_fn volatile g_ps3_frec;
+ps3_geotrace_fn volatile g_ps3_geotrace;
+int gcm_frec_took_wake(void) { return 0; }
+void s2b_chain_note_w4_wake(void) {}
+void s2b_w6_note_dma(uint32_t w, int p, uint32_t e, uint32_t s, uint64_t d) {}
 void spu_lockguard_check(spu_context* c, uint32_t ea, const uint8_t* p, uint32_t n, const char* s) { guards++; }
 static void put_hook(uint32_t ea, uint32_t n) { put_calls++; }
 void (*g_spu_put_hook)(uint32_t, uint32_t) = put_hook;
@@ -59,6 +74,7 @@ int main(int argc, char** argv) {
         return 0;
     }
 #endif
+    setvbuf(stdout, NULL, _IONBF, 0); memset(g_spu_coh_bitmap, 0xFF, sizeof g_spu_coh_bitmap);
     static spu_context ctx;
     ctx.ls = ctx.ls_store;
     ctx.image_id = 0; ctx.pc = 0x100;
