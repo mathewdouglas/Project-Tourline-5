@@ -82,7 +82,7 @@ Press **F1** in-game to open settings (saved in `gt5p_settings.toml` in your sto
   - **Frame cap**: `60 FPS` or `30 FPS` (for 4-core CPUs or consistent 30 FPS pacing; applies live).
   - **Low-end mode**: lowers port extras for weaker PCs.
   - **Repair garage save**: scans `GT5.0` for corrupted/incomplete `T_GARAGE` entries that cause `Garage2.ad:75` crashes, saves a timestamped backup, and repairs the garage cleanly.
-- **VIDEO & SHADERS:** **live resolution switching** (`720p` / `1080p` / `1440p` / `4K`, no restart required), ultrawide, VSync/VRR, live-swappable NVIDIA DLSS / DLAA / Frame Generation, AMD FSR 3.1, and SMAA, **Experimental Ray Tracing** (`Off`, `Contact AO`, `AO + Reflections`, `RT Shadows`, `RT Standard`, `RT Full` + `Performance 0.5x` / `Balanced 0.75x` / `Ultra 1.0x` quality selector, live `F4` toggle), DXC (default) or FXC shader compiler ([docs/dxc.md](docs/dxc.md)), and **Draw while compiling** (on by default).
+- **VIDEO & SHADERS:** **live resolution switching** (`720p` / `1080p` / `1440p` / `4K`, no restart required), ultrawide, VSync/VRR, live-swappable NVIDIA DLSS / DLAA, AMD FSR 3.1, Frame Generation from both, and SMAA, **Experimental Ray Tracing** (`Off`, `Contact AO`, `AO + Reflections`, `RT Shadows`, `RT Standard`, `RT Full` + `Performance 0.5x` / `Balanced 0.75x` / `Ultra 1.0x` quality selector, live `F4` toggle), DXC (default) or FXC shader compiler ([docs/dxc.md](docs/dxc.md)), and **Draw while compiling** (on by default).
 - **CONTROLS, FEEDBACK, WHEEL & WHEEL MAP:** trigger dead zones/curves, optional SDL vibration / Xbox trigger rumble / DualSense trigger resistance, and DirectInput steering wheels with GT5's native force feedback via emulated Logitech G27 (`Auto`, `G29/G923 PS`, `G920/G923 Xbox`, `G25/G27/DFGT`, `Thrustmaster`, `Custom`) plus interactive binding ([docs/wheels.md](docs/wheels.md)).
 - **PATCHES:** optional live gameplay patches (looser chase camera, throttle linearity, 02.11 unlock FPS).
 
@@ -110,7 +110,7 @@ The default is **Off**. Existing enabled settings keep **Fixed** resistance. In 
 - **Crowded 16-car grids:** solo races and menus hold ~60 FPS, while full 16-car Monza starts average ~59.6 FPS on 01.04 and ~59.2 FPS on 02.11 (reference i5-12400F + RTX 4060), with some late frames. Reaching a locked 60 FPS on crowded grids is still open ([ROADMAP.md](ROADMAP.md)).
 - **4-6 GB GPUs (e.g. RX 570):** use **FSR Quality** (or 720p) instead of FSR Native AA (`dlaa`) at 1080p to avoid GPU bottlenecks (#120); DXGI video memory budget trimming now auto-enables on GPUs with 6 GB or less VRAM (`RSX_VRAM_BUDGET=0` to disable).
 - **02.11 update support:** shipped in the unified ZIP and supported on par with 01.04, including multi-mod overlay stacking (#125).
-- **Upscaling & AA:** NVIDIA DLSS (with optional Frame Generation), AMD FSR 3.1 (any DX12 GPU), and SMAA are all shipped and live-swappable in `F1 > VIDEO`.
+- **Upscaling & AA:** NVIDIA DLSS, AMD FSR 3.1 (any DX12 GPU), Frame Generation from either (AMD's 2x on any DX12 GPU), and SMAA are all shipped and live-swappable in `F1 > VIDEO`.
 - **Online services:** PSN online features are not part of this port.
 - **Antivirus heuristics:** release builds are scanned with VirusTotal before publishing (see [docs/release-av.md](docs/release-av.md)), though generic ML heuristics on large unsigned recompiled binaries can occasionally trigger a single-vendor false positive.
 

@@ -92,10 +92,10 @@ FSR_NOTICE = '''AMD FSR 3.1 (FidelityFX SDK)
 
 pt5_upscale_fsr.dll is an optional dynamic plug-in built from this port's
 source (src/pt5_upscale_fsr.cpp) that bridges the renderer to AMD's
-FidelityFX API. amd_fidelityfx_dx12.dll is AMD's unmodified, signed release
+FidelityFX API (upscaling and frame generation). amd_fidelityfx_dx12.dll is AMD's unmodified, signed release
 binary from FidelityFX SDK {version}, distributed under the MIT licence in
 FidelityFX-SDK-LICENSE.txt. It is AMD's and is not covered by this port's
-licence. Removing it disables FSR cleanly; the port continues to run with
+licence. Removing it disables both cleanly; the port continues to run with
 native MSAA or DLSS.
 '''
 

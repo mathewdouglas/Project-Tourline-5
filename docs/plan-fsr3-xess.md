@@ -27,7 +27,11 @@ must be measured before code depends on it.
   `R24G8` depth as integers. The plug-in copies colour to `R16G16B16A16_FLOAT` and depth to
   `R32_FLOAT` in one compute pass, and FSR's output back into the backend's output texture in
   another. Compute leaves the replay's render-target state alone.
-- **Frame Generation** stays DLSS-G only; with FSR selected it is off for now (Phase 3 later).
+- **Frame Generation: Phase 3a is done** (`feature/0.8.4-visuals`). AMD's library can make a frame
+  without its proxy swap chain (`FFX_FRAMEGENERATION_FLAG_NO_SWAPCHAIN_CONTEXT_NOTIFY`), so it goes
+  through the same path as DLSS-G: we present it, the vendor can change while playing, and either
+  upscaler goes with either frame generator (`RSX_FG_BACKEND`). Phase 3b (AMD's swap chain, for its
+  pacing) is not needed for that and stays open.
 
 ## 1. Summary
 

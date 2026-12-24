@@ -25,6 +25,7 @@ struct Gt5pSettings {
     int dlss_mode  = 0;         /* 0 off, 1 dlaa, 2 quality, 3 balanced, 4 performance, 5 ultra, 6 smaa (RSX_AA) */
     int upscaler   = 0;         /* 0 automatic (DLSS on NVIDIA RTX, else FSR), 1 NVIDIA DLSS, 2 AMD FSR 3.1 (RSX_UPSCALER) */
     int frame_gen  = 0;         /* 0 off, 1 2x, 2 3x, 3 4x (RSX_FG) */
+    int frame_gen_maker = 0;    /* 0 automatic, 1 NVIDIA DLSS, 2 AMD FSR 3.1 (RSX_FG_BACKEND) */
     int ray_tracing = 0;        /* 0 off, 1 ao, 2 full (screen-space), 3 rt_shadows, 4 rt_standard, 5 rt_full (DXR) (RSX_RT) */
     int rt_quality  = 0;        /* 0 performance (0.5x), 1 balanced (0.75x), 2 ultra (1.0x) (RSX_RT_QUALITY) */
     bool ultrawide = false;     /* 21:9 picture (GT5P_ULTRAWIDE, docs/plan-ultrawide.md) */
