@@ -83,7 +83,8 @@ void rsx_d3d12_backend_disc_progress(long* compiling, long* seeding, long long* 
 void rsx_d3d12_backend_disc_end(void);
 int rsx_d3d12_backend_race_active(void);
 long rsx_d3d12_backend_race_gen(void);
-void rsx_d3d12_backend_race_predict_pair(uint64_t vs_shc, uint64_t ps_plain, uint64_t ps_mv, int is_track);
+int rsx_d3d12_backend_slow_pipelines(void);
+void rsx_d3d12_backend_race_predict_pair(uint64_t vs_shc, uint64_t ps_plain, uint64_t ps_mv, int is_track, uint32_t kind);
 typedef void (*cellfs_open_hook_fn)(const char* guest_path, const char* host_path, uint64_t vol_off, uint64_t vol_len);
 void cellfs_set_open_hook(cellfs_open_hook_fn fn);
 
@@ -996,7 +997,8 @@ extern "C" void gt5p_disc_shaders_run(void)
     gt5p_race_pipelines_init();
 }
 
-/* ---- Per-race pipeline prediction (GT5P_RACE_PIPELINES=1 opt-in, default 0 off) ----
+/* ---- Per-race pipeline prediction (GT5P_RACE_PIPELINES: 0 off, 1 on; unset: on when an earlier race
+ * showed that this PC's driver is slow to build pipelines, #120) ----
  * Maps disc program identities (vp_hash, fp_structure) to the current renderer's
  * compiled shader cache keys (<shader cache>/disc-keys*-v1.bin), then watches
  * cellFsOpen during race loading for MDL3 (car/wheel) and PACB (track) files,
@@ -1008,7 +1010,8 @@ bool race_pipelines_on()
 {
     const char* e = getenv("GT5P_RACE_PIPELINES");
     const char* r = getenv("RSX_RACE_PREDICT");
-    return (e && e[0] == '1') || (r && r[0] == '1');
+    if ((e && e[0] == '0') || (r && r[0] == '0')) return false;
+    return (e && e[0] == '1') || (r && r[0] == '1') || rsx_d3d12_backend_slow_pipelines();
 }
 
 uint32_t vp_hash_code(const std::string& code)
@@ -1107,7 +1110,7 @@ bool build_key_map_from_progs(const std::vector<Prog>& progs, uint64_t tag, Disc
 
 /* Extract (vp_hash, fp_id, is_track) pairs from one decoded MDL3 or PACB buffer.
  * Mirrors scripts/diag/pair_coverage.py tables() + param_program(). */
-struct RawPair { uint32_t vp_hash; uint64_t fp_id; bool is_track; };
+struct RawPair { uint32_t vp_hash; uint64_t fp_id; bool is_track; uint32_t kind; };   /* kind: parameter record, word 2 */
 
 void scan_pairs(const uint8_t* d, size_t n, std::vector<RawPair>& out)
 {
@@ -1175,11 +1178,11 @@ void scan_pairs(const uint8_t* d, size_t n, std::vector<RawPair>& out)
                 const uint16_t pi = be16(d + base + tdef + i * 0x0C + 10);
                 if (vi >= nvp || !vh[vi]) continue;
                 const size_t pr = base + ptab + (size_t)pi * 0x48;
-                if (pr + 4 > limit) continue;
+                if (pr + 12 > limit) continue;
                 auto it = meta_to_fp.find(be32(d + pr));
                 if (it == meta_to_fp.end()) continue;
                 const unsigned fi = it->second;
-                if (fi < nfp && fh[fi]) out.push_back({ vh[vi], fh[fi], packed });
+                if (fi < nfp && fh[fi]) out.push_back({ vh[vi], fh[fi], packed, be32(d + pr + 8) });
             }
             break;
         }
@@ -1330,14 +1333,15 @@ struct RacePredictor {
                 const FpKeyRec* fp = find_fp(rp.fp_id);
                 if (!vs || !fp) continue;
                 matched++;
-                const uint64_t pk = (vs * 1099511628211ull) ^ (fp->ps_plain + 0x9e3779b97f4a7c15ull) ^ (rp.is_track ? 1ull : 0ull);
+                const uint64_t pk = (vs * 1099511628211ull) ^ (fp->ps_plain + 0x9e3779b97f4a7c15ull) ^ (rp.is_track ? 1ull : 0ull) ^
+                                    ((uint64_t)rp.kind * 0xD6E8FEB86659FD93ull);
                 bool is_new = false;
                 {
                     std::lock_guard<std::mutex> g(lk);
                     if (cur_gen == task.gen) is_new = seen_pairs.insert(pk).second;
                 }
                 if (is_new) {
-                    rsx_d3d12_backend_race_predict_pair(vs, fp->ps_plain, fp->ps_mv, rp.is_track ? 1 : 0);
+                    rsx_d3d12_backend_race_predict_pair(vs, fp->ps_plain, fp->ps_mv, rp.is_track ? 1 : 0, rp.kind);
                     added++;
                 }
             }

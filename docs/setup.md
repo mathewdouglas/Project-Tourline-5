@@ -140,9 +140,11 @@ copying, and the folder is renamed into place only when complete.
   are swapped as a set, and a failure puts the old ones back. The game's cached
   `dev_hdd1/game*.db` files are cleared, as F1's garage repair does.
 - A failed backup never stops the game. Results: `logs/save-backups.txt`.
-- Limit: nothing is copied while the game runs, so a crash while saving can
-  still cost that session. The runtime writes save files in place
-  (`cellSaveData.c`).
+- Nothing is copied while the game runs. A crash while saving leaves the save
+  before it: the runtime writes a save to `.<save folder>.new` and puts it in
+  place only when it is complete (`cellSaveData.c`, `PS3_SAVEDATA_ATOMIC`).
+  While one waits to be put in place, no backup is made, and restoring sets it
+  aside.
 
 ## Update notice
 
