@@ -227,6 +227,7 @@ The source decides, not this table. Port defaults are the `defaults[]` table in
 | `RSX_ASYNC_PREP` | On, except with few CPUs |
 | `RSX_FRAMES_IN_FLIGHT` | Unset: replay overlaps the GPU's work on the frame before, with ray tracing on or above 1080p. `2` always, `1` never. 1 with few CPUs |
 | `GT5P_WALKER_CPUS` (the walker gets its own CPU) | The highest CPU, with 10 or more logical CPUs |
+| `GT5P_CAR_GATE`, `GT5P_EARLY_GEOMETRY` (01.04), `RSX_PREDRAW_THREAD` | On with 10 or more logical CPUs: car geometry starts as soon as it is safe; the replay's texture tables on their own thread |
 | `GT5P_W6_SPLIT` | 3 lanes, with 6 or more logical CPUs |
 | `SPURS_LANE_RACE_FREE` | `0,1,6`: in races these workloads' lanes run above normal on any CPU. `none`: 0 and 1 pinned |
 | `GT5P_AUTO_DETAIL` | On with a settings file: lowers detail step by step when a race misses its frame rate, and starts the next race at that step (`GT5P_AUTO_DETAIL_START`). Tests: set `0` |
