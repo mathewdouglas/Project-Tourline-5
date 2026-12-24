@@ -1,5 +1,7 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-24, v0.8.3 published.** Tag `v0.8.3` = `82bc3a3f`, `main` moved up to `feature/0.8.3`. GitHub's SHA-256 of the ZIP equals the built one. The user accepted the scan (entry below).
+
 **2026-12-24, v0.8.3 built from `82bc3a3f`; release gate passed; not published yet.**
 
 - ZIP 177,642,090 bytes, SHA-256 `13eca156edb2988fbb04e0c67544eed60d7e6726c70f699208452375fd8e5598`. Defender: nothing.
