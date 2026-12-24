@@ -1,5 +1,13 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-25, `feature/0.8.5`: the freeze at race starts with early car geometry is explained and fixed. Offline test passes; NOT RUN in the game yet. `GT5P_CAR_GATE` and `GT5P_EARLY_GEOMETRY` are now on with 10 or more logical CPUs (`0`: as before).**
+
+- **Cause:** `cellSpurs_cur_tid_wid` looked up a thread's workload in a table by thread id modulo 4096. Two lanes on one entry read each other's workload. A lane of workload 0 that shared its entry with one of workload 4 was held by workload 4's gate: it took the list for finished, set the ready count to 0 and left with jobs waiting.
+- **Evidence:** the dumps of both frozen starts (`q12-ck-1`, `r5-guest-2`) have such a pair, lane 0 of workload 0 with a lane of workload 4. The two other stops on file, which had other causes, have none. Workload 0's list in both dumps stops in the middle of what is submitted every frame, with ready count 0. By chance alone 80 pairs of lanes share an entry in about 8% of starts; we saw 2 in 39.
+- **Fix:** the thread keeps its own workload (`SPURS_TID_WID=1`: the table, as before). `scripts/test/spurs_lane_wid.py` makes threads until two share an entry and runs the runtime's own code on both; the old way still shows the fault there.
+- **0.8.4 is not affected:** with the gate off only diagnostics ask.
+- **Corrects the entry below:** the job lists were not empty at the freeze, and the job is not `b01788E00` of workload 3 but `b01783080` of workload 0 (animation, `PDIMotion::CMotionEx`). `b01788E00` unpacks data.
+
 **2026-12-25, version 0.8.4: both branches merged and run (builds without PGO).**
 
 - **Four races, one per version with ray tracing at its highest level and one without:** all ended by themselves, no error, exception or lost device in the logs. Shots looked at: no flicker, holes or wrong trees.
