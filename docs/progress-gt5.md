@@ -1,5 +1,15 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-24, `feature/0.8.4`: menu pages change twice as fast (`GT5P_PAGE_SPEED`, 2; `1` as before), and the page before a race runs at 60 (`GT5P_30FPS_AT_SET`, 1; `0` as in 0.8.3). Offline test passes; NOT RUN in the game yet.**
+
+- **From gt5-recomp 1.0.x** (MIT, `gt5_loadwait.cpp` and `gt5_framerate.cpp`): the idea and the rules. The addresses were found again for 01.04 and 02.11 and are in `guest_timing` (`config/targets.json`, now 25 entries).
+- **Pages:** the fade out of the old page and the fade in of the next get a larger time step; everything else on a page keeps its pace. Between the two, the vertical blanks come 4 times as fast, for 5 s at most and never in a race. With `GT5P_FAST_LOAD=1` only the fades are faster.
+- **Where the page change hangs in the page's context** is looked for by its class at run time, because the offset is not known for 01.04. The log says `[load] page change found at +0x...` once, then `[load] page change: fade out x s, then y s until the next page`. No such line: not found, and the pages keep the game's pace.
+- **60 fps screens:** the race's draw step sets "30 fps" itself, just before the frame pacer reads it, so putting it back at the vertical blank came too late there. It is now also put back right after that step and after the script's own setting.
+- **Automatic detail** must not take the page before a race for a slow race. It knew the page by that number, so 0.8.3 left the page at 30 while automatic detail was on. It now asks what the game wanted (`gt5p_timing_asked`), and the page runs at 60 for everybody.
+- **To check in the game, both versions:** the two log lines; the page before a race at 60 with and without automatic detail; that no detail step is taken on that page; that menu sounds and held buttons feel right.
+- **Test:** `scripts/test/guest_timing_pages.cpp`.
+
 **2026-12-24, `feature/0.8.4`: race loading takes up to 8 steps a vertical blank (`GT5P_FAST_LOAD`; `4` as in 0.8.3, `1` as on a PS3). Offline test passes; NOT RUN in the game yet.**
 
 - **Why:** the longest stage takes 6.0 s in every run at 4 vertical blanks for one. Hypothesis: it waits for nothing else, so 8 would save about 3 s on 01.04. On 02.11, 4 already showed no gain.

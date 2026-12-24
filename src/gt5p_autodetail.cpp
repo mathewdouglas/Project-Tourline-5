@@ -40,6 +40,7 @@
 extern "C" int gt5p_flip_interval(void);      /* gt5p_present.cpp */
 extern "C" int gt5p_patches_in_race(void);    /* gt5p_patches.cpp */
 extern "C" int gt5p_game_frame_interval(void);
+extern "C" int gt5p_timing_asked(void);        /* gt5p_guest_timing.cpp */
 
 #ifdef GT5P_AUTODETAIL_TEST
 extern double g_test_now;               /* scripts/test/auto_detail.py */
@@ -241,8 +242,9 @@ extern "C" void gt5p_autodetail_frame(void)
     if (s_hold >= 0) { if (s_applied != s_hold) apply(s_hold, t, 1.0); return; }
     /* The page before a race shows the track at a fixed 30 fps. Taken for a slow race, it
      * went through several steps, "none helped", and the race itself began without any.
-     * gt5p_timing_vblank leaves the page at 30 for this check while automatic detail is on. */
-    if (gt5p_game_frame_interval() > 1) { st.win_t0 = 0; st.run_from = -1; return; }
+     * The game's own wish counts: the page may run at 60 (GT5P_30FPS_AT_SET). */
+    const int asked = gt5p_timing_asked();
+    if ((asked ? asked : gt5p_game_frame_interval()) > 1) { st.win_t0 = 0; st.run_from = -1; return; }
     /* A gap (loading, a pause, a debugger) starts over. */
     if (!st.win_t0 || t - st.last > 0.4) { 
         if (!st.win_t0 && st.learned && !s_applied) apply(st.learned > s_max ? s_max : st.learned, t, 1.0);

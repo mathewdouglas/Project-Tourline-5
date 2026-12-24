@@ -9,9 +9,15 @@
  *   the answer, 4. The rings share the same 4 MB whatever their number.
  * GT5P_GAME_30FPS=1: keep the game's own 30 fps screens (dealers, the page
  *   before a race, Photo Mode). By default they run at 60: the application's
- *   "refreshes per frame" is put back to 1 at every vblank. Not between the
- *   first race screen and the next menu while automatic detail is on: it tells
- *   the page before a race from the race by that number.
+ *   "refreshes per frame" is put back to 1 where the game sets it (the script's
+ *   native, and the race's draw step, which sets it in every picture) and at
+ *   every vblank. Automatic detail tells the page before a race from the race
+ *   by the number the game asked for (gt5p_timing_asked).
+ * GT5P_30FPS_AT_SET=0: only at the vblank, and not between the first race
+ *   screen and the next menu while automatic detail is on (0.8.3).
+ * GT5P_PAGE_SPEED=<1..4>: how fast one menu page fades into the next (2; 1 = the
+ *   game's own). Above 1 the vblanks also come 4 times as fast while the old
+ *   page is gone and the next one has not begun.
  * GT5P_FAST_LOAD=<n>: vblanks per vblank while a loading screen waits for the
  *   next stage (1 = as on a PS3). The load takes one step a vblank and its
  *   script looks every 100 ms. Unset: 4, and up to 8 while the game draws a
@@ -60,7 +66,8 @@ extern uint64_t (*ps3_usleep_len_hook)(void* ctx, uint64_t usec);   /* runtime/s
 namespace {
 typedef void (*Fn)(ppu_context*);
 
-enum { APP, PURE, LOGO_STEP, LOGO_WAIT, NATIVES, kPolls = 7, CHECKIN = NATIVES + kPolls, COURSE, EXIT, kFns, CMD_POOL = kFns, kAddrs };
+enum { APP, PURE, LOGO_STEP, LOGO_WAIT, NATIVES, kPolls = 7, CHECKIN = NATIVES + kPolls, COURSE, EXIT, kFns, CMD_POOL = kFns,
+       SET_INTERVAL, RACE_DRAW, STEPS, kSteps = 6, PAGE_DT = STEPS + kSteps, TRANSITION, kAddrs };
 const uint32_t kAddrList[] = { GT5P_GUEST_TIMING_ADDRS };
 const bool kHave = sizeof kAddrList / sizeof kAddrList[0] == kAddrs;
 /* A list of another length would turn everything here off without a word. */
@@ -318,7 +325,121 @@ void cmd_pool_install()
     if (env_int("GT5P_CMD_POOL_LOG", 0)) CloseHandle(CreateThread(nullptr, 0, cmd_pool_log, nullptr, 0, nullptr));
 }
 
-bool s_screens60 = true;
+/* ---- 60 fps screens ---- */
+bool s_screens60 = true, s_at_set = false;
+std::atomic<uint32_t> s_asked{0};                    /* what the game itself set last */
+std::atomic<unsigned long long> s_asked_at{0};       /* the race's last draw step */
+std::atomic<bool> s_in_draw{false};
+
+/* The application's refreshes per frame: 2 to 4 become 1, and what the game wanted is kept. */
+void to_60(uint32_t app)
+{
+    const uint32_t v = rd32(app + 0x1C);
+    s_asked.store(v, std::memory_order_relaxed);
+    if (v >= 2 && v <= 4) wr32(app + 0x1C, 1);
+}
+uint32_t the_app() { const uint32_t a = rd32(addr(APP)); return object(a) ? a : 0; }
+void set_interval_hook(ppu_context* c)
+{
+    call(s_native[SET_INTERVAL], c);
+    if (const uint32_t app = the_app()) to_60(app);
+}
+/* The draw step does not set the number in every picture, so it finds the game's own: a 1 afterwards is then
+ * the game's and not ours. The vblank leaves the number alone meanwhile. */
+void race_draw_hook(ppu_context* c)
+{
+    const uint32_t app = the_app(), was = s_asked.load(std::memory_order_relaxed);
+    s_in_draw.store(true);
+    if (app && was >= 2 && was <= 4 && rd32(app + 0x1C) == 1) wr32(app + 0x1C, was);
+    call(s_native[RACE_DRAW], c);
+    if (const uint32_t now = the_app()) { to_60(now); s_asked_at.store(GetTickCount64(), std::memory_order_relaxed); }
+    s_in_draw.store(false);
+}
+
+/* ---- menu pages (gt5_loadwait.cpp) ----
+ * What moves on a page is an actor its window steps once a picture: r3 the actor,
+ * r4 the page's context, whose object at +0x14 holds the seconds since the last
+ * picture and the page change (mRootTransition). That has two actors of its own,
+ * out (+0x20) and in (+0x24), and a state (+0x18: 2 the next page comes, 3 over).
+ * Around the step of one of the two the seconds are more. */
+float s_page_speed = 2.0f;
+std::atomic<uint32_t> s_tr_off{0};                   /* where the object holds the page change; found by its class */
+std::atomic<unsigned long long> s_page_until{0};     /* the old page is gone: hurry until then at the latest */
+std::atomic<uint32_t> s_page_at{0}, s_page_tr{0};
+struct { uint32_t out; unsigned long long t0, seen, gone; bool told; } s_change;   /* the thread that steps the menus */
+
+bool transition(uint32_t p) { return object(p) && rd32(p) == addr(TRANSITION); }
+bool readable(uint32_t a)
+{
+    MEMORY_BASIC_INFORMATION m;
+    return VirtualQuery(vm_base + a, &m, sizeof m) && m.State == MEM_COMMIT && !(m.Protect & (PAGE_NOACCESS | PAGE_GUARD));
+}
+/* The object's field that points at a page change; looked for now and then until found. */
+uint32_t transition_of(uint32_t n)
+{
+    const uint32_t off = s_tr_off.load(std::memory_order_relaxed);
+    if (off) { const uint32_t t = rd32(n + off); return object(t) && readable(t) && transition(t) ? t : 0; }
+    static std::atomic<unsigned long long> next{0};
+    static std::atomic<int> tries{0};
+    const unsigned long long now = GetTickCount64();
+    unsigned long long at = next.load(std::memory_order_relaxed);
+    if (now < at || tries.load(std::memory_order_relaxed) >= 2000 || !next.compare_exchange_strong(at, now + 100)) return 0;
+    tries.fetch_add(1);
+    for (uint32_t o = 0x180; o < 0x240; o += 4) {
+        const uint32_t t = rd32(n + o);
+        if (!object(t) || !readable(t) || !transition(t)) continue;
+        s_tr_off.store(o);
+        fprintf(stderr, "[load] page change found at +0x%X of the page's context\n", o);
+        return t;
+    }
+    return 0;
+}
+void page_gone(uint32_t at, uint32_t tr)
+{
+    s_page_at.store(at); s_page_tr.store(tr);
+    if (!s_loading.load()) { s_rate_hi.store(s_fast); s_load_no.fetch_add(1); }    /* a race's load has its own rate */
+    s_page_until.store(GetTickCount64() + 5000);
+}
+template <int I> void step_hook(ppu_context* c)
+{
+    const uint32_t self = (uint32_t)c->gpr[3], context = (uint32_t)c->gpr[4];
+    const uint32_t n = object(context) ? rd32(context + 0x14) : 0;      /* the step reads it too */
+    const uint32_t tr = object(n) ? transition_of(n) : 0;
+    const bool out = tr && rd32(tr + 0x20) == self, in = tr && !out && rd32(tr + 0x24) == self;
+    if (!out && !in) { call(s_native[STEPS + I], c); return; }
+    const unsigned long long t = GetTickCount64();
+    if (in) {
+        s_page_until.store(0);
+        if (!s_change.told && s_change.gone) {
+            s_change.told = true;
+            static int lines = 0;
+            if (lines < 40) { lines++; fprintf(stderr, "[load] page change: fade out %.2f s, then %.2f s until the next page\n",
+                                               (double)(s_change.gone - s_change.t0) / 1000.0, (double)(t - s_change.gone) / 1000.0); }
+        }
+    } else {
+        if (s_change.out != self || t - s_change.seen > 500) s_change = { self, t, t, 0, false };
+        s_change.seen = t;
+    }
+    const uint32_t at = n + addr(PAGE_DT);
+    const float dt = rdf(at);
+    const bool more = dt > 0.0f && dt < 0.25f;
+    if (more) wrf(at, dt * s_page_speed);
+    call(s_native[STEPS + I], c);
+    if (more) wrf(at, dt);
+    if (out && (c->gpr[3] & 0xFF) && !s_change.gone) {      /* faded out */
+        s_change.gone = GetTickCount64();
+        if (s_fast > 1) page_gone(n + s_tr_off.load(std::memory_order_relaxed), tr);
+    }
+}
+/* Vblank thread: the old page is gone. A page may come without a fade of its own; then only the state says so. */
+void page_wait()
+{
+    const unsigned long long until = s_page_until.load(std::memory_order_relaxed);
+    if (!until) return;
+    const uint32_t tr = s_page_tr.load(std::memory_order_relaxed), at = s_page_at.load(std::memory_order_relaxed);
+    if (GetTickCount64() > until || gt5p_patches_in_race() || !readable(at) || rd32(at) != tr || !readable(tr) || !transition(tr) || rd32(tr + 0x18) >= 2) s_page_until.store(0);
+    else faster(60);
+}
 } // namespace
 
 /* Hook on the two functions that set up the car jobs' list and rings (ppu_native_hooks):
@@ -340,7 +461,9 @@ extern "C" int gt5p_car_workers(void* vc)
 /* Every vblank, on its thread. */
 extern "C" void gt5p_timing_vblank(void)
 {
-    if (!s_screens60 || !addr(APP) || !vm_base) return;
+    if (!addr(APP) || !vm_base) return;
+    page_wait();
+    if (!s_screens60) return;
     const uint32_t app = rd32(addr(APP));
     if (!object(app)) return;
     const uint32_t v = rd32(app + 0x1C);           /* refreshes per frame */
@@ -350,10 +473,16 @@ extern "C" void gt5p_timing_vblank(void)
         if (v != was_v || race != was_race) fprintf(stderr, "[load] %llu refreshes per frame %u, in a race %d\n", GetTickCount64(), v, race);
         was_v = v; was_race = race;
     }
-    if (v < 2 || v > 4 || (race && gt5p_autodetail_on())) return;
-    wr32(app + 0x1C, 1);
+    if (v < 2 || v > 4 || s_in_draw.load() || (race && !s_at_set && gt5p_autodetail_on())) return;
+    to_60(app);
     static int said = 0;
     if (said < 3) { said++; fprintf(stderr, "[screens60] the game asked for %u fps: stays at 60\n", 60 / v); }
+}
+/* Refreshes per frame the game itself wants for this picture of the race, whatever it gets; 0: not known. */
+extern "C" int gt5p_timing_asked(void)
+{
+    if (!s_at_set || GetTickCount64() - s_asked_at.load(std::memory_order_relaxed) > 500) return 0;
+    return (int)s_asked.load(std::memory_order_relaxed);
 }
 /* How many vblanks to fire in the time of one. Asked once after each, by their thread. */
 extern "C" int gt5p_timing_speed(void)
@@ -394,9 +523,23 @@ void gt5p_guest_timing_install()
         ppu_register_function(addr(LOGO_STEP), logo_step_hook);
         ppu_register_function(addr(LOGO_WAIT), logo_wait_hook);
     }
+    s_native[SET_INTERVAL] = find(addr(SET_INTERVAL)); s_native[RACE_DRAW] = find(addr(RACE_DRAW));
+    s_at_set = s_screens60 && env_int("GT5P_30FPS_AT_SET", 1) && s_native[SET_INTERVAL] && s_native[RACE_DRAW];
+    if (s_at_set) {
+        ppu_register_function(addr(SET_INTERVAL), set_interval_hook);
+        ppu_register_function(addr(RACE_DRAW), race_draw_hook);
+    }
+    if (const char* e = getenv("GT5P_PAGE_SPEED")) s_page_speed = (float)atof(e);
+    s_page_speed = s_page_speed > 4.0f ? 4.0f : s_page_speed;
+    int steps = 0;
+    if (s_page_speed > 1.0f) {
+        static const Fn hooks[kSteps] = { step_hook<0>, step_hook<1>, step_hook<2>, step_hook<3>, step_hook<4>, step_hook<5> };
+        for (int k = 0; k < kSteps; k++)
+            if ((s_native[STEPS + k] = find(addr(STEPS + k))) != nullptr) { ppu_register_function(addr(STEPS + k), hooks[k]); steps++; }
+    }
     s_pure = find(addr(PURE));
     if (s_pure && env_int("GT5P_PURE_CALL", 1)) ppu_register_function(addr(PURE), pure_hook);
     if (s_fast > 1) ps3_usleep_len_hook = sleep_len;
-    fprintf(stderr, "[guest-timing] 60 fps screens %d, loading x%d%s, short logos %d, pure-call guard %d\n",
-            s_screens60, s_fast, s_fast_auto ? " to 8" : "", logos, s_pure != nullptr);
+    fprintf(stderr, "[guest-timing] 60 fps screens %d (where set %d), page fades x%.1f (%d functions), loading x%d%s, short logos %d, pure-call guard %d\n",
+            s_screens60, s_at_set, (double)(steps ? s_page_speed : 1.0f), steps, s_fast, s_fast_auto ? " to 8" : "", logos, s_pure != nullptr);
 }
