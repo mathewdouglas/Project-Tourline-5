@@ -1,6 +1,6 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
-**2026-12-24, `feature/0.8.3`: a key that saves the picture (`GT5P_PICTURE_KEY`, `F12`; `off` as before). NOT BUILT and not tried in the game yet.**
+**2026-12-24, `feature/0.8.3`: a key that saves the picture (`GT5P_PICTURE_KEY`, `F12`; `off` as before). The file writer passes its test (`scripts/test/picture.py`); not tried in the game yet.**
 
 - `F12`, or controller buttons (`GT5P_PICTURE_PAD`, off), writes a PNG to `Pictures\Tourline 5` (`GT5P_PICTURE_DIR`: another folder). It is the frame at the internal resolution, copied before the settings page is drawn over it. The badges are windows of their own and are never in it.
 - `rsx_d3d12_request_picture`: one copy at the end of a frame, read nine frames later on a thread of its own, where `src/gt5p_picture.cpp` also writes the file (Windows' own PNG writer). One picture at a time; a press during that is ignored.
