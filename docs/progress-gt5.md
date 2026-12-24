@@ -1,5 +1,13 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-24, `feature/0.8.4`: the limit on held textures never worked with `RSX_TEX_LRU` (the default). Repaired; a player's picture and memory use stay as they are. Offline test passes; NOT RUN in the game yet.**
+
+- **Fault:** the oldest unused texture is replaced first, and a slot that never held one counted as the oldest. So the renderer filled all 2,048 slots instead of stopping at `RSX_TEX_SLOTS_SOFT` (1024), and went on filling them when video memory was short (`RSX_VRAM_BUDGET=1`).
+- **Now** only slots that hold a texture are compared. The default limit is 2,048, which is what players have had since the oldest came first. With `RSX_VRAM_BUDGET=1` and memory short, an unused texture is now replaced before an empty slot is taken. `RSX_TEX_SLOTS_SOFT=0` always takes empty slots first.
+- **To measure:** video memory, textures made per frame (`RSX_TEXUPSTAT=1`) and lost frames at 1024 and 2048 in a crowded race and in the dealers. If 1024 costs nothing, it saves memory on cards with 4 GB.
+- **Found by** `texture_slot_policy_native.py`, repaired: it now runs the whole renderer's own code. Of the tests that no longer worked, `vertex_write_watch.py` (an idea we dropped) and `spurs_arg.py` are left.
+- **Looked at and left for a measurement:** reading the controller later, as gt5-recomp 1.0.2 does. It gains at most about 3 ms and depends on how well a PC keeps time.
+
 **2026-12-24, `feature/0.8.4`: menu pages change twice as fast (`GT5P_PAGE_SPEED`, 2; `1` as before), and the page before a race runs at 60 (`GT5P_30FPS_AT_SET`, 1; `0` as in 0.8.3). Offline test passes; NOT RUN in the game yet.**
 
 - **From gt5-recomp 1.0.x** (MIT, `gt5_loadwait.cpp` and `gt5_framerate.cpp`): the idea and the rules. The addresses were found again for 01.04 and 02.11 and are in `guest_timing` (`config/targets.json`, now 25 entries).
