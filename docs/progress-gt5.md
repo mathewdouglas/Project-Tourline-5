@@ -1,5 +1,7 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-24, v0.8.2 published.** Tag `v0.8.2` = `a8dffa89`, `main` moved up to `release/0.8.2`. GitHub's SHA-256 of the ZIP equals the built one. The user accepted the scan (entry below); the two files with the Microsoft label are to be submitted to Microsoft as false positives. Note: `tourline5.exe` with an option it does not know shows a message box and waits, so never call it like that from a script.
+
 **2026-12-24, 0.8.2 built from a8dffa89 with `release.py`: gate passed, scan flagged, not tagged or published.** ZIP 177,359,160 bytes, SHA-256 `88d43a7c64a3379ca22d81906ccedbb8c4581367f4856d2005f526801571f879`. 38 minutes to the freeze, 38 to the ZIP, 39 for the gate.
 
 - **Gate (3 runs a side against 0.8.1, capped, no AI driver):** crowded Monza 59.88 against 58.28 FPS on 01.04 and 59.39 against 57.50 on 02.11; solo 59.95 on both.
