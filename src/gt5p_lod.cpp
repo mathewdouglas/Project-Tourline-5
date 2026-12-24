@@ -38,6 +38,7 @@ extern const func_entry function_table[];
 extern const uint64_t   function_table_count;
 void ppu_register_function(uint64_t addr, void (*fn)(ppu_context*));
 extern PPU_THREAD_LOCAL void (*g_trampoline_fn)(void*);
+extern volatile int g_ps3_ab;                       /* spu_coherency.c: the state of a GT5P_AB test */
 }
 
 namespace {
@@ -359,6 +360,16 @@ std::atomic<int>  s_light_shadows{-1};
 std::atomic<int>  s_crowd_on{1};
 std::atomic<int>  s_window_on{1};
 std::atomic<int>  s_mirror_on{1};
+/* The small pictures: the mirror (512 wide against the main picture's 1280) and the car reflection cube
+ * (faces of 256). The game picks their models by the main picture's distances. */
+struct SmallView {
+    std::atomic<int>      detail{40};     /* percent; 100 = as the game does */
+    bool                  ab = false;     /* "<n>,3": only in the "on" stretches of GT5P_AB */
+    uint32_t              ret[2] = {};    /* return addresses of the calls that draw it */
+    std::atomic<unsigned> pushes{0};      /* environment pushes made at its detail */
+    bool active() const { return ret[0] && detail.load(std::memory_order_relaxed) != 100; }
+};
+SmallView s_mirror_view, s_cube_view;
 std::atomic<unsigned> s_draws{0};
 
 /* The two layers behind the values above. */
@@ -419,6 +430,26 @@ void view_note(const char* what, uint32_t param, ppu_context* ctx) {
             (uint32_t)ctx->gpr[3], (uint32_t)ctx->lr, up[0], up[1], up[2], up[3]);
 }
 
+/* The factor for the view being drawn: a small view's inside the call that draws it, else 1.
+ * That call is two frames up from the environment's push and three from a car's render. */
+float view_factor(const ppu_context* ctx, bool push) {
+    if (!s_mirror_view.active() && !s_cube_view.active()) return 1.0f;
+    uint32_t f = (uint32_t)ctx->gpr[1];
+    for (int i = 0; i < 5; i++) {
+        if (f < kImageLo || f >= 0xF0000000u || (f & 7u)) break;
+        f = rd32(f + 4u);
+        if (f < kImageLo || f >= 0xF0000000u || (f & 7u)) break;
+        const uint32_t lr = rd32(f + 0x14u);
+        for (SmallView* v : {&s_mirror_view, &s_cube_view}) {
+            if (!lr || (lr != v->ret[0] && lr != v->ret[1])) continue;
+            if (v->ab && g_ps3_ab != 1) return 1.0f;
+            if (push) v->pushes.fetch_add(1, std::memory_order_relaxed);
+            return (float)v->detail.load(std::memory_order_relaxed) * 0.01f;
+        }
+    }
+    return 1.0f;
+}
+
 void car_render(int idx, ppu_context* ctx) {
     view_note(kCallShort[idx], 0, ctx);
     static std::atomic<uint32_t> s_cnt[kCalls];
@@ -437,7 +468,8 @@ void car_render(int idx, ppu_context* ctx) {
     if (idx == kCallShadow  && !s_car_shadows.load(std::memory_order_relaxed))     return;
     if (idx == kCallReflect && !s_car_reflections.load(std::memory_order_relaxed)) return;
 
-    const float car_m = (float)s_car_detail.load(std::memory_order_relaxed) * 0.01f;
+    const float view_m = idx != kCallShadow ? view_factor(ctx, false) : 1.0f;
+    const float car_m = (float)s_car_detail.load(std::memory_order_relaxed) * 0.01f * view_m;
     float eff_m = car_m;
     /* If the track push scaled K/T for this view, cancel its factor so cars
      * strictly honour car_detail. */
@@ -530,7 +562,7 @@ void (*const kCarWraps[kCalls])(ppu_context*) = {
 
 void env_push(int idx, ppu_context* ctx) {
     const EnvSlot& s = s_env[idx];
-    const float track_m = (float)s_track_detail.load(std::memory_order_relaxed) * 0.01f;
+    const float track_m = (float)s_track_detail.load(std::memory_order_relaxed) * 0.01f * view_factor(ctx, true);
     const float shad_m  = (float)s_shadow_dist.load(std::memory_order_relaxed) * 0.01f;
     const int   rough   = s_simplest.load(std::memory_order_relaxed);
     const int   casc    = s_shadow_cascades.load(std::memory_order_relaxed);
@@ -557,6 +589,8 @@ void env_push(int idx, ppu_context* ctx) {
         } else {
             fprintf(stderr, "[lod-probe] env[%d] #%u | param=0 (skipped)\n", idx, en);
         }
+        fprintf(stderr, "[lod-probe] pushes at the small views' detail: mirror %u, reflection cube %u\n",
+                s_mirror_view.pushes.load(std::memory_order_relaxed), s_cube_view.pushes.load(std::memory_order_relaxed));
     }
 
     Saved sv{};
@@ -707,6 +741,43 @@ void find_mirror() {
     ppu_register_function(opd, camera_update);
 }
 
+/* The mirror's pass is one virtual call between two calls with 0x900 and 0x901:
+ * li r3,0x900; bl; ...; bctrl; ...; li r3,0x901. The address after the bctrl is
+ * the return address its whole call chain sees. */
+void find_mirror_pass() {
+    uint32_t ret = 0; int hits = 0;
+    for (uint32_t ea = kImageLo; ea + 0x50u <= kImageHi; ea += 4u) {
+        if (rd32(ea) != 0x38600900u) continue;
+        uint32_t call = 0; int calls = 0; bool end = false;
+        for (uint32_t q = ea + 4u; q < ea + 0x48u && !end; q += 4u) {
+            const uint32_t w = rd32(q);
+            if (w == 0x4E800421u) { call = q; calls++; }
+            end = w == 0x38600901u;
+        }
+        if (end && calls == 1) { ret = call + 4u; hits++; }
+    }
+    if (hits == 1) s_mirror_view.ret[0] = ret;
+}
+
+/* One face of the reflection cube (gt5p_reflect.cpp's function): lbz r0,0x28(r3); ...; li r3,0x4100; ...;
+ * li r0,0x4500; ...; bctrl; ...; bctrl; lbz r0,0x28(rN). The two calls draw its two scene lists. */
+void find_cube_face() {
+    uint32_t ret[2] = {}; int hits = 0;
+    for (uint32_t ea = kImageLo; ea + 0x170u <= kImageHi; ea += 4u) {
+        if (rd32(ea) != 0x88030028u) continue;
+        int stage = 0, calls = 0; uint32_t r[2] = {}; bool end = false;
+        for (uint32_t q = ea + 4u; q < ea + 0x168u && !end; q += 4u) {
+            const uint32_t w = rd32(q);
+            if (stage == 0) stage = w == 0x38604100u;
+            else if (stage == 1) { if (w == 0x38004500u) stage = 2; }
+            else if (w == 0x4E800421u) { if (calls < 2) r[calls] = q + 4u; calls++; }
+            else end = (w & 0xFFE0FFFFu) == 0x88000028u;
+        }
+        if (end && calls == 2) { ret[0] = r[0]; ret[1] = r[1]; hits++; }
+    }
+    if (hits == 1) { s_cube_view.ret[0] = ret[0]; s_cube_view.ret[1] = ret[1]; }
+}
+
 void discover_targets() {
     /* 1. Car render vtables (slot 0). */
     for (int i = 0; i < kCalls; i++) {
@@ -850,8 +921,11 @@ void discover_targets() {
     find_roughest_bit();
     find_skip_calls();
     find_mirror();
+    find_mirror_pass();
+    find_cube_face();
 
-    fprintf(stderr, "[lod] discovered: camera-update=0x%08X no-mirror=+0x%X\n", s_camera.orig_code, s_nomirror);
+    fprintf(stderr, "[lod] discovered: camera-update=0x%08X no-mirror=+0x%X mirror-pass=0x%08X cube-face=0x%08X/%08X\n",
+            s_camera.orig_code, s_nomirror, s_mirror_view.ret[0], s_cube_view.ret[0], s_cube_view.ret[1]);
     fprintf(stderr, "[lod] discovered: crowd=0x%08X window=0x%08X (gate 0x%X manager 0x%X) light-shadows=+0x%X roughest=0x%08X/%02X\n",
             s_crowd.orig_code, s_window.orig_code, s_win_gate, s_win_mgr, s_light_sc, s_rough_ea, s_rough_mask);
     fprintf(stderr, "[lod] discovered: cars=%d/4 T=0x%08X K=0x%08X small=0x%08X env_slots=%d lod_off=0x%X\n",
@@ -900,10 +974,11 @@ void refresh() {
     s_mirror_on.store(mi, std::memory_order_relaxed);
     if (!s_inited) return;
 
-    const bool need_env = s_probe || td != 100 || rm || sd != 100 || sc >= 0 || ls >= 0;
+    const bool mp = s_mirror_view.active() || s_cube_view.active();
+    const bool need_env = s_probe || mp || td != 100 || rm || sd != 100 || sc >= 0 || ls >= 0;
     /* Cars also need wrapping whenever track_detail != 100 so they cancel out
      * the track factor and keep their own car_detail. */
-    const bool need_car = s_probe || cd != 100 || td != 100 || !cs || !cr || ss;
+    const bool need_car = s_probe || mp || cd != 100 || td != 100 || !cs || !cr || ss;
     for (CarSlot& k : s_car) arm(k.opd, k.orig_code, k.armed, need_car);
     for (int i = 0; i < s_env_count; i++) arm(s_env[i].opd, s_env[i].orig_code, s_env[i].armed, need_env);
     arm(s_crowd.opd, s_crowd.orig_code, s_crowd.armed, !cw);
@@ -949,6 +1024,14 @@ void gt5p_lod_init(void) {
     s_views = (pe && pe[0] == '2');
     s_probe = s_views || (pe && pe[0] == '1');
     discover_targets();
+    auto small = [](const char* name, SmallView& v) {
+        const char* e = getenv(name);
+        if (!e || !*e) return;
+        v.detail.store(clamp_int(atoi(e), 10, 100), std::memory_order_relaxed);
+        const char* c = strchr(e, ','); v.ab = c && c[1] == '3';
+    };
+    small("GT5P_MIRROR_DETAIL", s_mirror_view);
+    small("GT5P_REFLECT_DETAIL", s_cube_view);
     gt5p_lod_apply(read_env_config());
 }
 

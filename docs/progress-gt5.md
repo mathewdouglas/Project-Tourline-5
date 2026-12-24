@@ -1,17 +1,37 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
-**2026-12-25, `feature/0.8.5-visuals`: a quarter of the CPU time at crowded Monza is our own SPU runtime. Two changes to it, NOT built or run in the game yet.**
+**2026-12-25, `feature/0.8.5-visuals`: the rear mirror and the reflection cube are drawn with the main picture's models. `GT5P_MIRROR_DETAIL`, `GT5P_REFLECT_DETAIL`; written, being compared.**
+
+- **Found (`GT5P_LOD_PROBE=2`):** the mirror's pass draws all 15 cars and the track again, and each face of the reflection cube the track, with the same factors as the main picture (T 200, K 1, `lod` and `lodEnv` 1). The mirror is 512 wide against 1280 and a cube face 256. With `GT5P_MIRROR=0` the calls from the mirror's place are gone, so it is the mirror.
+- **Change (40 percent each; `100` as before):** cars and track change to simpler models at 40% of the distance, only in these two views. That is as many triangles for a pixel of the mirror as the main picture has, and still more in the cube.
+- **How a view is known:** by the return address of the call that draws it, up the guest's stack. Mirror: 01.04 `0x3125DC`, 02.11 `0x2C6624`; a cube face: 01.04 `0xA1564C` and `0xA15684`, 02.11 `0x8B5B04` and `0x8B5B34`. Found by code pattern at the start, each exactly once in both versions.
+- **For tests:** `40,3` follows `GT5P_AB`.
+
+**2026-12-25, `feature/0.8.5-visuals`: three changes measured at crowded Monza on 8 threads; each gives 1.3 to 2% FPS. One pair of runs each, 37 stretches of 3 s, 95% ranges.**
+
+| Setting | FPS | CPU cycles a picture |
+| --- | ---: | ---: |
+| `SPU_COH_ACK_STRIPES` (no ray tracing) | +1.3% ±0.6 | -2.0% ±0.4 |
+| `GT5P_SPU_PM_CHAIN` (no ray tracing) | +2.0% ±1.2 | -2.6% ±0.9 |
+| `GT5P_RT_SAVE` (ray tracing Full, 1080p, DLSS Quality) | +1.6% ±1.2 | -2.2% ±0.7 |
+
+- **Order of the tests, for the record:** the stress test for the event acknowledge (`event_ack.py`) did not link at first, and the script went on to build and run the game without it. It was repaired and run after those runs: 1.9 million acknowledges and 1.2 million events with none lost and none stale; without any lock the same test finds stale ones, so it can see the fault. No hang in the game runs. Many loads on both versions are still to be run.
+- **The manager's blocks have no fresh PGO profile** in that build.
+- **`RSX_SCENE_PACE_EASE` is 0.96 now (was 0.985):** 1440p 21:9, FSR DLAA, Monza, 6000 pictures: 80.3 FPS without the waits and 81.3 with, pictures more than 4 ms off 19% and 1%. The waits cost no FPS. 02.11 still to be measured.
+- **Profile of that build (no ray tracing, 77 FPS, 212 Mcycles a frame):** lanes 121, replay 21, texture preparation 16, `gFKsE` 14, audio 13, present 12, `9qstY` 9. Runtime code by the job it ran for: scene body 44 in all (31 its own), the job manager 22, W5 8.5.
+
+**2026-12-25, `feature/0.8.5-visuals`: a quarter of the CPU time at crowded Monza is our own SPU runtime. Two changes to it (measured in the entry above).**
 
 - **Profile from outside (`extprof`, 8 threads, no ray tracing, 75 FPS, 221 million cycles a frame):** lanes 59%, replay 9%, texture preparation 7%, audio 6%, `gFKsE` 6%, walker 5%, `9qstY` 4%. By class: SPU runtime 55 Mcycles, scene body `b0173BF00` 26, the job manager `wwsjob` 15, native car geometry 12. The build had none of 0.8.4's car gate: its `generated/` lacked the hooks (`spu_native_patch.py` and `ppu_native_patch.py` run now).
 - **All 64 line locks for every event acknowledge:** 3.7 Mcycles a frame, and each time every lane's own locks are pulled away from it. `SPU_COH_ACK_STRIPES` (1; `0` as before) takes the locks of the lines this SPU has reserved since its last acknowledge. Any notifier that could be in the middle of this SPU's reservation holds one of those, so the order is the same as with all 64.
 - **Why the lock-free try of 0.8.4 may have hung a load (hypothesis):** it also removed a context from the table without the locks. The slot is freed before its line is cleared, so a new job can take the slot and lose its line, and with it the wake-up. Removing a context keeps all locks here.
 - **The job manager's blocks hand over directly (`scripts/spu_pm_chain.py`, a new last step after the lift; `GT5P_SPU_PM_CHAIN`, 1; `0` as before):** 250 transfers and 25 computed branches went through the drain loop each time, as the job bodies' did until `chain_forward`. The loop is still taken whenever it would do more than call the next block: a pending interrupt (so the delayed stall-and-notify counts as before), lockstep, a stack reset.
-- **Offline:** `scripts/test/event_ack.py` (real threads: no event lost, none left over from an earlier line, nothing written to a context after its end; the same without locks has to fail). Written, not run yet.
+- **Offline:** `scripts/test/event_ack.py` (real threads: no event lost, none left over from an earlier line, nothing written to a context after its end; the same without locks has to fail). Passes (see the entry above).
 - **`GT5P_RT_SAVE`, first run:** no gain visible; one stretch of the race differs from the next by more than any saving. Hence `GT5P_AB=<s>[,1]`: a setting changes every few seconds from the start of the race, a second run has it the other way round, and `scripts/diag/ab_pairs.py` compares the same stretch in both. Settings that follow it: `GT5P_RT_SAVE=3`, `SPU_COH_ACK_STRIPES=3`, `GT5P_SPU_PM_CHAIN=3`.
 - **`GT5P_UNLOCK_OWN_DT` on 02.11:** the game's own steps add up to the real time (8.68 of 8.68 s), ours did not (7.85).
 - **For the next profile:** `extprof ... spurs-lane` and `extprof.py --under <exe>` say which job each piece of runtime code ran for.
 
-**2026-12-25, `feature/0.8.5-visuals`: where a frame's CPU time goes at crowded Monza, and work ray tracing makes pointless (`GT5P_RT_SAVE`). Written, NOT compiled or run yet.**
+**2026-12-25, `feature/0.8.5-visuals`: where a frame's CPU time goes at crowded Monza, and work ray tracing makes pointless (`GT5P_RT_SAVE`; measured in an entry above).**
 
 - **CPU time per frame, 8 threads, every CPU full (129 ms in all, so only less work per frame helps):** SPU lanes 72 to 75, replay 11.3, texture preparation 9.3, the game's audio 8.6, walker 7.2, `gFKsE` 6.1, `9qstY` 5.5.
 - **The lanes by workload (from the recordings of the performance branch):** W6 (scene) 24 to 26, W4 (car geometry) 24 to 26, W0 7.5 to 9.5 (not identified yet), W5 4.4 to 5.1, W1 4.3 to 4.8, W3 1.0 to 1.7, W2 1.3. Building the scene costs as much as all car geometry.

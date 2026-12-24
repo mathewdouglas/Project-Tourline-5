@@ -254,6 +254,8 @@ The source decides, not this table. Port defaults are the `defaults[]` table in
 | `RSX_SCENE_COPY` | 1: the game's copy of its 3D picture reads every column (it stretched 1280 of them); `0` only with DLSS or FSR |
 | `RSX_SCREEN_MARGIN` | 1: a scene drawn a little smaller by the game's Screen Size setting counts as the full-size scene |
 | `GT5P_RT_SAVE` | 1: in races with traced shadows and reflections the game draws its own in a simpler form; `3` turns it on and off for tests |
+| `GT5P_MIRROR_DETAIL`, `GT5P_REFLECT_DETAIL` | 40: cars and track change to simpler models at 40% of the distance in the rear mirror and the reflection cube; `100`: as the game does |
+| `SPU_COH_ACK_STRIPES`, `GT5P_SPU_PM_CHAIN` | 1: an event acknowledge takes only its own line locks; the job manager's blocks call each other directly |
 | `RSX_SCENE_PACE`, `GT5P_UNLOCK_OWN_DT` | 1, with Unlock FPS only: a picture waits until the time that passes in it has passed (`3` turns it on and off for tests); the game's own time step for scenery |
 | `RSX_LIVE_MIP_BIAS`, `RSX_GAME_LOD_BIAS` | 1: texture sharpness follows the upscaler mode live, and the game's own request for finer mips. `RSX_MIP_BIAS_EXTRA` (0, user's decision) adds a level |
 | `GT5P_KEEP_SMALL_TRIS` | 1: triangles too small for a 720p pixel stay on cars near the camera when the picture is finer; `2` on far cars too |

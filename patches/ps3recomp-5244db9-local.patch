@@ -25669,7 +25669,7 @@ index 4a791bb..d0823fa 100644
      /* Texture */
      void (*bind_texture)(void* userdata, u32 unit, const rsx_texture_state* tex);
 diff --git a/libs/video/rsx_d3d12_backend.c b/libs/video/rsx_d3d12_backend.c
-index 68929ed..6e33ef0 100644
+index 68929ed..523f5ad 100644
 --- a/libs/video/rsx_d3d12_backend.c
 +++ b/libs/video/rsx_d3d12_backend.c
 @@ -16,31 +16,121 @@
@@ -51959,9 +51959,9 @@ index 68929ed..6e33ef0 100644
 +        due = 0.0; return;
 +    }
 +    double now = perf_now() * 1000.0;
-+    /* RSX_SCENE_PACE_EASE (0.985): the share of its time a picture waits for. After a slow picture the waits get
++    /* RSX_SCENE_PACE_EASE (0.96): the share of its time a picture waits for. After a slow picture the waits get
 +     * shorter again by the rest, a picture at a time. */
-+    static float ease; if (ease <= 0.0f) { const char* e = getenv("RSX_SCENE_PACE_EASE"); ease = e ? (float)atof(e) : 0.985f; if (!(ease >= 0.5f && ease <= 1.0f)) ease = 0.985f; }
++    static float ease; if (ease <= 0.0f) { const char* e = getenv("RSX_SCENE_PACE_EASE"); ease = e ? (float)atof(e) : 0.96f; if (!(ease >= 0.5f && ease <= 1.0f)) ease = 0.96f; }
 +    const double at = due + step_ms * ease;
 +    s_pace_n++;
 +    if (due <= 0.0 || at <= now) { due = now; s_pace_late++; }

@@ -6,6 +6,8 @@
 uint8_t* vm_base;
 int g_resv_store_active;
 void spu_ch_wake(spu_context* c) { (void)c; }
+SPU_THREAD_LOCAL uint32_t g_spu_pch[8]; SPU_THREAD_LOCAL unsigned g_spu_pch_n;   /* tracing the notify can do; off here */
+volatile int g_tl_on; void ps3_tl_rec(char k, uint32_t a, uint32_t b) { (void)k; (void)a; (void)b; }
 enum { LINES = 6, SPUS = 5, PPUS = 3, LR = 0x400 };
 static volatile uint32_t seq[LINES];
 static volatile long stop, lost, stale, dead, acks, events;
