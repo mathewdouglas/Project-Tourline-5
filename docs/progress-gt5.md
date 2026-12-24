@@ -1,5 +1,12 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-25, `feature/0.8.5-visuals`: ray tracing took GT5's reflection off cars at the wrong sharpness. `RSX_RT_CUBE_LOD`, being compared.**
+
+- **Seen:** at 4K with ray tracing Full, dark and bright dashes along the sides of a car some way ahead; not with shadows only (`RSX_RT=3`).
+- **Cause (hypothesis until counted):** the game's 256x256 reflection cube has 9 levels, and its programs read a small one where the reflection changes fast from pixel to pixel. Our passes took level 0 away.
+- **Change (`RSX_RT_CUBE_LOD`, 1; `0` as before):** the cube is read with the same differences between pixels as the game's draw, through a sampler like the game's. `RSX_RT_REFL_SPREAD=<1..9>` (4; `1` as before): several rays share a pixel that reflects a wide piece of the world.
+- **The black bars in the engine vents of the Fiat 500 are something else:** they come and go from picture to picture with every setting. A fine grille at the edge of what the picture can hold.
+
 **2026-12-25, `feature/0.8.5-visuals`: the cockpit shakes with Unlock FPS on. Cause proven on 01.04; the fix (`RSX_SCENE_PACE`) is being measured.**
 
 - **Seen:** the world shakes behind a steady cockpit; not with Unlock FPS off, where the car goes on by the same distance every picture.
