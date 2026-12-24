@@ -3,6 +3,13 @@
 All notable changes to this port. Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/);
 versions follow [SemVer](https://semver.org/).
 
+## [Unreleased]
+
+- **Sharp picture also with a smaller Screen Size (`01.04` and `2.11`, #130):** with the game's own Screen Size setting below 100%, races were still drawn from 1280 columns and looked soft at 1440p and 4K. Every column counts now. Rollback: `RSX_SCENE_COPY=0`.
+- **Wet roads reflect the whole scene (`01.04` and `2.11`):** in the rain the road now mirrors the lamps, towers, buildings and cars in front of you, as the game means it to. Before, only a few patches in the wrong place shone, cut off at a straight line, and coloured specks danced on the road in the rear mirror. No ray tracing needed. Rollback: `RSX_PART_TEX=0`.
+- **Ray tracing: cleaner sun shadows (`01.04` and `2.11`):** no more grey rim around trees and under cars, and shade is evenly dark. Rollback: `RSX_RT_SUN_CRISP=0`.
+- **Ray tracing: no blue glow around the driving line at night (`01.04` and `2.11`):** light from other surfaces no longer adds to things that shine by themselves, and night tracks get the light of the open sky instead of a showroom's. Rollback: `RSX_RT_GLOW_KEEP=0`, `RSX_RT_NIGHT_TRACK=0`.
+
 ## [0.8.4] - 2026-12-25
 
 - **Frame Generation on every graphics card (`01.04` and `2.11`):** AMD's FSR 3.1 Frame Generation now works next to NVIDIA's, on AMD, Intel and older NVIDIA cards, with FSR or DLSS as the upscaler. `F1 > VIDEO > Frame Generation type` chooses; automatic follows the upscaler, and takes AMD's where NVIDIA's cannot run. It needs a display of about 120 Hz. Rollback: `RSX_FG_AMD=0`.

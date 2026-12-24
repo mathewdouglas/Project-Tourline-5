@@ -25,6 +25,25 @@
 - **Two shadow buffers for one surface:** the texture tables thread and the replay could each make it. Looked up again after the wait.
 - **New logs:** `RSX_DRED=1` names the pipeline, its age, the units and the draws per target around the draw the graphics card stopped at; `D3D12_IQ=1` shows up to 24 texts per message; `RSX_GF_BOUNDS=<hex program>` checks the vertices a program's draws read.
 - **Not a good test:** GPU-based validation (`D3D12_DBG=2`) is too slow to reach the car list.
+**2026-12-25, `feature/0.8.5-visuals`: #130 again: with a Screen Size below 100% a race still had only 1280 columns. Cause proven, fixed and seen at 4K (01.04). Corrects "one program" and "DLSS did not run there" in the entries of 0.8.3.**
+
+- **The report:** still not sharp in 0.8.3, in the cockpit, chase and bumper views. All of the reporter's pictures have a thin black border: the game's picture is 3800x2138 of 3840x2160, which is the game's own Screen Size at 99%. Ours were all taken at 100%. Neither the view, the windscreen nor MSAA matters.
+- **Cause:** the game picks its copy program by the size it has to fill. Same height as the scene: the program with two reads that 0.8.3 knows. Any other size: one with four reads (far, near, near, far), and that one still read 1280 stretched columns. Each executable holds five programs of the two kinds.
+- **Fix (`rsx_scene_copy.h`, under the same `RSX_SCENE_COPY`, 1; `0` as before):** the second shape is recognised too, and its four reads become one: Catmull-Rom held to the four pixels round it, or an average over the area when the picture gets much smaller. The first program's text did not change, so nobody rebuilds shaders for it.
+- **Offline (`scripts/test/scene_copy.py`):** detail left at the worst place, 99% at 4K: 0.10 before, 0.46 with one plain read, 0.53 now; 95% 0.11 to 0.61, 90% 0.11 to 0.63, 99% at 1080p 0.27 to 0.60. Flat pictures are exact. All programs of both executables take it.
+- **In the game (4K, no anti-aliasing, margin 0.01):** the same border to the pixel; the second difference across, by column modulo 3, is 2.7 / 2.8 / 12.1 without the fix (every third column has all of it) and 18.8 / 14.8 / 7.6 with it.
+- **For tests:** the margin is a float, 0 = 100%, 0.01 = 99%: 01.04 `[[0x19B950C]+0x9C]+0x614`, 02.11 through `[0x1807AB4]` and the setter `0x85B3EC`. `GT5P_POKE` and `GT5P_WATCH` now take such paths: `GT5P_POKE=RaceStart+100:!19b950c>9c>614=3C23D70A`.
+- **Take care:** `input/EMAIN.ELF` of a worktree can be Prologue's (`input/target` says which).
+
+**2026-12-25, `feature/0.8.5-visuals`: wet roads had never shown the game's own reflection right. Fixed and seen on Route 7 (01.04).**
+
+- **Seen:** at night in the rain the wet road shone only in blotches on the left, cut off at a straight line; the road in the rear mirror had coloured specks. The same with ray tracing off, at 720p and with every upgrade off.
+- **Cause:** GT5 draws what the road reflects into a 256x128 picture (main view, `0x03FC0000`) and a 128x64 one (mirror, `0x057F0000`), with the smaller levels stacked under level 0 in the same surface. Our targets are therefore 256x256 and 128x128. The road reads the picture on unit 8, by the pixel's place on the screen and with a level bias for roughness. Units 0 to 3 have a scale and an origin a draw for such a case; units 4 to 15 have none and got the whole target as one level: the road read rows twice as far down, half of them empty or smaller levels.
+- **Fix (`RSX_PART_TEX`, 1; `0` as before; `rsx_part_tex.h`):** a texture on units 4 to 15 that is the upper part of a target of the same width gets a resource of its own with its own levels, copied when a draw reads it, once a frame and again when the target was drawn to since. `RSX_PART_TEX_LOG=1` names them. At Monza there is none, so nothing changes there.
+- **`RSX_RT_SUN_CRISP`** (1; `0` as before): away from a shadow's edge the smaller trace's own answer is used, not the filtered one. The filter spread a grey rim round trees and under cars. GPU time the same.
+- **Night tracks for tests:** `gt5boot` city tab (`-tab 2`), track 2 = Special Stage Route 7 (night, rain), 6 = Special Stage Route 5 (night, dry, tunnel).
+- **`RSX_RT_DRAWLOG=<frame>`** lists that frame's draws into small targets and every read of a target as a texture.
+- **The blue glare round the driving line at night is gone** (Route 5, `gk0_s6` against `nt0_s6` and `r1_s6`). A night track draws few shadow maps, and ray tracing took it for a showroom: grey room light, no open sky, and another branch of the last pass, where `RSX_RT_GLOW_KEEP` (1; `0` as before: no bounced light on what is near white for the scene) had no effect. It is in both branches now, and `RSX_RT_NIGHT_TRACK` (1; `0` as before) calls a scene as large as a track outdoors. The first alone removes the glare; the second changes little to see there. The guessed headlights (`RSX_RT_HEADLIGHT_STRENGTH`) now run at night too; no difference to see against `0`.
 
 **2026-12-25, `feature/0.8.5`: Monza +7.4% FPS with 12 threads, slowest 1% of frames 23.8 to 21.2 ms; nothing with 8. Measured, 3 runs a side.**
 

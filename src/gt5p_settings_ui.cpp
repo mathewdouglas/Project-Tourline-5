@@ -2927,15 +2927,38 @@ uint32_t guest_word(uint32_t a)
     return _byteswap_ulong(w);
 }
 
+/* "addr>off>off...": the numbers, and the address they lead to (0: not there yet). */
+std::vector<uint32_t> guest_path(const char* p)
+{
+    std::vector<uint32_t> r;
+    for (char* q = nullptr;; p = q + 1) {
+        r.push_back((uint32_t)strtoul(p, &q, 16));
+        if (!q || *q != '>') return r;
+    }
+}
+uint32_t guest_follow(const std::vector<uint32_t>& p)
+{
+    uint32_t a = p[0];
+    for (size_t i = 1; i < p.size(); i++) {
+        const uint32_t b = guest_word(a);
+        if (b < 0x10000u || b >= 0xF0000000u || (b & 3u)) return 0;
+        a = b + p[i];
+    }
+    return a;
+}
+
 /* GT5P_POKE=<milestone>+<ms>:addr=value[,addr=value...]: write guest words
  * (hex, big-endian as the guest reads them) once that long after the screen
- * opened; "!addr" rewrites that one on every poll after. A diagnostic, for
- * testing what a variable does (Phase 121's aspect ratio). */
+ * opened; "!addr" rewrites that one on every poll after; "addr>off" is the
+ * word at (the word at addr) + off, and so on for more offsets, as in
+ * GT5P_WATCH. A diagnostic, for testing what a variable does (Phase 121's
+ * aspect ratio). */
 void poke_poll()
 {
     static int on = -1;
     static std::string ms_name; static long long ms_at;
-    static std::vector<uint32_t> addr, val;
+    static std::vector<uint32_t> val;
+    static std::vector<std::vector<uint32_t>> path;
     static std::vector<bool> keep;
     static bool done;
     if (on < 0) {
@@ -2953,7 +2976,7 @@ void poke_poll()
                 if (k) tok.erase(0, 1);
                 const size_t eq = tok.find('=');
                 if (eq != std::string::npos) {
-                    addr.push_back((uint32_t)strtoul(tok.c_str(), nullptr, 16));
+                    path.push_back(guest_path(tok.c_str()));
                     val.push_back((uint32_t)strtoul(tok.c_str() + eq + 1, nullptr, 16));
                     keep.push_back(k);
                 }
@@ -2962,11 +2985,13 @@ void poke_poll()
         }
     }
     if (!on || pad_milestone_age_ms(ms_name.c_str()) < ms_at) return;
-    for (size_t k = 0; k < addr.size(); k++) {
+    for (size_t k = 0; k < path.size(); k++) {
         if (done && !keep[k]) continue;
         const uint32_t be = _byteswap_ulong(val[k]);
-        memcpy(vm_base + addr[k], &be, 4);
-        if (!done) fprintf(stderr, "[poke] %llu ms %08X = %08X\n", GetTickCount64(), addr[k], val[k]);
+        const uint32_t a = guest_follow(path[k]);
+        if (!a) continue;
+        memcpy(vm_base + a, &be, 4);
+        if (!done) fprintf(stderr, "[poke] %llu ms %08X = %08X\n", GetTickCount64(), a, val[k]);
     }
     done = true;
 }
@@ -2974,33 +2999,25 @@ void poke_poll()
 void watch_poll()
 {
     static int on = -1;
-    /* addr>off: the word at (the word at addr) + off, when that is mapped. */
-    static std::vector<uint32_t> addr, offs, last;
-    static std::vector<bool> deref;
+    static std::vector<uint32_t> last;
+    static std::vector<std::vector<uint32_t>> path;
     if (on < 0) {
         const char* e = getenv("GT5P_WATCH");
         on = e && *e && vm_base;
         for (const char* p = e; on && p && *p;) {
-            char* q = nullptr;
-            addr.push_back((uint32_t)strtoul(p, &q, 16));
-            deref.push_back(q && *q == '>');
-            offs.push_back(q && *q == '>' ? (uint32_t)strtoul(q + 1, nullptr, 16) : 0);
+            path.push_back(guest_path(p));
             last.push_back(0xDEADBEEF);
             p = strchr(p, ','); if (p) p++;
         }
     }
     if (!on) return;
-    for (size_t k = 0; k < addr.size(); k++) {
-        uint32_t a = addr[k];
-        if (deref[k]) {
-            const uint32_t b = guest_word(a);
-            if (!b || b >= 0xF0000000u) continue;
-            a = b + offs[k];
-        }
+    for (size_t k = 0; k < path.size(); k++) {
+        const uint32_t a = guest_follow(path[k]);
+        if (!a) continue;
         const uint32_t v = guest_word(a);
         if (v != last[k]) {
-            if (deref[k]) fprintf(stderr, "[watch] %llu ms %08X>%X (%08X) = %08X\n", GetTickCount64(), addr[k], offs[k], a, v);
-            else fprintf(stderr, "[watch] %llu ms %08X = %08X\n", GetTickCount64(), addr[k], v);
+            if (path[k].size() > 1) fprintf(stderr, "[watch] %llu ms %08X>%X (%08X) = %08X\n", GetTickCount64(), path[k][0], path[k].back(), a, v);
+            else fprintf(stderr, "[watch] %llu ms %08X = %08X\n", GetTickCount64(), a, v);
             last[k] = v;
         }
     }
