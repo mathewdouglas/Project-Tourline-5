@@ -113,6 +113,7 @@ void rsx_d3d12_set_rt(int mode);                /* rsx_d3d12_backend.c */
 void rsx_d3d12_set_rt_quality(int quality);     /* rsx_d3d12_backend.c */
 int  rsx_d3d12_rt_status(char* buf, size_t n);  /* rsx_rt_dxr.h */
 void rsx_d3d12_set_fg_mode(int mode);           /* rsx_d3d12_backend.c */
+void rsx_d3d12_set_fg_backend(int which);
 void rsx_d3d12_set_resolution(int res_p);       /* rsx_d3d12_backend.c */
 void gt5p_shader_indicator_enable(int on);      /* gt5p_shaderbusy.cpp */
 void gt5p_preload_indicator_enable(int on);
@@ -455,7 +456,7 @@ const std::vector<Item>& items()
           L"DLSS cannot start). "
           L"NVIDIA DLSS needs an RTX GPU (pt5_upscale_dlss.dll, nvngx_dlss.dll). AMD FSR 3.1 runs "
           L"on any DirectX 12 GPU (pt5_upscale_fsr.dll, amd_fidelityfx_dx12.dll). Both use the same "
-          L"shaders, so switching builds nothing new. Frame Generation needs DLSS. Applies live.",
+          L"shaders, so switching builds nothing new. Applies live.",
           "RSX_UPSCALER", { {0, L"Automatic"}, {1, L"NVIDIA DLSS"}, {2, L"AMD FSR 3.1"} },
           [](const UiSettings& s) { return s.upscaler; },
           [](UiSettings& s, int v) { s.upscaler = v; },
@@ -469,15 +470,23 @@ const std::vector<Item>& items()
           [](const UiSettings& s) { return s.dlss_mode; },
           [](UiSettings& s, int v) { s.dlss_mode = v; },
           [](int v) { rsx_d3d12_set_smaa(v == 6); rsx_d3d12_set_dlss_mode(v == 6 ? 0 : v); } },
-        { L"VIDEO", L"NVIDIA Frame Generation",
-          L"AI frame generation on NVIDIA RTX 40/50 GPUs (requires pt5_upscale_dlss.dll, "
-          L"nvngx_dlssg.dll, and Windows Hardware-Accelerated GPU Scheduling). 2x works on RTX 40+; "
-          L"3x/4x clamp to your GPU's limit. Needs a fast display: 2x from about 120 Hz, 3x 175 Hz, "
-          L"4x 240 Hz; below that it pauses, since it would hold the game under 60 FPS. Applies live.",
+        { L"VIDEO", L"Frame Generation",
+          L"Shows extra, made-up frames between the game's own for smoother motion. 2x works on any "
+          L"DirectX 12 GPU; 3x and 4x need an RTX 50 GPU with NVIDIA's. Needs a fast display: 2x from "
+          L"about 120 Hz, 3x 175 Hz, 4x 240 Hz; below that it pauses, since it would hold the game "
+          L"under 60 FPS. Adds a little input delay. Applies live.",
           "RSX_FG", { {0, L"Off"}, {1, L"2x"}, {2, L"3x"}, {3, L"4x"} },
           [](const UiSettings& s) { return s.frame_gen; },
           [](UiSettings& s, int v) { s.frame_gen = v; },
           [](int v) { rsx_d3d12_set_fg_mode(v); gt5p_fpshud_set_fg_request(v); } },
+        { L"VIDEO", L"Frame Generation type",
+          L"Who makes the extra frames. Automatic follows the upscaler, and uses AMD FSR 3.1 where "
+          L"NVIDIA's cannot run. NVIDIA DLSS needs an RTX 40 or 50 GPU and Windows Hardware-Accelerated "
+          L"GPU Scheduling. AMD FSR 3.1 runs on any DirectX 12 GPU, also with the DLSS upscaler. Applies live.",
+          "RSX_FG_BACKEND", { {0, L"Automatic"}, {1, L"NVIDIA DLSS"}, {2, L"AMD FSR 3.1"} },
+          [](const UiSettings& s) { return s.frame_gen_maker; },
+          [](UiSettings& s, int v) { s.frame_gen_maker = v; },
+          [](int v) { rsx_d3d12_set_fg_backend(v); } },
         { L"VIDEO", L"Ray tracing (Experimental)",
           L"Experimental ray tracing on the 3D scene before the HUD (works with DLSS, FSR, or SMAA). "
           L"Contact AO and AO + Reflections run on any DirectX 12 GPU. RT Shadows (sun shadows + AO), "
@@ -3413,7 +3422,10 @@ DWORD WINAPI ui_thread(LPVOID)
                     { "upscaler", rsx_d3d12_set_upscaler, 2 },        { "ray tracing", rsx_d3d12_set_rt, 5 },
                     { "resolution", rsx_d3d12_set_resolution, 1080 }, { "upscaler", rsx_d3d12_set_upscaler, 1 },
                     { "upscaling", rsx_d3d12_set_dlss_mode, 4 },      { "RT quality", rsx_d3d12_set_rt_quality, 2 },
-                    { "frame generation", rsx_d3d12_set_fg_mode, 1 }, { "frame generation", rsx_d3d12_set_fg_mode, 0 },
+                    { "frame generation", rsx_d3d12_set_fg_mode, 1 }, { "frame generation type", rsx_d3d12_set_fg_backend, 2 },
+                    { "upscaler", rsx_d3d12_set_upscaler, 2 },        { "frame generation type", rsx_d3d12_set_fg_backend, 1 },
+                    { "frame generation type", rsx_d3d12_set_fg_backend, 0 }, { "upscaler", rsx_d3d12_set_upscaler, 1 },
+                    { "frame generation", rsx_d3d12_set_fg_mode, 0 },
                     { "ray tracing", rsx_d3d12_set_rt, 3 },           { "upscaling", rsx_d3d12_set_dlss_mode, 0 },
                     { "ray tracing", rsx_d3d12_set_rt, 0 },           { "resolution", rsx_d3d12_set_resolution, 720 } };
                 /* GT5P_LIVE_TEST_AA=<mode>: only this, once: the upscaler's mode (0..6). */

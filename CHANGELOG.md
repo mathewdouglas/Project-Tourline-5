@@ -3,8 +3,13 @@
 All notable changes to this port. Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/);
 versions follow [SemVer](https://semver.org/).
 
-## [Unreleased]
+## [0.8.4] - 2026-12-25
 
+- **Frame Generation on every graphics card (`01.04` and `2.11`):** AMD's FSR 3.1 Frame Generation now works next to NVIDIA's, on AMD, Intel and older NVIDIA cards, with FSR or DLSS as the upscaler. `F1 > VIDEO > Frame Generation type` chooses; automatic follows the upscaler, and takes AMD's where NVIDIA's cannot run. It needs a display of about 120 Hz. Rollback: `RSX_FG_AMD=0`.
+- **Ray tracing sees more of the track (`01.04` and `2.11`):** the rays now remember the colours of the track and the cars from when they were last in the picture. Cars reflect what is behind the camera or hidden, in its own colours, instead of the game's blurry surroundings, and light bouncing off the track has the right colour there too. Rollback: `RSX_RT_MEMORY=0`.
+- **Ray tracing: real shadows of leaves, fences and trees (`01.04` and `2.11`):** rays now go through the holes of the actual fence, leaf or tree picture. Before, fences and leaves let a fixed share of them through anywhere, and trees near the track cast no shadow. Rollback: `RSX_RT_ALPHA=0`, for trees alone `RSX_RT_TREES=0`.
+- **Ray tracing: sharper shadow edges (`01.04` and `2.11`):** the edges of sun shadows are traced at the picture's full size, also with `Performance` quality. Rollback: `RSX_RT_SUN_FULL=0`.
+- **Ray tracing: sunlight is not darkened by corners, and sky light is not counted twice (`01.04` and `2.11`):** the shading of recesses only takes from the light of the sky, and light from other surfaces now reaches the shade. Rollback: `RSX_RT_AO_SKY=0`, `RSX_RT_GI_SKY=1`.
 - **A crash while saving no longer costs you the save (`01.04` and `2.11`):** the game used to write over your old save, so a crash or a power cut at that moment could leave neither. The new save is now written next to the old one, and takes its place only when it is complete. Stopped at any moment, you have the old save or the new one. Rollback: `PS3_SAVEDATA_ATOMIC=0`.
 - **Races load faster with vsync on (`01.04`):** loading a race waited for the monitor between its steps. On a 100 Hz monitor the last part of it takes 3.9 seconds instead of 6.6; slower monitors should gain more. Rollback: `GT5P_LOAD_UNSYNCED=0`.
 - **Menus change pages faster (`01.04` and `2.11`):** the old page fades out and the next one fades in twice as fast. Everything else in the menus keeps its speed. Rollback: `GT5P_PAGE_SPEED=1`.

@@ -26,6 +26,7 @@ PROFILES = {
     'k_dxr_atrous_hlsl': [('main', 'cs_6_0')],
     'k_dxr_comp_hlsl': [('vs', 'vs_5_0'), ('ps', 'ps_5_0')],
     'k_rtm_decode_hlsl': [('main', 'cs_6_5')],
+    'k_rtk_mask_hlsl': [('main', 'cs_5_0')],
     'k_rt_trace_hlsl': [('main', 'cs_6_0')],
     'k_rt_comp_hlsl': [('vs', 'vs_5_0'), ('ps', 'ps_5_0')],
 }
@@ -64,10 +65,10 @@ def main():
                 failed += 1
                 continue
             src = literal(m[2] + '"', m[1])
-            # RSX_RT_FIX and RSX_RT_MESH make different texts of the same shader
-            texts = ('00', '10', '11') if '#if RT_MESH' in src else ('00', '11') if '#if RT_FIX' in src else ('',)
+            # RSX_RT_FIX, RSX_RT_MESH, RSX_RT_MEMORY and RSX_RT_ALPHA make different texts of the same shader
+            texts = ('0000', '1000', '1100', '1110', '1101', '1111') if '#if RT_MESH' in src else ('0000', '1100') if '#if RT_FIX' in src else ('',)
             for fix in texts:
-                text_ = f'#define RT_FIX {fix[0]}\n#define RT_MESH {fix[1]}\n{src}' if fix else src
+                text_ = f'#define RT_FIX {fix[0]}\n#define RT_MESH {fix[1]}\n#define RT_MEM {fix[2]}\n#define RT_ALPHA {fix[3]}\n{src}' if fix else src
                 jobs += [(m[1], text_, e, p, fix) for e, p in PROFILES[m[1]]]
                 # RSX_RT_REFL_FULL: the same text holds the reflection pass
                 if '#ifdef RT_REFL' in src and fix[0] == '1':

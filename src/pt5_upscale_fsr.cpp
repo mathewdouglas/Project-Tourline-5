@@ -20,6 +20,12 @@
  *   RSX_FSR_COLOR=ldr|srgb|hdr  colour space flag (ldr: linear [0,1], default)
  *   RSX_FSR_SHARPNESS=<0..1>     RCAS sharpening (0 or unset: off)
  *   RSX_FSR_DEBUG=1              FFX debug checking, messages to stderr
+ *   RSX_FSR_FG_VIEW=1|2          frame generation: 1 marks generated frames, 2 AMD's debug view
+ *
+ * Frame generation (pt5_fg_*) runs on any DirectX 12 GPU, also beside the DLSS
+ * upscaler. AMD's swap chain is not used: NO_SWAPCHAIN_CONTEXT_NOTIFY makes the
+ * context only interpolate, into the renderer's texture and on its command list,
+ * and the renderer presents the frame as it does DLSS-G's.
  */
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
@@ -36,6 +42,7 @@
 #include "ffx_api/ffx_api.h"
 #include "ffx_api/ffx_api_loader.h"
 #include "ffx_api/ffx_upscale.h"
+#include "ffx_api/ffx_framegeneration.h"
 #include "ffx_api/dx12/ffx_api_dx12.h"
 #include "rsx_upscale_plugin.h"
 
@@ -62,6 +69,10 @@ static uint32_t                   s_in_w = 0, s_in_h = 0, s_out_w = 0, s_out_h =
 static uint32_t                   s_disp_flags = 0;
 static float                      s_sharp  = 0.0f;
 static uint64_t                   s_evals  = 0;
+
+static ffxContext                 s_fg_ctx = nullptr;
+static uint32_t                   s_fg_flags = 0;
+static uint64_t                   s_fg_evals = 0;
 
 static void set_reason(char* out, size_t cap, const char* msg)
 {
@@ -426,9 +437,146 @@ PT5_EXPORT int pt5_upscale_eval(void* d3d12_cmd_list, const Pt5UpscaleEval* ev,
     return 1;
 }
 
+/* ---- Frame generation ---- */
+
+PT5_EXPORT int pt5_fg_caps(Pt5FgCaps* caps)
+{
+    if (!caps || caps->struct_size < sizeof(Pt5FgCaps)) return 0;
+    caps->needs_driver = 0; caps->min_driver_major = caps->min_driver_minor = 0;
+    caps->max_generated = 1;                       /* FSR 3.1 makes one frame between two */
+    caps->available = s_inited ? 1 : 0;
+    snprintf(caps->message, sizeof caps->message, "%s", s_inited ? "AMD FSR 3.1 Frame Generation" : "FSR plug-in not initialised");
+    return 1;
+}
+
+PT5_EXPORT void pt5_fg_destroy(void)
+{
+    if (s_fg_ctx) { s_ffx.DestroyContext(&s_fg_ctx, nullptr); s_fg_ctx = nullptr; }
+}
+
+PT5_EXPORT int pt5_fg_create(void* d3d12_cmd_list, const Pt5FgCreate* cfg, char* reason_out, size_t reason_cap)
+{
+    (void)d3d12_cmd_list;
+    if (!s_inited) { set_reason(reason_out, reason_cap, "FSR plug-in not initialised"); return 0; }
+    if (!cfg || cfg->struct_size < sizeof(Pt5FgCreate)) { set_reason(reason_out, reason_cap, "ABI struct_size mismatch"); return 0; }
+    pt5_fg_destroy();                              /* the renderer drained the GPU before */
+    ffxCreateBackendDX12Desc be = {};
+    be.header.type = FFX_API_CREATE_CONTEXT_DESC_TYPE_BACKEND_DX12;
+    be.device = s_dev;
+    ffxCreateContextDescFrameGeneration cd = {};
+    cd.header.type = FFX_API_CREATE_CONTEXT_DESC_TYPE_FRAMEGENERATION;
+    cd.header.pNext = &be.header;
+    if (cfg->is_hdr) cd.flags |= FFX_FRAMEGENERATION_ENABLE_HIGH_DYNAMIC_RANGE;
+    if (cfg->depth_inverted) cd.flags |= FFX_FRAMEGENERATION_ENABLE_DEPTH_INVERTED;
+    const char* ed = getenv("RSX_FSR_DEBUG");
+    if (ed && ed[0] == '1') cd.flags |= FFX_FRAMEGENERATION_ENABLE_DEBUG_CHECKING;
+    cd.displaySize.width = cfg->out_w;      cd.displaySize.height = cfg->out_h;
+    cd.maxRenderSize.width = cfg->render_w; cd.maxRenderSize.height = cfg->render_h;
+    cd.backBufferFormat = FFX_API_SURFACE_FORMAT_R8G8B8A8_UNORM;
+    ffxReturnCode_t rc = s_ffx.CreateContext(&s_fg_ctx, &cd.header, nullptr);
+    if (rc != FFX_API_RETURN_OK || !s_fg_ctx) {
+        char buf[96];
+        snprintf(buf, sizeof buf, "ffxCreateContext (frame generation) failed: %u", (unsigned)rc);
+        set_reason(reason_out, reason_cap, buf);
+        s_fg_ctx = nullptr;
+        return 0;
+    }
+    const char* ev = getenv("RSX_FSR_FG_VIEW");
+    s_fg_flags = FFX_FRAMEGENERATION_FLAG_NO_SWAPCHAIN_CONTEXT_NOTIFY;
+    if (ev && ev[0] == '1') s_fg_flags |= FFX_FRAMEGENERATION_FLAG_DRAW_DEBUG_TEAR_LINES;
+    if (ev && ev[0] == '2') s_fg_flags |= FFX_FRAMEGENERATION_FLAG_DRAW_DEBUG_VIEW;
+    ffxQueryGetProviderVersion pv = {};
+    pv.header.type = FFX_API_QUERY_DESC_TYPE_GET_PROVIDER_VERSION;
+    s_ffx.Query(&s_fg_ctx, &pv.header);
+    fprintf(stderr, "[fsr] frame generation context ready: %ux%u (render %ux%u), %s\n", cfg->out_w, cfg->out_h,
+            cfg->render_w, cfg->render_h, pv.versionName ? pv.versionName : "unknown version");
+    return 1;
+}
+
+PT5_EXPORT int pt5_fg_eval(void* d3d12_cmd_list, const Pt5FgEval* ev, char* reason_out, size_t reason_cap)
+{
+    if (!s_fg_ctx) { set_reason(reason_out, reason_cap, "FSR frame generation context not created"); return 0; }
+    if (!ev || ev->struct_size < sizeof(Pt5FgEval) || !d3d12_cmd_list || !ev->color || !ev->depth || !ev->mv || !ev->output[0]) {
+        set_reason(reason_out, reason_cap, "FSR frame generation: missing input");
+        return 0;
+    }
+    ffxReturnCode_t rc;
+    const char* step = "configure";
+    /* The camera of a real 3D view, else plain values: FFX refuses none. */
+    const bool cam = ev->has_camera && ev->cam_near > 0.0f && ev->cam_far > ev->cam_near && ev->cam_fov > 0.0f;
+
+    ffxConfigureDescFrameGeneration cf = {};
+    cf.header.type = FFX_API_CONFIGURE_DESC_TYPE_FRAMEGENERATION;
+    cf.frameGenerationEnabled = true;
+    cf.flags = s_fg_flags;
+    cf.frameID = ev->frame_id;
+    cf.generationRect.width = (int32_t)ev->out_w; cf.generationRect.height = (int32_t)ev->out_h;
+    if (ev->hudless)
+        cf.HUDLessColor = ffxApiGetResourceDX12((ID3D12Resource*)ev->hudless, FFX_API_RESOURCE_STATE_COMPUTE_READ);
+    rc = s_ffx.Configure(&s_fg_ctx, &cf.header);
+
+    if (rc == FFX_API_RETURN_OK) {
+        step = "prepare";
+        ffxDispatchDescFrameGenerationPrepareCameraInfo ci = {};
+        ci.header.type = FFX_API_DISPATCH_DESC_TYPE_FRAMEGENERATION_PREPARE_CAMERAINFO;
+        ffxDispatchDescFrameGenerationPrepare p = {};
+        p.header.type = FFX_API_DISPATCH_DESC_TYPE_FRAMEGENERATION_PREPARE;
+        p.frameID = ev->frame_id;
+        p.commandList = d3d12_cmd_list;
+        p.renderSize.width = ev->render_w; p.renderSize.height = ev->render_h;
+        /* The renderer gives clip space here and render pixels to the upscaler. */
+        p.jitterOffset.x = ev->jitter_x * 0.5f * (float)ev->render_w;
+        p.jitterOffset.y = -ev->jitter_y * 0.5f * (float)ev->render_h;
+        /* Its scale turns pixels into 0..1 for DLSS-G; FFX divides by the render size itself. */
+        p.motionVectorScale.x = ev->mv_scale_x * (float)ev->render_w;
+        p.motionVectorScale.y = ev->mv_scale_y * (float)ev->render_h;
+        p.frameTimeDelta = ev->frame_dt_ms > 0.0f ? ev->frame_dt_ms : 16.667f;
+        p.cameraNear = cam ? ev->cam_near : 0.1f;
+        p.cameraFar = cam ? ev->cam_far : 10000.0f;
+        p.cameraFovAngleVertical = cam ? ev->cam_fov : 1.0f;
+        p.viewSpaceToMetersFactor = 1.0f;
+        p.depth = ffxApiGetResourceDX12((ID3D12Resource*)ev->depth, FFX_API_RESOURCE_STATE_COMPUTE_READ);
+        p.motionVectors = ffxApiGetResourceDX12((ID3D12Resource*)ev->mv, FFX_API_RESOURCE_STATE_COMPUTE_READ);
+        if (cam) {
+            memcpy(ci.cameraPosition, ev->cam_pos, sizeof ci.cameraPosition);
+            memcpy(ci.cameraUp, ev->cam_up, sizeof ci.cameraUp);
+            memcpy(ci.cameraRight, ev->cam_right, sizeof ci.cameraRight);
+            memcpy(ci.cameraForward, ev->cam_fwd, sizeof ci.cameraForward);
+            p.header.pNext = &ci.header;
+        }
+        rc = s_ffx.Dispatch(&s_fg_ctx, &p.header);
+    }
+    if (rc == FFX_API_RETURN_OK) {
+        step = "generate";
+        ffxDispatchDescFrameGeneration g = {};
+        g.header.type = FFX_API_DISPATCH_DESC_TYPE_FRAMEGENERATION;
+        g.commandList = d3d12_cmd_list;
+        g.presentColor = ffxApiGetResourceDX12((ID3D12Resource*)ev->color, FFX_API_RESOURCE_STATE_COMPUTE_READ);
+        g.outputs[0] = ffxApiGetResourceDX12((ID3D12Resource*)ev->output[0], FFX_API_RESOURCE_STATE_UNORDERED_ACCESS);
+        g.numGeneratedFrames = 1;
+        g.reset = ev->reset != 0;
+        g.backbufferTransferFunction = FFX_API_BACKBUFFER_TRANSFER_FUNCTION_SRGB;
+        g.minMaxLuminance[0] = 0.0f; g.minMaxLuminance[1] = 200.0f;
+        g.generationRect = cf.generationRect;
+        g.frameID = ev->frame_id;
+        rc = s_ffx.Dispatch(&s_fg_ctx, &g.header);
+    }
+    if (rc != FFX_API_RETURN_OK) {
+        char buf[96];
+        snprintf(buf, sizeof buf, "FSR frame generation (%s) failed: %u", step, (unsigned)rc);
+        set_reason(reason_out, reason_cap, buf);
+        return 0;
+    }
+    if (!s_fg_evals++)
+        fprintf(stderr, "[fsr] first generated frame: camera %d, HUD-free picture %d, jitter (%.3f, %.3f)\n", cam ? 1 : 0,
+                ev->hudless ? 1 : 0, (double)(ev->jitter_x * 0.5f * (float)ev->render_w), (double)(-ev->jitter_y * 0.5f * (float)ev->render_h));
+    return 1;
+}
+
 PT5_EXPORT void pt5_upscale_shutdown(void* d3d12_device)
 {
     (void)d3d12_device;
+    pt5_fg_destroy();
     pt5_upscale_destroy_feature();
     release(s_pso_in); release(s_pso_out); release(s_rs); release(s_heap);
     if (s_mod) { FreeLibrary(s_mod); s_mod = nullptr; }

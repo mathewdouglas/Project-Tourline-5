@@ -33,9 +33,9 @@ def backend_cut(source):
         assert source.count(head) == 1, head
         k = source.index(head)
         return source[k:source.index('\n}\n', k) + 3]
-    first = re.search(r'const UINT first_sync = \(fg_gen > 0\) \? 0u : dl && dl != 3 \? dl_sync\(&s_dl\) : \(UINT\)s_psync;\n.*?'
+    first = re.search(r'const UINT first_sync = \(fg_gen > 0(?: \|\| hurry)?\) \? 0u : (?:dl && dl != 3 \? dl_sync\(&s_dl\) : )?\(UINT\)s_psync;\n.*?'
                       r'(fail_test_due\(FAIL_TEST_PRESENT\) \? DXGI_ERROR_DEVICE_HUNG\n\s*: swap_present\(first_sync, fg_gen\);)', source, re.S)
-    assert first and len(first[0]) < 700, 'the first Present site changed: update this test'
+    assert first and len(first[0]) < 800, 'the first Present site changed: update this test'
     resource = func('static void fg_present_resource(ID3D12Resource* src_tex, UINT sync_interval, int fg_gen)\n')
     line = re.findall(r'HRESULT hr = swap_present\(sync_interval, fg_gen\);', resource)
     assert len(line) == 1 and 'FAILED(hr)) { renderer_fail("FG Present", hr)' in resource

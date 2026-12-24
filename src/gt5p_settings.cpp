@@ -240,7 +240,7 @@ bool gt5p_player_name_ok(const std::string& v)
 bool known_key(std::string_view section, std::string_view key)
 {
     static const struct { const char* section; const char* key; } kKnown[] = {
-        {"video", "resolution"},     {"video", "msaa"},           {"video", "dlss"}, {"video", "upscaler"}, {"video", "frame_gen"}, {"video", "ray_tracing"}, {"video", "rt_quality"}, {"video", "aspect"},
+        {"video", "resolution"},     {"video", "msaa"},           {"video", "dlss"}, {"video", "upscaler"}, {"video", "frame_gen"}, {"video", "frame_gen_type"}, {"video", "ray_tracing"}, {"video", "rt_quality"}, {"video", "aspect"},
         {"video", "window"}, {"video", "shader_compiler"},
         {"video", "vsync"}, {"video", "vrr"}, {"video", "vram_budget"}, {"video", "shader_cache"},
         {"video", "shader_indicator"}, {"video", "preload_indicator"}, {"video", "fps_indicator"}, {"video", "shader_precompile"}, {"video", "shader_warmup"}, {"video", "shader_warmup_before_start"}, {"video", "disc_shaders"}, {"video", "pipeline_async"}, {"video", "race_preload"}, {"video", "shader_interp"},
@@ -459,6 +459,11 @@ void parse_into(const toml::table& tbl, Gt5pSettings& s)
         const int c = v ? fg_code(v->c_str()) : -1;
         if (c >= 0) s.frame_gen = c;
         else warn("video.frame_gen must be \"off\", \"2x\", \"3x\" or \"4x\"; keeping the default");
+    }
+    if (auto n = tbl["video"]["frame_gen_type"]) {
+        const auto v = n.value<std::string>();
+        if (v && (*v == "auto" || *v == "dlss" || *v == "fsr")) s.frame_gen_maker = *v == "fsr" ? 2 : *v == "dlss" ? 1 : 0;
+        else warn("video.frame_gen_type must be \"auto\", \"dlss\" or \"fsr\"; keeping the default");
     }
     if (auto n = tbl["video"]["ray_tracing"]) {
         const auto v = n.value<std::string>();
@@ -742,6 +747,7 @@ void apply_env(const Gt5pSettings& s)
     if (s.upscaler == 1) set_default_env("RSX_UPSCALER", "dlss");
     else if (s.upscaler == 2) set_default_env("RSX_UPSCALER", "fsr");
     if (s.frame_gen > 0 && s.frame_gen < 4) set_default_env("RSX_FG", kFgNames[s.frame_gen]);
+    if (s.frame_gen_maker) set_default_env("RSX_FG_BACKEND", s.frame_gen_maker == 2 ? "fsr" : "dlss");
     if (s.ray_tracing == 1) set_default_env("RSX_RT", "1");
     else if (s.ray_tracing == 2) set_default_env("RSX_RT", "2");
     else if (s.ray_tracing == 3) set_default_env("RSX_RT", "3");
@@ -896,6 +902,7 @@ void reflect_env(Gt5pSettings& s)
         const int c = fg_code(e);
         if (c >= 0) s.frame_gen = c;
     }
+    if (const char* e = getenv("RSX_FG_BACKEND")) s.frame_gen_maker = !_stricmp(e, "fsr") ? 2 : !_stricmp(e, "dlss") ? 1 : 0;
     if (const char* e = getenv("RSX_RT")) {
         if (!e[0] || e[0] == '0' || !_stricmp(e, "off")) s.ray_tracing = 0;
         else if (e[0] == '1' || !_stricmp(e, "ao") || !_stricmp(e, "rtao")) s.ray_tracing = 1;
@@ -1115,10 +1122,13 @@ bool gt5p_settings_save(const Gt5pSettings& s, const std::string& path)
          "# pt5_upscale_dlss.dll) or \"fsr\" (AMD FSR 3.1, any DirectX 12 GPU, pt5_upscale_fsr.dll).\n"
          "# Takes effect after a restart. [RSX_UPSCALER]\n"
          "upscaler = \"" << (s.upscaler == 2 ? "fsr" : s.upscaler == 1 ? "dlss" : "auto") << "\"\n"
-         "# NVIDIA DLSS Frame Generation (RTX 40/50 + nvngx_dlssg.dll + HAGS):\n"
+         "# Frame Generation: shows made-up frames between the game's own.\n"
          "# 2x needs a display of about 120 Hz (3x 175, 4x 240); below that it pauses.\n"
          "# \"off\", \"2x\", \"3x\" or \"4x\". [RSX_FG]\n"
          "frame_gen = \"" << kFgNames[s.frame_gen >= 0 && s.frame_gen < 4 ? s.frame_gen : 0] << "\"\n"
+         "# Who makes them: \"auto\" (as the upscaler; AMD where NVIDIA's cannot run), \"dlss\" (RTX 40/50,\n"
+         "# up to 4x, needs hardware-accelerated GPU scheduling) or \"fsr\" (any DirectX 12 GPU, 2x). [RSX_FG_BACKEND]\n"
+         "frame_gen_type = \"" << (s.frame_gen_maker == 2 ? "fsr" : s.frame_gen_maker == 1 ? "dlss" : "auto") << "\"\n"
          "# Experimental ray tracing on the 3D scene before the HUD:\n"
          "# \"off\" (default), \"ao\" (screen-space contact AO), \"full\" (screen-space AO + reflections),\n"
          "# \"rt_shadows\" (hardware sun shadows + AO), \"rt_standard\" (+ car reflections)\n"
