@@ -90476,7 +90476,7 @@ index 9cc3670..5ca4416 100644
          if (s_export_reg[i].nid == nid) {
              s_export_reg[i].guest_addr = guest_addr;
 diff --git a/runtime/spu/spu_channels.c b/runtime/spu/spu_channels.c
-index 0b235d0..57754af 100644
+index 0b235d0..aa95161 100644
 --- a/runtime/spu/spu_channels.c
 +++ b/runtime/spu/spu_channels.c
 @@ -1,70 +1,169 @@
@@ -90713,7 +90713,7 @@ index 0b235d0..57754af 100644
  /* Called after an SPU atomic commits a 128-byte line, with the lock-line lock
   * released. cellSpurs sets it so a PPU blocked in cellSpursEventFlagWait wakes
   * when a task sets the flag, instead of on its next 2 ms poll. */
-@@ -105,2667 +204,3787 @@ void spu_ls_watch_slow(uint32_t lsa, int is_write, const uint8_t* p, uint32_t pc
+@@ -105,2667 +204,3785 @@ void spu_ls_watch_slow(uint32_t lsa, int is_write, const uint8_t* p, uint32_t pc
      }
  }
  
@@ -93695,9 +93695,7 @@ index 0b235d0..57754af 100644
 +         * has just acknowledged the events it read goes back to sleep believing
 +         * it still holds a reservation it has already lost, which is the parked
 +         * SPURS kernel this whole mechanism exists to wake. */
-+        spu_lockline_lock();
-+        __atomic_fetch_and(&ctx->event_status, ~v, __ATOMIC_ACQ_REL);
-+        spu_lockline_unlock();
++        spu_coh_event_ack(ctx, v);
 +        break;
 +    case SPU_WrSRR0:         ctx->srr0 = v;                                 break;
 +    default:
@@ -97295,7 +97293,7 @@ index 0000000..fd84a7e
 +#endif
 +#endif
 diff --git a/runtime/spu/spu_coherency.c b/runtime/spu/spu_coherency.c
-index 7ac619f..cb78a26 100644
+index 7ac619f..33b440a 100644
 --- a/runtime/spu/spu_coherency.c
 +++ b/runtime/spu/spu_coherency.c
 @@ -15,6 +15,10 @@
@@ -97309,7 +97307,7 @@ index 7ac619f..cb78a26 100644
  
  #ifdef __cplusplus
  extern "C" {
-@@ -33,25 +37,171 @@ extern "C" {
+@@ -33,25 +37,185 @@ extern "C" {
  #if defined(_MSC_VER)
  #include <intrin.h>
  #include <windows.h>   /* SwitchToThread */
@@ -97433,9 +97431,8 @@ index 7ac619f..cb78a26 100644
 +    while (_BitScanForward64(&idx, mask)) {
 +        lock_stripe(&s_stripes[idx]);
 +        mask &= mask - 1ull;
-     }
- }
--void spu_lockline_unlock(void) { _InterlockedExchange(&g_lockline, 0); }
++    }
++}
 +void spu_lockline_unlock_span(uint32_t a0, uint32_t a1)
 +{
 +    if (!spu_coh_stripe_on()) { unlock_stripe(&s_stripes[0]); return; }
@@ -97465,6 +97462,17 @@ index 7ac619f..cb78a26 100644
 +    if (!spu_coh_stripe_on()) { unlock_stripe(&s_stripes[0]); return; }
 +    for (int i = (int)SPU_LOCK_STRIPES - 1; i >= 0; i--) unlock_stripe(&s_stripes[i]);
 +}
++/* The stripes named by a bit mask, in the same ascending order as every other multi-line lock. */
++static void lock_stripes(uint64_t mask)
++{
++    unsigned long idx;
++    while (_BitScanForward64(&idx, mask)) { lock_stripe(&s_stripes[idx]); mask &= mask - 1ull; }
++}
++static void unlock_stripes(uint64_t mask)
++{
++    unsigned long idx;
++    while (_BitScanReverse64(&idx, mask)) { unlock_stripe(&s_stripes[idx]); mask &= ~(1ull << idx); }
++}
 +/* For a stall dump: the first held stripe's host thread id (0 = free) and ms held. */
 +unsigned long spu_lockline_holder(unsigned long long* held_ms)
 +{
@@ -97476,14 +97484,18 @@ index 7ac619f..cb78a26 100644
 +            if (held_ms) *held_ms = (own && since) ? GetTickCount64() - since : 0;
 +            return own;
 +        }
-+    }
+     }
 +    if (held_ms) *held_ms = 0;
 +    return 0;
-+}
+ }
+-void spu_lockline_unlock(void) { _InterlockedExchange(&g_lockline, 0); }
  #else
  #include <stdatomic.h>
  static atomic_flag g_lockline = ATOMIC_FLAG_INIT;
 +static int spu_coh_stripe_on(void) { return 0; }
++static uint32_t spu_stripe_idx(uint32_t ea) { (void)ea; return 0; }
++static void lock_stripes(uint64_t mask)   { (void)mask; }
++static void unlock_stripes(uint64_t mask) { (void)mask; }
 +void spu_lockline_lock_ea(uint32_t ea)   { (void)ea; while (atomic_flag_test_and_set_explicit(&g_lockline, memory_order_acquire)) { } }
 +void spu_lockline_unlock_ea(uint32_t ea) { (void)ea; atomic_flag_clear_explicit(&g_lockline, memory_order_release); }
 +void spu_lockline_lock_span(uint32_t a0, uint32_t a1)   { (void)a0; (void)a1; spu_lockline_lock(); }
@@ -97491,7 +97503,7 @@ index 7ac619f..cb78a26 100644
  void spu_lockline_lock(void)   { while (atomic_flag_test_and_set_explicit(&g_lockline, memory_order_acquire)) { } }
  void spu_lockline_unlock(void) { atomic_flag_clear_explicit(&g_lockline, memory_order_release); }
  #endif
-@@ -72,43 +222,139 @@ void spu_lockline_unlock(void) { atomic_flag_clear_explicit(&g_lockline, memory_
+@@ -72,43 +236,181 @@ void spu_lockline_unlock(void) { atomic_flag_clear_explicit(&g_lockline, memory_
  #define SPU_COH_LINES       (1u << (32 - SPU_COH_LINE_SHIFT))   /* 2^25 lines */
  #define SPU_COH_BITMAP_SZ   (SPU_COH_LINES / 8)                 /* 4 MiB */
  
@@ -97539,6 +97551,14 @@ index 7ac619f..cb78a26 100644
 +    return on;
 +}
 +static int s_coh_lim = -1;
++/* The stripes of the lines each registered context has reserved since its last event acknowledge, the line it
++ * still holds included. Read and written only by the thread that runs the context. */
++static struct { _Alignas(64) uint64_t m; } s_coh_used[SPU_COH_MAX_CTX];
++static inline void coh_used_add(int i, uint32_t ea)
++{
++    const uint64_t b = 1ull << spu_stripe_idx(ea);
++    if (!(s_coh_used[i].m & b)) s_coh_used[i].m |= b;
++}
  
  unsigned long g_spu_lr_raise = 0;
  
@@ -97577,15 +97597,16 @@ index 7ac619f..cb78a26 100644
 +        const char* e = getenv("SPU_COH_CTX_MAX");
 +        int v = e ? atoi(e) : SPU_COH_MAX_CTX;
 +        s_coh_lim = v < 1 ? 1 : v > SPU_COH_MAX_CTX ? SPU_COH_MAX_CTX : v;
-+    }
+     }
 +    const uint32_t ml = (ea & ~127u) | 1u;
 +    const int lim = s_coh_lim;
 +    for (int i = 0; i < lim; i++) {
 +        if (__atomic_load_n(&s_coh_ctxs[i], __ATOMIC_ACQUIRE) == ctx) {
++            coh_used_add(i, ea);
 +            __atomic_store_n(&s_coh_line[i], ml, __ATOMIC_RELEASE);
 +            return;
 +        }
-     }
++    }
 +    /* First reservation for this ctx: serialize slot allocation only. */
 +    coh_reg_lock();
 +    for (int i = 0; i < lim; i++) {
@@ -97595,6 +97616,7 @@ index 7ac619f..cb78a26 100644
 +            return;
 +        }
 +        if (s_coh_ctxs[i] == NULL) {
++            s_coh_used[i].m = 1ull << spu_stripe_idx(ea);
 +            __atomic_store_n(&s_coh_line[i], ml, __ATOMIC_RELEASE);
 +            __atomic_store_n(&s_coh_ctxs[i], ctx, __ATOMIC_RELEASE);
 +            coh_reg_unlock();
@@ -97613,6 +97635,38 @@ index 7ac619f..cb78a26 100644
            fflush(stderr); } }
  }
  
++/* SPU_WrEventAck. The clear must not run in the middle of a notifier that is taking this context's reservation:
++ * it would leave behind an event of a line the SPU has already let go of. Such a notifier holds the stripe of a
++ * line this context has reserved since its last acknowledge (it took the line out of s_coh_line under it), so
++ * those stripes are enough. All 64 were taken here before: 1.7% of the CPU time of a crowded race, and every
++ * lane's own stripes were pulled away from it. SPU_COH_ACK_STRIPES=0: all of them, as before; 3: by
++ * turns, with g_ps3_ab. */
++volatile int g_ps3_ab = -1;     /* a test that compares two settings in one run: 0 and 1 in turn, else -1 */
++void spu_coh_event_ack(spu_context* ctx, uint32_t bits)
++{
++    static int on = -1;
++    if (on < 0) { const char* e = getenv("SPU_COH_ACK_STRIPES"); on = e && *e ? atoi(e) : 1; }
++    if (!on || (on == 3 && !g_ps3_ab) || !spu_coh_stripe_on()) {
++        spu_lockline_lock();
++        __atomic_fetch_and(&ctx->event_status, ~bits, __ATOMIC_ACQ_REL);
++        spu_lockline_unlock();
++        return;
++    }
++    const int lim = s_coh_lim > 0 ? s_coh_lim : 0;
++    for (int i = 0; i < lim; i++) {
++        if (__atomic_load_n(&s_coh_ctxs[i], __ATOMIC_ACQUIRE) != ctx) continue;
++        const uint64_t m = s_coh_used[i].m;
++        lock_stripes(m);
++        __atomic_fetch_and(&ctx->event_status, ~bits, __ATOMIC_ACQ_REL);
++        const uint32_t held = __atomic_load_n(&s_coh_line[i], __ATOMIC_ACQUIRE);
++        unlock_stripes(m);
++        s_coh_used[i].m = held ? 1ull << spu_stripe_idx(held) : 0ull;
++        return;
++    }
++    /* Never reserved a line (or found no slot): no notifier knows this context. */
++    __atomic_fetch_and(&ctx->event_status, ~bits, __ATOMIC_ACQ_REL);
++}
++
 +int spu_coh_has_resv(const spu_context* ctx, uint32_t ea)
 +{
 +    if (!ctx || !ctx->resv_valid || (ctx->resv_ea & ~127u) != (ea & ~127u)) return 0;
@@ -97642,7 +97696,18 @@ index 7ac619f..cb78a26 100644
  /* Drop a context from the reserving set.
   *
   * There was no way to do this, and the contexts that most need it are
-@@ -129,7 +375,7 @@ void spu_coh_unregister(spu_context* ctx)
+@@ -122,6 +424,10 @@ void spu_coh_reserve(spu_context* ctx, uint32_t ea)
+ void spu_coh_unregister(spu_context* ctx)
+ {
+     if (!ctx) return;
++    /* Only its own thread puts a context in, so one that is not there needs no lock. */
++    { int i = 0;
++      while (i < SPU_COH_MAX_CTX && __atomic_load_n(&s_coh_ctxs[i], __ATOMIC_ACQUIRE) != ctx) i++;
++      if (i == SPU_COH_MAX_CTX) return; }
+     /* Under the lock-line lock, which every walker of s_coh_ctxs holds: a
+      * notifier that loaded this pointer just before the NULL store would
+      * otherwise go on dereferencing it after the job returned and its stack
+@@ -129,7 +435,7 @@ void spu_coh_unregister(spu_context* ctx)
       * spu_coh_notify_write, reading a freed thread stack. */
      spu_lockline_lock();
      for (int i = 0; i < SPU_COH_MAX_CTX; i++)
@@ -97651,7 +97716,7 @@ index 7ac619f..cb78a26 100644
      spu_lockline_unlock();
  }
  
-@@ -146,20 +392,144 @@ void spu_coh_forget_range(uintptr_t lo, uintptr_t hi)
+@@ -146,20 +452,144 @@ void spu_coh_forget_range(uintptr_t lo, uintptr_t hi)
          uintptr_t c = (uintptr_t)s_coh_ctxs[i];
          if (c >= lo && c < hi) {
              static int _n = 0;
@@ -97800,7 +97865,7 @@ index 7ac619f..cb78a26 100644
  }
  
  /* A DMA PUT is issued BY an SPU, and hardware does not take that SPU's own
-@@ -172,46 +542,118 @@ int spu_coh_is_reserved(uint32_t addr)
+@@ -172,48 +602,120 @@ int spu_coh_is_reserved(uint32_t addr)
   *
   * The PUTLLC path already guards this case by dropping its own reservation
   * before notifying; this gives the DMA path the same ability. */
@@ -97864,7 +97929,7 @@ index 7ac619f..cb78a26 100644
 +                    fprintf(stderr, "[resv-lost] %llu: line 0x%08X taken from img=%d ctx=%p\n",
 +                            n, line, c->image_id, (void*)c);
 +            }
-+        }
+         }
 +        __atomic_fetch_add(&g_spu_lr_raise, 1u, __ATOMIC_RELAXED);
 +        spu_ch_wake(c);
 +        return;
@@ -97881,7 +97946,7 @@ index 7ac619f..cb78a26 100644
 +                    fprintf(stderr, "[resv-lost] %llu: line 0x%08X taken from img=%d ctx=%p\n",
 +                            n, line, c->image_id, (void*)c);
 +            }
-         }
++        }
 +        g_spu_lr_raise++;
 +        spu_ch_wake(c);
      }
@@ -97932,14 +97997,14 @@ index 7ac619f..cb78a26 100644
 +            spu_coh_notify_slot(i, line, self);
 +        }
 +        return;
-     }
++    }
 +#endif
 +    for (int i = 0; i < SPU_COH_MAX_CTX; i++) {
 +        if (mir && s_coh_line[i] != (line | 1u)) continue;
 +        spu_coh_notify_slot(i, line, self);
-+    }
-+}
-+
+     }
+ }
+ 
 +void spu_coh_notify_write_except(uint32_t ea, const void* self)
 +{
 +    spu_coh_notify_core(ea & ~127u, self);
@@ -97948,14 +98013,16 @@ index 7ac619f..cb78a26 100644
 +void spu_coh_notify_write(uint32_t ea)
 +{
 +    spu_coh_notify_core(ea & ~127u, NULL);
- }
- 
++}
++
  #ifdef __cplusplus
+ }
+ #endif
 diff --git a/runtime/spu/spu_coherency.h b/runtime/spu/spu_coherency.h
-index ca76ccd..fc72199 100644
+index ca76ccd..facbdb0 100644
 --- a/runtime/spu/spu_coherency.h
 +++ b/runtime/spu/spu_coherency.h
-@@ -1,81 +1,178 @@
+@@ -1,81 +1,180 @@
 -/*
 - * ps3recomp - PPU <-> SPU lock-line coherence
 - *
@@ -98187,6 +98254,8 @@ index ca76ccd..fc72199 100644
 +/* Remove a context from the reserving set. MUST be called before a
 + * transient (stack-allocated) spu_context goes out of scope. */
 +void spu_coh_unregister(spu_context* ctx);
++/* Clear event bits the SPU acknowledges, not in the middle of a notify to this context. */
++void spu_coh_event_ack(spu_context* ctx, uint32_t bits);
  void spu_coh_forget_range(uintptr_t lo, uintptr_t hi);  /* thread exit */
 -/* As above, but leaves `self`'s own reservation alone: an SPU's own MFC
 - * write does not cost it its reservation on hardware. */

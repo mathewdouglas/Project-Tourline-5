@@ -4,10 +4,11 @@ A sample that finds its thread inside a system call says where it stopped, not w
 those are left out and each thread's exact cycles are shared over the samples that found it running (its
 kernel time is spread the same way). --waits keeps them, with the cycles since the look before.
 Prints Mcycles a frame by thread, by class of work and by function. --raw lists the hottest addresses in
-functions that match. Classes for lifted SPU code come from its symbol names (gt5p_<image>_spu_func_<addr>)."""
+functions that match. --under EXE (a capture made with THREADS): for each lifted SPU image, the support code
+that ran for it, found by the nearest return address into lifted code. Classes for lifted SPU code come from its symbol names (gt5p_<image>_spu_func_<addr>)."""
 import argparse, bisect, collections, re
 a = argparse.ArgumentParser(); a.add_argument("out"); a.add_argument("map"); a.add_argument("frames", type=float)
-a.add_argument("--top", type=int, default=60); a.add_argument("--thread"); a.add_argument("--raw"); a.add_argument("--waits", action="store_true", help="keep samples of threads found waiting")
+a.add_argument("--top", type=int, default=60); a.add_argument("--thread"); a.add_argument("--raw"); a.add_argument("--waits", action="store_true", help="keep samples of threads found waiting"); a.add_argument("--under", metavar="EXE")
 a = a.parse_args()
 syms = {}
 for l in open(a.map, errors="replace"):
@@ -57,3 +58,34 @@ print("\nthreads"); [print(f"  {c/u:7.2f} {100*c/tot:5.1f}%  {t:18s} " + ", ".jo
 print("\nclasses"); [print(f"  {c/u:7.2f} {100*c/tot:5.1f}%  {k}") for k, c in bc.most_common(40)]
 print("\nfunctions"); [print(f"  {c/u:7.2f} {100*c/tot:5.1f}%  {k:28s} {f}") for (k, f), c in bf.most_common(a.top)]
 if a.raw: print("\naddresses"); [print(f"  {c/u:7.3f}  {n}+0x{r-ad[bisect.bisect_right(ad,r)-1]:x}  rva {r:x}") for (n, r), c in raw.most_common(a.top)]
+if a.under:
+    # Only what follows a call instruction is a return address; the rest is old stack contents.
+    import struct
+    x = open(a.under, "rb").read(); pe = struct.unpack_from("<I", x, 0x3C)[0]; ns, so = struct.unpack_from("<H", x, pe + 6)[0], struct.unpack_from("<H", x, pe + 20)[0]
+    sec = [struct.unpack_from("<IIII", x, pe + 24 + so + 40 * i + 8) for i in range(ns)]
+    def after_call(r):
+        for vs, va, rs, ro in sec:
+            if va <= r < va + rs:
+                b = x[r - va + ro - 7:r - va + ro]
+                return len(b) == 7 and (b[2] == 0xE8 or any(b[7 - k] == 0xFF and b[8 - k] >> 3 & 7 == 2 for k in (2, 3, 4, 6, 7)))
+        return False
+    ok, im, fn2, n2 = {}, collections.Counter(), collections.defaultdict(collections.Counter), collections.Counter()
+    for l in open(a.out):
+        if not l.startswith("D,"): continue
+        f = l.rstrip("\n").split(","); r = int(f[2], 16); exe = f[3].lower().startswith("gt5")
+        if f[3].lower() in ("ntdll.dll", "win32u.dll") and r % 32 in (0x14, 4): continue
+        ch = ([r] if exe else []) + [int(q, 16) for q in f[4:]]; top, who, first = None, "none", exe
+        for q in ch:
+            if not first:
+                if q not in ok: ok[q] = after_call(q)
+                if not ok[q]: continue
+            n, o = name(q if first else q - 1); first = False
+            if top is None: top = n if exe else f"{f[3]} < {n}"
+            k = cls(n, o)
+            if k.startswith(("spu:", "spu native")): who = k; break
+        im[who] += 1; fn2[who][top or f[3]] += 1; n2[top] += 1
+    t = sum(im.values()); share = sum(c for th_, c in bt.items() if th_.startswith("spurs-lane")) / u / t if t else 0
+    print("\nsupport code by the job it ran for (Mcycles a frame on the job threads)")
+    for k, c in im.most_common(16):
+        own = sum(y for g, y in fn2[k].items() if cls(g, "") == k)
+        print(f"  {c*share:7.2f}  {k:18s} own code {own*share:6.2f}   " + ", ".join(f"{g} {y*share:.2f}" for g, y in fn2[k].most_common(40) if cls(g, "") != k and y * share > .06))

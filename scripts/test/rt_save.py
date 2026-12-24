@@ -16,8 +16,7 @@ HARNESS = r"""
 #include <cstring>
 #include "gt5p_lod.h"
 #include "gt5p_reflect.h"
-double g_test_now = 0;
-extern "C" { volatile long g_rsx_rt_takes = 0; static int race = 1; int gt5p_patches_in_race(void) { return race; }
+extern "C" { volatile long g_rsx_rt_takes = 0; volatile int g_ps3_ab = -1; static int race = 1; int gt5p_patches_in_race(void) { return race; }
              void gt5p_rt_save_frame(void); }
 static bool simple; static int faces = 6, changes;
 void gt5p_lod_rt_shadow(bool s) { simple = s; changes++; }
@@ -27,14 +26,14 @@ static int bad;
 static void run(int n, int bits) {     /* bits < 0: pictures without a traced frame */
     for (int i = 0; i < n; i++) {
         if (bits >= 0) g_rsx_rt_takes = ((g_rsx_rt_takes & ~3l) + 4) | bits;
-        g_test_now += 1.0 / 60; gt5p_rt_save_frame();
+        gt5p_rt_save_frame();
     }
 }
 int main(int, char** v) {
     if (!strcmp(v[1], "0")) { run(300, 3); CHECK(!simple && faces == 6 && !changes, "=0: nothing is ever left out"); return bad; }
     if (!strcmp(v[1], "3")) {
-        run(70, 3); int on = 0, off = 0; for (int i = 0; i < 1200; i++) { run(1, 3); (simple ? on : off)++; }
-        CHECK(on > 500 && off > 500, "=3: takes turns"); return bad;
+        run(70, 3); int on = 0, off = 0; for (int i = 0; i < 1200; i++) { g_ps3_ab = i / 300 & 1; run(1, 3); (simple ? on : off)++; }
+        CHECK(on > 500 && off > 500, "=3: follows GT5P_AB"); return bad;
     }
     run(300, -1); CHECK(!changes, "no ray tracing: the game's own");
     run(50, 3);   CHECK(!simple && faces == 6, "not before a second of traced frames");
@@ -57,7 +56,7 @@ def main() -> int:
     with tempfile.TemporaryDirectory() as td:
         src, exe = Path(td) / "t.cpp", Path(td) / "t.exe"
         src.write_text(HARNESS)
-        subprocess.run([clang, "-std=c++17", "-O1", "-DGT5P_RT_SAVE_TEST", "-I", str(ROOT / "src"), str(src),
+        subprocess.run([clang, "-std=c++17", "-O1", "-I", str(ROOT / "src"), str(src),
                         str(ROOT / "src/gt5p_rt_save.cpp"), "-o", str(exe)], check=True)
         bad = 0
         for mode in ("1", "0", "3"):

@@ -1001,6 +1001,7 @@ extern "C" void gt5p_start_profview(void);
 extern "C" void gt5p_start_settings_ui(void);   /* F1 settings page: gt5p_settings_ui.cpp */
 extern "C" void gt5p_start_shader_indicator(void);   /* gt5p_shaderbusy.cpp */
 extern "C" void gt5p_start_fpshud(void);             /* gt5p_fpshud.cpp */
+extern "C" void gt5p_ab_frame(void);                 /* gt5p_ab.cpp */
 extern "C" void gt5p_rt_save_frame(void);            /* gt5p_rt_save.cpp */
 extern "C" void gt5p_autodetail_frame(void);         /* gt5p_autodetail.cpp */
 extern "C" void gt5p_fpshud_frame(void);             /* gt5p_fpshud.cpp */
@@ -1386,6 +1387,7 @@ static DWORD WINAPI present_thread(LPVOID)
                 PROF_T(p_pres, backend_present()); p_pres_n++; p_pres_total++; InterlockedIncrement(&g_gt5p_frames); log_frame();
                 gt5p_fpshud_frame();
                 gt5p_autodetail_frame();
+                gt5p_ab_frame();
                 gt5p_rt_save_frame();
                 gt5p_pv_frame(c_p_fifo, c_p_pres, c_p_pump, c_p_vbl, c_p_flip, c_p_wait);
                 gt5p_achievements_frame();
@@ -1415,6 +1417,7 @@ static DWORD WINAPI present_thread(LPVOID)
                 PROF_T(p_pres, backend_present()); p_pres_n++; p_pres_total++; InterlockedIncrement(&g_gt5p_frames); log_frame();
                 gt5p_fpshud_frame();
                 gt5p_autodetail_frame();
+                gt5p_ab_frame();
                 gt5p_rt_save_frame();
                 gt5p_pv_frame(c_p_fifo, c_p_pres, c_p_pump, c_p_vbl, c_p_flip, c_p_wait);
                 gt5p_achievements_frame();

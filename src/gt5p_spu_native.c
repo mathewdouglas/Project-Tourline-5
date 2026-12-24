@@ -397,3 +397,18 @@ int gt5p_spu_region_init(void)
     g_gt5p_spu_region = m;
     return m;
 }
+
+/* GT5P_SPU_PM_CHAIN (scripts/spu_pm_chain.py): the job manager's blocks hand over directly instead of through
+ * the drain loop, when the loop would only call the next one. 1 (default); 0 as before; 3 follows a GT5P_AB test. */
+volatile int g_gt5p_pm_chain = -1;
+int gt5p_pm_chain_slow(int mode)
+{
+    extern volatile int g_ps3_ab;
+    if (mode < 0) {
+        const char* e = getenv("GT5P_SPU_PM_CHAIN");
+        mode = e && *e ? atoi(e) : 1;
+        if (mode != 0 && mode != 3) mode = 1;
+        g_gt5p_pm_chain = mode;
+    }
+    return mode == 1 || (mode == 3 && g_ps3_ab == 1);
+}

@@ -199,7 +199,7 @@ def gt5boot(tag, exe, extra=(), frame_test=True, settle=40, route='hsr', cpu=Fal
     return out
 
 
-POST_LIFT = ('spin_patch.py', 'ppu_native_patch.py', 'ui_mask_patch.py', 'script_error_patch.py', 'guest_eh_patch.py', 'spu_native_patch.py', 'spu_regpromo.py', 'spu_region.py', 'spu_ib_direct.py', 'spu_w6_merge.py', 'spu_selfloop.py')
+POST_LIFT = ('spin_patch.py', 'ppu_native_patch.py', 'ui_mask_patch.py', 'script_error_patch.py', 'guest_eh_patch.py', 'spu_native_patch.py', 'spu_regpromo.py', 'spu_region.py', 'spu_ib_direct.py', 'spu_w6_merge.py', 'spu_selfloop.py', 'spu_pm_chain.py')
 
 
 def check_lift():

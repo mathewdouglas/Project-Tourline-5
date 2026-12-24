@@ -1,5 +1,16 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-25, `feature/0.8.5-visuals`: a quarter of the CPU time at crowded Monza is our own SPU runtime. Two changes to it, NOT built or run in the game yet.**
+
+- **Profile from outside (`extprof`, 8 threads, no ray tracing, 75 FPS, 221 million cycles a frame):** lanes 59%, replay 9%, texture preparation 7%, audio 6%, `gFKsE` 6%, walker 5%, `9qstY` 4%. By class: SPU runtime 55 Mcycles, scene body `b0173BF00` 26, the job manager `wwsjob` 15, native car geometry 12. The build had none of 0.8.4's car gate: its `generated/` lacked the hooks (`spu_native_patch.py` and `ppu_native_patch.py` run now).
+- **All 64 line locks for every event acknowledge:** 3.7 Mcycles a frame, and each time every lane's own locks are pulled away from it. `SPU_COH_ACK_STRIPES` (1; `0` as before) takes the locks of the lines this SPU has reserved since its last acknowledge. Any notifier that could be in the middle of this SPU's reservation holds one of those, so the order is the same as with all 64.
+- **Why the lock-free try of 0.8.4 may have hung a load (hypothesis):** it also removed a context from the table without the locks. The slot is freed before its line is cleared, so a new job can take the slot and lose its line, and with it the wake-up. Removing a context keeps all locks here.
+- **The job manager's blocks hand over directly (`scripts/spu_pm_chain.py`, a new last step after the lift; `GT5P_SPU_PM_CHAIN`, 1; `0` as before):** 250 transfers and 25 computed branches went through the drain loop each time, as the job bodies' did until `chain_forward`. The loop is still taken whenever it would do more than call the next block: a pending interrupt (so the delayed stall-and-notify counts as before), lockstep, a stack reset.
+- **Offline:** `scripts/test/event_ack.py` (real threads: no event lost, none left over from an earlier line, nothing written to a context after its end; the same without locks has to fail). Written, not run yet.
+- **`GT5P_RT_SAVE`, first run:** no gain visible; one stretch of the race differs from the next by more than any saving. Hence `GT5P_AB=<s>[,1]`: a setting changes every few seconds from the start of the race, a second run has it the other way round, and `scripts/diag/ab_pairs.py` compares the same stretch in both. Settings that follow it: `GT5P_RT_SAVE=3`, `SPU_COH_ACK_STRIPES=3`, `GT5P_SPU_PM_CHAIN=3`.
+- **`GT5P_UNLOCK_OWN_DT` on 02.11:** the game's own steps add up to the real time (8.68 of 8.68 s), ours did not (7.85).
+- **For the next profile:** `extprof ... spurs-lane` and `extprof.py --under <exe>` say which job each piece of runtime code ran for.
+
 **2026-12-25, `feature/0.8.5-visuals`: where a frame's CPU time goes at crowded Monza, and work ray tracing makes pointless (`GT5P_RT_SAVE`). Written, NOT compiled or run yet.**
 
 - **CPU time per frame, 8 threads, every CPU full (129 ms in all, so only less work per frame helps):** SPU lanes 72 to 75, replay 11.3, texture preparation 9.3, the game's audio 8.6, walker 7.2, `gFKsE` 6.1, `9qstY` 5.5.

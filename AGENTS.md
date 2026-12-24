@@ -142,8 +142,9 @@ build expect all of them:
 10. `spu_ib_direct.py`
 11. `spu_w6_merge.py`
 12. `spu_selfloop.py`
+13. `spu_pm_chain.py`
 
-- Steps 2 to 12 take `--check`. After a separate SPU lift, repeat 7 to 12.
+- Steps 2 to 13 take `--check`. After a separate SPU lift, repeat 7 to 13.
 - Afterwards grep `generated/` for `/* TODO:` lines other than `.word`: an
   unsupported instruction or a lost jump table compiles cleanly and fails
   silently.

@@ -1,7 +1,10 @@
 // Whole-process CPU profile of a running game, taken from outside: no elevation, no relink, no hook.
 //
-//   clang-cl /O2 /EHsc scripts\diag\extprof.cpp /Fe:extprof.exe
-//   extprof PID OUT.txt SECONDS [PERIOD_US=2000]
+//   clang-cl /O2 /EHsc /std:c++17 scripts\diag\extprof.cpp /Fe:extprof.exe
+//   extprof PID OUT.txt SECONDS [PERIOD_US=2000] [THREADS]
+//
+// THREADS (part of a name, "spurs-lane"): for these threads every address into the program on the first 8 KB of
+// the stack is kept as well, for extprof.py --under (which job was the support code working for).
 //
 // Each round looks at every thread. One that used CPU since the last look is suspended for a few microseconds;
 // its instruction pointer gets the cycles it used (QueryThreadCycleTime), so sleeping threads cost nothing and
@@ -10,6 +13,7 @@
 //
 // Output:  M,name,base,size   P,seconds,total_cycles,samples   T,tid,name,cycles
 //          S,tid,rva,caller_rva,module,cycles,samples          (rva is module relative)
+//          D,tid,rva,module,stack rva,stack rva...             (one line a sample, THREADS only)
 #include <windows.h>
 #include <tlhelp32.h>
 #include <psapi.h>
@@ -38,6 +42,7 @@ int main(int c, char** v) {
     }
     if (mods.empty()) return 1;
     const uint64_t eb = mods[0].base, ee = eb + mods[0].size;
+    const char* deep = c > 5 ? v[5] : nullptr; std::string dtext; static uint64_t big[1024];
     std::map<DWORD, Th> th; std::map<std::tuple<DWORD, uint64_t, uint64_t, int>, std::pair<uint64_t, uint32_t>> hist;
     timeBeginPeriod(1); SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL);
     LARGE_INTEGER f, t0, now; QueryPerformanceFrequency(&f); QueryPerformanceCounter(&t0);
@@ -59,11 +64,18 @@ int main(int c, char** v) {
             alignas(16) CONTEXT k; k.ContextFlags = CONTEXT_CONTROL; uint64_t rip = 0, rsp = 0, st[96]; SIZE_T got = 0;
             if (GetThreadContext(x.h, &k)) { rip = k.Rip; rsp = k.Rsp; }
             if (rip && (rip < eb || rip >= ee)) ReadProcessMemory(p, (void*)rsp, st, sizeof st, &got);
+            SIZE_T bgot = 0; const bool dp = deep && rip && x.name.find(deep) != std::string::npos;
+            if (dp) for (SIZE_T w : {sizeof big, sizeof big / 4, sizeof big / 16}) if (ReadProcessMemory(p, (void*)rsp, big, w, &bgot) && bgot) break;
             ResumeThread(x.h);
             if (!rip) continue;
             uint64_t cal = 0; for (size_t i = 0; i < got / 8; i++) if (st[i] >= eb + 0x1000 && st[i] < ee) { cal = st[i] - eb; break; }
             int m = -1; for (size_t i = 0; i < mods.size(); i++) if (rip >= mods[i].base && rip < mods[i].base + mods[i].size) { m = (int)i; break; }
             auto& q = hist[{tid, m >= 0 ? rip - mods[m].base : rip, cal, m}]; q.first += d; q.second++; x.total += d; all += d; samples++;
+            if (dp) {
+                char b[64]; snprintf(b, sizeof b, "D,%lu,%llx,%s", tid, (unsigned long long)(m >= 0 ? rip - mods[m].base : rip), m >= 0 ? mods[m].name.c_str() : "?"); dtext += b;
+                int kept = 0; for (size_t i = 0; i < bgot / 8 && kept < 24; i++) if (big[i] >= eb + 0x1000 && big[i] < ee) { snprintf(b, sizeof b, ",%llx", (unsigned long long)(big[i] - eb)); dtext += b; kept++; }
+                dtext += '\n';
+            }
         }
         LARGE_INTEGER w; w.QuadPart = -10LL * per; if (tm && SetWaitableTimer(tm, &w, 0, 0, 0, 0)) WaitForSingleObject(tm, 50); else Sleep(per / 1000 + 1);
     }
@@ -72,5 +84,5 @@ int main(int c, char** v) {
     fprintf(o, "P,%.3f,%llu,%llu\n", secs, all, samples);
     for (auto& [tid, x] : th) if (x.total) fprintf(o, "T,%lu,%s,%llu\n", tid, x.name.c_str(), x.total);
     for (auto& [k, q] : hist) fprintf(o, "S,%lu,%llx,%llx,%s,%llu,%u\n", std::get<0>(k), std::get<1>(k), std::get<2>(k), std::get<3>(k) >= 0 ? mods[std::get<3>(k)].name.c_str() : "?", q.first, q.second);
-    fclose(o); printf("%llu samples, %.1f Gcycles\n", samples, all / 1e9); return 0;
+    fwrite(dtext.data(), 1, dtext.size(), o); fclose(o); printf("%llu samples, %.1f Gcycles\n", samples, all / 1e9); return 0;
 }

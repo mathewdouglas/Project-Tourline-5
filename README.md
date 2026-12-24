@@ -149,6 +149,7 @@ python scripts/spu_region.py
 python scripts/spu_ib_direct.py
 python scripts/spu_w6_merge.py
 python scripts/spu_selfloop.py
+python scripts/spu_pm_chain.py
 
 python $T/gen_hle_nids.py --all --out src/gen/ppu_hle_nids.cpp
 scripts/build.cmd -DGT5P_TARGET=BCUS98114-v104

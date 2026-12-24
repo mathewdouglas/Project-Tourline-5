@@ -45,6 +45,7 @@ SPU_POST_LIFT = (
     "spu_ib_direct.py",
     "spu_w6_merge.py",
     "spu_selfloop.py",
+    "spu_pm_chain.py",
 )
 
 SYNC_SRC_DIRS = ("src", "config", "scripts")
