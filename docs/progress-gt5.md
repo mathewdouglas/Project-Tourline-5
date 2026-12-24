@@ -1,5 +1,31 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-25, `feature/0.8.5`: the 2.11 car list loses the graphics card at 1440p with ray tracing. It needs the reflection faces at 2x (the default since 0.8.3); automatic is now the game's size while ray tracing is on. The cause itself is NOT found.**
+
+- **Seen:** `DXGI_ERROR_DEVICE_HUNG`, no page fault, about 3 s after the 2.11 car list opens. 2560x1440, DLSS Quality, `RSX_RT=5`, `RSX_RT_QUALITY=2`, RTX 4060, driver 610.88. 0.8.3 and 0.8.4 have it; 0.8.1 passed its one run; 0.8.2 was not run (its test exe was broken). At 720p it was never seen.
+- **Fix:** `RSX_REFLECTION_SCALE` unset is 1 with ray tracing on (rays give the cars their reflections there), else 2 with 5 GB or more as before. `RSX_REFLECTION_SCALE=2`, or 2x in F1, goes back to it. Proof, same exe in turn: 0 of 4 runs lost with the fix, 3 of 4 with `RSX_REFLECTION_SCALE=2`. With the earlier runs at the game's size: 0 of 8.
+- **What the runs say** (one or a few runs each; an unchanged run survives now and then, so a single survivor proves nothing):
+
+| Setting | Lost | Survived |
+| --- | ---: | ---: |
+| `RSX_REFLECTION_SCALE=1` | 0 | 4 |
+| `RSX_CUBE_RT=0` (also keeps the faces at 1x) | 0 | 1 |
+| `RSX_SHADER_INTERP=0` | 0 | 2 |
+| `RSX_FP_DYN_SAMPLERS=0` | 0 | 2 |
+| `RSX_RT=0` | 0 | 2 |
+| `RSX_RT_OWN_DEPTH=0` | 0 | 1 |
+| `RSX_FRAMES_IN_FLIGHT=1` | 1 | 2 |
+| `RSX_ANISO=1` | 1 | 1 |
+| `RSX_VTX_GPU=0` | 1 | 1 |
+| `RSX_REFLECTION_SCALE=4`, `RSX_SELF_BOX=0`, `RSX_CUBE_RT_ONCE=1`, `RSX_SHADOW=0`, `RSX_SHADOW_SCALE=1`, `GT5P_KEEP_SMALL_TRIS=0`, `RSX_LIVE_MIP_BIAS=0`, `RSX_PSO_DISK=0`, `RSX_SHADER_INTERP_VP=0`, `RSX_SCISSOR_CLIP=1` | 1 each | 0 |
+
+- **Where it stops** (`RSX_DRED=1`): nearly always the first car body draw of `05DF3B01` in the main picture. That program has no loop, does not read the reflection cube, and its vertices and indices were in range and ordinary numbers in the run that was checked (which survived). Interpreter draws: 1 of 519.
+- **The first reading was wrong:** the debug layer reported a descriptor heap missing in the port overlay and the output pass. That is fixed (`RSX_PRESENT_HEAPS=0`: as before) but did not cure the hang.
+- **`RSX_SCISSOR_CLIP`** (1; `0` as before): a blur chain asked for rows below the edge of its target, which D3D12 calls undefined. Clipped to what is bound. Not the cause either.
+- **Two shadow buffers for one surface:** the texture tables thread and the replay could each make it. Looked up again after the wait.
+- **New logs:** `RSX_DRED=1` names the pipeline, its age, the units and the draws per target around the draw the graphics card stopped at; `D3D12_IQ=1` shows up to 24 texts per message; `RSX_GF_BOUNDS=<hex program>` checks the vertices a program's draws read.
+- **Not a good test:** GPU-based validation (`D3D12_DBG=2`) is too slow to reach the car list.
+
 **2026-12-25, `feature/0.8.5`: Monza +7.4% FPS with 12 threads, slowest 1% of frames 23.8 to 21.2 ms; nothing with 8. Measured, 3 runs a side.**
 
 | Monza, 20 cars, AI driver, unlocked, 01.04, no PGO | FPS of each run | mean | p99 ms | replay ms | CPU ms a frame |

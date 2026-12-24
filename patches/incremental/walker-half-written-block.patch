@@ -132,10 +132,10 @@ index 3448236..57754af 100644
                  spu_lockline_lock_span(a0, a1);
                  for (uint32_t a = a0; ; a += 128u) {
 diff --git a/runtime/spu/spu_dma.h b/runtime/spu/spu_dma.h
-index 32f9f27..07c590e 100644
+index 32f9f27d..9c825d39 100644
 --- a/runtime/spu/spu_dma.h
 +++ b/runtime/spu/spu_dma.h
-@@ -260,6 +260,32 @@ static inline int mfc_context_write(spu_context* spu, uint32_t channel, uint32_t
+@@ -260,6 +260,37 @@ static inline int mfc_context_write(spu_context* spu, uint32_t channel, uint32_t
      }
  }
  
@@ -151,10 +151,15 @@ index 32f9f27..07c590e 100644
 +    uint32_t w; memcpy(&w, dst, 4);
 +    if (__builtin_expect(w != 0xFFFFFFFFu && (w & 0x030000E0u) != 0x20u, 1)) return 0;   /* a big-endian JUMP */
 +    static int on = -1;
-+    if (on < 0) {
-+        const char* e = getenv("SPU_PUT_HEAD_LAST"); on = !(e && e[0] == '0');
-+        fprintf(stderr, "[spu] a PUT of %u bytes releases a waiting word (%08X)%s%c", size, __builtin_bswap32(w),
-+                on ? ": its head is written last" : "", 10);
++    if (on < 0) { const char* e = getenv("SPU_PUT_HEAD_LAST"); on = !(e && e[0] == '0'); }
++    /* The first of each kind in the log. A jump to itself is a park word; any other one is most likely plain
++     * data that looks like a jump, for which the order does not matter. (vm_base is 64 KB aligned.) */
++    static volatile char seen[3];
++    const uint32_t be = __builtin_bswap32(w), kind = w == 0xFFFFFFFFu ? 0u : ((be ^ (uint32_t)(uintptr_t)dst) & 0xFFFCu) ? 2u : 1u;
++    if (__builtin_expect(!seen[kind], 0)) {
++        seen[kind] = 1;
++        static const char* const what[3] = { "a block still to be filled", "a park jump", "a word like a jump" };
++        fprintf(stderr, "[spu] a PUT of %u bytes over %s (%08X)%s%c", size, what[kind], be, on ? ": its head is written last" : "", 10);
 +    }
 +    if (!on) return 0;
 +    uint64_t q[2]; memcpy(q, src, 16);
@@ -168,7 +173,7 @@ index 32f9f27..07c590e 100644
  static inline int mfc_do_transfer(spu_context* spu, uint32_t lsa, uint64_t ea,
                                     uint32_t size, uint32_t cmd)
  {
-@@ -880,14 +906,14 @@ static inline int mfc_do_transfer(spu_context* spu, uint32_t lsa, uint64_t ea,
+@@ -880,14 +911,14 @@ static inline int mfc_do_transfer(spu_context* spu, uint32_t lsa, uint64_t ea,
              uint32_t a1 = ((uint32_t)ea + size - 1u) & ~127u;
              if (__builtin_expect(spu_coh_span_reserved(a0, a1), 0)) {
                  spu_lockline_lock_span(a0, a1);
