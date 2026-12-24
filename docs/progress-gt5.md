@@ -1,5 +1,16 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-24, `feature/0.8.3`: the display lock in races at 60 Hz (`RSX_DISPLAY_LOCK`, 1). Steadier delay; not fewer frames shown twice.**
+
+- **New for tests:** `RSX_DISPLAY_LOCK=3` only counts and leaves the clock free; 2 and 3 log each frame shown too long, with the longest gap between frames.
+- **Set-up:** 01.04, race with the AI driver, 1080p in a window, monitor at 59.976 Hz, about 6.5 minutes a run, one run each.
+- **Frames shown too long:** following 8 (first version, `gt5_b83m`) and 10 (`gt5_b83n`); free 10 to 11. **So no gain shown in the total.** The free ones come all along the race; the following ones mostly in the first minutes or in one burst, with 0 or 1 in the quiet last 2 to 3 minutes.
+- **The wait for the screen:** following 16 to 20 ms, apart from short disturbances (12 to 32); free it runs from 43 down to 11 ms and starts again.
+- Nearly every repeat comes with a gap of 18 to 29 ms between two frames, at a wait of 8 to 16 ms.
+- **Changed after it:** 60 Hz starts with 9 ms to spare, which the first version took 2.5 minutes to reach, and keeps it. In `gt5_b83n` it was given back to 8 ms after two minutes, and six repeats followed within half a minute (one case; the cause is a hypothesis). Keeping it has only run in the simulation (`scripts/test/display_lock.py`), whose limits for the wait at 60 Hz were raised by 3 to 4 ms for it.
+- **Not checked:** 120 and 240 Hz, and monitors below 59.94 Hz, on real hardware. What we say about those is from the simulation.
+- An earlier pair of runs is not counted: a timer of the test switched the monitor back in the middle.
+
 **2026-12-24, `feature/0.8.3`: texture sharpness follows a live change of DLSS or FSR; the game's own finer mips; small triangles of the cars.**
 
 - **Live change (`RSX_LIVE_MIP_BIAS`, 1; 0 as before).** The fault found by reading (entry below) is real: with DLSS Quality turned on in F1 the wire fence in front of Monza's stands nearly disappears. The suggested new root signature is not needed: compiled programs read their samplers from the interpreter's sampler heap already (`RSX_FP_DYN_SAMPLERS=2`). That heap now holds one bank of 16 for each upscaler mode, filled at the start and never rewritten, so a frame still on the GPU keeps its own. A draw binds the bank of the mode in use, bank 0 when the upscaler is disabled. **No shader or pipeline is rebuilt.**
