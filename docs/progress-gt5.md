@@ -1,5 +1,24 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-26, `feature/0.8.6`: splitting the command walker would gain little. What holds a picture up is the game's own chain, then the replay. Measured by slowing one stage at a time.**
+
+- **Why it looked worth it:** at a crowded Monza (01.04, 1080p, 12 threads, 12.6 ms a picture) `critpath.py` finds the walker busy for 9.5 ms: 6.8 ms of processor time and 2.6 ms of waiting. That says where time is spent, not what the picture waits for.
+- **Test:** `RSX_STAGE_DELAY=ab:walk=2000+prep=2000+replay=2000+ppu=2000` with `GT5P_AB=8f GT5P_AB_ARMS=4` adds 2 ms of work to one stage at a time, inside one race, in turn. A stage that sets the pace makes the picture longer by what was added. The log's `[stage-delay] burnt` line shows that the time was really spent.
+
+  | 2 ms added to | Picture time, 155 pairs |
+  | --- | ---: |
+  | the walker | -0.2% +- 1.5 |
+  | the draw-prep worker | +3.5% +- 1.3 |
+  | the replay | +4.8% +- 1.9 |
+  | the game's frame thread | +7.7% +- 1.6 |
+
+  With 1 ms each: +0.4 +- 1.8, +0.1 +- 1.9, +4.5 +- 2.0, +3.8 +- 1.8.
+- **So:** nothing sets the pace alone (2 ms are 16% of a picture, the most seen is 8%), and the walker has room. The split is dropped. Next: less work for the game's thread and the SPU lanes.
+- **Tried and removed:** pixel counts and reports in the order of the draw-prep worker's work instead of waiting for it (`RSX_PREP_ZPASS`): FPS +0.1% +- 0.7. The wait moved to the next 2D copy.
+- **New for tests:** `GT5P_AB_ARMS=<n>` compares n settings in one race, with a line `[ab] arm k` for each.
+
+**2026-12-26, open: the GPU was lost once at a race start again, now on 01.04, without ray tracing and with no overlapping frames.** `DXGI_ERROR_DEVICE_HUNG` at frame 6156 of a test build of 0.8.6 at 1080p, Unlock FPS. One run; the same exe raced before and after it. `[fif]` says 0 of 798 replays overlapped, so frames in flight is not needed for it (see 2026-12-24). A pipeline had just taken 79 ms to build. In the frames before, some draws with a few dozen vertices as a rule counted 63,000 to 65,500, which is an index list the game had not finished; the port copies all vertices such a list can name, so it does not explain the fault by itself. `RSX_DRED=1` was not set.
+
 **2026-12-26, review of gt5-recomp v1.0.3 to v1.2.2 and test build 68 (MIT; tag `v1.2.2`). Release notes and parts of the source read; nothing built or run. Many of their gains were measured on recorded jobs, not in a race.**
 
 - **To test here, in this order:**
