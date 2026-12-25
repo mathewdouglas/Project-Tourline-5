@@ -558,6 +558,17 @@ def main():
     mode = sys.argv[1] if len(sys.argv) > 1 else ""
     if mode not in ("", "--check", "--restore"):
         sys.exit(__doc__)
+    for o in sorted(GEN.glob("*/spu_recomp.c.w6merge.orig")):   # joined by an older list
+        name = o.parent.name
+        if name in TARGETS or name in TARGETS_SWITCHED:
+            continue
+        if mode == "--check":
+            print(f"{name}: joined but not listed")
+            continue
+        o.with_name("spu_recomp.c").write_text(o.read_text(encoding="utf-8"), encoding="utf-8", newline="")
+        o.unlink()
+        o.with_name("spu_recomp.c.selfloop.orig").unlink(missing_ok=True)
+        print(f"{name}: no longer listed, restored (run spu_selfloop.py again)")
     for name in TARGETS:
         f = GEN / name / "spu_recomp.c"
         if f.exists():
