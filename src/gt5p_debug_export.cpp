@@ -188,7 +188,8 @@ void gt5p_heap_summary(FILE* f)
     HANDLE h = GetProcessHeap();
     struct Bucket { unsigned long long n, bytes; } b[40] = {};
     static const int kTop = 4096;
-    static unsigned exact_size[kTop]; static unsigned long long exact_n[kTop];
+    std::vector<unsigned> exact_size(kTop, 0);
+    std::vector<unsigned long long> exact_n(kTop, 0);
     int exact_used = 0;
     unsigned long long busy = 0, free_b = 0, uncommitted = 0, big = 0, regions = 0, overhead = 0;
     LARGE_INTEGER t0, t1, fq; QueryPerformanceCounter(&t0); QueryPerformanceFrequency(&fq);
@@ -394,17 +395,55 @@ std::string screenshot(HWND game) {
     CloseHandle(h); release(shot); return result;
 }
 
+/* Scrub local user paths, username, and computer name from debug archives
+ * before saving (matches launcher/crash_report.h; GT5P_DEBUG_SCRUB=0 disables). */
+void replace_ci(std::string& s, const std::string& from, const char* to) {
+    if (from.size() < 2) return;
+    const size_t n = from.size();
+    std::string lo_from(from);
+    for (char& c : lo_from) if (c >= 'A' && c <= 'Z') c = (char)(c + ('a' - 'A'));
+    size_t pos = 0;
+    while (pos + n <= s.size()) {
+        bool match = true;
+        for (size_t i = 0; i < n; i++) {
+            char c = s[pos + i];
+            if (c >= 'A' && c <= 'Z') c = (char)(c + ('a' - 'A'));
+            if (c != lo_from[i]) { match = false; break; }
+        }
+        if (match) { s.replace(pos, n, to); pos += strlen(to); }
+        else pos++;
+    }
+}
+std::string scrub_pii(std::string text) {
+    const char* off = getenv("GT5P_DEBUG_SCRUB");
+    if (off && off[0] == '0') return text;
+    if (const char* up = getenv("USERPROFILE"); up && *up) {
+        std::string p(up);
+        replace_ci(text, p, "%USERPROFILE%");
+        for (char& c : p) if (c == '\\') c = '/';
+        replace_ci(text, p, "%USERPROFILE%");
+    }
+    if (const char* u = getenv("USERNAME"); u && strlen(u) >= 3) {
+        replace_ci(text, std::string("\\Users\\") + u + "\\", "\\Users\\<user>\\");
+        replace_ci(text, std::string("/Users/") + u + "/", "/Users/<user>/");
+    }
+    if (const char* pc = getenv("COMPUTERNAME"); pc && strlen(pc) >= 3) {
+        replace_ci(text, std::string("\\\\") + pc + "\\", "\\\\<pc>\\");
+    }
+    return text;
+}
+
 DWORD WINAPI export_worker(void* ptr) {
     try {
         if (!s_enabled.load()) { s_busy = 0; return 0; }
         HWND game = static_cast<HWND>(ptr);
         std::vector<Entry> entries;
-        entries.push_back({"report.txt", report(game)});
-        entries.push_back({"hitches.txt", hitch_history()});
+        entries.push_back({"report.txt", scrub_pii(report(game))});
+        entries.push_back({"hitches.txt", scrub_pii(hitch_history())});
         std::string bmp = screenshot(game);
         if (!bmp.empty()) entries.push_back({"game-window.bmp", std::move(bmp)});
-        entries.push_back({"stdout.log", s_logs[0].snapshot()});
-        entries.push_back({"stderr.log", s_logs[1].snapshot()});
+        entries.push_back({"stdout.log", scrub_pii(s_logs[0].snapshot())});
+        entries.push_back({"stderr.log", scrub_pii(s_logs[1].snapshot())});
         entries.push_back({"README.txt", "Attach this ZIP and describe the track, screen, actions and wait time.\r\n"
             "Logs contain only recent output since Debug export was enabled (up to 2 MiB per stream).\r\n"
             "hitches.txt retains up to eight live state samples taken during gaps over 250 ms while enabled.\r\n"

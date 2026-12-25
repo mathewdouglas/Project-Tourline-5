@@ -20,6 +20,7 @@
  *
  * At most 64 lines a run each. GT5P_SCRIPT_ERROR_LOG=0: nothing is printed. */
 #include <windows.h>
+#include "gt5p_vm_check.h"
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -35,17 +36,7 @@ namespace {
 
 bool readable(uint32_t a, uint32_t bytes)
 {
-    if (!vm_base || a < 0x10000 || a >= 0xF0000000u || bytes > 0xF0000000u - a) return false;
-    uintptr_t p = (uintptr_t)vm_base + a, end = p + bytes;
-    while (p < end) {
-        MEMORY_BASIC_INFORMATION m{};
-        if (!VirtualQuery((void*)p, &m, sizeof m) || m.State != MEM_COMMIT ||
-            (m.Protect & (PAGE_NOACCESS | PAGE_GUARD))) return false;
-        const uintptr_t next = (uintptr_t)m.BaseAddress + m.RegionSize;
-        if (next <= p) return false;
-        p = next;
-    }
-    return true;
+    return gt5p_vm::readable(vm_base, a, bytes);
 }
 
 /* A guest C string, printable bytes only, at most `cap` characters. */

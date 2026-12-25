@@ -128,6 +128,8 @@ int first_guess()
     if (!GetProcessAffinityMask(GetCurrentProcess(), &mine, &all) || !mine) return 0;
     int n = 0;
     for (; mine; mine &= mine - 1) n++;
+    const DWORD total = GetActiveProcessorCount(ALL_PROCESSOR_GROUPS);
+    if ((int)total > n && all == mine) n = (int)total;
     return n <= 4 ? 5 : n <= 8 ? 3 : 0;
 }
 

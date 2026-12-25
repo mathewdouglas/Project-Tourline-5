@@ -16,6 +16,7 @@
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #endif
+#include "gt5p_vm_check.h"
 #ifndef GT5P_CONTROLS_CORE
 #define GT5P_CONTROLS_CORE 0
 #define GT5P_CONTROLS_VTABLE 0
@@ -67,6 +68,7 @@ bool known(uint32_t a,uint32_t bytes) {
 bool range(uint32_t a,uint32_t bytes) {
  if(!vm_base || a<0x10000 || a>=0xf0000000 || !bytes || bytes>0xf0000000u-a)return false;
 #ifdef _WIN32
+ if(gt5p_vm::bitmap_exact()) return gt5p_vm::readable(vm_base, a, bytes);
  static const bool cache=!off("GT5P_CONTROLS_RANGE_CACHE");
  if(cache && known(a,bytes))return true;
  uintptr_t p=(uintptr_t)vm_base+a,end=p+bytes;

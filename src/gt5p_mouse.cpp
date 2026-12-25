@@ -78,6 +78,7 @@
 #include <vector>
 
 #include "ppu_context.h"
+#include "gt5p_vm_check.h"
 
 extern "C" {
 typedef struct { uint64_t addr; void (*func)(ppu_context*); const char* name; } gt5p_mouse_fn_entry;
@@ -105,12 +106,7 @@ void wbef(uint8_t* p, float f) { uint32_t w; memcpy(&w, &f, 4); w = _byteswap_ul
 
 bool readable(uint32_t a, uint32_t n)
 {
-    if (!vm_base || (unsigned long long)a + n > 0x100000000ull) return false;
-    MEMORY_BASIC_INFORMATION mi;
-    if (!VirtualQuery(vm_base + a, &mi, sizeof mi)) return false;
-    if (mi.State != MEM_COMMIT || (mi.Protect & (PAGE_NOACCESS | PAGE_GUARD))) return false;
-    if (!(mi.Protect & (PAGE_READWRITE | PAGE_EXECUTE_READWRITE | PAGE_WRITECOPY))) return false;
-    return (uint8_t*)mi.BaseAddress + mi.RegionSize >= vm_base + a + n;
+    return gt5p_vm::readable(vm_base, a, n, true, 0x10000u, 0xF0000000u);
 }
 
 int env_int(const char* name, int def)
@@ -166,24 +162,16 @@ std::vector<uint32_t> scan_contexts(uint32_t vt)
     unsigned long long a, hi;
     scan_range(&a, &hi);
     const uint32_t want = _byteswap_ulong(vt);
-    while (a < hi) {
-        MEMORY_BASIC_INFORMATION mi;
-        if (!VirtualQuery(vm_base + a, &mi, sizeof mi)) break;
-        unsigned long long end = (unsigned long long)((uint8_t*)mi.BaseAddress + mi.RegionSize - vm_base);
-        if (end > hi) end = hi;
-        if (mi.State == MEM_COMMIT && !(mi.Protect & (PAGE_NOACCESS | PAGE_GUARD))) {
-            const uint32_t* w = (const uint32_t*)(vm_base + a);
-            const size_t n = (size_t)((end - a) / 4);
-            for (size_t i = 0; i < n; i++)
-                if (w[i] == want) out.push_back((uint32_t)(a + i * 4));
-        }
-        a = end;
-    }
+    gt5p_vm::scan_range_be32(vm_base, a, hi, want, [&](uint32_t hit) {
+        out.push_back(hit);
+        return true;
+    });
     return out;
 }
 
 /* Scans on a worker thread: a scan of the heap takes tens of ms and the
- * caller is the settings page's UI thread. */
+ * caller is the settings page's UI thread. Process-lifetime singleton so a
+ * detached worker never races C++ static destructors at process exit. */
 struct Scanner {
     std::mutex mu;
     std::vector<uint32_t> list;
@@ -210,7 +198,8 @@ struct Scanner {
     }
 };
 
-Scanner s_scan;
+Scanner& s_scan_ref() { static Scanner* p = new Scanner; return *p; }
+#define s_scan (s_scan_ref())
 
 bool is_rc(uint32_t a) { return a && readable(a, 0x380) && be32(vm_base + a) == rc_vtable(); }
 bool rc_active(uint32_t a) { return is_rc(a) && vm_base[a + O(0x32B)] && vm_base[a + O(0x32C)]; }
