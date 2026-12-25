@@ -56,7 +56,7 @@
 - **Fix:** the copy is drawn from the picture's own buffer (`depth_copy_own`). One small pass a frame. Shown inside one race with `RSX_DEPTH_COPY_OWN=3` and `GT5P_AB=6f`: every frame with it on is right, every frame with it off shows the fault.
 - **`RSX_ZETA_IMPORT` (after gt5-recomp's `ld_zeta_import`, MIT) is not the cure here.** GT5 also uses the small picture of the depth as the puffs' depth buffer. Making it one works (all four sizes, in both target formats; `RSX_ZETA_IMPORT_LOG=1` lists them), but with it going on and off in the same race no difference was seen. Off by default.
 
-**2026-12-25, `feature/0.8.5`: the mouse in GT5's menus: the screen's frame rate, sliders, open lists, pages that stay put, hover selects. Seen on 01.04; the same code and checked addresses for 02.11.**
+**2026-12-25, `feature/0.8.5`: the mouse in GT5's menus: the screen's frame rate, sliders, open lists, pages that stay put, hover selects. Seen on 01.04 and 02.11.**
 
 - **Reports:** the arrow moved at about 30 FPS; the Traction Control popup did not take the mouse; the menu before a race opened the item under the arrow but showed another as chosen; Driving Options scrolled away while choosing.
 - **The arrow** was the title's own, drawn in the menus' picture. Windows draws it now (`GT5P_MOUSE_HW_CURSOR`, 1), in the same style and with the window's scale; the title's (rc `+0x2F0`, `+0x2F4`, `+0x2F8`) are left out while the page is drawn. The grey arrow left under a slider's bar is that slider's knob.
