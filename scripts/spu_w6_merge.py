@@ -36,12 +36,9 @@ TARGETS = (
     "b0167A280",  # 653M PGO
     # 02.11
     "b01599C80",  # W6 scene
-    "j18DE3719",  # 5.90B PGO (05A0->05B0 FMA loop)
     "b015F6780",  # 5.83B PGO
     "b015EFA00",  # 2.43B PGO
     "b017B6500",  # 1.28B PGO
-    # Shared (01.04 & 02.11)
-    "jFE031AF6",  # 1.88B/2.18B PGO
 )
 # Later additions. These keep the unmerged blocks next to the merged ones, and GT5P_SPU_MERGE chooses (1; 0 as
 # before; 3 follows a GT5P_AB test). Tested by scripts/test/spu_merge_fuzz.py.
@@ -52,8 +49,9 @@ TARGETS_SWITCHED = (
     # 02.11: the programs with the same blocks (three more than above: 01.04 has those in TARGETS)
     "b015E4480", "b014FBC00", "b015C3980", "b015C8780", "b015E9D80", "b01512080", "b014D6D00", "b015C4C00",
     "b01547B80", "b0156EB80", "b01538880", "b014BD280", "b014DD280",
-    # Shared (01.04 & 02.11)
-    "jD58063CD", "jEB79FDFC", "jF523F26F", "j5DA19516",
+    # Joined since before this list: jFE031AF6 (both versions, sound), j18DE3719 (02.11)
+    "jFE031AF6", "j18DE3719",
+    # Not the other sound programs: jD58063CD took 14.5 instead of 5.3 Mcycles a frame joined, jEB79FDFC 1.6 instead of 1.0
 )
 MARK = "/* spu_w6_merge */"
 FN_RE = re.compile(r"^void (gt5p_([A-Za-z0-9_]+)_spu_func_([0-9A-Fa-f]{8}))\(spu_context\* ctx\) \{\s*$")
@@ -509,12 +507,8 @@ def merge_file(path: Path, mode: str, max_blocks: int = 16, max_indeg: int = 4, 
                     if promoted_avx is not None:
                         avx2_count += 1
 
-        if promoted_sse is None:      # no loop with its registers in locals: joining gains nothing here, and every
-            if switched:              # way in costs a jump table
-                for m in members:
-                    del region_of[m]
-                continue
-            flat.update(members)      # as before with GT5P_SPU_MERGE_FLAT=1
+        if promoted_sse is None and not switched:   # no loop with its registers in locals: GT5P_SPU_MERGE_FLAT
+            flat.update(members)
         merged_count += 1
 
         if promoted_avx is not None:
@@ -556,7 +550,7 @@ def merge_file(path: Path, mode: str, max_blocks: int = 16, max_indeg: int = 4, 
             out.append("}\n")
         elif addr in flat:
             out.append(f"void {full_name}(spu_context* ctx) {{\n"
-                       f"        if (__builtin_expect(g_gt5p_spu_merge_flat, 0)) {{ ctx->pc = 0x{addr}u; __attribute__((musttail)) return {region_of[addr]}(ctx); }}\n")
+                       f"        if (__builtin_expect(g_gt5p_spu_merge_flat, 1)) {{ ctx->pc = 0x{addr}u; __attribute__((musttail)) return {region_of[addr]}(ctx); }}\n")
             out.extend(body)
             out.append("}\n")
         elif addr in region_of:
