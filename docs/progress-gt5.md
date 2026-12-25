@@ -11,9 +11,12 @@
 
   | List | Preparation | Slow pipelines, start to end | First 10 s | Over 25 ms | Over 50 ms |
   | --- | ---: | ---: | ---: | ---: | ---: |
-  | without | - | 1,505 (another run) | 45.1 FPS | 97 | 3 |
+  | none, no prediction | - | 338 | 45.1 FPS | 97 | 3 |
+  | none, prediction while loading | - | 1,505 | 46.7 FPS | 57 | 11 |
   | 25% and up (63,571) | 308 s | 527 | 49.3 FPS | 56 | 9 |
   | 10% and up (90,879) | 390 s | 124 | 52.6 FPS | 45 | 0 |
+
+  The count has what the prediction builds while the race loads, and that goes on into the race: the likely cause of the pictures over 50 ms. With the full list little is left for it.
 
 - **02.11 car list:** 0 of 6 more runs lost the graphics card (`b86r`: three with an empty shader folder at 1440p, DLSS Quality and ray tracing, three without ray tracing at 1080p; 2x forced in all but one). 0 of 15 with the earlier ones. The cause of the loss in 0.8.4 is still not found.
 

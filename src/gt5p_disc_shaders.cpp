@@ -1517,7 +1517,7 @@ bool disc_pairs_on()
 }
 void prepare_pairs(RacePredictor& pred, const char* update, uint64_t tag, uint32_t ident)
 {
-    constexpr int kLevels = 3;   /* down to states drawn by 10% of such pairs; without the third level a first race built 4 times as many slow ones */
+    constexpr int kLevels = 3;   /* down to states drawn by 10% of such pairs; without the third level a first race's load and start built 4 times as many slow ones */
     if (!disc_pairs_on() || g_disc_stop) return;
     ULARGE_INTEGER room;
     const char* dir = rsx_d3d12_backend_disc_cache_dir();
