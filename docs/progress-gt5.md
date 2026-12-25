@@ -1,7 +1,17 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
-**2026-12-25, `feature/ab-live`: a setting compared live inside one race, `GT5P_AB=8f`. Offline test passes; NOT RUN in the game yet.**
+**2026-12-25, `feature/ab-live`: a setting compared live inside one race, `GT5P_AB=8f`. Works in the game: about 0.6% from one race of 110 s.**
 
+- **In the game** (01.04 Monza, 20 cars, AI driver, 8 threads, 1080p, unlocked, no ray tracing, the visuals branch's build `b86d` with a fresh profile), each line one race, 95% ranges:
+
+| Switched | FPS | CPU cycles a picture | pairs |
+| --- | ---: | ---: | ---: |
+| nothing | -0.25% ±1.14 | +0.31% ±1.27 | 511 |
+| nothing | -0.34% ±0.63 | +0.34% ±0.56 | 521 |
+| `GT5P_SPU_PM_CHAIN=3` | +3.22% ±0.59 | -3.40% ±0.58 | 506 |
+| `GT5P_SPU_PM_CHAIN=3` | +2.81% ±0.56 | -2.98% ±0.50 | 524 |
+
+- The mirrored pair of races had said +2.0% ±1.2 for that switch, in an older build. Ranges after about 40 s: 1.1 to 1.4%, but 3.4% in the first race, whose first pairs were very uneven (cause not looked into).
 - **Why the seconds form needs two races:** its 3 s stretches fall on the same corners every time. Looking at one log only (each stretch against its two neighbours; `ak`, `ml`, `pm`, `rb`, `rl`), a race that starts with 1 gives a result about 3% higher than one that starts with 0. Only the mirrored pair cancels that.
 - **Shorter blocks:** in 14 recorded races without any switch, about 20 s each, a false difference (95%) of 2.8% with blocks of 2 pictures, 2.1% with 4, 1.9% with 8, 2.3% with 16, 3.5% with 30, 5.7% with 60. So a race of two minutes should reach about 0.8% (computed, not seen).
 - **`GT5P_AB=<pictures>f[,<left out>]`:** two blocks to a pair, one of each state in random order; the first 3 pictures of a block are left out, pairs with a stutter too, counted by state. `[ab] live:` prints FPS and CPU cycles with their ranges every 5 s; several races of one start add up.
