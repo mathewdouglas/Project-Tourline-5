@@ -31,6 +31,43 @@
 - **Checked live**, 02.11 and 01.04: used cars, a car page with the mouse moving during the fade, dealership grid, a maker's cars, dialogs, Options with sections, a slider and a list of choices; 1,448 fast moves over empty space (02.11); right clicks 60 to 700 ms after a move and during one (01.04, 8 of 8).
 - **The game's own:** on 01.04, Back on the maker grid and in the used car list only selects the My Home button, with a controller too. The arrows at the sides of a list do nothing when clicked.
 
+**2026-12-26, `feature/0.8.5-visuals`, for 0.8.6: `GT5P_W4_CULL_P3`, on: the cars' triangle cull runs natively at every picture size. 4% less CPU per frame on 01.04 and 2% on 02.11, at 1080p without an upscaler.**
+
+- **Found in a profile** (`pd1a`, 01.04, crowded Monza): the lifted cull loop (`0xAD30`, `0xAFC0` of `b0196FF40`) still cost about 12 of 269 million cycles a frame, although a native cull exists. `GT5P_W4_VM_STATS=1`: 362,664 of 381,026 batches declined, all for sample pattern 3. Pattern 3 was taken only while small triangles are kept (`GT5P_KEEP_SMALL_TRIS`), so only when the picture is finer than the game's own. With DLSS, FSR or a finer picture it was native already: **the gain is for pictures at the game's own size.**
+- **Cause of the old limit:** our bias for pattern 3 was 0.25. The game makes it at `0xAB00` as 0.5 plus the float `0xBE80BE80`, 0.24902. All other constants were right. The exact value is used now, also while small triangles are kept.
+- **Check, `GT5P_W4_CULL_CHECK=1`:** culls every batch natively on a copy of the local store and with the game's code on the real one, and compares the lists. Use with `GT5P_NATIVE_CULL=0`. The captures of the offline test are gone, so this is the test now:
+
+| | Batches | The same | Triangles |
+| --- | ---: | ---: | ---: |
+| 01.04, `GT5P_W4_VM_FMA=0` (`ck1`) | 2.19 million | all | 1,230 million |
+| 02.11, `GT5P_W4_VM_FMA=0` (`ck2`) | 1.71 million | all | 1,065 million |
+| 01.04, defaults (`ck3`) | 1.75 million | all | 993 million |
+
+  Six batches on 01.04 were declined and left to the game's code.
+- **Live comparison** (`GT5P_AB=8f`, `GT5P_W4_CULL_P3=3`, car 37, 1080p, no ray tracing, 8 threads, build `b88a`, 95% ranges):
+
+| | FPS | CPU cycles a frame | Pairs |
+| --- | ---: | ---: | ---: |
+| 01.04 (`cu1`) | +3.7% +- 0.7 | -4.4% +- 0.6 | 490 |
+| 02.11 (`cu2`) | +1.6% +- 0.6 | -2.0% +- 0.6 | 530 |
+| 01.04, all 12 threads (`cu3`) | +2.1% +- 0.9 | -5.0% +- 0.6 | 596 |
+
+  Why 02.11 gains less is not known.
+- **Tried and taken out: a larger table of remembered pixel shader programs** (`RSX_FPHASH_CACHE`, 4,096 places in pairs, not 256 single ones). `rsx_fp_code_identity_cached` costs 3.4 million cycles a frame in the same profile, much of it hashing whole programs again. Live: 01.04 FPS +0.1% +- 1.0, cycles -0.7% +- 0.9 (`fh1`, 491 pairs); 02.11 +0.8% +- 0.9, -0.8% +- 0.9 (`fh2`, 536). Neither run shows a gain by itself; both together would give about -0.7% +- 0.6 cycles, too little to carry the code. How often the old table misses was not counted, so that it overflows with a full grid is a guess.
+
+**2026-12-26, `feature/0.8.5-visuals`, for 0.8.6: `SPU_IRQ_LJ` measured, on: about 2% less CPU per frame on both versions. The "kernel time" of the lanes is mostly how Windows counts. The spots on the 512BB are the game's.**
+
+- **`SPU_IRQ_LJ`** (1; `0` as before; `3` for tests): the way back from an SPU interrupt no longer goes through Windows' exception tables. Offline (`scripts/test/irq_longjmp.py`): 2,731 and 49 cycles, same values. Live comparison inside one race (`GT5P_AB=8f`, crowded Monza, car 37, 1080p, no ray tracing, build `b87a` = `74483ef`, 95% ranges):
+
+| | FPS | CPU cycles a frame | Pairs |
+| --- | ---: | ---: | ---: |
+| 01.04, 8 threads (`lj1`) | +1.4% +- 0.8 | -2.1% +- 0.7 | 468 |
+| 02.11, 8 threads (`lj2`) | +1.7% +- 1.0 | -1.8% +- 0.9 | 511 |
+| 01.04, all 12 threads (`lj3`) | +1.1% +- 0.7 | -2.1% +- 0.5 | 607 |
+
+- **The lanes' kernel time (13 to 18%), explained:** the time inside the lane runs (`SPURS_LANE_CYC=1`, `cy1`: 3.7 to 4.0 CPU seconds a second in most windows) is about all the cycles Windows charges to the lane threads (9,470 million a second, 3.8 CPU seconds), so waking and waiting cost 2% at most. The kernel share is sampled at clock ticks: `9qstY` had 19% in one run and 1% in the next, and a program that only adds numbers is charged 12% while the game runs and 0 to 1% without it. Do not use the user and kernel columns of `GetThreadTimes` as a guide here; cycles are right.
+- **Darker spots on the strip above the 512BB's rear bumper:** in the game's own picture too, with `RSX_RT=0` (`ds2`, 01.04), and unchanged with reflections, corner shading, sun shadow or bounced light off (`ds1`). A shadow painted into the car under each lamp. Nothing to fix.
+
 **2026-12-26, v0.8.5 published. Built from `a6b53b6e`; release gate passed; scan accepted; GitHub's SHA-256 of the ZIP equals the built one.** 178,256,367 bytes, SHA-256 `cdc0465c4170a900fe0e18e0c2b27dca02e4351574c3ed552e53ed8fbd96410e`.
 
 - **Gate against 0.8.4** (3 runs a side, capped at 60): `monza_104` 59.57 and 59.63 FPS, `solo_tt_104` 59.95 and 59.94, `monza_211` 58.93 and 56.08. One 0.8.4 run at 50.5 makes up most of the last difference; the other pairs differ by under 1 FPS. The walker waits less for car geometry (`ws` 1.01 ms, 1.78 before, on 01.04) and works longer itself (8.95, 8.50).
@@ -59,6 +96,21 @@
 
 - **02.11 car list:** 0 of 6 more runs lost the graphics card (`b86r`: three with an empty shader folder at 1440p, DLSS Quality and ray tracing, three without ray tracing at 1080p; 2x forced in all but one). 0 of 15 with the earlier ones. The cause of the loss in 0.8.4 is still not found.
 
+**2026-12-25, `feature/0.8.5-visuals`, for 0.8.6: the job manager's interrupts cost about 18 Mcycles a frame, 8% of the CPU work. A cheaper way back is written (`SPU_IRQ_LJ`); measured on 2026-12-26, entry above.**
+
+- **Counted** (`SPU_IRQSTAT=1 SPU_OPHIST=10`, `b86r`, crowded Monza, car 37, 8 threads, 1080p, runs `oh1`, `oh2`). Both switches slow the handler down themselves (`SPU_IRQSTAT` turns off the fast indirect branches in it), so its cycles are an upper limit.
+
+| | 01.04 | 02.11 |
+| --- | ---: | ---: |
+| Interrupts a frame | about 860 | about 790 |
+| Cycles in the handler, each | 15,800 | 18,300 |
+| Cycles for the way back, each | 5,100 | 5,600 |
+
+- **What they are:** event 0x2, a list transfer that stalls and notifies; two for each job (its commands, then its data lists). The work in the handler is needed.
+- **The way back** is a `longjmp` over the handler's frames. Windows unwinds every frame through the exception tables. `SPU_IRQ_LJ` (1; `0` as before; `3` follows `GT5P_AB`) clears the frame in the jump buffer, which asks for a plain register restore. Test: `scripts/test/irq_longjmp.py`, not run yet.
+- **Other counts, 01.04, a frame:** 1,640 job programs loaded (13.7 MB, 2.6 Mcycles), 480 list transfers (2.5), 24,000 small reads of the scene program (3). Atomics 5 to 8 Mcycles, no single line stands out.
+- **Kernel time, checked and not explained yet:** Windows charges 13 to 18% of the lanes' time to the kernel (51 to 69% of one CPU). It is not the texture write watch: 630 pages a frame are written after a reset, 0.9 us each, and with `RSX_TEX_WRITE_WATCH=0` the lanes still have 51%. It is not page faults either (600 a second; first writes after a reset do not count there). Next: `SPURS_LANE_CYC=1` against the thread totals.
+
 **2026-12-25, `feature/0.8.5-visuals`: two savings in the SPU runtime, measured: `SPU_SMC_RUNS` about +1%, kept; `SPU_LABEL_WAIT` no gain, off.**
 
 | `GT5P_AB=8f`, 01.04 `b86r`, crowded Monza, car 37, 1080p | FPS | Cycles a frame |
@@ -72,7 +124,7 @@
 - **`SPU_LABEL_WAIT`** (0 since the measurement; `1` on; `2` logs; `3` follows `GT5P_AB`): the lane watches the label itself for about 4 us and then sleeps until it is written (`src/gt5p_label_wait.cpp`; hook at `0x4600` of `b0196FF40` and `b017BD780`, whose code is the same). First log: up to 157 waits a second, 0.56 ms each, but only in some stretches of a race.
 - **`SPU_SMC_RUNS`** (1; `0`; `3`): the job manager writes itself 76 saves and 76 restores and runs them at every interrupt. They were decoded one by one each time (2.8 Mcycles a frame). A run is now decoded once and repeated while its bytes are the same. Offline (`scripts/test/smc_runs.py`): 29,000 random runs, also ones that store into themselves, same registers and local store.
 
-**2026-12-25, `feature/0.8.5-visuals`: dealerships with ray tracing: moving light, pale paint and dark patches. And rainbow stripes on cars, which have nothing to do with ray tracing. Seen fixed on 02.11 (`b86r`) and, all but the corner shading, on 01.04 (`b86q`).**
+**2026-12-25, `feature/0.8.5-visuals`: dealerships with ray tracing: moving light, pale paint and dark patches. And rainbow stripes on cars, which have nothing to do with ray tracing. Seen fixed on 02.11 (`b86r`) and on 01.04 (`47e76e4`, nine pictures; faint darker spots left on the red strip above the rear bumper).**
 
 - **The report (02.11, Ferrari 512BB '76, 4K, shadows at 4x):** dark patches on the white backdrop, rainbow stripes on the rear panel, very pale paint with a dark red patch.
 - **Moving light:** the large view's car draws carry c466 in the turning car's own space, on 34 to 42 of 665 draws. `RSX_RT_SUN_VOTE` takes a direction from 5% of the draws on, so it overrode the light that the programs name. In a room the vote counts only when no program told its light (`RSX_RT_SUN_VOTE=1`: as before; `=0`: no vote).
@@ -84,6 +136,7 @@
 
 **2026-12-25, `feature/0.8.5-visuals`: the reflection faces are drawn at the game's size outside races, with and without ray tracing (`RSX_REFLECTION_MENUS=1`: at the chosen size, as before). The cause of the lost graphics card in the 02.11 car list is still open.**
 
+- **Again on `b86r` (`9ea3738`), the same evening: 0 of 6 lost.** Empty shader folder, ray tracing, 1440p: two with 2x forced, one with the default. No ray tracing, 1080p, 8 threads, 2x forced, scrolled to car 37 and into the race: three. Cause NOT found; the game's size in menus stays as the way round it.
 - **Tried to bring it back** (`gt5_211_b86p`, 1440p, DLSS Quality, ray tracing, 2x forced, warm shaders): 0 of 6 runs lost, three of them with `RSX_RT_RETIRE_FRAMES=0`. In 0.8.4 it was most runs. What differs is not known. A run with an empty shader folder is due: the earlier runs that were lost needed the interpreter shaders.
 
 **2026-12-25, `feature/0.8.5-visuals`: with a field of modern cars 01.04 is as heavy as 02.11 looked; most of 02.11's extra cost is the cars. This branch is about 10% faster than 0.8.4 there (one run each). And: the 02.11 car list can lose the graphics card WITHOUT ray tracing too.**

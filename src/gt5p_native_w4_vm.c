@@ -1403,6 +1403,10 @@ static int w4_tri_cull_on(void) {
     return on;
 }
 
+static void w4_lifted_25(spu_context* ctx, uint32_t w4_ctx, uint32_t pc) { w4_call_lifted(ctx, w4_ctx, pc, W4_SPU_FN(00007B08)); }
+int gt5p_w4_cull_check_on(void);   /* gt5p_native_w4_geom.c */
+void gt5p_w4_cull_check(spu_context* ctx, uint32_t base, uint32_t pc, void (*lifted)(spu_context*, uint32_t, uint32_t));
+
 /* Entry hook for b0196FF40 func_00005340(w4_ctx).
  * Returns 1 if handled natively, 0 to fall back untouched to lifted 0x05340. */
 int gt5p_native_w4_vm(spu_context* ctx) {
@@ -1504,6 +1508,7 @@ int gt5p_native_w4_vm(spu_context* ctx) {
             break;
         case 0x25:
             if (!w4_tri_cull_on()) break;
+            if (__builtin_expect(gt5p_w4_cull_check_on(), 0)) { gt5p_w4_cull_check(ctx, w4_ctx, pc, w4_lifted_25); break; }
             if (gt5p_w4_op_25_cull(ctx, w4_ctx)) { if (st) _InterlockedIncrement64(&s_op_nat_hit[0x25]); }
             /* What our own cull does not know would run the game's, which drops the small
              * triangles: leave the step out, as above. */

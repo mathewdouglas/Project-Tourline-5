@@ -10,6 +10,8 @@ versions follow [SemVer](https://semver.org/).
   - **The game no longer gets stuck after going back from a car.** With the arrow over an empty part of the page nothing was selected any more, which cannot happen with a controller. Going back then closed the whole dealer instead of the page, and My Home took no input. The last item stays selected now, and clicks between two pages no longer land on the page that is closing. Rollback: `GT5P_MOUSE_KEEP_FOCUS=0`.
   - **Lists scroll under the mouse.** In the dealerships, the used car list, a maker's row of cars and the game's Options, what you point at is selected and the list stays where it is; the wheel moves the list. In Options, a click on a section opens it, and the wheel goes on to the next section at the end of a row. Rollback: `GT5P_MOUSE_LIST_VIEW=0`.
   - A right click goes back wherever the arrow is, and the page behind a message no longer reacts to the mouse.
+- **A little less processor work in races (`01.04` and `2.11`):** the PS3 extra processors' work resumes faster after an interruption, about 2% less processor time per frame. Rollback: `SPU_IRQ_LJ=0`.
+- **Faster car geometry when the picture has the game's own size (`01.04` and `2.11`):** at 1080p without DLSS or FSR, sorting out the cars' hidden triangles still ran the slow way. About 4% less processor time per frame on `01.04` and 2% on `2.11` in a full race; the picture is the same. Rollback: `GT5P_W4_CULL_P3=0`.
 
 ## [0.8.5] - 2026-12-26
 
