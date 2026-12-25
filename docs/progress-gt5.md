@@ -1,5 +1,11 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-25, `feature/0.8.5`: both branches merged (`1508b1d`) and run with ray tracing on both versions. No errors, no loss of speed.**
+
+- **One race each on 01.04 and 02.11** (1440p, DLSS Quality, `RSX_RT=5`): pictures looked at, no graphics error, no freeze. 02.11 logs a stall of 3 s after 478 pictures, as the build before the merge did; not looked into.
+- **Speed, 01.04 Monza, same settings, AI driver, builds without PGO, one warm-up and three alternating races:** before the merge 44.3, 41.2, 43.6 (mean 43.1) FPS; merged 44.3, 45.5, 44.5 (44.8); merged with `RSX_PART_TEX=0` and `RSX_RT_SUN_CRISP=0` 44.1, 44.9, 44.8 (44.6). Slowest 1% of frames 43, 42 and 45 ms. Level.
+- **The first single run looked 15% slower.** It was the first after the NVIDIA DXCache had been deleted (64 slow pipelines against 24). After that a warm-up race per exe is needed.
+
 **2026-12-25, v0.8.4 published.** Tag `v0.8.4` = `e430043d`, `main` moved up to `feature/0.8.4`. GitHub's SHA-256 of the ZIP equals the built one. The user accepted the scan with the new Microsoft label on `tourline5.exe` (entry below); a second analysis did not finish. The file is to be submitted to Microsoft as a false positive.
 
 **2026-12-25, v0.8.4 is built again, with two fixes: the 2.11 car list with ray tracing, and a rare freeze. The build from `118ba13c` was not published.**
