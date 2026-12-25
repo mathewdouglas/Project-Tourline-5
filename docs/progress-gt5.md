@@ -125,6 +125,50 @@
 - **The view before a race still shows the pattern (75), at 100% too, and that is not this fault:** the game's depth of field reads a 1280x540 copy of the scene (`0x02EC0000`, programs `0xFFFFD41` and `0x581BA41`). Only what is out of focus comes from it; the rest is sharp. Drawing that copy larger is possible later.
 - **For tests:** `RSX_RT_DRAWLOG` takes two frames; `PS3_CLOCK_LOG=<s>` lists which code reads the guest's clocks.
 
+**2026-12-25, `feature/0.8.5`: preparing a race's pipelines while it loads does not help a slow driver; all pairs of the disc are now built once before the start (`GT5P_DISC_PAIRS`). Offline test passes, it builds; NOT RUN in the game yet.**
+
+- **`RSX_PSO_PROBE` works in the game:** 0.1 ms on the RTX 4060 (16 ms for the whole check), 60.5 ms with `RSX_PSO_TEST_MS=60`, and the prediction then runs in a player's first race.
+- **But the race was no better** (01.04 `0/6`, only the disc pass done, 60 ms a pipeline, one run a side). First 10 s with and without: 46.7 and 45.1 FPS, 11 and 3 pictures over 50 ms, 531 and 540 new pipelines. From 20 s on it was 2 to 5 FPS slower.
+- **Why:** the race's files are opened 14 s into loading, 11 s before the start. In that time 424 of the 1,074 pairs' pipelines were built, and only 145 of all 459 built while loading were among the 455 the race built without the prediction. The rest went on during the race, over 800 more. This also holds for 0.8.4 on #120's card; the 20 December estimate (2,000 to 3,500 pipelines a race) said so already.
+- **`GT5P_DISC_PAIRS`** (unset: on where the driver is slow; `0` never, `1` always): after the shader pass every shader pair of the disc is built once in its likely states (10% and up, likeliest first), and only the driver's file is kept. Stage 6 of the preparation page; Enter stops it and the next start goes on. Once per setup, card and driver. The list is `disc-pairs*-v1.bin`; older installs read the disc once more for it (12 s here).
+- **Test:** `scripts/test/disc_pairs.py`.
+
+**2026-12-25, `feature/0.8.5`: #120's logs of 0.8.2 and 0.8.4: the race prediction never got to help the player. Slow drivers are now recognised at the first start (`RSX_PSO_PROBE`). Offline test passes; NOT RUN in the game yet.**
+
+- **Logs** (RX 570, FSR Native AA, 30 FPS cap): a new pipeline takes 50 to 270 ms. The one race load of the 0.8.4 log drew 1,018 pipelines, 436 of them new: 91 to 149 of 151 pictures per 5 s in the first lap, then full speed. A 0.8.2 race with 20 new ones of 1,013 never fell under 142, although about 800 were built from driver files in the race (known, but outside the race set of 4,096, which here holds only the last 5 or 6 races).
+- **Why the prediction of 0.8.4 was off:** it is decided at the start of the game from the last finished race, so the first session always goes without. The log is from that session. `F1 > Prepare race pipelines` is another switch (`RSX_RACE_PREWARM`), which the player had on.
+- **`RSX_PSO_PROBE`** (1; `0` as before): a card and driver without an answer are asked once before the game starts. Up to 12 pixel shaders from the bundle are built twice, with other blend, depth and target settings the second time; the middle one of the second times counts, 8 ms or more is slow. The answer goes in `pso-speed-v1.txt`; a race's own times replace it.
+- **Test:** `scripts/test/race_predict.py`.
+- **A new player's first races here** (RTX 4060, only the disc pass done, 1080p, 75 s): the first visit built 893 (`0/6`) and 471 (`1/3`) new pipelines in the race, the second 62 and 39. No picture took more than 50 ms after the first ten seconds on either visit except one of 54 ms on a second visit, and the second visits were not faster. With a driver that takes 1 ms, new pipelines are no longer what a first race suffers from.
+
+**2026-12-25, `feature/0.8.5`: a break from playing cost a player their learned pipelines; changing the upscaler mode built every pipeline again. Offline tests pass.**
+
+- **The clean-up at the start (`pso_recipe_maintain`)** deletes records unused for 14 days, counted back from the newest record, "so a break from playing deletes nothing". It did: after a longer break the first session writes a new record, and the next start deletes all that this one session had not used, with their shaders, and empties both preload lists. Now the days the game was started on count (`play-days-v1.txt` beside the records). `RSX_PSO_RECIPE_PLAY_DAYS=0`: as before.
+- **The 3 s stall of 02.11 after 478 pictures** ends as the line `14504 pruned, 7189 bytecode pruned` is printed; the test cache is a copy with old records, so each run deletes them again. Cause likely, not proven. One start now spends 250 ms on it at most (`RSX_PSO_PRUNE_BUDGET_MS`; `0`: no limit). **For tests:** such 02.11 runs start with empty preload lists; use a cache played in lately or `RSX_PSO_RECIPE_KEEP_DAYS=0`.
+- **`RSX_MODES_SHARE`** (1; `0` as before): the upscaler mode's LOD bias was still written into the root signature's static samplers. Nothing reads those since the banks of `RSX_LIVE_MIP_BIAS`, but they are part of every pipeline, so a start in another mode built all again. Now they have no bias, as without an upscaler. The fast lookup table is no longer dropped when `RSX_AA` or `RSX_UPSCALER` changes. Who uses Quality to Ultra Performance builds the pipelines once more; no change without an upscaler or with Native AA.
+- **`GT5P_DISC_SETUPS`** (1; `0` as before): the shader pass's marker names every setup finished on this graphics driver, so going back to one needs no new pass (28 s with everything cached).
+- **In the game (01.04, empty cache):** the first preparation takes 11.3 minutes (794 MB), the one for upscaling 9.2 more (1,377 MB in all). Then Quality to Balanced needs no pass, and going back to no upscaling 2 s (`these settings were prepared before`). The upscaling set is not prepared for everybody: it would double the first start. The 02.11 stall is not checked yet.
+- **Tests:** `scripts/test/recipe_prune.py`, `scripts/test/disc_setups.py`; `race_prewarm.py` and `gpu_stamp.py` still pass.
+- **Corrects an old "Open":** saves have been all or nothing since 0.8.4 (`PS3_SAVEDATA_ATOMIC`).
+
+**2026-12-25, `feature/0.8.5`: both branches merged (`1508b1d`) and run with ray tracing on both versions. No errors, no loss of speed.**
+
+- **One race each on 01.04 and 02.11** (1440p, DLSS Quality, `RSX_RT=5`): pictures looked at, no graphics error, no freeze. 02.11 logs a stall of 3 s after 478 pictures, as the build before the merge did; not looked into.
+- **Speed, 01.04 Monza, same settings, AI driver, builds without PGO, one warm-up and three alternating races:** before the merge 44.3, 41.2, 43.6 (mean 43.1) FPS; merged 44.3, 45.5, 44.5 (44.8); merged with `RSX_PART_TEX=0` and `RSX_RT_SUN_CRISP=0` 44.1, 44.9, 44.8 (44.6). Slowest 1% of frames 43, 42 and 45 ms. Level.
+- **The first single run looked 15% slower.** It was the first after the NVIDIA DXCache had been deleted (64 slow pipelines against 24). After that a warm-up race per exe is needed.
+
+**2026-12-25, v0.8.4 published.** Tag `v0.8.4` = `e430043d`, `main` moved up to `feature/0.8.4`. GitHub's SHA-256 of the ZIP equals the built one. The user accepted the scan with the new Microsoft label on `tourline5.exe` (entry below); a second analysis did not finish. The file is to be submitted to Microsoft as a false positive.
+
+**2026-12-25, v0.8.4 is built again, with two fixes: the 2.11 car list with ray tracing, and a rare freeze. The build from `118ba13c` was not published.**
+
+- **Why:** the 2.11 car list lost the graphics card (`DXGI_ERROR_DEVICE_HUNG`) in most runs at 1440p with ray tracing, in 0.8.3 too. It needs the reflection faces at 2x. The cause is not found. `RSX_REFLECTION_SCALE` unset is now 1 with ray tracing on: 0 of 8 runs lost at the game's size, 3 of 4 with 2x forced on the same exe (test builds of `feature/0.8.5`, where the full table is).
+- **The rare freeze** (`patches/incremental/walker-half-written-block.patch`, `SPU_PUT_HEAD_LAST`, `GCM_STUCK_BAD_BRANCH`): a command block is released with its head written last, and the walker waits at a half-written jump. `scripts/test/spu_put_head_last.py` passes on this runtime. In the game its path was seen; too few runs to prove a freeze this rare gone.
+- Nothing else of `feature/0.8.5` is in it.
+- **Built from `e430043d`:** ZIP 177,797,575 bytes, SHA-256 `d6f6a953ac9bbb4a66f517aba321f257ccc9e2aab74be129466c5edec36e60a5`. Release gate PASS, Defender: nothing.
+- **Car list on the finished `gt5_211.exe`** (1440p, DLSS Quality, ray tracing 5): 0 of 4 runs lost the card.
+- **Speed, three runs a side against 0.8.3, average:** 01.04 Monza 59.7 against 59.3 FPS, solo 59.9 on both, 02.11 Monza 57.9 (55.9 to 59.5) against 55.8 (54.3 to 58.2). Capped at 60 and within the spread, so level.
+- **VirusTotal:** Webroot on the ZIP and both engines, as in `118ba13c`. `tourline5.exe`, whose source is the same as there: Bkav with another number (`W32.Malware.3496246`) and, **new, `Microsoft=Trojan:Win32/Wacatac.B!ml`**, which 0.8.2's launcher had too. Asked the user before accepting.
+
 **2026-12-25, `feature/0.8.5`: the 2.11 car list loses the graphics card at 1440p with ray tracing. It needs the reflection faces at 2x (the default since 0.8.3); automatic is now the game's size while ray tracing is on. The cause itself is NOT found.**
 
 - **Seen:** `DXGI_ERROR_DEVICE_HUNG`, no page fault, about 3 s after the 2.11 car list opens. 2560x1440, DLSS Quality, `RSX_RT=5`, `RSX_RT_QUALITY=2`, RTX 4060, driver 610.88. 0.8.3 and 0.8.4 have it; 0.8.1 passed its one run; 0.8.2 was not run (its test exe was broken). At 720p it was never seen.
@@ -150,6 +194,7 @@
 - **Two shadow buffers for one surface:** the texture tables thread and the replay could each make it. Looked up again after the wait.
 - **New logs:** `RSX_DRED=1` names the pipeline, its age, the units and the draws per target around the draw the graphics card stopped at; `D3D12_IQ=1` shows up to 24 texts per message; `RSX_GF_BOUNDS=<hex program>` checks the vertices a program's draws read.
 - **Not a good test:** GPU-based validation (`D3D12_DBG=2`) is too slow to reach the car list.
+
 **2026-12-25, `feature/0.8.5-visuals`: #130 again: with a Screen Size below 100% a race still had only 1280 columns. Cause proven, fixed and seen at 4K (01.04). Corrects "one program" and "DLSS did not run there" in the entries of 0.8.3.**
 
 - **The report:** still not sharp in 0.8.3, in the cockpit, chase and bumper views. All of the reporter's pictures have a thin black border: the game's picture is 3800x2138 of 3840x2160, which is the game's own Screen Size at 99%. Ours were all taken at 100%. Neither the view, the windscreen nor MSAA matters.
