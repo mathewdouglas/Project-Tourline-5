@@ -19,6 +19,9 @@
   - **Section 9:** Full ray-tracing GPU performance audit (`RT-01`–`RT-07` across `rsx_rt_dxr.h` and `rsx_rt_split.h`)
   - **Section 10:** Audio CPU (`AUDIO-01`–`AUDIO-03`) & loading-time (`LOAD-01`–`LOAD-04`) audit
   - **Section 11:** Implementation blueprint for `PERF-01` (Native WWS Job Manager Tier A & Tier B across `01.04` and `02.11`)
+  - **Section 12:** Complete `01.04` vs. `02.11` feature & fix parity audit (`PARITY-01`–`PARITY-09`)
+  - **Section 13:** Additional bugs, races, & build/release reliability issues (`BUG-10`–`BUG-18`)
+  - **Section 14:** High-impact & interesting changes worth making (`IDEA-01`–`IDEA-07`)
 
 ---
 
@@ -754,15 +757,15 @@ These ideas were investigated in the code and **dropped** so future threads do n
 | --- | --- | --- | --- | --- |
 | Root & Config | Full | `AGENTS.md`, `ROADMAP.md`, `CMakeLists.txt`, `config/targets.json` | — | `CHANGELOG.md`, `config/pt5-player.json`, `config/extra_seeds_*.json` |
 | `docs/` | Sampled | `spu-codegen.md`, `dma-fastpaths.md`, `scene-pipeline.md` | `progress-gt5.md` (L1–850, L1150–1350 + targeted greps), full dir listing (73 docs) | Historical release notes, older Prologue docs, feature plans |
-| `src/` | Broad + Full Audit | `main.cpp`, `gt5p_present.cpp`, `gt5p_native_scene.c`, `gt5p_ppu_native.cpp`, `gt5p_spin.cpp`, `gt5p_syncwait.cpp`, `gt5p_car_gate.cpp`, `gt5p_early_geometry.cpp`, `gt5p_audio_native.cpp`, `gt5p_spu_audio_math.h`, `gt5p_native_mixer.c`, `gt5p_native_eq.c`, `gt5p_spu_native.c`, `gt5p_native_w4_pack.c`, `gt5p_rt_save.cpp`, `gt5p_done_watch.cpp` | `gt5p_native_w4_vm.c` (L1–500), `gt5p_native_cull.c` (L1–400), `gt5p_native_eiger.c` (L1–350), `gt5p_guest_timing.cpp` (L1–250), `gt5p_disc_shaders.cpp` (L1–900), `gt5p_lod.cpp` (L1–220), `gt5p_bbcount.cpp` (L1–100), `gt5p_chainrec.cpp` (L1–100); automated `CMakeLists.txt` + xref audit of **all** `src/` files | `gt5p_settings.cpp`, `gt5p_settings_ui.cpp`, `gt5p_mouse.cpp`, `gt5p_glyphs.cpp`, `gt5p_achievements.cpp`, `gt5p_fpshud.cpp`, `pt5_upscale_*.cpp`, `gt5p_garage_repair.cpp`, `gt5p_debug_export.cpp` |
-| `launcher/` | Sampled | — | `launcher.cpp` (L1–250) + full dir & line-count inventory | `mods.h`, `save_backups.h`, `crash_report.h`, `disc_check.h`, `storage*.h`, `update_check.h` |
-| `scripts/` | Broad | `ppu_opt.py`, `spu_pm_chain.py`, `release/clean_build.py`, `release/release.py` | `spu_w6_merge.py` (L1–300); full inventory of `scripts/`, `scripts/diag/` (132), `scripts/test/` (308), `scripts/release/`, `scripts/pgo/` | Individual diag/test scripts beyond targeted checks |
-| `patches/` | Audited | `experiments/texture-state/README.md` | Full file & size inventory of `patches/incremental/` (32), `patches/experiments/` (6 dirs), `ps3recomp-5244db9-local.patch` | Raw patch diffs (inspected live in `rtclean` instead) |
+| `src/` | Full / Deep Audit | `main.cpp`, `gt5p_present.cpp`, `gt5p_native_scene.c`, `gt5p_ppu_native.cpp`, `gt5p_spin.cpp`, `gt5p_syncwait.cpp`, `gt5p_car_gate.cpp`, `gt5p_early_geometry.cpp`, `gt5p_audio_native.cpp`, `gt5p_spu_audio_math.h`, `gt5p_native_mixer.c`, `gt5p_native_eq.c`, `gt5p_spu_native.c`, `gt5p_native_w4_pack.c`, `gt5p_rt_save.cpp`, `gt5p_done_watch.cpp`, `gt5p_script_error.cpp`, `gt5p_uifix.cpp`, `gt5p_guest_eh.cpp`, `gt5p_patches.cpp`, `gt5p_controls.cpp`, `gt5p_cockpit_fov.cpp`, `gt5p_ai_driver.cpp`, `gt5p_cardata.cpp`, `gt5p_garage_repair.cpp`, `gt5p_guest_timing.cpp`, `pt5_upscale_fsr.cpp` | `gt5p_native_w4_vm.c` (L1–500), `gt5p_native_cull.c` (L1–400), `gt5p_native_eiger.c` (L1–350), `gt5p_free_look.cpp` (L1–260), `gt5p_achievements.cpp` (L1–250), `pt5_upscale_dlss.cpp` (L1–550), `gt5p_disc_shaders.cpp` (L1–900), `gt5p_lod.cpp` (L1–220), `gt5p_settings_ui.cpp` (L1220–1250, 2555–2790, 3075–3135), `gt5p_bbcount.cpp` (L1–100), `gt5p_chainrec.cpp` (L1–100); full `CMakeLists.txt` + `VirtualQuery` + `v104`/`v211` parity audit across **all** `src/` files | `gt5p_settings.cpp`, `gt5p_mouse.cpp` (targeted greps only), `gt5p_glyphs.cpp`, `gt5p_fpshud.cpp`, `gt5p_debug_export.cpp` |
+| `launcher/` | Broad + Security/Parity Audit | `mods.h` (L1–400), `save_backups.h`, `update_check.h`, `storage.h`, `disc_0400.h` | `launcher.cpp` (L1–500), `crash_report.h` (L1–350) + full file inventory | `disc_check.h`, `storage_link.h`, `start_status.h`, `volmap.h` |
+| `scripts/` | Broad + Full `--check` Audit | `ppu_opt.py`, `spu_pm_chain.py`, `spin_patch.py`, `ppu_native_patch.py`, `spu_native_patch.py`, `guest_eh_patch.py`, `script_error_patch.py`, `release/clean_build.py`, `release/release.py` | `rpcs3_patches.py` (L1–200), `spu_w6_merge.py` (L1–300), `test/garage_repair.py` (L1–80); automated `--check` exit-code audit of **all 12** post-lift scripts + full inventory | Individual diag/test scripts beyond targeted checks |
+| `patches/` | Audited | `experiments/texture-state/README.md`, `config/patches_bcus98114_v104.json`, `config/patches_bcus98114_v211.json` | Full file & size inventory of `patches/incremental/` (32), `patches/experiments/` (6 dirs), `ps3recomp-5244db9-local.patch` | Raw patch diffs (inspected live in `rtclean` instead) |
 | `rtclean/runtime/spu/` | Full | `spu_coherency.{h,c}`, `spu_drain.c`, `spu_wrch_inline.h`, `spu_context.h`, `spu_dma.h`, `spu_channels.c`, `spu_codegen_helpers.h`, `spu_helpers.h` | `spurs_policy.c` (L1–600) | — |
 | `rtclean/libs/spurs/` | Full / Broad | `spurs_pm.c` | `cellSpurs.c` (L1–600, 900–1500, 2100–2700 + function index) | — |
 | `rtclean/runtime/ppu/` & `syscalls/` & `memory/` | Full / Broad | `ppu_fast.h`, `ppu_fast_abi.h`, `ppu_vm_inline.h`, `ppu_ops.h`, `ppu_hle.cpp`, `sys_cond.c`, `syncwait.h`, `vm_pages.h`, `milestone.c`, `include/ps3emu/{milestone,getenv_cache}.h` | `ppu_sysprx.cpp` (L1–1150), `ppu_loader.cpp` (L820–1060, 2750–2920, 3530–3700), `sys_event.c` (L1–800), `sys_ppu_thread.c` (L1–800), `sys_mutex.c` (L1–350), `sys_timer.c` (L1–350), `vm.h` (L1–200) | Rare syscalls (`sys_spu.c`, `sys_memory.c`, `sys_net.c`) |
-| `rtclean/libs/video/` | Deep + RT Full | `rsx_rt_dxr.h` (L1–4049), `rsx_rt_split.h` (L1–180), `rsx_async_prep.h`, `rsx_ix_fast.h`, `gcm_2d_fast.h`, `rsx_target_scale.h`, `rsx_part_tex.h`, `rsx_mem_watch.h`, `rsx_write_watch.h`, `rsx_vp_interp_backend.inc` | `rsx_d3d12_backend.c` (full 1,408-symbol index + ~7,500 lines across init/buffers/shaders/DXC/textures/SRV/fpcb/rtcube/self-read/predraw/replay/CopyTextureRegion/lrb/rb/vgpu_finish/DLSS/SMAA), `rsx_fp_interp_backend.inc` (L1–470, 800–1050, 1550–2040), `rsx_fp_interp.h` (L1–400), `rsx_fp_decompiler.c` (L1400–1608), `rsx_commands.c` (L1–350), `cellGcmSys.c` (L2800–3120), `rsx_rt_mesh.h` (L1–250, 500–912), `rsx_rt_stage1.h` (L880–920), `rsx_rt_alpha.h` (L415–470) | `rsx_vp_decompiler.c`, `rsx_live_draw.c` (verified unused), `rsx_vulkan_backend.c` (Linux-only), `rsx_draw_engine.c` (macOS-only), `rsx_texture_layout.c` |
-| `rtclean/libs/{audio,fs,input,system}/` | Full / Broad | `cellFs.c` (L1–1739), `volmap.h`, `volmap.c`, `cellAudio.c` (L1–1050) | `cellPad.c` (L1–150), `cellSaveData.c` (targeted write-path audit), `rtclean/CMakeLists.txt` (L1–350), `libs/codec/` inventory | `libs/codec/` bodies, `libs/network/`, `libs/font/`, `libs/misc/` |
+| `rtclean/libs/video/` | Deep + RT Full | `rsx_rt_dxr.h` (L1–4049), `rsx_rt_split.h` (L1–180), `rsx_async_prep.h`, `rsx_ix_fast.h`, `gcm_2d_fast.h`, `rsx_target_scale.h`, `rsx_part_tex.h`, `rsx_mem_watch.h`, `rsx_write_watch.h`, `rsx_vp_interp_backend.inc` | `rsx_d3d12_backend.c` (full 1,408-symbol index + ~7,500 lines), `rsx_fp_interp_backend.inc` (L1–470, 800–1050, 1550–2040), `rsx_fp_interp.h` (L1–400), `rsx_fp_decompiler.c` (L1400–1608), `rsx_commands.c` (L1–350), `cellGcmSys.c` (L2800–3120), `rsx_rt_mesh.h` (L1–300, 500–912), `rsx_rt_stage1.h` (L1–250, 880–920), `rsx_rt_alpha.h` (L1–250, 415–470) | `rsx_vp_decompiler.c`, `rsx_live_draw.c` (verified unused), `rsx_vulkan_backend.c` (Linux-only), `rsx_draw_engine.c` (macOS-only), `rsx_texture_layout.c` |
+| `rtclean/libs/{audio,fs,input,system,codec}/` | Full / Broad | `cellFs.c` (L1–1739), `volmap.h`, `volmap.c`, `cellAudio.c` (L1–1050), `codec_ffmpeg.c` | `pad_haptics.c` (L1–250), `cellPad.c` (L1–150 + lock/thread grep), `cellSaveData.c` (write/commit audit), `rtclean/CMakeLists.txt` (L1–350), `libs/codec/` & `libs/system/` inventories | `libs/codec/cell*.c` wrappers, `libs/network/`, `libs/font/`, `libs/misc/` |
 | `rtclean/tools/` & `generated/` | Sampled | — | `ppu_lifter.py` (FP helpers), `generated/ppu_recomp_000..010.cpp` (preamble + full FP site count across all 11 chunks), `generated/spu_lifted/{wwsjob,b0173BF00}/spu_recomp.c` (full 204-function control/channel map of `wwsjob`) | Full lifted game code (intentionally sampled only) |
 
 ---
@@ -1107,3 +1110,123 @@ We read **all 4,049 lines** of `rtclean/libs/video/rsx_rt_dxr.h` and **all 180 l
    - **Stage 1 (1–2 days):** Ship **Tier A** (`SPU_WWS_IRQ_NATIVE=1`). Validate bit-exactness on `w6_replay.py` (10/10 fixtures, 0 mismatches), then measure on Monza via `GT5P_AB=8f` with `SPU_WWS_IRQ_NATIVE=3`. Falsified if `<1.5%` cycle reduction.
    - **Stage 2 (3–5 days):** Implement **Tier B** (`GT5P_NATIVE_WWSJOB=1`) with an offline shadow-diff harness (capture a full workload run of W4, W5, W6, and W0/W1; verify identical job-execution order, identical output DMA bytes, and identical dependency-counter transitions against lifted `wwsjob`).
    - **Stage 3 (1 day):** Enable `GT5P_NATIVE_WWSJOB=1` in live game (`01.04` and `02.11`), test Monza + Eiger rain + Arcade car list (verifying zero `SPU_SN_DEFER` hangs!), and A/B measure via `GT5P_AB=8f`. Falsified if `<8%` total CPU cycle reduction.
+
+---
+
+## 12. Complete `01.04` vs. `02.11` Feature & Fix Parity Audit
+
+A key project goal is **full feature and fix parity** between `BCUS98114-v104` (`gt5.exe`) and `BCUS98114-v211` (`gt5_211.exe`). We diffed **every key** in `config/targets.json`, every entry in `config/patches_bcus98114_v104.json` vs. `config/patches_bcus98114_v211.json`, every target-gated define in `CMakeLists.txt`, and every `#if` / target-name check across `src/`, `scripts/`, and `launcher/`.
+
+### 12.1 Verified Parity Summary Table
+
+| Feature / Fix | `01.04` (`v104`) | `02.11` (`v211`) | Status / Action Needed |
+| --- | --- | --- | --- |
+| Core gameplay features (`car_data`, `ai_driver_fns`, `controls_*`, `cockpit_*`, `free_look_*`, `motion_blur_fn`, `defocus_fn`, `chase_cam_bss`, `throttle_linearity`, `unlock_event_rules`, `guest_timing` 15/15, `car_gate`, `mouse_*`, `lod`, `rt_save`, `disc_shaders`) | Present | Present | **At parity (VERIFIED)** |
+| Core SPU native kernels (`native_w4_vm`, `native_cull`, `native_eiger`, `native_scene`, `rain_a220`, `spu_clear_words`, `audio_native_hooks` mixer+EQ) | Present | Present | **At parity (VERIFIED)** |
+| `ui_mask_sites` (ultrawide text clip/fade) | 2 entries (`0x00A5D384`, `0x00A5D394`) | 1 entry (`0x008F53B8`) | **At parity (VERIFIED)** — `01.04` has two entry points into the same function (`progress-gt5.md:9652-9661`). |
+| `usleep_sync_lr` (`gt5p_syncwait.cpp`) | Absent | `0x00B95280` | **Intentional asymmetry (VERIFIED)** — `01.04` `func_00D15F80` calls `func_00D1B930` (already in `spin_waits`), NOT `sys_timer_usleep(100)`. |
+| **`PARITY-01`: 5 extra RPCS3/env patches** (`Disable Dithering`, `Bloom & Lens Flares in All Cameras`, `CAR5 FOV & Pitch`, `Analogue Dials in All Cameras`, `2x MSAA in 720p Mode`) | **MISSING (0 patches)** | **Present (7 patches)** | **GAP on `01.04`!** Worse: `gt5p_patches.cpp:412-419` prints `enabled` on `01.04` even though nothing is patched! |
+| **`PARITY-02`: 2nd `Unlock FPS` patch (`VBlank flip dispatch interval`)** | **MISSING** (1 VBlank patch: `0x009AE198`) | **Present** (`0x0085D6C0` + **`0x0085C964`**) | **Check `01.04`!** Verified no `+0x1C` read in `0x009ACE00..0x009AE200`; confirm whether `01.04`'s flip dispatch reads `[root+0x1C]` elsewhere. |
+| **`PARITY-03`: `guest_eh` (Guest C++ exception delivery & crash diagnostics)** | **MISSING** | **Present** (`0x00BE414C`, 3 catch sites) | **GAP on `01.04`!** Any thrown C++ exception crashes `01.04` silently with exit code 1 and no `[guest-eh]` call chain. |
+| **`PARITY-04`: `script_error_compose_ret` (full Adhoc script stack traces)** | **MISSING** | **Present** (`0x009C3098`, `r26`) | **GAP on `01.04`!** Exact `01.04` site verified below (`0x00B3FE6C`, **`r31`**!). |
+| **`PARITY-05`: `options_project_vtable` & `options_word` (reliable Options-hint clear)** | **MISSING** | **Present** (`0x016F1A88`, `0x017E0D1C=1`) | **GAP on `01.04`!** Leaving Options to GT Mode or using data mods on `01.04` can leave `"SELECT PC settings"` stuck. |
+| **`PARITY-06`: `GT5P_EARLY_GEOMETRY` (`early_geometry` + 4 PPU hooks)** | **Present** (~+5% FPS on 12T) | **MISSING** | **GAP on `02.11`!** See Section 7.3 static discovery guide. |
+| **`PARITY-07`: 4 PPU ring-job `spin_waits` (`0x00C34BDC`, `0x00C350C0`, `0x00C35254`, `0x00C357FC`)** | **Present (6 total)** | **MISSING (only 2 total)** | **GAP on `02.11`!** Unpatched `9qstY` ring-job spin loop burns CPU & starves SPU lanes. |
+| **`PARITY-08`: `gt5p_spu_fill_lines` on W0 (`b01697100` / `b014FBC00`)** | **Present (`0x5BA8`)** | **MISSING** | **GAP on `02.11`!** Also remove dead `gt5p_label_wait` from both `b0196FF40` and `b017BD780`. |
+| **`PARITY-09`: Hardcoded target addresses & GPRs in `src/gt5p_patches.cpp`** | `#else` branch | `#if GT5P_CHASE_CAM_V211` | **Architecture hygiene:** move `root_ptr_ea`, `race_gpr`, `event_rules_this_gpr`, and chase-cam defaults to `config/targets.json`. |
+
+### 12.2 Concrete Action Details for Each Missing Parity Item
+
+- **`PARITY-01` (5 missing patches on `01.04`, VERIFIED in `config/patches_bcus98114_v104.json` vs. `v211.json` & `src/gt5p_patches.cpp:412-419`):**
+  1. Port the 5 patches (`Disable Dithering`, `Enable Bloom and Lens Flares in All Cameras`, `Chase Camera - CAR5 FOV and Pitch`, `Analogue Dials in All Cameras`, `Use 2x MSAA in 720p Mode`) to `config/patches_bcus98114_v104.json` using `scripts/rpcs3_patches.py` (or static cross-match from `02.11`'s exact addresses: `0x008EA364`, `0x00423C04`, `0x00486060`/`0x004870F0`, `0x0004F53C`/`0x0004F588`, `0x008B101C`).
+  2. Fix `src/gt5p_patches.cpp:412-419` so it checks compile-time/target availability before logging `[GT5P] patch: ... enabled` (never silently claim a patch is active when the binary wasn't patched!).
+- **`PARITY-02` (`Unlock FPS` 2nd VBlank site, VERIFIED in `config/patches_bcus98114_v211.json` vs. `v104.json`):**
+  - `02.11` patches both `0x0085D6C0` (`lwz r4, 0x1C(r9) -> li r4, 0`) and `0x0085C964` (`lwz r0, 0x1C(r10) -> li r0, 0`). On `01.04`, we verified `0x009ACE00..0x009AE200` has only `0x009AE198`. Inspect `02.11` `0x0085C964`'s enclosing function and check its `01.04` counterpart to confirm whether `01.04` needs the second patch too.
+- **`PARITY-03` (`guest_eh` on `01.04`, VERIFIED absent in `config/targets.json`):**
+  - `02.11` has `raise_func = 0x00BE414C` (`-0x30EC` from `pure_virtual = 0x00BE7238`), `.eh_frame`, `si_typeinfo_vtable`, and 3 `catch_sites` (`0x009DA95C`, `0x00585F3C`, `0x009F67A4` — Adhoc native-call wrapper + script catch).
+  - On `01.04`, `pure_virtual` is `0x00D669EC`; we identified the candidate libgcc unwind cluster in `generated/ppu_recomp_005.cpp` at `0x00D62248..0x00D66F78` (specifically the large 560-line function at `0x00D6556C` / `0x00D62248` — verify `_Unwind_RaiseException` in `cdis.py` / Ghidra). Read `.eh_frame` section VA/size directly from `01.04` `EMAIN.ELF` program/section headers, locate `__si_class_type_info` vtable via `rtti.py`, and locate the 3 Adhoc catch sites matching `02.11` (`0x009DA95C` / `0x00585F3C` / `0x009F67A4`).
+- **`PARITY-04` (`script_error_compose_ret` on `01.04` — EXACT SITE & REGISTER VERIFIED!):**
+  - **VERIFIED (`generated/ppu_recomp_004.cpp`, `func_00B3FE1C`):** On `01.04`, `script_error_func` (`0x00B3FE1C`) calls the compose helper `func_00B3FC5C` with return address **`0x00B3FE6C`** (`+0x50` bytes into the function, identical offset to `02.11`'s `0x009C3048 + 0x50 = 0x009C3098`), and passes the output `std::string*` in **`ctx->gpr[31]`** (NOT `ctx->gpr[26]` as on `02.11`!).
+  - **Fix:** Update `scripts/script_error_patch.py:42` to read optional `"script_error_compose_reg"` (default `26`), and add `"script_error_compose_ret": "0x00B3FE6C", "script_error_compose_reg": 31` to `BCUS98114-v104` in `config/targets.json`!
+- **`PARITY-05` (`options_project_vtable` & `options_word` on `01.04`):**
+  - Find `01.04`'s UI project container vtable (matching `02.11`'s `0x016F1A88` via `rtti.py` / `vtab.py`) and add `options_project_vtable` (or better yet, replace the 256 MiB scan on **both** versions with **`IDEA-07`** in Section 14!).
+- **`PARITY-06`, `PARITY-07`, `PARITY-08` (missing on `02.11`):** Covered in Section 7.2–7.3 (`GT5P_EARLY_GEOMETRY`, 4 missing `spin_waits`, `gt5p_spu_fill_lines` on `b014FBC00`).
+- **Enforcing parity permanently (`scripts/test/target_parity.py`):** Add a 40-line offline test that compares `BCUS98114-v104` and `BCUS98114-v211` in `config/targets.json` and `config/patches_bcus98114_*.json` against an explicit allowlist of intentional differences (`argv_base`, `render_context_shift`, `usleep_sync_lr`, `audio_extended_range*`), failing CI/release whenever any new feature or fix lands on only one version!
+
+---
+
+## 13. Additional Bugs, Races, & Reliability Issues (`BUG-10`–`BUG-18`)
+
+### `BUG-10` — `options_project_state()` Scans 256 MiB via `VirtualQuery` Every 2 Seconds, and 12 `VirtualQuery` Sites in `src/` Bypass `PS3_VM_PAGES`
+- **VERIFIED (`src/gt5p_settings_ui.cpp:2599-2615, 2757, 3089`; `src/gt5p_controls.cpp:54, 75`; `src/gt5p_guest_timing.cpp:288, 374`; `src/gt5p_mouse.cpp:110, 171`; `src/gt5p_script_error.cpp:42`; `src/gt5p_jobwait.cpp:69`; `src/main.cpp:422`):**
+  - `gt5p_controls.cpp:54` documents that `VirtualQuery` acquires the Windows process VAD lock and stalled replay's `GetWriteWatch` by **3–8 ms** per call (which motivated `PS3_VM_PAGES=1` in the runtime!).
+  - Yet **12 call sites across 7 `src/` files** still call Win32 `VirtualQuery()` directly!
+  - Worst offender: `options_project_state()` (`gt5p_settings_ui.cpp:2599-2615`) runs **every 2 seconds** in menus on `02.11` and linearly scans up to **256 MiB (`0x40000000`–`0x50000000`)** calling `VirtualQuery` on every region on the UI/present thread. And `race_menu_state()` (`L3089`) scans **512 MiB (`0x20000000`–`0x40000000`)** on every F1 press or top-menu race check!
+- **Fix:** Expose a lock-free `vm_pages_is_committed(ea, len)` query from `vm_pages.h` (falling back to `VirtualQuery` only when `PS3_VM_PAGES=0`) and replace `options_project_state()` with an event-driven hook (`IDEA-07`).
+
+### `BUG-11` — `gt5p_cardata.cpp` Permanently Disables Wheel Haptics/Telemetry on One Glitch; `gt5p_ai_driver_ready()` Reads Unchecked Guest Memory
+- **VERIFIED (`src/gt5p_cardata.cpp:101-130, 251`; `src/gt5p_ai_driver.cpp:113-118`):**
+  1. In `read_wheels()` (`gt5p_cardata.cpp:104`), `static int good, bad, bad_corners;` are **process-lifetime statics that never reset when starting a new race or switching cars**. If one abnormal event (rally jump, pit stop, replay transition, or modded car) increments `bad > 300` (30 ticks = 0.5 s!), `if (bad > 300) return;` **permanently disables wheel/kerb/slip DualSense haptics and wheel telemetry for the rest of the session**! Same for `bad_corners > 300`.
+  2. In `gt5p_ai_driver.cpp:113-118`, `gt5p_ai_driver_ready()` does an unchecked raw `rd32(t + ...)` on `vm_base` after leaving a race (never resets `s_table` on race exit, and never checks page readability — crash hazard under lazy VM commit!).
+- **Fix:** Reset `good/bad/bad_corners` whenever `driver` (`s_who`) changes or after `now - s_last > 2.0` (new race), and guard `gt5p_ai_driver_ready()` with `vm_pages_is_committed()` + clear `s_table` when `gt5p_patches_in_race()` transitions to `0`.
+
+### `BUG-12` — `gt5p_guest_timing.cpp` `VirtualQuery` Burst (Up to 2,304 Calls) & Direct-Mapped 256-Slot Cache Thrashing
+- **VERIFIED (`src/gt5p_guest_timing.cpp:374, 405, 421-433, 477`):**
+  - `look_for_transitions()` (`L421-433`) runs a nested loop (`0x180..0x240` × `0x180..0x240`, up to **48 × 48 = 2,304 `VirtualQuery` calls in one burst**) on the menu thread every 100 ms until a transition object appears!
+  - `page_wait()` (`L477`) calls `VirtualQuery` twice per vblank (60–480 Hz during hurried loads).
+  - `known()` (`L405`) uses a 256-entry direct-mapped cache `(a >> 12) & 255` — any two menu actor pages 1 MiB apart evict each other on every step and trigger `VirtualQuery` per actor!
+- **Fix:** Switch `readable()`/`known()` to `vm_pages_is_committed()` (`BUG-10`).
+
+### `BUG-13` — `launcher/mods.h` Refuses Valid Mods on Default `volmap` Installs & Skips Integrity Checks on Volmap Files
+- **VERIFIED (`launcher/mods.h:313-325`):**
+  - During `mods::install()`, `PDIPFS_ORIGINAL` verification runs:
+    ```cpp
+    if (fs::is_regular_file(mine) && volmap::is_record(mine)) continue;
+    ```
+  - On a standard `volmap`-converted install (**15,226 of 16,450 PDIPFS files are 256-byte volmap records!**), if every file in a mod's `PDIPFS_ORIGINAL` happens to be a volmap record, `compared` stays `0` and line 325 hits **`if (!compared) fail(...)` — refusing to install a completely valid mod!**
+  - Even when some files are plain and some are volmap, skipping volmap files skips verifying those files against the player's `GT.VOL`.
+- **Fix:** When `volmap::is_record(mine)` is true, parse the 256-byte record (`offset`, `length`, `crc`) and compare `e.path()`'s file size + CRC-32 against `rec.length` and `rec.crc` (5 lines, zero `GT.VOL` seeks needed, increments `compared`)!
+
+### `BUG-14` — `src/gt5p_garage_repair.cpp` Multi-Part Save Write Is Non-Atomic Across `GT5.0`/`GT5.1`
+- **VERIFIED (`src/gt5p_garage_repair.cpp:542-565`):**
+  - While each individual part uses `write_file_atomic()`, writing `GT5.0` then `GT5.1` then deleting stale `GT5.2+` is not atomic across parts: an I/O failure on `GT5.1` leaves a new `GT5.0` paired with an old `GT5.1` on disk (though `.pre-repair-*` holds the full backup).
+- **Fix:** Stage all parts (`GT5.0.tmp`, `GT5.1.tmp`) first and verify all writes succeed before renaming them into place (and note the backup path clearly if any rename fails).
+
+### `BUG-15` — Data Race & Unchecked Allocations in `rtclean/libs/codec/codec_ffmpeg.c`
+- **VERIFIED (`rtclean/libs/codec/codec_ffmpeg.c:76-95, 105-120, 181, 213`):**
+  1. `codec_ff_available()` reads/writes `static int s_state = -1` with **no lock or atomic**: concurrent PAMF video (`cellVdec`) + audio (`cellAdec`/`cellAtrac`) decoder opens race on initialization, where thread B sees `s_state == 0` while thread A is mid-`LoadLibrary`, silently playing black video or silent movie audio!
+  2. `ff_open()` (`L105`), `codec_ff_receive_picture()` (`L181`), and `codec_ff_receive_audio()` (`L213`) never check `malloc`/`calloc`/`avcodec_alloc_context3`/`av_packet_alloc`/`av_frame_alloc` for `NULL` before dereferencing/`memcpy`ing.
+- **Fix:** Protect `codec_ff_available()` with `InitOnceExecuteOnce` / `SRWLOCK` (or atomic CAS), and add `NULL` checks on all 5 allocation sites.
+
+### `BUG-16` — Non-Reentrant Static Scratch Buffer in `rsx_rt_alpha.h` & Direct `Release()` in `rtm_shutdown()`
+- **VERIFIED (`rtclean/libs/video/rsx_rt_alpha.h:76`; `rtclean/libs/video/rsx_rt_mesh.h:285`):**
+  - `vpl_run()` declares `static VpLin r[32][4], o[4];` (~4 KB) instead of stack locals — unsafe if ever called from `rsx-prep` or replay concurrently with walker. Move to stack.
+  - `rtm_shutdown()` (`rsx_rt_mesh.h:285`) calls `(*r[i])->lpVtbl->Release(*r[i])` directly rather than `off_rt_defer_release()` (unlike `rsx_rt_dxr.h:3078-3089`). Ensure `wait_for_gpu_all()` always precedes `rtm_shutdown()` or switch to `off_rt_defer_release()`.
+
+### `BUG-17` (HIGH IMPACT) — 10 of 12 Post-Lift `--check` Scripts Silently Exit `0` When `generated/` Is Unpatched!
+- **VERIFIED (`scripts/spin_patch.py:90`, `ppu_native_patch.py:64`, `ui_mask_patch.py:107`, `script_error_patch.py:67`, `spu_native_patch.py:147`, `spu_regpromo.py:276`, `spu_region.py:221`, `spu_ib_direct.py:135`, `spu_w6_merge.py:355`, `spu_selfloop.py:561`):**
+  - Only **2 of 12** post-lift `--check` scripts (`guest_eh_patch.py` and `spu_pm_chain.py`) return a non-zero exit code when a file is `NOT patched` / `needs patching`!
+  - The other **10 scripts** print `"NOT patched"` / `"needs patching"` to stdout and **exit with code `0`**!
+  - **Real incident already observed (`docs/progress-gt5.md:311`):** A profiled build ran without `0.8.4`'s car gate because `generated/` lacked `spu_native_patch.py` and `ppu_native_patch.py` hooks.
+- **Fix:** Make every single `--check` script return exit code `1` whenever any expected hook/patch is missing, and wrap all 13 steps in one `scripts/post_lift.py` (see `IDEA-01`).
+
+### `BUG-18` — Multi-Hook Idempotency Bug in `scripts/ppu_native_patch.py` & False Log in `src/gt5p_patches.cpp`
+- **VERIFIED (`scripts/ppu_native_patch.py:64`; `src/gt5p_patches.cpp:412-419`):**
+  - `ppu_native_patch.py:64` checks `text.startswith(line, body_at)` (only line 1 of the function body); if two hooks ever target the same PPU function, re-running `ppu_native_patch.py` will duplicate the second hook on every run. Fix: check `line in body[:512]`.
+  - `gt5p_patches.cpp:412-419` logs `[GT5P] patch: <name> enabled` on `01.04` for all 5 `02.11`-only patches even though `patches_bcus98114_v104.json` has none of them (fixed cleanly by `PARITY-01` + target capability guards).
+
+---
+
+## 14. High-Impact & Interesting Changes Worth Making (`IDEA-01`–`IDEA-07`)
+
+Beyond raw bug fixes and `PERF-01..10`, these 7 architectural/UX/performance improvements stand out across the codebase:
+
+| ID | Change | Why It Matters | Effort |
+| --- | --- | --- | --- |
+| **`IDEA-01`** | **Single `scripts/post_lift.py [--apply\|--check\|--restore]` + CMake configure check + `scripts/test/target_parity.py`** | Eliminates the error-prone 13-command post-lift checklist (`BUG-17`), stops unpatched builds at CMake configure time, and automatically prevents `01.04` vs. `02.11` feature drift (`PARITY-01..08`). | Low (1 day) |
+| **`IDEA-02`** | **Expose the 5 RPCS3 visual/HUD patches in F1 > Patches (on BOTH `01.04` & `02.11`)** | After `PARITY-01`, `Disable Dithering` (cleaner gradients on 4K displays!), `Bloom & Lens Flares in All Cameras`, `Analogue Dials in All Cameras`, and `CAR5 FOV/Pitch` are already wired as live runtime globals (`g_gt5_patch_*`) — exposing them in F1 > Patches turns hidden env vars into polished player features on both versions! | Low (0.5 day) |
+| **`IDEA-03`** | **Native `R16G16B16A16_FLOAT` scene target when FSR 3.1 is active (`pt5_upscale_fsr.cpp:365-399`)** | Today FSR 3.1 runs **two extra full-resolution compute copy passes every frame** (`s_pso_in`: `UNORM`+`R24G8` -> `FLOAT`+`R32F`; `s_pso_out`: `FLOAT` -> `ev->output`) and allocates 3 extra full-res textures (~40–80 MiB VRAM at 4K) purely because the scene target is `R16G16B16A16_UNORM`. Using `R16G16B16A16_FLOAT` directly (same 8 B/px!) removes `s_col`, `s_out`, and `s_pso_out` completely, saving ~0.5–1.2 ms GPU + ~50 MiB VRAM on AMD/Intel GPUs! | Medium (1–2 days) |
+| **`IDEA-04`** | **Unified lock-free `vm_pages_is_committed()` helper replacing all 12 `VirtualQuery` call sites in `src/`** | Eliminates every remaining Windows VAD-lock stall against replay's `GetWriteWatch` (`BUG-10`, `BUG-12`), makes `gt5p_ai_driver_ready()` / `gt5p_cardata.cpp` safe under lazy VM commit (`BUG-11`), and removes duplicate `VirtualQuery` boilerplate from 7 files. | Low (0.5 day) |
+| **`IDEA-05`** | **Event-driven `OptionProject` hook instead of 256 MiB heap scans (`gt5p_settings_ui.cpp:2599`)** | Replaces `options_project_state()`'s 2-second 256 MiB scan (`BUG-10`) with a 2-line PPU hook on `OptionProject` entry/exit (or project-container setter) — zero CPU/memory-bandwidth spike in menus AND trivial to enable identically on both `01.04` and `02.11` (`PARITY-05`)! | Low-Medium (1 day) |
+| **`IDEA-06`** | **High-resolution waitable timer in `cellAudio.c` (`audio_mix_thread_func`)** | Replaces 1 kHz `THREAD_PRIORITY_TIME_CRITICAL` `Sleep(1)` polling (`cellAudio.c:909-921`) with `CreateWaitableTimerExW(..., CREATE_WAITABLE_TIMER_HIGH_RESOLUTION)` firing once per 5.33 ms audio block (~187.5 Hz), eliminating ~800 high-priority kernel preemptions/sec of SPU lanes and `gFKsE`! | Very Low (20 lines) |
+| **`IDEA-07`** | **In-memory `volmap` index + lockless shared `HANDLE` `ReadFile(OVERLAPPED)` (`LOAD-01` + `LOAD-02` + `BUG-13`)** | Combining `LOAD-01` (gate `vw_note_read` on open write fds), `LOAD-02` (shared `GT.VOL` handle + 1 MiB in-memory stub cache), and `BUG-13` (CRC check against `volmap` records in `mods.h`) simultaneously cuts load times by 2×–5×, saves up to 64 MiB/loader-thread, eliminates Defender double-open overhead, and fixes mod installation on volmap installs! | Low-Medium (1–2 days) |
