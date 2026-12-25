@@ -132,16 +132,25 @@ static inline __m256i nc_coverage8(const uint8_t* table, __m256i x, __m256i y, _
 }
 
 /* keep: bit (t & 7) of byte t >> 3 = triangle t kept. The number kept, or -1 for a value
- * outside what the x86 operations reproduce (the lifted loop then runs). */
-static int nc_decide(const uint8_t* ls, uint32_t list, uint32_t scratch, uint32_t ntri, uint32_t nvert,
-                     const nc_consts* k, uint8_t* keep, int fused, const uint8_t* coverage,
-                     const uint32_t* projected)
+ * outside what the x86 operations reproduce (the lifted loop then runs).
+ * Specialized on compile-time `fused` so hot inner FMA calls have zero branches. */
+static inline int nc_decide_impl(const uint8_t* ls, uint32_t list, uint32_t scratch, uint32_t ntri, uint32_t nvert,
+                                 const nc_consts* k, uint8_t* keep, const int fused, const uint8_t* coverage,
+                                 const uint32_t* projected)
 {
     const __m256 bias = _mm256_set1_ps(k->bias), k1 = _mm256_set1_ps(k->k1), k2 = _mm256_set1_ps(k->k2);
     const __m256 xlim = _mm256_set1_ps(k->xlim), ylim = _mm256_set1_ps(k->ylim);
     const __m256 absm = _mm256_castsi256_ps(_mm256_set1_epi32(0x7FFFFFFF));
     const __m256i flip = _mm256_set1_epi32((int)k->flip);
     const __m256i expmask = _mm256_set1_epi32(0x7F800000);
+    const __m256i two_sided_mask = k->two_sided ? _mm256_setzero_si256() : _mm256_set1_epi32(-1);
+    const __m256i hsw = _mm256_setr_epi8(1, 0, 3, 2, 5, 4, 7, 6, 9, 8, 11, 10, 13, 12, 15, 14,
+                                         1, 0, 3, 2, 5, 4, 7, 6, 9, 8, 11, 10, 13, 12, 15, 14);
+    const __m256i ev = _mm256_setr_epi32(0, 2, 4, 6, 1, 3, 5, 7);
+    const __m256i lo16 = _mm256_set1_epi32(0xFFFF);
+    const __m256i top = _mm256_set1_epi32((int)0xFF000000u);
+    const __m256i cmask = _mm256_set1_epi32((int)k->cover_mask);
+    const __m256i noff = _mm256_set1_epi32((int)k->near_off);
     __m256i bad = _mm256_setzero_si256();
     int kept = 0, small = 0;
     uint8_t strict[4096];   /* the game's own choice, while small ones are kept */
@@ -150,6 +159,7 @@ static int nc_decide(const uint8_t* ls, uint32_t list, uint32_t scratch, uint32_
     const uint32_t nv4 = (nvert + 3u) & ~3u;
     if (scratch > SPU_LS_SIZE - 16u * nv4 || (scratch & 15u)) return -1;
     if ((list & 7u) || list > SPU_LS_SIZE - 8u * ((ntri + 7u) & ~7u)) return -1;
+    const __m256i lim = _mm256_set1_epi32((int)nv4 - 1);
     const uint32_t* soa = projected;
 #ifdef NC_DOUBLE_ONLY
     if (!soa) return -1;
@@ -167,24 +177,20 @@ static int nc_decide(const uint8_t* ls, uint32_t list, uint32_t scratch, uint32_
         int32_t i0v[8], i1v[8], i2v[8];
         const uint32_t n = ntri - t0 < 8 ? ntri - t0 : 8;
         {
-            const __m256i hsw = _mm256_setr_epi8(1, 0, 3, 2, 5, 4, 7, 6, 9, 8, 11, 10, 13, 12, 15, 14, 1, 0, 3, 2, 5, 4, 7, 6, 9, 8, 11, 10, 13, 12, 15, 14);
             const uint8_t* e = ls + list + 8u * t0;
             const __m256i v0 = _mm256_shuffle_epi8(_mm256_loadu_si256((const __m256i*)e), hsw);
             const __m256i v1 = _mm256_shuffle_epi8(_mm256_loadu_si256((const __m256i*)(e + 32)), hsw);
-            const __m256i ev = _mm256_setr_epi32(0, 2, 4, 6, 1, 3, 5, 7);
             const __m256i p0 = _mm256_permutevar8x32_epi32(v0, ev), p1 = _mm256_permutevar8x32_epi32(v1, ev);
             const __m256i E = _mm256_permute2x128_si256(p0, p1, 0x20), O = _mm256_permute2x128_si256(p0, p1, 0x31);
-            const __m256i lo = _mm256_set1_epi32(0xFFFF);
-            __m256i I0 = _mm256_and_si256(E, lo), I1 = _mm256_srli_epi32(E, 16), I2 = _mm256_and_si256(O, lo);
-            if (n < 8) {
+            __m256i I0 = _mm256_and_si256(E, lo16), I1 = _mm256_srli_epi32(E, 16), I2 = _mm256_and_si256(O, lo16);
+            if (__builtin_expect(n < 8, 0)) {
                 const __m256i lane = _mm256_setr_epi32(0, 1, 2, 3, 4, 5, 6, 7), valid = _mm256_cmpgt_epi32(_mm256_set1_epi32((int)n), lane);
                 I0 = _mm256_blendv_epi8(_mm256_permutevar8x32_epi32(I0, _mm256_setzero_si256()), I0, valid);
                 I1 = _mm256_blendv_epi8(_mm256_permutevar8x32_epi32(I1, _mm256_setzero_si256()), I1, valid);
                 I2 = _mm256_blendv_epi8(_mm256_permutevar8x32_epi32(I2, _mm256_setzero_si256()), I2, valid);
             }
-            const __m256i lim = _mm256_set1_epi32((int)nv4 - 1);
             const __m256i over = _mm256_or_si256(_mm256_cmpgt_epi32(I0, lim), _mm256_or_si256(_mm256_cmpgt_epi32(I1, lim), _mm256_cmpgt_epi32(I2, lim)));
-            if (!_mm256_testz_si256(over, over)) return -1;
+            if (__builtin_expect(!_mm256_testz_si256(over, over), 0)) return -1;
             _mm256_storeu_si256((__m256i*)i0v, I0); _mm256_storeu_si256((__m256i*)i1v, I1); _mm256_storeu_si256((__m256i*)i2v, I2);
         }
         __m256 Ax, Ay, Bx, By, Cx, Cy; __m256i An, Bn, Cn, Af, Bf, Cf;
@@ -214,41 +220,39 @@ static int nc_decide(const uint8_t* ls, uint32_t list, uint32_t scratch, uint32_
         const __m256 ymax = _mm256_blendv_ps(myAB, Cy, _mm256_cmp_ps(Cy, myAB, _CMP_GT_OQ));
         const __m256 ymin = _mm256_blendv_ps(Cy, nyAB, _mm256_cmp_ps(Cy, nyAB, _CMP_GT_OQ));
         const __m256 xmaxb = _mm256_add_ps(xmax, bias), ymaxb = _mm256_add_ps(ymax, bias);
-        const __m256i cmask = _mm256_set1_epi32((int)k->cover_mask);
         __m256i cover = _mm256_and_si256(_mm256_sub_epi32(nc_cflts2(xmin), _mm256_and_si256(nc_cflts2(xmaxb), cmask)),
                                                _mm256_sub_epi32(nc_cflts2(ymin), _mm256_and_si256(nc_cflts2(ymaxb), cmask)));
-        if (coverage && projected) {
-            const __m256i X = nc_cflts8(xmin), Y = nc_cflts8(ymin);
-            cover = nc_coverage8(coverage, X, Y, _mm256_sub_epi32(nc_cflts8(xmaxb), X),
-                                 _mm256_sub_epi32(nc_cflts8(ymaxb), Y));
-        } else if (coverage) {
-            uint32_t ix[8], iy[8], dx[8], dy[8], hit[8];
-            const __m256i X = nc_cflts8(xmin), Y = nc_cflts8(ymin);
-            _mm256_storeu_si256((__m256i*)ix, X); _mm256_storeu_si256((__m256i*)iy, Y);
-            _mm256_storeu_si256((__m256i*)dx, _mm256_sub_epi32(nc_cflts8(xmaxb), X));
-            _mm256_storeu_si256((__m256i*)dy, _mm256_sub_epi32(nc_cflts8(ymaxb), Y));
-            for (unsigned j = 0; j < 8; j++) {
-                /* The guest indexes by Y span and Y/X phases, then compares
-                 * the threshold with the X span. Its rotate stays in a line. */
-                const uint32_t q = ((dy[j] > 7u ? 7u : dy[j]) << 6) + ((iy[j] & 7u) << 3) + (ix[j] & 7u);
-                const unsigned threshold = coverage[(q & ~15u) | ((q + 3u) & 15u)];
-                hit[j] = (int32_t)dx[j] >= (int32_t)threshold ? ~0u : 0u;
+        if (__builtin_expect(coverage != NULL, 0)) {
+            if (projected) {
+                const __m256i X = nc_cflts8(xmin), Y = nc_cflts8(ymin);
+                cover = nc_coverage8(coverage, X, Y, _mm256_sub_epi32(nc_cflts8(xmaxb), X),
+                                     _mm256_sub_epi32(nc_cflts8(ymaxb), Y));
+            } else {
+                uint32_t ix[8], iy[8], dx[8], dy[8], hit[8];
+                const __m256i X = nc_cflts8(xmin), Y = nc_cflts8(ymin);
+                _mm256_storeu_si256((__m256i*)ix, X); _mm256_storeu_si256((__m256i*)iy, Y);
+                _mm256_storeu_si256((__m256i*)dx, _mm256_sub_epi32(nc_cflts8(xmaxb), X));
+                _mm256_storeu_si256((__m256i*)dy, _mm256_sub_epi32(nc_cflts8(ymaxb), Y));
+                for (unsigned j = 0; j < 8; j++) {
+                    /* The guest indexes by Y span and Y/X phases, then compares
+                     * the threshold with the X span. Its rotate stays in a line. */
+                    const uint32_t q = ((dy[j] > 7u ? 7u : dy[j]) << 6) + ((iy[j] & 7u) << 3) + (ix[j] & 7u);
+                    const unsigned threshold = coverage[(q & ~15u) | ((q + 3u) & 15u)];
+                    hit[j] = (int32_t)dx[j] >= (int32_t)threshold ? ~0u : 0u;
+                }
+                cover = _mm256_loadu_si256((const __m256i*)hit);
             }
-            cover = _mm256_loadu_si256((const __m256i*)hit);
         }
-        const __m256i top = _mm256_set1_epi32((int)0xFF000000u);
         const __m256i nA = _mm256_cmpeq_epi32(_mm256_and_si256(An, top), top), nB = _mm256_cmpeq_epi32(_mm256_and_si256(Bn, top), top);
         const __m256i nC = _mm256_cmpeq_epi32(_mm256_and_si256(Cn, top), top);
         const __m256i zA = _mm256_cmpeq_epi32(_mm256_and_si256(An, top), _mm256_setzero_si256());
         const __m256i zB = _mm256_cmpeq_epi32(_mm256_and_si256(Bn, top), _mm256_setzero_si256());
         const __m256i zC = _mm256_cmpeq_epi32(_mm256_and_si256(Cn, top), _mm256_setzero_si256());
-        const __m256i noff = _mm256_set1_epi32((int)k->near_off);
         const __m256i allnear = _mm256_andnot_si256(noff, _mm256_and_si256(nA, _mm256_and_si256(nB, nC)));
         const __m256i nonenear = _mm256_or_si256(noff, _mm256_and_si256(zA, _mm256_and_si256(zB, zC)));
         const __m256i facing_on = _mm256_or_si256(allnear, nonenear);
         const __m256i allfar = _mm256_and_si256(Af, _mm256_and_si256(Bf, Cf));
-        __m256i facing = _mm256_xor_si256(_mm256_castps_si256(uu), flip);
-        if (k->two_sided) facing = _mm256_setzero_si256();
+        __m256i facing = _mm256_and_si256(_mm256_xor_si256(_mm256_castps_si256(uu), flip), two_sided_mask);
         facing = _mm256_and_si256(facing, facing_on);
         __m256i rej = _mm256_or_si256(degenerate, facing);
         rej = _mm256_or_si256(rej, allnear);
@@ -291,6 +295,15 @@ static int nc_decide(const uint8_t* ls, uint32_t list, uint32_t scratch, uint32_
         kept -= small;
     }
     return kept;
+}
+
+static int nc_decide(const uint8_t* ls, uint32_t list, uint32_t scratch, uint32_t ntri, uint32_t nvert,
+                     const nc_consts* k, uint8_t* keep, int fused, const uint8_t* coverage,
+                     const uint32_t* projected)
+{
+    if (__builtin_expect(fused, 1))
+        return nc_decide_impl(ls, list, scratch, ntri, nvert, k, keep, 1, coverage, projected);
+    return nc_decide_impl(ls, list, scratch, ntri, nvert, k, keep, 0, coverage, projected);
 }
 
 /* Stable in-place compaction of four opaque 8-byte records at a time. Each

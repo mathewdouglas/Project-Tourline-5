@@ -834,7 +834,8 @@ enum Occlusion { MISS, PARTIAL, FULL, EARLY_OUT };
 /* FB40: compare the four corners of the screen-space bounding box with
  * each directed edge. FD60 tests the remaining vertices against the
  * edges and the plane. A common bit on all three corners drops a triangle. */
-static AVX enum Occlusion occlude(Quad* v, uint32_t groups, Quad q, __m128 lo, __m128 hi, uint32_t bit)
+static inline AVX enum Occlusion occlude_impl(Quad* v, uint32_t groups, Quad q, __m128 lo, __m128 hi, uint32_t bit,
+                                              const int fma)
 {
     const __m128 eps = _mm_set1_ps(0x1p-23f);
     if (!_mm_movemask_ps(_mm_cmpgt_ps(sk_splat(hi, 2), _mm_sub_ps(q.z, eps)))) return MISS;
@@ -887,7 +888,6 @@ static AVX enum Occlusion occlude(Quad* v, uint32_t groups, Quad q, __m128 lo, _
     const __m256i vbit = _mm256_set1_epi32((int)bit);
     const __m256 sgn = _mm256_set1_ps(-0.0f);
 
-    const int fma = w4_vm_fma_on();
     int all = 15, any = 0;
     uint32_t i = 0;
     for (; i + 1 < groups; i += 2) {
@@ -928,7 +928,15 @@ static AVX enum Occlusion occlude(Quad* v, uint32_t groups, Quad q, __m128 lo, _
     return all == 15 ? FULL : any ? PARTIAL : MISS;
 }
 
-static AVX int dynamic_pass(uint8_t* ls, uint32_t base, const Batch* b, uint32_t addr, uint32_t count)
+static AVX enum Occlusion occlude(Quad* v, uint32_t groups, Quad q, __m128 lo, __m128 hi, uint32_t bit)
+{
+    if (__builtin_expect(w4_vm_fma_on(), 1))
+        return occlude_impl(v, groups, q, lo, hi, bit, 1);
+    return occlude_impl(v, groups, q, lo, hi, bit, 0);
+}
+
+static inline AVX int dynamic_pass_impl(uint8_t* ls, uint32_t base, const Batch* b, uint32_t addr, uint32_t count,
+                                        const int fma)
 {
     Matrix m = product(ls + b->view, ls + b->model);
     Matrix world;
@@ -939,7 +947,6 @@ static AVX int dynamic_pass(uint8_t* ls, uint32_t base, const Batch* b, uint32_t
         occluders[i] = project(&world, ls + addr + 16 + 64 * i, 0);
         if (invalid(occluders[i])) return 0;
     }
-    const int fma = w4_vm_fma_on();
     const __m256 sgn8 = _mm256_set1_ps(-0.0f);
     const __m256 bias8 = _mm256_set1_ps(-0x1p-23f);
     uint32_t vi = 0;
@@ -987,7 +994,7 @@ static AVX int dynamic_pass(uint8_t* ls, uint32_t base, const Batch* b, uint32_t
     }
     enum Occlusion hit = MISS;
     for (uint32_t i = 0; i < count; ++i) {
-        enum Occlusion r = occlude(vertices, b->padded / 4, occluders[i], lo, hi, 1u << i);
+        enum Occlusion r = occlude_impl(vertices, b->padded / 4, occluders[i], lo, hi, 1u << i, fma);
         /* A plane covering all vertices suppresses the triangle loop, but
          * later planes still update the scratch masks unless FB40 exits. */
         if (r > hit) hit = r;
@@ -1019,6 +1026,13 @@ static AVX int dynamic_pass(uint8_t* ls, uint32_t base, const Batch* b, uint32_t
     /* b->scratch and occluder corners are ephemeral and unread after op 0x2C; skip dead write-backs. */
     put(ls + base + 0x114, 3 * kept);
     return 1;
+}
+
+static AVX int dynamic_pass(uint8_t* ls, uint32_t base, const Batch* b, uint32_t addr, uint32_t count)
+{
+    if (__builtin_expect(w4_vm_fma_on(), 1))
+        return dynamic_pass_impl(ls, base, b, addr, count, 1);
+    return dynamic_pass_impl(ls, base, b, addr, count, 0);
 }
 
 int gt5p_w4_op_2c_dyn(spu_context* ctx, uint32_t w4_ctx)

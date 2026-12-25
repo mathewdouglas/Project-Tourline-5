@@ -113,8 +113,8 @@ static __attribute__((noinline)) int nc_init(void)
 /* Native AVX2 vertex transform for b0196FF40 0xAD30..0xAEB4.
  * Transforms nv4 (multiple of 4) 16-byte vertices at ls[src_base] into
  * {screen_x, screen_y, near, far} at ls[dst_base], bit-exact with 0xAD30. */
-static int nc_vtx_transform(uint8_t* ls, uint32_t src_base, uint32_t dst_base, uint32_t nv4,
-                            const spu_context* ctx, int fused, uint32_t* projected)
+static inline int nc_vtx_transform_impl(uint8_t* ls, uint32_t src_base, uint32_t dst_base, uint32_t nv4,
+                                        const spu_context* ctx, const int fused, uint32_t* projected)
 {
     const __m256i bsw = _mm256_setr_epi8(
         3, 2, 1, 0, 7, 6, 5, 4, 11, 10, 9, 8, 15, 14, 13, 12,
@@ -248,11 +248,19 @@ static int nc_vtx_transform(uint8_t* ls, uint32_t src_base, uint32_t dst_base, u
     return 1;
 }
 
+static int nc_vtx_transform(uint8_t* ls, uint32_t src_base, uint32_t dst_base, uint32_t nv4,
+                            const spu_context* ctx, int fused, uint32_t* projected)
+{
+    if (__builtin_expect(fused, 1))
+        return nc_vtx_transform_impl(ls, src_base, dst_base, nv4, ctx, 1, projected);
+    return nc_vtx_transform_impl(ls, src_base, dst_base, nv4, ctx, 0, projected);
+}
+
 /* Native AVX2 vertex transform for b0196FF40 0xF970..0xFA78.
  * Transforms nv4 (multiple of 4) 16-byte vertices at ls[src_base] into
  * {ox, oy, oz, 0.0f} at ls[dst_base], bit-exact with 0xF970. */
-static int nc_f970_transform(uint8_t* ls, uint32_t src_base, uint32_t dst_base, uint32_t nv4,
-                             const spu_context* ctx, int fused)
+static inline int nc_f970_transform_impl(uint8_t* ls, uint32_t src_base, uint32_t dst_base, uint32_t nv4,
+                                         const spu_context* ctx, const int fused)
 {
     const __m256i bsw = _mm256_setr_epi8(
         3, 2, 1, 0, 7, 6, 5, 4, 11, 10, 9, 8, 15, 14, 13, 12,
@@ -372,6 +380,14 @@ static int nc_f970_transform(uint8_t* ls, uint32_t src_base, uint32_t dst_base, 
         }
     }
     return 1;
+}
+
+static int nc_f970_transform(uint8_t* ls, uint32_t src_base, uint32_t dst_base, uint32_t nv4,
+                             const spu_context* ctx, int fused)
+{
+    if (__builtin_expect(fused, 1))
+        return nc_f970_transform_impl(ls, src_base, dst_base, nv4, ctx, 1);
+    return nc_f970_transform_impl(ls, src_base, dst_base, nv4, ctx, 0);
 }
 
 #pragma clang attribute pop
