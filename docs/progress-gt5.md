@@ -1,5 +1,12 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-26, `feature/0.8.6`: no more speckles on the side of a car close to the camera at 4K with ray tracing (`RSX_RT_NEAR_NORMALS=1`; 0: as before).** Found and fixed by the ray tracing thread (`feature/0.8.7-rt`, `6dade17`); the same code here. The flaw is in 0.8.5 too.
+
+- **Cause:** the surface's direction comes from the depth of the pixels around it. A few metres from the camera a pixel of a 4K picture is about a millimetre wide, and so small a piece counted as no surface and "faced up". Its reflection rays towards the road were thrown away, here and there. The points are now worked out from the eye, which also keeps rounding out of it far from the middle of the track.
+- **Picture:** 01.04, crowded Monza, 4K, DLSS Quality, ray tracing on Full, the same car at the same place on the race clock: speckled before, one unbroken reflection now. 02.11 raced at the same setting, picture looked at, no renderer errors.
+- **Cost,** on and off in turn within one race: trace 6.10 to 6.27 ms, FPS -1.6% +- 1.1 (285 pairs): the rays that were thrown away are traced now.
+- **Checks:** `rt_shaders` (27 shaders).
+
 **2026-12-26, `feature/0.8.6`: the codebase review checked against the code, and what was taken from it.** The review is [codebase-review-2026-12.md](codebase-review-2026-12.md); its section 0 has the verdict on each item. It was written without running the game. Of the items checked, about half did not hold.
 
 - **Sound arithmetic (`AUDIO-01`), both versions.** The sound programs looked at every operand of every multiply and add for the PS3's extended numbers. An operand of that kind always shows in the host's result, so one look at the result is enough, and the rare part is out of line. Time per operation in a loop (`scripts/test/audio_fast_check.py`, FMA build): 1.22 to 0.74 ns, and 4.78 to 0.81 ns for the one 02.11 program with the extended range. Same bits for 4 million random and 55,000 edge cases in four rounding and flush modes. `-DGT5P_AUDIO_FAST_CHECK=0`: as before; a compile switch, as nothing but speed differs. The gain in a race was not measured. The first version passed its values by address and made the common case slower (1.10 to 1.92 ns): the test caught it.

@@ -71014,10 +71014,10 @@ index 0000000..b9ffd4e
 +#endif
 diff --git a/libs/video/rsx_rt_dxr.h b/libs/video/rsx_rt_dxr.h
 new file mode 100644
-index 0000000..5761280
+index 0000000..2c8f43c
 --- /dev/null
 +++ b/libs/video/rsx_rt_dxr.h
-@@ -0,0 +1,4058 @@
+@@ -0,0 +1,4072 @@
 +/*
 + * Stage 2+ Experimental Hardware DXR 1.1 Ray Tracing (RSX_RT=3).
 + *
@@ -72008,6 +72008,7 @@ index 0000000..5761280
 +    "  float4 fxNear;     /* x = the cockpit view: how far its inside reaches from the eye, 0 = another view; y = size of a memory cell, z = which track */\n"
 +    "  float4 fxMore;     /* x = rays for sun shadows at the picture's own size, 0 = the trace's size alone (RSX_RT_SUN_FULL), y = without older frames and the filter (RSX_RT_SUN_CRISP) */\n"
 +    "  float4 fxRays;     /* RSX_RT_SETTLED: x = share of the bounce rays, y = from this many pictures on, z = one sun ray where all is clear, w = half the bounce rays from this many on */\n"
++    "  float4 fxUp;       /* z = 1: normals of near things (RSX_RT_NEAR_NORMALS) */\n"
 +    "};\n"
 +    "RaytracingAccelerationStructure gScene : register(t0);\n"
 +    "Texture2D<float4> tColor    : register(t1);\n"
@@ -72115,21 +72116,33 @@ index 0000000..5761280
 +    "  return frac(52.9829189f * frac(0.06711056f * px.x + 0.00583715f * px.y));\n"
 +    "}\n"
 +    "\n"
++    "/* The surface's normal, from the depth of the pixels round it. RSX_RT_NEAR_NORMALS: at 4K a pixel a few metres off\n"
++    " * is about 1 mm wide. That was taken for no surface at all, which faced up: the rays from the side of a near car\n"
++    " * went into it, some here and some there. And places hundreds of metres from the world's middle are only good to\n"
++    " * 0.05 mm, so the points are worked out from the eye. */\n"
++    "float3 from_eye(float2 uv, float d, float3 eye) {\n"
++    "  if (fxUp.z < 0.5f) return uv_to_world(uv, d);\n"
++    "  float zndc = (depthInfo.z != 0.0f) ? ((d - depthInfo.w) / depthInfo.z) : d;\n"
++    "  float4 clip = float4(uv.x * 2.0f - 1.0f, 1.0f - uv.y * 2.0f, zndc, 1.0f);\n"
++    "  float w = dot(invVP[3], clip);\n"
++    "  return float3(dot(invVP[0] - eye.x * invVP[3], clip), dot(invVP[1] - eye.y * invVP[3], clip), dot(invVP[2] - eye.z * invVP[3], clip)) / (abs(w) > 1e-6f ? w : 1e-6f);\n"
++    "}\n"
 +    "float3 reconstruct_world_normal(float2 uv, float dC, float3 P, float3 camPos) {\n"
 +    "  float2 texel = 1.0f / dims.xy;\n"
 +    "  float dL = sample_depth(uv - float2(texel.x, 0));\n"
 +    "  float dR = sample_depth(uv + float2(texel.x, 0));\n"
 +    "  float dU = sample_depth(uv - float2(0, texel.y));\n"
 +    "  float dD = sample_depth(uv + float2(0, texel.y));\n"
++    "  float3 Q = from_eye(uv, dC, camPos);\n"
 +    "  float3 ddx = (abs(dR - dC) < abs(dL - dC))\n"
-+    "      ? (uv_to_world(uv + float2(texel.x, 0), dR) - P)\n"
-+    "      : (P - uv_to_world(uv - float2(texel.x, 0), dL));\n"
++    "      ? (from_eye(uv + float2(texel.x, 0), dR, camPos) - Q)\n"
++    "      : (Q - from_eye(uv - float2(texel.x, 0), dL, camPos));\n"
 +    "  float3 ddy = (abs(dD - dC) < abs(dU - dC))\n"
-+    "      ? (uv_to_world(uv + float2(0, texel.y), dD) - P)\n"
-+    "      : (P - uv_to_world(uv - float2(0, texel.y), dU));\n"
++    "      ? (from_eye(uv + float2(0, texel.y), dD, camPos) - Q)\n"
++    "      : (Q - from_eye(uv - float2(0, texel.y), dU, camPos));\n"
 +    "  float3 n = cross(ddy, ddx);\n"
 +    "  float l2 = dot(n, n);\n"
-+    "  if (l2 < 1e-10f) return float3(0, 1, 0);\n"
++    "  if (l2 < (fxUp.z > 0.5f ? 1e-24f : 1e-10f)) return float3(0, 1, 0);\n"
 +    "  n *= rsqrt(l2);\n"
 +    "  if (dot(n, camPos - P) < 0.0f) n = -n;\n"
 +    "  return n;\n"
@@ -74604,6 +74617,7 @@ index 0000000..5761280
 +    cb[341] = settled ? rt_env_float("RSX_RT_SETTLED_AFTER", 8.0f, 2.0f, 24.0f) : 0.0f;
 +    cb[342] = rt_env_int("RSX_RT_SETTLED_SUN", 1) ? 1.0f : 0.0f;
 +    cb[343] = settled ? rt_env_float("RSX_RT_SETTLED_HALF", 4.0f, 0.0f, 24.0f) : 0.0f;   /* 0: all of them until then */
++    cb[346] = rt_env_int("RSX_RT_NEAR_NORMALS", 1) ? 1.0f : 0.0f;   /* 0 as before: see from_eye */
 +    cb[332] = FR->ray.cockpit ? rt_env_float("RSX_RT_COCKPIT_REACH", 2.4f, 0.0f, 10.0f) : 0.0f;
 +    cb[333] = dxr_mem_on() ? rt_env_float("RSX_RT_MEMORY_CELL", 0.25f, 0.05f, 4.0f) : 0.0f;
 +    cb[334] = (float)(s_rtm.epoch & 0xFFFFu);
