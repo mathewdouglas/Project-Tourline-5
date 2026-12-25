@@ -5,6 +5,8 @@ versions follow [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.8.5] - 2026-12-26
+
 - **Smoke, dust and spray stay behind what is in front of them with DLSS and FSR (`01.04` and `2.11`):** with an upscaler at `Quality` to `Ultra Performance`, clouds were drawn over the cars and, in the cockpit view, over your own dashboard. Everything else in the game that reads the scene's depth gets the right one too. Rollback: `RSX_DEPTH_COPY_OWN=0`.
 - **Look around with the right stick (`01.04` and `2.11`):** `F1 > CONTROLLERS > Look around (right stick)`. In the chase view the camera swings around your car; from the cockpit, bonnet and roof you turn your head. Let go and the view returns. `All around` takes the right stick from the game during races (by default it accelerates and brakes there); `Left and right` leaves it to the game as well. Off by default. After GT5 Recomp's "Free look" (MIT). Also `GT5P_FREE_LOOK`.
 - **The mouse in the menus (`01.04` and `2.11`):**
@@ -23,7 +25,11 @@ versions follow [SemVer](https://semver.org/).
 - **Dealerships with ray tracing (`01.04` and `2.11`):** the paint keeps its full colour (red looked pink), the shadow under a car in the large view no longer turns with the car, and the white backdrop has no dark patches or line. Rollback: `RSX_RT_ROOM_WALLS=1`, `RSX_RT_ROOM_AO=1` and `RSX_RT_SUN_VOTE=1`.
 - **No rainbow stripes on cars in dealerships and menus (`2.11` seen, `01.04` has the same code):** a car's dirt and damage picture kept a line of old data after the port had set it aside, which showed as coloured stripes, for example under the number plate. Not a ray tracing fault. Rollback: `RSX_RT_EVICT_WW_EDGE=0`.
 - **Car lists: the sharper reflections wait for the race (`01.04` and `2.11`):** with them the car list could end with a graphics error, also without ray tracing. Outside races cars reflect pictures of the game's own size again. Rollback: `RSX_REFLECTION_MENUS=1`.
+- **Crowded races are faster on processors with 10 or more threads (`01.04` and `2.11`):** cars start being prepared as soon as it is safe, and textures are worked out on a thread of their own. At a crowded Monza on `01.04` that gives about 7% more frames on an i5-12400F. Rollback: `GT5P_CAR_GATE=0`, `GT5P_EARLY_GEOMETRY=0`, `RSX_PREDRAW_THREAD=0`, `RSX_PSO_FRAME_MEMO=0`.
 - **The rear mirror costs less (`01.04` and `2.11`):** its small picture was drawn with the same detailed cars and scenery as the main one. It uses simpler models sooner now, which gives about 2% more frames on `01.04` and 4% on `2.11` in a crowded race seen from the bumper. Rollback: `GT5P_MIRROR_DETAIL=100`.
+- **Graphics cards with a slow driver: smoother first laps (`01.04` and `2.11`, #120):** where the driver needs long to prepare something it has not drawn before, the game now does that for all cars and tracks once, before the first start. It can take ten minutes or more and about 2 GB of disk space; `Enter` stops it, and the next start goes on. The game measures the driver at its first start. Other cards are not affected. Rollback: `GT5P_DISC_PAIRS=0`, `RSX_PSO_PROBE=0`.
+- **Changing the upscaler mode no longer prepares everything again (`01.04` and `2.11`):** `Quality` to `Ultra Performance` share what is prepared, and going back to settings you used before is quick. If you use one of these modes, the first start after the update prepares it once more. Rollback: `RSX_MODES_SHARE=0`, `GT5P_DISC_SETUPS=0`.
+- **A break from playing no longer throws away what the game has learned (`01.04` and `2.11`):** after more than two weeks without playing, the first races stuttered like on a new installation. Rollback: `RSX_PSO_RECIPE_PLAY_DAYS=0`.
 - **No crash at the start when ray tracing cannot run (`01.04` and `2.11`):** with `dxcompiler.dll` or `dxil.dll` missing beside the game, or `RSX_SHADER_COMPILER=fxc` set, ray tracing crashed the game. The simpler screen effects run instead now, and `F1` says why.
 
 ## [0.8.4] - 2026-12-25

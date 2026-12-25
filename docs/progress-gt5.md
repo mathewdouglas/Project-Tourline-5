@@ -1,5 +1,33 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-26, v0.8.5 published. Built from `a6b53b6e`; release gate passed; scan accepted; GitHub's SHA-256 of the ZIP equals the built one.** 178,256,367 bytes, SHA-256 `cdc0465c4170a900fe0e18e0c2b27dca02e4351574c3ed552e53ed8fbd96410e`.
+
+- **Gate against 0.8.4** (3 runs a side, capped at 60): `monza_104` 59.57 and 59.63 FPS, `solo_tt_104` 59.95 and 59.94, `monza_211` 58.93 and 56.08. One 0.8.4 run at 50.5 makes up most of the last difference; the other pairs differ by under 1 FPS. The walker waits less for car geometry (`ws` 1.01 ms, 1.78 before, on 01.04) and works longer itself (8.95, 8.50).
+- **First try from `b6c997dd` stopped in the lift:** `src/gen/ppu_hle_nids.cpp` lacked the free look's two pad functions. New `cellPad_*` or other `cell*` functions in the runtime need that file made again (`tools/gen_hle_nids.py --all`). `release.py` could check it before the lift: it costs 6 minutes each time.
+- **VirusTotal:** Webroot on the ZIP and both engines, `Microsoft=Trojan:Win32/Wacatac.B!ml` on `tourline5.exe`, all as in 0.8.4; Bkav is gone. DLLs 0. The user had said to accept flags that match earlier ones. Defender: no threats.
+- **01.04 dealership with ray tracing** on the frozen code (`gt5_S5n`, nine pictures): right. Left for 0.8.6: faint darker spots on the strip above the rear bumper of the Ferrari 512BB.
+- **One lost direction press** in one of two scripted runs with quick presses, mouse off. Not seen in other runs; cause not known.
+
+**2026-12-25, `feature/0.8.5`: checks before the 0.8.5 release, on the merged code (`47e76e4`).**
+
+- **Starts:** 3 of 3 on both versions. An earlier 02.11 test build hung at the start (`dispatch MISS`), because that test folder lacked 4 of the 18 captured job images; the release's own inputs have them all. The line `job image(s) registered` says 18 on 02.11 and 14 on 01.04.
+- **Look around with a simulated right stick** (`PAD_STICK`, 01.04): `GT5P_FREE_LOOK=1` turns and tilts, `2` only turns, in every view, while the AI keeps the car on the road. No real controller was used.
+- **Mouse on 02.11:** Driving Options stays put while its slider is dragged both ways, a click beside confirms, the wheel scrolls the page.
+- **Dust on 02.11:** the log shows the depth of the smaller picture being read. The dirt races tried here raised too little dust to judge by eye; the proof is from 01.04.
+- **02.11 stall at the start: gone.** Two starts, with and without the time limit on the clean-up: nothing left to delete, no stall in the log.
+- **`GT5P_DISC_PAIRS`: the 10 to 25% states are back** (undoes the shortening in the entry further down). `0/6`, 60 ms a pipeline, one run each:
+
+  | List | Preparation | Slow pipelines, start to end | First 10 s | Over 25 ms | Over 50 ms |
+  | --- | ---: | ---: | ---: | ---: | ---: |
+  | none, no prediction | - | 338 | 45.1 FPS | 97 | 3 |
+  | none, prediction while loading | - | 1,505 | 46.7 FPS | 57 | 11 |
+  | 25% and up (63,571) | 308 s | 527 | 49.3 FPS | 56 | 9 |
+  | 10% and up (90,879) | 390 s | 124 | 52.6 FPS | 45 | 0 |
+
+  The count has what the prediction builds while the race loads, and that goes on into the race: the likely cause of the pictures over 50 ms. With the full list little is left for it.
+
+- **02.11 car list:** 0 of 6 more runs lost the graphics card (`b86r`: three with an empty shader folder at 1440p, DLSS Quality and ray tracing, three without ray tracing at 1080p; 2x forced in all but one). 0 of 15 with the earlier ones. The cause of the loss in 0.8.4 is still not found.
+
 **2026-12-25, `feature/0.8.5-visuals`, for 0.8.6: the job manager's interrupts cost about 18 Mcycles a frame, 8% of the CPU work. A cheaper way back is written (`SPU_IRQ_LJ`), NOT COMPILED OR MEASURED yet.**
 
 - **Counted** (`SPU_IRQSTAT=1 SPU_OPHIST=10`, `b86r`, crowded Monza, car 37, 8 threads, 1080p, runs `oh1`, `oh2`). Both switches slow the handler down themselves (`SPU_IRQSTAT` turns off the fast indirect branches in it), so its cycles are an upper limit.
@@ -72,7 +100,7 @@
 - **Fix:** the copy is drawn from the picture's own buffer (`depth_copy_own`). One small pass a frame. Shown inside one race with `RSX_DEPTH_COPY_OWN=3` and `GT5P_AB=6f`: every frame with it on is right, every frame with it off shows the fault.
 - **`RSX_ZETA_IMPORT` (after gt5-recomp's `ld_zeta_import`, MIT) is not the cure here.** GT5 also uses the small picture of the depth as the puffs' depth buffer. Making it one works (all four sizes, in both target formats; `RSX_ZETA_IMPORT_LOG=1` lists them), but with it going on and off in the same race no difference was seen. Off by default.
 
-**2026-12-25, `feature/0.8.5`: the mouse in GT5's menus: the screen's frame rate, sliders, open lists, pages that stay put, hover selects. Seen on 01.04; the same code and checked addresses for 02.11.**
+**2026-12-25, `feature/0.8.5`: the mouse in GT5's menus: the screen's frame rate, sliders, open lists, pages that stay put, hover selects. Seen on 01.04 and 02.11.**
 
 - **Reports:** the arrow moved at about 30 FPS; the Traction Control popup did not take the mouse; the menu before a race opened the item under the arrow but showed another as chosen; Driving Options scrolled away while choosing.
 - **The arrow** was the title's own, drawn in the menus' picture. Windows draws it now (`GT5P_MOUSE_HW_CURSOR`, 1), in the same style and with the window's scale; the title's (rc `+0x2F0`, `+0x2F4`, `+0x2F8`) are left out while the page is drawn. The grey arrow left under a slider's bar is that slider's knob.

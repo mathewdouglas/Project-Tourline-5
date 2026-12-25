@@ -1,6 +1,6 @@
 # Project Tourline 5 — Roadmap (0.4.x to 1.0.0)
 
-**Current release:** **v0.8.4** (2026-12-25) — see [v0.8.4 release notes](docs/release-notes-0.8.4.md) and [CHANGELOG.md](CHANGELOG.md).
+**Current release:** **v0.8.5** (2026-12-26) — see [v0.8.5 release notes](docs/release-notes-0.8.5.md) and [CHANGELOG.md](CHANGELOG.md).
 
 **Next:** locked 60 FPS on a crowded grid (planned for 0.8.0, still open) and remaining visual bug triage (#117, #121, #106/#108).
 

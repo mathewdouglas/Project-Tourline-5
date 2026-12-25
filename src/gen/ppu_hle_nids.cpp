@@ -517,6 +517,8 @@ extern "C" {
     void cellPadInit(void);
     void cellPadEnd(void);
     void cellPad_set_rs_dpad(void);
+    void cellPad_set_free_look(void);
+    void cellPad_look_stick(void);
     void cellPad_set_in_race(void);
     void cellPad_poll(void);
     void cellPadGetData(void);
@@ -1777,6 +1779,8 @@ extern "C" void ppu_hle_register_all(void) {
     ps3_hle_register(0x1CF98800u, "cellPadInit", (void*)cellPadInit);
     ps3_hle_register(0x4D9B75D5u, "cellPadEnd", (void*)cellPadEnd);
     ps3_hle_register(0xA9D95671u, "cellPad_set_rs_dpad", (void*)cellPad_set_rs_dpad);
+    ps3_hle_register(0x4EFAA02Eu, "cellPad_set_free_look", (void*)cellPad_set_free_look);
+    ps3_hle_register(0xB4ABB632u, "cellPad_look_stick", (void*)cellPad_look_stick);
     ps3_hle_register(0x00D6445Au, "cellPad_set_in_race", (void*)cellPad_set_in_race);
     ps3_hle_register(0xCBF99EEAu, "cellPad_poll", (void*)cellPad_poll);
     ps3_hle_register(0x8B72CDA1u, "cellPadGetData", (void*)cellPadGetData);
