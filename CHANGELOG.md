@@ -5,6 +5,11 @@ versions follow [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+- **The mouse in the menus, continued (`01.04` and `2.11`):**
+  - **The game no longer gets stuck after going back from a car.** With the arrow over an empty part of the page nothing was selected any more, which cannot happen with a controller. Going back then closed the whole dealer instead of the page, and My Home took no input. The last item stays selected now, and clicks between two pages no longer land on the page that is closing. Rollback: `GT5P_MOUSE_KEEP_FOCUS=0`.
+  - **Lists scroll under the mouse.** In the dealerships, the used car list, a maker's row of cars and the game's Options, what you point at is selected and the list stays where it is; the wheel moves the list. In Options, a click on a section opens it, and the wheel goes on to the next section at the end of a row. Rollback: `GT5P_MOUSE_LIST_VIEW=0`.
+  - A right click goes back wherever the arrow is, and the page behind a message no longer reacts to the mouse.
+
 ## [0.8.5] - 2026-12-26
 
 - **Smoke, dust and spray stay behind what is in front of them with DLSS and FSR (`01.04` and `2.11`):** with an upscaler at `Quality` to `Ultra Performance`, clouds were drawn over the cars and, in the cockpit view, over your own dashboard. Everything else in the game that reads the scene's depth gets the right one too. Rollback: `RSX_DEPTH_COPY_OWN=0`.

@@ -1,5 +1,15 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-26, `feature/0.8.6`: the mouse in the menus: the dead My Home, lists that scroll by themselves, Options.** Player report with a 0.8.5 log: back from a used car the game went to My Home and took no input; dealership and Options hard to use with the mouse.
+
+- **Cause of the dead menu:** over empty space the title found nothing under its arrow and took the item in focus away. With a controller there always is one. Back without an item in focus goes to the page's root: it closed the dealer instead of the car page, and My Home came up with no item in focus.
+- **`GT5P_MOUSE_KEEP_FOCUS=1`** (0: as before): the last item stays in focus; items on a page that is closing or behind a dialog do not count (the closing bit is in `mouse_view`); between two pages a left click is lost and a right click waits up to 1.2 s.
+- **A race that stayed:** the title works its pages on another thread than it draws them, and could look between "nothing under the arrow" and our repair. It showed twice: a car page without focus (put back now), and on the 01.04 dealership a right click 0.4 s after a move that went to the hidden My Home button, after which Back was dead. A right click now gives the arrow back to the focus first and presses 70 ms later; presses hold it while the mouse moves on.
+- **`GT5P_MOUSE_LIST_VIEW=1`** (0: as before): hover selects without scrolling, the wheel moves the list along its longer side and selects what is under the arrow once it rests. The title computes a list's place from its index and alignment each frame, so we write the alignment that keeps the place. Options' sections open with a click; the wheel goes on to the next section at the end of a row. Lists that wrap around keep the old logic, and a list whose computed place is more than 2 px off the seen one is left alone.
+- **Addresses:** `mouse_view` in `config/targets.json`, found and checked per version.
+- **Checked live**, 02.11 and 01.04: used cars, a car page with the mouse moving during the fade, dealership grid, a maker's cars, dialogs, Options with sections, a slider and a list of choices; 1,448 fast moves over empty space (02.11); right clicks 60 to 700 ms after a move and during one (01.04, 8 of 8).
+- **The game's own:** on 01.04, Back on the maker grid and in the used car list only selects the My Home button, with a controller too. The arrows at the sides of a list do nothing when clicked.
+
 **2026-12-26, v0.8.5 published. Built from `a6b53b6e`; release gate passed; scan accepted; GitHub's SHA-256 of the ZIP equals the built one.** 178,256,367 bytes, SHA-256 `cdc0465c4170a900fe0e18e0c2b27dca02e4351574c3ed552e53ed8fbd96410e`.
 
 - **Gate against 0.8.4** (3 runs a side, capped at 60): `monza_104` 59.57 and 59.63 FPS, `solo_tt_104` 59.95 and 59.94, `monza_211` 58.93 and 56.08. One 0.8.4 run at 50.5 makes up most of the last difference; the other pairs differ by under 1 FPS. The walker waits less for car geometry (`ws` 1.01 ms, 1.78 before, on 01.04) and works longer itself (8.95, 8.50).

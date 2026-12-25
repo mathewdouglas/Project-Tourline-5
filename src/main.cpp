@@ -1074,6 +1074,9 @@ static void apply_env_defaults()
         {"GT5P_PROJECT_VTABLE",  GT5P_PROJECT_VT,    race_scope},
         {"GT5P_LISTBOX_VTABLE",  GT5P_LISTBOX_VT,    true},
         {"GT5P_LISTBOX_RANGE",   GT5P_LISTBOX_RANGE, true},
+#ifndef GT5P_MOUSE_VIEW_DEF
+#define GT5P_MOUSE_VIEW_DEF ""
+#endif
 #ifndef GT5P_MOUSE_CLIP_DEF
 #define GT5P_MOUSE_CLIP_DEF ""
 #endif
@@ -1096,6 +1099,7 @@ static void apply_env_defaults()
         {"GT5P_MOUSE_OPTIONS",   GT5P_MOUSE_OPTIONS_DEF, true},
         {"GT5P_MOUSE_SCALE",     GT5P_MOUSE_SCALE_DEF, true},
         {"GT5P_MOUSE_CLIP",      GT5P_MOUSE_CLIP_DEF, true},
+        {"GT5P_MOUSE_VIEW",      GT5P_MOUSE_VIEW_DEF, true},
         {"PAD_AUTO_INSTALL",     GT5P_INSTALL_PROMPT_FILE, auto_install},
         {"SPURS_READY_GATE",     "1",                true},
         {"PS3_LWCOND_REAL",      "1",                gt5},
