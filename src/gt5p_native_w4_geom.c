@@ -7,6 +7,7 @@
 #include <immintrin.h>
 #include <intrin.h>
 #include <stdint.h>
+#include <stdio.h>
 #include <string.h>
 
 #define NC_DOUBLE_ONLY
@@ -615,16 +616,26 @@ INLINE void load4(const uint8_t* p, __m128* x, __m128* y, __m128* z)
     *z = c;
 }
 
+/* GT5P_W4_CULL_P3=1 (default): sample pattern 3 is culled here at every picture size; 0: only while
+ * small triangles are kept, else by the game's own code; 3 follows GT5P_AB. */
+extern volatile int g_ps3_ab;   /* spu_coherency.c */
+static int cull_p3_on(void)
+{
+    static int mode = -1;
+    if (__builtin_expect(mode < 0, 0)) {
+        const char* e = getenv("GT5P_W4_CULL_P3");
+        mode = e && *e ? atoi(e) : 1;
+    }
+    return mode == 3 ? g_ps3_ab != 0 : mode != 0;
+}
+
 /* AD30: project into host order until the decision pass has validated all
  * indices. Commit scratch only after the last possible decline. */
 static AVX int cull(uint8_t* ls, uint32_t base, const Batch* b)
 {
     const uint8_t* view = ls + b->view;
-    /* Pattern 3, two samples on the diagonal, is most of the game's drawing. Our arithmetic
-     * for it is not checked against the game's, so it is used only while small triangles
-     * are kept. Dropped then is what crosses no sample row or no sample column: never
-     * more than the game drops. */
-    const int keep_small = g_gt5p_keep_small, two = view[0] == 3 && keep_small;
+    /* Pattern 3, two samples on the diagonal, is most of the game's drawing (GT5P_W4_CULL_P3). */
+    const int keep_small = g_gt5p_keep_small, two = view[0] == 3 && (keep_small || cull_p3_on());
     if (view[0] != 5 && view[0] != 0 && !two) return 0;
     Matrix m = product(view, ls + b->model);
     __m128 bounds =
@@ -632,10 +643,10 @@ static AVX int cull(uint8_t* ls, uint32_t base, const Batch* b)
     __m128 origin =
         _mm_blend_ps(_mm_castsi128_ps(_mm_slli_si128(_mm_castps_si128(bounds), 4)), _mm_setzero_ps(), 5);
     __m128 ext = _mm_sub_ps(_mm_castsi128_ps(_mm_srli_si128(_mm_castps_si128(bounds), 4)), bounds);
-    /* AB00 forms a bias from ilh 0xBE80 and the sample pattern. */
-    __m128 bias = view[0] ? _mm_add_ps(_mm_set1_ps(0.3125f), _mm_castsi128_ps(_mm_set1_epi32(0xbe80be80)))
-                          : _mm_set1_ps(0.5f);
-    if (two) bias = _mm_set1_ps(0.25f);
+    /* AB00 forms the bias from the sample pattern: 0.3125 for 1 and 5, else 0.5, and for all
+     * but 0 the float whose halves are both ilh 0xBE80 (a little below -0.25) on top. */
+    __m128 bias = _mm_set1_ps(view[0] == 5 ? 0.3125f : 0.5f);
+    if (view[0]) bias = _mm_add_ps(bias, _mm_castsi128_ps(_mm_set1_epi32((int)0xbe80be80u)));
     __m128 scale = _mm_add_ps(_mm_sub_ps(sk_ld(view + 80), origin), _mm_blend_ps(bias, _mm_setzero_ps(), 5));
     for (int i = 0; i < 2; ++i)
         m.row[i] = madd(m.row[3], sk_splat(scale, 2 * i + 1), _mm_mul_ps(m.row[i], sk_splat(scale, 2 * i)));
@@ -723,6 +734,41 @@ int gt5p_w4_op_25_cull(spu_context* ctx, uint32_t w4_ctx)
     int r = cull(ctx->ls, w4_ctx, &b);
     if (!r) { _InterlockedIncrement64(&g_w4_25_fail[3]); _InterlockedIncrement64(&g_w4_25_pat[ctx->ls[b.view] & 15u]); }
     return r;
+}
+
+/* GT5P_W4_CULL_CHECK=1: every batch is culled here on a copy of the local store and by the game's own code
+ * on the real one; the kept lists must be the same. For an exact comparison run with GT5P_W4_VM_FMA=0 and
+ * GT5P_NATIVE_CULL=0 (the older hooks inside the game's code). Slow; says what it found every 100,000 batches. */
+int gt5p_w4_cull_check_on(void)
+{
+    static int on = -1;
+    if (__builtin_expect(on < 0, 0)) { const char* e = getenv("GT5P_W4_CULL_CHECK"); on = e && e[0] == '1'; }
+    return on;
+}
+void gt5p_w4_cull_check(spu_context* ctx, uint32_t base, uint32_t pc, void (*lifted)(spu_context*, uint32_t, uint32_t))
+{
+    static volatile long long n[16], same[16], tris, bad_tris, declined;
+    static __declspec(thread) uint8_t* copy;
+    static __declspec(thread) spu_context* c;
+    if (!copy) { copy = _aligned_malloc(SPU_LS_SIZE + 64, 64); c = _aligned_malloc(sizeof *c, 64); }
+    Batch b; uint32_t limit = 0; int r = 0; const int pat = ready(ctx, base, &limit) && batch(ctx->ls + base, base, limit, &b) && b.nt ? ctx->ls[b.view] & 15 : -1;
+    if (pat >= 0 && copy && c) {
+        memcpy(copy, ctx->ls, SPU_LS_SIZE); memcpy(c, ctx, sizeof *c); c->ls = copy;
+        r = gt5p_w4_op_25_cull(c, base);
+    }
+    lifted(ctx, base, pc);
+    if (pat < 0) return;
+    if (!r) { _InterlockedIncrement64(&declined); return; }
+    const uint32_t mine = word(copy + base + 0x114), its = word(ctx->ls + base + 0x114);
+    const int ok = mine == its && !memcmp(copy + b.list, ctx->ls + b.list, 8u * (its / 3u));
+    _InterlockedExchangeAdd64(&tris, b.nt); if (ok) _InterlockedIncrement64(&same[pat]);
+    if (!ok && _InterlockedExchangeAdd64(&bad_tris, mine > its ? (mine - its) / 3 : (its - mine) / 3) < 40)
+        fprintf(stderr, "[w4-cull-check] pattern %d differs: %u triangles, ours keeps %u, the game's %u\n", pat, b.nt, mine / 3, its / 3);
+    if (_InterlockedIncrement64(&n[pat]) % 100000 == 0) {
+        fprintf(stderr, "[w4-cull-check]");
+        for (int i = 0; i < 16; i++) if (n[i]) fprintf(stderr, " pattern %d: %lld of %lld the same;", i, same[i], n[i]);
+        fprintf(stderr, " %lld triangles, kept counts differ by %lld, declined %lld\n", tris, bad_tris, declined);
+    }
 }
 
 /* F828 projects the four world-space corners of each occluder. F970

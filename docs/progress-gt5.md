@@ -1,5 +1,27 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-26, `feature/0.8.5-visuals`, for 0.8.6: `GT5P_W4_CULL_P3`, on: the cars' triangle cull runs natively at every picture size. 4% less CPU per frame on 01.04 and 2% on 02.11, at 1080p without an upscaler.**
+
+- **Found in a profile** (`pd1a`, 01.04, crowded Monza): the lifted cull loop (`0xAD30`, `0xAFC0` of `b0196FF40`) still cost about 12 of 269 million cycles a frame, although a native cull exists. `GT5P_W4_VM_STATS=1`: 362,664 of 381,026 batches declined, all for sample pattern 3. Pattern 3 was taken only while small triangles are kept (`GT5P_KEEP_SMALL_TRIS`), so only when the picture is finer than the game's own. With DLSS, FSR or a finer picture it was native already: **the gain is for pictures at the game's own size.**
+- **Cause of the old limit:** our bias for pattern 3 was 0.25. The game makes it at `0xAB00` as 0.5 plus the float `0xBE80BE80`, 0.24902. All other constants were right. The exact value is used now, also while small triangles are kept.
+- **Check, `GT5P_W4_CULL_CHECK=1`:** culls every batch natively on a copy of the local store and with the game's code on the real one, and compares the lists. Use with `GT5P_NATIVE_CULL=0`. The captures of the offline test are gone, so this is the test now:
+
+| | Batches | The same | Triangles |
+| --- | ---: | ---: | ---: |
+| 01.04, `GT5P_W4_VM_FMA=0` (`ck1`) | 2.19 million | all | 1,230 million |
+| 02.11, `GT5P_W4_VM_FMA=0` (`ck2`) | 1.71 million | all | 1,065 million |
+| 01.04, defaults (`ck3`) | 1.75 million | all | 993 million |
+
+  Six batches on 01.04 were declined and left to the game's code.
+- **Live comparison** (`GT5P_AB=8f`, `GT5P_W4_CULL_P3=3`, car 37, 1080p, no ray tracing, 8 threads, build `b88a`, 95% ranges):
+
+| | FPS | CPU cycles a frame | Pairs |
+| --- | ---: | ---: | ---: |
+| 01.04 (`cu1`) | +3.7% +- 0.7 | -4.4% +- 0.6 | 490 |
+| 02.11 (`cu2`) | +1.6% +- 0.6 | -2.0% +- 0.6 | 530 |
+
+  Why 02.11 gains less is not known. A run with all CPUs is still to come.
+
 **2026-12-26, `feature/0.8.5-visuals`, for 0.8.6: `SPU_IRQ_LJ` measured, on: about 2% less CPU per frame on both versions. The "kernel time" of the lanes is mostly how Windows counts. The spots on the 512BB are the game's.**
 
 - **`SPU_IRQ_LJ`** (1; `0` as before; `3` for tests): the way back from an SPU interrupt no longer goes through Windows' exception tables. Offline (`scripts/test/irq_longjmp.py`): 2,731 and 49 cycles, same values. Live comparison inside one race (`GT5P_AB=8f`, crowded Monza, car 37, 1080p, no ray tracing, build `b87a` = `74483ef`, 95% ranges):

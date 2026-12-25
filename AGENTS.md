@@ -263,6 +263,7 @@ The source decides, not this table. Port defaults are the `defaults[]` table in
 | `RSX_SCENE_PACE`, `GT5P_UNLOCK_OWN_DT` | 1, with Unlock FPS only: a picture waits until the time that passes in it has passed (`3` turns it on and off for tests); the game's own time step for scenery |
 | `RSX_LIVE_MIP_BIAS`, `RSX_GAME_LOD_BIAS` | 1: texture sharpness follows the upscaler mode live, and the game's own request for finer mips. `RSX_MIP_BIAS_EXTRA` (0, user's decision) adds a level |
 | `GT5P_KEEP_SMALL_TRIS` | 1: triangles too small for a 720p pixel stay on cars near the camera when the picture is finer; `2` on far cars too |
+| `GT5P_W4_CULL_P3` | 1: the native car cull takes sample pattern 3 at every picture size. `GT5P_W4_CULL_CHECK=1` compares it with the game's own code |
 | `RSX_CUBE_RT_SLOTS` | 16 cubes made from the game's targets; 4 as before |
 | `GT5P_GUEST_EH_LOG` | On: logs guest exceptions (2.11) |
 
