@@ -103,6 +103,7 @@ static int run(Run* r, Fn fn, spu_context* c, DWORD ms)
 int main(int argc, char** argv)
 {
     const int states = argc > 1 ? atoi(argv[1]) : 8; s_r = argc > 2 ? (uint32_t)atoi(argv[2]) * 2654435761u | 1u : 12345u;
+    const int patience = argc > 3 ? atoi(argv[3]) : 2;      /* states a block may fail to end from before it is left */
     setvbuf(stdout, NULL, _IONBF, 0);
     OLD_REG(); s_side = 1; NEW_REG();
     spu_context* base = _aligned_malloc(sizeof *base, 64); spu_context* a = _aligned_malloc(sizeof *a, 64); spu_context* b = _aligned_malloc(sizeof *b, 64);
@@ -112,7 +113,7 @@ int main(int argc, char** argv)
     for (int i = 0; i < s_ne; i++) {
         if (!s_e[i].fn[0] || !s_e[i].fn[1]) { missing++; continue; }
         int ok = 0, slow = 0;
-        for (int s = 0; s < states && slow < 2; s++) {
+        for (int s = 0; s < states && slow < patience; s++) {
             s_plain = s % 4 != 3;
             uint32_t* L = (uint32_t*)base->ls_store;
             if (!s || s_plain != (s && (s - 1) % 4 != 3)) for (int k = 0; k < 65536; k++) L[k] = _byteswap_ulong(word());
@@ -136,6 +137,6 @@ int main(int argc, char** argv)
         }
         covered += ok;
     }
-    printf("%s: %d of %d blocks compared, %d runs the same, %d but for a NaN's bits, %d differ, %d did not end, %d faulted, %d missing\n", bad || missing ? "FAIL" : "PASS", covered, s_ne, same, nans, bad, late, crash, missing);
+    printf("%s: %d of %d blocks compared, %d runs the same, %d but for a NaN's bits, %d differ, %d did not end, %d faulted, %d missing\n", bad || missing ? "FAIL" : covered * 10 < s_ne * 6 ? "TOO FEW BLOCKS" : "PASS", covered, s_ne, same, nans, bad, late, crash, missing);
     fflush(stdout); TerminateProcess(GetCurrentProcess(), bad || missing || covered * 10 < s_ne * 6);
 }

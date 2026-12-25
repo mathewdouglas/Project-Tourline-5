@@ -1,6 +1,8 @@
 """The merged SPU programs (scripts/spu_w6_merge.py, TARGETS_SWITCHED) against the blocks one by one, from random states.
 Takes generated/spu_lifted as it is after the lift, merges copies and compares every block of every program.
-  python scripts/test/spu_merge_fuzz.py [--gen DIR] [--states N] [--seed N] [--jobs N] [program ...]"""
+  python scripts/test/spu_merge_fuzz.py [--gen DIR] [--states N] [--seed N] [--jobs N] [--patience N] [program ...]
+
+TOO FEW BLOCKS: under 60% compared, the others did not end from random states. More --states and --patience help."""
 import argparse, concurrent.futures as cf, json, os, re, shutil, subprocess, sys, tempfile
 from pathlib import Path
 R = Path(__file__).resolve().parents[2]; sys.path.insert(0, str(R / "scripts"))
@@ -8,7 +10,7 @@ import spu_w6_merge as M, spu_selfloop as L
 RT = Path(os.environ.get("PS3RECOMP_DIR") or R / "scratch/runtime")
 CL = shutil.which("clang-cl") or r"C:\Program Files\LLVM\bin\clang-cl.exe"
 ap = argparse.ArgumentParser(); ap.add_argument("--gen", default=str(R / "generated/spu_lifted")); ap.add_argument("--states", default="8")
-ap.add_argument("--seed", default="1"); ap.add_argument("--jobs", type=int, default=4); ap.add_argument("--target", default="BCUS98114-v104"); ap.add_argument("names", nargs="*")
+ap.add_argument("--seed", default="1"); ap.add_argument("--patience", default="2"); ap.add_argument("--jobs", type=int, default=4); ap.add_argument("--target", default="BCUS98114-v104"); ap.add_argument("names", nargs="*")
 A = ap.parse_args(); G = Path(A.gen)
 math_images = set(json.loads((R / "config/targets.json").read_text(encoding="utf-8"))[A.target].get("audio_extended_zero_images", []))
 
@@ -68,8 +70,10 @@ def build_run(name, d):
     r.check_returncode()
     res = []
     for avx in ("1", "0"):
-        r = subprocess.run([str(exe), A.states, A.seed], capture_output=True, text=True, env={**os.environ, "GT5P_SPU_W6_AVX2": avx})
-        res.append((r.returncode, f"{name} (AVX2 {'on' if avx == '1' else 'off'}) {r.stdout.strip()}{'' if r.returncode in (0, 1) else r.stderr.strip()[-300:]}"))
+        go = lambda n, p: subprocess.run([str(exe), n, A.seed, p], capture_output=True, text=True, env={**os.environ, "GT5P_SPU_W6_AVX2": avx})
+        r = go(A.states, A.patience)
+        if "TOO FEW" in r.stdout: r = go(str(int(A.states) * 4), "20")
+        res.append((r.returncode, f"{name} (AVX2 {'on' if avx == '1' else 'off'}) {r.stdout.strip()}{'' if r.returncode in (0, 1) else f' EXIT CODE {r.returncode & 0xFFFFFFFF:#x} ' + r.stderr.strip()[-300:]}"))
     return res
 
 names = A.names or [n for n in M.TARGETS_SWITCHED if (G / n / "spu_recomp.c").exists()]; bad = 0
