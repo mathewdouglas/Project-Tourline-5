@@ -1,5 +1,24 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-26, `feature/0.8.7-rt`, for 0.8.7, work in progress: the rays are 28% cheaper at Monza by one flag; the cars' headlights come from the game's own data; windows in reflections.** Build `b89e`, 01.04, RTX 4060. 02.11, FSR, dealerships and rain are not checked.
+
+Main ray pass, 1080p, DLSS Quality, `RSX_RT=5`, uncapped, switched every eight frames within one race (about 1,110 and 940 frames a side):
+
+| Switch (default; `0` as before) | Off to on, Monza by day (`ae1`) | Off to on, Route 5 at night (`ae2`) |
+| --- | ---: | ---: |
+| `RSX_RT_TLAS_TRACE` (1): the scene's top structure is built for fast rays, not for a fast build | 2.08 to **1.50 ms** | 1.09 to **0.88 ms** |
+| `RSX_RT_SETTLED` (1), taken over from 0.8.6: fewer rays where a surface has been in the picture for a while | 1.85 to **1.50 ms** | 1.13 to **0.88 ms** |
+| `RSX_RT_HEADLIGHTS` (1) | 1.50 to 1.50 ms | 0.73 to 0.88 ms |
+| `RSX_RT_GLASS` (1) | 1.50 to 1.50 ms | 0.85 to 0.88 ms |
+
+- Building the structure takes the same time either way (0.62 ms with everything in it). The flag is point RT-06.1 of the code review. Its RT-03 (look at the screen before the memory) gave nothing (1.49 without, 1.50 with) and is out again; RT-01 (a quick test for turning wheels) gave nothing either, but its code is shorter and replaces the old.
+- **How GT5 lights a car's surroundings at night:** each frame it draws a 32x32 cube for each nearby car with what its lamps throw in each direction. The programs of the track and of some car parts add up to six of them: colour = cube(place - lamp) / (a + b x distance squared) x N.L. The place, a, b and the scale are constants in the pixel program. `rsx_rt_headlight.h` finds them by following the microcode. Track lamps are baked into a light map.
+- **`RSX_RT_HEADLIGHTS`:** the scene split (`rsx_rt_split.h`) also hands over how much of a colour came from those cubes. The main pass traces a ray to each lamp and takes away what a car or wall is in the way of; what a reflection or bounce ray hits gets the lamps' light at the place where it is now. The guessed headlights and tail lights are off with it; those in light shafts are still guessed. `RSX_RT_HEAD_CLEAR` (2.6 m): the lamp's place is the car's middle, so a ray ends before its own body. `RSX_RT_HEAD_SIZE` (0.25 m). The log line `[dxr-head]` lists the lamps. Seen on Route 5: the road's part shows the light cones alone (`RSX_RT_DEBUG=8`), and shadows of the rails in them (`=1`). The change to the finished picture is small, as GT5's cones are faint.
+- **`RSX_RT_GLASS`:** a car's see-through parts that take the reflection cube (windows, lamp covers) are in the scene for reflection rays only: they mirror the cube by angle and show what is behind. A sticker lies within 3 cm of what is under it and does not count. A car part no picture has shown yet has its plain colour, not the sky's.
+- **Textures at hits, looked at** (`RSX_RT_DEBUG=13`, the world as rays know it): trees, stands and kerbs are clearly sharper than without. A white line can break into dashes where grass and road share a memory cell.
+- **`RSX_RT_STILL` started anew too often** in a paused race (20 frames at most, not 128): `[dxr-still]` (with `RSX_LIVE_ENV`) shows that the camera stood still and one of 598 parts had moved. Places are worked out anew each frame and round differently; parts now have to move 2 mm. Built after `b89e`, not checked yet.
+- **Tests:** `RSX_RT_AB=a,b,c` now takes groups: all on, then without each. New `rt_headlight.py`; 30 ray tracing shaders and 85 split night programs compile.
+
 **2026-12-26, `feature/0.8.7-rt`, for 0.8.7, work in progress: five additions to ray tracing. They build and run at Monza and on Route 5 (01.04). Old against new in pictures, 02.11 and Photo Mode are not checked yet.**
 
 | Switch (default; `0` as before) | What it does | GPU time, Monza |

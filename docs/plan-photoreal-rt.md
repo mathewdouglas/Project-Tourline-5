@@ -393,6 +393,7 @@ stay after they leave the view (`RSX_RT_KEEP`). The rest is open.
 - Lights from data: find GT5's own light list or lamp materials instead of
   guessing. Then true ReSTIR DI (reuse over time and neighbours) for headlights,
   floodlights and tunnels.
+- **Started 2026-12-26:** the cars' headlights come from the game's data (`RSX_RT_HEADLIGHTS`), one ray a lamp.
 - Wet road: use GT5's own wetness term through the Stage 2 weight. Remove the
   invented puddles.
 
