@@ -1,5 +1,13 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-25, `feature/ab-live`: a setting compared live inside one race, `GT5P_AB=8f`. Offline test passes; NOT RUN in the game yet.**
+
+- **Why the seconds form needs two races:** its 3 s stretches fall on the same corners every time. Looking at one log only (each stretch against its two neighbours; `ak`, `ml`, `pm`, `rb`, `rl`), a race that starts with 1 gives a result about 3% higher than one that starts with 0. Only the mirrored pair cancels that.
+- **Shorter blocks:** in 14 recorded races without any switch, about 20 s each, a false difference (95%) of 2.8% with blocks of 2 pictures, 2.1% with 4, 1.9% with 8, 2.3% with 16, 3.5% with 30, 5.7% with 60. So a race of two minutes should reach about 0.8% (computed, not seen).
+- **`GT5P_AB=<pictures>f[,<left out>]`:** two blocks to a pair, one of each state in random order; the first 3 pictures of a block are left out, pairs with a stutter too, counted by state. `[ab] live:` prints FPS and CPU cycles with their ranges every 5 s; several races of one start add up.
+- **Not for:** two builds, settings read at the start only, settings that take longer than 3 pictures to act (`GT5P_RT_SAVE`, `GT5P_MIRROR_DETAIL`). Those keep the seconds form or whole runs.
+- **`scripts/test/ab_live.py [frames.csv ...]`:** made-up races and recorded frame times with a known effect of 0, -2 and +3%: found within 0.05 points on average, the true value inside the printed range in about 95%.
+
 **2026-12-25, `feature/0.8.5-visuals`: the rear mirror and the reflection cube are drawn with the main picture's models. `GT5P_MIRROR_DETAIL`, `GT5P_REFLECT_DETAIL`; written, being compared.**
 
 - **Found (`GT5P_LOD_PROBE=2`):** the mirror's pass draws all 15 cars and the track again, and each face of the reflection cube the track, with the same factors as the main picture (T 200, K 1, `lod` and `lodEnv` 1). The mirror is 512 wide against 1280 and a cube face 256. With `GT5P_MIRROR=0` the calls from the mirror's place are gone, so it is the mirror.
