@@ -5,6 +5,8 @@ versions follow [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.8.6] - 2026-12-26
+
 - **Ray tracing on Full is much faster (`01.04` and `2.11`).** A surface that has been in the picture for a few frames takes fewer rays, because the frames before already hold its light: half of them from the fourth frame on, a third from the eighth, and one ray to the sun away from a shadow's edge. Measured on an RTX 4060 with 4K output, DLSS Quality and everything on Full, crowded Monza: ray tracing 33.1 to 20.8 ms a picture, about 29% more FPS. No more noise in the recorded light. The gain is smaller where ray tracing is a smaller part of the frame. Rollback: `RSX_RT_SETTLED=0`.
 - **Ray tracing is faster again (`01.04` and `2.11`):** rays find their way through the scene quicker, about 28% less time for the tracing. On an RTX 4060 with 4K output, DLSS Quality and ray tracing on Full that is about 12% more FPS. Rollback: `RSX_RT_TLAS_TRACE=0`.
 - **No more speckles on cars close to the camera (`01.04` and `2.11`):** at 4K with ray tracing, reflections on the side of a near car broke up into dots. Rollback: `RSX_RT_NEAR_NORMALS=0`.
