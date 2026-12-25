@@ -143,12 +143,23 @@
 - **The view before a race still shows the pattern (75), at 100% too, and that is not this fault:** the game's depth of field reads a 1280x540 copy of the scene (`0x02EC0000`, programs `0xFFFFD41` and `0x581BA41`). Only what is out of focus comes from it; the rest is sharp. Drawing that copy larger is possible later.
 - **For tests:** `RSX_RT_DRAWLOG` takes two frames; `PS3_CLOCK_LOG=<s>` lists which code reads the guest's clocks.
 
-**2026-12-25, `feature/0.8.5`: preparing a race's pipelines while it loads does not help a slow driver; all pairs of the disc are now built once before the start (`GT5P_DISC_PAIRS`). Offline test passes, it builds; NOT RUN in the game yet.**
+**2026-12-25, `feature/0.8.5`: preparing a race's pipelines while it loads does not help a slow driver; all pairs of the disc are now built once before the start (`GT5P_DISC_PAIRS`). Works on 01.04 with a simulated slow driver; not run on a slow card or on 02.11.**
 
 - **`RSX_PSO_PROBE` works in the game:** 0.1 ms on the RTX 4060 (16 ms for the whole check), 60.5 ms with `RSX_PSO_TEST_MS=60`, and the prediction then runs in a player's first race.
 - **But the race was no better** (01.04 `0/6`, only the disc pass done, 60 ms a pipeline, one run a side). First 10 s with and without: 46.7 and 45.1 FPS, 11 and 3 pictures over 50 ms, 531 and 540 new pipelines. From 20 s on it was 2 to 5 FPS slower.
 - **Why:** the race's files are opened 14 s into loading, 11 s before the start. In that time 424 of the 1,074 pairs' pipelines were built, and only 145 of all 459 built while loading were among the 455 the race built without the prediction. The rest went on during the race, over 800 more. This also holds for 0.8.4 on #120's card; the 20 December estimate (2,000 to 3,500 pipelines a race) said so already.
-- **`GT5P_DISC_PAIRS`** (unset: on where the driver is slow; `0` never, `1` always): after the shader pass every shader pair of the disc is built once in its likely states (10% and up, likeliest first), and only the driver's file is kept. Stage 6 of the preparation page; Enter stops it and the next start goes on. Once per setup, card and driver. The list is `disc-pairs*-v1.bin`; older installs read the disc once more for it (12 s here).
+- **`GT5P_DISC_PAIRS`** (unset: on where the driver is slow; `0` never, `1` always): after the shader pass every shader pair of the disc is built once in its likely states (25% and up, likeliest first), and only the driver's file is kept. Stage 6 of the preparation page; Enter stops it and the next start goes on. Once per setup, card and driver. The list is `disc-pairs*-v1.bin`; older installs read the disc once more for it (12 s here).
+- **In the game** (60 ms a pipeline, first visits, 1080p, one run each). With 10% and up: 31,301 pairs, 90,879 pipelines, 390 s on 10 threads, 1.8 GB. All a race asks for (about 3,400) is then ready before the start.
+
+  | First 10 s | FPS | Over 25 ms | Over 50 ms | Longest, ms |
+  | --- | ---: | ---: | ---: | ---: |
+  | `0/6`, without | 45.1 | 97 | 3 | 119 |
+  | `0/6`, with | 52.6 | 45 | 0 | 49 |
+  | `1/3`, without | 54.4 | 26 | 0 | 43 |
+  | `1/3`, with | 58.1 | 5 | 0 | 44 |
+
+  Slow builds from start to end of the `1/3` run: 1,160 and 76.
+- **States of 10 to 25% left out since:** by the table they are 30% of the pipelines and 10% of the use. 65,484 are left. The prediction still builds the others while a race loads.
 - **Test:** `scripts/test/disc_pairs.py`.
 
 **2026-12-25, `feature/0.8.5`: #120's logs of 0.8.2 and 0.8.4: the race prediction never got to help the player. Slow drivers are now recognised at the first start (`RSX_PSO_PROBE`). Offline test passes; NOT RUN in the game yet.**
