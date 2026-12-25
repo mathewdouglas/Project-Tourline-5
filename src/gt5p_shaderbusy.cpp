@@ -232,7 +232,8 @@ void paint_disc_page(Badge& b, HDC dc)
     gt_panel(dc, x0, y0, x1, y1, 30);
     text_in(dc, fTitle, x0, y0 + 3, x1, y0 + 31, grey(178), L"Preparing shaders", DT_CENTER);
     text_in(dc, fMsg, x0 + 24, y0 + 44, x1 - 24, y0 + 66, grey(236),
-            L"Building the shaders of every car and track on your GT5 disc, so they do not stutter.", DT_CENTER);
+            g_disc_stage == 6 ? L"This graphics driver is slow at the last step, so it is done once for every car and track."
+                              : L"Building the shaders of every car and track on your GT5 disc, so they do not stutter.", DT_CENTER);
     long stage = g_disc_stage, rd = g_disc_read_done, rt = g_disc_read_total, bd = g_disc_done, bt = g_disc_total;
     long long seeded = g_disc_seeded;
     const ULONGLONG now = GetTickCount64();
@@ -244,7 +245,7 @@ void paint_disc_page(Badge& b, HDC dc)
     if (rd > rt) rd = rt; if (bd > bt) bd = bt;
     fill(dc, x0 + 1, y0 + 80, x1 - 1, y0 + 81, grey(76));
     page_row(dc, fRow, x0 + 28, x1 - 28, y0 + 92, L"Game disc", stage >= 2 ? rt : rd, rt);
-    page_row(dc, fRow, x0 + 28, x1 - 28, y0 + 122, stage == 4 ? L"Race pipelines" : stage == 5 ? L"Pipelines" : L"Shaders", bd, bt);
+    page_row(dc, fRow, x0 + 28, x1 - 28, y0 + 122, stage == 4 || stage == 6 ? L"Race pipelines" : stage == 5 ? L"Pipelines" : L"Shaders", bd, bt);
     fill(dc, x0 + 28, y0 + 156, x1 - 28, y0 + 157, grey(50));
     /* Reading is about a tenth of the time. */
     const double frac = stage >= 4 ? (bt > 0 ? (double)bd / bt : 0) : stage <= 1 ? (rt > 0 ? 0.1 * rd / rt : 0) : 0.1 + 0.9 * (bt > 0 ? (double)bd / bt : 1);
@@ -253,12 +254,14 @@ void paint_disc_page(Badge& b, HDC dc)
     if (stage >= 2 && !s_build_began) s_build_began = now;
     const ULONGLONG el = now - s_page_began;
     std::wstring left = L"Elapsed " + mmss(el);
-    if (stage == 2 && s_build_began && bd > bt / 50 && now - s_build_began > 5000 && bd < bt)
+    static bool s_pairs; if (stage == 6 && !s_pairs) { s_pairs = true; s_build_began = now; }   /* a count of its own */
+    if ((stage == 2 || stage == 6) && s_build_began && bd > bt / 50 && now - s_build_began > 5000 && bd < bt)
         left += L"   about " + mmss((ULONGLONG)((double)(now - s_build_began) * (bt - bd) / (bd ? bd : 1))) + L" left";
     if (seeded > 0) left += L"   driver stages " + std::to_wstring(seeded);
     text_in(dc, fNote, x0 + 28, y0 + 188, x1 - 28, y0 + 208, grey(150), left, DT_LEFT);
     text_in(dc, fBig, x0 + 28, y0 + 188, x1 - 28, y0 + 208, grey(236), std::to_wstring((int)(100.0 * frac)) + L"%", DT_RIGHT);
     text_in(dc, fNote, x0 + 28, y0 + 214, x1 - 28, y0 + 232, grey(130),
+            stage == 6 ? std::wstring(L"Once per graphics driver and picture setting.") :
             stage >= 4 ? std::wstring(L"Saving graphics pipelines for faster race loading.") :
             stage == 3 ? std::wstring(L"Finishing the shaders already started...")
                        : std::wstring(L"Reuses compatible shaders across updates."), DT_LEFT);

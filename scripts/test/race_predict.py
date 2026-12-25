@@ -34,7 +34,7 @@ static void pso_pred_print(const char* why) { (void)why; }
 ''' + part('static volatile LONG s_pso_race_active;', '/* RSX_PSO_TIMING') \
     + (part('#define PSO_PRED_Q_MAX', '/* RSX_PSO_PROBE (1;') + part('/* The port decides', 'static int pso_pred_on(void)')).replace('#define PSO_PRED_TAB   16384', '#define PSO_PRED_TAB 16') \
     + part('typedef struct {\n    u8 blend, src, dst', 'static int pso_pred_yield_or_abort') \
-    + part('/* The first level with work', 'static DWORD WINAPI pso_pred_worker') + r'''
+    + part('/* The first level with work', '/* The pipeline of a shader pair in one') + r'''
 static void race(int n, LONG64 us) { for (int i = 0; i < n; i++) drv_hist_note(us); }
 int main(int argc, char** argv)
 {

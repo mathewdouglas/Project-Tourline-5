@@ -1,5 +1,13 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-25, `feature/0.8.5`: preparing a race's pipelines while it loads does not help a slow driver; all pairs of the disc are now built once before the start (`GT5P_DISC_PAIRS`). Offline test passes, it builds; NOT RUN in the game yet.**
+
+- **`RSX_PSO_PROBE` works in the game:** 0.1 ms on the RTX 4060 (16 ms for the whole check), 60.5 ms with `RSX_PSO_TEST_MS=60`, and the prediction then runs in a player's first race.
+- **But the race was no better** (01.04 `0/6`, only the disc pass done, 60 ms a pipeline, one run a side). First 10 s with and without: 46.7 and 45.1 FPS, 11 and 3 pictures over 50 ms, 531 and 540 new pipelines. From 20 s on it was 2 to 5 FPS slower.
+- **Why:** the race's files are opened 14 s into loading, 11 s before the start. In that time 424 of the 1,074 pairs' pipelines were built, and only 145 of all 459 built while loading were among the 455 the race built without the prediction. The rest went on during the race, over 800 more. This also holds for 0.8.4 on #120's card; the 20 December estimate (2,000 to 3,500 pipelines a race) said so already.
+- **`GT5P_DISC_PAIRS`** (unset: on where the driver is slow; `0` never, `1` always): after the shader pass every shader pair of the disc is built once in its likely states (10% and up, likeliest first), and only the driver's file is kept. Stage 6 of the preparation page; Enter stops it and the next start goes on. Once per setup, card and driver. The list is `disc-pairs*-v1.bin`; older installs read the disc once more for it (12 s here).
+- **Test:** `scripts/test/disc_pairs.py`.
+
 **2026-12-25, `feature/0.8.5`: #120's logs of 0.8.2 and 0.8.4: the race prediction never got to help the player. Slow drivers are now recognised at the first start (`RSX_PSO_PROBE`). Offline test passes; NOT RUN in the game yet.**
 
 - **Logs** (RX 570, FSR Native AA, 30 FPS cap): a new pipeline takes 50 to 270 ms. The one race load of the 0.8.4 log drew 1,018 pipelines, 436 of them new: 91 to 149 of 151 pictures per 5 s in the first lap, then full speed. A 0.8.2 race with 20 new ones of 1,013 never fell under 142, although about 800 were built from driver files in the race (known, but outside the race set of 4,096, which here holds only the last 5 or 6 races).

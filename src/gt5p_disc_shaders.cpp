@@ -43,6 +43,9 @@
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
+#include <tuple>
+#include <set>
+#include <map>
 
 #include "gt5p_settings.h"
 
@@ -86,6 +89,8 @@ int rsx_d3d12_backend_race_active(void);
 long rsx_d3d12_backend_race_gen(void);
 int rsx_d3d12_backend_slow_pipelines(void);
 void rsx_d3d12_backend_pipeline_probe(void);
+void rsx_d3d12_backend_disc_pair(unsigned long long vs, unsigned long long ps_plain, unsigned long long ps_mv, int track,
+                                 unsigned kind, int level, long* done);
 void rsx_d3d12_backend_race_predict_pair(uint64_t vs_shc, uint64_t ps_plain, uint64_t ps_mv, int is_track, uint32_t kind);
 typedef void (*cellfs_open_hook_fn)(const char* guest_path, const char* host_path, uint64_t vol_off, uint64_t vol_len);
 void cellfs_set_open_hook(cellfs_open_hook_fn fn);
@@ -533,7 +538,27 @@ struct UpdateIndex {
 };
 
 /* Read every model and track pack. 0 on failure. */
-bool read_disc(Volume& vol, Catalog& cat, const char* update)
+struct RawPair { uint32_t vp_hash; uint64_t fp_id; bool is_track; uint32_t kind; };   /* kind: parameter record, word 2 */
+void scan_pairs(const uint8_t* d, size_t n, std::vector<RawPair>& out);
+/* The shader pairs all models and tracks define, and how many files name each (GT5P_DISC_PAIRS). */
+struct PairKey {
+    uint64_t fp; uint32_t vp, kind, track;
+    bool operator<(const PairKey& o) const { return std::tie(fp, vp, kind, track) < std::tie(o.fp, o.vp, o.kind, o.track); }
+};
+struct PairSet {
+    std::mutex lk; std::map<PairKey, uint32_t> refs;
+    void add(const uint8_t* d, size_t n)
+    {
+        std::vector<RawPair> found; scan_pairs(d, n, found);
+        std::set<PairKey> own;
+        for (const RawPair& p : found) own.insert({ p.fp_id, p.vp_hash, p.kind, p.is_track ? 1u : 0u });
+        std::lock_guard<std::mutex> g(lk);
+        for (const PairKey& k : own) refs[k]++;
+    }
+};
+
+/* cat, pairs: either may be left out. */
+bool read_disc(Volume& vol, Catalog* cat, const char* update, PairSet* pairs)
 {
     std::vector<uint32_t> order(vol.entries.size());
     for (uint32_t i = 0; i < order.size(); i++) order[i] = i;
@@ -606,7 +631,7 @@ bool read_disc(Volume& vol, Catalog& cat, const char* update)
                         if (stbi__do_zlib(&a, (char*)out.data(), (int)e.size, 0, 0) && (uint32_t)(a.zout - a.zout_start) == e.size) { d = out.data(); n = out.size(); }
                         else { d = nullptr; failed++; }
                     }
-                    if (d) { scan(d, n, cat); bytes += n; if (loose) ++models; }
+                    if (d) { if (cat) scan(d, n, *cat); if (pairs) pairs->add(d, n); bytes += n; if (loose) ++models; }
                 } else failed++;
                 in_flight -= need;
                 if (raw.capacity() > (64u << 20)) { std::vector<uint8_t>().swap(raw); std::vector<uint8_t>().swap(out); }
@@ -681,6 +706,61 @@ bool load_catalog(std::vector<Prog>& progs, uint64_t vsize, uint32_t ident)
     fclose(f);
     if (!ok) progs.clear();
     return ok && !progs.empty();
+}
+
+/* <cache>/disc-pairs*-v1.bin: every shader pair of the disc, those most files name first. */
+struct PairRec { uint64_t fp; uint32_t vp, kind, track, refs; };
+const char kPairMagic[8] = {'G', 'T', '5', 'D', 'P', '0', '1', 0};
+std::string pairs_file(const char* ext)
+{
+    const char* dir = rsx_d3d12_backend_disc_cache_dir();
+    return std::string(dir && *dir ? dir : "shadercache") + "/disc-pairs" + s_catalog_suffix + "-v1" + ext;
+}
+bool save_pairs(const PairSet& set, uint64_t vsize, uint32_t ident)
+{
+    std::vector<PairRec> v; v.reserve(set.refs.size());
+    for (const auto& [k, n] : set.refs) v.push_back({ k.fp, k.vp, k.kind, k.track, n });
+    std::stable_sort(v.begin(), v.end(), [](const PairRec& a, const PairRec& b) { return a.refs > b.refs; });
+    const std::string path = pairs_file(".bin"), tmp = path + ".tmp";
+    FILE* f = fopen(tmp.c_str(), "wb");
+    if (!f) return false;
+    const uint64_t hdr[2] = { vsize, ((uint64_t)ident << 32) | (uint32_t)v.size() };
+    bool ok = fwrite(kPairMagic, 1, 8, f) == 8 && fwrite(hdr, sizeof hdr, 1, f) == 1 &&
+              (v.empty() || fwrite(v.data(), sizeof(PairRec), v.size(), f) == v.size());
+    ok = fclose(f) == 0 && ok;
+    if (!ok || !MoveFileExA(tmp.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING)) { DeleteFileA(tmp.c_str()); return false; }
+    return true;
+}
+bool load_pairs(std::vector<PairRec>& v, uint64_t vsize, uint32_t ident)
+{
+    v.clear();
+    FILE* f = fopen(pairs_file(".bin").c_str(), "rb");
+    if (!f) return false;
+    char m[8]; uint64_t hdr[2];
+    bool ok = fread(m, 1, 8, f) == 8 && !memcmp(m, kPairMagic, 8) && fread(hdr, sizeof hdr, 1, f) == 1 &&
+              hdr[0] == vsize && (uint32_t)(hdr[1] >> 32) == ident && (uint32_t)hdr[1] <= 1u << 20;
+    if (ok) { v.resize((uint32_t)hdr[1]); ok = v.empty() || fread(v.data(), sizeof(PairRec), v.size(), f) == v.size(); }
+    fclose(f);
+    if (!ok) v.clear();
+    return ok && !v.empty();
+}
+/* How far the pass over them is, for one setup, graphics card and driver (setup). */
+long pairs_cursor(uint64_t setup, long total)
+{
+    unsigned long long s = 0; long next = 0, all = 0;
+    FILE* f = fopen(pairs_file(".txt").c_str(), "r");
+    if (!f) return 0;
+    const bool ok = fscanf(f, "setup=%llx next=%ld total=%ld", &s, &next, &all) == 3;
+    fclose(f);
+    return ok && s == setup && all == total && next >= 0 && next <= total ? next : 0;
+}
+void save_pairs_cursor(uint64_t setup, long next, long total)
+{
+    const std::string path = pairs_file(".txt"), tmp = path + ".tmp";
+    FILE* f = fopen(tmp.c_str(), "w");
+    if (!f) return;
+    const bool ok = fprintf(f, "setup=%016llx next=%ld total=%ld\n", (unsigned long long)setup, next, total) > 0;
+    if (fclose(f) != 0 || !ok || !MoveFileExA(tmp.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING)) DeleteFileA(tmp.c_str());
 }
 
 // FPDYN_N in the 0.6.3/0.6.4 renderer (rsx_d3d12_backend.c).
@@ -974,7 +1054,9 @@ extern "C" void gt5p_disc_shaders_run(void)
     if (!cached) {
         Catalog cat;
         read_image(cat);
-        if (!read_disc(vol, cat, update)) { g_disc_stage = 0; return; }
+        PairSet pairs;
+        if (!read_disc(vol, &cat, update, &pairs)) { g_disc_stage = 0; return; }
+        save_pairs(pairs, vol.size, catalog_id);
         for (auto& kv : cat.vp) progs.push_back(std::move(kv.second));
         for (auto& kv : cat.fp) progs.push_back(std::move(kv.second));
         /* Vertex programs first (each holds up every draw that uses it), then by how many models share a program. */
@@ -1152,8 +1234,6 @@ bool build_key_map_from_progs(const std::vector<Prog>& progs, uint64_t tag, Disc
 
 /* Extract (vp_hash, fp_id, is_track) pairs from one decoded MDL3 or PACB buffer.
  * Mirrors scripts/diag/pair_coverage.py tables() + param_program(). */
-struct RawPair { uint32_t vp_hash; uint64_t fp_id; bool is_track; uint32_t kind; };   /* kind: parameter record, word 2 */
-
 void scan_pairs(const uint8_t* d, size_t n, std::vector<RawPair>& out)
 {
     std::vector<size_t> models;
@@ -1426,6 +1506,75 @@ void init_catalog_suffix(char* update, size_t update_cap)
     s_catalog_suffix = (update && *update) ? "-211-update" : v211 ? "-211" : "";
 }
 
+/* GT5P_DISC_PAIRS (unset: on where the driver is slow to build pipelines; 0 never, 1 always). While a race
+ * loads there is time for a few hundred pipelines of 60 ms, and a race asks for 1,000 to 2,000 (#120). So
+ * every pair of the disc is built once, in the states it is likely drawn with, before the game starts;
+ * from then on the driver reads its own file. Enter stops it and the next start goes on. */
+bool disc_pairs_on()
+{
+    const char* e = getenv("GT5P_DISC_PAIRS");
+    return e && *e ? *e != '0' : rsx_d3d12_backend_slow_pipelines() != 0;
+}
+void prepare_pairs(RacePredictor& pred, const char* update, uint64_t tag, uint32_t ident)
+{
+    constexpr int kLevels = 3;
+    if (!disc_pairs_on() || g_disc_stop) return;
+    ULARGE_INTEGER room;
+    const char* dir = rsx_d3d12_backend_disc_cache_dir();
+    if (GetDiskFreeSpaceExA(dir && *dir ? dir : ".", &room, nullptr, nullptr) && room.QuadPart < 4ull << 30) {
+        fprintf(stderr, "[disc-pairs] not run: less than 4 GB free\n"); return;
+    }
+    const ULONGLONG t0 = GetTickCount64();
+    std::vector<PairRec> all;
+    if (!load_pairs(all, pred.vol.size, ident)) {
+        PairSet set;
+        g_disc_stage = 1;
+        const bool ok = read_disc(pred.vol, nullptr, update, &set) && save_pairs(set, pred.vol.size, ident) &&
+                        load_pairs(all, pred.vol.size, ident);
+        g_disc_stage = 0;
+        if (!ok) { fprintf(stderr, "[disc-pairs] the disc's shader pairs were not read\n"); return; }
+    }
+    struct Item { uint64_t vs; const FpKeyRec* fp; uint32_t kind, track; };
+    std::vector<Item> items; items.reserve(all.size());
+    for (const PairRec& r : all) {
+        const uint64_t vs = pred.find_vp(r.vp); const FpKeyRec* fp = pred.find_fp(r.fp);
+        if (vs && fp) items.push_back({ vs, fp, r.kind, r.track });
+    }
+    const long n = (long)items.size(), total = n * kLevels;
+    const uint64_t setup = (tag ^ rsx_d3d12_backend_disc_gpu()) * 1099511628211ull ^ rsx_d3d12_backend_disc_settings();
+    const long start = pairs_cursor(setup, total);
+    if (!n || start >= total) return;
+    const int nt = std::clamp((int)std::thread::hardware_concurrency() - 2, 1, 16);
+    fprintf(stderr, "[disc-pairs] %ld shader pairs of the disc (%zu read), from %ld of %ld on %d threads\n", n, all.size(), start, total, nt);
+    g_disc_total = total - start; g_disc_done = 0; g_disc_stage = 6;
+    std::atomic<long> next{start}; long done[4] = {0};
+    std::mutex save_lk; long saved = start;
+    auto work = [&]() {
+        while (!g_disc_stop) {
+            const long i = next++;
+            if (i >= total) break;
+            if (stop_requested()) { g_disc_stop = 1; break; }
+            const Item& it = items[i % n];
+            rsx_d3d12_backend_disc_pair(it.vs, it.fp->ps_plain, it.fp->ps_mv, (int)it.track, it.kind, (int)(i / n), done);
+            InterlockedIncrement(&g_disc_done);
+            if (!(i % 512)) {   /* the other threads are at most one item each behind */
+                std::lock_guard<std::mutex> g(save_lk);
+                if (i - 64 > saved) { saved = i - 64; save_pairs_cursor(setup, saved, total); }
+            }
+        }
+    };
+    std::vector<std::thread> th;
+    for (int i = 1; i < nt; i++) th.emplace_back(work);
+    work();
+    for (auto& t : th) t.join();
+    const long end = std::min(total, next.load());
+    save_pairs_cursor(setup, g_disc_stop ? std::max(start, end - 64) : total, total);
+    fprintf(stderr, "[disc-pairs] %s at %ld of %ld: %ld pipelines built, %ld had their driver file, %ld failed, %ld without a shader, %.1f s\n",
+            g_disc_stop ? "stopped (goes on at the next start)" : "finished", end, total, done[0], done[1], done[2], done[3],
+            (GetTickCount64() - t0) / 1000.0);
+    g_disc_stage = 0;
+}
+
 }  // namespace
 
 static void gt5p_race_pipelines_init()
@@ -1465,6 +1614,7 @@ static void gt5p_race_pipelines_init()
         fprintf(stderr, "[race-predict] key map loaded: %zu vp, %zu fp\n", pred->keys.vp.size(), pred->keys.fp.size());
     }
     if (pred->keys.vp.empty() || pred->keys.fp.empty()) { delete pred; return; }
+    prepare_pairs(*pred, update, rtag, pred->vol.ident ^ (v211 ? 0x211u : 0u) ^ (*update ? 0x10000u : 0u));
     pred->off_map.reserve(pred->vol.entries.size() * 2);
     for (const Entry& e : pred->vol.entries)
         pred->off_map.emplace(pred->vol.data + (uint64_t)e.seg * 0x800, e);
