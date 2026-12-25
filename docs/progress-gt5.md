@@ -7,14 +7,23 @@
 - **Without the four sound programs (`gt5_b86e`, `jFE031AF6` switched too):** +0.7% ±0.8 and +0.6% ±0.6 FPS, cycles -0.6% ±0.9 and -0.7% ±0.5.
 - **By program (profiles, 2 on and 2 off each time, Mcycles a frame, joined and not):** cheaper `b0177D900` 2.2 and 3.0, `b01769000` 0.7 and 1.3, `b01783080` 0.8 and 1.0. Dearer `jD58063CD` 14.5 and 5.3, `jFE031AF6` 1.1 and 0.45 (joined in every release since that step came in), `b01764200` 3.8 and 2.0, `jEB79FDFC` 1.6 and 1.0. The others within about 0.2, which is the noise.
 - **The scene body and the four other older ones:** their regions without a loop, block by block or joined: joined is +0.0% ±0.7 and +0.7% ±0.6 FPS. They stay joined.
-- **Kept:** the three cheaper ones, the same three in 02.11 (`b015E4480`, `b015C8780`, `b015E9D80`; not measured there yet), and `jFE031AF6` is no longer joined.
+- **Kept:** the three cheaper ones, the same three in 02.11 (`b015E4480`, `b015C8780`, `b015E9D80`), and `jFE031AF6` is no longer joined.
+- **Final form, one race each, `GT5P_AB=8f`:**
+
+| Switched together | 01.04 (`b86f`) | 02.11 (`b86f`, no PGO) |
+| --- | ---: | ---: |
+| `GT5P_SPU_MERGE` | +0.5% ±0.8 FPS, -0.6% ±0.8 cycles | +2.1% ±0.7 FPS, -2.0% ±0.7 cycles |
+| that, `GT5P_SPU_PM_CHAIN` and `SPU_COH_ACK_STRIPES` | +4.9% ±0.9 FPS, -6.0% ±1.0 cycles | +4.6% ±1.0 FPS, -4.9% ±0.8 cycles |
+
+- **02.11 costs far more CPU in this test build:** 337 to 345 Mcycles a frame against about 207 (51 to 53 FPS and about 79), but it has no PGO profile and other cars; the released 02.11 has a profile. Not a measure of the release.
 
 **2026-12-25, `feature/0.8.5-visuals`: `RSX_SCENE_PACE` measured on 02.11 too.** 1440p, FSR DLAA, crowded Monza, 4000 pictures (`u5`): pictures more than 4 ms off between the movement in them and the time they are shown 29% without and 3% with; 72.6 and 73.6 FPS. `RSX_SCENE_PACE_EASE` 0.96. As on 01.04 (19% and 1%).
 
 **2026-12-25, `feature/0.8.5-visuals`: `RSX_RT=5` without DXC crashed at the start (call to address 0); found by a training race of the instrumented build, whose folder has no `dxcompiler.dll`.**
 
 - **Cause:** the ray tracing shaders are always compiled with DXC, and `s_dxc_create` is NULL when the two DLLs are missing or `RSX_SHADER_COMPILER=fxc` is set. The second is a documented switch, so players could meet it.
-- **Change:** `dxr_init` stops with a reason (shown in `F1`) and the screen-space effects take over; a shader model 6 compile without DXC returns an error. No switch: the old way only crashed. Not run yet.
+- **Change:** `dxr_init` stops with a reason (shown in `F1`) and the screen-space effects take over; a shader model 6 compile without DXC returns an error. No switch: the old way only crashed. Checked on 02.11 with `RSX_SHADER_COMPILER=fxc` and `RSX_RT=5`: the race runs, and the log gives the reason.
+- **Seen there:** the simpler effects (Stage 1) draw thin horizontal stripes on the road near the camera. They only run where hardware ray tracing cannot. Open.
 - **The PGO profile of `gt5_b86d` has no ray tracing race in it** for that reason. Copy the DLLs beside an instrumented build before training with ray tracing.
 
 **2026-12-25, `feature/ab-live`: a setting compared live inside one race, `GT5P_AB=8f`. Works in the game: about 0.6% from one race of 110 s.**
