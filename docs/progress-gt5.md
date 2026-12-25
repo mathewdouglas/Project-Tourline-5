@@ -1,5 +1,11 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-25, `feature/0.8.5-visuals`: `RSX_RT=5` without DXC crashed at the start (call to address 0); found by a training race of the instrumented build, whose folder has no `dxcompiler.dll`.**
+
+- **Cause:** the ray tracing shaders are always compiled with DXC, and `s_dxc_create` is NULL when the two DLLs are missing or `RSX_SHADER_COMPILER=fxc` is set. The second is a documented switch, so players could meet it.
+- **Change:** `dxr_init` stops with a reason (shown in `F1`) and the screen-space effects take over; a shader model 6 compile without DXC returns an error. No switch: the old way only crashed. Not run yet.
+- **The PGO profile of `gt5_b86d` has no ray tracing race in it** for that reason. Copy the DLLs beside an instrumented build before training with ray tracing.
+
 **2026-12-25, `feature/ab-live`: a setting compared live inside one race, `GT5P_AB=8f`. Offline test passes; NOT RUN in the game yet.**
 
 - **Why the seconds form needs two races:** its 3 s stretches fall on the same corners every time. Looking at one log only (each stretch against its two neighbours; `ak`, `ml`, `pm`, `rb`, `rl`), a race that starts with 1 gives a result about 3% higher than one that starts with 0. Only the mirrored pair cancels that.
