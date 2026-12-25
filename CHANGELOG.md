@@ -12,6 +12,8 @@ versions follow [SemVer](https://semver.org/).
 - **Ray tracing costs less (`01.04` and `2.11`):** the main ray pass takes about 20 to 28% less graphics card time (RTX 4060, 1080p, DLSS Quality). Rollback: `RSX_RT_TLAS_TRACE=0`. Surfaces that stay in the picture take fewer rays. Rollback: `RSX_RT_SETTLED=0`.
 - **Ray tracing: real headlights at night (`01.04` and `2.11`):** the cars' lamps come from the game's own data, not from a guess; cars and walls throw shadows in their light, and reflections show it. Rollback: `RSX_RT_HEADLIGHTS=0`.
 - **Ray tracing: car windows in reflections (`01.04` and `2.11`).** Rollback: `RSX_RT_GLASS=0`.
+- **Ray tracing: no more speckles on cars close to the camera at 1440p and 4K (`01.04` and `2.11`).** Shading of everything near the camera is cleaner too. Rollback: `RSX_RT_NEAR_NORMALS=0`.
+- **A paused picture stands still with DLSS and FSR (`01.04` and `2.11`):** the game shifts still pictures by half a pixel on every second frame to smooth edges, and with an upscaler that showed as a slight shake. Rollback: `RSX_STILL_STEADY=0`.
 - **A little less processor work in races (`01.04` and `2.11`):** the PS3 extra processors' work resumes faster after an interruption, about 2% less processor time per frame. Rollback: `SPU_IRQ_LJ=0`.
 - **Faster car geometry when the picture has the game's own size (`01.04` and `2.11`):** at 1080p without DLSS or FSR, sorting out the cars' hidden triangles still ran the slow way. About 4% less processor time per frame on `01.04` and 2% on `2.11` in a full race; the picture is the same. Rollback: `GT5P_W4_CULL_P3=0`.
 
