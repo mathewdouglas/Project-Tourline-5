@@ -1,5 +1,23 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-25, `feature/0.8.5-visuals`: the released 02.11 needs 45% more CPU per frame than 01.04; the rear mirror's simpler models give 02.11 +4.1%.** Both 0.8.4 engines as released (each with its own fresh PGO profile), crowded Monza, 8 threads, 1080p, no ray tracing, two profiles each:
+
+| | 01.04 | 02.11 |
+| --- | ---: | ---: |
+| FPS | 78.8, 80.8 | 58.9, 59.5 |
+| Mcycles a frame | 213, 207 | 302, 299 |
+| lifted SPU programs | 71, 63 | 92, 94 |
+| of that the scene body (`b0173BF00`, `b01599C80`) | 24, 21 | 28, 31 |
+| SPU runtime with its copies | 47, 48 | 82, 78 |
+| native car geometry (W4) | 12, 11 | 19, 21 |
+| walker, replay and preparation | 28, 29 | 35, 36 |
+| lifted PPU code | 20, 20 | 26, 24 |
+
+- So the PGO profile was not the reason (without one: 337 to 345). **Open:** the grids differ (01.04 a field of Fiat 500, 02.11 sports cars), and a part of this can be the cars.
+- **Maps of a release:** the objects in a release's `rc-*/src/build` link again with `/map` to the same code byte for byte (`.text` compared), so a released exe can be profiled by function.
+- **`GT5P_MIRROR_DETAIL=40` on 02.11** (`b86f` without PGO, `GT5P_AB=3`, two races, 37 pairs): FPS +4.1% ±1.9, cycles -3.9% ±1.9. 01.04 had +2.4%.
+- **`feature/0.8.5` (`8faa208`) merged (`a2adca6`) and tried (`b86g`):** Monza on both versions and on 01.04 with ray tracing: no error, pictures right.
+
 **2026-12-25, `feature/0.8.5-visuals`: joining the blocks of more SPU programs (`GT5P_SPU_MERGE`). Of 16 tried, three gain; the sound programs lose up to three times their own cost.**
 
 - **What:** `spu_w6_merge.py` joins neighbouring blocks into one function, as the scene body has had since an earlier version. Every block was compared with the original from random states (`spu_merge_fuzz.py`, the scene body too): no difference in any.
