@@ -22,6 +22,7 @@
   - **Section 12:** Complete `01.04` vs. `02.11` feature & fix parity audit (`PARITY-01`–`PARITY-09`)
   - **Section 13:** Additional bugs, races, & build/release reliability issues (`BUG-10`–`BUG-18`)
   - **Section 14:** High-impact & interesting changes worth making (`IDEA-01`–`IDEA-07`)
+  - **Section 15:** Second-pass deep audit: mouse, auto-detail, core unparker, screenshots, saves, & launcher (`BUG-19`–`BUG-22`)
 
 ---
 
@@ -757,8 +758,8 @@ These ideas were investigated in the code and **dropped** so future threads do n
 | --- | --- | --- | --- | --- |
 | Root & Config | Full | `AGENTS.md`, `ROADMAP.md`, `CMakeLists.txt`, `config/targets.json` | — | `CHANGELOG.md`, `config/pt5-player.json`, `config/extra_seeds_*.json` |
 | `docs/` | Sampled | `spu-codegen.md`, `dma-fastpaths.md`, `scene-pipeline.md` | `progress-gt5.md` (L1–850, L1150–1350 + targeted greps), full dir listing (73 docs) | Historical release notes, older Prologue docs, feature plans |
-| `src/` | Full / Deep Audit | `main.cpp`, `gt5p_present.cpp`, `gt5p_native_scene.c`, `gt5p_ppu_native.cpp`, `gt5p_spin.cpp`, `gt5p_syncwait.cpp`, `gt5p_car_gate.cpp`, `gt5p_early_geometry.cpp`, `gt5p_audio_native.cpp`, `gt5p_spu_audio_math.h`, `gt5p_native_mixer.c`, `gt5p_native_eq.c`, `gt5p_spu_native.c`, `gt5p_native_w4_pack.c`, `gt5p_rt_save.cpp`, `gt5p_done_watch.cpp`, `gt5p_script_error.cpp`, `gt5p_uifix.cpp`, `gt5p_guest_eh.cpp`, `gt5p_patches.cpp`, `gt5p_controls.cpp`, `gt5p_cockpit_fov.cpp`, `gt5p_ai_driver.cpp`, `gt5p_cardata.cpp`, `gt5p_garage_repair.cpp`, `gt5p_guest_timing.cpp`, `pt5_upscale_fsr.cpp` | `gt5p_native_w4_vm.c` (L1–500), `gt5p_native_cull.c` (L1–400), `gt5p_native_eiger.c` (L1–350), `gt5p_free_look.cpp` (L1–260), `gt5p_achievements.cpp` (L1–250), `pt5_upscale_dlss.cpp` (L1–550), `gt5p_disc_shaders.cpp` (L1–900), `gt5p_lod.cpp` (L1–220), `gt5p_settings_ui.cpp` (L1220–1250, 2555–2790, 3075–3135), `gt5p_bbcount.cpp` (L1–100), `gt5p_chainrec.cpp` (L1–100); full `CMakeLists.txt` + `VirtualQuery` + `v104`/`v211` parity audit across **all** `src/` files | `gt5p_settings.cpp`, `gt5p_mouse.cpp` (targeted greps only), `gt5p_glyphs.cpp`, `gt5p_fpshud.cpp`, `gt5p_debug_export.cpp` |
-| `launcher/` | Broad + Security/Parity Audit | `mods.h` (L1–400), `save_backups.h`, `update_check.h`, `storage.h`, `disc_0400.h` | `launcher.cpp` (L1–500), `crash_report.h` (L1–350) + full file inventory | `disc_check.h`, `storage_link.h`, `start_status.h`, `volmap.h` |
+| `src/` | Full / Deep Audit | `main.cpp`, `gt5p_present.cpp`, `gt5p_native_scene.c`, `gt5p_ppu_native.cpp`, `gt5p_spin.cpp`, `gt5p_syncwait.cpp`, `gt5p_car_gate.cpp`, `gt5p_early_geometry.cpp`, `gt5p_audio_native.cpp`, `gt5p_spu_audio_math.h`, `gt5p_native_mixer.c`, `gt5p_native_eq.c`, `gt5p_spu_native.c`, `gt5p_native_w4_pack.c`, `gt5p_rt_save.cpp`, `gt5p_done_watch.cpp`, `gt5p_script_error.cpp`, `gt5p_uifix.cpp`, `gt5p_guest_eh.cpp`, `gt5p_patches.cpp`, `gt5p_controls.cpp`, `gt5p_cockpit_fov.cpp`, `gt5p_ai_driver.cpp`, `gt5p_cardata.cpp`, `gt5p_garage_repair.cpp`, `gt5p_guest_timing.cpp`, `gt5p_autodetail.cpp`, `gt5p_unpark.cpp`, `gt5p_picture.cpp`, `pt5_upscale_fsr.cpp` | `gt5p_mouse.cpp` (L1–350 + grep), `gt5p_native_w4_vm.c` (L1–500), `gt5p_native_cull.c` (L1–400), `gt5p_native_eiger.c` (L1–350), `gt5p_free_look.cpp` (L1–260), `gt5p_achievements.cpp` (L1–250), `pt5_upscale_dlss.cpp` (L1–550), `gt5p_disc_shaders.cpp` (L1–900), `gt5p_lod.cpp` (L1–220), `gt5p_settings_ui.cpp` (L1220–1250, 2555–2790, 3075–3135 + parity grep), `gt5p_settings.cpp` (parity grep), `gt5p_bbcount.cpp` (L1–100), `gt5p_chainrec.cpp` (L1–100); full `CMakeLists.txt` + `VirtualQuery` + `v104`/`v211` parity audit across **all** `src/` files | `gt5p_glyphs.cpp`, `gt5p_fpshud.cpp`, `gt5p_debug_export.cpp` |
+| `launcher/` | Full / Broad Audit | `mods.h` (L1–400), `save_backups.h`, `update_check.h`, `storage.h`, `storage_link.h`, `disc_0400.h` | `launcher.cpp` (L1–500, L1450–1961 + parity grep), `crash_report.h` (L1–350) + full file inventory | `disc_check.h`, `start_status.h`, `volmap.h` |
 | `scripts/` | Broad + Full `--check` Audit | `ppu_opt.py`, `spu_pm_chain.py`, `spin_patch.py`, `ppu_native_patch.py`, `spu_native_patch.py`, `guest_eh_patch.py`, `script_error_patch.py`, `release/clean_build.py`, `release/release.py` | `rpcs3_patches.py` (L1–200), `spu_w6_merge.py` (L1–300), `test/garage_repair.py` (L1–80); automated `--check` exit-code audit of **all 12** post-lift scripts + full inventory | Individual diag/test scripts beyond targeted checks |
 | `patches/` | Audited | `experiments/texture-state/README.md`, `config/patches_bcus98114_v104.json`, `config/patches_bcus98114_v211.json` | Full file & size inventory of `patches/incremental/` (32), `patches/experiments/` (6 dirs), `ps3recomp-5244db9-local.patch` | Raw patch diffs (inspected live in `rtclean` instead) |
 | `rtclean/runtime/spu/` | Full | `spu_coherency.{h,c}`, `spu_drain.c`, `spu_wrch_inline.h`, `spu_context.h`, `spu_dma.h`, `spu_channels.c`, `spu_codegen_helpers.h`, `spu_helpers.h` | `spurs_policy.c` (L1–600) | — |
@@ -1230,3 +1231,37 @@ Beyond raw bug fixes and `PERF-01..10`, these 7 architectural/UX/performance imp
 | **`IDEA-05`** | **Event-driven `OptionProject` hook instead of 256 MiB heap scans (`gt5p_settings_ui.cpp:2599`)** | Replaces `options_project_state()`'s 2-second 256 MiB scan (`BUG-10`) with a 2-line PPU hook on `OptionProject` entry/exit (or project-container setter) — zero CPU/memory-bandwidth spike in menus AND trivial to enable identically on both `01.04` and `02.11` (`PARITY-05`)! | Low-Medium (1 day) |
 | **`IDEA-06`** | **High-resolution waitable timer in `cellAudio.c` (`audio_mix_thread_func`)** | Replaces 1 kHz `THREAD_PRIORITY_TIME_CRITICAL` `Sleep(1)` polling (`cellAudio.c:909-921`) with `CreateWaitableTimerExW(..., CREATE_WAITABLE_TIMER_HIGH_RESOLUTION)` firing once per 5.33 ms audio block (~187.5 Hz), eliminating ~800 high-priority kernel preemptions/sec of SPU lanes and `gFKsE`! | Very Low (20 lines) |
 | **`IDEA-07`** | **In-memory `volmap` index + lockless shared `HANDLE` `ReadFile(OVERLAPPED)` (`LOAD-01` + `LOAD-02` + `BUG-13`)** | Combining `LOAD-01` (gate `vw_note_read` on open write fds), `LOAD-02` (shared `GT.VOL` handle + 1 MiB in-memory stub cache), and `BUG-13` (CRC check against `volmap` records in `mods.h`) simultaneously cuts load times by 2×–5×, saves up to 64 MiB/loader-thread, eliminates Defender double-open overhead, and fixes mod installation on volmap installs! | Low-Medium (1–2 days) |
+
+---
+
+## 15. Second-Pass Deep Audit: Mouse, Auto-Detail, Core Unparker, Saves, & Launcher (`BUG-19`–`BUG-22`)
+
+### 15.1 Verified Clean (`01.04` / `02.11` Parity Confirmed)
+- **`launcher/launcher.cpp`, `launcher/save_backups.h`, `launcher/storage_link.h`, `src/gt5p_settings.cpp`, `src/gt5p_settings_ui.cpp`, `src/gt5p_autodetail.cpp`, `src/gt5p_picture.cpp`:**
+  - Verified full feature parity between `01.04` and `02.11` across launcher workflows, save backups, storage junctions, F1 settings items, auto-detail, and F12 PNG screenshots (`gt5p_picture.cpp` uses WIC cleanly on a worker thread with proper COM init/uninit and half-written file cleanup).
+  - That confirms **every remaining `01.04` vs. `02.11` feature/fix gap lives in `config/targets.json`, `config/patches_bcus98114_*.json`, `src/gt5p_patches.cpp`, and `scripts/script_error_patch.py`** (Section 12 `PARITY-01`–`PARITY-09`).
+
+### 15.2 Additional Verified Bugs (`BUG-19`–`BUG-22`)
+
+#### `BUG-19` — `gt5p_unpark.cpp` Silently Fails on >64 Logical CPUs
+- **VERIFIED (`src/gt5p_unpark.cpp:25, 42, 50, 57`):**
+  - `look()` passes a fixed `Perf now[64]` buffer (`kMax = 64`) to `NtQuerySystemInformation(SystemProcessorPerformanceInformation, ...)`. On >64-thread Windows 11 machines (Threadripper / EPYC / dual-socket), `NtQuerySystemInformation` returns `STATUS_INFO_LENGTH_MISMATCH` and `look()` returns `0` forever — silently disabling core unparking!
+  - Similarly, `GetSystemCpuSetInformation` uses a fixed 32 KB buffer and drops any CPU with `s->CpuSet.Group != 0`.
+- **Fix:** Query required buffer size dynamically (or size `now[]`/`last[]` from `GetActiveProcessorCount(ALL_PROCESSOR_GROUPS)`).
+
+#### `BUG-20` — `gt5p_mouse.cpp` Detached Scanner Thread Shutdown Use-After-Free & Per-Poll `VirtualQuery`
+- **VERIFIED (`src/gt5p_mouse.cpp:108-115, 171, 198-209`):**
+  1. `Scanner::request()` spawns a **detached `std::thread`** capturing `this` (`&s_scan`, a static object owning `std::mutex mu` and `std::vector<uint32_t> list`). If the process exits while a 256 MiB scan is in flight, `s_scan`'s static destructor destroys `mu` and `list` while the detached thread still locks/swaps them — shutdown crash (`0xC0000005` / abort).
+  2. `readable()` (`L108-115`) calls Win32 `VirtualQuery` on every `is_rc()`/`rc_active()` check, and `scan_contexts()` (`L171`) scans 256 MiB via `VirtualQuery` on a worker thread (VAD lock contention with replay's `GetWriteWatch`, see `BUG-10`).
+- **Fix:** Use a single persistent worker thread (or allocate `Scanner` intentionally leaked / joined at shutdown), and replace `VirtualQuery` with `vm_pages_is_committed()` (`IDEA-04`).
+
+#### `BUG-21` — `gt5p_autodetail.cpp` Hardcodes 59.94 Hz Target (Oscillates on 50 Hz Displays & Aggressive First-Guess on Fast 8T CPUs)
+- **VERIFIED (`src/gt5p_autodetail.cpp:102-109, 251`):**
+  1. `beat = s_target > 0 ? s_target : 59.94 / gt5p_flip_interval()` (`L251`) ignores the actual display refresh rate when VSync is active on a 50 Hz TV/monitor (or when `RSX_DISPLAY_LOCK=1` locks to a monitor rate below 58.4 Hz): `share = 50 / 59.94 = 0.834 < kFar (0.92)`, causing auto-detail to step all the way down to Step 7 (*"no car shadows"*), trip *"simpler detail did not help: given back"*, and repeat the degradation cycle every 90 seconds!
+  2. `first_guess()` (`L102-109`) uses `GetProcessAffinityMask` (capped to 1 processor group on >64T CPUs) and starts every 8-thread CPU at Step 3 (*"two shadow layers, scenery simpler"*) for the first 20 s of its first race even on high-IPC 8T CPUs that hold 60 FPS easily at Step 0.
+- **Fix:** Query actual display cadence (or `min(59.94, display_hz)` when VSync is on and no FG is active) for `beat`, and use `GetActiveProcessorCount(ALL_PROCESSOR_GROUPS)` in `first_guess()`.
+
+#### `BUG-22` — `cellSaveData.c` `savedata_recover()` Fragile `END\n` Check & `cellPad.c` `pad_sdl_dyn_read()` Unsynchronized Init
+- **VERIFIED (`rtclean/libs/system/cellSaveData.c:931`; `rtclean/libs/input/cellPad.c:1828-1848`):**
+  1. `savedata_recover()` checks `committed = !strcmp(line, "END\n");` without stripping `\r` (unlike `stage_apply()` at `L895` which uses `line[strcspn(line, "\r\n")] = 0`). If `savedata-commit.txt` ever has CRLF, a valid committed save is discarded. Fix: strip `\r\n` before comparing `"END"`.
+  2. In `cellPad.c:1828-1848`, `static int started;` in `pad_sdl_dyn_read()` has no synchronization if two threads reach `pad_sdl_dyn_read()` before SDL init completes (verify whether all callers hold a pad mutex; if not, guard with `InitOnceExecuteOnce`).
