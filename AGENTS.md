@@ -259,7 +259,7 @@ The source decides, not this table. Port defaults are the `defaults[]` table in
 | `RSX_SCREEN_MARGIN` | 1: a scene drawn a little smaller by the game's Screen Size setting counts as the full-size scene |
 | `GT5P_RT_SAVE` | 1: in races with traced shadows and reflections the game draws its own in a simpler form; `3` turns it on and off for tests |
 | `GT5P_MIRROR_DETAIL` | 40: cars and track change to simpler models at 40% of the distance in the rear mirror; `100`: as the game does |
-| `SPU_COH_ACK_STRIPES`, `GT5P_SPU_PM_CHAIN`, `GT5P_SPU_MERGE` | 1: an event acknowledge takes only its own line locks; the job manager's blocks call each other directly; three more SPU programs with joined blocks |
+| `SPU_COH_ACK_STRIPES`, `GT5P_SPU_PM_CHAIN`, `GT5P_SPU_MERGE`, `SPU_SMC_RUNS` | 1: an event acknowledge takes only its own line locks; the job manager's blocks call each other directly; three more SPU programs with joined blocks; the job manager's saves and restores at an interrupt are decoded once |
 | `RSX_SCENE_PACE`, `GT5P_UNLOCK_OWN_DT` | 1, with Unlock FPS only: a picture waits until the time that passes in it has passed (`3` turns it on and off for tests); the game's own time step for scenery |
 | `RSX_LIVE_MIP_BIAS`, `RSX_GAME_LOD_BIAS` | 1: texture sharpness follows the upscaler mode live, and the game's own request for finer mips. `RSX_MIP_BIAS_EXTRA` (0, user's decision) adds a level |
 | `GT5P_KEEP_SMALL_TRIS` | 1: triangles too small for a 720p pixel stay on cars near the camera when the picture is finer; `2` on far cars too |
@@ -282,7 +282,7 @@ Do not repeat these without a new reason. Details and numbers are in
 | Shaders | `RSX_ZETA_IMPORT`, `RSX_SHADER_TIER`, `RSX_SHADER_WORKERS_RACE=auto`, `RSX_PSO_SEED_EARLY` and `_GATE` in a race, `RSX_MV_KEEP_BLEND` | No gain; keep-blend made slow builds worse |
 | Scheduling | `GT5P_W6_REENTER`, `GT5P_WALKER_PRIO`, thread priority changes for `9qstY`, completion wake (`GT5P_CWAKE`), the mirror every second frame, `GT5P_REFLECT_DETAIL` below 100, `RSX_PREP_SPIN`, `RSX_REPLAY_PARTS` | Race clock lost, or no gain shown |
 | Native SPU work | `GT5P_NATIVE_SKIN`, `GT5P_CAR_BATCH`, `GT5P_NATIVE_GEOMETRY`, `GT5P_W4_IX`, live native W6 | Exact offline, no gain in the game or not proven safe |
-| SPU code | `GT5P_SPU_REGPROMO`, `SPU_LS_DIRECT`, `SPU_MFC_FASTCOPY`, `GT5P_SPU_FMA`, `SPU_GATE` | Slower, no gain, or rounding differs |
+| SPU code | `GT5P_SPU_REGPROMO`, `SPU_LS_DIRECT`, `SPU_MFC_FASTCOPY`, `GT5P_SPU_FMA`, `SPU_GATE`, `SPU_LABEL_WAIT` | Slower, no gain, or rounding differs |
 | PPU | `GT5P_PPU_MEMMOVE`, `GT5P_NATIVE_FILL`, `GT5P_PGO_CG_SORT` | No FPS change, or slower |
 
 ## Where things are

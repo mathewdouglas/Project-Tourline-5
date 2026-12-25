@@ -4,7 +4,8 @@
  * (SPU_DEC_WAIT_US). Now the lane looks at the label itself for a few microseconds and then sleeps until the
  * walker or the preparation thread writes it (rsx_commands.c, rsx_d3d12_backend.c).
  *
- * SPU_LABEL_WAIT=1 (default)  as above;  0: reads the clock, as before
+ * Off by default: no gain in a crowded race, neither with 8 CPUs nor with all (docs/progress-gt5.md).
+ * SPU_LABEL_WAIT=0 (default)  reads the clock, as the game does;  1: as above
  *               =2            also logs every 5 s how often and how long
  *               =3            follows GT5P_AB (gt5p_ab.cpp)
  *
@@ -58,7 +59,7 @@ extern "C" int gt5p_label_wait(spu_context* ctx, int)
 {
     if (s_mode < 0) {
         const char* e = getenv("SPU_LABEL_WAIT");
-        const int m = e && *e ? atoi(e) : 1;
+        const int m = e && *e ? atoi(e) : 0;
         if (m) g_ps3_label_wake = wake;
         s_mode = m;
     }

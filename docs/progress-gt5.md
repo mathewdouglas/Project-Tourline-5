@@ -1,9 +1,16 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
-**2026-12-25, `feature/0.8.5-visuals`: two savings in the SPU runtime, built and running, NOT MEASURED yet (`SPU_LABEL_WAIT`, `SPU_SMC_RUNS`).**
+**2026-12-25, `feature/0.8.5-visuals`: two savings in the SPU runtime, measured: `SPU_SMC_RUNS` about +1%, kept; `SPU_LABEL_WAIT` no gain, off.**
+
+| `GT5P_AB=8f`, 01.04 `b86r`, crowded Monza, car 37, 1080p | FPS | Cycles a frame |
+| --- | ---: | ---: |
+| `SPU_SMC_RUNS`, 8 threads, 448 pairs | +1.0% +- 1.2 | -1.0% +- 1.2 |
+| `SPU_LABEL_WAIT`, 8 threads, 444 pairs | -0.5% +- 1.2 | +0.5% +- 1.2 |
+| `SPU_LABEL_WAIT`, all CPUs, 550 pairs | -0.7% +- 1.0 | -0.3% +- 0.6 |
+
 
 - **Where they come from:** the 01.04 profile with a field of modern cars (`pc1c`, 259 Mcycles a frame) by address inside the functions. 17 Mcycles were one loop: a car geometry job that finds its vertex ring full reads its clock 2,400 times (60 us) before it looks at the RSX's label again. In the released build it was 2, so it comes and goes with how far the jobs run ahead of the picture.
-- **`SPU_LABEL_WAIT`** (1; `0` as before; `2` logs; `3` follows `GT5P_AB`): the lane watches the label itself for about 4 us and then sleeps until it is written (`src/gt5p_label_wait.cpp`; hook at `0x4600` of `b0196FF40` and `b017BD780`, whose code is the same). First log: up to 157 waits a second, 0.56 ms each, but only in some stretches of a race.
+- **`SPU_LABEL_WAIT`** (0 since the measurement; `1` on; `2` logs; `3` follows `GT5P_AB`): the lane watches the label itself for about 4 us and then sleeps until it is written (`src/gt5p_label_wait.cpp`; hook at `0x4600` of `b0196FF40` and `b017BD780`, whose code is the same). First log: up to 157 waits a second, 0.56 ms each, but only in some stretches of a race.
 - **`SPU_SMC_RUNS`** (1; `0`; `3`): the job manager writes itself 76 saves and 76 restores and runs them at every interrupt. They were decoded one by one each time (2.8 Mcycles a frame). A run is now decoded once and repeated while its bytes are the same. Offline (`scripts/test/smc_runs.py`): 29,000 random runs, also ones that store into themselves, same registers and local store.
 
 **2026-12-25, `feature/0.8.5-visuals`: dealerships with ray tracing: moving light, pale paint and dark patches. And rainbow stripes on cars, which have nothing to do with ray tracing. Seen fixed on 02.11 (`b86r`) and, all but the corner shading, on 01.04 (`b86q`).**
