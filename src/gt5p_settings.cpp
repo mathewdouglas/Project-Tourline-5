@@ -43,7 +43,7 @@ const char* const kEnvNames[] = {
     "RSX_SHADER_COMPILER",
     "GT5P_RESOLUTION", "RSX_MSAA", "RSX_AA", "RSX_FG", "RSX_PRESENT_SYNC", "RSX_VRR", "RSX_SHADER_CACHE", "GT5P_SHADER_INDICATOR", "GT5P_PRELOAD_INDICATOR", "GT5P_FPS_INDICATOR", "GT5P_DISC_SHADERS",
     "PAD_MODERN_CONTROLS", "PAD_TRIGGER_DEADZONE", "PAD_TRIGGER_CURVE", "PAD_ADAPTIVE_TRIGGERS", "PAD_ADAPTIVE_STRENGTH", "PAD_DS_HAPTICS", "PAD_DS_LIGHTS", "PAD_TRIGGER_RUMBLE", "PAD_SDL_RUMBLE",
-    "PAD_RS_DPAD", "GT5P_SPEED_PAD", "GT5P_SPEED_KEY",
+    "PAD_RS_DPAD", "GT5P_FREE_LOOK", "GT5P_SPEED_PAD", "GT5P_SPEED_KEY",
     "PAD_NO_SDL", "PAD_NO_KEYBOARD", "GT5P_MOUSE_POINTER", "PS3_VERBOSE",
     "GT5P_VBLANK_HZ", "SPURS_LANE_PIN", "SPURS_JL_SPU3", "GT5P_FLIP_INTERVAL", "GT5P_LOW_END", "GT5P_AUTO_DETAIL", "RSX_SHADER_ASYNC", "RSX_SHADER_WARMUP", "RSX_SHADER_WARMUP_STARTUP", "RSX_PSO_ASYNC", "RSX_RACE_PREWARM", "PAD_SKIP_MOVIE", "RSX_SHADER_INTERP",
     "AUDIO_OUTPUT_CHANNELS", "PS3_USER_NAME", "PS3_SYSTEM_LANG", "GT5P_MOTION_BLUR", "GT5P_DEPTH_OF_FIELD",
@@ -252,7 +252,7 @@ bool known_key(std::string_view section, std::string_view key)
         {"input", "dualsense_haptics"}, {"input", "dualsense_lights"},
         {"input", "trigger_rumble"},
         {"input", "sdl_rumble"},
-        {"input", "right_stick_dpad"},
+        {"input", "right_stick_dpad"}, {"input", "free_look"},
         {"input", "speed_hotkey_pad"},
         {"input", "speed_hotkey_key"},
         {"input", "ai_driver_key"},
@@ -571,6 +571,7 @@ void parse_into(const toml::table& tbl, Gt5pSettings& s)
         else if (n.value<std::string>() == "car") s.sdl_rumble = 2;
         else warn("input.sdl_rumble must be false, true or \"car\"");
     }
+    read_int_range(tbl["input"]["free_look"], "input.free_look", 0, 2, s.free_look);
     if (auto n = tbl["input"]["right_stick_dpad"]) {
         if (auto v = n.value<std::string>()) {
             int c = rs_dpad_code(v->c_str());
@@ -826,6 +827,7 @@ void apply_env(const Gt5pSettings& s)
     set_default_env("GT5_CHASE_CAM_DAMPER", buf);
     snprintf(buf, sizeof buf, "%d", s.chase_cam_max_angle);
     set_default_env("GT5_CHASE_CAM_MAX_ANGLE", buf);
+    if (s.free_look) set_default_env("GT5P_FREE_LOOK", s.free_look == 2 ? "2" : "1");
     if (s.cockpit_fov_deg) {
         snprintf(buf, sizeof buf, "%d", s.cockpit_fov_deg);
         set_default_env("GT5P_COCKPIT_FOV_DEG", buf);
@@ -966,6 +968,7 @@ void reflect_env(Gt5pSettings& s)
         char* end; long n = strtol(e, &end, 10);
         s.sdl_rumble = *e && !*end && n >= 0 && n <= 2 ? (int)n : 0;
     }
+    if (const char* e = getenv("GT5P_FREE_LOOK")) { const int n = atoi(e); s.free_look = n < 0 ? 0 : n > 2 ? 2 : n; }
     if (const char* e = getenv("PAD_RS_DPAD")) { int c = rs_dpad_code(e); if (c >= 0) s.right_stick_dpad = c; }
     hotkeys_env(s);
     if (const char* e = getenv("PAD_KEYMAP")) gt5p_keymap_parse(e, s.keys);
@@ -1229,6 +1232,9 @@ bool gt5p_settings_save(const Gt5pSettings& s, const std::string& path)
          "trigger_rumble = " << (s.trigger_rumble ? "true" : "false") << "\n"
          "# Body vibration: false (off), true (the game's) or \"car\" (tyres, kerbs, gears and hits). [PAD_SDL_RUMBLE=0/1/2]\n"
          "sdl_rumble = " << (s.sdl_rumble == 2 ? "\"car\"" : s.sdl_rumble ? "true" : "false") << "\n"
+         "# Look around with the right stick while driving: 0 off, 1 all around (the game no\n"
+         "# longer gets the stick in a race), 2 left and right only. Applies live. [GT5P_FREE_LOOK]\n"
+         "free_look = " << s.free_look << "\n"
          "# Map the right stick to the D-Pad for in-race RA functions (\"off\", \"in_race\" or \"always\"). [PAD_RS_DPAD]\n"
          "right_stick_dpad = \"" << kRsDpadNames[s.right_stick_dpad >= 0 && s.right_stick_dpad < 3 ? s.right_stick_dpad : 0] << "\"\n"
          "# Controller button that cycles game speed 1x/2x/3x (\"off\", \"l3\", \"select\", ... or two together: \"l3+r3\"). [GT5P_SPEED_PAD]\n"

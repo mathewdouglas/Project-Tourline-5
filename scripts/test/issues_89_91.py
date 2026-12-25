@@ -30,7 +30,7 @@ def test_90_rs_dpad_and_speed_hotkeys():
     for env in ("PAD_RS_DPAD", "GT5P_SPEED_PAD", "GT5P_SPEED_KEY"):
         assert env in settings_cpp and env in settings_ui, f"missing {env}"
     assert "cellPad_set_in_race(s_in_race);" in settings_ui
-    assert "game_speed_poll(GetForegroundWindow() == s_game, down);" in settings_ui
+    assert "game_speed_poll(GetForegroundWindow() == s_game, pad, down);" in settings_ui
 
     # Extract and test the actual right-stick -> D-Pad mapping logic from cellPad.c
     start = pad_c.index("static volatile int s_pad_rs_dpad = -1;")
@@ -47,6 +47,10 @@ def test_90_rs_dpad_and_speed_hotkeys():
 #include <string.h>
 typedef uint16_t u16;
 typedef uint8_t  u8;
+typedef uint32_t u32;
+typedef uint64_t u64;
+static int s_pad_in_race;                 /* declared near the top of cellPad.c */
+static u64 GetTickCount64(void) { return 0; }
 #define CELL_PAD_CTRL_UP    (1 << 4)
 #define CELL_PAD_CTRL_RIGHT (1 << 5)
 #define CELL_PAD_CTRL_DOWN  (1 << 6)

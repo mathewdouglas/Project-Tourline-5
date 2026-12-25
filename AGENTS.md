@@ -242,6 +242,8 @@ The source decides, not this table. Port defaults are the `defaults[]` table in
 | `RSX_AA=smaa`, `RSX_VRAM_BUDGET` | Off, opt-in |
 | `RSX_RT` (ray tracing) | Off, opt-in. When on: `RSX_RT_FIX`, `RSX_RT_MESH`, `RSX_RT_CUTOUT`, `RSX_RT_ALPHA`, `RSX_RT_TREES`, `RSX_RT_SUN_FULL`, `RSX_RT_MEMORY`, `RSX_RT_AO_SKY`, `RSX_RT_SPLIT`, `RSX_RT_KEEP`, `RSX_RT_REFL_FULL`, `RSX_RT_WHEELS`, `RSX_RT_PROGRAM_LIGHT`, `RSX_RT_SUN_VOTE`, `RSX_RT_COCKPIT`, `RSX_RT_SUN_CRISP`, `RSX_RT_GLOW_KEEP`, `RSX_RT_NIGHT_TRACK` and `RSX_CAM_WORLD` are on, `RSX_RT_GI_SKY` is off |
 | `GT5P_PPU_FAST` (CMake: PPU rewriter, run by the build itself) | On. A PGO profile fits only the setting it was made with |
+| `GT5P_FREE_LOOK` | 0, opt-in (F1 > CONTROLLERS): the right stick looks around in races. 1 all around, 2 left and right |
+| `GT5P_MOUSE_HW_CURSOR`, `GT5P_MOUSE_HOVER_SELECT`, `GT5P_MOUSE_SLIDERS` | 1: Windows draws the menus' arrow; the item under it is the chosen one; sliders and open lists of choices take the mouse. `GT5P_MOUSE_PAGE_SCROLL` 0: pages stay put, the wheel moves them |
 | `GT5P_PICTURE_KEY` | `F12` saves the picture as a PNG in `Pictures\Tourline 5` (`GT5P_PICTURE_DIR`); `off` removes it |
 | `GT5P_SPEED_PAD`, `GT5P_AI_DRIVER_PAD`, `GT5P_RT_PAD`, `GT5P_PICTURE_PAD` | Off, opt-in: controller buttons for the hotkeys, one or two together (`l3+r3`) |
 | `GT5P_AI_DRIVER` | 1: `F7` hands the car to the game's AI. 2 starts with it (tests), 0 removes it |
@@ -252,6 +254,7 @@ The source decides, not this table. Port defaults are the `defaults[]` table in
 | `RSX_DISPLAY_LOCK` | 1: the 59.94 Hz clock follows a monitor of about 60 Hz or a multiple (vsync on, no frame generation, no variable refresh); 2 also logs |
 | `RSX_SHADOW_SCALE` | Automatic: shadow maps at 2x with a video memory budget of 5 GB or more. `1`: the game's size |
 | `RSX_PART_TEX` | 1: a texture on units 4 to 15 that is only part of a target gets its own copy with its levels (wet roads); `0` binds the whole target |
+| `RSX_ZETA_IMPORT` | 1: a small picture the game drew becomes the depth buffer that lies in the same memory, so thick smoke stays behind cars |
 | `RSX_SCENE_COPY` | 1: the game's copy of its 3D picture reads every column (it stretched 1280 of them); `0` only with DLSS or FSR |
 | `RSX_SCREEN_MARGIN` | 1: a scene drawn a little smaller by the game's Screen Size setting counts as the full-size scene |
 | `GT5P_RT_SAVE` | 1: in races with traced shadows and reflections the game draws its own in a simpler form; `3` turns it on and off for tests |

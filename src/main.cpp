@@ -1074,12 +1074,28 @@ static void apply_env_defaults()
         {"GT5P_PROJECT_VTABLE",  GT5P_PROJECT_VT,    race_scope},
         {"GT5P_LISTBOX_VTABLE",  GT5P_LISTBOX_VT,    true},
         {"GT5P_LISTBOX_RANGE",   GT5P_LISTBOX_RANGE, true},
+#ifndef GT5P_MOUSE_CLIP_DEF
+#define GT5P_MOUSE_CLIP_DEF ""
+#endif
+#ifndef GT5P_MOUSE_OPTIONS_DEF
+#define GT5P_MOUSE_OPTIONS_DEF ""
+#endif
+#ifndef GT5P_MOUSE_SCALE_DEF
+#define GT5P_MOUSE_SCALE_DEF ""
+#endif
+#ifndef GT5P_MOUSE_SLIDER_DEF
+#define GT5P_MOUSE_SLIDER_DEF ""
+#endif
 #ifndef GT5P_MOUSE_LB_HOOKS_DEF
 #define GT5P_MOUSE_LB_HOOKS_DEF ""
 #endif
         {"GT5P_RC_VTABLE",       GT5P_RC_VT,         true},
         {"GT5P_RC_SHIFT",        GT5P_RC_SHIFT,      true},
         {"GT5P_MOUSE_LB_HOOKS",  GT5P_MOUSE_LB_HOOKS_DEF, true},
+        {"GT5P_MOUSE_SLIDER",    GT5P_MOUSE_SLIDER_DEF, true},
+        {"GT5P_MOUSE_OPTIONS",   GT5P_MOUSE_OPTIONS_DEF, true},
+        {"GT5P_MOUSE_SCALE",     GT5P_MOUSE_SCALE_DEF, true},
+        {"GT5P_MOUSE_CLIP",      GT5P_MOUSE_CLIP_DEF, true},
         {"PAD_AUTO_INSTALL",     GT5P_INSTALL_PROMPT_FILE, auto_install},
         {"SPURS_READY_GATE",     "1",                true},
         {"PS3_LWCOND_REAL",      "1",                gt5},
@@ -1498,6 +1514,8 @@ int main(int argc, char* argv[])
     gt5p_unpark_start();
     extern void gt5p_cockpit_fov_install();
     gt5p_cockpit_fov_install();
+    extern void gt5p_free_look_install();
+    gt5p_free_look_install();
     extern void gt5p_syncwait_install();
     gt5p_syncwait_install();
     ppu_install_thread_trampoline();

@@ -58,6 +58,7 @@ struct Gt5pSettings {
     bool dualsense_lights = false;  /* DualSense lights as a rev counter in races (PAD_DS_LIGHTS) */
     bool trigger_rumble = false;    /* supported Xbox triggers: existing game motor signals */
     int sdl_rumble = 0;             /* body motors through SDL2: 0 off, 1 the game's level, 2 from the car */
+    int free_look = 0;              /* look around with the right stick: 0 off, 1 all around, 2 left and right (GT5P_FREE_LOOK) */
     int right_stick_dpad = 0;       /* 0 off, 1 in_race (RA), 2 always (PAD_RS_DPAD, #90) */
     int speed_hotkey_pad = 0;       /* controller buttons (CELL_PAD_CTRL_*, one or two together) for speed toggle, 0 off (#90) */
     int picture_key = 0x7B;         /* keyboard VK that saves the picture as a PNG (default VK_F12; 0 off, GT5P_PICTURE_KEY) */

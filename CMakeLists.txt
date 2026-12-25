@@ -150,6 +150,22 @@ if(GT5P_RC_SHIFT_ERR)
     set(GT5P_RC_SHIFT "")
 endif()
 # Native hover hooks for mListBox ("rc_render,lb_count,lb_slot,lb_setidx,widget_rect,rc_set_hovered,idx_off", hex).
+string(JSON GT5P_MOUSE_SLIDER_DEF ERROR_VARIABLE GT5P_MOUSE_SLIDER_ERR GET "${GT5P_T}" mouse_slider)
+if(GT5P_MOUSE_SLIDER_ERR)
+    set(GT5P_MOUSE_SLIDER_DEF "")
+endif()
+string(JSON GT5P_MOUSE_SCALE_DEF ERROR_VARIABLE GT5P_MOUSE_SCALE_ERR GET "${GT5P_T}" mouse_scale)
+if(GT5P_MOUSE_SCALE_ERR)
+    set(GT5P_MOUSE_SCALE_DEF "")
+endif()
+string(JSON GT5P_MOUSE_OPTIONS_DEF ERROR_VARIABLE GT5P_MOUSE_OPTIONS_ERR GET "${GT5P_T}" mouse_options)
+if(GT5P_MOUSE_OPTIONS_ERR)
+    set(GT5P_MOUSE_OPTIONS_DEF "")
+endif()
+string(JSON GT5P_MOUSE_CLIP_DEF ERROR_VARIABLE GT5P_MOUSE_CLIP_ERR GET "${GT5P_T}" mouse_clip)
+if(GT5P_MOUSE_CLIP_ERR)
+    set(GT5P_MOUSE_CLIP_DEF "")
+endif()
 string(JSON GT5P_MOUSE_LB_HOOKS_DEF ERROR_VARIABLE GT5P_MOUSE_LB_HOOKS_ERR GET "${GT5P_T}" mouse_lb_hooks)
 if(GT5P_MOUSE_LB_HOOKS_ERR)
     set(GT5P_MOUSE_LB_HOOKS_DEF "")
@@ -471,6 +487,7 @@ add_executable(gt5p
     src/gt5p_unpark.cpp
     src/gt5p_controls.cpp
     src/gt5p_cockpit_fov.cpp
+    src/gt5p_free_look.cpp
     src/gt5p_achievements.cpp
     src/gt5p_profview.cpp
     src/gt5p_debug_export.cpp
@@ -560,6 +577,10 @@ set(GT5P_MAIN_DEFS
     "GT5P_RC_VT=\"${GT5P_RC_VT}\""
     "GT5P_RC_SHIFT=\"${GT5P_RC_SHIFT}\""
     "GT5P_MOUSE_LB_HOOKS_DEF=\"${GT5P_MOUSE_LB_HOOKS_DEF}\""
+    "GT5P_MOUSE_SLIDER_DEF=\"${GT5P_MOUSE_SLIDER_DEF}\""
+    "GT5P_MOUSE_SCALE_DEF=\"${GT5P_MOUSE_SCALE_DEF}\""
+    "GT5P_MOUSE_OPTIONS_DEF=\"${GT5P_MOUSE_OPTIONS_DEF}\""
+    "GT5P_MOUSE_CLIP_DEF=\"${GT5P_MOUSE_CLIP_DEF}\""
     "GT5P_ASPECT_ADDR=\"${GT5P_ASPECT_ADDR}\""
     "GT5P_UI_ASPECT_ADDR=\"${GT5P_UI_ASPECT_ADDR}\""
     "GT5P_CAM_ASPECT_ADDR=\"${GT5P_CAM_ASPECT_ADDR}\"")
@@ -595,6 +616,17 @@ foreach(key IN ITEMS vtable apply_opd apply fovy_code)
     list(APPEND GT5P_COCKPIT_DEFS "GT5P_COCKPIT_${upper}=${value}u")
 endforeach()
 set_source_files_properties(src/gt5p_cockpit_fov.cpp PROPERTIES COMPILE_DEFINITIONS "${GT5P_COCKPIT_DEFS}")
+# Look around with the right stick (gt5-recomp port): this executable's race camera, checked at boot.
+set(GT5P_FREE_LOOK_DEFS "")
+foreach(key IN ITEMS vtable update_opd update mounts)
+    string(JSON value ERROR_VARIABLE missing GET "${GT5P_T}" "free_look_${key}")
+    if(missing)
+        set(value 0)
+    endif()
+    string(TOUPPER "${key}" upper)
+    list(APPEND GT5P_FREE_LOOK_DEFS "GT5P_FREE_LOOK_${upper}=${value}u")
+endforeach()
+set_source_files_properties(src/gt5p_free_look.cpp PROPERTIES COMPILE_DEFINITIONS "${GT5P_FREE_LOOK_DEFS}")
 set_source_files_properties(src/gt5p_achievements.cpp PROPERTIES COMPILE_DEFINITIONS
     "GT5P_TITLE_ID=\"${GT5P_TITLE}\";GT5P_ACH_VERSION=\"${PROJECT_VERSION}\"")
 set_source_files_properties(src/gt5p_early_geometry.cpp PROPERTIES COMPILE_DEFINITIONS

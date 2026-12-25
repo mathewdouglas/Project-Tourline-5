@@ -49,6 +49,8 @@
 #include "gt5p_controls.h"
 #include "pad_chords.h"
 #include "gt5p_cockpit_fov.h"
+bool gt5p_free_look_available();  /* gt5p_free_look.cpp */
+void gt5p_free_look_set(int mode);
 #include "gt5p_debug_export.h"
 extern "C" { int gt5p_ai_driver_available(void); int gt5p_ai_driver_on(void); void gt5p_ai_driver_set(int on);  /* gt5p_ai_driver.cpp */
 int gt5p_ai_driver_ready(void);
@@ -672,6 +674,12 @@ const std::vector<Item>& items()
           [](const UiSettings& s) { return (int)s.sdl_rumble; },
           [](UiSettings& s, int v) { s.sdl_rumble = v; },
           [](int v) { pad_set_sdl_rumble(v); } },
+        { L"CONTROLLERS", L"Look around (right stick)",
+          L"The right stick turns the view while you drive: around the car in the chase view, like turning your head in the others. Let go and the view goes back. All around: pull back to look behind; the game no longer gets the right stick in races, so use another control if you accelerate or brake with it. Off while the right stick is the D-Pad. Applies live. From gt5-recomp.",
+          "GT5P_FREE_LOOK", { {0, L"Off"}, {1, L"All around"}, {2, L"Left and right only"} },
+          [](const UiSettings& s) { return s.free_look; },
+          [](UiSettings& s, int v) { s.free_look = v; },
+          [](int v) { gt5p_free_look_set(v); } },
         { L"CONTROLLERS", L"Right stick as D-Pad (RA)",
           L"Maps right-stick deflections to the D-Pad so you can adjust in-race RA functions (TCS, torque split, brake balance) without taking your thumb off the left stick. In race keeps normal right-stick look/camera in menus and Photo Mode. Applies live.",
           "PAD_RS_DPAD", { {0, L"Off"}, {1, L"In race (RA)"}, {2, L"Always"} },
@@ -1229,6 +1237,7 @@ std::vector<int> rows()
             (!env_is(items()[i], "GT5P_MOD") || mods_available()) &&
             ((!env_is(items()[i], "GT5P_COCKPIT_FOV_MODE") && !env_is(items()[i], "GT5P_COCKPIT_FOV_DEG") &&
               !env_is(items()[i], "GT5P_COCKPIT_FOV_ADD")) || gt5p_cockpit_fov_available()) &&
+            (!env_is(items()[i], "GT5P_FREE_LOOK") || gt5p_free_look_available()) &&
             (!env_is(items()[i], "GT5P_COCKPIT_FOV_DEG") || !s_edit.cockpit_fov_relative) &&
             (!env_is(items()[i], "GT5P_COCKPIT_FOV_ADD") || s_edit.cockpit_fov_relative) &&
             (gt5p_patches_has_chase_cam() || !(env_is(items()[i], "GT5_PATCH_LOOSER_CHASE_CAMERA") ||

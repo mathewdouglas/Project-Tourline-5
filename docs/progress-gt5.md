@@ -1,5 +1,16 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-25, `feature/0.8.5`: the mouse in GT5's menus: the screen's frame rate, sliders, open lists, pages that stay put, hover selects. Seen on 01.04; the same code and checked addresses for 02.11.**
+
+- **Reports:** the arrow moved at about 30 FPS; the Traction Control popup did not take the mouse; the menu before a race opened the item under the arrow but showed another as chosen; Driving Options scrolled away while choosing.
+- **The arrow** was the title's own, drawn in the menus' picture. Windows draws it now (`GT5P_MOUSE_HW_CURSOR`, 1), in the same style and with the window's scale; the title's (rc `+0x2F0`, `+0x2F4`, `+0x2F8`) are left out while the page is drawn. The grey arrow left under a slider's bar is that slider's knob.
+- **Hover selects** (`GT5P_MOUSE_HOVER_SELECT`, 1) in lists that stay put. A list whose first or last item is off the screen is left to the wheel and clicks, else it would run away.
+- **Sliders** (`GT5P_MOUSE_SLIDERS`, 1). There are two classes: `mSliderBar` (whole numbers) and `mScaleBar` (floats: Driving Options). Both are called through the title's own "more by so much". While a popup is up the title hides its pointer (rc `+0x32B` 0), which made the page count as gone.
+- **Open lists of choices** (`mOptionMenu`, same switch): the rows hang outside the menu's own box, where the title's search for the widget under the arrow never looks, and that search then took the focus away. The rows are looked up here, and the title keeps its focus.
+- **Pages** (`mScrollClip`, `GT5P_MOUSE_PAGE_SCROLL`, 0): held in the class's own "manual" mode while the mouse has the pointer, given back to a controller button. The wheel moves them.
+- **Addresses:** `mouse_scale`, `mouse_options`, `mouse_slider`, `mouse_clip` in `config/targets.json`. In 02.11 the fields are 0x48 lower and vtable slots differ by a few, so each was found by its code, not by its slot.
+- **Tried on 01.04** (`gt5_S5f`, `GT5P_MOUSE_FILE`): the menu before a race; Driving Options with slider drag, wheel, click beside to confirm (8 kept), right click (back to 5); lists of 2 and 11 rows, a click beside (nothing changed); OK, Exit; Arcade's cards and levels; the track and car lists.
+
 **2026-12-25, `feature/0.8.5-visuals`: the released 02.11 needs 45% more CPU per frame than 01.04; the rear mirror's simpler models give 02.11 +4.1%.** Both 0.8.4 engines as released (each with its own fresh PGO profile), crowded Monza, 8 threads, 1080p, no ray tracing, two profiles each:
 
 | | 01.04 | 02.11 |
