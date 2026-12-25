@@ -14,10 +14,13 @@
  * whose key was seen within 10 ms (the same frame), within 60 ms (a recent frame), or before.
  */
 #include <time.h>
+#include <math.h>
 #include <intrin.h>
 #include <windows.h>
 
-enum { RP_MESH, RP_POSE, RP_VIEW, RP_N };
+/* Four more layers, the pose with small changes left out: _B the blend between two levels of detail (op 13) in steps of
+ * 1/32, _S the bone matrices to 2e-4, _BS both, _BL both and the blend only in its last 15% (gt5-recomp's rules, MIT). */
+enum { RP_MESH, RP_POSE, RP_VIEW, RP_POSE_B, RP_POSE_S, RP_POSE_BS, RP_POSE_BL, RP_N };
 enum { RP_G_UNPACK, RP_G_SKIN, RP_G_PACK, RP_G_INDEX, RP_G_PUBLISH, RP_G_REST, RP_GN };
 #define RP_SLOTS 65536u
 
@@ -26,7 +29,7 @@ typedef struct {
     uint64_t cyc[RP_GN];
     uint64_t out, op[45], cpu0;
     uint32_t vertices, tri[3];   /* triangles after 0x0C, after 0x2C, after 0x25 */
-    int occl, cull;
+    int occl, cull, blend;
 } RpJob;
 
 typedef struct { uint64_t key, out; uint32_t ms; } RpEntry;
@@ -35,6 +38,7 @@ static RpEntry s_rp_tab[RP_N][RP_SLOTS];
 static volatile long s_rp_lock;
 static uint64_t s_rp_cyc[RP_GN], s_rp_hit[RP_N][4], s_rp_jobs, s_rp_vertices, s_rp_bad, s_rp_same;
 static uint64_t s_rp_op[45], s_rp_opn[45], s_rp_cpu, s_rp_tri[3], s_rp_none[2];
+static uint64_t s_rp_blend;
 static uint32_t s_rp_ms0;
 static uint64_t s_rp_tsc0;
 
@@ -71,6 +75,21 @@ static uint64_t rp_hash(uint64_t h, const uint8_t* ls, uint32_t addr, uint32_t n
         memcpy(t, p, n);
         h = rp_mix(h ^ t[0], t[1]);
     }
+    return h;
+}
+
+static float rp_f(const uint8_t* ls, uint32_t a) { const uint32_t u = w4_rd32(ls, a); float f; memcpy(&f, &u, 4); return f; }
+static uint64_t rp_blend(uint64_t h, const uint8_t* ls, uint32_t a, int late)
+{
+    float t = rp_f(ls, a);
+    if (late && t > 0.0f && t < 1.0f) t = t > 0.85f ? (t - 0.85f) / 0.15f : 0.0f;
+    if (t > 0.0f && t < 1.0f) t = (float)(int)(t * 32.0f + 0.5f) / 32.0f;
+    uint32_t u; memcpy(&u, &t, 4);
+    return rp_hash(rp_mix(h, u), ls, a + 4u, 12u);
+}
+static uint64_t rp_bones(uint64_t h, const uint8_t* ls, uint32_t a, uint32_t n)
+{
+    for (uint32_t i = 0; i < n; i += 4u) h = rp_mix(h, (uint64_t)(int64_t)floorf(rp_f(ls, a + i) * 5000.0f + 0.5f) ^ ((uint64_t)i << 48));
     return h;
 }
 
@@ -131,8 +150,18 @@ static void rp_after(RpJob* j, const uint8_t* ls, uint32_t w, uint32_t pc, uint8
         break;
     case 0x19:
         k[RP_POSE] = rp_hash(k[RP_POSE], ls, w4_rd32(ls, w + 0x160u), w4_rd16(ls, pc + 4u) * 48u);
+        k[RP_POSE_B] = rp_hash(k[RP_POSE_B], ls, w4_rd32(ls, w + 0x160u), w4_rd16(ls, pc + 4u) * 48u);
+        for (int l = RP_POSE_S; l <= RP_POSE_BL; l++) k[l] = rp_bones(k[l], ls, w4_rd32(ls, w + 0x160u), w4_rd16(ls, pc + 4u) * 48u);
         break;
-    case 0x13: k[RP_POSE] = rp_hash(k[RP_POSE], ls, w4_rd32(ls, w + 0x210u), 16u); break;
+    case 0x13: {
+        const uint32_t a = w4_rd32(ls, w + 0x210u);
+        const float t = rp_f(ls, a);
+        j->blend = t > 0.0f && t < 1.0f;
+        k[RP_POSE] = rp_hash(k[RP_POSE], ls, a, 16u); k[RP_POSE_S] = rp_hash(k[RP_POSE_S], ls, a, 16u);
+        k[RP_POSE_B] = rp_blend(k[RP_POSE_B], ls, a, 0); k[RP_POSE_BS] = rp_blend(k[RP_POSE_BS], ls, a, 0);
+        k[RP_POSE_BL] = rp_blend(k[RP_POSE_BL], ls, a, 1);
+        break;
+    }
     case 0x0E: k[RP_VIEW] = rp_hash(k[RP_VIEW], ls, w4_rd32(ls, w + 0x1E0u), 112u); break;
     case 0x0F: k[RP_VIEW] = rp_hash(k[RP_VIEW], ls, w4_rd32(ls, w + 0x1F0u), 64u); break;
     case 0x2B: {
@@ -168,11 +197,12 @@ static void rp_report(uint32_t ms)
     fprintf(stderr, "\n");
     memset(s_rp_op, 0, sizeof s_rp_op); memset(s_rp_opn, 0, sizeof s_rp_opn); memset(s_rp_tri, 0, sizeof s_rp_tri);
     s_rp_cpu = s_rp_none[0] = s_rp_none[1] = 0;
-    static const char* const name[RP_N] = { "mesh", "pose", "view" };
+    static const char* const name[RP_N] = { "mesh", "pose", "view", "pose, blend 1/32", "pose, bones 2e-4", "pose, both", "pose, both, late blend" };
     for (int l = 0; l < RP_N; l++)
         fprintf(stderr, "[w4-reuse]   %s seen: <=10ms %.1f%%, <=60ms %.1f%%, older %.1f%%, new %.1f%% of unpack+skin+pack\n", name[l],
                 100.0 * s_rp_hit[l][0] / (vtx ? vtx : 1), 100.0 * s_rp_hit[l][1] / (vtx ? vtx : 1),
                 100.0 * s_rp_hit[l][2] / (vtx ? vtx : 1), 100.0 * s_rp_hit[l][3] / (vtx ? vtx : 1));
+    fprintf(stderr, "[w4-reuse]   between two levels of detail: %.1f%% of the jobs\n", 100.0 * (double)s_rp_blend / (double)(s_rp_jobs ? s_rp_jobs : 1)); s_rp_blend = 0;
     fprintf(stderr, "[w4-reuse]   pose hits: %llu with the same packed vertices, %llu different\n",
             (unsigned long long)s_rp_same, (unsigned long long)s_rp_bad);
     fflush(stderr);
@@ -189,6 +219,8 @@ static void rp_finish(RpJob* j)
     QueryThreadCycleTime(GetCurrentThread(), &cpu1);
     j->key[RP_POSE] = rp_mix(j->key[RP_POSE], j->key[RP_MESH]);
     j->key[RP_VIEW] = rp_mix(j->key[RP_VIEW], j->key[RP_POSE]);
+    for (int l = RP_POSE_B; l < RP_N; l++) j->key[l] = rp_mix(j->key[l], j->key[RP_MESH]);
+    s_rp_blend += (uint64_t)j->blend;
     while (_InterlockedCompareExchange(&s_rp_lock, 1, 0)) _mm_pause();
     if (!s_rp_tsc0) { s_rp_ms0 = ms; s_rp_tsc0 = __rdtsc(); }
     for (int l = 0; l < RP_N; l++) {

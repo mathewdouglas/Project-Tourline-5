@@ -53,6 +53,31 @@ static inline int gt5p_audio_zero_extended(uint32_t a, uint32_t b)
            (be == 0x7F800000u && ae == 0);
 }
 
+static inline int gt5p_audio_ext_lanes(const u128* v)
+{
+    __m128i x; memcpy(&x, v, sizeof x);
+    const __m128i e = _mm_set1_epi32(0x7F800000);
+    return _mm_movemask_ps(_mm_castsi128_ps(_mm_cmpeq_epi32(_mm_and_si128(x, e), e)));
+}
+/* The host never turns an operand with exponent 255 into a result without it (0 x Inf, Inf - Inf and
+ * anything with a NaN are NaN), so a host result with none is right as it is and one look at it replaces
+ * the looks at every operand of every multiply and add. The rest is rare and out of line, called with its
+ * values in registers: by address, the usual way, they would live in memory on the common path too.
+ * -DGT5P_AUDIO_FAST_CHECK=0: every operand, as before; scripts/test/audio_extended.py compares the two. */
+#ifndef GT5P_AUDIO_FAST_CHECK
+#define GT5P_AUDIO_FAST_CHECK 1
+#endif
+#if GT5P_AUDIO_FAST_CHECK
+#define GT5P_AUDIO_COMMON(r) if (__builtin_expect(!gt5p_audio_ext_lanes(&(r)), 1)) return r
+#define GT5P_AUDIO_RARE static __attribute__((noinline, cold, vectorcall))
+#else
+#define GT5P_AUDIO_COMMON(r) (void)0
+#define GT5P_AUDIO_RARE static inline
+#endif
+
+static inline __m128i gt5p_audio_v(u128 a) { __m128i x; memcpy(&x, &a, sizeof x); return x; }
+static inline u128 gt5p_audio_u(__m128i x) { u128 a; memcpy(&a, &x, sizeof a); return a; }
+
 /* Extended range (GT5 2.11). On the SPU, exponent 255 is an ordinary finite
  * value up to about 2^129: a reciprocal estimate of 0 is one. Products and sums
  * with it stay finite, saturate at +-0x7FFFFFFF, flush below 2^-126 to +0 and
@@ -68,12 +93,6 @@ static inline int gt5p_audio_range_on(void)
     static volatile int on = -1; /* benign race: every thread computes the same */
     if (on < 0) { const char* e = getenv("GT5P_AUDIO_EXTENDED_RANGE"); on = !(e && *e == '0'); }
     return on;
-}
-static inline int gt5p_audio_ext_lanes(const u128* v)
-{
-    __m128i x; memcpy(&x, v, sizeof x);
-    const __m128i e = _mm_set1_epi32(0x7F800000);
-    return _mm_movemask_ps(_mm_castsi128_ps(_mm_cmpeq_epi32(_mm_and_si128(x, e), e)));
 }
 static inline double gt5p_spu_value(uint32_t w)
 {
@@ -116,21 +135,47 @@ static inline u128 gt5p_audio_range(u128 r, u128 a, u128 b, u128 c, int op)
     }
     return r;
 }
-static inline u128 spu_fa(u128 a, u128 b) { return gt5p_audio_range(gt5p_audio_base_fa(a, b), a, b, a, 0); }
-static inline u128 spu_fs(u128 a, u128 b) { return gt5p_audio_range(gt5p_audio_base_fs(a, b), a, b, a, 1); }
-static inline u128 gt5p_audio_compare(u128 r, u128 a, u128 b, int gt)
+GT5P_AUDIO_RARE __m128i gt5p_audio_sum_ext(__m128i r, __m128i a, __m128i b, int op)
 {
-    if (!gt5p_audio_range_on()) return r;
+    return gt5p_audio_v(gt5p_audio_range(gt5p_audio_u(r), gt5p_audio_u(a), gt5p_audio_u(b), gt5p_audio_u(a), op));
+}
+static inline u128 spu_fa(u128 a, u128 b)
+{
+    const u128 r = gt5p_audio_base_fa(a, b);
+    GT5P_AUDIO_COMMON(r);
+    return gt5p_audio_u(gt5p_audio_sum_ext(gt5p_audio_v(r), gt5p_audio_v(a), gt5p_audio_v(b), 0));
+}
+static inline u128 spu_fs(u128 a, u128 b)
+{
+    const u128 r = gt5p_audio_base_fs(a, b);
+    GT5P_AUDIO_COMMON(r);
+    return gt5p_audio_u(gt5p_audio_sum_ext(gt5p_audio_v(r), gt5p_audio_v(a), gt5p_audio_v(b), 1));
+}
+GT5P_AUDIO_RARE __m128i gt5p_audio_compare(__m128i rv, __m128i av, __m128i bv, int gt)
+{
+    if (!gt5p_audio_range_on()) return rv;
+    u128 r = gt5p_audio_u(rv); const u128 a = gt5p_audio_u(av), b = gt5p_audio_u(bv);
     const int lanes = gt5p_audio_ext_lanes(&a) | gt5p_audio_ext_lanes(&b);
     for (int i = 0; lanes && i < 4; ++i)
         if (lanes & (1 << i)) {
             const double x = gt5p_spu_value(a._u32[i]), y = gt5p_spu_value(b._u32[i]);
             r._u32[i] = (gt ? x > y : x == y) ? 0xFFFFFFFFu : 0u;
         }
-    return r;
+    return gt5p_audio_v(r);
 }
-static inline u128 spu_fceq(u128 a, u128 b) { return gt5p_audio_compare(gt5p_audio_base_fceq(a, b), a, b, 0); }
-static inline u128 spu_fcgt(u128 a, u128 b) { return gt5p_audio_compare(gt5p_audio_base_fcgt(a, b), a, b, 1); }
+/* A comparison's result says nothing about its operands: both are looked at. */
+static inline u128 spu_fceq(u128 a, u128 b)
+{
+    const u128 r = gt5p_audio_base_fceq(a, b);
+    if (GT5P_AUDIO_FAST_CHECK && __builtin_expect(!(gt5p_audio_ext_lanes(&a) | gt5p_audio_ext_lanes(&b)), 1)) return r;
+    return gt5p_audio_u(gt5p_audio_compare(gt5p_audio_v(r), gt5p_audio_v(a), gt5p_audio_v(b), 0));
+}
+static inline u128 spu_fcgt(u128 a, u128 b)
+{
+    const u128 r = gt5p_audio_base_fcgt(a, b);
+    if (GT5P_AUDIO_FAST_CHECK && __builtin_expect(!(gt5p_audio_ext_lanes(&a) | gt5p_audio_ext_lanes(&b)), 1)) return r;
+    return gt5p_audio_u(gt5p_audio_compare(gt5p_audio_v(r), gt5p_audio_v(a), gt5p_audio_v(b), 1));
+}
 #else
 static inline u128 gt5p_audio_range(u128 r, u128 a, u128 b, u128 c, int op)
 {
@@ -145,6 +190,7 @@ static inline u128 spu_fi(u128 a, u128 b)
 #pragma clang fp contract(off)
 #endif
     u128 r = gt5p_audio_base_fi(a, b);
+    if (GT5P_AUDIO_FAST_CHECK && __builtin_expect(!gt5p_audio_ext_lanes(&b), 1)) return r;
     for (int i = 0; i < 4; ++i) {
         const uint32_t rb = b._u32[i];
         if ((rb & 0x7F800000u) == 0x7F800000u) {
@@ -163,12 +209,18 @@ static inline u128 spu_fi(u128 a, u128 b)
     return r;
 }
 
-static inline u128 spu_fm(u128 a, u128 b)
+GT5P_AUDIO_RARE __m128i gt5p_audio_fm_ext(__m128i rv, __m128i av, __m128i bv)
 {
-    u128 r = gt5p_audio_base_fm(a, b);
+    u128 r = gt5p_audio_u(rv); const u128 a = gt5p_audio_u(av), b = gt5p_audio_u(bv);
     for (int i = 0; i < 4; ++i)
         if (gt5p_audio_zero_extended(a._u32[i], b._u32[i])) r._u32[i] = 0;
-    return gt5p_audio_range(r, a, b, a, 2);
+    return gt5p_audio_v(gt5p_audio_range(r, a, b, a, 2));
+}
+static inline u128 spu_fm(u128 a, u128 b)
+{
+    const u128 r = gt5p_audio_base_fm(a, b);
+    GT5P_AUDIO_COMMON(r);
+    return gt5p_audio_u(gt5p_audio_fm_ext(gt5p_audio_v(r), gt5p_audio_v(a), gt5p_audio_v(b)));
 }
 
 /* The SPU flushes exponent-zero inputs. A zero product contributes nothing
@@ -178,31 +230,49 @@ static inline uint32_t gt5p_audio_addend(uint32_t c)
     return (c & 0x7F800000u) ? c : 0;
 }
 
-static inline u128 spu_fma(u128 a, u128 b, u128 c)
+GT5P_AUDIO_RARE __m128i gt5p_audio_fma_ext(__m128i rv, __m128i av, __m128i bv, __m128i cv)
 {
-    u128 r = gt5p_audio_base_fma(a, b, c);
+    u128 r = gt5p_audio_u(rv); const u128 a = gt5p_audio_u(av), b = gt5p_audio_u(bv), c = gt5p_audio_u(cv);
     for (int i = 0; i < 4; ++i)
         if (gt5p_audio_zero_extended(a._u32[i], b._u32[i]))
             r._u32[i] = gt5p_audio_addend(c._u32[i]);
-    return gt5p_audio_range(r, a, b, c, 3);
+    return gt5p_audio_v(gt5p_audio_range(r, a, b, c, 3));
+}
+static inline u128 spu_fma(u128 a, u128 b, u128 c)
+{
+    const u128 r = gt5p_audio_base_fma(a, b, c);
+    GT5P_AUDIO_COMMON(r);
+    return gt5p_audio_u(gt5p_audio_fma_ext(gt5p_audio_v(r), gt5p_audio_v(a), gt5p_audio_v(b), gt5p_audio_v(c)));
 }
 
-static inline u128 spu_fms(u128 a, u128 b, u128 c)
+GT5P_AUDIO_RARE __m128i gt5p_audio_fms_ext(__m128i rv, __m128i av, __m128i bv, __m128i cv)
 {
-    u128 r = gt5p_audio_base_fms(a, b, c);
+    u128 r = gt5p_audio_u(rv); const u128 a = gt5p_audio_u(av), b = gt5p_audio_u(bv), c = gt5p_audio_u(cv);
     for (int i = 0; i < 4; ++i)
         if (gt5p_audio_zero_extended(a._u32[i], b._u32[i]))
             r._u32[i] = gt5p_audio_addend(c._u32[i] ^ 0x80000000u);
-    return gt5p_audio_range(r, a, b, c, 4);
+    return gt5p_audio_v(gt5p_audio_range(r, a, b, c, 4));
+}
+static inline u128 spu_fms(u128 a, u128 b, u128 c)
+{
+    const u128 r = gt5p_audio_base_fms(a, b, c);
+    GT5P_AUDIO_COMMON(r);
+    return gt5p_audio_u(gt5p_audio_fms_ext(gt5p_audio_v(r), gt5p_audio_v(a), gt5p_audio_v(b), gt5p_audio_v(c)));
 }
 
-static inline u128 spu_fnms(u128 a, u128 b, u128 c)
+GT5P_AUDIO_RARE __m128i gt5p_audio_fnms_ext(__m128i rv, __m128i av, __m128i bv, __m128i cv)
 {
-    u128 r = gt5p_audio_base_fnms(a, b, c);
+    u128 r = gt5p_audio_u(rv); const u128 a = gt5p_audio_u(av), b = gt5p_audio_u(bv), c = gt5p_audio_u(cv);
     for (int i = 0; i < 4; ++i)
         if (gt5p_audio_zero_extended(a._u32[i], b._u32[i]))
             r._u32[i] = gt5p_audio_addend(c._u32[i]);
-    return gt5p_audio_range(r, a, b, c, 5);
+    return gt5p_audio_v(gt5p_audio_range(r, a, b, c, 5));
+}
+static inline u128 spu_fnms(u128 a, u128 b, u128 c)
+{
+    const u128 r = gt5p_audio_base_fnms(a, b, c);
+    GT5P_AUDIO_COMMON(r);
+    return gt5p_audio_u(gt5p_audio_fnms_ext(gt5p_audio_v(r), gt5p_audio_v(a), gt5p_audio_v(b), gt5p_audio_v(c)));
 }
 #else
 #include "spu_helpers.h"

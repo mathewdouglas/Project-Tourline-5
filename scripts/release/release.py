@@ -48,6 +48,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 
@@ -209,6 +210,9 @@ class Release:
             problems.append(f'the tag v{self.version} already names {tag[:8]}')
         if git('diff', '--name-only', self.commit, '--', 'scripts', 'config'):
             problems.append('scripts/ or config/ here differ from the commit: check it out first')
+        stale = handler_list_problem(self.commit)
+        if stale:
+            problems.append(stale)
         if problems:
             raise Failed('; '.join(problems))
         return 'version, changelog, notes and push are in order'
@@ -401,6 +405,25 @@ def check_boot(out, err, shots, where):
     if not shots:
         raise Failed(f'no window shots; see {where}')
     return f'race reached with ray tracing on; look at the {shots} shots in {where}'
+
+
+def handler_list_problem(commit):
+    """src/gen/ppu_hle_nids.cpp in the commit against the runtime here, in a second. The clean lift makes the
+    same check six minutes in (0.8.5 stopped there: a new cell* function without the regenerated list)."""
+    rt = Path(os.environ.get('PS3RECOMP_DIR') or HERE.parent / 'ps3recomp-tourline5')
+    tool = rt / 'tools/gen_hle_nids.py'
+    check = [PY, 'scripts/setup_runtime.py', '--check']
+    if not tool.is_file() or subprocess.run(check, cwd=HERE, env={**os.environ, 'PS3RECOMP_DIR': str(rt)},
+                                            capture_output=True).returncode:
+        return None                      # no runtime here that is the commit's own: the lift will tell
+    with tempfile.TemporaryDirectory() as d:
+        out = Path(d) / 'nids.cpp'
+        subprocess.run([PY, str(tool), '--all', '--out', str(out)], check=True, capture_output=True)
+        want = out.read_text()
+    have = git('show', f'{commit}:src/gen/ppu_hle_nids.cpp', check=False).stdout
+    if have.replace('\r\n', '\n').strip() != want.strip():
+        return 'src/gen/ppu_hle_nids.cpp is not what the runtime gives: run its tools/gen_hle_nids.py --all and commit it'
+    return None
 
 
 def restore_seed(seed, home, root):

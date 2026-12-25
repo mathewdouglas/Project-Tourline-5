@@ -41,7 +41,7 @@ add_subdirectory(${PS3RECOMP_DIR} ps3recomp EXCLUDE_FROM_ALL)
 # =============================================================================
 # Addresses and boot settings belong to one executable. They are read from
 # config/targets.json, the same file the scripts use (scripts/target.py).
-set(GT5P_TARGET "NPUA80075" CACHE STRING "Title id of the build in input/EMAIN.ELF")
+set(GT5P_TARGET "BCUS98114-v104" CACHE STRING "Title id of the build in input/EMAIN.ELF")
 file(READ "${CMAKE_SOURCE_DIR}/config/targets.json" GT5P_TARGETS_JSON)
 string(JSON GT5P_T ERROR_VARIABLE GT5P_T_ERR GET "${GT5P_TARGETS_JSON}" "${GT5P_TARGET}")
 if(GT5P_T_ERR)

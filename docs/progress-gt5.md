@@ -1,5 +1,43 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-26, `feature/0.8.6`: the codebase review checked against the code, and what was taken from it.** The review is [codebase-review-2026-12.md](codebase-review-2026-12.md); its section 0 has the verdict on each item. It was written without running the game. Of the items checked, about half did not hold.
+
+- **Sound arithmetic (`AUDIO-01`), both versions.** The sound programs looked at every operand of every multiply and add for the PS3's extended numbers. An operand of that kind always shows in the host's result, so one look at the result is enough, and the rare part is out of line. Time per operation in a loop (`scripts/test/audio_fast_check.py`, FMA build): 1.22 to 0.74 ns, and 4.78 to 0.81 ns for the one 02.11 program with the extended range. Same bits for 4 million random and 55,000 edge cases in four rounding and flush modes. `-DGT5P_AUDIO_FAST_CHECK=0`: as before; a compile switch, as nothing but speed differs. The gain in a race was not measured. The first version passed its values by address and made the common case slower (1.10 to 1.92 ns): the test caught it.
+- **Ray tracing: the top-level structure is built for fast tracing (`RSX_RT_TLAS_TRACE=1`; 0: as before; `RT-06`, point 1).** Found worthwhile and written by the ray tracing thread; the same code here. On and off in turn within one race, RTX 4060, crowded Monza, ray tracing on Full:
+
+  | | Trace, before | now | FPS |
+  | --- | ---: | ---: | ---: |
+  | 01.04, 4K, DLSS Quality, trace quality 1, 2,400 pictures a side | 8.80 ms | 6.21 ms | +12.5% +- 1.2 |
+  | 02.11, 720p, DLSS Quality, trace quality 2, 2,750 a side | 2.30 ms | 1.66 ms | +0.5% +- 1.3, held up by the processor |
+
+- **Vertex upload buffer 16 MB, was 64 (`PERF-09`).** Three upload copies and their twins on the graphics card. 475 player reports: 5 MB at most. In a 02.11 race the game asks Windows for about 170 MB less (four runs against two). The log says so once if 7/8 of it is ever used. `RSX_VPVB_MB=64`: as before. The other buffers stay: indices reach 70%, raw vertices 50%, draws 82% in those reports.
+- **Reads from the disc are copied for the first installation only (`LOAD-01`).** To recognise a file that is being installed, every read from the disc was kept, up to 64 MB for each thread that reads. Now only while a file under `/dev_hdd0/game/` is open for writing. `PS3_FS_VOLMAP_INSTALL=2`: every read, as before.
+- **Smaller:** the `PUTLLC` counter is per thread (one word was written by all lanes); `sys_cond.c` and `sys_event.c` read their switches once; reflection cubes never ask for more levels than their size has (never seen to happen); a plain CMake build is 01.04; `release.py` compares the list of system functions with the runtime before it builds.
+- **Built and taken out: `SPU_COH_ACK_LR`,** an event acknowledge without a lock when it is not about a lost reservation: FPS +0.3% +- 0.9, cycles +0.1% +- 0.8 (674 pairs, 01.04 crowded Monza).
+- **`scripts/test/volmap_fs.py` works again:** its harness lacked two functions of the runtime.
+- **Checks:** `audio_extended`, `audio_fast_check`, `volmap_fs`, `spu_coh_fast`, `spu_coh_stripe`, `vm_lazy`, `release_steps`; races on both versions, pictures looked at, no renderer errors.
+- **Not tested:** a first installation from the disc in the game (offline test only).
+- **Open, not new:** at 4K with ray tracing on Full, the side of a car very close to the camera is speckled where traced reflections and the game's own colour meet (01.04, Monza start straight). The same in builds of this morning, before any of these changes. For the ray tracing thread.
+
+**2026-12-26, `feature/0.8.6`: guest memory is taken from the PC when the game first touches it (`PS3_VM_LAZY`), and a watch on what Windows can still hand out (`PS3_MEM_WATCH`).** Both ideas are gt5-recomp's (MIT); the code is ours.
+
+- **Before:** main memory, the stacks and video memory (256 MB each) and every area the game reserves were committed at once, and main memory was zeroed, which put all of it in use. The game touches 27 MB of main memory.
+- **Now:** such pages are only marked (`g_vm_lazy_bitmap`, `runtime/memory/vm_pages.h`). The first touch, from any thread, lands in `fault_commit` (`src/main.cpp`) and commits the pages of the same megabyte that are the game's and not there yet, about 200 touches up to the first race. SPU transfers do it without the fault. Windows itself does not fault but fails on such a page, so file and socket reads get theirs first (`vm_pages_ready`). `PS3_VM_LAZY=0`: as before. It needs `PS3_VM_PAGES=1`.
+- **Measured** 30 s into a crowded Monza, 1080p, MB:
+
+  | | Asked for, before | now | In use, before | now | Guest memory, before | now |
+  | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+  | 01.04, two runs each | 4,266 / 4,313 | 3,837 / 3,774 | 2,252 / 2,314 | 2,107 / 2,029 | 929 | 387 |
+  | 02.11, four each | 3,871 | 3,367 | 2,036 | 1,801 | 931 | 401 |
+
+  The 02.11 runs already have the smaller vertex buffer of the entry above, on both sides.
+- **Speed:** 01.04 93.0 / 86.6 FPS before, 93.9 / 94.4 now. 02.11, four alternating pairs on an idle PC after a warm-up race: 82.2 FPS before (sd 0.6), 81.5 now (sd 1.2). The six pairs before those were 76.0 against 70.9 with single runs from 60 to 80; the slow ones were first runs of a build or ran while other work went on, so they say little.
+
+- **The watch** (`libs/video/rsx_mem_watch.h`): ten times a second. Below 768 MB left no pipelines are made ahead, below 384 MB those made ahead and not drawn are given back, a reserve of 192 MB (asked for, never touched) is released and the player is told. A refused request for guest memory is asked again for about three seconds. A level ends with half as much again to spare. `PS3_MEM_WATCH=0`: off. `PS3_MEM_WATCH_TEST=300` for a whole 01.04 run: the race ran at 91 FPS (90 to 94 in the others), 3,366 MB asked for, 1,906 in use.
+- **Not seen for real:** a PC that runs out was only pretended in the game. Offline (`scripts/test/vm_lazy.py`) a process with a memory limit gives the reserve back, goes on, and then says no.
+- **New in every log:** `[pc-memory]` 25 s after the start and 30 s into the first race. `scripts/diag/memmap.py` lists a running game's memory by area and allocation.
+- **Next, larger:** about 600 MB in use are private blocks of 32 to 160 MB, resident as a whole, each with an untouched twin of the same size. By their sizes they are the renderer's upload buffers and their copies on the graphics card (HYPOTHESIS, not traced). Their use in a race is far below their size: raw vertices peak at 12 MB, 2,877 of 12,288 draws.
+
 **2026-12-26, `feature/0.8.6`: splitting the command walker would gain little. What holds a picture up is the game's own chain, then the replay. Measured by slowing one stage at a time.**
 
 - **Why it looked worth it:** at a crowded Monza (01.04, 1080p, 12 threads, 12.6 ms a picture) `critpath.py` finds the walker busy for 9.5 ms: 6.8 ms of processor time and 2.6 ms of waiting. That says where time is spent, not what the picture waits for.
