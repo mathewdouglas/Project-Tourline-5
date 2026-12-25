@@ -73,6 +73,7 @@ extern uint8_t* vm_base;
 int cellfs_translate_path(const char* ps3_path, char* host_buf, size_t buf_size);
 int rsx_d3d12_backend_disc_begin(int seed_threads);
 unsigned long long rsx_d3d12_backend_disc_tag(void);
+unsigned long long rsx_d3d12_backend_disc_gpu(void);
 const char* rsx_d3d12_backend_disc_cache_dir(void);
 int rsx_d3d12_backend_disc_fp(const unsigned char* code, unsigned bytes, unsigned cube, unsigned vol);
 int rsx_d3d12_backend_disc_vp(const unsigned char* code, unsigned bytes);
@@ -708,7 +709,15 @@ static bool compatible_tag(const std::string& old, const std::string& wanted)
            (old == "0.6.3-" + wanted.substr(8) || old == "0.6.4-" + wanted.substr(8));
 }
 
-struct Marker { unsigned profile = 0; std::string tag; long next = 0; long total = 0; bool done = false, race = false; };
+// The marker names the setup in use (upscaler or none, ray tracing, screen shape ...) and those that
+// were finished before it on the same graphics driver: going back to one of them needs no new pass.
+// GT5P_DISC_SETUPS=0 remembers only the last one, as before.
+struct Setup { std::string tag; long total = 0; unsigned profile = 0; bool race = false; };
+struct Marker {
+    unsigned profile = 0; std::string tag; long next = 0; long total = 0; bool done = false, race = false;
+    unsigned long long gpu = 0; std::vector<Setup> earlier;
+};
+constexpr size_t kSetupsMax = 12;
 
 Marker read_marker()
 {
@@ -724,9 +733,35 @@ Marker read_marker()
         else if (!strncmp(line, "total=", 6)) mk.total = atol(line + 6);
         else if (!strcmp(line, "done=1")) mk.done = true;
         else if (!strcmp(line, "race=1")) mk.race = true;
+        else if (!strncmp(line, "gpu=", 4)) mk.gpu = strtoull(line + 4, nullptr, 16);
+        else if (!strncmp(line, "earlier=", 8)) {
+            char tag[64]; Setup s; unsigned race = 0;
+            if (sscanf(line + 8, "%63s %ld %u %u", tag, &s.total, &s.profile, &race) == 4 && mk.earlier.size() < kSetupsMax) {
+                s.tag = tag; s.race = race != 0; mk.earlier.push_back(s);
+            }
+        }
     }
     fclose(f);
     return mk;
+}
+
+// Another setup than the marker's: note the finished one, and take the wanted one back if it is known.
+void change_setup(Marker& mk, const std::string& tag, unsigned long long gpu)
+{
+    const char* e = getenv("GT5P_DISC_SETUPS");
+    if ((e && *e == '0') || (mk.gpu && mk.gpu != gpu)) mk.earlier.clear();   // another driver has none of them
+    else if (mk.tag != tag) {
+        // A marker without gpu= is from before 0.8.5: its driver is not known, so it is not kept.
+        if (mk.done && mk.gpu == gpu) mk.earlier.insert(mk.earlier.begin(), Setup{mk.tag, mk.total, mk.profile, mk.race});
+        for (size_t i = 0; i < mk.earlier.size(); i++) if (mk.earlier[i].tag == tag) {
+            const Setup s = mk.earlier[i];
+            mk.earlier.erase(mk.earlier.begin() + i);
+            mk.tag = s.tag; mk.next = mk.total = s.total; mk.profile = s.profile; mk.race = s.race; mk.done = true;
+            break;
+        }
+        if (mk.earlier.size() > kSetupsMax) mk.earlier.resize(kSetupsMax);
+    }
+    mk.gpu = gpu;
 }
 
 void write_marker(const Marker& mk)
@@ -736,6 +771,8 @@ void write_marker(const Marker& mk)
     if (!f) return;
     const bool wrote = fprintf(f, "tag=%s\nnext=%ld\ntotal=%ld\nprofile=%u\n%s%s", mk.tag.c_str(), mk.next, mk.total, mk.profile,
                                mk.done ? "done=1\n" : "", mk.done && mk.race ? "race=1\n" : "") >= 0;
+    if (mk.gpu) fprintf(f, "gpu=%016llx\n", mk.gpu);
+    for (const Setup& s : mk.earlier) fprintf(f, "earlier=%s %ld %u %d\n", s.tag.c_str(), s.total, s.profile, s.race ? 1 : 0);
     if (fclose(f) == 0 && wrote) MoveFileExA(tmp.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING);
     else DeleteFileA(tmp.c_str());
 }
@@ -907,11 +944,15 @@ extern "C" void gt5p_disc_shaders_run(void)
     s_catalog_suffix = *update ? "-211-update" : v211 ? "-211" : "";
     const auto tag = disc_tag(rsx_d3d12_backend_disc_tag());
     Marker mk = read_marker();
+    const std::string was = mk.tag; const unsigned long long gpu_was = mk.gpu;
+    change_setup(mk, tag, rsx_d3d12_backend_disc_gpu());
     const bool same = mk.tag == tag;
     // The old catalog read packed fragment offsets relative to the metadata.
     // A completed compatible installation only needs the tail (see below).
     const bool tracks_only = mode == 1 && mk.done && !same && compatible_tag(mk.tag, tag);
     if (mode == 1 && same && mk.done) {
+        if (was != tag) fprintf(stderr, "[disc-shaders] these settings were prepared before\n");
+        if (was != tag || gpu_was != mk.gpu) write_marker(mk);
         finish_race_profile(mk);
         gt5p_race_pipelines_init();
         return;

@@ -1,5 +1,14 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-25, `feature/0.8.5`: a break from playing cost a player their learned pipelines; changing the upscaler mode built every pipeline again. Offline tests pass; NOT RUN in the game yet.**
+
+- **The clean-up at the start (`pso_recipe_maintain`)** deletes records unused for 14 days, counted back from the newest record, "so a break from playing deletes nothing". It did: after a longer break the first session writes a new record, and the next start deletes all that this one session had not used, with their shaders, and empties both preload lists. Now the days the game was started on count (`play-days-v1.txt` beside the records). `RSX_PSO_RECIPE_PLAY_DAYS=0`: as before.
+- **The 3 s stall of 02.11 after 478 pictures** ends as the line `14504 pruned, 7189 bytecode pruned` is printed; the test cache is a copy with old records, so each run deletes them again. Cause likely, not proven. One start now spends 250 ms on it at most (`RSX_PSO_PRUNE_BUDGET_MS`; `0`: no limit). **For tests:** such 02.11 runs start with empty preload lists; use a cache played in lately or `RSX_PSO_RECIPE_KEEP_DAYS=0`.
+- **`RSX_MODES_SHARE`** (1; `0` as before): the upscaler mode's LOD bias was still written into the root signature's static samplers. Nothing reads those since the banks of `RSX_LIVE_MIP_BIAS`, but they are part of every pipeline, so a start in another mode built all again. Now they have no bias, as without an upscaler. The fast lookup table is no longer dropped when `RSX_AA` or `RSX_UPSCALER` changes. Who uses Quality to Ultra Performance builds the pipelines once more; no change without an upscaler or with Native AA.
+- **`GT5P_DISC_SETUPS`** (1; `0` as before): the shader pass's marker names every setup finished on this graphics driver, so going back to one needs no new pass (28 s with everything cached).
+- **Tests:** `scripts/test/recipe_prune.py`, `scripts/test/disc_setups.py`; `race_prewarm.py` and `gpu_stamp.py` still pass.
+- **Corrects an old "Open":** saves have been all or nothing since 0.8.4 (`PS3_SAVEDATA_ATOMIC`).
+
 **2026-12-25, `feature/0.8.5`: both branches merged (`1508b1d`) and run with ray tracing on both versions. No errors, no loss of speed.**
 
 - **One race each on 01.04 and 02.11** (1440p, DLSS Quality, `RSX_RT=5`): pictures looked at, no graphics error, no freeze. 02.11 logs a stall of 3 s after 478 pictures, as the build before the merge did; not looked into.
