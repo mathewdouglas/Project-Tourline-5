@@ -19,8 +19,10 @@
 | --- | ---: | ---: | ---: |
 | 01.04 (`cu1`) | +3.7% +- 0.7 | -4.4% +- 0.6 | 490 |
 | 02.11 (`cu2`) | +1.6% +- 0.6 | -2.0% +- 0.6 | 530 |
+| 01.04, all 12 threads (`cu3`) | +2.1% +- 0.9 | -5.0% +- 0.6 | 596 |
 
-  Why 02.11 gains less is not known. A run with all CPUs is still to come.
+  Why 02.11 gains less is not known.
+- **Tried and taken out: a larger table of remembered pixel shader programs** (`RSX_FPHASH_CACHE`, 4,096 places in pairs, not 256 single ones). `rsx_fp_code_identity_cached` costs 3.4 million cycles a frame in the same profile, much of it hashing whole programs again. Live: 01.04 FPS +0.1% +- 1.0, cycles -0.7% +- 0.9 (`fh1`, 491 pairs); 02.11 +0.8% +- 0.9, -0.8% +- 0.9 (`fh2`, 536). Neither run shows a gain by itself; both together would give about -0.7% +- 0.6 cycles, too little to carry the code. How often the old table misses was not counted, so that it overflows with a full grid is a guess.
 
 **2026-12-26, `feature/0.8.5-visuals`, for 0.8.6: `SPU_IRQ_LJ` measured, on: about 2% less CPU per frame on both versions. The "kernel time" of the lanes is mostly how Windows counts. The spots on the 512BB are the game's.**
 
