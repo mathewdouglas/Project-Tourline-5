@@ -1,5 +1,14 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-25, `feature/0.8.5-visuals`: dealership with ray tracing: the traced shadow went round with the turning car. Fixed, seen on 02.11; 01.04 not checked yet.**
+
+- **The report (02.11, Ferrari 512BB '76, 4K, shadows at 4x):** stair-shaped dark patches on the white backdrop, rainbow stripes on the rear bumper, very pale paint with a dark red patch.
+- **Cause of the moving light:** the large view's car draws carry c466 in the turning car's own space, on 34 to 42 of 665 draws. `RSX_RT_SUN_VOTE` takes a direction from 5% of the draws on, so it overrode the light that the programs name. The log said `sun (0.375 .. 0.335, 0.671, ..)` turning.
+- **Fix:** in a room the vote counts only when no program told its light (`RSX_RT_SUN_VOTE=1`: as before; `=0`: no vote). And in a room only what moves casts a traced shadow, not the backdrop, a coarse shell (`RSX_RT_ROOM_CAST=1`: as before).
+- **Seen (`gt5_211_b86h`, 1440p, shadows at 4x):** the light stays at (0.733, 0.671, 0.113), the backdrop is even. The stairs themselves were never reproduced here (looked for with shadows at 2x only), so that they are gone for the reporter is a hypothesis.
+- **Open:** the rainbow stripes (every time here too, fixed to the car, one row of noise stretched down; looks like stale memory in one of its textures) and the pale paint; a run without ray tracing is due.
+- **New diagnostic `SPU_OPHIST=<seconds>`:** the 40 costliest atomics (by line) and DMA transfers (by program and address) of all lanes. Not used yet.
+
 **2026-12-25, `feature/0.8.5-visuals`: with a field of modern cars 01.04 is as heavy as 02.11 looked; most of 02.11's extra cost is the cars. This branch is about 10% faster than 0.8.4 there (one run each). And: the 02.11 car list can lose the graphics card WITHOUT ray tracing too.**
 
 - **Why another field:** 01.04's usual Monza test starts a grid of Fiat 500, its lightest cars. `gt5boot -Car 37` gives sports cars on both versions, so both draw the same kind of field.
