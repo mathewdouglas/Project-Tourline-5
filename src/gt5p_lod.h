@@ -22,7 +22,7 @@
  *   GT5P_MIRROR           0/1     (default 1, the rear-view mirror of the bumper view)
  *   GT5P_MIRROR_DETAIL    10..100 (default 40, percent of the LOD distances of cars and track
  *                                  in the mirror's own pass; 100 = as the game does. "40,3" follows GT5P_AB)
- *   GT5P_REFLECT_DETAIL   10..100 (default 40, the same for the faces of the car reflection cube)
+ *   GT5P_REFLECT_DETAIL   10..100 (default 100, the same for the faces of the car reflection cube; 40 gave no gain)
  *   GT5P_LOD_PROBE        0/1     (default 0, diagnostic logging every 600 calls)
  *
  * Two layers: the player's settings (gt5p_lod_apply) and automatic detail's

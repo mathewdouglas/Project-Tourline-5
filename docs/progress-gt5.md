@@ -1,11 +1,21 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
-**2026-12-25, `feature/0.8.5-visuals`: the rear mirror and the reflection cube are drawn with the main picture's models. `GT5P_MIRROR_DETAIL`, `GT5P_REFLECT_DETAIL`; written, being compared.**
+**2026-12-25, `feature/0.8.5-visuals`: the rear mirror and the reflection cube are drawn with the main picture's models. `GT5P_MIRROR_DETAIL=40` gives 2.4% FPS and is on; `GT5P_REFLECT_DETAIL` gives nothing and is off (100).**
 
 - **Found (`GT5P_LOD_PROBE=2`):** the mirror's pass draws all 15 cars and the track again, and each face of the reflection cube the track, with the same factors as the main picture (T 200, K 1, `lod` and `lodEnv` 1). The mirror is 512 wide against 1280 and a cube face 256. With `GT5P_MIRROR=0` the calls from the mirror's place are gone, so it is the mirror.
 - **Change (40 percent each; `100` as before):** cars and track change to simpler models at 40% of the distance, only in these two views. That is as many triangles for a pixel of the mirror as the main picture has, and still more in the cube.
 - **How a view is known:** by the return address of the call that draws it, up the guest's stack. Mirror: 01.04 `0x3125DC`, 02.11 `0x2C6624`; a cube face: 01.04 `0xA1564C` and `0xA15684`, 02.11 `0x8B5B04` and `0x8B5B34`. Found by code pattern at the start, each exactly once in both versions.
 - **For tests:** `40,3` follows `GT5P_AB`.
+- **Measured on 01.04 (crowded Monza, bumper view, 8 threads, 1080p, no ray tracing, 95% ranges):**
+
+| Setting | Stretches | FPS | CPU cycles a picture |
+| --- | ---: | ---: | ---: |
+| `GT5P_MIRROR_DETAIL=40` | 74 (4 runs) | +2.4% ±1.9 | -2.7% ±1.8 |
+| the same, without the pair that a test program ran beside | 37 (2 runs) | +2.3% ±1.7 | -2.5% ±1.6 |
+| `GT5P_REFLECT_DETAIL=40` | 37 (2 runs) | +0.3% ±1.4 | 0.0% ±0.9 |
+
+- **Pictures:** eight places at Monza with and without, no ray tracing and Photorealistic: no visible difference in the mirror. Not measured on 02.11.
+- **`RSX_CAM_LOG` needs DLSS or FSR:** the camera is only worked out for them, so the log stays empty without (that is why two 02.11 runs wrote none).
 
 **2026-12-25, `feature/0.8.5-visuals`: three changes measured at crowded Monza on 8 threads; each gives 1.3 to 2% FPS. One pair of runs each, 37 stretches of 3 s, 95% ranges.**
 

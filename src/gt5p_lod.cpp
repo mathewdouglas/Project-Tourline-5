@@ -369,7 +369,7 @@ struct SmallView {
     std::atomic<unsigned> pushes{0};      /* environment pushes made at its detail */
     bool active() const { return ret[0] && detail.load(std::memory_order_relaxed) != 100; }
 };
-SmallView s_mirror_view, s_cube_view;
+SmallView s_mirror_view, s_cube_view;   /* the cube's starts at 100: no gain measured at 40 */
 std::atomic<unsigned> s_draws{0};
 
 /* The two layers behind the values above. */
@@ -1031,6 +1031,7 @@ void gt5p_lod_init(void) {
         const char* c = strchr(e, ','); v.ab = c && c[1] == '3';
     };
     small("GT5P_MIRROR_DETAIL", s_mirror_view);
+    s_cube_view.detail.store(100, std::memory_order_relaxed);
     small("GT5P_REFLECT_DETAIL", s_cube_view);
     gt5p_lod_apply(read_env_config());
 }
