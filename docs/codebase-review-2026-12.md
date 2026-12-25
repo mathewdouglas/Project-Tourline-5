@@ -13,6 +13,12 @@
   - **MEASURED** — taken from recorded measurements in `docs/progress-gt5.md` (with entry date).
   - **HYPOTHESIS** — reasoned estimate or unmeasured root cause, with explicit calculation and falsification test.
 - **Excluded (already in progress or planned elsewhere):** lazy guest VM commit (`PS3_VM_LAZY`), low-memory watch, kept cars (`native_carkeep`), kept scenery (`native_skept`), clearing reservation marks on command pools, native track unpacking, native grass/trees. Items from `AGENTS.md` "Tried and not kept" are not re-proposed unless a new mechanism justifies revisiting them.
+- **Follow-up deep dives (Sections 7–11):**
+  - **Section 7:** Why `02.11` burns more CPU than `01.04` (+ static discovery guide for `PERF-06` `GT5P_EARLY_GEOMETRY` on `02.11`)
+  - **Section 8:** Full `DXGI_ERROR_DEVICE_HUNG` & D3D12 UB audit (`BUG-01`, `BUG-02`, new `BUG-07`–`BUG-09`, and `05DF3B01` analysis)
+  - **Section 9:** Full ray-tracing GPU performance audit (`RT-01`–`RT-07` across `rsx_rt_dxr.h` and `rsx_rt_split.h`)
+  - **Section 10:** Audio CPU (`AUDIO-01`–`AUDIO-03`) & loading-time (`LOAD-01`–`LOAD-04`) audit
+  - **Section 11:** Implementation blueprint for `PERF-01` (Native WWS Job Manager Tier A & Tier B across `01.04` and `02.11`)
 
 ---
 
@@ -748,13 +754,356 @@ These ideas were investigated in the code and **dropped** so future threads do n
 | --- | --- | --- | --- | --- |
 | Root & Config | Full | `AGENTS.md`, `ROADMAP.md`, `CMakeLists.txt`, `config/targets.json` | — | `CHANGELOG.md`, `config/pt5-player.json`, `config/extra_seeds_*.json` |
 | `docs/` | Sampled | `spu-codegen.md`, `dma-fastpaths.md`, `scene-pipeline.md` | `progress-gt5.md` (L1–850, L1150–1350 + targeted greps), full dir listing (73 docs) | Historical release notes, older Prologue docs, feature plans |
-| `src/` | Broad + Full Audit | `main.cpp`, `gt5p_present.cpp`, `gt5p_native_scene.c`, `gt5p_ppu_native.cpp`, `gt5p_spin.cpp`, `gt5p_syncwait.cpp`, `gt5p_car_gate.cpp`, `gt5p_early_geometry.cpp`, `gt5p_audio_native.cpp`, `gt5p_spu_native.c`, `gt5p_native_w4_pack.c`, `gt5p_rt_save.cpp`, `gt5p_done_watch.cpp` | `gt5p_native_w4_vm.c` (L1–500), `gt5p_native_cull.c` (L1–400), `gt5p_disc_shaders.cpp` (L1–900), `gt5p_lod.cpp` (L1–220), `gt5p_bbcount.cpp` (L1–100), `gt5p_chainrec.cpp` (L1–100); automated `CMakeLists.txt` + xref audit of **all** `src/` files | `gt5p_settings.cpp`, `gt5p_settings_ui.cpp`, `gt5p_mouse.cpp`, `gt5p_glyphs.cpp`, `gt5p_achievements.cpp`, `gt5p_fpshud.cpp`, `pt5_upscale_*.cpp`, `gt5p_garage_repair.cpp`, `gt5p_debug_export.cpp`, `gt5p_native_eiger.c`, `gt5p_native_mixer.c`, `gt5p_native_eq.c` |
+| `src/` | Broad + Full Audit | `main.cpp`, `gt5p_present.cpp`, `gt5p_native_scene.c`, `gt5p_ppu_native.cpp`, `gt5p_spin.cpp`, `gt5p_syncwait.cpp`, `gt5p_car_gate.cpp`, `gt5p_early_geometry.cpp`, `gt5p_audio_native.cpp`, `gt5p_spu_audio_math.h`, `gt5p_native_mixer.c`, `gt5p_native_eq.c`, `gt5p_spu_native.c`, `gt5p_native_w4_pack.c`, `gt5p_rt_save.cpp`, `gt5p_done_watch.cpp` | `gt5p_native_w4_vm.c` (L1–500), `gt5p_native_cull.c` (L1–400), `gt5p_native_eiger.c` (L1–350), `gt5p_guest_timing.cpp` (L1–250), `gt5p_disc_shaders.cpp` (L1–900), `gt5p_lod.cpp` (L1–220), `gt5p_bbcount.cpp` (L1–100), `gt5p_chainrec.cpp` (L1–100); automated `CMakeLists.txt` + xref audit of **all** `src/` files | `gt5p_settings.cpp`, `gt5p_settings_ui.cpp`, `gt5p_mouse.cpp`, `gt5p_glyphs.cpp`, `gt5p_achievements.cpp`, `gt5p_fpshud.cpp`, `pt5_upscale_*.cpp`, `gt5p_garage_repair.cpp`, `gt5p_debug_export.cpp` |
 | `launcher/` | Sampled | — | `launcher.cpp` (L1–250) + full dir & line-count inventory | `mods.h`, `save_backups.h`, `crash_report.h`, `disc_check.h`, `storage*.h`, `update_check.h` |
 | `scripts/` | Broad | `ppu_opt.py`, `spu_pm_chain.py`, `release/clean_build.py`, `release/release.py` | `spu_w6_merge.py` (L1–300); full inventory of `scripts/`, `scripts/diag/` (132), `scripts/test/` (308), `scripts/release/`, `scripts/pgo/` | Individual diag/test scripts beyond targeted checks |
 | `patches/` | Audited | `experiments/texture-state/README.md` | Full file & size inventory of `patches/incremental/` (32), `patches/experiments/` (6 dirs), `ps3recomp-5244db9-local.patch` | Raw patch diffs (inspected live in `rtclean` instead) |
 | `rtclean/runtime/spu/` | Full | `spu_coherency.{h,c}`, `spu_drain.c`, `spu_wrch_inline.h`, `spu_context.h`, `spu_dma.h`, `spu_channels.c`, `spu_codegen_helpers.h`, `spu_helpers.h` | `spurs_policy.c` (L1–600) | — |
 | `rtclean/libs/spurs/` | Full / Broad | `spurs_pm.c` | `cellSpurs.c` (L1–600, 900–1500, 2100–2700 + function index) | — |
 | `rtclean/runtime/ppu/` & `syscalls/` & `memory/` | Full / Broad | `ppu_fast.h`, `ppu_fast_abi.h`, `ppu_vm_inline.h`, `ppu_ops.h`, `ppu_hle.cpp`, `sys_cond.c`, `syncwait.h`, `vm_pages.h`, `milestone.c`, `include/ps3emu/{milestone,getenv_cache}.h` | `ppu_sysprx.cpp` (L1–1150), `ppu_loader.cpp` (L820–1060, 2750–2920, 3530–3700), `sys_event.c` (L1–800), `sys_ppu_thread.c` (L1–800), `sys_mutex.c` (L1–350), `sys_timer.c` (L1–350), `vm.h` (L1–200) | Rare syscalls (`sys_spu.c`, `sys_memory.c`, `sys_net.c`) |
-| `rtclean/libs/video/` | Deep Sample | `rsx_async_prep.h`, `rsx_ix_fast.h`, `gcm_2d_fast.h`, `rsx_target_scale.h`, `rsx_part_tex.h`, `rsx_mem_watch.h`, `rsx_write_watch.h`, `rsx_vp_interp_backend.inc` | `rsx_d3d12_backend.c` (full 1,408-symbol index + ~6,000 lines across init/buffers/shaders/DXC/textures/SRV/fpcb/rtcube/self-read/predraw/replay/DLSS/SMAA), `rsx_fp_interp_backend.inc` (L1–470, 800–1050, 1550–2040), `rsx_fp_interp.h` (L1–400), `rsx_fp_decompiler.c` (L1400–1608), `rsx_commands.c` (L1–350), `cellGcmSys.c` (L2800–3120), `rsx_rt_dxr.h` (L1–350, 3895–3935), `rsx_rt_mesh.h` (L1–250, 500–912), `rsx_rt_stage1.h` (L880–920), `rsx_rt_alpha.h` (L415–470) | `rsx_vp_decompiler.c`, `rsx_live_draw.c` (verified unused), `rsx_vulkan_backend.c` (Linux-only), `rsx_draw_engine.c` (macOS-only), `rsx_texture_layout.c` |
-| `rtclean/libs/{audio,fs,input,system}/` | Broad | `cellAudio.c` (L1–1000) | `cellFs.c` (L1–500), `cellPad.c` (L1–150), `cellSaveData.c` (targeted write-path audit), `rtclean/CMakeLists.txt` (L1–350) | `libs/codec/`, `libs/network/`, `libs/font/`, `libs/misc/` |
-| `rtclean/tools/` & `generated/` | Sampled | — | `ppu_lifter.py` (FP helpers), `generated/ppu_recomp_000..010.cpp` (preamble + full FP site count across all 11 chunks), `generated/spu_lifted/{wwsjob,b0173BF00}/spu_recomp.c` | Full lifted game code (intentionally sampled only) |
+| `rtclean/libs/video/` | Deep + RT Full | `rsx_rt_dxr.h` (L1–4049), `rsx_rt_split.h` (L1–180), `rsx_async_prep.h`, `rsx_ix_fast.h`, `gcm_2d_fast.h`, `rsx_target_scale.h`, `rsx_part_tex.h`, `rsx_mem_watch.h`, `rsx_write_watch.h`, `rsx_vp_interp_backend.inc` | `rsx_d3d12_backend.c` (full 1,408-symbol index + ~7,500 lines across init/buffers/shaders/DXC/textures/SRV/fpcb/rtcube/self-read/predraw/replay/CopyTextureRegion/lrb/rb/vgpu_finish/DLSS/SMAA), `rsx_fp_interp_backend.inc` (L1–470, 800–1050, 1550–2040), `rsx_fp_interp.h` (L1–400), `rsx_fp_decompiler.c` (L1400–1608), `rsx_commands.c` (L1–350), `cellGcmSys.c` (L2800–3120), `rsx_rt_mesh.h` (L1–250, 500–912), `rsx_rt_stage1.h` (L880–920), `rsx_rt_alpha.h` (L415–470) | `rsx_vp_decompiler.c`, `rsx_live_draw.c` (verified unused), `rsx_vulkan_backend.c` (Linux-only), `rsx_draw_engine.c` (macOS-only), `rsx_texture_layout.c` |
+| `rtclean/libs/{audio,fs,input,system}/` | Full / Broad | `cellFs.c` (L1–1739), `volmap.h`, `volmap.c`, `cellAudio.c` (L1–1050) | `cellPad.c` (L1–150), `cellSaveData.c` (targeted write-path audit), `rtclean/CMakeLists.txt` (L1–350), `libs/codec/` inventory | `libs/codec/` bodies, `libs/network/`, `libs/font/`, `libs/misc/` |
+| `rtclean/tools/` & `generated/` | Sampled | — | `ppu_lifter.py` (FP helpers), `generated/ppu_recomp_000..010.cpp` (preamble + full FP site count across all 11 chunks), `generated/spu_lifted/{wwsjob,b0173BF00}/spu_recomp.c` (full 204-function control/channel map of `wwsjob`) | Full lifted game code (intentionally sampled only) |
+
+---
+
+## 7. Deep Dive 1 — Why `02.11` Burns More CPU Than `01.04` (+ `PERF-06` `02.11` Discovery Guide)
+
+### 7.1 What Is Measured vs. Confounded
+
+- **MEASURED (`docs/progress-gt5.md:174-184`, 2026-12-25):** The headline 45% cycle gap initially reported (`302` vs. `213` Mcyc/f) was largely a **grid mismatch** (Fiat 500s on `01.04` vs. sports cars on `02.11`). With an **equalized sports-car grid (`-Car 37`, 8 threads, 1080p, RT off, 0.8.4 released)**:
+  - `01.04`: **301 Mcycles/frame** (**58.5 FPS**)
+  - `02.11`: **354–373 Mcycles/frame** (**52.5 / 49.0 FPS**, with ~18 Mcyc of the 373 run spent on shader builds)
+  - **Real equalized gap:** **~53 Mcycles/frame (~+17.6% more CPU on `02.11`)** and **~10% lower FPS** on 8 threads. The entry noted *"sound programs, copies and the graphics driver"*.
+
+### 7.2 Five Verified Causes in the Codebase
+
+1. **`02.11`-only `GT5P_AUDIO_EXTENDED_RANGE_BUILD=1` on EQ job `j0B07CA3D` (`config/targets.json`, `CMakeLists.txt:670-730`, `src/gt5p_spu_audio_math.h:15-115`) — VERIFIED:**
+   - `config/targets.json` sets `"audio_extended_range_images": ["j0B07CA3D"]` on `BCUS98114-v211` (empty on `01.04`).
+   - That macro activates `gt5p_spu_audio_math.h` wrappers on **every** `spu_fa`, `spu_fs`, `spu_fm`, `spu_fma`, `spu_fms`, `spu_fnms`, `spu_fceq`, `spu_fcgt` in the lifted EQ job.
+   - Inside `gt5p_audio_ext_range_on()` (`gt5p_spu_audio_math.h:15-19`), every single FP op loads a **`static volatile int on`** from memory (unhoistable by clang-cl!), then runs **3–4 SIMD `gt5p_audio_ext_lanes()` exponent-255 checks** on `a`, `b`, `c`, and `r`, and for `fm`/`fma`/`fms`/`fnms` **also** executes a 4-lane scalar `gt5p_audio_zero_extended()` loop!
+   - **Bonus discovery (helps BOTH `01.04` and `02.11`):** Every one of the 5 `audio_extended_zero_images` (`j9804ABA8`, `jD58063CD`/`jCB9BD024`, `jEB79FDFC`/`j0B07CA3D`, `jF523F26F`, `jFDFFAAC1`) pays a 4-lane scalar loop on every `spu_fm`/`fma`/`fms`/`fnms`. See **`AUDIO-01`** in Section 10 for a mathematically exact single-check result-only fast path that cuts this overhead by ~5–8× on both versions!
+
+2. **`02.11` is missing 4 of `01.04`'s 6 `spin_waits` patches (`config/targets.json`) — VERIFIED:**
+   - `BCUS98114-v104` has **6** `spin_waits`: `0x00D1B930`, `0x00D1DE20`, **`0x00C34BDC`**, **`0x00C350C0`**, **`0x00C35254`**, **`0x00C357FC`**.
+   - `BCUS98114-v211` has **only 2**: `0x00B99648` and `0x00B9BB90`.
+   - **MEASURED (`docs/progress-gt5.md:5204, 8047`):** On `01.04`, `func_00C350C0` alone was `9qstY`'s ring-job poll loop burning **~40% of a CPU core** before `spin_patch.py` added a yield/backoff. Leaving those 4 ring-job polling functions unpatched on `02.11` burns cycles directly on `9qstY` and `gFKsE` and starves SPU lanes on 8-thread CPUs!
+   - **How to find the 4 missing `02.11` `spin_waits`:** Disassemble `01.04`'s `0x00C34BDC`, `0x00C350C0`, `0x00C35254`, `0x00C357FC` with `cdis.py`, note their tight `lwz/cmplw/bne` polling signatures and callers (`xref.py`), and match them in `02.11` (they live in the same ring-job helper cluster, expected near `0x00AB0000`–`0x00B90000` given the `-0x182xxx` delta between `0x00D1B930` and `0x00B99648`).
+
+3. **`02.11` is missing `GT5P_EARLY_GEOMETRY` (`PERF-06`) (`config/targets.json`, `src/gt5p_early_geometry.cpp`) — VERIFIED:**
+   - **MEASURED (`docs/progress-gt5.md:474`, 2026-12-25):** Worth **~+5% FPS** on 12 threads on `01.04` (overlaps W5+W4 car geometry start with prior-frame finish).
+   - `02.11` has `car_gate` (`gt5p_car_gate_half = 0x00B9617C`, `gt5p_car_gate_wait = 0x00B95248`) but **zero** `"early_geometry"` addresses or `ppu_native_hooks` (`gt5p_geo_before_wait`, `gt5p_geo_start`, `gt5p_geo_label`, `gt5p_geo_rings`).
+   - See Section 7.3 below for the exact static discovery guide.
+
+4. **`02.11` is missing `gt5p_spu_fill_lines` on `b014FBC00` while retaining dead `gt5p_label_wait` on `b017BD780` (`config/targets.json`) — VERIFIED:**
+   - `01.04` has `gt5p_spu_fill_lines` hooked on `b01697100` (`0x5BA8`); `02.11`'s corresponding image `b014FBC00` does not.
+   - `02.11` still carries `gt5p_label_wait` on `b017BD780` (`0x4600`) even though `SPU_LABEL_WAIT` was dropped (`AGENTS.md` "Tried and not kept").
+
+5. **Genuine `02.11` game-content & overhead delta (`src/gen/spu_workloads_bcus98114_v211.c` vs. `v104.c`, `config/targets.json`) — VERIFIED:**
+   - `02.11` ships **18 SPU job images + 2 task ELFs** vs. `01.04`'s **14 job images + 1 task ELF** (added images `j18DE3719`, `jCF635263`, replaced audio `j0B07CA3D`/`jCB9BD024`, added task ELF `t4C414F6C`), 38 vs. 36 `wws_job_bodies`, a slightly larger W6 scene body (`b01599C80` 146,080 B vs. `b0173BF00` 144,288 B), and `guest_eh_patch.py` active on 3 PPU functions.
+
+### 7.3 Static Discovery Guide: Porting `GT5P_EARLY_GEOMETRY` (`PERF-06`) to `02.11`
+
+*(Because `02.11`'s decrypted `EMAIN.ELF` is not present in this read-only worktree, this guide gives the exact anchor chain for a thread with `02.11` assets to locate all 6 `early_geometry` addresses in ~10 minutes.)*
+
+On `01.04`, `"early_geometry"` in `config/targets.json` maps 6 addresses (`src/gt5p_early_geometry.cpp`):
+
+| Slot | `01.04` Address | Role in `01.04` | How to Find on `02.11` |
+| --- | --- | --- | --- |
+| `before_wait` | `0x00E46250` | Frame render orchestrator right before waiting on prior frame's RSX/SPU fence | Start from `02.11`'s known `gt5p_car_gate_wait = 0x00B95248` and `gt5p_car_gate_half = 0x00B9617C`; walk `xref.py` up to the frame loop (`gFKsE` main tick) and match the caller of the RSX flip/fence wait function that mirrors `01.04`'s `0x00E46250` CFG. |
+| `geo_start` | `0x00E467A8` | Entry of the W5+W4 geometry submission stage (same function or direct callee of `before_wait`) | Direct fall-through / sibling call immediately after the fence wait inside the same `gFKsE` frame function (`+0x558` bytes after `before_wait` on `01.04`). Verify identical argument layout (`r3` = render context, `r4` = frame parity). |
+| `geo_label` | `0x00B6F878` | Function that writes the RSX/SPU completion label after geometry finishes | Cross-reference `cellGcmSetWriteCommandLabel` / `RSX_LABEL` writes called from the geometry teardown path; compare disassembly with `01.04` `cdis.py 0x00B6F878`. |
+| `geo_rings` | `0x00B6F8A0` | Function that resets/advances the car-geometry output ring indices (`+0x28` after `geo_label` on `01.04`) | Immediately follows `geo_label` in the same TU (`+0x28` bytes on `01.04`). Verify the ring-pointer field offsets match `gt5p_early_geometry.cpp`'s assumptions! |
+| `car_gate` / aux slots | Remaining 2 entries in `config/targets.json` `early_geometry` | Parity / W5-kick trigger addresses | Read directly from `geo_start` callees and compare instruction-for-instruction against `01.04` (`cdis.py`). |
+
+- **Verification:** Add the 6 verified addresses to `BCUS98114-v211` in `config/targets.json`, re-run `ppu_native_patch.py --check`, then A/B test with `GT5P_EARLY_GEOMETRY=0` vs. `1` (expected **~+4–5% FPS** on 12-thread CPUs, falsified if Monza `02.11` 3-run alternating mean shows <1% change or any visual corruption).
+
+---
+
+## 8. Deep Dive 2 — Full `DXGI_ERROR_DEVICE_HUNG` & D3D12 UB Audit
+
+We audited **every** `CopyTextureRegion`, `CopyResource`, `CopyBufferRegion`, `ResolveSubresource`, `TransitionBarrier`, descriptor-heap switch, and `vgpu_finish` call across `rsx_d3d12_backend.c` (34.7k lines), `rsx_part_tex.h`, `rsx_fp_interp_backend.inc`, and `rsx_rt_dxr.h`.
+
+### 8.1 Confirmed D3D12 UB / Race Findings
+
+| ID | Location (Function & Line) | Verified Bug / UB | Risk of `DEVICE_HUNG` / TDR | Fix |
+| --- | --- | --- | --- | --- |
+| **`BUG-01`** | `rsx_d3d12_backend.c`: `rtcube_get()` (`L20329`, `L20396`) & `rtcube_refresh()` (`L20464`) | **Out-of-bounds `CopyTextureRegion` (`2×2` src box into `1×1` dst mip 9).** `rtcube_get` does NOT clamp `mips <= floor(log2(face_w)) + 1` (unlike `rsx_part_tex.h:40-46`, which DOES clamp `mips`). For a `256×256` cubemap inside a `256×512` target with `mips=10`, `CreateCommittedResource` fails harmlessly at `RSX_REFLECTION_SCALE=1` (`256×256` max 9 mips), **but succeeds at `RSX_REFLECTION_SCALE=2` (`512×512`, 10 mips)** — and `rtcube_refresh` then copies a `2×2` box into `1×1` subresource mip 9! | **High.** Directly matches the `progress-gt5.md` evidence: `RSX_REFLECTION_SCALE=1` survived **8/8** runs, while `RSX_REFLECTION_SCALE=2` hung on `02.11` car list (both RT on and RT off) and `01.04` race start. | Clamp `mips` to `max_mips(face_w)` in `rtcube_get` AND clamp `src_box` to `min(src_mip_w, dst_mip_w)` in `rtcube_refresh` (5 lines). |
+| **`BUG-07`** (NEW) | `rsx_d3d12_backend.c`: `lrb_replay()` (`L24432, 24468`) & `lrb_flush()` (`L28774`) | **Immediate `Release()` of in-flight readback buffer + non-banked `FIF=2` race + missing MRT state restore.** (1) `s_lrb[k].buf` is NOT banked by `s_fif_bank`; when it grows (`L24432`), it calls `Release()` **immediately** instead of `off_rt_defer_release()`, freeing a D3D12 resource the GPU may still be writing in frame `N-1`! (2) Under `RSX_FRAMES_IN_FLIGHT=2`, `lrb_flush()` reads `s_lrb[k].buf` after waiting only for bank `N-2`, racing with frame `N-1`'s `CopyTextureRegion` into the same buffer. (3) At `L24468`, `lrb_replay()` restores `RENDER_TARGET` only when `slot == cur_rt`, leaving an active MRT (`cur_m[0..2]`) stuck in `COPY_SOURCE` during subsequent draws! | **Med-High** (whenever `lrb` triggers during race start / luminance readback / `FIF=2`). | Bank `s_lrb[k].buf` by `s_fif_bank` (2 slots), defer release via `off_rt_defer_release()`, and restore `RENDER_TARGET` whenever `slot` matches `cur_rt` OR any `cur_m[0..2]`. |
+| **`BUG-08`** (NEW) | `rsx_d3d12_backend.c`: `rb_replay()` (`L24542, 24548, 24565`) | **Missing `!hw || !hh` empty-box guard + missing MRT state restore.** `rb_replay()` scales `D3D12_BOX` without checking `hw == 0 || hh == 0` (an empty box in `CopyTextureRegion` is D3D12 UB on NVIDIA drivers), and at `L24567` restores `RENDER_TARGET` only for `slot == cur_rt`, again missing `cur_m[0..2]`. | **Medium.** | Add `if (!hw || !hh) continue;` and check `cur_m[0..2]` on state restore. |
+| **`BUG-09`** (NEW) | `rsx_d3d12_backend.c`: `subvp_capture()` (`L1525-1534`) | **Potentially inverted `D3D12_BOX`.** Clamps `box.right`/`box.bottom` to `s_d3d.width`/`height` without checking `box.left < box.right && box.top < box.bottom` (latent unless `SUBVP_RTT=1` + window shrink). | **Low** (default off). | Add `if (box.left >= box.right \|\| box.top >= box.bottom) return;`. |
+
+### 8.2 Analysis of Shader `05DF3B01` & `RSX_SHADER_INTERP=0` / `RSX_FP_DYN_SAMPLERS=0` (`BUG-02` Follow-up)
+
+- **MEASURED (`docs/progress-gt5.md`, 2026-12-25/26):** On `02.11` car list, both `RSX_SHADER_INTERP=0` and `RSX_FP_DYN_SAMPLERS=0` survived 2/2 runs when default settings hung on or near shader `05DF3B01`.
+- **VERIFIED (`rsx_d3d12_backend.c:3928, 12861, 13515, 30458` + `rsx_fp_interp_backend.inc:397`):**
+  1. Why BOTH switches had the exact same effect: `s_interp_samp_heap` is **only created when `RSX_SHADER_INTERP != 0`** (`L12861`). Therefore setting `RSX_SHADER_INTERP=0` implicitly disables `s_fp_dyn_samp` too! Both switches are testing **the exact same feature (`s_fp_dyn_samp`)**.
+  2. **Disproved hypothesis:** We checked whether `s_interp_samp_heap` was ever left unbound or corrupted after a heap switch (e.g., `SetDescriptorHeaps` in RT/DLSS/SMAA/overlay). **Verified clean:** every heap switch restores `{s_d3d.srv_heap, s_d3d.sampler_heap}` and resets `D3D_SD_RESET()`.
+  3. **Verified clean:** `rsx_part_tex.h:40-46` DOES properly clamp `mips` (`while (mips > 1 && ...)`), `pre_cut()` (`L2178-2230`) DOES flush `s_pre.cl` before split submit, and `vgpu_finish_impl()` (`L32647-32820`) properly unmaps/flushes.
+  4. **Remaining root-cause hypotheses for `s_fp_dyn_samp` / `05DF3B01`:**
+     - **(H1)** `BUG-01` (`rtcube_get` mip 9 UB) corrupts the GPU command processor / page table right before `05DF3B01` executes, and changing descriptor/PSO layout merely shifts which draw trips TDR (explains why `RSX_REFLECTION_SCALE=1` passed 8/8 even WITH `s_fp_dyn_samp` ON!).
+     - **(H2)** In `rsx_fp_interp_backend.inc:397` / `rsx_d3d12_backend.c:30458`, when `s_fp_dyn_samp` binds a `D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER` table, a dynamic sampler slot index or an anisotropic/border-color sampler descriptor in `s_interp_samp_heap` is out of bounds or mismatched with a compiled PSO's root signature on `05DF3B01`.
+- **Recommended Verification Sequence:**
+  1. Fix `BUG-01`, `BUG-07`, and `BUG-08` first (all 3 are unambiguous D3D12 UB regardless of TDR).
+  2. Run **one** `02.11` car-list + `01.04` Monza boot under the **D3D12 Debug Layer + GPU-Based Validation (GBV) + DRED** (`RSX_D3D12_DEBUG=1` if wired, or PIX / `dxcpl.exe` force debug layer) specifically on shader `05DF3B01` with `s_fp_dyn_samp` ON vs. OFF. Any invalid sampler index, out-of-bounds `CopyTextureRegion`, or resource-state mismatch (`COPY_SOURCE` on `cur_m[0..2]`) will fire an immediate deterministic validation error on frame 1!
+
+---
+
+## 9. Deep Dive 3 — Full Ray-Tracing GPU Performance Audit (`rsx_rt_dxr.h`, `rsx_rt_split.h`)
+
+- **MEASURED Baseline (`docs/progress-gt5.md`, 2026-12-26):** RTX 4060, 4K DLSS Quality (trace resolution `2560×1440`):
+  - Total ray-tracing trace pass: **20.8 ms** with `RSX_RT_SETTLED` (down from 33.1 ms).
+  - Breakdown: primary + full-size reflections (`RT_REFL`) = **4.6 ms**, 2nd sun ray ≈ **3 ms**, GI/AO bounce rays = majority of remaining **~13 ms**, plus denoiser (`k_dxr_atrous_hlsl`), volumetric (`k_dxr_vol_hlsl`), composite (`k_dxr_comp_hlsl`), and `RSX_RT_SPLIT` extra G-buffer passes.
+
+We read **all 4,049 lines** of `rtclean/libs/video/rsx_rt_dxr.h` and **all 180 lines** of `rtclean/libs/video/rsx_rt_split.h`. Below are **7 major, verified GPU savings** ordered by impact. Together they represent an estimated **~6–13 ms/frame GPU reduction** at 4K DLSS-Q (**~30–55% faster ray tracing** on RTX 4060) with **no visual downgrade**.
+
+### `RT-01` — `RT_REFL` Fires a Duplicate Primary Ray AND 5 Closest-Hit Wheel Rays (With Full Vertex-Normal Unpacking) on Every Full-Res Glossy Pixel
+- **VERIFIED (`rsx_rt_dxr.h:1425-1565`, `k_dxr_refl_hlsl`):**
+  1. `sun_edge()` (`L1445-1458`) and `main()` (`L1531-1545`) each independently run `uv_to_world`, `reconstruct_world_normal`, AND fire **identical primary `RayQuery`s** when a pixel is both on a shadow edge and glossy — doubling primary ray cost on glossy car edges!
+  2. Worse: lines `1518-1524` run **1 view ray + up to 4 vertical probe rays (`k=0,1` × `+Y/-Y`)** against instance mask `0x80u` (spinning wheels) on **EVERY SINGLE FULL-RES GLOSSY PIXEL `< 60 m`** (every pixel of every car body, hood, roof, glass, chrome, and wet road!).
+  3. Every one of those 5 wheel tests calls `trace_closest_hit_mask()` (`L1239`), which uses `RAY_FLAG_NONE` (closest-hit, NOT first-hit!) AND **fetches 3 vertex normals, runs 3× `rsqrt`, and transforms the smooth normal `dummyN` just to throw it away**!
+- **Proposed Change (switch `RSX_RT_REFL_FAST`, default 1):**
+  1. Compute `camPos`, `P`, `N`, and the single primary `RayQuery` **once** in `RT_REFL`'s `main()` and pass the hit into `sun_edge()`.
+  2. Replace the wheel test with a dedicated `trace_any_hit_opaque(orig, dir, tmin, tmax, 0x80u)` using `RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_FORCE_OPAQUE` (zero vertex/normal fetches, hardware early-terminate!).
+  3. Run the primary ray **first**; only run the 4 vertical wheel probes if the primary ray missed or hit a wheel/ground proximity zone, NOT on car roofs/hoods/windshields where the primary ray already cleanly hit a non-wheel car-body instance!
+- **Expected Gain (HYPOTHESIS):** **1.0–2.0 ms GPU saved** at 4K DLSS-Q (~25–45% of the measured 4.6 ms `RT_REFL` pass).
+- **Effort / Risk:** Low / Very Low (purely eliminates redundant queries + dead normal math).
+- **Falsification:** GPU timestamp query around `RT_REFL` (`RSX_RT_PROF=1` or PIX/RenderDoc) with `RSX_RT_REFL_FAST=0` vs. `1`.
+
+### `RT-02` — Missing `RAY_FLAG_FORCE_OPAQUE` on `g_all_solid` / Primary / Wheel / Opaque-Only Rays
+- **VERIFIED (`rsx_rt_dxr.h:1185-1239`):**
+  - `trace_closest_hit_ex()`, `trace_closest_hit_mask()`, and `trace_any_hit_mask()` all instantiate `RayQuery<RAY_FLAG_NONE>` (or `RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH`) and loop `PROCEED(q)` (`while (q.Proceed()) { if (g_all_solid || cutout_solid(...)) q.CommitNonOpaqueTriangleHit(); }`).
+  - Even when the caller explicitly sets `g_all_solid = true` (every primary ray, every wheel ray, every non-cutout pass), omitting `RAY_FLAG_FORCE_OPAQUE` prevents NVIDIA Ada/Ampere RT Cores (TTU) from staying inside fixed-function triangle traversal — forcing warp-level SM shader breakouts and inflating live VGPR count with `cutout_solid`/`gUv`/`gMask` across the entire `RayQuery` lifetime!
+- **Proposed Change (switch `RSX_RT_FORCE_OPAQUE`, default 1):**
+  - Provide a dedicated `RayQuery<RAY_FLAG_FORCE_OPAQUE>` helper for all `g_all_solid = true` calls (primary rays, wheel rays) and a `RayQuery<RAY_FLAG_FORCE_OPAQUE | RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH>` helper for opaque-only shadow/AO queries when `cutout` is not needed (e.g., car-self / wheel masks).
+  - Additionally, mark non-cutout BLAS geometries with `D3D12_RAYTRACING_GEOMETRY_FLAG_OPAQUE` (check `rsx_rt_mesh.h` / `rsx_rt_dxr.h` BLAS flags) so even general rays with `cutout_solid` only break out to SM on actual alpha-tested foliage/fence geometries!
+- **Expected Gain (HYPOTHESIS):** **0.8–2.0 ms GPU saved** across primary + shadow + bounce rays (NVIDIA Ada RT Core docs show 15–30% faster traversal and lower VGPR pressure when `FORCE_OPAQUE` / `GEOMETRY_FLAG_OPAQUE` eliminates any-hit breakouts).
+- **Effort / Risk:** Low / Very Low (identical geometry hits when `g_all_solid == true`).
+
+### `RT-03` — `mem_read()` 20-Tap Global Hash Lookup & Smooth-Normal Unpack Run *Before* the On-Screen `world_to_uv()` Check
+- **VERIFIED (`rsx_rt_dxr.h:1381-1396` in `split_reflection()`, `L1785-1815` in `k_dxr_trace_hlsl` GI bounce loop):**
+  1. In BOTH `split_reflection()` (`L1381`) and every GI bounce ray (`L1796`, 2–6 rays/pixel!), the shader calls `remembered(hp, hn)` (`mem_read`: up to 4 spatial cascade levels × `uMem.Load4` + 4-tap bilinear smooth = **up to 20 uncached random reads from a 16 MiB RWByteAddressBuffer!**) **BEFORE** calling `world_to_uv(hp, ruv)`.
+  2. When the hit point `hp` is cleanly on-screen (`ok >= 0.995` or `bedge.x * bedge.y >= 0.995`), the `world_to_uv` screen-space color gets weight `1.0` and the entire `remembered()` result is multiplied by `0.0` and thrown away!
+  3. Furthermore, in the GI/AO bounce loop (`L1785`), `trace_closest_hit_ex()` **always** fetches vertex buffers, unpacks 3 normals (3× `rsqrt`), and transforms `hn` — even when `doGi == false` (AO-only) OR when `world_to_uv` succeeds on-screen (where `hn` is unused!).
+- **Proposed Change (switch `RSX_RT_SCREEN_FIRST`, default 1):**
+  - Check `world_to_uv(hp, ruv)` and screen-depth validity **first** (cheap ALU + 1 cached 2D texture read).
+  - Only unpack the hit normal `hn` and call `remembered(hp, hn)` when `ok < 0.995` (off-screen, occluded, or near screen edge)!
+  - When `doGi == false`, skip both `world_to_uv` and `hn` entirely (only `ht` distance is needed for AO).
+- **Expected Gain (HYPOTHESIS):** **2.0–4.5 ms GPU saved** at 4K DLSS-Q! In racing scenes, ~50–70% of short/medium bounce hits and forward reflection hits land inside the screen frustum; skipping up to 20 uncached global-buffer loads + 3 vertex-normal fetches on >50% of 10M+ bounce rays/frame cuts massive L2/VRAM stall latency.
+- **Effort / Risk:** Low (20 lines of HLSL) / Very Low (bit-identical math whenever `ok >= 0.995`).
+- **Falsification:** GPU timestamp on `k_dxr_trace_hlsl` and `RT_REFL` with `RSX_RT_SCREEN_FIRST=0` vs. `1`.
+
+### `RT-04` — Duplicate 4-Tap Temporal Reprojection Loop in `k_dxr_trace_hlsl`
+- **VERIFIED (`rsx_rt_dxr.h:1715-1735` vs. `L2134-2165`):**
+  - Inside `k_dxr_trace_hlsl`, lines `1715-1735` perform a full 4-tap bilinear temporal reprojection reading `tHistG`, `tHist0`, `tHistM` + 4× `oct_dec()` + depth/normal weights to compute `seenFor` and `sunWas` (for `RSX_RT_SETTLED`).
+  - Then at lines `2134-2165`, the **exact same shader** runs a **second** 4-tap bilinear reprojection over the same `huv` reading `tHistG`, `tHist0`, `tHist1`, `tHistM` + 4× `oct_dec()` + depth/normal weights to blend `h0`/`h1`/`hm`!
+- **Proposed Change:** Merge both 4-tap loops into ONE pass at `L1715` (accumulating `h0`, `h1`, `hm`, `seenFor`, `sunWas` in 8 float registers — or keeping the 4 bilinear weights `w[0..3]` across the trace).
+- **Expected Gain (HYPOTHESIS):** **0.5–1.0 ms GPU saved** (eliminates 12 texture loads + 4 `oct_dec` + reprojection math per traced pixel at `2560×1440` = 44M texture reads/frame).
+- **Effort / Risk:** Low / Very Low (exact same inputs and weights).
+
+### `RT-05` — Redundant Second Reflection Ray in Non-Split Fallback (`L2055-2075`), Per-Pixel `camPos` Matrix Inverse, and 47 Per-Frame CPU Descriptor Re-creations
+- **VERIFIED (`rsx_rt_dxr.h:2027, 2061, 3601-3685`):**
+  1. In non-split `RT_FIX` (`RSX_RT_SPLIT=0`), `L2027` traces `trace_closest_hit_mask(orig, R, ...)` and `L2061` traces the **exact same ray a second time** (`trace_closest_hit_mask(orig, R, rTmin, 140.0f, rMask, rht2, rmat2)`)!
+  2. Every pixel in `trace`, `RT_REFL`, and `vol` recomputes `camPos = uv_to_world(float2(0.5, 0.5), 0.0)` (full 4×4 matrix multiply + divide) instead of reading a precomputed `float4 camPos` in `DxrCB`.
+  3. On CPU, `ray_dxr_pass()` (`L3601-3685`) calls `CreateShaderResourceView` / `CreateUnorderedAccessView` for **47 descriptors every single frame**, even when no resource pointers or sizes changed.
+- **Proposed Change:** Reuse the first reflection hit at `L2061`; store `camPos` in `DxrCB`; cache descriptor generation keys in `s_dxr` and only rewrite descriptors whose resource pointer/format changed.
+- **Expected Gain (HYPOTHESIS):** **0.2–0.5 ms GPU** (+ eliminates 47 D3D12 CPU descriptor writes/frame; bigger GPU win if `RSX_RT_SPLIT=0` is ever used).
+
+### `RT-06` — TLAS `PREFER_FAST_TRACE`, Denoiser Pass-1 Double Read & 9-Tap Full-Res Composite, Midday Volumetric Early-Out, and Final 4K Copy
+- **VERIFIED (`rsx_rt_dxr.h:2240, 2354-2425, 2485, 3450, 3895`):**
+  1. **TLAS build flag (`L3450`):** `tlas_in.Flags` uses `D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_PREFER_FAST_BUILD`. The TLAS has only ~250–500 instances (builds in `<0.1 ms` regardless), while every single ray in the 20.8 ms trace traverses it! Switching TLAS to **`PREFER_FAST_TRACE`** (1-line change, env `RSX_RT_TLAS_FAST_TRACE=1`) can cut BVH traversal cost by **5–15% (~1.0–3.0 ms GPU!)** for near-zero build cost.
+  2. **Denoiser Pass 1 reads all 8 neighbors TWICE (`k_dxr_atrous_hlsl`, `L2354` & `L2388`):** Pass 1 loops over the 8 neighbors to do firefly suppression, then loops over the same 8 neighbors again for the 3×3 à-trous filter (16 neighbor loads instead of 8). Merging them into one 3×3 loop (and optionally loading the 10×10 tile into `groupshared` memory across all 3 passes) cuts denoiser bandwidth ~40–50%.
+  3. **9-tap bilateral upsample at full 4K (`k_dxr_comp_hlsl`, `L2485`):** Reads `tDepth`, `tTrace0`, `tTrace1` 9 times per full-res pixel (**27 texture ops/pixel × 8.3M pixels at 4K = 224M texture ops/frame!**). A standard **4-tap (`2×2` footprint)** joint-bilateral upsample is **2.25× cheaper** (~0.5–1.0 ms GPU saved at 4K).
+  4. **Volumetric pass (`k_dxr_vol_hlsl`, `L2240`):** Runs an 8-step raymarch on every pixel even at midday when `sunPhase <= 0.03` and `nightW <= 0.08`; skipping dispatch on CPU when both are below threshold saves the entire pass on bright daytime tracks!
+  5. **Final 4K HDR copy (`L3895`):** `CopyResource(cl, r->res, s_dxr.out)` copies an entire full-res HDR surface every frame; worth checking if `s_dxr.out` can swap/alias or skip copy when DLSS/FSR reads `s_dxr.out` directly as its color input!
+
+### `RT-07` — `RSX_RT_SPLIT` Triple-Executes Scene Pixel Shaders + Writes 3 Extra Full-Res `float4` MRTs (`rsx_rt_split.h:1-180`)
+- **VERIFIED (`rsx_rt_split.h:113-163`):**
+  - When `RSX_RT_SPLIT=1`, `rt_split_hlsl()` wraps every scene pixel shader using sun shadow (`rsx_tex13`) and/or reflection cube (`rsx_tex14`) so it runs `rsx_mv_inner(input)` **up to 3 times per pixel** (`rsx_sp_m = 0, 1, 2`) and outputs **3 extra `float4` MRTs** (`s`, `w`, `d`) alongside color and motion vectors (5–6 full-res MRTs total).
+  - While texture fetches are memoized in `static float4 rsx_sp_t[N]` (except for shaders containing `[loop]`, `L115`), keeping `N` `float4` values live across 3 invocations inflates VGPR count and drops GPU wave occupancy across the entire scene G-buffer pass, and writing 3× `float4` MRTs adds ~48 B/pixel of ROP write bandwidth at full render resolution!
+- **Proposed Optimization (HYPOTHESIS):**
+  - Pack `s` and `w` into `R11G11B10_FLOAT` (4 B/px instead of 8 B/px `R16G16B16A16_FLOAT`) and `d` (octahedral dir + 1-bit valid flag) into `R16G16_SNORM` or `R10G10B10A2_UNORM` (4 B/px instead of 8–16 B/px) — **halving MRT ROP bandwidth** for the split targets!
+  - In `rt_split_hlsl()`, for shaders that use ONLY sun OR ONLY cube, verify DXC dead-code-eliminates unused `rsx_sp_t[]` entries (currently `rsx_sp_t[]` caches *every* texture even if only a single texture affects `rsx_gs13` or `rsx_tex14`, forcing extra VGPRs).
+
+---
+
+## 10. Deep Dive 4 — Audio CPU (6% = 13 Mcycles/Frame) & Loading-Time Audit
+
+### 10.1 Audio CPU Findings (~13 Mcycles/Frame = 6% of Total CPU)
+
+- **MEASURED (`docs/progress-gt5.md:237, 307, 311`, 2026-12-25):**
+  - Audio consumes **13 Mcycles/frame (~6% of total CPU)** on `01.04` Monza (212–221 Mcyc/f total), and even more on `02.11` (Section 7.2).
+  - Per-program breakdown (`progress-gt5.md:237`, unmerged): mixer `jD58063CD` = **5.3 Mcyc/f**, EQ `jEB79FDFC` = **1.0 Mcyc/f**, `jFE031AF6` = **0.45 Mcyc/f**; the remainder (~6 Mcyc/f) is the other audio SPU jobs (`j9804ABA8`, `jF523F26F`, `jFDFFAAC1`), SPU audio dispatch overhead, and `cellAudio.c` mixing.
+
+#### `AUDIO-01` — Single-Check Result-Only Fast Path in `gt5p_spu_audio_math.h` (Fixes Both `01.04` and `02.11` Audio Overhead!)
+- **VERIFIED (`src/gt5p_spu_audio_math.h:15-115`):**
+  - On **both** `01.04` and `02.11`, all 5 `audio_extended_zero_images` (`j9804ABA8`, `jD58063CD`/`jCB9BD024`, `jEB79FDFC`/`j0B07CA3D`, `jF523F26F`, `jFDFFAAC1`) wrap every `spu_fm`, `spu_fma`, `spu_fms`, `spu_fnms` with `gt5p_audio_zero_extended()` — a **4-lane scalar loop** checking exponent-255 and zero on `a` and `b` on **every single multiply/FMA**!
+  - On `02.11`'s `j0B07CA3D`, `GT5P_AUDIO_EXTENDED_RANGE_BUILD=1` **additionally** reads a `static volatile int on` on every `fa`/`fs`/`fm`/`fma`/`fms`/`fnms`/`fceq`/`fcgt` and runs 3–4 SIMD exponent checks on `a, b, c, r`!
+- **Mathematical Proof of Exact Fast Path (VERIFIED):**
+  - In IEEE-754 binary32 (with FTZ/DAZ or without), `+`, `-`, `*`, and `fma` **NEVER** map an exponent-255 (`±Inf`/`NaN`) input to a finite (exponent `< 255`) output: `0 * Inf = NaN`, `Inf - Inf = NaN`, `x + Inf = Inf`, `NaN op y = NaN`, `fma(0, Inf, c) = NaN`.
+  - Therefore, **a single SIMD check on the RESULT `r` alone**:
+    ```c
+    // Fast path: compute native r = a * b (or fma(a, b, c)) first.
+    // ONLY if any lane of r has exponent == 0xFF (Inf or NaN) — 0.000% of normal audio samples —
+    // call a noinline slow helper that handles 0*ext and extended-range scaling bit-exactly!
+    if (__builtin_expect(gt5p_audio_ext_lanes(&r) != 0, 0))
+        return gt5p_audio_fma_slow(a, b, c);
+    ```
+  - **100% bit-exact** for every finite AND every extended-range / `0 * ext` input (only `fceq`/`fcgt` still check `a | b` because their outputs are integer bitmasks), removes the `volatile` load completely (read once at startup into a plain `int` or compile-time guard), and turns 30+ scalar/SIMD instructions per op into **3 SSE instructions (`pand` + `pcmpeqd` + `pmovmskb` + predicted-not-taken branch)**!
+- **Expected Gain (HYPOTHESIS):** **2–4 Mcyc/f on `01.04`** and **6–12 Mcyc/f on `02.11`** (major contributor to closing the 18% `02.11` CPU gap!).
+- **Effort / Risk:** Very Low (~40 lines in `gt5p_spu_audio_math.h`, rollback switch `GT5P_AUDIO_FAST_CHECK=0`) / Very Low (offline bit-exact proof across all IEEE-754 edge cases: `±0`, `±denorm`, `±max`, `±Inf`, `NaN`).
+
+#### `AUDIO-02` — Unhooked Hot Loops in `jD58063CD` / `jCB9BD024` (5.3 Mcyc/f Remaining After `gt5p_native_mixer.c`)
+- **VERIFIED (`src/gt5p_native_mixer.c:1-484`, `docs/progress-gt5.md:237`):**
+  - `gt5p_native_mixer.c` already natively accelerates 5 loops (`0x4720`, `0x4C80`, `0x44CC` resampler, `0x4E58` voice mix, `0x1908` ADPCM decoder), yet `jD58063CD` still consumes **5.3 Mcyc/f** on `01.04`!
+  - Look at `nm_fast_00001908` (`gt5p_native_mixer.c:395-408`): the nibble unpacking still calls 8× `spu_csflt(spu_rotma(spu_shli(spu_roti(...))))` scalar/generic SPU helpers per 16-byte ADPCM block (32 helper calls + scalar `d[]` scatter) instead of 2 SSSE3/AVX2 nibble-unpack shifts, and `nm_fast_000044CC` (`L275`) does 1 output sample per pass with big-endian `bswap` + `memcpy` per sample.
+  - Even more importantly: `jD58063CD` has remaining unhooked lifted code outside those 5 functions (the voice/bus routing, envelope/filter loops, and SPU wrapper overhead), AND `GT5P_SPU_AVX2=ON` (`PERF-03`) + `AUDIO-01` will speed up all unhooked lifted audio code automatically!
+- **Actionable Next Step:** Run `GT5P_NATIVE_MIXER_STATS=1` + `extprof` per-function breakdown on `jD58063CD` to verify whether the 5.3 Mcyc/f is inside `nm_fast_*` (or bailouts!) vs. remaining lifted functions.
+
+#### `AUDIO-03` — `cellAudio.c` Host Mix Thread Overhead & Minor Polling Inefficiency
+- **VERIFIED (`rtclean/libs/audio/cellAudio.c:650-980`):**
+  - `audio_mix_thread_func()` wakes via `Sleep(1)` polling every 1 ms (1,000 wakeups/sec at `THREAD_PRIORITY_TIME_CRITICAL` + MMCSS `Pro Audio`!) to pace 5.33 ms audio blocks (`L909-921`), instead of `CreateWaitableTimerExW(..., CREATE_WAITABLE_TIMER_HIGH_RESOLUTION)` sleeping directly until `next_due`.
+  - Every 5.33 ms block scans the entire ring in `audio_block_has_data()` (`L640`, scalar float loop) and converts 256×8 samples via scalar `ld_be_f32()` (`L622`) + `audio_check_block()` (`L205`), twice scanning the same samples for NaN/Inf.
+  - **Expected Gain:** Modest CPU (~0.5–1 Mcyc/f), but switching from 1 kHz `TIME_CRITICAL` `Sleep(1)` polling to a single high-resolution waitable timer (~187.5 Hz) eliminates ~800 unnecessary `TIME_CRITICAL` kernel preemptions/second of SPU lanes and `gFKsE`!
+
+---
+
+### 10.2 Loading-Time Findings (MAJOR Verified Bottlenecks in `cellFs.c` & `volmap.c`!)
+
+#### `LOAD-01` (HUGE) — `vw_note_read()` Copies Up to 64 MiB + Calls `fflush()` + `_filelengthi64()` on **EVERY** `/dev_bdvd/` Read Forever!
+- **VERIFIED (`rtclean/libs/filesystem/cellFs.c:670-714, 1007`):**
+  - `PS3_FS_VOLMAP_INSTALL` defaults to **ON permanently** (`vw_enabled()`, `L677`) — NOT only during first-boot install!
+  - On **EVERY `cellFsRead()` from any `/dev_bdvd/...` path** (including `GT.VOL`, which GT5 reads continuously during boot, menus, and race loads whenever an asset isn't installed in `PDIPFS` or when `volmap` is off):
+    1. `vw_note_read()` (`L695-714`) allocates a thread-local buffer `tl_rd.copy` up to **64 MiB** (never freed on thread exit -> permanent RAM leak per loader thread!).
+    2. It **`memcpy()`s the ENTIRE read buffer** into `tl_rd.copy` — doubling RAM bandwidth on every disc read!
+    3. It calls `vw_host_size(s->host_fp)` (`L685-693`), which calls **`fflush(s->host_fp)` + `_filelengthi64(_fileno(s->host_fp))`** ON EVERY SINGLE READ!
+    4. On MSVC UCRT, calling `fflush()` on a read-only `FILE*` **discards the entire `stdio` read-ahead buffer and issues a Win32 `SetFilePointerEx` syscall**, and `_filelengthi64()` issues a kernel `GetFileInformationByHandle` syscall — turning buffered sequential reads from `GT.VOL` into unbuffered OS syscalls + full-buffer `memcpy`s!
+- **Proposed Change (switch `PS3_FS_VOLMAP_INSTALL_LAZY`, default 1):**
+  1. Maintain an atomic counter `s_open_write_fds` (incremented on writable `cellFsOpen`, decremented on `cellFsClose`). When `s_open_write_fds == 0` (true for **100% of normal gameplay after first-boot install**!), `vw_note_read()` returns immediately on line 1 — **zero `memcpy`, zero `fflush`, zero `_filelengthi64`, zero 64 MiB leak!**
+  2. Even during first-boot install, cache `vsize` once on `FsFileSlot` at `cellFsOpen()` instead of calling `fflush()` + `_filelengthi64()` on every single read!
+- **Expected Gain (HYPOTHESIS):** **2×–5× faster `/dev_bdvd/GT.VOL` reads** (especially small/medium reads where `fflush()` destroys stdio buffering), **up to 64 MiB RAM saved per loader thread**, and significantly faster first-boot install too!
+- **Effort / Risk:** Very Low (15 lines) / Very Low.
+- **Falsification:** Time boot + Monza load with `PS3_FS_VOLMAP_INSTALL=0` vs. `1` (already an existing switch — instant 1-minute A/B test!).
+
+#### `LOAD-02` (HUGE) — `volmap` Opens Every Ordinary File *Twice* and Every Volmap File Does 2 `CreateFile`s + 4 Seeks + 3 Reads Before Byte 0!
+- **VERIFIED (`rtclean/libs/filesystem/cellFs.c:594-635, 902-938`, `rtclean/libs/filesystem/volmap.c:77-118`):**
+  1. **Every ordinary (non-volmap) `cellFsOpen()` opens the file TWICE:** `vm_lookup()` -> `volmap_read_record()` (`volmap.c:77`) unconditionally calls `fopen(host_path, "rb")` + `fread(257)` + `fclose()` WITHOUT first checking `stat().st_size == 256` (unlike `cellFsStat()` at `cellFs.c:1336` which DOES guard on `hst.st_size == VOLMAP_RECORD_SIZE`!). Then `cellFsOpen()` calls `fopen(host_path, mode)` a **second** time! On Windows, every `CreateFile` triggers NTFS/Defender/filter-driver overhead.
+  2. **Every volmap `cellFsOpen()` (~15,226 files in `PDIPFS`!) opens a brand-new `FILE*` to the 14 GB `GT.VOL` and does 4 seeks + 2 random reads:** `vm_open()` (`cellFs.c:594`) calls `fopen(vol_host, "rb")` and `volmap_check(vf, vr, 0)` (`volmap.c:107`), which executes:
+     - `SEEK_END` + `ftell` (syscall),
+     - `SEEK_SET(offset)` + `fread(16)` (random read #1),
+     - `SEEK_SET(offset + len - 16)` + `fread(16)` (random read #2!),
+     - `SEEK_SET(offset)` (seek back to start!).
+     So opening **one** installed `PDIPFS` asset costs **2 `CreateFile`s, 1 `CloseHandle`, 4 seeks, and 3 `ReadFile`s** before the game reads a single byte!
+- **Proposed Change (switch `PS3_FS_VOLMAP_FAST`, default 1):**
+  1. **Shared read-only volume `HANDLE` pool** (keyed by `vol_host`, opened once with `FILE_SHARE_READ`): `cellFsRead()` on a `vmap` fd issues a single lockless Win32 `ReadFile(hVol, dst, want, &got, &ov)` using `ov.Offset`/`ov.OffsetHigh = vbase + slot->vpos` — **zero `fopen`/`fclose`, zero seeks, thread-safe across all loader threads!**
+  2. **Verify `volume_size` once** at volume open (and optionally skip per-open head/tail 16-byte seeks when `PS3_FS_VOLMAP=1`, keeping full check for `=2`).
+  3. **Fast-reject non-volmap files** (or even better: open `host_path` ONCE, check its size via `GetFileSizeEx == 256`, read 256 bytes from the *same* handle, and only close it if it turns out to be a volmap record — eliminating the double open completely!).
+  4. *(Optional bonus)* Cache parsed `volmap_record` entries in a small in-memory hash table (15,226 × 64 B ≈ **1 MiB**!) after first open/stat so re-opens during menus/races need **zero** disk I/O on the stub file!
+- **Expected Gain (HYPOTHESIS):** Cuts `PDIPFS` file-open latency by **~5×–10×** during boot, dealership browsing, and race loading (especially on HDDs or with Windows Defender real-time scanning active).
+- **Effort / Risk:** Low-Medium (~120 lines in `cellFs.c` + `volmap.c`) / Low.
+
+#### `LOAD-03` — Redundant Double Page-Touch, Per-Write `fflush()`, and Unconditional `printf()` in `cellFs.c`
+- **VERIFIED (`rtclean/libs/filesystem/cellFs.c:874, 934, 956, 974-1006, 1205, 1265, 1317`):**
+  1. `cellFsRead()` (`L974-1006`) runs a byte-per-4KiB `pretouch` loop AND immediately calls `vm_pages_ready(vm_base, buf, want)` right underneath (redundant when `PS3_VM_PAGES=1` is already tracking committed pages; once `vm_pages_ready` commits any uncommitted pages in the range, the user-mode pretouch loop is unnecessary).
+  2. `cellFsWrite()` (`L1205`) calls `fflush(s_files[fd].host_fp)` on **every** write — forcing small SQLite (`game249.db`) / save writes to flush through the OS on every chunk even though SQLite calls `cellFsFsync()` (`L1401`) at transaction boundaries.
+  3. `cellFsOpen`, `cellFsClose`, `cellFsStat`, `cellFsFstat`, `cellFsOpendir` call unconditional `printf(...)` on every call — formatting strings and acquiring the UCRT `stdout` lock even when `stdout` is redirected or `PS3_VERBOSE=0`! Gate behind a cached `s_fs_verbose` flag (`PS3_FS_LOG=1`).
+
+#### `LOAD-04` — Loading-Screen VBlank Gate (`gt5p_guest_timing.cpp`)
+- **MEASURED (`docs/progress-gt5.md:508, 782`, 2026-12-25):** Race loading takes **650–730 pictures at Monza** (335–450 elsewhere). Uncapping vsync during `GT5P_FAST_LOAD` cut track-to-race load from **6.6 s -> 3.9 s** on `01.04`, while `02.11` race-load-to-start still took **23.2–23.5 s** with `GT5P_FAST_LOAD=4` vs. `1` showing zero difference!
+- **VERIFIED (`src/gt5p_guest_timing.cpp:150-245`):** `02.11` polls load stages without a `100 ms` sleep between polls (`L153`), and `s_rate_hi` is capped at `4` when `rsx_d3d12_backend_slow_pipelines()` is true or `8` otherwise (`L124`). Checking `[load]` logs (`GT5P_LOAD_LOG=1`) on `02.11` will immediately show whether `02.11`'s 23 s load is waiting on `cellFs` (`LOAD-01`/`LOAD-02`), PSO compiles, or an unhooked `02.11` poll/sleep address.
+
+---
+
+## 11. Deep Dive 5 — Implementation Blueprint for `PERF-01` (Native WWS Job Manager)
+
+### 11.1 Why `PERF-01` Is the Single Highest-Value CPU Optimization Remaining
+
+- **MEASURED (`docs/progress-gt5.md:157, 269, 307, 311`, 2026-12-25/26):**
+  - On `01.04` Monza (212–221 Mcyc/f total): `wwsjob` itself burns **15–22 Mcycles/frame** (even AFTER `GT5P_SPU_PM_CHAIN` saved 3% and `SPU_SMC_RUNS` saved 1%), and `wwsjob` is responsible for **~860 SPU interrupts/frame** (2 per job!) plus a huge share of the **47–55 Mcycles/frame** SPU runtime cost (`spu_channels.c` MFC/atomic/event calls, `spu_coherency.c` locklines, `spu_drain_call_impl` `setjmp`/`longjmp`, and `spu_indirect_branch`).
+- **VERIFIED Cross-Version Parity (`config/targets.json`):**
+  - `BCUS98114-v104`: `wws_job_pm_ea = 0x0182C400`, **`wws_job_pm_size = 12032`**.
+  - `BCUS98114-v211`: `wws_job_pm_ea = 0x016A9000`, **`wws_job_pm_size = 12032`**.
+  - All 6 existing `wwsjob` LS hook addresses (`0x2460`, `0x24C0`, `0x3080`, `0x31B0`, `0x3298`, `0x342C`), entry (`0x0A00`), and interrupt vector (`0x0A2C`) are **identical on BOTH `01.04` and `02.11`**! One implementation speeds up **both** game versions equally.
+
+---
+
+### 11.2 Verified LS Layout & Control Flow of `wwsjob` (`generated/spu_lifted/wwsjob/spu_recomp.c`)
+
+*(Described behaviorally by LS address — no lifted code reproduced.)*
+
+- **Entry & Interrupt Vector (`0x0A00`–`0x0AAC`):**
+  - `0x0A00`: Policy-module entry. Reads stack pointer from `LS[0x1560]`, initializes initial frame, jumps to `0x2B80` (main manager loop).
+  - `0x0A2C` -> `0x0A60`: Interrupt handler prologue (vectored via `bra 0xA2C` at `LS[0x0000]`). Saves `r78` to `LS[0x1530]`, sets `r78 = 0`, saves `r76..r79` to `LS[0x3FE80..0x3FEB0]`. Loops 19 times to **self-generate 76 `stqa` instructions at `LS[0x3FEC0..0x3FFF0]`** + `bi $r79` at `LS[0x3FFF0]`, fences, calls `0x3FEC0` (saving `r0..r75` to `LS[0x3F9C0..0x3FE70]`), adjusts `r1 -= 2032`, and calls **`0x22F0`** (the actual C interrupt handler).
+  - `0x0A90` -> `0x0AAC`: Interrupt handler epilogue. Restores `r1 += 2032`, loops 19 times to **overwrite `LS[0x3FEC0..0x3FFF0]` with 76 `lqa` instructions** + `bi $r79`, fences, calls `0x3FEC0` (restoring `r0..r75`), restores `r76..r79` from `LS[0x3FE80..0x3FEB0]`. If `r78 != 0`, branches indirectly to `r78` (context redirect); otherwise restores `r78` from `LS[0x1530]` and executes `irete` (`int_enable = 1; pc = srr0`).
+- **Interrupt Handler Body (`0x22F0`–`0x2348`):**
+  - Reads `SPU_RdEventStat`, writes `SPU_WrEventAck`, reads `MFC_RdListStallStat`, processes completed DMA-list stage transitions (advancing the 3-slot `Load -> Run -> Save` pipeline at `LS[0x12A0..0x13E0]`), writes `MFC_WrListStallAck`, and returns to `0x0A90`.
+- **Job Claim, Barriers, Execution, & Retirement (`0x2460`–`0x34B8`):**
+  - `0x2460`: Next job-list row claim (atomic `GETLLAR`/`PUTLLC` on WWS job-list header `arg` via `0x23BC`/`0x2498`, hooked by `gt5p_car_gate`).
+  - `0x24C0`: Barrier / counter wait entry (blocking DMA read of counter EA in `r62`, hooked by `gt5p_car_gate`).
+  - `0x3080`: Slot claim for `type == 1` job descriptor (`LS[0x1420]` low 16 bits `== 1`, `desc_ea` in `LS[0x1424]`). Advances 3-slot ring (`0..2`) in `LS[0x12C0]`/`0x12D0`, initializes slot metadata at `LS[0xDF0 + 64*slot]`, `LS[0xEB0 + 256*slot]`, `LS[0x11B0 + 32*slot]`, issues DMA GET into `LS[0xC00]`, calls `0x2854` to arm DMA list.
+  - `0x31B0`: Job body launch. Moves prefetched slot `LS[0x12D0]` -> `LS[0x12E0]`, clears `LS[0x12D0] = -1`, sets `LS[0x12B0] = 1` (running), reads code/entry pointer, enables interrupts (`int_enable = 1`), calls job body with `r0 = 0x3280` (return address) and job context `r3 = 0x1330`.
+  - `0x3298`: Job body return. Moves `LS[0x12E0]` -> `LS[0x12F0]` / `0x1300`, clears `LS[0x12E0] = -1`, `LS[0x12B0] = 0`, starts output DMA PUTs.
+  - `0x342C` / `0x34B8` / `0x3820`: Job retirement & atomic dependency-counter decrement (`GETLLAR`/`PUTLLC` on `dep_ea`), waking dependent workloads via `spurs_ready_line_written` when count hits 0.
+
+---
+
+### 11.3 Tier A Blueprint — Native Interrupt Wrapper at `wwsjob 0x0A2C` (Low Risk, Ship First!)
+
+**Goal:** Eliminate **100%** of the `0x0A2C`–`0x0AAC` SMC generation, `spu_smc_microstep()`, `smc_run_at()`, 152 LS byte-swaps, `setjmp`/`longjmp`, `spu_irq_regs_maybe_restore()`, and `spu_indirect_branch` round-trips — while keeping `0x22F0` (the real lifted C interrupt handler) completely untouched and 100% bit-exact!
+
+1. **Where to hook:** Inside `spu_drain.c:spu_drain_call_impl()` (and `spu_context.h` / `spu_take_interrupt()`), whenever `ctx->int_enable && (ctx->event_status & ctx->event_mask)` fires AND `spu_irq_is_wws_handler(ctx, 0xA2C)` is true (cache a 1-bit `ctx->wws_irq_verified` flag on `spu_context` when `wwsjob` boots instead of comparing 13 BE words on every single IRQ!).
+2. **Exact C implementation (`spu_wws_irq_native(spu_context* ctx)`):**
+   - Check switch `SPU_WWS_IRQ_NATIVE` (default `1`, `0` = legacy `0x0A2C` SMC + `setjmp`/`longjmp`, `3` = `GT5P_AB`).
+   - Save `ctx->srr0 = ctx->pc`, `ctx->int_enable = 0`.
+   - Save `u128 saved_gpr[80]` on the host C stack (`memcpy(saved_gpr, ctx->gpr, 80 * sizeof(u128))` — **1,280 bytes = 20 AVX2 moves**, ~15 cycles; note `0x0A2C` only saves `r0..r79` because `r80..r127` are callee-saved in the SPU ABI, so `0x22F0` preserves `r80..r127` itself!).
+   - Mirror `0x0A2C`'s exact side effects needed by `0x22F0`:
+     - Write `LS[0x3FEA0]` = `0` (the optional redirect slot checked at `0x0AAC`).
+     - Subtract `2032` from `ctx->gpr[1]` (red zone / interrupt stack frame).
+     - Set `ctx->gpr[0] = spu_link(0xA90)` (return PC of `0x22F0`).
+   - Call `gt5p_wwsjob_spu_func_000022F0(ctx)` and drain **only** until `ctx->pc == 0xA90` (with `ctx->int_enable == 0`, so NO nested interrupts and NO `setjmp`/`longjmp`!).
+   - Check `uint32_t redir = spu_ls_read128(ctx, 0x3FEA0)._u32[0];` (almost always 0; if non-zero, restore `saved_gpr` except `r78 = redir`, leave `int_enable = 0`, set `ctx->pc = redir`, and dispatch normally).
+   - Otherwise (common path, 99.99%): `memcpy(ctx->gpr, saved_gpr, 80 * sizeof(u128))`, set `ctx->int_enable = 1`, restore `ctx->pc = ctx->srr0`, and **return directly to the interrupted loop**!
+3. **Safety check before enabling:** Verify via one grep/disassembly pass over `0x22F0` and its callees that NOTHING inside `0x22F0` reads `LS[0x3F9C0..0x3FE70]` (the saved GPR area) or `LS[0x3FE80..0x3FEB0]` other than writing `LS[0x3FEA0]` (and check if `0x22F0` touches `LS[0x1530]`). If `LS[0x1530]` is ever read, write `saved_gpr[78]` to `LS[0x1530]` too (1 store).
+4. **Expected Gain (HYPOTHESIS):** **~5–8 Mcycles/frame** (~2.5–3.5% total CPU, directly on SPU lanes!), eliminating ~860 `setjmp`/`longjmp`, 1,720 `spu_smc_microstep` calls, 1,720 304-byte `memcmp`s, and ~130,000 byte-swapped LS memory accesses per frame.
+5. **Offline Verification:** Extend `scripts/test/w6_replay.py` (which already replays 10 real W6 fixtures with 31 `wwsjob` IRQs!) to compare every external MFC GET/PUT/atomic and final `gpr[0..127]` + `ls[0..0x3F9BF]` with `SPU_WWS_IRQ_NATIVE=0` vs. `1` (**0 mismatches required**).
+
+---
+
+### 11.4 Tier B Blueprint — Native Synchronous WWS Job Manager (Major Architectural Payoff!)
+
+**Core Insight:** `wwsjob`'s entire 12 KB policy module, 3-slot ring (`0..2`), DMA-list stall-and-notify interrupts, and fragile `SPU_SN_DEFER=4` hack exist **solely** to overlap asynchronous PS3 MFC DMA with SPU execution. Because **every MFC DMA on PC is a synchronous `memcpy()`**, replacing `wwsjob`'s outer loop with a native C policy module eliminates **both** `wwsjob` AND all ~860 interrupts/frame AND ~30–40% of SPU channel/atomic overhead!
+
+1. **Entry & Dispatch Integration (`rtclean/libs/spurs/cellSpurs.c:2174, 3398` or `src/gt5p_native_wwsjob.c`):**
+   - Switch: `GT5P_NATIVE_WWSJOB=1` (default once proven), `0` = lifted `wwsjob`, `3` = `GT5P_AB` (can even switch cleanly at policy-module boundary!).
+   - Register a native policy-module entry callback keyed by `wwsjob`'s fingerprint (`wws_job_pm_size == 12032`), invoked from `spu_run_policy_module()` instead of `gt5p_wwsjob_spu_func_00000A00`.
+2. **Exact Guest Data Structures to Mirror (already partially documented in `cellSpurs.c:2044, 2996` and `gt5p_chainrec.cpp`):**
+   - **WWS Workload Header (`arg`, 128-byte aligned EA):**
+     - `+0x30`: job list pointer array / active list pointer.
+     - `+0x40 + 16 * spu_num`: per-SPU sync/in-flight status slot (already read by `wws_lane_inflight()` in `cellSpurs.c:2076`!).
+     - Shared atomic claim index (`WwsJob_AllocateJob`): claim via host `InterlockedCompareExchange` on big-endian 32-bit word in `vm_base + ea` (eliminating `GETLLAR`/`PUTLLC` coherency lockline traffic for job claiming!).
+   - **Job List Commands (verified in `wwsjob` `0x2460`–`0x31B0`):**
+     - `type == 1` (`(w0 & 0xFFFF) == 1`): Job descriptor (`desc_ea` in word 1).
+     - Barrier / Wait-on-Counter (`0x24C0`): poll counter EA (using host atomic load + `gt5p_car_gate` hook; yield cleanly if waiting, zero DMA!).
+     - Jump / Call / Return / End-of-List commands: advance list cursor directly in C; on End-of-List, update per-SPU sync slot and return `CELL_OK` to SPURS kernel (`SPURS_PM_EXIT_TO_KERNEL_LS`).
+   - **Single-Job Execution Cycle (Synchronous, Zero Interrupts!):**
+     1. **Car gate / hooks:** Call `gt5p_car_gate` claim/begin/end hooks directly in C (same semantics, zero SPU register marshaling!).
+     2. **Code staging:** Read job code EA & size from descriptor. If `(code_ea, code_size)` differs from `ctx->ls_cached_code_ea`, `memcpy(ctx->ls + code_lsa, vm_base + code_ea, code_size)` and resolve `spu_fn entry_fn = spu_lookup_fast(entry_pc, image_id)` once (eliminating redundant code copies when consecutive jobs share the same body — e.g., 40 consecutive W4 car jobs or W6 scene jobs!).
+     3. **Input / InOut DMA staging:** Walk descriptor's `dma1`/`dma2` lists in C and `memcpy` directly from `vm_base + ea` to `ctx->ls + lsa` (skipping `spu_wrch(MFC_*)` channel state machine and `mfc_do_transfer` per-DMA guards!).
+     4. **Job Context & ABI Setup (`LS[0x1330]` + registers):** Populate the exact WWS job context struct at `LS[0x1330]` (`userData`, scratch/output buffer pointers, `spuNum`, `dmaTag`), set `r1` (stack), `r3 = 0x1330`, `r126` (PIC base if required), `r0 = SPU_JOB_RETURN_LS`, `ctx->int_enable = 0`.
+     5. **Direct Call:** Invoke `entry_fn(ctx)` + `spu_drain_call(ctx, SPU_JOB_RETURN_LS)`.
+     6. **Output / InOut DMA writeback:** `memcpy` output buffers from `ctx->ls + lsa` back to `vm_base + ea`; call `gcm_note_spu_put()` only if EA falls in RSX range.
+     7. **Dependency Decrement (`0x342C`/`0x3820`):** If the job descriptor specifies a dependency counter EA (or list of counters), perform atomic big-endian decrement on `vm_base + dep_ea` (respecting SPU coherency reservations if any other lane holds a reservation on that 128-byte line, or via `spu_coh_atomic_dec32()`); if it hits 0, notify SPURS ready lines!
+3. **Key Risks & Exact Mitigations:**
+   - **Risk 1: Job bodies calling back into `wwsjob` helper functions in LS (`0x0A00`–`0x3900`).**
+     - *Mitigation:* Still copy the 12,032-byte `wwsjob` image into `LS[0x0A00..0x3900]` once at policy-module start so any job body that reads a constant or calls a utility helper inside `0x0A00..0x3900` (e.g., `wwsJobGetScratch` or atomic helper `0x3820`) still finds valid bytes/functions! First step of implementation: check `spu_ibhist` / `xref` for which `wwsjob` addresses are ever called by job bodies (not just `wwsjob` itself).
+   - **Risk 2: Job bodies that depend on `wwsjob` memory layout (`LS[0x12A0..0x1620]`) or `SPURS` workload preemption (`cellSpursModulePoll`).**
+     - *Mitigation:* Keep `LS[0x1330]` (job context) and `LS[0x12E0]` (active slot) populated identically; poll `cellSpursModulePoll` between jobs just like `wwsjob` does.
+   - **Risk 3: Reservation/coherency interaction with PPU or other lifted SPU jobs.**
+     - *Mitigation:* Use `spu_coherency.c` atomic helpers for any shared `dep_ea` or `jobIndex` cache line that another non-native SPU job could `GETLLAR` — or once all WWS lanes use Tier B, claim index + dep counters only need standard host atomics + `spu_coh_invalidate_line()`!
+4. **Expected Gain (HYPOTHESIS):**
+   - Eliminates **100% of `wwsjob` lifted code (15–22 Mcyc/f)** + **~95% of SPU interrupts (~6–8 Mcyc/f)** + **~25–35% of SPU runtime MFC/atomic/channel overhead (~10–15 Mcyc/f)**.
+   - **Total estimated saving:** **~25–40 Mcycles/frame (~11–18% of total CPU on `01.04` Monza)**, translating to **~+10–16% FPS** when CPU-bound on 8–12 threads — on **both `01.04` and `02.11`**!
+5. **Staged Implementation & Falsification Plan:**
+   - **Stage 1 (1–2 days):** Ship **Tier A** (`SPU_WWS_IRQ_NATIVE=1`). Validate bit-exactness on `w6_replay.py` (10/10 fixtures, 0 mismatches), then measure on Monza via `GT5P_AB=8f` with `SPU_WWS_IRQ_NATIVE=3`. Falsified if `<1.5%` cycle reduction.
+   - **Stage 2 (3–5 days):** Implement **Tier B** (`GT5P_NATIVE_WWSJOB=1`) with an offline shadow-diff harness (capture a full workload run of W4, W5, W6, and W0/W1; verify identical job-execution order, identical output DMA bytes, and identical dependency-counter transitions against lifted `wwsjob`).
+   - **Stage 3 (1 day):** Enable `GT5P_NATIVE_WWSJOB=1` in live game (`01.04` and `02.11`), test Monza + Eiger rain + Arcade car list (verifying zero `SPU_SN_DEFER` hangs!), and A/B measure via `GT5P_AB=8f`. Falsified if `<8%` total CPU cycle reduction.
