@@ -58,3 +58,30 @@ Look around with the right stick, a mouse that works in every menu, smoke that s
 | Rear mirror | `GT5P_MIRROR_DETAIL=100` |
 | Slow drivers | `GT5P_DISC_PAIRS=0`, `RSX_PSO_PROBE=0` |
 | Upscaler modes, learned pipelines | `RSX_MODES_SHARE=0`, `GT5P_DISC_SETUPS=0`, `RSX_PSO_RECIPE_PLAY_DAYS=0` |
+
+## Download
+
+`project-tourline-5-v0.8.5-windows-x64.zip`: 178,256,367 bytes, no game data.
+SHA-256 `cdc0465c4170a900fe0e18e0c2b27dca02e4351574c3ed552e53ed8fbd96410e`
+
+## Checks
+
+- Built from the tag `v0.8.5` (`a6b53b6e`) with fresh profiles for both engines.
+- Release gate: passed. Replay pictures identical over 60 and 600 frames.
+- Races, three runs each, alternating with 0.8.4 on an i5-12400F and RTX 4060, capped at 60, ray tracing off (average):
+
+| Scene | 0.8.5 | 0.8.4 |
+| --- | ---: | ---: |
+| 01.04 crowded Monza | 59.6 FPS | 59.6 FPS |
+| 01.04 solo time trial | 60.0 FPS | 59.9 FPS |
+| 02.11 crowded Monza | 58.9 FPS | 56.1 FPS |
+
+- With the cap there is little left to gain on this PC, and one slow run of 0.8.4 makes up most of the difference on 02.11. The gain shows where the processor is the limit. Test builds of 01.04 at crowded Monza without the cap: 71.3 to 76.6 FPS with all 12 threads, and about 5% more with 8 threads from another set of changes.
+- The 02.11 car list on test builds: opened 15 times, no graphics error.
+- Look around was tried with a simulated stick, not with a real controller.
+- Windows Defender on our PC: no threats found.
+- VirusTotal:
+  - The ZIP, `gt5.exe` and `gt5_211.exe`: 1 engine each, of 65 to 68 (`Webroot=W32.Malware.gen`, the same label as in 0.8.4).
+  - `tourline5.exe`: 1 of 69 (`Microsoft=Trojan:Win32/Wacatac.B!ml`, as in 0.8.4). Windows may warn about the launcher.
+  - All DLLs in the ZIP: no detections.
+  - We believe these are false positives.
