@@ -1380,11 +1380,11 @@ extern "C" void gt5p_mouse_poll(void* game_hwnd, int in_race, int page_up)
             s_p.mouse = had;
             s_p.rc = top;
         }
-    } else if (!rc_active(s_p.rc)) {
+    } else if (!rc_usable(s_p.rc)) {   /* usable: the title hides its arrow under a slider's popup */
         uint32_t found = 0;
         unsigned g;
         for (uint32_t a : s_scan.get(&g))
-            if (rc_active(a)) { found = a; break; }
+            if (rc_usable(a)) { found = a; break; }
         if (s_p.freed && s_p.freed != found) give_back(false);
         s_p.rc = found;
         if (!found && (inside || s_p.mouse)) s_scan.request(now, 1000);

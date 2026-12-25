@@ -1,5 +1,11 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-25, `feature/0.8.5`: look around with the right stick (`GT5P_FREE_LOOK`, 0), after gt5-recomp's "Free look" (MIT).** In the chase view the camera swings around the car; from the bumper, cockpit and bonnet the driver's head turns.
+
+- **How:** `GTCamera::CameraOnboard`'s update (vtable slot 29) copies the chosen view's state to `+0x10` and `+0x36F0`; the race is drawn from the copies, and those are turned after the update. Addresses `free_look_*` for both versions, checked against guest memory first. `1` all around (the game sees the right stick at rest in a race, because it accelerates and brakes with it by default), `2` left and right only.
+- **Tried:** one race per version with `GT5P_FREE_LOOK_TEST=40` (turns by itself), four views each (kinds 0, 1, 5 and 3): pictures right all the way round. From the cockpit straight back shows the headrest, as the seat is there.
+- **Offline:** `scripts/test/free_look.py`.
+
 **2026-12-25, `feature/0.8.5`: dust and smoke over cars and the cockpit: only with DLSS or FSR below native resolution. The game read an empty depth buffer. Fixed (`RSX_DEPTH_COPY_OWN`, 1).**
 
 - **Report:** 02.11, 4K, DLSS Quality, ray tracing on, Toscana, cockpit view: dust over the window pillar.
