@@ -14,8 +14,9 @@
  * is slower than 3 pictures, such as GT5P_RT_SAVE, needs the first form.
  *
  * Settings that follow g_ps3_ab: GT5P_RT_SAVE=3,
- * SPU_COH_ACK_STRIPES=3, GT5P_SPU_PM_CHAIN=3, GT5P_SPU_MERGE=3, GT5P_MIRROR_DETAIL=40,3.
+ * SPU_COH_ACK_STRIPES=3, GT5P_SPU_PM_CHAIN=3, GT5P_SPU_MERGE=3, GT5P_SPU_MERGE_FLAT=3, GT5P_MIRROR_DETAIL=40,3.
  *
+ * GT5P_SPU_MERGE_FLAT: in the programs of TARGETS, joined regions without a loop too (1, default) or the blocks directly (0)
  * GT5P_SPU_MERGE=1 (default) the merged blocks of scripts/spu_w6_merge.py's TARGETS_SWITCHED;  0: one by one, as before
  */
 #include <chrono>
@@ -30,9 +31,11 @@ extern "C" volatile int g_ps3_ab;                   /* spu_coherency.c; -1: no t
 extern "C" int gt5p_patches_in_race(void);          /* gt5p_patches.cpp */
 
 static const int s_merge = [] { const char* e = getenv("GT5P_SPU_MERGE"); return e && *e ? atoi(e) : 1; }();
-extern "C" { volatile int g_gt5p_spu_merge = s_merge != 0; }
+static const int s_flat = [] { const char* e = getenv("GT5P_SPU_MERGE_FLAT"); return e && *e ? atoi(e) : 1; }();
+extern "C" { volatile int g_gt5p_spu_merge = s_merge != 0, g_gt5p_spu_merge_flat = s_flat != 0; }
 
-static void set_state(int v) { g_ps3_ab = v; if (s_merge == 3) g_gt5p_spu_merge = v; }
+static void followers(int v) { if (s_merge == 3) g_gt5p_spu_merge = v; if (s_flat == 3) g_gt5p_spu_merge_flat = v; }
+static void set_state(int v) { g_ps3_ab = v; followers(v); }
 
 static void live_frame(int len, int skip)
 {
@@ -45,7 +48,7 @@ static void live_frame(int len, int skip)
     if (!race && !in) return;
     if (race && !in) { a.restart(); said = t; }
     if (race) { QueryProcessCycleTime(GetCurrentProcess(), &cy); set_state(a.picture(t, (double)cy * 1e-6)); }
-    else { g_ps3_ab = -1; if (s_merge == 3) g_gt5p_spu_merge = 1; }
+    else { g_ps3_ab = -1; followers(1); }
     if (a.time.n && (t - said > 5000 || !race)) {
         said = t;
         fprintf(stderr, "[ab] live: on against off: fps %+.2f%% +- %.2f, cycles %+.2f%% +- %.2f, %d pairs, %d left out for a stutter (off %d, on %d)\n",
@@ -68,7 +71,7 @@ extern "C" void gt5p_ab_frame(void)
     if (len == 0) return;
     if (live) { live_frame(live, skip); return; }
     static double start = -1, t0, c0, m0; static int k = -1, n;
-    if (!gt5p_patches_in_race()) { start = -1; k = -1; g_ps3_ab = -1; if (s_merge == 3) g_gt5p_spu_merge = 1; return; }
+    if (!gt5p_patches_in_race()) { start = -1; k = -1; g_ps3_ab = -1; followers(1); return; }
     const double t = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
     if (start < 0) { start = t; k = -1; }
     auto cost = [&](double& ms, double& mc) {
@@ -84,7 +87,7 @@ extern "C" void gt5p_ab_frame(void)
             fprintf(stderr, "[ab] k=%d s=%d fps=%.2f mcyc=%.2f ms=%.2f n=%d\n", k, g_ps3_ab, p / (t - t0), (m - m0) / p, (c - c0) / p, p);
         }
         k = now; n = 0; g_ps3_ab = (k & 1) ^ inv;
-        if (s_merge == 3) g_gt5p_spu_merge = g_ps3_ab;
+        followers(g_ps3_ab);
     }
     if (t - start - k * len < 0.4) return;
     if (!n++) { t0 = t; cost(c0, m0); }

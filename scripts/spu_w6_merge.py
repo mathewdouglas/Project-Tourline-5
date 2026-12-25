@@ -428,7 +428,9 @@ def merge_file(path: Path, mode: str, max_blocks: int = 16, max_indeg: int = 4, 
     out = [f"{MARK}\n"] + list(header) + [PROMO_PREAMBLE + "\n"]
     if switched:
         out.append("extern volatile int g_gt5p_spu_merge;   /* gt5p_ab.cpp */\n")
-    region_of = {}
+    else:
+        out.append("extern volatile int g_gt5p_spu_merge_flat;   /* gt5p_ab.cpp */\n")
+    region_of, flat = {}, set()
     merged_count = 0
     promo_count = 0
     avx2_count = 0
@@ -452,7 +454,6 @@ def merge_file(path: Path, mode: str, max_blocks: int = 16, max_indeg: int = 4, 
         has_self = any(tail_re.search(l) and tail_re.search(l).group(1).upper() == root_a for l in body_map[root_a])
         if len(members) == 1 and not has_self:
             continue
-        merged_count += 1
         mset = set(members)
         reg_name = f"gt5p_{img}_w6reg_{members[0]}"
         for m in members:
@@ -508,6 +509,14 @@ def merge_file(path: Path, mode: str, max_blocks: int = 16, max_indeg: int = 4, 
                     if promoted_avx is not None:
                         avx2_count += 1
 
+        if promoted_sse is None:      # no loop with its registers in locals: joining gains nothing here, and every
+            if switched:              # way in costs a jump table
+                for m in members:
+                    del region_of[m]
+                continue
+            flat.update(members)      # as before with GT5P_SPU_MERGE_FLAT=1
+        merged_count += 1
+
         if promoted_avx is not None:
             decls_a, body_a, _, _ = promoted_avx
             out.append("#if defined(SPU_LS_NO_PROBES) && defined(__SSE4_1__) && defined(W6_HAVE_AVX2)\n")
@@ -545,6 +554,11 @@ def merge_file(path: Path, mode: str, max_blocks: int = 16, max_indeg: int = 4, 
                        f"        if (__builtin_expect(g_gt5p_spu_merge, 1)) {{ ctx->pc = 0x{addr}u; __attribute__((musttail)) return {region_of[addr]}(ctx); }}\n")
             out.extend(body)
             out.append("}\n")
+        elif addr in flat:
+            out.append(f"void {full_name}(spu_context* ctx) {{\n"
+                       f"        if (__builtin_expect(g_gt5p_spu_merge_flat, 0)) {{ ctx->pc = 0x{addr}u; __attribute__((musttail)) return {region_of[addr]}(ctx); }}\n")
+            out.extend(body)
+            out.append("}\n")
         elif addr in region_of:
             out.append(f"void {full_name}(spu_context* ctx) {{ ctx->pc = 0x{addr}u; __attribute__((musttail)) return {region_of[addr]}(ctx); }}\n")
         else:
@@ -555,7 +569,7 @@ def merge_file(path: Path, mode: str, max_blocks: int = 16, max_indeg: int = 4, 
     out.extend(footer)
     path.write_text("".join(out), encoding="utf-8", newline="")
     print(f"{img}: merged {len(region_of)}/{len(funcs)} blocks into {merged_count} regions "
-          f"(promo={promo_count}, avx2={avx2_count}, {goto_edges}/{total_tail_edges} tail edges -> goto)")
+          f"({len(flat)} blocks in regions without a loop, promo={promo_count}, avx2={avx2_count}, {goto_edges}/{total_tail_edges} tail edges -> goto)")
 
 
 def main():
