@@ -208,6 +208,11 @@ def main():
                 src.write_bytes(clean.encode("utf-8"))
                 print(f"  {image}: restored")
             continue
+        if "/* spu_w6_merge */" in raw:   # a later step; it moved the lines this one put in
+            ok = MARK in raw
+            print(f"  {image}: {'patched, and merged since' if ok else 'NOT patched, and merged since'}")
+            bad += not ok
+            continue
         new, report = patch_image(image, want[image], raw)
         for r in report:
             print(f"  {image} {r}")

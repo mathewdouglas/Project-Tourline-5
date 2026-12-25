@@ -49,6 +49,9 @@ TARGETS_SWITCHED = (
     # 01.04
     "b0177D900", "b01697100", "b01968CC0", "b01764200", "b01769000", "b01783080", "b016AD700",
     "b01673D80", "b01765480", "b016E1B00", "b01711A80",
+    # 02.11: the programs with the same blocks (three more than above: 01.04 has those in TARGETS)
+    "b015E4480", "b014FBC00", "b015C3980", "b015C8780", "b015E9D80", "b01512080", "b014D6D00", "b015C4C00",
+    "b01547B80", "b0156EB80", "b01538880", "b014BD280", "b014DD280",
     # Shared (01.04 & 02.11)
     "jD58063CD", "jEB79FDFC", "jF523F26F", "j5DA19516",
 )
