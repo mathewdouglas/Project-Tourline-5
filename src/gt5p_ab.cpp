@@ -14,9 +14,8 @@
  * is slower than 3 pictures, such as GT5P_RT_SAVE, needs the first form.
  *
  * Settings that follow g_ps3_ab: GT5P_RT_SAVE=3,
- * SPU_COH_ACK_STRIPES=3, GT5P_SPU_PM_CHAIN=3, GT5P_SPU_MERGE=3, GT5P_SPU_MERGE_FLAT=3, GT5P_MIRROR_DETAIL=40,3.
+ * SPU_COH_ACK_STRIPES=3, GT5P_SPU_PM_CHAIN=3, GT5P_SPU_MERGE=3, GT5P_MIRROR_DETAIL=40,3.
  *
- * GT5P_SPU_MERGE_FLAT: in the programs of TARGETS, joined regions without a loop too (1, default) or the blocks directly (0)
  * GT5P_SPU_MERGE=1 (default) the merged blocks of scripts/spu_w6_merge.py's TARGETS_SWITCHED;  0: one by one, as before
  */
 #include <chrono>
@@ -31,10 +30,9 @@ extern "C" volatile int g_ps3_ab;                   /* spu_coherency.c; -1: no t
 extern "C" int gt5p_patches_in_race(void);          /* gt5p_patches.cpp */
 
 static const int s_merge = [] { const char* e = getenv("GT5P_SPU_MERGE"); return e && *e ? atoi(e) : 1; }();
-static const int s_flat = [] { const char* e = getenv("GT5P_SPU_MERGE_FLAT"); return e && *e ? atoi(e) : 1; }();
-extern "C" { volatile int g_gt5p_spu_merge = s_merge != 0, g_gt5p_spu_merge_flat = s_flat != 0; }
+extern "C" { volatile int g_gt5p_spu_merge = s_merge != 0; }
 
-static void followers(int v) { if (s_merge == 3) g_gt5p_spu_merge = v; if (s_flat == 3) g_gt5p_spu_merge_flat = v; }
+static void followers(int v) { if (s_merge == 3) g_gt5p_spu_merge = v; }
 static void set_state(int v) { g_ps3_ab = v; followers(v); }
 
 static void live_frame(int len, int skip)

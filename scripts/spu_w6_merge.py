@@ -42,16 +42,13 @@ TARGETS = (
 )
 # Later additions. These keep the unmerged blocks next to the merged ones, and GT5P_SPU_MERGE chooses (1; 0 as
 # before; 3 follows a GT5P_AB test). Tested by scripts/test/spu_merge_fuzz.py.
+# Joining is no gain by itself. Measured by profiles (Mcycles a frame, joined and not): these are cheaper,
+# b0177D900 2.2 and 3.0, b01769000 0.7 and 1.3, b01783080 0.8 and 1.0. The sound programs and b01764200 cost up to
+# three times as much (jD58063CD 14.5 and 5.3), the other tried ones about the same.
 TARGETS_SWITCHED = (
-    # 01.04
-    "b0177D900", "b01697100", "b01968CC0", "b01764200", "b01769000", "b01783080", "b016AD700",
-    "b01673D80", "b01765480", "b016E1B00", "b01711A80",
-    # 02.11: the programs with the same blocks (three more than above: 01.04 has those in TARGETS)
-    "b015E4480", "b014FBC00", "b015C3980", "b015C8780", "b015E9D80", "b01512080", "b014D6D00", "b015C4C00",
-    "b01547B80", "b0156EB80", "b01538880", "b014BD280", "b014DD280",
-    # Joined since before this list: jFE031AF6 (both versions, sound), j18DE3719 (02.11)
-    "jFE031AF6", "j18DE3719",
-    # Not the other sound programs: jD58063CD took 14.5 instead of 5.3 Mcycles a frame joined, jEB79FDFC 1.6 instead of 1.0
+    "b0177D900", "b01769000", "b01783080",     # 01.04
+    "b015E4480", "b015C8780", "b015E9D80",     # 02.11: the same programs
+    "j18DE3719",                               # 02.11, joined since an earlier version
 )
 MARK = "/* spu_w6_merge */"
 FN_RE = re.compile(r"^void (gt5p_([A-Za-z0-9_]+)_spu_func_([0-9A-Fa-f]{8}))\(spu_context\* ctx\) \{\s*$")
@@ -426,9 +423,7 @@ def merge_file(path: Path, mode: str, max_blocks: int = 16, max_indeg: int = 4, 
     out = [f"{MARK}\n"] + list(header) + [PROMO_PREAMBLE + "\n"]
     if switched:
         out.append("extern volatile int g_gt5p_spu_merge;   /* gt5p_ab.cpp */\n")
-    else:
-        out.append("extern volatile int g_gt5p_spu_merge_flat;   /* gt5p_ab.cpp */\n")
-    region_of, flat = {}, set()
+    region_of = {}
     merged_count = 0
     promo_count = 0
     avx2_count = 0
@@ -507,8 +502,6 @@ def merge_file(path: Path, mode: str, max_blocks: int = 16, max_indeg: int = 4, 
                     if promoted_avx is not None:
                         avx2_count += 1
 
-        if promoted_sse is None and not switched:   # no loop with its registers in locals: GT5P_SPU_MERGE_FLAT
-            flat.update(members)
         merged_count += 1
 
         if promoted_avx is not None:
@@ -548,11 +541,6 @@ def merge_file(path: Path, mode: str, max_blocks: int = 16, max_indeg: int = 4, 
                        f"        if (__builtin_expect(g_gt5p_spu_merge, 1)) {{ ctx->pc = 0x{addr}u; __attribute__((musttail)) return {region_of[addr]}(ctx); }}\n")
             out.extend(body)
             out.append("}\n")
-        elif addr in flat:
-            out.append(f"void {full_name}(spu_context* ctx) {{\n"
-                       f"        if (__builtin_expect(g_gt5p_spu_merge_flat, 1)) {{ ctx->pc = 0x{addr}u; __attribute__((musttail)) return {region_of[addr]}(ctx); }}\n")
-            out.extend(body)
-            out.append("}\n")
         elif addr in region_of:
             out.append(f"void {full_name}(spu_context* ctx) {{ ctx->pc = 0x{addr}u; __attribute__((musttail)) return {region_of[addr]}(ctx); }}\n")
         else:
@@ -563,7 +551,7 @@ def merge_file(path: Path, mode: str, max_blocks: int = 16, max_indeg: int = 4, 
     out.extend(footer)
     path.write_text("".join(out), encoding="utf-8", newline="")
     print(f"{img}: merged {len(region_of)}/{len(funcs)} blocks into {merged_count} regions "
-          f"({len(flat)} blocks in regions without a loop, promo={promo_count}, avx2={avx2_count}, {goto_edges}/{total_tail_edges} tail edges -> goto)")
+          f"(promo={promo_count}, avx2={avx2_count}, {goto_edges}/{total_tail_edges} tail edges -> goto)")
 
 
 def main():
