@@ -1,5 +1,20 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-25, `feature/0.8.5-visuals`, for 0.8.6: the job manager's interrupts cost about 18 Mcycles a frame, 8% of the CPU work. A cheaper way back is written (`SPU_IRQ_LJ`), NOT COMPILED OR MEASURED yet.**
+
+- **Counted** (`SPU_IRQSTAT=1 SPU_OPHIST=10`, `b86r`, crowded Monza, car 37, 8 threads, 1080p, runs `oh1`, `oh2`). Both switches slow the handler down themselves (`SPU_IRQSTAT` turns off the fast indirect branches in it), so its cycles are an upper limit.
+
+| | 01.04 | 02.11 |
+| --- | ---: | ---: |
+| Interrupts a frame | about 860 | about 790 |
+| Cycles in the handler, each | 15,800 | 18,300 |
+| Cycles for the way back, each | 5,100 | 5,600 |
+
+- **What they are:** event 0x2, a list transfer that stalls and notifies; two for each job (its commands, then its data lists). The work in the handler is needed.
+- **The way back** is a `longjmp` over the handler's frames. Windows unwinds every frame through the exception tables. `SPU_IRQ_LJ` (1; `0` as before; `3` follows `GT5P_AB`) clears the frame in the jump buffer, which asks for a plain register restore. Test: `scripts/test/irq_longjmp.py`, not run yet.
+- **Other counts, 01.04, a frame:** 1,640 job programs loaded (13.7 MB, 2.6 Mcycles), 480 list transfers (2.5), 24,000 small reads of the scene program (3). Atomics 5 to 8 Mcycles, no single line stands out.
+- **Kernel time, checked and not explained yet:** Windows charges 13 to 18% of the lanes' time to the kernel (51 to 69% of one CPU). It is not the texture write watch: 630 pages a frame are written after a reset, 0.9 us each, and with `RSX_TEX_WRITE_WATCH=0` the lanes still have 51%. It is not page faults either (600 a second; first writes after a reset do not count there). Next: `SPURS_LANE_CYC=1` against the thread totals.
+
 **2026-12-25, `feature/0.8.5-visuals`: two savings in the SPU runtime, measured: `SPU_SMC_RUNS` about +1%, kept; `SPU_LABEL_WAIT` no gain, off.**
 
 | `GT5P_AB=8f`, 01.04 `b86r`, crowded Monza, car 37, 1080p | FPS | Cycles a frame |
@@ -25,6 +40,7 @@
 
 **2026-12-25, `feature/0.8.5-visuals`: the reflection faces are drawn at the game's size outside races, with and without ray tracing (`RSX_REFLECTION_MENUS=1`: at the chosen size, as before). The cause of the lost graphics card in the 02.11 car list is still open.**
 
+- **Again on `b86r` (`9ea3738`), the same evening: 0 of 6 lost.** Empty shader folder, ray tracing, 1440p: two with 2x forced, one with the default. No ray tracing, 1080p, 8 threads, 2x forced, scrolled to car 37 and into the race: three. Cause NOT found; the game's size in menus stays as the way round it.
 - **Tried to bring it back** (`gt5_211_b86p`, 1440p, DLSS Quality, ray tracing, 2x forced, warm shaders): 0 of 6 runs lost, three of them with `RSX_RT_RETIRE_FRAMES=0`. In 0.8.4 it was most runs. What differs is not known. A run with an empty shader folder is due: the earlier runs that were lost needed the interpreter shaders.
 
 **2026-12-25, `feature/0.8.5-visuals`: with a field of modern cars 01.04 is as heavy as 02.11 looked; most of 02.11's extra cost is the cars. This branch is about 10% faster than 0.8.4 there (one run each). And: the 02.11 car list can lose the graphics card WITHOUT ray tracing too.**
