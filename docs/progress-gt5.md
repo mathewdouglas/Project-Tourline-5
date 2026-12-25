@@ -1,6 +1,6 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
-**2026-12-26, v0.8.5 built from `a6b53b6e`; release gate passed; scan accepted.** 178,256,367 bytes, SHA-256 `cdc0465c4170a900fe0e18e0c2b27dca02e4351574c3ed552e53ed8fbd96410e`.
+**2026-12-26, v0.8.5 published. Built from `a6b53b6e`; release gate passed; scan accepted; GitHub's SHA-256 of the ZIP equals the built one.** 178,256,367 bytes, SHA-256 `cdc0465c4170a900fe0e18e0c2b27dca02e4351574c3ed552e53ed8fbd96410e`.
 
 - **Gate against 0.8.4** (3 runs a side, capped at 60): `monza_104` 59.57 and 59.63 FPS, `solo_tt_104` 59.95 and 59.94, `monza_211` 58.93 and 56.08. One 0.8.4 run at 50.5 makes up most of the last difference; the other pairs differ by under 1 FPS. The walker waits less for car geometry (`ws` 1.01 ms, 1.78 before, on 01.04) and works longer itself (8.95, 8.50).
 - **First try from `b6c997dd` stopped in the lift:** `src/gen/ppu_hle_nids.cpp` lacked the free look's two pad functions. New `cellPad_*` or other `cell*` functions in the runtime need that file made again (`tools/gen_hle_nids.py --all`). `release.py` could check it before the lift: it costs 6 minutes each time.
