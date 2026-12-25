@@ -85,6 +85,7 @@ void rsx_d3d12_backend_disc_end(void);
 int rsx_d3d12_backend_race_active(void);
 long rsx_d3d12_backend_race_gen(void);
 int rsx_d3d12_backend_slow_pipelines(void);
+void rsx_d3d12_backend_pipeline_probe(void);
 void rsx_d3d12_backend_race_predict_pair(uint64_t vs_shc, uint64_t ps_plain, uint64_t ps_mv, int is_track, uint32_t kind);
 typedef void (*cellfs_open_hook_fn)(const char* guest_path, const char* host_path, uint64_t vol_off, uint64_t vol_len);
 void cellfs_set_open_hook(cellfs_open_hook_fn fn);
@@ -1038,8 +1039,8 @@ extern "C" void gt5p_disc_shaders_run(void)
     gt5p_race_pipelines_init();
 }
 
-/* ---- Per-race pipeline prediction (GT5P_RACE_PIPELINES: 0 off, 1 on; unset: on when an earlier race
- * showed that this PC's driver is slow to build pipelines, #120) ----
+/* ---- Per-race pipeline prediction (GT5P_RACE_PIPELINES: 0 off, 1 on; unset: on when the check at the
+ * first start (RSX_PSO_PROBE) or a race showed that this PC's driver is slow to build pipelines, #120) ----
  * Maps disc program identities (vp_hash, fp_structure) to the current renderer's
  * compiled shader cache keys (<shader cache>/disc-keys*-v1.bin), then watches
  * cellFsOpen during race loading for MDL3 (car/wheel) and PACB (track) files,
@@ -1429,6 +1430,7 @@ void init_catalog_suffix(char* update, size_t update_cap)
 
 static void gt5p_race_pipelines_init()
 {
+    if (!getenv("GT5P_RACE_PIPELINES") && !getenv("RSX_RACE_PREDICT")) rsx_d3d12_backend_pipeline_probe();
     if (!race_pipelines_on() || s_race_pred) return;
     if (!rsx_d3d12_backend_disc_begin(0)) return;
     char update[1024] = {};

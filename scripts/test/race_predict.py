@@ -32,7 +32,7 @@ static const char* s_dir; static char s_gpu_stamp[400] = "vendor=1002 one";
 static const char* shader_cache_dir(void) { return s_dir; }
 static void pso_pred_print(const char* why) { (void)why; }
 ''' + part('static volatile LONG s_pso_race_active;', '/* RSX_PSO_TIMING') \
-    + part('#define PSO_PRED_Q_MAX', 'static int pso_pred_on(void)').replace('#define PSO_PRED_TAB   16384', '#define PSO_PRED_TAB 16') \
+    + (part('#define PSO_PRED_Q_MAX', '/* RSX_PSO_PROBE (1;') + part('/* The port decides', 'static int pso_pred_on(void)')).replace('#define PSO_PRED_TAB   16384', '#define PSO_PRED_TAB 16') \
     + part('typedef struct {\n    u8 blend, src, dst', 'static int pso_pred_yield_or_abort') \
     + part('/* The first level with work', 'static DWORD WINAPI pso_pred_worker') + r'''
 static void race(int n, LONG64 us) { for (int i = 0; i < n; i++) drv_hist_note(us); }
@@ -50,6 +50,20 @@ int main(int argc, char** argv)
     strcpy(s_gpu_stamp, "vendor=1002 one"); CHECK(rsx_d3d12_backend_slow_pipelines());
     race(150, 7999); pso_speed_save(); CHECK(!rsx_d3d12_backend_slow_pipelines());
     s_dir = "0"; CHECK(!rsx_d3d12_backend_slow_pipelines());
+    /* The first start's check answers until a race has; a card it was not made for has none. */
+    s_dir = argv[1]; char path[600]; FILE* f; LONG h[8]; int probe;
+    CHECK(pso_speed_path(path, sizeof path));
+    f = fopen(path, "w"); fprintf(f, "stamp=vendor=1002 one\nprobe_us=52000\n"); fclose(f);
+    CHECK(rsx_d3d12_backend_slow_pipelines() && !pso_speed_read(h, &probe) && probe == 1);
+    strcpy(s_gpu_stamp, "vendor=10DE two"); CHECK(!rsx_d3d12_backend_slow_pipelines() && !pso_speed_read(h, &probe) && probe == -1);
+    strcpy(s_gpu_stamp, "vendor=1002 one");
+    race(150, 900); pso_speed_save(); CHECK(!rsx_d3d12_backend_slow_pipelines() && pso_speed_read(h, &probe));
+    f = fopen(path, "w"); fprintf(f, "stamp=vendor=1002 one\nprobe_us=1100\n"); fclose(f);
+    CHECK(!rsx_d3d12_backend_slow_pipelines() && !pso_speed_read(h, &probe) && probe == 0);
+    LONG t[5] = { 60000, 900, 50000, 1000, 70000 }; CHECK(pso_probe_middle(t, 5) == 50000 && !pso_probe_middle(t, 0));
+    u8 code[64] = "DXBC"; u32 v = 1; memcpy(code + 28, &v, 4); v = 36; memcpy(code + 32, &v, 4); memcpy(code + 36, "DXIL", 4);
+    v = 0x60; memcpy(code + 44, &v, 4); CHECK(pso_probe_is_ps(code, sizeof code));
+    v = 0x10060; memcpy(code + 44, &v, 4); CHECK(!pso_probe_is_ps(code, sizeof code) && !pso_probe_is_ps(code, 16));
     printf("driver speed: ok\n");
 
     /* The table: every row uses known states, likeliest first; both fallbacks exist. */
