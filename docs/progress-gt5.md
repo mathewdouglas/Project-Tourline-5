@@ -1,5 +1,13 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-25, `feature/0.8.5`: dust and smoke over cars and the cockpit: only with DLSS or FSR below native resolution. The game read an empty depth buffer. Fixed (`RSX_DEPTH_COPY_OWN`, 1).**
+
+- **Report:** 02.11, 4K, DLSS Quality, ray tracing on, Toscana, cockpit view: dust over the window pillar.
+- **How it was found:** the crowded dirt race with the car that raises the most dust (`-Tab 3 -Car 37` on 01.04, a Mustang; AI at the wheel; 10 to 13 s on the race clock), pictures of neighbouring frames. With DLSS Quality dust lies over the bonnet and the dashboard, with ray tracing on and off. Without DLSS never, with ray tracing on or off.
+- **Cause:** with an upscaler the 3D picture is smaller than the window and draws with a depth buffer of its own. The game reads the scene's depth to fade dust out behind nearer things. That read got a copy of the window's shared buffer, which holds nothing in that case. The DLSS pass already took the right buffer; the game's own reads did not.
+- **Fix:** the copy is drawn from the picture's own buffer (`depth_copy_own`). One small pass a frame. Shown inside one race with `RSX_DEPTH_COPY_OWN=3` and `GT5P_AB=6f`: every frame with it on is right, every frame with it off shows the fault.
+- **`RSX_ZETA_IMPORT` (after gt5-recomp's `ld_zeta_import`, MIT) is not the cure here.** GT5 also uses the small picture of the depth as the puffs' depth buffer. Making it one works (all four sizes, in both target formats; `RSX_ZETA_IMPORT_LOG=1` lists them), but with it going on and off in the same race no difference was seen. Off by default.
+
 **2026-12-25, `feature/0.8.5`: the mouse in GT5's menus: the screen's frame rate, sliders, open lists, pages that stay put, hover selects. Seen on 01.04; the same code and checked addresses for 02.11.**
 
 - **Reports:** the arrow moved at about 30 FPS; the Traction Control popup did not take the mouse; the menu before a race opened the item under the arrow but showed another as chosen; Driving Options scrolled away while choosing.

@@ -254,7 +254,7 @@ The source decides, not this table. Port defaults are the `defaults[]` table in
 | `RSX_DISPLAY_LOCK` | 1: the 59.94 Hz clock follows a monitor of about 60 Hz or a multiple (vsync on, no frame generation, no variable refresh); 2 also logs |
 | `RSX_SHADOW_SCALE` | Automatic: shadow maps at 2x with a video memory budget of 5 GB or more. `1`: the game's size |
 | `RSX_PART_TEX` | 1: a texture on units 4 to 15 that is only part of a target gets its own copy with its levels (wet roads); `0` binds the whole target |
-| `RSX_ZETA_IMPORT` | 1: a small picture the game drew becomes the depth buffer that lies in the same memory, so thick smoke stays behind cars |
+| `RSX_DEPTH_COPY_OWN` | 1: with an upscaler the game reads the depth of the smaller 3D picture, so smoke and dust stay behind cars and out of the cockpit; `3` turns it on and off for tests |
 | `RSX_SCENE_COPY` | 1: the game's copy of its 3D picture reads every column (it stretched 1280 of them); `0` only with DLSS or FSR |
 | `RSX_SCREEN_MARGIN` | 1: a scene drawn a little smaller by the game's Screen Size setting counts as the full-size scene |
 | `GT5P_RT_SAVE` | 1: in races with traced shadows and reflections the game draws its own in a simpler form; `3` turns it on and off for tests |
@@ -279,7 +279,7 @@ Do not repeat these without a new reason. Details and numbers are in
 | Area | Off or dropped | Result |
 | --- | --- | --- |
 | Walker, vertices | `RSX_VP_REUSE`, `RSX_VRAW_BATCH`, `RSX_VCB_RANGE`, `RSX_VC_COMPACT`, `RSX_VC_WW`, `RSX_VTXCACHE_WRITE_WATCH`, `GCM_2D_DRAIN_EFFECTS` | No gain, or slower |
-| Shaders | `RSX_SHADER_TIER`, `RSX_SHADER_WORKERS_RACE=auto`, `RSX_PSO_SEED_EARLY` and `_GATE` in a race, `RSX_MV_KEEP_BLEND` | No gain; keep-blend made slow builds worse |
+| Shaders | `RSX_ZETA_IMPORT`, `RSX_SHADER_TIER`, `RSX_SHADER_WORKERS_RACE=auto`, `RSX_PSO_SEED_EARLY` and `_GATE` in a race, `RSX_MV_KEEP_BLEND` | No gain; keep-blend made slow builds worse |
 | Scheduling | `GT5P_W6_REENTER`, `GT5P_WALKER_PRIO`, thread priority changes for `9qstY`, completion wake (`GT5P_CWAKE`), the mirror every second frame, `GT5P_REFLECT_DETAIL` below 100, `RSX_PREP_SPIN`, `RSX_REPLAY_PARTS` | Race clock lost, or no gain shown |
 | Native SPU work | `GT5P_NATIVE_SKIN`, `GT5P_CAR_BATCH`, `GT5P_NATIVE_GEOMETRY`, `GT5P_W4_IX`, live native W6 | Exact offline, no gain in the game or not proven safe |
 | SPU code | `GT5P_SPU_REGPROMO`, `SPU_LS_DIRECT`, `SPU_MFC_FASTCOPY`, `GT5P_SPU_FMA`, `SPU_GATE` | Slower, no gain, or rounding differs |
