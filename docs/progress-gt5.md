@@ -1,5 +1,20 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-25, `feature/0.8.5-visuals`: with a field of modern cars 01.04 is as heavy as 02.11 looked; most of 02.11's extra cost is the cars. This branch is about 10% faster than 0.8.4 there (one run each). And: the 02.11 car list can lose the graphics card WITHOUT ray tracing too.**
+
+- **Why another field:** 01.04's usual Monza test starts a grid of Fiat 500, its lightest cars. `gt5boot -Car 37` gives sports cars on both versions, so both draw the same kind of field.
+
+| Crowded Monza, car 37, 8 threads, 1080p, no ray tracing | FPS | Mcycles a frame |
+| --- | ---: | ---: |
+| 01.04, 0.8.4 as released | 58.5 | 301 |
+| 02.11, 0.8.4 as released | 52.5, 49.0 | 354, 373 |
+| 01.04, this branch (`b86g`) | 64.6 | 259 |
+
+- **This corrects the entry below:** of 02.11's 45% extra about 18% are left with the same kind of cars: sound programs, copies and the graphics driver (18 Mcycles of the first 02.11 run built shaders).
+- **The three SPU changes together** (`SPU_COH_ACK_STRIPES`, `GT5P_SPU_PM_CHAIN`, `GT5P_SPU_MERGE`; `GT5P_AB=8f`, 01.04, car 37): FPS +6.2% ±1.1, cycles -6.7% ±1.1. With the Fiats +4.9% ±0.9.
+- **Lost graphics card, OPEN:** 02.11 `b86g`, `RSX_RT=0`, 1080p, 8 threads, car list with the reflection faces at the automatic 2x: `DXGI_ERROR_DEVICE_HUNG` at frame 2410, driver event 153 twice. One run, not repeated yet. The change on `feature/0.8.5` keeps the faces at 1x only with ray tracing on, so this case is not covered.
+- **Read, not measured:** the sampler tables are fixed banks written once at the start, and every change of the root signature renews all bindings, so neither can overflow or go stale.
+
 **2026-12-25, `feature/0.8.5-visuals`: the released 02.11 needs 45% more CPU per frame than 01.04; the rear mirror's simpler models give 02.11 +4.1%.** Both 0.8.4 engines as released (each with its own fresh PGO profile), crowded Monza, 8 threads, 1080p, no ray tracing, two profiles each:
 
 | | 01.04 | 02.11 |
