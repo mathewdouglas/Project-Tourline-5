@@ -1,5 +1,14 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-25, `feature/0.8.5-visuals`: more SPU programs with their blocks joined (`GT5P_SPU_MERGE`). As first built it costs 2 to 3% FPS; one sound program is the reason. A build without it is being measured.**
+
+- **What:** `spu_w6_merge.py` joins neighbouring blocks into one function, as the scene body has had since an earlier version. 15 more programs got it, each block compared with the original from random states (`spu_merge_fuzz.py`): no difference in any.
+- **Measured (`gt5_b86d`, crowded Monza, 8 threads, no ray tracing, 95% ranges):** mirrored pair -2.2% ±0.9 FPS, +3.7% ±0.8 cycles; `GT5P_AB=8f` -2.8% ±0.6 and +4.1% ±0.5. With nothing switched +0.1% ±0.6.
+- **Where (four profiles, 2 on and 2 off, Mcycles a frame):** `jD58063CD` (sound) 14.5 joined and 5.3 as before; `jEB79FDFC` 1.6 and 1.0. Cheaper: `b0177D900` 2.1 and 2.9, `b01769000`, `b01783080`; the differences of the small ones are within the noise.
+- **Change:** the four sound programs are out again. `jFE031AF6` (sound) and `j18DE3719` (02.11), joined since before, follow `GT5P_SPU_MERGE` too. `GT5P_SPU_MERGE_FLAT=0` runs the regions without a loop of the older programs block by block (2698 of the scene body's 3626 blocks), to see whether joining those was worth it.
+
+**2026-12-25, `feature/0.8.5-visuals`: `RSX_SCENE_PACE` measured on 02.11 too.** 1440p, FSR DLAA, crowded Monza, 4000 pictures (`u5`): pictures more than 4 ms off between the movement in them and the time they are shown 29% without and 3% with; 72.6 and 73.6 FPS. `RSX_SCENE_PACE_EASE` 0.96. As on 01.04 (19% and 1%).
+
 **2026-12-25, `feature/0.8.5-visuals`: `RSX_RT=5` without DXC crashed at the start (call to address 0); found by a training race of the instrumented build, whose folder has no `dxcompiler.dll`.**
 
 - **Cause:** the ray tracing shaders are always compiled with DXC, and `s_dxc_create` is NULL when the two DLLs are missing or `RSX_SHADER_COMPILER=fxc` is set. The second is a documented switch, so players could meet it.
