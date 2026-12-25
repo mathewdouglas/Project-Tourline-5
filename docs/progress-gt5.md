@@ -1,5 +1,22 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-25, `feature/0.8.5`: checks before the 0.8.5 release, on the merged code (`47e76e4`).**
+
+- **Starts:** 3 of 3 on both versions. An earlier 02.11 test build hung at the start (`dispatch MISS`), because that test folder lacked 4 of the 18 captured job images; the release's own inputs have them all. The line `job image(s) registered` says 18 on 02.11 and 14 on 01.04.
+- **Look around with a simulated right stick** (`PAD_STICK`, 01.04): `GT5P_FREE_LOOK=1` turns and tilts, `2` only turns, in every view, while the AI keeps the car on the road. No real controller was used.
+- **Mouse on 02.11:** Driving Options stays put while its slider is dragged both ways, a click beside confirms, the wheel scrolls the page.
+- **Dust on 02.11:** the log shows the depth of the smaller picture being read. The dirt races tried here raised too little dust to judge by eye; the proof is from 01.04.
+- **02.11 stall at the start: gone.** Two starts, with and without the time limit on the clean-up: nothing left to delete, no stall in the log.
+- **`GT5P_DISC_PAIRS`: the 10 to 25% states are back** (undoes the shortening in the entry further down). `0/6`, 60 ms a pipeline, one run each:
+
+  | List | Preparation | Slow pipelines, start to end | First 10 s | Over 25 ms | Over 50 ms |
+  | --- | ---: | ---: | ---: | ---: | ---: |
+  | without | - | 1,505 (another run) | 45.1 FPS | 97 | 3 |
+  | 25% and up (63,571) | 308 s | 527 | 49.3 FPS | 56 | 9 |
+  | 10% and up (90,879) | 390 s | 124 | 52.6 FPS | 45 | 0 |
+
+- **02.11 car list:** 0 of 6 more runs lost the graphics card (`b86r`: three with an empty shader folder at 1440p, DLSS Quality and ray tracing, three without ray tracing at 1080p; 2x forced in all but one). 0 of 15 with the earlier ones. The cause of the loss in 0.8.4 is still not found.
+
 **2026-12-25, `feature/0.8.5-visuals`: two savings in the SPU runtime, measured: `SPU_SMC_RUNS` about +1%, kept; `SPU_LABEL_WAIT` no gain, off.**
 
 | `GT5P_AB=8f`, 01.04 `b86r`, crowded Monza, car 37, 1080p | FPS | Cycles a frame |

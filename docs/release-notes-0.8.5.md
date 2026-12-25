@@ -30,7 +30,7 @@ Look around with the right stick, a mouse that works in every menu, smoke that s
 - **Crowded races,** most of all on processors with 10 or more threads. The checks below have the numbers.
 - **The rear mirror costs less.** It uses simpler models sooner.
 - **Ray tracing leaves out work the picture does not need,** which gives the processor more time.
-- **Graphics cards with a slow driver: smoother first laps** (#120). The game prepares what the cars and tracks need once, before the first start. This can take ten minutes or more; `Enter` stops it, and the next start goes on. We could only test this with a simulated slow driver, so please tell us how it goes.
+- **Graphics cards with a slow driver: smoother first laps** (#120). The game prepares what the cars and tracks need once, before the first start. This can take ten minutes or more and about 2 GB of disk space; `Enter` stops it, and the next start goes on. We could only test this with a simulated slow driver, so please tell us how it goes.
 - **Changing the upscaler mode** no longer prepares everything again, and a break from playing no longer costs you what the game has learned.
 
 ## Known issues
