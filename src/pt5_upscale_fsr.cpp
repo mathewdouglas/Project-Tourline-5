@@ -398,6 +398,8 @@ PT5_EXPORT int pt5_upscale_eval(void* d3d12_cmd_list, const Pt5UpscaleEval* ev,
     d.depth = ffxApiGetResourceDX12(s_dep, FFX_API_RESOURCE_STATE_COMPUTE_READ);
     d.motionVectors = ffxApiGetResourceDX12((ID3D12Resource*)ev->mv, FFX_API_RESOURCE_STATE_COMPUTE_READ);
     d.output = ffxApiGetResourceDX12(s_out, FFX_API_RESOURCE_STATE_UNORDERED_ACCESS);
+    if (ev->struct_size >= sizeof(Pt5UpscaleEval) && ev->mask)
+        d.reactive = ffxApiGetResourceDX12((ID3D12Resource*)ev->mask, FFX_API_RESOURCE_STATE_COMPUTE_READ);
     d.jitterOffset.x = ev->jitter_x;
     d.jitterOffset.y = ev->jitter_y;
     d.motionVectorScale.x = ev->mv_scale_x;
@@ -410,7 +412,7 @@ PT5_EXPORT int pt5_upscale_eval(void* d3d12_cmd_list, const Pt5UpscaleEval* ev,
     d.preExposure = 1.0f;
     d.reset = ev->reset != 0;
     d.cameraNear = 0.1f; d.cameraFar = 10000.0f; d.cameraFovAngleVertical = 1.0f;
-    if (ev->struct_size >= sizeof(Pt5UpscaleEval) && ev->has_camera &&
+    if (ev->struct_size >= offsetof(Pt5UpscaleEval, mask) && ev->has_camera &&
         ev->cam_near > 0.0f && ev->cam_far > ev->cam_near && ev->cam_fov_v > 0.0f) {
         d.cameraNear = ev->cam_near; d.cameraFar = ev->cam_far; d.cameraFovAngleVertical = ev->cam_fov_v;
     }

@@ -372,6 +372,8 @@ stay after they leave the view (`RSX_RT_KEEP`). The rest is open.
 
 - Denoise sun visibility, diffuse and reflections separately, each with the right
   history. Use reflected motion for reflections.
+- **Started 2026-12-26** (`feature/0.8.7-rt`): `RSX_RT_DENOISE`, `RSX_RT_REFL_MOVE`; longer reach from Stage 5
+  (`RSX_RT_REACH`), textures at hits from Stage 3 (`RSX_RT_HIT_TEX`), a first part of Stage 7 (`RSX_RT_STILL`).
 - Compare our filter with the MIT FidelityFX denoisers first, and NRD only if
   neither is good enough. Then cut rays to 1 per effect.
 

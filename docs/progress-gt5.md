@@ -1,5 +1,18 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-26, `feature/0.8.7-rt`, for 0.8.7, work in progress: five additions to ray tracing. They build and run at Monza and on Route 5 (01.04). Old against new in pictures, 02.11 and Photo Mode are not checked yet.**
+
+| Switch (default; `0` as before) | What it does | GPU time, Monza |
+| --- | --- | ---: |
+| `RSX_RT_HIT_TEX` (1) | What a ray hits shows its own texture (`rsx_rt_hittex.h`), as detail on the remembered colour. Up to 1,023 textures of 256x256 with their levels, about 45 MB, compressed ones taken over as they are | under 0.01 ms |
+| `RSX_RT_DENOISE` (1) | The filter counts a neighbour by whether it lies on the same surface (its plane, normal, moving or not); bounced light, corners and sun each have their own weights; new pixels look further, old ones less far | 0.04 ms |
+| `RSX_RT_REACH` (24 m) | Outdoors, corners and bounced light reach 24 m, not 5 to 9. `RSX_RT_REACH_DARK` (0.30) is what the far part takes | 0.08 ms |
+| `RSX_RT_REFL_MOVE` (0.6) | DLSS and FSR get a mask of where a reflection slides over its surface, so that older frames do not smear it. `RSX_RT_DEBUG=16` shows it | not measured |
+| `RSX_RT_STILL` (1) | While camera and parts stand still, up to 128 frames add up to one picture and the filter steps back | - |
+
+- **How the time was measured:** `RSX_RT_AB=<letters>` (new, tests only: `d`, `r`, `t`, `m`) turns a feature off and on every eight frames of one race and times both. Uncapped (`GT5_PATCH_UNLOCK_FPS=1`, `RSX_PRESENT_SYNC=0`), 1080p, DLSS Quality, about 2,100 frames a side; runs `ab_d`, `ab_r`, `ab_t`. A capped session showed 3.3 ms for the trace pass where the uncapped ones show 1.7 to 2.3: the card clocks down when it may wait, so capped times are no measure.
+- **Tests:** `rt_shaders.py` (30 variants compile), new `rt_hittex.py` (texture levels against a decoder of its own).
+
 **2026-12-26, `feature/0.8.5-visuals`, for 0.8.6: `GT5P_W4_CULL_P3`, on: the cars' triangle cull runs natively at every picture size. 4% less CPU per frame on 01.04 and 2% on 02.11, at 1080p without an upscaler.**
 
 - **Found in a profile** (`pd1a`, 01.04, crowded Monza): the lifted cull loop (`0xAD30`, `0xAFC0` of `b0196FF40`) still cost about 12 of 269 million cycles a frame, although a native cull exists. `GT5P_W4_VM_STATS=1`: 362,664 of 381,026 batches declined, all for sample pattern 3. Pattern 3 was taken only while small triangles are kept (`GT5P_KEEP_SMALL_TRIS`), so only when the picture is finer than the game's own. With DLSS, FSR or a finer picture it was native already: **the gain is for pictures at the game's own size.**
