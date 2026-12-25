@@ -1,5 +1,18 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-26, `feature/0.8.5-visuals`, for 0.8.6: `SPU_IRQ_LJ` measured, on: about 2% less CPU per frame on both versions. The "kernel time" of the lanes is mostly how Windows counts. The spots on the 512BB are the game's.**
+
+- **`SPU_IRQ_LJ`** (1; `0` as before; `3` for tests): the way back from an SPU interrupt no longer goes through Windows' exception tables. Offline (`scripts/test/irq_longjmp.py`): 2,731 and 49 cycles, same values. Live comparison inside one race (`GT5P_AB=8f`, crowded Monza, car 37, 1080p, no ray tracing, build `b87a` = `74483ef`, 95% ranges):
+
+| | FPS | CPU cycles a frame | Pairs |
+| --- | ---: | ---: | ---: |
+| 01.04, 8 threads (`lj1`) | +1.4% +- 0.8 | -2.1% +- 0.7 | 468 |
+| 02.11, 8 threads (`lj2`) | +1.7% +- 1.0 | -1.8% +- 0.9 | 511 |
+| 01.04, all 12 threads (`lj3`) | +1.1% +- 0.7 | -2.1% +- 0.5 | 607 |
+
+- **The lanes' kernel time (13 to 18%), explained:** the time inside the lane runs (`SPURS_LANE_CYC=1`, `cy1`: 3.7 to 4.0 CPU seconds a second in most windows) is about all the cycles Windows charges to the lane threads (9,470 million a second, 3.8 CPU seconds), so waking and waiting cost 2% at most. The kernel share is sampled at clock ticks: `9qstY` had 19% in one run and 1% in the next, and a program that only adds numbers is charged 12% while the game runs and 0 to 1% without it. Do not use the user and kernel columns of `GetThreadTimes` as a guide here; cycles are right.
+- **Darker spots on the strip above the 512BB's rear bumper:** in the game's own picture too, with `RSX_RT=0` (`ds2`, 01.04), and unchanged with reflections, corner shading, sun shadow or bounced light off (`ds1`). A shadow painted into the car under each lamp. Nothing to fix.
+
 **2026-12-26, v0.8.5 published. Built from `a6b53b6e`; release gate passed; scan accepted; GitHub's SHA-256 of the ZIP equals the built one.** 178,256,367 bytes, SHA-256 `cdc0465c4170a900fe0e18e0c2b27dca02e4351574c3ed552e53ed8fbd96410e`.
 
 - **Gate against 0.8.4** (3 runs a side, capped at 60): `monza_104` 59.57 and 59.63 FPS, `solo_tt_104` 59.95 and 59.94, `monza_211` 58.93 and 56.08. One 0.8.4 run at 50.5 makes up most of the last difference; the other pairs differ by under 1 FPS. The walker waits less for car geometry (`ws` 1.01 ms, 1.78 before, on 01.04) and works longer itself (8.95, 8.50).
@@ -28,7 +41,7 @@
 
 - **02.11 car list:** 0 of 6 more runs lost the graphics card (`b86r`: three with an empty shader folder at 1440p, DLSS Quality and ray tracing, three without ray tracing at 1080p; 2x forced in all but one). 0 of 15 with the earlier ones. The cause of the loss in 0.8.4 is still not found.
 
-**2026-12-25, `feature/0.8.5-visuals`, for 0.8.6: the job manager's interrupts cost about 18 Mcycles a frame, 8% of the CPU work. A cheaper way back is written (`SPU_IRQ_LJ`), NOT COMPILED OR MEASURED yet.**
+**2026-12-25, `feature/0.8.5-visuals`, for 0.8.6: the job manager's interrupts cost about 18 Mcycles a frame, 8% of the CPU work. A cheaper way back is written (`SPU_IRQ_LJ`); measured on 2026-12-26, entry above.**
 
 - **Counted** (`SPU_IRQSTAT=1 SPU_OPHIST=10`, `b86r`, crowded Monza, car 37, 8 threads, 1080p, runs `oh1`, `oh2`). Both switches slow the handler down themselves (`SPU_IRQSTAT` turns off the fast indirect branches in it), so its cycles are an upper limit.
 

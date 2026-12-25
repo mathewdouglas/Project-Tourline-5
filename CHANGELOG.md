@@ -5,6 +5,8 @@ versions follow [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+- **A little less processor work in races (`01.04` and `2.11`):** the PS3 extra processors' work resumes faster after an interruption, about 2% less processor time per frame. Rollback: `SPU_IRQ_LJ=0`.
+
 ## [0.8.5] - 2026-12-26
 
 - **Smoke, dust and spray stay behind what is in front of them with DLSS and FSR (`01.04` and `2.11`):** with an upscaler at `Quality` to `Ultra Performance`, clouds were drawn over the cars and, in the cockpit view, over your own dashboard. Everything else in the game that reads the scene's depth gets the right one too. Rollback: `RSX_DEPTH_COPY_OWN=0`.
