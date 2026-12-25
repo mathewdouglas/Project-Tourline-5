@@ -1694,14 +1694,14 @@ extern "C" void gt5p_mouse_poll(void* game_hwnd, int in_race, int page_up)
     if (!legacy && move_ui > 32.f) s_p.last_fast = now;
     s_p.last_pos = cp;
     const bool l_press = lb && !s_p.lb, r_down = rb && !s_p.rb;
-    if (l_press && !legacy && (moved || now - s_p.last_move < 34)) s_p.click_at = now + 70;
-    else if (l_press && !legacy && s_vw.scroll && s_p.mouse && !s_nat_live.load(std::memory_order_relaxed) &&
-             !s_sl_popup.load(std::memory_order_relaxed) && !s_nat_busy.load(std::memory_order_relaxed)) {
-        /* The cursor has been still and the page may be another by now: look first. */
+    if (l_press && !legacy && s_vw.scroll && s_p.mouse && !s_nat_live.load(std::memory_order_relaxed) &&
+        !s_sl_popup.load(std::memory_order_relaxed) && !s_nat_busy.load(std::memory_order_relaxed)) {
+        /* The cursor has been still, or as good as, and the page may be another by now: look first. */
         s_nat_free_until.store(now + 250, std::memory_order_relaxed);
         s_p.post_click_hold = false;
         s_p.click_at = now + 70;
     }
+    else if (l_press && !legacy && (moved || now - s_p.last_move < 34)) s_p.click_at = now + 70;
     const bool l_late = s_p.click_at && now >= s_p.click_at;
     const bool l_down = l_late || (l_press && !s_p.click_at);
     if (l_late || r_down) s_p.click_at = 0;
