@@ -35,6 +35,31 @@
 - **Lost graphics card, OPEN:** 02.11 `b86g`, `RSX_RT=0`, 1080p, 8 threads, car list with the reflection faces at the automatic 2x: `DXGI_ERROR_DEVICE_HUNG` at frame 2410, driver event 153 twice. One run, not repeated yet. The change on `feature/0.8.5` keeps the faces at 1x only with ray tracing on, so this case is not covered.
 - **Read, not measured:** the sampler tables are fixed banks written once at the start, and every change of the root signature renews all bindings, so neither can overflow or go stale.
 
+**2026-12-25, `feature/0.8.5`: look around with the right stick (`GT5P_FREE_LOOK`, 0), after gt5-recomp's "Free look" (MIT).** In the chase view the camera swings around the car; from the bumper, cockpit and bonnet the driver's head turns.
+
+- **How:** `GTCamera::CameraOnboard`'s update (vtable slot 29) copies the chosen view's state to `+0x10` and `+0x36F0`; the race is drawn from the copies, and those are turned after the update. Addresses `free_look_*` for both versions, checked against guest memory first. `1` all around (the game sees the right stick at rest in a race, because it accelerates and brakes with it by default), `2` left and right only.
+- **Tried:** one race per version with `GT5P_FREE_LOOK_TEST=40` (turns by itself), four views each (kinds 0, 1, 5 and 3): pictures right all the way round. From the cockpit straight back shows the headrest, as the seat is there.
+- **Offline:** `scripts/test/free_look.py`.
+
+**2026-12-25, `feature/0.8.5`: dust and smoke over cars and the cockpit: only with DLSS or FSR below native resolution. The game read an empty depth buffer. Fixed (`RSX_DEPTH_COPY_OWN`, 1).**
+
+- **Report:** 02.11, 4K, DLSS Quality, ray tracing on, Toscana, cockpit view: dust over the window pillar.
+- **How it was found:** the crowded dirt race with the car that raises the most dust (`-Tab 3 -Car 37` on 01.04, a Mustang; AI at the wheel; 10 to 13 s on the race clock), pictures of neighbouring frames. With DLSS Quality dust lies over the bonnet and the dashboard, with ray tracing on and off. Without DLSS never, with ray tracing on or off.
+- **Cause:** with an upscaler the 3D picture is smaller than the window and draws with a depth buffer of its own. The game reads the scene's depth to fade dust out behind nearer things. That read got a copy of the window's shared buffer, which holds nothing in that case. The DLSS pass already took the right buffer; the game's own reads did not.
+- **Fix:** the copy is drawn from the picture's own buffer (`depth_copy_own`). One small pass a frame. Shown inside one race with `RSX_DEPTH_COPY_OWN=3` and `GT5P_AB=6f`: every frame with it on is right, every frame with it off shows the fault.
+- **`RSX_ZETA_IMPORT` (after gt5-recomp's `ld_zeta_import`, MIT) is not the cure here.** GT5 also uses the small picture of the depth as the puffs' depth buffer. Making it one works (all four sizes, in both target formats; `RSX_ZETA_IMPORT_LOG=1` lists them), but with it going on and off in the same race no difference was seen. Off by default.
+
+**2026-12-25, `feature/0.8.5`: the mouse in GT5's menus: the screen's frame rate, sliders, open lists, pages that stay put, hover selects. Seen on 01.04; the same code and checked addresses for 02.11.**
+
+- **Reports:** the arrow moved at about 30 FPS; the Traction Control popup did not take the mouse; the menu before a race opened the item under the arrow but showed another as chosen; Driving Options scrolled away while choosing.
+- **The arrow** was the title's own, drawn in the menus' picture. Windows draws it now (`GT5P_MOUSE_HW_CURSOR`, 1), in the same style and with the window's scale; the title's (rc `+0x2F0`, `+0x2F4`, `+0x2F8`) are left out while the page is drawn. The grey arrow left under a slider's bar is that slider's knob.
+- **Hover selects** (`GT5P_MOUSE_HOVER_SELECT`, 1) in lists that stay put. A list whose first or last item is off the screen is left to the wheel and clicks, else it would run away.
+- **Sliders** (`GT5P_MOUSE_SLIDERS`, 1). There are two classes: `mSliderBar` (whole numbers) and `mScaleBar` (floats: Driving Options). Both are called through the title's own "more by so much". While a popup is up the title hides its pointer (rc `+0x32B` 0), which made the page count as gone.
+- **Open lists of choices** (`mOptionMenu`, same switch): the rows hang outside the menu's own box, where the title's search for the widget under the arrow never looks, and that search then took the focus away. The rows are looked up here, and the title keeps its focus.
+- **Pages** (`mScrollClip`, `GT5P_MOUSE_PAGE_SCROLL`, 0): held in the class's own "manual" mode while the mouse has the pointer, given back to a controller button. The wheel moves them.
+- **Addresses:** `mouse_scale`, `mouse_options`, `mouse_slider`, `mouse_clip` in `config/targets.json`. In 02.11 the fields are 0x48 lower and vtable slots differ by a few, so each was found by its code, not by its slot.
+- **Tried on 01.04** (`gt5_S5f`, `GT5P_MOUSE_FILE`): the menu before a race; Driving Options with slider drag, wheel, click beside to confirm (8 kept), right click (back to 5); lists of 2 and 11 rows, a click beside (nothing changed); OK, Exit; Arcade's cards and levels; the track and car lists.
+
 **2026-12-25, `feature/0.8.5-visuals`: the released 02.11 needs 45% more CPU per frame than 01.04; the rear mirror's simpler models give 02.11 +4.1%.** Both 0.8.4 engines as released (each with its own fresh PGO profile), crowded Monza, 8 threads, 1080p, no ray tracing, two profiles each:
 
 | | 01.04 | 02.11 |
@@ -178,12 +203,23 @@
 - **The view before a race still shows the pattern (75), at 100% too, and that is not this fault:** the game's depth of field reads a 1280x540 copy of the scene (`0x02EC0000`, programs `0xFFFFD41` and `0x581BA41`). Only what is out of focus comes from it; the rest is sharp. Drawing that copy larger is possible later.
 - **For tests:** `RSX_RT_DRAWLOG` takes two frames; `PS3_CLOCK_LOG=<s>` lists which code reads the guest's clocks.
 
-**2026-12-25, `feature/0.8.5`: preparing a race's pipelines while it loads does not help a slow driver; all pairs of the disc are now built once before the start (`GT5P_DISC_PAIRS`). Offline test passes, it builds; NOT RUN in the game yet.**
+**2026-12-25, `feature/0.8.5`: preparing a race's pipelines while it loads does not help a slow driver; all pairs of the disc are now built once before the start (`GT5P_DISC_PAIRS`). Works on 01.04 with a simulated slow driver; not run on a slow card or on 02.11.**
 
 - **`RSX_PSO_PROBE` works in the game:** 0.1 ms on the RTX 4060 (16 ms for the whole check), 60.5 ms with `RSX_PSO_TEST_MS=60`, and the prediction then runs in a player's first race.
 - **But the race was no better** (01.04 `0/6`, only the disc pass done, 60 ms a pipeline, one run a side). First 10 s with and without: 46.7 and 45.1 FPS, 11 and 3 pictures over 50 ms, 531 and 540 new pipelines. From 20 s on it was 2 to 5 FPS slower.
 - **Why:** the race's files are opened 14 s into loading, 11 s before the start. In that time 424 of the 1,074 pairs' pipelines were built, and only 145 of all 459 built while loading were among the 455 the race built without the prediction. The rest went on during the race, over 800 more. This also holds for 0.8.4 on #120's card; the 20 December estimate (2,000 to 3,500 pipelines a race) said so already.
-- **`GT5P_DISC_PAIRS`** (unset: on where the driver is slow; `0` never, `1` always): after the shader pass every shader pair of the disc is built once in its likely states (10% and up, likeliest first), and only the driver's file is kept. Stage 6 of the preparation page; Enter stops it and the next start goes on. Once per setup, card and driver. The list is `disc-pairs*-v1.bin`; older installs read the disc once more for it (12 s here).
+- **`GT5P_DISC_PAIRS`** (unset: on where the driver is slow; `0` never, `1` always): after the shader pass every shader pair of the disc is built once in its likely states (25% and up, likeliest first), and only the driver's file is kept. Stage 6 of the preparation page; Enter stops it and the next start goes on. Once per setup, card and driver. The list is `disc-pairs*-v1.bin`; older installs read the disc once more for it (12 s here).
+- **In the game** (60 ms a pipeline, first visits, 1080p, one run each). With 10% and up: 31,301 pairs, 90,879 pipelines, 390 s on 10 threads, 1.8 GB. All a race asks for (about 3,400) is then ready before the start.
+
+  | First 10 s | FPS | Over 25 ms | Over 50 ms | Longest, ms |
+  | --- | ---: | ---: | ---: | ---: |
+  | `0/6`, without | 45.1 | 97 | 3 | 119 |
+  | `0/6`, with | 52.6 | 45 | 0 | 49 |
+  | `1/3`, without | 54.4 | 26 | 0 | 43 |
+  | `1/3`, with | 58.1 | 5 | 0 | 44 |
+
+  Slow builds from start to end of the `1/3` run: 1,160 and 76.
+- **States of 10 to 25% left out since:** by the table they are 30% of the pipelines and 10% of the use. 65,484 are left. The prediction still builds the others while a race loads.
 - **Test:** `scripts/test/disc_pairs.py`.
 
 **2026-12-25, `feature/0.8.5`: #120's logs of 0.8.2 and 0.8.4: the race prediction never got to help the player. Slow drivers are now recognised at the first start (`RSX_PSO_PROBE`). Offline test passes; NOT RUN in the game yet.**

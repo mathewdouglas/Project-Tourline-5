@@ -5,6 +5,13 @@ versions follow [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+- **Smoke, dust and spray stay behind what is in front of them with DLSS and FSR (`01.04` and `2.11`):** with an upscaler at `Quality` to `Ultra Performance`, clouds were drawn over the cars and, in the cockpit view, over your own dashboard. Everything else in the game that reads the scene's depth gets the right one too. Rollback: `RSX_DEPTH_COPY_OWN=0`.
+- **Look around with the right stick (`01.04` and `2.11`):** `F1 > CONTROLLERS > Look around (right stick)`. In the chase view the camera swings around your car; from the cockpit, bonnet and roof you turn your head. Let go and the view returns. `All around` takes the right stick from the game during races (by default it accelerates and brakes there); `Left and right` leaves it to the game as well. Off by default. After GT5 Recomp's "Free look" (MIT). Also `GT5P_FREE_LOOK`.
+- **The mouse in the menus (`01.04` and `2.11`):**
+  - The arrow moves as fast as your screen, not at the menus' frame rate. Rollback: `GT5P_MOUSE_HW_CURSOR=0`.
+  - Sliders, such as Traction Control and downforce, take the mouse: hold the left button on the bar, or turn the wheel. A click beside the bar confirms, a right click cancels. Open lists of choices, such as tyres, follow the mouse too. Rollback: `GT5P_MOUSE_SLIDERS=0`.
+  - The item you point at is the chosen one, also in the menu before a race. Rollback: `GT5P_MOUSE_HOVER_SELECT=0`.
+  - Pages such as Driving Options no longer scroll away under the arrow; the wheel scrolls them. Rollback: `GT5P_MOUSE_PAGE_SCROLL=1`.
 - **Sharp picture also with a smaller Screen Size (`01.04` and `2.11`, #130):** with the game's own Screen Size setting below 100%, races were still drawn from 1280 columns and looked soft at 1440p and 4K. Every column counts now, with DLSS, FSR and ray tracing too. Rollback: `RSX_SCENE_COPY=0`, `RSX_SCREEN_MARGIN=0`.
 - **Steady picture with Unlock FPS (`01.04` and `2.11`):** the world shook behind the cockpit, because pictures were not shown as evenly as the car moved in them. Each picture now waits, at most a few milliseconds, until it is due. Rollback: `RSX_SCENE_PACE=0`.
 - **Unlock FPS: scenery moves at the right speed (`01.04` and `2.11`):** clouds and other moving scenery ran slower the higher the frame rate was. Rollback: `GT5P_UNLOCK_OWN_DT=0`.

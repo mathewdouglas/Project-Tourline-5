@@ -1517,7 +1517,7 @@ bool disc_pairs_on()
 }
 void prepare_pairs(RacePredictor& pred, const char* update, uint64_t tag, uint32_t ident)
 {
-    constexpr int kLevels = 3;
+    constexpr int kLevels = 2;   /* states drawn by a quarter of such pairs or more: 70% of the pipelines, 90% of the use */
     if (!disc_pairs_on() || g_disc_stop) return;
     ULARGE_INTEGER room;
     const char* dir = rsx_d3d12_backend_disc_cache_dir();
