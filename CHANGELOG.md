@@ -5,6 +5,7 @@ versions follow [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+- **Ray tracing on Full is much faster (`01.04` and `2.11`).** A surface that has been in the picture for a few frames takes fewer rays, because the frames before already hold its light: half of them from the fourth frame on, a third from the eighth, and one ray to the sun away from a shadow's edge. Measured on an RTX 4060 with 4K output, DLSS Quality and everything on Full, crowded Monza: ray tracing 33.1 to 20.8 ms a picture, about 29% more FPS. No more noise in the recorded light. The gain is smaller where ray tracing is a smaller part of the frame. Rollback: `RSX_RT_SETTLED=0`.
 - **The mouse in the menus, continued (`01.04` and `2.11`):**
   - **The game no longer gets stuck after going back from a car.** With the arrow over an empty part of the page nothing was selected any more, which cannot happen with a controller. Going back then closed the whole dealer instead of the page, and My Home took no input. The last item stays selected now, and clicks between two pages no longer land on the page that is closing. Rollback: `GT5P_MOUSE_KEEP_FOCUS=0`.
   - **Lists scroll under the mouse.** In the dealerships, the used car list, a maker's row of cars and the game's Options, what you point at is selected and the list stays where it is; the wheel moves the list. In Options, a click on a section opens it, and the wheel goes on to the next section at the end of a row. Rollback: `GT5P_MOUSE_LIST_VIEW=0`.

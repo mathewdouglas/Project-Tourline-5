@@ -70775,10 +70775,10 @@ index 0000000..b9ffd4e
 +#endif
 diff --git a/libs/video/rsx_rt_dxr.h b/libs/video/rsx_rt_dxr.h
 new file mode 100644
-index 0000000..dea4d59
+index 0000000..130f1df
 --- /dev/null
 +++ b/libs/video/rsx_rt_dxr.h
-@@ -0,0 +1,3989 @@
+@@ -0,0 +1,4049 @@
 +/*
 + * Stage 2+ Experimental Hardware DXR 1.1 Ray Tracing (RSX_RT=3).
 + *
@@ -71768,6 +71768,7 @@ index 0000000..dea4d59
 +    "  float4 fxSplit;    /* x = reflections and y = sunlight replaced in GT5's own shading, z = its parts are there */\n"
 +    "  float4 fxNear;     /* x = the cockpit view: how far its inside reaches from the eye, 0 = another view; y = size of a memory cell, z = which track */\n"
 +    "  float4 fxMore;     /* x = rays for sun shadows at the picture's own size, 0 = the trace's size alone (RSX_RT_SUN_FULL), y = without older frames and the filter (RSX_RT_SUN_CRISP) */\n"
++    "  float4 fxRays;     /* RSX_RT_SETTLED: x = share of the bounce rays, y = from this many pictures on, z = one sun ray where all is clear, w = half the bounce rays from this many on */\n"
 +    "};\n"
 +    "RaytracingAccelerationStructure gScene : register(t0);\n"
 +    "Texture2D<float4> tColor    : register(t1);\n"
@@ -72479,6 +72480,29 @@ index 0000000..dea4d59
 +    "  float3 skyTint = hasOpenSky ? (min(skySample, float3(0.55f, 0.55f, 0.65f)) * 0.45f)\n"
 +    "                              : float3(0.13f, 0.13f, 0.14f);\n"
 +    "\n"
++    "#if RT_FIX\n"
++    "  /* How many pictures this surface has been seen for, and its sun in the last one. */\n"
++    "  float seenFor = 0.0f, sunWas = -1.0f;\n"
++    "  if (fxRays.y > 0.0f && params.w > 0.5f) {\n"
++    "    float4 sp = float4(P, 1.0f);\n"
++    "    float sw = dot(prevVP[3], sp);\n"
++    "    bool sDyn = ((primMat >> 24) & 128u) != 0u;\n"
++    "    float2 su = params.z > 0.5f ? uv + tMV.SampleLevel(sPnt, uv, 0) / dims.xy\n"
++    "              : !sDyn && sw > 1e-4f ? float2(dot(prevVP[0], sp) / sw * 0.5f + 0.5f, 0.5f - dot(prevVP[1], sp) / sw * 0.5f) : float2(-1, -1);\n"
++    "    if (all(su > 0.0f) && all(su < 1.0f)) {\n"
++    "      int2 sb = int2(floor(su * dims.zw - 0.5f));\n"
++    "      float ew = sDyn ? dot(curVP[3], sp) : sw, tol = ew * (sDyn ? 0.10f : 0.02f + 0.004f / max(abs(dot(N, V)), 0.02f));\n"
++    "      [unroll] for (int k = 0; k < 4; k++) {   /* the four it is blended from below: the longest known */\n"
++    "        int3 sq = int3(clamp(sb + int2(k & 1, k >> 1), int2(0, 0), int2(dims.zw) - 1), 0);\n"
++    "        float4 g = tHistG.Load(sq);\n"
++    "        if (g.z <= 0.0f || abs(g.z - ew) > tol || (g.w > 0.5f) != sDyn || dot(oct_dec(g.xy), N) < 0.80f) continue;\n"
++    "        float a = tHist0.Load(sq).a;\n"
++    "        sunWas = sunWas < 0.0f || abs(a - sunWas) < 0.02f ? a : 0.5f;   /* a shadow's edge among them */\n"
++    "        seenFor = max(seenFor, tHistM.Load(sq).z);\n"
++    "      }\n"
++    "    }\n"
++    "  }\n"
++    "#endif\n"
 +    "  /* --- 1. Hardware DXR Soft Sun Shadows (distance-adaptive 4/2/1 rays) ---\n"
 +    "   * Require hasOpenSky so closed indoor studio/dealership cyclorama domes never\n"
 +    "   * cast dark dome-polygon shadows across the white showroom or car doors! */\n"
@@ -72507,6 +72531,8 @@ index 0000000..dea4d59
 +    "        float rad = sqrt((float(i) + noise2) / float(shRays)) * sunDir.w;\n"
 +    "        float3 sdir = normalize(L + (sT * cos(ang) + sB * sin(ang)) * rad);\n"
 +    "        if (!trace_sun(orig, sdir, shTmin)) vis += 1.0f / float(shRays);\n"
++    "        /* The first ray says what the last picture had, all sun or all shade: no edge here. */\n"
++    "        if (i == 0 && shRays > 1 && fxRays.z > 0.5f && seenFor >= (fxRays.w > 0.0f ? min(fxRays.w, fxRays.y) : fxRays.y) && (sunWas < 0.01f || sunWas > 0.99f) && (vis > 0.0f) == (sunWas > 0.5f)) { vis = sunWas > 0.5f ? 1.0f : 0.0f; break; }\n"
 +    "      }\n"
 +    "      float share = saturate(ndotl / (0.4f + 0.6f * ndotl));\n"
 +    "      sunVis = spSun ? vis : lerp(1.0f, vis, share);   /* GT5's own share is known, or this guess */\n"
@@ -72551,11 +72577,21 @@ index 0000000..dea4d59
 +    "  bool doGi = (tuning.y > 0.001f);\n"
 +    "  int giRays = adaptRays ? ((dist > 110.0f) ? 2 : ((dist > 45.0f) ? 3 : 6)) : 6;\n"
 +    "  if (!doGi) giRays = min(giRays, 4);\n"
++    "#if RT_FIX\n"
++    "  /* What has been seen for a while has the light of the pictures before to go by. */\n"
++    "  bool settled = fxRays.y > 0.0f && seenFor >= fxRays.y;\n"
++    "  if (settled) giRays = max((int)((float)giRays * fxRays.x + 0.5f), 1);\n"
++    "  else if (fxRays.w > 0.0f && seenFor >= fxRays.w) giRays = max((giRays + 1) / 2, 1);\n"
++    "#endif\n"
 +    "  if (dist > 320.0f) giRays = 0;   /* faded out by then: only the sun is left */\n"
 +    "  float invGi = 1.0f / float(max(giRays, 1));\n"
 +    "  for (int r = 0; r < giRays; r++) {\n"
 +    "    float ang = (float(r) + noise1) * (2.0f * PI * invGi);\n"
++    "#if RT_FIX\n"
++    "    float u = settled ? (float(r) + noise2) * invGi : (float(r) + 0.5f + 0.4f * (noise2 - 0.5f)) * invGi;\n"
++    "#else\n"
 +    "    float u = (float(r) + 0.5f + 0.4f * (noise2 - 0.5f)) * invGi;\n"
++    "#endif\n"
 +    "    float cosT = sqrt(saturate(u * 0.88f + 0.10f));\n"
 +    "    float sinT = sqrt(max(0.0f, 1.0f - cosT * cosT));\n"
 +    "    float3 hdir = normalize(nT * (cos(ang) * sinT) + nB * (sin(ang) * sinT) + N * cosT);\n"
@@ -73891,6 +73927,8 @@ index 0000000..dea4d59
 +}
 +
 +static int s_dxr_had_cube;
++/* With RSX_RT_TURNS=ab: the GPU times apart for the pictures with the numbers changed and those without. */
++static struct { int state[2]; u32 n[9]; double ms[9][DXR_TS_N]; } s_dxr_ab;
 +static void dxr_stamp(ID3D12GraphicsCommandList* cl, u32 par, u32 i)
 +{
 +    if (s_dxr.qh && s_dxr.q_rb && s_dxr.q_freq)
@@ -73929,6 +73967,12 @@ index 0000000..dea4d59
 +                for (u32 i = 1; i < DXR_TS_N; i++)
 +                    s_dxr.gpu_ms[i] += (double)(t[i] - t[i - 1u]) * 1000.0 / (double)s_dxr.q_freq;
 +                s_dxr.gpu_n++;
++                if (s_dxr_ab.state[par] && s_dxr_ab.state[par] <= 9) {
++                    const int on = s_dxr_ab.state[par] - 1;
++                    for (u32 i = 1; i < DXR_TS_N; i++)
++                        s_dxr_ab.ms[on][i] += (double)(t[i] - t[i - 1u]) * 1000.0 / (double)s_dxr.q_freq;
++                    s_dxr_ab.n[on]++;
++                }
 +            }
 +        }
 +        s_dxr.q_pending[par] = 0;
@@ -74166,6 +74210,7 @@ index 0000000..dea4d59
 +    cl4->lpVtbl->Release(cl4);
 +
 +    rt_turn_frame();
++    s_dxr_ab.state[par] = s_rt_turn >= 0 && g_ps3_ab >= 0 && !strncmp(rt_ge("RSX_RT_TURNS"), "ab,", 3) ? s_rt_turn + 1 : 0;
 +    /* 2. Fill per-parity CB (2048-byte slice). */
 +    float* cb = (float*)(s_dxr.cb_map + (par ? 2048 : 0));
 +    memset(cb, 0, 2048);
@@ -74303,6 +74348,14 @@ index 0000000..dea4d59
 +    const int full_pass = refl_full || cb[336] > 0.5f;
 +    g_rsx_rt_takes = (long)((((u32)g_rsx_rt_takes & ~3u) + 4u) |
 +        (s_dxr.world_on && cb[308] > 0.5f && ray_on() >= 3 ? 1u : 0u) | (s_dxr.world_on && refl_full && refl_rep == 1 ? 2u : 0u));
++    /* RSX_RT_SETTLED (1; 0 as before): a surface that has been in the picture for a while takes fewer rays, the
++     * pictures before give the rest: RSX_RT_SETTLED_GI of the bounce rays in a hundred, and one ray to the sun
++     * where it was all sun or all shade and still is (RSX_RT_SETTLED_SUN). */
++    const int settled = rt_env_int("RSX_RT_SETTLED", 1);
++    cb[340] = 0.01f * rt_env_float("RSX_RT_SETTLED_GI", 34.0f, 1.0f, 100.0f);
++    cb[341] = settled ? rt_env_float("RSX_RT_SETTLED_AFTER", 8.0f, 2.0f, 24.0f) : 0.0f;
++    cb[342] = rt_env_int("RSX_RT_SETTLED_SUN", 1) ? 1.0f : 0.0f;
++    cb[343] = settled ? rt_env_float("RSX_RT_SETTLED_HALF", 4.0f, 0.0f, 24.0f) : 0.0f;   /* 0: all of them until then */
 +    cb[332] = FR->ray.cockpit ? rt_env_float("RSX_RT_COCKPIT_REACH", 2.4f, 0.0f, 10.0f) : 0.0f;
 +    cb[333] = dxr_mem_on() ? rt_env_float("RSX_RT_MEMORY_CELL", 0.25f, 0.05f, 4.0f) : 0.0f;
 +    cb[334] = (float)(s_rtm.epoch & 0xFFFFu);
@@ -74672,6 +74725,13 @@ index 0000000..dea4d59
 +                (s_dxr.gpu_ms[1] + s_dxr.gpu_ms[2] + s_dxr.gpu_ms[3] + s_dxr.gpu_ms[4] + s_dxr.gpu_ms[5]) / n,
 +                (double)s_dxr.rec_ticks * 1000.0 / (double)f.QuadPart / rn, s_dxr.rec_draws / rn, s_dxr.sun_frames,
 +                s_dxr.sky[0], s_dxr.sky[1], s_dxr.sky[2], s_dxr.full_stat, s_dxr.full_dyn);
++        if (s_dxr_ab.n[0] && s_dxr_ab.n[1])
++            for (int on = 0; on < 9; on++) {
++                if (!s_dxr_ab.n[on]) continue;
++                const double an = s_dxr_ab.n[on], *m = s_dxr_ab.ms[on];
++                fprintf(stderr, "[dxr-ab] all so far, group %d: trace %.3f, volume %.3f, filter %.3f, composite %.3f ms over %u pictures\n",
++                        on, m[2] / an, m[3] / an, m[4] / an, m[5] / an, s_dxr_ab.n[on]);
++            }
 +        if (rtm_on())
 +            fprintf(stderr, "[dxr-mesh] %u instances: %u kept triangles, %u of this frame; %u meshes kept (%u tris, %.1f MB), "
 +                    "%.0f new tris a frame, %u flushes, %u draws waited; %u more out of view, %u measured, %u turning; replay %.2f ms\n",
@@ -76004,10 +76064,10 @@ index 0000000..ae15d83
 +#endif
 diff --git a/libs/video/rsx_rt_stage1.h b/libs/video/rsx_rt_stage1.h
 new file mode 100644
-index 0000000..680c4cb
+index 0000000..f90b6a6
 --- /dev/null
 +++ b/libs/video/rsx_rt_stage1.h
-@@ -0,0 +1,952 @@
+@@ -0,0 +1,962 @@
 +/*
 + * Stage 1 Experimental Ray Tracing (RSX_RT=0|1|2, default 0 off).
 + *
@@ -76095,10 +76155,20 @@ index 0000000..680c4cb
 +        s_rt_turn = e && sscanf(e, "%47[^,],%lld,%u,%1023[^\n]", name, &after, &each, s_rt_turns) == 4 && each ? 0 : -1;
 +        if (s_rt_turn < 0) return;
 +    }
++    /* RSX_RT_TURNS=ab,0,1,<A=1&B=0|C=2>: with GT5P_AB=8f, a group's numbers in its "on" pictures, the next group each time */
++    extern volatile int g_ps3_ab;
++    if (!strcmp(name, "ab")) {
++        static int groups, group;
++        if (!groups) { groups = 1; for (const char* c = s_rt_turns; *c; c++) groups += *c == '|'; }
++        if (g_ps3_ab != 1) { s_rt_turn = 0; return; }
++        if (!s_rt_turn) group = group % groups + 1;
++        s_rt_turn = group;
++        return;
++    }
 +    extern long long pad_milestone_age_ms(const char*);
 +    const long long age = pad_milestone_age_ms(name);
 +    s_rt_turn = age < after ? 0 : (int)((age - after) / each) + 1;
-+    if (s_rt_turn != shown) { shown = s_rt_turn; fprintf(stderr, "[rt-turn] %d at %lld ms\n", shown, age); }
++    if (s_rt_turn != shown) { shown = s_rt_turn; fprintf(stderr, "[rt-turn] %d at %lld ms, picture %llu\n", shown, age, (unsigned long long)s_d3d.frame_count); }
 +}
 +static const char* rt_turn_get(const char* name, const char* set)
 +{

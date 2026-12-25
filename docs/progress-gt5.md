@@ -1,5 +1,25 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-26, `feature/0.8.6`: ray tracing on Full: fewer rays for surfaces already known (`RSX_RT_SETTLED`), 33.1 to 20.8 ms.** Player report (RTX 4070 SUPER, 4K, DLSS Quality, trace quality 2, 02.11): the frame rate drops with RT Full. Their log: limited by the graphics card, ray tracing 7 to 10 ms a picture and once 16, nearly all of it the trace itself.
+
+- **Where the time is** (RTX 4060, 01.04 crowded Monza, 2160 output, `RSX_AA=dlss_q`, trace at 2560x1440): the game's own draws 2.8 ms by `RSX_GPU_DRAWTIME`, also with shadow maps, reflection cube and smoke at 4x (under 1 ms together); the trace 33 to 35 ms. Of that the ray that finds the surface and the full-size reflections are 4.6 ms (`RSX_RT_DEBUG=3`), a second sun ray about 3 ms, the 6/3/2 bounce rays most of the rest.
+- **`RSX_RT_SETTLED=1`** (0: as before): the trace looks up how many pictures a surface has been seen for and what its sun share was, in the four old texels it is blended from. From `RSX_RT_SETTLED_HALF` (4) pictures on it takes half its bounce rays, from `RSX_RT_SETTLED_AFTER` (8) on `RSX_RT_SETTLED_GI` (34) percent. One sun ray where it was all sun or all shade and the first ray agrees (`RSX_RT_SETTLED_SUN`).
+
+  | Same race, `GT5P_AB=8f` | Trace |
+  | --- | ---: |
+  | off | 33.1 ms |
+  | a third from picture 12 on, nothing before | 23.3 ms |
+  | also half from picture 4 on | 21.4 ms |
+  | half from 4, a third from 8 (kept) | 20.8 ms |
+
+  FPS with the three on in turn: +29.3% +- 2.3 (239 pairs).
+- **Going lower gives nothing:** one bounce ray where two are taken saves 0.3 ms.
+- **Noise** (car standing, only the traced light shown, change from one picture to the next): bounce light 0.71 off, 0.56 to 0.68 on; sun 1.66 off, 1.44 on.
+- **For tests:** `RSX_RT_TURNS=ab,0,1,<A=1&B=0|C=2>` with `GT5P_AB=8f` takes the next group of numbers in each "on" stretch, and `[dxr-ab]` prints the GPU time of each group: several variants in one race. `[rt-turn]` names the picture, for `RSX_SEQ` recordings.
+- **Pictures while driving:** Monza by day with only the traced light shown, and Special Stage Route 5 by night in its tunnel, on and off in turn within one run: no difference in kind seen.
+- **What a player can do:** trace quality one step lower (1 instead of 2) takes the trace from 22.1 to 14.7 ms with `RSX_RT_SETTLED`, 20.8 ms at quality 2 (different runs of the same race). Shadow maps, reflection cube and smoke below 4x: under 1 ms.
+- **Not done:** the reporter's card and 02.11 were not measured; the change is the same shader there.
+
 **2026-12-26, `feature/0.8.6`: the mouse in the menus: the dead My Home, lists that scroll by themselves, Options.** Player report with a 0.8.5 log: back from a used car the game went to My Home and took no input; dealership and Options hard to use with the mouse.
 
 - **Cause of the dead menu:** over empty space the title found nothing under its arrow and took the item in focus away. With a controller there always is one. Back without an item in focus goes to the page's root: it closed the dealer instead of the car page, and My Home came up with no item in focus.
