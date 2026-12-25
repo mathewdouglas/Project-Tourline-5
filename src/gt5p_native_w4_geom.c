@@ -90,9 +90,16 @@ static inline int span(uint32_t lo, uint32_t hi, uint32_t a, uint32_t len)
 
 /* Four single-precision products are exact in double (48 < 53 mantissa bits),
  * so _mm256_fmadd_pd is bit-exact to mul_pd + add_pd and halves latency. */
+INLINE __m128 madd_f(__m128 a, __m128 b, __m128 c, int fma)
+{
+    if (fma)
+        return _mm_fmadd_ps(a, b, c);
+    return _mm256_cvtpd_ps(
+        _mm256_fmadd_pd(_mm256_cvtps_pd(a), _mm256_cvtps_pd(b), _mm256_cvtps_pd(c)));
+}
 INLINE __m128 madd(__m128 a, __m128 b, __m128 c)
 {
-    if (__builtin_expect(w4_vm_fma_on(), 0))
+    if (__builtin_expect(w4_vm_fma_on(), 1))
         return _mm_fmadd_ps(a, b, c);
     return _mm256_cvtpd_ps(
         _mm256_fmadd_pd(_mm256_cvtps_pd(a), _mm256_cvtps_pd(b), _mm256_cvtps_pd(c)));
@@ -194,9 +201,8 @@ INLINE __m256 normal_dot8(const __m256 r[3], __m256 x, __m256 y, __m256 z, int f
 }
 
 /* 8-wide AVX2+FMA skinning kernel for consecutive uniform-matrix groups (kind 4/0/6+0). */
-static AVX int skin_vm(uint8_t* ls, const sk_args* A, const sk_plan* pl)
+INLINE int skin_vm_impl(uint8_t* ls, const sk_args* A, const sk_plan* pl, const int fma)
 {
-    const int fma = w4_vm_fma_on();
     __m128 nan = _mm_setzero_ps();
     __m256 nan8 = _mm256_setzero_ps();
     __m128 acc[4][3];
@@ -401,6 +407,13 @@ static AVX int skin_vm(uint8_t* ls, const sk_args* A, const sk_plan* pl)
     return (_mm_movemask_ps(nan) | _mm256_movemask_ps(nan8)) != 0;
 }
 
+static AVX int skin_vm(uint8_t* ls, const sk_args* A, const sk_plan* pl)
+{
+    if (__builtin_expect(w4_vm_fma_on(), 1))
+        return skin_vm_impl(ls, A, pl, 1);
+    return skin_vm_impl(ls, A, pl, 0);
+}
+
 /* Op 18 lays the streams out consecutively, followed by op 19's bone
  * table. Validate their individual bounds and continuation bits once.
  * All offsets must name a complete matrix in this job. */
@@ -568,7 +581,7 @@ INLINE __m128 reciprocal(__m128 x)
     return madd(madd(f, neg(x), _mm_set1_ps(1)), f, f);
 }
 
-INLINE __m256 reciprocal8(__m256 x)
+INLINE __m256 reciprocal8_f(__m256 x, const int fma)
 {
     const __m256i vi = _mm256_castps_si256(x);
     const __m256i exp = _mm256_and_si256(_mm256_srli_epi32(vi, 23), _mm256_set1_epi32(0xFF));
@@ -594,8 +607,11 @@ INLINE __m256 reciprocal8(__m256 x)
                                    _mm256_set1_ps(1.0f / 524288.0f));
     const __m256 f = _mm256_sub_ps(base, _mm256_mul_ps(step, y));
     const __m256 nx = _mm256_xor_ps(x, _mm256_set1_ps(-0.0f));
-    const int fma = w4_vm_fma_on();
     return nc_fma(nc_fma(f, nx, _mm256_set1_ps(1.0f), fma), f, f, fma);
+}
+INLINE __m256 reciprocal8(__m256 x)
+{
+    return reciprocal8_f(x, w4_vm_fma_on());
 }
 
 INLINE __m256 dot8(__m128 r, __m256 x, __m256 y, __m256 z, int fma)
@@ -669,7 +685,7 @@ static AVX int cull(uint8_t* ls, uint32_t base, const Batch* b)
         __m256 z = _mm256_set_m128(z1, z0);
         __m256 w = dot8(m.row[3], x, y, z, fma), depth = dot8(m.row[2], x, y, z, fma);
         __m256 aw = _mm256_andnot_ps(sgn8, w);
-        __m256 inv = reciprocal8(aw);
+        __m256 inv = reciprocal8_f(aw, fma);
         __m256 behind = _mm256_blendv_ps(_mm256_setzero_ps(), one8, w);
         __m256 u = nc_fma(behind, ext0, nc_fma(dot8(m.row[0], x, y, z, fma), inv, bias8, fma), fma);
         __m256 v = nc_fma(behind, ext2, nc_fma(dot8(m.row[1], x, y, z, fma), inv, bias8, fma), fma);
@@ -934,7 +950,7 @@ static AVX int dynamic_pass(uint8_t* ls, uint32_t base, const Batch* b, uint32_t
         __m256 x = _mm256_set_m128(x1, x0);
         __m256 y = _mm256_set_m128(y1, y0);
         __m256 z = _mm256_set_m128(z1, z0);
-        __m256 inv = _mm256_andnot_ps(sgn8, reciprocal8(dot8(m.row[3], x, y, z, fma)));
+        __m256 inv = _mm256_andnot_ps(sgn8, reciprocal8_f(dot8(m.row[3], x, y, z, fma), fma));
         __m256 px = nc_fma(dot8(m.row[0], x, y, z, fma), inv, bias8, fma);
         __m256 py = nc_fma(dot8(m.row[1], x, y, z, fma), inv, bias8, fma);
         __m256 pz = nc_fma(dot8(m.row[2], x, y, z, fma), inv, bias8, fma);
