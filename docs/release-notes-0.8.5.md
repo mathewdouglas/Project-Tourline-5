@@ -77,7 +77,7 @@ SHA-256 `cdc0465c4170a900fe0e18e0c2b27dca02e4351574c3ed552e53ed8fbd96410e`
 | 02.11 crowded Monza | 58.9 FPS | 56.1 FPS |
 
 - With the cap there is little left to gain on this PC, and one slow run of 0.8.4 makes up most of the difference on 02.11. The gain shows where the processor is the limit. Test builds of 01.04 at crowded Monza without the cap: 71.3 to 76.6 FPS with all 12 threads, and about 5% more with 8 threads from another set of changes.
-- The 02.11 car list on test builds: opened 15 times, no graphics error.
+- The 02.11 car list on the later test builds: opened 15 times, no graphics error. An earlier one had it once.
 - Look around was tried with a simulated stick, not with a real controller.
 - Windows Defender on our PC: no threats found.
 - VirusTotal:
