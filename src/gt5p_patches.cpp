@@ -80,6 +80,7 @@ extern "C" bool gt5p_patches_has_unlock_fps(void)
 
 static int s_unlock_fps_wanted = 0; /* 0 = off, 1 = races only (default), 2 = force all screens */
 static int s_unlock_fps_in_race = 0;
+extern "C" volatile long g_rsx_in_race;   /* rsx_d3d12_backend.c */
 
 static void unlock_fps_refresh(void)
 {
@@ -108,6 +109,7 @@ extern "C" void gt5p_patches_set_in_race(int in_race)
     const int r = in_race ? 1 : 0;
     if (r == s_unlock_fps_in_race) return;
     s_unlock_fps_in_race = r;
+    g_rsx_in_race = r;
     unlock_fps_refresh();
 }
 

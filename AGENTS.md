@@ -240,7 +240,7 @@ The source decides, not this table. Port defaults are the `defaults[]` table in
 | `GT5P_DISC_SHADERS` | 1: builds the game's shaders from the player's disc once, before the first start |
 | `RSX_UPSCALER` | `auto`: DLSS on NVIDIA, FSR 3.1 otherwise. Frame Generation: `RSX_FG_BACKEND` `auto` (follows the upscaler; AMD's where NVIDIA's cannot run), `dlss`, `fsr`; `RSX_FG_AMD=0` leaves AMD's out |
 | `RSX_AA=smaa`, `RSX_VRAM_BUDGET` | Off, opt-in |
-| `RSX_RT` (ray tracing) | Off, opt-in. When on: `RSX_RT_FIX`, `RSX_RT_MESH`, `RSX_RT_CUTOUT`, `RSX_RT_ALPHA`, `RSX_RT_TREES`, `RSX_RT_SUN_FULL`, `RSX_RT_MEMORY`, `RSX_RT_AO_SKY`, `RSX_RT_SPLIT`, `RSX_RT_KEEP`, `RSX_RT_REFL_FULL`, `RSX_RT_WHEELS`, `RSX_RT_PROGRAM_LIGHT`, `RSX_RT_SUN_VOTE`, `RSX_RT_COCKPIT`, `RSX_RT_SUN_CRISP`, `RSX_RT_GLOW_KEEP`, `RSX_RT_NIGHT_TRACK` and `RSX_CAM_WORLD` are on, `RSX_RT_GI_SKY` is off, and so is `RSX_RT_ROOM_CAST` (1: in rooms the backdrop casts shadows too) |
+| `RSX_RT` (ray tracing) | Off, opt-in. When on: `RSX_RT_FIX`, `RSX_RT_MESH`, `RSX_RT_CUTOUT`, `RSX_RT_ALPHA`, `RSX_RT_TREES`, `RSX_RT_SUN_FULL`, `RSX_RT_MEMORY`, `RSX_RT_AO_SKY`, `RSX_RT_SPLIT`, `RSX_RT_KEEP`, `RSX_RT_REFL_FULL`, `RSX_RT_WHEELS`, `RSX_RT_PROGRAM_LIGHT`, `RSX_RT_SUN_VOTE`, `RSX_RT_COCKPIT`, `RSX_RT_SUN_CRISP`, `RSX_RT_GLOW_KEEP`, `RSX_RT_NIGHT_TRACK` and `RSX_CAM_WORLD` are on, `RSX_RT_GI_SKY` is off, and so are `RSX_RT_ROOM_WALLS` (1: in dealerships and the car list rays see the room too, not only the car) and `RSX_RT_ROOM_AO` (1: corner shading on a dealership's shiny floor) |
 | `GT5P_PPU_FAST` (CMake: PPU rewriter, run by the build itself) | On. A PGO profile fits only the setting it was made with |
 | `GT5P_PICTURE_KEY` | `F12` saves the picture as a PNG in `Pictures\Tourline 5` (`GT5P_PICTURE_DIR`); `off` removes it |
 | `GT5P_SPEED_PAD`, `GT5P_AI_DRIVER_PAD`, `GT5P_RT_PAD`, `GT5P_PICTURE_PAD` | Off, opt-in: controller buttons for the hotkeys, one or two together (`l3+r3`) |
@@ -248,7 +248,7 @@ The source decides, not this table. Port defaults are the `defaults[]` table in
 | `PAD_DS_HAPTICS`, `PAD_DS_LIGHTS`, `GT5P_TELEMETRY` | Off, opt-in. `GT5P_CAR_DATA=0` stops reading the player's car, `PAD_DS_CAR=0` keeps the triggers on the game's vibration |
 | `GT5P_UNPARK` | 1: wakes sleeping CPU cores while the game is slow; 2 only logs |
 | `PS3_VM_PAGES` | 1: our own list of committed guest pages instead of `VirtualQuery`; 2 checks it |
-| `RSX_SMOKE_SCALE`, `RSX_REFLECTION_SCALE` | Automatic: smoke pictures about as high as the 3D picture; the reflection cube at 2x with a video memory budget of 5 GB or more, except with ray tracing on. `1`: the game's sizes |
+| `RSX_SMOKE_SCALE`, `RSX_REFLECTION_SCALE` | Automatic: smoke pictures about as high as the 3D picture; the reflection cube at 2x with a video memory budget of 5 GB or more, except with ray tracing on and in menus (`RSX_REFLECTION_MENUS=1`: there too). `1`: the game's sizes |
 | `RSX_DISPLAY_LOCK` | 1: the 59.94 Hz clock follows a monitor of about 60 Hz or a multiple (vsync on, no frame generation, no variable refresh); 2 also logs |
 | `RSX_SHADOW_SCALE` | Automatic: shadow maps at 2x with a video memory budget of 5 GB or more. `1`: the game's size |
 | `RSX_PART_TEX` | 1: a texture on units 4 to 15 that is only part of a target gets its own copy with its levels (wet roads); `0` binds the whole target |

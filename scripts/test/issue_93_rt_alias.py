@@ -36,7 +36,7 @@ def main():
     wb = cut(be, "static void off_rt_evict_writeback(int slot)", "/* Free a target as eviction does")
     assert "o->last_use <= r->last_use) continue;" in wb and "if (skip) continue;" in wb
 
-    helpers = (cut(be, "static void rsx_aa_factor(", "/* The target whose guest-memory extent")
+    helpers = (cut(be, "static void rsx_aa_factor(u32 aa, u32* ax, u32* ay)\n{", "/* The target whose guest-memory extent")
                + cut(be, "static u32 tex_guest_bytes(", "/* The draw's border-addressed units"))
     work = Path(tempfile.mkdtemp(prefix="test-93-", dir=ROOT / "scratch"))
     try:
@@ -47,7 +47,7 @@ def main():
 #include <stdint.h>
 #include <string.h>
 typedef uint8_t u8; typedef uint32_t u32; typedef uint64_t u64;
-typedef struct { u32 off, w, h, pitch, aa; int used; u64 last_use;
+typedef struct { u32 off, w, h, pitch, aa, ls, gw, gh; int used; u64 last_use;
                  u64* pg_h; u64* pg_f; u32 pg_n, pg_off; u64 pg_chk_frame; u32 pg_chk_p0, pg_chk_p1; int pg_chk_res; } OffRT;
 static struct { OffRT off_rt[4]; u64 frame_count; } s_d3d;
 uint8_t* vm_base;

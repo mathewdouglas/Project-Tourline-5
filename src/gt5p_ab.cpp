@@ -14,7 +14,7 @@
  * is slower than 3 pictures, such as GT5P_RT_SAVE, needs the first form.
  *
  * Settings that follow g_ps3_ab: GT5P_RT_SAVE=3,
- * SPU_COH_ACK_STRIPES=3, GT5P_SPU_PM_CHAIN=3, GT5P_SPU_MERGE=3, GT5P_MIRROR_DETAIL=40,3.
+ * SPU_COH_ACK_STRIPES=3, GT5P_SPU_PM_CHAIN=3, GT5P_SPU_MERGE=3, GT5P_MIRROR_DETAIL=40,3, SPU_LABEL_WAIT=3, SPU_SMC_RUNS=3.
  *
  * GT5P_SPU_MERGE=1 (default) the merged blocks of scripts/spu_w6_merge.py's TARGETS_SWITCHED;  0: one by one, as before
  */

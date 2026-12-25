@@ -48,7 +48,7 @@ def main():
     assert "if (!o->res || !o->ww_gen) continue;" in own and "if (g) o->ww_gen = g;" in own
 
     assert be.count("off_rt_ww_own_write(") == 5, "definition, eviction, wb_flush and two in lrb_flush"
-    assert "off_rt_ww_own_write(s_wb_done[k].ea" in be
+    assert "off_rt_ww_own_write(s_wb_done[bk][k].ea" in be
     assert "off_rt_ww_own_write(s_lrb[k].ea, s_lrb[k].h * s_lrb[k].pitch);" in be
     assert "if (s_lrb[k].dst_ea) off_rt_ww_own_write(s_lrb[k].dst_ea" in be
     print("issue_110_evict_ww: PASS")

@@ -463,6 +463,7 @@ add_executable(gt5p
     src/gt5p_cardata.cpp
     src/gt5p_rt_save.cpp
     src/gt5p_ab.cpp
+    src/gt5p_label_wait.cpp
     src/gt5p_picture.cpp
     src/gt5p_guest_timing.cpp
     src/gt5p_early_geometry.cpp
