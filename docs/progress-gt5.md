@@ -17,7 +17,7 @@
 
 - **02.11 costs far more CPU in this test build:** 337 to 345 Mcycles a frame against about 207 (51 to 53 FPS and about 79), but it has no PGO profile and other cars; the released 02.11 has a profile. Not a measure of the release.
 
-- **Restart test (`b86f`, both versions, 8 threads):** the Monza race restarted 20 times in one session of 9 minutes, 22 s apart. No hang and no error; the longest gap between two pictures 93 ms on 01.04 and 123 ms on 02.11. The first pictures of the SPU changes after a full load of other tracks and with 4 threads are being checked.
+- **Restart test (`b86f`, both versions, 8 threads):** the Monza race restarted 20 times in one session of 9 minutes, 22 s apart. No hang and no error; the longest gap between two pictures 93 ms on 01.04 and 123 ms on 02.11. Other tracks and 4 threads (`sa1` to `sa4`, `sb1` to `sb4`: eight short races, both versions, four of them with `GT5P_CPU_MASK=F`, one with ray tracing): no error in the logs, pictures right, longest gap in the last 15 s 24 to 49 ms with 8 threads and 49 to 80 ms with 4. With 4 threads: 41 and 35 FPS on 01.04, 30 and 36 on 02.11 (without a PGO profile). Single runs, a check and not a comparison.
 - **An existing `generated/`:** `spu_w6_merge.py` now puts programs back that an older list had joined (`jFE031AF6`), and `--check` names them. New joins must come before `spu_selfloop.py`, so repeat the SPU lift and steps 7 to 13.
 
 **2026-12-25, `feature/0.8.5-visuals`: `RSX_SCENE_PACE` measured on 02.11 too.** 1440p, FSR DLAA, crowded Monza, 4000 pictures (`u5`): pictures more than 4 ms off between the movement in them and the time they are shown 29% without and 3% with; 72.6 and 73.6 FPS. `RSX_SCENE_PACE_EASE` 0.96. As on 01.04 (19% and 1%).
