@@ -18,6 +18,8 @@
   - `gt5p_autodetail.cpp` (`BUG-21`): with vsync the goal is no higher than the monitor's rate (`rsx_d3d12_monitor_cap()`, `GT5P_AUTO_DETAIL_MONITOR=0`).
   - Post-lift scripts (`BUG-17`, `BUG-18`): `--check` ends with 1 when something is missing in all twelve. It found the missing job manager hooks in this checkout at once. `ppu_native_patch.py` knows a second hook in the same function.
   - `spurs_policy.c`: a diagnostic line printed counters that nothing filled.
+- **Found on the way:** the four face buttons in Xbox style had red and blue swapped, since the first version (0.8.6 too). GT5 keeps these 36x36 pictures as B,G,R,A, not R,G,B,A (the red circle's bytes: 59, 82, 172). `order=bgra` in `assets/glyphs/textures.txt`.
+- **In the game:** `RSX_RT=5 RSX_RT_MESH=0` crashed the build before at once and runs now; button pictures in all four styles load (dealership, and changing every 1.5 s in the menu); a race start with ray tracing on 01.04 and 02.11.
 - **No change:** the 4 GB wrap in `vm_block_reserved()` (such a copy leaves guest memory anyway); single rounding in `w4_op_0a` (`GT5P_W4_VM_FMA=1` rounds so by choice, `=0` is exact); the controller's first read (`BUG-22`; runs under a lock); `rsx_rt_alpha.h`'s static scratch (`BUG-16`; one thread); the second reflection ray with `RSX_RT_SPLIT=0` (`RT-05`; a diagnostic setting).
 - **Repaired before, by the performance branch:** `BUG-10`, `BUG-12`, `BUG-19`, `BUG-20`, `BUG-23` to `BUG-28`.
 

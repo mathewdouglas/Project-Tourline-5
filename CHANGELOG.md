@@ -18,6 +18,7 @@ versions follow [SemVer](https://semver.org/).
 - **Mods install again when the game's files are read from the disc (`01.04` and `2.11`):** the launcher refused a mod if every file it replaces is one that is not copied to the PC. It now compares those files too, by size and checksum.
 - **Automatic detail is off by default (`01.04` and `2.11`).** The game keeps the detail you set. An installation that already has it saved as on keeps it on; switch it in `F1` > Detail, or with `GT5P_AUTO_DETAIL`.
 - **Automatic detail on 50 Hz monitors with V-Sync (`01.04` and `2.11`):** it took the 50 FPS the monitor allows for a slow PC, lowered the detail and gave it back, over and over. Rollback: `GT5P_AUTO_DETAIL_MONITOR=0`.
+- **Xbox button pictures in the right colours (`01.04` and `2.11`):** red and blue were swapped, so B was blue and X red in the help bars and pause screens.
 - **Smaller repairs:** the garage repair writes the whole save before it replaces any part of it; wheel effects of a DualSense come back in the next race after they were switched off for bad data; the clock is right in the hours around a change to or from summer time.
 - **A paused picture stands still with DLSS and FSR (`01.04` and `2.11`):** the game shifts still pictures by half a pixel on every second frame to smooth edges, and with an upscaler that showed as a slight shake. Rollback: `RSX_STILL_STEADY=0`.
 

@@ -88,9 +88,9 @@ struct Img {
 struct Cell { int btn, x, y, w, h, fx, fy, fw, fh; };   /* f*: box to fit the art in, 0 = the button's own */
 /* A texture with button cells, or (outline) the game's highlight ring for one
  * button of a picture: cells[0] is then that button's box in the picture. */
-/* rgba: an uncompressed texture's bytes are R,G,B,A rather than A,R,G,B (the
- * title's sampler remap puts them back; GT5's button icons, order=rgba). */
-struct Entry { unsigned w, h; std::vector<Cell> cells; int inset = 0, ring = 5; bool outline = false, rgba = false; };
+/* bgra: an uncompressed texture's bytes are B,G,R,A rather than A,R,G,B (the
+ * title's sampler remap puts them back; GT5's button icons, order=bgra). */
+struct Entry { unsigned w, h; std::vector<Cell> cells; int inset = 0, ring = 5; bool outline = false, bgra = false; };
 
 std::map<unsigned long long, Entry> g_table;
 Img g_art[5][B_N];                     /* [style][button], empty = keep */
@@ -291,24 +291,24 @@ bool argb_layout_ok(int w, int h, bool linear)
 {
     return linear || ((w & (w - 1)) == 0 && (h & (h - 1)) == 0);
 }
-void decode_argb(const uint8_t* src, int w, int h, bool linear, bool rgba, Img& out)
+void decode_argb(const uint8_t* src, int w, int h, bool linear, bool bgra, Img& out)
 {
     out.w = w; out.h = h; out.px.assign((size_t)w * h * 4, 0);
     for (int y = 0; y < h; y++)
         for (int x = 0; x < w; x++) {
             const uint8_t* q = src + argb_index(x, y, w, h, linear) * 4;
             uint8_t* d = &out.px[((size_t)y * w + x) * 4];
-            if (rgba) memcpy(d, q, 4);
+            if (bgra) { d[0] = q[2]; d[1] = q[1]; d[2] = q[0]; d[3] = q[3]; }
             else { d[0] = q[1]; d[1] = q[2]; d[2] = q[3]; d[3] = q[0]; }
         }
 }
-void encode_argb(const Img& im, bool linear, bool rgba, uint8_t* dst)
+void encode_argb(const Img& im, bool linear, bool bgra, uint8_t* dst)
 {
     for (int y = 0; y < im.h; y++)
         for (int x = 0; x < im.w; x++) {
             const uint8_t* s = &im.px[((size_t)y * im.w + x) * 4];
             uint8_t* q = dst + argb_index(x, y, im.w, im.h, linear) * 4;
-            if (rgba) memcpy(q, s, 4);
+            if (bgra) { q[0] = s[2]; q[1] = s[1]; q[2] = s[0]; q[3] = s[3]; }
             else { q[0] = s[3]; q[1] = s[0]; q[2] = s[1]; q[3] = s[2]; }
         }
 }
@@ -515,7 +515,7 @@ std::vector<uint8_t> build(const Entry& e, int style, unsigned w, unsigned h, un
     Img im;
     if (argb) {
         if (nbytes < (size_t)w * h * 4 || !argb_layout_ok((int)w, (int)h, linear)) return {};
-        decode_argb(src, (int)w, (int)h, linear, e.rgba, im);
+        decode_argb(src, (int)w, (int)h, linear, e.bgra, im);
     } else {
         if (nbytes < bc3_size((int)w, (int)h)) return {};
         decode_bc3(src, (int)w, (int)h, im);
@@ -523,7 +523,7 @@ std::vector<uint8_t> build(const Entry& e, int style, unsigned w, unsigned h, un
     if (e.outline) {
         if (e.cells.empty() || !outline_ring(e, style, im)) return {};
         std::vector<uint8_t> out(src, src + nbytes);
-        if (argb) { encode_argb(im, linear, e.rgba, out.data()); return out; }
+        if (argb) { encode_argb(im, linear, e.bgra, out.data()); return out; }
         size_t at = 0;
         Img lv = im;
         for (unsigned l = 0; l < std::max(1u, levels); l++) {
@@ -556,7 +556,7 @@ std::vector<uint8_t> build(const Entry& e, int style, unsigned w, unsigned h, un
     }
     if (!changed) return {};
     std::vector<uint8_t> out(src, src + nbytes);   /* anything not rewritten stays the game's */
-    if (argb) { encode_argb(im, linear, e.rgba, out.data()); return out; }   /* level 0 only, as uploaded */
+    if (argb) { encode_argb(im, linear, e.bgra, out.data()); return out; }   /* level 0 only, as uploaded */
     size_t at = 0;
     Img lv = im;
     for (unsigned l = 0; l < std::max(1u, levels); l++) {
@@ -635,8 +635,8 @@ void load_table()
             if (cell[0] == '#') break;
             if (!cell.compare(0, 6, "inset=")) { e.inset = atoi(cell.c_str() + 6); continue; }
             if (!cell.compare(0, 5, "ring=")) { e.ring = atoi(cell.c_str() + 5); continue; }
-            if (cell == "order=rgba") { e.rgba = true; continue; }
-            if (cell == "order=argb") { e.rgba = false; continue; }
+            if (cell == "order=bgra") { e.bgra = true; continue; }
+            if (cell == "order=argb") { e.bgra = false; continue; }
             if (!cell.compare(0, 8, "outline:")) { e.outline = true; cell.erase(0, 8); }
             const size_t at = cell.find('@');
             Cell c{};
