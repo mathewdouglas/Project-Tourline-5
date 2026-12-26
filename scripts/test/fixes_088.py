@@ -185,6 +185,26 @@ int main()
     CHECK(s_mem[s_fake_person + 0x0C] == 0);
     CHECK(r == 0);
 
+    /* 7. AI seat disabled (+0x08 = 1 on AI) while active: hands seat 0 back cleanly. */
+    gt5p_ai_driver_set(1);
+    r = poll_kind();
+    CHECK(s_mem[s_fake_table + 0x204] == 1);
+    s_mem[s_fake_ai + 0x08] = 1;
+    r = poll_kind();
+    CHECK(s_mem[s_fake_table + 0x204] == 0);
+    CHECK(gt5p_ai_driver_on() == 1);
+    s_mem[s_fake_ai + 0x08] = 0;
+
+    /* 8. New race loads where seat 1 is ALREADY occupied (real driver-change race):
+     *    person_hook must clear stale s_table/s_ai_obj so gt5p_ai_driver_ready() == 0
+     *    and kind_hook does not touch the new race's table. */
+    wbe32(s_fake_table + 4 + 1 * 4, 0x28000); /* seat 1 pre-occupied */
+    s_reg[0](&ctx);
+    CHECK(gt5p_ai_driver_ready() == 0);
+    s_mem[s_fake_table + 0x204] = 0;
+    r = poll_kind();
+    CHECK(s_mem[s_fake_table + 0x204] == 0);
+
     printf(bad ? "%d FAILED\n" : "PASS (safe)\n", bad);
     return bad != 0;
 }
@@ -236,10 +256,175 @@ int main(void)
     CHECK(fmaf(af, bf, -1.0f) == exactf);
     CHECK(-fmaf(af, bf, -1.0f) == -exactf);
 
+    /* spu_dftsv: verify all 7 special classes (NaN, +Inf, -Inf, +0, -0, +denorm, -denorm) + normal. */
+    auto mk_bits = [](uint64_t hi, uint64_t lo) -> u128 {
+        u128 r;
+        r._u32[0] = (uint32_t)(hi >> 32); r._u32[1] = (uint32_t)hi;
+        r._u32[2] = (uint32_t)(lo >> 32); r._u32[3] = (uint32_t)lo;
+        return r;
+    };
+    const uint64_t kVals[8] = {
+        0x7FF8000000000001ULL, /* NaN     -> bit 6 (0x40) */
+        0x7FF0000000000000ULL, /* +Inf    -> bit 5 (0x20) */
+        0xFFF0000000000000ULL, /* -Inf    -> bit 4 (0x10) */
+        0x0000000000000000ULL, /* +0.0    -> bit 3 (0x08) */
+        0x8000000000000000ULL, /* -0.0    -> bit 2 (0x04) */
+        0x0000000000000001ULL, /* +denorm -> bit 1 (0x02) */
+        0x8000000000000001ULL, /* -denorm -> bit 0 (0x01) */
+        0x3FF0000000000000ULL, /* +1.0    -> none  (0x00) */
+    };
+    const int kBits[8] = { 0x40, 0x20, 0x10, 0x08, 0x04, 0x02, 0x01, 0x00 };
+    for (int i = 0; i < 8; i++) {
+        u128 v = mk_bits(kVals[i], kVals[7 - i]);
+        for (int b = 0; b < 7; b++) {
+            u128 m = spu_dftsv(v, 1 << b);
+            const uint32_t e0 = (kBits[i] == (1 << b)) ? 0xFFFFFFFFu : 0u;
+            const uint32_t e1 = (kBits[7 - i] == (1 << b)) ? 0xFFFFFFFFu : 0u;
+            CHECK(m._u32[0] == e0 && m._u32[1] == e0 && m._u32[2] == e1 && m._u32[3] == e1);
+        }
+    }
+
     printf(bad ? "%d FAILED\n" : "PASS\n", bad);
     return bad != 0;
 }
 """
+
+
+def build_vmx_be_harness(td: pathlib.Path) -> pathlib.Path:
+    """Ask ppu_lifter.py to translate all 15 fixed VMX ops and build a C++ test that
+    executes the generated statements directly, checking big-endian lanes and aliasing."""
+    lifter_path = RT / "tools" / "ppu_lifter.py"
+    sys.path.insert(0, str(lifter_path.parent))
+    import ppu_lifter, ppu_disasm
+    l = ppu_lifter.PPULifter()
+    def tr(mn, ops):
+        return l._translate_op(ppu_disasm.Instruction(0, 0, mn, ops), None)
+
+    src = f"""
+#include <cstdio>
+#include <cstdint>
+#include <cstring>
+#include "ppu_context.h"
+
+static inline uint32_t ppu_vbswap32(uint32_t x) {{
+    return (x >> 24) | ((x >> 8) & 0xFF00u) | ((x << 8) & 0xFF0000u) | (x << 24);
+}}
+static inline void ppu_vldu4(const void* v, uint32_t o[4]) {{
+    const uint8_t* p = (const uint8_t*)v;
+    for (int i = 0; i < 4; i++) {{ uint32_t b; memcpy(&b, p + i*4, 4); o[i] = ppu_vbswap32(b); }}
+}}
+static inline void ppu_vstu4(void* v, const uint32_t in[4]) {{
+    uint8_t* p = (uint8_t*)v;
+    for (int i = 0; i < 4; i++) {{ uint32_t b = ppu_vbswap32(in[i]); memcpy(p + i*4, &b, 4); }}
+}}
+static void set_u32(void* v, uint32_t a, uint32_t b, uint32_t c, uint32_t d) {{
+    uint32_t t[4] = {{a, b, c, d}}; ppu_vstu4(v, t);
+}}
+static void set_u16(void* v, const uint16_t in[8]) {{
+    uint8_t* p = (uint8_t*)v;
+    for (int i = 0; i < 8; i++) {{ p[2*i] = (uint8_t)(in[i] >> 8); p[2*i+1] = (uint8_t)in[i]; }}
+}}
+static uint16_t get_u16(const void* v, int i) {{
+    const uint8_t* p = (const uint8_t*)v;
+    return (uint16_t)(((uint16_t)p[2*i] << 8) | p[2*i+1]);
+}}
+static uint32_t get_u32(const void* v, int i) {{
+    uint32_t o[4]; ppu_vldu4(v, o); return o[i];
+}}
+static uint8_t get_u8(const void* v, int i) {{ return ((const uint8_t*)v)[i]; }}
+
+static int bad = 0;
+#define CHECK(x) do {{ if (!(x)) {{ printf("FAIL line %d: %s\\n", __LINE__, #x); bad++; }} }} while (0)
+
+int main() {{
+    ppu_context c{{}}; ppu_context* ctx = &c;
+
+    /* 1. vpkuwum with vD == vB aliasing: low 16 bits of BE words */
+    set_u32(&ctx->vr[1], 0x11112222u, 0x33334444u, 0x55556666u, 0x77778888u);
+    set_u32(&ctx->vr[2], 0x9999AAAAu, 0xBBBBCCCCu, 0xDDDDDEEEu, 0xFFFF0123u);
+    {tr('vpkuwum', 'v2, v1, v2')}
+    CHECK(get_u16(&ctx->vr[2], 0) == 0x2222u && get_u16(&ctx->vr[2], 3) == 0x8888u);
+    CHECK(get_u16(&ctx->vr[2], 4) == 0xAAAAu && get_u16(&ctx->vr[2], 7) == 0x0123u);
+
+    /* 2. vpkuwus: saturate BE u32 -> BE u16 with vD == vB */
+    set_u32(&ctx->vr[1], 0x00010000u, 0x00001234u, 0xFFFFFFFFu, 0u);
+    set_u32(&ctx->vr[2], 0x0000FFFFu, 0x00020000u, 1u, 0x80000000u);
+    {tr('vpkuwus', 'v2, v1, v2')}
+    CHECK(get_u16(&ctx->vr[2], 0) == 0xFFFFu && get_u16(&ctx->vr[2], 1) == 0x1234u);
+    CHECK(get_u16(&ctx->vr[2], 4) == 0xFFFFu && get_u16(&ctx->vr[2], 5) == 0xFFFFu && get_u16(&ctx->vr[2], 6) == 1u);
+
+    /* 3. vpkuhus & vpkshss with vD == vB */
+    const uint16_t h1[8] = {{0x0100, 0x007F, 0xFFFF, 0x0000, 0x0080, 0x00FE, 0x00FF, 0x0200}};
+    const uint16_t h2[8] = {{0xFF80, 0xFF00, 0x007F, 0x0080, 0x0001, 0xFFFF, 0x8000, 0x7FFF}};
+    set_u16(&ctx->vr[1], h1); set_u16(&ctx->vr[2], h2);
+    {tr('vpkuhus', 'v2, v1, v2')}
+    CHECK(get_u8(&ctx->vr[2], 0) == 255 && get_u8(&ctx->vr[2], 1) == 0x7F && get_u8(&ctx->vr[2], 3) == 0 && get_u8(&ctx->vr[2], 8) == 255 && get_u8(&ctx->vr[2], 12) == 1);
+    set_u16(&ctx->vr[1], h1); set_u16(&ctx->vr[2], h2);
+    {tr('vpkshss', 'v2, v1, v2')}
+    CHECK((int8_t)get_u8(&ctx->vr[2], 0) == 127 && (int8_t)get_u8(&ctx->vr[2], 2) == -1 && (int8_t)get_u8(&ctx->vr[2], 8) == -128 && (int8_t)get_u8(&ctx->vr[2], 9) == -128 && (int8_t)get_u8(&ctx->vr[2], 15) == 127);
+
+    /* 4. vcmpequh. & vcmpequb. with vD == vA aliasing (must NOT corrupt CR6!) */
+    const uint16_t heq[8] = {{1, 2, 3, 4, 5, 6, 7, 8}};
+    set_u16(&ctx->vr[1], heq); set_u16(&ctx->vr[2], heq);
+    ctx->cr = 0;
+    {tr('vcmpequh.', 'v1, v1, v2')}
+    CHECK(((ctx->cr >> 4) & 0xFu) == 8u); /* all equal -> CR6 = 8 */
+    memset(&ctx->vr[1], 0x55, 16); memset(&ctx->vr[2], 0x55, 16);
+    ctx->cr = 0;
+    {tr('vcmpequb.', 'v1, v1, v2')}
+    CHECK(((ctx->cr >> 4) & 0xFu) == 8u);
+    memset(&ctx->vr[1], 0x01, 16); memset(&ctx->vr[2], 0x00, 16);
+    ctx->cr = 0;
+    {tr('vcmpequb.', 'v1, v1, v2')}
+    CHECK(((ctx->cr >> 4) & 0xFu) == 2u); /* none equal -> CR6 = 2 (old code wrote d[i]=0 == b[i] and got 8!) */
+
+    /* 5. vadduhs, vaddshs, vadduws, vsubsws (BE) */
+    const uint16_t u1[8] = {{0xFF00, 100, 0x8000, 0, 1, 2, 3, 4}};
+    const uint16_t u2[8] = {{0x0200, 200, 0x8000, 0, 1, 2, 3, 4}};
+    set_u16(&ctx->vr[1], u1); set_u16(&ctx->vr[2], u2);
+    {tr('vadduhs', 'v3, v1, v2')}
+    CHECK(get_u16(&ctx->vr[3], 0) == 0xFFFFu && get_u16(&ctx->vr[3], 1) == 300u && get_u16(&ctx->vr[3], 2) == 0xFFFFu);
+    const uint16_t s1[8] = {{0x7F00, 0x8001, 10, 0, 0, 0, 0, 0}};
+    const uint16_t s2[8] = {{0x0200, 0xFF00, (uint16_t)-20, 0, 0, 0, 0, 0}};
+    set_u16(&ctx->vr[1], s1); set_u16(&ctx->vr[2], s2);
+    {tr('vaddshs', 'v3, v1, v2')}
+    CHECK((int16_t)get_u16(&ctx->vr[3], 0) == 32767 && (int16_t)get_u16(&ctx->vr[3], 1) == -32768 && (int16_t)get_u16(&ctx->vr[3], 2) == -10);
+    set_u32(&ctx->vr[1], 0xFFFFFF00u, 100u, 0x7FFFFFFFu, 0x80000000u);
+    set_u32(&ctx->vr[2], 0x00000200u, 200u, 0xFFFFFFFFu, 0x00000001u);
+    {tr('vadduws', 'v3, v1, v2')}
+    CHECK(get_u32(&ctx->vr[3], 0) == 0xFFFFFFFFu && get_u32(&ctx->vr[3], 1) == 300u);
+    {tr('vsubsws', 'v3, v1, v2')}
+    CHECK((int32_t)get_u32(&ctx->vr[3], 2) == 0x7FFFFFFF && (int32_t)get_u32(&ctx->vr[3], 3) == (int32_t)0x80000000);
+
+    /* 6. vmsumshm, vsum2sws, vmulouh, vmuleuh, vmsummbm (BE) */
+    const uint16_t m1[8] = {{2, 3, (uint16_t)-4, 5, 10, 20, 100, 200}};
+    const uint16_t m2[8] = {{10, 20, 30, 40, 2, 3, 4, 5}};
+    set_u16(&ctx->vr[1], m1); set_u16(&ctx->vr[2], m2);
+    set_u32(&ctx->vr[3], 1000u, 2000u, 3000u, 4000u);
+    {tr('vmsumshm', 'v4, v1, v2, v3')}
+    CHECK((int32_t)get_u32(&ctx->vr[4], 0) == 1000 + 2*10 + 3*20);
+    CHECK((int32_t)get_u32(&ctx->vr[4], 1) == 2000 + (-4)*30 + 5*40);
+    {tr('vmuleuh', 'v4, v1, v2')}
+    CHECK(get_u32(&ctx->vr[4], 0) == 20u && get_u32(&ctx->vr[4], 2) == 20u);
+    {tr('vmulouh', 'v4, v1, v2')}
+    CHECK(get_u32(&ctx->vr[4], 0) == 60u && get_u32(&ctx->vr[4], 3) == 1000u);
+    set_u32(&ctx->vr[1], 10u, 20u, 0x7FFFFFFFu, 100u);
+    set_u32(&ctx->vr[2], 0u, 30u, 0u, 100u);
+    {tr('vsum2sws', 'v1, v1, v2')}
+    CHECK(get_u32(&ctx->vr[1], 0) == 0u && get_u32(&ctx->vr[1], 1) == 60u && get_u32(&ctx->vr[1], 2) == 0u && (int32_t)get_u32(&ctx->vr[1], 3) == 0x7FFFFFFF);
+    memset(&ctx->vr[1], 0xFE, 16); /* -2 in every int8 */
+    memset(&ctx->vr[2], 0x05, 16); /* +5 in every uint8 */
+    set_u32(&ctx->vr[3], 100u, 200u, 300u, 400u);
+    {tr('vmsummbm', 'v4, v1, v2, v3')}
+    CHECK((int32_t)get_u32(&ctx->vr[4], 0) == 100 - 40 && (int32_t)get_u32(&ctx->vr[4], 3) == 400 - 40);
+
+    printf(bad ? "%d FAILED\\n" : "PASS\\n", bad);
+    return bad != 0;
+}}
+"""
+    out = td / "vmx_be_test.cpp"
+    out.write_text(src, encoding="utf-8")
+    return out
 
 
 def test_ppu_lifter_vmx_fma():
@@ -273,7 +458,8 @@ def main():
     with tempfile.TemporaryDirectory() as td:
         td = pathlib.Path(td)
         (td / "ai_test.cpp").write_text(AI_HARNESS, encoding="utf-8")
-        (td / "spu_dfma_test.c").write_text(SPU_DFMA_HARNESS, encoding="utf-8")
+        (td / "spu_dfma_test.cpp").write_text(SPU_DFMA_HARNESS, encoding="utf-8")
+        vmx_src = build_vmx_be_harness(td)
 
         inc_rt_inc = RT / "include"
         inc_rt_ppu = RT / "runtime/ppu"
@@ -283,6 +469,7 @@ def main():
         inc_rt_inp = RT / "libs/input"
         inc_rt_sys = RT / "libs/system"
         inc_rt_fs  = RT / "libs/filesystem"
+        inc_rt_cod = RT / "libs/codec"
 
         bat = td / "build.bat"
         bat.write_text(
@@ -292,26 +479,41 @@ def main():
             f'@clang-cl /nologo /EHsc /O2 -std:c++20 -D_CRT_SECURE_NO_WARNINGS '
             f'-I"{REPO / "src"}" -I"{inc_rt_ppu}" -I"{inc_rt_mem}" -I"{inc_rt_inc}" '
             f'"{td / "ai_test.cpp"}" /Fo"{td}\\\\" /Fe:"{td / "ai_test.exe"}" || exit /b 1\n'
-            # 2. Build & link SPU DFMA harness
-            f'@clang-cl /nologo /O2 -D_CRT_SECURE_NO_WARNINGS '
+            # 2. Build & link SPU DFMA + DFTSV harness
+            f'@clang-cl /nologo /EHsc /O2 -std:c++20 -D_CRT_SECURE_NO_WARNINGS '
             f'-I"{inc_rt_spu}" -I"{inc_rt_inc}" '
-            f'"{td / "spu_dfma_test.c"}" /Fo"{td}\\\\" /Fe:"{td / "spu_dfma_test.exe"}" || exit /b 1\n'
-            # 3. Syntax-check src/gt5p_mouse.cpp
+            f'"{td / "spu_dfma_test.cpp"}" /Fo"{td}\\\\" /Fe:"{td / "spu_dfma_test.exe"}" || exit /b 1\n'
+            # 3. Build & link PPU VMX big-endian & aliasing harness
+            f'@clang-cl /nologo /EHsc /O2 -std:c++20 -D_CRT_SECURE_NO_WARNINGS '
+            f'-I"{inc_rt_ppu}" -I"{inc_rt_inc}" '
+            f'"{vmx_src}" /Fo"{td}\\\\" /Fe:"{td / "vmx_be_test.exe"}" || exit /b 1\n'
+            # 4. Syntax-check src/gt5p_mouse.cpp & src/gt5p_patches.cpp (01.04 + 02.11)
             f'@clang-cl /nologo /Zs /EHsc -std:c++20 -D_CRT_SECURE_NO_WARNINGS '
             f'-I"{REPO / "src"}" -I"{inc_rt_ppu}" -I"{inc_rt_mem}" -I"{inc_rt_inc}" '
             f'"{REPO / "src/gt5p_mouse.cpp"}" || exit /b 1\n'
-            # 4. Syntax-check runtime cellPad.c
+            f'@clang-cl /nologo /Zs /EHsc -std:c++20 -D_CRT_SECURE_NO_WARNINGS -DGT5P_CHASE_CAM_BSS=0x19AFE70u -DGT5P_CHASE_CAM_V211=0 '
+            f'-I"{REPO / "src"}" -I"{inc_rt_ppu}" -I"{inc_rt_mem}" -I"{inc_rt_inc}" '
+            f'"{REPO / "src/gt5p_patches.cpp"}" || exit /b 1\n'
+            f'@clang-cl /nologo /Zs /EHsc -std:c++20 -D_CRT_SECURE_NO_WARNINGS -DGT5P_CHASE_CAM_BSS=0x17FDF40u -DGT5P_CHASE_CAM_V211=1 '
+            f'-I"{REPO / "src"}" -I"{inc_rt_ppu}" -I"{inc_rt_mem}" -I"{inc_rt_inc}" '
+            f'"{REPO / "src/gt5p_patches.cpp"}" || exit /b 1\n'
+            # 5. Syntax-check runtime cellPad.c, rsx_d3d12_backend.c, cellAtrac.c, cellVdec.c
             f'@clang-cl /nologo /Zs -D_CRT_SECURE_NO_WARNINGS -DPAD_BACKEND_XINPUT=1 '
             f'-I"{inc_rt_inp}" -I"{inc_rt_inc}" -I"{inc_rt_mem}" -I"{inc_rt_sys}" -I"{inc_rt_fs}" -I"{RT}" '
             f'"{inc_rt_inp / "cellPad.c"}" || exit /b 1\n'
-            # 5. Syntax-check runtime rsx_d3d12_backend.c
             f'@clang-cl /nologo /Zs -D_CRT_SECURE_NO_WARNINGS '
             f'-I"{inc_rt_vid}" -I"{inc_rt_inc}" -I"{inc_rt_mem}" -I"{inc_rt_ppu}" -I"{inc_rt_spu}" -I"{RT}" '
-            f'"{inc_rt_vid / "rsx_d3d12_backend.c"}" || exit /b 1\n',
+            f'"{inc_rt_vid / "rsx_d3d12_backend.c"}" || exit /b 1\n'
+            f'@clang-cl /nologo /Zs -D_CRT_SECURE_NO_WARNINGS '
+            f'-I"{inc_rt_cod}" -I"{inc_rt_inc}" -I"{inc_rt_mem}" -I"{inc_rt_ppu}" -I"{RT}" '
+            f'"{inc_rt_cod / "cellAtrac.c"}" || exit /b 1\n'
+            f'@clang-cl /nologo /Zs -D_CRT_SECURE_NO_WARNINGS '
+            f'-I"{inc_rt_cod}" -I"{inc_rt_inc}" -I"{inc_rt_mem}" -I"{inc_rt_ppu}" -I"{RT}" '
+            f'"{inc_rt_cod / "cellVdec.c"}" || exit /b 1\n',
             encoding="utf-8",
         )
         subprocess.run(["cmd", "/c", str(bat)], check=True)
-        print("clang-cl compile & syntax checks (ai_driver, spu_dfma, gt5p_mouse, cellPad, rsx_d3d12_backend): PASS")
+        print("clang-cl compile & syntax checks (all modified src + runtime TUs): PASS")
 
         for label, env_extra in (("safe", {"GT5P_AI_DRIVER_SAFE_START": "1"}), ("legacy", {"GT5P_AI_DRIVER_SAFE_START": "0"})):
             r = subprocess.run([str(td / "ai_test.exe")], env={**os.environ, **env_extra}, capture_output=True, text=True)
@@ -321,7 +523,13 @@ def main():
                 return r.returncode
 
         r = subprocess.run([str(td / "spu_dfma_test.exe")], capture_output=True, text=True)
-        print(f"spu_dfma + vmx_fma: {r.stdout.strip()}")
+        print(f"spu_dfma + spu_dftsv + vmx_fma: {r.stdout.strip()}")
+        if r.returncode:
+            print(r.stderr)
+            return r.returncode
+
+        r = subprocess.run([str(td / "vmx_be_test.exe")], capture_output=True, text=True)
+        print(f"ppu_lifter VMX BE & aliasing (15 ops): {r.stdout.strip()}")
         if r.returncode:
             print(r.stderr)
             return r.returncode

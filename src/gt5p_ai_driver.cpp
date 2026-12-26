@@ -96,6 +96,12 @@ void person_hook(ppu_context* c)
     s_person(c);
     const uint32_t me = (uint32_t)c->gpr[3];
     if (!me || (int32_t)seat != 0 || (uint32_t)car > 31u || !rd32(me + kAddr[4])) return;
+    /* Clear any prior race's driver pointers before early-out checks so a
+     * subsequent driver-change race (seat 1 occupied) or failed AI creation never
+     * matches a reused guest heap address in kind_hook. */
+    if (safe_start_on()) {
+        s_table.store(0); s_ai_obj.store(0); s_person_obj.store(0); s_car.store(-1);
+    }
     const uint32_t table = rd32((uint32_t)race + kRaceTable);
     if (!table || rd32(table + 4 + ((uint32_t)car * 4 + kAiSeat) * 4)) return;   /* the seat is taken: a real driver change race */
     ppu_context* n = (ppu_context*)_aligned_malloc(sizeof *n, 16);
@@ -159,8 +165,8 @@ void kind_hook(ppu_context* c)
              * hold (+0x0C != 0, e.g. race restart), hand seat 0 back while
              * keeping s_want armed so the car waits cleanly on the grid. */
             sync_driver_state(person, ai);
-            const bool ai_held = ai && gt5p_vm::readable(vm_base, ai + kDrvHold, 1) &&
-                                 vm_base[ai + kDrvHold] != 0;
+            const bool ai_held = ai && gt5p_vm::readable(vm_base, ai + kDrvDisabled, 5) &&
+                                 (vm_base[ai + kDrvDisabled] != 0 || vm_base[ai + kDrvHold] != 0);
             if (!want || ai_held) {
                 *seat = 0;
                 fprintf(stderr, "[ai-driver] car %d: %s\n", (int)c->gpr[4],
