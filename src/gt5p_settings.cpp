@@ -868,7 +868,7 @@ void apply_env(const Gt5pSettings& s)
     if (!s.crowd) set_default_env("GT5P_CROWD", "0");
     if (!s.window_fx) set_default_env("GT5P_WINDOW_FX", "0");
     if (!s.mirror) set_default_env("GT5P_MIRROR", "0");
-    if (s.auto_detail) set_default_env("GT5P_AUTO_DETAIL", "1");   /* src/gt5p_autodetail.cpp; off without a settings file */
+    if (s.auto_detail) set_default_env("GT5P_AUTO_DETAIL", "1");   /* src/gt5p_autodetail.cpp */
 }
 
 /* The hotkeys' variables: also without a settings file (GT5P_NO_SETTINGS, test runs). */

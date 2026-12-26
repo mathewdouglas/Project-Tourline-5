@@ -232,7 +232,7 @@ The source decides, not this table. Port defaults are the `defaults[]` table in
 | `GT5P_CAR_GATE`, `GT5P_EARLY_GEOMETRY` (01.04), `RSX_PREDRAW_THREAD` | On with 10 or more logical CPUs: car geometry starts as soon as it is safe; the replay's texture tables on their own thread |
 | `GT5P_W6_SPLIT` | 3 lanes, with 6 or more logical CPUs |
 | `SPURS_LANE_RACE_FREE` | `0,1,6`: in races these workloads' lanes run above normal on any CPU. `none`: 0 and 1 pinned |
-| `GT5P_AUTO_DETAIL` | On with a settings file: lowers detail step by step when a race misses its frame rate, and starts the next race at that step (`GT5P_AUTO_DETAIL_START`). With vsync a monitor below 59 Hz is what it holds (`GT5P_AUTO_DETAIL_MONITOR=0`: 59.94 always). Tests: set `0` |
+| `GT5P_AUTO_DETAIL` | Off, opt-in (F1 > DETAIL): lowers detail step by step when a race misses its frame rate, and starts the next race at that step (`GT5P_AUTO_DETAIL_START`). With vsync a monitor below 59 Hz is what it holds (`GT5P_AUTO_DETAIL_MONITOR=0`: 59.94 always) |
 | `PS3_HOST_AVOID_PPU` | 0: SPU lanes, walker and replay may use the guest PPU threads' two cores |
 | `GT5P_NATIVE_W4_VM`, `GT5P_W4_VM_FMA`, `SPU_IB_DIRECT`, `SPU_WRCH_INLINE` | On |
 | `GT5P_NATIVE_WWSJOB` | 1: the SPU job manager in native code. `scripts/test/native_wws.py` must pass after any change to it or to its lift |
