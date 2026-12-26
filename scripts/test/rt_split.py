@@ -29,7 +29,7 @@ int main(int n, char** v) {
         FILE* f = fopen(v[i], "rb"); if (!f) return 2;
         b[fread(b, 1, sizeof b - 1, f)] = 0; fclose(f);
         char* m = strstr(b, "float2 mv : SV_TARGET"); if (!m) { bad++; continue; }
-        if (!rt_split_hlsl(b, sizeof b, atoi(m + 21), 1)) { printf("%s\\n", v[i]); bad++; continue; }
+        if (!rt_split_hlsl(b, sizeof b, atoi(m + 21), 1, 1)) { printf("%s\\n", v[i]); bad++; continue; }
         char o[600]; snprintf(o, sizeof o, "%s.split", v[i]);
         f = fopen(o, "wb"); fputs(b, f); fclose(f);
     }

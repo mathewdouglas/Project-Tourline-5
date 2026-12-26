@@ -37,6 +37,7 @@
 #include "ppu_context.h"
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#include "gt5p_vm_check.h"
 #include <atomic>
 #include <stdint.h>
 #include <stdio.h>
@@ -370,8 +371,7 @@ struct { uint32_t out; unsigned long long t0, seen, gone; bool told; } s_change;
 bool transition(uint32_t p) { return object(p) && rd32(p) == addr(TRANSITION); }
 bool readable(uint32_t a)
 {
-    MEMORY_BASIC_INFORMATION m;
-    return VirtualQuery(vm_base + a, &m, sizeof m) && m.State == MEM_COMMIT && !(m.Protect & (PAGE_NOACCESS | PAGE_GUARD));
+    return gt5p_vm::readable(vm_base, a, 4, false, 0x10000u, 0xF0000000u);
 }
 /* The same for every actor of every picture: a page once seen is remembered. */
 bool known(uint32_t a)

@@ -372,6 +372,8 @@ stay after they leave the view (`RSX_RT_KEEP`). The rest is open.
 
 - Denoise sun visibility, diffuse and reflections separately, each with the right
   history. Use reflected motion for reflections.
+- **Started 2026-12-26** (`feature/0.8.7-rt`): `RSX_RT_DENOISE`, `RSX_RT_REFL_MOVE`; longer reach from Stage 5
+  (`RSX_RT_REACH`), textures at hits from Stage 3 (`RSX_RT_HIT_TEX`), a first part of Stage 7 (`RSX_RT_STILL`).
 - Compare our filter with the MIT FidelityFX denoisers first, and NRD only if
   neither is good enough. Then cut rays to 1 per effect.
 
@@ -391,6 +393,7 @@ stay after they leave the view (`RSX_RT_KEEP`). The rest is open.
 - Lights from data: find GT5's own light list or lamp materials instead of
   guessing. Then true ReSTIR DI (reuse over time and neighbours) for headlights,
   floodlights and tunnels.
+- **Started 2026-12-26:** the cars' headlights come from the game's data (`RSX_RT_HEADLIGHTS`), one ray a lamp.
 - Wet road: use GT5's own wetness term through the Stage 2 weight. Remove the
   invented puddles.
 

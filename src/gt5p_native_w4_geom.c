@@ -90,9 +90,16 @@ static inline int span(uint32_t lo, uint32_t hi, uint32_t a, uint32_t len)
 
 /* Four single-precision products are exact in double (48 < 53 mantissa bits),
  * so _mm256_fmadd_pd is bit-exact to mul_pd + add_pd and halves latency. */
+INLINE __m128 madd_f(__m128 a, __m128 b, __m128 c, int fma)
+{
+    if (fma)
+        return _mm_fmadd_ps(a, b, c);
+    return _mm256_cvtpd_ps(
+        _mm256_fmadd_pd(_mm256_cvtps_pd(a), _mm256_cvtps_pd(b), _mm256_cvtps_pd(c)));
+}
 INLINE __m128 madd(__m128 a, __m128 b, __m128 c)
 {
-    if (__builtin_expect(w4_vm_fma_on(), 0))
+    if (__builtin_expect(w4_vm_fma_on(), 1))
         return _mm_fmadd_ps(a, b, c);
     return _mm256_cvtpd_ps(
         _mm256_fmadd_pd(_mm256_cvtps_pd(a), _mm256_cvtps_pd(b), _mm256_cvtps_pd(c)));
@@ -194,9 +201,8 @@ INLINE __m256 normal_dot8(const __m256 r[3], __m256 x, __m256 y, __m256 z, int f
 }
 
 /* 8-wide AVX2+FMA skinning kernel for consecutive uniform-matrix groups (kind 4/0/6+0). */
-static AVX int skin_vm(uint8_t* ls, const sk_args* A, const sk_plan* pl)
+INLINE int skin_vm_impl(uint8_t* ls, const sk_args* A, const sk_plan* pl, const int fma)
 {
-    const int fma = w4_vm_fma_on();
     __m128 nan = _mm_setzero_ps();
     __m256 nan8 = _mm256_setzero_ps();
     __m128 acc[4][3];
@@ -401,6 +407,13 @@ static AVX int skin_vm(uint8_t* ls, const sk_args* A, const sk_plan* pl)
     return (_mm_movemask_ps(nan) | _mm256_movemask_ps(nan8)) != 0;
 }
 
+static AVX int skin_vm(uint8_t* ls, const sk_args* A, const sk_plan* pl)
+{
+    if (__builtin_expect(w4_vm_fma_on(), 1))
+        return skin_vm_impl(ls, A, pl, 1);
+    return skin_vm_impl(ls, A, pl, 0);
+}
+
 /* Op 18 lays the streams out consecutively, followed by op 19's bone
  * table. Validate their individual bounds and continuation bits once.
  * All offsets must name a complete matrix in this job. */
@@ -488,14 +501,19 @@ static AVX int skin_op(uint8_t* ls, uint32_t base, uint32_t limit, unsigned stre
         }
     } else {
         /* A NaN may have a compiler-dependent sign/payload. Restore the
-         * original streams before declining, just as the leaf hooks do. */
-        static _Thread_local uint8_t save[65536];
+         * original streams before declining, just as the leaf hooks do.
+         * Heap-allocate only on this rare non-FMA path rather than reserving
+         * 64 KB of _Thread_local storage on every thread in the process. */
+        uint8_t* save = (uint8_t*)malloc((size_t)streams * size);
+        if (!save) return 0;
         for (unsigned i = 0; i < streams; ++i) memcpy(save + i * size, ls + out[i], size);
         if (skin_vm(ls, &a, &plan)) {
             for (unsigned i = 0; i < streams; ++i) memcpy(ls + out[i], save + i * size, size);
+            free(save);
             _InterlockedIncrement64(&g_w4_21_fail[7]);
             return 0;
         }
+        free(save);
     }
     /* 8EE8 selects all four lanes of the bump checkpoint independently. */
     for (unsigned i = 0; i < 16; i += 4)
@@ -568,7 +586,7 @@ INLINE __m128 reciprocal(__m128 x)
     return madd(madd(f, neg(x), _mm_set1_ps(1)), f, f);
 }
 
-INLINE __m256 reciprocal8(__m256 x)
+INLINE __m256 reciprocal8_f(__m256 x, const int fma)
 {
     const __m256i vi = _mm256_castps_si256(x);
     const __m256i exp = _mm256_and_si256(_mm256_srli_epi32(vi, 23), _mm256_set1_epi32(0xFF));
@@ -594,8 +612,11 @@ INLINE __m256 reciprocal8(__m256 x)
                                    _mm256_set1_ps(1.0f / 524288.0f));
     const __m256 f = _mm256_sub_ps(base, _mm256_mul_ps(step, y));
     const __m256 nx = _mm256_xor_ps(x, _mm256_set1_ps(-0.0f));
-    const int fma = w4_vm_fma_on();
     return nc_fma(nc_fma(f, nx, _mm256_set1_ps(1.0f), fma), f, f, fma);
+}
+INLINE __m256 reciprocal8(__m256 x)
+{
+    return reciprocal8_f(x, w4_vm_fma_on());
 }
 
 INLINE __m256 dot8(__m128 r, __m256 x, __m256 y, __m256 z, int fma)
@@ -669,7 +690,7 @@ static AVX int cull(uint8_t* ls, uint32_t base, const Batch* b)
         __m256 z = _mm256_set_m128(z1, z0);
         __m256 w = dot8(m.row[3], x, y, z, fma), depth = dot8(m.row[2], x, y, z, fma);
         __m256 aw = _mm256_andnot_ps(sgn8, w);
-        __m256 inv = reciprocal8(aw);
+        __m256 inv = reciprocal8_f(aw, fma);
         __m256 behind = _mm256_blendv_ps(_mm256_setzero_ps(), one8, w);
         __m256 u = nc_fma(behind, ext0, nc_fma(dot8(m.row[0], x, y, z, fma), inv, bias8, fma), fma);
         __m256 v = nc_fma(behind, ext2, nc_fma(dot8(m.row[1], x, y, z, fma), inv, bias8, fma), fma);
@@ -818,7 +839,8 @@ enum Occlusion { MISS, PARTIAL, FULL, EARLY_OUT };
 /* FB40: compare the four corners of the screen-space bounding box with
  * each directed edge. FD60 tests the remaining vertices against the
  * edges and the plane. A common bit on all three corners drops a triangle. */
-static AVX enum Occlusion occlude(Quad* v, uint32_t groups, Quad q, __m128 lo, __m128 hi, uint32_t bit)
+static inline AVX enum Occlusion occlude_impl(Quad* v, uint32_t groups, Quad q, __m128 lo, __m128 hi, uint32_t bit,
+                                              const int fma)
 {
     const __m128 eps = _mm_set1_ps(0x1p-23f);
     if (!_mm_movemask_ps(_mm_cmpgt_ps(sk_splat(hi, 2), _mm_sub_ps(q.z, eps)))) return MISS;
@@ -871,7 +893,6 @@ static AVX enum Occlusion occlude(Quad* v, uint32_t groups, Quad q, __m128 lo, _
     const __m256i vbit = _mm256_set1_epi32((int)bit);
     const __m256 sgn = _mm256_set1_ps(-0.0f);
 
-    const int fma = w4_vm_fma_on();
     int all = 15, any = 0;
     uint32_t i = 0;
     for (; i + 1 < groups; i += 2) {
@@ -912,7 +933,15 @@ static AVX enum Occlusion occlude(Quad* v, uint32_t groups, Quad q, __m128 lo, _
     return all == 15 ? FULL : any ? PARTIAL : MISS;
 }
 
-static AVX int dynamic_pass(uint8_t* ls, uint32_t base, const Batch* b, uint32_t addr, uint32_t count)
+static AVX enum Occlusion occlude(Quad* v, uint32_t groups, Quad q, __m128 lo, __m128 hi, uint32_t bit)
+{
+    if (__builtin_expect(w4_vm_fma_on(), 1))
+        return occlude_impl(v, groups, q, lo, hi, bit, 1);
+    return occlude_impl(v, groups, q, lo, hi, bit, 0);
+}
+
+static inline AVX int dynamic_pass_impl(uint8_t* ls, uint32_t base, const Batch* b, uint32_t addr, uint32_t count,
+                                        const int fma)
 {
     Matrix m = product(ls + b->view, ls + b->model);
     Matrix world;
@@ -923,7 +952,6 @@ static AVX int dynamic_pass(uint8_t* ls, uint32_t base, const Batch* b, uint32_t
         occluders[i] = project(&world, ls + addr + 16 + 64 * i, 0);
         if (invalid(occluders[i])) return 0;
     }
-    const int fma = w4_vm_fma_on();
     const __m256 sgn8 = _mm256_set1_ps(-0.0f);
     const __m256 bias8 = _mm256_set1_ps(-0x1p-23f);
     uint32_t vi = 0;
@@ -934,7 +962,7 @@ static AVX int dynamic_pass(uint8_t* ls, uint32_t base, const Batch* b, uint32_t
         __m256 x = _mm256_set_m128(x1, x0);
         __m256 y = _mm256_set_m128(y1, y0);
         __m256 z = _mm256_set_m128(z1, z0);
-        __m256 inv = _mm256_andnot_ps(sgn8, reciprocal8(dot8(m.row[3], x, y, z, fma)));
+        __m256 inv = _mm256_andnot_ps(sgn8, reciprocal8_f(dot8(m.row[3], x, y, z, fma), fma));
         __m256 px = nc_fma(dot8(m.row[0], x, y, z, fma), inv, bias8, fma);
         __m256 py = nc_fma(dot8(m.row[1], x, y, z, fma), inv, bias8, fma);
         __m256 pz = nc_fma(dot8(m.row[2], x, y, z, fma), inv, bias8, fma);
@@ -971,7 +999,7 @@ static AVX int dynamic_pass(uint8_t* ls, uint32_t base, const Batch* b, uint32_t
     }
     enum Occlusion hit = MISS;
     for (uint32_t i = 0; i < count; ++i) {
-        enum Occlusion r = occlude(vertices, b->padded / 4, occluders[i], lo, hi, 1u << i);
+        enum Occlusion r = occlude_impl(vertices, b->padded / 4, occluders[i], lo, hi, 1u << i, fma);
         /* A plane covering all vertices suppresses the triangle loop, but
          * later planes still update the scratch masks unless FB40 exits. */
         if (r > hit) hit = r;
@@ -1003,6 +1031,13 @@ static AVX int dynamic_pass(uint8_t* ls, uint32_t base, const Batch* b, uint32_t
     /* b->scratch and occluder corners are ephemeral and unread after op 0x2C; skip dead write-backs. */
     put(ls + base + 0x114, 3 * kept);
     return 1;
+}
+
+static AVX int dynamic_pass(uint8_t* ls, uint32_t base, const Batch* b, uint32_t addr, uint32_t count)
+{
+    if (__builtin_expect(w4_vm_fma_on(), 1))
+        return dynamic_pass_impl(ls, base, b, addr, count, 1);
+    return dynamic_pass_impl(ls, base, b, addr, count, 0);
 }
 
 int gt5p_w4_op_2c_dyn(spu_context* ctx, uint32_t w4_ctx)

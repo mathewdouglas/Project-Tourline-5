@@ -325,6 +325,8 @@ PT5_EXPORT int pt5_upscale_eval(void* d3d12_cmd_list,
     ep.InMVScaleX                     = ev->mv_scale_x != 0.0f ? ev->mv_scale_x : 1.0f;
     ep.InMVScaleY                     = ev->mv_scale_y != 0.0f ? ev->mv_scale_y : 1.0f;
     ep.InFrameTimeDeltaInMsec         = ev->frame_dt_ms;
+    if (ev->struct_size >= sizeof(Pt5UpscaleEval))
+        ep.pInBiasCurrentColorMask    = static_cast<ID3D12Resource*>(ev->mask);
 
     NVSDK_NGX_Result r = NGX_D3D12_EVALUATE_DLSS_EXT(cl, s_feature, s_eval_pars, &ep);
     if (NVSDK_NGX_FAILED(r)) {

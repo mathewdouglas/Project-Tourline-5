@@ -25,6 +25,7 @@ extern "C" int gt5p_flip_interval(void) { return 1; }
 extern "C" int gt5p_patches_in_race(void) { return in_race; }
 static int interval = 1;
 extern "C" int gt5p_game_frame_interval(void) { return interval; }
+extern "C" int gt5p_timing_asked(void) { return 0; }
 struct Result { double share; int step, changes, deepest; };
 /* fps(step, t): what the PC could reach; the display holds it to 59.94. */
 template <class F> static Result race(double secs, F fps) {

@@ -33,6 +33,7 @@
  * (read, known_key, save), and a row in items() below.
  */
 #include <windows.h>
+#include "gt5p_vm_check.h"
 #include <windowsx.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -2605,18 +2606,10 @@ int options_project_state()
         next_scan = now + 2000;
         found.clear();
         const uint32_t be = _byteswap_ulong(vt);
-        for (unsigned long long a = lo; a < hi && found.size() < 256;) {
-            MEMORY_BASIC_INFORMATION mi;
-            if (!VirtualQuery(vm_base + a, &mi, sizeof mi)) break;
-            const unsigned long long end = (unsigned long long)((uint8_t*)mi.BaseAddress + mi.RegionSize - vm_base);
-            if (mi.State == MEM_COMMIT && !(mi.Protect & (PAGE_NOACCESS | PAGE_GUARD))) {
-                const uint32_t* w = (const uint32_t*)(vm_base + a);
-                const size_t n = (size_t)((end - a) / 4);
-                for (size_t i = 0; i < n && found.size() < 256; i++)
-                    if (w[i] == be) found.push_back((uint32_t)(a + 4 * i));
-            }
-            a = end;
-        }
+        gt5p_vm::scan_range_be32(vm_base, lo, hi, be, [&](uint32_t hit) {
+            found.push_back(hit);
+            return found.size() < 256;
+        });
     }
     int state = found.empty() ? -1 : 0;
     const size_t wl = strlen(want) + 1;   /* with its terminator: no longer names */
@@ -3084,22 +3077,19 @@ int race_menu_state()
         if (e && sscanf(e, "%llx-%llx", &l, &h) == 2 && l < h && h <= 0x100000000ull) { lo = l; hi = h; }
     }
     int hidden = 0, shown = 0;
-    for (unsigned long long a = lo; a < hi;) {
-        MEMORY_BASIC_INFORMATION mi;
-        if (!VirtualQuery(vm_base + a, &mi, sizeof mi)) break;
-        const unsigned long long end = (unsigned long long)((uint8_t*)mi.BaseAddress + mi.RegionSize - vm_base);
-        if (mi.State == MEM_COMMIT && !(mi.Protect & (PAGE_NOACCESS | PAGE_GUARD))) {
-            const uint32_t want = _byteswap_ulong(vt);
-            const uint32_t* w = (const uint32_t*)(vm_base + a);
-            const size_t n = (size_t)((end - a) / 4);
-            for (size_t i = 0; i + 2 < n; i++)
-                if (w[i] == want && _byteswap_ulong(w[i + 1]) == 3) {
-                    const uint32_t st = _byteswap_ulong(w[i + 2]);
-                    shown += st == 7; hidden += st == 3;
-                }
+    const uint32_t want = _byteswap_ulong(vt);
+    gt5p_vm::scan_range_be32(vm_base, lo, hi, want, [&](uint32_t hit) {
+        if ((uint64_t)hit + 12ull <= hi && gt5p_vm::readable(vm_base, hit, 12, false, 0x10000u, 0xF0000000u)) {
+            uint32_t w1, w2;
+            memcpy(&w1, vm_base + hit + 4, 4);
+            memcpy(&w2, vm_base + hit + 8, 4);
+            if (_byteswap_ulong(w1) == 3) {
+                const uint32_t st = _byteswap_ulong(w2);
+                shown += st == 7; hidden += st == 3;
+            }
         }
-        a = end;
-    }
+        return true;
+    });
     if (s_dbg_screens > 0) fprintf(stderr, "[settings-ui] race menus: %d shown, %d hidden%c", shown, hidden, 10);
     return shown ? kRaceInMenu : hidden ? kRaceRunning : kRaceUnknown;
 }

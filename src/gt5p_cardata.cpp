@@ -24,6 +24,7 @@
 #include <winsock2.h>
 #include <ws2tcpip.h>
 #include <windows.h>
+#include "gt5p_vm_check.h"
 #include "ppu_context.h"
 #include "pad_car.h"
 #include <atomic>
@@ -61,7 +62,10 @@ enum : uint32_t {
 uint32_t rd32(uint32_t a) { uint32_t v; memcpy(&v, vm_base + a, 4); return _byteswap_ulong(v); }
 uint16_t rd16(uint32_t a) { uint16_t v; memcpy(&v, vm_base + a, 2); return _byteswap_ushort(v); }
 float rdf(uint32_t a) { const uint32_t u = rd32(a); float f; memcpy(&f, &u, 4); return f; }
-bool pointer(uint32_t a) { return a >= 0x10000u && a < 0xF0000000u && !(a & 3); }
+bool pointer(uint32_t a, uint32_t n = 4)
+{
+    return !(a & 3) && gt5p_vm::readable(vm_base, a, n);
+}
 bool within(float v, float lo, float hi) { return v >= lo && v <= hi; }   /* false for NaN */
 
 double now_s()
@@ -79,12 +83,13 @@ struct Extra { float steer, lat_g, handbrake; };
  * else the memory is something else. */
 bool read_car(uint32_t driver, PadCar* c, Extra* x, uint32_t* state)
 {
+    if (!pointer(driver, kDriverCar + 4)) return false;
     const uint32_t car = rd32(driver + kDriverCar);
-    if (!pointer(car) || rd32(car) != kAddr[CAR_VPTR] || !rd32(car + kCarAuto) || rd32(car + kCarStatus) != kAddr[STATUS_VPTR]) return false;
+    if (!pointer(car, kCarStatus + kStatusAuto + 4) || rd32(car) != kAddr[CAR_VPTR] || !rd32(car + kCarAuto) || rd32(car + kCarStatus) != kAddr[STATUS_VPTR]) return false;
     const uint32_t a = rd32(car + kCarStatus + kStatusAuto);
-    if (!pointer(a)) return false;
+    if (!pointer(a, kAutoSpec + 4)) return false;
     const uint32_t p = rd32(a + kAutoState), s = rd32(a + kAutoSpec);
-    if (!pointer(p) || !pointer(s)) return false;
+    if (!pointer(p, kSteer + 4) || !pointer(s, kAddr[REDLINE] + 2)) return false;
     const float omega = rdf(p + kOmega), rpm = omega * (60.0f / 6.2831853f);
     c->rpm = rpm; c->speed = rdf(p + kSpeed); c->throttle = rdf(p + kThrottle); c->brake = rdf(p + kBrake);
     c->gear = vm_base[p + kAddr[GEAR]];

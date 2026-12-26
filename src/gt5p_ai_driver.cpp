@@ -20,6 +20,7 @@
 #include "ppu_context.h"
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#include "gt5p_vm_check.h"
 #include <atomic>
 #include <stdint.h>
 #include <stdio.h>
@@ -114,7 +115,9 @@ extern "C" int gt5p_ai_driver_available(void) { return s_kind != nullptr; }
 extern "C" int gt5p_ai_driver_ready(void)
 {
     const uint32_t t = s_table.load(), ai = s_ai_obj.load(); const int car = s_car.load();
-    return t && ai && car >= 0 && rd32(t + 4 + ((uint32_t)car * 4 + kAiSeat) * 4) == ai;
+    if (!t || !ai || car < 0) return 0;
+    const uint32_t slot = t + 4 + ((uint32_t)car * 4 + kAiSeat) * 4;
+    return gt5p_vm::readable(vm_base, slot, 4) && rd32(slot) == ai;
 }
 extern "C" int gt5p_ai_driver_on(void) { return s_want.load(); }
 extern "C" void gt5p_ai_driver_set(int on) { if (s_kind) s_want.store(on ? 1 : 0); }

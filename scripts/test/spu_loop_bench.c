@@ -87,6 +87,9 @@ void gt5p_w4_pub_enter(spu_context* ctx) {}
 void gt5p_w4_pub_cmd_prep(spu_context* ctx) {}
 void gt5p_w4_pub_exit(spu_context* ctx) {}
 void gt5p_w4_pub_abort(spu_context* ctx) {}
+int gt5p_label_wait(spu_context* ctx, int fused) { return 0; }
+int gt5p_native_w4_vm_hook(spu_context* ctx, int fused) { return 0; }
+volatile int g_ps3_ab = -1;
 #ifdef BENCH_COUNT
 static unsigned s_cnt[0x40000 / 4];
 /* BENCH_TRACE=<state>[:r,r,...]: in --count mode, print every lifted function entry of

@@ -1319,7 +1319,6 @@ struct OpenTask {
 
 struct RacePredictor {
     Volume vol;
-    std::unordered_map<uint64_t, Entry> off_map;
     UpdateIndex upd_idx;
     bool has_upd_idx = false;
     DiscKeyMap keys;
@@ -1332,6 +1331,20 @@ struct RacePredictor {
     std::unordered_set<std::string> seen_files;
     std::unordered_set<uint64_t> seen_pairs;
     bool ready = false;
+
+    /* vol.entries is sorted by seg once at init; zero-node O(log N) lookup instead of a 50k-node unordered_map. */
+    const Entry* find_vol_entry(uint64_t vol_off) const
+    {
+        if (vol_off < vol.data) return nullptr;
+        const uint64_t rel = vol_off - vol.data;
+        if (rel & 0x7FFu) return nullptr;
+        const uint64_t seg = rel >> 11;
+        if (seg > 0xFFFFFFFFull) return nullptr;
+        const uint32_t s32 = (uint32_t)seg;
+        auto it = std::lower_bound(vol.entries.begin(), vol.entries.end(), s32,
+            [](const Entry& e, uint32_t k) { return e.seg < k; });
+        return it != vol.entries.end() && it->seg == s32 ? &*it : nullptr;
+    }
 
     uint64_t find_vp(uint32_t h) const
     {
@@ -1361,7 +1374,7 @@ struct RacePredictor {
     {
         if (!ready || !rsx_d3d12_backend_race_active()) return;
         if (vol_off) {
-            if (vol_len < 512 || off_map.find(vol_off) == off_map.end()) return;
+            if (vol_len < 512 || !find_vol_entry(vol_off)) return;
         } else {
             if (!host_path || !*host_path) return;
             /* Only inspect PDIPFS or overlay model/course files; skip saves/logs/shader cache. */
@@ -1379,12 +1392,20 @@ struct RacePredictor {
     void worker()
     {
         SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
+        const char* trim_env = getenv("GT5P_RACE_PREDICT_TRIM");
+        const bool trim_on = !(trim_env && trim_env[0] == '0');
         std::vector<uint8_t> raw, out;
         std::vector<RawPair> pairs;
         for (;;) {
             OpenTask task;
             {
                 std::unique_lock<std::mutex> g(lk);
+                if (q.empty() && trim_on) {
+                    /* Release decompression buffers while idle during races (saves 30-150 MiB). */
+                    if (raw.capacity()) std::vector<uint8_t>().swap(raw);
+                    if (out.capacity()) std::vector<uint8_t>().swap(out);
+                    if (pairs.capacity() > 1024) std::vector<RawPair>().swap(pairs);
+                }
                 cv.wait(g, [&] { return !q.empty(); });
                 task = std::move(q.front());
                 q.pop_front();
@@ -1395,9 +1416,9 @@ struct RacePredictor {
             uint64_t off = 0;
             bool encrypted = true;
             if (task.vol_off) {
-                auto it = off_map.find(task.vol_off);
-                if (it == off_map.end()) continue;
-                e = it->second;
+                const Entry* found = find_vol_entry(task.vol_off);
+                if (!found) continue;
+                e = *found;
                 off = task.vol_off;
             } else {
                 loose_file.h = CreateFileA(task.host_path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING,
@@ -1467,7 +1488,9 @@ struct RacePredictor {
                     added++;
                 }
             }
-            if (raw.capacity() > (32u << 20)) { std::vector<uint8_t>().swap(raw); std::vector<uint8_t>().swap(out); }
+            const size_t cap_lim = trim_on ? (8u << 20) : (32u << 20);
+            if (raw.capacity() > cap_lim) std::vector<uint8_t>().swap(raw);
+            if (out.capacity() > cap_lim) std::vector<uint8_t>().swap(out);
             {
                 std::lock_guard<std::mutex> g(lk);
                 if (cur_gen == task.gen && logged_files < 32 && !pairs.empty()) {
@@ -1615,9 +1638,9 @@ static void gt5p_race_pipelines_init()
     }
     if (pred->keys.vp.empty() || pred->keys.fp.empty()) { delete pred; return; }
     prepare_pairs(*pred, update, rtag, pred->vol.ident ^ (v211 ? 0x211u : 0u) ^ (*update ? 0x10000u : 0u));
-    pred->off_map.reserve(pred->vol.entries.size() * 2);
-    for (const Entry& e : pred->vol.entries)
-        pred->off_map.emplace(pred->vol.data + (uint64_t)e.seg * 0x800, e);
+    std::sort(pred->vol.entries.begin(), pred->vol.entries.end(),
+              [](const Entry& a, const Entry& b) { return a.seg < b.seg; });
+    pred->vol.entries.shrink_to_fit();
     if (v211) { pred->upd_idx.init(pred->vol.key); pred->has_upd_idx = true; }
     pred->ready = true;
     s_race_pred = pred;

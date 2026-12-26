@@ -1,5 +1,17 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-26, review of gt5-recomp v1.3.0 (MIT; tag `v1.3.0`, one commit after v1.2.2). Release notes and the changed source read; nothing built or run.**
+
+- **Its speed gain is a repair of "Fast drawing"** (cars kept between pictures; first in the list of the v1.2.2 review below, not built here). The memory for finished parts was a ring of 6 x 16 MB, given away 16 MB at a time. With 16 cars it was full within a minute; from then on up to nine tenths of all car jobs ran again in every picture. Theirs: 9% less time a picture in the first half minute, slowest spot 77 to 82 FPS, 02.11, High Speed Ring, 16 cars. We never had the feature, so nothing of ours is broken in that way, and the 9% is not ours to expect.
+- **What it teaches for our own version** (`native_carstore.h`, `native_carkeep.h`, `native_carpose.h`):
+  - Give memory back part by part, by when a part was last drawn; grow in steps, up to 256 MB (96 MB on a PC with little memory).
+  - Use and giving away must meet in one atomic word, else a part is drawn from memory that is being written anew.
+  - **Car batches without a camera** (the simple shapes for the shadow maps) can be kept whole: no view, no culling, no facing rule. New in 1.3, and the simplest part of all to begin with.
+  - Limits that were too low: up to 227 matrices in 89 pieces for a near car's largest part (they had 64 and 40), 8 poses a part (4), 65,536 batches (16,384).
+  - Their spin locks give the core away after 255 turns: on a PC with few cores the thread that holds the lock may be asleep.
+- **Next here:** the probe that is already in the tree (`-DGT5P_W4_REUSE_PROBE=ON`, `GT5P_W4_REUSE=1`), in a crowded race on both versions: how much of the car work has inputs seen before. It decides.
+- **Not speed:** steering wheels and hands in standard cars' cockpits, a named save backup, save import from a ZIP.
+
 **2026-12-26, `feature/0.8.7-jobmgr`: the job manager written natively (`GT5P_NATIVE_WWSJOB=1`; off for now): +4.5% FPS in a crowded race on 01.04.** Next: 02.11.
 
 - **What is native** (`src/gt5p_native_wws.c`, hooks at LS addresses in `config/targets.json`): the load program (`0x1B08`), saves (`0x2AB0`), job done (`0x3350`), interrupts (`0x0A2C`), body returned (`0x3298`), the claim (`0x3020`), the launch (`0x31B0`) and the main loop around them (`0x2C10`). `GT5P_NATIVE_WWSJOB_MASK=<hex>` picks pieces, `=3` follows `GT5P_AB`. The function a job calls when it starts (`0x1780`) stays lifted. With a job manager trace on, the lifted code does all of it.
@@ -31,6 +43,91 @@
 
 - **The review's estimate was too high:** it expected 25 to 40 million cycles and 10 to 16% FPS. The manager has 23 in all.
 - **What it does to the frame rate:** 5 and 10 microseconds of delay added to each of its about 530 jobs a picture, on and off in turn within one race, three races, about 900 pairs each: cycles +5.0% and +9.6%, picture time +3.1% and +6.3%. So 1% of cycles here is about 0.65% of picture time, in a straight line as far as measured. Taking out most of the manager should give 4 to 5% FPS on 12 threads. (The delay was a test build, not kept.)
+
+**2026-12-26, `feature/0.8.7-rt`, for 0.8.7: the performance branch (`origin/perf/lighter-faster`, `ecc59c1`) is in. 4% more frames than 0.8.6 at a crowded Monza on 01.04, and steadier; everything in it was kept.**
+
+- **How it was joined:** 0.8.6 first, then the branch; the runtime from its real files, not from the two patches.
+- **Changed on the way in:** `RSX_LAZY_LEGACY_VB` made the whole picture black (`d3d12_draw_arrays` still wanted the buffer that is now made at the first use, so every draw without an index list was dropped; `peaks vb 0 KiB` in the `[present-thread]` line shows it, no offline test does); the wait of `AUDIO_HRTIMER` goes to the due moment, without spinning; `rtm_shutdown` keeps this branch's list of resources; FSR keeps this branch's mask; the count of PUTLLC attempts stays per thread; a local variable called `small` in the cull kernel is a macro in Windows' headers.
+- **01.04 against the released 0.8.6** (`nn3`: crowded Monza, uncapped, no ray tracing, 5 runs a side in turn, each with a fresh PGO profile of its own code):
+
+| | FPS | Slowest 1% (ms) | Walker (ms) | Replay (ms) | Waiting for SPU (ms) | GPU (ms) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 0.8.6 | 86.2 | 23.9 | 8.18 | 9.22 | 1.96 | 3.78 |
+| With the branch (`b90c`) | 89.9 | 20.9 | 8.19 | 8.53 | 1.76 | 3.56 |
+
+  The slowest run with it had 88.2 FPS, the fastest of 0.8.6 87.4.
+- **02.11** (`nn2`: the same, 4 runs a side, no PGO on either): 61.0 to 66.9 FPS, better in every pair of runs, by 3 to 8. The older build (`b89j`) had no 0.8.6 either, so a part of this is 0.8.6's.
+- **Two comparisons that mislead.** With the old PGO profile the branch showed nothing on 01.04 (`nn1`: 83.1 against 84.7 FPS): much of its code was compiled without counts. And all its switches off at once gave 67.8 FPS, far below the older build: `RSX_PREDRAW_DIAG_FAST=0` asks for a draw's diagnostics each time (read in the code, not timed alone). So the switches bring back the old behaviour, not the old speed.
+- **Exact:** the branch's own tests (texture decoding, W4 kernels, SPU helpers, hashes, light mutexes) pass. The cull kernel gives the same as the one before on 3 million random batches (121 million triangles). In the game (`GT5P_W4_CULL_CHECK=1`, `ck1`) 2 of 2.2 million batches keep one triangle less than the game's own code; an earlier run had none in 2.19 million. As the two kernels agree, that is a rare rounding case from before the branch, not looked into.
+- **Pictures:** menu and Monza on 01.04, Monza on 02.11 with ray tracing. FSR with `RSX_FSR_DIRECT_OUT` on and off: sky, road, stands and walls the same to 0.1 of 255 in the mean.
+- **Switches** (all on; `=0` as before): files `PS3_FS_VOLMAP_FAST`; sound `AUDIO_HRTIMER`; system calls `HLE_FAST_DISPATCH`, `PS3_LWM_FAST`, `PS3_PPU_COH_INLINE`, `PS3_SYNC_FAST`, `PS3_TB_FAST`; SPU `SPURS_LANE_FAST`, `SPURS_PM_TLS_STATE`, `SPU_COH_TLS_HINT`, `SPU_DMA_HOT_FAST`, `SPU_IB_FAST_COALESCE`, `SPU_RDCH_INLINE`, `SPU_MFC_FAST_OPT`, `GT5P_W4_VM_AVX2_WIDE`; renderer `RSX_BARRIER_BATCH`, `RSX_CMD_FAST`, `RSX_FPHASH_FAST`, `RSX_FP_DYN_FAST`, `RSX_HASH_FAST`, `RSX_LAZY_LEGACY_VB`, `RSX_LAZY_TABLES`, `RSX_MV_SKIP_VIZ`, `RSX_PREDRAW_DIAG_FAST`, `RSX_REPLAY_MASK_MERGE`, `RSX_RT_FREE_INIT_UP`, `RSX_RT_LAZY_ALLOC`, `RSX_RT_WHEELS_HASH`, `RSX_SKIP_EMPTY_LEGACY`, `RSX_TEX_DECODE_SIMD`, `RSX_UNNORM_NODIM`, `RSX_VCB_FAST_PROJ`, `NV309E_SWZ_FAST`, `RSX_FSR_DIRECT`, `RSX_FSR_DIRECT_OUT`; port `GT5P_DEBUG_SCRUB`, `GT5P_GLYPHS_LAZY`, `GT5P_RACE_PREDICT_TRIM`, `GT5P_SHADER_BUSY_DCBRUSH`, `GT5P_VM_PAGES_HOST`. `RTC_COARSE_TIME=1` brings the old clock back.
+- **Not checked:** each group's own share; other tracks; handhelds and processors with few cores; button pictures of other controllers in the menus.
+
+**2026-12-26, `feature/0.8.7-rt`, for 0.8.7, work in progress: ray tracing looked at at night, in rain, with FSR at 4K and in motion. A night tunnel is no longer darker; dark patches in reflections and a mesh of dots on the paint are mostly gone, for 0.02 ms.**
+
+- **`RSX_RT_REACH_NIGHT`** (0; `1` as before): `RSX_RT_REACH` lets a wall up to 24 m off take a part of the sky away. At night there is no such light. It made the road and ceiling of Route 5's tunnel 8 to 13% darker (02.11, `wn2`; `wn3` turns one feature off at a time, only this one changes it). With the change (build `b89k`, 01.04, `wn4`) the road is at 12.0 of 255, 11.6 without the reach, 10.5 before.
+- **Looked at, right:** Route 7 at night in rain (01.04, `wn1`), Route 5 at night (02.11, `wn2`), FSR Quality at 4K at Monza (01.04, `wf1`), the cockpit and bonnet views while driving. In `wn2` a bright spot on a car's side was there in one picture and gone in a later one with the same settings. A debug view was on in between, and those get into the colours that hits remember. Not proven.
+- **`RSX_RT_REFL_MOVE`** stays at 0.6. Bonnet view, 7 pictures a setting, taken in turn: the finest detail against the coarser detail is 0.99 with it and 0.90 without (DLSS, `mv3`), 0.88 and 0.81 (FSR, `mv4`). The spread between pictures is several times that, and noise counts as detail. `1` gives no more.
+- **A mesh of dots on the bonnet** while tree shadows race over it: seen with DLSS and FSR, with that mask and without. A shadow's edge has two rays a pixel, and no older frame helps there. `RSX_RT_SUN_CAR` (8; `0` as before) gives cars within 20 m more. Build `b89m`, FSR, ten pictures a side in turn (`mv5`): with two rays coarse dots over a third of the bonnet in one picture, with eight a faint pattern in two. 16 is not tried yet.
+- **Dark patches among reflected leaves:** GT5's own small reflection cube, where the rays have no answer. `RSX_RT_DEBUG=14` tells two cases apart. Red: something was hit that no picture has shown yet; it has its own plain colour and texture now (`RSX_RT_PLAIN_HITS`, 1; `0` as before; three places looked at: no harm, a small touch at the edges of leaves). White: nothing within 200 m; `RSX_RT_REFL_FAR` (600 m; `200` as before) looks further. At Monza (`fr1`, one paused race) flat dark patches turned into leaves. `GT5P_RT_SAVE=0` does not change the patches.
+- **Times** (`bf5`, 01.04, Monza, bonnet view, 1080p, DLSS Quality, `RSX_RT=5`, uncapped, 1,560 pictures a side): main ray pass 1.950 ms with everything on; without `RSX_RT_SUN_CAR` 1.928, without `RSX_RT_PLAIN_HITS` 1.948, without `RSX_RT_REFL_FAR` 1.948, without `RSX_RT_REFL_MOVE` 1.974 ms.
+- **For #130, the cockpit camera while driving** (`mv2`, 01.04, SLS AMG '10, Monza, `RSX_CAM_MID_LOG`): the middle of the view stays on its axis, so `RSX_STILL_STEADY` has no part in it. The game itself turns the camera from frame to frame about twice as unevenly as in the view a race starts in (median change of the pitch step 0.038 against 0.020 degrees in the same part of the race). Whether a PS3 does the same is not known.
+- **Guessed street lamps are off: `RSX_RT_LAMPS`** (0; `1` as before). The tracing took any small, nearly white mesh for a lamp and lit the ground with it. On Route 5 at night it knew 2 and 1 of the dozens of lamps in view, and paused pictures with and without that light differ no more on road, walls and cars than two of the same setting (`la1`, `la2`, 01.04; the dots that differ are the game's own lamp glows). Elsewhere it knows either none or 16, its limit, and those are signs and walls: up to 16 rays a pixel at night for light that GT5 has in its light maps already. The time saved was not measured.
+- **White cars that burn out by day are GT5's own exposure.** A paused white Gallardo at Monza (`wc2`, 01.04): 10.8% of the cut-out at 245 or brighter with ray tracing's light, reflections and shadows, 10.1% without bounced light, 9.8% without all three. A silver SLR McLaren (`wc1`): 3.3% and 3.0%. Nothing changed.
+- **16 rays to the sun on near cars instead of 8** (`RSX_RT_SUN_CAR=16`): no difference to be seen in 10 pictures a side (`mv6`, FSR, bonnet view). 8 stays.
+- **Views:** SELECT once gives the cockpit, twice the bonnet (presses at 6 and 10 s; one at 4 s gets lost).
+
+**2026-12-26, `feature/0.8.7-rt`, for 0.8.7, work in progress: why a paused picture jumped with DLSS and FSR (not a ray tracing fault), and why a near car's side was speckled at 4K. Checks on 02.11, with FSR and in dealerships.**
+
+- **GT5 smooths still pictures itself.** Once a paused race has stood still for a few seconds, the game moves its camera by (0.42, -0.25) of a 1280x720 pixel on every second frame and mixes two frames. Found with a new log, `RSX_CAM_MID_LOG=<lines>` (how far the middle of the view is off its axis, per frame), run `bu2`, chase view, 01.04: 0 in 1,600 frames of driving and at the start of the pause, then 0.4167, -0.25, 0, 0, 0.4167 ... To DLSS and FSR that was a camera that shook, so the finished picture stood half to three quarters of a 1080p pixel further on those frames. Now and then the game's count slips and the step stays for some seconds. The log reads the game's own matrices, so ray tracing has no part in it; without ray tracing it was not run. (`RSX_RT` cannot be switched through `RSX_LIVE_ENV`: pictures named `rt0` or `z` in these runs had it on.)
+- **`RSX_STILL_STEADY`** (1; `0` as before; with DLSS or FSR only): the step is taken out of the main view's draws and matrices, as it can be foreseen; the upscaler is told the true offset of a frame where it was not. Checked with pictures of one paused race, 1080p, DLSS Quality: before (`bu2`), 6 of 12 lay up to 0.75, 0.25 of a pixel off; now (build `b89j`) none of 13 on 01.04 (`bu4`) and none of 8 on 02.11 (`bu5`). 18 of 3,500 frames were not foreseen on 01.04, 5 on 02.11.
+- **What this does not explain:** #130 (not sharp, shaky while driving). The step was never there while driving, in the chase view. The cockpit view was not logged.
+- **Speckled side of a car close to the camera at 4K** (found by the performance work on `feature/0.8.6`; `sp2`: 4K, DLSS Quality, crowded Monza, 17.7 s): `reconstruct_world_normal` took a pixel of less than about 3 x 3 mm for no surface and let it face up. At 4K that is everything within a few metres. Rays from the car's side towards the road then counted as going into it and were left out, some here and some there. **`RSX_RT_NEAR_NORMALS`** (1; `0` as before): the limit is far smaller, and the points are worked out from the eye, as places hundreds of metres from the world's middle are only good to 0.05 mm. Corner shading, bounced light and sun shadows use the same normals. The same limit made small triangles without normals of their own face up (`rsx_rt_mesh.h`), and is changed there without a switch. Seen (`sp3`, the same scene): the car's side mirrors kerb, grass and the driving line without a gap.
+- **`RSX_RT_STILL`, corrected:** the parts did not round differently, as the entry below says. They come in another order from frame to frame, and some twice in one frame and once in the next. A part now counts as moved when it stood in the picture at the last movement but not within 1 mm of where it is. Seen: 1,632 frames in a row without a new start on 01.04 (`bu4`), 1,738 on 02.11 (`bu5`), 13 to 20 before.
+- **Times, all of 0.8.7's additions on, and without one of them** (main ray pass, DLSS or FSR Quality at 1080p, `RSX_RT=5`, uncapped, eight frames in turn within one race):
+
+| Run | All on | Without `RSX_RT_TLAS_TRACE` | Without `RSX_RT_SETTLED` |
+| --- | ---: | ---: | ---: |
+| 02.11, Monza, DLSS (`bf1`, about 2,000 frames a side) | 1.17 ms | 1.62 | 1.48 |
+| 01.04, Monza, FSR (`bf2`, 2,200) | 1.50 ms | 2.03 | 1.82 |
+
+- `RSX_RT_TLAS_TRACE` is in `feature/0.8.6` too. Its measurements there: 01.04 at 4K, DLSS Quality, RT Full, trace 8.80 to 6.21 ms, +12.5% +- 1.2 FPS; 02.11 at 720p 2.30 to 1.66 ms, FPS unchanged.
+- **Looked at:** 02.11 and FSR at Monza, and a dealership (512BB, `bf3`): right. The grey image of the car in the floor is in older builds too. Windows in reflections: no harm seen, nor a clear gain.
+- **Photo Mode, first look** (`ph1`, 01.04, 1080p, DLSS Quality; replay, START, Photo Mode): ray tracing and DLSS run while walking, in the viewfinder and in the finished photo, and still pictures add up. For a photo the game draws about 40 frames, each moved by an amount of its own of up to 1.7 pixels, so `RSX_STILL_STEADY` only acts on a step it has seen repeat. A replay after 12 s of racing is 12 s long.
+- **Open, not ray tracing:** the SLS AMG '10 (red, sun from the right) has a seam down the middle of its rear bumper, the right half brighter. The same with `RSX_RT=0` (`sm2`) and with the reflection cube taken away (`RSX_RT_DEBUG=11`). It lies where the two mirrored halves of the body meet. Whether a PS3 shows it is not known.
+- **Tried and taken out: light beams in the air from the real headlights** (`RSX_RT_HEAD_AIR`). They filled Route 5's tunnel with grey fog. GT5 shows no such beams.
+
+**2026-12-26, `feature/0.8.7-rt`, for 0.8.7, work in progress: the rays are 28% cheaper at Monza by one flag; the cars' headlights come from the game's own data; windows in reflections.** Build `b89e`, 01.04, RTX 4060. 02.11, FSR, dealerships and rain are not checked.
+
+Main ray pass, 1080p, DLSS Quality, `RSX_RT=5`, uncapped, switched every eight frames within one race (about 1,110 and 940 frames a side):
+
+| Switch (default; `0` as before) | Off to on, Monza by day (`ae1`) | Off to on, Route 5 at night (`ae2`) |
+| --- | ---: | ---: |
+| `RSX_RT_TLAS_TRACE` (1): the scene's top structure is built for fast rays, not for a fast build | 2.08 to **1.50 ms** | 1.09 to **0.88 ms** |
+| `RSX_RT_SETTLED` (1), taken over from 0.8.6: fewer rays where a surface has been in the picture for a while | 1.85 to **1.50 ms** | 1.13 to **0.88 ms** |
+| `RSX_RT_HEADLIGHTS` (1) | 1.50 to 1.50 ms | 0.73 to 0.88 ms |
+| `RSX_RT_GLASS` (1) | 1.50 to 1.50 ms | 0.85 to 0.88 ms |
+
+- Building the structure takes the same time either way (0.62 ms with everything in it). The flag is point RT-06.1 of the code review. Its RT-03 (look at the screen before the memory) gave nothing (1.49 without, 1.50 with) and is out again; RT-01 (a quick test for turning wheels) gave nothing either, but its code is shorter and replaces the old.
+- **How GT5 lights a car's surroundings at night:** each frame it draws a 32x32 cube for each nearby car with what its lamps throw in each direction. The programs of the track and of some car parts add up to six of them: colour = cube(place - lamp) / (a + b x distance squared) x N.L. The place, a, b and the scale are constants in the pixel program. `rsx_rt_headlight.h` finds them by following the microcode. Track lamps are baked into a light map.
+- **`RSX_RT_HEADLIGHTS`:** the scene split (`rsx_rt_split.h`) also hands over how much of a colour came from those cubes. The main pass traces a ray to each lamp and takes away what a car or wall is in the way of; what a reflection or bounce ray hits gets the lamps' light at the place where it is now. The guessed headlights and tail lights are off with it; those in light shafts are still guessed. `RSX_RT_HEAD_CLEAR` (2.6 m): the lamp's place is the car's middle, so a ray ends before its own body. `RSX_RT_HEAD_SIZE` (0.25 m). The log line `[dxr-head]` lists the lamps. Seen on Route 5: the road's part shows the light cones alone (`RSX_RT_DEBUG=8`), and shadows of the rails in them (`=1`). The change to the finished picture is small, as GT5's cones are faint.
+- **`RSX_RT_GLASS`:** a car's see-through parts that take the reflection cube (windows, lamp covers) are in the scene for reflection rays only: they mirror the cube by angle and show what is behind. A sticker lies within 3 cm of what is under it and does not count. A car part no picture has shown yet has its plain colour, not the sky's.
+- **Textures at hits, looked at** (`RSX_RT_DEBUG=13`, the world as rays know it): trees, stands and kerbs are clearly sharper than without. A white line can break into dashes where grass and road share a memory cell.
+- **`RSX_RT_STILL` started anew too often** in a paused race (20 frames at most, not 128): `[dxr-still]` (with `RSX_LIVE_ENV`) shows that the camera stood still and one of 598 parts had moved. First guess: places are worked out anew each frame and round differently. Wrong, see the entry above.
+- **Tests:** `RSX_RT_AB=a,b,c` now takes groups: all on, then without each. New `rt_headlight.py`; 30 ray tracing shaders and 85 split night programs compile.
+
+**2026-12-26, `feature/0.8.7-rt`, for 0.8.7, work in progress: five additions to ray tracing. They build and run at Monza and on Route 5 (01.04). Old against new in pictures, 02.11 and Photo Mode are not checked yet.**
+
+| Switch (default; `0` as before) | What it does | GPU time, Monza |
+| --- | --- | ---: |
+| `RSX_RT_HIT_TEX` (1) | What a ray hits shows its own texture (`rsx_rt_hittex.h`), as detail on the remembered colour. Up to 1,023 textures of 256x256 with their levels, about 45 MB, compressed ones taken over as they are | under 0.01 ms |
+| `RSX_RT_DENOISE` (1) | The filter counts a neighbour by whether it lies on the same surface (its plane, normal, moving or not); bounced light, corners and sun each have their own weights; new pixels look further, old ones less far | 0.04 ms |
+| `RSX_RT_REACH` (24 m) | Outdoors, corners and bounced light reach 24 m, not 5 to 9. `RSX_RT_REACH_DARK` (0.30) is what the far part takes | 0.08 ms |
+| `RSX_RT_REFL_MOVE` (0.6) | DLSS and FSR get a mask of where a reflection slides over its surface, so that older frames do not smear it. `RSX_RT_DEBUG=16` shows it | not measured |
+| `RSX_RT_STILL` (1) | While camera and parts stand still, up to 128 frames add up to one picture and the filter steps back | - |
+
+- **How the time was measured:** `RSX_RT_AB=<letters>` (new, tests only: `d`, `r`, `t`, `m`) turns a feature off and on every eight frames of one race and times both. Uncapped (`GT5_PATCH_UNLOCK_FPS=1`, `RSX_PRESENT_SYNC=0`), 1080p, DLSS Quality, about 2,100 frames a side; runs `ab_d`, `ab_r`, `ab_t`. A capped session showed 3.3 ms for the trace pass where the uncapped ones show 1.7 to 2.3: the card clocks down when it may wait, so capped times are no measure.
+- **Tests:** `rt_shaders.py` (30 variants compile), new `rt_hittex.py` (texture levels against a decoder of its own).
 
 **2026-12-26, v0.8.6 published. Built from `24e5dcf7`; release gate passed; scan accepted.** 178,014,905 bytes, SHA-256 `3d857aa293cf3bb82355f7a95ad70b58f4ddc89d450bdc28a73132087ba37fdb`.
 

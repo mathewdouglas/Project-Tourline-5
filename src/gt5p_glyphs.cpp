@@ -95,24 +95,40 @@ std::map<unsigned long long, Entry> g_table;
 Img g_art[5][B_N];                     /* [style][button], empty = keep */
 Img g_ps_select[2];                    /* Select on a DualShock 4 (Share), a DualSense (Create) */
 bool g_enabled;                        /* the module runs (GT5P_GLYPHS is not 0) */
+bool g_art_loaded[5];                  /* style's PNGs loaded (under g_cache_mu) */
+bool g_ps_select_loaded;
 std::mutex g_cache_mu;
 std::map<std::pair<unsigned long long, int>, std::vector<uint8_t>> g_cache;
 std::atomic<int> g_choice{GT5P_GLYPHS_AUTO};
 std::atomic<int> g_eff{GT5P_GLYPHS_PLAYSTATION};
 std::atomic<bool> g_keys_dirty{false};   /* a binding changed: reload the keyboard art */
+std::atomic<bool> g_stop{false};         /* set at exit so watcher stops cleanly */
 int g_keygen;                            /* cache generation of the keyboard art (g_cache_mu) */
 bool g_dbg = false;
 
+bool lazy_art_on()
+{
+    static int on = -1;
+    if (on < 0) { const char* e = getenv("GT5P_GLYPHS_LAZY"); on = !(e && e[0] == '0'); }
+    return on != 0;
+}
+
 /* ---- PNG through WIC ---------------------------------------------------- */
 
-bool load_png(const std::string& path, Img& out)
+std::wstring utf8_to_wide(const std::string& s)
 {
-    IWICImagingFactory* f = nullptr;
-    if (FAILED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER,
-                                IID_PPV_ARGS(&f))))
-        return false;
+    if (s.empty()) return {};
+    int n = MultiByteToWideChar(CP_UTF8, 0, s.c_str(), (int)s.size(), nullptr, 0);
+    if (n <= 0) return std::wstring(s.begin(), s.end());
+    std::wstring w((size_t)n, L'\0');
+    MultiByteToWideChar(CP_UTF8, 0, s.c_str(), (int)s.size(), w.data(), n);
+    return w;
+}
+
+bool load_png_with(IWICImagingFactory* f, const std::string& path, Img& out)
+{
     bool ok = false;
-    std::wstring wp(path.begin(), path.end());
+    const std::wstring wp = utf8_to_wide(path);
     IWICBitmapDecoder* dec = nullptr;
     IWICBitmapFrameDecode* fr = nullptr;
     IWICFormatConverter* cv = nullptr;
@@ -130,7 +146,17 @@ bool load_png(const std::string& path, Img& out)
     if (cv) cv->Release();
     if (fr) fr->Release();
     if (dec) dec->Release();
-    f->Release();
+    return ok;
+}
+
+bool load_png(const std::string& path, Img& out, IWICImagingFactory* shared = nullptr)
+{
+    IWICImagingFactory* f = shared;
+    if (!f && FAILED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER,
+                                      IID_PPV_ARGS(&f))))
+        return false;
+    const bool ok = load_png_with(f, path, out);
+    if (!shared) f->Release();
     return ok;
 }
 
@@ -545,6 +571,8 @@ std::vector<uint8_t> build(const Entry& e, int style, unsigned w, unsigned h, un
 
 /* ---- the backend's callback ---------------------------------------------- */
 
+void ensure_style_art_locked(int style, IWICImagingFactory* fac = nullptr);
+
 int rsx_replace(unsigned long long hash, unsigned w, unsigned h, unsigned fmt, unsigned levels,
                 unsigned nbytes, const void* src, const void** out)
 {
@@ -554,6 +582,7 @@ int rsx_replace(unsigned long long hash, unsigned w, unsigned h, unsigned fmt, u
     const int style = g_eff.load();
     if (style == GT5P_GLYPHS_PLAYSTATION) return 1;
     std::lock_guard<std::mutex> lk(g_cache_mu);
+    ensure_style_art_locked(style);
     auto key = std::make_pair(hash, style | (style == GT5P_GLYPHS_KEYBOARD ? g_keygen << 4 : 0));
     auto c = g_cache.find(key);
     if (c == g_cache.end()) {
@@ -622,35 +651,72 @@ void load_table()
     }
 }
 
-void load_one(int style, int b, const std::string& name)
+void load_one(int style, int b, const std::string& name, IWICImagingFactory* fac = nullptr)
 {
     g_art[style][b] = Img();
     if (name.empty()) return;
     const std::string path = "assets/glyphs/kenney/" + name + ".png";
-    if (!load_png(path, g_art[style][b])) fprintf(stderr, "[glyphs] cannot read %s%c", path.c_str(), 10);
+    if (!load_png(path, g_art[style][b], fac)) fprintf(stderr, "[glyphs] cannot read %s%c", path.c_str(), 10);
 }
 
 /* The keyboard's art follows the keys bound now (an unbound button keeps the
  * game's art). */
-void load_keyboard_art()
+void load_keyboard_art(IWICImagingFactory* fac = nullptr)
 {
+    IWICImagingFactory* own = nullptr;
+    if (!fac && SUCCEEDED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&own))))
+        fac = own;
     for (int b = 0; b < B_N; b++) {
         const int vk = kBtnPad[b] ? pad_keyboard_vk(kBtnPad[b]) : 0;
         const char* stem = vk ? gt5p_key_art(vk) : nullptr;
-        load_one(GT5P_GLYPHS_KEYBOARD, b, stem ? std::string("keyboard_") + stem : "");
+        load_one(GT5P_GLYPHS_KEYBOARD, b, stem ? std::string("keyboard_") + stem : "", fac);
     }
+    if (own) own->Release();
+    g_art_loaded[GT5P_GLYPHS_KEYBOARD] = true;
 }
 
-void load_art()
+/* Load a single style's PNGs on demand (under g_cache_mu or during init). */
+void ensure_style_art_locked(int style, IWICImagingFactory* fac)
 {
-    if (!load_png("assets/glyphs/kenney/playstation4_button_share.png", g_ps_select[0]) ||
-        !load_png("assets/glyphs/kenney/playstation5_button_create.png", g_ps_select[1]))
-        fprintf(stderr, "[glyphs] cannot read the PlayStation Select art%c", 10);
-    for (int b = 0; b < B_N; b++) {
-        load_one(GT5P_GLYPHS_XBOX, b, kXbox[b]);
-        load_one(GT5P_GLYPHS_NINTENDO, b, kNintendo[b]);
+    if (style < 0 || style > GT5P_GLYPHS_KEYBOARD) return;
+    if (style == GT5P_GLYPHS_PLAYSTATION) {
+        if (g_ps_select_loaded) return;
+        g_ps_select_loaded = true;
+        if (!load_png("assets/glyphs/kenney/playstation4_button_share.png", g_ps_select[0], fac) ||
+            !load_png("assets/glyphs/kenney/playstation5_button_create.png", g_ps_select[1], fac))
+            fprintf(stderr, "[glyphs] cannot read the PlayStation Select art%c", 10);
+        return;
     }
-    load_keyboard_art();
+    if (g_art_loaded[style]) return;
+    IWICImagingFactory* own = nullptr;
+    if (!fac && SUCCEEDED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&own))))
+        fac = own;
+    if (style == GT5P_GLYPHS_XBOX) {
+        for (int b = 0; b < B_N; b++) load_one(GT5P_GLYPHS_XBOX, b, kXbox[b], fac);
+        g_art_loaded[GT5P_GLYPHS_XBOX] = true;
+    } else if (style == GT5P_GLYPHS_NINTENDO) {
+        for (int b = 0; b < B_N; b++) load_one(GT5P_GLYPHS_NINTENDO, b, kNintendo[b], fac);
+        g_art_loaded[GT5P_GLYPHS_NINTENDO] = true;
+    } else if (style == GT5P_GLYPHS_KEYBOARD) {
+        load_keyboard_art(fac);
+    }
+    if (own) own->Release();
+}
+
+void load_art(int initial_style)
+{
+    IWICImagingFactory* fac = nullptr;
+    CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&fac));
+    std::lock_guard<std::mutex> lk(g_cache_mu);
+    if (!lazy_art_on()) {
+        ensure_style_art_locked(GT5P_GLYPHS_PLAYSTATION, fac);
+        ensure_style_art_locked(GT5P_GLYPHS_XBOX, fac);
+        ensure_style_art_locked(GT5P_GLYPHS_NINTENDO, fac);
+        ensure_style_art_locked(GT5P_GLYPHS_KEYBOARD, fac);
+    } else {
+        ensure_style_art_locked(initial_style, fac);
+    }
+    if (fac) fac->Release();
 }
 
 int resolve()
@@ -690,7 +756,9 @@ const Img* select_art()
 {
     if (!g_enabled) return nullptr;
     const Img* a = nullptr;
-    switch (g_eff.load()) {
+    const int eff = g_eff.load();
+    ensure_style_art_locked(eff);
+    switch (eff) {
     case GT5P_GLYPHS_PLAYSTATION:
         a = g_pad_device_type == 4 ? &g_ps_select[0] : g_pad_device_type == 7 ? &g_ps_select[1] : nullptr;
         break;
@@ -743,12 +811,14 @@ void gt5p_glyphs_init()
         for (int i = 0; i < 5; i++) if (!_stricmp(e, n[i])) style = i;
     }
     gt5p_glyphs_set_style(style);
+    atexit([] { g_stop.store(true, std::memory_order_release); });
     std::thread([] {
         CoInitializeEx(nullptr, COINIT_MULTITHREADED);
         load_table();
-        load_art();
-        g_eff = resolve();
-        if (g_table.empty()) return;
+        const int init_style = resolve();
+        load_art(init_style);
+        g_eff = init_style;
+        if (g_table.empty()) { CoUninitialize(); return; }
         printf("[glyphs] %zu textures listed; style %s%c", g_table.size(), style_name(g_eff.load()), 10);
         /* Only the listed sizes can match: the backend hashes no others. */
         std::vector<unsigned> wh;
@@ -758,22 +828,38 @@ void gt5p_glyphs_init()
         }
         rsx_tex_set_replace_sizes(wh.data(), (int)wh.size());
         rsx_tex_set_replacer(rsx_replace);
+        if (init_style != GT5P_GLYPHS_PLAYSTATION) rsx_tex_replace_invalidate();
         /* GT5P_GLYPHS_CYCLE=<ms>: step through the styles (tests the re-upload). */
         const char* cy = getenv("GT5P_GLYPHS_CYCLE");
         const int cycle = cy ? atoi(cy) : 0;
-        for (int tick = 0;; tick++) {
+        for (int tick = 0; !g_stop.load(std::memory_order_acquire); tick++) {
             Sleep(250);
+            if (g_stop.load(std::memory_order_acquire)) break;
             if (cycle > 0 && tick % std::max(1, cycle / 250) == 0)
                 g_choice = 1 + (tick / std::max(1, cycle / 250)) % 4;
             if (g_keys_dirty.exchange(false)) {
-                { std::lock_guard<std::mutex> lk(g_cache_mu); load_keyboard_art(); g_keygen++; }
+                {
+                    std::lock_guard<std::mutex> lk(g_cache_mu);
+                    if (g_art_loaded[GT5P_GLYPHS_KEYBOARD] || g_eff.load() == GT5P_GLYPHS_KEYBOARD) {
+                        load_keyboard_art();
+                        g_keygen++;
+                        for (auto it = g_cache.begin(); it != g_cache.end(); ) {
+                            if ((it->first.second & 0xF) == GT5P_GLYPHS_KEYBOARD && (it->first.second >> 4) != g_keygen)
+                                it = g_cache.erase(it);
+                            else
+                                ++it;
+                        }
+                    }
+                }
                 if (g_eff.load() == GT5P_GLYPHS_KEYBOARD) rsx_tex_replace_invalidate();
             }
             const int s = resolve();
             if (s == g_eff.load()) continue;
+            { std::lock_guard<std::mutex> lk(g_cache_mu); ensure_style_art_locked(s); }
             g_eff = s;
             if (g_dbg) fprintf(stderr, "[glyphs] style %s (device family %d)%c", style_name(s), g_pad_device_family, 10);
             rsx_tex_replace_invalidate();
         }
+        CoUninitialize();
     }).detach();
 }

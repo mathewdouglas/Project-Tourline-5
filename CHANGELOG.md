@@ -5,6 +5,17 @@ versions follow [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+- **More frames and a steadier picture (`01.04` and `2.11`):** about 4% more frames than 0.8.6 in a full field at Monza on `01.04`, with shorter hitches; textures, sound, system calls, SPU work and drawing all cost the processor less. Rollback: the switches are in `docs/progress-gt5.md`, 2026-12-26.
+- **Ray tracing: reflections with real textures (`01.04` and `2.11`):** cars, walls and signs in a reflection show their own pictures instead of one flat colour. Rollback: `RSX_RT_HIT_TEX=0`.
+- **Ray tracing: less noise and more depth (`01.04` and `2.11`):** soft shading and bounced light are cleaner on roads and curved surfaces, and reach 24 m outdoors instead of 5 to 9 m. Rollback: `RSX_RT_DENOISE=0`, `RSX_RT_REACH=0`.
+- **Ray tracing: clearer reflections in motion with DLSS and FSR (`01.04` and `2.11`).** Rollback: `RSX_RT_REFL_MOVE=0`.
+- **Ray tracing: a still picture gets cleaner by the moment (`01.04` and `2.11`):** while nothing moves, frames add up. Rollback: `RSX_RT_STILL=0`.
+- **Ray tracing: real headlights at night (`01.04` and `2.11`):** the cars' lamps come from the game's own data, not from a guess; cars and walls throw shadows in their light, and reflections show it. Rollback: `RSX_RT_HEADLIGHTS=0`.
+- **Ray tracing: trees in reflections up to 600 m away (`01.04` and `2.11`):** flat dark patches between reflected leaves show the trees now. Rollback: `RSX_RT_REFL_FAR=200`, `RSX_RT_PLAIN_HITS=0`.
+- **Ray tracing: smoother shadows racing over cars (`01.04` and `2.11`):** the shadows of trees and bridges no longer break into dots on the paint near you. Rollback: `RSX_RT_SUN_CAR=0`.
+- **Ray tracing: car windows in reflections (`01.04` and `2.11`).** Rollback: `RSX_RT_GLASS=0`.
+- **A paused picture stands still with DLSS and FSR (`01.04` and `2.11`):** the game shifts still pictures by half a pixel on every second frame to smooth edges, and with an upscaler that showed as a slight shake. Rollback: `RSX_STILL_STEADY=0`.
+
 ## [0.8.6] - 2026-12-26
 
 - **Ray tracing on Full is much faster (`01.04` and `2.11`).** A surface that has been in the picture for a few frames takes fewer rays, because the frames before already hold its light: half of them from the fourth frame on, a third from the eighth, and one ray to the sun away from a shadow's edge. Measured on an RTX 4060 with 4K output, DLSS Quality and everything on Full, crowded Monza: ray tracing 33.1 to 20.8 ms a picture, about 29% more FPS. No more noise in the recorded light. The gain is smaller where ray tracing is a smaller part of the frame. Rollback: `RSX_RT_SETTLED=0`.
