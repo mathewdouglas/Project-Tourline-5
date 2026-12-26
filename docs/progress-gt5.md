@@ -1,5 +1,11 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-27, `feature/0.8.8-kept-cars`: `feature/0.8.8-view` merged; long F1 pages scroll (`GT5P_SETTINGS_SCROLL`, 1; `0` squeezes the rows as before).**
+
+- **Fault:** a page's rows shared the room down to the help text. From 15 rows on they overlapped and cut each other's values off: CONTROLLERS has 23, DETAIL 18.
+- **Now:** a page with more than 14 rows shows 13 at a time and a bar at the side; it follows the selection, the mouse wheel (also in an open list) and clicks on the bar. Shorter pages look as before. The backend keeps the wheel turned over the page (`rsx_d3d12_take_overlay_wheel`), which it used to drop.
+- **Seen, 01.04 at 1280x720:** all twelve pages (`scripts/test/settings_pages.py`, which posts the keys, wheel turns and clicks); no row touches the next.
+
 **2026-12-27, `feature/0.8.8-view`: 0.8.7 hangs the graphics card on the way into a race with four or fewer logical CPUs; repaired (`RSX_TEX_RELEASE_LATE`, 1; `0` as before).**
 
 - **What happens:** with `RSX_FRAMES_IN_FLIGHT=1`, the default with four or fewer logical CPUs, the GPU stops (0x887A0006) when a race is loaded, always at about the same picture. No player has reported it so far. Way round in 0.8.7: `RSX_FRAMES_IN_FLIGHT=2`.
