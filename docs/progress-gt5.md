@@ -1,5 +1,11 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-26, v0.8.6 published. Built from `24e5dcf7`; release gate passed; scan accepted.** 178,014,905 bytes, SHA-256 `3d857aa293cf3bb82355f7a95ad70b58f4ddc89d450bdc28a73132087ba37fdb`.
+
+- **Gate against 0.8.5** (3 runs a side, capped at 60): `monza_104` 59.79 and 59.00 FPS, `solo_tt_104` 59.95 and 59.95, `monza_211` 58.06 and 58.65. All within the spread; one 0.8.5 run at 57.2 makes the first difference.
+- **VirusTotal:** Webroot on the ZIP and both engines, as in 0.8.5. The launcher's `Wacatac` flag from Microsoft is gone. DLLs 0. The user had said to accept flags that match 0.8.5. Defender: no threats.
+- **Time:** 33 minutes to the freeze, 82 from there to the report.
+
 **2026-12-26, `feature/0.8.6`: no more speckles on the side of a car close to the camera at 4K with ray tracing (`RSX_RT_NEAR_NORMALS=1`; 0: as before).** Found and fixed by the ray tracing thread (`feature/0.8.7-rt`, `6dade17`); the same code here. The flaw is in 0.8.5 too.
 
 - **Cause:** the surface's direction comes from the depth of the pixels around it. A few metres from the camera a pixel of a 4K picture is about a millimetre wide, and so small a piece counted as no surface and "faced up". Its reflection rays towards the road were thrown away, here and there. The points are now worked out from the eye, which also keeps rounding out of it far from the middle of the track.
