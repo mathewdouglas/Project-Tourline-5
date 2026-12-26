@@ -198,6 +198,32 @@ if (ffx/'amd_fidelityfx_dx12.dll').is_file() and (ffx/'LICENSE.txt').is_file():
 else:
     print('SKIP: FSR packaging (run scripts/get_fidelityfx.py first)')
 
+# Optional Intel XeSS plug-in: Intel's pinned signed DLL + licence, refuses any other DLL.
+xess = ROOT/'third_party/xess'
+if (xess/'libxess.dll').is_file() and (xess/'LICENSE.txt').is_file():
+    xess_build = work/'xess-build'; (xess_build/'licenses/xess').mkdir(parents=True)
+    (xess_build/'pt5_upscale_xess.dll').write_bytes(bytes(pe) + b'XESS-PLUGIN')
+    shutil.copyfile(xess/'libxess.dll', xess_build/'libxess.dll')
+    shutil.copyfile(xess/'LICENSE.txt', xess_build/'licenses/xess/LICENSE.txt')
+    shutil.copyfile(xess/'third-party-programs.txt', xess_build/'licenses/xess/third-party-programs.txt')
+    xfiles, xgen = {}, {}
+    package.collect_xess(xess_build, xfiles, xgen)
+    assert set(xfiles) == {'pt5_upscale_xess.dll', 'libxess.dll', 'licenses/Intel-XeSS-LICENSE.txt',
+                           'licenses/Intel-XeSS-third-party-programs.txt'}
+    assert 'v3.0.2' in xgen['licenses/Intel-XeSS-NOTICE.txt']
+    (xess_build/'libxess.dll').write_bytes(bytes(pe) + b'OTHER-INTEL')
+    try:
+        package.collect_xess(xess_build, {}, {})
+        raise AssertionError('Expected refusal for an unpinned libxess.dll')
+    except ValueError:
+        pass
+    nfiles, ngen = {}, {}
+    package.collect_xess(empty_build, nfiles, ngen)
+    assert not nfiles and not ngen
+    print('PASS: optional XeSS plug-in packaging, pinned Intel DLL and licence, and clean skip when absent')
+else:
+    print('SKIP: XeSS packaging (run scripts/get_xess.py first)')
+
 # SMAA: pinned shader, lookup textures and licence; refuses another shader, skips when absent.
 smaa_src = ROOT/'third_party/smaa'
 if (smaa_src/'SMAA.hlsl').is_file():

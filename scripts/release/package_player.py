@@ -99,6 +99,19 @@ licence. Removing it disables both cleanly; the port continues to run with
 native MSAA or DLSS.
 '''
 
+XESS_NOTICE = '''Intel XeSS (Xe Super Sampling SDK)
+==================================
+
+pt5_upscale_xess.dll is an optional dynamic plug-in built from this port's
+source (src/pt5_upscale_xess.cpp) that bridges the renderer to Intel's XeSS
+D3D12 API (upscaling and Native AA). libxess.dll is Intel's unmodified, signed
+release binary from Intel XeSS SDK {version}, distributed under the Intel
+Simplified Software License in Intel-XeSS-LICENSE.txt; the software inside it by
+others is listed in Intel-XeSS-third-party-programs.txt. It is Intel's and is
+not covered by this port's licence. Removing it disables XeSS cleanly; the
+port continues to run with native MSAA, DLSS, or FSR.
+'''
+
 
 def sha(path):
     h = hashlib.sha256()
@@ -206,6 +219,31 @@ def collect_fsr(build, files, generated):
     generated['licenses/AMD-FSR-NOTICE.txt'] = FSR_NOTICE.format(version=ffx.VERSION)
 
 
+def collect_xess(build, files, generated):
+    """Add the optional Intel XeSS plug-in, Intel's signed DLL and its licence when built."""
+    plugin = build / 'pt5_upscale_xess.dll'
+    if not plugin.is_file():
+        return
+    import importlib.util
+    spec = importlib.util.spec_from_file_location('get_xess', ROOT / 'scripts/get_xess.py')
+    xess = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(xess)
+    files['pt5_upscale_xess.dll'] = pe_x64(plugin)
+    intel = pe_x64(build / 'libxess.dll')
+    if sha(intel) != xess.FILES['bin/libxess.dll']:
+        raise ValueError('libxess.dll beside the engine is not the pinned Intel XeSS SDK ' + xess.VERSION + ' DLL')
+    files['libxess.dll'] = intel
+    lic = regular(build / 'licenses/xess/LICENSE.txt')
+    if sha(lic) != xess.FILES['LICENSE.txt']:
+        raise ValueError('Intel XeSS licence beside the engine is not the pinned ' + xess.VERSION + ' text')
+    files['licenses/Intel-XeSS-LICENSE.txt'] = lic
+    tpp = regular(build / 'licenses/xess/third-party-programs.txt')
+    if sha(tpp) != xess.FILES['third-party-programs.txt']:
+        raise ValueError('Intel XeSS third-party notices beside the engine are not the pinned ' + xess.VERSION + ' text')
+    files['licenses/Intel-XeSS-third-party-programs.txt'] = tpp
+    generated['licenses/Intel-XeSS-NOTICE.txt'] = XESS_NOTICE.format(version=xess.VERSION)
+
+
 def collect_smaa(build, files):
     """Add SMAA's shader, lookup textures and MIT licence (smaa/ beside the engine) when built."""
     d = build / 'smaa'
@@ -282,6 +320,7 @@ def collect(args, version):
                  lic + 'at3_standalone-NOTICE.txt': AT3_NOTICE.format(version=version)}
     collect_dlss(build, deps, files, generated)
     collect_fsr(build, files, generated)
+    collect_xess(build, files, generated)
     collect_smaa(build, files)
     # Glyph art (Kenney, CC0) and its manifest: explicit extensions only.
     glyphs = ROOT / 'assets/glyphs'
@@ -388,6 +427,8 @@ def main():
         release += f'pgo_profile_sha256={sha(regular(args.pgo_profile))}\n'
     if 'pt5_upscale_fsr.dll' in files:
         release += f'fsr_plugin_sha256={sha(files["pt5_upscale_fsr.dll"])}\n'
+    if 'pt5_upscale_xess.dll' in files:
+        release += f'xess_plugin_sha256={sha(files["pt5_upscale_xess.dll"])}\n'
     if 'pt5_upscale_dlss.dll' in files:
         release += f'dlss_plugin_sha256={sha(files["pt5_upscale_dlss.dll"])}\n'
     # volmap=1: the engine serves virtual-install records (launcher/volmap.h).

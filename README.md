@@ -113,7 +113,7 @@ The default is **Off**. Existing enabled settings keep **Fixed** resistance. In 
 - **Crowded 16-car grids:** solo races and menus hold ~60 FPS, while full 16-car Monza starts average ~59.6 FPS on 01.04 and ~59.2 FPS on 02.11 (reference i5-12400F + RTX 4060), with some late frames. Reaching a locked 60 FPS on crowded grids is still open ([ROADMAP.md](ROADMAP.md)).
 - **4-6 GB GPUs (e.g. RX 570):** use **FSR Quality** (or 720p) instead of FSR Native AA (`dlaa`) at 1080p to avoid GPU bottlenecks (#120); DXGI video memory budget trimming now auto-enables on GPUs with 6 GB or less VRAM (`RSX_VRAM_BUDGET=0` to disable).
 - **02.11 update support:** shipped in the unified ZIP and supported on par with 01.04, including multi-mod overlay stacking (#125).
-- **Upscaling & AA:** NVIDIA DLSS, AMD FSR 3.1 (any DX12 GPU), Frame Generation from either (AMD's 2x on any DX12 GPU), and SMAA are all shipped and live-swappable in `F1 > VIDEO`.
+- **Upscaling & AA:** NVIDIA DLSS, AMD FSR 3.1 (any DX12 GPU), Intel XeSS (from `0.8.8`), Frame Generation from NVIDIA or AMD (AMD's 2x on any DX12 GPU), and SMAA are all shipped and live-swappable in `F1 > VIDEO`.
 - **Online services:** PSN online features are not part of this port.
 - **Antivirus heuristics:** release builds are scanned with VirusTotal before publishing (see [docs/release-av.md](docs/release-av.md)), though generic ML heuristics on large unsigned recompiled binaries can occasionally trigger a single-vendor false positive.
 

@@ -101,7 +101,7 @@ Needs Visual Studio 2022 (C++), LLVM, CMake, Ninja and Python. Run Python as
    never overwrites an existing one. Do not edit or reset a runtime that
    another checkout uses.
 2. **Third-party files:** `scripts/get_dxc.py`, `get_ffmpeg.ps1`,
-   `get_sdl2.ps1`, `get_fidelityfx.py`, `get_smaa.py`. Optional: `get_ccache.py`, a
+   `get_sdl2.ps1`, `get_fidelityfx.py`, `get_xess.py`, `get_smaa.py`. Optional: `get_ccache.py`, a
    compile cache shared by all checkouts (`-DGT5P_CCACHE=OFF`).
 3. **Build:**
 
@@ -240,7 +240,7 @@ The source decides, not this table. Port defaults are the `defaults[]` table in
 | `GT5P_FEW_CPUS` | On: guest thread priorities are not mapped with few CPUs |
 | `RSX_SHADER_COMPILER` | DXC (`fxc` to go back) |
 | `GT5P_DISC_SHADERS` | 1: builds the game's shaders from the player's disc once, before the first start |
-| `RSX_UPSCALER` | `auto`: DLSS on NVIDIA, FSR 3.1 otherwise. Frame Generation: `RSX_FG_BACKEND` `auto` (follows the upscaler; AMD's where NVIDIA's cannot run), `dlss`, `fsr`; `RSX_FG_AMD=0` leaves AMD's out |
+| `RSX_UPSCALER` | `auto`: DLSS on NVIDIA, XeSS on an Intel card with 3 GB or more of its own (`RSX_UPSCALER_AUTO_XESS` 0: never, 1: any Intel GPU), FSR 3.1 otherwise. Frame Generation: `RSX_FG_BACKEND` `auto` (follows the upscaler; AMD's where NVIDIA's cannot run), `dlss`, `fsr`; `RSX_FG_AMD=0` leaves AMD's out |
 | `RSX_AA=smaa`, `RSX_VRAM_BUDGET` | Off, opt-in |
 | `RSX_RT` (ray tracing) | Off, opt-in. When on: `RSX_RT_HIT_TEX`, `RSX_RT_DENOISE`, `RSX_RT_REACH`, `RSX_RT_REFL_MOVE`, `RSX_RT_STILL`, `RSX_RT_TLAS_TRACE`, `RSX_RT_SETTLED`, `RSX_RT_HEADLIGHTS`, `RSX_RT_GLASS`, `RSX_RT_NEAR_NORMALS`, `RSX_RT_PLAIN_HITS`, `RSX_RT_SUN_CAR`, `RSX_RT_REFL_FAR`, `RSX_RT_FIX`, `RSX_RT_MESH`, `RSX_RT_CUTOUT`, `RSX_RT_ALPHA`, `RSX_RT_TREES`, `RSX_RT_SUN_FULL`, `RSX_RT_MEMORY`, `RSX_RT_AO_SKY`, `RSX_RT_SPLIT`, `RSX_RT_KEEP`, `RSX_RT_REFL_FULL`, `RSX_RT_WHEELS`, `RSX_RT_PROGRAM_LIGHT`, `RSX_RT_SUN_VOTE`, `RSX_RT_COCKPIT`, `RSX_RT_SUN_CRISP`, `RSX_RT_GLOW_KEEP`, `RSX_RT_NIGHT_TRACK` and `RSX_CAM_WORLD` are on, `RSX_RT_GI_SKY`, `RSX_RT_REACH_NIGHT` and `RSX_RT_LAMPS` are off, and so are `RSX_RT_ROOM_WALLS` (1: in dealerships and the car list rays see the room too, not only the car) and `RSX_RT_ROOM_AO` (1: corner shading on a dealership's shiny floor) |
 | `GT5P_PPU_FAST` (CMake: PPU rewriter, run by the build itself) | On. A PGO profile fits only the setting it was made with |
@@ -300,7 +300,7 @@ Do not repeat these without a new reason. Details and numbers are in
 | `src/main.cpp`, `src/gt5p_present.cpp` | Startup and defaults; the present loop, walker and lane placement |
 | `src/gt5p_settings*.cpp` | `gt5p_settings.toml` and the F1 page |
 | `src/gt5p_native_*`, `src/gt5p_spu_native.c` | Native replacements of SPU code |
-| `src/pt5_upscale_*.cpp` | DLSS and FSR plug-ins, one shared interface |
+| `src/pt5_upscale_*.cpp` | DLSS, FSR and XeSS plug-ins, one shared interface |
 | `launcher/` | `tourline5.exe`: setup, mods, storage, crash reports |
 | `<runtime>/libs/video/rsx_d3d12_backend.c` | The renderer |
 | `<runtime>/libs/video/cellGcmSys.c`, `rsx_commands.c` | The command walker |

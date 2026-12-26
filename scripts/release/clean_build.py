@@ -170,6 +170,9 @@ def prepare(args, work, private, src, ref, env):
     # AMD FSR 3.1 plug-in: pinned public FidelityFX SDK v1.1.4 files (MIT), when the tag has the fetcher.
     if (src / 'scripts/get_fidelityfx.py').is_file():
         run(py, 'scripts/get_fidelityfx.py', cwd=src, env=env)
+    # Intel XeSS plug-in: pinned public Intel XeSS SDK files, when the tag has the fetcher.
+    if (src / 'scripts/get_xess.py').is_file():
+        run(py, 'scripts/get_xess.py', cwd=src, env=env)
     # SMAA (RSX_AA=smaa): pinned iryoku/smaa shader and lookup textures (MIT), when the tag has the fetcher.
     if (src / 'scripts/get_smaa.py').is_file():
         run(py, 'scripts/get_smaa.py', cwd=src, env=env)

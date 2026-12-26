@@ -984,6 +984,28 @@ if(WIN32)
                 "${GT5P_FFX_DIR}/LICENSE.txt" "${GT5P_FFX_DIR}/VERSION.txt"
                 "$<TARGET_FILE_DIR:pt5_upscale_fsr>/licenses/fidelityfx")
     endif()
+    # Optional Intel XeSS plug-in (pt5_upscale_xess.dll, RSX_UPSCALER=xess). Built only
+    # when scripts/get_xess.py has fetched the pinned Intel XeSS SDK files into
+    # third_party/xess (gitignored). The plug-in loads Intel's signed libxess.dll at
+    # run time; the build copies it and the licence beside it.
+    set(GT5P_XESS_DIR "${CMAKE_SOURCE_DIR}/third_party/xess")
+    if(EXISTS "${GT5P_XESS_DIR}/include/xess/xess_d3d12.h" AND EXISTS "${GT5P_XESS_DIR}/libxess.dll")
+        add_library(pt5_upscale_xess SHARED src/pt5_upscale_xess.cpp)
+        target_include_directories(pt5_upscale_xess PRIVATE
+            "${GT5P_XESS_DIR}/include"
+            "${PS3RECOMP_DIR}/libs/video")
+        target_compile_definitions(pt5_upscale_xess PRIVATE _CRT_SECURE_NO_WARNINGS)
+        target_compile_options(pt5_upscale_xess PRIVATE /EHsc /utf-8)
+        target_link_libraries(pt5_upscale_xess PRIVATE d3d12 d3dcompiler)
+        add_custom_command(TARGET pt5_upscale_xess POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                "${GT5P_XESS_DIR}/libxess.dll"
+                "$<TARGET_FILE_DIR:pt5_upscale_xess>/libxess.dll"
+            COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:pt5_upscale_xess>/licenses/xess"
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                "${GT5P_XESS_DIR}/LICENSE.txt" "${GT5P_XESS_DIR}/third-party-programs.txt" "${GT5P_XESS_DIR}/VERSION.txt"
+                "$<TARGET_FILE_DIR:pt5_upscale_xess>/licenses/xess")
+    endif()
     # SMAA (RSX_AA=smaa): the renderer reads SMAA.hlsl and its lookup textures from
     # <exe>\smaa at run time. scripts/get_smaa.py fetches the pinned iryoku/smaa files
     # (MIT) into third_party/smaa (gitignored); without them SMAA turns itself off.

@@ -461,12 +461,13 @@ const std::vector<Item>& items()
           [](const UiSettings& s) { return s.msaa; },
           [](UiSettings& s, int v) { s.msaa = v; }, nullptr },
         { L"VIDEO", L"Upscaler",
-          L"Automatic uses NVIDIA DLSS on an RTX GPU and AMD FSR 3.1 on any other GPU (or when "
-          L"DLSS cannot start). "
+          L"Automatic uses NVIDIA DLSS on an RTX GPU, Intel XeSS on an Intel Arc card, and AMD FSR 3.1 "
+          L"otherwise (or when the preferred plug-in cannot start). "
           L"NVIDIA DLSS needs an RTX GPU (pt5_upscale_dlss.dll, nvngx_dlss.dll). AMD FSR 3.1 runs "
-          L"on any DirectX 12 GPU (pt5_upscale_fsr.dll, amd_fidelityfx_dx12.dll). Both use the same "
-          L"shaders, so switching builds nothing new. Applies live.",
-          "RSX_UPSCALER", { {0, L"Automatic"}, {1, L"NVIDIA DLSS"}, {2, L"AMD FSR 3.1"} },
+          L"on any DirectX 12 GPU (pt5_upscale_fsr.dll, amd_fidelityfx_dx12.dll). Intel XeSS runs "
+          L"on most newer GPUs of any maker, best on Intel Arc (pt5_upscale_xess.dll, libxess.dll). "
+          L"All three use the same shaders, so switching builds nothing new. Applies live.",
+          "RSX_UPSCALER", { {0, L"Automatic"}, {1, L"NVIDIA DLSS"}, {2, L"AMD FSR 3.1"}, {3, L"Intel XeSS"} },
           [](const UiSettings& s) { return s.upscaler; },
           [](UiSettings& s, int v) { s.upscaler = v; },
           [](int v) { rsx_d3d12_set_upscaler(v); } },
@@ -491,13 +492,13 @@ const std::vector<Item>& items()
         { L"VIDEO", L"Frame Generation type",
           L"Who makes the extra frames. Automatic follows the upscaler, and uses AMD FSR 3.1 where "
           L"NVIDIA's cannot run. NVIDIA DLSS needs an RTX 40 or 50 GPU and Windows Hardware-Accelerated "
-          L"GPU Scheduling. AMD FSR 3.1 runs on any DirectX 12 GPU, also with the DLSS upscaler. Applies live.",
+          L"GPU Scheduling. AMD FSR 3.1 runs on any DirectX 12 GPU, with any upscaler. Applies live.",
           "RSX_FG_BACKEND", { {0, L"Automatic"}, {1, L"NVIDIA DLSS"}, {2, L"AMD FSR 3.1"} },
           [](const UiSettings& s) { return s.frame_gen_maker; },
           [](UiSettings& s, int v) { s.frame_gen_maker = v; },
           [](int v) { rsx_d3d12_set_fg_backend(v); } },
         { L"VIDEO", L"Ray tracing (Experimental)",
-          L"Experimental ray tracing on the 3D scene before the HUD (works with DLSS, FSR, or SMAA). "
+          L"Experimental ray tracing on the 3D scene before the HUD (works with DLSS, FSR, XeSS or SMAA). "
           L"Contact AO and AO + Reflections run on any DirectX 12 GPU. RT Shadows (sun shadows + AO), "
           L"RT Standard (+ car reflections), and RT Full (+ bounce light, night lights & light beams) "
           L"use hardware ray tracing (RTX / RX 6000+). Off by default. Applies live.",
@@ -3528,7 +3529,8 @@ DWORD WINAPI ui_thread(LPVOID)
             if (every > 0 && !s_quit && t >= next) {
                 static const struct { const char* what; void (*set)(int); int v; } seq[] = {
                     { "resolution", rsx_d3d12_set_resolution, 1440 }, { "upscaling", rsx_d3d12_set_dlss_mode, 2 },
-                    { "upscaler", rsx_d3d12_set_upscaler, 2 },        { "ray tracing", rsx_d3d12_set_rt, 5 },
+                    { "upscaler", rsx_d3d12_set_upscaler, 3 },        { "upscaler", rsx_d3d12_set_upscaler, 2 },
+                    { "upscaler", rsx_d3d12_set_upscaler, 3 },        { "ray tracing", rsx_d3d12_set_rt, 5 },
                     { "resolution", rsx_d3d12_set_resolution, 1080 }, { "upscaler", rsx_d3d12_set_upscaler, 1 },
                     { "upscaling", rsx_d3d12_set_dlss_mode, 4 },      { "RT quality", rsx_d3d12_set_rt_quality, 2 },
                     { "frame generation", rsx_d3d12_set_fg_mode, 1 }, { "frame generation type", rsx_d3d12_set_fg_backend, 2 },
