@@ -90,6 +90,7 @@ def main():
         return
     files = sorted(GEN.glob("ppu_recomp_*.cpp"))
     texts = {}
+    bad = 0
     for site in todo:
         head = "void func_%08X(ppu_context* ctx) {" % int(site["func"], 16)
         name = head[5:18]
@@ -106,6 +107,7 @@ def main():
         done = sum(body.count(n) for _, n in pairs)
         if mode == "--check":
             print(f"{name} ({f.name}): {'patched' if done == len(pairs) else 'NOT patched'}")
+            bad += done != len(pairs)
             continue
         if mode == "--restore":
             if not done:
@@ -132,7 +134,8 @@ def main():
         if f in CRLF:
             text = text.replace("\n", "\r\n")
         f.write_text(text, encoding="utf-8", errors="surrogateescape", newline="")
+    return 1 if bad else 0
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

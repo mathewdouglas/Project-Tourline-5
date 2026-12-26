@@ -33,6 +33,7 @@
 #include <cstring>
 #include <fstream>
 #include <map>
+#include <memory>
 #include <mutex>
 #include <sstream>
 #include <string>
@@ -675,22 +676,40 @@ void load_keyboard_art(IWICImagingFactory* fac = nullptr)
     g_art_loaded[GT5P_GLYPHS_KEYBOARD] = true;
 }
 
-/* Load a single style's PNGs on demand (under g_cache_mu or during init). */
+/* The PNG reader. A style may be loaded from the backend's or the settings page's thread,
+ * which has set up no COM of its own: set it up for as long as the reader lives. */
+struct WicFactory {
+    IWICImagingFactory* p = nullptr;
+    bool com = false;
+    WicFactory()
+    {
+        HRESULT hr = make();
+        if (hr == CO_E_NOTINITIALIZED && SUCCEEDED(CoInitializeEx(nullptr, COINIT_MULTITHREADED))) { com = true; hr = make(); }
+        if (FAILED(hr)) p = nullptr;
+    }
+    ~WicFactory() { if (p) p->Release(); if (com) CoUninitialize(); }
+    WicFactory(const WicFactory&) = delete;
+    WicFactory& operator=(const WicFactory&) = delete;
+private:
+    HRESULT make() { return CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&p)); }
+};
+
+/* Load a single style's PNGs on demand (under g_cache_mu or during init). Without a reader the
+ * style stays not loaded, for the next call to try again. */
 void ensure_style_art_locked(int style, IWICImagingFactory* fac)
 {
     if (style < 0 || style > GT5P_GLYPHS_KEYBOARD) return;
+    if (style == GT5P_GLYPHS_PLAYSTATION ? g_ps_select_loaded : g_art_loaded[style]) return;
+    std::unique_ptr<WicFactory> own;
+    if (!fac) { own = std::make_unique<WicFactory>(); fac = own->p; }
+    if (!fac) return;
     if (style == GT5P_GLYPHS_PLAYSTATION) {
-        if (g_ps_select_loaded) return;
         g_ps_select_loaded = true;
         if (!load_png("assets/glyphs/kenney/playstation4_button_share.png", g_ps_select[0], fac) ||
             !load_png("assets/glyphs/kenney/playstation5_button_create.png", g_ps_select[1], fac))
             fprintf(stderr, "[glyphs] cannot read the PlayStation Select art%c", 10);
         return;
     }
-    if (g_art_loaded[style]) return;
-    IWICImagingFactory* own = nullptr;
-    if (!fac && SUCCEEDED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&own))))
-        fac = own;
     if (style == GT5P_GLYPHS_XBOX) {
         for (int b = 0; b < B_N; b++) load_one(GT5P_GLYPHS_XBOX, b, kXbox[b], fac);
         g_art_loaded[GT5P_GLYPHS_XBOX] = true;
@@ -700,7 +719,6 @@ void ensure_style_art_locked(int style, IWICImagingFactory* fac)
     } else if (style == GT5P_GLYPHS_KEYBOARD) {
         load_keyboard_art(fac);
     }
-    if (own) own->Release();
 }
 
 void load_art(int initial_style)

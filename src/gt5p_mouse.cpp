@@ -106,7 +106,8 @@ void wbef(uint8_t* p, float f) { uint32_t w; memcpy(&w, &f, 4); w = _byteswap_ul
 
 bool readable(uint32_t a, uint32_t n)
 {
-    return gt5p_vm::readable(vm_base, a, n, true, 0x10000u, 0xF0000000u);
+    /* The game's heap: never write-protected, so there is no need to ask Windows on every look. */
+    return gt5p_vm::readable(vm_base, a, n, false, 0x10000u, 0xF0000000u);
 }
 
 int env_int(const char* name, int def)

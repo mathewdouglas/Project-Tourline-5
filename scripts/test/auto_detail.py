@@ -26,6 +26,8 @@ extern "C" int gt5p_patches_in_race(void) { return in_race; }
 static int interval = 1;
 extern "C" int gt5p_game_frame_interval(void) { return interval; }
 extern "C" int gt5p_timing_asked(void) { return 0; }
+static double monitor_cap = 0;
+extern "C" double rsx_d3d12_monitor_cap(void) { return monitor_cap; }
 struct Result { double share; int step, changes, deepest; };
 /* fps(step, t): what the PC could reach; the display holds it to 59.94. */
 template <class F> static Result race(double secs, F fps) {
@@ -75,6 +77,14 @@ int main(int argc, char** argv) {
     leave(); race(100, [](int, double) { return 90.0; }); leave();
     r = race(80, [](int, double) { return 45.0; });
     show("the GPU is the limit", r); CHECK(r.step == 0);
+    leave(); race(100, [](int, double) { return 90.0; }); leave();
+    monitor_cap = 50; r = race(200, [](int, double) { return 50.0; });
+    show("a 50 Hz monitor", r); CHECK(r.changes == 0);
+    r = race(200, [](int s, double) { double f = 40.0 + 4.0 * s; return f > 50 ? 50.0 : f; });
+    show("a slow PC on it", r); CHECK(r.deepest >= 2 && r.deepest < 7 && r.share > 0.8);
+    leave(); race(100, [](int, double) { return 50.0; }); leave(); monitor_cap = 0;
+    r = race(80, [](int, double) { return 50.0; });
+    show("50 fps on a 60 Hz monitor", r); CHECK(r.changes > 0); leave(); race(100, [](int, double) { return 90.0; }); leave();
     r = race(1, [](int, double) { return 45.0; }); g_test_now += 5;   /* a pause */
     gt5p_autodetail_enable(false); gt5p_autodetail_frame(); CHECK(gt5p_autodetail_step() == 0);
     puts(bad ? "FAILED" : "PASS"); return bad;

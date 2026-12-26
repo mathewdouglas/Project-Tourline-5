@@ -23,6 +23,8 @@
  *                               the settings; without that, a guess by CPU count
  *   GT5P_AUTO_DETAIL_TARGET=N   frames a second to hold (default: the display
  *                               beat, 59.94, or half of it with the 30 cap)
+ *   GT5P_AUTO_DETAIL_MONITOR=0  hold 59.94 on a slower monitor too. Default: with
+ *                               vsync a 50 Hz monitor's 50 is all there is to hold
  */
 #include "gt5p_autodetail.h"
 
@@ -40,6 +42,7 @@
 extern "C" int gt5p_flip_interval(void);      /* gt5p_present.cpp */
 extern "C" int gt5p_patches_in_race(void);    /* gt5p_patches.cpp */
 extern "C" int gt5p_game_frame_interval(void);
+extern "C" double rsx_d3d12_monitor_cap(void);  /* rsx_d3d12_backend.c */
 extern "C" int gt5p_timing_asked(void);        /* gt5p_guest_timing.cpp */
 
 #ifdef GT5P_AUTODETAIL_TEST
@@ -92,6 +95,7 @@ bool   s_remember = true;
 int    s_saved = -1;         /* what the file says */
 std::string s_file;
 double s_target = 0.0;
+bool   s_monitor = true;
 
 #ifdef GT5P_AUTODETAIL_TEST
 double now_s() { return ::g_test_now; }
@@ -259,7 +263,9 @@ extern "C" void gt5p_autodetail_frame(void)
     st.frames++;
     const double span = t - st.win_t0;
     if (span < kWindow) return;
-    const double beat = s_target > 0 ? s_target : 59.94 / gt5p_flip_interval();
+    double beat = s_target > 0 ? s_target : 59.94 / gt5p_flip_interval();
+    const double cap = s_target > 0 || !s_monitor ? 0.0 : rsx_d3d12_monitor_cap();
+    if (cap >= 20.0 && cap < 59.0 && cap < beat) beat = cap;   /* Windows calls 59.94 Hz 59 */
     const double share = st.frames / span / beat;
     st.win_t0 = t;
     st.frames = 0;
@@ -286,6 +292,7 @@ void gt5p_autodetail_init(const char* settings_path)
     if (const char* e = getenv("GT5P_AUTO_DETAIL_MAX"))    { const int v = atoi(e); s_max = v < 1 ? 1 : v < kN ? v : kN - 1; }
     if (const char* e = getenv("GT5P_AUTO_DETAIL_HOLD"))   { const int v = atoi(e); s_hold = v < 0 ? -1 : v < kN ? v : kN - 1; }
     if (const char* e = getenv("GT5P_AUTO_DETAIL_TARGET")) s_target = atof(e);
+    if (const char* e = getenv("GT5P_AUTO_DETAIL_MONITOR")) s_monitor = e[0] != '0';
     const char* e = getenv("GT5P_AUTO_DETAIL");
     s_on.store(e && e[0] == '1', std::memory_order_relaxed);
 }

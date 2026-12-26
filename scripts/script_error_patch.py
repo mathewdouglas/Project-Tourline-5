@@ -66,7 +66,7 @@ def main():
     patched = MARK in body
     if mode == "--check":
         print(f"func_{func} ({f.name}): {'patched' if patched else 'NOT patched'}")
-        return
+        return 0 if patched else 1
     if mode == "--restore":
         if not patched:
             print(f"func_{func}: not patched")
@@ -92,4 +92,4 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

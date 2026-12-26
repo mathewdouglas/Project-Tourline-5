@@ -204,6 +204,7 @@ def main():
             if clean != raw:
                 if mode == "--check":
                     print(f"  {image}: carries a merged region but is not listed")
+                    bad += 1
                     continue
                 src.write_bytes(clean.encode("utf-8"))
                 print(f"  {image}: restored")
@@ -220,6 +221,7 @@ def main():
             bad += 1
         if mode == "--check":
             print(f"  {image}: {'patched' if new == raw else 'needs patching'}")
+            bad += new != raw
             continue
         if new != raw:
             src.write_bytes(new.encode("utf-8"))

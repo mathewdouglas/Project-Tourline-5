@@ -807,6 +807,19 @@ mods_root=both_home/'targets/BCUS98114-v211/mods'
 run('--install-mod',other,'--target=02.11',success=False,extra=env_both)
 run('--install-mod',nodata,'--target=02.11',success=False,extra=env_both)
 run('--install-mod',escape,'--target=02.11',success=False,extra=env_both)
+# On a virtual install a replaced file can be a record of the disc's (launcher/volmap.h): its length and CRC count.
+import zlib
+on_disc=bytes(range(256))*20
+(pdipfs211/'K/4E').write_bytes((b'PT5VMAP1'+struct.pack('<IIQQQ',1,256,0x800,len(on_disc),zlib.crc32(on_disc))+on_disc[:16]+on_disc[-16:]
+    +struct.pack('<Q',1<<20)+b'/dev_bdvd/PS3_GAME/USRDIR/GT.VOL').ljust(256,b'\0'))
+for n,d in (('Same_Length',on_disc[:-1]+b'x'),('Longer',on_disc+b'x')):
+    run('--install-mod',mod_zip(n+'_Mod.zip',{'PDIPFS/K/4E':b'x','PDIPFS_ORIGINAL/K/4E':d}),'--target=02.11',success=False,extra=env_both)
+assert not [p for p in mods_root.iterdir() if p.is_dir()]
+run('--install-mod',mod_zip('Disc_File_Mod.zip',{'PDIPFS/K/4E':b'x','PDIPFS_ORIGINAL/K/4E':on_disc}),'--target=02.11',extra=env_both)
+run('--remove-mod','disc-file-mod','--target=02.11',extra=env_both)
+(pdipfs211/'K/4E').unlink();shutil.rmtree(mods_root)
+for b in (both_home/'backups').glob('save-before-mod-*'): shutil.rmtree(b)
+mods_root.mkdir()
 assert not (WORK/'escaped.txt').exists() and not (mods_root.parent/'escaped.txt').exists()
 assert not [p for p in mods_root.iterdir() if p.is_dir()], 'refused mods leave nothing behind'
 run('--install-mod',good,'--target=02.11',extra=env_both)

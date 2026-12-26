@@ -351,10 +351,10 @@ def merge_file(path: Path, mode: str, max_blocks: int = 16, max_indeg: int = 4, 
     if already:
         if mode == "--check":
             print(f"{path.parent.name}: already merged")
-        return
+        return 0
     if mode == "--check":
         print(f"{path.parent.name}: needs patching")
-        return
+        return 1
 
     orig.write_text(text, encoding="utf-8", newline="")
     lines = text.splitlines(keepends=True)
@@ -558,12 +558,14 @@ def main():
     mode = sys.argv[1] if len(sys.argv) > 1 else ""
     if mode not in ("", "--check", "--restore"):
         sys.exit(__doc__)
+    bad = 0
     for o in sorted(GEN.glob("*/spu_recomp.c.w6merge.orig")):   # joined by an older list
         name = o.parent.name
         if name in TARGETS or name in TARGETS_SWITCHED:
             continue
         if mode == "--check":
             print(f"{name}: joined but not listed")
+            bad += 1
             continue
         o.with_name("spu_recomp.c").write_text(o.read_text(encoding="utf-8"), encoding="utf-8", newline="")
         o.unlink()
@@ -572,12 +574,13 @@ def main():
     for name in TARGETS:
         f = GEN / name / "spu_recomp.c"
         if f.exists():
-            merge_file(f, mode)
+            bad += merge_file(f, mode) or 0
     for name in TARGETS_SWITCHED:
         f = GEN / name / "spu_recomp.c"
         if f.exists():
-            merge_file(f, mode, switched=True)
+            bad += merge_file(f, mode, switched=True) or 0
+    return 1 if bad else 0
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

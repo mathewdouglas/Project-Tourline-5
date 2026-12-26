@@ -79,6 +79,7 @@ def main():
         print(f"no spin_waits for {target.NAME}")
         return
     edited = {}
+    bad = 0
     for func_s, label_s in waits:
         func, label = "%08X" % int(func_s, 16), "%08X" % int(label_s, 16)
         f, text, start, end = find_function(func)
@@ -89,6 +90,7 @@ def main():
         patched = MARK in body
         if mode == "--check":
             print(f"func_{func} ({f.name}): {'patched' if patched else 'NOT patched'}")
+            bad += not patched
             continue
         if mode == "--restore":
             if patched:
@@ -116,7 +118,8 @@ def main():
                 last = m.end()
             text = text[:last] + DECL + text[last:]
         f.write_text(text, encoding="utf-8", errors="surrogateescape", newline="")
+    return 1 if bad else 0
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

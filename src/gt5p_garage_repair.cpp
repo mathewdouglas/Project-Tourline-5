@@ -125,7 +125,8 @@ bool read_file_bytes(const std::wstring& path, std::vector<uint8_t>& out) {
     return true;
 }
 
-bool write_file_atomic(const std::wstring& path, const uint8_t* data, size_t len) {
+/* The first half of write_file_atomic(): everything is in <path>.tmp, or nothing is. */
+bool write_file_tmp(const std::wstring& path, const uint8_t* data, size_t len) {
     std::wstring tmp = path + L".tmp";
     HANDLE h = CreateFileW(tmp.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS,
                            FILE_ATTRIBUTE_NORMAL, nullptr);
@@ -141,13 +142,24 @@ bool write_file_atomic(const std::wstring& path, const uint8_t* data, size_t len
         }
         written += wr;
     }
-    FlushFileBuffers(h);
+    const BOOL kept = FlushFileBuffers(h);
     CloseHandle(h);
+    if (!kept) DeleteFileW(tmp.c_str());
+    return kept != 0;
+}
+
+/* The second half: <path>.tmp becomes the file. */
+bool commit_file_tmp(const std::wstring& path) {
+    std::wstring tmp = path + L".tmp";
     if (!MoveFileExW(tmp.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
         DeleteFileW(tmp.c_str());
         return false;
     }
     return true;
+}
+
+bool write_file_atomic(const std::wstring& path, const uint8_t* data, size_t len) {
+    return write_file_tmp(path, data, len) && commit_file_tmp(path);
 }
 
 struct ParsedSave {
@@ -553,11 +565,20 @@ Gt5pGarageRepairResult gt5p_garage_repair(const std::wstring& save_dir,
     out.push_back(ps.tail);
 
     const int n_parts = (int)((out.size() + kChunkMax - 1) / kChunkMax);
+    /* Every part is on the disk before the first one is replaced: a full disk leaves the save as it was. */
+    auto part = [&](int i) { return save_dir + L"\\GT5." + std::to_wstring(i); };
     for (int i = 0; i < n_parts; ++i) {
         const size_t off = (size_t)i * kChunkMax;
         const size_t len = std::min<size_t>(kChunkMax, out.size() - off);
-        std::wstring pi = save_dir + L"\\GT5." + std::to_wstring(i);
-        if (!write_file_atomic(pi, out.data() + off, len)) {
+        if (!write_file_tmp(part(i), out.data() + off, len)) {
+            for (int k = 0; k < i; ++k) DeleteFileW((part(k) + L".tmp").c_str());
+            res.error = "Failed writing repaired GT5." + std::to_string(i) + " (the save was not changed).";
+            return res;
+        }
+    }
+    for (int i = 0; i < n_parts; ++i) {
+        if (!commit_file_tmp(part(i))) {
+            for (int k = i + 1; k < n_parts; ++k) DeleteFileW((part(k) + L".tmp").c_str());
             res.error = "Failed writing repaired GT5." + std::to_string(i) +
                         " (original save is preserved in backup folder).";
             return res;

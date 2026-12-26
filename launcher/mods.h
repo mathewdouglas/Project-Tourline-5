@@ -371,8 +371,10 @@ static std::wstring install(const fs::path& zip) {
         for (const auto& e : fs::recursive_directory_iterator(original)) {
             if (!e.is_regular_file()) continue;
             const auto mine = installed / e.path().lexically_relative(original);
-            if (fs::is_regular_file(mine) && volmap::is_record(mine)) continue;   // read from the disc; not compared
-            if (!fs::is_regular_file(mine) || !same_bytes(e.path(), mine))
+            // A file that is read from the disc is a record here, with the length and CRC of the whole file.
+            const bool same = fs::is_regular_file(mine) &&
+                (volmap::is_record(mine) ? volmap::same_as_record(e.path(), mine) : same_bytes(e.path(), mine));
+            if (!same)
                 fail(L"This mod was made for a different game version or region than your GT5 " + std::wstring(target->version) +
                      L" (" + e.path().lexically_relative(original).wstring() + L" differs). Nothing was installed.");
             ++compared;

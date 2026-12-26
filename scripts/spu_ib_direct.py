@@ -179,7 +179,8 @@ def main():
             print(f"{d.name}: {s} {what}" + (f", {c} candidates" if mode != "--restore" else ""))
         tot_s += s; tot_c += c
     print(f"total: {tot_s} sites" + (f", {tot_c} candidates" if mode != "--restore" else "") + (" (check only)" if mode == "--check" else ""))
+    return 1 if mode == "--check" and tot_s else 0
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

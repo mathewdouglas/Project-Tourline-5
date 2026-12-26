@@ -2,6 +2,7 @@
 
     python scripts/test/vm_check_light.py
 """
+import os
 import pathlib
 import subprocess
 import sys
@@ -75,6 +76,17 @@ int main()
     CHECK(gt5p_vm::readable(base, 0x50000u, 0x10000u));       /* committed page 5 */
     CHECK(!gt5p_vm::readable(base, 0x00000u, 4u));            /* below min_ea */
 
+    /* Test 3b: a write needs a page that may be written, with the list of pages too. */
+    auto writable = [&]() {
+        DWORD old;
+        CHECK(gt5p_vm::readable(base, 0x50000u, 4u, true));
+        CHECK(!gt5p_vm::readable(base, 0x30000u, 4u, true));
+        VirtualProtect(base + 0x50000u, 0x10000, PAGE_READONLY, &old);
+        CHECK(gt5p_vm::readable(base, 0x50000u, 4u) && !gt5p_vm::readable(base, 0x50000u, 4u, true));
+        VirtualProtect(base + 0x50000u, 0x10000, PAGE_READWRITE, &old);
+    };
+    writable();
+
 #if GT5P_VM_HAS_BITMAP
     /* Test 4: Bitmap exact path (g_vm_pages_exact = 1, zero VirtualQuery syscalls). */
     g_vm_pages_exact = 1;
@@ -88,6 +100,7 @@ int main()
     CHECK(!gt5p_vm::readable(base, 0x10000u, 0x20004u));
     CHECK(!gt5p_vm::readable(base, 0x30000u, 4u));
     CHECK(gt5p_vm::readable(base, 0x50000u, 0x10000u));
+    writable();
 #endif
 
     VirtualFree(base, 0, MEM_RELEASE);
@@ -100,7 +113,7 @@ int main()
 def main():
     vswhere = r"C:\Program Files (x86)\Microsoft Visual Studio\Installer\vswhere.exe"
     vs = subprocess.check_output([vswhere, "-latest", "-property", "installationPath"], text=True).strip()
-    rt_mem = pathlib.Path(r"C:\Users\GGPC\.t3\worktrees\GT5-work\t3-fps-bottleneck-revie-7aac50550d564290\scratch\rtclean\runtime\memory")
+    rt_mem = pathlib.Path(os.environ.get("PS3RECOMP_DIR") or REPO / "scratch/runtime") / "runtime/memory"
     inc_rt = f'-I"{rt_mem}"' if rt_mem.is_dir() else ""
     with tempfile.TemporaryDirectory() as td:
         td = pathlib.Path(td)

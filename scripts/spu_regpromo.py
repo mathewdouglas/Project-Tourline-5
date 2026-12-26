@@ -258,6 +258,7 @@ def main():
             if clean != text:
                 if mode == "--check":
                     print(f"  {image}: carries promoted copies but is not listed")
+                    bad += 1
                     continue
                 src.write_text(clean, encoding="utf-8", newline="\n")
                 print(f"  {image}: restored")
@@ -274,6 +275,7 @@ def main():
             base = without_ib_direct(text)
             new_base, _ = patch_image(image, want[image], base) if base != text else (new, None)
             print(f"  {image}: {'patched' if new_base == base else 'needs patching'}")
+            bad += new_base != base
             continue
         if new != text:
             src.write_text(new, encoding="utf-8", newline="\n")

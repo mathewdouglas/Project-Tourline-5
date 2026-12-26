@@ -76,7 +76,7 @@ inline bool readable(const uint8_t* base, uint32_t ea, uint32_t bytes,
 {
     if (!base || !bytes || ea < min_ea || ea >= max_ea || bytes > max_ea - ea) return false;
 #if GT5P_VM_HAS_BITMAP
-    if (bitmap_exact()) {
+    if (bitmap_exact() && !require_writable) {   /* the list knows what is there, not how it is protected */
         const uint32_t first = ea >> 16;
         const uint32_t last = (uint32_t)(((uint64_t)ea + bytes - 1u) >> 16);
         for (uint32_t p = first; p <= last; p++) {

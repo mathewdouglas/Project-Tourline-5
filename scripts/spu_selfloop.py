@@ -23,6 +23,7 @@ Run after spu_w6_merge.py in POST_LIFT. generated/ is not in the repo.
     python scripts/spu_selfloop.py <src> <dst> [--pcs 9500,...]
 """
 import argparse
+import sys
 import collections
 import re
 from pathlib import Path
@@ -567,6 +568,7 @@ def patch_dir(root: Path, mode: str, only=None):
     if mode != "--restore":
         print(f"Total: {total_loops} loops + {total_fills} bulk-fills across {total_files} SPU images "
               f"({'check only' if mode == '--check' else 'patched'})")
+    return 1 if mode == "--check" and total_files else 0   # files that still need it
 
 
 def main():
@@ -581,12 +583,11 @@ def main():
     only = set(p.strip().upper().lstrip("0X") for p in args.pcs.split(",")) if args.pcs else None
     mode = "--restore" if args.restore else ("--check" if args.check else "")
     if args.all_dir:
-        patch_dir(args.all_dir, mode, only)
-        return
+        return patch_dir(args.all_dir, mode, only)
     if not args.src:
         if GEN.is_dir():
-            patch_dir(GEN, mode, only)
-        return
+            return patch_dir(GEN, mode, only)
+        return 0
     text = args.src.read_text(encoding="utf-8", errors="replace")
     patched, infos = patch_source(text, only_pcs=only)
     print(f"Found {len(infos)} eligible loops/fills:")
@@ -602,4 +603,4 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

@@ -231,6 +231,13 @@ def main() -> int:
         assert (d3 / "GT5.0").exists() and (d3 / "GT5.1").exists()
         rc, out = run_tool(exe, "scan", str(d3))
         assert rc == 0 and "ok=1 found=1 total=2 rep=1 unrec=0" in out, out
+        # The second part cannot be written: the first one must still be the old one.
+        was = {p.name: p.read_bytes() for p in d3.glob("GT5.?")}
+        (d3 / "GT5.1.tmp").mkdir()
+        rc, out = run_tool(exe, "repair", str(d3))
+        assert rc == 1 and "ok=0" in out, out
+        (d3 / "GT5.1.tmp").rmdir()
+        assert {p.name: p.read_bytes() for p in d3.glob("GT5.*") if p.is_file()} == was, "half-written save"
         rc, out = run_tool(exe, "repair", str(d3))
         assert rc == 0 and "ok=1 rep=1 rem=0 bkup=1" in out, out
         assert (d3 / "GT5.0").exists() and (d3 / "GT5.1").exists()

@@ -35,6 +35,9 @@ def hook(fn):
     return "        if (%s(ctx)) return; %s\n" % (fn, MARK)
 
 
+HOOK_LINE = re.compile(r"        if \(\w+\(ctx\)\) return; " + re.escape(MARK) + r"\r?\n")
+
+
 def find_function(func):
     head = "void func_%s(ppu_context* ctx) {" % func
     for f in sorted(GEN.glob("ppu_recomp_*.cpp")):
@@ -51,6 +54,7 @@ def main():
         print(f"no ppu_native_hooks for {target.NAME}")
         return
     edited = {}
+    bad = 0
     for func_s, fn in hooks:
         func = "%08X" % int(func_s, 16)
         f = find_function(func)
@@ -60,18 +64,26 @@ def main():
         nl = "\r\n" if text[start + len(head):start + len(head) + 2] == "\r\n" else "\n"
         body_at = start + len(head) + len(nl)
         line = hook(fn).replace("\n", nl)
-        patched = text.startswith(line, body_at)
+        # Two hooks in one function stand one after the other: look past the others.
+        at = body_at
+        while not text.startswith(line, at):
+            m = HOOK_LINE.match(text, at)
+            if not m:
+                break
+            at = m.end()
+        patched = text.startswith(line, at)
         if mode == "--check":
             print(f"func_{func} ({f.name}) -> {fn}: {'patched' if patched else 'NOT patched'}")
+            bad += not patched
             continue
         if mode == "--restore":
             if patched:
-                text = text[:body_at] + text[body_at + len(line):]
+                text = text[:at] + text[at + len(line):]
                 print(f"func_{func}: restored")
         elif patched:
             print(f"func_{func}: already patched")
         else:
-            text = text[:body_at] + line + text[body_at:]
+            text = text[:at] + line + text[at:]
             print(f"func_{func}: hooked to {fn}")
         d = decl(fn).replace("\n", nl)
         if mode == "--restore":
@@ -86,10 +98,10 @@ def main():
             text = text[:last] + d + text[last:]
         edited[f] = text
     if mode == "--check":
-        return
+        return 1 if bad else 0
     for f, text in edited.items():
         f.write_text(text, encoding="utf-8", errors="surrogateescape", newline="")
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

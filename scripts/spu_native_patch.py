@@ -147,6 +147,7 @@ def main():
         new = "\n".join(out)
         if mode == "--check":
             print(f"  {image}: {'patched' if new == text else 'needs patching'} ({len(want)} hooks, {sum(n for _, n in want_round)} round scopes)")
+            bad += new != text
             continue
         if new != text:
             src.write_text(new, encoding="utf-8", newline="\n")

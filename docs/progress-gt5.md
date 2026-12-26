@@ -1,5 +1,24 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-26, one 0.8.7 branch, and the bugs of the codebase review gone through.** `feature/0.8.7-jobmgr` (native job manager) is merged into `feature/0.8.7-rt`. Every bug on the review's list (`BUG-10` to `BUG-28` in `43706f6e`, and a last look at `perf/lighter-faster`) was compared with the merged source.
+
+- **Real, and repaired:**
+  - `RSX_RT=1` with `RSX_RT_MESH=0` read ray tracing state that was never made (`RSX_RT_LAZY_ALLOC`). It is made as soon as ray tracing is on.
+  - Button pictures (`GT5P_GLYPHS_LAZY`): loaded from a thread without COM they could stay empty for good. COM is set up when it is missing, and a failed try is not remembered.
+  - `PS3_FS_VOLMAP_FAST`: its 12 MB list is made when the first disc record is opened, not for everyone.
+  - `gt5p_vm::readable(..., require_writable)` skipped the question with the page list. It asks Windows again; the mouse code only reads that way, and says so now.
+  - `dr_tex_masks()`: a texture that is both a cube and a volume counts as both, as in `dr_cube_mask()`. No such texture was seen.
+  - `cellRtc`: local time was an hour off for a few hours around a clock change (32 half hours of a year in `PST8PDT`, 20 in `EST5EDT`; now none).
+  - `launcher/mods.h` (`BUG-13`): a disc record is compared by its length and CRC; before, a mod whose originals are all records was refused.
+  - `gt5p_garage_repair.cpp` (`BUG-14`): all parts are on the disk before the first is replaced.
+  - `codec_ffmpeg.c` (`BUG-15`): two decoders opened at once no longer race to load FFmpeg; failed allocations are handled.
+  - `gt5p_cardata.cpp` (`BUG-11`): wheel data given up for bad values is tried again with the next car or race.
+  - `gt5p_autodetail.cpp` (`BUG-21`): with vsync the goal is no higher than the monitor's rate (`rsx_d3d12_monitor_cap()`, `GT5P_AUTO_DETAIL_MONITOR=0`).
+  - Post-lift scripts (`BUG-17`, `BUG-18`): `--check` ends with 1 when something is missing in all twelve. It found the missing job manager hooks in this checkout at once. `ppu_native_patch.py` knows a second hook in the same function.
+  - `spurs_policy.c`: a diagnostic line printed counters that nothing filled.
+- **No change:** the 4 GB wrap in `vm_block_reserved()` (such a copy leaves guest memory anyway); single rounding in `w4_op_0a` (`GT5P_W4_VM_FMA=1` rounds so by choice, `=0` is exact); the controller's first read (`BUG-22`; runs under a lock); `rsx_rt_alpha.h`'s static scratch (`BUG-16`; one thread); the second reflection ray with `RSX_RT_SPLIT=0` (`RT-05`; a diagnostic setting).
+- **Repaired before, by the performance branch:** `BUG-10`, `BUG-12`, `BUG-19`, `BUG-20`, `BUG-23` to `BUG-28`.
+
 **2026-12-26, review of gt5-recomp v1.3.0 (MIT; tag `v1.3.0`, one commit after v1.2.2). Release notes and the changed source read; nothing built or run.**
 
 - **Its speed gain is a repair of "Fast drawing"** (cars kept between pictures; first in the list of the v1.2.2 review below, not built here). The memory for finished parts was a ring of 6 x 16 MB, given away 16 MB at a time. With 16 cars it was full within a minute; from then on up to nine tenths of all car jobs ran again in every picture. Theirs: 9% less time a picture in the first half minute, slowest spot 77 to 82 FPS, 02.11, High Speed Ring, 16 cars. We never had the feature, so nothing of ours is broken in that way, and the 9% is not ours to expect.

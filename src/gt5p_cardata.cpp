@@ -110,10 +110,12 @@ bool read_car(uint32_t driver, PadCar* c, Extra* x, uint32_t* state)
 }
 
 /* The wheels. The blocks count once the road's speed under the four has agreed with the car's on straights for two
- * seconds, and never again after it plainly didn't. */
-void read_wheels(uint32_t p, const Extra& x, PadCar* c)
+ * seconds, and never again in this race after it plainly didn't (again: another car or race). */
+void read_wheels(uint32_t p, const Extra& x, PadCar* c, bool again)
 {
     static int good, bad, bad_corners;
+    if (again && bad > 300) good = bad = 0;
+    if (again && bad_corners > 300) bad_corners = 0;
     if (bad > 300) return;
     float mid = 0, all = 0;
     bool ok = true, ok_corners = bad_corners <= 300;
@@ -240,9 +242,10 @@ void update(uint32_t driver)
     memset(&c, 0, sizeof c);
     /* One car: the first seen, until it has been quiet for half a second. */
     if ((driver == s_who || now - s_last > 0.5) && now - s_last >= 0.004 && read_car(driver, &c, &x, &p)) {
+        const bool again = driver != s_who || now - s_last > 2.0;
         s_who = driver; s_last = now;
         c.t = now;
-        read_wheels(p, x, &c);
+        read_wheels(p, x, &c, again);
         const int ai = gt5p_ai_driver_on();
         pad_car_feed(&c, !ai || s_ai_felt);
         if (s_format) udp_send(c, x);

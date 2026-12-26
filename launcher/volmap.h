@@ -42,6 +42,27 @@ inline bool is_record(const fs::path& p) {
     return f.read(b, 8) && std::memcmp(b, magic, 8) == 0;
 }
 
+// Whether a whole file is what this record stands for: its length and its CRC.
+inline bool same_as_record(const fs::path& file, const fs::path& record) {
+    unsigned char r[record_size];
+    std::ifstream f(record, std::ios::binary);
+    if (!f.read(reinterpret_cast<char*>(r), sizeof r)) return false;
+    auto get = [&](size_t at) { uint64_t v = 0; for (int i = 7; i >= 0; --i) v = v << 8 | r[at + i]; return v; };
+    std::error_code ec;
+    if (fs::file_size(file, ec) != get(24) || ec) return false;
+    std::ifstream a(file, std::ios::binary);
+    std::vector<char> x(1u << 20);
+    uint32_t crc = 0;
+    uint64_t left = get(24);
+    while (left) {
+        const auto n = static_cast<size_t>(std::min<uint64_t>(x.size(), left));
+        if (!a.read(x.data(), static_cast<std::streamsize>(n))) return false;
+        crc = crc32(crc, reinterpret_cast<const unsigned char*>(x.data()), n);
+        left -= n;
+    }
+    return crc == get(32);
+}
+
 // For each file of at least min_size under root: a 0x800-aligned position of
 // the volume whose first 64 bytes equal the file's. Verified later.
 struct Plan {
