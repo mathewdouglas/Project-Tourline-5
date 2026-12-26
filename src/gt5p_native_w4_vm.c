@@ -1079,8 +1079,13 @@ static __attribute__((target("sse4.1"))) int w4_op_0c(spu_context* ctx, uint32_t
     uint32_t dst = w4_bump_alloc(ls, w4_ctx, alloc_sz);
 
     /* Unpack n_vals bits-bit big-endian unsigned ints into TLS BE u16 array (0xA178).
+     * Lazily allocated per W4 thread so non-W4 threads do not commit 64 KB of TLS.
      * bits <= 16, bit_sh <= 7 => bits + bit_sh <= 23 <= 32: branchless 32-bit load! */
-    static _Thread_local uint16_t t_idx_be[32784];
+    static _Thread_local uint16_t* t_idx_be;
+    if (__builtin_expect(!t_idx_be, 0)) {
+        t_idx_be = (uint16_t*)malloc(32784u * sizeof(uint16_t));
+        if (!t_idx_be) return 0;
+    }
     const uint8_t* bs = ls + bs_off;
     uint32_t bitpos = 0;
     const uint32_t mask = (1u << bits) - 1u;

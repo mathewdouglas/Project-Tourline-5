@@ -501,14 +501,19 @@ static AVX int skin_op(uint8_t* ls, uint32_t base, uint32_t limit, unsigned stre
         }
     } else {
         /* A NaN may have a compiler-dependent sign/payload. Restore the
-         * original streams before declining, just as the leaf hooks do. */
-        static _Thread_local uint8_t save[65536];
+         * original streams before declining, just as the leaf hooks do.
+         * Heap-allocate only on this rare non-FMA path rather than reserving
+         * 64 KB of _Thread_local storage on every thread in the process. */
+        uint8_t* save = (uint8_t*)malloc((size_t)streams * size);
+        if (!save) return 0;
         for (unsigned i = 0; i < streams; ++i) memcpy(save + i * size, ls + out[i], size);
         if (skin_vm(ls, &a, &plan)) {
             for (unsigned i = 0; i < streams; ++i) memcpy(ls + out[i], save + i * size, size);
+            free(save);
             _InterlockedIncrement64(&g_w4_21_fail[7]);
             return 0;
         }
+        free(save);
     }
     /* 8EE8 selects all four lanes of the bump checkpoint independently. */
     for (unsigned i = 0; i < 16; i += 4)
