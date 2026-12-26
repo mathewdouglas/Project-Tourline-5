@@ -5677,7 +5677,7 @@ index 00000000..e8aa9f7a
 +
 +#endif
 diff --git a/libs/filesystem/cellFs.c b/libs/filesystem/cellFs.c
-index 5166a47d..c3ab6835 100644
+index 5166a47d..2cc7a613 100644
 --- a/libs/filesystem/cellFs.c
 +++ b/libs/filesystem/cellFs.c
 @@ -6,6 +6,7 @@
@@ -5830,7 +5830,7 @@ index 5166a47d..c3ab6835 100644
  /* ---------------------------------------------------------------------------
   * Host stat -> CellFsStat conversion
   * -----------------------------------------------------------------------*/
-@@ -304,6 +408,31 @@ typedef struct {
+@@ -304,6 +408,29 @@ typedef struct {
      char   path[CELL_FS_MAX_FS_PATH_LENGTH];
      FILE*  host_fp;
      s32    flags;
@@ -5850,8 +5850,6 @@ index 5166a47d..c3ab6835 100644
 +     * written; vw_len of them stand for [vw_base, vw_base + vw_len) of
 +     * vw_vol. 0 none yet, 1 pending, 2 real file (recording given up). */
 +    int    vw_state;
-+    int    vw_writer;        /* counted in s_vw_open_writers while open */
-+    u64    vw_src_size;      /* cached host file size for /dev_bdvd/ reads */
 +    u64    vw_base;
 +    u64    vw_len;
 +    u32    vw_crc;
@@ -5862,7 +5860,7 @@ index 5166a47d..c3ab6835 100644
  } FsFileSlot;
  
  typedef struct {
-@@ -322,27 +451,63 @@ typedef struct {
+@@ -322,27 +449,63 @@ typedef struct {
  static FsFileSlot s_files[MAX_OPEN_FILES];
  static FsDirSlot  s_dirs[MAX_OPEN_DIRS];
  
@@ -5930,7 +5928,7 @@ index 5166a47d..c3ab6835 100644
  }
  
  /* Build fopen mode string from PS3 flags */
-@@ -353,6 +518,19 @@ static const char* flags_to_mode(s32 flags)
+@@ -353,6 +516,19 @@ static const char* flags_to_mode(s32 flags)
      int trunc   = flags & CELL_FS_O_TRUNC;
      int append  = flags & CELL_FS_O_APPEND;
  
@@ -5950,7 +5948,7 @@ index 5166a47d..c3ab6835 100644
      if (access == CELL_FS_O_RDONLY) {
          return "rb";
      } else if (access == CELL_FS_O_WRONLY) {
-@@ -404,16 +582,705 @@ static void ensure_parent_dirs(const char* path)
+@@ -404,16 +580,691 @@ static void ensure_parent_dirs(const char* path)
   * File operations
   * -----------------------------------------------------------------------*/
  
@@ -6361,14 +6359,6 @@ index 5166a47d..c3ab6835 100644
 +} tl_rd;
 +
 +static volatile long s_vw_records, s_vw_bytes_lo, s_vw_flushes;
-+static volatile long s_vw_open_writers;
-+
-+static int vw_fast_on(void)
-+{
-+    static int on = -1;
-+    if (on < 0) { const char* e = getenv("PS3_FS_VW_FAST"); on = !(e && e[0] == '0'); }
-+    return on;
-+}
 +
 +static int vw_enabled(void)
 +{
@@ -6394,12 +6384,6 @@ index 5166a47d..c3ab6835 100644
 +static void vw_note_read(const FsFileSlot* s, u32 buf, u64 n)
 +{
 +    tl_rd.valid = 0;
-+    /* During normal gameplay/loading no writable descriptor is open: skip copying
-+     * up to 64 MiB/thread and skip flushing/statting GT.VOL on every read. */
-+    if (vw_fast_on() && __atomic_load_n(&s_vw_open_writers, __ATOMIC_RELAXED) <= 0) {
-+        if (tl_rd.copy) { free(tl_rd.copy); tl_rd.copy = NULL; tl_rd.cap = 0; }
-+        return;
-+    }
 +    if (!vw_enabled() || !n || n > VW_COPY_MAX || strncmp(s->path, "/dev_bdvd/", 10) != 0)
 +        return;
 +    if (tl_rd.cap < n) {
@@ -6415,7 +6399,7 @@ index 5166a47d..c3ab6835 100644
 +    if (end < (s64)n) return;
 +    memcpy(tl_rd.copy, gptr((void*)(uintptr_t)buf), (size_t)n);
 +    tl_rd.buf = buf; tl_rd.n = n; tl_rd.voff = (u64)end - n;
-+    tl_rd.vsize = s->vw_src_size ? s->vw_src_size : vw_host_size(s->host_fp);
++    tl_rd.vsize = vw_host_size(s->host_fp);
 +    snprintf(tl_rd.vol, sizeof tl_rd.vol, "%s", s->path);
 +    tl_rd.valid = 1;
 +}
@@ -6656,7 +6640,7 @@ index 5166a47d..c3ab6835 100644
      if (translate_path(gpath(path), host_path, sizeof(host_path)) != 0) {
          /* gpath(), not the raw parameter: `path` is a GUEST address, and
           * printing it as a host string faults. The failure path was
-@@ -421,12 +1288,46 @@ s32 cellFsOpen(const char* path, s32 flags, CellFsFd* fd, const void* arg, u64 s
+@@ -421,12 +1272,46 @@ s32 cellFsOpen(const char* path, s32 flags, CellFsFd* fd, const void* arg, u64 s
          printf("[cellFs] Open: no path mapping for '%s'\n", gpath(path));
          return (s32)CELL_ENOENT;
      }
@@ -6703,18 +6687,7 @@ index 5166a47d..c3ab6835 100644
      const char* mode = flags_to_mode(flags);
      FILE* fp = fopen(host_path, mode);
  
-@@ -456,9 +1357,20 @@ s32 cellFsOpen(const char* path, s32 flags, CellFsFd* fd, const void* arg, u64 s
-     s_files[slot].path[CELL_FS_MAX_FS_PATH_LENGTH - 1] = '\0';
-     s_files[slot].flags   = flags;
-     s_files[slot].host_fp = fp;
-+    s_files[slot].vw_writer = 0;
-+    s_files[slot].vw_src_size = 0;
-+    if ((flags & CELL_FS_O_ACCMODE) != CELL_FS_O_RDONLY) {
-+        s_files[slot].vw_writer = 1;
-+        __atomic_add_fetch(&s_vw_open_writers, 1, __ATOMIC_RELEASE);
-+    } else if (strncmp(s_files[slot].path, "/dev_bdvd/", 10) == 0) {
-+        s_files[slot].vw_src_size = vw_host_size(fp);
-+    }
+@@ -459,6 +1344,9 @@ s32 cellFsOpen(const char* path, s32 flags, CellFsFd* fd, const void* arg, u64 s
  
      *(CellFsFd*)gptr(fd) = (CellFsFd)ps3_bswap32((u32)slot);   /* guest reads the fd big-endian */
      printf("[cellFs] Open: fd=%d -> '%s'\n", slot, host_path);
@@ -6724,13 +6697,14 @@ index 5166a47d..c3ab6835 100644
      return CELL_OK;
  }
  
-@@ -470,10 +1382,18 @@ s32 cellFsClose(CellFsFd fd)
+@@ -470,10 +1358,13 @@ s32 cellFsClose(CellFsFd fd)
      if (fd < 0 || fd >= MAX_OPEN_FILES || !s_files[fd].in_use)
          return CELL_FS_ERROR_EBADF;
  
 -    if (s_files[fd].host_fp) {
 -        fclose(s_files[fd].host_fp);
 -        s_files[fd].host_fp = NULL;
+-    }
 +    if (s_files[fd].host_fp)
 +        vw_close(&s_files[fd]);   /* fclose, after any install recording */
 +#ifdef _WIN32
@@ -6738,15 +6712,10 @@ index 5166a47d..c3ab6835 100644
 +#endif
 +    s_files[fd].vmap = 0;
 +    s_files[fd].vpos = 0;
-+    if (s_files[fd].vw_writer) {
-+        s_files[fd].vw_writer = 0;
-+        __atomic_sub_fetch(&s_vw_open_writers, 1, __ATOMIC_RELEASE);
-     }
-+    s_files[fd].vw_src_size = 0;
      s_files[fd].in_use = 0;
  
      return CELL_OK;
-@@ -490,17 +1410,66 @@ s32 cellFsRead(CellFsFd fd, void* buf, u64 nbytes, u64* nread)
+@@ -490,17 +1381,66 @@ s32 cellFsRead(CellFsFd fd, void* buf, u64 nbytes, u64* nread)
  
      u64 bytes_read = 0;
  
@@ -6815,7 +6784,7 @@ index 5166a47d..c3ab6835 100644
            { printf("[cellFs] Read(fd=%d, buf=0x%08X, %llu bytes) -> %llu", fd,
                     (uint32_t)(uintptr_t)buf,
                     (unsigned long long)nbytes, (unsigned long long)bytes_read);
-@@ -515,6 +1484,37 @@ s32 cellFsRead(CellFsFd fd, void* buf, u64 nbytes, u64* nread)
+@@ -515,6 +1455,37 @@ s32 cellFsRead(CellFsFd fd, void* buf, u64 nbytes, u64* nread)
              }
              printf("\n"); } }
  
@@ -6853,7 +6822,7 @@ index 5166a47d..c3ab6835 100644
      if (nread)
          *(u64*)gptr(nread) = ps3_bswap64(bytes_read);
  
-@@ -532,9 +1532,40 @@ s32 cellFsWrite(CellFsFd fd, const void* buf, u64 nbytes, u64* nwrite)
+@@ -532,9 +1503,40 @@ s32 cellFsWrite(CellFsFd fd, const void* buf, u64 nbytes, u64* nwrite)
  
      u64 bytes_written = 0;
  
@@ -6894,7 +6863,7 @@ index 5166a47d..c3ab6835 100644
      }
  
      if (nwrite)
-@@ -549,7 +1580,33 @@ s32 cellFsLseek(CellFsFd fd, s64 offset, s32 whence, u64* pos)
+@@ -549,7 +1551,33 @@ s32 cellFsLseek(CellFsFd fd, s64 offset, s32 whence, u64* pos)
      if (fd < 0 || fd >= MAX_OPEN_FILES || !s_files[fd].in_use)
          return CELL_FS_ERROR_EBADF;
  
@@ -6929,7 +6898,7 @@ index 5166a47d..c3ab6835 100644
          int host_whence = SEEK_SET;
          if (whence == CELL_FS_SEEK_CUR) host_whence = SEEK_CUR;
          if (whence == CELL_FS_SEEK_END) host_whence = SEEK_END;
-@@ -585,11 +1642,29 @@ s32 cellFsFstat(CellFsFd fd, CellFsStat* sb)
+@@ -585,11 +1613,29 @@ s32 cellFsFstat(CellFsFd fd, CellFsStat* sb)
      CellFsStat* sbh = (CellFsStat*)gptr(sb);
      if (!sbh) return CELL_EFAULT;
  
@@ -6959,7 +6928,7 @@ index 5166a47d..c3ab6835 100644
              fill_cellfs_stat(sbh, &hst);
              return CELL_OK;
          }
-@@ -597,6 +1672,8 @@ s32 cellFsFstat(CellFsFd fd, CellFsStat* sb)
+@@ -597,6 +1643,8 @@ s32 cellFsFstat(CellFsFd fd, CellFsStat* sb)
          int file_no = fileno(s_files[fd].host_fp);
          HOST_STAT_T hst;
          if (HOST_FSTAT(file_no, &hst) == 0) {
@@ -6968,7 +6937,7 @@ index 5166a47d..c3ab6835 100644
              fill_cellfs_stat(sbh, &hst);
              return CELL_OK;
          }
-@@ -615,6 +1692,7 @@ s32 cellFsFstat(CellFsFd fd, CellFsStat* sb)
+@@ -615,6 +1663,7 @@ s32 cellFsFstat(CellFsFd fd, CellFsStat* sb)
  s32 cellFsStat(const char* path, CellFsStat* sb)
  {
      printf("[cellFs] Stat(path='%s')\n", gpath(path) ? gpath(path) : "<null>");
@@ -6976,7 +6945,7 @@ index 5166a47d..c3ab6835 100644
  
      if (!path || !sb)
          return CELL_EFAULT;
-@@ -622,13 +1700,26 @@ s32 cellFsStat(const char* path, CellFsStat* sb)
+@@ -622,13 +1671,26 @@ s32 cellFsStat(const char* path, CellFsStat* sb)
      char host_path[CELL_FS_MAX_FS_PATH_LENGTH];
      if (translate_path(gpath(path), host_path, sizeof(host_path)) != 0)
          return (s32)CELL_ENOENT;
@@ -7003,7 +6972,7 @@ index 5166a47d..c3ab6835 100644
      /* Fill a host-local struct, then copy into guest memory: `sb` is a guest
       * address, so fill_cellfs_stat writing through it directly faults. */
      {
-@@ -655,6 +1746,13 @@ s32 cellFsTruncate(const char* path, u64 size)
+@@ -655,6 +1717,13 @@ s32 cellFsTruncate(const char* path, u64 size)
      if (translate_path(gpath(path), host_path, sizeof(host_path)) != 0)
          return (s32)CELL_ENOENT;
  
@@ -7017,7 +6986,7 @@ index 5166a47d..c3ab6835 100644
  #ifdef _WIN32
      HANDLE hFile = CreateFileA(host_path, GENERIC_WRITE, 0, NULL,
                                 OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
-@@ -682,7 +1780,11 @@ s32 cellFsFtruncate(CellFsFd fd, u64 size)
+@@ -682,7 +1751,11 @@ s32 cellFsFtruncate(CellFsFd fd, u64 size)
      if (fd < 0 || fd >= MAX_OPEN_FILES || !s_files[fd].in_use)
          return CELL_FS_ERROR_EBADF;
  
@@ -7029,7 +6998,7 @@ index 5166a47d..c3ab6835 100644
          fflush(s_files[fd].host_fp);
  #ifdef _WIN32
          int file_no = _fileno(s_files[fd].host_fp);
-@@ -696,6 +1798,41 @@ s32 cellFsFtruncate(CellFsFd fd, u64 size)
+@@ -696,6 +1769,41 @@ s32 cellFsFtruncate(CellFsFd fd, u64 size)
      return CELL_OK;
  }
  
@@ -7071,7 +7040,7 @@ index 5166a47d..c3ab6835 100644
  /* NID: 0xC1C507E7 */
  s32 cellFsGetBlockSize(const char* path, u64* sector_size, u64* block_size)
  {
-@@ -735,6 +1872,25 @@ s32 cellFsGetFreeSize(const char* path, u32* block_size, u64* free_block_count)
+@@ -735,6 +1843,25 @@ s32 cellFsGetFreeSize(const char* path, u32* block_size, u64* free_block_count)
      }
  #endif
  
@@ -7097,7 +7066,7 @@ index 5166a47d..c3ab6835 100644
      if (free_block_count) vm_write64((u32)(uintptr_t)free_block_count, free_blocks);
  
      return CELL_OK;
-@@ -926,6 +2082,7 @@ s32 cellFsRename(const char* from, const char* to)
+@@ -926,6 +2053,7 @@ s32 cellFsRename(const char* from, const char* to)
      char host_from[CELL_FS_MAX_FS_PATH_LENGTH];
      char host_to[CELL_FS_MAX_FS_PATH_LENGTH];
  
@@ -7105,7 +7074,7 @@ index 5166a47d..c3ab6835 100644
      if (translate_path(gpath(from), host_from, sizeof(host_from)) != 0)
          return (s32)CELL_ENOENT;
      if (translate_path(gpath(to), host_to, sizeof(host_to)) != 0)
-@@ -933,6 +2090,8 @@ s32 cellFsRename(const char* from, const char* to)
+@@ -933,6 +2061,8 @@ s32 cellFsRename(const char* from, const char* to)
  
      ensure_parent_dirs(host_to);
  
@@ -7114,7 +7083,7 @@ index 5166a47d..c3ab6835 100644
      if (rename(host_from, host_to) != 0) {
          printf("[cellFs] Rename: rename('%s', '%s') failed: %s\n",
                 host_from, host_to, strerror(errno));
-@@ -954,6 +2113,7 @@ s32 cellFsUnlink(const char* path)
+@@ -954,6 +2084,7 @@ s32 cellFsUnlink(const char* path)
      if (translate_path(gpath(path), host_path, sizeof(host_path)) != 0)
          return (s32)CELL_ENOENT;
  
@@ -100910,7 +100879,7 @@ index 00000000..fd84a7e0
 +#endif
 +#endif
 diff --git a/runtime/spu/spu_coherency.c b/runtime/spu/spu_coherency.c
-index 7ac619f3..0f186d44 100644
+index 7ac619f3..f1efbbb5 100644
 --- a/runtime/spu/spu_coherency.c
 +++ b/runtime/spu/spu_coherency.c
 @@ -15,6 +15,10 @@
@@ -101008,7 +100977,7 @@ index 7ac619f3..0f186d44 100644
 +                else if (now - t0 >= 250 && now - warned >= 1000) { warned = now; lockline_long_wait(s, now - t0); }
 +            }
 +        } while (s->lock);
-+    }
+     }
 +    s->owner = GetCurrentThreadId();
 +    s->since = GetTickCount64();
 +}
@@ -101101,7 +101070,7 @@ index 7ac619f3..0f186d44 100644
 +            if (held_ms) *held_ms = (own && since) ? GetTickCount64() - since : 0;
 +            return own;
 +        }
-     }
++    }
 +    if (held_ms) *held_ms = 0;
 +    return 0;
  }
@@ -101120,7 +101089,7 @@ index 7ac619f3..0f186d44 100644
  void spu_lockline_lock(void)   { while (atomic_flag_test_and_set_explicit(&g_lockline, memory_order_acquire)) { } }
  void spu_lockline_unlock(void) { atomic_flag_clear_explicit(&g_lockline, memory_order_release); }
  #endif
-@@ -72,43 +236,217 @@ void spu_lockline_unlock(void) { atomic_flag_clear_explicit(&g_lockline, memory_
+@@ -72,43 +236,209 @@ void spu_lockline_unlock(void) { atomic_flag_clear_explicit(&g_lockline, memory_
  #define SPU_COH_LINES       (1u << (32 - SPU_COH_LINE_SHIFT))   /* 2^25 lines */
  #define SPU_COH_BITMAP_SZ   (SPU_COH_LINES / 8)                 /* 4 MiB */
  
@@ -101294,15 +101263,7 @@ index 7ac619f3..0f186d44 100644
 +void spu_coh_event_ack(spu_context* ctx, uint32_t bits)
 +{
 +    static int on = -1;
-+    static int fast = -1;
 +    if (on < 0) { const char* e = getenv("SPU_COH_ACK_STRIPES"); on = e && *e ? atoi(e) : 1; }
-+    if (fast < 0) { const char* e = getenv("SPU_COH_ACK_FAST"); fast = !(e && e[0] == '0'); }
-+    /* Disjoint-bit fast path: notifiers only ever OR SPU_EVENT_LR into event_status.
-+     * Clearing non-LR bits (SN/TM/TG/etc.) with atomic fetch_and cannot race with LR. */
-+    if (__builtin_expect(fast && !(bits & SPU_EVENT_LR), 0)) {
-+        __atomic_fetch_and(&ctx->event_status, ~bits, __ATOMIC_ACQ_REL);
-+        return;
-+    }
 +    if (!on || (on == 3 && !g_ps3_ab) || !spu_coh_stripe_on()) {
 +        spu_lockline_lock();
 +        __atomic_fetch_and(&ctx->event_status, ~bits, __ATOMIC_ACQ_REL);
@@ -101349,7 +101310,7 @@ index 7ac619f3..0f186d44 100644
  /* Drop a context from the reserving set.
   *
   * There was no way to do this, and the contexts that most need it are
-@@ -122,6 +460,10 @@ void spu_coh_reserve(spu_context* ctx, uint32_t ea)
+@@ -122,6 +452,10 @@ void spu_coh_reserve(spu_context* ctx, uint32_t ea)
  void spu_coh_unregister(spu_context* ctx)
  {
      if (!ctx) return;
@@ -101360,7 +101321,7 @@ index 7ac619f3..0f186d44 100644
      /* Under the lock-line lock, which every walker of s_coh_ctxs holds: a
       * notifier that loaded this pointer just before the NULL store would
       * otherwise go on dereferencing it after the job returned and its stack
-@@ -129,7 +471,7 @@ void spu_coh_unregister(spu_context* ctx)
+@@ -129,7 +463,7 @@ void spu_coh_unregister(spu_context* ctx)
       * spu_coh_notify_write, reading a freed thread stack. */
      spu_lockline_lock();
      for (int i = 0; i < SPU_COH_MAX_CTX; i++)
@@ -101369,7 +101330,7 @@ index 7ac619f3..0f186d44 100644
      spu_lockline_unlock();
  }
  
-@@ -146,20 +488,169 @@ void spu_coh_forget_range(uintptr_t lo, uintptr_t hi)
+@@ -146,20 +480,169 @@ void spu_coh_forget_range(uintptr_t lo, uintptr_t hi)
          uintptr_t c = (uintptr_t)s_coh_ctxs[i];
          if (c >= lo && c < hi) {
              static int _n = 0;
@@ -101543,7 +101504,7 @@ index 7ac619f3..0f186d44 100644
  }
  
  /* A DMA PUT is issued BY an SPU, and hardware does not take that SPU's own
-@@ -172,48 +663,122 @@ int spu_coh_is_reserved(uint32_t addr)
+@@ -172,48 +655,122 @@ int spu_coh_is_reserved(uint32_t addr)
   *
   * The PUTLLC path already guards this case by dropping its own reservation
   * before notifying; this gives the DMA path the same ability. */
@@ -103833,7 +103794,7 @@ index 8d8e4aac..413fbde8 100644
 +
 +#endif /* SPU_CONTEXT_H */
 diff --git a/runtime/spu/spu_dma.h b/runtime/spu/spu_dma.h
-index 90f3221e..732f051e 100644
+index 90f3221e..7a38990f 100644
 --- a/runtime/spu/spu_dma.h
 +++ b/runtime/spu/spu_dma.h
 @@ -16,12 +16,24 @@
@@ -104471,16 +104432,18 @@ index 90f3221e..732f051e 100644
          static uint32_t s_dg = 0xFFFFFFFFu;
          if (s_dg == 0xFFFFFFFFu) { const char* e = getenv("SPU_DUMP_GET");
                                     s_dg = e ? (uint32_t)strtoul(e, 0, 0) : 0; }
-@@ -496,35 +881,32 @@ static inline int mfc_do_transfer(spu_context* spu, uint32_t lsa, uint64_t ea,
+@@ -495,36 +880,32 @@ static inline int mfc_do_transfer(spu_context* spu, uint32_t lsa, uint64_t ea,
+         }
      }
      /* The DSP descriptor arrives as a 368-byte GET shortly before the section
-      * load; remember where it came from so the substitution below can name it.
+-     * load; remember where it came from so the substitution below can name it.
 -     * That guest address is what a write-watch needs to find its producer. */
--    static uint32_t s_desc_ea = 0;
--    if (mfc_is_get(cmd) && size == 368) s_desc_ea = (uint32_t)ea;
--    if (mfc_is_get(cmd) && !(uint32_t)ea && size) {
--        static int s_di = -1;
--        if (s_di < 0) s_di = getenv("SPU_DSP_IMAGE_EA") ? 1 : 0;
++     * load; remember where it came from so the substitution below can name it. */
+     static uint32_t s_desc_ea = 0;
+     if (mfc_is_get(cmd) && size == 368) s_desc_ea = (uint32_t)ea;
+     if (mfc_is_get(cmd) && !(uint32_t)ea && size) {
+         static int s_di = -1;
+         if (s_di < 0) s_di = getenv("SPU_DSP_IMAGE_EA") ? 1 : 0;
 -        extern uint32_t g_spu_image_src_ea, g_spu_image_ls_start, g_spu_image_span;
 -        if (s_di && g_spu_image_src_ea) {
 -            static int _n = 0;
@@ -104491,28 +104454,20 @@ index 90f3221e..732f051e 100644
 -                        g_spu_image_ls_start, g_spu_image_span, s_desc_ea);
 -            ea = g_spu_image_src_ea;
 -            ea_ptr = vm_base + (uint32_t)ea;   /* the copy reads ea_ptr, not ea */
--        }
--    }
-+     * Guarded by s_di so multi-lane 368-byte GETs never false-share s_desc_ea. */
-+    { static int s_di = -1;
-+      if (__builtin_expect(s_di < 0, 0)) s_di = getenv("SPU_DSP_IMAGE_EA") ? 1 : 0;
-+      if (__builtin_expect(s_di != 0, 0)) {
-+          static uint32_t s_desc_ea = 0;
-+          if (mfc_is_get(cmd) && size == 368) s_desc_ea = (uint32_t)ea;
-+          if (mfc_is_get(cmd) && !(uint32_t)ea && size) {
-+              extern uint32_t g_spu_image_src_ea, g_spu_image_ls_start, g_spu_image_span;
-+              if (g_spu_image_src_ea) {
-+                  static int _n = 0;
-+                  if ((_n < 8 && ++_n))
-+                      fprintf(stderr, "[dsp-image] img%d GET ea=0 size=%u dest=0x%05X -> 0x%08X "
-+                              "(last imported SPU image: ls_start=0x%X span=%u) descriptor@0x%08X\n",
-+                              spu->image_id, size, lsa, g_spu_image_src_ea,
-+                              g_spu_image_ls_start, g_spu_image_span, s_desc_ea);
-+                  ea = g_spu_image_src_ea;
-+                  ea_ptr = vm_base + (uint32_t)ea;   /* the copy reads ea_ptr, not ea */
-+              }
-+          }
-+      } }
++        if (s_di) {
++            extern uint32_t g_spu_image_src_ea, g_spu_image_ls_start, g_spu_image_span;
++            if (g_spu_image_src_ea) {
++                static int _n = 0;
++                if ((_n < 8 && ++_n))
++                    fprintf(stderr, "[dsp-image] img%d GET ea=0 size=%u dest=0x%05X -> 0x%08X "
++                            "(last imported SPU image: ls_start=0x%X span=%u) descriptor@0x%08X\n",
++                            spu->image_id, size, lsa, g_spu_image_src_ea,
++                            g_spu_image_ls_start, g_spu_image_span, s_desc_ea);
++                ea = g_spu_image_src_ea;
++                ea_ptr = vm_base + (uint32_t)ea;   /* the copy reads ea_ptr, not ea */
++            }
+         }
+     }
      /* DIAGNOSTIC (LBP_SKIP_NULL_DMA): a GET from a null/near-null EA reads guest
 -     * memory at ~0 (the ELF header / low mem) = garbage. The FMOD SPU mixer's DSP
 -     * buffer pointers are 0 in our run; if the real task would SKIP a null DSP
@@ -104530,7 +104485,7 @@ index 90f3221e..732f051e 100644
                  fprintf(stderr, "[nulldma] img%u GET ea=0x%08X size=%u -> ZEROED (skipped)\n",
                          spu->image_id, (uint32_t)ea, size);
              memset(ls_ptr, 0, size);
-@@ -536,35 +918,35 @@ static inline int mfc_do_transfer(spu_context* spu, uint32_t lsa, uint64_t ea,
+@@ -536,35 +917,35 @@ static inline int mfc_do_transfer(spu_context* spu, uint32_t lsa, uint64_t ea,
           * (32B from ~0x94Fxxx) then a large GET from a NULL source = the
           * overlay never loads. Dump the descriptor content to see where the
           * real source EA was dropped. */
@@ -104572,7 +104527,7 @@ index 90f3221e..732f051e 100644
            if (s_se && size >= 4) { static int _n = 0;
              for (uint32_t o = 0; o + 4 <= size && _n < 60; o += 4) {
                  uint32_t w = (ls_ptr[o]<<24)|(ls_ptr[o+1]<<16)|(ls_ptr[o+2]<<8)|ls_ptr[o+3];
-@@ -576,7 +958,7 @@ static inline int mfc_do_transfer(spu_context* spu, uint32_t lsa, uint64_t ea,
+@@ -576,7 +957,7 @@ static inline int mfc_do_transfer(spu_context* spu, uint32_t lsa, uint64_t ea,
                      fflush(stderr); } } } }
          /* SPU_SMC_WATCH: a DMA GET that lands inside the image's own code
           * segment is a code overlay = self-modification. */
@@ -104581,7 +104536,7 @@ index 90f3221e..732f051e 100644
            if (s == -2) { const char* e = getenv("SPU_SMC_WATCH");
              s = e ? atoi(e) : -1; img = (uint32_t)s;
              const char* l = getenv("SPU_SMC_LO"); lo = l ? (uint32_t)strtoul(l,0,0) : 0xA00;
-@@ -584,18 +966,18 @@ static inline int mfc_do_transfer(spu_context* spu, uint32_t lsa, uint64_t ea,
+@@ -584,18 +965,18 @@ static inline int mfc_do_transfer(spu_context* spu, uint32_t lsa, uint64_t ea,
            if (s >= 0 && (uint32_t)spu->image_id == img &&
                lsa < hi && lsa + size > lo) {
                static int _n = 0;
@@ -104604,7 +104559,7 @@ index 90f3221e..732f051e 100644
            for (int _i = 0; _i < _n; _i++) {
                if (_w[_i] >= lsa && _w[_i] < lsa + size) {
                    const uint8_t* q = &spu->ls[_w[_i] & (SPU_LS_MASK & ~0xFu)];
-@@ -636,31 +1018,27 @@ static inline int mfc_do_transfer(spu_context* spu, uint32_t lsa, uint64_t ea,
+@@ -636,31 +1017,27 @@ static inline int mfc_do_transfer(spu_context* spu, uint32_t lsa, uint64_t ea,
              extern void spu_lockline_lock(void);
              extern void spu_lockline_unlock(void);
              extern void spu_lockguard_check(spu_context*, uint32_t, const uint8_t*, uint32_t, const char*);
@@ -104650,7 +104605,7 @@ index 90f3221e..732f051e 100644
                  }
              }
          }
-@@ -672,14 +1050,52 @@ static inline int mfc_do_transfer(spu_context* spu, uint32_t lsa, uint64_t ea,
+@@ -672,14 +1049,52 @@ static inline int mfc_do_transfer(spu_context* spu, uint32_t lsa, uint64_t ea,
           * buffer the RSX is actually bound to. The GCM layer installs this to
           * find the pushbuffer; NULL for every title that does not. */
          { extern void (*g_spu_put_hook)(uint32_t ea, uint32_t size);
@@ -104705,7 +104660,7 @@ index 90f3221e..732f051e 100644
                    /* spuNum lives in the kernel context at LS 0x1C8 (BE u32). */
                    uint32_t sn = ((uint32_t)spu->ls[0x1C8]<<24)|((uint32_t)spu->ls[0x1C9]<<16)|
                                  ((uint32_t)spu->ls[0x1CA]<<8)|spu->ls[0x1CB];
-@@ -693,8 +1109,10 @@ static inline int mfc_do_transfer(spu_context* spu, uint32_t lsa, uint64_t ea,
+@@ -693,8 +1108,10 @@ static inline int mfc_do_transfer(spu_context* spu, uint32_t lsa, uint64_t ea,
          /* POISON-DMA detector: does an SPU PUT write the singleton object region
           * (0x40003000-0x40005000) or carry the 0xC708C708 poison? This host-side
           * memcpy bypasses vm_write32/AWATCH, so it's the prime suspect for the
@@ -104718,7 +104673,7 @@ index 90f3221e..732f051e 100644
            int hitregion = (e < 0x40005000u && e + size > 0x40003000u);
            int haspoison = 0;
            for (uint32_t o = 0; o + 4 <= size; o += 4) {
-@@ -703,12 +1121,14 @@ static inline int mfc_do_transfer(spu_context* spu, uint32_t lsa, uint64_t ea,
+@@ -703,12 +1120,14 @@ static inline int mfc_do_transfer(spu_context* spu, uint32_t lsa, uint64_t ea,
            }
            if (hitregion || haspoison) {
                static int _n = 0;
@@ -104734,7 +104689,7 @@ index 90f3221e..732f051e 100644
      return 0;
  }
  
-@@ -760,20 +1180,19 @@ static inline int mfc_run_list(spu_context* spu, uint32_t elem_lsa,
+@@ -760,20 +1179,19 @@ static inline int mfc_run_list(spu_context* spu, uint32_t elem_lsa,
              spu->list_stall_cmd[t]       = base_cmd;
              spu->list_stall_mask |= (1u << t);  /* this tag now has a parked list */
              spu->list_stall_stat |= (1u << t);  /* accumulate into the notify mask */
@@ -104760,7 +104715,7 @@ index 90f3221e..732f051e 100644
                  fprintf(stderr, "[mfc-list] STALL img=%d tag=%u elem@0x%05X "
                          "left=%u dest=0x%05X (SN raised, parked mask=0x%X) "
                          "loadJobState@12A0=%02X%02X%02X%02X %02X%02X%02X%02X\n",
-@@ -797,13 +1216,13 @@ static inline int mfc_list_stall_ack(struct mfc_engine* mfc, spu_context* spu,
+@@ -797,13 +1215,13 @@ static inline int mfc_list_stall_ack(struct mfc_engine* mfc, spu_context* spu,
      uint32_t t = tag & 0x1F;
      if (!(spu->list_stall_mask & (1u << t))) {
          static int _n = 0;
@@ -104776,7 +104731,7 @@ index 90f3221e..732f051e 100644
          fprintf(stderr, "[mfc-list] RESUME img=%d tag=%u elem@0x%05X left=%u\n",
                  spu->image_id, t, spu->list_stall_elem_lsa[t],
                  spu->list_stall_remaining[t]); }
-@@ -811,7 +1230,10 @@ static inline int mfc_list_stall_ack(struct mfc_engine* mfc, spu_context* spu,
+@@ -811,7 +1229,10 @@ static inline int mfc_list_stall_ack(struct mfc_engine* mfc, spu_context* spu,
       * about to land. If the handler was supposed to fill in the claimed job's
       * EA and did not, the elements read back empty and the transfer is a no-op
       * -- which looks identical to "the pipeline never ran" from the PPU side. */
@@ -104788,7 +104743,7 @@ index 90f3221e..732f051e 100644
        fprintf(stderr, "[mfc-list] RESUME-ELEMS dest=0x%05X elems\n0x%05X:",
                spu->list_stall_dest_lsa[t], _e);
        for (uint32_t _o = 0; _o < 16 && (_e + _o) + 3 < SPU_LS_SIZE; _o += 4)
-@@ -868,7 +1290,7 @@ static inline int mfc_submit(mfc_engine* mfc, spu_context* spu, uint32_t cmd)
+@@ -868,7 +1289,7 @@ static inline int mfc_submit(mfc_engine* mfc, spu_context* spu, uint32_t cmd)
      /* SPU_CMDHIST=1: every MFC command that reaches the engine, by opcode and
       * SPU image. Catches list DMAs (putl/getl) that never reach
       * mfc_do_transfer's per-element path. */
@@ -104797,7 +104752,7 @@ index 90f3221e..732f051e 100644
        if (s_ch) { static unsigned long long h[256][8]; static unsigned long long n;
            h[cmd & 0xFF][spu->image_id & 7]++;
            if ((++n % 300) == 0) {
-@@ -897,7 +1319,7 @@ static inline int mfc_submit(mfc_engine* mfc, spu_context* spu, uint32_t cmd)
+@@ -897,7 +1318,7 @@ static inline int mfc_submit(mfc_engine* mfc, spu_context* spu, uint32_t cmd)
       * Nothing in that module's code stores +0x88, so the consumer count is
       * written from outside -- an SPU DMA is the obvious candidate, and this
       * says outright whether that is true. Watch 0x002DF008. */
@@ -104806,7 +104761,7 @@ index 90f3221e..732f051e 100644
        if (s_we == -2) { const char* e = getenv("SPU_WATCHEA");
                          s_we = e ? 1 : 0;
                          s_wa = e ? (uint32_t)strtoul(e, 0, 16) : 0u; }
-@@ -933,13 +1355,20 @@ static inline int mfc_submit(mfc_engine* mfc, spu_context* spu, uint32_t cmd)
+@@ -933,13 +1354,20 @@ static inline int mfc_submit(mfc_engine* mfc, spu_context* spu, uint32_t cmd)
       * writes that mirror back to a stale value AFTER the GETLLAR, and a DMA is
       * the only thing that can do it without going through spu_ls_write128.
       * Watch LS 0x10800. */
@@ -104830,7 +104785,7 @@ index 90f3221e..732f051e 100644
                const uint8_t* q = spu->ls + (s_wlsa & SPU_LS_MASK);
                fprintf(stderr, "[watchlsa] n=%lu spu%u cmd=0x%02X ea=0x%08X"
                                " lsa=0x%05X size=%u pc=0x%05X ->"
-@@ -960,7 +1389,7 @@ static inline int mfc_submit(mfc_engine* mfc, spu_context* spu, uint32_t cmd)
+@@ -960,7 +1388,7 @@ static inline int mfc_submit(mfc_engine* mfc, spu_context* spu, uint32_t cmd)
       * covering it. Those cannot both be true as stated. Coverage per block over
       * a whole row says whether the row is fully written with wrong DATA, or
       * partly written, and those are completely different bugs. */
@@ -104839,7 +104794,7 @@ index 90f3221e..732f051e 100644
        if (s_rc == -2) { const char* e8 = getenv("SPU_ROWCOV");
                          s_rc = e8 ? 1 : 0;
                          s_rcb = e8 ? (uint32_t)strtoul(e8, 0, 16) : 0u; }
-@@ -1004,7 +1433,7 @@ static inline int mfc_submit(mfc_engine* mfc, spu_context* spu, uint32_t cmd)
+@@ -1004,7 +1432,7 @@ static inline int mfc_submit(mfc_engine* mfc, spu_context* spu, uint32_t cmd)
       * 0x004DC/0x00598 (Host2Local_Body) and none from the DrawRect/DrawEdge
       * range, which would mean no geometry is rasterised at all -- the missing
       * 3D. That was noticed from three sampled addresses, so count them all. */
@@ -104848,7 +104803,7 @@ index 90f3221e..732f051e 100644
        if (s_vp < 0) s_vp = getenv("SPU_VRAMPC") ? 1 : 0;
        if (s_vp && mfc_is_put(cmd) &&
            (uint32_t)ea >= 0x40600000u && (uint32_t)ea < 0x40700000u) {
-@@ -1061,14 +1490,14 @@ static inline int mfc_submit(mfc_engine* mfc, spu_context* spu, uint32_t cmd)
+@@ -1061,14 +1489,14 @@ static inline int mfc_submit(mfc_engine* mfc, spu_context* spu, uint32_t cmd)
       *   LS holds real pixels   -> the destination comparison was wrong
       *
       * Host2Local_Body is LS 0x00350..0x00757 (from the firmware .symtab). */
@@ -104865,7 +104820,7 @@ index 90f3221e..732f051e 100644
                    const uint8_t* src = spu->ls + (lsa & SPU_LS_MASK);
                    const uint8_t* dst = vm_base + (uint32_t)ea;
                    int same = 1;
-@@ -1090,7 +1519,7 @@ static inline int mfc_submit(mfc_engine* mfc, spu_context* spu, uint32_t cmd)
+@@ -1090,7 +1518,7 @@ static inline int mfc_submit(mfc_engine* mfc, spu_context* spu, uint32_t cmd)
       * (RSX local + 0x400000). Buckets keep only 4 address bits, so that may be
       * an artifact of where RSX local memory actually sits; the full EA settles
       * it. */
@@ -104874,7 +104829,7 @@ index 90f3221e..732f051e 100644
        if (s_pe && (cmd & 0xFF) >= 0x20u && (cmd & 0xFF) <= 0x2Fu) {
            static int shown[8];
            const unsigned sp2 = spu->spu_id & 7u;
-@@ -1108,7 +1537,7 @@ static inline int mfc_submit(mfc_engine* mfc, spu_context* spu, uint32_t cmd)
+@@ -1108,7 +1536,7 @@ static inline int mfc_submit(mfc_engine* mfc, spu_context* spu, uint32_t cmd)
       * of VRAM decodes to correct game art -- so the rasteriser runs and the
       * asset upload works, and the question is what geometry these transfers
       * actually have. */
@@ -104883,7 +104838,7 @@ index 90f3221e..732f051e 100644
        if (s_ph && (cmd & 0xFF) >= 0x20u && (cmd & 0xFF) <= 0x2Fu) {
            static unsigned long long n[8][16], byt[8][16], nsz[8][8], tot;
            const unsigned sp = spu->spu_id & 7u;
-@@ -1176,20 +1605,80 @@ static inline int mfc_submit(mfc_engine* mfc, spu_context* spu, uint32_t cmd)
+@@ -1176,20 +1604,80 @@ static inline int mfc_submit(mfc_engine* mfc, spu_context* spu, uint32_t cmd)
       * pages on demand the counter never advanced and a spinning job simply hung
       * the chain walker instead. Count repeats whether or not the transfer
       * succeeds, and halt at a known pc rather than hanging silently. */
@@ -104977,7 +104932,7 @@ index 90f3221e..732f051e 100644
            }
        } else { s_last_ea = (uint32_t)ea; s_last_lsa = lsa; s_rep = 0; } }
  
-@@ -1207,7 +1696,7 @@ static inline int mfc_submit(mfc_engine* mfc, spu_context* spu, uint32_t cmd)
+@@ -1207,7 +1695,7 @@ static inline int mfc_submit(mfc_engine* mfc, spu_context* spu, uint32_t cmd)
      /* DMA trace for the cri task (image 22): log each transfer's LS/EA/size so we
       * can see the work-fetch GET (func_000040F0) that precedes the branch-to-0 and
       * whether its source EA holds valid work-queue data. Env SPU_DMATRACE_ALL. */
@@ -104986,7 +104941,7 @@ index 90f3221e..732f051e 100644
          static int64_t dt=-2; if (dt==-2){ const char* e=getenv("SPU_DMATRACE_ALL"); dt=e?1:0; }
          /* SPU_DMATRACE=<img> traces one image; SPU_DMATRACE_ALL keeps the old
           * hardcoded pair. Seeing a job's FIRST transfers is how you tell a bad
-@@ -1228,7 +1717,7 @@ static inline int mfc_submit(mfc_engine* mfc, spu_context* spu, uint32_t cmd)
+@@ -1228,7 +1716,7 @@ static inline int mfc_submit(mfc_engine* mfc, spu_context* spu, uint32_t cmd)
          }
          if ((dt && (spu->image_id==22 || spu->image_id==23)) ||
              only==-3 || (only >= 0 && spu->image_id == only)) {
@@ -104995,7 +104950,7 @@ index 90f3221e..732f051e 100644
                  fprintf(stderr, "[DMA] img%d cmd=0x%02X lsa=0x%05X ea=0x%09llX size=0x%X tag=%u\n",
                          spu->image_id, cmd, lsa, (unsigned long long)ea, size, tag);
              /* Show what a GET actually delivered. A job that reads its parameter
-@@ -1247,7 +1736,7 @@ static inline int mfc_submit(mfc_engine* mfc, spu_context* spu, uint32_t cmd)
+@@ -1247,7 +1735,7 @@ static inline int mfc_submit(mfc_engine* mfc, spu_context* spu, uint32_t cmd)
               * SpursTasksetContext (LS 0x2700..0x27E0) so we can see which field
               * fed the bad EA. taskset@0x27B8, kernelMgmt@0x27C0, syscall@0x27C4. */
              if (spu->image_id==23 && lsa==0x2780u && ((ea>>32)&0xFFFF)) {
@@ -105004,7 +104959,7 @@ index 90f3221e..732f051e 100644
                      fprintf(stderr, "[cri-r4] BAD-DMA ea=0x%09llX; SpursTasksetContext LS[0x2700..0x27E0]:\n",
                              (unsigned long long)ea);
                      for (uint32_t o=0x2700; o<0x27E0; o+=16)
-@@ -1259,7 +1748,7 @@ static inline int mfc_submit(mfc_engine* mfc, spu_context* spu, uint32_t cmd)
+@@ -1259,7 +1747,7 @@ static inline int mfc_submit(mfc_engine* mfc, spu_context* spu, uint32_t cmd)
              /* kernel bootstrap DMA: dump LS[0x1C0] (=r17, the packed instance EA via
               * the entry's cdd/cwd/shufb) to check if the EA got byte-mangled. */
              if (cmd==0x40 && lsa==0x3FFE0) {
@@ -105013,7 +104968,7 @@ index 90f3221e..732f051e 100644
                      const uint8_t* p=&spu->ls[0x1C0];
                      fprintf(stderr, "[DMA] LS[0x1C0] (r17, packed instance) = %02X%02X%02X%02X %02X%02X%02X%02X %02X%02X%02X%02X %02X%02X%02X%02X\n",
                          p[0],p[1],p[2],p[3],p[4],p[5],p[6],p[7],p[8],p[9],p[10],p[11],p[12],p[13],p[14],p[15]);
-@@ -1283,7 +1772,7 @@ static inline int mfc_submit(mfc_engine* mfc, spu_context* spu, uint32_t cmd)
+@@ -1283,7 +1771,7 @@ static inline int mfc_submit(mfc_engine* mfc, spu_context* spu, uint32_t cmd)
       * stays empty the task only ever does <=128B control DMAs (stuck in the
       * SPURS job-queue kernel, never dispatching decode); if plane-sized PUTs
       * appear we learn where the decoded frame actually lands. Env SPU_DMATRACE_RAW. */
@@ -105022,7 +104977,7 @@ index 90f3221e..732f051e 100644
          static int64_t bt=-2; if (bt==-2){ const char* e=getenv("SPU_DMATRACE_RAW"); bt=e?1:0; }
          if (bt && spu->image_id==3) {
              uint32_t ea32 = (uint32_t)ea;
-@@ -1361,19 +1850,18 @@ static inline int mfc_submit(mfc_engine* mfc, spu_context* spu, uint32_t cmd)
+@@ -1361,19 +1849,18 @@ static inline int mfc_submit(mfc_engine* mfc, spu_context* spu, uint32_t cmd)
       * bring-up signal: joblist fetch, job-module loads, output stores). */
      if (spu->policy_mode) {
          static int _pn = 0;
@@ -105053,7 +105008,7 @@ index 90f3221e..732f051e 100644
      }
  
      /* Execute the transfer.
-@@ -1386,7 +1874,7 @@ static inline int mfc_submit(mfc_engine* mfc, spu_context* spu, uint32_t cmd)
+@@ -1386,7 +1873,7 @@ static inline int mfc_submit(mfc_engine* mfc, spu_context* spu, uint32_t cmd)
           * they are easy to miss entirely while diagnosing a pipeline that
           * never fills. Always report the issue: the DESTINATION lsa is the
           * value the whole transfer hangs on. */
@@ -105062,7 +105017,7 @@ index 90f3221e..732f051e 100644
              fprintf(stderr, "[mfc-list] ISSUE img=%d cmd=0x%02X dest_lsa=0x%05X "
                      "list\n0x%05X size=0x%X (%u elems) tag=%u\n",
                      spu->image_id, cmd, lsa, (uint32_t)ea & SPU_LS_MASK,
-@@ -1400,48 +1888,46 @@ static inline int mfc_submit(mfc_engine* mfc, spu_context* spu, uint32_t cmd)
+@@ -1400,48 +1887,46 @@ static inline int mfc_submit(mfc_engine* mfc, spu_context* spu, uint32_t cmd)
      /* wwsjob batch-fetch probe: the claim path GETs the batch's command data
       * to LS 0xC00; if this arrives empty/garbage the interrupt handler has
       * nothing to stage and the pipeline idles forever. Dump the first words. */
@@ -105144,7 +105099,7 @@ index 90f3221e..732f051e 100644
                  const uint8_t* p = spu->ls + (lsa & 0x3FFFF);
                  fprintf(stderr, "[DMA] GET data @LS0x%05X (from ea=0x%09llX):", lsa, (unsigned long long)ea);
                  for (uint32_t i=0;i<size && i<0x40;i+=4)
-@@ -1539,9 +2025,9 @@ static inline void mfc_channel_write(mfc_engine* mfc, spu_context* spu,
+@@ -1539,9 +2024,9 @@ static inline void mfc_channel_write(mfc_engine* mfc, spu_context* spu,
           * RdTagStat must equal the mask EXACTLY (mask 2 = tag 1 =
           * kLoadJob_readBuffers). Log the inputs so we can see whether the tag
           * really is reported complete. Env SPU_TAGPROBE=1. */
@@ -111650,7 +111605,7 @@ index 00000000..5f94bba9
 +
 +#endif
 diff --git a/runtime/syscalls/sys_cond.c b/runtime/syscalls/sys_cond.c
-index 45235ea6..ac8edff8 100644
+index 45235ea6..1681706e 100644
 --- a/runtime/syscalls/sys_cond.c
 +++ b/runtime/syscalls/sys_cond.c
 @@ -18,11 +18,37 @@ struct sys_cond_waiter {
@@ -111727,7 +111682,7 @@ index 45235ea6..ac8edff8 100644
              InitializeConditionVariable(&c->cv);
  #else
              int rc = pthread_mutex_init(&c->signal_lock, NULL);
-@@ -120,23 +151,31 @@ int64_t sys_cond_destroy(ppu_context* ctx)
+@@ -120,6 +151,8 @@ int64_t sys_cond_destroy(ppu_context* ctx)
  
  int64_t sys_cond_wait(ppu_context* ctx)
  {
@@ -111735,44 +111690,8 @@ index 45235ea6..ac8edff8 100644
 +    const int trace = trace_id == (uint32_t)cond_trace_id() && trace_id;
      uint64_t timeout = LV2_ARG_U64(ctx, 1);
      /* Preserve upstream's opt-in wait diagnostics across the waiter rewrite. */
--    const char* peek = getenv("PS3_COND_PEEK");
--    if (peek) {
--        uint32_t ea = (uint32_t)strtoul(peek, NULL, 16);
--        if (ea) {
--            const uint8_t* p = vm_to_host(ea);
--            uint32_t value = ((uint32_t)p[0] << 24) | ((uint32_t)p[1] << 16) |
--                             ((uint32_t)p[2] << 8) | p[3];
--            fprintf(stderr, "[PEEK] [0x%08X]=%u (0x%08X) at cond_wait(cond=%u)\n",
--                    ea, value, value, LV2_ARG_U32(ctx, 0));
--        }
-+    static int s_peek_inited = 0; static uint32_t s_peek_ea = 0;
-+    if (!s_peek_inited) {
-+        const char* peek = getenv("PS3_COND_PEEK");
-+        s_peek_ea = peek ? (uint32_t)strtoul(peek, NULL, 16) : 0;
-+        s_peek_inited = 1;
-+    }
-+    if (s_peek_ea) {
-+        const uint8_t* p = vm_to_host(s_peek_ea);
-+        uint32_t value = ((uint32_t)p[0] << 24) | ((uint32_t)p[1] << 16) |
-+                         ((uint32_t)p[2] << 8) | p[3];
-+        fprintf(stderr, "[PEEK] [0x%08X]=%u (0x%08X) at cond_wait(cond=%u)\n",
-+                s_peek_ea, value, value, LV2_ARG_U32(ctx, 0));
-     }
- #ifdef _WIN32
--    const char* spurious = getenv("PS3_COND_SPURIOUS_MS");
--    long probe_ms = spurious ? atol(spurious) : 0;
--    if (probe_ms > 0 && !timeout) timeout = (uint64_t)probe_ms * 1000;
-+    static long s_probe_ms = -1;
-+    if (s_probe_ms < 0) {
-+        const char* spurious = getenv("PS3_COND_SPURIOUS_MS");
-+        s_probe_ms = spurious ? atol(spurious) : 0;
-+        if (s_probe_ms < 0) s_probe_ms = 0;
-+    }
-+    if (s_probe_ms > 0 && !timeout) timeout = (uint64_t)s_probe_ms * 1000;
- #endif
-     if (timeout > ((1ull << 48) - 1)) timeout = (1ull << 48) - 1;
-     sys_cond_info* c = acquire_cond(LV2_ARG_U32(ctx, 0));
-@@ -144,6 +183,12 @@ int64_t sys_cond_wait(ppu_context* ctx)
+     const char* peek = getenv("PS3_COND_PEEK");
+@@ -144,6 +177,12 @@ int64_t sys_cond_wait(ppu_context* ctx)
      sys_mutex_info* m = &g_sys_mutexes[c->mutex_id - 1];
      if (!m->active) { cond_unlock(c); return (int32_t)CELL_ESRCH; }
      if (m->owner_tid != ctx->thread_id || m->lock_count <= 0) {
@@ -111785,7 +111704,7 @@ index 45235ea6..ac8edff8 100644
          cond_unlock(c); return (int32_t)CELL_EPERM;
      }
      struct sys_cond_waiter waiter = {NULL, 0};
-@@ -151,6 +196,11 @@ int64_t sys_cond_wait(ppu_context* ctx)
+@@ -151,6 +190,11 @@ int64_t sys_cond_wait(ppu_context* ctx)
      while (*tail) tail = &(*tail)->next;
      *tail = &waiter;
      int depth = m->lock_count;
@@ -111797,7 +111716,7 @@ index 45235ea6..ac8edff8 100644
      m->owner_tid = 0;
      m->lock_count = 0;
      for (int i = 0; i < depth; ++i) guest_unlock(m);
-@@ -159,6 +209,26 @@ int64_t sys_cond_wait(ppu_context* ctx)
+@@ -159,6 +203,26 @@ int64_t sys_cond_wait(ppu_context* ctx)
  #ifdef _WIN32
      ULONGLONG start = GetTickCount64();
      uint64_t duration = (timeout + 999) / 1000;
@@ -111824,7 +111743,7 @@ index 45235ea6..ac8edff8 100644
      while (!waiter.signalled) {
          DWORD ms = INFINITE;
          if (timeout) {
-@@ -173,15 +243,6 @@ int64_t sys_cond_wait(ppu_context* ctx)
+@@ -173,15 +237,6 @@ int64_t sys_cond_wait(ppu_context* ctx)
          }
      }
  #else
@@ -111840,7 +111759,7 @@ index 45235ea6..ac8edff8 100644
      while (!waiter.signalled) {
          int rc = timeout ? pthread_cond_timedwait(&c->cv, &c->signal_lock, &deadline)
                           : pthread_cond_wait(&c->cv, &c->signal_lock);
-@@ -195,13 +256,20 @@ int64_t sys_cond_wait(ppu_context* ctx)
+@@ -195,13 +250,20 @@ int64_t sys_cond_wait(ppu_context* ctx)
      while (*link != &waiter) link = &(*link)->next;
      *link = waiter.next;
      cond_unlock(c);
@@ -111862,7 +111781,7 @@ index 45235ea6..ac8edff8 100644
  {
      sys_cond_info* c = acquire_cond(id);
      if (!c) return (int32_t)CELL_ESRCH;
-@@ -215,15 +283,20 @@ static int64_t signal_cond(uint32_t id, int all)
+@@ -215,15 +277,20 @@ static int64_t signal_cond(uint32_t id, int all)
      /* Broadcast the host CV: only selected records return to the guest.
       * Waking an arbitrary host waiter could leave the selected one asleep. */
      if (selected) cond_wake(c);
@@ -111887,10 +111806,10 @@ index 45235ea6..ac8edff8 100644
  void sys_cond_init(lv2_syscall_table* tbl)
  {
 diff --git a/runtime/syscalls/sys_event.c b/runtime/syscalls/sys_event.c
-index 4240edf2..e4355ba6 100644
+index 4240edf2..418d4c95 100644
 --- a/runtime/syscalls/sys_event.c
 +++ b/runtime/syscalls/sys_event.c
-@@ -1,1520 +1,1685 @@
+@@ -1,1520 +1,1681 @@
 -/*
 - * ps3recomp - Event queue and event flag syscalls (implementation)
 - */
@@ -113945,9 +113864,7 @@ index 4240edf2..e4355ba6 100644
 +    /* Diagnostic: main-thread per-frame poll on q=2/q=3 (timeout ~30us) never
 +     * advances to content. Dump its guest call chain to identify the frame-loop
 +     * function + the value it waits on. Fires a few times. YDKJ_Q23STACK. */
-+    { static int s_q23stack = -1;
-+      if (s_q23stack < 0) s_q23stack = getenv("YDKJ_Q23STACK") ? 1 : 0;
-+      if ((queue_id == 2 || queue_id == 3) && s_q23stack) {
++    if ((queue_id == 2 || queue_id == 3) && getenv("YDKJ_Q23STACK")) {
 +#ifdef _WIN32
 +        static int _gs23 = 0; if (_gs23++ < 4) {
 +            void* fr[48]; unsigned short n=RtlCaptureStackBackTrace(0,48,fr,0);
@@ -113957,7 +113874,7 @@ index 4240edf2..e4355ba6 100644
 +            fprintf(stderr,"%s\n",ln);
 +        }
 +#endif
-+    } }
++    }
 +
 +    /* Demand-driven sim-SPU dispatch. The game's persistent worker SPUs are
 +     * fed by event_port_send during ASSET LOAD, but its main loop never sends --
@@ -114514,10 +114431,8 @@ index 4240edf2..e4355ba6 100644
 +         * to it (not a synthesized payload). This is the genuine completion the title
 +         * sends; we only fix the port->queue routing our HLE lost. Env YDKJ_PORTROUTE
 +         * (default ON) can be disabled for A/B. */
-+        static int s_no_pr = -1;
-+        if (s_no_pr < 0) s_no_pr = getenv("YDKJ_NO_PORTROUTE") ? 1 : 0;
 +        if (port_id <= SYS_EVENT_QUEUE_MAX && g_sys_event_queues[port_id - 1].active
-+                && !s_no_pr) {
++                && (!getenv("YDKJ_NO_PORTROUTE"))) {
 +            sys_event_queue_info* rq = &g_sys_event_queues[port_id - 1];
 +            sys_event_t revt; revt.source = 0; revt.data1 = data1; revt.data2 = data2; revt.data3 = data3;
 +            int rc = event_queue_push(rq, &revt);
