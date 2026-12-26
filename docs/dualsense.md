@@ -1,7 +1,7 @@
 # DualSense
 
-Everything here is in `F1 > CONTROLLERS` and applies at once. It works for player one, with a DualSense or DualSense
-Edge, over USB or Bluetooth, on both game versions. *SDL controllers* must be on (the default).
+Everything here is in `F1 > FEEDBACK` and applies at once. It works for player one, with a DualSense or DualSense
+Edge, over USB or Bluetooth, on both game versions. *PlayStation / other controllers* on the Controllers page must be on (the default).
 
 If Steam Input or DS4Windows hides the controller from other programs, the game cannot use these features.
 
