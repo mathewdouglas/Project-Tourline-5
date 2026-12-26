@@ -148,7 +148,14 @@ int lerp(int a, int b, double t) { return (int)(a + (b - a) * (t < 0 ? 0 : t > 1
 void fill(HDC dc, int x0, int y0, int x1, int y1, COLORREF c)
 {
     RECT r = { x0, y0, x1, y1 };
-    HBRUSH br = CreateSolidBrush(c); FillRect(dc, &r, br); DeleteObject(br);
+    static int dc_brush = -1;
+    if (dc_brush < 0) { const char* e = getenv("GT5P_SHADER_BUSY_DCBRUSH"); dc_brush = !(e && e[0] == '0'); }
+    if (dc_brush) {
+        SetDCBrushColor(dc, c);
+        FillRect(dc, &r, (HBRUSH)GetStockObject(DC_BRUSH));
+    } else {
+        HBRUSH br = CreateSolidBrush(c); FillRect(dc, &r, br); DeleteObject(br);
+    }
 }
 template <class F> void vgrad(HDC dc, int x0, int y0, int x1, int y1, F colour)
 {

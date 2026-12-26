@@ -5,6 +5,7 @@ versions follow [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+- **More frames and a steadier picture (`01.04` and `2.11`):** about 4% more frames than 0.8.6 in a full field at Monza on `01.04`, with shorter hitches; textures, sound, system calls, SPU work and drawing all cost the processor less. Rollback: the switches are in `docs/progress-gt5.md`, 2026-12-26.
 - **Ray tracing: reflections with real textures (`01.04` and `2.11`):** cars, walls and signs in a reflection show their own pictures instead of one flat colour. Rollback: `RSX_RT_HIT_TEX=0`.
 - **Ray tracing: less noise and more depth (`01.04` and `2.11`):** soft shading and bounced light are cleaner on roads and curved surfaces, and reach 24 m outdoors instead of 5 to 9 m. Rollback: `RSX_RT_DENOISE=0`, `RSX_RT_REACH=0`.
 - **Ray tracing: clearer reflections in motion with DLSS and FSR (`01.04` and `2.11`).** Rollback: `RSX_RT_REFL_MOVE=0`.

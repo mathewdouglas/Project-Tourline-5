@@ -114,7 +114,15 @@ volume.rename(volume.with_suffix('.away'))
 harness('nodisc')
 volume.with_suffix('.away').rename(volume)
 volume.write_bytes(pristine)
-harness('serve')                        # last: it turns A/1 and A/2 back into files
+# Test rollback path (PS3_FS_VOLMAP_FAST=0) first on a copy of A/1 and A/2,
+# then restore records and test the default fast pooled/cached path.
+harness('serve', PS3_FS_VOLMAP_FAST='0')
+assert (pfs / 'A/2').read_bytes() == entries[1]
+assert (pfs / 'A/1').read_bytes() == entries[0][:50]
+(pfs / 'A/1').write_bytes(entries[0])
+(pfs / 'A/2').write_bytes(entries[1])
+tool('convert', str(pfs), str(volume))
+harness('serve', PS3_FS_VOLMAP_FAST='1')
 assert (pfs / 'A/2').read_bytes() == entries[1]
 assert (pfs / 'A/1').read_bytes() == entries[0][:50]
 assert not list(pfs.rglob('*.vmtmp'))

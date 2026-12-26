@@ -62,6 +62,59 @@ u128 FN(rotqmbii)(u128 a, int sh){ return spu_rotqmbii(a, sh); }
 u128 FN(shlqbi)(u128 a, u128 b)  { return spu_shlqbi(a, b); }
 u128 FN(rotqbi)(u128 a, u128 b)  { return spu_rotqbi(a, b); }
 u128 FN(rotqmbi)(u128 a, u128 b) { return spu_rotqmbi(a, b); }
+u128 FN(a)(u128 a, u128 b)       { return spu_a(a, b); }
+u128 FN(sf)(u128 a, u128 b)      { return spu_sf(a, b); }
+u128 FN(ah)(u128 a, u128 b)      { return spu_ah(a, b); }
+u128 FN(sfh)(u128 a, u128 b)     { return spu_sfh(a, b); }
+u128 FN(ai)(u128 a, int imm)     { return spu_ai(a, imm); }
+u128 FN(ahi)(u128 a, int imm)    { return spu_ahi(a, imm); }
+u128 FN(sfi)(u128 a, int imm)    { return spu_sfi(a, imm); }
+u128 FN(sfhi)(u128 a, int imm)   { return spu_sfhi(a, imm); }
+u128 FN(and)(u128 a, u128 b)     { return spu_and(a, b); }
+u128 FN(or)(u128 a, u128 b)      { return spu_or(a, b); }
+u128 FN(xor)(u128 a, u128 b)     { return spu_xor(a, b); }
+u128 FN(andi)(u128 a, int imm)   { return spu_andi(a, imm); }
+u128 FN(ori)(u128 a, int imm)    { return spu_ori(a, imm); }
+u128 FN(xori)(u128 a, int imm)   { return spu_xori(a, imm); }
+u128 FN(ceq)(u128 a, u128 b)     { return spu_ceq(a, b); }
+u128 FN(ceqh)(u128 a, u128 b)    { return spu_ceqh(a, b); }
+u128 FN(ceqb)(u128 a, u128 b)    { return spu_ceqb(a, b); }
+u128 FN(cgt)(u128 a, u128 b)     { return spu_cgt(a, b); }
+u128 FN(cgth)(u128 a, u128 b)    { return spu_cgth(a, b); }
+u128 FN(cgtb)(u128 a, u128 b)    { return spu_cgtb(a, b); }
+u128 FN(clgt)(u128 a, u128 b)    { return spu_clgt(a, b); }
+u128 FN(clgth)(u128 a, u128 b)   { return spu_clgth(a, b); }
+u128 FN(clgtb)(u128 a, u128 b)   { return spu_clgtb(a, b); }
+u128 FN(ceqi)(u128 a, int imm)   { return spu_ceqi(a, imm); }
+u128 FN(cgti)(u128 a, int imm)   { return spu_cgti(a, imm); }
+u128 FN(clgti)(u128 a, int imm)  { return spu_clgti(a, imm); }
+u128 FN(selb)(u128 a, u128 b, u128 c) { return spu_selb(a, b, c); }
+u128 FN(roti)(u128 a, int sh)    { return spu_roti(a, sh); }
+u128 FN(rothi)(u128 a, int sh)   { return spu_rothi(a, sh); }
+u128 FN(fcmeq)(u128 a, u128 b)   { return spu_fcmeq(a, b); }
+u128 FN(fcmgt)(u128 a, u128 b)   { return spu_fcmgt(a, b); }
+u128 FN(xsbh)(u128 a)            { return spu_xsbh(a); }
+u128 FN(xshw)(u128 a)            { return spu_xshw(a); }
+u128 FN(eqv)(u128 a, u128 b)     { return spu_eqv(a, b); }
+u128 FN(xorbi)(u128 a, int imm)  { return spu_xorbi(a, imm); }
+u128 FN(andhi)(u128 a, int imm)  { return spu_andhi(a, imm); }
+u128 FN(andbi)(u128 a, int imm)  { return spu_andbi(a, imm); }
+u128 FN(orhi)(u128 a, int imm)   { return spu_orhi(a, imm); }
+u128 FN(orbi)(u128 a, int imm)   { return spu_orbi(a, imm); }
+u128 FN(xorhi)(u128 a, int imm)  { return spu_xorhi(a, imm); }
+u128 FN(iohl)(u128 a, int imm)   { return spu_iohl(a, (uint16_t)imm); }
+u128 FN(ceqbi)(u128 a, int imm)  { return spu_ceqbi(a, imm); }
+u128 FN(ceqhi)(u128 a, int imm)  { return spu_ceqhi(a, imm); }
+u128 FN(cgtbi)(u128 a, int imm)  { return spu_cgtbi(a, imm); }
+u128 FN(cgthi)(u128 a, int imm)  { return spu_cgthi(a, imm); }
+u128 FN(clgtbi)(u128 a, int imm) { return spu_clgtbi(a, imm); }
+u128 FN(clgthi)(u128 a, int imm) { return spu_clgthi(a, imm); }
+u128 FN(rotmahi)(u128 a, int sh) { return spu_rotmahi(a, sh); }
+u128 FN(rothmi)(u128 a, int sh)  { return spu_rothmi(a, sh); }
+u128 FN(cg)(u128 a, u128 b)      { return spu_cg(a, b); }
+u128 FN(bg)(u128 a, u128 b)      { return spu_bg(a, b); }
+u128 FN(orx)(u128 a)             { return spu_orx(a); }
+u128 FN(sumb)(u128 a, u128 b)    { return spu_sumb(a, b); }
 '''
 
 DRIVER = r'''
@@ -85,6 +138,19 @@ DECL2(shl) DECL2(rot) DECL2(rotm) DECL2(rotma)
 DECLI(csflt) DECLI(cuflt) DECLI(cflts)
 DECLI(shlqbii) DECLI(rotqbii) DECLI(rotqmbii)
 DECL2(shlqbi) DECL2(rotqbi) DECL2(rotqmbi)
+DECL2(a) DECL2(sf) DECL2(ah) DECL2(sfh)
+DECLI(ai) DECLI(ahi) DECLI(sfi) DECLI(sfhi)
+DECL2(and) DECL2(or) DECL2(xor)
+DECLI(andi) DECLI(ori) DECLI(xori)
+DECL2(ceq) DECL2(ceqh) DECL2(ceqb)
+DECL2(cgt) DECL2(cgth) DECL2(cgtb)
+DECL2(clgt) DECL2(clgth) DECL2(clgtb)
+DECLI(ceqi) DECLI(cgti) DECLI(clgti)
+DECL3(selb) DECLI(roti) DECLI(rothi)
+DECL2(fcmeq) DECL2(fcmgt) DECL1(xsbh) DECL1(xshw) DECL2(eqv)
+DECLI(xorbi) DECLI(andhi) DECLI(andbi) DECLI(orhi) DECLI(orbi) DECLI(xorhi) DECLI(iohl)
+DECLI(ceqbi) DECLI(ceqhi) DECLI(cgtbi) DECLI(cgthi) DECLI(clgtbi) DECLI(clgthi)
+DECLI(rotmahi) DECLI(rothmi) DECL2(cg) DECL2(bg) DECL1(orx) DECL2(sumb)
 
 static uint32_t rng = 0x12345678u;
 static uint32_t nxt(void) { rng ^= rng << 13; rng ^= rng >> 17; rng ^= rng << 5; return rng; }
@@ -127,8 +193,24 @@ int main(void) {
         if (i8 >= 46) { CHK2(cflts, a, i8); }
         CHK2(shlqbii, a, sh); CHK2(rotqbii, a, sh); CHK2(rotqmbii, a, sh);
         CHK2(shlqbi, a, b); CHK2(rotqbi, a, b); CHK2(rotqmbi, a, b);
+        CHK2(a, a, b); CHK2(sf, a, b); CHK2(ah, a, b); CHK2(sfh, a, b);
+        CHK2(ai, a, imm16); CHK2(ahi, a, imm16); CHK2(sfi, a, imm16); CHK2(sfhi, a, imm16);
+        CHK2(and, a, b); CHK2(or, a, b); CHK2(xor, a, b);
+        CHK2(andi, a, imm16); CHK2(ori, a, imm16); CHK2(xori, a, imm16);
+        CHK2(ceq, a, b); CHK2(ceqh, a, b); CHK2(ceqb, a, b);
+        CHK2(cgt, a, b); CHK2(cgth, a, b); CHK2(cgtb, a, b);
+        CHK2(clgt, a, b); CHK2(clgth, a, b); CHK2(clgtb, a, b);
+        CHK2(ceqi, a, imm16); CHK2(cgti, a, imm16); CHK2(clgti, a, imm16);
+        CHK3(selb, a, b, c); CHK2(roti, a, sh); CHK2(rothi, a, sh);
+        CHK2(fcmeq, a, b); CHK2(fcmgt, a, b); CHK1(xsbh, a); CHK1(xshw, a); CHK2(eqv, a, b);
+        CHK2(xorbi, a, imm16); CHK2(andhi, a, imm16); CHK2(andbi, a, imm16);
+        CHK2(orhi, a, imm16); CHK2(orbi, a, imm16); CHK2(xorhi, a, imm16); CHK2(iohl, a, imm16);
+        CHK2(ceqbi, a, imm16); CHK2(ceqhi, a, imm16); CHK2(cgtbi, a, imm16); CHK2(cgthi, a, imm16);
+        CHK2(clgtbi, a, imm16); CHK2(clgthi, a, imm16);
+        CHK2(rotmahi, a, sh); CHK2(rothmi, a, sh);
+        CHK2(cg, a, b); CHK2(bg, a, b); CHK1(orx, a); CHK2(sumb, a, b);
     }
-    printf("spu_helpers_sse: 7400000 bit-exact comparisons passed (37 ops)\n");
+    printf("spu_helpers_sse: 18000000 bit-exact comparisons passed (90 ops)\n");
     return 0;
 }
 '''

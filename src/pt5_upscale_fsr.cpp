@@ -58,15 +58,17 @@ static ffxFunctions               s_ffx    = {};
 static ffxContext                 s_ctx    = nullptr;
 static ID3D12RootSignature*       s_rs     = nullptr;
 static ID3D12PipelineState*       s_pso_in = nullptr;
+static ID3D12PipelineState*       s_pso_in_dep = nullptr;
 static ID3D12PipelineState*       s_pso_out = nullptr;
 static ID3D12DescriptorHeap*      s_heap   = nullptr;
 static UINT                       s_inc    = 0;
 static uint32_t                   s_ring   = 0;
-static ID3D12Resource*            s_col    = nullptr;   /* R16G16B16A16_FLOAT, render size */
+static ID3D12Resource*            s_col    = nullptr;   /* R16G16B16A16_FLOAT, render size (lazy) */
 static ID3D12Resource*            s_dep    = nullptr;   /* R32_FLOAT, render size */
-static ID3D12Resource*            s_out    = nullptr;   /* R16G16B16A16_FLOAT, output size */
+static ID3D12Resource*            s_out    = nullptr;   /* R16G16B16A16_FLOAT, output size (lazy) */
 static uint32_t                   s_in_w = 0, s_in_h = 0, s_out_w = 0, s_out_h = 0;
 static uint32_t                   s_disp_flags = 0;
+static int                        s_direct = 1;         /* RSX_FSR_DIRECT=0 forces legacy copies */
 static float                      s_sharp  = 0.0f;
 static uint64_t                   s_evals  = 0;
 
@@ -111,10 +113,28 @@ static const char kCs[] =
     "  c_out[id.xy] = c_in.Load(int3(id.xy, 0));\n"
     "  d_out[id.xy] = d_in.Load(int3(id.xy, 0));\n"
     "}\n"
+    "[numthreads(8, 8, 1)] void cs_in_dep(uint3 id : SV_DispatchThreadID) {\n"
+    "  if (id.x >= size.x || id.y >= size.y) return;\n"
+    "  d_out[id.xy] = d_in.Load(int3(id.xy, 0));\n"
+    "}\n"
     "[numthreads(8, 8, 1)] void cs_out(uint3 id : SV_DispatchThreadID) {\n"
     "  if (id.x >= size.x || id.y >= size.y) return;\n"
     "  c_out[id.xy] = c_in.Load(int3(id.xy, 0));\n"
     "}\n";
+
+static bool is_ffx_native_color(DXGI_FORMAT f)
+{
+    switch (f) {
+    case DXGI_FORMAT_R16G16B16A16_FLOAT:
+    case DXGI_FORMAT_R8G8B8A8_UNORM:
+    case DXGI_FORMAT_B8G8R8A8_UNORM:
+    case DXGI_FORMAT_R11G11B10_FLOAT:
+    case DXGI_FORMAT_R10G10B10A2_UNORM:
+        return true;
+    default:
+        return false;
+    }
+}
 
 static bool make_pipelines(char* reason, size_t cap)
 {
@@ -142,9 +162,9 @@ static bool make_pipelines(char* reason, size_t cap)
     release(sig);
     if (FAILED(hr)) { set_reason(reason, cap, "FSR copy root signature failed"); return false; }
 
-    const char* entries[2] = { "cs_in", "cs_out" };
-    ID3D12PipelineState** out[2] = { &s_pso_in, &s_pso_out };
-    for (int i = 0; i < 2; i++) {
+    const char* entries[3] = { "cs_in", "cs_in_dep", "cs_out" };
+    ID3D12PipelineState** out[3] = { &s_pso_in, &s_pso_in_dep, &s_pso_out };
+    for (int i = 0; i < 3; i++) {
         ID3DBlob *cs = nullptr;
         hr = D3DCompile(kCs, sizeof(kCs) - 1, "pt5-fsr-copy", nullptr, nullptr, entries[i], "cs_5_0",
                         D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &cs, &err);
@@ -332,6 +352,8 @@ PT5_EXPORT int pt5_upscale_create(void* d3d12_cmd_list, const Pt5UpscaleCreate* 
     if (!cfg->mv_low_res) flags |= FFX_UPSCALE_ENABLE_DISPLAY_RESOLUTION_MOTION_VECTORS;
     const char* ed = getenv("RSX_FSR_DEBUG");
     if (ed && ed[0] == '1') flags |= FFX_UPSCALE_ENABLE_DEBUG_CHECKING;
+    const char* edirect = getenv("RSX_FSR_DIRECT");
+    s_direct = !(edirect && edirect[0] == '0');
     const char* es = getenv("RSX_FSR_SHARPNESS");
     s_sharp = es ? (float)atof(es) : 0.0f;
     if (s_sharp < 0.0f) s_sharp = 0.0f;
@@ -355,10 +377,12 @@ PT5_EXPORT int pt5_upscale_create(void* d3d12_cmd_list, const Pt5UpscaleCreate* 
         s_ctx = nullptr;
         return 0;
     }
-    s_col = make_tex(cfg->in_w, cfg->in_h, DXGI_FORMAT_R16G16B16A16_FLOAT);
     s_dep = make_tex(cfg->in_w, cfg->in_h, DXGI_FORMAT_R32_FLOAT);
-    s_out = make_tex(cfg->out_w, cfg->out_h, DXGI_FORMAT_R16G16B16A16_FLOAT);
-    if (!s_col || !s_dep || !s_out) {
+    if (!s_direct) {
+        s_col = make_tex(cfg->in_w, cfg->in_h, DXGI_FORMAT_R16G16B16A16_FLOAT);
+        s_out = make_tex(cfg->out_w, cfg->out_h, DXGI_FORMAT_R16G16B16A16_FLOAT);
+    }
+    if (!s_dep || (!s_direct && (!s_col || !s_out))) {
         pt5_upscale_destroy_feature();
         set_reason(reason_out, reason_cap, "FSR intermediate textures failed");
         return 0;
@@ -377,7 +401,7 @@ PT5_EXPORT int pt5_upscale_create(void* d3d12_cmd_list, const Pt5UpscaleCreate* 
 PT5_EXPORT int pt5_upscale_eval(void* d3d12_cmd_list, const Pt5UpscaleEval* ev,
                                 char* reason_out, size_t reason_cap)
 {
-    if (!s_ctx || !s_col) { set_reason(reason_out, reason_cap, "FSR context not created"); return 0; }
+    if (!s_ctx || !s_dep) { set_reason(reason_out, reason_cap, "FSR context not created"); return 0; }
     if (!ev || ev->struct_size < offsetof(Pt5UpscaleEval, frame_dt_ms) + sizeof(float) ||
         !ev->color || !ev->depth || !ev->mv || !ev->output || !d3d12_cmd_list) {
         set_reason(reason_out, reason_cap, "FSR eval: missing input");
@@ -385,19 +409,40 @@ PT5_EXPORT int pt5_upscale_eval(void* d3d12_cmd_list, const Pt5UpscaleEval* ev,
     }
     ID3D12GraphicsCommandList* cl = (ID3D12GraphicsCommandList*)d3d12_cmd_list;
     const uint32_t rw = ev->render_w ? ev->render_w : s_in_w, rh = ev->render_h ? ev->render_h : s_in_h;
+    ID3D12Resource* in_col_res = (ID3D12Resource*)ev->color;
+    ID3D12Resource* in_dep_res = (ID3D12Resource*)ev->depth;
+    ID3D12Resource* out_res    = (ID3D12Resource*)ev->output;
 
-    /* 1. Colour and depth into FSR's formats (inputs are in NON_PIXEL_SHADER_RESOURCE). */
-    run_copy(cl, s_pso_in, write_set((ID3D12Resource*)ev->color, (ID3D12Resource*)ev->depth, s_col, s_dep), rw, rh);
-    barrier(cl, s_col, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, s_dep);
+    const bool direct_col = s_direct && is_ffx_native_color(in_col_res->GetDesc().Format);
+    const bool direct_out = s_direct && is_ffx_native_color(out_res->GetDesc().Format);
+    if (!direct_col && !s_col) {
+        s_col = make_tex(s_in_w, s_in_h, DXGI_FORMAT_R16G16B16A16_FLOAT);
+        if (!s_col) { set_reason(reason_out, reason_cap, "FSR color intermediate failed"); return 0; }
+    }
+    if (!direct_out && !s_out) {
+        s_out = make_tex(s_out_w, s_out_h, DXGI_FORMAT_R16G16B16A16_FLOAT);
+        if (!s_out) { set_reason(reason_out, reason_cap, "FSR output intermediate failed"); return 0; }
+    }
+
+    /* 1. Convert colour (only if UNORM16) and depth into FSR's formats. */
+    if (direct_col) {
+        run_copy(cl, s_pso_in_dep, write_set(nullptr, in_dep_res, nullptr, s_dep), rw, rh);
+        barrier(cl, s_dep, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+    } else {
+        run_copy(cl, s_pso_in, write_set(in_col_res, in_dep_res, s_col, s_dep), rw, rh);
+        barrier(cl, s_col, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, s_dep);
+    }
 
     /* 2. FSR. */
+    ID3D12Resource* fsr_col = direct_col ? in_col_res : s_col;
+    ID3D12Resource* fsr_out = direct_out ? out_res : s_out;
     ffxDispatchDescUpscale d = {};
     d.header.type = FFX_API_DISPATCH_DESC_TYPE_UPSCALE;
     d.commandList = cl;
-    d.color = ffxApiGetResourceDX12(s_col, FFX_API_RESOURCE_STATE_COMPUTE_READ);
+    d.color = ffxApiGetResourceDX12(fsr_col, FFX_API_RESOURCE_STATE_COMPUTE_READ);
     d.depth = ffxApiGetResourceDX12(s_dep, FFX_API_RESOURCE_STATE_COMPUTE_READ);
     d.motionVectors = ffxApiGetResourceDX12((ID3D12Resource*)ev->mv, FFX_API_RESOURCE_STATE_COMPUTE_READ);
-    d.output = ffxApiGetResourceDX12(s_out, FFX_API_RESOURCE_STATE_UNORDERED_ACCESS);
+    d.output = ffxApiGetResourceDX12(fsr_out, FFX_API_RESOURCE_STATE_UNORDERED_ACCESS);
     if (ev->struct_size >= sizeof(Pt5UpscaleEval) && ev->mask)
         d.reactive = ffxApiGetResourceDX12((ID3D12Resource*)ev->mask, FFX_API_RESOURCE_STATE_COMPUTE_READ);
     d.jitterOffset.x = ev->jitter_x;
@@ -420,7 +465,10 @@ PT5_EXPORT int pt5_upscale_eval(void* d3d12_cmd_list, const Pt5UpscaleEval* ev,
     d.flags = s_disp_flags;
     ffxReturnCode_t rc = s_ffx.Dispatch(&s_ctx, &d.header);
 
-    barrier(cl, s_col, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, s_dep);
+    if (direct_col)
+        barrier(cl, s_dep, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+    else
+        barrier(cl, s_col, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, s_dep);
     if (rc != FFX_API_RETURN_OK) {
         char buf[64];
         snprintf(buf, sizeof buf, "ffxDispatch (upscale) failed: %u", (unsigned)rc);
@@ -428,13 +476,16 @@ PT5_EXPORT int pt5_upscale_eval(void* d3d12_cmd_list, const Pt5UpscaleEval* ev,
         return 0;
     }
 
-    /* 3. FSR's output into the renderer's (UNORDERED_ACCESS, its own format). */
-    barrier(cl, s_out, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
-    run_copy(cl, s_pso_out, write_set(s_out, nullptr, (ID3D12Resource*)ev->output, nullptr), s_out_w, s_out_h);
-    barrier(cl, s_out, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+    /* 3. Copy FSR's output only if the renderer's output wasn't FFX-native. */
+    if (!direct_out) {
+        barrier(cl, s_out, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+        run_copy(cl, s_pso_out, write_set(s_out, nullptr, out_res, nullptr), s_out_w, s_out_h);
+        barrier(cl, s_out, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+    }
     if (!s_evals++)
-        fprintf(stderr, "[fsr] first eval: render %ux%u -> %ux%u, jitter (%.3f, %.3f), camera near %.3f far %.1f fov %.3f\n",
-                rw, rh, s_out_w, s_out_h, (double)d.jitterOffset.x, (double)d.jitterOffset.y,
+        fprintf(stderr, "[fsr] first eval: render %ux%u -> %ux%u, direct_col=%d direct_out=%d, jitter (%.3f, %.3f), camera near %.3f far %.1f fov %.3f\n",
+                rw, rh, s_out_w, s_out_h, direct_col ? 1 : 0, direct_out ? 1 : 0,
+                (double)d.jitterOffset.x, (double)d.jitterOffset.y,
                 (double)d.cameraNear, (double)d.cameraFar, (double)d.cameraFovAngleVertical);
     return 1;
 }
@@ -580,7 +631,7 @@ PT5_EXPORT void pt5_upscale_shutdown(void* d3d12_device)
     (void)d3d12_device;
     pt5_fg_destroy();
     pt5_upscale_destroy_feature();
-    release(s_pso_in); release(s_pso_out); release(s_rs); release(s_heap);
+    release(s_pso_in); release(s_pso_in_dep); release(s_pso_out); release(s_rs); release(s_heap);
     if (s_mod) { FreeLibrary(s_mod); s_mod = nullptr; }
     s_inited = false;
 }

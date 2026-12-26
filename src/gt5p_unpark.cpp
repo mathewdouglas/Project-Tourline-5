@@ -17,6 +17,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <vector>
 
 extern "C" volatile unsigned long g_spurs_lane_tid[16][8];
 extern "C" volatile unsigned long long g_spurs_lane_unpark[16][8];
@@ -38,27 +39,45 @@ ULONGLONG ft(const FILETIME& f) { return (ULONGLONG)f.dwHighDateTime << 32 | f.d
 /* The CPUs in mask, how busy each was since the last call, and which are parked. 0 at the first call. */
 int look(UnparkCpu* c, DWORD_PTR mask)
 {
-    static Perf now[kMax], last[kMax]; static bool have;
-    ULONG len = 0;
-    if (s_query(8 /* SystemProcessorPerformanceInformation */, now, sizeof now, &len) != 0) return 0;
-    const int seen = (int)(len / sizeof(Perf));
+    static std::vector<Perf> now, last; static bool have;
+    static std::vector<unsigned char> buf;
+    ULONG need = 0;
+    if (now.empty()) {
+        const DWORD ncpu = GetActiveProcessorCount(ALL_PROCESSOR_GROUPS);
+        const size_t cap = ncpu > (DWORD)kMax ? (size_t)ncpu : (size_t)kMax;
+        now.resize(cap); last.resize(cap);
+    }
+    LONG st = s_query(8 /* SystemProcessorPerformanceInformation */, now.data(), (ULONG)(now.size() * sizeof(Perf)), &need);
+    if (st != 0 && need > now.size() * sizeof(Perf)) {
+        const size_t cap = (size_t)(need / sizeof(Perf)) + 1;
+        now.resize(cap); last.resize(cap);
+        st = s_query(8, now.data(), (ULONG)(now.size() * sizeof(Perf)), &need);
+    }
+    if (st != 0) return 0;
+    const int seen = (int)(need / sizeof(Perf));
+    const int nuse = seen < kMax ? seen : kMax;
     double busy[kMax] = {};
-    for (int i = 0; i < seen; i++) {
+    for (int i = 0; i < nuse; i++) {
         const double all = (double)(now[i].kernel.QuadPart - last[i].kernel.QuadPart + now[i].user.QuadPart - last[i].user.QuadPart);
         busy[i] = all > 0 ? 100.0 - 100.0 * (double)(now[i].idle.QuadPart - last[i].idle.QuadPart) / all : 100.0;
     }
-    memcpy(last, now, sizeof last);
+    memcpy(last.data(), now.data(), (size_t)seen * sizeof(Perf));
     const bool first = !have; have = true;
     if (first) return 0;
-    alignas(8) static unsigned char buf[32768];
-    if (!s_sets((PSYSTEM_CPU_SET_INFORMATION)buf, sizeof buf, &len, GetCurrentProcess(), 0)) return 0;
+    ULONG len = (ULONG)buf.size();
+    if (buf.empty()) { buf.resize(32768); len = (ULONG)buf.size(); }
+    if (!s_sets((PSYSTEM_CPU_SET_INFORMATION)buf.data(), (ULONG)buf.size(), &len, GetCurrentProcess(), 0)) {
+        if (GetLastError() != ERROR_INSUFFICIENT_BUFFER || !len) return 0;
+        buf.resize(len);
+        if (!s_sets((PSYSTEM_CPU_SET_INFORMATION)buf.data(), (ULONG)buf.size(), &len, GetCurrentProcess(), 0)) return 0;
+    }
     int n = 0;
     for (ULONG at = 0; at + 8 <= len && n < kMax;) {
-        const SYSTEM_CPU_SET_INFORMATION* s = (const SYSTEM_CPU_SET_INFORMATION*)(buf + at);
+        const SYSTEM_CPU_SET_INFORMATION* s = (const SYSTEM_CPU_SET_INFORMATION*)(buf.data() + at);
         if (!s->Size) break;
         at += s->Size;
         const int id = s->CpuSet.LogicalProcessorIndex;
-        if (s->Type != CpuSetInformation || s->CpuSet.Group || id >= seen || id >= kMax || !(mask >> id & 1)) continue;
+        if (s->Type != CpuSetInformation || s->CpuSet.Group || id >= nuse || !(mask >> id & 1)) continue;
         c[n++] = UnparkCpu{id, s->CpuSet.CoreIndex, s->CpuSet.EfficiencyClass, busy[id], s->CpuSet.Parked != 0};
     }
     return n;
