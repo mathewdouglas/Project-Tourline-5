@@ -1624,6 +1624,8 @@ int gt5p_w4_vm_prescan(const uint8_t* ls, uint32_t cmd_buf, uint64_t supported_m
 #include "gt5p_w4_reuse_probe.h"
 #endif
 
+#include "gt5p_native_carkeep.h"
+
 #ifdef W4_VM_PROF
 uint64_t g_w4_nat_op_cyc[48];
 uint32_t g_w4_nat_op_cnt[48];
@@ -1689,8 +1691,18 @@ int gt5p_native_w4_vm(spu_context* ctx) {
     RpJob rpj;
     if (rp) { memset(&rpj, 0, sizeof rpj); QueryThreadCycleTime(GetCurrentThread(), &rpj.cpu0); }
 #endif
+    const int keep = __builtin_expect(ck_mode(), 0);
+    CkRun kr;
+    uint64_t keep_t0 = 0;
+    if (keep) { keep_t0 = __rdtsc(); memset(&kr, 0, sizeof kr); ck_enter(ls, w4_ctx, &kr); }
+    const int keep_again = keep && kr.state == CKR_CHECK;
     for (int step = 0; step < n_ops; step++) {
         uint8_t op = ls[pc];
+        if (keep && kr.state) {
+            if (!kr.lists && (op == 0x2C || op == 0x25 || op == 0x27)) ck_list(ls, w4_ctx, &kr);
+            else if (op == 0x2A) { kr.packs++; kr.slot = (w4_rd32(ls, pc) >> 20) & 7u; }
+            else if (op == 0x00) ck_done(ls, w4_ctx, &kr);
+        }
 #ifdef GT5P_W4_REUSE_PROBE
         const uint32_t rp_streams = rp ? w4_rd32(ls, w4_ctx + 0x250u) : 0u;
         const uint64_t rp_t0 = rp ? __rdtsc() : 0u;
@@ -1789,6 +1801,7 @@ int gt5p_native_w4_vm(spu_context* ctx) {
 #ifdef GT5P_W4_REUSE_PROBE
     if (rp) rp_finish(&rpj);
 #endif
+    if (keep) { const uint64_t t = __rdtsc() - keep_t0; CK_ADD(CKS_CYC, t); if (keep_again) CK_ADD(CKS_CYC_AGAIN, t); }
     ctx->gpr[0] = saved_r0;
     return 1;
 }
