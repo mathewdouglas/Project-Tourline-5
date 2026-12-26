@@ -11,6 +11,8 @@ versions follow [SemVer](https://semver.org/).
 - **Ray tracing: a still picture gets cleaner by the moment (`01.04` and `2.11`):** while nothing moves, frames add up. Rollback: `RSX_RT_STILL=0`.
 - **Ray tracing costs less (`01.04` and `2.11`):** the main ray pass takes about 20 to 28% less graphics card time (RTX 4060, 1080p, DLSS Quality). Rollback: `RSX_RT_TLAS_TRACE=0`. Surfaces that stay in the picture take fewer rays. Rollback: `RSX_RT_SETTLED=0`.
 - **Ray tracing: real headlights at night (`01.04` and `2.11`):** the cars' lamps come from the game's own data, not from a guess; cars and walls throw shadows in their light, and reflections show it. Rollback: `RSX_RT_HEADLIGHTS=0`.
+- **Ray tracing: trees in reflections up to 600 m away (`01.04` and `2.11`):** flat dark patches between reflected leaves show the trees now. Rollback: `RSX_RT_REFL_FAR=200`, `RSX_RT_PLAIN_HITS=0`.
+- **Ray tracing: smoother shadows racing over cars (`01.04` and `2.11`):** the shadows of trees and bridges no longer break into dots on the paint near you. Rollback: `RSX_RT_SUN_CAR=0`.
 - **Ray tracing: car windows in reflections (`01.04` and `2.11`).** Rollback: `RSX_RT_GLASS=0`.
 - **Ray tracing: no more speckles on cars close to the camera at 1440p and 4K (`01.04` and `2.11`).** Shading of everything near the camera is cleaner too. Rollback: `RSX_RT_NEAR_NORMALS=0`.
 - **A paused picture stands still with DLSS and FSR (`01.04` and `2.11`):** the game shifts still pictures by half a pixel on every second frame to smooth edges, and with an upscaler that showed as a slight shake. Rollback: `RSX_STILL_STEADY=0`.
