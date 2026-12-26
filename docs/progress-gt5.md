@@ -1,5 +1,15 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-27, `feature/0.8.8-kept-cars`: checks before the 0.8.8 release build. Nothing found that stops it.**
+
+- **Merged code (`dd7c62c3`), builds without fresh profiles:** both engines build; no commit of another branch is missing. The game's shader text and the disc shader list are those of 0.8.7, so players do not prepare shaders again.
+- **02.11:** gate 4b's race (`RSX_FRAMES_IN_FLIGHT=1`, Monza) runs to its end, 54.2 FPS. A 40 s Monza race with the AI driver and `PAD_STEAM=2` looks right. The log's only errors are `[h264] decode_slice` lines, which older builds have too.
+- **Rounding once (multiply-add), 01.04:** a Monza replay recorded on 2026-12-02 shows the same position and speed in 0.8.7 and 0.8.8 at every time looked at from 5 to 95 s. In the menu's demo race (Nuerburgring at night, other cars each time) the cars stay on the track in both.
+- **Sound, 01.04, a race in Rome:** 0.8.7 and 0.8.8 have one underrun each, the longest mixer gap 6.1 ms in both.
+- **Menus, 01.04:** hovering and clicking in My Home, the wheel over the sideways licence list (one item a notch, both ways), one step for a press of the D-pad.
+- **Not checked:** a licence demo or ghost in a corner. The test save has only B-1 open, a straight line, and its demo did not start with the scripted input. So the ghosts' repair stays unproven. Also no Steam, no real controller, no Arc card, no PC with few CPUs, and no standing start of a whole race with the AI driver.
+- **After the build:** the speed against 0.8.7 without the frame cap, because it needs the fresh profiles.
+
 **2026-12-27, `feature/0.8.8-kept-cars`: started by Steam, its controllers are read through XInput (`PAD_STEAM`, 1; `0` as before; `2` as if Steam had started the game). For #132; the cause is a hypothesis, not tried through Steam.**
 
 - **Reports:** #132, a Steam Controller does nothing for a second, then turns without stopping, menus skip; `PAD_SDL_STEAM_HIDAPI=0` did not help. A second person has late and wrong input whenever Steam or Steam Link starts the game, without a Steam Controller. The debug report does not say how the pad was read.
