@@ -63,7 +63,29 @@ Fn find(uint32_t a)
     return nullptr;
 }
 
-enum { kRaceTable = 0xA74, kSeat = 0x204, kAiSeat = 1 };
+enum { kRaceTable = 0xA74, kSeat = 0x204, kAiSeat = 1, kDrvDisabled = 0x08, kDrvFlags = 0x09, kDrvHold = 0x0C };
+
+int safe_start_on()
+{
+    static int on = -1;
+    if (on < 0) {
+        const char* e = getenv("GT5P_AI_DRIVER_SAFE_START");
+        on = !(e && e[0] == '0');
+    }
+    return on;
+}
+
+/* Copy CarDriverBase state bytes (+0x09..+0x0C: per-driver race/hold flags) between
+ * the human and AI driver objects so transitions fired by GT5 on the active seat
+ * (e.g. starting-line hold cleared at GO, pit, finish, restart) never leave the
+ * inactive seat stuck in a stale state. */
+void sync_driver_state(uint32_t dst, uint32_t src)
+{
+    if (!dst || !src || !gt5p_vm::readable(vm_base, src + kDrvFlags, 4) ||
+        !gt5p_vm::readable(vm_base, dst + kDrvFlags, 4)) return;
+    if (memcmp(vm_base + dst + kDrvFlags, vm_base + src + kDrvFlags, 4) != 0)
+        memcpy(vm_base + dst + kDrvFlags, vm_base + src + kDrvFlags, 4);
+}
 
 /* r3 race, r4 the entry's driver parameter, r5 car, r6 seat; returns the driver. Called from
  * the creation function, whose own arguments are still in r22 to r24. */
@@ -100,11 +122,53 @@ void kind_hook(ppu_context* c)
         uint8_t* seat = vm_base + table + kSeat + (uint32_t)c->gpr[4];
         if (s_flip_ms) s_want.store((int)((GetTickCount64() / (unsigned)s_flip_ms) & 1));
         const int want = s_want.load(std::memory_order_relaxed);
-        if ((*seat == 0 && want) || (*seat == kAiSeat && !want)) {
-            *seat = want ? kAiSeat : 0;
-            fprintf(stderr, "[ai-driver] car %d: %s\n", (int)c->gpr[4], want ? "the AI drives" : "the player drives");
+        const uint32_t person = s_person_obj.load(std::memory_order_relaxed);
+        const uint32_t ai = s_ai_obj.load(std::memory_order_relaxed);
+        if (!safe_start_on()) {
+            if ((*seat == 0 && want) || (*seat == kAiSeat && !want)) {
+                *seat = want ? kAiSeat : 0;
+                fprintf(stderr, "[ai-driver] car %d: %s\n", (int)c->gpr[4], want ? "the AI drives" : "the player drives");
+            }
+            if (want) gt5p_car_data_poll(person);
+            s_kind(c);
+            return;
         }
-        if (want) gt5p_car_data_poll(s_person_obj.load(std::memory_order_relaxed));
+        if (*seat == 0 && want) {
+            /* Do not swap to seat 1 while GT5 holds or auto-drives seat 0
+             * (starting-line countdown hold at +0x0C, disabled at +0x08, or
+             * rolling-start / pit / finish autopilot reported by s_kind != 0).
+             * Leaving s_want=1 armed lets the AI take over cleanly on GO. */
+            const bool held = person && gt5p_vm::readable(vm_base, person + kDrvDisabled, 5) &&
+                              (vm_base[person + kDrvDisabled] != 0 || vm_base[person + kDrvHold] != 0);
+            if (held) {
+                s_kind(c);
+                return;
+            }
+            s_kind(c);
+            if ((int32_t)c->gpr[3] != 0) return;
+            sync_driver_state(ai, person);
+            *seat = kAiSeat;
+            fprintf(stderr, "[ai-driver] car %d: the AI drives\n", (int)c->gpr[4]);
+            gt5p_car_data_poll(person);
+            c->gpr[3] = 1;
+            return;
+        }
+        if (*seat == kAiSeat) {
+            /* Keep seat 0's driver state in sync with any start/hold/finish
+             * transition GT5 wrote to the active AI seat. If GT5 engages a
+             * hold (+0x0C != 0, e.g. race restart), hand seat 0 back while
+             * keeping s_want armed so the car waits cleanly on the grid. */
+            sync_driver_state(person, ai);
+            const bool ai_held = ai && gt5p_vm::readable(vm_base, ai + kDrvHold, 1) &&
+                                 vm_base[ai + kDrvHold] != 0;
+            if (!want || ai_held) {
+                *seat = 0;
+                fprintf(stderr, "[ai-driver] car %d: %s\n", (int)c->gpr[4],
+                        !want ? "the player drives" : "waiting on the grid (AI armed)");
+            } else {
+                gt5p_car_data_poll(person);
+            }
+        }
     }
     s_kind(c);
 }

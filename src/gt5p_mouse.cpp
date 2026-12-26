@@ -91,6 +91,7 @@ extern volatile int g_pad_input_blocked;        /* cellPad.c */
 extern volatile uint32_t g_pad_menu_buttons;    /* cellPad.c: physical buttons */
 extern volatile uint32_t g_pad_inject_buttons;  /* cellPad.c: pressed for the title on port 0 */
 int rsx_d3d12_take_mouse_wheel(void);           /* rsx_d3d12_backend.c */
+int rsx_d3d12_take_mouse_hwheel(void);          /* rsx_d3d12_backend.c */
 }
 
 namespace {
@@ -288,6 +289,8 @@ std::atomic<bool>     s_nat_click_snap{false};
 std::atomic<bool>     s_nat_hover_scroll{false};
 std::atomic<uint32_t> s_nat_move_gen{0};
 std::atomic<int>      s_nat_wheel_notches{0};
+std::atomic<int>      s_nat_hwheel_notches{0};  /* horizontal wheel / Shift+wheel (positive = left, negative = right) */
+std::atomic<uint32_t> s_nat_wheel_dpad{0};      /* fallback D-pad tap when wheel hits a non-container menu */
 std::atomic<int>      s_nat_dbg{0};
 std::atomic<uint32_t> s_nat_rc{0};         /* the context the mouse owns */
 std::atomic<bool>     s_nat_live{false};   /* follow_cursor is off: the arrow is the mouse's place */
@@ -629,13 +632,38 @@ void clips_give_back()
     }
 }
 
+/* GT5P_MOUSE_SCROLL_V2 (1, default; =0 restores 0.8.7 wheel handling):
+ * - Horizontal scrolling via WM_MOUSEHWHEEL or Shift+Wheel on clips, 2D grids,
+ *   horizontal lists, and non-container menus.
+ * - Focus-container fallback when cursor is over a non-list widget/header.
+ * - Wrapping carousel wheel support (flags & 0x20000000).
+ * - Brief D-pad tap fallback when no clip/slider/container owns the wheel. */
+bool scroll_v2()
+{
+    static int on = -1;
+    if (on < 0) on = env_int("GT5P_MOUSE_SCROLL_V2", 1) != 0;
+    return on != 0;
+}
+
 /* True: the wheel moved a page. */
 bool drive_clips(GuestCalls& g, uint32_t rc, bool live)
 {
     if (!s_cl.vt) return false;
     bool used = false;
     auto wheel = [&](uint32_t w, float room_x, float room_y) {
-        const int notches = used ? 0 : s_nat_wheel_notches.exchange(0, std::memory_order_relaxed);
+        if (used) return;
+        if (scroll_v2() && room_x >= 2.f) {
+            const int hnotches = s_nat_hwheel_notches.exchange(0, std::memory_order_relaxed);
+            if (hnotches) {
+                const uint32_t at = w + s_cl.x;
+                const float v = bef(vm_base + at) + (float)hnotches * 120.f;
+                wbef(vm_base + at, fminf(fmaxf(v, -room_x), 0.f));
+                s_nat_move_gen.fetch_add(1, std::memory_order_relaxed);
+                used = true;
+                return;
+            }
+        }
+        const int notches = s_nat_wheel_notches.exchange(0, std::memory_order_relaxed);
         if (!notches) return;
         const bool down = room_y >= 2.f;
         const uint32_t at = w + (down ? s_cl.y : s_cl.x);
@@ -675,7 +703,9 @@ bool drive_clips(GuestCalls& g, uint32_t rc, bool live)
     const float ux = s_nat_ux.load(std::memory_order_relaxed), uy = s_nat_uy.load(std::memory_order_relaxed);
     for (Clip& k : s_clip) {
         const uint32_t w = k.w.load(std::memory_order_relaxed);
-        if (used || !w || !clip_held(k) || !s_nat_wheel_notches.load(std::memory_order_relaxed)) continue;
+        const bool any_w = s_nat_wheel_notches.load(std::memory_order_relaxed) != 0 ||
+                           (scroll_v2() && s_nat_hwheel_notches.load(std::memory_order_relaxed) != 0);
+        if (used || !w || !clip_held(k) || !any_w) continue;
         const uint32_t child = be32(vm_base + w + s_cl.child);
         if (!child || !readable(child, 0x200)) continue;
         const Rect box = g.rect(w), in = g.rect(child);
@@ -874,7 +904,7 @@ View* view_of(uint32_t w)
 }
 
 /* Keeps the list where it is for the item now chosen; notches move it. True: it can scroll. */
-bool view_keep(GuestCalls& g, View& k, int n, int idx, int* notches, bool dbg)
+bool view_keep(GuestCalls& g, View& k, int n, int idx, int* notches, int* hnotches, bool dbg)
 {
     bool can = false, moving = false;
     Axis ax[2];
@@ -888,7 +918,7 @@ bool view_keep(GuestCalls& g, View& k, int n, int idx, int* notches, bool dbg)
         k.seen[a] = pos;
     }
     k.still = moving ? 0 : k.still + 1;
-    /* The wheel goes the way the list has more to show. */
+    /* The vertical wheel goes the way the list has more to show; horizontal wheel drives axis 0. */
     const int way = !ax[0].ok || (ax[1].ok && ax[1].hi - ax[1].lo >= ax[0].hi - ax[0].lo) ? 1 : 0;
     for (int a = 1; a >= 0; a--) {
         Axis& x = ax[a];
@@ -905,6 +935,13 @@ bool view_keep(GuestCalls& g, View& k, int n, int idx, int* notches, bool dbg)
             if (dbg) fprintf(stderr, "[mouse-ptr] list %08X axis %d held at %.1f of %.0f to %.0f (window %.0f item %.0f step %.0f)\n", k.w, a, pos, x.lo, x.hi, x.window, x.item, x.step);
         }
         can = true;
+        if (hnotches && *hnotches && a == 0 && scroll_v2()) {
+            const float v = x.clamp(k.v[0] + (float)*hnotches * x.step);
+            if (fabsf(v - k.v[0]) > 0.5f) {
+                k.v[0] = v; k.wheeled = true; k.still = 0; *hnotches = 0;
+                if (dbg) fprintf(stderr, "[mouse-ptr] list %08X axis 0 hwheel: to %.0f\n", k.w, v);
+            }
+        }
         if (*notches && a == way) {
             const float v = x.clamp(k.v[a] + (float)*notches * x.step);
             if (fabsf(v - k.v[a]) > 0.5f) {
@@ -994,6 +1031,7 @@ void rc_render_hook(ppu_context* ctx)
             vm_base[rc + O(0x328)] = 0;
             vm_base[rc + O(0x329)] = 0;
             s_nat_wheel_notches.store(0, std::memory_order_relaxed);
+            s_nat_hwheel_notches.store(0, std::memory_order_relaxed);
             return;
         }
         const bool busy = none && now - since < 2500;
@@ -1009,6 +1047,7 @@ void rc_render_hook(ppu_context* ctx)
             s_nat_lb_idx.store(-1, std::memory_order_relaxed);
             s_nat_click_snap.store(false, std::memory_order_relaxed);
             s_nat_wheel_notches.store(0, std::memory_order_relaxed);
+            s_nat_hwheel_notches.store(0, std::memory_order_relaxed);
             return;
         }
         /* The closing page, or the page behind a dialog. */
@@ -1023,27 +1062,33 @@ void rc_render_hook(ppu_context* ctx)
         }
     }
     const uint32_t over_w = hover_w;
-    if (!hover_w && s_vw.scroll && s_nat_wheel_notches.load(std::memory_order_relaxed)) hover_w = focus_kept(rc);
+    const bool any_wheel_now = s_nat_wheel_notches.load(std::memory_order_relaxed) != 0 ||
+                               (scroll_v2() && s_nat_hwheel_notches.load(std::memory_order_relaxed) != 0);
+    if (!hover_w && s_vw.scroll && any_wheel_now) hover_w = focus_kept(rc);
     uint32_t lb = 0, outer = 0, chain[8] = {};
     int depth_n = 0;
     const ContainerHook *ch = nullptr, *outer_ch = nullptr;
     bool hit_was_container = false;
-    uint32_t walk = hover_w;
-    for (int depth = 0; depth < 14 && walk && readable(walk, 0x210); depth++) {
-        if (const ContainerHook* c = find_container(be32(vm_base + walk))) {
-            if (!ch) {
-                if (depth >= 6 && !s_vw.scroll) break;
-                lb = walk;
-                ch = c;
-                hit_was_container = (depth == 0);
-            } else {
-                outer = walk;
-                outer_ch = c;
-                break;
-            }
-        } else if (!ch && depth_n < 8) chain[depth_n++] = walk;
-        walk = be32(vm_base + walk + s_lb.parent_off);
-    }
+    bool ch_from_focus = false;
+    auto find_containers_from = [&](uint32_t start, bool fill_chain) {
+        uint32_t walk = start;
+        for (int depth = 0; depth < 14 && walk && readable(walk, 0x210); depth++) {
+            if (const ContainerHook* c = find_container(be32(vm_base + walk))) {
+                if (!ch) {
+                    if (depth >= 6 && !s_vw.scroll) break;
+                    lb = walk;
+                    ch = c;
+                    hit_was_container = fill_chain && (depth == 0);
+                } else {
+                    outer = walk;
+                    outer_ch = c;
+                    break;
+                }
+            } else if (fill_chain && !ch && depth_n < 8) chain[depth_n++] = walk;
+            walk = be32(vm_base + walk + s_lb.parent_off);
+        }
+    };
+    find_containers_from(hover_w, true);
     s_nat_open_only.store(false, std::memory_order_relaxed);
     /* With follow_cursor on the title does not look what is under the arrow. */
     const bool looked = s_nat_live.load(std::memory_order_relaxed) || !s_vw.scroll;
@@ -1051,21 +1096,40 @@ void rc_render_hook(ppu_context* ctx)
     if (!over_w) if (const uint32_t w = focus_kept(rc)) g.call(s_lb.fn_set_hovered, rc, w);
     if (s_nat_list.exchange(false, std::memory_order_relaxed)) list_widgets(g, rc);
     const bool on_slider = drive_slider(g, rc);
-    if (!on_slider) drive_clips(g, rc, s_nat_live.load(std::memory_order_relaxed));
+    const bool clip_used = !on_slider && drive_clips(g, rc, s_nat_live.load(std::memory_order_relaxed));
     if (on_slider) {
         s_nat_hot.store(s_op_up.load(std::memory_order_relaxed) ? s_op_over.load(std::memory_order_relaxed)
                                                                 : s_sl_over.load(std::memory_order_relaxed), std::memory_order_relaxed);
         s_nat_lb_item.store(0, std::memory_order_relaxed);
         s_nat_lb_idx.store(-1, std::memory_order_relaxed);
         s_nat_click_snap.store(false, std::memory_order_relaxed);
+        s_nat_hwheel_notches.store(0, std::memory_order_relaxed);
         return;
+    }
+    /* GT5P_MOUSE_SCROLL_V2: if the cursor is over a label/panel outside any hooked
+     * container, try routing wheel events to the focused widget's container before
+     * falling back to a brief D-pad tap. */
+    if (!ch && !clip_used && scroll_v2() &&
+        (s_nat_wheel_notches.load(std::memory_order_relaxed) != 0 ||
+         s_nat_hwheel_notches.load(std::memory_order_relaxed) != 0)) {
+        const uint32_t fw = focus_kept(rc);
+        if (fw && fw != hover_w) {
+            find_containers_from(fw, false);
+            if (ch) ch_from_focus = true;
+        }
     }
     if (!ch) {
         if (looked) s_nat_hot.store(over_w != 0, std::memory_order_relaxed);
         s_nat_lb_item.store(0, std::memory_order_relaxed);
         s_nat_lb_idx.store(-1, std::memory_order_relaxed);
         s_nat_click_snap.store(false, std::memory_order_relaxed);
-        s_nat_wheel_notches.store(0, std::memory_order_relaxed);
+        const int vwn = s_nat_wheel_notches.exchange(0, std::memory_order_relaxed);
+        const int hwn = s_nat_hwheel_notches.exchange(0, std::memory_order_relaxed);
+        if (!clip_used && scroll_v2() && (hwn != 0 || vwn != 0)) {
+            const uint32_t dpad = hwn != 0 ? (hwn > 0 ? kLeft : kRight) : (vwn > 0 ? kUp : kDown);
+            s_nat_wheel_dpad.store(dpad, std::memory_order_relaxed);
+            if (dbg) fprintf(stderr, "[mouse-ptr] non-container wheel fallback -> dpad 0x%X (v=%d h=%d)\n", dpad, vwn, hwn);
+        }
         return;
     }
 
@@ -1087,7 +1151,7 @@ void rc_render_hook(ppu_context* ctx)
     /* The item the title found under the arrow, else (a list whose items take no focus) by
      * place. A grid's gaps hold nothing, and rows out of sight keep their old places. */
     const bool by_place = !s_vw.scroll || (hit_was_container && ch->vtable != s_vw.grid.vt);
-    for (int i = 0; over_w && i < n; i++) {
+    for (int i = 0; !ch_from_focus && over_w && i < n; i++) {
         const uint32_t item = item_at(i);
         if (!item) continue;
         bool hit = false;
@@ -1101,37 +1165,45 @@ void rc_render_hook(ppu_context* ctx)
         }
     }
 
-    if (looked) s_nat_hot.store(over_w && (!hit_was_container || hit_item != 0), std::memory_order_relaxed);
-    s_nat_lb_item.store(hit_item, std::memory_order_relaxed);
-    s_nat_lb_idx.store(hit_idx, std::memory_order_relaxed);
+    if (ch_from_focus) {
+        if (looked) s_nat_hot.store(over_w != 0, std::memory_order_relaxed);
+        s_nat_lb_item.store(0, std::memory_order_relaxed);
+        s_nat_lb_idx.store(-1, std::memory_order_relaxed);
+    } else {
+        if (looked) s_nat_hot.store(over_w && (!hit_was_container || hit_item != 0), std::memory_order_relaxed);
+        s_nat_lb_item.store(hit_item, std::memory_order_relaxed);
+        s_nat_lb_idx.store(hit_idx, std::memory_order_relaxed);
+    }
     static uint32_t last_move_gen = 0, last_box = 0;
     static int hover_select = -1;
     if (hover_select < 0) hover_select = env_int("GT5P_MOUSE_HOVER_SELECT", 1) != 0;
     const uint32_t mgen = s_nat_move_gen.load(std::memory_order_relaxed);
     int wnotches = s_nat_wheel_notches.exchange(0, std::memory_order_relaxed);
-    const bool click_snap = s_nat_click_snap.exchange(false, std::memory_order_relaxed);
+    int hwnotches = s_nat_hwheel_notches.exchange(0, std::memory_order_relaxed);
+    const bool click_snap = !ch_from_focus && s_nat_click_snap.exchange(false, std::memory_order_relaxed);
     const bool hover_scroll = s_nat_hover_scroll.load(std::memory_order_relaxed);
     if (readable(lb + ch->idx_off, 4) && n > 0) {
         const int cur = (int)be32(vm_base + lb + ch->idx_off);
         View* view = view_of(lb);
         const bool sections = accordion(lb);
-        const bool scrolls = view && view_keep(g, *view, n, cur, &wnotches, dbg != 0);
+        const bool scrolls = view && view_keep(g, *view, n, cur, &wnotches, &hwnotches, dbg != 0);
         const bool moving = view && view->still < 4;
-        if (outer && wnotches && s_vw.scroll) {
+        if (outer && (wnotches || hwnotches) && s_vw.scroll) {
             /* This list has no further to go: the one around it. */
             const int on = count_of(outer_ch, outer), oc = (int)be32(vm_base + outer + outer_ch->idx_off);
             View* ov = view_of(outer);
-            if (ov) view_keep(g, *ov, on, oc, &wnotches, dbg != 0);
-            const int to = accordion(outer) ? oc - (wnotches > 0 ? 1 : -1) : oc - wnotches;
-            if (wnotches && (accordion(outer) || (!scrolls && (n < 2 || (wnotches > 0 ? cur == 0 : cur == n - 1)))) && to >= 0 && to < on) {
+            if (ov) view_keep(g, *ov, on, oc, &wnotches, &hwnotches, dbg != 0);
+            const int eff_outer = wnotches ? wnotches : hwnotches;
+            const int to = accordion(outer) ? oc - (eff_outer > 0 ? 1 : -1) : oc - eff_outer;
+            if (eff_outer && (accordion(outer) || (!scrolls && (n < 2 || (eff_outer > 0 ? cur == 0 : cur == n - 1)))) && to >= 0 && to < on) {
                 if (dbg) fprintf(stderr, "[mouse-ptr] box %08X wheel: idx %d -> %d of %d (around %08X)\n", outer, oc, to, on, lb);
                 g.call(outer_ch->fn_setidx, outer, (uint64_t)(int64_t)to);
-                wnotches = 0;
+                wnotches = 0; hwnotches = 0;
             }
         }
-        if (scrolls) wnotches = 0;              /* at its end */
+        if (scrolls) { wnotches = 0; hwnotches = 0; }              /* at its end */
         Strip& strip = strip_of(lb);
-        if (hover_select && strip.frames > 0) {   /* did the item just chosen stay where it was? */
+        if (!ch_from_focus && hover_select && strip.frames > 0) {   /* did the item just chosen stay where it was? */
             strip.frames--;
             const uint32_t item = strip.idx < n ? item_at(strip.idx) : 0;
             const Rect box = g.rect(lb), r = item ? g.rect(item) : Rect{};
@@ -1141,7 +1213,7 @@ void rc_render_hook(ppu_context* ctx)
             }
         }
         if (scrolls) { strip.scrolls = false; strip.looked = true; strip.frames = 0; }
-        if (hover_select && !strip.looked && hit_idx >= 0) {
+        if (!ch_from_focus && hover_select && !strip.looked && hit_idx >= 0) {
             strip.looked = true;
             for (int i : {0, n - 1}) {
                 const uint32_t item = item_at(i);
@@ -1152,14 +1224,21 @@ void rc_render_hook(ppu_context* ctx)
         }
         int target = cur;
         const char* why = nullptr;
-        if (wnotches != 0) {
-            target = cur - wnotches;
-            target = target < 0 ? 0 : target >= n ? n - 1 : target;
-            why = "wheel";
+        const int step_notches = wnotches != 0 ? wnotches : (scroll_v2() ? hwnotches : 0);
+        if (step_notches != 0) {
+            const bool wraps = scroll_v2() && ch->vtable == s_vw.list.vt &&
+                               (be32(vm_base + lb + s_vw.list.flags + 4) & 0x20000000u) != 0;
+            if (wraps && n > 0) {
+                target = ((cur - step_notches) % n + n) % n;
+            } else {
+                target = cur - step_notches;
+                target = target < 0 ? 0 : target >= n ? n - 1 : target;
+            }
+            why = hwnotches && !wnotches ? "hwheel" : "wheel";
         } else if (click_snap && hit_idx >= 0) {
             target = hit_idx;
             why = "click";
-        } else if (sections || moving) {
+        } else if (sections || moving || ch_from_focus) {
             /* a section opens with a click; a list on the move waits */
         } else if (hit_idx >= 0 && (mgen != last_move_gen || lb != last_box || (view && view->wheeled)) && (hover_scroll || (hover_select && !strip.scrolls))) {
             target = hit_idx;
@@ -1173,17 +1252,17 @@ void rc_render_hook(ppu_context* ctx)
         if (why && target != cur) {
             if (dbg) fprintf(stderr, "[mouse-ptr] box %08X(vt=%08X) %s: idx %d -> %d of %d (at %.0f,%.0f)\n", lb, ch->vtable, why, cur, target, n, ux, uy);
             g.call(ch->fn_setidx, lb, (uint64_t)(int64_t)target);
-            if (scrolls) { int none = 0; view_keep(g, *view, n, (int)be32(vm_base + lb + ch->idx_off), &none, false); }
+            if (scrolls) { int none = 0, hnone = 0; view_keep(g, *view, n, (int)be32(vm_base + lb + ch->idx_off), &none, &hnone, false); }
         }
         if (view && !moving) view->wheeled = false;
-        if (sections && hit_idx >= 0 && hit_idx != target) {
+        if (!ch_from_focus && sections && hit_idx >= 0 && hit_idx != target) {
             /* the open section keeps the focus */
             s_nat_open_only.store(true, std::memory_order_relaxed);
             if (looked) s_nat_over.store(hit_item, std::memory_order_relaxed);
             if (const uint32_t w = focus_kept(rc)) { g.call(s_lb.fn_set_hovered, rc, w); return; }
         }
     }
-    if (hit_was_container) {
+    if (!ch_from_focus && hit_was_container) {
         if (looked) s_nat_over.store(hit_item, std::memory_order_relaxed);
         const uint32_t w = hit_item ? hit_item : focus_kept(rc);
         g.call(s_lb.fn_set_hovered, rc, w);
@@ -1224,6 +1303,8 @@ void give_back(bool snap)
     s_nat_lb_idx.store(-1, std::memory_order_relaxed);
     s_nat_click_snap.store(false, std::memory_order_relaxed);
     s_nat_wheel_notches.store(0, std::memory_order_relaxed);
+    s_nat_hwheel_notches.store(0, std::memory_order_relaxed);
+    s_nat_wheel_dpad.store(0, std::memory_order_relaxed);
     s_sl_popup.store(false, std::memory_order_relaxed);
     s_op_up.store(false, std::memory_order_relaxed);
     s_sl_over.store(false, std::memory_order_relaxed);
@@ -1616,6 +1697,7 @@ extern "C" void gt5p_mouse_poll(void* game_hwnd, int in_race, int page_up)
     if (idle_follow < 0) idle_follow = env_int("GT5P_MOUSE_IDLE_FOLLOW", 1) != 0;
     if (!on) {
         (void)rsx_d3d12_take_mouse_wheel();
+        (void)rsx_d3d12_take_mouse_hwheel();
         if (s_p.mouse) give_back(true);
         cursor_set((HWND)game_hwnd, CUR_WINDOWS);
         return;
@@ -1634,6 +1716,7 @@ extern "C" void gt5p_mouse_poll(void* game_hwnd, int in_race, int page_up)
     const bool fg = game && (testing || GetForegroundWindow() == game);
     if (!fg || in_race || page_up || g_pad_input_blocked) {
         (void)rsx_d3d12_take_mouse_wheel();
+        (void)rsx_d3d12_take_mouse_hwheel();
         if (s_p.mouse || s_p.wake_tap_until) give_back(false);
         s_p.last_pos = {-1, -1};
         s_p.lb = s_p.rb = false;
@@ -1754,18 +1837,25 @@ extern "C" void gt5p_mouse_poll(void* game_hwnd, int in_race, int page_up)
     s_p.had_rc = true;
     uint8_t* p = vm_base + s_p.rc;
 
-    const int raw_wheel = rsx_d3d12_take_mouse_wheel() + s_live.wheel;
+    int raw_wheel = rsx_d3d12_take_mouse_wheel() + s_live.wheel;
+    int raw_hwheel = rsx_d3d12_take_mouse_hwheel();
     s_live.wheel = 0;
-    static int wheel_rem = 0;
+    if (scroll_v2() && raw_wheel != 0 && (GetAsyncKeyState(VK_SHIFT) & 0x8000)) {
+        raw_hwheel += raw_wheel;
+        raw_wheel = 0;
+    }
+    static int wheel_rem = 0, hwheel_rem = 0;
     static int wheel_on = -1;
     if (wheel_on < 0) { const char* e = getenv("GT5P_MOUSE_WHEEL"); wheel_on = !(e && e[0] == '0'); }
     if (!inside && !legacy) {
-        wheel_rem = 0;
+        wheel_rem = 0; hwheel_rem = 0;
         s_nat_wheel_notches.store(0, std::memory_order_relaxed);
+        s_nat_hwheel_notches.store(0, std::memory_order_relaxed);
+        s_nat_wheel_dpad.store(0, std::memory_order_relaxed);
     }
     const bool was_mouse = s_p.mouse;
     const bool pad_cool = (now < s_p.pad_until) && move_px < 16;
-    if (((moved && !pad_cool) && inside) || ((l_down || r_down) && inside) || (wheel_on && raw_wheel != 0 && inside)) {
+    if (((moved && !pad_cool) && inside) || ((l_down || r_down) && inside) || (wheel_on && (raw_wheel != 0 || raw_hwheel != 0) && inside)) {
         if (!s_p.mouse && dbg) fprintf(stderr, "[mouse-ptr] %llu mouse takes rc %08X\n", now, s_p.rc);
         s_p.mouse = true;
         if (moved && !pad_cool) {
@@ -1778,17 +1868,30 @@ extern "C" void gt5p_mouse_poll(void* game_hwnd, int in_race, int page_up)
             if (s_p.blocked && fabsf(ux - s_p.settle_x) + fabsf(uy - s_p.settle_y) > 24.f) s_p.blocked = 0;
         }
     }
-    if (!s_p.mouse) { wheel_rem = 0; return; }
-    if (wheel_on && native_hover && raw_wheel != 0) {
-        wheel_rem += raw_wheel;
-        const int notches = wheel_rem / 120;
-        if (notches != 0) {
-            wheel_rem -= notches * 120;
-            s_nat_wheel_notches.fetch_add(notches, std::memory_order_relaxed);
-            if (s_vw.scroll) {      /* what comes under the cursor counts */
-                s_nat_free_until.store(now + 900, std::memory_order_relaxed);
-                s_p.post_click_hold = false;
+    if (!s_p.mouse) { wheel_rem = 0; hwheel_rem = 0; return; }
+    if (wheel_on && native_hover && (raw_wheel != 0 || raw_hwheel != 0)) {
+        bool nudged = false;
+        if (raw_wheel != 0) {
+            wheel_rem += raw_wheel;
+            const int notches = wheel_rem / 120;
+            if (notches != 0) {
+                wheel_rem -= notches * 120;
+                s_nat_wheel_notches.fetch_add(notches, std::memory_order_relaxed);
+                nudged = true;
             }
+        }
+        if (raw_hwheel != 0 && scroll_v2()) {
+            hwheel_rem += raw_hwheel;
+            const int hnotches = hwheel_rem / 120;
+            if (hnotches != 0) {
+                hwheel_rem -= hnotches * 120;
+                s_nat_hwheel_notches.fetch_add(hnotches, std::memory_order_relaxed);
+                nudged = true;
+            }
+        }
+        if (nudged && s_vw.scroll) {      /* what comes under the cursor counts */
+            s_nat_free_until.store(now + 900, std::memory_order_relaxed);
+            s_p.post_click_hold = false;
         }
     }
 
@@ -1808,7 +1911,8 @@ extern "C" void gt5p_mouse_poll(void* game_hwnd, int in_race, int page_up)
          * switching back to the D-pad work 100% natively without needing to
          * exit the menu. GT5P_MOUSE_IDLE_FOLLOW=0 restores always-off. */
         const bool busy = s_nat_busy.load(std::memory_order_relaxed);
-        const bool pressing = (s_p.back_at || s_p.tap) && s_vw.closing && keep_focus();   /* also while the mouse moves on */
+        const bool pressing = (s_p.back_at || s_p.tap) &&
+                              ((s_vw.closing && keep_focus()) || (scroll_v2() && (s_p.tap & (kUp | kDown | kLeft | kRight))));   /* also while the mouse moves on */
         const bool keep_follow = busy || pressing || s_sl_popup.load(std::memory_order_relaxed) || (idle_follow && now >= s_nat_free_until.load(std::memory_order_relaxed) &&
             (s_p.post_click_hold || ((hover_w_now != 0 || (s_vw.scroll && focus_kept(s_p.rc))) && s_p.last_move && now - s_p.last_move >= 150)));
         /* Blocker 1 fix: when focus is NULL (hovering empty space), GT5's
@@ -1861,6 +1965,16 @@ extern "C" void gt5p_mouse_poll(void* game_hwnd, int in_race, int page_up)
             if (now < s_p.tap_settle) return;
             s_p.tap = 0;
             return;
+        }
+        if (scroll_v2() && !s_nat_busy.load(std::memory_order_relaxed)) {
+            const uint32_t wbtn = s_nat_wheel_dpad.exchange(0, std::memory_order_relaxed);
+            if (wbtn) {
+                p[O(0x328)] = 1; p[O(0x329)] = 1;
+                s_nat_free_until.store(0, std::memory_order_relaxed);
+                s_p.tap = wbtn; s_p.tap_release = now + 45; s_p.tap_settle = now + 85; s_p.tap_from = r;
+                set_inject(wbtn);
+                return;
+            }
         }
         /* A click beside an open list closes it, as a right click does. */
         const bool beside = l_down && s_op_up.load(std::memory_order_relaxed) && !s_op_over.load(std::memory_order_relaxed);
