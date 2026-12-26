@@ -51,7 +51,7 @@ int main()
     /* the driver's seat */
     const Seat seat{0.05, 0.10, 0.20, 0.1};
     ck(sit(in, seat, 0.0, out), "seat accepted");
-    ck(nr(out[12] - in[12], 0.05) && nr(out[13] - in[13], 0.10 * c + 0.20 * s) && nr(out[14] - in[14], 0.10 * -s - 0.20 * c), "seat moves right, up and forward");
+    ck(nr(out[12] - in[12], 0.05) && nr(out[13] - in[13], 0.10 * c - 0.20 * s) && nr(out[14] - in[14], 0.10 * -s - 0.20 * c), "seat moves right, up and forward");
     ck(nr(-out[9], sin(0.1 - p)) && !memcmp(out, in, 12), "positive tilt looks up, no roll");
     for (int d = -180; d <= 180; d += 15) {
         ck(sit(in, seat, d * kPi / 180.0, out), "seat with a turned head");
