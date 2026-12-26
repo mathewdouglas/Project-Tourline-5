@@ -1,6 +1,6 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
-**2026-12-26, v0.8.7 built from `8a85d39b`: release gate passed, Windows Defender found nothing. Not published; the VirusTotal scan has not run yet.** 179,577,845 bytes, SHA-256 `511754fdf6125fac6b94839ec09a5d93d9f2e5084fc7ef4011b68cda05302bac`, in `D:\pt5-release\0.8.7-8a85d39b`.
+**2026-12-26, v0.8.7 published. Built from `8a85d39b`; release gate passed; scan accepted.** 179,577,845 bytes, SHA-256 `511754fdf6125fac6b94839ec09a5d93d9f2e5084fc7ef4011b68cda05302bac`, in `D:\pt5-release\0.8.7-8a85d39b`.
 
 - **Gate** (three races a side, alternating with 0.8.6, capped at 60, ray tracing off): replay pictures identical over 60 and 600 frames.
 
@@ -11,7 +11,8 @@
   | 02.11 crowded Monza | 59.84 | 58.52 |
 
   The 02.11 difference is one slow race of 0.8.6 (55.99); the other two had 59.93 and 59.63.
-- **The scan** stopped before it sent anything: the key file named in `scratch/release.json` was gone. Files from the secret card do not last between releases. `release.py` could look for it before the first step.
+- **VirusTotal:** Webroot on the ZIP and both engines (1 of 65 to 68), as in 0.8.6. `APEX=Malicious` on `tourline5.exe` (1 of 69): 0.8.6 had nothing there, 0.8.1 to 0.8.3 the same label. DLLs 0. The user had said to publish if nothing was new against old scans. Defender: no threats.
+- **The first try of the scan** stopped before it sent anything: the key file named in `scratch/release.json` was gone. Files from the secret card do not last between releases. `release.py` could look for it before the first step.
 
 **2026-12-26, the joined 0.8.7 branch timed: about 4% more frames than 0.8.6 at a crowded Monza on 01.04; joining cost no speed that could be seen.** 1080p, no frame limit, no ray tracing, the builds in turn, each with a fresh PGO profile of its own code (`b92a`, `b90c`, the released 0.8.6). Race clock 1.00 in all.
 
