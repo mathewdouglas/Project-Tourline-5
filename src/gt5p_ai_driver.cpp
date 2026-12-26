@@ -65,6 +65,22 @@ Fn find(uint32_t a)
 
 enum { kRaceTable = 0xA74, kSeat = 0x204, kAiSeat = 1 };
 
+/* What the game tells a driver, whatever its kind, lies in the same bytes of both classes (their common reset function
+ * writes them all; the same in 01.04 and 02.11): +0x08 the game drives, +0x09 held, +0x0A locked: no orders taken until the
+ * lock is gone, +0x0B, +0x0C the controls count (1 from the start), +0x1C and +0x20 an order with a number.
+ * On the starting grid the game holds and locks the car's CURRENT driver, and at the start it lets go of whoever is current then.
+ * So who takes over takes these along. Before, the AI switched on in the grid was never held and drove off, and the player's
+ * driver stayed locked for the whole race. GT5P_AI_DRIVER_SAFE_START=0: as before. */
+void hand_over(uint32_t to, uint32_t from)
+{
+    static int on = -1;
+    if (on < 0) { const char* e = getenv("GT5P_AI_DRIVER_SAFE_START"); on = !(e && e[0] == '0'); }
+    if (!on || !to || !from || !gt5p_vm::readable(vm_base, from, 0x24) || !gt5p_vm::readable(vm_base, to, 0x24)) return;
+    memcpy(vm_base + to + 0x08, vm_base + from + 0x08, 5);
+    vm_base[to + 0x1C] = vm_base[from + 0x1C];
+    memcpy(vm_base + to + 0x20, vm_base + from + 0x20, 4);
+}
+
 /* r3 race, r4 the entry's driver parameter, r5 car, r6 seat; returns the driver. Called from
  * the creation function, whose own arguments are still in r22 to r24. */
 void person_hook(ppu_context* c)
@@ -100,11 +116,15 @@ void kind_hook(ppu_context* c)
         uint8_t* seat = vm_base + table + kSeat + (uint32_t)c->gpr[4];
         if (s_flip_ms) s_want.store((int)((GetTickCount64() / (unsigned)s_flip_ms) & 1));
         const int want = s_want.load(std::memory_order_relaxed);
+        const uint32_t person = s_person_obj.load(std::memory_order_relaxed), ai = s_ai_obj.load(std::memory_order_relaxed);
         if ((*seat == 0 && want) || (*seat == kAiSeat && !want)) {
+            hand_over(want ? ai : person, want ? person : ai);
             *seat = want ? kAiSeat : 0;
-            fprintf(stderr, "[ai-driver] car %d: %s\n", (int)c->gpr[4], want ? "the AI drives" : "the player drives");
+            const uint8_t* now = vm_base + (want ? ai : person);
+            fprintf(stderr, "[ai-driver] car %d: %s (held %u, locked %u, controls %u)\n", (int)c->gpr[4], want ? "the AI drives" : "the player drives",
+                    now[0x09], now[0x0A], now[0x0C]);
         }
-        if (want) gt5p_car_data_poll(s_person_obj.load(std::memory_order_relaxed));
+        if (want) gt5p_car_data_poll(person);
     }
     s_kind(c);
 }

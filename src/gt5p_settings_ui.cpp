@@ -84,6 +84,8 @@ void pad_set_trigger_rumble(int on);            /* cellPad.c */
 void pad_set_sdl_rumble(int on);                /* cellPad.c */
 void cellPad_set_rs_dpad(int mode);             /* cellPad.c (#90) */
 void cellPad_set_in_race(int in_race);          /* cellPad.c (#90) */
+void cellPad_set_race_menu(int shown);          /* cellPad.c */
+int  cellPad_keyboard_arrows(void);
 void gt5p_set_flip_interval(int interval);      /* gt5p_present.cpp */
 void gt5p_mouse_poll(void* game, int in_race, int page_up); /* gt5p_mouse.cpp */
 void gt5p_mouse_set_enabled(int on);            /* gt5p_mouse.cpp */
@@ -3064,6 +3066,7 @@ bool s_release_wait;     /* closed; the title's input waits for all buttons up *
  * 20000000-40000000 when unset. Gran Turismo 5's objects have the same
  * layout and sit near 0x4F000000 (measured with GT5P_MEMSNAP).
  * GT5P_SETTINGS_PAUSE=0: never press Start. */
+std::vector<uint32_t> s_race_boxes;     /* where the last scan found them */
 int race_menu_state()
 {
     static uint32_t vt = 1;
@@ -3077,6 +3080,7 @@ int race_menu_state()
         if (e && sscanf(e, "%llx-%llx", &l, &h) == 2 && l < h && h <= 0x100000000ull) { lo = l; hi = h; }
     }
     int hidden = 0, shown = 0;
+    s_race_boxes.clear();
     const uint32_t want = _byteswap_ulong(vt);
     gt5p_vm::scan_range_be32(vm_base, lo, hi, want, [&](uint32_t hit) {
         if ((uint64_t)hit + 12ull <= hi && gt5p_vm::readable(vm_base, hit, 12, false, 0x10000u, 0xF0000000u)) {
@@ -3086,12 +3090,35 @@ int race_menu_state()
             if (_byteswap_ulong(w1) == 3) {
                 const uint32_t st = _byteswap_ulong(w2);
                 shown += st == 7; hidden += st == 3;
+                if ((st == 7 || st == 3) && s_race_boxes.size() < 64) s_race_boxes.push_back(hit);
             }
         }
         return true;
     });
     if (s_dbg_screens > 0) fprintf(stderr, "[settings-ui] race menus: %d shown, %d hidden%c", shown, hidden, 10);
     return shown ? kRaceInMenu : hidden ? kRaceRunning : kRaceUnknown;
+}
+
+/* A menu of a race (pause bar, starting grid) is on the screen: a look at the boxes the last scan found. The heap is
+ * scanned again only while none of them is one any more, and then rarely. */
+int race_menu_shown()
+{
+    if (!s_in_race) { s_race_boxes.clear(); return 0; }
+    const char* e = getenv("GT5P_LISTBOX_VTABLE");
+    static const uint32_t want = _byteswap_ulong(e ? (uint32_t)strtoul(e, nullptr, 16) : 0u);
+    if (!want || !vm_base) return 0;
+    int known = 0, shown = 0;
+    for (uint32_t a : s_race_boxes) {
+        uint32_t w[3];
+        if (!gt5p_vm::readable(vm_base, a, 12)) continue;
+        memcpy(w, vm_base + a, 12);
+        if (w[0] != want || _byteswap_ulong(w[1]) != 3) continue;
+        known++; shown += _byteswap_ulong(w[2]) == 7;
+    }
+    static ULONGLONG next = 0;
+    const ULONGLONG now = GetTickCount64();
+    if (!known && now >= next) { next = now + 3000; return race_menu_state() == kRaceInMenu; }
+    return shown != 0;
 }
 
 ULONGLONG s_inject_until;      /* press Start for the title until then */
@@ -3628,6 +3655,7 @@ DWORD WINAPI ui_thread(LPVOID)
         gt5p_mouse_poll(s_game, s_in_race, s_open || s_quit);
         toggle_poll();
         cellPad_set_in_race(s_in_race);
+        cellPad_set_race_menu(cellPad_keyboard_arrows() ? race_menu_shown() : 0);
         gt5p_patches_set_in_race(s_in_race);
         game_speed_poll(GetForegroundWindow() == s_game, pad, down);
         hotkeys_poll(GetForegroundWindow() == s_game, pad, down);

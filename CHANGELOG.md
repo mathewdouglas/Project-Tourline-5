@@ -5,7 +5,9 @@ versions follow [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
-- **More frames and a steadier picture (`01.04` and `2.11`):** about 4% more frames than 0.8.6 in a full field at Monza on `01.04`, with shorter hitches; textures, sound, system calls, SPU work and drawing all cost the processor less. Rollback: the switches are in `docs/progress-gt5.md`, 2026-12-26.
+## [0.8.7] - 2026-12-26
+
+- **More frames and a steadier picture (`01.04` and `2.11`):** about 4% more frames than 0.8.6 in a full field at Monza on `01.04`, the next line included; textures, sound, system calls, SPU work and drawing all cost the processor less. Rollback: the switches are in `docs/progress-gt5.md`, 2026-12-26.
 - **Faster races with many cars (`01.04` and `2.11`):** the program that hands out the work for the PS3's extra processors is native code now. In a full field at Monza that is about 2.5% more FPS on `01.04` and 4.6% on `2.11`, with 6 to 7% less processor time a frame. Rollback: `GT5P_NATIVE_WWSJOB=0`.
 - **Ray tracing: reflections with real textures (`01.04` and `2.11`):** cars, walls and signs in a reflection show their own pictures instead of one flat colour. Rollback: `RSX_RT_HIT_TEX=0`.
 - **Ray tracing: less noise and more depth (`01.04` and `2.11`):** soft shading and bounced light are cleaner on roads and curved surfaces, and reach 24 m outdoors instead of 5 to 9 m. Rollback: `RSX_RT_DENOISE=0`, `RSX_RT_REACH=0`.
@@ -18,6 +20,7 @@ versions follow [SemVer](https://semver.org/).
 - **Mods install again when the game's files are read from the disc (`01.04` and `2.11`):** the launcher refused a mod if every file it replaces is one that is not copied to the PC. It now compares those files too, by size and checksum.
 - **Automatic detail is off by default (`01.04` and `2.11`).** The game keeps the detail you set. An installation that already has it saved as on keeps it on; switch it in `F1` > Detail, or with `GT5P_AUTO_DETAIL`.
 - **Automatic detail on 50 Hz monitors with V-Sync (`01.04` and `2.11`):** it took the 50 FPS the monitor allows for a slow PC, lowered the detail and gave it back, over and over. Rollback: `GT5P_AUTO_DETAIL_MONITOR=0`.
+- **Xbox button pictures in the right colours (`01.04` and `2.11`):** red and blue were swapped, so B was blue and X red in the help bars and pause screens.
 - **Smaller repairs:** the garage repair writes the whole save before it replaces any part of it; wheel effects of a DualSense come back in the next race after they were switched off for bad data; the clock is right in the hours around a change to or from summer time.
 - **A paused picture stands still with DLSS and FSR (`01.04` and `2.11`):** the game shifts still pictures by half a pixel on every second frame to smooth edges, and with an upscaler that showed as a slight shake. Rollback: `RSX_STILL_STEADY=0`.
 

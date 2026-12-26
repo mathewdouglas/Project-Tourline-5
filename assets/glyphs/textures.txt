@@ -39,10 +39,10 @@ A0FB2A82627E4998 52x36 ring=4 outline:start@275,437,51,35/278,440,44,28
 
 # ---- Gran Turismo 5 (BCUS98114-v104) ----------------------------------------
 # The face-button icons of the menus' help bars and pause screens, 36x36
-# A8R8G8B8 (linear, bytes R,G,B,A: order=rgba), and R1, 68x52 DXT5 (RSX_TEX_REPL_DUMP during an Arcade
+# A8R8G8B8 (linear, bytes B,G,R,A: order=bgra), and R1, 68x52 DXT5 (RSX_TEX_REPL_DUMP during an Arcade
 # race visit, 2026-11-11).
-27B7FD722BA78BF1 36x36 inset=2 order=rgba triangle@0,0,36,36
-3AFCD589A900E087 36x36 inset=2 order=rgba circle@0,0,36,36
-8C8F5CEF28A171D7 36x36 inset=2 order=rgba cross@0,0,36,36
-C4B5B533D8DF79A5 36x36 inset=2 order=rgba square@0,0,36,36
+27B7FD722BA78BF1 36x36 inset=2 order=bgra triangle@0,0,36,36
+3AFCD589A900E087 36x36 inset=2 order=bgra circle@0,0,36,36
+8C8F5CEF28A171D7 36x36 inset=2 order=bgra cross@0,0,36,36
+C4B5B533D8DF79A5 36x36 inset=2 order=bgra square@0,0,36,36
 D7DC3540C43ABFB8 68x52 inset=4 r1@0,0,68,52
