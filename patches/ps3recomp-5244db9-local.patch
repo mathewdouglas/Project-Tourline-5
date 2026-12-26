@@ -90960,32 +90960,104 @@ index e73a1512..71486d86 100644
 +}
 +
 diff --git a/runtime/ppu/ppu_memory.h b/runtime/ppu/ppu_memory.h
-index b3bc534d..d78b9b39 100644
+index b3bc534d..791a4168 100644
 --- a/runtime/ppu/ppu_memory.h
 +++ b/runtime/ppu/ppu_memory.h
-@@ -134,6 +134,8 @@ void        ppu_resv_break_store(uint64_t ea);
+@@ -134,20 +134,50 @@ void        ppu_resv_break_store(uint64_t ea);
  int         spu_coh_is_reserved(uint32_t addr);
  void        spu_lockline_lock(void);
  void        spu_lockline_unlock(void);
 +void        spu_lockline_lock_ea(uint32_t ea);
 +void        spu_lockline_unlock_ea(uint32_t ea);
  void        spu_coh_notify_write(uint32_t addr);
++
++/* Fast inline bitmap pointers populated by spu_coherency.c on first use
++ * (PS3_PPU_COH_INLINE=0 keeps them NULL so every HLE write calls spu_coh_is_reserved).
++ * Standalone tests that mock spu_coh_is_reserved without linking spu_coherency.c
++ * keep these NULL and route every check to their mock. */
++#ifdef _MSC_VER
++#define PPU_MEM_WEAK __declspec(selectany)
++#else
++#define PPU_MEM_WEAK __attribute__((weak))
++#endif
++PPU_MEM_WEAK const unsigned char* g_ppu_coh_bitmap_ptr = 0;
++PPU_MEM_WEAK const int*           g_ppu_coh_armed_ptr  = 0;
++PPU_MEM_WEAK void (*g_ppu_coh_lock_ea_fn)(uint32_t)    = 0;
++PPU_MEM_WEAK void (*g_ppu_coh_unlock_ea_fn)(uint32_t)  = 0;
  #ifdef __cplusplus
  }
-@@ -142,10 +144,10 @@ void        spu_coh_notify_write(uint32_t addr);
+ #endif
+ 
++static inline int ppu_coh_line_reserved(uint32_t addr)
++{
++    const int* armed = g_ppu_coh_armed_ptr;
++    if (__builtin_expect(armed != 0, 1)) {
++        if (__builtin_expect(!*armed, 0)) return 0;
++        const uint32_t line = addr >> 7;
++        return (g_ppu_coh_bitmap_ptr[line >> 3] >> (line & 7u)) & 1;
++    }
++    return spu_coh_is_reserved(addr);
++}
++
  #define VM_WRITE_COH(addr, src, n)                                            \
      do {                                                                      \
-         if (spu_coh_is_reserved((uint32_t)(addr))) {                          \
+-        if (spu_coh_is_reserved((uint32_t)(addr))) {                          \
 -            spu_lockline_lock();                                              \
-+            spu_lockline_lock_ea((uint32_t)(addr));                           \
-             memcpy(vm_ptr8((uint32_t)(addr)), (src), (n));                    \
-             spu_coh_notify_write((uint32_t)(addr));                           \
+-            memcpy(vm_ptr8((uint32_t)(addr)), (src), (n));                    \
+-            spu_coh_notify_write((uint32_t)(addr));                           \
 -            spu_lockline_unlock();                                            \
-+            spu_lockline_unlock_ea((uint32_t)(addr));                         \
++        const uint32_t _coh_a = (uint32_t)(addr);                             \
++        if (__builtin_expect(ppu_coh_line_reserved(_coh_a), 0)) {             \
++            if (g_ppu_coh_lock_ea_fn) g_ppu_coh_lock_ea_fn(_coh_a);           \
++            else                      spu_lockline_lock();                    \
++            memcpy(vm_ptr8(_coh_a), (src), (n));                              \
++            spu_coh_notify_write(_coh_a);                                     \
++            if (g_ppu_coh_unlock_ea_fn) g_ppu_coh_unlock_ea_fn(_coh_a);       \
++            else                        spu_lockline_unlock();                \
          } else {                                                              \
-             memcpy(vm_ptr8((uint32_t)(addr)), (src), (n));                    \
+-            memcpy(vm_ptr8((uint32_t)(addr)), (src), (n));                    \
++            memcpy(vm_ptr8(_coh_a), (src), (n));                              \
          }                                                                     \
-@@ -320,12 +322,12 @@ static inline int ppu_stwcx(ppu_context* ctx, uint32_t addr, uint32_t val)
+     } while (0)
+ 
+@@ -235,6 +265,27 @@ static inline int vm_block_reserved(uint32_t guest_dst, size_t len)
+     if (len == 0) return 0;
+     uint32_t first = guest_dst & ~127u;
+     uint32_t last  = (uint32_t)(guest_dst + (len - 1)) & ~127u;
++    const int* armed = g_ppu_coh_armed_ptr;
++    if (__builtin_expect(armed != 0, 1)) {
++        if (!*armed) return 0;
++        const unsigned char* bm = g_ppu_coh_bitmap_ptr;
++        uint32_t l0 = first >> 7, l1 = last >> 7;
++        if (l0 == l1) return (bm[l0 >> 3] >> (l0 & 7u)) & 1;
++        uint32_t b0 = l0 >> 3, b1 = l1 >> 3;
++        uint8_t m0 = (uint8_t)(0xFFu << (l0 & 7u));
++        uint8_t m1 = (uint8_t)(0xFFu >> (7u - (l1 & 7u)));
++        if (b0 == b1) return (bm[b0] & m0 & m1) != 0;
++        if (bm[b0] & m0) return 1;
++        if (bm[b1] & m1) return 1;
++        uint32_t b = b0 + 1u;
++        while (b + 8u <= b1) {
++            uint64_t w; memcpy(&w, bm + b, 8);
++            if (w) return 1;
++            b += 8u;
++        }
++        for (; b < b1; b++) if (bm[b]) return 1;
++        return 0;
++    }
+     for (uint32_t line = first; ; line += 128u) {
+         if (spu_coh_is_reserved(line)) return 1;
+         if (line == last) break;
+@@ -247,7 +298,7 @@ static inline void vm_block_notify(uint32_t guest_dst, size_t len)
+     uint32_t first = guest_dst & ~127u;
+     uint32_t last  = (uint32_t)(guest_dst + (len - 1)) & ~127u;
+     for (uint32_t line = first; ; line += 128u) {
+-        if (spu_coh_is_reserved(line)) spu_coh_notify_write(line);
++        if (ppu_coh_line_reserved(line)) spu_coh_notify_write(line);
+         if (line == last) break;
+     }
+ }
+@@ -320,12 +371,12 @@ static inline int ppu_stwcx(ppu_context* ctx, uint32_t addr, uint32_t val)
       * reverse), and the reserving SPU gets its lost-reservation event. */
      int ok;
      if (spu_coh_is_reserved(addr)) {
@@ -91000,7 +91072,7 @@ index b3bc534d..d78b9b39 100644
      } else {
          ok = atomic_compare_exchange_strong_explicit(
              atom, &expected, desired,
-@@ -369,12 +371,12 @@ static inline int ppu_stdcx(ppu_context* ctx, uint32_t addr, uint64_t val)
+@@ -369,12 +420,12 @@ static inline int ppu_stdcx(ppu_context* ctx, uint32_t addr, uint64_t val)
  
      int ok;
      if (spu_coh_is_reserved(addr)) {
@@ -99597,7 +99669,7 @@ index 00000000..fd84a7e0
 +#endif
 +#endif
 diff --git a/runtime/spu/spu_coherency.c b/runtime/spu/spu_coherency.c
-index 7ac619f3..6bd7ba96 100644
+index 7ac619f3..0f186d44 100644
 --- a/runtime/spu/spu_coherency.c
 +++ b/runtime/spu/spu_coherency.c
 @@ -15,6 +15,10 @@
@@ -99634,7 +99706,7 @@ index 7ac619f3..6bd7ba96 100644
 +} SpuLockStripe;
 +static SpuLockStripe s_stripes[SPU_LOCK_STRIPES];
 +static int spu_coh_stripe_on(void)
- {
++{
 +    static int on = -1;
 +    if (on < 0) { const char* e = getenv("SPU_COH_STRIPE"); on = !(e && e[0] == '0'); }
 +    return on;
@@ -99671,7 +99743,7 @@ index 7ac619f3..6bd7ba96 100644
 +    return ticks;
 +}
 +static inline void lock_stripe(SpuLockStripe* s)
-+{
+ {
 +    if (__builtin_expect(_InterlockedExchange(&s->lock, 1) == 0, 1))
 +        return;
      unsigned spins = 0;
@@ -100056,7 +100128,7 @@ index 7ac619f3..6bd7ba96 100644
      spu_lockline_unlock();
  }
  
-@@ -146,20 +488,144 @@ void spu_coh_forget_range(uintptr_t lo, uintptr_t hi)
+@@ -146,20 +488,169 @@ void spu_coh_forget_range(uintptr_t lo, uintptr_t hi)
          uintptr_t c = (uintptr_t)s_coh_ctxs[i];
          if (c >= lo && c < hi) {
              static int _n = 0;
@@ -100066,11 +100138,11 @@ index 7ac619f3..6bd7ba96 100644
                          (void*)c, s_coh_ctxs[i]->image_id);
 -            s_coh_ctxs[i] = NULL;
 +            s_coh_ctxs[i] = NULL; s_coh_line[i] = 0;
-+        }
-+    }
-+    spu_lockline_unlock();
-+}
-+
+         }
+     }
+     spu_lockline_unlock();
+ }
+ 
 +/* SPU_ROWLOG=<hex line ea>[,...] (up to 4): the last 64 writes to each
 + * listed 128-byte line -- PPU stores, PUTLLC commits and DMA PUTs all end
 + * here, under the lock-line lock -- with the writing host thread and the line
@@ -100188,16 +100260,41 @@ index 7ac619f3..6bd7ba96 100644
 +            }
 +            fprintf(out, "%c", 10);
 +            prev = r->b;
-         }
-     }
-     spu_lockline_unlock();
++        }
++    }
++    spu_lockline_unlock();
 +    fflush(out);
 +    if (out != stderr) fclose(out);
- }
- 
++}
++
++#ifdef _MSC_VER
++#define SPU_COH_PPU_WEAK __declspec(selectany)
++#else
++#define SPU_COH_PPU_WEAK __attribute__((weak))
++#endif
++SPU_COH_PPU_WEAK const unsigned char* g_ppu_coh_bitmap_ptr = 0;
++SPU_COH_PPU_WEAK const int*           g_ppu_coh_armed_ptr  = 0;
++SPU_COH_PPU_WEAK void (*g_ppu_coh_lock_ea_fn)(uint32_t)    = 0;
++SPU_COH_PPU_WEAK void (*g_ppu_coh_unlock_ea_fn)(uint32_t)  = 0;
++
++static void spu_coh_publish_ppu_inline(void)
++{
++    static int s_pub = 0;
++    if (__builtin_expect(s_pub, 1)) return;
++    s_pub = 1;
++    const char* e = getenv("PS3_PPU_COH_INLINE");
++    if (!(e && e[0] == '0')) {
++        g_ppu_coh_lock_ea_fn   = spu_lockline_lock_ea;
++        g_ppu_coh_unlock_ea_fn = spu_lockline_unlock_ea;
++        g_ppu_coh_bitmap_ptr   = g_spu_coh_bitmap;
++        __atomic_store_n(&g_ppu_coh_armed_ptr, &g_spu_coh_armed, __ATOMIC_RELEASE);
++    }
++}
++
  int spu_coh_is_reserved(uint32_t addr)
  {
 -    if (!s_coh_armed) return 0;
++    spu_coh_publish_ppu_inline();
 +    if (!g_spu_coh_armed) return 0;
      uint32_t line = addr >> SPU_COH_LINE_SHIFT;
 -    return (s_coh_bitmap[line >> 3] >> (line & 7)) & 1u;
@@ -100205,7 +100302,7 @@ index 7ac619f3..6bd7ba96 100644
  }
  
  /* A DMA PUT is issued BY an SPU, and hardware does not take that SPU's own
-@@ -172,48 +638,122 @@ int spu_coh_is_reserved(uint32_t addr)
+@@ -172,48 +663,122 @@ int spu_coh_is_reserved(uint32_t addr)
   *
   * The PUTLLC path already guards this case by dropping its own reservation
   * before notifying; this gives the DMA path the same ability. */
@@ -100244,9 +100341,9 @@ index 7ac619f3..6bd7ba96 100644
 +            s_wl_fn[n - 1] = 0;
 +            s_wl_n = n - 1;
 +            return;
-         }
-     }
- }
++        }
++    }
++}
 +static inline void wl_note(uint32_t line)
 +{
 +    for (int i = 0; i < s_wl_n; i++) if (s_wl_line[i] == line && s_wl_fn[i]) s_wl_fn[i](line);
@@ -100286,11 +100383,11 @@ index 7ac619f3..6bd7ba96 100644
 +                    fprintf(stderr, "[resv-lost] %llu: line 0x%08X taken from img=%d ctx=%p\n",
 +                            n, line, c->image_id, (void*)c);
 +            }
-+        }
+         }
 +        g_spu_lr_raise++;
 +        spu_ch_wake(c);
-+    }
-+}
+     }
+ }
  
 -void spu_coh_notify_write(uint32_t ea)
 +static inline void spu_coh_notify_core(uint32_t line, const void* self)
@@ -105065,7 +105162,7 @@ index 00000000..55c10331
 +#endif
 +}
 diff --git a/runtime/spu/spu_helpers.h b/runtime/spu/spu_helpers.h
-index 0fca7f55..73be784b 100644
+index 0fca7f55..a2b0a2e1 100644
 --- a/runtime/spu/spu_helpers.h
 +++ b/runtime/spu/spu_helpers.h
 @@ -1,191 +1,388 @@
@@ -105692,7 +105789,7 @@ index 0fca7f55..73be784b 100644
  #else
  static inline u128 spu_shufb(u128 a, u128 b, u128 c) {
      /* shufb is defined on SPU byte positions. Our u128 is host-native LE, so SPU
-@@ -248,387 +446,890 @@ static inline u128 spu_shufb(u128 a, u128 b, u128 c) {
+@@ -248,387 +446,964 @@ static inline u128 spu_shufb(u128 a, u128 b, u128 c) {
  }
  #define spu_shufb_ref spu_shufb
  #endif
@@ -106396,8 +106493,13 @@ index 0fca7f55..73be784b 100644
 +
 +/* ---- remaining SPU ISA ops (RPCS3 SPUInterpreter: EQV/ABSDB/AVGB/MPYHHA/
 + * MPYHHAU/DFCGT/DFCMGT/XORBI/DFTSV). Completes the lifter's opcode coverage. ---- */
++#if defined(__SSE4_1__) && !defined(SPU_INT_SCALAR)
++static inline u128 spu_eqv(u128 a, u128 b)       { return spu__xs(_mm_xor_si128(_mm_xor_si128(spu__xl(a), spu__xl(b)), _mm_set1_epi32(-1))); }
++static inline u128 spu_xorbi(u128 a, int32_t imm){ return spu__xs(_mm_xor_si128(spu__xl(a), _mm_set1_epi8((char)imm))); }
++#else
 +static inline u128 spu_eqv(u128 a, u128 b)   { u128 r; for(int i=0;i<4;i++) r._u32[i]=~(a._u32[i]^b._u32[i]); return r; }
 +static inline u128 spu_xorbi(u128 a, int32_t imm){ u128 r; for(int i=0;i<16;i++) r._u8[i]=(uint8_t)(a._u8[i]^(uint8_t)imm); return r; }
++#endif
 +static inline u128 spu_absdb(u128 a, u128 b) {
 +#if (defined(__SSE2__) || defined(_M_X64)) && !defined(SPU_INT_SCALAR)
 +    __m128i A, B; memcpy(&A, &a, 16); memcpy(&B, &b, 16);
@@ -106503,6 +106605,17 @@ index 0fca7f55..73be784b 100644
 +#endif
 +
 +/* ---- Phase 2: rotmahi ---- */
++#if defined(__SSE4_1__) && !defined(SPU_INT_SCALAR)
++static inline u128 spu_rotmahi(u128 a, int i7) { int sh=(0-i7)&0x1F; return spu__xs(_mm_sra_epi16(spu__xl(a), _mm_cvtsi32_si128(sh > 15 ? 15 : sh))); }
++
++/* ---- Phase 2: byte/half immediate compares ---- */
++static inline u128 spu_ceqbi(u128 a, int32_t imm)  { return spu__xs(_mm_cmpeq_epi8(spu__xl(a), _mm_set1_epi8((char)imm))); }
++static inline u128 spu_ceqhi(u128 a, int32_t imm)  { return spu__xs(_mm_cmpeq_epi16(spu__xl(a), _mm_set1_epi16((short)imm))); }
++static inline u128 spu_clgtbi(u128 a, int32_t imm) { const __m128i s = _mm_set1_epi8((char)0x80); return spu__xs(_mm_cmpgt_epi8(_mm_xor_si128(spu__xl(a), s), _mm_set1_epi8((char)((uint8_t)imm ^ 0x80u)))); }
++static inline u128 spu_clgthi(u128 a, int32_t imm) { const __m128i s = _mm_set1_epi16((short)0x8000); return spu__xs(_mm_cmpgt_epi16(_mm_xor_si128(spu__xl(a), s), _mm_set1_epi16((short)((uint16_t)imm ^ 0x8000u)))); }
++static inline u128 spu_cgthi(u128 a, int32_t imm)  { return spu__xs(_mm_cmpgt_epi16(spu__xl(a), _mm_set1_epi16((short)imm))); }
++static inline u128 spu_cgtbi(u128 a, int32_t imm)  { return spu__xs(_mm_cmpgt_epi8(spu__xl(a), _mm_set1_epi8((char)imm))); }
++#else
 +static inline u128 spu_rotmahi(u128 a, int i7) { u128 r; int sh=(0-i7)&0x1F; for(int i=0;i<8;i++) r._s16[i]=(sh>15)?(a._s16[i]>>15):(a._s16[i]>>sh); return r; }
 +
 +/* ---- Phase 2: byte/half immediate compares ---- */
@@ -106512,6 +106625,7 @@ index 0fca7f55..73be784b 100644
 +static inline u128 spu_clgthi(u128 a, int32_t imm) { u128 r; uint16_t v=(uint16_t)imm; for(int i=0;i<8;i++) r._u16[i]=(a._u16[i]>v)?0xFFFFu:0; return r; }
 +static inline u128 spu_cgthi(u128 a, int32_t imm)  { u128 r; int16_t v=(int16_t)imm; for(int i=0;i<8;i++) r._u16[i]=(a._s16[i]>v)?0xFFFFu:0; return r; }
 +static inline u128 spu_cgtbi(u128 a, int32_t imm)  { u128 r; int8_t v=(int8_t)imm; for(int i=0;i<16;i++) r._u8[i]=(a._s8[i]>v)?0xFFu:0; return r; }
++#endif
 +
 +/* ---- Phase 2: misc one-offs ---- */
 +static inline u128 spu_fscrrd(u128 a) { (void)a; return spu_zero(); }
@@ -106556,11 +106670,26 @@ index 0fca7f55..73be784b 100644
 +    u128 r = spu_zero(); r._u32[0]=v; return r;
 +#endif
 +}
-+static inline u128 spu_cg(u128 a, u128 b)   { u128 r; for(int i=0;i<4;i++) r._u32[i]=(uint32_t)(((uint64_t)a._u32[i]+(uint64_t)b._u32[i])>>32); return r; }
++static inline u128 spu_cg(u128 a, u128 b) {
++#if defined(__SSE4_1__) && !defined(SPU_INT_SCALAR)
++    const __m128i A = spu__xl(a), S = _mm_add_epi32(A, spu__xl(b));
++    const __m128i sgn = _mm_set1_epi32((int)0x80000000u);
++    return spu__xs(_mm_srli_epi32(_mm_cmpgt_epi32(_mm_xor_si128(A, sgn), _mm_xor_si128(S, sgn)), 31));
++#else
++    u128 r; for(int i=0;i<4;i++) r._u32[i]=(uint32_t)(((uint64_t)a._u32[i]+(uint64_t)b._u32[i])>>32); return r;
++#endif
++}
 +/* sumb: sum the 4 bytes of each word. Per CBEA, RT halfword 2i (the HIGH half of
 + * word i) = sum of RB's 4 bytes of word i; halfword 2i+1 (LOW half) = sum of RA's
 + * 4 bytes of word i. Computed on word VALUES so byte order is irrelevant. */
 +static inline u128 spu_sumb(u128 a, u128 b) {
++#if defined(__SSE4_1__) && !defined(SPU_INT_SCALAR)
++    const __m128i ones = _mm_set1_epi8(1);
++    const __m128i pa = _mm_maddubs_epi16(spu__xl(a), ones);
++    const __m128i pb = _mm_maddubs_epi16(spu__xl(b), ones);
++    const __m128i h  = _mm_hadd_epi16(pa, pb);
++    return spu__xs(_mm_unpacklo_epi16(h, _mm_srli_si128(h, 8)));
++#else
 +    u128 r;
 +    for(int i=0;i<4;i++) {
 +        uint32_t wa=a._u32[i], wb=b._u32[i];
@@ -106569,10 +106698,19 @@ index 0fca7f55..73be784b 100644
 +        r._u32[i]=(sb<<16)|sa;
 +    }
 +    return r;
++#endif
 +}
 +/* Borrow generate: carry-out of (b + ~a + 1) == (b >= a unsigned ? 1 : 0).
 + * The subtract-side sibling of cg; pairs with sf/sfx for extended subtraction. */
-+static inline u128 spu_bg(u128 a, u128 b)   { u128 r; for(int i=0;i<4;i++) r._u32[i]=(uint32_t)(((uint64_t)b._u32[i]+(uint64_t)(~a._u32[i])+1u)>>32); return r; }
++static inline u128 spu_bg(u128 a, u128 b) {
++#if defined(__SSE4_1__) && !defined(SPU_INT_SCALAR)
++    const __m128i sgn = _mm_set1_epi32((int)0x80000000u);
++    const __m128i gt  = _mm_cmpgt_epi32(_mm_xor_si128(spu__xl(a), sgn), _mm_xor_si128(spu__xl(b), sgn));
++    return spu__xs(_mm_add_epi32(gt, _mm_set1_epi32(1)));
++#else
++    u128 r; for(int i=0;i<4;i++) r._u32[i]=(uint32_t)(((uint64_t)b._u32[i]+(uint64_t)(~a._u32[i])+1u)>>32); return r;
++#endif
++}
 +static inline u128 spu_addx(u128 a, u128 b, u128 t) { u128 r; for(int i=0;i<4;i++) r._u32[i]=a._u32[i]+b._u32[i]+(t._u32[i]&1); return r; }
 +/* LE host: high half of word i = _s16[2i+1], low half = _s16[2i]. */
 +static inline u128 spu_mpyh(u128 a, u128 b) {
@@ -106612,8 +106750,13 @@ index 0fca7f55..73be784b 100644
 +    u128 r; for(int i=0;i<4;i++) r._u32[i]=(uint32_t)a._u16[2*i]*(uint32_t)(uint16_t)imm; return r;
 +#endif
 +}
++#if SPU__FV
++static inline u128 spu_fcmeq(u128 a, u128 b){ const __m128 m = _mm_castsi128_ps(_mm_set1_epi32(0x7FFFFFFF)); return spu__u(_mm_cmpeq_ps(_mm_and_ps(spu__ps(a), m), _mm_and_ps(spu__ps(b), m))); }
++static inline u128 spu_fcmgt(u128 a, u128 b){ const __m128 m = _mm_castsi128_ps(_mm_set1_epi32(0x7FFFFFFF)); return spu__u(_mm_cmpgt_ps(_mm_and_ps(spu__ps(a), m), _mm_and_ps(spu__ps(b), m))); }
++#else
 +static inline u128 spu_fcmeq(u128 a, u128 b){ u128 r; for(int i=0;i<4;i++){ float fa=fabsf(a._f32[i]),fb=fabsf(b._f32[i]); r._u32[i]=(fa==fb)?0xFFFFFFFFu:0; } return r; }
 +static inline u128 spu_fcmgt(u128 a, u128 b){ u128 r; for(int i=0;i<4;i++){ float fa=fabsf(a._f32[i]),fb=fabsf(b._f32[i]); r._u32[i]=(fa>fb)?0xFFFFFFFFu:0; } return r; }
++#endif
 +static const uint32_t spu_frest_fraction_lut[32] = {
 +    0x7FFBE0, 0x7F87A6, 0x70EF72, 0x708B40, 0x638B12, 0x633AEA, 0x5792C4, 0x574AA0,
 +    0x4CCA7E, 0x4C9262, 0x430A44, 0x42D62A, 0x3A2E12, 0x39FDFA, 0x3215E4, 0x31F1D2,
@@ -106704,8 +106847,13 @@ index 0fca7f55..73be784b 100644
 +/* ---- Phase 3: sign extension ----
 + * LE host: low sub-lane = _u8[2i] / _s16[2i] / _s32[2i] (the byte/half/word
 + * at the *lower* storage address). Same caveat as the mpy family. */
++#if defined(__SSE4_1__) && !defined(SPU_INT_SCALAR)
++static inline u128 spu_xsbh(u128 a) { return spu__xs(_mm_srai_epi16(_mm_slli_epi16(spu__xl(a), 8), 8)); }
++static inline u128 spu_xshw(u128 a) { return spu__xs(_mm_srai_epi32(_mm_slli_epi32(spu__xl(a), 16), 16)); }
++#else
 +static inline u128 spu_xsbh(u128 a) { u128 r; for(int i=0;i<8;i++) r._s16[i] = (int8_t)a._u8[2*i]; return r; }
 +static inline u128 spu_xshw(u128 a) { u128 r; for(int i=0;i<4;i++) r._s32[i] = (int16_t)a._s16[2*i]; return r; }
++#endif
 +/* xswd: rt.doubleword[d] = sign_extend_64(ra.word[2d+1]) -- the ODD word of
 + * each doubleword, because that is the low half in big-endian order.
 + *
@@ -106731,9 +106879,16 @@ index 0fca7f55..73be784b 100644
 +
 +/* ---- Phase 3: OR across ---- */
 +static inline u128 spu_orx(u128 a) {
++#if defined(__SSE4_1__) && !defined(SPU_INT_SCALAR)
++    __m128i v = spu__xl(a);
++    v = _mm_or_si128(v, _mm_srli_si128(v, 8));
++    v = _mm_or_si128(v, _mm_srli_si128(v, 4));
++    return spu__xs(_mm_cvtsi32_si128(_mm_cvtsi128_si32(v)));
++#else
 +    u128 r = spu_zero();
 +    r._u32[0] = a._u32[0] | a._u32[1] | a._u32[2] | a._u32[3];
 +    return r;
++#endif
 +}
 +
 +/* ---- Phase 3: form-select mask from bits ---- */
@@ -106894,7 +107049,11 @@ index 0fca7f55..73be784b 100644
 +}
 +static inline u128 spu_rothm(u128 a, u128 b)  { u128 r; for(int i=0;i<8;i++){ uint32_t sh=(0-b._u16[i])&0x1F; r._u16[i]=(sh>15)?0:(uint16_t)(a._u16[i]>>sh); } return r; }
 +static inline u128 spu_rothma(u128 a, u128 b) { u128 r; for(int i=0;i<8;i++){ uint32_t sh=(0-b._u16[i])&0x1F; r._s16[i]=(sh>15)?(a._s16[i]>>15):(a._s16[i]>>sh); } return r; }
++#if defined(__SSE4_1__) && !defined(SPU_INT_SCALAR)
++static inline u128 spu_rothmi(u128 a, int i7) { return spu__xs(_mm_srl_epi16(spu__xl(a), _mm_cvtsi32_si128((0 - i7) & 0x1F))); }
++#else
 +static inline u128 spu_rothmi(u128 a, int i7) { u128 r; int sh=(0-i7)&0x1F; for(int i=0;i<8;i++) r._u16[i]=(sh>15)?0:(uint16_t)(a._u16[i]>>sh); return r; }
++#endif
 +static inline u128 spu_rotqmbi(u128 a, u128 b)   { int sh=(0-(int)b._u32[0])&7; if(!sh) return a;
 +#if (defined(__SSE2__) || defined(_M_X64)) && !defined(SPU_QBI_SCALAR)
 +    __m128i x; memcpy(&x, &a, 16);
@@ -106933,11 +107092,19 @@ index 0fca7f55..73be784b 100644
 +#endif
 +
 +/* ---- Phase 3: halfword/byte immediate logic ---- */
++#if defined(__SSE4_1__) && !defined(SPU_INT_SCALAR)
++static inline u128 spu_andhi(u128 a, int32_t imm) { return spu__xs(_mm_and_si128(spu__xl(a), _mm_set1_epi16((short)imm))); }
++static inline u128 spu_andbi(u128 a, int32_t imm) { return spu__xs(_mm_and_si128(spu__xl(a), _mm_set1_epi8((char)imm))); }
++static inline u128 spu_orhi(u128 a, int32_t imm)  { return spu__xs(_mm_or_si128(spu__xl(a), _mm_set1_epi16((short)imm))); }
++static inline u128 spu_orbi(u128 a, int32_t imm)  { return spu__xs(_mm_or_si128(spu__xl(a), _mm_set1_epi8((char)imm))); }
++static inline u128 spu_xorhi(u128 a, int32_t imm) { return spu__xs(_mm_xor_si128(spu__xl(a), _mm_set1_epi16((short)imm))); }
++#else
 +static inline u128 spu_andhi(u128 a, int32_t imm) { u128 r; uint16_t v=(uint16_t)imm; for(int i=0;i<8;i++) r._u16[i]=a._u16[i]&v; return r; }
 +static inline u128 spu_andbi(u128 a, int32_t imm) { u128 r; uint8_t  v=(uint8_t)imm;  for(int i=0;i<16;i++) r._u8[i]=a._u8[i]&v;   return r; }
 +static inline u128 spu_orhi(u128 a, int32_t imm)  { u128 r; uint16_t v=(uint16_t)imm; for(int i=0;i<8;i++) r._u16[i]=a._u16[i]|v; return r; }
 +static inline u128 spu_orbi(u128 a, int32_t imm)  { u128 r; uint8_t  v=(uint8_t)imm;  for(int i=0;i<16;i++) r._u8[i]=a._u8[i]|v;   return r; }
 +static inline u128 spu_xorhi(u128 a, int32_t imm) { u128 r; uint16_t v=(uint16_t)imm; for(int i=0;i<8;i++) r._u16[i]=a._u16[i]^v; return r; }
++#endif
 +
 +/* ---- Phase 3: borrow-generate extended ---- */
 +static inline u128 spu_bgx(u128 a, u128 b, u128 t) {
@@ -106957,7 +107124,11 @@ index 0fca7f55..73be784b 100644
 +static inline u128 spu_ila(uint32_t i18) { return spu_splat_u32(i18 & 0x3FFFF); }
 +static inline u128 spu_ilh(uint16_t imm) { return spu_splat_u16(imm); }
 +static inline u128 spu_ilhu(uint16_t imm){ return spu_splat_u32((uint32_t)imm << 16); }
++#if defined(__SSE4_1__) && !defined(SPU_INT_SCALAR)
++static inline u128 spu_iohl(u128 a, uint16_t imm){ return spu__xs(_mm_or_si128(spu__xl(a), _mm_set1_epi32((int)(uint32_t)imm))); }
++#else
 +static inline u128 spu_iohl(u128 a, uint16_t imm){ u128 r; for(int i=0;i<4;i++) r._u32[i]=a._u32[i]|(uint32_t)imm; return r; }
++#endif
 +
 +#ifdef __cplusplus
 +}
