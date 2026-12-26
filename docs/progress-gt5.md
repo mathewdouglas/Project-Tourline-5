@@ -1,5 +1,20 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-26, the joined 0.8.7 branch timed: about 4% more frames than 0.8.6 at a crowded Monza on 01.04; joining cost no speed that could be seen.** 1080p, no frame limit, no ray tracing, the builds in turn, each with a fresh PGO profile of its own code (`b92a`, `b90c`, the released 0.8.6). Race clock 1.00 in all.
+
+- `nn5`, five rounds of three builds. Round 2 is left out: another checkout compiled during it (20:49:58 to 20:50:25). Means of the other four:
+
+  | Build | FPS | Slowest 1% (ms) |
+  | --- | --- | --- |
+  | Joined branch (with the job manager) | 86.7 | 23.0 |
+  | The performance branch only (`b90c`) | 85.5 | 23.5 |
+  | 0.8.6 | 83.6 | 24.1 |
+
+  With round 2 it is 87.6, 85.6 and 83.7 FPS. Against 0.8.6 the pairs are +5.9, +5.2, -0.7 and +4.5%.
+- **What this does not show:** the job manager's own gain. +1.4% over `b90c` is inside the spread (-5 to +6% a pair). Its number is the one from switching it within a race: +2.5% on 01.04, +4.6% on 02.11.
+- `nn4`, the same with two builds an hour earlier: 86.9 against 82.5 FPS, but only because of two slow runs of 0.8.6 (68.7 and 79.0); the other three pairs went to 0.8.6 by 2 to 4%. Not proof either way.
+- Not timed as a whole: 02.11 (no PGO profile here yet), other tracks, PCs with few cores.
+
 **2026-12-26, automatic detail is off by default again** (user's decision; it was on from 0.8.2). The settings file holds every value, so an installation that saved `auto = true` keeps it, as in 0.8.2 one that had saved `false` kept that.
 
 **2026-12-26, one 0.8.7 branch, and the bugs of the codebase review gone through.** `feature/0.8.7-jobmgr` (native job manager) is merged into `feature/0.8.7-rt`. Every bug on the review's list (`BUG-10` to `BUG-28` in `43706f6e`, and a last look at `perf/lighter-faster`) was compared with the merged source.
