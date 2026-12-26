@@ -33,7 +33,16 @@
   The looser rule: the blend between two levels of detail in steps of 1/32 and matrices to 2e-4, as gt5-recomp has it. The blend is what makes the difference; a third to a half of the batches are between two levels. 6.4 million hits had the same packed vertices, none had others.
 - **The batches without a camera, the simplest to keep, are too few to be worth it alone.**
 - **The probe's times were five times too high.** It printed the sum of each 5 s stretch as "ms/s". Its shares were right. Corrected, W4 takes about 1.16 s of processor time a second on 01.04 (probe included) and 0.97 on 02.11: about 11 ms a picture, or some 11% of all work. The profile from outside agrees (`jp3`, `jp4`, 0.8.6: 17 of 250 to 263 Mcycles in W4's own code, plus its transfers). So kept parts could save about 10% of the cycles at the very most, before their own cost.
-- **Next:** the limit in FPS, `GT5P_W4_SKIP_TEST=45,85` with `GT5P_AB=8f GT5P_AB_ARMS=2` (probe builds only): that share of the car jobs publishes a draw of nothing, on and off within one race.
+- **The limit in FPS** (`GT5P_W4_SKIP_TEST=45,85`, `GT5P_AB=8f GT5P_AB_ARMS=2`, probe builds only): that share of the car jobs, picked at random, publishes a draw of nothing, on and off within one race. Two races per version, about 330 to 370 pairs per line and race:
+
+  | Jobs left out | Picture time, 01.04 | Picture time, 02.11 | CPU cycles, 01.04 / 02.11 |
+  | --- | ---: | ---: | ---: |
+  | 45% | -5.7% +- 1.1, -7.2% +- 0.9 | -4.4% +- 1.0, -5.7% +- 1.1 | -9.0% / -6.2% |
+  | 85% | -12.7% +- 1.2, -12.4% +- 1.1 | -8.0% +- 1.3, -10.8% +- 1.3 | -15.9% / -12.0% |
+
+  In FPS +6.9% and +14.3% on 01.04, +5.3% and +10.4% on 02.11. These parts are not drawn at all, so the walker, the replay and the graphics card save too: a real version stays below. The cycles are more than W4's own 11% for the same reason.
+- **A first try of that test stopped the game:** a job left out has to hand its input buffer back (op `0x1F`), or the lanes wait for ever.
+- **Worth building.** Plan: [plan-kept-cars.md](plan-kept-cars.md).
 
 **2026-12-26, review of gt5-recomp v1.3.0 (MIT; tag `v1.3.0`, one commit after v1.2.2). Release notes and the changed source read; nothing built or run.**
 
