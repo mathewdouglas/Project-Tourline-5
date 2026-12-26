@@ -1780,6 +1780,7 @@ int gt5p_native_w4_vm(spu_context* ctx) {
             if (op < 45u) rpj.op[op] += rp_dt;
             rp_after(&rpj, ls, w4_ctx, pc, op, rp_streams);
         }
+        if (op == 0x04 && rp_skip_now() && rp_publish_none(ctx, w4_ctx)) { ctx->gpr[0] = saved_r0; return 1; }
 #endif
         pc = (pc + (uint32_t)k_w4_op_hw[op] * 2u) & 0x3FFFFu;
         w4_wr32(ls, w4_ctx + 0xF0u, pc);

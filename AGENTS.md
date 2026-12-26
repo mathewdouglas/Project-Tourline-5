@@ -321,6 +321,7 @@ workloads 4 to 6: car geometry, the stage feeding it, and scene processing.
 | Codebase review, 2026-12 (read its section 0 first) | [codebase-review-2026-12.md](docs/codebase-review-2026-12.md) |
 | Photorealistic ray tracing | [plan-photoreal-rt.md](docs/plan-photoreal-rt.md) |
 | SPU and scene work | [spu-codegen.md](docs/spu-codegen.md), [dma-fastpaths.md](docs/dma-fastpaths.md), [v035-scene-producer-contract.md](docs/v035-scene-producer-contract.md), [w4-whole-job-contract.md](docs/w4-whole-job-contract.md) |
+| Car parts kept between pictures (plan) | [plan-kept-cars.md](docs/plan-kept-cars.md) |
 | Scheduling | [diagnosis-m128.md](docs/diagnosis-m128.md), [w6-scheduling-reentry.md](docs/w6-scheduling-reentry.md), [cwake-prototype.md](docs/cwake-prototype.md) |
 | Releases | [release-process.md](docs/release-process.md), [release-av.md](docs/release-av.md) |
 | Benchmarks | [replay-benchmark.md](docs/replay-benchmark.md), [release-gate.md](docs/release-gate.md) |

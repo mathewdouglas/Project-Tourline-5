@@ -188,7 +188,7 @@ static void rp_after(RpJob* j, const uint8_t* ls, uint32_t w, uint32_t pc, uint8
 
 static void rp_report(uint32_t ms)
 {
-    const double s = (ms - s_rp_ms0) / 1000.0, tick = (double)(__rdtsc() - s_rp_tsc0) / s;
+    const double s = (ms - s_rp_ms0) / 1000.0, tick = (double)(__rdtsc() - s_rp_tsc0);   /* cycles of the stretch: x / tick is CPU time per time */
     const uint64_t vtx = s_rp_cyc[RP_G_UNPACK] + s_rp_cyc[RP_G_SKIN] + s_rp_cyc[RP_G_PACK];
     fprintf(stderr, "[w4-reuse] %.0f jobs/s %.2fM vtx/s | CPU ms/s: unpack %.1f skin %.1f pack %.1f index+cull %.1f publish %.1f rest %.1f\n",
             s_rp_jobs / s, s_rp_vertices / s / 1e6, s_rp_cyc[RP_G_UNPACK] / tick * 1e3, s_rp_cyc[RP_G_SKIN] / tick * 1e3,
@@ -255,4 +255,51 @@ static void rp_finish(RpJob* j)
     s_rp_jobs++; s_rp_vertices += j->vertices;
     if (ms - s_rp_ms0 >= 5000u) rp_report(ms);
     _InterlockedExchange(&s_rp_lock, 0);
+}
+
+/* GT5P_W4_SKIP_TEST=<percent>[,<percent>..] with GT5P_AB=8f and GT5P_AB_ARMS=<how many>: the most that keeping finished
+ * parts could give. While the state is "on", so many percent of the jobs, picked at random, publish a draw of nothing right
+ * after they have read their own block: no vertices, no triangles, nothing for the walker to copy. Cars flicker. */
+extern volatile int g_ps3_ab, g_ps3_ab_arm;
+static volatile long s_rp_empty;
+
+static int rp_skip_now(void)
+{
+    static int n = -1, pct[8];
+    static _Thread_local uint32_t rnd;
+    if (__builtin_expect(n < 0, 0)) {
+        const char* e = getenv("GT5P_W4_SKIP_TEST");
+        int k = 0;
+        while (e && *e && k < 8) { pct[k++] = atoi(e); e = strchr(e, ','); if (e) e++; }
+        n = k;
+    }
+    if (!n || g_ps3_ab != 1) return 0;
+    const int a = g_ps3_ab_arm;
+    if (!rnd) rnd = (uint32_t)__rdtsc() | 1u;
+    rnd ^= rnd << 13; rnd ^= rnd >> 17; rnd ^= rnd << 5;
+    return (int)(rnd % 100u) < pct[a >= 1 && a <= n ? a - 1 : 0];
+}
+
+/* After op 0x04. 1: published as empty, the job is done; 0: run the job. */
+static int rp_publish_none(spu_context* ctx, uint32_t w)
+{
+    uint8_t* ls = ctx->ls;
+    const uint32_t jd = w4_rd32(ls, w + 0x1D0u), slot = w4_rd32(ls, jd + 0x20u), size = w4_rd32(ls, jd + 0x24u), sem = w4_rd32(ls, jd + 0x28u);
+    if (jd < 0x10000u || jd >= 0x3FF00u || w4_rd32(ls, jd + 0x18u) || w4_rd32(ls, w + 0x420u) || !slot || !size || size > 0x1000u || (size & 3u)) return 0;
+    const uint32_t at = w4_rd32(ls, w + 0x90u) + 0x400u;     /* inside the job's input, which nobody reads any more */
+    if ((at & 15u) || (slot & 15u) || at < 0x11C00u || at + size + 16u > w) return 0;
+    const uint32_t tag = ls[(w + (w4_rd32(ls, w + 0xC0u) & 0x3Cu) + 0xC4u) & 0x3FFFFu] & 31u;
+    memset(ls + at, 0, size + 16u);
+    if (sem) {                                 /* no vertex ring was used, so nothing to release behind the draw; then a barrier */
+        u128 v = {0};
+        w4_mfc_put(ctx, at + size, sem, 16u, tag);
+        v._u32[0] = tag;   spu_wrch(ctx, MFC_TagID, v);
+        v._u32[0] = 0xC0u; spu_wrch(ctx, MFC_Cmd, v);
+    }
+    w4_mfc_put(ctx, at, slot, size, tag);
+    /* Op 0x1F: the job manager may have the input buffer back. Without it the lanes stop. */
+    w4_call_lifted(ctx, w, w4_rd32(ls, w + 0xF0u), W4_SPU_FN(000074A0));
+    const long n = _InterlockedIncrement(&s_rp_empty);
+    if (n == 1 || n % 1000000 == 0) { fprintf(stderr, "[w4-skip] %ld jobs published as empty\n", n); fflush(stderr); }
+    return 1;
 }
