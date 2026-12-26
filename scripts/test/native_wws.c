@@ -504,6 +504,7 @@ int main(int argc, char** argv)
             memcpy(s_gpr, g, sizeof g); s_gpr[1] = splat(0x3D000);
             for (int v = 0; v < 40; v++) {
                 memcpy(s_ls, low, 0x4000); s_r = mix((uint64_t)states * 64 + (uint64_t)v + ((uint64_t)part << 40)); s_stall = h[3]; s_event = h[4]; s_ready = v < 2 || rnd(2);
+                s_hd = h[1] == WWS_CLAIM ? rd32(low + 0x13F0) : 0; s_q = rnd(3); s_list = 0x01E00000u + rnd(16) * 8;      /* the list itself is not in the recording */
                 for (int a = v < 8 ? 0 : 1 + (int)rnd(4); a; a--) { static const uint16_t w[5][2] = { { 0xC00, 0x40 }, { 0xDF0, 0x3C0 }, { 0x11B0, 0x60 }, { 0x1230, 0x60 }, { 0x1440, 0x60 } }; const uint32_t q = rnd(5); s_ls[w[q][0] + rnd(w[q][1])] ^= (uint8_t)(1u << rnd(8)); }
                 int odd = 0;                             /* more than 32 parts, or half a counter: tables run into each other */
                 for (uint32_t k = 0; k < 3; k++) { const uint8_t* q = s_ls + LS_SLOTS + k * 32; odd |= rd16(q + 4) > k * 32 + 32; for (int j = 16; j < 32; j += 4) odd |= rd32(q + j) & 1; }
