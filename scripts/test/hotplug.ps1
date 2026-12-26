@@ -16,7 +16,7 @@ $compile = @"
 set "PATH=C:\Program Files (x86)\Microsoft Visual Studio\Installer;%PATH%"
 call "C:\Program Files\Microsoft Visual Studio\2022\Community\VC\Auxiliary\Build\vcvars64.bat" >nul
 if errorlevel 1 exit /b 1
-"C:\Program Files\LLVM\bin\clang-cl.exe" /nologo /O2 /Gy /MD /std:c17 /D_CRT_SECURE_NO_WARNINGS /I"$Runtime" /I"$Runtime/include" /Fo"$dir/hotplug.obj" /Fe"$dir/hotplug.exe" "$PSScriptRoot/hotplug.c" /link /OPT:REF ole32.lib user32.lib
+"C:\Program Files\LLVM\bin\clang-cl.exe" /nologo /O2 /Gy /MD /std:c17 /D_CRT_SECURE_NO_WARNINGS /I"$Runtime" /I"$Runtime/include" /Fo"$dir/" /Fe"$dir/hotplug.exe" "$PSScriptRoot/hotplug.c" "$Runtime/libs/input/pad_haptics.c" /link /OPT:REF ole32.lib user32.lib
 "@
 $cmd = Join-Path $dir "build.cmd"
 Set-Content -LiteralPath $cmd -Value $compile -Encoding ASCII

@@ -253,6 +253,7 @@ The source decides, not this table. Port defaults are the `defaults[]` table in
 | `GT5P_PICTURE_KEY` | `F12` saves the picture as a PNG in `Pictures\Tourline 5` (`GT5P_PICTURE_DIR`); `off` removes it |
 | `GT5P_SPEED_PAD`, `GT5P_AI_DRIVER_PAD`, `GT5P_RT_PAD`, `GT5P_PICTURE_PAD` | Off, opt-in: controller buttons for the hotkeys, one or two together (`l3+r3`) |
 | `GT5P_AI_DRIVER` | 1: `F7` hands the car to the game's AI. 2 starts with it (tests), 0 removes it. `GT5P_AI_DRIVER_SAFE_START` 1: who takes over also takes the grid's hold along |
+| `PAD_STEAM` | 1: started by Steam, XInput pads are read directly, not through SDL (#132); 2 as if Steam had started it (tests). `scripts/test/controls_ports.ps1` after any change |
 | `PAD_DS_HAPTICS`, `PAD_DS_LIGHTS`, `GT5P_TELEMETRY` | Off, opt-in. `GT5P_CAR_DATA=0` stops reading the player's car, `PAD_DS_CAR=0` keeps the triggers on the game's vibration |
 | `GT5P_UNPARK` | 1: wakes sleeping CPU cores while the game is slow; 2 only logs |
 | `PS3_VM_PAGES` | 1: our own list of committed guest pages instead of `VirtualQuery`; 2 checks it |

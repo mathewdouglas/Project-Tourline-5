@@ -1,5 +1,14 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-27, `feature/0.8.8-kept-cars`: started by Steam, its controllers are read through XInput (`PAD_STEAM`, 1; `0` as before; `2` as if Steam had started the game). For #132; the cause is a hypothesis, not tried through Steam.**
+
+- **Reports:** #132, a Steam Controller does nothing for a second, then turns without stopping, menus skip; `PAD_SDL_STEAM_HIDAPI=0` did not help. A second person has late and wrong input whenever Steam or Steam Link starts the game, without a Steam Controller. The debug report does not say how the pad was read.
+- **Hypothesis:** Steam emulates an Xbox pad inside the game. SDL 2.30.9 reads such pads as raw input messages on a hidden window, in a thread that sleeps until Windows wakes it. Messages Steam adds would then wait for some other message. It fits both reports; nothing here proves it.
+- **Now (`libs/input/cellPad.c`):** with Steam's variables (`SteamGameId`, `SteamAppId` and two more) or its overlay in the process, all XInput pads are read with `XInputGetState` every 4 ms by the worker that also runs SDL, vibration included. SDL's raw input, WGI and Steam drivers are off then; a pad only SDL knows (a DualSense with Steam Input off) takes the next free port. Port and controller stay together until it goes. Button prompts still follow the make Steam reports. Lost in this case: trigger motors and the guide button of a real Xbox pad.
+- **Without Steam:** SDL 2 lists four controllers for the receiver of the 2015 Steam Controller, there or not. Each gets a port only once it is used, and gives its place up to a real pad. The 2026 Steam Controller needs SDL 3 when Steam is not running.
+- **Debug report:** a line `Controllers:` with Steam yes or no, overlay yes or no, how pads are read and what plays each port.
+- **Checked:** `scripts/test/controls_ports.ps1` with made-up XInput and SDL virtual pads: ports, names, vibration, the F1 vibration test, a pad leaving and coming back, the receiver's empty places, and the old tests with `PAD_STEAM=0`. `hotplug.ps1` and `modern_controls.py` no longer built and do again. 01.04 with the switch on 2 and with a made-up `SteamAppId` starts and drives a race; no controller was connected. Not checked: 02.11, a real controller, Steam itself.
+
 **2026-12-27, `feature/0.8.8-kept-cars`: `feature/0.8.8-view` merged; long F1 pages scroll (`GT5P_SETTINGS_SCROLL`, 1; `0` squeezes the rows as before).**
 
 - **Fault:** a page's rows shared the room down to the help text. From 15 rows on they overlapped and cut each other's values off: CONTROLLERS has 23, DETAIL 18. CONTROLLERS was split afterwards (user's wish, `feature/0.8.8-view`): 9 rows, FEEDBACK 6 (DualSense, vibration), HOTKEYS 8; only DETAIL still scrolls.

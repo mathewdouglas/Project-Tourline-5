@@ -258,6 +258,98 @@ static void test_hardware(void)
     }
     CHECK(found);puts("PASS: DualSense accepted a 350ms fixed-resistance request and clear; tactile feel unverified");
 }
+/* Started by Steam (PAD_STEAM=2 stands in for it): XInput pads are read here,
+ * SDL's stay beside them, ports do not move, vibration finds its pad. */
+static int xi_on[4]; static XINPUT_GAMEPAD xi_pad[4]; static XINPUT_VIBRATION xi_vib[4]; static int xi_sets;
+static DWORD WINAPI fake_xi_get(DWORD i, XINPUT_STATE* s) { if(i>3||!xi_on[i])return ERROR_DEVICE_NOT_CONNECTED; s->Gamepad=xi_pad[i]; return ERROR_SUCCESS; }
+static DWORD WINAPI fake_xi_set(DWORD i, XINPUT_VIBRATION* v) { if(i>3||!xi_on[i])return ERROR_DEVICE_NOT_CONNECTED; xi_vib[i]=*v; xi_sets++; return ERROR_SUCCESS; }
+static const char* fake_path(int d) { return d==0?"XInput#0":""; }
+static const char* fake_name(int d) { return d==0?"PS5 Controller":""; }
+static int fake_type(int d) { return d==0?7:0; }
+typedef struct { u16 version,type,naxes,nbuttons,nhats,vendor,product,pad; u32 bmask,amask; const char* name; void* user; void* cb[6]; } VirtualDesc;
+static int attach_id(u16 vendor, u16 product)
+{
+    static int (*ex)(const VirtualDesc*);
+    VirtualDesc d; memset(&d,0,sizeof d);
+    if(!ex) { *(FARPROC*)&ex=GetProcAddress(s_sdl.dll,"SDL_JoystickAttachVirtualEx"); CHECK(ex); }
+    d.version=1;d.type=1;d.naxes=6;d.nbuttons=15;d.vendor=vendor;d.product=product;d.name="Test pad";
+    int index=ex(&d); CHECK(index>=0); return index;
+}
+static void tick(void) { pad_poll_sdl_dyn(); pad_assign_ports(); }
+static void retry(void) { memset(s_pad_empty_until,0,sizeof s_pad_empty_until); tick(); }
+static void test_steam(void)
+{
+    char text[640];
+    s_xi_tried=1;p_xi_get_state=fake_xi_get;p_xi_set_state=fake_xi_set;
+    CHECK(pad_sdl_dyn_init() && s_xi_direct);
+    load_virtual_api();
+    tick();
+    int base=0; for(int p=0;p<4;p++) if(s_port_src[p]) base++;     /* pads of this PC */
+    CHECK(base<3);
+    if(!base) {                                                    /* the port 0 cases need it free */
+        xi_on[0]=1; xi_pad[0].wButtons=XINPUT_GAMEPAD_A; xi_pad[0].sThumbLX=32767; xi_pad[0].bRightTrigger=200;
+        retry();
+        CHECK(s_port_src[0]==PAD_SRC_XI && s_port_family[0]==2 && !s_port_type[0]);
+        CHECK(s_port_state[0].buttons==(CELL_PAD_CTRL_CROSS|CELL_PAD_CTRL_R2) && s_port_state[0].analog_lx==255 && s_port_state[0].trigger_r2==200);
+        /* SDL lists the same pad: not a second controller, but its name is used. */
+        void* path=(void*)s_sdl.JoystickPathForIndex; void* name=(void*)s_sdl.JoystickNameForIndex; void* type=(void*)s_sdl.GameControllerTypeForIndex;
+        int index=attach_id(0,0); CHECK(index==0);
+        s_sdl.JoystickPathForIndex=fake_path;s_sdl.JoystickNameForIndex=fake_name;s_sdl.GameControllerTypeForIndex=fake_type;
+        Sleep(1050);tick();pad_describe_ports();
+        for(int i=0;i<4;i++)CHECK(!s_sdl_pad[i]);
+        CHECK(s_port_family[0]==3 && !s_port_type[0]);
+        pad_host_report(text,sizeof text);CHECK(strstr(text,"port 0: PS5 Controller (XInput 0"));
+        *(void**)&s_sdl.JoystickPathForIndex=path;*(void**)&s_sdl.JoystickNameForIndex=name;*(void**)&s_sdl.GameControllerTypeForIndex=type;
+        /* A pad only SDL knows takes the next port and is read as before. */
+        void* stick=joystick_open(0);CHECK(stick);
+        Sleep(1050);tick();
+        CHECK(s_port_src[0]==PAD_SRC_XI && s_port_src[1]>=PAD_SRC_SDL && s_port_src[1]<PAD_SRC_XI);
+        CHECK(set_button(stick,1,1)==0);tick();
+        CHECK(s_port_state[1].buttons==CELL_PAD_CTRL_CIRCLE && s_port_state[0].buttons&CELL_PAD_CTRL_CROSS);
+        /* Vibration: port 0 to XInput, port 1 to SDL; changes only; off without focus. */
+        s_sdl.GameControllerRumble=fake_body;
+        const int slot=s_port_src[1]-PAD_SRC_SDL;
+        s_effect_request[0]=0x12345678;s_effect_request[1]=0x11112222;
+        xi_sets=0;pad_xi_effects(1000,1);pad_xi_effects(1004,1);
+        CHECK(xi_sets==1 && xi_vib[0].wLeftMotorSpeed==0x5678 && xi_vib[0].wRightMotorSpeed==0x1234);
+        pad_sdl_effects(slot,1000,1);CHECK(got_left==0x2222 && got_right==0x1111);
+        pad_xi_effects(1008,2);CHECK(!xi_vib[0].wLeftMotorSpeed && !xi_vib[0].wRightMotorSpeed && !s_effect_request[0]);
+        CHECK(pad_feedback_test()==1);unsigned long long until=s_feedback_test_until;
+        pad_sdl_effects(slot,until-249,2);CHECK(s_feedback_test_until==until);
+        pad_xi_effects(until-249,2);CHECK(pad_feedback_test_status()==2 && xi_vib[0].wLeftMotorSpeed==0x6000);
+        pad_xi_effects(until,2);CHECK(!xi_vib[0].wLeftMotorSpeed && !s_feedback_test_until);
+        /* The first pad goes: the second stays where it is; it comes back to port 0. */
+        xi_on[0]=0;tick();CHECK(!s_port_src[0] && !s_port_state[0].connected && s_port_state[0].analog_lx==128);
+        CHECK(s_port_state[1].buttons==CELL_PAD_CTRL_CIRCLE);
+        CHECK(pad_feedback_test()==1);pad_xi_effects(s_feedback_test_until-249,2);CHECK(pad_feedback_test_status()==-2);
+        xi_on[0]=1;retry();CHECK(s_port_src[0]==PAD_SRC_XI && s_port_state[1].buttons==CELL_PAD_CTRL_CIRCLE);
+        /* Slot order is not port order: a second XInput pad takes the next free port. */
+        xi_on[2]=1;retry();CHECK(s_port_src[2]==PAD_SRC_XI+2);
+        puts("PASS: started by Steam: XInput pads read directly, SDL's beside them, ports kept, vibration and test routed");
+    } else puts("SKIPPED: a controller is connected to this PC");
+}
+/* The receiver of a Steam Controller shows four controllers. None takes a port
+ * before it is used, and they do not keep a real pad out. */
+static void test_dongle(void)
+{
+    _putenv_s("PAD_STEAM","");
+    CHECK(pad_sdl_dyn_init());
+    if(s_xi_direct) { puts("SKIPPED: this console was started by Steam"); return; }
+    load_virtual_api();tick();
+    int base=0; for(int p=0;p<4;p++) if(s_port_src[p]) base++;
+    if(base) { puts("SKIPPED: a controller is connected to this PC"); return; }
+    for(int i=0;i<4;i++) attach_id(0x28DE,0x1142);
+    Sleep(1050);tick();
+    for(int i=0;i<4;i++) CHECK(s_sdl_pad[i] && s_sdl_quiet[i] && !s_port_src[i]);
+    void* stick=joystick_open(2);CHECK(stick && set_button(stick,0,1)==0);
+    tick();
+    CHECK(s_port_src[2]==PAD_SRC_SDL+2 && s_port_state[2].buttons==CELL_PAD_CTRL_CROSS);
+    int index=attach_id(0,0);int id=s_sdl.JoystickGetDeviceInstanceID(index);
+    Sleep(1050);tick();
+    int slot=virtual_port(id);CHECK(slot==0 && s_port_src[0]==PAD_SRC_SDL && s_port_src[2]==PAD_SRC_SDL+2 && !s_port_src[1] && !s_port_src[3]);
+    puts("PASS: empty places of a Steam Controller receiver take no port and make room");
+}
+
 int main(int argc,char** argv)
 {
     if(argc!=2)return 2;
@@ -270,6 +362,8 @@ int main(int argc,char** argv)
     else if(!strcmp(argv[1],"capability-size"))test_capability_size();
     else if(!strcmp(argv[1],"feedback-hints"))test_feedback_hints();
     else if(!strcmp(argv[1],"guest-feedback"))test_guest_feedback();
+    else if(!strcmp(argv[1],"steam"))test_steam();
+    else if(!strcmp(argv[1],"dongle"))test_dongle();
     else if(!strcmp(argv[1],"ports"))test_pad_ports();
     else if(!strcmp(argv[1],"worker"))test_pad_worker();
     else if(!strcmp(argv[1],"devices")) { CHECK(pad_sdl_dyn_init());pad_sdl_dyn_scan();printf("DEVICES %d\n",s_sdl.NumJoysticks()); }

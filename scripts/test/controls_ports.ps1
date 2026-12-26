@@ -17,16 +17,25 @@ if errorlevel 1 exit /b 1
 "@ | Set-Content -LiteralPath "$dir/build.cmd" -Encoding ASCII
 & cmd /c "$dir/build.cmd"
 if ($LASTEXITCODE) { throw 'Controls fixture build failed' }
-$names = @('PAD_MODERN_CONTROLS','PAD_ADAPTIVE_TRIGGERS','PAD_TRIGGER_RUMBLE','PAD_SDL_RUMBLE','PAD_CONTROLS_POLISH','PAD_NO_SDL')
+$names = @('PAD_MODERN_CONTROLS','PAD_ADAPTIVE_TRIGGERS','PAD_TRIGGER_RUMBLE','PAD_SDL_RUMBLE','PAD_CONTROLS_POLISH','PAD_NO_SDL','PAD_STEAM')
 $saved = @{}
 foreach ($name in $names) { $saved[$name] = [Environment]::GetEnvironmentVariable($name) }
 try {
     foreach ($name in $names) { Remove-Item "Env:$name" -ErrorAction SilentlyContinue }
     $env:PAD_MODERN_CONTROLS='1'; $env:PAD_ADAPTIVE_TRIGGERS='1'; $env:PAD_TRIGGER_RUMBLE='1'; $env:PAD_SDL_RUMBLE='1'
-    foreach ($mode in @('shapes','packets','effects','capability-size','feedback-hints','guest-feedback','ports','worker')) {
+    foreach ($mode in @('shapes','packets','effects','capability-size','feedback-hints','guest-feedback','ports','worker','dongle')) {
         & "$dir/test.exe" $mode
         if ($LASTEXITCODE) { throw "Controls $mode failed" }
     }
+    $env:PAD_STEAM='2'
+    & "$dir/test.exe" steam
+    if ($LASTEXITCODE) { throw 'Controls steam failed' }
+    $env:PAD_STEAM='0'
+    foreach ($mode in @('ports','worker')) {
+        & "$dir/test.exe" $mode
+        if ($LASTEXITCODE) { throw "Controls $mode failed with PAD_STEAM=0" }
+    }
+    Remove-Item Env:PAD_STEAM
     $env:PAD_CONTROLS_POLISH='0'
     & "$dir/test.exe" rollback
     if ($LASTEXITCODE) { throw 'Controls rollback failed' }

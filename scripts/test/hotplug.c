@@ -9,6 +9,7 @@
 /* Unused guest API entry points in these translation units still need their
  * link dependencies. Fail if a test accidentally enters guest-memory code. */
 uint8_t* vm_base;
+PPU_THREAD_LOCAL ppu_context* g_active_ctx;
 uint32_t ppu_vm_size, g_ww_lo, g_ww_hi;
 uint32_t cellGcm_flip_request_count(void) { return 0; }
 int g_resv_store_active;

@@ -11297,7 +11297,7 @@ index 1dc2f95..ede7cdb 100644
          vm_write8((unsigned long long)info_ea + i, 0);
  
 diff --git a/libs/input/cellPad.c b/libs/input/cellPad.c
-index f2b4c11..2e63335 100644
+index f2b4c11..dd192c5 100644
 --- a/libs/input/cellPad.c
 +++ b/libs/input/cellPad.c
 @@ -4,7 +4,8 @@
@@ -12083,6 +12083,7 @@ index f2b4c11..2e63335 100644
  }
  #endif
  
+-static void pad_poll_xinput(void)
 +/* XInputGetState on a slot with nothing plugged in costs about 140 us (2 us on
 + * a connected one), and the backend is polled at least once a frame: three
 + * empty slots beside one pad were 0.6 ms of every frame on God of War HD's
@@ -12092,7 +12093,7 @@ index f2b4c11..2e63335 100644
 +#define PAD_EMPTY_RECHECK_MS 1000
 +static unsigned long long s_pad_empty_until[PAD_MAX_HOST_PORTS];
 +
- static void pad_poll_xinput(void)
++static void pad_poll_xinput_to(PadHostState* s_host_state)
  {
 +    const unsigned long long now = pad_now_ms();
      for (int i = 0; i < PAD_MAX_HOST_PORTS; i++) {
@@ -12117,8 +12118,12 @@ index f2b4c11..2e63335 100644
  
          s_host_state[i].connected = 1;
          XINPUT_GAMEPAD* gp = &state.Gamepad;
-@@ -253,7 +919,8 @@ static void pad_poll_xinput(void)
+@@ -251,9 +917,12 @@ static void pad_poll_xinput(void)
+     }
+ }
  
++static void pad_poll_xinput(void) { pad_poll_xinput_to(s_host_state); }
++
  static void pad_init_backend(void)
  {
 -    /* XInput needs no explicit init */
@@ -12127,7 +12132,7 @@ index f2b4c11..2e63335 100644
  }
  
  static void pad_shutdown_backend(void)
-@@ -287,30 +954,142 @@ static u8 pad_sdl_trigger_to_u8(int raw)
+@@ -287,30 +956,142 @@ static u8 pad_sdl_trigger_to_u8(int raw)
      return (u8)val;
  }
  
@@ -12283,7 +12288,7 @@ index f2b4c11..2e63335 100644
          u16 btns = 0;
          if (SDL_GameControllerGetButton(gc, SDL_CONTROLLER_BUTTON_BACK))          btns |= CELL_PAD_CTRL_SELECT;
          if (SDL_GameControllerGetButton(gc, SDL_CONTROLLER_BUTTON_LEFTSTICK))     btns |= CELL_PAD_CTRL_L3;
-@@ -362,33 +1141,785 @@ static void pad_poll_sdl2(void)
+@@ -362,33 +1143,1041 @@ static void pad_poll_sdl2(void)
  static void pad_init_backend(void)
  {
      if (!s_sdl_inited) {
@@ -12374,6 +12379,9 @@ index f2b4c11..2e63335 100644
 +    int   (*JoystickGetDeviceType)(int);     /* optional: SDL 2.0.6 */
 +    unsigned short (*JoystickGetDeviceVendor)(int);    /* optional: SDL 2.0.6 */
 +    unsigned short (*JoystickGetDeviceProduct)(int);   /* optional: SDL 2.0.6 */
++    const char* (*JoystickPathForIndex)(int);          /* optional: SDL 2.24 */
++    const char* (*JoystickNameForIndex)(int);          /* optional */
++    int (*GameControllerTypeForIndex)(int);            /* optional: SDL 2.0.12 */
 +} s_sdl;
 +
 +/* A steering wheel is the wheel emulation's (libs/hardware/wheel_host_win.c,
@@ -12419,6 +12427,46 @@ index f2b4c11..2e63335 100644
 +static unsigned long long s_effect_sent[PAD_MAX_HOST_PORTS];
 +static volatile LONG s_sdl_stop;
 +static HANDLE s_sdl_thread;
++
++/* Which controller plays which host port. Without Steam it is SDL's slot
++ * number, as before. Started by Steam, the controllers Steam emulates (and
++ * every other XInput one) are read from XInput here, where Steam answers the
++ * call itself; SDL reads them as raw input messages on a sleeping thread, or
++ * not at all. The rest still comes from SDL. PAD_STEAM=0: SDL for all, as
++ * before; 2: as if Steam had started the game (tests). */
++#define PAD_SRC_SDL 1    /* + SDL slot */
++#define PAD_SRC_XI  17   /* + XInput slot */
++#define PAD_SRC_NAME 48
++static int s_steam_mode = -1;                        /* PAD_STEAM: 0 off, else on */
++static int s_xi_direct;                              /* XInput is read here, not by SDL */
++static int s_port_src[PAD_MAX_HOST_PORTS];           /* 0: nothing on this port */
++static int s_sdl_port[PAD_MAX_HOST_PORTS] = {0, 1, 2, 3};   /* SDL slot -> port, -1: none */
++static int s_sdl_quiet[PAD_MAX_HOST_PORTS];          /* a dongle's place, no input from it yet */
++static unsigned s_sdl_id[PAD_MAX_HOST_PORTS];        /* vendor << 16 | product */
++static char s_sdl_name[PAD_MAX_HOST_PORTS][PAD_SRC_NAME];
++static PadHostState s_xi_state[PAD_MAX_HOST_PORTS];
++static int s_xi_family[PAD_MAX_HOST_PORTS];
++static char s_xi_name[PAD_MAX_HOST_PORTS][PAD_SRC_NAME];
++static u32 s_xi_sent[PAD_MAX_HOST_PORTS];
++static int s_xi_named;                               /* counts name changes, for the report */
++static PadHostState s_port_state[PAD_MAX_HOST_PORTS];
++static int s_port_family[PAD_MAX_HOST_PORTS], s_port_type[PAD_MAX_HOST_PORTS];
++
++/* Steam puts these in the environment of what it starts, and the launcher
++ * hands them on; its overlay is loaded into the game. */
++static int pad_steam_env(void)
++{
++    static const char* const k[] = { "SteamGameId", "SteamOverlayGameId", "SteamAppId", "SteamClientLaunch" };
++    for (unsigned i = 0; i < sizeof k / sizeof k[0]; i++) {
++        const char* e = getenv(k[i]);
++        if (e && *e && strcmp(e, "0")) return 1;
++    }
++    return 0;
++}
++static int pad_steam_overlay(void) { return GetModuleHandleA("gameoverlayrenderer64.dll") != NULL; }
++/* The receiver of a 2015 Steam Controller: SDL 2 lists a controller for each
++ * of its four places, whether one is there or not. */
++static int pad_is_steam_dongle(unsigned id) { return id == 0x28DE1142u; }
 +
 +static inline u64 pad_ds_key(u8 lm, u8 lp0, u8 lp1, u8 lp2, u8 rm, u8 rp0, u8 rp1, u8 rp2)
 +{
@@ -12601,7 +12649,7 @@ index f2b4c11..2e63335 100644
 +            p[0] = 0x0c;
 +            memcpy(p + 10, want, 22);
 +            if (!(want[26] & 1)) p[10] = p[21] = FEEL_OFF;
-+        }
+         }
 +        if (want[26] & 2) {
 +            p[1] = 0x14;                    /* the light bar and the player lights */
 +            p[43] = want[25] | 0x20;        /* at once, no fade */
@@ -12614,7 +12662,7 @@ index f2b4c11..2e63335 100644
 +                   p[44], p[45], p[46], p[43], rc);
 +        memcpy(s_car_sent, want, sizeof want);
 +        s_car_sent_ms = now;
-+    }
+     }
 +    return want[26] & 1;
 +}
 +static void pad_sdl_effects(int i, unsigned long long now, int active)
@@ -12632,7 +12680,8 @@ index f2b4c11..2e63335 100644
 +    }
 +    int body = pad_sdl_rumble_enabled();
 +    unsigned long long until=__atomic_load_n(&s_feedback_test_until,__ATOMIC_RELAXED);
-+    int testing=i==0 && until;
++    const int port = s_sdl_port[i];
++    int testing=port==0 && until;
 +    if (testing && (!gc || !(active&2) || now>=until)) {
 +        __atomic_store_n(&s_feedback_test_until,0,__ATOMIC_RELAXED);
 +        if (!gc || !(active&2)) __atomic_store_n(&s_feedback_test_result,gc?-5:-2,__ATOMIC_RELAXED);
@@ -12641,7 +12690,7 @@ index f2b4c11..2e63335 100644
 +        testing=0;
 +    }
 +    if (!gc) return;
-+    u32 levels = (active&1) ? __atomic_load_n(&s_effect_request[i], __ATOMIC_RELAXED) : 0;
++    u32 levels = (active&1) && port >= 0 ? __atomic_load_n(&s_effect_request[port], __ATOMIC_RELAXED) : 0;
 +    u32 trigger_levels = levels;
 +    if (i == 0 && triggers && s_sdl_type[0] != 7 && pad_ds_car()) {
 +        /* Xbox triggers: the brake's motor for the brake, the throttle's for the throttle. */
@@ -12650,7 +12699,7 @@ index f2b4c11..2e63335 100644
 +    }
 +    /* A DualSense's motors and its haptics are the same hardware: any motor level would switch them off. */
 +    if (i == 0 && s_sdl_type[0] == 7 && pad_haptics_playing()) { levels = 0; testing = 0; }
-+    if (i == 0 && body == 2 && !testing && (active&1)) {
++    if (port == 0 && body == 2 && !testing && (active&1)) {
 +        PadCar car;
 +        if (pad_haptics_playing()) levels = 0;
 +        else if (pad_car_get(&car)) levels = pad_car_motors(&car, now);
@@ -12700,8 +12749,8 @@ index f2b4c11..2e63335 100644
 +            want = pad_ds_key(0x01, 0, f, 0, 0x01, 0, f, 0);
 +        } else if (in_race && !(i == 0 && pad_ds_car() && pad_car_known())) {
 +            want = pad_pedal_effect(&s_sdl_state[i], levels, now, scale_pct);
-         }
-     }
++        }
++    }
 +    /* Limit same-mode updates to 50 Hz; send clears and mode transitions immediately. */
 +    int mode_changed = (((want >> 56) & 0xff) != ((s_effect_adaptive[i] >> 56) & 0xff)) ||
 +                       (((want >> 24) & 0xff) != ((s_effect_adaptive[i] >> 24) & 0xff));
@@ -12725,7 +12774,47 @@ index f2b4c11..2e63335 100644
 +    }
 +done:
 +    /* A focus/overlay loss must not revive an old vibration on return. */
-+    if (!(active&1)) __atomic_store_n(&s_effect_request[i], 0, __ATOMIC_RELAXED);
++    if (!(active&1) && port >= 0) __atomic_store_n(&s_effect_request[port], 0, __ATOMIC_RELAXED);
+ }
+ 
+-static void pad_shutdown_backend(void)
++/* Vibration of the pads read through XInput while SDL reads the others. The
++ * motors keep the level they were last set to, so only changes are sent. */
++static void pad_xi_effects(unsigned long long now, int active)
++{
++    if (!s_xi_direct) return;
++    const unsigned long long until = __atomic_load_n(&s_feedback_test_until, __ATOMIC_RELAXED);
++    const int body = pad_sdl_rumble_enabled();
++    if (until && !s_port_src[0]) {
++        __atomic_store_n(&s_feedback_test_until, 0, __ATOMIC_RELAXED);
++        __atomic_store_n(&s_feedback_test_result, -2, __ATOMIC_RELAXED);
++    }
++    for (int p = 0; p < PAD_MAX_HOST_PORTS; p++) {
++        if (s_port_src[p] < PAD_SRC_XI) continue;
++        const int k = s_port_src[p] - PAD_SRC_XI;
++        u32 levels = (active & 1) ? __atomic_load_n(&s_effect_request[p], __ATOMIC_RELAXED) : 0;
++        int testing = p == 0 && until;
++        if (testing && (!(active & 2) || now >= until)) {
++            __atomic_store_n(&s_feedback_test_until, 0, __ATOMIC_RELAXED);
++            if (!(active & 2)) __atomic_store_n(&s_feedback_test_result, -5, __ATOMIC_RELAXED);
++            testing = 0;
++        }
++        if (p == 0 && body == 2 && !testing && (active & 1)) {
++            PadCar car;
++            if (pad_car_get(&car)) levels = pad_car_motors(&car, now);
++        }
++        if (testing) levels = 0x60006000u;
++        else if (!body) levels = 0;
++        if (levels != s_xi_sent[k]) {
++            XINPUT_VIBRATION vib;
++            vib.wLeftMotorSpeed = (WORD)levels;
++            vib.wRightMotorSpeed = (WORD)(levels >> 16);
++            const DWORD rc = p_xi_set_state ? p_xi_set_state((DWORD)k, &vib) : ERROR_DEVICE_NOT_CONNECTED;
++            s_xi_sent[k] = levels;
++            if (testing) __atomic_store_n(&s_feedback_test_result, rc == ERROR_SUCCESS ? 2 : -3, __ATOMIC_RELAXED);
++        }
++        if (!(active & 1)) __atomic_store_n(&s_effect_request[p], 0, __ATOMIC_RELAXED);
++    }
 +}
 +static int pad_effects_active(unsigned long long now)
 +{
@@ -12739,22 +12828,22 @@ index f2b4c11..2e63335 100644
 +    pad_haptics_stop();
 +    InterlockedExchange(&s_sdl_stop, 1);
 +    if (s_sdl_thread) { WaitForSingleObject(s_sdl_thread, INFINITE); CloseHandle(s_sdl_thread); }
-+    else for (int i = 0; i < PAD_MAX_HOST_PORTS; i++) pad_sdl_effects(i, GetTickCount64(), 0);
- }
- 
--static void pad_shutdown_backend(void)
++    else {
++        for (int i = 0; i < PAD_MAX_HOST_PORTS; i++) pad_sdl_effects(i, GetTickCount64(), 0);
++        pad_xi_effects(GetTickCount64(), 0);
++    }
++}
++
 +
 +/* SDL_GameControllerType, else the name, to a g_pad_device_family code. */
-+static int pad_sdl_family(void* gc)
-+{
-+    int t = s_sdl.GameControllerGetType ? s_sdl.GameControllerGetType(gc) : 0;
++static int pad_sdl_family_of(int t, const char* nm)
+ {
 +    switch (t) {
 +    case 1: case 2: return 2;                    /* Xbox 360, Xbox One/Series */
 +    case 3: case 4: case 7: return 3;            /* PS3, PS4, PS5 */
 +    case 5: case 11: case 12: case 13: return 4; /* Switch Pro, Joy-Cons */
 +    default: break;
 +    }
-+    const char* nm = s_sdl.GameControllerName(gc);
 +    if (nm) {
 +        if (strstr(nm, "Xbox") || strstr(nm, "XInput") || strstr(nm, "X-Box")) return 2;
 +        if (strstr(nm, "PS3") || strstr(nm, "PS4") || strstr(nm, "PS5") ||
@@ -12762,6 +12851,10 @@ index f2b4c11..2e63335 100644
 +        if (strstr(nm, "Nintendo") || strstr(nm, "Switch") || strstr(nm, "Joy-Con")) return 4;
 +    }
 +    return 5;
++}
++static int pad_sdl_family(void* gc)
++{
++    return pad_sdl_family_of(s_sdl.GameControllerGetType ? s_sdl.GameControllerGetType(gc) : 0, s_sdl.GameControllerName(gc));
 +}
 +
 +static int pad_sdl_dyn_init(void)
@@ -12809,6 +12902,9 @@ index f2b4c11..2e63335 100644
 +    *(FARPROC*)&s_sdl.JoystickGetDeviceType = GetProcAddress(m, "SDL_JoystickGetDeviceType");
 +    *(FARPROC*)&s_sdl.JoystickGetDeviceVendor = GetProcAddress(m, "SDL_JoystickGetDeviceVendor");
 +    *(FARPROC*)&s_sdl.JoystickGetDeviceProduct = GetProcAddress(m, "SDL_JoystickGetDeviceProduct");
++    *(FARPROC*)&s_sdl.JoystickPathForIndex = GetProcAddress(m, "SDL_JoystickPathForIndex");
++    *(FARPROC*)&s_sdl.JoystickNameForIndex = GetProcAddress(m, "SDL_JoystickNameForIndex");
++    *(FARPROC*)&s_sdl.GameControllerTypeForIndex = GetProcAddress(m, "SDL_GameControllerTypeForIndex");
 +    /* Watch OS device notifications in SDL's joystick thread; the owner below
 +     * pumps SDL events and reads input for our native (non-SDL) window. */
 +    s_sdl.SetHint("SDL_JOYSTICK_THREAD", "1");
@@ -12818,7 +12914,20 @@ index f2b4c11..2e63335 100644
 +    s_sdl.SetHint("SDL_JOYSTICK_HIDAPI_PS4", "1");
 +    {
 +        const char* st = getenv("PAD_SDL_STEAM_HIDAPI");
-+        if (!st || strcmp(st, "0")) s_sdl.SetHint("SDL_JOYSTICK_HIDAPI_STEAM", "1");
++        const char* sm = getenv("PAD_STEAM");
++        s_steam_mode = sm && *sm ? atoi(sm) : 1;
++        s_xi_direct = s_steam_mode && pad_xinput_load() &&
++                      (s_steam_mode == 2 || pad_steam_env() || pad_steam_overlay());
++        if (s_xi_direct) {
++            /* Steam has the Steam Controller open itself. With raw input off,
++             * SDL lists XInput pads as "XInput#<slot>": that is how their
++             * names are known and how they are left out below. */
++            s_sdl.SetHint("SDL_JOYSTICK_RAWINPUT", "0");
++            s_sdl.SetHint("SDL_JOYSTICK_WGI", "0");
++            s_sdl.SetHint("SDL_JOYSTICK_HIDAPI_XBOX", "0");
++            s_sdl.SetHint("SDL_JOYSTICK_HIDAPI_STEAM", "0");
++            printf("[cellPad] started by Steam: its controllers are read through XInput (PAD_STEAM=0: through SDL)%c", 10);
++        } else if (!st || strcmp(st, "0")) s_sdl.SetHint("SDL_JOYSTICK_HIDAPI_STEAM", "1");
 +    }
 +    pad_feedback_hints();
 +    s_sdl.SetMainReady();
@@ -12835,11 +12944,38 @@ index f2b4c11..2e63335 100644
 +
 +/* Open controllers that have appeared; a device already open is recognised
 + * by its instance id, since device indices shift as things are plugged in. */
++static unsigned pad_sdl_index_id(int d)
++{
++    if (!s_sdl.JoystickGetDeviceVendor || !s_sdl.JoystickGetDeviceProduct) return 0;
++    return (unsigned)s_sdl.JoystickGetDeviceVendor(d) << 16 | s_sdl.JoystickGetDeviceProduct(d);
++}
++/* Is this one XInput gives us already? Notes its name and make on the way. */
++static int pad_sdl_is_xinput(int d)
++{
++    if (!s_xi_direct) return 0;
++    const char* path = s_sdl.JoystickPathForIndex ? s_sdl.JoystickPathForIndex(d) : NULL;
++    const char* nm = s_sdl.JoystickNameForIndex ? s_sdl.JoystickNameForIndex(d) : NULL;
++    const int type = s_sdl.GameControllerTypeForIndex ? s_sdl.GameControllerTypeForIndex(d) : 0;
++    if (path && !strncmp(path, "XInput#", 7)) {
++        const int k = path[7] - '0';
++        if (k >= 0 && k < PAD_MAX_HOST_PORTS) {
++            const int f = pad_sdl_family_of(type, nm);
++            s_xi_family[k] = f == 5 ? 2 : f;     /* its buttons are an Xbox pad's */
++            if (strncmp(s_xi_name[k], nm ? nm : "", sizeof s_xi_name[k] - 1)) {
++                snprintf(s_xi_name[k], sizeof s_xi_name[k], "%s", nm ? nm : "");
++                s_xi_named++;
++            }
++        }
++        return 1;
++    }
++    return type == 1 || type == 2 || pad_sdl_index_id(d) == 0x28DE11FFu;
++}
++static void pad_sdl_clear_feedback(int i);
 +static void pad_sdl_dyn_scan(void)
- {
++{
 +    int n = s_sdl.NumJoysticks();
 +    for (int d = 0; d < n; d++) {
-+        if (!s_sdl.IsGameController(d)) continue;
++        if (!s_sdl.IsGameController(d) || pad_sdl_is_xinput(d)) continue;
 +        if (pad_sdl_is_wheel(d)) {
 +            static int said;
 +            if (!said) { said = 1; printf("[cellPad] a steering wheel is left to the wheel emulation, not read as a pad (PAD_SDL_WHEELS=1: read it)%c", 10); }
@@ -12850,10 +12986,22 @@ index f2b4c11..2e63335 100644
 +            if (!s_sdl_pad[i]) { if (slot < 0) slot = i; continue; }
 +            if (s_sdl.JoystickInstanceID(s_sdl.GameControllerGetJoystick(s_sdl_pad[i])) == id) open = 1;
 +        }
++        const unsigned vidpid = pad_sdl_index_id(d);
++        if (!open && slot < 0 && !pad_is_steam_dongle(vidpid))   /* a dongle's empty place makes room */
++            for (int i = 0; i < PAD_MAX_HOST_PORTS && slot < 0; i++)
++                if (s_sdl_quiet[i]) {
++                    s_sdl.GameControllerClose(s_sdl_pad[i]);
++                    s_sdl_pad[i] = NULL; s_sdl_quiet[i] = 0;
++                    pad_sdl_clear_feedback(i);
++                    slot = i;
++                }
 +        if (open || slot < 0) continue;
 +        s_sdl_pad[slot] = s_sdl.GameControllerOpen(d);
 +        if (s_sdl_pad[slot]) {
++            s_sdl_id[slot] = vidpid;
++            s_sdl_quiet[slot] = s_steam_mode && pad_is_steam_dongle(vidpid);
 +            const char* nm = s_sdl.GameControllerName(s_sdl_pad[slot]);
++            snprintf(s_sdl_name[slot], sizeof s_sdl_name[slot], "%s", nm ? nm : "controller");
 +            s_sdl_family[slot] = pad_sdl_family(s_sdl_pad[slot]);
 +            s_sdl_type[slot] = s_sdl.GameControllerGetType ? s_sdl.GameControllerGetType(s_sdl_pad[slot]) : 0;
 +            printf("[cellPad] port %d: %s (type %d, family %d)%c", slot, nm ? nm : "controller",
@@ -12872,13 +13020,13 @@ index f2b4c11..2e63335 100644
 +
 +static void pad_sdl_clear_feedback(int i)
 +{
-+    __atomic_store_n(&s_effect_request[i],0,__ATOMIC_RELAXED);
++    if (s_sdl_port[i] >= 0) __atomic_store_n(&s_effect_request[s_sdl_port[i]],0,__ATOMIC_RELAXED);
 +    s_effect_last[i]=0; s_effect_sent[i]=0;
 +    s_effect_adaptive[i]=s_effect_failed[i]=0;
 +    s_adaptive_sent[i]=0;
 +    s_body_last[i]=0; s_body_sent[i]=0; s_body_error[i]=0;
 +    if (i == 0) { memset(s_car_sent, 0, sizeof s_car_sent); memset(&s_feel_trig, 0, sizeof s_feel_trig); pad_haptics_device(NULL); }
-+    if(i==0 && __atomic_exchange_n(&s_feedback_test_until,0,__ATOMIC_RELAXED))
++    if(s_sdl_port[i]==0 && __atomic_exchange_n(&s_feedback_test_until,0,__ATOMIC_RELAXED))
 +        __atomic_store_n(&s_feedback_test_result,-2,__ATOMIC_RELAXED);
 +}
 +
@@ -12911,8 +13059,8 @@ index f2b4c11..2e63335 100644
 +            last_scan = 0;
 +            printf("[cellPad] port %d: controller removed\n", i);
 +            fflush(stdout);
-         }
-     }
++        }
++    }
 +    if (!last_scan || now - last_scan >= 1000) { last_scan = now; pad_sdl_dyn_scan(); }
 +
 +    for (int i = 0; i < PAD_MAX_HOST_PORTS; i++) {
@@ -12928,7 +13076,7 @@ index f2b4c11..2e63335 100644
 +                printf("[cellPad] port %d: controller removed\n",i); fflush(stdout);
 +            }
 +            hs->connected = 0;
-+            if(i==0 && __atomic_exchange_n(&s_feedback_test_until,0,__ATOMIC_RELAXED))
++            if(s_sdl_port[i]==0 && __atomic_exchange_n(&s_feedback_test_until,0,__ATOMIC_RELAXED))
 +                __atomic_store_n(&s_feedback_test_result,-2,__ATOMIC_RELAXED);
 +            continue;
 +        }
@@ -12974,9 +13122,9 @@ index f2b4c11..2e63335 100644
 +            /* In use: a button, a trigger, or a stick off its middle. */
 +            if (btns || hs->trigger_l2 > 12 || hs->trigger_r2 > 12 || hs->analog_lx != 128 || hs->analog_ly != 128) pad_haptics_used();
 +            pad_haptics_allow(active & 1, active & 2);
-+        }
+         }
 +        pad_sdl_effects(i, now, pad_effects_active(now));
-+    }
+     }
  }
  
 -#endif /* PAD_BACKEND_SDL2 */
@@ -12984,6 +13132,79 @@ index f2b4c11..2e63335 100644
 + * threads only copy a snapshot; none can close a handle another is reading.
 + * Pump and drain events even with no SDL window (the game uses a Win32 one).
 + * This worker, like the dynamically loaded SDL subsystem, lives until exit. */
++static int pad_src_live(int src)
++{
++    if (src >= PAD_SRC_XI) return s_xi_direct && s_xi_state[src - PAD_SRC_XI].connected;
++    return s_sdl_state[src - PAD_SRC_SDL].connected && !s_sdl_quiet[src - PAD_SRC_SDL];
++}
++/* Give every controller a port and keep it there until it goes. */
++static void pad_assign_ports(void)
++{
++    if (!s_steam_mode) {
++        for (int p = 0; p < PAD_MAX_HOST_PORTS; p++) s_port_src[p] = s_sdl_state[p].connected ? PAD_SRC_SDL + p : 0;
++        memcpy(s_port_state, s_sdl_state, sizeof s_port_state);
++        memcpy(s_port_family, s_sdl_family, sizeof s_port_family);
++        memcpy(s_port_type, s_sdl_type, sizeof s_port_type);
++        return;
++    }
++    if (s_xi_direct) pad_poll_xinput_to(s_xi_state);
++    for (int i = 0; i < PAD_MAX_HOST_PORTS; i++) {
++        const PadHostState* hs = &s_sdl_state[i];
++        if (s_sdl_quiet[i] && hs->connected &&
++            (hs->buttons || hs->trigger_l2 || hs->trigger_r2 || hs->analog_lx != 128 || hs->analog_ly != 128 ||
++             hs->analog_rx != 128 || hs->analog_ry != 128)) s_sdl_quiet[i] = 0;
++    }
++    for (int p = 0; p < PAD_MAX_HOST_PORTS; p++)
++        if (s_port_src[p] && !pad_src_live(s_port_src[p])) {
++            if (s_port_src[p] >= PAD_SRC_XI) {
++                s_xi_sent[s_port_src[p] - PAD_SRC_XI] = 0;
++                s_xi_family[s_port_src[p] - PAD_SRC_XI] = 0;
++                s_xi_name[s_port_src[p] - PAD_SRC_XI][0] = 0;
++                printf("[cellPad] port %d: XInput controller %d removed%c", p, s_port_src[p] - PAD_SRC_XI, 10);
++                fflush(stdout);
++            }
++            __atomic_store_n(&s_effect_request[p], 0, __ATOMIC_RELAXED);
++            s_port_src[p] = 0;
++        }
++    for (int n = 0; n < 2 * PAD_MAX_HOST_PORTS; n++) {     /* XInput's first */
++        const int src = n < PAD_MAX_HOST_PORTS ? PAD_SRC_XI + n : PAD_SRC_SDL + n - PAD_MAX_HOST_PORTS;
++        int at = -1, spare = -1;
++        if (!pad_src_live(src)) continue;
++        for (int p = PAD_MAX_HOST_PORTS - 1; p >= 0; p--) {
++            if (s_port_src[p] == src) at = p;
++            if (!s_port_src[p]) spare = p;
++        }
++        /* SDL's own number when it is free, so nothing changes without Steam. */
++        if (src < PAD_SRC_XI && !s_port_src[src - PAD_SRC_SDL]) spare = src - PAD_SRC_SDL;
++        if (at >= 0 || spare < 0) continue;
++        s_port_src[spare] = src;
++        if (src >= PAD_SRC_XI) {
++            printf("[cellPad] port %d: XInput controller %d %s%c", spare, src - PAD_SRC_XI, s_xi_name[src - PAD_SRC_XI], 10);
++            fflush(stdout);
++        }
++    }
++    for (int i = 0; i < PAD_MAX_HOST_PORTS; i++) s_sdl_port[i] = -1;
++    for (int p = 0; p < PAD_MAX_HOST_PORTS; p++) {
++        const int src = s_port_src[p];
++        if (src >= PAD_SRC_XI) {
++            const int k = src - PAD_SRC_XI;
++            s_port_state[p] = s_xi_state[k];
++            s_port_family[p] = s_xi_family[k] ? s_xi_family[k] : 2;
++            s_port_type[p] = 0;
++        } else if (src) {
++            const int i = src - PAD_SRC_SDL;
++            s_sdl_port[i] = p;
++            s_port_state[p] = s_sdl_state[i];
++            s_port_family[p] = s_sdl_family[i];
++            s_port_type[p] = s_sdl_type[i];
++        } else {
++            memset(&s_port_state[p], 0, sizeof s_port_state[p]);
++            s_port_state[p].analog_lx = s_port_state[p].analog_ly = s_port_state[p].analog_rx = s_port_state[p].analog_ry = 128;
++            s_port_family[p] = s_port_type[p] = 0;
++        }
++    }
++}
++
 +static SRWLOCK s_sdl_snapshot_lock = SRWLOCK_INIT;
 +static unsigned s_sdl_snapshot_guide;
 +static PadHostState s_sdl_snapshot[PAD_MAX_HOST_PORTS];
@@ -12991,6 +13212,25 @@ index f2b4c11..2e63335 100644
 +static int s_sdl_snapshot_type[PAD_MAX_HOST_PORTS];
 +static int s_host_family[PAD_MAX_HOST_PORTS];   /* family of each host port's pad */
 +static int s_host_type[PAD_MAX_HOST_PORTS];     /* and its SDL type */
++static char s_port_text[PAD_MAX_HOST_PORTS][PAD_SRC_NAME + 64];   /* for pad_host_report; snapshot lock */
++static void pad_describe_ports(void)
++{
++    static int was[PAD_MAX_HOST_PORTS], named;
++    const int again = named != s_xi_named;
++    named = s_xi_named;
++    for (int p = 0; p < PAD_MAX_HOST_PORTS; p++) {
++        const int src = s_port_src[p];
++        if (src == was[p] && !again) continue;
++        was[p] = src;
++        if (src >= PAD_SRC_XI) {
++            const int k = src - PAD_SRC_XI;
++            snprintf(s_port_text[p], sizeof s_port_text[p], "%s (XInput %d, family %d)", s_xi_name[k][0] ? s_xi_name[k] : "controller", k, s_port_family[p]);
++        } else if (src) {
++            const int i = src - PAD_SRC_SDL;
++            snprintf(s_port_text[p], sizeof s_port_text[p], "%s (SDL, %04x:%04x, type %d, family %d)", s_sdl_name[i], s_sdl_id[i] >> 16, s_sdl_id[i] & 0xffffu, s_sdl_type[i], s_sdl_family[i]);
++        } else s_port_text[p][0] = 0;
++    }
++}
 +static DWORD WINAPI pad_sdl_worker(void* ready)
 +{
 +    int ok = pad_sdl_dyn_init();
@@ -13000,16 +13240,20 @@ index f2b4c11..2e63335 100644
 +        /* Input is read directly, so discard queued SDL events after pumping. */
 +        s_sdl.FlushEvents(0, 0xFFFFu);
 +        pad_poll_sdl_dyn();
++        pad_assign_ports();
++        pad_xi_effects(GetTickCount64(), pad_effects_active(GetTickCount64()));
 +        AcquireSRWLockExclusive(&s_sdl_snapshot_lock);
-+        memcpy(s_sdl_snapshot, s_sdl_state, sizeof(s_sdl_snapshot));
-+        memcpy(s_sdl_snapshot_family, s_sdl_family, sizeof(s_sdl_snapshot_family));
-+        memcpy(s_sdl_snapshot_type, s_sdl_type, sizeof(s_sdl_snapshot_type));
++        memcpy(s_sdl_snapshot, s_port_state, sizeof(s_sdl_snapshot));
++        memcpy(s_sdl_snapshot_family, s_port_family, sizeof(s_sdl_snapshot_family));
++        memcpy(s_sdl_snapshot_type, s_port_type, sizeof(s_sdl_snapshot_type));
++        pad_describe_ports();
 +        s_sdl_snapshot_guide = s_sdl_guide;
 +        ReleaseSRWLockExclusive(&s_sdl_snapshot_lock);
 +        if (ready) { SetEvent((HANDLE)ready); ready = NULL; }
 +        Sleep(PAD_POLL_INTERVAL_MS);
 +    }
 +    for (int i = 0; i < PAD_MAX_HOST_PORTS; i++) pad_sdl_effects(i, GetTickCount64(), 0);
++    pad_xi_effects(GetTickCount64(), 0);
 +    return 0;
 +}
 +
@@ -13024,9 +13268,11 @@ index f2b4c11..2e63335 100644
 +    if (!hotplug) {
 +        if (!pad_sdl_dyn_init()) return 0;
 +        pad_poll_sdl_dyn();
-+        memcpy(s_host_state, s_sdl_state, sizeof(s_host_state));
-+        memcpy(s_host_family, s_sdl_family, sizeof(s_host_family));
-+        memcpy(s_host_type, s_sdl_type, sizeof(s_host_type));
++        pad_assign_ports();
++        pad_xi_effects(GetTickCount64(), pad_effects_active(GetTickCount64()));
++        memcpy(s_host_state, s_port_state, sizeof(s_host_state));
++        memcpy(s_host_family, s_port_family, sizeof(s_host_family));
++        memcpy(s_host_type, s_port_type, sizeof(s_host_type));
 +        s_guide = s_sdl_guide;
 +        return 1;
 +    }
@@ -13049,6 +13295,21 @@ index f2b4c11..2e63335 100644
 +}
 +
 +#endif /* PAD_BACKEND_XINPUT: SDL2 at run time */
++
++/* One line for a debug report: who started the game and what plays each port. */
++void pad_host_report(char* out, size_t n)
++{
++#if PAD_BACKEND_XINPUT
++    int len = snprintf(out, n, "started by Steam: %s, Steam overlay: %s, read by %s", pad_steam_env() ? "yes" : "no",
++                       pad_steam_overlay() ? "yes" : "no", !s_sdl_ok ? "XInput" : s_xi_direct ? "XInput and SDL" : "SDL");
++    AcquireSRWLockShared(&s_sdl_snapshot_lock);
++    for (int p = 0; p < PAD_MAX_HOST_PORTS && len > 0 && (size_t)len < n; p++)
++        if (s_port_text[p][0]) len += snprintf(out + len, n - (size_t)len, "; port %d: %s", p, s_port_text[p]);
++    ReleaseSRWLockShared(&s_sdl_snapshot_lock);
++#else
++    snprintf(out, n, "SDL");
++#endif
++}
 +
 +/* Host-only F1 API: no SDL handle crosses to the UI thread. */
 +int pad_feedback_test(void)
@@ -13078,7 +13339,7 @@ index f2b4c11..2e63335 100644
  
  /* ---------------------------------------------------------------------------
   * Poll dispatcher
-@@ -407,7 +1938,6 @@ static void pad_shutdown_backend(void)
+@@ -407,7 +2196,6 @@ static void pad_shutdown_backend(void)
   * 4 ms is 250 Hz, well above the 60 Hz a title can actually observe (and above
   * a real DualShock 3's own report rate), so no game can tell the difference,
   * including one sampling for button-press edges. */
@@ -13086,7 +13347,7 @@ index f2b4c11..2e63335 100644
  
  static unsigned long long pad_now_ms(void)
  {
-@@ -421,27 +1951,210 @@ static unsigned long long pad_now_ms(void)
+@@ -421,27 +2209,210 @@ static unsigned long long pad_now_ms(void)
  #endif
  }
  
@@ -13251,7 +13512,7 @@ index f2b4c11..2e63335 100644
 +          }
 +      } }
 +    pad_skip_movie(&s_host_state[0]);
- #endif
++#endif
 +    pad_auto_install(&s_host_state[0]);
 +
 +    /* For a port's own overlay (a settings screen): every port's buttons ORed,
@@ -13262,7 +13523,7 @@ index f2b4c11..2e63335 100644
 +          if (s_host_state[i].connected) all |= s_host_state[i].buttons;
 +#if PAD_BACKEND_XINPUT
 +      if (s_guide) all |= 1u << 16;
-+#endif
+ #endif
 +      g_pad_menu_buttons = all; /* F1 always navigates with physical buttons. */
 +
 +      if (g_pad_input_blocked)
@@ -13302,7 +13563,7 @@ index f2b4c11..2e63335 100644
  }
  
  /* ---------------------------------------------------------------------------
-@@ -465,12 +2178,23 @@ s32 cellPadInit(u32 max_connect)
+@@ -465,12 +2436,23 @@ s32 cellPadInit(u32 max_connect)
      s_pad_initialized = 1;
      s_max_connect = max_connect > CELL_PAD_MAX_PORT_NUM ? CELL_PAD_MAX_PORT_NUM : max_connect;
      memset(s_port_setting, 0, sizeof(s_port_setting));
@@ -13327,7 +13588,7 @@ index f2b4c11..2e63335 100644
  
      return CELL_OK;
  }
-@@ -482,13 +2206,74 @@ s32 cellPadEnd(void)
+@@ -482,13 +2464,74 @@ s32 cellPadEnd(void)
      if (!s_pad_initialized)
          return CELL_PAD_ERROR_NOT_OPENED;
  
@@ -13402,7 +13663,7 @@ index f2b4c11..2e63335 100644
  void cellPad_poll(void)
  {
      if (s_pad_initialized) {
-@@ -516,6 +2301,25 @@ s32 cellPadGetData(u32 port_no, CellPadData* data_guest)
+@@ -516,6 +2559,25 @@ s32 cellPadGetData(u32 port_no, CellPadData* data_guest)
      CellPadData _d; CellPadData* data = &_d;
      memset(data, 0, sizeof(CellPadData));
  
@@ -13428,7 +13689,7 @@ index f2b4c11..2e63335 100644
      /* Poll fresh state */
      pad_poll_backend();
  
-@@ -581,6 +2385,17 @@ skip_inject: ;
+@@ -581,6 +2643,17 @@ skip_inject: ;
          len = CELL_PAD_LEN_CHANGE_PRESS_ON;
  
      data->len = len;
@@ -13446,7 +13707,7 @@ index f2b4c11..2e63335 100644
      /* button[0] is reserved and 0 on hardware; button[1] carries the pad mode
       * in its high nibble (0x7) and len/2 in its low one. GH3 drops any packet
       * whose button[0] is non-zero -- with len (8) there, every press was
-@@ -610,7 +2425,7 @@ skip_inject: ;
+@@ -610,7 +2683,7 @@ skip_inject: ;
        } }
  
      /* PAD_SCRIPT="<sec>:<mask>,<sec>:<mask>,..." -- press a NAMED button at a
@@ -13455,7 +13716,7 @@ index f2b4c11..2e63335 100644
       * CROSS and START, which is enough to clear a "press start" screen but not
       * to navigate a menu: You Don't Know Jack needs DOWN to move off its name
       * field before CROSS means anything. Masks are CELL_PAD_CTRL_* packed as
-@@ -618,7 +2433,7 @@ skip_inject: ;
+@@ -618,7 +2691,7 @@ skip_inject: ;
       * LEFT 0x0080, RIGHT 0x0020, CROSS 0x4000, CIRCLE 0x2000, TRIANGLE 0x1000.
       * Legit input simulation on the same footing as PAD_AUTOPRESS/PAD_STICK. */
      { static int s_sc = -1;
@@ -13464,7 +13725,7 @@ index f2b4c11..2e63335 100644
        static unsigned long long t0 = 0;   /* not ULONGLONG: this builds on POSIX too */
        if (s_sc < 0) {
            s_sc = 0;
-@@ -626,32 +2441,33 @@ skip_inject: ;
+@@ -626,32 +2699,33 @@ skip_inject: ;
            if (e && *e) {
                s_sc = 1; t0 = GetTickCount64();
                const char* p = e;
@@ -13503,7 +13764,7 @@ index f2b4c11..2e63335 100644
                    if (!said[i]) { said[i] = 1;
                        printf("[cellPad] PAD_SCRIPT t=%.1fs press 0x%04X\n", ev[i].t, ev[i].mask); }
                }
-@@ -660,14 +2476,15 @@ skip_inject: ;
+@@ -660,14 +2734,15 @@ skip_inject: ;
  
      /* PAD_FILE=<path> -- closed-loop input. Each poll, if the file holds a
       * button mask (same encoding as PAD_SCRIPT), press it for a fixed number
@@ -13522,7 +13783,7 @@ index f2b4c11..2e63335 100644
       *                            # long hold; the default is 40)
       */
      { static int s_pf = -1; static char pf_path[512];
-@@ -691,7 +2508,8 @@ skip_inject: ;
+@@ -691,7 +2766,8 @@ skip_inject: ;
                    if (held_n > 0) { FILE* w = fopen(pf_path, "wb"); if (w) fclose(w); }
                }
            }
@@ -13532,7 +13793,7 @@ index f2b4c11..2e63335 100644
                data->button[CELL_PAD_BTN_OFFSET_DIGITAL1] |= (u16)(held_mask & 0xFF);
                data->button[CELL_PAD_BTN_OFFSET_DIGITAL2] |= (u16)((held_mask >> 8) & 0xFF); }
        } }
-@@ -714,7 +2532,7 @@ skip_inject: ;
+@@ -714,7 +2790,7 @@ skip_inject: ;
                   sscanf(e, "%d,%d,%d,%d,%lf,%lf", &a,&b,&c,&d,&s_from,&s_until);
                   s_v[0]=(unsigned char)a; s_v[1]=(unsigned char)b;
                   s_v[2]=(unsigned char)c; s_v[3]=(unsigned char)d; } }
@@ -13541,7 +13802,7 @@ index f2b4c11..2e63335 100644
                    hs->analog_rx = s_v[2]; hs->analog_ry = s_v[3];
                    hs->connected = 1; }
        /* PAD_SWEEP=<seconds per step>: walk the sticks through a fixed set of
-@@ -744,8 +2562,26 @@ skip_inject: ;
+@@ -744,8 +2820,26 @@ skip_inject: ;
                  fprintf(stderr, "[PADSWEEP] step %d: l=(%u,%u) r=(%u,%u)%c", k,
                          steps[k][0], steps[k][1], steps[k][2], steps[k][3], 10); } }
          } } }
@@ -13570,7 +13831,7 @@ index f2b4c11..2e63335 100644
      data->button[CELL_PAD_BTN_OFFSET_ANALOG_LEFT_X]  = hs->analog_lx;
      data->button[CELL_PAD_BTN_OFFSET_ANALOG_LEFT_Y]  = hs->analog_ly;
  
-@@ -781,8 +2617,16 @@ skip_inject: ;
+@@ -781,8 +2875,16 @@ skip_inject: ;
              { CELL_PAD_BTN_OFFSET_DIGITAL2, 0x08, CELL_PAD_BTN_OFFSET_PRESS_R1 },
              { CELL_PAD_BTN_OFFSET_DIGITAL2, 0x01, CELL_PAD_BTN_OFFSET_PRESS_L2 },
              { CELL_PAD_BTN_OFFSET_DIGITAL2, 0x02, CELL_PAD_BTN_OFFSET_PRESS_R2 } };
@@ -13588,7 +13849,7 @@ index f2b4c11..2e63335 100644
                  data->button[pm[k].off] = 255;
      }
  
-@@ -808,7 +2652,8 @@ emit:
+@@ -808,7 +2910,8 @@ emit:
       * call made that loop infinite: the main thread pegged one core inside
       * libpad and the title never got past its first rendered screen.
       *
@@ -13598,7 +13859,7 @@ index f2b4c11..2e63335 100644
       * after that until the next one arrives (pad_poll_backend sets the flag when
       * it actually re-polls, every PAD_POLL_INTERVAL_MS). That is what the
       * hardware does: a pad streams reports at a fixed rate whether or not
-@@ -821,14 +2666,6 @@ emit:
+@@ -821,14 +2924,6 @@ emit:
       * attack firing once.
       *
       * PAD_ALWAYS_CHANGE=1 restores the old always-a-packet behaviour. */
@@ -13613,7 +13874,7 @@ index f2b4c11..2e63335 100644
      {
          unsigned int ea = (unsigned int)(uintptr_t)data_guest;
          vm_write32((unsigned long long)ea + 0, (unsigned int)data->len);   /* len (s32) */
-@@ -866,8 +2703,8 @@ s32 cellPadGetInfo(CellPadInfo2* info)
+@@ -866,8 +2961,8 @@ s32 cellPadGetInfo(CellPadInfo2* info)
       * it ever finished booting. Both entry points describe the same hardware
       * and have to answer the same way. */
      u32 connected = 0;
@@ -13624,7 +13885,7 @@ index f2b4c11..2e63335 100644
  
      vm_write32(gaddr + 0x00, s_max_connect);
      vm_write32(gaddr + 0x04, connected);
-@@ -877,11 +2714,12 @@ s32 cellPadGetInfo(CellPadInfo2* info)
+@@ -877,11 +2972,12 @@ s32 cellPadGetInfo(CellPadInfo2* info)
       * Packed for 7 ports, status landed at 0x28 and GH3 -- which reads
       * info+0x208+port -- saw port 0 disconnected and never polled the pad. */
      for (u32 i = 0; i < CELL_PAD_MAX_PORT_NUM; i++) {
@@ -13642,7 +13903,7 @@ index f2b4c11..2e63335 100644
      }
      return CELL_OK;
  }
-@@ -903,12 +2741,26 @@ s32 cellPadGetInfo2(CellPadInfo2* info_guest)
+@@ -903,12 +2999,26 @@ s32 cellPadGetInfo2(CellPadInfo2* info_guest)
      info->max_connect = s_max_connect;
  
      u32 connected = 0;
@@ -13671,7 +13932,7 @@ index f2b4c11..2e63335 100644
              info->port_setting[i]      = s_port_setting[i];
              info->device_capability[i] = CELL_PAD_CAPABILITY_PS3_CONFORMITY
                                         | CELL_PAD_CAPABILITY_PRESS_MODE
-@@ -918,7 +2770,7 @@ s32 cellPadGetInfo2(CellPadInfo2* info_guest)
+@@ -918,7 +3028,7 @@ s32 cellPadGetInfo2(CellPadInfo2* info_guest)
              info->device_type[i]       = CELL_PAD_DEV_TYPE_STANDARD;
              connected++;
          } else {
@@ -13680,7 +13941,7 @@ index f2b4c11..2e63335 100644
          }
      }
      info->now_connect = connected;
-@@ -960,10 +2812,21 @@ s32 cellPadPeriphGetInfo(CellPadPeriphInfo* info_guest)
+@@ -960,10 +3070,21 @@ s32 cellPadPeriphGetInfo(CellPadPeriphInfo* info_guest)
  
      u32 connected = 0;
      for (u32 i = 0; i < s_max_connect && i < CELL_PAD_MAX_PORT_NUM; i++) {
@@ -13703,7 +13964,7 @@ index f2b4c11..2e63335 100644
              info->port_setting[i]      = s_port_setting[i];
              info->device_capability[i] = CELL_PAD_CAPABILITY_PS3_CONFORMITY
                                         | CELL_PAD_CAPABILITY_PRESS_MODE
-@@ -975,7 +2838,7 @@ s32 cellPadPeriphGetInfo(CellPadPeriphInfo* info_guest)
+@@ -975,7 +3096,7 @@ s32 cellPadPeriphGetInfo(CellPadPeriphInfo* info_guest)
              info->pclass_profile[i]    = 0;
              connected++;
          } else {
@@ -13712,7 +13973,7 @@ index f2b4c11..2e63335 100644
          }
      }
      info->now_connect = connected;
-@@ -985,7 +2848,7 @@ s32 cellPadPeriphGetInfo(CellPadPeriphInfo* info_guest)
+@@ -985,7 +3106,7 @@ s32 cellPadPeriphGetInfo(CellPadPeriphInfo* info_guest)
            vm_write32((unsigned long long)ea + _o, *(u32*)((char*)info + _o)); }
  
      { static int _n = 0;
@@ -13721,7 +13982,7 @@ index f2b4c11..2e63335 100644
            printf("[cellPad] PeriphGetInfo(max=%u now=%u) -> STANDARD class\n",
                   info->max_connect, connected); }
      return CELL_OK;
-@@ -1039,6 +2902,39 @@ s32 cellPadSetPressMode(u32 port_no, u32 mode)
+@@ -1039,6 +3160,39 @@ s32 cellPadSetPressMode(u32 port_no, u32 mode)
      return CELL_OK;
  }
  
@@ -13761,7 +14022,7 @@ index f2b4c11..2e63335 100644
  s32 cellPadGetCapabilityInfo(u32 port_no, CellPadCapabilityInfo* info)
  {
      if (!s_pad_initialized)
-@@ -1048,8 +2944,12 @@ s32 cellPadGetCapabilityInfo(u32 port_no, CellPadCapabilityInfo* info)
+@@ -1048,8 +3202,12 @@ s32 cellPadGetCapabilityInfo(u32 port_no, CellPadCapabilityInfo* info)
          return CELL_PAD_ERROR_INVALID_PARAMETER;
  
      u32 info_ea = (u32)(uintptr_t)info;
@@ -13776,7 +14037,7 @@ index f2b4c11..2e63335 100644
  
      /* Report standard DualShock 3 capabilities */
      vm_write32(info_ea, CELL_PAD_CAPABILITY_PS3_CONFORMITY
-@@ -1071,25 +2971,46 @@ s32 cellPadSetActDirect(u32 port_no, CellPadActParam* param)
+@@ -1071,25 +3229,46 @@ s32 cellPadSetActDirect(u32 port_no, CellPadActParam* param)
  
      param = GUEST_PTR(param, CellPadActParam*);
  
@@ -13836,7 +14097,7 @@ index f2b4c11..2e63335 100644
  #endif
  
      return CELL_OK;
-@@ -1106,3 +3027,81 @@ s32 cellPadClearBuf(u32 port_no)
+@@ -1106,3 +3285,81 @@ s32 cellPadClearBuf(u32 port_no)
      /* Nothing to clear in our implementation -- state is polled fresh */
      return CELL_OK;
  }

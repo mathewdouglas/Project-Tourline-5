@@ -33,7 +33,7 @@ int main(int argc,char** argv) {
  puts("PASS: modern-controls settings parse/store, preload-off preservation, no boot command");
 }
 ''', encoding='utf-8')
-flags = f'/nologo /O1 /EHsc /MD /std:c++20 /D_CRT_SECURE_NO_WARNINGS /W0 /I"{ROOT}/src" /I"{ROOT}/external/tomlplusplus" /I"{runtime}/include" /I"{runtime}/runtime/ppu"'
+flags = f'/nologo /O1 /EHsc /MD /std:c++20 /D_CRT_SECURE_NO_WARNINGS /W0 /I"{ROOT}/src" /I"{ROOT}/external/tomlplusplus" /I"{runtime}/include" /I"{runtime}/runtime/ppu" /I"{runtime}/libs/input"'
 commands = [f'"{clang}" {flags} /Fo"{work}/mapping.obj" /Fe"{work}/mapping.exe" "{ROOT}/scripts/test/modern_controls.cpp"']
 for src, out in [(ROOT/'src/gt5p_settings.cpp','settings'), (ROOT/'src/gt5p_settings_ui.cpp','ui'), (ROOT/'src/gt5p_keymap.cpp','keymap'), (probe,'probe')]:
     commands.append(f'"{clang}" {flags} /c /Fo"{work}/{out}.obj" "{src}"')
