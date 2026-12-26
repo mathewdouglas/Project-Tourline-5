@@ -188,7 +188,7 @@ static void rp_after(RpJob* j, const uint8_t* ls, uint32_t w, uint32_t pc, uint8
 
 static void rp_report(uint32_t ms)
 {
-    const double s = (ms - s_rp_ms0) / 1000.0, tick = (double)(__rdtsc() - s_rp_tsc0) / s;
+    const double s = (ms - s_rp_ms0) / 1000.0, tick = (double)(__rdtsc() - s_rp_tsc0);   /* cycles of the stretch: x / tick is CPU time per time */
     const uint64_t vtx = s_rp_cyc[RP_G_UNPACK] + s_rp_cyc[RP_G_SKIN] + s_rp_cyc[RP_G_PACK];
     fprintf(stderr, "[w4-reuse] %.0f jobs/s %.2fM vtx/s | CPU ms/s: unpack %.1f skin %.1f pack %.1f index+cull %.1f publish %.1f rest %.1f\n",
             s_rp_jobs / s, s_rp_vertices / s / 1e6, s_rp_cyc[RP_G_UNPACK] / tick * 1e3, s_rp_cyc[RP_G_SKIN] / tick * 1e3,
@@ -255,4 +255,61 @@ static void rp_finish(RpJob* j)
     s_rp_jobs++; s_rp_vertices += j->vertices;
     if (ms - s_rp_ms0 >= 5000u) rp_report(ms);
     _InterlockedExchange(&s_rp_lock, 0);
+}
+
+/* GT5P_W4_SKIP_TEST=<percent>[,<percent>..] with GT5P_AB=8f and GT5P_AB_ARMS=<how many>: the most that keeping finished
+ * parts could give. While the state is "on", so many percent of the jobs, picked at random, publish a draw of nothing right
+ * after they have read their own block: no vertices, no triangles, nothing for the walker to copy. Cars flicker. */
+extern volatile int g_ps3_ab, g_ps3_ab_arm;
+static volatile long s_rp_empty;
+
+static int rp_skip_now(void)
+{
+    static int n = -1, pct[8];
+    static _Thread_local uint32_t rnd;
+    if (__builtin_expect(n < 0, 0)) {
+        const char* e = getenv("GT5P_W4_SKIP_TEST");
+        int k = 0;
+        while (e && *e && k < 8) { pct[k++] = atoi(e); e = strchr(e, ','); if (e) e++; }
+        n = k;
+    }
+    if (!n || g_ps3_ab != 1) return 0;
+    const int a = g_ps3_ab_arm;
+    if (!rnd) rnd = (uint32_t)__rdtsc() | 1u;
+    rnd ^= rnd << 13; rnd ^= rnd >> 17; rnd ^= rnd << 5;
+    return (int)(rnd % 100u) < pct[a >= 1 && a <= n ? a - 1 : 0];
+}
+
+/* After op 0x04. 1: published as empty, the job is done; 0: run the job. */
+static int rp_publish_none(spu_context* ctx, uint32_t w)
+{
+    uint8_t* ls = ctx->ls;
+    const uint32_t jd = w4_rd32(ls, w + 0x1D0u), slot = w4_rd32(ls, jd + 0x20u), size = w4_rd32(ls, jd + 0x24u), sem = w4_rd32(ls, jd + 0x28u);
+    if (jd < 0x10000u || jd >= 0x3FF00u || w4_rd32(ls, jd + 0x18u) || w4_rd32(ls, w + 0x420u) || !slot || !size || size > 0x1000u || (size & 3u)) return 0;
+    w4_wr32(ls, w + 0x114u, 0u); w4_wr32(ls, w + 0x118u, 0u);
+    w4_op_27(ctx, w);                          /* takes the output buffer, as every job does, for no triangles */
+    for (uint32_t i = 0; i < 16u; i++) w4_wr32(ls, w + 0x440u + i * 4u, 0u);
+    w4_wr32(ls, w + 0x430u, 0u);
+    const uint32_t c0 = w4_rd32(ls, w + 0xC0u), tag = ls[(w + (c0 & ~3u) + 0xC4u) & 0x3FFFFu];
+    uint32_t at = (w4_rd32(ls, w + 0xD0u) + 127u) & ~127u;
+    if (sem) {                                 /* the vertex ring stays where it is; the graphics side still waits for its release */
+        const uint32_t m = 1u << (w4_rd32(ls, w + 0x98u) & 31u);
+        u128 v = {0};
+        v._u32[0] = m;  spu_wrch(ctx, MFC_WrTagMask, v);
+        v._u32[0] = 0u; spu_wrch(ctx, MFC_WrTagUpdate, v);
+        while (spu_rdch(ctx, MFC_RdTagStat)._u32[0] != m) {}
+        w4_wr32(ls, at, 0x00041D6Cu);       w4_wr32(ls, at + 4u, w4_rd32(ls, w + 0x8Cu) & 0xFF0u);
+        w4_wr32(ls, at + 8u, 0x00041D74u);  w4_wr32(ls, at + 12u, w4_rd32(ls, w + 0x88u));
+        w4_mfc_put(ctx, at, sem, 16u, tag);
+        at += 128u;
+    }
+    at += (slot - at) & 127u;
+    if (at + size > SPU_LS_SIZE) return 0;
+    memset(ls + at, 0, size);
+    w4_mfc_put(ctx, at, slot, size, tag);
+    w4_wr32(ls, w + 0xD0u, (at + size + 127u) & ~127u);
+    w4_wr32(ls, w + 0xE0u, (at + size + 127u) & ~127u);
+    const long n = _InterlockedIncrement(&s_rp_empty);
+    if (n == 1 || n % 1000000 == 0) { fprintf(stderr, "[w4-skip] %ld jobs published as empty\n", n); fflush(stderr); }
+    return 1;
 }

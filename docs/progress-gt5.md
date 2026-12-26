@@ -19,6 +19,20 @@
 - **No change:** the 4 GB wrap in `vm_block_reserved()` (such a copy leaves guest memory anyway); single rounding in `w4_op_0a` (`GT5P_W4_VM_FMA=1` rounds so by choice, `=0` is exact); the controller's first read (`BUG-22`; runs under a lock); `rsx_rt_alpha.h`'s static scratch (`BUG-16`; one thread); the second reflection ray with `RSX_RT_SPLIT=0` (`RT-05`; a diagnostic setting).
 - **Repaired before, by the performance branch:** `BUG-10`, `BUG-12`, `BUG-19`, `BUG-20`, `BUG-23` to `BUG-28`.
 
+**2026-12-26, `feature/0.8.7-jobmgr`: how much of the car geometry comes again (`GT5P_W4_REUSE=1`, probe build). Most of it, but it is a smaller part of the work than the probe used to say.** Crowded Monza, 1080p, no frame limit, one race per version, about 27 stretches of 5 s; the shares are of the time in W4's steps.
+
+- **Shares seen within 60 ms:**
+
+  | Car batches | Share of W4's time, 01.04 / 02.11 | Same pose | Same pose by the looser rule |
+  | --- | ---: | ---: | ---: |
+  | with a camera | 96% / 97% | 51% / 53% | 88% / 85% |
+  | without one (simple shapes for shadow maps) | 4% / 3% | 93% / 90% | 97% / 97% |
+
+  The looser rule: the blend between two levels of detail in steps of 1/32 and matrices to 2e-4, as gt5-recomp has it. The blend is what makes the difference; a third to a half of the batches are between two levels. 6.4 million hits had the same packed vertices, none had others.
+- **The batches without a camera, the simplest to keep, are too few to be worth it alone.**
+- **The probe's times were five times too high.** It printed the sum of each 5 s stretch as "ms/s". Its shares were right. Corrected, W4 takes about 1.16 s of processor time a second on 01.04 (probe included) and 0.97 on 02.11: about 11 ms a picture, or some 11% of all work. The profile from outside agrees (`jp3`, `jp4`, 0.8.6: 17 of 250 to 263 Mcycles in W4's own code, plus its transfers). So kept parts could save about 10% of the cycles at the very most, before their own cost.
+- **Next:** the limit in FPS, `GT5P_W4_SKIP_TEST=45,85` with `GT5P_AB=8f GT5P_AB_ARMS=2` (probe builds only): that share of the car jobs publishes a draw of nothing, on and off within one race.
+
 **2026-12-26, review of gt5-recomp v1.3.0 (MIT; tag `v1.3.0`, one commit after v1.2.2). Release notes and the changed source read; nothing built or run.**
 
 - **Its speed gain is a repair of "Fast drawing"** (cars kept between pictures; first in the list of the v1.2.2 review below, not built here). The memory for finished parts was a ring of 6 x 16 MB, given away 16 MB at a time. With 16 cars it was full within a minute; from then on up to nine tenths of all car jobs ran again in every picture. Theirs: 9% less time a picture in the first half minute, slowest spot 77 to 82 FPS, 02.11, High Speed Ring, 16 cars. We never had the feature, so nothing of ours is broken in that way, and the 9% is not ours to expect.
