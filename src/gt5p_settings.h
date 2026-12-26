@@ -32,6 +32,9 @@ struct Gt5pSettings {
     bool borderless = false;    /* a borderless window over the monitor (RSX_WINDOW_MODE) */
     bool vsync        = true;   /* wait for the monitor's vblank when presenting */
     bool vrr          = false;  /* allow tearing, for a variable refresh monitor (RSX_VRR) */
+    bool hdr = false;           /* HDR10 output on a monitor in HDR mode (RSX_HDR) */
+    int hdr_paper_white = 200;  /* nits of the game's white: HUD, menus, a white wall (RSX_HDR_PAPER_WHITE) */
+    int hdr_peak = 0;           /* nits of the brightest highlights; 0 = what the monitor reports (RSX_HDR_PEAK) */
     bool vram_budget  = false;  /* trim textures when over the DXGI video memory budget (RSX_VRAM_BUDGET) */
     bool shader_cache = true;   /* keep compiled shaders in shadercache/ between runs */
     bool shader_dxc = true;     /* guest SM 6.0 (default since 0.1.0); "fxc" selects SM 5.0 */
@@ -102,6 +105,13 @@ struct Gt5pSettings {
     bool cockpit_fov_relative = false; /* cockpit field of view mode: absolute or relative (GT5P_COCKPIT_FOV_MODE) */
     int cockpit_fov_deg = 0;          /* absolute: cockpit view's vertical field of view, 30..100 degrees; 0 = the game's (GT5P_COCKPIT_FOV_DEG) */
     int cockpit_fov_add = 0;          /* relative: degrees added to the game's, -30..60; 0 = the game's (GT5P_COCKPIT_FOV_ADD) */
+    int seat_height  = 0;             /* driver's seat, centimetres up, -15..25 (GT5P_SEAT_HEIGHT) */
+    int seat_forward = 0;             /* centimetres toward the windscreen, -25..25 (GT5P_SEAT_FORWARD) */
+    int seat_side    = 0;             /* centimetres to the right, -20..20 (GT5P_SEAT_SIDE) */
+    int seat_tilt    = 0;             /* degrees, + looks up, -15..15 (GT5P_SEAT_TILT) */
+    bool bloom_all_views = false;     /* bloom and lens flares in every view (GT5_PATCH_ENABLE_BLOOM_AND_LENS_FLARES_IN_ALL_CAMERAS) */
+    bool analogue_dials = false;      /* analogue dials in every view (GT5_PATCH_ANALOGUE_DIALS_IN_ALL_CAMERAS) */
+    bool chase_cam_car5 = false;      /* chase view with CAR5's field of view and pitch (GT5_PATCH_CHASE_CAMERA_CAR5_FOV_AND_PITCH) */
     bool unlock_fps = false;          /* RPCS3 Unlock FPS patch (GT5_PATCH_UNLOCK_FPS, 02.11) */
     bool throttle_linearity = false;  /* RPCS3 Accurate Throttle Linearity patch (GT5_PATCH_ACCURATE_THROTTLE_LINEARITY) */
     int unlock_event_rules = 0;       /* event rules the player may change: 0 off, 1 assists, 2 assists and tyres (GT5_PATCH_UNLOCK_EVENT_RULES, #104) */

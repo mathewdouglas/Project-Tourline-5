@@ -52,6 +52,8 @@
 #include "gt5p_cockpit_fov.h"
 bool gt5p_free_look_available();  /* gt5p_free_look.cpp */
 void gt5p_free_look_set(int mode);
+bool gt5p_seat_available();       /* the driver's seat, same file: 0 height, 1 forward, 2 side, 3 tilt */
+void gt5p_seat_set(int part, int value);
 #include "gt5p_debug_export.h"
 extern "C" { int gt5p_ai_driver_available(void); int gt5p_ai_driver_on(void); void gt5p_ai_driver_set(int on);  /* gt5p_ai_driver.cpp */
 int gt5p_ai_driver_ready(void);
@@ -108,6 +110,8 @@ void wheel_host_set_ffb_mute(int on);           /* wheel_host_win.c */
 void wheel_host_set_map(const char* steer, const char* pedals, const char* buttons); /* wheel_host_win.c */
 void rsx_d3d12_set_present_sync(int interval);  /* rsx_d3d12_backend.c */
 void rsx_d3d12_set_dlss_mode(int mode);         /* rsx_d3d12_backend.c */
+void rsx_d3d12_set_hdr_levels(int paper_white, int peak);   /* rsx_d3d12_backend.c: nits; -1 keeps, peak 0 = the monitor's */
+int  rsx_d3d12_hdr_display(void);               /* rsx_d3d12_backend.c: 1 the window is on a monitor in HDR mode, 0 not, -1 unknown */
 void rsx_d3d12_set_upscaler(int which);         /* rsx_d3d12_backend.c */
 void rsx_d3d12_set_vram_budget(int on);         /* rsx_d3d12_backend.c */
 void rsx_d3d12_set_reflection_scale(int v);     /* 0 automatic, 1, 2, 4 */
@@ -540,6 +544,23 @@ const std::vector<Item>& items()
           [](const UiSettings& s) { return s.fps_indicator; },
           [](UiSettings& s, int v) { s.fps_indicator = v; },
           [](int v) { gt5p_fpshud_set_mode(v); } },
+        { L"HDR", L"HDR output",
+          L"Highlights such as the sun, lamps and reflections on paint shine brighter than white. Needs an HDR monitor with HDR turned on in Windows' display settings; otherwise the picture stays as it is. Takes effect after a restart.",
+          "RSX_HDR", kOnOff,
+          [](const UiSettings& s) { return s.hdr ? 1 : 0; },
+          [](UiSettings& s, int v) { s.hdr = v != 0; }, nullptr },
+        { L"HDR", L"Paper white",
+          L"How bright the game's white is: menus, the race display, a white wall in daylight. Raise it in a bright room. Applies live.",
+          "RSX_HDR_PAPER_WHITE", { {80, L"80 nits"}, {100, L"100 nits"}, {120, L"120 nits"}, {150, L"150 nits"}, {175, L"175 nits"}, {200, L"200 nits"}, {250, L"250 nits"}, {300, L"300 nits"}, {400, L"400 nits"}, {500, L"500 nits"} },
+          [](const UiSettings& s) { return s.hdr_paper_white; },
+          [](UiSettings& s, int v) { s.hdr_paper_white = v; },
+          [](int v) { rsx_d3d12_set_hdr_levels(v, -1); } },
+        { L"HDR", L"Peak brightness",
+          L"How bright the brightest highlights get. Monitor uses what the monitor tells Windows; set it by hand if highlights look flat or lose their colour. Applies live.",
+          "RSX_HDR_PEAK", { {0, L"Monitor"}, {400, L"400 nits"}, {500, L"500 nits"}, {600, L"600 nits"}, {800, L"800 nits"}, {1000, L"1000 nits"}, {1200, L"1200 nits"}, {1500, L"1500 nits"}, {2000, L"2000 nits"}, {4000, L"4000 nits"} },
+          [](const UiSettings& s) { return s.hdr_peak; },
+          [](UiSettings& s, int v) { s.hdr_peak = v; },
+          [](int v) { rsx_d3d12_set_hdr_levels(-1, v); } },
         { L"SHADERS", L"Shader cache",
           L"Keep compiled shaders in the shadercache folder, so a screen seen before does not "
           L"stutter while they are rebuilt.",
@@ -992,7 +1013,7 @@ const std::vector<Item>& items()
           [](const UiSettings& s) { return s.mirror ? 1 : 0; },
           [](UiSettings& s, int v) { s.mirror = v != 0; },
           [](int) { /* pushed in set_value via gt5p_lod_apply */ } },
-        { L"GAME", L"Cockpit FOV mode",
+        { L"COCKPIT", L"Cockpit FOV mode",
           L"Absolute sets the cockpit view's field of view itself, the same for every car (the "
           L"number FOV calculators give). Relative adds degrees to the game's own, which keeps the "
           L"game's differences between cars. Only the cockpit view changes. Applies live. From "
@@ -1001,7 +1022,7 @@ const std::vector<Item>& items()
           [](const UiSettings& s) { return s.cockpit_fov_relative ? 1 : 0; },
           [](UiSettings& s, int v) { s.cockpit_fov_relative = v != 0; },
           [](int v) { gt5p_cockpit_fov_set_relative(v != 0); } },
-        { L"GAME", L"Cockpit field of view",
+        { L"COCKPIT", L"Cockpit field of view",
           L"The view from the driver's seat, in degrees top to bottom (vertical); the side-to-side "
           L"angle at 16:9 is in brackets, and is wider at 21:9. Game default keeps the game's own, "
           L"which varies by car. Only the cockpit view changes; bumper, roof and chase views stay "
@@ -1015,7 +1036,7 @@ const std::vector<Item>& items()
           [](const UiSettings& s) { return s.cockpit_fov_deg; },
           [](UiSettings& s, int v) { s.cockpit_fov_deg = v; },
           [](int v) { gt5p_cockpit_fov_set_deg(v); } },
-        { L"GAME", L"Cockpit field of view",
+        { L"COCKPIT", L"Cockpit field of view",
           L"Degrees added to the game's own cockpit field of view, top to bottom (negative is "
           L"narrower). The game's own varies by car, and stays different between cars. Only the "
           L"cockpit view changes; bumper, roof and chase views stay as they are. Applies live.",
@@ -1026,6 +1047,30 @@ const std::vector<Item>& items()
           [](const UiSettings& s) { return s.cockpit_fov_add; },
           [](UiSettings& s, int v) { s.cockpit_fov_add = v; },
           [](int v) { gt5p_cockpit_fov_set_add(v); } },
+        { L"COCKPIT", L"Seat height",
+          L"Moves the driver's eyes up or down in the cockpit view, for every car. Applies live.",
+          "GT5P_SEAT_HEIGHT", { {-15, L"15 cm lower"}, {-12, L"12 cm lower"}, {-10, L"10 cm lower"}, {-8, L"8 cm lower"}, {-6, L"6 cm lower"}, {-4, L"4 cm lower"}, {-2, L"2 cm lower"}, {0, L"The game's"}, {2, L"2 cm higher"}, {4, L"4 cm higher"}, {6, L"6 cm higher"}, {8, L"8 cm higher"}, {10, L"10 cm higher"}, {12, L"12 cm higher"}, {15, L"15 cm higher"}, {20, L"20 cm higher"}, {25, L"25 cm higher"} },
+          [](const UiSettings& s) { return s.seat_height; },
+          [](UiSettings& s, int v) { s.seat_height = v; },
+          [](int v) { gt5p_seat_set(0, v); } },
+        { L"COCKPIT", L"Seat position",
+          L"Moves the driver's eyes toward the windscreen or back. Far forward, parts of the dashboard can disappear at the edge of the picture. Applies live.",
+          "GT5P_SEAT_FORWARD", { {-25, L"25 cm back"}, {-20, L"20 cm back"}, {-15, L"15 cm back"}, {-12, L"12 cm back"}, {-9, L"9 cm back"}, {-6, L"6 cm back"}, {-3, L"3 cm back"}, {0, L"The game's"}, {3, L"3 cm forward"}, {6, L"6 cm forward"}, {9, L"9 cm forward"}, {12, L"12 cm forward"}, {15, L"15 cm forward"}, {20, L"20 cm forward"}, {25, L"25 cm forward"} },
+          [](const UiSettings& s) { return s.seat_forward; },
+          [](UiSettings& s, int v) { s.seat_forward = v; },
+          [](int v) { gt5p_seat_set(1, v); } },
+        { L"COCKPIT", L"Seat side",
+          L"Moves the driver's eyes left or right. Applies live.",
+          "GT5P_SEAT_SIDE", { {-20, L"20 cm left"}, {-15, L"15 cm left"}, {-10, L"10 cm left"}, {-8, L"8 cm left"}, {-6, L"6 cm left"}, {-4, L"4 cm left"}, {-2, L"2 cm left"}, {0, L"The game's"}, {2, L"2 cm right"}, {4, L"4 cm right"}, {6, L"6 cm right"}, {8, L"8 cm right"}, {10, L"10 cm right"}, {15, L"15 cm right"}, {20, L"20 cm right"} },
+          [](const UiSettings& s) { return s.seat_side; },
+          [](UiSettings& s, int v) { s.seat_side = v; },
+          [](int v) { gt5p_seat_set(2, v); } },
+        { L"COCKPIT", L"View tilt",
+          L"Tilts the cockpit view up or down, to see more road or more of the dials. Applies live.",
+          "GT5P_SEAT_TILT", { {-15, L"15\u00B0 down"}, {-12, L"12\u00B0 down"}, {-10, L"10\u00B0 down"}, {-8, L"8\u00B0 down"}, {-6, L"6\u00B0 down"}, {-4, L"4\u00B0 down"}, {-2, L"2\u00B0 down"}, {0, L"The game's"}, {2, L"2\u00B0 up"}, {4, L"4\u00B0 up"}, {6, L"6\u00B0 up"}, {8, L"8\u00B0 up"}, {10, L"10\u00B0 up"}, {12, L"12\u00B0 up"}, {15, L"15\u00B0 up"} },
+          [](const UiSettings& s) { return s.seat_tilt; },
+          [](UiSettings& s, int v) { s.seat_tilt = v; },
+          [](int v) { gt5p_seat_set(3, v); } },
         { L"PATCHES", L"Looser chase camera",
           L"RPCS3 Looser Chase Camera patch: lets the chase camera sway freely with steering "
           L"and drift instead of locking rigidly behind the car. Applies live.",
@@ -1056,6 +1101,24 @@ const std::vector<Item>& items()
           [](const UiSettings& s) { return s.throttle_linearity ? 1 : 0; },
           [](UiSettings& s, int v) { s.throttle_linearity = v != 0; },
           [](int v) { gt5p_patches_apply_throttle_linearity(v != 0); } },
+        { L"PATCHES", L"Bloom in every view",
+          L"The game draws the glow around bright things and lens flares only in some views. On: in every view. RPCS3 patch. Applies live.",
+          "GT5_PATCH_ENABLE_BLOOM_AND_LENS_FLARES_IN_ALL_CAMERAS", kOnOff,
+          [](const UiSettings& s) { return s.bloom_all_views ? 1 : 0; },
+          [](UiSettings& s, int v) { s.bloom_all_views = v != 0; },
+          [](int v) { g_gt5_patch_enable_bloom_and_lens_flares_in_all_cameras = v != 0; } },
+        { L"PATCHES", L"Analogue dials in every view",
+          L"Shows the round speedometer and rev counter in every view that has the race display. RPCS3 patch. Applies live.",
+          "GT5_PATCH_ANALOGUE_DIALS_IN_ALL_CAMERAS", kOnOff,
+          [](const UiSettings& s) { return s.analogue_dials ? 1 : 0; },
+          [](UiSettings& s, int v) { s.analogue_dials = v != 0; },
+          [](int v) { g_gt5_patch_analogue_dials_in_all_cameras = v != 0; } },
+        { L"PATCHES", L"Chase view of CAR5",
+          L"Gives the chase view the field of view and tilt of the game's CAR5 preset: lower and closer to the road. RPCS3 patch. Applies from the next race.",
+          "GT5_PATCH_CHASE_CAMERA_CAR5_FOV_AND_PITCH", kOnOff,
+          [](const UiSettings& s) { return s.chase_cam_car5 ? 1 : 0; },
+          [](UiSettings& s, int v) { s.chase_cam_car5 = v != 0; },
+          [](int v) { g_gt5_patch_chase_camera_car5_fov_and_pitch = v != 0; } },
         { L"PATCHES", L"Unlock FPS",
           L"Unlocks the render frame rate during races while keeping the 60 Hz race clock and "
           L"menu speeds unchanged (both GT5 01.04 and 02.11). Menus remain at native cadence "
@@ -1241,6 +1304,7 @@ std::vector<int> rows()
             ((!env_is(items()[i], "GT5P_COCKPIT_FOV_MODE") && !env_is(items()[i], "GT5P_COCKPIT_FOV_DEG") &&
               !env_is(items()[i], "GT5P_COCKPIT_FOV_ADD")) || gt5p_cockpit_fov_available()) &&
             (!env_is(items()[i], "GT5P_FREE_LOOK") || gt5p_free_look_available()) &&
+            (!items()[i].env || strncmp(items()[i].env, "GT5P_SEAT_", 10) || gt5p_seat_available()) &&
             (!env_is(items()[i], "GT5P_COCKPIT_FOV_DEG") || !s_edit.cockpit_fov_relative) &&
             (!env_is(items()[i], "GT5P_COCKPIT_FOV_ADD") || s_edit.cockpit_fov_relative) &&
             (gt5p_patches_has_chase_cam() || !(env_is(items()[i], "GT5_PATCH_LOOSER_CHASE_CAMERA") ||
@@ -1494,6 +1558,8 @@ void set_value(int id, int v)
     if (!gt5p_settings_enabled()) s_status = L"GT5P_NO_SETTINGS is set: changes are not saved.";
     else if (!gt5p_settings_store(s_edit)) s_status = L"Could not write " + widen(gt5p_settings_path());
     else s_status = L"Saved.";
+    if (env_is(it, "RSX_HDR") && v && rsx_d3d12_hdr_display() == 0)
+        s_status += L"  Also turn on HDR in Windows: Settings > System > Display.";
     if (over) s_status += L"  " + widen(it.env) + L" is set in the environment and wins over this.";
     else if (it.apply) {
         if (!wcscmp(it.label, L"Wheel preset")) wheel_map_push();
@@ -2024,7 +2090,7 @@ void section_bar(HDC dc, int x0, int x1, int y, bool sel)
     std::vector<std::wstring> names;
     for (const wchar_t* t : secs) {
         std::wstring s = t;
-        for (size_t i = 1; i < s.size(); i++) s[i] = (wchar_t)towlower(s[i]);   /* VIDEO -> Video */
+        if (s != L"HDR") for (size_t i = 1; i < s.size(); i++) s[i] = (wchar_t)towlower(s[i]);   /* VIDEO -> Video */
         names.push_back(s);
     }
     s_tabs.assign(secs.size(), SectionTab{ 0, 0 });

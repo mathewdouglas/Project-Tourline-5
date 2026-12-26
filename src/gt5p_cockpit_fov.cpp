@@ -1,4 +1,4 @@
-/* Cockpit view field of view (F1 > GAME > Cockpit field of view).
+/* Cockpit view field of view (F1 > COCKPIT > Cockpit field of view).
  *
  * GT5P_COCKPIT_FOV_MODE  absolute (default) or relative
  * GT5P_COCKPIT_FOV_DEG   absolute: vertical degrees top to bottom, 30..100; 0 = the game's

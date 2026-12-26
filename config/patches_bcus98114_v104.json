@@ -224,6 +224,55 @@
       "hook": "gt5p_patch_event_rules_set_tyre",
       "guard": "g_gt5_patch_unlock_event_rules",
       "note": "Unlock Event Rules (issue #104): Constraint.need_tire_r set (func_000C9DE0)"
+    },
+    {
+      "addr": "0x004C51F8",
+      "orig": "0x409E002C",
+      "new": "0x4800002C",
+      "guard": "g_gt5_patch_enable_bloom_and_lens_flares_in_all_cameras",
+      "note": "Enable Bloom and Lens Flares in All Cameras (2.11: 0x00423C04)"
+    },
+    {
+      "addr": "0x00A52C68",
+      "orig": "0x38630010",
+      "new": "0x4E800020",
+      "guard": "g_gt5_patch_disable_dithering",
+      "note": "Disable Dithering (2.11: 0x008EA364)"
+    },
+    {
+      "addr": "0x0004DD78",
+      "orig": "0x893E0002",
+      "new": "0x39200000",
+      "guard": "g_gt5_patch_analogue_dials_in_all_cameras",
+      "note": "Analogue Dials in All Cameras (2.11: 0x0004F53C)"
+    },
+    {
+      "addr": "0x0004DD94",
+      "orig": "0x8BBE0002",
+      "new": "0x3BA00000",
+      "guard": "g_gt5_patch_analogue_dials_in_all_cameras",
+      "note": "Analogue Dials in All Cameras (2.11: 0x0004F588)"
+    },
+    {
+      "addr": "0x00549724",
+      "orig": "0x901C0000",
+      "new": "0x60000000",
+      "guard": "g_gt5_patch_chase_camera_car5_fov_and_pitch",
+      "note": "Chase Camera - CAR5 FOV and Pitch (2.11: 0x00486060)"
+    },
+    {
+      "addr": "0x0054AEC0",
+      "orig": "0x38C00005",
+      "new": "0x38C00025",
+      "guard": "g_gt5_patch_chase_camera_car5_fov_and_pitch",
+      "note": "Chase Camera - CAR5 FOV and Pitch (2.11: 0x004870F0)"
+    },
+    {
+      "addr": "0x00A0BDC4",
+      "orig": "0x38000005",
+      "new": "0x38000003",
+      "guard": "g_gt5_patch_use_2x_msaa_in_720p_mode",
+      "note": "Use 2x MSAA in 720p Mode (2.11: 0x008B101C)"
     }
   ]
 }

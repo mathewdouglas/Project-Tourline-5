@@ -33,8 +33,10 @@ OLD_DECL = ('extern "C" void gt5p_script_error(uint64_t, uint64_t, uint64_t, uin
 CALL = ("        gt5p_script_error(ctx->gpr[3], ctx->gpr[4], ctx->gpr[5], ctx->gpr[6], ctx->gpr[7]); "
         + MARK + "\n")
 # After the call that composes the full text (`script_error_compose_ret`, its
-# return address in the routine): r26 holds the std::string it wrote.
-TEXT = " gt5p_script_error_text(ctx->gpr[26]); " + MARK
+# return address in the routine): r26 (`script_error_compose_reg`: r31 in
+# 01.04) holds the std::string it wrote.
+TEXT = (" gt5p_script_error_text(ctx->gpr[%d]); "
+        % int(target.TARGET.get("script_error_compose_reg", 26))) + MARK
 
 
 def patch_body(body):

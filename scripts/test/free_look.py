@@ -48,6 +48,19 @@ int main()
     float x[16]; memcpy(x, in, sizeof x); x[3 * 4] = NAN;
     ck(!turn_about(x, car, 1.0, out) && !turn_head(x, 1.0, out), "bad numbers refused");
     memcpy(x, in, sizeof x); x[14] += 100.f; ck(!turn_about(x, car, 1.0, out), "an eye far from the car is left alone");
+    /* the driver's seat */
+    const Seat seat{0.05, 0.10, 0.20, 0.1};
+    ck(sit(in, seat, 0.0, out), "seat accepted");
+    ck(nr(out[12] - in[12], 0.05) && nr(out[13] - in[13], 0.10 * c + 0.20 * s) && nr(out[14] - in[14], 0.10 * -s - 0.20 * c), "seat moves right, up and forward");
+    ck(nr(-out[9], sin(0.1 - p)) && !memcmp(out, in, 12), "positive tilt looks up, no roll");
+    for (int d = -180; d <= 180; d += 15) {
+        ck(sit(in, seat, d * kPi / 180.0, out), "seat with a turned head");
+        for (int a = 0; a < 3; a++) for (int b = 0; b < 3; b++)
+            ck(nr(out[4*a]*out[4*b] + out[4*a+1]*out[4*b+1] + out[4*a+2]*out[4*b+2], a == b ? 1.0 : 0.0), "seat matrix is a rotation");
+        ck(nr(out[12] - in[12], 0.05), "the seat does not move with the head");
+    }
+    ck(!Seat{}.any() && sit(in, Seat{}, 0.0, out) && !memcmp(out, in, 64), "nothing moved is the game's own");
+    memcpy(x, in, sizeof x); x[13] = NAN; ck(!sit(x, seat, 0.0, out), "bad numbers refused (seat)");
     printf(bad ? "%d failed\n" : "free look: all checks passed\n", bad); return bad != 0;
 }
 '''

@@ -49,6 +49,9 @@ const char* const kEnvNames[] = {
     "AUDIO_OUTPUT_CHANNELS", "PS3_USER_NAME", "PS3_SYSTEM_LANG", "GT5P_MOTION_BLUR", "GT5P_DEPTH_OF_FIELD",
     "GT5_PATCH_LOOSER_CHASE_CAMERA", "GT5_CHASE_CAM_DAMPER", "GT5_CHASE_CAM_MAX_ANGLE", "GT5_PATCH_UNLOCK_FPS", "GT5_PATCH_UNLOCK_EVENT_RULES",
     "GT5P_COCKPIT_FOV_MODE", "GT5P_COCKPIT_FOV_DEG", "GT5P_COCKPIT_FOV_ADD",
+    "GT5P_SEAT_HEIGHT", "GT5P_SEAT_FORWARD", "GT5P_SEAT_SIDE", "GT5P_SEAT_TILT",
+    "GT5_PATCH_ENABLE_BLOOM_AND_LENS_FLARES_IN_ALL_CAMERAS", "GT5_PATCH_ANALOGUE_DIALS_IN_ALL_CAMERAS", "GT5_PATCH_CHASE_CAMERA_CAR5_FOV_AND_PITCH",
+    "RSX_HDR", "RSX_HDR_PAPER_WHITE", "RSX_HDR_PEAK",
     "PS3_WHEEL", "PS3_WHEEL_RANGE", "PS3_WHEEL_FFB", "PS3_WHEEL_FFB_INVERT", "PS3_WHEEL_FFB_SPRING",
     "PS3_WHEEL_FFB_MIN", "PS3_WHEEL_FFB_MUTE",
     "PS3_WHEEL_STEER", "PS3_WHEEL_PEDALS", "PS3_WHEEL_BUTTONS", "PS3_WHEEL_AUX",
@@ -252,7 +255,7 @@ bool known_key(std::string_view section, std::string_view key)
     static const struct { const char* section; const char* key; } kKnown[] = {
         {"video", "resolution"},     {"video", "msaa"},           {"video", "dlss"}, {"video", "upscaler"}, {"video", "frame_gen"}, {"video", "frame_gen_type"}, {"video", "ray_tracing"}, {"video", "rt_quality"}, {"video", "aspect"},
         {"video", "window"}, {"video", "shader_compiler"},
-        {"video", "vsync"}, {"video", "vrr"}, {"video", "vram_budget"}, {"video", "shader_cache"},
+        {"video", "vsync"}, {"video", "vrr"}, {"video", "vram_budget"}, {"video", "hdr"}, {"video", "hdr_paper_white"}, {"video", "hdr_peak"}, {"video", "shader_cache"},
         {"video", "shader_indicator"}, {"video", "preload_indicator"}, {"video", "fps_indicator"}, {"video", "shader_precompile"}, {"video", "shader_warmup"}, {"video", "shader_warmup_before_start"}, {"video", "disc_shaders"}, {"video", "pipeline_async"}, {"video", "race_preload"}, {"video", "shader_interp"},
         {"input", "sdl_controllers"}, {"input", "keyboard"}, {"input", "button_prompts"}, {"input", "mouse_pointer"},
         {"input", "modern_controls"},
@@ -274,6 +277,8 @@ bool known_key(std::string_view section, std::string_view key)
         {"game", "skip_movie"},       {"game", "smooth_colour"},    {"game", "anisotropy"},
         {"game", "looser_chase_camera"}, {"game", "chase_cam_damper"}, {"game", "chase_cam_max_angle"},
         {"game", "cockpit_fov_mode"}, {"game", "cockpit_fov_deg"}, {"game", "cockpit_fov_add"},
+        {"game", "seat_height"}, {"game", "seat_forward"}, {"game", "seat_side"}, {"game", "seat_tilt"},
+        {"game", "bloom_all_views"}, {"game", "analogue_dials"}, {"game", "chase_cam_car5"},
         {"game", "unlock_fps"}, {"game", "throttle_linearity"}, {"game", "unlock_event_rules"},
         {"game", "player_name"}, {"game", "language"}, {"game", "motion_blur"}, {"game", "depth_of_field"},
         {"audio", "output"},
@@ -508,6 +513,10 @@ void parse_into(const toml::table& tbl, Gt5pSettings& s)
     read_bool(tbl["video"]["vsync"], "video.vsync", s.vsync);
     read_bool(tbl["video"]["vrr"], "video.vrr", s.vrr);
     read_bool(tbl["video"]["vram_budget"], "video.vram_budget", s.vram_budget);
+    read_bool(tbl["video"]["hdr"], "video.hdr", s.hdr);
+    read_int_range(tbl["video"]["hdr_paper_white"], "video.hdr_paper_white", 80, 500, s.hdr_paper_white);
+    read_int_range(tbl["video"]["hdr_peak"], "video.hdr_peak", 0, 10000, s.hdr_peak);
+    if (s.hdr_peak && s.hdr_peak < 250) s.hdr_peak = 250;   /* 0 = the monitor's */
     read_bool(tbl["video"]["shader_cache"], "video.shader_cache", s.shader_cache);
     read_bool(tbl["video"]["shader_indicator"], "video.shader_indicator", s.shader_indicator);
     read_bool(tbl["video"]["preload_indicator"], "video.preload_indicator", s.preload_indicator);
@@ -668,6 +677,13 @@ void parse_into(const toml::table& tbl, Gt5pSettings& s)
         if (v && (*v == "absolute" || *v == "relative")) s.cockpit_fov_relative = *v == "relative";
         else warn("game.cockpit_fov_mode must be \"absolute\" or \"relative\"; keeping the default");
     }
+    read_int_range(tbl["game"]["seat_height"], "game.seat_height", -15, 25, s.seat_height);
+    read_int_range(tbl["game"]["seat_forward"], "game.seat_forward", -25, 25, s.seat_forward);
+    read_int_range(tbl["game"]["seat_side"], "game.seat_side", -20, 20, s.seat_side);
+    read_int_range(tbl["game"]["seat_tilt"], "game.seat_tilt", -15, 15, s.seat_tilt);
+    read_bool(tbl["game"]["bloom_all_views"], "game.bloom_all_views", s.bloom_all_views);
+    read_bool(tbl["game"]["analogue_dials"], "game.analogue_dials", s.analogue_dials);
+    read_bool(tbl["game"]["chase_cam_car5"], "game.chase_cam_car5", s.chase_cam_car5);
     read_bool(tbl["game"]["unlock_fps"], "game.unlock_fps", s.unlock_fps);
     read_bool(tbl["game"]["throttle_linearity"], "game.throttle_linearity", s.throttle_linearity);
     if (auto n = tbl["game"]["unlock_event_rules"]) {
@@ -771,6 +787,9 @@ void apply_env(const Gt5pSettings& s)
     set_default_env("RSX_PRESENT_SYNC", s.vsync ? "1" : "0");
     if (s.vrr) set_default_env("RSX_VRR", "1");
     if (s.vram_budget) set_default_env("RSX_VRAM_BUDGET", "1");
+    if (s.hdr) set_default_env("RSX_HDR", "1");
+    { char n[16]; snprintf(n, sizeof n, "%d", s.hdr_paper_white); set_default_env("RSX_HDR_PAPER_WHITE", n); }
+    if (s.hdr_peak) { char n[16]; snprintf(n, sizeof n, "%d", s.hdr_peak); set_default_env("RSX_HDR_PEAK", n); }
     /* "0" turns the cache off; when on, leave RSX_SHADER_CACHE unset so the
      * backend keeps its own default folder. */
     set_default_env("RSX_SHADER_COMPILER", s.shader_dxc ? "dxc" : "fxc");
@@ -847,6 +866,13 @@ void apply_env(const Gt5pSettings& s)
         set_default_env("GT5P_COCKPIT_FOV_ADD", buf);
     }
     if (s.cockpit_fov_relative) set_default_env("GT5P_COCKPIT_FOV_MODE", "relative");
+    if (s.seat_height) { snprintf(buf, sizeof buf, "%d", s.seat_height); set_default_env("GT5P_SEAT_HEIGHT", buf); }
+    if (s.seat_forward) { snprintf(buf, sizeof buf, "%d", s.seat_forward); set_default_env("GT5P_SEAT_FORWARD", buf); }
+    if (s.seat_side) { snprintf(buf, sizeof buf, "%d", s.seat_side); set_default_env("GT5P_SEAT_SIDE", buf); }
+    if (s.seat_tilt) { snprintf(buf, sizeof buf, "%d", s.seat_tilt); set_default_env("GT5P_SEAT_TILT", buf); }
+    if (s.bloom_all_views) set_default_env("GT5_PATCH_ENABLE_BLOOM_AND_LENS_FLARES_IN_ALL_CAMERAS", "1");
+    if (s.analogue_dials) set_default_env("GT5_PATCH_ANALOGUE_DIALS_IN_ALL_CAMERAS", "1");
+    if (s.chase_cam_car5) set_default_env("GT5_PATCH_CHASE_CAMERA_CAR5_FOV_AND_PITCH", "1");
     if (s.unlock_fps) set_default_env("GT5_PATCH_UNLOCK_FPS", "1");
     if (s.throttle_linearity) set_default_env("GT5_PATCH_ACCURATE_THROTTLE_LINEARITY", "1");
     if (s.unlock_event_rules) set_default_env("GT5_PATCH_UNLOCK_EVENT_RULES", s.unlock_event_rules >= 2 ? "2" : "1");
@@ -931,6 +957,15 @@ void reflect_env(Gt5pSettings& s)
     if (const char* e = getenv("RSX_PRESENT_SYNC")) s.vsync = atoi(e) != 0;   /* as the backend reads it */
     { const char* e = getenv("RSX_VRR"); s.vrr = e && e[0] == '1' && !e[1]; }   /* only "1", as the backend */
     { const char* e = getenv("RSX_VRAM_BUDGET"); s.vram_budget = e && e[0] == '1'; }
+    { const char* e = getenv("RSX_HDR"); s.hdr = e && e[0] && e[0] != '0'; }
+    if (const char* e = getenv("RSX_HDR_PAPER_WHITE")) {
+        char* end; const long n = strtol(e, &end, 10);
+        if (*e && !*end) s.hdr_paper_white = n < 80 ? 80 : n > 500 ? 500 : (int)n;
+    }
+    if (const char* e = getenv("RSX_HDR_PEAK")) {
+        char* end; const long n = strtol(e, &end, 10);
+        if (*e && !*end) s.hdr_peak = n < 0 ? 0 : n > 10000 ? 10000 : (int)n;
+    }
     { const char* e = getenv("GT5P_ULTRAWIDE"); s.ultrawide = e && e[0] && e[0] != '0'; }
     { const char* e = getenv("RSX_WINDOW_MODE"); s.borderless = e && (e[0] == 'b' || e[0] == 'B'); }
     if (const char* e = getenv("RSX_SHADER_COMPILER")) s.shader_dxc = !strcmp(e, "dxc");
@@ -1036,6 +1071,25 @@ void reflect_env(Gt5pSettings& s)
         if (*e && !*end) s.cockpit_fov_add = n < -30 ? -30 : n > 60 ? 60 : (int)n;
     }
     if (const char* e = getenv("GT5P_COCKPIT_FOV_MODE")) s.cockpit_fov_relative = e[0] == 'r' || e[0] == 'R';
+    if (const char* e = getenv("GT5P_SEAT_HEIGHT")) {
+        char* end; const long n = strtol(e, &end, 10);
+        if (*e && !*end) s.seat_height = n < -15 ? -15 : n > 25 ? 25 : (int)n;
+    }
+    if (const char* e = getenv("GT5P_SEAT_FORWARD")) {
+        char* end; const long n = strtol(e, &end, 10);
+        if (*e && !*end) s.seat_forward = n < -25 ? -25 : n > 25 ? 25 : (int)n;
+    }
+    if (const char* e = getenv("GT5P_SEAT_SIDE")) {
+        char* end; const long n = strtol(e, &end, 10);
+        if (*e && !*end) s.seat_side = n < -20 ? -20 : n > 20 ? 20 : (int)n;
+    }
+    if (const char* e = getenv("GT5P_SEAT_TILT")) {
+        char* end; const long n = strtol(e, &end, 10);
+        if (*e && !*end) s.seat_tilt = n < -15 ? -15 : n > 15 ? 15 : (int)n;
+    }
+    { const char* e = getenv("GT5_PATCH_ENABLE_BLOOM_AND_LENS_FLARES_IN_ALL_CAMERAS"); s.bloom_all_views = e && e[0] && e[0] != '0'; }
+    { const char* e = getenv("GT5_PATCH_ANALOGUE_DIALS_IN_ALL_CAMERAS"); s.analogue_dials = e && e[0] && e[0] != '0'; }
+    { const char* e = getenv("GT5_PATCH_CHASE_CAMERA_CAR5_FOV_AND_PITCH"); s.chase_cam_car5 = e && e[0] && e[0] != '0'; }
     { const char* e = getenv("GT5_PATCH_UNLOCK_FPS"); s.unlock_fps = e && e[0] && e[0] != '0'; }
     { const char* e = getenv("GT5_PATCH_ACCURATE_THROTTLE_LINEARITY"); s.throttle_linearity = e && e[0] && e[0] != '0'; }
     { const char* e = getenv("GT5_PATCH_UNLOCK_EVENT_RULES"); const int n = e ? atoi(e) : 0; s.unlock_event_rules = n < 0 ? 0 : n > 2 ? 2 : n; }
@@ -1164,6 +1218,16 @@ bool gt5p_settings_save(const Gt5pSettings& s, const std::string& path)
          "# can tear. While active it replaces Vsync; generated frames use Vsync. Does not\n"
          "# change the game's speed setting. Restart to apply. [RSX_VRR]\n"
          "vrr = " << (s.vrr ? "true" : "false") << "\n"
+         "# HDR output (HDR10): highlights such as the sun, lamps and reflections on paint\n"
+         "# are brighter than white. Needs an HDR monitor with HDR on in Windows' display\n"
+         "# settings; without one the picture stays as it is. Restart to apply. [RSX_HDR]\n"
+         "hdr = " << (s.hdr ? "true" : "false") << "\n"
+         "# HDR: brightness of the game's white (menus, HUD, white walls) in nits, 80 to\n"
+         "# 500. Applies live from F1 > HDR. [RSX_HDR_PAPER_WHITE]\n"
+         "hdr_paper_white = " << s.hdr_paper_white << "\n"
+         "# HDR: brightness of the brightest highlights in nits, 250 to 10000. 0 uses what\n"
+         "# the monitor tells Windows. Applies live from F1 > HDR. [RSX_HDR_PEAK]\n"
+         "hdr_peak = " << s.hdr_peak << "\n"
          "# Keep video memory under the budget Windows gives the game: when it is nearly\n"
          "# full, textures unused for a while are released early. For 8 GB cards that\n"
          "# hitch when memory pages to system RAM. Restart to apply. [RSX_VRAM_BUDGET]\n"
@@ -1341,6 +1405,23 @@ bool gt5p_settings_save(const Gt5pSettings& s, const std::string& path)
          "# keeping the game's differences between cars. 0 is the game's own.\n"
          "# [GT5P_COCKPIT_FOV_ADD]\n"
          "cockpit_fov_add = " << s.cockpit_fov_add << "\n"
+         "# Driver's seat in the cockpit view, for every car: centimetres up (-15 to 25),\n"
+         "# toward the windscreen (-25 to 25) and to the right (-20 to 20), and degrees the\n"
+         "# view looks up (-15 to 15). 0 is the game's own. Applies live. [GT5P_SEAT_HEIGHT,\n"
+         "# GT5P_SEAT_FORWARD, GT5P_SEAT_SIDE, GT5P_SEAT_TILT]\n"
+         "seat_height = " << s.seat_height << "\n"
+         "seat_forward = " << s.seat_forward << "\n"
+         "seat_side = " << s.seat_side << "\n"
+         "seat_tilt = " << s.seat_tilt << "\n"
+         "# Bloom and lens flares in every view (RPCS3 patch). Applies live.\n"
+         "# [GT5_PATCH_ENABLE_BLOOM_AND_LENS_FLARES_IN_ALL_CAMERAS]\n"
+         "bloom_all_views = " << (s.bloom_all_views ? "true" : "false") << "\n"
+         "# Analogue dials in every view (RPCS3 patch). Applies live.\n"
+         "# [GT5_PATCH_ANALOGUE_DIALS_IN_ALL_CAMERAS]\n"
+         "analogue_dials = " << (s.analogue_dials ? "true" : "false") << "\n"
+         "# Chase view with CAR5's field of view and pitch (RPCS3 patch). Applies from the\n"
+         "# next race. [GT5_PATCH_CHASE_CAMERA_CAR5_FOV_AND_PITCH]\n"
+         "chase_cam_car5 = " << (s.chase_cam_car5 ? "true" : "false") << "\n"
          "# Unlock FPS (GT5 01.04 & 02.11): unlocks the render frame rate during races\n"
          "# while keeping the 60 Hz race clock and menu speeds unchanged. Menus stay at\n"
          "# native cadence. Pair with Vsync Off or VRR. Off by default. Applies live. [GT5_PATCH_UNLOCK_FPS]\n"

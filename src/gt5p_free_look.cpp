@@ -8,6 +8,12 @@
  *                 2 = left and right only: the stick stays the game's as well.
  * GT5P_FREE_LOOK_TEST=<deg/s>  turns the view steadily without a controller (a test)
  *
+ * The driver's seat (F1 > COCKPIT) is moved here too, because the cockpit view's eye is in the
+ * same place: GT5P_SEAT_HEIGHT, GT5P_SEAT_FORWARD and GT5P_SEAT_SIDE in centimetres (up, toward
+ * the windscreen, to the right) and GT5P_SEAT_TILT in degrees (+ looks up). Only the view from
+ * the driver's seat changes. All 0 (the default) leaves the game's own numbers; with
+ * GT5P_SEAT_ADJUST=0 nothing here moves the seat.
+ *
  * Ported from gt5-recomp (MormonFTP-hub/gt5-recomp, MIT, GT5/src/gt5_cockpit.cpp at v1.1.1:
  * GT5_ORBIT_CAM); see third_party_notices/gt5-recomp-LICENSE.txt. The mechanism and the
  * turning are theirs; the addresses were found again here for the US 01.04 and 02.11
@@ -20,7 +26,8 @@
  * the executable gives each mount a kind; 3 is the chase view. After the game's update the
  * copies are turned: the chase view as one piece about the upright line through the car, every
  * other race view in place about its own up line. Replay TV cameras and the menus' cameras are
- * other objects. With nothing to turn, the game's own numbers stay.
+ * other objects. With nothing to turn or move, the game's own numbers stay. Kind 1 is the
+ * driver's seat (gt5p_cockpit_fov.cpp).
  *
  * The update's function descriptor is pointed at itself the first time the setting is on, so
  * the vtable call lands in the wrapper registered under that address (as gt5p_cockpit_fov.cpp).
@@ -61,7 +68,7 @@ constexpr char kTypeName[] = "N8GTCamera13CameraOnboardE";
 constexpr int kSlot = 29;
 constexpr uint32_t kCopy[2] = {0x10, 0x36F0};
 constexpr uint32_t kStateCar = 0x40, kStateMount = 0x300;
-constexpr int kMounts = 16, kKindChase = 3;
+constexpr int kMounts = 16, kKindCockpit = 1, kKindChase = 3;
 
 /* ---- the turning (scripts/test/free_look.py builds this part on its own) ---- */
 /* [free-look-math] */
@@ -156,7 +163,59 @@ bool turn_head(const float in[16], double yaw, float out[16])
     for (int i = 0; i < 3; i++) { out[i] = (float)r[i]; out[8 + i] = (float)b[i]; }
     return true;
 }
+
+/* Where the driver's seat is moved to: metres along the view's own right, up and forward, and a
+ * tilt in radians (+ looks up). */
+struct Seat {
+    double side, height, forward, tilt;
+    bool any() const { return side != 0.0 || height != 0.0 || forward != 0.0 || tilt != 0.0; }
+};
+
+/* The view from the driver's seat: the eye moved with the car's own directions, then the head
+ * turned about its up line, then the view tilted about its right. */
+bool sit(const float in[16], const Seat& seat, double yaw, float out[16])
+{
+    if (!numbers(in, 15)) return false;
+    for (int r = 0; r < 3; r++) {
+        const double l = sqrt((double)in[4 * r] * in[4 * r] + (double)in[4 * r + 1] * in[4 * r + 1] + (double)in[4 * r + 2] * in[4 * r + 2]);
+        if (!(l > 0.5 && l < 2.0)) return false;
+    }
+    float m[16];
+    memcpy(m, in, sizeof m);
+    for (int i = 0; i < 3; i++)
+        m[12 + i] = (float)((double)in[12 + i] + seat.side * in[i] + seat.height * in[4 + i] - seat.forward * in[8 + i]);
+    if (yaw == 0.0) memcpy(out, m, sizeof m);
+    else if (!turn_head(m, yaw, out)) return false;
+    if (seat.tilt != 0.0) {
+        double k[3] = {out[0], out[1], out[2]};
+        const double l = sqrt(k[0] * k[0] + k[1] * k[1] + k[2] * k[2]);
+        for (double& c : k) c /= l;
+        double u[3] = {out[4], out[5], out[6]}, b[3] = {out[8], out[9], out[10]};
+        rot(k, seat.tilt, u);
+        rot(k, seat.tilt, b);
+        for (int i = 0; i < 3; i++) { out[4 + i] = (float)u[i]; out[8 + i] = (float)b[i]; }
+    }
+    return true;
+}
 /* [/free-look-math] */
+
+/* The F1 page writes these on another thread: centimetres and degrees. */
+enum { kSeatHeight, kSeatForward, kSeatSide, kSeatTilt, kSeatParts };
+constexpr int kSeatMin[kSeatParts] = {-15, -25, -20, -15}, kSeatMax[kSeatParts] = {25, 25, 20, 15};
+std::atomic<int> s_seat[kSeatParts];
+bool s_seat_allowed = true;                   /* GT5P_SEAT_ADJUST */
+
+Seat seat_now()
+{
+    int v[kSeatParts];
+    for (int i = 0; i < kSeatParts; i++) v[i] = s_seat[i].load(std::memory_order_relaxed);
+    return Seat{v[kSeatSide] * 0.01, v[kSeatHeight] * 0.01, v[kSeatForward] * 0.01, v[kSeatTilt] * kPi / 180.0};
+}
+bool seat_moved()
+{
+    for (const auto& v : s_seat) if (v.load(std::memory_order_relaxed)) return true;
+    return false;
+}
 
 void (*s_update)(ppu_context*);
 bool s_found, s_wrapped;
@@ -174,6 +233,7 @@ std::atomic<CameraPreFn>  s_ext_pre{nullptr};
 std::atomic<CameraPostFn> s_ext_post{nullptr};
 bool s_want_freelook = false;
 bool s_want_external = false;
+bool s_want_seat = false;
 
 std::atomic_flag s_lock = ATOMIC_FLAG_INIT;   /* a split screen's two updates may come from two threads */
 std::atomic<bool> s_active{false};            /* turned, or a copy still holds a turned eye */
@@ -254,7 +314,9 @@ void turn_copy(uint32_t st)
     }
     c->turned = false;
     const int kind = mount_kind((int32_t)rd32(st + kStateMount));
-    const bool ok = s_yaw != 0.0 && kind >= 0 && (kind == kKindChase ? turn_about(eye, car, s_yaw, out) : turn_head(eye, s_yaw, out));
+    const Seat seat = kind == kKindCockpit ? seat_now() : Seat{};
+    const bool ok = seat.any() ? sit(eye, seat, s_yaw, out)
+                               : s_yaw != 0.0 && kind >= 0 && (kind == kKindChase ? turn_about(eye, car, s_yaw, out) : turn_head(eye, s_yaw, out));
     if (!ok) {
         if (stale) put(st, eye, nullptr);
         return;
@@ -264,7 +326,13 @@ void turn_copy(uint32_t st)
     memcpy(c->car, car, sizeof car);
     c->turned = true;
     static unsigned said;
-    if (kind < 32 && !(said & (1u << kind))) {
+    static bool said_seat;
+    if (seat.any() && !said_seat) {
+        said_seat = true;
+        fprintf(stderr, "[free-look] the driver's seat is moved: eye %.2f %.2f %.2f to %.2f %.2f %.2f\n",
+                eye[12], eye[13], eye[14], out[12], out[13], out[14]);
+    }
+    if (s_yaw != 0.0 && kind < 32 && !(said & (1u << kind))) {
         said |= 1u << kind;
         fprintf(stderr, "[free-look] view of kind %d turned for the first time\n", kind);
     }
@@ -284,7 +352,7 @@ void update_hook(ppu_context* ctx)
     }
     if (post) post(self, ext_state);
     if (self < kImageLo || self >= 0xF0000000u - 0x4000u) return;
-    if (!s_mode.load(std::memory_order_relaxed) && !s_active.load(std::memory_order_relaxed)) return;
+    if (!s_mode.load(std::memory_order_relaxed) && !s_active.load(std::memory_order_relaxed) && !seat_moved()) return;
     while (s_lock.test_and_set(std::memory_order_acquire)) {}
     step();
     turn_copy(self + kCopy[0]);
@@ -341,7 +409,7 @@ void gt5p_free_look_need_camera(bool want)
     if (!s_found) return;
     std::lock_guard<std::mutex> g(s_opd_lock);
     s_want_external = want;
-    if ((s_want_freelook || s_want_external) && !s_wrapped) {
+    if ((s_want_freelook || s_want_external || s_want_seat) && !s_wrapped) {
         wr32(GT5P_FREE_LOOK_UPDATE_OPD, GT5P_FREE_LOOK_UPDATE_OPD);
         s_wrapped = true;
     }
@@ -354,7 +422,7 @@ void gt5p_free_look_set(int mode)
     {
         std::lock_guard<std::mutex> g(s_opd_lock);
         s_want_freelook = (mode != 0);
-        if ((s_want_freelook || s_want_external) && !s_wrapped) {
+        if ((s_want_freelook || s_want_external || s_want_seat) && !s_wrapped) {
             wr32(GT5P_FREE_LOOK_UPDATE_OPD, GT5P_FREE_LOOK_UPDATE_OPD);
             s_wrapped = true;
         }
@@ -363,6 +431,21 @@ void gt5p_free_look_set(int mode)
     if (s_mode.exchange(mode) != mode)
         printf("[free-look] the right stick %s\n", mode == 1 ? "looks all around" : mode == 2 ? "looks left and right" : "is the game's");
 }
+
+/* part: 0 height, 1 forward, 2 side (cm), 3 tilt (degrees). Live. */
+void gt5p_seat_set(int part, int value)
+{
+    if (!s_found || !s_seat_allowed || part < 0 || part >= kSeatParts) return;
+    value = value < kSeatMin[part] ? kSeatMin[part] : value > kSeatMax[part] ? kSeatMax[part] : value;
+    if (s_seat[part].exchange(value) == value) return;
+    std::lock_guard<std::mutex> g(s_opd_lock);
+    s_want_seat = seat_moved();
+    if (s_want_seat && !s_wrapped) {
+        wr32(GT5P_FREE_LOOK_UPDATE_OPD, GT5P_FREE_LOOK_UPDATE_OPD);
+        s_wrapped = true;
+    }
+}
+bool gt5p_seat_available() { return s_found && s_seat_allowed; }
 
 void gt5p_free_look_install()
 {
@@ -376,4 +459,11 @@ void gt5p_free_look_install()
     s_found = true;
     if (const char* t = getenv("GT5P_FREE_LOOK_TEST")) s_test_speed = atof(t) * kPi / 180.0;
     gt5p_free_look_set(mode);
+    if (const char* a = getenv("GT5P_SEAT_ADJUST")) s_seat_allowed = a[0] != '0';
+    static const char* const kSeatEnv[kSeatParts] = {"GT5P_SEAT_HEIGHT", "GT5P_SEAT_FORWARD", "GT5P_SEAT_SIDE", "GT5P_SEAT_TILT"};
+    for (int i = 0; i < kSeatParts; i++)
+        if (const char* v = getenv(kSeatEnv[i])) gt5p_seat_set(i, atoi(v));
+    if (seat_moved())
+        printf("[free-look] driver's seat: %+d cm up, %+d cm forward, %+d cm right, %+d degrees up\n", s_seat[kSeatHeight].load(),
+               s_seat[kSeatForward].load(), s_seat[kSeatSide].load(), s_seat[kSeatTilt].load());
 }

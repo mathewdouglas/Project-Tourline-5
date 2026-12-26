@@ -416,15 +416,8 @@ extern "C" void gt5p_patches_apply_boot(void)
         { &g_gt5_patch_analogue_dials_in_all_cameras, "GT5_PATCH_ANALOGUE_DIALS_IN_ALL_CAMERAS", "Analogue Dials in All Cameras" },
         { &g_gt5_patch_use_2x_msaa_in_720p_mode, "GT5_PATCH_USE_2X_MSAA_IN_720P_MODE", "Use 2x MSAA in 720p Mode" },
     };
-    const bool target_guard = env_flag("GT5P_PATCH_LOG_TARGET_GUARD", 1) != 0;
     for (const auto& p : extra) {
         if (env_flag(p.env, 0)) {
-#if !GT5P_CHASE_CAM_V211
-            if (target_guard) {
-                printf("[GT5P] patch: %s (%s=1) is only available on 02.11; ignored on this build\n", p.title, p.env);
-                continue;
-            }
-#endif
             *p.guard = 1;
             printf("[GT5P] patch: %s enabled (%s=1)\n", p.title, p.env);
         }
