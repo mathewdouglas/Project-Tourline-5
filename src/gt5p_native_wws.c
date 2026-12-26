@@ -495,7 +495,7 @@ static uint32_t next_entry(spu_context* c)
         wrsplat(ls + 0x1410, 0); wr32(ls + 0x1410, at);
         if (stale) {                                    /* 16 entries at a time */
             mfc(c, 0x40, 0xD00, ea & ~127u, 128, 8);
-            tags_done(c, 256);
+            while (!tags_done(c, 256)) {}
             wrsplat(ls + 0x14A0, ea & ~127u);
             memcpy(ls + 0x14B0, l, 16);
         }
@@ -512,7 +512,7 @@ static uint32_t next_entry(spu_context* c)
             if (gt5p_car_gate_pass(c, 0) <= 0 && rd32(ls + 0x14D0) != w1) {
                 wrsplat(ls + 0x14D0, w1);
                 mfc(c, 0x40, 0x14C0, w1 & ~15u, 16, 8);
-                tags_done(c, 256);
+                while (!tags_done(c, 256)) {}
                 if (rd16(ls + 0x14C0 + (w1 & 15u))) { wrsplat(ls + 0x1420, 0); stop = 1; }
             }
         }

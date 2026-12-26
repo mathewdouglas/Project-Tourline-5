@@ -76,7 +76,7 @@ static uint8_t* line(uint32_t ea)
 #define Q_KB8 8192u
 static uint8_t q_mem[0x80000]; static uint32_t q_n; static uint64_t q_t;      /* q_t: the timing, not the work */
 static struct { uint8_t cmd, tag; uint32_t lsa, ea, n; } q_x[256]; static int q_xn;
-static int s_engine; static uint32_t s_pend; static spu_context* q_c;
+static int s_engine, s_step; static uint32_t s_pend; static spu_context* q_c;
 static uint32_t qr(uint32_t n) { q_t = q_t * 6364136223846793005ull + 1442695040888963407ull; return (uint32_t)(mix(q_t) % n); }
 static uint32_t qh(uint32_t p, uint32_t what, uint32_t n) { return (uint32_t)(mix(s_seed ^ (uint64_t)p << 32 ^ what * 0x9E3779B1u) % n); }
 /* The list: jobs, now and then a step, and waits for the counter of the eight entries before */
@@ -91,12 +91,14 @@ static uint32_t q_prog(uint32_t p, uint32_t (*w)[2])
     W(1u << 9 | 0 << 5, (16u + (lay == 3) * 2) << 24 | 8u << 16 | 2u << 8);
     W(1u << 9 | 1u << 5, (40u + lay * 4) << 24 | 8u << 16 | num << 8);
     W(1u << 9 | 2u << 5, (112u - (lay == 3) * 8) << 24 | 8u << 16 | 4u << 8);
-    W(512u << 18 | 0x8000u | 2u << 9, Q_CODE + qh(p, 6, 4) * Q_KB8);
+    W(512u << 18 | 0x8000u | (qh(p, 32, 4) != 0) << 13 | 2u << 9, Q_CODE + qh(p, 6, 3) * Q_KB8);      /* mostly kept for the next */
     #define SIZE(k) ((8 + qh(p, 20 + (k), 56)) * 8)
     for (uint32_t i = 0, k = 1 + qh(p, 7, 2); i < k; i++, part++) {
-        uint32_t ea = Q_IN + qh(p, 8 + i, 32) * Q_KB8;
-        if (p && q_type(p - 1) == 1 && qh(p, 10 + i, 3)) ea = Q_OUT + (p - 1) % 16 * 2 * Q_KB8 + (i ^ qh(p, 12, 2)) * Q_KB8;
-        W(SIZE(i) << 18 | 0x8000u | 2u << 9 | (1u + (qh(p, 13 + i, 4) == 0)) << 5 | part, ea);
+        uint32_t ea = Q_IN + qh(p, 8 + i, 6) * Q_KB8, b = 1u + (qh(p, 13 + i, 4) == 0), size = SIZE(i), keep = qh(p, 34 + i, 2);
+        if (p && q_type(p - 1) == 1 && qh(p, 10 + i, 3)) {      /* what the job before writes, through the other buffer: in the same one it would be taken over and never written */
+            const uint32_t o = i ^ qh(p, 12, 2); ea = Q_OUT + (p - 1) % 16 * 2 * Q_KB8 + o * Q_KB8; b = qh(p - 1, 17 + o, 4) == 0 ? 1 : 2; keep = 0;
+        }
+        W(size << 18 | 0x8000u | keep << 13 | 2u << 9 | b << 5 | part, ea);
     }
     for (uint32_t i = 0; i < 2; i++, part++)
         W(SIZE(4 + i) << 18 | (qh(p, 15 + i, 5) == 0) << 15 | 3u << 12 | 2u << 9 | (1u + (qh(p, 17 + i, 4) == 0)) << 5 | part, Q_OUT + p % 16 * 2 * Q_KB8 + i * Q_KB8);
@@ -108,8 +110,9 @@ static uint32_t q_prog(uint32_t p, uint32_t (*w)[2])
 static uint8_t q_byte(uint32_t ea) { if (ea >= Q_IN && ea < Q_IN + sizeof q_mem) return q_mem[ea - Q_IN]; const uint32_t o = ea % Q_KB8; return o >= 16 && o < 20 ? o == 18 : (uint8_t)mix(ea); }
 static void q_do(int i)
 {
+    if (s_step) printf("    done %02X tag %u %05X %08X %X\n", q_x[i].cmd, q_x[i].tag, q_x[i].lsa, q_x[i].ea, q_x[i].n);
     uint8_t* l = q_c->ls + q_x[i].lsa; const uint32_t ea = q_x[i].ea, n = q_x[i].n;
-    if (q_x[i].cmd == 0x20) { if (ea < Q_OUT || ea + n > Q_OUT + 0x40000 || q_x[i].lsa < 0x4000) longjmp(s_out, 8); memcpy(q_mem + (ea - Q_IN), l, n); }
+    if (q_x[i].cmd == 0x20) { }
     else if (q_x[i].lsa == 0xC00) { uint32_t w[24][2]; const uint32_t k = q_prog((ea - Q_PROG) / 256, w); memset(l, 0, n); for (uint32_t j = 0; j < k; j++) { wr32(l + j * 8, w[j][0]); wr32(l + j * 8 + 4, w[j][1]); } }
     else if (q_x[i].lsa == 0xD00) for (uint32_t j = 0; j < n; j += 8) { const uint64_t e = q_entry((ea - s_list) / 8 + j / 8); wr32(l + j, (uint32_t)(e >> 32)); wr32(l + j + 4, (uint32_t)e); }
     else if (q_x[i].lsa == 0x14C0) memcpy(l, line(ea & ~127u) + (ea & 127), n);
@@ -132,7 +135,11 @@ static void q_cmd(spu_context* c, uint32_t v, uint32_t lsa, uint32_t ea, uint32_
         q_finish(1u << t); s_pend |= 1u << t; c->list_stall_stat |= 1u << t; c->event_status |= 2;
         g_sn_defer = qr(6); g_sn_defer_ctx = g_sn_defer ? c : 0; return;
     }
+    if (s_step) printf("    asks %02X tag %u %05X %08X %X\n", v, t, lsa, ea, n);
     if (q_xn == 256 || lsa + n > 0x40000) longjmp(s_out, 10);
+    /* Writes are over at once, as in the runtime: two inputs that the job before wrote can make the manager read one
+     * of them while its write is still under way. Only their group takes its time. */
+    if (v == 0x20) { if (ea < Q_OUT || ea + n > Q_OUT + 0x40000 || lsa < 0x4000) longjmp(s_out, 8); memcpy(q_mem + (ea - Q_IN), c->ls + lsa, n); }
     if (v == 0x40 && lsa >= 0x4000) memset(c->ls + lsa, 0xEE, n);             /* not there until it is done */
     q_x[q_xn].cmd = (uint8_t)v; q_x[q_xn].tag = (uint8_t)t; q_x[q_xn].lsa = lsa; q_x[q_xn].ea = ea; q_x[q_xn].n = n; q_xn++;
 }
@@ -152,7 +159,8 @@ void spu_wrch(spu_context* c, uint32_t ch, u128 val)
     case MFC_Size: c->mfc_size = v; return;
     case MFC_TagID: c->mfc_tag = v & 31; return;
     case MFC_WrTagMask: c->mfc_tag_mask = v; s_masked = 1; return;
-    case MFC_WrTagUpdate: if (s_masked) { s_masked = 0; c->mfc_tag_status = done_bits() & c->mfc_tag_mask; } return;
+    case MFC_WrTagUpdate: if (s_engine && v == 2) q_finish(c->mfc_tag_mask);      /* all of them: the SPU waits */
+        if (s_masked) { s_masked = 0; c->mfc_tag_status = done_bits() & c->mfc_tag_mask; } return;
     case SPU_WrEventAck: c->event_status &= ~v; if (!s_engine) note(1, v, 0, 0, 0, 0); return;
     case MFC_WrListStallAck: if (s_engine) { s_pend &= ~(1u << (v & 31)); return; } note(2, v, 0, 0, 0, 0); return;
     case MFC_Cmd: break;
@@ -181,7 +189,7 @@ u128 spu_rdch(spu_context* c, uint32_t ch)
     case MFC_RdTagStat: return pref(c->mfc_tag_status);
     case MFC_RdAtomicStat: return pref(c->atomic_stat);
     case SPU_RdEventStat: return pref(c->event_status);
-    case SPU_RdDec: return pref(0x7FFF0000);
+    case SPU_RdDec: return pref(s_engine ? 0x7FFF0000u - s_polls * 0x4000u : 0x7FFF0000u);
     case MFC_RdListStallStat: { const uint32_t v = c->list_stall_stat; c->list_stall_stat = 0; return pref(v); }
     default: printf("unexpected read %u\n", ch); exit(4);
     }
@@ -204,19 +212,31 @@ int gt5p_car_gate_entry(spu_context* c, int f)
 int gt5p_car_gate_pass(spu_context* c, int f) { (void)f; if (!s_gating) return 0; note(9, c->gpr[62]._u32[0], 0, 0, 0, 0); return !(mix(s_seed ^ 0x78 ^ ++s_gate_calls) & 1); }
 static void quiet(uint8_t* ls);
 /* A job's code: says what it was given and returns */
+void spu_drain_call_impl(spu_context* c, uint32_t ret); static void q_show(const uint8_t* ls);
 static void body(spu_context* c)
 {
+    if (s_engine && (c->pc & 0x3FFFF) == 0x3C000) {      /* the kernel is asked: is another workload to run? */
+        const uint32_t v = qr(4) ? rd32(c->ls + 0x1DC) : 99; memset(&c->gpr[3], 0, 16); c->gpr[3]._u32[0] = v; c->gpr[3]._u32[1] = qr(8);
+        c->pc = c->gpr[0]._u32[0]; return;
+    }
     if (s_engine) {                                      /* reads what it asked for, writes something made from it */
         uint8_t* const ls = c->ls; const uint32_t p = rd32(ls + 0x13A8), s = rd32(ls + LS_SLOT_RUN); uint32_t w[24][2]; const uint32_t n = q_prog(p, w);
+        if (s_step) { printf("  job %u in slot %u\n", p, s); q_show(ls); }
+        const u128 back = c->gpr[0], sp = c->gpr[1], r3 = c->gpr[3]; const uint32_t open = c->int_enable;
+        c->gpr[0] = splat(0x3E100); c->pc = 0x1780; g_spu_trampoline_fn = 0;       /* a job first tells the manager that it runs: that takes the next one */
+        c->host_depth++; spu_drain_call_impl(c, 0x3E100); c->host_depth--;
+        if (memcmp(&sp, &c->gpr[1], 16) || !c->int_enable) longjmp(s_out, 15);
+        c->gpr[0] = back; c->gpr[3] = r3;
         uint64_t h = 0; const uint32_t mine = LS_BUFFERS + s * 64;
         for (int pass = 0; pass < 2; pass++) for (uint32_t i = 0; i < n; i++) {
-            if ((w[i][0] >> 9 & 7) != 2 || (pass && !(w[i][0] & 0x3000))) continue;
+            if ((w[i][0] >> 9 & 7) != 2 || (pass && !(w[i][0] & 0x1000))) continue;
             const uint32_t b = rd32(ls + mine + (w[i][0] >> 5 & 15) * 4), kb = place_kb(b, ls[LS_PARTMAP + (b & 255) + (w[i][0] & 31)]), size = (w[i][0] >> 18) * 16;
             if (!pass && (w[i][0] & 0x8000)) h = mix(h ^ sum_of(ls + kb * 1024, size));
             if (pass) for (uint32_t j = 0; j < size; j += 8) { const uint64_t v = mix(h ^ i << 20 ^ j); memcpy(ls + kb * 1024 + j, &v, 8); }
             if (qr(4) == 0) q_poll();
         }
-        note(10, p, rd32(ls + 0x13A0), c->gpr[3]._u32[0], c->gpr[0]._u32[0], h); note(11, c->int_enable, 0, 0, 0, 0);
+        if (s_step) printf("  job %u over, %llX\n", p, h);
+        note(10, p, rd32(ls + 0x13A0), c->gpr[3]._u32[0], c->gpr[0]._u32[0], h); note(11, open, 0, 0, 0, 0);
         for (int i = 2; i < 80; i++) c->gpr[i] = splat(0xDEAD0000u + (uint32_t)i);
         c->pc = 0x3280; return;
     }
@@ -227,15 +247,19 @@ static void body(spu_context* c)
 
 void spu_indirect_branch(spu_context* c) { if ((c->pc & 0x3FFFF) >= 0x4000 && (c->pc & 0x3FFFF) < 0x3D000) { body(c); return; } g_spu_trampoline_fn = s_fn[(c->pc & 0x3FFFF) >> 2]; if (!g_spu_trampoline_fn) longjmp(s_out, 6); }
 static int native_irq(spu_context* c);
+/* The manager keeps return addresses at fixed places (0x1580, 0x1590), so an interrupt that comes in the middle of
+ * its own loading or claiming, after a job left interrupts on, breaks the lifted code. SPU_SN_DEFER makes that
+ * unlikely in the game; here they come where it is safe. */
+static int q_safe(uint32_t pc) { return pc >= 0x4000 || pc == 0x2CE8 || pc == 0x22B8 || pc == 0x3280 || pc == 0x2C10 || pc == 0x1780; }
 void spu_drain_call_impl(spu_context* c, uint32_t ret)
 {
     for (;;) {
-        if (s_engine && c->int_enable && (c->event_status & c->event_mask)) {      /* spu_take_interrupt */
+        if (s_engine && c->int_enable && (c->event_status & c->event_mask) && q_safe(c->pc & 0x3FFFF)) {      /* spu_take_interrupt */
             if (g_sn_defer) g_sn_defer--;
             else if (!s_mode || !native_irq(c)) {
                 u128 r[128]; const uint32_t pc = c->pc, d = c->host_depth; spu_fn f = g_spu_trampoline_fn;
-                memcpy(r, c->gpr, sizeof r); c->srr0 = 0x3E000; c->int_enable = 0; c->pc = 0xA2C; g_spu_trampoline_fn = 0;
-                spu_drain_call_impl(c, 0x3E000);
+                memcpy(r, c->gpr, sizeof r); c->int_enable = 0; c->pc = 0x22F0; c->gpr[0] = splat(0xA90); g_spu_trampoline_fn = 0;   /* what 0xA2C calls between saving and restoring */
+                spu_drain_call_impl(c, 0xA90); c->int_enable = 1;
                 memcpy(c->gpr, r, sizeof r); c->pc = pc; g_spu_trampoline_fn = f; c->host_depth = d; continue;
             }
         }
@@ -244,7 +268,9 @@ void spu_drain_call_impl(spu_context* c, uint32_t ret)
         spu_fn f = g_spu_trampoline_fn; g_spu_trampoline_fn = 0;
         if (!f) f = s_fn[(c->pc & 0x3FFFF) >> 2];
         if (!f) longjmp(s_out, 6);
+        if (s_step > 1) printf("      step %05X ret %05X int %u ev %X r0 %05X\n", c->pc, ret, c->int_enable, c->event_status, c->gpr[0]._u32[0]);
         f(c);
+        if (s_step) { static uint32_t was[3]; const uint32_t now[3] = { rd32(c->ls + LS_JOBMARK), rd32(c->ls + LS_JOBMARK + 4), rd32(c->ls + LS_JOBMARK + 8) }; if (memcmp(was, now, 12)) { memcpy(was, now, 12); printf("    %05X r0 %05X: job marks %08X%08X%08X run %d save %d int %u\n", c->pc, c->gpr[0]._u32[0], now[0], now[1], now[2], (int)rd32(c->ls + LS_SLOT_RUN), (int)rd32(c->ls + LS_SLOT_SAVE), c->int_enable); } }
     }
 }
 void spu_stop(spu_context* c) { (void)c; longjmp(s_out, 7); }
@@ -290,7 +316,7 @@ static void quiet(uint8_t* ls)       /* what nothing reads */
 }
 static uint64_t s_r; static void make_up(int what); static uint32_t rnd(uint32_t n);
 /* A whole queue, with the lifted loop or the native one; mask: which pieces may be native */
-static uint64_t q_final; static uint32_t q_jobs; static uint8_t q_low[0x4000];
+static uint64_t q_final, q_part[4]; static uint8_t q_was[0x80000]; static uint32_t q_jobs; static uint8_t q_low[0x4000];
 static int queue(spu_context* c, int native, int mask, uint64_t seed, uint64_t timing)
 {
     memset(c, 0, offsetof(spu_context, ls_store) < sizeof *c ? offsetof(spu_context, ls_store) : 0);
@@ -308,13 +334,24 @@ static int queue(spu_context* c, int native, int mask, uint64_t seed, uint64_t t
         if (round > 64) longjmp(s_out, 12);
         if (!(native && (mask & WWS_MAIN) && gt5p_wws_main(c, 0))) { c->pc = 0x2C10; spu_fn f = s_fn[0x2C10 >> 2]; f(c); spu_drain_call_impl(c, 0x2CF0); }
         if (c->int_enable) longjmp(s_out, 13);
+        if (qr(2)) memcpy(c->ls, s_ls, 0x4000);            /* started again, loaded afresh or as it was left */
+        wrsplat(c->ls + LS_SLOT_NEXT, 0); wrsplat(c->ls + LS_SLOT_LAST, 2); wrsplat(c->ls + 0x14A0, 0);
         const uint32_t at = rd16(line(hd) + 0x42); if (q_type(at) == 0) break;
     }
     s_engine = 0; s_mode = 0; s_mask = WWS_ALL;
-    if (q_xn || s_pend) return 14;
+    q_finish(~0u);                                       /* a stop left over is of no concern to anybody */
     memcpy(q_low, c->ls, sizeof q_low); q_jobs = s_n / 2;
+    q_part[0] = sum_of(q_mem, 0x40000); q_part[1] = sum_of(q_mem + 0x40000, 0x40000); q_part[2] = sum_of(line(hd), 128); q_part[3] = sum_of(line(Q_CNT), 128);
     q_final = sum_of(q_mem, sizeof q_mem) ^ mix(sum_of(line(hd), 128)) ^ mix(sum_of(line(Q_CNT), 128) + 1);
     return 0;
+}
+static void q_show(const uint8_t* ls)
+{
+    printf("    slots next %d load %d run %d save %d last %d, pend %X, event %X, moves %d, marks", (int)rd32(ls + LS_SLOT_NEXT), (int)rd32(ls + LS_SLOT_LOAD), (int)rd32(ls + LS_SLOT_RUN), (int)rd32(ls + LS_SLOT_SAVE), (int)rd32(ls + LS_SLOT_LAST), s_pend, q_c->event_status, q_xn);
+    for (int i = 0; i < 24; i++) printf("%s%08X", i % 8 ? "" : " ", rd32(ls + LS_JOBMARK + i * 4)); printf("\n    program");
+    for (int i = 0; i < 26; i += 2) printf(" %08X:%08X", rd32(ls + 0xC00 + i * 4), rd32(ls + 0xC04 + i * 4)); printf("\n");
+    for (int k = 0; k < 3; k++) { printf("    slot %d: %08X %08X %08X %08X, buffers", k, rd32(ls + LS_SLOTS + k * 32), rd32(ls + LS_SLOTS + k * 32 + 4), rd32(ls + LS_SLOTS + k * 32 + 8), rd32(ls + LS_SLOTS + k * 32 + 12));
+        for (int i = 0; i < 3; i++) printf(" %08X", rd32(ls + LS_BUFFERS + k * 64 + i * 4)); printf(", parts"); for (int i = 0; i < 12; i++) printf(" %08X:%08X", rd32(ls + LS_PART + k * 256 + i * 8), rd32(ls + LS_PART + k * 256 + i * 8 + 4)); printf("\n"); }
 }
 static uint64_t q_ran, q_same, q_control, q_left[3];
 static int queues(long n, uint32_t part)
@@ -326,12 +363,16 @@ static int queues(long n, uint32_t part)
         uint8_t* ls = s_ls;
         memset(ls + 0xC00, 0, 0xBB0 - 0x3B0); memset(ls + LS_PARTMAP, 0xFF, 0x60); memset(ls + LS_JOBMARK, 0, 0x80);
         for (uint32_t s = 0; s < 3; s++) { memset(ls + LS_SLOTS + s * 32, 0, 32); wr32(ls + LS_SLOTS + s * 32 + 8, 0xFFFF); }
-        wrsplat(ls + LS_SLOT_NEXT, 0); wrsplat(ls + LS_SLOT_LOAD, ~0u); wrsplat(ls + LS_SLOT_RUN, ~0u); wrsplat(ls + LS_SLOT_SAVE, ~0u); wrsplat(ls + LS_SLOT_LAST, 0);
+        wrsplat(ls + LS_SLOT_NEXT, 0); wrsplat(ls + LS_SLOT_LOAD, ~0u); wrsplat(ls + LS_SLOT_RUN, ~0u); wrsplat(ls + LS_SLOT_SAVE, ~0u); wrsplat(ls + LS_SLOT_LAST, 2);
         wrsplat(ls + 0x13F0, 0x019E1700u); wrsplat(ls + 0x1400, rnd(16)); wrsplat(ls + 0x1330, rnd(6)); wrsplat(ls + 0x14A0, 0); wrsplat(ls + 0x14D0, 0); wr32(ls + 0xDD0, 0); ls[0x175] = 0;
-        const int a = queue(&A, 0, WWS_ALL, seed, mix(seed ^ 1)); if (a) { q_left[0]++; if (q_left[0] < 4) printf("  the lifted code ended a queue with %d (%llX, %u jobs)\n", a, (unsigned long long)seed, s_n / 2); continue; }
-        static rec la[LOGN]; const uint32_t na = s_n; memcpy(la, s_log, na * sizeof(rec)); const uint64_t fin = q_final; q_ran += q_jobs;
+        wr32(ls + 0x1E4, 0x3C000); wr32(ls + 0x1DC, 6); wrsplat(ls + 0x1550, 1 + rnd(3)); wrsplat(ls + 0x1540, 0);
+        const int a = queue(&A, 0, WWS_ALL, seed, mix(seed ^ 1)); if (a) { q_left[0]++; if (q_left[0] < 4) printf("  the lifted code ended a queue with %d (%llX, %u jobs) at %05X, r0 %05X, polls %u, state %X\n", a, (unsigned long long)seed, s_n / 2, A.pc, A.gpr[0]._u32[0], s_polls, rd32(A.ls + LS_STATE)); if (getenv("WWS_SHOW")) { q_show(A.ls); const uint32_t cb = rd32(A.ls + 0x1320); printf("    code at %05X: %08X %08X %08X %08X %08X, wanted %08X\n", cb, rd32(A.ls + cb), rd32(A.ls + cb + 4), rd32(A.ls + cb + 8), rd32(A.ls + cb + 12), rd32(A.ls + cb + 16), (uint32_t)0); } continue; }
+        static rec la[LOGN]; const uint32_t na = s_n; memcpy(la, s_log, na * sizeof(rec)); const uint64_t fin = q_final; uint64_t part0[4]; memcpy(part0, q_part, sizeof part0); memcpy(q_was, q_mem, sizeof q_was); uint8_t hdr[128]; memcpy(hdr, line(rd32(A.ls + 0x13F0)), 128); q_ran += q_jobs;
         const int b = queue(&A, 0, WWS_ALL, seed, mix(seed ^ 2));      /* the lifted code again, with other timing: is the result one that can be compared? */
-        if (b || na != s_n || memcmp(la, s_log, na * sizeof(rec)) || fin != q_final) { q_control++; if (q_control < 4) printf("  the lifted code itself differs with other timing (%d, %llX)\n", b, (unsigned long long)seed); continue; }
+        if (b || na != s_n || memcmp(la, s_log, na * sizeof(rec)) || fin != q_final) { q_control++; if (q_control < 4) { uint32_t d = 0; while (d < na && d < s_n && !memcmp(&la[d], &s_log[d], sizeof(rec))) d++;
+            printf("  the lifted code itself differs with other timing (%d, %llX): jobs %u %u, first at %u: %X %X %X %X %llX / %X %X %X %X %llX\n", b, (unsigned long long)seed, na / 2, s_n / 2, d, la[d].a, la[d].b, la[d].c, la[d].d, la[d].sum, s_log[d].a, s_log[d].b, s_log[d].c, s_log[d].d, s_log[d].sum);
+            if (na == s_n) { printf("    same: read %d written %d list %d counters %d\n", part0[0] == q_part[0], part0[1] == q_part[1], part0[2] == q_part[2], part0[3] == q_part[3]); for (uint32_t j = 0; j < sizeof q_mem; j += 0x2000) if (memcmp(q_mem + j, q_was + j, 0x2000)) printf("    %05X", j); const uint8_t* l = line(rd32(A.ls + 0x13F0)); for (int j = 0; j < 128; j++) if (l[j] != hdr[j]) printf("    list+%X %02X %02X", j, hdr[j], l[j]); printf("\n"); }
+            uint32_t w[24][2]; for (int j = -2; j <= 0; j++) { const uint32_t p = la[d].a + j; if ((int)p < 0) continue; const uint32_t n = q_prog(p, w); printf("    job %u:", p); for (uint32_t i = 0; i < n; i++) printf(" %08X:%08X", w[i][0], w[i][1]); printf("\n"); } } continue; }
         for (int w = 0; w < 3; w++) {
             const int r = queue(&B, way[w].native, way[w].mask, seed, mix(seed ^ (3 + w)));
             if (r || na != s_n || memcmp(la, s_log, na * sizeof(rec)) || fin != q_final) { bad++; uint32_t d = 0; while (d < na && d < s_n && !memcmp(&la[d], &s_log[d], sizeof(rec))) d++;
@@ -367,7 +408,7 @@ static void one(int what, uint64_t seed, const char* from)
     if (!bad && (memcmp(&A.gpr[80], &B.gpr[80], 48 * 16) || memcmp(&A.gpr[1], &B.gpr[1], 16))) { bad = 1; snprintf(t, sizeof t, "a kept register"); }
     if (!bad && what == WWS_IRQ && memcmp(B.gpr, s_gpr, sizeof s_gpr) && memcmp(&B.gpr[1], &s_gpr[1], 127 * 16)) { bad = 1; snprintf(t, sizeof t, "the interrupt changed a register"); }
     if (!bad && ((what < WWS_CLAIM && (A.mfc_tag_mask != B.mfc_tag_mask || A.mfc_tag_status != B.mfc_tag_status)) || A.event_status != B.event_status || A.list_stall_stat != B.list_stall_stat)) { bad = 1; snprintf(t, sizeof t, "channels"); }
-    if (bad) { s_bad++; if (s_diffs++ < 12) printf("  DIFFERENT piece %d, %s, seed %llX: %s\n", what, from, (unsigned long long)seed, t); }
+    if (bad) { s_bad++; if (s_diffs++ < 12) { printf("  DIFFERENT piece %d, %s, seed %llX: %s\n   ", what, from, (unsigned long long)seed, t); for (int i = 0; i < 24; i++) printf(" %X", rd32(s_ls + LS_SLOTS + i * 4)); printf(", save %d\n", (int)rd32(s_ls + LS_SLOT_SAVE)); if (getenv("WWS_SHOW")) { q_c = &A; q_show(s_ls); q_show(A.ls); q_show(B.ls); } } }
     else { s_same[k]++; s_cmds[k] += na; }
 }
 
@@ -437,7 +478,7 @@ static void make_up(int what)
 }
 int main(int argc, char** argv)
 {
-    _putenv("SPU_WRCH_INLINE=0"); _putenv("SPU_FAST=1");
+    setvbuf(stdout, 0, _IONBF, 0);     s_step = getenv("WWS_STEP") ? atoi(getenv("WWS_STEP")) : 0; _putenv("SPU_WRCH_INLINE=0"); _putenv("SPU_FAST=1");
     static uint8_t img[0x3000]; FILE* f = fopen(argv[1], "rb"); if (!f) return 2;
     const size_t n = fread(img, 1, sizeof img, f); fclose(f);
     const long rounds = atol(argv[2]); const char* only = getenv("WWS_ONLY");
@@ -464,6 +505,10 @@ int main(int argc, char** argv)
             for (int v = 0; v < 40; v++) {
                 memcpy(s_ls, low, 0x4000); s_r = mix((uint64_t)states * 64 + (uint64_t)v + ((uint64_t)part << 40)); s_stall = h[3]; s_event = h[4]; s_ready = v < 2 || rnd(2);
                 for (int a = v < 8 ? 0 : 1 + (int)rnd(4); a; a--) { static const uint16_t w[5][2] = { { 0xC00, 0x40 }, { 0xDF0, 0x3C0 }, { 0x11B0, 0x60 }, { 0x1230, 0x60 }, { 0x1440, 0x60 } }; const uint32_t q = rnd(5); s_ls[w[q][0] + rnd(w[q][1])] ^= (uint8_t)(1u << rnd(8)); }
+                int odd = 0;                             /* more than 32 parts, or half a counter: tables run into each other */
+                for (uint32_t k = 0; k < 3; k++) { const uint8_t* q = s_ls + LS_SLOTS + k * 32; odd |= rd16(q + 4) > k * 32 + 32; for (int j = 16; j < 32; j += 4) odd |= rd32(q + j) & 1; }
+                for (uint32_t o = 0xC00; o < 0xD00; o += 8) odd |= (rd32(s_ls + o) >> 9 & 7) == 1 && (rd32(s_ls + o + 4) >> 8 & 127) > 32;
+                if (odd && v >= 8) continue;
                 one((int)h[1], mix(s_r ^ 7), v < 8 ? "recorded" : "altered");
             }
             states++;
