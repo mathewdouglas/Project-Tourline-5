@@ -2,7 +2,7 @@
 
 **2026-12-27, `feature/0.8.8-kept-cars`: `feature/0.8.8-view` merged; long F1 pages scroll (`GT5P_SETTINGS_SCROLL`, 1; `0` squeezes the rows as before).**
 
-- **Fault:** a page's rows shared the room down to the help text. From 15 rows on they overlapped and cut each other's values off: CONTROLLERS has 23, DETAIL 18.
+- **Fault:** a page's rows shared the room down to the help text. From 15 rows on they overlapped and cut each other's values off: CONTROLLERS has 23, DETAIL 18. CONTROLLERS was split afterwards (user's wish, `feature/0.8.8-view`): 9 rows, FEEDBACK 6 (DualSense, vibration), HOTKEYS 8; only DETAIL still scrolls.
 - **Now:** a page with more than 14 rows shows 13 at a time and a bar at the side; it follows the selection, the mouse wheel (also in an open list) and clicks on the bar. Shorter pages look as before. The backend keeps the wheel turned over the page (`rsx_d3d12_take_overlay_wheel`), which it used to drop.
 - **Seen, 01.04 at 1280x720:** all twelve pages (`scripts/test/settings_pages.py`, which posts the keys, wheel turns and clicks); no row touches the next.
 

@@ -76,7 +76,7 @@ try:
         name = [x for x in page() if not x.startswith("ready")][-1]
         if name in seen: break
         seen.append(name); a = shot(f"{k:02d} {name}")
-        if name in ("CONTROLLERS", "DETAIL"):
+        if name == "DETAIL":   # the one page with more than 14 rows
             post(WHEEL, (-120 & 0xFFFF) << 16, n=9)
             b = shot(f"{k:02d} {name} wheel down")
             if not differ(a, b): bad.append(f"{name}: the wheel did not scroll")
