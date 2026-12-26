@@ -36,8 +36,8 @@
  *     the cursor, within 1 s), right click presses Circle;
  *   - any controller or keyboard button gives the arrow back to the focus:
  *     the target goes back on the focused item.
- * Not while the settings page is up, the window is in the background or a
- * race is loaded. The context list comes from a scan of guest memory on a
+ * Not while the settings page is up or the window is in the background, nor in a
+ * race while the title shows no menu (GT5P_MOUSE_RACE_MENUS below). The context list comes from a scan of guest memory on a
  * worker thread (GT5P_RC_RANGE, default menu_listbox_range or
  * 0x40000000-0x50000000).
  *
@@ -60,6 +60,16 @@
  *                              the chosen one and the list stays put, the wheel moves the
  *                              list. 0: the wheel goes through the items, as in 0.8.5.
  *
+ * Since 0.8.8:
+ *   GT5P_MOUSE_RACE_MENUS=1    the menus of a race and of a replay take the mouse too: the pause
+ *                              bar, the starting grid, the replay's bar. A replay shows no menu, so
+ *                              there moving the mouse presses Cross. A replay opened from a menu
+ *                              then shows its bar. The one the title plays by itself after a race
+ *                              has none and takes no button but Start, which ends it: a click
+ *                              presses that, and a message says so. While the game itself drives
+ *                              the player's car (the results after a race) a click is Cross. 0: no mouse from the race's
+ *                              start until the next screen outside it, as before.
+ *
  * GT5P_MOUSE_PTR_LOG=<ms> prints the contexts' fields every <ms> ms;
  * GT5P_MOUSE_POINTER_DBG=1 logs taps and hand-overs. GT5P_MOUSE_TEST=
  * "<ms>:<x>,<y>[,L|R];..." replaces the cursor for tests: UI pixels from
@@ -81,6 +91,8 @@
 #include "gt5p_vm_check.h"
 
 extern "C" {
+int gt5p_player_drives(void);   /* gt5p_ai_driver.cpp */
+void gt5p_key_toast(const char* msg);   /* gt5p_shaderbusy.cpp */
 typedef struct { uint64_t addr; void (*func)(ppu_context*); const char* name; } gt5p_mouse_fn_entry;
 extern const gt5p_mouse_fn_entry function_table[];
 extern const uint64_t function_table_count;
@@ -96,9 +108,9 @@ int rsx_d3d12_take_mouse_hwheel(void);          /* rsx_d3d12_backend.c */
 
 namespace {
 
-constexpr uint32_t kUp = 1u << 4, kRight = 1u << 5, kDown = 1u << 6, kLeft = 1u << 7;
+constexpr uint32_t kStart = 1u << 3, kUp = 1u << 4, kRight = 1u << 5, kDown = 1u << 6, kLeft = 1u << 7;
 constexpr uint32_t kCircle = 1u << 13, kCross = 1u << 14;
-constexpr uint32_t kOurs = kUp | kRight | kDown | kLeft | kCircle | kCross;
+constexpr uint32_t kOurs = kStart | kUp | kRight | kDown | kLeft | kCircle | kCross;
 
 uint32_t be32(const uint8_t* p) { uint32_t w; memcpy(&w, p, 4); return _byteswap_ulong(w); }
 void wbe32(uint8_t* p, uint32_t w) { w = _byteswap_ulong(w); memcpy(p, &w, 4); }
@@ -252,6 +264,9 @@ struct Ptr {
     bool had_rc = false;        /* true once any menu context was active */
     ULONGLONG wake_tap_until = 0;
     ULONGLONG wake_cooldown = 0;
+    ULONGLONG bar_at = 0;       /* when the replay's bar was asked for */
+    ULONGLONG end_at = 0;       /* a click in a replay without a menu: Start, unless its bar comes up until then */
+    bool told = false;          /* the message, once each time */
 };
 
 Ptr s_p;
@@ -1689,6 +1704,22 @@ void gt5p_mouse_install()
 /* The settings page (F1 > CONTROLLERS > Mouse pointer in menus). */
 extern "C" void gt5p_mouse_set_enabled(int on) { InterlockedExchange(&s_on, on ? 1 : 0); }
 
+/* What the mouse may do while a race is loaded (GT5P_MOUSE_RACE_MENUS). */
+enum RaceMouse { kRaceNone, kRaceMenu, kRaceReplay, kRaceGame };
+static RaceMouse race_mouse(ULONGLONG now, int dbg)
+{
+    const bool menu = top_rc(now) != 0;
+    const int drives = gt5p_player_drives();
+    static ULONGLONG quiet;             /* no menu and nobody driving since then */
+    if (menu || drives != 0) quiet = 0;
+    else if (!quiet) quiet = now;
+    const RaceMouse m = menu ? kRaceMenu : quiet && now - quiet >= 1500 ? kRaceReplay : drives == 2 ? kRaceGame : kRaceNone;
+    static int was = -1;
+    if (dbg && was != (int)m) fprintf(stderr, "[mouse-ptr] %llu race: %s (player drives %d)\n", now, m == kRaceMenu ? "a menu" : m == kRaceReplay ? "a replay" : m == kRaceGame ? "the game drives" : "no menu", drives);
+    was = m;
+    return m;
+}
+
 /* Called by the settings page's UI thread about every 16 ms. */
 extern "C" void gt5p_mouse_poll(void* game_hwnd, int in_race, int page_up)
 {
@@ -1730,7 +1761,14 @@ extern "C" void gt5p_mouse_poll(void* game_hwnd, int in_race, int page_up)
         }
     } cursor_sync{game, native_hover && hw_cursor(), testing && !env_int("GT5P_MOUSE_TEST_CURSOR", 0)};
     const bool fg = game && (testing || GetForegroundWindow() == game);
-    if (!fg || in_race || page_up || g_pad_input_blocked) {
+    /* The title's own word for its top menu can end "a race is loaded" while the replay after a race still plays. Until
+     * a menu has been on the screen since, it is the race's. */
+    static bool loaded;
+    if (in_race) loaded = s_lb.ready && env_int("GT5P_MOUSE_RACE_MENUS", 1) != 0;
+    else if (loaded && top_rc(now)) loaded = false;
+    const RaceMouse race = loaded ? race_mouse(now, dbg) : kRaceNone;
+    if (race != kRaceReplay) { s_p.bar_at = s_p.end_at = 0; s_p.told = false; }
+    if (!fg || ((in_race || loaded) && race == kRaceNone) || page_up || g_pad_input_blocked) {
         (void)rsx_d3d12_take_mouse_wheel();
         (void)rsx_d3d12_take_mouse_hwheel();
         if (s_p.mouse || s_p.wake_tap_until) give_back(false);
@@ -1823,6 +1861,9 @@ extern "C" void gt5p_mouse_poll(void* game_hwnd, int in_race, int page_up)
             s_p.mouse = had;
             s_p.rc = top;
         }
+    } else if (race != kRaceNone) {    /* only what is drawn now counts here */
+        if (s_p.mouse) give_back(false);
+        s_p.rc = 0;
     } else if (!rc_usable(s_p.rc)) {   /* usable: the title hides its arrow under a slider's popup */
         uint32_t found = 0;
         unsigned g;
@@ -1841,6 +1882,37 @@ extern "C" void gt5p_mouse_poll(void* game_hwnd, int in_race, int page_up)
          * GT5P_MOUSE_WAKE=0 disables. */
         static int wake_on = -1;
         if (wake_on < 0) wake_on = env_int("GT5P_MOUSE_WAKE", 1) != 0;
+        if (race == kRaceGame) {           /* the results and what comes before the start: a click is Cross */
+            if (inside && l_down && !s_p.wake_tap_until && now >= s_p.wake_cooldown) {
+                set_inject(kCross);
+                s_p.wake_tap_until = now + 100;
+                s_p.wake_cooldown = now + 500;
+                if (dbg) fprintf(stderr, "[mouse-ptr] %llu click while the game drives: Cross\n", now);
+            }
+            return;
+        }
+        if (race == kRaceReplay) {
+            if (!inside || s_p.wake_tap_until) return;
+            if (s_p.end_at && now >= s_p.end_at) {
+                s_p.end_at = 0;
+                set_inject(kStart);
+                s_p.wake_tap_until = now + 100;
+                s_p.wake_cooldown = now + 3000;
+                if (dbg) fprintf(stderr, "[mouse-ptr] %llu click in a replay without a menu: Start\n", now);
+            } else if (now < s_p.wake_cooldown) {
+            } else if (l_down || r_down) {
+                s_p.end_at = s_p.bar_at && now - s_p.bar_at < 700 ? s_p.bar_at + 700 : now;
+            } else if (move_px >= 6 && !s_p.bar_at && now >= s_p.pad_until) {
+                s_p.bar_at = now;
+                set_inject(kCross);
+                s_p.wake_tap_until = now + 100;
+                if (dbg) fprintf(stderr, "[mouse-ptr] %llu ask for the replay's bar: Cross\n", now);
+            } else if (s_p.bar_at && now - s_p.bar_at > 700 && !s_p.told) {
+                s_p.told = true;
+                gt5p_key_toast("Click to end the replay");
+            } else if (s_p.bar_at && now - s_p.bar_at > 5000) { s_p.bar_at = 0; s_p.told = false; }
+            return;
+        }
         if (wake_on && s_p.had_rc && inside && !s_p.wake_tap_until && now >= s_p.wake_cooldown &&
             ((move_px >= 6 && now >= s_p.pad_until) || l_down || r_down)) {
             set_inject(kUp);

@@ -6,7 +6,8 @@
  * A W4 job makes the same vertices again whenever the same part comes with the same pose. The camera and the car's place only
  * decide which triangles are left out. So a part that comes again in a later picture can be drawn from what an earlier job made.
  *
- * GT5P_CAR_KEEP=0 (default): off.
+ * GT5P_CAR_KEEP unset: 1 on a PC with more than 12 GB of memory, else 0.
+ * GT5P_CAR_KEEP=0: off.
  * GT5P_CAR_KEEP=1: a part that comes again is drawn from the memory (gt5p_native_carstore.h) and its job is not done. The first time it comes
  *   again its job runs and leaves its vertices and all its triangles there. The part's box decides: off the screen or behind an
  *   occluder: a draw of nothing; between the near and the far plane: the kept draw; across a plane: the job as always.
@@ -83,7 +84,7 @@ static int ck_mode(void)
     if (__builtin_expect(mode >= 0, 1)) return mode;
     if (_InterlockedExchange(&once, 1)) { while (mode < 0) _mm_pause(); return mode; }
     const char* e = getenv("GT5P_CAR_KEEP");
-    int m = e && atoi(e) >= CK_ON && atoi(e) <= CK_AB ? atoi(e) : CK_OFF;
+    int m = !(e && *e) ? cs_much_memory() : atoi(e) >= CK_ON && atoi(e) <= CK_AB ? atoi(e) : CK_OFF;
     if (m) {
         s_ck_part = (CkPart*)calloc(CK_SETS * 4u, sizeof *s_ck_part);
         s_ck_seen = (volatile uint64_t*)calloc(CK_SEEN, sizeof *s_ck_seen);
@@ -193,45 +194,18 @@ static int ck_read(const uint8_t* ls, uint32_t w, CkJob* j)
     return w4_rd32(ls, in + 0x118u) == 0u;                       /* else: drawn only if a report says so */
 }
 
-/* GT5P_CAR_KEEP_NEAR=1 (off): a part also counts as the same when the blend between its two levels of detail is within a step of 1/32 and
- * its matrices are to about 2e-4. Not exact any more: a vertex can lie that little off. gt5-recomp's rule (MIT). */
-static int ck_near(void)
-{
-    static int on = -1;
-    if (on < 0) { const char* e = getenv("GT5P_CAR_KEEP_NEAR"); on = e && e[0] == '1'; }
-    return on;
-}
-static void ck_near_keys(CkHash* h, const uint8_t* ls, uint32_t blend, uint32_t mat, uint32_t n)
-{
-    int32_t q[64];
-    if (blend) {
-        float t = ck_f(ls, blend);
-        if (t > 0.0f && t < 1.0f) t = 1.0f + (float)(int)(t * 32.0f + 0.5f);     /* 0 and 1 themselves stay apart from what is near them */
-        memcpy(q, ls + blend, 16u); memcpy(q, &t, 4);
-        ck_hash(h, (const uint8_t*)q, 16u);
-    }
-    for (uint32_t i = 0; i < n; ) {
-        uint32_t k = 0;
-        for (; k < 64u && i < n; k++, i += 4u) { const float v = ck_f(ls, mat + i) * 5000.0f; q[k] = v > -2e9f && v < 2e9f ? (int32_t)floorf(v + 0.5f) : (int32_t)w4_rd32(ls, mat + i); }
-        while (k & 3u) q[k++] = 0;
-        ck_hash(h, (const uint8_t*)q, 4u * k);
-    }
-}
 static void ck_key(const uint8_t* ls, uint32_t w, const CkJob* j, uint64_t* k0, uint64_t* k1)
 {
     CkHash h;
     ck_hash_start(&h);
     ck_hash(&h, ls + j->prog, j->prog_len);
     ck_hash(&h, ls + j->in + j->arg[4], 16u);                    /* the names of the attributes */
-    const int near_ = ck_near();
-    if (near_) ck_near_keys(&h, ls, j->in + j->arg[0x13], 0u, 0u);
-    else ck_hash(&h, ls + j->in + j->arg[0x13], 16u);            /* the blend */
+    ck_hash(&h, ls + j->in + j->arg[0x13], 16u);                 /* the blend */
     ck_hash(&h, ls + w + 0x94u, 8u);
     uint32_t from = j->in + j->arg[7];
     if (j->arg[0x19]) {                                          /* not what other parts have in front of the first matrix */
         ck_hash(&h, ls + from, j->in + j->mat0 - from);
         from = j->in + j->arg[0x19];
-        if (near_) { ck_near_keys(&h, ls, 0u, from, 48u * j->nmat); from += 48u * j->nmat; }
     }
     ck_hash(&h, ls + from, j->end - from);
     ck_hash_end(&h, k0, k1);

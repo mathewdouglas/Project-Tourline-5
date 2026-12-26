@@ -46,7 +46,7 @@ It changes vertices slightly while a car changes its level of detail, so it is n
   recorded jobs and then live. 0 different before anything is drawn from the memory.
 - **B. Exact repeats, drawn.** Shots of mirror, cockpit, reflections and dealership, with ray tracing on and off; then
   on and off within one race, three races per version.
-- **C. The looser rule,** if the user agrees.
+- **C. The looser rule:** dropped on 2026-12-27 by the user's decision, exact only. Its code (`GT5P_CAR_KEEP_NEAR`) is gone.
 - **D. Without starting the job at all,** by the addresses of its input. Saves the job manager's part and the loading
   too. Largest risk: memory behind an address that has changed.
 

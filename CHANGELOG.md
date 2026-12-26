@@ -5,6 +5,15 @@ versions follow [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+- **The mouse works in the menus of a race and in replays (`01.04` and `2.11`):** the pause bar takes the mouse now. In a replay opened from a menu, moving the mouse brings up the replay's bar. The replay the game plays by itself after a race has no bar: a click ends it, and a message says so. A click also moves on from the race results. Rollback: `GT5P_MOUSE_RACE_MENUS=0`.
+- **Less processor work for cars (`01.04` and `2.11`):** a car part that comes again is drawn from memory instead of being worked out again, with exactly the same shape. Uses up to 256 MB, on PCs with more than 12 GB of memory. Rollback: `GT5P_CAR_KEEP=0`.
+- **AI driver switched on in the starting grid (`01.04` and `2.11`):** it no longer drives off before the start, and your car is no longer stuck after switching it off again. Rollback: `GT5P_AI_DRIVER_SAFE_START=0`.
+- **Keyboard: menus move one step per key press (`01.04` and `2.11`).** Rollback: `PAD_KBD_MENU_STICK=1`.
+- **Mouse wheel in menus:** sideways wheel, and `Shift` with the wheel, for lists that go sideways. Rollback: `GT5P_MOUSE_SCROLL_V2=0`.
+- **Closer to the PS3's arithmetic (`01.04` and `2.11`):** a combined multiply and add rounds once, as on the PS3. This may help ghosts and demos that leave the track. Replays and ghosts saved on the PC before this version may play differently.
+- **Right stick camera and the switched-off rear mirror work together (`01.04` and `2.11`).** Rollback: `GT5P_CAMERA_HOOK_CHAIN=0`.
+- **Smaller repairs:** a muted sound channel no longer plays at full volume; waits in the PS3 system code end on time; threads, timers and files of the game are cleaned up properly; keys no longer stick after switching windows.
+
 ## [0.8.7] - 2026-12-26
 
 - **More frames and a steadier picture (`01.04` and `2.11`):** about 4% more frames than 0.8.6 in a full field at Monza on `01.04`, the next line included; textures, sound, system calls, SPU work and drawing all cost the processor less. Rollback: the switches are in `docs/progress-gt5.md`, 2026-12-26.

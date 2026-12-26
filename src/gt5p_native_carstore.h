@@ -25,11 +25,15 @@ static uint32_t cs_mb_left(void)
     MEMORYSTATUSEX m; m.dwLength = sizeof m;
     return GlobalMemoryStatusEx(&m) ? (uint32_t)((m.ullAvailPageFile < m.ullAvailPhys ? m.ullAvailPageFile : m.ullAvailPhys) >> 20) : 0u;
 }
-static int cs_init(void)
+static int cs_much_memory(void)
 {
     MEMORYSTATUSEX m; m.dwLength = sizeof m;
+    return GlobalMemoryStatusEx(&m) && m.ullTotalPhys > (12ull << 30);
+}
+static int cs_init(void)
+{
     const char* e = getenv("GT5P_CAR_KEEP_MB");
-    uint32_t mb = e && *e ? (uint32_t)atoi(e) : GlobalMemoryStatusEx(&m) && m.ullTotalPhys > (12ull << 30) ? 256u : 96u;
+    uint32_t mb = e && *e ? (uint32_t)atoi(e) : cs_much_memory() ? 256u : 96u;
     mb = (mb < 16u ? 16u : mb > RSX_KEPT_SIZE >> 20 ? RSX_KEPT_SIZE >> 20 : mb) & ~15u;
     if (!rsx_kept_open()) return 0;
     s_cs = (CsPage*)calloc(CS_PAGES, sizeof *s_cs);

@@ -50,6 +50,7 @@ std::atomic<uint32_t> s_table{0};       /* the race's driver table, once both dr
 std::atomic<int> s_car{-1};
 std::atomic<uint32_t> s_ai_obj{0};
 std::atomic<uint32_t> s_person_obj{0};
+std::atomic<uint64_t> s_asked{0};      /* when the game last asked who drives the car of a player whose driver is there */
 thread_local int s_making = 0;
 int s_flip_ms = 0;
 
@@ -117,6 +118,7 @@ void kind_hook(ppu_context* c)
     const uint32_t table = s_table.load(std::memory_order_relaxed);
     if (table && (int)c->gpr[4] == s_car.load(std::memory_order_relaxed) && rd32((uint32_t)c->gpr[3] + 0xC) == table) {
         uint8_t* seat = vm_base + table + kSeat + (uint32_t)c->gpr[4];
+        s_asked.store(GetTickCount64(), std::memory_order_relaxed);
         if (s_flip_ms) {
             s_want.store((int)((GetTickCount64() / (unsigned)s_flip_ms) & 1));
             static uint32_t was[2] = { ~0u, ~0u };       /* the test's log: every change the game makes to the two drivers */
@@ -152,6 +154,16 @@ extern "C" int gt5p_ai_driver_ready(void)
     if (!t || !ai || car < 0) return 0;
     const uint32_t slot = t + 4 + ((uint32_t)car * 4 + kAiSeat) * 4;
     return gt5p_vm::readable(vm_base, slot, 4) && rd32(slot) == ai;
+}
+/* The player's car is being driven (by the player or for them): 1; by the game itself (before the start, after the finish): 2;
+ * nobody drives: 0; not known (GT5P_AI_DRIVER=0, or no addresses): -1.
+ * A replay has cars but no driver of a player, so the game never asks for one. */
+extern "C" int gt5p_player_drives(void)
+{
+    if (!s_kind) return -1;
+    if (!s_table.load(std::memory_order_relaxed) || GetTickCount64() - s_asked.load(std::memory_order_relaxed) >= 500) return 0;
+    const uint32_t d = s_want.load() ? s_ai_obj.load() : s_person_obj.load();
+    return d && gt5p_vm::readable(vm_base, d, 0x24) && vm_base[d + 0x08] ? 2 : 1;
 }
 extern "C" int gt5p_ai_driver_on(void) { return s_want.load(); }
 extern "C" void gt5p_ai_driver_set(int on) { if (s_kind) s_want.store(on ? 1 : 0); }

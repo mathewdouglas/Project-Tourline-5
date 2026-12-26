@@ -292,6 +292,8 @@ PT5_EXPORT uint32_t pt5_upscale_abi_version(void)
     return PT5_UPSCALE_ABI_VERSION;
 }
 
+PT5_EXPORT void pt5_upscale_shutdown(void* d3d12_device);
+
 PT5_EXPORT int pt5_upscale_init(void* d3d12_device, const wchar_t* data_dir, const wchar_t* dll_dir,
                                 char* reason_out, size_t reason_cap)
 {

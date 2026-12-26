@@ -1,5 +1,17 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-27, `feature/0.8.8-kept-cars`: the mouse in a race's menus and in replays (`GT5P_MOUSE_RACE_MENUS`, 1; `0` as before); kept car parts exact only and on by default; the FSR plug-in builds again.**
+
+- **A player's report: no way out of the replay after a race without a controller.** Cause: the mouse was switched off from a race's start until the next screen outside it, so also in the pause bar and in replays; and the game shows nothing in that replay to click on. Measured on 01.04 with a scripted cursor (`rp1` to `rp3`):
+  - The replay after a race has no bar. Cross and Circle do nothing, Start ends it and brings the starting grid's menu.
+  - A replay opened from a menu brings up its bar with Cross; the bar shows a pointer and takes the mouse.
+  - The game makes no driver of a player for a replay and never asks who drives, so a replay can be told from a race (`gt5p_player_drives()`).
+- **Now:** the pointer works in every menu drawn while a race is loaded. In a replay without a menu, moving the mouse presses Cross; if no bar comes up, a message says "Click to end the replay", and a click presses Start. While a car is driven nothing is pressed.
+- **The game's top menu word can say "no race" while that replay still plays**; the mouse then tapped D-pad Up, meant for the top menu's screen saver, which did nothing. Until a menu has been drawn, the replay counts as part of the race.
+- **Kept car parts:** the user decided for the exact rule only. The looser one (`GT5P_CAR_KEEP_NEAR`) is taken out. `GT5P_CAR_KEEP` is 1 by default with more than 12 GB of memory in the PC.
+- **`src/pt5_upscale_fsr.cpp` did not compile** since round 3 of the bug fixes: it called its clean-up before it was declared. Found by the 02.11 build; my 01.04 builds only make `gt5.exe`.
+- **Tests of the reviewed fixes in the game:** right stick camera with the mirror off (`GT5P_MIRROR=0`): with `GT5P_CAMERA_HOOK_CHAIN=1` the mirror is gone and the view turns, with `0` the mirror stays; 02.11 with both and the AI driver switched every 5 s runs clean. AI driver, 01.04, switched every 3 s: with the fix the player's driver is let go at the start, with `GT5P_AI_DRIVER_SAFE_START=0` it stays held after it. A standing start is still not tested.
+
 **2026-12-27, `feature/0.8.8-kept-cars`: rounds 2 and 3 of `fix/0.8.8-input-ai-ghosts` reviewed (23 fixes): two corrected, the AI driver's taken in part, the rest as drafted. The entries for the rounds stand below as written; where they differ, this one counts.**
 
 - **Timed waits on event queues and flags (`PS3_EVT_TIMEOUT_FIX`), corrected.** The fault is real: a wait that was woken for nothing began its whole time again, and with a wake every 10 ms a wait of 100 ms never ended. The draft measured with `GetTickCount64`, which moves in steps of up to 15.6 ms, so that a wait of 5 ms could have taken 15. Now from the performance counter: 5 ms takes 5.4, and 100 ms with the wakes 100.2 (`scripts/test/event_queue_destroy.py`, which did not build any more and does again).
