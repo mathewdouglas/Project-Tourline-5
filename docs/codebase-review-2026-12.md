@@ -28,6 +28,112 @@
 
 ---
 
+## 0. Checked against the code, 2026-12-26
+
+*Added on `feature/0.8.6` (`a36f7827`) by the performance thread and reconciled here with `origin/feature/0.8.7-rt` (`acc06ca3`). The text below Section 0 is the review as it was handed in. It was written without running the game, and several of its "VERIFIED" lines do not hold. Read Section 0 and Section 0.1 before acting on an item. The gains in Section 1 are estimates, not measurements.*
+
+**Taken into 0.8.6** (`a36f7827`; switches and results: `progress-gt5.md`, 2026-12-26)
+
+| Item | What was done |
+| --- | --- |
+| `AUDIO-01` | As proposed: one look at the result instead of one at every operand (`GT5P_AUDIO_FAST_CHECK`) |
+| `PERF-02`, one part | The `PUTLLC` counter is per thread. The acknowledge without a lock was built and taken out: +0.3% +- 0.9 (`SPU_COH_ACK_LR`) |
+| `PERF-09`, one part | The vertex upload buffer is 16 MB, not 64 (`RSX_VPVB_MB`). 475 player reports peak at 5 MB. The other buffers are used up to 50 to 85% in those reports and stay |
+| `LOAD-01` | The copy is kept only while a file of the installed game is open for writing (`PS3_FS_VOLMAP_INSTALL`). The memory was real; the loading time was not, see below |
+| `BUG-01` | A limit on the levels, as a safety measure only, see below |
+| `RT-06`, point 1 | The top-level structure is built for fast tracing (`RSX_RT_TLAS_TRACE`; also landed on `feature/0.8.7-rt` in `e897e2d6`, -28% GPU trace time) |
+| `BUG-06`, part | `sys_cond.c` and `sys_event.c` read their switches once |
+| Section 7, default target | An unconfigured CMake build is 01.04, not the Prologue demo |
+
+**Does not hold**
+
+| Item | Why |
+| --- | --- |
+| `PERF-06` early geometry missing on 02.11 | 02.11's own frame loop starts those jobs early (progress, 2026-12-25) |
+| Section 7, four spin waits missed on 02.11 | The poll is called from five places; only the one already patched loops |
+| Section 7, bulk fill missed on 02.11 | It is off on 01.04 too (`GT5P_NATIVE_FILL`): measured, no gain |
+| `BUG-01` as the cause of the lost GPU | About 1,880 cubes in our logs are 256 with 9 levels or 32 with 1. The bad copy never happened |
+| `BUG-03` saves written in place | They are written aside, flushed and moved over the old file (`stage_commit`) |
+| `BUG-07` readback race | `fif_begin` already waits for the GPU when a readback is pending |
+| `PERF-03` AVX2 and fence | VEX copies of the four hot programs were measured (`GT5P_SPU_FMA`): no gain. The fence is only on parked queues |
+| `PERF-04`, false sharing of `s_desc_ea` | Written only for one kind of 368-byte transfer, not on each one |
+| `PERF-10` `GT5P_REFLECT_FACES` | Already measured: no gain |
+| `RT-01` quick wheel rays, `RT-03` screen before the lighting memory | Built and measured by the ray tracing thread: within 0.02 ms |
+| `LOAD-01` as a loading problem | An installed game reads 700 to 870 `PDIPFS` files up to a race and opens `GT.VOL` 56 to 120 times |
+
+**Right, but small or not needed now:** `BUG-05` (the copy is harmless), `BUG-02` (only with `RSX_SHADER_INTERP=0`, which is not the default), the checks in `PERF-04` (predicted branches; the gain was not measured), `LOAD-02` (true, not measured: some 800 opens before a race).
+
+### 0.1 Resolution & Commit Status Ledger (Verified against `origin/feature/0.8.7-rt` `acc06ca3`, 2026-12-26)
+
+Every bug and major recommendation in this document was re-verified directly against `origin/feature/0.8.7-rt` (`acc06ca3`), which includes `0.8.6` (`a36f7827` / `066622c6`), `perf/lighter-faster` (`40f48343`..`ecc59c1d`, merged in `73d1b8f7`), `feature/0.8.7-jobmgr` (`01c23a12`, merged in `06d3ee51`, measured in `fb786907`), and the consolidated bug-fix pass (`eaa50a9d`, `acc06ca3`).
+
+#### Bugs (`BUG-01`–`BUG-28`)
+
+| ID | Status | Commit(s) | Verification Notes |
+| --- | --- | --- | --- |
+| `BUG-01` | **RESOLVED** (safety guard; TDR cause disproved) | `a36f7827` (0.8.6), merged in `066622c6` | Mip level cap added as a safety guard; logs showed the bad copy never occurred in practice. |
+| `BUG-02` | **OPEN** (low priority / non-default) | — | Only triggers with `RSX_SHADER_INTERP=0` (non-default); left unfixed for now. |
+| `BUG-03` | **DISPROVED** | — | Saves already stage aside, flush, and rename atomically via `stage_commit` (`PS3_SAVEDATA_ATOMIC`). |
+| `BUG-04` | **RESOLVED** | `5d866087` (Wave 7B), merged in `73d1b8f7` | `PS3_LWM_FAST=1` defers `CreateSemaphoreA` until legacy `PS3_LWM_FUTEX=0` needs it, paired with `PS3_LWM_SLOT_FREE` tombstone reuse. |
+| `BUG-05` | **OPEN** (harmless / low priority) | — | Confirmed harmless in Section 0; left as-is. |
+| `BUG-06` | **RESOLVED** (hot syscall/runtime paths) | `a36f7827` (`sys_cond`/`sys_event`), `5d866087` (`sys_ppu_thread`/`sys_lwmutex`), `abf24fbb` (`sys_timer`/`sys_semaphore`), merged in `066622c6` / `73d1b8f7` | Hot runtime switches cached once on first read. |
+| `BUG-07` | **DISPROVED** (readback race) | — | `fif_begin` already waits for the GPU when a readback is pending. |
+| `BUG-08` | **OPEN** (defensive D3D12 UB guard) | — | `rb_replay()` empty-box `!hw \|\| !hh` check & MRT `cur_m[0..2]` state restore not yet added. |
+| `BUG-09` | **OPEN** (latent, `SUBVP_RTT=1` off by default) | — | `subvp_capture()` inverted-box guard not yet added; feature is off by default. |
+| `BUG-10` | **RESOLVED** | `40f48343` (Wave 1), `eaa50a9d`, merged in `73d1b8f7` | `gt5p_vm_check.h` (`GT5P_VM_PAGES_HOST=1`) replaces `VirtualQuery` loops across `src/`; `eaa50a9d` restored `VirtualQuery` when `require_writable=true`. |
+| `BUG-11` | **RESOLVED** | `40f48343` (AI driver VM check), `eaa50a9d` (`gt5p_cardata.cpp` retry), merged in `73d1b8f7` | `gt5p_ai_driver_ready()` now bounds-checks via `gt5p_vm`; `gt5p_cardata.cpp` retries wheel discovery on the next car/race instead of giving up permanently. |
+| `BUG-12` | **RESOLVED** | `40f48343` (Wave 1), merged in `73d1b8f7` | `gt5p_guest_timing.cpp` uses `gt5p_vm` page bitmap instead of `VirtualQuery` bursts. |
+| `BUG-13` | **RESOLVED** | `eaa50a9d` | `launcher/mods.h` + `launcher/volmap.h` compare `volmap` disc records by length and CRC instead of skipping them. |
+| `BUG-14` | **RESOLVED** | `eaa50a9d`, `acc06ca3` (test header fix) | `gt5p_garage_repair.cpp` stages all parts to disk before replacing the first part. |
+| `BUG-15` | **RESOLVED** | `eaa50a9d` | `codec_ffmpeg.c` serializes FFmpeg init (fixing concurrent open race) and adds NULL checks + `ff_free()` on allocation failures. |
+| `BUG-16` | **NOT NEEDED** (`rsx_rt_alpha.h`) / **OPEN** (`rtm_shutdown` safe via GPU wait) | — (`eaa50a9d` checked) | `rsx_rt_alpha.h` static scratch confirmed single-threaded (walker only); `rtm_shutdown()` kept direct `Release()` on shutdown. |
+| `BUG-17` | **RESOLVED** (doc count corrected: 7/12, not 10/12) | `eaa50a9d` | All 12 post-lift `--check` scripts now exit `1` when hooks are missing (immediately caught missing job manager hooks in checkout). |
+| `BUG-18` | **PARTIALLY RESOLVED** | `eaa50a9d` (`ppu_native_patch.py`) | Multi-hook idempotency fixed in `scripts/ppu_native_patch.py`. Minor cosmetic log in `src/gt5p_patches.cpp:412-419` (printing `02.11`-only patch names on `01.04` if manually enabled via env var) remains open. |
+| `BUG-19` | **RESOLVED** | `40f48343` (Wave 1), merged in `73d1b8f7` | `gt5p_unpark.cpp` uses `GetActiveProcessorCount(ALL_PROCESSOR_GROUPS)` and per-group affinity. |
+| `BUG-20` | **RESOLVED** | `40f48343` (Wave 1), `eaa50a9d` (read-only flag), merged in `73d1b8f7` | `gt5p_mouse.cpp` scanner thread joins cleanly on shutdown and uses lock-free `gt5p_vm` page checks. |
+| `BUG-21` | **RESOLVED** | `40f48343` (`GetActiveProcessorCount`), `eaa50a9d` (`rsx_d3d12_monitor_cap`), `089f0d5b` (auto-detail off by default) | Vsync target caps to monitor rate (`GT5P_AUTO_DETAIL_MONITOR=0` restores old), `first_guess()` handles >64T CPUs, and `GT5P_AUTO_DETAIL` is now off by default (`089f0d5b`). |
+| `BUG-22` | **RESOLVED** (`savedata_recover`) / **NOT NEEDED** (`cellPad`) | `24980de5` (Wave 2, merged in `73d1b8f7`); `eaa50a9d` checked `cellPad` | `savedata_recover()` strips `\r\n` via `strcspn` before comparing `"END"`; `pad_sdl_dyn_read()` confirmed to run under a lock. |
+| `BUG-23` | **RESOLVED** | `40f48343` (Wave 1), merged in `73d1b8f7` | `gt5p_debug_export.cpp` scrubs `%USERPROFILE%`, username, and computer name (`GT5P_DEBUG_SCRUB=1`). |
+| `BUG-24` | **RESOLVED** | `40f48343` (Wave 1), merged in `73d1b8f7` | `gt5p_heap_summary()` uses stack-local buffers and bounds `HeapWalk` hold time. |
+| `BUG-25` | **RESOLVED** | `40f48343` (Wave 1), merged in `73d1b8f7` | `gt5p_shaderbusy.cpp` uses `DC_BRUSH` + `SetDCBrushColor` (`GT5P_SHADER_BUSY_DCBRUSH=1`). |
+| `BUG-26` | **RESOLVED** | `24980de5` (Wave 2), merged in `73d1b8f7` | `rsx_vp_decompiler.c` moved mutable state off process-global statics (thread-safe). |
+| `BUG-27` | **RESOLVED** | `24980de5` (Wave 2), `eaa50a9d` (DST transition fix), merged in `73d1b8f7` | High-res UTC clock (`RTC_COARSE_TIME=1` restores old) and exact DST conversion across all half-hours of the year (`PST8PDT`/`EST5EDT` verified 0 errors). |
+| `BUG-28` | **RESOLVED** | `40f48343` (Wave 1), `eaa50a9d` (COM init fix), merged in `73d1b8f7` | `gt5p_glyphs.cpp` joins cleanly, loads styles lazily (`GT5P_GLYPHS_LAZY=1`), bounds keygen cache, and initializes COM on non-watcher threads. |
+
+#### Post-`ecc59c1` Audit Fixes (Bugs Caught During Review of `perf/lighter-faster`)
+
+| Finding | Status | Commit(s) | Notes |
+| --- | --- | --- | --- |
+| `RSX_LAZY_LEGACY_VB` black screen (`d3d12_draw_arrays` checked `!s_d3d.vb_mapped`) | **RESOLVED** | `73d1b8f7` | Caught by the ray tracing thread on merge; fixed to check `pipeline_ready` only. |
+| `AUDIO_HRTIMER` last-0.25 ms `SwitchToThread()` spin on `TIME_CRITICAL` thread | **RESOLVED** | `73d1b8f7` | Changed on merge to sleep directly to due moment without spinning. |
+| `RSX_RT=1` + `RSX_RT_MESH=0` NULL deref on `s_rtm` (`RSX_RT_LAZY_ALLOC`) | **RESOLVED** | `eaa50a9d` | `s_rtm` allocated as soon as ray tracing is enabled. |
+| `GT5P_GLYPHS_LAZY=1` missing COM init on non-watcher threads (blank icons) | **RESOLVED** | `eaa50a9d` | COM initialized locally when missing; failed attempt no longer sets `g_art_loaded[style] = true`. |
+| `PS3_FS_VOLMAP_FAST` 12.2 MiB static BSS (`s_vm_cache[4096]`) | **RESOLVED** | `eaa50a9d` | Converted to lazy heap allocation on first disc record open. |
+| `gt5p_vm::readable(..., require_writable=true)` ignored write protection | **RESOLVED** | `eaa50a9d` | Falls back to `VirtualQuery` when `require_writable=true`; `gt5p_mouse.cpp` marks read-only probes properly. |
+| `dr_tex_masks()` `else if (cube)` divergence from `dr_cube_mask()` | **RESOLVED** | `eaa50a9d` | Changed to independent `if (dr->tex[u].cube)`. |
+| `spurs_policy.c` diagnostic printed zeroed global counters under `SPURS_PM_TLS_STATE=1` | **RESOLVED** | `eaa50a9d` | Sums global + TLS counters in diagnostic helper. |
+| `vm_block_reserved()` 4 GiB wrap & `w4_op_0a` single-precision FMA | **INTENTIONAL / NO CHANGE** | `eaa50a9d` (checked) | Wraparound copy leaves guest memory; `GT5P_W4_VM_FMA=1` rounds single by choice (`=0` exact). |
+
+#### Performance, RT, Audio/Loading, Parity & Doc-Correction Status
+
+| ID | Status | Commit(s) | Measured Outcome / Notes |
+| --- | --- | --- | --- |
+| `PERF-01` (Tier B) | **RESOLVED** | `01c23a12`, merged in `06d3ee51`, measured in `fb786907` | Native WWS Job Manager (`GT5P_NATIVE_WWSJOB=1`): **+4.5% FPS on 01.04 / +5.8% on 02.11** on 0.8.6; **+2.5% FPS on 01.04 / +4.6% on 02.11** (-6 to -7% CPU cycles) on top of merged 0.8.7! *(Note: Section 11.4's suggestion to use bare `InterlockedCompareExchange` without coherency reservation invalidation would race with `GETLLAR`/`PUTLLC` — native implementation must remain coherency-aware.)* |
+| `PERF-02`–`05`, `09` (parts) | **PARTIALLY RESOLVED** | `a36f7827` (0.8.6), `40f48343`..`861d9eff` (`perf/lighter-faster`, merged in `73d1b8f7`) | `perf/lighter-faster` delivered **86.2 → 89.9 FPS (+4.3%)**, slowest 1% **23.9 → 20.9 ms (-12.6%)** on 01.04 Monza with fresh PGO, and **61.0 → 66.9 FPS** on 02.11. `PERF-05` PPU FP lifter codegen (`ppu_lifter.py`) and `PERF-07` dead SPU hooks remain **OPEN**. |
+| `PERF-08` | **OPEN** | — | Persistent content-addressed SRV tables remain high-value **OPEN** work. **Implementation warning:** keys MUST include a monotonic resource-generation ID (or invalidate on `off_rt`/`tex_cache` eviction & resize) and include single-draw substitutions (`dlss`/`smaa`/`mv_substitute`, `RSX_DEPTH_COPY_OWN`, `RSX_PART_TEX`) to avoid dangling GPU descriptors (`DXGI_ERROR_DEVICE_HUNG`). |
+| `RT-01`, `RT-03` | **DISPROVED / SUPERSEDED** | `e897e2d6` | Measured within 0.02 ms; `RT-03` dropped, `RT-01` kept only as shorter code. |
+| `RT-06` (point 1) | **RESOLVED** | `e897e2d6`, `a36f7827` | `RSX_RT_TLAS_TRACE=1`: **-28% main ray pass GPU time** (`2.08 → 1.50 ms` Monza day; `1.09 → 0.88 ms` Route 5 night). *(Warning for remaining point 4 — skipping `vol_pso` at midday: `k_dxr_comp_hlsl` unconditionally reads `tVol * extra2.x`, so CPU skip must also zero `extra2.x` or clear `uVolOut`.)* |
+| `RT-02`, `RT-04`, `RT-05`, `RT-06.2-5` | **OPEN** (`RT-05` dup ray = diag-only) | — | `RT-05`'s duplicate reflection ray only runs under diagnostic `RSX_RT_SPLIT=0` (`eaa50a9d` left as-is). |
+| `RT-07` | **DISPROVED / DOC ERROR** | — | Audit correction: `rt_split_format()` (`rsx_d3d12_backend.c:11774-11777`) ALREADY uses `R11G11B10_FLOAT` for `w` and `R16G16_FLOAT` for `d` (16 B/px total, not 48 B/px). Packing `d` into `SNORM`/`UNORM` would **break** `RT_SP_NONE=4.0` and `RT_SP_NOCUBE=2.0` sentinels. Do not implement. |
+| `AUDIO-01`, `AUDIO-03` | **RESOLVED** | `a36f7827` (`GT5P_AUDIO_FAST_CHECK`), `24980de5` + `73d1b8f7` (`AUDIO_HRTIMER`) | `AUDIO-02` (remaining hot loops in `jD58063CD`/`jCB9BD024`) remains **OPEN**. |
+| `LOAD-01`, `LOAD-02` | **RESOLVED** | `a36f7827` (`PS3_FS_VOLMAP_INSTALL`), `467a844f` + `eaa50a9d` (`PS3_FS_VOLMAP_FAST` lazy pool/cache) | `LOAD-03`, `LOAD-04` remain **OPEN** (low priority). |
+| `IDEA-03`, `IDEA-04`, `IDEA-06`, `IDEA-07` | **RESOLVED** | `467a844f` (`RSX_FSR_DIRECT_OUT`), `40f48343` (`gt5p_vm_check.h`), `24980de5` (`AUDIO_HRTIMER`), `467a844f`+`eaa50a9d` (volmap + `mods.h`) | `IDEA-01` (`post_lift.py`), `IDEA-02` (F1 patches), `IDEA-05` (`OptionProject` hook) remain **OPEN**. |
+| `PARITY-01`–`10` | **OPEN** (except `PARITY-04` / `PERF-06` disproved in Sec. 0) | — | `02.11` RPCS3 patches (`PARITY-01`), `OptionProject` (`PARITY-05`), and wheel smoke check (`PARITY-10`) remain **OPEN**. |
+| `MISC-02` | **PARTIALLY RESOLVED** | `a36f7827` (`volmap_fs` linking), `acc06ca3` (`garage_repair` test headers) | Broken offline tests fixed; unified smoke runner remains **OPEN**. |
+| Removal list (`src/gt5p_w4_reuse_probe.h`) | **DOC CORRECTION — NOT DEAD** | `a36f7827`, `cffb1f2e`, `062150b1` | Actively used on `0.8.6` / `0.8.7` for W4 car-reuse measurement — **do not remove**. |
+
+---
+
 ## 1. Summary — Top 10 Most Valuable Items
 
 | Rank | ID | Item | Expected Gain | Effort | Risk | Confidence |
@@ -546,7 +652,7 @@ Verified across `src/main.cpp`, `src/gt5p_present.cpp`, `src/gt5p_car_gate.cpp`,
 
 ---
 
-#### `BUG-01`: Out-of-Bounds `CopyTextureRegion` (`2×2` into `1×1` Mip 9) in `rtcube_get`/`rtcube_refresh` at `RSX_REFLECTION_SCALE=2` — Strong Lead on `DXGI_ERROR_DEVICE_HUNG`
+#### `BUG-01` `[RESOLVED — a36f7827 (safety guard; TDR cause disproved)]`: Out-of-Bounds `CopyTextureRegion` (`2×2` into `1×1` Mip 9) in `rtcube_get`/`rtcube_refresh` at `RSX_REFLECTION_SCALE=2` — Strong Lead on `DXGI_ERROR_DEVICE_HUNG`
 
 - **Where:** `rtclean/libs/video/rsx_d3d12_backend.c`: `rtcube_get()` (L20323–20403) and `rtcube_refresh()` (L20422–20478).
 - **What is there now (VERIFIED):**
@@ -585,7 +691,7 @@ Verified across `src/main.cpp`, `src/gt5p_present.cpp`, `src/gt5p_car_gate.cpp`,
 
 ---
 
-#### `BUG-02`: Hidden Coupling Between `RSX_SHADER_INTERP` and `RSX_FP_DYN_SAMPLERS` + Unlocked `off_rt_release_deferred`
+#### `BUG-02` `[OPEN — non-default RSX_SHADER_INTERP=0 only]`: Hidden Coupling Between `RSX_SHADER_INTERP` and `RSX_FP_DYN_SAMPLERS` + Unlocked `off_rt_release_deferred`
 
 - **Where:**
   - `rtclean/libs/video/rsx_d3d12_backend.c:3916-3954` (`s_fp_dyn_samp` init), `L18565-18612` (`off_rt_defer_release` / `off_rt_release_deferred`).
@@ -605,7 +711,7 @@ Verified across `src/main.cpp`, `src/gt5p_present.cpp`, `src/gt5p_car_gate.cpp`,
 
 ---
 
-#### `BUG-03`: Non-Atomic In-Place Save Writes in `cellSaveData.c` (Career Save Corruption Risk)
+#### `BUG-03` `[DISPROVED — already atomic via stage_commit]`: Non-Atomic In-Place Save Writes in `cellSaveData.c` (Career Save Corruption Risk)
 
 - **Where:** `rtclean/libs/system/cellSaveData.c:595, 1062, 1140-1142, 1187`.
 - **What is there now (VERIFIED; also noted as open in `progress-gt5.md` 2026-12-23):**
@@ -617,7 +723,7 @@ Verified across `src/main.cpp`, `src/gt5p_present.cpp`, `src/gt5p_car_gate.cpp`,
 
 ---
 
-#### `BUG-04`: Unbounded Win32 Kernel Semaphore Handle Leak in `sys_lwmutex`
+#### `BUG-04` `[RESOLVED — 5d866087 / merged 73d1b8f7]`: Unbounded Win32 Kernel Semaphore Handle Leak in `sys_lwmutex`
 
 - **Where:** `rtclean/runtime/ppu/ppu_sysprx.cpp:259` (`lwm_sem`), `L427-490` (`sys_lwmutex_lock`).
 - **What is there now (VERIFIED):**
@@ -629,7 +735,7 @@ Verified across `src/main.cpp`, `src/gt5p_present.cpp`, `src/gt5p_car_gate.cpp`,
 
 ---
 
-#### `BUG-05`: Redundant Full-Frame `vp_fpcb` GPU Copy & Concurrent CPU Write Window in `replay_split_submit()`
+#### `BUG-05` `[OPEN — harmless per Sec. 0]`: Redundant Full-Frame `vp_fpcb` GPU Copy & Concurrent CPU Write Window in `replay_split_submit()`
 
 - **Where:** `rtclean/libs/video/rsx_d3d12_backend.c:2192-2209` (`replay_split_submit`).
 - **What is there now (VERIFIED):**
@@ -642,7 +748,7 @@ Verified across `src/main.cpp`, `src/gt5p_present.cpp`, `src/gt5p_car_gate.cpp`,
 
 ---
 
-#### `BUG-06`: Uncached CRT `getenv()` Calls Across Concurrent Threads
+#### `BUG-06` `[RESOLVED — a36f7827, abf24fbb, 5d866087]`: Uncached CRT `getenv()` Calls Across Concurrent Threads
 
 - **Where:** `runtime/syscalls/sys_cond.c:139,151`, `runtime/syscalls/sys_event.c:457,558`, `runtime/ppu/ppu_sysprx.cpp:146,950`, `libs/filesystem/cellFs.c:169`.
 - **What is there now (VERIFIED):**
@@ -835,9 +941,9 @@ We audited **every** `CopyTextureRegion`, `CopyResource`, `CopyBufferRegion`, `R
 | ID | Location (Function & Line) | Verified Bug / UB | Risk of `DEVICE_HUNG` / TDR | Fix |
 | --- | --- | --- | --- | --- |
 | **`BUG-01`** | `rsx_d3d12_backend.c`: `rtcube_get()` (`L20329`, `L20396`) & `rtcube_refresh()` (`L20464`) | **Out-of-bounds `CopyTextureRegion` (`2×2` src box into `1×1` dst mip 9).** `rtcube_get` does NOT clamp `mips <= floor(log2(face_w)) + 1` (unlike `rsx_part_tex.h:40-46`, which DOES clamp `mips`). For a `256×256` cubemap inside a `256×512` target with `mips=10`, `CreateCommittedResource` fails harmlessly at `RSX_REFLECTION_SCALE=1` (`256×256` max 9 mips), **but succeeds at `RSX_REFLECTION_SCALE=2` (`512×512`, 10 mips)** — and `rtcube_refresh` then copies a `2×2` box into `1×1` subresource mip 9! | **High.** Directly matches the `progress-gt5.md` evidence: `RSX_REFLECTION_SCALE=1` survived **8/8** runs, while `RSX_REFLECTION_SCALE=2` hung on `02.11` car list (both RT on and RT off) and `01.04` race start. | Clamp `mips` to `max_mips(face_w)` in `rtcube_get` AND clamp `src_box` to `min(src_mip_w, dst_mip_w)` in `rtcube_refresh` (5 lines). |
-| **`BUG-07`** (NEW) | `rsx_d3d12_backend.c`: `lrb_replay()` (`L24432, 24468`) & `lrb_flush()` (`L28774`) | **Immediate `Release()` of in-flight readback buffer + non-banked `FIF=2` race + missing MRT state restore.** (1) `s_lrb[k].buf` is NOT banked by `s_fif_bank`; when it grows (`L24432`), it calls `Release()` **immediately** instead of `off_rt_defer_release()`, freeing a D3D12 resource the GPU may still be writing in frame `N-1`! (2) Under `RSX_FRAMES_IN_FLIGHT=2`, `lrb_flush()` reads `s_lrb[k].buf` after waiting only for bank `N-2`, racing with frame `N-1`'s `CopyTextureRegion` into the same buffer. (3) At `L24468`, `lrb_replay()` restores `RENDER_TARGET` only when `slot == cur_rt`, leaving an active MRT (`cur_m[0..2]`) stuck in `COPY_SOURCE` during subsequent draws! | **Med-High** (whenever `lrb` triggers during race start / luminance readback / `FIF=2`). | Bank `s_lrb[k].buf` by `s_fif_bank` (2 slots), defer release via `off_rt_defer_release()`, and restore `RENDER_TARGET` whenever `slot` matches `cur_rt` OR any `cur_m[0..2]`. |
-| **`BUG-08`** (NEW) | `rsx_d3d12_backend.c`: `rb_replay()` (`L24542, 24548, 24565`) | **Missing `!hw || !hh` empty-box guard + missing MRT state restore.** `rb_replay()` scales `D3D12_BOX` without checking `hw == 0 || hh == 0` (an empty box in `CopyTextureRegion` is D3D12 UB on NVIDIA drivers), and at `L24567` restores `RENDER_TARGET` only for `slot == cur_rt`, again missing `cur_m[0..2]`. | **Medium.** | Add `if (!hw || !hh) continue;` and check `cur_m[0..2]` on state restore. |
-| **`BUG-09`** (NEW) | `rsx_d3d12_backend.c`: `subvp_capture()` (`L1525-1534`) | **Potentially inverted `D3D12_BOX`.** Clamps `box.right`/`box.bottom` to `s_d3d.width`/`height` without checking `box.left < box.right && box.top < box.bottom` (latent unless `SUBVP_RTT=1` + window shrink). | **Low** (default off). | Add `if (box.left >= box.right \|\| box.top >= box.bottom) return;`. |
+| **`BUG-07`** `[DISPROVED — fif_begin waits]` | `rsx_d3d12_backend.c`: `lrb_replay()` (`L24432, 24468`) & `lrb_flush()` (`L28774`) | **Immediate `Release()` of in-flight readback buffer + non-banked `FIF=2` race + missing MRT state restore.** (1) `s_lrb[k].buf` is NOT banked by `s_fif_bank`; when it grows (`L24432`), it calls `Release()` **immediately** instead of `off_rt_defer_release()`, freeing a D3D12 resource the GPU may still be writing in frame `N-1`! (2) Under `RSX_FRAMES_IN_FLIGHT=2`, `lrb_flush()` reads `s_lrb[k].buf` after waiting only for bank `N-2`, racing with frame `N-1`'s `CopyTextureRegion` into the same buffer. (3) At `L24468`, `lrb_replay()` restores `RENDER_TARGET` only when `slot == cur_rt`, leaving an active MRT (`cur_m[0..2]`) stuck in `COPY_SOURCE` during subsequent draws! | **Med-High** (whenever `lrb` triggers during race start / luminance readback / `FIF=2`). | Bank `s_lrb[k].buf` by `s_fif_bank` (2 slots), defer release via `off_rt_defer_release()`, and restore `RENDER_TARGET` whenever `slot` matches `cur_rt` OR any `cur_m[0..2]`. |
+| **`BUG-08`** `[OPEN]` | `rsx_d3d12_backend.c`: `rb_replay()` (`L24542, 24548, 24565`) | **Missing `!hw || !hh` empty-box guard + missing MRT state restore.** `rb_replay()` scales `D3D12_BOX` without checking `hw == 0 || hh == 0` (an empty box in `CopyTextureRegion` is D3D12 UB on NVIDIA drivers), and at `L24567` restores `RENDER_TARGET` only for `slot == cur_rt`, again missing `cur_m[0..2]`. | **Medium.** | Add `if (!hw || !hh) continue;` and check `cur_m[0..2]` on state restore. |
+| **`BUG-09`** `[OPEN — SUBVP_RTT off]` | `rsx_d3d12_backend.c`: `subvp_capture()` (`L1525-1534`) | **Potentially inverted `D3D12_BOX`.** Clamps `box.right`/`box.bottom` to `s_d3d.width`/`height` without checking `box.left < box.right && box.top < box.bottom` (latent unless `SUBVP_RTT=1` + window shrink). | **Low** (default off). | Add `if (box.left >= box.right \|\| box.top >= box.bottom) return;`. |
 
 ### 8.2 Analysis of Shader `05DF3B01` & `RSX_SHADER_INTERP=0` / `RSX_FP_DYN_SAMPLERS=0` (`BUG-02` Follow-up)
 
@@ -1160,27 +1266,27 @@ A key project goal is **full feature and fix parity** between `BCUS98114-v104` (
 
 ## 13. Additional Bugs, Races, & Reliability Issues (`BUG-10`–`BUG-18`)
 
-### `BUG-10` — `options_project_state()` Scans 256 MiB via `VirtualQuery` Every 2 Seconds, and 12 `VirtualQuery` Sites in `src/` Bypass `PS3_VM_PAGES`
+### `BUG-10` `[RESOLVED — 40f48343, eaa50a9d]` — `options_project_state()` Scans 256 MiB via `VirtualQuery` Every 2 Seconds, and 12 `VirtualQuery` Sites in `src/` Bypass `PS3_VM_PAGES`
 - **VERIFIED (`src/gt5p_settings_ui.cpp:2599-2615, 2757, 3089`; `src/gt5p_controls.cpp:54, 75`; `src/gt5p_guest_timing.cpp:288, 374`; `src/gt5p_mouse.cpp:110, 171`; `src/gt5p_script_error.cpp:42`; `src/gt5p_jobwait.cpp:69`; `src/main.cpp:422`):**
   - `gt5p_controls.cpp:54` documents that `VirtualQuery` acquires the Windows process VAD lock and stalled replay's `GetWriteWatch` by **3–8 ms** per call (which motivated `PS3_VM_PAGES=1` in the runtime!).
   - Yet **12 call sites across 7 `src/` files** still call Win32 `VirtualQuery()` directly!
   - Worst offender: `options_project_state()` (`gt5p_settings_ui.cpp:2599-2615`) runs **every 2 seconds** in menus on `02.11` and linearly scans up to **256 MiB (`0x40000000`–`0x50000000`)** calling `VirtualQuery` on every region on the UI/present thread. And `race_menu_state()` (`L3089`) scans **512 MiB (`0x20000000`–`0x40000000`)** on every F1 press or top-menu race check!
 - **Fix:** Expose a lock-free `vm_pages_is_committed(ea, len)` query from `vm_pages.h` (falling back to `VirtualQuery` only when `PS3_VM_PAGES=0`) and replace `options_project_state()` with an event-driven hook (`IDEA-07`).
 
-### `BUG-11` — `gt5p_cardata.cpp` Permanently Disables Wheel Haptics/Telemetry on One Glitch; `gt5p_ai_driver_ready()` Reads Unchecked Guest Memory
+### `BUG-11` `[RESOLVED — 40f48343, eaa50a9d]` — `gt5p_cardata.cpp` Permanently Disables Wheel Haptics/Telemetry on One Glitch; `gt5p_ai_driver_ready()` Reads Unchecked Guest Memory
 - **VERIFIED (`src/gt5p_cardata.cpp:101-130, 251`; `src/gt5p_ai_driver.cpp:113-118`):**
   1. In `read_wheels()` (`gt5p_cardata.cpp:104`), `static int good, bad, bad_corners;` are **process-lifetime statics that never reset when starting a new race or switching cars**. If one abnormal event (rally jump, pit stop, replay transition, or modded car) increments `bad > 300` (30 ticks = 0.5 s!), `if (bad > 300) return;` **permanently disables wheel/kerb/slip DualSense haptics and wheel telemetry for the rest of the session**! Same for `bad_corners > 300`.
   2. In `gt5p_ai_driver.cpp:113-118`, `gt5p_ai_driver_ready()` does an unchecked raw `rd32(t + ...)` on `vm_base` after leaving a race (never resets `s_table` on race exit, and never checks page readability — crash hazard under lazy VM commit!).
 - **Fix:** Reset `good/bad/bad_corners` whenever `driver` (`s_who`) changes or after `now - s_last > 2.0` (new race), and guard `gt5p_ai_driver_ready()` with `vm_pages_is_committed()` + clear `s_table` when `gt5p_patches_in_race()` transitions to `0`.
 
-### `BUG-12` — `gt5p_guest_timing.cpp` `VirtualQuery` Burst (Up to 2,304 Calls) & Direct-Mapped 256-Slot Cache Thrashing
+### `BUG-12` `[RESOLVED — 40f48343 / merged 73d1b8f7]` — `gt5p_guest_timing.cpp` `VirtualQuery` Burst (Up to 2,304 Calls) & Direct-Mapped 256-Slot Cache Thrashing
 - **VERIFIED (`src/gt5p_guest_timing.cpp:374, 405, 421-433, 477`):**
   - `look_for_transitions()` (`L421-433`) runs a nested loop (`0x180..0x240` × `0x180..0x240`, up to **48 × 48 = 2,304 `VirtualQuery` calls in one burst**) on the menu thread every 100 ms until a transition object appears!
   - `page_wait()` (`L477`) calls `VirtualQuery` twice per vblank (60–480 Hz during hurried loads).
   - `known()` (`L405`) uses a 256-entry direct-mapped cache `(a >> 12) & 255` — any two menu actor pages 1 MiB apart evict each other on every step and trigger `VirtualQuery` per actor!
 - **Fix:** Switch `readable()`/`known()` to `vm_pages_is_committed()` (`BUG-10`).
 
-### `BUG-13` — `launcher/mods.h` Refuses Valid Mods on Default `volmap` Installs & Skips Integrity Checks on Volmap Files
+### `BUG-13` `[RESOLVED — eaa50a9d]` — `launcher/mods.h` Refuses Valid Mods on Default `volmap` Installs & Skips Integrity Checks on Volmap Files
 - **VERIFIED (`launcher/mods.h:313-325`):**
   - During `mods::install()`, `PDIPFS_ORIGINAL` verification runs:
     ```cpp
@@ -1190,30 +1296,30 @@ A key project goal is **full feature and fix parity** between `BCUS98114-v104` (
   - Even when some files are plain and some are volmap, skipping volmap files skips verifying those files against the player's `GT.VOL`.
 - **Fix:** When `volmap::is_record(mine)` is true, parse the 256-byte record (`offset`, `length`, `crc`) and compare `e.path()`'s file size + CRC-32 against `rec.length` and `rec.crc` (5 lines, zero `GT.VOL` seeks needed, increments `compared`)!
 
-### `BUG-14` — `src/gt5p_garage_repair.cpp` Multi-Part Save Write Is Non-Atomic Across `GT5.0`/`GT5.1`
+### `BUG-14` `[RESOLVED — eaa50a9d, acc06ca3]` — `src/gt5p_garage_repair.cpp` Multi-Part Save Write Is Non-Atomic Across `GT5.0`/`GT5.1`
 - **VERIFIED (`src/gt5p_garage_repair.cpp:542-565`):**
   - While each individual part uses `write_file_atomic()`, writing `GT5.0` then `GT5.1` then deleting stale `GT5.2+` is not atomic across parts: an I/O failure on `GT5.1` leaves a new `GT5.0` paired with an old `GT5.1` on disk (though `.pre-repair-*` holds the full backup).
 - **Fix:** Stage all parts (`GT5.0.tmp`, `GT5.1.tmp`) first and verify all writes succeed before renaming them into place (and note the backup path clearly if any rename fails).
 
-### `BUG-15` — Data Race & Unchecked Allocations in `rtclean/libs/codec/codec_ffmpeg.c`
+### `BUG-15` `[RESOLVED — eaa50a9d]` — Data Race & Unchecked Allocations in `rtclean/libs/codec/codec_ffmpeg.c`
 - **VERIFIED (`rtclean/libs/codec/codec_ffmpeg.c:76-95, 105-120, 181, 213`):**
   1. `codec_ff_available()` reads/writes `static int s_state = -1` with **no lock or atomic**: concurrent PAMF video (`cellVdec`) + audio (`cellAdec`/`cellAtrac`) decoder opens race on initialization, where thread B sees `s_state == 0` while thread A is mid-`LoadLibrary`, silently playing black video or silent movie audio!
   2. `ff_open()` (`L105`), `codec_ff_receive_picture()` (`L181`), and `codec_ff_receive_audio()` (`L213`) never check `malloc`/`calloc`/`avcodec_alloc_context3`/`av_packet_alloc`/`av_frame_alloc` for `NULL` before dereferencing/`memcpy`ing.
 - **Fix:** Protect `codec_ff_available()` with `InitOnceExecuteOnce` / `SRWLOCK` (or atomic CAS), and add `NULL` checks on all 5 allocation sites.
 
-### `BUG-16` — Non-Reentrant Static Scratch Buffer in `rsx_rt_alpha.h` & Direct `Release()` in `rtm_shutdown()`
+### `BUG-16` `[NOT NEEDED — single-threaded; checked in eaa50a9d]` — Non-Reentrant Static Scratch Buffer in `rsx_rt_alpha.h` & Direct `Release()` in `rtm_shutdown()`
 - **VERIFIED (`rtclean/libs/video/rsx_rt_alpha.h:76`; `rtclean/libs/video/rsx_rt_mesh.h:285`):**
   - `vpl_run()` declares `static VpLin r[32][4], o[4];` (~4 KB) instead of stack locals — unsafe if ever called from `rsx-prep` or replay concurrently with walker. Move to stack.
   - `rtm_shutdown()` (`rsx_rt_mesh.h:285`) calls `(*r[i])->lpVtbl->Release(*r[i])` directly rather than `off_rt_defer_release()` (unlike `rsx_rt_dxr.h:3078-3089`). Ensure `wait_for_gpu_all()` always precedes `rtm_shutdown()` or switch to `off_rt_defer_release()`.
 
-### `BUG-17` (HIGH IMPACT) — 10 of 12 Post-Lift `--check` Scripts Silently Exit `0` When `generated/` Is Unpatched!
+### `BUG-17` `[RESOLVED — eaa50a9d (7 of 12, not 10 of 12)]` (HIGH IMPACT) — 10 of 12 Post-Lift `--check` Scripts Silently Exit `0` When `generated/` Is Unpatched!
 - **VERIFIED (`scripts/spin_patch.py:90`, `ppu_native_patch.py:64`, `ui_mask_patch.py:107`, `script_error_patch.py:67`, `spu_native_patch.py:147`, `spu_regpromo.py:276`, `spu_region.py:221`, `spu_ib_direct.py:135`, `spu_w6_merge.py:355`, `spu_selfloop.py:561`):**
   - Only **2 of 12** post-lift `--check` scripts (`guest_eh_patch.py` and `spu_pm_chain.py`) return a non-zero exit code when a file is `NOT patched` / `needs patching`!
   - The other **10 scripts** print `"NOT patched"` / `"needs patching"` to stdout and **exit with code `0`**!
   - **Real incident already observed (`docs/progress-gt5.md:311`):** A profiled build ran without `0.8.4`'s car gate because `generated/` lacked `spu_native_patch.py` and `ppu_native_patch.py` hooks.
 - **Fix:** Make every single `--check` script return exit code `1` whenever any expected hook/patch is missing, and wrap all 13 steps in one `scripts/post_lift.py` (see `IDEA-01`).
 
-### `BUG-18` — Multi-Hook Idempotency Bug in `scripts/ppu_native_patch.py` & False Log in `src/gt5p_patches.cpp`
+### `BUG-18` `[PARTIAL — ppu_native_patch.py RESOLVED in eaa50a9d; gt5p_patches.cpp log OPEN]` — Multi-Hook Idempotency Bug in `scripts/ppu_native_patch.py` & False Log in `src/gt5p_patches.cpp`
 - **VERIFIED (`scripts/ppu_native_patch.py:64`; `src/gt5p_patches.cpp:412-419`):**
   - `ppu_native_patch.py:64` checks `text.startswith(line, body_at)` (only line 1 of the function body); if two hooks ever target the same PPU function, re-running `ppu_native_patch.py` will duplicate the second hook on every run. Fix: check `line in body[:512]`.
   - `gt5p_patches.cpp:412-419` logs `[GT5P] patch: <name> enabled` on `01.04` for all 5 `02.11`-only patches even though `patches_bcus98114_v104.json` has none of them (fixed cleanly by `PARITY-01` + target capability guards).
@@ -1245,25 +1351,25 @@ Beyond raw bug fixes and `PERF-01..10`, these 7 architectural/UX/performance imp
 
 ### 15.2 Additional Verified Bugs (`BUG-19`–`BUG-22`)
 
-#### `BUG-19` — `gt5p_unpark.cpp` Silently Fails on >64 Logical CPUs
+#### `BUG-19` `[RESOLVED — 40f48343 / merged 73d1b8f7]` — `gt5p_unpark.cpp` Silently Fails on >64 Logical CPUs
 - **VERIFIED (`src/gt5p_unpark.cpp:25, 42, 50, 57`):**
   - `look()` passes a fixed `Perf now[64]` buffer (`kMax = 64`) to `NtQuerySystemInformation(SystemProcessorPerformanceInformation, ...)`. On >64-thread Windows 11 machines (Threadripper / EPYC / dual-socket), `NtQuerySystemInformation` returns `STATUS_INFO_LENGTH_MISMATCH` and `look()` returns `0` forever — silently disabling core unparking!
   - Similarly, `GetSystemCpuSetInformation` uses a fixed 32 KB buffer and drops any CPU with `s->CpuSet.Group != 0`.
 - **Fix:** Query required buffer size dynamically (or size `now[]`/`last[]` from `GetActiveProcessorCount(ALL_PROCESSOR_GROUPS)`).
 
-#### `BUG-20` — `gt5p_mouse.cpp` Detached Scanner Thread Shutdown Use-After-Free & Per-Poll `VirtualQuery`
+#### `BUG-20` `[RESOLVED — 40f48343, eaa50a9d]` — `gt5p_mouse.cpp` Detached Scanner Thread Shutdown Use-After-Free & Per-Poll `VirtualQuery`
 - **VERIFIED (`src/gt5p_mouse.cpp:108-115, 171, 198-209`):**
   1. `Scanner::request()` spawns a **detached `std::thread`** capturing `this` (`&s_scan`, a static object owning `std::mutex mu` and `std::vector<uint32_t> list`). If the process exits while a 256 MiB scan is in flight, `s_scan`'s static destructor destroys `mu` and `list` while the detached thread still locks/swaps them — shutdown crash (`0xC0000005` / abort).
   2. `readable()` (`L108-115`) calls Win32 `VirtualQuery` on every `is_rc()`/`rc_active()` check, and `scan_contexts()` (`L171`) scans 256 MiB via `VirtualQuery` on a worker thread (VAD lock contention with replay's `GetWriteWatch`, see `BUG-10`).
 - **Fix:** Use a single persistent worker thread (or allocate `Scanner` intentionally leaked / joined at shutdown), and replace `VirtualQuery` with `vm_pages_is_committed()` (`IDEA-04`).
 
-#### `BUG-21` — `gt5p_autodetail.cpp` Hardcodes 59.94 Hz Target (Oscillates on 50 Hz Displays & Aggressive First-Guess on Fast 8T CPUs)
+#### `BUG-21` `[RESOLVED — 40f48343, eaa50a9d, 089f0d5b]` — `gt5p_autodetail.cpp` Hardcodes 59.94 Hz Target (Oscillates on 50 Hz Displays & Aggressive First-Guess on Fast 8T CPUs)
 - **VERIFIED (`src/gt5p_autodetail.cpp:102-109, 251`):**
   1. `beat = s_target > 0 ? s_target : 59.94 / gt5p_flip_interval()` (`L251`) ignores the actual display refresh rate when VSync is active on a 50 Hz TV/monitor (or when `RSX_DISPLAY_LOCK=1` locks to a monitor rate below 58.4 Hz): `share = 50 / 59.94 = 0.834 < kFar (0.92)`, causing auto-detail to step all the way down to Step 7 (*"no car shadows"*), trip *"simpler detail did not help: given back"*, and repeat the degradation cycle every 90 seconds!
   2. `first_guess()` (`L102-109`) uses `GetProcessAffinityMask` (capped to 1 processor group on >64T CPUs) and starts every 8-thread CPU at Step 3 (*"two shadow layers, scenery simpler"*) for the first 20 s of its first race even on high-IPC 8T CPUs that hold 60 FPS easily at Step 0.
 - **Fix:** Query actual display cadence (or `min(59.94, display_hz)` when VSync is on and no FG is active) for `beat`, and use `GetActiveProcessorCount(ALL_PROCESSOR_GROUPS)` in `first_guess()`.
 
-#### `BUG-22` — `cellSaveData.c` `savedata_recover()` Fragile `END\n` Check & `cellPad.c` `pad_sdl_dyn_read()` Unsynchronized Init
+#### `BUG-22` `[RESOLVED — 24980de5 (savedata_recover); cellPad runs under lock per eaa50a9d]` — `cellSaveData.c` `savedata_recover()` Fragile `END\n` Check & `cellPad.c` `pad_sdl_dyn_read()` Unsynchronized Init
 - **VERIFIED (`rtclean/libs/system/cellSaveData.c:931`; `rtclean/libs/input/cellPad.c:1828-1848`):**
   1. `savedata_recover()` checks `committed = !strcmp(line, "END\n");` without stripping `\r` (unlike `stage_apply()` at `L895` which uses `line[strcspn(line, "\r\n")] = 0`). If `savedata-commit.txt` ever has CRLF, a valid committed save is discarded. Fix: strip `\r\n` before comparing `"END"`.
   2. In `cellPad.c:1828-1848`, `static int started;` in `pad_sdl_dyn_read()` has no synchronization if two threads reach `pad_sdl_dyn_read()` before SDL init completes (verify whether all callers hold a pad mutex; if not, guard with `InitOnceExecuteOnce`).
@@ -1281,7 +1387,7 @@ Every remaining production module in `src/` (`gt5p_debug_export.cpp`, `gt5p_glyp
 
 ### 16.2 Additional Verified Bugs (`BUG-23`–`BUG-28`)
 
-#### `BUG-23` — **PRIVACY / PII LEAK:** `gt5p_debug_export.cpp` Ships Unscrubbed Usernames & Local Paths in Debug ZIPs
+#### `BUG-23` `[RESOLVED — 40f48343 / merged 73d1b8f7]` — **PRIVACY / PII LEAK:** `gt5p_debug_export.cpp` Ships Unscrubbed Usernames & Local Paths in Debug ZIPs
 - **VERIFIED (`src/gt5p_debug_export.cpp:271, 283, 297, 400-409`):**
   - Unlike `launcher/crash_report.h` (which applies a thorough `Scrubber` replacing `%USERPROFILE%`, Windows username, and computer name in both UTF-8 and ACP), `gt5p_debug_export.cpp` performs **zero PII scrubbing** before zipping:
     1. `report()` (`L271`) writes `Settings file: %s` (`gt5p_settings_path()`).
@@ -1290,33 +1396,33 @@ Every remaining production module in `src/` (`gt5p_debug_export.cpp`, `gt5p_glyp
     4. `README.txt` (`L405`) explicitly instructs players: *"Attach this ZIP and describe the track, screen, actions and wait time."* — causing players to upload their Windows username and local directory layout to public GitHub issues.
 - **Fix:** Extract `launcher/crash_report.h`'s `Scrubber` into a shared header (e.g. `src/gt5p_scrub.h`) and pass `report.txt`, `hitches.txt`, `stdout.log`, and `stderr.log` through it inside `export_worker()` before writing the ZIP. Keep an opt-out diagnostic env (`GT5P_DEBUG_SCRUB=0`) only for local dev.
 
-#### `BUG-24` — `gt5p_debug_export.cpp`: Process-Wide Freeze Under `HeapLock` & Non-Reentrant `static` Arrays in `gt5p_heap_summary()`
+#### `BUG-24` `[RESOLVED — 40f48343 / merged 73d1b8f7]` — `gt5p_debug_export.cpp`: Process-Wide Freeze Under `HeapLock` & Non-Reentrant `static` Arrays in `gt5p_heap_summary()`
 - **VERIFIED (`src/gt5p_debug_export.cpp:173-209`):**
   1. `gt5p_heap_summary()` calls `HeapLock(GetProcessHeap())` and walks every allocation in the default process heap (`L187-205`). While held, **every thread in the process** (including `TIME_CRITICAL` audio, D3D12 replay, and SPU lanes) blocks on any `malloc`/`free`/`new`/`delete`.
   2. `static unsigned exact_size[4096]; static unsigned long long exact_n[4096];` (`L183`) are process-global `static` arrays with no mutex: if `GT5P_HEAP_LOG` fires concurrently with an F8 debug export, both threads clobber `exact_size[]`/`exact_n[]` and print corrupted sizes.
   3. The env allowlist at `L283` still carries dozens of dropped/removed experiment switches (`RSX_ZETA_IMPORT`, `RSX_MV_KEEP_BLEND`, `RSX_VTXCACHE_WRITE_WATCH`, `GT5P_CAR_BATCH`, `GT5P_PPU_MEMMOVE`, `GT5P_SPU_FMA`, `GT5P_SPU_REGPROMO`) while lagging behind newer switches.
 - **Fix:** Move `exact_size[]`/`exact_n[]` to stack/local `std::vector` (or protect with a mutex), and gate `gt5p_heap_summary()` off during live gameplay unless explicitly opted in (`GT5P_HEAP_REPORT=1` rather than default-on during F8 export).
 
-#### `BUG-25` — `gt5p_shaderbusy.cpp`: Per-Scanline `CreateSolidBrush`/`DeleteObject` Loop (~43,000 GDI Syscalls/sec at 4K)
+#### `BUG-25` `[RESOLVED — 40f48343 / merged 73d1b8f7]` — `gt5p_shaderbusy.cpp`: Per-Scanline `CreateSolidBrush`/`DeleteObject` Loop (~43,000 GDI Syscalls/sec at 4K)
 - **VERIFIED (`src/gt5p_shaderbusy.cpp:154-160`):**
   - `fill(HDC dc, ...)` creates a brand-new `HBRUSH` with `CreateSolidBrush(c)`, calls `FillRect`, and destroys it with `DeleteObject(br)`.
   - `vgrad()` calls `fill()` in a loop for **every single pixel row** `for (int y = y0; y < y1; y++)`. On the full-screen shader preparation page at 4K (`2160` rows) animated at ~20 Hz, `paint_disc_page()` / `paint_page()` executes **43,000+ GDI brush create/destroy kernel transitions per second** on the UI thread while DXC is trying to saturate CPU cores compiling shaders.
 - **Fix:** Replace `fill()` with `SetDCBrushColor(dc, c); FillRect(dc, &r, (HBRUSH)GetStockObject(DC_BRUSH));` (zero handle allocations), or draw the vertical gradient in a single Win32 `GradientFill()` call (`msimg32.lib`).
 
-#### `BUG-26` — **LATENT CONCURRENCY LANDMINE + MISSING `vp_start`:** `rsx_vp_decompiler.c` Uses Process-Global Mutable Buffers (`static char body[192 KB]`, `static u8 leader[513]`, `static u32 s_vp_branch_base`)
+#### `BUG-26` `[RESOLVED — 24980de5 / merged 73d1b8f7]` — **LATENT CONCURRENCY LANDMINE + MISSING `vp_start`:** `rsx_vp_decompiler.c` Uses Process-Global Mutable Buffers (`static char body[192 KB]`, `static u8 leader[513]`, `static u32 s_vp_branch_base`)
 - **VERIFIED (`rtclean/libs/video/rsx_vp_decompiler.c:130-131, 406, 424-425`; `rsx_d3d12_backend.c:5037, 14249, 14422, 14431`):**
   1. `rsx_vp_decompile_impl()` writes into a **process-global `static char body[192 * 1024]`** (`L406`) and a **process-global `static u8 leader[RSX_VP_MAX_INSTR + 1]`** (`L424`) with zero locking, and reads a **process-global `static u32 s_vp_branch_base`** (`L130`).
   2. Today this only survives because `gt5p_disc_shaders.cpp` runs its disc VP pass and `build_key_map_from_progs()` on the present thread *before* the guest/replay thread starts. The moment any future optimization moves VP key-map building, background shader warmup, or demand VP decompilation onto a worker thread (or two shader worker threads decompile VPs concurrently), **both threads overwrite `body[]` and `leader[]` simultaneously**, silently corrupting HLSL into the permanent disk shader cache!
   3. Furthermore, `rsx_d3d12_backend.c` **never calls `rsx_vp_set_branch_base()`** (verified via full-directory grep: only `rsx_live_draw.c:4375` calls it), even though `vp_get_vs_mode_impl()` slices `vuc = st->vp_ucode + vstart` (`vstart = st->transform_program_start * 16`). Any branching VP with `transform_program_start > 0` computes wrong relative branch targets against `s_vp_branch_base = 0`.
 - **Fix:** Eliminate all three statics: pass `u32 branch_base` as a parameter (or keep a `_Thread_local` / caller-supplied scratch struct), put `u8 leader[RSX_VP_MAX_INSTR + 1]` on the stack (only 513 bytes!), and allocate `body` from a small thread-local/heap scratch buffer. Pass `st->transform_program_start` in `vp_get_vs_mode_impl()`.
 
-#### `BUG-27` — `cellRtc.c`: 1-Hour DST Error in `cellRtcConvertUtcToLocalTime` / `LocalTimeToUtc` & Coarse 1 ms Clock
+#### `BUG-27` `[RESOLVED — 24980de5, eaa50a9d]` — `cellRtc.c`: 1-Hour DST Error in `cellRtcConvertUtcToLocalTime` / `LocalTimeToUtc` & Coarse 1 ms Clock
 - **VERIFIED (`rtclean/libs/system/cellRtc.c:35-38, 379-424`):**
   1. `cellRtcConvertLocalTimeToUtc()` (`L387-400`) and `cellRtcConvertUtcToLocalTime()` (`L410-421`) compute timezone offset via `localtime_s(&local_tm, &now); gmtime_s(&utc_tm, &now); offset = mktime(&local_tm) - mktime(&utc_tm);`. Because `gmtime_s` sets `utc_tm.tm_isdst = 0` while `localtime_s` sets `local_tm.tm_isdst = 1` during Daylight Saving Time, `mktime(&utc_tm)` interprets `utc_tm` as **standard time** instead of auto-detecting (`tm_isdst = -1`), making `offset_sec` **off by 1 hour (3,600 s) for the entire DST half of the year**. It also uses `now` rather than the input tick's date.
   2. `get_host_time_usec()` (`L35-38`) uses `_ftime_s(&tb)`, limiting PS3 microsecond ticks to **1,000 µs (1 ms) steps** instead of `GetSystemTimePreciseAsFileTime` (100 ns precision).
 - **Fix:** Set `utc_tm.tm_isdst = -1` (or better, use Win32 `SystemTimeToTzSpecificLocalTime` / `TzSpecificLocalTimeToSystemTime` directly on the input tick's date), and switch `get_host_time_usec()` on `_WIN32` to `GetSystemTimePreciseAsFileTime` (subtracting `116444736000000000ULL`, dividing by `10`).
 
-#### `BUG-28` — `gt5p_glyphs.cpp`: Boot-Race Missed Replacements, Detached-Thread Shutdown UAF, & Unbounded Keygen Cache
+#### `BUG-28` `[RESOLVED — 40f48343, eaa50a9d]` — `gt5p_glyphs.cpp`: Boot-Race Missed Replacements, Detached-Thread Shutdown UAF, & Unbounded Keygen Cache
 - **VERIFIED (`src/gt5p_glyphs.cpp:104, 511-531, 740-776`):**
   1. **Boot race (`L741-754`):** `gt5p_glyphs_init()` loads `textures.txt` and PNGs on a detached thread, sets `g_eff = resolve()`, then calls `rsx_tex_set_replacer(rsx_replace)` **without calling `rsx_tex_replace_invalidate()`**. Any button prompt texture uploaded by the game before `load_art()` finishes stays as PlayStation prompts until the player switches controllers or styles.
   2. **Detached-thread shutdown UAF (`L740, 760-775`):** The detached `std::thread` runs `for (int tick = 0;; tick++) { Sleep(250); ... }` forever and touches static `g_cache_mu`, `g_art`, and `g_table` with no shutdown stop flag — racing static destructors at process exit.
