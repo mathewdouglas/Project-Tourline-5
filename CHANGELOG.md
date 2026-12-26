@@ -12,6 +12,7 @@ versions follow [SemVer](https://semver.org/).
 - **Mouse wheel in menus:** sideways wheel, and `Shift` with the wheel, for lists that go sideways. Rollback: `GT5P_MOUSE_SCROLL_V2=0`.
 - **Closer to the PS3's arithmetic (`01.04` and `2.11`):** a combined multiply and add rounds once, as on the PS3. This may help ghosts and demos that leave the track. Replays and ghosts saved on the PC before this version may play differently.
 - **Right stick camera and the switched-off rear mirror work together (`01.04` and `2.11`).** Rollback: `GT5P_CAMERA_HOOK_CHAIN=0`.
+- **Clean picture edges in replays (`01.04` and `2.11`):** the motion blur left a bluish strip along the bottom and noise at the right edge. Rollback: `RSX_PART_TEX_LOW=0`.
 - **Smaller repairs:** a muted sound channel no longer plays at full volume; waits in the PS3 system code end on time; threads, timers and files of the game are cleaned up properly; keys no longer stick after switching windows.
 
 ## [0.8.7] - 2026-12-26

@@ -1,5 +1,14 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-27, `feature/0.8.8-kept-cars`: the strip at the bottom of replays and the noise at their right edge are gone (`RSX_PART_TEX_LOW`, 1; `0` as before).**
+
+- **What showed:** in replays filmed from close to the car, a bluish strip half as wide as the picture along the bottom, and noise at the right edge. In 0.8.7 too, at every resolution.
+- **Cause:** the replay's motion blur reads the picture (1280x720 with 13 levels) out of a target that also holds its smaller levels: the half-size one lies right below row 720. Units 0 to 3 only had a scale, so a read past the picture's bottom edge landed in that level, and one past the right edge in what an earlier, wider picture had left there. The PS3 repeats the edge.
+- **Fix:** such a picture gets a copy of its own size with its levels, as units 4 to 15 do since `RSX_PART_TEX`. Only for textures at least 640 wide, with levels, that are the upper part of a taller target. Where this pass does not run there is no copy.
+- **First try did nothing:** the copy asked for a target exactly as wide as the texture. When the replay plays, the target has grown to 2048. The log line `[part-tex]` came from an earlier screen, so it looked as if the fix ran.
+- **Seen by eye, 01.04, Monza replay:** 720p, and 1080p with DLSS: no strip, no noise. 02.11, same race, 720p: with `RSX_PART_TEX_LOW=0` the bottom rows are up to 46 steps bluer than the road above them, with the fix at most 10. No speed was measured; the log shows the copies in the replay and on the screen before the race.
+- **Left from the entry below:** a click on the results table goes on to the replay, a second one to the menu (01.04). Kept car parts in a dealership (02.11, one car's page, `GT5P_CAR_KEEP=2`): 680,726 parts the same, 0 different.
+
 **2026-12-27, `feature/0.8.8-kept-cars`: the mouse in a race's menus and in replays (`GT5P_MOUSE_RACE_MENUS`, 1; `0` as before); kept car parts exact only and on by default; the FSR plug-in builds again.**
 
 - **A player's report: no way out of the replay after a race without a controller.** Cause: the mouse was switched off from a race's start until the next screen outside it, so also in the pause bar and in replays; and the game shows nothing in that replay to click on. Measured on 01.04 with a scripted cursor (`rp1` to `rp3`):

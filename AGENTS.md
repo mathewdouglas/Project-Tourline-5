@@ -257,7 +257,7 @@ The source decides, not this table. Port defaults are the `defaults[]` table in
 | `RSX_SMOKE_SCALE`, `RSX_REFLECTION_SCALE` | Automatic: smoke pictures about as high as the 3D picture; the reflection cube at 2x with a video memory budget of 5 GB or more, except with ray tracing on and in menus (`RSX_REFLECTION_MENUS=1`: there too). `1`: the game's sizes |
 | `RSX_DISPLAY_LOCK` | 1: the 59.94 Hz clock follows a monitor of about 60 Hz or a multiple (vsync on, no frame generation, no variable refresh); 2 also logs |
 | `RSX_SHADOW_SCALE` | Automatic: shadow maps at 2x with a video memory budget of 5 GB or more. `1`: the game's size |
-| `RSX_PART_TEX` | 1: a texture on units 4 to 15 that is only part of a target gets its own copy with its levels (wet roads); `0` binds the whole target |
+| `RSX_PART_TEX` | 1: a texture on units 4 to 15 that is only part of a target gets its own copy with its levels (wet roads); `0` binds the whole target. `RSX_PART_TEX_LOW` 1: also a large picture with levels on units 0 to 3 (a replay's blur) |
 | `RSX_DEPTH_COPY_OWN` | 1: with an upscaler the game reads the depth of the smaller 3D picture, so smoke and dust stay behind cars and out of the cockpit; `3` turns it on and off for tests |
 | `RSX_SCENE_COPY` | 1: the game's copy of its 3D picture reads every column (it stretched 1280 of them); `0` only with DLSS or FSR |
 | `RSX_STILL_STEADY` | 1: with DLSS or FSR the half-pixel step the game's camera makes every second frame of a still picture is taken out; `0` as the game does |
