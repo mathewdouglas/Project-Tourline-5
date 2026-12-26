@@ -623,11 +623,21 @@ def main():
         inc_rt_cod = RT / "libs/codec"
         inc_rt_aud = RT / "libs/audio"
         inc_toml   = REPO / "external/tomlplusplus"
+        inc_xess   = REPO / "third_party/xess/include"
+        have_xess  = (inc_xess / "xess/xess_d3d12.h").is_file()
+        xess_cmd   = (
+            f'@clang-cl /nologo /LD /EHsc /O2 -std:c++20 -D_CRT_SECURE_NO_WARNINGS '
+            f'-I"{inc_xess}" -I"{inc_rt_vid}" '
+            f'"{REPO / "src/pt5_upscale_xess.cpp"}" /Fo"{td}\\\\" /Fe:"{td / "pt5_upscale_xess.dll"}" '
+            f'/link d3d12.lib d3dcompiler.lib || exit /b 1\n'
+            if have_xess else ""
+        )
 
         bat = td / "build.bat"
         bat.write_text(
             f'@call "{vs}\\VC\\Auxiliary\\Build\\vcvars64.bat" >nul 2>nul\n'
             f'@set "PATH=C:\\Program Files\\LLVM\\bin;%PATH%"\n'
+            + xess_cmd +
             # 1. Build & link AI driver harness
             f'@clang-cl /nologo /EHsc /O2 -std:c++20 -D_CRT_SECURE_NO_WARNINGS '
             f'-I"{REPO / "src"}" -I"{inc_rt_ppu}" -I"{inc_rt_mem}" -I"{inc_rt_inc}" '
@@ -733,6 +743,43 @@ def main():
             if r.returncode:
                 print(r.stderr)
                 return r.returncode
+
+        if have_xess:
+            import ctypes
+            dll = ctypes.CDLL(str(td / "pt5_upscale_xess.dll"))
+            dll.pt5_upscale_abi_version.restype = ctypes.c_uint32
+            assert dll.pt5_upscale_abi_version() == 1, "XeSS ABI version mismatch"
+            dll.pt5_upscale_optimal.argtypes = [
+                ctypes.c_uint32, ctypes.c_uint32, ctypes.c_int32,
+                ctypes.POINTER(ctypes.c_uint32), ctypes.POINTER(ctypes.c_uint32),
+            ]
+            dll.pt5_upscale_optimal.restype = ctypes.c_int
+            # Verify exact DLSS/FSR scale parity across all 5 modes at 1080p/1440p/4K (zero new game shaders).
+            expected_scales = {1: 1.0, 2: 1.0 / 1.5, 3: 0.58, 4: 0.50, 5: 1.0 / 3.0}
+            for ow, oh in ((1920, 1080), (2560, 1440), (3840, 2160)):
+                for mode, sc in expected_scales.items():
+                    rw, rh = ctypes.c_uint32(0), ctypes.c_uint32(0)
+                    assert dll.pt5_upscale_optimal(ow, oh, mode, ctypes.byref(rw), ctypes.byref(rh)) == 1
+                    assert rw.value == (int(ow * sc + 0.5) & ~1)
+                    assert rh.value == (int(oh * sc + 0.5) & ~1)
+            # Verify all 7 ABI v1 exports are present and missing libxess.dll fails cleanly without crashing.
+            for sym in ("pt5_upscale_init", "pt5_upscale_create", "pt5_upscale_eval",
+                        "pt5_upscale_destroy_feature", "pt5_upscale_shutdown"):
+                assert hasattr(dll, sym), f"missing export {sym}"
+            dll.pt5_upscale_init.argtypes = [
+                ctypes.c_void_p, ctypes.c_wchar_p, ctypes.c_wchar_p,
+                ctypes.c_char_p, ctypes.c_size_t,
+            ]
+            dll.pt5_upscale_init.restype = ctypes.c_int
+            reason = ctypes.create_string_buffer(256)
+            empty_dir = td / "no_xess"
+            empty_dir.mkdir()
+            assert dll.pt5_upscale_init(ctypes.c_void_p(1), str(empty_dir), str(empty_dir), reason, 256) == 0
+            assert b"libxess.dll" in reason.value, f"unexpected reason: {reason.value}"
+            print(f"pt5_upscale_xess.dll (ABI v1 + DLSS/FSR scale parity + graceful missing DLL): PASS ({reason.value.decode()})")
+            import _ctypes
+            _ctypes.FreeLibrary(dll._handle)
+            del dll
 
     return 0
 

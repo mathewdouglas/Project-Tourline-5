@@ -23,7 +23,7 @@ struct Gt5pSettings {
     int resolution = 720;       /* 720, 1080, 1440 or 2160 (above 1080 the game is told 1080p) */
     int msaa       = 4;         /* samples for targets the game antialiases: 1 (off), 2, 4, 8 */
     int dlss_mode  = 0;         /* 0 off, 1 dlaa, 2 quality, 3 balanced, 4 performance, 5 ultra, 6 smaa (RSX_AA) */
-    int upscaler   = 0;         /* 0 automatic (DLSS on NVIDIA RTX, else FSR), 1 NVIDIA DLSS, 2 AMD FSR 3.1 (RSX_UPSCALER) */
+    int upscaler   = 0;         /* 0 automatic (DLSS on NVIDIA RTX, XeSS on Intel, else FSR), 1 NVIDIA DLSS, 2 AMD FSR 3.1, 3 Intel XeSS (RSX_UPSCALER) */
     int frame_gen  = 0;         /* 0 off, 1 2x, 2 3x, 3 4x (RSX_FG) */
     int frame_gen_maker = 0;    /* 0 automatic, 1 NVIDIA DLSS, 2 AMD FSR 3.1 (RSX_FG_BACKEND) */
     int ray_tracing = 0;        /* 0 off, 1 ao, 2 full (screen-space), 3 rt_shadows, 4 rt_standard, 5 rt_full (DXR) (RSX_RT) */

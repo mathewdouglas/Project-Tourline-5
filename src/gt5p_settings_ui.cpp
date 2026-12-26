@@ -455,12 +455,13 @@ const std::vector<Item>& items()
           [](const UiSettings& s) { return s.msaa; },
           [](UiSettings& s, int v) { s.msaa = v; }, nullptr },
         { L"VIDEO", L"Upscaler",
-          L"Automatic uses NVIDIA DLSS on an RTX GPU and AMD FSR 3.1 on any other GPU (or when "
-          L"DLSS cannot start). "
+          L"Automatic uses NVIDIA DLSS on an RTX GPU, Intel XeSS on Intel GPUs, and AMD FSR 3.1 "
+          L"otherwise (or when the preferred plug-in cannot start). "
           L"NVIDIA DLSS needs an RTX GPU (pt5_upscale_dlss.dll, nvngx_dlss.dll). AMD FSR 3.1 runs "
-          L"on any DirectX 12 GPU (pt5_upscale_fsr.dll, amd_fidelityfx_dx12.dll). Both use the same "
-          L"shaders, so switching builds nothing new. Applies live.",
-          "RSX_UPSCALER", { {0, L"Automatic"}, {1, L"NVIDIA DLSS"}, {2, L"AMD FSR 3.1"} },
+          L"on any DirectX 12 GPU (pt5_upscale_fsr.dll, amd_fidelityfx_dx12.dll). Intel XeSS runs "
+          L"on Intel Arc/Xe (XMX) and Shader Model 6.4 GPUs (pt5_upscale_xess.dll, libxess.dll). "
+          L"All three use the same shaders, so switching builds nothing new. Applies live.",
+          "RSX_UPSCALER", { {0, L"Automatic"}, {1, L"NVIDIA DLSS"}, {2, L"AMD FSR 3.1"}, {3, L"Intel XeSS"} },
           [](const UiSettings& s) { return s.upscaler; },
           [](UiSettings& s, int v) { s.upscaler = v; },
           [](int v) { rsx_d3d12_set_upscaler(v); } },
