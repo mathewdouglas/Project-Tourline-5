@@ -1,25 +1,19 @@
-"""Offline verification suite for the 0.8.8 input, AI-driver, and FP-determinism fixes.
+"""Offline verification suite for the 0.8.8 bug-fix branch.
 
     python scripts/test/fixes_088.py
 
-Verifies:
-1. src/gt5p_ai_driver.cpp (GT5P_AI_DRIVER_SAFE_START):
-   - Turning AI on while person has starting-line hold (+0x0C != 0) or game autopilot
-     (s_kind != 0) does NOT flip seat to 1 (no early launch).
-   - Once GO clears +0x0C and s_kind == 0, seat flips cleanly to 1 and returns 1.
-   - Turning AI off syncs +0x09..+0x0C from AI -> person so person is never stuck.
-   - A race restart setting +0x0C on AI syncs to person and hands seat 0 back while
-     keeping AI armed for the next GO.
-   - GT5P_AI_DRIVER_SAFE_START=0 restores immediate seat flipping.
-2. src/gt5p_mouse.cpp (GT5P_MOUSE_SCROLL_V2):
-   - Compiles cleanly with clang-cl (/Zs) against runtime headers.
-3. runtime/libs/input/cellPad.c (PAD_KBD_MENU_STICK) & libs/video/rsx_d3d12_backend.c:
-   - Compile cleanly with clang-cl (/Zs), and cellPad.c keeps analog_lx/ly centered
-     in menus unless PAD_KBD_MENU_STICK=1 or s_pad_in_race != 0.
-4. runtime/tools/ppu_lifter.py (PPU_VMX_FMA) & runtime/spu/spu_helpers.h (spu_dfma):
-   - vmaddfp / vnmsubfp emit single-rounded fmaf() / -fmaf() by default, unfused when PPU_VMX_FMA=0.
-   - spu_dfma / spu_dfms / spu_dfnms / spu_dfnma match IEEE 754 single-rounded FMA on
-     catastrophic-cancellation inputs where unfused a*b+t loses precision.
+Verifies Round 1, Round 2, and Round 3 fixes:
+1. src/gt5p_ai_driver.cpp (GT5P_AI_DRIVER_SAFE_START).
+2. src/gt5p_mouse.cpp, src/gt5p_patches.cpp, src/gt5p_lod.cpp, src/gt5p_free_look.cpp,
+   src/gt5p_achievements.cpp, src/gt5p_settings.cpp.
+3. runtime/libs/input/cellPad.c, libs/video/rsx_d3d12_backend.c, libs/video/cellGcmSys.c,
+   libs/codec/cellAtrac.c, libs/codec/cellVdec.c, libs/audio/cellAudio.c,
+   libs/filesystem/cellFs.c, libs/system/cellSaveData.c,
+   runtime/syscalls/sys_ppu_thread.c, sys_event.c, sys_timer.c, sys_semaphore.c, sys_memory.c.
+4. runtime/tools/ppu_lifter.py (PPU_VMX_FMA, 15 VMX BE/aliasing ops),
+   runtime/tools/spu_lifter.py (bisled spu_link), runtime/spu/spu_helpers.h (spu_dfma, spu_dftsv).
+5. CameraOnboard slot-29 OPD hook chaining between gt5p_free_look.cpp and gt5p_lod.cpp
+   (GT5P_CAMERA_HOOK_CHAIN).
 """
 import importlib.util
 import os
@@ -427,6 +421,160 @@ int main() {{
     return out
 
 
+CAMERA_CHAIN_HARNESS = r"""
+#include <cstdio>
+#include <cstdint>
+#include <cstdlib>
+#include <cstring>
+#include "ppu_context.h"
+
+/* Minimal fake guest image at 0x00010000..0x00040000 containing:
+ *  - RTTI typeinfo + name "N8GTCamera13CameraOnboardE"
+ *  - vtable with slot 29 -> OPD 0x20100 -> code 0x20200
+ *  - mounts table at 0x20300
+ *  - mirror flag code pattern at 0x20400 (noDispBackMirror offset = 0x240) */
+static uint8_t* s_mem = nullptr;
+static void (*s_opd_handler)(ppu_context*) = nullptr;
+static int s_orig_calls = 0;
+static uint8_t s_seen_nomirror = 0;
+static int s_pad_fl_mode = 0;
+
+static void wbe32(uint32_t ea, uint32_t v)
+{
+    uint32_t b = __builtin_bswap32(v);
+    memcpy(s_mem + ea, &b, 4);
+}
+static uint32_t rbe32(uint32_t ea)
+{
+    uint32_t b;
+    memcpy(&b, s_mem + ea, 4);
+    return __builtin_bswap32(b);
+}
+
+extern "C" {
+uint8_t* vm_base = nullptr;
+volatile int g_ps3_ab = 0;
+PPU_THREAD_LOCAL void (*g_trampoline_fn)(void*) = nullptr;
+void ppu_register_function(uint64_t a, void (*f)(ppu_context*))
+{
+    if (a == 0x20100u) s_opd_handler = f;
+}
+void cellPad_set_free_look(int mode) { s_pad_fl_mode = mode; }
+int cellPad_look_stick(float* x, float* y) { *x = 0.0f; *y = 0.0f; return 0; }
+int gt5p_ab_active(void) { return 0; }
+
+static void orig_cam_update(ppu_context* ctx)
+{
+    s_orig_calls++;
+    uint32_t cam = (uint32_t)ctx->gpr[3];
+    s_seen_nomirror = s_mem[cam + 0x240u];
+}
+
+typedef struct { uint64_t addr; void (*func)(ppu_context*); const char* name; } fn_ent;
+extern const fn_ent function_table[] = {
+    { 0x20200u, orig_cam_update, "CameraOnboard::update" },
+};
+extern const uint64_t function_table_count = 1;
+}
+
+/* Public declarations from gt5p_free_look.cpp and gt5p_lod.cpp */
+bool gt5p_free_look_available();
+void gt5p_free_look_set(int mode);
+void gt5p_free_look_install();
+#include "gt5p_lod.h"
+
+static int bad = 0;
+#define CHECK(x) do { if (!(x)) { printf("FAIL line %d: %s\n", __LINE__, #x); bad++; } } while (0)
+
+int main()
+{
+    s_mem = (uint8_t*)calloc(1, 0x02000000u);
+    vm_base = s_mem;
+    /* Typeinfo name at 0x20000, typeinfo at 0x20040, vtable at 0x20060 */
+    const char tn[] = "N8GTCamera13CameraOnboardE";
+    memcpy(s_mem + 0x20000u, tn, sizeof tn);
+    wbe32(0x20040u + 0u, 0x20050u);            /* typeinfo vptr */
+    wbe32(0x20040u + 4u, 0x20000u);            /* typeinfo name */
+    wbe32(0x20060u + 0u, 0u);
+    wbe32(0x20060u + 4u, 0x20040u);
+    wbe32(0x20060u + 8u, 0x20100u);            /* slot 0 in_image */
+    wbe32(0x20060u + 8u + 29u * 4u, 0x20100u); /* slot 29 -> OPD */
+    wbe32(0x20100u, 0x20200u);                 /* OPD -> orig code */
+    wbe32(0x20104u, 0x25000u);                 /* TOC (distinct from typeinfo name EA) */
+
+    /* Mounts table at 0x20300 */
+    static const uint32_t start[8] = {0, 0, 26, 1, 1, 3, 6, 5};
+    for (int i = 0; i < 8; i++) wbe32(0x20300u + 4u * i, start[i]);
+
+    /* Mirror-flag code pattern at 0x20420:
+     *   -20: ori r5, r4, 4        (0x60850004)
+     *   -12: lbz r0, 0x240(r3)    (0x88030240)
+     *    -8: cmpwi cr7, r0, 0     (0x2F800000)
+     *    -4: bne cr7, ...         (0x409E0008)
+     *     0: ori r5, r4, 0x14     (0x60850014) */
+    wbe32(0x20420u - 20u, 0x60850004u);
+    wbe32(0x20420u - 12u, 0x88030240u);
+    wbe32(0x20420u -  8u, 0x2F800000u);
+    wbe32(0x20420u -  4u, 0x409E0008u);
+    wbe32(0x20420u,       0x60850014u);
+
+    /* Install in main.cpp order: free_look first, then lod. */
+    gt5p_free_look_install();
+    CHECK(gt5p_free_look_available());
+    auto fl_handler = s_opd_handler;
+    CHECK(fl_handler != nullptr);
+
+    gt5p_lod_init();
+    /* Critical: gt5p_lod_init MUST NOT overwrite free_look's OPD handler! */
+    CHECK(s_opd_handler == fl_handler);
+
+    /* Turn mirror OFF via gt5p_lod: OPD must be armed, and calling it must
+     * set noDispBackMirror=1 during orig_cam_update and restore 0 after. */
+    Gt5pLodConfig cfg;
+    cfg.mirror = false;
+    gt5p_lod_apply(cfg);
+    CHECK(rbe32(0x20100u) == 0x20100u);
+
+    ppu_context ctx{};
+    ctx.gpr[3] = 0x30000u;
+    s_mem[0x30000u + 0x240u] = 0;
+    s_opd_handler(&ctx);
+    CHECK(s_orig_calls == 1);
+    CHECK(s_seen_nomirror == 1);
+    CHECK(s_mem[0x30000u + 0x240u] == 0);
+
+    /* Enable Free Look AND turn mirror back ON: OPD MUST STAY ARMED (0x20100)! */
+    gt5p_free_look_set(1);
+    cfg.mirror = true;
+    gt5p_lod_apply(cfg);
+    CHECK(rbe32(0x20100u) == 0x20100u);
+
+    s_opd_handler(&ctx);
+    CHECK(s_orig_calls == 2);
+    CHECK(s_seen_nomirror == 0);
+
+    printf(bad ? "%d FAILED\n" : "PASS\n", bad);
+    return bad != 0;
+}
+"""
+
+
+def test_spu_lifter_bisled():
+    lifter_path = RT / "tools" / "spu_lifter.py"
+    for env_val, expect in (("0", "spu_link(0x104)"), ("1", "spu_splat_u32(0x104)")):
+        env = dict(os.environ, SPU_LIFT_BISLED_SPLAT=env_val)
+        code = (
+            f"import sys; sys.path.insert(0, r'{lifter_path.parent}'); "
+            "import spu_lifter, spu_disasm; "
+            "l = spu_lifter.SPULifter(); "
+            "ins = spu_disasm.SPUInstruction(0x100, (0x1AC << 21) | (2 << 7) | 0, 'bisled', '$r0, $r2'); "
+            "print(l._translate(ins, None))"
+        )
+        r = subprocess.run([sys.executable, "-c", code], env=env, capture_output=True, text=True, check=True)
+        assert expect in r.stdout, f"bisled (SPU_LIFT_BISLED_SPLAT={env_val}): {r.stdout}"
+    print("spu_lifter bisled spu_link (0 & 1): PASS")
+
+
 def test_ppu_lifter_vmx_fma():
     lifter_path = RT / "tools" / "ppu_lifter.py"
     for env_val, expect_madd, expect_nmsub in (
@@ -451,6 +599,7 @@ def test_ppu_lifter_vmx_fma():
 
 def main():
     test_ppu_lifter_vmx_fma()
+    test_spu_lifter_bisled()
 
     vswhere = r"C:\Program Files (x86)\Microsoft Visual Studio\Installer\vswhere.exe"
     vs = subprocess.check_output([vswhere, "-latest", "-property", "installationPath"], text=True).strip()
@@ -459,17 +608,21 @@ def main():
         td = pathlib.Path(td)
         (td / "ai_test.cpp").write_text(AI_HARNESS, encoding="utf-8")
         (td / "spu_dfma_test.cpp").write_text(SPU_DFMA_HARNESS, encoding="utf-8")
+        (td / "cam_chain_test.cpp").write_text(CAMERA_CHAIN_HARNESS, encoding="utf-8")
         vmx_src = build_vmx_be_harness(td)
 
         inc_rt_inc = RT / "include"
         inc_rt_ppu = RT / "runtime/ppu"
         inc_rt_spu = RT / "runtime/spu"
         inc_rt_mem = RT / "runtime/memory"
+        inc_rt_sys_sc = RT / "runtime/syscalls"
         inc_rt_vid = RT / "libs/video"
         inc_rt_inp = RT / "libs/input"
         inc_rt_sys = RT / "libs/system"
         inc_rt_fs  = RT / "libs/filesystem"
         inc_rt_cod = RT / "libs/codec"
+        inc_rt_aud = RT / "libs/audio"
+        inc_toml   = REPO / "external/tomlplusplus"
 
         bat = td / "build.bat"
         bat.write_text(
@@ -487,7 +640,14 @@ def main():
             f'@clang-cl /nologo /EHsc /O2 -std:c++20 -D_CRT_SECURE_NO_WARNINGS '
             f'-I"{inc_rt_ppu}" -I"{inc_rt_inc}" '
             f'"{vmx_src}" /Fo"{td}\\\\" /Fe:"{td / "vmx_be_test.exe"}" || exit /b 1\n'
-            # 4. Syntax-check src/gt5p_mouse.cpp & src/gt5p_patches.cpp (01.04 + 02.11)
+            # 4. Build & link CameraOnboard OPD hook chain harness (gt5p_free_look.cpp + gt5p_lod.cpp)
+            f'@clang-cl /nologo /EHsc /O2 -std:c++20 -D_CRT_SECURE_NO_WARNINGS '
+            f'-DGT5P_FREE_LOOK_VTABLE=0x20060u -DGT5P_FREE_LOOK_UPDATE_OPD=0x20100u '
+            f'-DGT5P_FREE_LOOK_UPDATE=0x20200u -DGT5P_FREE_LOOK_MOUNTS=0x20300u '
+            f'-I"{REPO / "src"}" -I"{inc_rt_ppu}" -I"{inc_rt_mem}" -I"{inc_rt_inc}" '
+            f'"{td / "cam_chain_test.cpp"}" "{REPO / "src/gt5p_free_look.cpp"}" "{REPO / "src/gt5p_lod.cpp"}" '
+            f'/Fo"{td}\\\\" /Fe:"{td / "cam_chain_test.exe"}" || exit /b 1\n'
+            # 5. Syntax-check modified src/ TUs
             f'@clang-cl /nologo /Zs /EHsc -std:c++20 -D_CRT_SECURE_NO_WARNINGS '
             f'-I"{REPO / "src"}" -I"{inc_rt_ppu}" -I"{inc_rt_mem}" -I"{inc_rt_inc}" '
             f'"{REPO / "src/gt5p_mouse.cpp"}" || exit /b 1\n'
@@ -497,7 +657,13 @@ def main():
             f'@clang-cl /nologo /Zs /EHsc -std:c++20 -D_CRT_SECURE_NO_WARNINGS -DGT5P_CHASE_CAM_BSS=0x17FDF40u -DGT5P_CHASE_CAM_V211=1 '
             f'-I"{REPO / "src"}" -I"{inc_rt_ppu}" -I"{inc_rt_mem}" -I"{inc_rt_inc}" '
             f'"{REPO / "src/gt5p_patches.cpp"}" || exit /b 1\n'
-            # 5. Syntax-check runtime cellPad.c, rsx_d3d12_backend.c, cellAtrac.c, cellVdec.c
+            f'@clang-cl /nologo /Zs /EHsc -std:c++20 -D_CRT_SECURE_NO_WARNINGS '
+            f'-I"{REPO / "src"}" -I"{inc_rt_ppu}" -I"{inc_rt_mem}" -I"{inc_rt_inc}" '
+            f'"{REPO / "src/gt5p_achievements.cpp"}" || exit /b 1\n'
+            f'@clang-cl /nologo /Zs /EHsc -std:c++20 -D_CRT_SECURE_NO_WARNINGS '
+            f'-I"{REPO / "src"}" -I"{inc_toml}" -I"{inc_rt_ppu}" -I"{inc_rt_inc}" '
+            f'"{REPO / "src/gt5p_settings.cpp"}" || exit /b 1\n'
+            # 6. Syntax-check all modified runtime TUs
             f'@clang-cl /nologo /Zs -D_CRT_SECURE_NO_WARNINGS -DPAD_BACKEND_XINPUT=1 '
             f'-I"{inc_rt_inp}" -I"{inc_rt_inc}" -I"{inc_rt_mem}" -I"{inc_rt_sys}" -I"{inc_rt_fs}" -I"{RT}" '
             f'"{inc_rt_inp / "cellPad.c"}" || exit /b 1\n'
@@ -505,11 +671,38 @@ def main():
             f'-I"{inc_rt_vid}" -I"{inc_rt_inc}" -I"{inc_rt_mem}" -I"{inc_rt_ppu}" -I"{inc_rt_spu}" -I"{RT}" '
             f'"{inc_rt_vid / "rsx_d3d12_backend.c"}" || exit /b 1\n'
             f'@clang-cl /nologo /Zs -D_CRT_SECURE_NO_WARNINGS '
+            f'-I"{inc_rt_vid}" -I"{inc_rt_inc}" -I"{inc_rt_mem}" -I"{inc_rt_ppu}" -I"{inc_rt_spu}" -I"{RT}" '
+            f'"{inc_rt_vid / "cellGcmSys.c"}" || exit /b 1\n'
+            f'@clang-cl /nologo /Zs -D_CRT_SECURE_NO_WARNINGS '
             f'-I"{inc_rt_cod}" -I"{inc_rt_inc}" -I"{inc_rt_mem}" -I"{inc_rt_ppu}" -I"{RT}" '
             f'"{inc_rt_cod / "cellAtrac.c"}" || exit /b 1\n'
             f'@clang-cl /nologo /Zs -D_CRT_SECURE_NO_WARNINGS '
             f'-I"{inc_rt_cod}" -I"{inc_rt_inc}" -I"{inc_rt_mem}" -I"{inc_rt_ppu}" -I"{RT}" '
-            f'"{inc_rt_cod / "cellVdec.c"}" || exit /b 1\n',
+            f'"{inc_rt_cod / "cellVdec.c"}" || exit /b 1\n'
+            f'@clang-cl /nologo /Zs -D_CRT_SECURE_NO_WARNINGS '
+            f'-I"{inc_rt_aud}" -I"{inc_rt_inc}" -I"{inc_rt_mem}" -I"{inc_rt_ppu}" -I"{inc_rt_sys_sc}" -I"{RT}" '
+            f'"{inc_rt_aud / "cellAudio.c"}" || exit /b 1\n'
+            f'@clang-cl /nologo /Zs -D_CRT_SECURE_NO_WARNINGS '
+            f'-I"{inc_rt_fs}" -I"{inc_rt_inc}" -I"{inc_rt_mem}" -I"{inc_rt_ppu}" -I"{RT}" '
+            f'"{inc_rt_fs / "cellFs.c"}" || exit /b 1\n'
+            f'@clang-cl /nologo /Zs -D_CRT_SECURE_NO_WARNINGS '
+            f'-I"{inc_rt_sys}" -I"{inc_rt_inc}" -I"{inc_rt_mem}" -I"{inc_rt_ppu}" -I"{inc_rt_fs}" -I"{RT}" '
+            f'"{inc_rt_sys / "cellSaveData.c"}" || exit /b 1\n'
+            f'@clang-cl /nologo /Zs -D_CRT_SECURE_NO_WARNINGS '
+            f'-I"{inc_rt_sys_sc}" -I"{inc_rt_inc}" -I"{inc_rt_mem}" -I"{inc_rt_ppu}" -I"{RT}" '
+            f'"{inc_rt_sys_sc / "sys_ppu_thread.c"}" || exit /b 1\n'
+            f'@clang-cl /nologo /Zs -D_CRT_SECURE_NO_WARNINGS '
+            f'-I"{inc_rt_sys_sc}" -I"{inc_rt_inc}" -I"{inc_rt_mem}" -I"{inc_rt_ppu}" -I"{RT}" '
+            f'"{inc_rt_sys_sc / "sys_event.c"}" || exit /b 1\n'
+            f'@clang-cl /nologo /Zs -D_CRT_SECURE_NO_WARNINGS '
+            f'-I"{inc_rt_sys_sc}" -I"{inc_rt_inc}" -I"{inc_rt_mem}" -I"{inc_rt_ppu}" -I"{RT}" '
+            f'"{inc_rt_sys_sc / "sys_timer.c"}" || exit /b 1\n'
+            f'@clang-cl /nologo /Zs -D_CRT_SECURE_NO_WARNINGS '
+            f'-I"{inc_rt_sys_sc}" -I"{inc_rt_inc}" -I"{inc_rt_mem}" -I"{inc_rt_ppu}" -I"{RT}" '
+            f'"{inc_rt_sys_sc / "sys_semaphore.c"}" || exit /b 1\n'
+            f'@clang-cl /nologo /Zs -D_CRT_SECURE_NO_WARNINGS '
+            f'-I"{inc_rt_sys_sc}" -I"{inc_rt_inc}" -I"{inc_rt_mem}" -I"{inc_rt_ppu}" -I"{RT}" '
+            f'"{inc_rt_sys_sc / "sys_memory.c"}" || exit /b 1\n',
             encoding="utf-8",
         )
         subprocess.run(["cmd", "/c", str(bat)], check=True)
@@ -533,6 +726,13 @@ def main():
         if r.returncode:
             print(r.stderr)
             return r.returncode
+
+        for label, fl_env in (("boot-off", "0"), ("boot-on", "1")):
+            r = subprocess.run([str(td / "cam_chain_test.exe")], env={**os.environ, "GT5P_FREE_LOOK": fl_env}, capture_output=True, text=True)
+            print(f"camera_hook_chain ({label}): {r.stdout.strip()}")
+            if r.returncode:
+                print(r.stderr)
+                return r.returncode
 
     return 0
 

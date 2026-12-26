@@ -303,14 +303,17 @@ PT5_EXPORT int pt5_upscale_init(void* d3d12_device, const wchar_t* data_dir, con
     _snwprintf(path, MAX_PATH * 2 - 1, L"%s\\amd_fidelityfx_dx12.dll", dll_dir ? dll_dir : L".");
     path[MAX_PATH * 2 - 1] = L'\0';
     s_mod = LoadLibraryW(path);
-    if (!s_mod) { set_reason(reason_out, reason_cap, "amd_fidelityfx_dx12.dll not found"); return 0; }
+    if (!s_mod) { s_dev = nullptr; set_reason(reason_out, reason_cap, "amd_fidelityfx_dx12.dll not found"); return 0; }
     ffxLoadFunctions(&s_ffx, s_mod);
     if (!s_ffx.CreateContext || !s_ffx.DestroyContext || !s_ffx.Configure || !s_ffx.Query || !s_ffx.Dispatch) {
         set_reason(reason_out, reason_cap, "amd_fidelityfx_dx12.dll lacks the FidelityFX API exports");
-        FreeLibrary(s_mod); s_mod = nullptr;
+        FreeLibrary(s_mod); s_mod = nullptr; s_dev = nullptr;
         return 0;
     }
-    if (!make_pipelines(reason_out, reason_cap)) return 0;
+    if (!make_pipelines(reason_out, reason_cap)) {
+        pt5_upscale_shutdown(d3d12_device);
+        return 0;
+    }
     s_inited = true;
     return 1;
 }
@@ -633,5 +636,6 @@ PT5_EXPORT void pt5_upscale_shutdown(void* d3d12_device)
     pt5_upscale_destroy_feature();
     release(s_pso_in); release(s_pso_in_dep); release(s_pso_out); release(s_rs); release(s_heap);
     if (s_mod) { FreeLibrary(s_mod); s_mod = nullptr; }
+    s_dev = nullptr;
     s_inited = false;
 }

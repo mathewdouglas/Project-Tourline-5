@@ -41,6 +41,11 @@ extern PPU_THREAD_LOCAL void (*g_trampoline_fn)(void*);
 extern volatile int g_ps3_ab;                       /* spu_coherency.c: the state of a GT5P_AB test */
 }
 
+/* Shared CameraOnboard::update OPD hook in gt5p_free_look.cpp so both
+ * features compose cleanly instead of colliding on vtable slot 29. */
+bool gt5p_free_look_chain_camera(uint32_t opd, bool (*pre)(uint32_t), void (*post)(uint32_t, bool), uint32_t* orig_code_out);
+void gt5p_free_look_need_camera(bool want);
+
 namespace {
 
 /* Guest ELF image bounds (PS3 main executable lives in 0x00010000..0x02000000). */
@@ -522,14 +527,25 @@ void crowd_render(ppu_context* ctx) {
  * noDispBackMirror (a script switch of the game) keeps the mirror out of them,
  * so the frame is planned without the mirror's pass. Set only around the
  * update, and only where the game has it clear. */
-void camera_update(ppu_context* ctx) {
-    const uint32_t cam = (uint32_t)ctx->gpr[3];
+bool s_camera_chained = false;
+
+bool camera_mirror_pre(uint32_t cam) {
     const bool set = !s_mirror_on.load(std::memory_order_relaxed) && cam >= kImageLo && cam < 0xF0000000u &&
                      rd8(cam + s_nomirror) == 0;
     if (set) wr8(cam + s_nomirror, 1);
+    return set;
+}
+
+void camera_mirror_post(uint32_t cam, bool set) {
+    if (set && rd8(cam + s_nomirror) == 1) wr8(cam + s_nomirror, 0);
+}
+
+void camera_update(ppu_context* ctx) {
+    const uint32_t cam = (uint32_t)ctx->gpr[3];
+    const bool set = camera_mirror_pre(cam);
     s_camera.fn(ctx);
     drain_trampolines(ctx);
-    if (set && rd8(cam + s_nomirror) == 1) wr8(cam + s_nomirror, 0);
+    camera_mirror_post(cam, set);
 }
 
 /* The call also binds the glass textures, so it always runs; only the gate of
@@ -734,7 +750,20 @@ void find_mirror() {
     uint32_t vts[4] = {};
     if (hits != 1 || find_vtables("N8GTCamera13CameraOnboardE", vts, 4) != 1) return;
     const uint32_t opd = rd32(vts[0] + 8u + 29u * 4u);
-    if (!in_image(opd) || !in_image(rd32(opd))) return;
+    if (!in_image(opd)) return;
+    /* Chain onto gt5p_free_look's OPD handler when it owns vtable slot 29 so
+     * neither feature overwrites the other's registration or unpatches the OPD.
+     * GT5P_CAMERA_HOOK_CHAIN=0 restores independent patching. */
+    const char* ch = getenv("GT5P_CAMERA_HOOK_CHAIN");
+    uint32_t orig_code = 0;
+    if (!(ch && ch[0] == '0') &&
+        gt5p_free_look_chain_camera(opd, camera_mirror_pre, camera_mirror_post, &orig_code)) {
+        s_nomirror = off;
+        s_camera = CarSlot{opd, orig_code, nullptr, false};
+        s_camera_chained = true;
+        return;
+    }
+    if (!in_image(rd32(opd))) return;
     s_camera = CarSlot{opd, rd32(opd), lookup_lifted(rd32(opd)), false};
     if (!s_camera.fn) { s_camera = {}; return; }
     s_nomirror = off;
@@ -983,7 +1012,8 @@ void refresh() {
     for (int i = 0; i < s_env_count; i++) arm(s_env[i].opd, s_env[i].orig_code, s_env[i].armed, need_env);
     arm(s_crowd.opd, s_crowd.orig_code, s_crowd.armed, !cw);
     arm(s_window.opd, s_window.orig_code, s_window.armed, !wf);
-    arm(s_camera.opd, s_camera.orig_code, s_camera.armed, !mi);
+    if (s_camera_chained) gt5p_free_look_need_camera(!mi);
+    else arm(s_camera.opd, s_camera.orig_code, s_camera.armed, !mi);
 }
 
 Gt5pLodConfig clamped(Gt5pLodConfig c) {

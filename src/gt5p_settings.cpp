@@ -54,7 +54,17 @@ const char* const kEnvNames[] = {
     "PS3_WHEEL_STEER", "PS3_WHEEL_PEDALS", "PS3_WHEEL_BUTTONS", "PS3_WHEEL_AUX",
     "GT5P_CAR_DETAIL", "GT5P_TRACK_DETAIL", "GT5P_SIMPLEST_MODELS",
     "GT5P_CAR_SHADOWS", "GT5P_CAR_REFLECTIONS", "GT5P_SHADOW_DIST", "GT5P_SHADOW_CASCADES",
+    /* Remaining settings env vars (GT5P_SETTINGS_ENV_COMPLETE=0 ignores these). */
+    "GT5P_AI_DRIVER_KEY", "GT5P_AI_DRIVER_PAD", "GT5P_RT_KEY", "GT5P_RT_PAD",
+    "GT5P_PICTURE_KEY", "GT5P_PICTURE_PAD", "GT5P_CAR_SHADOW_SIMPLE", "GT5P_CROWD",
+    "GT5P_GLYPHS", "GT5P_LIGHT_SHADOWS", "GT5P_MIRROR", "GT5P_REFLECT_FACES",
+    "GT5P_ULTRAWIDE", "GT5P_WINDOW_FX", "GT5_PATCH_ACCURATE_THROTTLE_LINEARITY",
+    "PAD_KEYMAP", "RSX_ANISO", "RSX_FG_BACKEND", "RSX_HIGH_PRECISION",
+    "RSX_REFLECTION_SCALE", "RSX_RT", "RSX_RT_QUALITY", "RSX_SHADER_INTERP_VP",
+    "RSX_SHADOW_SCALE", "RSX_SMOKE_SCALE", "RSX_UPSCALER", "RSX_VRAM_BUDGET",
+    "RSX_WINDOW_MODE", "SPURS_LANE_PRUNE",
 };
+constexpr size_t kLegacyEnvNameCount = sizeof kEnvNames / sizeof kEnvNames[0] - 29;
 bool g_env_set[sizeof kEnvNames / sizeof kEnvNames[0]];
 
 /* fs::path <-> UTF-8 std::string, the same in C++17 and C++20 (where
@@ -1066,7 +1076,13 @@ bool gt5p_settings_enabled() { return g_enabled; }
 bool gt5p_settings_overridden(const char* env_name)
 {
     if (!env_name || !*env_name) return false;
-    for (size_t i = 0; i < sizeof kEnvNames / sizeof kEnvNames[0]; i++)
+    static int complete = -1;
+    if (complete < 0) {
+        const char* e = getenv("GT5P_SETTINGS_ENV_COMPLETE");
+        complete = !(e && e[0] == '0');
+    }
+    const size_t n = complete ? (sizeof kEnvNames / sizeof kEnvNames[0]) : kLegacyEnvNameCount;
+    for (size_t i = 0; i < n; i++)
         if (!strcmp(kEnvNames[i], env_name)) return g_env_set[i];
     return false;
 }
