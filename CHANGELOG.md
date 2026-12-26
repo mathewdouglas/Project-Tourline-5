@@ -5,6 +5,7 @@ versions follow [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+- **Crash on the way into a race on PCs with four or fewer logical CPUs (`01.04` and `2.11`), new in 0.8.7:** repaired. Rollback: `RSX_TEX_RELEASE_LATE=0`.
 - **The mouse works in the menus of a race and in replays (`01.04` and `2.11`):** the pause bar takes the mouse now. In a replay opened from a menu, moving the mouse brings up the replay's bar. The replay the game plays by itself after a race has no bar: a click ends it, and a message says so. A click also moves on from the race results. Rollback: `GT5P_MOUSE_RACE_MENUS=0`.
 - **Less processor work for cars (`01.04` and `2.11`):** a car part that comes again is drawn from memory instead of being worked out again, with exactly the same shape. Uses up to 256 MB, on PCs with more than 12 GB of memory. Rollback: `GT5P_CAR_KEEP=0`.
 - **AI driver switched on in the starting grid (`01.04` and `2.11`):** it no longer drives off before the start, and your car is no longer stuck after switching it off again. Rollback: `GT5P_AI_DRIVER_SAFE_START=0`.

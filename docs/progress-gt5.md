@@ -1,5 +1,19 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-27, `feature/0.8.8-view`: 0.8.7 hangs the graphics card on the way into a race with four or fewer logical CPUs; repaired (`RSX_TEX_RELEASE_LATE`, 1; `0` as before).**
+
+- **What happens:** with `RSX_FRAMES_IN_FLIGHT=1`, the default with four or fewer logical CPUs, the GPU stops (0x887A0006) when a race is loaded, always at about the same picture. No player has reported it so far. Way round in 0.8.7: `RSX_FRAMES_IN_FLIGHT=2`.
+- **Cause:** a texture that is replaced was released at once in this mode, although copies into or out of it could still wait in the lists of the same frame. With the overlapping mode the release was already late. The GPU's report names a texture copy as the first command that did not end.
+- **Checked, 01.04, Monza, RTX 4060, one race each with `RSX_FRAMES_IN_FLIGHT=1`:** 0.8.6 runs; 0.8.7 hangs; 0.8.8 before the fix hangs; with the fix it runs; the same exe with `RSX_TEX_RELEASE_LATE=0` hangs. `RSX_CAP` switches to this mode and hung for the same reason. Not tried on a PC with few CPUs, nor on 02.11.
+- **The test that would have found it:** a race with `RSX_FRAMES_IN_FLIGHT=1` belongs in the release gate.
+
+**2026-12-27, `feature/0.8.8-view`: 01.04 gets the picture options, script error texts and exception reports of 02.11; the driver's seat; HDR output.**
+
+- **01.04 options (RPCS3 patches, addresses found again in 01.04):** bloom and lens flares in every view (`0x004C51F8`), no dithering (`0x00A52C68`), analogue dials in every view (`0x0004DD78`, `0x0004DD94`), chase view of CAR5 (`0x00549724`, `0x0054AEC0`), 2x MSAA at 720p (`0x00A0BDC4`). Seen in the game on 01.04 (Monza, all views): bloom in the cockpit, the dials in every view, the lower chase view. Dithering and 2x MSAA were not looked at.
+- **Reports on 01.04:** the script error's text (`script_error_compose_ret`, the register is per target now) and guest exceptions (`guest_eh`: two of the three catch sites of 02.11; the third, script file loading, has no counterpart of the same shape in 01.04). The lift patches all of them; no error was provoked. The Options hint finds its project on 01.04 as well (`options_project_vtable`).
+- **The driver's seat (`GT5P_SEAT_HEIGHT`, `_FORWARD`, `_SIDE` cm, `GT5P_SEAT_TILT` degrees; `GT5P_SEAT_ADJUST=0` as before):** in `src/gt5p_free_look.cpp`, on the matrix the cockpit camera hands out, so the free look turns from the new place. Seen on 01.04 with 15 cm up and 15 back, and with 5 of everything: the eye moves inside the car, the rear mirror shows the road from there, bumper and chase views do not change. One setting for all cars: the car's identity is not known at this point yet. `scripts/test/free_look.py` checks the arithmetic.
+- **HDR (`RSX_HDR`, 0; `libs/video/rsx_hdr.h`):** the game has no tone curve: one draw puts the 3D picture and its bloom on the 8-bit display, which cuts at 1. That draw is made a second time into a float target. The output pass sends HDR10 and takes the float value where the finished pixel is still the 3D picture's; the HUD, menus and fades stay at paper white.
+
 **2026-12-27, `feature/0.8.8-kept-cars`: cars torn by AMD's Frame Generation came from wrong per-object motion vectors; fixed (`RSX_MV_PAIR`, runtime `rsx_mv_pair.h`).**
 
 - **Fault, since motion vectors per object exist (0.2.0):** an object was paired with the nearest world matrix of the picture before with about the same rotation. A car at 200 km/h and more moves a metre a picture, further than from its body to a wheel: whenever the wheel was turned like the body, the body was paired with the wheel, and the whole car's vector was a metre off. A wheel turns by any angle a picture, so it was paired with one at another corner, or with nothing, and then took the track's motion.
