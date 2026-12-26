@@ -29,7 +29,7 @@ typedef struct {
     uint64_t cyc[RP_GN];
     uint64_t out, op[45], cpu0;
     uint32_t vertices, tri[3];   /* triangles after 0x0C, after 0x2C, after 0x25 */
-    int occl, cull, blend;
+    int occl, cull, blend, cam;  /* cam: the job reads a camera, or drops triangles by one */
 } RpJob;
 
 typedef struct { uint64_t key, out; uint32_t ms; } RpEntry;
@@ -39,6 +39,9 @@ static volatile long s_rp_lock;
 static uint64_t s_rp_cyc[RP_GN], s_rp_hit[RP_N][4], s_rp_jobs, s_rp_vertices, s_rp_bad, s_rp_same;
 static uint64_t s_rp_op[45], s_rp_opn[45], s_rp_cpu, s_rp_tri[3], s_rp_none[2];
 static uint64_t s_rp_blend;
+/* Jobs without [0] and with [1] a camera: count, cycles of all ops, and of both the part whose pose (exact, and by the
+ * loosest rule) was seen within 60 ms. Without a camera such a job could be left out whole. */
+static uint64_t s_rp_cn[2], s_rp_cc[2], s_rp_chn[2][2], s_rp_chc[2][2];
 static uint32_t s_rp_ms0;
 static uint64_t s_rp_tsc0;
 
@@ -110,6 +113,7 @@ static inline int rp_group(uint8_t op)
 static void rp_after(RpJob* j, const uint8_t* ls, uint32_t w, uint32_t pc, uint8_t op, uint32_t streams)
 {
     uint64_t* k = j->key;
+    if (op == 0x0E || op == 0x0F || op == 0x2B || op == 0x25 || op == 0x2C) j->cam = 1;
     if (op == 0x0C || op == 0x2C || op == 0x25) {
         const uint32_t n = (w4_rd32(ls, w + 0x114u) - w4_rd32(ls, w + 0x118u)) / 3u;
         if (op == 0x0C) j->tri[0] = j->tri[1] = j->tri[2] = n;
@@ -202,6 +206,13 @@ static void rp_report(uint32_t ms)
         fprintf(stderr, "[w4-reuse]   %s seen: <=10ms %.1f%%, <=60ms %.1f%%, older %.1f%%, new %.1f%% of unpack+skin+pack\n", name[l],
                 100.0 * s_rp_hit[l][0] / (vtx ? vtx : 1), 100.0 * s_rp_hit[l][1] / (vtx ? vtx : 1),
                 100.0 * s_rp_hit[l][2] / (vtx ? vtx : 1), 100.0 * s_rp_hit[l][3] / (vtx ? vtx : 1));
+    for (int c = 0; c < 2; c++) {
+        const double n = (double)(s_rp_cn[c] ? s_rp_cn[c] : 1), y = (double)(s_rp_cc[c] ? s_rp_cc[c] : 1);
+        fprintf(stderr, "[w4-reuse]   %s a camera: %.0f jobs/s, %.1f ms/s in all ops | pose seen <=60ms: %.1f%% of the jobs, %.1f%% of the time | loosest rule: %.1f%%, %.1f%%\n",
+                c ? "with" : "without", s_rp_cn[c] / s, s_rp_cc[c] / tick * 1e3, 100.0 * s_rp_chn[c][0] / n, 100.0 * s_rp_chc[c][0] / y,
+                100.0 * s_rp_chn[c][1] / n, 100.0 * s_rp_chc[c][1] / y);
+    }
+    memset(s_rp_cn, 0, sizeof s_rp_cn); memset(s_rp_cc, 0, sizeof s_rp_cc); memset(s_rp_chn, 0, sizeof s_rp_chn); memset(s_rp_chc, 0, sizeof s_rp_chc);
     fprintf(stderr, "[w4-reuse]   between two levels of detail: %.1f%% of the jobs\n", 100.0 * (double)s_rp_blend / (double)(s_rp_jobs ? s_rp_jobs : 1)); s_rp_blend = 0;
     fprintf(stderr, "[w4-reuse]   pose hits: %llu with the same packed vertices, %llu different\n",
             (unsigned long long)s_rp_same, (unsigned long long)s_rp_bad);
@@ -215,13 +226,15 @@ static void rp_finish(RpJob* j)
 {
     const uint64_t vtx = j->cyc[RP_G_UNPACK] + j->cyc[RP_G_SKIN] + j->cyc[RP_G_PACK];
     const uint32_t ms = (uint32_t)clock();
+    uint64_t all = 0;
     ULONG64 cpu1 = 0;
+    for (int g = 0; g < RP_GN; g++) all += j->cyc[g];
     QueryThreadCycleTime(GetCurrentThread(), &cpu1);
     j->key[RP_POSE] = rp_mix(j->key[RP_POSE], j->key[RP_MESH]);
     j->key[RP_VIEW] = rp_mix(j->key[RP_VIEW], j->key[RP_POSE]);
     for (int l = RP_POSE_B; l < RP_N; l++) j->key[l] = rp_mix(j->key[l], j->key[RP_MESH]);
-    s_rp_blend += (uint64_t)j->blend;
     while (_InterlockedCompareExchange(&s_rp_lock, 1, 0)) _mm_pause();
+    s_rp_blend += (uint64_t)j->blend; s_rp_cn[j->cam]++; s_rp_cc[j->cam] += all;
     if (!s_rp_tsc0) { s_rp_ms0 = ms; s_rp_tsc0 = __rdtsc(); }
     for (int l = 0; l < RP_N; l++) {
         RpEntry* e = &s_rp_tab[l][(j->key[l] >> 20) & (RP_SLOTS - 1u)];
@@ -231,6 +244,7 @@ static void rp_finish(RpJob* j)
             if (l == RP_POSE) { if (e->out == j->out) s_rp_same++; else s_rp_bad++; }
         }
         s_rp_hit[l][age] += vtx;
+        if (age < 2 && (l == RP_POSE || l == RP_POSE_BL)) { s_rp_chn[j->cam][l != RP_POSE]++; s_rp_chc[j->cam][l != RP_POSE] += all; }
         e->key = j->key[l]; e->out = j->out; e->ms = ms;
     }
     for (int g = 0; g < RP_GN; g++) s_rp_cyc[g] += j->cyc[g];
