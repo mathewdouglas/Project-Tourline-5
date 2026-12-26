@@ -288,7 +288,7 @@ static void quiet(uint8_t* ls)       /* what nothing reads */
     for (int i = 0; i < 10; i++) memset(ls + lanes[i] + 4, 0, 12);
     for (int i = 0; i < 10; i++) memset(ls + whole[i], 0, 16);
 }
-static void make_up(int what); static uint32_t rnd(uint32_t n);
+static uint64_t s_r; static void make_up(int what); static uint32_t rnd(uint32_t n);
 /* A whole queue, with the lifted loop or the native one; mask: which pieces may be native */
 static uint64_t q_final; static uint32_t q_jobs; static uint8_t q_low[0x4000];
 static int queue(spu_context* c, int native, int mask, uint64_t seed, uint64_t timing)
