@@ -1,5 +1,18 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-26, `feature/0.8.8-kept-cars`: kept car parts, step A passes: what would be drawn from the memory is what the job made (`GT5P_CAR_KEEP=2`, compare only).** One crowded Monza race per version, 1080p, no frame limit; nothing is drawn from the memory in this mode.
+
+| | 01.04 | 02.11 |
+| --- | ---: | ---: |
+| Parts compared (vertices, layout, triangles), the same | 3,055,399 | 2,058,690 |
+| Different | 0 | 0 |
+| "Nothing to draw" by the part's box, right / wrong | 149,426 / 0 | 118,176 / 0 |
+| Triangles the job drew that the facing rule would drop | 1 of 69.7 million | 0 of 47.9 million |
+
+- **Parts a picture:** 390 to 950 in the middle of a race; 40 to 52% of the time goes to parts that come again. All of them could be read, none was two-sided, almost none lies across a plane.
+- **The 192 MB of the test were full in both races.** The memory has to be given back part by part, as gt5-recomp found.
+- **Not explained by measurement yet:** some 6,500 triangles over a pixel wide that face the camera and that the job left out all the same (0.01%). Likely an error of the check, not of the job: it took the right and bottom edge of the clip rectangle for its width and height, so in a view that does not begin at 0 it counted triangles outside. Corrected in the source, to be confirmed by the next comparison.
+
 **2026-12-26, automatic detail is off by default again** (user's decision; it was on from 0.8.2). The settings file holds every value, so an installation that saved `auto = true` keeps it, as in 0.8.2 one that had saved `false` kept that.
 
 **2026-12-26, one 0.8.7 branch, and the bugs of the codebase review gone through.** `feature/0.8.7-jobmgr` (native job manager) is merged into `feature/0.8.7-rt`. Every bug on the review's list (`BUG-10` to `BUG-28` in `43706f6e`, and a last look at `perf/lighter-faster`) was compared with the merged source.
