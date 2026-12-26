@@ -193,18 +193,45 @@ static int ck_read(const uint8_t* ls, uint32_t w, CkJob* j)
     return w4_rd32(ls, in + 0x118u) == 0u;                       /* else: drawn only if a report says so */
 }
 
+/* GT5P_CAR_KEEP_NEAR=1 (off): a part also counts as the same when the blend between its two levels of detail is within a step of 1/32 and
+ * its matrices are to about 2e-4. Not exact any more: a vertex can lie that little off. gt5-recomp's rule (MIT). */
+static int ck_near(void)
+{
+    static int on = -1;
+    if (on < 0) { const char* e = getenv("GT5P_CAR_KEEP_NEAR"); on = e && e[0] == '1'; }
+    return on;
+}
+static void ck_near_keys(CkHash* h, const uint8_t* ls, uint32_t blend, uint32_t mat, uint32_t n)
+{
+    int32_t q[64];
+    if (blend) {
+        float t = ck_f(ls, blend);
+        if (t > 0.0f && t < 1.0f) t = 1.0f + (float)(int)(t * 32.0f + 0.5f);     /* 0 and 1 themselves stay apart from what is near them */
+        memcpy(q, ls + blend, 16u); memcpy(q, &t, 4);
+        ck_hash(h, (const uint8_t*)q, 16u);
+    }
+    for (uint32_t i = 0; i < n; ) {
+        uint32_t k = 0;
+        for (; k < 64u && i < n; k++, i += 4u) { const float v = ck_f(ls, mat + i) * 5000.0f; q[k] = v > -2e9f && v < 2e9f ? (int32_t)floorf(v + 0.5f) : (int32_t)w4_rd32(ls, mat + i); }
+        while (k & 3u) q[k++] = 0;
+        ck_hash(h, (const uint8_t*)q, 4u * k);
+    }
+}
 static void ck_key(const uint8_t* ls, uint32_t w, const CkJob* j, uint64_t* k0, uint64_t* k1)
 {
     CkHash h;
     ck_hash_start(&h);
     ck_hash(&h, ls + j->prog, j->prog_len);
     ck_hash(&h, ls + j->in + j->arg[4], 16u);                    /* the names of the attributes */
-    ck_hash(&h, ls + j->in + j->arg[0x13], 16u);                 /* the blend */
+    const int near_ = ck_near();
+    if (near_) ck_near_keys(&h, ls, j->in + j->arg[0x13], 0u, 0u);
+    else ck_hash(&h, ls + j->in + j->arg[0x13], 16u);            /* the blend */
     ck_hash(&h, ls + w + 0x94u, 8u);
     uint32_t from = j->in + j->arg[7];
     if (j->arg[0x19]) {                                          /* not what other parts have in front of the first matrix */
         ck_hash(&h, ls + from, j->in + j->mat0 - from);
         from = j->in + j->arg[0x19];
+        if (near_) { ck_near_keys(&h, ls, 0u, from, 48u * j->nmat); from += 48u * j->nmat; }
     }
     ck_hash(&h, ls + from, j->end - from);
     ck_hash_end(&h, k0, k1);
@@ -498,7 +525,12 @@ static __attribute__((noinline)) void ck_facing(const uint8_t* ls, uint32_t w, c
         double side = 0;
         for (int k = 0; k < 3; k++) side = fmax(side, hypot(s[k][0] - s[(k + 1) % 3][0], s[k][1] - s[(k + 1) % 3][1]));
         if (u > 0 && u > side) lost++;
-        if (u > 0 && u > 4 * side) big++;
+        if (u > 0 && u > 4 * side) { big++;
+            static volatile long n;                              /* some of them, to look at */
+            if (_InterlockedIncrement(&n) % 40 == 1)
+                fprintf(stderr, "[car-keep] left out though facing: %.1f,%.1f %.1f,%.1f %.1f,%.1f | clip %.0f %.0f %.0f %.0f | view %.1f %.1f %.1f %.1f | turned %d, %u triangles, part %08X\n",
+                        s[0][0], s[0][1], s[1][0], s[1][1], s[2][0], s[2][1], r->sc[0], r->sc[1], r->sc[2], r->sc[3], r->vp[0], r->vp[1], r->vp[2], r->vp[3], r->flip, r->tris, (unsigned)r->part.k0);
+        }
     }
     CK_ADD(CKS_FRONT, facing); CK_ADD(CKS_BACK, away); CK_ADD(CKS_LOST, lost); CK_ADD(CKS_LOST_BIG, big);
 }
@@ -520,6 +552,7 @@ static __attribute__((noinline)) void ck_done(const uint8_t* ls, uint32_t w, CkR
         e->used = g_rsx_kept_pictures;
         if (!cs_new(((vlen + 127u) & ~127u) + 6u * r->tris, e->used, &e->page, &e->gen)) { CK_ADD(CKS_FULL, 1); return; }
         e->at = e->page << 12;
+        for (uint32_t p = 0; p < s_cs[e->page].len; p++) g_rsx_kept_gen[e->page + p] = (uint32_t)e->gen;
         memcpy(ck_mem(e->at), ls + at, vlen); memcpy(ck_mem(ck_tris(e)), t_ck_list, 6u * r->tris);
  e->stride = stride; e->rows = rows; e->nattr = nattr; memcpy(e->attr, attr, sizeof attr);
         CK_ADD(CKS_MAKE, 1);

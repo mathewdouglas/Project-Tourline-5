@@ -1,5 +1,22 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-26, `feature/0.8.8-kept-cars`: kept car parts drawn from the memory (step B, `GT5P_CAR_KEEP=1`, off by default). First races: about 5% less CPU work a picture, FPS up by 3 to 4% on 01.04, not yet repeated often enough.** Crowded Monza, 1080p, no frame limit.
+
+| Test | FPS | CPU cycles a picture |
+| --- | ---: | ---: |
+| 01.04, on for a whole race against off, two races each, with the outside profiler | +3.7% | -4.8% (203.0 to 193.2 Mcycles) |
+| 01.04, on and off every 8 pictures in one race | +0.2% +- 1.1 | -2.9% +- 0.7 |
+| 02.11, the same | +0.4% +- 1.0 | -1.0% +- 0.8 |
+
+- **Changing every 8 pictures shows less than there is** (likely: a part must be seen in two pictures before it is made, and the pictures with it off do not count for that; not tested).
+- **A drawn part costs 9,000 to 21,000 cycles, a made one 46,000 to 130,000.** The lanes save 9.3 Mcycles a picture; looking parts up takes 1.3 of them.
+- **Hypothesis disproved: that the thread preparing the draws eats the gain.** It rises by 0.6 of 17.4 Mcycles (comparing kept vertices with their copy, longer index lists). The gain is small because car geometry is not what a picture waits for: see the limit test below.
+- **Correct with little memory:** with 64 MB, where parts are given away all the time, 2,394,146 (01.04) and 2,182,452 (02.11) comparisons, none different; "nothing to draw" 247,618 times right, never wrong. `scripts/test/car_keep_store.py` tests the memory alone.
+- **No new pipelines:** the game's own culling agreed with the pass's rule for every kept draw.
+- **Pictures** (paused race, on and off in turn): 60 pixels or fewer differ at 720p. At 1080p 2,400 to 9,700 of 2 million do, on thin lines of the cars and in their glow; cockpit view and ray tracing look the same by eye. Hypothesis: triangles too thin for a 720p pixel, which the job leaves out and a kept part has. `GT5P_KEEP_SMALL_TRIS=2` did not remove the difference, so it is open; a test without the job's own cull follows.
+- **Correction to step A:** the clip rectangle was wrong in the check, but does not explain the triangles left out although they face the camera: some 1,100 of 65 million over 4 pixels wide remain, all in parts without an occluder. The compare mode prints some of them now.
+- **Built, not run in the game yet:** `RSX_KEPT_FAST` (1; `0` as before): a kept part's vertices are known by the part's number and are not compared again. `GT5P_CAR_KEEP_NEAR=1` (off): the looser rule, for the shots the user needs to decide on it.
+
 **2026-12-26, `feature/0.8.8-kept-cars`: kept car parts, step A passes: what would be drawn from the memory is what the job made (`GT5P_CAR_KEEP=2`, compare only).** One crowded Monza race per version, 1080p, no frame limit; nothing is drawn from the memory in this mode.
 
 | | 01.04 | 02.11 |

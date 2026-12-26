@@ -1,6 +1,6 @@
 # Plan: finished car parts kept between pictures
 
-Status: planned for 0.8.8 (user, 2026-12-26), not for 0.8.7. Work: branch `feature/0.8.8-kept-cars`. Step A passed; step B is being built.
+Status: planned for 0.8.8 (user, 2026-12-26), not for 0.8.7. Work: branch `feature/0.8.8-kept-cars`. Steps A and B work (first numbers in the log).
 Open: whether step C (the looser rule) may be used; the user has not said. Numbers and how they were made: `progress-gt5.md`, 2026-12-26.
 
 ## Why
