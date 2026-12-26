@@ -50,3 +50,28 @@ Ray tracing is still experimental and off by default (`F1` > Ray Tracing).
 | 50 Hz monitors | `GT5P_AUTO_DETAIL_MONITOR=0` |
 
 The switches of the other speed changes are in `docs/progress-gt5.md`, 2026-12-26.
+
+## Download
+
+`project-tourline-5-v0.8.7-windows-x64.zip`: 179,577,845 bytes, no game data.
+SHA-256 `511754fdf6125fac6b94839ec09a5d93d9f2e5084fc7ef4011b68cda05302bac`
+
+## Checks
+
+- Built from the tag `v0.8.7` (`8a85d39b`) with fresh profiles for both engines.
+- Release gate: passed. Replay pictures identical over 60 and 600 frames.
+- Races, three runs each, alternating with 0.8.6 on an i5-12400F and RTX 4060, capped at 60, ray tracing off (average):
+
+| Scene | 0.8.7 | 0.8.6 |
+| --- | ---: | ---: |
+| 01.04 crowded Monza | 59.9 FPS | 59.6 FPS |
+| 01.04 solo time trial | 59.9 FPS | 59.9 FPS |
+| 02.11 crowded Monza | 59.8 FPS | 58.5 FPS |
+
+- With the cap there is little left to gain on this PC, and one slow run of 0.8.6 makes most of the 02.11 difference. The 4% above was measured without the cap: 86.7 against 83.6 FPS, four races each on 01.04, better in three of the four pairs.
+- Windows Defender on our PC: no threats found.
+- VirusTotal:
+  - The ZIP, `gt5.exe` and `gt5_211.exe`: 1 engine each, of 65 to 68 (`Webroot=W32.Malware.gen`, the same label as in 0.8.6).
+  - `tourline5.exe`: 1 of 69 (`APEX=Malicious`, the same label as in 0.8.1 to 0.8.3; 0.8.6 had none).
+  - All DLLs in the ZIP: no detections.
+  - We believe these are false positives.
