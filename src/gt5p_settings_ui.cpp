@@ -1349,6 +1349,7 @@ void scroll_to(int top)
     if (s_sel < 1 || s_sel > s_scroll_n) return;   /* on the bar or a button */
     if (s_sel - 1 < s_top) s_sel = s_top + 1;
     if (s_sel - 1 >= s_top + kScrollRows) s_sel = s_top + kScrollRows;
+    if (ui_dbg()) fprintf(stderr, "[settings-ui] scrolled to %d of %d, row %d\n", s_top, s_scroll_n - kScrollRows, s_sel);
 }
 
 /* Where each row sits: items down the panel, buttons side by side, centred. A row that is scrolled
@@ -3658,7 +3659,8 @@ DWORD WINAPI ui_thread(LPVOID)
         if (modal && !modal_was)
             for (int vk : keys) key_was[vk] = (GetAsyncKeyState(vk) & 0x8000) != 0;
         const int wheel = rsx_d3d12_take_overlay_wheel();
-        if (wheel && modal_was && s_open && s_overlay && !s_quit && game_fg && wheel_scroll(wheel)) redraw();
+        /* No focus needed: Windows sends the wheel to the window under the pointer. */
+        if (wheel && modal_was && s_open && s_overlay && !s_quit && wheel_scroll(wheel)) redraw();
         modal_was = modal;
         /* Waiting for a binding's key: every key, its first new press. */
         if ((s_capture >= 0 || s_text >= 0) && s_open && s_overlay && game_fg) {

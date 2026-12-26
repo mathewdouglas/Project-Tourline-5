@@ -62,7 +62,10 @@ def post(msg, w, l=0, n=1, to="gt5p_settings"):
     time.sleep(0.35)
 
 def page(): return re.findall(r"\[settings-ui\] page (\S.*?)\r?\n", log.read_text(errors="replace"))
-def differ(a, b): return a.tobytes() != b.tobytes()
+def top():
+    """The first row shown and the last it can be, from the page's own log line."""
+    m = re.findall(r"scrolled to (\d+) of (\d+)", log.read_text(errors="replace"))
+    return (int(m[-1][0]), int(m[-1][1])) if m else None
 
 bad = []
 try:
@@ -75,19 +78,21 @@ try:
         post(KEY, PGDN)
         name = [x for x in page() if not x.startswith("ready")][-1]
         if name in seen: break
-        seen.append(name); a = shot(f"{k:02d} {name}")
+        seen.append(name); shot(f"{k:02d} {name}")
         if name == "DETAIL":   # the one page with more than 14 rows
-            post(WHEEL, (-120 & 0xFFFF) << 16, n=9)
-            b = shot(f"{k:02d} {name} wheel down")
-            if not differ(a, b): bad.append(f"{name}: the wheel did not scroll")
-            post(WHEEL, 120 << 16, n=9)
-            post(CLICK, 1, (480 << 16) | 1097)
-            c = shot(f"{k:02d} {name} bar clicked low")
-            post(WHEEL, 120 << 16, n=9)
-            post(WHEEL, (-120 & 0xFFFF) << 16, n=9, to="ps3recomp_d3d12")   # as from the mouse; needs the focus
-            print(name, "wheel over the game window:", "scrolls" if differ(a, shot(f"{k:02d} {name} wheel over game")) else "no change")
-            post(WHEEL, 120 << 16, n=9)
-            if not differ(a, c): bad.append(f"{name}: a click on the bar did not scroll")
+            # Pictures cannot tell: the scene behind the page moves.
+            def step(what, want, *a, **kw):
+                post(*a, **kw); shot(f"{k:02d} {name} {what}"); t = top()
+                ok = t is not None and (t[0] == 0 if want == "top" else t[0] == t[1] > 0)
+                print(f"{name}: {what}: row {t[0] if t else '-'}{'' if ok else '  WRONG'}")
+                if not ok: bad.append(f"{name}: {what}")
+            down, up, low = (-120 & 0xFFFF) << 16, 120 << 16, (480 << 16) | 1097
+            step("wheel down", "end", WHEEL, down, n=9)
+            step("wheel up", "top", WHEEL, up, n=9)
+            step("bar clicked low", "end", CLICK, 1, low)
+            step("wheel up again", "top", WHEEL, up, n=9)
+            step("wheel over the game", "end", WHEEL, down, n=9, to="ps3recomp_d3d12")   # as from the mouse
+            step("wheel up over the game", "top", WHEEL, up, n=9, to="ps3recomp_d3d12")
         k += 1
     print("pages:", ", ".join(seen))
 finally:

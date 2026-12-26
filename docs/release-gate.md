@@ -28,6 +28,7 @@ python scripts/test/release_gate.py --record-baseline --n 3
 | **2** | 600-frame backbuffer hash | 600-frame Monza capture (`D:\pt5-replay\monza-v104-sls-600f`) via `RSX_BB_HASH_FILE` | All `600/600` frames present; combined SHA-256 and cumulative hash match [`config/release-gate-baseline.json`](../config/release-gate-baseline.json) |
 | **3** | B0 MFC golden test | 8,000 mid-race W6+W4 ops (`D:\pt5-replay\b0\w6w4_midrace.bin`) via `b0_mfc_golden.exe` at shipping defaults | `mismatches=0` (`PASS`) |
 | **4** | 3-scene live perf suite | Interleaved `n>=3` per arm (with `--baseline-exe`) or `n>=3` vs stored clean baseline on: `monza_104` (01.04 crowded Monza SLS Car 37, `2–12 s`), `solo_tt_104` (01.04 High Speed Ring solo Time Trial, `2–12 s`), `monza_211` (2.11 crowded Monza, `2–12 s`) | Fails on any run error, `disjoint > 0`, or FPS drop `> 3.0%` vs reference. The game's AI drives the car in both Monza scenes (`GT5P_AI_DRIVER=2`), unless a build or the stored baseline in the comparison is older than the AI driver |
+| **4b** | One frame at a time | One Monza race per engine with `RSX_FRAMES_IN_FLIGHT=1`, the default with four or fewer logical CPUs (0.8.7 hung the graphics card there) | The race clock reaches 11 s with `disjoint = 0`; not a speed test |
 
 ### Reported Metrics (per scene)
 For every scene, Gate 4 prints and saves (`D:\pt5-replay\r_gate\last_gate_report.json`):

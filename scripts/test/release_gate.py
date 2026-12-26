@@ -13,6 +13,9 @@ One-command verification (exits 0 on PASS, non-zero on ANY failure):
        - monza_211  : 2.11 crowded Monza (Tab 1 Track 2 Car 10, 2-12 s)
      Fails on any hash/golden mismatch, DXGI disjoint error, run failure, or
      FPS regression > 3.0% vs baseline.
+     Then one Monza race per engine the way PCs with four or fewer logical CPUs
+     draw (RSX_FRAMES_IN_FLIGHT=1): it must reach its end. 0.8.7 hung the
+     graphics card there and no gate saw it.
   5. Optional --low-core lanes (4c/8t, 4c/4t, 4c/4t + 30 FPS cap).
   6. Optional --soak lane: long races at 1x speed (default 120 min each on
      solo_tt_104, monza_104 and monza_211). Fails on a crash, a hang (no
@@ -253,6 +256,19 @@ def aggregate_runs(runs: list[dict]) -> dict:
         "dropped_total": sum(r["dropped"] for r in runs),
         "disjoint_total": sum(r["disjoint"] for r in runs),
     }
+
+
+def check_one_frame_mode(scene: str, exe: Path, out_dir: Path, run=None) -> tuple[bool, str]:
+    """One race with RSX_FRAMES_IN_FLIGHT=1, src/main.cpp's default with four or fewer logical CPUs.
+    Not a speed test: it passes when the race clock runs through the window without a device error."""
+    csv_out = out_dir / f"{scene}_one_frame.csv"
+    csv_out.unlink(missing_ok=True)   # never score an older run's file
+    try:
+        m = (run or run_scene_once)(scene, exe, f"rg-{scene}-oneframe", csv_out, out_dir, extra_kv=["RSX_FRAMES_IN_FLIGHT=1"])
+    except (RuntimeError, OSError, ValueError, subprocess.TimeoutExpired) as e:
+        return False, f"the race did not run: {str(e)[:300]}"
+    ok = m["disjoint"] == 0 and m["clock_end_s"] >= 11.0
+    return ok, f"FPS={m['fps']:.2f} clock to {m['clock_end_s']:.1f}s disjoint={m['disjoint']}"
 
 
 # The game's AI drives the player's car in the crowded Monza scenes, so it stays
@@ -947,6 +963,17 @@ def main() -> int:
                 "fps_delta_pct": round(delta_pct, 2),
                 **cand_agg,
             }
+
+        if not args.record_baseline:
+            print("[Gate 4b] One frame at a time, as with few CPUs (RSX_FRAMES_IN_FLIGHT=1)...", flush=True)
+            report["one_frame_mode"] = {}
+            for scene, cand_exe in (("monza_104", args.exe), ("monza_211", args.exe211)):
+                AI_DRIVER = has_ai_driver(cand_exe)
+                ok1f, line = check_one_frame_mode(scene, cand_exe, args.out_dir)
+                report["one_frame_mode"][scene] = {"ok": ok1f, "summary": line}
+                print(f"  {scene}: {line} -> {'PASS' if ok1f else 'FAIL'}", flush=True)
+                if not ok1f:
+                    failures.append(f"Gate 4b {scene} with RSX_FRAMES_IN_FLIGHT=1 FAILED: {line}")
 
     AI_DRIVER = False   # the few-CPU scenes below keep the lone car their limits were set with
     report["scenes"] = scenes_report

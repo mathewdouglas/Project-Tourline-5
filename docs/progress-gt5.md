@@ -4,6 +4,7 @@
 
 - **Fault:** a page's rows shared the room down to the help text. From 15 rows on they overlapped and cut each other's values off: CONTROLLERS has 23, DETAIL 18. CONTROLLERS was split afterwards (user's wish, `feature/0.8.8-view`): 9 rows, FEEDBACK 6 (DualSense, vibration), HOTKEYS 8; only DETAIL still scrolls.
 - **Now:** a page with more than 14 rows shows 13 at a time and a bar at the side; it follows the selection, the mouse wheel (also in an open list) and clicks on the bar. Shorter pages look as before. The backend keeps the wheel turned over the page (`rsx_d3d12_take_overlay_wheel`), which it used to drop.
+- **Release gate 4b (`scripts/test/release_gate.py`):** one Monza race per engine with `RSX_FRAMES_IN_FLIGHT=1` must reach its end, for the 0.8.7 hang (entry below). Tried on 01.04 with one exe: as it is, it passes; with `RSX_TEX_RELEASE_LATE=0` it fails, no frame of the race. The 02.11 half has not run yet.
 - **Seen, 01.04 at 1280x720:** all twelve pages (`scripts/test/settings_pages.py`, which posts the keys, wheel turns and clicks); no row touches the next.
 
 **2026-12-27, `feature/0.8.8-view`: 0.8.7 hangs the graphics card on the way into a race with four or fewer logical CPUs; repaired (`RSX_TEX_RELEASE_LATE`, 1; `0` as before).**
