@@ -114,7 +114,18 @@ void kind_hook(ppu_context* c)
     const uint32_t table = s_table.load(std::memory_order_relaxed);
     if (table && (int)c->gpr[4] == s_car.load(std::memory_order_relaxed) && rd32((uint32_t)c->gpr[3] + 0xC) == table) {
         uint8_t* seat = vm_base + table + kSeat + (uint32_t)c->gpr[4];
-        if (s_flip_ms) s_want.store((int)((GetTickCount64() / (unsigned)s_flip_ms) & 1));
+        if (s_flip_ms) {
+            s_want.store((int)((GetTickCount64() / (unsigned)s_flip_ms) & 1));
+            static uint32_t was[2] = { ~0u, ~0u };       /* the test's log: every change the game makes to the two drivers */
+            const uint32_t obj[2] = { s_person_obj.load(), s_ai_obj.load() };
+            for (int i = 0; i < 2; i++) {
+                const uint8_t* b = vm_base + obj[i];
+                const uint32_t v = (uint32_t)b[8] << 24 | (uint32_t)b[9] << 16 | (uint32_t)b[10] << 8 | b[12];
+                if (v != was[i]) fprintf(stderr, "[ai-driver] t %llu: %s, seat %d: game drives %u, held %u, locked %u, controls %u\n",
+                                         (unsigned long long)GetTickCount64(), i ? "AI" : "player", *seat, b[8], b[9], b[10], b[12]);
+                was[i] = v;
+            }
+        }
         const int want = s_want.load(std::memory_order_relaxed);
         const uint32_t person = s_person_obj.load(std::memory_order_relaxed), ai = s_ai_obj.load(std::memory_order_relaxed);
         if ((*seat == 0 && want) || (*seat == kAiSeat && !want)) {

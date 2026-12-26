@@ -1,5 +1,18 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-27, `feature/0.8.8-kept-cars`: kept car parts bring less than hoped: exact +1% FPS, with the looser rule +3.5 to 4%.** Crowded Monza, 1080p, no frame limit, 12 threads, three races per setting in turn (`jk6`); both versions built with a new lift's multiply-add and without a fresh profile, the same exe for all settings.
+
+| | 01.04 FPS | 01.04 cycles a picture | 02.11 FPS | 02.11 cycles a picture |
+| --- | ---: | ---: | ---: | ---: |
+| Off | 98.2 | 207.9 M | 88.6 | 241.7 M |
+| `GT5P_CAR_KEEP=1` | 99.2 (+1.1%) | -3.6% | 89.1 (+0.6%) | -1.4% |
+| with `GT5P_CAR_KEEP_NEAR=1` | 101.6 (+3.5%) | -10.1% | 92.3 (+4.2%) | -6.8% |
+
+- Single races of one setting lie up to 9% apart, so the +1% is not proven; the cycles and the looser rule's gain are steady. The +3.7% of the first two races for the exact rule did not hold.
+- **The pixels that differed in a paused race at 1080p are explained:** with the job's own cull of small triangles off (`GT5P_W4_TRI_CULL=0`) 14 pictures in a row, on and off in turn, are the same to the pixel. That cull drops triangles too thin for a 720p pixel; a kept part has them, so it shows a little more than the job does.
+- **The triangles left out though facing the camera are explained too:** every example printed touches the edge of the picture by 0.1 pixel or less. No pixel is lost. One more race compared: 2,166,234 parts the same, 0 different.
+- **AI driver in the starting grid, 01.04, switched every 2 s:** with the fix the AI takes over held, without it not held while the player's driver was. On 02.11 no switch fell into the hold; a run that logs the hold follows.
+
 **2026-12-26, `feature/0.8.8-kept-cars`: the four draft fixes of `fix/0.8.8-input-ai-ghosts` reviewed and taken in; the AI driver's is redone, the multiply-add made about five times cheaper, the keyboard's extended to a race's own menus. Checked offline only: no build and no race yet.**
 
 - **AI driver (`GT5P_AI_DRIVER_SAFE_START`, 1; `0` as before), a player's report: switched on in the starting grid the AI drives off early, switched off the car is stuck.** The draft took the driver's byte `+0x0C` for "held". It is the opposite: the common reset (01.04: `0x00478ADC`) sets it to 1 and a pad counts only while it is 1, so the draft would never have let the AI take over. What the code of both versions says: on the grid the game holds and locks only the car's **current** driver (`0x004786F8`: `+0x09` and `+0x0A` = 1), and at the start lets go only of whoever is current then (`0x00478710`). So an AI switched on in the grid was never held, and the player's driver kept its lock for the rest of the race. Now the driver who takes over takes these bytes along (`+0x08` to `+0x0C`, `+0x1C`, `+0x20`). 02.11 has the same layout (`0x003EC980`, `0x003EC998`). The log line of a switch shows held, locked and controls.
