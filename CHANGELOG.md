@@ -13,6 +13,9 @@ versions follow [SemVer](https://semver.org/).
 - **Closer to the PS3's arithmetic (`01.04` and `2.11`):** a combined multiply and add rounds once, as on the PS3. This may help ghosts and demos that leave the track. Replays and ghosts saved on the PC before this version may play differently.
 - **Right stick camera and the switched-off rear mirror work together (`01.04` and `2.11`).** Rollback: `GT5P_CAMERA_HOOK_CHAIN=0`.
 - **Clean picture edges in replays (`01.04` and `2.11`):** the motion blur left a bluish strip along the bottom and noise at the right edge. Rollback: `RSX_PART_TEX_LOW=0`.
+- **HDR output (`01.04` and `2.11`), off by default:** `F1` > HDR. Lamps, the sun on paint and bright sky go above white instead of being cut off, on a monitor that Windows runs in HDR. Menus and the HUD keep their brightness. "Paper white" and "Peak brightness" change at once, switching HDR on or off needs a restart. Works with DLSS and FSR and with frame generation. Switch: `RSX_HDR`.
+- **The driver's seat in the cockpit view (`01.04` and `2.11`):** `F1` > COCKPIT moves the eye up and down, forward and back and to the side, and tilts the view. The settings for the cockpit's field of view are on this page now too. One setting for all cars. Rollback: `GT5P_SEAT_ADJUST=0`.
+- **`01.04` has the picture options of `2.11`:** bloom in every view, dithering, 2x edge smoothing of the game, analogue dials in every view and the chase view of "CAR5", in `F1` > PATCHES. The text of a script error and exceptions inside the game are logged too, which makes a report useful.
 - **Smaller repairs:** a muted sound channel no longer plays at full volume; waits in the PS3 system code end on time; threads, timers and files of the game are cleaned up properly; keys no longer stick after switching windows.
 
 ## [0.8.7] - 2026-12-26

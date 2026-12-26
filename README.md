@@ -76,8 +76,11 @@ Press **F1** in-game to open settings (saved in `gt5p_settings.toml` in your sto
   - **Shadow distance** (`10–100%`) and **Shadow cascades** (`Auto` or `0–4`).
   - Zero runtime overhead when left at defaults.
 - **GAME:**
-  - **Cockpit FOV mode** (`Absolute` / `Relative`) and **Cockpit field of view** (`35°–90°` vertical with 16:9 horizontal readout, or `-10°` to `+40°` relative to each car's native FOV; applies live on both `01.04` and `02.11`).
   - **Language** (`English`, `Japanese`, `French`, `Spanish`, `Portuguese`, `Portuguese (BR)`), **Replay motion blur** (live), **Depth of field** (live), skip opening movie, player name, anisotropy, smooth colour.
+- **COCKPIT:**
+  - **Cockpit FOV mode** (`Absolute` / `Relative`) and **Cockpit field of view** (`35°–90°` vertical with 16:9 horizontal readout, or `-10°` to `+40°` relative to each car's native FOV; applies live on both `01.04` and `02.11`).
+  - **Seat height**, **Seat position**, **Seat side** and **View tilt**: where the driver's eye is, live, for all cars.
+- **HDR:** HDR10 output for monitors in HDR mode (off by default, restart), **Paper white** and **Peak brightness** (live).
 - **SYSTEM:**
   - **Frame cap**: `60 FPS` or `30 FPS` (for 4-core CPUs or consistent 30 FPS pacing; applies live).
   - **Low-end mode**: lowers port extras for weaker PCs.
