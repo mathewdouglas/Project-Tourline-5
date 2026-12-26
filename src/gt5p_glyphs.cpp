@@ -635,7 +635,7 @@ void load_table()
             if (cell[0] == '#') break;
             if (!cell.compare(0, 6, "inset=")) { e.inset = atoi(cell.c_str() + 6); continue; }
             if (!cell.compare(0, 5, "ring=")) { e.ring = atoi(cell.c_str() + 5); continue; }
-            if (cell == "order=bgra") { e.bgra = true; continue; }
+            if (cell == "order=bgra" || cell == "order=rgba") { e.bgra = true; continue; }   /* rgba: the same, misnamed until 0.8.6 */
             if (cell == "order=argb") { e.bgra = false; continue; }
             if (!cell.compare(0, 8, "outline:")) { e.outline = true; cell.erase(0, 8); }
             const size_t at = cell.find('@');
