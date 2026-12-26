@@ -17,7 +17,7 @@
  * root signature and pipeline state after every eval.
  *
  * Environment (read at feature creation):
- *   RSX_FSR_COLOR=ldr|srgb|hdr  colour space flag (ldr: linear [0,1], default)
+ *   RSX_FSR_COLOR=ldr|srgb|hdr  colour range (default: hdr with the port's HDR output, else ldr)
  *   RSX_FSR_SHARPNESS=<0..1>     RCAS sharpening (0 or unset: off)
  *   RSX_FSR_DEBUG=1              FFX debug checking, messages to stderr
  *   RSX_FSR_FG_VIEW=1|2          frame generation: 1 marks generated frames, 2 AMD's debug view
@@ -351,7 +351,7 @@ PT5_EXPORT int pt5_upscale_create(void* d3d12_cmd_list, const Pt5UpscaleCreate* 
     const char* ec = getenv("RSX_FSR_COLOR");
     uint32_t flags = 0;
     s_disp_flags = 0;
-    if (ec && !_stricmp(ec, "hdr")) flags |= FFX_UPSCALE_ENABLE_HIGH_DYNAMIC_RANGE;
+    if (ec && *ec ? !_stricmp(ec, "hdr") : cfg->is_hdr == 2) flags |= FFX_UPSCALE_ENABLE_HIGH_DYNAMIC_RANGE;
     else if (ec && !_stricmp(ec, "srgb")) { flags |= FFX_UPSCALE_ENABLE_NON_LINEAR_COLORSPACE;
                                             s_disp_flags |= FFX_UPSCALE_FLAG_NON_LINEAR_COLOR_SRGB; }
     if (cfg->depth_inverted) flags |= FFX_UPSCALE_ENABLE_DEPTH_INVERTED;

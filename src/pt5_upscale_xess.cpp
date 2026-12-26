@@ -20,7 +20,7 @@
  * with no output copy pass.
  *
  * Environment (read at feature creation):
- *   RSX_XESS_COLOR=ldr|hdr      colour space flag (ldr: linear [0,1], default)
+ *   RSX_XESS_COLOR=ldr|hdr      colour range (default: hdr only with the port's HDR output)
  *   RSX_XESS_DIRECT=0           force legacy colour/output float copies
  *   RSX_XESS_DIRECT_DEPTH=1     pass R24G8_TYPELESS depth directly without R32 copy
  *   RSX_XESS_JITTER_SIGN=1|-1   jitter sign multiplier (default +1, matching DLSS/FSR)
@@ -507,7 +507,7 @@ PT5_EXPORT int pt5_upscale_create(void* d3d12_cmd_list, const Pt5UpscaleCreate* 
     }
 
     const char* ec = getenv("RSX_XESS_COLOR");
-    const bool is_hdr_mode = (ec && !_stricmp(ec, "hdr"));
+    const bool is_hdr_mode = ec && *ec ? !_stricmp(ec, "hdr") : cfg->is_hdr == 2;
     uint32_t flags = XESS_INIT_FLAG_NONE;
     if (!is_hdr_mode) {
         flags |= XESS_INIT_FLAG_LDR_INPUT_COLOR;
