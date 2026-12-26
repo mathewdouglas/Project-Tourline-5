@@ -511,6 +511,7 @@ int main(int argc, char** argv)
                 int odd = 0;                             /* more than 32 parts, or half a counter: tables run into each other */
                 for (uint32_t k = 0; k < 3; k++) { const uint8_t* q = s_ls + LS_SLOTS + k * 32; odd |= rd16(q + 4) > k * 32 + 32; for (int j = 16; j < 32; j += 4) odd |= rd32(q + j) & 1; }
                 for (uint32_t o = 0xC00; o < 0xD00; o += 8) odd |= (rd32(s_ls + o) >> 9 & 7) == 1 && (rd32(s_ls + o + 4) >> 8 & 127) > 32;
+                for (uint32_t o = LS_BUFFERS; o < LS_BUFFERS + 0xC0; o += 4) odd |= (rd32(s_ls + o) >> 8 & 127) > 32;
                 if (odd && v >= 8) continue;
                 one((int)h[1], mix(s_r ^ 7), v < 8 ? "recorded" : "altered");
             }
