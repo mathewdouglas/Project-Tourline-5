@@ -60,6 +60,20 @@
 - **Ghost replay determinism — PPU VMX & SPU double FMA (`PPU_VMX_FMA`, default `1` at lift time, `0` as before; `SPU_DFMA_UNFUSED` compile switch):** `tools/ppu_lifter.py` now emits single-rounded `fmaf()` / `-fmaf()` for `vmaddfp` and `vnmsubfp` (4,927 sites in GT5, previously unfused double-rounded; takes effect on re-lift), and `runtime/spu/spu_helpers.h` uses fused `fma()` for `spu_dfma`/`spu_dfms`/`spu_dfnms`/`spu_dfnma`. **Not yet proven live to fix ghosts alone:** if disc-shipped PS3 ghosts (e.g. Red Bull X Challenge) still diverge after re-lift while newly recorded PC ghosts stay on-line, Cell SPU single-precision round-toward-zero + FTZ and PPU `fres`/`frsqrte`/`vrefp`/`vrsqrtefp` hardware estimate tables are the next suspects.
 - **Offline checks (`scripts/test/fixes_088.py`, `spu_helpers_sse.py`, `vm_check_light.py`, `setup_runtime.py --check`, fresh `5244db9` `git apply --check`):** all pass; `gt5p_ai_driver.cpp`, `gt5p_mouse.cpp`, `cellPad.c`, `rsx_d3d12_backend.c`, and `spu_helpers.h` compile cleanly with `clang-cl`.
 
+**2026-12-26, v0.8.7 published. Built from `8a85d39b`; release gate passed; scan accepted.** 179,577,845 bytes, SHA-256 `511754fdf6125fac6b94839ec09a5d93d9f2e5084fc7ef4011b68cda05302bac`, in `D:\pt5-release\0.8.7-8a85d39b`.
+
+- **Gate** (three races a side, alternating with 0.8.6, capped at 60, ray tracing off): replay pictures identical over 60 and 600 frames.
+
+  | Scene | 0.8.7 | 0.8.6 |
+  | --- | ---: | ---: |
+  | 01.04 crowded Monza | 59.90 | 59.63 |
+  | 01.04 solo time trial | 59.94 | 59.94 |
+  | 02.11 crowded Monza | 59.84 | 58.52 |
+
+  The 02.11 difference is one slow race of 0.8.6 (55.99); the other two had 59.93 and 59.63.
+- **VirusTotal:** Webroot on the ZIP and both engines (1 of 65 to 68), as in 0.8.6. `APEX=Malicious` on `tourline5.exe` (1 of 69): 0.8.6 had nothing there, 0.8.1 to 0.8.3 the same label. DLLs 0. The user had said to publish if nothing was new against old scans. Defender: no threats.
+- **The first try of the scan** stopped before it sent anything: the key file named in `scratch/release.json` was gone. Files from the secret card do not last between releases. `release.py` could look for it before the first step.
+
 **2026-12-26, the joined 0.8.7 branch timed: about 4% more frames than 0.8.6 at a crowded Monza on 01.04; joining cost no speed that could be seen.** 1080p, no frame limit, no ray tracing, the builds in turn, each with a fresh PGO profile of its own code (`b92a`, `b90c`, the released 0.8.6). Race clock 1.00 in all.
 
 - `nn5`, five rounds of three builds. Round 2 is left out: another checkout compiled during it (20:49:58 to 20:50:25). Means of the other four:
