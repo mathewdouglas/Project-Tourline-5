@@ -90,6 +90,9 @@ void person_hook(ppu_context* c)
     s_person(c);
     const uint32_t me = (uint32_t)c->gpr[3];
     if (!me || (int32_t)seat != 0 || (uint32_t)car > 31u || !rd32(me + kAddr[4])) return;
+    /* The race before is gone: its driver table may lie where the new one does. A race that brings its own second driver
+     * (or a failed creation) must not find the old addresses. */
+    s_table.store(0); s_ai_obj.store(0); s_person_obj.store(0); s_car.store(-1);
     const uint32_t table = rd32((uint32_t)race + kRaceTable);
     if (!table || rd32(table + 4 + ((uint32_t)car * 4 + kAiSeat) * 4)) return;   /* the seat is taken: a real driver change race */
     ppu_context* n = (ppu_context*)_aligned_malloc(sizeof *n, 16);

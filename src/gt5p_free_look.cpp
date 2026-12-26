@@ -34,6 +34,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <mutex>
 
 #ifndef GT5P_FREE_LOOK_VTABLE
 #define GT5P_FREE_LOOK_VTABLE 0
@@ -159,9 +160,20 @@ bool turn_head(const float in[16], double yaw, float out[16])
 
 void (*s_update)(ppu_context*);
 bool s_found, s_wrapped;
+std::mutex s_opd_lock;
 std::atomic<int> s_mode{0};
 double s_test_speed;                          /* GT5P_FREE_LOOK_TEST, radians a second */
 int32_t s_mount_id[kMounts], s_mount_kind[kMounts];
+
+/* Secondary hook chained onto GTCamera::CameraOnboard::update (used by
+ * gt5p_lod.cpp's mirror toggle so both features share vtable slot 29 instead
+ * of overwriting each other's OPD handler or unpatching the OPD). */
+using CameraPreFn  = bool (*)(uint32_t cam_ea);
+using CameraPostFn = void (*)(uint32_t cam_ea, bool state);
+std::atomic<CameraPreFn>  s_ext_pre{nullptr};
+std::atomic<CameraPostFn> s_ext_post{nullptr};
+bool s_want_freelook = false;
+bool s_want_external = false;
 
 std::atomic_flag s_lock = ATOMIC_FLAG_INIT;   /* a split screen's two updates may come from two threads */
 std::atomic<bool> s_active{false};            /* turned, or a copy still holds a turned eye */
@@ -261,12 +273,16 @@ void turn_copy(uint32_t st)
 void update_hook(ppu_context* ctx)
 {
     const uint32_t self = (uint32_t)ctx->gpr[3];
+    const CameraPreFn  pre  = s_ext_pre.load(std::memory_order_acquire);
+    const CameraPostFn post = s_ext_post.load(std::memory_order_acquire);
+    const bool ext_state = pre ? pre(self) : false;
     s_update(ctx);
     while (g_trampoline_fn) {
         void (*tf)(void*) = g_trampoline_fn;
         g_trampoline_fn = nullptr;
         tf(ctx);
     }
+    if (post) post(self, ext_state);
     if (self < kImageLo || self >= 0xF0000000u - 0x4000u) return;
     if (!s_mode.load(std::memory_order_relaxed) && !s_active.load(std::memory_order_relaxed)) return;
     while (s_lock.test_and_set(std::memory_order_acquire)) {}
@@ -310,13 +326,38 @@ const char* verify()
 
 bool gt5p_free_look_available() { return s_found; }
 
+bool gt5p_free_look_chain_camera(uint32_t opd, bool (*pre)(uint32_t), void (*post)(uint32_t, bool), uint32_t* orig_code_out)
+{
+    if (!s_found || opd != GT5P_FREE_LOOK_UPDATE_OPD) return false;
+    std::lock_guard<std::mutex> g(s_opd_lock);
+    s_ext_post.store(post, std::memory_order_release);
+    s_ext_pre.store(pre, std::memory_order_release);
+    if (orig_code_out) *orig_code_out = GT5P_FREE_LOOK_UPDATE;
+    return true;
+}
+
+void gt5p_free_look_need_camera(bool want)
+{
+    if (!s_found) return;
+    std::lock_guard<std::mutex> g(s_opd_lock);
+    s_want_external = want;
+    if ((s_want_freelook || s_want_external) && !s_wrapped) {
+        wr32(GT5P_FREE_LOOK_UPDATE_OPD, GT5P_FREE_LOOK_UPDATE_OPD);
+        s_wrapped = true;
+    }
+}
+
 void gt5p_free_look_set(int mode)
 {
     if (!s_found) return;
     mode = mode < 0 ? 0 : mode > 2 ? 2 : mode;
-    if (mode && !s_wrapped) {
-        wr32(GT5P_FREE_LOOK_UPDATE_OPD, GT5P_FREE_LOOK_UPDATE_OPD);
-        s_wrapped = true;
+    {
+        std::lock_guard<std::mutex> g(s_opd_lock);
+        s_want_freelook = (mode != 0);
+        if ((s_want_freelook || s_want_external) && !s_wrapped) {
+            wr32(GT5P_FREE_LOOK_UPDATE_OPD, GT5P_FREE_LOOK_UPDATE_OPD);
+            s_wrapped = true;
+        }
     }
     cellPad_set_free_look(mode);
     if (s_mode.exchange(mode) != mode)

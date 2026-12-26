@@ -20,10 +20,11 @@ batch.write_text('@echo off\n'
     + 'call "C:\\Program Files\\Microsoft Visual Studio\\2022\\Community\\VC\\Auxiliary\\Build\\vcvars64.bat" >nul\n'
     + 'if errorlevel 1 exit /b 1\n'
     + '"C:\\Program Files\\LLVM\\bin\\clang-cl.exe" /nologo /O2 /MD /D_CRT_SECURE_NO_WARNINGS /c '
+    + f'/I"{runtime}/include" '
     + f'/Fo"{folder}/timer.obj" "{runtime}/runtime/syscalls/sys_timer.c"\n'
     + 'if errorlevel 1 exit /b 1\n'
     + '"C:\\Program Files\\LLVM\\bin\\clang-cl.exe" /nologo /O2 /MD /Gy /D_CRT_SECURE_NO_WARNINGS '
-    + f'/I"{runtime}/runtime/syscalls" /Fo"{folder}/" /Fe"{folder}/test.exe" '
+    + f'/I"{runtime}/include" /I"{runtime}/runtime/syscalls" /Fo"{folder}/" /Fe"{folder}/test.exe" '
     + f'"{root}/scripts/test/event_queue_destroy.c" /link /OPT:REF\n')
 subprocess.run(['cmd', '/c', str(batch)], check=True)
 print(f'Built {folder / "test.exe"}')

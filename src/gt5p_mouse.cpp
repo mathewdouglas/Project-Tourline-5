@@ -333,6 +333,7 @@ void call_ppu_sync(PpuFn fn, ppu_context* ctx)
 
 bool hw_cursor();
 bool slider_up(uint32_t rc);
+bool scroll_v2();
 
 /* A context the mouse can steer: it shows a pointer, or a slider's popup is up (the title
  * hides its pointer then). */
@@ -524,9 +525,11 @@ void drive_scale(GuestCalls& g, uint32_t w)
     if (!(hi > lo) || !(step > 0.f)) return;
     float want = cur;
     const int notches = s_nat_wheel_notches.exchange(0, std::memory_order_relaxed);
-    if (notches) want = cur + (float)notches * step;
+    const bool level = (be32(p + s_sc.flags) & kScaleLevel) != 0;
+    const int hnotches = (scroll_v2() && level) ? s_nat_hwheel_notches.exchange(0, std::memory_order_relaxed) : 0;
+    const int eff = notches ? notches : -hnotches;
+    if (eff) want = cur + (float)eff * step;
     else if (s_sl_drag.load(std::memory_order_relaxed) && rect_valid(bar)) {
-        const bool level = (be32(p + s_sc.flags) & kScaleLevel) != 0;
         const float f = level ? (ux - bar.x0) / (bar.x1 - bar.x0) : (uy - bar.y0) / (bar.y1 - bar.y0);
         want = lo + fminf(fmaxf(f, 0.f), 1.f) * (hi - lo);
     }
@@ -590,7 +593,10 @@ bool drive_slider(GuestCalls& g, uint32_t rc)
     if (step < 1) step = 1;
     int want = cur;
     const int notches = popup || over ? s_nat_wheel_notches.exchange(0, std::memory_order_relaxed) : 0;
-    if (notches) want = cur + notches * step;
+    const int hnotches = (scroll_v2() && !upright && (popup || over))
+                             ? s_nat_hwheel_notches.exchange(0, std::memory_order_relaxed) : 0;
+    const int eff = notches ? notches : -hnotches;
+    if (eff) want = cur + eff * step;
     else if (s_sl_drag.load(std::memory_order_relaxed) && rect_valid(bar) && hi > lo) {
         const float f = upright ? (uy - bar.y0) / (bar.y1 - bar.y0) : (ux - bar.x0) / (bar.x1 - bar.x0);
         const float v = fminf(fmaxf(f, 0.f), 1.f) * (float)(hi - lo) / (float)step;
@@ -1316,6 +1322,16 @@ void give_back(bool snap)
     s_p.wake_tap_until = 0;
     s_p.returning = false;
     s_p.click_until = 0;
+    /* GT5P_MOUSE_CLEAR_PENDING (1, default; =0 old): discard delayed click/back
+     * timers on hand-back (race start, F1 open, focus loss, pad takeover) so a
+     * stale timer cannot fire a phantom Cross/Circle when returning to menus. */
+    static int clear_pending = -1;
+    if (clear_pending < 0) clear_pending = env_int("GT5P_MOUSE_CLEAR_PENDING", 1) != 0;
+    if (clear_pending) {
+        s_p.click_at = 0;
+        s_p.back_at = 0;
+        s_p.back_until = 0;
+    }
 }
 
 /* Which way the focus should move for the cursor: 0 inside (or within the

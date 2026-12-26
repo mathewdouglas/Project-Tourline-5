@@ -564,6 +564,7 @@ int32_t sceNpTrophyRegisterContext(int32_t context, int32_t handle, uint32_t sta
 int32_t sceNpTrophyUnlockTrophy(int32_t context, int32_t handle, int32_t trophyId, void* platinumId);
 
 void    ps3_savedata_list_auto_load(ppu_context* ctx);
+void    ps3_savedata_user_auto_load(ppu_context* ctx);
 int32_t cellSaveDataAutoLoad2(uint32_t, const char*, uint32_t, void*, void*, void*, uint32_t, void*);
 int32_t cellSaveDataAutoLoad(uint32_t, const char*, uint32_t, void*, void*, void*, uint32_t, void*);
 int32_t cellSaveDataFixedLoad2(uint32_t, void*, void*, void*, void*, void*, uint32_t, void*);
@@ -702,6 +703,19 @@ static void hle_savedata_list_load(ppu_context* ctx)
 
 static void hle_savedata_user_auto_load(ppu_context* ctx)
 {
+    /* cellSaveDataUserAutoLoad takes 9 arguments (userdata on guest stack at
+     * SP+112); forward to the runtime's 9-arg ctx handler instead of the 8-arg
+     * plain-C stub so userdata is preserved. GT5P_ACH_USERAUTOLOAD_9ARG=0: old. */
+    static int use_9arg = -1;
+    if (use_9arg < 0) {
+        const char* e = getenv("GT5P_ACH_USERAUTOLOAD_9ARG");
+        use_9arg = !(e && e[0] == '0');
+    }
+    if (use_9arg) {
+        ps3_savedata_user_auto_load(ctx);
+        if ((int32_t)ctx->gpr[3] == 0) report_save_loaded();
+        return;
+    }
     int32_t r = cellSaveDataUserAutoLoad(
         (uint32_t)ctx->gpr[3], (uint32_t)ctx->gpr[4],
         (const char*)(uintptr_t)(uint32_t)ctx->gpr[5], (uint32_t)ctx->gpr[6],

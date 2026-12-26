@@ -1,6 +1,7 @@
 /* Production event-queue code, synthetic workers, no guest/game execution. */
 #include "sys_event.c"
 #include <process.h>
+#include <mmsystem.h>
 
 #define CHECK(x) do { if (!(x)) { fprintf(stderr, "line %d: %s\n", __LINE__, #x); ExitProcess(1); } } while (0)
 uint8_t* vm_base;
@@ -62,6 +63,42 @@ static void join(HANDLE h)
 {
     CHECK(WaitForSingleObject(h, 2000) == WAIT_OBJECT_0);
     CloseHandle(h);
+}
+
+/* Wakes the queue's waiters every 10 ms with nothing in it, as when another thread took the event. */
+static volatile LONG s_poke;
+static unsigned __stdcall poke(void* arg)
+{
+    sys_event_queue_info* q = arg;
+    while (s_poke) { Sleep(10); EnterCriticalSection(&q->lock); WakeAllConditionVariable(&q->not_empty); LeaveCriticalSection(&q->lock); }
+    return 0;
+}
+static double wait_ms(uint32_t id, uint64_t us)
+{
+    worker w = {id, us, 0, 0};
+    const uint64_t t = evt_now_us();
+    receive(&w);
+    CHECK((uint32_t)w.result == CELL_ETIMEDOUT);
+    return (double)(evt_now_us() - t) / 1000.0;
+}
+static void timed_waits(void)
+{
+    MMRESULT (WINAPI *begin)(UINT) = (MMRESULT (WINAPI*)(UINT))GetProcAddress(LoadLibraryA("winmm.dll"), "timeBeginPeriod");
+    if (begin) begin(1);                     /* as the game does */
+    uint32_t id = sys_event_queue_create_direct(0, 4);
+    CHECK(id);
+    double sum = 0;
+    for (int i = 0; i < 60; i++) sum += wait_ms(id, 5000);
+    printf("a wait of 5 ms takes %.1f ms\n", sum / 60);
+    CHECK(sum / 60 < 9.0);
+    s_poke = 1;
+    HANDLE h = (HANDLE)_beginthreadex(NULL, 0, poke, &g_sys_event_queues[id - 1], 0, NULL);
+    const double t = wait_ms(id, 100000);
+    s_poke = 0;
+    join(h);
+    printf("a wait of 100 ms woken for nothing every 10 ms takes %.1f ms\n", t);
+    CHECK(t > 95.0 && t < 130.0);
+    CHECK(destroy(id, 0) == CELL_OK);
 }
 
 int main(void)
@@ -130,6 +167,7 @@ int main(void)
         CHECK(valid.result == CELL_OK && valid.data == 456);
         CHECK(destroy(other, 0) == CELL_OK);
     }
+    timed_waits();
     puts("event queue destroy: cancellation, normal/force modes, slot lifetime and reuse passed");
     return 0;
 }
