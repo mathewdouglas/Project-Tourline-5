@@ -132,6 +132,7 @@ extern void (*g_pad_screen_hook)(const char*);  /* cellPad.c: every file the tit
 int  rsx_d3d12_overlay_available(void);         /* rsx_d3d12_backend.c */
 void rsx_d3d12_backbuffer_size(int* w, int* h);
 void rsx_d3d12_output_rect(int* x, int* y, int* w, int* h);
+int rsx_d3d12_take_overlay_wheel(void);
 void rsx_d3d12_overlay_set(const void* bgra, int w, int h, int x, int y);
 extern int (*rsx_d3d12_on_escape)(void);      /* Escape in the game window */
 }
@@ -1328,7 +1329,30 @@ bool keyboard_page() { return !wcscmp(sections()[s_section], L"KEYBOARD"); }
 bool wheel_page() { return !wcscmp(sections()[s_section], L"WHEEL"); }
 bool wheel_map_page() { return !wcscmp(sections()[s_section], L"WHEEL MAP"); }
 
-/* Where each row sits: items down the panel, buttons side by side, centred. */
+/* A page with more rows than fit shows kScrollRows of them, from row s_top on, and scrolls: with the
+ * selection, the mouse wheel, or a click on the bar at the side. Until 0.8.7 the rows were squeezed
+ * into each other (GT5P_SETTINGS_SCROLL=0: as then). */
+const int kScrollRows = 13, kScrollPitch = 29, kScrollX = kPx1 - 26;
+int s_top;                      /* the first item shown */
+int s_scroll_n;                 /* items on a page that scrolls, else 0 */
+bool scroll_on()
+{
+    static int on = -1;
+    if (on < 0) { const char* e = getenv("GT5P_SETTINGS_SCROLL"); on = !(e && e[0] == '0'); }
+    return on != 0;
+}
+/* From the first item `top` on, the selection moved along to stay in the part shown. */
+void scroll_to(int top)
+{
+    if (!s_scroll_n) return;
+    s_top = top < 0 ? 0 : top > s_scroll_n - kScrollRows ? s_scroll_n - kScrollRows : top;
+    if (s_sel < 1 || s_sel > s_scroll_n) return;   /* on the bar or a button */
+    if (s_sel - 1 < s_top) s_sel = s_top + 1;
+    if (s_sel - 1 >= s_top + kScrollRows) s_sel = s_top + kScrollRows;
+}
+
+/* Where each row sits: items down the panel, buttons side by side, centred. A row that is scrolled
+ * away has y < 0. */
 struct Slot { int x0, x1, y; };
 std::vector<Slot> layout(const std::vector<int>& r)
 {
@@ -1341,7 +1365,20 @@ std::vector<Slot> layout(const std::vector<int>& r)
     /* Six shader rows must leave space for the selected row's help. Keyboard
      * and wheel bindings retain their separate two-column layout. */
     const int available_pitch = nitems > 1 ? (kHelpY - 10 - kFieldH - kRowY) / (nitems - 1) : kRowH;
-    const int pitch = available_pitch < kRowH ? available_pitch : kRowH;
+    const bool scroll = scroll_on() && available_pitch < kFieldH + 2;
+    const int pitch = scroll ? kScrollPitch : available_pitch < kRowH ? available_pitch : kRowH;
+    static int page = -1;
+    if (page != s_section) { page = s_section; s_top = 0; }
+    s_scroll_n = scroll ? nitems : 0;
+    if (scroll) {
+        if (s_sel >= 1 && s_sel <= nitems) {   /* the selected row is always shown */
+            if (s_sel - 1 < s_top) s_top = s_sel - 1;
+            if (s_sel - 1 >= s_top + kScrollRows) s_top = s_sel - kScrollRows;
+        }
+        if (s_top > nitems - kScrollRows) s_top = nitems - kScrollRows;
+        if (s_top < 0) s_top = 0;
+    }
+    int item = 0;
     int bx = kW / 2 - (nbtn * kBtnW + (nbtn - 1) * kBtnGap) / 2;
     for (int id : r) {
         if (id == kRowHead) out.push_back({ kPx0 + 28, kPx1 - 28, kBarY });
@@ -1355,7 +1392,12 @@ std::vector<Slot> layout(const std::vector<int>& r)
             const int x0 = col ? kW / 2 + 12 : kPx0 + 30;
             out.push_back({ x0, x0 + (kPx1 - kPx0) / 2 - 42, kWmapY + (k % kWmapRows) * kWmapPitch });
         }
-        else if (id >= 0) { out.push_back({ kPx0 + 28, kPx1 - 28, y }); y += pitch; }
+        else if (id >= 0) {
+            const bool shown = !scroll || (item >= s_top && item < s_top + kScrollRows);
+            out.push_back({ kPx0 + 28, kPx1 - 28, shown ? y : -1000 });
+            if (shown) y += pitch;
+            item++;
+        }
         else { out.push_back({ bx, bx + kBtnW, kBtnY }); bx += kBtnW + kBtnGap; }
     }
     return out;
@@ -2178,6 +2220,25 @@ void drop_list(HDC dc, const Item& it, int row_y)
     }
 }
 
+/* The bar at the side of a page that scrolls; its arrows are bright where there is more. */
+const int kScrollY0 = kRowY, kScrollY1 = kRowY + (kScrollRows - 1) * kScrollPitch + kFieldH;
+void scroll_bar(HDC dc)
+{
+    const int x = kScrollX, y0 = kScrollY0 + 14, y1 = kScrollY1 - 14, n = s_scroll_n;
+    fill(dc, x, y0, x + 6, y1, grey(8));
+    const int h = (y1 - y0) * kScrollRows / n, y = y0 + (y1 - y0 - h) * s_top / (n - kScrollRows);
+    fill(dc, x, y, x + 6, y + h, grey(150));
+    for (int k = 0; k < 2; k++) {
+        const COLORREF c = grey((k ? s_top < n - kScrollRows : s_top > 0) ? 231 : 62);
+        const int ty = k ? kScrollY1 - 2 : kScrollY0 + 2, d = k ? -7 : 7;
+        POINT tri[] = { { x + 3, ty }, { x - 4, ty + d }, { x + 10, ty + d } };
+        HBRUSH b = CreateSolidBrush(c); HPEN p = CreatePen(PS_SOLID, 1, c);
+        HGDIOBJ ob = SelectObject(dc, b), op = SelectObject(dc, p);
+        Polygon(dc, tri, 3);
+        SelectObject(dc, ob); SelectObject(dc, op); DeleteObject(b); DeleteObject(p);
+    }
+}
+
 /* The page: one of the game's settings popups. */
 void paint(HDC dc)
 {
@@ -2193,9 +2254,11 @@ void paint(HDC dc)
     fill(dc, kPx0, kRule1, kPx1, kRule1 + 1, grey(76));
     fill(dc, kPx0, kRule2, kPx1, kRule2 + 1, grey(76));
     int drop_row = -1;
+    if (s_scroll_n) scroll_bar(dc);
     for (size_t i = 0; i < r.size(); i++) {
         const int id = r[i], y = sl[i].y;
         const bool sel = (int)i == s_sel;
+        if (y < 0) continue;   /* scrolled away */
         if (id == kRowHead) { section_bar(dc, sl[i].x0, sl[i].x1, y, sel); continue; }
         if (id < 0) {
             button(dc, sl[i].x0, y, id == kRowRestart ? L"Restart" : id == kRowDefaults ? L"Defaults" : id == kRowSetup211 ? L"Set up 2.11" : id == kRowMods ? L"Mods" : id == kRowRepairGarage ? L"Repair garage" : L"Close", sel);
@@ -2229,7 +2292,7 @@ void paint(HDC dc)
             /* Typed text: the value in the field, red with a caret while typing. */
             const bool typing = s_text == id;
             const bool later_t = !over && it.get(s_edit) != it.get(s_boot);
-            if (i + 1 < r.size() && r[i + 1] >= 0) {
+            if (i + 1 < r.size() && r[i + 1] >= 0 && sl[i + 1].y >= 0) {
                 const int rule_y = (y + kFieldH + sl[i + 1].y) / 2;
                 for (int x = kPx0 + 26; x < kPx1 - 26; x += 7)
                     fill(dc, x, rule_y, x + 2, rule_y + 1, grey(96));
@@ -2253,7 +2316,7 @@ void paint(HDC dc)
         }
         const bool later = !it.apply && !over && it.get(s_edit) != it.get(s_boot);
         /* A dotted rule centred between every row and the next. */
-        if (i + 1 < r.size() && r[i + 1] >= 0) {
+        if (i + 1 < r.size() && r[i + 1] >= 0 && sl[i + 1].y >= 0) {
             const int rule_y = (y + kFieldH + sl[i + 1].y) / 2;
             for (int x = kPx0 + 26; x < kPx1 - 26; x += 7)
                 fill(dc, x, rule_y, x + 2, rule_y + 1, grey(96));
@@ -2394,8 +2457,15 @@ void click(int mx, int my)
         s_drop = false;
         return;
     }
+    if (s_scroll_n && mx >= kScrollX - 10 && mx < kScrollX + 16 && my >= kScrollY0 && my < kScrollY1) {
+        if (my < kScrollY0 + 14) scroll_to(s_top - 1);
+        else if (my >= kScrollY1 - 14) scroll_to(s_top + 1);
+        else scroll_to((my - kScrollY0 - 14) * s_scroll_n / (kScrollY1 - kScrollY0 - 28) - kScrollRows / 2);
+        return;
+    }
     for (size_t i = 0; i < r.size(); i++) {
         const int id = r[i], y = sl[i].y;
+        if (y < 0) continue;   /* scrolled away */
         if (id == kRowHead) {
             if (my >= y && my < y + kBarH && mx >= sl[i].x0 && mx < sl[i].x1) {
                 s_sel = 0;
@@ -3279,6 +3349,28 @@ void move_sel(int d)
     if (s_sel > fb) s_sel = fb;
 }
 
+/* The mouse wheel, in Windows' units (120 a notch, positive = up): through the open list, or a page
+ * that scrolls. False when nothing moved. */
+bool wheel_scroll(int delta)
+{
+    static int rest;
+    rest += delta;
+    const int notches = rest / 120;
+    if (!notches || s_capture >= 0 || s_text >= 0 || s_wcap >= 0) return false;
+    rest -= notches * 120;
+    const std::vector<int> r = rows();
+    layout(r);
+    if (s_drop) {
+        const int n = s_sel >= 0 && s_sel < (int)r.size() && r[s_sel] >= 0 ? (int)items()[r[s_sel]].choices.size() : 0;
+        const int to = s_drop_sel - notches, was = s_drop_sel;
+        if (n) s_drop_sel = to < 0 ? 0 : to >= n ? n - 1 : to;
+        return s_drop_sel != was;
+    }
+    const int was = s_top;
+    scroll_to(s_top - 2 * notches);
+    return s_top != was;
+}
+
 /* L1/R1: the previous or next page. */
 void switch_section(int dir)
 {
@@ -3415,6 +3507,9 @@ LRESULT CALLBACK wndproc(HWND h, UINT m, WPARAM w, LPARAM l)
         default: return 0;
         }
         redraw();
+        return 0;
+    case WM_MOUSEWHEEL:
+        if (s_open && wheel_scroll((short)HIWORD(w))) redraw();
         return 0;
     case WM_LBUTTONDOWN:
         click(GET_X_LPARAM(l), GET_Y_LPARAM(l));
@@ -3562,6 +3657,8 @@ DWORD WINAPI ui_thread(LPVOID)
         const bool modal = s_quit || (s_open && s_overlay);
         if (modal && !modal_was)
             for (int vk : keys) key_was[vk] = (GetAsyncKeyState(vk) & 0x8000) != 0;
+        const int wheel = rsx_d3d12_take_overlay_wheel();
+        if (wheel && modal_was && s_open && s_overlay && !s_quit && game_fg && wheel_scroll(wheel)) redraw();
         modal_was = modal;
         /* Waiting for a binding's key: every key, its first new press. */
         if ((s_capture >= 0 || s_text >= 0) && s_open && s_overlay && game_fg) {
