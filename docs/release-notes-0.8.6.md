@@ -39,3 +39,29 @@ Your settings, saves and prepared shaders stay as they are: this update does not
 | Memory | `PS3_VM_LAZY=0`, `RSX_VPVB_MB=64`, `PS3_FS_VOLMAP_INSTALL=2` |
 | Low memory | `PS3_MEM_WATCH=0` |
 | Processor work | `SPU_IRQ_LJ=0`, `GT5P_W4_CULL_P3=0` |
+
+## Download
+
+`project-tourline-5-v0.8.6-windows-x64.zip`: 178,014,905 bytes, no game data.
+SHA-256 `3d857aa293cf3bb82355f7a95ad70b58f4ddc89d450bdc28a73132087ba37fdb`
+
+## Checks
+
+- Built from the tag `v0.8.6` (`24e5dcf7`) with fresh profiles for both engines.
+- Release gate: passed. Replay pictures identical over 60 and 600 frames.
+- Races, three runs each, alternating with 0.8.5 on an i5-12400F and RTX 4060, capped at 60, ray tracing off (average):
+
+| Scene | 0.8.6 | 0.8.5 |
+| --- | ---: | ---: |
+| 01.04 crowded Monza | 59.8 FPS | 59.0 FPS |
+| 01.04 solo time trial | 59.9 FPS | 59.9 FPS |
+| 02.11 crowded Monza | 58.1 FPS | 58.6 FPS |
+
+- With the cap and without ray tracing there is little left to gain on this PC; these differences are within the spread from run to run. The ray tracing gains above were measured without the cap, on and off in turn within one race.
+- Memory in a crowded 02.11 race, four runs each: 3,871 to 3,367 MB asked for, 2,036 to 1,801 MB in use, from taking memory when it is first used. The smaller buffer adds about 170 MB asked for.
+- The reflections on near cars were seen right on 01.04. In the 02.11 test race no car came that close.
+- Windows Defender on our PC: no threats found.
+- VirusTotal:
+  - The ZIP, `gt5.exe` and `gt5_211.exe`: 1 engine each, of 64 to 68 (`Webroot=W32.Malware.gen`, the same label as in 0.8.5).
+  - `tourline5.exe` and all DLLs in the ZIP: no detections.
+  - We believe these are false positives.
