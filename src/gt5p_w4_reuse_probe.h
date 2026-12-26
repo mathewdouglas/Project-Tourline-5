@@ -286,29 +286,19 @@ static int rp_publish_none(spu_context* ctx, uint32_t w)
     uint8_t* ls = ctx->ls;
     const uint32_t jd = w4_rd32(ls, w + 0x1D0u), slot = w4_rd32(ls, jd + 0x20u), size = w4_rd32(ls, jd + 0x24u), sem = w4_rd32(ls, jd + 0x28u);
     if (jd < 0x10000u || jd >= 0x3FF00u || w4_rd32(ls, jd + 0x18u) || w4_rd32(ls, w + 0x420u) || !slot || !size || size > 0x1000u || (size & 3u)) return 0;
-    w4_wr32(ls, w + 0x114u, 0u); w4_wr32(ls, w + 0x118u, 0u);
-    w4_op_27(ctx, w);                          /* takes the output buffer, as every job does, for no triangles */
-    for (uint32_t i = 0; i < 16u; i++) w4_wr32(ls, w + 0x440u + i * 4u, 0u);
-    w4_wr32(ls, w + 0x430u, 0u);
-    const uint32_t c0 = w4_rd32(ls, w + 0xC0u), tag = ls[(w + (c0 & ~3u) + 0xC4u) & 0x3FFFFu];
-    uint32_t at = (w4_rd32(ls, w + 0xD0u) + 127u) & ~127u;
-    if (sem) {                                 /* the vertex ring stays where it is; the graphics side still waits for its release */
-        const uint32_t m = 1u << (w4_rd32(ls, w + 0x98u) & 31u);
+    const uint32_t at = w4_rd32(ls, w + 0x90u) + 0x400u;     /* inside the job's input, which nobody reads any more */
+    if ((at & 15u) || (slot & 15u) || at < 0x11C00u || at + size + 16u > w) return 0;
+    const uint32_t tag = ls[(w + (w4_rd32(ls, w + 0xC0u) & 0x3Cu) + 0xC4u) & 0x3FFFFu] & 31u;
+    memset(ls + at, 0, size + 16u);
+    if (sem) {                                 /* no vertex ring was used, so nothing to release behind the draw; then a barrier */
         u128 v = {0};
-        v._u32[0] = m;  spu_wrch(ctx, MFC_WrTagMask, v);
-        v._u32[0] = 0u; spu_wrch(ctx, MFC_WrTagUpdate, v);
-        while (spu_rdch(ctx, MFC_RdTagStat)._u32[0] != m) {}
-        w4_wr32(ls, at, 0x00041D6Cu);       w4_wr32(ls, at + 4u, w4_rd32(ls, w + 0x8Cu) & 0xFF0u);
-        w4_wr32(ls, at + 8u, 0x00041D74u);  w4_wr32(ls, at + 12u, w4_rd32(ls, w + 0x88u));
-        w4_mfc_put(ctx, at, sem, 16u, tag);
-        at += 128u;
+        w4_mfc_put(ctx, at + size, sem, 16u, tag);
+        v._u32[0] = tag;   spu_wrch(ctx, MFC_TagID, v);
+        v._u32[0] = 0xC0u; spu_wrch(ctx, MFC_Cmd, v);
     }
-    at += (slot - at) & 127u;
-    if (at + size > SPU_LS_SIZE) return 0;
-    memset(ls + at, 0, size);
     w4_mfc_put(ctx, at, slot, size, tag);
-    w4_wr32(ls, w + 0xD0u, (at + size + 127u) & ~127u);
-    w4_wr32(ls, w + 0xE0u, (at + size + 127u) & ~127u);
+    /* Op 0x1F: the job manager may have the input buffer back. Without it the lanes stop. */
+    w4_call_lifted(ctx, w, w4_rd32(ls, w + 0xF0u), W4_SPU_FN(000074A0));
     const long n = _InterlockedIncrement(&s_rp_empty);
     if (n == 1 || n % 1000000 == 0) { fprintf(stderr, "[w4-skip] %ld jobs published as empty\n", n); fflush(stderr); }
     return 1;
