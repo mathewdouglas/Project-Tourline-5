@@ -1691,15 +1691,18 @@ int gt5p_native_w4_vm(spu_context* ctx) {
     RpJob rpj;
     if (rp) { memset(&rpj, 0, sizeof rpj); QueryThreadCycleTime(GetCurrentThread(), &rpj.cpu0); }
 #endif
-    const int keep = __builtin_expect(ck_mode(), 0);
+    const int keep_m = ck_mode(), keep = keep_m && (keep_m != CK_AB || g_ps3_ab != 0);
     CkRun kr;
     uint64_t keep_t0 = 0;
-    if (keep) { keep_t0 = __rdtsc(); memset(&kr, 0, sizeof kr); ck_enter(ls, w4_ctx, &kr); }
+    if (keep) { keep_t0 = __rdtsc(); memset(&kr, 0, sizeof kr); ck_enter(ls, w4_ctx, &kr, keep_m); }
     const int keep_again = keep && kr.state == CKR_CHECK;
     for (int step = 0; step < n_ops; step++) {
         uint8_t op = ls[pc];
-        if (keep && kr.state) {
-            if (!kr.lists && (op == 0x2C || op == 0x25 || op == 0x27)) ck_list(ls, w4_ctx, &kr);
+        if (__builtin_expect(keep && kr.state, 0)) {
+            if (kr.state == CKR_DRAW) {
+                if (step && ck_draw(ctx, w4_ctx, &kr)) { CK_ADD(CKS_CYC_DRAWN, __rdtsc() - keep_t0); ctx->gpr[0] = saved_r0; return 1; }
+                if (step) kr.state = CKR_NONE;
+            } else if (!kr.lists && (op == 0x2C || op == 0x25 || op == 0x27)) ck_list(ls, w4_ctx, &kr);
             else if (op == 0x2A) { kr.packs++; kr.slot = (w4_rd32(ls, pc) >> 20) & 7u; }
             else if (op == 0x00) ck_done(ls, w4_ctx, &kr);
         }
