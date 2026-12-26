@@ -418,6 +418,9 @@ if(GT5P_ENABLE_SPU)
         INCLUDE_DIRECTORIES "${PS3RECOMP_DIR}/runtime/spu" COMPILE_OPTIONS "-msse4.1")
     set_source_files_properties(src/gt5p_native_scene.c PROPERTIES
         INCLUDE_DIRECTORIES "${PS3RECOMP_DIR}/runtime/spu")
+    # The job manager's own work (scripts/test/native_wws.py)
+    set_source_files_properties(src/gt5p_native_wws.c PROPERTIES
+        INCLUDE_DIRECTORIES "${PS3RECOMP_DIR}/runtime/spu" COMPILE_OPTIONS "-msse4.1" COMPILE_DEFINITIONS "SPU_LS_NO_PROBES")
     # SSE4.1 for the lifted SPU code only. Its helpers (spu_shufb above all)
     # have a vector form behind __SSE4_1__ and fall back to a byte loop without
     # it; that loop was a sixth of the sound job thread. Any CPU with a D3D12
@@ -477,6 +480,7 @@ add_executable(gt5p
     ${GT5P_NATIVE_W4_SOURCES}
     src/gt5p_native_eiger.c
     src/gt5p_native_scene.c
+    src/gt5p_native_wws.c
     src/gt5p_settings.cpp
     src/gt5p_patches.cpp
     src/gt5p_ai_driver.cpp
