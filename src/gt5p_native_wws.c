@@ -12,7 +12,7 @@
  * lanes of the manager's scalar variables, and where it keeps return addresses and saved registers meanwhile.
  * scripts/test/native_wws.py runs both on recorded and on altered states and compares.
  *
- * GT5P_NATIVE_WWSJOB=1: on; 0: the lifted code; 3: follows GT5P_AB. GT5P_NATIVE_WWSJOB_MASK=<hex>: only these
+ * GT5P_NATIVE_WWSJOB=1 (default): on; 0: the lifted code; 3: follows GT5P_AB. GT5P_NATIVE_WWSJOB_MASK=<hex>: only these
  * pieces (WWS_* below). GT5P_WWS_REC=<file>: records states for the test.
  */
 #include "spu_context.h"
@@ -648,7 +648,7 @@ static int mode_init(void)
     const char* m = getenv("GT5P_NATIVE_WWSJOB_MASK"); if (m && *m) s_mask = (int)strtoul(m, 0, 16);
     const char* r = getenv("GT5P_WWS_REC"); if (r && *r) s_rec = fopen(r, "wb");
     const char* e = getenv("GT5P_NATIVE_WWSJOB");
-    s_mode = e && *e ? atoi(e) : 0;
+    s_mode = e && *e ? atoi(e) : 1;
     if (s_mode && (s_mask & WWS_IRQ)) g_spu_native_irq = native_irq;
     return s_mode;
 }

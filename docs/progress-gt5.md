@@ -12,7 +12,7 @@
 - **Next here:** the probe that is already in the tree (`-DGT5P_W4_REUSE_PROBE=ON`, `GT5P_W4_REUSE=1`), in a crowded race on both versions: how much of the car work has inputs seen before. It decides.
 - **Not speed:** steering wheels and hands in standard cars' cockpits, a named save backup, save import from a ZIP.
 
-**2026-12-26, `feature/0.8.7-jobmgr`: the job manager written natively (`GT5P_NATIVE_WWSJOB=1`; off for now): +4.5% FPS in a crowded race on 01.04.** Next: 02.11.
+**2026-12-26, `feature/0.8.7-jobmgr`: the job manager written natively (`GT5P_NATIVE_WWSJOB=1`, default; `0`: the lifted code): +4.5% FPS in a crowded race on 01.04, +5.8% on 02.11.** Measured on 0.8.6; to be repeated on top of the performance branch.
 
 - **What is native** (`src/gt5p_native_wws.c`, hooks at LS addresses in `config/targets.json`): the load program (`0x1B08`), saves (`0x2AB0`), job done (`0x3350`), interrupts (`0x0A2C`), body returned (`0x3298`), the claim (`0x3020`), the launch (`0x31B0`) and the main loop around them (`0x2C10`). `GT5P_NATIVE_WWSJOB_MASK=<hex>` picks pieces, `=3` follows `GT5P_AB`. The function a job calls when it starts (`0x1780`) stays lifted. With a job manager trace on, the lifted code does all of it.
 - **In the game,** 01.04, crowded Monza, 1080p, no frame limit, on and off in turn within one race, about 600 pairs each:
@@ -22,9 +22,10 @@
   | 1 | +3.90% +- 1.03 | -6.44% +- 0.57 |
   | 2 | +4.87% +- 0.82 | -7.98% +- 0.54 |
   | 3 | +4.64% +- 0.73 | -7.08% +- 0.52 |
+  | 02.11, 1 | +5.76% +- 0.78 | -7.72% +- 0.62 |
 
   The delay test had predicted 4 to 5%.
-- **Offline (`scripts/test/native_wws.py`), 0 different:** made-up states for every piece, 2,399 states recorded in a race (`GT5P_WWS_REC=<file>`) as they were and with bits flipped, and whole queues with random transfer and interrupt timing, where the jobs read, compute and write, and the order of jobs, their inputs and the final memory must agree. Left out are flipped states that cannot occur (more than 32 parts, half a counter).
+- **Offline (`scripts/test/native_wws.py`), 0 different:** made-up states for every piece, 2,399 states recorded in a race on 01.04 and 3,200 on 02.11, there with claims and launches (`GT5P_WWS_REC=<file>`) as they were and with bits flipped, and whole queues with random transfer and interrupt timing, where the jobs read, compute and write, and the order of jobs, their inputs and the final memory must agree. Left out are flipped states that cannot occur (more than 32 parts, half a counter).
 - **A race in the original:** it keeps return addresses at fixed places (`0x1580`, `0x1590`), and a job leaves interrupts on. An interrupt in the middle of the manager's own loading or claiming then sends it to the wrong place. `SPU_SN_DEFER=4` makes that rare. The native main loop takes interrupts only between its steps, so it cannot happen there.
 
 **2026-12-26, `feature/0.8.7-jobmgr`: what the job manager costs, measured before replacing it (`PERF-01` of the codebase review).** 01.04, crowded Monza, 1080p, no frame limit, build of 0.8.6 with an older profile.
