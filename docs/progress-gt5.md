@@ -1,5 +1,22 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-26, `feature/0.8.7-jobmgr`: what the job manager costs, measured before replacing it (`PERF-01` of the codebase review).** 01.04, crowded Monza, 1080p, no frame limit, build of 0.8.6 with an older profile.
+
+- **The manager is the same in both versions:** 12,032 bytes at `0x0182C400` (01.04) and `0x016A9000` (02.11), no byte different.
+- **Cost,** two races of 25 s with the outside profiler and call stacks: 22.3 and 23.1 million cycles a picture of about 240, 9%. Two thirds in its main loop, one third in interrupts. Support code it calls is a little under half.
+
+  | Piece | Mcycles a picture |
+  | --- | ---: |
+  | load program (find room, reuse, start transfers; `0x1B08`) | 6.8 |
+  | asking whether transfers are done (`0x22B0`, `0x22C0`); here they always are | 4.0 |
+  | buffer lookup and the 256-bit marks (`0x2DE0`, `0x28C0`) | 1.9 |
+  | interrupt entry, exit and handler (`0x0A2C`, `0x22F0`) | 1.7 |
+  | claiming the next job (`0x23A8`) | 1.2 |
+  | job done, body returned, launch, saves, trace stubs, rest | 7 |
+
+- **The review's estimate was too high:** it expected 25 to 40 million cycles and 10 to 16% FPS. The manager has 23 in all.
+- **What it does to the frame rate:** 5 and 10 microseconds of delay added to each of its about 530 jobs a picture, on and off in turn within one race, three races, about 900 pairs each: cycles +5.0% and +9.6%, picture time +3.1% and +6.3%. So 1% of cycles here is about 0.65% of picture time, in a straight line as far as measured. Taking out most of the manager should give 4 to 5% FPS on 12 threads. (The delay was a test build, not kept.)
+
 **2026-12-26, v0.8.6 published. Built from `24e5dcf7`; release gate passed; scan accepted.** 178,014,905 bytes, SHA-256 `3d857aa293cf3bb82355f7a95ad70b58f4ddc89d450bdc28a73132087ba37fdb`.
 
 - **Gate against 0.8.5** (3 runs a side, capped at 60): `monza_104` 59.79 and 59.00 FPS, `solo_tt_104` 59.95 and 59.95, `monza_211` 58.06 and 58.65. All within the spread; one 0.8.5 run at 57.2 makes the first difference.
