@@ -235,6 +235,7 @@ The source decides, not this table. Port defaults are the `defaults[]` table in
 | `GT5P_AUTO_DETAIL` | On with a settings file: lowers detail step by step when a race misses its frame rate, and starts the next race at that step (`GT5P_AUTO_DETAIL_START`). Tests: set `0` |
 | `PS3_HOST_AVOID_PPU` | 0: SPU lanes, walker and replay may use the guest PPU threads' two cores |
 | `GT5P_NATIVE_W4_VM`, `GT5P_W4_VM_FMA`, `SPU_IB_DIRECT`, `SPU_WRCH_INLINE` | On |
+| `GT5P_NATIVE_WWSJOB` | 1: the SPU job manager in native code. `scripts/test/native_wws.py` must pass after any change to it or to its lift |
 | `HLE_FAST_DISPATCH`, `PS3_LWM_FAST`, `PS3_SYNC_FAST`, `SPURS_LANE_FAST`, `SPU_DMA_HOT_FAST`, `RSX_TEX_DECODE_SIMD`, `RSX_HASH_FAST`, `RSX_LAZY_TABLES`, `AUDIO_HRTIMER` and the rest of `perf/lighter-faster` | On. All of them: progress, 2026-12-26 |
 | `GT5P_FEW_CPUS` | On: guest thread priorities are not mapped with few CPUs |
 | `RSX_SHADER_COMPILER` | DXC (`fxc` to go back) |

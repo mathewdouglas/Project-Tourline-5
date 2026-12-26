@@ -95261,7 +95261,7 @@ index 9cc3670..e9726ff 100644
          if (s_export_reg[i].nid == nid) {
              s_export_reg[i].guest_addr = guest_addr;
 diff --git a/runtime/spu/spu_channels.c b/runtime/spu/spu_channels.c
-index 0b235d0..8527266 100644
+index 0b235d0..b270ff7 100644
 --- a/runtime/spu/spu_channels.c
 +++ b/runtime/spu/spu_channels.c
 @@ -1,70 +1,169 @@
@@ -95498,7 +95498,7 @@ index 0b235d0..8527266 100644
  /* Called after an SPU atomic commits a 128-byte line, with the lock-line lock
   * released. cellSpurs sets it so a PPU blocked in cellSpursEventFlagWait wakes
   * when a task sets the flag, instead of on its next 2 ms poll. */
-@@ -105,2667 +204,4049 @@ void spu_ls_watch_slow(uint32_t lsa, int is_write, const uint8_t* p, uint32_t pc
+@@ -105,2667 +204,4051 @@ void spu_ls_watch_slow(uint32_t lsa, int is_write, const uint8_t* p, uint32_t pc
      }
  }
  
@@ -98382,6 +98382,8 @@ index 0b235d0..8527266 100644
 +    g_spu_ophist = v > 0 && s_oph ? v : 0;
 +    return g_spu_ophist;
 +}
++/* Tag groups with nothing pending: what MFC_WrTagUpdate looks at. For native replacements of a polling loop. */
++uint32_t spu_mfc_tags_done(spu_context* ctx) { return mfc_for(ctx)->tag_completed; }
 +static __attribute__((noinline)) void spu_wrch_impl(spu_context* ctx, uint32_t channel, u128 value);
 +void spu_wrch(spu_context* ctx, uint32_t channel, u128 value)
 +{
@@ -106574,10 +106576,10 @@ index 90f3221..edfb363 100644
                        spu->image_id, value, spu->mfc_tag_mask, mfc->tag_completed,
                        spu->mfc_tag_status,
 diff --git a/runtime/spu/spu_drain.c b/runtime/spu/spu_drain.c
-index 931d3b3..56e2cba 100644
+index 931d3b3..f63bd6f 100644
 --- a/runtime/spu/spu_drain.c
 +++ b/runtime/spu/spu_drain.c
-@@ -1,471 +1,759 @@
+@@ -1,471 +1,762 @@
 -/* SPU_DRAIN trampoline model -- runtime state + stub hooks (faithful-adopt).
 - *
 - * Milestone 1 lands the execution-model plumbing; the per-transfer hooks
@@ -107485,6 +107487,7 @@ index 931d3b3..56e2cba 100644
 +static inline void spu_irq_lj_plain(jmp_buf env) { (void)env; }
 +#endif
 +
++int (*g_spu_native_irq)(spu_context*) = 0;
 +void (*spu_take_interrupt(spu_context* ctx,
 +                          void (*tf)(spu_context*)))(spu_context*)
 +{
@@ -107510,6 +107513,8 @@ index 931d3b3..56e2cba 100644
 +                    ctx->event_status, ctx->event_mask, w);
 +        return tf;
 +    }
++    /* A native handler (GT5's job manager): it is over before the interrupted code goes on, so nothing is saved. */
++    if (g_spu_native_irq && spu_irq_is_wws_handler(ctx, target) && g_spu_native_irq(ctx)) { g_spu_irq_takes++; return tf; }
 +    ctx->srr0 = ctx->pc;             /* resume point for iret */
 +    ctx->int_enable = 0;
 +    SPU_IRQSTAT(SPU_IST_TAKE);

@@ -12,7 +12,7 @@ compare against what the lifted code then does, change nothing).
 
 A fourth element makes a jump hook: [image, block, int fn(ctx, fused), target]. When the
 function returns nonzero it has done the block's work up to the target block itself, and
-the lifted code goes on there; zero runs the lifted block as it is. `fused` says whether
+the lifted code goes on there ("RET": returns through r0, "RET4": through r4); zero runs the lifted block as it is. `fused` says whether
 this copy of the image computes fma/fms/fnms fused (an FMA copy) or through doubles.
 
 A list as the fourth element makes a multi-target hook: [image, block, int fn(ctx, fused),
@@ -73,7 +73,7 @@ def main():
         by_image.setdefault(image, []).append((int(block, 16), fn))
         if len(hook) > 3:   # a jump hook: fn(ctx, fused) returns nonzero to go on at that block (or "RET")
             t = hook[3]
-            jumps[(image, int(block, 16), fn)] = ("RET" if t == "RET" else
+            jumps[(image, int(block, 16), fn)] = (t if isinstance(t, str) and t.startswith("RET") else
                                                   [int(x, 16) for x in t] if isinstance(t, list) else int(t, 16))
     round_calls = {}
     for image, block, count in target.TARGET.get("spu_audio_round_zero_calls", []):
@@ -125,8 +125,9 @@ def main():
                                         f"gt5p_{image}_spu_func_{t:08X}(ctx); }}" for k, t in enumerate(to))
                         out.append(f"        {{ const int _r = {fn}(ctx, GT5P_HOOK_FUSED); {arms} "
                                    f"if (_r < 0) {{ g_spu_trampoline_fn = spu_indirect_branch; return; }} }} {MARK}")
-                    elif to == "RET":
-                        out.append(f"        {{ const int _r = {fn}(ctx, GT5P_HOOK_FUSED); if (_r > 0) {{ SPU_RET(ctx); }} "
+                    elif isinstance(to, str):
+                        ret = "SPU_RET(ctx);" if to == "RET" else f"SPU_RET_REG(ctx, {int(to[3:])});"
+                        out.append(f"        {{ const int _r = {fn}(ctx, GT5P_HOOK_FUSED); if (_r > 0) {{ {ret} }} "
                                    f"if (_r < 0) {{ g_spu_trampoline_fn = spu_indirect_branch; return; }} }} {MARK}")
                     else:
                         tgt = f"gt5p_{image}_spu_func_{to:08X}"

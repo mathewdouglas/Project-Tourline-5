@@ -1,5 +1,50 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-26, review of gt5-recomp v1.3.0 (MIT; tag `v1.3.0`, one commit after v1.2.2). Release notes and the changed source read; nothing built or run.**
+
+- **Its speed gain is a repair of "Fast drawing"** (cars kept between pictures; first in the list of the v1.2.2 review below, not built here). The memory for finished parts was a ring of 6 x 16 MB, given away 16 MB at a time. With 16 cars it was full within a minute; from then on up to nine tenths of all car jobs ran again in every picture. Theirs: 9% less time a picture in the first half minute, slowest spot 77 to 82 FPS, 02.11, High Speed Ring, 16 cars. We never had the feature, so nothing of ours is broken in that way, and the 9% is not ours to expect.
+- **What it teaches for our own version** (`native_carstore.h`, `native_carkeep.h`, `native_carpose.h`):
+  - Give memory back part by part, by when a part was last drawn; grow in steps, up to 256 MB (96 MB on a PC with little memory).
+  - Use and giving away must meet in one atomic word, else a part is drawn from memory that is being written anew.
+  - **Car batches without a camera** (the simple shapes for the shadow maps) can be kept whole: no view, no culling, no facing rule. New in 1.3, and the simplest part of all to begin with.
+  - Limits that were too low: up to 227 matrices in 89 pieces for a near car's largest part (they had 64 and 40), 8 poses a part (4), 65,536 batches (16,384).
+  - Their spin locks give the core away after 255 turns: on a PC with few cores the thread that holds the lock may be asleep.
+- **Next here:** the probe that is already in the tree (`-DGT5P_W4_REUSE_PROBE=ON`, `GT5P_W4_REUSE=1`), in a crowded race on both versions: how much of the car work has inputs seen before. It decides.
+- **Not speed:** steering wheels and hands in standard cars' cockpits, a named save backup, save import from a ZIP.
+
+**2026-12-26, `feature/0.8.7-jobmgr`: the job manager written natively (`GT5P_NATIVE_WWSJOB=1`, default; `0`: the lifted code): +4.5% FPS in a crowded race on 01.04, +5.8% on 02.11.** Measured on 0.8.6; to be repeated on top of the performance branch.
+
+- **What is native** (`src/gt5p_native_wws.c`, hooks at LS addresses in `config/targets.json`): the load program (`0x1B08`), saves (`0x2AB0`), job done (`0x3350`), interrupts (`0x0A2C`), body returned (`0x3298`), the claim (`0x3020`), the launch (`0x31B0`) and the main loop around them (`0x2C10`). `GT5P_NATIVE_WWSJOB_MASK=<hex>` picks pieces, `=3` follows `GT5P_AB`. The function a job calls when it starts (`0x1780`) stays lifted. With a job manager trace on, the lifted code does all of it.
+- **In the game,** 01.04, crowded Monza, 1080p, no frame limit, on and off in turn within one race, about 600 pairs each:
+
+  | Race | FPS | CPU cycles a picture |
+  | --- | ---: | ---: |
+  | 1 | +3.90% +- 1.03 | -6.44% +- 0.57 |
+  | 2 | +4.87% +- 0.82 | -7.98% +- 0.54 |
+  | 3 | +4.64% +- 0.73 | -7.08% +- 0.52 |
+  | 02.11, 1 | +5.76% +- 0.78 | -7.72% +- 0.62 |
+
+  The delay test had predicted 4 to 5%.
+- **Offline (`scripts/test/native_wws.py`), 0 different:** made-up states for every piece, 2,399 states recorded in a race on 01.04 and 3,200 on 02.11, there with claims and launches (`GT5P_WWS_REC=<file>`) as they were and with bits flipped, and whole queues with random transfer and interrupt timing, where the jobs read, compute and write, and the order of jobs, their inputs and the final memory must agree. Left out are flipped states that cannot occur (more than 32 parts, half a counter).
+- **A race in the original:** it keeps return addresses at fixed places (`0x1580`, `0x1590`), and a job leaves interrupts on. An interrupt in the middle of the manager's own loading or claiming then sends it to the wrong place. `SPU_SN_DEFER=4` makes that rare. The native main loop takes interrupts only between its steps, so it cannot happen there.
+
+**2026-12-26, `feature/0.8.7-jobmgr`: what the job manager costs, measured before replacing it (`PERF-01` of the codebase review).** 01.04, crowded Monza, 1080p, no frame limit, build of 0.8.6 with an older profile.
+
+- **The manager is the same in both versions:** 12,032 bytes at `0x0182C400` (01.04) and `0x016A9000` (02.11), no byte different.
+- **Cost,** two races of 25 s with the outside profiler and call stacks: 22.3 and 23.1 million cycles a picture of about 240, 9%. Two thirds in its main loop, one third in interrupts. Support code it calls is a little under half.
+
+  | Piece | Mcycles a picture |
+  | --- | ---: |
+  | load program (find room, reuse, start transfers; `0x1B08`) | 6.8 |
+  | asking whether transfers are done (`0x22B0`, `0x22C0`); here they always are | 4.0 |
+  | buffer lookup and the 256-bit marks (`0x2DE0`, `0x28C0`) | 1.9 |
+  | interrupt entry, exit and handler (`0x0A2C`, `0x22F0`) | 1.7 |
+  | claiming the next job (`0x23A8`) | 1.2 |
+  | job done, body returned, launch, saves, trace stubs, rest | 7 |
+
+- **The review's estimate was too high:** it expected 25 to 40 million cycles and 10 to 16% FPS. The manager has 23 in all.
+- **What it does to the frame rate:** 5 and 10 microseconds of delay added to each of its about 530 jobs a picture, on and off in turn within one race, three races, about 900 pairs each: cycles +5.0% and +9.6%, picture time +3.1% and +6.3%. So 1% of cycles here is about 0.65% of picture time, in a straight line as far as measured. Taking out most of the manager should give 4 to 5% FPS on 12 threads. (The delay was a test build, not kept.)
+
 **2026-12-26, `feature/0.8.7-rt`, for 0.8.7: the performance branch (`origin/perf/lighter-faster`, `ecc59c1`) is in. 4% more frames than 0.8.6 at a crowded Monza on 01.04, and steadier; everything in it was kept.**
 
 - **How it was joined:** 0.8.6 first, then the branch; the runtime from its real files, not from the two patches.
