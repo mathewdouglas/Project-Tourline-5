@@ -498,12 +498,14 @@ int main(int argc, char** argv)
         uint32_t h[8]; long states = 0;
         while (fread(h, sizeof h, 1, f) == 1 && h[0] == 0x53575731u) {
             u128 g[8]; static uint8_t low[0x4000]; if (fread(g, 16, 8, f) != 8 || fread(low, 1, 0x4000, f) != 0x4000) break;
+            if (h[1] > WWS_LAUNCH) continue;                 /* the main loop: needs the memory around it, see queues() */
             if (only && (uint32_t)atoi(only) != h[1]) continue;
             for (uint32_t i = 0x4000; i < 0x40000; i += 4) wr32(s_ls + i, (uint32_t)mix(i));
             for (int i = 0; i < 128; i++) for (int j = 0; j < 4; j++) s_gpr[i]._u32[j] = (uint32_t)mix(i * 4 + j);
             memcpy(s_gpr, g, sizeof g); s_gpr[1] = splat(0x3D000);
             for (int v = 0; v < 40; v++) {
-                memcpy(s_ls, low, 0x4000); s_r = mix((uint64_t)states * 64 + (uint64_t)v + ((uint64_t)part << 40)); s_stall = h[3]; s_event = h[4]; s_ready = v < 2 || rnd(2);
+                memcpy(s_ls, low, 0x4000); if (h[1] == WWS_LAUNCH) wr32(s_ls + ((rd32(low + 0x1320) + 16) & 0x3FFFC), 0x100);
+                s_r = mix((uint64_t)states * 64 + (uint64_t)v + ((uint64_t)part << 40)); s_stall = h[3]; s_event = h[4]; s_ready = v < 2 || rnd(2);
                 s_hd = h[1] == WWS_CLAIM ? rd32(low + 0x13F0) : 0; s_q = rnd(3); s_list = 0x01E00000u + rnd(16) * 8;      /* the list itself is not in the recording */
                 for (int a = v < 8 ? 0 : 1 + (int)rnd(4); a; a--) { static const uint16_t w[5][2] = { { 0xC00, 0x40 }, { 0xDF0, 0x3C0 }, { 0x11B0, 0x60 }, { 0x1230, 0x60 }, { 0x1440, 0x60 } }; const uint32_t q = rnd(5); s_ls[w[q][0] + rnd(w[q][1])] ^= (uint8_t)(1u << rnd(8)); }
                 int odd = 0;                             /* more than 32 parts, or half a counter: tables run into each other */
