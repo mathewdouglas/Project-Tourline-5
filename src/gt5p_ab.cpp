@@ -12,10 +12,12 @@
  *   [ab] live: on against off: fps +1.32% +- 0.71, cycles -1.95% +- 0.52, 412 pairs, 3 left out for a stutter (off 1, on 2)
  * The limits are for 95%. Below about 60 pairs do not trust them. Run without vsync or a frame limit. A setting that
  * is slower than 3 pictures, such as GT5P_RT_SAVE, needs the first form.
+ * GT5P_AB_ARMS=<n>: n settings in one race, each against "off", pair by pair in turn (g_ps3_ab_arm = 1..n while the
+ * state is 1); RSX_STAGE_DELAY=ab: uses it. One more line per setting, "[ab] arm <k>: ..".
  *
  * Settings that follow g_ps3_ab: GT5P_RT_SAVE=3,
  * SPU_COH_ACK_STRIPES=3, GT5P_SPU_PM_CHAIN=3, GT5P_SPU_MERGE=3, GT5P_MIRROR_DETAIL=40,3, SPU_LABEL_WAIT=3, SPU_SMC_RUNS=3,
- * SPU_IRQ_LJ=3, GT5P_W4_CULL_P3=3.
+ * SPU_IRQ_LJ=3, GT5P_W4_CULL_P3=3, RSX_PREP_ZPASS=3.
  *
  * GT5P_SPU_MERGE=1 (default) the merged blocks of scripts/spu_w6_merge.py's TARGETS_SWITCHED;  0: one by one, as before
  */
@@ -28,6 +30,7 @@
 #include "gt5p_ab_live.h"
 
 extern "C" volatile int g_ps3_ab;                   /* spu_coherency.c; -1: no test */
+extern "C" volatile int g_ps3_ab_arm;               /* rsx_commands.c */
 extern "C" int gt5p_patches_in_race(void);          /* gt5p_patches.cpp */
 
 static const int s_merge = [] { const char* e = getenv("GT5P_SPU_MERGE"); return e && *e ? atoi(e) : 1; }();
@@ -43,15 +46,23 @@ static void live_frame(int len, int skip)
     QueryPerformanceCounter(&q); QueryPerformanceFrequency(&f);
     const double t = (double)q.QuadPart * 1000.0 / (double)f.QuadPart;
     if (!a.len) a.init(len, skip, (unsigned)q.QuadPart);
+    static const int arms = [] { const char* e = getenv("GT5P_AB_ARMS"); const int n = e ? atoi(e) : 0; return n > 8 ? 8 : n; }();
+    static ab_sum at[8], ac[8];
     const bool race = gt5p_patches_in_race() != 0;
     if (!race && !in) return;
     if (race && !in) { a.restart(); said = t; }
-    if (race) { QueryProcessCycleTime(GetCurrentProcess(), &cy); set_state(a.picture(t, (double)cy * 1e-6)); }
+    if (race) { QueryProcessCycleTime(GetCurrentProcess(), &cy); 
+        const int n = a.time.n, k = g_ps3_ab_arm - 1, s = a.picture(t, (double)cy * 1e-6);
+        if (arms > 0) { if (a.time.n > n && k < arms) { at[k].add(a.lt); ac[k].add(a.lc); } g_ps3_ab_arm = a.pairs % arms + 1; }
+        set_state(s); }
     else { g_ps3_ab = -1; followers(1); }
     if (a.time.n && (t - said > 5000 || !race)) {
         said = t;
         fprintf(stderr, "[ab] live: on against off: fps %+.2f%% +- %.2f, cycles %+.2f%% +- %.2f, %d pairs, %d left out for a stutter (off %d, on %d)\n",
                 a.fps(), 100 * a.time.range(), a.cycles(), 100 * a.cyc.range(), a.time.n, a.hitch[0] + a.hitch[1], a.hitch[0], a.hitch[1]);
+        for (int k = 0; k < arms; k++)
+            fprintf(stderr, "[ab] arm %d: picture time %+.2f%% +- %.2f, cycles %+.2f%% +- %.2f, %d pairs\n", k + 1,
+                    ab_live::pct(at[k].m), 100 * at[k].range(), ab_live::pct(ac[k].m), 100 * ac[k].range(), at[k].n);
     }
     in = race;
 }

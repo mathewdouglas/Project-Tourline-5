@@ -9,14 +9,25 @@ versions follow [SemVer](https://semver.org/).
 - **Ray tracing: less noise and more depth (`01.04` and `2.11`):** soft shading and bounced light are cleaner on roads and curved surfaces, and reach 24 m outdoors instead of 5 to 9 m. Rollback: `RSX_RT_DENOISE=0`, `RSX_RT_REACH=0`.
 - **Ray tracing: clearer reflections in motion with DLSS and FSR (`01.04` and `2.11`).** Rollback: `RSX_RT_REFL_MOVE=0`.
 - **Ray tracing: a still picture gets cleaner by the moment (`01.04` and `2.11`):** while nothing moves, frames add up. Rollback: `RSX_RT_STILL=0`.
-- **Ray tracing costs less (`01.04` and `2.11`):** the main ray pass takes about 20 to 28% less graphics card time (RTX 4060, 1080p, DLSS Quality). Rollback: `RSX_RT_TLAS_TRACE=0`. Surfaces that stay in the picture take fewer rays. Rollback: `RSX_RT_SETTLED=0`.
 - **Ray tracing: real headlights at night (`01.04` and `2.11`):** the cars' lamps come from the game's own data, not from a guess; cars and walls throw shadows in their light, and reflections show it. Rollback: `RSX_RT_HEADLIGHTS=0`.
 - **Ray tracing: trees in reflections up to 600 m away (`01.04` and `2.11`):** flat dark patches between reflected leaves show the trees now. Rollback: `RSX_RT_REFL_FAR=200`, `RSX_RT_PLAIN_HITS=0`.
 - **Ray tracing: smoother shadows racing over cars (`01.04` and `2.11`):** the shadows of trees and bridges no longer break into dots on the paint near you. Rollback: `RSX_RT_SUN_CAR=0`.
 - **Ray tracing: car windows in reflections (`01.04` and `2.11`).** Rollback: `RSX_RT_GLASS=0`.
-- **Ray tracing: no more speckles on cars close to the camera at 1440p and 4K (`01.04` and `2.11`).** Shading of everything near the camera is cleaner too. Rollback: `RSX_RT_NEAR_NORMALS=0`.
 - **A paused picture stands still with DLSS and FSR (`01.04` and `2.11`):** the game shifts still pictures by half a pixel on every second frame to smooth edges, and with an upscaler that showed as a slight shake. Rollback: `RSX_STILL_STEADY=0`.
+
+## [0.8.6] - 2026-12-26
+
+- **Ray tracing on Full is much faster (`01.04` and `2.11`).** A surface that has been in the picture for a few frames takes fewer rays, because the frames before already hold its light: half of them from the fourth frame on, a third from the eighth, and one ray to the sun away from a shadow's edge. Measured on an RTX 4060 with 4K output, DLSS Quality and everything on Full, crowded Monza: ray tracing 33.1 to 20.8 ms a picture, about 29% more FPS. No more noise in the recorded light. The gain is smaller where ray tracing is a smaller part of the frame. Rollback: `RSX_RT_SETTLED=0`.
+- **Ray tracing is faster again (`01.04` and `2.11`):** rays find their way through the scene quicker, about 28% less time for the tracing. On an RTX 4060 with 4K output, DLSS Quality and ray tracing on Full that is about 12% more FPS. Rollback: `RSX_RT_TLAS_TRACE=0`.
+- **No more speckles on cars close to the camera (`01.04` and `2.11`):** at 4K with ray tracing, reflections on the side of a near car broke up into dots. Rollback: `RSX_RT_NEAR_NORMALS=0`.
+- **The mouse in the menus, continued (`01.04` and `2.11`):**
+  - **The game no longer gets stuck after going back from a car.** With the arrow over an empty part of the page nothing was selected any more, which cannot happen with a controller. Going back then closed the whole dealer instead of the page, and My Home took no input. The last item stays selected now, and clicks between two pages no longer land on the page that is closing. Rollback: `GT5P_MOUSE_KEEP_FOCUS=0`.
+  - **Lists scroll under the mouse.** In the dealerships, the used car list, a maker's row of cars and the game's Options, what you point at is selected and the list stays where it is; the wheel moves the list. In Options, a click on a section opens it, and the wheel goes on to the next section at the end of a row. Rollback: `GT5P_MOUSE_LIST_VIEW=0`.
+  - A right click goes back wherever the arrow is, and the page behind a message no longer reacts to the mouse.
+- **The game takes less memory (`01.04` and `2.11`):** in a race it asks Windows for about 650 MB less and holds 100 to 250 MB less. Memory is taken when the game first uses it instead of all at the start, one buffer for the graphics card is as large as it needs to be, also on the card, and nothing read from the disc is kept once the game is installed. Rollback: `PS3_VM_LAZY=0`, `RSX_VPVB_MB=64`, `PS3_FS_VOLMAP_INSTALL=2`.
+- **Softer landing when the PC runs out of memory (`01.04` and `2.11`):** when Windows has little left to hand out, the game stops preparing graphics work ahead of time, gives back what it can spare and tells you to close other programs. Rollback: `PS3_MEM_WATCH=0`.
 - **A little less processor work in races (`01.04` and `2.11`):** the PS3 extra processors' work resumes faster after an interruption, about 2% less processor time per frame. Rollback: `SPU_IRQ_LJ=0`.
+- **Cheaper sound (`01.04` and `2.11`):** the check for the PS3's very large numbers in the sound programs costs less, most of all on `2.11`. The sound is the same bit for bit.
 - **Faster car geometry when the picture has the game's own size (`01.04` and `2.11`):** at 1080p without DLSS or FSR, sorting out the cars' hidden triangles still ran the slow way. About 4% less processor time per frame on `01.04` and 2% on `2.11` in a full race; the picture is the same. Rollback: `GT5P_W4_CULL_P3=0`.
 
 ## [0.8.5] - 2026-12-26

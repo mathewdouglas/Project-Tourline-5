@@ -23,13 +23,15 @@ struct ab_live {
     double t0, c0, tp, worst, dt[2], dc[2];     /* dt, dc, hit: by state */
     bool hit[2];
     ab_sum time, cyc;                   /* log(on / off) of a picture's time and cycles */
+    double lt, lc;                      /* the newest pair's two values */
+    int  pairs;                         /* pairs begun */
     int  hitch[2];                      /* pairs left out for a stutter, by the state it was in */
 
     void init(int n, int drop, unsigned seed) {
         *this = ab_live(); len = n < drop + 2 ? drop + 2 : n; skip = drop;   /* drop >= 1 */ rnd = seed | 1; restart();
     }
     void restart() { i = half = 0; flip(); }                    /* the totals stay: several races add up */
-    void flip() { rnd ^= rnd << 13; rnd ^= rnd >> 17; rnd ^= rnd << 5; first = rnd >> 16 & 1; }
+    void flip() { rnd ^= rnd << 13; rnd ^= rnd >> 17; rnd ^= rnd << 5; first = rnd >> 16 & 1; pairs++; }
     int  state() const { return first ^ half; }
 
     /* A picture was shown at t (ms), with c cycles used so far. Returns the state from here on. */
@@ -44,7 +46,7 @@ struct ab_live {
         if (!half) { half = 1; return state(); }
         half = 0;
         if (hit[0] || hit[1]) { hitch[0] += hit[0]; hitch[1] += hit[1]; }
-        else if (dt[0] > 0 && dt[1] > 0) { time.add(log(dt[1] / dt[0])); if (dc[0] > 0 && dc[1] > 0) cyc.add(log(dc[1] / dc[0])); }
+        else if (dt[0] > 0 && dt[1] > 0) { time.add(lt = log(dt[1] / dt[0])); lc = 0; if (dc[0] > 0 && dc[1] > 0) cyc.add(lc = log(dc[1] / dc[0])); }
         flip(); return state();
     }
     static double pct(double l) { return 100 * (exp(l) - 1); }

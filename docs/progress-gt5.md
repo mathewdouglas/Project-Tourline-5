@@ -63,6 +63,114 @@ Main ray pass, 1080p, DLSS Quality, `RSX_RT=5`, uncapped, switched every eight f
 - **How the time was measured:** `RSX_RT_AB=<letters>` (new, tests only: `d`, `r`, `t`, `m`) turns a feature off and on every eight frames of one race and times both. Uncapped (`GT5_PATCH_UNLOCK_FPS=1`, `RSX_PRESENT_SYNC=0`), 1080p, DLSS Quality, about 2,100 frames a side; runs `ab_d`, `ab_r`, `ab_t`. A capped session showed 3.3 ms for the trace pass where the uncapped ones show 1.7 to 2.3: the card clocks down when it may wait, so capped times are no measure.
 - **Tests:** `rt_shaders.py` (30 variants compile), new `rt_hittex.py` (texture levels against a decoder of its own).
 
+**2026-12-26, `feature/0.8.6`: no more speckles on the side of a car close to the camera at 4K with ray tracing (`RSX_RT_NEAR_NORMALS=1`; 0: as before).** Found and fixed by the ray tracing thread (`feature/0.8.7-rt`, `6dade17`); the same code here. The flaw is in 0.8.5 too.
+
+- **Cause:** the surface's direction comes from the depth of the pixels around it. A few metres from the camera a pixel of a 4K picture is about a millimetre wide, and so small a piece counted as no surface and "faced up". Its reflection rays towards the road were thrown away, here and there. The points are now worked out from the eye, which also keeps rounding out of it far from the middle of the track.
+- **Picture:** 01.04, crowded Monza, 4K, DLSS Quality, ray tracing on Full, the same car at the same place on the race clock: speckled before, one unbroken reflection now. 02.11 raced at the same setting, picture looked at, no renderer errors.
+- **Cost,** on and off in turn within one race: trace 6.10 to 6.27 ms, FPS -1.6% +- 1.1 (285 pairs): the rays that were thrown away are traced now.
+- **Checks:** `rt_shaders` (27 shaders).
+
+**2026-12-26, `feature/0.8.6`: the codebase review checked against the code, and what was taken from it.** The review is [codebase-review-2026-12.md](codebase-review-2026-12.md); its section 0 has the verdict on each item. It was written without running the game. Of the items checked, about half did not hold.
+
+- **Sound arithmetic (`AUDIO-01`), both versions.** The sound programs looked at every operand of every multiply and add for the PS3's extended numbers. An operand of that kind always shows in the host's result, so one look at the result is enough, and the rare part is out of line. Time per operation in a loop (`scripts/test/audio_fast_check.py`, FMA build): 1.22 to 0.74 ns, and 4.78 to 0.81 ns for the one 02.11 program with the extended range. Same bits for 4 million random and 55,000 edge cases in four rounding and flush modes. `-DGT5P_AUDIO_FAST_CHECK=0`: as before; a compile switch, as nothing but speed differs. The gain in a race was not measured. The first version passed its values by address and made the common case slower (1.10 to 1.92 ns): the test caught it.
+- **Ray tracing: the top-level structure is built for fast tracing (`RSX_RT_TLAS_TRACE=1`; 0: as before; `RT-06`, point 1).** Found worthwhile and written by the ray tracing thread; the same code here. On and off in turn within one race, RTX 4060, crowded Monza, ray tracing on Full:
+
+  | | Trace, before | now | FPS |
+  | --- | ---: | ---: | ---: |
+  | 01.04, 4K, DLSS Quality, trace quality 1, 2,400 pictures a side | 8.80 ms | 6.21 ms | +12.5% +- 1.2 |
+  | 02.11, 720p, DLSS Quality, trace quality 2, 2,750 a side | 2.30 ms | 1.66 ms | +0.5% +- 1.3, held up by the processor |
+
+- **Vertex upload buffer 16 MB, was 64 (`PERF-09`).** Three upload copies and their twins on the graphics card. 475 player reports: 5 MB at most. In a 02.11 race the game asks Windows for about 170 MB less (four runs against two). The log says so once if 7/8 of it is ever used. `RSX_VPVB_MB=64`: as before. The other buffers stay: indices reach 70%, raw vertices 50%, draws 82% in those reports.
+- **Reads from the disc are copied for the first installation only (`LOAD-01`).** To recognise a file that is being installed, every read from the disc was kept, up to 64 MB for each thread that reads. Now only while a file under `/dev_hdd0/game/` is open for writing. `PS3_FS_VOLMAP_INSTALL=2`: every read, as before.
+- **Smaller:** the `PUTLLC` counter is per thread (one word was written by all lanes); `sys_cond.c` and `sys_event.c` read their switches once; reflection cubes never ask for more levels than their size has (never seen to happen); a plain CMake build is 01.04; `release.py` compares the list of system functions with the runtime before it builds.
+- **Built and taken out: `SPU_COH_ACK_LR`,** an event acknowledge without a lock when it is not about a lost reservation: FPS +0.3% +- 0.9, cycles +0.1% +- 0.8 (674 pairs, 01.04 crowded Monza).
+- **`scripts/test/volmap_fs.py` works again:** its harness lacked two functions of the runtime.
+- **Checks:** `audio_extended`, `audio_fast_check`, `volmap_fs`, `spu_coh_fast`, `spu_coh_stripe`, `vm_lazy`, `release_steps`; races on both versions, pictures looked at, no renderer errors.
+- **Not tested:** a first installation from the disc in the game (offline test only).
+- **Open, not new:** at 4K with ray tracing on Full, the side of a car very close to the camera is speckled where traced reflections and the game's own colour meet (01.04, Monza start straight). The same in builds of this morning, before any of these changes. For the ray tracing thread.
+
+**2026-12-26, `feature/0.8.6`: guest memory is taken from the PC when the game first touches it (`PS3_VM_LAZY`), and a watch on what Windows can still hand out (`PS3_MEM_WATCH`).** Both ideas are gt5-recomp's (MIT); the code is ours.
+
+- **Before:** main memory, the stacks and video memory (256 MB each) and every area the game reserves were committed at once, and main memory was zeroed, which put all of it in use. The game touches 27 MB of main memory.
+- **Now:** such pages are only marked (`g_vm_lazy_bitmap`, `runtime/memory/vm_pages.h`). The first touch, from any thread, lands in `fault_commit` (`src/main.cpp`) and commits the pages of the same megabyte that are the game's and not there yet, about 200 touches up to the first race. SPU transfers do it without the fault. Windows itself does not fault but fails on such a page, so file and socket reads get theirs first (`vm_pages_ready`). `PS3_VM_LAZY=0`: as before. It needs `PS3_VM_PAGES=1`.
+- **Measured** 30 s into a crowded Monza, 1080p, MB:
+
+  | | Asked for, before | now | In use, before | now | Guest memory, before | now |
+  | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+  | 01.04, two runs each | 4,266 / 4,313 | 3,837 / 3,774 | 2,252 / 2,314 | 2,107 / 2,029 | 929 | 387 |
+  | 02.11, four each | 3,871 | 3,367 | 2,036 | 1,801 | 931 | 401 |
+
+  The 02.11 runs already have the smaller vertex buffer of the entry above, on both sides.
+- **Speed:** 01.04 93.0 / 86.6 FPS before, 93.9 / 94.4 now. 02.11, four alternating pairs on an idle PC after a warm-up race: 82.2 FPS before (sd 0.6), 81.5 now (sd 1.2). The six pairs before those were 76.0 against 70.9 with single runs from 60 to 80; the slow ones were first runs of a build or ran while other work went on, so they say little.
+
+- **The watch** (`libs/video/rsx_mem_watch.h`): ten times a second. Below 768 MB left no pipelines are made ahead, below 384 MB those made ahead and not drawn are given back, a reserve of 192 MB (asked for, never touched) is released and the player is told. A refused request for guest memory is asked again for about three seconds. A level ends with half as much again to spare. `PS3_MEM_WATCH=0`: off. `PS3_MEM_WATCH_TEST=300` for a whole 01.04 run: the race ran at 91 FPS (90 to 94 in the others), 3,366 MB asked for, 1,906 in use.
+- **Not seen for real:** a PC that runs out was only pretended in the game. Offline (`scripts/test/vm_lazy.py`) a process with a memory limit gives the reserve back, goes on, and then says no.
+- **New in every log:** `[pc-memory]` 25 s after the start and 30 s into the first race. `scripts/diag/memmap.py` lists a running game's memory by area and allocation.
+- **Next, larger:** about 600 MB in use are private blocks of 32 to 160 MB, resident as a whole, each with an untouched twin of the same size. By their sizes they are the renderer's upload buffers and their copies on the graphics card (HYPOTHESIS, not traced). Their use in a race is far below their size: raw vertices peak at 12 MB, 2,877 of 12,288 draws.
+
+**2026-12-26, `feature/0.8.6`: splitting the command walker would gain little. What holds a picture up is the game's own chain, then the replay. Measured by slowing one stage at a time.**
+
+- **Why it looked worth it:** at a crowded Monza (01.04, 1080p, 12 threads, 12.6 ms a picture) `critpath.py` finds the walker busy for 9.5 ms: 6.8 ms of processor time and 2.6 ms of waiting. That says where time is spent, not what the picture waits for.
+- **Test:** `RSX_STAGE_DELAY=ab:walk=2000+prep=2000+replay=2000+ppu=2000` with `GT5P_AB=8f GT5P_AB_ARMS=4` adds 2 ms of work to one stage at a time, inside one race, in turn. A stage that sets the pace makes the picture longer by what was added. The log's `[stage-delay] burnt` line shows that the time was really spent.
+
+  | 2 ms added to | Picture time, 155 pairs |
+  | --- | ---: |
+  | the walker | -0.2% +- 1.5 |
+  | the draw-prep worker | +3.5% +- 1.3 |
+  | the replay | +4.8% +- 1.9 |
+  | the game's frame thread | +7.7% +- 1.6 |
+
+  With 1 ms each: +0.4 +- 1.8, +0.1 +- 1.9, +4.5 +- 2.0, +3.8 +- 1.8.
+- **So:** nothing sets the pace alone (2 ms are 16% of a picture, the most seen is 8%), and the walker has room. The split is dropped. Next: less work for the game's thread and the SPU lanes.
+- **Tried and removed:** pixel counts and reports in the order of the draw-prep worker's work instead of waiting for it (`RSX_PREP_ZPASS`): FPS +0.1% +- 0.7. The wait moved to the next 2D copy.
+- **New for tests:** `GT5P_AB_ARMS=<n>` compares n settings in one race, with a line `[ab] arm k` for each.
+
+**2026-12-26, open: the GPU was lost once at a race start again, now on 01.04, without ray tracing and with no overlapping frames.** `DXGI_ERROR_DEVICE_HUNG` at frame 6156 of a test build of 0.8.6 at 1080p, Unlock FPS. One run; the same exe raced before and after it. `[fif]` says 0 of 798 replays overlapped, so frames in flight is not needed for it (see 2026-12-24). A pipeline had just taken 79 ms to build. In the frames before, some draws with a few dozen vertices as a rule counted 63,000 to 65,500, which is an index list the game had not finished; the port copies all vertices such a list can name, so it does not explain the fault by itself. `RSX_DRED=1` was not set.
+
+**2026-12-26, review of gt5-recomp v1.0.3 to v1.2.2 and test build 68 (MIT; tag `v1.2.2`). Release notes and parts of the source read; nothing built or run. Many of their gains were measured on recorded jobs, not in a race.**
+
+- **To test here, in this order:**
+  1. **Cars kept between pictures** (`native_carkeep.h`, `rsx_kept.h`; on by default as "Fast drawing"). A car batch makes the same vertices in every picture, because they are in the car's own space. The second job with the same input leaves its vertices and all its triangles in the port's own memory; later pictures only write the draw, and the graphics card drops the hidden triangles. By their count 800 to 1,450 batches a race picture, 25 to 45 ms of processor time over all workers. Ours: car geometry (W4) had 25.6 ms of lane time a picture on 2026-12-24. **First count here how many batches come again with the same input.** Two of their bugs to avoid: two threads writing one car's memory (v1.2.2), black standard cars.
+  2. **Scenery kept the same way** (`native_skept.h`, `rsx_scene.h`): parts of the track whose commands do not change are recorded once and repeated by one short command. Saves scene job (W6) and walker work: about a fifth of their drawing thread. Much larger than 1.
+  3. **Reservation marks on the drawing command pools** (`gt5_poolmarks.cpp`): a line that an SPU reserved once stays marked, and every later store of a PPU thread to it takes the slow way. They clear the marks when a picture's pool starts anew: 25 to 0.5 us for each 7 KB state copy. Our bitmap (`g_spu_coh_bitmap`) is never cleared either. Small change; not measured here.
+  4. **Track files unpacked at once** (`gt5_unpack.cpp`, `gt5_inflate.h`): 1,128 pieces a track, 4.9 to 0.22 s on one slow core. Ours still run the game's SPU unpacker.
+  5. **Grass and tree jobs in native code** (`native_grass.c`, `native_trees.c`): 1.1-1.9 to 0.1-0.2 ms a job. Not bit-exact (about one tuft in 3,000 differs), so our rule for native code would need the user's word.
+- **Memory, theirs:** (1) NVIDIA's driver maps its shader cache file whole, up to 2 GB that count as the game's; they take it out of the working set after the start (`VirtualUnlock`). Windows can take those pages back by itself, so this is mostly a nicer number. (2) The PS3's own memory is asked for piece by piece, when the game first touches it (`vm_lazy`): 1.1 to 0.4-0.6 GB. (3) A watch on what Windows can still hand out: below 768 MB nothing is made ahead any more, below 384 MB the renderer's tables stop growing and a reserve of 192 MB is let go, so that the graphics driver does not fail. The third is worth taking: our runs crash when commit runs out. Ours in a crowded race (01.04, 1080p, one look): 2.0 GB working set, 3.7 GB private; what holds it was not looked at.
+- **Players' wishes they have and we do not:** a steady cockpit view (`gt5_steadyview.h`, a high-pass filter on pitch, lean and height), headlights by day, cabins of similar premium cars for standard cars, laps in a race, XeSS, cars from GT PSP.
+- **Not needed here:** more places for track textures at Madrid (their own change of v1.0.3 filled the 1,024), repeated sampler tables on 2.11 (our banks are fixed), 1152 to full width (`RSX_SCENE_COPY`), `PS3_VM_PAGES` (taken over in 0.8.3), graphics programs made in two steps (we have the interpreter for missing pipelines).
+- **To check:** the black border for TVs. By their notes GT5 draws inside it and 1440p is 1296 rows enlarged by a ninth. Whether our picture is enlarged too was not looked at.
+
+**2026-12-26, `feature/0.8.6`: ray tracing on Full: fewer rays for surfaces already known (`RSX_RT_SETTLED`), 33.1 to 20.8 ms.** Player report (RTX 4070 SUPER, 4K, DLSS Quality, trace quality 2, 02.11): the frame rate drops with RT Full. Their log: limited by the graphics card, ray tracing 7 to 10 ms a picture and once 16, nearly all of it the trace itself.
+
+- **Where the time is** (RTX 4060, 01.04 crowded Monza, 2160 output, `RSX_AA=dlss_q`, trace at 2560x1440): the game's own draws 2.8 ms by `RSX_GPU_DRAWTIME`, also with shadow maps, reflection cube and smoke at 4x (under 1 ms together); the trace 33 to 35 ms. Of that the ray that finds the surface and the full-size reflections are 4.6 ms (`RSX_RT_DEBUG=3`), a second sun ray about 3 ms, the 6/3/2 bounce rays most of the rest.
+- **`RSX_RT_SETTLED=1`** (0: as before): the trace looks up how many pictures a surface has been seen for and what its sun share was, in the four old texels it is blended from. From `RSX_RT_SETTLED_HALF` (4) pictures on it takes half its bounce rays, from `RSX_RT_SETTLED_AFTER` (8) on `RSX_RT_SETTLED_GI` (34) percent. One sun ray where it was all sun or all shade and the first ray agrees (`RSX_RT_SETTLED_SUN`).
+
+  | Same race, `GT5P_AB=8f` | Trace |
+  | --- | ---: |
+  | off | 33.1 ms |
+  | a third from picture 12 on, nothing before | 23.3 ms |
+  | also half from picture 4 on | 21.4 ms |
+  | half from 4, a third from 8 (kept) | 20.8 ms |
+
+  FPS with the three on in turn: +29.3% +- 2.3 (239 pairs).
+- **Going lower gives nothing:** one bounce ray where two are taken saves 0.3 ms.
+- **Noise** (car standing, only the traced light shown, change from one picture to the next): bounce light 0.71 off, 0.56 to 0.68 on; sun 1.66 off, 1.44 on.
+- **For tests:** `RSX_RT_TURNS=ab,0,1,<A=1&B=0|C=2>` with `GT5P_AB=8f` takes the next group of numbers in each "on" stretch, and `[dxr-ab]` prints the GPU time of each group: several variants in one race. `[rt-turn]` names the picture, for `RSX_SEQ` recordings.
+- **Pictures while driving:** Monza by day with only the traced light shown, and Special Stage Route 5 by night in its tunnel, on and off in turn within one run: no difference in kind seen.
+- **What a player can do:** trace quality one step lower (1 instead of 2) takes the trace from 22.1 to 14.7 ms with `RSX_RT_SETTLED`, 20.8 ms at quality 2 (different runs of the same race). Shadow maps, reflection cube and smoke below 4x: under 1 ms.
+- **Not done:** the reporter's card and 02.11 were not measured; the change is the same shader there.
+
+**2026-12-26, `feature/0.8.6`: the mouse in the menus: the dead My Home, lists that scroll by themselves, Options.** Player report with a 0.8.5 log: back from a used car the game went to My Home and took no input; dealership and Options hard to use with the mouse.
+
+- **Cause of the dead menu:** over empty space the title found nothing under its arrow and took the item in focus away. With a controller there always is one. Back without an item in focus goes to the page's root: it closed the dealer instead of the car page, and My Home came up with no item in focus.
+- **`GT5P_MOUSE_KEEP_FOCUS=1`** (0: as before): the last item stays in focus; items on a page that is closing or behind a dialog do not count (the closing bit is in `mouse_view`); between two pages a left click is lost and a right click waits up to 1.2 s.
+- **A race that stayed:** the title works its pages on another thread than it draws them, and could look between "nothing under the arrow" and our repair. It showed twice: a car page without focus (put back now), and on the 01.04 dealership a right click 0.4 s after a move that went to the hidden My Home button, after which Back was dead. A right click now gives the arrow back to the focus first and presses 70 ms later; presses hold it while the mouse moves on.
+- **`GT5P_MOUSE_LIST_VIEW=1`** (0: as before): hover selects without scrolling, the wheel moves the list along its longer side and selects what is under the arrow once it rests. The title computes a list's place from its index and alignment each frame, so we write the alignment that keeps the place. Options' sections open with a click; the wheel goes on to the next section at the end of a row. Lists that wrap around keep the old logic, and a list whose computed place is more than 2 px off the seen one is left alone.
+- **Addresses:** `mouse_view` in `config/targets.json`, found and checked per version.
+- **Two more, found in the last checks:** a click on OK was lost when a second message had opened under an arrow that moved a pixel or two (four gift messages in a row on 02.11; the look under the arrow before a click now also happens then), and a fast turn of the wheel at the end of a row in Options did nothing (one section per turn now). Right clicks 60, 300 and 700 ms after a move on 02.11: 3 of 3.
+- **Checked live**, 02.11 and 01.04: used cars, a car page with the mouse moving during the fade, dealership grid, a maker's cars, dialogs, Options with sections, a slider and a list of choices; 1,448 fast moves over empty space (02.11); right clicks 60 to 700 ms after a move and during one (01.04, 8 of 8).
+- **The game's own:** on 01.04, Back on the maker grid and in the used car list only selects the My Home button, with a controller too. The arrows at the sides of a list do nothing when clicked.
+
 **2026-12-26, `feature/0.8.5-visuals`, for 0.8.6: `GT5P_W4_CULL_P3`, on: the cars' triangle cull runs natively at every picture size. 4% less CPU per frame on 01.04 and 2% on 02.11, at 1080p without an upscaler.**
 
 - **Found in a profile** (`pd1a`, 01.04, crowded Monza): the lifted cull loop (`0xAD30`, `0xAFC0` of `b0196FF40`) still cost about 12 of 269 million cycles a frame, although a native cull exists. `GT5P_W4_VM_STATS=1`: 362,664 of 381,026 batches declined, all for sample pattern 3. Pattern 3 was taken only while small triangles are kept (`GT5P_KEEP_SMALL_TRIS`), so only when the picture is finer than the game's own. With DLSS, FSR or a finer picture it was native already: **the gain is for pictures at the game's own size.**

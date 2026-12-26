@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.20)
 project(gt5p_recompiled
-    VERSION 0.8.5
+    VERSION 0.8.6
     DESCRIPTION "Gran Turismo 5 Prologue - Static Recompilation for PC"
     LANGUAGES C CXX
 )
@@ -41,7 +41,7 @@ add_subdirectory(${PS3RECOMP_DIR} ps3recomp EXCLUDE_FROM_ALL)
 # =============================================================================
 # Addresses and boot settings belong to one executable. They are read from
 # config/targets.json, the same file the scripts use (scripts/target.py).
-set(GT5P_TARGET "NPUA80075" CACHE STRING "Title id of the build in input/EMAIN.ELF")
+set(GT5P_TARGET "BCUS98114-v104" CACHE STRING "Title id of the build in input/EMAIN.ELF")
 file(READ "${CMAKE_SOURCE_DIR}/config/targets.json" GT5P_TARGETS_JSON)
 string(JSON GT5P_T ERROR_VARIABLE GT5P_T_ERR GET "${GT5P_TARGETS_JSON}" "${GT5P_TARGET}")
 if(GT5P_T_ERR)
@@ -165,6 +165,10 @@ endif()
 string(JSON GT5P_MOUSE_CLIP_DEF ERROR_VARIABLE GT5P_MOUSE_CLIP_ERR GET "${GT5P_T}" mouse_clip)
 if(GT5P_MOUSE_CLIP_ERR)
     set(GT5P_MOUSE_CLIP_DEF "")
+endif()
+string(JSON GT5P_MOUSE_VIEW_DEF ERROR_VARIABLE GT5P_MOUSE_VIEW_ERR GET "${GT5P_T}" mouse_view)
+if(GT5P_MOUSE_VIEW_ERR)
+    set(GT5P_MOUSE_VIEW_DEF "")
 endif()
 string(JSON GT5P_MOUSE_LB_HOOKS_DEF ERROR_VARIABLE GT5P_MOUSE_LB_HOOKS_ERR GET "${GT5P_T}" mouse_lb_hooks)
 if(GT5P_MOUSE_LB_HOOKS_ERR)
@@ -582,6 +586,7 @@ set(GT5P_MAIN_DEFS
     "GT5P_MOUSE_SCALE_DEF=\"${GT5P_MOUSE_SCALE_DEF}\""
     "GT5P_MOUSE_OPTIONS_DEF=\"${GT5P_MOUSE_OPTIONS_DEF}\""
     "GT5P_MOUSE_CLIP_DEF=\"${GT5P_MOUSE_CLIP_DEF}\""
+    "GT5P_MOUSE_VIEW_DEF=\"${GT5P_MOUSE_VIEW_DEF}\""
     "GT5P_ASPECT_ADDR=\"${GT5P_ASPECT_ADDR}\""
     "GT5P_UI_ASPECT_ADDR=\"${GT5P_UI_ASPECT_ADDR}\""
     "GT5P_CAM_ASPECT_ADDR=\"${GT5P_CAM_ASPECT_ADDR}\"")

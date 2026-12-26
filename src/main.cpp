@@ -480,6 +480,19 @@ static DWORD WINAPI main_stack_dump(LPVOID secs)
  * allocated is still worth knowing about; this makes it survivable, not
  * invisible. GT5P_NO_FAULT_COMMIT=1 lets the fault stand. */
 extern "C" int ps3_pager_fault(uint32_t addr, int write);   /* ppu_loader.cpp */
+extern "C" void (*g_rsx_mem_notice)(int level, unsigned mb_left);   /* rsx_mem_watch.h (PS3_MEM_WATCH) */
+extern "C" void gt5p_key_toast(const char* msg);
+/* Windows has almost no memory left: tell the player, at most every ten minutes. */
+static void mem_notice(int level, unsigned mb_left)
+{
+    static ULONGLONG at = 0;
+    const ULONGLONG t = GetTickCount64();
+    if (level < 2 || (at && t - at < 600000u)) return;
+    at = t;
+    char b[96];
+    snprintf(b, sizeof b, "Windows is almost out of memory (%u MB left): please close other programs", mb_left);
+    gt5p_key_toast(b);
+}
 static LONG CALLBACK fault_commit(EXCEPTION_POINTERS* ep)
 {
     const EXCEPTION_RECORD* er = ep->ExceptionRecord;
@@ -496,9 +509,18 @@ static LONG CALLBACK fault_commit(EXCEPTION_POINTERS* ep)
           if (VirtualAlloc(page, 0x10000, MEM_COMMIT, PAGE_READWRITE)) vm_page_note((uint32_t)((at - (uintptr_t)vm_base) >> 16));
           return EXCEPTION_CONTINUE_EXECUTION;
       } }
-    if (!VirtualAlloc(page, 0x10000, MEM_COMMIT, PAGE_READWRITE))
+    /* PS3_VM_LAZY (runtime/memory/vm_pages.h): memory the game was given and
+     * touches now for the first time. The rest is a page nobody handed out. */
+    const uint32_t pageno = (uint32_t)((at - (uintptr_t)vm_base) >> 16);
+    const int lazy = vm_page_lazy(pageno);
+    if (!vm_page_make(vm_base, pageno)) {
+        static LONG told = 0;
+        if (InterlockedIncrement(&told) <= 4)
+            fprintf(stderr, "[pc-memory] Windows has no memory left for the game (page 0x%04X0000, error %lu): close other programs, "
+                            "or let Windows choose the size of its page file\n", pageno, GetLastError());
         return EXCEPTION_CONTINUE_SEARCH;
-    vm_page_note((uint32_t)((at - (uintptr_t)vm_base) >> 16));   /* PS3_VM_PAGES, runtime/memory/vm_pages.h */
+    }
+    if (lazy) return EXCEPTION_CONTINUE_EXECUTION;
     static LONG n = 0, limit = -1;   /* GT5P_FAULT_LOG=<n>: log the first n (24) */
     if (limit < 0) { const char* e = getenv("GT5P_FAULT_LOG"); limit = e ? atol(e) : 24; }
     if (InterlockedIncrement(&n) <= limit)
@@ -1074,6 +1096,9 @@ static void apply_env_defaults()
         {"GT5P_PROJECT_VTABLE",  GT5P_PROJECT_VT,    race_scope},
         {"GT5P_LISTBOX_VTABLE",  GT5P_LISTBOX_VT,    true},
         {"GT5P_LISTBOX_RANGE",   GT5P_LISTBOX_RANGE, true},
+#ifndef GT5P_MOUSE_VIEW_DEF
+#define GT5P_MOUSE_VIEW_DEF ""
+#endif
 #ifndef GT5P_MOUSE_CLIP_DEF
 #define GT5P_MOUSE_CLIP_DEF ""
 #endif
@@ -1096,6 +1121,7 @@ static void apply_env_defaults()
         {"GT5P_MOUSE_OPTIONS",   GT5P_MOUSE_OPTIONS_DEF, true},
         {"GT5P_MOUSE_SCALE",     GT5P_MOUSE_SCALE_DEF, true},
         {"GT5P_MOUSE_CLIP",      GT5P_MOUSE_CLIP_DEF, true},
+        {"GT5P_MOUSE_VIEW",      GT5P_MOUSE_VIEW_DEF, true},
         {"PAD_AUTO_INSTALL",     GT5P_INSTALL_PROMPT_FILE, auto_install},
         {"SPURS_READY_GATE",     "1",                true},
         {"PS3_LWCOND_REAL",      "1",                gt5},
@@ -1293,8 +1319,11 @@ int main(int argc, char* argv[])
 
 #ifdef _WIN32
     ps3_install_guest_ptr_trap();
-    if (!getenv("GT5P_NO_FAULT_COMMIT"))
+    g_rsx_mem_notice = mem_notice;
+    if (!getenv("GT5P_NO_FAULT_COMMIT")) {
         AddVectoredExceptionHandler(1, fault_commit);
+        g_vm_lazy_on = 1;                                    /* PS3_VM_LAZY=0 turns it off again, vm_init */
+    }
     SetUnhandledExceptionFilter(report_crash);
     /* GT5P_CRASH_TEST=<ms>: after that delay a host thread raises a write
      * access violation at a host address outside guest memory (a real write
@@ -1329,9 +1358,9 @@ int main(int argc, char* argv[])
     vm_commit(0, 0x10000);                                   /* null-page guard  */
     vm_commit(GT5P_GCM_CTRL_BASE, GT5P_GCM_CTRL_SIZE);
     memset(vm_base + GT5P_GCM_CTRL_BASE, 0, GT5P_GCM_CTRL_SIZE);
-    vm_commit(GT5P_LOCAL_MEM_BASE, GT5P_LOCAL_MEM_SIZE);     /* RSX local memory */
-    printf("[GT5P] GCM control page + %u MB RSX local memory committed\n",
-           GT5P_LOCAL_MEM_SIZE / (1024 * 1024));
+    vm_commit_lazy(GT5P_LOCAL_MEM_BASE, GT5P_LOCAL_MEM_SIZE); /* RSX local memory */
+    printf("[GT5P] GCM control page + %u MB RSX local memory %s\n", GT5P_LOCAL_MEM_SIZE / (1024 * 1024),
+           g_vm_lazy_on ? "(taken from the PC as the game fills it, PS3_VM_LAZY)" : "committed");
 
     /* NPUA80075 is an HDD title (PARAM.SFO CATEGORY=HG), so the disc, hdd-game
      * and app_home roots all have to land on the extracted package. */

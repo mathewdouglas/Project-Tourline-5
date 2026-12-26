@@ -243,13 +243,14 @@ The source decides, not this table. Port defaults are the `defaults[]` table in
 | `RSX_RT` (ray tracing) | Off, opt-in. When on: `RSX_RT_HIT_TEX`, `RSX_RT_DENOISE`, `RSX_RT_REACH`, `RSX_RT_REFL_MOVE`, `RSX_RT_STILL`, `RSX_RT_TLAS_TRACE`, `RSX_RT_SETTLED`, `RSX_RT_HEADLIGHTS`, `RSX_RT_GLASS`, `RSX_RT_NEAR_NORMALS`, `RSX_RT_PLAIN_HITS`, `RSX_RT_SUN_CAR`, `RSX_RT_REFL_FAR`, `RSX_RT_FIX`, `RSX_RT_MESH`, `RSX_RT_CUTOUT`, `RSX_RT_ALPHA`, `RSX_RT_TREES`, `RSX_RT_SUN_FULL`, `RSX_RT_MEMORY`, `RSX_RT_AO_SKY`, `RSX_RT_SPLIT`, `RSX_RT_KEEP`, `RSX_RT_REFL_FULL`, `RSX_RT_WHEELS`, `RSX_RT_PROGRAM_LIGHT`, `RSX_RT_SUN_VOTE`, `RSX_RT_COCKPIT`, `RSX_RT_SUN_CRISP`, `RSX_RT_GLOW_KEEP`, `RSX_RT_NIGHT_TRACK` and `RSX_CAM_WORLD` are on, `RSX_RT_GI_SKY` and `RSX_RT_REACH_NIGHT` are off, and so are `RSX_RT_ROOM_WALLS` (1: in dealerships and the car list rays see the room too, not only the car) and `RSX_RT_ROOM_AO` (1: corner shading on a dealership's shiny floor) |
 | `GT5P_PPU_FAST` (CMake: PPU rewriter, run by the build itself) | On. A PGO profile fits only the setting it was made with |
 | `GT5P_FREE_LOOK` | 0, opt-in (F1 > CONTROLLERS): the right stick looks around in races. 1 all around, 2 left and right |
-| `GT5P_MOUSE_HW_CURSOR`, `GT5P_MOUSE_HOVER_SELECT`, `GT5P_MOUSE_SLIDERS` | 1: Windows draws the menus' arrow; the item under it is the chosen one; sliders and open lists of choices take the mouse. `GT5P_MOUSE_PAGE_SCROLL` 0: pages stay put, the wheel moves them |
+| `GT5P_MOUSE_HW_CURSOR`, `GT5P_MOUSE_HOVER_SELECT`, `GT5P_MOUSE_SLIDERS`, `GT5P_MOUSE_KEEP_FOCUS`, `GT5P_MOUSE_LIST_VIEW` | 1: Windows draws the menus' arrow; the item under it is the chosen one; sliders and open lists of choices take the mouse; the last item stays chosen over empty space; lists stay put and the wheel moves them. `GT5P_MOUSE_PAGE_SCROLL` 0: pages stay put, the wheel moves them |
 | `GT5P_PICTURE_KEY` | `F12` saves the picture as a PNG in `Pictures\Tourline 5` (`GT5P_PICTURE_DIR`); `off` removes it |
 | `GT5P_SPEED_PAD`, `GT5P_AI_DRIVER_PAD`, `GT5P_RT_PAD`, `GT5P_PICTURE_PAD` | Off, opt-in: controller buttons for the hotkeys, one or two together (`l3+r3`) |
 | `GT5P_AI_DRIVER` | 1: `F7` hands the car to the game's AI. 2 starts with it (tests), 0 removes it |
 | `PAD_DS_HAPTICS`, `PAD_DS_LIGHTS`, `GT5P_TELEMETRY` | Off, opt-in. `GT5P_CAR_DATA=0` stops reading the player's car, `PAD_DS_CAR=0` keeps the triggers on the game's vibration |
 | `GT5P_UNPARK` | 1: wakes sleeping CPU cores while the game is slow; 2 only logs |
 | `PS3_VM_PAGES` | 1: our own list of committed guest pages instead of `VirtualQuery`; 2 checks it |
+| `PS3_VM_LAZY`, `PS3_MEM_WATCH` | 1: guest memory is taken from the PC when the game first touches it; below 768 MB left in Windows nothing is made ahead, below 384 MB it is given back. `PS3_MEM_WATCH_TEST=<MB>` pretends |
 | `RSX_SMOKE_SCALE`, `RSX_REFLECTION_SCALE` | Automatic: smoke pictures about as high as the 3D picture; the reflection cube at 2x with a video memory budget of 5 GB or more, except with ray tracing on and in menus (`RSX_REFLECTION_MENUS=1`: there too). `1`: the game's sizes |
 | `RSX_DISPLAY_LOCK` | 1: the 59.94 Hz clock follows a monitor of about 60 Hz or a multiple (vsync on, no frame generation, no variable refresh); 2 also logs |
 | `RSX_SHADOW_SCALE` | Automatic: shadow maps at 2x with a video memory budget of 5 GB or more. `1`: the game's size |
@@ -284,7 +285,7 @@ Do not repeat these without a new reason. Details and numbers are in
 | Shaders | `RSX_ZETA_IMPORT`, `RSX_SHADER_TIER`, `RSX_SHADER_WORKERS_RACE=auto`, `RSX_PSO_SEED_EARLY` and `_GATE` in a race, `RSX_MV_KEEP_BLEND`, a larger `RSX_FPHASH_CACHE` table | No gain; keep-blend made slow builds worse |
 | Scheduling | `GT5P_W6_REENTER`, `GT5P_WALKER_PRIO`, thread priority changes for `9qstY`, completion wake (`GT5P_CWAKE`), the mirror every second frame, `GT5P_REFLECT_DETAIL` below 100, `RSX_PREP_SPIN`, `RSX_REPLAY_PARTS` | Race clock lost, or no gain shown |
 | Native SPU work | `GT5P_NATIVE_SKIN`, `GT5P_CAR_BATCH`, `GT5P_NATIVE_GEOMETRY`, `GT5P_W4_IX`, live native W6 | Exact offline, no gain in the game or not proven safe |
-| SPU code | `GT5P_SPU_REGPROMO`, `SPU_LS_DIRECT`, `SPU_MFC_FASTCOPY`, `GT5P_SPU_FMA`, `SPU_GATE`, `SPU_LABEL_WAIT` | Slower, no gain, or rounding differs |
+| SPU code | `GT5P_SPU_REGPROMO`, `SPU_LS_DIRECT`, `SPU_MFC_FASTCOPY`, `GT5P_SPU_FMA`, `SPU_GATE`, `SPU_LABEL_WAIT`, `SPU_COH_ACK_LR` | Slower, no gain, or rounding differs |
 | PPU | `GT5P_PPU_MEMMOVE`, `GT5P_NATIVE_FILL`, `GT5P_PGO_CG_SORT` | No FPS change, or slower |
 
 ## Where things are
@@ -315,6 +316,7 @@ workloads 4 to 6: car geometry, the stage feeding it, and scene processing.
 | Setup, 2.11, mods, RecompLauncher | [setup.md](docs/setup.md), [plan-disc-0400.md](docs/plan-disc-0400.md), [setup-v211.md](docs/setup-v211.md), [recomplauncher.md](docs/recomplauncher.md) |
 | Shaders | [dxc.md](docs/dxc.md), [plan-0.6.3-shaders.md](docs/plan-0.6.3-shaders.md), [shader-precompile.md](docs/shader-precompile.md) |
 | Upscaling and display | [plan-fsr3-xess.md](docs/plan-fsr3-xess.md), [plan-dlss.md](docs/plan-dlss.md), [plan-ultrawide.md](docs/plan-ultrawide.md), [plan-vrr.md](docs/plan-vrr.md) |
+| Codebase review, 2026-12 (read its section 0 first) | [codebase-review-2026-12.md](docs/codebase-review-2026-12.md) |
 | Photorealistic ray tracing | [plan-photoreal-rt.md](docs/plan-photoreal-rt.md) |
 | SPU and scene work | [spu-codegen.md](docs/spu-codegen.md), [dma-fastpaths.md](docs/dma-fastpaths.md), [v035-scene-producer-contract.md](docs/v035-scene-producer-contract.md), [w4-whole-job-contract.md](docs/w4-whole-job-contract.md) |
 | Scheduling | [diagnosis-m128.md](docs/diagnosis-m128.md), [w6-scheduling-reentry.md](docs/w6-scheduling-reentry.md), [cwake-prototype.md](docs/cwake-prototype.md) |

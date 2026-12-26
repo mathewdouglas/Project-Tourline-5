@@ -49,6 +49,16 @@
  *                              in lists that do not scroll when it does.
  *   GT5P_MOUSE_SLIDERS=1       sliders: hold on the bar, or turn the wheel.
  *   GT5P_MOUSE_PAGE_SCROLL=0   pages stay put under the mouse; the wheel moves them.
+ * Since 0.8.6:
+ *   GT5P_MOUSE_KEEP_FOCUS=1    the last item stays chosen while the cursor is over nothing.
+ *                              The title then had no item in focus at all, which cannot
+ *                              happen with a controller: Circle on a used car's page closed
+ *                              the whole dealer instead of the page, and My Home took no
+ *                              input any more. The same switch leaves a page that is
+ *                              closing alone, and waits for the next page's first item.
+ *   GT5P_MOUSE_LIST_VIEW=1     lists and grids that scroll: the item under the cursor is
+ *                              the chosen one and the list stays put, the wheel moves the
+ *                              list. 0: the wheel goes through the items, as in 0.8.5.
  *
  * GT5P_MOUSE_PTR_LOG=<ms> prints the contexts' fields every <ms> ms;
  * GT5P_MOUSE_POINTER_DBG=1 logs taps and hand-overs. GT5P_MOUSE_TEST=
@@ -246,6 +256,8 @@ struct Ptr {
     bool pending_lb_click = false;
     ULONGLONG pending_lb_at = 0;
     ULONGLONG click_at = 0;     /* a left click right after a move: taken once the row under it is known */
+    ULONGLONG back_at = 0;      /* a right click: pressed then, once the title has its item in focus back */
+    ULONGLONG back_until = 0;   /* a right click between two pages: pressed once the next is there */
     bool had_rc = false;        /* true once any menu context was active */
     ULONGLONG wake_tap_until = 0;
     ULONGLONG wake_cooldown = 0;
@@ -292,7 +304,13 @@ std::atomic<bool>     s_nat_live{false};   /* follow_cursor is off: the arrow is
 std::atomic<bool>     s_nat_script{false}; /* a test script moves the cursor */
 std::atomic<HWND>     s_nat_game{nullptr};
 std::atomic<bool>     s_nat_hot{false};    /* something to click under the cursor */
+std::atomic<uint32_t> s_nat_over{0};       /* the widget there (+0x1A8 may be the one kept in focus) */
 std::atomic<bool>     s_nat_list{false};   /* GT5P_MOUSE_FILE "?" */
+std::atomic<bool>     s_nat_busy{false};   /* one page is closing, the next has no item in focus yet */
+std::atomic<ULONGLONG> s_nat_free_until{0}; /* follow_cursor stays off until then (the wheel, a click) */
+std::atomic<bool>     s_nat_open_only{false}; /* a click there opens a section of the page: no Cross */
+std::atomic<ULONGLONG> s_nat_pressed{0};   /* the last Cross or Circle from a click */
+std::atomic<bool>     s_view_drop{false};  /* give the lists back, on the render thread */
 
 const ContainerHook* find_container(uint32_t vt)
 {
@@ -684,6 +702,55 @@ bool drive_clips(GuestCalls& g, uint32_t rc, bool live)
  * list is left to the wheel and to clicks. So is one whose first or last item
  * is off the screen, which spares its first step. */
 struct Strip { uint32_t lb = 0; bool scrolls = false, looked = false; int idx = -1; float x = 0, y = 0; int frames = 0; };
+bool keep_focus()
+{
+    static int on = -1;
+    if (on < 0) on = env_int("GT5P_MOUSE_KEEP_FOCUS", 1) != 0;
+    return on != 0;
+}
+
+bool alive(uint32_t w) { return w && readable(w, 0x210) && be32(vm_base + w + 4) != 0; }
+
+/* GT5P_MOUSE_VIEW = "gate,closing/grid's vtable,place,padding,spacing,scale,align,columns,
+ * item,flags/list's vtable,place,upright,padding,spacing,scale,scale of the others,align,
+ * flags,item" (hex field offsets; mouse_view in config/targets.json). */
+struct ViewHook {
+    uint32_t gate = 0, closing = 0;
+    struct { uint32_t vt = 0, pos, pad, gap, scale, align, cols, item, flags; } grid;
+    struct { uint32_t vt = 0, pos, upright, pad, gap, scale, rest, align, flags, item; } list;
+    bool scroll = false;
+};
+ViewHook s_vw;
+
+/* A page that is closing keeps drawing for a moment and still took the arrow: the focus went
+ * back into it, and the next page never got its own (a dealer's car without its data). */
+bool closing(uint32_t w)
+{
+    if (!s_vw.closing || !keep_focus()) return false;
+    for (int d = 0; d < 24 && w && readable(w, 0x210); d++, w = be32(vm_base + w + s_lb.parent_off))
+        if (be32(vm_base + w + s_vw.gate) & s_vw.closing) return true;
+    return false;
+}
+
+/* The top of a widget's tree: a dialog has one of its own, apart from the page behind it. */
+uint32_t top_of(uint32_t w)
+{
+    for (int d = 0; d < 24 && w && readable(w, 0x210); d++) {
+        const uint32_t up = be32(vm_base + w + s_lb.parent_off);
+        if (!up) return w;
+        w = up;
+    }
+    return 0;
+}
+
+/* The widget in focus (+0x1B4), if it still lives. The title takes the hovered widget as
+ * the focus at its next update, also when that is none. */
+uint32_t focus_kept(uint32_t rc)
+{
+    const uint32_t w = keep_focus() ? be32(vm_base + rc + 0x1B4) : 0;
+    return alive(w) && !closing(w) ? w : 0;
+}
+
 Strip s_strip[8];
 int s_strip_next;
 Strip& strip_of(uint32_t lb)
@@ -696,6 +763,171 @@ Strip& strip_of(uint32_t lb)
     return t;
 }
 
+/* Where a list or a grid stands (GT5P_MOUSE_LIST_VIEW). The title works that out from the
+ * chosen item and from where in the window it should be (align: 0 at the start, 1 at the
+ * end, 0.5 in the middle), so choosing another item moved the list under the cursor. While
+ * the mouse has the pointer the align is set to whatever keeps the list where it is, or
+ * where the wheel put it:
+ *   place = window * align - (step * index + item * align), kept within its ends.
+ * A list is only taken when that sum gives the place it is seen at. */
+struct Axis {
+    bool ok = false;
+    float window = 0, item = 0, step = 0, lo = 0, hi = 0;
+    int idx = 0;
+    uint32_t align = 0, pos = 0;
+    float at(float a, int i) const { return window * a - (step * (float)i + item * a); }
+    float clamp(float v) const { return fminf(fmaxf(v, lo), hi); }
+};
+struct View {
+    uint32_t w = 0, vt = 0;
+    bool held[2] = {}, refused[2] = {};
+    float v[2] = {}, orig[2] = {}, put[2] = {}, seen[2] = {};
+    int still = 0;
+    bool wheeled = false;
+};
+View s_view[8];
+int s_view_next;
+
+int be16s(const uint8_t* p) { return (int16_t)((p[0] << 8) | p[1]); }
+
+void grid_cell(uint32_t w, int idx, int cell[2])
+{
+    const uint8_t* p = vm_base + w;
+    const int cols = (int)be32(p + s_vw.grid.cols), rows = (int)be32(p + s_vw.grid.cols + 4), order = p[s_vw.grid.flags] & 7;
+    const int by = order < 4 ? rows : cols;
+    const int a = by > 0 ? idx / by : 0, b = by > 0 ? idx % by : 0;
+    cell[0] = order < 4 ? a : b;
+    cell[1] = order < 4 ? b : a;
+    if (order < 4 ? (order & 1) : (order & 2)) cell[0] = cols - 1 - cell[0];
+    if (order < 4 ? (order & 2) : (order & 1)) cell[1] = rows - 1 - cell[1];
+}
+
+Axis axis_of(GuestCalls& g, uint32_t w, int n, int idx, int axis, float align)
+{
+    Axis x;
+    const uint8_t* p = vm_base + w;
+    const Rect r = g.rect(w);
+    if (!rect_valid(r) || idx < 0 || n < 1) return x;
+    const float size = axis ? r.y1 - r.y0 : r.x1 - r.x0;
+    bool clamped;
+    float content;
+    int last;
+    if (be32(p) == s_vw.grid.vt) {
+        int cell[2];
+        grid_cell(w, idx, cell);
+        const int count[2] = {(int)be32(p + s_vw.grid.cols), (int)be32(p + s_vw.grid.cols + 4)};
+        if (count[0] < 1 || count[1] < 1 || count[0] > 4096 || count[1] > 4096) return x;
+        const float len = bef(p + s_vw.grid.item + 4 * axis), gap = (float)be16s(p + s_vw.grid.gap + 2 * axis);
+        x.window = size - (float)(be16s(p + s_vw.grid.pad + 4 * axis) + be16s(p + s_vw.grid.pad + 4 * axis + 2));
+        x.item = count[1 - axis] == 1 ? len * bef(p + s_vw.grid.scale + 4 * axis) : len;
+        x.step = len + gap;
+        x.idx = cell[axis];
+        last = count[axis] - 1;
+        x.align = w + s_vw.grid.align + 4 * axis;
+        x.pos = w + s_vw.grid.pos + 4 * axis;
+        clamped = !(be32(p + s_vw.grid.flags) & 0x20000000u);
+    } else if (be32(p) == s_vw.list.vt) {
+        if (axis != (be32(p + s_vw.list.upright) ? 1 : 0)) return x;
+        const uint32_t flags = be32(p + s_vw.list.flags + 4);
+        const float len = bef(p + s_vw.list.item + 4 * axis);
+        if (flags & 0x20000000u) return x;      /* goes round and round */
+        x.window = size - 2.f * bef(p + s_vw.list.pad);
+        x.item = len * bef(p + s_vw.list.scale + 4 * axis);
+        x.step = len * bef(p + s_vw.list.rest + 4 * axis) + bef(p + s_vw.list.gap);
+        x.idx = idx;
+        last = n - 1;
+        x.align = w + s_vw.list.align;
+        x.pos = w + s_vw.list.pos;
+        clamped = !(flags & 0x10000000u);
+    } else return x;
+    if (!(x.window > 1.f) || !(x.step > 1.f) || !(x.item > 0.f) || fabsf(x.window - x.item) < 4.f) return x;
+    content = x.item + x.step * (float)last;
+    if (clamped && content <= x.window + 1.f) return x;       /* all of it fits: it never moves */
+    x.lo = x.at(align, last); x.hi = x.at(align, 0);
+    if (clamped) { x.lo = fmaxf(x.lo, x.window - content); x.hi = fminf(x.hi, 0.f); }
+    x.ok = x.hi - x.lo > 1.f;
+    return x;
+}
+
+bool view_mine(const View& k, int axis, uint32_t align_ea) { return k.held[axis] && fabsf(bef(vm_base + align_ea) - k.put[axis]) < 1e-5f; }
+
+uint32_t align_ea(uint32_t w, uint32_t vt, int axis) { return w + (vt == s_vw.grid.vt ? s_vw.grid.align + 4 * axis : s_vw.list.align); }
+
+void view_restore(View& k)
+{
+    for (int a = 0; a < 2; a++)
+        if (k.held[a] && alive(k.w) && be32(vm_base + k.w) == k.vt && view_mine(k, a, align_ea(k.w, k.vt, a))) wbef(vm_base + align_ea(k.w, k.vt, a), k.orig[a]);
+    k = View();
+}
+void views_restore() { for (View& k : s_view) if (k.w) view_restore(k); }
+
+/* An opened section among closed ones (Options): much larger than the others. */
+bool accordion(uint32_t w)
+{
+    const uint8_t* p = vm_base + w;
+    if (!s_vw.scroll || be32(p) != s_vw.list.vt) return false;
+    const int a = be32(p + s_vw.list.upright) ? 4 : 0;
+    const float open = bef(p + s_vw.list.scale + a), shut = bef(p + s_vw.list.rest + a);
+    return shut > 0.f && open / shut > 1.6f;
+}
+
+View* view_of(uint32_t w)
+{
+    const uint32_t vt = be32(vm_base + w);
+    if (!s_vw.scroll || !vt || (vt != s_vw.grid.vt && vt != s_vw.list.vt) || accordion(w)) return nullptr;   /* a section must come into view as it opens */
+    for (View& k : s_view) if (k.w == w && k.vt == vt) return &k;
+    View& k = s_view[s_view_next];
+    s_view_next = (s_view_next + 1) & 7;
+    if (k.w) view_restore(k);
+    k.w = w; k.vt = vt;
+    return &k;
+}
+
+/* Keeps the list where it is for the item now chosen; notches move it. True: it can scroll. */
+bool view_keep(GuestCalls& g, View& k, int n, int idx, int* notches, bool dbg)
+{
+    bool can = false, moving = false;
+    Axis ax[2];
+    for (int a = 0; a < 2; a++) {
+        const uint32_t ea = align_ea(k.w, k.vt, a);
+        if (k.held[a] && !view_mine(k, a, ea)) k.held[a] = false;
+        ax[a] = axis_of(g, k.w, n, idx, a, k.held[a] ? k.orig[a] : bef(vm_base + ea));
+        if (!ax[a].ok) continue;
+        const float pos = bef(vm_base + ax[a].pos);
+        if (fabsf(pos - k.seen[a]) > 0.25f) moving = true;
+        k.seen[a] = pos;
+    }
+    k.still = moving ? 0 : k.still + 1;
+    /* The wheel goes the way the list has more to show. */
+    const int way = !ax[0].ok || (ax[1].ok && ax[1].hi - ax[1].lo >= ax[0].hi - ax[0].lo) ? 1 : 0;
+    for (int a = 1; a >= 0; a--) {
+        Axis& x = ax[a];
+        if (!x.ok) continue;
+        if (!k.held[a]) {
+            if (k.still < 4 || k.refused[a]) continue;
+            const float al = bef(vm_base + x.align), v = x.clamp(x.at(al, x.idx)), pos = bef(vm_base + x.pos);
+            if (fabsf(v - pos) > 2.f) {
+                k.refused[a] = true;
+                if (dbg) fprintf(stderr, "[mouse-ptr] list %08X axis %d stands at %.1f, expected %.1f (window %.0f item %.0f step %.0f index %d align %.2f): left alone\n", k.w, a, pos, v, x.window, x.item, x.step, x.idx, al);
+                continue;
+            }
+            k.held[a] = true; k.orig[a] = al; k.put[a] = al; k.v[a] = pos;
+            if (dbg) fprintf(stderr, "[mouse-ptr] list %08X axis %d held at %.1f of %.0f to %.0f (window %.0f item %.0f step %.0f)\n", k.w, a, pos, x.lo, x.hi, x.window, x.item, x.step);
+        }
+        can = true;
+        if (*notches && a == way) {
+            const float v = x.clamp(k.v[a] + (float)*notches * x.step);
+            if (fabsf(v - k.v[a]) > 0.5f) {
+                k.v[a] = v; k.wheeled = true; k.still = 0; *notches = 0;
+                if (dbg) fprintf(stderr, "[mouse-ptr] list %08X axis %d wheel: to %.0f\n", k.w, a, v);
+            }
+        }
+        const float al = (k.v[a] + x.step * (float)x.idx) / (x.window - x.item);
+        if (al != k.put[a]) { k.put[a] = al; wbef(vm_base + x.align, al); }
+    }
+    return can;
+}
+
 void rc_render_hook(ppu_context* ctx)
 {
     const uint32_t rc = (uint32_t)ctx->gpr[3];
@@ -703,6 +935,7 @@ void rc_render_hook(ppu_context* ctx)
     const uint64_t saved_sp  = ctx->gpr[1];
 
     note_drawn(rc);
+    if (s_view_drop.exchange(false, std::memory_order_relaxed)) views_restore();
 
     /* Hand follow_cursor back to GT5 immediately on the UI thread if any
      * physical controller/keyboard button is pressed, eliminating the 16 ms
@@ -713,6 +946,7 @@ void rc_render_hook(ppu_context* ctx)
             vm_base[rc + O(0x329)] = 1;
         }
         s_nat_active.store(false, std::memory_order_relaxed);
+        views_restore();
     }
 
     /* The mouse's place as of now, and the title's own arrow left out while the
@@ -747,21 +981,84 @@ void rc_render_hook(ppu_context* ctx)
     }
     if (rc != s_nat_rc.load(std::memory_order_relaxed)) return;
     if (!s_lb.ready || !s_nat_active.load(std::memory_order_relaxed)) return;
-    const uint32_t hover_w = (rc && readable(rc + 0x1A8, 4)) ? be32(vm_base + rc + 0x1A8) : 0;
-    uint32_t lb = 0;
-    const ContainerHook* ch = nullptr;
+    GuestCalls g(ctx, saved_toc, saved_sp);
+    const int dbg = s_nat_dbg.load(std::memory_order_relaxed);
+    uint32_t hover_w = readable(rc + 0x1A8, 4) ? be32(vm_base + rc + 0x1A8) : 0;
+    const uint32_t focus_w = be32(vm_base + rc + 0x1B4);
+    if (keep_focus() && s_vw.closing) {
+        /* Between two pages: as with a controller until the next one has chosen its item. */
+        static ULONGLONG since = 0;
+        static uint32_t last = 0;
+        static bool bare = false, lost = false;
+        const bool none = !alive(focus_w) || closing(focus_w), live = s_nat_live.load(std::memory_order_relaxed);
+        const ULONGLONG now = GetTickCount64();
+        if (!none) { since = 0; last = focus_w; bare = live && !hover_w; }
+        else if (!since) { since = now; lost = bare; }
+        /* The title works its pages on another thread. It can look just as this picture ends
+         * with nothing under the cursor, before the item in focus is put back below. */
+        if (none && !focus_w && lost && alive(last) && !closing(last) &&
+            now - s_nat_pressed.load(std::memory_order_relaxed) > (now - since < 2500 ? 1000u : 0u)) {
+            if (dbg) fprintf(stderr, "[mouse-ptr] %llu the focus went to nothing: back to %08X\n", now, last);
+            g.call(s_lb.fn_set_hovered, rc, last);
+            s_nat_free_until.store(now + 200, std::memory_order_relaxed);
+            vm_base[rc + O(0x328)] = 0;
+            vm_base[rc + O(0x329)] = 0;
+            s_nat_wheel_notches.store(0, std::memory_order_relaxed);
+            return;
+        }
+        const bool busy = none && now - since < 2500;
+        if (busy != s_nat_busy.exchange(busy, std::memory_order_relaxed) && dbg)
+            fprintf(stderr, "[mouse-ptr] %llu %s (focus %08X)\n", now, busy ? "waiting for the next page" : "the page is ready", focus_w);
+        if (busy) {
+            vm_base[rc + O(0x328)] = 1;
+            vm_base[rc + O(0x329)] = 1;
+            if (hover_w && hover_w != focus_w) g.call(s_lb.fn_set_hovered, rc, focus_w);
+            s_nat_over.store(0, std::memory_order_relaxed);
+            s_nat_hot.store(false, std::memory_order_relaxed);
+            s_nat_lb_item.store(0, std::memory_order_relaxed);
+            s_nat_lb_idx.store(-1, std::memory_order_relaxed);
+            s_nat_click_snap.store(false, std::memory_order_relaxed);
+            s_nat_wheel_notches.store(0, std::memory_order_relaxed);
+            return;
+        }
+        /* The closing page, or the page behind a dialog. */
+        if (hover_w && !none && hover_w != focus_w && (closing(hover_w) || top_of(hover_w) != top_of(focus_w))) {
+            if (dbg) {
+                static uint32_t said = 0;
+                if (said != hover_w) fprintf(stderr, "[mouse-ptr] %08X is on a page that is closing or behind this one\n", hover_w);
+                said = hover_w;
+            }
+            g.call(s_lb.fn_set_hovered, rc, focus_w);
+            hover_w = 0;
+        }
+    }
+    const uint32_t over_w = hover_w;
+    if (!hover_w && s_vw.scroll && s_nat_wheel_notches.load(std::memory_order_relaxed)) hover_w = focus_kept(rc);
+    uint32_t lb = 0, outer = 0, chain[8] = {};
+    int depth_n = 0;
+    const ContainerHook *ch = nullptr, *outer_ch = nullptr;
     bool hit_was_container = false;
     uint32_t walk = hover_w;
-    for (int depth = 0; depth < 6 && walk && readable(walk, s_lb.parent_off + 4); depth++) {
+    for (int depth = 0; depth < 14 && walk && readable(walk, 0x210); depth++) {
         if (const ContainerHook* c = find_container(be32(vm_base + walk))) {
-            lb = walk;
-            ch = c;
-            hit_was_container = (depth == 0);
-            break;
-        }
+            if (!ch) {
+                if (depth >= 6 && !s_vw.scroll) break;
+                lb = walk;
+                ch = c;
+                hit_was_container = (depth == 0);
+            } else {
+                outer = walk;
+                outer_ch = c;
+                break;
+            }
+        } else if (!ch && depth_n < 8) chain[depth_n++] = walk;
         walk = be32(vm_base + walk + s_lb.parent_off);
     }
-    GuestCalls g(ctx, saved_toc, saved_sp);
+    s_nat_open_only.store(false, std::memory_order_relaxed);
+    /* With follow_cursor on the title does not look what is under the arrow. */
+    const bool looked = s_nat_live.load(std::memory_order_relaxed) || !s_vw.scroll;
+    if (looked) s_nat_over.store(hit_was_container ? 0 : over_w, std::memory_order_relaxed);
+    if (!over_w) if (const uint32_t w = focus_kept(rc)) g.call(s_lb.fn_set_hovered, rc, w);
     if (s_nat_list.exchange(false, std::memory_order_relaxed)) list_widgets(g, rc);
     const bool on_slider = drive_slider(g, rc);
     if (!on_slider) drive_clips(g, rc, s_nat_live.load(std::memory_order_relaxed));
@@ -774,7 +1071,7 @@ void rc_render_hook(ppu_context* ctx)
         return;
     }
     if (!ch) {
-        s_nat_hot.store(hover_w != 0, std::memory_order_relaxed);
+        if (looked) s_nat_hot.store(over_w != 0, std::memory_order_relaxed);
         s_nat_lb_item.store(0, std::memory_order_relaxed);
         s_nat_lb_idx.store(-1, std::memory_order_relaxed);
         s_nat_click_snap.store(false, std::memory_order_relaxed);
@@ -784,9 +1081,11 @@ void rc_render_hook(ppu_context* ctx)
 
     const float ux = s_nat_ux.load(std::memory_order_relaxed);
     const float uy = s_nat_uy.load(std::memory_order_relaxed);
-    int n = (int)(int32_t)g.call(ch->fn_count, lb);
-    if (n < 0) n = 0;
-    if (n > 2048) n = 2048;
+    auto count_of = [&](const ContainerHook* c, uint32_t w) {
+        const int k = (int)(int32_t)g.call(c->fn_count, w);
+        return k < 0 ? 0 : k > 2048 ? 2048 : k;
+    };
+    const int n = count_of(ch, lb);
     auto item_at = [&](int i) -> uint32_t {
         const uint32_t slot = g.call(ch->fn_slot, lb, (uint64_t)(int64_t)i);
         return slot && readable(slot + 0x0C, 4) ? be32(vm_base + slot + 0x0C) : 0;
@@ -795,11 +1094,16 @@ void rc_render_hook(ppu_context* ctx)
     uint32_t hit_item = 0;
     int hit_idx = -1;
     Rect hit_rect{};
-    for (int i = 0; i < n; i++) {
+    /* The item the title found under the arrow, else (a list whose items take no focus) by
+     * place. A grid's gaps hold nothing, and rows out of sight keep their old places. */
+    const bool by_place = !s_vw.scroll || (hit_was_container && ch->vtable != s_vw.grid.vt);
+    for (int i = 0; over_w && i < n; i++) {
         const uint32_t item = item_at(i);
         if (!item) continue;
-        const Rect r = g.rect(item);
-        if ((!hit_was_container && item == hover_w) || in_rect(r, ux, uy)) {
+        bool hit = false;
+        for (int k = 0; k < depth_n && !hit; k++) hit = chain[k] == item;
+        const Rect r = hit || by_place ? g.rect(item) : Rect{};
+        if (hit || (by_place && in_rect(r, ux, uy))) {
             hit_item = item;
             hit_idx = i;
             hit_rect = r;
@@ -807,19 +1111,35 @@ void rc_render_hook(ppu_context* ctx)
         }
     }
 
-    s_nat_hot.store(!hit_was_container || hit_item != 0, std::memory_order_relaxed);
+    if (looked) s_nat_hot.store(over_w && (!hit_was_container || hit_item != 0), std::memory_order_relaxed);
     s_nat_lb_item.store(hit_item, std::memory_order_relaxed);
     s_nat_lb_idx.store(hit_idx, std::memory_order_relaxed);
     static uint32_t last_move_gen = 0, last_box = 0;
     static int hover_select = -1;
     if (hover_select < 0) hover_select = env_int("GT5P_MOUSE_HOVER_SELECT", 1) != 0;
     const uint32_t mgen = s_nat_move_gen.load(std::memory_order_relaxed);
-    const int wnotches = s_nat_wheel_notches.exchange(0, std::memory_order_relaxed);
+    int wnotches = s_nat_wheel_notches.exchange(0, std::memory_order_relaxed);
     const bool click_snap = s_nat_click_snap.exchange(false, std::memory_order_relaxed);
     const bool hover_scroll = s_nat_hover_scroll.load(std::memory_order_relaxed);
-    const int dbg = s_nat_dbg.load(std::memory_order_relaxed);
     if (readable(lb + ch->idx_off, 4) && n > 0) {
         const int cur = (int)be32(vm_base + lb + ch->idx_off);
+        View* view = view_of(lb);
+        const bool sections = accordion(lb);
+        const bool scrolls = view && view_keep(g, *view, n, cur, &wnotches, dbg != 0);
+        const bool moving = view && view->still < 4;
+        if (outer && wnotches && s_vw.scroll) {
+            /* This list has no further to go: the one around it. */
+            const int on = count_of(outer_ch, outer), oc = (int)be32(vm_base + outer + outer_ch->idx_off);
+            View* ov = view_of(outer);
+            if (ov) view_keep(g, *ov, on, oc, &wnotches, dbg != 0);
+            const int to = accordion(outer) ? oc - (wnotches > 0 ? 1 : -1) : oc - wnotches;
+            if (wnotches && (accordion(outer) || (!scrolls && (n < 2 || (wnotches > 0 ? cur == 0 : cur == n - 1)))) && to >= 0 && to < on) {
+                if (dbg) fprintf(stderr, "[mouse-ptr] box %08X wheel: idx %d -> %d of %d (around %08X)\n", outer, oc, to, on, lb);
+                g.call(outer_ch->fn_setidx, outer, (uint64_t)(int64_t)to);
+                wnotches = 0;
+            }
+        }
+        if (scrolls) wnotches = 0;              /* at its end */
         Strip& strip = strip_of(lb);
         if (hover_select && strip.frames > 0) {   /* did the item just chosen stay where it was? */
             strip.frames--;
@@ -830,6 +1150,7 @@ void rc_render_hook(ppu_context* ctx)
                 if (dbg) fprintf(stderr, "[mouse-ptr] box %08X scrolls: left to the wheel\n", lb);
             }
         }
+        if (scrolls) { strip.scrolls = false; strip.looked = true; strip.frames = 0; }
         if (hover_select && !strip.looked && hit_idx >= 0) {
             strip.looked = true;
             for (int i : {0, n - 1}) {
@@ -848,7 +1169,9 @@ void rc_render_hook(ppu_context* ctx)
         } else if (click_snap && hit_idx >= 0) {
             target = hit_idx;
             why = "click";
-        } else if (hit_idx >= 0 && (mgen != last_move_gen || lb != last_box) && (hover_scroll || (hover_select && !strip.scrolls))) {
+        } else if (sections || moving) {
+            /* a section opens with a click; a list on the move waits */
+        } else if (hit_idx >= 0 && (mgen != last_move_gen || lb != last_box || (view && view->wheeled)) && (hover_scroll || (hover_select && !strip.scrolls))) {
             target = hit_idx;
             why = "hover";
             if (target != cur && !hover_scroll) {
@@ -860,13 +1183,26 @@ void rc_render_hook(ppu_context* ctx)
         if (why && target != cur) {
             if (dbg) fprintf(stderr, "[mouse-ptr] box %08X(vt=%08X) %s: idx %d -> %d of %d (at %.0f,%.0f)\n", lb, ch->vtable, why, cur, target, n, ux, uy);
             g.call(ch->fn_setidx, lb, (uint64_t)(int64_t)target);
+            if (scrolls) { int none = 0; view_keep(g, *view, n, (int)be32(vm_base + lb + ch->idx_off), &none, false); }
+        }
+        if (view && !moving) view->wheeled = false;
+        if (sections && hit_idx >= 0 && hit_idx != target) {
+            /* the open section keeps the focus */
+            s_nat_open_only.store(true, std::memory_order_relaxed);
+            if (looked) s_nat_over.store(hit_item, std::memory_order_relaxed);
+            if (const uint32_t w = focus_kept(rc)) { g.call(s_lb.fn_set_hovered, rc, w); return; }
         }
     }
-    if (hit_was_container && s_lb.fn_set_hovered) g.call(s_lb.fn_set_hovered, rc, hit_item);
+    if (hit_was_container) {
+        if (looked) s_nat_over.store(hit_item, std::memory_order_relaxed);
+        const uint32_t w = hit_item ? hit_item : focus_kept(rc);
+        g.call(s_lb.fn_set_hovered, rc, w);
+    }
 }
 
 void set_inject(uint32_t bits)
 {
+    if (bits & (kCross | kCircle)) s_nat_pressed.store(GetTickCount64(), std::memory_order_relaxed);
     g_pad_inject_buttons = (g_pad_inject_buttons & ~kOurs) | bits;
 }
 
@@ -887,6 +1223,9 @@ void give_back(bool snap)
         }
     }
     clips_give_back();
+    s_view_drop.store(true, std::memory_order_relaxed);
+    s_nat_busy.store(false, std::memory_order_relaxed);
+    s_nat_free_until.store(0, std::memory_order_relaxed);
     s_p.freed = 0;
     s_p.mouse = false;
     s_nat_active.store(false, std::memory_order_relaxed);
@@ -1244,6 +1583,14 @@ void gt5p_mouse_install()
         unsigned v[5];
         if (sscanf(cl, "%x,%x,%x,%x,%x", &v[0], &v[1], &v[2], &v[3], &v[4]) == 5) s_cl = {v[0], v[1], v[2], v[3], v[4]};
     }
+    if (const char* vw = getenv("GT5P_MOUSE_VIEW"); vw && *vw) {
+        auto &q = s_vw.grid; auto &l = s_vw.list;
+        const int got = sscanf(vw, "%x,%x/%x,%x,%x,%x,%x,%x,%x,%x,%x/%x,%x,%x,%x,%x,%x,%x,%x,%x,%x", &s_vw.gate, &s_vw.closing,
+                               &q.vt, &q.pos, &q.pad, &q.gap, &q.scale, &q.align, &q.cols, &q.item, &q.flags,
+                               &l.vt, &l.pos, &l.upright, &l.pad, &l.gap, &l.scale, &l.rest, &l.align, &l.flags, &l.item);
+        if (got < 2) s_vw.closing = 0;
+        s_vw.scroll = got == 21 && env_int("GT5P_MOUSE_LIST_VIEW", 1) != 0;
+    }
     if (s_lb.num_containers > 0) {
         s_lb.ready = true;
         ppu_register_function(a_ren, rc_render_hook);
@@ -1347,7 +1694,14 @@ extern "C" void gt5p_mouse_poll(void* game_hwnd, int in_race, int page_up)
     if (!legacy && move_ui > 32.f) s_p.last_fast = now;
     s_p.last_pos = cp;
     const bool l_press = lb && !s_p.lb, r_down = rb && !s_p.rb;
-    if (l_press && !legacy && (moved || now - s_p.last_move < 34)) s_p.click_at = now + 70;
+    if (l_press && !legacy && s_vw.scroll && s_p.mouse && !s_nat_live.load(std::memory_order_relaxed) &&
+        !s_sl_popup.load(std::memory_order_relaxed) && !s_nat_busy.load(std::memory_order_relaxed)) {
+        /* The cursor has been still, or as good as, and the page may be another by now: look first. */
+        s_nat_free_until.store(now + 250, std::memory_order_relaxed);
+        s_p.post_click_hold = false;
+        s_p.click_at = now + 70;
+    }
+    else if (l_press && !legacy && (moved || now - s_p.last_move < 34)) s_p.click_at = now + 70;
     const bool l_late = s_p.click_at && now >= s_p.click_at;
     const bool l_down = l_late || (l_press && !s_p.click_at);
     if (l_late || r_down) s_p.click_at = 0;
@@ -1441,6 +1795,10 @@ extern "C" void gt5p_mouse_poll(void* game_hwnd, int in_race, int page_up)
         if (notches != 0) {
             wheel_rem -= notches * 120;
             s_nat_wheel_notches.fetch_add(notches, std::memory_order_relaxed);
+            if (s_vw.scroll) {      /* what comes under the cursor counts */
+                s_nat_free_until.store(now + 900, std::memory_order_relaxed);
+                s_p.post_click_hold = false;
+            }
         }
     }
 
@@ -1452,22 +1810,23 @@ extern "C" void gt5p_mouse_poll(void* game_hwnd, int in_race, int page_up)
     s_p.freed = s_p.rc;
     s_p.ux = ux; s_p.uy = uy;
     if (native_hover) {
-        const uint32_t hover_w_now = be32(p + 0x1A8);
+        const uint32_t hover_w_now = s_p.rc == s_nat_rc.load(std::memory_order_relaxed) ? s_nat_over.load(std::memory_order_relaxed) : 0;
         /* Restore follow_cursor_x/y to 1 when the mouse has been still for
          * >= 150 ms over a focused widget, or right after a click (until the
          * mouse moves >= 10 px). Keeping follow_cursor=1 when idle/clicked lets
          * GT5's popups (Pre-Race Tires), sliders (Tuning Downforce), and
          * switching back to the D-pad work 100% natively without needing to
          * exit the menu. GT5P_MOUSE_IDLE_FOLLOW=0 restores always-off. */
-        const bool keep_follow = s_sl_popup.load(std::memory_order_relaxed) || (idle_follow &&
-            (s_p.post_click_hold || (hover_w_now != 0 && s_p.last_move && now - s_p.last_move >= 150)));
-        p[O(0x328)] = keep_follow ? 1 : 0;
-        p[O(0x329)] = keep_follow ? 1 : 0;
+        const bool busy = s_nat_busy.load(std::memory_order_relaxed);
+        const bool pressing = (s_p.back_at || s_p.tap) && s_vw.closing && keep_focus();   /* also while the mouse moves on */
+        const bool keep_follow = busy || pressing || s_sl_popup.load(std::memory_order_relaxed) || (idle_follow && now >= s_nat_free_until.load(std::memory_order_relaxed) &&
+            (s_p.post_click_hold || ((hover_w_now != 0 || (s_vw.scroll && focus_kept(s_p.rc))) && s_p.last_move && now - s_p.last_move >= 150)));
         /* Blocker 1 fix: when focus is NULL (hovering empty space), GT5's
          * func_0063EC64 falls through to loc_0063ED9C and overrides the arrow
          * (+0x2F4) with the wait/loading cursor (+0x2F8). Clearing +0x2F8
-         * keeps the normal arrow while hovering empty space. */
-        if (be32(p + 0x2F4) != 0 && be32(p + 0x2F8) != 0) wbe32(p + 0x2F8, 0);
+         * keeps the normal arrow while hovering empty space. With the focus
+         * kept there is nothing to clear, and the wait cursor stays usable. */
+        if (!focus_kept(s_p.rc) && be32(p + 0x2F4) != 0 && be32(p + 0x2F8) != 0) wbe32(p + 0x2F8, 0);
         s_nat_ux.store(ux, std::memory_order_relaxed);
         s_nat_uy.store(uy, std::memory_order_relaxed);
         s_nat_hover_w.store(hover_w_now, std::memory_order_relaxed);
@@ -1477,6 +1836,9 @@ extern "C" void gt5p_mouse_poll(void* game_hwnd, int in_race, int page_up)
         s_nat_live.store(!keep_follow, std::memory_order_relaxed);
         if (moved) s_nat_move_gen.fetch_add(1, std::memory_order_relaxed);
         s_nat_active.store(true, std::memory_order_relaxed);
+        /* After the hook knows whose context this is: it keeps the focus from now on. */
+        p[O(0x328)] = keep_follow ? 1 : 0;
+        p[O(0x329)] = keep_follow ? 1 : 0;
         if (!keep_follow && (fabsf(bef(p + O(0x31C)) - ux) > 0.25f || fabsf(bef(p + O(0x320)) - uy) > 0.25f)) {
             wbef(p + O(0x31C), ux); wbef(p + O(0x320), uy);
             wbef(p + O(0x1DC), ux); wbef(p + O(0x1E8), uy);
@@ -1512,7 +1874,25 @@ extern "C" void gt5p_mouse_poll(void* game_hwnd, int in_race, int page_up)
         }
         /* A click beside an open list closes it, as a right click does. */
         const bool beside = l_down && s_op_up.load(std::memory_order_relaxed) && !s_op_over.load(std::memory_order_relaxed);
-        if (r_down || beside) {
+        if (s_nat_busy.load(std::memory_order_relaxed)) {      /* nothing to press on yet: a click is lost, back waits */
+            if (r_down || s_p.back_at) s_p.back_until = now + 1200;
+            s_p.back_at = 0;
+            return;
+        }
+        if (r_down && s_vw.closing && keep_focus() && s_nat_live.load(std::memory_order_relaxed)) {
+            /* The title may have looked while nothing was under the cursor. Back pressed with
+             * no item in focus goes to the page itself, which has other uses for it. */
+            s_nat_free_until.store(0, std::memory_order_relaxed);
+            s_p.post_click_hold = true;
+            s_p.click_pos = cp;
+            s_p.back_at = now + 70;
+            return;
+        }
+        if (s_p.back_at && now < s_p.back_at) return;
+        const bool r_late = now < s_p.back_until || s_p.back_at;
+        s_p.back_at = 0;
+        s_p.back_until = 0;
+        if (r_down || r_late || beside) {
             if (idle_follow) {
                 p[O(0x328)] = 1; p[O(0x329)] = 1;
                 s_p.post_click_hold = true;
@@ -1526,8 +1906,12 @@ extern "C" void gt5p_mouse_poll(void* game_hwnd, int in_race, int page_up)
         if (l_down && s_sl_over.load(std::memory_order_relaxed)) s_sl_drag.store(true, std::memory_order_relaxed);
         else if (!lb) s_sl_drag.store(false, std::memory_order_relaxed);
         if (s_sl_drag.load(std::memory_order_relaxed)) return;
+        if (l_down && !was_mouse && keep_focus()) {   /* the click that takes the pointer: once the item under it is known */
+            s_p.click_at = now + 70;
+            return;
+        }
         if (l_down && was_mouse) {
-            const uint32_t hover_w = be32(p + 0x1A8);
+            const uint32_t hover_w = s_nat_over.load(std::memory_order_relaxed);
             const bool is_box = hover_w && s_lb.ready && readable(hover_w, 4) && find_container(be32(vm_base + hover_w)) != nullptr;
             const uint32_t lb_item = s_nat_lb_item.load(std::memory_order_relaxed);
             const bool ok_click = s_sl_popup.load(std::memory_order_relaxed) || (hover_w != 0 && (!is_box || lb_item != 0));
@@ -1537,6 +1921,10 @@ extern "C" void gt5p_mouse_poll(void* game_hwnd, int in_race, int page_up)
                     /* Snap listbox focus index to the clicked visible item
                      * on the next UI frame, then press Cross. */
                     s_nat_click_snap.store(true, std::memory_order_relaxed);
+                    if (s_nat_open_only.load(std::memory_order_relaxed)) {
+                        if (dbg) fprintf(stderr, "[mouse-ptr] %llu opens section %d\n", now, s_nat_lb_idx.load(std::memory_order_relaxed));
+                        return;
+                    }
                     s_p.pending_lb_click = true;
                     s_p.pending_lb_at = now + 20;
                     if (dbg) fprintf(stderr, "[mouse-ptr] %llu native box click-snap widget %08X (item %08X idx %d)\n",
