@@ -1,5 +1,7 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-26, automatic detail is off by default again** (user's decision; it was on from 0.8.2). The settings file holds every value, so an installation that saved `auto = true` keeps it, as in 0.8.2 one that had saved `false` kept that.
+
 **2026-12-26, one 0.8.7 branch, and the bugs of the codebase review gone through.** `feature/0.8.7-jobmgr` (native job manager) is merged into `feature/0.8.7-rt`. Every bug on the review's list (`BUG-10` to `BUG-28` in `43706f6e`, and a last look at `perf/lighter-faster`) was compared with the merged source.
 
 - **Real, and repaired:**

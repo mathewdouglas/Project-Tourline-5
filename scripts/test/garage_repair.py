@@ -179,6 +179,7 @@ def main() -> int:
         ui_cmd = [
             compiler, "/nologo", "/std:c++17", "/EHsc", "/c",
             f"/I{ROOT / 'src'}", f"/I{ROOT / 'launcher'}",
+            f"/I{pathlib.Path(os.environ.get('PS3RECOMP_DIR') or ROOT / 'scratch/runtime') / 'libs/input'}",
             '/DGT5P_TITLE_ID="BCUS98114"',
             str(ROOT / "src" / "gt5p_settings_ui.cpp"),
             f"/Fo{ui_obj}",
