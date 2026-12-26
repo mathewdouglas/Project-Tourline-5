@@ -1,5 +1,17 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-27, `feature/0.8.8-kept-cars`: cars torn by AMD's Frame Generation came from wrong per-object motion vectors; fixed (`RSX_MV_PAIR`, runtime `rsx_mv_pair.h`).**
+
+- **Fault, since motion vectors per object exist (0.2.0):** an object was paired with the nearest world matrix of the picture before with about the same rotation. A car at 200 km/h and more moves a metre a picture, further than from its body to a wheel: whenever the wheel was turned like the body, the body was paired with the wheel, and the whole car's vector was a metre off. A wheel turns by any angle a picture, so it was paired with one at another corner, or with nothing, and then took the track's motion.
+- **Measured (01.04, Monza, `RSX_MV_LOG=4`):** bodies paired wrongly: none of 4,846 under 0.6 m a picture, 82 of 1,940 from 0.6 to 1.0 m, 6 of 6 at 1.6 m (a picture that lasted twice as long).
+- **Now:** a part is looked for where its own last step, scaled to this picture's length, puts it; then where the part beside it went; a part that is new moves like the one beside it; only then the nearest, with its programs and clip distance counting. Something that stands still is found first, as before. A wheel may turn by any angle about its axle; past half a radian its vector leaves the turning out.
+- **Recorded race (01.04, `RSX_MV_DUMP=<file>`, 2,871 pictures, 181,502 parts):** parts that did not move like the rest of their car 21,379 (in 1,594 pictures) before, 173 (in 134) now, those mostly a car on a turntable when it changes; parts without a pair 21,671 before, 188 now.
+- **AMD's Frame Generation, the same braking zone, recorded picture by picture:** with `RSX_MV_PAIR=0` the near car is torn into copies, with 1 the worst generated picture is clean when looked at. The number used before (difference outside both neighbours) depends on the car's colour and does not tell them apart: judge by eye.
+- **CPU:** noting the draws costs the same, 380 to 540 thousand cycles a frame against 389 to 583 before (`RSX_MV_LOG=1`, one run each).
+- **02.11, the same recording:** 17,658 parts before, 199 now; without a pair 20,809 and 283. Before, the near car's wheels were torn in generated pictures; with the change the worst picture is clean, but no car was as close in it, so that pair of pictures is weaker proof than 01.04's.
+- **Test:** `scripts/test/mv_pair.py` (made-up cars with known pairs, uneven pictures, parts that come and go; or a recording). `RSX_MV_PAIR=3` follows `GT5P_AB`. `RSX_MV_LOG=1` counts how parts were found.
+- Whether DLSS, FSR and XeSS alone look better on fast cars was not compared.
+
 **2026-12-27, `feature/0.8.8-kept-cars`: Intel XeSS (the entry below) reviewed, corrected in four places and run in the game; in 0.8.8 by the user's decision.**
 
 - **Automatic (`RSX_UPSCALER_AUTO_XESS`), corrected:** the draft gave XeSS to every Intel GPU. Now only to one with 3 GB or more of its own memory (Arc); integrated graphics stay on FSR as before. Reason, a hypothesis that nobody measured: without Arc's matrix units XeSS takes its general path, which should cost them more than FSR. `0`: never, `1`: any Intel GPU. An Arc part inside a processor counts as integrated.
@@ -12,7 +24,7 @@
   - 33 live changes in one race (upscaler, mode, resolution, ray tracing, frame generation): no error, pictures clean.
   - 4K Quality, crowded Monza, two runs each, GPU ms a frame: XeSS 10.8 and 11.0, DLSS 10.9 and 10.6, FSR 9.7 and 15.9 (the last is out of line in everything, also FPS: 55 against 59; not looked into).
   - 02.11 race, and ray tracing on full with DLAA and Ultra Performance: right. Frame Generation of both makers starts and runs behind XeSS.
-- **Found on the way, open, not XeSS:** with AMD's Frame Generation the near car is torn into copies in some generated pictures (01.04, Monza, braking from the first straight); the real pictures on both sides are clean. Measured over 149 generated pictures each, as the difference outside both neighbours, worst one: XeSS 20.9, FSR 8.0, DLSS 16.5; DLSS without kept cars 18.3; **0.8.7 with DLSS 8.3, torn as well when looked at**; NVIDIA's generator 6.8, a little smeared. So it is older than 0.8.8. Hypothesis, being checked: `mv_object_t` pairs a fast car's part with another part of the picture before.
+- **Found on the way, open, not XeSS:** with AMD's Frame Generation the near car is torn into copies in some generated pictures (01.04, Monza, braking from the first straight); the real pictures on both sides are clean. Measured over 149 generated pictures each, as the difference outside both neighbours, worst one: XeSS 20.9, FSR 8.0, DLSS 16.5; DLSS without kept cars 18.3; **0.8.7 with DLSS 8.3, torn as well when looked at**; NVIDIA's generator 6.8, a little smeared. So it is older than 0.8.8. Cause found and fixed: the entry above.
 - **At 2560x1440 Quality the plug-in asks for Balanced:** our 1706 columns are one short of what XeSS allows for Quality (1707). The picture is still drawn at 1706x960. Left so: a value outside the range may be refused on a card we cannot test.
 - **Size:** `libxess.dll` is 78 MB and makes the ZIP about 60 MB larger (0.8.7: 180 MB). It is signed, so it cannot be cut down. It is only loaded when XeSS is in use.
 
