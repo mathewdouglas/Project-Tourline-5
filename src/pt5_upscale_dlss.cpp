@@ -470,7 +470,7 @@ PT5_EXPORT int pt5_fg_create(void* d3d12_cmd_list, const Pt5FgCreate* cfg,
     NVSDK_NGX_DLSSG_Create_Params cp = {};
     cp.Width = cfg->out_w;
     cp.Height = cfg->out_h;
-    cp.NativeBackbufferFormat = (unsigned)DXGI_FORMAT_R8G8B8A8_UNORM;
+    cp.NativeBackbufferFormat = (unsigned)(cfg->is_hdr ? DXGI_FORMAT_R10G10B10A2_UNORM : DXGI_FORMAT_R8G8B8A8_UNORM);
     cp.RenderWidth = cfg->render_w;
     cp.RenderHeight = cfg->render_h;
     cp.DynamicResolutionScaling = false;

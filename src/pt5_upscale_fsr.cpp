@@ -74,6 +74,7 @@ static uint64_t                   s_evals  = 0;
 
 static ffxContext                 s_fg_ctx = nullptr;
 static uint32_t                   s_fg_flags = 0;
+static bool                       s_fg_hdr = false;     /* HDR10 pictures (R10G10B10A2, PQ) */
 static uint64_t                   s_fg_evals = 0;
 
 static void set_reason(char* out, size_t cap, const char* msg)
@@ -530,7 +531,8 @@ PT5_EXPORT int pt5_fg_create(void* d3d12_cmd_list, const Pt5FgCreate* cfg, char*
     if (ed && ed[0] == '1') cd.flags |= FFX_FRAMEGENERATION_ENABLE_DEBUG_CHECKING;
     cd.displaySize.width = cfg->out_w;      cd.displaySize.height = cfg->out_h;
     cd.maxRenderSize.width = cfg->render_w; cd.maxRenderSize.height = cfg->render_h;
-    cd.backBufferFormat = FFX_API_SURFACE_FORMAT_R8G8B8A8_UNORM;
+    cd.backBufferFormat = cfg->is_hdr ? FFX_API_SURFACE_FORMAT_R10G10B10A2_UNORM : FFX_API_SURFACE_FORMAT_R8G8B8A8_UNORM;
+    s_fg_hdr = cfg->is_hdr != 0;
     ffxReturnCode_t rc = s_ffx.CreateContext(&s_fg_ctx, &cd.header, nullptr);
     if (rc != FFX_API_RETURN_OK || !s_fg_ctx) {
         char buf[96];
@@ -613,8 +615,8 @@ PT5_EXPORT int pt5_fg_eval(void* d3d12_cmd_list, const Pt5FgEval* ev, char* reas
         g.outputs[0] = ffxApiGetResourceDX12((ID3D12Resource*)ev->output[0], FFX_API_RESOURCE_STATE_UNORDERED_ACCESS);
         g.numGeneratedFrames = 1;
         g.reset = ev->reset != 0;
-        g.backbufferTransferFunction = FFX_API_BACKBUFFER_TRANSFER_FUNCTION_SRGB;
-        g.minMaxLuminance[0] = 0.0f; g.minMaxLuminance[1] = 200.0f;
+        g.backbufferTransferFunction = s_fg_hdr ? FFX_API_BACKBUFFER_TRANSFER_FUNCTION_PQ : FFX_API_BACKBUFFER_TRANSFER_FUNCTION_SRGB;
+        g.minMaxLuminance[0] = 0.0f; g.minMaxLuminance[1] = s_fg_hdr ? 1000.0f : 200.0f;
         g.generationRect = cf.generationRect;
         g.frameID = ev->frame_id;
         rc = s_ffx.Dispatch(&s_fg_ctx, &g.header);
