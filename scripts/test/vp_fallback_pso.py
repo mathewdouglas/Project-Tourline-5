@@ -4,10 +4,13 @@ from pathlib import Path
 import shutil
 import subprocess
 import tempfile
+import sys
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'diag'))
+from backend_text import backend_text  # noqa: E402
 
 root = Path(__file__).resolve().parents[2]
 runtime = Path(os.environ.get('PS3RECOMP_DIR', root.parent / 'ps3recomp-tourline5'))
-backend = (runtime / 'libs/video/rsx_d3d12_backend.c').read_text(encoding='utf-8')
+backend = backend_text(runtime)
 
 assert 'RSX_VP_FALLBACK_DXC' in backend, 'missing RSX_VP_FALLBACK_DXC rollback switch'
 assert 'RSX_VP_PENDING_NO_PSO' in backend, 'missing RSX_VP_PENDING_NO_PSO rollback switch'

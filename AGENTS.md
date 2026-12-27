@@ -307,7 +307,7 @@ of these were taken out of the code in 0.8.9.
 | `src/gt5p_native_*`, `src/gt5p_spu_native.c` | Native replacements of SPU code |
 | `src/pt5_upscale_*.cpp` | DLSS, FSR and XeSS plug-ins, one shared interface |
 | `launcher/` | `tourline5.exe`: setup, mods, storage, crash reports |
-| `<runtime>/libs/video/rsx_d3d12_backend.c` | The renderer |
+| `<runtime>/libs/video/rsx_d3d12_backend.c`, `d3d12/*.inc` | The renderer: one program in parts. `scripts/diag/backend_text.py` gives its whole text |
 | `<runtime>/libs/video/cellGcmSys.c`, `rsx_commands.c` | The command walker |
 | `<runtime>/libs/spurs/`, `<runtime>/runtime/spu/` | SPURS, SPU execution and coherency |
 | `.recomp.json` | Public project listing read by recomp.board; update it when the status, targets or supported game versions change |

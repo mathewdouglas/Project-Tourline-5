@@ -28,6 +28,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "diag"))
 from clang_env import find_clang_cl
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'diag'))
+from backend_text import backend_text  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
 RUNTIME = Path(os.environ.get("PS3RECOMP_DIR", ROOT.parent / "ps3recomp-tourline5"))
@@ -147,7 +149,7 @@ def cut(code, a, b):
 
 
 def main():
-    src = (RUNTIME / "libs/video/rsx_d3d12_backend.c").read_text(encoding="utf-8")
+    src = backend_text(RUNTIME)
     fn = cut(src, "void rsx_d3d12_before_guest_copy(u32 ea, u32 len)", "/* The frame being recorded: keep the bytes its draws bound. */")
     fill = fn.index("memcpy(job->snap[n0].buf, vm_base + off, nb);")
     over = fn.index("memcpy(job->snap[n0].buf, job->snap[i].buf", fill)

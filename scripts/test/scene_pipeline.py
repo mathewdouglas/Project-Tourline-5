@@ -3,11 +3,14 @@ import os
 from pathlib import Path
 import subprocess
 import tempfile
+import sys
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'diag'))
+from backend_text import backend_text  # noqa: E402
 
 root = Path(__file__).resolve().parents[2]
 rt = Path(os.environ.get("PS3RECOMP_DIR", root.parent / "ps3recomp-tourline5")).resolve()
 video = rt / "libs/video"
-backend = (video / "rsx_d3d12_backend.c").read_text(encoding="utf8")
+backend = backend_text(video.parents[1])
 
 
 def region(start, end):

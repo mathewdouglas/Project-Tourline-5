@@ -1,5 +1,25 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-27, `feature/0.8.9-record`: the renderer in 14 parts, the unused renderers out of the build, and the first offline tests of the 0.8.9 work.**
+
+- **`rsx_d3d12_backend.c` (35,638 lines) is 2,961 lines and 14 parts in `libs/video/d3d12/`.** It stays one program:
+  the parts are included in their old order. The text after the preprocessor (6.6 MB, line numbers set to 0) is the
+  same before and after, so the split cannot change what the renderer does. `scripts/diag/backend_text.py` gives
+  the whole text to the tests that cut functions out of it.
+- **The runtime's three other renderers (12,534 lines) stay out of the build** (`PS3RECOMP_RSX_D3D12_ONLY`, a CMake
+  option of the runtime that this port sets). `RSX_LIVE_DRAW=1`, a switch of the first weeks, is gone with them.
+- **Tests, all exact:** `ppu_fp.py` (249 million results with and without FMA), `ppu_vfma.py` (320 million),
+  `fp_constants.py`, `rsx_packet_state.py`, `rsx_ts_hash.py`, `rsx_vcb_wb.py`, `record_thread.py` on the software
+  renderer and on the graphics card.
+- **`copy_snap_replay.py`:** the way before `RSX_COPY_SNAP_ALL` gave 968 wrong textures of 53,567 and 377 waits on
+  random moves; now 0 and 0. How often the game gets into that is not known.
+- **The record thread gives nothing for plain calls:** 6,000 draws take the calling thread 0.84 ms directly and
+  0.96 ms through the queue on an RTX 4060. Only a race can show whether the game's own lists are different.
+- **Thirteen tests that cut code out of the renderer do not run,** and did not before the split either: their
+  stand-ins are older than the code (`rsx_ix_fast`, `rsx_gt6_opts`, `pso_async`, `rt_self_read`, `scissored_clear`,
+  `self_read_share`, `shader_window`, `dxbc_bundle_native`, `issues_85_88`, `issues_89_91`) or they need the
+  shader compiler's DLLs (`dxc_fast_bench`, `shader_compiler`, `vp_fallback_pso`).
+
 **2026-12-27, `feature/0.8.9-record`: five hidden costs in the compiled code, read from the 0.8.8-era exe. NOT built or run yet.**
 
 Found by disassembling `gt5_b100a.exe` instead of reading source. All changes are meant to be exact and serve

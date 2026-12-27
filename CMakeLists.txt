@@ -34,6 +34,8 @@ if(EXISTS "${GT5P_FFMPEG_DIR}/include/libavcodec/avcodec.h")
     set(PS3RECOMP_FFMPEG_INCLUDE "${GT5P_FFMPEG_DIR}/include")
 endif()
 
+# GT5 draws with the Direct3D 12 backend; the runtime's other renderers stay out of the build.
+set(PS3RECOMP_RSX_D3D12_ONLY ON CACHE BOOL "Leave the runtime's other renderers out")
 add_subdirectory(${PS3RECOMP_DIR} ps3recomp EXCLUDE_FROM_ALL)
 
 # =============================================================================

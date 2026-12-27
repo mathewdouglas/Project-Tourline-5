@@ -19,6 +19,9 @@ from pathlib import Path
 import shutil
 import subprocess
 import tempfile
+import sys
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'diag'))
+from backend_text import backend_text  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
 RUNTIME = Path(os.environ.get("PS3RECOMP_DIR", ROOT.parent / "ps3recomp-tourline5"))
@@ -113,7 +116,7 @@ def compiler():
 
 
 def test_rule():
-    src = (RUNTIME / "libs/video/rsx_d3d12_backend.c").read_text(encoding="utf-8")
+    src = backend_text(RUNTIME)
     start = src.index("typedef struct { ID3D12Resource* res; u32 ep; float vp[4]; D3D12_RECT sc; u8 valid; } SelfLast;")
     end = src.index("static void off_rt_self_capture_box(int slot, const D3D12_BOX* box)\n{", start)
     work = Path(tempfile.mkdtemp(prefix="self-share-", dir=ROOT / "scratch"))
@@ -130,7 +133,7 @@ def test_rule():
 
 
 def test_wiring():
-    src = (RUNTIME / "libs/video/rsx_d3d12_backend.c").read_text(encoding="utf-8")
+    src = backend_text(RUNTIME)
     for e in ("RSX_SELF_EPOCH", "RSX_SELF_READ_ONLY", "RSX_SELF_RESOLVE", "RSX_SELF_SCISSOR", "RSX_SELF_TRACE"):
         assert f'getenv("{e}")' in src, e
     assert "on = (e && e[0] == '1'); }" in src[src.index('getenv("RSX_SELF_SCISSOR")') - 120:][:200], \

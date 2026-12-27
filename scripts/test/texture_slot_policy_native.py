@@ -6,6 +6,9 @@ import argparse
 import os
 from pathlib import Path
 import subprocess
+import sys
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'diag'))
+from backend_text import backend_text  # noqa: E402
 
 root = Path(__file__).resolve().parents[2]
 parser = argparse.ArgumentParser(description=__doc__)
@@ -14,7 +17,7 @@ parser.add_argument('--runtime', type=Path,
 runtime = parser.parse_args().runtime.resolve()
 work = root / 'scratch/texture-slot-policy-test'
 work.mkdir(parents=True, exist_ok=True)
-s = (runtime / 'libs/video/rsx_d3d12_backend.c').read_text(encoding='utf-8')
+s = backend_text(runtime)
 # The slot is chosen; what follows uploads the texture and needs a device.
 at = s.index('    /* RSX_TEXUPSTAT=1:', s.index('    const u32 key_off = off;'))
 s = s[:at] + '    return slot >= 0 ? slot : freeslot;\n' + s[at:]

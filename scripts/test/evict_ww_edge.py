@@ -11,6 +11,9 @@ import shutil
 import subprocess
 import tempfile
 from pathlib import Path
+import sys
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'diag'))
+from backend_text import backend_text  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
 RUNTIME = Path(os.environ.get("PS3RECOMP_DIR", ROOT.parent / "ps3recomp-tourline5"))
@@ -43,7 +46,7 @@ int main(int argc, char** argv)
 
 
 def main():
-    be = (RUNTIME / "libs/video/rsx_d3d12_backend.c").read_text(encoding="utf-8").replace("\r\n", "\n")
+    be = backend_text(RUNTIME).replace("\r\n", "\n")
     i = be.index("static int rt_evict_edges(")
     fn = be[i:be.index("\n}\n", i) + 3]
     wb = be[be.index("static void off_rt_evict_writeback(int slot)"):be.index("/* Free a target as eviction does")]

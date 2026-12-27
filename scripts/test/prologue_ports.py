@@ -8,6 +8,9 @@ import os
 from pathlib import Path
 import subprocess
 import tempfile
+import sys
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'diag'))
+from backend_text import backend_text  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
 parser = argparse.ArgumentParser(description=__doc__)
@@ -25,7 +28,7 @@ def block(source, start, end):
 
 pad = (runtime/'libs/input/cellPad.c').read_text(encoding='utf-8')
 fp = (runtime/'libs/video/rsx_fp_decompiler.c').read_text(encoding='utf-8')
-backend = (runtime/'libs/video/rsx_d3d12_backend.c').read_text(encoding='utf-8')
+backend = backend_text(runtime)
 pressure = block(pad, '        static const struct { u8 word; u8 bit; u8 off; } pm[]', '\n    }\n')
 registers = block(fp, '#define FP_REG_HEAD', 'static int rsx_fp_decompile_internal(')
 sample = block(backend, 'static int fp_sample_share_on(void)', 'static int texture_volume_on(void)')

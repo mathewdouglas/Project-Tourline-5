@@ -209,8 +209,12 @@ static double record(ID3D12GraphicsCommandList* cl, int queue)
     LARGE_INTEGER f, a, b; QueryPerformanceFrequency(&f); QueryPerformanceCounter(&a);
     rs = 0x1234567u; int on = 0;
     if (queue) rec_hook(cl);
-    ID3D12Device_CreateRenderTargetView(dev, col[0], NULL, rt);
     const FLOAT z[4] = {0, 0, 0, 1};
+    /* both targets start empty: the second is read before it is drawn to, and held the picture before */
+    ID3D12Device_CreateRenderTargetView(dev, col[1], NULL, rt);
+    trans(cl, col[1], D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_RENDER_TARGET);
+    cl->lpVtbl->ClearRenderTargetView(cl, rt, z, 0, NULL);
+    rec_fence(); ID3D12Device_CreateRenderTargetView(dev, col[0], NULL, rt);
     trans(cl, col[0], D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_RENDER_TARGET);
     cl->lpVtbl->ClearRenderTargetView(cl, rt, z, 0, NULL); cl->lpVtbl->ClearDepthStencilView(cl, ds, D3D12_CLEAR_FLAG_DEPTH, 1, 0, 0, NULL);
     for (int d = 0; d < DRAWS; d++) {
@@ -220,7 +224,7 @@ static double record(ID3D12GraphicsCommandList* cl, int queue)
                 trans(cl, col[on], D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE); on ^= 1;
                 trans(cl, col[on], D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_RENDER_TARGET);
                 rec_fence(); ID3D12Device_CreateRenderTargetView(dev, col[on], NULL, rt);
-            } else trans(cl, col[1], D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+            } else trans(cl, col[1], D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
             cl->lpVtbl->SetGraphicsRootSignature(cl, rsig); cl->lpVtbl->SetDescriptorHeaps(cl, 1, &srvh);
             cl->lpVtbl->IASetPrimitiveTopology(cl, D3D_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
             cl->lpVtbl->OMSetRenderTargets(cl, 1, &rt, FALSE, &ds);

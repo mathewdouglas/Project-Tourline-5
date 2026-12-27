@@ -26,13 +26,15 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'diag'))
+from backend_text import backend_text  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent.parent
 RT = Path(os.environ.get("PS3RECOMP_DIR", str(ROOT / "scratch" / "runtime")))
 
 
-def extract_prod_slices(backend_path: Path) -> str:
-    src = backend_path.read_text(encoding="utf-8")
+def extract_prod_slices(runtime: Path) -> str:
+    src = backend_text(runtime)
 
     def between(start: str, end: str) -> str:
         i = src.index(start)
@@ -452,7 +454,7 @@ int main(void)
 
 
 def main() -> int:
-    prod_code = extract_prod_slices(RT / "libs/video/rsx_d3d12_backend.c")
+    prod_code = extract_prod_slices(RT)
     with tempfile.TemporaryDirectory() as td:
         td_p = Path(td)
         src = td_p / "test_rsx_ix_fast.c"

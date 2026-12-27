@@ -15,6 +15,9 @@ from pathlib import Path
 import shutil
 import subprocess
 import tempfile
+import sys
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'diag'))
+from backend_text import backend_text  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
 RUNTIME = Path(os.environ.get("PS3RECOMP_DIR", ROOT.parent / "ps3recomp-tourline5"))
@@ -26,7 +29,7 @@ def cut(text, start, end):
 
 
 def main():
-    be = (RUNTIME / "libs/video/rsx_d3d12_backend.c").read_text(encoding="utf-8")
+    be = backend_text(RUNTIME)
     for env in ("RSX_RT_ALIAS_GUEST", "RSX_RT_WB_NEWER"):
         assert f'getenv("{env}")' in be, f"missing {env} switch"
     # All three texture-over-target lookups go through the check.

@@ -12,10 +12,11 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'diag'))
+from backend_text import backend_text  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
 RT = Path(os.environ.get("PS3RECOMP_DIR", str(ROOT.parent / "ps3recomp-tourline5")))
-BACKEND = RT / "libs" / "video" / "rsx_d3d12_backend.c"
 CLANG = Path(r"C:\Program Files\LLVM\bin\clang-cl.exe")
 
 
@@ -296,7 +297,7 @@ int main(void)
 
 
 def main() -> int:
-    src = BACKEND.read_text(encoding="utf-8", errors="replace")
+    src = backend_text(RT)
     with tempfile.TemporaryDirectory() as td:
         td = Path(td)
         cpath = td / "test_gt6_opts.c"

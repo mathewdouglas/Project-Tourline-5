@@ -3,11 +3,14 @@ import os
 from pathlib import Path
 import subprocess
 import tempfile
+import sys
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'diag'))
+from backend_text import backend_text  # noqa: E402
 
 root = Path(__file__).resolve().parents[2]
 runtime = Path(os.environ.get('PS3RECOMP_DIR', root.parent / 'ps3recomp-tourline5'))
 folder = Path(tempfile.mkdtemp(prefix='scissored-clear-', dir=root / 'scratch'))
-source = (runtime / 'libs/video/rsx_d3d12_backend.c').read_text()
+source = backend_text(runtime)
 start = source.index('static int display_rect_clear(')
 end = source.index('static void d3d12_set_render_target(', start)
 recording = source[start:end]

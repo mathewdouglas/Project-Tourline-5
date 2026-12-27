@@ -4,13 +4,16 @@ import re
 import shutil
 import subprocess
 import os
+import sys
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'diag'))
+from backend_text import backend_text  # noqa: E402
 root=Path(__file__).resolve().parents[2]
 runtime=Path(os.environ.get('PS3RECOMP_DIR',root.parent/'ps3recomp-tourline5'))
 work=root/'scratch/pso-async-test';work.mkdir(exist_ok=True)
 data=work/'data'   # recipes of an earlier run would change the counts
 if data.exists(): shutil.rmtree(data)
 data.mkdir()
-s=(runtime/'libs/video/rsx_d3d12_backend.c').read_text(encoding='utf-8')
+s=backend_text(runtime)
 # The driver calls and files the test plays itself: their definitions get another
 # name, a declaration stays in their place, and pso_async.c has the stand-ins.
 for name in ('pso_warm_dir','pso_warm_get','guest_pso_hash','guest_pso_recipe_hash_ok','create_guest_pso_cached',

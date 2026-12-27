@@ -4,10 +4,13 @@ from pathlib import Path
 import re
 import subprocess
 import tempfile
+import sys
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'diag'))
+from backend_text import backend_text  # noqa: E402
 
 root = Path(__file__).resolve().parents[2]
 runtime = Path(os.environ.get('PS3RECOMP_DIR', root.parent / 'ps3recomp-tourline5'))
-source = (runtime / 'libs/video/rsx_d3d12_backend.c').read_text(encoding='utf-8')
+source = backend_text(runtime)
 folder = Path(tempfile.mkdtemp(prefix='rt-self-read-', dir=root / 'scratch'))
 start = source.index('                    /* Exact aliases also reach this path')
 end = source.index('                    continue;', start)

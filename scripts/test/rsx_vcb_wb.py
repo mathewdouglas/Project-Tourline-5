@@ -25,10 +25,11 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'diag'))
+from backend_text import backend_text  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent.parent
 RT = Path(os.environ.get("PS3RECOMP_DIR", str(ROOT / "scratch" / "runtime")))
-BACKEND = RT / "libs" / "video" / "rsx_d3d12_backend.c"
 
 
 def extract_vp_record_cb(src: str) -> str:
@@ -102,6 +103,8 @@ typedef struct {{
 
 typedef struct {{ int parity; u32 ix_gen; }} FrameSlot;
 
+#include "{(RT / 'libs/video/rsx_target_scale.h').as_posix()}"
+static TsState s_ts;   /* no target drawn at another scale */
 static D3DState s_d3d;
 static FrameSlot s_fr;
 #define FR (&s_fr)
@@ -308,7 +311,7 @@ int main(void)
 
 
 def main() -> int:
-    src = BACKEND.read_text(encoding="utf-8")
+    src = backend_text(RT)
     vp_fn = extract_vp_record_cb(src)
     code = build_harness(vp_fn)
     with tempfile.TemporaryDirectory(prefix="rsx_vcb_wb_") as td:

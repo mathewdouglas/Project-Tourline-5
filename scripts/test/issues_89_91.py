@@ -3,13 +3,16 @@ import os
 from pathlib import Path
 import subprocess
 import tempfile
+import sys
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'diag'))
+from backend_text import backend_text  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
 RUNTIME = Path(os.environ.get("PS3RECOMP_DIR", ROOT.parent / "ps3recomp-tourline5"))
 
 
 def test_89_tex_ww_dense_dirty():
-    backend = (RUNTIME / "libs/video/rsx_d3d12_backend.c").read_text(encoding="utf-8")
+    backend = backend_text(RUNTIME)
     assert "RSX_TEX_WW_DENSE_DIRTY" in backend, "missing RSX_TEX_WW_DENSE_DIRTY rollback"
     assert "const int ww_dirty = (ww_now && c->ww_gen && !ww_clean && dense_dirty);" in backend
     assert "(ww_clean && (s_tww_check || c->ww_skips >= 128u)) || ww_dirty" in backend
@@ -127,7 +130,7 @@ def test_91_launcher_rpcs3_log_dir():
 
 
 def test_92_93_cull_polarity_and_cube_mips():
-    backend = (RUNTIME / "libs/video/rsx_d3d12_backend.c").read_text(encoding="utf-8")
+    backend = backend_text(RUNTIME)
     assert "no_cull_ff = (st && st->front_face == 0x0900u) ? 4u : 0u;" in backend, "missing #92 CW-only mirror bit2"
     assert "RSX_TEX_CUBE_MIPS" in backend, "missing #93 RSX_TEX_CUBE_MIPS rollback"
     assert "sv.TextureCube.MipLevels = levels;" in backend, "cube SRV must expose full mip chain"

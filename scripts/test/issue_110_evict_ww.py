@@ -13,6 +13,9 @@ Needs the runtime with this repo's patch applied: PS3RECOMP_DIR or ../ps3recomp-
 """
 import os
 from pathlib import Path
+import sys
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'diag'))
+from backend_text import backend_text  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
 RUNTIME = Path(os.environ.get("PS3RECOMP_DIR", ROOT.parent / "ps3recomp-tourline5"))
@@ -24,7 +27,7 @@ def cut(text, start, end):
 
 
 def main():
-    be = (RUNTIME / "libs/video/rsx_d3d12_backend.c").read_text(encoding="utf-8").replace("\r\n", "\n")
+    be = backend_text(RUNTIME).replace("\r\n", "\n")
     on = cut(be, "static int rt_evict_ww_on(void)", "static void off_rt_ww_own_write(")
     assert 'getenv("RSX_RT_EVICT_WW")' in on and "on = !(e && e[0] == '0');" in on, "switch must default on, =0 off"
 
