@@ -162,6 +162,8 @@ We extend that loop cleanly:
     - `A` / `Cross` / `Enter` / `Space` / `Left Click`: activate / toggle.
     - `B` / `Circle` / `Esc`: back / close modal / (on Home) prompt or exit.
     - `LB` / `RB` (`L1` / `R1`) / `Q` / `E`: switch top-level tabs.
+    - `LT` / `RT` (`L2` / `R2`) / `Z` / `C`: switch what is above a list: the group
+      in Settings, the game version in Mods and Saves.
     - `Y` / `Triangle`: quick-switch game version (`01.04` ↔ `02.11`) from Play
       tab, or secondary action (reorder mod / reset preset) on sub-tabs.
     - `X` / `Square`: context action (e.g. open mods/saves folder, view details).
@@ -178,13 +180,28 @@ See the interactive reference mockup at
 [docs/mockups/launcher-ui-mockup.html](mockups/launcher-ui-mockup.html) for
 layout, visual hierarchy, and all interactive states.
 
+### 5.0 Visual direction (mock-up of 2026-12-27; it wins where 5.1 to 5.7 differ)
+
+- **One picture carries the design.** The player's own pictures (`F12`,
+  `Pictures\Tourline 5`) fill the Play page, newest first, and `X` shows the next.
+  With no picture yet, the PT5 mark on flat blue takes its place, so no game art
+  ships with the launcher.
+- **Two layouts only.** Play: picture above, a solid deck below with title, version
+  and one large Play block. Every other page, setup and crash recovery included: the
+  picture shrinks into the left column, the list is on the right, and the text under
+  the picture explains the chosen row.
+- **The bottom bar names what each button does to the chosen row**, so a controller
+  never has to move into the left column.
+- **Colour:** near-black or white, following Windows' app theme. Blue is for Play and
+  for what is on; the chosen row is inverted. No gradients, glass, shadows, pills,
+  badges or text over the picture.
+- **Type:** Archivo (SIL Open Font License, notice in `third_party_notices/`), wide
+  for titles, loaded from the exe with DirectWrite; Segoe UI if that fails.
+- **Words for players:** no exe names, `toml` keys or internal terms.
+
 ### 5.1 Play (Home) tab
 
-- **Visual direction:** Neutral obsidian/graphite studio aesthetic inspired by
-  Gran Turismo 5/7 and modern PlayStation UI — crisp typography, hairline
-  separators, generous negative space, high-contrast pure-white primary focus
-  controls, and restrained `PT5` blue/red brand accents (no cluttered dashboard
-  card grids).
+- **Visual direction:** see 5.0.
 - **Header:** Integrated dark title bar with the `PT5` wordmark
   (`assets/branding/pt5-logo.png`), version label, 5 primary tabs (`Play`,
   `Settings`, `Mods`, `Saves`, `System`), and a quiet inline update link when
