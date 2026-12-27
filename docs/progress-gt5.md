@@ -11,6 +11,9 @@
 - **Checked on 01.04, High Speed Ring, 1440p, DLSS Quality:** 2560x720 a player with 4x MSAA, 60 FPS held, replay
   about 6 ms. Pause menu, the way back to the menus and a one-player race afterwards (DLSS at 1706x960 again) are
   right. With ray tracing and HDR switched on both halves look the same. Not checked: 02.11, 720p, 1080p, FSR.
+- **Not a fault: the dark road just after High Speed Ring's start line** (hard edge across the road, also in 0.8.8 and with
+  ray tracing). `RSX_CAP` of nine pictures: seen from the sun, the building beside the line covers the whole road in the
+  nearest shadow map, and the edge is where the building ends.
 - **For tests:** `PAD_FILE2=<path>` is a second scripted controller; `RSX_PASS_LOG=<path>` lists the next picture's
   passes once that file appears.
 
