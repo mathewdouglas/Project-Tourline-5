@@ -226,6 +226,11 @@ static int gf_ring_place(const GfStream* t, u32 vmin, u32 vmax, GfPlace* pl)
 static int vgpu_finish_impl(void);
 static int vgpu_finish(void) { return vgpu_finish_impl(); }
 
+/* ray tracing off */
+static int ray_dxr_on(void) { return 0; }
+static u64 s_rtm_ixhash;
+static u64 rtm_hash(const void* p, u32 n, u32 b) { (void)p; (void)n; (void)b; return 0; }
+
 PROD_SLICES_HERE
 
 static uint32_t rng_s = 0x13579BDFu;

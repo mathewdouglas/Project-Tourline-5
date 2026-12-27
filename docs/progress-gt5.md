@@ -15,10 +15,13 @@
   random moves; now 0 and 0. How often the game gets into that is not known.
 - **The record thread gives nothing for plain calls:** 6,000 draws take the calling thread 0.84 ms directly and
   0.96 ms through the queue on an RTX 4060. Only a race can show whether the game's own lists are different.
-- **Thirteen tests that cut code out of the renderer do not run,** and did not before the split either: their
-  stand-ins are older than the code (`rsx_ix_fast`, `rsx_gt6_opts`, `pso_async`, `rt_self_read`, `scissored_clear`,
-  `self_read_share`, `shader_window`, `dxbc_bundle_native`, `issues_85_88`, `issues_89_91`) or they need the
-  shader compiler's DLLs (`dxc_fast_bench`, `shader_compiler`, `vp_fallback_pso`).
+- **Seven tests that cut code out of the renderer do not run,** and did not before the split either: their
+  stand-ins are older than the code (`rsx_gt6_opts`, `pso_async`, `rt_self_read`, `self_read_share`,
+  `shader_window`, `issues_85_88`, `issues_89_91`). Six more were repaired or only needed `third_party/dxc`, and pass.
+- **Clean lift and 01.04 build:** the exe is 3.2 MB smaller, and the 39,544 calls that asked whether a thread's
+  variables were set up are all gone.
+- **`ppu_opt_check.py` knows `ppu_fp.h`:** 5,000 functions, 80,000 runs, 0 differ. **`spu_merge_fuzz.py`** gives
+  loops that never ended small counts too, so all nine new loops of W4 are compared (`FUZZ_ONLY=<address>` for one).
 
 **2026-12-27, `feature/0.8.9-record`: five hidden costs in the compiled code, read from the 0.8.8-era exe. NOT built or run yet.**
 

@@ -104,6 +104,7 @@ int main(int argc, char** argv)
 {
     const int states = argc > 1 ? atoi(argv[1]) : 8; s_r = argc > 2 ? (uint32_t)atoi(argv[2]) * 2654435761u | 1u : 12345u;
     const int patience = argc > 3 ? atoi(argv[3]) : 2;      /* states a block may fail to end from before it is left */
+    const char* const only = getenv("FUZZ_ONLY");           /* one block's address, for a loop that hardly ends */
     setvbuf(stdout, NULL, _IONBF, 0);
     OLD_REG(); s_side = 1; NEW_REG();
     spu_context* base = _aligned_malloc(sizeof *base, 64); spu_context* a = _aligned_malloc(sizeof *a, 64); spu_context* b = _aligned_malloc(sizeof *b, 64);
@@ -112,18 +113,25 @@ int main(int argc, char** argv)
     int same = 0, bad = 0, late = 0, crash = 0, covered = 0, missing = 0, nans = 0;
     for (int i = 0; i < s_ne; i++) {
         if (!s_e[i].fn[0] || !s_e[i].fn[1]) { missing++; continue; }
+        if (only && s_e[i].pc != strtoul(only, NULL, 16)) continue;
         int ok = 0, slow = 0;
-        for (int s = 0; s < states && slow < patience; s++) {
+        /* A loop with a random count hardly ends: such a block gets states with small numbers in most registers too. */
+        for (int s = 0, few = 0; s < states && few < 3 * patience; s++) {
+            const int little = slow >= patience;
             s_plain = s % 4 != 3;
             uint32_t* L = (uint32_t*)base->ls_store;
             if (!s || s_plain != (s && (s - 1) % 4 != 3)) for (int k = 0; k < 65536; k++) L[k] = _byteswap_ulong(word());
             else for (int k = 0; k < 2048; k++) L[rnd() & 65535u] = _byteswap_ulong(word());
             for (int r = 0; r < 128; r++) for (int k = 0; k < 4; k++) base->gpr[r]._u32[k] = word();
+            if (little) for (int r = 0; r < 128; r++) if (rnd() % 8) {
+                const uint32_t v = rnd() % 3 ? 1u + rnd() % 24 : rnd() % 2 ? (rnd() % 2048) * 16u : 0u - (1u + rnd() % 24) * (rnd() % 2 ? 1u : 16u << rnd() % 4);
+                for (int k = 0; k < 4; k++) base->gpr[r]._u32[k] = rnd() % 4 ? v : 1u + rnd() % 24;
+            }
             base->gpr[1]._u32[0] = 0x3F000u;
             base->pc = s_e[i].pc; base->image_id = 7;
             memcpy(a, base, sizeof *a); a->ls = a->ls_store;
             int q = run(&ra, s_e[i].fn[0], a, 40);
-            if (q == 0) { late++; slow++; continue; }
+            if (q == 0) { late++; slow++; few += little; continue; }
             if (q == 2) { crash++; continue; }
             memcpy(b, base, sizeof *b); b->ls = b->ls_store;
             int p = run(&rb, s_e[i].fn[1], b, 4000);
@@ -136,7 +144,9 @@ int main(int argc, char** argv)
             } else { same++; ok = 1; }
         }
         covered += ok;
+        if (!ok && getenv("FUZZ_LIST")) printf("  not compared: %05X\n", s_e[i].pc);
     }
-    printf("%s: %d of %d blocks compared, %d runs the same, %d but for a NaN's bits, %d differ, %d did not end, %d faulted, %d missing\n", bad || missing ? "FAIL" : covered * 10 < s_ne * 6 ? "TOO FEW BLOCKS" : "PASS", covered, s_ne, same, nans, bad, late, crash, missing);
-    fflush(stdout); TerminateProcess(GetCurrentProcess(), bad || missing || covered * 10 < s_ne * 6);
+    const int need = only ? 10 : s_ne * 6;
+    printf("%s: %d of %d blocks compared, %d runs the same, %d but for a NaN's bits, %d differ, %d did not end, %d faulted, %d missing\n", bad || missing ? "FAIL" : covered * 10 < need ? "TOO FEW BLOCKS" : "PASS", covered, s_ne, same, nans, bad, late, crash, missing);
+    fflush(stdout); TerminateProcess(GetCurrentProcess(), bad || missing || covered * 10 < need);
 }

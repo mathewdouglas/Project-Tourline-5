@@ -51,6 +51,7 @@ static u32 s_mask_zeta_off, s_clear_presents, s_dbg_clears_since_present;
 static unsigned s_clear_present_flip, flips = 1;
 static int presents, resets;
 static u32 target;
+static void rs_unmargin(u32* w, u32* h) { (void)w; (void)h; }   /* the game at its full Screen Size */
 static int blink_dbg(void) { return 0; }
 static int rsx_stencil_mask_pass(const rsx_state* st) { (void)st; return 0; }
 static int depth_keep_on(void) { return 1; }
