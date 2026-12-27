@@ -26,8 +26,16 @@
 - **Seen and still open:** in the canyon behind the main menu a car door has the game's own reflection for a moment after a
   camera cut while the rest is traced; in the old town a faint blue light on the ground beside a dark blue car (both ray tracing).
 - **01.04 with a fresh profile against 0.8.8** (`gt5_b103a`, crowded Monza, five uncapped races each): 97.2 against 93.9 FPS
-  (+3.5%), slowest 1% 15.9 against 19.4 ms, walker 8.5 against 9.1 ms. The 02.11 comparison of the same day does not
-  count: the renderer changed between its profile and its build.
+  (+3.5%), slowest 1% 15.9 against 19.4 ms, walker 8.5 against 9.1 ms.
+- **02.11 with a fresh profile against 0.8.8** (`gt5_211_b105p`, five uncapped races each, without each side's first): 91.4
+  against 89.4 FPS (+2.2%), slowest 1% 19.6 against 21.7 ms, walker 8.1 ms in both. The first race of a set is slow (68.8 and
+  85.5 FPS) because the harness starts it with an empty shader cache. An earlier comparison that day did not count: the
+  renderer had changed between its profile and its build.
+- **The graphics card's time rose there from 3.51 to 4.16 ms:** `RSX_SELF_FRESH` made 5 to 6 more copies of the whole
+  picture for glass on the cars of a crowded grid (57 to 64 MiB a picture instead of 26).
+- **`RSX_SELF_FAR` (5.5; `0` never):** in a race glass keeps the shared copy, as before, on a car so far off that a metre of it is
+  less than 5.5 hundredths of half the picture's height (about 30 m; a lamp of 12 pixels at 1080p). Menus and showrooms are
+  not touched. Offline test passes; the race measurement is running.
 
 **2026-12-27, `feature/0.8.9-record`: two-player races are drawn at the output's size (#107).**
 
@@ -82,7 +90,7 @@
 - **`ppu_opt_check.py` knows `ppu_fp.h`:** 5,000 functions, 80,000 runs, 0 differ. **`spu_merge_fuzz.py`** gives
   loops that never ended small counts too, so all nine new loops of W4 are compared (`FUZZ_ONLY=<address>` for one).
 
-**2026-12-27, `feature/0.8.9-record`: five hidden costs in the compiled code, read from the 0.8.8-era exe. NOT built or run yet.**
+**2026-12-27, `feature/0.8.9-record`: five hidden costs in the compiled code, read from the 0.8.8-era exe. Written before the first build; since built and run (the entries above).**
 
 Found by disassembling `gt5_b100a.exe` instead of reading source. All changes are meant to be exact and serve
 both engines. **The counts are measured; any gain in speed is a hypothesis until a race shows it.**
@@ -110,7 +118,7 @@ both engines. **The counts are measured; any gain in speed is a hypothesis until
   (`LOAD-03`) keeps saves whole if the game is closed. The compiler's stack checks (3,209 in SPU code) stay too:
   they are a safety net.
 
-**2026-12-27, `feature/0.8.9-record`: the slowest 1% at Monza is the walker waiting out a whole replay. A fix is written (`RSX_COPY_SNAP_ALL`), NOT built or run yet.**
+**2026-12-27, `feature/0.8.9-record`: the slowest 1% at Monza is the walker waiting out a whole replay. A fix is written (`RSX_COPY_SNAP_ALL`). Written before the first build; since built and run (the entries above).**
 
 Neon's review gives 0.4 points to the slowest 1% (about 21 ms on the i5-12400F, uncapped crowded Monza). Read
 from recordings made for 0.8.4 to 0.8.8; **the fix is written, not built or run yet**.
@@ -139,7 +147,7 @@ from recordings made for 0.8.4 to 0.8.8; **the fix is written, not built or run 
 - **To do on a free PC:** the test; Monza with `GT5P_AB=8f RSX_COPY_SNAP_ALL=3`; read `copy waits`; compare
   the slowest 1%.
 
-**2026-12-27, `feature/0.8.9-record`: the codebase review's 8.5 of 10 checked point by point; rejected experiments taken out of the code. NOT built, lifted or run yet: the PC is held for the 0.8.8 release build.**
+**2026-12-27, `feature/0.8.9-record`: the codebase review's 8.5 of 10 checked point by point; rejected experiments taken out of the code. Written before the first build; since lifted, built and run (the entries above).**
 
 - **Finding 1, one renderer file and one thread that records D3D12 calls: true in part.** The draw loop takes 6.7 to 7.8 ms of a picture of about 11 ms. Making replay 2 ms longer makes the picture 4.8% longer, the game's frame thread 7.7%, prep 3.5%, the walker nothing: no stage alone sets the pace. The size of the file costs no speed by itself. A thread for the calls is written (`RSX_RECORD_THREAD`, 0; commit `334b1de2`), its gain unknown.
 - **Finding 2, the slowest 1% and PCs with four threads: true** (about 21 to 23 ms; 43 to 49 FPS on a crowded grid, 77 ms of CPU a picture). With eight threads or fewer the CPU is full, so only less work helps. For the slowest 1% see the entry above.

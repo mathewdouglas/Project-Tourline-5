@@ -108,10 +108,13 @@ int main(void)
       self_capture_at(1, 50, full, &sc, glass, NULL); self_capture_at(1, 50, full, &sc, glass, NULL);
       self_drawn(2); self_drawn(-1);                                                    /* another target, none */
       self_capture_at(1, 50, full, &sc, glass, NULL); CHECK(copies == (share ? 1 : 3));
-      self_drawn(1); self_drawn(1); CHECK(!share || s_self_again == (fresh ? 1 : 0));
+      self_drawn(1); self_drawn(1); 
+      copies = 0; { const LONG was = s_self_shared;   /* RSX_SELF_FAR: a distant car keeps the old one */
+        self_capture_at(1, 50, full, &sc, glass | 2, NULL); CHECK(copies == (share ? 0 : 1) && s_self_shared == was + (share ? 1 : 0)); }
       copies = 0;
       self_capture_at(1, 50, full, &sc, glass, NULL); self_capture_at(1, 50, full, &sc, glass, NULL);
-      CHECK(copies == (!share ? 2 : fresh ? 1 : 0)); }
+      CHECK(copies == (!share ? 2 : fresh ? 1 : 0));
+      CHECK(!share || s_self_again == (fresh ? 1 : 0)); }
     printf("ok copies shared=%ld\n", (long)s_self_shared);
     return 0;
 }
@@ -128,7 +131,7 @@ def compiler():
 
 def test_rule():
     src = backend_text(RUNTIME)
-    start = src.index("typedef struct { ID3D12Resource* res; u32 ep; float vp[4]; D3D12_RECT sc; u8 valid; } SelfLast;")
+    start = src.index("typedef struct { ID3D12Resource* res; u32 ep; float vp[4]; D3D12_RECT sc; u8 valid, stale; } SelfLast;")
     end = src.index("static void off_rt_self_capture_box(int slot, const D3D12_BOX* box)\n{", start)
     work = Path(tempfile.mkdtemp(prefix="self-share-", dir=ROOT / "scratch"))
     (work / "t.c").write_text(HARNESS.replace("SOURCE", src[start:end]), encoding="utf-8")
@@ -145,7 +148,7 @@ def test_rule():
 
 def test_wiring():
     src = backend_text(RUNTIME)
-    for e in ("RSX_SELF_EPOCH", "RSX_SELF_READ_ONLY", "RSX_SELF_RESOLVE", "RSX_SELF_SCISSOR", "RSX_SELF_TRACE", "RSX_SELF_FRESH"):
+    for e in ("RSX_SELF_EPOCH", "RSX_SELF_READ_ONLY", "RSX_SELF_RESOLVE", "RSX_SELF_SCISSOR", "RSX_SELF_TRACE", "RSX_SELF_FRESH", "RSX_SELF_FAR"):
         assert f'getenv("{e}")' in src, e
     assert "on = (e && e[0] == '1'); }" in src[src.index('getenv("RSX_SELF_SCISSOR")') - 120:][:200], \
         "the region copy must stay opt-in"
