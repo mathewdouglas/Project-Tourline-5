@@ -1,11 +1,34 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-28, `feature/0.8.9-record`: a few FPS on 2.11's starting grid page with HDR on (`RSX_HDR_KEEP`: 1, the default; 0 as before).**
+
+- **Reported by the user** with a debug report: 7.6 FPS on the page before the race (Sarthe 2009, 3440x1440, HDR, RT Full, MSAA 4x), and normal again in the race.
+- **In the report:** 7360 MB of graphics memory in use of a 6571 MB budget, 8218 MB at the peak, 2999 MB in the race; the game's private memory 10.7 GB against 6.3 GB.
+  `0x2EC0000` was made anew 1514 times as the full picture with 4 samples.
+- **Cause:** that page draws its picture and a 2048x128 strip into the same memory, every frame. With HDR (`RSX_HDR_SCENE`) the picture is kept in floats and the strip is not, so
+  each took the other's target away: two waits for the GPU, two targets made and two released a frame. Without HDR both have one format, and the strip goes into the picture's target.
+- **Now** a small 8-bit picture goes into the float target too while the big one was drawn there within the last two frames. Later uses of that memory, a menu's strips, get 16 bits again.
+- **Checked** on the same page at the user's settings, one run each: with `0`, 11 to 26 FPS and graphics memory from 2.8 to 6.1 GB within a minute; with `1`, 44 to 56 FPS and 2.8 GB throughout.
+  The page looks the same, and the race after it starts as before. **Not checked:** other pages, by eye on the HDR monitor.
+
+**2026-12-28, `feature/0.8.9-record`: traced reflections outdoors were too bright (`RSX_RT_REFL_LIGHT`: 0.35, the default; 1 as before).**
+
+- **Reported by the user** with debug reports: the black GT by Citroen on Circuit de la Sarthe 2009 (2.11, RT Full) had pale, hard-edged patches on its bonnet and shoulders and washed-out trees in its paint.
+- **Measured** on a halted race with the cube shown in place of the picture (`RSX_RT_DEBUG=5`): the sky is as bright in GT5's cube as on screen, but the track is not. In linear light trees have
+  about 0.1 to 0.3 of the picture's brightness there, grass 0.04 to 0.14, the road 0.01. GT5's paint makes up for it: it takes the cube `3 x` Fresnel. A ray's hit had the picture's full
+  brightness and still went through that weight, so everything but the sky came back about three times as strong as from real paint.
+- **Now** what a ray meets (track, cars, their windows) counts 0.35. A ray that meets nothing keeps the cube, as before. Indoors nothing changes (the car list, dealerships).
+- **Checked** on that car and track, halted, at 1, 0.5, 0.35 and 0.2 against the game's own reflections (`RSX_RT_SPLIT=0`), in the chase and bonnet views: 0.35 is close to the game's look and
+  still shows cars and trees. Wet roads do not use the cube and are not touched. 01.04 at night (Route 7, light cars): hardly a difference.
+- **The same day, F1 > Driving > Chase view:** no "See the picture" there any more, and the text says that the camera swings once you drive on. A halted picture cannot show it.
+
 **2026-12-28, `feature/0.8.9-record`: "Preparing shaders" can be skipped with a controller, and shows its button (`GT5P_PREP_PAGE_PAD=0`: only Enter, as before).**
 
 - **Why not before:** the game polls the controllers, and it is not running yet on that page. Now the page's thread polls them itself (`pad_host_menu_poll` in `cellPad.c`),
   only while there is something to skip, and once the page is up, because starting SDL takes a moment.
 - The lower face button or Start skips. The button shown is the controller's, or as chosen in Button prompts, or Enter without a controller; Enter always works.
   A button still held from the launcher does not count: it has to be let go for 0.25 s first, and the controller connected for 0.7 s. The press is felt like a choice in the menus.
+- **Checked:** 01.04 with an empty shader cache and a scripted Cross (`PAD_HOLD`) with the DualSense connected: stopped 5 s into building, went on into the game. The page's buttons: `menu_modern.py`'s pictures.
 
 **2026-12-28, `feature/0.8.9-record`: menu clicks on a DualSense over Bluetooth: every press, and a click instead of a buzz (`PAD_MENU_CLICK`: 1, the default; 0 as before).**
 

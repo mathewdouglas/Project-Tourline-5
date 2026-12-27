@@ -186,7 +186,7 @@ gt5p_menu::Row modern_row(const ModernPlace& e)
         for (const wchar_t* s : scales) r.slider |= !wcscmp(it.label, s);
     }
     const std::wstring page = p.page;
-    r.see = (page == L"Picture" || page == L"Detail" || page == L"Driving") && group != L"Shaders";
+    r.see = (page == L"Picture" || page == L"Detail" || page == L"Driving") && group != L"Shaders" && group != L"Chase view";   /* the chase camera only swings while the car moves: nothing to see in a halted picture */
     if (p.needs)
         for (const Item& on : items())
             if (modern_is(on, p.needs) && !wcscmp(on.choices[choice_index(on)].label, L"Off")) {

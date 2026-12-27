@@ -26,6 +26,8 @@ versions follow [SemVer](https://semver.org/).
 - **Ray tracing: clean thin lines on cars (`01.04` and `2.11`):** without an upscaler, door gaps, bonnet edges and lamp trims were rows of dots with ray tracing on. Your multisampling setting (MSAA) now works together with ray tracing. It costs some graphics card time; SMAA in `F1` is the faster choice. Rollback: `RSX_RT_MSAA=0`.
 - **Ray tracing: even shadows from distant fences and trees (`01.04` and `2.11`)** instead of dark specks on the grass. Rollback: `RSX_RT_SOFT_HOLES=0`.
 - **Ray tracing: smoother reflections of door handles and mirrors in a car's own paint (`01.04` and `2.11`).** Rollback: `RSX_RT_REFL_AA=0`.
+- **Ray tracing: reflections on cars outdoors are no longer too bright (`01.04` and `2.11`):** dark cars had pale patches and washed-out trees in their paint. Rollback: `RSX_RT_REFL_LIGHT=1`.
+- **HDR: the starting grid page of `2.11` no longer drops to a few FPS** and no longer fills the graphics card's memory. Rollback: `RSX_HDR_KEEP=0`.
 - **Race adjustments (RA) with the right stick (`01.04` and `2.11`):** while the RA menu is open the right stick works it and the camera waits. A button for the menu can be chosen in `F1` > Hotkeys. Rollback: `GT5P_RA=0`.
 - **Messages, the speed sign and the FPS counter are part of the picture (`01.04` and `2.11`),** so that programs which stream only the game's picture can show them too. Rollback: `GT5P_NOTES_IN_PICTURE=0`.
 
