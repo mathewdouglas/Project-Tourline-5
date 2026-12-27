@@ -30,7 +30,7 @@ index 7e670f6e..179edb56 100644
  void wheel_host_set_ffb_mute(int on) { (void)on; }
  void wheel_host_set_map(const char* steer, const char* pedals, const char* buttons) { (void)steer; (void)pedals; (void)buttons; }
 diff --git a/libs/video/d3d12/passes.inc b/libs/video/d3d12/passes.inc
-index 5534f738..183670b0 100644
+index 5534f738..73fa071d 100644
 --- a/libs/video/d3d12/passes.inc
 +++ b/libs/video/d3d12/passes.inc
 @@ -1546,8 +1546,183 @@ static void overlay_draw(ov_layer* o, u32 fi)
@@ -78,8 +78,8 @@ index 5534f738..183670b0 100644
 +            " if (uv.x > 1 || uv.y > 1) c = ink;"
 +            /* The list's side is measured from the right in heights, so it is as wide in every shape of picture. */
 +            " float r = (1 - v.uv.x) * size.x, b = 1 - v.uv.y;"
-+            " float k = (1 - side * (1 - smoothstep(0.70, 1.28, r))) * (1 - low * (1 - smoothstep(0.27, 0.69, b)))"
-+            "  * (1 - ask * (1 - smoothstep(0.12, 0.68, b))) * (1 - max(low, side) * 0.74 * smoothstep(0.78, 1.02, b)) * (1 - all);"
++            " float k = (1 - side * (1 - smoothstep(0.92, 1.38, r))) * (1 - low * (1 - smoothstep(0.30, 0.74, b)))"
++            "  * (1 - ask * (1 - smoothstep(0.12, 0.68, b))) * (1 - max(low, side) * 0.86 * smoothstep(0.78, 1.02, b)) * (1 - all);"
 +            /* Half a step of noise: 8 bits show rings in a gradient this long. */
 +            " float n = frac(52.9829189 * frac(dot(v.p.xy, float2(0.06711056, 0.00583715)))) - 0.5;"
 +            " return float4(lerp(ink, c, k) + (k < 1 && k > 0 ? n / 255 : 0), 1); }";
