@@ -1,5 +1,32 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-28, `feature/0.8.9-record`: the right stick works the RA menu and the view waits (`GT5P_RA`); messages are drawn in the picture (`GT5P_NOTES_IN_PICTURE`).**
+
+- **RA (TCS, ASM, ABS, torque split, brake balance) has no button in the game's default controls:** all 16 buttons were tried in a race on 01.04, none
+  opens it. The game only offers it under its own Options > Controller. So "Right stick for RA" (`PAD_RS_DPAD`, #90) did nothing for a player who
+  had not set buttons there, and it took the stick from Look around for the whole race.
+- **What the game does** (both executables, same layout): `GTInput::RaceInput` holds one player's controls. The block at `this+0x284` has a word
+  of buttons at +0x2C: bits 4 and 5 choose, 6 opens and closes, 7 and 8 change. +0x18C says whether the menu is open, +0x198 which item is
+  chosen, +0x1AC the controller's port. The menu closes itself after 600 ticks without a press.
+- **`GT5P_RA` (1; `0` as before):** `src/gt5p_ra.cpp` wraps the reading of the controls, tells the pad code whether the menu is open and adds presses.
+  Menu closed: the stick is the view's (or the D-Pad without Look around). Menu open: up and down choose, left and right change, again and again
+  while held, and the view waits. If the menu opens or closes with the stick held over, the stick does nothing until it has been in the
+  middle. New hotkeys for the menu, off by default: `GT5P_RA_PAD`, `GT5P_RA_KEY` (F1 > HOTKEYS).
+- **Wrong at first:** left and right chose and up and down changed. The menu is a list from top to bottom and its values are bars from left to right.
+- **Messages did not appear over Steam Link** (reported by a player): they were windows of their own over the game's window. Steam Link itself was not
+  tried here; that it takes only the game's picture is a hypothesis. `GT5P_NOTES_IN_PICTURE` (1; `0`: windows as before): messages, the
+  speed sign and the FPS counter are drawn in the game's picture. The shader signs stay windows, because they appear while the picture
+  stands still. Long messages were cut off at the old window's width; they are now as wide as their text.
+- `scripts/test/ra_stick.py` checks the stick's rules. `scripts/test/lod.py` runs again (missing stand-ins, and a runtime path that no longer exists).
+- **Checked in a race at Monza, 01.04 and 02.11, one run each with the same presses:** the view turns; RA opens; down twice chooses ASM, left and right switch it
+  off and on, the view stands still; RA closes at one press and the view turns again; RA opened with the stick held over changes nothing and
+  the view goes back to the middle; RA closes by itself. "Picture saved" and the speed sign are in pictures taken of the window. With
+  `GT5P_NOTES_IN_PICTURE=0` the FPS counter is missing in such a picture, as reported for Steam Link (01.04, main menu).
+- An earlier run missed the closing press: the race clock lost about a second there while four test compiles ran beside the game. It did not
+  come again in two runs on a quiet PC.
+- **Not checked:** torque split on a car with four-wheel drive, a real controller, Steam Link.
+- **`feature/launcher-ui` merged** (the entry below): all of its offline tests pass here, `pt5_launcher` builds. `issues_89_91.py` runs again.
+
 **2026-12-28, `feature/launcher-ui`: the launcher has a window (`PT5_LAUNCHER_UI`, 1; `0` as in 0.8.8). For 0.8.9.**
 
 - **What it is:** `tourline5.exe` opens a window for controller, keyboard and mouse, drawn with Direct2D, no new files in the player ZIP but the typeface's licence. Play is chosen already; settings, mods, saves, system, setup and a page after a crash. The window closes when the game's window is there and comes back only after a crash, a freeze or an error (user's decision). Design, files and decisions: `docs/plan-launcher-ui.md`, section 0.
