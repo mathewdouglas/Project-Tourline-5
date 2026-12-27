@@ -15,7 +15,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0,str(ROOT/'scripts'))
-import spu_regpromo as rp
+import lifted_fn
 import spu_region
 import spu_sysv
 import target
@@ -23,7 +23,7 @@ import target
 
 def functions(path):
     lines = path.read_text().splitlines()
-    lines = spu_region.strip(rp.strip([l for l in lines if '/* spu_native_patch */' not in l]))
+    lines = spu_region.strip([l for l in lines if '/* spu_native_patch */' not in l])
     result = {}
     for i,line in enumerate(lines):
         match = re.fullmatch(r'void \w+_spu_func_([0-9A-F]{8})\(spu_context\* ctx\) \{',line)
@@ -36,7 +36,7 @@ def functions(path):
 def stopped(body):
     out = []
     for line in body:
-        line = rp.stopify(line)
+        line = lifted_fn.stopify(line)
         line = re.sub(r'\bgt5p_\w+_spu_func_([0-9A-F]{8})\(ctx\)',
                       lambda m:'fake_call(ctx,0x'+m[1]+'u)',line)
         out.append(line)

@@ -60,7 +60,7 @@ GPR_PLAIN = re.compile(r"ctx->gpr\[(\d+)\](?!\.)")
 FORBIDDEN_PROMO = (
     "spu_rdch", "spu_wrch", "spu_rchcnt", "spu_stop", "spu_halt",
     "spu_indirect_branch", "spu_ib_direct_ok", "spu_native_patch",
-    "spu_regpromo", "spu_region", "spu_selfloop", "&ctx->gpr",
+    "spu_region", "spu_selfloop", "&ctx->gpr",
 )
 
 DRAIN_CALL_RE = re.compile(
@@ -381,7 +381,7 @@ def merge_file(path: Path, mode: str, max_blocks: int = 16, max_indeg: int = 4, 
         if any(
             m in l
             for l in body
-            for m in ("/* spu_native_patch */", "/* spu_regpromo */", "/* spu_region */", "/* spu_selfloop */")
+            for m in ("/* spu_native_patch */", "/* spu_region */", "/* spu_selfloop */")
         )
     }
     edges = []

@@ -1,5 +1,5 @@
 /* 01.04 b0196FF40, no-probe, double-intermediate lift only. Insert after
- * regpromo/skin hooks with "if (gt5p_native_w4_...(ctx)) return;".
+ * other hooks with "if (gt5p_native_w4_...(ctx)) return;".
  * Both leave the next indirect branch queued. Only a runtime-approved
  * C318 -> C318 direct branch may stay inside the kernel.
  * GT5P_NATIVE_W4_PACK=1 at startup. See scripts/test/native_w4_pack.py. */

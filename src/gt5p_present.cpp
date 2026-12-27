@@ -176,10 +176,6 @@ extern volatile int g_gt5p_keep_small;   /* gt5p_native_cull_kernel.h */
 void cellGcmTickVBlank(void);
 void cellGcmTickFlip(void);
 void cellGcm_rsx_process_fifo(void);
-#ifdef GT5P_WALKACCT_BUILD   /* private diagnostic builds only: src/gt5p_walkacct.cpp */
-void gt5p_wa_walk_begin(void);
-void gt5p_wa_walk_end(void);
-#endif
 void cellGcm_fifo_kick_wait(unsigned ms);
 int  cellGcm_take_flip_pending(void);
 
@@ -1232,16 +1228,6 @@ static DWORD WINAPI present_thread(LPVOID)
     gt5p_start_sampler();
     if (walker_mask()) walker_affinity_apply();
     else if (host_avoid_mask()) SetThreadAffinityMask(GetCurrentThread(), host_avoid_mask());
-    /* GT5P_WALKER_PRIO=above|highest|critical (unset: normal, as before). This thread walks the
-     * FIFO, and its cycle is the frame (scripts/diag/critpath.py): at normal priority the SPURS
-     * lanes and the replay thread (ABOVE_NORMAL) preempt it on the CPUs it shares with them. */
-    if (const char* wp = getenv("GT5P_WALKER_PRIO")) {
-        const int pr = !_stricmp(wp, "above") ? THREAD_PRIORITY_ABOVE_NORMAL
-                     : !_stricmp(wp, "highest") ? THREAD_PRIORITY_HIGHEST
-                     : !_stricmp(wp, "critical") ? THREAD_PRIORITY_TIME_CRITICAL : THREAD_PRIORITY_NORMAL;
-        if (pr != THREAD_PRIORITY_NORMAL && SetThreadPriority(GetCurrentThread(), pr))
-            fprintf(stderr, "[sched] walker (present) thread priority: %s\n", wp);
-    }
     const char* title = getenv("PS3_TITLE");
     if (!title || !*title) title = GT5P_DEFAULT_WINDOW_TITLE;
 
@@ -1285,13 +1271,7 @@ static DWORD WINAPI present_thread(LPVOID)
         LARGE_INTEGER a, b; ULONG64 ca = 0, cb = 0;
         const bool cyc = walk_cpu || g_tl_on;
         QueryPerformanceCounter(&a); if (cyc) QueryThreadCycleTime(GetCurrentThread(), &ca);
-#ifdef GT5P_WALKACCT_BUILD   /* private diagnostic builds only (scripts/diag/walkacct_build.py) */
-        gt5p_wa_walk_begin();
         cellGcm_rsx_process_fifo();
-        gt5p_wa_walk_end();
-#else
-        cellGcm_rsx_process_fifo();
-#endif
         if (cyc) QueryThreadCycleTime(GetCurrentThread(), &cb); QueryPerformanceCounter(&b);
         const double d = (double)(b.QuadPart - a.QuadPart) / qf.QuadPart;
         const double cpu = cyc_per_s > 0 ? (double)(cb - ca) / cyc_per_s : 0;

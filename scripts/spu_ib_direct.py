@@ -22,7 +22,7 @@ target outside the list, or any condition spu_ib_direct_ok refuses (see
 runtime/spu/spu_context.h; SPU_IB_DIRECT=1 turns it on), takes the trampoline
 exactly as before. SITE is the address of the branch's block.
 
-Run after spu_native_patch.py (and spu_regpromo.py / spu_region.py), after
+Run after spu_native_patch.py and spu_region.py, after
 every SPU lift. generated/ is not in the repo.
 
     python scripts/spu_ib_direct.py            # patch (idempotent)

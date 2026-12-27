@@ -12,7 +12,6 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0,str(ROOT/'scripts'))
 import lift_spu_jobs as lift
 import spu_native_patch
-import spu_regpromo
 import spu_region
 import target
 
@@ -22,10 +21,9 @@ def main():
     ap.add_argument('--name',required=True)
     ap.add_argument('--lazy',action='store_true')
     ap.add_argument('--cache-ls',action='store_true')
-    ap.add_argument('--full-locals',action='store_true',help='localize rejected legacy-promotion blocks too; preserve measured regions')
     a = ap.parse_args()
-    if (a.cache_ls or a.full_locals) and not a.lazy:
-        ap.error('--cache-ls and --full-locals require --lazy')
+    if a.cache_ls and not a.lazy:
+        ap.error('--cache-ls requires --lazy')
     if Path(a.name).name != a.name:
         raise SystemExit('name must be a single path component')
     ctypes.windll.kernel32.SetPriorityClass(ctypes.windll.kernel32.GetCurrentProcess(),0x40)
@@ -41,7 +39,7 @@ def main():
     lift.REGCACHE = False
     original = lift.run
     excluded = {}
-    for key in (('spu_regions',) if a.full_locals else ('spu_regpromo','spu_regions')):
+    for key in ('spu_regions',):
         for image, blocks in target.TARGET.get(key,[]):
             excluded.setdefault(image,set()).update(blocks)
 
@@ -57,8 +55,7 @@ def main():
     lift.run = run
     sys.argv = [sys.argv[0]]
     lift.main()
-    for module in (spu_native_patch,spu_regpromo,spu_region):
-        if a.full_locals and module is spu_regpromo: continue
+    for module in (spu_native_patch,spu_region):
         module.GEN = lift.OUT
         result = module.main()
         if result:

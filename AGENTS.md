@@ -137,14 +137,13 @@ build expect all of them:
 5. `script_error_patch.py`
 6. `guest_eh_patch.py`
 7. `spu_native_patch.py`
-8. `spu_regpromo.py`
-9. `spu_region.py`
-10. `spu_ib_direct.py`
-11. `spu_w6_merge.py`
-12. `spu_selfloop.py`
-13. `spu_pm_chain.py`
+8. `spu_region.py`
+9. `spu_ib_direct.py`
+10. `spu_w6_merge.py`
+11. `spu_selfloop.py`
+12. `spu_pm_chain.py`
 
-- Steps 2 to 13 take `--check`, which ends with 1 when something is not patched. After a separate SPU lift, repeat 7 to 13.
+- Steps 2 to 12 take `--check`, which ends with 1 when something is not patched. After a separate SPU lift, repeat 7 to 12.
 - Afterwards grep `generated/` for `/* TODO:` lines other than `.word`: an
   unsupported instruction or a lost jump table compiles cleanly and fails
   silently.
@@ -227,6 +226,7 @@ The source decides, not this table. Port defaults are the `defaults[]` table in
 | --- | --- |
 | `RSX_PACKET_STATE`, `RSX_TS_HASH`, `RSX_IX_FAST`, `RSX_VCB_WB` | On |
 | `RSX_ASYNC_PREP` | On, except with few CPUs |
+| `RSX_RECORD_THREAD` | 0: the draw loop records its own D3D12 calls; 1 hands them to a thread of their own, `3` in turn for tests. Not measured yet |
 | `RSX_FRAMES_IN_FLIGHT` | Unset: replay overlaps the GPU's work on the frame before, with ray tracing on or above 1080p. `2` always, `1` never. 1 with few CPUs |
 | `GT5P_WALKER_CPUS` (the walker gets its own CPU) | The highest CPU, with 10 or more logical CPUs |
 | `GT5P_CAR_GATE`, `GT5P_EARLY_GEOMETRY` (01.04), `RSX_PREDRAW_THREAD` | On with 10 or more logical CPUs: car geometry starts as soon as it is safe; the replay's texture tables on their own thread |
@@ -285,7 +285,8 @@ breaks.
 ## Tried and not kept
 
 Do not repeat these without a new reason. Details and numbers are in
-[docs/progress-gt5.md](docs/progress-gt5.md); search for the switch name.
+[docs/progress-gt5.md](docs/progress-gt5.md); search for the switch name. Most
+of these were taken out of the code in 0.8.9.
 
 | Area | Off or dropped | Result |
 | --- | --- | --- |

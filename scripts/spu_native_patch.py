@@ -24,6 +24,10 @@ where the runtime delivers a pending interrupt, as GT5P_NATIVE_IRQ_SERVICE does)
 Run after every SPU lift or --chain, with spin_patch.py; generated/ is not in
 the repo.
 
+"spu_trace_hooks" are the observers of GT5P_CHAIN_REC (src/gt5p_chainrec.cpp). They sit in
+the hottest blocks, so they are left out unless GT5P_TRACE_HOOKS=1 is set for this step and
+for the build's --check: a lift for traces, never for a release.
+
 "spu_audio_round_zero_calls" scopes measured coefficient-constructor calls
 with the SPU's truncating mode, restoring the caller's MXCSR afterwards.
 The matching image must force-include gt5p_spu_audio_math.h (CMake).
@@ -32,6 +36,7 @@ The matching image must force-include gt5p_spu_audio_math.h (CMake).
     python scripts/spu_native_patch.py --check    # report, change nothing
     python scripts/spu_native_patch.py --restore  # undo
 """
+import os
 import sys
 from pathlib import Path
 
@@ -65,7 +70,9 @@ def wrap_audio_round_calls(lines, image, calls):
 
 def main():
     mode = sys.argv[1] if len(sys.argv) > 1 else ""
-    hooks = target.TARGET.get("spu_native_hooks", [])
+    hooks = list(target.TARGET.get("spu_native_hooks", []))
+    if os.environ.get("GT5P_TRACE_HOOKS") == "1":
+        hooks += target.TARGET.get("spu_trace_hooks", [])
     by_image = {}
     jumps = {}
     for hook in hooks:

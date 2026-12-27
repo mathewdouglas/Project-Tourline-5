@@ -1,5 +1,15 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-27, `feature/0.8.9-record`: the codebase review's 8.5 of 10 checked point by point; rejected experiments taken out of the code. NOT built, lifted or run yet: the PC is held for the 0.8.8 release build.**
+
+- **Finding 1, one renderer file and one thread that records D3D12 calls: true in part.** The draw loop takes 6.7 to 7.8 ms of a picture of about 11 ms. Making replay 2 ms longer makes the picture 4.8% longer, the game's frame thread 7.7%, prep 3.5%, the walker nothing: no stage alone sets the pace. The size of the file costs no speed by itself. A thread for the calls is written (`RSX_RECORD_THREAD`, 0; commit `334b1de2`), its gain unknown.
+- **Finding 2, the slowest 1% and PCs with four threads: true** (about 21 to 23 ms; 43 to 49 FPS on a crowded grid, 77 ms of CPU a picture). With eight threads or fewer the CPU is full, so only less work helps. Nothing changed for it yet.
+- **Finding 3, old switches: true, and more than it said.** `scripts/diag/switch_audit.py`: 2,021 switches, 633 of them in no document. The suspicion that hot code asks Windows for a switch each time is wrong: reads in hot files are kept by `getenv_cache.h`, and the 533 that are not kept are at startup, per file or in tracing.
+- **Removed, port:** `cwake`, `jobwait`, `llprof`, `spinobs`, `walkacct`, `subhist`, `prio_screen`, `fkobs`, the block counter and allocation watch; `GT5P_WALKER_PRIO`, `GT5P_NATIVE_SKIN`, `GT5P_CAR_BATCH`, `GT5P_NATIVE_GEOMETRY`, `GT5P_W4_IX`, `GT5P_W4_PUB_SHADOW`, `GT5P_W4_DRAWREC`, `GT5P_W4_REUSE`, `SPU_LABEL_WAIT`, `GT5P_NATIVE_FILL`, `GT5P_PPU_MEMMOVE`, `GT5P_SPU_REGPROMO` and its lift step. 01.04's SPU hooks go from 68 to 31, 02.11's from 31 to 30; the tracing hooks are applied only with `GT5P_TRACE_HOOKS=1` at the lift.
+- **Removed, runtime:** `RSX_VRAW_BATCH`, `RSX_VP_REUSE`, `RSX_VCB_RANGE`, `RSX_VTXCACHE_WRITE_WATCH`, `RSX_ZETA_IMPORT`, `RSX_SHADER_TIER`, `RSX_PSO_SEED_EARLY`, `RSX_PSO_SEED_GATE`, `RSX_MV_KEEP_BLEND`. The disc pass still seeds the driver (`s_disc_seed`). Shader text, root signature and pipeline descriptions with default settings were not touched. About 18,600 lines in all. There is no switch back: every one of these was off.
+- **What it may bring (hypothesis):** `regpromo` put a second copy of loops into W4's lifted source. Without it that source is 20% shorter, and `spu_selfloop.py` takes nine loops it had to leave out (`b0196FF40` 0x9500, 0x96A0, 0x9E10, 0xA408, 0xB240, 0xBB18, 0xC5E0, 0xFA78, 0xFD60).
+- **To do before it counts:** a fresh lift of both engines compared with the old one, every `native_*.py`, the nine loops against the plain code bit by bit, `record_thread.py`, both builds, races on both.
+
 **2026-12-27, `feature/0.8.8-kept-cars`: checks before the 0.8.8 release build. Nothing found that stops it.**
 
 - **Merged code (`dd7c62c3`), builds without fresh profiles:** both engines build; no commit of another branch is missing. The game's shader text and the disc shader list are those of 0.8.7, so players do not prepare shaders again.

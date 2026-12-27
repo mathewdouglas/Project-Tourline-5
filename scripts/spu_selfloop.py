@@ -36,7 +36,7 @@ GPR_PLAIN = re.compile(r"ctx->gpr\[(\d+)\](?!\.)")
 FORBIDDEN_OPS = {
     "wrch", "rdch", "rchcnt", "stop", "stopd", "halt", "sync", "dsync",
     "syncc", "arch_fence", "unsupported", "indirect_branch", "drain_call",
-    "regpromo_check", "ib_direct_ok",
+    "ib_direct_ok",
 }
 
 HELPER_PREAMBLE = r"""
@@ -241,7 +241,7 @@ def find_selfloops(source, only_pcs=None):
         pc_short = f"{pc_int:X}"
         if only_pcs is not None and pc_short not in only_pcs and pc_hex8 not in only_pcs:
             continue
-        if any(tok in body for tok in ("spu_native_patch", "spu_regpromo", "spu_region")):
+        if any(tok in body for tok in ("spu_native_patch", "spu_region")):
             continue
         lines = body.splitlines()
         start_idx = 0
@@ -338,7 +338,7 @@ def find_direct_loops(source, min_lines=5):
             continue
         fn_text = source[fn_start:fn_end]
         if (fn_text.count(f"goto loc_{pc_hex8};") != 1 or
-                any(tok in fn_text for tok in ("spu_native_patch", "spu_regpromo", "spu_region", "unpack_", "w6_ru(", "w6_au("))):
+                any(tok in fn_text for tok in ("spu_native_patch", "spu_region", "unpack_", "w6_ru(", "w6_au("))):
             continue
         loop_lines = body.splitlines()
         ok = True

@@ -46,7 +46,6 @@ void* volatile g_pm_flow_ctx = NULL;
 volatile int g_spu_task_any = 0;
 volatile int g_spu_chain_back = 0;
 int g_spu_drain_ret_fast = 1;
-int g_gt5p_spu_regpromo = 0;
 volatile int g_spu_exp = 0;
 int g_ps3_geotrace = 0;
 SPU_THREAD_LOCAL unsigned g_spu_irq_takes = 0;
@@ -56,8 +55,6 @@ SPU_THREAD_LOCAL uint32_t g_spu_recent_n;
 uint8_t* vm_base = NULL;
 
 int spu_ib_direct_init(void) { return 1; }
-int gt5p_spu_regpromo_init(void) { return 0; }
-int gt5p_spu_regpromo_check(spu_context* ctx, uint32_t pc) { (void)ctx; (void)pc; return 0; }
 void gt5p_geotrace_batch(spu_context* ctx, uint32_t kind) { (void)ctx; (void)kind; }
 void spu_set_image(spu_context* ctx, int32_t img) { ctx->image_id = (uint32_t)img; }
 void spu_stop(spu_context* ctx) { ctx->status = SPU_STATUS_STOPPED_BY_STOP; }
@@ -246,15 +243,6 @@ u128 spu_rdch(spu_context* ctx, uint32_t ch) { return spu_rdch_impl(ctx, ch); }
 u128 spu_rchcnt(spu_context* ctx, uint32_t ch) { return spu_rchcnt_impl(ctx, ch); }
 #endif
 
-/* Stub W4 publication observer hooks (diagnostic-only, not active here) */
-void gt5p_w4_pub_put16k(spu_context* ctx) { (void)ctx; }
-void gt5p_w4_pub_put_tail(spu_context* ctx) { (void)ctx; }
-void gt5p_w4_pub_put_done(spu_context* ctx) { (void)ctx; }
-void gt5p_w4_pub_geom_begin(spu_context* ctx) { (void)ctx; }
-void gt5p_w4_pub_enter(spu_context* ctx) { (void)ctx; }
-void gt5p_w4_pub_cmd_prep(spu_context* ctx) { (void)ctx; }
-void gt5p_w4_pub_exit(spu_context* ctx) { (void)ctx; }
-void gt5p_w4_pub_abort(spu_context* ctx) { (void)ctx; }
 void gt5p_spu_clear_words(spu_context* ctx) {
     uint32_t base = ctx->gpr[83]._u32[0];
     uint32_t cur = ctx->gpr[15]._u32[0];

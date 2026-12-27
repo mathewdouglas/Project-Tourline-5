@@ -408,11 +408,6 @@ if(GT5P_ENABLE_SPU)
         set_source_files_properties(${GT5P_NATIVE_W4_SOURCES} PROPERTIES
             INCLUDE_DIRECTORIES "${PS3RECOMP_DIR}/runtime/spu" COMPILE_OPTIONS "-msse4.1"
             COMPILE_DEFINITIONS "SPU_LS_NO_PROBES;SPU_CODEGEN_HELPERS;GT5P_W4_IMG=${GT5P_W4_IMG_NAME}")
-        # Diagnostic: how often W4's vertex work repeats (GT5P_W4_REUSE=1 at run time).
-        option(GT5P_W4_REUSE_PROBE "Build the W4 vertex reuse probe" OFF)
-        if(GT5P_W4_REUSE_PROBE)
-            set_property(SOURCE src/gt5p_native_w4_vm.c APPEND PROPERTY COMPILE_DEFINITIONS GT5P_W4_REUSE_PROBE)
-        endif()
     endif()
     set_source_files_properties(src/gt5p_native_eiger.c PROPERTIES
         INCLUDE_DIRECTORIES "${PS3RECOMP_DIR}/runtime/spu" COMPILE_OPTIONS "-msse4.1")
@@ -469,9 +464,7 @@ add_executable(gt5p
     src/gt5p_framerec.cpp
     src/gt5p_chainrec.cpp
     src/gt5p_w6_fixture.cpp
-    src/gt5p_w4_pub_shadow.cpp
     src/gt5p_pprof.cpp
-    src/gt5p_ppu_native.cpp
     src/gt5p_syncwait.cpp
     src/gt5p_script_error.cpp
     src/gt5p_uifix.cpp
@@ -487,7 +480,6 @@ add_executable(gt5p
     src/gt5p_cardata.cpp
     src/gt5p_rt_save.cpp
     src/gt5p_ab.cpp
-    src/gt5p_label_wait.cpp
     src/gt5p_picture.cpp
     src/gt5p_guest_timing.cpp
     src/gt5p_early_geometry.cpp
@@ -511,8 +503,6 @@ add_executable(gt5p
     src/gt5p_fpshud.cpp
     src/gt5p_glyphs.cpp
     src/gt5p_keymap.cpp
-    src/gt5p_allocwatch.cpp
-    src/gt5p_bbcount.cpp
     src/gt5p_longjmp.cpp
     src/gt5p_guest_eh.cpp
     ${GT5P_SPU_SOURCES}

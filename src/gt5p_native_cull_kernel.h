@@ -24,13 +24,6 @@ typedef struct {
 __declspec(selectany) volatile int g_gt5p_keep_small = 0;
 
 #ifndef NC_DOUBLE_ONLY
-/* One worker's projection cache. A batch can pass the host-order lines directly
- * to the cull, but only within this call and for the exact LS range produced. */
-typedef struct {
-    uint32_t* lines;
-    uint32_t base, count;
-} nc_projection;
-
 static uint32_t* nc_lines(uint32_t nv4)
 {
     static NC_TLS uint32_t* lines;

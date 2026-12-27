@@ -163,7 +163,7 @@ compiler; do not compile during timed games.
 .venv/Scripts/python scripts/diag/lift_spu_experiment.py --name lazy2 --lazy
 .venv/Scripts/python scripts/spu_sysv.py --input scratch/spu-codegen/reference/generated/spu_lifted --output scratch/spu-codegen/sysv/generated/spu_lifted
 .venv/Scripts/python scripts/spu_sysv.py --input scratch/spu-codegen/lazy2/generated/spu_lifted --output scratch/spu-codegen/lazy-sysv/generated/spu_lifted
-.venv/Scripts/python scripts/diag/lift_spu_experiment.py --name lazy-ls --lazy --cache-ls --full-locals
+.venv/Scripts/python scripts/diag/lift_spu_experiment.py --name lazy-ls --lazy --cache-ls
 .venv/Scripts/python scripts/spu_sysv.py --input scratch/spu-codegen/lazy-ls/generated/spu_lifted --output scratch/spu-codegen/full-reference/generated/spu_lifted
 .venv/Scripts/python scripts/test/spu_codegen_compile.py --variant full-reference --helpers --shuffle-or
 .venv/Scripts/python scripts/diag/link_spu_experiment.py --variant full-reference

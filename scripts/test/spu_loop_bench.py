@@ -31,7 +31,7 @@ ap.add_argument("--count", action="store_true", help="count entries of every lif
 ap.add_argument("--chain-ab", action="store_true", help="also require identical captured-state results with indirect chaining off/on (SPU_CHAIN_IB=1 lift)")
 ap.add_argument("--strip-native", action="store_true", help="replay lifted fallbacks instead of external native hooks")
 ap.add_argument("--block", action="store_true", help="stop at the captured block's first external transfer")
-ap.add_argument("--variant", action="append", default=[], help="NAME=-Dflag,... ; runtime=<dir>, rp=a:b, region=a:b+c:d (regions of functions, hex)")
+ap.add_argument("--variant", action="append", default=[], help="NAME=-Dflag,... ; runtime=<dir>, region=a:b+c:d (regions of functions, hex)")
 a = ap.parse_args()
 variants = a.variant or ["base="]
 lifted = root / "generated" / "spu_lifted" / a.image / "spu_recomp.c"
@@ -50,12 +50,11 @@ VC = ('@echo off\nset "PATH=C:\\Program Files (x86)\\Microsoft Visual Studio\\In
 results = []
 for v in variants:
     name, _, flags = v.partition("=")
-    defs, rt, rp, region, allr = [], a.runtime, [], [], True
+    defs, rt, region, allr = [], a.runtime, [], True
     source_override = None
     for f in filter(None, flags.split(",")):
         if f.startswith("runtime="): rt = f[len("runtime="):]
         elif f.startswith("source="): source_override = Path(f[len("source="):]).resolve()
-        elif f.startswith("rp="): rp = [int(x, 16) for x in f[3:].split(":")]
         elif f.startswith("region="): region = [[int(x, 16) for x in g.split(":")] for g in f[7:].split("+")]
         elif f.startswith("regionw="): region, allr = [[int(x, 16) for x in g.split(":")] for g in f[8:].split("+")], False
         else: defs.append(f)
@@ -67,21 +66,11 @@ for v in variants:
         src_v = out / "without-native.c"
         src_v.write_text(clean, encoding="utf-8")
     if a.block:
-        sys.path.insert(0,str(root/'scripts'))
-        import spu_regpromo
-        stopped="\n".join(spu_regpromo.stopify(l) for l in src_v.read_text(encoding='utf-8').split('\n'))
+        import lifted_fn
+        stopped="\n".join(lifted_fn.stopify(l) for l in src_v.read_text(encoding='utf-8').split('\n'))
         src_v=out/'block.c'
         src_v.write_text(stopped,encoding='utf-8')
         defs.append('/DBENCH_BLOCK')
-    if rp:
-        # Register promotion (scripts/spu_regpromo.py) of these functions, on.
-        sys.path.insert(0, str(root / "scripts"))
-        import spu_regpromo
-        text, report = spu_regpromo.patch_image(a.image, rp, src_v.read_text(encoding="utf-8"))
-        print(f"{name}: " + "; ".join(report))
-        src_v = out / "promoted.c"
-        src_v.write_text(text, encoding="utf-8")
-        defs.append("/DBENCH_RP")
     if region:
         # The loop's functions merged into one with registers in locals.
         sys.path.insert(0, str(root / "scripts"))
@@ -123,7 +112,7 @@ for v in variants:
             print("\n".join(trace))
         print(r.stdout[r.stdout.find("counts"):])
     for line in r.stdout.splitlines():
-        if line.startswith(("coverage-table native calls:", "car batch:", "skin native:", "skin resume:")):
+        if line.startswith(("coverage-table native calls:", "car pack:")):
             print(line)
     rows = re.findall(r"entry ([0-9A-F]+) calls +\d+: +([\d.]+) us  hash ([0-9A-F]{16})", r.stdout)
     times = [float(t) for _, t, _ in rows]

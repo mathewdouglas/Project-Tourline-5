@@ -23,7 +23,7 @@ def cls(n, o):
     if m: return "spu:" + m[1]
     if "spu_func" in n: return "spu:" + n.split("_spu_func")[0]
     if re.match(r"\??func_[0-9A-F]{8}", n) or "ppu_recomp" in o: return "ppu lifted"
-    if re.match(r"gt5p_(w4|cull|skin|native_w4|carbatch)", n) or "native_w4" in o or "native_cull" in o: return "spu native W4"
+    if re.match(r"gt5p_(w4|cull|native_w4)", n) or "native_w4" in o or "native_cull" in o: return "spu native W4"
     if "audio_native" in o or "native_mixer" in o or "native_j" in o: return "spu native audio"
     if "native_eiger" in o or "native_scene" in o: return "spu native other"
     if re.match(r"spu_|spurs|sn_", n) or re.search(r"spu_|spurs|cellSpurs", o): return "spu runtime"

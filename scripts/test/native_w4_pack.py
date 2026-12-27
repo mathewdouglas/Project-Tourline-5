@@ -18,7 +18,7 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[2]
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(ROOT / "scripts/diag"))
-from cwake_build import CLANG, env_vc
+from clang_env import CLANG, env_vc
 
 RELEASE = Path("D:/pt5-release")
 LIFT = RELEASE / "0.5.1-rc-104-gen/src/generated/spu_lifted/b0196FF40/spu_recomp.c"
@@ -43,18 +43,17 @@ void spu_indirect_branch(spu_context* c) { abort(); }
 int gt5p_native_w4_c318(spu_context*);
 int gt5p_native_w4_cd30(spu_context*);
 #define GT5P_HOOK_FUSED 0
-static int gt5p_skin_post(spu_context *c, int fused) { return 0; }
 """
 
 
 def lifted(source):
-    """Keep default regpromo-off bodies including the real indirect-branch code."""
+    """The bodies as lifted, including the real indirect-branch code."""
     pcs = ("C318", "C324", "C35C", "CD30")
     bodies = []
     for pc in pcs:
         pattern = rf"^void {PREFIX}{pc}\(spu_context\* ctx\) \{{\n.*?^\}}"
         body, = re.findall(pattern, source, re.M | re.S)
-        bodies.append("\n".join(line for line in body.splitlines() if "/* spu_regpromo */" not in line))
+        bodies.append(body)
     names = sorted(set(re.findall(PREFIX + r"[0-9A-F]+", "\n".join(bodies))))
     for name in names:
         # No transfer out of the tested region may be executed.

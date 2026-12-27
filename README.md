@@ -147,7 +147,6 @@ python scripts/ui_mask_patch.py
 python scripts/script_error_patch.py
 python scripts/guest_eh_patch.py
 python scripts/spu_native_patch.py
-python scripts/spu_regpromo.py
 python scripts/spu_region.py
 python scripts/spu_ib_direct.py
 python scripts/spu_w6_merge.py

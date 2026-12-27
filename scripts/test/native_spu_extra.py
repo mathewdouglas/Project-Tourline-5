@@ -4,6 +4,7 @@ import os, re, shutil, subprocess, sys, tempfile
 
 root = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(root / "scripts"))
+import lifted_fn
 import target
 
 runtime = Path(os.environ.get("PS3RECOMP_DIR", root.parent / "ps3recomp-tourline5")).resolve()
@@ -14,38 +15,27 @@ lifted = root / "generated/spu_lifted"
 try:
     # 1. Extract lifted b0196FF40 0xF970_oc and 0xA3C0 + 0xA408_oc
     cull_image = "b017BD780" if v211 else "b0196FF40"
-    s_cull = (lifted / cull_image / "spu_recomp.c").read_text(encoding="utf-8")
-    s_cull = s_cull.replace(cull_image, "b0196FF40")
-    h1 = "static void gt5p_b0196FF40_spu_func_0000F970_oc(spu_context* ctx) {"
-    i1 = s_cull.index(h1)
-    j1 = s_cull.index("\nstatic void gt5p_b0196FF40_spu_func_0000F970_rpc(", i1)
-    (folder / "f970_oc.inc").write_text(s_cull[i1:j1] + "\n", encoding="utf-8")
+    s_cull = lifted_fn.source(lifted / cull_image).replace(cull_image, "b0196FF40")
 
-    ha1 = "void gt5p_b0196FF40_spu_func_0000A3C0(spu_context* ctx) {"
-    ia1 = s_cull.index(ha1)
-    ja1 = s_cull.index("\n/* spu_regpromo begin */", ia1)
-    a3c0_src = "\n".join(l for l in s_cull[ia1:ja1].splitlines() if "/* spu_native_patch */" not in l)
-    a3c0_src = a3c0_src.replace("gt5p_b0196FF40_spu_func_0000A408(ctx)", "gt5p_b0196FF40_spu_func_0000A408_oc(ctx)")
-    ha2 = "static void gt5p_b0196FF40_spu_func_0000A408_oc(spu_context* ctx) {"
-    ia2 = s_cull.index(ha2)
-    ja2 = s_cull.index("\nstatic void gt5p_b0196FF40_spu_func_0000A408_rpc(", ia2)
-    (folder / "a3c0_oc.inc").write_text("static void gt5p_b0196FF40_spu_func_0000A408_oc(spu_context* ctx);\n" + a3c0_src + "\n" + s_cull[ia2:ja2] + "\n", encoding="utf-8")
+    def own(block):          # as lifted, tail calls and all, without the native hooks
+        return "\n".join([f"void gt5p_b0196FF40_spu_func_{block:08X}(spu_context* ctx) {{"]
+                         + lifted_fn.body(s_cull, "b0196FF40", block) + ["}"])
+
+    (folder / "f970_oc.inc").write_text(lifted_fn.original(s_cull, "b0196FF40", 0xF970) + "\n", encoding="utf-8")
+
+    a3c0_src = own(0xA3C0).replace("gt5p_b0196FF40_spu_func_0000A408(ctx)", "gt5p_b0196FF40_spu_func_0000A408_oc(ctx)")
+    (folder / "a3c0_oc.inc").write_text("static void gt5p_b0196FF40_spu_func_0000A408_oc(spu_context* ctx);\n" + a3c0_src + "\n"
+                                        + lifted_fn.original(s_cull, "b0196FF40", 0xA408) + "\n", encoding="utf-8")
 
     # Extract lifted b0196FF40 0xC440 + 0xC4C0 + 0xC5A0 + 0xC5E0_oc
-    hc1 = "void gt5p_b0196FF40_spu_func_0000C440(spu_context* ctx) {"
-    ic1 = s_cull.index(hc1)
-    jc1 = s_cull.index("\n/* spu_regpromo begin */\nstatic void gt5p_b0196FF40_spu_func_0000C5E0_rp(", ic1)
-    c440_src = "\n".join(l for l in s_cull[ic1:jc1].splitlines() if "/* spu_native_patch */" not in l)
+    c440_src = "\n".join(own(b) for b in (0xC440, 0xC4C0, 0xC5A0))
     c440_src = c440_src.replace("gt5p_b0196FF40_spu_func_0000C5E0(ctx)", "gt5p_b0196FF40_spu_func_0000C5E0_oc(ctx)")
-    hc2 = "static void gt5p_b0196FF40_spu_func_0000C5E0_oc(spu_context* ctx) {"
-    ic2 = s_cull.index(hc2)
-    jc2 = s_cull.index("\nstatic void gt5p_b0196FF40_spu_func_0000C5E0_rpc(", ic2)
     c440_decls = (
         "void gt5p_b0196FF40_spu_func_0000C4C0(spu_context* ctx);\n"
         "void gt5p_b0196FF40_spu_func_0000C5A0(spu_context* ctx);\n"
         "static void gt5p_b0196FF40_spu_func_0000C5E0_oc(spu_context* ctx);\n"
     )
-    (folder / "c440_oc.inc").write_text(c440_decls + c440_src + "\n" + s_cull[ic2:jc2] + "\n", encoding="utf-8")
+    (folder / "c440_oc.inc").write_text(c440_decls + c440_src + "\n" + lifted_fn.original(s_cull, "b0196FF40", 0xC5E0) + "\n", encoding="utf-8")
 
     # 2. Extract lifted b016B5B00 0xA128..0xA2AC
     rain_image = "b0151A400" if v211 else "b016B5B00"

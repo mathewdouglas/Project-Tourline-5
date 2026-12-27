@@ -1,5 +1,8 @@
 # W4 native index consumer (`GT5P_W4_IX`)
 
+**Removed in 0.8.9** (code, switches and tests): it brought no gain. The text
+below describes it as it was; the code is in the history before 0.8.9.
+
 Status: default off, 01.04 only, private exe only. Not in a release.
 
 The renderer's GPU-fetch u16 index decode takes the indices of a W4

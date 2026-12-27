@@ -16,7 +16,8 @@ from pathlib import Path
 import subprocess
 import tempfile
 
-from w4_drawrec import find_clang_cl
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "diag"))
+from clang_env import find_clang_cl
 
 ROOT = Path(__file__).resolve().parents[2]
 RT = Path(os.environ.get("PS3RECOMP_DIR", ROOT.parent / "ps3recomp-tourline5"))
