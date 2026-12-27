@@ -170,7 +170,7 @@ We extend that loop cleanly:
     - `Mouse`: full hover, click, wheel scroll, and drag-and-drop (`.zip` onto
       Mods tab, disc folder onto Setup Wizard).
   - **Dynamic glyph bar:** Bottom footer bar renders real PNG glyphs loaded via
-    WIC from `install/assets/glyphs/{ps,xbox,nintendo,kb}/`, auto-switching on
+    WIC from `install/assets/glyphs/kenney/`, auto-switching on
     last input device used (respecting `[input] button_prompts` if the player
     pinned a style in `gt5p_settings.toml`).
 
@@ -192,11 +192,14 @@ layout, visual hierarchy, and all interactive states.
   the picture explains the chosen row.
 - **The bottom bar names what each button does to the chosen row**, so a controller
   never has to move into the left column.
-- **Colour:** near-black or white, following Windows' app theme. Blue is for Play and
+- **Colour:** always dark (user's decision). Blue is for Play and
   for what is on; the chosen row is inverted. No gradients, glass, shadows, pills,
   badges or text over the picture.
 - **Type:** Archivo (SIL Open Font License, notice in `third_party_notices/`), wide
   for titles, loaded from the exe with DirectWrite; Segoe UI if that fails.
+- **Button symbols:** Kenney's Input Prompts (CC0), as in the game, in colour:
+  `playstation_button_color_*`, `xbox_button_color_*`, white shoulder buttons and keys
+  (user's decision).
 - **Words for players:** no exe names, `toml` keys or internal terms.
 
 ### 5.1 Play (Home) tab
@@ -397,7 +400,7 @@ launcher/
     launcher_ui.h           # Public entry points: run_hub(), run_wizard(), run_crash_card()
     d2d_window.cpp          # Win32 window, D2D/DW/WIC device & HiDPI lifecycle, dark frame
     input_nav.cpp           # Dynamic SDL2 + XInput polling, keyboard/mouse focus engine
-    glyphs.cpp              # WIC loader for assets/glyphs/{ps,xbox,nintendo,kb}/
+    glyphs.cpp              # WIC loader for assets/glyphs/kenney/
     hw_probe.cpp            # Async DXGI + CPU + monitor probe and preset calculator
     view_play.cpp           # Play tab + inline launch progress + version cards + update banner
     view_settings.cpp       # Hardware presets + categorized gt5p_settings.toml editor

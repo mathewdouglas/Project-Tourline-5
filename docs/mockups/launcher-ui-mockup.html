@@ -8,14 +8,10 @@
 <title>Tourline 5 launcher</title>
 <link href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@75..125,400..700&display=swap" rel="stylesheet">
 <style>
-:root{color-scheme:light dark;
-  --bg:light-dark(#fff,#0f1012); --lift:light-dark(#f1f1ef,#1a1c1f); --line:light-dark(#dededb,#282a2e);
-  --ink:light-dark(#111214,#f4f4f2); --dim:light-dark(#5d6066,#a0a3a9);
-  --blue:#004ff0; --blue2:#003cba; --red:light-dark(#d80013,#ff4a57)}
-:root[data-theme=light]{color-scheme:light}
-:root[data-theme=dark]{color-scheme:dark}
+:root{color-scheme:dark; /* always dark */
+  --bg:#0f1012; --lift:#1a1c1f; --line:#282a2e; --ink:#f4f4f2; --dim:#a0a3a9; --blue:#004ff0; --blue2:#003cba}
 *{box-sizing:border-box;min-width:0}
-body{margin:0;background:light-dark(#d5d5d2,#000);color:var(--ink);font:400 16px/1.45 Archivo,"Segoe UI Variable Text","Segoe UI",sans-serif}
+body{margin:0;background:#000;color:var(--ink);font:400 16px/1.45 Archivo,"Segoe UI Variable Text","Segoe UI",sans-serif}
 button{all:unset;box-sizing:border-box;cursor:pointer}
 button:focus-visible{outline:2px solid var(--ink);outline-offset:-2px}
 h1,h2,p,ul{margin:0;padding:0}
@@ -76,7 +72,6 @@ h1,h2{font-weight:600;font-stretch:114%;line-height:1.05;letter-spacing:-.012em;
 .info{margin-top:264px;padding:26px 28px 20px 24px;display:flex;flex-direction:column;overflow:auto;scrollbar-width:none}
 .info h2{font-size:28px}
 .info p{margin-top:12px;color:var(--dim);max-width:46ch}
-.info .warn{color:var(--red)}
 .ch{margin-top:18px;display:flex;flex-wrap:wrap;gap:4px 18px}
 .ch button{color:var(--dim);padding:5px 0;font-size:15px;border-bottom:2px solid transparent}
 .ch button:hover{color:var(--ink)}
@@ -120,11 +115,11 @@ h1,h2{font-weight:600;font-stretch:114%;line-height:1.05;letter-spacing:-.012em;
 .foot button{display:flex;align-items:center;gap:8px;height:47px;padding:0 10px;white-space:nowrap;flex:none}
 .foot button:hover{background:var(--lift)}
 .foot p{margin-left:auto;color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.g{height:22px;min-width:22px;display:inline-grid;place-items:center;font-size:12px;font-weight:700;border:1.5px solid currentColor;border-radius:11px}
-.g.k{border-radius:4px;padding:0 6px}
-.g svg{width:12px;height:12px;fill:none;stroke:currentColor;stroke-width:1.8}
+/* the pack's pictures have a quarter of empty space around the button */
+.foot img{width:36px;height:36px;margin:-6px -4px}
+.foot img+img{margin-left:-6px}
 
-.mock{max-width:1280px;margin:0 auto;padding:16px 0;display:flex;flex-wrap:wrap;gap:8px 28px;font-size:14px;color:var(--dim)}
+.mock{max-width:1280px;margin:0 auto;padding:12px 24px;background:#050506;display:flex;flex-wrap:wrap;gap:8px 28px;font-size:14px;color:var(--dim)}
 .mock div{display:flex;flex-wrap:wrap;gap:4px 14px;align-items:center}
 .mock button{padding:4px 0;border-bottom:2px solid transparent}
 .mock button:hover{color:var(--ink)}
@@ -194,7 +189,7 @@ h1,h2{font-weight:600;font-stretch:114%;line-height:1.05;letter-spacing:-.012em;
 </div>
 
 <div class="mock" id="mock">
-  <div id="mGlyph">Buttons</div><div id="mTheme">Windows theme</div><div id="mState">Show</div>
+  <div id="mGlyph">Buttons</div><div id="mState">Show</div>
 </div>
 
 <svg width="0" height="0" style="position:absolute"><defs><g id="pt5">
@@ -306,9 +301,12 @@ const VIEW={
  crash:{head:()=>'<span>The game stopped unexpectedly</span><span class="end">Your save from 22:14 is safe</span>',rows:()=>CRASH.map((s,i)=>row(i,s[0],'','')),info:i=>({t:CRASH[i][0],p:CRASH[i][1],act:CRASH[i][2]}),
   keys:()=>[['a','Select','act:0'],['b','Launcher','go:play']]}};
 
-const PSG={a:'<path d="M2 2l8 8M10 2l-8 8"/>',b:'<circle cx="6" cy="6" r="4.4"/>',x:'<path d="M2 2h8v8H2z"/>',y:'<path d="M6 1.6L10.8 10H1.2z"/>'};
-const NAME={xb:{l:'LB',r:'RB',l2r2:'LT RT'},ps:{l:'L1',r:'R1',l2r2:'L2 R2'},kb:{a:'Enter',b:'Esc',x:'X',y:'Y',l:'Q',r:'E',l2r2:'Z C'}};
-const gl=k=>glyph==='ps'&&PSG[k]?`<i class="g"><svg viewBox="0 0 12 12">${PSG[k]}</svg></i>`:(NAME[glyph][k]||k.toUpperCase()).split(' ').map(t=>`<i class="g ${glyph==='xb'&&t.length===1?'':'k'}" style="font-style:normal">${t}</i>`).join('');
+/* Kenney's Input Prompts (CC0), as in the game */
+const ART='../../assets/glyphs/kenney/',PS='playstation_button_color_',PT='playstation_trigger_',XB='xbox_button_color_',KB='keyboard_';
+const GL={ps:{a:[PS+'cross'],b:[PS+'circle'],x:[PS+'square'],y:[PS+'triangle'],lr:[PT+'l1_alternative',PT+'r1_alternative'],l2r2:[PT+'l2_alternative',PT+'r2_alternative']},
+ xb:{a:[XB+'a'],b:[XB+'b'],x:[XB+'x'],y:[XB+'y'],lr:['xbox_lb','xbox_rb'],l2r2:['xbox_lt','xbox_rt']},
+ kb:{a:[KB+'enter'],b:[KB+'escape'],x:[KB+'x'],y:[KB+'y'],lr:[KB+'q',KB+'e'],l2r2:[KB+'z',KB+'c']}};
+const gl=k=>GL[glyph][k].map(n=>`<img src="${self.INLINE?.[n]||ART+n+'.png'}" alt="${n.replace(/^.*_(?=[a-z])/,'')}">`).join('');
 
 function draw(){
   const v=VIEW[page],i=foc[page],alone=page==='setup'||page==='crash';
@@ -333,7 +331,7 @@ function draw(){
     keys=[['a',['Play','Choose','Choose',skip?'Turn off':'Turn on'][i],'act:0'],['y','Version','verx'],...(win.classList.contains('blank')?[]:[['x','Next picture','pic']])];
   }
   if(!alone)keys.push(['lr','Pages','next:1']);
-  $('keys').innerHTML=keys.map(k=>`<button data-do="${k[2]}">${k[0]==='lr'?gl('l')+gl('r'):gl(k[0])}${esc(k[1])}</button>`).join('');
+  $('keys').innerHTML=keys.map(k=>`<button data-do="${k[2]}">${gl(k[0])}${esc(k[1])}</button>`).join('');
 }
 
 /* ---------- what things do ---------- */
@@ -396,14 +394,12 @@ const poll=()=>{const p=[...navigator.getGamepads()].find(Boolean);if(p){const b
 addEventListener('gamepadconnected',()=>{if(!loop)poll()});
 
 /* ---------- controls of the mock-up, not of the launcher ---------- */
-const root=document.documentElement;
 function mock(){
-  const b=(l,on,f)=>`<button class="${on?'on':''}" data-m="${f}">${l}</button>`,dark=getComputedStyle(root).colorScheme==='dark'||(root.dataset.theme?root.dataset.theme==='dark':matchMedia('(prefers-color-scheme:dark)').matches);
+  const b=(l,on,f)=>`<button class="${on?'on':''}" data-m="${f}">${l}</button>`;
   $('mGlyph').innerHTML='Buttons'+b('PlayStation',glyph==='ps','g:ps')+b('Xbox',glyph==='xb','g:xb')+b('Keyboard',glyph==='kb','g:kb');
-  $('mTheme').innerHTML='Windows theme'+b('Dark',dark,'t:dark')+b('Light',!dark,'t:light');
   $('mState').innerHTML='Show'+b('Launcher',page!=='setup'&&page!=='crash','p:play')+b('First start',page==='setup','p:setup')+b('After a crash',page==='crash','p:crash');
 }
-$('mock').addEventListener('click',e=>{const m=e.target.dataset.m;if(!m)return;const v=m.slice(2);if(m[0]==='g')glyph=v;else if(m[0]==='t')root.dataset.theme=v;else DO.go(v);draw();mock()});
+$('mock').addEventListener('click',e=>{const m=e.target.dataset.m;if(!m)return;const v=m.slice(2);if(m[0]==='g')glyph=v;else DO.go(v);draw();mock()});
 document.querySelectorAll('#shot img').forEach(m=>{const bad=()=>{m.classList.add('gone');draw()};if(m.complete&&!m.naturalWidth)bad();else m.addEventListener('error',bad)});
 const size=new ResizeObserver(()=>{const w=win.clientWidth;win.classList.toggle('narrow',w<=900&&w>560);win.classList.toggle('phone',w<=560)});size.observe(win);
 const h=location.hash.slice(1);if(VIEW[h])page=h;
