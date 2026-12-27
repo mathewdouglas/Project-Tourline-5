@@ -8,6 +8,8 @@ versions follow [SemVer](https://semver.org/).
 - **A launcher window (`01.04` and `2.11`):** `tourline5.exe` opens a window now, made for a controller and just as good with a keyboard or a mouse. Play is chosen already. It closes when the game opens and only comes back if the game crashed, froze or stopped with an error.
   - **Settings** with presets that suit your PC, **mods**, **saves**, the **game files**, storage, updates and problem reports are its pages. Your own `F12` pictures are the background.
   - **A new player** sees one page with only what is still missing. Set up with RecompLauncher there is nothing to do, and RecompLauncher never shows the window.
+  - **Setup tells you at once when something is wrong:** a wrong or incomplete disc folder, a disc that needs the other game version, a folder that cannot hold the storage, or a missing engine is named when you choose it, not minutes later. Rollback: `PT5_SETUP_CHECKS=0`.
+  - **One bar over the whole setup,** with "Step 2 of 5" and the time left. You can stop at any time. A failed download offers "Try again" and the download page. Rollback: `PT5_SETUP_STEPS=0`.
   - **After a crash:** start in safe mode (without mods, ray tracing, upscaling and Frame Generation, once), report it on GitHub, or save the report.
   - "Skip this window next time" starts the game right away. `Shift`, or Start on a controller, held at the start brings the window back. `--play` and `--launcher` do the same for shortcuts, and System makes both on your desktop.
   - Controllers tick lightly at each step, as in the new `F1` menu: Settings > Controls > Menu vibration. Rollback: `PAD_MENU_HAPTICS=0`.
@@ -17,6 +19,7 @@ versions follow [SemVer](https://semver.org/).
   - Every setting is explained in a sentence, with all of its choices, whether the graphics card or the processor works for it, and whether it needs a restart. Numbers are sliders with a mark at the normal value.
   - Square (`X` on the keyboard) shows the whole picture with only the chosen setting, which can still be changed. The button symbols follow the controller or keyboard in use.
   - The question before quitting, messages and the shader badges have the same look.
+  - "Preparing shaders" at the first start looks like the launcher: sharp at every size, with the step it is at and the minutes left. `Enter` now also works while the disc is still being read. Rollback: `GT5P_PREP_PAGE_STYLE=0`.
   - Controllers tick lightly at each step, in both styles: Controls > Feel > Menu vibration (Off, Light, Medium, Strong). Rollback: `PAD_MENU_HAPTICS=0`.
   - The old menu is still there: System > Menus > Menu style > Original. Rollback: `GT5P_MENU_STYLE=original`.
 

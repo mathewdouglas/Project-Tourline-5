@@ -190,6 +190,10 @@ and RPCS3 refused those folders too. The sample finds that at once, and the
 message names the likely cause (extract from a decrypted image or dump again)
 instead of a generic "damaged" file.
 
+- The launcher's window runs the fast pass as soon as a disc folder is chosen, and
+  checks the other choices too: storage (writable, free space), RPCS3 and the
+  update's packages (`PT5_SETUP_CHECKS=0`: only during setup). Setup itself is one
+  bar over its steps and can be stopped in each (`PT5_SETUP_STEPS=0`: a bar each).
 - Setup with a damaged, missing or wrong-sized file stops and lists the files.
   Interactive setup offers Continue setup anyway; `--configure` and
   RecompLauncher's preparation fail, leaving the previous setup selected.

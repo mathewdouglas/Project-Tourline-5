@@ -48,4 +48,19 @@ inline void make_thread_unaware()
     if (f) f((HANDLE)(INT_PTR)-1);   /* DPI_AWARENESS_CONTEXT_UNAWARE */
 }
 
+/* For windows of such a thread that are drawn at the screen's real pixels: aware as long as this lives. */
+struct AwareHere {
+    typedef HANDLE (WINAPI *SetThreadCtx)(HANDLE);
+    SetThreadCtx f = NULL; HANDLE was = NULL;
+    explicit AwareHere(bool on)
+    {
+        HMODULE u = on && enabled() ? GetModuleHandleA("user32.dll") : NULL;
+        f = u ? (SetThreadCtx)(void*)GetProcAddress(u, "SetThreadDpiAwarenessContext") : NULL;
+        if (f) was = f((HANDLE)(INT_PTR)-4);
+        if (!was) f = NULL;
+    }
+    ~AwareHere() { if (f) f(was); }
+    AwareHere(const AwareHere&) = delete;
+};
+
 }  // namespace gt5p_dpi

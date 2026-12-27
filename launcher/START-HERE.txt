@@ -20,9 +20,12 @@ Without RecompLauncher:
 4. Set up. The launcher downloads RPCS3 as described above, installs the
    update from your disc, decrypts a temporary copy of its executable and
    removes RPCS3 again. Under Game data you can also choose your own installed
-   rpcs3.exe, or a finished 01.04 installation.
+   rpcs3.exe, or a finished 01.04 installation. This takes a few minutes, and
+   you can stop it at any time.
 5. Play. Setup is remembered, and Play is chosen already the next time. The
    launcher closes when the game opens, and only comes back if the game crashed.
+   The first start builds the game's shaders from your disc: about 10 minutes,
+   once. Enter starts the game before that is done; it stutters until then.
    F1 opens settings in the game.
    F2 cycles game speed 1x/2x/3x (for long B-Spec races; how much faster it
    really runs depends on your PC's frame rate).

@@ -29,6 +29,7 @@ struct Model {
     Version versions[2];
     List mods[2], saves[2], system, setup, crash;
     std::wstring setup_button, setup_note;   // the block under the setup steps; empty: a step is missing
+    std::wstring setup_text;             // what the left side says while that block is chosen
     std::wstring gpu, monitor;           // "GeForce RTX 4060", "3440 x 1440"
     int gpu_maker = 0;                   // 0 other, 1 NVIDIA, 2 AMD, 3 Intel
     Gt5pSettings recommended;            // the "Recommended for this PC" preset
@@ -81,8 +82,11 @@ struct Question {
 struct Answer { int id = 0; bool x = false; int row = 0; };
 Answer ask(const Question& question);    // blocks
 
-// A long task. done 0..1, or below 0: not known. Returns true once the player asked to stop it.
-bool progress(const std::wstring& title, const std::wstring& text, double done, bool can_stop);
+// A long task. done 0..1, or below 0: not known. Returns true once the player asked to stop it, or closed
+// the window. step: "Step 2 of 5"; the bar is then the whole task's, and `moving` shows that a part without
+// a known end is running. left: "About 2 minutes left".
+struct Step { std::wstring step, left; bool moving = false; };
+bool progress(const std::wstring& title, const std::wstring& text, double done, bool can_stop, const Step& step = {});
 void progress_end();
 
 // Shift, or a controller's Start button, held while the launcher starts.
@@ -103,6 +107,6 @@ void test_glyphs(int kind);              // 1 PlayStation, 2 Xbox, 3 Nintendo, 4
 void test_set(const Model&);
 void test_starting(const std::wstring& title, const std::wstring& detail, int steps);
 void test_ask(const Question& q);
-void test_progress(const std::wstring& title, const std::wstring& text, double done, bool can_stop);
+void test_progress(const std::wstring& title, const std::wstring& text, double done, bool can_stop, const Step& step = {});
 #endif
 }

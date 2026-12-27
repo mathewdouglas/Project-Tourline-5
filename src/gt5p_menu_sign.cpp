@@ -9,6 +9,7 @@
 #include <memory>
 #include <string.h>
 #include "gt5p_menu_modern.h"
+#include "gt5p_menu_prep.h"
 #include "gt5p_settings.h"
 
 #pragma comment(lib, "d2d1.lib")
@@ -59,4 +60,39 @@ bool gt5p_menu_sign(const wchar_t* text, bool tick, int bh, double ax, std::vect
     px.resize((size_t)w * h);
     return s->sheet.paint(sx, sy, [&] { s->c.rt->Clear(D2D1::ColorF(0, 0)); message(s->c, text, units, tick); },
                           [&](const void* p) { memcpy(px.data(), p, px.size() * 4); });
+}
+
+namespace {
+struct Prep { gt5p_menu::Shared2D shared; gt5p_menu::Canvas c{shared}; gt5p_menu::Sheet sheet; std::wstring shown; };
+std::unique_ptr<Prep> s_prep;
+}
+void gt5p_menu_prep_end() { s_prep.reset(); }
+int gt5p_menu_prep(const PrepPage& page, int w, int h, std::vector<uint32_t>& px, int& from)
+{
+    using namespace gt5p_menu;
+    static bool failed = false;
+    if (failed || w <= 0 || h <= 0) return -1;
+    if (!s_prep) {
+        CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+        s_prep = std::make_unique<Prep>();
+        if (!s_prep->shared.make()) { s_prep.reset(); failed = true; return -1; }
+    }
+    Prep& s = *s_prep;
+    /* A narrow window: as wide as 960 units, and taller. */
+    const float u = std::min(h / 720.f, w / 960.f), W = w / u, H = h / u;
+    const bool whole = !s.sheet.rt || s.sheet.w != (unsigned)w || s.sheet.h != (unsigned)h || px.size() != (size_t)w * h;
+    const std::wstring now = page.text + L"|" + page.step + L"|" + page.count + L"|" + page.left + L"|" + page.key + L"|" + page.foot +
+                             L"|" + std::to_wstring((int)(page.done * w)) + L"|" + std::to_wstring((int)(page.done * 100));
+    if (!whole && now == s.shown) return 0;
+    if (!s.sheet.size(s.shared, s.c, (unsigned)w, (unsigned)h)) { failed = true; return -1; }
+    px.resize((size_t)w * h);
+    from = whole ? 0 : std::clamp((int)((H - 720 + kPrepTop) * u), 0, h - 1);
+    const bool ok = s.sheet.paint(u, u, [&] {
+        if (from) s.c.rt->PushAxisAlignedClip({0, from / u, W, H}, D2D1_ANTIALIAS_MODE_ALIASED);
+        prep(s.c, page, W, H);
+        if (from) s.c.rt->PopAxisAlignedClip();
+    }, [&](const void* p) { memcpy(px.data() + (size_t)from * w, (const uint32_t*)p + (size_t)from * w, (size_t)(h - from) * w * 4); });
+    if (!ok) { failed = true; return -1; }
+    s.shown = now;
+    return 1;
 }

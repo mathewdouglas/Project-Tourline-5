@@ -38,10 +38,9 @@ static fs::path saved_disc(const Target& t) {
     if (profile(target_data(t)/L"setup.ini", L"game", L"target") != t.id) return {};
     return profile(target_data(t)/L"setup.ini", L"game", L"directory");
 }
-static bool disc_here(const fs::path& disc, std::wstring* why = nullptr) {
+static bool disc_here(const fs::path& disc) {
     if (disc.empty()) return false;
-    try { game_folder(disc); return true; }
-    catch (const Failure& f) { if (why) *why = f.message; } catch (const std::exception&) { if (why) *why = L"This folder could not be read."; }
+    try { game_folder(disc); return true; } catch (const Failure&) {} catch (const std::exception&) {}
     return false;
 }
 static bool ready(const Target& t) {
@@ -257,7 +256,7 @@ static void build_system() {
 
 // ---- Setup: only the steps that are missing -----------------------------------------------------------
 enum class Way { none, disc, own_rpcs3, packages, import };
-static struct Setup { bool again = false; fs::path disc, folder; Way way = Way::none; fs::path storage; std::wstring disc_problem; } setup;
+static struct Setup { bool again = false; fs::path disc, folder; Way way = Way::none; fs::path storage; std::wstring damage; } setup;   // damage: what choose_disc found
 static void setup_for(const Target& t, bool again) { target = &t; setup = {}; setup.again = again; go(ui::Page::setup); }
 static size_t packages_wanted(const fs::path& disc, bool* own) {   // how many update packages the player gives; own: the disc's update is 02.11
     size_t first = 0; *own = false;
@@ -265,29 +264,115 @@ static size_t packages_wanted(const fs::path& disc, bool* own) {   // how many u
     return std::size(update_packages) - first;
 }
 static bool setup_has_data() { return !setup.again && data_here(*target); }
+
+// What can be seen in a second is looked at as soon as a folder is chosen, not after the whole disc was read.
+// PT5_SETUP_CHECKS=0: only when "Set up" is pressed, as before 0.8.9.
+static bool checks() { return env(L"PT5_SETUP_CHECKS") != L"0"; }
+static Failure problem_of(const Action& f) {   // an empty message: none
+    try { f(); return {}; }
+    catch (const Failure& e) { return {e.message, true, e.label.empty() ? L"Has a problem" : e.label}; }
+    catch (const std::exception&) { return {L"This folder could not be read.", true, L"Not readable"}; }
+}
+static void choose_disc(const fs::path& p) {
+    setup.disc = p; setup.damage.clear();
+    fs::path game;
+    if (!checks() || !disc_check::enabled() || !problem_of([&] { game = game_folder(p); }).message.empty()) return;   // build_setup says what is wrong
+    CopyState state;
+    with_progress(L"Looking at your disc", L"Comparing file sizes and a few samples with the retail disc. Your files are only read.", state, [&] {
+        const bool split = !fs::is_regular_file(game/L"USRDIR/GT.VOL");   // in parts: setup joins and checks them
+        if (disc0400::is(game)) {
+            if (!split && !disc0400::volume_header_ok(game/L"USRDIR/GT.VOL")) setup.damage = L"USRDIR\\GT.VOL is damaged: it does not start like a Gran Turismo 5 volume.\n";
+            return;
+        }
+        disc_check::volume_override() = fs::path{};
+        auto found = disc_check::screen(game, data/L"disc-check.ini");
+        if (split) std::erase_if(found.problems, [](const auto& f) { return f.path == L"USRDIR/GT.VOL"; });
+        setup.damage = disc_check::describe(found, 4);
+        if (disc_check::same_size_different_bytes(found)) setup.damage += L"\nFiles taken from an encrypted disc image look like this. Extract them from a decrypted image, or dump the disc again.";
+    });
+}
+// The folder or RPCS3 the player chose for the game data.
+static Failure look_at_data(size_t packages) {
+    const auto& p = setup.folder;
+    if (!checks() || p.empty()) return {};
+    if (setup.way == Way::import) return problem_of([&] { installed_folder(p); });
+    if (setup.way == Way::own_rpcs3) return problem_of([&] { rpcs3_installation(p, false); });
+    if (setup.way != Way::packages || env(L"PT5_UPDATE_SCAN") == L"0") return {};
+    if (env(L"PT5_UPDATES_INSTALLED") != L"0" && !installation_in(p).empty()) return {};
+    const size_t count = std::size(update_packages), first = count - packages;
+    auto scan = scan_packages(p, first); std::wstring missing; size_t found = 0;
+    for (size_t i = first; i < count; ++i) {
+        const auto at = std::find_if(scan.files.begin(), scan.files.end(), [&](const fs::path& f) { std::error_code e; return fs::file_size(f, e) == update_packages[i].bytes; });
+        if (at != scan.files.end()) { scan.files.erase(at); ++found; } else missing += (missing.empty() ? L"" : L", ") + std::wstring(update_packages[i].version);
+    }
+    if (missing.empty()) return {};
+    std::wstring text = (found ? L"Not in this folder yet: " + missing + L"." : L"There are no update packages for the US disc (BCUS98114) in this folder.") +
+        L"\n\nSetup needs all " + std::to_wstring(packages) + L", up to 02.11, together in one folder. It also looks up to three folders deeper, and the file names do not matter.";
+    for (const auto& d : scan.damaged) text += L"\n\nWrong size, perhaps an unfinished download: " + d;
+    return {text, true, std::to_wstring(found) + L" of " + std::to_wstring(packages)};
+}
+// The disc's own update is needed, unless a finished installation brings everything.
+static bool needs_disc_package() {
+    if (setup.way == Way::import || setup.way == Way::none) return false;
+    if (setup.way == Way::packages) return installation_in(setup.folder).empty();
+    fs::path there; if (setup.way == Way::own_rpcs3) problem_of([&] { there = rpcs3_installation(setup.folder, false); });
+    return there.empty();
+}
+// The program that runs this version: there and complete. Read once; a damaged one is named before anything else.
+static Failure engine_problem() {
+    static std::wstring good[2]; const auto& t = *target;
+    std::error_code e; const auto file = fs::is_regular_file(install/t.engine, e) ? install/t.engine : install/L"runtime"/t.engine;
+    auto& known = good[index_of(target)]; const auto id = disc_check::identity(file);
+    if (!id.empty() && id == known) return {};
+    const auto problem = problem_of([] { validate_engine(); });
+    if (problem.message.empty()) known = id;
+    return problem;
+}
+// The first start builds the shaders from the disc (src/gt5p_disc_shaders.cpp keeps when it is done).
+static bool shaders_to_build(const Target& t) {
+    if (settings.disc_shaders == 0 || env(L"GT5P_DISC_SHADERS") == L"0") return false;
+    const auto cache = env(L"RSX_SHADER_CACHE").empty() ? target_data(t)/L"shadercache" : fs::path(env(L"RSX_SHADER_CACHE"));
+    for (const wchar_t* name : &t == &targets[0] ? std::vector<const wchar_t*>{L"disc-shaders-v1.txt"} : std::vector<const wchar_t*>{L"disc-shaders-211-v1.txt", L"disc-shaders-211-update-v1.txt"}) {
+        std::ifstream f(cache/name); std::string l;
+        while (std::getline(f, l)) if (l.rfind("done=1", 0) == 0) return false;
+    }
+    return true;
+}
 static void run_setup();
 static void build_setup() {
-    auto& l = model.setup; auto& a = setup_actions; l = {}; a.clear(); model.setup_button.clear(); model.setup_note.clear();
+    auto& l = model.setup; auto& a = setup_actions; l = {}; a.clear(); model.setup_button.clear(); model.setup_note.clear(); model.setup_text.clear();
     if (setup.disc.empty()) for (const Target* t : {target, &targets[0], &targets[1]}) if (const auto d = saved_disc(*t); setup.disc.empty() && !d.empty()) setup.disc = d;
-    setup.disc_problem.clear();
-    const bool disc = disc_here(setup.disc, &setup.disc_problem);
-    try { if (disc && disc0400::is(game_folder(setup.disc)) && target == &targets[0] && engine_here(targets[1])) target = &targets[1]; } catch (...) {}
-    const int v = index_of(target); const std::wstring version = target->version; const bool has = setup_has_data(); bool own = false;
-    const size_t packages = v ? packages_wanted(setup.disc, &own) : 0;
-    if (!has && setup.way == Way::none && (!v || own)) setup.way = Way::disc;
+    fs::path game; Failure problem = setup.disc.empty() ? Failure{} : problem_of([&] { game = game_folder(setup.disc); });
+    const bool xl = !game.empty() && disc0400::is(game);
+    if (xl && target == &targets[0] && engine_here(targets[1])) target = &targets[1];
+    const int v = index_of(target); const std::wstring version = target->version; const bool has = setup_has_data(), look = checks() && (setup.again || !ready(*target)); bool own = false;
+    const Target* other = &targets[!v];
     model.setup_back = model.versions[0].ready || model.versions[1].ready;
     l.head = has ? L"One step is missing" : L"Set up Gran Turismo 5"; l.end = L"Version " + model.version;
+    if (const auto broken = look ? engine_problem() : Failure{}; !broken.message.empty()) {   // nothing below would work
+        l.head = L"A file is missing"; if (broken.label == L"Damaged") l.head = L"A file is damaged";
+        row(l, a, {target->engine, L"The program that runs GT5 " + version, broken.label, L"Extract the ZIP again", broken.message, {L"Open the folder", L"Open the download page"}},
+            {[] { open_folder(install); }, [] { open_outside(PT5_RELEASES_URL); }});
+        if (engine_here(*other) && !xl) row(l, a, {L"Version", L"The other version is here", version, L"Version " + version, L"", {L"Choose " + std::wstring(other->version)}}, {[other] { target = other; setup.way = Way::none; setup.folder.clear(); }});
+        return;
+    }
+    if (xl && !v) problem = {L"This is the XL Edition (disc version 04.00). It has no 01.04 on it and is set up as 02.11, and that version is not in this folder.\n\nExtract the whole ZIP again, or choose a disc copy of version 02.00.", true, L"Wrong disc"};
+    const size_t packages = v ? packages_wanted(setup.disc, &own) : 0;
+    if (!has && setup.way == Way::none && (!v || own)) setup.way = Way::disc;
+    if (!v && !managed_rpcs3_enabled() && setup.way == Way::disc) setup.way = Way::none;
+    if (look && !has && !game.empty() && problem.message.empty() && needs_disc_package()) problem = problem_of([&] { if (xl) disc0400::bundled(game, false); else disc_package(game, false); });
     int missing = 0;
+    const bool disc = !setup.disc.empty() && problem.message.empty();
     if (!disc) ++missing;
-    row(l, a, {L"Your disc", setup.disc.empty() ? L"The folder of your own copy, with PS3_GAME in it" : setup.disc.wstring(), disc ? L"Ready" : setup.disc.empty() ? L"Choose" : L"Not found", L"Your disc",
-               !setup.disc_problem.empty() ? setup.disc_problem : L"The US disc of Gran Turismo 5 (BCUS98114). Extract an ISO file first. The folder stays where it is and nothing in it is changed; keep it, the game reads from it.", {L"Choose the folder"}},
-        {[] { const auto p = pick(true, L"Select your extracted Gran Turismo 5 disc or PS3_GAME folder", L"", L"", setup.disc); if (!p.empty()) setup.disc = p; }});
+    row(l, a, {L"Your disc", setup.disc.empty() ? L"The folder of your own copy, with PS3_GAME in it" : setup.disc.wstring(), setup.disc.empty() ? L"Choose" : !disc ? problem.label : setup.damage.empty() ? L"Ready" : L"Has a problem", L"Your disc",
+               !problem.message.empty() ? problem.message : !setup.damage.empty() ? L"This copy does not match the retail disc:\n\n" + setup.damage + L"\nYou can go on with it, but the game may freeze or crash."
+               : L"The US disc of Gran Turismo 5 (BCUS98114). Extract an ISO file first. The folder stays where it is and nothing in it is changed; keep it, the game reads from it.", {L"Choose the folder"}},
+        {[] { const auto p = pick(true, L"Select your extracted Gran Turismo 5 disc or PS3_GAME folder", L"", L"", setup.disc); if (!p.empty()) choose_disc(p); }});
     if (!has) {
-        if (engine_here(targets[0]) && engine_here(targets[1])) {
-            const Target* other = &targets[!v];
+        if (xl) row(l, a, {L"Version", L"The only one for your disc", version, L"Version " + version, L"Your disc is the XL Edition (disc version 04.00). It has no 01.04 on it, so it is set up as 02.11.", {}}, {});
+        else if (engine_here(*other))
             row(l, a, {L"Version", v ? L"For mods such as GT5 Master Mod" : L"Everything it needs is on your disc", version, L"Version " + version, L"Each version keeps its own game data and saves, and you can set up the other one later.\n\n01.04 comes from your disc alone. 02.11 also needs its official update packages, or a finished installation.",
                        {L"Choose " + std::wstring(other->version)}}, {[other] { target = other; setup.way = Way::none; setup.folder.clear(); }});
-        }
         ui::Row r; std::vector<Action> f; r.label = L"Game data"; r.title = L"Game data";
         const Action import = [version] { const auto p = pick(true, (L"Select your installed GT5 " + version + L" data or its RPCS3 folder").c_str()); if (!p.empty()) { setup.folder = p; setup.way = Way::import; } };
         const Action disc_way = [] { setup.way = Way::disc; setup.folder.clear(); };
@@ -295,7 +380,6 @@ static void build_setup() {
             r.text = L"The update is on your disc already. Setup downloads the official RPCS3 (37 MB) only to unpack it, and removes it afterwards. You can also use your own RPCS3, or a finished 01.04 installation.";
             r.actions = {L"Use an installation", L"Use my RPCS3"};
             f = {import, [] { const auto p = pick(false, L"Select your installed RPCS3", L"RPCS3 executable", L"rpcs3.exe"); if (!p.empty()) { setup.folder = p; setup.way = Way::own_rpcs3; } }};
-            if (!managed_rpcs3_enabled() && setup.way == Way::disc) setup.way = Way::none;
         } else {
             r.text = own ? L"The update on your disc is 02.11 already. Setup downloads the official RPCS3 (37 MB) only to unpack it, and removes it afterwards."
                          : L"Put your " + std::to_wstring(packages) + L" official BCUS98114 update packages (up to 02.11) in one folder and choose it. The file names do not matter. No game files are downloaded.\n\nOr choose a finished 02.11 installation, for example from RPCS3.";
@@ -303,14 +387,26 @@ static void build_setup() {
             f = {[packages] { const auto p = pick(true, (L"Select the folder with your " + std::to_wstring(packages) + L" GT5 BCUS98114 update packages (any file names)").c_str()); if (!p.empty()) { setup.folder = p; setup.way = Way::packages; } }, import};
         }
         if (setup.way != Way::disc && (!v || own)) { r.actions.push_back(L"Use my disc"); f.push_back(disc_way); }
+        const Failure data_problem = look_at_data(packages);
         r.note = setup.way == Way::disc ? L"Made from your disc" : setup.folder.empty() ? L"Update packages, or a finished installation" : setup.folder.wstring();
-        r.value = setup.way == Way::none ? L"Choose" : L"Ready";
-        if (setup.way == Way::none) ++missing;
+        r.value = setup.way == Way::none ? L"Choose" : data_problem.message.empty() ? L"Ready" : data_problem.label;
+        if (!data_problem.message.empty()) r.text = data_problem.message;
+        if (setup.way == Way::none || !data_problem.message.empty()) ++missing;
         row(l, a, std::move(r), std::move(f));
     }
-    if (storage_new && !fixed_storage)
-        row(l, a, {L"Storage", (setup.storage.empty() ? data : setup.storage).wstring(), L"", L"Storage", L"Saves, settings, shaders and the installed game data go here. An external SSD is fine.", {L"Choose another folder"}},
-            {[] { const auto p = pick(true, L"Choose an empty folder for Project Tourline 5 storage, on any drive"); if (!p.empty()) setup.storage = p; }});
+    // Space: the unpacked update twice (setup's own copy and yours) and RPCS3.
+    const auto store = setup.storage.empty() ? data : setup.storage; const uint64_t have = free_at(store);
+    const uint64_t need = has || setup.way == Way::import ? 256ull << 20 : 2ull * (v ? update_packages[std::size(update_packages) - 1].installed_bytes : PT5_DISC_PKG_INSTALLED_BYTES) + (512ull << 20);
+    const bool tight = look && have < need;
+    if ((storage_new && !fixed_storage) || tight) {
+        if (tight) ++missing;
+        ui::Row r{L"Storage", store.wstring(), size_text(have) + L" free", L"Storage", tight ? L"Setup needs about " + size_text(need) + L" of free space here, and there are " + size_text(have) + L". Free some space, or choose a folder on another drive."
+            : L"Saves, settings, shaders and the installed game data go here. An external SSD is fine.", {}};
+        std::vector<Action> f;
+        if (!fixed_storage) { r.actions = {L"Choose another folder"};
+            f = {[] { const auto p = pick(true, L"Choose an empty folder for Project Tourline 5 storage, on any drive"); if (!p.empty()) setup.storage = checks() ? storage_target(p, home) : p; }}; }
+        row(l, a, std::move(r), std::move(f));
+    }
     if (!settings_exist) {
         const int n = ui::preset_of(settings, model.recommended, model.monitor_lines); const auto& p = ui::presets()[std::max(0, n)];
         row(l, a, {L"Picture", L"You can change it later", p.name, p.name, *p.text ? p.text : model.gpu.empty() ? std::wstring(L"Chosen for your PC.") : L"Chosen for your " + model.gpu + (model.monitor.empty() ? L"." : L" and " + model.monitor + L" monitor."), {L"Next choice"}},
@@ -318,15 +414,37 @@ static void build_setup() {
     }
     if (missing > 1) l.head = L"Set up Gran Turismo 5";
     if (missing) { l.end = missing == 1 ? L"1 step left" : std::to_wstring(missing) + L" steps left"; return; }
+    const bool shaders = shaders_to_build(*target);
     model.setup_button = has ? L"Continue" : L"Set up";
-    model.setup_note = has ? L"Your game data is in place already" : v ? L"Takes a while and needs about 8.3 GB of space" : L"Takes a few minutes";
+    model.setup_note = has ? L"Your game data is in place already" : v ? L"Takes a while and needs about 8.3 GB of space" : L"Takes a few minutes, longer from a hard drive";
+    if (!setup.damage.empty()) model.setup_note = L"Your disc copy has a problem: the game may freeze or crash";
+    model.setup_text = std::wstring(has ? L"Your disc folder is only read." : L"Setup reads your whole disc copy once and unpacks the game's update. Your disc folder is only read, and you can stop at any time.") +
+        (shaders ? L"\n\nThe first start then builds the game's shaders from your disc. That takes about 10 minutes, longer on an older processor or with ray tracing, and happens once. You can play before it is done, but the game stutters until then." : L"");
     a.push_back({run_setup});
+}
+// The steps of the setup that is about to run, for one bar over all of them (storage.h).
+static void plan_steps() {
+    steps = {};
+    if (env(L"PT5_SETUP_STEPS") == L"0") return;
+    const int v = index_of(target); const bool has = setup_has_data(), import = setup.way == Way::import;
+    double read = 0; try { const auto game = game_folder(setup.disc); if (disc_check::enabled() && !disc0400::is(game)) read = disc_check::pending(game, data/L"disc-check.ini") / 400e6; } catch (...) {}
+    steps.parts.push_back({Stage::check, L"Checking your disc", 1 + read + (setup.way == Way::packages ? 10 : 0)});
+    if (!has) {
+        bool elf = false; std::error_code e;
+        if (import) problem_of([&] { const auto game = installed_folder(setup.folder); for (const wchar_t* n : {L"EBOOT.elf", L"EMAIN.ELF"}) elf = elf || fs::is_regular_file(game/L"USRDIR"/n, e); });
+        const bool tools = setup.way != Way::own_rpcs3 && !elf;
+        if (tools) steps.parts.push_back({Stage::tools, L"Getting the unpacking tool", 10});
+        if (!import) steps.parts.push_back({Stage::install, L"Installing the game's update", v ? 150. : 10.});
+        steps.parts.push_back({Stage::copy, L"Copying the game data", v || import ? 15. : 5.});
+    }
+    steps.parts.push_back({Stage::finish, L"Finishing", volmap::enabled() ? 20. : 1.});
 }
 static bool setup_done = false;
 static void run_setup() {
-    struct Shown { ~Shown() { working.clear(); ui::progress_end(); } } shown;
-    working = L"Setting up Gran Turismo 5"; working_step = L"Checking your folders"; ui::progress(working, working_step, -1, false);
-    if (!setup.storage.empty()) { const auto to = std::exchange(setup.storage, {}); move_storage(to); }
+    struct Shown { ~Shown() { working.clear(); steps = {}; ui::progress_end(); } } shown;
+    setup_thread = GetCurrentThreadId(); plan_steps();
+    working = L"Setting up Gran Turismo 5"; show_step("Checking your folders", true);
+    if (!setup.storage.empty()) { move_storage(setup.storage); setup.storage.clear(); }   // refused: it stays chosen, and nothing goes elsewhere
     const Target* wanted_version = target;
     try {
         validate_engine();
@@ -343,7 +461,7 @@ static void run_setup() {
         }
     } catch (...) { target = wanted_version; throw; }
     atomic_ini(data/L"selection.ini", {{L"target", target->id}});
-    working_step = L"Finishing"; ui::progress(working, working_step, -1, false);
+    steps.begin(Stage::finish); show_step("Finishing", false);
     link_installed_data(game_folder(saved_disc(*target)));   // once, about 20 s; the first Play would wait for it
     if (!settings_exist) save_settings();
     storage_new = false; setup = {}; setup_done = true;
@@ -354,7 +472,7 @@ static void run_setup() {
 static void dropped(const fs::path& p, int v) {
     std::error_code e; auto kind = p.extension().wstring(); for (auto& c : kind) c = static_cast<wchar_t>(towlower(c));
     if (model.versions[v].ready && mods::enabled() && kind == L".zip") { go(ui::Page::mods); mod_errors([&] { add_mod(v, p); }); }
-    else if (fs::is_directory(p, e) && wanted == ui::Page::setup) setup.disc = p;
+    else if (fs::is_directory(p, e) && wanted == ui::Page::setup) choose_disc(p);
     else ui::say(kind == L".zip" ? L"Set up the game first, then add mods" : kind == L".iso" ? L"Extract the ISO file first, then choose its folder" : L"Drop a mod's ZIP file here");
 }
 
@@ -379,10 +497,12 @@ static void build_crash(DWORD code) {
 // ---- the window -------------------------------------------------------------------------------------
 static bool after_crash = false;
 static void build(DWORD crash_code = 0) {
+    struct Words { Words() { for_window = true; } ~Words() { for_window = false; } } words;
     model.version = PT5_WIDE_VERSION; model.selected = index_of(target);
     for (int v = 0; v < 2; ++v) {
         auto& x = model.versions[v]; x.ready = ready(targets[v]);
         x.status = !x.ready ? (engine_here(targets[v]) ? L"Not set up yet" : L"This version is not in your download") : backed_up[v] ? L"Ready. Your save is backed up." : L"Ready";
+        if (x.ready && !backed_up[v] && shaders_to_build(targets[v])) x.status = L"Ready. The first start builds the shaders: about 10 minutes, once.";
     }
     for (int v = 0; v < 2; ++v) { build_mods(v); build_saves(v); }
     look_for_update(); build_system(); build_setup(); model.selected = index_of(target);
@@ -406,6 +526,7 @@ static End run(ui::Page page, DWORD crash_code, bool play_after_setup, bool* saf
     start_choice = 0; setup_done = false; *safe = false; model.crash = {}; after_crash = page == ui::Page::crash;
     if (!ui::is_open()) { look_at_pc(); load_settings(); }
     options = {(install/L"assets").wstring(), sdl_file(), pictures_folder()};
+    if (!engine_here(*target) && engine_here(targets[!index_of(target)])) target = &targets[!index_of(target)];
     if (!ready(*target)) {   // the other version may be fine
         const Target& other = targets[!index_of(target)];
         if (page == ui::Page::play && ready(other)) target = &other; else if (page == ui::Page::play) page = ui::Page::setup;
@@ -422,7 +543,7 @@ static End run(ui::Page page, DWORD crash_code, bool play_after_setup, bool* saf
         const auto guarded = [&](const Action& f) {
             try { f(); }
             catch (const Cancelled&) {} catch (const DiscRefused&) {}
-            catch (const Failure& e) { report(e.message); }
+            catch (const Failure& e) { report(e.message, e.mine); }
             catch (const std::exception&) { report(L"A file operation failed. Check free space and folder access. Your original game files are unchanged."); }
         };
         switch (c.what) {

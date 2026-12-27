@@ -172,6 +172,20 @@ int wmain(int argc, wchar_t** argv)
     /* a message */
     { std::vector<uint32_t> px; int w = 0, h = 0; CHECK(gt5p_menu_sign(L"Picture saved", true, 1080, 1, px, w, h) && w > 150 && h == 66, "message %dx%d", w, h);
       if (!out.empty() && w) { g_w = w; g_h = h; g_px = px; g_stage = {}; save(out + L"\\x message.png"); } }
+    /* "Preparing shaders": painted once, then only what changed */
+    { std::vector<uint32_t> px, all; int from = -1;
+      PrepPage p; p.text = L"The shaders of every car and track are built from your disc, once. After that they no longer make the game stutter."; p.step = L"Step 2 of 2: building the shaders";
+      p.count = L"12,345 of 35,650"; p.left = L"About 7 minutes left"; p.key = L"Play now"; p.foot = L"The rest is built at the next start."; p.done = .41; p.assets = m.assets;
+      const auto shoot = [&](const wchar_t* name) { if (!out.empty()) { g_h = (int)(px.size() / g_w); g_px = px; g_stage = {}; save(out + name); } };
+      const int sizes[][2] = {{1920, 1080}, {3440, 1440}, {1024, 768}, {1280, 1024}, {640, 360}};
+      const wchar_t* const names[] = {L"\\p 1080.png", L"\\p 21x9.png", L"\\p 4x3.png", L"\\p 5x4.png", L"\\p small.png"};
+      for (int i = 0; i < 5; ++i) { g_w = sizes[i][0]; p.done = .41; CHECK(gt5p_menu_prep(p, sizes[i][0], sizes[i][1], px, from) == 1 && !from && px.size() == (size_t)sizes[i][0] * sizes[i][1], "prep %d", i);
+        CHECK(gt5p_menu_prep(p, sizes[i][0], sizes[i][1], px, from) == 0, "prep %d again", i);
+        p.done = .63; LARGE_INTEGER a, b, f; QueryPerformanceFrequency(&f); QueryPerformanceCounter(&a);
+        CHECK(gt5p_menu_prep(p, sizes[i][0], sizes[i][1], px, from) == 1 && from > sizes[i][1] / 3, "prep %d a step", i); QueryPerformanceCounter(&b);
+        printf("prep %dx%d: a step %.1f ms\n", sizes[i][0], sizes[i][1], 1000. * (b.QuadPart - a.QuadPart) / f.QuadPart); shoot(names[i]);
+        all = px; gt5p_menu_prep_end(); std::vector<uint32_t> fresh; gt5p_menu_prep(p, sizes[i][0], sizes[i][1], fresh, from); CHECK(fresh == all, "prep %d: a step leaves something behind", i); }
+      gt5p_menu_prep_end(); }
     printf(bad ? "%d failed\n" : "menu_modern: ok\n", bad);
     return bad != 0;
 }

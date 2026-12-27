@@ -29,6 +29,36 @@
 - **A test without SMAA's files beside the exe shows no anti-aliasing at all** and looks much worse than the release does.
 - **Not checked:** 1440p and 4K, 8x, another graphics card, switching an upscaler on and off in a race.
 
+**2026-12-28, `feature/f1-menu`: "Preparing shaders" in the launcher's look (`GT5P_PREP_PAGE_STYLE=0`: the old card; the Original menu style keeps it too). For 0.8.9.**
+
+- **Before:** the Modern style only changed the card's letters and colours. The window belonged to a DPI-unaware thread, so Windows blew it up.
+- **Now** (`src/gt5p_menu_prep.h`, drawn by `gt5p_menu_prep`): the launcher's front page with one bar, at the window's real pixels
+  (`gt5p_dpi::AwareHere` around that one window). It is painted at most five times a second and only where something changed: 3 to 10 ms at
+  3440x1440 in software, on the badges' thread.
+- **Enter** was only looked at while shaders were being built, not while the disc was read (about the first tenth). The page's thread sees it
+  there now. A key still held from the launcher does not count.
+- The parts of the pass follow each other without the page going away in between. Controllers cannot skip it: the game's controller code is not
+  running yet at that point.
+- **Checked:** `menu_modern.py` (five window sizes; a step leaves nothing behind); 01.04 with an empty shader cache, reading and building for 80 s;
+  the page of the learned shaders at 1080p; the card in Original and with the switch. **Not checked:** Enter on the new page in the game, 02.11
+  (same code), the driver's last step, a scaled 4K screen.
+
+**2026-12-28, `feature/f1-menu`: ten repairs to the launcher's setup. Rollback: `PT5_SETUP_CHECKS=0` (nothing is checked when it is chosen), `PT5_SETUP_STEPS=0` (one bar for each part). For 0.8.9.**
+
+- **Checked when chosen, not after "Set up":** the disc folder (which disc and region it is, `GT.VOL`'s first bytes, sizes, the sampled hashes),
+  RPCS3's folder, the update's packages, the storage folder (it must take a file; free space is shown) and the engine. A row says "Wrong disc",
+  "Not extracted", "Incomplete" or "Damaged" and why. The XL Edition disc (04.00) does not carry the 01.04 update, so only 02.11 is offered.
+- **One bar for all steps** (`Steps` in `storage.h`, `plan_steps` in `hub.h`) with "Step 2 of 5" and the time left. Stop and closing the window work
+  in every step: unpacking and decrypting are asked ten times a second, a download's connection is closed.
+- **The player's mistakes are not bugs:** `wrong()` instead of `fail()` leaves out "Report this on GitHub". A failed download offers "Try again" and
+  "Open the download page".
+- **The first start's shaders** (about 10 minutes) are announced on the setup page and beside Play.
+- **Found on the way:** a question asked while setup ran ("Your game disc copy has problems") stayed hidden behind the progress page, so setup
+  seemed to hang. New in the launcher's window, never released.
+- **Checked:** `launcher_window.py` (new parts `looks` and `stops`), `launcher_ui.py`, `player_setup.py`, `launcher_saves_updates.py`,
+  `recomplauncher_manifest.py`, `issue_103_headless_pkg.py`, `issues_89_91.py`, `player_package.py`. A setup from the real US disc copy took 78 s
+  on an SSD, download included. **Not checked:** a slow hard drive, a real European or XL Edition disc (stand-ins only).
+
 **2026-12-28, `feature/f1-menu`: the launcher's window ticks too (`PAD_MENU_HAPTICS=0`: none, as before). For 0.8.9.**
 
 - Same strengths, times and setting as the F1 page (30 ms a step, 45 ms a choice), in Settings > Controls > Menu vibration. Scrolling text and
