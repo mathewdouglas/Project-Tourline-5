@@ -83,8 +83,12 @@
 | `LOAD-04` 23 s to load on 02.11 | Out of date, and it counted the test's own key presses: since 25 December a race loads in about 3.5 to 6.5 s on 01.04 and 4.5 to 12 s on 02.11 |
 | One recording thread | Built, measured, taken out: the calls are 1.03 ms of a picture (progress, 2026-12-27) |
 | `RT-06` point 4 | The loops already end per pixel at midday; small |
-
-**Not checked:** `AUDIO-02`, `ARCH-02`, `ARCH-03`, `ARCH-05`, `MISC-01`, `RT-05`, point 3 of `RT-06`, and `RT-07`. Treat them as hypotheses.
+| `RT-05` | Point 1 only with `RSX_RT_SPLIT=0`, not the default. Points 2 and 3 are true and tiny: one multiply a pixel, 47 table entries a picture |
+| `RT-06` point 3 | The nine reads are per pixel of the 3D picture, before DLSS or FSR, not of the 4K output. Small at the sizes ray tracing is meant for |
+| `RT-07` | Out of date: the extra targets already have 4 bytes a pixel, except the sun's part, which has the scene's own format because it is blended like it |
+| `AUDIO-02` | At most 2.5% of the CPU if that job cost nothing (5.3 of 212 Mcycles, before `AUDIO-01`). Not worth its risk now |
+| `MISC-01` | The check of `ppu_hle_nids.cpp` runs at the start of a release, and the unused renderers are out of the build. The two engines still fetch their third-party files separately |
+| `ARCH-02`, `ARCH-03`, `ARCH-05` | Tidying without a gain for players. The renderer's split (`ARCH-01`) is done; these wait for a reason |
 
 ---
 
