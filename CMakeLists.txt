@@ -496,6 +496,7 @@ add_executable(gt5p
     src/gt5p_profview.cpp
     src/gt5p_debug_export.cpp
     src/gt5p_settings_ui.cpp
+    src/gt5p_menu_sign.cpp
     src/gt5p_mouse.cpp
     src/gt5p_garage_repair.cpp
     src/gt5p_lod.cpp
@@ -863,7 +864,7 @@ if(WIN32)
     configure_file(src/pt5.rc.in "${CMAKE_CURRENT_BINARY_DIR}/pt5.rc" @ONLY)
     target_sources(gt5p PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/pt5.rc")
     set_source_files_properties("${CMAKE_CURRENT_BINARY_DIR}/pt5.rc" PROPERTIES
-        OBJECT_DEPENDS "${CMAKE_SOURCE_DIR}/assets/branding/pt5.ico")
+        OBJECT_DEPENDS "${CMAKE_SOURCE_DIR}/assets/branding/pt5.ico;${CMAKE_SOURCE_DIR}/launcher/fonts/Archivo-Text.ttf;${CMAKE_SOURCE_DIR}/launcher/fonts/Archivo-Medium.ttf;${CMAKE_SOURCE_DIR}/launcher/fonts/Archivo-Title.ttf")
     if(GT5P_TARGET STREQUAL "BCUS98114-v104" OR GT5P_TARGET STREQUAL "BCUS98114-v211")
         file(READ "${CMAKE_SOURCE_DIR}/config/pt5-player.json" PT5_PLAYER)
         string(JSON PT5_ELF_SHA256 GET "${PT5_PLAYER}" elf_sha256)

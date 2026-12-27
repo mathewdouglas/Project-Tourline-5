@@ -24,7 +24,7 @@ $toml = "$dir\test.toml"
 if (Test-Path $toml) { Remove-Item $toml }
 if ($Legacy) { $env:GT5P_SETTINGS_UI_LEGACY = "1" } else { Remove-Item Env:GT5P_SETTINGS_UI_LEGACY -ErrorAction SilentlyContinue }
 $shotClass = if ($Legacy) { "gt5p_settings" } else { "ps3recomp_d3d12" }
-$env:GT5P_SETTINGS = $toml; $env:GT5P_SETTINGS_UI = "1"; $env:PS3_VERBOSE = "0"; $env:FS_HIDE = "grim/file/contents"
+$env:GT5P_SETTINGS = $toml; $env:GT5P_SETTINGS_UI = "1"; $env:GT5P_MENU_STYLE = "original"; $env:PS3_VERBOSE = "0"; $env:FS_HIDE = "grim/file/contents"
 Remove-Item Env:GT5P_NO_SETTINGS -ErrorAction SilentlyContinue
 Remove-Item Env:PS3_HEADLESS -ErrorAction SilentlyContinue
 $p = Start-Process -FilePath $Exe -WorkingDirectory $root -PassThru `
@@ -112,5 +112,5 @@ try {
     Start-Sleep -Milliseconds 500; cap "closed"
 } finally {
     Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
-    Remove-Item Env:GT5P_SETTINGS, Env:GT5P_SETTINGS_UI, Env:GT5P_SETTINGS_UI_LEGACY, Env:FS_HIDE -ErrorAction SilentlyContinue
+    Remove-Item Env:GT5P_SETTINGS, Env:GT5P_SETTINGS_UI, Env:GT5P_SETTINGS_UI_LEGACY, Env:GT5P_MENU_STYLE, Env:FS_HIDE -ErrorAction SilentlyContinue
 }

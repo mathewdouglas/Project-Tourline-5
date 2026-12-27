@@ -65,9 +65,9 @@ const char* const kEnvNames[] = {
     "PAD_KEYMAP", "RSX_ANISO", "RSX_FG_BACKEND", "RSX_HIGH_PRECISION",
     "RSX_REFLECTION_SCALE", "RSX_RT", "RSX_RT_QUALITY", "RSX_SHADER_INTERP_VP",
     "RSX_SHADOW_SCALE", "RSX_SMOKE_SCALE", "RSX_UPSCALER", "RSX_VRAM_BUDGET",
-    "RSX_WINDOW_MODE", "SPURS_LANE_PRUNE",
+    "RSX_WINDOW_MODE", "SPURS_LANE_PRUNE", "GT5P_MENU_STYLE",
 };
-constexpr size_t kLegacyEnvNameCount = sizeof kEnvNames / sizeof kEnvNames[0] - 29;
+constexpr size_t kLegacyEnvNameCount = sizeof kEnvNames / sizeof kEnvNames[0] - 30;
 bool g_env_set[sizeof kEnvNames / sizeof kEnvNames[0]];
 
 /* fs::path <-> UTF-8 std::string, the same in C++17 and C++20 (where
@@ -295,6 +295,7 @@ bool known_key(std::string_view section, std::string_view key)
         {"performance", "lane_cores"},   /* the old key (off by default then): read no more */
         {"debug", "verbose_log"},
         {"debug", "export_enabled"},
+        {"menu", "style"},
         {"launcher", "skip"},
     };
     for (const auto& k : kKnown)
@@ -777,6 +778,11 @@ void parse_into(const toml::table& tbl, Gt5pSettings& s)
     read_bool(tbl["detail"]["auto"], "detail.auto", s.auto_detail);
     read_tristate(tbl["debug"]["verbose_log"], "debug.verbose_log", s.verbose_log);
     read_bool(tbl["debug"]["export_enabled"], "debug.export_enabled", s.debug_export);
+    if (auto n = tbl["menu"]["style"]; n) {
+        const auto v = n.value<std::string>();
+        if (v && (*v == "modern" || *v == "original")) s.menu_style = *v == "modern";
+        else warn("menu.style must be \"modern\" or \"original\"; keeping the default");
+    }
     read_bool(tbl["launcher"]["skip"], "launcher.skip", s.launcher_skip);
 }
 
@@ -1005,6 +1011,7 @@ void reflect_env(Gt5pSettings& s)
     s.keyboard        = getenv("PAD_NO_KEYBOARD") == nullptr;
     if (const char* e = getenv("GT5P_MOUSE_POINTER")) s.mouse_pointer = e[0] != '0';
     if (const char* e = getenv("GT5P_GLYPHS")) { const int c = prompt_code(e); if (c >= 0) s.button_prompts = c; }
+    if (const char* e = getenv("GT5P_MENU_STYLE")) { if (!strcmp(e, "original")) s.menu_style = 0; else if (!strcmp(e, "modern")) s.menu_style = 1; }
     if (const char* e = getenv("PAD_TRIGGER_DEADZONE")) {
         char* end; long n = strtol(e, &end, 10);
         s.trigger_deadzone = *e && !*end && n >= 0 && n <= 20 ? (int)n : 0;
@@ -1543,6 +1550,10 @@ bool gt5p_settings_save(const Gt5pSettings& s, const std::string& path)
          "# Keep up to 2 MiB of recent output per stream and enable F3 debug ZIP exports.\n"
          "# Applies immediately in F1. Off by default; GT5P_DEBUG_EXPORT=0 disables it.\n"
          "export_enabled = " << (s.debug_export ? "true" : "false") << "\n"
+         "\n"
+         "[menu]\n"
+         "# The F1 page: \"modern\", or \"original\" as before 0.8.9. [GT5P_MENU_STYLE]\n"
+         "style = \"" << (s.menu_style ? "modern" : "original") << "\"\n"
          "\n"
          "[launcher]\n"
          "# true = tourline5.exe starts the game right away. Hold Shift, or Start on a\n"

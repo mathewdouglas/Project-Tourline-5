@@ -55,6 +55,7 @@
 
 #include "gt5p_dpi.h"
 #include "gt5p_note.h"
+#include "gt5p_menu_sign.h"
 
 extern "C" {
 extern volatile LONG g_rsx_shader_busy;            /* rsx_d3d12_backend.c */
@@ -176,12 +177,22 @@ void text_in(HDC dc, HFONT f, int x0, int y0, int x1, int y1, COLORREF c, const 
 }
 HFONT gt_font(int h, int weight)
 {
+    if (gt5p_menu_modern()) {   /* each weight is a family of its own */
+        const wchar_t* face = gt5p_menu_gdi_font(weight > FW_NORMAL);
+        if (wcscmp(face, L"Segoe UI")) return CreateFontW(-h, 0, 0, 0, FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, 0, 0, ANTIALIASED_QUALITY, 0, face);
+    }
     return CreateFontW(-h, 0, 0, 0, weight, 0, 0, 0, DEFAULT_CHARSET, 0, 0, ANTIALIASED_QUALITY, 0, L"Segoe UI");
 }
 /* The game's popup frame (as the F1 page's panel): black edge, grey 28 and
  * the dark gradient of its header band. */
+const COLORREF kPlate = RGB(11, 12, 14);   /* the F1 page's Modern style: the launcher's dark */
 void gt_panel(HDC dc, int x0, int y0, int x1, int y1, int header)
 {
+    if (gt5p_menu_modern()) {
+        fill(dc, x0, y0, x1, y1, RGB(36, 37, 39));
+        fill(dc, x0 + 1, y0 + 1, x1 - 1, y1 - 1, kPlate);
+        return;
+    }
     fill(dc, x0, y0, x1, y1, grey(0));
     fill(dc, x0 + 1, y0 + 1, x1 - 1, y1 - 1, grey(28));
     vgrad(dc, x0 + 1, y0 + 1, x1 - 1, y0 + 1 + header, [](double t) {
@@ -192,6 +203,12 @@ void gt_panel(HDC dc, int x0, int y0, int x1, int y1, int header)
  * game's selection rules, brighter at the top. */
 void gt_bar(HDC dc, int x0, int y0, int x1, int y1, double frac)
 {
+    if (gt5p_menu_modern()) {
+        const int c = (y0 + y1) / 2, xe = x0 + (int)((x1 - x0) * (frac < 0 ? 0 : frac > 1 ? 1 : frac));
+        fill(dc, x0, c - 2, x1, c + 2, RGB(52, 53, 56));
+        fill(dc, x0, c - 2, xe, c + 2, RGB(246, 246, 244));
+        return;
+    }
     fill(dc, x0, y0, x1, y1, grey(70));
     fill(dc, x0 + 1, y0 + 1, x1 - 1, y1 - 1, grey(6));
     const int xe = x0 + 2 + (int)((x1 - x0 - 4) * (frac < 0 ? 0 : frac > 1 ? 1 : frac));
@@ -205,7 +222,8 @@ void gt_ticks(HDC dc, int x, int cy, int phase)
 {
     for (int i = 0; i < 4; i++) {
         const int age = (phase / 2 - i + 4) % 4;
-        const COLORREF c = age == 0 ? RGB(237, 0, 0) : age == 1 ? RGB(130, 16, 16) : grey(60);
+        const COLORREF c = gt5p_menu_modern() ? (age == 0 ? grey(246) : age == 1 ? grey(140) : grey(60))
+                         : age == 0 ? RGB(237, 0, 0) : age == 1 ? RGB(130, 16, 16) : grey(60);
         fill(dc, x + i * 6, cy - 5, x + i * 6 + 3, cy + 6, c);
     }
 }
@@ -224,6 +242,13 @@ std::wstring mmss(ULONGLONG ms)
     swprintf(s, 32, L"%u:%02u", sec / 60, sec % 60);
     return s;
 }
+/* Behind the page: dark like the game's loading screens, or like the launcher. */
+void page_back(Badge& b, HDC dc)
+{
+    if (gt5p_menu_modern()) { fill(dc, 0, 0, b.w, b.h, kPlate); return; }
+    vgrad(dc, 0, 0, b.w, b.h, [](double t) { return grey(lerp(2, 16, t < 0.7 ? t / 0.7 : 1)); });
+    fill(dc, 0, b.h - 3, b.w, b.h - 2, RGB(120, 0, 0));
+}
 /* The preparation before start: the whole game window (nothing has been
  * presented yet, so it is otherwise blank), dark like the game's loading
  * screens, with a popup card holding a bar for the menu set, one for the
@@ -238,8 +263,7 @@ void paint_disc_page(Badge& b, HDC dc)
     static HFONT fTitle = gt_font(19, FW_NORMAL), fMsg = gt_font(15, FW_NORMAL), fRow = gt_font(15, FW_NORMAL),
                  fBig = gt_font(15, FW_SEMIBOLD), fNote = gt_font(13, FW_NORMAL);
     SetBkMode(dc, TRANSPARENT);
-    vgrad(dc, 0, 0, b.w, b.h, [](double t) { return grey(lerp(2, 16, t < 0.7 ? t / 0.7 : 1)); });
-    fill(dc, 0, b.h - 3, b.w, b.h - 2, RGB(120, 0, 0));
+    page_back(b, dc);
     const int cw = 640, ch = 268, x0 = (b.w - cw) / 2, y0 = (b.h - ch) / 2, x1 = x0 + cw, y1 = y0 + ch;
     gt_panel(dc, x0, y0, x1, y1, 30);
     text_in(dc, fTitle, x0, y0 + 3, x1, y0 + 31, grey(178), L"Preparing shaders", DT_CENTER);
@@ -288,8 +312,7 @@ void paint_page(Badge& b, HDC dc)
     static HFONT fTitle = gt_font(19, FW_NORMAL), fMsg = gt_font(15, FW_NORMAL), fRow = gt_font(15, FW_NORMAL),
                  fBig = gt_font(15, FW_SEMIBOLD), fNote = gt_font(13, FW_NORMAL);
     SetBkMode(dc, TRANSPARENT);
-    vgrad(dc, 0, 0, b.w, b.h, [](double t) { return grey(lerp(2, 16, t < 0.7 ? t / 0.7 : 1)); });
-    fill(dc, 0, b.h - 3, b.w, b.h - 2, RGB(120, 0, 0));
+    page_back(b, dc);
     const int cw = 600, ch = 250, x0 = (b.w - cw) / 2, y0 = (b.h - ch) / 2, x1 = x0 + cw, y1 = y0 + ch;
     gt_panel(dc, x0, y0, x1, y1, 30);
     text_in(dc, fTitle, x0, y0 + 3, x1, y0 + 31, grey(178), L"Preparing shaders", DT_CENTER);
@@ -351,7 +374,7 @@ void paint_gt(Badge& b, HDC dc)
     if (&b == &s_boot) { paint_page(b, dc); return; }
     gt_panel(dc, 0, 0, b.w, b.h, b.h / 2);
     const bool plain = (&b == &s_speed || &b == &s_dbg);
-    fill(dc, 1, 1, 4, b.h - 1, &b == &s_speed ? RGB(220, 150, 40) : &b == &s_dbg ? RGB(60, 190, 90) : &b == &s_pre ? grey(120) : RGB(200, 16, 16));
+    if (!gt5p_menu_modern()) fill(dc, 1, 1, 4, b.h - 1, &b == &s_speed ? RGB(220, 150, 40) : &b == &s_dbg ? RGB(60, 190, 90) : &b == &s_pre ? grey(120) : RGB(200, 16, 16));
     std::wstring s = &b == &s_dbg ? message_text() : b.label;
     if (!plain && b.burst > 1) s += L"  (" + std::to_wstring(b.burst) + L")";
     const int tx = plain ? 14 : 38;
@@ -489,12 +512,12 @@ bool track(Badge& b, ULONGLONG now, LONG busy, LONG total, bool allowed)
 /* The message and the speed as part of the game's picture (gt5p_note.h). Where a sign goes is settled when it
  * comes up: a window if no pictures are shown at that moment (a load, a hang). 1: nothing left to do here. */
 gt5p_note::Alive s_alive;
-struct InPicture { bool on; std::wstring text; int bw, bh, y; } s_msg_pic, s_speed_pic;
+struct InPicture { bool on; std::wstring text; int bw, bh, y; LONG page; } s_msg_pic, s_speed_pic;
 bool in_picture(Badge& b, bool want)
 {
     InPicture& p = &b == &s_dbg ? s_msg_pic : s_speed_pic;
     const int which = &b == &s_dbg ? gt5p_note::kMessage : gt5p_note::kSpeed;
-    if (want && !p.on && !b.shown && s_alive.now() && gt5p_note::wanted()) p = { true, L"", 0, 0, -1 };
+    if (want && !p.on && !b.shown && s_alive.now() && gt5p_note::wanted()) p = { true, L"", 0, 0, -1, 0 };
     if (!p.on) return false;
     if (!want) { rsx_d3d12_overlay_note(which, nullptr, 0, 0, 0, 0); p.on = false; return true; }
     const std::wstring text = &b == &s_dbg ? message_text() : b.label;
@@ -502,8 +525,18 @@ bool in_picture(Badge& b, bool want)
     s.x *= 1.25; s.y *= 1.25;               /* read from a sofa, too */
     const int top = &b == &s_dbg && (s_speed_pic.on || s_speed.shown) ? kMargin + s_speed.h + 8 : kMargin;
     const int y = (int)(top * s.y + 0.5);
-    if (s.bw <= 0 || (text == p.text && s.bw == p.bw && s.bh == p.bh && y == p.y)) return true;
-    p.text = text; p.bw = s.bw; p.bh = s.bh; p.y = y;
+    const LONG page = g_gt5p_menu_shown;
+    if (s.bw <= 0 || (text == p.text && s.bw == p.bw && s.bh == p.bh && y == p.y && page == p.page)) return true;
+    p.text = text; p.bw = s.bw; p.bh = s.bh; p.y = y; p.page = page;
+    /* In the F1 page's Modern style: a plate 44 of 720 high, 26 from the corner; over the page in its top bar. */
+    static std::vector<uint32_t> px;
+    int w = 0, h = 0;
+    if (gt5p_menu_sign(text.c_str(), &b == &s_dbg, s.bh, s.x / s.y, px, w, h)) {
+        const double u = s.bh / 720.0;
+        const bool second = &b == &s_dbg && (s_speed_pic.on || s_speed.shown);
+        rsx_d3d12_overlay_note(which, px.data(), w, h, s.bw - w - (int)(26 * u * s.x / s.y + 0.5), (int)(((page ? 11 : 26) + (second ? 52 : 0)) * u + 0.5));
+        return true;
+    }
     if (&b == &s_dbg) b.w = message_width(text);
     gt5p_note::Canvas c(b.w, b.h, s);
     if (!c.px) return true;

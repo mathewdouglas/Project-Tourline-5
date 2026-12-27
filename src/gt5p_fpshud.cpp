@@ -28,6 +28,7 @@
 
 #include "gt5p_dpi.h"
 #include "gt5p_note.h"
+#include "gt5p_menu_sign.h"
 
 extern "C" {
 extern volatile LONG g_rsx_fg_active_gen;   /* rsx_d3d12_backend.c: 0 off, 1=2x, 2=3x, 3=4x */
@@ -566,7 +567,7 @@ DWORD WINAPI hud_thread(LPVOID)
         if (!IsWindow(s_game)) return 0;
 
         const int mode = (int)InterlockedCompareExchange(&s_mode, 0, 0);
-        const bool want = mode > 0 && IsWindowVisible(s_game) && !IsIconic(s_game);
+        const bool want = mode > 0 && !g_gt5p_menu_shown && IsWindowVisible(s_game) && !IsIconic(s_game);
 
         /* The way it is shown: decided anew when the renderer comes up. */
         const bool pic = want && gt5p_note::wanted();
