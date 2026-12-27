@@ -117,7 +117,13 @@ int wmain(int argc, wchar_t** argv) {
     { Model m = model(); m.versions[0].ready = m.versions[1].ready = false; test_begin(Page::setup, m, s, o, 1280, 760); test_glyphs(1); png(L"setup");
       test_press('l'); test_press('b'); CHECK(test_state() == L"setup 0"); test_press('a'); CHECK(test_command(c) && c.page == Page::setup && c.row == 0);
       m.setup_button = L"Set up"; m.setup_note = L"About 5 minutes, needs 12 GB"; m.setup.rows[0].value = L"Ready"; test_set(m); test_press('u'); CHECK(test_state() == L"setup 2"); png(L"setup-ready");
-      test_press('a'); CHECK(test_command(c) && c.row == 2); }
+      test_press('a'); CHECK(test_command(c) && c.row == 2);
+      m.setup.head = L"Set up Gran Turismo 5"; m.setup.end = L"Version 0.8.9"; m.setup_note = L"Takes a few minutes, longer from a hard drive. Then the first start builds the shaders.";
+      m.setup_text = L"Setup reads your whole disc copy once and unpacks the game's update. Your disc folder is only read, and you can stop at any time.\n\nThe first start then builds the game's shaders from your disc. That takes about 10 minutes, longer on an older processor or with ray tracing, and happens once. You can play before it is done, but the game stutters until then.";
+      m.setup.rows = {{L"Your disc", L"D:\\Games\\My GT5 disc", L"Has a problem", L"Your disc", L"This copy does not match the retail disc:\n\n\u2022 USRDIR\\MOVIE\\tv_263_951753387.pam is missing.\n\nYou can go on with it, but the game may freeze or crash.", {L"Choose the folder"}},
+          {L"Version", L"Everything it needs is on your disc", L"01.04", L"", L"", {L"Choose 02.11"}}, {L"Game data", L"Made from your disc", L"Ready", L"", L"", {L"Use an installation"}}, {L"Storage", L"C:\\Users\\you\\AppData\\Local\\ProjectTourline5", L"212 GB free", L"", L"", {L"Choose another folder"}},
+          {L"Picture", L"You can change it later", L"Recommended for this PC", L"", L"", {L"Next choice"}}};
+      test_begin(Page::setup, m, s, o, 1280, 760); test_glyphs(1); png(L"setup-damaged"); test_press('u'); CHECK(test_state() == L"setup 5"); png(L"setup-go"); test_begin(Page::setup, m, s, o, 960, 620); test_press('u'); png(L"small-setup"); }
     // Crash
     test_begin(Page::crash, model(), s, o, 1280, 760); test_glyphs(1); png(L"crash"); test_press('b'); CHECK(test_command(c) && c.row == 3);
     // Questions and progress
@@ -128,6 +134,7 @@ int wmain(int argc, wchar_t** argv) {
       test_ask(q); test_press('b'); CHECK(test_answer().id == 2);
       for (int i = 0; i < 40; ++i) q.text += L"\nPS3_GAME\\USRDIR\\FILE" + std::to_wstring(i) + L".DAT"; test_ask(q); png(L"ask-long"); test_press('D'); test_press('D'); test_press('D'); test_press('D'); png(L"ask-long2"); test_press('b'); }
     test_progress(L"Checking your disc", L"File 412 of 1,204. This runs once.", .34, true); png(L"progress"); test_press('b'); test_progress(L"", L"", 0, false);
+    test_progress(L"Checking your disc", L"Comparing your disc with the retail Gran Turismo 5 disc. Your files are only read; each is checked once.\n\nUSRDIR\\GT.VOL", .31, true, {L"Step 1 of 5", L"About 2 minutes left in this step", false}); png(L"progress-steps"); test_progress(L"", L"", 0, false);
     // Sizes
     test_begin(Page::play, model(), s, o, 960, 620); png(L"small-play", 1); test_press('r'); test_press('r'); test_press('d'); png(L"small-mods");
     test_begin(Page::play, model(), s, o, 1720, 1100); png(L"large-play"); test_press('r'); png(L"large-settings", 1.5f);

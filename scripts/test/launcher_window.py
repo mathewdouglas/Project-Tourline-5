@@ -1,11 +1,13 @@
 """The launcher's window from start to end, with synthetic game files and a stand-in game.
 
 The production launcher opens its real window on an invisible desktop (hidden_desktop.py) and is
-moved with key presses; PT5_UI_STATE says what it shows. After one build four parts run at once:
+moved with key presses; PT5_UI_STATE says what it shows. After one build these parts run at once:
   play   the window closes when the game's window is there, and comes back only after a crash,
          a freeze or an error; safe mode, reports, skipping the window, RecompLauncher
   setup  a new player with a controller, the in-window folder browser, setup from the disc alone,
          a moved disc folder (one step), a setup done by RecompLauncher (no step), a failed setup
+  looks  what a chosen folder has wrong is said at once: disc, installation, updates, storage, engine
+  stops  one bar over all steps, a question in the middle, closing the window in any step, no internet
   lists  settings, mods, saves, the update notice
   second 02.11: its own setup page, mods from ZIP files, the 01.04 save
 No game data, real save, user profile, browser or Explorer window is touched. --keep keeps the
@@ -81,6 +83,7 @@ int main(int argc, char** argv) {
         fs::copy(getenv("T_INSTALLED"), to, fs::copy_options::recursive | fs::copy_options::overwrite_existing); return 0;
     }
     if (argc == 3 && !strcmp(argv[1], "--decrypt")) {
+        if (getenv("T_SLOW")) Sleep(6000);
         fs::path out = argv[2]; out.replace_extension(".elf"); fs::copy_file(getenv("T_ELF"), out); return 0;
     }
     // Each start takes the next line of T_PLAN: "ok", "crash", "freeze", "exit 3", "hold"; none left: ok.
@@ -148,7 +151,7 @@ def build():
 
 if not PART:
     began = time.time(); build(); print(f'built in {time.time() - began:.0f} s', flush=True)
-    names = option('only').split(',') if option('only') else ['play', 'setup', 'lists', 'second']
+    names = option('only').split(',') if option('only') else ['play', 'setup', 'looks', 'stops', 'lists', 'second']
     parts = {n: subprocess.Popen([sys.executable, __file__, '--inner', f'--part={n}', f'--work={WORK}'], stdout=subprocess.PIPE, stderr=subprocess.STDOUT) for n in names}
     failed = []
     for n, p in parts.items():
@@ -276,6 +279,22 @@ def configured(n, version, where=None):
     assert not r.returncode, r.stderr.decode(errors='replace')
 
 
+def browse(l, to):   # the folder browser, from This PC or where it was last
+    for _ in range(14):
+        s = l.until('browser', lambda s: 'ask' in s)
+        if s['ask'] == 'This PC': break
+        l.pick('Up one folder'); time.sleep(.1)
+    l.pick(to.anchor); time.sleep(.1)
+    for part in to.parts[1:]: l.until(part, lambda s: any(r.startswith(part) for r in s.get('rows', []))); l.pick(part); l.until(part, lambda s: s.get('ask') == part)
+
+
+def choose(l, label, to, key='enter'):   # a folder for a row of the setup page
+    l.pick(label, key); browse(l, to); l.pick('Use this folder'); return l.on('setup')
+
+
+def finish(l, code=0): user.PostMessageW(l.window(), 0x10, 0, 0); l.end(code)
+
+
 ini = lambda text: (home / 'selection.ini').write_text(f'[game]\ntarget={text}\n', encoding='utf-16')
 logged = lambda: opened.read_text(encoding='utf-8').splitlines() if opened.exists() else []
 
@@ -316,13 +335,6 @@ if PART == 'play':
     print('PASS: a crash shows the page under RecompLauncher too; PT5_LAUNCHER_UI=0 starts as before')
 
 if PART == 'setup':
-    def browse(l, to):   # the folder browser, from This PC or where it was last
-        for _ in range(12):
-            s = l.until('browser', lambda s: 'ask' in s)
-            if s['ask'] == 'This PC': break
-            l.pick('Up one folder'); time.sleep(.1)
-        l.pick(to.anchor); time.sleep(.1)
-        for part in to.parts[1:]: l.until(part, lambda s: any(r.startswith(part) for r in s.get('rows', []))); l.pick(part); l.until(part, lambda s: s.get('ask') == part)
     l = Launcher(pad=True); s = l.on('setup'); assert s['rows'][0] == 'Your disc [Choose]' and not any(r.startswith('Preset') for r in s['rows']), s
     l.pick('Your disc'); browse(l, disc.parent); s = l.state(); assert s['rows'][0] == 'Use this folder', s
     l.press('enter') if s['row'] == '0' else l.pick('Use this folder')
@@ -348,12 +360,90 @@ if PART == 'setup':
     l = Launcher(PT5_LAUNCHER_HOME=str(rl), RL_SESSION='x'); l.end(0); assert not state_file.exists() and len(runs()) == 4
     print('PASS: set up by RecompLauncher: no setup step, with or without RecompLauncher running')
 
-    fresh = BASE / 'fresh'; (disc / 'INSDIR/DATA000.PKG').write_bytes(b'damaged package')
-    l = Launcher(pad=True, PT5_LAUNCHER_HOME=str(fresh)); l.on('setup'); l.pick('Your disc'); browse(l, moved); l.pick('Use this folder'); l.on('setup'); l.pick('Set up')
+    fresh = BASE / 'fresh'
+    l = Launcher(pad=True, PT5_LAUNCHER_HOME=str(fresh), T_INSTALLED=str(BASE / 'nothing')); l.on('setup'); choose(l, 'Your disc', moved); l.pick('Set up')
     s = l.asked('could not continue'); assert any(r.startswith('Report this on GitHub') for r in s['rows']), s
     l.pick('Save a problem report'); l.on('setup'); assert len(logged()) == 1 and 'setup-' in logged()[0], logged()
     user.PostMessageW(l.window(), 0x10, 0, 0); l.end(0)
     print('PASS: a failed setup says why, offers a report and stays on the page')
+
+if PART == 'looks':
+    def value(s, label): return next((r.split(' [')[1][:-1] for r in s['rows'] if r.startswith(label + ' [')), None)
+    pkg = disc / 'INSDIR/DATA000.PKG'; pkg.unlink()
+    l = Launcher(pad=True); l.on('setup'); s = choose(l, 'Your disc', disc.parent)
+    assert value(s, 'Your disc') == 'Incomplete' and 'INSDIR' in s['text'] and 'Set up' not in s['rows'], s
+    s = choose(l, 'Game data', installed['104'].parents[2]); assert value(s, 'Your disc') == 'Ready' and value(s, 'Game data') == 'Ready' and 'Set up' in s['rows'], s
+    s = choose(l, 'Game data', installed['211'].parents[2]); assert value(s, 'Game data') == 'Wrong version' and '02.11' in s['text'] and 'Set up' not in s['rows'], s
+    junk = BASE / 'junk'; junk.mkdir(); (junk / 'readme.txt').write_text('x')
+    s = choose(l, 'Game data', junk); assert value(s, 'Game data') == 'Not found' and 'Set up' not in s['rows'], s
+    l.go('Game data'); l.press('Y'); l.until('disc', lambda s: s.get('page') == 'setup' and value(s, 'Your disc') == 'Incomplete')
+    pkg.write_bytes(b'x' * (len(PKG) - 3)); s = choose(l, 'Your disc', disc.parent); assert value(s, 'Your disc') == 'Damaged', s
+    pkg.write_bytes(PKG); s = choose(l, 'Your disc', disc.parent); assert value(s, 'Your disc') == 'Ready' and 'Set up' in s['rows'], s
+    print('PASS: a disc copy without its update, and a wrong installation, are named when they are chosen')
+
+    l.pick('Version'); s = l.until('02.11', lambda s: s['waiting'] == '0' and value(s, 'Version') == '02.11')
+    s = choose(l, 'Game data', junk); assert value(s, 'Game data').startswith('0 of ') and 'no update packages' in s['text'], s
+    l.pick('Version'); l.until('01.04', lambda s: s['waiting'] == '0' and value(s, 'Version') == '01.04')
+    l.pick('Storage'); browse(l, junk); l.pick('Use this folder'); s = l.asked('already contains files'); l.press('esc'); s = l.on('setup')
+    assert 'junk' not in s['text'] and 'Set up' in s['rows'], s
+    (junk / 'Tourline 5').mkdir(); (junk / 'Tourline 5/mine.txt').write_text('x')
+    l.pick('Storage'); browse(l, junk); l.pick('Use this folder'); s = l.until('refused', lambda s: 'ask' in s and 'already in use' in s['text'] + s['ask'])
+    assert s['rows'] == ['OK', ''] or [r for r in s['rows'] if r] == ['OK'], ('no report for a wrong folder', s)
+    l.press('enter'); l.on('setup'); finish(l); assert not (home / 'gamedata').exists()
+    print('PASS: update packages are counted, and a storage folder is refused when it is chosen, with nothing but OK')
+
+    for id, version, words in (('BCES00569', '01.00', 'European'), ('BCUS98158', '01.00', 'another US disc')):
+        sfo(disc / 'PARAM.SFO', TITLE_ID=id, VERSION=version, TITLE='Gran Turismo 5')
+        l = Launcher(pad=True); l.on('setup'); s = choose(l, 'Your disc', disc.parent); assert value(s, 'Your disc') == 'Wrong disc' and words in s['text'] and id in s['text'], s; finish(l)
+    iso = BASE / 'iso'; iso.mkdir(); (iso / 'gt5.iso').write_text('x')
+    l = Launcher(pad=True); l.on('setup'); s = choose(l, 'Your disc', iso); assert value(s, 'Your disc') == 'Not extracted' and 'gt5.iso' in s['text'], s
+    sfo(disc / 'PARAM.SFO', TITLE_ID='BCUS98114', VERSION='04.00', APP_VER='01.00'); s = choose(l, 'Your disc', disc.parent)
+    assert value(s, 'Version') == '02.11', s
+    s = l.go('Version'); assert 'XL Edition' in s['text'] and '01.04' not in s['actions'], s; finish(l)
+    print('PASS: the European disc, an ISO file and the XL Edition are named; the XL Edition is not offered as 01.04')
+
+    sfo(disc / 'PARAM.SFO', TITLE_ID='BCUS98114', VERSION='02.00', APP_VER='01.00'); whole = WORK; WORK = BASE / 'app'; WORK.mkdir()
+    for f in ('tourline5.exe', 'pt5-release.ini'): shutil.copyfile(whole / f, WORK / f)
+    shutil.copytree(whole / 'assets', WORK / 'assets')
+    l = Launcher(pad=True); s = l.on('setup'); assert [r for r in s['rows'] if r] == ['gt5.exe [Missing]'] and 'ZIP' in s['text'] and 'antivirus' in s['text'], s
+    l.press('X'); time.sleep(.5); assert any('page.cmd' in x or 'releases' in x for x in logged()), logged(); finish(l)
+    (WORK / 'gt5.exe').write_bytes(b'cut off'); l = Launcher(pad=True); s = l.on('setup'); assert s['rows'][0] == 'gt5.exe [Damaged]', s; finish(l)
+    shutil.copyfile(whole / 'gt5_211.exe', WORK / 'gt5_211.exe'); (WORK / 'gt5.exe').unlink(); l = Launcher(pad=True); s = l.on('setup'); assert s['rows'][0] == 'Your disc [Choose]' and value(s, 'Game data') == 'Choose', s; finish(l)
+    print('PASS: a missing or damaged game program is the first thing the window says')
+
+    WORK = whole; pkg.unlink(); l = Launcher(pad=True, PT5_SETUP_CHECKS='0'); l.on('setup'); s = choose(l, 'Your disc', disc.parent); assert value(s, 'Your disc') == 'Ready' and 'Set up' in s['rows'], s
+    finish(l); print('PASS: PT5_SETUP_CHECKS=0 looks later, as before')
+
+if PART == 'stops':
+    def told(l, key): return [x[key] for x in l.seen if key in x]
+    manifest = BASE / 'manifest.txt'; volume = disc / 'USRDIR/GT.VOL'; reference = b'v' * 300000
+    manifest.write_text(f'{len(reference)} {sha(reference)} {sha(reference)} USRDIR/GT.VOL\n'); volume.write_bytes(b'w' * 300000)
+    l = Launcher(pad=True, PT5_DISC_CHECK=None, PT5_DISC_MANIFEST=str(manifest)); l.on('setup'); s = choose(l, 'Your disc', disc.parent)
+    assert s['rows'][0] == 'Your disc [Has a problem]' and 'GT.VOL' in s['text'] and 'Set up' in s['rows'], s
+    l.pick('Set up'); s = l.asked('copy has problems'); l.pick('Cancel setup'); l.on('setup'); assert not (home / 'input').exists()
+    l.pick('Set up'); l.asked('copy has problems'); l.pick('Continue setup anyway'); s = l.on('play'); assert s['status'].startswith('Ready') and 'shaders' in s['status'], s; finish(l)
+    print('PASS: a damaged disc is named when it is chosen; its question is shown in the middle of the setup')
+
+    volume.write_bytes(reference); env.update(PT5_LAUNCHER_HOME=str(BASE / 'home2')); home = BASE / 'home2'
+    l = Launcher(pad=True, T_SLOW='1'); l.on('setup'); choose(l, 'Your disc', disc.parent); l.pick('Set up')
+    l.until('decrypting', lambda s: 'Decrypting' in s.get('text', '')); began = time.time(); user.PostMessageW(l.window(), 0x10, 0, 0); l.end(0)
+    assert time.time() - began < 2.5 and not (home / 'input/EMAIN.ELF').exists(), (time.time() - began, 'closed while RPCS3 works')
+    done = [int(x) for x in told(l, 'done')]; assert done == sorted(done) and done[-1] > 0, done
+    part = [int(x.split()[1]) for x in told(l, 'step')]; assert part == sorted(part) and part[-1] == 4 and all(x.endswith(' of 5') for x in told(l, 'step')), told(l, 'step')
+    l = Launcher(pad=True, T_SLOW='1'); l.on('setup'); choose(l, 'Your disc', disc.parent); l.pick('Set up'); l.until('decrypting', lambda s: 'Decrypting' in s.get('text', '')); l.press('esc'); l.on('setup')
+    l.pick('Set up'); s = l.until('done', lambda s: s.get('page') == 'play' and 'status' in s, 30); assert s['status'].startswith('Ready'), s; finish(l)
+    print('PASS: one bar over five steps; closing the window or Stop ends the setup in the middle of a step, and it can be run again')
+
+    downloads = BASE / 'Downloads'; downloads.mkdir(); env.update(PT5_LAUNCHER_HOME=str(BASE / 'home3'), PT5_RPCS3_ARCHIVE='', PT5_DOWNLOADS_DIR=str(downloads)); home = BASE / 'home3'
+    l = Launcher(pad=True); l.on('setup'); choose(l, 'Your disc', disc.parent); l.pick('Set up'); s = l.until('question', lambda s: 'could not be downloaded' in s.get('ask', ''), 60)
+    assert 'Downloads folder' in s['text'] and s['rows'][0] == 'Try again', s
+    l.pick('Open the download page'); l.until('back', lambda s: s.get('row') == '0' and 'ask' in s); assert logged()[-1].startswith('https://invalid.example/rpcs3.zip'), logged()
+    shutil.copyfile(WORK / 'rpcs3.zip', downloads / 'rpcs3.zip'); l.pick('Try again'); s = l.until('done', lambda s: s.get('page') == 'play' and 'status' in s, 30); assert s['status'].startswith('Ready'), s; finish(l)
+    print('PASS: without internet: try again, or the download page and the file from the Downloads folder')
+
+    env.update(PT5_LAUNCHER_HOME=str(BASE / 'home4'), PT5_SETUP_STEPS='0', PT5_RPCS3_ARCHIVE=str(WORK / 'rpcs3.zip')); home = BASE / 'home4'
+    l = Launcher(pad=True); l.on('setup'); choose(l, 'Your disc', disc.parent); l.pick('Set up'); l.until('done', lambda s: s.get('page') == 'play' and 'status' in s, 30); assert not any(told(l, 'step')), told(l, 'step'); finish(l)
+    print('PASS: PT5_SETUP_STEPS=0: a bar for every part, as before')
 
 if PART == 'lists':
     class Server(http.server.BaseHTTPRequestHandler):

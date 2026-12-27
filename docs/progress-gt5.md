@@ -1,5 +1,21 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-28, `feature/f1-menu`: ten repairs to the launcher's setup. Rollback: `PT5_SETUP_CHECKS=0` (nothing is checked when it is chosen), `PT5_SETUP_STEPS=0` (one bar for each part). For 0.8.9.**
+
+- **Checked when chosen, not after "Set up":** the disc folder (which disc and region it is, `GT.VOL`'s first bytes, sizes, the sampled hashes),
+  RPCS3's folder, the update's packages, the storage folder (it must take a file; free space is shown) and the engine. A row says "Wrong disc",
+  "Not extracted", "Incomplete" or "Damaged" and why. The XL Edition disc (04.00) does not carry the 01.04 update, so only 02.11 is offered.
+- **One bar for all steps** (`Steps` in `storage.h`, `plan_steps` in `hub.h`) with "Step 2 of 5" and the time left. Stop and closing the window work
+  in every step: unpacking and decrypting are asked ten times a second, a download's connection is closed.
+- **The player's mistakes are not bugs:** `wrong()` instead of `fail()` leaves out "Report this on GitHub". A failed download offers "Try again" and
+  "Open the download page".
+- **The first start's shaders** (about 10 minutes) are announced on the setup page and beside Play.
+- **Found on the way:** a question asked while setup ran ("Your game disc copy has problems") stayed hidden behind the progress page, so setup
+  seemed to hang. New in the launcher's window, never released.
+- **Checked:** `launcher_window.py` (new parts `looks` and `stops`), `launcher_ui.py`, `player_setup.py`, `launcher_saves_updates.py`,
+  `recomplauncher_manifest.py`, `issue_103_headless_pkg.py`, `issues_89_91.py`, `player_package.py`. **Not checked:** a setup from a real disc
+  copy with this version, a slow hard drive, a real European or XL Edition disc (stand-ins only).
+
 **2026-12-28, `feature/f1-menu`: the launcher's window ticks too (`PAD_MENU_HAPTICS=0`: none, as before). For 0.8.9.**
 
 - Same strengths, times and setting as the F1 page (30 ms a step, 45 ms a choice), in Settings > Controls > Menu vibration. Scrolling text and

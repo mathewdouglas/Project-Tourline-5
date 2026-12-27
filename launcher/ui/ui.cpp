@@ -389,17 +389,21 @@ Answer ask(const Question& question) {
     Answer none; none.id = question.cancel; none.row = -1;
     if (!g || question.choices.empty() || (g->closing && question.cancel)) return none;
     ResetEvent(g->answered);
-    g->run([&] { App& a = *g->app; a.q = question; a.qfocus = std::clamp(question.chosen, 0, (int)question.choices.size() - 1); a.asking = true; a.info_in = 0; a.info_scroll = 0;
+    bool busy = false;                                    // a question in the middle of a task: its progress makes room
+    g->run([&] { App& a = *g->app; busy = std::exchange(a.busy, false);
+        a.q = question; a.qfocus = std::clamp(question.chosen, 0, (int)question.choices.size() - 1); a.asking = true; a.info_in = 0; a.info_scroll = 0;
         if (IsIconic(g->hwnd)) FlashWindow(g->hwnd, TRUE); });
     wait_for(g->answered);
+    if (busy) g->run([] { g->app->busy = true; });
     return g->answer;
 }
-bool progress(const std::wstring& title, const std::wstring& text, double done, bool can_stop) {
+bool progress(const std::wstring& title, const std::wstring& text, double done, bool can_stop, const Step& step) {
     if (!g) return false;
     bool stop = false;
-    g->run([&] { App& a = *g->app; if (!a.busy) { a.stopping = g->closing && can_stop; a.busy_bar = 0; } a.busy = true;
-        if (a.busy_title != title) a.busy_bar = 0;
-        a.busy_title = title; a.busy_text = text; a.busy_done = done; a.can_stop = can_stop; stop = a.stopping && can_stop; });
+    g->run([&] { App& a = *g->app; if (!a.busy) { a.stopping = false; a.busy_bar = 0; } a.busy = true;
+        if (g->closing && can_stop) a.stopping = true;    // also when the window was closed during a step that cannot stop
+        if (a.busy_title != title && step.step.empty()) a.busy_bar = 0;
+        a.busy_step = step; a.busy_title = title; a.busy_text = text; a.busy_done = done; a.can_stop = can_stop; stop = a.stopping && can_stop; });
     return stop;
 }
 void progress_end() { if (g) g->run([] { g->app->busy = g->app->stopping = false; }); }
@@ -460,7 +464,7 @@ std::wstring test_state() {
     return std::wstring(names[(int)t->page]) + L" " + std::to_wstring(t->row()) + (t->page == Page::settings ? L" group " + std::to_wstring(t->group) : L"") + (t->asking ? L" asking" : L"") + (t->busy ? L" busy" : L"");
 }
 void test_ask(const Question& q) { t->q = q; t->qfocus = q.chosen; t->asking = true; }
-void test_progress(const std::wstring& title, const std::wstring& text, double done, bool can_stop) { t->busy = !title.empty(); t->busy_title = title; t->busy_text = text; t->busy_done = done; t->can_stop = can_stop; }
+void test_progress(const std::wstring& title, const std::wstring& text, double done, bool can_stop, const Step& step) { t->busy = !title.empty(); t->busy_step = step; t->busy_title = title; t->busy_text = text; t->busy_done = done; t->can_stop = can_stop; if (title.empty()) t->stopping = false; }
 void test_starting(const std::wstring& title, const std::wstring& detail, int steps) { t->start = !title.empty(); t->start_title = title; t->start_detail = detail; t->start_steps = steps; t->start_at = t_time - 1; }
 #endif
 }

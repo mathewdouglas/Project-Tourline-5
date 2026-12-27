@@ -24,7 +24,7 @@ struct App {
     int group = 0;
     int glyphs = 1;                              // 1 PlayStation, 2 Xbox, 3 Nintendo, 4 keyboard
     bool asking = false; Question q; int qfocus = 0;
-    bool busy = false; std::wstring busy_title, busy_text; double busy_done = -1; bool can_stop = false, stopping = false;
+    bool busy = false; Step busy_step; std::wstring busy_title, busy_text; double busy_done = -1; bool can_stop = false, stopping = false;
     bool start = false; std::wstring start_title, start_detail; int start_steps = 0; double start_at = 0;
     bool waiting = false;                        // a command is being carried out
     bool sure = false;                           // Remove was pressed once
@@ -131,7 +131,7 @@ struct App {
             v.title = r.title.empty() ? r.label : r.title; v.text = r.text; v.actions = r.actions;
             if (sure) for (auto& a : v.actions) if (a == L"Remove") a = L"Press again to remove";
         } else if (!v.button.empty()) {
-            v.title = L"Ready"; v.text = L"Setting up takes a few minutes. Your disc folder is only read.";
+            v.title = L"Ready"; v.text = m.setup_text;
             v.keys = {{'a', v.button, [this] { act(0); }}};
         }
         const char symbols[] = {'a', 'x', 'y'};
@@ -145,7 +145,7 @@ struct App {
     std::wstring describe() {
         static const wchar_t* const names[] = {L"play", L"settings", L"mods", L"saves", L"system", L"setup", L"crash"};
         std::wstring t = std::wstring(L"page=") + names[(int)page];
-        if (busy) return t + L"\nbusy=" + busy_title + L"\ntext=" + busy_text + L"\n";
+        if (busy) return t + L"\nbusy=" + busy_title + L"\ntext=" + busy_text + L"\nstep=" + busy_step.step + L"\ndone=" + std::to_wstring((int)(100 * busy_done)) + L"\nstop=" + (can_stop ? L"1" : L"0") + L"\n";
         if (start) return t + L"\nstart=" + start_title + L"\n";
         t += L"\nrow=" + std::to_wstring(row()) + L"\nselected=" + std::to_wstring(m.selected) + L"\nupdate=" + m.update + L"\nnote=" + note + L"\nwaiting=" + (waiting ? L"1" : L"0");
         if (page == Page::play && !asking) return t + L"\nstatus=" + m.versions[m.selected].status + L"\n";
@@ -610,14 +610,21 @@ struct App {
         const float tw = std::min(split - 80, 420.f), th = c.height(busy_title, kHead, split - 80);
         float y = std::min(std::min(318.f, H * .5f - 34), H - kFoot - 40 - th - 12 - c.height(busy_text, kText, tw)) + 4 + down;
         c.paragraph(busy_title, kHead, 35, y, split - 80, kInk);
-        c.paragraph(stopping ? L"Stopping after the current step. Your files stay as they are." : busy_text, kText, 36, y + th + 12, tw, hex(0xb9bcc1));
+        c.paragraph(stopping ? L"Stopping. Your files stay as they are." : busy_text, kText, 36, y + th + 12, tw, hex(0xb9bcc1));
         const float lx = split + 20, lw = W - split - 28 - 40, cy = kTop + 4 + 28 + down;
         const bool known = busy_done >= 0;
-        c.text(known ? L"Working" : L"Please wait", kMedium, lx, cy, kInk);
+        c.text(!busy_step.step.empty() ? busy_step.step : known ? L"Working" : L"Please wait", kMedium, lx, cy, kInk);
         if (known) c.text(std::to_wstring((int)(100 * std::clamp(busy_done, 0., 1.) + .5)) + L" %", kMedium, lx + lw, cy, kInk, 400, Align::right);
         const Rect bar{lx, cy + 36, lw, 6};
         c.fill(bar, white(.12f), 3);
-        if (known) { go_to(busy_bar, (float)std::clamp(busy_done, 0., 1.), .2f); c.fill({bar.x, bar.y, std::max(6.f, bar.w * busy_bar), bar.h}, kBlue, 3); }
+        if (!busy_step.left.empty()) c.text(busy_step.left, kSmall, lx, cy + 62, kDim, lw);
+        if (known) {
+            go_to(busy_bar, (float)std::clamp(busy_done, 0., 1.), .2f); c.fill({bar.x, bar.y, std::max(6.f, bar.w * busy_bar), bar.h}, kBlue, 3);
+            if (busy_step.moving && animate) {   // this part's end is not known: a light runs over the bar
+                const float t = (float)std::fmod(now / 1.8, 1.), w = lw * .16f;
+                c.clip(bar); c.fill({bar.x - w + (lw + w) * ease(t), bar.y, w, bar.h}, white(.22f), 3); c.unclip(); moving = true;
+            }
+        }
         else {
             const float t = animate ? (float)std::fmod(now / 1.6, 1.) : .5f, w = lw * .28f, x = bar.x - w + (lw + w) * ease(t);
             c.clip(bar); c.fill({x, bar.y, w, bar.h}, kBlue, 3); c.unclip(); moving = moving || animate;

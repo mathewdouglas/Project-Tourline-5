@@ -26,7 +26,8 @@ launcher stays; players set up by RecompLauncher never see a setup step, or only
   Shift or Start held: the window. `--play`, `RL_SESSION` or `[launcher] skip`: no window, unless a
   step of the setup is missing; then that step, and on to the game.
 - **Setup page:** only the rows that are missing: disc, version, game data, storage (never chosen
-  before), picture (no settings file yet).
+  before), picture (no settings file yet). Each choice is checked when it is made; `wrong()` is
+  for what the player can put right (no report offered), `fail()` for the rest.
 - **Safe mode** is a set of environment variables for one start (`RSX_RT=0`, `RSX_FG=0`, `RSX_AA=off`,
   no overlay). Settings and mods on disk stay as they are.
 - **Save backup** when the window opens, so Play is quick; checked again before the start.

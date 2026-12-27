@@ -37,8 +37,38 @@ struct CopyState {
     std::wstring current;
     std::exception_ptr error;
 };
-// While a whole setup runs in the launcher's window: what it shows between two of its progress bars.
+// While a whole setup runs in the launcher's window: its name, what it is doing now, and the steps it is made of.
+// PT5_SETUP_STEPS=0: a bar of its own for every part, as before 0.8.9.
 static std::wstring working, working_step;
+enum class Stage { check, tools, install, copy, finish };
+static struct Steps {
+    struct Part { Stage stage; std::wstring title; double seconds; };   // seconds: about how long, for the bar only
+    std::vector<Part> parts;
+    size_t at = 0; double shown = 0, done = -1, first = -1; ULONGLONG since = 0;
+    void begin(Stage s) {                                               // only ever forward
+        for (size_t i = at; i < parts.size(); ++i) if (parts[i].stage == s) { if (i != at) { at = i; first = done = -1; } return; }
+    }
+    // How far the current step is, 0 to 1 or below 0. Returns what the window shows beside the bar.
+    ui::Step now(double part) {
+        double before = 0, all = 0;
+        for (size_t i = 0; i < parts.size(); ++i) { all += parts[i].seconds; if (i < at) before += parts[i].seconds; }
+        shown = std::max(shown, (before + parts[at].seconds * std::clamp(part, 0., 1.)) / std::max(all, .001));
+        ui::Step s; s.step = L"Step " + std::to_wstring(at + 1) + L" of " + std::to_wstring(parts.size()); s.moving = part < 0;
+        const ULONGLONG t = GetTickCount64();
+        if (part < 0 || first < 0 || part < done) { first = part; since = t; }
+        else if (t - since > 3000 && part - first > .01) {
+            const double left = (1 - part) * (t - since) / 1000. / (part - first);
+            if (left > 90) s.left = L"About " + std::to_wstring(static_cast<int>(left / 60 + .5)) + L" minutes left in this step";
+            else if (left > 15) s.left = left > 45 ? L"About a minute left in this step" : L"Less than a minute left in this step";
+        }
+        done = part; return s;
+    }
+} steps;
+static bool show_progress(const std::wstring& title, const std::wstring& text, double part, bool can_stop) {
+    if (steps.parts.empty()) return ui::progress(title, text, part, can_stop);
+    const auto step = steps.now(part);
+    return ui::progress(steps.parts[steps.at].title, text, steps.shown, can_stop, step);
+}
 static DWORD CALLBACK copy_progress(LARGE_INTEGER, LARGE_INTEGER transferred, LARGE_INTEGER,
     LARGE_INTEGER, DWORD, DWORD, HANDLE, HANDLE, LPVOID parameter) {
     auto& state = *static_cast<CopyState*>(parameter);
@@ -86,10 +116,10 @@ static void with_progress(const wchar_t* title, const wchar_t* content, CopyStat
             if (state.done || GetTickCount64() - start < 300) continue;   // short work shows nothing
             std::wstring now;
             { std::lock_guard<std::mutex> guard(state.mutex); now = state.current; }
-            if (ui::progress(title, now.empty() || now.rfind(L"Copying and verifying ", 0) == 0 ? content : now, state.total ? static_cast<double>(state.copied) / state.total : -1, true)) state.cancel = true;
+            if (show_progress(title, now.empty() || now.rfind(L"Copying and verifying ", 0) == 0 ? content : now, state.total ? static_cast<double>(state.copied) / state.total : -1, true)) state.cancel = true;
         }
         worker.join();
-        if (working.empty()) ui::progress_end(); else ui::progress(working, working_step, -1, false);
+        if (working.empty()) ui::progress_end(); else show_progress(working, working_step, -1, true);   // a stop is heard at the next step
     } else {
         std::thread worker(work);
         TASKDIALOGCONFIG td{}; td.cbSize = sizeof td;
@@ -130,7 +160,7 @@ static void copy_verified(const fs::path& source, const fs::path& destination, c
     const bool linked = !volume.empty() && volmap::enabled();
     auto check_space = [&](uint64_t saved) {
         if (fs::space(destination).available < state.total - saved + 64 * 1024 * 1024)
-            fail(L"Not enough free space in " + destination.wstring() + L". The source remains unchanged.");
+            wrong(L"Not enough free space in " + destination.wstring() + L". The source remains unchanged.");
     };
     if (!linked) check_space(0);
     with_progress(title, L"Copying your selected files. Your original files will not be modified.", state, [&] {
@@ -194,17 +224,29 @@ struct Import {
         } catch (...) {} // Leave an unreferenced import if safe cleanup is unavailable.
     }
 };
-static void relocate(const fs::path& chosen, const fs::path& home) {
+// Nothing in it, or only the lock file of a move that did not finish.
+static bool storage_empty(const fs::path& folder) {
+    for (const auto& e : fs::directory_iterator(folder)) if (e.path().filename() != L"launcher.lock") return false;
+    return true;
+}
+static uint64_t free_at(fs::path p) {   // for a folder that may not exist yet
+    std::error_code e;
+    while (!fs::exists(p, e) && p.has_parent_path() && p != p.parent_path()) p = p.parent_path();
+    const auto s = fs::space(p, e); return e ? 0 : s.available;
+}
+// The folder that will be used when the player chooses `chosen` (perhaps a new one inside it), or a Failure
+// that says why it cannot be. Changes nothing.
+static fs::path storage_target(const fs::path& chosen, const fs::path& home) {
     auto destination = fs::weakly_canonical(fs::absolute(chosen));
     const auto source = fs::weakly_canonical(data); runtime_path(destination);
-    if (within(destination, source) && within(source, destination)) return;
+    if (within(destination, source) && within(source, destination)) return source;
     if (within(destination, source) || within(source, destination) || within(install, destination) || within(home, destination))
-        fail(L"Choose a separate storage folder outside current storage, and not a folder containing the launcher or its configuration.");
-    if (fs::exists(destination) && (!fs::is_directory(destination) || !fs::is_empty(destination))) {
+        wrong(L"Choose a separate storage folder outside current storage, and not a folder containing the launcher or its configuration.");
+    if (fs::exists(destination) && (!fs::is_directory(destination) || !storage_empty(destination))) {
         if (!silent_errors && env(L"PT5_STRICT_STORAGE") != L"1" && fs::is_directory(destination)) {
             const auto sub = fs::weakly_canonical(destination / L"Tourline 5");
             const bool sub_safe = !within(sub, source) && !within(source, sub) && !within(install, sub) && !within(home, sub);
-            const bool sub_free = !fs::exists(sub) || (fs::is_directory(sub) && fs::is_empty(sub));
+            const bool sub_free = !fs::exists(sub) || (fs::is_directory(sub) && storage_empty(sub));
             if (sub_safe && sub_free) {
                 const auto btn_label = L"Create \"Tourline 5\" subfolder\nUse " + sub.wstring();
                 TASKDIALOG_BUTTON buttons[] = { {100, btn_label.c_str()} };
@@ -223,15 +265,25 @@ static void relocate(const fs::path& chosen, const fs::path& home) {
                 destination = sub;
                 runtime_path(destination);
             } else {
-                fail(L"Choose an empty storage folder. Existing files will not be overwritten, and \"" + sub.wstring() + L"\" is already in use.");
+                wrong(L"Choose an empty storage folder. Existing files will not be overwritten, and \"" + sub.wstring() + L"\" is already in use.");
             }
         } else {
-            fail(L"Choose an empty storage folder. Existing files will not be overwritten.");
+            wrong(L"Choose an empty storage folder. Existing files will not be overwritten.");
         }
     }
+    fs::path there = destination; while (!fs::exists(there) && there.has_parent_path() && there != there.parent_path()) there = there.parent_path();
+    const auto probe = there / (L".tourline5-" + unique_name());
+    Handle test(CreateFileW(probe.c_str(), GENERIC_WRITE | DELETE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_TEMPORARY | FILE_FLAG_DELETE_ON_CLOSE, nullptr));
+    if (test.h == INVALID_HANDLE_VALUE) wrong(L"Windows does not let Project Tourline 5 write in this folder:\n\n" + there.wstring() + L"\n\nChoose another one.");
+    return destination;
+}
+static void relocate(const fs::path& chosen, const fs::path& home) {
+    const auto destination = storage_target(chosen, home);
+    const auto source = fs::weakly_canonical(data);
+    if (within(destination, source) && within(source, destination)) return;
     fs::create_directories(destination);
     Handle lock(CreateFileW((destination/L"launcher.lock").c_str(), GENERIC_WRITE, 0, nullptr, OPEN_ALWAYS, 0, nullptr));
-    if (lock.h == INVALID_HANDLE_VALUE) fail(L"The new storage is not writable or is already in use.");
+    if (lock.h == INVALID_HANDLE_VALUE) wrong(L"The new storage is not writable or is already in use.");
     copy_verified(source, destination, L"Copying Project Tourline 5 storage", true);
     atomic_ini(home/L"storage.ini", {{L"directory", destination}});
     data = destination; // Preserve old storage as a recovery copy.
