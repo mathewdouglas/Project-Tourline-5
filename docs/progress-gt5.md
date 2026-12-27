@@ -1,5 +1,15 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-28, `feature/0.8.9-record`: reflections of a car's own handles and mirrors in its paint are lines, not dots (`RSX_RT_REFL_AA`: 1, the default; 0 as before).**
+
+- **Seen on the CR-Z in the car list,** on the side away from the light: the reflections of the door handle and the mirror had rims of white dots. The rims are right, but
+  thinner than a pixel, and each pixel sent one ray.
+- **Now** a pixel whose ray meets a car, up to 25 m away, sends three more from other places in the pixel. Each starts where its own part of the pixel meets the
+  surface. The rays of `RSX_RT_REFL_SPREAD` (flat angles, wide reflections) do so too: they all started in the middle, which did nothing for a thing close to the paint.
+- **Cost, Monza, 01.04, 1080p, RT Full, bumper view, two races each way:** below the spread between runs (+0.14 and -0.03 ms of GPU time; the two runs without it lie 0.4 ms apart).
+- **Checked:** pictures of the turning CR-Z with the switch changed while it turns (`RSX_LIVE_ENV`), `rt_shaders.py`, a race on both versions. The outline is smoother, not
+  perfect: a pixel just outside it still sends one ray. **Not checked:** the cost with the player's own car large in the picture (chase view).
+
 **2026-12-28, `feature/0.8.9-record`: the shadows of distant fences and leaves are even, not dots (`RSX_RT_SOFT_HOLES`: 1, the default; 0 as before).**
 
 - **Seen at Monza:** dark specks on the grass along the right-hand barrier, with ray tracing. It was the shadow of the wire fence above it: a ray to the sun

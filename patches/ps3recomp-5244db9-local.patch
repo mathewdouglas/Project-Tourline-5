@@ -77211,10 +77211,10 @@ index 0000000..e1d5a52
 +#endif
 diff --git a/libs/video/rsx_rt_dxr.h b/libs/video/rsx_rt_dxr.h
 new file mode 100644
-index 0000000..15e297f
+index 0000000..3272460
 --- /dev/null
 +++ b/libs/video/rsx_rt_dxr.h
-@@ -0,0 +1,4604 @@
+@@ -0,0 +1,4620 @@
 +/*
 + * Stage 2+ Experimental Hardware DXR 1.1 Ray Tracing (RSX_RT=3).
 + *
@@ -78784,28 +78784,43 @@ index 0000000..15e297f
 +    "      float rht; uint rmat;\n"
 +    "      /* RSX_RT_REFL_SPREAD: where one pixel reflects a wide piece of the world, several rays share it. */\n"
 +    "      float3 sum = 0, ssum = 0, R0 = R;\n"
-+    "      int rays = fxMore.w >= 20.0f && max(dot(g_cdx, g_cdx), dot(g_cdy, g_cdy)) > 0.0016f ? (int)(fxMore.w * 0.1f) : 1;\n"
++    "      uint packed = (uint)(fxMore.w * 0.1f), most = packed % 10u;\n"
++    "      bool aa = packed >= 10u && dist < 25.0f, four = false;\n"
++    "      int rays = most >= 2u && max(dot(g_cdx, g_cdx), dot(g_cdy, g_cdy)) > 0.0016f ? (int)most : 1;\n"
++    "      float3 O = orig;\n"
 +    "      [loop] for (int i = 0; i < rays; i++) {\n"
 +    "      if (rays > 1) {\n"
 +    "        float2 at = (float2(((float)i + 0.5f) / (float)rays, frac((float)i * 0.618034f + 0.309017f)) - 0.5f);\n"
++    "        if (four) at = i == 1 ? float2(0.375f, 0.125f) : i == 2 ? float2(-0.125f, 0.375f) : float2(-0.25f, -0.375f);\n"
 +    "        float3 gx = g_cdx * min(1.0f, 0.5f / max(length(g_cdx), 1e-4f)), gy = g_cdy * min(1.0f, 0.5f / max(length(g_cdy), 1e-4f));\n"
-+    "        R = normalize(R0 + gx * at.x + gy * at.y);\n"
++    "        float3 turn3 = aa ? float3((fl & 1u) != 0u ? -1.0f : 1.0f, (fl & 2u) != 0u ? -1.0f : 1.0f, (fl & 4u) != 0u ? -1.0f : 1.0f) : 1.0f;   /* the steps are the cube's */\n"
++    "        R = normalize(R0 + (gx * at.x + gy * at.y) * turn3);\n"
++    "        /* RSX_RT_REFL_AA: a door handle's rim in the paint beside it is thinner than a pixel, so each of the rays\n"
++    "         * starts where its own part of the pixel meets the surface, and one that meets a car near by brings three more. */\n"
++    "        if (aa) {\n"
++    "          float3 v0 = normalize(orig - camPos), v = normalize(v0 + (normalize(curVP[0].xyz) * at.x - normalize(curVP[1].xyz) * at.y) * (2.0f / max(length(curVP[1].xyz) * dims.y, 1.0f)));\n"
++    "          float nv = dot(v, N), nv0 = dot(v0, N);\n"
++    "          O = nv < -0.03f && nv0 < -0.03f ? camPos + v * (length(orig - camPos) * nv0 / nv) : orig;\n"
++    "        }\n"
 +    "        seen = cube; src = float3(0.6f, 0.6f, 0.6f);\n"
 +    "      }\n"
-+    "      bool rhit = dot(R, N) > 0.02f && trace_closest_hit_ex(orig, R, fxPaint.x * max(1.0f, bias * 10.0f), max(fxGlass.w, 200.0f), (uint)fxSplit.w, rht, rmat, rn);\n"
++    "      bool rhit = dot(R, N) > 0.02f && trace_closest_hit_ex(O, R, fxPaint.x * max(1.0f, bias * 10.0f), max(fxGlass.w, 200.0f), (uint)fxSplit.w, rht, rmat, rn);\n"
 +    "      float gf = 0.0f; float3 gl = 0;\n"
 +    "#if RT_MESH\n"
 +    "      /* RSX_RT_GLASS: a car's window mirrors its surroundings, more the flatter one looks at it, and lets the\n"
 +    "       * rest through. A sticker or a second coat lies right on what is under it: no glass. */\n"
 +    "      [branch] if (rhit && g_hit_glass) {\n"
 +    "        float gt = rht, c = abs(dot(rn, R)); float3 gn = rn;\n"
-+    "        rhit = trace_closest_hit_ex(orig, R, gt, max(fxGlass.w, 200.0f), (uint)fxSplit.w & 0xBFu, rht, rmat, rn);\n"
++    "        rhit = trace_closest_hit_ex(O, R, gt, max(fxGlass.w, 200.0f), (uint)fxSplit.w & 0xBFu, rht, rmat, rn);\n"
 +    "        if (!rhit || rht - gt > 0.03f) { gf = 0.06f + 0.94f * pow(saturate(1.0f - c), 5.0f); gl = game_cube(reflect(R, gn)); }\n"
 +    "      }\n"
 +    "#endif\n"
++    "#if RT_MESH\n"
++    "      if (aa && i == 0 && rays == 1 && rhit && g_hit_obj != 0u) { four = true; rays = 4; }\n"
++    "#endif\n"
 +    "      if (rhit) {\n"
 +    "        float2 ruv;\n"
-+    "        float3 hp = orig + R * rht;\n"
++    "        float3 hp = O + R * rht;\n"
 +    "        src = float3(1, 0, 0); g_far = rht;\n"
 +    "#if RT_MEM\n"
 +    "        float3 mc;\n"
@@ -81207,6 +81222,7 @@ index 0000000..15e297f
 +    if (cube_i >= 0 && rt_env_int("RSX_RT_CUBE_LOD", 1)) {
 +        int rays = rt_env_int("RSX_RT_REFL_SPREAD", 4);
 +        if (rays < 1) rays = 1; if (rays > 9) rays = 9;
++        if (rt_env_int("RSX_RT_REFL_AA", 1)) rays += 10;   /* =0: all rays from the pixel's middle, as before */
 +        cb[339] = 10.0f * (float)rays + powf(2.0f, s_dlss_disabled ? 0.0f : mip_bias_of(dlss_want_mode()));
 +    }
 +    const int full_pass = refl_full || cb[336] > 0.5f;
