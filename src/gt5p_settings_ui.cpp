@@ -55,6 +55,7 @@ void gt5p_free_look_set(int mode);
 bool gt5p_seat_available();       /* the driver's seat, same file: 0 height, 1 forward, 2 side, 3 tilt */
 void gt5p_seat_set(int part, int value);
 #include "gt5p_debug_export.h"
+#include "gt5p_detail_preset.h"
 extern "C" { int gt5p_ai_driver_available(void); int gt5p_ai_driver_on(void); void gt5p_ai_driver_set(int on);  /* gt5p_ai_driver.cpp */
 int gt5p_ai_driver_ready(void);
 void gt5p_key_toast(const char* msg);  /* gt5p_shaderbusy.cpp */
@@ -224,41 +225,8 @@ const std::vector<Choice> kPadHotkeys = {
     {1 << 1, L"L3"}, {1 << 2, L"R3"}, {1 << 0, L"Select"}, {1 << 10, L"L1"}, {1 << 11, L"R1"},
     {1 << 8, L"L2"}, {1 << 9, L"R2"}, {1 << 12, L"Triangle"}, {1 << 13, L"Circle"},
     {1 << 14, L"Cross"}, {1 << 15, L"Square"} };
+const wchar_t* const kLauncherRow = L"Launcher window at start";
 const std::vector<Choice> kOnOff = { {1, L"On"}, {0, L"Off"} };
-
-/* The detail rows set together. Game is the defaults of Gt5pSettings. */
-struct DetailPreset {
-    int car, track, shadow_dist, cascades, lights, faces;
-    bool simple_shadow, reflections, shadows, crowd, window_fx;
-};
-const DetailPreset kDetailPresets[] = {
-    { 100, 100, 100, -1, -1, 6, false, true,  true,  true,  true },
-    {  70, 100, 100, -1,  2, 2, true,  true,  true,  true,  true },
-    {  50,  60,  60,  2,  1, 1, true,  true,  true,  true,  false },
-    {  35,  35,  50,  2,  1, 1, true,  false, false, false, false },
-};
-int detail_preset_of(const Gt5pSettings& s)
-{
-    int i = 0;
-    for (const DetailPreset& p : kDetailPresets) {
-        if (!s.simplest_models && s.car_detail == p.car && s.track_detail == p.track &&
-            s.shadow_dist == p.shadow_dist && s.shadow_cascades == p.cascades && s.light_shadows == p.lights &&
-            s.reflect_faces == p.faces && s.car_shadow_simple == p.simple_shadow &&
-            s.car_reflections == p.reflections && s.car_shadows == p.shadows && s.crowd == p.crowd &&
-            s.window_fx == p.window_fx) return i;
-        i++;
-    }
-    return -1;
-}
-void detail_preset_set(Gt5pSettings& s, int v)
-{
-    const DetailPreset& p = kDetailPresets[v < 0 ? 0 : v];   /* past Custom comes Game again */
-    s.simplest_models = false;
-    s.car_detail = p.car; s.track_detail = p.track; s.shadow_dist = p.shadow_dist;
-    s.shadow_cascades = p.cascades; s.light_shadows = p.lights; s.reflect_faces = p.faces;
-    s.car_shadow_simple = p.simple_shadow; s.car_reflections = p.reflections; s.car_shadows = p.shadows;
-    s.crowd = p.crowd; s.window_fx = p.window_fx;
-}
 
 /* Keyboard bindings: one item per button, the value a virtual-key code. */
 template <int N> int key_get(const UiSettings& s) { return s.keys[N]; }
@@ -899,8 +867,8 @@ const std::vector<Item>& items()
           L"Sets the rows below together. Handheld is for a Steam Deck, ROG Ally or a four-core PC. "
           L"Applies live.",
           "GT5P_DETAIL_PRESET", { {0, L"Game"}, {1, L"Balanced"}, {2, L"Light"}, {3, L"Handheld"}, {-1, L"Custom"} },
-          [](const UiSettings& s) { return detail_preset_of(s); },
-          [](UiSettings& s, int v) { detail_preset_set(s, v); },
+          [](const UiSettings& s) { return gt5p_detail_preset_of(s); },
+          [](UiSettings& s, int v) { gt5p_detail_preset_set(s, v); },
           [](int) { /* pushed in set_value via gt5p_lod_apply */ } },
         { L"DETAIL", L"Car detail",
           L"Distance at which cars switch to simpler models (100% = game default). Lower values "
@@ -1192,6 +1160,12 @@ const std::vector<Item>& items()
         /* "Fifth SPU lane" (fifth_spu_lane, SPURS_JL_SPU3) is left off the page:
          * it cannot work, as SPU 3's own bookkeeping row is the render lists'
          * progress row (Phase 64). The file key stays, for testing. */
+        { L"SYSTEM", kLauncherRow,
+          L"What tourline5.exe does. With Off it starts the game right away; hold Shift, or Start "
+          L"on a controller, while it starts to get its window back.",
+          nullptr, { {1, L"On"}, {0, L"Off"} },
+          [](const UiSettings& s) { return s.launcher_skip ? 0 : 1; },
+          [](UiSettings& s, int v) { s.launcher_skip = !v; }, [](int) {} },
         { L"SYSTEM", L"Runtime log",
           L"The full runtime log. Auto keeps it off for all launch methods. On makes "
           L"the game stutter.",
@@ -1302,6 +1276,7 @@ std::vector<int> rows()
     std::vector<int> r = { kRowHead };
     const wchar_t* sec = sections()[s_section];
     for (int i = 0; i < (int)items().size(); i++) if (!wcscmp(items()[i].section, sec) && (!launcher_item(items()[i]) || pt5_restart::managed()) &&
+            (items()[i].label != kLauncherRow || (pt5_restart::managed() && !getenv("RL_SESSION"))) &&
             (!env_is(items()[i], "GT5P_MOD") || mods_available()) &&
             ((!env_is(items()[i], "GT5P_COCKPIT_FOV_MODE") && !env_is(items()[i], "GT5P_COCKPIT_FOV_DEG") &&
               !env_is(items()[i], "GT5P_COCKPIT_FOV_ADD")) || gt5p_cockpit_fov_available()) &&

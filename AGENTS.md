@@ -245,6 +245,7 @@ The source decides, not this table. Port defaults are the `defaults[]` table in
 | `RSX_RT` (ray tracing) | Off, opt-in. When on: `RSX_RT_HIT_TEX`, `RSX_RT_DENOISE`, `RSX_RT_REACH`, `RSX_RT_REFL_MOVE`, `RSX_RT_STILL`, `RSX_RT_TLAS_TRACE`, `RSX_RT_SETTLED`, `RSX_RT_HEADLIGHTS`, `RSX_RT_GLASS`, `RSX_RT_NEAR_NORMALS`, `RSX_RT_PLAIN_HITS`, `RSX_RT_SUN_CAR`, `RSX_RT_REFL_FAR`, `RSX_RT_FIX`, `RSX_RT_MESH`, `RSX_RT_CUTOUT`, `RSX_RT_ALPHA`, `RSX_RT_TREES`, `RSX_RT_SUN_FULL`, `RSX_RT_MEMORY`, `RSX_RT_AO_SKY`, `RSX_RT_SPLIT`, `RSX_RT_KEEP`, `RSX_RT_REFL_FULL`, `RSX_RT_WHEELS`, `RSX_RT_PROGRAM_LIGHT`, `RSX_RT_SUN_VOTE`, `RSX_RT_COCKPIT`, `RSX_RT_SUN_CRISP`, `RSX_RT_GLOW_KEEP`, `RSX_RT_NIGHT_TRACK` and `RSX_CAM_WORLD` are on, `RSX_RT_GI_SKY`, `RSX_RT_REACH_NIGHT` and `RSX_RT_LAMPS` are off, and so are `RSX_RT_ROOM_WALLS` (1: in dealerships and the car list rays see the room too, not only the car) and `RSX_RT_ROOM_AO` (1: corner shading on a dealership's shiny floor) |
 | `GT5P_PPU_FAST` (CMake: PPU rewriter, run by the build itself) | On. A PGO profile fits only the setting it was made with |
 | `GT5P_FREE_LOOK` | 0, opt-in (F1 > CONTROLLERS): the right stick looks around in races. 1 all around, 2 left and right |
+| `PT5_LAUNCHER_UI` | 1: the launcher opens its window, closes it when the game opens and shows it again only after a crash. `0`: as in 0.8.8. `[launcher] skip`, `--play` and `RL_SESSION` start the game without it, `--launcher` and Shift or Start held open it. `PT5_LAUNCHER_SDL=0`: Xbox controllers only |
 | `RSX_HDR` | 0, opt-in (F1 > HDR): 1 HDR10 output when the monitor is in HDR mode, 2 always (tests). `RSX_HDR_PAPER_WHITE` 200, `RSX_HDR_PEAK` 0: the monitor's. `RSX_HDR_SCENE` 1: the 3D picture is drawn in floats, `0` cuts it at white as the PS3 does |
 | `RSX_TEX_RELEASE_LATE` | 1: textures are released once the GPU is done with them with one frame in flight too; `0` hangs races with few CPUs |
 | `GT5P_SEAT_ADJUST` | 1: F1 > COCKPIT moves the driver's eye (`GT5P_SEAT_HEIGHT`, `_FORWARD`, `_SIDE` in cm, `GT5P_SEAT_TILT` in degrees, all 0). `0` leaves the camera alone |
@@ -304,7 +305,7 @@ Do not repeat these without a new reason. Details and numbers are in
 | `src/gt5p_settings*.cpp` | `gt5p_settings.toml` and the F1 page |
 | `src/gt5p_native_*`, `src/gt5p_spu_native.c` | Native replacements of SPU code |
 | `src/pt5_upscale_*.cpp` | DLSS, FSR and XeSS plug-ins, one shared interface |
-| `launcher/` | `tourline5.exe`: setup, mods, storage, crash reports |
+| `launcher/` | `tourline5.exe`: setup, mods, storage, crash reports. `ui/` draws its window, `hub.h` fills it, `dialogs.h` shows every question in it. Tests: `launcher_ui.py`, `launcher_window.py`, `launcher_saves_updates.py`, `player_setup.py` |
 | `<runtime>/libs/video/rsx_d3d12_backend.c` | The renderer |
 | `<runtime>/libs/video/cellGcmSys.c`, `rsx_commands.c` | The command walker |
 | `<runtime>/libs/spurs/`, `<runtime>/runtime/spu/` | SPURS, SPU execution and coherency |
@@ -324,6 +325,7 @@ workloads 4 to 6: car geometry, the stage feeding it, and scene processing.
 | Setup, 2.11, mods, RecompLauncher | [setup.md](docs/setup.md), [plan-disc-0400.md](docs/plan-disc-0400.md), [setup-v211.md](docs/setup-v211.md), [recomplauncher.md](docs/recomplauncher.md) |
 | Shaders | [dxc.md](docs/dxc.md), [plan-0.6.3-shaders.md](docs/plan-0.6.3-shaders.md), [shader-precompile.md](docs/shader-precompile.md) |
 | Upscaling and display | [plan-fsr3-xess.md](docs/plan-fsr3-xess.md), [plan-dlss.md](docs/plan-dlss.md), [plan-ultrawide.md](docs/plan-ultrawide.md), [plan-vrr.md](docs/plan-vrr.md) |
+| The launcher's window: decisions, design, what was built | [plan-launcher-ui.md](docs/plan-launcher-ui.md) |
 | Codebase review, 2026-12 (read its section 0 first) | [codebase-review-2026-12.md](docs/codebase-review-2026-12.md) |
 | Photorealistic ray tracing | [plan-photoreal-rt.md](docs/plan-photoreal-rt.md) |
 | SPU and scene work | [spu-codegen.md](docs/spu-codegen.md), [dma-fastpaths.md](docs/dma-fastpaths.md), [v035-scene-producer-contract.md](docs/v035-scene-producer-contract.md), [w4-whole-job-contract.md](docs/w4-whole-job-contract.md) |

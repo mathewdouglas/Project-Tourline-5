@@ -37,6 +37,8 @@ struct CopyState {
     std::wstring current;
     std::exception_ptr error;
 };
+// While a whole setup runs in the launcher's window: what it shows between two of its progress bars.
+static std::wstring working, working_step;
 static DWORD CALLBACK copy_progress(LARGE_INTEGER, LARGE_INTEGER transferred, LARGE_INTEGER,
     LARGE_INTEGER, DWORD, DWORD, HANDLE, HANDLE, LPVOID parameter) {
     auto& state = *static_cast<CopyState*>(parameter);
@@ -75,14 +77,27 @@ static void with_progress(const wchar_t* title, const wchar_t* content, CopyStat
         state.done = true;
     };
     if (silent_errors || quiet) work();
-    else {
+    else if (ui::is_open()) {
+        std::thread worker(work);
+        const auto start = GetTickCount64();
+        while (!state.done) {
+            MsgWaitForMultipleObjects(0, nullptr, FALSE, 40, QS_ALLINPUT);
+            MSG msg; while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) { TranslateMessage(&msg); DispatchMessageW(&msg); }
+            if (state.done || GetTickCount64() - start < 300) continue;   // short work shows nothing
+            std::wstring now;
+            { std::lock_guard<std::mutex> guard(state.mutex); now = state.current; }
+            if (ui::progress(title, now.empty() || now.rfind(L"Copying and verifying ", 0) == 0 ? content : now, state.total ? static_cast<double>(state.copied) / state.total : -1, true)) state.cancel = true;
+        }
+        worker.join();
+        if (working.empty()) ui::progress_end(); else ui::progress(working, working_step, -1, false);
+    } else {
         std::thread worker(work);
         TASKDIALOGCONFIG td{}; td.cbSize = sizeof td;
         td.dwFlags = static_cast<TASKDIALOG_FLAGS>(TDF_CALLBACK_TIMER | TDF_SHOW_PROGRESS_BAR | TDF_ALLOW_DIALOG_CANCELLATION);
         td.pszWindowTitle = L"Project Tourline 5"; td.pszMainInstruction = title;
         td.pszContent = content;
         td.dwCommonButtons = TDCBF_CANCEL_BUTTON; td.pfCallback = copy_dialog; td.lpCallbackData = reinterpret_cast<LONG_PTR>(&state); brand(td);
-        const HRESULT shown = TaskDialogIndirect(&td, nullptr, nullptr, nullptr);
+        const HRESULT shown = task_dialog(&td, nullptr, nullptr, nullptr);
         if (FAILED(shown)) state.cancel = true;
         worker.join();
         if (FAILED(shown)) fail(L"Could not display progress. Your previous setup remains selected.");
@@ -202,7 +217,7 @@ static void relocate(const fs::path& chosen, const fs::path& home) {
                 td.pszContent = content.c_str(); td.cButtons = 1; td.pButtons = buttons;
                 td.dwCommonButtons = TDCBF_CANCEL_BUTTON; brand(td);
                 int choice = IDCANCEL;
-                if (FAILED(TaskDialogIndirect(&td, &choice, nullptr, nullptr)))
+                if (FAILED(task_dialog(&td, &choice, nullptr, nullptr)))
                     fail(L"Could not open storage confirmation.");
                 if (choice != 100) throw Cancelled{};
                 destination = sub;

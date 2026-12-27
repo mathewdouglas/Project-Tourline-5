@@ -1,8 +1,41 @@
 # Plan: Native Controller-Friendly Launcher UI (`tourline5.exe`)
 
-Status: planned (design & UI reference mockup only; no code changes yet).
+Status: **built** on `feature/launcher-ui` (2026-12-28), for 0.8.9. Section 0 says what was built and
+decided; it wins where the plan below differs.
 Based on `origin/main` `8d6613b5` (release `0.8.8`).
 Companion interactive UI mockup: [launcher-ui-mockup.html](mockups/launcher-ui-mockup.html).
+
+## 0. As built
+
+**Decisions by the user (2026-12-27):** the window opens for new and old players with Play chosen;
+it closes when the game's window is there and only comes back after a crash, a freeze or an error
+(so there is no `close_on_exit`, no "Open launcher" row in F1 and no `open_launcher` exit code);
+the seven `.cmd` files ship with 0.8.9 and go in the version after it; every feature of the old
+launcher stays; players set up by RecompLauncher never see a setup step, or only what is missing.
+
+| File | What it does |
+| --- | --- |
+| `launcher/ui/ui.h` | The window's interface: `open`, `wait` for a command, `ask`, `progress`, `starting`, `close` |
+| `launcher/ui/ui.cpp`, `app.h`, `draw.h`, `pads.h`, `settings_list.h` | Window and threads; pages, input and layout; Direct2D and DirectWrite; XInput and SDL 2; the settings shown |
+| `launcher/hub.h` | What each page lists and what each button does, with the functions the command line uses; setup, crash page, main loop |
+| `launcher/dialogs.h`, `file_browser.h` | `task_dialog` and `message_box`: the old questions and warnings, in the window while it is open, else as Windows dialogs; folders and files with a controller |
+| `launcher/launcher.cpp` | `with_window` (hub, start, crash, again), `play`, `SafeMode` |
+
+- **Threads:** the window has its own; setup, copying and the game's start stay on the launcher's.
+- **Start:** headless options, `PT5_SETUP_UI=0` and `PT5_LAUNCHER_UI=0` as in 0.8.8. `--launcher`, or
+  Shift or Start held: the window. `--play`, `RL_SESSION` or `[launcher] skip`: no window, unless a
+  step of the setup is missing; then that step, and on to the game.
+- **Setup page:** only the rows that are missing: disc, version, game data, storage (never chosen
+  before), picture (no settings file yet).
+- **Safe mode** is a set of environment variables for one start (`RSX_RT=0`, `RSX_FG=0`, `RSX_AA=off`,
+  no overlay). Settings and mods on disk stay as they are.
+- **Save backup** when the window opens, so Play is quick; checked again before the start.
+- **Presets:** section 7's idea, with the PC's monitor as the upper limit; built-in graphics use the
+  same low-end values as the game's first start. Not measured on other PCs.
+- **Not built:** the save overview cards, "open mods folder", the disc's ISO reading.
+- **Tests:** `scripts/test/launcher_ui.py` (every page as a picture, every button),
+  `launcher_window.py` (the real window on an invisible desktop with a stand-in game; it reads
+  `PT5_UI_STATE`, and `PT5_OPEN_LOG` keeps Explorer and the browser closed).
 
 ## 1. Problem and goals
 

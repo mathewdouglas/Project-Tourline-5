@@ -3,6 +3,15 @@
 All notable changes to this port. Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/);
 versions follow [SemVer](https://semver.org/).
 
+## [Unreleased]
+
+- **A launcher window (`01.04` and `2.11`):** `tourline5.exe` opens a window now, made for a controller and just as good with a keyboard or a mouse. Play is chosen already. It closes when the game opens and only comes back if the game crashed, froze or stopped with an error.
+  - **Settings** with presets that suit your PC, **mods**, **saves**, the **game files**, storage, updates and problem reports are its pages. Your own `F12` pictures are the background.
+  - **A new player** sees one page with only what is still missing. Set up with RecompLauncher there is nothing to do, and RecompLauncher never shows the window.
+  - **After a crash:** start in safe mode (without mods, ray tracing, upscaling and Frame Generation, once), report it on GitHub, or save the report.
+  - "Skip this window next time" starts the game right away. `Shift`, or Start on a controller, held at the start brings the window back. `--play` and `--launcher` do the same for shortcuts, and System makes both on your desktop.
+  - The `.cmd` files still work. They will be removed in a later version. Rollback: `PT5_LAUNCHER_UI=0`.
+
 ## [0.8.8] - 2026-12-27
 
 - **Crash on the way into a race on PCs with four or fewer logical CPUs (`01.04` and `2.11`), new in 0.8.7:** repaired. Rollback: `RSX_TEX_RELEASE_LATE=0`.

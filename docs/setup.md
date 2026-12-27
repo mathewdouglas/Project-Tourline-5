@@ -100,6 +100,11 @@ source files/folders are refused rather than traversed.
 
 ## Startup status
 
+The launcher's window (`launcher/ui`, `launcher/hub.h`, [plan](plan-launcher-ui.md)) shows
+these steps on its Play button and closes when the game's window is there.
+`PT5_LAUNCHER_UI=0` starts without it. The rest of this section is about starts
+without the window.
+
 Between Play and the game window the launcher checks the engine, setup,
 installed data and disc, then starts the engine: about 0.1-1 s normally.
 After an update, players saw nothing for about a minute on the first start

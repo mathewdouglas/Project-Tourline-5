@@ -153,6 +153,8 @@ struct Gt5pSettings {
     int verbose_log = -1;       /* -1 auto (quiet), 0 off, 1 on */
     bool debug_export = false;  /* opt in to bounded recent logs and F3 reports */
 
+    /* [launcher]: read by tourline5.exe, not by the game */
+    bool launcher_skip = false; /* start the game right away instead of opening the launcher's window */
 };
 
 /* The settings in effect, environment overrides included. Built-in defaults
@@ -170,6 +172,14 @@ void gt5p_settings_load();
 /* Write `s` to `path` in the commented layout. Returns false on I/O failure.
  * For a settings screen to persist changes; load uses it for the default file. */
 bool gt5p_settings_save(const Gt5pSettings& s, const std::string& path);
+
+/* Read the file at `path` into `s` and nothing else: no environment, no new file (the
+ * launcher). False when it is missing or not valid. `chosen` says whether it already
+ * went through the first-start choice (it has a performance.low_end line). */
+bool gt5p_settings_read(const std::string& path, Gt5pSettings& s, bool* chosen = nullptr);
+
+/* True when the graphics card the renderer picks shares the system memory; its name in `name`. */
+bool gt5p_built_in_graphics(std::string& name);
 
 /* What "Low-end PC" sets when it is switched on: 1280 x 720, no MSAA, 4x filtering,
  * no smooth colour, no frame generation. Also done once by gt5p_settings_load on a

@@ -1,5 +1,18 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-28, `feature/launcher-ui`: the launcher has a window (`PT5_LAUNCHER_UI`, 1; `0` as in 0.8.8). For 0.8.9.**
+
+- **What it is:** `tourline5.exe` opens a window for controller, keyboard and mouse, drawn with Direct2D, no new files in the player ZIP but the typeface's licence. Play is chosen already; settings, mods, saves, system, setup and a page after a crash. The window closes when the game's window is there and comes back only after a crash, a freeze or an error (user's decision). Design, files and decisions: `docs/plan-launcher-ui.md`, section 0.
+- **Nothing of the old launcher is lost:** all of its questions, warnings and reports go through `launcher/dialogs.h`, which shows them in the window while it is open and as Windows dialogs otherwise. The command line, the `.cmd` files, RecompLauncher's setup and `PT5_SETUP_UI=0` work as before.
+- **RecompLauncher:** with `RL_SESSION` no window opens; a setup it made is recognised, so there is no setup step outside it either. A crash shows the page there too.
+- **Safe mode:** `RSX_RT=0`, `RSX_FG=0`, `RSX_AA=off`, no mods, for one start. Settings stay as they are.
+- **Settings file:** new key `[launcher] skip`. Presets are for resolution, upscaler and automatic detail, limited by the monitor; the limits (4, 8 and 12 GB of video memory, 4 and 8 logical CPUs) are estimates, not measured on such PCs.
+- **Found while building it:** a game that froze and was closed by hand ends with code 0; the old launcher offered a report for that, so the window opens for it too.
+- **Checked:** `launcher_ui.py` (56 checks, every page as a picture), `launcher_window.py` (the real window on an invisible desktop, a stand-in game: start, crash, freeze, error, safe mode, skip, RecompLauncher, setup with a controller, moved disc, failed setup, mods, saves, update notice, 02.11 beside 01.04), and all older launcher tests: `player_setup.py`, `launcher_saves_updates.py`, `issue_103_headless_pkg.py`, `issues_89_91.py`, `recomplauncher_manifest.py`, `player_package.py`, `crash_report_events.py`.
+- **With the real game (0.8.8's 01.04 engine, new storage, only controller buttons):** setup from the disc alone took 55 s, RPCS3's download included. The first start linked the disc's data for 21 s; setup does that itself now. After that the game's window is there 0.7 s after Play. The launcher's window closes, the game is in front, a normal exit ends the launcher with 0. With `RSX_FAIL_TEST=close` the crash page comes to the front, exit code 1.
+- **Not checked:** a real controller in the launcher (XInput and SDL reading is written, the tests send its button messages), other PCs' presets, screens smaller than 1280 pixels on a real handheld, and 02.11 with the real game.
+- **Tests that build the launcher** need more sources now: `scripts/test/launcher_build.py`.
+
 **2026-12-27, `feature/0.8.8-kept-cars`: 0.8.8 built from `c9d78ea1` and published. Gate passed; the scan has a new Microsoft label on the launcher, accepted by the user.**
 
 - **Build:** ZIP 240,142,861 bytes, SHA-256 `ba8bb14f9e25e0b19424a6923ce46fd9025da39c2ebe125ec7c427d7512ad5ea`. Fresh PGO profiles for both engines, all steps but the scan done in about 2 hours.

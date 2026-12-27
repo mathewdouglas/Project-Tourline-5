@@ -26,7 +26,7 @@ inline std::thread ui;
 
 inline bool window_enabled() {
     wchar_t b[8]; const DWORD n = GetEnvironmentVariableW(L"PT5_START_STATUS", b, 8);
-    return !(n && n < 8 && b[0] == L'0') && !silent_errors && !quiet;
+    return !(n && n < 8 && b[0] == L'0') && !silent_errors && !quiet && !ui::is_open();
 }
 
 // Another visible top-level window of this process (a launcher dialog).
@@ -126,6 +126,7 @@ inline void begin(const wchar_t* step) {
     s->start = s->step_start = GetTickCount64();
     s->step = step;
     current = s;
+    if (ui::is_open()) ui::starting(L"Starting", step);
     if (window_enabled()) ui = std::thread([s] { show(*s); });
 }
 // The next step of the current start.
@@ -136,16 +137,17 @@ inline void step(const wchar_t* name) {
     const auto now = GetTickCount64();
     s->steps.push_back({s->step, now - s->step_start});
     s->step = name; s->step_start = now;
+    if (ui::is_open()) ui::starting(L"Starting", name);
 }
 inline bool active() { return current != nullptr; }
 
 // A visible top-level window of process pid: the game's window is up.
-inline bool has_window(DWORD pid) {
-    struct Find { DWORD pid; bool found; } f{pid, false};
+inline HWND game_window(DWORD pid) {
+    struct Find { DWORD pid; HWND found; } f{pid, nullptr};
     EnumWindows([](HWND h, LPARAM p) -> BOOL {
         auto& f = *reinterpret_cast<Find*>(p);
         DWORD owner = 0; GetWindowThreadProcessId(h, &owner);
-        if (owner == f.pid && IsWindowVisible(h)) { f.found = true; return FALSE; }
+        if (owner == f.pid && IsWindowVisible(h)) { f.found = h; return FALSE; }
         return TRUE;
     }, reinterpret_cast<LPARAM>(&f));
     return f.found;

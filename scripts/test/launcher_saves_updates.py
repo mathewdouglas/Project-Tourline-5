@@ -22,6 +22,7 @@ import tempfile
 import threading
 import time
 import zlib
+import launcher_build
 
 ROOT = Path(__file__).resolve().parents[2]
 if '--inner' not in sys.argv:
@@ -74,7 +75,7 @@ int main() {
 set "PATH=C:\\Program Files (x86)\\Microsoft Visual Studio\\Installer;%PATH%"
 call "C:\\Program Files\\Microsoft Visual Studio\\2022\\Community\\VC\\Auxiliary\\Build\\vcvars64.bat" >nul || exit /b 1
 rc /nologo /fo "{WORK}/launcher.res" "{WORK}/launcher.rc" || exit /b 1
-{CL} /DUNICODE /D_UNICODE /D_WIN32_WINNT=0x0601 /I"{WORK}" /Fo"{WORK}/launcher.obj" /Fe"{WORK}/tourline5.exe" "{ROOT}/launcher/launcher.cpp" /link "{WORK}/launcher.res" /SUBSYSTEM:WINDOWS /MANIFEST:NO shell32.lib ole32.lib oleaut32.lib comctl32.lib bcrypt.lib uuid.lib user32.lib winhttp.lib || exit /b 1
+{CL} /DUNICODE /D_UNICODE /D_WIN32_WINNT=0x0601 /I"{WORK}" /Fo"{WORK}/" /Fe"{WORK}/tourline5.exe" "{ROOT}/launcher/launcher.cpp" {launcher_build.SOURCES} /link "{WORK}/launcher.res" /SUBSYSTEM:WINDOWS /MANIFEST:NO shell32.lib ole32.lib oleaut32.lib comctl32.lib bcrypt.lib uuid.lib user32.lib winhttp.lib || exit /b 1
 {CL} /I"{ROOT}/src" /Fo"{WORK}/engine.obj" /Fe"{WORK}/gt5.exe" "{WORK}/engine.cpp" || exit /b 1
 ''')
     subprocess.run(['cmd', '/c', str(WORK / 'build.cmd')], check=True)
@@ -118,7 +119,7 @@ sfo(disc / 'PARAM.SFO', TITLE_ID='BCUS98114', VERSION='02.00', APP_VER='01.00')
 home = BASE / 'home'
 count = BASE / 'runs.txt'
 env = {k: v for k, v in os.environ.items() if not k.startswith(('PT5_', 'GT5P_', 'PS3_', 'RSX_', 'RL_'))}
-env.update(PT5_LAUNCHER_HOME=str(home), PT5_SETUP_UI='0', PT5_DISC_CHECK='0', PT5_VOLMAP='0', PT5_STORAGE_LINK='0',
+env.update(PT5_LAUNCHER_HOME=str(home), PT5_SETUP_UI='0', PT5_LAUNCHER_UI='0', PT5_DISC_CHECK='0', PT5_VOLMAP='0', PT5_STORAGE_LINK='0',
            PT5_SAVE_COPY='0', PT5_CRASH_REPORT='0', T_COUNT=str(count))
 
 

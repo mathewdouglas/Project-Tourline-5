@@ -35,12 +35,12 @@ This tree continues [Tourline Prologue](https://github.com/mathewdouglas/Tourlin
 ### With the player download
 
 1. Download the latest player ZIP (`project-tourline-5-v0.8.8-windows-x64.zip`) from [Releases](https://github.com/mathewdouglas/Project-Tourline-5/releases) and extract it anywhere, keeping the folder together.
-2. Run **tourline5.exe**. Keep the default storage folder (`%LOCALAPPDATA%\ProjectTourline5`) or choose an empty folder (including an external SSD). Saves, settings, and shader caches live there.
-3. Select your extracted GT5 disc folder (the one containing `PS3_GAME`).
-4. Choose **Prepare from my disc (recommended)**. Setup downloads the pinned official RPCS3 build, installs the 01.04 update from your disc, decrypts the executable, copies the verified files into storage, and deletes RPCS3 again. An RPCS3 window opens and closes on its own — leave it alone.
-5. The game starts. Later launches go straight in; setup is remembered.
+2. Run **tourline5.exe**. Its window works with a controller, a keyboard or a mouse and lists what is still needed.
+3. Choose your extracted GT5 disc folder (the one containing `PS3_GAME`). Keep the default storage folder (`%LOCALAPPDATA%\ProjectTourline5`) or choose an empty one (including an external SSD): saves, settings, and shader caches live there.
+4. Choose **Set up**. It downloads the pinned official RPCS3 build, installs the 01.04 update from your disc, decrypts the executable, copies the verified files into storage, and deletes RPCS3 again.
+5. **Play**. Next time Play is chosen already. The launcher closes when the game opens and only comes back after a crash.
 
-To use your own RPCS3 instead of downloading it, choose **Prepare from my disc with my installed RPCS3**. Importing an existing `01.04` or `02.11` installation also works.
+To use your own RPCS3 instead of downloading it, or to import an existing `01.04` or `02.11` installation, use the buttons on the **Game data** row.
 
 ### With RecompLauncher
 
@@ -48,10 +48,15 @@ Import the player folder, open **Easy Setup**, drop your extracted disc folder i
 
 ### Afterwards
 
-- **Change storage.cmd** moves storage to another folder, copying and verifying it while keeping the original as a backup.
-- **Change game files.cmd** re-selects the game files.
-- **Restore a save.cmd** goes back to an earlier career save. The launcher backs your save up before each start when it has changed (the newest 10, plus one a day for up to 7 days).
-- **Check for updates.cmd** looks for a newer release. The launcher also checks once a day and tells you; it never downloads or installs anything itself.
+The launcher's pages:
+
+- **Settings**: picture, detail, controllers and sound before you start, with presets that suit your PC. All settings are in the game, `F1`.
+- **Mods**: add ZIP files (or drop one on the window), order them, turn them off.
+- **Saves**: go back to an earlier career save. The launcher backs your save up when it has changed (the newest 10, plus one a day for up to 7 days).
+- **System**: check or choose the game files, move storage, look for a newer release (checked once a day, never installed by itself), report a problem.
+- **After a crash** it comes back with safe mode and a problem report.
+- "Skip this window next time" starts the game right away; hold `Shift`, or Start on a controller, to get the window back. RecompLauncher never shows it.
+- The `.cmd` files beside it (**Change storage**, **Change game files**, **Restore a save**, **Check for updates** and others) still work and will be removed in a later version.
 - See [docs/setup.md](docs/setup.md) for the full setup flow and switches. Source builds put the same launcher in `build\tourline5.exe` (also opened by **Setup and play.cmd**).
 
 ### Developer layout

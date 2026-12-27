@@ -447,7 +447,7 @@ static void manage_order() {
         td.pButtons = buttons.data(); td.cButtons = static_cast<UINT>(buttons.size());
         td.dwCommonButtons = TDCBF_CLOSE_BUTTON; brand(td);
         int choice = IDCLOSE;
-        if (FAILED(TaskDialogIndirect(&td, &choice, nullptr, nullptr)) || choice < 100) return;
+        if (FAILED(task_dialog(&td, &choice, nullptr, nullptr)) || choice < 100) return;
         const size_t idx = static_cast<size_t>(choice - 100);
         if (idx + 1 == texts.size()) { save_layers({}); return; }
         Layer moved = layers[idx + 1];
@@ -474,9 +474,9 @@ static void manage_remove() {
         td.pButtons = buttons.data(); td.cButtons = static_cast<UINT>(buttons.size());
         td.dwCommonButtons = TDCBF_CLOSE_BUTTON; brand(td);
         int choice = IDCLOSE;
-        if (FAILED(TaskDialogIndirect(&td, &choice, nullptr, nullptr)) || choice < 100) return;
+        if (FAILED(task_dialog(&td, &choice, nullptr, nullptr)) || choice < 100) return;
         const auto& m = installed_mods.at(static_cast<size_t>(choice - 100));
-        if (MessageBoxW(nullptr, (L"Remove " + m.name + L"?\n\nIf your save has cars or events from it, keep the mod or restore the save copied to the backups folder when it was turned on.").c_str(),
+        if (message_box((L"Remove " + m.name + L"?\n\nIf your save has cars or events from it, keep the mod or restore the save copied to the backups folder when it was turned on.").c_str(),
                         L"Project Tourline 5 - mods", MB_OKCANCEL | MB_ICONQUESTION) == IDOK)
             remove(m.id);
     }
@@ -536,7 +536,7 @@ static void manage() {
         td.pButtons = buttons.data(); td.cButtons = static_cast<UINT>(buttons.size());
         td.dwCommonButtons = TDCBF_CLOSE_BUTTON; brand(td);
         int choice = IDCLOSE;
-        if (FAILED(TaskDialogIndirect(&td, &choice, nullptr, nullptr))) fail(L"Could not open the mod manager.");
+        if (FAILED(task_dialog(&td, &choice, nullptr, nullptr))) fail(L"Could not open the mod manager.");
         if (choice < 100) return;
         const auto& act = actions.at(static_cast<size_t>(choice - 100));
         try {
@@ -548,7 +548,7 @@ static void manage() {
                 const std::wstring msg = now_layers.size() >= 2
                     ? (name + L" is installed and enabled on top of your active stack:\n" + stack_summary(list(), now_layers) + L"\n\nUse this window to toggle mods or change load order.")
                     : (name + L" is installed and loads when the game starts. F1 > Game > Mod turns it off or picks another.");
-                MessageBoxW(nullptr, msg.c_str(), L"Project Tourline 5 - mods", MB_OK | MB_ICONINFORMATION);
+                message_box(msg.c_str(), L"Project Tourline 5 - mods", MB_OK | MB_ICONINFORMATION);
             } else if (act.kind == 1) {
                 auto next = layers;
                 const auto it = std::find(next.begin(), next.end(), act.layer);
@@ -569,15 +569,15 @@ static void manage() {
             } else if (act.kind == 4) {
                 const Mod* m = find_mod(installed_mods, act.layer.id);
                 const std::wstring mname = m ? m->name : act.layer.id;
-                if (MessageBoxW(nullptr, (L"Remove " + mname + L"?\n\nIf your save has cars or events from it, keep the mod or restore the save copied to the backups folder when it was turned on.").c_str(),
+                if (message_box((L"Remove " + mname + L"?\n\nIf your save has cars or events from it, keep the mod or restore the save copied to the backups folder when it was turned on.").c_str(),
                                 L"Project Tourline 5 - mods", MB_OKCANCEL | MB_ICONQUESTION) == IDOK)
                     remove(act.layer.id);
             }
         } catch (const Cancelled&) {
         } catch (const Failure& f) {
-            MessageBoxW(nullptr, f.message.c_str(), L"Project Tourline 5 - mods", MB_OK | MB_ICONERROR);
+            message_box(f.message.c_str(), L"Project Tourline 5 - mods", MB_OK | MB_ICONERROR);
         } catch (const fs::filesystem_error&) {
-            MessageBoxW(nullptr, L"A mod file operation failed. Check free space and folder access. Your installed game data is unchanged.",
+            message_box(L"A mod file operation failed. Check free space and folder access. Your installed game data is unchanged.",
                         L"Project Tourline 5 - mods", MB_OK | MB_ICONERROR);
         }
     }
