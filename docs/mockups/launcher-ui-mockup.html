@@ -1,0 +1,1392 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Project Tourline 5 — Launcher UI Reference</title>
+<style>
+  *, *::before, *::after { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    padding: 0;
+    font-family: "Segoe UI Variable Display", "Segoe UI", -apple-system, BlinkMacSystemFont, "Helvetica Neue", sans-serif;
+    -webkit-font-smoothing: antialiased;
+    color: #f4f4f6;
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* Simulated native desktop launcher window */
+  .app {
+    position: relative;
+    width: 100%;
+    max-width: 1080px;
+    margin: 0 auto;
+    background: #0a0a0c;
+    border: 1px solid rgba(255, 255, 255, 0.09);
+    border-radius: 10px;
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+    box-shadow: 0 28px 70px rgba(0, 0, 0, 0.65);
+  }
+
+  /* Subtle studio overhead light sweep across canvas */
+  .app::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background:
+      radial-gradient(80% 52% at 72% 0%, rgba(255, 255, 255, 0.065) 0%, rgba(255, 255, 255, 0.015) 45%, transparent 72%),
+      linear-gradient(180deg, rgba(255, 255, 255, 0.02) 0%, transparent 28%, rgba(0, 0, 0, 0.35) 100%);
+    pointer-events: none;
+    z-index: 0;
+  }
+
+  /* Integrated top bar (branding + tabs + window chrome in one clean bar) */
+  .topbar {
+    position: relative;
+    z-index: 2;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    height: 52px;
+    padding: 0 14px 0 20px;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.07);
+    background: rgba(10, 10, 12, 0.72);
+    backdrop-filter: blur(12px);
+    user-select: none;
+  }
+  .topbar-left {
+    display: flex;
+    align-items: center;
+    gap: 24px;
+    min-width: 0;
+  }
+  .pt5-brand {
+    display: inline-flex;
+    align-items: baseline;
+    gap: 6px;
+    flex-shrink: 0;
+  }
+  .pt5-wordmark {
+    display: inline-flex;
+    align-items: baseline;
+    font-weight: 900;
+    font-style: italic;
+    letter-spacing: -0.04em;
+    font-size: 16px;
+    line-height: 1;
+  }
+  .pt5-p { color: #0a66ff; }
+  .pt5-t { color: #ee1d23; }
+  .pt5-5 { color: #ffffff; font-size: 12px; margin-left: 1px; }
+  .pt5-ver {
+    font-size: 11px;
+    font-weight: 500;
+    color: #63636c;
+    letter-spacing: 0.01em;
+  }
+
+  /* Clean typographic tabs */
+  .tabs {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    height: 52px;
+  }
+  .bumper-hint {
+    font-size: 10px;
+    font-weight: 600;
+    color: #5c5c66;
+    border: 1px solid rgba(255, 255, 255, 0.11);
+    border-radius: 4px;
+    padding: 1px 5px;
+    line-height: 1.4;
+    margin: 0 4px;
+  }
+  .tab {
+    position: relative;
+    height: 52px;
+    padding: 0 12px;
+    border: none;
+    background: transparent;
+    color: #7d7d88;
+    font-family: inherit;
+    font-size: 13px;
+    font-weight: 500;
+    cursor: pointer;
+    transition: color 0.15s ease;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .tab:hover { color: #d4d4dc; }
+  .tab.active { color: #ffffff; font-weight: 600; }
+  .tab.active::after {
+    content: "";
+    position: absolute;
+    left: 10px;
+    right: 10px;
+    bottom: 0;
+    height: 2px;
+    background: #ffffff;
+  }
+  .tab-count {
+    font-size: 11px;
+    color: #6e6e78;
+    font-weight: 500;
+  }
+  .tab.active .tab-count { color: #a1a1aa; }
+
+  .topbar-right {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-shrink: 0;
+  }
+  .update-link {
+    background: transparent;
+    border: none;
+    color: #a1a1aa;
+    font-family: inherit;
+    font-size: 11.5px;
+    font-weight: 500;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 8px;
+    border-radius: 5px;
+    transition: background 0.14s, color 0.14s;
+  }
+  .update-link:hover { background: rgba(255, 255, 255, 0.06); color: #fff; }
+  .update-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: #ee1d23;
+  }
+  .win-controls {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    padding-left: 8px;
+    border-left: 1px solid rgba(255, 255, 255, 0.07);
+  }
+  .win-btn {
+    width: 28px;
+    height: 26px;
+    border: none;
+    border-radius: 5px;
+    background: transparent;
+    color: #7c7c86;
+    font-size: 12px;
+    cursor: pointer;
+    display: grid;
+    place-items: center;
+    transition: background 0.12s, color 0.12s;
+  }
+  .win-btn:hover { background: rgba(255, 255, 255, 0.08); color: #fff; }
+  .win-btn.close:hover { background: #c81e1e; color: #fff; }
+
+  /* Main stage */
+  .stage {
+    position: relative;
+    z-index: 1;
+    min-height: 470px;
+    display: flex;
+    flex-direction: column;
+  }
+  .panel { display: none; flex: 1; flex-direction: column; }
+  .panel.active { display: flex; }
+
+  /* ================= 1. PLAY VIEW (EDITORIAL / CONSOLE) ================= */
+  .play-canvas {
+    position: relative;
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    padding: 28px 32px 24px 32px;
+    overflow: hidden;
+  }
+
+  /* Minimalist architectural track / showroom light artwork (pure subtle vector) */
+  .studio-art {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    overflow: hidden;
+  }
+  .studio-watermark {
+    position: absolute;
+    right: 26px;
+    top: 14px;
+    font-size: 128px;
+    font-weight: 800;
+    letter-spacing: -0.06em;
+    line-height: 0.9;
+    color: rgba(255, 255, 255, 0.032);
+    user-select: none;
+  }
+
+  .play-top-meta {
+    position: relative;
+    z-index: 2;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+  }
+  .eyebrow {
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+    color: #7c7c86;
+  }
+  .preset-pill {
+    font-size: 11.5px;
+    color: #9e9ea8;
+    background: rgba(255, 255, 255, 0.04);
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    padding: 4px 10px;
+    border-radius: 999px;
+    cursor: pointer;
+    transition: border-color 0.14s, color 0.14s;
+  }
+  .preset-pill:hover { border-color: rgba(255, 255, 255, 0.22); color: #fff; }
+
+  .play-center {
+    position: relative;
+    z-index: 2;
+    margin: 56px 0 36px 0;
+    max-width: 560px;
+  }
+
+  /* Segmented 01.04 / 02.11 selector */
+  .seg {
+    display: inline-flex;
+    background: rgba(255, 255, 255, 0.05);
+    border: 1px solid rgba(255, 255, 255, 0.09);
+    border-radius: 7px;
+    padding: 3px;
+    margin-bottom: 18px;
+  }
+  .seg-btn {
+    border: none;
+    background: transparent;
+    color: #8a8a95;
+    font-family: inherit;
+    font-size: 12px;
+    font-weight: 600;
+    padding: 5px 14px;
+    border-radius: 5px;
+    cursor: pointer;
+    transition: all 0.14s ease;
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+  }
+  .seg-btn:hover { color: #e4e4e7; }
+  .seg-btn.active {
+    background: rgba(255, 255, 255, 0.13);
+    color: #ffffff;
+  }
+  .seg-sub {
+    font-size: 10.5px;
+    font-weight: 500;
+    color: #7c7c86;
+  }
+  .seg-btn.active .seg-sub { color: #b4b4be; }
+
+  .game-title {
+    margin: 0;
+    font-size: 40px;
+    font-weight: 700;
+    letter-spacing: -0.035em;
+    line-height: 1.05;
+    color: #ffffff;
+  }
+  .game-subtitle {
+    margin: 10px 0 26px 0;
+    font-size: 13.5px;
+    color: #9898a3;
+    line-height: 1.5;
+  }
+  .game-subtitle strong { color: #d8d8df; font-weight: 500; }
+
+  /* Primary Action Row */
+  .cta-row {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    flex-wrap: wrap;
+  }
+  .btn-play {
+    height: 44px;
+    padding: 0 28px;
+    border-radius: 7px;
+    border: none;
+    background: #f5f5f7;
+    color: #09090b;
+    font-family: inherit;
+    font-size: 14px;
+    font-weight: 700;
+    letter-spacing: 0.01em;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 9px;
+    box-shadow: 0 0 0 2px #0a0a0c, 0 0 0 3.5px rgba(255, 255, 255, 0.55);
+    transition: transform 0.1s ease, background 0.14s ease;
+  }
+  .btn-play:hover { background: #ffffff; }
+  .btn-play:active { transform: scale(0.985); }
+
+  .btn-ghost {
+    height: 44px;
+    padding: 0 16px;
+    border-radius: 7px;
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    background: rgba(255, 255, 255, 0.03);
+    color: #d4d4dc;
+    font-family: inherit;
+    font-size: 13px;
+    font-weight: 500;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+    transition: background 0.14s, border-color 0.14s, color 0.14s;
+  }
+  .btn-ghost:hover { background: rgba(255, 255, 255, 0.07); border-color: rgba(255, 255, 255, 0.22); color: #fff; }
+
+  .btn-sm {
+    height: 30px;
+    padding: 0 12px;
+    border-radius: 6px;
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    background: rgba(255, 255, 255, 0.04);
+    color: #e4e4e7;
+    font-family: inherit;
+    font-size: 12px;
+    font-weight: 500;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    transition: background 0.14s, border-color 0.14s;
+  }
+  .btn-sm:hover { background: rgba(255, 255, 255, 0.1); border-color: rgba(255, 255, 255, 0.24); }
+  .btn-sm.solid { background: #f5f5f7; color: #09090b; border-color: #f5f5f7; font-weight: 600; }
+  .btn-sm.solid:hover { background: #ffffff; }
+
+  /* Minimal monochrome switch */
+  .toggle {
+    position: relative;
+    width: 32px;
+    height: 18px;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.14);
+    transition: background 0.16s ease;
+    flex-shrink: 0;
+  }
+  .toggle::after {
+    content: "";
+    position: absolute;
+    top: 2px;
+    left: 2px;
+    width: 14px;
+    height: 14px;
+    border-radius: 50%;
+    background: #a1a1aa;
+    transition: transform 0.16s ease, background 0.16s ease;
+  }
+  .toggle.on { background: #f5f5f7; }
+  .toggle.on::after { transform: translateX(14px); background: #09090b; }
+
+  /* Inline launch progress (replaces Play controls cleanly when launching) */
+  .launch-bar {
+    display: none;
+    margin-top: 20px;
+    max-width: 440px;
+  }
+  .launch-bar.show { display: block; }
+  .launch-bar-meta {
+    display: flex;
+    justify-content: space-between;
+    font-size: 12px;
+    color: #b4b4be;
+    margin-bottom: 7px;
+  }
+  .launch-track {
+    height: 2px;
+    background: rgba(255, 255, 255, 0.12);
+    overflow: hidden;
+  }
+  .launch-fill {
+    height: 100%;
+    width: 0%;
+    background: #ffffff;
+    transition: width 0.25s ease;
+  }
+
+  /* Quiet editorial bottom spec strip */
+  .spec-strip {
+    position: relative;
+    z-index: 2;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding-top: 16px;
+    border-top: 1px solid rgba(255, 255, 255, 0.07);
+  }
+  .spec-row-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 14px;
+  }
+  .spec-group {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 24px;
+  }
+  .spec {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .spec-k {
+    font-size: 10px;
+    font-weight: 600;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: #5e5e67;
+  }
+  .spec-v {
+    font-size: 12.5px;
+    color: #d4d4dc;
+    font-weight: 500;
+  }
+  .skip-note {
+    font-size: 11px;
+    color: #5c5c66;
+    line-height: 1.4;
+  }
+
+  /* ================= SPLIT LIST LAYOUT (SETTINGS / MODS / SAVES / SYSTEM) ================= */
+  .split-view {
+    display: grid;
+    grid-template-columns: 1fr 248px;
+    flex: 1;
+    min-height: 470px;
+  }
+  .split-main {
+    padding: 20px 26px;
+    border-right: 1px solid rgba(255, 255, 255, 0.07);
+    min-width: 0;
+  }
+  .split-aside {
+    padding: 20px 20px;
+    background: rgba(255, 255, 255, 0.015);
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    gap: 16px;
+  }
+  .section-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    margin-bottom: 14px;
+  }
+  .section-title {
+    margin: 0;
+    font-size: 15px;
+    font-weight: 600;
+    letter-spacing: -0.01em;
+    color: #f4f4f6;
+  }
+  .section-sub {
+    font-size: 12px;
+    color: #6e6e78;
+  }
+
+  /* Flat preset selector bar */
+  .preset-strip {
+    display: flex;
+    gap: 4px;
+    padding: 3px;
+    background: rgba(255, 255, 255, 0.04);
+    border: 1px solid rgba(255, 255, 255, 0.07);
+    border-radius: 7px;
+    margin-bottom: 16px;
+    overflow-x: auto;
+  }
+  .preset-btn {
+    flex: 1;
+    border: none;
+    background: transparent;
+    color: #8a8a95;
+    font-family: inherit;
+    font-size: 12px;
+    font-weight: 500;
+    padding: 6px 8px;
+    border-radius: 5px;
+    cursor: pointer;
+    white-space: nowrap;
+    transition: all 0.14s ease;
+  }
+  .preset-btn:hover { color: #e4e4e7; }
+  .preset-btn.active { background: #f5f5f7; color: #09090b; font-weight: 600; }
+
+  /* Clean hairline rows (GT5 / PS5 Settings style) */
+  .rows {
+    display: flex;
+    flex-direction: column;
+  }
+  .row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 14px;
+    padding: 11px 12px;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+    border-radius: 6px;
+    cursor: pointer;
+    transition: background 0.12s ease;
+  }
+  .row:last-child { border-bottom-color: transparent; }
+  .row:hover, .row.focused {
+    background: rgba(255, 255, 255, 0.055);
+  }
+  .row-label {
+    font-size: 13px;
+    font-weight: 500;
+    color: #e6e6ec;
+  }
+  .row-meta {
+    font-size: 11.5px;
+    color: #70707a;
+    margin-top: 2px;
+  }
+
+  /* Authentic console value stepper (‹  Value  ›) */
+  .stepper {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    flex-shrink: 0;
+  }
+  .step-arrow {
+    width: 24px;
+    height: 24px;
+    border: none;
+    border-radius: 4px;
+    background: transparent;
+    color: #7c7c86;
+    font-size: 14px;
+    cursor: pointer;
+    display: grid;
+    place-items: center;
+  }
+  .step-arrow:hover { background: rgba(255, 255, 255, 0.09); color: #fff; }
+  .step-val {
+    min-width: 108px;
+    text-align: center;
+    font-size: 12.5px;
+    font-weight: 600;
+    color: #ffffff;
+  }
+
+  .aside-label {
+    font-size: 10.5px;
+    font-weight: 600;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: #63636c;
+    margin-bottom: 6px;
+  }
+  .aside-title {
+    margin: 0 0 6px 0;
+    font-size: 14px;
+    font-weight: 600;
+    color: #f4f4f6;
+  }
+  .aside-body {
+    margin: 0;
+    font-size: 12px;
+    color: #8f8f9a;
+    line-height: 1.55;
+  }
+  .aside-key {
+    margin-top: 12px;
+    padding-top: 10px;
+    border-top: 1px solid rgba(255, 255, 255, 0.07);
+    font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+    font-size: 11px;
+    color: #7c7c86;
+  }
+  .aside-actions {
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+  }
+  .aside-actions .btn-sm { justify-content: center; width: 100%; height: 32px; }
+
+  /* ================= FOOTER PROMPT BAR ================= */
+  .footer {
+    position: relative;
+    z-index: 2;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 0 20px;
+    height: 40px;
+    border-top: 1px solid rgba(255, 255, 255, 0.07);
+    background: rgba(10, 10, 12, 0.92);
+    font-size: 11.5px;
+    color: #82828d;
+  }
+  .prompts {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    flex-wrap: wrap;
+  }
+  .prompt {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .prompt svg { display: block; }
+  .keycap {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 20px;
+    height: 18px;
+    padding: 0 5px;
+    border-radius: 4px;
+    border: 1px solid rgba(255, 255, 255, 0.22);
+    color: #e4e4e7;
+    font-size: 10px;
+    font-weight: 600;
+  }
+  .status-msg {
+    font-size: 11.5px;
+    color: #9e9ea8;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  /* ================= MODALS (CRASH SAFE MODE & FIRST-RUN WIZARD) ================= */
+  .modal-layer {
+    display: none;
+    position: absolute;
+    inset: 0;
+    z-index: 20;
+    background: rgba(5, 5, 7, 0.78);
+    backdrop-filter: blur(8px);
+    align-items: center;
+    justify-content: center;
+    padding: 24px;
+  }
+  .modal-layer.open { display: flex; }
+  .modal {
+    width: 100%;
+    max-width: 480px;
+    background: #121215;
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    border-radius: 10px;
+    padding: 24px 26px;
+    box-shadow: 0 28px 60px rgba(0, 0, 0, 0.75);
+  }
+  .modal-kicker {
+    font-size: 10.5px;
+    font-weight: 600;
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+    color: #8a8a95;
+    margin-bottom: 6px;
+  }
+  .modal-kicker.red { color: #ef4444; }
+  .modal h3 {
+    margin: 0 0 8px 0;
+    font-size: 18px;
+    font-weight: 600;
+    letter-spacing: -0.015em;
+    color: #ffffff;
+  }
+  .modal p {
+    margin: 0 0 16px 0;
+    font-size: 12.5px;
+    color: #9898a3;
+    line-height: 1.55;
+  }
+  .wiz-bar {
+    display: flex;
+    gap: 6px;
+    margin-bottom: 16px;
+  }
+  .wiz-seg {
+    flex: 1;
+    height: 3px;
+    border-radius: 2px;
+    background: rgba(255, 255, 255, 0.1);
+  }
+  .wiz-seg.done { background: rgba(255, 255, 255, 0.45); }
+  .wiz-seg.now { background: #ffffff; }
+  .modal-foot {
+    display: flex;
+    justify-content: flex-end;
+    gap: 8px;
+    margin-top: 18px;
+    padding-top: 14px;
+    border-top: 1px solid rgba(255, 255, 255, 0.07);
+  }
+
+  /* Quiet reference-only inspector strip tucked BELOW the launcher window */
+  .ref-strip {
+    max-width: 1080px;
+    margin: 10px auto 0 auto;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 10px;
+    font-size: 11.5px;
+    color: #7c7c86;
+    padding: 0 2px;
+  }
+  .ref-group { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+  .ref-btn {
+    border: 1px solid rgba(140, 140, 155, 0.25);
+    background: transparent;
+    color: inherit;
+    font-family: inherit;
+    font-size: 11px;
+    padding: 3px 9px;
+    border-radius: 5px;
+    cursor: pointer;
+  }
+  .ref-btn:hover { border-color: rgba(180, 180, 195, 0.55); }
+  .ref-btn.active { background: rgba(140, 140, 155, 0.2); font-weight: 600; }
+
+  /* Responsive */
+  @media (max-width: 680px) {
+    .split-view { grid-template-columns: 1fr; }
+    .split-main { border-right: none; border-bottom: 1px solid rgba(255, 255, 255, 0.07); }
+    .play-canvas { padding: 20px; }
+    .game-title { font-size: 30px; }
+    .studio-watermark { font-size: 86px; }
+    .skip-note { text-align: left; }
+    .bumper-hint, .pt5-ver { display: none; }
+  }
+</style>
+</head>
+<body>
+
+<div class="app" id="appWindow">
+
+  <!-- Integrated Header -->
+  <header class="topbar">
+    <div class="topbar-left">
+      <div class="pt5-brand">
+        <span class="pt5-wordmark"><span class="pt5-p">P</span><span class="pt5-t">T</span><span class="pt5-5">5</span></span>
+        <span class="pt5-ver">0.8.8</span>
+      </div>
+      <nav class="tabs" role="tablist">
+        <span class="bumper-hint" id="bLeft">L1</span>
+        <button class="tab active" data-tab="play" onclick="goTab('play')">Play</button>
+        <button class="tab" data-tab="settings" onclick="goTab('settings')">Settings</button>
+        <button class="tab" data-tab="mods" onclick="goTab('mods')">Mods <span class="tab-count" id="modBadge">2</span></button>
+        <button class="tab" data-tab="saves" onclick="goTab('saves')">Saves</button>
+        <button class="tab" data-tab="system" onclick="goTab('system')">System</button>
+        <span class="bumper-hint" id="bRight">R1</span>
+      </nav>
+    </div>
+
+    <div class="topbar-right">
+      <button class="update-link" id="updateLink" onclick="say('Opened GitHub releases for v0.8.9')">
+        <span class="update-dot"></span>0.8.9 available
+      </button>
+      <div class="win-controls">
+        <button class="win-btn" title="Minimize">&#8211;</button>
+        <button class="win-btn close" title="Close">&#10005;</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="stage">
+
+    <!-- 1. PLAY -->
+    <section class="panel active" id="p-play">
+      <div class="play-canvas">
+        <div class="studio-art">
+          <svg width="100%" height="100%" viewBox="0 0 1080 480" preserveAspectRatio="xMidYMid slice" fill="none">
+            <!-- Subtle motorsport studio sweep lines (inspired by GT5/GT7 menus) -->
+            <path d="M520 -40 C690 120, 860 190, 1140 210" stroke="rgba(255,255,255,0.055)" stroke-width="1"/>
+            <path d="M460 -40 C650 150, 840 245, 1140 275" stroke="rgba(255,255,255,0.032)" stroke-width="1"/>
+            <path d="M590 -40 C740 90, 900 140, 1140 155" stroke="rgba(238,29,35,0.16)" stroke-width="1"/>
+            <path d="M596 -40 C746 86, 904 134, 1140 148" stroke="rgba(10,102,255,0.18)" stroke-width="1"/>
+          </svg>
+          <div class="studio-watermark" id="watermarkVer">02.11</div>
+        </div>
+
+        <div class="play-top-meta">
+          <span class="eyebrow" id="playEyebrow">BCUS98114 &middot; READY TO DRIVE</span>
+          <button class="preset-pill" id="homePresetPill" onclick="goTab('settings')">1440p &middot; DLSS Quality &middot; 60 FPS</button>
+        </div>
+
+        <div class="play-center">
+          <div class="seg" role="radiogroup" aria-label="Game version">
+            <button class="seg-btn" id="ver104" onclick="setVersion('104')">01.04 <span class="seg-sub">Vanilla</span></button>
+            <button class="seg-btn active" id="ver211" onclick="setVersion('211')">02.11 <span class="seg-sub" id="ver211Sub">2 mods</span></button>
+          </div>
+
+          <h1 class="game-title">Gran Turismo 5</h1>
+          <p class="game-subtitle" id="playSubtitle">
+            <strong>gt5_211.exe</strong> &middot; Master Mod 2.0.0 + Debug Cam &middot; Save backed up 14m ago
+          </p>
+
+          <div class="cta-row">
+            <button class="btn-play" id="btnPlay" onclick="launchGame(false)">
+              <svg width="11" height="12" viewBox="0 0 11 12" fill="currentColor"><path d="M1 0.8L10.2 6L1 11.2V0.8Z"/></svg>
+              Play
+            </button>
+
+            <button class="btn-ghost" onclick="toggleSkip()" aria-pressed="false" id="skipBtn">
+              <span>Skip launcher next time</span>
+              <span class="toggle" id="skipToggle"></span>
+            </button>
+          </div>
+
+          <div class="launch-bar" id="launchBar">
+            <div class="launch-bar-meta">
+              <span id="launchStep">Checking disc &amp; setup...</span>
+              <span id="launchPct">25%</span>
+            </div>
+            <div class="launch-track"><div class="launch-fill" id="launchFill"></div></div>
+          </div>
+        </div>
+
+        <div class="spec-strip">
+          <div class="spec-row-top">
+            <div class="spec-group">
+              <div class="spec">
+                <span class="spec-k">Graphics</span>
+                <span class="spec-v">RTX 4060 &middot; Auto DLSS</span>
+              </div>
+              <div class="spec">
+                <span class="spec-k">Processor</span>
+                <span class="spec-v">12 CPUs &middot; Early Geom</span>
+              </div>
+              <div class="spec">
+                <span class="spec-k">Storage</span>
+                <span class="spec-v">42.8 GB free</span>
+              </div>
+              <div class="spec">
+                <span class="spec-k">Disc</span>
+                <span class="spec-v">Verified</span>
+              </div>
+            </div>
+          </div>
+          <div class="skip-note" id="skipHintText">
+            RecompLauncher skips this window automatically &middot; Hold Shift or Start at launch to reopen, or use F1 &gt; System &gt; Open Launcher.
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 2. SETTINGS -->
+    <section class="panel" id="p-settings">
+      <div class="split-view">
+        <div class="split-main">
+          <div class="section-head">
+            <h2 class="section-title">Graphics &amp; Input</h2>
+            <span class="section-sub" id="presetStatus">Recommended (Auto)</span>
+          </div>
+
+          <div class="preset-strip">
+            <button class="preset-btn active" data-p="auto" onclick="applyPreset('auto')">Recommended</button>
+            <button class="preset-btn" data-p="handheld" onclick="applyPreset('handheld')">Handheld 60</button>
+            <button class="preset-btn" data-p="1440p" onclick="applyPreset('1440p')">1440p Sharp</button>
+            <button class="preset-btn" data-p="4k" onclick="applyPreset('4k')">4K Upscaled</button>
+            <button class="preset-btn" data-p="rt" onclick="applyPreset('rt')">Ray Tracing</button>
+          </div>
+
+          <div class="rows" id="settingsRows"></div>
+        </div>
+
+        <aside class="split-aside">
+          <div>
+            <div class="aside-label">Selected Setting</div>
+            <h3 class="aside-title" id="asideTitle">Resolution</h3>
+            <p class="aside-body" id="asideBody">Internal and output display resolution. Above 1080p, GT5 renders HUD crisp while scaling 3D targets cleanly.</p>
+            <div class="aside-key" id="asideKey">[video] resolution = "1440p"</div>
+          </div>
+          <div>
+            <p class="aside-body" style="font-size:11.5px; color:#6b6b75;">
+              Saved immediately to <code>gt5p_settings.toml</code> (shared with RecompLauncher and F1). Live wheel calibration stays in F1.
+            </p>
+          </div>
+        </aside>
+      </div>
+    </section>
+
+    <!-- 3. MODS -->
+    <section class="panel" id="p-mods">
+      <div class="split-view">
+        <div class="split-main">
+          <div class="section-head">
+            <h2 class="section-title" id="modsTitle">Data Mods &middot; 02.11</h2>
+            <span class="section-sub" id="modsLayers">2 / 8 overlay layers</span>
+          </div>
+          <div class="rows" id="modsRows"></div>
+        </div>
+
+        <aside class="split-aside">
+          <div>
+            <div class="aside-label">Non-Destructive Overlay</div>
+            <h3 class="aside-title">PDIPFS Layer Stack</h3>
+            <p class="aside-body">
+              Mods run through <code>PS3_FS_OVERLAY</code> without modifying your installed disc data. Enabling a mod backs up your career save first.
+            </p>
+          </div>
+          <div class="aside-actions">
+            <button class="btn-sm solid" onclick="say('Opened ZIP picker (verifies PDIPFS_ORIGINAL)')">Add Mod ZIP</button>
+            <button class="btn-sm" onclick="say('Opened mods folder in Explorer')">Open Mods Folder</button>
+          </div>
+        </aside>
+      </div>
+    </section>
+
+    <!-- 4. SAVES -->
+    <section class="panel" id="p-saves">
+      <div class="split-view">
+        <div class="split-main">
+          <div class="section-head">
+            <h2 class="section-title">Save Backups &middot; 02.11</h2>
+            <span class="section-sub">Automatic snapshot before every play</span>
+          </div>
+          <div class="rows">
+            <div class="row focused">
+              <div>
+                <div class="row-label">Today, 22:14 UTC &mdash; Before Play</div>
+                <div class="row-meta">BCUS98114-GAME + BKUP &middot; 612 KB &middot; Master Mod 2.0.0</div>
+              </div>
+              <button class="btn-sm" onclick="say('Restored 22:14 snapshot (current save archived first)')">Restore</button>
+            </div>
+            <div class="row">
+              <div>
+                <div class="row-label">Today, 19:40 UTC &mdash; Before Enabling Mod</div>
+                <div class="row-meta">BCUS98114-GAME + BKUP &middot; 598 KB</div>
+              </div>
+              <button class="btn-sm" onclick="say('Restored 19:40 snapshot')">Restore</button>
+            </div>
+            <div class="row">
+              <div>
+                <div class="row-label">Yesterday, 23:05 UTC &mdash; Daily Archive</div>
+                <div class="row-meta">BCUS98114-GAME + BKUP &middot; 584 KB</div>
+              </div>
+              <button class="btn-sm" onclick="say('Restored daily archive')">Restore</button>
+            </div>
+          </div>
+        </div>
+
+        <aside class="split-aside">
+          <div>
+            <div class="aside-label">Career Saves</div>
+            <h3 class="aside-title">01.04 &amp; 02.11</h3>
+            <p class="aside-body">
+              <strong>01.04:</strong> 428 KB (Yesterday)<br/>
+              <strong>02.11:</strong> 612 KB (14 min ago)<br/><br/>
+              Restoring always saves a safety copy of your current progress first.
+            </p>
+          </div>
+          <div class="aside-actions">
+            <button class="btn-sm solid" onclick="say('Copied 01.04 save to 02.11 (backed up existing 02.11 first)')">Copy 01.04 &rarr; 02.11</button>
+            <button class="btn-sm" onclick="say('Opened savedata folder')">Open Saves Folder</button>
+          </div>
+        </aside>
+      </div>
+    </section>
+
+    <!-- 5. SYSTEM (MAINTENANCE) -->
+    <section class="panel" id="p-system">
+      <div class="split-view">
+        <div class="split-main">
+          <div class="section-head">
+            <h2 class="section-title">Setup &amp; Maintenance</h2>
+            <span class="section-sub">Replaces all 7 legacy .cmd scripts</span>
+          </div>
+          <div class="rows">
+            <div class="row focused" onclick="say('Disc verification passed — 0 damaged files')">
+              <div>
+                <div class="row-label">Verify Game Files</div>
+                <div class="row-meta">BCUS98114 retail dump &middot; Last verified clean</div>
+              </div>
+              <span class="btn-sm">Verify</span>
+            </div>
+            <div class="row" onclick="openModal('wizard')">
+              <div>
+                <div class="row-label">Change Game Files</div>
+                <div class="row-meta">Select a different disc dump or 02.11 update packages</div>
+              </div>
+              <span class="btn-sm">Configure</span>
+            </div>
+            <div class="row" onclick="say('Opened storage relocation picker')">
+              <div>
+                <div class="row-label">Storage Location</div>
+                <div class="row-meta">D:\Tourline5Data &middot; 42.8 GB free</div>
+              </div>
+              <span class="btn-sm">Relocate</span>
+            </div>
+            <div class="row" onclick="say('Scheduled disc shader rebuild on next start')">
+              <div>
+                <div class="row-label">Shader Cache</div>
+                <div class="row-meta">318 MB &middot; DXC SM 6.0 &middot; Warm</div>
+              </div>
+              <span class="btn-sm">Rebuild</span>
+            </div>
+            <div class="row" onclick="say('Created Desktop shortcut: Play GT5 Direct (--play)')">
+              <div>
+                <div class="row-label">Create Direct Play Shortcut</div>
+                <div class="row-meta">Adds a Desktop shortcut running tourline5.exe --play</div>
+              </div>
+              <span class="btn-sm">Create</span>
+            </div>
+          </div>
+        </div>
+
+        <aside class="split-aside">
+          <div>
+            <div class="aside-label">Diagnostics</div>
+            <h3 class="aside-title">Logs &amp; Support</h3>
+            <p class="aside-body">
+              Bundle <code>launcher-start.txt</code>, engine logs, and system specs into a single report ZIP without game data.
+            </p>
+          </div>
+          <div class="aside-actions">
+            <button class="btn-sm solid" onclick="say('Created support report ZIP')">Create Debug ZIP</button>
+            <button class="btn-sm" onclick="say('Opened D:\\Tourline5Data')">Open Storage Folder</button>
+          </div>
+        </aside>
+      </div>
+    </section>
+
+  </main>
+
+  <!-- Controller-Aware Footer -->
+  <footer class="footer">
+    <div class="prompts" id="glyphPrompts"></div>
+    <div class="status-msg" id="statusMsg">Ready</div>
+  </footer>
+
+  <!-- Crash / Safe Mode Overlay -->
+  <div class="modal-layer" id="m-crash">
+    <div class="modal">
+      <div class="modal-kicker red">Unexpected Exit &middot; 0x50543547</div>
+      <h3>Gran Turismo 5 stopped unexpectedly</h3>
+      <p>
+        Your career save was backed up before launch and is safe. Retry once in <strong>Safe Mode</strong> to temporarily bypass mods, Ray Tracing, and Frame Generation without changing your saved configuration.
+      </p>
+      <div class="modal-foot">
+        <button class="btn-sm" onclick="closeModals()">Back to Launcher</button>
+        <button class="btn-sm" onclick="say('Created crash report bundle'); closeModals();">Crash Report</button>
+        <button class="btn-sm solid" onclick="closeModals(); launchGame(true);">Relaunch in Safe Mode</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- First-Run Wizard Overlay -->
+  <div class="modal-layer" id="m-wizard">
+    <div class="modal">
+      <div class="modal-kicker">First-Run Setup &middot; Step 2 of 3</div>
+      <h3>Storage &amp; Initial Preset</h3>
+      <div class="wiz-bar">
+        <div class="wiz-seg done"></div>
+        <div class="wiz-seg now"></div>
+        <div class="wiz-seg"></div>
+      </div>
+      <p>
+        Verified retail <strong>BCUS98114</strong> dump and detected <strong>NVIDIA RTX 4060 (8 GB)</strong>. Storage set to <code>D:\Tourline5Data</code> (42.8 GB free) with the <strong>1440p &middot; DLSS Quality</strong> preset.
+      </p>
+      <div class="modal-foot">
+        <button class="btn-sm" onclick="closeModals()">Cancel</button>
+        <button class="btn-sm solid" onclick="say('First-run setup complete'); closeModals();">Prepare &amp; Continue</button>
+      </div>
+    </div>
+  </div>
+
+</div>
+
+<!-- Quiet Reference Inspector Controls (not part of the native app UI) -->
+<div class="ref-strip">
+  <div class="ref-group">
+    <span>Mockup controls &mdash; Glyphs:</span>
+    <button class="ref-btn active" data-g="ps" onclick="setGlyphs('ps')">PlayStation</button>
+    <button class="ref-btn" data-g="xbox" onclick="setGlyphs('xbox')">Xbox</button>
+    <button class="ref-btn" data-g="kb" onclick="setGlyphs('kb')">Keyboard</button>
+  </div>
+  <div class="ref-group">
+    <span>States:</span>
+    <button class="ref-btn" onclick="openModal('wizard')">First-Run Wizard</button>
+    <button class="ref-btn" onclick="openModal('crash')">Crash / Safe Mode</button>
+  </div>
+</div>
+
+<script>
+  const tabOrder = ['play', 'settings', 'mods', 'saves', 'system'];
+  let activeTab = 'play';
+  let activeVer = '211';
+  let skipNext = false;
+
+  const modsData = {
+    '104': [],
+    '211': [
+      { name: 'GT5 Master Mod 2.0.0', meta: 'Base PDIPFS overlay · Verified against 02.11', on: true },
+      { name: 'Debug Cam Add-on', meta: 'Master Mod add-on layer', on: true },
+      { name: 'Custom Tire Audio Pack', meta: 'Optional sound overlay', on: false }
+    ]
+  };
+
+  const settingsSchema = [
+    { key: 'resolution', label: 'Resolution', toml: '[video] resolution', opts: ['720p', '1080p', '1440p', '2160p'], idx: 2,
+      desc: 'Output resolution for the 3D scene and HUD. Above 1080p, menus remain crisp native while 3D rendering scales cleanly.' },
+    { key: 'upscaler', label: 'Upscaler', toml: '[video] upscaler', opts: ['Auto (DLSS)', 'NVIDIA DLSS', 'AMD FSR 3.1', 'Intel XeSS'], idx: 0,
+      desc: 'Auto selects DLSS on NVIDIA RTX, XeSS on Intel Arc, and FSR 3.1 on all other DX12 GPUs.' },
+    { key: 'mode', label: 'Anti-Aliasing / Mode', toml: '[video] dlss_mode', opts: ['Off (MSAA)', 'Native AA', 'Quality', 'Balanced', 'Performance', 'SMAA'], idx: 2,
+      desc: 'Balances internal render scale and temporal sharpness. Quality is recommended for 1440p.' },
+    { key: 'rt', label: 'Ray Tracing', toml: '[video] ray_tracing', opts: ['Off', 'RT Shadows', 'RT Standard', 'RT Full'], idx: 0,
+      desc: 'Hardware DXR reflections and shadows. Recommended on 8 GB+ RTX/RDNA GPUs with an upscaler enabled.' },
+    { key: 'autodetail', label: 'Auto Detail', toml: '[detail] auto_detail', opts: ['Off', 'On'], idx: 0,
+      desc: 'Automatically steps down crowd and LOD distance when a race misses your target frame rate.' },
+    { key: 'ds', label: 'DualSense Features', toml: '[input] adaptive_triggers', opts: ['Off', 'Responsive', 'Fixed'], idx: 1,
+      desc: 'Braking resistance, throttle weight, and road-surface haptics via SDL2 on DualSense controllers.' }
+  ];
+  let focusedSetting = 0;
+
+  const presetMap = {
+    auto:     { name: 'Recommended (Auto)', vals: [2, 0, 2, 0, 0, 1], pill: '1440p · DLSS Quality · 60 FPS' },
+    handheld: { name: 'Handheld 60',        vals: [0, 2, 2, 0, 1, 0], pill: '720p · FSR Quality · Auto Detail' },
+    '1440p':  { name: '1440p Sharp',        vals: [2, 0, 1, 0, 0, 1], pill: '1440p · Native AA · 2× Shadows' },
+    '4k':     { name: '4K Upscaled',        vals: [3, 0, 3, 0, 0, 1], pill: '2160p · DLSS Balanced · 60 FPS' },
+    rt:       { name: 'Ray Tracing',        vals: [2, 0, 2, 2, 0, 1], pill: '1440p · DLSS Quality · RT Standard' }
+  };
+
+  function say(text) {
+    document.getElementById('statusMsg').textContent = text;
+  }
+
+  function goTab(id) {
+    activeTab = id;
+    document.querySelectorAll('.tab').forEach(t => t.classList.toggle('active', t.dataset.tab === id));
+    document.querySelectorAll('.panel').forEach(p => p.classList.toggle('active', p.id === 'p-' + id));
+  }
+
+  function setVersion(v) {
+    activeVer = v;
+    document.getElementById('ver104').classList.toggle('active', v === '104');
+    document.getElementById('ver211').classList.toggle('active', v === '211');
+    document.getElementById('watermarkVer').textContent = v === '211' ? '02.11' : '01.04';
+    renderMods();
+    syncHome();
+    say('Selected GT5 ' + (v === '211' ? '02.11 (gt5_211.exe)' : '01.04 (gt5.exe)'));
+  }
+
+  function syncHome() {
+    const active = modsData[activeVer].filter(m => m.on);
+    const eng = activeVer === '211' ? 'gt5_211.exe' : 'gt5.exe';
+    const modStr = active.length ? active.map(m => m.name.replace('GT5 ', '')).join(' + ') : 'Vanilla (unmodded)';
+    document.getElementById('playSubtitle').innerHTML =
+      `<strong>${eng}</strong> &middot; ${modStr} &middot; Save backed up 14m ago`;
+    document.getElementById('modBadge').textContent = active.length;
+    document.getElementById('ver211Sub').textContent = modsData['211'].filter(m => m.on).length + ' mods';
+  }
+
+  function toggleSkip() {
+    skipNext = !skipNext;
+    document.getElementById('skipToggle').classList.toggle('on', skipNext);
+    document.getElementById('skipBtn').setAttribute('aria-pressed', String(skipNext));
+    say(skipNext ? 'Saved [launcher] skip = true' : 'Saved [launcher] skip = false');
+  }
+
+  function renderSettings() {
+    const box = document.getElementById('settingsRows');
+    box.innerHTML = settingsSchema.map((s, i) => `
+      <div class="row ${i === focusedSetting ? 'focused' : ''}" onclick="focusSetting(${i})">
+        <div><div class="row-label">${s.label}</div></div>
+        <div class="stepper">
+          <button class="step-arrow" onclick="event.stopPropagation(); stepSetting(${i}, -1)">&#8249;</button>
+          <span class="step-val">${s.opts[s.idx]}</span>
+          <button class="step-arrow" onclick="event.stopPropagation(); stepSetting(${i}, 1)">&#8250;</button>
+        </div>
+      </div>
+    `).join('');
+    const cur = settingsSchema[focusedSetting];
+    document.getElementById('asideTitle').textContent = cur.label;
+    document.getElementById('asideBody').textContent = cur.desc;
+    document.getElementById('asideKey').textContent = `${cur.toml} = "${cur.opts[cur.idx]}"`;
+  }
+
+  function focusSetting(i) {
+    focusedSetting = i;
+    renderSettings();
+  }
+
+  function stepSetting(i, dir) {
+    const s = settingsSchema[i];
+    s.idx = (s.idx + dir + s.opts.length) % s.opts.length;
+    focusedSetting = i;
+    document.querySelectorAll('.preset-btn').forEach(b => b.classList.remove('active'));
+    document.getElementById('presetStatus').textContent = 'Custom';
+    const res = settingsSchema[0].opts[settingsSchema[0].idx];
+    const mode = settingsSchema[2].opts[settingsSchema[2].idx];
+    const rt = settingsSchema[3].opts[settingsSchema[3].idx];
+    document.getElementById('homePresetPill').textContent = `${res} · ${mode}${rt !== 'Off' ? ' · ' + rt : ''}`;
+    renderSettings();
+    say('Saved to gt5p_settings.toml');
+  }
+
+  function applyPreset(key) {
+    const p = presetMap[key];
+    p.vals.forEach((v, i) => settingsSchema[i].idx = v);
+    document.querySelectorAll('.preset-btn').forEach(b => b.classList.toggle('active', b.dataset.p === key));
+    document.getElementById('presetStatus').textContent = p.name;
+    document.getElementById('homePresetPill').textContent = p.pill;
+    renderSettings();
+    say(`Applied ${p.name} preset`);
+  }
+
+  function renderMods() {
+    const items = modsData[activeVer];
+    const count = items.filter(m => m.on).length;
+    document.getElementById('modsTitle').textContent = `Data Mods · ${activeVer === '211' ? '02.11' : '01.04'}`;
+    document.getElementById('modsLayers').textContent = `${count} / 8 overlay layers`;
+    const box = document.getElementById('modsRows');
+    if (!items.length) {
+      box.innerHTML = `<div class="row"><div class="row-meta">No mods installed for 01.04. Drop a mod ZIP anywhere here to add one.</div></div>`;
+      return;
+    }
+    box.innerHTML = items.map((m, i) => `
+      <div class="row ${i === 0 ? 'focused' : ''}" onclick="toggleMod(${i})">
+        <div>
+          <div class="row-label">${m.name}</div>
+          <div class="row-meta">${m.meta}</div>
+        </div>
+        <div style="display:flex; align-items:center; gap:8px;">
+          <button class="btn-sm" onclick="event.stopPropagation(); moveMod(${i}, -1)" ${i === 0 ? 'style="opacity:0.35"' : ''}>&uarr;</button>
+          <button class="btn-sm" onclick="event.stopPropagation(); moveMod(${i}, 1)" ${i === items.length - 1 ? 'style="opacity:0.35"' : ''}>&darr;</button>
+          <span class="toggle ${m.on ? 'on' : ''}"></span>
+        </div>
+      </div>
+    `).join('');
+  }
+
+  function toggleMod(i) {
+    modsData[activeVer][i].on = !modsData[activeVer][i].on;
+    renderMods();
+    syncHome();
+    say('Updated mods.ini');
+  }
+
+  function moveMod(i, d) {
+    const arr = modsData[activeVer];
+    const j = i + d;
+    if (j < 0 || j >= arr.length) return;
+    [arr[i], arr[j]] = [arr[j], arr[i]];
+    renderMods();
+    syncHome();
+    say('Updated overlay priority');
+  }
+
+  function setGlyphs(mode) {
+    document.querySelectorAll('[data-g]').forEach(b => b.classList.toggle('active', b.dataset.g === mode));
+    const bl = document.getElementById('bLeft');
+    const br = document.getElementById('bRight');
+    const p = document.getElementById('glyphPrompts');
+
+    if (mode === 'ps') {
+      bl.textContent = 'L1'; br.textContent = 'R1';
+      p.innerHTML = `
+        <span class="prompt"><svg width="16" height="16" viewBox="0 0 18 18"><circle cx="9" cy="9" r="7.5" stroke="#d4d4dc" stroke-width="1.2" fill="none"/><path d="M6.2 6.2L11.8 11.8M11.8 6.2L6.2 11.8" stroke="#f4f4f6" stroke-width="1.4" stroke-linecap="round"/></svg> Select</span>
+        <span class="prompt"><svg width="16" height="16" viewBox="0 0 18 18"><circle cx="9" cy="9" r="7.5" stroke="#d4d4dc" stroke-width="1.2" fill="none"/><circle cx="9" cy="9" r="3.4" stroke="#f4f4f6" stroke-width="1.4" fill="none"/></svg> Back</span>
+        <span class="prompt"><svg width="16" height="16" viewBox="0 0 18 18"><circle cx="9" cy="9" r="7.5" stroke="#d4d4dc" stroke-width="1.2" fill="none"/><path d="M9 5.3L12.5 11.4H5.5L9 5.3Z" stroke="#f4f4f6" stroke-width="1.3" fill="none" stroke-linejoin="round"/></svg> Version</span>
+        <span class="prompt"><span class="keycap">L1</span><span class="keycap">R1</span> Tabs</span>
+      `;
+    } else if (mode === 'xbox') {
+      bl.textContent = 'LB'; br.textContent = 'RB';
+      p.innerHTML = `
+        <span class="prompt"><svg width="16" height="16" viewBox="0 0 18 18"><circle cx="9" cy="9" r="7.5" stroke="#d4d4dc" stroke-width="1.2" fill="none"/><text x="9" y="12.5" text-anchor="middle" fill="#f4f4f6" font-size="9.5" font-weight="700">A</text></svg> Select</span>
+        <span class="prompt"><svg width="16" height="16" viewBox="0 0 18 18"><circle cx="9" cy="9" r="7.5" stroke="#d4d4dc" stroke-width="1.2" fill="none"/><text x="9" y="12.5" text-anchor="middle" fill="#f4f4f6" font-size="9.5" font-weight="700">B</text></svg> Back</span>
+        <span class="prompt"><svg width="16" height="16" viewBox="0 0 18 18"><circle cx="9" cy="9" r="7.5" stroke="#d4d4dc" stroke-width="1.2" fill="none"/><text x="9" y="12.5" text-anchor="middle" fill="#f4f4f6" font-size="9.5" font-weight="700">Y</text></svg> Version</span>
+        <span class="prompt"><span class="keycap">LB</span><span class="keycap">RB</span> Tabs</span>
+      `;
+    } else {
+      bl.textContent = 'Q'; br.textContent = 'E';
+      p.innerHTML = `
+        <span class="prompt"><span class="keycap">Enter</span> Select</span>
+        <span class="prompt"><span class="keycap">Esc</span> Back</span>
+        <span class="prompt"><span class="keycap">Tab</span> Version</span>
+        <span class="prompt"><span class="keycap">Q</span><span class="keycap">E</span> Tabs</span>
+      `;
+    }
+  }
+
+  function openModal(id) {
+    closeModals();
+    document.getElementById('m-' + id).classList.add('open');
+  }
+  function closeModals() {
+    document.querySelectorAll('.modal-layer').forEach(m => m.classList.remove('open'));
+  }
+
+  let tmr = null;
+  function launchGame(safe) {
+    goTab('play');
+    const bar = document.getElementById('launchBar');
+    const st = document.getElementById('launchStep');
+    const pc = document.getElementById('launchPct');
+    const fl = document.getElementById('launchFill');
+    bar.classList.add('show');
+    const eng = activeVer === '211' ? 'gt5_211.exe' : 'gt5.exe';
+    const seq = safe
+      ? [[30, 'Safe Mode: bypassing mods, Ray Tracing & Frame Gen'], [70, 'Backing up career save'], [100, `Starting ${eng} (Safe Mode)`]]
+      : [[25, 'Verifying setup & disc'], [60, 'Backing up career save'], [100, `Starting ${eng}`]];
+    let k = 0;
+    clearInterval(tmr);
+    const tick = () => {
+      st.textContent = seq[k][1];
+      pc.textContent = seq[k][0] + '%';
+      fl.style.width = seq[k][0] + '%';
+      say(seq[k][1]);
+      if (++k >= seq.length) clearInterval(tmr);
+    };
+    tick();
+    tmr = setInterval(tick, 600);
+  }
+
+  document.addEventListener('keydown', e => {
+    if (e.key === 'Escape') { closeModals(); return; }
+    if (e.key === 'q' || e.key === 'Q') goTab(tabOrder[(tabOrder.indexOf(activeTab) + tabOrder.length - 1) % tabOrder.length]);
+    if (e.key === 'e' || e.key === 'E') goTab(tabOrder[(tabOrder.indexOf(activeTab) + 1) % tabOrder.length]);
+    if (e.key === 'Tab') { e.preventDefault(); setVersion(activeVer === '211' ? '104' : '211'); }
+  });
+
+  setGlyphs('ps');
+  renderSettings();
+  renderMods();
+  syncHome();
+</script>
+</body>
+</html>
