@@ -9,19 +9,21 @@ verifies the required files. No separate update download, firmware or game
 boot in RPCS3 is needed. Extract ISO files first, including PS3_GAME\INSDIR
 (not just USRDIR).
 
-Without RecompLauncher, use the built-in setup:
+Without RecompLauncher:
 
-1. Run tourline5.exe. Keep the default storage folder, or choose an empty
-   folder on another drive (including an external SSD).
-2. Select your extracted Gran Turismo 5 US disc dump (BCUS98114, version 02.00),
-   or its PS3_GAME folder. ISO files must be extracted first.
-3. Choose Prepare from my disc. Setup downloads RPCS3 as described above,
-   installs the update from your disc, decrypts a temporary copy of its
-   executable and removes RPCS3 again. Nothing else to select or click.
-4. Alternatively prepare with your own installed rpcs3.exe (setup presses
-   its Install button and closes it), or import an existing 01.04
-   installation and decrypted ELF.
-5. Setup is remembered. Use tourline5.exe for every launch. F1 opens settings.
+1. Run tourline5.exe. Its window works with a controller, a keyboard or a
+   mouse and shows what is still needed.
+2. Your disc: choose your extracted Gran Turismo 5 US disc dump (BCUS98114,
+   version 02.00), or its PS3_GAME folder. ISO files must be extracted first.
+3. Storage: keep the default folder, or choose an empty folder on another
+   drive (including an external SSD).
+4. Set up. The launcher downloads RPCS3 as described above, installs the
+   update from your disc, decrypts a temporary copy of its executable and
+   removes RPCS3 again. Under Game data you can also choose your own installed
+   rpcs3.exe, or a finished 01.04 installation.
+5. Play. Setup is remembered, and Play is chosen already the next time. The
+   launcher closes when the game opens, and only comes back if the game crashed.
+   F1 opens settings in the game.
    F2 cycles game speed 1x/2x/3x (for long B-Spec races; how much faster it
    really runs depends on your PC's frame rate).
 
@@ -34,6 +36,12 @@ No game data, decryption keys, firmware or RPCS3 are included; setup's
 temporary RPCS3 is the unmodified official build, checked against a pinned
 SHA-256, and is deleted after a successful setup.
 
+The launcher's window: settings, mods, your saves, the game files, storage,
+updates and problem reports are pages of it. L1/R1 (Q/E) turn the pages. To
+start the game without it, turn on "Skip this window next time"; hold Shift, or
+Start on a controller, while starting to get it back. The .cmd files beside
+tourline5.exe do the same jobs as before and will be removed in a later version.
+
 Saves, settings, shaders, installed data and logs use the selected storage.
 Default: %LOCALAPPDATA%\ProjectTourline5
 Use Open storage.cmd to find them. Initial video settings are 720p/2x MSAA;
@@ -44,8 +52,8 @@ by the game itself on first boot and may take several minutes.
 
 Save backups: when you start the game, tourline5.exe first copies your career
 save to backups\saves in your storage if it has changed. It keeps the newest
-10, plus one a day for up to 7 days. To go back to one, close the game and run
-"Restore a save.cmd". The save you have then is backed up first.
+10, plus one a day for up to 7 days. To go back to one, close the game and open
+Saves in the launcher (or run "Restore a save.cmd"). The save you have then is backed up first.
 
 Updates: once a day tourline5.exe asks GitHub for the newest version number and
 tells you if there is a newer one. Nothing is downloaded or installed by
@@ -53,13 +61,13 @@ itself. To update, extract the new version to a folder of your choice and run
 its tourline5.exe; your storage is found again. "Check for updates.cmd" checks
 at once, and turns the check back on if you turned it off.
 
-To change drives, close the game and run Change storage.cmd. Choose an empty
+To change drives, use System > Storage in the launcher. Choose an empty
 folder. Existing storage is copied and verified; the previous folder remains
 as a backup. Reconnect an external drive before launching.
-Change game files.cmd selects the source files again. Previous imported game
+System > Game files > Set up again selects the source files again. Previous imported game
 data is kept under backups/ when replaced; saves are kept separately.
 Setup checks that your disc files match the retail disc; a damaged or
-incomplete copy causes freezes and crashes. Verify game files.cmd checks them
+incomplete copy causes freezes and crashes. System > Game files checks them
 again (it reads about 20 GB).
 
 Keep the entire player folder together, including assets/, pt5-release.ini,
@@ -67,8 +75,9 @@ the engine and its DLLs. The player folder itself can also live on your SSD.
 The internal gt5.exe is the engine; tourline5.exe is the normal entry point.
 Logs: selected-storage\logs\play.out and play.err. Setup failures: setup.err.
 
-If the game crashes, freezes or stops with an error, tourline5.exe offers a
-problem report: a ZIP of the logs, settings and basic PC details, saved under
+If the game crashes, freezes or stops with an error, the launcher comes back
+and offers a start in safe mode (without mods, ray tracing, upscaling and Frame
+Generation) and a problem report: a ZIP of the logs, settings and basic PC details, saved under
 selected-storage\logs\reports. Your Windows user name, profile folder and PC
 name are removed; no game files, saves or screenshots are included. "Report
 this on GitHub" opens a new issue with a summary filled in; attach the ZIP and
@@ -76,7 +85,8 @@ submit it yourself. Nothing is sent automatically.
 
 tourline5.exe --check validates the saved setup and engine without launching
 the game or opening dialogs. --setup, --choose-storage and --open-data are
-the command-line equivalents of the shortcuts above.
+the command-line equivalents of the shortcuts above. --play starts the game
+without the launcher's window, --launcher always opens it.
 
 Optional GT5 2.11
 -----------------
@@ -99,7 +109,8 @@ the backups folder first). Do not copy a 2.11 save back to 01.04.
 prompts, Skip opening movie, the Options "PC settings" tag and 21:9 work on
 it as on 01.04. Mods such as GT5 Master Mod need 2.11.
 
-Mods (GT5 Master Mod and similar): start the game with tourline5.exe, open
+Mods (GT5 Master Mod and similar): open Mods in the launcher and choose "Add
+a mod", or drop the ZIP on its window. In the game: open
 F1 > Game > Mods and choose "Install a mod from a ZIP file" (Master Mod
 needs GT5 2.11 and the matching region's ZIP; a mod for another version or
 region is refused). F1 > Game > Mod picks Off, the mod, or the mod with an

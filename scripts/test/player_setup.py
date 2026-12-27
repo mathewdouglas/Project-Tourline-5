@@ -13,6 +13,7 @@ import sys
 import subprocess
 import tempfile
 import time
+import launcher_build
 
 ROOT = Path(__file__).resolve().parents[2]
 WORK = Path(tempfile.mkdtemp(prefix='player-setup-', dir=ROOT / 'scratch'))
@@ -170,11 +171,11 @@ call "C:\\Program Files\\Microsoft Visual Studio\\2022\\Community\\VC\\Auxiliary
 if errorlevel 1 exit /b 1
 rc /nologo /fo "{WORK}/launcher.res" "{WORK}/launcher.rc"
 if errorlevel 1 exit /b 1
-"C:\\Program Files\\LLVM\\bin\\clang-cl.exe" /nologo /std:c++20 /EHsc /O2 /MD /utf-8 /D_CRT_SECURE_NO_WARNINGS /DUNICODE /D_UNICODE /D_WIN32_WINNT=0x0601 /I"{WORK}" /Fo"{WORK}/launcher.obj" /Fe"{WORK}/tourline5.exe" "{ROOT}/launcher/launcher.cpp" /link "{WORK}/launcher.res" /SUBSYSTEM:WINDOWS /MANIFEST:NO shell32.lib ole32.lib oleaut32.lib comctl32.lib bcrypt.lib uuid.lib user32.lib winhttp.lib
+"C:\\Program Files\\LLVM\\bin\\clang-cl.exe" /nologo /std:c++20 /EHsc /O2 /MD /utf-8 /D_CRT_SECURE_NO_WARNINGS /DUNICODE /D_UNICODE /D_WIN32_WINNT=0x0601 /I"{WORK}" /Fo"{WORK}/" /Fe"{WORK}/tourline5.exe" "{ROOT}/launcher/launcher.cpp" {launcher_build.SOURCES} /link "{WORK}/launcher.res" /SUBSYSTEM:WINDOWS /MANIFEST:NO shell32.lib ole32.lib oleaut32.lib comctl32.lib bcrypt.lib uuid.lib user32.lib winhttp.lib
 if errorlevel 1 exit /b 1
 "C:\\Program Files\\LLVM\\bin\\clang-cl.exe" /nologo /std:c++20 /EHsc /O2 /MD /D_CRT_SECURE_NO_WARNINGS /I"{ROOT}/src" /Fo"{WORK}/engine.obj" /Fe"{WORK}/gt5.exe" "{WORK}/engine.cpp"
 if errorlevel 1 exit /b 1
-"C:\\Program Files\\LLVM\\bin\\clang-cl.exe" /nologo /std:c++20 /EHsc /O2 /MD /D_CRT_SECURE_NO_WARNINGS /DUNICODE /D_UNICODE /D_WIN32_WINNT=0x0601 /I"{WORK}" /Fo"{WORK}/decryption.obj" /Fe"{WORK}/decryption.exe" "{WORK}/decryption.cpp" /link "{WORK}/launcher.res" /MANIFEST:NO shell32.lib ole32.lib oleaut32.lib comctl32.lib bcrypt.lib uuid.lib user32.lib winhttp.lib
+"C:\\Program Files\\LLVM\\bin\\clang-cl.exe" /nologo /std:c++20 /EHsc /O2 /MD /D_CRT_SECURE_NO_WARNINGS /DUNICODE /D_UNICODE /D_WIN32_WINNT=0x0601 /I"{WORK}" /Fo"{WORK}/" /Fe"{WORK}/decryption.exe" "{WORK}/decryption.cpp" {launcher_build.SOURCES} /link "{WORK}/launcher.res" /MANIFEST:NO shell32.lib ole32.lib oleaut32.lib comctl32.lib bcrypt.lib uuid.lib user32.lib winhttp.lib
 ''')
 subprocess.run(['cmd', '/c', str(WORK / 'build.cmd')], check=True)
 # Setup-owned RPCS3 fixture: an archive holding the fixture engine as rpcs3.exe.
@@ -232,7 +233,7 @@ sfo(installed / 'PARAM.SFO', TITLE_ID='BCUS98114', APP_VER='01.04')
 executable = WORK / 'my executable.elf'; executable.write_bytes(ELF)
 home = WORK / 'launcher home'; home.mkdir()
 # PT5_RPCS3_DOWNLOAD=0 keeps the explicit-input checks below; the setup-owned route is tested separately.
-base_env = {**os.environ, 'PT5_LAUNCHER_HOME': str(home), 'PT5_SETUP_UI': '0', 'PT5_RPCS3_DOWNLOAD': '0',
+base_env = {**os.environ, 'PT5_LAUNCHER_HOME': str(home), 'PT5_SETUP_UI': '0', 'PT5_LAUNCHER_UI': '0', 'PT5_RPCS3_DOWNLOAD': '0',
             'PT5_DISC_MANIFEST': str(disc_manifest)}
 for key in ('PT5_USER_DIR', 'PT5_STORAGE_LINK', 'GT5P_ROOT', 'GT5P_GAME_DIR', 'GT5P_SETTINGS', 'RSX_SHADER_CACHE', 'GT5P_NO_SETTINGS',
             'PT5_DISC_CHECK', 'GT5P_DISC_CHECK', 'GT5P_GAME_VERSION', 'PS3_FS_OVERLAY'):

@@ -27,6 +27,8 @@
 #include "storage_link.h"
 #include "../src/pt5_restart.h"
 #include "crash_report.h"
+#include "ui/settings_list.h"
+#include "ui/ui.h"
 #ifndef PT5_UPDATE_PACKAGES_HEADER
 #define PT5_UPDATE_PACKAGES_HEADER "update_packages.h"
 #endif
@@ -67,7 +69,9 @@ static const Target* find_target(const std::wstring& id) {
 }
 
 // RecompLauncher consumes these lines from its redirected preparation stdout.
+static void show_step(const char* message);
 static void setup_progress(double fraction, const char* message) {
+    show_step(message);
     if (!easy_setup) return;
     static double previous = 0; fraction = std::max(previous, fraction); previous = fraction;
     printf("progress %.3f %s\n", fraction, message);
@@ -122,6 +126,8 @@ static void brand(TASKDIALOGCONFIG& td) {
     td.dwFlags |= TDF_USE_HICON_MAIN;
     td.hMainIcon = icon;
 }
+#include "dialogs.h"
+#include "file_browser.h"
 // The current runtime's VFS uses ANSI CRT file paths. Reject lossy conversion
 // instead of accepting a path which will silently refer to a different file.
 static void runtime_path(const fs::path& p) {
@@ -320,6 +326,8 @@ static fs::path installation_in(const fs::path& chosen) {
 }
 static fs::path pick(bool folder, const wchar_t* title, const wchar_t* label = L"Decrypted executable",
                      const wchar_t* pattern = L"*.elf", const fs::path& initial_folder = {}) {
+    if (ui::is_open() && ui::controller_in_use())
+        if (const auto r = file_browser::choose(folder, title, pattern, initial_folder); !r.windows) return r.path;
     IFileOpenDialog* dialog = nullptr;
     if (FAILED(CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&dialog))))
         fail(L"Windows file picker could not be opened.");
@@ -335,7 +343,7 @@ static fs::path pick(bool folder, const wchar_t* title, const wchar_t* label = L
         }
     }
     dialog->SetTitle(title);
-    HRESULT hr = dialog->Show(nullptr);
+    HRESULT hr = dialog->Show(static_cast<HWND>(ui::window()));
     fs::path result;
     if (SUCCEEDED(hr)) {
         IShellItem* item = nullptr;
@@ -371,6 +379,13 @@ static std::wstring quote(const fs::path& p) {
 #include "disc_0400.h"
 #include "start_status.h"
 
+// A setup running in the launcher's window names its step there (storage.h, with_progress).
+static void show_step(const char* message) {
+    static const DWORD main = GetCurrentThreadId();          // the first step is always the launcher's own thread
+    if (working.empty() || GetCurrentThreadId() != main) return;   // a worker's progress is shown already
+    working_step = crash_report::widen(message);
+    ui::progress(working, working_step, -1, false);
+}
 // Starts a child in a kill-on-close job with its output in logs/<tag>.*.
 static void start_child(const fs::path& exe, const std::wstring& args, const fs::path& cwd, const wchar_t* tag,
                         Handle& job_out, Handle& process_out, DWORD* pid = nullptr) {
@@ -424,32 +439,73 @@ static DWORD run(const fs::path& exe, const std::wstring& args, const fs::path& 
         const bool watching = play && start_status::active();
         const DWORD waited = MsgWaitForMultipleObjects(1, &process.h, FALSE, watching ? 100 : INFINITE, QS_ALLINPUT);
         if (waited == WAIT_OBJECT_0) { if (watching) start_status::end(L"game exited before showing a window"); break; }
-        if (waited == WAIT_TIMEOUT) { if (start_status::has_window(pid)) start_status::end(L"game window shown"); continue; }
+        if (waited == WAIT_TIMEOUT) {
+            if (const HWND game = start_status::game_window(pid)) {
+                start_status::end(L"game window shown");
+                if (ui::is_open()) { ui::give_foreground(game); ui::close(); }   // back only after a crash
+            } else if (play && ui::close_wanted()) { TerminateJobObject(job.h, 1); throw Cancelled{}; }
+            continue;
+        }
         if (waited == WAIT_FAILED) fail(L"Could not wait for the launched application.");
         MSG msg;
         while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) { TranslateMessage(&msg); DispatchMessageW(&msg); }
     }
     DWORD code = 1; GetExitCodeProcess(process.h, &code); return code;
 }
+// Opens a folder, a file in Explorer (args "/select,...") or a web page. PT5_OPEN_LOG=<file>: tests write it down instead.
+static bool open_outside(const std::wstring& what, const std::wstring& args = {}) {
+    if (const auto log = env(L"PT5_OPEN_LOG"); !log.empty()) {
+        std::ofstream(fs::path(log), std::ios::app | std::ios::binary) << crash_report::narrow(what + L" " + args, CP_UTF8) << "\n"; return true;
+    }
+    return reinterpret_cast<INT_PTR>(ShellExecuteW(nullptr, L"open", what.c_str(), args.empty() ? nullptr : args.c_str(), nullptr, SW_SHOWNORMAL)) > 32;
+}
+// How the last game run ended, for the report and the crash page (hub.h).
+struct Stop { crash_report::Analysis a; bool reports = false, graphics = false; std::wstring heading, body; };
+static const wchar_t* const report_privacy =
+    L"A report helps get this fixed. It holds the game's logs from this run, your settings and basic PC "
+    L"details (Windows version, processor, graphics card, memory). Your Windows user name, profile folder "
+    L"and PC name are removed, and no game files, saves or screenshots are included.\n\n"
+    L"Nothing is sent automatically: GitHub opens in your browser with a summary filled in, and you "
+    L"attach the report file and submit it yourself.";
+// False when there is nothing to report or reporting is off.
+static bool read_stop(DWORD code, Stop& s) {
+    s.reports = crash_report::enabled();
+    if (!s.reports && code != pt5_restart::renderer_error) return false;
+    s.a = crash_report::analyze(code, crash_report::read_tail(data/L"logs/play.err", 32ull << 20));
+    if (s.a.kind == crash_report::Kind::none) return false;
+    if (s.reports)
+        crash_report::attach_windows_events(s.a, GetTickCount64() - last_play_start + 60000, last_play_pid, data,
+                                            (code & 0xF0000000u) == 0xC0000000u ? 3000 : 0);
+    s.graphics = s.a.kind == crash_report::Kind::renderer;
+    s.heading = s.graphics ? L"Graphics rendering stopped"
+              : s.a.kind == crash_report::Kind::crash ? L"Gran Turismo 5 crashed"
+              : s.a.kind == crash_report::Kind::freeze ? L"Gran Turismo 5 froze"
+              : L"Gran Turismo 5 stopped with an error";
+    s.body = L"The game " + crash_report::widen(s.a.what) + L".";
+    return true;
+}
+static crash_report::Report save_report(const crash_report::Analysis& a) {
+    try { return crash_report::write(data, a, target_data()); }
+    catch (const std::exception&) { fail(L"The report could not be saved. The game's logs are in:\n\n" + (data/L"logs").wstring()); }
+}
+static void show_report(const crash_report::Report& r, bool github) {
+    open_outside(L"explorer.exe", L"/select," + quote(r.zip));
+    if (github) open_outside(crash_report::widen(r.url));
+}
 // After a crash, freeze or error exit: offer a report (crash_report.h). False
 // when there is nothing to report or reporting is off, so the caller keeps
 // its old message. Silent setups (PT5_SETUP_UI=0) save the ZIP without asking.
 static bool offer_report(DWORD code, bool* restart = nullptr) {
     if (restart) *restart = false;
-    const bool reports = crash_report::enabled();
-    if (!reports && code != pt5_restart::renderer_error) return false;
-    auto a = crash_report::analyze(code, crash_report::read_tail(data/L"logs/play.err", 32ull << 20));
-    if (a.kind == crash_report::Kind::none) return false;
-    if (reports)
-        crash_report::attach_windows_events(a, GetTickCount64() - last_play_start + 60000, last_play_pid, data,
-                                            (code & 0xF0000000u) == 0xC0000000u ? 3000 : 0);
-    const bool graphics = a.kind == crash_report::Kind::renderer;
-    if (!reports) {
+    Stop stop;
+    if (!read_stop(code, stop)) return false;
+    const auto& a = stop.a; const bool graphics = stop.graphics; const auto& heading = stop.heading;
+    if (!stop.reports) {
         if (silent_errors) fwprintf(stderr, L"Graphics rendering stopped. See logs\\play.err.\n");
         else {
             const std::wstring message = L"The game " + crash_report::widen(a.what) +
                 L". Details are in logs\\play.err.\n\nRestart the game?";
-            if (MessageBoxW(nullptr, message.c_str(), L"Project Tourline 5 - graphics error",
+            if (message_box(message.c_str(), L"Project Tourline 5 - graphics error",
                             MB_YESNO | MB_ICONERROR) == IDYES && restart) *restart = true;
         }
         return true;
@@ -463,16 +519,7 @@ static bool offer_report(DWORD code, bool* restart = nullptr) {
         } catch (const std::exception&) { fwprintf(stderr, L"The game stopped; the report could not be saved.\n"); }
         return true;
     }
-    const std::wstring heading = graphics ? L"Graphics rendering stopped"
-                               : a.kind == crash_report::Kind::crash ? L"Gran Turismo 5 crashed"
-                               : a.kind == crash_report::Kind::freeze ? L"Gran Turismo 5 froze"
-                               : L"Gran Turismo 5 stopped with an error";
-    const std::wstring body = L"The game " + crash_report::widen(a.what) + L".\n\n"
-        L"A report helps get this fixed. It holds the game's logs from this run, your settings and basic PC "
-        L"details (Windows version, processor, graphics card, memory). Your Windows user name, profile folder "
-        L"and PC name are removed, and no game files, saves or screenshots are included.\n\n"
-        L"Nothing is sent automatically: GitHub opens in your browser with a summary filled in, and you "
-        L"attach the report file and submit it yourself.";
+    const std::wstring body = stop.body + L"\n\n" + report_privacy;
     TASKDIALOG_BUTTON buttons[] = {
         {100, L"Report this on GitHub\nSaves the report, shows it in Explorer and opens a new GitHub issue (needs a GitHub account)."},
         {101, L"Save the report only\nSaves it and shows it in Explorer, to share another way."},
@@ -483,23 +530,18 @@ static bool offer_report(DWORD code, bool* restart = nullptr) {
     td.pszMainInstruction = heading.c_str(); td.pszContent = body.c_str();
     td.cButtons = graphics ? 3 : 2; td.pButtons = buttons; td.dwCommonButtons = TDCBF_CLOSE_BUTTON; brand(td);
     int choice = IDCLOSE;
-    if (FAILED(TaskDialogIndirect(&td, &choice, nullptr, nullptr))) {
+    if (FAILED(task_dialog(&td, &choice, nullptr, nullptr))) {
         if (!graphics) return true;
         const std::wstring fallback = L"The game " + crash_report::widen(a.what) +
             L".\n\nSave a report and restart?\nYes: save and restart. No: save and close. Cancel: close without saving.";
-        const int answer = MessageBoxW(nullptr, fallback.c_str(), L"Project Tourline 5 - graphics error",
+        const int answer = message_box(fallback.c_str(), L"Project Tourline 5 - graphics error",
                                        MB_YESNOCANCEL | MB_ICONERROR);
         choice = answer == IDYES ? 102 : answer == IDNO ? 101 : IDCLOSE;
     }
     if (choice != 100 && choice != 101 && !(graphics && choice == 102)) return true;
-    crash_report::Report r;
-    try { r = crash_report::write(data, a, target_data()); }
-    catch (const std::exception&) { fail(L"The report could not be saved. The game's logs are in:\n\n" + (data/L"logs").wstring()); }
+    const auto r = save_report(a);
     if (choice == 102) { if (restart) *restart = true; return true; }
-    const std::wstring select = L"/select," + quote(r.zip);
-    ShellExecuteW(nullptr, L"open", L"explorer.exe", select.c_str(), nullptr, SW_SHOWNORMAL);
-    if (choice == 100)
-        ShellExecuteW(nullptr, L"open", crash_report::widen(r.url).c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+    show_report(r, choice == 100);
     return true;
 }
 // ---- Setup-owned RPCS3 -----------------------------------------------------
@@ -870,7 +912,7 @@ static fs::path executable_for(const fs::path& installed, const fs::path& tempor
     td.pszContent = content.c_str();
     td.cButtons = own ? 3 : 2; td.pButtons = own ? buttons : buttons + 1; td.dwCommonButtons = TDCBF_CANCEL_BUTTON; brand(td);
     int choice = IDCANCEL;
-    if (FAILED(TaskDialogIndirect(&td, &choice, nullptr, nullptr))) fail(L"Could not open executable setup.");
+    if (FAILED(task_dialog(&td, &choice, nullptr, nullptr))) fail(L"Could not open executable setup.");
     if (choice == IDCANCEL) throw Cancelled{};
     if (choice == 102) { *managed = true; return decrypt_executable(installed, temporary, managed_rpcs3(), true); }
     if (choice == 100) return pick(false, L"Select the matching decrypted GT5 EBOOT.elf");
@@ -912,7 +954,7 @@ static fs::path disc_update(const fs::path& disc, const fs::path& rpcs3, bool ma
         td.pszContent = L"Close any running RPCS3 window first. Setup will open your disc's bundled package in your RPCS3, press Install, and close RPCS3 when the files are in place. Leave its window alone until it closes. You do not need to boot GT5 or download an update.\n\nRPCS3 installs the package into its own game-data folder. Setup then imports a verified copy and decrypts a temporary copy of its executable.";
         td.dwCommonButtons = TDCBF_OK_BUTTON | TDCBF_CANCEL_BUTTON; brand(td);
         int choice = IDCANCEL;
-        if (FAILED(TaskDialogIndirect(&td, &choice, nullptr, nullptr))) fail(L"Could not open disc preparation instructions.");
+        if (FAILED(task_dialog(&td, &choice, nullptr, nullptr))) fail(L"Could not open disc preparation instructions.");
         if (choice != IDOK) throw Cancelled{};
     }
     setup_progress(0.06, package_progress ? "Installing the base files from your disc" : "Installing the update from your disc with RPCS3 (its window opens and closes by itself)");
@@ -1238,7 +1280,7 @@ static std::wstring check_disc(const fs::path& game, DiscCheck mode) {
         if (mode == DiscCheck::verify) {
             disc0400::bundled(game);
             if (!silent_errors)
-                MessageBoxW(nullptr, L"The parts of your Gran Turismo 5 disc (04.00) that can be checked are fine: GT.VOL's start and the update package on the disc.\n\n"
+                message_box(L"The parts of your Gran Turismo 5 disc (04.00) that can be checked are fine: GT.VOL's start and the update package on the disc.\n\n"
                             L"There is no list of this disc's retail files yet, so the rest was not compared.", L"Project Tourline 5", MB_OK | MB_ICONINFORMATION);
         }
         return L"not checked (disc 04.00 has no reference list yet)";
@@ -1273,7 +1315,7 @@ static std::wstring check_disc(const fs::path& game, DiscCheck mode) {
     if (result.problems.empty()) {
         if (result.complete) { std::error_code ec; fs::remove(data/L"logs/disc-check.txt", ec); }
         if (mode == DiscCheck::verify && !silent_errors)
-            MessageBoxW(nullptr, L"Your Gran Turismo 5 disc files match the retail disc.", L"Project Tourline 5", MB_OK | MB_ICONINFORMATION);
+            message_box(L"Your Gran Turismo 5 disc files match the retail disc.", L"Project Tourline 5", MB_OK | MB_ICONINFORMATION);
         return status;
     }
     const std::wstring text = L"Your copy of the Gran Turismo 5 disc does not match the retail disc (BCUS98114, disc version 02.00):\n\n" +
@@ -1307,13 +1349,14 @@ static std::wstring check_disc(const fs::path& game, DiscCheck mode) {
     td.pButtons = mode == DiscCheck::verify ? buttons + 1 : buttons; td.cButtons = mode == DiscCheck::verify ? 0 : 2;
     td.dwCommonButtons = mode == DiscCheck::verify ? TDCBF_OK_BUTTON : 0;
     int choice = 101;
-    if (FAILED(TaskDialogIndirect(&td, &choice, nullptr, nullptr))) choice = 101;
+    if (FAILED(task_dialog(&td, &choice, nullptr, nullptr))) choice = 101;
     if (mode == DiscCheck::verify) throw DiscRefused{};
     if (choice == 100) return status;
     if (mode == DiscCheck::setup) throw Cancelled{};
     throw DiscRefused{};
 }
-static void configure(fs::path disc, fs::path installed, fs::path executable) {
+// from_disc: the launcher's window already asked how (hub.h): everything from the disc and package_folder.
+static void configure(fs::path disc, fs::path installed, fs::path executable, bool from_disc = false) {
     setup_progress(0.02, "Checking GT5 disc and update folders");
     if (disc.empty()) disc = pick(true, L"Select your extracted Gran Turismo 5 disc or PS3_GAME folder");
     if (disc.empty()) throw Cancelled{};
@@ -1327,7 +1370,7 @@ static void configure(fs::path disc, fs::path installed, fs::path executable) {
     bool managed = false;
     // A 04.00 disc without another choice from the player: its own package plus theirs
     // (install_updates names the ones to provide when none were given).
-    const bool own_chain = disc04 && package_folder.empty() && installed.empty() && (easy_setup || silent_errors || !executable.empty());
+    const bool own_chain = disc04 && package_folder.empty() && installed.empty() && (easy_setup || silent_errors || from_disc || !executable.empty());
     if (!package_folder.empty() || own_chain) {
         if (!installed.empty()) fail(L"Choose update packages or an existing installation, not both.");
         // An installed or unpacked 2.11 game folder (RPCS3's dev_hdd0\game\BCUS98114,
@@ -1339,7 +1382,7 @@ static void configure(fs::path disc, fs::path installed, fs::path executable) {
             setup_progress(0.05, "Importing your installed GT5 2.11");
         } else { installed = install_updates(disc, executable); managed = true; }
     }
-    if (target == &targets[1] && installed.empty() && !easy_setup && executable.empty() && !silent_errors) {
+    if (target == &targets[1] && installed.empty() && !easy_setup && executable.empty() && !silent_errors && !from_disc) {
         const disc0400::Bundled own = disc04 ? disc0400::bundled(disc, false) : disc0400::Bundled{};
         const size_t first = disc04 ? disc0400::covered(own) : 0;
         const bool complete = first == std::size(update_packages);   // the disc's own update is 2.11
@@ -1354,7 +1397,7 @@ static void configure(fs::path disc, fs::path installed, fs::path executable) {
             (complete ? std::wstring{} : L" Provide these official BCUS98114 update packages in one folder:\n\n" + disc0400::wanted(first) + L"\n\nNo game files are downloaded.");
         td.pszContent=disc04 ? content04.c_str() : L"2.11 keeps separate game data, saves and shaders. Your 01.04 progression is retained. Supply the full official update chain; no game files are downloaded.";
         td.pButtons=buttons;td.cButtons=2;td.dwCommonButtons=TDCBF_CANCEL_BUTTON;brand(td);
-        int choice=IDCANCEL; if(FAILED(TaskDialogIndirect(&td,&choice,nullptr,nullptr))) fail(L"Could not open 2.11 setup.");
+        int choice=IDCANCEL; if(FAILED(task_dialog(&td,&choice,nullptr,nullptr))) fail(L"Could not open 2.11 setup.");
         if(choice==IDCANCEL) throw Cancelled{};
         if(choice==100) {
             if(!complete) {
@@ -1368,7 +1411,7 @@ static void configure(fs::path disc, fs::path installed, fs::path executable) {
             if(installed.empty()) throw Cancelled{};
         }
     }
-    if (target == &targets[0] && installed.empty() && !easy_setup && executable.empty() && !silent_errors) {
+    if (target == &targets[0] && installed.empty() && !easy_setup && executable.empty() && !silent_errors && !from_disc) {
         const bool automatic = managed_rpcs3_enabled();
         TASKDIALOG_BUTTON buttons[] = {
             {100, L"Prepare from my disc (recommended)\nNothing else to select. Setup downloads the official RPCS3 build (37 MB) only to unpack the update already on your disc, then removes it."},
@@ -1381,7 +1424,7 @@ static void configure(fs::path disc, fs::path installed, fs::path executable) {
         td.cButtons = automatic ? 3 : 2; td.pButtons = automatic ? buttons : buttons + 1;
         td.dwCommonButtons = TDCBF_CANCEL_BUTTON; brand(td);
         int choice = IDCANCEL;
-        if (FAILED(TaskDialogIndirect(&td, &choice, nullptr, nullptr))) fail(L"Could not open game setup.");
+        if (FAILED(task_dialog(&td, &choice, nullptr, nullptr))) fail(L"Could not open game setup.");
         if (choice == IDCANCEL) throw Cancelled{};
         if (choice == 100) managed = true;
         else if (choice == 102) executable = pick(false, L"Select your installed RPCS3", L"RPCS3 executable", L"rpcs3.exe");
@@ -1397,7 +1440,13 @@ static void configure(fs::path disc, fs::path installed, fs::path executable) {
             executable = managed_rpcs3();
         } else if (_wcsicmp(executable.filename().c_str(), L"rpcs3.exe"))
             fail(L"Select rpcs3.exe in the RPCS3 / Executable input to prepare from your disc, leave it empty to let setup fetch RPCS3, or supply an existing 01.04 installation in Installed data. You do not need to find an update download.");
-        installed = disc_update(disc, executable, managed);
+        if (managed && !working.empty()) {   // in the launcher's window: without RPCS3's own window
+            CopyState state;
+            with_progress(L"Installing the update from your disc", L"This takes a few minutes. RPCS3 does not open a window.", state, [&] {
+                struct Scope { explicit Scope(CopyState& p) { package_progress = &p; } ~Scope() { package_progress = nullptr; } } scope(state);
+                installed = disc_update(disc, executable, true);
+            });
+        } else installed = disc_update(disc, executable, managed);
     }
     validate_engine();
     const auto selected_update = installed;
@@ -1476,7 +1525,7 @@ static fs::path storage_picker() {
         L"\n\nYour disc dump stays where it is. The launcher stays where you extracted it. Changing storage copies existing data and keeps the original as a backup.";
     td.pszContent = content.c_str(); td.cButtons = 2; td.pButtons = buttons; td.dwCommonButtons = TDCBF_CANCEL_BUTTON; brand(td);
     int choice = IDCANCEL;
-    if (FAILED(TaskDialogIndirect(&td, &choice, nullptr, nullptr))) fail(L"Could not open storage selection.");
+    if (FAILED(task_dialog(&td, &choice, nullptr, nullptr))) fail(L"Could not open storage selection.");
     if (choice == IDCANCEL) throw Cancelled{};
     return choice == 100 ? data : pick(true, L"Choose a folder for Project Tourline 5 storage");
 }
@@ -1576,7 +1625,7 @@ static void report(const std::wstring& message) {
         if (can_report) if (const auto* r = save()) fwprintf(stderr, L"Problem report saved: %ls\n", r->zip.c_str());
         return;
     }
-    if (!can_report) { MessageBoxW(nullptr, message.c_str(), L"Project Tourline 5", MB_OK|MB_ICONERROR); return; }
+    if (!can_report) { message_box(message.c_str(), L"Project Tourline 5", MB_OK|MB_ICONERROR); return; }
     TASKDIALOG_BUTTON buttons[] = {
         {100, L"Report this on GitHub\nSaves a problem report, shows it in Explorer and opens a new GitHub issue (needs a GitHub account)."},
         {101, L"Save a problem report\nSaves it and shows it in Explorer, to share another way."}};
@@ -1589,16 +1638,14 @@ static void report(const std::wstring& message) {
     td.pszFooter = footer.c_str();
     td.cButtons = 2; td.pButtons = buttons; td.dwCommonButtons = TDCBF_CLOSE_BUTTON; brand(td);
     int choice = IDCLOSE;
-    if (FAILED(TaskDialogIndirect(&td, &choice, nullptr, nullptr))) {
-        MessageBoxW(nullptr, message.c_str(), L"Project Tourline 5", MB_OK|MB_ICONERROR); return;
+    if (FAILED(task_dialog(&td, &choice, nullptr, nullptr))) {
+        message_box(message.c_str(), L"Project Tourline 5", MB_OK|MB_ICONERROR); return;
     }
     if (choice != 100 && choice != 101) return;
     const auto* r = save();
-    if (!r) { MessageBoxW(nullptr, (L"The report could not be saved. The logs are in:\n\n" + (data/L"logs").wstring()).c_str(),
+    if (!r) { message_box((L"The report could not be saved. The logs are in:\n\n" + (data/L"logs").wstring()).c_str(),
                           L"Project Tourline 5", MB_OK|MB_ICONERROR); return; }
-    const std::wstring select = L"/select," + quote(r->zip);
-    ShellExecuteW(nullptr, L"open", L"explorer.exe", select.c_str(), nullptr, SW_SHOWNORMAL);
-    if (choice == 100) ShellExecuteW(nullptr, L"open", crash_report::widen(r->url).c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+    show_report(*r, choice == 100);
 }
 /* Copy 01.04's GT5 save into 2.11's own storage, so a player starting 2.11 can
  * carry their progress over. Each version keeps its own saves; 2.11 reads an
@@ -1665,7 +1712,7 @@ static void offer_104_save() {
                         L"Once 2.11 saves, do not copy that save back to 01.04.";
         td.pButtons = buttons; td.cButtons = 2; td.dwCommonButtons = TDCBF_CANCEL_BUTTON; brand(td);
         int choice = IDCANCEL;
-        if (FAILED(TaskDialogIndirect(&td, &choice, nullptr, nullptr)) || choice == IDCANCEL) return;   // ask again next time
+        if (FAILED(task_dialog(&td, &choice, nullptr, nullptr)) || choice == IDCANCEL) return;   // ask again next time
         copy = choice == 100;
     }
     if (copy) copy_104_save();
@@ -1678,23 +1725,180 @@ static void copy_104_save_command() {
     if (!fs::is_directory(data/L"targets"/targets[1].id/L"gamedata"))
         fail(L"GT5 2.11 is not set up in this storage. Set it up first: F1 > Game > Set up 2.11, or tourline5.exe --setup.");
     if (!silent_errors && has_211_save() &&
-        MessageBoxW(nullptr, L"Replace your GT5 2.11 save with a copy of your 01.04 save?\n\n"
+        message_box(L"Replace your GT5 2.11 save with a copy of your 01.04 save?\n\n"
                              L"Your current 2.11 save is moved to the backups folder in your storage, and your 01.04 save is not changed.",
                     L"Project Tourline 5 - copy 01.04 save", MB_OKCANCEL | MB_ICONQUESTION) != IDOK)
         throw Cancelled{};
     copy_104_save();
     atomic_ini(data/L"targets"/targets[1].id/L"save-copy.ini", {{L"save_copy", L"copied"}});
-    if (!silent_errors) MessageBoxW(nullptr, L"Your 01.04 save was copied to GT5 2.11.", L"Project Tourline 5", MB_OK | MB_ICONINFORMATION);
+    if (!silent_errors) message_box(L"Your 01.04 save was copied to GT5 2.11.", L"Project Tourline 5", MB_OK | MB_ICONINFORMATION);
 }
 #include "mods.h"
 #include "save_backups.h"
 #include "update_check.h"
+// Safe mode, for one start: no mods and none of the extras that ask most of a graphics driver.
+struct SafeMode {
+    std::vector<std::pair<const wchar_t*, std::wstring>> before;
+    explicit SafeMode(bool on) {
+        if (!on) return;
+        fwprintf(stderr, L"[launcher] safe mode: no mods, ray tracing, upscaling or Frame Generation\n");
+        for (const auto& [key, value] : {std::pair{L"PS3_FS_OVERLAY", L""}, {L"GT5P_MOD_ACTIVE", L"0"}, {L"RSX_RT", L"0"}, {L"RSX_FG", L"0"}, {L"RSX_AA", L"off"}}) {
+            before.push_back({key, env(key)}); SetEnvironmentVariableW(key, *value ? value : nullptr);
+        }
+    }
+    ~SafeMode() { for (const auto& [key, value] : before) SetEnvironmentVariableW(key, value.empty() ? nullptr : value.c_str()); }
+};
+// Starts the game, and again after each restart it asks for (F1). With stopped (the launcher's window),
+// a game that crashed, froze or failed is not asked about here: -1, its exit code and last_stop.
+// safe: safe mode for the first start.
+static Stop last_stop; static bool last_stop_known = false;
+constexpr int ask_in_window = -1;
+static int play(const fs::path& home, bool offer_update, const std::wstring& cache_override, const std::wstring& overlay_override,
+                bool safe = false, DWORD* stopped = nullptr) {
+    for (;;) { // A version change starts a fresh engine under the same storage lease.
+    start_status::step(L"Checking the game engine and your setup");
+    validate_setup(); const auto engine = validate_engine();
+    atomic_ini(data/L"selection.ini", {{L"target", target->id}});
+    if (!fs::is_directory(install/L"assets/glyphs")) fail(L"The player assets folder is missing. Rebuild or re-extract the complete player folder.");
+    start_status::step(L"Copying button art");
+    fs::create_directories(target_data()/L"assets");
+    fs::copy(install/L"assets/glyphs", target_data()/L"assets/glyphs", fs::copy_options::recursive|fs::copy_options::overwrite_existing);
+    const auto settings = data/L"gt5p_settings.toml";
+    if (!fs::exists(settings)) {
+        std::ofstream f(settings);
+        // Keep in step with config.new in launcher/recomplauncher.json.
+        f << "# Project Tourline 5 first-run preset. F1 opens settings.\n[video]\nresolution = \"720p\"\nmsaa = 2\nshader_compiler = \"dxc\"\nshader_warmup = true\n";
+        if (!f) fail(L"Could not write initial settings.");
+    }
+    setenv(L"GT5P_ROOT", target_data().wstring()); setenv(L"PS3_VFS_ROOT", target_data().wstring());
+    setenv(L"GT5P_SETTINGS", settings.wstring());
+    start_status::step(L"Checking your game folder");
+    const auto selected_game = game_folder(profile(target_data()/L"setup.ini", L"game", L"directory"));
+    setenv(L"GT5P_GAME_DIR", selected_game.wstring()+L"/");
+    // Once per launcher run and disc folder; a version change keeps the result.
+    static fs::path disc_checked;
+    if (disc_checked != selected_game) {
+        start_status::step(L"Checking your game disc");
+        setenv(L"GT5P_DISC_CHECK", check_disc(selected_game, DiscCheck::play));
+        disc_checked = selected_game;
+    }
+    // A split dump's joined GT.VOL (join_split_volume); empty: the disc folder's own.
+    {
+        const auto volume = volume_of(selected_game);
+        setenv(L"GT5P_GT_VOL", volume == selected_game / L"USRDIR" / L"GT.VOL" ? std::wstring{} : volume.wstring());
+    }
+    start_status::step(L"Checking installed game data");
+    link_installed_data(selected_game);
+    start_status::step(L"Checking saves");
+    try { offer_104_save(); }
+    catch (const Cancelled&) {}   // copy cancelled: nothing recorded, offered again next launch
+    catch (const Failure& f) { report(L"Your 01.04 save was not copied; 2.11 starts with its own save.\n\n" + f.message); }
+    catch (const fs::filesystem_error&) { report(L"Your 01.04 save could not be copied (check free space and folder access); 2.11 starts with its own save."); }
+    setenv(L"RSX_SHADER_CACHE", cache_override.empty() ? (target_data()/L"shadercache").wstring() : cache_override);
+    setenv(L"GT5P_GAME_VERSION", target->version);
+    start_status::step(L"Checking both game versions");
+    setenv(L"GT5P_VERSION_211_SUPPORTED", target_ready(targets[1], false) ? L"1" : L"0");
+    setenv(L"GT5P_VERSION_104_SUPPORTED", disc0400::is(selected_game) && !target_ready(targets[0]) ? L"0" : L"1");
+    setenv(L"GT5P_VERSION_104_READY", target_ready(targets[0]) ? L"1" : L"0");
+    setenv(L"GT5P_VERSION_211_READY", target_ready(targets[1]) ? L"1" : L"0");
+    setenv(L"GT5P_LAUNCHER_RESTART", L"1");
+    if (env(L"PS3_VERBOSE").empty()) setenv(L"PS3_VERBOSE", L"0");
+    static bool update_offered = false;   // once per launcher run, not after F1 restarts
+    if (offer_update && !std::exchange(update_offered, true) && update_check::offer(home)) return 0;
+    bool version_change = false;
+    for (;;) {
+        if (start_status::active()) start_status::step(L"Backing up your save");
+        save_backups::before_play();
+        mods::apply_environment(overlay_override);
+        const SafeMode safe_mode(std::exchange(safe, false));
+        if (start_status::active()) start_status::step(L"Starting the game");
+        else start_status::begin(L"Starting the game");   // F1 restarts and mod changes
+        const auto code = run(engine, quote(target_data()/L"input/EMAIN.ELF"), target_data(), L"play");
+        update_check::collect(home);
+        if (code == pt5_restart::exit_code) continue;
+        if (code == pt5_restart::mods_manage || (code & pt5_restart::mod_select_mask) == pt5_restart::mod_select) {
+            try {
+                if (code == pt5_restart::mods_manage) mods::manage();
+                else mods::select(code & ~pt5_restart::mod_select_mask);
+            } catch (const Cancelled&) {}
+              catch (const Failure& f) { report(f.message); }
+              catch (const fs::filesystem_error&) { report(L"A mod file operation failed. Check free space and folder access. Your installed game data is unchanged."); }
+            continue;
+        }
+        if (code == pt5_restart::version_104 || code == pt5_restart::version_211 || code == pt5_restart::setup_211) {
+            const Target* previous=target;
+            target = code == pt5_restart::version_104 ? &targets[0] : &targets[1];
+            try {
+                validate_engine();
+                if (code == pt5_restart::setup_211) configure(selected_game, {}, {});
+                validate_setup();
+                atomic_ini(data/L"selection.ini", {{L"target",target->id}});
+            } catch (const Cancelled&) { target=previous; }
+              catch (const Failure& f) { report(f.message); target=previous; }
+              catch (const fs::filesystem_error&) { report(L"A setup file operation failed. Your previous game version remains selected. Check free space and folder access, then retry setup."); target=previous; }
+            version_change = true; break;
+        }
+        if (stopped) {
+            last_stop = {}; last_stop_known = read_stop(code, last_stop);
+            if (code || last_stop_known) { *stopped = code; return ask_in_window; }
+            return 0;
+        }
+        bool restart = false;
+        if (offer_report(code, &restart)) { if (restart) continue; if (code) return 1; break; }
+        if (code) fail(L"The game exited with code " + std::to_wstring(code) + L". Logs are in:\n\n" + (data/L"logs").wstring());
+        break;
+    }
+    if (version_change) continue;
+    return 0;
+    }
+}
+static void reopen_data_lock(Handle& lock) {
+    CloseHandle(lock.h);
+    lock.h = CreateFileW((data/L"launcher.lock").c_str(), GENERIC_WRITE, 0, nullptr, OPEN_ALWAYS, 0, nullptr);
+    if (lock.h == INVALID_HANDLE_VALUE) fail(L"The selected storage is in use or not writable.");
+}
+#include "hub.h"
+// The launcher with its window (docs/plan-launcher-ui.md): it closes when the game's own window is there
+// and comes back only when the game did not end by itself. straight: --play, RecompLauncher or "Skip this
+// window": the window opens only for a step of the setup that is missing. False: no window could be made.
+static bool with_window(const fs::path& home, bool straight, int& result) {
+    const auto cache_override = env(L"RSX_SHADER_CACHE"), overlay_override = env(L"PS3_FS_OVERLAY");
+    struct Closed { ~Closed() { ui::close(); } } closed;
+    auto page = ui::Page::play; DWORD code = 0;
+    result = 0;
+    for (;; straight = false) {
+        bool safe = false;
+        if (!straight || !hub::ready(*target)) {
+            const auto end = hub::run(page, code, straight, &safe);
+            if (end == hub::End::no_window) return false;
+            if (end == hub::End::quit) { result = code ? 1 : 0; return true; }
+        }
+        code = 0; page = ui::Page::play;
+        try {
+            start_status::begin(L"Checking your setup");
+            try { validate_setup(); }
+            catch (const Failure& f) {
+                if (!ui::is_open()) throw;
+                start_status::end(L"setup is not valid"); report(f.message); hub::setup_for(*target, true); page = ui::Page::setup; continue;
+            }
+            const int r = play(home, straight, cache_override, overlay_override, safe, &code);
+            if (r != ask_in_window) { result = r; return true; }
+            start_status::end(L"stopped"); page = ui::Page::crash;
+        } catch (const Cancelled&) { start_status::end(L"cancelled"); if (!ui::is_open()) return true; }
+          catch (const DiscRefused&) { start_status::end(L"disc copy refused"); if (!ui::is_open()) { result = disc_refused_exit; return true; } }
+          catch (const Failure& e) { start_status::end(L"stopped"); report(e.message); if (!ui::is_open()) { result = 1; return true; } }
+          catch (const std::exception&) {
+              start_status::end(L"stopped"); report(L"A file operation failed. Check free space and folder access. Your original game files are unchanged.");
+              if (!ui::is_open()) { result = 1; return true; }
+          }
+    }
+}
 int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
     const HRESULT com = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
     struct Com { HRESULT result; ~Com() { if (SUCCEEDED(result)) CoUninitialize(); } } apartment{com};
     silent_errors = env(L"PT5_SETUP_UI") == L"0";
     try {
-        bool force = false, open = false, change_storage = false, configure_only = false, copy_save = false, mods_ui = false, verify_disc = false, restore_save = false, check_updates = false;
+        bool force = false, open = false, change_storage = false, configure_only = false, copy_save = false, mods_ui = false, verify_disc = false, restore_save = false, check_updates = false, straight = false, launcher = false;
         fs::path storage, disc, installed, elf, mod_zip;
         std::wstring mod_remove, restore_name;
         bool explicit_target = false;
@@ -1718,6 +1922,8 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
             else if (arg == L"--restore-save") restore_save = true;
             else if (arg.rfind(L"--restore-save=", 0) == 0) { restore_save = true; restore_name = arg.substr(15); }
             else if (arg == L"--check-updates") check_updates = true;
+            else if (arg == L"--play" || arg == L"--direct") straight = true;
+            else if (arg == L"--launcher") launcher = true;
             else if (arg == L"--mods") mods_ui = true;
             else if (arg == L"--install-mod" && i+1 < argc) mod_zip = fs::absolute(argv[++i]);
             else if (arg == L"--remove-mod" && i+1 < argc) mod_remove = argv[++i];
@@ -1736,7 +1942,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
                 else if (arg == L"--game") disc = value;
                 else if (arg == L"--game-data") installed = value;
                 else elf = value;
-            } else fail(L"Supported options: --setup, --check, --open-data, --copy-104-save, --restore-save[=<backup>], --check-updates, --verify-disc, --mods, --install-mod <zip>, --remove-mod <id>, --choose-storage, --set-storage <empty folder>, --configure --game <dump> [--elf <ELF or rpcs3.exe>] [--game-data <installation> --elf <ELF or rpcs3.exe>], --recomplauncher-prepare --game <dump> [--game-data=<installation>] [--executable=<ELF or rpcs3.exe>].");
+            } else fail(L"Supported options: --play, --launcher, --setup, --check, --open-data, --copy-104-save, --restore-save[=<backup>], --check-updates, --verify-disc, --mods, --install-mod <zip>, --remove-mod <id>, --choose-storage, --set-storage <empty folder>, --configure --game <dump> [--elf <ELF or rpcs3.exe>] [--game-data <installation> --elf <ELF or rpcs3.exe>], --recomplauncher-prepare --game <dump> [--game-data=<installation>] [--executable=<ELF or rpcs3.exe>].");
         }
         if (!package_folder.empty() && target != &targets[1]) fail(L"Update packages select GT5 2.11; remove the conflicting --target option.");
         if ((quiet && (force || open || change_storage || !storage.empty())) ||
@@ -1747,6 +1953,8 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
              (quiet || open || force || copy_save || change_storage || !storage.empty() || (mods_ui + !mod_zip.empty() + !mod_remove.empty()) > 1)) ||
             ((restore_save || check_updates) &&
              (quiet || open || force || copy_save || verify_disc || change_storage || !storage.empty() || mods_ui || !mod_zip.empty() || !mod_remove.empty() || (restore_save && check_updates))) ||
+            ((straight || launcher) && (straight == launcher || quiet || open || force || copy_save || restore_save || check_updates || verify_disc || change_storage ||
+                !storage.empty() || mods_ui || !mod_zip.empty() || !mod_remove.empty())) ||
             (force && (change_storage || !storage.empty())) ||
             (change_storage && !storage.empty()) ||
             (configure_only && (disc.empty() || (!easy_setup && elf.empty() && !installed.empty()))) ||
@@ -1792,14 +2000,17 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
         const bool play_start = !open && !change_storage && storage.empty() && !copy_save && !restore_save && !verify_disc &&
             !mods_ui && mod_zip.empty() && mod_remove.empty() && !configure_only && !force;
         struct EndStart { ~EndStart() { start_status::end(L"stopped"); } } end_start;
-        if (play_start) start_status::begin(L"Checking the game engine");
+        // The launcher's window (launcher/ui, hub.h). PT5_LAUNCHER_UI=0: the plain dialogs of before.
+        const bool window = play_start && !silent_errors && !quiet && env(L"PT5_LAUNCHER_UI") != L"0";
+        if (play_start && !window) start_status::begin(L"Checking the game engine");
         if (!open && !change_storage && storage.empty() && !restore_save) {
-            if (!force || configure_only || explicit_target) validate_engine(); // Native setup chooses its version below.
+            if (window) {}   // Play and setup check the version they are for
+            else if (!force || configure_only || explicit_target) validate_engine(); // Native setup chooses its version below.
             if (!fs::is_directory(install/L"assets/glyphs")) fail(L"The player assets folder is missing. Rebuild or re-extract the complete player folder.");
         }
         fs::create_directories(home); fs::create_directories(data);
         if (open) {
-            if (reinterpret_cast<INT_PTR>(ShellExecuteW(nullptr, L"open", data.c_str(), nullptr, nullptr, SW_SHOWNORMAL)) <= 32)
+            if (!open_outside(data.wstring()))
                 fail(L"Explorer could not open storage.");
             return 0;
         }
@@ -1825,15 +2036,18 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
             return 0;
         }
         const bool first = !fs::exists(data/L"setup.ini") && !fs::exists(data/L"selection.ini") && !override_data && !configure_only && env(L"PT5_STORAGE_PICKER") != L"0" && !silent_errors;
+        if (window) {
+            hub::home = home; hub::fixed_storage = override_data; hub::data_lock = &data_lock; hub::storage_new = first;
+            Gt5pSettings saved;
+            const bool skip = gt5p_settings_read(hub::utf8(hub::settings_file()), saved) && saved.launcher_skip;
+            int result = 0;
+            if (with_window(home, !launcher && (straight || !env(L"RL_SESSION").empty() || (skip && !ui::open_held(hub::sdl_file()))), result)) return result;
+        }
         if (!override_data && (change_storage || !storage.empty() || first)) {
             auto selected = storage.empty() ? storage_picker() : storage;
             if (selected.empty()) throw Cancelled{};
             const auto before = data; relocate(selected, home);
-            if (data != before) {
-                CloseHandle(data_lock.h);
-                data_lock.h = CreateFileW((data/L"launcher.lock").c_str(), GENERIC_WRITE, 0, nullptr, OPEN_ALWAYS, 0, nullptr);
-                if (data_lock.h == INVALID_HANDLE_VALUE) fail(L"The selected storage is in use or not writable.");
-            }
+            if (data != before) reopen_data_lock(data_lock);
             link_storage(home);
             if (change_storage || !storage.empty()) return 0;
         }
@@ -1843,7 +2057,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
             td.pszWindowTitle=L"Project Tourline 5 - game setup";td.pszMainInstruction=L"Choose the game version to set up";
             td.pszContent=L"Each version keeps separate game data and saves. Your current installation is retained.";
             td.pButtons=buttons;td.cButtons=2;td.dwCommonButtons=TDCBF_CANCEL_BUTTON;brand(td);int choice=IDCANCEL;
-            if(FAILED(TaskDialogIndirect(&td,&choice,nullptr,nullptr))) fail(L"Could not open version selection.");
+            if(FAILED(task_dialog(&td,&choice,nullptr,nullptr))) fail(L"Could not open version selection.");
             if(choice==IDCANCEL) throw Cancelled{};
             target=choice==211 ? &targets[1] : &targets[0];validate_engine();
         }
@@ -1863,96 +2077,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
         }
         const auto cache_override = env(L"RSX_SHADER_CACHE");
         const auto overlay_override = env(L"PS3_FS_OVERLAY");   // a developer's own overlay wins over the mod selection
-        for (;;) { // A version change starts a fresh engine under the same storage lease.
-        start_status::step(L"Checking the game engine and your setup");
-        validate_setup(); const auto engine = validate_engine();
-        atomic_ini(data/L"selection.ini", {{L"target", target->id}});
-        if (!fs::is_directory(install/L"assets/glyphs")) fail(L"The player assets folder is missing. Rebuild or re-extract the complete player folder.");
-        start_status::step(L"Copying button art");
-        fs::create_directories(target_data()/L"assets");
-        fs::copy(install/L"assets/glyphs", target_data()/L"assets/glyphs", fs::copy_options::recursive|fs::copy_options::overwrite_existing);
-        const auto settings = data/L"gt5p_settings.toml";
-        if (!fs::exists(settings)) {
-            std::ofstream f(settings);
-            // Keep in step with config.new in launcher/recomplauncher.json.
-            f << "# Project Tourline 5 first-run preset. F1 opens settings.\n[video]\nresolution = \"720p\"\nmsaa = 2\nshader_compiler = \"dxc\"\nshader_warmup = true\n";
-            if (!f) fail(L"Could not write initial settings.");
-        }
-        setenv(L"GT5P_ROOT", target_data().wstring()); setenv(L"PS3_VFS_ROOT", target_data().wstring());
-        setenv(L"GT5P_SETTINGS", settings.wstring());
-        start_status::step(L"Checking your game folder");
-        const auto selected_game = game_folder(profile(target_data()/L"setup.ini", L"game", L"directory"));
-        setenv(L"GT5P_GAME_DIR", selected_game.wstring()+L"/");
-        // Once per launcher run and disc folder; a version change keeps the result.
-        static fs::path disc_checked;
-        if (disc_checked != selected_game) {
-            start_status::step(L"Checking your game disc");
-            setenv(L"GT5P_DISC_CHECK", check_disc(selected_game, DiscCheck::play));
-            disc_checked = selected_game;
-        }
-        // A split dump's joined GT.VOL (join_split_volume); empty: the disc folder's own.
-        {
-            const auto volume = volume_of(selected_game);
-            setenv(L"GT5P_GT_VOL", volume == selected_game / L"USRDIR" / L"GT.VOL" ? std::wstring{} : volume.wstring());
-        }
-        start_status::step(L"Checking installed game data");
-        link_installed_data(selected_game);
-        start_status::step(L"Checking saves");
-        try { offer_104_save(); }
-        catch (const Cancelled&) {}   // copy cancelled: nothing recorded, offered again next launch
-        catch (const Failure& f) { report(L"Your 01.04 save was not copied; 2.11 starts with its own save.\n\n" + f.message); }
-        catch (const fs::filesystem_error&) { report(L"Your 01.04 save could not be copied (check free space and folder access); 2.11 starts with its own save."); }
-        setenv(L"RSX_SHADER_CACHE", cache_override.empty() ? (target_data()/L"shadercache").wstring() : cache_override);
-        setenv(L"GT5P_GAME_VERSION", target->version);
-        start_status::step(L"Checking both game versions");
-        setenv(L"GT5P_VERSION_211_SUPPORTED", target_ready(targets[1], false) ? L"1" : L"0");
-        setenv(L"GT5P_VERSION_104_SUPPORTED", disc0400::is(selected_game) && !target_ready(targets[0]) ? L"0" : L"1");
-        setenv(L"GT5P_VERSION_104_READY", target_ready(targets[0]) ? L"1" : L"0");
-        setenv(L"GT5P_VERSION_211_READY", target_ready(targets[1]) ? L"1" : L"0");
-        setenv(L"GT5P_LAUNCHER_RESTART", L"1");
-        if (env(L"PS3_VERBOSE").empty()) setenv(L"PS3_VERBOSE", L"0");
-        static bool update_offered = false;   // once per launcher run, not after F1 restarts
-        if (play_start && !std::exchange(update_offered, true) && update_check::offer(home)) return 0;
-        bool version_change = false;
-        for (;;) {
-            if (start_status::active()) start_status::step(L"Backing up your save");
-            save_backups::before_play();
-            mods::apply_environment(overlay_override);
-            if (start_status::active()) start_status::step(L"Starting the game");
-            else start_status::begin(L"Starting the game");   // F1 restarts and mod changes
-            const auto code = run(engine, quote(target_data()/L"input/EMAIN.ELF"), target_data(), L"play");
-            update_check::collect(home);
-            if (code == pt5_restart::exit_code) continue;
-            if (code == pt5_restart::mods_manage || (code & pt5_restart::mod_select_mask) == pt5_restart::mod_select) {
-                try {
-                    if (code == pt5_restart::mods_manage) mods::manage();
-                    else mods::select(code & ~pt5_restart::mod_select_mask);
-                } catch (const Cancelled&) {}
-                  catch (const Failure& f) { report(f.message); }
-                  catch (const fs::filesystem_error&) { report(L"A mod file operation failed. Check free space and folder access. Your installed game data is unchanged."); }
-                continue;
-            }
-            if (code == pt5_restart::version_104 || code == pt5_restart::version_211 || code == pt5_restart::setup_211) {
-                const Target* previous=target;
-                target = code == pt5_restart::version_104 ? &targets[0] : &targets[1];
-                try {
-                    validate_engine();
-                    if (code == pt5_restart::setup_211) configure(selected_game, {}, {});
-                    validate_setup();
-                    atomic_ini(data/L"selection.ini", {{L"target",target->id}});
-                } catch (const Cancelled&) { target=previous; }
-                  catch (const Failure& f) { report(f.message); target=previous; }
-                  catch (const fs::filesystem_error&) { report(L"A setup file operation failed. Your previous game version remains selected. Check free space and folder access, then retry setup."); target=previous; }
-                version_change = true; break;
-            }
-            bool restart = false;
-            if (offer_report(code, &restart)) { if (restart) continue; if (code) return 1; break; }
-            if (code) fail(L"The game exited with code " + std::to_wstring(code) + L". Logs are in:\n\n" + (data/L"logs").wstring());
-            break;
-        }
-        if (version_change) continue;
-        return 0;
-        }
+        return play(home, play_start, cache_override, overlay_override);
     } catch (const Cancelled&) { return 0; }
       catch (const DiscRefused&) { return disc_refused_exit; }
       catch (const Failure& e) { report(e.message); }

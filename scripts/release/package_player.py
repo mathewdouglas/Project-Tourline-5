@@ -312,6 +312,7 @@ def collect(args, version):
     at3 = runtime / 'third_party/at3_standalone'
     files[lic + 'at3_standalone-COPYING.LGPLv2.1.txt'] = text(at3 / 'COPYING.LGPLv2.1')
     files[lic + 'at3_standalone-README.txt'] = text(at3 / 'README.txt')
+    files[lic + 'Archivo-OFL.txt'] = text(ROOT / 'third_party_notices/Archivo-OFL.txt')   # the launcher's typeface
     files[lic + 'tomlplusplus-LICENSE.txt'] = text(ROOT / 'external/tomlplusplus/LICENSE')
     # Native SPU fast blocks (src/gt5p_native_mixer.c), steering wheel emulation (libs/hardware/wheel_*.c) and the cockpit field of view (src/gt5p_cockpit_fov.cpp) adapted from gt5-recomp.
     files[lic + 'gt5-recomp-LICENSE.txt'] = text(ROOT / 'third_party_notices/gt5-recomp-LICENSE.txt')

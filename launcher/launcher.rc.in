@@ -1,5 +1,8 @@
 #include <windows.h>
 101 ICON "@CMAKE_SOURCE_DIR@/assets/branding/pt5.ico"
+201 RCDATA "@CMAKE_SOURCE_DIR@/launcher/fonts/Archivo-Text.ttf"
+202 RCDATA "@CMAKE_SOURCE_DIR@/launcher/fonts/Archivo-Medium.ttf"
+203 RCDATA "@CMAKE_SOURCE_DIR@/launcher/fonts/Archivo-Title.ttf"
 1 RT_MANIFEST "@CMAKE_SOURCE_DIR@/launcher/launcher.manifest"
 VS_VERSION_INFO VERSIONINFO
  FILEVERSION @PROJECT_VERSION_MAJOR@,@PROJECT_VERSION_MINOR@,@PROJECT_VERSION_PATCH@,0

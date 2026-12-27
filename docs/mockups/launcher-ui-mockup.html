@@ -1,0 +1,461 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<!-- Mock-up for docs/plan-launcher-ui.md. Pictures come from docs/mockups/pictures/1.jpg to 4.jpg, which are
+     screenshots of the game and never committed; without them the logo takes their place. -->
+<title>Tourline 5 launcher</title>
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@75..125,400..700&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:dark; /* always dark */
+  --bg:#0b0c0e; --lift:rgba(255,255,255,.07); --line:rgba(255,255,255,.08); --edge:rgba(255,255,255,.16);
+  --ink:#f6f6f4; --dim:#a3a6ac; --blue:#0055ff; --ease:cubic-bezier(.22,.8,.2,1)}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:#1b1c1f;color:var(--ink);font:400 15px/1.5 Archivo,"Segoe UI Variable Text","Segoe UI",sans-serif;font-variant-numeric:tabular-nums;-webkit-font-smoothing:antialiased}
+button{all:unset;box-sizing:border-box;cursor:pointer}
+button:focus-visible{outline:2px solid var(--ink);outline-offset:3px;border-radius:6px}
+h1,h2,p{margin:0}
+h1,h2{font-weight:600;font-stretch:115%;line-height:1.04;letter-spacing:-.018em;text-wrap:balance}
+svg{display:block;flex:none}
+
+/* window */
+.win{container-type:inline-size;position:relative;max-width:1280px;height:760px;margin:0 auto;background:var(--bg);border-radius:10px;overflow:hidden;isolation:isolate}
+.win::after{content:"";position:absolute;inset:0;border-radius:inherit;box-shadow:inset 0 0 0 1px rgba(255,255,255,.1);pointer-events:none;z-index:9}
+
+/* one picture under everything: the whole window on Play, the left column elsewhere */
+.shot{position:absolute;inset:0 0 104px 0;overflow:hidden;transition:right .55s var(--ease),bottom .55s var(--ease)}
+.shot img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;object-position:var(--at,50%) 100%;transform-origin:var(--at,50%) 60%;opacity:0;transition:opacity .9s ease}
+.shot img.on{opacity:1;animation:drift 26s ease-in-out infinite alternate}
+@keyframes drift{to{transform:scale(1.045)}}
+.shot::before,.shot::after{content:"";position:absolute;left:0;right:0;z-index:1;pointer-events:none}
+/* the steps follow a smooth curve, so the edge of the shade is never seen */
+.shot::before{top:0;height:150px;background:linear-gradient(rgba(8,9,11,.74),rgba(8,9,11,.55) 34%,rgba(8,9,11,.24) 68%,rgba(8,9,11,0))}
+.shot::after{bottom:-1px;height:330px;background:linear-gradient(to top,#0b0c0e,rgba(11,12,14,.955) 14%,rgba(11,12,14,.83) 30%,rgba(11,12,14,.6) 48%,rgba(11,12,14,.32) 67%,rgba(11,12,14,.1) 85%,rgba(11,12,14,0))}
+.mark{position:absolute;height:170%;left:4%;top:-22%;color:#1d60f0;--p:#1d60f0;--t:#1d60f0}
+
+/* top */
+.top{position:absolute;inset:0 0 auto 0;height:68px;display:flex;align-items:center;padding:0 10px 0 36px;z-index:3}
+.logo{width:58px;margin-right:34px}
+.top img,.head img{width:26px;height:26px;opacity:.85}
+.tabs{position:relative;display:flex;height:100%;margin:0 4px}
+.tabs button{padding:0 15px;display:flex;align-items:center;font-weight:500;color:rgba(246,246,244,.7);transition:color .2s}
+.tabs button:hover,.tabs [aria-selected=true]{color:var(--ink)}
+.bar{position:absolute;left:0;height:2px;width:1px;transform-origin:0 0;background:var(--ink);border-radius:1px;transition:transform .35s var(--ease);pointer-events:none}
+.tabs .bar{bottom:17px}
+.right{margin-left:auto;display:flex;align-items:center}
+.right button{display:grid;place-items:center;width:42px;height:36px;border-radius:7px;color:rgba(246,246,244,.75)}
+.right button:hover{background:rgba(255,255,255,.12);color:var(--ink)}
+.right .new{width:auto;padding:0 14px;margin-right:6px;font-size:14px;font-weight:500;color:var(--ink)}
+
+/* Play */
+.deck{position:absolute;inset:auto 40px 88px 36px;display:flex;align-items:flex-end;justify-content:space-between;gap:32px;z-index:2;transition:opacity .25s,transform .55s var(--ease),visibility .25s}
+.deck h1{font-size:62px}
+.say{display:flex;align-items:center;gap:9px;margin:14px 0 26px;color:#c9cbcf;font-size:16px}
+.vers{display:inline-flex;padding:4px;gap:2px;border-radius:11px;background:rgba(18,19,22,.72);box-shadow:inset 0 0 0 1px rgba(255,255,255,.1)}
+.vers button{padding:8px 18px 9px 14px;border-radius:8px;display:grid;grid-template-columns:auto auto;column-gap:10px;align-items:baseline;transition:background .2s}
+.vers b{font-weight:600;font-stretch:106%}
+.vers span{color:var(--dim);font-size:14px;white-space:nowrap}
+.vers button:hover{background:rgba(255,255,255,.06)}
+.vers [aria-checked=true]{background:rgba(255,255,255,.14)}
+.vers [aria-checked=true] span{color:#d3d5d8}
+.side{width:304px;flex:none}
+.cap{display:flex;align-items:center;justify-content:space-between;width:100%;padding:8px 2px;margin-bottom:10px;font-size:14px;color:#c9cbcf}
+.cap span{white-space:nowrap}
+.cap:hover{color:var(--ink)}
+.pips{display:flex;gap:4px}
+.pips i{width:18px;height:2px;border-radius:1px;background:rgba(255,255,255,.28);transition:background .3s}
+.pips i.on{background:var(--ink)}
+.go{position:relative;display:flex;align-items:center;justify-content:space-between;width:100%;height:88px;padding:0 26px 0 24px;border-radius:10px;overflow:hidden;background:var(--blue);color:#fff;box-shadow:inset 0 1px rgba(255,255,255,.24),inset 0 -1px rgba(0,0,0,.18),0 18px 36px -14px rgba(0,0,0,.7);transition:background .2s,transform .12s}
+.go:hover{background:#1a66ff}
+.go:active{transform:scale(.985)}
+.go div{position:relative}
+.go strong{display:block;font-size:30px;font-weight:600;font-stretch:115%;line-height:1.05;letter-spacing:-.015em}
+.go span{display:block;margin-top:5px;font-size:14px;color:rgba(255,255,255,.86)}
+.go svg{position:relative}
+.go u{position:absolute;inset:0;background:var(--blue);transform:scaleX(0);transform-origin:0 0;transition:transform 1.1s linear}
+.go.busy{background:#0a2a78}.go.busy svg{visibility:hidden}
+.ring{outline:2px solid var(--ink)!important;outline-offset:4px!important}
+.vers .ring,.foot .ring{outline-offset:0!important;border-radius:8px}
+
+/* the other pages: the left explains the chosen row, the right is the list */
+.page{position:absolute;inset:0 0 52px 0;display:grid;grid-template-columns:42% minmax(0,1fr);z-index:2;visibility:hidden;opacity:0;transform:translateY(10px);transition:opacity .3s,transform .55s var(--ease),visibility .3s}
+.info{margin-top:318px;padding:0 44px 22px 36px;display:flex;flex-direction:column;overflow:auto;scrollbar-width:none}
+.info>div{display:flex;flex-direction:column;flex:1;animation:in .28s var(--ease)}
+@keyframes in{from{opacity:0;transform:translateY(5px)}}
+.info h2{font-size:30px;padding-top:4px}
+.info p{margin-top:12px;color:#b9bcc1;max-width:48ch;text-wrap:pretty}
+.ch{margin:16px 0 0 -12px}
+.ch button{display:flex;align-items:center;justify-content:space-between;width:100%;height:33px;padding:0 12px;border-radius:7px;color:var(--dim)}
+.ch button:hover{background:var(--lift);color:var(--ink)}
+.ch [aria-checked=true]{color:var(--ink);font-weight:500}
+.ch svg{visibility:hidden}.ch [aria-checked=true] svg{visibility:visible}
+.act{margin-top:auto;padding-top:18px;display:flex;flex-wrap:wrap;gap:8px}
+.act button{height:42px;padding:0 18px;display:flex;align-items:center;font-weight:500;border-radius:8px;background:var(--lift);box-shadow:inset 0 0 0 1px rgba(255,255,255,.07);transition:background .15s}
+.act button:hover{background:rgba(255,255,255,.13)}
+.act button:first-child{background:var(--ink);color:#0b0c0e}
+.act button:first-child:hover{background:#fff}
+.col{display:flex;flex-direction:column;padding:72px 28px 0 0}
+.head{position:relative;height:56px;flex:none;display:flex;align-items:center;gap:4px;padding:0 20px 0 6px;margin-bottom:6px}
+.head button{padding:0 14px;height:100%;display:flex;align-items:center;font-weight:500;color:var(--dim);transition:color .2s}
+.head button:hover,.head [aria-selected=true]{color:var(--ink)}
+.head .bar{bottom:12px}
+.head .t{padding:0 14px;font-weight:500}
+.head .end{margin-left:auto;color:var(--dim);font-size:14px;white-space:nowrap}
+.list{position:relative;overflow:auto;flex:1;padding-bottom:12px;scrollbar-width:none}
+.hl{position:absolute;left:0;right:0;top:0;height:54px;border-radius:9px;background:rgba(255,255,255,.1);box-shadow:inset 0 0 0 1.5px rgba(255,255,255,.9);transition:transform .2s var(--ease),height .2s var(--ease);pointer-events:none}
+.row{position:relative;display:flex;align-items:center;gap:14px;width:100%;min-height:54px;padding:7px 20px}
+.row+.row::before{content:"";position:absolute;top:0;left:20px;right:20px;height:1px;background:var(--line)}
+.row.f::before,.row.f+.row::before{opacity:0}
+.row:hover b{color:#fff}
+.row>b{font-weight:500;flex:1}
+.row small{display:block;font-size:13.5px;line-height:1.4;font-weight:400;color:var(--dim)}
+.row em{font-style:normal;color:var(--dim);white-space:nowrap}
+.row.set em{color:#d9dadd}.row.f em{color:var(--ink)}
+.val{display:flex;align-items:center;gap:4px;margin-right:-10px}
+.val div{text-align:right}
+.val kbd{display:grid;place-items:center;width:26px;height:34px;border-radius:6px;opacity:0;transition:opacity .15s}
+.val kbd:hover{background:rgba(255,255,255,.14)}
+.row.f .val kbd{opacity:1}
+.val .pips{display:none;justify-content:flex-end;gap:3px;margin-top:3px}
+.val .pips i{width:11px}
+.row.f .val .pips{display:flex}
+.row.f .val em{display:block;line-height:1.25}
+.sw{width:40px;height:23px;border-radius:12px;background:rgba(255,255,255,.2);position:relative;flex:none;transition:background .2s}
+.sw::after{content:"";position:absolute;width:17px;height:17px;left:3px;top:3px;border-radius:50%;background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.4);transition:transform .22s var(--ease)}
+.sw.on{background:var(--blue)}.sw.on::after{transform:translateX(17px)}
+.row.set .sw{margin-right:20px}
+.col .go{margin:0 0 24px;flex:none}
+
+.win[data-v=page] .shot{right:54.5%;bottom:calc(100% - 352px)}
+.win[data-v=page] .shot::after{height:calc(100% + 2px);background:
+  linear-gradient(to top,#0b0c0e,rgba(11,12,14,.955) 14%,rgba(11,12,14,.83) 30%,rgba(11,12,14,.6) 48%,rgba(11,12,14,.32) 67%,rgba(11,12,14,.1) 85%,rgba(11,12,14,0)) 0 100%/100% 190px no-repeat,
+  linear-gradient(to left,#0b0c0e,rgba(11,12,14,.95) 8%,rgba(11,12,14,.76) 14%,rgba(11,12,14,.38) 21%,rgba(11,12,14,.12) 28%,rgba(11,12,14,0) 34%)}
+.win[data-v=page] .deck{opacity:0;visibility:hidden;transform:translateY(16px)}
+.win[data-v=page] .page{visibility:visible;opacity:1;transform:none}
+.win.crash .shot img{filter:grayscale(1) brightness(.75);animation:none}
+.win.alone .tabs,.win.alone .new,.win.alone .top>img{visibility:hidden}
+.win.blank .shot{background:#0a46cf}.win.blank .shot::before{opacity:.35}
+.win.blank .shot img,.win.blank .cap{display:none}
+
+.foot{position:absolute;inset:auto 0 0 0;height:52px;display:flex;align-items:center;padding:0 28px 0 26px;z-index:3;font-size:14px;color:#c9cbcf}
+.foot::before{content:"";position:absolute;top:0;left:36px;right:36px;height:1px;background:var(--line)}
+#keys{display:flex;gap:4px}
+.foot button{display:flex;align-items:center;gap:6px;height:36px;padding:0 10px;border-radius:7px;white-space:nowrap;flex:none}
+.foot button:hover{background:var(--lift);color:var(--ink)}
+/* the pack's pictures have a quarter of empty space around the button */
+.foot img{width:28px;height:28px;margin:-4px -3px}
+.foot p{margin-left:auto;padding:0 12px;color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.foot #skip{gap:12px}
+.foot #skip .sw{transform:scale(.86)}
+.win[data-v=page] #skip{display:none}
+
+.mock{max-width:1280px;margin:0 auto;padding:14px 26px;display:flex;flex-wrap:wrap;gap:6px 30px;font-size:14px;color:#a3a6ac}
+.mock div{display:flex;flex-wrap:wrap;gap:4px 14px;align-items:center}
+.mock button{padding:3px 0;border-bottom:1.5px solid transparent}
+.mock button:hover{color:var(--ink)}
+.mock button.on{color:var(--ink);border-color:currentColor}
+
+@container (max-width:900px){
+  .top{padding:0 6px 0 20px}.logo{width:48px;margin-right:12px}.tabs button{padding:0 9px;font-size:14.5px}.top>img{display:none}
+  .right button{width:34px}.right .new{padding:0 8px;margin:0}
+  .deck{inset:auto 20px 76px 20px;gap:18px}.deck h1{font-size:38px}.say{font-size:14px;margin:10px 0 18px}
+  .vers button{padding:7px 12px 8px;grid-template-columns:auto}.vers span{font-size:13px}.side{width:224px}.cap .pips i{width:9px}.go{height:80px;padding:0 20px}
+  .page{grid-template-columns:40% minmax(0,1fr)}.info{margin-top:252px;padding:0 20px 14px}.info h2{font-size:23px}.info p{font-size:14px;margin-top:9px}
+  .ch{margin-top:10px}.ch button{font-size:14px;height:30px}.col{padding:68px 12px 0 0}.head{padding:0 6px 0 0;gap:0}.head button{padding:0 10px}.head .end{display:none}
+  .row{padding:7px 14px}.row+.row::before{left:14px;right:14px}.foot{padding:0 10px}.foot::before{left:20px;right:20px}#keys{gap:0}.foot button{padding:0 7px}.foot #skip{gap:8px}
+}
+.win.narrow[data-v=page] .shot{right:52%;bottom:calc(100% - 282px)}
+@container (max-width:560px){
+  .logo,.right{display:none}.top{padding:0 6px}.tabs button{padding:0 9px}.head img{display:none}
+  .deck{flex-direction:column;align-items:stretch;gap:16px}.vers{display:flex}.vers button{flex:1}.side{width:100%}.vers span{white-space:normal}
+  .page{grid-template-columns:1fr;grid-template-rows:auto minmax(0,1fr)}.info{margin-top:112px;max-height:290px}.col{padding:0 8px}.head{height:44px}.head .bar{bottom:6px}
+  .foot{overflow:hidden}.foot p{display:none}.foot #skip{margin-left:auto}
+}
+.win.phone[data-v=page] .shot{right:0;bottom:calc(100% - 170px)}
+.win.phone .shot::after{background:linear-gradient(to top,#0b0c0e,rgba(11,12,14,.8) 40%,rgba(11,12,14,0))!important}
+.win.phone #keys{display:none}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{transition:none!important;animation:none!important}}
+</style>
+</head>
+<body>
+
+<div class="win" data-v="play" id="win">
+  <div class="shot" id="shot">
+    <svg class="mark" viewBox="88 432 1048 404"><use href="#pt5"/></svg>
+    <img src="pictures/1.jpg" alt="" class="on" style="--at:100%">
+    <img src="pictures/2.jpg" alt="" style="--at:55%">
+    <img src="pictures/3.jpg" alt="">
+    <img src="pictures/4.jpg" alt="" style="--at:52%">
+  </div>
+
+  <header class="top" id="top">
+    <svg class="logo" viewBox="88 432 1048 404" role="img" aria-label="Project Tourline 5"><use href="#pt5"/></svg>
+    <img id="gL" alt=""><nav class="tabs" role="tablist" id="tabs"></nav><img id="gR" alt="">
+    <div class="right">
+      <button class="new" data-do="say:Opens the 0.8.9 release page">0.8.9 is out</button>
+      <button aria-label="Minimise"><svg width="12" height="12"><path d="M1 6.5h10" stroke="currentColor" stroke-width="1.2"/></svg></button>
+      <button aria-label="Close"><svg width="12" height="12"><path d="M1.5 1.5l9 9M10.5 1.5l-9 9" stroke="currentColor" stroke-width="1.2"/></svg></button>
+    </div>
+  </header>
+
+  <section class="deck" id="deck">
+    <div>
+      <h1>Gran Turismo 5</h1>
+      <p class="say"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="6.6"/><path d="M5.2 8.2l2 2 3.7-4"/></svg><span id="say"></span></p>
+      <div class="vers" id="vers" role="radiogroup" aria-label="Game version"></div>
+    </div>
+    <div class="side">
+      <button class="cap" data-do="pic" aria-label="Next picture"><span id="capText"></span><span class="pips" id="capPips"></span></button>
+      <button class="go" data-i="0" id="go"><u id="bar"></u><div><strong id="goT">Play</strong><span id="goS"></span></div><svg width="20" height="22" viewBox="0 0 20 22" fill="#fff"><path d="M2.2.9A1.4 1.4 0 0 0 0 2.1v17.8a1.4 1.4 0 0 0 2.2 1.2l15.6-8.9a1.4 1.4 0 0 0 0-2.4z"/></svg></button>
+    </div>
+  </section>
+
+  <section class="page">
+    <div class="info" id="info"></div>
+    <div class="col" id="col"><div class="head" id="head"></div><div class="list" id="list"><div class="hl" id="hl"></div><div id="rows"></div></div><div id="big" style="display:contents"></div></div>
+  </section>
+
+  <footer class="foot"><div id="keys"></div><p id="note" role="status"></p><button id="skip" data-i="3" role="switch"><span>Skip this window next time</span><i class="sw"></i></button></footer>
+</div>
+
+<div class="mock" id="mock"><div id="mGlyph">Buttons</div><div id="mState">Show</div></div>
+
+<svg width="0" height="0" style="position:absolute"><defs><g id="pt5">
+  <path style="fill:var(--p,#0a5bff)" d="M235 435H575C622 437 642 462 632 497L592 590C575 627 545 646 505 646H266L220 752H92L176 560H488C504 558 515 535 515 528Q514 521 506 521H193Z"/>
+  <path style="fill:var(--t,#e60014)" d="M664 435H1100L1063 521H895L797 752H671L771 521H626Z"/>
+  <path fill="currentColor" d="M948 668H1131L1116 703H977L967 725H1078C1100 727 1110 745 1104 762L1090 795C1078 820 1050 833 1022 833H870L888 794H1030C1042 793 1053 775 1054 768Q1053 762 1046 761H905Z"/>
+</g></defs></svg>
+
+<script>
+{
+const $=i=>document.getElementById(i), win=$('win');
+const TABS=[['play','Play'],['settings','Settings'],['mods','Mods'],['saves','Saves'],['system','System']];
+const CAPS=['Your picture, 24 December','Your picture, 21 December','Your picture, 18 December','Your picture, 13 December'];
+
+/* ---------- sample data ---------- */
+const PRE=[
+  ['Recommended for this PC','Chosen for your GeForce RTX 4060 and 2560 x 1440 monitor.',{res:2,up:0,aa:2,rt:0,auto:0,det:0}],
+  ['Handheld','For a Steam Deck, ROG Ally or a four-core PC. Lowers detail when a race gets heavy.',{res:0,up:0,aa:2,rt:0,auto:1,det:3}],
+  ['Sharpest picture','Draws at the full size of the monitor. Needs more from the graphics card.',{res:2,up:0,aa:1,rt:0,auto:0,det:0}],
+  ['4K','Draws smaller and scales up to 3840 x 2160.',{res:3,up:0,aa:3,rt:0,auto:0,det:0}],
+  ['Ray tracing','Sun shadows and car reflections are traced. Still experimental.',{res:2,up:0,aa:2,rt:4,auto:0,det:0}]];
+const OO=['Off','On'];
+const SET={
+ Picture:[
+  ['res','Resolution',['1280 x 720','1920 x 1080','2560 x 1440','3840 x 2160'],2,'The size the game draws at, and the size of its window. The view stays the same, only sharper.'],
+  ['asp','Aspect ratio',['16:9','21:9 ultrawide'],0,'Ultrawide shows more of the track to both sides. Menus stay in the middle at 16:9.'],
+  ['win','Window',['Windowed','Borderless fullscreen'],1,'Borderless covers the whole monitor and still lets you switch to other windows.'],
+  ['up','Upscaler',['Automatic','NVIDIA DLSS','AMD FSR 3.1','Intel XeSS'],0,'Automatic uses DLSS on this graphics card.'],
+  ['aa','Upscaling',['Off','Native','Quality','Balanced','Performance','Ultra Performance'],2,'Draws the 3D picture smaller and scales it up. The race display stays at full size.'],
+  ['fg','Frame Generation',['Off','2x','3x','4x'],0,'Adds made-up frames between the real ones for smoother motion. 2x needs a monitor of about 120 Hz. Adds a little input delay.'],
+  ['rt','Ray tracing',['Off','Contact shading','Shading and reflections','Shadows','Standard','Full'],0,'Standard traces sun shadows and car reflections. Full adds bounced light and night lights. Experimental.'],
+  ['hdr','HDR',OO,0,'The sun, lamps and reflections on paint shine brighter than white. Turn HDR on in Windows first.'],
+  ['vs','Vsync',OO,1,'Shows each picture in step with the monitor, so it never tears.']],
+ Detail:[
+  ['auto','Automatic detail',OO,0,'When a race cannot hold its frame rate, far cars, shadows and the crowd are simplified step by step, and come back when there is room.'],
+  ['det','Detail',['As the game','Balanced','Light','Handheld'],0,'How early cars and scenery change to simpler models.'],
+  ['ref','Car reflections',['Automatic','As the game','2x','4x'],0,'How sharp the surroundings look in the paint.'],
+  ['sha','Shadows',['Automatic','As the game','2x','4x'],0,'How sharp the edges of shadows are.'],
+  ['smo','Smoke and dust',['Automatic','As the game','Up to 2x','Full'],0,'How finely tyre smoke and dust are drawn.'],
+  ['fps','Unlock frame rate',OO,0,'Races run as fast as the PC allows. Menus stay at 60.']],
+ Controls:[
+  ['gly','Button symbols',['Automatic','PlayStation','Xbox','Nintendo','Keyboard'],0,'The buttons shown in the game. Automatic follows the controller you are using.'],
+  ['trg','DualSense triggers',['Off','Fixed','Responsive'],2,'Responsive follows the car: the brake firms up and pulses with ABS, the throttle flutters with wheelspin.'],
+  ['hap','DualSense haptics',['Off','Light','Medium','Strong'],2,'Feel each wheel: kerbs and bumps on their own side, tyres as they lose grip, gear changes.'],
+  ['lig','DualSense lights',['Normal','Rev counter'],1,'The light bar goes from green to red with the engine and blinks when it is time to shift.'],
+  ['loo','Look around',['Off','All around','Left and right only'],0,'The right stick turns the view while you drive.']],
+ 'Sound and game':[
+  ['snd','Speakers',['Stereo','5.1 surround','7.1 surround','Automatic'],3,'Automatic follows the speakers set up in Windows.'],
+  ['lan','Language',['English','Japanese','French','Spanish','Portuguese','Portuguese (Brazil)'],0,'The language of the game.'],
+  ['mov','Skip opening movie',OO,1,'Goes straight to the title screen.'],
+  ['skp','Skip this window',OO,0,'Starts the game right away. Hold Shift or the Start button while it starts to come back here.']]};
+const MODS={'02.11':[['Master Mod 2.0.0','Changes the game data of 02.11.',1],['Debug camera','An add-on for Master Mod.',1],['Tyre sounds','Replaces the tyre squeal and gravel sounds.',0]],'01.04':[]};
+const SAVES={'02.11':[['Today, 22:14','Before you played',612],['Today, 19:40','Before Debug camera was turned on',598],['Yesterday, 23:05','Before you played',584],['24 December, 18:31','Before you played',579],['22 December, 21:12','Before Master Mod was added',428]],
+ '01.04':[['Yesterday, 20:48','Before you played',428],['20 December, 17:02','Before you played',421]]};
+const SYS=[
+ ['Game files','Checked, no damage','Your GT5 US disc, BCUS98114. A check reads every file and takes a few minutes.',['Check the files','Choose another folder']],
+ ['Update 02.11','Ready','The last update of the game, made from your own update files. It keeps its own save.',['Set up again']],
+ ['Storage','42.8 GB free','D:\\Tourline 5 holds the installed game, your saves, mods and shaders.',['Open folder','Move to another drive']],
+ ['Shaders','Ready','Built once from your disc so that races do not stutter. Build them again if the picture is wrong after a driver update.',['Build again at next start']],
+ ['Updates','0.8.9 is out','You have 0.8.8. The launcher only tells you about a new version, it never installs one by itself.',['See what is new','Check now']],
+ ['Desktop shortcut','','Play starts the game right away. Launcher opens this window.',['Add Play','Add Launcher']],
+ ['Help with a problem','','Packs the logs and your PC details into one ZIP that you can attach to a report. It holds no game files.',['Create report','Open logs']]];
+const FIRST=[
+ ['Game files','D:\\Games\\GT5','GT5 US disc, BCUS98114. Everything the game needs was found in this folder.',['Choose another folder']],
+ ['Update 02.11','Not added','Optional. Add your update files to play the last version of the game too. You can do this later under System.',['Add update files']],
+ ['Storage','D:\\Tourline 5','The installed game, saves and shaders go here. 42.8 GB is free and about 15 GB is needed.',['Choose another drive']],
+ ['Settings','Recommended','2560 x 1440 with DLSS, chosen for your GeForce RTX 4060. You can change this at any time.',['Next preset']]];
+const CRASH=[
+ ['Start in safe mode','Leaves out mods, ray tracing, upscaling and Frame Generation for this one start. Your settings stay as they are.',['Start in safe mode']],
+ ['Start normally','Starts the game again with the same settings and mods.',['Start normally']],
+ ['Create a report','Packs the logs and your PC details into one ZIP that you can attach to a report. It holds no game files.',['Create report']],
+ ['Back to the launcher','Turn a mod off or change a setting first.',['Back to the launcher']]];
+
+/* ---------- state ---------- */
+let page='play',ver='02.11',pic=0,group='Picture',preset=0,skip=0,glyph='ps',ask=0,busy=0,timer=0;
+const foc={play:0,settings:0,mods:0,saves:0,system:0,setup:4,crash:0};
+const val={}; for(const g in SET)for(const s of SET[g])val[s[0]]=s[3];
+const esc=s=>String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;');
+const opt=k=>{for(const g in SET)for(const s of SET[g])if(s[0]===k)return s[2][val[k]]};
+const say=t=>{$('note').textContent=t};
+const chosen=()=>MODS[ver].filter(m=>m[2]).length;
+const modText=v=>{const m=MODS[v].filter(x=>x[2]);return m.length?m[0][0].replace(/ [\d.]+$/,'')+(m.length>1?` and ${m.length-1} more`:''):'No mods'};
+
+/* ---------- views: rows on the right, the chosen one explained on the left ---------- */
+const row=(i,label,small,end,cls='')=>`<button class="row ${cls}" data-i="${i}"><b>${esc(label)}${small?`<small>${esc(small)}</small>`:''}</b>${end}</button>`;
+const pips=(n,at)=>`<span class="pips">${Array.from({length:n},(_,k)=>`<i class="${k===at?'on':''}"></i>`).join('')}</span>`;
+const arrow=d=>`<kbd data-s="${d}"><svg width="8" height="12" viewBox="0 0 8 12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="${d<0?'M6.5 1L1.5 6l5 5':'M1.5 1l5 5-5 5'}"/></svg></kbd>`;
+const step=(v,n,at)=>`<div class="val">${arrow(-1)}<div><em>${esc(v)}</em>${pips(n,at)}</div>${arrow(1)}</div>`;
+const tick='<svg width="14" height="12" viewBox="0 0 14 12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M1.5 6.5l3.6 3.6L12.4 2"/></svg>';
+const verHead=(end)=>['02.11','01.04'].map(v=>`<button role="tab" aria-selected="${v===ver}" data-do="ver:${v}">${v}</button>`).join('')+`<span class="end">${end}</span>`;
+const VIEW={
+ settings:{
+  head:()=>Object.keys(SET).map(g=>`<button role="tab" aria-selected="${g===group}" data-do="group:${g}">${g}</button>`).join(''),
+  rows:()=>[row(0,'Preset','',step(preset<0?'Your own':PRE[preset][0],PRE.length,preset),'set'),...SET[group].map((s,i)=>row(i+1,s[1],'',s[2]===OO?`<i class="sw ${val[s[0]]?'on':''}"></i>`:step(s[2][val[s[0]]],s[2].length,val[s[0]]),'set'))],
+  info:i=>{ if(!i)return{t:preset<0?'Your own settings':PRE[preset][0],p:preset<0?'You changed something by hand. Pick a preset to go back to a known set.':PRE[preset][1],ch:PRE.map(p=>p[0]),at:preset};
+    const s=SET[group][i-1];return{t:s[1],p:s[4],ch:s[2]===OO?0:s[2],at:val[s[0]]}},
+  keys:()=>[['a',foc.settings&&SET[group][foc.settings-1][2]===OO?'Switch':'Next choice','step:1'],['b','Back','go:play']]},
+ mods:{
+  head:()=>verHead(`${chosen()} on`),
+  rows:()=>[...MODS[ver].map((m,i)=>row(i,m[0],i?'':'Loads first',`<i class="sw ${m[2]?'on':''}"></i>`)),row(MODS[ver].length,'Add a mod','From a ZIP file or a folder. You can also drop it on this window.','')],
+  info:i=>{const m=MODS[ver][i];return m?{t:m[0],p:m[1]+' Your installed game is not changed.',act:[m[2]?'Turn off':'Turn on','Load later',ask?'Press again to remove':'Remove']}:{t:'Add a mod',p:`Your ${ver} save is backed up before a mod is added.`,act:['Choose a file','Open mods folder']}},
+  keys:()=>{const m=MODS[ver][foc.mods];return[['a',m?(m[2]?'Turn off':'Turn on'):'Choose a file','act:0'],['b','Back','go:play'],['x',m?'Load later':'Open folder','act:1'],...(m?[['y',ask?'Press again to remove':'Remove','act:2']]:[])]}},
+ saves:{
+  head:()=>verHead('A copy is kept each time you play'),
+  rows:()=>[...SAVES[ver].map((s,i)=>row(i,s[0],s[1],`<em>${s[2]} KB</em>`)),...(ver==='02.11'?[row(SAVES[ver].length,'Copy your 01.04 save to 02.11','Last played yesterday, 20:48','')]:[])],
+  info:i=>{const s=SAVES[ver][i];return s?{t:s[0],p:'Your garage, credits and progress go back to this time. The save you have now is kept first, so you can undo it.',act:['Restore this save','Open saves folder']}:{t:'Copy from 01.04',p:'Carry on in 02.11 with your 01.04 garage and progress. Your 02.11 save is kept first.',act:['Copy the save','Open saves folder']}},
+  keys:()=>[['a',SAVES[ver][foc.saves]?'Restore':'Copy','act:0'],['b','Back','go:play'],['x','Open folder','act:1']]},
+ system:{head:()=>'<span class="t">This PC</span><span class="end">Version 0.8.8</span>',rows:()=>SYS.map((s,i)=>row(i,s[0],'',`<em>${esc(s[1])}</em>`)),info:i=>({t:SYS[i][0],p:SYS[i][2],act:SYS[i][3]}),
+  keys:()=>{const a=SYS[foc.system][3];return[['a',a[0],'act:0'],['b','Back','go:play'],...(a[1]?[['x',a[1],'act:1']]:[])]}},
+ setup:{head:()=>'<span class="t">Set up the game</span><span class="end">Only once</span>',rows:()=>FIRST.map((s,i)=>row(i,s[0],'',`<em>${esc(s[1])}</em>`)),info:i=>FIRST[i]?{t:FIRST[i][0],p:FIRST[i][2],act:FIRST[i][3]}:{t:'Ready',p:'Setting up takes a few minutes. Your disc folder is only read.'},
+  go:['Set up','Everything needed was found'],keys:()=>[['a',FIRST[foc.setup]?FIRST[foc.setup][3][0]:'Set up','act:0']]},
+ crash:{head:()=>'<span class="t">The game stopped unexpectedly</span><span class="end">Your save from 22:14 is safe</span>',rows:()=>CRASH.map((s,i)=>row(i,s[0],'','')),info:i=>({t:CRASH[i][0],p:CRASH[i][1],act:CRASH[i][2]}),
+  keys:()=>[['a','Select','act:0'],['b','Launcher','go:play']]}};
+
+/* Kenney's Input Prompts (CC0), as in the game */
+const ART='../../assets/glyphs/kenney/',PS='playstation_button_color_',PT='playstation_trigger_',XB='xbox_button_color_',KB='keyboard_';
+const GL={ps:{a:[PS+'cross'],b:[PS+'circle'],x:[PS+'square'],y:[PS+'triangle'],lr:[PT+'l1_alternative',PT+'r1_alternative'],l2r2:[PT+'l2_alternative',PT+'r2_alternative']},
+ xb:{a:[XB+'a'],b:[XB+'b'],x:[XB+'x'],y:[XB+'y'],lr:['xbox_lb','xbox_rb'],l2r2:['xbox_lt','xbox_rt']},
+ kb:{a:[KB+'enter'],b:[KB+'escape'],x:[KB+'x'],y:[KB+'y'],lr:[KB+'q',KB+'e'],l2r2:[KB+'z',KB+'c']}};
+const src=n=>self.INLINE?.[n]||ART+n+'.png';
+const gl=k=>GL[glyph][k].map(n=>`<img src="${src(n)}" alt="${n.replace(/^.*_(?=[a-z])/,'')}">`).join('');
+
+const set=(e,h)=>{if(e.h!==h){e.innerHTML=e.h=h;return 1}};
+const slide=(bar,b)=>{if(!b)return;const p=parseFloat(getComputedStyle(b).paddingLeft);bar.style.transform=`translateX(${b.offsetLeft+p}px) scaleX(${b.offsetWidth-2*p})`};
+$('tabs').innerHTML=TABS.map(t=>`<button role="tab" data-t="${t[0]}" data-do="go:${t[0]}">${t[1]}</button>`).join('')+'<i class="bar"></i>';
+function draw(){
+  const v=VIEW[page],i=foc[page],alone=page==='setup'||page==='crash';
+  win.dataset.v=v?'page':'play';
+  win.classList.toggle('alone',alone);win.classList.toggle('crash',page==='crash');win.classList.toggle('blank',page==='setup'||!document.querySelector('#shot img:not(.gone)'));
+  $('tabs').querySelectorAll('button').forEach(b=>b.setAttribute('aria-selected',b.dataset.t===page));
+  slide($('tabs').querySelector('.bar'),$('tabs').querySelector('[aria-selected=true]'));
+  $('gL').src=src(GL[glyph].lr[0]);$('gR').src=src(GL[glyph].lr[1]);
+  document.querySelectorAll('#shot img').forEach((m,n)=>m.classList.toggle('on',n===pic));
+  $('capText').textContent=CAPS[pic];set($('capPips'),pips(4,pic));
+  let keys;
+  if(v){
+    const d=v.info(i),tabs=v.head(),two=/role="tab"/.test(tabs),list=$('list');
+    /* head: rebuilt only when its words change, so that the line under it can glide */
+    const plain=tabs.replace(/aria-selected="\w+"/g,'')+glyph;
+    if($('head').k!==plain){$('head').k=plain;const c=tabs.lastIndexOf('</button>')+9;$('head').innerHTML=two?`<img src="${src(GL[glyph].l2r2[0])}" alt="">${tabs.slice(0,c)}<img src="${src(GL[glyph].l2r2[1])}" alt="">${tabs.slice(c)}<i class="bar"></i>`:tabs}
+    else{const now=[...tabs.matchAll(/aria-selected="(\w+)"/g)].map(m=>m[1]);$('head').querySelectorAll('button').forEach((b,n)=>b.setAttribute('aria-selected',now[n]))}
+    if(two)slide($('head').querySelector('.bar'),$('head').querySelector('[aria-selected=true]'));
+    /* rows: only the ones that changed; a switch slides */
+    const R=v.rows(),box=$('rows');
+    if(box.k!==page+group+ver||box.children.length!==R.length){box.k=page+group+ver;box.innerHTML=R.join('');list.scrollTop=0}
+    else R.forEach((h,n)=>{const e=box.children[n];if(box.r[n]===h)return;const a=e.querySelector('.sw'),b=/class="sw( on)?/.exec(h);if(a&&b&&e.querySelector('b').innerHTML===/<b>(.*?)<\/b>/.exec(h)[1])a.classList.toggle('on',!!b[1]);else e.outerHTML=h});
+    box.r=R;
+    set($('big'),v.go?`<button class="go" data-i="${FIRST.length}"><div><strong>${v.go[0]}</strong><span>${v.go[1]}</span></div></button>`:'');
+    set($('info'),`<div><h2>${esc(d.t)}</h2><p>${esc(d.p)}</p>`+(d.ch?`<div class="ch" role="radiogroup">${d.ch.map((c,n)=>`<button role="radio" aria-checked="${n===d.at}" data-do="pick:${n}">${esc(c)}${tick}</button>`).join('')}</div>`:'')+(d.act?`<div class="act">${d.act.map((a,n)=>`<button data-do="act:${n}">${esc(a)}</button>`).join('')}</div>`:'')+'</div>');
+    $('col').querySelectorAll('[data-i]').forEach(e=>{const on=+e.dataset.i===i;e.classList.toggle('f',on);if(e.classList.contains('go'))e.classList.toggle('ring',on)});
+    const f=box.querySelector('.f'),hl=$('hl');hl.style.opacity=f?1:0;
+    if(f){hl.style.height=f.offsetHeight+'px';hl.style.transform=`translateY(${f.offsetTop}px)`;const a=f.offsetTop,b=a+f.offsetHeight+8;if(a<list.scrollTop)list.scrollTop=a;else if(b>list.scrollTop+list.clientHeight)list.scrollTop=b-list.clientHeight}
+    keys=v.keys();
+  }else{
+    set($('vers'),['02.11','01.04'].map((x,n)=>`<button role="radio" data-i="${n+1}"><b>${x}</b><span>${modText(x)}</span></button>`).join(''));
+    $('vers').querySelectorAll('button').forEach((b,n)=>b.setAttribute('aria-checked',ver===['02.11','01.04'][n]));
+    $('say').textContent=ver==='02.11'?'Last played today, 22:14. Your save is backed up.':'Last played yesterday, 20:48. Your save is backed up.';
+    $('go').classList.toggle('busy',!!busy);
+    if(!busy){$('goT').textContent='Play';$('goS').textContent=opt('res').replace(/.* x /,'').replace('2160','4K').replace(/^(\d+)$/,'$1p')+(val.aa>1?', DLSS '+opt('aa'):'')+(val.rt?', ray tracing':'')}
+    win.querySelectorAll('.deck [data-i],#skip').forEach(b=>b.classList.toggle('ring',+b.dataset.i===i));
+    $('skip').setAttribute('aria-checked',!!skip);$('skip').querySelector('.sw').classList.toggle('on',!!skip);
+    keys=[['a',['Play','Choose','Choose','Switch'][i],'act:0'],['y','Version','verx'],...(win.classList.contains('blank')?[]:[['x','Next picture','pic']])];
+  }
+  set($('keys'),keys.map(k=>`<button data-do="${k[2]}">${gl(k[0])}${esc(k[1])}</button>`).join(''));
+}
+
+/* ---------- what things do ---------- */
+function start(name){
+  if(busy)return;busy=1;page='play';foc.play=0;
+  const S=[['Checking','Looking at your game files'],['Saving','Keeping a copy of your save'],['Starting',name||'Gran Turismo 5']];let n=0;
+  const tick=()=>{ if(n<S.length){$('goT').textContent=S[n][0];$('goS').textContent=S[n][1];$('bar').style.transform=`scaleX(${++n/S.length})`;timer=setTimeout(tick,1150)}
+    else if(n++===S.length){$('goT').textContent='Playing';$('goS').textContent='This window closes with the game';timer=setTimeout(tick,2600)}
+    else{busy=0;$('bar').style.transform='scaleX(0)';draw()} };
+  draw();tick();
+}
+function setPreset(n){preset=(n+PRE.length)%PRE.length;Object.assign(val,PRE[preset][2]);say('Saved')}
+function choose(n){
+  const i=foc.settings; if(!i)return setPreset(n);
+  const s=SET[group][i-1];val[s[0]]=(n+s[2].length)%s[2].length;if(s[0]==='skp')skip=val.skp;
+  if(s[0]in PRE[0][2])preset=PRE.findIndex(p=>Object.keys(p[2]).every(k=>p[2][k]===val[k]));say('Saved');
+}
+const DO={
+ go(p){page=p;ask=0;say('')},
+ next(d){const n=TABS.findIndex(t=>t[0]===page);if(n>=0){page=TABS[(n+ +d+5)%5][0];ask=0;say('')}},
+ ver(v){ver=v;foc.mods=foc.saves=0},verx(){DO.ver(ver==='02.11'?'01.04':'02.11')},
+ pic(){pic=(pic+1)%4},group(g){group=g;foc.settings=1},
+ groupn(d){const k=Object.keys(SET);DO.group(k[(k.indexOf(group)+ +d+k.length)%k.length])},
+ pick(n){choose(+n)},step(d){const i=foc.settings;choose((i?val[SET[group][i-1][0]]:preset)+ +d)},say(t){say(t)},
+ act(n){n=+n;const i=foc[page];
+  if(page==='play'){if(!i)start();else if(i<3)ver=i===1?'02.11':'01.04';else{skip=skip?0:1;val.skp=skip;say(skip?'Hold Shift or Start to open this window again':'')}}
+  else if(page==='settings')DO.step(1);
+  else if(page==='mods'){const L=MODS[ver],m=L[i];
+    if(!m)say(n?'Opens the mods folder':'Opens a file picker');
+    else if(!n){m[2]=m[2]?0:1;say('Saved')}
+    else if(n===1){if(i<L.length-1){[L[i],L[i+1]]=[L[i+1],L[i]];foc.mods++;say('Saved')}else say('Already last')}
+    else if(ask){L.splice(i,1);ask=0;foc.mods=0;say('Removed')}else ask=1}
+  else if(page==='saves')say(n?'Opens the saves folder':SAVES[ver][i]?'Restored. The save you had is kept.':'Copied. Your 02.11 save is kept.');
+  else if(page==='system')say(SYS[i][3][n]+': done in this mock-up');
+  else if(page==='setup'){if(i===FIRST.length)DO.go('play');else say(FIRST[i][3][n]+': opens here')}
+  else if(page==='crash'){if(i<2)start(i?'':'Safe mode');else if(i===2)say('Report created');else DO.go('play')}}};
+const run=s=>{const k=s.indexOf(':');DO[k<0?s:s.slice(0,k)](k<0?'':s.slice(k+1));if(!s.startsWith('act:2'))ask=0;draw()};
+const count=()=>page==='play'?4:VIEW[page].rows().length+(VIEW[page].go?1:0);
+const move=d=>{const n=count();foc[page]=(foc[page]+d+n)%n;ask=0;draw()};
+const side=d=>{if(page==='settings')run('step:'+d);else if(page==='play'){foc.play=foc.play?0:1;draw()}};
+const tab2=d=>{if(page==='settings')run('groupn:'+d);else if(page==='mods'||page==='saves')run('verx')};
+const press={a:()=>run('act:0'),b:()=>{if(page!=='setup')run('go:play')},x:()=>run(page==='play'?'pic':page==='settings'||page==='setup'||page==='crash'?'say:':'act:1'),y:()=>run(page==='play'?'verx':page==='mods'&&MODS[ver][foc.mods]?'act:2':'say:'),l:()=>run('next:-1'),r:()=>run('next:1'),l2:()=>tab2(-1),r2:()=>tab2(1),up:()=>move(-1),down:()=>move(1),left:()=>side(-1),right:()=>side(1)};
+
+win.addEventListener('click',e=>{
+  const d=e.target.closest('[data-do]');if(d)return run(d.dataset.do);
+  const r=e.target.closest('[data-i]');if(!r)return;
+  const was=foc[page];foc[page]=+r.dataset.i;ask=0;
+  const s=e.target.closest('[data-s]');
+  if(s&&was===foc[page])return run('step:'+s.dataset.s);
+  if(page==='play'||(page==='mods'&&e.target.closest('.sw'))||r.classList.contains('go'))return run('act:0');
+  draw();
+});
+const KEY={Enter:'a',' ':'a',Escape:'b',x:'x',y:'y',q:'l',e:'r',z:'l2',c:'r2',ArrowUp:'up',ArrowDown:'down',ArrowLeft:'left',ArrowRight:'right'};
+addEventListener('keydown',e=>{const k=KEY[e.key.length===1?e.key.toLowerCase():e.key];if(!k||e.ctrlKey||e.metaKey||e.altKey||e.target.closest('.mock'))return;e.preventDefault();if(glyph!=='kb'){glyph='kb';mock()}press[k]()});
+/* a real controller works too */
+let held={},loop=0;
+const poll=()=>{const p=[...navigator.getGamepads()].find(Boolean);if(p){const b=n=>p.buttons[n]?.pressed,s={a:b(0),b:b(1),x:b(2),y:b(3),l:b(4),r:b(5),l2:b(6),r2:b(7),up:b(12)||p.axes[1]<-.5,down:b(13)||p.axes[1]>.5,left:b(14)||p.axes[0]<-.5,right:b(15)||p.axes[0]>.5},t=performance.now();
+  for(const k in s){if(!s[k])held[k]=0;else if(!held[k]||(t>held[k]&&/up|down|left|right/.test(k))){held[k]=t+(held[k]?90:320);const g=/054c|playstation|dualsense|wireless controller/i.test(p.id)?'ps':'xb';if(g!==glyph){glyph=g;mock()}press[k]()}}}
+  loop=requestAnimationFrame(poll)};
+addEventListener('gamepadconnected',()=>{if(!loop)poll()});
+
+/* ---------- controls of the mock-up, not of the launcher ---------- */
+function mock(){
+  const b=(l,on,f)=>`<button class="${on?'on':''}" data-m="${f}">${l}</button>`;
+  $('mGlyph').innerHTML='Buttons'+b('PlayStation',glyph==='ps','g:ps')+b('Xbox',glyph==='xb','g:xb')+b('Keyboard',glyph==='kb','g:kb');
+  $('mState').innerHTML='Show'+b('Launcher',page!=='setup'&&page!=='crash','p:play')+b('First start',page==='setup','p:setup')+b('After a crash',page==='crash','p:crash');
+}
+$('mock').addEventListener('click',e=>{const m=e.target.dataset.m;if(!m)return;const v=m.slice(2);if(m[0]==='g')glyph=v;else DO.go(v);draw();mock()});
+document.querySelectorAll('#shot img').forEach(m=>{const bad=()=>{m.classList.add('gone');draw()};if(m.complete&&!m.naturalWidth)bad();else m.addEventListener('error',bad)});
+const size=new ResizeObserver(()=>{const w=win.clientWidth;win.classList.toggle('narrow',w<=900&&w>560);win.classList.toggle('phone',w<=560);draw()});size.observe(win);document.fonts?.ready.then(draw);
+const h=location.hash.slice(1);if(VIEW[h])page=h;
+draw();mock();
+}
+</script>
+</body>
+</html>

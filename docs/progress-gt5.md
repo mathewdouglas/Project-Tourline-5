@@ -1,5 +1,18 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-28, `feature/launcher-ui`: the launcher has a window (`PT5_LAUNCHER_UI`, 1; `0` as in 0.8.8). For 0.8.9.**
+
+- **What it is:** `tourline5.exe` opens a window for controller, keyboard and mouse, drawn with Direct2D, no new files in the player ZIP but the typeface's licence. Play is chosen already; settings, mods, saves, system, setup and a page after a crash. The window closes when the game's window is there and comes back only after a crash, a freeze or an error (user's decision). Design, files and decisions: `docs/plan-launcher-ui.md`, section 0.
+- **Nothing of the old launcher is lost:** all of its questions, warnings and reports go through `launcher/dialogs.h`, which shows them in the window while it is open and as Windows dialogs otherwise. The command line, the `.cmd` files, RecompLauncher's setup and `PT5_SETUP_UI=0` work as before.
+- **RecompLauncher:** with `RL_SESSION` no window opens; a setup it made is recognised, so there is no setup step outside it either. A crash shows the page there too.
+- **Safe mode:** `RSX_RT=0`, `RSX_FG=0`, `RSX_AA=off`, no mods, for one start. Settings stay as they are.
+- **Settings file:** new key `[launcher] skip`. Presets are for resolution, upscaler and automatic detail, limited by the monitor; the limits (4, 8 and 12 GB of video memory, 4 and 8 logical CPUs) are estimates, not measured on such PCs.
+- **Found while building it:** a game that froze and was closed by hand ends with code 0; the old launcher offered a report for that, so the window opens for it too.
+- **Checked:** `launcher_ui.py` (56 checks, every page as a picture), `launcher_window.py` (the real window on an invisible desktop, a stand-in game: start, crash, freeze, error, safe mode, skip, RecompLauncher, setup with a controller, moved disc, failed setup, mods, saves, update notice, 02.11 beside 01.04), and all older launcher tests: `player_setup.py`, `launcher_saves_updates.py`, `issue_103_headless_pkg.py`, `issues_89_91.py`, `recomplauncher_manifest.py`, `player_package.py`, `crash_report_events.py`.
+- **With the real game (0.8.8's 01.04 engine, new storage, only controller buttons):** setup from the disc alone took 55 s, RPCS3's download included. The first start linked the disc's data for 21 s; setup does that itself now. After that the game's window is there 0.7 s after Play. The launcher's window closes, the game is in front, a normal exit ends the launcher with 0. With `RSX_FAIL_TEST=close` the crash page comes to the front, exit code 1.
+- **Not checked:** a real controller in the launcher (XInput and SDL reading is written, the tests send its button messages), other PCs' presets, screens smaller than 1280 pixels on a real handheld, and 02.11 with the real game.
+- **Tests that build the launcher** need more sources now: `scripts/test/launcher_build.py`.
+
 **2026-12-27, `feature/0.8.9-record`: ray tracing in menus: shade that stayed behind on a turning car, stripes behind the main menu, a light that jumped.**
 
 - **A faint second wheel arch on the bumper of a turning car** (car list, reported by the user, who also saw what it was: the front arch's
@@ -207,6 +220,15 @@ from recordings made for 0.8.4 to 0.8.8; **the fix is written, not built or run 
 - **Removed, runtime:** `RSX_VRAW_BATCH`, `RSX_VP_REUSE`, `RSX_VCB_RANGE`, `RSX_VTXCACHE_WRITE_WATCH`, `RSX_ZETA_IMPORT`, `RSX_SHADER_TIER`, `RSX_PSO_SEED_EARLY`, `RSX_PSO_SEED_GATE`, `RSX_MV_KEEP_BLEND`. The disc pass still seeds the driver (`s_disc_seed`). Shader text, root signature and pipeline descriptions with default settings were not touched. About 18,600 lines in all. There is no switch back: every one of these was off.
 - **What it may bring (hypothesis):** `regpromo` put a second copy of loops into W4's lifted source. Without it that source is 20% shorter, and `spu_selfloop.py` takes nine loops it had to leave out (`b0196FF40` 0x9500, 0x96A0, 0x9E10, 0xA408, 0xB240, 0xBB18, 0xC5E0, 0xFA78, 0xFD60).
 - **To do before it counts:** a fresh lift of both engines compared with the old one, every `native_*.py`, the nine loops against the plain code bit by bit, `record_thread.py`, both builds, races on both.
+
+**2026-12-27, `feature/0.8.8-kept-cars`: 0.8.8 built from `c9d78ea1` and published. Gate passed; the scan has a new Microsoft label on the launcher, accepted by the user.**
+
+- **Build:** ZIP 240,142,861 bytes, SHA-256 `ba8bb14f9e25e0b19424a6923ce46fd9025da39c2ebe125ec7c427d7512ad5ea`. Fresh PGO profiles for both engines, all steps but the scan done in about 2 hours.
+- **Gate:** passed, 4b on both engines too (59.94 FPS each). Capped at 60, three runs a side against 0.8.7: 59.93 and 59.93 (01.04 Monza), 59.94 and 59.94 (time trial), 59.89 and 59.43 (02.11 Monza).
+- **Without the cap, 1080p, crowded Monza, final builds, alternating, 01.04 (4 a side):** 89.2 FPS against 88.7 in 0.8.7, CPU 90.6 against 92.3 ms a frame, p99 20.3 against 20.5 ms. Single races 84.7 to 92.0: no difference shown.
+- **02.11 (two sets of 4 a side):** without the first race of each set 84.5 against 85.4 FPS (7 a side, single races 79.4 to 88.6); with them 81.2 against 82.2. No difference shown.
+- **The first 02.11 race of a set is slow, whichever version it is:** 57.6 FPS with 0.8.8 in the first set, 59.5 with 0.8.7 in the second, which was run in the other order to find this out. GPU 10.2 to 10.7 ms a frame against 5.0, from the start of the race on, with about as many draws. The gate's first 02.11 race (0.8.7) has it weaker, 6.3 ms. The harness starts a set with a fresh copy of the shader cache; that this is the cause is a hypothesis, not looked into. Earlier comparisons with an unexplained slow first run may have the same reason.
+- **VirusTotal:** Webroot on the ZIP and both engines, as in 0.8.7. `tourline5.exe`: 1 of 69, **new label `Microsoft=Trojan:Win32/Detplock`**; its sources are those of 0.8.7, only the settings built into it grew. A new analysis asked for did not end within 30 minutes. Defender on this PC (signatures 1.467.186.0) finds nothing in the launcher or the ZIP. DLLs 0, the XeSS ones included. The user accepted it on 2026-12-27.
 
 **2026-12-27, `feature/0.8.8-kept-cars`: checks before the 0.8.8 release build. Nothing found that stops it.**
 

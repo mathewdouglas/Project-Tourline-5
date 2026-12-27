@@ -184,8 +184,9 @@ static fs::path create(const Target& v) {
         return final;
     } catch (...) { try { remove_own(v, staged); } catch (...) {} throw; }
 }
-static void before_play() {
-    if (!keep()) return;
+// True when a copy of the save as it is now exists.
+static bool before_play() {
+    if (!keep()) return false;
     try {
         // Left by a launcher that was stopped part-way. A replaced save
         // (.replaced-*) is never removed here: it may be the only copy.
@@ -197,17 +198,19 @@ static void before_play() {
         }
         if (any_pending(*target)) {
             log(L"not backed up: the game was stopped while it put a GT5 " + std::wstring(target->version) + L" save in place. It finishes that now.");
-            return;
+            return false;
         }
         const auto files = current_files(*target);
-        if (files.empty()) return;
+        if (files.empty()) return false;
         if (!complete(files)) {
             log(L"not backed up: the GT5 " + std::wstring(target->version) + L" save has empty or missing files. Restore a save.cmd can bring back an earlier one.");
-            return;
+            return false;
         }
         create(*target); prune(*target);
+        return true;
     } catch (const Failure& f) { log(L"backup failed: " + f.message); }
       catch (const std::exception& e) { log(L"backup failed: " + crash_report::widen(e.what())); }
+    return false;
 }
 // Replaces the version's save with a backup. The current save is backed up
 // first; if anything fails, the save that was there is put back.
@@ -270,6 +273,13 @@ static void restore(const Snapshot& s) {
     try { remove_own(v, staged); remove_own(v, replaced); prune(v); } catch (...) {}
 }
 
+// "27 December 2026, 20:14"
+static std::wstring when(const Snapshot& s) {
+    const auto t = local(s.time); wchar_t date[128]{}, time[64]{};
+    GetDateFormatEx(LOCALE_NAME_USER_DEFAULT, 0, &t, L"d MMMM yyyy", date, 128, nullptr);
+    GetTimeFormatEx(LOCALE_NAME_USER_DEFAULT, TIME_NOSECONDS, &t, nullptr, time, 64);
+    return std::wstring(date) + L", " + time;
+}
 static std::wstring describe(const Snapshot& s) {
     const auto t = local(s.time);
     wchar_t date[128]{}, time[64]{}, size[32]{};
@@ -292,7 +302,7 @@ static const Target& choose_version(bool explicit_target) {
     td.pButtons = buttons; td.cButtons = 2; td.nDefaultButton = target == &targets[1] ? 211 : 104;
     td.dwCommonButtons = TDCBF_CANCEL_BUTTON; brand(td);
     int choice = IDCANCEL;
-    if (FAILED(TaskDialogIndirect(&td, &choice, nullptr, nullptr))) fail(L"Could not open save selection.");
+    if (FAILED(task_dialog(&td, &choice, nullptr, nullptr))) fail(L"Could not open save selection.");
     if (choice == IDCANCEL) throw Cancelled{};
     return targets[choice == 211 ? 1 : 0];
 }
@@ -329,10 +339,10 @@ static void restore_command(const std::wstring& wanted, bool explicit_target) {
     td.pButtons = buttons; td.cButtons = 1; td.nDefaultButton = IDCANCEL;
     td.dwCommonButtons = TDCBF_CANCEL_BUTTON; brand(td);
     int choice = IDCANCEL, radio = 0;
-    if (FAILED(TaskDialogIndirect(&td, &choice, &radio, nullptr))) fail(L"Could not open save selection.");
+    if (FAILED(task_dialog(&td, &choice, &radio, nullptr))) fail(L"Could not open save selection.");
     if (choice != 100 || radio < 1000 || radio >= 1000 + static_cast<int>(shown)) throw Cancelled{};
     restore(all[radio - 1000]);
-    MessageBoxW(nullptr, (L"Your GT5 " + std::wstring(v.version) + L" save was restored:\n\n" + labels[radio - 1000]).c_str(),
+    message_box((L"Your GT5 " + std::wstring(v.version) + L" save was restored:\n\n" + labels[radio - 1000]).c_str(),
                 L"Project Tourline 5 - restore a save", MB_OK | MB_ICONINFORMATION);
 }
 }

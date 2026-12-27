@@ -48,7 +48,7 @@
 namespace crash_report {
 namespace fs = std::filesystem;
 
-enum class Kind { none, crash, freeze, renderer, error, setup };
+enum class Kind { none, crash, freeze, renderer, error, setup, manual };   // manual: made from the launcher without a stop
 
 struct Analysis {
     Kind kind = Kind::none;
@@ -365,7 +365,7 @@ inline std::string game_info() {
 // ---- The issue text ----
 inline const char* kind_title(Kind k) {
     return k == Kind::renderer ? "Graphics error" : k == Kind::crash ? "Crash" : k == Kind::freeze ? "Freeze"
-         : k == Kind::setup ? "Setup error" : "Error exit";
+         : k == Kind::setup ? "Setup error" : k == Kind::manual ? "Problem" : "Error exit";
 }
 
 // A setup or launcher error (the message the launcher showed), as a report.
@@ -388,6 +388,8 @@ inline std::string summary(const Analysis& a, const std::string& sys, const std:
     if (a.kind == Kind::setup) {
         s += "**What happened:** setup " + a.what + "\n\n";
         s += "**What were you doing?** (please describe: first setup, version change, mod install, which folders you chose)\n\n\n";
+    } else if (a.kind == Kind::manual) {
+        s += "**What is wrong?** (please describe, and say where: menu, mode, track, car)\n\n\n";
     } else {
         s += "**What happened:** the game " + a.what + ".\n\n";
         s += "**What were you doing?** (please describe: mode, track, car, what you pressed)\n\n\n";
@@ -640,7 +642,7 @@ inline Report write(const fs::path& data, const Analysis& a, const fs::path& gam
     const Scrubber sc = scrubber();
     SYSTEMTIME st; GetLocalTime(&st);
     char stamp[64];
-    snprintf(stamp, sizeof stamp, "%s-%04u%02u%02u-%02u%02u%02u", a.kind == Kind::renderer ? "graphics" : a.kind == Kind::crash ? "crash" : a.kind == Kind::freeze ? "freeze" : a.kind == Kind::setup ? "setup" : "error",
+    snprintf(stamp, sizeof stamp, "%s-%04u%02u%02u-%02u%02u%02u", a.kind == Kind::renderer ? "graphics" : a.kind == Kind::crash ? "crash" : a.kind == Kind::freeze ? "freeze" : a.kind == Kind::setup ? "setup" : a.kind == Kind::manual ? "report" : "error",
              st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
     const fs::path dir = data / L"logs" / L"reports";
     fs::create_directories(dir);

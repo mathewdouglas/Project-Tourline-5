@@ -295,6 +295,7 @@ bool known_key(std::string_view section, std::string_view key)
         {"performance", "lane_cores"},   /* the old key (off by default then): read no more */
         {"debug", "verbose_log"},
         {"debug", "export_enabled"},
+        {"launcher", "skip"},
     };
     for (const auto& k : kKnown)
         if (section == k.section && key == k.key) return true;
@@ -776,6 +777,7 @@ void parse_into(const toml::table& tbl, Gt5pSettings& s)
     read_bool(tbl["detail"]["auto"], "detail.auto", s.auto_detail);
     read_tristate(tbl["debug"]["verbose_log"], "debug.verbose_log", s.verbose_log);
     read_bool(tbl["debug"]["export_enabled"], "debug.export_enabled", s.debug_export);
+    read_bool(tbl["launcher"]["skip"], "launcher.skip", s.launcher_skip);
 }
 
 /* Hand the settings the runtime reads from the environment over to it. */
@@ -1540,7 +1542,12 @@ bool gt5p_settings_save(const Gt5pSettings& s, const std::string& path)
          "verbose_log = " << verbose << "\n"
          "# Keep up to 2 MiB of recent output per stream and enable F3 debug ZIP exports.\n"
          "# Applies immediately in F1. Off by default; GT5P_DEBUG_EXPORT=0 disables it.\n"
-         "export_enabled = " << (s.debug_export ? "true" : "false") << "\n";
+         "export_enabled = " << (s.debug_export ? "true" : "false") << "\n"
+         "\n"
+         "[launcher]\n"
+         "# true = tourline5.exe starts the game right away. Hold Shift, or Start on a\n"
+         "# controller, while it starts to get its window back.\n"
+         "skip = " << (s.launcher_skip ? "true" : "false") << "\n";
     return (bool)f.flush();
 }
 
@@ -1566,7 +1573,7 @@ void gt5p_settings_low_end(Gt5pSettings& s)
 /* True when the GPU the renderer picks (the first high-performance adapter) shares
  * the system memory: a handheld, or a laptop or desktop without a graphics card.
  * The DLLs are loaded here so that the tools that link this file need no D3D. */
-static bool built_in_graphics(std::string& name)
+bool gt5p_built_in_graphics(std::string& name)
 {
     bool uma = false;
 #ifdef _WIN32
@@ -1609,10 +1616,32 @@ static bool first_start_profile(Gt5pSettings& s)
     const char* e = getenv("GT5P_WEAK_PC");
     if ((e && *e == '0') || getenv("GT5P_LOW_END")) return false;
     std::string gpu;
-    const bool weak = (e && *e == '1') || built_in_graphics(gpu);
+    const bool weak = (e && *e == '1') || gt5p_built_in_graphics(gpu);
     printf("[settings] first start: graphics \"%s\"%s\n", gpu.c_str(),
            weak ? ", built in: Low-end PC settings (F1 > SYSTEM changes them)" : "");
     if (weak) gt5p_settings_low_end(s);
+    return true;
+}
+
+/* Read with ifstream rather than with toml::parse_file, which opens a narrow path and
+ * so fails on a non-ASCII folder name on Windows. */
+static toml::parse_result parse_file(const fs::path& path, const std::string& name)
+{
+    std::ifstream f(path, std::ios::binary);
+    const std::string text((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+    return toml::parse(text, name);
+}
+
+bool gt5p_settings_read(const std::string& path, Gt5pSettings& s, bool* chosen)
+{
+    s = Gt5pSettings{};
+    if (chosen) *chosen = false;
+    std::error_code ec;
+    if (!fs::is_regular_file(from_utf8(path), ec)) return false;
+    const toml::parse_result res = parse_file(from_utf8(path), path);
+    if (!res) return false;
+    parse_into(res.table(), s);
+    if (chosen) *chosen = (bool)res.table()["performance"]["low_end"];
     return true;
 }
 
@@ -1644,11 +1673,7 @@ void gt5p_settings_load()
         else
             warn("could not write " + g_path + "; using defaults");
     } else {
-        /* Read it here rather than with toml::parse_file, which opens a
-         * narrow path and so fails on a non-ASCII folder name on Windows. */
-        std::ifstream f(path, std::ios::binary);
-        std::string text((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
-        toml::parse_result res = toml::parse(text, g_path);
+        toml::parse_result res = parse_file(path, g_path);
         if (!res) {
             const auto& err = res.error();
             warn(g_path + ":" + std::to_string(err.source().begin.line) + ": " +

@@ -16,6 +16,7 @@ import pathlib
 import subprocess
 import sys
 import tempfile
+import launcher_build
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 LAUNCHER_CPP = ROOT / "launcher" / "launcher.cpp"
@@ -68,8 +69,8 @@ def test_source_and_compile():
             "if errorlevel 1 exit /b 1\n"
             '"C:\\Program Files\\LLVM\\bin\\clang-cl.exe" /nologo /EHsc /utf-8 /std:c++20 /O2 '
             "/DUNICODE /D_UNICODE /D_WIN32_WINNT=0x0601 /D_CRT_SECURE_NO_WARNINGS "
-            f'/I"{work}" /I"{ROOT / "launcher"}" /Fo"{work / "launcher.obj"}" /Fe"{work / "tourline5.exe"}" '
-            f'"{LAUNCHER_CPP}" /link /SUBSYSTEM:WINDOWS '
+            f'/I"{work}" /I"{ROOT / "launcher"}" /Fo"{work.as_posix()}/" /Fe"{work / "tourline5.exe"}" '
+            f'"{LAUNCHER_CPP}" {launcher_build.SOURCES} /link /SUBSYSTEM:WINDOWS '
             "shell32.lib ole32.lib oleaut32.lib comctl32.lib bcrypt.lib uuid.lib user32.lib winhttp.lib\n",
             encoding="ascii",
         )

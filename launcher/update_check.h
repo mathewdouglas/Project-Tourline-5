@@ -114,7 +114,8 @@ static void open_page() {
 }
 static const wchar_t* const open_link = L"Open the download page\nExtract the new version to a folder of your choice and run its tourline5.exe. "
                                         L"Your saves, settings and game data stay in your storage.";
-// The notice. True when the player chose the download page instead of playing.
+static bool notice(const fs::path& home);
+// The notice before a start. True when the player chose the download page instead of playing.
 static bool offer(const fs::path& home) {
     if (silent_errors || quiet || env(L"PT5_UPDATE_CHECK") == L"0" || !env(L"RL_SESSION").empty()) return false;
     collect(home);
@@ -122,7 +123,13 @@ static bool offer(const fs::path& home) {
     const auto tag = crash_report::narrow(info.latest, CP_UTF8);
     // A reminder more than 3 days ahead means the PC's clock went back.
     if (info.off || !newer(tag) || info.skip == info.latest || (info.remind > now() && info.remind - now() <= 3 * 86400)) return false;
-    TASKDIALOG_BUTTON buttons[] = {{100, open_link}, {101, L"Play now\nYou will be reminded in 3 days."}, {102, L"Skip this version"}};
+    return notice(home);
+}
+// The same without a start waiting for it: the launcher's window (hub.h).
+static bool notice(const fs::path& home) {
+    auto info = load(home);
+    const auto tag = crash_report::narrow(info.latest, CP_UTF8);
+    TASKDIALOG_BUTTON buttons[] = {{100, open_link}, {101, ui::is_open() ? L"Later\nYou will be reminded in 3 days." : L"Play now\nYou will be reminded in 3 days."}, {102, L"Skip this version"}};
     const std::wstring title = L"Version " + crash_report::widen(number(tag)) + L" is available";
     TASKDIALOGCONFIG td{}; td.cbSize = sizeof td;
     td.dwFlags = static_cast<TASKDIALOG_FLAGS>(TDF_USE_COMMAND_LINKS | TDF_ALLOW_DIALOG_CANCELLATION);
@@ -132,7 +139,7 @@ static bool offer(const fs::path& home) {
     td.pButtons = buttons; td.cButtons = 3; td.nDefaultButton = 101;
     td.pszVerificationText = L"Don't check for updates"; brand(td);
     int choice = IDCANCEL; BOOL never = FALSE;
-    if (FAILED(TaskDialogIndirect(&td, &choice, nullptr, &never))) return false;
+    if (FAILED(task_dialog(&td, &choice, nullptr, &never))) return false;
     if (choice == 102) info.skip = info.latest;
     info.remind = now() + 3 * 86400; info.off = never;
     try { save(home, info); } catch (const Failure&) {} catch (const std::exception&) {}
@@ -145,7 +152,7 @@ static bool command(const fs::path& home) {
     const auto tag = address().empty() ? std::string{} : fetch(address());
     if (tag.empty()) {
         fwprintf(stderr, L"Could not check for updates.\n");
-        if (!silent_errors) MessageBoxW(nullptr, L"Could not check for updates. Check your internet connection, or look at:\n\n" PT5_RELEASES_URL,
+        if (!silent_errors) message_box(L"Could not check for updates. Check your internet connection, or look at:\n\n" PT5_RELEASES_URL,
                                         L"Project Tourline 5 - update", MB_OK | MB_ICONWARNING);
         return false;
     }
@@ -153,7 +160,7 @@ static bool command(const fs::path& home) {
     const auto latest = crash_report::widen(number(tag));
     if (!newer(tag)) {
         fwprintf(stderr, L"Up to date: %ls (newest release: %ls).\n", PT5_WIDE_VERSION, latest.c_str());
-        if (!silent_errors) MessageBoxW(nullptr, L"You have the newest version (" PT5_WIDE_VERSION L").", L"Project Tourline 5 - update", MB_OK | MB_ICONINFORMATION);
+        if (!silent_errors) message_box(L"You have the newest version (" PT5_WIDE_VERSION L").", L"Project Tourline 5 - update", MB_OK | MB_ICONINFORMATION);
         return true;
     }
     fwprintf(stderr, L"Version %ls is available; this is %ls.\n", latest.c_str(), PT5_WIDE_VERSION);
@@ -166,7 +173,7 @@ static bool command(const fs::path& home) {
     td.pszContent = L"You have version " PT5_WIDE_VERSION L".";
     td.pButtons = buttons; td.cButtons = 1; td.dwCommonButtons = TDCBF_CLOSE_BUTTON; brand(td);
     int choice = IDCLOSE;
-    if (FAILED(TaskDialogIndirect(&td, &choice, nullptr, nullptr))) fail(L"Could not open the update notice.");
+    if (FAILED(task_dialog(&td, &choice, nullptr, nullptr))) fail(L"Could not open the update notice.");
     if (choice == 100) open_page();
     return true;
 }
