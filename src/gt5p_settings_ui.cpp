@@ -3248,7 +3248,7 @@ MenuPlace menu_place()
         p.view = (int)m.view + 1; p.page = m.page; p.group = m.group_now(); p.row = m.at(); p.quit = m.qsel;
         id = modern_id(p.row);
     } else {
-        p.page = s_section; p.row = s_sel; p.quit = s_quit ? s_quit_sel : 0;
+        p.view = s_drop ? 1 + s_drop_sel : 0; p.page = s_section; p.row = s_sel; p.quit = s_quit ? s_quit_sel : 0;
         const std::vector<int> r = rows();
         if (s_sel >= 0 && s_sel < (int)r.size()) id = r[s_sel];
     }
