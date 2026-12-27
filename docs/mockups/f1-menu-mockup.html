@@ -1,0 +1,732 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>PC settings (F1): Original and Modern</title>
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@75..125,400..700&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:dark;--ink:#f6f6f4;--dim:#a3a6ac;--line:rgba(255,255,255,.08);--lift:rgba(255,255,255,.07);--blue:#0055ff;--ease:cubic-bezier(.22,.8,.2,1)}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:#1b1c1f;color:var(--ink);font:400 16px/1.45 Archivo,"Segoe UI Variable Text","Segoe UI",sans-serif;font-variant-numeric:tabular-nums;-webkit-font-smoothing:antialiased}
+button{all:unset;box-sizing:border-box;cursor:pointer}
+button:focus-visible{outline:2px solid var(--ink);outline-offset:2px;border-radius:6px}
+h1,h2,p{margin:0}svg{display:block;flex:none}
+
+/* The game's window. Everything in it is in the menu's own units, 720 high, and scales with the picture. */
+.fit{position:relative;max-width:1600px;margin:0 auto;overflow:hidden}
+.stage{position:absolute;left:0;top:0;width:1280px;height:720px;overflow:hidden;background:#0b0c0e;transform-origin:0 0;user-select:none}
+.game{position:absolute;inset:0;transition:transform .6s var(--ease),filter .4s}
+.game img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;opacity:0;transition:opacity .5s}
+.game img.on{opacity:1}
+.game .none{position:absolute;inset:0;background:linear-gradient(#5d7fa6 0,#a9bccd 46%,#5b6257 47%,#4a4c4e 60%,#333436 100%)}
+.theme{position:absolute;inset:0;opacity:0;visibility:hidden;transition:opacity .28s,visibility .28s}
+.stage[data-t=modern] .modern,.stage[data-t=original] .original{opacity:1;visibility:visible}
+
+/* ---------------- Modern ---------------- */
+/* the picture steps aside for the list, so the car stays in view */
+.stage[data-t=modern][data-v=menu] .game{transform:translate(-23%,-9%)}
+.stage[data-t=modern][data-v=quit] .game{filter:brightness(.8)}
+.shade{position:absolute;inset:0;pointer-events:none;transition:opacity .4s}
+.shade.r{background:linear-gradient(to left,#0b0c0e 40%,rgba(11,12,14,.95) 46%,rgba(11,12,14,.78) 51.5%,rgba(11,12,14,.46) 57%,rgba(11,12,14,.18) 63%,rgba(11,12,14,.04) 68%,rgba(11,12,14,0) 72%)}
+.shade.b{background:linear-gradient(to top,#0b0c0e 17%,rgba(11,12,14,.96) 30%,rgba(11,12,14,.86) 39%,rgba(11,12,14,.6) 47%,rgba(11,12,14,.28) 55%,rgba(11,12,14,.08) 62%,rgba(11,12,14,0) 67%)}
+.stage[data-v=quit] .shade.b{background:linear-gradient(to top,#0b0c0e 6%,rgba(11,12,14,.9) 22%,rgba(11,12,14,.72) 34%,rgba(11,12,14,.36) 47%,rgba(11,12,14,.1) 58%,rgba(11,12,14,0) 66%)}
+.shade.t{background:linear-gradient(rgba(8,9,11,.72),rgba(8,9,11,.5) 7%,rgba(8,9,11,.2) 14%,rgba(8,9,11,0) 21%)}
+.mtop{position:absolute;inset:0 0 auto;height:66px;display:flex;align-items:center;padding:0 30px 0 34px}
+.mtop .logo{width:54px;margin-right:30px}
+.mtop img,.mhead img{width:26px;height:26px;opacity:.88}
+.tabs{position:relative;display:flex;height:100%;margin:0 4px}
+.tabs button{padding:0 15px;display:flex;align-items:center;font-weight:500;color:rgba(246,246,244,.7);transition:color .2s}
+.tabs button:hover,.tabs [aria-selected=true]{color:var(--ink)}
+.bar{position:absolute;left:0;height:2px;width:1px;transform-origin:0 0;background:var(--ink);border-radius:1px;transition:transform .35s var(--ease);pointer-events:none}
+.tabs .bar{bottom:15px}
+.live{margin-left:auto;display:flex;align-items:baseline;gap:7px;color:var(--dim);font-size:14px}
+.live b{color:var(--ink);font-weight:600;font-size:16px}
+.info{position:absolute;left:34px;bottom:70px;top:352px;width:38%;display:flex;flex-direction:column}
+.info>div{animation:in .26s var(--ease)}
+@keyframes in{from{opacity:0;transform:translateY(5px)}}
+h1,.info h2{font-weight:600;font-stretch:115%;line-height:1.06;letter-spacing:-.018em;text-wrap:balance}
+.info h2{font-size:30px}
+.info p{margin-top:9px;color:#bfc2c7;font-size:15.5px;text-wrap:pretty}
+.info .when{margin-top:7px;color:var(--dim);font-size:14px;display:flex;gap:16px}
+.info .when span{display:flex;align-items:center;gap:6px}
+.ch{margin:11px 0 0 -12px;display:grid}
+.ch.two{grid-template-columns:1fr 1fr;column-gap:6px}
+.ch.three{grid-template-columns:1fr 1.25fr 1.1fr;column-gap:0;font-size:14.5px}.ch.three button{height:26px;padding:0 8px 0 12px}
+.ch button{display:flex;align-items:center;justify-content:space-between;height:30px;padding:0 12px;border-radius:7px;color:var(--dim);white-space:nowrap}
+.ch button:hover{background:var(--lift);color:var(--ink)}
+.ch [aria-checked=true]{color:var(--ink);font-weight:500}
+.ch svg{visibility:hidden}.ch [aria-checked=true] svg{visibility:visible}
+.big{margin-top:18px}
+.big b{font-size:26px;font-weight:600;font-stretch:108%}
+.track{position:relative;height:20px;margin-top:8px;cursor:pointer}
+.track::before,.track i{content:"";position:absolute;left:0;top:8.5px;height:3px;border-radius:2px;background:rgba(255,255,255,.2);width:100%}
+.track i{background:var(--ink);transition:width .18s var(--ease)}
+.track s{position:absolute;top:2px;width:16px;height:16px;margin-left:-8px;border-radius:50%;background:#fff;box-shadow:0 1px 5px rgba(0,0,0,.5);transition:left .18s var(--ease)}
+.track u{position:absolute;top:14px;width:2px;height:6px;margin-left:-1px;background:rgba(255,255,255,.55);border-radius:1px}
+.ends{display:flex;justify-content:space-between;margin-top:4px;color:var(--dim);font-size:14px}
+.axes{margin-top:16px;display:grid;grid-template-columns:72px 1fr;gap:9px 14px;align-items:center;font-size:14.5px;color:var(--dim)}
+.axes div{position:relative;height:6px;border-radius:3px;background:rgba(255,255,255,.16);overflow:hidden}
+.axes div i{position:absolute;inset:0;background:var(--ink);transform-origin:0 0;border-radius:3px}
+.mcol{position:absolute;left:45%;right:26px;top:66px;bottom:52px;display:flex;flex-direction:column}
+.mhead{position:relative;height:50px;flex:none;display:flex;align-items:center;gap:2px;padding-left:6px;margin-bottom:4px}
+.mhead button{padding:0 12px;height:100%;display:flex;align-items:center;font-weight:500;font-size:15.5px;color:var(--dim);white-space:nowrap}
+.mhead button:hover,.mhead [aria-selected=true]{color:var(--ink)}
+.mhead .bar{bottom:10px}
+.list{position:relative;flex:1;overflow:auto;scrollbar-width:none;padding-bottom:10px}
+.list.more{-webkit-mask:linear-gradient(to top,transparent,#000 40px);mask:linear-gradient(to top,transparent,#000 40px)}
+.hl{position:absolute;left:0;top:0;border-radius:9px;background:rgba(255,255,255,.1);box-shadow:inset 0 0 0 1.5px rgba(255,255,255,.9);transition:transform .2s var(--ease),height .2s var(--ease),width .2s var(--ease);pointer-events:none}
+.row{position:relative;display:flex;align-items:center;gap:14px;width:100%;height:50px;padding:0 20px}
+.row+.row::before{content:"";position:absolute;top:0;left:20px;right:20px;height:1px;background:var(--line)}
+.row.f::before,.row.f+.row::before{opacity:0}
+.row>b{font-weight:500;flex:1;white-space:nowrap}
+.row small{margin-left:9px;font-size:14px;font-weight:400;color:var(--dim)}
+.row em{font-style:normal;color:#cfd1d4;white-space:nowrap}
+.row.f em{color:var(--ink)}
+.row.off>b,.row.off em{color:#7b7e84}
+.row .dot{width:6px;height:6px;border-radius:50%;background:#ffb000;margin-left:9px;display:inline-block;vertical-align:2px}
+.val{display:flex;align-items:center;gap:4px;margin-right:-10px}
+.val div{text-align:right}
+.val kbd{display:grid;place-items:center;width:26px;height:34px;border-radius:6px;opacity:0;transition:opacity .15s}
+.val kbd:hover{background:rgba(255,255,255,.14)}
+.row.f .val kbd{opacity:1}
+.pips{display:none;justify-content:flex-end;gap:3px;margin-top:3px}
+.pips i{width:11px;height:2px;border-radius:1px;background:rgba(255,255,255,.28)}
+.pips i.on{background:var(--ink)}
+.row.f .pips{display:flex}.row.f .val em{display:block;line-height:1.25}
+.pips.line{position:relative;width:104px;height:2px;margin-left:auto;background:rgba(255,255,255,.28);border-radius:1px}
+.row.f .pips.line{display:block}
+.pips.line i{position:absolute;width:10px;height:6px;top:-2px;border-radius:3px;margin-left:-5px;background:var(--ink)}
+.sw{width:40px;height:23px;border-radius:12px;background:rgba(255,255,255,.2);position:relative;flex:none;transition:background .2s;margin-right:20px}
+.sw::after{content:"";position:absolute;width:17px;height:17px;left:3px;top:3px;border-radius:50%;background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.4);transition:transform .22s var(--ease)}
+.sw.on{background:var(--blue)}.sw.on::after{transform:translateX(17px)}
+.grid{display:grid;grid-template-columns:1fr 1fr;column-gap:10px}
+.grid .row{height:46px;gap:10px}
+.grid .row:nth-child(2)::before{opacity:0}
+.grid img{width:26px;height:26px;margin:-2px -3px}
+.key{min-width:30px;height:28px;padding:0 9px;display:grid;place-items:center;border-radius:6px;font-size:14.5px;font-weight:500;color:var(--ink);background:rgba(255,255,255,.1);box-shadow:inset 0 0 0 1px rgba(255,255,255,.14),inset 0 -2px rgba(0,0,0,.3)}
+.key.no{background:none;box-shadow:none;color:var(--dim);font-weight:400}
+.key.cap{background:var(--ink);color:#0b0c0e}
+.mfoot{position:absolute;inset:auto 0 0;height:52px;display:flex;align-items:center;padding:0 28px 0 24px;font-size:14.5px;color:#c9cbcf}
+.mfoot::before{content:"";position:absolute;top:0;left:34px;right:34px;height:1px;background:var(--line)}
+.mfoot div{display:flex;gap:4px}
+.mfoot button{display:flex;align-items:center;gap:6px;height:36px;padding:0 10px;border-radius:7px;white-space:nowrap}
+.mfoot button:hover{background:var(--lift);color:var(--ink)}
+.mfoot img,.peek img{width:28px;height:28px;margin:-4px -3px}
+.mfoot .need{margin-left:auto;align-items:center;gap:8px}
+.mfoot .need p{display:flex;align-items:center;gap:8px}
+.mfoot .need p::before{content:"";width:6px;height:6px;border-radius:50%;background:#ffb000}
+/* menu parts leave when the picture is looked at, the question asked or the menu closed */
+.part{transition:opacity .25s,transform .5s var(--ease),visibility .25s}
+.stage:not([data-v=menu]) .part{opacity:0;visibility:hidden}
+.stage:not([data-v=menu]) .mcol.part{transform:translateX(40px)}.stage:not([data-v=menu]) .info.part{transform:translateY(12px)}
+.stage:not([data-v=menu]) .shade.r{opacity:0}
+.stage:not([data-v=menu]):not([data-v=quit]) .shade{opacity:0}
+.peek{position:absolute;left:50%;bottom:26px;transform:translate(-50%,20px);opacity:0;visibility:hidden;display:flex;align-items:center;gap:20px;height:62px;padding:0 14px 0 26px;border-radius:12px;background:rgba(11,12,14,.86);box-shadow:inset 0 0 0 1px rgba(255,255,255,.1);transition:opacity .25s,transform .4s var(--ease),visibility .25s;white-space:nowrap}
+.stage[data-v=peek] .peek{opacity:1;visibility:visible;transform:translate(-50%,0)}
+.peek>b{font-weight:500}.peek .val{margin:0;min-width:190px;justify-content:flex-end}.peek .val kbd{opacity:1}.peek .val em{font-style:normal;display:block;line-height:1.25}.peek .pips{display:flex}.peek .pips.line{display:block}.peek .sw{margin:0}
+.peek button{display:flex;align-items:center;gap:6px;height:38px;padding:0 10px;border-radius:7px;font-size:14.5px;color:#c9cbcf}
+.ask{position:absolute;left:34px;bottom:88px;opacity:0;visibility:hidden;transform:translateY(12px);transition:opacity .25s,transform .45s var(--ease),visibility .25s}
+.stage[data-v=quit] .ask{opacity:1;visibility:visible;transform:none}
+.ask h1{font-size:46px}.ask p{margin:10px 0 24px;color:#c9cbcf;font-size:17px}
+.ask div{display:flex;gap:16px}
+.ask button{height:56px;min-width:190px;padding:0 24px;display:flex;align-items:center;font-size:18px;font-weight:600;font-stretch:108%;border-radius:10px;background:rgba(255,255,255,.13)}
+.ask button:first-child{background:var(--blue)}
+.ask .ring{outline:2px solid var(--ink);outline-offset:4px;border-radius:10px}
+.mtoast{position:absolute;right:24px;top:22px;height:44px;padding:0 18px 0 14px;display:flex;align-items:center;gap:10px;border-radius:10px;background:rgba(11,12,14,.86);box-shadow:inset 0 0 0 1px rgba(255,255,255,.1);font-weight:500;opacity:0;transform:translateY(-10px);transition:opacity .25s,transform .4s var(--ease)}
+.mtoast svg{color:#fff}
+.stage.toast .mtoast{opacity:1;transform:none}
+
+/* ---------------- Original: the measures are those of src/gt5p_settings_ui.cpp ---------------- */
+.original{font:400 12px/1 "Segoe UI","Segoe UI Variable Text",system-ui,sans-serif;letter-spacing:0;color:#bebebe}
+.odim{position:absolute;inset:0;background:rgba(0,0,0,.73)}
+.original [style],.original .a{position:absolute}
+.pan{position:absolute;width:960px;height:612px;top:56px;left:50%;margin-left:-480px;background:#1c1c1c linear-gradient(#2d2d30 0,#2d2d30 1px,#1b1b1b 2px,#090909 3px,#040404 8px,#1c1c1c 26px) no-repeat 0 0/100% 26px;box-shadow:0 0 0 1px #000}
+.original .ttl{left:0;right:0;top:3px;height:26px;line-height:26px;text-align:center;font-size:18px;color:#b2b2b2}
+.rule{position:absolute;left:0;right:0;height:1px;background:#4c4c4c}
+.obar{position:absolute;left:28px;right:28px;top:36px;height:26px;padding:0 36px;display:flex;justify-content:space-around;align-items:center;font-size:13px;color:#787878;background:linear-gradient(#030303,#222);border:solid #464646;border-width:1px 0}
+.obar.sel{border-color:#a80000}
+.obar button{position:relative;height:22px;line-height:21px}
+.obar .on{color:#f5f5f5;font-weight:700}.obar .on::after{content:"";position:absolute;left:0;right:0;bottom:-1px;height:2px;background:#c81010}
+.obar span{position:absolute;top:3px;width:17px;height:17px;border-radius:50%;background:linear-gradient(#0e0e0e,#2c2c2c);box-shadow:inset 0 0 0 1.5px #4a4a4a;color:#aaa;font:700 7.5px/17px "Segoe UI",sans-serif;text-align:center}
+.olab{position:absolute;left:20px;width:460px;height:23px;line-height:23px;text-align:right;font-size:15.2px;color:#bebebe;white-space:nowrap}
+.ofld{position:absolute;left:500px;width:260px;height:25px;line-height:22px;padding-left:12px;font-size:15.2px;color:#ccc;background:#000400;border-bottom:1px solid #63656b;white-space:nowrap;overflow:hidden;cursor:pointer}
+.odot{position:absolute;left:26px;right:26px;height:1px;background:repeating-linear-gradient(90deg,#606060 0 2px,transparent 2px 7px)}
+.otag{position:absolute;left:28px;height:23px;line-height:23px;font-size:10.5px;font-weight:600;color:#ed3c3c}
+.odrp{position:absolute;left:770px;width:26px;height:26px;border:1px solid #050505;background:linear-gradient(#7b7984,#4a494a 50%,#0a0a0a 50%,#030303 80%,#262626) center/20px 20px no-repeat #000;cursor:pointer}
+.odrp::after{content:"";position:absolute;left:7px;top:10px;border:5px solid transparent;border-top:6px solid #e7e7e7;border-bottom:0}
+.odrp.sel{border-color:#424242;background-color:#a80000}
+.ohelp{position:absolute;left:40px;right:40px;top:476px;text-align:center;font-size:12.3px;line-height:18px;color:#969696}
+.obtns{position:absolute;left:0;right:0;top:546px;display:flex;justify-content:center;gap:14px}
+.pill{width:136px;height:31px;border-radius:16px;text-align:center;font-size:16px;line-height:28px;color:#e8e8e8;border:1px solid #2e2e2e;background:linear-gradient(#7b7d8c,#393839 50%,#131313 50%,#030303 80%,#3c3c3c);box-shadow:inset 0 0 0 2px #000}
+.pill.sel{box-shadow:inset 0 0 0 2px #ed0000}
+.okey{position:absolute;height:32px;line-height:31px;padding-left:10px;width:132px;font-size:15.2px;color:#ccc;background:#000400;border:1px solid #050505;cursor:pointer;white-space:nowrap;overflow:hidden}
+.okey.sel{border-color:#a80000}.okey.cap{color:#ed3c3c}
+.okl{position:absolute;width:171px;text-align:right;font-size:15.2px;line-height:32px;height:32px}
+.odl{position:absolute;left:500px;width:260px;box-shadow:3px 3px #0e0e0e;z-index:3}
+.odl button{position:relative;display:block;width:100%;height:29px;line-height:26px;padding-left:26px;font-size:15.2px;color:#333;background:#ccc;border-bottom:1px solid #7f7f7f;white-space:nowrap;overflow:hidden}
+.odl .hi{background:linear-gradient(#9ab5ce,#def4fa)}
+.odl .cur::before{content:"";position:absolute;left:11px;top:13px;width:7px;height:2px;background:#737373}
+.osc{position:absolute;left:934px;top:96px;width:6px;height:345px;background:#080808}
+.osc i{position:absolute;left:0;width:6px;background:#969696}
+.optr{position:absolute;width:22px;height:32px;pointer-events:none;z-index:4;margin:-2px 0 0 -2px}
+.oq{position:absolute;left:50%;margin-left:-280px;top:175px;width:560px;height:372px;background:#1c1c1c linear-gradient(#2d2d30 0,#1b1b1b 2px,#090909 3px,#040404 8px,#1c1c1c 26px) no-repeat 0 0/100% 26px;box-shadow:0 0 0 1px #000;text-align:center}
+.oq p{position:absolute;left:0;right:0}
+.oq .obtns{top:305px;gap:20px}
+.original .pan,.original .oq,.original .odim{display:none}
+.stage[data-v=menu] .original .pan,.stage[data-v=menu] .original .odim,.stage[data-v=quit] .original .oq,.stage[data-v=quit] .original .odim{display:block}
+.otoast{position:absolute;right:12px;top:12px;width:196px;height:30px;padding-left:14px;font-size:14.2px;line-height:28px;color:#ececec;background:#1c1c1c;box-shadow:inset 3px 0 #3cbe5a,0 0 0 1px #000;opacity:0;transition:opacity .15s}
+.stage.toast .otoast{opacity:1}
+
+/* controls of the mock-up, not of the menu */
+.mock{max-width:1600px;margin:0 auto;padding:14px 4px;display:flex;flex-wrap:wrap;gap:6px 34px;font-size:14px;color:#a3a6ac}
+.mock div{display:flex;flex-wrap:wrap;gap:4px 14px;align-items:center}
+.mock button{padding:3px 0;border-bottom:1.5px solid transparent}
+.mock button:hover{color:var(--foreground,var(--ink))}
+.mock button.on{color:var(--foreground,var(--ink));border-color:currentColor}
+@media (min-width:1000px){body{padding:20px}.fit{border-radius:8px}}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{transition:none!important;animation:none!important}}
+</style>
+</head>
+<body>
+<div class="fit" id="fit"><div class="stage" id="stage" data-t="modern" data-v="menu">
+  <div class="game" id="game"><div class="none"></div><img src="pictures/3.jpg" alt=""><img src="pictures/4.jpg" alt=""><img src="pictures/2.jpg" alt=""></div>
+  <section class="theme original" aria-label="Original">
+    <div class="odim"></div><div class="pan" id="pan"></div><div class="oq" id="oq"></div><div class="otoast"></div>
+  </section>
+  <section class="theme modern" aria-label="Modern">
+    <div class="shade r"></div><div class="shade b"></div><div class="shade t"></div>
+    <header class="mtop part"><svg class="logo" viewBox="88 432 1048 404" role="img" aria-label="Project Tourline 5"><use href="#pt5"/></svg><img id="gL" alt=""><nav class="tabs" role="tablist" id="tabs"></nav><img id="gR" alt=""><div class="live"><b id="fps">60</b>FPS</div></header>
+    <div class="info part" id="info"></div>
+    <div class="mcol part"><div class="mhead" id="mhead" role="tablist"></div><div class="list" id="list"><div class="hl" id="hl"></div><div id="rows"></div></div></div>
+    <footer class="mfoot part" id="mfoot"></footer>
+    <div class="peek" id="peek"></div>
+    <div class="ask"><h1>Quit Gran Turismo 5?</h1><p>Anything since your last save is lost.</p><div id="askb"></div></div>
+    <div class="mtoast"><svg width="16" height="13" viewBox="0 0 14 12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M1.5 6.5l3.6 3.6L12.4 2"/></svg><span id="mtt"></span></div>
+  </section>
+</div></div>
+<div class="mock" id="mock"></div>
+<svg width="0" height="0" style="position:absolute"><defs><g id="pt5">
+  <path style="fill:#0a5bff" d="M235 435H575C622 437 642 462 632 497L592 590C575 627 545 646 505 646H266L220 752H92L176 560H488C504 558 515 535 515 528Q514 521 506 521H193Z"/>
+  <path style="fill:#e60014" d="M664 435H1100L1063 521H895L797 752H671L771 521H626Z"/>
+  <path fill="currentColor" d="M948 668H1131L1116 703H977L967 725H1078C1100 727 1110 745 1104 762L1090 795C1078 820 1050 833 1022 833H870L888 794H1030C1042 793 1053 775 1054 768Q1053 762 1046 761H905Z"/>
+</g></defs></svg>
+<script>
+{
+const START="";
+/* today's rows, as src/gt5p_settings_ui.cpp has them: page, label, help, live, choices, value, kind, key */
+const ITEMS=[
+["VIDEO","Resolution","Render resolution and window size. The game renders natively at it; at 21:9, 1440p is 3440 x 1440 and 4K 5120 x 2160. The view is the same at every resolution, only sharper. Applies live.",1,["1280 x 720","1920 x 1080","2560 x 1440","3840 x 2160 (4K)"],0,0,""],
+["VIDEO","Aspect ratio","21:9 makes the window ultrawide (2560x1080 at 1080p, 3440x1440 at 1440p): races and the dealer show a wider view, menus stay centred at 16:9. Best with 1080p. Takes effect after a restart.",0,["16:9","21:9 ultrawide"],0,0,""],
+["VIDEO","Window","Borderless fullscreen covers the whole monitor with a borderless window; the picture is scaled to fit, with black bars if its shape differs. Takes effect after a restart.",0,["Windowed","Borderless fullscreen"],0,0,""],
+["VIDEO","Antialiasing","Multisampling for what the game antialiases. The console used 2x; 4x is smoother and costs a little speed.",0,["Off","2x","4x","8x"],2,0,""],
+["VIDEO","Upscaler","Automatic uses NVIDIA DLSS on an RTX GPU, Intel XeSS on an Intel Arc card, and AMD FSR 3.1 otherwise (or when the preferred plug-in cannot start). NVIDIA DLSS needs an RTX GPU (pt5_upscale_dlss.dll, nvngx_dlss.dll). AMD FSR 3.1 runs on any DirectX 12 GPU (pt5_upscale_fsr.dll, amd_fidelityfx_dx12.dll). Intel XeSS runs on most newer GPUs of any maker, best on Intel Arc (pt5_upscale_xess.dll, libxess.dll). All three use the same shaders, so switching builds nothing new. Applies live.",1,["Automatic","NVIDIA DLSS","AMD FSR 3.1","Intel XeSS"],0,0,""],
+["VIDEO","Upscaling / AA","Native anti-aliasing (DLAA, or FSR Native AA) or upscaling from a lower render size with the upscaler above (falls back cleanly when it is unavailable). Replaces MSAA on the 3D scene while keeping the HUD at full resolution. SMAA is a light edge smoother for any GPU, without an upscaler. Applies live.",1,["Off","Native AA (DLAA)","Quality","Balanced","Performance","Ultra Performance","SMAA"],0,0,""],
+["VIDEO","Frame Generation","Shows extra, made-up frames between the game's own for smoother motion. 2x works on any DirectX 12 GPU; 3x and 4x need an RTX 50 GPU with NVIDIA's. Needs a fast display: 2x from about 120 Hz, 3x 175 Hz, 4x 240 Hz; below that it pauses, since it would hold the game under 60 FPS. Adds a little input delay. Applies live.",1,["Off","2x","3x","4x"],0,0,""],
+["VIDEO","Frame Generation type","Who makes the extra frames. Automatic follows the upscaler, and uses AMD FSR 3.1 where NVIDIA's cannot run. NVIDIA DLSS needs an RTX 40 or 50 GPU and Windows Hardware-Accelerated GPU Scheduling. AMD FSR 3.1 runs on any DirectX 12 GPU, with any upscaler. Applies live.",1,["Automatic","NVIDIA DLSS","AMD FSR 3.1"],0,0,""],
+["VIDEO","Ray tracing (Experimental)","Experimental ray tracing on the 3D scene before the HUD (works with DLSS, FSR, XeSS or SMAA). Contact AO and AO + Reflections run on any DirectX 12 GPU. RT Shadows (sun shadows + AO), RT Standard (+ car reflections), and RT Full (+ bounce light, night lights & light beams) use hardware ray tracing (RTX / RX 6000+). Off by default. Applies live.",1,["Off","Contact AO","AO + Reflections","RT Shadows","RT Standard","RT Full"],0,0,""],
+["VIDEO","Ray tracing quality","Trace resolution for ray tracing: Performance (0.5x) is fastest, Balanced (0.75x) sharpens shadows and reflections, and Ultra (1.0x) traces at full native resolution (recommended for RTX 40/50 GPUs). Applies live.",1,["Performance (0.5x)","Balanced (0.75x)","Ultra (1.0x)"],0,0,""],
+["VIDEO","Vsync","Synchronize presentation with the monitor's refresh. Off requests unsynchronized presentation; other frame limits still apply.",1,["On","Off"],0,0,""],
+["VIDEO","Variable refresh / allow tearing","For a variable refresh monitor (G-SYNC Compatible, FreeSync) set up in its menu and driver: shows each frame when ready. Without one it can tear. Replaces Vsync while in use; pauses while generated frames show. Can't confirm the monitor. Restart to apply.",0,["On","Off"],1,0,""],
+["VIDEO","Video memory budget","Keeps video memory under the budget Windows gives the game: when it is nearly full, textures unused for a while are released early instead of paging to system RAM. Auto-enabled on GPUs with 6 GB or less VRAM (RSX_VRAM_BUDGET=0 disables). The F8 report shows use and budget. Applies live.",1,["On","Off"],1,0,""],
+["VIDEO","FPS indicator","Show a small see-through panel in the top-left corner. FPS only shows the game frame rate; FPS + stats adds frame time (ms), Frame Generation (its rate, or Paused when the display is too slow for it, or Standby when there is nothing to generate) and total CPU usage. Applies live.",1,["Off","FPS only","FPS + stats"],0,0,""],
+["HDR","HDR output","Highlights such as the sun, lamps and reflections on paint shine brighter than white. Needs an HDR monitor with HDR turned on in Windows' display settings; otherwise the picture stays as it is. Takes effect after a restart.",0,["On","Off"],1,0,""],
+["HDR","Paper white","How bright the game's white is: menus, the race display, a white wall in daylight. Raise it in a bright room. Applies live.",1,["80 nits","100 nits","120 nits","150 nits","175 nits","200 nits","250 nits","300 nits","400 nits","500 nits"],5,0,""],
+["HDR","Peak brightness","How bright the brightest highlights get. Monitor uses what the monitor tells Windows; set it by hand if highlights look flat or lose their colour. Applies live.",1,["Monitor","400 nits","500 nits","600 nits","800 nits","1000 nits","1200 nits","1500 nits","2000 nits","4000 nits"],0,0,""],
+["SHADERS","Shader cache","Keep compiled shaders in the shadercache folder, so a screen seen before does not stutter while they are rebuilt.",0,["On","Off"],0,0,""],
+["SHADERS","Background shader compilation","Build new shaders on background threads, all at once, instead of stopping the picture to build them one by one. A new screen shows at once, its last details a moment later. Needs the shader cache.",0,["On","Off"],0,0,""],
+["SHADERS","Preload known shaders","In background (default): prepare learned menu, then race pipelines while the game starts. Before start: prepare them all first, on every CPU core but one; startup waits, with a progress badge. Needs shader cache; uses more memory; after a restart.",0,["In background","Before start","Off"],0,0,""],
+["SHADERS","Precompile game shaders","Build the shaders of every car and track on your GT5 disc before the game starts, so first visits do not stutter. When needed: at the first start of a new version, renderer setup or graphics driver (an unfinished pass continues). At next start: once more. Takes several minutes; Enter on its page stops it and the rest waits for the next start.",0,["When needed","At next start","Off"],0,0,""],
+["SHADERS","Background pipeline creation","Build driver pipelines on a background worker to reduce render stalls. First-seen details can appear a moment later while preparation finishes.",0,["On","Off"],0,0,""],
+["SHADERS","Prepare race pipelines","Prepare the race pipelines learned on earlier visits during loading. First visits can still compile new states. Needs background pipeline creation and shader cache; may extend loading and use more memory.",0,["On","Off"],0,0,""],
+["SHADERS","Draw while compiling","While a shader compiles, draw with a general interpreter shader instead of leaving the detail out or stopping the picture. Fewer missing details and hitches on first visits; the stand-in costs some GPU time. Takes effect after a restart.",0,["On","Off"],0,0,""],
+["SHADERS","Shader compiler","DXC builds guest shaders for modern graphics cards. FXC restores the older compiler. Each keeps its own cache; switching requires a restart and new shaders must be prepared.",0,["FXC","DXC"],1,0,""],
+["CONTROLLERS","PlayStation / other controllers","Read DualSense, DualShock, Switch and other controllers through SDL2.dll. Xbox controllers work either way.",0,["On","Off"],0,0,""],
+["CONTROLLERS","Keyboard as controller","Play with the keyboard when no controller is connected. The keys are on the Keyboard page (Z Cross, X Circle, Enter Start, arrows ... unless changed there).",1,["On","Off"],0,0,""],
+["CONTROLLERS","Mouse pointer in menus","Move the menus' arrow with the mouse: the highlight follows it, left click selects and right click goes back. Any controller or keyboard button puts the arrow back on the highlighted item. Menus only. Applies live.",1,["On","Off"],0,0,""],
+["CONTROLLERS","Button prompts","The button symbols the game shows. Auto follows the controller in use: Xbox and other pads, Switch pads and the keyboard get their own (Kenney's art); a PlayStation pad keeps the game's.",1,["Auto","PlayStation","Xbox","Nintendo","Keyboard"],0,0,""],
+["CONTROLLERS","Modern controls","Changes the game's player-one assignments: R2/RT accelerate, L2/LT brake, Cross/A gear up and Square/X gear down. No restores these four defaults. Other assignments stay. Applies live; use the game's normal Save to keep it.",1,["No","Yes"],0,0,""],
+["CONTROLLERS","Trigger dead zone","Removes the start of both triggers and rescales the remaining travel. Default 0% preserves existing input. Applies live.",1,["0%","2%","5%","10%","15%","20%"],0,0,""],
+["CONTROLLERS","Trigger response","Linear preserves existing response. Gentle gives finer control near rest; Quick reaches high pressure sooner. Both keep full travel. Applies live.",1,["Linear","Gentle","Quick"],0,0,""],
+["CONTROLLERS","Look around (right stick)","The right stick turns the view while you drive: around the car in the chase view, like turning your head in the others. Let go and the view goes back. All around: pull back to look behind; the game no longer gets the right stick in races, so use another control if you accelerate or brake with it. Off while the right stick is the D-Pad. Applies live. From gt5-recomp.",1,["Off","All around","Left and right only"],0,0,""],
+["CONTROLLERS","Right stick as D-Pad (RA)","Maps right-stick deflections to the D-Pad so you can adjust in-race RA functions (TCS, torque split, brake balance) without taking your thumb off the left stick. In race keeps normal right-stick look/camera in menus and Photo Mode. Applies live.",1,["Off","In race (RA)","Always"],0,0,""],
+["FEEDBACK","DualSense triggers","Fixed gives both triggers steady resistance. Responsive follows the car in races: the brake firms up and pulses when ABS works or a wheel locks; the throttle flutters with wheelspin, kicks on a gear change and stutters on the limiter. If your triggers change gears, they click. Applies live.",1,["Off","Fixed","Responsive"],0,0,""],
+["FEEDBACK","DualSense trigger strength","Strength of DualSense adaptive trigger resistance and vibration pulses (Low, Medium, or Strong). Applies live.",1,["Low","Medium","Strong"],2,0,""],
+["FEEDBACK","DualSense haptics","In races, feel each wheel instead of plain vibration: kerbs and bumps on their own side, front tyres as a high buzz, rear tyres as a low rumble, grip going away, gear changes, landings and hits. USB or Bluetooth. Applies live.",1,["Off","Light","Medium","Strong"],0,0,""],
+["FEEDBACK","DualSense lights","Rev counter turns the light bar from green to red with the engine and fills the five small lights, which blink when it is time to shift. Races only. Applies live.",1,["Normal","Rev counter"],0,0,""],
+["FEEDBACK","Xbox trigger rumble","Experimental: sends the game's large/small motor commands to supported left/right Xbox trigger motors through SDL2. No ABS or wheel-slip telemetry. Applies live.",1,["On","Off"],1,0,""],
+["FEEDBACK","SDL controller vibration","Game: the game's own vibration; also turn it on in the game's controller options. From the car: in races, the small motor plays the front tyres and the large one the rear, with kerbs, gear changes and hits. Bluetooth DualSense uses enhanced reports; power cycle it before using DirectInput in another app if needed. Applies live.",1,["Off","Game","From the car"],0,0,""],
+["HOTKEYS","Speed toggle (keyboard)","Keyboard key that cycles game speed (1x / 2x / 3x) in the game window. Default F2; any key name can also be set in gt5p_settings.toml (speed_hotkey_key). Applies live.",1,["F2","F4","F5","F6","F7","Tab","Backquote","Off"],0,0,""],
+["HOTKEYS","Speed toggle (controller)","Controller button that cycles game speed (1x / 2x / 3x) while playing, like F2 on the keyboard. A single button still does its job in the game too; of two pressed together, the game never sees the second. Applies live.",1,["Off","L3 + R3","Select + L3","Select + R3","Select + L1","Select + R1","Select + Triangle","Select + Square","Select + Circle","Select + Up","Select + Down","L3","R3","Select","L1","R1","L2","R2","Triangle","Circle","Cross","Square"],0,0,""],
+["HOTKEYS","AI driver (keyboard)","Keyboard key that lets the game's own racing AI drive your car, and gives it back when pressed again. Works at any point in a race. Default F7. Applies live.",1,["F7","F5","F6","Off"],0,0,""],
+["HOTKEYS","AI driver (controller)","Controller buttons that hand your car to the game's own racing AI and take it back, like F7 on the keyboard. Applies live.",1,["Off","L3 + R3","Select + L3","Select + R3","Select + L1","Select + R1","Select + Triangle","Select + Square","Select + Circle","Select + Up","Select + Down","L3","R3","Select","L1","R1","L2","R2","Triangle","Circle","Cross","Square"],0,0,""],
+["HOTKEYS","Ray tracing (keyboard)","Keyboard key that turns ray tracing off and on again while playing. Default F4. Applies live.",1,["F4","F5","F6","F7","Off"],0,0,""],
+["HOTKEYS","Ray tracing (controller)","Controller buttons that turn ray tracing off and on again while playing. Applies live.",1,["Off","L3 + R3","Select + L3","Select + R3","Select + L1","Select + R1","Select + Triangle","Select + Square","Select + Circle","Select + Up","Select + Down","L3","R3","Select","L1","R1","L2","R2","Triangle","Circle","Cross","Square"],0,0,""],
+["HOTKEYS","Save picture (keyboard)","Saves the game's picture as a PNG in Pictures\\Tourline 5, at the resolution the game is drawn at and without this page or other messages. Works in races, replays, Photo Mode and menus. Default F12. Applies live.",1,["F12","F5","F6","F11","Off"],0,0,""],
+["HOTKEYS","Save picture (controller)","Controller buttons that save the game's picture, like F12 on the keyboard. Applies live.",1,["Off","L3 + R3","Select + L3","Select + R3","Select + L1","Select + R1","Select + Triangle","Select + Square","Select + Circle","Select + Up","Select + Down","L3","R3","Select","L1","R1","L2","R2","Triangle","Circle","Cross","Square"],0,0,""],
+["WHEEL","Steering wheel","A steering wheel (Logitech, Thrustmaster, Fanatec and others) is shown to the game as a Logitech G27, with force feedback. Plug it in before starting; a controller or the keyboard still works alongside. Restart to apply.",0,["On","Off"],0,0,""],
+["WHEEL","Wheel preset","Quick axis and button layout for common wheels. Auto detects Logitech G29/G920/G27 and Thrustmaster by USB ID; fine-tune individual axes and buttons on the Wheel map tab. Applies live.",1,["Auto (by model)","Logitech G29 / G923 PS","Logitech G920 / G923 Xbox","Logitech G25 / G27 / DFGT","Thrustmaster (separate)","Custom"],0,0,""],
+["WHEEL","Wheel rotation","Degrees your wheel turns lock to lock, as set in its own software (Logitech G HUB: 900). The game sets each car's own rotation from this. Restart to apply.",0,["270","360","540","720","900","1080"],4,0,""],
+["WHEEL","Force feedback strength","How hard the game's forces push, from Off to 100%. The game's own Options also has a force feedback setting; both apply. Applies live.",1,["Off","10%","20%","30%","40%","50%","60%","70%","80%","90%","100%"],8,0,""],
+["WHEEL","Force direction","Inverted if the wheel pulls away from the centre in a corner instead of towards it. Applies live.",1,["Normal","Inverted"],0,0,""],
+["WHEEL","Centring and damping","The game's centring spring, damping and friction, as a share of what it asks for. Lower makes the wheel lighter at low speed and in the menus. Applies live.",1,["Off","25%","50%","75%","100%","125%","150%","200%"],4,0,""],
+["WHEEL","Minimum force","Lifts small steering forces to at least this much, so gear and belt wheels (G29, G920, T300) don't hide them in their own friction. Off for direct-drive wheels. Applies live.",1,["Off","5%","10%","15%","20%","30%"],0,0,""],
+["WHEEL","Pause forces in background","No forces while this page is open or the game window is not in front, so the wheel never pulls while you are elsewhere. Applies live.",1,["On","Off"],0,0,""],
+["WHEEL MAP","Steer axis","Enter / Click: turn wheel or press pedal to bind.  I: invert pedal axis.  Delete: clear / auto.",1,[],0,"wheel",""],
+["WHEEL MAP","Throttle","Enter / Click: turn wheel or press pedal to bind.  I: invert pedal axis.  Delete: clear / auto.",1,[],0,"wheel",""],
+["WHEEL MAP","Brake","Enter / Click: turn wheel or press pedal to bind.  I: invert pedal axis.  Delete: clear / auto.",1,[],0,"wheel",""],
+["WHEEL MAP","Clutch","Enter / Click: turn wheel or press pedal to bind.  I: invert pedal axis.  Delete: clear / auto.",1,[],0,"wheel",""],
+["WHEEL MAP","Shift Up (R1)","Enter / Click: press a button on your wheel to bind it (applies live).  Delete: clear.",1,[],0,"wheel",""],
+["WHEEL MAP","Shift Down (L1)","Enter / Click: press a button on your wheel to bind it (applies live).  Delete: clear.",1,[],0,"wheel",""],
+["WHEEL MAP","Cross","Enter / Click: press a button on your wheel to bind it (applies live).  Delete: clear.",1,[],0,"wheel",""],
+["WHEEL MAP","Circle","Enter / Click: press a button on your wheel to bind it (applies live).  Delete: clear.",1,[],0,"wheel",""],
+["WHEEL MAP","Square","Enter / Click: press a button on your wheel to bind it (applies live).  Delete: clear.",1,[],0,"wheel",""],
+["WHEEL MAP","Triangle","Enter / Click: press a button on your wheel to bind it (applies live).  Delete: clear.",1,[],0,"wheel",""],
+["WHEEL MAP","L2","Enter / Click: press a button on your wheel to bind it (applies live).  Delete: clear.",1,[],0,"wheel",""],
+["WHEEL MAP","R2","Enter / Click: press a button on your wheel to bind it (applies live).  Delete: clear.",1,[],0,"wheel",""],
+["WHEEL MAP","L3","Enter / Click: press a button on your wheel to bind it (applies live).  Delete: clear.",1,[],0,"wheel",""],
+["WHEEL MAP","R3","Enter / Click: press a button on your wheel to bind it (applies live).  Delete: clear.",1,[],0,"wheel",""],
+["WHEEL MAP","Start","Enter / Click: press a button on your wheel to bind it (applies live).  Delete: clear.",1,[],0,"wheel",""],
+["WHEEL MAP","Select","Enter / Click: press a button on your wheel to bind it (applies live).  Delete: clear.",1,[],0,"wheel",""],
+["WHEEL MAP","D-Pad Up","Enter / Click: press a button on your wheel to bind it (applies live).  Delete: clear.",1,[],0,"wheel",""],
+["WHEEL MAP","D-Pad Down","Enter / Click: press a button on your wheel to bind it (applies live).  Delete: clear.",1,[],0,"wheel",""],
+["WHEEL MAP","D-Pad Left","Enter / Click: press a button on your wheel to bind it (applies live).  Delete: clear.",1,[],0,"wheel",""],
+["WHEEL MAP","D-Pad Right","Enter / Click: press a button on your wheel to bind it (applies live).  Delete: clear.",1,[],0,"wheel",""],
+["WHEEL MAP","Gear 1","Enter / Click: press a button on your wheel to bind it (applies live).  Delete: clear.",1,[],0,"wheel",""],
+["WHEEL MAP","Gear 2","Enter / Click: press a button on your wheel to bind it (applies live).  Delete: clear.",1,[],0,"wheel",""],
+["WHEEL MAP","Gear 3","Enter / Click: press a button on your wheel to bind it (applies live).  Delete: clear.",1,[],0,"wheel",""],
+["WHEEL MAP","Gear 4","Enter / Click: press a button on your wheel to bind it (applies live).  Delete: clear.",1,[],0,"wheel",""],
+["WHEEL MAP","Gear 5","Enter / Click: press a button on your wheel to bind it (applies live).  Delete: clear.",1,[],0,"wheel",""],
+["WHEEL MAP","Gear 6","Enter / Click: press a button on your wheel to bind it (applies live).  Delete: clear.",1,[],0,"wheel",""],
+["WHEEL MAP","Reverse","Enter / Click: press a button on your wheel to bind it (applies live).  Delete: clear.",1,[],0,"wheel",""],
+["KEYBOARD","Cross","Cross or Enter, then press the key for this button. Escape cancels. A key another button has moves to it. Used when no controller is connected.",1,[],90,"key","Z"],
+["KEYBOARD","Circle","Cross or Enter, then press the key for this button. Escape cancels. A key another button has moves to it. Used when no controller is connected.",1,[],88,"key","X"],
+["KEYBOARD","Square","Cross or Enter, then press the key for this button. Escape cancels. A key another button has moves to it. Used when no controller is connected.",1,[],65,"key","A"],
+["KEYBOARD","Triangle","Cross or Enter, then press the key for this button. Escape cancels. A key another button has moves to it. Used when no controller is connected.",1,[],83,"key","S"],
+["KEYBOARD","L1","Cross or Enter, then press the key for this button. Escape cancels. A key another button has moves to it. Used when no controller is connected.",1,[],81,"key","Q"],
+["KEYBOARD","R1","Cross or Enter, then press the key for this button. Escape cancels. A key another button has moves to it. Used when no controller is connected.",1,[],87,"key","W"],
+["KEYBOARD","L2","Cross or Enter, then press the key for this button. Escape cancels. A key another button has moves to it. Used when no controller is connected.",1,[],49,"key","1"],
+["KEYBOARD","R2","Cross or Enter, then press the key for this button. Escape cancels. A key another button has moves to it. Used when no controller is connected.",1,[],50,"key","2"],
+["KEYBOARD","L3","Cross or Enter, then press the key for this button. Escape cancels. A key another button has moves to it. Used when no controller is connected.",1,[],0,"key","None"],
+["KEYBOARD","R3","Cross or Enter, then press the key for this button. Escape cancels. A key another button has moves to it. Used when no controller is connected.",1,[],0,"key","None"],
+["KEYBOARD","Start","Cross or Enter, then press the key for this button. Escape cancels. A key another button has moves to it. Used when no controller is connected.",1,[],13,"key","Enter"],
+["KEYBOARD","Select","Cross or Enter, then press the key for this button. Escape cancels. A key another button has moves to it. Used when no controller is connected.",1,[],9,"key","Tab"],
+["KEYBOARD","Up","Cross or Enter, then press the key for this button. Escape cancels. A key another button has moves to it. Used when no controller is connected.",1,[],38,"key","Up"],
+["KEYBOARD","Down","Cross or Enter, then press the key for this button. Escape cancels. A key another button has moves to it. Used when no controller is connected.",1,[],40,"key","Down"],
+["KEYBOARD","Left","Cross or Enter, then press the key for this button. Escape cancels. A key another button has moves to it. Used when no controller is connected.",1,[],37,"key","Left"],
+["KEYBOARD","Right","Cross or Enter, then press the key for this button. Escape cancels. A key another button has moves to it. Used when no controller is connected.",1,[],39,"key","Right"],
+["GAME","Game version","Restart into an installed version. Each keeps separate game data, saves and shaders. Set 2.11 up through the launcher before switching.",0,["GT5 01.04","GT5 2.11"],0,0,""],
+["GAME","Language","PS3 system language for GT5 menus and text (US disc: English, Japanese, French, Spanish, Portuguese). Restart to apply.",0,["English","Japanese","French","Spanish","Portuguese","Portuguese (BR)"],0,0,""],
+["GAME","Mod","A data mod loaded over this version's game data, such as GT5 Master Mod on 2.11. Off is the unmodded game; your installed data is never changed. Mods installs or removes them. Turning one on keeps a copy of your save first. Restart to apply.",0,["Off","Master Mod 2.0.0"],0,0,""],
+["GAME","Player name","The PS3 user name the game shows (GT Life, profile). Cross or Enter, then type: 1 to 16 letters, digits, spaces or . - _ '. Enter keeps it, Escape cancels. Empty is \"User\". Takes effect after a restart.",0,[],0,"text","User"],
+["GAME","Skip opening movie","Press through the opening movie as soon as it starts. It only plays when the TV content is installed.",0,["On","Off"],1,0,""],
+["GAME","Smooth colour","Render at 16 bits per channel and drop the game's dither noise: dark areas are clean, without banding. Off is the game's own 8-bit picture with its noise. Takes effect after a restart.",0,["On","Off"],0,0,""],
+["GAME","Texture filtering","Anisotropic filtering keeps the road, kerbs and boards sharp into the distance; the game's own is trilinear, which blurs surfaces seen at a slant. Takes effect after a restart.",0,["Trilinear","4x anisotropic","8x anisotropic","16x anisotropic"],3,0,""],
+["GAME","Replay motion blur","GT5's replay motion blur pass. Turn off to remove replay smear and ghosting, especially with DLSS/FSR or Frame Generation. Applies live.",1,["On","Off"],0,0,""],
+["GAME","Depth of field","GT5's defocus blur pass in replays and cameras. Turn off to remove out-of-focus blur. Applies live.",1,["On","Off"],0,0,""],
+["DETAIL","Automatic detail","While a race cannot hold its frame rate, lowers the least visible detail step by step (far cars, shadows, reflections, crowd) and gives it back when there is room. Never raises what you set lower below. Applies live.",1,["On","Off"],1,0,""],
+["DETAIL","Detail preset","Sets the rows below together. Handheld is for a Steam Deck, ROG Ally or a four-core PC. Applies live.",1,["Game","Balanced","Light","Handheld","Custom"],0,0,""],
+["DETAIL","Car detail","Distance at which cars switch to simpler models (100% = game default). Lower values (50%, 25%) cut CPU work in full-field races; higher values (200%, 400%) reduce pop-in. Applies live.",1,["10%","25%","50%","75%","100% (Default)","150%","200%","300%","400%"],4,0,""],
+["DETAIL","Track detail","Distance at which track objects switch to simpler models (100% = game default). Independent of Car detail. Applies live.",1,["10%","25%","50%","75%","100% (Default)","150%","200%","300%","400%"],4,0,""],
+["DETAIL","Simplest models","Forces every car and track model to its lowest-detail LOD (GT5 forceRoughestLOD) for maximum CPU savings on slow PCs. Applies live.",1,["On","Off"],1,0,""],
+["DETAIL","Cars in shadows","Draw cars into the sun shadow map. Turning this off skips car shadow passes while keeping track shadows. Applies live.",1,["On","Off"],0,0,""],
+["DETAIL","Cars in reflections","Draw other cars into the dynamic environment-map reflection pass (track reflections stay on). Turning this off cuts CPU work in multi-car races. Applies live.",1,["On","Off"],0,0,""],
+["DETAIL","Shadow distance","Percent of the sun shadow's far distance on tracks (100% = game default). Lowering it reduces shadow-pass draw work. Applies live.",1,["10%","25%","50%","75%","100% (Default)"],4,0,""],
+["DETAIL","Shadow cascades","Maximum sun shadow map cascades (Auto = game default; 0 = single map). Fewer cascades cut shadow-pass CPU cost. Applies live.",1,["Auto","0 (Single)","1","2","3","4"],0,0,""],
+["DETAIL","Simple cars in shadows","Draws the cars' simplest models into the sun shadow map only; the cars themselves stay as they are. Hard to see, and saves work in full fields. Applies live.",1,["On","Off"],1,0,""],
+["DETAIL","Reflection refresh","The cars' reflections are a cube of six pictures of the track. All six are redrawn every frame in the game; fewer a frame saves a lot of work and only lags a little. Applies live.",1,["6 a frame (Default)","3 a frame","2 a frame","1 a frame"],0,0,""],
+["DETAIL","Reflection sharpness","The size of the pictures the cars reflect. Auto = twice the game's on graphics cards with 6 GB or more, the game's on others and with ray tracing. 4x costs graphics power and about 140 MB. Applies live.",1,["Auto (Default)","As the game","2x","4x"],0,0,""],
+["DETAIL","Shadow sharpness","The size of the pictures the game draws its shadows into. Auto = twice the game's on graphics cards with 6 GB or more, the game's on others. 4x costs graphics power and about 130 MB. Applies live.",1,["Auto (Default)","As the game","2x","4x"],0,0,""],
+["DETAIL","Smoke and dust","Thick tyre smoke, dust and spray are drawn small and stretched over the screen in the game. Auto = about as sharp as the 3D picture, a little less on built-in graphics. Applies live.",1,["Auto (Default)","As the game","Up to 2x","Full"],0,0,""],
+["DETAIL","Light shadows","How many of a track's extra lights (floodlights, headlights at night) cast shadows. Auto = game default. Applies live.",1,["Auto","0","1","2","4"],0,0,""],
+["DETAIL","Crowd","The spectators beside the track. Applies live.",1,["On","Off"],0,0,""],
+["DETAIL","Cockpit glass effects","Rain drops and dirt running over the windows in the cockpit view. Applies live.",1,["On","Off"],0,0,""],
+["DETAIL","Mirror in bumper view","The rear-view mirror at the top of the bumper view. It draws the cars and track behind you again every frame. Applies live.",1,["On","Off"],0,0,""],
+["COCKPIT","Cockpit FOV mode","Absolute sets the cockpit view's field of view itself, the same for every car (the number FOV calculators give). Relative adds degrees to the game's own, which keeps the game's differences between cars. Only the cockpit view changes. Applies live. From gt5-recomp.",1,["Absolute","Relative"],0,0,""],
+["COCKPIT","Cockpit field of view","The view from the driver's seat, in degrees top to bottom (vertical); the side-to-side angle at 16:9 is in brackets, and is wider at 21:9. Game default keeps the game's own, which varies by car. Only the cockpit view changes; bumper, roof and chase views stay as they are. Applies live.",1,["Game default","35° (59° at 16:9)","40° (66° at 16:9)","45° (73° at 16:9)","50° (79° at 16:9)","55° (86° at 16:9)","60° (91° at 16:9)","65° (97° at 16:9)","70° (102° at 16:9)","80° (112° at 16:9)","90° (121° at 16:9)"],0,0,""],
+["COCKPIT","Cockpit field of view","Degrees added to the game's own cockpit field of view, top to bottom (negative is narrower). The game's own varies by car, and stays different between cars. Only the cockpit view changes; bumper, roof and chase views stay as they are. Applies live.",1,["10° narrower","5° narrower","Game default","5° wider","10° wider","15° wider","20° wider","25° wider","30° wider","40° wider"],2,0,""],
+["COCKPIT","Seat height","Moves the driver's eyes up or down in the cockpit view, for every car. Applies live.",1,["15 cm lower","12 cm lower","10 cm lower","8 cm lower","6 cm lower","4 cm lower","2 cm lower","The game's","2 cm higher","4 cm higher","6 cm higher","8 cm higher","10 cm higher","12 cm higher","15 cm higher","20 cm higher","25 cm higher"],7,0,""],
+["COCKPIT","Seat position","Moves the driver's eyes toward the windscreen or back. Far forward, parts of the dashboard can disappear at the edge of the picture. Applies live.",1,["25 cm back","20 cm back","15 cm back","12 cm back","9 cm back","6 cm back","3 cm back","The game's","3 cm forward","6 cm forward","9 cm forward","12 cm forward","15 cm forward","20 cm forward","25 cm forward"],7,0,""],
+["COCKPIT","Seat side","Moves the driver's eyes left or right. Applies live.",1,["20 cm left","15 cm left","10 cm left","8 cm left","6 cm left","4 cm left","2 cm left","The game's","2 cm right","4 cm right","6 cm right","8 cm right","10 cm right","15 cm right","20 cm right"],7,0,""],
+["COCKPIT","View tilt","Tilts the cockpit view up or down, to see more road or more of the dials. Applies live.",1,["15° down","12° down","10° down","8° down","6° down","4° down","2° down","The game's","2° up","4° up","6° up","8° up","10° up","12° up","15° up"],7,0,""],
+["PATCHES","Looser chase camera","RPCS3 Looser Chase Camera patch: lets the chase camera sway freely with steering and drift instead of locking rigidly behind the car. Applies live.",1,["On","Off"],1,0,""],
+["PATCHES","Chase cam damper","Spring damper for Looser chase camera. Lower values let the camera swing further (90 default, 300 vanilla). Applies live when Looser chase camera is On.",1,["30 (Very loose)","60 (Loose)","90 (Default)","120","150 (Medium)","200 (Firm)","300 (Vanilla)"],2,0,""],
+["PATCHES","Chase cam max angle","Maximum rotation angle for Looser chase camera (35 default, 30 vanilla). Applies live when Looser chase camera is On.",1,["15","25","30 (Vanilla)","35 (Default)","45","60","80"],3,0,""],
+["PATCHES","Accurate throttle linearity","RPCS3 Accurate Throttle Linearity patch: corrects controller throttle linearity to 1:1 with your input without altering brake, steering, or wheel pedals. Applies live.",1,["On","Off"],1,0,""],
+["PATCHES","Bloom in every view","The game draws the glow around bright things and lens flares only in some views. On: in every view. RPCS3 patch. Applies live.",1,["On","Off"],1,0,""],
+["PATCHES","Analogue dials in every view","Shows the round speedometer and rev counter in every view that has the race display. RPCS3 patch. Applies live.",1,["On","Off"],1,0,""],
+["PATCHES","Chase view of CAR5","Gives the chase view the field of view and tilt of the game's CAR5 preset: lower and closer to the road. RPCS3 patch. Applies from the next race.",1,["On","Off"],1,0,""],
+["PATCHES","Unlock FPS","Unlocks the render frame rate during races while keeping the 60 Hz race clock and menu speeds unchanged (both GT5 01.04 and 02.11). Menus remain at native cadence so animations stay normal. Pair with Vsync Off or VRR. Off by default. Applies live.",1,["On","Off"],1,0,""],
+["PATCHES","Unlock event rules","Lets you change driving options an event forces (the NASCAR special events force ASM on). Assists frees ABS, TCS, ASM, active steering, driving line and transmission; All also frees tyre limits. Applies to events you open afterwards.",1,["Off","Assists","All"],0,0,""],
+["GAME","Sound output","GT5 mixes 5.1 surround. Stereo folds it down. 5.1 or 7.1 sends it to surround speakers (7.1's side pair stays silent); Auto follows the Windows speaker setup. Restart to apply.",0,["Stereo","5.1 surround","7.1 surround","Auto"],0,0,""],
+["GAME","Shader compile indicator","Show \"Compiling shaders\" in the corner while a draw is waiting on a shader or pipeline. Background preloading is not counted here.",1,["On","Off"],0,0,""],
+["GAME","Shader preload indicator","Show a smaller, quieter \"Loading shaders\" in the corner while the game prepares known shaders in the background. Off by default; \"Compiling shaders\" takes its place when both would show.",1,["On","Off"],1,0,""],
+["SYSTEM","Frame clock","The vblank the game paces its frames to. 59.94 Hz is the console's (30 fps at most). 62.5 Hz allows 31 fps, but a frame that just misses two vblanks drops to 20.",0,["59.94 Hz","62.5 Hz"],0,0,""],
+["SYSTEM","SPU lanes on own cores","Keep each SPU render lane on a CPU core of its own. Strict (the default) is about 14% faster; Hint gains nothing; Off leaves them to Windows.",0,["Off","Hint","Strict"],2,0,""],
+["SYSTEM","Frame rate cap","60, or 30 for an even 30 fps on a PC that cannot hold 60: each frame is held to every second vblank, as a console would, and races keep real time. Applies live.",1,["60 fps","30 fps"],0,0,""],
+["SYSTEM","Low-end PC","Fewer shader helper threads and the console's plain shadow filter. Turning it on also sets 1280 x 720, no MSAA, 4x filtering, Smooth colour off and no frame generation; change them after if you like. Set by itself once on a PC with built-in graphics. Takes effect after a restart.",0,["On","Off"],1,0,""],
+["SYSTEM","Menu style","The look of this menu, the quit question and the messages. Original is the look of the game's own options; Modern is the look of the launcher. Applies live.",1,["Original","Modern"],1,0,""],
+["SYSTEM","Launcher window at start","What tourline5.exe does. With Off it starts the game right away; hold Shift, or Start on a controller, while it starts to get its window back.",1,["On","Off"],0,0,""],
+["SYSTEM","Runtime log","The full runtime log. Auto keeps it off for all launch methods. On makes the game stutter.",0,["Auto","Off","On"],0,0,""],
+["SYSTEM","Debug export","Keeps recent logs. After the problem shows, press F8 to save a report. The ZIP goes to logs/debug: attach it to your bug report. F3 has an Export button too.",1,["On","Off"],1,0,""]];
+/* Modern: every row of today's fourteen pages, in six pages.
+ * [today's page/row, label, help, where the work is, shorter names for its choices] */
+const MODERN={
+Picture:{
+ Screen:[
+  ['VIDEO/Resolution','Resolution','The size the game draws at and the size of its window. You see the same view at every size, only sharper.','g',['1280 x 720','1920 x 1080','2560 x 1440','3840 x 2160']],
+  ['VIDEO/Aspect ratio','Aspect ratio','Ultrawide shows more of the track to both sides. Menus stay in the middle at 16:9.','g'],
+  ['VIDEO/Window','Window','Borderless covers the whole monitor and still lets you switch to other windows.'],
+  ['VIDEO/Vsync','Vsync','Shows each frame in step with the monitor, so the picture never tears.'],
+  ['VIDEO/Variable refresh / allow tearing','Variable refresh','For a G-SYNC or FreeSync monitor: every frame is shown the moment it is ready. Takes the place of Vsync.'],
+  ['VIDEO/FPS indicator','Frame rate display','A small counter in the corner. The longer one adds frame time and processor use.','',['Off','Frame rate','Frame rate and details']],
+  ['GAME/Smooth colour','Smooth colour','Clean dark areas without bands or noise. Off is the grainy picture of the PS3.','g']],
+ Upscaling:[
+  ['VIDEO/Upscaling / AA','Upscaling','Draws the 3D picture smaller and scales it up. The race display stays at full size. Native keeps the full size and only smooths edges.','g',['Off','Native','Quality','Balanced','Performance','Ultra Performance','SMAA, edges only']],
+  ['VIDEO/Upscaler','Upscaler','Automatic uses DLSS on this graphics card.','g'],
+  ['VIDEO/Antialiasing','Antialiasing','Smooths edges when upscaling is off. The PS3 used 2x.','g'],
+  ['VIDEO/Frame Generation','Frame Generation','Adds made-up frames between the real ones for smoother motion, with a little input delay. 2x needs a monitor of about 120 Hz.','g'],
+  ['VIDEO/Frame Generation type','Frame Generation by','Automatic follows the upscaler, and uses AMD where NVIDIA cannot run.','g'],
+  ['GAME/Texture filtering','Texture filtering','Keeps the road, kerbs and boards sharp into the distance.','g',['As the game','4x','8x','16x']]],
+ 'Ray tracing':[
+  ['VIDEO/Ray tracing (Experimental)','Ray tracing','Standard traces sun shadows and car reflections. Full adds bounced light and night lights. Still experimental.','g',['Off','Contact shading','Shading and reflections','Shadows','Standard','Full']],
+  ['VIDEO/Ray tracing quality','Ray tracing quality','How finely the rays are traced. Ultra suits an RTX 40 or 50 card.','g',['Performance','Balanced','Ultra']]],
+ HDR:[
+  ['HDR/HDR output','HDR','The sun, lamps and reflections on paint shine brighter than white. Turn HDR on in Windows first.','g'],
+  ['HDR/Paper white','White','How bright menus and the race display are. Raise it in a bright room.'],
+  ['HDR/Peak brightness','Brightest highlights','Monitor uses what your monitor reports. Set it yourself if highlights look flat.']],
+ Shaders:[
+  ['SHADERS/Precompile game shaders','Shaders from the disc','Builds the shaders of every car and track before the game starts, so first visits do not stutter. Takes several minutes, once.','c'],
+  ['SHADERS/Preload known shaders','Get known shaders ready','In the background while the game starts, or all of them before it starts.','c'],
+  ['SHADERS/Shader cache','Keep built shaders','A screen you have seen before does not have to build them again.'],
+  ['SHADERS/Background shader compilation','Build shaders in the background','New screens appear at once, and their last details a moment later.','c'],
+  ['SHADERS/Background pipeline creation','Build pipelines in the background','Prevents short stops when something is drawn for the first time.','c'],
+  ['SHADERS/Prepare race pipelines','Prepare races while loading','Gets everything ready that earlier races on the track needed.','c'],
+  ['SHADERS/Draw while compiling','Stand-in shaders','Draws with a simple shader until the real one is built, so nothing is missing.','g'],
+  ['SHADERS/Shader compiler','Shader compiler','DXC suits modern graphics cards. FXC is the older one. Each keeps its own shaders.'],
+  ['GAME/Shader compile indicator','Show when shaders are built','A small message in the corner while the picture waits for a shader.'],
+  ['GAME/Shader preload indicator','Show when shaders are loaded','A quieter message while known shaders are made ready.']]},
+Detail:{
+ 'Cars and track':[
+  ['DETAIL/Detail preset','Detail preset','Sets everything on this page together. Handheld is for a Steam Deck, ROG Ally or a four-core PC.','c',['As the game','Balanced','Light','Handheld','Your own']],
+  ['DETAIL/Automatic detail','Automatic detail','When a race cannot hold its frame rate, far cars, shadows and the crowd are simplified step by step. They come back when there is room.','c'],
+  ['DETAIL/Car detail','Car detail','How far away cars change to simpler models. Lower helps most in a full field.','c',['10%','25%','50%','75%','100%','150%','200%','300%','400%']],
+  ['DETAIL/Track detail','Track detail','How far away scenery changes to simpler models.','c',['10%','25%','50%','75%','100%','150%','200%','300%','400%']],
+  ['DETAIL/Simplest models','Simplest models everywhere','Cars and track always use their roughest shape. Only for very slow PCs.','c'],
+  ['DETAIL/Crowd','Crowd','The spectators beside the track.','c'],
+  ['DETAIL/Smoke and dust','Smoke and dust','How finely tyre smoke, dust and spray are drawn.','g',['Automatic','As the game','Up to 2x','Full']],
+  ['DETAIL/Cockpit glass effects','Rain on the windows','Drops and dirt running over the glass in the cockpit view.','g'],
+  ['DETAIL/Mirror in bumper view','Mirror in the bumper view','Draws the cars and track behind you a second time in every frame.','c']],
+ Shadows:[
+  ['DETAIL/Shadow sharpness','Shadow sharpness','How sharp the edges of shadows are. 4x takes about 130 MB of video memory.','g',['Automatic','As the game','2x','4x']],
+  ['DETAIL/Shadow distance','Shadow distance','How far away the sun still casts shadows.','c',['10%','25%','50%','75%','100%']],
+  ['DETAIL/Shadow cascades','Shadow layers','How many shadow pictures share the distance. Fewer is faster and less even.','c',['Automatic','One picture','1','2','3','4']],
+  ['DETAIL/Cars in shadows','Shadows of cars','Off keeps only the shadows of the track.','c'],
+  ['DETAIL/Simple cars in shadows','Simple shapes for car shadows','Hard to see, and saves work in a full field.','c'],
+  ['DETAIL/Light shadows','Shadows of lamps','How many floodlights and headlights cast shadows at night.','c',['Automatic','None','1','2','4']]],
+ Reflections:[
+  ['DETAIL/Reflection sharpness','Reflection sharpness','How sharp the surroundings look in the paint. 4x takes about 140 MB of video memory.','g',['Automatic','As the game','2x','4x']],
+  ['DETAIL/Reflection refresh','Reflection updates','The surroundings are six pictures around the car. Fewer new ones in each frame saves a lot of work and lags only a little.','c',['All six each frame','Three each frame','Two each frame','One each frame']],
+  ['DETAIL/Cars in reflections','Other cars in reflections','Off keeps the track in the paint and leaves out the other cars.','c']]},
+Driving:{
+ Cockpit:[
+  ['COCKPIT/Cockpit FOV mode','Field of view','The same angle in every car, or some degrees added to the game\'s own.','',['Same in every car','Added to the game\'s']],
+  ['COCKPIT/Cockpit field of view','View angle','From top to bottom. A bigger angle shows more and makes everything look smaller.','',null,0],
+  ['COCKPIT/Cockpit field of view/2','View angle','Degrees added to the game\'s own, which differs between cars.','',null,1],
+  ['COCKPIT/Seat height','Seat height','Moves your eyes up or down in every car.'],
+  ['COCKPIT/Seat position','Seat distance','Moves your eyes towards the windscreen or back. Very far forward, parts of the dashboard can disappear.'],
+  ['COCKPIT/Seat side','Seat side','Moves your eyes to the left or right.'],
+  ['COCKPIT/View tilt','Tilt','Shows more of the road or more of the dials.']],
+ 'Chase view':[
+  ['PATCHES/Looser chase camera','Looser camera','The camera swings with steering and drifts and no longer sticks behind the car.'],
+  ['PATCHES/Chase cam damper','Camera swing','Lower lets the camera swing further. The game uses 300.','',['30','60','90','120','150','200','300']],
+  ['PATCHES/Chase cam max angle','Largest camera angle','How far the camera may turn away from the car. The game uses 30 degrees.','',['15°','25°','30°','35°','45°','60°','80°']],
+  ['PATCHES/Chase view of CAR5','Lower and closer','The view of the game\'s CAR5 preset, nearer to the road. From the next race on.']],
+ 'On screen':[
+  ['PATCHES/Analogue dials in every view','Round dials in every view','The round speedometer and rev counter wherever the race display is shown.'],
+  ['PATCHES/Bloom in every view','Glow and lens flares in every view','The game shows them only in some views.','g'],
+  ['GAME/Replay motion blur','Motion blur in replays','Off removes smear and ghosting, most of all with upscaling.','g'],
+  ['GAME/Depth of field','Blur out of focus','The soft background in replays and some cameras.','g']]},
+Controls:{
+ Controller:[
+  ['CONTROLLERS/PlayStation / other controllers','PlayStation and other controllers','DualSense, DualShock, Switch and most others. Xbox controllers always work.'],
+  ['CONTROLLERS/Button prompts','Button symbols','The symbols in the game and in this menu. Automatic follows the controller you are using.','',['Automatic','PlayStation','Xbox','Nintendo','Keyboard']],
+  ['CONTROLLERS/Modern controls','Modern buttons','Throttle and brake on the triggers, gears on Cross and Square. Save in the game to keep it.'],
+  ['CONTROLLERS/Trigger dead zone','Trigger dead zone','How far a trigger moves before the game reacts.'],
+  ['CONTROLLERS/Trigger response','Trigger response','Gentle gives finer control near the start. Quick reaches full pressure sooner.'],
+  ['CONTROLLERS/Look around (right stick)','Look around','The right stick turns the view while you drive. Let go and it returns.'],
+  ['CONTROLLERS/Right stick as D-Pad (RA)','Right stick as D-pad','Change traction control or brake balance in a race without leaving the left stick.','',['Off','In races','Always']],
+  ['CONTROLLERS/Mouse pointer in menus','Mouse in menus','Left click selects, right click goes back.']],
+ Feel:[
+  ['FEEDBACK/DualSense triggers','DualSense triggers','Responsive follows the car: the brake firms up and pulses with ABS, the throttle flutters with wheelspin.'],
+  ['FEEDBACK/DualSense trigger strength','Trigger strength','How hard the triggers push back.'],
+  ['FEEDBACK/DualSense haptics','DualSense haptics','Feel each wheel: kerbs and bumps on their own side, tyres as they lose grip, gear changes.'],
+  ['FEEDBACK/DualSense lights','DualSense lights','The light bar goes from green to red with the engine and blinks when it is time to shift.'],
+  ['FEEDBACK/SDL controller vibration','Vibration','From the game, or from the car: front tyres in the small motor, rear tyres in the large one.','',['Off','From the game','From the car']],
+  ['FEEDBACK/Xbox trigger rumble','Xbox trigger vibration','Sends the game\'s vibration to the triggers too. Experimental.']],
+ Shortcuts:[
+  ['HOTKEYS/Speed toggle (keyboard)','Game speed|Keyboard','Runs the game at 1x, 2x or 3x.'],
+  ['HOTKEYS/Speed toggle (controller)','Game speed|Controller','One button still does its own job in the game. Two pressed together do only this.'],
+  ['HOTKEYS/AI driver (keyboard)','AI driver|Keyboard','The game\'s own driver takes your car, and gives it back when you press again.'],
+  ['HOTKEYS/AI driver (controller)','AI driver|Controller','One button still does its own job in the game. Two pressed together do only this.'],
+  ['HOTKEYS/Ray tracing (keyboard)','Ray tracing|Keyboard','Turns ray tracing off and on while you play.'],
+  ['HOTKEYS/Ray tracing (controller)','Ray tracing|Controller','One button still does its own job in the game. Two pressed together do only this.'],
+  ['HOTKEYS/Save picture (keyboard)','Save a picture|Keyboard','Saves the picture without menus in Pictures\\Tourline 5. The launcher shows your last ones.'],
+  ['HOTKEYS/Save picture (controller)','Save a picture|Controller','One button still does its own job in the game. Two pressed together do only this.']],
+ Keyboard:[['CONTROLLERS/Keyboard as controller','Play with the keyboard','Used when no controller is connected.'],'KEYBOARD/*',['!keys','Back to the standard keys','Sets every key on this page to the one it came with.']],
+ Wheel:[
+  ['WHEEL/Steering wheel','Steering wheel','Logitech, Thrustmaster, Fanatec and others, with force feedback. Plug it in before you start the game.'],
+  ['WHEEL/Wheel preset','Layout','Automatic knows most Logitech and Thrustmaster wheels.','',['Automatic','Logitech G29, G923 PS','Logitech G920, G923 Xbox','Logitech G25, G27, DFGT','Thrustmaster','Your own']],
+  ['WHEEL/Wheel rotation','Rotation','How far the wheel turns from lock to lock. Use the number set in the wheel\'s own software.','',['270°','360°','540°','720°','900°','1080°']],
+  ['WHEEL/Force feedback strength','Force','How hard the wheel pushes. The game has a setting of its own, and both count.'],
+  ['WHEEL/Minimum force','Smallest force','Lifts weak forces so gear and belt wheels can show them. Off for direct drive.'],
+  ['WHEEL/Centring and damping','Centring and damping','Lower makes the wheel lighter at low speed and in menus.'],
+  ['WHEEL/Force direction','Force direction','Change it if the wheel pulls away from the middle in a corner.','',['Normal','Reversed']],
+  ['WHEEL/Pause forces in background','Rest in the background','No force while this menu is open or another window is in front.']],
+ 'Wheel buttons':['WHEEL MAP/*',['!wheel','Back to automatic','Lets the layout choose every pedal and button again.']]},
+Game:{
+ Game:[
+  ['GAME/Game version','Version','Each version has its own save, mods and shaders.','',['01.04','02.11']],
+  ['GAME/Mod','Mod','Your installed game is never changed, and your save is copied first. Add or remove mods in the launcher.'],
+  ['GAME/Language','Language','The language of the game.','',['English','Japanese','French','Spanish','Portuguese','Portuguese (Brazil)']],
+  ['GAME/Player name','Player name','The name the game shows for you. Up to 16 letters.'],
+  ['GAME/Sound output','Speakers','Automatic follows the speakers set up in Windows.','',['Stereo','5.1 surround','7.1 surround','Automatic']],
+  ['GAME/Skip opening movie','Skip opening movie','Goes straight to the title screen.'],
+  ['PATCHES/Unlock event rules','Free event rules','Change driving aids an event forces on you. All frees tyre limits too. For events you open afterwards.','',['Off','Driving aids','All']],
+  ['PATCHES/Accurate throttle linearity','Even throttle','The throttle follows your finger exactly. Brakes, steering and wheel pedals stay as they are.']]},
+System:{
+ Performance:[
+  ['PATCHES/Unlock FPS','Unlock frame rate','Races run as fast as the PC allows. The race clock and menus stay as they are.','b'],
+  ['SYSTEM/Frame rate cap','Frame rate limit','30 gives an even picture on a PC that cannot hold 60.','b',['60','30']],
+  ['SYSTEM/Low-end PC','Slow PC','Sets a small picture, no antialiasing and plain shadows. You can raise each of them again.','b'],
+  ['VIDEO/Video memory budget','Save video memory','Lets go of unused textures before the graphics card runs full. On by itself with 6 GB or less.'],
+  ['SYSTEM/SPU lanes on own cores','Own processor cores for the game','Strict is about 14% faster. Turn it off only if other programs suffer.','c'],
+  ['SYSTEM/Frame clock','Frame clock','59.94 Hz is the clock of the PS3.']],
+ Menus:[
+  ['SYSTEM/Menu style','Menu style','Modern matches the launcher. Original looks like the game\'s own options. Both have the same settings.'],
+  ['SYSTEM/Launcher window at start','Launcher at start','Off starts the game right away. Hold Shift or Start while it starts to see the launcher.']],
+ Help:[
+  ['SYSTEM/Debug export','Record for a report','Keeps the last minutes ready. After a problem press F8, and a file for your report is saved.'],
+  ['SYSTEM/Runtime log','Full log','Writes down everything the game does. On makes it stutter.','',['Automatic','Off','On']],
+  ['!garage','Repair garage','Looks for damaged cars in your save, keeps a copy, repairs or removes them and starts the game again.'],
+  ['!quit','Quit to Windows','Closes the game.']]}};
+const $=i=>document.getElementById(i),stage=$('stage'),esc=s=>String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;');
+/* ---------- one set of values for both styles ---------- */
+const NAMES={},IT=ITEMS.map((r,i)=>{const [s,l,h,live,c,v,kind,kn]=r,o={i,s,l,h,live,c,v,boot:v,d:v,kind,kn};let k=s+'/'+l;if(NAMES[k])k+='/2';NAMES[k]=o;o.k=k;return o});
+const onoff=o=>o.c.length===2&&o.c.includes('On')&&o.c.includes('Off')||o.c.join()==='No,Yes';
+const isOn=o=>o.c[o.v]==='On'||o.c[o.v]==='Yes';
+const val=k=>NAMES[k].c[NAMES[k].v];
+const start=(k,c)=>{const o=NAMES[k];o.v=o.boot=o.c.indexOf(c)};
+start('VIDEO/Resolution','2560 x 1440');start('VIDEO/Window','Borderless fullscreen');start('VIDEO/Upscaling / AA','Quality');start('FEEDBACK/DualSense triggers','Responsive');start('FEEDBACK/DualSense haptics','Medium');start('FEEDBACK/DualSense lights','Rev counter');start('GAME/Game version','GT5 2.11');start('GAME/Mod','Master Mod 2.0.0');start('GAME/Skip opening movie','On');start('GAME/Sound output','Auto');start('SYSTEM/Menu style','Modern');
+const relative=()=>val('COCKPIT/Cockpit FOV mode')==='Relative';
+const shown=o=>o.k==='COCKPIT/Cockpit field of view'?!relative():o.k==='COCKPIT/Cockpit field of view/2'?relative():1;
+const pending=()=>IT.filter(o=>!o.live&&o.v!==o.boot).length;
+/* rows that do nothing until another one is on */
+const NEED={'HDR/Paper white':'HDR/HDR output','HDR/Peak brightness':'HDR/HDR output','VIDEO/Frame Generation type':'VIDEO/Frame Generation','VIDEO/Ray tracing quality':'VIDEO/Ray tracing (Experimental)','PATCHES/Chase cam damper':'PATCHES/Looser chase camera','PATCHES/Chase cam max angle':'PATCHES/Looser chase camera','FEEDBACK/DualSense trigger strength':'FEEDBACK/DualSense triggers'};
+const idle=o=>NEED[o.k]&&val(NEED[o.k])==='Off';
+const DET={'DETAIL/Car detail':[4,3,2,1],'DETAIL/Track detail':[4,4,3,2],'DETAIL/Reflection refresh':[0,1,2,3],'DETAIL/Shadow distance':[4,4,3,2],'DETAIL/Simple cars in shadows':[1,0,0,0],'DETAIL/Crowd':[0,0,0,1]};
+
+let glyph='ps',cap=0,capT=0,drop=-1,toastT=0,qsel=0,scene=0;
+const GL={ps:{a:'playstation_button_color_cross',b:'playstation_button_color_circle',x:'playstation_button_color_square',y:'playstation_button_color_triangle',l:'playstation_trigger_l1_alternative',r:'playstation_trigger_r1_alternative',l2:'playstation_trigger_l2_alternative',r2:'playstation_trigger_r2_alternative'},
+ xb:{a:'xbox_button_color_a',b:'xbox_button_color_b',x:'xbox_button_color_x',y:'xbox_button_color_y',l:'xbox_lb',r:'xbox_rb',l2:'xbox_lt',r2:'xbox_rt'},
+ kb:{a:'keyboard_enter',b:'keyboard_escape',x:'keyboard_x',y:'keyboard_y',l:'keyboard_q',r:'keyboard_e',l2:'keyboard_z',r2:'keyboard_c'}};
+/* Kenney's Input Prompts (CC0), as in the game */
+const src=n=>self.INLINE?.[n]||'../../assets/glyphs/kenney/'+n+'.png';
+const gl=k=>`<img src="${src(GL[glyph][k])}" alt="">`;
+const PS={Cross:'a',Circle:'b',Square:'x',Triangle:'y',L1:'l',R1:'r',L2:'l2',R2:'r2'};
+const set=(e,h)=>{if(e.h!==h){e.innerHTML=e.h=h;return 1}};
+
+/* ---------- Modern ---------- */
+const PAGES=Object.keys(MODERN);
+/* a row: o the setting (or none), l label, h help, w work, c its choices by their Modern names */
+const mk=e=>{const [k,l,h,w,c]=e;if(k[0]==='!')return{do:k.slice(1),l,h};const o=NAMES[k],n=l.split('|');return{o,l:n[0],sub:n[1],h,w,c:(c||o.c.map(x=>x.replace(' (Default)','').replace(/^Auto$/,'Automatic').replace(/^The game's$/,'As the game').replace('Game default','As the game').replace(/ \((\d+)° at 16:9\)/,', $1° wide')))}};
+const ROWS={};for(const p of PAGES)for(const g in MODERN[p]){const r=[];for(const e of MODERN[p][g])if(typeof e==='string'){const s=e.split('/')[0];for(const o of IT)if(o.s===s)r.push({o,l:o.l.replace(/ \([LR]1\)$/,m=>'').replace(/^(\w+ )?(Up|Down)$/,(m,a,b)=>(a||'')+b).replace('Steer axis','Steering').replace('D-Pad','D-pad').replace('Shift Up','Shift up').replace('Shift Down','Shift down'),h:s==='KEYBOARD'?'Press the button below, then the new key. A key that another button had moves to this one.':'Press the button below, then turn the wheel, push the pedal or press the button.',cell:1})}else r.push(mk(e));ROWS[p+'/'+g]=r}
+let pg='Picture';const grp={},foc={};for(const p of PAGES){grp[p]=Object.keys(MODERN[p])[0]}
+const gid=()=>pg+'/'+grp[pg];
+const rows=()=>ROWS[gid()].filter(r=>!r.o||shown(r.o));
+const at=()=>Math.min(foc[gid()]||0,rows().length-1);
+const cur=()=>rows()[at()];
+const tick='<svg width="14" height="12" viewBox="0 0 14 12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M1.5 6.5l3.6 3.6L12.4 2"/></svg>';
+const arrow=d=>`<kbd data-s="${d}"><svg width="8" height="12" viewBox="0 0 8 12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="${d<0?'M6.5 1L1.5 6l5 5':'M1.5 1l5 5-5 5'}"/></svg></kbd>`;
+const scale=r=>r.o?.s!=='HOTKEYS'&&(r.c&&r.c.length>7||r.o&&/Trigger dead zone|Wheel rotation|Minimum force|damper|max angle|Shadow distance|Paper white/.test(r.o.l));
+const ends=r=>{const o=r.o;
+  if(r.do)return'';
+  if(o.kind==='key'||o.kind==='wheel'){const c=cap===o,t=c?(o.kind==='key'?'Press a key':'Now move it'):o.kind==='key'?o.kn:o.kn||'Automatic';return`<span class="key ${c?'cap':t==='None'||t==='Automatic'?'no':''}">${esc(t)}</span>`}
+  if(o.kind==='text')return`<em>${esc(o.kn)}</em>`;
+  if(onoff(o))return`<i class="sw ${isOn(o)?'on':''}"></i>`;
+  const n=r.c.length,p=scale(r)?`<span class="pips line"><i style="left:${o.v/(n-1)*100}%"></i></span>`:n>10?'':`<span class="pips">${r.c.map((_,k)=>`<i class="${k===o.v?'on':''}"></i>`).join('')}</span>`;
+  return`<div class="val">${arrow(-1)}<div><em>${esc(r.c[o.v])}</em>${p}</div>${arrow(1)}</div>`};
+const rowHtml=(r,i)=>`<button class="row${r.o&&idle(r.o)?' off':''}" data-i="${i}">${r.cell&&r.o.kind==='key'&&PS[r.o.l]?`<img src="${src(GL.ps[PS[r.o.l]])}" alt="">`:''}<b>${esc(r.l)}${r.sub?`<small>${r.sub}</small>`:''}${r.o&&!r.o.live&&r.o.v!==r.o.boot?'<i class="dot"></i>':''}</b>${ends(r)}</button>`;
+const slide=(bar,b)=>{if(!b)return;const p=parseFloat(getComputedStyle(b).paddingLeft);bar.style.transform=`translateX(${b.offsetLeft+p}px) scaleX(${b.offsetWidth-2*p})`};
+const LOAD={g:'Load on the graphics card',c:'Load on the processor',b:'Load on processor and graphics card'};
+function infoHtml(r){
+  const o=r.o;let x='';
+  if(o&&idle(o))x=`<p class="when"><span>Does nothing until ${esc(find(NEED[o.k]).l)} is on</span></p>`;
+  else if(o&&!r.cell){const w=[!o.live?(o.v!==o.boot?'<span style="color:#ffc34d">Changes after a restart</span>':'<span>Changes after a restart</span>'):'',LOAD[r.w]?`<span>${LOAD[r.w]}</span>`:''].join('');if(w)x=`<p class="when">${w}</p>`}
+  let b='';
+  if(o&&!o.kind&&!onoff(o)){
+    if(scale(r)){const n=r.c.length-1;b=`<div class="big"><b>${esc(r.c[o.v])}</b><div class="track" data-track><i style="width:${o.v/n*100}%"></i><u style="left:${o.d/n*100}%"></u><s style="left:${o.v/n*100}%"></s></div><div class="ends"><span>${esc(r.c[0])}</span><span>${esc(r.c[n])}</span></div></div>`}
+    else b=`<div class="ch ${r.c.length>10?'three':r.c.length>5&&Math.max(...r.c.map(c=>c.length))<20?'two':''}" role="radiogroup">${r.c.map((c,n)=>`<button role="radio" aria-checked="${n===o.v}" data-do="pick:${n}">${esc(c)}${tick}</button>`).join('')}</div>`}
+  if(pg==='Controls'&&/^Wheel/.test(grp[pg])&&(r.cell||r.do||onoff(o)))b+=`<div class="axes" id="axes">${['Steering','Throttle','Brake','Clutch'].map(a=>`<span>${a}</span><div><i></i></div>`).join('')}</div>`;
+  return`<div><h2>${esc(r.l)}${r.sub?', '+r.sub.toLowerCase():''}</h2><p>${esc(r.h)}</p>${x}${b}</div>`}
+/* looking at the picture only helps with what shows in it */
+const sees=r=>r.o&&!r.o.kind&&/Picture|Detail|Driving/.test(pg)&&grp[pg]!=='Shaders';
+const find=k=>{for(const g in ROWS)for(const r of ROWS[g])if(r.o&&r.o.k===k)return r};
+const verb=r=>r.do?({garage:'Repair',quit:'Quit',keys:'Set them back',wheel:'Set them back'})[r.do]:cap?'Waiting':r.o.kind==='key'||r.o.kind==='wheel'?'Change':r.o.kind==='text'?'Type a name':onoff(r.o)?(isOn(r.o)?'Turn off':'Turn on'):'Next choice';
+$('tabs').innerHTML=PAGES.map(p=>`<button role="tab" data-do="page:${p}">${p}</button>`).join('')+'<i class="bar"></i>';
+function drawModern(){
+  const R=rows(),i=at(),r=R[i],v=stage.dataset.v;
+  $('tabs').querySelectorAll('button').forEach(b=>b.setAttribute('aria-selected',b.textContent===pg));
+  slide($('tabs').querySelector('.bar'),$('tabs').querySelector('[aria-selected=true]'));
+  $('gL').src=src(GL[glyph].l);$('gR').src=src(GL[glyph].r);
+  const G=Object.keys(MODERN[pg]);
+  set($('mhead'),G.length>1?gl('l2')+G.map(g=>`<button role="tab" data-do="group:${g}">${g}</button>`).join('')+gl('r2')+'<i class="bar"></i>':'');
+  if(G.length>1){$('mhead').querySelectorAll('button').forEach(b=>b.setAttribute('aria-selected',b.textContent===grp[pg]));slide($('mhead').querySelector('.bar'),$('mhead').querySelector('[aria-selected=true]'))}
+  /* rows: only the ones that changed, so a switch slides */
+  const box=$('rows'),H=R.map(rowHtml),list=$('list'),cells=R.filter(x=>x.cell).length;
+  if(box.k!==gid()||box.children.length-(cells?1:0)!==R.length-cells&&!cells||box.n!==R.length){box.k=gid();box.n=R.length;
+    const f=R.findIndex(x=>x.cell),l=f+cells;box.innerHTML=cells?H.slice(0,f).join('')+'<div class="grid">'+H.slice(f,l).join('')+'</div>'+H.slice(l).join(''):H.join('');list.scrollTop=0}
+  else H.forEach((h,n)=>{if(box.r[n]===h)return;const e=box.querySelector(`[data-i="${n}"]`),a=e.querySelector('.sw'),b=/class="sw( on)?/.exec(h);if(a&&b&&/class="dot"/.test(h)===!!e.querySelector('.dot'))a.classList.toggle('on',!!b[1]);else e.outerHTML=h});
+  box.r=H;
+  box.querySelectorAll('[data-i]').forEach(e=>e.classList.toggle('f',+e.dataset.i===i));
+  const f=box.querySelector('.f'),hl=$('hl');
+  let x=f.offsetLeft,y=f.offsetTop;hl.style.width=f.offsetWidth+'px';hl.style.height=f.offsetHeight+'px';hl.style.transform=`translate(${x}px,${y}px)`;
+  if(y<list.scrollTop)list.scrollTop=i?y:0;else if(y+f.offsetHeight+44>list.scrollTop+list.clientHeight)list.scrollTop=i===R.length-1?1e4:y+f.offsetHeight+44-list.clientHeight;
+  list.classList.toggle('more',list.scrollTop+list.clientHeight<list.scrollHeight-4);
+  set($('info'),infoHtml(r));
+  const keys=[['a',verb(r),'act'],['b','Close','close'],...(sees(r)?[['x','See the picture','peek']]:[])],n=pending();
+  set($('mfoot'),`<div>${keys.map(k=>`<button data-do="${k[2]}">${gl(k[0])}${k[1]}</button>`).join('')}</div>`+(n?`<div class="need"><p>${n===1?'1 change needs':n+' changes need'} a restart</p><button data-do="restart">${gl('y')}Restart now</button></div>`:''));
+  if(r.o)set($('peek'),`<b>${esc(r.l)}</b>${ends(r)}<button data-do="peek">${gl('x')}Back to the menu</button>`);
+  set($('askb'),['Keep playing','Quit to Windows'].map((t,k)=>`<button class="${k===qsel?'ring':''}" data-do="ask:${k}">${t}</button>`).join(''));
+}
+
+/* ---------- Original ---------- */
+const OP=['VIDEO','HDR','SHADERS','CONTROLLERS','FEEDBACK','HOTKEYS','WHEEL','WHEEL MAP','KEYBOARD','GAME','DETAIL','COCKPIT','PATCHES','SYSTEM'];
+let op=0,os=1,otop=0;
+const nice=s=>s==='HDR'?s:s[0]+s.slice(1).toLowerCase();
+const orows=()=>IT.filter(o=>o.s===OP[op]&&shown(o));
+const obtn=()=>{const s=OP[op],b=[];if(s==='GAME')b.push('Mods');if(s==='SYSTEM')b.push('Repair garage');if(pending())b.push('Restart');if(s==='KEYBOARD'||s==='WHEEL MAP')b.push('Defaults');b.push('Close');return b};
+const PTR='<svg class="optr" viewBox="-2 -3 24 34" style="left:X;top:Y"><path d="M0-1.5L1.2 29.5 6.6 21.8 20.4 22z" fill="#8c8c84" stroke="#000" stroke-width="1.6"/><path d="M0 0L1.3 28 6.2 20.4z" fill="#3c3c3c"/><path d="M0 0L6.2 20.4 18.7 20.6z" fill="url(#pg)"/><defs><linearGradient id="pg" x2="1" y2="1"><stop stop-color="#fff"/><stop offset=".55" stop-color="#999"/><stop offset="1" stop-color="#d0d0d0"/></linearGradient></defs></svg>';
+const ptr=(x,y)=>PTR.replace('X',x+'px').replace('Y',y+'px');
+function drawOriginal(){
+  const R=orows(),B=obtn(),n=R.length,grid=R[0].kind==='key'||R[0].kind==='wheel';os=Math.max(0,Math.min(os,n+B.length));
+  let h=`<div class="a ttl">PC Settings</div><div class="obar ${os?'':'sel'}"><span style="left:9px">L1</span>${OP.map((s,k)=>`<button class="${k===op?'on':''}" data-do="opage:${k}">${nice(s)}</button>`).join('')}<span style="right:9px">R1</span></div><div class="rule" style="top:70px"></div><div class="rule" style="top:532px"></div>`,p='';
+  if(grid){const wm=R[0].kind==='wheel',per=wm?14:8,H=wm?27:36;R.forEach((o,k)=>{const c=k/per|0,x=c?492+185:30+185,y=(wm?84:88)+k%per*H,hh=wm?22:34,c1=cap===o;h+=`<div class="okl" style="left:${x-185}px;top:${y-1}px;height:${hh}px;line-height:${hh-2}px">${esc(o.l)}</div><button class="okey ${os===k+1?'sel':''} ${c1?'cap':''}" data-o="${k+1}" style="left:${x-1}px;top:${y-1}px;height:${hh}px;line-height:${hh-4}px">${esc(c1?(wm?'Press button':'Press a key'):o.kn||'Auto')}</button>`;if(os===k+1&&!c1)p=ptr(x+112,y+(wm?5:8))})}
+  else{const avail=n>1?Math.floor((532-10-25-138)/(n-1)):38,sc=avail<27,pitch=sc?29:Math.min(38,avail);
+    if(sc){if(os&&os<=n){if(os-1<otop)otop=os-1;if(os-1>=otop+13)otop=os-13}otop=Math.max(0,Math.min(otop,n-13))}else otop=0;
+    R.forEach((o,k)=>{const y=82+(k-otop)*pitch;if(sc&&(k<otop||k>=otop+13))return;const sel=os===k+1,later=!o.live&&o.v!==o.boot;
+      if(k+1<n&&(!sc||k<otop+12))h+=`<div class="odot" style="top:${y+(25+pitch)/2|0}px"></div>`;
+      h+=`<div class="olab" style="top:${y}px">${esc(o.l)}</div><div class="ofld" data-o="${k+1}" style="top:${y}px">${esc(o.kind==='text'?o.kn:o.c[o.v])}</div>${later?`<div class="otag" style="top:${y}px">after restart</div>`:''}${o.kind==='text'?'':`<div class="odrp ${sel?'sel':''}" data-o="${k+1}" style="top:${y}px"></div>`}`;
+      if(sel&&drop<0)p=ptr(784,y+14);
+      if(sel&&drop>=0){const m=o.c.length;let t=y-2-o.v*29;if(t+m*29>532)t=532-m*29;if(t<70)t=70;h+=`<div class="odl" style="top:${t}px">${o.c.map((c,j)=>`<button class="${j===drop?'hi':''} ${j===o.v?'cur':''}" data-do="opick:${j}">${esc(c)}</button>`).join('')}</div>`;p=ptr(696,t+drop*29+14)}});
+    if(sc)h+=`<div class="osc"><i style="top:${345*otop/n}px;height:${345*13/n}px"></i></div>`}
+  const o=R[os-1];
+  h+=`<div class="ohelp">${esc(o?o.h:B[os-n-1]==='Repair garage'?'Scan your GT5 save for glitched garage cars, back up the save, repair or remove them, and restart.':'')}</div><div class="obtns">${B.map((b,k)=>`<button class="pill ${os===n+1+k?'sel':''}" data-do="obtn:${b}">${b}</button>`).join('')}</div>`;
+  if(os>n)p=ptr(480-(B.length*150-14)/2+(os-n-1)*150+70,562);
+  set($('pan'),h+p);
+  set($('oq'),`<div class="a ttl" style="top:4px;height:30px;line-height:30px;font-size:21px">Confirmation</div><p style="top:125px;line-height:42px;font-size:21px;color:#ececec">Quit Gran Turismo 5?</p><div class="rule" style="top:273px"></div><div class="obtns">${['Cancel','OK'].map((t,k)=>`<button class="pill ${k===qsel?'sel':''}" data-do="ask:${k}">${t}</button>`).join('')}</div>`+ptr(280+(qsel?80:-76),320));
+}
+
+/* ---------- what things do ---------- */
+const modern=()=>stage.dataset.t==='modern';
+const draw=()=>{modern()?drawModern():drawOriginal();mock()};
+function theme(t){
+  if(t===stage.dataset.t)return;
+  /* the same row stays chosen */
+  if(t==='original'){const r=cur(),o=r.o;if(o){op=OP.indexOf(o.s);os=orows().indexOf(o)+1}else{op=OP.indexOf(r.do==='keys'?'KEYBOARD':r.do==='wheel'?'WHEEL MAP':'SYSTEM');os=1}}
+  else{const o=orows()[os-1];if(o)for(const g in ROWS){const k=ROWS[g].filter(r=>!r.o||shown(r.o)).findIndex(r=>r.o===o);if(k>=0){const [p,q]=g.split('/');pg=p;grp[p]=q;foc[g]=k}}}
+  stage.dataset.t=t;NAMES['SYSTEM/Menu style'].v=t==='modern'?1:0;drop=-1;cap=0}
+function put(o,n){
+  if(o.kind)return;const m=o.c.length;o.v=(n+m)%m;
+  if(o.k==='SYSTEM/Menu style')theme(o.v?'modern':'original');
+  if(o.k==='DETAIL/Detail preset'&&o.v<4)for(const k in DET)NAMES[k].v=DET[k][o.v];
+  else if(o.k in DET){const q=[0,1,2,3].find(p=>Object.keys(DET).every(k=>NAMES[k].v===DET[k][p]));NAMES['DETAIL/Detail preset'].v=q??4}
+  if(o.k==='CONTROLLERS/Button prompts'&&o.v)glyph=['','ps','xb','xb','kb'][o.v]}
+function capture(o){cap=o;clearTimeout(capT);if(o.kind==='wheel')capT=setTimeout(()=>{o.kn=/Steer/.test(o.l)?'Axis X':/Throttle/.test(o.l)?'Axis Y':/Brake/.test(o.l)?'Axis RZ':/Clutch/.test(o.l)?'Slider':'Button '+(5+o.i%17);cap=0;draw()},1500)}
+function reset(k){for(const o of IT)if(o.kind===k)o.kn=o.kn0}
+IT.forEach(o=>o.kn0=o.kn);
+function toast(t){clearTimeout(toastT);$('mtt').textContent=t;document.querySelector('.otoast').textContent=t;stage.classList.add('toast');toastT=setTimeout(()=>stage.classList.remove('toast'),2400)}
+const view=v=>{stage.dataset.v=v;drop=-1;cap=0;qsel=0};
+const cycle=(L,x,d)=>L[(L.indexOf(x)+d+L.length)%L.length];
+const DO={
+ page(p){pg=p},group(g){grp[pg]=g},pick(n){put(cur().o,+n)},step(d){const o=cur().o;if(o)put(o,o.v+ +d)},
+ act(){const r=cur();if(r.do){({quit(){view('quit')},garage(){toast('No damaged cars found')},keys(){reset('key')},wheel(){reset('wheel')}})[r.do]();return}
+   const o=r.o;if(o.kind==='key'||o.kind==='wheel')capture(o);else if(o.kind==='text')toast('The keyboard opens here');else put(o,o.v+1)},
+ close(){view('closed')},open(){view('menu')},peek(){view(stage.dataset.v==='peek'?'menu':'peek')},
+ restart(){if(!pending())return;IT.forEach(o=>o.boot=o.v);view('closed');toast('The game restarts here')},
+ ask(n){view(+n?'closed':'menu');if(+n)toast('The game closes here')},
+ opage(k){op=+k;os=1;otop=0;drop=-1},opick(n){const o=orows()[os-1];drop=-1;put(o,+n)},
+ obtn(b){if(b==='Close')DO.close();else if(b==='Restart')DO.restart();else if(b==='Defaults')reset(OP[op]==='KEYBOARD'?'key':'wheel');else toast(b==='Mods'?'The mod list opens here':'No damaged cars found')},
+ theme(t){theme(t);view('menu')},glyph(g){glyph=g},scene(n){scene=+n;stage.querySelectorAll('.game img').forEach((m,k)=>m.classList.toggle('on',k===scene))},
+ show(v){view(v)},msg(){view('closed');toast('Picture saved')}};
+const run=s=>{const k=s.indexOf(':');DO[k<0?s:s.slice(0,k)](k<0?'':s.slice(k+1));draw()};
+
+const P={
+ modern(k){const v=stage.dataset.v,R=rows(),r=cur(),g=gid();
+  if(v==='quit')return k==='a'?run('ask:'+qsel):k==='b'?run('ask:0'):/left|right|up|down/.test(k)&&(qsel^=1,draw());
+  if(v==='closed')return run('open');
+  if(cap){if(k==='b'){cap=0;clearTimeout(capT);draw()}return}
+  if(v==='peek'&&(k==='x'||k==='b'))return run('peek');
+  if(k==='up'||k==='down'){let d=k==='up'?-1:1,i=at();
+    if(r.cell){const n=i+2*d;i=R[n]&&(R[n].cell||d>0)?(R[n].cell?n:R.findIndex((x,j)=>j>i&&!x.cell)):d<0?(R[0].cell?R.length-1:0):R[i+1]?i+1:0}else i=(i+d+R.length)%R.length;
+    foc[g]=i;return draw()}
+  if(k==='left'||k==='right'){const d=k==='left'?-1:1;if(r.cell){const i=at(),f=R.findIndex(x=>x.cell),o=(i-f)%2,n=o?i-1:i+1;if(R[n]?.cell)foc[g]=n;return draw()}return r.o&&!r.o.kind&&run('step:'+d)}
+  if(v==='peek')return k==='a'&&run('step:1');
+  if(k==='a')run('act');else if(k==='b')run('close');else if(k==='x')sees(r)&&run('peek');else if(k==='y')run('restart');
+  else if(k==='l'||k==='r')run('page:'+cycle(PAGES,pg,k==='l'?-1:1));else run('group:'+cycle(Object.keys(MODERN[pg]),grp[pg],k==='l2'?-1:1))},
+ original(k){const v=stage.dataset.v,R=orows(),B=obtn(),n=R.length,o=R[os-1];
+  if(v==='quit')return k==='a'?run('ask:'+qsel):k==='b'?run('ask:0'):/left|right/.test(k)&&(qsel^=1,draw());
+  if(v!=='menu')return run('open');
+  if(cap){if(k==='b'){cap=0;clearTimeout(capT);draw()}return}
+  if(drop>=0){if(k==='up'||k==='down')drop=(drop+(k==='up'?-1:1)+o.c.length)%o.c.length;else if(k==='a')return run('opick:'+drop);else if(k==='b')drop=-1;return draw()}
+  if(k==='up'||k==='down'){os=(os+(k==='up'?-1:1)+n+B.length+1)%(n+B.length+1);return draw()}
+  if(k==='l'||k==='r'||!os&&/left|right/.test(k)){const z=os;DO.opage((op+(k==='l'||k==='left'?-1:1)+14)%14);os=z?1:0;return draw()}
+  if(k==='left'||k==='right'){if(o?.kind==='key'||o?.kind==='wheel'){const per=o.kind==='key'?8:14;os=os>per?os-per:Math.min(n,os+per)}else if(o)put(o,o.v+(k==='left'?-1:1));else if(os>n)os=Math.max(n+1,Math.min(n+B.length,os+(k==='left'?-1:1)));return draw()}
+  if(k==='b')return run('close');
+  if(k==='a'){if(os>n)return run('obtn:'+B[os-n-1]);if(!o)return;if(o.kind==='key'||o.kind==='wheel')capture(o);else if(o.kind==='text')toast('The keyboard opens here');else drop=o.v;draw()}}};
+const press=k=>P[stage.dataset.t](k);
+
+stage.addEventListener('click',e=>{
+  const d=e.target.closest('[data-do]');if(d)return run(d.dataset.do);
+  if(stage.dataset.v==='closed')return run('open');
+  const s=e.target.closest('[data-s]');if(s&&e.target.closest('.peek'))return run('step:'+s.dataset.s);
+  if(e.target.closest('.peek .sw'))return run('step:1');
+  const t=e.target.closest('[data-track]');if(t){const b=t.getBoundingClientRect(),n=cur().c.length-1;return run('pick:'+Math.round(Math.max(0,Math.min(1,(e.clientX-b.left)/b.width))*n))}
+  const o=e.target.closest('[data-o]');if(o){os=+o.dataset.o;drop=-1;const x=orows()[os-1];if(x.kind==='key'||x.kind==='wheel')capture(x);else if(!x.kind)drop=x.v;return draw()}
+  if(drop>=0){drop=-1;return draw()}
+  const r=e.target.closest('[data-i]');if(!r)return;
+  const was=at();foc[gid()]=+r.dataset.i;cap=0;const same=was===at();
+  if(s&&same)return run('step:'+s.dataset.s);
+  if(e.target.closest('.sw')||same&&(cur().cell||cur().do))return run('act');
+  draw()});
+const KEY={Enter:'a',' ':'a',Escape:'b',x:'x',y:'y',q:'l',e:'r',z:'l2',c:'r2',ArrowUp:'up',ArrowDown:'down',ArrowLeft:'left',ArrowRight:'right'};
+addEventListener('keydown',e=>{
+  if(e.ctrlKey||e.metaKey||e.altKey||e.target.closest?.('.mock'))return;
+  if(cap&&cap.kind==='key'&&e.key!=='Escape'){e.preventDefault();const n=e.key===' '?'Space':e.key.replace('Arrow','').replace(/^.$/,c=>c.toUpperCase());for(const o of IT)if(o.kind==='key'&&o.kn===n)o.kn='None';cap.kn=n;cap=0;return draw()}
+  if(e.key==='F1'){e.preventDefault();return run(stage.dataset.v==='menu'?'close':'open')}
+  const k=KEY[e.key.length===1?e.key.toLowerCase():e.key];if(!k)return;e.preventDefault();if(glyph!=='kb')glyph='kb';press(k);mock()});
+/* a real controller works too */
+let held={},loop=0;
+const poll=()=>{const p=[...navigator.getGamepads()].find(Boolean);if(p){const b=n=>p.buttons[n]?.pressed,s={a:b(0),b:b(1),x:b(2),y:b(3),l:b(4),r:b(5),l2:b(6),r2:b(7),up:b(12)||p.axes[1]<-.5,down:b(13)||p.axes[1]>.5,left:b(14)||p.axes[0]<-.5,right:b(15)||p.axes[0]>.5},t=performance.now();
+  for(const k in s){if(!s[k])held[k]=0;else if(!held[k]||(t>held[k]&&/up|down|left|right/.test(k))){held[k]=t+(held[k]?90:320);glyph=/054c|playstation|dualsense|wireless controller/i.test(p.id)?'ps':'xb';press(k);mock()}}}
+  loop=requestAnimationFrame(poll)};
+addEventListener('gamepadconnected',()=>{if(!loop)poll()});
+/* sample pedals and steering, so the bars can be seen moving */
+setInterval(()=>{const a=$('axes');if(!a||!modern()||stage.dataset.v!=='menu')return;const t=performance.now()/1000,s=Math.sin(t*.9)*.7,q=Math.max(0,Math.sin(t*.7)),z=Math.max(0,-Math.sin(t*.7));const b=a.querySelectorAll('i');b[0].style.transform=`translateX(${s<0?50+s*50:50}%) scaleX(${Math.abs(s)/2})`;b[1].style.transform=`scaleX(${q})`;b[2].style.transform=`scaleX(${z})`;b[3].style.transform='scaleX(0)'},50);
+
+function mock(){
+  const b=(l,on,f)=>`<button class="${on?'on':''}" data-do="${f}">${l}</button>`,v=stage.dataset.v;
+  set($('mock'),`<div>Style${b('Modern',modern(),'theme:modern')}${b('Original',!modern(),'theme:original')}</div><div>Show${b('Menu',v==='menu','show:menu')}${b('Quit question',v==='quit','show:quit')}${b('Message',stage.classList.contains('toast')&&v==='closed','msg')}</div><div>Buttons${b('PlayStation',glyph==='ps','glyph:ps')}${b('Xbox',glyph==='xb','glyph:xb')}${b('Keyboard',glyph==='kb','glyph:kb')}</div>`+(noPics?'':`<div>Game${['Grid','Race','Dealer'].map((t,n)=>b(t,n===scene,'scene:'+n)).join('')}</div>`));
+}
+let noPics=0;
+$('mock').addEventListener('click',e=>{const m=e.target.dataset.do;if(m)run(m)});
+stage.querySelectorAll('.game img').forEach(m=>{const bad=()=>{m.remove();noPics=1;mock()};if(m.complete&&!m.naturalWidth)bad();else m.addEventListener('error',bad)});
+const fit=()=>{const w=$('fit').clientWidth,W=w<1000?1000:1280,s=w/W;stage.style.width=W+'px';stage.style.transform=`scale(${s})`;$('fit').style.height=720*s+'px';draw()};
+new ResizeObserver(fit).observe($('fit'));document.fonts?.ready.then(fit);
+/* #original, #Picture/Ray tracing, #quit ... open the mock-up there */
+for(const h of decodeURIComponent(START||location.hash.slice(1)).split(',')){if(h==='original')stage.dataset.t=h,NAMES['SYSTEM/Menu style'].v=0;else if(/^(quit|peek|closed)$/.test(h))stage.dataset.v=h;else if(/^o\d/.test(h)){op=+h.slice(1).split('.')[0];os=+(h.split('.')[1]||1)}else if(/^r\d/.test(h))foc[gid()]=+h.slice(1);else if(MODERN[h.split('/')[0]]){pg=h.split('/')[0];if(h.includes('/'))grp[pg]=h.split('/')[1]}else if(h.includes('='))put(NAMES[h.split('=')[0]],+h.split('=')[1]);else if(/^scene/.test(h))scene=+h.slice(5);else if(h==='toast')setTimeout(()=>{run('msg');clearTimeout(toastT)},200);else if(h==='drop')drop=orows()[os-1].v}
+run('scene:'+scene);fit();
+}
+</script>
+</body>
+</html>
