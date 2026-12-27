@@ -64,7 +64,23 @@
 - The rest of `PERF-02` (padded slots, holders per stripe): its first step gave nothing, so measure before building more.
 - `ARCH-01`/`DEAD-01`, leaving the unused renderers out of the build.
 
-**Not checked:** `PERF-05`, `PERF-07`, `BUG-04`, `AUDIO-02`, `AUDIO-03`, `LOAD-03`, `LOAD-04`, `ARCH-02` to `ARCH-05`, `MISC-01` to `MISC-04`, the removal list, `RT-02`, `RT-04`, `RT-05`, the other points of `RT-06`, and `RT-07`. Treat them as hypotheses.
+**Checked for 0.8.9, 2026-12-27** (by reading; `feature/0.8.9-record`)
+
+| Item | Result |
+| --- | --- |
+| `PERF-05` | Vector part was already there, but went through memory; that and the scalar part are written for 0.8.9 (progress, 2026-12-27) |
+| `PERF-08`, constants of a shader | Read sixteen bytes at a time, written for 0.8.9. The rest of the item is open |
+| `BUG-04` semaphores never freed | Already gone: `PS3_LWM_FAST` makes none |
+| `AUDIO-03` polling every millisecond | Already gone: `AUDIO_HRTIMER` |
+| `ARCH-04` switches read on every call | The hot files read them once. What is left runs in diagnostics or at start |
+| `LOAD-03` flush after each write | Stays: it keeps a save whole when the game is closed |
+| `MISC-02` failing tests | One passes again, the other now compiles as C++20 (not run) |
+| `MISC-03` shaders built with `-O3` | They are built with `-O1`: flags of 0 mean level 1 |
+| `RT-02` rays not marked opaque | Solid meshes carry the opaque flag and first-hit rays force it |
+| `RT-04`, `RT-06` point 2, texels read twice | True, and expected to be small: the second read finds them in the cache, and keeping them across the trace costs registers. Not changed |
+| `MISC-04` launcher hashes at each start | True: about 300 MB, once a start. Not changed: it is the check that the engine is ours |
+
+**Not checked:** `PERF-07`, `AUDIO-02`, `LOAD-04`, `ARCH-02`, `ARCH-03`, `ARCH-05`, `MISC-01`, `RT-05`, points 3 and 4 of `RT-06`, and `RT-07`. Treat them as hypotheses.
 
 ---
 
