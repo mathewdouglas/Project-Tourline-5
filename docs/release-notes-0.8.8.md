@@ -30,7 +30,7 @@ Your settings, saves and prepared shaders stay as they are: this update does not
 
 ## Faster
 
-- **Less processor work for cars** on PCs with more than 12 GB of memory: a car part that comes again is drawn from memory, with exactly the same shape.
+- **Less processor work for cars** on PCs with more than 12 GB of memory: a car part that comes again is drawn from memory, with exactly the same shape. On our PC the frame rate in a full field stays that of 0.8.7.
 
 ## Known issues
 
@@ -53,3 +53,27 @@ Your settings, saves and prepared shaders stay as they are: this update does not
 | Picture edges in replays | `RSX_PART_TEX_LOW=0` |
 | AI driver in the grid | `GT5P_AI_DRIVER_SAFE_START=0` |
 | Driver's seat, scrolling `F1` pages | `GT5P_SEAT_ADJUST=0`, `GT5P_SETTINGS_SCROLL=0` |
+
+## Download
+
+`project-tourline-5-v0.8.8-windows-x64.zip`: 240,142,861 bytes, no game data.
+SHA-256 `ba8bb14f9e25e0b19424a6923ce46fd9025da39c2ebe125ec7c427d7512ad5ea`
+
+## Checks
+
+- Built from the tag `v0.8.8` (`c9d78ea1`) with fresh profiles for both engines.
+- Release gate: passed. Replay pictures identical over 60 and 600 frames. New in the gate: a race the way PCs with four threads or fewer draw, on both versions.
+- Crowded Monza at 1080p without the frame cap, alternating with 0.8.7 on an i5-12400F and RTX 4060, ray tracing off (average):
+
+| Version | 0.8.8 | 0.8.7 | Races each |
+| --- | ---: | ---: | ---: |
+| 01.04 | 89.2 FPS | 88.7 FPS | 4 |
+| 02.11 | 84.5 FPS | 85.4 FPS | 7 |
+
+- These differences are smaller than those between two races of the same version. For 02.11 the first race of each of two sets is left out: it was slow with whichever version came first (57.6 FPS with 0.8.8, 59.5 with 0.8.7).
+- Windows Defender on our PC: no threats found.
+- VirusTotal:
+  - The ZIP, `gt5.exe` and `gt5_211.exe`: 1 engine each, of 66 and 67 (`Webroot=W32.Malware.gen`, the same label as in 0.8.7).
+  - `tourline5.exe`: 1 of 69 (`Microsoft=Trojan:Win32/Detplock`). The label is new; 0.8.2, 0.8.4 and 0.8.5 had another one from Microsoft. Windows may warn about the launcher.
+  - All DLLs in the ZIP: no detections.
+  - We believe these are false positives.
