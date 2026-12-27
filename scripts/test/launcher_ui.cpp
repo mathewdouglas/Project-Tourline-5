@@ -28,23 +28,33 @@ SDL int SDL_GameControllerGetAttached(void*) { return 1; }
 SDL int SDL_GameControllerGetType(void*) { return 7; }
 SDL unsigned char SDL_GameControllerGetButton(void*, int b) { return sdl_down >> b & 1; }
 SDL short SDL_GameControllerGetAxis(void*, int) { return 0; }
+SDL const char* SDL_GameControllerPath(void*) { return "\\\\?\\HID#{00001124-0000-1000-8000-00805F9B34FB}_VID&0002054C_PID&0CE6#test"; }
+static std::atomic<int> clicks{0}, click_kind{0}, click_level{0}; static std::atomic<bool> click_works{false};
+static bool click_stand_in(const char* path, int kind, int level) { if (!click_works || !pt5::ds_on_bluetooth(path)) return false; ++clicks; click_kind = kind; click_level = level; return true; }
 SDL int SDL_GameControllerRumble(void*, unsigned short low, unsigned short high, unsigned ms) { ++sdl_pulses; sdl_low = low; sdl_high = high; sdl_ms = ms; return 0; }
 static DWORD WINAPI x_get(DWORD i, Pads::XState* s) { *s = {}; if (i || !x_there) return 1167; s->buttons = (WORD)x_buttons; return 0; }
 static DWORD WINAPI x_set(DWORD i, WORD* v) { if (i) return 1167; ++x_sets; x_low = v[0]; x_high = v[1]; return 0; }
 
 static void controllers() {
     wchar_t self[MAX_PATH]; GetModuleFileNameW(nullptr, self, MAX_PATH);
-    Pads::test_xget = x_get; Pads::test_xset = x_set;
+    Pads::test_xget = x_get; Pads::test_xset = x_set; Pads::play_click = click_stand_in;
+    { int8_t a[32], b[32]; pt5::ds_click_wave(1, 1, a); pt5::ds_click_wave(1, 3, b); CHECK(!a[0] && !a[31] && !b[31] && b[4] > a[4] && a[4] > 40); pt5::ds_click_wave(2, 3, a); CHECK(!a[0] && !a[31] && a[6] > 90);
+      uint8_t r[142]; pt5::ds_click_report(7, b, r); CHECK(r[0] == 0x32 && r[5] == 16 && r[9] == 16 && r[10] == 7 && r[21] == (uint8_t)b[4] && r[22] == r[21]);
+      CHECK(!pt5::ds_on_bluetooth("\\\\?\\hid#vid_054c&pid_0ce6&mi_03#8") && !pt5::ds_on_bluetooth(nullptr) && !pt5::ds_click("", 1, 1)); }
+    // A DualSense over Bluetooth clicks, every time, and gets no vibration; without the larger reports, or when it fails, it does.
+    { click_works = true; Pads p; p.open(self, true); p.read(); for (int i = 1; i <= 6; ++i) { sdl_down = 1 << 10; p.read(); p.tick(1, 1); sdl_down = 0; p.read(); CHECK(clicks == i); }
+      CHECK(!sdl_pulses && click_kind == 1 && click_level == 1); click_works = false; p.tick(2, 2); CHECK(sdl_pulses == 1 && clicks == 6); p.close();
+      click_works = true; Pads q; q.open(self); q.read(); sdl_down = 1; q.read(); q.tick(1, 1); CHECK(sdl_pulses == 2 && clicks == 6); sdl_down = 0; q.read(); q.close(); sdl_pulses = 0; sdl_hints.clear(); }
     { Pads p; p.open(self); p.read(); p.tick(1, 1); CHECK(!sdl_pulses && !x_sets);                       // nobody pressed anything
       CHECK(sdl_hints.find("PS5_RUMBLE=0") != std::string::npos);
-      sdl_down = 1 << 12; CHECK(p.read() == kPadDown); p.tick(1, 1); CHECK(sdl_pulses == 1 && sdl_low == 0x3000 && sdl_high == 0x8000 && sdl_ms == 30);
-      p.tick(2, 3); CHECK(sdl_pulses == 2 && sdl_low == 0xD000 && sdl_high == 0xFFFF && sdl_ms == 45); p.tick(1, 0); p.tick(0, 1); p.tick(3, 1); CHECK(sdl_pulses == 2);
+      sdl_down = 1 << 12; CHECK(p.read() == kPadDown); p.tick(1, 1); CHECK(sdl_pulses == 1 && !sdl_low && sdl_high == 0xC000 && sdl_ms == 22);
+      p.tick(2, 3); CHECK(sdl_pulses == 2 && sdl_low == 0xC000 && sdl_high == 0xFFFF && sdl_ms == 40); p.tick(1, 0); p.tick(0, 1); p.tick(3, 1); CHECK(sdl_pulses == 2);
       sdl_down = 0; p.read(); p.close(); }
     { sdl_hints.clear(); Pads p; p.open(self, true); CHECK(sdl_hints.find("PS5_RUMBLE=1") != std::string::npos); p.close(); }
     x_there = true;
     { Pads p; p.open(self); p.read(); const int before = sdl_pulses;
       x_buttons = 2; sdl_down = 1 << 12; p.read(); p.tick(1, 2);                                          // one controller, seen by both
-      CHECK(x_sets == 1 && x_low == 0x5800 && x_high == 0xC000 && sdl_pulses == before);
+      CHECK(x_sets == 1 && !x_low && x_high == 0xFFFF && sdl_pulses == before);
       p.read(); CHECK(x_sets == 1); Sleep(40); p.read(); CHECK(x_sets == 2 && !x_low && !x_high);         // it ends by itself
       x_buttons = 0; sdl_down = 0; p.read(); sdl_down = 1; p.read(); p.tick(2, 1); CHECK(sdl_pulses == before + 1 && x_sets == 2);   // the other one pressed
       sdl_down = 0; x_buttons = 1; p.read(); p.tick(1, 1); CHECK(x_sets == 3); p.close(); CHECK(x_sets == 4 && !x_high);             // none goes on into the game
@@ -52,7 +62,7 @@ static void controllers() {
     // On its thread, as in the window.
     x_there = false; std::atomic<bool> front{true}; std::atomic<int> pressed{0}; const int before = sdl_pulses;
     PadThread t; t.start(self, false, [&] { return front.load(); }, [&](char k, int) { ++pressed; t.tick(k == 'a' ? 2 : 1, 1); }, [](int) {});
-    Sleep(60); sdl_down = 1; for (int i = 0; i < 100 && sdl_pulses == before; ++i) Sleep(5); CHECK(pressed == 1 && sdl_pulses == before + 1 && sdl_ms == 45);
+    Sleep(60); sdl_down = 1; for (int i = 0; i < 100 && sdl_pulses == before; ++i) Sleep(5); CHECK(pressed == 1 && sdl_pulses == before + 1 && sdl_ms == 30);
     sdl_down = 0; front = false; Sleep(100); t.tick(1, 1); Sleep(150); front = true; Sleep(150); CHECK(sdl_pulses == before + 1);    // another window was in front
     t.end();
 }

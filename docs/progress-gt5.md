@@ -1,5 +1,20 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-28, `feature/0.8.9-record`: menu clicks on a DualSense over Bluetooth: every press, and a click instead of a buzz (`PAD_MENU_CLICK`: 1, the default; 0 as before).**
+
+- **Reported by the user, with a DualSense over Bluetooth:** in the launcher only every second L1 or R1 was felt, and it should feel more like a click.
+- **Measured with the controller's own motion sensor** (SDL's sensor events, about 560 a second, firmware 0x0633): the launcher sent every pulse, the controller
+  played every second one exactly, also with 45 ms and with 0.3 s between them. Those that came began 40 to 60 ms after the press and swelled. Longer, stepped, doubled or
+  high-motor-only pulses were no better. The motors kept on at a tiny level between pulses did not help either: that level is felt.
+- **Now** the actuators play 10 ms of sound (the report of `pad_haptics.c`): 160 Hz for a step, 115 Hz and stronger for a choice (`src/gt5p_ds_click.h`, for the launcher and the
+  F1 page; the runtime calls it through `pad_set_menu_click`). 60 of 60 were felt, 17 to 35 ms after the press, about ten times as sudden; sending takes under 1 ms.
+- **The controller's buffer:** bytes 5 to 9 of the report say how much it keeps before it plays. With the race haptics' value (0xFF in byte 9) one click waited for some 17 more reports.
+  8 a report: 16 with one click and one silent report plays every time; 12 or less than 8 never, 16 without the silent one every second time. The race haptics are unchanged.
+- **Just after ordinary vibration** the first click or two can be lost: the controller is still in its vibration mode.
+- **Other controllers** get the small motor alone, stronger and shorter (22 to 40 ms).
+- **Checked:** `launcher_ui.py` (114), `controls_ports.ps1` (`steam` and `dongle` skip themselves with a controller connected), the real code on the real controller.
+  **Not checked:** a DualSense by cable (still vibration, so it may lose pulses the same way), Xbox and other controllers.
+
 **2026-12-28, `feature/0.8.9-record`: reflections of a car's own handles and mirrors in its paint are lines, not dots (`RSX_RT_REFL_AA`: 1, the default; 0 as before).**
 
 - **Seen on the CR-Z in the car list,** on the side away from the light: the reflections of the door handle and the mirror had rims of white dots. The rims are right, but

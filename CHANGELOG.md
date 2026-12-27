@@ -12,7 +12,7 @@ versions follow [SemVer](https://semver.org/).
   - **One bar over the whole setup,** with "Step 2 of 5" and the time left. You can stop at any time. A failed download offers "Try again" and the download page. Rollback: `PT5_SETUP_STEPS=0`.
   - **After a crash:** start in safe mode (without mods, ray tracing, upscaling and Frame Generation, once), report it on GitHub, or save the report.
   - "Skip this window next time" starts the game right away. `Shift`, or Start on a controller, held at the start brings the window back. `--play` and `--launcher` do the same for shortcuts, and System makes both on your desktop.
-  - Controllers tick lightly at each step, as in the new `F1` menu: Settings > Controls > Menu vibration. Rollback: `PAD_MENU_HAPTICS=0`.
+  - Controllers click lightly at each step, as in the new `F1` menu: Settings > Controls > Menu vibration. A DualSense over Bluetooth plays a real click, as in PS5 menus. Rollback: `PAD_MENU_HAPTICS=0` (none), `PAD_MENU_CLICK=0` (plain vibration).
   - The `.cmd` files still work. They will be removed in a later version. Rollback: `PT5_LAUNCHER_UI=0`.
 
 - **A new `F1` menu (`01.04` and `2.11`)** in the look of the launcher: six pages instead of fourteen, and the game's picture stays in view beside the settings.
@@ -20,7 +20,7 @@ versions follow [SemVer](https://semver.org/).
   - Square (`X` on the keyboard) shows the whole picture with only the chosen setting, which can still be changed. The button symbols follow the controller or keyboard in use.
   - The question before quitting, messages and the shader badges have the same look.
   - "Preparing shaders" at the first start looks like the launcher: sharp at every size, with the step it is at and the minutes left. `Enter` now also works while the disc is still being read. Rollback: `GT5P_PREP_PAGE_STYLE=0`.
-  - Controllers tick lightly at each step, in both styles: Controls > Feel > Menu vibration (Off, Light, Medium, Strong). Rollback: `PAD_MENU_HAPTICS=0`.
+  - Controllers click lightly at each step, in both styles: Controls > Feel > Menu vibration (Off, Light, Medium, Strong). Rollback: `PAD_MENU_HAPTICS=0`.
   - The old menu is still there: System > Menus > Menu style > Original. Rollback: `GT5P_MENU_STYLE=original`.
 
 - **Ray tracing: clean thin lines on cars (`01.04` and `2.11`):** without an upscaler, door gaps, bonnet edges and lamp trims were rows of dots with ray tracing on. Your multisampling setting (MSAA) now works together with ray tracing. It costs some graphics card time; SMAA in `F1` is the faster choice. Rollback: `RSX_RT_MSAA=0`.

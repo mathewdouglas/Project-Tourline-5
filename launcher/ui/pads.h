@@ -8,6 +8,7 @@
 #include <string>
 #include <thread>
 #include <vector>
+#include "../../src/gt5p_ds_click.h"
 
 namespace ui {
 // Bits of a controller's state, by the button's place.
@@ -26,6 +27,8 @@ private:
     void (*close_pad)(void*) = nullptr; int (*attached)(void*) = nullptr; int (*type)(void*) = nullptr;
     unsigned char (*button)(void*, int) = nullptr; short (*axis)(void*, int) = nullptr;
     int (*rumble)(void*, unsigned short, unsigned short, unsigned) = nullptr;   // may be missing
+    const char* (*path)(void*) = nullptr;                                         // too
+    bool larger_reports = false;
     std::vector<void*> pads;
     int joysticks = -1;
     ULONGLONG x_next[4]{};
@@ -62,7 +65,7 @@ public:
             hint("SDL_GAMECONTROLLER_USE_BUTTON_LABELS", "0"); hint("SDL_JOYSTICK_ALLOW_BACKGROUND_EVENTS", "1");
             hint("SDL_JOYSTICK_THREAD", "1"); hint("SDL_NO_SIGNAL_HANDLERS", "1");
             for (const char* h : {"SDL_JOYSTICK_HIDAPI_PS4_RUMBLE", "SDL_JOYSTICK_HIDAPI_PS5_RUMBLE"}) hint(h, enhanced ? "1" : "0");
-            get(rumble, "SDL_GameControllerRumble");
+            get(rumble, "SDL_GameControllerRumble"); get(path, "SDL_GameControllerPath"); larger_reports = enhanced;
         }
         if (!all || init(0x2000) < 0) { FreeLibrary(sdl); sdl = nullptr; }
     }
@@ -72,11 +75,16 @@ public:
         if (xinput) { FreeLibrary(xinput); xinput = nullptr; xget = nullptr; xset = nullptr; }
     }
     // A short pulse in the controller that pressed last. kind: 1 a step, 2 a choice. level: 1 light to 3 strong.
-    // Strengths and times are those of the game's F1 page (pad_tick_levels in the runtime's cellPad.c).
+    // Strengths and times are those of the game's F1 page (pad_tick_levels in the runtime's cellPad.c). A DualSense over
+    // Bluetooth plays a click instead; the others get the small, quick motor at once and briefly.
     void tick(int kind, int level) {
         static const WORD power[2][3][2] = {{{0x3000, 0x8000}, {0x5800, 0xC000}, {0x9000, 0xFFFF}}, {{0x6000, 0xA000}, {0x9000, 0xE000}, {0xD000, 0xFFFF}}};
         if (kind < 1 || kind > 2 || level < 1 || level > 3) return;
-        const WORD* p = power[kind - 1][level - 1]; const int length = kind == 2 ? 45 : 30;
+        static const WORD quick[2][3][2] = {{{0, 0xC000}, {0, 0xFFFF}, {0, 0xFFFF}}, {{0x5000, 0xE000}, {0x8000, 0xFFFF}, {0xC000, 0xFFFF}}};
+        static const int quick_ms[2][3] = {{22, 24, 32}, {30, 32, 40}};
+        const bool click = pt5::menu_click_on();
+        const WORD* p = (click ? quick : power)[kind - 1][level - 1]; const int length = click ? quick_ms[kind - 1][level - 1] : kind == 2 ? 45 : 30;
+        if (last_x < 0 && last_pad && larger_reports && path && type(last_pad) == 7 && play_click(path(last_pad), kind, level)) return;
         if (last_x >= 0 && xset) {
             if (pulse_x != last_x) still();
             WORD v[2] = {p[0], p[1]};
@@ -127,6 +135,9 @@ public:
     }
 #ifdef PT5_UI_TEST
     static inline XGet test_xget = nullptr; static inline XSet test_xset = nullptr;
+    static inline bool (*play_click)(const char*, int, int) = pt5::ds_click;
+#else
+    static bool play_click(const char* where, int kind, int level) { return pt5::ds_click(where, kind, level); }
 #endif
 };
 

@@ -351,6 +351,9 @@ static void test_dongle(void)
     puts("PASS: empty places of a Steam Controller receiver take no port and make room");
 }
 
+static int clicks, click_ok = 1, click_kind, click_level;
+static int fake_click(const char* path, int kind, int level) { CHECK(path && *path); if (!click_ok) return 0; clicks++; click_kind = kind; click_level = level; return 1; }
+static const char* fake_pad_path(void* gc) { (void)gc; return "path"; }
 static void test_menu_tick(void)
 {
     _putenv_s("PAD_SDL_RUMBLE","0");_putenv_s("PAD_ADAPTIVE_TRIGGERS","0");_putenv_s("PAD_TRIGGER_RUMBLE","0");
@@ -378,6 +381,15 @@ static void test_menu_tick(void)
     /* a controller that refuses (Bluetooth without enhanced reports) is not reported as broken */
     pad_set_sdl_rumble(0);s_effect_request[0]=0;pad_sdl_effects(0,1470,2);fail_body=1;
     pad_menu_tick(1);pad_sdl_effects(0,1474,2);CHECK(!s_body_error[0]);fail_body=0;Sleep(50);pad_sdl_effects(0,1530,2);
+    /* a DualSense clicks instead, every time; not over a motor that is on, nor when it would switch the larger reports on */
+    pad_set_menu_click(fake_click,1);s_sdl_type[0]=7;s_sdl.GameControllerPath=fake_pad_path;s_ds_reports=1;const int was=body_calls;
+    for(int c=1;c<=5;c++){pad_menu_tick(c==5?2:1);pad_sdl_effects(0,1532+c,2);CHECK(clicks==c);}
+    CHECK(body_calls==was && click_kind==2 && click_level==1);pad_sdl_effects(0,1538,2);CHECK(clicks==5 && body_calls==was);
+    pad_menu_tick(1);pad_sdl_effects(0,1538,0);CHECK(clicks==5);pad_sdl_effects(0,1538,2);CHECK(clicks==5);
+    s_ds_reports=0;pad_menu_tick(1);pad_sdl_effects(0,1538,2);CHECK(clicks==5 && body_calls==was+1 && !got_left && got_right==0xC000);
+    s_ds_reports=1;pad_menu_tick(1);pad_sdl_effects(0,1539,2);CHECK(clicks==5);Sleep(50);pad_sdl_effects(0,1539,2);CHECK(!got_right);
+    click_ok=0;pad_menu_tick(1);pad_sdl_effects(0,1539,2);CHECK(clicks==5 && got_right==0xC000);Sleep(50);pad_sdl_effects(0,1539,2);CHECK(!got_right);
+    pad_set_menu_click(NULL,0);s_sdl_type[0]=1;
     /* player two pressed: only that pad */
     s_menu_ports=2;pad_menu_tick(1);const int two=body_calls;pad_sdl_effects(0,1540,2);CHECK(body_calls==two);
     /* XInput beside SDL, and XInput alone */

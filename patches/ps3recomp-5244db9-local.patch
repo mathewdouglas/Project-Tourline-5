@@ -11192,7 +11192,7 @@ index 1dc2f95..ede7cdb 100644
          vm_write8((unsigned long long)info_ea + i, 0);
  
 diff --git a/libs/input/cellPad.c b/libs/input/cellPad.c
-index f2b4c11..2adb0f3 100644
+index f2b4c11..b033fcc 100644
 --- a/libs/input/cellPad.c
 +++ b/libs/input/cellPad.c
 @@ -4,7 +4,8 @@
@@ -11284,7 +11284,7 @@ index f2b4c11..2adb0f3 100644
  static int           s_pad_initialized = 0;
  static u32           s_max_connect = 0;
  static u32           s_port_setting[CELL_PAD_MAX_PORT_NUM];
-@@ -83,10 +132,262 @@ static PadHostState  s_host_state[PAD_MAX_HOST_PORTS];
+@@ -83,10 +132,280 @@ static PadHostState  s_host_state[PAD_MAX_HOST_PORTS];
  static int s_data_fresh[PAD_MAX_HOST_PORTS];
  
  #if PAD_BACKEND_SDL2
@@ -11481,6 +11481,12 @@ index f2b4c11..2adb0f3 100644
 +static volatile LONG s_menu_haptics_live = -1, s_tick_want[PAD_MAX_HOST_PORTS];
 +static struct { u32 levels; double until; } s_tick[PAD_MAX_HOST_PORTS];
 +static volatile double s_tick_asked;
++/* The port's own click for a DualSense over Bluetooth (0: it could not), where vibration swells and loses every second
++ * short pulse. quick: the other controllers get the small motor, stronger and shorter. Both off until the port asks. */
++static int (*volatile s_menu_click)(const char* path, int kind, int level);
++static volatile LONG s_menu_quick;
++static int s_ds_reports;               /* SDL was told to use the larger Bluetooth reports; a click would switch them on */
++void pad_set_menu_click(int (*play)(const char* path, int kind, int level), int quick) { s_menu_click = play; InterlockedExchange(&s_menu_quick, quick != 0); }
 +static double pad_tick_ms(void)        /* GetTickCount64 has steps of 16 ms, half a pulse */
 +{
 +    static LARGE_INTEGER f;
@@ -11511,15 +11517,27 @@ index f2b4c11..2adb0f3 100644
 +static u32 pad_tick_levels(int p, int focused)
 +{
 +    static const u32 step[4] = { 0, 0x80003000u, 0xC0005800u, 0xFFFF9000u }, choice[4] = { 0, 0xA0006000u, 0xE0009000u, 0xFFFFD000u };
++    static const u32 qstep[4] = { 0, 0xC0000000u, 0xFFFF0000u, 0xFFFF0000u }, qchoice[4] = { 0, 0xE0005000u, 0xFFFF8000u, 0xFFFFC000u };
++    static const double qms[2][4] = { { 0, 22, 24, 32 }, { 0, 30, 32, 40 } };
 +    const LONG k = s_tick_want[p] ? InterlockedExchange(&s_tick_want[p], 0) : 0;
 +    const int level = pad_menu_haptics();
 +    if (!focused || !level) { s_tick[p].levels = 0; return 0; }
 +    if (k && pad_tick_ms() - s_tick_asked < 200.0) {   /* else nobody was there to play it */
-+        s_tick[p].levels = k == 2 ? choice[level] : step[level]; s_tick[p].until = pad_tick_ms() + (k == 2 ? 45.0 : 30.0);
++        const int quick = s_menu_quick;
++        s_tick[p].levels = k == 2 ? (quick ? qchoice : choice)[level] : (quick ? qstep : step)[level];
++        s_tick[p].until = pad_tick_ms() + (quick ? qms[k == 2][level] : k == 2 ? 45.0 : 30.0);
 +    } else if (s_tick[p].levels && pad_tick_ms() >= s_tick[p].until) s_tick[p].levels = 0;
 +    return s_tick[p].levels;
 +}
++/* The same on a DualSense that can play it. Not over a motor level that is still on: it would not be heard. */
++static void pad_tick_click(int p, int focused, const char* path)
++{
++    const int level = pad_menu_haptics(), k = (int)s_tick_want[p];
++    if (!k || !focused || !level || !path || !s_menu_click || pad_tick_ms() - s_tick_asked >= 200.0) return;
++    if (s_menu_click(path, k, level)) InterlockedExchange(&s_tick_want[p], 0);
++}
 +#else
++void pad_set_menu_click(int (*play)(const char* path, int kind, int level), int quick) { (void)play; (void)quick; }
 +void pad_set_menu_haptics(int level) { (void)level; }
 +void pad_menu_tick(int kind) { (void)kind; }
 +#endif
@@ -11547,7 +11565,7 @@ index f2b4c11..2adb0f3 100644
  /* ---------------------------------------------------------------------------
   * XInput backend
   * -----------------------------------------------------------------------*/
-@@ -97,6 +398,39 @@ static int s_sdl_inited = 0;
+@@ -97,6 +416,39 @@ static int s_sdl_inited = 0;
  #define PAD_STICK_DEADZONE  7849
  #define PAD_TRIGGER_THRESHOLD 30
  
@@ -11587,7 +11605,7 @@ index f2b4c11..2adb0f3 100644
  static u8 pad_xinput_stick_to_u8(short raw, short deadzone)
  {
      float normalized;
-@@ -140,46 +474,414 @@ static int pad_host_window_focused(void)
+@@ -140,46 +492,414 @@ static int pad_host_window_focused(void)
      return pid == GetCurrentProcessId();
  }
  
@@ -12028,7 +12046,7 @@ index f2b4c11..2adb0f3 100644
  
      { static int said = 0;
        if (!said && btns) { said = 1;
-@@ -188,17 +890,35 @@ static void pad_poll_keyboard(void)
+@@ -188,17 +908,35 @@ static void pad_poll_keyboard(void)
  }
  #endif
  
@@ -12067,7 +12085,7 @@ index f2b4c11..2adb0f3 100644
  
          s_host_state[i].connected = 1;
          XINPUT_GAMEPAD* gp = &state.Gamepad;
-@@ -251,9 +971,12 @@ static void pad_poll_xinput(void)
+@@ -251,9 +989,12 @@ static void pad_poll_xinput(void)
      }
  }
  
@@ -12081,7 +12099,7 @@ index f2b4c11..2adb0f3 100644
  }
  
  static void pad_shutdown_backend(void)
-@@ -287,108 +1010,1249 @@ static u8 pad_sdl_trigger_to_u8(int raw)
+@@ -287,108 +1028,1252 @@ static u8 pad_sdl_trigger_to_u8(int raw)
      return (u8)val;
  }
  
@@ -12566,6 +12584,7 @@ index f2b4c11..2adb0f3 100644
 +         pad_haptics_strength() > 0 || pad_ds_lights() > 0)) {
 +        s_sdl.SetHint("SDL_JOYSTICK_HIDAPI_PS5_RUMBLE","1");
 +        s_sdl.SetHint("SDL_JOYSTICK_HIDAPI_PS4_RUMBLE","1");
++        s_ds_reports = 1;
 +    }
 +}
 +/* A DualSense's triggers and lights from the player's car (ds_feel.h), one packet for both. PAD_DS_CAR=0: the triggers
@@ -12684,6 +12703,8 @@ index f2b4c11..2adb0f3 100644
 +        if (pad_haptics_playing()) levels = 0;
 +        else if (pad_car_get(&car)) levels = pad_car_motors(&car, now);
 +    }
++    if (port >= 0 && !testing && s_sdl_type[i] == 7 && s_ds_reports && !s_body_last[i] && s_tick_want[port])
++        pad_tick_click(port, active & 2, s_sdl.GameControllerPath ? s_sdl.GameControllerPath(gc) : NULL);
 +    u32 tick = port >= 0 && !testing ? pad_tick_levels(port, active & 2) : 0;
 +    if (i == 0 && s_sdl_type[0] == 7 && pad_haptics_playing()) tick = 0;
 +    u32 body_levels=testing ? 0x60006000u : tick ? tick : levels;
@@ -13403,7 +13424,7 @@ index f2b4c11..2adb0f3 100644
  
  /* ---------------------------------------------------------------------------
   * Poll dispatcher
-@@ -407,7 +2271,6 @@ static void pad_shutdown_backend(void)
+@@ -407,7 +2292,6 @@ static void pad_shutdown_backend(void)
   * 4 ms is 250 Hz, well above the 60 Hz a title can actually observe (and above
   * a real DualShock 3's own report rate), so no game can tell the difference,
   * including one sampling for button-press edges. */
@@ -13411,7 +13432,7 @@ index f2b4c11..2adb0f3 100644
  
  static unsigned long long pad_now_ms(void)
  {
-@@ -421,27 +2284,233 @@ static unsigned long long pad_now_ms(void)
+@@ -421,27 +2305,233 @@ static unsigned long long pad_now_ms(void)
  #endif
  }
  
@@ -13650,7 +13671,7 @@ index f2b4c11..2adb0f3 100644
  }
  
  /* ---------------------------------------------------------------------------
-@@ -465,12 +2534,23 @@ s32 cellPadInit(u32 max_connect)
+@@ -465,12 +2555,23 @@ s32 cellPadInit(u32 max_connect)
      s_pad_initialized = 1;
      s_max_connect = max_connect > CELL_PAD_MAX_PORT_NUM ? CELL_PAD_MAX_PORT_NUM : max_connect;
      memset(s_port_setting, 0, sizeof(s_port_setting));
@@ -13675,7 +13696,7 @@ index f2b4c11..2adb0f3 100644
  
      return CELL_OK;
  }
-@@ -482,13 +2562,92 @@ s32 cellPadEnd(void)
+@@ -482,13 +2583,92 @@ s32 cellPadEnd(void)
      if (!s_pad_initialized)
          return CELL_PAD_ERROR_NOT_OPENED;
  
@@ -13768,7 +13789,7 @@ index f2b4c11..2adb0f3 100644
  void cellPad_poll(void)
  {
      if (s_pad_initialized) {
-@@ -516,6 +2675,25 @@ s32 cellPadGetData(u32 port_no, CellPadData* data_guest)
+@@ -516,6 +2696,25 @@ s32 cellPadGetData(u32 port_no, CellPadData* data_guest)
      CellPadData _d; CellPadData* data = &_d;
      memset(data, 0, sizeof(CellPadData));
  
@@ -13794,7 +13815,7 @@ index f2b4c11..2adb0f3 100644
      /* Poll fresh state */
      pad_poll_backend();
  
-@@ -581,6 +2759,17 @@ skip_inject: ;
+@@ -581,6 +2780,17 @@ skip_inject: ;
          len = CELL_PAD_LEN_CHANGE_PRESS_ON;
  
      data->len = len;
@@ -13812,7 +13833,7 @@ index f2b4c11..2adb0f3 100644
      /* button[0] is reserved and 0 on hardware; button[1] carries the pad mode
       * in its high nibble (0x7) and len/2 in its low one. GH3 drops any packet
       * whose button[0] is non-zero -- with len (8) there, every press was
-@@ -610,7 +2799,7 @@ skip_inject: ;
+@@ -610,7 +2820,7 @@ skip_inject: ;
        } }
  
      /* PAD_SCRIPT="<sec>:<mask>,<sec>:<mask>,..." -- press a NAMED button at a
@@ -13821,7 +13842,7 @@ index f2b4c11..2adb0f3 100644
       * CROSS and START, which is enough to clear a "press start" screen but not
       * to navigate a menu: You Don't Know Jack needs DOWN to move off its name
       * field before CROSS means anything. Masks are CELL_PAD_CTRL_* packed as
-@@ -618,7 +2807,7 @@ skip_inject: ;
+@@ -618,7 +2828,7 @@ skip_inject: ;
       * LEFT 0x0080, RIGHT 0x0020, CROSS 0x4000, CIRCLE 0x2000, TRIANGLE 0x1000.
       * Legit input simulation on the same footing as PAD_AUTOPRESS/PAD_STICK. */
      { static int s_sc = -1;
@@ -13830,7 +13851,7 @@ index f2b4c11..2adb0f3 100644
        static unsigned long long t0 = 0;   /* not ULONGLONG: this builds on POSIX too */
        if (s_sc < 0) {
            s_sc = 0;
-@@ -626,32 +2815,33 @@ skip_inject: ;
+@@ -626,32 +2836,33 @@ skip_inject: ;
            if (e && *e) {
                s_sc = 1; t0 = GetTickCount64();
                const char* p = e;
@@ -13869,7 +13890,7 @@ index f2b4c11..2adb0f3 100644
                    if (!said[i]) { said[i] = 1;
                        printf("[cellPad] PAD_SCRIPT t=%.1fs press 0x%04X\n", ev[i].t, ev[i].mask); }
                }
-@@ -660,14 +2850,15 @@ skip_inject: ;
+@@ -660,14 +2871,15 @@ skip_inject: ;
  
      /* PAD_FILE=<path> -- closed-loop input. Each poll, if the file holds a
       * button mask (same encoding as PAD_SCRIPT), press it for a fixed number
@@ -13888,7 +13909,7 @@ index f2b4c11..2adb0f3 100644
       *                            # long hold; the default is 40)
       */
      { static int s_pf = -1; static char pf_path[512];
-@@ -691,7 +2882,8 @@ skip_inject: ;
+@@ -691,7 +2903,8 @@ skip_inject: ;
                    if (held_n > 0) { FILE* w = fopen(pf_path, "wb"); if (w) fclose(w); }
                }
            }
@@ -13898,7 +13919,7 @@ index f2b4c11..2adb0f3 100644
                data->button[CELL_PAD_BTN_OFFSET_DIGITAL1] |= (u16)(held_mask & 0xFF);
                data->button[CELL_PAD_BTN_OFFSET_DIGITAL2] |= (u16)((held_mask >> 8) & 0xFF); }
        } }
-@@ -714,7 +2906,7 @@ skip_inject: ;
+@@ -714,7 +2927,7 @@ skip_inject: ;
                   sscanf(e, "%d,%d,%d,%d,%lf,%lf", &a,&b,&c,&d,&s_from,&s_until);
                   s_v[0]=(unsigned char)a; s_v[1]=(unsigned char)b;
                   s_v[2]=(unsigned char)c; s_v[3]=(unsigned char)d; } }
@@ -13907,7 +13928,7 @@ index f2b4c11..2adb0f3 100644
                    hs->analog_rx = s_v[2]; hs->analog_ry = s_v[3];
                    hs->connected = 1; }
        /* PAD_SWEEP=<seconds per step>: walk the sticks through a fixed set of
-@@ -744,8 +2936,35 @@ skip_inject: ;
+@@ -744,8 +2957,35 @@ skip_inject: ;
                  fprintf(stderr, "[PADSWEEP] step %d: l=(%u,%u) r=(%u,%u)%c", k,
                          steps[k][0], steps[k][1], steps[k][2], steps[k][3], 10); } }
          } } }
@@ -13945,7 +13966,7 @@ index f2b4c11..2adb0f3 100644
      data->button[CELL_PAD_BTN_OFFSET_ANALOG_LEFT_X]  = hs->analog_lx;
      data->button[CELL_PAD_BTN_OFFSET_ANALOG_LEFT_Y]  = hs->analog_ly;
  
-@@ -781,8 +3000,16 @@ skip_inject: ;
+@@ -781,8 +3021,16 @@ skip_inject: ;
              { CELL_PAD_BTN_OFFSET_DIGITAL2, 0x08, CELL_PAD_BTN_OFFSET_PRESS_R1 },
              { CELL_PAD_BTN_OFFSET_DIGITAL2, 0x01, CELL_PAD_BTN_OFFSET_PRESS_L2 },
              { CELL_PAD_BTN_OFFSET_DIGITAL2, 0x02, CELL_PAD_BTN_OFFSET_PRESS_R2 } };
@@ -13963,7 +13984,7 @@ index f2b4c11..2adb0f3 100644
                  data->button[pm[k].off] = 255;
      }
  
-@@ -808,7 +3035,8 @@ emit:
+@@ -808,7 +3056,8 @@ emit:
       * call made that loop infinite: the main thread pegged one core inside
       * libpad and the title never got past its first rendered screen.
       *
@@ -13973,7 +13994,7 @@ index f2b4c11..2adb0f3 100644
       * after that until the next one arrives (pad_poll_backend sets the flag when
       * it actually re-polls, every PAD_POLL_INTERVAL_MS). That is what the
       * hardware does: a pad streams reports at a fixed rate whether or not
-@@ -821,14 +3049,6 @@ emit:
+@@ -821,14 +3070,6 @@ emit:
       * attack firing once.
       *
       * PAD_ALWAYS_CHANGE=1 restores the old always-a-packet behaviour. */
@@ -13988,7 +14009,7 @@ index f2b4c11..2adb0f3 100644
      {
          unsigned int ea = (unsigned int)(uintptr_t)data_guest;
          vm_write32((unsigned long long)ea + 0, (unsigned int)data->len);   /* len (s32) */
-@@ -866,8 +3086,8 @@ s32 cellPadGetInfo(CellPadInfo2* info)
+@@ -866,8 +3107,8 @@ s32 cellPadGetInfo(CellPadInfo2* info)
       * it ever finished booting. Both entry points describe the same hardware
       * and have to answer the same way. */
      u32 connected = 0;
@@ -13999,7 +14020,7 @@ index f2b4c11..2adb0f3 100644
  
      vm_write32(gaddr + 0x00, s_max_connect);
      vm_write32(gaddr + 0x04, connected);
-@@ -877,11 +3097,12 @@ s32 cellPadGetInfo(CellPadInfo2* info)
+@@ -877,11 +3118,12 @@ s32 cellPadGetInfo(CellPadInfo2* info)
       * Packed for 7 ports, status landed at 0x28 and GH3 -- which reads
       * info+0x208+port -- saw port 0 disconnected and never polled the pad. */
      for (u32 i = 0; i < CELL_PAD_MAX_PORT_NUM; i++) {
@@ -14017,7 +14038,7 @@ index f2b4c11..2adb0f3 100644
      }
      return CELL_OK;
  }
-@@ -903,12 +3124,26 @@ s32 cellPadGetInfo2(CellPadInfo2* info_guest)
+@@ -903,12 +3145,26 @@ s32 cellPadGetInfo2(CellPadInfo2* info_guest)
      info->max_connect = s_max_connect;
  
      u32 connected = 0;
@@ -14046,7 +14067,7 @@ index f2b4c11..2adb0f3 100644
              info->port_setting[i]      = s_port_setting[i];
              info->device_capability[i] = CELL_PAD_CAPABILITY_PS3_CONFORMITY
                                         | CELL_PAD_CAPABILITY_PRESS_MODE
-@@ -918,7 +3153,7 @@ s32 cellPadGetInfo2(CellPadInfo2* info_guest)
+@@ -918,7 +3174,7 @@ s32 cellPadGetInfo2(CellPadInfo2* info_guest)
              info->device_type[i]       = CELL_PAD_DEV_TYPE_STANDARD;
              connected++;
          } else {
@@ -14055,7 +14076,7 @@ index f2b4c11..2adb0f3 100644
          }
      }
      info->now_connect = connected;
-@@ -960,10 +3195,21 @@ s32 cellPadPeriphGetInfo(CellPadPeriphInfo* info_guest)
+@@ -960,10 +3216,21 @@ s32 cellPadPeriphGetInfo(CellPadPeriphInfo* info_guest)
  
      u32 connected = 0;
      for (u32 i = 0; i < s_max_connect && i < CELL_PAD_MAX_PORT_NUM; i++) {
@@ -14078,7 +14099,7 @@ index f2b4c11..2adb0f3 100644
              info->port_setting[i]      = s_port_setting[i];
              info->device_capability[i] = CELL_PAD_CAPABILITY_PS3_CONFORMITY
                                         | CELL_PAD_CAPABILITY_PRESS_MODE
-@@ -975,7 +3221,7 @@ s32 cellPadPeriphGetInfo(CellPadPeriphInfo* info_guest)
+@@ -975,7 +3242,7 @@ s32 cellPadPeriphGetInfo(CellPadPeriphInfo* info_guest)
              info->pclass_profile[i]    = 0;
              connected++;
          } else {
@@ -14087,7 +14108,7 @@ index f2b4c11..2adb0f3 100644
          }
      }
      info->now_connect = connected;
-@@ -985,7 +3231,7 @@ s32 cellPadPeriphGetInfo(CellPadPeriphInfo* info_guest)
+@@ -985,7 +3252,7 @@ s32 cellPadPeriphGetInfo(CellPadPeriphInfo* info_guest)
            vm_write32((unsigned long long)ea + _o, *(u32*)((char*)info + _o)); }
  
      { static int _n = 0;
@@ -14096,7 +14117,7 @@ index f2b4c11..2adb0f3 100644
            printf("[cellPad] PeriphGetInfo(max=%u now=%u) -> STANDARD class\n",
                   info->max_connect, connected); }
      return CELL_OK;
-@@ -1039,6 +3285,39 @@ s32 cellPadSetPressMode(u32 port_no, u32 mode)
+@@ -1039,6 +3306,39 @@ s32 cellPadSetPressMode(u32 port_no, u32 mode)
      return CELL_OK;
  }
  
@@ -14136,7 +14157,7 @@ index f2b4c11..2adb0f3 100644
  s32 cellPadGetCapabilityInfo(u32 port_no, CellPadCapabilityInfo* info)
  {
      if (!s_pad_initialized)
-@@ -1048,8 +3327,12 @@ s32 cellPadGetCapabilityInfo(u32 port_no, CellPadCapabilityInfo* info)
+@@ -1048,8 +3348,12 @@ s32 cellPadGetCapabilityInfo(u32 port_no, CellPadCapabilityInfo* info)
          return CELL_PAD_ERROR_INVALID_PARAMETER;
  
      u32 info_ea = (u32)(uintptr_t)info;
@@ -14151,7 +14172,7 @@ index f2b4c11..2adb0f3 100644
  
      /* Report standard DualShock 3 capabilities */
      vm_write32(info_ea, CELL_PAD_CAPABILITY_PS3_CONFORMITY
-@@ -1071,25 +3354,46 @@ s32 cellPadSetActDirect(u32 port_no, CellPadActParam* param)
+@@ -1071,25 +3375,46 @@ s32 cellPadSetActDirect(u32 port_no, CellPadActParam* param)
  
      param = GUEST_PTR(param, CellPadActParam*);
  
@@ -14211,7 +14232,7 @@ index f2b4c11..2adb0f3 100644
  #endif
  
      return CELL_OK;
-@@ -1106,3 +3410,81 @@ s32 cellPadClearBuf(u32 port_no)
+@@ -1106,3 +3431,81 @@ s32 cellPadClearBuf(u32 port_no)
      /* Nothing to clear in our implementation -- state is polled fresh */
      return CELL_OK;
  }

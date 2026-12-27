@@ -66,6 +66,7 @@ small lights fill from the middle. They blink when it is time to shift.
 | --- | --- |
 | `PAD_DS_HAPTICS=0..3`, `PAD_DS_LIGHTS=1` | The settings above |
 | `PAD_MENU_HAPTICS=0..3` | Menu vibration (1); `0`: none, as before 0.8.9 |
+| `PAD_MENU_CLICK=0` | Plain vibration for it, instead of a click on a DualSense over Bluetooth |
 | `PAD_DS_CAR=0` | Triggers go by the game's vibration level, as before 0.8.3 |
 | `GT5P_CAR_DATA=0` | The car is not read at all: no haptics, lights or telemetry |
 | `PAD_FEEDBACK_TRACE=1` | Log what is sent to the controller |
