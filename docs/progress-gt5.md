@@ -10,7 +10,8 @@
 - **PlayStation controllers over Bluetooth** take vibration only in SDL's enhanced reports, which stay on until the controller is switched
   off and can disturb other programs. The pulse does not switch them on by itself, so there it needs one of the other feedback settings.
 - **Found by the test:** with the game's vibration off, the pulse was ended by the next poll, 4 ms later.
-- **Checked:** `controls_ports.ps1` (new part `menu-tick`), `menu_modern.py`, `recomplauncher_manifest.py`. **Not checked:** how it feels. The
+- **Checked:** `controls_ports.ps1` (new part `menu-tick`), `menu_modern.py`, `recomplauncher_manifest.py`, and 01.04 with nine scripted
+  controller presses in each style: nine felt in Modern, eight in Original (Left does nothing in an open list). **Not checked:** 02.11 (same code), a real controller, so also how it feels. The
   strengths are guesses until somebody has held a controller.
 
 **2026-12-28, `feature/f1-menu`: the F1 menu in the launcher's look, with the old one as the second style (`GT5P_MENU_STYLE`: `modern`, the default, or `original` as before). For 0.8.9.**
