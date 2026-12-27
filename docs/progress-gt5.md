@@ -1,9 +1,38 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-27, `feature/0.8.9-record`: the slowest 1% at Monza is the walker waiting out a whole replay. A fix is written (`RSX_COPY_SNAP_ALL`), NOT built or run yet.**
+
+Neon's review gives 0.4 points to the slowest 1% (about 21 ms on the i5-12400F, uncapped crowded Monza). Read
+from recordings made for 0.8.4 to 0.8.8; **the fix is written, not built or run yet**.
+
+- **Where.** In each of nine uncapped runs the slowest 1-2% of pictures lie together at race clock 8-9 s. The
+  draws are the same as in the pictures around them (about 2,450), but walker CPU goes from 8 to 16-18 ms.
+- **Not the number of moves.** GT5 slides textures down in video memory (NV0039). There are as many moves at 4 s
+  and 6 s, at no cost.
+- **What the time is.** In these pictures walker and replay do not overlap. From handing over a picture to being
+  done with the next one: 21.5 ms, which is the replay (11.9) plus an ordinary walk (9.3); otherwise 13 ms. The
+  span follows the replay's length (slope 1.2-1.4, r 0.7-0.9, two recordings). 63 of 530 and 72 of 524 pictures,
+  0.9 and 1.5 ms a picture over the first 8 s. 10 and 19 of them show no move in the count, so moves are not
+  the only cause, or the count (sent once a picture) is off by one there.
+- **Likely cause (hypothesis until a run shows the counter).** `rsx_d3d12_before_guest_copy` keeps the bytes for
+  the picture being drawn, except when the moved range holds a **cube**, when its table is full (128) or when a
+  shorter copy exists: then the walker waits for the whole replay, yielding in a loop, which counts as CPU.
+- **Change: `RSX_COPY_SNAP_ALL` (1; `0` old, `3` in turn).** Cubes are kept too, in the size the upload reads
+  (six faces of 128-byte steps, grids with borders); a longer copy replaces a shorter one and keeps its bytes;
+  the table holds 256. The `[present-thread]` line gives the reasons for waits; the frame record has `W` events.
+- **Two faults found on the way, fixed under the same switch.** A texture's smaller levels were looked up by
+  their own address, so they never came from the kept copy but from memory that had moved on; and an upload
+  that was reading guest memory while the walker kept and moved it could take half of each. All levels now come
+  from one place, and such an upload is decoded again.
+- **Test:** `scripts/test/copy_snap_replay.py` now runs the real functions on random moves (not run yet). Two
+  tests the clean-up had left without `import sys` are fixed (`rsx_ts_hash.py`, `rsx_packet_state.py`).
+- **To do on a free PC:** the test; Monza with `GT5P_AB=8f RSX_COPY_SNAP_ALL=3`; read `copy waits`; compare
+  the slowest 1%.
+
 **2026-12-27, `feature/0.8.9-record`: the codebase review's 8.5 of 10 checked point by point; rejected experiments taken out of the code. NOT built, lifted or run yet: the PC is held for the 0.8.8 release build.**
 
 - **Finding 1, one renderer file and one thread that records D3D12 calls: true in part.** The draw loop takes 6.7 to 7.8 ms of a picture of about 11 ms. Making replay 2 ms longer makes the picture 4.8% longer, the game's frame thread 7.7%, prep 3.5%, the walker nothing: no stage alone sets the pace. The size of the file costs no speed by itself. A thread for the calls is written (`RSX_RECORD_THREAD`, 0; commit `334b1de2`), its gain unknown.
-- **Finding 2, the slowest 1% and PCs with four threads: true** (about 21 to 23 ms; 43 to 49 FPS on a crowded grid, 77 ms of CPU a picture). With eight threads or fewer the CPU is full, so only less work helps. Nothing changed for it yet.
+- **Finding 2, the slowest 1% and PCs with four threads: true** (about 21 to 23 ms; 43 to 49 FPS on a crowded grid, 77 ms of CPU a picture). With eight threads or fewer the CPU is full, so only less work helps. For the slowest 1% see the entry above.
 - **Finding 3, old switches: true, and more than it said.** `scripts/diag/switch_audit.py`: 2,021 switches, 633 of them in no document. The suspicion that hot code asks Windows for a switch each time is wrong: reads in hot files are kept by `getenv_cache.h`, and the 533 that are not kept are at startup, per file or in tracing.
 - **Removed, port:** `cwake`, `jobwait`, `llprof`, `spinobs`, `walkacct`, `subhist`, `prio_screen`, `fkobs`, the block counter and allocation watch; `GT5P_WALKER_PRIO`, `GT5P_NATIVE_SKIN`, `GT5P_CAR_BATCH`, `GT5P_NATIVE_GEOMETRY`, `GT5P_W4_IX`, `GT5P_W4_PUB_SHADOW`, `GT5P_W4_DRAWREC`, `GT5P_W4_REUSE`, `SPU_LABEL_WAIT`, `GT5P_NATIVE_FILL`, `GT5P_PPU_MEMMOVE`, `GT5P_SPU_REGPROMO` and its lift step. 01.04's SPU hooks go from 68 to 31, 02.11's from 31 to 30; the tracing hooks are applied only with `GT5P_TRACE_HOOKS=1` at the lift.
 - **Removed, runtime:** `RSX_VRAW_BATCH`, `RSX_VP_REUSE`, `RSX_VCB_RANGE`, `RSX_VTXCACHE_WRITE_WATCH`, `RSX_ZETA_IMPORT`, `RSX_SHADER_TIER`, `RSX_PSO_SEED_EARLY`, `RSX_PSO_SEED_GATE`, `RSX_MV_KEEP_BLEND`. The disc pass still seeds the driver (`s_disc_seed`). Shader text, root signature and pipeline descriptions with default settings were not touched. About 18,600 lines in all. There is no switch back: every one of these was off.

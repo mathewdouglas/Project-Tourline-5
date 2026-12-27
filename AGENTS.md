@@ -227,6 +227,7 @@ The source decides, not this table. Port defaults are the `defaults[]` table in
 | `RSX_PACKET_STATE`, `RSX_TS_HASH`, `RSX_IX_FAST`, `RSX_VCB_WB` | On |
 | `RSX_ASYNC_PREP` | On, except with few CPUs |
 | `RSX_RECORD_THREAD` | 0: the draw loop records its own D3D12 calls; 1 hands them to a thread of their own, `3` in turn for tests. Not measured yet |
+| `RSX_COPY_SNAP_ALL` | 1: when the game moves textures, cubes and all levels are kept for the picture still being drawn, so the walker does not wait for it; `0` as before, `3` in turn for tests |
 | `RSX_FRAMES_IN_FLIGHT` | Unset: replay overlaps the GPU's work on the frame before, with ray tracing on or above 1080p. `2` always, `1` never. 1 with few CPUs |
 | `GT5P_WALKER_CPUS` (the walker gets its own CPU) | The highest CPU, with 10 or more logical CPUs |
 | `GT5P_CAR_GATE`, `GT5P_EARLY_GEOMETRY` (01.04), `RSX_PREDRAW_THREAD` | On with 10 or more logical CPUs: car geometry starts as soon as it is safe; the replay's texture tables on their own thread |
