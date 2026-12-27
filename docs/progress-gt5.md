@@ -40,6 +40,9 @@
   `scripts/test/rt_store.py`: 47,428 random meshes in and out, no two in the same room, none lost.
 - **The light behind the main menu slid and jumped:** c466 is not always a direction there. `RSX_RT_SUN_UNIT` (1; `0` as before): a
   light's direction has a length of 1 within 0.00008. `RSX_RT_SUN_LOG=<lines>` lists each change of the light and of room or track.
+- **Checked with all of it:** 01.04 car show, dark hall, car list (a full turn), a paused race (1931 pictures at rest without a break) and
+  Monza with 4x MSAA and with DLSS Quality; 02.11 hangar, car list and a crowded Monza with DLSS Quality. Its cost in FPS was not measured,
+  and the white town was not seen again (its place is chosen at random).
 - **`RSX_SELF_FAR` follows `g_rsx_in_race` now,** not the SPU's race scope.
 - **Four crowded races on 8 threads at 1080p, before these changes, all pictures right:** 01.04 with ray tracing Full, DLSS Quality and Frame Generation;
   02.11 with ray tracing Full, FSR Quality and AMD's Frame Generation; 01.04 with XeSS Quality; 02.11 with ray tracing Full and 4x MSAA.
