@@ -11,8 +11,10 @@
 - The parts of the pass follow each other without the page going away in between. Controllers cannot skip it: the game's controller code is not
   running yet at that point.
 - **Checked:** `menu_modern.py` (five window sizes; a step leaves nothing behind); 01.04 with an empty shader cache, reading and building for 80 s;
-  the page of the learned shaders at 1080p; the card in Original and with the switch. **Not checked:** Enter on the new page in the game, 02.11
-  (same code), the driver's last step, a scaled 4K screen.
+  the page of the learned shaders at 1080p; the card in Original and with the switch. Skipping, with
+  `GT5P_PREP_PAGE_KEY=<s>` (as if Enter were pressed after so long): the game was there 0.5 s later while the disc was read and about 1 s later while
+  shaders were built; the next start reads the disc anew, or goes on with the building. **Not checked:** the key itself on the new page (the test
+  window did not get the focus), 02.11 (same code), the driver's last step, a scaled 4K screen.
 
 **2026-12-28, `feature/f1-menu`: ten repairs to the launcher's setup. Rollback: `PT5_SETUP_CHECKS=0` (nothing is checked when it is chosen), `PT5_SETUP_STEPS=0` (one bar for each part). For 0.8.9.**
 
