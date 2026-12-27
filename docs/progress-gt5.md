@@ -1,13 +1,13 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
-**2026-12-27, `feature/0.8.8-kept-cars`: 0.8.8 built from `c9d78ea1`, not published. Gate passed; the scan did not: a new Microsoft label on the launcher.**
+**2026-12-27, `feature/0.8.8-kept-cars`: 0.8.8 built from `c9d78ea1` and published. Gate passed; the scan has a new Microsoft label on the launcher, accepted by the user.**
 
 - **Build:** ZIP 240,142,861 bytes, SHA-256 `ba8bb14f9e25e0b19424a6923ce46fd9025da39c2ebe125ec7c427d7512ad5ea`. Fresh PGO profiles for both engines, all steps but the scan done in about 2 hours.
 - **Gate:** passed, 4b on both engines too (59.94 FPS each). Capped at 60, three runs a side against 0.8.7: 59.93 and 59.93 (01.04 Monza), 59.94 and 59.94 (time trial), 59.89 and 59.43 (02.11 Monza).
 - **Without the cap, 1080p, crowded Monza, final builds, alternating, 01.04 (4 a side):** 89.2 FPS against 88.7 in 0.8.7, CPU 90.6 against 92.3 ms a frame, p99 20.3 against 20.5 ms. Single races 84.7 to 92.0: no difference shown.
 - **02.11 (two sets of 4 a side):** without the first race of each set 84.5 against 85.4 FPS (7 a side, single races 79.4 to 88.6); with them 81.2 against 82.2. No difference shown.
 - **The first 02.11 race of a set is slow, whichever version it is:** 57.6 FPS with 0.8.8 in the first set, 59.5 with 0.8.7 in the second, which was run in the other order to find this out. GPU 10.2 to 10.7 ms a frame against 5.0, from the start of the race on, with about as many draws. The gate's first 02.11 race (0.8.7) has it weaker, 6.3 ms. The harness starts a set with a fresh copy of the shader cache; that this is the cause is a hypothesis, not looked into. Earlier comparisons with an unexplained slow first run may have the same reason.
-- **VirusTotal:** Webroot on the ZIP and both engines, as in 0.8.7. `tourline5.exe`: 1 of 69, **new label `Microsoft=Trojan:Win32/Detplock`**; its sources are those of 0.8.7, only the settings built into it grew. A new analysis asked for did not end within 30 minutes. Defender on this PC (signatures 1.467.186.0) finds nothing in the launcher or the ZIP. DLLs 0, the XeSS ones included. The user decides.
+- **VirusTotal:** Webroot on the ZIP and both engines, as in 0.8.7. `tourline5.exe`: 1 of 69, **new label `Microsoft=Trojan:Win32/Detplock`**; its sources are those of 0.8.7, only the settings built into it grew. A new analysis asked for did not end within 30 minutes. Defender on this PC (signatures 1.467.186.0) finds nothing in the launcher or the ZIP. DLLs 0, the XeSS ones included. The user accepted it on 2026-12-27.
 
 **2026-12-27, `feature/0.8.8-kept-cars`: checks before the 0.8.8 release build. Nothing found that stops it.**
 
