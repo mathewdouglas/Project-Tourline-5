@@ -3,7 +3,10 @@
 Starts the game with the page open on a settings file of its own, posts keys, wheel turns and clicks to the
 page's window (never the desktop's), and saves a picture of the game window after each step. Look at them:
 no row may touch the next one. The caller sets the root folders as for any run (GT5P_ROOT, PS3_VFS_ROOT,
-GT5P_GAME_DIR, RSX_SHADER_CACHE). Needs Pillow."""
+GT5P_GAME_DIR, RSX_SHADER_CACHE). Needs Pillow.
+
+GT5P_MENU_STYLE=modern as an argument: every group of the Modern style instead, the picture alone with one
+setting, the quit question and a message (docs/plan-f1-menu.md)."""
 import ctypes, os, re, subprocess, sys, time
 from ctypes import wintypes as wt
 from pathlib import Path
@@ -32,7 +35,7 @@ out.mkdir(parents=True, exist_ok=True)
 toml = out / "pages.toml"
 if toml.exists(): toml.unlink()
 env = dict(os.environ, GT5P_SETTINGS=str(toml), GT5P_SETTINGS_UI="1", GT5P_SETTINGS_UI_DBG="1", PS3_VERBOSE="0",
-           FS_HIDE="grim/file/contents", GT5P_MOUSE_POINTER="0", GT5P_DISC_SHADERS="0")
+           FS_HIDE="grim/file/contents", GT5P_MOUSE_POINTER="0", GT5P_DISC_SHADERS="0", GT5P_MENU_STYLE="original")
 env.pop("GT5P_NO_SETTINGS", None)
 env.update(a.split("=", 1) for a in sys.argv[3:])
 log = out / "err.txt"
@@ -61,6 +64,23 @@ def post(msg, w, l=0, n=1, to="gt5p_settings"):
         u.PostMessageW(window(to), msg, w, l); time.sleep(0.03)
     time.sleep(0.35)
 
+def modern():
+    """Every group of every page, then the other views."""
+    seen = []
+    for _ in range(6):
+        while True:
+            now = page()[-1]
+            if now in seen: break
+            seen.append(now); shot(f"{len(seen):02d} {now.replace(':', ' -')}")
+            post(KEY, ord("C"))
+        post(KEY, ord("E"))
+    print(f"{len(seen)} groups:", ", ".join(seen))
+    if len(seen) != 21: bad.append(f"{len(seen)} groups, not 21")
+    post(KEY, ord("X")); time.sleep(1); shot("x1 see the picture"); post(KEY, ord("X"))
+    post(KEY, 0x1B); time.sleep(1); shot("x2 closed")
+    post(KEY, 0x70); time.sleep(1); shot("x3 open again")
+    print("\n".join(re.findall(r"\[settings-ui\] 100 pictures.*", log.read_text(errors="replace"))))
+
 def page(): return re.findall(r"\[settings-ui\] page (\S.*?)\r?\n", log.read_text(errors="replace"))
 def top():
     """The first row shown and the last it can be, from the page's own log line."""
@@ -72,9 +92,11 @@ try:
     end = time.time() + 60
     while not (window("gt5p_settings") and window("ps3recomp_d3d12")) and time.time() < end and p.poll() is None: time.sleep(0.5)
     time.sleep(8)
-    shot("00 VIDEO")
+    style = env["GT5P_MENU_STYLE"]
+    if style == "modern": modern()
+    else: shot("00 VIDEO")
     seen, k = ["VIDEO"], 1
-    while k < 20:
+    while style != "modern" and k < 20:
         post(KEY, PGDN)
         name = [x for x in page() if not x.startswith("ready")][-1]
         if name in seen: break
@@ -94,7 +116,7 @@ try:
             step("wheel over the game", "end", WHEEL, down, n=9, to="ps3recomp_d3d12")   # as from the mouse
             step("wheel up over the game", "top", WHEEL, up, n=9, to="ps3recomp_d3d12")
         k += 1
-    print("pages:", ", ".join(seen))
+    if style != "modern": print("pages:", ", ".join(seen))
 finally:
     if p.poll() is not None: bad.append(f"the game ended by itself ({p.returncode})")
     else: p.terminate(); p.wait(30)

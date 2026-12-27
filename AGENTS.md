@@ -230,14 +230,13 @@ The source decides, not this table. Port defaults are the `defaults[]` table in
 | `RSX_FRAMES_IN_FLIGHT` | Unset: replay overlaps the GPU's work on the frame before, with ray tracing on or above 1080p. `2` always, `1` never. 1 with few CPUs |
 | `GT5P_WALKER_CPUS` (the walker gets its own CPU) | The highest CPU, with 10 or more logical CPUs |
 | `GT5P_CAR_GATE`, `GT5P_EARLY_GEOMETRY` (01.04), `RSX_PREDRAW_THREAD` | On with 10 or more logical CPUs: car geometry starts as soon as it is safe; the replay's texture tables on their own thread |
-| `GT5P_W6_SPLIT` | 3 lanes, with 6 or more logical CPUs |
 | `SPURS_LANE_RACE_FREE` | `0,1,6`: in races these workloads' lanes run above normal on any CPU. `none`: 0 and 1 pinned |
 | `GT5P_AUTO_DETAIL` | Off, opt-in (F1 > DETAIL): lowers detail step by step when a race misses its frame rate, and starts the next race at that step (`GT5P_AUTO_DETAIL_START`). With vsync a monitor below 59 Hz is what it holds (`GT5P_AUTO_DETAIL_MONITOR=0`: 59.94 always) |
 | `PS3_HOST_AVOID_PPU` | 0: SPU lanes, walker and replay may use the guest PPU threads' two cores |
 | `GT5P_NATIVE_W4_VM`, `GT5P_W4_VM_FMA`, `SPU_IB_DIRECT`, `SPU_WRCH_INLINE` | On |
 | `GT5P_NATIVE_WWSJOB` | 1: the SPU job manager in native code. `scripts/test/native_wws.py` must pass after any change to it or to its lift |
 | `HLE_FAST_DISPATCH`, `PS3_LWM_FAST`, `PS3_SYNC_FAST`, `SPURS_LANE_FAST`, `SPU_DMA_HOT_FAST`, `RSX_TEX_DECODE_SIMD`, `RSX_HASH_FAST`, `RSX_LAZY_TABLES`, `AUDIO_HRTIMER` and the rest of `perf/lighter-faster` | On. All of them: progress, 2026-12-26 |
-| `GT5P_FEW_CPUS` | On: guest thread priorities are not mapped with few CPUs |
+| `GT5P_FEW_CPUS`, `GT5P_W6_SPLIT` | On: guest thread priorities are not mapped with few CPUs. 3 lanes, with 6 or more logical CPUs |
 | `RSX_SHADER_COMPILER` | DXC (`fxc` to go back) |
 | `GT5P_DISC_SHADERS` | 1: builds the game's shaders from the player's disc once, before the first start |
 | `RSX_UPSCALER` | `auto`: DLSS on NVIDIA, XeSS on an Intel card with 3 GB or more of its own (`RSX_UPSCALER_AUTO_XESS` 0: never, 1: any Intel GPU), FSR 3.1 otherwise. Frame Generation: `RSX_FG_BACKEND` `auto` (follows the upscaler; AMD's where NVIDIA's cannot run), `dlss`, `fsr`; `RSX_FG_AMD=0` leaves AMD's out |
@@ -247,6 +246,7 @@ The source decides, not this table. Port defaults are the `defaults[]` table in
 | `GT5P_FREE_LOOK` | 0, opt-in (F1 > CONTROLLERS): the right stick looks around in races. 1 all around, 2 left and right |
 | `GT5P_RA` | 1: the port knows when a race's adjustments menu (RA) is open; with `PAD_RS_DPAD` the right stick works it and the view waits. `scripts/test/ra_stick.py` after any change |
 | `GT5P_NOTES_IN_PICTURE` | 1: messages, speed sign and FPS counter are drawn in the picture (Steam Link); `0`: windows over the game |
+| `GT5P_MENU_STYLE` | `modern`: the F1 page in the launcher's look; `original` as before 0.8.9 (F1 > System > Menu style). A new setting needs a row in `items()` and a line in `src/gt5p_menu_map.h`: `scripts/test/menu_modern.py` |
 | `PT5_LAUNCHER_UI` | 1: the launcher opens its window, closes it when the game opens and shows it again only after a crash. `0`: as in 0.8.8. `[launcher] skip`, `--play` and `RL_SESSION` start the game without it, `--launcher` and Shift or Start held open it. `PT5_LAUNCHER_SDL=0`: Xbox controllers only |
 | `RSX_HDR` | 0, opt-in (F1 > HDR): 1 HDR10 output when the monitor is in HDR mode, 2 always (tests). `RSX_HDR_PAPER_WHITE` 200, `RSX_HDR_PEAK` 0: the monitor's. `RSX_HDR_SCENE` 1: the 3D picture is drawn in floats, `0` cuts it at white as the PS3 does |
 | `RSX_TEX_RELEASE_LATE` | 1: textures are released once the GPU is done with them with one frame in flight too; `0` hangs races with few CPUs |
@@ -258,17 +258,15 @@ The source decides, not this table. Port defaults are the `defaults[]` table in
 | `GT5P_AI_DRIVER` | 1: `F7` hands the car to the game's AI. 2 starts with it (tests), 0 removes it. `GT5P_AI_DRIVER_SAFE_START` 1: who takes over also takes the grid's hold along |
 | `PAD_STEAM` | 1: started by Steam, XInput pads are read directly, not through SDL (#132); 2 as if Steam had started it (tests). `scripts/test/controls_ports.ps1` after any change |
 | `PAD_DS_HAPTICS`, `PAD_DS_LIGHTS`, `GT5P_TELEMETRY` | Off, opt-in. `GT5P_CAR_DATA=0` stops reading the player's car, `PAD_DS_CAR=0` keeps the triggers on the game's vibration |
-| `GT5P_UNPARK` | 1: wakes sleeping CPU cores while the game is slow; 2 only logs |
-| `PS3_VM_PAGES` | 1: our own list of committed guest pages instead of `VirtualQuery`; 2 checks it |
+| `PS3_VM_PAGES`, `GT5P_UNPARK` | 1: our own list of committed guest pages instead of `VirtualQuery`; 2 checks it. 1: wakes sleeping CPU cores while the game is slow; 2 only logs |
 | `PS3_VM_LAZY`, `PS3_MEM_WATCH` | 1: guest memory is taken from the PC when the game first touches it; below 768 MB left in Windows nothing is made ahead, below 384 MB it is given back. `PS3_MEM_WATCH_TEST=<MB>` pretends |
 | `RSX_SMOKE_SCALE`, `RSX_REFLECTION_SCALE`, `RSX_SHADOW_SCALE` | Automatic: smoke pictures about as high as the 3D picture; the reflection cube at 2x with a video memory budget of 5 GB or more, except with ray tracing on and in menus (`RSX_REFLECTION_MENUS=1`: there too). shadow maps at 2x with that budget. `1`: the game's sizes |
 | `RSX_DISPLAY_LOCK` | 1: the 59.94 Hz clock follows a monitor of about 60 Hz or a multiple (vsync on, no frame generation, no variable refresh); 2 also logs |
 | `RSX_PART_TEX` | 1: a texture on units 4 to 15 that is only part of a target gets its own copy with its levels (wet roads); `0` binds the whole target. `RSX_PART_TEX_LOW` 1: also a large picture with levels on units 0 to 3 (a replay's blur) |
 | `RSX_DEPTH_COPY_OWN` | 1: with an upscaler the game reads the depth of the smaller 3D picture, so smoke and dust stay behind cars and out of the cockpit; `3` turns it on and off for tests |
-| `RSX_SCENE_COPY` | 1: the game's copy of its 3D picture reads every column (it stretched 1280 of them); `0` only with DLSS or FSR |
+| `RSX_SCENE_COPY`, `RSX_SCREEN_MARGIN` | 1: the game's copy of its 3D picture reads every column (it stretched 1280 of them); `0` only with DLSS or FSR. 1: a scene drawn a little smaller by the game's Screen Size setting counts as the full-size scene |
 | `RSX_MV_PAIR` | 1: motion vectors find a car's part where its own motion took it, not the nearest one (torn cars with AMD's Frame Generation); `3` turns it on and off for tests. `scripts/test/mv_pair.py` after any change |
 | `RSX_STILL_STEADY` | 1: with DLSS or FSR the half-pixel step the game's camera makes every second frame of a still picture is taken out; `0` as the game does |
-| `RSX_SCREEN_MARGIN` | 1: a scene drawn a little smaller by the game's Screen Size setting counts as the full-size scene |
 | `RSX_SPLIT_SCREEN` | 1: in a two-player race and on its car page each half is drawn at the output's size, with MSAA and without the upscaler's camera shake; `0` as the game does |
 | `RSX_SELF_FRESH` | 1: glass that reads the picture it is drawn into gets a new copy once something else was drawn (black hangar windows, empty headlamps); `3` turns it on and off for tests. `RSX_SELF_FAR` (5.5; `0` never): not for distant cars in a race |
 | `GT5P_RT_SAVE` | 1: in races with traced shadows and reflections the game draws its own in a simpler form; `3` turns it on and off for tests |
@@ -276,10 +274,8 @@ The source decides, not this table. Port defaults are the `defaults[]` table in
 | `SPU_COH_ACK_STRIPES`, `GT5P_SPU_PM_CHAIN`, `GT5P_SPU_MERGE`, `SPU_SMC_RUNS`, `SPU_IRQ_LJ` | 1: an event acknowledge takes only its own line locks; the job manager's blocks call each other directly; three more SPU programs with joined blocks; the job manager's saves and restores at an interrupt are decoded once; the way back from an interrupt skips Windows' unwinding |
 | `RSX_SCENE_PACE`, `GT5P_UNLOCK_OWN_DT` | 1, with Unlock FPS only: a picture waits until the time that passes in it has passed (`3` turns it on and off for tests); the game's own time step for scenery |
 | `RSX_LIVE_MIP_BIAS`, `RSX_GAME_LOD_BIAS` | 1: texture sharpness follows the upscaler mode live, and the game's own request for finer mips. `RSX_MIP_BIAS_EXTRA` (0, user's decision) adds a level |
-| `GT5P_KEEP_SMALL_TRIS` | 1: triangles too small for a 720p pixel stay on cars near the camera when the picture is finer; `2` on far cars too |
-| `GT5P_W4_CULL_P3` | 1: the native car cull takes sample pattern 3 at every picture size. `GT5P_W4_CULL_CHECK=1` compares it with the game's own code |
-| `RSX_CUBE_RT_SLOTS` | 16 cubes made from the game's targets; 4 as before |
-| `GT5P_GUEST_EH_LOG` | On: logs guest exceptions (2.11) |
+| `GT5P_KEEP_SMALL_TRIS`, `GT5P_W4_CULL_P3` | 1: triangles too small for a 720p pixel stay on cars near the camera when the picture is finer; `2` on far cars too. 1: the native car cull takes sample pattern 3 at every picture size. `GT5P_W4_CULL_CHECK=1` compares it with the game's own code |
+| `RSX_CUBE_RT_SLOTS`, `GT5P_GUEST_EH_LOG` | 16 cubes made from the game's targets; 4 as before. On: logs guest exceptions (2.11) |
 
 If you change compiled shader text, the root signature or a pipeline key, every
 player rebuilds their shaders once. Batch such changes, and bump `disc_tag` or
@@ -306,7 +302,7 @@ of these were taken out of the code in 0.8.9.
 | Path | Contents |
 | --- | --- |
 | `src/main.cpp`, `src/gt5p_present.cpp` | Startup and defaults; the present loop, walker and lane placement |
-| `src/gt5p_settings*.cpp` | `gt5p_settings.toml` and the F1 page |
+| `src/gt5p_settings*.cpp`, `src/gt5p_menu_*` | `gt5p_settings.toml` and the F1 page; its Modern style |
 | `src/gt5p_native_*`, `src/gt5p_spu_native.c` | Native replacements of SPU code |
 | `src/pt5_upscale_*.cpp` | DLSS, FSR and XeSS plug-ins, one shared interface |
 | `launcher/` | `tourline5.exe`: setup, mods, storage, crash reports. `ui/` draws its window, `hub.h` fills it, `dialogs.h` shows every question in it. Tests: `launcher_ui.py`, `launcher_window.py`, `launcher_saves_updates.py`, `player_setup.py` |
@@ -330,7 +326,7 @@ workloads 4 to 6: car geometry, the stage feeding it, and scene processing.
 | Shaders, ray tracing | [dxc.md](docs/dxc.md), [plan-0.6.3-shaders.md](docs/plan-0.6.3-shaders.md), [shader-precompile.md](docs/shader-precompile.md), [plan-photoreal-rt.md](docs/plan-photoreal-rt.md) |
 | Upscaling and display | [plan-fsr3-xess.md](docs/plan-fsr3-xess.md), [plan-dlss.md](docs/plan-dlss.md), [plan-ultrawide.md](docs/plan-ultrawide.md), [plan-vrr.md](docs/plan-vrr.md) |
 | The launcher's window: decisions, design, what was built | [plan-launcher-ui.md](docs/plan-launcher-ui.md) |
-| The F1 menu in two styles (design) | [plan-f1-menu.md](docs/plan-f1-menu.md) |
+| The F1 menu in two styles | [plan-f1-menu.md](docs/plan-f1-menu.md) |
 | Codebase review, 2026-12 (read its section 0 first) | [codebase-review-2026-12.md](docs/codebase-review-2026-12.md) |
 | SPU and scene work, kept car parts (plan) | [spu-codegen.md](docs/spu-codegen.md), [dma-fastpaths.md](docs/dma-fastpaths.md), [v035-scene-producer-contract.md](docs/v035-scene-producer-contract.md), [w4-whole-job-contract.md](docs/w4-whole-job-contract.md), [plan-kept-cars.md](docs/plan-kept-cars.md) |
 | Scheduling | [diagnosis-m128.md](docs/diagnosis-m128.md), [w6-scheduling-reentry.md](docs/w6-scheduling-reentry.md), [cwake-prototype.md](docs/cwake-prototype.md) |

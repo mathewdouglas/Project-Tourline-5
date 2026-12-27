@@ -14,6 +14,10 @@
  * popup). Escape in the game window asks "Quit Gran Turismo 5?" in
  * a copy of that popup instead of closing at once (GT5P_ESC_CONFIRM=0: close
  * at once; GT5P_QUIT_UI=1 asks at start, for tests).
+ * Two styles (SYSTEM > Menu style, GT5P_MENU_STYLE=modern|original): the above
+ * is Original. Modern, the default since 0.8.9, looks like the launcher:
+ * gt5p_menu_modern.h draws it, gt5p_menu_map.h says where each setting is,
+ * gt5p_menu_host.h joins them to this file. docs/plan-f1-menu.md.
  * GT5P_SETTINGS_UI_LEGACY=1 (or RSX_OVERLAY=0) keeps the older form: a GDI
  * window of its own over the game window, like the F3 profiler.
  * While it is open the game sees every controller at rest
@@ -30,8 +34,14 @@
  * cannot save.
  *
  * To add a setting: a field in Gt5pSettings, its key in gt5p_settings.cpp
- * (read, known_key, save), and a row in items() below.
+ * (read, known_key, save), a row in items() below, and its place in
+ * gt5p_menu_map.h (scripts/test/menu_modern.py tells when one is missing).
  */
+#undef _WIN32_WINNT
+#define _WIN32_WINNT 0x0A00       /* the Modern style's text (Direct2D, DirectWrite) */
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
 #include <windows.h>
 #include "gt5p_vm_check.h"
 #include <windowsx.h>
@@ -68,8 +78,13 @@ void gt5p_key_toast(const char* msg);  /* gt5p_shaderbusy.cpp */
 #include "gt5p_reflect.h"
 #include "gt5p_autodetail.h"
 #include "pt5_restart.h"
+#include "gt5p_menu_modern.h"
+#include "gt5p_menu_map.h"
 
 #pragma comment(lib, "msimg32.lib")   /* AlphaBlend */
+#pragma comment(lib, "d2d1.lib")
+#pragma comment(lib, "dwrite.lib")
+#pragma comment(lib, "windowscodecs.lib")
 
 extern "C" {
 extern volatile int g_pad_input_blocked;        /* cellPad.c */
@@ -107,6 +122,10 @@ struct WheelRawUi {
     char aux_name[64];
 };
 int  wheel_host_raw(WheelRawUi* out);           /* wheel_host_win.c */
+int  wheel_host_pose(float out[4]);             /* wheel_host_win.c: steering, throttle, brake, clutch */
+unsigned long long rsx_d3d12_backend_present_count(void);
+extern volatile LONG g_gt5p_menu_shown;         /* gt5p_menu_sign.cpp: the Modern page covers the FPS counter */
+extern volatile LONG g_gt5p_menu_style;         /* and the style of messages over the game */
 void wheel_host_set_ffb(int gain, int invert, int spring, int min_force);   /* wheel_host_win.c */
 void wheel_host_set_ffb_mute(int on);           /* wheel_host_win.c */
 void wheel_host_set_map(const char* steer, const char* pedals, const char* buttons); /* wheel_host_win.c */
@@ -401,6 +420,8 @@ int name_value(const std::string& s)
     for (unsigned char c : s) h = (h ^ c) * 16777619u;
     return (int)(h & 0x7FFFFFFF);
 }
+
+extern bool s_style_changed;   /* gt5p_menu_host.h */
 
 const std::vector<Item>& items()
 {
@@ -1181,6 +1202,13 @@ const std::vector<Item>& items()
           nullptr, { {1, L"On"}, {0, L"Off"} },
           [](const UiSettings& s) { return s.launcher_skip ? 0 : 1; },
           [](UiSettings& s, int v) { s.launcher_skip = !v; }, [](int) {} },
+        { L"SYSTEM", L"Menu style",
+          L"This page as it is now, or in the launcher's style: fewer pages, and the picture stays in view beside the "
+          L"settings. Both styles have every setting. Applies live.",
+          "GT5P_MENU_STYLE", { {1, L"Modern"}, {0, L"Original"} },
+          [](const UiSettings& s) { return s.menu_style; },
+          [](UiSettings& s, int v) { s.menu_style = v; },
+          [](int v) { s_style_changed = true; g_gt5p_menu_style = v; } },
         { L"SYSTEM", L"Runtime log",
           L"The full runtime log. Auto keeps it off for all launch methods. On makes "
           L"the game stutter.",
@@ -1284,29 +1312,39 @@ const std::vector<const wchar_t*>& sections()
     return v;
 }
 
+/* Whether a setting can be used here: some need the launcher, a mod, or code this version of the game has. */
+bool item_shown(int i)
+{
+    return (!launcher_item(items()[i]) || pt5_restart::managed()) &&
+        (items()[i].label != kLauncherRow || (pt5_restart::managed() && !getenv("RL_SESSION"))) &&
+        (!env_is(items()[i], "GT5P_MOD") || mods_available()) &&
+        ((!env_is(items()[i], "GT5P_COCKPIT_FOV_MODE") && !env_is(items()[i], "GT5P_COCKPIT_FOV_DEG") &&
+          !env_is(items()[i], "GT5P_COCKPIT_FOV_ADD")) || gt5p_cockpit_fov_available()) &&
+        (!env_is(items()[i], "GT5P_FREE_LOOK") || gt5p_free_look_available()) &&
+        (!items()[i].env || strncmp(items()[i].env, "GT5P_SEAT_", 10) || gt5p_seat_available()) &&
+        (!env_is(items()[i], "GT5P_COCKPIT_FOV_DEG") || !s_edit.cockpit_fov_relative) &&
+        (!env_is(items()[i], "GT5P_COCKPIT_FOV_ADD") || s_edit.cockpit_fov_relative) &&
+        (gt5p_patches_has_chase_cam() || !(env_is(items()[i], "GT5_PATCH_LOOSER_CHASE_CAMERA") ||
+            env_is(items()[i], "GT5_CHASE_CAM_DAMPER") || env_is(items()[i], "GT5_CHASE_CAM_MAX_ANGLE"))) &&
+        (gt5p_patches_has_throttle_linearity() || !env_is(items()[i], "GT5_PATCH_ACCURATE_THROTTLE_LINEARITY")) &&
+        (gt5p_patches_has_unlock_fps() || !env_is(items()[i], "GT5_PATCH_UNLOCK_FPS")) &&
+        (gt5p_patches_has_event_rules() || !env_is(items()[i], "GT5_PATCH_UNLOCK_EVENT_RULES"));
+}
+bool setup211_offered()
+{
+    const char* ready211=getenv("GT5P_VERSION_211_READY");
+    const char* supported211=getenv("GT5P_VERSION_211_SUPPORTED");
+    return pt5_restart::managed() && supported211 && !strcmp(supported211,"1") && (!ready211 || strcmp(ready211,"1"));
+}
+
 /* Rows in order: the section bar, this page's items, then the buttons
  * ("Restart" when needed, "Close"). */
 std::vector<int> rows()
 {
     std::vector<int> r = { kRowHead };
     const wchar_t* sec = sections()[s_section];
-    for (int i = 0; i < (int)items().size(); i++) if (!wcscmp(items()[i].section, sec) && (!launcher_item(items()[i]) || pt5_restart::managed()) &&
-            (items()[i].label != kLauncherRow || (pt5_restart::managed() && !getenv("RL_SESSION"))) &&
-            (!env_is(items()[i], "GT5P_MOD") || mods_available()) &&
-            ((!env_is(items()[i], "GT5P_COCKPIT_FOV_MODE") && !env_is(items()[i], "GT5P_COCKPIT_FOV_DEG") &&
-              !env_is(items()[i], "GT5P_COCKPIT_FOV_ADD")) || gt5p_cockpit_fov_available()) &&
-            (!env_is(items()[i], "GT5P_FREE_LOOK") || gt5p_free_look_available()) &&
-            (!items()[i].env || strncmp(items()[i].env, "GT5P_SEAT_", 10) || gt5p_seat_available()) &&
-            (!env_is(items()[i], "GT5P_COCKPIT_FOV_DEG") || !s_edit.cockpit_fov_relative) &&
-            (!env_is(items()[i], "GT5P_COCKPIT_FOV_ADD") || s_edit.cockpit_fov_relative) &&
-            (gt5p_patches_has_chase_cam() || !(env_is(items()[i], "GT5_PATCH_LOOSER_CHASE_CAMERA") ||
-                env_is(items()[i], "GT5_CHASE_CAM_DAMPER") || env_is(items()[i], "GT5_CHASE_CAM_MAX_ANGLE"))) &&
-            (gt5p_patches_has_throttle_linearity() || !env_is(items()[i], "GT5_PATCH_ACCURATE_THROTTLE_LINEARITY")) &&
-            (gt5p_patches_has_unlock_fps() || !env_is(items()[i], "GT5_PATCH_UNLOCK_FPS")) &&
-            (gt5p_patches_has_event_rules() || !env_is(items()[i], "GT5_PATCH_UNLOCK_EVENT_RULES"))) r.push_back(i);
-    const char* ready211=getenv("GT5P_VERSION_211_READY");
-    const char* supported211=getenv("GT5P_VERSION_211_SUPPORTED");
-    if (pt5_restart::managed() && !wcscmp(sec,L"GAME") && supported211 && !strcmp(supported211,"1") && (!ready211 || strcmp(ready211,"1"))) r.push_back(kRowSetup211);
+    for (int i = 0; i < (int)items().size(); i++) if (!wcscmp(items()[i].section, sec) && item_shown(i)) r.push_back(i);
+    if (!wcscmp(sec,L"GAME") && setup211_offered()) r.push_back(kRowSetup211);
     if (!wcscmp(sec, L"GAME") && mods_available()) r.push_back(kRowMods);
     if (!wcscmp(sec, L"SYSTEM")) r.push_back(kRowRepairGarage);
     if (restart_pending()) r.push_back(kRowRestart);
@@ -1438,11 +1476,17 @@ void relaunch()
 
 void set_open(bool open);
 void set_value(int id, int v);
+bool modern_active();
+
+/* A question before something that ends the game, and what follows a yes. In the picture with the Modern style, else
+ * a message box. `yes` empty: only something to read, and f follows it. */
+void ask_player(const wchar_t* title, const std::wstring& text, const wchar_t* yes, const wchar_t* no, UINT icon, std::function<void()> f);
 
 void reset_keys();
 void reset_wheel_map();
 void wheel_map_push();
 
+void repair_garage(const std::wstring& game_dir, const std::wstring& bkup_dir, const std::wstring& hdd1_dir, int main_glitched, int bkup_glitched);
 void run_repair_garage()
 {
     const char* vfs = getenv("PS3_VFS_ROOT");
@@ -1461,7 +1505,7 @@ void run_repair_garage()
     const Gt5pGarageScanResult scan = gt5p_garage_scan(game_dir);
     if (!scan.ok) {
         s_status = L"Garage scan failed: " + widen(scan.error);
-        MessageBoxW(nullptr, s_status.c_str(), L"Repair garage", MB_OK | MB_ICONWARNING);
+        ask_player(L"Repair garage", s_status, L"", L"Close", MB_ICONWARNING, nullptr);
         return;
     }
 
@@ -1471,10 +1515,8 @@ void run_repair_garage()
 
     if (main_glitched == 0 && bkup_glitched == 0) {
         s_status = L"Garage save is healthy (" + std::to_wstring(scan.total_cars) + L" cars, 0 glitched).";
-        MessageBoxW(nullptr,
-                    (L"No glitched garage cars were found in your save (" +
-                     std::to_wstring(scan.total_cars) + L" cars checked).").c_str(),
-                    L"Repair garage", MB_OK | MB_ICONINFORMATION);
+        ask_player(L"Repair garage", L"No glitched garage cars were found in your save (" + std::to_wstring(scan.total_cars) + L" cars checked).",
+                   L"", L"Close", MB_ICONINFORMATION, nullptr);
         return;
     }
 
@@ -1485,7 +1527,7 @@ void run_repair_garage()
             msg += L"  - " + std::to_wstring(scan.repairable_count) + L" can be repaired without losing the car (missing 2.00+ fields)\n";
         if (scan.unrecoverable_count > 0)
             msg += L"  - " + std::to_wstring(scan.unrecoverable_count) + L" have blank car data and will be removed\n";
-        const size_t show = scan.cars.size() < 10 ? scan.cars.size() : 10;
+        const size_t show = std::min(scan.cars.size(), (size_t)(modern_active() ? 4 : 10));
         if (show > 0) {
             msg += L"\nAffected cars:\n";
             for (size_t i = 0; i < show; ++i) {
@@ -1506,18 +1548,20 @@ void run_repair_garage()
            L"The game will restart immediately after repairing so it loads the fixed save cleanly.\n\n"
            L"Proceed?";
 
-    if (MessageBoxW(nullptr, msg.c_str(), L"Repair garage", MB_OKCANCEL | MB_ICONQUESTION) != IDOK) {
-        s_status = L"Garage repair cancelled.";
-        return;
-    }
+    s_status = L"Garage repair cancelled.";   /* unless the answer is yes */
+    ask_player(L"Repair garage", msg, L"Repair and restart", L"Cancel", MB_ICONQUESTION,
+               [=] { repair_garage(game_dir, bkup_dir, hdd1_dir, main_glitched, bkup_glitched); });
+}
 
+void repair_garage(const std::wstring& game_dir, const std::wstring& bkup_dir, const std::wstring& hdd1_dir, int main_glitched, int bkup_glitched)
+{
     int total_repaired = 0, total_removed = 0;
     std::wstring backup_note;
     if (main_glitched > 0) {
         const Gt5pGarageRepairResult rr = gt5p_garage_repair(game_dir, hdd1_dir);
         if (!rr.ok) {
             s_status = L"Garage repair failed: " + widen(rr.error);
-            MessageBoxW(nullptr, s_status.c_str(), L"Repair garage", MB_OK | MB_ICONERROR);
+            ask_player(L"Repair garage", s_status, L"", L"Close", MB_ICONERROR, nullptr);
             return;
         }
         total_repaired += rr.repaired_count;
@@ -1539,9 +1583,8 @@ void run_repair_garage()
     if (total_repaired > 0) done += L"  Repaired: " + std::to_wstring(total_repaired) + L" car(s)\n";
     if (total_removed > 0) done += L"  Removed:  " + std::to_wstring(total_removed) + L" unrecoverable car(s)\n";
     if (!backup_note.empty()) done += L"\nBackup saved to:\n" + backup_note + L"\n";
-    done += L"\nClick OK to restart the game now.";
-    MessageBoxW(nullptr, done.c_str(), L"Repair garage", MB_OK | MB_ICONINFORMATION);
-    relaunch();
+    done += modern_active() ? L"\nThe game restarts now." : L"\nClick OK to restart the game now.";
+    ask_player(L"Repair garage", done, L"", L"Restart now", MB_ICONINFORMATION, relaunch);
 }
 
 void change(int id, int dir)
@@ -1550,11 +1593,13 @@ void change(int id, int dir)
     if (id == kRowRestart) { relaunch(); return; }
     if (id == kRowRepairGarage) { run_repair_garage(); return; }
     if (id == kRowSetup211) {
-        if (MessageBoxW(nullptr,L"Close the game and open GT5 2.11 setup? Your 01.04 installation and saves will be kept. Finish or save your current session before continuing.",L"Set up GT5 2.11",MB_OKCANCEL|MB_ICONQUESTION)==IDOK) { fflush(stdout); fflush(stderr); ExitProcess(pt5_restart::setup_211); }
+        ask_player(L"Set up GT5 2.11", L"Close the game and open GT5 2.11 setup? Your 01.04 installation and saves will be kept. Finish or save your current session before continuing.",
+                   L"Close and set up", L"Cancel", MB_ICONQUESTION, [] { fflush(stdout); fflush(stderr); ExitProcess(pt5_restart::setup_211); });
         return;
     }
     if (id == kRowMods) {
-        if (MessageBoxW(nullptr,L"Close the game and open the mod manager? It installs a mod from a ZIP file or removes one, then starts the game again. Finish or save your current session before continuing.",L"Game mods",MB_OKCANCEL|MB_ICONQUESTION)==IDOK) { fflush(stdout); fflush(stderr); ExitProcess(pt5_restart::mods_manage); }
+        ask_player(L"Game mods", L"Close the game and open the mod manager? It installs a mod from a ZIP file or removes one, then starts the game again. Finish or save your current session before continuing.",
+                   L"Close and open", L"Cancel", MB_ICONQUESTION, [] { fflush(stdout); fflush(stderr); ExitProcess(pt5_restart::mods_manage); });
         return;
     }
     if (id == kRowDefaults) { if (wheel_map_page()) reset_wheel_map(); else reset_keys(); return; }
@@ -2554,6 +2599,8 @@ void push_image(int lw, int lh, void (*painter)(HDC), bool corner, int dim)
 
 /* GT5P_SETTINGS_UI_ALPHA: how far the scene around the popups is dimmed,
  * 0-255 (default 186: the game's own popups leave it at about 27%). */
+bool modern_active();
+void modern_dirty();
 int dim_alpha()
 {
     static int a = -1;
@@ -2563,6 +2610,7 @@ int dim_alpha()
 
 void render_overlay()
 {
+    if (modern_active()) { modern_dirty(); return; }
     if (s_quit) push_image(kW, kH, paint_quit, false, dim_alpha());
     else if (s_open && s_overlay) push_image(kW, kH, paint, false, dim_alpha());
 }
@@ -3163,6 +3211,33 @@ void watch_poll()
 }
 
 
+/* ---- the Modern style ---- */
+
+void set_quit(bool q);
+bool mouse_units(int* lx, int* ly);
+gt5p_menu::Question quit_question()
+{
+    return { L"Quit Gran Turismo 5?", L"Anything since your last save is lost.", L"Quit to Windows", L"Keep playing",
+             [] { PostMessageW(s_game, WM_CLOSE, 0, 0); } };
+}
+#include "gt5p_menu_host.h"
+bool modern_active() { return s_modern && s_modern_open; }
+void modern_dirty() { s_modern->menu.dirty = true; }
+
+void ask_player(const wchar_t* title, const std::wstring& text, const wchar_t* yes, const wchar_t* no, UINT icon, std::function<void()> f)
+{
+    if (modern_active()) {
+        std::wstring t = text;
+        while (!t.empty() && t.back() == L'\n') t.pop_back();
+        swap_text(t, L"\n\nProceed?", L"");
+        s_modern->menu.ask({ title, t, yes, no, std::move(f) });
+        modern_told();
+        return;
+    }
+    const int k = MessageBoxW(nullptr, text.c_str(), title, (*yes ? MB_OKCANCEL : MB_OK) | icon);
+    if (f && (k == IDOK || !*yes)) f();
+}
+
 /* ---- window ---- */
 
 /* Centre the page over the game. Only when it moved, and asynchronously:
@@ -3292,12 +3367,16 @@ void set_open(bool open)
         s_drop = false;
         s_status = gt5p_settings_enabled() ? L"" : L"GT5P_NO_SETTINGS is set: changes are not saved.";
         s_overlay = !legacy_ui_flag() && rsx_d3d12_overlay_available();
+        if (s_overlay && modern_wanted()) { modern_open(gt5p_menu::View::menu); return; }
         if (s_overlay) { render_overlay(); return; }
         place(true);
         ShowWindow(s_wnd, SW_SHOW);
         SetForegroundWindow(s_wnd);
         SetFocus(s_wnd);
         InvalidateRect(s_wnd, NULL, FALSE);
+    } else if (modern_active()) {
+        s_capture = s_wcap = s_text = -1;
+        modern_close();
     } else if (s_overlay) {
         rsx_d3d12_overlay_set(nullptr, 0, 0, 0, 0);
     } else {
@@ -3311,7 +3390,10 @@ void set_quit(bool q)
     if (q == s_quit) return;
     s_quit = q;
     s_hint_shown = false;
-    if (q) { g_pad_input_blocked = 1; s_quit_sel = 0; render_overlay(); }
+    if (q && !s_open) s_edit = gt5p_settings_file();
+    if (q && modern_wanted()) { g_pad_input_blocked = 1; modern_open(gt5p_menu::View::ask); }
+    else if (q) { g_pad_input_blocked = 1; s_quit_sel = 0; render_overlay(); }
+    else if (modern_active()) { s_release_wait = true; modern_close(); }
     else { s_release_wait = true; rsx_d3d12_overlay_set(nullptr, 0, 0, 0, 0); }
 }
 
@@ -3462,6 +3544,10 @@ LRESULT CALLBACK wndproc(HWND h, UINT m, WPARAM w, LPARAM l)
     case WM_KEYDOWN:
         /* Keys posted to this window drive the overlay and the quit question
          * too (tests). */
+        if (modern_active() && s_capture < 0 && s_text < 0 && s_wcap < 0) {
+            if (w == VK_F1) set_open(!s_open); else modern_key((int)w);
+            return 0;
+        }
         if (s_quit) {
             switch (w) {
             case VK_LEFT: case VK_RIGHT: s_quit_sel ^= 1; break;
@@ -3507,9 +3593,15 @@ LRESULT CALLBACK wndproc(HWND h, UINT m, WPARAM w, LPARAM l)
         redraw();
         return 0;
     case WM_MOUSEWHEEL:
-        if (s_open && wheel_scroll((short)HIWORD(w))) redraw();
+        if (modern_active()) s_modern->menu.wheel((short)HIWORD(w) / 120.f);
+        else if (s_open && wheel_scroll((short)HIWORD(w))) redraw();
         return 0;
     case WM_LBUTTONDOWN:
+        if (modern_active()) {
+            s_modern->menu.mouse((float)GET_X_LPARAM(l), (float)GET_Y_LPARAM(l));
+            s_modern->menu.click(); s_modern->menu.release(); modern_sync();
+            return 0;
+        }
         click(GET_X_LPARAM(l), GET_Y_LPARAM(l));
         InvalidateRect(h, NULL, FALSE);
         return 0;
@@ -3653,11 +3745,14 @@ DWORD WINAPI ui_thread(LPVOID)
         static uint8_t key_was[256];
         static ULONGLONG key_repeat_at;
         const bool modal = s_quit || (s_open && s_overlay);
+        const bool modern_new = modal && !modal_was, waiting = s_capture >= 0 || s_text >= 0;
         if (modal && !modal_was)
             for (int vk : keys) key_was[vk] = (GetAsyncKeyState(vk) & 0x8000) != 0;
         const int wheel = rsx_d3d12_take_overlay_wheel();
         /* No focus needed: Windows sends the wheel to the window under the pointer. */
-        if (wheel && modal_was && s_open && s_overlay && !s_quit && wheel_scroll(wheel)) redraw();
+        if (modern_active()) {
+            if (modal) modern_mouse(modern_new, game_fg, wheel);
+        } else if (wheel && modal_was && s_open && s_overlay && !s_quit && wheel_scroll(wheel)) redraw();
         modal_was = modal;
         /* Waiting for a binding's key: every key, its first new press. */
         if ((s_capture >= 0 || s_text >= 0) && s_open && s_overlay && game_fg) {
@@ -3670,6 +3765,7 @@ DWORD WINAPI ui_thread(LPVOID)
             }
             if (s_capture < 0 && s_text < 0)   /* the key that ended the wait is not a page press */
                 for (int vk : keys) key_was[vk] = (GetAsyncKeyState(vk) & 0x8000) != 0;
+        } else if (modern_active()) {
         } else if (modal && game_fg) {
             const ULONGLONG t = GetTickCount64();
             bool changed = false;
@@ -3738,6 +3834,9 @@ DWORD WINAPI ui_thread(LPVOID)
             if (changed) redraw();
         }
 
+        /* The key that ended a wait is not a press on the page either. */
+        if (modern_active()) modern_keys(modern_new || waiting, game_fg);
+
         /* Controllers: PS toggles the page; while the page or the question is
          * up, the d-pad and face buttons drive it, a held direction
          * repeating. The buttons come from the game's own pad polls (every
@@ -3752,7 +3851,9 @@ DWORD WINAPI ui_thread(LPVOID)
         uint32_t act = down;
         if (pad & dirs & pad_was) { if (now >= repeat_at) { act |= pad & dirs; repeat_at = now + 110; } }
         else if (down & dirs) repeat_at = now + 380;
-        if (s_quit) {
+        if (modern_active() && (s_quit || s_open) && !(down & kPs) && s_capture < 0 && s_wcap < 0 && s_text < 0) modern_pad(act);
+        else if (s_quit && modern_active()) {}
+        else if (s_quit) {
             if (act & (kLeft | kRight)) { s_quit_sel ^= 1; redraw(); }
             if (act & kCross) quit_choose(s_quit_sel);
             else if (act & kCircle) set_quit(false);
@@ -3778,7 +3879,7 @@ DWORD WINAPI ui_thread(LPVOID)
         else if (s_open || s_quit) s_release_wait = false;
 
         /* The title's Options screen: show the tag while nothing else is up. */
-        const bool want_hint = in_options() && !s_open && !s_quit && hint_enabled() && !legacy_ui_flag() &&
+        const bool want_hint = in_options() && !s_open && !s_quit && !modern_active() && hint_enabled() && !legacy_ui_flag() &&
                                rsx_d3d12_overlay_available();
         static int hint_id;
         if (want_hint && s_hint_shown && gt5p_glyphs_select_id() != hint_id) s_hint_shown = false;   /* new device or key */
@@ -3812,6 +3913,9 @@ DWORD WINAPI ui_thread(LPVOID)
             s_wcap = -1;
         }
 
+        if (s_style_changed) modern_switch();
+        modern_tick();
+
         if (s_inject_until && GetTickCount64() >= s_inject_until) { g_pad_inject_buttons = 0; s_inject_until = 0; }
         memsnap_poll();
         watch_poll();
@@ -3839,7 +3943,7 @@ extern "C" void gt5p_start_settings_ui(void)
 {
     const char* e = getenv("GT5P_SETTINGS_UI");
     if ((e && e[0] == '0') || getenv("PS3_HEADLESS")) return;
-    HANDLE h = CreateThread(NULL, 256 * 1024, ui_thread, NULL, 0, NULL);
+    HANDLE h = CreateThread(NULL, 1024 * 1024, ui_thread, NULL, STACK_SIZE_PARAM_IS_A_RESERVATION, NULL);
     fprintf(stderr, "[settings-ui] thread %s\n", h ? "started" : "FAILED");
     if (h) CloseHandle(h);
 }

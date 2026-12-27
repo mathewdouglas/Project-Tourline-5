@@ -12,6 +12,12 @@ versions follow [SemVer](https://semver.org/).
   - "Skip this window next time" starts the game right away. `Shift`, or Start on a controller, held at the start brings the window back. `--play` and `--launcher` do the same for shortcuts, and System makes both on your desktop.
   - The `.cmd` files still work. They will be removed in a later version. Rollback: `PT5_LAUNCHER_UI=0`.
 
+- **A new `F1` menu (`01.04` and `2.11`)** in the look of the launcher: six pages instead of fourteen, and the game's picture stays in view beside the settings.
+  - Every setting is explained in a sentence, with all of its choices, whether the graphics card or the processor works for it, and whether it needs a restart. Numbers are sliders with a mark at the normal value.
+  - Square (`X` on the keyboard) shows the whole picture with only the chosen setting, which can still be changed. The button symbols follow the controller or keyboard in use.
+  - The question before quitting, messages and the shader badges have the same look.
+  - The old menu is still there: System > Menus > Menu style > Original. Rollback: `GT5P_MENU_STYLE=original`.
+
 ## [0.8.8] - 2026-12-27
 
 - **Crash on the way into a race on PCs with four or fewer logical CPUs (`01.04` and `2.11`), new in 0.8.7:** repaired. Rollback: `RSX_TEX_RELEASE_LATE=0`.

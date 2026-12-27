@@ -155,6 +155,9 @@ struct Gt5pSettings {
     int verbose_log = -1;       /* -1 auto (quiet), 0 off, 1 on */
     bool debug_export = false;  /* opt in to bounded recent logs and F3 reports */
 
+    /* [menu] */
+    int menu_style = 1;         /* the F1 page: 1 Modern, 0 Original (GT5P_MENU_STYLE) */
+
     /* [launcher]: read by tourline5.exe, not by the game */
     bool launcher_skip = false; /* start the game right away instead of opening the launcher's window */
 };
