@@ -1,5 +1,31 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-27, `feature/0.8.9-record`: glass that showed an old picture, stripes in the opening car show with ray tracing, and the two-player car page.**
+
+- **Glass (every setting, with and without ray tracing):** in Hangar-7 behind the main menu the sky, the hills and the
+  aircraft behind the windows went black every few pictures, and in the opening car show a Jaguar's headlamps were
+  empty: the glass showed the floor from before the car was drawn. Such glass reads the picture it is drawn into, and draws
+  with no texture-cache invalidate between them shared one copy of it (`RSX_SELF_EPOCH`, since 0.3.3). The game draws the
+  car's mirror image, its lamp glass, the car and the same glass again after one invalidate.
+- **`RSX_SELF_FRESH` (1; `0` as before; `3` in turn):** a copy is shared only while nothing but such glass was drawn into the
+  target since. `[present-thread]` counts the others as `out of date`. Checked: 30 pictures of the hangar with a steady sky
+  (before: brightness between 40 and 16 from one picture to the next), a Ferrari Enzo's lamps from six sides (6 copies out of
+  date a picture). Offline: `scripts/test/self_read_share.py`.
+- **Stripes on the floor of the opening car show (ray tracing):** a room is told from a track by its number of parts, and a
+  detailed car on a shiny floor is 173 to 408 of them, so the floor got a track's corner shading and shaded itself.
+  `RSX_RT_ROOM_MIRROR` (1; `0` as before): where a third or more of the parts is drawn mirrored below the floor it is a room,
+  whatever the number. What was gathered over the frames before is dropped when a room follows a track. Three cars checked.
+- **The way there for tests:** main menu, back, "Do you want to start the demonstration?", yes. The place behind the main
+  menu is chosen anew each time one comes back from GT Mode.
+- **Two-player car page:** each car is a 640x1080 picture there, which `RSX_SPLIT_SCREEN` did not know, so it was stretched and
+  had no MSAA. Now 1280x1440 a car at 1440p and 960x1080 at 1080p, with MSAA, also with HDR on. Races checked too: 1920x540
+  a player at 1080p with FSR, 1280x360 at 720p.
+- **Seen and still open:** in the canyon behind the main menu a car door has the game's own reflection for a moment after a
+  camera cut while the rest is traced; in the old town a faint blue light on the ground beside a dark blue car (both ray tracing).
+- **01.04 with a fresh profile against 0.8.8** (`gt5_b103a`, crowded Monza, five uncapped races each): 97.2 against 93.9 FPS
+  (+3.5%), slowest 1% 15.9 against 19.4 ms, walker 8.5 against 9.1 ms. The 02.11 comparison of the same day does not
+  count: the renderer changed between its profile and its build.
+
 **2026-12-27, `feature/0.8.9-record`: two-player races are drawn at the output's size (#107).**
 
 - **What was wrong:** the game draws each player's half as its own 3D picture of half the height. The renderer did not
