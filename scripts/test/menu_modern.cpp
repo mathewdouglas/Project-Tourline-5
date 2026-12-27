@@ -6,6 +6,7 @@
 
 extern "C" {
 int stub_fn() { return 0; }
+int g_ticks, g_tick; void pad_menu_tick(int kind) { g_ticks++; g_tick = kind; }
 int stub_one() { return 1; }
 volatile int g_pad_input_blocked; volatile uint32_t g_pad_menu_buttons; volatile unsigned g_pad_chords[16]; volatile uint32_t g_pad_inject_buttons;
 void (*g_pad_screen_hook)(const char*); int (*rsx_d3d12_on_escape)(void); uint8_t* vm_base; volatile LONG g_gt5p_game_speed;
@@ -151,6 +152,11 @@ int wmain(int argc, wchar_t** argv)
     modern_goto(find(L"SYSTEM", L"Menu style")); modern_key(VK_RETURN); CHECK(!s_edit.menu_style && s_style_changed, "style"); modern_switch();
     CHECK(!modern_active() && s_open && g_shown && !g_moved && rows()[s_sel] == find(L"SYSTEM", L"Menu style"), "Original");
     set_value(rows()[s_sel], 1); modern_switch(); CHECK(modern_active() && modern_id(m.at()) == find(L"SYSTEM", L"Menu style"), "Modern again");
+    /* a controller's press is felt when it changed something: 1 a step, 2 a choice */
+    { const auto felt = [&](uint32_t act) { g_tick = 0; const MenuPlace was = menu_place(); if (modern_active()) modern_pad(act); else { if (act & kDown) move_sel(1); if (act & kRight) activate(1); if (act & kR1) switch_section(1); if (act & kCross) press(); if (act & kCircle) ::back(); } menu_felt(was, act); return g_tick; };
+      modern_goto(res); CHECK(felt(kDown) == 1, "a row"); CHECK(felt(kUp) == 1, "back up"); CHECK(felt(kRight) == 1, "a value"); CHECK(felt(kLeft) == 1, "back"); CHECK(felt(kR1) == 1 && felt(kL1) == 1, "a page"); CHECK(felt(1u << 9) == 1 && felt(1u << 8) == 1, "a group");
+      CHECK(felt(kCross) == 2, "a choice"); felt(kLeft); CHECK(felt(1u << 15) == 2 && felt(1u << 15) == 2, "see the picture"); modern_goto(find(L"SYSTEM", L"Menu style")); CHECK(felt(1u << 15) == 0, "a button that does nothing here"); CHECK(felt(0) == 0, "nothing pressed"); modern_goto(res);
+      set_value(find(L"SYSTEM", L"Menu style"), 0); modern_switch(); CHECK(!modern_active() && felt(kDown) == 1 && felt(kCross) == 2 && s_drop && felt(kDown) == 1 && felt(kCircle) == 2 && !s_drop && felt(kR1) == 1, "in Original too, with its list of choices"); set_value(find(L"SYSTEM", L"Menu style"), 1); modern_switch(); CHECK(modern_active(), "Modern"); }
     /* the question */
     settle(); modern_goto(kActQuit); modern_key(VK_RETURN); CHECK(m.view == gt5p_menu::View::ask && m.qsel == 0, "asks"); settle(); if (!out.empty()) save(out + L"\\x quit.png");
     modern_key(VK_RETURN); CHECK(m.view == gt5p_menu::View::menu && s_open, "keeps playing");

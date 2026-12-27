@@ -97,6 +97,8 @@ void pad_set_trigger_curve(int curve);          /* cellPad.c */
 void pad_set_adaptive_triggers(int mode);       /* cellPad.c */
 void pad_set_ds_haptics(int level);             /* cellPad.c */
 void pad_set_ds_lights(int on);                 /* cellPad.c */
+void pad_set_menu_haptics(int level);           /* cellPad.c */
+void pad_menu_tick(int kind);                   /* cellPad.c: 1 a step, 2 a choice */
 int pad_haptics_demo(void);                     /* pad_haptics.c */
 void pad_set_adaptive_strength(int level);      /* cellPad.c */
 void pad_set_trigger_rumble(int on);            /* cellPad.c */
@@ -704,6 +706,12 @@ const std::vector<Item>& items()
           [](const UiSettings& s) { return (int)s.sdl_rumble; },
           [](UiSettings& s, int v) { s.sdl_rumble = v; },
           [](int v) { pad_set_sdl_rumble(v); } },
+        { L"FEEDBACK", L"Menu vibration",
+          L"A short pulse in the controller at each step in this page, and a firmer one when something is chosen. Works with the game's vibration switched off. A PlayStation controller over Bluetooth needs DualSense triggers, haptics, lights or vibration switched on as well. Applies live.",
+          "PAD_MENU_HAPTICS", { {0, L"Off"}, {1, L"Light"}, {2, L"Medium"}, {3, L"Strong"} },
+          [](const UiSettings& s) { return s.menu_haptics; },
+          [](UiSettings& s, int v) { s.menu_haptics = v; },
+          [](int v) { pad_set_menu_haptics(v); } },
         { L"HOTKEYS", L"Speed toggle (keyboard)",
           L"Keyboard key that cycles game speed (1x / 2x / 3x) in the game window. Default F2; any key name can also be set in gt5p_settings.toml (speed_hotkey_key). Applies live.",
           "GT5P_SPEED_KEY", { {VK_F2, L"F2"}, {VK_F4, L"F4"}, {VK_F5, L"F5"}, {VK_F6, L"F6"},
@@ -3221,6 +3229,40 @@ gt5p_menu::Question quit_question()
              [] { PostMessageW(s_game, WM_CLOSE, 0, 0); } };
 }
 #include "gt5p_menu_host.h"
+
+/* What a controller's press can change on the page, in either style: where it is and what the chosen row says.
+ * A press that changed something is felt (pad_menu_tick), one that did nothing is not. */
+struct MenuPlace {
+    int open, view, page, group, row, quit, value, waits;
+    bool operator!=(const MenuPlace& o) const { return memcmp(this, &o, sizeof o) != 0; }
+};
+MenuPlace menu_place()
+{
+    MenuPlace p{};
+    p.open = s_open || s_quit;
+    if (!p.open) return p;
+    p.waits = (s_capture >= 0) | (s_wcap >= 0) << 1 | (s_text >= 0) << 2;
+    int id = -1;
+    if (modern_active()) {
+        auto& m = s_modern->menu;
+        p.view = (int)m.view + 1; p.page = m.page; p.group = m.group_now(); p.row = m.at(); p.quit = m.qsel;
+        id = modern_id(p.row);
+    } else {
+        p.view = s_drop ? 1 + s_drop_sel : 0; p.page = s_section; p.row = s_sel; p.quit = s_quit ? s_quit_sel : 0;
+        const std::vector<int> r = rows();
+        if (s_sel >= 0 && s_sel < (int)r.size()) id = r[s_sel];
+    }
+    if (id >= 0 && id < (int)items().size() && items()[id].get) p.value = items()[id].get(s_edit);
+    return p;
+}
+/* 1: a step to another row, group, page or value; 2: something was chosen, opened or closed. */
+void menu_felt(const MenuPlace& was, uint32_t act)
+{
+    if (!was.open || !act || (act & kPs) || !(was != menu_place())) return;
+    const int kind = act & (kUp | kDown | kLeft | kRight | kL1 | kR1 | 1u << 8 | 1u << 9) ? 1 : 2;
+    if (ui_dbg()) fprintf(stderr, "[settings-ui] felt %d\n", kind);
+    pad_menu_tick(kind);
+}
 bool modern_active() { return s_modern && s_modern_open; }
 void modern_dirty() { s_modern->menu.dirty = true; }
 
@@ -3851,6 +3893,7 @@ DWORD WINAPI ui_thread(LPVOID)
         uint32_t act = down;
         if (pad & dirs & pad_was) { if (now >= repeat_at) { act |= pad & dirs; repeat_at = now + 110; } }
         else if (down & dirs) repeat_at = now + 380;
+        const MenuPlace pressed_at = act ? menu_place() : MenuPlace{};
         if (modern_active() && (s_quit || s_open) && !(down & kPs) && s_capture < 0 && s_wcap < 0 && s_text < 0) modern_pad(act);
         else if (s_quit && modern_active()) {}
         else if (s_quit) {
@@ -3874,6 +3917,7 @@ DWORD WINAPI ui_thread(LPVOID)
             if (act & kCircle) back();
             if (act && s_open) redraw();
         }
+        menu_felt(pressed_at, act);
         pad_was = pad;
         if (s_release_wait && !s_open && !s_quit && !(pad & 0xFFFFu)) { g_pad_input_blocked = 0; s_release_wait = false; }
         else if (s_open || s_quit) s_release_wait = false;

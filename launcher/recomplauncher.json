@@ -872,6 +872,41 @@
       }
     },
     {
+      "id": "menu_haptics",
+      "label": "Menu Vibration",
+      "group": "Controls",
+      "help": "A short pulse in the controller at each step in the F1 page. Works with the game's vibration off. Applies live in F1.",
+      "choices": [
+        {
+          "label": "Off",
+          "set": {
+            "input/menu_haptics": "\"off\""
+          }
+        },
+        {
+          "label": "Light",
+          "set": {
+            "input/menu_haptics": "\"light\""
+          }
+        },
+        {
+          "label": "Medium",
+          "set": {
+            "input/menu_haptics": "\"medium\""
+          }
+        },
+        {
+          "label": "Strong",
+          "set": {
+            "input/menu_haptics": "\"strong\""
+          }
+        }
+      ],
+      "defaults": {
+        "input/menu_haptics": "\"light\""
+      }
+    },
+    {
       "id": "dualsense_lights",
       "label": "DualSense Lights",
       "group": "Controls",

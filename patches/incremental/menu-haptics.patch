@@ -1,0 +1,153 @@
+diff --git a/libs/input/cellPad.c b/libs/input/cellPad.c
+index 58e31703..2adb0f32 100644
+--- a/libs/input/cellPad.c
++++ b/libs/input/cellPad.c
+@@ -104,6 +104,7 @@ static int s_pad_in_race;
+ static int s_pad_race_menu;            /* the pause bar or the starting grid's menu is on the screen */
+ static int s_pad_kbd_arrows;           /* an arrow key has been used on port 0 */
+ volatile u32 g_pad_menu_buttons;
++static volatile unsigned s_menu_ports = 1;   /* the ports that pressed something last (pad_menu_tick) */
+ /* Buttons the port's own overlay presses for the title, on port 0, even while
+  * the title's input is blocked (gt5p_settings_ui.cpp: Start to pause a race
+  * before the settings page opens). */
+@@ -315,6 +316,58 @@ static int pad_sdl_rumble_enabled(void)
+     return v;
+ }
+ 
++/* A short pulse when a controller moves through the port's own page: pad_menu_tick(1) for a step, (2) for a choice.
++ * Only this and the F1 test may move a motor while the page has the input. It goes to the controller that pressed,
++ * works with the game's vibration switched off, and asks for no enhanced Bluetooth reports: a PlayStation controller
++ * over Bluetooth ticks only when another feedback setting has them on. PAD_MENU_HAPTICS=0 off, 1 light (default),
++ * 2 medium, 3 strong. The thread that owns the controller starts and ends the pulse. */
++#if PAD_BACKEND_XINPUT
++static volatile LONG s_menu_haptics_live = -1, s_tick_want[PAD_MAX_HOST_PORTS];
++static struct { u32 levels; double until; } s_tick[PAD_MAX_HOST_PORTS];
++static volatile double s_tick_asked;
++static double pad_tick_ms(void)        /* GetTickCount64 has steps of 16 ms, half a pulse */
++{
++    static LARGE_INTEGER f;
++    LARGE_INTEGER t;
++    if (!f.QuadPart) QueryPerformanceFrequency(&f);
++    QueryPerformanceCounter(&t);
++    return (double)t.QuadPart * 1000.0 / (double)f.QuadPart;
++}
++void pad_set_menu_haptics(int level) { InterlockedExchange(&s_menu_haptics_live, level < 0 ? 0 : level > 3 ? 3 : level); }
++static int pad_menu_haptics(void)
++{
++    if (s_menu_haptics_live < 0) {
++        const char* all = getenv("PAD_CONTROLS_POLISH");
++        const char* e = getenv("PAD_MENU_HAPTICS");
++        const int v = all && !strcmp(all, "0") ? 0 : e && *e >= '0' && *e <= '3' && !e[1] ? *e - '0' : 1;
++        InterlockedCompareExchange(&s_menu_haptics_live, v, -1);
++    }
++    return (int)s_menu_haptics_live;
++}
++void pad_menu_tick(int kind)
++{
++    if (kind < 1 || kind > 2 || !pad_menu_haptics()) return;
++    s_tick_asked = pad_tick_ms();
++    for (int p = 0; p < PAD_MAX_HOST_PORTS; p++)
++        if (s_menu_ports >> p & 1) InterlockedExchange(&s_tick_want[p], kind);
++}
++/* The pulse on this port now, low motor | high motor << 16; 0 none. */
++static u32 pad_tick_levels(int p, int focused)
++{
++    static const u32 step[4] = { 0, 0x80003000u, 0xC0005800u, 0xFFFF9000u }, choice[4] = { 0, 0xA0006000u, 0xE0009000u, 0xFFFFD000u };
++    const LONG k = s_tick_want[p] ? InterlockedExchange(&s_tick_want[p], 0) : 0;
++    const int level = pad_menu_haptics();
++    if (!focused || !level) { s_tick[p].levels = 0; return 0; }
++    if (k && pad_tick_ms() - s_tick_asked < 200.0) {   /* else nobody was there to play it */
++        s_tick[p].levels = k == 2 ? choice[level] : step[level]; s_tick[p].until = pad_tick_ms() + (k == 2 ? 45.0 : 30.0);
++    } else if (s_tick[p].levels && pad_tick_ms() >= s_tick[p].until) s_tick[p].levels = 0;
++    return s_tick[p].levels;
++}
++#else
++void pad_set_menu_haptics(int level) { (void)level; }
++void pad_menu_tick(int kind) { (void)kind; }
++#endif
++
+ static void pad_shape_triggers(PadHostState* hs)
+ {
+     int dz = __atomic_load_n(&s_trigger_dz_live, __ATOMIC_RELAXED);
+@@ -1552,10 +1605,12 @@ static void pad_sdl_effects(int i, unsigned long long now, int active)
+         if (pad_haptics_playing()) levels = 0;
+         else if (pad_car_get(&car)) levels = pad_car_motors(&car, now);
+     }
+-    u32 body_levels=testing ? 0x60006000u : levels;
+-    if (body && ((testing && __atomic_load_n(&s_feedback_test_result,__ATOMIC_RELAXED)==1) || body_levels!=s_body_last[i] || (body_levels && now-s_body_sent[i]>=PAD_RUMBLE_RENEW_MS))) {
+-        int rc=s_sdl.GameControllerRumble ? s_sdl.GameControllerRumble(gc,(u16)body_levels,(u16)(body_levels>>16),testing?250:PAD_RUMBLE_HOLD_MS) : -1;
+-        if (rc<0 && !s_body_error[i]) {
++    u32 tick = port >= 0 && !testing ? pad_tick_levels(port, active & 2) : 0;
++    if (i == 0 && s_sdl_type[0] == 7 && pad_haptics_playing()) tick = 0;
++    u32 body_levels=testing ? 0x60006000u : tick ? tick : levels;
++    if ((body || tick) && ((testing && __atomic_load_n(&s_feedback_test_result,__ATOMIC_RELAXED)==1) || body_levels!=s_body_last[i] || (body_levels && now-s_body_sent[i]>=PAD_RUMBLE_RENEW_MS))) {
++        int rc=s_sdl.GameControllerRumble ? s_sdl.GameControllerRumble(gc,(u16)body_levels,(u16)(body_levels>>16),testing||tick?250:PAD_RUMBLE_HOLD_MS) : -1;
++        if (rc<0 && !tick && !s_body_error[i]) {
+             printf("[cellPad] port %d: SDL vibration failed: %s\n",i,!s_sdl.GameControllerRumble?"SDL rumble API unavailable":s_sdl.GetError?s_sdl.GetError():"SDL rumble error");
+             s_body_error[i]=1;
+         }
+@@ -1563,7 +1618,7 @@ static void pad_sdl_effects(int i, unsigned long long now, int active)
+         if (pad_feedback_trace_enabled() && body_levels && (!s_body_last[i] || now-s_body_sent[i]>=PAD_RUMBLE_RENEW_MS))
+             printf("[pad-feedback] port %d SDL body low=%u high=%u result=%d test=%d\n",i,(u16)body_levels,(u16)(body_levels>>16),rc,testing);
+         s_body_last[i]=body_levels; s_body_sent[i]=now;
+-    } else if (!body && s_body_last[i]) {
++    } else if (!body && !tick && s_body_last[i]) {
+         if (s_sdl.GameControllerRumble) s_sdl.GameControllerRumble(gc, 0, 0, 0);
+         s_body_last[i] = 0; s_body_sent[i] = now;
+     }
+@@ -1651,7 +1706,11 @@ static void pad_xi_effects(unsigned long long now, int active)
+             if (pad_car_get(&car)) levels = pad_car_motors(&car, now);
+         }
+         if (testing) levels = 0x60006000u;
+-        else if (!body) levels = 0;
++        else {
++            const u32 tick = pad_tick_levels(p, active & 2);
++            if (tick) levels = tick;
++            else if (!body) levels = 0;
++        }
+         if (levels != s_xi_sent[k]) {
+             XINPUT_VIBRATION vib;
+             vib.wLeftMotorSpeed = (WORD)levels;
+@@ -1670,6 +1729,21 @@ static int pad_effects_active(unsigned long long now)
+     unsigned long long poll = __atomic_load_n(&s_effect_poll_ms, __ATOMIC_RELAXED);
+     return pid == GetCurrentProcessId() ? 2 | (!g_pad_input_blocked && poll && now-poll<250 ? 1 : 0) : 0;
+ }
++/* Without SDL the game sets the motors itself (cellPadSetActDirect): the pulse goes over that and gives it back. */
++static void pad_xi_only_ticks(int focused /* -1: look */)
++{
++    static u32 on[PAD_MAX_HOST_PORTS];
++    for (int p = 0; p < PAD_MAX_HOST_PORTS; p++) {
++        if (!on[p] && !s_tick_want[p]) continue;
++        const u32 t = pad_tick_levels(p, !s_host_state[p].connected ? 0 : focused < 0 ? pad_effects_active(GetTickCount64()) & 2 : focused);
++        if (t == on[p]) continue;
++        XINPUT_VIBRATION vib;
++        vib.wLeftMotorSpeed  = t ? (WORD)t : s_rumble[p].lo;
++        vib.wRightMotorSpeed = t ? (WORD)(t >> 16) : s_rumble[p].hi;
++        if (p_xi_set_state) p_xi_set_state((DWORD)p, &vib);
++        on[p] = t;
++    }
++}
+ static void pad_sdl_effects_exit(void)
+ {
+     pad_haptics_stop();
+@@ -2325,6 +2399,7 @@ static void pad_poll_backend(void)
+ #if PAD_BACKEND_XINPUT
+     if (!pad_sdl_dyn_read()) {
+         pad_poll_xinput();
++        pad_xi_only_ticks(-1);
+         for (int _i = 0; _i < PAD_MAX_HOST_PORTS; _i++) { s_host_family[_i] = 2; s_host_type[_i] = 0; }
+     }
+ #elif PAD_BACKEND_SDL2
+@@ -2393,9 +2468,10 @@ static void pad_poll_backend(void)
+     /* For a port's own overlay (a settings screen): every port's buttons ORed,
+      * bit 16 for the PS/guide button. While the overlay has the input
+      * (g_pad_input_blocked), the title sees every pad at rest. */
+-    { u32 all = 0;
++    { u32 all = 0; unsigned ports = 0;
+       for (int i = 0; i < PAD_MAX_HOST_PORTS; i++)
+-          if (s_host_state[i].connected) all |= s_host_state[i].buttons;
++          if (s_host_state[i].connected && s_host_state[i].buttons) { all |= s_host_state[i].buttons; ports |= 1u << i; }
++      if (ports) s_menu_ports = ports;
+ #if PAD_BACKEND_XINPUT
+       if (s_guide) all |= 1u << 16;
+ #endif
