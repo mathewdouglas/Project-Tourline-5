@@ -34,6 +34,14 @@ Stereo, and that its volume is up. The game's log says `[haptics]` and why.
 of an Xbox, DualShock 4, Switch or other controller: the front tyres on the small motor, the rear ones on the large one,
 with kerbs, gear changes, landings and hits. In the settings file: `sdl_rumble = "car"`.
 
+## Menu vibration
+
+`Menu vibration`: Off, Light (default), Medium or Strong. The controller ticks at each step in the `F1` page and a little
+firmer when something is chosen. A press that changes nothing is not felt. It works with every controller that can
+vibrate, also with the game's vibration switched off. A PlayStation controller over **Bluetooth** needs one of the other
+settings on the page as well (triggers, haptics, lights or vibration): they switch on the reports it takes vibration in,
+and the menu alone does not do that. In the settings file: `menu_haptics = "light"`.
+
 ## Triggers
 
 `DualSense triggers`: Off (default), Fixed, Responsive. `DualSense trigger strength`: Low, Medium, Strong.
@@ -56,6 +64,7 @@ small lights fill from the middle. They blink when it is time to shift.
 | Switch | |
 | --- | --- |
 | `PAD_DS_HAPTICS=0..3`, `PAD_DS_LIGHTS=1` | The settings above |
+| `PAD_MENU_HAPTICS=0..3` | Menu vibration (1); `0`: none, as before 0.8.9 |
 | `PAD_DS_CAR=0` | Triggers go by the game's vibration level, as before 0.8.3 |
 | `GT5P_CAR_DATA=0` | The car is not read at all: no haptics, lights or telemetry |
 | `PAD_FEEDBACK_TRACE=1` | Log what is sent to the controller |

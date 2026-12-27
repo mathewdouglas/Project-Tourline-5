@@ -38,6 +38,7 @@ ACCEPTED = {
     ('input', 'adaptive_trigger_strength'): {'low', 'medium', 'strong'},
     ('input', 'sdl_rumble'): {False, True, 'car'},
     ('input', 'dualsense_haptics'): {'off', 'light', 'medium', 'strong'},
+    ('input', 'menu_haptics'): {'off', 'light', 'medium', 'strong'},
     ('game', 'language'): {'english', 'japanese', 'french', 'spanish', 'portuguese', 'portuguese_br'},
     ('detail', 'reflection_scale'): {0, 1, 2, 4},
     ('detail', 'shadow_scale'): {0, 1, 2, 4},
@@ -78,6 +79,7 @@ trigger_curve = 0
 adaptive_triggers = false
 adaptive_trigger_strength = "strong"
 dualsense_haptics = "off"
+menu_haptics = "light"
 dualsense_lights = false
 trigger_rumble = false
 sdl_rumble = false

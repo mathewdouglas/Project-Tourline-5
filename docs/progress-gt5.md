@@ -1,5 +1,18 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-28, `feature/f1-menu`: controllers tick at each step in the F1 page (`PAD_MENU_HAPTICS`: 0 off as before, 1 light, the default, 2 medium, 3 strong). For 0.8.9.**
+
+- **What is felt:** 30 ms for a step to another row, group, page or value, 45 ms and stronger for a choice, opening or closing. Only when the
+  press changed something (`menu_place()` before and after), in both styles, on the controller that pressed. Setting: Controls > Feel > Menu
+  vibration, `[input] menu_haptics`.
+- **Beside the game's vibration:** the page blocks the game's vibration, and it is off by default. The pulse needs neither: it goes over the
+  game's level, which is back after it. The thread that owns the controller starts and ends it (SDL, XInput beside SDL, XInput alone).
+- **PlayStation controllers over Bluetooth** take vibration only in SDL's enhanced reports, which stay on until the controller is switched
+  off and can disturb other programs. The pulse does not switch them on by itself, so there it needs one of the other feedback settings.
+- **Found by the test:** with the game's vibration off, the pulse was ended by the next poll, 4 ms later.
+- **Checked:** `controls_ports.ps1` (new part `menu-tick`), `menu_modern.py`, `recomplauncher_manifest.py`. **Not checked:** how it feels. The
+  strengths are guesses until somebody has held a controller.
+
 **2026-12-28, `feature/f1-menu`: the F1 menu in the launcher's look, with the old one as the second style (`GT5P_MENU_STYLE`: `modern`, the default, or `original` as before). For 0.8.9.**
 
 - **What it is:** the game's picture moves to the upper left and darkens towards the right and the bottom, the settings lie on the dark

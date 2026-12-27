@@ -17,13 +17,13 @@ if errorlevel 1 exit /b 1
 "@ | Set-Content -LiteralPath "$dir/build.cmd" -Encoding ASCII
 & cmd /c "$dir/build.cmd"
 if ($LASTEXITCODE) { throw 'Controls fixture build failed' }
-$names = @('PAD_MODERN_CONTROLS','PAD_ADAPTIVE_TRIGGERS','PAD_TRIGGER_RUMBLE','PAD_SDL_RUMBLE','PAD_CONTROLS_POLISH','PAD_NO_SDL','PAD_STEAM')
+$names = @('PAD_MODERN_CONTROLS','PAD_ADAPTIVE_TRIGGERS','PAD_TRIGGER_RUMBLE','PAD_SDL_RUMBLE','PAD_MENU_HAPTICS','PAD_CONTROLS_POLISH','PAD_NO_SDL','PAD_STEAM')
 $saved = @{}
 foreach ($name in $names) { $saved[$name] = [Environment]::GetEnvironmentVariable($name) }
 try {
     foreach ($name in $names) { Remove-Item "Env:$name" -ErrorAction SilentlyContinue }
     $env:PAD_MODERN_CONTROLS='1'; $env:PAD_ADAPTIVE_TRIGGERS='1'; $env:PAD_TRIGGER_RUMBLE='1'; $env:PAD_SDL_RUMBLE='1'
-    foreach ($mode in @('shapes','packets','effects','capability-size','feedback-hints','guest-feedback','ports','worker','dongle')) {
+    foreach ($mode in @('shapes','packets','effects','menu-tick','capability-size','feedback-hints','guest-feedback','ports','worker','dongle')) {
         & "$dir/test.exe" $mode
         if ($LASTEXITCODE) { throw "Controls $mode failed" }
     }

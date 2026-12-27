@@ -124,7 +124,8 @@ static int body_calls, trigger_calls, effect_calls, fail_effect, fail_body;
 static u32 got_ms;
 static u16 got_left, got_right;
 static u8 got_packet[47];
-static int fake_body(void* p,u16 l,u16 r,u32 ms) { body_calls++; CHECK(ms==1000 || ms==250); got_ms=ms; got_left=l;got_right=r;return fail_body?-1:0; }
+/* The F1 page's pulse: vibration off, input blocked (active 2), the game's own level afterwards, and to the pad that pressed. */
+static int fake_body(void* p,u16 l,u16 r,u32 ms) { body_calls++; CHECK(ms==1000 || ms==250 || !ms && !l && !r); got_ms=ms; got_left=l;got_right=r;return fail_body?-1:0; }
 static int fake_triggers(void* p,u16 l,u16 r,u32 ms) { trigger_calls++; CHECK(ms==1000);return 0; }
 static int fake_has(void* p) { return 1; }
 static int fake_effect(void* p,const void* b,int n) { effect_calls++;CHECK(n==47);memcpy(got_packet,b,47);return fail_effect?-1:0; }
@@ -350,6 +351,46 @@ static void test_dongle(void)
     puts("PASS: empty places of a Steam Controller receiver take no port and make room");
 }
 
+static void test_menu_tick(void)
+{
+    _putenv_s("PAD_SDL_RUMBLE","0");_putenv_s("PAD_ADAPTIVE_TRIGGERS","0");_putenv_s("PAD_TRIGGER_RUMBLE","0");
+    s_sdl_pad[0]=(void*)1;s_sdl_type[0]=1;s_sdl_port[0]=0;s_sdl.GameControllerRumble=fake_body;
+    pad_sdl_effects(0,1000,2);CHECK(!body_calls);                                      /* nothing asked, nothing sent */
+    pad_menu_tick(1);pad_sdl_effects(0,1004,2);
+    CHECK(body_calls==1 && got_right>got_left && got_right>=0x4000);
+    const u16 step=got_right;
+    pad_sdl_effects(0,1008,2);CHECK(body_calls==1);                                    /* once, not every poll */
+    Sleep(50);pad_sdl_effects(0,1050,2);CHECK(body_calls==2 && !got_left && !got_right);   /* and it ends */
+    pad_sdl_effects(0,1054,2);CHECK(body_calls==2);
+    pad_menu_tick(2);pad_sdl_effects(0,1060,2);CHECK(got_right>step);
+    pad_sdl_effects(0,1064,0);CHECK(!got_right);                                       /* the window is left: at once */
+    pad_menu_tick(1);pad_sdl_effects(0,1068,0);const int n=body_calls;
+    pad_sdl_effects(0,1072,2);CHECK(body_calls==n);                                    /* and not kept for later */
+    pad_menu_tick(1);Sleep(230);pad_sdl_effects(0,1300,2);CHECK(body_calls==n);        /* too old */
+    pad_set_menu_haptics(3);pad_menu_tick(1);pad_sdl_effects(0,1310,2);CHECK(got_right==0xffff);
+    Sleep(50);pad_sdl_effects(0,1360,2);CHECK(!got_right);
+    pad_set_menu_haptics(0);pad_menu_tick(1);pad_menu_tick(2);const int off=body_calls;pad_sdl_effects(0,1370,2);CHECK(body_calls==off);
+    /* the game's level is there again after a pulse */
+    pad_set_sdl_rumble(1);pad_set_menu_haptics(1);s_effect_request[0]=0x12345678;
+    pad_sdl_effects(0,1400,3);CHECK(got_left==0x5678);
+    pad_menu_tick(1);pad_sdl_effects(0,1404,3);CHECK(got_left!=0x5678);
+    Sleep(50);pad_sdl_effects(0,1460,3);CHECK(got_left==0x5678 && got_right==0x1234);
+    /* a controller that refuses (Bluetooth without enhanced reports) is not reported as broken */
+    pad_set_sdl_rumble(0);s_effect_request[0]=0;pad_sdl_effects(0,1470,2);fail_body=1;
+    pad_menu_tick(1);pad_sdl_effects(0,1474,2);CHECK(!s_body_error[0]);fail_body=0;Sleep(50);pad_sdl_effects(0,1530,2);
+    /* player two pressed: only that pad */
+    s_menu_ports=2;pad_menu_tick(1);const int two=body_calls;pad_sdl_effects(0,1540,2);CHECK(body_calls==two);
+    /* XInput beside SDL, and XInput alone */
+    s_xi_tried=1;p_xi_get_state=fake_xi_get;p_xi_set_state=fake_xi_set;
+    s_menu_ports=1;s_xi_direct=1;s_port_src[0]=PAD_SRC_XI+2;xi_on[2]=1;xi_sets=0;
+    pad_menu_tick(1);pad_xi_effects(1600,2);CHECK(xi_sets==1 && xi_vib[2].wRightMotorSpeed==step);
+    pad_xi_effects(1604,2);CHECK(xi_sets==1);Sleep(50);pad_xi_effects(1660,2);CHECK(xi_sets==2 && !xi_vib[2].wRightMotorSpeed);
+    s_xi_direct=0;s_port_src[0]=0;
+    xi_on[0]=1;s_host_state[0].connected=1;s_rumble[0].lo=0x1100;xi_sets=0;
+    pad_xi_only_ticks(2);CHECK(!xi_sets);pad_menu_tick(1);pad_xi_only_ticks(2);pad_xi_only_ticks(2);CHECK(xi_sets==1 && xi_vib[0].wRightMotorSpeed==step);
+    Sleep(50);pad_xi_only_ticks(2);pad_xi_only_ticks(2);CHECK(xi_sets==2 && xi_vib[0].wLeftMotorSpeed==0x1100 && !xi_vib[0].wRightMotorSpeed);
+    puts("PASS: menu pulse: with vibration off, once, short, stronger for a choice, off switch, game level back, right pad");
+}
 int main(int argc,char** argv)
 {
     if(argc!=2)return 2;
@@ -359,6 +400,7 @@ int main(int argc,char** argv)
     else if(!strcmp(argv[1],"fallback")) { CHECK(!pad_sdl_dyn_read());pad_poll_xinput();puts("PASS: no-SDL XInput fallback"); }
     else if(!strcmp(argv[1],"hardware"))test_hardware();
     else if(!strcmp(argv[1],"effects"))test_effects();
+    else if(!strcmp(argv[1],"menu-tick"))test_menu_tick();
     else if(!strcmp(argv[1],"capability-size"))test_capability_size();
     else if(!strcmp(argv[1],"feedback-hints"))test_feedback_hints();
     else if(!strcmp(argv[1],"guest-feedback"))test_guest_feedback();

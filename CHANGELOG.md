@@ -16,6 +16,7 @@ versions follow [SemVer](https://semver.org/).
   - Every setting is explained in a sentence, with all of its choices, whether the graphics card or the processor works for it, and whether it needs a restart. Numbers are sliders with a mark at the normal value.
   - Square (`X` on the keyboard) shows the whole picture with only the chosen setting, which can still be changed. The button symbols follow the controller or keyboard in use.
   - The question before quitting, messages and the shader badges have the same look.
+  - Controllers tick lightly at each step, in both styles: Controls > Feel > Menu vibration (Off, Light, Medium, Strong). Rollback: `PAD_MENU_HAPTICS=0`.
   - The old menu is still there: System > Menus > Menu style > Original. Rollback: `GT5P_MENU_STYLE=original`.
 
 ## [0.8.8] - 2026-12-27

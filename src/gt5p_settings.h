@@ -58,6 +58,7 @@ struct Gt5pSettings {
     int adaptive_triggers = 0; /* DualSense: 0 off, 1 fixed, 2 responsive */
     int adaptive_trigger_strength = 3; /* DualSense strength: 1 low, 2 medium, 3 strong (PAD_ADAPTIVE_STRENGTH) */
     int dualsense_haptics = 0;      /* DualSense: 0 off, 1 light, 2 medium, 3 strong (PAD_DS_HAPTICS) */
+    int menu_haptics = 1;           /* a pulse at each step in the F1 page: 0 off, 1 light, 2 medium, 3 strong (PAD_MENU_HAPTICS) */
     bool dualsense_lights = false;  /* DualSense lights as a rev counter in races (PAD_DS_LIGHTS) */
     bool trigger_rumble = false;    /* supported Xbox triggers: existing game motor signals */
     int sdl_rumble = 0;             /* body motors through SDL2: 0 off, 1 the game's level, 2 from the car */
