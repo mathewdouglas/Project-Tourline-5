@@ -35,7 +35,9 @@
   picture for glass on the cars of a crowded grid (57 to 64 MiB a picture instead of 26).
 - **`RSX_SELF_FAR` (5.5; `0` never):** in a race glass keeps the shared copy, as before, on a car so far off that a metre of it is
   less than 5.5 hundredths of half the picture's height (about 30 m; a lamp of 12 pixels at 1080p). Menus and showrooms are
-  not touched. Offline test passes; the race measurement is running.
+  not touched. Measured on the same crowded grid, one exe, three races each after a warm-up race: graphics card 3.57 ms
+  without `RSX_SELF_FRESH`, 4.21 with it everywhere, 3.82 with this rule; 26, 60 and 49 MiB of copies. FPS the same within the
+  spread (90.5, 90.2, 90.7).
 
 **2026-12-27, `feature/0.8.9-record`: two-player races are drawn at the output's size (#107).**
 
