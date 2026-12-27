@@ -1,5 +1,12 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-28, `feature/0.8.9-record`: "Preparing shaders" can be skipped with a controller, and shows its button (`GT5P_PREP_PAGE_PAD=0`: only Enter, as before).**
+
+- **Why not before:** the game polls the controllers, and it is not running yet on that page. Now the page's thread polls them itself (`pad_host_menu_poll` in `cellPad.c`),
+  only while there is something to skip, and once the page is up, because starting SDL takes a moment.
+- The lower face button or Start skips. The button shown is the controller's, or as chosen in Button prompts, or Enter without a controller; Enter always works.
+  A button still held from the launcher does not count: it has to be let go for 0.25 s first, and the controller connected for 0.7 s. The press is felt like a choice in the menus.
+
 **2026-12-28, `feature/0.8.9-record`: menu clicks on a DualSense over Bluetooth: every press, and a click instead of a buzz (`PAD_MENU_CLICK`: 1, the default; 0 as before).**
 
 - **Reported by the user, with a DualSense over Bluetooth:** in the launcher only every second L1 or R1 was felt, and it should feel more like a click.

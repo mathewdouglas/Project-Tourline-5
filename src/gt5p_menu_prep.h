@@ -35,7 +35,7 @@ inline void prep(Canvas& c, const PrepPage& p, float W, float H) {
     c.fill({36, foot, w, 1}, white(.08f));
     float x = 36; const float cy = foot + kPrepFoot / 2;
     if (!p.key.empty()) {
-        c.symbol(p.assets + L"\\glyphs\\kenney", L"keyboard_enter", x - 3, cy - 14, 28);
+        c.symbol(p.assets + L"\\glyphs\\kenney", Menu::button_name('a', p.glyphs), x - 3, cy - 14, 28);
         x += 28 + c.text(p.key, kSmallMedium, x + 28, cy, kInk) + 14;
     }
     c.text(p.foot, kSmall, x, cy, kDim, W - 36 - x);

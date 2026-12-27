@@ -16,10 +16,12 @@ const wchar_t* gt5p_menu_gdi_font(bool medium);
  * the caller then draws its own. tick: done, else a state (the game's speed). One thread only. */
 bool gt5p_menu_sign(const wchar_t* text, bool tick, int bh, double ax, std::vector<uint32_t>& px, int& w, int& h);
 
-/* The "Preparing shaders" page (gt5p_menu_prep.h). key: what Enter does, empty when it does nothing. */
+/* The "Preparing shaders" page (gt5p_menu_prep.h). key: what Enter and the lower face button do, empty when they do
+ * nothing. glyphs: whose button is shown, 1 PlayStation, 2 Xbox, 3 Nintendo, 4 the keyboard's Enter. */
 struct PrepPage {
     std::wstring text, step, count, left, key, foot;
     double done = 0;
+    int glyphs = 4;
     std::wstring assets = L"assets";
 };
 /* Paints the page w x h pixels large into px, top row first. 1: painted, the rows from `from` on changed; 0: as it was;

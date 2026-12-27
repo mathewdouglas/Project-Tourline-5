@@ -19,7 +19,7 @@ versions follow [SemVer](https://semver.org/).
   - Every setting is explained in a sentence, with all of its choices, whether the graphics card or the processor works for it, and whether it needs a restart. Numbers are sliders with a mark at the normal value.
   - Square (`X` on the keyboard) shows the whole picture with only the chosen setting, which can still be changed. The button symbols follow the controller or keyboard in use.
   - The question before quitting, messages and the shader badges have the same look.
-  - "Preparing shaders" at the first start looks like the launcher: sharp at every size, with the step it is at and the minutes left. `Enter` now also works while the disc is still being read. Rollback: `GT5P_PREP_PAGE_STYLE=0`.
+  - "Preparing shaders" at the first start looks like the launcher: sharp at every size, with the step it is at and the minutes left. `Enter` now also works while the disc is still being read, and a controller can skip it too: the page shows its button. Rollback: `GT5P_PREP_PAGE_STYLE=0`, `GT5P_PREP_PAGE_PAD=0`.
   - Controllers click lightly at each step, in both styles: Controls > Feel > Menu vibration (Off, Light, Medium, Strong). Rollback: `PAD_MENU_HAPTICS=0`.
   - The old menu is still there: System > Menus > Menu style > Original. Rollback: `GT5P_MENU_STYLE=original`.
 

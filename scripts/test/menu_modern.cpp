@@ -185,6 +185,9 @@ int wmain(int argc, wchar_t** argv)
         CHECK(gt5p_menu_prep(p, sizes[i][0], sizes[i][1], px, from) == 1 && from > sizes[i][1] / 3, "prep %d a step", i); QueryPerformanceCounter(&b);
         printf("prep %dx%d: a step %.1f ms\n", sizes[i][0], sizes[i][1], 1000. * (b.QuadPart - a.QuadPart) / f.QuadPart); shoot(names[i]);
         all = px; gt5p_menu_prep_end(); std::vector<uint32_t> fresh; gt5p_menu_prep(p, sizes[i][0], sizes[i][1], fresh, from); CHECK(fresh == all, "prep %d: a step leaves something behind", i); }
+      /* a controller's own button instead of Enter, changed while the page is up */
+      const wchar_t* const pads[] = {L"\\p PlayStation.png", L"\\p Xbox.png", L"\\p Nintendo.png"}; g_w = 1920; p.glyphs = 4; gt5p_menu_prep(p, 1920, 1080, px, from);
+      for (int g = 1; g <= 3; ++g) { all = px; p.glyphs = g; CHECK(gt5p_menu_prep(p, 1920, 1080, px, from) == 1 && from > 360 && px != all, "prep button %d", g); shoot(pads[g - 1]); }
       gt5p_menu_prep_end(); }
     printf(bad ? "%d failed\n" : "menu_modern: ok\n", bad);
     return bad != 0;

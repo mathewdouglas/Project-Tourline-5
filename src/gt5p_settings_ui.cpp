@@ -100,7 +100,6 @@ void pad_set_ds_haptics(int level);             /* cellPad.c */
 void pad_set_ds_lights(int on);                 /* cellPad.c */
 void pad_set_menu_haptics(int level);           /* cellPad.c */
 void pad_menu_tick(int kind);                   /* cellPad.c: 1 a step, 2 a choice */
-void pad_set_menu_click(int (*play)(const char* path, int kind, int level), int quick);   /* cellPad.c */
 int pad_haptics_demo(void);                     /* pad_haptics.c */
 void pad_set_adaptive_strength(int level);      /* cellPad.c */
 void pad_set_trigger_rumble(int on);            /* cellPad.c */
@@ -3263,8 +3262,7 @@ void menu_felt(const MenuPlace& was, uint32_t act)
     if (!was.open || !act || (act & kPs) || !(was != menu_place())) return;
     const int kind = act & (kUp | kDown | kLeft | kRight | kL1 | kR1 | 1u << 8 | 1u << 9) ? 1 : 2;
     if (ui_dbg()) fprintf(stderr, "[settings-ui] felt %d\n", kind);
-    static const bool once = [] { pad_set_menu_click([](const char* path, int k, int level) { return pt5::ds_click(path, k, level) ? 1 : 0; }, pt5::menu_click_on()); return true; }();
-    (void)once;
+    pt5::menu_click_install();
     pad_menu_tick(kind);
 }
 bool modern_active() { return s_modern && s_modern_open; }

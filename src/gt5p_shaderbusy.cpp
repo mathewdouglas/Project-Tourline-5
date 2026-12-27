@@ -60,6 +60,9 @@
 #include "gt5p_dpi.h"
 #include "gt5p_note.h"
 #include "gt5p_menu_sign.h"
+#include "gt5p_ds_click.h"
+#include "gt5p_glyphs.h"
+#include "gt5p_settings.h"
 
 extern "C" {
 extern volatile LONG g_rsx_shader_busy;            /* rsx_d3d12_backend.c */
@@ -72,6 +75,9 @@ extern volatile LONG g_rsx_startup_prep_menu;      /* the first items: the menu 
 /* gt5p_disc_shaders.cpp: the disc shader pass (stage 1 reading, 2 building, 3 finishing). */
 extern volatile long g_disc_stage, g_disc_read_done, g_disc_read_total, g_disc_done, g_disc_total, g_disc_stop;
 extern volatile long long g_disc_seeded;
+extern volatile int g_pad_device_family;            /* cellPad.c */
+int pad_host_menu_poll(void);
+void pad_menu_tick(int kind);
 }
 
 namespace {
@@ -260,7 +266,8 @@ void page_back(Badge& b, HDC dc)
 ULONGLONG s_page_began;
 ULONGLONG s_test_from, s_test_ms;   /* GT5P_PREP_PAGE_TEST */
 bool s_test_disc;                   /* GT5P_PREP_PAGE_TEST=<s>,disc */
-/* The disc shader pass: reading the disc, then building; Enter stops it. */
+/* The disc shader pass: reading the disc, then building; Enter or a controller's lower face button stops it. */
+int s_prep_glyphs = GT5P_GLYPHS_KEYBOARD;   /* the button the page shows (prep_pad) */
 ULONGLONG s_build_began;
 struct DiscState { long stage, rd, rt, bd, bt; long long seeded; double frac; ULONGLONG elapsed, left; };   /* left: ms, 0 unknown */
 DiscState disc_state()
@@ -316,7 +323,8 @@ void paint_disc_page(Badge& b, HDC dc)
     fill(dc, x0 + 1, y1 - 34, x1 - 1, y1 - 33, grey(76));
     gt_ticks(dc, x0 + 28, y1 - 17, b.phase);
     text_in(dc, fNote, x0 + 60, y1 - 32, x1 - 28, y1 - 2, grey(190),
-            L"Press Enter to play now: the rest is built at the next start.", DT_LEFT);
+            std::wstring(L"Press ") + (s_prep_glyphs == GT5P_GLYPHS_PLAYSTATION ? L"Cross" : s_prep_glyphs == GT5P_GLYPHS_XBOX ? L"A" :
+                s_prep_glyphs == GT5P_GLYPHS_NINTENDO ? L"B" : L"Enter") + L" to play now: the rest is built at the next start.", DT_LEFT);
 }
 void paint_page(Badge& b, HDC dc)
 {
@@ -385,7 +393,7 @@ PrepPage prep_state()
                  d.stage >= 4 ? L"What the races need is saved now, so that they load faster." :
                  L"The shaders of every car and track are built from your disc, once. After that they no longer make the game stutter.";
         if (g_disc_stop) p.foot = L"Starting the game. The rest is built at the next start.";
-        else { p.key = L"Play now"; p.foot = L"The rest is built at the next start."; }
+        else { p.key = L"Play now"; p.glyphs = s_prep_glyphs; p.foot = L"The rest is built at the next start."; }
         return p;
     }
     LONG total = g_rsx_startup_prep_total, done = g_rsx_startup_prep_done, menu = g_rsx_startup_prep_menu;
@@ -413,6 +421,27 @@ bool prep_refresh(Badge& b)
 }
 /* Enter while the disc is read; the building itself looks for it too (gt5p_disc_shaders.cpp). A key still held from
  * the launcher does not count. GT5P_PREP_PAGE_KEY=<s>: as if it were pressed after so long (tests: it needs no focus). */
+/* A controller on the page: the game does not look at it yet, so the page does, only while there is something to skip.
+ * True: its lower face button or Start was pressed. One still held from the launcher does not count, and a controller
+ * needs a moment before it says what it holds. GT5P_PREP_PAGE_PAD=0: only Enter, as before. */
+bool prep_pad(bool focused)
+{
+    static const bool on = [] { const char* e = getenv("GT5P_PREP_PAGE_PAD"); return !e || strcmp(e, "0"); }();
+    static ULONGLONG s_there, s_up;   /* since when it is connected, and lets go */
+    if (!on) return false;
+    const ULONGLONG now = GetTickCount64();
+    const int held = pad_host_menu_poll();
+    const int choice = gt5p_settings().button_prompts, family = g_pad_device_family;
+    s_prep_glyphs = held < 0 || choice == GT5P_GLYPHS_KEYBOARD ? GT5P_GLYPHS_KEYBOARD : choice != GT5P_GLYPHS_AUTO ? choice :
+                    family == 3 ? GT5P_GLYPHS_PLAYSTATION : family == 4 ? GT5P_GLYPHS_NINTENDO : GT5P_GLYPHS_XBOX;
+    if (held < 0) { s_there = s_up = 0; return false; }
+    if (!s_there) s_there = now;
+    if (!(held & (1 << 14 | 1 << 3))) { if (!s_up) s_up = now; return false; }   /* CELL_PAD_CTRL_CROSS, _START */
+    const bool pressed = focused && s_up && now - s_up >= 250 && now - s_there >= 700;
+    s_up = 0;
+    if (pressed) { pt5::menu_click_install(); pad_menu_tick(2); }
+    return pressed;
+}
 void prep_key(bool shown)
 {
     static bool s_up = false;
@@ -421,10 +450,13 @@ void prep_key(bool shown)
     if (shown && !s_since) s_since = GetTickCount64();
     if (shown && s_test_key && GetTickCount64() - s_since >= s_test_key) { if (g_disc_stage) g_disc_stop = 1; return; }
     HWND fg = GetForegroundWindow(); DWORD pid = 0;
+    const bool focused = fg && GetWindowThreadProcessId(fg, &pid) && pid == GetCurrentProcessId();
+    /* Once the page is up: starting the controllers takes a moment. */
+    if (shown && s_boot.shown && ((g_disc_stage && !g_disc_stop) || (s_test_ms && s_test_disc)) && prep_pad(focused) && g_disc_stage) g_disc_stop = 1;
     const bool down = (GetAsyncKeyState(VK_RETURN) & 0x8000) != 0;
     if (!shown) { s_up = false; return; }
     if (!down) { s_up = true; return; }
-    if (s_up && g_disc_stage && fg && GetWindowThreadProcessId(fg, &pid) && pid == GetCurrentProcessId()) g_disc_stop = 1;
+    if (s_up && g_disc_stage && focused) g_disc_stop = 1;
 }
 
 HFONT row_font() { static HFONT f = gt_font(15, FW_NORMAL); return f; }

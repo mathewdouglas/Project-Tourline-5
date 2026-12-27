@@ -191,7 +191,8 @@ struct Menu {
                            kGroup{Face::medium, 15.5f, 23}, kSmallest{Face::text, 14, 20}, kKey{Face::medium, 14.5f, 20}, kFootText{Face::text, 14.5f, 21},
                            kNumber{Face::title, 26, 32}, kAsk{Face::title, 46, 50}, kAskText{Face::text, 17, 25}, kAskButton{Face::title, 18, 26};
     static constexpr Color kAmber = hex(0xffc34d), kDot = hex(0xffb000), kText1 = hex(0xbfc2c7), kOff = hex(0x7b7e84);
-    const wchar_t* symbol_name(char k, int kind) const {
+    const wchar_t* symbol_name(char k, int kind) const { return button_name(k, kind); }
+    static const wchar_t* button_name(char k, int kind) {
         static const wchar_t* const names[4][8] = {
             {L"playstation_button_color_cross", L"playstation_button_color_circle", L"playstation_button_color_square", L"playstation_button_color_triangle",
              L"playstation_trigger_l1_alternative", L"playstation_trigger_r1_alternative", L"playstation_trigger_l2_alternative", L"playstation_trigger_r2_alternative"},

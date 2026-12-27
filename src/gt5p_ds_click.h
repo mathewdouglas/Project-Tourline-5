@@ -16,6 +16,8 @@
 #include <cstring>
 #include <string>
 
+extern "C" void pad_set_menu_click(int (*play)(const char* path, int kind, int level), int quick);   /* cellPad.c */
+
 namespace pt5 {
 inline bool menu_click_on() { static const bool on = [] { const char* e = getenv("PAD_MENU_CLICK"); return !e || strcmp(e, "0"); }(); return on; }
 
@@ -76,5 +78,10 @@ inline bool ds_click(const char* path, int kind, int level) {
     }
     CloseHandle(h);
     return ok;
+}
+// The game: its ticks (pad_menu_tick) go through this. Once is enough.
+inline void menu_click_install() {
+    static const bool once = [] { pad_set_menu_click([](const char* path, int kind, int level) { return ds_click(path, kind, level) ? 1 : 0; }, menu_click_on()); return true; }();
+    (void)once;
 }
 }

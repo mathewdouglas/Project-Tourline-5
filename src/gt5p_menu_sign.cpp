@@ -81,7 +81,7 @@ int gt5p_menu_prep(const PrepPage& page, int w, int h, std::vector<uint32_t>& px
     /* A narrow window: as wide as 960 units, and taller. */
     const float u = std::min(h / 720.f, w / 960.f), W = w / u, H = h / u;
     const bool whole = !s.sheet.rt || s.sheet.w != (unsigned)w || s.sheet.h != (unsigned)h || px.size() != (size_t)w * h;
-    const std::wstring now = page.text + L"|" + page.step + L"|" + page.count + L"|" + page.left + L"|" + page.key + L"|" + page.foot +
+    const std::wstring now = page.text + L"|" + page.step + L"|" + page.count + L"|" + page.left + L"|" + page.key + L"|" + page.foot + L"|" + std::to_wstring(page.glyphs) +
                              L"|" + std::to_wstring((int)(page.done * w)) + L"|" + std::to_wstring((int)(page.done * 100));
     if (!whole && now == s.shown) return 0;
     if (!s.sheet.size(s.shared, s.c, (unsigned)w, (unsigned)h)) { failed = true; return -1; }
