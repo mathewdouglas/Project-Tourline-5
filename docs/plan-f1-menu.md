@@ -40,7 +40,7 @@ first is still open; the mock-up starts with Modern.
 | Game | one list | GAME, two of PATCHES |
 | System | Performance, Menus, Help | SYSTEM, Unlock FPS, video memory |
 
-All 152 rows of today, read out of `src/gt5p_settings_ui.cpp`, have exactly one place, and there
+All 154 rows of the 0.8.9 branch, read out of `src/gt5p_settings_ui.cpp`, have exactly one place, and there
 is one new row, Menu style. Values set by an environment variable stay locked and say so, as today.
 
 ## Building it
