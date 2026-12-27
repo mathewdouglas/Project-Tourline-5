@@ -1,5 +1,51 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-27, `feature/0.8.9-record`: ray tracing in menus: shade that stayed behind on a turning car, stripes behind the main menu, a light that jumped.**
+
+- **A faint second wheel arch on the bumper of a turning car** (car list, reported by the user, who also saw what it was: the front arch's
+  shade, left behind). `RSX_RT_STILL` adds up to 128 pictures at the same place on the screen while nothing moves. A part counts as moved
+  when it is not where it was at the last movement, but parts only became known at a movement: none was ever known, none ever moved, and
+  the camera of the car list stands still. The log counted 12,963 still pictures in a row with the car turning.
+- **`RSX_RT_STILL_NEW` (1; `0` as before):** a part not known yet counts as a movement when nothing known stood in its place, and is
+  known from then on. The arch is gone, the car list never counts as still. It was there in every place where something moves before
+  a camera that does not. The first version counted every new part: a paused race never came to rest, because a few parts of the
+  parked cars are new shapes in each picture.
+- **Two wrong explanations before that,** both taken back out: rays that go through the hollow car (`RSX_RT_SUN_BACK`), and the 18 cm
+  in which a car's paint sees no shade. Also wrong: "it is there without ray tracing". `RSX_RT=0` in the file of `RSX_LIVE_ENV` does nothing,
+  and a line taken out of that file keeps its last value: write every switch in each time.
+- **A torn bright patch on the wing beside a door mirror:** a traced reflection did not see what is nearer than 0.35 m, so the mirror's
+  was cut off. `RSX_RT_REFL_NEAR` (0.05 m; `0.35` as before). No speckle on the cars of a race.
+- **Stripes and hard shadows in the car list and in the hall behind the main menu:** both were taken for a track by their number of
+  parts. `RSX_RT_ROOM_CAR` (1; `0` as before): with fewer than 8 parts fixed in the world for three pictures it is a room (car list 0,
+  the dark hall 1, a race 50 and more). While a race runs it is a track whatever is drawn: `g_rsx_in_race`, from the screens the game
+  loads. Outside races the game's files do not say enough: it reads none on the way back to the main menu, and dealerships and the car
+  show have none of their own.
+- **Lines through shadows and floors, from the middle of the picture down** (reported twice: the white town and the dark hall behind the
+  main menu; also the opening car show): rays are traced at half the picture's size, so the middle of each of their pixels lies exactly
+  on the border between two rows of the picture's depth, and rounding took now one row, now the other. On a floor or road seen
+  at a low angle the next row is far away, so it was shaded as if it lay under itself. `RSX_RT_DEPTH_SNAP` (1; `0` as before): a push of
+  0.00006 of the picture always takes the same row. In view 7 of the car show the lower half's ripple went from 40% of the
+  samples to 9%, as in the upper half; the hall is clean. It was at every size tried on paper (720p to 2160p) and in both ray tracing
+  paths. `RSX_RT_ROOM_MIRROR` (the entry below) had only hidden it there; the dark hall's lines were not the floor shading itself.
+- **The view flashed in the opening car show** (seen by the user in a debug view): the game draws the car and the room once more through a
+  camera mirrored below the floor, with as many objects as the real one, and "the camera that explains the most objects" was now one, now
+  the other. With the mirrored one all rays, and the motion vectors, started below the floor. `RSX_CAM_HAND` (1; `0` as before):
+  a mirrored camera is left-handed, and is taken only when no other is there. 60 of 60 pictures steady (before: 3 to 9 of 24 wrong).
+  Monza's cameras are right-handed too.
+- **Parts of a car missing for the rays for a moment:** the meshes the rays know have room for 1M triangles. Turning and parked cars bring
+  some new ones in every picture, so it was full after 100 to 200 pictures in the car list and in a paused race (a race: 1000 and
+  more), and was then emptied: up to 870 of 1550 parts were not there in the next picture, 60 in the one after, and the track out of
+  view was forgotten. `RSX_RT_STORE` (1; `0` as before): a ring, the oldest go, as many as needed. Parts over a picture's limit for new meshes
+  go with the shapes of that picture alone instead of waiting. `RSX_RT_STORE_LOG=1` in the file of `RSX_LIVE_ENV` lists such pictures.
+  `scripts/test/rt_store.py`: 47,428 random meshes in and out, no two in the same room, none lost.
+- **The light behind the main menu slid and jumped:** c466 is not always a direction there. `RSX_RT_SUN_UNIT` (1; `0` as before): a
+  light's direction has a length of 1 within 0.00008. `RSX_RT_SUN_LOG=<lines>` lists each change of the light and of room or track.
+- **`RSX_SELF_FAR` follows `g_rsx_in_race` now,** not the SPU's race scope.
+- **Four crowded races on 8 threads at 1080p, before these changes, all pictures right:** 01.04 with ray tracing Full, DLSS Quality and Frame Generation;
+  02.11 with ray tracing Full, FSR Quality and AMD's Frame Generation; 01.04 with XeSS Quality; 02.11 with ray tracing Full and 4x MSAA.
+- **`GT5P_AB=8f` is fair:** with both sides the same, -0.17% +- 0.77 and +0.13% +- 0.76. So the cost of `RSX_SELF_FRESH` with
+  `RSX_SELF_FAR` at 4x MSAA on 01.04 (-1.33% +- 0.81) is real; on 02.11 -0.45% +- 0.55.
+
 **2026-12-27, `feature/0.8.9-record`: glass that showed an old picture, stripes in the opening car show with ray tracing, and the two-player car page.**
 
 - **Glass (every setting, with and without ray tracing):** in Hangar-7 behind the main menu the sky, the hills and the

@@ -30251,10 +30251,10 @@ index 0000000..f6b3d73
 +
 diff --git a/libs/video/d3d12/draw_keys.inc b/libs/video/d3d12/draw_keys.inc
 new file mode 100644
-index 0000000..31629a5
+index 0000000..90fbd81
 --- /dev/null
 +++ b/libs/video/d3d12/draw_keys.inc
-@@ -0,0 +1,1036 @@
+@@ -0,0 +1,1035 @@
 +/* Part of rsx_d3d12_backend.c: the game's render state as pipeline keys; changes to its shaders' text. */
 +
 +/* --- Guest blend state -> packed PSO key ----------------------------------
@@ -30479,10 +30479,9 @@ index 0000000..31629a5
 + * four constants, the rows of its matrix to the screen; the last of them is the distance. */
 +static int self_far_at(const float* c)
 +{
-+    extern volatile long g_spurs_race_scope;
 +    static float lim = -1.0f;
 +    if (lim < 0.0f) { const char* e = getenv("RSX_SELF_FAR"); lim = e && *e ? (float)atof(e) / 100.0f : 0.055f; if (!(lim >= 0.0f)) lim = 0.0f; }
-+    if (lim == 0.0f || !g_spurs_race_scope || !(c[15] > 0.0f)) return 0;
++    if (lim == 0.0f || !g_rsx_in_race || !(c[15] > 0.0f)) return 0;
 +    return c[4] * c[4] + c[5] * c[5] + c[6] * c[6] < lim * lim * c[15] * c[15];
 +}
 +static void dr_set_scissor(D3D12DrawRecord* dr, const rsx_state* st)
@@ -33193,7 +33192,7 @@ index 0000000..1c6a386
 + * preparation thread, and the walker goes on. */
 diff --git a/libs/video/d3d12/pipeline_lookup.inc b/libs/video/d3d12/pipeline_lookup.inc
 new file mode 100644
-index 0000000..7e67101
+index 0000000..71a8273
 --- /dev/null
 +++ b/libs/video/d3d12/pipeline_lookup.inc
 @@ -0,0 +1,2918 @@
@@ -33240,7 +33239,7 @@ index 0000000..7e67101
 +    if (!strcmp(name, "RSX_PREP_DELTA") || !strcmp(name, "RSX_MATERIAL") ||
 +        !strcmp(name, "RSX_SCENE_LIST") || !strcmp(name, "RSX_FRAMES_IN_FLIGHT") ||
 +        !strcmp(name, "RSX_STAGE_DELAY") || !strcmp(name, "RSX_VTX_SKIP") || !strcmp(name, "RSX_FP_BUILD_BUDGET_US") ||
-+        !strcmp(name, "RSX_MODES_SHARE") || !strcmp(name, "RSX_COPY_SNAP_ALL") || !strcmp(name, "RSX_PASS_LOG") || !strcmp(name, "RSX_SPLIT_SCREEN") ||
++        !strcmp(name, "RSX_MODES_SHARE") || !strcmp(name, "RSX_COPY_SNAP_ALL") || !strcmp(name, "RSX_PASS_LOG") || !strcmp(name, "RSX_CAM_HAND") || !strcmp(name, "RSX_SPLIT_SCREEN") ||
 +        (modes_share_on() && (!strcmp(name, "RSX_AA") || !strcmp(name, "RSX_UPSCALER"))) ||   /* what differs is in the key */
 +        !strcmp(name, "RSX_SELF_BOX") || !strcmp(name, "RSX_SELF_FRESH") || !strcmp(name, "RSX_SELF_FAR") || !strcmp(name, "RSX_VRAM_FRAME") || !strcmp(name, "RSX_GPU_DRAWTIME")) return 1;
 +    static const char* const skip[] = { "RSX_PSO_FAST_LOOKUP", "RSX_PSO_TIMING", "RSX_HITCH_LOG", "RSX_TEXUPSTAT",
@@ -44444,10 +44443,10 @@ index 0000000..c1d8a38
 +
 diff --git a/libs/video/d3d12/scene.inc b/libs/video/d3d12/scene.inc
 new file mode 100644
-index 0000000..85368c7
+index 0000000..8e2664c
 --- /dev/null
 +++ b/libs/video/d3d12/scene.inc
-@@ -0,0 +1,1799 @@
+@@ -0,0 +1,1819 @@
 +/* Part of rsx_d3d12_backend.c: frames in flight; the 3D scene, jitter and motion vectors, walker side. */
 +
 +/* ---- [fif] RSX_FRAMES_IN_FLIGHT: replay a frame while the GPU still draws the one before ----
@@ -45758,14 +45757,25 @@ index 0000000..85368c7
 +            P[r*4+c] = V[r*4] * o->M[c] + V[r*4+1] * o->M[4+c] + V[r*4+2] * o->M[8+c] + (c == 3 ? V[r*4+3] : 0.0);
 +    return mv_same_cam(P, C);
 +}
++/* Below a shiny floor (the opening car show, dealerships) the game draws the room and the car once more through
++ * a mirrored camera, with as many objects as the real one: which of the two explained more changed from one
++ * picture to the next, and with the mirrored one the rays started below the floor. Mirrored, right, up and
++ * forward are the other way round; it is taken only when no real one is there. RSX_CAM_HAND: 1; 0 as before. */
++static int mv_mirrored(const double* V)
++{
++    static int on = -1;
++    if (on < 0) { const char* e = getenv("RSX_CAM_HAND"); on = !(e && e[0] == '0'); }
++    const double *x = V, *y = V + 4, *w = V + 12;
++    return on && (x[1] * y[2] - x[2] * y[1]) * w[0] + (x[2] * y[0] - x[0] * y[2]) * w[1] + (x[0] * y[1] - x[1] * y[0]) * w[2] > 0.0;
++}
 +/* The camera of the viewport vp. Candidates are the most-drawn objects' own matrices (as world space)
 + * and what their world matrices give. Returns how many objects it explains, 0 for none. */
 +static u32 mv_camera(const u32* vp, double* VP, float* vz)
 +{
-+    u32 total = 0, best = 0;
++    u32 total = 0, best = 0; int bad = 0;      /* bad: the best so far is a mirrored one */
 +    u8 used[(MV_OBJ_MAX + 7) / 8] = {0};
 +    for (u32 i = 0; i < s_mvo_n; i++) total += s_mvo[i].ok && !memcmp(s_mvo[i].vp, vp, sizeof s_mvo[i].vp);
-+    for (int round = 0; round < 10 && best * 2u <= total; round++) {
++    for (int round = 0; round < 10 && (bad || best * 2u <= total); round++) {
 +        int t = -1;
 +        for (u32 i = 0; i < s_mvo_n; i++)
 +            if (s_mvo[i].ok && !(used[i >> 3] >> (i & 7u) & 1u) && !memcmp(s_mvo[i].vp, vp, sizeof s_mvo[i].vp) &&
@@ -45782,7 +45792,8 @@ index 0000000..85368c7
 +                n++;
 +                if (top < 0 || o->draws > s_mvo[top].draws) top = (int)i;
 +            }
-+            if (n > best) { best = n; memcpy(VP, V, sizeof V); vz[0] = s_mvo[top].vz[0]; vz[1] = s_mvo[top].vz[1]; }
++            const int m = n && mv_mirrored(V);
++            if (n && (!best || (m == bad ? n > best : bad ? n * 4u >= best : n > best * 4u))) { best = n; bad = m; memcpy(VP, V, sizeof V); vz[0] = s_mvo[top].vz[0]; vz[1] = s_mvo[top].vz[1]; }
 +        }
 +    }
 +    /* What stands in world space is drawn with the camera's own matrix, to the last digit. One worked
@@ -45858,12 +45869,20 @@ index 0000000..85368c7
 +    return v;
 +}
 +static struct { float d[8][3]; u32 votes[8], n, last, draws; } s_rts;   /* this frame, walker only */
++/* RSX_RT_SUN_UNIT (1; =0 as before): a light's direction has a length of 1. Behind the main menu c466 can be something
++ * else that slides by a hundredth a picture, (0.009 1.000 0.010) and on: the light followed it for half a second and jumped. */
++static int rt_sun_unit(float l2, float lo, float hi)
++{
++    static int on = -1;
++    if (on < 0) { const char* e = getenv("RSX_RT_SUN_UNIT"); on = ray_fix_on() && !(e && e[0] == '0'); }
++    return on ? fabsf(l2 - 1.0f) < 0.00008f : l2 > lo && l2 < hi;
++}
 +static void rt_sun_note(const float* s)
 +{
 +    s_rts.draws++;
 +    if (s_rts.n && !memcmp(s_rts.d[s_rts.last], s, 12)) { s_rts.votes[s_rts.last]++; return; }
 +    const float l2 = s[0]*s[0] + s[1]*s[1] + s[2]*s[2];
-+    if (!(l2 > 0.9f && l2 < 1.1f)) return;
++    if (!rt_sun_unit(l2, 0.9f, 1.1f)) return;
 +    u32 j = 0;
 +    while (j < s_rts.n && fabsf(s_rts.d[j][0] - s[0]) + fabsf(s_rts.d[j][1] - s[1]) + fabsf(s_rts.d[j][2] - s[2]) >= 0.003f) j++;
 +    if (j == s_rts.n) {
@@ -45903,7 +45922,7 @@ index 0000000..85368c7
 +    if (ray_dxr_on() && !FR->ray.has_sun) {
 +        const float* sv = st->vertex_constants[466];
 +        const float l2 = sv[0]*sv[0] + sv[1]*sv[1] + sv[2]*sv[2];
-+        if (l2 > 0.5f && l2 < 2.0f && (sv[0] == sv[0]) && (sv[1] == sv[1]) && (sv[2] == sv[2])) {
++        if (rt_sun_unit(l2, 0.5f, 2.0f) && (sv[0] == sv[0]) && (sv[1] == sv[1]) && (sv[2] == sv[2])) {
 +            FR->ray.sun[0] = sv[0]; FR->ray.sun[1] = sv[1]; FR->ray.sun[2] = sv[2];
 +            FR->ray.has_sun = 1;
 +        }
@@ -76459,10 +76478,10 @@ index 0000000..7fd5cdb
 +#endif
 diff --git a/libs/video/rsx_rt_dxr.h b/libs/video/rsx_rt_dxr.h
 new file mode 100644
-index 0000000..3c3c0e1
+index 0000000..db4a0aa
 --- /dev/null
 +++ b/libs/video/rsx_rt_dxr.h
-@@ -0,0 +1,4530 @@
+@@ -0,0 +1,4555 @@
 +/*
 + * Stage 2+ Experimental Hardware DXR 1.1 Ray Tracing (RSX_RT=3).
 + *
@@ -77509,6 +77528,7 @@ index 0000000..3c3c0e1
 +    "  float4 headScl[6]; /* xyz what the direction is multiplied with, w = falloff with distance squared */\n"
 +    "  float4 fxRays;     /* RSX_RT_SETTLED: x = share of the bounce rays, y = from this many pictures on, z = one sun ray where all is clear, w = half the bounce rays from this many on */\n"
 +    "  float4 fxGlass;    /* RSX_RT_GLASS: x = 1: a car part never seen yet has its plain colour; y = 1: so has the track (RSX_RT_PLAIN_HITS); z = rays for a shadow's edge on a near car (RSX_RT_SUN_CAR); w = how far a reflection looks, metres (RSX_RT_REFL_FAR) */\n"
++    "  float4 fxPaint;    /* x = a reflection starts that far from the paint, metres (RSX_RT_REFL_NEAR) */\n"
 +    "};\n"
 +    "RaytracingAccelerationStructure gScene : register(t0);\n"
 +    "Texture2D<float4> tColor    : register(t1);\n"
@@ -77549,7 +77569,7 @@ index 0000000..3c3c0e1
 +    "\n"
 +    "static const float PI = 3.14159265f;\n"
 +    "\n"
-+    "float sample_depth(float2 uv) { return tDepth.SampleLevel(sPnt, uv * depthInfo.xy, 0); }\n"
++    "float sample_depth(float2 uv) { return tDepth.SampleLevel(sPnt, uv * depthInfo.xy + RT_SNAP, 0); }\n"
 +    "\n"
 +    "float3 uv_to_world(float2 uv, float d) {\n"
 +    "  float zndc = (depthInfo.z != 0.0f) ? ((d - depthInfo.w) / depthInfo.z) : d;\n"
@@ -77991,7 +78011,7 @@ index 0000000..3c3c0e1
 +    "        R = normalize(R0 + gx * at.x + gy * at.y);\n"
 +    "        seen = cube; src = float3(0.6f, 0.6f, 0.6f);\n"
 +    "      }\n"
-+    "      bool rhit = dot(R, N) > 0.02f && trace_closest_hit_ex(orig, R, max(0.35f, bias * 3.5f), max(fxGlass.w, 200.0f), (uint)fxSplit.w, rht, rmat, rn);\n"
++    "      bool rhit = dot(R, N) > 0.02f && trace_closest_hit_ex(orig, R, fxPaint.x * max(1.0f, bias * 10.0f), max(fxGlass.w, 200.0f), (uint)fxSplit.w, rht, rmat, rn);\n"
 +    "      float gf = 0.0f; float3 gl = 0;\n"
 +    "#if RT_MESH\n"
 +    "      /* RSX_RT_GLASS: a car's window mirrors its surroundings, more the flatter one looks at it, and lets the\n"
@@ -78172,7 +78192,7 @@ index 0000000..3c3c0e1
 +    "    float4 s = float4(P, 1.0f), v = float4(P + V * min(g_far, 400.0f), 1.0f);\n"
 +    "    float3 a = float3(dot(prevVP[0], s), dot(prevVP[1], s), dot(prevVP[3], s)), b = float3(dot(prevVP[0], v), dot(prevVP[1], v), dot(prevVP[3], v));\n"
 +    "    if (b.z > 1e-3f) {\n"
-+    "      float2 was = params.z > 0.5f ? uv + tMV.SampleLevel(sPnt, uv, 0) / dims.xy : float2(a.x / a.z * 0.5f + 0.5f, 0.5f - a.y / a.z * 0.5f);\n"
++    "      float2 was = params.z > 0.5f ? uv + tMV.SampleLevel(sPnt, uv + RT_SNAP, 0) / dims.xy : float2(a.x / a.z * 0.5f + 0.5f, 0.5f - a.y / a.z * 0.5f);\n"
 +    "      float2 mir = float2(b.x / b.z * 0.5f + 0.5f, 0.5f - b.y / b.z * 0.5f);\n"
 +    "      float m = min(fxUp.x * part * smoothstep(0.4f, 3.0f, length((mir - was) * dims.xy)), 0.9f);\n"
 +    "      uMask[tid.xy] = m;\n"
@@ -78360,7 +78380,7 @@ index 0000000..3c3c0e1
 +    "    float4 sp = float4(P, 1.0f);\n"
 +    "    float sw = dot(prevVP[3], sp);\n"
 +    "    bool sDyn = ((primMat >> 24) & 128u) != 0u;\n"
-+    "    float2 su = params.z > 0.5f ? uv + tMV.SampleLevel(sPnt, uv, 0) / dims.xy\n"
++    "    float2 su = params.z > 0.5f ? uv + tMV.SampleLevel(sPnt, uv + RT_SNAP, 0) / dims.xy\n"
 +    "              : !sDyn && sw > 1e-4f ? float2(dot(prevVP[0], sp) / sw * 0.5f + 0.5f, 0.5f - dot(prevVP[1], sp) / sw * 0.5f) : float2(-1, -1);\n"
 +    "    if (all(su > 0.0f) && all(su < 1.0f)) {\n"
 +    "      int2 sb = int2(floor(su * dims.zw - 0.5f));\n"
@@ -78850,7 +78870,7 @@ index 0000000..3c3c0e1
 +    "    float2 prevUV = float2(-1, -1);\n"
 +    "    bool still = fxStill.y > 0.5f;\n"
 +    "    if (still) prevUV = uv;\n"
-+    "    else if (hasMv) prevUV = uv + tMV.SampleLevel(sPnt, uv, 0) / dims.xy;\n"
++    "    else if (hasMv) prevUV = uv + tMV.SampleLevel(sPnt, uv + RT_SNAP, 0) / dims.xy;\n"
 +    "    else if (!dynPix && pc.w > 1e-4f) prevUV = float2(pc.x / pc.w * 0.5f + 0.5f, 0.5f - pc.y / pc.w * 0.5f);\n"
 +    "    if (all(prevUV > 0.0f) && all(prevUV < 1.0f)) {\n"
 +    "      /* The four texels around the old position, each kept only if it showed\n"
@@ -78964,7 +78984,7 @@ index 0000000..3c3c0e1
 +    "SamplerState sLin : register(s0);\n"
 +    "SamplerState sPnt : register(s1);\n"
 +    "\n"
-+    "float sample_depth(float2 uv) { return tDepth.SampleLevel(sPnt, uv * depthInfo.xy, 0); }\n"
++    "float sample_depth(float2 uv) { return tDepth.SampleLevel(sPnt, uv * depthInfo.xy + RT_SNAP, 0); }\n"
 +    "float3 uv_to_world(float2 uv, float d) {\n"
 +    "  float zndc = (depthInfo.z != 0.0f) ? ((d - depthInfo.w) / depthInfo.z) : d;\n"
 +    "  float4 clip = float4(uv.x * 2.0f - 1.0f, 1.0f - uv.y * 2.0f, zndc, 1.0f);\n"
@@ -79141,7 +79161,7 @@ index 0000000..3c3c0e1
 +    "  uint tw = (uint)info.x, th = (uint)info.y;\n"
 +    "  if (tid.x >= tw || tid.y >= th) return;\n"
 +    "  float2 uv = (float2(tid.xy) + 0.5f) / info.xy;\n"
-+    "  float dC = tDepth.SampleLevel(sPnt, uv * depthInfo.xy, 0);\n"
++    "  float dC = tDepth.SampleLevel(sPnt, uv * depthInfo.xy + RT_SNAP, 0);\n"
 +    "  if (dC >= (depthInfo.z > 0.0f ? 0.99999f : 0.9985f) || dC <= 1e-6f) {\n"
 +    "    uOut0[tid.xy] = tIn0.Load(int3(tid.xy, 0));\n"
 +    "    uOut1[tid.xy] = tIn1.Load(int3(tid.xy, 0));\n"
@@ -79196,7 +79216,7 @@ index 0000000..3c3c0e1
 +    "      if (dx == 0 && dy == 0) continue;\n"
 +    "      int2 sp = clamp(int2(tid.xy) + int2(dx, dy) * step, int2(0, 0), int2(tw - 1, th - 1));\n"
 +    "      float2 suv = (float2(sp) + 0.5f) / info.xy;\n"
-+    "      float sz = lin_z(tDepth.SampleLevel(sPnt, suv * depthInfo.xy, 0));\n"
++    "      float sz = lin_z(tDepth.SampleLevel(sPnt, suv * depthInfo.xy + RT_SNAP, 0));\n"
 +    "      float wZ = exp(-abs(sz - zC) / max(zC, 0.25f) * 55.0f);\n"
 +    "      float4 s0 = tIn0.Load(int3(sp, 0));\n"
 +    "      float4 s1 = tIn1.Load(int3(sp, 0));\n"
@@ -79249,7 +79269,7 @@ index 0000000..3c3c0e1
 +    "SamplerState sLin : register(s0);\n"
 +    "SamplerState sPnt : register(s1);\n"
 +    "\n"
-+    "float sample_depth(float2 uv) { return tDepth.SampleLevel(sPnt, uv * depthInfo.xy, 0); }\n"
++    "float sample_depth(float2 uv) { return tDepth.SampleLevel(sPnt, uv * depthInfo.xy + RT_SNAP, 0); }\n"
 +    "float lin_z(float d) { return (0.35f * 1500.0f) / max(1500.0f - d * 1499.65f, 1e-4f); }\n"
 +    "\n"
 +    "bool in_mirror(float2 uv) {\n"
@@ -79394,9 +79414,10 @@ index 0000000..3c3c0e1
 +static char* dxr_src(const char* s, size_t* n)
 +{
 +    const size_t l = strlen(s);
-+    char* t = (char*)malloc(l + 128);
++    char* t = (char*)malloc(l + 256);
 +    if (!t) return NULL;
-+    *n = (size_t)sprintf(t, "#define RT_FIX %d\n#define RT_MESH %d\n#define RT_MEM %d\n#define RT_ALPHA %d\n#define RT_TEX %d\n", ray_fix_on(), rtm_on(), dxr_mem_on(), rtm_alpha_on(), htx_on());
++    *n = (size_t)sprintf(t, "#define RT_FIX %d\n#define RT_MESH %d\n#define RT_MEM %d\n#define RT_ALPHA %d\n#define RT_TEX %d\n#define RT_SNAP %s\n",
++                         ray_fix_on(), rtm_on(), dxr_mem_on(), rtm_alpha_on(), htx_on(), rt_depth_snap() ? RT_DEPTH_SNAP : "0.0f");
 +    memcpy(t + *n, s, l + 1);
 +    *n += l;
 +    return t;
@@ -79413,10 +79434,10 @@ index 0000000..3c3c0e1
 +    }
 +    char why[256] = "unknown";
 +    ID3DBlob *cs = NULL, *vol = NULL, *at = NULL, *err = NULL, *sig = NULL;
-+    size_t n_tr = 0, n_vo = 0, n_co = 0;
++    size_t n_tr = 0, n_vo = 0, n_co = 0, n_at = 0;
 +    char *src_tr = dxr_src(k_dxr_trace_hlsl, &n_tr), *src_vo = dxr_src(k_dxr_vol_hlsl, &n_vo),
-+         *src_co = dxr_src(k_dxr_comp_hlsl, &n_co);
-+    if (!src_tr || !src_vo || !src_co) { snprintf(why, sizeof why, "out of memory"); goto done; }
++         *src_co = dxr_src(k_dxr_comp_hlsl, &n_co), *src_at = dxr_src(k_dxr_atrous_hlsl, &n_at);
++    if (!src_tr || !src_vo || !src_co || !src_at) { snprintf(why, sizeof why, "out of memory"); goto done; }
 +
 +    D3D12_FEATURE_DATA_D3D12_OPTIONS5 opt5 = {0};
 +    if (FAILED(dev->lpVtbl->CheckFeatureSupport(dev, D3D12_FEATURE_D3D12_OPTIONS5, &opt5, sizeof opt5)) ||
@@ -79447,11 +79468,11 @@ index 0000000..3c3c0e1
 +    }
 +    if (err) { err->lpVtbl->Release(err); err = NULL; }
 +
-+    hr = shader_compile(k_dxr_atrous_hlsl, sizeof(k_dxr_atrous_hlsl) - 1,
++    hr = shader_compile(src_at, n_at,
 +                        "rsx_dxr_atrous", "cs_6_0", D3DCOMPILE_OPTIMIZATION_LEVEL3, &at, &err);
 +    if (FAILED(hr) || !at) {
 +        if (err) { err->lpVtbl->Release(err); err = NULL; }
-+        hr = D3DCompile(k_dxr_atrous_hlsl, sizeof(k_dxr_atrous_hlsl) - 1, "rsx_dxr_atrous", NULL, NULL,
++        hr = D3DCompile(src_at, n_at, "rsx_dxr_atrous", NULL, NULL,
 +                        "main", "cs_5_0", D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &at, &err);
 +    }
 +    if (FAILED(hr) || !at) {
@@ -79779,7 +79800,7 @@ index 0000000..3c3c0e1
 +            getenv("RSX_RT_DEBUG") ? getenv("RSX_RT_DEBUG") : "none");
 +
 +done:
-+    free(src_tr); free(src_vo); free(src_co);
++    free(src_tr); free(src_vo); free(src_co); free(src_at);
 +    if (cs) cs->lpVtbl->Release(cs);
 +    if (vol) vol->lpVtbl->Release(vol);
 +    if (at) at->lpVtbl->Release(at);
@@ -79973,13 +79994,32 @@ index 0000000..3c3c0e1
 +     * track does (a car on its roof is turned, not mirrored). RSX_RT_ROOM_MIRROR (1; =0: by the number of parts alone, as before). */
 +    const int mirror = rtm_on() && s_rtm.seen >= 20u && s_rtm.seen_down * 3u >= s_rtm.seen &&
 +                       rt_env_int("RSX_RT_ROOM_MIRROR", 1);
-+    if (mirror) s_dxr.world_on = 0;
++    /* The car list draws its floor's picture elsewhere, and a detailed car on its turntable is 200 to 420 parts: as a
++     * track it got hard shadows and dark patches. Nothing there is fixed in the world, and in the dark hall behind the
++     * main menu only the floor is, which had stripes in its shadows; a race has 50 such parts and more. Three frames
++     * of it. And while the game says that a race runs (g_rsx_in_race, from the screens it loads) it is a track
++     * whatever is drawn. The game reads no file on its way back to the main menu, and dealerships
++     * and the car show have none of their own, so elsewhere what is drawn decides. RSX_RT_ROOM_CAR (1; =0 as before). */
++    static u32 loose;
++    const int by_scene = rt_env_int("RSX_RT_ROOM_CAR", 1);
++    loose = by_scene && rtm_on() && s_rtm.seen >= 20u && s_rtm.seen_world < 8u ? loose + 1u : 0u;
++    if (by_scene && g_rsx_in_race) s_dxr.world_on = 1;
++    else if (mirror || loose >= 3u || (loose && !s_dxr.world_on)) s_dxr.world_on = 0;
 +    else if (!rtm_on() || n >= world) s_dxr.world_on = 1;
 +    else if (n < world / 2u) s_dxr.world_on = 0;
 +    if (!s_dxr.world_on) s_dxr.sun_on = 0;
 +    /* A room whose programs say where its light is: traced from there, sky or not. */
 +    s_dxr.room_light = !s_dxr.world_on && FR->ray.has_light;
 +    if (s_dxr.room_light) s_dxr.sun_on = 1;
++    /* RSX_RT_SUN_LOG=<lines> (tests): each frame whose light or kind of place is not that of the frame before. */
++    { static int left = -1; static float p[3]; static int ps = -1;
++      if (left < 0) { const char* e = getenv("RSX_RT_SUN_LOG"); left = e ? atoi(e) : 0; }
++      const float* d = FR->ray.sun; const int st = s_dxr.world_on | s_dxr.sun_on << 1 | s_dxr.room_light << 2 | FR->ray.has_light << 3 | FR->ray.has_sun << 4;
++      if (left > 0 && (st != ps || fabsf(d[0] - p[0]) + fabsf(d[1] - p[1]) + fabsf(d[2] - p[2]) > 0.003f)) {
++          left--; ps = st; memcpy(p, d, 12);
++          fprintf(stderr, "[rt-sun] f%llu (%.3f %.3f %.3f) world %d sun %d room light %d told %d/%d, %u parts: %u drawn, %u mirrored, %u fixed; sky %.3f\n",
++                  (unsigned long long)s_d3d.frame_count, d[0], d[1], d[2], s_dxr.world_on, s_dxr.sun_on, s_dxr.room_light, FR->ray.has_light, FR->ray.has_sun, n,
++                  s_rtm.seen, s_rtm.seen_down, s_rtm.seen_world, l); } }
 +    { static int was = -1; static u32 said;
 +      if (was != s_dxr.room_light && said < 40) { said++; was = s_dxr.room_light;
 +          fprintf(stderr, "[dxr] %s: light (%.3f, %.3f, %.3f) from %s, %u instances\n", was ? "room" : "world or unlit room",
@@ -80413,8 +80453,8 @@ index 0000000..3c3c0e1
 +        }
 +        if (cam) memcpy(cam_was, v, sizeof cam_was);
 +        if (s_dxr.still > 8u && (cam || part) && s_live_env)
-+            fprintf(stderr, "[dxr-still] over after %u pictures: camera %d (by %.7f), parts %d (%X by %.5f, %u moving things, %u before)\n",
-+                    s_dxr.still, cam, cam_d, part, s_rtm.move_id, s_rtm.move_by, s_rtm.moving, moving_was);
++            fprintf(stderr, "[dxr-still] over after %u pictures: camera %d (by %.7f), parts %d (%X by %.5f, %u new, %u moving things, %u before)\n",
++                    s_dxr.still, cam, cam_d, part, s_rtm.move_id, s_rtm.move_by, s_rtm.move_new, s_rtm.moving, moving_was);
 +        cam_d = 0.0f; moving_was = s_rtm.moving;
 +        s_dxr.still = cam || part ? 0u : s_dxr.still + 1u;
 +    }
@@ -80438,6 +80478,9 @@ index 0000000..3c3c0e1
 +     * pictures before give the rest: RSX_RT_SETTLED_GI of the bounce rays in a hundred, and one ray to the sun
 +     * where it was all sun or all shade and still is (RSX_RT_SETTLED_SUN). */
 +    const int settled = rt_env_int("RSX_RT_SETTLED", 1) && dxr_ab('u');
++    /* RSX_RT_REFL_NEAR (0.05; 0.35 as before): what is nearer than this to the paint is not in its reflection. Of a wing
++     * mirror only the far piece was, as a bright patch with a hard edge on the wing beside it. */
++    cb[408] = rt_env_float("RSX_RT_REFL_NEAR", 0.05f, 0.0f, 1.0f);
 +    cb[400] = 0.01f * rt_env_float("RSX_RT_SETTLED_GI", 34.0f, 1.0f, 100.0f);
 +    cb[401] = settled ? rt_env_float("RSX_RT_SETTLED_AFTER", 8.0f, 2.0f, 24.0f) : 0.0f;
 +    cb[402] = rt_env_int("RSX_RT_SETTLED_SUN", 1) ? 1.0f : 0.0f;
@@ -80868,6 +80911,7 @@ index 0000000..3c3c0e1
 +      s_dxr.hist_valid = !drop; }
 +    s_dxr.frame_idx++;
 +    if (!s_dxr.passes++ || s_dxr.passes % 600 == 0)
++        fprintf(stderr, "[dxr] last movement: %u new parts, one by %.4f; %u things not of the track, still for %u; ", s_rtm.move_new, s_rtm.move_by, s_rtm.moving, s_dxr.still);
 +        fprintf(stderr, "[dxr] %s, %u of %u parts stand still, %u upside down left out, %u of %u mirrored, rays see %s; ", s_dxr.world_on ? "world" : "room", s_rtm.nstill, s_rtm.ninst, s_rtm.nupside, s_rtm.seen_down, s_rtm.seen, dxr_car_only() ? "the car" : "all"),
 +        fprintf(stderr, "[dxr] pass #%llu %ux%u (trace %ux%u) still=%u stat=%u dyn=%u cars=%u lamps=%u outdoor=%d blas_reuse=%llu cache=%llu/%llu\n",
 +                s_dxr.passes, r->w, r->h, s_dxr.tw, s_dxr.th, s_dxr.still, n_stat, n_dyn, s_dxr.car_count[par],
@@ -81540,10 +81584,10 @@ index 0000000..5442f74
 +#endif
 diff --git a/libs/video/rsx_rt_mesh.h b/libs/video/rsx_rt_mesh.h
 new file mode 100644
-index 0000000..5b95d7b
+index 0000000..cf1df56
 --- /dev/null
 +++ b/libs/video/rsx_rt_mesh.h
-@@ -0,0 +1,1018 @@
+@@ -0,0 +1,1120 @@
 +/* RSX_RT_MESH (on with RSX_RT_FIX; =0 the older copied triangles): the scene
 + * for hardware ray tracing as one structure per mesh.
 + *
@@ -81598,7 +81642,8 @@ index 0000000..5b95d7b
 +    HtxTex col;                          /* RSX_RT_HIT_TEX */
 +    RtmAttr trunk, foot;                 /* RSX_RT_TREES: a card, turned to the sun here */
 +} RtmDraw;
-+typedef struct { u64 key, va; u32 noff, frame, mat, solid, gen, epoch, wheel, has_uv, tex, col, hit, inst; float M[12]; } RtmMesh;
++typedef struct { u64 key, va; u32 noff, frame, mat, solid, gen, epoch, wheel, has_uv, tex, col, hit, inst; float M[12];
++                 u64 at, bytes; u32 tris, next, keep; } RtmMesh;   /* its room in the store; the next of its hash; 1 + its place in keep_slot */
 +typedef struct { u32 noff, mat, solid, obj, hit, glass, pad[2]; } RtmInfo;   /* hit: htx_slice() */   /* solid: bits 0-7 the average, the rest rtm_mask() */   /* obj: 0 the track, else a number for this part of this car (RSX_RT_MEMORY) */
 +
 +#define RTM_SPIN 0x80u
@@ -81624,10 +81669,12 @@ index 0000000..5b95d7b
 +    u32 n[2];
 +    RtmMesh mesh[RTM_SLOTS];
 +    u32 nmesh, pool_tris, frame, flushes;
-+    u64 pool_bytes;
++    u64 pool_bytes;                              /* this and pool_tris: what the kept meshes take */
++    /* The store is a ring: new meshes behind the last, the oldest go first (rtm_room). */
++    u64 b_at; u32 t_at, q[RTM_SLOTS], q0, hash[RTM_SLOTS], spare, top;
 +    u32 tris_kept, tris_dyn, tris_new, waiting, ninst, nstill, nupside;
-+    u32 seen, seen_down;                    /* parts drawn this frame: all, mirrored below a shiny floor */
-+    u32 moving, move_id; float move_by; u32 move_sum, move_was;       /* counts the frames in which a part moved */
++    u32 seen, seen_down, seen_world;        /* parts drawn this frame: all, mirrored below a shiny floor, fixed in the world */
++    u32 moving, move_new, move_id; float move_by; u32 move_sum, move_was;       /* counts the frames in which a part moved */
 +    u64 ticks;
 +    /* RSX_RT_KEEP */
 +    ID3D12Resource *box, *box_init, *box_rb;     /* 6 integers a new mesh: least and greatest corner, in 1/16 */
@@ -81931,17 +81978,79 @@ index 0000000..5b95d7b
 +    for (int i = 0; i < 8; i++) h = dxr_hash_u64(h, q[i]);
 +    return h;
 +}
++static u32* rtm_bucket(u64 key) { return &s_rtm.hash[(u32)(key ^ (key >> 32)) & (RTM_SLOTS - 1u)]; }
 +static RtmMesh* rtm_find(u64 key)
 +{
-+    u32 i = (u32)(key ^ (key >> 32)) & (RTM_SLOTS - 1u);
-+    while (s_rtm.mesh[i].key && s_rtm.mesh[i].key != key) i = (i + 1u) & (RTM_SLOTS - 1u);
-+    return &s_rtm.mesh[i];
++    u32 i = *rtm_bucket(key);
++    while (i && s_rtm.mesh[i - 1u].key != key) i = s_rtm.mesh[i - 1u].next;
++    return i ? &s_rtm.mesh[i - 1u] : NULL;
 +}
 +static void rtm_flush(void)
 +{
-+    memset(s_rtm.mesh, 0, sizeof s_rtm.mesh);
++    memset(s_rtm.mesh, 0, sizeof s_rtm.mesh); memset(s_rtm.hash, 0, sizeof s_rtm.hash);
 +    s_rtm.nmesh = 0; s_rtm.pool_tris = 0; s_rtm.pool_bytes = 0; s_rtm.flushes++;
 +    s_rtm.nkeep = 0;
++    s_rtm.b_at = 0; s_rtm.t_at = s_rtm.q0 = s_rtm.spare = s_rtm.top = 0;
++}
++/* RSX_RT_STORE (default 1; 0 as before): the meshes the rays know are kept in 1M triangles of room. Parked and
++ * turning cars bring some new ones every picture, so it fills up in 100 to 200 pictures in the car list, and then it
++ * was emptied: half the car, or the track, was not there for the rays in the next two pictures, and what lies out
++ * of view was forgotten. Now the oldest go, as many as are needed; those still in use come back in the same picture. */
++static int rtm_store_on(void)
++{
++    static int v = -1;
++    if (v < 0) v = rt_env_int("RSX_RT_STORE", 1);
++    return v;
++}
++static void rtm_drop_oldest(void)
++{
++    const u32 s = s_rtm.q[s_rtm.q0];
++    RtmMesh* m = &s_rtm.mesh[s];
++    u32* l = rtm_bucket(m->key);
++    while (*l != s + 1u) l = &s_rtm.mesh[*l - 1u].next;
++    *l = m->next;
++    if (m->keep) {
++        const u32 k = m->keep - 1u, e = --s_rtm.nkeep;
++        for (int q = 0; q < 6; q++) s_rtm.kb[q][k] = s_rtm.kb[q][e];
++        s_rtm.keep_slot[k] = s_rtm.keep_slot[e]; s_rtm.mesh[s_rtm.keep_slot[k]].keep = k + 1u;
++    }
++    s_rtm.pool_bytes -= m->bytes; s_rtm.pool_tris -= m->tris;
++    memset(m, 0, sizeof *m);
++    m->next = s_rtm.spare; s_rtm.spare = s + 1u;
++    s_rtm.q0 = (s_rtm.q0 + 1u) & (RTM_SLOTS - 1u);
++    if (!--s_rtm.nmesh) { s_rtm.b_at = 0; s_rtm.t_at = 0; }
++}
++/* Room for so much in one piece in a ring of `size` that is taken from `tail` to `head`; ~0: none. */
++static u64 rtm_ring(u64 head, u64 tail, int any, u64 size, u64 need)
++{
++    if (!any) return need <= size ? 0 : ~0ull;
++    if (head > tail) return head + need <= size ? head : need < tail ? 0 : ~0ull;
++    return head + need < tail ? head : ~0ull;
++}
++/* Room for a mesh; the oldest make place unless this picture uses them. Returns 0 when there is none. */
++static int rtm_room(u64 bytes, u32 tris, u64* at, u32* first)
++{
++    for (;;) {
++        const RtmMesh* t = &s_rtm.mesh[s_rtm.q[s_rtm.q0]];
++        const u64 a = rtm_ring(s_rtm.b_at, t->at, s_rtm.nmesh != 0, RTM_BLAS_BYTES, bytes);
++        const u64 f = rtm_ring(s_rtm.t_at, t->noff, s_rtm.nmesh != 0, RTM_POOL_TRIS, tris);
++        if (a != ~0ull && f != ~0ull && s_rtm.nmesh < RTM_SLOTS - 1u) { *at = a; *first = (u32)f; return 1; }
++        if (!s_rtm.nmesh || !rtm_store_on() || t->frame == s_rtm.frame) return 0;
++        rtm_drop_oldest();
++    }
++}
++static RtmMesh* rtm_add(u64 key, u64 at, u64 bytes, u32 first, u32 tris)
++{
++    const u32 s = s_rtm.spare ? s_rtm.spare - 1u : s_rtm.top++;
++    RtmMesh* m = &s_rtm.mesh[s];
++    u32* l = rtm_bucket(key);
++    if (s_rtm.spare) s_rtm.spare = m->next;
++    memset(m, 0, sizeof *m);
++    m->key = key; m->at = at; m->bytes = bytes; m->noff = first; m->tris = tris; m->next = *l; *l = s + 1u;
++    s_rtm.q[(s_rtm.q0 + s_rtm.nmesh++) & (RTM_SLOTS - 1u)] = s;
++    s_rtm.b_at = at + bytes; s_rtm.t_at = first + tris;
++    s_rtm.pool_bytes += bytes; s_rtm.pool_tris += tris;
++    return m;
 +}
 +static void rtm_geometry(D3D12_RAYTRACING_GEOMETRY_DESC* g, u32 first, u32 tris)
 +{
@@ -82002,12 +82111,12 @@ index 0000000..5b95d7b
 +        int b[6];
 +        memcpy(b, p + o + i * 24u, 24);
 +        const u32 s = s_rtm.box_slot[par][i];
-+        if (s_rtm.mesh[s].key != s_rtm.box_key[par][i] || b[0] > b[3] || s_rtm.nkeep >= RTM_SLOTS) continue;
++        if (s_rtm.mesh[s].key != s_rtm.box_key[par][i] || b[0] > b[3] || s_rtm.nkeep >= RTM_SLOTS || s_rtm.mesh[s].keep) continue;
 +        for (int k = 0; k < 3; k++) {
 +            s_rtm.kb[k][s_rtm.nkeep] = (float)(((double)b[k] + b[k + 3]) / 32.0);
 +            s_rtm.kb[k + 3][s_rtm.nkeep] = (float)(((double)b[k + 3] - b[k]) / 32.0);
 +        }
-+        s_rtm.keep_slot[s_rtm.nkeep++] = s;
++        s_rtm.keep_slot[s_rtm.nkeep++] = s; s_rtm.mesh[s].keep = s_rtm.nkeep;
 +    }
 +    s_rtm.box_rb->lpVtbl->Unmap(s_rtm.box_rb, 0, &none);
 +}
@@ -82340,18 +82449,19 @@ index 0000000..5b95d7b
 +    memset(s_rtt.head[s_rtt.cur], 0, sizeof s_rtt.head[s_rtt.cur]);
 +
 +    /* Start again before the pools run out; the meshes in view come back at once. */
-+    if (s_rtm.pool_tris > RTM_POOL_TRIS - RTM_NEW_TRIS || s_rtm.pool_bytes > RTM_BLAS_BYTES - 28ull * 1024 * 1024 ||
++    if (rtm_store_on()) { u64 at; u32 first; rtm_room(4ull * 1024 * 1024, 32u * 1024u, &at, &first); }   /* some room ahead, while no mesh is in use yet */
++    else if (s_rtm.pool_tris > RTM_POOL_TRIS - RTM_NEW_TRIS || s_rtm.pool_bytes > RTM_BLAS_BYTES - 28ull * 1024 * 1024 ||
 +        s_rtm.nmesh > RTM_SLOTS / 2u) rtm_flush();
 +
 +    const int car_only = dxr_car_only();
-+    u32 nupside = 0, seen = 0, seen_down = 0;
++    u32 nupside = 0, seen = 0, seen_down = 0, seen_world = 0;
 +    for (u32 i = 0; i < s_rtm.n[par]; i++) {
 +        const RtmDraw* g = &s_rtm.draws[par][i];
 +        if (g->gone || g->d >= FR->draw_count || FR->ix_slot_gen[g->d] != FR->ix_gen || FR->draws[g->d].is_clear) continue;
 +        /* A dealership's shiny floor is the room and the car drawn once more upside down, below it. To a ray
 +         * that is a second room round the car: pale paint, a dark line along the backdrop. */
 +        const int down = !g->world && g->M[5] < 0.0f && g->M[7] < 0.0f;
-+        seen++;
++        seen++; seen_world += g->world != 0;
 +        if (down) {   /* mirrored, not rolled over: the axes are left-handed */
 +            const float* M = g->M;
 +            if (M[0] * (M[5] * M[10] - M[6] * M[9]) - M[1] * (M[4] * M[10] - M[6] * M[8]) + M[2] * (M[4] * M[9] - M[5] * M[8]) < 0.0f) seen_down++;
@@ -82373,6 +82483,7 @@ index 0000000..5b95d7b
 +        const int hasn = (g->nrm.fmt & 0x100u) != 0;
 +        if (g->pos.off < half || (hasn && g->nrm.off < half)) {      /* new bytes every frame */
 +            if (g->world && car_only) continue;      /* the room: these all share one instance, a car's */
++one_off:    /* and what has to wait for its place in the store (a car whose vertices were all sent anew) */
 +            if (ndyn >= RTM_DYN_GEOMS || dyn_tris + tris > RTM_DYN_TRIS) { waiting++; continue; }
 +            rtm_decode(cl, g, first, tris, dyn_tris, RTM_POOL_TRIS + dyn_tris, 1, ~0u);
 +            rtm_geometry(&dyng[ndyn], dyn_tris, tris);
@@ -82392,25 +82503,26 @@ index 0000000..5b95d7b
 +        }
 +        if (!key) key = 1;
 +        RtmMesh* m = rtm_find(key);
-+        if (!m->key) {
++        if (!m) {
++            u64 at; u32 nfirst;
 +            D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_INPUTS bi = {0};
 +            D3D12_RAYTRACING_ACCELERATION_STRUCTURE_PREBUILD_INFO pi = {0};
-+            if (new_tris + tris > RTM_NEW_TRIS || nnew >= RTM_DRAWS) { waiting++; continue; }
++            const int once = rtm_store_on() && !g->glass && !(g->world && car_only);
++            if (new_tris + tris > RTM_NEW_TRIS || nnew >= RTM_DRAWS) { if (once) goto one_off; waiting++; continue; }
 +            rtm_geometry(&newg[nnew], RTM_DYN_TRIS + new_tris, tris);
 +            bi.Type = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL;
 +            bi.Flags = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_PREFER_FAST_TRACE;
 +            bi.NumDescs = 1; bi.DescsLayout = D3D12_ELEMENTS_LAYOUT_ARRAY; bi.pGeometryDescs = &newg[nnew];
 +            s_dxr.dev5->lpVtbl->GetRaytracingAccelerationStructurePrebuildInfo(s_dxr.dev5, &bi, &pi);
 +            const u64 need = (pi.ResultDataMaxSizeInBytes + 255u) & ~255ull, scr = (pi.ScratchDataSizeInBytes + 255u) & ~255ull;
-+            if (!need || s_rtm.pool_bytes + need > RTM_BLAS_BYTES || s_rtm.pool_tris + tris > RTM_POOL_TRIS ||
-+                scratch + scr > RTM_SCRATCH) { waiting++; continue; }
++            if (!need || scratch + scr > RTM_SCRATCH || !rtm_room(need, tris, &at, &nfirst)) { if (once) goto one_off; waiting++; continue; }
 +            const int measure = g->world && rtm_keep_on() && s_rtm.box_n[par] < RTM_DRAWS;
 +            if (measure && !s_rtm.box_n[par]) rtm_box_begin(cl);
-+            rtm_decode(cl, g, first, tris, RTM_DYN_TRIS + new_tris, s_rtm.pool_tris, 0, measure ? s_rtm.box_n[par] : ~0u);
++            rtm_decode(cl, g, first, tris, RTM_DYN_TRIS + new_tris, nfirst, 0, measure ? s_rtm.box_n[par] : ~0u);
++            m = rtm_add(key, at, need, nfirst, tris);
 +            if (measure) { const u32 b = s_rtm.box_n[par]++; s_rtm.box_slot[par][b] = (u32)(m - s_rtm.mesh); s_rtm.box_key[par][b] = key; }
-+            m->key = key; m->va = blas_va + s_rtm.pool_bytes; m->noff = s_rtm.pool_tris; m->frame = 0; m->wheel = 0; m->has_uv = g->tex.off || g->col.off;
++            m->va = blas_va + at; m->has_uv = g->tex.off || g->col.off;
 +            s_rtm.newb[nnew].va = m->va; s_rtm.newb[nnew].scratch = scr_va + scratch; nnew++;
-+            s_rtm.pool_bytes += need; s_rtm.pool_tris += tris; s_rtm.nmesh++;
 +            scratch += scr; new_tris += tris;
 +        }
 +        /* The same mesh in the same place again (a second pass over it). */
@@ -82451,11 +82563,18 @@ index 0000000..5b95d7b
 +    const u32 drawn = ninst;
 +    /* Does anything move (RSX_RT_STILL)? A part does when it stood in the picture at the last movement, but not where it
 +     * is now. Parts come in any order, some twice in one frame and once in the next, and their places are worked out
-+     * anew each frame: 1 mm of room. */
++     * anew each frame: 1 mm of room.
++     * RSX_RT_STILL_NEW (1; 0 as before): a part not known yet is known from then on, and counts as a movement when
++     * nothing known stood where it stands. (Some of a parked car's parts are new shapes in each picture, in its old place.)
++     * Before, a movement was only seen among known parts and parts only became known by a movement, so a car turning
++     * in the car list stood still for ever, and the shade of its wheel arches stayed behind on the paint. */
 +    {
 +        static struct { u64 va; float M[12]; u32 next; } was[RTM_DRAWS];
-+        static u32 head[1024];
++        static u32 head[1024], known, flushed;
++        /* The store of shapes was emptied: addresses mean nothing any more, places do. */
++        if (flushed != s_rtm.flushes) { flushed = s_rtm.flushes; memset(head, 0, sizeof head); }
 +        const u32 worst0 = ~0u; u32 n = 0, worst = worst0; float far_ = 0.0f;
++        const int by_place = rt_env_int("RSX_RT_STILL_NEW", 1); int moved = 0, fresh = 0, full = 0;
 +        for (u32 i = 0; i < ninst; i++) if (inst[i].InstanceMask != 0x01) {
 +            const float* w = (const float*)inst[i].Transform;
 +            float best = -1.0f;
@@ -82466,10 +82585,33 @@ index 0000000..5b95d7b
 +                for (int q = 0; q < 12; q++) { const float d = fabsf(w[q] - was[k - 1u].M[q]); if (d > e) e = d; }
 +                if (best < 0.0f || e < best) best = e;
 +            }
-+            if (best > far_) { far_ = best; worst = i; }
++            if (moved || (best >= 0.0f && best < 0.001f) || (best < 0.0f && !by_place)) continue;
++            u32 k = by_place ? known : 0u;
++            while (k) {
++                const float* o = was[k - 1u].M; int q = 0;
++                while (q < 12 && fabsf(w[q] - o[q]) < 0.001f) q++;
++                if (q == 12) break;
++                k--;
++            }
++            if (!k) { moved = 1; fresh = best < 0.0f; far_ = best; worst = i; }
++            else if (known < RTM_DRAWS) {
++                u32* h = &head[(inst[i].AccelerationStructure >> 8) & 1023u];
++                was[known].va = inst[i].AccelerationStructure; memcpy(was[known].M, w, sizeof was[known].M);
++                was[known].next = *h; *h = ++known;
++            } else full = 1;
 +        }
-+        s_rtm.moving = n + ndyn; s_rtm.move_by = far_; s_rtm.move_id = worst == worst0 ? 0u : (u32)(inst[worst].AccelerationStructure >> 8);
-+        if (!(far_ < 0.001f)) {
++        s_rtm.moving = n + ndyn; s_rtm.move_new = fresh; s_rtm.move_by = far_; s_rtm.move_id = worst == worst0 ? 0u : (u32)(inst[worst].AccelerationStructure >> 8);
++        if (full && !moved) {      /* in a long pause: each place once, and no addresses */
++            u32 m = 0;
++            for (u32 i = 0; i < known; i++) {
++                u32 k = 0;
++                for (; k < m; k++) { int q = 0; while (q < 12 && fabsf(was[i].M[q] - was[k].M[q]) < 0.001f) q++; if (q == 12) break; }
++                if (k == m) was[m++] = was[i];
++            }
++            memset(head, 0, sizeof head); known = m;
++            moved = m > RTM_DRAWS / 2u;
++        }
++        if (moved) {
 +            u32 m = 0;
 +            s_rtm.move_sum++;
 +            memset(head, 0, sizeof head);
@@ -82478,9 +82620,13 @@ index 0000000..5b95d7b
 +                was[m].va = inst[i].AccelerationStructure; memcpy(was[m].M, inst[i].Transform, sizeof was[m].M);
 +                was[m].next = *h; *h = ++m;
 +            }
++            known = m;
 +        }
 +    }
-+    s_rtm.seen = seen; s_rtm.seen_down = seen_down;
++    if (s_live_env && rt_env_int("RSX_RT_STORE_LOG", 0) && (waiting || nnew > 40u))
++        fprintf(stderr, "[rt-store] f%llu %u parts, %u waiting, %u new of %u triangles; %u shapes, %u K triangles, %u MB; emptied %u times\n", (unsigned long long)s_d3d.frame_count,
++                ninst, waiting, nnew, new_tris, s_rtm.nmesh, s_rtm.pool_tris >> 10, (u32)(s_rtm.pool_bytes >> 20), s_rtm.flushes);
++    s_rtm.seen = seen; s_rtm.seen_down = seen_down; s_rtm.seen_world = seen_world;
 +    s_rtm.nupside = nupside; s_rtm.nstill = 0; for (u32 i = 0; i < ninst; i++) if (inst[i].InstanceMask == 0x01) s_rtm.nstill++;
 +    if (s_rtm.box_n[par]) rtm_box_end(cl, par);
 +    if (rtm_keep_on() && !(rtm_keep_on() == 2 && (s_rtm.frame & 64u)) && FR->ray.has_vp && s_dxr.world_on) rtm_keep(inst, info, &ninst, &ninfo, gen);
@@ -82774,10 +82920,10 @@ index 0000000..5119c56
 +#endif
 diff --git a/libs/video/rsx_rt_stage1.h b/libs/video/rsx_rt_stage1.h
 new file mode 100644
-index 0000000..5b20788
+index 0000000..9c88a8d
 --- /dev/null
 +++ b/libs/video/rsx_rt_stage1.h
-@@ -0,0 +1,962 @@
+@@ -0,0 +1,974 @@
 +/*
 + * Stage 1 Experimental Ray Tracing (RSX_RT=0|1|2, default 0 off).
 + *
@@ -82949,7 +83095,7 @@ index 0000000..5b20788
 +    "  float4 dims;       /* full_w, full_h, trace_w, trace_h */\n"
 +    "  float4 params;     /* mode, frame_idx, has_mv, hist_valid */\n"
 +    "  float4 tuning;     /* ao_strength, refl_strength, debug_mode, 0 */\n"
-+    "  float4 depthInfo;  /* depth_uv_scale_x, depth_uv_scale_y, 0, 0 */\n"
++    "  float4 depthInfo;  /* depth_uv_scale_x, depth_uv_scale_y, RT_SNAP, 0 */\n"
 +    "};\n"
 +    "Texture2D<float4> tColor : register(t0);\n"
 +    "Texture2D<float>  tDepth : register(t1);\n"
@@ -82964,7 +83110,7 @@ index 0000000..5b20788
 +    "static const float Z_FAR  = 1500.0f;\n"
 +    "\n"
 +    "float sample_depth(float2 uv) {\n"
-+    "  return tDepth.SampleLevel(sPnt, uv * depthInfo.xy, 0);\n"
++    "  return tDepth.SampleLevel(sPnt, uv * depthInfo.xy + depthInfo.z, 0);\n"
 +    "}\n"
 +    "\n"
 +    "float linearize_depth(float d) {\n"
@@ -83174,7 +83320,7 @@ index 0000000..5b20788
 +    "  float4 dims;       /* full_w, full_h, trace_w, trace_h */\n"
 +    "  float4 params;     /* mode, frame_idx, has_mv, hist_valid */\n"
 +    "  float4 tuning;     /* ao_strength, refl_strength, debug_mode, 0 */\n"
-+    "  float4 depthInfo;  /* depth_uv_scale_x, depth_uv_scale_y, 0, 0 */\n"
++    "  float4 depthInfo;  /* depth_uv_scale_x, depth_uv_scale_y, RT_SNAP, 0 */\n"
 +    "};\n"
 +    "Texture2D<float4> tColor : register(t0);\n"
 +    "Texture2D<float>  tDepth : register(t1);\n"
@@ -83185,7 +83331,7 @@ index 0000000..5b20788
 +    "static const float Z_NEAR = 0.35f;\n"
 +    "static const float Z_FAR  = 1500.0f;\n"
 +    "float sample_depth(float2 uv) {\n"
-+    "  return tDepth.SampleLevel(sPnt, uv * depthInfo.xy, 0);\n"
++    "  return tDepth.SampleLevel(sPnt, uv * depthInfo.xy + depthInfo.z, 0);\n"
 +    "}\n"
 +    "\n"
 +    "float linearize_depth(float d) {\n"
@@ -83244,6 +83390,18 @@ index 0000000..5b20788
 +    "  }\n"
 +    "  return float4(col, base.a);\n"
 +    "}\n";
++
++/* RSX_RT_DEPTH_SNAP (default 1; 0 as before): rays are traced at half the picture's size, so the middle of
++ * each of their pixels lies exactly on the border between two rows of the picture's depth, and rounding took
++ * now one row, now the other. Across a road or a floor the next row is far away: dark stripes in its shading,
++ * in bands from the middle of the picture down. A little push, far below a pixel, always takes the same row. */
++#define RT_DEPTH_SNAP "0.00006f"
++static int rt_depth_snap(void)
++{
++    static int v = -1;
++    if (v < 0) v = rt_env_int("RSX_RT_DEPTH_SNAP", 1) != 0;
++    return v;
++}
 +
 +static int rt_init(void)
 +{
@@ -83615,7 +83773,7 @@ index 0000000..5b20788
 +        0.0f,
 +        (float)r->w / (float)(dw ? dw : 1u),
 +        (float)r->h / (float)(dh ? dh : 1u),
-+        0.0f, 0.0f
++        rt_depth_snap() ? (float)atof(RT_DEPTH_SNAP) : 0.0f, 0.0f
 +    };
 +
 +    /* Pass 1: Dispatch compute ray-trace + temporal accumulation. */
