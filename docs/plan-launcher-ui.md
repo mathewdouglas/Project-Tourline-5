@@ -186,20 +186,28 @@ layout, visual hierarchy, and all interactive states.
   `Pictures\Tourline 5`) fill the Play page, newest first, and `X` shows the next.
   With no picture yet, the PT5 mark on flat blue takes its place, so no game art
   ships with the launcher.
-- **Two layouts only.** Play: picture above, a solid deck below with title, version
-  and one large Play block. Every other page, setup and crash recovery included: the
-  picture shrinks into the left column, the list is on the right, and the text under
-  the picture explains the chosen row.
+- **Two layouts, one picture.** On Play the picture fills the window and darkens
+  smoothly towards the bottom, where the title, the version switch and the blue Play
+  button stand. On every other page, setup and crash recovery included, the same
+  picture shrinks into the upper left and melts into the page; the list is on the
+  right, and the text under the picture explains the chosen row and shows its choices.
 - **The bottom bar names what each button does to the chosen row**, so a controller
-  never has to move into the left column.
-- **Colour:** always dark (user's decision). Blue is for Play and
-  for what is on; the chosen row is inverted. No gradients, glass, shadows, pills,
-  badges or text over the picture.
+  never has to move into the left column. `L1`/`R1` stand beside the page tabs and
+  `L2`/`R2` beside the group or version tabs they turn.
+- **Colour:** always dark (user's decision). Blue is for Play and for what is on;
+  nothing else is coloured but the button symbols. Shades only where text stands on
+  the picture; no glass, glow or badges.
+- **One focus frame:** a white outline that glides from row to row (about 0.2 s), and
+  the same outline with a gap around Play. On/off settings are switches; other choices
+  show small marks for how many there are and which one is chosen.
+- **Motion:** pages and pictures cross-fade, the picture on Play drifts very slowly.
+  All of it is off when Windows' animation effects are off, and nothing is redrawn
+  while the window is not in front.
 - **Type:** Archivo (SIL Open Font License, notice in `third_party_notices/`), wide
   for titles, loaded from the exe with DirectWrite; Segoe UI if that fails.
 - **Button symbols:** Kenney's Input Prompts (CC0), as in the game, in colour:
   `playstation_button_color_*`, `xbox_button_color_*`, white shoulder buttons and keys
-  (user's decision).
+  (user's decision). Small: the visible symbol is about 21 px beside 15 px text.
 - **Words for players:** no exe names, `toml` keys or internal terms.
 
 ### 5.1 Play (Home) tab
