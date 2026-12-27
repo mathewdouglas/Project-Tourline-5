@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Hook native replacements into lifted PPU functions (src/gt5p_ppu_native.cpp).
+"""Hook native replacements into lifted PPU functions.
 
 Each entry of "ppu_native_hooks" in config/targets.json, [guest function, native
 function], gets one line at the top of the lifted function's body:

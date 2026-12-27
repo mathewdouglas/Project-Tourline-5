@@ -14,6 +14,9 @@ import os
 from pathlib import Path
 import subprocess
 import uuid
+import sys
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'diag'))
+from backend_text import backend_text  # noqa: E402
 
 
 def main():
@@ -22,7 +25,7 @@ def main():
     ap.add_argument('--runtime', type=Path,
                     default=Path(os.environ.get('PS3RECOMP_DIR', root.parent / 'ps3recomp-tourline5')))
     a = ap.parse_args()
-    src = (a.runtime / 'libs/video/rsx_d3d12_backend.c').read_text(encoding='utf-8')
+    src = backend_text(a.runtime)
     begin = src.index('typedef struct { u64 off, size; } TexFree;')
     take = src.index('static int texh_take(')
     give_end = src.index('/* A texture resource for td (COPY_DEST)')

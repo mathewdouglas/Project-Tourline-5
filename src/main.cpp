@@ -1166,7 +1166,6 @@ extern "C" void gt5p_geotrace_start(void);
 extern "C" void gt5p_pprof_start(void);
 extern "C" void gt5p_framerec_start(void);
 extern "C" void gt5p_chainrec_start(void);
-extern "C" void gt5p_w4_pub_shadow_start(void);
 static void apply_cpu_mask()
 {
     const char* e = getenv("GT5P_CPU_MASK");
@@ -1214,7 +1213,6 @@ int main(int argc, char* argv[])
     gt5p_pprof_start();      /* GT5P_PPROF (src/gt5p_pprof.cpp) */
     gt5p_framerec_start();   /* GT5P_FRAMEREC (src/gt5p_framerec.cpp) */
     gt5p_chainrec_start();   /* GT5P_CHAIN_REC (src/gt5p_chainrec.cpp) */
-    gt5p_w4_pub_shadow_start(); /* GT5P_W4_PUB_SHADOW (src/gt5p_w4_pub_shadow.cpp) */
     /* Real pixels at any Windows display scale (#97), before any window. */
     gt5p_dpi::make_process_aware();
 
@@ -1545,6 +1543,8 @@ int main(int argc, char* argv[])
     gt5p_cockpit_fov_install();
     extern void gt5p_free_look_install();
     gt5p_free_look_install();
+    extern void gt5p_ra_install();
+    gt5p_ra_install();
     extern void gt5p_syncwait_install();
     gt5p_syncwait_install();
     ppu_install_thread_trampoline();

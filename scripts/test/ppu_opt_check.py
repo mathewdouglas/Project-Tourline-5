@@ -176,7 +176,14 @@ def main():
     first = len(pick)
     pick = [int(x, 16) for x in o.only.split(",")] if o.only else (pick + rest)[:max(o.count, 0)]
     print("%d functions, %d comparable, %d line shapes; %d in the sample (%d for their lines)" % (len(texts[0]), len(able), len(shape), len(pick), min(first, len(pick))))
+    o.runtime = os.path.join(os.environ.get("PS3RECOMP_DIR", "scratch/runtime"), "runtime", "ppu")
     full, nv = P.ALL, P.NV
+    # The rewritten text has its floating point from the runtime's ppu_fp.h, the lifted text its own helpers of the
+    # same names: both stand in one file here, so the header's get another name.
+    fp = open(os.path.join(o.runtime, "ppu_fp.h"), encoding="utf-8").read()
+    fpn = sorted(set(re.findall(r"^static [^\n(]*\b(ppu_f\w+)\(", fp, re.M)) | {m + s for m in re.findall(r"^PPU_FP_OP\((\w+),", fp, re.M) for s in ("", "s")})
+    fpre = re.compile(r"\b(%s)\b" % "|".join(fpn))
+    fphead = "".join("#define %s new_%s\n" % (n, n) for n in fpn) + '#include "ppu_fp.h"\n' + "".join("#undef %s\n" % n for n in fpn)
 
     def bench(s, v, a):
         call = lambda t: "T_call(0x%Xu, %s, %s);" % (t, m128(P.both(ref.get(t, full)) & ~0 | nv), m128(mod.get(t, full)))
@@ -207,9 +214,9 @@ def main():
         head = re.sub(r"(?s)/\* VM base pointer.*?\} while\(0\)\n", "", pre) if cut else pre
         head = re.sub(r"(?m)^(?:extern )?(?:\"C\" )?.*ppu_timebase_now\(void\);\n", "", head).replace("#ifdef __cplusplus\n#else\n#endif\n", "")
         with open(src, "w", encoding="latin-1", newline="\n") as f:
-            f.write(head + BENCH)
+            f.write(head + fphead + BENCH)
             for a in units[i]:
-                f.write(bench(texts[0][a], 0, a) + bench(texts[1][a], 1, a))
+                f.write(bench(texts[0][a], 0, a) + fpre.sub(r"new_\1", bench(texts[1][a], 1, a)))
             f.write(MAIN % "".join("{ 0x%Xu, { f0_%08X, f1_%08X }, %s },\n" % (a, a, a, m128(retl[a] | nv)) for a in units[i]))
         r = subprocess.run([o.cc, "-O1", "-msse4.1", "-fms-extensions", "-w", "-I" + o.generated, "-I" + o.runtime, src, "-o", exe], capture_output=True, text=True)
         if r.returncode:
@@ -217,7 +224,6 @@ def main():
         r = subprocess.run([exe, str(o.seeds)], capture_output=True, text=True, timeout=600)
         return r.stdout if r.returncode in (0, 1) else "CRASH u%d %d\n%s" % (i, r.returncode, r.stdout)
 
-    o.runtime = os.path.join(os.environ.get("PS3RECOMP_DIR", "scratch/runtime"), "runtime", "ppu")
     tot, fail = [0] * 6, False
     with cf.ThreadPoolExecutor(o.jobs) as ex:
         for r in ex.map(unit, range(len(units))):

@@ -28,7 +28,7 @@ scripts/test/spu_loop_bench.py (captured real states): identical registers
 and local store, 1.25-1.45x faster. Keeping the locals as u128 unions
 instead was 0.75x (the reason for __m128i).
 
-Run after every SPU lift or --chain, after spu_regpromo.py; generated/ is
+Run after every SPU lift or --chain, after spu_native_patch.py; generated/ is
 not in the repo.
 
     python scripts/spu_region.py            # patch (idempotent)
@@ -144,12 +144,11 @@ def patch_image(image, regions, text, all_regs=True):
                 head = f"void gt5p_{image}_spu_func_{m:08X}(spu_context* ctx) {{"
                 s = lines.index(head)
                 e = lines.index("}", s + 1)
-                # A member's register-promotion switch (spu_regpromo.py) or native
-                # hook (spu_native_patch.py) has no place inside the region: both
-                # read ctx->gpr directly and run before entering the region.
+                # A member's native hook (spu_native_patch.py) has no place inside the
+                # region: it reads ctx->gpr directly and runs before entering the region.
                 heads[m], bodies[m] = s, [
                     l for l in lines[s + 1:e]
-                    if "/* spu_regpromo */" not in l and "/* spu_native_patch */" not in l
+                    if "/* spu_native_patch */" not in l
                 ]
             name, fn, what = region_lines(image, members, bodies, all_regs)
         except ValueError as ex:

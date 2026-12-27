@@ -72,7 +72,7 @@ def build_run(name, d):
     for avx in ("1", "0"):
         go = lambda n, p: subprocess.run([str(exe), n, A.seed, p], capture_output=True, text=True, env={**os.environ, "GT5P_SPU_W6_AVX2": avx})
         r = go(A.states, A.patience)
-        if "TOO FEW" in r.stdout: r = go(str(int(A.states) * 4), "20")
+        if "TOO FEW" in r.stdout and not os.environ.get("FUZZ_ONLY"): r = go(str(int(A.states) * 4), "20")
         res.append((r.returncode, f"{name} (AVX2 {'on' if avx == '1' else 'off'}) {r.stdout.strip()}{'' if r.returncode in (0, 1) else f' EXIT CODE {r.returncode & 0xFFFFFFFF:#x} ' + r.stderr.strip()[-300:]}"))
     return res
 

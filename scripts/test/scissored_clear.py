@@ -3,11 +3,14 @@ import os
 from pathlib import Path
 import subprocess
 import tempfile
+import sys
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'diag'))
+from backend_text import backend_text  # noqa: E402
 
 root = Path(__file__).resolve().parents[2]
 runtime = Path(os.environ.get('PS3RECOMP_DIR', root.parent / 'ps3recomp-tourline5'))
 folder = Path(tempfile.mkdtemp(prefix='scissored-clear-', dir=root / 'scratch'))
-source = (runtime / 'libs/video/rsx_d3d12_backend.c').read_text()
+source = backend_text(runtime)
 start = source.index('static int display_rect_clear(')
 end = source.index('static void d3d12_set_render_target(', start)
 recording = source[start:end]
@@ -48,6 +51,7 @@ static u32 s_mask_zeta_off, s_clear_presents, s_dbg_clears_since_present;
 static unsigned s_clear_present_flip, flips = 1;
 static int presents, resets;
 static u32 target;
+static void rs_unmargin(u32* w, u32* h) { (void)w; (void)h; }   /* the game at its full Screen Size */
 static int blink_dbg(void) { return 0; }
 static int rsx_stencil_mask_pass(const rsx_state* st) { (void)st; return 0; }
 static int depth_keep_on(void) { return 1; }

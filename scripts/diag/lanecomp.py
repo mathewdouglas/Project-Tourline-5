@@ -11,7 +11,7 @@ samples are in the given body image (the workload's lanes), this sums samples by
 
   body:<region>   lifted code of the body, by local-store region (--regions: lines
                   "lo-hi name", hex LS addresses; else by lifted function)
-  native:*        native kernels hooked into the body (gt5p_cull_*, nc_*, gt5p_carbatch*, ...)
+  native:*        native kernels hooked into the body (gt5p_cull_*, nc_*, ...)
   other image     lifted code of another SPU image (the job manager, other bodies)
   dma             spu_wrch/rdch/MFC/DMA code, including the memcpy it calls
   dispatch        drain/trampoline/indirect-branch/lookup (lifted call and return)
@@ -100,7 +100,7 @@ def cls(nm):
     if m:
         img, ls = m.group(1), int(m.group(2), 16)
         return f"body:{region(ls)}" if img == a.image else f"image {img}"
-    if re.match(r"(gt5p_cull_|nc_|gt5p_carbatch|gt5p_rain|gt5p_spu_native|gt5p_native)", nm): return "native:" + nm
+    if re.match(r"(gt5p_cull_|nc_|gt5p_rain|gt5p_spu_native|gt5p_native)", nm): return "native:" + nm
     if re.match(r"(spu_wrch|spu_rdch|mfc_|spu_dma|spu_mfc|spu_getllar_dma|spu_put|spu_get)", nm) or "memcpy" in nm or "memmove" in nm: return "dma/copy:" + nm
     if re.match(r"(spu_drain|spu_indirect|spu_lookup|spu_trampoline|spu_call|spu_ret|spu_tail|spu_ib_)", nm): return "dispatch:" + nm
     if re.search(r"(lockline|llar|putllc|coh|ef_line|atomic)", nm): return "lockline"

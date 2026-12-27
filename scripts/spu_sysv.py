@@ -1,6 +1,6 @@
 """Make an optional private System V copy of fully post-patched SPU sources.
 
-Run after native, regpromo and region patches. Runtime function pointers and
+Run after native and region patches. Runtime function pointers and
 public names remain Windows wrappers. Only direct calls use System V bodies;
 that includes the generated region/promotion helpers, preserving musttail.
 Never rewrites the input. --output must be a different, empty directory.

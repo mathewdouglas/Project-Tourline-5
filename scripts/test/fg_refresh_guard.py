@@ -13,6 +13,9 @@ from pathlib import Path
 import shutil
 import subprocess
 import tempfile
+import sys
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'diag'))
+from backend_text import backend_text  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
 RUNTIME = Path(os.environ.get("PS3RECOMP_DIR", ROOT.parent / "ps3recomp-tourline5"))
@@ -35,7 +38,7 @@ def compiler():
 
 
 def test_fit_table():
-    src = (RUNTIME / "libs/video/rsx_d3d12_backend.c").read_text(encoding="utf-8")
+    src = backend_text(RUNTIME)
     start = src.index("static u32 fg_fit_for_hz(u32 hz)")
     end = src.index("static u32 fg_refresh_fit(void)", start)
     work = Path(tempfile.mkdtemp(prefix="fg-guard-", dir=ROOT / "scratch"))
@@ -62,7 +65,7 @@ def test_fit_table():
 
 
 def test_guard_wiring():
-    src = (RUNTIME / "libs/video/rsx_d3d12_backend.c").read_text(encoding="utf-8")
+    src = backend_text(RUNTIME)
     assert 'getenv("RSX_FG_REFRESH_GUARD")' in src, "missing RSX_FG_REFRESH_GUARD rollback"
     ev = src.index("static int fg_eval_frame(u32 fi)")
     guard = src.index("const u32 fit = fg_refresh_fit();", ev)

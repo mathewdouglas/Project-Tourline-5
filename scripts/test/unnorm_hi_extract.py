@@ -2,8 +2,10 @@
 import re
 import sys
 from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'diag'))
+from backend_text import backend_text  # noqa: E402
 
-source = (Path(sys.argv[1]) / "libs/video/rsx_d3d12_backend.c").read_text()
+source = backend_text(sys.argv[1])
 
 
 def structure(name):

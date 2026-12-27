@@ -856,6 +856,21 @@ BODY = re.compile(r'^void func_([0-9A-F]{8})(?:_lifted)?\(ppu_context\*[^;{]*\{$
 STOP = re.compile(r'g_trampoline_fn = |ps3_indirect_tail\(ctx\)|ctx->cr=|&& ppu_st[wd]cx|reserve_addr = \(uint32_t\)')
 
 
+# The scalar floating point helpers the lifter writes into every file give way to the runtime's ppu_fp.h: the same bits
+# with one NaN check in place of three, and a rounding to single that is part of the operation. PPU_OPT_FP=0: as lifted.
+FPHELP = re.compile(r'^static inline double ppu_fp_quiet\(double x\)\n.*?^static inline double ppu_frsp\(double b\)\n\{\n.*?^\}\n', re.M | re.S)
+FPSINGLE = re.compile(r'\bppu_fp_single\((ppu_f(?:add|sub|mul|div|madd_core))\(([^()]*)\)\)')
+
+
+def scalar_fp(path, s):
+    if os.environ.get("PPU_OPT_FP") == "0":
+        return s
+    s, n = FPHELP.subn('#include "ppu_fp.h"\n', s)
+    if n != 1 and "ppu_fp_single(" in s:
+        raise SystemExit("ppu_opt: %s: the lifter's floating point helpers are not where they were" % os.path.basename(path))
+    return FPSINGLE.sub(r'\1s(\2)', s)
+
+
 def write_file(path, s, fs, Z, strict, jumps, busy):
     def sub(m):
         f = fs.get(int(m[1], 16) | (1 if m[2] else 0))
@@ -881,6 +896,7 @@ def write_file(path, s, fs, Z, strict, jumps, busy):
     if "const func_entry function_table[] = {" in s:
         s += "\n/* ppu_opt.py: says at start-up that this is the rewritten code (ppu_fast_abi.h) */\n" \
              "namespace { struct PpuFastText { PpuFastText() { ppu_fast_text(PPU_POLL_EA); } } s_ppu_fast_text; }\n"
+    s = scalar_fp(path, s)
     m = STOP.search(s)
     if m:
         raise SystemExit("ppu_opt: %s: a form this script does not know: %s" % (os.path.basename(path), s[m.start():m.start() + 120]))
@@ -949,6 +965,14 @@ def header(gdir, out, jumps, vscr):
     i = s.find("/* Syscall handler */")
     if i < 0 or "ppu_mm" in s:
         raise SystemExit("ppu_opt: ppu_recomp.h is not the lifter's this script was written for")
+    # lwsync, isync and eieio need no instruction on a PC, only a word to the compiler. Through <atomic> they were a real
+    # call wherever the compiler did not think a function busy enough. sync keeps the one that waits for the stores.
+    if "#ifndef PPU_FENCE" not in s:
+        raise SystemExit("ppu_opt: ppu_recomp.h has no PPU_FENCE to replace")
+    s = s.replace("#ifndef PPU_FENCE", "#define PPU_FENCE(o) PPU_FENCE_##o\n#define PPU_FENCE_acquire __atomic_thread_fence(__ATOMIC_ACQUIRE)\n"
+                  "#define PPU_FENCE_release __atomic_thread_fence(__ATOMIC_RELEASE)\n#define PPU_FENCE_acq_rel __atomic_thread_fence(__ATOMIC_ACQ_REL)\n"
+                  "#define PPU_FENCE_seq_cst std::atomic_thread_fence(std::memory_order_seq_cst)\n#include <atomic>\n#ifndef PPU_FENCE", 1)
+    i = s.index("/* Syscall handler */")
     nj = "" if vscr else "#define VMX_NJ 0u   /* this game never sets the vector unit's mode */\n"
     acc = "".join("#define vm_read%d(a) vm_read%d_mm(&_mm, a)\n#define vm_write%d(a, v) vm_write%d_mm(&_mm, a, v)\n" % (n, n, n, n) for n in (8, 16, 32, 64))
     s = s[:i] + nj + '#ifdef __cplusplus\nextern "C"\n#endif\nextern uint8_t* vm_base;\n#include "ppu_fast.h"   /* guest memory of the rewritten code (scripts/ppu_opt.py) */\n' \

@@ -5,9 +5,11 @@ Set PS3RECOMP_DIR to the runtime with the current compatibility patch.
 import os
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 
-from w4_drawrec import find_clang_cl
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "diag"))
+from clang_env import find_clang_cl
 
 ROOT = Path(__file__).resolve().parents[2]
 RT = Path(os.environ.get("PS3RECOMP_DIR", ROOT.parent / "ps3recomp-tourline5"))
@@ -30,6 +32,8 @@ static void rsx_rcap_method_run(u32 method, const u8* be, u32 n) {
 static int rsx_hot_on(void) { return 1; }
 static int rsx_vp_same_on(void) { return reuse; }
 static int rsx_vc_same_on(void) { return reuse; }
+static u32 written[2];   /* what each way says it changed */
+static void rsx_mark_written(const rsx_state* state, u32 bits) { (void)state; written[packets] |= bits; }
 #define getenv(x) NULL
 /* PRODUCTION */
 static rsx_state a, b, base;
@@ -37,6 +41,7 @@ static unsigned seed = 123;
 static u32 rnd(void) { return seed = 1664525u * seed + 1013904223u; }
 static void check(u32 m, const u8* src, u32 n) {
     a = b = base;
+    written[0] = written[1] = 0;
     packets = 1;
     u32 k = rsx_process_method_run(&a, m, src, n);
     packets = 0;
@@ -52,6 +57,7 @@ static void check(u32 m, const u8* src, u32 n) {
         }
     }
     assert(k == ref && !memcmp(&a, &b, sizeof(a)));
+    assert(!(written[0] & ~written[1]));   /* the fast way may announce more, never less */
 }
 int main(void) {
     u8 buf[176] = {0};

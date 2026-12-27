@@ -54,7 +54,7 @@ uint32_t spu_rchcnt(spu_context* ctx, uint32_t channel) { (void)ctx; (void)chann
 void spu_halt(spu_context* ctx) { (void)ctx; unreached("spu_halt"); }
 void spu_stop(spu_context* ctx) { (void)ctx; unreached("spu_stop"); }
 /* The native replacements and the switches of the post-lift steps already
- * in generated/ (spu_native_patch.py, spu_regpromo.py, spu_region.py), as
+ * in generated/ (spu_native_patch.py, spu_region.py), as
  * the game builds them. main() sets the regions and register promotion off
  * unless this variant is built to test them. */
 volatile int g_spu_exp;
@@ -78,16 +78,6 @@ void gt5p_geotrace_batch(const void* ctx, int kind, uint32_t a, uint32_t b, uint
 { (void)ctx; (void)kind; (void)a; (void)b; (void)c; (void)d; }
 #include "../../src/gt5p_spu_native.c"
 #include "../../src/gt5p_native_cull.c"
-/* The W4 publication observer is disarmed in offline loop replays. */
-void gt5p_w4_pub_put16k(spu_context* ctx) {}
-void gt5p_w4_pub_put_tail(spu_context* ctx) {}
-void gt5p_w4_pub_put_done(spu_context* ctx) {}
-void gt5p_w4_pub_geom_begin(spu_context* ctx) {}
-void gt5p_w4_pub_enter(spu_context* ctx) {}
-void gt5p_w4_pub_cmd_prep(spu_context* ctx) {}
-void gt5p_w4_pub_exit(spu_context* ctx) {}
-void gt5p_w4_pub_abort(spu_context* ctx) {}
-int gt5p_label_wait(spu_context* ctx, int fused) { return 0; }
 int gt5p_native_w4_vm_hook(spu_context* ctx, int fused) { return 0; }
 volatile int g_ps3_ab = -1;
 #ifdef BENCH_COUNT
@@ -120,7 +110,7 @@ void bench_count(unsigned a, void* vctx)
 typedef struct { char magic[8]; uint32_t addr, pc, image, calls; } cap_hdr;
 static spu_context s_ctx, s_init;
 
-#ifdef NC_GEOMETRY_TEST
+#ifdef NC_PACK_TEST
 /* Every phase, Y saturation in both directions and signed X comparisons
  * around every byte threshold. Put the table at the very end of LS. */
 static __attribute__((target("avx2,fma"))) int check_car_coverage(void)
@@ -168,16 +158,14 @@ static int check_car_pack(void)
             memcpy(s_ctx.gpr, s_init.gpr, sizeof s_ctx.gpr);
             memcpy(s_ctx.ls, src, sizeof src);
             memcpy(s_init.ls, src, sizeof src);
-            if (!nc_pack(&s_init, keep, n, n & 1, -1) ||
-                !nc_pack(&s_ctx, keep, n, n & 1, __builtin_popcount(mask)) ||
-                memcmp(s_ctx.ls, s_init.ls, sizeof src) ||
-                memcmp(s_ctx.gpr, s_init.gpr, sizeof s_ctx.gpr)) {
+            if (!nc_pack(&s_init, keep, n, n & 1) ||
+                (nc_compact(s_ctx.ls + 16, keep, n), memcmp(s_ctx.ls, s_init.ls, sizeof src))) {
                 fprintf(stderr, "car pack mismatch n=%u mask=%04X\n", n, mask);
                 return 0;
             }
         }
     }
-    printf("car batch: 131070 compaction masks matched\n");
+    printf("car pack: 131070 compaction masks matched\n");
     return 1;
 }
 #endif
@@ -196,11 +184,6 @@ int main(int argc, char** argv)
     _putenv("GT5P_SPU_REGION=1");
 #else
     _putenv("GT5P_SPU_REGION=0");
-#endif
-#if defined(BENCH_RP) && (!defined(BENCH_RP_MODE) || BENCH_RP_MODE)
-    _putenv("GT5P_SPU_REGPROMO=1");
-#else
-    _putenv("GT5P_SPU_REGPROMO=0");
 #endif
     BENCH_REGISTER();
     s_irq_pending = getenv("BENCH_IRQ_PENDING") != NULL;
@@ -318,26 +301,8 @@ int main(int argc, char** argv)
         total += best[nb / 2]; k++;
     }
     printf("total %.1f us over %d states\n", total, k);
-#ifdef NC_GEOMETRY_TEST
+#ifdef NC_PACK_TEST
     if (!check_car_pack()) return 4;
-#endif
-#ifdef NC_CAR_BATCH_TEST
-    /* the car geometry batch (GT5P_CAR_BATCH): it must have taken whole batches */
-    if (s_irq_pending) {   /* with an interrupt pending: transform and glue, then out through the 0xAF14 hop */
-        if (s_cb_test[1] || s_cb_test[3] != s_cb_test[0]) { fprintf(stderr, "car batch did not leave at the interrupt hop\n"); return 4; }
-    } else if (!s_cb_test[1]) { fprintf(stderr, "car batch never completed a batch natively\n"); return 4; }
-    printf("car batch: %lld calls, %lld done natively (%lld with the coverage table), %lld transform declined, %lld cull left to the lifted loop\n",
-           s_cb_test[0], s_cb_test[1], s_cb_test[8], s_cb_test[2], s_cb_test[3]);
-#endif
-#ifdef NC_SKIN_TEST
-    printf("skin resume: armed %lld, resumed %lld; lifted on: %lld post, %lld blocks, %lld epilogue, %lld pending, %lld changed, %lld failed\n",
-           s_sk_a_test[SK_A_ARMED] / reps, s_sk_a_test[SK_A_RESUMED] / reps, s_sk_a_test[SK_A_POST] / reps, s_sk_a_test[SK_A_BLOCKS] / reps,
-           s_sk_a_test[SK_A_END] / reps, s_sk_a_test[SK_A_PENDING] / reps, s_sk_a_test[SK_A_CHANGED] / reps, s_sk_a_test[SK_A_FAILED] / reps);
-    printf("skin native: %lld positions-only, %lld with normals, %lld groups; declined %lld interrupt, %lld control, "
-           "%lld flag, %lld repeat, %lld empty, %lld range, %lld overlap, %lld long, %lld NaN\n",
-           s_sk_test[SK_DONE_V0] / reps, s_sk_test[SK_DONE_V1] / reps, s_sk_test[SK_GROUPS] / reps, s_sk_test[SK_D_IRQ] / reps,
-           s_sk_test[SK_D_CTRL] / reps, s_sk_test[SK_D_FLAG] / reps, s_sk_test[SK_D_REPEAT] / reps, s_sk_test[SK_D_EMPTY] / reps,
-           s_sk_test[SK_D_RANGE] / reps, s_sk_test[SK_D_OVERLAP] / reps, s_sk_test[SK_D_LONG] / reps, s_sk_test[SK_D_NAN] / reps);
 #endif
 #ifdef NC_TABLE_TEST
     if (!s_nc_table_hits) { fprintf(stderr, "coverage-table native path never exercised\n"); return 4; }

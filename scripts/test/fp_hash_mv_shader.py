@@ -12,17 +12,18 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'diag'))
+from backend_text import backend_text  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
 RT = Path(os.environ.get("PS3RECOMP_DIR", str(ROOT / "scratch" / "runtime")))
 FP_C = RT / "libs" / "video" / "rsx_fp_decompiler.c"
-BE_C = RT / "libs" / "video" / "rsx_d3d12_backend.c"
 VCVARS = r"C:\Program Files\Microsoft Visual Studio\2022\Community\VC\Auxiliary\Build\vcvars64.bat"
 CLANG = r"C:\Program Files\LLVM\bin\clang-cl.exe"
 
 
 def extract_mv_hlsl() -> str:
-    txt = BE_C.read_text(encoding="utf-8", errors="replace")
+    txt = backend_text(RT)
     m = re.search(
         r"static int mv_pso_ensure\(int obj\).*?static const char src\[\] =\s*((?:\s*\"[^\"]*\"\s*)+);",
         txt,

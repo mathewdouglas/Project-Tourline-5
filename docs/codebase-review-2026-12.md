@@ -64,7 +64,31 @@
 - The rest of `PERF-02` (padded slots, holders per stripe): its first step gave nothing, so measure before building more.
 - `ARCH-01`/`DEAD-01`, leaving the unused renderers out of the build.
 
-**Not checked:** `PERF-05`, `PERF-07`, `BUG-04`, `AUDIO-02`, `AUDIO-03`, `LOAD-03`, `LOAD-04`, `ARCH-02` to `ARCH-05`, `MISC-01` to `MISC-04`, the removal list, `RT-02`, `RT-04`, `RT-05`, the other points of `RT-06`, and `RT-07`. Treat them as hypotheses.
+**Checked for 0.8.9, 2026-12-27** (by reading; `feature/0.8.9-record`)
+
+| Item | Result |
+| --- | --- |
+| `PERF-05` | Vector part was already there, but went through memory; that and the scalar part are written for 0.8.9 (progress, 2026-12-27) |
+| `PERF-08`, constants of a shader | Read sixteen bytes at a time, written for 0.8.9. The rest of the item is open |
+| `BUG-04` semaphores never freed | Already gone: `PS3_LWM_FAST` makes none |
+| `AUDIO-03` polling every millisecond | Already gone: `AUDIO_HRTIMER` |
+| `ARCH-04` switches read on every call | The hot files read them once. What is left runs in diagnostics or at start |
+| `LOAD-03` flush after each write | Stays: it keeps a save whole when the game is closed |
+| `MISC-02` failing tests | One passes again, the other now compiles as C++20 (not run) |
+| `MISC-03` shaders built with `-O3` | They are built with `-O1`: flags of 0 mean level 1 |
+| `RT-02` rays not marked opaque | Solid meshes carry the opaque flag and first-hit rays force it |
+| `RT-04`, `RT-06` point 2, texels read twice | True, and expected to be small: the second read finds them in the cache, and keeping them across the trace costs registers. Not changed |
+| `MISC-04` launcher hashes at each start | True: about 300 MB, once a start. Not changed: it is the check that the engine is ours |
+| `PERF-07` dead SPU hooks | Gone for the greater part: the chain, skin, W4 record and label-wait hooks went out with the rejected experiments; what is left is in use |
+| `LOAD-04` 23 s to load on 02.11 | Out of date, and it counted the test's own key presses: since 25 December a race loads in about 3.5 to 6.5 s on 01.04 and 4.5 to 12 s on 02.11 |
+| One recording thread | Built, measured, taken out: the calls are 1.03 ms of a picture (progress, 2026-12-27) |
+| `RT-06` point 4 | The loops already end per pixel at midday; small |
+| `RT-05` | Point 1 only with `RSX_RT_SPLIT=0`, not the default. Points 2 and 3 are true and tiny: one multiply a pixel, 47 table entries a picture |
+| `RT-06` point 3 | The nine reads are per pixel of the 3D picture, before DLSS or FSR, not of the 4K output. Small at the sizes ray tracing is meant for |
+| `RT-07` | Out of date: the extra targets already have 4 bytes a pixel, except the sun's part, which has the scene's own format because it is blended like it |
+| `AUDIO-02` | At most 2.5% of the CPU if that job cost nothing (5.3 of 212 Mcycles, before `AUDIO-01`). Not worth its risk now |
+| `MISC-01` | The check of `ppu_hle_nids.cpp` runs at the start of a release, and the unused renderers are out of the build. The two engines still fetch their third-party files separately |
+| `ARCH-02`, `ARCH-03`, `ARCH-05` | Tidying without a gain for players. The renderer's split (`ARCH-01`) is done; these wait for a reason |
 
 ---
 

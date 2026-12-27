@@ -14,9 +14,13 @@ Set PS3RECOMP_DIR to the runtime (default ../ps3recomp-tourline5).
 import os
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 
-from w4_drawrec import find_clang_cl
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "diag"))
+from clang_env import find_clang_cl
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'diag'))
+from backend_text import backend_text  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
 RT = Path(os.environ.get("PS3RECOMP_DIR", ROOT.parent / "ps3recomp-tourline5"))
@@ -106,7 +110,7 @@ int main(void)
 
 
 def main():
-    code = (RT / "libs/video/rsx_d3d12_backend.c").read_text(encoding="utf-8")
+    code = backend_text(RT)
     start = code.index("static u32 tex_rec_bytes(")
     prod = code[start:code.index("/* Walker time spent waiting in rsx_d3d12_before_guest_copy", start)]
     if "ts_extend_hashed" not in prod:

@@ -8,9 +8,11 @@ import tempfile
 root=Path(__file__).resolve().parents[2]
 sys.path.insert(0,str(root/'scripts'))
 import dxbc_bundle
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'diag'))
+from backend_text import backend_text  # noqa: E402
 runtime=Path(os.environ.get('PS3RECOMP_DIR',root.parent/'ps3recomp-tourline5'))
 work=Path(tempfile.mkdtemp(prefix='dxbc-bundle-native-',dir=root/'scratch'))
-source=(runtime/'libs/video/rsx_d3d12_backend.c').read_text(encoding='utf-8')
+source=backend_text(runtime)
 first=source.index('/* RSX_DXBC_BUNDLE (on;')
 block=source[first:source.index('/* RSX_SHADER_PACK (on;',first)]
 (work/'bundle.inc').write_text(block,encoding='utf-8')
@@ -28,6 +30,7 @@ typedef uint64_t u64;typedef uint32_t u32;typedef uint8_t u8;
 static void ps3_name_thread(const wchar_t* s) { (void)s; }
 static const char* shader_cache_dir(void) { return getenv("RSX_SHADER_CACHE"); }
 #include "bundle.inc"
+static void rsx_bg_affinity(HANDLE t) { (void)t; }
 int main(int argc,char** argv) {
     assert(argc==3);_putenv_s("RSX_SHADER_CACHE",argv[1]);
     _putenv_s("RSX_DXBC_BUNDLE_IMPORT","0");

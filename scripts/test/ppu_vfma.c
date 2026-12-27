@@ -89,8 +89,8 @@ int main(void)
         for (int r = 0; r < 20000; r++) for (int i = 0; i < 1024; i++) {
             if (w == 0) for (int l = 0; l < 4; l++) D[i][l] = A[i][l] * C[i][l] + B[i][l];
             else if (w == 1) ppu_vfma4(D[i], A[i], C[i], B[i]);
-            else ppu_vfma4_slow(D[i], A[i], C[i], B[i]);
-            _ReadWriteBarrier();
+            else _mm_storeu_ps(D[i], ppu_vfma4_slow(_mm_loadu_ps(A[i]), _mm_loadu_ps(C[i]), _mm_loadu_ps(B[i])));
+            __asm__ volatile("" : : "r"(A), "r"(B), "r"(C), "r"(D) : "memory");
         }
         QueryPerformanceCounter(&q);
         printf("%s: %.2f ns for four\n", w == 0 ? "rounding twice" : w == 1 ? "ppu_vfma4" : "fmaf", (q.QuadPart - p.QuadPart) * 1e9 / f.QuadPart / (20000.0 * 1024));

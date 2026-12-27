@@ -34,6 +34,8 @@ if(EXISTS "${GT5P_FFMPEG_DIR}/include/libavcodec/avcodec.h")
     set(PS3RECOMP_FFMPEG_INCLUDE "${GT5P_FFMPEG_DIR}/include")
 endif()
 
+# GT5 draws with the Direct3D 12 backend; the runtime's other renderers stay out of the build.
+set(PS3RECOMP_RSX_D3D12_ONLY ON CACHE BOOL "Leave the runtime's other renderers out")
 add_subdirectory(${PS3RECOMP_DIR} ps3recomp EXCLUDE_FROM_ALL)
 
 # =============================================================================
@@ -408,11 +410,6 @@ if(GT5P_ENABLE_SPU)
         set_source_files_properties(${GT5P_NATIVE_W4_SOURCES} PROPERTIES
             INCLUDE_DIRECTORIES "${PS3RECOMP_DIR}/runtime/spu" COMPILE_OPTIONS "-msse4.1"
             COMPILE_DEFINITIONS "SPU_LS_NO_PROBES;SPU_CODEGEN_HELPERS;GT5P_W4_IMG=${GT5P_W4_IMG_NAME}")
-        # Diagnostic: how often W4's vertex work repeats (GT5P_W4_REUSE=1 at run time).
-        option(GT5P_W4_REUSE_PROBE "Build the W4 vertex reuse probe" OFF)
-        if(GT5P_W4_REUSE_PROBE)
-            set_property(SOURCE src/gt5p_native_w4_vm.c APPEND PROPERTY COMPILE_DEFINITIONS GT5P_W4_REUSE_PROBE)
-        endif()
     endif()
     set_source_files_properties(src/gt5p_native_eiger.c PROPERTIES
         INCLUDE_DIRECTORIES "${PS3RECOMP_DIR}/runtime/spu" COMPILE_OPTIONS "-msse4.1")
@@ -469,9 +466,7 @@ add_executable(gt5p
     src/gt5p_framerec.cpp
     src/gt5p_chainrec.cpp
     src/gt5p_w6_fixture.cpp
-    src/gt5p_w4_pub_shadow.cpp
     src/gt5p_pprof.cpp
-    src/gt5p_ppu_native.cpp
     src/gt5p_syncwait.cpp
     src/gt5p_script_error.cpp
     src/gt5p_uifix.cpp
@@ -487,7 +482,6 @@ add_executable(gt5p
     src/gt5p_cardata.cpp
     src/gt5p_rt_save.cpp
     src/gt5p_ab.cpp
-    src/gt5p_label_wait.cpp
     src/gt5p_picture.cpp
     src/gt5p_guest_timing.cpp
     src/gt5p_early_geometry.cpp
@@ -497,6 +491,7 @@ add_executable(gt5p
     src/gt5p_controls.cpp
     src/gt5p_cockpit_fov.cpp
     src/gt5p_free_look.cpp
+    src/gt5p_ra.cpp
     src/gt5p_achievements.cpp
     src/gt5p_profview.cpp
     src/gt5p_debug_export.cpp
@@ -511,8 +506,6 @@ add_executable(gt5p
     src/gt5p_fpshud.cpp
     src/gt5p_glyphs.cpp
     src/gt5p_keymap.cpp
-    src/gt5p_allocwatch.cpp
-    src/gt5p_bbcount.cpp
     src/gt5p_longjmp.cpp
     src/gt5p_guest_eh.cpp
     ${GT5P_SPU_SOURCES}
@@ -637,6 +630,17 @@ foreach(key IN ITEMS vtable update_opd update mounts)
     list(APPEND GT5P_FREE_LOOK_DEFS "GT5P_FREE_LOOK_${upper}=${value}u")
 endforeach()
 set_source_files_properties(src/gt5p_free_look.cpp PROPERTIES COMPILE_DEFINITIONS "${GT5P_FREE_LOOK_DEFS}")
+# The game's adjustments menu (RA): this executable's race controls, checked at boot.
+set(GT5P_RACE_INPUT_DEFS "")
+foreach(key IN ITEMS vtable read_opd read)
+    string(JSON value ERROR_VARIABLE missing GET "${GT5P_T}" "race_input_${key}")
+    if(missing)
+        set(value 0)
+    endif()
+    string(TOUPPER "${key}" upper)
+    list(APPEND GT5P_RACE_INPUT_DEFS "GT5P_RACE_INPUT_${upper}=${value}u")
+endforeach()
+set_source_files_properties(src/gt5p_ra.cpp PROPERTIES COMPILE_DEFINITIONS "${GT5P_RACE_INPUT_DEFS}")
 set_source_files_properties(src/gt5p_achievements.cpp PROPERTIES COMPILE_DEFINITIONS
     "GT5P_TITLE_ID=\"${GT5P_TITLE}\";GT5P_ACH_VERSION=\"${PROJECT_VERSION}\"")
 set_source_files_properties(src/gt5p_early_geometry.cpp PROPERTIES COMPILE_DEFINITIONS
@@ -1051,6 +1055,16 @@ if(MSVC)
         # noise from generated code
         /wd4244 /wd4267 /wd4146 /wd4305 /wd4018)
     target_compile_definitions(gt5p PRIVATE _CRT_SECURE_NO_WARNINGS)
+    # Before every use of a thread's own variable the compiler puts a check, with a call behind it, for DLLs that are
+    # loaded into threads already running. A program's threads all start with their variables set up, and none of ours
+    # is made by code. The lifted SPU programs had 31,500 of these checks, one or two at each step from block to block,
+    # and behind a possible call the compiler reads everything from memory again. The upscaler DLLs keep them.
+    # -DGT5P_TLS_GUARDS=ON: as before.
+    option(GT5P_TLS_GUARDS "Check a thread's variables before every use, as a DLL needs it" OFF)
+    if(NOT GT5P_TLS_GUARDS AND CMAKE_C_COMPILER_ID MATCHES "Clang")
+        target_compile_options(gt5p PRIVATE /Zc:tlsGuards-)
+        target_compile_options(ps3recomp_runtime PRIVATE /Zc:tlsGuards-)
+    endif()
 else()
     target_compile_options(gt5p PRIVATE
         -Wall

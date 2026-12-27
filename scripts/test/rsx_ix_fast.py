@@ -26,13 +26,15 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'diag'))
+from backend_text import backend_text  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent.parent
 RT = Path(os.environ.get("PS3RECOMP_DIR", str(ROOT / "scratch" / "runtime")))
 
 
-def extract_prod_slices(backend_path: Path) -> str:
-    src = backend_path.read_text(encoding="utf-8")
+def extract_prod_slices(runtime: Path) -> str:
+    src = backend_text(runtime)
 
     def between(start: str, end: str) -> str:
         i = src.index(start)
@@ -77,21 +79,11 @@ HARNESS = r'''
 #include <stdlib.h>
 #include <string.h>
 #include "libs/video/rsx_ix_fast.h"
-#include "include/ps3emu/w4_pub_shadow.h"
-#include "include/ps3emu/w4_ix.h"
 
 typedef uint8_t u8;
 typedef uint16_t u16;
 typedef uint32_t u32;
 typedef uint64_t u64;
-
-/* Exercise the renderer's own index decode with W4 hooks disabled. */
-volatile int g_ps3_w4_pub_shadow_open, g_ps3_w4_ix_mode, g_ps3_w4_drawrec_open;
-ps3_w4_pub_shadow_cbs g_ps3_w4_pub_shadow;
-ps3_w4_ix_fn g_ps3_w4_ix;
-static struct { int set, gf; u32 minmax, carry, vmin, vmax; } s_drw;
-u32 cellGcm_trace_getoff(void) { abort(); }
-#define w4_ix_decode(...) abort()
 
 /* Minimal rsx_state matching fields read by the production indexed upload path */
 typedef struct {
@@ -233,6 +225,11 @@ static int gf_ring_place(const GfStream* t, u32 vmin, u32 vmax, GfPlace* pl)
 }
 static int vgpu_finish_impl(void);
 static int vgpu_finish(void) { return vgpu_finish_impl(); }
+
+/* ray tracing off */
+static int ray_dxr_on(void) { return 0; }
+static u64 s_rtm_ixhash;
+static u64 rtm_hash(const void* p, u32 n, u32 b) { (void)p; (void)n; (void)b; return 0; }
 
 PROD_SLICES_HERE
 
@@ -462,7 +459,7 @@ int main(void)
 
 
 def main() -> int:
-    prod_code = extract_prod_slices(RT / "libs/video/rsx_d3d12_backend.c")
+    prod_code = extract_prod_slices(RT)
     with tempfile.TemporaryDirectory() as td:
         td_p = Path(td)
         src = td_p / "test_rsx_ix_fast.c"

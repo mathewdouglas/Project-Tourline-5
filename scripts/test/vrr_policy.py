@@ -13,6 +13,8 @@ import re
 import subprocess
 import sys
 import tempfile
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'diag'))
+from backend_text import backend_text  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
 HERE = ROOT / 'scripts/test'
@@ -55,7 +57,7 @@ def main():
     rt = runtime()
     with tempfile.TemporaryDirectory(prefix='vrr-') as tmp:
         tmp = Path(tmp)
-        source = (rt / 'libs/video/rsx_d3d12_backend.c').read_text(encoding='utf-8', errors='replace')
+        source = backend_text(rt)
         (tmp / 'gen_backend.inc').write_text(backend_cut(source))
         names = ['vrr_policy'] + (['vrr_device'] if '--device' in sys.argv[1:] else [])
         bat = ['@echo off', r'set "PATH=C:\Program Files (x86)\Microsoft Visual Studio\Installer;%PATH%"',

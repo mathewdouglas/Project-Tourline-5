@@ -1307,8 +1307,7 @@ static int w4_vm_pub_enabled(void) {
     static int s_on = 1;
     if (!s_init) {
         const char* e = getenv("GT5P_W4_VM_PUB");
-        int diag = (getenv("GT5P_W4_PUB_SHADOW") != NULL) || (getenv("GT5P_W4_DRAWREC") != NULL);
-        s_on = ((e && e[0] == '0' && !e[1]) || diag) ? 0 : 1;
+        s_on = (e && e[0] == '0' && !e[1]) ? 0 : 1;
         s_init = 1;
     }
     return s_on;
@@ -1620,10 +1619,6 @@ int gt5p_w4_vm_prescan(const uint8_t* ls, uint32_t cmd_buf, uint64_t supported_m
     return 0;
 }
 
-#ifdef GT5P_W4_REUSE_PROBE
-#include "gt5p_w4_reuse_probe.h"
-#endif
-
 #include "gt5p_native_carkeep.h"
 
 #ifdef W4_VM_PROF
@@ -1686,11 +1681,6 @@ int gt5p_native_w4_vm(spu_context* ctx) {
     uint32_t pc = (cmd_buf + 2u) & 0x3FFFFu;
     w4_wr32(ls, w4_ctx + 0xF0u, pc);
 
-#ifdef GT5P_W4_REUSE_PROBE
-    const int rp = rp_on();
-    RpJob rpj;
-    if (rp) { memset(&rpj, 0, sizeof rpj); QueryThreadCycleTime(GetCurrentThread(), &rpj.cpu0); }
-#endif
     const int keep_m = ck_mode(), keep = keep_m && (keep_m != CK_AB || g_ps3_ab != 0);
     CkRun kr;
     uint64_t keep_t0 = 0;
@@ -1706,10 +1696,6 @@ int gt5p_native_w4_vm(spu_context* ctx) {
             else if (op == 0x2A) { kr.packs++; kr.slot = (w4_rd32(ls, pc) >> 20) & 7u; }
             else if (op == 0x00) ck_done(ls, w4_ctx, &kr);
         }
-#ifdef GT5P_W4_REUSE_PROBE
-        const uint32_t rp_streams = rp ? w4_rd32(ls, w4_ctx + 0x250u) : 0u;
-        const uint64_t rp_t0 = rp ? __rdtsc() : 0u;
-#endif
 #ifdef W4_VM_PROF
         uint64_t _t0 = __rdtsc();
 #endif
@@ -1788,22 +1774,10 @@ int gt5p_native_w4_vm(spu_context* ctx) {
         g_w4_nat_op_cyc[op] += __rdtsc() - _t0;
         g_w4_nat_op_cnt[op]++;
 #endif
-#ifdef GT5P_W4_REUSE_PROBE
-        if (rp) {
-            const uint64_t rp_dt = __rdtsc() - rp_t0;
-            rpj.cyc[rp_group(op)] += rp_dt;
-            if (op < 45u) rpj.op[op] += rp_dt;
-            rp_after(&rpj, ls, w4_ctx, pc, op, rp_streams);
-        }
-        if (op == 0x04 && rp_skip_now() && rp_publish_none(ctx, w4_ctx)) { ctx->gpr[0] = saved_r0; return 1; }
-#endif
         pc = (pc + (uint32_t)k_w4_op_hw[op] * 2u) & 0x3FFFFu;
         w4_wr32(ls, w4_ctx + 0xF0u, pc);
         if (op == 0x00) break;
     }
-#ifdef GT5P_W4_REUSE_PROBE
-    if (rp) rp_finish(&rpj);
-#endif
     if (keep) { const uint64_t t = __rdtsc() - keep_t0; CK_ADD(CKS_CYC, t); if (keep_again) CK_ADD(CKS_CYC_AGAIN, t); }
     ctx->gpr[0] = saved_r0;
     return 1;

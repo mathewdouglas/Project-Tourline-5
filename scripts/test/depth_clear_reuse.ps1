@@ -8,14 +8,16 @@ New-Item -ItemType Directory -Force $dir | Out-Null
 @'
 from pathlib import Path
 import sys
-s = Path(sys.argv[1]).read_text(encoding='utf-8')
+sys.path.insert(0, sys.argv[3])
+from backend_text import backend_text
+s = backend_text(sys.argv[1])
 pieces = []
 for name, end in [('rsx_stencil_mask_pass', '/* The guest\'s depth test'),
                   ('depth_clear_flags', 'static u32 current_rt_off')]:
     start = s.index('static ' + ('int ' if name.startswith('rsx_') else 'u32 ') + name + '(')
     pieces.append(s[start:s.index(end, start)])
 Path(sys.argv[2]).write_text('\n'.join(pieces), encoding='utf-8')
-'@ | & "$root/.venv/Scripts/python.exe" - "$Runtime/libs/video/rsx_d3d12_backend.c" "$dir/clear_helpers.h"
+'@ | & "$root/.venv/Scripts/python.exe" - "$Runtime" "$dir/clear_helpers.h" "$PSScriptRoot/../diag"
 if ($LASTEXITCODE) { throw 'Helper extraction failed' }
 @"
 @echo off

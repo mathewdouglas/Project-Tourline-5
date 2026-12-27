@@ -9,6 +9,9 @@ scale, and projected ones, are drawn too. --cat: folders of the player's own pro
 that reads unit 13 must be understood in both forms; nothing is written.
 """
 import argparse, os, pathlib, re, shutil, subprocess, sys, tempfile
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'diag'))
+from backend_text import backend_text  # noqa: E402
 
 REPO = pathlib.Path(__file__).resolve().parents[2]
 HARNESS = r"""
@@ -169,7 +172,7 @@ ap.add_argument('--cat', nargs='*', default=[])
 a = ap.parse_args()
 cc = shutil.which('clang') or r'C:\Program Files\LLVM\bin\clang.exe'
 video = pathlib.Path(a.runtime) / 'libs/video'
-src = (video / 'rsx_d3d12_backend.c').read_text(encoding='utf-8')
+src = backend_text(video.parents[1])
 funcs = '\n'.join(func(src, x) for x in ('static int fp_scale_unit(char* hlsl, size_t cap, int u, int mip, int* mip_sites)\n{',
                                          'static int fp_border_unit_pre(char* hlsl, size_t cap, int u, const char* pre)\n{',
                                          'static int fp_border_unit(char* hlsl, size_t cap, int u)\n{'))

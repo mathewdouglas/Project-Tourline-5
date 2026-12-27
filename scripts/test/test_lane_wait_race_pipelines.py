@@ -13,6 +13,8 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / 'scripts' / 'diag'))
 import pair_coverage  # noqa: E402
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'diag'))
+from backend_text import backend_text  # noqa: E402
 
 
 def make_vp_record(words_le):
@@ -103,7 +105,7 @@ def test_switches_present():
     if rt.exists():
         spu = (rt / 'runtime' / 'spu' / 'spu_channels.c').read_text(encoding='utf-8', errors='replace')
         assert 'SPU_DEC_WAIT_US' in spu and 'SPU_DEC_NAP_US' in spu
-        rsx = (rt / 'libs' / 'video' / 'rsx_d3d12_backend.c').read_text(encoding='utf-8', errors='replace')
+        rsx = backend_text(rt)
         assert 'RSX_RACE_PREDICT' in rsx and 'GT5P_RACE_PIPELINES' in rsx
 
 

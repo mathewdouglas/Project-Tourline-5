@@ -131,7 +131,7 @@ extern "C" void gt5p_geotrace_start(void)
     if (h) CloseHandle(h);
 }
 
-/* The car body's batch entry (gt5p_cull_ab00) and native result (gt5p_carbatch_ad30):
+/* The car body's batch entry (gt5p_cull_ab00) and native result (gt5p_cull_ad30):
  * 'B' list, ntri, nvert, scratch with the batch's image; 'K' list, kept, stage, 0. */
 extern "C" void gt5p_geotrace_batch(const void* ctx, int kind, uint32_t a, uint32_t b, uint32_t c, uint32_t d)
 {

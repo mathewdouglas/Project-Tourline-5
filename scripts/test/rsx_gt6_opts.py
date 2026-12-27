@@ -12,10 +12,11 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'diag'))
+from backend_text import backend_text  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
 RT = Path(os.environ.get("PS3RECOMP_DIR", str(ROOT.parent / "ps3recomp-tourline5")))
-BACKEND = RT / "libs" / "video" / "rsx_d3d12_backend.c"
 CLANG = Path(r"C:\Program Files\LLVM\bin\clang-cl.exe")
 
 
@@ -61,12 +62,10 @@ typedef uint64_t u64;
 #define VC_N 8192u
 #define SSH_RING_N 16u
 
-typedef struct {{ u32 stamp; }} RsxWwSnapshot;
 typedef struct {{ u32 S, loc, lo, hi; }} GfStream;
 typedef struct {{ u32 dst, src_lo, base, region; int reused, cached; }} GfPlace;
 typedef struct {{ u64 key; u32 seen, streak, gen, vmin, vmax, hib;
-                 u32 cvmin, cvmax, chib, dst, src_lo, len, region, clean, vframe, cool_until; u8 used, copy, vol, miss;
-                 RsxWwSnapshot watch; }} VcEnt;
+                 u32 cvmin, cvmax, chib, dst, src_lo, len, region, clean, vframe, cool_until, kept; u8 used, copy, vol, miss; }} VcEnt;
 
 typedef struct {{
     u32 raw, off, w, h, fmt, ctrl1;
@@ -129,12 +128,7 @@ static u8 s_guest_mem[65536];
 static u32 s_vper_off = 0, s_vc_frame = 1, s_vper_resume = 0, s_vper_gen = 1, s_vc_max = 1u << 20;
 static u32 s_vper_dirty_lo = ~0u, s_vper_dirty_hi = 0, s_gf_region = 0;
 static u64 s_vs_vchit, s_vs_vccopy, s_vs_vccopyb, s_vs_vcmiss, s_vs_vcflush, s_vs_vchitb, s_vs_vcfree;
-static int g_ps3_w4_pub_shadow_open = 0;
-static struct {{ void (*on_vtx_cache_hit)(u32, u32, u32); }} g_ps3_w4_pub_shadow;
 
-static int vc_watch_mode(void) {{ return 0; }}
-static int vc_watch_reuse(VcEnt* e, u32 loc, int strict) {{ (void)e; (void)loc; (void)strict; return 0; }}
-static void vraw_watch_begin(u32 loc, u32 lo, u32 len, RsxWwSnapshot* s) {{ (void)loc; (void)lo; (void)len; s->stamp = 0; }}
 static int vraw_cmp(const u8* m, u32 loc, u32 so, u32 n) {{ (void)loc; return memcmp(m, s_guest_mem + so, n) != 0; }}
 static int vraw_copy(u8* m, u32 loc, u32 so, u32 n) {{ (void)loc; memcpy(m, s_guest_mem + so, n); return 1; }}
 
@@ -303,7 +297,7 @@ int main(void)
 
 
 def main() -> int:
-    src = BACKEND.read_text(encoding="utf-8", errors="replace")
+    src = backend_text(RT)
     with tempfile.TemporaryDirectory() as td:
         td = Path(td)
         cpath = td / "test_gt6_opts.c"

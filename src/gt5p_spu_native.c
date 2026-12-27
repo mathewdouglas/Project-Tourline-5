@@ -148,7 +148,6 @@ void gt5p_spu_sorted_walk_end(spu_context* ctx)
 #include <intrin.h>
 #endif
 static volatile long long s_clears, s_clear_words;
-static volatile long long s_fills, s_fill_bytes;
 static void native_report2(void)
 {
     if (!s_stats) return;
@@ -158,8 +157,6 @@ static void native_report2(void)
     if (now - was < 5000 || InterlockedCompareExchange64(&t0, now, was) != was) return;
     fprintf(stderr, "[spu-native] GT5 table clears %lld (%lld words)%c",
             InterlockedExchange64(&s_clears, 0), InterlockedExchange64(&s_clear_words, 0), 10);
-    fprintf(stderr, "[spu-native] GT5 bulk fills %lld (%lld bytes)%c",
-            InterlockedExchange64(&s_fills, 0), InterlockedExchange64(&s_fill_bytes, 0), 10);
 }
 /* LS 0x4C14: zeroes words r15, r15+4, ... up to r6 (1280) at local store
  * r83 + r15 (lqx, cwx, shufb of r7 = 0, stqx; ~3% of the lane time). Here the
@@ -185,136 +182,6 @@ void gt5p_spu_clear_words(spu_context* ctx)
     }
     if (!check) for (int i = 0; i < 4; i++) ctx->gpr[15]._u32[i] += (end - 4) - r15;
     if (s_stats) { InterlockedIncrement64(&s_clears); InterlockedAdd64(&s_clear_words, (end - 4 - r15) / 4); native_report2(); }
-}
-
-/* BCUS98114-v104 b01697100, LS 0x5BA8: repeat r5 up to r3 in 16-byte
- * lines. Advance all but the final iteration; the lifted remainder produces
- * the exact final r4/r82, PC and successor. The span is modular uint32_t;
- * LS addresses wrap independently and quadword stores discard low bits.
- * Inspired by gt5-recomp's nfill_fast (MIT, MormonFTP-hub, 2026).
- * GT5P_NATIVE_FILL=1 opts in while measured; default/0 stays lifted.
- */
-static int s_fill_mode = -1;
-static void fill_lines(uint8_t* dst, uint32_t bytes, const uint32_t be[4])
-{
-    if (!(be[0] | be[1] | be[2] | be[3])) { memset(dst, 0, bytes); return; }
-    for (uint32_t off = 0; off < bytes; off += 16) memcpy(dst + off, be, 16);
-}
-void gt5p_spu_fill_lines(spu_context* ctx)
-{
-    int enabled = __atomic_load_n(&s_fill_mode, __ATOMIC_ACQUIRE);
-    if (enabled < 0) {
-        const char* e = getenv("GT5P_NATIVE_FILL");
-        enabled = e && *e == '1';
-        if (getenv("SPU_LS_WATCH") || getenv("SPU_SMC_WATCH")) enabled = 0;
-        __atomic_store_n(&s_fill_mode, enabled, __ATOMIC_RELEASE);
-    }
-    if (!enabled || native_mode() != 1 ||
-        (ctx->int_enable && (ctx->event_status & ctx->event_mask)) ||
-        (ctx->image_id == 2 && ctx->policy_mode) ||
-        g_spu_ls_watch_n > 0 || g_spu_smc_watch > 0) return;
-    const uint32_t from = ctx->gpr[4]._u32[0];
-    const uint32_t span = ctx->gpr[3]._u32[0] - from;
-    if ((span & 15u) || span < 64u || span > SPU_LS_SIZE) return;
-    const uint32_t bytes = span - 16u, a = from & (SPU_LS_MASK & ~15u);
-    const uint32_t first = bytes < SPU_LS_SIZE - a ? bytes : SPU_LS_SIZE - a;
-    uint32_t be[4];
-    for (unsigned k = 0; k < 4; k++) be[k] = SPU_BSWAP32(ctx->gpr[5]._u32[k]);
-    fill_lines(ctx->ls + a, first, be);
-    fill_lines(ctx->ls, bytes - first, be);
-    for (unsigned k = 0; k < 4; k++) ctx->gpr[4]._u32[k] += bytes;
-    if (s_stats) {
-        InterlockedIncrement64(&s_fills); InterlockedAdd64(&s_fill_bytes, bytes); native_report2();
-    }
-}
-
-/* Register promotion of hot lifted functions (GT5 Phase 44).
- *
- * scripts/spu_regpromo.py gives each function listed under "spu_regpromo" in
- * config/targets.json a copy that keeps the SPU registers it uses in C locals
- * (<fn>_rp), and makes the function's first statement a switch on this mode:
- * GT5P_SPU_REGPROMO=0 the lifted code as before (default until measured);
- * 1 the promoted copy; 2 check: every GT5P_SPU_REGPROMO_CHECK_EVERY-th entry
- * (default 64) runs the original and the promoted body from the same state as
- * far as their first exit, compares registers, pc, interrupt enable and the
- * whole local store, puts the state back and lets the original run. Counts
- * every 5 s; the first 16 mismatches are printed in full. 3: A/B within one
- * boot, the promoted copy while g_spu_exp is set (SPU_EXP_AB=1 with
- * SPURS_LANE_CYC=1 flips it every 5 s; scripts/diag/abcyc.py --key exp). */
-volatile int g_gt5p_spu_regpromo = -1;
-int gt5p_spu_regpromo_init(void)
-{
-    const char* e = getenv("GT5P_SPU_REGPROMO");
-    int m = e ? atoi(e) : 0;
-    if (m < 0 || m > 3) m = 0;
-    if (m && g_gt5p_spu_regpromo < 0)
-        fprintf(stderr, "[spu-regpromo] mode %d%s%c", m, m == 2 ? " (check)" : m == 3 ? " (A/B on g_spu_exp)" : "", 10);
-    g_gt5p_spu_regpromo = m;
-    return m;
-}
-
-static SPU_THREAD_LOCAL uint8_t* t_rp_ls0;
-static SPU_THREAD_LOCAL uint8_t* t_rp_lsA;
-static SPU_THREAD_LOCAL unsigned t_rp_n;
-static volatile long long s_rp_checks, s_rp_bad;
-static volatile long s_rp_printed;
-
-static void rp_report(void)
-{
-    static volatile long long t0;
-    long long now = (long long)GetTickCount64(), was = t0;
-    if (!was) { InterlockedCompareExchange64(&t0, now, 0); return; }
-    if (now - was < 5000 || InterlockedCompareExchange64(&t0, now, was) != was) return;
-    fprintf(stderr, "[spu-regpromo] check: %lld compared, %lld differ%c",
-            InterlockedExchange64(&s_rp_checks, 0), InterlockedExchange64(&s_rp_bad, 0), 10);
-}
-
-void gt5p_spu_regpromo_check(spu_context* ctx, void (*orig)(spu_context*),
-                             void (*promo)(spu_context*), uint32_t block)
-{
-    static int every = 0;
-    if (!every) { const char* e = getenv("GT5P_SPU_REGPROMO_CHECK_EVERY"); every = e && atoi(e) > 0 ? atoi(e) : 64; }
-    if ((t_rp_n++ % (unsigned)every) != 0) return;
-    if (!t_rp_ls0) {
-        t_rp_ls0 = (uint8_t*)malloc(SPU_LS_SIZE);
-        t_rp_lsA = (uint8_t*)malloc(SPU_LS_SIZE);
-        if (!t_rp_ls0 || !t_rp_lsA) { free(t_rp_ls0); free(t_rp_lsA); t_rp_ls0 = t_rp_lsA = NULL; return; }
-    }
-    static SPU_THREAD_LOCAL u128 g0[128], gA[128];
-    const uint32_t pc0 = ctx->pc, ie0 = ctx->int_enable;
-    memcpy(g0, ctx->gpr, sizeof g0);
-    memcpy(t_rp_ls0, ctx->ls, SPU_LS_SIZE);
-    orig(ctx);
-    const uint32_t pcA = ctx->pc, ieA = ctx->int_enable;
-    memcpy(gA, ctx->gpr, sizeof gA);
-    memcpy(t_rp_lsA, ctx->ls, SPU_LS_SIZE);
-    memcpy(ctx->gpr, g0, sizeof g0); ctx->pc = pc0; ctx->int_enable = ie0;
-    memcpy(ctx->ls, t_rp_ls0, SPU_LS_SIZE);
-    promo(ctx);
-    int bad_reg = -1;
-    for (int r = 0; r < 128 && bad_reg < 0; r++)
-        if (memcmp(&gA[r], &ctx->gpr[r], sizeof gA[r])) bad_reg = r;
-    int bad_ls = -1;
-    if (memcmp(t_rp_lsA, ctx->ls, SPU_LS_SIZE))
-        for (int a = 0; a < SPU_LS_SIZE; a += 16)
-            if (memcmp(t_rp_lsA + a, ctx->ls + a, 16)) { bad_ls = a; break; }
-    const int bad = bad_reg >= 0 || bad_ls >= 0 || pcA != ctx->pc || ieA != ctx->int_enable;
-    if (bad && InterlockedIncrement(&s_rp_printed) <= 16) {
-        fprintf(stderr, "[spu-regpromo] MISMATCH block 0x%X img=%d: pc %05X/%05X ie %u/%u",
-                block, ctx->image_id, pcA, ctx->pc, ieA, ctx->int_enable);
-        if (bad_reg >= 0)
-            fprintf(stderr, " r%d %08X%08X%08X%08X/%08X%08X%08X%08X", bad_reg,
-                    gA[bad_reg]._u32[0], gA[bad_reg]._u32[1], gA[bad_reg]._u32[2], gA[bad_reg]._u32[3],
-                    ctx->gpr[bad_reg]._u32[0], ctx->gpr[bad_reg]._u32[1],
-                    ctx->gpr[bad_reg]._u32[2], ctx->gpr[bad_reg]._u32[3]);
-        if (bad_ls >= 0) fprintf(stderr, " ls 0x%05X", bad_ls);
-        fprintf(stderr, "%c", 10);
-    }
-    memcpy(ctx->gpr, g0, sizeof g0); ctx->pc = pc0; ctx->int_enable = ie0;
-    memcpy(ctx->ls, t_rp_ls0, SPU_LS_SIZE);
-    InterlockedIncrement64(&s_rp_checks);
-    if (bad) InterlockedIncrement64(&s_rp_bad);
-    rp_report();
 }
 
 /* GT5P_SPU_CAPTURE=<file>: with scripts/diag/spu_capture_patch.py, append

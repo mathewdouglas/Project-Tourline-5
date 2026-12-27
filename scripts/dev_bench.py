@@ -40,7 +40,6 @@ LLVM_BIN = r"C:\Program Files\LLVM\bin"
 
 SPU_POST_LIFT = (
     "spu_native_patch.py",
-    "spu_regpromo.py",
     "spu_region.py",
     "spu_ib_direct.py",
     "spu_w6_merge.py",

@@ -5,6 +5,8 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'diag'))
+from backend_text import backend_text  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
 RUNTIME = Path(os.environ.get("PS3RECOMP_DIR", ROOT.parent / "ps3recomp-tourline5"))
@@ -12,7 +14,7 @@ sys.path.insert(0, str(ROOT / "scripts"))
 
 
 def test_86_cull_front_face():
-    backend = (RUNTIME / "libs/video/rsx_d3d12_backend.c").read_text(encoding="utf-8")
+    backend = backend_text(RUNTIME)
     assert "RSX_CULL_FRONT_FACE_ALWAYS" in backend, "missing RSX_CULL_FRONT_FACE_ALWAYS"
     start = backend.index("static int rsx_depth_clip_on(void)")
     end = backend.index("static u32 rsx_blend_key(", start)
@@ -101,7 +103,7 @@ int main(void) {
 
 
 def test_88_offscreen_frame_budget():
-    backend = (RUNTIME / "libs/video/rsx_d3d12_backend.c").read_text(encoding="utf-8")
+    backend = backend_text(RUNTIME)
     assert "RSX_PSO_WAIT_OFFSCREEN_FRAME_MS" in backend, "missing RSX_PSO_WAIT_OFFSCREEN_FRAME_MS"
     assert "rem_frame < (ULONGLONG)wait_ms" in backend, "missing per-draw vs per-frame clamp"
     assert "took >= (ULONGLONG)wait_ms && ngu < 64" in backend, "gave_up[] must only record per-draw timeouts"

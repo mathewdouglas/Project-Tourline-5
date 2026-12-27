@@ -24,7 +24,7 @@ import sys
 import tempfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "diag"))
-from cwake_build import CLANG, env_vc
+from clang_env import CLANG, env_vc
 import w4_region as gen
 
 DRIVER = r"""

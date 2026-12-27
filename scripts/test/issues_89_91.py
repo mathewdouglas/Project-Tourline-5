@@ -1,15 +1,19 @@
 """Regression tests for 0.3.2 fixes/features: GitHub issues #89, #90, #91."""
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import tempfile
+import sys
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'diag'))
+from backend_text import backend_text  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
 RUNTIME = Path(os.environ.get("PS3RECOMP_DIR", ROOT.parent / "ps3recomp-tourline5"))
 
 
 def test_89_tex_ww_dense_dirty():
-    backend = (RUNTIME / "libs/video/rsx_d3d12_backend.c").read_text(encoding="utf-8")
+    backend = backend_text(RUNTIME)
     assert "RSX_TEX_WW_DENSE_DIRTY" in backend, "missing RSX_TEX_WW_DENSE_DIRTY rollback"
     assert "const int ww_dirty = (ww_now && c->ww_gen && !ww_clean && dense_dirty);" in backend
     assert "(ww_clean && (s_tww_check || c->ww_skips >= 128u)) || ww_dirty" in backend
@@ -49,7 +53,7 @@ typedef uint16_t u16;
 typedef uint8_t  u8;
 typedef uint32_t u32;
 typedef uint64_t u64;
-static int s_pad_in_race;                 /* declared near the top of cellPad.c */
+static int s_pad_in_race, s_pad_race_menu, s_pad_kbd_arrows;   /* declared near the top of cellPad.c */
 static u64 GetTickCount64(void) { return 0; }
 #define CELL_PAD_CTRL_UP    (1 << 4)
 #define CELL_PAD_CTRL_RIGHT (1 << 5)
@@ -116,6 +120,7 @@ int main(void) {
     )
     subprocess.run(["cmd", "/c", str(work / "build.cmd")], check=True)
     subprocess.run([str(work / "test.exe")], check=True)
+    shutil.rmtree(work, ignore_errors=True)
     print("[PASS] #90 right-stick-to-D-Pad (RA) & controller/keyboard speed hotkeys verified")
 
 
@@ -127,7 +132,7 @@ def test_91_launcher_rpcs3_log_dir():
 
 
 def test_92_93_cull_polarity_and_cube_mips():
-    backend = (RUNTIME / "libs/video/rsx_d3d12_backend.c").read_text(encoding="utf-8")
+    backend = backend_text(RUNTIME)
     assert "no_cull_ff = (st && st->front_face == 0x0900u) ? 4u : 0u;" in backend, "missing #92 CW-only mirror bit2"
     assert "RSX_TEX_CUBE_MIPS" in backend, "missing #93 RSX_TEX_CUBE_MIPS rollback"
     assert "sv.TextureCube.MipLevels = levels;" in backend, "cube SRV must expose full mip chain"

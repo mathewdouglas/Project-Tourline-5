@@ -18,7 +18,7 @@ import subprocess
 import tempfile
 
 REPO = pathlib.Path(__file__).resolve().parents[2]
-RT = pathlib.Path(r"D:\pt5-040-2dfast\runtime")
+RT = pathlib.Path(os.environ.get("PS3RECOMP_DIR") or REPO / "scratch" / "runtime")
 if not RT.exists():
     RT = REPO.parent / "ps3recomp-tourline5"
 
@@ -40,6 +40,9 @@ typedef struct { uint64_t addr; void (*func)(ppu_context*); const char* name; } 
 PPU_THREAD_LOCAL void (*g_trampoline_fn)(void*) = nullptr;
 }
 
+extern "C" volatile int g_ps3_ab = -1;             /* no GT5P_AB test */
+void gt5p_free_look_need_camera(bool) {}
+bool gt5p_free_look_chain_camera(uint32_t, bool (*)(uint32_t), void (*)(uint32_t, bool), uint32_t*) { return false; }
 static std::unordered_map<uint64_t, void (*)(ppu_context*)> g_reg;
 extern "C" void ppu_register_function(uint64_t addr, void (*fn)(ppu_context*)) {
     g_reg[addr] = fn;
@@ -331,7 +334,7 @@ def main():
         hp.write_text(HARNESS, encoding="utf-8")
         exe = td / "test_lod.exe"
         incs = (
-            f'-I"{REPO / "src"}" -I"{REPO / "external" / "tomlplusplus"}" '
+            f'-I"{REPO / "src"}" -I"{RT / "libs" / "input"}" -I"{REPO / "external" / "tomlplusplus"}" '
             f'-I"{RT / "include"}" -I"{RT / "runtime" / "ppu"}" '
             f'-I"{RT / "runtime" / "memory"}" -I"{RT / "runtime" / "syscalls"}"'
         )

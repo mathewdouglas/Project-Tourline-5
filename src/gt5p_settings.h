@@ -69,6 +69,8 @@ struct Gt5pSettings {
     int ai_driver_pad = 0;          /* controller buttons for the same, 0 off (GT5P_AI_DRIVER_PAD) */
     int ray_tracing_key = 0x73;     /* keyboard VK that turns ray tracing off and on (default VK_F4; 0 off, GT5P_RT_KEY) */
     int ray_tracing_pad = 0;        /* controller buttons for the same, 0 off (GT5P_RT_PAD) */
+    int ra_menu_key = 0;            /* keyboard VK that opens and closes the game's adjustments menu in a race, 0 off (GT5P_RA_KEY) */
+    int ra_menu_pad = 0;            /* controller buttons for the same, 0 off (GT5P_RA_PAD) */
     int ai_driver_key = 0x76;       /* keyboard VK that hands the car to the game's AI and back (default VK_F7; 0 off) */
     int speed_hotkey_key = 0x71;    /* keyboard VK for speed toggle (default VK_F2 = 0x71; 0 off, #90) */
     int button_prompts   = 0;       /* 0 auto, 1 PlayStation, 2 Xbox, 3 Nintendo, 4 keyboard (gt5p_glyphs.h) */

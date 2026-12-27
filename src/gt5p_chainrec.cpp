@@ -457,7 +457,7 @@ void gt5p_chain_ready_store(spu_context* ctx) {
     s_ring.leave(slot);
 }
 
-/* b0196FF40 0x10754: W4 command-block publication (called from gt5p_w4_pub_cmd_prep).
+/* b0196FF40 0x10754: W4 command-block publication.
  * Reads REAL active body slot from LS 0x12E0 (NOT 0x12F0) and cross-checks against
  * the per-spu_context execution token established at wwsjob 0x31B0. */
 void gt5p_chain_w4_pub(spu_context* ctx) {

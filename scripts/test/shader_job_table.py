@@ -3,10 +3,13 @@ import os
 from pathlib import Path
 import re
 import subprocess
+import sys
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'diag'))
+from backend_text import backend_text  # noqa: E402
 
 root = Path(__file__).resolve().parents[2]
 runtime = Path(os.environ.get('PS3RECOMP_DIR', root.parent / 'ps3recomp-tourline5'))
-source = (runtime / 'libs/video/rsx_d3d12_backend.c').read_text(encoding='utf-8')
+source = backend_text(runtime)
 folder = root / 'scratch/shader-job-table'
 folder.mkdir(parents=True, exist_ok=True)
 

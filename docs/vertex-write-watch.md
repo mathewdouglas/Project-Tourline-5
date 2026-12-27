@@ -1,5 +1,8 @@
 # Vertex-cache write tracking prototype
 
+**Removed in 0.8.9** (code, switches and tests): it brought no gain. The text
+below describes it as it was; the code is in the history before 0.8.9.
+
 Implemented 2026-11-12 for the current BCUS98114-v104 runtime. **Off by
 default. Measured live the same day: correct (0 mismatches) but ~1.6 ms a
 frame slower in the FIFO walk; see "Live result" at the end. Do not enable.** Claude's separate

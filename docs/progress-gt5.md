@@ -13,6 +13,214 @@
 - **Not checked:** a real controller in the launcher (XInput and SDL reading is written, the tests send its button messages), other PCs' presets, screens smaller than 1280 pixels on a real handheld, and 02.11 with the real game.
 - **Tests that build the launcher** need more sources now: `scripts/test/launcher_build.py`.
 
+**2026-12-27, `feature/0.8.9-record`: ray tracing in menus: shade that stayed behind on a turning car, stripes behind the main menu, a light that jumped.**
+
+- **A faint second wheel arch on the bumper of a turning car** (car list, reported by the user, who also saw what it was: the front arch's
+  shade, left behind). `RSX_RT_STILL` adds up to 128 pictures at the same place on the screen while nothing moves. A part counts as moved
+  when it is not where it was at the last movement, but parts only became known at a movement: none was ever known, none ever moved, and
+  the camera of the car list stands still. The log counted 12,963 still pictures in a row with the car turning.
+- **`RSX_RT_STILL_NEW` (1; `0` as before):** a part not known yet counts as a movement when nothing known stood in its place, and is
+  known from then on. The arch is gone, the car list never counts as still. It was there in every place where something moves before
+  a camera that does not. The first version counted every new part: a paused race never came to rest, because a few parts of the
+  parked cars are new shapes in each picture.
+- **Two wrong explanations before that,** both taken back out: rays that go through the hollow car (`RSX_RT_SUN_BACK`), and the 18 cm
+  in which a car's paint sees no shade. Also wrong: "it is there without ray tracing". `RSX_RT=0` in the file of `RSX_LIVE_ENV` does nothing,
+  and a line taken out of that file keeps its last value: write every switch in each time.
+- **A torn bright patch on the wing beside a door mirror:** a traced reflection did not see what is nearer than 0.35 m, so the mirror's
+  was cut off. `RSX_RT_REFL_NEAR` (0.05 m; `0.35` as before). No speckle on the cars of a race.
+- **Stripes and hard shadows in the car list and in the hall behind the main menu:** both were taken for a track by their number of
+  parts. `RSX_RT_ROOM_CAR` (1; `0` as before): with fewer than 8 parts fixed in the world for three pictures it is a room (car list 0,
+  the dark hall 1, a race 50 and more). While a race runs it is a track whatever is drawn: `g_rsx_in_race`, from the screens the game
+  loads. Outside races the game's files do not say enough: it reads none on the way back to the main menu, and dealerships and the car
+  show have none of their own.
+- **Lines through shadows and floors, from the middle of the picture down** (reported twice: the white town and the dark hall behind the
+  main menu; also the opening car show): rays are traced at half the picture's size, so the middle of each of their pixels lies exactly
+  on the border between two rows of the picture's depth, and rounding took now one row, now the other. On a floor or road seen
+  at a low angle the next row is far away, so it was shaded as if it lay under itself. `RSX_RT_DEPTH_SNAP` (1; `0` as before): a push of
+  0.00006 of the picture always takes the same row. In view 7 of the car show the lower half's ripple went from 40% of the
+  samples to 9%, as in the upper half; the hall is clean. It was at every size tried on paper (720p to 2160p) and in both ray tracing
+  paths. `RSX_RT_ROOM_MIRROR` (the entry below) had only hidden it there; the dark hall's lines were not the floor shading itself.
+- **The view flashed in the opening car show** (seen by the user in a debug view): the game draws the car and the room once more through a
+  camera mirrored below the floor, with as many objects as the real one, and "the camera that explains the most objects" was now one, now
+  the other. With the mirrored one all rays, and the motion vectors, started below the floor. `RSX_CAM_HAND` (1; `0` as before):
+  a mirrored camera is left-handed, and is taken only when no other is there. 60 of 60 pictures steady (before: 3 to 9 of 24 wrong).
+  Monza's cameras are right-handed too.
+- **Parts of a car missing for the rays for a moment:** the meshes the rays know have room for 1M triangles. Turning and parked cars bring
+  some new ones in every picture, so it was full after 100 to 200 pictures in the car list and in a paused race (a race: 1000 and
+  more), and was then emptied: up to 870 of 1550 parts were not there in the next picture, 60 in the one after, and the track out of
+  view was forgotten. `RSX_RT_STORE` (1; `0` as before): a ring, the oldest go, as many as needed. Parts over a picture's limit for new meshes
+  go with the shapes of that picture alone instead of waiting. `RSX_RT_STORE_LOG=1` in the file of `RSX_LIVE_ENV` lists such pictures.
+  `scripts/test/rt_store.py`: 47,428 random meshes in and out, no two in the same room, none lost.
+- **The light behind the main menu slid and jumped:** c466 is not always a direction there. `RSX_RT_SUN_UNIT` (1; `0` as before): a
+  light's direction has a length of 1 within 0.00008. `RSX_RT_SUN_LOG=<lines>` lists each change of the light and of room or track.
+- **Checked with all of it:** 01.04 car show, dark hall, car list (a full turn), a paused race (1931 pictures at rest without a break) and
+  Monza with 4x MSAA and with DLSS Quality; 02.11 hangar, car list and a crowded Monza with DLSS Quality. Its cost in FPS was not measured,
+  and the white town was not seen again (its place is chosen at random).
+- **`RSX_SELF_FAR` follows `g_rsx_in_race` now,** not the SPU's race scope.
+- **Four crowded races on 8 threads at 1080p, before these changes, all pictures right:** 01.04 with ray tracing Full, DLSS Quality and Frame Generation;
+  02.11 with ray tracing Full, FSR Quality and AMD's Frame Generation; 01.04 with XeSS Quality; 02.11 with ray tracing Full and 4x MSAA.
+- **`GT5P_AB=8f` is fair:** with both sides the same, -0.17% +- 0.77 and +0.13% +- 0.76. So the cost of `RSX_SELF_FRESH` with
+  `RSX_SELF_FAR` at 4x MSAA on 01.04 (-1.33% +- 0.81) is real; on 02.11 -0.45% +- 0.55.
+
+**2026-12-27, `feature/0.8.9-record`: glass that showed an old picture, stripes in the opening car show with ray tracing, and the two-player car page.**
+
+- **Glass (every setting, with and without ray tracing):** in Hangar-7 behind the main menu the sky, the hills and the
+  aircraft behind the windows went black every few pictures, and in the opening car show a Jaguar's headlamps were
+  empty: the glass showed the floor from before the car was drawn. Such glass reads the picture it is drawn into, and draws
+  with no texture-cache invalidate between them shared one copy of it (`RSX_SELF_EPOCH`, since 0.3.3). The game draws the
+  car's mirror image, its lamp glass, the car and the same glass again after one invalidate.
+- **`RSX_SELF_FRESH` (1; `0` as before; `3` in turn):** a copy is shared only while nothing but such glass was drawn into the
+  target since. `[present-thread]` counts the others as `out of date`. Checked: 30 pictures of the hangar with a steady sky
+  (before: brightness between 40 and 16 from one picture to the next), a Ferrari Enzo's lamps from six sides (6 copies out of
+  date a picture). Offline: `scripts/test/self_read_share.py`.
+- **Its cost, in turn within one race** (crowded Monza, car 37, 1440p, no ray tracing): DLSS Quality -0.12% +- 0.90 FPS over
+  562 pairs; 4x MSAA without an upscaler -1.69% +- 0.86 over 610 pairs. One more copy a picture; it stays on.
+- **Stripes on the floor of the opening car show (ray tracing):** a room is told from a track by its number of parts, and a
+  detailed car on a shiny floor is 173 to 408 of them, so the floor got a track's corner shading and shaded itself.
+  `RSX_RT_ROOM_MIRROR` (1; `0` as before): where a third or more of the parts is drawn mirrored below the floor it is a room,
+  whatever the number. What was gathered over the frames before is dropped when a room follows a track. Three cars checked.
+- **The way there for tests:** main menu, back, "Do you want to start the demonstration?", yes. The place behind the main
+  menu is chosen anew each time one comes back from GT Mode.
+- **Two-player car page:** each car is a 640x1080 picture there, which `RSX_SPLIT_SCREEN` did not know, so it was stretched and
+  had no MSAA. Now 1280x1440 a car at 1440p and 960x1080 at 1080p, with MSAA, also with HDR on. Races checked too: 1920x540
+  a player at 1080p with FSR, 1280x360 at 720p.
+  With ray tracing Full, DLSS and frame generation both halves are right on the grid; not looked at while driving.
+- **Seen and still open:** in the canyon behind the main menu a car door has the game's own reflection for a moment after a
+  camera cut while the rest is traced; in the old town a faint blue light on the ground beside a dark blue car (both ray tracing).
+- **01.04 with a fresh profile against 0.8.8** (`gt5_b103a`, crowded Monza, five uncapped races each): 97.2 against 93.9 FPS
+  (+3.5%), slowest 1% 15.9 against 19.4 ms, walker 8.5 against 9.1 ms.
+- **02.11 with a fresh profile against 0.8.8** (`gt5_211_b105p`, five uncapped races each, without each side's first): 91.4
+  against 89.4 FPS (+2.2%), slowest 1% 19.6 against 21.7 ms, walker 8.1 ms in both. The first race of a set is slow (68.8 and
+  85.5 FPS) because the harness starts it with an empty shader cache. An earlier comparison that day did not count: the
+  renderer had changed between its profile and its build.
+- **The graphics card's time rose there from 3.51 to 4.16 ms:** `RSX_SELF_FRESH` made 5 to 6 more copies of the whole
+  picture for glass on the cars of a crowded grid (57 to 64 MiB a picture instead of 26).
+- **`RSX_SELF_FAR` (5.5; `0` never):** in a race glass keeps the shared copy, as before, on a car so far off that a metre of it is
+  less than 5.5 hundredths of half the picture's height (about 30 m; a lamp of 12 pixels at 1080p). Menus and showrooms are
+  not touched. Measured on the same crowded grid, one exe, three races each after a warm-up race: graphics card 3.57 ms
+  without `RSX_SELF_FRESH`, 4.21 with it everywhere, 3.82 with this rule; 26, 60 and 49 MiB of copies. FPS the same within the
+  spread (90.5, 90.2, 90.7).
+
+**2026-12-27, `feature/0.8.9-record`: two-player races are drawn at the output's size (#107).**
+
+- **What was wrong:** the game draws each player's half as its own 3D picture of half the height. The renderer did not
+  know those as the 3D picture, so each half stayed at 1280x540 whatever the resolution setting, without MSAA, and
+  the camera shake meant for DLSS and FSR stayed on with nothing to take it out: a coarse, trembling picture.
+- **`RSX_SPLIT_SCREEN` (1; `0` as before):** a half-height scene is recognised (`[split] two players` in the log) and
+  each half is drawn as wide as the output and half as high. With an upscaler chosen below full size both halves
+  together have at most 1440 lines. No upscaler, motion vectors or ray tracing pass runs there; MSAA and HDR do.
+- **Checked on 01.04, High Speed Ring, 1440p, DLSS Quality:** 2560x720 a player with 4x MSAA, 60 FPS held, replay
+  about 6 ms. Pause menu, the way back to the menus and a one-player race afterwards (DLSS at 1706x960 again) are
+  right. With ray tracing and HDR switched on both halves look the same. Not checked: 02.11, 720p, 1080p, FSR.
+- **Not a fault: the dark road just after High Speed Ring's start line** (hard edge across the road, also in 0.8.8 and with
+  ray tracing). `RSX_CAP` of nine pictures: seen from the sun, the building beside the line covers the whole road in the
+  nearest shadow map, and the edge is where the building ends.
+- **For tests:** `PAD_FILE2=<path>` is a second scripted controller; `RSX_PASS_LOG=<path>` lists the next picture's
+  passes once that file appears.
+
+**2026-12-27, `feature/0.8.9-record`: a thread for the D3D12 calls is measured and taken out; keeping cubes for the picture being drawn costs nothing and stays.**
+
+- **`RSX_RECORD_THREAD` is gone.** On a crowded grid (Monza, RTX 4060) the calls that go into the command list are
+  9,027 a picture and take 1.03 ms in all, 0.11 us each. Putting one in a queue costs about as much as making it, so the
+  replay could not win anything worth having. What makes the replay 7 to 8 ms is everything around the calls.
+- **It also hung.** 12 of 16 starts stopped in the opening movie or the menus: the GPU never finished a picture, with no
+  device removed and no error from D3D12. 0 of 16 without it, in the 0.8.8-era exe and in this one. No call came from another
+  thread, the list's method table never changed, and it hung with every call waited for too. The cause was not found.
+- **So the codebase review's point about one recording thread is answered:** true, but it is not what costs time.
+- **`RSX_COPY_SNAP_ALL=3`, 1,249 pairs in one race:** FPS -0.20% +- 0.44, cycles +0.81% +- 0.71, no copy waits in
+  either way. No gain at Monza; it stays on because the old way handed out wrong textures (`copy_snap_replay.py`).
+- **01.04 of this branch, 16 starts and one race:** no hang, pictures right in five views.
+
+**2026-12-27, `feature/0.8.9-record`: the renderer in 14 parts, the unused renderers out of the build, and the first offline tests of the 0.8.9 work.**
+
+- **`rsx_d3d12_backend.c` (35,638 lines) is 2,961 lines and 14 parts in `libs/video/d3d12/`.** It stays one program:
+  the parts are included in their old order. The text after the preprocessor (6.6 MB, line numbers set to 0) is the
+  same before and after, so the split cannot change what the renderer does. `scripts/diag/backend_text.py` gives
+  the whole text to the tests that cut functions out of it.
+- **The runtime's three other renderers (12,534 lines) stay out of the build** (`PS3RECOMP_RSX_D3D12_ONLY`, a CMake
+  option of the runtime that this port sets). `RSX_LIVE_DRAW=1`, a switch of the first weeks, is gone with them.
+- **Tests, all exact:** `ppu_fp.py` (249 million results with and without FMA), `ppu_vfma.py` (320 million),
+  `fp_constants.py`, `rsx_packet_state.py`, `rsx_ts_hash.py`, `rsx_vcb_wb.py`, `record_thread.py` on the software
+  renderer and on the graphics card.
+- **`copy_snap_replay.py`:** the way before `RSX_COPY_SNAP_ALL` gave 968 wrong textures of 53,567 and 377 waits on
+  random moves; now 0 and 0. How often the game gets into that is not known.
+- **The record thread gives nothing for plain calls:** 6,000 draws take the calling thread 0.84 ms directly and
+  0.96 ms through the queue on an RTX 4060. Only a race can show whether the game's own lists are different.
+- **Seven tests that cut code out of the renderer do not run,** and did not before the split either: their
+  stand-ins are older than the code (`rsx_gt6_opts`, `pso_async`, `rt_self_read`, `self_read_share`,
+  `shader_window`, `issues_85_88`, `issues_89_91`). Six more were repaired or only needed `third_party/dxc`, and pass.
+- **Clean lift and 01.04 build:** the exe is 3.2 MB smaller, and the 39,544 calls that asked whether a thread's
+  variables were set up are all gone.
+- **`ppu_opt_check.py` knows `ppu_fp.h`:** 5,000 functions, 80,000 runs, 0 differ. **`spu_merge_fuzz.py`** gives
+  loops that never ended small counts too, so all nine new loops of W4 are compared (`FUZZ_ONLY=<address>` for one).
+
+**2026-12-27, `feature/0.8.9-record`: five hidden costs in the compiled code, read from the 0.8.8-era exe. Written before the first build; since built and run (the entries above).**
+
+Found by disassembling `gt5_b100a.exe` instead of reading source. All changes are meant to be exact and serve
+both engines. **The counts are measured; any gain in speed is a hypothesis until a race shows it.**
+
+- **Vector multiply-add went through memory.** `ppu_vfma4` took its operands by address, and in the game's code
+  the compiler kept that: each of about 4,900 places in the physics function `0x00CB29D8` stored three operands
+  and read them back. Now by value (`runtime/ppu/ppu_vfma.h`).
+- **Scalar floating point: 17 instructions where 5 do.** Each of about 39,000 single-precision operations tested
+  its operands for NaN before and the result after. A result that is not NaN had no NaN operand (these
+  operations never lose one), so one test of the result is enough; the PowerPC rule for which NaN comes out runs
+  only then. `runtime/ppu/ppu_fp.h`, put in by `scripts/ppu_opt.py`. `PPU_OPT_FP=0` in the build's environment
+  leaves the lifter's text.
+- **Thread variables were guarded.** clang-cl puts a "has this thread been set up" test before thread variables
+  from other files: 39,544 places, 31,499 of them in lifted SPU programs. Ours need no set-up. Off with
+  `/Zc:tlsGuards-`; `-DGT5P_TLS_GUARDS=ON` brings them back.
+- **Memory fences were calls.** The rewritten game code called `std::atomic_thread_fence` for `lwsync` and
+  `isync`, which on x86 is no instruction at all. Now the compiler's own; the full `sync` is unchanged.
+- **A shader's constants, for every draw.** `rsx_fp_collect_constants_to` walks the whole fragment program word
+  by word; now sixteen bytes at a time. `RSX_FPK_FAST=0` still takes the old way.
+- **Checked as text only:** the rewriter leaves no old helper in either engine's lift, and both headers come out
+  with the new fences. **Tests to run:** `ppu_vfma.py`, `ppu_fp.py`, `ppu_opt_check.py`, `fp_constants.py`; then
+  look in the new exe that the guards and the round trips are gone, and compare with fresh PGO on both sides.
+- **Looked at and left alone.** Two points of the review do not hold: the hot system calls already look their
+  switches up once (what is left runs in diagnostics or at start), and the flush after each file write
+  (`LOAD-03`) keeps saves whole if the game is closed. The compiler's stack checks (3,209 in SPU code) stay too:
+  they are a safety net.
+
+**2026-12-27, `feature/0.8.9-record`: the slowest 1% at Monza is the walker waiting out a whole replay. A fix is written (`RSX_COPY_SNAP_ALL`). Written before the first build; since built and run (the entries above).**
+
+Neon's review gives 0.4 points to the slowest 1% (about 21 ms on the i5-12400F, uncapped crowded Monza). Read
+from recordings made for 0.8.4 to 0.8.8; **the fix is written, not built or run yet**.
+
+- **Where.** In each of nine uncapped runs the slowest 1-2% of pictures lie together at race clock 8-9 s. The
+  draws are the same as in the pictures around them (about 2,450), but walker CPU goes from 8 to 16-18 ms.
+- **Not the number of moves.** GT5 slides textures down in video memory (NV0039). There are as many moves at 4 s
+  and 6 s, at no cost.
+- **What the time is.** In these pictures walker and replay do not overlap. From handing over a picture to being
+  done with the next one: 21.5 ms, which is the replay (11.9) plus an ordinary walk (9.3); otherwise 13 ms. The
+  span follows the replay's length (slope 1.2-1.4, r 0.7-0.9, two recordings). 63 of 530 and 72 of 524 pictures,
+  0.9 and 1.5 ms a picture over the first 8 s. 10 and 19 of them show no move in the count, so moves are not
+  the only cause, or the count (sent once a picture) is off by one there.
+- **Likely cause (hypothesis until a run shows the counter).** `rsx_d3d12_before_guest_copy` keeps the bytes for
+  the picture being drawn, except when the moved range holds a **cube**, when its table is full (128) or when a
+  shorter copy exists: then the walker waits for the whole replay, yielding in a loop, which counts as CPU.
+- **Change: `RSX_COPY_SNAP_ALL` (1; `0` old, `3` in turn).** Cubes are kept too, in the size the upload reads
+  (six faces of 128-byte steps, grids with borders); a longer copy replaces a shorter one and keeps its bytes;
+  the table holds 256. The `[present-thread]` line gives the reasons for waits; the frame record has `W` events.
+- **Two faults found on the way, fixed under the same switch.** A texture's smaller levels were looked up by
+  their own address, so they never came from the kept copy but from memory that had moved on; and an upload
+  that was reading guest memory while the walker kept and moved it could take half of each. All levels now come
+  from one place, and such an upload is decoded again.
+- **Test:** `scripts/test/copy_snap_replay.py` now runs the real functions on random moves (not run yet). Two
+  tests the clean-up had left without `import sys` are fixed (`rsx_ts_hash.py`, `rsx_packet_state.py`).
+- **To do on a free PC:** the test; Monza with `GT5P_AB=8f RSX_COPY_SNAP_ALL=3`; read `copy waits`; compare
+  the slowest 1%.
+
+**2026-12-27, `feature/0.8.9-record`: the codebase review's 8.5 of 10 checked point by point; rejected experiments taken out of the code. Written before the first build; since lifted, built and run (the entries above).**
+
+- **Finding 1, one renderer file and one thread that records D3D12 calls: true in part.** The draw loop takes 6.7 to 7.8 ms of a picture of about 11 ms. Making replay 2 ms longer makes the picture 4.8% longer, the game's frame thread 7.7%, prep 3.5%, the walker nothing: no stage alone sets the pace. The size of the file costs no speed by itself. A thread for the calls is written (`RSX_RECORD_THREAD`, 0; commit `334b1de2`), its gain unknown.
+- **Finding 2, the slowest 1% and PCs with four threads: true** (about 21 to 23 ms; 43 to 49 FPS on a crowded grid, 77 ms of CPU a picture). With eight threads or fewer the CPU is full, so only less work helps. For the slowest 1% see the entry above.
+- **Finding 3, old switches: true, and more than it said.** `scripts/diag/switch_audit.py`: 2,021 switches, 633 of them in no document. The suspicion that hot code asks Windows for a switch each time is wrong: reads in hot files are kept by `getenv_cache.h`, and the 533 that are not kept are at startup, per file or in tracing.
+- **Removed, port:** `cwake`, `jobwait`, `llprof`, `spinobs`, `walkacct`, `subhist`, `prio_screen`, `fkobs`, the block counter and allocation watch; `GT5P_WALKER_PRIO`, `GT5P_NATIVE_SKIN`, `GT5P_CAR_BATCH`, `GT5P_NATIVE_GEOMETRY`, `GT5P_W4_IX`, `GT5P_W4_PUB_SHADOW`, `GT5P_W4_DRAWREC`, `GT5P_W4_REUSE`, `SPU_LABEL_WAIT`, `GT5P_NATIVE_FILL`, `GT5P_PPU_MEMMOVE`, `GT5P_SPU_REGPROMO` and its lift step. 01.04's SPU hooks go from 68 to 31, 02.11's from 31 to 30; the tracing hooks are applied only with `GT5P_TRACE_HOOKS=1` at the lift.
+- **Removed, runtime:** `RSX_VRAW_BATCH`, `RSX_VP_REUSE`, `RSX_VCB_RANGE`, `RSX_VTXCACHE_WRITE_WATCH`, `RSX_ZETA_IMPORT`, `RSX_SHADER_TIER`, `RSX_PSO_SEED_EARLY`, `RSX_PSO_SEED_GATE`, `RSX_MV_KEEP_BLEND`. The disc pass still seeds the driver (`s_disc_seed`). Shader text, root signature and pipeline descriptions with default settings were not touched. About 18,600 lines in all. There is no switch back: every one of these was off.
+- **What it may bring (hypothesis):** `regpromo` put a second copy of loops into W4's lifted source. Without it that source is 20% shorter, and `spu_selfloop.py` takes nine loops it had to leave out (`b0196FF40` 0x9500, 0x96A0, 0x9E10, 0xA408, 0xB240, 0xBB18, 0xC5E0, 0xFA78, 0xFD60).
+- **To do before it counts:** a fresh lift of both engines compared with the old one, every `native_*.py`, the nine loops against the plain code bit by bit, `record_thread.py`, both builds, races on both.
+
 **2026-12-27, `feature/0.8.8-kept-cars`: 0.8.8 built from `c9d78ea1` and published. Gate passed; the scan has a new Microsoft label on the launcher, accepted by the user.**
 
 - **Build:** ZIP 240,142,861 bytes, SHA-256 `ba8bb14f9e25e0b19424a6923ce46fd9025da39c2ebe125ec7c427d7512ad5ea`. Fresh PGO profiles for both engines, all steps but the scan done in about 2 hours.
