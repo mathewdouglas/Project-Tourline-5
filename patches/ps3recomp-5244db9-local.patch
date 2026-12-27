@@ -65863,10 +65863,21 @@ index 5c50e4a..39c6346 100644
                          " %u constants -> %s\n",
                  (unsigned long long)key, fixed ? "built-in" : "guest",
 diff --git a/libs/video/rsx_fp_decompiler.c b/libs/video/rsx_fp_decompiler.c
-index 545670f..3e55485 100644
+index 545670f..d4e7913 100644
 --- a/libs/video/rsx_fp_decompiler.c
 +++ b/libs/video/rsx_fp_decompiler.c
-@@ -25,6 +25,7 @@
+@@ -13,6 +13,10 @@
+ #include "rsx_fp_decompiler.h"
+ #include <stdio.h>
+ #include <string.h>
++#if defined(__SSE2__) || defined(_M_X64)
++#include <emmintrin.h>
++#define RSX_FP_SSE2 1
++#endif
+ 
+ /* ---- DWORD 0 (OPDEST) --------------------------------------------------- */
+ #define FP_END              (1u << 0)
+@@ -25,6 +29,7 @@
  #define FP_INPUT_SRC_MASK   (15u << 13)
  #define FP_TEX_UNIT_SHIFT   17
  #define FP_TEX_UNIT_MASK    (15u << 17)
@@ -65874,7 +65885,7 @@ index 545670f..3e55485 100644
  #define FP_OPCODE_SHIFT     24
  #define FP_OPCODE_MASK      (0x3Fu << 24)
  #define FP_OUT_NONE         (1u << 30)
-@@ -101,10 +102,17 @@ const char* rsx_fp_opcode_name(u32 op)
+@@ -101,10 +106,17 @@ const char* rsx_fp_opcode_name(u32 op)
  
  /* ------------------------------------------------------------------------- */
  
@@ -65894,7 +65905,7 @@ index 545670f..3e55485 100644
  }
  
  u32 rsx_fp_program_size(const u8* ucode, u32 max_bytes)
-@@ -139,6 +147,87 @@ static int fp_instruction_has_constant(u32 w1, u32 w2, u32 w3)
+@@ -139,6 +151,87 @@ static int fp_instruction_has_constant(u32 w1, u32 w2, u32 w3)
              FP_REG_TYPE_CONST;
  }
  
@@ -65982,7 +65993,7 @@ index 545670f..3e55485 100644
  unsigned long long g_rsx_fp_nonfinite_constants = 0;
  
  /* An inline fragment constant is never legitimately non-finite.  A NaN one
-@@ -186,6 +275,35 @@ int rsx_fp_collect_constants(
+@@ -186,6 +279,74 @@ int rsx_fp_collect_constants(
      return -1;
  }
  
@@ -65992,6 +66003,44 @@ index 545670f..3e55485 100644
 +    if (!ucode || !dst)
 +        return -1;
 +    u32 off = 0, count = 0;
++#ifdef RSX_FP_SSE2
++    /* The loop below, sixteen bytes at a time: it runs for every draw. The
++     * instruction words are tested as they lie in memory, where the two bytes
++     * of each half are the other way round: bits 0-1 of a word are bits 8-9
++     * here. Same results, same count of non-finite constants
++     * (scripts/test/fp_constants.py). */
++    const __m128i type_mask = _mm_set1_epi32(FP_REG_TYPE_MASK << 8);
++    const __m128i type_const = _mm_set1_epi32((FP_REG_TYPE_CONST << FP_REG_TYPE_SHIFT) << 8);
++    const __m128 sign = _mm_castsi128_ps(_mm_set1_epi32((int)0x80000000u));
++    const __m128 limit = _mm_set1_ps(3.0e38f);
++    while (off + 16 <= max_bytes) {
++        const __m128i w = _mm_loadu_si128((const __m128i*)(ucode + off));
++        off += 16;
++        /* words 1 to 3 are the three sources */
++        if (_mm_movemask_ps(_mm_castsi128_ps(_mm_cmpeq_epi32(_mm_and_si128(w, type_mask), type_const))) & 0xE) {
++            if (off + 16 > max_bytes || count >= RSX_FP_MAX_INLINE_CONSTANTS)
++                return -1;
++            if (count < cap) {
++                __m128i k = _mm_loadu_si128((const __m128i*)(ucode + off));
++                k = _mm_or_si128(_mm_slli_epi16(k, 8), _mm_srli_epi16(k, 8));
++                if (_mm_movemask_ps(_mm_cmple_ps(_mm_andnot_ps(sign, _mm_castsi128_ps(k)), limit)) == 0xF)
++                    _mm_storeu_si128((__m128i*)dst[count], k);
++                else {
++                    u32 v[4];
++                    _mm_storeu_si128((__m128i*)v, k);
++                    for (u32 component = 0; component < 4; ++component)
++                        v[component] = rsx_fp_sanitize_constant_word(v[component]);
++                    memcpy(dst[count], v, 16);
++                }
++            }
++            count++;
++            off += 16;
++        }
++        if (_mm_cvtsi128_si32(w) & (int)(FP_END << 8))
++            return (int)count;
++    }
++    return -1;
++#else
 +    while (off + 16 <= max_bytes) {
 +        const u32 w0 = rsx_fp_read_word(ucode + off + 0);
 +        const u32 w1 = rsx_fp_read_word(ucode + off + 4);
@@ -66013,12 +66062,13 @@ index 545670f..3e55485 100644
 +            return (int)count;
 +    }
 +    return -1;
++#endif
 +}
 +
  static u64 fp_hash_bytes(const void* data, u32 size, u64 hash)
  {
      const u8* bytes = (const u8*)data;
-@@ -329,6 +447,38 @@ static void decode_src(u32 w, int abs_bit, Src* s)
+@@ -329,6 +490,38 @@ static void decode_src(u32 w, int abs_bit, Src* s)
  /* HLSL expression for the interpolated input selected by OPDEST.INPUT_SRC.
   * The backend's passthrough VS forwards COL0/COL1/FOG/TEXCOORD0..7; WPOS maps
   * to SV_POSITION (screen-space — an approximation of the RSX window coord). */
@@ -66057,7 +66107,7 @@ index 545670f..3e55485 100644
  static const char* input_expr(u32 input_src)
  {
      static const char* tc[8] = {
-@@ -336,18 +486,31 @@ static const char* input_expr(u32 input_src)
+@@ -336,18 +529,31 @@ static const char* input_expr(u32 input_src)
          "input.tc4", "input.tc5", "input.tc6", "input.tc7" };
      switch (input_src) {
      case 0x0: return "input.position"; /* WPOS */
@@ -66093,7 +66143,7 @@ index 545670f..3e55485 100644
  {
      char base[96];
      if (s->type == FP_REG_TYPE_TEMP) {
-@@ -368,6 +531,33 @@ static void emit_src(const Src* s, u32 input_src, const float* k, int has_k,
+@@ -368,6 +574,33 @@ static void emit_src(const Src* s, u32 input_src, const float* k, int has_k,
      char swz[160];
      snprintf(swz, sizeof(swz), "(%s).%s", base, s->swz);
  
@@ -66127,7 +66177,7 @@ index 545670f..3e55485 100644
      const char* pre = "";
      const char* post = "";
      if (s->abs)    { pre = "abs("; post = ")"; }
-@@ -415,11 +605,66 @@ int rsx_fp_decompile(const u8* ucode, u32 max_bytes, u32 ctrl, char* out, u32 ou
+@@ -415,11 +648,66 @@ int rsx_fp_decompile(const u8* ucode, u32 max_bytes, u32 ctrl, char* out, u32 ou
      return rsx_fp_decompile_ex(ucode, max_bytes, ctrl, 0u, out, out_size);
  }
  
@@ -66194,7 +66244,7 @@ index 545670f..3e55485 100644
  
      u32 buffered_constant_count = 0;
      if (buffered) {
-@@ -440,12 +685,8 @@ static int rsx_fp_decompile_internal(
+@@ -440,12 +728,8 @@ static int rsx_fp_decompile_internal(
       * Emitting the preamble here would mean guessing it. */
      Out o = { out, out_size, 0, 1 };
      out[0] = '\0';
@@ -66208,7 +66258,7 @@ index 545670f..3e55485 100644
          /* Condition-code registers for exec_if predication / set_cond. Reset
           * to 0 (NV40 CC power-up state). Dead in non-predicated programs. */
          "    float4 cc0 = (float4)0; float4 cc1 = (float4)0;\n");
-@@ -456,6 +697,7 @@ static int rsx_fp_decompile_internal(
+@@ -456,6 +740,7 @@ static int rsx_fp_decompile_internal(
      int wrote[2][FP_MAX_COLOR_TARGETS];
      memset(wrote, 0, sizeof wrote);
      int count = 0;
@@ -66216,7 +66266,7 @@ index 545670f..3e55485 100644
      u32 off = 0;
      u32 constant_slot = 0;
  
-@@ -539,15 +781,75 @@ static int rsx_fp_decompile_internal(
+@@ -539,15 +824,75 @@ static int rsx_fp_decompile_internal(
              has_k = 1;
          }
  
@@ -66293,7 +66343,7 @@ index 545670f..3e55485 100644
              c, sizeof(c));
          if (has_k)
              constant_slot++;
-@@ -610,7 +912,7 @@ static int rsx_fp_decompile_internal(
+@@ -610,7 +955,7 @@ static int rsx_fp_decompile_internal(
          }
  
          /* Build the RHS expression for this opcode. */
@@ -66302,7 +66352,7 @@ index 545670f..3e55485 100644
          int handled = 1;
          switch (opcode) {
          case OP_NOP: rhs[0] = '\0'; handled = 0; break;
-@@ -624,7 +926,15 @@ static int rsx_fp_decompile_internal(
+@@ -624,7 +969,15 @@ static int rsx_fp_decompile_internal(
          case OP_MAX: snprintf(rhs, sizeof(rhs), "max((%s), (%s))", a, b); break;
          case OP_FRC: snprintf(rhs, sizeof(rhs), "frac(%s)", a); break;
          case OP_FLR: snprintf(rhs, sizeof(rhs), "floor(%s)", a); break;
@@ -66319,7 +66369,7 @@ index 545670f..3e55485 100644
          /* Real RSX RSQ ignores the input's sign — 1/sqrt(|x|), not 1/sqrt(x)
           * (oracle: RPCS3 FragmentProgramDecompiler.cpp, "RSQ ignores the sign
           * of the inputs (Metro Last Light, GTA4)"). The strict form NaN'd the
-@@ -634,11 +944,27 @@ static int rsx_fp_decompile_internal(
+@@ -634,11 +987,27 @@ static int rsx_fp_decompile_internal(
           * part 4; two independent shader pairs confirmed). */
          case OP_RSQ: snprintf(rhs, sizeof(rhs), "rsqrt(abs((%s).x))", a); break;
          case OP_EX2: snprintf(rhs, sizeof(rhs), "exp2((%s).x)", a); break;
@@ -66349,7 +66399,7 @@ index 545670f..3e55485 100644
          /* Real RSX DIVSQ shares RSQ's sign-ignoring sqrt on the denominator
           * (oracle: RPCS3 FragmentProgramDecompiler.cpp's _builtin_sqrt macro,
           * reused by _builtin_divsq) AND forces the result to exactly 0,
-@@ -672,8 +998,8 @@ static int rsx_fp_decompile_internal(
+@@ -672,8 +1041,8 @@ static int rsx_fp_decompile_internal(
          case OP_SNE: snprintf(rhs, sizeof(rhs), "(float4)((%s) != (%s))", a, b); break;
          case OP_SEQ: snprintf(rhs, sizeof(rhs), "(float4)((%s) == (%s))", a, b); break;
          case OP_TEX:
@@ -66360,7 +66410,7 @@ index 545670f..3e55485 100644
                  snprintf(rhs, sizeof(rhs),
                           "rsx_tex%u.Sample(rsx_samp[%u], (%s).xyz)", tex_unit, tex_unit, a);
              else if (tex_cube_mask)
-@@ -689,6 +1015,9 @@ static int rsx_fp_decompile_internal(
+@@ -689,6 +1058,9 @@ static int rsx_fp_decompile_internal(
                   * the direction directly. */
                  snprintf(rhs, sizeof(rhs),
                           "rsx_tex%u.Sample(rsx_samp[%u], (%s).xyz)", tex_unit, tex_unit, a);
@@ -66370,7 +66420,7 @@ index 545670f..3e55485 100644
              else if (tex_cube_mask)
                  snprintf(rhs, sizeof(rhs),
                           "rsx_tex%u.Sample(rsx_samp[%u], (%s).xy / (%s).w)",
-@@ -702,7 +1031,7 @@ static int rsx_fp_decompile_internal(
+@@ -702,7 +1074,7 @@ static int rsx_fp_decompile_internal(
              /* Biased / explicit-LOD sample; bias or LOD is src1.x (RPCS3
               * TEXTURE_SAMPLE2D_BIAS / _LOD). GH3's fret buttons and fret lines
               * are TXB: unhandled, they sampled nothing and output alpha 0. */
@@ -66379,7 +66429,7 @@ index 545670f..3e55485 100644
              char tn[32];
              snprintf(tn, sizeof(tn), tex_cube_mask ? "rsx_tex%u" : "rsx_tex[%u]", tex_unit);
              snprintf(rhs, sizeof(rhs), "%s.%s(rsx_samp[%u], (%s).%s, (%s).x)", tn,
-@@ -739,6 +1068,23 @@ static int rsx_fp_decompile_internal(
+@@ -739,6 +1111,23 @@ static int rsx_fp_decompile_internal(
          }
  
          int has_dest = !(w0 & FP_OUT_NONE);
@@ -66403,7 +66453,7 @@ index 545670f..3e55485 100644
          if (handled && (has_dest || set_cond)) {
              u32 dst_idx = (w0 & FP_OUT_REG_MASK) >> FP_OUT_REG_SHIFT;
              int dst_half = (w0 & FP_OUT_HALF) ? 1 : 0;
-@@ -748,7 +1094,7 @@ static int rsx_fp_decompile_internal(
+@@ -748,7 +1137,7 @@ static int rsx_fp_decompile_internal(
  
              const char* sat = (w0 & FP_OUT_SAT) ? " _v = saturate(_v);" : "";
              /* NV40 per-instruction result-scale modifier (SRC1 word bits
@@ -66412,7 +66462,7 @@ index 545670f..3e55485 100644
               * result BEFORE saturate (RPCS3 FragmentProgramDecompiler.cpp
               * SetDst, RSXFragmentProgram.h SRC1.scale:3). Dropped entirely
               * until s32: draw 1625's two-tap box filter (÷2 on the final
-@@ -766,14 +1112,14 @@ static int rsx_fp_decompile_internal(
+@@ -766,14 +1155,14 @@ static int rsx_fp_decompile_internal(
              if (has_dest && is_uncond && !set_cond) {
                  /* Common unconditional path — kept byte-identical so the 39
                   * non-predicated programs in this capture emit unchanged. */
@@ -66429,7 +66479,7 @@ index 545670f..3e55485 100644
                  snprintf(buf, sizeof(buf),
                           "    { float4 _v = (float4)(%s)%s;%s\n",
                           rhs, scale_txt[res_scale], sat);
-@@ -852,10 +1198,11 @@ static int rsx_fp_decompile_internal(
+@@ -852,10 +1241,11 @@ static int rsx_fp_decompile_internal(
          if (wrote[half_exports][t]) { targets = t + 1; break; }
  
      if (targets == 1) {
@@ -66444,7 +66494,7 @@ index 545670f..3e55485 100644
          out_puts(&o, tail);
      } else {
          /* Multiple render targets. The NaN guard is per target: a poisoned
-@@ -863,11 +1210,12 @@ static int rsx_fp_decompile_internal(
+@@ -863,11 +1253,12 @@ static int rsx_fp_decompile_internal(
           * are computed independently. */
          out_puts(&o, "    PSOutput _out;\n");
          for (u32 t = 0; t < targets; t++) {
@@ -66459,7 +66509,7 @@ index 545670f..3e55485 100644
                       t, t, t, t);
              out_puts(&o, line);
          }
-@@ -877,7 +1225,7 @@ static int rsx_fp_decompile_internal(
+@@ -877,7 +1268,7 @@ static int rsx_fp_decompile_internal(
      /* Preamble: PSInput matches the backend's placeholder layout; temp/half
       * register files; texture+sampler banks for TEX. Built here, in front of
       * the body, now that the return type is known. */
@@ -66468,7 +66518,7 @@ index 545670f..3e55485 100644
      Out p = { preamble, sizeof(preamble), 0, 1 };
      preamble[0] = '\0';
      out_puts(&p,
-@@ -885,8 +1233,12 @@ static int rsx_fp_decompile_internal(
+@@ -885,8 +1276,12 @@ static int rsx_fp_decompile_internal(
          "    float4 position : SV_POSITION; float4 col0 : COLOR0; float4 col1 : COLOR1;\n"
          "    float4 fog : FOG;\n"
          "    float4 tc0:TEXCOORD0; float4 tc1:TEXCOORD1; float4 tc2:TEXCOORD2; float4 tc3:TEXCOORD3;\n"
@@ -66483,7 +66533,7 @@ index 545670f..3e55485 100644
      /* Texture bank. With no cube units (the default) emit the exact legacy
       * array declaration so 2D-only programs are byte-identical. When any unit
       * is a cubemap, declare each unit individually at its t-register so the
-@@ -897,7 +1249,8 @@ static int rsx_fp_decompile_internal(
+@@ -897,7 +1292,8 @@ static int rsx_fp_decompile_internal(
          char decl[64];
          for (u32 u = 0; u < 16; u++) {
              snprintf(decl, sizeof(decl), "%s rsx_tex%u : register(t%u);\n",
@@ -66493,7 +66543,7 @@ index 545670f..3e55485 100644
              out_puts(&p, decl);
          }
      }
-@@ -915,7 +1268,15 @@ static int rsx_fp_decompile_internal(
+@@ -915,7 +1311,15 @@ static int rsx_fp_decompile_internal(
              buffered_constant_count ? buffered_constant_count : 1u);
          out_puts(&p, constants_decl);
      }
@@ -66509,7 +66559,7 @@ index 545670f..3e55485 100644
          out_puts(&p, "float4 main(PSInput input) : SV_TARGET {\n");
      } else {
          out_puts(&p, "struct PSOutput {\n");
-@@ -925,10 +1286,12 @@ static int rsx_fp_decompile_internal(
+@@ -925,10 +1329,12 @@ static int rsx_fp_decompile_internal(
                       "    float4 t%u : SV_TARGET%u;\n", t, t);
              out_puts(&p, member);
          }
@@ -66524,7 +66574,7 @@ index 545670f..3e55485 100644
      if (!o.ok || !p.ok) return -1;
      if (o.len + p.len + 1 > out_size) return -1;
      memmove(out + p.len, out, o.len + 1);
-@@ -1143,7 +1506,7 @@ int rsx_fp_extract_consts(const u8* ucode, u32 max_bytes, float* out, int max_ou
+@@ -1143,7 +1549,7 @@ int rsx_fp_extract_consts(const u8* ucode, u32 max_bytes, float* out, int max_ou
      }
      { static int dbg = -1;
        if (dbg < 0) { const char* e = getenv("FP_KDBG"); dbg = e ? atoi(e) : 0; }
@@ -66533,7 +66583,7 @@ index 545670f..3e55485 100644
          fprintf(stderr, "[FPK] %d consts%c", n, 10);
          for (int _q = 0; _q < n; _q++)
              fprintf(stderr, "   k[%2d] = (%g %g %g %g)%c", _q, out[_q*4+0],
-@@ -1157,6 +1520,263 @@ int rsx_fp_extract_consts(const u8* ucode, u32 max_bytes, float* out, int max_ou
+@@ -1157,6 +1563,263 @@ int rsx_fp_extract_consts(const u8* ucode, u32 max_bytes, float* out, int max_ou
   * on their values, so including them in the pipeline key made it change every
   * time the title re-patched a constant -- which is exactly what thrashed the
   * cache. */
@@ -66797,7 +66847,7 @@ index 545670f..3e55485 100644
  u32 rsx_fp_code_hash(const u8* ucode, u32 max_bytes)
  {
      u32 h = 2166136261u;
-@@ -1212,6 +1832,7 @@ int rsx_fp_apply_unnorm_scale(char* hlsl, u32 hlsl_size, u32 unnorm_mask,
+@@ -1212,6 +1875,7 @@ int rsx_fp_apply_unnorm_scale(char* hlsl, u32 hlsl_size, u32 unnorm_mask,
      if (!hlsl || !unnorm_mask) return 0;
      int patched = 0;
  
@@ -66805,7 +66855,7 @@ index 545670f..3e55485 100644
      for (u32 u = 0; u < 16; u++) {
          if (!((unnorm_mask >> u) & 1u)) continue;
          if ((cube_mask >> u) & 1u) continue;
-@@ -1223,11 +1844,18 @@ int rsx_fp_apply_unnorm_scale(char* hlsl, u32 hlsl_size, u32 unnorm_mask,
+@@ -1223,11 +1887,18 @@ int rsx_fp_apply_unnorm_scale(char* hlsl, u32 hlsl_size, u32 unnorm_mask,
          snprintf(needles[0], sizeof needles[0], "rsx_tex[%u].Sample(rsx_samp[%u],", u, u);
          snprintf(needles[1], sizeof needles[1], "rsx_tex%u.Sample(rsx_samp[%u],", u, u);
  
@@ -66825,7 +66875,7 @@ index 545670f..3e55485 100644
                  if (!at) break;
                  /* The '(' of Sample(, then its matching ')'. */
                  char* open = at + nlen - 1;   /* the ',' ... step back to '(' */
-@@ -1241,26 +1869,26 @@ int rsx_fp_apply_unnorm_scale(char* hlsl, u32 hlsl_size, u32 unnorm_mask,
+@@ -1241,26 +1912,26 @@ int rsx_fp_apply_unnorm_scale(char* hlsl, u32 hlsl_size, u32 unnorm_mask,
                  }
                  if (*p != ')') break;
  
@@ -83851,6 +83901,81 @@ index 0000000..b1d1227
 +}
 +#endif
 +#endif
+diff --git a/runtime/ppu/ppu_fp.h b/runtime/ppu/ppu_fp.h
+new file mode 100644
+index 0000000..ddbfff1
+--- /dev/null
++++ b/runtime/ppu/ppu_fp.h
+@@ -0,0 +1,69 @@
++/*
++ * ppu_fp.h -- scalar floating point of the rewritten game code (the port's scripts/ppu_opt.py): the same results
++ * as the helpers tools/ppu_lifter.py writes into every file, bit for bit, with one check in place of three.
++ *
++ * What a PowerPC does with a NaN (Book I 4.6.5.2): an operand that is a NaN comes out with its sign and payload,
++ * made quiet, the first one in the order FRA, FRB, FRC; an invalid operation without one gives +0x7FF8000000000000.
++ * A NaN operand always makes a NaN result, so a result that is none needs no look at the operands.
++ * Rounding to single keeps a NaN's whole payload, and whether a value is a NaN does not change when it is rounded.
++ *
++ * Test: scripts/test/ppu_fp.py in the port. PPU_OPT_FP=0 while the build rewrites the code: the lifter's helpers.
++ */
++#ifndef PPU_FP_H
++#define PPU_FP_H
++#include <stdint.h>
++#include <string.h>
++#include "ppu_vfma.h"
++#if defined(__clang__) || defined(__GNUC__)
++#define PPU_FP_COLD static __attribute__((noinline, cold, unused))
++#define PPU_FP_LIKELY(x) __builtin_expect(!!(x), 1)
++#else
++#define PPU_FP_COLD static __declspec(noinline)
++#define PPU_FP_LIKELY(x) (x)
++#endif
++
++PPU_FP_COLD double ppu_fp_nan3(double a, double b, double c)
++{
++    uint64_t q = 0x7FF8000000000000ULL;
++    const double x = a != a ? a : b != b ? b : c;
++    if (x != x) { memcpy(&q, &x, 8); q |= 0x0008000000000000ULL; }
++    double d; memcpy(&d, &q, 8);
++    return d;
++}
++PPU_FP_COLD double ppu_fp_nan2(double a, double b) { return ppu_fp_nan3(a, b, 0.0); }
++
++/* fadd and so on; the ones with s round to single, all in one: the old way tested the result a second time and chose
++ * between it and the rounded one without a branch, which made every operation wait for both. */
++#define PPU_FP_OP(name, op) \
++    static inline double name(double a, double b) \
++    { const double r = a op b; return PPU_FP_LIKELY(r == r) ? r : ppu_fp_nan2(a, b); } \
++    static inline double name##s(double a, double b) \
++    { const float r = (float)(a op b); if (PPU_FP_LIKELY(r == r)) return (double)r; return ppu_fp_nan2(a, b); }
++PPU_FP_OP(ppu_fadd, +)
++PPU_FP_OP(ppu_fsub, -)
++PPU_FP_OP(ppu_fmul, *)
++PPU_FP_OP(ppu_fdiv, /)
++#undef PPU_FP_OP
++
++/* FRT = (neg_res ? - : +)([FRA*FRC] + (neg_b ? -FRB : FRB)), rounded once. The signs never apply to a NaN. */
++static inline double ppu_fmadd_core(double a, double c, double b, int neg_b, int neg_res)
++{
++    const double r = ppu_fma1(a, c, neg_b ? -b : b);
++    if (PPU_FP_LIKELY(r == r)) return neg_res ? -r : r;
++    return ppu_fp_nan3(a, b, c);
++}
++static inline double ppu_fmadd_cores(double a, double c, double b, int neg_b, int neg_res)
++{
++    const float r = (float)ppu_fma1(a, c, neg_b ? -b : b);
++    if (PPU_FP_LIKELY(r == r)) return (double)(neg_res ? -r : r);
++    return ppu_fp_nan3(a, b, c);
++}
++/* Round-to-single of a NaN keeps the full double payload. */
++static inline double ppu_fp_single(double r) { return (r != r) ? r : (double)(float)r; }
++static inline double ppu_frsp(double b)
++{
++    const float r = (float)b;
++    if (PPU_FP_LIKELY(r == r)) return (double)r;
++    return ppu_fp_nan2(b, 0.0);
++}
++#endif
 diff --git a/runtime/ppu/ppu_fs.cpp b/runtime/ppu/ppu_fs.cpp
 index e8f6c2b..a7833ab 100644
 --- a/runtime/ppu/ppu_fs.cpp
@@ -94599,10 +94724,10 @@ index d857f30..0c50c7e 100644
  }
 diff --git a/runtime/ppu/ppu_vfma.h b/runtime/ppu/ppu_vfma.h
 new file mode 100644
-index 0000000..c6c08da
+index 0000000..fdc87ac
 --- /dev/null
 +++ b/runtime/ppu/ppu_vfma.h
-@@ -0,0 +1,108 @@
+@@ -0,0 +1,121 @@
 +/*
 + * ppu_vfma.h -- multiply-add with one rounding: AltiVec's vmaddfp and vnmsubfp,
 + * and the scalar fmadd family.
@@ -94631,8 +94756,10 @@ index 0000000..c6c08da
 +#include <intrin.h>
 +#if defined(_MSC_VER)
 +#define PPU_VFMA_COLD __declspec(noinline)
++#define PPU_VFMA_REGS __vectorcall    /* the four floats go in and come back in registers */
 +#else
 +#define PPU_VFMA_COLD __attribute__((noinline, cold))
++#define PPU_VFMA_REGS
 +#endif
 +
 +/* FMA, AVX and Windows saving the AVX registers. PPU_VFMA_NO_HW: the way of a CPU without it (the test). */
@@ -94650,9 +94777,12 @@ index 0000000..c6c08da
 +#endif
 +}
 +
-+static PPU_VFMA_COLD void ppu_vfma4_slow(float d[4], const float a[4], const float c[4], const float b[4])
++static PPU_VFMA_COLD __m128 PPU_VFMA_REGS ppu_vfma4_slow(__m128 A, __m128 C, __m128 B)
 +{
-+    for (int i = 0; i < 4; i++) d[i] = fmaf(a[i], c[i], b[i]);
++    float a[4], c[4], b[4];
++    _mm_storeu_ps(a, A); _mm_storeu_ps(c, C); _mm_storeu_ps(b, B);
++    for (int i = 0; i < 4; i++) a[i] = fmaf(a[i], c[i], b[i]);
++    return _mm_loadu_ps(a);
 +}
 +
 +/* Lanes of s that need the slow way: the 29 bits a float drops are exactly one half, or a tiny result that is not zero. */
@@ -94665,25 +94795,34 @@ index 0000000..c6c08da
 +    return _mm_or_pd(half, tiny);
 +}
 +
-+static PPU_VFMA_COLD void ppu_vfma4_nohw(float d[4], const float a[4], const float c[4], const float b[4])
++static PPU_VFMA_COLD __m128 PPU_VFMA_REGS ppu_vfma4_nohw(__m128 A, __m128 C, __m128 B)
 +{
-+    const __m128 A = _mm_loadu_ps(a), C = _mm_loadu_ps(c), B = _mm_loadu_ps(b);
 +    const __m128d lo = _mm_add_pd(_mm_mul_pd(_mm_cvtps_pd(A), _mm_cvtps_pd(C)), _mm_cvtps_pd(B));
 +    const __m128d hi = _mm_add_pd(_mm_mul_pd(_mm_cvtps_pd(_mm_movehl_ps(A, A)), _mm_cvtps_pd(_mm_movehl_ps(C, C))),
 +                                  _mm_cvtps_pd(_mm_movehl_ps(B, B)));
-+    if (__builtin_expect(_mm_movemask_pd(_mm_or_pd(ppu_vfma_odd(lo), ppu_vfma_odd(hi))), 0)) { ppu_vfma4_slow(d, a, c, b); return; }
-+    _mm_storeu_ps(d, _mm_movelh_ps(_mm_cvtpd_ps(lo), _mm_cvtpd_ps(hi)));
++    if (__builtin_expect(_mm_movemask_pd(_mm_or_pd(ppu_vfma_odd(lo), ppu_vfma_odd(hi))), 0)) return ppu_vfma4_slow(A, C, B);
++    return _mm_movelh_ps(_mm_cvtpd_ps(lo), _mm_cvtpd_ps(hi));
++}
++
++/* By value, never by address: with the address of a, b and c in the call for a CPU without FMA, the compiler had to put
++ * all three in memory and read them back before every single multiply-add, some thousand places in the game. */
++static inline __m128 ppu_vfma4v(__m128 a, __m128 c, __m128 b)   /* a*c + b */
++{
++    if (__builtin_expect(ppu_vfma_hw, 1)) {
++        __asm__("vfmadd213ps %2, %1, %0" : "+x"(a) : "x"(c), "x"(b));
++        return a;
++    }
++    return ppu_vfma4_nohw(a, c, b);
 +}
 +
 +static inline void ppu_vfma4(float d[4], const float a[4], const float c[4], const float b[4])   /* a*c + b */
 +{
-+    if (__builtin_expect(ppu_vfma_hw, 1)) {
-+        __m128 r = _mm_loadu_ps(a);
-+        __asm__("vfmadd213ps %2, %1, %0" : "+x"(r) : "x"(_mm_loadu_ps(c)), "x"(_mm_loadu_ps(b)));
-+        _mm_storeu_ps(d, r);
-+        return;
-+    }
-+    ppu_vfma4_nohw(d, a, c, b);
++    _mm_storeu_ps(d, ppu_vfma4v(_mm_loadu_ps(a), _mm_loadu_ps(c), _mm_loadu_ps(b)));
++}
++static inline void ppu_vfnms4(float d[4], const float a[4], const float c[4], const float b[4])  /* -(a*c - b) */
++{
++    const __m128 s = _mm_set1_ps(-0.0f);
++    _mm_storeu_ps(d, _mm_xor_ps(ppu_vfma4v(_mm_loadu_ps(a), _mm_loadu_ps(c), _mm_xor_ps(_mm_loadu_ps(b), s)), s));
 +}
 +
 +/* The scalar family (fmadd and so on, ppu_fmadd_core): a*c + b in double, rounded once; fma() without the call. */
@@ -94701,8 +94840,6 @@ index 0000000..c6c08da
 +{
 +    for (int i = 0; i < 4; i++) d[i] = fmaf(a[i], c[i], b[i]);
 +}
-+#endif
-+
 +static inline void ppu_vfnms4(float d[4], const float a[4], const float c[4], const float b[4])  /* -(a*c - b) */
 +{
 +    float n[4];
@@ -94710,6 +94847,7 @@ index 0000000..c6c08da
 +    ppu_vfma4(d, a, c, n);
 +    for (int i = 0; i < 4; i++) d[i] = -d[i];
 +}
++#endif
 +#endif
 diff --git a/runtime/ppu/ppu_vm_inline.h b/runtime/ppu/ppu_vm_inline.h
 new file mode 100644

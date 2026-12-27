@@ -1040,6 +1040,16 @@ if(MSVC)
         # noise from generated code
         /wd4244 /wd4267 /wd4146 /wd4305 /wd4018)
     target_compile_definitions(gt5p PRIVATE _CRT_SECURE_NO_WARNINGS)
+    # Before every use of a thread's own variable the compiler puts a check, with a call behind it, for DLLs that are
+    # loaded into threads already running. A program's threads all start with their variables set up, and none of ours
+    # is made by code. The lifted SPU programs had 31,500 of these checks, one or two at each step from block to block,
+    # and behind a possible call the compiler reads everything from memory again. The upscaler DLLs keep them.
+    # -DGT5P_TLS_GUARDS=ON: as before.
+    option(GT5P_TLS_GUARDS "Check a thread's variables before every use, as a DLL needs it" OFF)
+    if(NOT GT5P_TLS_GUARDS AND CMAKE_C_COMPILER_ID MATCHES "Clang")
+        target_compile_options(gt5p PRIVATE /Zc:tlsGuards-)
+        target_compile_options(ps3recomp_runtime PRIVATE /Zc:tlsGuards-)
+    endif()
 else()
     target_compile_options(gt5p PRIVATE
         -Wall

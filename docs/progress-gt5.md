@@ -1,5 +1,33 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-27, `feature/0.8.9-record`: five hidden costs in the compiled code, read from the 0.8.8-era exe. NOT built or run yet.**
+
+Found by disassembling `gt5_b100a.exe` instead of reading source. All changes are meant to be exact and serve
+both engines. **The counts are measured; any gain in speed is a hypothesis until a race shows it.**
+
+- **Vector multiply-add went through memory.** `ppu_vfma4` took its operands by address, and in the game's code
+  the compiler kept that: each of about 4,900 places in the physics function `0x00CB29D8` stored three operands
+  and read them back. Now by value (`runtime/ppu/ppu_vfma.h`).
+- **Scalar floating point: 17 instructions where 5 do.** Each of about 39,000 single-precision operations tested
+  its operands for NaN before and the result after. A result that is not NaN had no NaN operand (these
+  operations never lose one), so one test of the result is enough; the PowerPC rule for which NaN comes out runs
+  only then. `runtime/ppu/ppu_fp.h`, put in by `scripts/ppu_opt.py`. `PPU_OPT_FP=0` in the build's environment
+  leaves the lifter's text.
+- **Thread variables were guarded.** clang-cl puts a "has this thread been set up" test before thread variables
+  from other files: 39,544 places, 31,499 of them in lifted SPU programs. Ours need no set-up. Off with
+  `/Zc:tlsGuards-`; `-DGT5P_TLS_GUARDS=ON` brings them back.
+- **Memory fences were calls.** The rewritten game code called `std::atomic_thread_fence` for `lwsync` and
+  `isync`, which on x86 is no instruction at all. Now the compiler's own; the full `sync` is unchanged.
+- **A shader's constants, for every draw.** `rsx_fp_collect_constants_to` walks the whole fragment program word
+  by word; now sixteen bytes at a time. `RSX_FPK_FAST=0` still takes the old way.
+- **Checked as text only:** the rewriter leaves no old helper in either engine's lift, and both headers come out
+  with the new fences. **Tests to run:** `ppu_vfma.py`, `ppu_fp.py`, `ppu_opt_check.py`, `fp_constants.py`; then
+  look in the new exe that the guards and the round trips are gone, and compare with fresh PGO on both sides.
+- **Looked at and left alone.** Two points of the review do not hold: the hot system calls already look their
+  switches up once (what is left runs in diagnostics or at start), and the flush after each file write
+  (`LOAD-03`) keeps saves whole if the game is closed. The compiler's stack checks (3,209 in SPU code) stay too:
+  they are a safety net.
+
 **2026-12-27, `feature/0.8.9-record`: the slowest 1% at Monza is the walker waiting out a whole replay. A fix is written (`RSX_COPY_SNAP_ALL`), NOT built or run yet.**
 
 Neon's review gives 0.4 points to the slowest 1% (about 21 ms on the i5-12400F, uncapped crowded Monza). Read
