@@ -412,10 +412,14 @@ bool prep_refresh(Badge& b)
     return true;
 }
 /* Enter while the disc is read; the building itself looks for it too (gt5p_disc_shaders.cpp). A key still held from
- * the launcher does not count. */
+ * the launcher does not count. GT5P_PREP_PAGE_KEY=<s>: as if it were pressed after so long (tests: it needs no focus). */
 void prep_key(bool shown)
 {
     static bool s_up = false;
+    static ULONGLONG s_since;
+    static const ULONGLONG s_test_key = [] { const char* e = getenv("GT5P_PREP_PAGE_KEY"); return e ? (ULONGLONG)(atof(e) * 1000) : 0; }();
+    if (shown && !s_since) s_since = GetTickCount64();
+    if (shown && s_test_key && GetTickCount64() - s_since >= s_test_key) { if (g_disc_stage) g_disc_stop = 1; return; }
     HWND fg = GetForegroundWindow(); DWORD pid = 0;
     const bool down = (GetAsyncKeyState(VK_RETURN) & 0x8000) != 0;
     if (!shown) { s_up = false; return; }
