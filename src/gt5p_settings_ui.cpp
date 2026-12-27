@@ -470,7 +470,7 @@ const std::vector<Item>& items()
           [](UiSettings& s, int v) { s.frame_gen_maker = v; },
           [](int v) { rsx_d3d12_set_fg_backend(v); } },
         { L"VIDEO", L"Ray tracing (Experimental)",
-          L"Experimental ray tracing on the 3D scene before the HUD (works with DLSS, FSR, XeSS or SMAA). "
+          L"Experimental ray tracing on the 3D scene before the HUD (works with DLSS, FSR, XeSS, multisampling or SMAA). "
           L"Contact AO and AO + Reflections run on any DirectX 12 GPU. RT Shadows (sun shadows + AO), "
           L"RT Standard (+ car reflections), and RT Full (+ bounce light, night lights & light beams) "
           L"use hardware ray tracing (RTX / RX 6000+). Off by default. Applies live.",

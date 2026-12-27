@@ -338,8 +338,8 @@ tunnel, showroom and 02.11 are not checked.
 2. **Mirror shadows: nothing was missing (measured 2026-12-23).** GT5's sun shadow map is
    1024x2048, so the rule that leaves out square shadow maps never applied to it, and the
    mirror always had GT5's shadows.
-3. **Edges in the mirror and in foliage: open.** Ray tracing replaces the 4x MSAA with SMAA
-   when no upscaler is on (`ray_wants_smaa`). The mirror and distant trees look clearly rougher
+3. **Edges in the mirror and in foliage: done 2026-12-28** (`RSX_RT_MSAA`): the picture keeps its 4x MSAA.
+   Before, ray tracing replaced it with SMAA when no upscaler was on (`ray_wants_smaa`). The mirror and distant trees looked clearly rougher
    with it. DLSS or FSR cover the main picture.
 
 Also done 2026-12-23: reflections are traced at the full internal resolution

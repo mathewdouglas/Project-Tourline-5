@@ -69,6 +69,7 @@ def main():
             texts = ('00000', '10000', '11000', '11100', '11010', '11110', '11111') if '#if RT_MESH' in src else ('00000', '11000') if '#if RT_FIX' in src else ('',)
             for fix in texts:
                 text_ = f'#define RT_FIX {fix[0]}\n#define RT_MESH {fix[1]}\n#define RT_MEM {fix[2]}\n#define RT_ALPHA {fix[3]}\n#define RT_TEX {fix[4]}\n{src}' if fix else src
+                if 'RT_SNAP' in src: text_ = '#define RT_SNAP 1e-5f\n' + text_   # RSX_RT_DEPTH_SNAP; its value does not matter here
                 jobs += [(m[1], text_, e, p, fix) for e, p in PROFILES[m[1]]]
                 # RSX_RT_REFL_FULL: the same text holds the reflection pass
                 if '#ifdef RT_REFL' in src and fix[0] == '1':
