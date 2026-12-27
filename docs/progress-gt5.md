@@ -1,5 +1,18 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-27, `feature/0.8.9-record`: a thread for the D3D12 calls is measured and taken out; keeping cubes for the picture being drawn costs nothing and stays.**
+
+- **`RSX_RECORD_THREAD` is gone.** On a crowded grid (Monza, RTX 4060) the calls that go into the command list are
+  9,027 a picture and take 1.03 ms in all, 0.11 us each. Putting one in a queue costs about as much as making it, so the
+  replay could not win anything worth having. What makes the replay 7 to 8 ms is everything around the calls.
+- **It also hung.** 12 of 16 starts stopped in the opening movie or the menus: the GPU never finished a picture, with no
+  device removed and no error from D3D12. 0 of 16 without it, in the 0.8.8-era exe and in this one. No call came from another
+  thread, the list's method table never changed, and it hung with every call waited for too. The cause was not found.
+- **So the codebase review's point about one recording thread is answered:** true, but it is not what costs time.
+- **`RSX_COPY_SNAP_ALL=3`, 1,249 pairs in one race:** FPS -0.20% +- 0.44, cycles +0.81% +- 0.71, no copy waits in
+  either way. No gain at Monza; it stays on because the old way handed out wrong textures (`copy_snap_replay.py`).
+- **01.04 of this branch, 16 starts and one race:** no hang, pictures right in five views.
+
 **2026-12-27, `feature/0.8.9-record`: the renderer in 14 parts, the unused renderers out of the build, and the first offline tests of the 0.8.9 work.**
 
 - **`rsx_d3d12_backend.c` (35,638 lines) is 2,961 lines and 14 parts in `libs/video/d3d12/`.** It stays one program:

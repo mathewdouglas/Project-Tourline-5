@@ -31259,7 +31259,7 @@ index 0000000..b38ae1a
 +
 diff --git a/libs/video/d3d12/passes.inc b/libs/video/d3d12/passes.inc
 new file mode 100644
-index 0000000..dc85d7d
+index 0000000..1c6a386
 --- /dev/null
 +++ b/libs/video/d3d12/passes.inc
 @@ -0,0 +1,1894 @@
@@ -31391,7 +31391,7 @@ index 0000000..dc85d7d
 +    D3D12_DEPTH_STENCIL_VIEW_DESC dv = {0};
 +    dv.Format = DXGI_FORMAT_D24_UNORM_S8_UINT;
 +    dv.ViewDimension = D3D12_DSV_DIMENSION_TEXTURE2D;
-+    d3d_dsv(r, &dv, zb_dsv(i));
++    s_d3d.device->lpVtbl->CreateDepthStencilView(s_d3d.device, r, &dv, zb_dsv(i));
 +    s_zb[i].off = off; s_zb[i].w = w; s_zb[i].h = h; s_zb[i].res = r;
 +    s_zb[i].st = D3D12_RESOURCE_STATE_DEPTH_WRITE; s_zb[i].fresh = 1;
 +    fprintf(stderr, "[ZONLY] depth-only surface 0x%X: %ux%u depth buffer in slot %d%c",
@@ -33159,7 +33159,7 @@ index 0000000..dc85d7d
 + * preparation thread, and the walker goes on. */
 diff --git a/libs/video/d3d12/pipeline_lookup.inc b/libs/video/d3d12/pipeline_lookup.inc
 new file mode 100644
-index 0000000..c4e75b6
+index 0000000..b2d2830
 --- /dev/null
 +++ b/libs/video/d3d12/pipeline_lookup.inc
 @@ -0,0 +1,2918 @@
@@ -33206,7 +33206,7 @@ index 0000000..c4e75b6
 +    if (!strcmp(name, "RSX_PREP_DELTA") || !strcmp(name, "RSX_MATERIAL") ||
 +        !strcmp(name, "RSX_SCENE_LIST") || !strcmp(name, "RSX_FRAMES_IN_FLIGHT") ||
 +        !strcmp(name, "RSX_STAGE_DELAY") || !strcmp(name, "RSX_VTX_SKIP") || !strcmp(name, "RSX_FP_BUILD_BUDGET_US") ||
-+        !strcmp(name, "RSX_MODES_SHARE") || !strcmp(name, "RSX_RECORD_THREAD") || !strcmp(name, "RSX_COPY_SNAP_ALL") ||
++        !strcmp(name, "RSX_MODES_SHARE") || !strcmp(name, "RSX_COPY_SNAP_ALL") ||
 +        (modes_share_on() && (!strcmp(name, "RSX_AA") || !strcmp(name, "RSX_UPSCALER"))) ||   /* what differs is in the key */
 +        !strcmp(name, "RSX_SELF_BOX") || !strcmp(name, "RSX_VRAM_FRAME") || !strcmp(name, "RSX_GPU_DRAWTIME")) return 1;
 +    static const char* const skip[] = { "RSX_PSO_FAST_LOOKUP", "RSX_PSO_TIMING", "RSX_HITCH_LOG", "RSX_TEXUPSTAT",
@@ -39871,10 +39871,10 @@ index 0000000..94fd7ff
 +}
 diff --git a/libs/video/d3d12/replay.inc b/libs/video/d3d12/replay.inc
 new file mode 100644
-index 0000000..8bbabd7
+index 0000000..8c410b3
 --- /dev/null
 +++ b/libs/video/d3d12/replay.inc
-@@ -0,0 +1,4502 @@
+@@ -0,0 +1,4496 @@
 +/* Part of rsx_d3d12_backend.c: a frame recorded and submitted: the replay. */
 +
 +static void render_frame(void)
@@ -40084,7 +40084,6 @@ index 0000000..8bbabd7
 +    rt_drawlog();
 +    render_frame_body_inner();
 +    pre_join();   /* a lost device leaves the loop early */
-+    rec_direct();
 +    if (api) {
 +        unsigned ok = ((unsigned (__cdecl*)(void*, void*))api[21])(NULL, NULL);   /* EndFrameCapture */
 +        fprintf(stderr, "[rdoc] frame capture ended: %s%c", ok ? "saved" : "failed", 10);
@@ -40637,7 +40636,7 @@ index 0000000..8bbabd7
 +                D3D12_RESOURCE_STATE_PRESENT, NULL, &IID_ID3D12Resource, (void**)&s_d3d.render_targets[i]);
 +            if (FAILED(hr)) { s_device_lost = 1; return; }
 +        }
-+        d3d_rtv(s_d3d.render_targets[i], NULL, rtv_handle);
++        s_d3d.device->lpVtbl->CreateRenderTargetView(s_d3d.device, s_d3d.render_targets[i], NULL, rtv_handle);
 +        rtv_handle.ptr += s_d3d.rtv_descriptor_size;
 +    }
 +    if (s_out_on) {
@@ -40650,7 +40649,7 @@ index 0000000..8bbabd7
 +        D3D12_CPU_DESCRIPTOR_HANDLE oh;
 +        s_out_rtv->lpVtbl->GetCPUDescriptorHandleForHeapStart(s_out_rtv, &oh);
 +        for (u32 i = 0; i < FRAME_COUNT; i++) {
-+            d3d_rtv(s_out_bufs[i], NULL, oh);
++            s_d3d.device->lpVtbl->CreateRenderTargetView(s_d3d.device, s_out_bufs[i], NULL, oh);
 +            oh.ptr += s_d3d.rtv_descriptor_size;
 +        }
 +    }
@@ -40680,7 +40679,7 @@ index 0000000..8bbabd7
 +        dsv.ViewDimension = D3D12_DSV_DIMENSION_TEXTURE2D;
 +        D3D12_CPU_DESCRIPTOR_HANDLE dh;
 +        s_d3d.dsv_heap->lpVtbl->GetCPUDescriptorHandleForHeapStart(s_d3d.dsv_heap, &dh);
-+        d3d_dsv(s_d3d.depth_buffer, &dsv, dh);
++        s_d3d.device->lpVtbl->CreateDepthStencilView(s_d3d.device, s_d3d.depth_buffer, &dsv, dh);
 +    }
 +
 +    if (!s_borderless && s_d3d.hwnd)
@@ -42475,7 +42474,6 @@ index 0000000..8bbabd7
 +                split_at = replay_split_cfg() == 1 ? FR->draw_count / 2 : (u32)replay_split_cfg();
 +            u64 s2b_dpso_tsc = 0;
 +            if (g_s2b_frame_csv_on) QueryPerformanceCounter(&s2b_t_dl0);
-+            { const int rm = rec_mode(); s_rec_frame = rm == 3 ? g_ps3_ab != 0 : rm; if (rm) rec_log(); }
 +            u32 zq_mi = 0; u16 zq_cur = 0;      /* RSX_ZPASS_QUERY: counting segment */
 +            for (u32 d = 0; d < FR->draw_count && d < MAX_DRAWS; d++) {
 +                RP_LAP(RP_REST, rp_t);
@@ -42484,7 +42482,6 @@ index 0000000..8bbabd7
 +                while (zq_mi < FR->zq_mark_n && FR->zq_mark[zq_mi].d <= d) zq_cur = FR->zq_mark[zq_mi++].seg;
 +                if (!dr->is_vp) continue;
 +                pre_wait(d);
-+                rec_arm();                    /* RSX_RECORD_THREAD */
 +                if (dr->readback) { pre_join(); rb_replay(dr, cur_rt, cur_m, fi); D3D_SD_RESET(); continue; }
 +                /* The reduced-viewport passes (this title's reflection, drawn
 +                 * into a region of the same target) finish here -- snapshot
@@ -42549,7 +42546,6 @@ index 0000000..8bbabd7
 +                if (FR->ray.ok && !rt_done && d > FR->ray.last && cur_rt >= 0 && want != cur_rt &&
 +                    s_d3d.off_rt[cur_rt].off == FR->ray.rt_off) {
 +                    pre_join();
-+                    rec_direct();
 +                    rt_done = 1;
 +                    int rtok = 0;
 +                    if (ray_dxr_on()) rtok = ray_dxr_pass(cur_rt, cur_rtz, mv_done);
@@ -42562,7 +42558,6 @@ index 0000000..8bbabd7
 +                if (mv_done && !dlss_done && d == FR->mv.disp && mv_scene_rt >= 0 &&
 +                    dlss_want_mode() != PT5_UPSCALE_OFF && !s_dlss_disabled && mv_view_px() <= 0.0f) {
 +                    pre_join();
-+                    rec_direct();
 +                    dlss_done = dlss_eval_frame(mv_scene_rt);
 +                    D3D_SD_RESET();
 +                    if (want == cur_rt && cur_rt < 0) {
@@ -43592,7 +43587,6 @@ index 0000000..8bbabd7
 +            (void)last_zeta_rt;
 +            if (dz_wanted(cur_zeta, cur_rt))
 +                depth_copy_capture(cur_rt, cur_rtz);
-+            rec_direct();                     /* what follows is few calls, some of them not ours */
 +            if (perf_on()) s_perf_gpu += perf_now() - _rec0;   /* reuse: record time */
 +            if (hitch_on()) s_hitch_mark = perf_now();
 +            /* Leave the backbuffer bound for the dump/present epilogue. */
@@ -47507,7 +47501,7 @@ index 0000000..3a84fd9
 +
 diff --git a/libs/video/d3d12/targets.inc b/libs/video/d3d12/targets.inc
 new file mode 100644
-index 0000000..d734d98
+index 0000000..a2f2339
 --- /dev/null
 +++ b/libs/video/d3d12/targets.inc
 @@ -0,0 +1,3313 @@
@@ -49034,7 +49028,7 @@ index 0000000..d734d98
 +                &IID_ID3D12Resource, (void**)&s_ms_depth))) { s_ms_depth = NULL; return; }
 +        D3D12_DEPTH_STENCIL_VIEW_DESC dv = {0};
 +        dv.Format = DXGI_FORMAT_D24_UNORM_S8_UINT; dv.ViewDimension = D3D12_DSV_DIMENSION_TEXTURE2DMS;
-+        d3d_dsv(s_ms_depth, &dv, ms_dsv_handle());
++        s_d3d.device->lpVtbl->CreateDepthStencilView(s_d3d.device, s_ms_depth, &dv, ms_dsv_handle());
 +        s_ms_w = r->w; s_ms_h = r->h; s_ms_n = n;
 +    }
 +    D3D12_RESOURCE_DESC td = {0};
@@ -49052,7 +49046,7 @@ index 0000000..d734d98
 +    s_d3d.rt_rtv_heap->lpVtbl->GetCPUDescriptorHandleForHeapStart(s_d3d.rt_rtv_heap, &rh);
 +    rh.ptr += (u64)(MAX_OFF_RTS + slot) * s_d3d.device->lpVtbl->GetDescriptorHandleIncrementSize(
 +        s_d3d.device, D3D12_DESCRIPTOR_HEAP_TYPE_RTV);
-+    d3d_rtv(r->ms, NULL, rh);
++    s_d3d.device->lpVtbl->CreateRenderTargetView(s_d3d.device, r->ms, NULL, rh);
 +    fprintf(stderr, "[RT] slot %d off=0x%X %ux%u: antialias mode %u, drawn with %u samples%c",
 +            slot, r->off, r->w, r->h, r->aa, n, 10);
 +}
@@ -49702,7 +49696,7 @@ index 0000000..d734d98
 +    s_d3d.rt_rtv_heap->lpVtbl->GetCPUDescriptorHandleForHeapStart(s_d3d.rt_rtv_heap, &rh);
 +    rh.ptr += (u64)slot * s_d3d.device->lpVtbl->GetDescriptorHandleIncrementSize(
 +        s_d3d.device, D3D12_DESCRIPTOR_HEAP_TYPE_RTV);
-+    d3d_rtv(r->res, NULL, rh);
++    s_d3d.device->lpVtbl->CreateRenderTargetView(s_d3d.device, r->res, NULL, rh);
 +
 +    D3D12_SHADER_RESOURCE_VIEW_DESC sv = {0};
 +    sv.Format = td.Format;
@@ -50657,7 +50651,7 @@ index 0000000..d734d98
 +        D3D12_DEPTH_STENCIL_VIEW_DESC dv = {0};
 +        dv.Format = DXGI_FORMAT_D24_UNORM_S8_UINT;
 +        dv.ViewDimension = D3D12_DSV_DIMENSION_TEXTURE2D;
-+        d3d_dsv(s_depth_copy, &dv, depth_copy_dsv());
++        s_d3d.device->lpVtbl->CreateDepthStencilView(s_d3d.device, s_depth_copy, &dv, depth_copy_dsv());
 +    }
 +}
 +
@@ -53292,7 +53286,7 @@ index 0000000..edacb23
 +
 diff --git a/libs/video/d3d12/upscale.inc b/libs/video/d3d12/upscale.inc
 new file mode 100644
-index 0000000..f383ed0
+index 0000000..330f6f8
 --- /dev/null
 +++ b/libs/video/d3d12/upscale.inc
 @@ -0,0 +1,2680 @@
@@ -53491,10 +53485,10 @@ index 0000000..f383ed0
 +    }
 +    D3D12_CPU_DESCRIPTOR_HANDLE r;
 +    s_mv_rtv->lpVtbl->GetCPUDescriptorHandleForHeapStart(s_mv_rtv, &r);
-+    d3d_rtv(s_mv_tex, NULL, r);
++    s_d3d.device->lpVtbl->CreateRenderTargetView(s_d3d.device, s_mv_tex, NULL, r);
 +    if (need_viz && s_mv_viz) {
 +        r.ptr += s_d3d.device->lpVtbl->GetDescriptorHandleIncrementSize(s_d3d.device, D3D12_DESCRIPTOR_HEAP_TYPE_RTV);
-+        d3d_rtv(s_mv_viz, NULL, r);
++        s_d3d.device->lpVtbl->CreateRenderTargetView(s_d3d.device, s_mv_viz, NULL, r);
 +    }
 +    s_mv_w = w; s_mv_h = h;
 +    fprintf(stderr, "[mv] vector targets %ux%u%s\n", w, h, need_viz ? "" : " (no viz)");
@@ -53826,7 +53820,7 @@ index 0000000..f383ed0
 +            D3D12_CLEAR_VALUE cv = {0}; cv.Format = td.Format; rt_split_clear_value(k, cv.Color);
 +            hr = s_d3d.device->lpVtbl->CreateCommittedResource(s_d3d.device, &hp, D3D12_HEAP_FLAG_NONE, &td,
 +                D3D12_RESOURCE_STATE_RENDER_TARGET, &cv, &IID_ID3D12Resource, (void**)&s_split_tex[k]);
-+            if (SUCCEEDED(hr)) d3d_rtv(s_split_tex[k], NULL, rt_split_rtv(k));
++            if (SUCCEEDED(hr)) s_d3d.device->lpVtbl->CreateRenderTargetView(s_d3d.device, s_split_tex[k], NULL, rt_split_rtv(k));
 +            else s_split_tex[k] = NULL;
 +        }
 +        if (FAILED(hr)) {
@@ -53867,7 +53861,7 @@ index 0000000..f383ed0
 +            fprintf(stderr, "[mv] per-object target %ux%u x%u failed\n", r->w, r->h, n);
 +            return;
 +        }
-+        d3d_rtv(s_mv_obj, NULL, mv_obj_rtv());
++        s_d3d.device->lpVtbl->CreateRenderTargetView(s_d3d.device, s_mv_obj, NULL, mv_obj_rtv());
 +        s_mv_obj_w = r->w; s_mv_obj_h = r->h; s_mv_obj_n = n;
 +        fprintf(stderr, "[mv] per-object target %ux%u, %u sample%s\n", r->w, r->h, n, n > 1 ? "s" : "");
 +    }
@@ -54617,7 +54611,7 @@ index 0000000..f383ed0
 +            fprintf(stderr, "[smaa] %ux%u targets (format %u) failed\n", w, h, fmt);
 +            return 0;
 +        }
-+        d3d_rtv(*dst[i], NULL, r);
++        s_d3d.device->lpVtbl->CreateRenderTargetView(s_d3d.device, *dst[i], NULL, r);
 +        r.ptr += s_smaa.rtv_inc;
 +    }
 +    s_smaa.w = w; s_smaa.h = h; s_smaa.fmt = fmt;
@@ -54946,7 +54940,7 @@ index 0000000..f383ed0
 +    }
 +    D3D12_CPU_DESCRIPTOR_HANDLE rh;
 +    s_fg.depth_rtv->lpVtbl->GetCPUDescriptorHandleForHeapStart(s_fg.depth_rtv, &rh);
-+    d3d_rtv(s_fg.depth_r32, NULL, rh);
++    s_d3d.device->lpVtbl->CreateRenderTargetView(s_d3d.device, s_fg.depth_r32, NULL, rh);
 +    s_fg.depth_w = w; s_fg.depth_h = h;
 +    return 1;
 +}
@@ -55978,10 +55972,10 @@ index 0000000..f383ed0
 +/* ---- [fg] replay end ---- */
 diff --git a/libs/video/d3d12/window_device.inc b/libs/video/d3d12/window_device.inc
 new file mode 100644
-index 0000000..3393e7e
+index 0000000..f314bc7
 --- /dev/null
 +++ b/libs/video/d3d12/window_device.inc
-@@ -0,0 +1,2009 @@
+@@ -0,0 +1,1964 @@
 +/* Part of rsx_d3d12_backend.c: the window, device and queue, frame resources and their waits, the start of a frame. */
 +
 +/* ---------------------------------------------------------------------------
@@ -56786,51 +56780,6 @@ index 0000000..3393e7e
 +    fprintf(stderr, "[cmd-check] on: the frame command list's copies, barriers, viewports, root bindings and targets are checked%c", 10);
 +}
 +
-+/* RSX_RECORD_THREAD=1: the draw loop's list calls are made by a thread of their own (rsx_record_thread.h);
-+ * 0: by the replay thread, as before; 3: turned on and off by GT5P_AB. */
-+extern volatile DWORD_PTR g_rsx_replay_allowed_mask;
-+#include "rsx_record_thread.h"
-+static int rec_mode(void)
-+{
-+    static int on = -1;
-+    if (on < 0) {
-+        const char* e = getenv("RSX_RECORD_THREAD");
-+        on = e ? atoi(e) : 0;
-+        /* These look at the list itself, or stop a frame in the middle. */
-+        if (on && (s_cc_on || s_dred || getenv("RSX_RDOC") || getenv("D3D12_DBG") || getenv("RTT_DUMP") || !rec_make())) {
-+            fprintf(stderr, "[D3D12] RSX_RECORD_THREAD: not used with these settings%c", 10); on = 0; }
-+        else if (on) fprintf(stderr, "[D3D12] RSX_RECORD_THREAD=%d: the draw loop's calls are made on a thread of their own%c", on, 10);
-+    }
-+    return on;
-+}
-+static int s_rec_frame;   /* this frame's draw loop uses it */
-+/* At each draw: hooked, also after a call that ended it. */
-+static inline void rec_arm(void)
-+{
-+    if (s_rec_frame && !s_rec.cl) rec_hook(s_d3d.cmd_list);
-+}
-+/* Every 5 s: the time in the calls themselves is what this thread takes off the replay thread. */
-+static void rec_log(void)
-+{
-+    static ULONGLONG t0; static u64 c0, w0; const ULONGLONG t = GetTickCount64();
-+    s_rec.frames++;
-+    if (!t0) { t0 = t; c0 = __rdtsc(); w0 = s_rec.w; return; }
-+    if (t - t0 < 5000) return;
-+    const u64 c = __rdtsc(); const double k = (double)(t - t0) / (double)(c - c0), f = s_rec.frames;
-+    fprintf(stderr, "[record] %.0f frames: %.0f calls, %.0f KB and %.2f ms in them a frame; the replay waited %.2f ms (%.1f times), queue full %.2f times, direct %.1f times;",
-+            f, (double)s_rec.calls / f, (double)(s_rec.w - w0) / 1024.0 / f, (double)s_rec.busy_tsc * k / f, (double)s_rec.wait_tsc * k / f,
-+            s_rec.fences / f, s_rec.full / f, s_rec.directs / f);
-+    for (int i = 0; i < REC_SLOTS; i++) if (s_rec.by[i]) fprintf(stderr, " method %d: %u", i, s_rec.by[i]);
-+    fprintf(stderr, "%c", 10);
-+    s_rec.calls = 0; s_rec.busy_tsc = 0; s_rec.wait_tsc = 0; s_rec.frames = s_rec.fences = s_rec.full = s_rec.directs = 0; memset(s_rec.by, 0, sizeof s_rec.by);
-+    t0 = t; c0 = c; w0 = s_rec.w;
-+}
-+/* Views of targets are read while a call is recorded: nothing in the queue may still want the old one. */
-+static void d3d_rtv(ID3D12Resource* r, const D3D12_RENDER_TARGET_VIEW_DESC* d, D3D12_CPU_DESCRIPTOR_HANDLE h)
-+{ rec_fence(); s_d3d.device->lpVtbl->CreateRenderTargetView(s_d3d.device, r, d, h); }
-+static void d3d_dsv(ID3D12Resource* r, const D3D12_DEPTH_STENCIL_VIEW_DESC* d, D3D12_CPU_DESCRIPTOR_HANDLE h)
-+{ rec_fence(); s_d3d.device->lpVtbl->CreateDepthStencilView(s_d3d.device, r, d, h); }
-+
 +/* 0 off, 1 unsupported, 2 refused at creation, 3 selected, 4 selected but idle (generated frames), 5 fell back.
 + * Written by the presentation path, and only on a change; any thread may read it. */
 +static void vrr_publish(int fg_gen)
@@ -57103,7 +57052,7 @@ index 0000000..3393e7e
 +        D3D12_CPU_DESCRIPTOR_HANDLE oh;
 +        s_out_rtv->lpVtbl->GetCPUDescriptorHandleForHeapStart(s_out_rtv, &oh);
 +        for (u32 i = 0; i < FRAME_COUNT; i++) {
-+            d3d_rtv(s_out_bufs[i], NULL, oh);
++            s_d3d.device->lpVtbl->CreateRenderTargetView(s_d3d.device, s_out_bufs[i], NULL, oh);
 +            oh.ptr += s_d3d.rtv_descriptor_size;
 +        }
 +    }
@@ -73553,7 +73502,7 @@ index 0000000..f23aae2
 +#endif
 diff --git a/libs/video/rsx_hdr.h b/libs/video/rsx_hdr.h
 new file mode 100644
-index 0000000..47eff4e
+index 0000000..f892167
 --- /dev/null
 +++ b/libs/video/rsx_hdr.h
 @@ -0,0 +1,343 @@
@@ -73701,7 +73650,7 @@ index 0000000..47eff4e
 +    }
 +    D3D12_CPU_DESCRIPTOR_HANDLE rh;
 +    s_hdr.rtv->lpVtbl->GetCPUDescriptorHandleForHeapStart(s_hdr.rtv, &rh);
-+    d3d_rtv(s_hdr.tex, NULL, rh);
++    s_d3d.device->lpVtbl->CreateRenderTargetView(s_d3d.device, s_hdr.tex, NULL, rh);
 +    s_hdr.w = w; s_hdr.h = h;
 +    return 1;
 +}
@@ -75311,428 +75260,6 @@ index 0000000..1afa088
 +    { 0xFFFFFFFFu, 0, { {2, 74}, {1, 52} } },   /* 786 pairs */
 +    { 0xFFFFFFFFu, 1, { {2, 74}, {1, 33}, {5, 21} } },   /* 384 pairs */
 +};
-diff --git a/libs/video/rsx_record_thread.h b/libs/video/rsx_record_thread.h
-new file mode 100644
-index 0000000..da84016
---- /dev/null
-+++ b/libs/video/rsx_record_thread.h
-@@ -0,0 +1,416 @@
-+/* rsx_record_thread.h -- the draw loop's D3D12 calls are made on a thread of their own (RSX_RECORD_THREAD).
-+ *
-+ * The replay thread decides what is drawn: targets, pipelines, constants, barriers. The calls that put it into the
-+ * command list cost as much again, nearly all of it inside the graphics driver, and one list can only be recorded by
-+ * one thread at a time. So the replay writes each call into a queue, and "present-record" makes the calls, in the
-+ * same order, into the same list.
-+ *
-+ * How it hooks in: the list's method table is replaced by one whose methods write to the queue (cmd_check_rehook
-+ * does the same for its checks). No call site changes. A method that is not in the queue's set, such as Close,
-+ * QueryInterface or anything an upscaler or ray tracing calls, first waits until the queue is empty, puts the
-+ * list's own table back and then goes on to the real method. The draw loop hooks the list again at its next draw.
-+ *
-+ * Rules for the renderer:
-+ *  - rec_direct() before the list is handed to code that is not ours (DLSS, FSR, XeSS, ray tracing), and after the loop.
-+ *  - rec_fence() before a render target or depth view is written: D3D12 reads those views while a call is recorded,
-+ *    not when the GPU runs it, so a call still in the queue would see the new one. Views in shader visible heaps
-+ *    are read by the GPU and need nothing.
-+ *  - Objects a queued call names must live until the list is closed. The renderer keeps them until the GPU is
-+ *    done with them, which is later.
-+ *
-+ * Included by rsx_d3d12_backend.c and by scripts/test/record_thread.c. */
-+#ifndef RSX_RECORD_THREAD_H
-+#define RSX_RECORD_THREAD_H
-+
-+#define REC_RING   (4u << 20)          /* bytes, a power of two. A race picture needs about 0.4 MB */
-+#define REC_BATCH  2048u               /* written bytes the other thread is told about at once */
-+#define REC_SLOTS  128                 /* method table entries copied, as in cmd_check_rehook */
-+
-+enum {
-+    REC_SKIP, REC_DRAW, REC_DRAWI, REC_DISPATCH, REC_COPYBUF, REC_COPYTEX, REC_COPYRES, REC_RESOLVE, REC_TOPO,
-+    REC_VIEWPORT, REC_SCISSOR, REC_BLENDF, REC_SREF, REC_PSO, REC_BARRIER, REC_HEAPS, REC_CRS, REC_GRS, REC_CTABLE,
-+    REC_GTABLE, REC_C32, REC_G32, REC_CCBV, REC_GCBV, REC_CSRV, REC_GSRV, REC_CUAV, REC_GUAV, REC_IB, REC_VB, REC_RT,
-+    REC_CLEARD, REC_CLEARC, REC_QBEGIN, REC_QEND, REC_QRESOLVE
-+};
-+/* One call: this header, then its data. n: how many items follow; a, b: small arguments. */
-+typedef struct { u32 size; u16 op, n; u32 a, b; } RecOp;
-+typedef union { ID3D12GraphicsCommandListVtbl v; void* p[REC_SLOTS]; } RecVtbl;
-+
-+static struct {
-+    u8* ring; HANDLE go, thr;
-+    ID3D12GraphicsCommandList* cl;                /* the list that is hooked, or NULL */
-+    const ID3D12GraphicsCommandListVtbl* orig;    /* its own methods */
-+    u64 w, told, free_to;                         /* replay side: written, published, and up to where there is room */
-+    char pad0[64];
-+    volatile LONG64 pub;                          /* published by the replay */
-+    volatile LONG asleep;
-+    char pad1[64];
-+    volatile LONG64 done;                         /* made */
-+    volatile LONG64 busy_tsc, calls;              /* log: time in the calls, and how many */
-+    char pad2[64];
-+    u64 wait_tsc, bytes; u32 frames, fences, directs, full; u32 by[REC_SLOTS];
-+} s_rec;
-+static RecVtbl s_rec_vt;
-+static __declspec(thread) int t_rec;              /* this is the thread that makes the calls */
-+
-+static void rec_run(const RecOp* o)
-+{
-+    ID3D12GraphicsCommandList* const cl = s_rec.cl;
-+    const ID3D12GraphicsCommandListVtbl* const m = s_rec.orig;
-+    const u8* const p = (const u8*)(o + 1);
-+    const u64* const q = (const u64*)p;
-+    const u32 n = o->n;
-+    switch (o->op) {
-+    case REC_SKIP: break;
-+    case REC_DRAW: { const u32* v = (const u32*)p; m->DrawInstanced(cl, o->a, o->b, v[0], v[1]); break; }
-+    case REC_DRAWI: { const u32* v = (const u32*)p; m->DrawIndexedInstanced(cl, o->a, o->b, v[0], (INT)v[1], v[2]); break; }
-+    case REC_DISPATCH: { const u32* v = (const u32*)p; m->Dispatch(cl, o->a, o->b, v[0]); break; }
-+    case REC_COPYBUF: m->CopyBufferRegion(cl, (ID3D12Resource*)q[0], q[1], (ID3D12Resource*)q[2], q[3], q[4]); break;
-+    case REC_COPYTEX: {
-+        const D3D12_TEXTURE_COPY_LOCATION* l = (const D3D12_TEXTURE_COPY_LOCATION*)p;
-+        const u32* v = (const u32*)(l + 2);
-+        m->CopyTextureRegion(cl, &l[0], v[0], v[1], v[2], &l[1], n ? (const D3D12_BOX*)(v + 4) : NULL);
-+        break; }
-+    case REC_COPYRES: m->CopyResource(cl, (ID3D12Resource*)q[0], (ID3D12Resource*)q[1]); break;
-+    case REC_RESOLVE: m->ResolveSubresource(cl, (ID3D12Resource*)q[0], o->a, (ID3D12Resource*)q[1], o->b, (DXGI_FORMAT)q[2]); break;
-+    case REC_TOPO: m->IASetPrimitiveTopology(cl, (D3D12_PRIMITIVE_TOPOLOGY)o->a); break;
-+    case REC_VIEWPORT: m->RSSetViewports(cl, n, (const D3D12_VIEWPORT*)p); break;
-+    case REC_SCISSOR: m->RSSetScissorRects(cl, n, (const D3D12_RECT*)p); break;
-+    case REC_BLENDF: m->OMSetBlendFactor(cl, n ? (const FLOAT*)p : NULL); break;
-+    case REC_SREF: m->OMSetStencilRef(cl, o->a); break;
-+    case REC_PSO: m->SetPipelineState(cl, (ID3D12PipelineState*)q[0]); break;
-+    case REC_BARRIER: m->ResourceBarrier(cl, n, (const D3D12_RESOURCE_BARRIER*)p); break;
-+    case REC_HEAPS: m->SetDescriptorHeaps(cl, n, (ID3D12DescriptorHeap* const*)p); break;
-+    case REC_CRS: m->SetComputeRootSignature(cl, (ID3D12RootSignature*)q[0]); break;
-+    case REC_GRS: m->SetGraphicsRootSignature(cl, (ID3D12RootSignature*)q[0]); break;
-+    case REC_CTABLE: { D3D12_GPU_DESCRIPTOR_HANDLE h; h.ptr = q[0]; m->SetComputeRootDescriptorTable(cl, o->a, h); break; }
-+    case REC_GTABLE: { D3D12_GPU_DESCRIPTOR_HANDLE h; h.ptr = q[0]; m->SetGraphicsRootDescriptorTable(cl, o->a, h); break; }
-+    case REC_C32: m->SetComputeRoot32BitConstants(cl, o->a, n, p, o->b); break;
-+    case REC_G32: m->SetGraphicsRoot32BitConstants(cl, o->a, n, p, o->b); break;
-+    case REC_CCBV: m->SetComputeRootConstantBufferView(cl, o->a, q[0]); break;
-+    case REC_GCBV: m->SetGraphicsRootConstantBufferView(cl, o->a, q[0]); break;
-+    case REC_CSRV: m->SetComputeRootShaderResourceView(cl, o->a, q[0]); break;
-+    case REC_GSRV: m->SetGraphicsRootShaderResourceView(cl, o->a, q[0]); break;
-+    case REC_CUAV: m->SetComputeRootUnorderedAccessView(cl, o->a, q[0]); break;
-+    case REC_GUAV: m->SetGraphicsRootUnorderedAccessView(cl, o->a, q[0]); break;
-+    case REC_IB: m->IASetIndexBuffer(cl, n ? (const D3D12_INDEX_BUFFER_VIEW*)p : NULL); break;
-+    case REC_VB: m->IASetVertexBuffers(cl, o->a, o->b, n ? (const D3D12_VERTEX_BUFFER_VIEW*)p : NULL); break;
-+    case REC_RT: {   /* a: the count as asked; b: 1 one range, 2 a depth view (it is first), 4 colour views */
-+        const D3D12_CPU_DESCRIPTOR_HANDLE* h = (const D3D12_CPU_DESCRIPTOR_HANDLE*)p;
-+        const D3D12_CPU_DESCRIPTOR_HANDLE* d = o->b & 2u ? h++ : NULL;
-+        m->OMSetRenderTargets(cl, o->a, o->b & 4u ? h : NULL, (BOOL)(o->b & 1u), d);
-+        break; }
-+    case REC_CLEARD: {   /* b: flags, stencil << 8 */
-+        D3D12_CPU_DESCRIPTOR_HANDLE h; h.ptr = (SIZE_T)q[0]; FLOAT d; memcpy(&d, &o->a, 4);
-+        m->ClearDepthStencilView(cl, h, (D3D12_CLEAR_FLAGS)(o->b & 0xFFu), d, (UINT8)(o->b >> 8), n, n ? (const D3D12_RECT*)(q + 1) : NULL);
-+        break; }
-+    case REC_CLEARC: {
-+        D3D12_CPU_DESCRIPTOR_HANDLE h; h.ptr = (SIZE_T)q[0];
-+        m->ClearRenderTargetView(cl, h, (const FLOAT*)(q + 1), n, n ? (const D3D12_RECT*)(q + 3) : NULL);
-+        break; }
-+    case REC_QBEGIN: m->BeginQuery(cl, (ID3D12QueryHeap*)q[0], (D3D12_QUERY_TYPE)o->a, o->b); break;
-+    case REC_QEND: m->EndQuery(cl, (ID3D12QueryHeap*)q[0], (D3D12_QUERY_TYPE)o->a, o->b); break;
-+    case REC_QRESOLVE: m->ResolveQueryData(cl, (ID3D12QueryHeap*)q[0], (D3D12_QUERY_TYPE)n, o->a, o->b, (ID3D12Resource*)q[1], q[2]); break;
-+    }
-+}
-+
-+static DWORD WINAPI rec_main(LPVOID arg)
-+{
-+    (void)arg;
-+#ifndef RSX_RECORD_TEST
-+    ps3_name_thread(L"present-record");
-+    fprintf(stderr, "[hostthread] present-record hosttid=%lu\n", (unsigned long)GetCurrentThreadId());
-+    DWORD_PTR aff = 0;
-+#endif
-+    t_rec = 1;
-+    u64 r = 0; u32 idle = 0;
-+    for (;;) {
-+        const u64 to = (u64)__atomic_load_n(&s_rec.pub, __ATOMIC_ACQUIRE);
-+        if (r == to) {
-+            if (++idle < 2000u) { _mm_pause(); continue; }   /* some 20 to 80 us */
-+            /* asleep is set before pub is read again, and the other side does it the other way round: one of
-+             * the two always sees the other. */
-+            InterlockedExchange(&s_rec.asleep, 1);
-+            if (__atomic_load_n(&s_rec.pub, __ATOMIC_SEQ_CST) == (LONG64)r) WaitForSingleObject(s_rec.go, INFINITE);
-+            InterlockedExchange(&s_rec.asleep, 0);
-+            idle = 0;
-+#ifndef RSX_RECORD_TEST
-+            { const DWORD_PTR m = g_rsx_replay_allowed_mask;
-+              if (m && m != aff && SetThreadAffinityMask(GetCurrentThread(), m)) aff = m; }
-+#endif
-+            continue;
-+        }
-+        idle = 0;
-+        const u64 t0 = __rdtsc(); LONG64 calls = 0;
-+        while (r != to) {
-+            const RecOp* o = (const RecOp*)(s_rec.ring + (r & (REC_RING - 1u)));
-+            rec_run(o);
-+            r += o->size; calls++;
-+        }
-+        s_rec.busy_tsc += (LONG64)(__rdtsc() - t0); s_rec.calls += calls;
-+        __atomic_store_n(&s_rec.done, (LONG64)r, __ATOMIC_RELEASE);
-+    }
-+}
-+
-+/* Replay side: what is written so far may be made. */
-+static inline void rec_tell(void)
-+{
-+    if (s_rec.told == s_rec.w) return;
-+    s_rec.told = s_rec.w;
-+    InterlockedExchange64(&s_rec.pub, (LONG64)s_rec.w);   /* a full fence, see rec_main */
-+    if (s_rec.asleep) SetEvent(s_rec.go);
-+}
-+static void rec_pause(u32* n) { if (++*n < 4096u) _mm_pause(); else if (*n < 8192u) SwitchToThread(); else Sleep(1); }
-+/* Replay side: every call so far is made. */
-+static void rec_fence(void)
-+{
-+    if (!s_rec.cl || t_rec) return;
-+    rec_tell();
-+    if ((u64)__atomic_load_n(&s_rec.done, __ATOMIC_ACQUIRE) == s_rec.w) return;
-+    u32 n = 0; const u64 t0 = __rdtsc();
-+    while ((u64)__atomic_load_n(&s_rec.done, __ATOMIC_ACQUIRE) != s_rec.w) rec_pause(&n);
-+    s_rec.wait_tsc += __rdtsc() - t0; s_rec.fences++;
-+}
-+/* Replay side: every call so far is made, and from here on the list is called directly. */
-+static void rec_direct(void)
-+{
-+    if (!s_rec.cl || t_rec) return;
-+    rec_fence();
-+    if (s_rec.cl->lpVtbl == &s_rec_vt.v) s_rec.cl->lpVtbl = (ID3D12GraphicsCommandListVtbl*)s_rec.orig;
-+    s_rec.cl = NULL;
-+    s_rec.directs++;
-+}
-+/* Room for a call with `data` bytes. The header is filled in, the data is the caller's. */
-+static __forceinline void* rec_put(u32 op, u32 n, u32 a, u32 b, u32 data)
-+{
-+    const u32 size = (u32)sizeof(RecOp) + ((data + 15u) & ~15u);
-+    u32 at = (u32)(s_rec.w & (REC_RING - 1u));
-+    const u32 skip = at + size > REC_RING ? REC_RING - at : 0u;   /* a call never wraps around */
-+    if (__builtin_expect(s_rec.w + skip + size > s_rec.free_to, 0)) {
-+        u32 k = 0; rec_tell();
-+        for (;;) {
-+            s_rec.free_to = (u64)__atomic_load_n(&s_rec.done, __ATOMIC_ACQUIRE) + REC_RING;
-+            if (s_rec.w + skip + size <= s_rec.free_to) break;
-+            if (!k) s_rec.full++;
-+            rec_pause(&k);
-+        }
-+    }
-+    if (__builtin_expect(skip != 0, 0)) {
-+        RecOp* s = (RecOp*)(s_rec.ring + at);
-+        s->size = skip; s->op = REC_SKIP; s->n = 0; s->a = s->b = 0;
-+        s_rec.w += skip; at = 0;
-+    }
-+    RecOp* o = (RecOp*)(s_rec.ring + at);
-+    o->size = size; o->op = (u16)op; o->n = (u16)n; o->a = a; o->b = b;
-+    s_rec.w += size;
-+    return o + 1;
-+}
-+/* After the data is written. */
-+static __forceinline void rec_end(void) { if (s_rec.w - s_rec.told >= REC_BATCH) rec_tell(); }
-+
-+/* A method called by the driver's own code from inside a call we are making goes straight on. */
-+#define REC_SELF(call) do { if (__builtin_expect(t_rec, 0)) { s_rec.orig->call; return; } } while (0)
-+#define REC_CL ID3D12GraphicsCommandList* cl
-+static void STDMETHODCALLTYPE rec_DrawInstanced(REC_CL, UINT vc, UINT ic, UINT sv, UINT si)
-+{
-+    REC_SELF(DrawInstanced(cl, vc, ic, sv, si));
-+    u32* v = (u32*)rec_put(REC_DRAW, 0, vc, ic, 8); v[0] = sv; v[1] = si; rec_end();
-+}
-+static void STDMETHODCALLTYPE rec_DrawIndexedInstanced(REC_CL, UINT n, UINT ic, UINT si, INT bv, UINT sinst)
-+{
-+    REC_SELF(DrawIndexedInstanced(cl, n, ic, si, bv, sinst));
-+    u32* v = (u32*)rec_put(REC_DRAWI, 0, n, ic, 12); v[0] = si; v[1] = (u32)bv; v[2] = sinst; rec_end();
-+}
-+static void STDMETHODCALLTYPE rec_Dispatch(REC_CL, UINT x, UINT y, UINT z)
-+{
-+    REC_SELF(Dispatch(cl, x, y, z));
-+    *(u32*)rec_put(REC_DISPATCH, 0, x, y, 4) = z; rec_end();
-+}
-+static void STDMETHODCALLTYPE rec_CopyBufferRegion(REC_CL, ID3D12Resource* d, UINT64 dof, ID3D12Resource* s, UINT64 sof, UINT64 n)
-+{
-+    REC_SELF(CopyBufferRegion(cl, d, dof, s, sof, n));
-+    u64* q = (u64*)rec_put(REC_COPYBUF, 0, 0, 0, 40); q[0] = (u64)d; q[1] = dof; q[2] = (u64)s; q[3] = sof; q[4] = n; rec_end();
-+}
-+static void STDMETHODCALLTYPE rec_CopyTextureRegion(REC_CL, const D3D12_TEXTURE_COPY_LOCATION* d, UINT x, UINT y, UINT z,
-+    const D3D12_TEXTURE_COPY_LOCATION* s, const D3D12_BOX* box)
-+{
-+    REC_SELF(CopyTextureRegion(cl, d, x, y, z, s, box));
-+    D3D12_TEXTURE_COPY_LOCATION* l = (D3D12_TEXTURE_COPY_LOCATION*)rec_put(REC_COPYTEX, box != NULL, 0, 0,
-+                                                                         (u32)(2 * sizeof *l + 16 + sizeof(D3D12_BOX)));
-+    l[0] = *d; l[1] = *s;
-+    u32* v = (u32*)(l + 2); v[0] = x; v[1] = y; v[2] = z; v[3] = 0;
-+    if (box) memcpy(v + 4, box, sizeof *box);
-+    rec_end();
-+}
-+static void STDMETHODCALLTYPE rec_CopyResource(REC_CL, ID3D12Resource* d, ID3D12Resource* s)
-+{
-+    REC_SELF(CopyResource(cl, d, s));
-+    u64* q = (u64*)rec_put(REC_COPYRES, 0, 0, 0, 16); q[0] = (u64)d; q[1] = (u64)s; rec_end();
-+}
-+static void STDMETHODCALLTYPE rec_ResolveSubresource(REC_CL, ID3D12Resource* d, UINT ds, ID3D12Resource* s, UINT ss, DXGI_FORMAT f)
-+{
-+    REC_SELF(ResolveSubresource(cl, d, ds, s, ss, f));
-+    u64* q = (u64*)rec_put(REC_RESOLVE, 0, ds, ss, 24); q[0] = (u64)d; q[1] = (u64)s; q[2] = (u64)f; rec_end();
-+}
-+static void STDMETHODCALLTYPE rec_IASetPrimitiveTopology(REC_CL, D3D12_PRIMITIVE_TOPOLOGY t)
-+{ REC_SELF(IASetPrimitiveTopology(cl, t)); rec_put(REC_TOPO, 0, (u32)t, 0, 0); rec_end(); }
-+static void STDMETHODCALLTYPE rec_RSSetViewports(REC_CL, UINT n, const D3D12_VIEWPORT* v)
-+{ REC_SELF(RSSetViewports(cl, n, v)); memcpy(rec_put(REC_VIEWPORT, n, 0, 0, n * (u32)sizeof *v), v, n * sizeof *v); rec_end(); }
-+static void STDMETHODCALLTYPE rec_RSSetScissorRects(REC_CL, UINT n, const D3D12_RECT* r)
-+{ REC_SELF(RSSetScissorRects(cl, n, r)); memcpy(rec_put(REC_SCISSOR, n, 0, 0, n * (u32)sizeof *r), r, n * sizeof *r); rec_end(); }
-+static void STDMETHODCALLTYPE rec_OMSetBlendFactor(REC_CL, const FLOAT f[4])
-+{ REC_SELF(OMSetBlendFactor(cl, f)); void* p = rec_put(REC_BLENDF, f != NULL, 0, 0, 16); if (f) memcpy(p, f, 16); rec_end(); }
-+static void STDMETHODCALLTYPE rec_OMSetStencilRef(REC_CL, UINT r)
-+{ REC_SELF(OMSetStencilRef(cl, r)); rec_put(REC_SREF, 0, r, 0, 0); rec_end(); }
-+static void STDMETHODCALLTYPE rec_SetPipelineState(REC_CL, ID3D12PipelineState* p)
-+{ REC_SELF(SetPipelineState(cl, p)); *(u64*)rec_put(REC_PSO, 0, 0, 0, 8) = (u64)p; rec_end(); }
-+static void STDMETHODCALLTYPE rec_ResourceBarrier(REC_CL, UINT n, const D3D12_RESOURCE_BARRIER* b)
-+{
-+    REC_SELF(ResourceBarrier(cl, n, b));
-+    while (n) {   /* a long list in pieces: the same barriers in the same order */
-+        const UINT k = n > 256u ? 256u : n;
-+        memcpy(rec_put(REC_BARRIER, k, 0, 0, k * (u32)sizeof *b), b, k * sizeof *b);
-+        b += k; n -= k;
-+    }
-+    rec_end();
-+}
-+static void STDMETHODCALLTYPE rec_SetDescriptorHeaps(REC_CL, UINT n, ID3D12DescriptorHeap* const* h)
-+{ REC_SELF(SetDescriptorHeaps(cl, n, h)); memcpy(rec_put(REC_HEAPS, n, 0, 0, n * 8u), h, n * 8u); rec_end(); }
-+#define REC_U64(name, op, type) \
-+static void STDMETHODCALLTYPE rec_##name(REC_CL, type x) { REC_SELF(name(cl, x)); *(u64*)rec_put(op, 0, 0, 0, 8) = (u64)x; rec_end(); }
-+#define REC_IDX(name, op) \
-+static void STDMETHODCALLTYPE rec_##name(REC_CL, UINT i, D3D12_GPU_VIRTUAL_ADDRESS a) { REC_SELF(name(cl, i, a)); *(u64*)rec_put(op, 0, i, 0, 8) = a; rec_end(); }
-+#define REC_TAB(name, op) \
-+static void STDMETHODCALLTYPE rec_##name(REC_CL, UINT i, D3D12_GPU_DESCRIPTOR_HANDLE h) { REC_SELF(name(cl, i, h)); *(u64*)rec_put(op, 0, i, 0, 8) = h.ptr; rec_end(); }
-+#define REC_ONE(name, op) \
-+static void STDMETHODCALLTYPE rec_##name(REC_CL, UINT i, UINT v, UINT off) { REC_SELF(name(cl, i, v, off)); *(u32*)rec_put(op, 1, i, off, 4) = v; rec_end(); }
-+#define REC_N32(name, op) \
-+static void STDMETHODCALLTYPE rec_##name(REC_CL, UINT i, UINT n, const void* v, UINT off) { REC_SELF(name(cl, i, n, v, off)); memcpy(rec_put(op, n, i, off, n * 4u), v, n * 4u); rec_end(); }
-+REC_U64(SetComputeRootSignature, REC_CRS, ID3D12RootSignature*)
-+REC_U64(SetGraphicsRootSignature, REC_GRS, ID3D12RootSignature*)
-+REC_TAB(SetComputeRootDescriptorTable, REC_CTABLE)
-+REC_TAB(SetGraphicsRootDescriptorTable, REC_GTABLE)
-+REC_ONE(SetComputeRoot32BitConstant, REC_C32)
-+REC_ONE(SetGraphicsRoot32BitConstant, REC_G32)
-+REC_N32(SetComputeRoot32BitConstants, REC_C32)
-+REC_N32(SetGraphicsRoot32BitConstants, REC_G32)
-+REC_IDX(SetComputeRootConstantBufferView, REC_CCBV)
-+REC_IDX(SetGraphicsRootConstantBufferView, REC_GCBV)
-+REC_IDX(SetComputeRootShaderResourceView, REC_CSRV)
-+REC_IDX(SetGraphicsRootShaderResourceView, REC_GSRV)
-+REC_IDX(SetComputeRootUnorderedAccessView, REC_CUAV)
-+REC_IDX(SetGraphicsRootUnorderedAccessView, REC_GUAV)
-+static void STDMETHODCALLTYPE rec_IASetIndexBuffer(REC_CL, const D3D12_INDEX_BUFFER_VIEW* v)
-+{ REC_SELF(IASetIndexBuffer(cl, v)); void* p = rec_put(REC_IB, v != NULL, 0, 0, (u32)sizeof *v); if (v) memcpy(p, v, sizeof *v); rec_end(); }
-+static void STDMETHODCALLTYPE rec_IASetVertexBuffers(REC_CL, UINT s, UINT n, const D3D12_VERTEX_BUFFER_VIEW* v)
-+{ REC_SELF(IASetVertexBuffers(cl, s, n, v)); void* p = rec_put(REC_VB, v != NULL, s, n, v ? n * (u32)sizeof *v : 0u); if (v) memcpy(p, v, n * sizeof *v); rec_end(); }
-+static void STDMETHODCALLTYPE rec_OMSetRenderTargets(REC_CL, UINT n, const D3D12_CPU_DESCRIPTOR_HANDLE* rt, BOOL one, const D3D12_CPU_DESCRIPTOR_HANDLE* ds)
-+{
-+    REC_SELF(OMSetRenderTargets(cl, n, rt, one, ds));
-+    const u32 k = rt ? (one ? (n ? 1u : 0u) : n) : 0u;
-+    D3D12_CPU_DESCRIPTOR_HANDLE* h = (D3D12_CPU_DESCRIPTOR_HANDLE*)rec_put(REC_RT, k, n, (one ? 1u : 0u) | (ds ? 2u : 0u) | (rt ? 4u : 0u), (k + 1u) * 8u);
-+    if (ds) *h++ = *ds;
-+    for (u32 i = 0; i < k; i++) h[i] = rt[i];
-+    rec_end();
-+}
-+static void STDMETHODCALLTYPE rec_ClearDepthStencilView(REC_CL, D3D12_CPU_DESCRIPTOR_HANDLE h, D3D12_CLEAR_FLAGS f, FLOAT d, UINT8 s, UINT n, const D3D12_RECT* r)
-+{
-+    REC_SELF(ClearDepthStencilView(cl, h, f, d, s, n, r));
-+    u32 a; memcpy(&a, &d, 4); if (!r) n = 0;
-+    u64* q = (u64*)rec_put(REC_CLEARD, n, a, ((u32)f & 0xFFu) | (u32)s << 8, 8u + n * (u32)sizeof *r);
-+    q[0] = h.ptr; if (n) memcpy(q + 1, r, n * sizeof *r);
-+    rec_end();
-+}
-+static void STDMETHODCALLTYPE rec_ClearRenderTargetView(REC_CL, D3D12_CPU_DESCRIPTOR_HANDLE h, const FLOAT c[4], UINT n, const D3D12_RECT* r)
-+{
-+    REC_SELF(ClearRenderTargetView(cl, h, c, n, r));
-+    if (!r) n = 0;
-+    u64* q = (u64*)rec_put(REC_CLEARC, n, 0, 0, 24u + n * (u32)sizeof *r);
-+    q[0] = h.ptr; memcpy(q + 1, c, 16); if (n) memcpy(q + 3, r, n * sizeof *r);
-+    rec_end();
-+}
-+static void STDMETHODCALLTYPE rec_BeginQuery(REC_CL, ID3D12QueryHeap* h, D3D12_QUERY_TYPE t, UINT i)
-+{ REC_SELF(BeginQuery(cl, h, t, i)); *(u64*)rec_put(REC_QBEGIN, 0, (u32)t, i, 8) = (u64)h; rec_end(); }
-+static void STDMETHODCALLTYPE rec_EndQuery(REC_CL, ID3D12QueryHeap* h, D3D12_QUERY_TYPE t, UINT i)
-+{ REC_SELF(EndQuery(cl, h, t, i)); *(u64*)rec_put(REC_QEND, 0, (u32)t, i, 8) = (u64)h; rec_end(); }
-+static void STDMETHODCALLTYPE rec_ResolveQueryData(REC_CL, ID3D12QueryHeap* h, D3D12_QUERY_TYPE t, UINT i, UINT n, ID3D12Resource* d, UINT64 off)
-+{
-+    REC_SELF(ResolveQueryData(cl, h, t, i, n, d, off));
-+    u64* q = (u64*)rec_put(REC_QRESOLVE, (u32)t, i, n, 24); q[0] = (u64)h; q[1] = (u64)d; q[2] = off; rec_end();
-+}
-+
-+/* Every other method. rec_slow has the arguments' registers saved; rec_other says which method to go on to. */
-+__attribute__((used)) static void* rec_other(ID3D12GraphicsCommandList* cl, u32 slot)
-+{
-+    const RecVtbl* const o = (const RecVtbl*)s_rec.orig;
-+    if (!t_rec && cl == s_rec.cl) { s_rec.by[slot]++; rec_direct(); }
-+    return o->p[slot];
-+}
-+__attribute__((naked, used, noinline)) static void rec_slow(void)
-+{
-+    __asm__(
-+        "subq $0x88, %%rsp\n\t"
-+        "movq %%rcx, 0x60(%%rsp)\n\t" "movq %%rdx, 0x68(%%rsp)\n\t" "movq %%r8, 0x70(%%rsp)\n\t" "movq %%r9, 0x78(%%rsp)\n\t"
-+        "movaps %%xmm1, 0x20(%%rsp)\n\t" "movaps %%xmm2, 0x30(%%rsp)\n\t" "movaps %%xmm3, 0x40(%%rsp)\n\t"
-+        "movl %%eax, %%edx\n\t"
-+        "call %P0\n\t"
-+        "movq 0x60(%%rsp), %%rcx\n\t" "movq 0x68(%%rsp), %%rdx\n\t" "movq 0x70(%%rsp), %%r8\n\t" "movq 0x78(%%rsp), %%r9\n\t"
-+        "movaps 0x20(%%rsp), %%xmm1\n\t" "movaps 0x30(%%rsp), %%xmm2\n\t" "movaps 0x40(%%rsp), %%xmm3\n\t"
-+        "addq $0x88, %%rsp\n\t"
-+        "jmpq *%%rax" :: "i"(rec_other));
-+}
-+#define REC_T(n) __attribute__((naked, used, noinline)) static void rec_t##n(void) { __asm__("movl %0, %%eax\n\tjmp %P1" :: "i"(n), "i"(rec_slow)); }
-+#define REC_T10(d) REC_T(d##0) REC_T(d##1) REC_T(d##2) REC_T(d##3) REC_T(d##4) REC_T(d##5) REC_T(d##6) REC_T(d##7) REC_T(d##8) REC_T(d##9)
-+REC_T(0) REC_T(1) REC_T(2) REC_T(3) REC_T(4) REC_T(5) REC_T(6) REC_T(7) REC_T(8) REC_T(9)
-+REC_T10(1) REC_T10(2) REC_T10(3) REC_T10(4) REC_T10(5) REC_T10(6) REC_T10(7) REC_T10(8) REC_T10(9) REC_T10(10) REC_T10(11)
-+REC_T(120) REC_T(121) REC_T(122) REC_T(123) REC_T(124) REC_T(125) REC_T(126) REC_T(127)
-+#define REC_N(n) rec_t##n,
-+#define REC_N10(d) REC_N(d##0) REC_N(d##1) REC_N(d##2) REC_N(d##3) REC_N(d##4) REC_N(d##5) REC_N(d##6) REC_N(d##7) REC_N(d##8) REC_N(d##9)
-+static void (*const s_rec_thunk[REC_SLOTS])(void) = {
-+    REC_N(0) REC_N(1) REC_N(2) REC_N(3) REC_N(4) REC_N(5) REC_N(6) REC_N(7) REC_N(8) REC_N(9)
-+    REC_N10(1) REC_N10(2) REC_N10(3) REC_N10(4) REC_N10(5) REC_N10(6) REC_N10(7) REC_N10(8) REC_N10(9) REC_N10(10) REC_N10(11)
-+    REC_N(120) REC_N(121) REC_N(122) REC_N(123) REC_N(124) REC_N(125) REC_N(126) REC_N(127)
-+};
-+
-+/* The method table that writes to the queue, for a list whose own one is `orig`. */
-+static void rec_make_table(const ID3D12GraphicsCommandListVtbl* orig)
-+{
-+    const RecVtbl* const o = (const RecVtbl*)orig;
-+    for (int i = 0; i < REC_SLOTS; i++) s_rec_vt.p[i] = (void*)s_rec_thunk[i];
-+    s_rec_vt.p[1] = o->p[1]; s_rec_vt.p[2] = o->p[2];     /* AddRef, Release: from any thread, not a list call */
-+#define REC_M(name) s_rec_vt.v.name = rec_##name;
-+    REC_M(DrawInstanced) REC_M(DrawIndexedInstanced) REC_M(Dispatch) REC_M(CopyBufferRegion) REC_M(CopyTextureRegion)
-+    REC_M(CopyResource) REC_M(ResolveSubresource) REC_M(IASetPrimitiveTopology) REC_M(RSSetViewports) REC_M(RSSetScissorRects)
-+    REC_M(OMSetBlendFactor) REC_M(OMSetStencilRef) REC_M(SetPipelineState) REC_M(ResourceBarrier) REC_M(SetDescriptorHeaps)
-+    REC_M(SetComputeRootSignature) REC_M(SetGraphicsRootSignature) REC_M(SetComputeRootDescriptorTable) REC_M(SetGraphicsRootDescriptorTable)
-+    REC_M(SetComputeRoot32BitConstant) REC_M(SetGraphicsRoot32BitConstant) REC_M(SetComputeRoot32BitConstants) REC_M(SetGraphicsRoot32BitConstants)
-+    REC_M(SetComputeRootConstantBufferView) REC_M(SetGraphicsRootConstantBufferView) REC_M(SetComputeRootShaderResourceView)
-+    REC_M(SetGraphicsRootShaderResourceView) REC_M(SetComputeRootUnorderedAccessView) REC_M(SetGraphicsRootUnorderedAccessView)
-+    REC_M(IASetIndexBuffer) REC_M(IASetVertexBuffers) REC_M(OMSetRenderTargets) REC_M(ClearDepthStencilView) REC_M(ClearRenderTargetView)
-+    REC_M(BeginQuery) REC_M(EndQuery) REC_M(ResolveQueryData)
-+#undef REC_M
-+    s_rec.orig = orig;
-+}
-+/* The thread and the queue; 0 when they cannot be made. */
-+static int rec_make(void)
-+{
-+    if (s_rec.thr) return 1;
-+    s_rec.ring = (u8*)VirtualAlloc(NULL, REC_RING, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
-+    s_rec.go = CreateEventA(NULL, FALSE, FALSE, NULL);
-+    s_rec.free_to = REC_RING;
-+    if (s_rec.ring && s_rec.go) s_rec.thr = CreateThread(NULL, 0, rec_main, NULL, 0, NULL);
-+    if (s_rec.thr) { SetThreadPriority(s_rec.thr, THREAD_PRIORITY_ABOVE_NORMAL); return 1; }
-+    if (s_rec.ring) VirtualFree(s_rec.ring, 0, MEM_RELEASE);
-+    s_rec.ring = NULL;
-+    return 0;
-+}
-+/* From here on the list's calls go through the queue. The list must be open. */
-+static void rec_hook(ID3D12GraphicsCommandList* cl)
-+{
-+    if (s_rec.cl == cl && cl->lpVtbl == &s_rec_vt.v) return;
-+    if (s_rec.cl) rec_direct();
-+    if (s_rec.orig != cl->lpVtbl) rec_make_table(cl->lpVtbl);   /* the runtime has a table for each state of a list */
-+    s_rec.cl = cl;                                             /* the queue is empty: nobody reads these two */
-+    cl->lpVtbl = &s_rec_vt.v;
-+}
-+#endif
 diff --git a/libs/video/rsx_replay_cap.h b/libs/video/rsx_replay_cap.h
 new file mode 100644
 index 0000000..7c76c2a
@@ -76758,7 +76285,7 @@ index 0000000..7fd5cdb
 +#endif
 diff --git a/libs/video/rsx_rt_dxr.h b/libs/video/rsx_rt_dxr.h
 new file mode 100644
-index 0000000..77306d1
+index 0000000..6d58035
 --- /dev/null
 +++ b/libs/video/rsx_rt_dxr.h
 @@ -0,0 +1,4522 @@
@@ -80198,7 +79725,7 @@ index 0000000..77306d1
 +    }
 +    D3D12_CPU_DESCRIPTOR_HANDLE rtv;
 +    s_dxr.rtv_heap->lpVtbl->GetCPUDescriptorHandleForHeapStart(s_dxr.rtv_heap, &rtv);
-+    d3d_rtv(s_dxr.out, NULL, rtv);
++    s_d3d.device->lpVtbl->CreateRenderTargetView(s_d3d.device, s_dxr.out, NULL, rtv);
 +    s_dxr.w = w; s_dxr.h = h; s_dxr.tw = tw; s_dxr.th = th; s_dxr.vw = vw; s_dxr.vh = vh; s_dxr.fmt = fmt;
 +    s_dxr.hist_valid = 0;
 +    fprintf(stderr, "[dxr] targets %ux%u (trace %ux%u) format %u\n", w, h, tw, th, fmt);
@@ -83057,7 +82584,7 @@ index 0000000..5119c56
 +#endif
 diff --git a/libs/video/rsx_rt_stage1.h b/libs/video/rsx_rt_stage1.h
 new file mode 100644
-index 0000000..3d87054
+index 0000000..5b20788
 --- /dev/null
 +++ b/libs/video/rsx_rt_stage1.h
 @@ -0,0 +1,962 @@
@@ -83743,7 +83270,7 @@ index 0000000..3d87054
 +    }
 +    D3D12_CPU_DESCRIPTOR_HANDLE rtv;
 +    s_rt.rtv_heap->lpVtbl->GetCPUDescriptorHandleForHeapStart(s_rt.rtv_heap, &rtv);
-+    d3d_rtv(s_rt.out, NULL, rtv);
++    s_d3d.device->lpVtbl->CreateRenderTargetView(s_d3d.device, s_rt.out, NULL, rtv);
 +
 +    s_rt.w = w; s_rt.h = h; s_rt.tw = tw; s_rt.th = th; s_rt.fmt = fmt;
 +    s_rt.hist_valid = 0;
