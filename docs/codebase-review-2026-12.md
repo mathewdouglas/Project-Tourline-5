@@ -80,7 +80,7 @@
 | `RT-04`, `RT-06` point 2, texels read twice | True, and expected to be small: the second read finds them in the cache, and keeping them across the trace costs registers. Not changed |
 | `MISC-04` launcher hashes at each start | True: about 300 MB, once a start. Not changed: it is the check that the engine is ours |
 | `PERF-07` dead SPU hooks | Gone for the greater part: the chain, skin, W4 record and label-wait hooks went out with the rejected experiments; what is left is in use |
-| `LOAD-04` 23 s to load on 02.11 | Out of date, and it counted the test's own key presses: since 25 December a race loads in about 4 to 6.5 s |
+| `LOAD-04` 23 s to load on 02.11 | Out of date, and it counted the test's own key presses: since 25 December a race loads in about 3.5 to 6.5 s on 01.04 and 4.5 to 12 s on 02.11 |
 | One recording thread | Built, measured, taken out: the calls are 1.03 ms of a picture (progress, 2026-12-27) |
 | `RT-06` point 4 | The loops already end per pixel at midday; small |
 

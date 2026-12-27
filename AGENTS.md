@@ -267,6 +267,7 @@ The source decides, not this table. Port defaults are the `defaults[]` table in
 | `RSX_MV_PAIR` | 1: motion vectors find a car's part where its own motion took it, not the nearest one (torn cars with AMD's Frame Generation); `3` turns it on and off for tests. `scripts/test/mv_pair.py` after any change |
 | `RSX_STILL_STEADY` | 1: with DLSS or FSR the half-pixel step the game's camera makes every second frame of a still picture is taken out; `0` as the game does |
 | `RSX_SCREEN_MARGIN` | 1: a scene drawn a little smaller by the game's Screen Size setting counts as the full-size scene |
+| `RSX_SPLIT_SCREEN` | 1: in a two-player race each half is drawn at the output's size, with MSAA and without the upscaler's camera shake; `0` drew each at 1280x540 |
 | `GT5P_RT_SAVE` | 1: in races with traced shadows and reflections the game draws its own in a simpler form; `3` turns it on and off for tests |
 | `GT5P_MIRROR_DETAIL` | 40: cars and track change to simpler models at 40% of the distance in the rear mirror; `100`: as the game does |
 | `SPU_COH_ACK_STRIPES`, `GT5P_SPU_PM_CHAIN`, `GT5P_SPU_MERGE`, `SPU_SMC_RUNS`, `SPU_IRQ_LJ` | 1: an event acknowledge takes only its own line locks; the job manager's blocks call each other directly; three more SPU programs with joined blocks; the job manager's saves and restores at an interrupt are decoded once; the way back from an interrupt skips Windows' unwinding |

@@ -1,5 +1,19 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-27, `feature/0.8.9-record`: two-player races are drawn at the output's size (#107).**
+
+- **What was wrong:** the game draws each player's half as its own 3D picture of half the height. The renderer did not
+  know those as the 3D picture, so each half stayed at 1280x540 whatever the resolution setting, without MSAA, and
+  the camera shake meant for DLSS and FSR stayed on with nothing to take it out: a coarse, trembling picture.
+- **`RSX_SPLIT_SCREEN` (1; `0` as before):** a half-height scene is recognised (`[split] two players` in the log) and
+  each half is drawn as wide as the output and half as high. With an upscaler chosen below full size both halves
+  together have at most 1440 lines. No upscaler, motion vectors or ray tracing pass runs there; MSAA and HDR do.
+- **Checked on 01.04, High Speed Ring, 1440p, DLSS Quality:** 2560x720 a player with 4x MSAA, 60 FPS held, replay
+  about 6 ms. Pause menu, the way back to the menus and a one-player race afterwards (DLSS at 1706x960 again) are
+  right. With ray tracing and HDR switched on both halves look the same. Not checked: 02.11, 720p, 1080p, FSR.
+- **For tests:** `PAD_FILE2=<path>` is a second scripted controller; `RSX_PASS_LOG=<path>` lists the next picture's
+  passes once that file appears.
+
 **2026-12-27, `feature/0.8.9-record`: a thread for the D3D12 calls is measured and taken out; keeping cubes for the picture being drawn costs nothing and stays.**
 
 - **`RSX_RECORD_THREAD` is gone.** On a crowded grid (Monza, RTX 4060) the calls that go into the command list are
