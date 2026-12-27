@@ -58,7 +58,7 @@ const char* const kEnvNames[] = {
     "GT5P_CAR_DETAIL", "GT5P_TRACK_DETAIL", "GT5P_SIMPLEST_MODELS",
     "GT5P_CAR_SHADOWS", "GT5P_CAR_REFLECTIONS", "GT5P_SHADOW_DIST", "GT5P_SHADOW_CASCADES",
     /* Remaining settings env vars (GT5P_SETTINGS_ENV_COMPLETE=0 ignores these). */
-    "GT5P_AI_DRIVER_KEY", "GT5P_AI_DRIVER_PAD", "GT5P_RT_KEY", "GT5P_RT_PAD",
+    "GT5P_AI_DRIVER_KEY", "GT5P_AI_DRIVER_PAD", "GT5P_RT_KEY", "GT5P_RT_PAD", "GT5P_RA_KEY", "GT5P_RA_PAD",
     "GT5P_PICTURE_KEY", "GT5P_PICTURE_PAD", "GT5P_CAR_SHADOW_SIMPLE", "GT5P_CROWD",
     "GT5P_GLYPHS", "GT5P_LIGHT_SHADOWS", "GT5P_MIRROR", "GT5P_REFLECT_FACES",
     "GT5P_ULTRAWIDE", "GT5P_WINDOW_FX", "GT5_PATCH_ACCURATE_THROTTLE_LINEARITY",
@@ -271,6 +271,7 @@ bool known_key(std::string_view section, std::string_view key)
         {"input", "ai_driver_key"},
         {"input", "ai_driver_pad"}, {"input", "ray_tracing_key"}, {"input", "ray_tracing_pad"},
         {"input", "picture_key"}, {"input", "picture_pad"},
+        {"input", "ra_menu_key"}, {"input", "ra_menu_pad"},
         {"wheel", "enabled"}, {"wheel", "rotation"}, {"wheel", "ffb_strength"}, {"wheel", "ffb_invert"},
         {"wheel", "ffb_springs"}, {"wheel", "ffb_min_force"}, {"wheel", "ffb_pause"},
         {"wheel", "preset"}, {"wheel", "steer"}, {"wheel", "pedals"}, {"wheel", "buttons"}, {"wheel", "aux_devices"},
@@ -626,6 +627,18 @@ void parse_into(const toml::table& tbl, Gt5pSettings& s)
         if (c >= 0) s.ai_driver_pad = c;
         else warn("input.ai_driver_pad: unknown controller button; keeping the default");
     }
+    if (auto n = tbl["input"]["ra_menu_key"]) {
+        auto v = n.value<std::string>();
+        int vk = v ? speed_key_code(v->c_str()) : -1;
+        if (vk >= 0) s.ra_menu_key = vk;
+        else warn("input.ra_menu_key: unknown key; keeping the default");
+    }
+    if (auto n = tbl["input"]["ra_menu_pad"]) {
+        auto v = n.value<std::string>();
+        int c = v ? pad_btn_code(v->c_str()) : -1;
+        if (c >= 0) s.ra_menu_pad = c;
+        else warn("input.ra_menu_pad: unknown controller button; keeping the default");
+    }
     if (auto n = tbl["input"]["ray_tracing_key"]) {
         auto v = n.value<std::string>();
         int vk = v ? speed_key_code(v->c_str()) : -1;
@@ -825,6 +838,8 @@ void apply_env(const Gt5pSettings& s)
     set_default_env("GT5P_SPEED_KEY", speed_key_name(s.speed_hotkey_key).c_str());
     set_default_env("GT5P_AI_DRIVER_KEY", speed_key_name(s.ai_driver_key).c_str());
     set_default_env("GT5P_AI_DRIVER_PAD", pad_btn_name(s.ai_driver_pad).c_str());
+    set_default_env("GT5P_RA_KEY", speed_key_name(s.ra_menu_key).c_str());
+    set_default_env("GT5P_RA_PAD", pad_btn_name(s.ra_menu_pad).c_str());
     set_default_env("GT5P_RT_KEY", speed_key_name(s.ray_tracing_key).c_str());
     set_default_env("GT5P_RT_PAD", pad_btn_name(s.ray_tracing_pad).c_str());
     set_default_env("GT5P_PICTURE_KEY", speed_key_name(s.picture_key).c_str());
@@ -916,6 +931,8 @@ void hotkeys_env(Gt5pSettings& s)
     if (const char* e = getenv("GT5P_SPEED_KEY")) { int vk = speed_key_code(e); if (vk >= 0) s.speed_hotkey_key = vk; }
     if (const char* e = getenv("GT5P_AI_DRIVER_KEY")) { int vk = speed_key_code(e); if (vk >= 0) s.ai_driver_key = vk; }
     if (const char* e = getenv("GT5P_AI_DRIVER_PAD")) { int c = pad_btn_code(e); if (c >= 0) s.ai_driver_pad = c; }
+    if (const char* e = getenv("GT5P_RA_KEY")) { int vk = speed_key_code(e); if (vk >= 0) s.ra_menu_key = vk; }
+    if (const char* e = getenv("GT5P_RA_PAD")) { int c = pad_btn_code(e); if (c >= 0) s.ra_menu_pad = c; }
     if (const char* e = getenv("GT5P_RT_KEY")) { int vk = speed_key_code(e); if (vk >= 0) s.ray_tracing_key = vk; }
     if (const char* e = getenv("GT5P_RT_PAD")) { int c = pad_btn_code(e); if (c >= 0) s.ray_tracing_pad = c; }
     if (const char* e = getenv("GT5P_PICTURE_KEY")) { int vk = speed_key_code(e); if (vk >= 0) s.picture_key = vk; }
@@ -1318,7 +1335,8 @@ bool gt5p_settings_save(const Gt5pSettings& s, const std::string& path)
          "# Look around with the right stick while driving: 0 off, 1 all around (the game no\n"
          "# longer gets the stick in a race), 2 left and right only. Applies live. [GT5P_FREE_LOOK]\n"
          "free_look = " << s.free_look << "\n"
-         "# Map the right stick to the D-Pad for in-race RA functions (\"off\", \"in_race\" or \"always\"). [PAD_RS_DPAD]\n"
+         "# The right stick works the game's RA menu in races: up and down choose, left and right change. While the\n"
+         "# menu is closed it looks around (free_look) or is the D-Pad. \"off\", \"in_race\" or \"always\" (the D-Pad in menus too). [PAD_RS_DPAD]\n"
          "right_stick_dpad = \"" << kRsDpadNames[s.right_stick_dpad >= 0 && s.right_stick_dpad < 3 ? s.right_stick_dpad : 0] << "\"\n"
          "# Controller button that cycles game speed 1x/2x/3x (\"off\", \"l3\", \"select\", ... or two together: \"l3+r3\"). [GT5P_SPEED_PAD]\n"
          "speed_hotkey_pad = \"" << pad_btn_name(s.speed_hotkey_pad) << "\"\n"
@@ -1328,6 +1346,9 @@ bool gt5p_settings_save(const Gt5pSettings& s, const std::string& path)
          "ai_driver_key = \"" << speed_key_name(s.ai_driver_key) << "\"\n"
          "# The same on the controller: a button or two together, as above. [GT5P_AI_DRIVER_PAD]\n"
          "ai_driver_pad = \"" << pad_btn_name(s.ai_driver_pad) << "\"\n"
+         "# Key and buttons that open and close the game's RA menu (TCS, torque split, brake balance) in a race. [GT5P_RA_KEY, GT5P_RA_PAD]\n"
+         "ra_menu_key = \"" << speed_key_name(s.ra_menu_key) << "\"\n"
+         "ra_menu_pad = \"" << pad_btn_name(s.ra_menu_pad) << "\"\n"
          "# Keyboard key and controller buttons that turn ray tracing off and on again. [GT5P_RT_KEY, GT5P_RT_PAD]\n"
          "ray_tracing_key = \"" << speed_key_name(s.ray_tracing_key) << "\"\n"
          "ray_tracing_pad = \"" << pad_btn_name(s.ray_tracing_pad) << "\"\n"

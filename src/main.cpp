@@ -1543,6 +1543,8 @@ int main(int argc, char* argv[])
     gt5p_cockpit_fov_install();
     extern void gt5p_free_look_install();
     gt5p_free_look_install();
+    extern void gt5p_ra_install();
+    gt5p_ra_install();
     extern void gt5p_syncwait_install();
     gt5p_syncwait_install();
     ppu_install_thread_trampoline();

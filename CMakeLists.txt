@@ -491,6 +491,7 @@ add_executable(gt5p
     src/gt5p_controls.cpp
     src/gt5p_cockpit_fov.cpp
     src/gt5p_free_look.cpp
+    src/gt5p_ra.cpp
     src/gt5p_achievements.cpp
     src/gt5p_profview.cpp
     src/gt5p_debug_export.cpp
@@ -629,6 +630,17 @@ foreach(key IN ITEMS vtable update_opd update mounts)
     list(APPEND GT5P_FREE_LOOK_DEFS "GT5P_FREE_LOOK_${upper}=${value}u")
 endforeach()
 set_source_files_properties(src/gt5p_free_look.cpp PROPERTIES COMPILE_DEFINITIONS "${GT5P_FREE_LOOK_DEFS}")
+# The game's adjustments menu (RA): this executable's race controls, checked at boot.
+set(GT5P_RACE_INPUT_DEFS "")
+foreach(key IN ITEMS vtable read_opd read)
+    string(JSON value ERROR_VARIABLE missing GET "${GT5P_T}" "race_input_${key}")
+    if(missing)
+        set(value 0)
+    endif()
+    string(TOUPPER "${key}" upper)
+    list(APPEND GT5P_RACE_INPUT_DEFS "GT5P_RACE_INPUT_${upper}=${value}u")
+endforeach()
+set_source_files_properties(src/gt5p_ra.cpp PROPERTIES COMPILE_DEFINITIONS "${GT5P_RACE_INPUT_DEFS}")
 set_source_files_properties(src/gt5p_achievements.cpp PROPERTIES COMPILE_DEFINITIONS
     "GT5P_TITLE_ID=\"${GT5P_TITLE}\";GT5P_ACH_VERSION=\"${PROJECT_VERSION}\"")
 set_source_files_properties(src/gt5p_early_geometry.cpp PROPERTIES COMPILE_DEFINITIONS

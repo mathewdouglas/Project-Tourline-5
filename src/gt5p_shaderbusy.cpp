@@ -27,6 +27,10 @@
  * pipeline does not flash it, and stays until 0.7 s after the last item, so a
  * burst reads as one. It counts the shaders and pipelines of the burst.
  *
+ * Messages ("Picture saved", "Ray tracing: on") and the game's speed are part of
+ * the game's picture instead (gt5p_note.h, GT5P_NOTES_IN_PICTURE). The badges
+ * above stay windows, because they show while no new picture comes.
+ *
  * They are painted like the F1 page and the game's own popups (0.6.3): a
  * black edge, flat grey with the dark header gradient, red accents; the
  * preparation before start is a centred card with a progress bar.
@@ -50,6 +54,7 @@
 #include <string>
 
 #include "gt5p_dpi.h"
+#include "gt5p_note.h"
 
 extern "C" {
 extern volatile LONG g_rsx_shader_busy;            /* rsx_d3d12_backend.c */
@@ -317,18 +322,37 @@ void paint_page(Badge& b, HDC dc)
             L"The game starts when this finishes. Only new shaders are built next time.", DT_LEFT);
 }
 
+HFONT row_font() { static HFONT f = gt_font(15, FW_NORMAL); return f; }
+/* A message is as wide as its text. */
+std::wstring message_text()
+{
+    AcquireSRWLockShared(&s_dbg_lk);
+    std::wstring s = s_dbg_buf;
+    ReleaseSRWLockShared(&s_dbg_lk);
+    return s;
+}
+int message_width(const std::wstring& s)
+{
+    HDC dc = CreateCompatibleDC(NULL);
+    HGDIOBJ o = SelectObject(dc, row_font());
+    SIZE z = {};
+    GetTextExtentPoint32W(dc, s.c_str(), (int)s.size(), &z);
+    SelectObject(dc, o);
+    DeleteDC(dc);
+    const int w = z.cx + 14 + 14;
+    return w < 160 ? 160 : w > 900 ? 900 : w;
+}
+
 void paint_gt(Badge& b, HDC dc)
 {
-    static HFONT fRow = gt_font(15, FW_NORMAL);
+    HFONT fRow = row_font();
     SetBkMode(dc, TRANSPARENT);
     fill(dc, 0, 0, b.w, b.h, kClear);
     if (&b == &s_boot) { paint_page(b, dc); return; }
     gt_panel(dc, 0, 0, b.w, b.h, b.h / 2);
     const bool plain = (&b == &s_speed || &b == &s_dbg);
     fill(dc, 1, 1, 4, b.h - 1, &b == &s_speed ? RGB(220, 150, 40) : &b == &s_dbg ? RGB(60, 190, 90) : &b == &s_pre ? grey(120) : RGB(200, 16, 16));
-    std::wstring s;
-    if (&b == &s_dbg) { AcquireSRWLockShared(&s_dbg_lk); s = s_dbg_buf; ReleaseSRWLockShared(&s_dbg_lk); }
-    else s = b.label;
+    std::wstring s = &b == &s_dbg ? message_text() : b.label;
     if (!plain && b.burst > 1) s += L"  (" + std::to_wstring(b.burst) + L")";
     const int tx = plain ? 14 : 38;
     if (!plain) gt_ticks(dc, 13, b.h / 2, b.phase);
@@ -422,8 +446,8 @@ void place(Badge& b, UINT show_flag)
     ClientToScreen(s_game, &p);
     if (!show_flag && p.x == b.last_pos.x && p.y == b.last_pos.y) return;
     b.last_pos = p;
-    SetWindowPos(b.wnd, NULL, p.x, p.y, 0, 0,
-                 SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS | show_flag);
+    SetWindowPos(b.wnd, NULL, p.x, p.y, b.w, b.h,
+                 SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS | show_flag);
 }
 
 void create(Badge& b, HINSTANCE inst)
@@ -462,10 +486,39 @@ bool track(Badge& b, ULONGLONG now, LONG busy, LONG total, bool allowed)
     return *b.enabled && allowed && b.act_start && now - b.act_start >= b.delay_ms;
 }
 
+/* The message and the speed as part of the game's picture (gt5p_note.h). Where a sign goes is settled when it
+ * comes up: a window if no pictures are shown at that moment (a load, a hang). 1: nothing left to do here. */
+gt5p_note::Alive s_alive;
+struct InPicture { bool on; std::wstring text; int bw, bh, y; } s_msg_pic, s_speed_pic;
+bool in_picture(Badge& b, bool want)
+{
+    InPicture& p = &b == &s_dbg ? s_msg_pic : s_speed_pic;
+    const int which = &b == &s_dbg ? gt5p_note::kMessage : gt5p_note::kSpeed;
+    if (want && !p.on && !b.shown && s_alive.now() && gt5p_note::wanted()) p = { true, L"", 0, 0, -1 };
+    if (!p.on) return false;
+    if (!want) { rsx_d3d12_overlay_note(which, nullptr, 0, 0, 0, 0); p.on = false; return true; }
+    const std::wstring text = &b == &s_dbg ? message_text() : b.label;
+    gt5p_note::Scale s = gt5p_note::scale();
+    s.x *= 1.25; s.y *= 1.25;               /* read from a sofa, too */
+    const int top = &b == &s_dbg && (s_speed_pic.on || s_speed.shown) ? kMargin + s_speed.h + 8 : kMargin;
+    const int y = (int)(top * s.y + 0.5);
+    if (s.bw <= 0 || (text == p.text && s.bw == p.bw && s.bh == p.bh && y == p.y)) return true;
+    p.text = text; p.bw = s.bw; p.bh = s.bh; p.y = y;
+    if (&b == &s_dbg) b.w = message_width(text);
+    gt5p_note::Canvas c(b.w, b.h, s);
+    if (!c.px) return true;
+    paint_gt(b, c.dc);
+    c.solid(b.alpha);
+    rsx_d3d12_overlay_note(which, c.px, c.w, c.h, s.bw - c.w - (int)(kMargin * s.x + 0.5), y);
+    return true;
+}
+
 void update(Badge& b, bool want, ULONGLONG now)
 {
+    if ((&b == &s_dbg || &b == &s_speed) && gt_style() && in_picture(b, want)) return;
     if (want != b.shown) {
         b.shown = want;
+        if (&b == &s_dbg && want && gt_style()) b.w = message_width(message_text());
         place(b, want ? SWP_SHOWWINDOW : SWP_HIDEWINDOW);
         if (want) b.shown_at = now;
         if (&b == &s_boot) s_page_began = s_build_began = 0;
@@ -473,6 +526,10 @@ void update(Badge& b, bool want, ULONGLONG now)
                      (now - b.shown_at) / 1000.0, (long)b.burst);
     }
     if (b.shown) {
+        if (&b == &s_dbg && gt_style()) {   /* another message while one is up */
+            const int w = message_width(message_text());
+            if (w != b.w) { b.w = w; b.last_pos = { -100000, -100000 }; }
+        }
         place(b, 0);
         if (now - b.last_spin >= 90) { b.last_spin = now; b.phase = (b.phase + 1) % 8; }
         InvalidateRect(b.wnd, NULL, FALSE);
@@ -510,6 +567,7 @@ DWORD WINAPI badge_thread(LPVOID)
         update(s_boot, want_boot, now);
         update(s_main, want_main && !want_boot, now);
         update(s_pre, want_pre && !want_boot, now);
+        s_alive.now();
         const LONG speed = g_gt5p_game_speed;
         s_speed.label = speed >= 3 ? L"Speed 3x" : L"Speed 2x";
         update(s_speed, s_speed_enabled && speed > 1, now);

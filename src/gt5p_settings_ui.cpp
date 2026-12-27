@@ -52,6 +52,7 @@
 #include "gt5p_cockpit_fov.h"
 bool gt5p_free_look_available();  /* gt5p_free_look.cpp */
 void gt5p_free_look_set(int mode);
+int  gt5p_ra_show(void);              /* gt5p_ra.cpp: open or close the game's adjustments menu */
 bool gt5p_seat_available();       /* the driver's seat, same file: 0 height, 1 forward, 2 side, 3 tilt */
 void gt5p_seat_set(int part, int value);
 #include "gt5p_debug_export.h"
@@ -146,6 +147,8 @@ volatile LONG s_ai_key = -1;
 volatile LONG s_ai_pad = -1;
 volatile LONG s_rt_key = -1;
 volatile LONG s_rt_pad = -1;
+volatile LONG s_ra_key = -1;
+volatile LONG s_ra_pad = -1;
 volatile LONG s_pic_key = -1;
 volatile LONG s_pic_pad = -1;
 
@@ -665,13 +668,13 @@ const std::vector<Item>& items()
           [](UiSettings& s, int v) { s.trigger_curve = v; },
           [](int v) { pad_set_trigger_curve(v); } },
         { L"CONTROLLERS", L"Look around (right stick)",
-          L"The right stick turns the view while you drive: around the car in the chase view, like turning your head in the others. Let go and the view goes back. All around: pull back to look behind; the game no longer gets the right stick in races, so use another control if you accelerate or brake with it. Off while the right stick is the D-Pad. Applies live. From gt5-recomp.",
+          L"The right stick turns the view while you drive: around the car in the chase view, like turning your head in the others. Let go and the view goes back. All around: pull back to look behind; the game no longer gets the right stick in races, so use another control if you accelerate or brake with it. With the next setting on, the stick works the RA menu while that is open, and the view waits. Applies live. From gt5-recomp.",
           "GT5P_FREE_LOOK", { {0, L"Off"}, {1, L"All around"}, {2, L"Left and right only"} },
           [](const UiSettings& s) { return s.free_look; },
           [](UiSettings& s, int v) { s.free_look = v; },
           [](int v) { gt5p_free_look_set(v); } },
-        { L"CONTROLLERS", L"Right stick as D-Pad (RA)",
-          L"Maps right-stick deflections to the D-Pad so you can adjust in-race RA functions (TCS, torque split, brake balance) without taking your thumb off the left stick. In race keeps normal right-stick look/camera in menus and Photo Mode. Applies live.",
+        { L"CONTROLLERS", L"Right stick for RA",
+          L"The right stick works the game's real-time adjustments (TCS, torque split, brake balance and so on) while their menu is open in a race: up and down choose, left and right change. Open the menu with the button set on the HOTKEYS page or in the game's own controller options. While it is closed the stick looks around, or is the D-Pad if Look around is off. Always: the D-Pad in menus too. Applies live.",
           "PAD_RS_DPAD", { {0, L"Off"}, {1, L"In race (RA)"}, {2, L"Always"} },
           [](const UiSettings& s) { return s.right_stick_dpad; },
           [](UiSettings& s, int v) { s.right_stick_dpad = v; },
@@ -737,6 +740,18 @@ const std::vector<Item>& items()
           [](const UiSettings& s) { return s.ai_driver_pad; },
           [](UiSettings& s, int v) { s.ai_driver_pad = v; },
           [](int v) { InterlockedExchange(&s_ai_pad, v); } },
+        { L"HOTKEYS", L"RA menu (controller)",
+          L"Controller buttons that open and close the game's real-time adjustments in a race: TCS, torque split, brake balance and what else the car has. It closes by itself after ten seconds without a press. To adjust with the right stick, turn on Right stick for RA on the CONTROLLERS page. Applies live.",
+          "GT5P_RA_PAD", kPadHotkeys,
+          [](const UiSettings& s) { return s.ra_menu_pad; },
+          [](UiSettings& s, int v) { s.ra_menu_pad = v; },
+          [](int v) { InterlockedExchange(&s_ra_pad, v); } },
+        { L"HOTKEYS", L"RA menu (keyboard)",
+          L"Keyboard key that opens and closes the game's real-time adjustments in a race. Applies live.",
+          "GT5P_RA_KEY", { {0, L"Off"}, {VK_F5, L"F5"}, {VK_F6, L"F6"}, {VK_TAB, L"Tab"}, {'R', L"R"} },
+          [](const UiSettings& s) { return s.ra_menu_key; },
+          [](UiSettings& s, int v) { s.ra_menu_key = v; },
+          [](int v) { InterlockedExchange(&s_ra_key, v); } },
         { L"HOTKEYS", L"Ray tracing (keyboard)",
           L"Keyboard key that turns ray tracing off and on again while playing. Default F4. Applies live.",
           "GT5P_RT_KEY", { {VK_F4, L"F4"}, {VK_F5, L"F5"}, {VK_F6, L"F6"}, {VK_F7, L"F7"}, {0, L"Off"} },
@@ -3021,12 +3036,15 @@ void hotkeys_poll(bool game_fg, uint32_t pad, uint32_t pad_down)
     if (s_ai_pad < 0) InterlockedExchange(&s_ai_pad, gt5p_settings().ai_driver_pad);
     if (s_rt_key < 0) InterlockedExchange(&s_rt_key, gt5p_settings().ray_tracing_key);
     if (s_rt_pad < 0) InterlockedExchange(&s_rt_pad, gt5p_settings().ray_tracing_pad);
+    if (s_ra_key < 0) InterlockedExchange(&s_ra_key, gt5p_settings().ra_menu_key);
+    if (s_ra_pad < 0) InterlockedExchange(&s_ra_pad, gt5p_settings().ra_menu_pad);
     if (s_pic_key < 0) InterlockedExchange(&s_pic_key, gt5p_settings().picture_key);
     if (s_pic_pad < 0) InterlockedExchange(&s_pic_pad, gt5p_settings().picture_pad);
     g_pad_chords[0] = (unsigned)(s_speed_pad > 0 ? s_speed_pad : 0);
     g_pad_chords[1] = (unsigned)(s_ai_pad > 0 ? s_ai_pad : 0);
     g_pad_chords[2] = (unsigned)(s_rt_pad > 0 ? s_rt_pad : 0);
     g_pad_chords[3] = (unsigned)(s_pic_pad > 0 ? s_pic_pad : 0);
+    g_pad_chords[4] = (unsigned)(s_ra_pad > 0 ? s_ra_pad : 0);
     /* GT5P_PAD_HOTKEYS_ANYWHERE=1 (tests): the controller's work without the focus, as its presses do. */
     static int anywhere = -1;
     if (anywhere < 0) { const char* e = getenv("GT5P_PAD_HOTKEYS_ANYWHERE"); anywhere = e && e[0] == '1'; }
@@ -3035,6 +3053,10 @@ void hotkeys_poll(bool game_fg, uint32_t pad, uint32_t pad_down)
 
     static int pic_was = 0;
     if (hotkey_pressed(&s_pic_key, &s_pic_pad, &pic_was, ok, pad, pad_down)) gt5p_picture_take();
+
+    /* The game's adjustments menu (gt5p_ra.cpp). */
+    static int ra_was = 0;
+    if (hotkey_pressed(&s_ra_key, &s_ra_pad, &ra_was, ok, pad, pad_down)) gt5p_ra_show();
 
     /* Ray tracing off, or back to the last mode. GT5P_RT_HOTKEY=0 disables both. */
     static int rt_on = -1, rt_was = 0, rt_last = 3;

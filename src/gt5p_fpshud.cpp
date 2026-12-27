@@ -14,10 +14,10 @@
  * frames would hold the game under 60 FPS on this display), or "Standby"
  * (requested, but the last frame had nothing to generate from, e.g. menus).
  *
- * Runs on its own per-pixel-alpha layered popup owned by the game window
- * (UpdateLayeredWindow), click-through and non-activating, repainted at 4 Hz
- * off the render thread so it never stalls presentation or collides with
- * the F1 D3D12 overlay. GT5P_FPS_INDICATOR_ALPHA=<0-255> sets the panel's
+ * Drawn into the game's picture by the renderer (gt5p_note.h), painted at 4 Hz
+ * on a thread of its own. GT5P_NOTES_IN_PICTURE=0, or no renderer yet: a
+ * per-pixel-alpha layered popup owned by the game window (UpdateLayeredWindow),
+ * click-through and non-activating. GT5P_FPS_INDICATOR_ALPHA=<0-255> sets the panel's
  * opacity (default 166).
  */
 #include <windows.h>
@@ -27,6 +27,7 @@
 #include <string.h>
 
 #include "gt5p_dpi.h"
+#include "gt5p_note.h"
 
 extern "C" {
 extern volatile LONG g_rsx_fg_active_gen;   /* rsx_d3d12_backend.c: 0 off, 1=2x, 2=3x, 3=4x */
@@ -308,7 +309,18 @@ double rrect_dist(double px, double py, double w, double h, double r)
     return sqrt(ox * ox + oy * oy) + (inside < 0.0 ? inside : 0.0) - r;
 }
 
-void paint_bitmap(HDC mem, void* bits);
+void paint_bitmap(HDC mem, void* bits, int dw, int dh, double sx, double sy);
+bool s_in_pic = false;     /* it is part of the game's picture now */
+
+void render_note()
+{
+    const gt5p_note::Scale s = gt5p_note::scale();
+    if (s.bw <= 0) return;
+    gt5p_note::Canvas c(s_w, s_h, s);
+    if (!c.px) return;
+    paint_bitmap(c.dc, c.px, c.w, c.h, s.x, s.y);
+    rsx_d3d12_overlay_note(gt5p_note::kFps, c.px, c.w, c.h, (int)(kMarginX * s.x + 0.5), (int)(kMarginY * s.y + 0.5));
+}
 
 /* Builds the premultiplied BGRA picture and hands it to the layered window. */
 void render()
@@ -333,7 +345,7 @@ void render()
         return;
     }
     HGDIOBJ old = SelectObject(mem, bm);
-    paint_bitmap(mem, bits);
+    paint_bitmap(mem, bits, w, h, 1.0, 1.0);
 
     POINT src = { 0, 0 };
     SIZE sz = { w, h };
@@ -346,13 +358,14 @@ void render()
     ReleaseDC(NULL, screen);
 }
 
-/* Draws the indicator into a top-down s_w x s_h 32-bit DIB selected into
- * `mem`, leaving premultiplied BGRA in `bits`. */
-void paint_bitmap(HDC mem, void* bits)
+/* Draws the indicator (s_w x s_h units) into a top-down dw x dh 32-bit DIB
+ * selected into `mem`, sx and sy pixels to the unit, leaving premultiplied
+ * BGRA in `bits`. `mem` has that scale as its world transform. */
+void paint_bitmap(HDC mem, void* bits, int dw, int dh, double sx, double sy)
 {
     const int w = s_w, h = s_h;
     ensure_layout(mem);
-    memset(bits, 0, (size_t)w * h * 4);
+    memset(bits, 0, (size_t)dw * dh * 4);
     HGDIOBJ oldf = SelectObject(mem, s_f.lbl);
     draw_text(mem);
     SelectObject(mem, oldf);
@@ -369,11 +382,13 @@ void paint_bitmap(HDC mem, void* bits)
 
     const double pa = s_panel_alpha / 255.0;
     unsigned char* px = (unsigned char*)bits;
-    for (int y = 0; y < h; y++) {
-        for (int x = 0; x < w; x++) {
-            unsigned char* p = px + ((size_t)y * w + x) * 4;
-            const double d = rrect_dist(x + 0.5, y + 0.5, w, h, kRadius);
-            const double cover = clamp01(0.5 - d);           /* panel shape, antialiased */
+    for (int py = 0; py < dh; py++) {
+        for (int qx = 0; qx < dw; qx++) {
+            unsigned char* p = px + ((size_t)py * dw + qx) * 4;
+            const double ux = (qx + 0.5) / sx, uy = (py + 0.5) / sy;
+            const int x = (int)ux, y = (int)uy;
+            const double d = rrect_dist(ux, uy, w, h, kRadius);
+            const double cover = clamp01(0.5 - d * sy);      /* panel shape, antialiased */
             if (cover <= 0.0) { p[0] = p[1] = p[2] = p[3] = 0; continue; }
             double a = pa * cover;
             /* Faint top highlight and hairline rim, as on the PS3's own popups. */
@@ -553,6 +568,14 @@ DWORD WINAPI hud_thread(LPVOID)
         const int mode = (int)InterlockedCompareExchange(&s_mode, 0, 0);
         const bool want = mode > 0 && IsWindowVisible(s_game) && !IsIconic(s_game);
 
+        /* The way it is shown: decided anew when the renderer comes up. */
+        const bool pic = want && gt5p_note::wanted();
+        if (s_in_pic && !pic) { rsx_d3d12_overlay_note(gt5p_note::kFps, nullptr, 0, 0, 0, 0); s_in_pic = false; s_shown = false; }
+        if (pic && !s_in_pic) {
+            if (s_shown) place(SWP_HIDEWINDOW, false);
+            s_in_pic = true; s_shown = false;
+        }
+
         if (!want) {
             if (s_shown) {
                 s_shown = false;
@@ -579,8 +602,9 @@ DWORD WINAPI hud_thread(LPVOID)
         if (need_sample) {
             sample_metrics(mode >= 2, n_cpus, hz, prev_proc, prev_wall);
             last_repaint = now;
-            render();
+            if (s_in_pic) render_note(); else render();
         }
+        if (s_in_pic) { s_shown = true; Sleep(40); continue; }
 
         if (!s_shown) {
             s_shown = true;
