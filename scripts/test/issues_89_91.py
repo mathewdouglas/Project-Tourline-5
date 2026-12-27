@@ -1,6 +1,7 @@
 """Regression tests for 0.3.2 fixes/features: GitHub issues #89, #90, #91."""
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import tempfile
 import sys
@@ -52,7 +53,7 @@ typedef uint16_t u16;
 typedef uint8_t  u8;
 typedef uint32_t u32;
 typedef uint64_t u64;
-static int s_pad_in_race;                 /* declared near the top of cellPad.c */
+static int s_pad_in_race, s_pad_race_menu, s_pad_kbd_arrows;   /* declared near the top of cellPad.c */
 static u64 GetTickCount64(void) { return 0; }
 #define CELL_PAD_CTRL_UP    (1 << 4)
 #define CELL_PAD_CTRL_RIGHT (1 << 5)
@@ -119,6 +120,7 @@ int main(void) {
     )
     subprocess.run(["cmd", "/c", str(work / "build.cmd")], check=True)
     subprocess.run([str(work / "test.exe")], check=True)
+    shutil.rmtree(work, ignore_errors=True)
     print("[PASS] #90 right-stick-to-D-Pad (RA) & controller/keyboard speed hotkeys verified")
 
 
