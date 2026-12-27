@@ -58,6 +58,13 @@ std::wstring day_text(const Found& f) {
 constexpr UINT kRun = WM_APP + 1, kPad = WM_APP + 2, kSeen = WM_APP + 3, kPicture = WM_APP + 4;
 struct Loaded { Picture picture; bool last; };
 
+// How strong a controller ticks: the setting, or PAD_MENU_HAPTICS (0 off) as in the game.
+int tick_level(const Gt5pSettings& s) {
+    const char* all = getenv("PAD_CONTROLS_POLISH"); const char* e = getenv("PAD_MENU_HAPTICS");
+    if (all && !strcmp(all, "0")) return 0;
+    return e && *e >= '0' && *e <= '3' && !e[1] ? *e - '0' : std::clamp(s.menu_haptics, 0, 3);
+}
+
 struct Ui {
     std::unique_ptr<App> app;
     HWND hwnd = nullptr;
@@ -104,7 +111,11 @@ struct Ui {
         return more;
     }
     void point(LPARAM l) { app->mouse_x = GET_X_LPARAM(l) / scale; app->mouse_y = GET_Y_LPARAM(l) / scale; dirty = true; }
-    void key(char k, bool from_pad) { controller = from_pad; app->press(k); dirty = true; }
+    void key(char k, bool from_pad) {
+        controller = from_pad; dirty = true;
+        if (!from_pad) { app->press(k); return; }
+        if (const int kind = app->press_felt(k)) pads.tick(kind, tick_level(app->s));
+    }
 
     // X, Alt+F4 or Windows ending: whatever is asked gets its "cancel", then the launcher's code hears "quit".
     void ask_to_close() {
@@ -325,7 +336,9 @@ bool open(Page page, const Model& model, const Gt5pSettings& settings, const Opt
         SetEvent(made);
         if (go) {
             u->load_pictures(pictures);
-            u->pads.start(sdl, [u] { return GetForegroundWindow() == u->hwnd; },
+            const char* rollback = getenv("PAD_SDL_ENHANCED_REPORTS");
+            const bool enhanced = (settings.adaptive_triggers || settings.dualsense_haptics || settings.dualsense_lights || settings.sdl_rumble) && !(rollback && !strcmp(rollback, "0"));
+            u->pads.start(sdl, enhanced, [u] { return GetForegroundWindow() == u->hwnd; },
                           [u](char k, int kind) { PostMessageW(u->hwnd, kPad, k, kind); }, [u](int kind) { PostMessageW(u->hwnd, kSeen, kind, 0); });
             u->loop();
             u->pads.end(); u->stop_loading = true; u->loader.join();
@@ -412,6 +425,8 @@ void test_begin(Page page, const Model& model, const Gt5pSettings& settings, con
     for (const auto& f : newest_pictures(options.pictures, 4)) { Picture p; if (load_image(f.file.wstring(), 1920, 1080, p.pixels)) { p.date = day_text(f); t->pictures.push_back(std::move(p)); } }
 }
 void test_press(char k) { t->press(k); }
+int test_felt(char k) { return t->press_felt(k); }
+int test_tick_level(const Gt5pSettings& s) { return tick_level(s); }
 void test_click(float x, float y) { t->mouse_x = x; t->mouse_y = y; t->click(x, y); }
 void test_glyphs(int kind) { t->glyphs = kind; }
 void test_set(const Model& m) { t->m = m; t->waiting = false; t->clamp(); }

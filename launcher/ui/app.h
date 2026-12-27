@@ -17,6 +17,7 @@ struct App {
     std::function<void(Command)> send;           // a command for the launcher's code
     std::function<void(Answer)> answer;
     std::function<void()> minimise, close;
+    int sent = 0;                                // commands and answers handed on
 
     Page page = Page::play;
     int focus[7]{};
@@ -169,7 +170,7 @@ struct App {
     }
     void command(Command cmd) {
         if (cmd.what != Do::settings) { if (waiting) return; waiting = cmd.what != Do::quit; }
-        cmd.page = page;
+        cmd.page = page; ++sent;
         if (send) send(std::move(cmd));
     }
     void act(int n) {
@@ -202,7 +203,7 @@ struct App {
         m.selected = version; focus[2] = focus[3] = 0; sure = false; clamp();
         Command cmd; cmd.what = Do::version; cmd.version = version; command(cmd);
     }
-    void save() { Command cmd; cmd.what = Do::settings; cmd.settings = s; if (send) send(cmd); say(L"Saved"); }
+    void save() { Command cmd; cmd.what = Do::settings; cmd.settings = s; ++sent; if (send) send(cmd); say(L"Saved"); }
     void choose(int n) {
         const int i = focus[1] - preset_row();
         if (i < 0) { const int k = (int)presets().size(); presets()[(n % k + k) % k].set(s, m.recommended, m.monitor_lines); }
@@ -232,12 +233,12 @@ struct App {
     void choose_answer(bool x) {
         if (!asking || qfocus >= (int)q.choices.size()) return;
         Answer a; a.id = x ? q.x : q.choices[qfocus].id; a.x = x; a.row = qfocus;
-        asking = false; info_in = 0;
+        asking = false; info_in = 0; ++sent;
         if (answer) answer(a);
     }
     void cancel_answer() {
         if (!asking || !q.cancel) return;
-        Answer a; a.id = q.cancel; a.row = -1; asking = false; info_in = 0;
+        Answer a; a.id = q.cancel; a.row = -1; asking = false; info_in = 0; ++sent;
         if (answer) answer(a);
     }
     void move(int d) {
@@ -276,6 +277,13 @@ struct App {
         case 'x': if (page == Page::play) next_picture(); else if (page != Page::settings) act(1); break;
         case 'y': if (page == Page::play) select(!m.selected); else if (page != Page::settings) act(2); break;
         }
+    }
+    // The same for a controller, and what it should feel: 0 nothing changed, 1 a step, 2 a choice.
+    int press_felt(char k) {
+        const auto place = [this] { return std::tuple(page, group, row(), m.selected, picture, sent, sure, stopping); };
+        const auto before = place();
+        press(k);
+        return place() == before ? 0 : strchr("abxy", k) ? 2 : 1;
     }
     void click(float x, float y) {
         for (size_t i = hits.size(); i-- > 0;) if (hits[i].r.has(x, y)) { const auto f = hits[i].f; f(); return; }
