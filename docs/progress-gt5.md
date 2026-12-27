@@ -11,6 +11,8 @@
   target since. `[present-thread]` counts the others as `out of date`. Checked: 30 pictures of the hangar with a steady sky
   (before: brightness between 40 and 16 from one picture to the next), a Ferrari Enzo's lamps from six sides (6 copies out of
   date a picture). Offline: `scripts/test/self_read_share.py`.
+- **Its cost, in turn within one race** (crowded Monza, car 37, 1440p, no ray tracing): DLSS Quality -0.12% +- 0.90 FPS over
+  562 pairs; 4x MSAA without an upscaler -1.69% +- 0.86 over 610 pairs. One more copy a picture; it stays on.
 - **Stripes on the floor of the opening car show (ray tracing):** a room is told from a track by its number of parts, and a
   detailed car on a shiny floor is 173 to 408 of them, so the floor got a track's corner shading and shaded itself.
   `RSX_RT_ROOM_MIRROR` (1; `0` as before): where a third or more of the parts is drawn mirrored below the floor it is a room,
@@ -20,6 +22,7 @@
 - **Two-player car page:** each car is a 640x1080 picture there, which `RSX_SPLIT_SCREEN` did not know, so it was stretched and
   had no MSAA. Now 1280x1440 a car at 1440p and 960x1080 at 1080p, with MSAA, also with HDR on. Races checked too: 1920x540
   a player at 1080p with FSR, 1280x360 at 720p.
+  With ray tracing Full, DLSS and frame generation both halves are right on the grid; not looked at while driving.
 - **Seen and still open:** in the canyon behind the main menu a car door has the game's own reflection for a moment after a
   camera cut while the rest is traced; in the old town a faint blue light on the ground beside a dark blue car (both ray tracing).
 - **01.04 with a fresh profile against 0.8.8** (`gt5_b103a`, crowded Monza, five uncapped races each): 97.2 against 93.9 FPS
