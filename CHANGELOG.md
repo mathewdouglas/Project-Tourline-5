@@ -19,6 +19,11 @@ versions follow [SemVer](https://semver.org/).
   - Controllers tick lightly at each step, in both styles: Controls > Feel > Menu vibration (Off, Light, Medium, Strong). Rollback: `PAD_MENU_HAPTICS=0`.
   - The old menu is still there: System > Menus > Menu style > Original. Rollback: `GT5P_MENU_STYLE=original`.
 
+- **Ray tracing: clean thin lines on cars (`01.04` and `2.11`):** without an upscaler, door gaps, bonnet edges and lamp trims were rows of dots with ray tracing on. Your multisampling setting (MSAA) now works together with ray tracing. It costs some graphics card time; SMAA in `F1` is the faster choice. Rollback: `RSX_RT_MSAA=0`.
+- **Ray tracing: even shadows from distant fences and trees (`01.04` and `2.11`)** instead of dark specks on the grass. Rollback: `RSX_RT_SOFT_HOLES=0`.
+- **Race adjustments (RA) with the right stick (`01.04` and `2.11`):** while the RA menu is open the right stick works it and the camera waits. A button for the menu can be chosen in `F1` > Hotkeys. Rollback: `GT5P_RA=0`.
+- **Messages, the speed sign and the FPS counter are part of the picture (`01.04` and `2.11`),** so that programs which stream only the game's picture can show them too. Rollback: `GT5P_NOTES_IN_PICTURE=0`.
+
 ## [0.8.8] - 2026-12-27
 
 - **Crash on the way into a race on PCs with four or fewer logical CPUs (`01.04` and `2.11`), new in 0.8.7:** repaired. Rollback: `RSX_TEX_RELEASE_LATE=0`.

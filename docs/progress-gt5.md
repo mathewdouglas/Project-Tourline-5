@@ -1,5 +1,34 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-28, `feature/0.8.9-record`: the shadows of distant fences and leaves are even, not dots (`RSX_RT_SOFT_HOLES`: 1, the default; 0 as before).**
+
+- **Seen at Monza:** dark specks on the grass along the right-hand barrier, with ray tracing. It was the shadow of the wire fence above it: a ray to the sun
+  met either a wire or a hole, and one pixel there covers many of both.
+- **Now** a ray to the sun knows how large a piece its pixel shows (`sun_foot`). Where that is wider than one cell of the texture's mask, the ray loses the
+  share of light that the piece's cells hold back and goes on, instead of hitting or missing. Near the camera nothing changes. The structures are built with
+  `NO_DUPLICATE_ANYHIT_INVOCATION`, so that no triangle takes its share twice.
+- **Cost, Monza, 01.04, 1080p, RT Full, the same moments of eight races:** about 0.45 ms of GPU time (0.26 and 0.64 in two runs, of about 9 ms). 16 lookups instead of
+  4 to 9 a triangle cost about 0.8 ms and looked the same; without the no-duplicates flag it was no faster beyond the spread.
+- **Checked:** `rt_shaders.py` (with the new text), pictures of the same moment at Monza, two with and two without. **Not checked:** other tracks, thin trees at dusk.
+
+**2026-12-28, `feature/0.8.9-record`: with ray tracing and no upscaler the 3D picture keeps its MSAA (`RSX_RT_MSAA`: 1, the default; 0 as before; 3 changes every 256 pictures, for tests).**
+
+- **Seen by the user:** the CR-Z in the car list looked coarse with ray tracing, with bright dots along the doors.
+- **Cause:** ray tracing dropped the picture's MSAA, and SMAA stood in for it. SMAA works on the finished picture and cannot mend a line thinner than a
+  pixel: door gaps, the bonnet's edge and lamp trims were rows of dots.
+- **Now:** the picture keeps its samples, and so do the three pictures that hold the sun's part and the cube's part and direction (`rt_split_resolve`:
+  two are averaged, the direction is that of the sample nearest the camera, as for the depth). The rays work on the one-sample picture as before.
+  With an upscaler nothing changes. SMAA comes back when the pictures cannot be made or would take the video memory past 97% of its budget.
+- **Cost, Monza, 01.04, 1080p, RT Full, 4x, uncapped, inside one race (8 pairs of 256 pictures):** 1.7 +- 0.3 ms more GPU time and 2.2 +- 0.7 ms a picture,
+  about 84 to 71 FPS on this PC. About 265 MB at 1080p and 472 MB at 1440p (worked out, not measured). SMAA or 2x MSAA in F1 is the cheaper choice.
+- **Checked:** the CR-Z in the car list against SMAA, DLAA and ray tracing off (the thin bright line in the door gap is GT5's own); Monza; Direct3D's validation in a
+  race: no error on 01.04 and 02.11 (`D3D12_DBG=1` needs `D3D12_IQ=1` to print anything); 02.11 into a race and driving.
+- **02.11's starting grid page draws into the 3D picture once more after the rays.** The next average of the samples would have undone the rays there.
+  `rt_ms_refill` gives every sample the finished picture first. Its first version did not put the replay's heaps and root signature back and crashed inside
+  NVIDIA's driver a few pictures later. A pass inside the replay has to end with `rsx_set_desc_heaps`, `vp_root_sig` and `interp_sig_reset`.
+- **A test without SMAA's files beside the exe shows no anti-aliasing at all** and looks much worse than the release does.
+- **Not checked:** 1440p and 4K, 8x, another graphics card, switching an upscaler on and off in a race.
+
 **2026-12-28, `feature/f1-menu`: controllers tick at each step in the F1 page (`PAD_MENU_HAPTICS`: 0 off as before, 1 light, the default, 2 medium, 3 strong). For 0.8.9.**
 
 - **What is felt:** 30 ms for a step to another row, group, page or value, 45 ms and stronger for a choice, opening or closing. Only when the

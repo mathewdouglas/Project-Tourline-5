@@ -65,10 +65,10 @@ def main():
                 failed += 1
                 continue
             src = literal(m[2] + '"', m[1])
-            # RSX_RT_FIX, RSX_RT_MESH, RSX_RT_MEMORY, RSX_RT_ALPHA and RSX_RT_HIT_TEX make different texts of the same shader
-            texts = ('00000', '10000', '11000', '11100', '11010', '11110', '11111') if '#if RT_MESH' in src else ('00000', '11000') if '#if RT_FIX' in src else ('',)
+            # RSX_RT_FIX, RSX_RT_MESH, RSX_RT_MEMORY, RSX_RT_ALPHA, RSX_RT_HIT_TEX and RSX_RT_SOFT_HOLES make different texts of the same shader
+            texts = ('00000', '10000', '11000', '11100', '11010', '11110', '11111', '110101', '111111') if '#if RT_MESH' in src else ('00000', '11000') if '#if RT_FIX' in src else ('',)
             for fix in texts:
-                text_ = f'#define RT_FIX {fix[0]}\n#define RT_MESH {fix[1]}\n#define RT_MEM {fix[2]}\n#define RT_ALPHA {fix[3]}\n#define RT_TEX {fix[4]}\n{src}' if fix else src
+                text_ = f'#define RT_FIX {fix[0]}\n#define RT_MESH {fix[1]}\n#define RT_MEM {fix[2]}\n#define RT_ALPHA {fix[3]}\n#define RT_TEX {fix[4]}\n#define RT_SOFT {fix[5:] or 0}\n{src}' if fix else src
                 if 'RT_SNAP' in src: text_ = '#define RT_SNAP 1e-5f\n' + text_   # RSX_RT_DEPTH_SNAP; its value does not matter here
                 jobs += [(m[1], text_, e, p, fix) for e, p in PROFILES[m[1]]]
                 # RSX_RT_REFL_FULL: the same text holds the reflection pass

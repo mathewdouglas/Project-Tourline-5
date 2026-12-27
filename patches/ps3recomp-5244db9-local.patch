@@ -40361,10 +40361,10 @@ index 0000000..94fd7ff
 +}
 diff --git a/libs/video/d3d12/replay.inc b/libs/video/d3d12/replay.inc
 new file mode 100644
-index 0000000..aa30e38
+index 0000000..de29f76
 --- /dev/null
 +++ b/libs/video/d3d12/replay.inc
-@@ -0,0 +1,4539 @@
+@@ -0,0 +1,4542 @@
 +/* Part of rsx_d3d12_backend.c: a frame recorded and submitted: the replay. */
 +
 +static void render_frame(void)
@@ -43182,8 +43182,11 @@ index 0000000..aa30e38
 +                    if (want >= 0) {
 +                        if (rt_done && s_d3d.off_rt[want].ms && s_d3d.off_rt[want].off == FR->ray.rt_off) {
 +                            static u32 said;
-+                            if (said++ < 20u) fprintf(stderr, "[rt] frame %llu draw %u: the scene is drawn into after the rays (last %u, disp %u)\n",
-+                                                      (unsigned long long)s_d3d.frame_count, d, FR->ray.last, FR->ray.disp);
++                            if (said++ < 3u) fprintf(stderr, "[rt] frame %llu draw %u: the scene is drawn into after the rays (last %u, disp %u)\n",
++                                                     (unsigned long long)s_d3d.frame_count, d, FR->ray.last, FR->ray.disp);
++                            pre_join();
++                            rt_ms_refill(want);
++                            D3D_SD_RESET();
 +                        }
 +                        mrt_tr[n_mrt_tr++] = want;
 +                        rh[0] = off_rt_rtv(want);
@@ -53890,10 +53893,10 @@ index 0000000..edacb23
 +
 diff --git a/libs/video/d3d12/upscale.inc b/libs/video/d3d12/upscale.inc
 new file mode 100644
-index 0000000..7baf723
+index 0000000..2adeed2
 --- /dev/null
 +++ b/libs/video/d3d12/upscale.inc
-@@ -0,0 +1,2818 @@
+@@ -0,0 +1,2906 @@
 +/* Part of rsx_d3d12_backend.c: motion vectors, upscalers, SMAA, ray tracing's inputs and Frame Generation, replay side. */
 +
 +/* ---- [mv] Camera motion vectors (DLSS step 2), replay side ----
@@ -54572,6 +54575,94 @@ index 0000000..7baf723
 +    }
 +    cl->lpVtbl->ResourceBarrier(cl, (UINT)nb, b);
 +    return 1;
++}
++/* RSX_RT_MSAA: the game draws into its 3D picture once more after the rays (a menu page of 2.11). The rays wrote the
++ * one-sample picture, and the next average of the samples would undo them: give every sample the finished picture first.
++ * Leaves its pipeline and target bound. */
++static void rt_ms_refill(int slot)
++{
++    static ID3D12RootSignature* rs; static ID3D12PipelineState* pso; static ID3D12DescriptorHeap* heap;
++    static u32 made_n, made_fmt; static int failed;
++    OffRT* r = &s_d3d.off_rt[slot];
++    if (!r->ms || r->ms_dirty || failed) return;
++    ID3D12Device* dev = s_d3d.device;
++    ID3D12GraphicsCommandList* cl = s_d3d.cmd_list;
++    if (!pso || made_n != r->ms_n || made_fmt != (u32)r->dxgi) {
++        static const char src[] =
++            "Texture2D<float4> t : register(t0);"
++            "float4 vs(uint i : SV_VertexID) : SV_Position { return float4(i == 1 ? 3 : -1, i == 2 ? -3 : 1, 0, 1); }"
++            "float4 ps(float4 p : SV_Position) : SV_Target { return t.Load(int3(p.xy, 0)); }";
++        ID3DBlob *vs = NULL, *ps = NULL, *sg = NULL, *err = NULL;
++        HRESULT hr = S_OK;
++        pso = NULL;   /* another sample count or format: the old one may still be in use, and is small */
++        if (!rs) {
++            D3D12_DESCRIPTOR_RANGE rg = {0};
++            rg.RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_SRV; rg.NumDescriptors = 1;
++            D3D12_ROOT_PARAMETER rp = {0};
++            rp.ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
++            rp.DescriptorTable.NumDescriptorRanges = 1; rp.DescriptorTable.pDescriptorRanges = &rg;
++            rp.ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
++            D3D12_ROOT_SIGNATURE_DESC rd = {0}; rd.NumParameters = 1; rd.pParameters = &rp;
++            hr = D3D12SerializeRootSignature(&rd, D3D_ROOT_SIGNATURE_VERSION_1, &sg, &err);
++            if (SUCCEEDED(hr)) hr = dev->lpVtbl->CreateRootSignature(dev, 0, sg->lpVtbl->GetBufferPointer(sg), sg->lpVtbl->GetBufferSize(sg),
++                                                                     &IID_ID3D12RootSignature, (void**)&rs);
++        }
++        if (SUCCEEDED(hr) && !heap) {
++            D3D12_DESCRIPTOR_HEAP_DESC hd = {0};
++            hd.Type = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV; hd.NumDescriptors = 2; hd.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE;
++            hr = dev->lpVtbl->CreateDescriptorHeap(dev, &hd, &IID_ID3D12DescriptorHeap, (void**)&heap);
++        }
++        if (SUCCEEDED(hr)) hr = D3DCompile(src, sizeof src - 1, "rt-ms-refill", NULL, NULL, "vs", "vs_5_0", D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &vs, &err);
++        if (SUCCEEDED(hr)) hr = D3DCompile(src, sizeof src - 1, "rt-ms-refill", NULL, NULL, "ps", "ps_5_0", D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &ps, &err);
++        if (SUCCEEDED(hr)) {
++            D3D12_GRAPHICS_PIPELINE_STATE_DESC pd = {0};
++            pd.pRootSignature = rs;
++            pd.VS.pShaderBytecode = vs->lpVtbl->GetBufferPointer(vs); pd.VS.BytecodeLength = vs->lpVtbl->GetBufferSize(vs);
++            pd.PS.pShaderBytecode = ps->lpVtbl->GetBufferPointer(ps); pd.PS.BytecodeLength = ps->lpVtbl->GetBufferSize(ps);
++            pd.RasterizerState.FillMode = D3D12_FILL_MODE_SOLID; pd.RasterizerState.CullMode = D3D12_CULL_MODE_NONE;
++            pd.RasterizerState.DepthClipEnable = TRUE;
++            pd.BlendState.RenderTarget[0].RenderTargetWriteMask = D3D12_COLOR_WRITE_ENABLE_ALL;
++            pd.SampleMask = UINT_MAX; pd.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
++            pd.NumRenderTargets = 1; pd.RTVFormats[0] = (DXGI_FORMAT)r->dxgi; pd.SampleDesc.Count = r->ms_n;
++            hr = dev->lpVtbl->CreateGraphicsPipelineState(dev, &pd, &IID_ID3D12PipelineState, (void**)&pso);
++        }
++        if (FAILED(hr)) fprintf(stderr, "[rt] the rays' picture back into the samples: failed 0x%08lX %s\n", (unsigned long)hr,
++                                err ? (const char*)err->lpVtbl->GetBufferPointer(err) : "");
++        if (err) err->lpVtbl->Release(err);
++        if (sg) sg->lpVtbl->Release(sg);
++        if (vs) vs->lpVtbl->Release(vs);
++        if (ps) ps->lpVtbl->Release(ps);
++        if (FAILED(hr)) { pso = NULL; failed = 1; s_rt_msaa_failed = 1; return; }
++        made_n = r->ms_n; made_fmt = (u32)r->dxgi;
++    }
++    off_rt_transition(slot, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
++    D3D12_CPU_DESCRIPTOR_HANDLE c; D3D12_GPU_DESCRIPTOR_HANDLE g;
++    heap->lpVtbl->GetCPUDescriptorHandleForHeapStart(heap, &c);
++    heap->lpVtbl->GetGPUDescriptorHandleForHeapStart(heap, &g);
++    if (FR->parity) {
++        const UINT inc = dev->lpVtbl->GetDescriptorHandleIncrementSize(dev, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
++        c.ptr += inc; g.ptr += inc;
++    }
++    D3D12_SHADER_RESOURCE_VIEW_DESC sv = {0};
++    sv.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D; sv.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
++    sv.Format = (DXGI_FORMAT)r->dxgi; sv.Texture2D.MipLevels = 1;
++    dev->lpVtbl->CreateShaderResourceView(dev, r->res, &sv, c);
++    D3D12_CPU_DESCRIPTOR_HANDLE rtv = off_rt_rtv(slot);
++    D3D12_VIEWPORT vp = { 0, 0, (float)r->w, (float)r->h, 0, 1 };
++    D3D12_RECT sc = { 0, 0, (LONG)r->w, (LONG)r->h };
++    cl->lpVtbl->SetDescriptorHeaps(cl, 1, &heap);
++    cl->lpVtbl->SetGraphicsRootSignature(cl, rs);
++    cl->lpVtbl->SetPipelineState(cl, pso);
++    cl->lpVtbl->SetGraphicsRootDescriptorTable(cl, 0, g);
++    cl->lpVtbl->IASetPrimitiveTopology(cl, D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
++    cl->lpVtbl->RSSetViewports(cl, 1, &vp);
++    cl->lpVtbl->RSSetScissorRects(cl, 1, &sc);
++    cl->lpVtbl->OMSetRenderTargets(cl, 1, &rtv, FALSE, NULL);
++    cl->lpVtbl->DrawInstanced(cl, 3, 1, 0, 0);
++    /* Back to the replay's heaps and signature; the caller resets its state cache. */
++    rsx_set_desc_heaps(cl);
++    cl->lpVtbl->SetGraphicsRootSignature(cl, s_d3d.vp_root_sig);
++    interp_sig_reset();
 +}
 +/* At the start of a frame's draws (replay): is there a scene to give vectors
 + * to, and is its target ready? */
@@ -76584,10 +76675,10 @@ index 0000000..44b114b
 +}
 diff --git a/libs/video/rsx_rt_alpha.h b/libs/video/rsx_rt_alpha.h
 new file mode 100644
-index 0000000..7fd5cdb
+index 0000000..e1d5a52
 --- /dev/null
 +++ b/libs/video/rsx_rt_alpha.h
-@@ -0,0 +1,522 @@
+@@ -0,0 +1,530 @@
 +/* RSX_RT_ALPHA (on with RSX_RT_MESH; =0: RSX_RT_CUTOUT's average): real holes in fences and leaves for the rays.
 + *
 + * A hit needs the texture coordinate the game's own programs would give it. Most cut-out draws take it from one
@@ -76622,6 +76713,14 @@ index 0000000..7fd5cdb
 +{
 +    static int v = -1;
 +    if (v < 0) v = ray_fix_on() && rt_env_int("RSX_RT_MESH", 1) && rt_env_int("RSX_RT_CUTOUT", 1) && rt_env_int("RSX_RT_ALPHA", 1);
++    return v;
++}
++
++/* RSX_RT_SOFT_HOLES (1; =0: hit or miss at every distance): far off a shadow keeps the share of light the holes let through. */
++static int rtm_soft_holes(void)
++{
++    static int v = -1;
++    if (v < 0) v = rtm_alpha_on() && rt_env_int("RSX_RT_SOFT_HOLES", 1) > 0;
 +    return v;
 +}
 +
@@ -77112,10 +77211,10 @@ index 0000000..7fd5cdb
 +#endif
 diff --git a/libs/video/rsx_rt_dxr.h b/libs/video/rsx_rt_dxr.h
 new file mode 100644
-index 0000000..1987294
+index 0000000..15e297f
 --- /dev/null
 +++ b/libs/video/rsx_rt_dxr.h
-@@ -0,0 +1,4555 @@
+@@ -0,0 +1,4604 @@
 +/*
 + * Stage 2+ Experimental Hardware DXR 1.1 Ray Tracing (RSX_RT=3).
 + *
@@ -78394,6 +78493,29 @@ index 0000000..1987294
 +    "#endif\n"
 +    "  return frac(g_rnd + (float)((id * 2654435761u ^ prim * 2246822519u) >> 8) / 16777216.0f) < share;\n"
 +    "}\n"
++    "#if RT_ALPHA && RT_SOFT\n"
++    "/* The solid share of a cut-out triangle round a point, over foot metres; below 0 where that is within one cell. */\n"
++    "float holes_share(uint id, uint prim, float2 b, float foot) {\n"
++    "  uint m = gInst[id].z;\n"
++    "  if ((m & 0x1FF00u) == 0u) return -1.0f;\n"
++    "  uint4 t = gUv.Load4((gInst[id].x + prim) * 16u);\n"
++    "  uint2 l = uint2((m >> 17) & 15u, (m >> 21) & 15u), n = uint2(1u << l.x, 1u << l.y), w = uint2((m >> 25) & 3u, (m >> 27) & 3u);\n"
++    "  float whole = sqrt((float)n.x * (float)n.y), wide = foot * asfloat(t.w) * whole;\n"
++    "  if (!(wide > 1.0f)) return -1.0f;\n"
++    "  float all = (float)(m & 255u) / 255.0f, far = w.x != 0u && w.y != 0u ? smoothstep(0.25f, 0.75f, wide / whole) : 0.0f;\n"
++    "  if (far >= 1.0f) return all;\n"
++    "  float2 uv = f16tof32(uint2(t.x, t.x >> 16)) * (1.0f - b.x - b.y) + f16tof32(uint2(t.y, t.y >> 16)) * b.x + f16tof32(uint2(t.z, t.z >> 16)) * b.y;\n"
++    "  uint k = wide > 3.0f ? 3u : 2u, base = (((m >> 8) & 511u) - 1u) * 32768u;\n"
++    "  float sum = 0.0f;\n"
++    "  [loop] for (uint j = 0u; j < k * k; j++) {\n"
++    "    float2 q = uv + ((float2(j % k, j / k) + 0.5f) / (float)k - 0.5f) * wide / float2(n);\n"
++    "    uint2 c = min(uint2(float2(mask_edge(q.x, w.x), mask_edge(q.y, w.y)) * float2(n)), n - 1u);\n"
++    "    uint i = (c.y << l.x) + c.x;\n"
++    "    sum += (float)((gMask.Load(base + (i >> 3) * 4u) >> ((i & 7u) * 4u)) & 15u);\n"
++    "  }\n"
++    "  return lerp(sum / (15.0f * (float)(k * k)), all, far);\n"
++    "}\n"
++    "#endif\n"
 +    "#define PROCEED(q) while (q.Proceed()) { if (q.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE && \\\n"
 +    "    cutout_solid(q.CandidateInstanceID() + q.CandidateGeometryIndex(), q.CandidatePrimitiveIndex(), q.CandidateTriangleBarycentrics())) q.CommitNonOpaqueTriangleHit(); }\n"
 +    "#else\n"
@@ -78424,6 +78546,31 @@ index 0000000..1987294
 +    "  PROCEED(q);\n"
 +    "  return q.CommittedStatus() == COMMITTED_TRIANGLE_HIT;\n"
 +    "}\n"
++    "/* How much of the sun comes that way, for a pixel that shows a piece foot metres wide. RSX_RT_SOFT_HOLES: where\n"
++    " * the piece is wider than a hole of a fence or between leaves, the ray keeps the share the holes let through;\n"
++    " * hit or miss there made dots of a wire fence's shadow. */\n"
++    "float sun_light(float3 orig, float3 dir, float tmin, float foot) {\n"
++    "#if RT_MESH && RT_ALPHA && RT_SOFT\n"
++    "  RayDesc ray; ray.Origin = orig; ray.Direction = dir; ray.TMin = tmin; ray.TMax = abs(volDims.w);\n"
++    "  RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES> q;\n"
++    "  q.TraceRayInline(gScene, RAY_FLAG_NONE, RT_SEES, ray);\n"
++    "  float light = 1.0f;\n"
++    "  while (q.Proceed()) {\n"
++    "    if (q.CandidateType() != CANDIDATE_NON_OPAQUE_TRIANGLE) continue;\n"
++    "    uint id = q.CandidateInstanceID() + q.CandidateGeometryIndex(), prim = q.CandidatePrimitiveIndex();\n"
++    "    float2 b = q.CandidateTriangleBarycentrics();\n"
++    "    float share = holes_share(id, prim, b, foot);\n"
++    "    if (share < 0.0f) { if (cutout_solid(id, prim, b)) q.CommitNonOpaqueTriangleHit(); continue; }\n"
++    "    light *= 1.0f - share;\n"
++    "    if (light < 0.05f) q.CommitNonOpaqueTriangleHit();\n"
++    "  }\n"
++    "  return q.CommittedStatus() == COMMITTED_TRIANGLE_HIT ? 0.0f : light;\n"
++    "#else\n"
++    "  return trace_sun(orig, dir, tmin) ? 0.0f : 1.0f;\n"
++    "#endif\n"
++    "}\n"
++    "/* The piece of a surface a pixel of a picture h high shows, seen at the angle whose cosine is ndv */\n"
++    "float sun_foot(float dist, float ndv, float h) { return 2.0f * dist / max(length(curVP[1].xyz) * h, 1.0f) / sqrt(ndv); }\n"
 +    "\n"
 +    "bool trace_closest_hit_ex(float3 orig, float3 dir, float tmin, float tmax, uint mask,\n"
 +    "                          out float hitT, out uint hitMat, out float3 hitNorm) {\n"
@@ -78756,7 +78903,7 @@ index 0000000..1987294
 +    "  float vis = 0.0f;\n"
 +    "  for (int i = 0; i < rays; i++) {\n"
 +    "    float ang = (float(i) + noise1) * (2.0f * PI / float(rays)), rad = sqrt((float(i) + noise2) / float(rays)) * sunDir.w;\n"
-+    "    if (!trace_sun(orig, normalize(L + (sT * cos(ang) + sB * sin(ang)) * rad), shTmin)) vis += 1.0f / float(rays);\n"
++    "    vis += sun_light(orig, normalize(L + (sT * cos(ang) + sB * sin(ang)) * rad), shTmin, sun_foot(dist, ndv, dims.y)) / float(rays);\n"
 +    "  }\n"
 +    "  vis = lerp(1.0f, vis, 1.0f - smoothstep(volDims.z * 0.5f, volDims.z, dist));\n"
 +    "  if (fxNear.x > 0.0f) vis = lerp(1.0f, vis, smoothstep(fxNear.x * 0.75f, fxNear.x, dist));\n"
@@ -79077,9 +79224,10 @@ index 0000000..1987294
 +    "        float ang = (float(i) + noise1) * (2.0f * PI / float(shRays));\n"
 +    "        float rad = sqrt((float(i) + noise2) / float(shRays)) * sunDir.w;\n"
 +    "        float3 sdir = normalize(L + (sT * cos(ang) + sB * sin(ang)) * rad);\n"
-+    "        if (!trace_sun(orig, sdir, shTmin)) vis += 1.0f / float(shRays);\n"
++    "        float got1 = sun_light(orig, sdir, shTmin, sun_foot(dist, ndv, dims.w));\n"
++    "        vis += got1 / float(shRays);\n"
 +    "        /* The first ray says what the last picture had, all sun or all shade: no edge here. */\n"
-+    "        if (i == 0 && shRays > 1 && fxRays.z > 0.5f && seenFor >= (fxRays.w > 0.0f ? min(fxRays.w, fxRays.y) : fxRays.y) && (sunWas < 0.01f || sunWas > 0.99f) && (vis > 0.0f) == (sunWas > 0.5f)) { vis = sunWas > 0.5f ? 1.0f : 0.0f; break; }\n"
++    "        if (i == 0 && shRays > 1 && (got1 < 0.01f || got1 > 0.99f) && fxRays.z > 0.5f && seenFor >= (fxRays.w > 0.0f ? min(fxRays.w, fxRays.y) : fxRays.y) && (sunWas < 0.01f || sunWas > 0.99f) && (vis > 0.0f) == (sunWas > 0.5f)) { vis = sunWas > 0.5f ? 1.0f : 0.0f; break; }\n"
 +    "      }\n"
 +    "      float share = saturate(ndotl / (0.4f + 0.6f * ndotl));\n"
 +    "      sunVis = spSun ? vis : lerp(1.0f, vis, share);   /* GT5's own share is known, or this guess */\n"
@@ -80050,8 +80198,8 @@ index 0000000..1987294
 +    const size_t l = strlen(s);
 +    char* t = (char*)malloc(l + 256);
 +    if (!t) return NULL;
-+    *n = (size_t)sprintf(t, "#define RT_FIX %d\n#define RT_MESH %d\n#define RT_MEM %d\n#define RT_ALPHA %d\n#define RT_TEX %d\n#define RT_SNAP %s\n",
-+                         ray_fix_on(), rtm_on(), dxr_mem_on(), rtm_alpha_on(), htx_on(), rt_depth_snap() ? RT_DEPTH_SNAP : "0.0f");
++    *n = (size_t)sprintf(t, "#define RT_FIX %d\n#define RT_MESH %d\n#define RT_MEM %d\n#define RT_ALPHA %d\n#define RT_TEX %d\n#define RT_SNAP %s\n#define RT_SOFT %d\n",
++                         ray_fix_on(), rtm_on(), dxr_mem_on(), rtm_alpha_on(), htx_on(), rt_depth_snap() ? RT_DEPTH_SNAP : "0.0f", rtm_soft_holes());
 +    memcpy(t + *n, s, l + 1);
 +    *n += l;
 +    return t;
@@ -82218,10 +82366,10 @@ index 0000000..5442f74
 +#endif
 diff --git a/libs/video/rsx_rt_mesh.h b/libs/video/rsx_rt_mesh.h
 new file mode 100644
-index 0000000..cf1df56
+index 0000000..9f2b465
 --- /dev/null
 +++ b/libs/video/rsx_rt_mesh.h
-@@ -0,0 +1,1120 @@
+@@ -0,0 +1,1121 @@
 +/* RSX_RT_MESH (on with RSX_RT_FIX; =0 the older copied triangles): the scene
 + * for hardware ray tracing as one structure per mesh.
 + *
@@ -82691,6 +82839,7 @@ index 0000000..cf1df56
 +    memset(g, 0, sizeof *g);
 +    g->Type = D3D12_RAYTRACING_GEOMETRY_TYPE_TRIANGLES;
 +    g->Flags = D3D12_RAYTRACING_GEOMETRY_FLAG_OPAQUE;
++    if (rtm_soft_holes()) g->Flags |= D3D12_RAYTRACING_GEOMETRY_FLAG_NO_DUPLICATE_ANYHIT_INVOCATION;   /* each leaf takes its light once */
 +    g->Triangles.VertexBuffer.StartAddress = s_rtm.pos->lpVtbl->GetGPUVirtualAddress(s_rtm.pos) + (u64)first * 36u;
 +    g->Triangles.VertexBuffer.StrideInBytes = 12;
 +    g->Triangles.VertexCount = tris * 3u;
@@ -83121,7 +83270,7 @@ index 0000000..cf1df56
 +            if (ndyn >= RTM_DYN_GEOMS || dyn_tris + tris > RTM_DYN_TRIS) { waiting++; continue; }
 +            rtm_decode(cl, g, first, tris, dyn_tris, RTM_POOL_TRIS + dyn_tris, 1, ~0u);
 +            rtm_geometry(&dyng[ndyn], dyn_tris, tris);
-+            if (g->solid < 255u) dyng[ndyn].Flags = D3D12_RAYTRACING_GEOMETRY_FLAG_NONE;
++            if (g->solid < 255u) dyng[ndyn].Flags &= ~D3D12_RAYTRACING_GEOMETRY_FLAG_OPAQUE;
 +            dyn_i[ndyn++] = i;
 +            dyn_tris += tris;
 +            continue;
