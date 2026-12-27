@@ -1,5 +1,29 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-28, `feature/f1-menu`: the F1 menu in the launcher's look, with the old one as the second style (`GT5P_MENU_STYLE`: `modern`, the default, or `original` as before). For 0.8.9.**
+
+- **What it is:** the game's picture moves to the upper left and darkens towards the right and the bottom, the settings lie on the dark
+  part: 6 pages with 21 groups instead of 14 pages, the chosen setting explained beside its choices, "See the picture" with one setting on
+  the whole picture. Messages, the speed sign and the quit question follow the style. Design and files: `docs/plan-f1-menu.md`.
+- **Who gets it (user's decision for new players):** everybody without `[menu] style` in the settings file, so also those who update.
+  F1 > System > Menu style changes it at once, both ways.
+- **How it is drawn:** the page is only words on a clear picture (Direct2D, software target); the renderer moves and darkens what is under it
+  (`rsx_d3d12_overlay_stage`, one full-screen draw, only while the page is open). No shader of the game, root signature or pipeline key
+  changed: nobody rebuilds shaders.
+- **Seen only in the game:** white logos and bright skies shone through behind the names of the settings. The dark now ends its fade where the
+  list begins.
+- **A new setting** needs a row in `items()` and a line in `src/gt5p_menu_map.h`; `scripts/test/menu_modern.py` fails without it.
+- **Checked offline:** `menu_modern.py` (155 settings, 161 places, everything fits from 720p to 4K, keys, mouse, capture, questions).
+- **Checked in the game,** pictures looked at: every group, "See the picture", closing, opening, the quit question and the style switch both ways
+  with 01.04 at 720p and 3440x1440 and with 02.11 at 1080p (`settings_pages.py <exe> <folder> GT5P_MENU_STYLE=modern`); all of Original's pages
+  with 01.04; opened in the middle of a race at Monza with 01.04 (1080p; 21:9 with ray tracing and DLSS; Frame Generation making pictures;
+  HDR10 output) and with 02.11. Painting the page took 1.3 to 2.6 ms at 720p and about 4 ms at 3440x1440 on the page's own thread, and only when
+  something on it changes.
+- **Not checked:** a real controller and a real mouse in the new menu (the tests send their messages), an HDR monitor with the eye, a
+  frame rate comparison with the page open, 4K in the game.
+- **Lifted code of an older branch does not link here:** `b90de4e8` took two experiments out (`gt5p_ppu_memmove`, `gt5p_spu_regpromo`), so a
+  `generated/` made before it needs a new SPU lift and steps 2 to 12.
+
 **2026-12-28, `feature/0.8.9-record`: the right stick works the RA menu and the view waits (`GT5P_RA`); messages are drawn in the picture (`GT5P_NOTES_IN_PICTURE`).**
 
 - **RA (TCS, ASM, ABS, torque split, brake balance) has no button in the game's default controls:** all 16 buttons were tried in a race on 01.04, none
