@@ -29,6 +29,15 @@
 - **A test without SMAA's files beside the exe shows no anti-aliasing at all** and looks much worse than the release does.
 - **Not checked:** 1440p and 4K, 8x, another graphics card, switching an upscaler on and off in a race.
 
+**2026-12-28, `feature/f1-menu`: the launcher's window ticks too (`PAD_MENU_HAPTICS=0`: none, as before). For 0.8.9.**
+
+- Same strengths, times and setting as the F1 page (30 ms a step, 45 ms a choice), in Settings > Controls > Menu vibration. Scrolling text and
+  presses that change nothing are not felt. The numbers are in two places: `Pads::tick` in `launcher/ui/pads.h` and `pad_tick_levels` in `cellPad.c`.
+- An Xbox controller is seen by XInput and by SDL; it ticks once, through XInput. The motors are stopped before the game starts.
+- PlayStation controllers over Bluetooth: the launcher asks SDL for the larger reports only when a setting is on for which the game does so too.
+- **Checked:** `launcher_ui.py` (96 checks, new: what is felt, and the controller code against a stand-in SDL and XInput), `launcher_window.py`,
+  `player_setup.py`, `launcher_saves_updates.py`, `recomplauncher_manifest.py`. **Not checked:** a real controller.
+
 **2026-12-28, `feature/f1-menu`: controllers tick at each step in the F1 page (`PAD_MENU_HAPTICS`: 0 off as before, 1 light, the default, 2 medium, 3 strong). For 0.8.9.**
 
 - **What is felt:** 30 ms for a step to another row, group, page or value, 45 ms and stronger for a choice, opening or closing. Only when the

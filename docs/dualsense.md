@@ -40,7 +40,8 @@ with kerbs, gear changes, landings and hits. In the settings file: `sdl_rumble =
 firmer when something is chosen. A press that changes nothing is not felt. It works with every controller that can
 vibrate, also with the game's vibration switched off. A PlayStation controller over **Bluetooth** needs one of the other
 settings on the page as well (triggers, haptics, lights or vibration): they switch on the reports it takes vibration in,
-and the menu alone does not do that. In the settings file: `menu_haptics = "light"`.
+and the menu alone does not do that. In the settings file: `menu_haptics = "light"`. The launcher's window ticks the same way
+and has the setting under Settings > Controls.
 
 ## Triggers
 

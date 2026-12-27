@@ -10,6 +10,7 @@ versions follow [SemVer](https://semver.org/).
   - **A new player** sees one page with only what is still missing. Set up with RecompLauncher there is nothing to do, and RecompLauncher never shows the window.
   - **After a crash:** start in safe mode (without mods, ray tracing, upscaling and Frame Generation, once), report it on GitHub, or save the report.
   - "Skip this window next time" starts the game right away. `Shift`, or Start on a controller, held at the start brings the window back. `--play` and `--launcher` do the same for shortcuts, and System makes both on your desktop.
+  - Controllers tick lightly at each step, as in the new `F1` menu: Settings > Controls > Menu vibration. Rollback: `PAD_MENU_HAPTICS=0`.
   - The `.cmd` files still work. They will be removed in a later version. Rollback: `PT5_LAUNCHER_UI=0`.
 
 - **A new `F1` menu (`01.04` and `2.11`)** in the look of the launcher: six pages instead of fourteen, and the game's picture stays in view beside the settings.

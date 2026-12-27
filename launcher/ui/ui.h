@@ -92,6 +92,8 @@ bool open_held(const std::wstring& sdl);
 // Without a window: scripts/test/launcher_ui.cpp presses buttons and draws pages into PNG files.
 void test_begin(Page, const Model&, const Gt5pSettings&, const Options&, float width, float height);
 void test_press(char key);
+int test_felt(char key);                  // as a controller's: 0 nothing changed, 1 a step, 2 a choice
+int test_tick_level(const Gt5pSettings& settings);
 void test_click(float x, float y);
 bool test_png(const std::wstring& file, float scale);
 bool test_command(Command& out);

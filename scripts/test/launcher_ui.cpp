@@ -1,14 +1,61 @@
 // Draws the launcher's pages into PNG files and presses its buttons, without a window (scripts/test/launcher_ui.py).
+// It also plays SDL2.dll and XInput for the launcher's controller code: this program exports the SDL calls itself.
 #include <windows.h>
 #include <cstdio>
 #include <cstdlib>
 #include <string>
+#include "../../launcher/ui/pads.h"
 #include "../../launcher/ui/settings_list.h"
 #include "../../launcher/ui/ui.h"
 
 using namespace ui;
 static int failed = 0, passed = 0;
 #define CHECK(x) do { if (x) ++passed; else { ++failed; printf("FAIL line %d: %s   (state %ls)\n", __LINE__, #x, test_state().c_str()); } } while (0)
+
+// ---- controllers that are not there ----------------------------------------------------------------
+static std::atomic<unsigned> sdl_down{0}, x_buttons{0}; static std::atomic<bool> x_there{false};
+static std::atomic<int> sdl_pulses{0}, sdl_low{0}, sdl_high{0}, sdl_ms{0}, x_sets{0}, x_low{0}, x_high{0}; static std::string sdl_hints;
+#define SDL extern "C" __declspec(dllexport)
+SDL int SDL_Init(unsigned) { return 0; }
+SDL void SDL_Quit() {}
+SDL int SDL_SetHint(const char* n, const char* v) { sdl_hints += std::string(n) + "=" + v + " "; return 1; }
+SDL void SDL_GameControllerUpdate() {}
+SDL int SDL_NumJoysticks() { return 1; }
+SDL int SDL_IsGameController(int) { return 1; }
+SDL void* SDL_GameControllerOpen(int) { return &sdl_down; }
+SDL void SDL_GameControllerClose(void*) {}
+SDL int SDL_GameControllerGetAttached(void*) { return 1; }
+SDL int SDL_GameControllerGetType(void*) { return 7; }
+SDL unsigned char SDL_GameControllerGetButton(void*, int b) { return sdl_down >> b & 1; }
+SDL short SDL_GameControllerGetAxis(void*, int) { return 0; }
+SDL int SDL_GameControllerRumble(void*, unsigned short low, unsigned short high, unsigned ms) { ++sdl_pulses; sdl_low = low; sdl_high = high; sdl_ms = ms; return 0; }
+static DWORD WINAPI x_get(DWORD i, Pads::XState* s) { *s = {}; if (i || !x_there) return 1167; s->buttons = (WORD)x_buttons; return 0; }
+static DWORD WINAPI x_set(DWORD i, WORD* v) { if (i) return 1167; ++x_sets; x_low = v[0]; x_high = v[1]; return 0; }
+
+static void controllers() {
+    wchar_t self[MAX_PATH]; GetModuleFileNameW(nullptr, self, MAX_PATH);
+    Pads::test_xget = x_get; Pads::test_xset = x_set;
+    { Pads p; p.open(self); p.read(); p.tick(1, 1); CHECK(!sdl_pulses && !x_sets);                       // nobody pressed anything
+      CHECK(sdl_hints.find("PS5_RUMBLE=0") != std::string::npos);
+      sdl_down = 1 << 12; CHECK(p.read() == kPadDown); p.tick(1, 1); CHECK(sdl_pulses == 1 && sdl_low == 0x3000 && sdl_high == 0x8000 && sdl_ms == 30);
+      p.tick(2, 3); CHECK(sdl_pulses == 2 && sdl_low == 0xD000 && sdl_high == 0xFFFF && sdl_ms == 45); p.tick(1, 0); p.tick(0, 1); p.tick(3, 1); CHECK(sdl_pulses == 2);
+      sdl_down = 0; p.read(); p.close(); }
+    { sdl_hints.clear(); Pads p; p.open(self, true); CHECK(sdl_hints.find("PS5_RUMBLE=1") != std::string::npos); p.close(); }
+    x_there = true;
+    { Pads p; p.open(self); p.read(); const int before = sdl_pulses;
+      x_buttons = 2; sdl_down = 1 << 12; p.read(); p.tick(1, 2);                                          // one controller, seen by both
+      CHECK(x_sets == 1 && x_low == 0x5800 && x_high == 0xC000 && sdl_pulses == before);
+      p.read(); CHECK(x_sets == 1); Sleep(40); p.read(); CHECK(x_sets == 2 && !x_low && !x_high);         // it ends by itself
+      x_buttons = 0; sdl_down = 0; p.read(); sdl_down = 1; p.read(); p.tick(2, 1); CHECK(sdl_pulses == before + 1 && x_sets == 2);   // the other one pressed
+      sdl_down = 0; x_buttons = 1; p.read(); p.tick(1, 1); CHECK(x_sets == 3); p.close(); CHECK(x_sets == 4 && !x_high);             // none goes on into the game
+      x_buttons = 0; }
+    // On its thread, as in the window.
+    x_there = false; std::atomic<bool> front{true}; std::atomic<int> pressed{0}; const int before = sdl_pulses;
+    PadThread t; t.start(self, false, [&] { return front.load(); }, [&](char k, int) { ++pressed; t.tick(k == 'a' ? 2 : 1, 1); }, [](int) {});
+    Sleep(60); sdl_down = 1; for (int i = 0; i < 100 && sdl_pulses == before; ++i) Sleep(5); CHECK(pressed == 1 && sdl_pulses == before + 1 && sdl_ms == 45);
+    sdl_down = 0; front = false; Sleep(100); t.tick(1, 1); Sleep(150); front = true; Sleep(150); CHECK(sdl_pulses == before + 1);    // another window was in front
+    t.end();
+}
 
 static Row mod(const wchar_t* name, const wchar_t* note, int on) {
     return {name, note, L"", name, std::wstring(note) + L". Add-ons load on top of a mod. When two change the same thing, the upper one wins.", {on ? L"Turn off" : L"Turn on", L"Move up", L"Remove"}, on};
@@ -84,6 +131,16 @@ int wmain(int argc, wchar_t** argv) {
     // Sizes
     test_begin(Page::play, model(), s, o, 960, 620); png(L"small-play", 1); test_press('r'); test_press('r'); test_press('d'); png(L"small-mods");
     test_begin(Page::play, model(), s, o, 1720, 1100); png(L"large-play"); test_press('r'); png(L"large-settings", 1.5f);
+    // What a controller feels: nothing where nothing changes
+    test_begin(Page::play, model(), s, o, 1280, 760);
+    CHECK(test_felt('d') == 1); CHECK(test_felt('U') == 0); CHECK(test_felt('b') == 0); CHECK(test_felt('R') == 0); CHECK(test_felt('x') == 0); CHECK(test_felt('r') == 1);
+    CHECK(test_felt('d') == 1); CHECK(test_felt('>') == 1); CHECK(test_felt('a') == 2); CHECK(test_felt('R') == 1); CHECK(test_felt('y') == 0); CHECK(test_felt('b') == 2); while (test_command(c));
+    CHECK(test_felt('a') == 2); CHECK(test_felt('a') == 0); CHECK(test_command(c) && c.what == Do::play);          // pressed again while the first is carried out
+    test_starting(L"Starting", L"", 1); CHECK(test_felt('d') == 0); test_starting(L"", L"", 0);
+    { Question q; q.title = L"Sure?"; q.choices = {{1, L"Yes"}}; test_ask(q); CHECK(test_felt('d') == 0); CHECK(test_felt('b') == 0); CHECK(test_felt('a') == 2); }
+    test_progress(L"Checking", L"", .5, false); CHECK(test_felt('b') == 0); test_progress(L"Checking", L"", .5, true); CHECK(test_felt('b') == 2); CHECK(test_felt('b') == 0); test_progress(L"", L"", 0, false);
+    { Gt5pSettings v; CHECK(test_tick_level(v) == 1); v.menu_haptics = 3; CHECK(test_tick_level(v) == 3); _putenv("PAD_MENU_HAPTICS=0"); CHECK(test_tick_level(v) == 0); _putenv("PAD_MENU_HAPTICS="); }
+    controllers();
     o.pictures.clear(); test_begin(Page::play, model(), s, o, 1280, 760); png(L"play-blue");
     // A click on Play, on a version and on a tab
     test_click(1100, 640); CHECK(test_command(c) && c.what == Do::play); test_click(60, 650); CHECK(!test_command(c) || c.what == Do::version);

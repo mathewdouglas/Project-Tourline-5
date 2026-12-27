@@ -73,6 +73,9 @@ inline const std::vector<Group>& groups() {
              L"Feel each wheel: kerbs and bumps on their own side, tyres as they lose grip, gear changes.", PT5_INT(dualsense_haptics)},
             {L"DualSense lights", {{0, L"Normal"}, {1, L"Rev counter"}},
              L"The light bar goes from green to red with the engine and blinks when it is time to shift.", PT5_BOOL(dualsense_lights)},
+            {L"Menu vibration", {{0, L"Off"}, {1, L"Light"}, {2, L"Medium"}, {3, L"Strong"}},
+             L"The controller ticks at each step, here and in the F1 page. A PlayStation controller over Bluetooth needs one of the "
+             L"DualSense settings above as well.", PT5_INT(menu_haptics)},
             {L"Look around", {{0, L"Off"}, {1, L"All around"}, {2, L"Left and right only"}},
              L"The right stick turns the view while you drive.", PT5_INT(free_look)},
             {L"Steering wheel", kSwitch, L"Looks for a steering wheel. Its buttons and force feedback are set up in the game, under F1.", PT5_BOOL(wheel), true},
