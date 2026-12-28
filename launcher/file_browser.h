@@ -2,6 +2,7 @@
 // controller. Offered only while a controller is in use; "Use Windows' own window" is always a choice.
 #pragma once
 #include <shlwapi.h>
+#include "../src/pt5_wine.h"
 #pragma comment(lib, "shlwapi")
 namespace file_browser {
 struct Result { bool windows = false; fs::path path; };   // windows: open Windows' dialog instead
@@ -24,6 +25,20 @@ inline Result choose(bool folder, const wchar_t* title, const wchar_t* pattern, 
             for (const auto& d : drives()) { wchar_t label[MAX_PATH]{}; GetVolumeInformationW(d.c_str(), label, MAX_PATH, nullptr, nullptr, nullptr, nullptr, 0);
                 q.choices.push_back({first + static_cast<int>(paths.size()), d.wstring(), label, L""}); paths.push_back(d); }
             q.choices.push_back({desktop, L"Desktop", L"", L""}); q.choices.push_back({downloads, L"Downloads", L"", L""});
+            if (pt5_wine_active()) {
+                struct LinuxRoot { const wchar_t *label, *note, *path; };
+                static const LinuxRoot roots[] = {
+                    {L"Linux Home", L"Z:\\home", L"Z:\\home"},
+                    {L"Removable / SD Card", L"Z:\\run\\media", L"Z:\\run\\media"},
+                };
+                for (const auto& r : roots) {
+                    const fs::path dir(r.path);
+                    if (fs::is_directory(dir, e)) {
+                        q.choices.push_back({first + static_cast<int>(paths.size()), r.label, r.note, L""});
+                        paths.push_back(dir);
+                    }
+                }
+            }
         } else {
             q.title = at.filename().empty() ? at.wstring() : at.filename().wstring(); q.text = std::wstring(title) + L"\n\n" + at.wstring();
             const bool disc = fs::exists(at / L"PS3_GAME", e) || fs::exists(at / L"PARAM.SFO", e);

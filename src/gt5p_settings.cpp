@@ -1607,30 +1607,42 @@ bool gt5p_built_in_graphics(std::string& name)
 {
     bool uma = false;
 #ifdef _WIN32
-    HMODULE dxgi = LoadLibraryExA("dxgi.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+    HMODULE dxgi = LoadLibraryExA("dxgi.dll", nullptr, LOAD_LIBRARY_SEARCH_DEFAULT_DIRS);
     HMODULE d3d = LoadLibraryExA("d3d12.dll", nullptr, LOAD_LIBRARY_SEARCH_DEFAULT_DIRS);
     auto make = dxgi ? (HRESULT(WINAPI*)(REFIID, void**))GetProcAddress(dxgi, "CreateDXGIFactory1") : nullptr;
     auto dev = d3d ? (PFN_D3D12_CREATE_DEVICE)GetProcAddress(d3d, "D3D12CreateDevice") : nullptr;
-    IDXGIFactory6* f = nullptr;
-    if (!make || !dev || FAILED(make(__uuidof(IDXGIFactory6), (void**)&f))) return false;
-    IDXGIAdapter1* a = nullptr;
-    for (UINT i = 0; f->EnumAdapterByGpuPreference(i, DXGI_GPU_PREFERENCE_HIGH_PERFORMANCE, __uuidof(IDXGIAdapter1), (void**)&a) == S_OK; i++) {
+    if (!make || !dev) return false;
+    auto probe = [&](IDXGIAdapter1* a) -> bool {
         DXGI_ADAPTER_DESC1 d = {};
         ID3D12Device* p = nullptr;
         a->GetDesc1(&d);
         const bool ok = !(d.Flags & DXGI_ADAPTER_FLAG_SOFTWARE) &&
                         SUCCEEDED(dev(a, D3D_FEATURE_LEVEL_11_0, __uuidof(ID3D12Device), (void**)&p));
         a->Release();
-        if (!ok) continue;
+        if (!ok) return false;
         D3D12_FEATURE_DATA_ARCHITECTURE arch = {};
         uma = SUCCEEDED(p->CheckFeatureSupport(D3D12_FEATURE_ARCHITECTURE, &arch, sizeof arch)) && arch.UMA;
         p->Release();
         char n[256] = "";
         WideCharToMultiByte(CP_UTF8, 0, d.Description, -1, n, sizeof n, nullptr, nullptr);
         name = n;
-        break;
+        return true;
+    };
+    IDXGIFactory6* f6 = nullptr;
+    if (SUCCEEDED(make(__uuidof(IDXGIFactory6), (void**)&f6)) && f6) {
+        IDXGIAdapter1* a = nullptr;
+        for (UINT i = 0; f6->EnumAdapterByGpuPreference(i, DXGI_GPU_PREFERENCE_HIGH_PERFORMANCE, __uuidof(IDXGIAdapter1), (void**)&a) == S_OK; i++)
+            if (probe(a)) break;
+        f6->Release();
+    } else {
+        IDXGIFactory1* f1 = nullptr;
+        if (SUCCEEDED(make(__uuidof(IDXGIFactory1), (void**)&f1)) && f1) {
+            IDXGIAdapter1* a = nullptr;
+            for (UINT i = 0; f1->EnumAdapters1(i, &a) == S_OK; i++)
+                if (probe(a)) break;
+            f1->Release();
+        }
     }
-    f->Release();
 #else
     (void)name;
 #endif

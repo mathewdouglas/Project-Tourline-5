@@ -32,7 +32,7 @@
 #include <vector>
 #include "../src/pt5_zip.h"
 #include "../src/pt5_restart.h"
-#pragma comment(lib, "wevtapi.lib")
+#include "../src/pt5_wine.h"
 #pragma comment(lib, "advapi32.lib")   // GetUserNameW
 
 #ifndef PT5_VERSION
@@ -302,6 +302,13 @@ inline std::string system_info() {
     const bool win11 = os.dwMajorVersion == 10 && os.dwBuildNumber >= 22000;
     snprintf(b, sizeof b, "Windows %s (%lu.%lu build %lu)\n", win11 ? "11" : os.dwMajorVersion == 10 ? "10" : "",
              os.dwMajorVersion, os.dwMinorVersion, os.dwBuildNumber); s += b;
+    {
+        char wine[160] = {};
+        if (pt5_wine_describe(wine, sizeof wine)) {
+            snprintf(b, sizeof b, "Compatibility layer: %s\n", wine);
+            s += b;
+        }
+    }
     int r[4]; char brand[49] = {};
     __cpuid(r, 0x80000000);
     if ((unsigned)r[0] >= 0x80000004u)
@@ -475,23 +482,44 @@ inline std::string event_field(const WinEvent& e, const char* name) {
     return {};
 }
 // Newest first, at most max, from channel, matching the XPath.
+// wevtapi.dll is loaded dynamically so Wine prefixes without full Event Log
+// exports never fail to start tourline5.exe.
 inline std::vector<WinEvent> query_events(const wchar_t* channel, const std::wstring& xpath, size_t max = 32) {
     std::vector<WinEvent> out;
-    EVT_HANDLE q = EvtQuery(nullptr, channel, xpath.c_str(), EvtQueryChannelPath | EvtQueryReverseDirection);
+    using QueryFn = EVT_HANDLE(WINAPI*)(EVT_HANDLE, LPCWSTR, LPCWSTR, DWORD);
+    using NextFn = BOOL(WINAPI*)(EVT_HANDLE, DWORD, PEVT_HANDLE, DWORD, DWORD, PDWORD);
+    using RenderFn = BOOL(WINAPI*)(EVT_HANDLE, EVT_HANDLE, DWORD, DWORD, PVOID, PDWORD, PDWORD);
+    using CloseFn = BOOL(WINAPI*)(EVT_HANDLE);
+    struct Wevt {
+        HMODULE dll = nullptr;
+        QueryFn query = nullptr; NextFn next = nullptr; RenderFn render = nullptr; CloseFn close = nullptr;
+        Wevt() {
+            dll = LoadLibraryExW(L"wevtapi.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+            if (!dll) return;
+            query = reinterpret_cast<QueryFn>(reinterpret_cast<void*>(GetProcAddress(dll, "EvtQuery")));
+            next = reinterpret_cast<NextFn>(reinterpret_cast<void*>(GetProcAddress(dll, "EvtNext")));
+            render = reinterpret_cast<RenderFn>(reinterpret_cast<void*>(GetProcAddress(dll, "EvtRender")));
+            close = reinterpret_cast<CloseFn>(reinterpret_cast<void*>(GetProcAddress(dll, "EvtClose")));
+        }
+        bool ok() const { return query && next && render && close; }
+    };
+    static const Wevt wevt;
+    if (!wevt.ok()) return out;
+    EVT_HANDLE q = wevt.query(nullptr, channel, xpath.c_str(), EvtQueryChannelPath | EvtQueryReverseDirection);
     if (!q) return out;
     EVT_HANDLE h[8]; DWORD got = 0;
-    while (out.size() < max && EvtNext(q, 8, h, 1000, 0, &got)) {
+    while (out.size() < max && wevt.next(q, 8, h, 1000, 0, &got)) {
         for (DWORD i = 0; i < got; i++) {
             DWORD used = 0, props = 0;
-            EvtRender(nullptr, h[i], EvtRenderEventXml, 0, nullptr, &used, &props);
+            wevt.render(nullptr, h[i], EvtRenderEventXml, 0, nullptr, &used, &props);
             std::wstring xml(used / sizeof(wchar_t) + 1, L'\0');
-            if (EvtRender(nullptr, h[i], EvtRenderEventXml, (DWORD)(xml.size() * sizeof(wchar_t)), xml.data(), &used, &props) &&
+            if (wevt.render(nullptr, h[i], EvtRenderEventXml, (DWORD)(xml.size() * sizeof(wchar_t)), xml.data(), &used, &props) &&
                 out.size() < max)
                 out.push_back(parse_event(narrow(xml.c_str(), CP_UTF8)));
-            EvtClose(h[i]);
+            wevt.close(h[i]);
         }
     }
-    EvtClose(q);
+    wevt.close(q);
     return out;
 }
 inline std::string lower(std::string s) { for (auto& c : s) c = (char)tolower((unsigned char)c); return s; }
@@ -505,6 +533,7 @@ inline void attach_windows_events(Analysis& a, unsigned long long window_ms, uns
                                   unsigned wait_ms = 0) {
     wchar_t b[8]; DWORD n = GetEnvironmentVariableW(L"PT5_REPORT_WINDOWS_EVENTS", b, 8);
     if (n && b[0] == L'0') return;
+    if (pt5_wine_active() && !(n && b[0] == L'1')) return;
     if (window_ms < 60000) window_ms = 60000;
     if (window_ms > 86400000ull) window_ms = 86400000ull;
     const std::wstring when = L"TimeCreated[timediff(@SystemTime) <= " + std::to_wstring(window_ms) + L"]";

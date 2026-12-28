@@ -55,15 +55,21 @@ static std::string utf8(const fs::path& p) { return crash_report::narrow(p.wstri
 static void look_at_pc() {
     model.recommended = Gt5pSettings{};
     uint64_t memory = 0;
+    auto pick_adapter = [&](IDXGIAdapter1* a) -> bool {
+        DXGI_ADAPTER_DESC1 d{};
+        if (FAILED(a->GetDesc1(&d)) || d.Flags & DXGI_ADAPTER_FLAG_SOFTWARE) return false;
+        model.gpu = d.Description; memory = d.DedicatedVideoMemory;
+        model.gpu_maker = d.VendorId == 0x10DE ? 1 : d.VendorId == 0x1002 ? 2 : d.VendorId == 0x8086 ? 3 : 0;
+        return true;
+    };
     if (Com<IDXGIFactory6> f; SUCCEEDED(CreateDXGIFactory1(__uuidof(IDXGIFactory6), reinterpret_cast<void**>(f.put())))) {
         Com<IDXGIAdapter1> a;
-        for (UINT i = 0; SUCCEEDED(f->EnumAdapterByGpuPreference(i, DXGI_GPU_PREFERENCE_HIGH_PERFORMANCE, __uuidof(IDXGIAdapter1), reinterpret_cast<void**>(a.put()))); ++i) {
-            DXGI_ADAPTER_DESC1 d{};
-            if (FAILED(a->GetDesc1(&d)) || d.Flags & DXGI_ADAPTER_FLAG_SOFTWARE) continue;
-            model.gpu = d.Description; memory = d.DedicatedVideoMemory;
-            model.gpu_maker = d.VendorId == 0x10DE ? 1 : d.VendorId == 0x1002 ? 2 : d.VendorId == 0x8086 ? 3 : 0;
-            break;
-        }
+        for (UINT i = 0; SUCCEEDED(f->EnumAdapterByGpuPreference(i, DXGI_GPU_PREFERENCE_HIGH_PERFORMANCE, __uuidof(IDXGIAdapter1), reinterpret_cast<void**>(a.put()))); ++i)
+            if (pick_adapter(a.p)) break;
+    } else if (Com<IDXGIFactory1> f1; SUCCEEDED(CreateDXGIFactory1(__uuidof(IDXGIFactory1), reinterpret_cast<void**>(f1.put())))) {
+        Com<IDXGIAdapter1> a;
+        for (UINT i = 0; SUCCEEDED(f1->EnumAdapters1(i, a.put())); ++i)
+            if (pick_adapter(a.p)) break;
     }
     // Asking Direct3D whether the graphics are built in takes a moment: once per graphics card.
     const auto ini = home/L"launcher.ini"; const auto forced = env(L"GT5P_WEAK_PC");
