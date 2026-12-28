@@ -313,3 +313,6 @@ described above.
 - **Profile coverage**: `play --routes hsr,rome,eiger,carlist` now collects
   those scenes explicitly. Recheck each important route when refreshing a profile;
   broader training alone does not establish a performance gain.
+
+`tourline5.exe` is compiled without a profile (`pgocc.py`): the profile is the game's, and a launcher function with the same name as
+one of the game's counted as changed, which stops a release build.

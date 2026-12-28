@@ -49,6 +49,10 @@ def main() -> int:
     mode, arg, cmd = sys.argv[1], sys.argv[2], sys.argv[3:]
     if any('CMakeScratch' in a or 'CMakeTmp' in a for a in cmd):
         return subprocess.call(cmd)
+    # The launcher (tourline5.exe) is another program. The profile is the game's: it fits nothing there but functions
+    # that happen to have the same name (pad_keyboard_set_vk, a stand-in in launcher/ui), and those as "changed".
+    if any('pt5_launcher.dir' in a for a in cmd):
+        return subprocess.call(cmd)
     # main.cpp is compiled without the profile: with it, main() is cold and
     # leaves the start of .text, and Bitdefender's Gen:Variant.Lazy flags what
     # takes its place (docs/release-av.md). GT5P_PGO_PROFILE_MAIN=1 profiles it.
