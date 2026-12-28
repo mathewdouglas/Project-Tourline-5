@@ -1,5 +1,12 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-29, `feature/0.8.10`: crash with `0xC000001D` on CPUs without AVX2 and >12 GB RAM (#136; `GT5P_CAR_KEEP_AES=0` forces the non-AES fallback).**
+
+- **Reported in #136** on `v0.8.9` (`7b4dca0029e2`, `01.04`): Intel Core i5-2500 (Sandy Bridge: SSE4.1, AVX1, AES-NI, no AVX2) crashed on `spurs-lane` at `gt5.exe+0x1AD2530` with `STATUS_ILLEGAL_INSTRUCTION` immediately after upgrading from 6 GB to 16 GB RAM, as soon as 3D cars rendered.
+- **Cause:** `cs_much_memory()` enabled `GT5P_CAR_KEEP` automatically above 12 GB RAM, calling `ck_hash_end()` in `src/gt5p_native_carkeep.h`, where `#define CK_AES __attribute__((target("aes,avx2")))` had no runtime CPUID guard. Disassembly of the released `0.8.9` `gt5.exe` at `0x141AD2530` confirmed `vpbroadcastq 0x40(%rcx), %xmm0` (AVX2) even though the function only uses 128-bit SSE/AES-NI intrinsics. Every other `target("avx2...")` / `fma` site in `src/` and the runtime was audited and already has runtime CPUID guards.
+- **Fix (`src/gt5p_native_carkeep.h`):** changed `CK_AES` to `__attribute__((target("sse4.1,aes"), noinline))`, added a cached CPUID check for SSE4.1 + AES-NI (`leaf 1, ECX bits 19 & 25`), and added a portable 64-bit 4-lane 128-bit hash fallback (`GT5P_CAR_KEEP_AES=0` forces it for testing/rollback) so CPUs without AES-NI also never fault.
+- **Verified offline:** `scripts/test/car_keep_hash.py` (compiles with `clang-cl -msse4.1`, disassembles with `llvm-objdump` to verify 0 AVX/VEX instructions in `ck_hash_*`, tests both `GT5P_CAR_KEEP_AES=1` and `=0`), full `clang-cl -msse4.1` compile + disassembly of `src/gt5p_native_w4_vm.c` (0 AVX/VEX instructions in `ck_hash*`/`ck_key`), and `scripts/test/car_keep_store.py`.
+
 **2026-12-29, `feature/0.8.10`: DXR snow/particle draw-swarm guard, glass cubemap size check, new-BLAS cap, and 0.8.9 per-frame `[dxr]` log fix (`RSX_RT_SWARM_CAP=128`, `RSX_RT_GLASS_CUBE=64`, `RSX_RT_NEW_MESHES=192`; `0` for each restores 0.8.9).**
 
 - **Reported by a player** on `v0.8.9` (`7b4dca0029e2`, `BCUS98114-v211` + `master-mod-2.0.0`, RTX 4070 SUPER, 4K borderless, `RSX_AA=dlss_u`, `RSX_FG=2x`, `RSX_RT=5`, `RSX_RT_QUALITY=2` Ultra, `RSX_SMOKE_SCALE=4`): entering **Ahrweiler - Winter** dropped from 60 FPS (`4.70 ms` DXR, `37` instances) to **24.4 FPS** (`41.5 ms` replay at `738 of 2049 parts stand still`) and then **12.0 FPS / 83.4 ms** (`80.427 ms` GPU time, 9 frames at `~125 ms`, `CPU 1.0 cores 6%`) once `still` fell to **`21 of 2049 parts stand still`**.

@@ -98,19 +98,51 @@ static int ck_mode(void)
 
 static inline float ck_f(const uint8_t* ls, uint32_t a) { const uint32_t u = w4_rd32(ls, a); float f; memcpy(&f, &u, 4); return f; }
 
-/* ---- the key: 128 bits. Four lanes, one AES round for each 16 bytes, mixed at the end */
-typedef struct { __m128i s[4]; uint64_t len; } CkHash;
-#define CK_AES __attribute__((target("aes,avx2")))
-static CK_AES void ck_hash_start(CkHash* h)
+/* ---- the key: 128 bits. Four lanes, one AES round for each 16 bytes, mixed at the end.
+ * Uses SSE4.1 + AES-NI (never AVX2: Sandy/Ivy Bridge CPUs like i5-2500 lack AVX2, issue #136)
+ * with a portable 64-bit fallback when CPUID lacks AES-NI or GT5P_CAR_KEEP_AES=0. */
+typedef struct {
+    union { __m128i s[4]; uint64_t u[4]; };
+    uint64_t len;
+    int aes;
+} CkHash;
+#define CK_AES __attribute__((target("sse4.1,aes"), noinline))
+static int s_ck_aes;
+static __attribute__((noinline)) int ck_check_aes(void)
+{
+    const char* e = getenv("GT5P_CAR_KEEP_AES");
+    int ok = 0;
+    if (!(e && e[0] == '0')) {
+        int r[4];
+        __cpuid(r, 0);
+        if (r[0] >= 1) {
+            __cpuidex(r, 1, 0);
+            /* ECX bit 19 = SSE4.1, bit 25 = AES-NI */
+            ok = ((r[2] & ((1 << 19) | (1 << 25))) == ((1 << 19) | (1 << 25)));
+        }
+    }
+    __atomic_store_n(&s_ck_aes, ok ? 1 : -1, __ATOMIC_RELAXED);
+    return ok;
+}
+static inline int ck_use_aes(void)
+{
+    int m = __atomic_load_n(&s_ck_aes, __ATOMIC_RELAXED);
+    return m ? m > 0 : ck_check_aes();
+}
+static inline uint64_t ck_mix64(uint64_t x)
+{
+    x ^= x >> 30; x *= 0xBF58476D1CE4E5B9ull;
+    x ^= x >> 27; x *= 0x94D049BB133111EBull;
+    return x ^ (x >> 31);
+}
+static CK_AES void ck_hash_aes_start(CkHash* h)
 {
     for (int i = 0; i < 4; i++) h->s[i] = _mm_set_epi64x((long long)(0x9E3779B97F4A7C15ull * (uint64_t)(2 * i + 1)), (long long)(0xC2B2AE3D27D4EB4Full ^ (uint64_t)i << 32));
-    h->len = 0;
 }
-static CK_AES void ck_hash(CkHash* h, const uint8_t* p, uint32_t n)
+static CK_AES void ck_hash_aes(CkHash* h, const uint8_t* p, uint32_t n)
 {
     const __m128i k = _mm_set_epi64x((long long)0xE7037ED1A0B428DBull, (long long)0x8EBC6AF09C88C6E3ull);
     __m128i a = h->s[0], b = h->s[1], c = h->s[2], d = h->s[3];
-    h->len = h->len * 0x100000001B3ull + n;                      /* where one piece ends and the next begins counts too */
     for (; n >= 64u; n -= 64u, p += 64) {
         a = _mm_aesenc_si128(_mm_xor_si128(a, _mm_loadu_si128((const __m128i*)p)), k);
         b = _mm_aesenc_si128(_mm_xor_si128(b, _mm_loadu_si128((const __m128i*)(p + 16))), k);
@@ -126,12 +158,55 @@ static CK_AES void ck_hash(CkHash* h, const uint8_t* p, uint32_t n)
     }
     h->s[0] = a; h->s[1] = b; h->s[2] = c; h->s[3] = d;
 }
-static CK_AES void ck_hash_end(const CkHash* h, uint64_t* k0, uint64_t* k1)
+static CK_AES void ck_hash_aes_end(const CkHash* h, uint64_t* k0, uint64_t* k1)
 {
     __m128i x = _mm_xor_si128(h->s[0], _mm_set_epi64x((long long)h->len, (long long)~h->len));
     for (int i = 1; i < 4; i++) x = _mm_aesenc_si128(_mm_aesenc_si128(x, h->s[i]), h->s[i]);
     for (int i = 0; i < 3; i++) x = _mm_aesenc_si128(x, h->s[0]);
     *k0 = (uint64_t)_mm_cvtsi128_si64(x); *k1 = (uint64_t)_mm_extract_epi64(x, 1) | 1u;
+}
+static void ck_hash_sw_start(CkHash* h)
+{
+    for (int i = 0; i < 4; i++) h->u[i] = 0x9E3779B97F4A7C15ull * (uint64_t)(2 * i + 1) ^ (0xC2B2AE3D27D4EB4Full + ((uint64_t)i << 32));
+}
+static void ck_hash_sw(CkHash* h, const uint8_t* p, uint32_t n)
+{
+    uint64_t a = h->u[0], b = h->u[1], c = h->u[2], d = h->u[3];
+    for (; n >= 32u; n -= 32u, p += 32) {
+        uint64_t w0, w1, w2, w3;
+        memcpy(&w0, p, 8); memcpy(&w1, p + 8, 8); memcpy(&w2, p + 16, 8); memcpy(&w3, p + 24, 8);
+        a = ck_mix64(a ^ w0); b = ck_mix64(b ^ w1); c = ck_mix64(c ^ w2); d = ck_mix64(d ^ w3);
+    }
+    for (; n; ) {
+        const uint32_t m = n < 8u ? n : 8u;
+        uint64_t w = 0;
+        memcpy(&w, p, m); p += m; n -= m;
+        const uint64_t x = ck_mix64(a ^ w);
+        a = b; b = c; c = d; d = x;
+    }
+    h->u[0] = a; h->u[1] = b; h->u[2] = c; h->u[3] = d;
+}
+static void ck_hash_sw_end(const CkHash* h, uint64_t* k0, uint64_t* k1)
+{
+    uint64_t x = ck_mix64(h->u[0] ^ h->len ^ ck_mix64(h->u[2] + 0x9E3779B97F4A7C15ull));
+    uint64_t y = ck_mix64(h->u[1] ^ ~h->len ^ ck_mix64(h->u[3] + 0xBF58476D1CE4E5B9ull));
+    *k0 = ck_mix64(x ^ (y >> 17) ^ (y << 47));
+    *k1 = ck_mix64(y ^ (x >> 23) ^ (x << 41)) | 1u;
+}
+static inline void ck_hash_start(CkHash* h)
+{
+    h->len = 0;
+    h->aes = ck_use_aes();
+    if (h->aes) ck_hash_aes_start(h); else ck_hash_sw_start(h);
+}
+static inline void ck_hash(CkHash* h, const uint8_t* p, uint32_t n)
+{
+    h->len = h->len * 0x100000001B3ull + n;                      /* where one piece ends and the next begins counts too */
+    if (h->aes) ck_hash_aes(h, p, n); else ck_hash_sw(h, p, n);
+}
+static inline void ck_hash_end(const CkHash* h, uint64_t* k0, uint64_t* k1)
+{
+    if (h->aes) ck_hash_aes_end(h, k0, k1); else ck_hash_sw_end(h, k0, k1);
 }
 
 /* ---- the job's input. 0: not a shape this file reads, the job is left alone */
