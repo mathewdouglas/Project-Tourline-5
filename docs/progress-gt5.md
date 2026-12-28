@@ -23,6 +23,8 @@
 
 - **Checked** on 02.11 at 1080p with FSR, 100 Hz, frame rate unlocked, RTX 4060: with "More than the monitor shows" and Vsync on 57 to 77 game FPS (the monitor would hold it at 50), the real picture
   6.5 to 9 ms after the made-up one, within 0.5 ms of what was wanted; without it paused above 50. No renderer errors.
+- **Crowded Monza, 01.04** (1080p, RT Full, DLSS Quality, 8 threads, uncapped, 2x with `RSX_FG_OVER=1`): 58.5 and 58.2 game FPS; 46.0 and 46.4 with `RSX_FG_OVERLAP=0`; AMD's generator 57.1. The first
+  run of the exe had 35 while it built shaders. Changing resolution, upscaler, ray tracing and generator every 6 s (`GT5P_LIVE_TEST=6`), with HDR and without: no fault. A race with the debug layer: no errors.
 - **Tests:** `scripts/test/fg_adapt.py` (new), `fg_refresh_guard.py`.
 - **Not checked:** 3x and 4x (they need an RTX 50; their made-up pictures are not spaced among themselves). Turned on in F1 without HDR and at the output's size, the cheaper way starts with the next start of
   the game or change of resolution. At a low rate signs with text still warp in the made-up pictures.
