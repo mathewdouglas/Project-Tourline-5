@@ -33659,10 +33659,10 @@ index 0000000..d63e1af
 + * preparation thread, and the walker goes on. */
 diff --git a/libs/video/d3d12/pipeline_lookup.inc b/libs/video/d3d12/pipeline_lookup.inc
 new file mode 100644
-index 0000000..71a8273
+index 0000000..aecdebd
 --- /dev/null
 +++ b/libs/video/d3d12/pipeline_lookup.inc
-@@ -0,0 +1,2918 @@
+@@ -0,0 +1,2919 @@
 +/* Part of rsx_d3d12_backend.c: a draw's pipeline found by its state, and made when it is new. */
 +
 +/* ---- Persistent fast pipeline lookup (ported from Tourline Prologue Phase 221) ----
@@ -34227,9 +34227,10 @@ index 0000000..71a8273
 +    if (sh_off < 0) { const char* e = getenv("RSX_SHADOW"); sh_off = e && e[0] == '0'; }
 +    return sh_off;
 +}
++static int ray_one_shadow_draw(const D3D12DrawRecord* dr);   /* rsx_rt_dxr.h */
 +static void fp_dyn_values(const D3D12DrawRecord* dr, u32 v[FP_DYN_DWORDS])
 +{
-+    const int sh_off = fp_dyn_sh_off();
++    const int sh_off = fp_dyn_sh_off() || (dr->tex_shd && ray_one_shadow_draw(dr));
 +    fp_dyn_header(dr, sh_off, &v[0], &v[2], &v[3], &v[20], &v[21]);
 +    v[1] = dr->tex_border;
 +    memset(v + 4, 0, 16u * sizeof(u32));
@@ -40371,7 +40372,7 @@ index 0000000..94fd7ff
 +}
 diff --git a/libs/video/d3d12/replay.inc b/libs/video/d3d12/replay.inc
 new file mode 100644
-index 0000000..8c38683
+index 0000000..64e4703
 --- /dev/null
 +++ b/libs/video/d3d12/replay.inc
 @@ -0,0 +1,4546 @@
@@ -43938,7 +43939,7 @@ index 0000000..8c38683
 +                    if (__builtin_expect(dyn_fast < 0, 0)) { const char* e = getenv("RSX_FP_DYN_FAST"); dyn_fast = !(e && e[0] == '0'); }
 +                    if (__builtin_expect(dyn_fast && sd_on && dyn_bound && !dr->tex_border && !last_dyn[1], 1)) {
 +                        u32 w0, w2, w3, w20, w21;
-+                        fp_dyn_header(dr, fp_dyn_sh_off(), &w0, &w2, &w3, &w20, &w21);
++                        fp_dyn_header(dr, fp_dyn_sh_off() || (dr->tex_shd && ray_one_shadow_draw(dr)), &w0, &w2, &w3, &w20, &w21);
 +                        if (w0 != last_dyn[0] || w2 != last_dyn[2] || w3 != last_dyn[3] ||
 +                            w20 != last_dyn[20] || w21 != last_dyn[21]) {
 +                            last_dyn[0] = w0; last_dyn[2] = w2; last_dyn[3] = w3;
@@ -77489,10 +77490,10 @@ index 0000000..e1d5a52
 +#endif
 diff --git a/libs/video/rsx_rt_dxr.h b/libs/video/rsx_rt_dxr.h
 new file mode 100644
-index 0000000..76f4c11
+index 0000000..17abef9
 --- /dev/null
 +++ b/libs/video/rsx_rt_dxr.h
-@@ -0,0 +1,4634 @@
+@@ -0,0 +1,4683 @@
 +/*
 + * Stage 2+ Experimental Hardware DXR 1.1 Ray Tracing (RSX_RT=3).
 + *
@@ -77663,6 +77664,7 @@ index 0000000..76f4c11
 +    int sky_pending[2];
 +    float sky[3];
 +    int sky_valid, sun_on, world_on, room_light;
++    u64 passed;   /* the frame of the last pass */
 +    /* GPU time per pass, CPU time of the geometry collection. */
 +    ID3D12QueryHeap* qh;
 +    ID3D12Resource* q_rb;
@@ -77717,6 +77719,27 @@ index 0000000..76f4c11
 +    const u32 p = FR->parity & 1u;
 +    return FR->ray.ok && FR->ray.has_vp && FR->ray.has_sun && ray_is_outdoor() && s_dxr.sun_on &&
 +           dxr_collected(p) >= 16u;
++}
++
++static int ray_replace_shadows_on(void);
++/* RSX_RT_ONE_SHADOW (1; 0 as before): the main picture without GT5's own sun shadows while the rays make them. The traced ones came
++ * on top of them, and the game's map is coarser and holds simpler cars (GT5P_RT_SAVE): its shadows stood out beside the traced ones.
++ * Every lookup of the map says lit (fp_dyn_header), which also gives the rays the whole of the sun's part. The rear mirror keeps
++ * the game's, and so does the cockpit view, whose inside is lit as GT5 has it. As this frame's pass will find it. */
++static int ray_one_shadow(void)
++{
++    static u64 at; static int on;
++    if (at != s_d3d.frame_count + 1u) {
++        at = s_d3d.frame_count + 1u;
++        on = rt_env_int("RSX_RT_ONE_SHADOW", 1) && s_dxr.world_on && !FR->ray.cockpit && s_dxr.passed + 2u >= s_d3d.frame_count &&
++             rt_env_int("RSX_RT_SUN_REPLACE", 1) && ray_replace_shadows_on();
++    }
++    return on;
++}
++static int ray_one_shadow_draw(const D3D12DrawRecord* dr)
++{
++    return dr->tex_shd == (1u << 13) && ray_one_shadow() && (mv_draw_bits(dr) & RT_CMASK_SPLIT) &&
++           (u64)dr->vp_w * dr->vp_h * 2u >= FR->ray.main_area;
 +}
 +
 +static int ray_replace_shadows_on(void)
@@ -78527,7 +78550,7 @@ index 0000000..76f4c11
 +    "  float4 lampPos[16];/* xyz world center of static streetlamps/tunnel lamps */\n"
 +    "  float4 lampCol[16];/* rgb emissive colour of lamps */\n"
 +    "  float4 fxSky;      /* RT_FIX: sky colour, w = 1 when one was seen */\n"
-+    "  float4 fxSun;      /* x = sun traced this frame, y = cube flips (1 x, 2 y, 4 z), z = cube bound, w = mirror rects */\n"
++    "  float4 fxSun;      /* x = sun traced this frame, 2: and none of GT5's own shadows (RSX_RT_ONE_SHADOW), y = cube flips (1 x, 2 y, 4 z), z = cube bound, w = mirror rects */\n"
 +    "  float4 fxRect[4];  /* the scene's other viewports: uv min, uv max */\n"
 +    "  float4 fxSplit;    /* x = reflections and y = sunlight replaced in GT5's own shading, z = its parts are there */\n"
 +    "  float4 fxNear;     /* x = the cockpit view: how far its inside reaches from the eye, 0 = another view; y = size of a memory cell, z = which track */\n"
@@ -78831,6 +78854,7 @@ index 0000000..76f4c11
 +    "float sun_light(float3 orig, float3 dir, float tmin, float foot) {\n"
 +    "#if RT_MESH && RT_ALPHA && RT_SOFT\n"
 +    "  RayDesc ray; ray.Origin = orig; ray.Direction = dir; ray.TMin = tmin; ray.TMax = abs(volDims.w);\n"
++    "  if (((uint)fxPaint.z & 1u) != 0u) return 1.0f;\n"
 +    "  RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES> q;\n"
 +    "  q.TraceRayInline(gScene, RAY_FLAG_NONE, RT_SEES, ray);\n"
 +    "  float light = 1.0f;\n"
@@ -79083,7 +79107,7 @@ index 0000000..76f4c11
 +    "        }\n"
 +    "        seen = cube; src = float3(0.6f, 0.6f, 0.6f);\n"
 +    "      }\n"
-+    "      bool rhit = dot(R, N) > 0.02f && trace_closest_hit_ex(O, R, fxPaint.x * max(1.0f, bias * 10.0f), max(fxGlass.w, 200.0f), (uint)fxSplit.w, rht, rmat, rn);\n"
++    "      bool rhit = ((uint)fxPaint.z & 4u) == 0u && dot(R, N) > 0.02f && trace_closest_hit_ex(O, R, fxPaint.x * max(1.0f, bias * 10.0f), max(fxGlass.w, 200.0f), (uint)fxSplit.w, rht, rmat, rn);\n"
 +    "      float gf = 0.0f; float3 gl = 0;\n"
 +    "#if RT_MESH\n"
 +    "      /* RSX_RT_GLASS: a car's window mirrors its surroundings, more the flatter one looks at it, and lets the\n"
@@ -79353,7 +79377,7 @@ index 0000000..76f4c11
 +    "  float primWetRoad = 0.0f;\n"
 +    "  float primChrome = 0.0f;\n"
 +    "  uint primMat = 0u;\n"
-+    "  bool primHit = false;\n"
++    "  bool primHit = false, primLeaf = false;\n"
 +    "#if RT_MEM\n"
 +    "  float4 P_mem = 0; float3 N_mem = float3(0, 1, 0); uint obj_mem = 0u; HitAt at_mem = (HitAt)0;\n"
 +    "#endif\n"
@@ -79369,6 +79393,9 @@ index 0000000..76f4c11
 +    "      primHit = true;\n"
 +    "      P_exact = lerp(P, camPos + V * pt, primFade);\n"
 +    "      primMat = pmat;\n"
++    "#if RT_MESH\n"
++    "      primLeaf = g_hit_cut && ((uint)fxPaint.z & 64u) != 0u;\n"
++    "#endif\n"
 +    "      uint flags = (pmat >> 24) & 255u;\n"
 +    "#if RT_MEM\n"
 +    "      P_mem = float4(camPos + V * pt, 1.0f); N_mem = mem_face(dot(pN, V) > 0.0f ? -pN : pN); obj_mem = g_hit_obj; at_mem = g_at;\n"
@@ -79513,8 +79540,13 @@ index 0000000..76f4c11
 +    "    float ndotl = dot(N, L);\n"
 +    "    if (ndotl > 0.0f || spSun) {\n"
 +    "      int shRays = (adaptRays && volDims.w > 100.0f) ? ((dist > 110.0f) ? 1 : 2) : 4;\n"
++    "      if (primLeaf) shRays = 1;\n"
 +    "      float vis = 0.0f;\n"
 +    "      float shTmin = max((primGloss > 0.5f) ? 0.24f : 0.10f, slopeBias * 0.85f);\n"
++    "#if RT_MESH\n"
++    "      /* A turning wheel's blurred disc lies over spokes and a tyre that would shade it: only what is further off does. */\n"
++    "      if (fxSun.x > 1.5f && ((primMat >> 24) & 128u) != 0u && trace_wheel(camPos, V, max(0.05f, dist - 0.40f), dist + 0.02f + 0.003f * dist)) shTmin = 0.6f;\n"
++    "#endif\n"
 +    "      for (int i = 0; i < shRays; i++) {\n"
 +    "        float ang = (float(i) + noise1) * (2.0f * PI / float(shRays));\n"
 +    "        float rad = sqrt((float(i) + noise2) / float(shRays)) * sunDir.w;\n"
@@ -79568,16 +79600,23 @@ index 0000000..76f4c11
 +    "#if RT_FIX\n"
 +    "  if (isTrueOutdoor && fxStill.z > aoRange) reach = fxStill.z;\n"
 +    "#endif\n"
-+    "  bool doGi = (tuning.y > 0.001f);\n"
++    "  bool doGi = (tuning.y > 0.001f), keep = false;\n"
 +    "  int giRays = adaptRays ? ((dist > 110.0f) ? 2 : ((dist > 45.0f) ? 3 : 6)) : 6;\n"
 +    "  if (!doGi) giRays = min(giRays, 4);\n"
-+    "  if (dist > 320.0f) giRays = 0;   /* faded out by then: only the sun is left */\n"
 +    "#if RT_FIX\n"
 +    "  /* What has been seen for a while has the light of the pictures before to go by. */\n"
 +    "  bool settled = fxRays.y > 0.0f && seenFor >= fxRays.y;\n"
 +    "  if (settled) giRays = max((int)((float)giRays * fxRays.x + 0.5f), 1);\n"
 +    "  else if (fxRays.w > 0.0f && seenFor >= fxRays.w) giRays = max((giRays + 1) / 2, 1);\n"
++    "  /* RSX_RT_LEAF_RAYS: leaves and fences look new in every picture (each step meets another leaf), so they had all the rays. */\n"
++    "  if (primLeaf) { giRays = 1; settled = true; }\n"
++    "  else if (((uint)fxPaint.z & 512u) != 0u && giRays > 3) giRays = 3;   /* RSX_RT_NEW_RAYS: a new surface had six near by */\n"
++    "  /* RSX_RT_HALF: what has been in the picture for a while gets new corner and bounce light in every second picture,\n"
++    "   * a chessboard's fields in turn, which then counts about twice. In the others it keeps what it has. */\n"
++    "  keep = ((uint)fxPaint.z & 128u) != 0u && fxRays.y > 0.0f && seenFor >= fxRays.y && ((tid.x + tid.y + (uint)params.y) & 1u) != 0u;\n"
++    "  if (keep) { giRays = 0; aoVis = 1.0f; }\n"
 +    "#endif\n"
++    "  if (dist > 320.0f || ((uint)fxPaint.z & 2u) != 0u) giRays = 0;   /* faded out by then: only the sun is left */\n"
 +    "  float invGi = 1.0f / float(max(giRays, 1));\n"
 +    "  for (int r = 0; r < giRays; r++) {\n"
 +    "    float ang = (float(r) + noise1) * (2.0f * PI * invGi);\n"
@@ -79659,7 +79698,7 @@ index 0000000..76f4c11
 +    "  /* --- 3. Dynamic Night/Dusk DXR Headlight & Tail-Light Shadowed Illumination --- */\n"
 +    "  uint nCars = (uint)extra.y;\n"
 +    "  float nightW = (hasOpenSky && isOutdoor) ? ((1.0f - dayFactor) * extra.z) : 0.0f;\n"
-+    "  if (nightW > 0.05f && nCars > 0u && dist < 110.0f && fxHead.y < 0.5f) {\n"
++    "  if (!keep && nightW > 0.05f && nCars > 0u && dist < 110.0f && fxHead.y < 0.5f) {\n"
 +    "    float3 carLightSum = float3(0, 0, 0);\n"
 +    "    uint maxCheck = min(nCars, 8u);\n"
 +    "    for (uint ci = 0u; ci < maxCheck; ci++) {\n"
@@ -79716,7 +79755,7 @@ index 0000000..76f4c11
 +    "#else\n"
 +    "  float lampAct = max(1.0f - dayFactor, (isOutdoor && sunVis < 0.30f) ? 0.65f : 0.0f) * extra2.y;\n"
 +    "#endif\n"
-+    "  if ((featMask2 & 2u) != 0u && nLamps > 0u && lampAct > 0.05f && dist < 110.0f) {\n"
++    "  if (!keep && (featMask2 & 2u) != 0u && nLamps > 0u && lampAct > 0.05f && dist < 110.0f) {\n"
 +    "    float3 lampSum = float3(0, 0, 0);\n"
 +    "    uint maxL = min(nLamps, 16u);\n"
 +    "    for (uint li = 0u; li < maxL; li++) {\n"
@@ -79742,7 +79781,9 @@ index 0000000..76f4c11
 +    "  /* --- 3b. ReSTIR-Style Screen-Space Emissive Reservoir GI (1 shadow ray) ---\n"
 +    "   * Importance-samples 8 stratified screen-space candidates to directly target\n"
 +    "   * bright headlights, brake lights, neon signs, streetlights, and tunnel lamps! */\n"
-+    "  if ((featMask & 2u) != 0u && dist < 110.0f && volDims.w > 0.0f && !(adaptRays && isOutdoor && dayFactor > 0.85f && sunVis > 0.5f)) {\n"
++    "  /* RSX_RT_GLOW_DAY: by day only what was in the shade looked for lights in the picture, sunlit sand mostly; the bounce rays bring that too. */\n"
++    "  float glow = ((uint)fxPaint.z & 256u) != 0u && isOutdoor ? 1.0f - smoothstep(0.55f, 0.85f, dayFactor) : 1.0f;\n"
++    "  if (!keep && glow > 0.0f && ((uint)fxPaint.z & 32u) == 0u && (featMask & 2u) != 0u && dist < 110.0f && volDims.w > 0.0f && !(adaptRays && isOutdoor && dayFactor > 0.85f && sunVis > 0.5f)) {\n"
 +    "    float wSum = 0.0f, winPdf = 0.0f;\n"
 +    "    float3 winP = float3(0, 0, 0), winCol = float3(0, 0, 0);\n"
 +    "    [unroll] for (int ei = 0; ei < 8; ei++) {\n"
@@ -79781,7 +79822,7 @@ index 0000000..76f4c11
 +    "          float emFade = 1.0f - smoothstep(75.0f, 110.0f, dist);\n"
 +    "          float risWeight = min(wSum / (8.0f * max(winPdf, 1e-4f)), 2.5f);\n"
 +    "          float att = saturate(dot(N, toW / wd)) / (1.0f + 0.06f * wd * wd);\n"
-+    "          giCol += winCol * (att * risWeight * lerp(0.75f, 0.28f, dayFactor) * emFade);\n"
++    "          giCol += winCol * (att * risWeight * lerp(0.75f, 0.28f, dayFactor) * emFade * glow);\n"
 +    "        }\n"
 +    "      }\n"
 +    "    }\n"
@@ -79987,6 +80028,7 @@ index 0000000..76f4c11
 +    "         * history. Bounce light is the noisiest and the slowest to change. */\n"
 +    "        float aSun = fxMore.y > 0.5f ? 1.0f : max(a0, 0.40f), aAo = max(a0, 0.12f), aGi = max(a0, 0.07f), aRf = max(a0, 0.45f);\n"
 +    "        if (fxStill.x > 25.0f) { aAo = max(a0, 0.09f); aGi = max(a0, 0.045f); }\n"
++    "        if (((uint)fxPaint.z & 128u) != 0u && fxRays.y > 0.0f && seenFor >= fxRays.y) { aAo = keep ? 0.0f : max(a0, aAo * 1.85f); aGi = keep ? 0.0f : max(a0, aGi * 1.9f); }\n"
 +    "        if (still) aAo = aGi = aRf = a0;\n"
 +    "        if (still && fxMore.y <= 0.5f) aSun = a0;\n"
 +    "        cur0 = float4(lerp(h0.rgb, cur0.rgb, aGi), lerp(h0.a, cur0.a, aSun));\n"
@@ -80058,7 +80100,7 @@ index 0000000..76f4c11
 +    "  float4 lampPos[16];\n"
 +    "  float4 lampCol[16];\n"
 +    "  float4 fxSky;      /* RT_FIX: sky colour, w = 1 when one was seen */\n"
-+    "  float4 fxSun;      /* x = sun traced this frame, y = cube flips (1 x, 2 y, 4 z), z = cube bound, w = mirror rects */\n"
++    "  float4 fxSun;      /* x = sun traced this frame, 2: and none of GT5's own shadows (RSX_RT_ONE_SHADOW), y = cube flips (1 x, 2 y, 4 z), z = cube bound, w = mirror rects */\n"
 +    "  float4 fxRect[4];  /* the scene's other viewports: uv min, uv max */\n"
 +    "  float4 fxSplit;    /* x = reflections and y = sunlight replaced in GT5's own shading, z = its parts are there */\n"
 +    "};\n"
@@ -80335,7 +80377,7 @@ index 0000000..76f4c11
 +    "  float4 lampPos[16];\n"
 +    "  float4 lampCol[16];\n"
 +    "  float4 fxSky;      /* RT_FIX: sky colour, w = 1 when one was seen */\n"
-+    "  float4 fxSun;      /* x = sun traced this frame, y = cube flips (1 x, 2 y, 4 z), z = cube bound, w = mirror rects */\n"
++    "  float4 fxSun;      /* x = sun traced this frame, 2: and none of GT5's own shadows (RSX_RT_ONE_SHADOW), y = cube flips (1 x, 2 y, 4 z), z = cube bound, w = mirror rects */\n"
 +    "  float4 fxRect[4];  /* the scene's other viewports: uv min, uv max */\n"
 +    "  float4 fxSplit;    /* x = reflections and y = sunlight replaced in GT5's own shading, z = its parts are there */\n"
 +    "  float4 fxNear;     /* w = the traced corners darken the sky's light alone */\n"
@@ -80449,7 +80491,8 @@ index 0000000..76f4c11
 +    "   * tyre that would shade it, and what it reflects is not to be darkened as a recess. */\n"
 +    "  bool isWheel = split && fxSplit.x > 1.5f && tRefl.Load(int3(i.pos.xy, 0)).a > 1.5f;\n"
 +    "  float3 sunPart = 0, surface = base.rgb;\n"
-+    "  if (isWheel) shTint = 1.0f;\n"
++    "  if (isWheel && fxSun.x > 1.5f) { base.rgb = max(base.rgb - (1.0f - sunVis) * tSpS.Load(int3(i.pos.xy, 0)).rgb, 0); shTint = 1.0f; }   /* GT5's own shadow is not in it */\n"
++    "  else if (isWheel) shTint = 1.0f;\n"
 +    "  else if (split && fxSplit.y > 0.5f) {   /* take the sun's own part away, and nothing else */\n"
 +    "    float3 sun = tSpS.Load(int3(i.pos.xy, 0)).rgb;\n"
 +    "    base.rgb = max(base.rgb - (1.0f - sunVis) * sun, 0);\n"
@@ -81158,7 +81201,9 @@ index 0000000..76f4c11
 +}
 +
 +/* RSX_RT_AB=<letters> (tests): d RSX_RT_DENOISE, r RSX_RT_REACH, t RSX_RT_HIT_TEX, m RSX_RT_REFL_MOVE,
-+ * h RSX_RT_HEADLIGHTS, l RSX_RT_TLAS_TRACE, u RSX_RT_SETTLED, g RSX_RT_GLASS, p RSX_RT_PLAIN_HITS, c RSX_RT_SUN_CAR, f RSX_RT_REFL_FAR. Letters
++ * h RSX_RT_HEADLIGHTS, l RSX_RT_TLAS_TRACE, u RSX_RT_SETTLED, g RSX_RT_GLASS, p RSX_RT_PLAIN_HITS, c RSX_RT_SUN_CAR, f RSX_RT_REFL_FAR; what rays cost: s no sun rays, a no corner and bounce rays,
++ * e no reflections, o no screen lights; L RSX_RT_LEAF_RAYS, H RSX_RT_HALF, D RSX_RT_GLOW_DAY,
++ * N RSX_RT_NEW_RAYS. Letters
 + * apart by a comma are groups: eight frames with everything on, eight without the first group, eight without the
 + * second, and again; [dxr-ab] says what the graphics card took for each. RSX_RT_TURNS=ab does it for any number. */
 +static const char* dxr_ab_list(void)
@@ -81475,6 +81520,7 @@ index 0000000..76f4c11
 +    }
 +    cb[304] = s_dxr.sky[0]; cb[305] = s_dxr.sky[1]; cb[306] = s_dxr.sky[2]; cb[307] = (float)s_dxr.sky_valid;
 +    cb[308] = (float)(sun_traced && ray_replace_shadows_on());
++    if (cb[308] > 0.5f && ray_one_shadow()) cb[308] = 2.0f;
 +    cb[309] = (float)rt_env_int("RSX_RT_CUBE_FLIP", 0);
 +    cb[310] = cube_i >= 0 ? 1.0f : 0.0f;
 +    /* The car list draws in a second viewport too, but that is no mirror and not on screen */
@@ -81570,6 +81616,9 @@ index 0000000..76f4c11
 +    cb[408] = rt_env_float("RSX_RT_REFL_NEAR", 0.05f, 0.0f, 1.0f);
 +    /* GT5's paint takes its cube three times (3 x Fresnel), and draws the track into it far darker than into the
 +     * picture: only the sky is as bright. What a ray meets has the picture's brightness. 1 = as before. */
++    cb[410] = (float)((dxr_ab('s') ? 0 : 1) | (dxr_ab('a') ? 0 : 2) | (dxr_ab('e') ? 0 : 4) | (dxr_ab('o') ? 0 : 32) |
++                      (rt_env_int("RSX_RT_LEAF_RAYS", 1) && dxr_ab('L') ? 64 : 0) | (rt_env_int("RSX_RT_HALF", 1) && dxr_ab('H') ? 128 : 0) |
++                      (!rt_env_int("RSX_RT_GLOW_DAY", 0) && dxr_ab('D') ? 256 : 0) | (rt_env_int("RSX_RT_NEW_RAYS", 3) < 6 && dxr_ab('N') ? 512 : 0));
 +    cb[409] = is_outdoor ? rt_env_float("RSX_RT_REFL_LIGHT", 0.35f, 0.0f, 1.0f) : 1.0f;
 +    cb[400] = 0.01f * rt_env_float("RSX_RT_SETTLED_GI", 34.0f, 1.0f, 100.0f);
 +    cb[401] = settled ? rt_env_float("RSX_RT_SETTLED_AFTER", 8.0f, 2.0f, 24.0f) : 0.0f;
@@ -82000,6 +82049,7 @@ index 0000000..76f4c11
 +    { static int was = -1; const int now = s_dxr.world_on, drop = was >= 0 && was != now && rt_env_int("RSX_RT_ROOM_MIRROR", 1); was = now;
 +      s_dxr.hist_valid = !drop; }
 +    s_dxr.frame_idx++;
++    s_dxr.passed = s_d3d.frame_count;
 +    if (!s_dxr.passes++ || s_dxr.passes % 600 == 0)
 +        fprintf(stderr, "[dxr] last movement: %u new parts, one by %.4f; %u things not of the track, still for %u; ", s_rtm.move_new, s_rtm.move_by, s_rtm.moving, s_dxr.still);
 +        fprintf(stderr, "[dxr] %s, %u of %u parts stand still, %u upside down left out, %u of %u mirrored, rays see %s; ", s_dxr.world_on ? "world" : "room", s_rtm.nstill, s_rtm.ninst, s_rtm.nupside, s_rtm.seen_down, s_rtm.seen, dxr_car_only() ? "the car" : "all"),

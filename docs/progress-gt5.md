@@ -1,5 +1,35 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-28, `feature/0.8.9-record`: cars had two shadows with ray tracing (`RSX_RT_ONE_SHADOW`: 1, the default; 0 as before).**
+
+- **Reported by the user** while a test ran with the rays' sun turned away from the game's: a traced shadow, and the game's own beside it.
+- **Not only the test:** GT5's shadow map is drawn and read as ever while the rays make the shadows. With one sun both fall in nearly the same place, but the map is coarser and, since `GT5P_RT_SAVE`, holds
+  simpler cars: its outline stood out beside the traced one, by a hand's width behind a Ford GT a few metres ahead.
+- **Now** every lookup of that map in the main picture says "lit" while the sun is traced, through the constant that already carried the comparison (`fp_dyn_header`): no other shader text and no other pipeline.
+  The rays also get the whole of the sun's part, where before they got none in the game's shadow.
+- **As before:** the rear mirror and the cockpit view (its inside is lit as GT5 has it), the car list, dealerships and split screen, and draws whose split program is not ready.
+- **Turning wheels** kept the game's shadow so far. They now take the traced one, from things more than 0.6 m off, so that the spokes under the blurred disc do not shade it.
+- **Checked** on 02.11 at Sarthe: three paused moments with 0 and 1 in turn, the same but for the second outline; with the sun of the rays low, wheels in the shade are dark (they shone white before).
+  01.04, crowded Monza at 720p with DLSS Quality, one run each, this and the entry below on and off: 52.1 and 50.8 FPS, 8.0 and 8.8 ms of GPU time; the mirror has its shadows. The car list's floor is the same with
+  ray tracing on and off. **Not checked:** night, rain, tunnels. **Open:** the cockpit view still has both shadows.
+
+**2026-12-28, `feature/0.8.9-record`: ray tracing costs 28% less in races (`RSX_RT_HALF`, `RSX_RT_LEAF_RAYS`, `RSX_RT_NEW_RAYS`, `RSX_RT_GLOW_DAY`).**
+
+- **From the user's test race:** 15 to 28 game FPS for 20 minutes at 3440x1440, DLAA, RT Full, Ultra. Tracing took 20 to 31 ms a frame on a hilly forest track with the sun 0 to 17 degrees high, 12 to 18 ms in
+  the tests at Sarthe with the sun at 30.
+- **At Sarthe** the cost changes from 9 to 20 ms with the place alone. A sun as low as in that race (`RSX_RT_SUN_DIR=0.868,0.088,-0.489`, read at the start only) adds about 2 ms. New letters of `RSX_RT_AB` leave out
+  one kind of ray for eight frames in turn, in the same drive. Of 20.5 ms at the worst place, corners and bounce light took 12.4, the sun's shadows 5.1, reflections 3.5.
+- **Now** (saved a frame, seven stretches of 600 frames):
+  - `RSX_RT_HALF` (1; 0 as before): what has been seen for 8 pictures gets new corner and bounce light every second picture, a chessboard's fields in turn, each new value counting about twice. 1.2 ms.
+  - `RSX_RT_GLOW_DAY` (0; 1 as before): by day a shaded surface no longer searches the picture for bright spots. Sunlit ones never did, and bounce rays bring that light too. 1 to 2 ms, most where all is in the shade.
+  - `RSX_RT_NEW_RAYS` (3; 6 as before) near by for a surface just come into view. About 0.6 ms.
+  - `RSX_RT_LEAF_RAYS` (1; 0 as before): one ray on leaves and fences, which look new in every picture. 0.4 ms.
+  - All four, with the low sun: **12.4 to 8.9 ms** of tracing. Also, what is over 320 m away no longer has a ray whose result was then faded out.
+- **Not kept:** first the solid things, then the leaves, for a sun ray: 1.8 ms slower.
+- **Checked:** brightness from picture to picture is as steady as before (median step 0.60 against 0.74 of 255); all four in quick turns 1.4 +- 0.9 of 255. `RSX_RT_GLOW_DAY` on a paused picture: 0.1 to 0.2 of 255.
+- **`RSX_RT_AB` with a letter such as `a` makes the picture flash.** That is the test, not a fault.
+- **Not checked:** the user's own track, night, rain, 01.04.
+
 **2026-12-28, `feature/0.8.9-record`: Frame Generation comes on while the game is slow, can go above the monitor's rate, and costs far less (`RSX_FG_ADAPT`, `RSX_FG_OVER`, `RSX_FG_PACE`, `RSX_FG_OVERLAP`).**
 
 - **Asked for by the user:** a 100 Hz monitor, 48 FPS with RT Full, and Frame Generation stayed paused, because 2x of 60 does not fit. It should come on below 50 and pause at 50; and an option to
