@@ -3,7 +3,7 @@
 All notable changes to this port. Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/);
 versions follow [SemVer](https://semver.org/).
 
-## [Unreleased]
+## [0.8.9] - 2026-12-28
 
 - **A launcher window (`01.04` and `2.11`):** `tourline5.exe` opens a window now, made for a controller and just as good with a keyboard or a mouse. Play is chosen already. It closes when the game opens and only comes back if the game crashed, froze or stopped with an error.
   - **Settings** with presets that suit your PC, **mods**, **saves**, the **game files**, storage, updates and problem reports are its pages. Your own `F12` pictures are the background.
@@ -23,6 +23,9 @@ versions follow [SemVer](https://semver.org/).
   - Controllers click lightly at each step, in both styles: Controls > Feel > Menu vibration (Off, Light, Medium, Strong). Rollback: `PAD_MENU_HAPTICS=0`.
   - The old menu is still there: System > Menus > Menu style > Original. Rollback: `GT5P_MENU_STYLE=original`.
 
+- **Two-player races are sharp (#107, `01.04` and `2.11`):** each half, and each car on the car page, is drawn at your resolution with multisampling. It used to stay at half of 720p. Ray tracing, DLSS, FSR and XeSS do not run in two-player races. Rollback: `RSX_SPLIT_SCREEN=0`.
+- **Glass no longer shows an old picture (`01.04` and `2.11`):** the hangar windows behind the main menu flickered black, and some headlamps looked empty. Rollback: `RSX_SELF_FRESH=0`.
+- **Ray tracing in menus (`01.04` and `2.11`):** no more stripes through shadows and floors behind the main menu and in the opening car show, no light that jumps, and no shade left behind on a turning car. Rollback: `RSX_RT_ROOM_CAR=0`, `RSX_RT_ROOM_MIRROR=0`, `RSX_RT_DEPTH_SNAP=0`, `RSX_RT_STILL_NEW=0`.
 - **Ray tracing: clean thin lines on cars (`01.04` and `2.11`):** without an upscaler, door gaps, bonnet edges and lamp trims were rows of dots with ray tracing on. Your multisampling setting (MSAA) now works together with ray tracing. It costs some graphics card time; SMAA in `F1` is the faster choice. Rollback: `RSX_RT_MSAA=0`.
 - **Ray tracing: even shadows from distant fences and trees (`01.04` and `2.11`)** instead of dark specks on the grass. Rollback: `RSX_RT_SOFT_HOLES=0`.
 - **Ray tracing: smoother reflections of door handles and mirrors in a car's own paint (`01.04` and `2.11`).** Rollback: `RSX_RT_REFL_AA=0`.
@@ -31,7 +34,7 @@ versions follow [SemVer](https://semver.org/).
 - **Frame Generation follows the game's speed (`01.04` and `2.11`):** on a monitor below about 120 Hz it used to stay paused. Now it comes on while the game is too slow to fill the monitor (on 100 Hz: below about 50 FPS) and pauses again at the limit. Rollback: `RSX_FG_ADAPT=0`.
 - **New: "More than the monitor shows"** under Frame Generation in `F1`, off by default: extra frames are always made, so 70 FPS become 140 on a 100 Hz monitor too. The monitor shows the newest one, and Vsync does not hold the game back. Switch: `RSX_FG_OVER`. Without Vsync the made-up frames are now spaced evenly instead of being replaced at once (`RSX_FG_PACE=0`: as before).
 - **Car selection page with ray tracing (`01.04` and `2.11`):** the car's shadow and its reflection in the floor are traced, sharp and in the car's own shape, as bright as the game's. Rollback: `RSX_RT_FLOOR=0`.
-- **One shadow a car with ray tracing (`01.04` and `2.11`):** the game's own, coarser shadow no longer shows beside the traced one. With ray tracing quality Ultra, a fast car's traced shadow is now sharp and stays with the car (`RSX_RT_SUN_NATIVE=0`: as before). Not yet in the cockpit view. Rollback: `RSX_RT_ONE_SHADOW=0`.
+- **One shadow a car with ray tracing (`01.04` and `2.11`):** the game's own, coarser shadow no longer shows beside the traced one. With ray tracing quality Ultra, a fast car's traced shadow is now sharp and stays with the car (`RSX_RT_SUN_NATIVE=0`: as before). Rollback: `RSX_RT_ONE_SHADOW=0`.
 - **Ray tracing is faster where it was slowest (`01.04` and `2.11`):** in forests, in the shade and at high speed it takes about a quarter less of the graphics card's time, with the same picture. Rollback: `RSX_RT_HALF=0`, `RSX_RT_GLOW_DAY=1`, `RSX_RT_NEW_RAYS=6`, `RSX_RT_LEAF_RAYS=0`.
 - **Frame Generation costs much less when the graphics card is the limit (`01.04` and `2.11`):** the processor prepares the next frame while the card draws, as it already did without it. RTX 4060 at 3440x1440 with RT Full: 43 shown FPS become 57. Rollback: `RSX_FG_OVERLAP=0`.
 - **HDR: the starting grid page of `2.11` no longer drops to a few FPS** and no longer fills the graphics card's memory. Rollback: `RSX_HDR_KEEP=0`.

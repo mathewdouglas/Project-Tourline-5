@@ -30,13 +30,16 @@
   simpler cars: its outline stood out beside the traced one, by a hand's width behind a Ford GT a few metres ahead.
 - **Now** every lookup of that map in the main picture says "lit" while the sun is traced, through the constant that already carried the comparison (`fp_dyn_header`): no other shader text and no other pipeline.
   The rays also get the whole of the sun's part, where before they got none in the game's shadow.
-- **As before:** the rear mirror and the cockpit view (its inside is lit as GT5 has it), the car list, dealerships and split screen, and draws whose split program is not ready.
+- **As before:** the rear mirror, the car list, dealerships and split screen, and draws whose split program is not ready.
 - **`RSX_RT_SUN_NATIVE` (1; 0 as before):** at the "Ultra" quality the sun's shadows still came from several older frames, so a fast car's was faint and came after it. The game's own shadow had hidden that. The step
   that makes them for each picture anew (`RSX_RT_SUN_CRISP`) now runs there too. At about 80 mph a car's shadow is sharp and in its place; 41.0 and 40.8 FPS, about 1 ms.
 - **Turning wheels** kept the game's shadow so far. They now take the traced one, from things more than 0.6 m off, so that the spokes under the blurred disc do not shade it.
 - **Checked** on 02.11 at Sarthe: three paused moments with 0 and 1 in turn, the same but for the second outline; with the sun of the rays low, wheels in the shade are dark (they shone white before).
   01.04, crowded Monza at 720p with DLSS Quality, one run each, this and the entry below on and off: 52.1 and 50.8 FPS, 8.0 and 8.8 ms of GPU time; the mirror has its shadows. The car list's floor is the same with
-  ray tracing on and off. **Not checked:** night, rain, tunnels. **Open:** the cockpit view still has both shadows.
+  ray tracing on and off. **Not checked:** night, rain, tunnels.
+- **The cockpit view** (the same day): the player's own car keeps the game's shadows there, as its inside is lit by the game; the track and other cars do not. What is known not to be the player's car is noted
+  while the objects are placed (`mv_place_objects`, `not_ours`); a draw whose object is not told keeps them too. Checked on 02.11 in the GT by Citroen, seven paused moments: with the rays' sun straight above,
+  the game's shadows beside other cars are gone, and the dashboard is the same (0 to 0.2% of its pixels differ).
 
 **2026-12-28, `feature/0.8.9-record`: ray tracing costs 28% less in races (`RSX_RT_HALF`, `RSX_RT_LEAF_RAYS`, `RSX_RT_NEW_RAYS`, `RSX_RT_GLOW_DAY`).**
 

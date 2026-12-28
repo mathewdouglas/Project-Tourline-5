@@ -44924,10 +44924,10 @@ index 0000000..3614db7
 +
 diff --git a/libs/video/d3d12/scene.inc b/libs/video/d3d12/scene.inc
 new file mode 100644
-index 0000000..06a1c4f
+index 0000000..2691dd9
 --- /dev/null
 +++ b/libs/video/d3d12/scene.inc
-@@ -0,0 +1,1820 @@
+@@ -0,0 +1,1830 @@
 +/* Part of rsx_d3d12_backend.c: frames in flight; the 3D scene, jitter and motion vectors, walker side. */
 +
 +/* ---- [fif] RSX_FRAMES_IN_FLIGHT: replay a frame while the GPU still draws the one before ----
@@ -46310,14 +46310,22 @@ index 0000000..06a1c4f
 +    double cam[4];      /* inv * (0, 0, z, 0): the eye, where x, y and w are 0 */
 +    for (int r = 0; r < 4; r++) cam[r] = inv[r * 4 + 2];
 +    u32 any = 0;
++#define NOT_OURS(i) (FR->ray.not_ours[(i) >> 3] |= (u8)(1u << ((i) & 7u)))
 +    for (u32 i = 0; i < s_mvo_n; i++) {
 +        MvObj* o = &s_mvo[i];
 +        what[i] = 0;
 +        if (!o->ok || memcmp(o->vp, vp, sizeof o->vp)) continue;
 +        const int e = mv_explains(VP, o), w = mv_is_world(o);
-+        if (e == 1) continue;
++        if (e == 1) {
++            if (fabs(cam[3]) > 1e-12) {
++                double d2 = 0;
++                for (int k = 0; k < 3; k++) { const double q = o->M[k * 4 + 3] - cam[k] / cam[3]; d2 += q * q; }
++                if (w || d2 >= 16.0) NOT_OURS(i);
++            }
++            continue;
++        }
 +        /* GT5's identity for the track is off by up to 1e-4: 5 cm at 500 m. */
-+        if (e == 2 && w) { what[i] = 2; any = 1; continue; }
++        if (e == 2 && w) { what[i] = 2; any = 1; NOT_OURS(i); continue; }
 +        if (e == 2) { what[i] = 2; mv_learn_no_matrix(o->prog); s_mv_placed[0]++; any = 1; continue; }
 +        if (w && fabsf(o->vz[0]) < 0.01f) continue;      /* the sky, round the camera */
 +        double C[16], X[16];
@@ -46331,8 +46339,9 @@ index 0000000..06a1c4f
 +            if (d2 < 16.0) { what[i] = 3; FR->ray.cockpit = 1; any = 1; continue; }
 +        }
 +        for (int k = 0; k < 12; k++) fix[i][k] = (float)X[k];
-+        what[i] = 1; s_mv_placed[1]++; any = 1;
++        what[i] = 1; s_mv_placed[1]++; any = 1; if (pit) NOT_OURS(i);
 +    }
++#undef NOT_OURS
 +    if (any) ray_dxr_place(what, fix);
 +}
 +/* RSX_RT_SUN_VOTE (default 1; 0: the first draw's, as before): the sun is the direction in c466 that most
@@ -46398,6 +46407,7 @@ index 0000000..06a1c4f
 +static void scene_mv_note(const D3D12DrawRecord* dr, const rsx_state* st)
 +{
 +    s_mv_draw_t = NULL;
++    FR->draws[FR->draw_count].rt_obj = 0;
 +    if ((!mv_on() && !ray_dxr_on()) || !dr->rt_off || dr->rt_off != s_scn.last_off || !dr->zeta_off || dr->is_clear) return;
 +    if (rt_lightlog()) rt_lightlog_note(dr, st);
 +    if (ray_dxr_on() && !FR->ray.has_sun) {
@@ -46431,7 +46441,7 @@ index 0000000..06a1c4f
 +    for (u32 i = 0; !fast && idx < 0 && i < s_mvo_n; i++)
 +        if (!memcmp(s_mvo[i].C, c, sizeof s_mvo[0].C)) idx = (int)i;
 +    if (idx >= 0) {
-+        s_mvo[idx].draws++; s_mvo_last = idx;
++        s_mvo[idx].draws++; s_mvo_last = idx; FR->draws[FR->draw_count].rt_obj = (u16)(idx + 1);
 +        if (s_mvo[idx].t_ok) s_mv_draw_t = s_mvo[idx].T;
 +        if (s_mvo[idx].ok && ray_dxr_on()) ray_dxr_record_draw(FR->draw_count, dr, st, s_mvo[idx].M, (u32)idx);
 +        return;
@@ -46457,7 +46467,7 @@ index 0000000..06a1c4f
 +    if (mv_on() >= 2) mv_object_t(o);
 +    if (o->t_ok) s_mv_draw_t = o->T;
 +    if (o->ok && ray_dxr_on()) ray_dxr_record_draw(FR->draw_count, dr, st, o->M, s_mvo_n);
-+    s_mvo_last = (int)s_mvo_n++;
++    s_mvo_last = (int)s_mvo_n++; FR->draws[FR->draw_count].rt_obj = (u16)s_mvo_n;
 +}
 +/* RSX_RT_BIG (diagnostic): the cameras of the frame's draws, once a second. */
 +static void mv_cam_list(int best)
@@ -46543,7 +46553,7 @@ index 0000000..06a1c4f
 +    }
 +    if (ray_on() && !FR->split && s_scn.kind == SCN_SCENE && s_scn.off) {   /* [rt] */
 +        FR->ray.ok = 1; FR->ray.rt_off = s_scn.off; FR->ray.last = s_scn.last_rec;
-+        FR->ray.disp = s_scn.disp_i; FR->ray.has_vp = 0; FR->ray.cockpit = 0; FR->ray.step[0] = FR->ray.step[1] = 0.0f;
++        FR->ray.disp = s_scn.disp_i; FR->ray.has_vp = 0; FR->ray.cockpit = 0; memset(FR->ray.not_ours, 0, sizeof FR->ray.not_ours); FR->ray.step[0] = FR->ray.step[1] = 0.0f;
 +        if (ray_dxr_on() && s_mvo_n > 0) {
 +            /* Pick the largest viewport's most-drawn object for exact world VP / invVP. */
 +            u64 best_area = 0; u32 best_draws = 0; int best_i = -1;
@@ -61664,7 +61674,7 @@ index 4a791bb..d0823fa 100644
      /* Texture */
      void (*bind_texture)(void* userdata, u32 unit, const rsx_texture_state* tex);
 diff --git a/libs/video/rsx_d3d12_backend.c b/libs/video/rsx_d3d12_backend.c
-index 68929ed..cbd0a4f 100644
+index 68929ed..d70f51c 100644
 --- a/libs/video/rsx_d3d12_backend.c
 +++ b/libs/video/rsx_d3d12_backend.c
 @@ -16,31 +16,128 @@
@@ -62288,7 +62298,7 @@ index 68929ed..cbd0a4f 100644
      /* Render-to-texture: which colour surface this op targets. 0 = a display
       * buffer (the swap-chain backbuffer); else the resolved vm offset of an
       * offscreen surface (demosaic chains its effect passes through local-
-@@ -116,24 +638,186 @@ typedef struct {
+@@ -116,24 +638,187 @@ typedef struct {
      u32 rt_off;
      /* Which per-draw constant slot this record's constants were written to.
       * vp_record_cb writes them keyed by the RECORD index, so any pass that
@@ -62318,6 +62328,7 @@ index 68929ed..cbd0a4f 100644
 +    u16 dz_sel;         /* crossbar selectors for the depth unit, D3D12 order */
 +    u8  zonly;          /* depth-only pass: colour target NONE, drawn into its own depth buffer (zb_*) */
 +    u8  shd_func;       /* SET_TEXTURE_ADDRESS bits 28-30 of a depth-format unit: its compare */
++    u16 rt_obj;         /* 1 + the object it belongs to among the scene's (s_mvo), 0: not told */
 +    u16 tex_shd;        /* units comparing against a depth-only pass's buffer, bit = unit */
 +    float pofs_factor, pofs_bias;   /* polygon offset when fill offset is on, else 0 */
 +    u8  tex_gamma;      /* units whose texture decodes sRGB to linear on read */
@@ -62476,7 +62487,7 @@ index 68929ed..cbd0a4f 100644
  
  /* Offscreen render target (render-to-texture). Persistent across frames --
   * pass N's output is sampled by pass N+1 and possibly by later frames. */
-@@ -142,16 +826,67 @@ typedef struct {
+@@ -142,16 +827,67 @@ typedef struct {
      ID3D12Resource*       up;          /* init-upload staging (kept alive) */
      u32                   off, w, h;   /* raw RSX offset + dims */
      u32                   dxgi;        /* DXGI_FORMAT of the resource */
@@ -62548,7 +62559,7 @@ index 68929ed..cbd0a4f 100644
  
  /* Per-frame VP texture slot: a guest texture uploaded for this frame's VP
   * draws (re-uploaded every frame -- gcm/cube's plasma animates in guest
-@@ -159,7 +894,7 @@ typedef struct {
+@@ -159,7 +895,7 @@ typedef struct {
  typedef struct {
      ID3D12Resource* res;
      ID3D12Resource* up;
@@ -62557,7 +62568,7 @@ index 68929ed..cbd0a4f 100644
      u32 csum;           /* sparse checksum of the source bytes last uploaded */
      int cube;           /* resource is a 6-face cube, sampled as TextureCube */
      u32 key;            /* the ORIGINAL bound offset -- the cache lookup key.
-@@ -167,13 +902,77 @@ typedef struct {
+@@ -167,13 +903,77 @@ typedef struct {
                           * shift it, so keying on off never matches the raw offset
                           * a later draw arrives with, and every draw re-uploads. */
      int used;           /* referenced this frame */
@@ -62636,7 +62647,7 @@ index 68929ed..cbd0a4f 100644
  
  /* Decompiled-VS cache: one entry per distinct vertex-program ucode seen at
   * draw time (hashed). Apps switch VPs between draws (gcm/cube: its MVP cube VP
-@@ -183,8 +982,10 @@ typedef struct {
+@@ -183,8 +983,10 @@ typedef struct {
      u32 hash;               /* FNV-1a of the ucode */
      ID3DBlob* vs;
      int uses_c03;
@@ -62648,7 +62659,7 @@ index 68929ed..cbd0a4f 100644
                           * thrashed every frame and eviction shifted slots
                           * under recorded vs_idx values -- the display mesh
                           * drew with the WRONG vertex program (sub-rect +
-@@ -201,24 +1002,48 @@ typedef struct {
+@@ -201,24 +1003,48 @@ typedef struct {
      int nrt;                /* bound colour target count (PSO key)       */
      u32 rtfmt;              /* DXGI format of the colour targets (PSO key) */
      int exp32;              /* 32-bit-exports control bit (PSO key)       */
@@ -62700,7 +62711,7 @@ index 68929ed..cbd0a4f 100644
  
  /* ---------------------------------------------------------------------------
   * Internal state
-@@ -311,7 +1136,8 @@ typedef struct {
+@@ -311,7 +1137,8 @@ typedef struct {
      int                   vp_fp_n;
      u32                   srv_inc;              /* CBV_SRV_UAV descriptor size   */
      /* VP path: latest texture bound per unit (t0-t3). */
@@ -62710,7 +62721,7 @@ index 68929ed..cbd0a4f 100644
  
      /* Render-to-texture: offscreen RT pool + their RTV heap. */
      OffRT                 off_rt[MAX_OFF_RTS];
-@@ -325,19 +1151,17 @@ typedef struct {
+@@ -325,19 +1152,17 @@ typedef struct {
      /* Frame-parity double buffering for the per-draw upload streams (vp_vb
       * vertices, vp_cb constants, vp_fpcb texscales): records for frame N+1
       * are written while frame N's GPU work may still be reading -- writes go
@@ -62734,7 +62745,7 @@ index 68929ed..cbd0a4f 100644
  
      /* Stats */
      u64 frame_count;
-@@ -348,6 +1172,128 @@ typedef struct {
+@@ -348,6 +1173,129 @@ typedef struct {
  } D3D12State;
  
  static D3D12State s_d3d;
@@ -62837,7 +62848,8 @@ index 68929ed..cbd0a4f 100644
 +    struct { int ok, has_vp, has_sun; u32 rt_off, last, disp, zonly_draws; float vp[16], inv_vp[16], vz[2], sun[3];
 +             int cube_rec, nrect; float rect[4][4]; u64 main_area; int has_light, cockpit; float step[2];
 +             int nhead; RtHead head[RT_HEADS];
-+             int floor_n, floor_own; float floor_y; } ray;   /* a draw using GT5's reflection cube; other viewports (uv) */
++             int floor_n, floor_own; float floor_y;
++             u8 not_ours[64]; } ray;   /* cockpit view: objects known not to be the player's own car, a bit each (mv_place_objects) */   /* a draw using GT5's reflection cube; other viewports (uv) */
 +    /* [zq] Zpass occlusion counting (RSX_ZPASS_QUERY): from record zq_mark[i].d
 +     * on, draws count into segment zq_mark[i].seg (0: not counted); each
 +     * report sums segments s0..s1 (the counter since its last clear). */
@@ -62863,7 +62875,7 @@ index 68929ed..cbd0a4f 100644
  char g_rsx_title_base[128] = "ps3recomp";
  static u32 s_dbg_last_draws = 0;
  static u64 s_req_verts = 0, s_req_draws = 0, s_drop_draws = 0;
-@@ -363,6 +1309,8 @@ static u64 s_req_verts = 0, s_req_draws = 0, s_drop_draws = 0;
+@@ -363,6 +1311,8 @@ static u64 s_req_verts = 0, s_req_draws = 0, s_drop_draws = 0;
   * Feeding it the previous frame costs one frame of latency, which for a water
   * reflection is not visible. */
  static ID3D12Resource* s_screen_copy = NULL;
@@ -62872,7 +62884,7 @@ index 68929ed..cbd0a4f 100644
  /* Sub-viewport render-to-texture. This title renders its reflection/refraction
   * pre-pass into a REGION of the same surface (vp 0,208 512x512 and 0,208
   * 1024x512, cmask=F) and then samples a texture of exactly that size. On
-@@ -376,14 +1324,272 @@ static ID3D12Resource* s_screen_copy = NULL;
+@@ -376,14 +1326,272 @@ static ID3D12Resource* s_screen_copy = NULL;
   * (see below), so binding them changes nothing observable. The capture and
   * binding themselves are confirmed working -- SUBVP_DBG shows the 512x512 and
   * 256x256 regions captured and handed to fp 0x5DB81/0x5EA81/0x5EF81/0x5E381. */
@@ -63147,7 +63159,7 @@ index 68929ed..cbd0a4f 100644
      for (int i = 0; i < s_subvp_n; i++)
          if (s_subvp[i].w == w && s_subvp[i].h == h) { s_subvp[i].x = x; s_subvp[i].y = y; return; }
      if (s_subvp_n >= SUBVP_SLOTS) return;
-@@ -416,6 +1622,17 @@ static void subvp_capture(u32 fi)
+@@ -416,6 +1624,17 @@ static void subvp_capture(u32 fi)
                      &IID_ID3D12Resource, (void**)&s_subvp[i].res)))
                  { s_subvp[i].res = NULL; continue; }
          }
@@ -63165,7 +63177,7 @@ index 68929ed..cbd0a4f 100644
          D3D12_RESOURCE_BARRIER bb[2] = {0};
          bb[0].Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
          bb[0].Transition.pResource   = s_d3d.render_targets[fi];
-@@ -433,11 +1650,7 @@ static void subvp_capture(u32 fi)
+@@ -433,11 +1652,7 @@ static void subvp_capture(u32 fi)
          dstl.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX; dstl.SubresourceIndex = 0;
          srcl.pResource = s_d3d.render_targets[fi];
          srcl.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX; srcl.SubresourceIndex = 0;
@@ -63178,7 +63190,7 @@ index 68929ed..cbd0a4f 100644
          s_d3d.cmd_list->lpVtbl->CopyTextureRegion(s_d3d.cmd_list, &dstl, 0, 0, 0, &srcl, &box);
  
          bb[0].Transition.StateBefore = D3D12_RESOURCE_STATE_COPY_SOURCE;
-@@ -445,7 +1658,7 @@ static void subvp_capture(u32 fi)
+@@ -445,7 +1660,7 @@ static void subvp_capture(u32 fi)
          bb[1].Transition.StateBefore = D3D12_RESOURCE_STATE_COPY_DEST;
          bb[1].Transition.StateAfter  = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
          s_d3d.cmd_list->lpVtbl->ResourceBarrier(s_d3d.cmd_list, 2, bb);
@@ -63187,7 +63199,7 @@ index 68929ed..cbd0a4f 100644
              fprintf(stderr, "[SUBVP] captured %ux%u from (%u,%u)%c",
                      s_subvp[i].w, s_subvp[i].h, s_subvp[i].x, s_subvp[i].y, 10); }
      }
-@@ -458,22 +1671,828 @@ static u32 s_duck_off = 0;   /* as RESOLVED (what the uploader sees)   */
+@@ -458,22 +1673,828 @@ static u32 s_duck_off = 0;   /* as RESOLVED (what the uploader sees)   */
   * spend an afternoon optimising the wrong loop. */
  static double s_perf_tex = 0.0, s_perf_frame = 0.0, s_perf_vtx = 0.0, s_perf_rf = 0.0;
  static double s_perf_gpu = 0.0, s_perf_pre = 0.0, s_perf_srv = 0.0, s_perf_pso = 0.0;
@@ -64016,7 +64028,7 @@ index 68929ed..cbd0a4f 100644
  /* DBG_LOCK: running clip-space centroid of the tracked mesh (RSX_DBG_VTX's
   * texture), so the debug camera can follow it. The ducks are driven by the
   * physics sim and drift every frame, so a fixed DBG_CENTER loses them as soon
-@@ -486,6207 +2505,369 @@ static int   s_lock_valid = 0;
+@@ -486,6207 +2507,369 @@ static int   s_lock_valid = 0;
  static double s_lock_sx = 0.0, s_lock_sy = 0.0;
  static u32    s_lock_n  = 0;
  
@@ -70547,7 +70559,7 @@ index 68929ed..cbd0a4f 100644
      MSG msg;
      while (PeekMessageA(&msg, NULL, 0, 0, PM_REMOVE)) {
          if (msg.message == WM_QUIT) return -1;
-@@ -6698,9 +2879,11 @@ int rsx_d3d12_backend_pump_messages(void)
+@@ -6698,9 +2881,11 @@ int rsx_d3d12_backend_pump_messages(void)
  
  void rsx_d3d12_backend_present(void)
  {
@@ -70560,7 +70572,7 @@ index 68929ed..cbd0a4f 100644
      s_dbg_clears_since_present = 0;
  
      /* Once frame-boundary presents are active (d3d12_clear presents each
-@@ -6709,8 +2892,22 @@ void rsx_d3d12_backend_present(void)
+@@ -6709,8 +2894,22 @@ void rsx_d3d12_backend_present(void)
       * that partial present right after the FIFO ring recycle was the visible
       * blink. Keep the ticker present solely as the boot-time fallback (before
       * the first framed clear arrives). */
@@ -70585,7 +70597,7 @@ index 68929ed..cbd0a4f 100644
  
      /* Same display gate as d3d12_present: a batch of offscreen pass work only
       * (render-to-texture) keeps accumulating until its composite arrives.
-@@ -6718,9 +2915,12 @@ void rsx_d3d12_backend_present(void)
+@@ -6718,9 +2917,12 @@ void rsx_d3d12_backend_present(void)
       * empty present is a flip/drain race and wipes the screen for a frame
       * (wave: black flashes and layout flicker between frames). */
      static int s_seen_content = 0;
@@ -70601,7 +70613,7 @@ index 68929ed..cbd0a4f 100644
              has_display = 1;
              break;
          }
-@@ -6729,7 +2929,7 @@ void rsx_d3d12_backend_present(void)
+@@ -6729,7 +2931,7 @@ void rsx_d3d12_backend_present(void)
        if (gfb < 0) { const char* e = getenv("GCM_GUEST_FB"); gfb = e ? 1 : 0; }
        if (gfb) has_display = 1; }
      if (s_composite_src) has_display = 1;
@@ -70610,7 +70622,7 @@ index 68929ed..cbd0a4f 100644
  
      /* VP_SUBMIT=<N>: has_display gates render_frame() entirely, so a batch whose
       * records all target an OFFSCREEN rt (rt_off != 0) presents without ever
-@@ -6737,26 +2937,26 @@ void rsx_d3d12_backend_present(void)
+@@ -6737,26 +2939,26 @@ void rsx_d3d12_backend_present(void)
       * reads as "nothing rasterizes" from every downstream check. */
      { static int cap = -1, n = 0;
        if (cap < 0) { const char* e = getenv("VP_SUBMIT"); cap = e ? atoi(e) : 0; }
@@ -70647,7 +70659,7 @@ index 68929ed..cbd0a4f 100644
              }
              /* The execution loop skips anything without is_vp, so a batch full
               * of !is_vp records is counted, gated and then never drawn. */
-@@ -6767,7 +2967,7 @@ void rsx_d3d12_backend_present(void)
+@@ -6767,7 +2969,7 @@ void rsx_d3d12_backend_present(void)
            fprintf(stderr, "%c", 10); }
          fprintf(stderr, "[PRESENTGATE] records=%u onscreen=%u offscreen=%u clears=%u"
                          " has_display=%d seen_content=%d -> render_frame=%s\n",
@@ -70656,7 +70668,7 @@ index 68929ed..cbd0a4f 100644
                  s_seen_content, (s_d3d.initialized && has_display) ? "YES" : "SKIPPED"); } }
  
      /* Execute the batch whenever it has draws. Gating the whole call on
-@@ -6775,17 +2975,20 @@ void rsx_d3d12_backend_present(void)
+@@ -6775,17 +2977,20 @@ void rsx_d3d12_backend_present(void)
       * offscreen surface -- was DISCARDED rather than deferred, so the texture
       * it produces was never written and whatever sampled it later read an
       * empty resource. Only the Present needs onscreen content. */
@@ -70680,7 +70692,7 @@ index 68929ed..cbd0a4f 100644
  #else /* !_WIN32 */
  
  #include <ps3emu/ps3types.h>   /* u32 (header includes above are inside the _WIN32 guard) */
-@@ -6799,7 +3002,36 @@ int rsx_d3d12_backend_init(u32 w, u32 h, const char* t)
+@@ -6799,7 +3004,36 @@ int rsx_d3d12_backend_init(u32 w, u32 h, const char* t)
      return -1;
  }
  void rsx_d3d12_backend_shutdown(void) {}
@@ -77492,10 +77504,10 @@ index 0000000..e1d5a52
 +#endif
 diff --git a/libs/video/rsx_rt_dxr.h b/libs/video/rsx_rt_dxr.h
 new file mode 100644
-index 0000000..411bc67
+index 0000000..ef4e180
 --- /dev/null
 +++ b/libs/video/rsx_rt_dxr.h
-@@ -0,0 +1,4802 @@
+@@ -0,0 +1,4803 @@
 +/*
 + * Stage 2+ Experimental Hardware DXR 1.1 Ray Tracing (RSX_RT=3).
 + *
@@ -77727,13 +77739,13 @@ index 0000000..411bc67
 +/* RSX_RT_ONE_SHADOW (1; 0 as before): the main picture without GT5's own sun shadows while the rays make them. The traced ones came
 + * on top of them, and the game's map is coarser and holds simpler cars (GT5P_RT_SAVE): its shadows stood out beside the traced ones.
 + * Every lookup of the map says lit (fp_dyn_header), which also gives the rays the whole of the sun's part. The rear mirror keeps
-+ * the game's, and so does the cockpit view, whose inside is lit as GT5 has it. As this frame's pass will find it. */
++ * the game's, and in the cockpit view so does the player's own car, whose inside is lit as GT5 has it, and whatever cannot be told from it. As this frame's pass will find it. */
 +static int ray_one_shadow(void)
 +{
 +    static u64 at; static int on;
 +    if (at != s_d3d.frame_count + 1u) {
 +        at = s_d3d.frame_count + 1u;
-+        on = rt_env_int("RSX_RT_ONE_SHADOW", 1) && s_dxr.world_on && !FR->ray.cockpit && s_dxr.passed + 2u >= s_d3d.frame_count &&
++        on = rt_env_int("RSX_RT_ONE_SHADOW", 1) && s_dxr.world_on && s_dxr.passed + 2u >= s_d3d.frame_count &&
 +             rt_env_int("RSX_RT_SUN_REPLACE", 1) && ray_replace_shadows_on();
 +    }
 +    return on;
@@ -77741,7 +77753,8 @@ index 0000000..411bc67
 +static int ray_one_shadow_draw(const D3D12DrawRecord* dr)
 +{
 +    return dr->tex_shd == (1u << 13) && ray_one_shadow() && (mv_draw_bits(dr) & RT_CMASK_SPLIT) &&
-+           (u64)dr->vp_w * dr->vp_h * 2u >= FR->ray.main_area;
++           (u64)dr->vp_w * dr->vp_h * 2u >= FR->ray.main_area &&
++           (!FR->ray.cockpit || (dr->rt_obj && dr->rt_obj <= sizeof FR->ray.not_ours * 8u && (FR->ray.not_ours[(dr->rt_obj - 1u) >> 3] >> ((dr->rt_obj - 1u) & 7u) & 1u)));
 +}
 +
 +static int ray_replace_shadows_on(void)
