@@ -77638,10 +77638,10 @@ index 00000000..e1d5a52c
 +#endif
 diff --git a/libs/video/rsx_rt_dxr.h b/libs/video/rsx_rt_dxr.h
 new file mode 100644
-index 00000000..ef4e1802
+index 00000000..31549e38
 --- /dev/null
 +++ b/libs/video/rsx_rt_dxr.h
-@@ -0,0 +1,4803 @@
+@@ -0,0 +1,4945 @@
 +/*
 + * Stage 2+ Experimental Hardware DXR 1.1 Ray Tracing (RSX_RT=3).
 + *
@@ -78192,6 +78192,7 @@ index 00000000..ef4e1802
 +}
 +
 +static int dxr_init(void);
++static void dxr_swarm_begin_frame(void);
 +
 +static void ray_dxr_begin_frame(u32 parity)
 +{
@@ -78204,6 +78205,7 @@ index 00000000..ef4e1802
 +    if (!s_rtm_ptr && (ray_dxr_on() || !rt_env_int("RSX_RT_LAZY_ALLOC", 1)))
 +        rtm_ensure_alloc();
 +    if (s_rtm_ptr) s_rtm.n[p] = 0;
++    dxr_swarm_begin_frame();
 +    s_dxr.stat_hash[p] = 0x9e3779b97f4a7c15ull;
 +    if (ray_dxr_on() && !s_dxr.tried && s_d3d.device) dxr_init();
 +}
@@ -78240,6 +78242,141 @@ index 00000000..ef4e1802
 +    if (on < 0) { const char* e = getenv("RSX_RT_GLASS"); on = !e || atoi(e) != 0; }
 +    return on;
 +}
++/* RSX_RT_GLASS_CUBE (default 64; 0: accept any cubemap as before): only treat blended draws as
++ * car glass when they sample a real reflection cubemap (>= 64x64), not a 1x1 dummy or 8x8/32x32
++ * ambient irradiance cubemap used by particles/snow. */
++static u32 dxr_glass_cube_min(void)
++{
++    static int v = -1;
++    if (v < 0) v = rt_env_int("RSX_RT_GLASS_CUBE", 64);
++    return v > 0 ? (u32)v : 0u;
++}
++
++/* RSX_RT_SWARM_CAP (default 128; 0: off): keep non-world particle/snow draw swarms (e.g. Ahrweiler
++ * Winter's 1,800 falling-snow draws of <= 57 tris each) out of the DXR TLAS. A real car splits its
++ * parts across dozens of fragment programs (< 60 draws per FP on one object), and crowd meshes are
++ * larger or fewer; a single FP issuing > cap small non-world draws on one object (or > 4*cap across
++ * all non-world objects, max_tris <= 128) is purged for the current frame and skipped in O(1) while
++ * active. Automatically unbanned if unseen for 60 frames, if a draw > 128 tris uses that FP, or if
++ * ray_dxr_place() promotes the object to static world geometry. */
++#define DXR_SWARM_OBJ_SLOTS 1024u
++#define DXR_SWARM_FP_SLOTS  256u
++#define DXR_SWARM_BAN_SLOTS 16u
++#define DXR_SWARM_MAX_TRIS  128u
++typedef struct {
++    u32 gen;
++    struct { u32 obj, fp, gen; u16 n, max_tris; } obj_fp[DXR_SWARM_OBJ_SLOTS];
++    struct { u32 fp, gen; u16 n, max_tris; } fp_all[DXR_SWARM_FP_SLOTS];
++    struct { u32 fp; u64 last_frame; } ban[DXR_SWARM_BAN_SLOTS];
++} DxrSwarmState;
++static DxrSwarmState s_dxr_sw;
++
++static u32 dxr_swarm_cap(void)
++{
++    static int v = -1;
++    if (v < 0) v = rt_env_int("RSX_RT_SWARM_CAP", 128);
++    return v > 0 ? (u32)v : 0u;
++}
++static void dxr_swarm_begin_frame(void)
++{
++    if (!++s_dxr_sw.gen) {
++        memset(s_dxr_sw.obj_fp, 0, sizeof s_dxr_sw.obj_fp);
++        memset(s_dxr_sw.fp_all, 0, sizeof s_dxr_sw.fp_all);
++        s_dxr_sw.gen = 1;
++    }
++}
++static void dxr_swarm_unban(u32 fp)
++{
++    if (!fp) return;
++    for (u32 i = 0; i < DXR_SWARM_BAN_SLOTS; i++)
++        if (s_dxr_sw.ban[i].fp == fp) s_dxr_sw.ban[i].fp = 0;
++}
++static int dxr_swarm_is_banned(u32 par, u32 fp, u32 ntris, u64 frame)
++{
++    if (!fp || !dxr_swarm_cap()) return 0;
++    for (u32 i = 0; i < DXR_SWARM_BAN_SLOTS; i++) {
++        if (s_dxr_sw.ban[i].fp != fp) continue;
++        if (frame - s_dxr_sw.ban[i].last_frame > 60u || ntris > DXR_SWARM_MAX_TRIS) {
++            s_dxr_sw.ban[i].fp = 0;
++            if (ntris > DXR_SWARM_MAX_TRIS && s_rtm_ptr) {
++                for (u32 j = 0; j < s_rtm.n[par]; j++)
++                    if (s_rtm.draws[par][j].gone == 2 && s_rtm.draws[par][j].fp == fp) s_rtm.draws[par][j].gone = 0;
++            }
++            return 0;
++        }
++        s_dxr_sw.ban[i].last_frame = frame;
++        return 1;
++    }
++    return 0;
++}
++static int dxr_swarm_note(u32 par, u32 obj, u32 fp, u32 ntris, u64 frame)
++{
++    const u32 cap = dxr_swarm_cap();
++    if (!cap || !fp) return 0;
++    const u32 gen = s_dxr_sw.gen;
++    const u16 mt_in = (u16)(ntris > 0xFFFFu ? 0xFFFFu : ntris);
++    int hit = 0;
++    u32 hit_n = 0, hit_max = 0;
++    /* 1) Per-(obj, fp) non-world count */
++    u32 h = ((fp >> 4) ^ (obj * 2654435761u)) & (DXR_SWARM_OBJ_SLOTS - 1u);
++    for (u32 probe = 0; probe < 16u; probe++) {
++        u32 idx = (h + probe) & (DXR_SWARM_OBJ_SLOTS - 1u);
++        if (s_dxr_sw.obj_fp[idx].gen != gen) {
++            s_dxr_sw.obj_fp[idx].gen = gen; s_dxr_sw.obj_fp[idx].obj = obj; s_dxr_sw.obj_fp[idx].fp = fp;
++            s_dxr_sw.obj_fp[idx].n = 1; s_dxr_sw.obj_fp[idx].max_tris = mt_in;
++            break;
++        }
++        if (s_dxr_sw.obj_fp[idx].obj == obj && s_dxr_sw.obj_fp[idx].fp == fp) {
++            if (s_dxr_sw.obj_fp[idx].n < 0xFFFFu) s_dxr_sw.obj_fp[idx].n++;
++            if (mt_in > s_dxr_sw.obj_fp[idx].max_tris) s_dxr_sw.obj_fp[idx].max_tris = mt_in;
++            if (s_dxr_sw.obj_fp[idx].n > cap && s_dxr_sw.obj_fp[idx].max_tris <= DXR_SWARM_MAX_TRIS) {
++                hit = 1; hit_n = s_dxr_sw.obj_fp[idx].n; hit_max = s_dxr_sw.obj_fp[idx].max_tris;
++            }
++            break;
++        }
++    }
++    /* 2) Cross-object per-fp non-world count (catches swarms split across many objects) */
++    if (!hit) {
++        const u32 fp_cap = cap * 4u;
++        u32 fh = ((fp >> 4) * 2654435761u) & (DXR_SWARM_FP_SLOTS - 1u);
++        for (u32 probe = 0; probe < 16u; probe++) {
++            u32 idx = (fh + probe) & (DXR_SWARM_FP_SLOTS - 1u);
++            if (s_dxr_sw.fp_all[idx].gen != gen) {
++                s_dxr_sw.fp_all[idx].gen = gen; s_dxr_sw.fp_all[idx].fp = fp;
++                s_dxr_sw.fp_all[idx].n = 1; s_dxr_sw.fp_all[idx].max_tris = mt_in;
++                break;
++            }
++            if (s_dxr_sw.fp_all[idx].fp == fp) {
++                if (s_dxr_sw.fp_all[idx].n < 0xFFFFu) s_dxr_sw.fp_all[idx].n++;
++                if (mt_in > s_dxr_sw.fp_all[idx].max_tris) s_dxr_sw.fp_all[idx].max_tris = mt_in;
++                if (s_dxr_sw.fp_all[idx].n > fp_cap && s_dxr_sw.fp_all[idx].max_tris <= DXR_SWARM_MAX_TRIS) {
++                    hit = 2; hit_n = s_dxr_sw.fp_all[idx].n; hit_max = s_dxr_sw.fp_all[idx].max_tris;
++                }
++                break;
++            }
++        }
++    }
++    if (!hit) return 0;
++    /* Record ban (evict empty or oldest slot) */
++    u32 slot = 0;
++    for (u32 i = 0; i < DXR_SWARM_BAN_SLOTS; i++) {
++        if (!s_dxr_sw.ban[i].fp || s_dxr_sw.ban[i].fp == fp) { slot = i; break; }
++        if (s_dxr_sw.ban[i].last_frame < s_dxr_sw.ban[slot].last_frame) slot = i;
++    }
++    s_dxr_sw.ban[slot].fp = fp;
++    s_dxr_sw.ban[slot].last_frame = frame;
++    /* Retroactively purge this frame's already-collected non-world draws of this fp */
++    u32 purged = 0;
++    if (s_rtm_ptr) {
++        for (u32 i = 0; i < s_rtm.n[par]; i++) {
++            RtmDraw* g = &s_rtm.draws[par][i];
++            if (!g->gone && !g->world && g->fp == fp) { g->gone = 2; purged++; }
++        }
++    }
++    fprintf(stderr, "[dxr] skipping non-world draw swarm fp=0x%08X (%s, %u draws, max %u tris, obj %u, purged %u)\n",
++            fp, hit == 1 ? "per-obj" : "per-fp", hit_n, hit_max, obj, purged);
++    return 1;
++}
 +static void dxr_record_draw(u32 d, const D3D12DrawRecord* dr, const rsx_state* st, const float* M, u32 obj)
 +{
 +    if (!ray_dxr_on() || !s_dxr.ok || !vm_base || !st || !M) return;
@@ -78252,8 +78389,9 @@ index 00000000..ef4e1802
 +    if (st->blend_enable || (dr->stencil & (1u << 31))) {
 +        /* RSX_RT_GLASS: but a car's windows and lamp covers, which take the reflection cube, are kept for reflections. */
 +        if (!mesh || !ray_fix_on() || !M || !dxr_glass_on() || (fabsf(M[3]) + fabsf(M[7]) + fabsf(M[11]) <= 0.05f)) return;
-+        const u32 units = scene_fp_units(dr);
-+        for (int u = 0; u < RSX_TEX_UNITS; u++) if ((units & (1u << u)) && dr->tex[u].set && dr->tex[u].cube) glass = 1;
++        const u32 units = scene_fp_units(dr), min_cube = dxr_glass_cube_min();
++        for (int u = 0; u < RSX_TEX_UNITS; u++)
++            if ((units & (1u << u)) && dr->tex[u].set && dr->tex[u].cube && dr->tex[u].w >= min_cube && dr->tex[u].h >= min_cube) glass = 1;
 +        if (!glass) return;
 +    }
 +    if (!mesh && (!s_dxr.vb_stat_map[par] || !s_dxr.vb_dyn_map[par])) return;
@@ -78312,6 +78450,7 @@ index 00000000..ef4e1802
 +     * cars and movable objects have a non-identity transform M or move between frames. */
 +    const int non_ident = (fabsf(M[3]) + fabsf(M[7]) + fabsf(M[11]) > 0.05f) ||
 +                          (fabsf(M[0] - 1.0f) + fabsf(M[5] - 1.0f) + fabsf(M[10] - 1.0f) > 0.01f);
++    if (mesh && ray_fix_on() && non_ident && dxr_swarm_is_banned(par, dr->fp_addr, ntris, s_d3d.frame_count)) return;
 +    int is_dyn = non_ident ? 1 : 0;
 +    if (!mesh && slot->key == key && slot->has_last_M) {
 +        /* Detect moving objects (cars) by comparing M across frames. */
@@ -78417,6 +78556,7 @@ index 00000000..ef4e1802
 +                        (unsigned long long)s_d3d.frame_count, d, dr->fp_addr, ntris, lo[0], lo[1], lo[2], hi[0], hi[1], hi[2], M[3], M[7], M[11], shell ? " shell" : "");
 +        }
 +        if (glass && (!non_ident || shell)) return;
++        if (ray_fix_on() && non_ident && !shell && dxr_swarm_note(par, obj, dr->fp_addr, ntris, s_d3d.frame_count)) return;
 +        s_rtm_glass = glass;
 +        rtm_note(par, d, dr, M, mat_word, !non_ident || shell, glass ? 255u : solid, obj, &tex, &uv, rtm_card(dr, st), &col);
 +        s_rtm_glass = 0;
@@ -78653,6 +78793,7 @@ index 00000000..ef4e1802
 +        if (!what[g->obj]) continue;
 +        if (what[g->obj] == 3) { g->gone = 1; continue; }
 +        const int world = what[g->obj] == 2;
++        if (world && g->gone == 2) { g->gone = 0; dxr_swarm_unban(g->fp); }
 +        memcpy(g->M, world ? I : fix[g->obj], sizeof g->M);
 +        if (world && !g->world) {      /* the material's flags as dxr_record_draw() gives them to the track */
 +            u32 f = g->mat >> 24;
@@ -82318,13 +82459,14 @@ index 00000000..ef4e1802
 +      s_dxr.hist_valid = !drop; }
 +    s_dxr.frame_idx++;
 +    s_dxr.passed = s_d3d.frame_count;
-+    if (!s_dxr.passes++ || s_dxr.passes % 600 == 0)
++    if (!s_dxr.passes++ || s_dxr.passes % 600 == 0) {
 +        fprintf(stderr, "[dxr] last movement: %u new parts, one by %.4f; %u things not of the track, still for %u; ", s_rtm.move_new, s_rtm.move_by, s_rtm.moving, s_dxr.still);
-+        fprintf(stderr, "[dxr] %s, %u of %u parts stand still, %u upside down left out, %u of %u mirrored, rays see %s; ", s_dxr.world_on ? "world" : "room", s_rtm.nstill, s_rtm.ninst, s_rtm.nupside, s_rtm.seen_down, s_rtm.seen, dxr_car_only() ? "the car" : "all"),
++        fprintf(stderr, "[dxr] %s, %u of %u parts stand still, %u upside down left out, %u of %u mirrored, rays see %s; ", s_dxr.world_on ? "world" : "room", s_rtm.nstill, s_rtm.ninst, s_rtm.nupside, s_rtm.seen_down, s_rtm.seen, dxr_car_only() ? "the car" : "all");
 +        fprintf(stderr, "[dxr] pass #%llu %ux%u (trace %ux%u) still=%u stat=%u dyn=%u cars=%u lamps=%u outdoor=%d blas_reuse=%llu cache=%llu/%llu\n",
 +                s_dxr.passes, r->w, r->h, s_dxr.tw, s_dxr.th, s_dxr.still, n_stat, n_dyn, s_dxr.car_count[par],
 +                s_dxr.lamp_count[par], is_outdoor, s_dxr.stat_blas_reuses, s_dxr.mcache_hits,
 +                s_dxr.mcache_hits + s_dxr.mcache_misses);
++    }
 +    if (s_dxr.passes % 600 == 0) {
 +        LARGE_INTEGER f;
 +        QueryPerformanceFrequency(&f);
@@ -82992,10 +83134,10 @@ index 00000000..5442f74b
 +#endif
 diff --git a/libs/video/rsx_rt_mesh.h b/libs/video/rsx_rt_mesh.h
 new file mode 100644
-index 00000000..36bccf72
+index 00000000..f0f9dbdb
 --- /dev/null
 +++ b/libs/video/rsx_rt_mesh.h
-@@ -0,0 +1,1133 @@
+@@ -0,0 +1,1144 @@
 +/* RSX_RT_MESH (on with RSX_RT_FIX; =0 the older copied triangles): the scene
 + * for hardware ray tracing as one structure per mesh.
 + *
@@ -83039,7 +83181,7 @@ index 00000000..36bccf72
 +
 +typedef struct { u32 off, stride, fmt; } RtmAttr;
 +typedef struct {
-+    u32 d, mat, gen, solid;    /* solid: dxr_cutout, 255 = no holes */
++    u32 d, mat, gen, solid, fp; /* solid: dxr_cutout, 255 = no holes; fp: fragment program addr */
 +    int world;                 /* the matrix is the identity */
 +    u32 obj;                   /* the object of the scene (s_mvo) it draws */
 +    int gone;                  /* the player's cockpit: not in the rays' scene */
@@ -83120,6 +83262,16 @@ index 00000000..36bccf72
 +    static int v = -1;
 +    if (v < 0) v = ray_fix_on() && rt_env_int("RSX_RT_MESH", 1);
 +    return v;
++}
++
++/* RSX_RT_NEW_MESHES (default 192; 0: uncapped RTM_DRAWS): cap separate PREFER_FAST_TRACE BLAS builds
++ * per frame so a burst of hundreds of small unique meshes does not stall a single frame; overflow
++ * meshes fall through to one_off (blas_dyn) when RSX_RT_STORE is on so nothing goes missing. */
++static u32 rtm_new_meshes_cap(void)
++{
++    static int v = -1;
++    if (v < 0) v = rt_env_int("RSX_RT_NEW_MESHES", 192);
++    return (v > 0 && (u32)v < RTM_DRAWS) ? (u32)v : RTM_DRAWS;
 +}
 +
 +static const char k_rtm_decode_hlsl[] =
@@ -83344,7 +83496,7 @@ index 00000000..36bccf72
 +    if (n && s_rtm.draws[par][n - 1u].d == d) n--;
 +    if (n >= RTM_DRAWS) return;
 +    RtmDraw* g = &s_rtm.draws[par][n];
-+    g->d = d; g->mat = mat; g->gen = s_vper_gen; g->world = world; g->solid = solid; g->obj = obj; g->gone = 0; g->glass = s_rtm_glass;
++    g->d = d; g->mat = mat; g->gen = s_vper_gen; g->world = world; g->solid = solid; g->fp = dr->fp_addr; g->obj = obj; g->gone = 0; g->glass = s_rtm_glass;
 +    g->pos.off = s_gf_desc[0][0]; g->pos.stride = s_gf_desc[0][1]; g->pos.fmt = pf;
 +    g->nrm.off = s_gf_desc[2][0]; g->nrm.stride = s_gf_desc[2][1]; g->nrm.fmt = s_gf_desc[2][2];
 +    { const u32 nt = g->nrm.fmt & 15u; if (nt < 1u || nt > 6u) g->nrm.fmt = 0; }
@@ -83927,7 +84079,8 @@ index 00000000..36bccf72
 +            D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_INPUTS bi = {0};
 +            D3D12_RAYTRACING_ACCELERATION_STRUCTURE_PREBUILD_INFO pi = {0};
 +            const int once = rtm_store_on() && !g->glass && !(g->world && car_only);
-+            if (new_tris + tris > RTM_NEW_TRIS || nnew >= RTM_DRAWS) { if (once) goto one_off; waiting++; continue; }
++            const u32 max_new = rtm_new_meshes_cap();
++            if (new_tris + tris > RTM_NEW_TRIS || nnew >= max_new) { if (once) goto one_off; waiting++; continue; }
 +            rtm_geometry(&newg[nnew], RTM_DYN_TRIS + new_tris, tris);
 +            bi.Type = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL;
 +            bi.Flags = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_PREFER_FAST_TRACE;

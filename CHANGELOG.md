@@ -5,6 +5,7 @@ versions follow [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+- **Ray tracing in heavy snow scenes (`01.04` and `2.11`):** scenes with falling snow particles (such as Ahrweiler - Winter) could flood the ray tracer's scene with ~1,800 moving snow draws, saturating the 2,048-instance cap and dropping FPS sharply. Small non-world draw swarms, tiny dummy/irradiance cubemaps on blended draws, and single-frame BLAS build bursts are now guarded, and a per-frame `[dxr]` log bug from `0.8.9` is fixed. Rollback: `RSX_RT_SWARM_CAP=0`, `RSX_RT_GLASS_CUBE=0`, `RSX_RT_NEW_MESHES=0`.
 - **No more freezes while other programs are busy (`01.04` and `2.11`):** menus could stand still for seconds, and a page could load until the other program was done, for example during a virus scan or an update. The game's main thread and its helpers waited behind every other program. Rollback: `PS3_PPU_PRIO_REST=idle` and `RSX_SHADER_WORKER_PRIO_RACE=idle`.
 
 ## [0.8.9] - 2026-12-28
