@@ -1,5 +1,16 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-28, `feature/0.8.9-record`: the car selection page has a traced shadow and floor reflection (`RSX_RT_FLOOR`: 1, the default; 0 as before).**
+
+- **Asked for by the user.** The page so far (one frame written out, 02.11): a painted backdrop; a flat floor that adds a picture of the car upside down, drawn at 512x256; a shadow painted for each car, laid on it.
+- **Now** that floor is still drawn, but its picture and the painted shadow are blended to nothing (`ray_floor_note`: other blend factors, the same shaders), and the full-size pass traces both (`floor_pixel`):
+  one ray for the reflection, coloured from the screen where that shows the place and from what the rays remember elsewhere; for one pixel in four sixteen rays up to 2 m for the shadow, averaged over 7 by 7 of them.
+  No older pictures are used, so nothing lags behind the turning car.
+- **As strong as the game's:** its floor mirrors 15% at the flattest angle and 10% in front (measured in linear light, a Fresnel curve), of an upside-down car 19% as bright as the real one.
+- **Trap:** the page has a long lens. The middle of the picture at depth 0 is not the eye but metres in front of it; the first build's reflection was in the wrong place for that.
+- **Tests:** `RSX_RT_FLOOR_REFL` (1), `RSX_RT_FLOOR_SHADE` (0.9), `RSX_RT_FLOOR_REACH` (2 m) can be changed in the running game.
+- **Checked** on 02.11 with four cars (orange, white, black, metallic), the game's and ours in turn. 01.04 with the white CR-Z at 1080p with DLSS Quality: right too. All ray tracing on that page took 4 ms at 1440p. **Not checked:** dealerships and garages, which draw a real room with a floor of their own and are as before.
+
 **2026-12-28, `feature/0.8.9-record`: cars had two shadows with ray tracing (`RSX_RT_ONE_SHADOW`: 1, the default; 0 as before).**
 
 - **Reported by the user** while a test ran with the rays' sun turned away from the game's: a traced shadow, and the game's own beside it.
