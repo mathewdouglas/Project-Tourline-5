@@ -3,6 +3,10 @@
 All notable changes to this port. Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/);
 versions follow [SemVer](https://semver.org/).
 
+## [Unreleased]
+
+- **No more freezes while other programs are busy (`01.04` and `2.11`):** menus could stand still for seconds, and a page could load until the other program was done, for example during a virus scan or an update. The game's main thread and its helpers waited behind every other program. Rollback: `PS3_PPU_PRIO_REST=idle` and `RSX_SHADER_WORKER_PRIO_RACE=idle`.
+
 ## [0.8.9] - 2026-12-28
 
 - **A launcher window (`01.04` and `2.11`):** `tourline5.exe` opens a window now, made for a controller and just as good with a keyboard or a mouse. Play is chosen already. It closes when the game opens and only comes back if the game crashed, froze or stopped with an error.

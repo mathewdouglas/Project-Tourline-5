@@ -17,7 +17,7 @@
  *
  * Settings that follow g_ps3_ab: GT5P_RT_SAVE=3,
  * SPU_COH_ACK_STRIPES=3, GT5P_SPU_PM_CHAIN=3, GT5P_SPU_MERGE=3, GT5P_MIRROR_DETAIL=40,3, SPU_SMC_RUNS=3,
- * SPU_IRQ_LJ=3, GT5P_W4_CULL_P3=3, RSX_PREP_ZPASS=3.
+ * SPU_IRQ_LJ=3, GT5P_W4_CULL_P3=3, RSX_PREP_ZPASS=3, PS3_PPU_PRIO_REST=3 (off: idle, on: below normal).
  *
  * GT5P_SPU_MERGE=1 (default) the merged blocks of scripts/spu_w6_merge.py's TARGETS_SWITCHED;  0: one by one, as before
  */
@@ -36,7 +36,13 @@ extern "C" int gt5p_patches_in_race(void);          /* gt5p_patches.cpp */
 static const int s_merge = [] { const char* e = getenv("GT5P_SPU_MERGE"); return e && *e ? atoi(e) : 1; }();
 extern "C" { volatile int g_gt5p_spu_merge = s_merge != 0; }
 
-static void followers(int v) { if (s_merge == 3) g_gt5p_spu_merge = v; }
+extern "C" void ppu_thread_set_prio_rest(int level);   /* sys_ppu_thread.c */
+static const bool s_prio_rest_ab = [] { const char* e = getenv("PS3_PPU_PRIO_REST"); return e && !strcmp(e, "3"); }();
+static void followers(int v)
+{
+    if (s_merge == 3) g_gt5p_spu_merge = v;
+    if (s_prio_rest_ab) ppu_thread_set_prio_rest(v ? THREAD_PRIORITY_BELOW_NORMAL : THREAD_PRIORITY_IDLE);
+}
 static void set_state(int v) { g_ps3_ab = v; followers(v); }
 
 static void live_frame(int len, int skip)

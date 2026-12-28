@@ -834,6 +834,27 @@ static void renderer_failure_check(void)
     ExitProcess(pt5_restart::renderer_error);
 }
 
+/* How busy the PC was in the last seconds: a game that stands still because other programs have the CPUs
+ * looks in every other line of a dump like one that waits for itself. In percent of all logical CPUs. */
+static unsigned long long s_cpu_all0, s_cpu_idle0, s_cpu_own0; static ULONGLONG s_cpu_ms0;
+static void pc_cpu_read(unsigned long long* all, unsigned long long* idle, unsigned long long* own)
+{
+    auto v = [](const FILETIME& f) { return (unsigned long long)f.dwHighDateTime << 32 | f.dwLowDateTime; };
+    FILETIME i{}, k{}, u{}, a{}, b{}; *all = *idle = *own = 0;
+    if (GetSystemTimes(&i, &k, &u)) { *all = v(k) + v(u); *idle = v(i); }
+    if (GetProcessTimes(GetCurrentProcess(), &a, &b, &k, &u)) *own = v(k) + v(u);
+}
+static void pc_cpu_say(void)
+{
+    unsigned long long all, idle, own; pc_cpu_read(&all, &idle, &own);
+    const double n = (double)(all - s_cpu_all0);
+    MEMORYSTATUSEX m; m.dwLength = sizeof m; m.ullAvailPhys = 0; GlobalMemoryStatusEx(&m);
+    if (!s_cpu_ms0 || n <= 0) return;
+    const double busy = 100.0 * (n - (double)(idle - s_cpu_idle0)) / n, mine = 100.0 * (double)(own - s_cpu_own0) / n;
+    fprintf(stderr, "[stall] the PC in the last %.1f s: CPUs %.0f%% busy, %.0f%% of it by other programs; %llu MB of memory free\n",
+            (GetTickCount64() - s_cpu_ms0) * 0.001, busy, busy > mine && busy > 0 ? 100.0 * (busy - mine) / busy : 0.0, m.ullAvailPhys >> 20);
+}
+
 static void stall_dump_check(unsigned long long presents_total, bool suspended = false)
 {
     static int on = -1;
@@ -841,7 +862,11 @@ static void stall_dump_check(unsigned long long presents_total, bool suspended =
     if (!on) return;
     static unsigned long long last_n = 0; static ULONGLONG last_ms = 0; static int dumped = 0;
     const ULONGLONG now = GetTickCount64();
-    if (suspended || presents_total != last_n) { last_n = presents_total; last_ms = now; dumped = 0; return; }
+    if (suspended || presents_total != last_n) {
+        last_n = presents_total; last_ms = now; dumped = 0;
+        if (now - s_cpu_ms0 > 1000) { pc_cpu_read(&s_cpu_all0, &s_cpu_idle0, &s_cpu_own0); s_cpu_ms0 = now; }
+        return;
+    }
     /* GT5P_STALL_MS lowers the first snapshot threshold for short recoverable
      * stalls in diagnostic runs. Normal play keeps the 3/8-second thresholds. */
     static unsigned threshold = 0;
@@ -885,6 +910,7 @@ static void stall_dump_check(unsigned long long presents_total, bool suspended =
     }
     fprintf(stderr, "[stall] no present for %llu ms after %llu presents\n",
             (unsigned long long)(now - last_ms), presents_total);
+    pc_cpu_say();
     dump_threads_now(1);
     /* Each SPURS pool lane's host call stack (offsets from the executable
      * base, or module!offset), so a lane that holds still between snapshots

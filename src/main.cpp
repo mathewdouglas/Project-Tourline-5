@@ -948,6 +948,10 @@ static int locate_project_root(void)
  *   one before.
  *   PS3_PPU_PRIO_LOW_MAX=2240: only up to the frame thread's priority; the
  *   whole band (=0) cost about 1 FPS in quiet races.
+ *   PS3_PPU_PRIO_REST=below: the rest of the band. The frame thread goes to
+ *   2944 for a moment in every picture and waits for workers at 2614-2629; at
+ *   idle (the level before 0.8.10) it stood still for seconds while another
+ *   program kept the CPUs busy, in menus too.
  * - PS3_USLEEP_SKIP_LR: skip the title's frame-pacer sleep (Phase 106);
  *   GT5P_PACER_PAD=1 keeps it.
  * - PAD_MILESTONE_FILES, RSX_SCOPE_LABELS, GT5P_SCREEN_ROLES,
@@ -1087,6 +1091,7 @@ static void apply_env_defaults()
         {"PS3_PPU_CORES",        "topo-ht",          true},
         {"PS3_PPU_PRIO_LOW",     "above",            gt5},
         {"PS3_PPU_PRIO_LOW_MAX", "2240",             gt5},
+        {"PS3_PPU_PRIO_REST",    "below",            gt5},
         {"PS3_USLEEP_SKIP_LR",   GT5P_PACER_LR,      pacer},
         {"PAD_MILESTONE_FILES",  GT5P_SCREEN_FILES,  race_scope},
         {"RSX_SCOPE_LABELS",     GT5P_SCOPE_LABELS,  race_scope},

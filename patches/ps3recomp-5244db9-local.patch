@@ -46760,10 +46760,10 @@ index 0000000..2691dd9
 +
 diff --git a/libs/video/d3d12/shader_cache.inc b/libs/video/d3d12/shader_cache.inc
 new file mode 100644
-index 0000000..3a84fd9
+index 0000000..4219a23
 --- /dev/null
 +++ b/libs/video/d3d12/shader_cache.inc
-@@ -0,0 +1,1335 @@
+@@ -0,0 +1,1341 @@
 +/* Part of rsx_d3d12_backend.c: compiled shaders: the files, the compilers and their threads. */
 +
 +/* RSX_DXBC_BUNDLE (on; =0 off): every source-keyed shader of the cache in one file.
@@ -47605,7 +47605,11 @@ index 0000000..3a84fd9
 + * idle: on a cold new track, worst race frames fell from 638/495 to 266/198 ms with idle builders,
 + * total excess equal or lower. Outside races idle doubled the hitches (menus and loading need
 + * their compiles sooner), so only race scope changes it; a frame waiting on a job keeps the
-+ * normal priority. below, lowest: that instead; same: the normal priority always (0.1.4). */
++ * normal priority. below, lowest: that instead; same: the normal priority always (0.1.4).
++ * Default lowest since 0.8.10: at idle no job gets done while other programs keep the CPUs busy, and
++ * the page after a race or GT5's demo waits for them: 17 s, not 1 (24 busy programs, 12 CPUs). The
++ * title's threads that used to be at idle too are below normal now (PS3_PPU_PRIO_REST), so the
++ * builders are still behind all of them. A title without that setting keeps idle. */
 +static int rsx_race_scope_now(void);   /* PSO queue: from a race load to the next menu */
 +/* Deferred pipeline records (RSX_PSO_DEFER): see pso_defer_put. */
 +static void pso_defer_kick(void);
@@ -47615,7 +47619,9 @@ index 0000000..3a84fd9
 +    static int p = 99;
 +    if (p == 99) {
 +        const char* e = getenv("RSX_SHADER_WORKER_PRIO_RACE");
-+        p = !e || !*e || !strcmp(e, "idle") ? THREAD_PRIORITY_IDLE
++        const char* g = getenv("PS3_PPU_PRIO_REST"); const int up = g && *g && strcmp(g, "idle") != 0;
++        p = !e || !*e ? (up ? THREAD_PRIORITY_LOWEST : THREAD_PRIORITY_IDLE)
++          : !strcmp(e, "idle") ? THREAD_PRIORITY_IDLE
 +          : !strcmp(e, "lowest") ? THREAD_PRIORITY_LOWEST
 +          : !strcmp(e, "below") ? THREAD_PRIORITY_BELOW_NORMAL : 98;   /* 98: same */
 +    }
@@ -122091,7 +122097,7 @@ index 2e760ea..a430c54 100644
  
  #ifdef _WIN32
 diff --git a/runtime/syscalls/sys_ppu_thread.c b/runtime/syscalls/sys_ppu_thread.c
-index fb3906a..3f913d9 100644
+index fb3906a..40e8cb7 100644
 --- a/runtime/syscalls/sys_ppu_thread.c
 +++ b/runtime/syscalls/sys_ppu_thread.c
 @@ -14,8 +14,8 @@
@@ -122195,12 +122201,7 @@ index fb3906a..3f913d9 100644
 +                if (h_evt) CloseHandle(h_evt);
 +                if (h_thr) CloseHandle(h_thr);
 +                return 0;
- #else
--    pthread_mutex_lock(&info->finish_mutex);
--    info->finished = 1;
--    pthread_cond_signal(&info->finish_cond);
--    pthread_mutex_unlock(&info->finish_mutex);
--    return NULL;
++#else
 +                pthread_mutex_destroy(&info->finish_mutex);
 +                pthread_cond_destroy(&info->finish_cond);
 +                info->state = PPU_THREAD_STATE_FREE;
@@ -122219,7 +122220,12 @@ index fb3906a..3f913d9 100644
 +        table_unlock();
 +        if (!exit_fix && info->finish_event) SetEvent(info->finish_event);
 +        return 0;
-+#else
+ #else
+-    pthread_mutex_lock(&info->finish_mutex);
+-    info->finished = 1;
+-    pthread_cond_signal(&info->finish_cond);
+-    pthread_mutex_unlock(&info->finish_mutex);
+-    return NULL;
 +        if (exit_fix) {
 +            pthread_mutex_lock(&info->finish_mutex);
 +            info->finished = 1;
@@ -122287,7 +122293,7 @@ index fb3906a..3f913d9 100644
      *name = t->name;
      return 1;
  }
-@@ -314,13 +397,290 @@ void ppu_prof_stamp(void* vctx, unsigned lr)
+@@ -314,13 +397,317 @@ void ppu_prof_stamp(void* vctx, unsigned lr)
      ppu_thread_info* t = (ppu_thread_info*)p;
      int in_range = (t >= g_ppu_threads && t < g_ppu_threads + PPU_THREAD_MAX);
      if (!in_range) { s_prof_main_pc = lr; return; }
@@ -122449,6 +122455,21 @@ index fb3906a..3f913d9 100644
 +/* Per-slot cached Windows priority level (avoids global SRWLOCK + 256-slot
 + * linear scan on every sys_ppu_thread_set_priority). -999 = unset. */
 +static int s_host_prio_lvl[PPU_THREAD_MAX];
++/* PS3_PPU_PRIO_REST: the host level of the guest's lowest band above PS3_PPU_PRIO_LOW_MAX: "idle"
++ * (default), "lowest" or "below" (normal). At idle any ordinary program that keeps the CPUs busy
++ * holds the title up for seconds: GT5's frame thread goes to 2944 for a moment in every picture,
++ * menus too, and waits for its workers at 2614-2629. With twelve busy programs on twelve CPUs a
++ * menu stood still for 3 s (GT5, 2026-12-28). */
++static volatile int s_prio_rest = 1;           /* 1: not read yet (no level of ours) */
++static int prio_rest(void)
++{
++    if (s_prio_rest == 1) {
++        const char* r = getenv("PS3_PPU_PRIO_REST");
++        s_prio_rest = r && !_stricmp(r, "lowest") ? THREAD_PRIORITY_LOWEST
++                    : r && !_stricmp(r, "below") ? THREAD_PRIORITY_BELOW_NORMAL : THREAD_PRIORITY_IDLE;
++    }
++    return s_prio_rest;
++}
 +static void host_apply_prio_ex(int slot, HANDLE h, int32_t prio, int may_skip)
 +{
 +    int n = host_sched_cores();
@@ -122479,9 +122500,9 @@ index fb3906a..3f913d9 100644
 +                  : prio < 400   ? THREAD_PRIORITY_ABOVE_NORMAL
 +                  : prio < 800   ? THREAD_PRIORITY_NORMAL
 +                  : prio < 1000  ? THREAD_PRIORITY_BELOW_NORMAL
-+                  : prio <= 1001 ? THREAD_PRIORITY_LOWEST
++                  : prio <= 1001 ? (prio_rest() > THREAD_PRIORITY_LOWEST ? prio_rest() : THREAD_PRIORITY_LOWEST)
 +                  : (low_max <= 0 || prio <= low_max) ? low
-+                  :                THREAD_PRIORITY_IDLE;
++                  :                prio_rest();
 +    /* PS3_PRIO_CACHE (on; =0 off): a thread whose host level is already this
 +     * one is left alone. GT5's game thread changes its guest priority many
 +     * times a frame within one host band, and each change was three system
@@ -122519,6 +122540,18 @@ index fb3906a..3f913d9 100644
 +    SetThreadPriority(h, lvl);
 +}
 +static void host_apply_prio(int slot, HANDLE h, int32_t prio) { host_apply_prio_ex(slot, h, prio, 0); }
++/* Another level for that rest while the title runs (tests): applied to every thread at once. */
++void ppu_thread_set_prio_rest(int level)
++{
++    table_lock();
++    if (prio_rest() != level) {
++        s_prio_rest = level;
++        for (int i = 0; i < PPU_THREAD_MAX; i++)
++            if (g_ppu_threads[i].state == PPU_THREAD_STATE_RUNNING && g_ppu_threads[i].host_thread)
++                host_apply_prio_ex(i, g_ppu_threads[i].host_thread, g_ppu_threads[i].priority, 1);
++    }
++    table_unlock();
++}
 +#else
 +static int  host_sched_cores(void) { return 0; }
 +#endif
@@ -122581,7 +122614,7 @@ index fb3906a..3f913d9 100644
  int64_t sys_ppu_thread_create(ppu_context* ctx)
  {
      uint32_t tid_out_addr = LV2_ARG_PTR(ctx, 0);
-@@ -404,9 +764,9 @@ int64_t sys_ppu_thread_create(ppu_context* ctx)
+@@ -404,9 +791,9 @@ int64_t sys_ppu_thread_create(ppu_context* ctx)
          *out = be_id;
      }
  
@@ -122593,7 +122626,7 @@ index fb3906a..3f913d9 100644
      /* YDKJ: dump the worker arg-object: func_000750A8 (thread body) does
       * this=[arg+0x8], vtable=[arg+0xC], method=[vtable+0]. If this(+0x8) is null
       * the worker dispatches its job on a null object -> construction never runs. */
-@@ -441,6 +801,9 @@ int64_t sys_ppu_thread_create(ppu_context* ctx)
+@@ -441,6 +828,9 @@ int64_t sys_ppu_thread_create(ppu_context* ctx)
      unsigned _initflag = STACK_SIZE_PARAM_IS_A_RESERVATION;
      int _gate_this = (g_gate_on > 0 && entry >= 0x10000 && entry < 0x10000000);
      if (_gate_this) _initflag |= CREATE_SUSPENDED;
@@ -122603,7 +122636,7 @@ index fb3906a..3f913d9 100644
      t->host_thread = (HANDLE)_beginthreadex(NULL, 256u * 1024 * 1024,
                                    (unsigned (__stdcall*)(void*))ppu_host_thread_proc, t,
                                    _initflag, (unsigned*)&t->host_tid);
-@@ -460,6 +823,9 @@ int64_t sys_ppu_thread_create(ppu_context* ctx)
+@@ -460,6 +850,9 @@ int64_t sys_ppu_thread_create(ppu_context* ctx)
       * ponytail: two host levels only; map the full range if a title needs it. */
      if (priority < 256)
          SetThreadPriority(t->host_thread, THREAD_PRIORITY_ABOVE_NORMAL);
@@ -122613,7 +122646,7 @@ index fb3906a..3f913d9 100644
  #else
      /* Same reservation, for the same reason. This is the HOST stack the
       * recompiled C frames run on, not the guest stack (allocated above out of
-@@ -499,6 +865,12 @@ int64_t sys_ppu_thread_create(ppu_context* ctx)
+@@ -499,6 +892,12 @@ int64_t sys_ppu_thread_create(ppu_context* ctx)
  #endif
  
      table_unlock();
@@ -122626,7 +122659,7 @@ index fb3906a..3f913d9 100644
      return CELL_OK;
  }
  
-@@ -514,34 +886,41 @@ int64_t sys_ppu_thread_exit(ppu_context* ctx)
+@@ -514,34 +913,41 @@ int64_t sys_ppu_thread_exit(ppu_context* ctx)
      fprintf(stderr, "[SYS] sys_ppu_thread_exit(tid=%llu status=%llu)\n",
              (unsigned long long)tid, (unsigned long long)status);
  
@@ -122683,7 +122716,7 @@ index fb3906a..3f913d9 100644
      return CELL_OK;
  }
  
-@@ -555,7 +934,7 @@ int64_t sys_ppu_thread_join(ppu_context* ctx)
+@@ -555,7 +961,7 @@ int64_t sys_ppu_thread_join(ppu_context* ctx)
  {
      uint64_t tid          = LV2_ARG_U64(ctx, 0);
      uint32_t status_addr  = LV2_ARG_PTR(ctx, 1);
@@ -122692,7 +122725,7 @@ index fb3906a..3f913d9 100644
  
      table_lock();
      ppu_thread_info* t = find_thread(tid);
-@@ -600,8 +979,17 @@ int64_t sys_ppu_thread_join(ppu_context* ctx)
+@@ -600,8 +1006,17 @@ int64_t sys_ppu_thread_join(ppu_context* ctx)
  #endif
      }
  
@@ -122711,7 +122744,7 @@ index fb3906a..3f913d9 100644
      table_lock();
      CloseHandle(t->host_thread);
      CloseHandle(t->finish_event);
-@@ -684,7 +1072,13 @@ static unsigned long g_cdl_hits;
+@@ -684,7 +1099,13 @@ static unsigned long g_cdl_hits;
  static uint32_t g_yield_ctr;
  static uint32_t g_cdl_v0, g_cdl_s0, g_cdl_s1, g_cdl_s6;
  
@@ -122726,7 +122759,7 @@ index fb3906a..3f913d9 100644
  {
      /* PS1_SPINWAIT=1: who is yielding, and what is it waiting for?
       *
-@@ -710,7 +1104,7 @@ int64_t sys_ppu_thread_yield(ppu_context* ctx)
+@@ -710,7 +1131,7 @@ int64_t sys_ppu_thread_yield(ppu_context* ctx)
            static unsigned long n;
            extern uint32_t vm_read32(uint64_t);
            const uint32_t r30 = (uint32_t)ctx->gpr[30];
@@ -122735,7 +122768,7 @@ index fb3906a..3f913d9 100644
                fprintf(stderr, "[spinwait] n=%lu lr=%08X ctr=%08X r2=%08X"
                                " r30=%08X w0=%08X w88=%08X r31=%08X\n",
                        n, (uint32_t)ctx->lr, (uint32_t)ctx->ctr,
-@@ -891,7 +1285,7 @@ int64_t sys_ppu_thread_yield(ppu_context* ctx)
+@@ -891,7 +1312,7 @@ int64_t sys_ppu_thread_yield(ppu_context* ctx)
                        for (int z = 0; z < n1; z++) if (seen_a1[z] == a1) f1 = 1;
                        if (!f0 && n0 < 8) seen_a0[n0++] = a0;
                        if (!f1 && n1 < 8) seen_a1[n1++] = a1;
@@ -122744,7 +122777,7 @@ index fb3906a..3f913d9 100644
                            fprintf(stderr, "[loopwatch] n=%lu pc=0x%08X"
                                            " a0=%08X a1=%08X a3=%08X"
                                            " distinct[a0=%d a1=%d]\n",
-@@ -906,31 +1300,17 @@ int64_t sys_ppu_thread_yield(ppu_context* ctx)
+@@ -906,31 +1327,17 @@ int64_t sys_ppu_thread_yield(ppu_context* ctx)
                      g_cdl_s1 = vm_read32(sb + 0x44u);
                      g_cdl_s6 = vm_read32(sb + 0x58u);
                  } }
@@ -122782,7 +122815,7 @@ index fb3906a..3f913d9 100644
                          static const uint32_t probe[6] = {
                              0xBFC52B80u, 0xBFC52BC0u, 0xBFC52C00u, 0xBFC52C40u,
                              0xBFC04680u, 0xBFC046A0u };
-@@ -941,13 +1321,6 @@ int64_t sys_ppu_thread_yield(ppu_context* ctx)
+@@ -941,13 +1348,6 @@ int64_t sys_ppu_thread_yield(ppu_context* ctx)
                          for (int q = 0; q < 6; q++)
                              fprintf(stderr, " %08X=%d", probe[q],
                                      seen[(probe[q] - 0xBFC00000u) >> 6]);
@@ -122796,7 +122829,7 @@ index fb3906a..3f913d9 100644
                          { static unsigned char gate[4];
                            const uint32_t phys = pc & 0x1FFFFFu;
                            if (phys < 0x100u) {
-@@ -958,14 +1331,6 @@ int64_t sys_ppu_thread_yield(ppu_context* ctx)
+@@ -958,14 +1358,6 @@ int64_t sys_ppu_thread_yield(ppu_context* ctx)
                            }
                            fprintf(stderr, "  A-gate=%d B-gate=%d C-gate=%d other-low=%d",
                                    gate[0], gate[1], gate[2], gate[3]); }
@@ -122811,7 +122844,7 @@ index fb3906a..3f913d9 100644
                          { extern uint32_t vm_read32(uint64_t);
                            const uint32_t ram = vm_read32(0x001BC35Cu);
                            static const uint32_t sl[5] = { 0xB218u, 0xB21Cu, 0xB220u,
-@@ -974,33 +1339,12 @@ int64_t sys_ppu_thread_yield(ppu_context* ctx)
+@@ -974,33 +1366,12 @@ int64_t sys_ppu_thread_yield(ppu_context* ctx)
                            for (int q = 0; q < 5; q++)
                                fprintf(stderr, " %08X",
                                        __builtin_bswap32(vm_read32(ram + sl[q])));
@@ -122845,7 +122878,7 @@ index fb3906a..3f913d9 100644
                            fprintf(stderr, "  in_cdloop=%lu", g_cdl_hits);
                            if (g_cdl_hits)
                                fprintf(stderr, " r3000[v0=%u s0=%d s1=%u s6=%u]%s",
-@@ -1040,16 +1384,6 @@ int64_t sys_ppu_thread_yield(ppu_context* ctx)
+@@ -1040,16 +1411,6 @@ int64_t sys_ppu_thread_yield(ppu_context* ctx)
                                100.0 * (double)cnt[best] / (double)total);
                        cnt[best] = 0;   /* consume for this report */
                    }
@@ -122862,7 +122895,7 @@ index fb3906a..3f913d9 100644
                    { uint32_t top = 0; unsigned long tv = 0;
                      for (int q = 0; q < NB; q++)
                          if (cnt[q] > tv) { tv = cnt[q]; top = key[q]; }
-@@ -1076,6 +1410,15 @@ int64_t sys_ppu_thread_yield(ppu_context* ctx)
+@@ -1076,6 +1437,15 @@ int64_t sys_ppu_thread_yield(ppu_context* ctx)
                }
            }
        } }
@@ -122878,7 +122911,7 @@ index fb3906a..3f913d9 100644
      (void)ctx;
  #ifdef _WIN32
      SwitchToThread();
-@@ -1155,6 +1498,9 @@ int64_t sys_ppu_thread_set_priority(ppu_context* ctx)
+@@ -1155,6 +1525,9 @@ int64_t sys_ppu_thread_set_priority(ppu_context* ctx)
      }
  
      t->priority = priority;
@@ -122888,7 +122921,7 @@ index fb3906a..3f913d9 100644
      table_unlock();
      return CELL_OK;
  }
-@@ -1284,6 +1630,9 @@ void sys_ppu_thread_init(lv2_syscall_table* tbl)
+@@ -1284,6 +1657,9 @@ void sys_ppu_thread_init(lv2_syscall_table* tbl)
  
      /* Clear thread table */
      memset(g_ppu_threads, 0, sizeof(g_ppu_threads));
@@ -122898,7 +122931,7 @@ index fb3906a..3f913d9 100644
  
  #ifdef _WIN32
      if (!s_table_lock_init) {
-@@ -1303,3 +1652,14 @@ void sys_ppu_thread_init(lv2_syscall_table* tbl)
+@@ -1303,3 +1679,14 @@ void sys_ppu_thread_init(lv2_syscall_table* tbl)
      lv2_syscall_register(tbl, SYS_PPU_THREAD_GET_STACK_INFORMATION, sys_ppu_thread_get_stack_information);
      lv2_syscall_register(tbl, SYS_PPU_THREAD_RENAME,              sys_ppu_thread_rename);
  }

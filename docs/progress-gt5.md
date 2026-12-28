@@ -1,5 +1,28 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-28, `feature/0.8.9-record`: menus froze and loads hung while other programs were busy (`PS3_PPU_PRIO_REST=below`, `RSX_SHADER_WORKER_PRIO_RACE=lowest`; `idle` for both as in 0.8.9). Not released yet.**
+
+- **Reported by the user** on 0.8.9 (02.11, F1 page open, GT5's demo): 40, 88 and 45 pictures in 5 s, and 23.6 s until the page after the demo. In their two debug reports the frame thread `gFKsE` had no CPU time at all and the whole
+  game 2.3 of 12 CPUs; three of four freeze stacks end where that thread lowers its own priority. F1 has no part in it. Which program was busy cannot be told from the reports; 752 MB of memory were free.
+- **Cause:** guest priorities above 2240 ran at Windows' idle level, which gets a CPU only when no other program wants it. GT5's frame thread goes to 2944 for a moment in every picture, menus too (a guest lock puts the saved priority
+  back), and it waits for workers at 2614 to 2629. On 2026-11-14 only its usual 2240 was lifted. The level is as old as the port. The effect builders were set to idle in races in 0.1.5, and leaving the demo counts as a race.
+- **Now** the rest of that band and 1000/1001, the title's main thread, run below normal (9; ordinary programs have 8), and the builders in races at lowest (8). The order among the game's own threads is the same.
+- **Seen** on 02.11 beside 24 programs that keep 12 CPUs busy, from the opening demo to the arcade's car page:
+
+  | | Runs | Page loads, s |
+  | --- | --- | --- |
+  | 0.8.9's levels, no load | 1 | 0.4, 1.6, 0.5, 0.4 |
+  | 0.8.9's levels | 2 | 55 and 61: until the load ended |
+  | the band at lowest | 2 | 15 and 18 for the first |
+  | the band below normal, builders at idle | 3 | 3.5, 3.5, 12 to 21, 3 to 17 |
+  | **both** | 7 | 0.6, 2.2, 0.8, 0.7 |
+
+  One of the seven had 144 pictures in one 5 s stretch; it did not come back in the three made to catch it. 01.04, the same load: with 0.8.9's levels it stayed on the loading logo (one run); now every page in two runs, one stop of 0.6 s.
+- **Races cost nothing:** crowded Monza on 01.04, 8 logical CPUs, uncapped, the band switched inside the race (`PS3_PPU_PRIO_REST=3 GT5P_AB=8f`): -1.3%, +1.3%, +0.8% FPS, 271 pairs. Whole runs, both settings, three a side: 70.2 and
+  73.6 FPS, with 65 to 77 within a side. In November the whole band at lowest had cost about 1 FPS in quiet races. **Not checked:** four CPUs or fewer (the mapping is off there), a race on a new track with a cold shader cache.
+- **Tried, no gain:** Direct3D's own background threads from idle to lowest.
+- **For the next report:** a freeze dump starts with how busy the PC was and how much of that were other programs, and the memory left. `scripts/diag/starved.py gt5 10` lists the threads that were ready but got no CPU.
+
 **2026-12-28, `feature/0.8.9-record`: 0.8.9 built from `7b4dca00` and published. Gate passed; the scan has labels of earlier releases only, accepted by the user.**
 
 - **Three starts.** `fdecf8d9` stopped at the lift: `src/gen/ppu_hle_nids.cpp` lacked the two pad helpers of the RA stick. `b07c1302` stopped at the final 02.11 build: the launcher was compiled with the game's
