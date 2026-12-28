@@ -1,6 +1,6 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
-**2026-12-28, `feature/0.8.9-record`: 0.8.9 built from `7b4dca00`. Gate passed; the scan has labels of earlier releases only. Not tagged or published yet.**
+**2026-12-28, `feature/0.8.9-record`: 0.8.9 built from `7b4dca00` and published. Gate passed; the scan has labels of earlier releases only, accepted by the user.**
 
 - **Three starts.** `fdecf8d9` stopped at the lift: `src/gen/ppu_hle_nids.cpp` lacked the two pad helpers of the RA stick. `b07c1302` stopped at the final 02.11 build: the launcher was compiled with the game's
   profile, and its stand-in `pad_keyboard_set_vk` counted as a changed function; `pgocc.py` leaves the launcher out now. A download that timed out was simply tried again.
