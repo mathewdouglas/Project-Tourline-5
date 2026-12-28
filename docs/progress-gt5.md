@@ -23,6 +23,20 @@
 - **Tried, no gain:** Direct3D's own background threads from idle to lowest.
 - **For the next report:** a freeze dump starts with how busy the PC was and how much of that were other programs, and the memory left. `scripts/diag/starved.py gt5 10` lists the threads that were ready but got no CPU.
 
+**2026-12-28, `feature/0.8.10-wine`: Linux Wine / Proton compatibility pass (`PT5_WINE`: auto via `ntdll!wine_get_version`, `0` native Windows rollback, `1` force Wine paths for tests; `PT5_UI_D2D_SW`: auto software Direct2D fallback, `1` force software, `0` disable).**
+
+- **Detection & diagnostics (`src/pt5_wine.h`, runtime `include/ps3emu/wine_host.h`):** Both `tourline5.exe` and the game engines detect Wine/Proton via `ntdll!wine_get_version` / `wine_get_host_version`, log `[wine]` at startup, and include `Compatibility layer: Wine ...` in crash reports (`launcher/crash_report.h`).
+- **Write-watch avoidance (`vm.h`, `d3d12/textures.inc`):** Wine emulates `MEM_WRITE_WATCH` with `PROT_READ` + `SIGSEGV` page faults on every write to the 4 GiB guest arena. Under Wine, `MEM_WRITE_WATCH` and `GetWriteWatch` are now skipped by default so texture tracking uses the hash path (`RSX_TEX_WRITE_WATCH=1` or `PT5_WINE=0` forces it back on).
+- **Dynamic Windows-only imports & skipped host polls:**
+  - `launcher/crash_report.h` drops its static `wevtapi.lib` import, loads `wevtapi.dll` dynamically, and skips Windows Event Log polling under Wine (`PT5_REPORT_WINDOWS_EVENTS=1` or `PT5_WINE=0` restores it).
+  - `src/gt5p_unpark.cpp` skips the Windows core-parking watcher under Wine (`GT5P_UNPARK=1` or `PT5_WINE=0` forces it).
+  - `src/main.cpp` loads `SetProcessInformation` dynamically and skips `ProcessPowerThrottling` under Wine (`GT5P_POWER_THROTTLE=0` or `PT5_WINE=0` forces it).
+- **DXGI / Direct2D / file browser polish:**
+  - `src/gt5p_settings.cpp` loads `dxgi.dll` with `LOAD_LIBRARY_SEARCH_DEFAULT_DIRS` (matching `d3d12.dll` when DXVK/VKD3D-Proton DLLs sit beside the exe), and `gt5p_settings.cpp`, `launcher/hub.h`, and `d3d12/window_device.inc` fall back from `IDXGIFactory6` to `IDXGIFactory1::EnumAdapters1` so GPU vendor/VRAM detection works on every DXGI layer.
+  - `launcher/ui/ui.cpp` falls back to `D2D1_RENDER_TARGET_TYPE_SOFTWARE` if hardware Direct2D target creation or 3 consecutive `EndDraw` calls fail (`PT5_UI_D2D_SW`); `launcher/ui/draw.h` probes system fonts (`Segoe UI` -> `Arial` -> `Liberation Sans` -> `DejaVu Sans` -> `Tahoma` -> `Noto Sans`) if `IDWriteFactory5` fails.
+  - `launcher/file_browser.h` adds `Linux Home (Z:\home)` and `Removable / SD Card (Z:\run\media)` shortcuts when running under Wine.
+- **Docs & offline tests:** [docs/linux-wine.md](linux-wine.md) and `scripts/test/wine_compat.py` (passed alongside `launcher_build.py`, `launcher_ui.py` 114/114, `crash_report_events.py`, `unpark.py`, `fg_refresh_guard.py`, `setup_runtime.py --check`, and fresh `5244db9` patch apply). **Not yet tested on live Linux Wine / Proton** — live Steam Deck / Linux verification is the next step.
+
 **2026-12-28, `feature/0.8.9-record`: 0.8.9 built from `7b4dca00` and published. Gate passed; the scan has labels of earlier releases only, accepted by the user.**
 
 - **Three starts.** `fdecf8d9` stopped at the lift: `src/gen/ppu_hle_nids.cpp` lacked the two pad helpers of the RA stick. `b07c1302` stopped at the final 02.11 build: the launcher was compiled with the game's

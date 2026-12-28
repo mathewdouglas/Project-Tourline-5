@@ -141,12 +141,28 @@ struct Shared2D {
         s->Close();
         return g;
     }
+    const wchar_t* fallback_family() {
+        static std::wstring family;
+        static bool probed = false;
+        if (!probed) {
+            probed = true;
+            family = L"Segoe UI";
+            Ref<IDWriteFontCollection> sys;
+            if (SUCCEEDED(write->GetSystemFontCollection(sys.put(), FALSE)) && sys) {
+                for (const wchar_t* name : {L"Segoe UI", L"Arial", L"Liberation Sans", L"DejaVu Sans", L"Tahoma", L"Noto Sans"}) {
+                    UINT32 idx = 0; BOOL exists = FALSE;
+                    if (SUCCEEDED(sys->FindFamilyName(name, &idx, &exists)) && exists) { family = name; break; }
+                }
+            }
+        }
+        return family.c_str();
+    }
     IDWriteTextFormat* format(const Style& s) {
         auto& f = formats[{(int)s.face, s.size}];
         if (!f) {
             const wchar_t* names[] = {L"PT5 Archivo Text", L"PT5 Archivo Medium", L"PT5 Archivo Title"};
             const DWRITE_FONT_WEIGHT weights[] = {DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_FONT_WEIGHT_SEMI_BOLD};
-            write->CreateTextFormat(fonts ? names[(int)s.face] : L"Segoe UI", fonts.p, fonts ? DWRITE_FONT_WEIGHT_NORMAL : weights[(int)s.face],
+            write->CreateTextFormat(fonts ? names[(int)s.face] : fallback_family(), fonts.p, fonts ? DWRITE_FONT_WEIGHT_NORMAL : weights[(int)s.face],
                                     DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, s.size, L"en-us", f.put());
         }
         return f.p;

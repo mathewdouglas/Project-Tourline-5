@@ -10,6 +10,7 @@
  *   GT5P_UNPARK=0     never tie; 1 (default); 2: only log, tie nothing
  * The log has "[parked]" lines, also one a minute (at most 10) when CPUs slept while the game was slow. */
 #include "gt5p_unpark_core.h"
+#include "pt5_wine.h"
 
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
@@ -170,6 +171,10 @@ DWORD WINAPI watch(LPVOID arg)
 void gt5p_unpark_start(void)
 {
     const char* e = getenv("GT5P_UNPARK");
+    if (pt5_wine_active() && !(e && *e)) {
+        fprintf(stderr, "[parked] skipped under Wine (GT5P_UNPARK=1 to force)\n");
+        return;
+    }
     const int mode = e && *e ? atoi(e) : 1;
     if (!mode) return;
     s_query = (QueryFn)(void*)GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "NtQuerySystemInformation");

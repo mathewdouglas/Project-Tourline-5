@@ -72,6 +72,8 @@ struct Ui {
     PadThread pads;
     std::thread loader; std::atomic<bool> stop_loading{false};
     Ref<ID2D1HwndRenderTarget> target;
+    bool d2d_sw = false;
+    int d2d_fail_streak = 0;
     float scale = 1, dpi = 1;
     bool dirty = true, front = false, tracking = false, sizing = false;
     std::atomic<bool> controller{false}, closing{false};
@@ -95,8 +97,20 @@ struct Ui {
         RECT r; GetClientRect(hwnd, &r);
         for (auto& p : app->pictures) p.bitmap.reset();
         app->c.target(nullptr);
-        if (FAILED(app->shared.d2d->CreateHwndRenderTarget(D2D1::RenderTargetProperties(D2D1_RENDER_TARGET_TYPE_DEFAULT, D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_IGNORE), 96, 96),
-                D2D1::HwndRenderTargetProperties(hwnd, {(UINT32)std::max(1L, r.right), (UINT32)std::max(1L, r.bottom)}), target.put()))) return false;
+        // PT5_UI_D2D_SW=1 forces software Direct2D; =0 disables automatic fallback.
+        const char* sw_env = getenv("PT5_UI_D2D_SW");
+        const bool force_sw = (sw_env && sw_env[0] == '1' && !sw_env[1]);
+        const bool allow_sw = !(sw_env && sw_env[0] == '0' && !sw_env[1]);
+        const auto hwnd_props = D2D1::HwndRenderTargetProperties(hwnd, {(UINT32)std::max(1L, r.right), (UINT32)std::max(1L, r.bottom)});
+        const auto px = D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_IGNORE);
+        HRESULT hr = E_FAIL;
+        if (!force_sw && !d2d_sw)
+            hr = app->shared.d2d->CreateHwndRenderTarget(D2D1::RenderTargetProperties(D2D1_RENDER_TARGET_TYPE_DEFAULT, px, 96, 96), hwnd_props, target.put());
+        if (FAILED(hr) && (force_sw || allow_sw)) {
+            hr = app->shared.d2d->CreateHwndRenderTarget(D2D1::RenderTargetProperties(D2D1_RENDER_TARGET_TYPE_SOFTWARE, px, 96, 96), hwnd_props, target.put());
+            if (SUCCEEDED(hr)) d2d_sw = true;
+        }
+        if (FAILED(hr)) return false;
         app->c.target(target.p); app->c.dpi = scale;
         return true;
     }
@@ -107,7 +121,12 @@ struct Ui {
         target->BeginDraw();
         target->SetTransform(D2D1::Matrix3x2F::Scale(scale, scale));
         const bool more = app->draw(size.width / scale, size.height / scale, seconds());
-        if (target->EndDraw() != S_OK) { target.reset(); return true; }
+        if (target->EndDraw() != S_OK) {
+            target.reset();
+            if (++d2d_fail_streak >= 3) d2d_sw = true;
+            return true;
+        }
+        d2d_fail_streak = 0;
         return more;
     }
     void point(LPARAM l) { app->mouse_x = GET_X_LPARAM(l) / scale; app->mouse_y = GET_Y_LPARAM(l) / scale; dirty = true; }

@@ -41,6 +41,7 @@
 #include "gt5p_glyphs.h"
 #include "gt5p_keymap.h"
 #include "gt5p_dpi.h"
+#include "pt5_wine.h"
 #include "gt5p_lod.h"
 #include "gt5p_reflect.h"
 #include "gt5p_autodetail.h"
@@ -1277,18 +1278,31 @@ int main(int argc, char* argv[])
         if (!tr || tr[0] != '0') timeBeginPeriod(1);
     }
 
+    /* Log Wine / Proton once so Linux reports show the compatibility layer immediately. */
+    {
+        char wine[160] = {};
+        if (pt5_wine_describe(wine, sizeof wine))
+            fprintf(stderr, "[wine] %s (PT5_WINE=0 to force native Windows paths)\n", wine);
+    }
+
     /* Windows 11 may run a program at reduced speed, and ignore the resolution
      * above, while another window covers it or has the focus (a handheld's quick
-     * menu does that). Ask it not to. GT5P_POWER_THROTTLE=1 leaves it to Windows. */
+     * menu does that). Ask it not to. GT5P_POWER_THROTTLE=1 leaves it to Windows.
+     * Loaded dynamically and skipped under Wine (unless GT5P_POWER_THROTTLE=0). */
     {
         const char* pt = getenv("GT5P_POWER_THROTTLE");
-        if (!pt || pt[0] != '1') {
-            PROCESS_POWER_THROTTLING_STATE s = {};
-            s.Version = PROCESS_POWER_THROTTLING_CURRENT_VERSION;
-            s.ControlMask = 0x1u | 0x4u;   /* execution speed, ignore timer resolution */
-            if (!SetProcessInformation(GetCurrentProcess(), ProcessPowerThrottling, &s, sizeof s)) {
-                s.ControlMask = 0x1u;      /* Windows 10 knows only the first */
-                SetProcessInformation(GetCurrentProcess(), ProcessPowerThrottling, &s, sizeof s);
+        const bool skip_wine = pt5_wine_active() && !(pt && pt[0] == '0' && !pt[1]);
+        if (!skip_wine && (!pt || pt[0] != '1')) {
+            using SetProcInfoFn = BOOL (WINAPI*)(HANDLE, PROCESS_INFORMATION_CLASS, LPVOID, DWORD);
+            auto set_pi = (SetProcInfoFn)(void*)GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "SetProcessInformation");
+            if (set_pi) {
+                PROCESS_POWER_THROTTLING_STATE s = {};
+                s.Version = PROCESS_POWER_THROTTLING_CURRENT_VERSION;
+                s.ControlMask = 0x1u | 0x4u;   /* execution speed, ignore timer resolution */
+                if (!set_pi(GetCurrentProcess(), ProcessPowerThrottling, &s, sizeof s)) {
+                    s.ControlMask = 0x1u;      /* Windows 10 knows only the first */
+                    set_pi(GetCurrentProcess(), ProcessPowerThrottling, &s, sizeof s);
+                }
             }
         }
     }
