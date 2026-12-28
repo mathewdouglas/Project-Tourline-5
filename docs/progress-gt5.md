@@ -1,5 +1,15 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-28, `feature/0.8.9-record`: 0.8.9 built from `7b4dca00`. Gate passed; the scan has labels of earlier releases only. Not tagged or published yet.**
+
+- **Three starts.** `fdecf8d9` stopped at the lift: `src/gen/ppu_hle_nids.cpp` lacked the two pad helpers of the RA stick. `b07c1302` stopped at the final 02.11 build: the launcher was compiled with the game's
+  profile, and its stand-in `pad_keyboard_set_vk` counted as a changed function; `pgocc.py` leaves the launcher out now. A download that timed out was simply tried again.
+- **Gate** against 0.8.8, 720p, three races each, with the frame limit: Monza 59.94 and 59.74 FPS on 01.04, 59.80 and 58.83 on 02.11, alone 59.95 both. The first run of each scene, always 0.8.8's, was the slow one;
+  the first of all also loaded while old build folders were being deleted from the same drive (150 s to the race, not 60). Without the first runs the versions are level.
+- **VirusTotal:** Webroot on the ZIP and both engines, as ever; `Wacatac.B!ml` from Microsoft on `tourline5.exe`, as in 0.8.2, 0.8.4 and 0.8.5. DLLs 0. Defender here: no threats.
+- **ZIP:** 237,678,359 bytes, SHA-256 `1fb8c9ef5fbe3c1787838a4deede4b1c3a823a3846b6f6498e5eb86ca56613c5`.
+- **Disk:** the build folders of 0.6.3 to 0.8.7 were deleted at the user's request (every ZIP is on GitHub). A look at an old release's engine now starts from its ZIP.
+
 **2026-12-28, `feature/0.8.9-record`: the slow race is GT5's own demo: the Nordschleife at dawn (02.11). Where its rays' time goes; what did not help.**
 
 - **What it is:** left alone for about nine minutes after the start, the game shows this race by itself, always with the sun rising. The user came back to it twice; 15 to 28 game FPS at 3440x1440, DLAA, RT Full, Ultra.
