@@ -37,7 +37,7 @@ inline const std::vector<Group>& groups() {
              L"Draws the 3D picture smaller and scales it up. The race display stays at full size. Native keeps the full size and only "
              L"smooths edges, and SMAA does that on any graphics card.", PT5_INT(dlss_mode)},
             {L"Frame Generation", {{0, L"Off"}, {1, L"2x"}, {2, L"3x"}, {3, L"4x"}},
-             L"Adds made-up frames between the real ones for smoother motion. 2x needs a monitor of about 120 Hz. Adds a little input delay.", PT5_INT(frame_gen)},
+             L"Adds made-up frames between the real ones for smoother motion. On a monitor below 120 Hz, 2x works while the game is too slow to fill it. Adds a little input delay.", PT5_INT(frame_gen)},
             {L"Ray tracing", {{0, L"Off"}, {1, L"Contact shading"}, {2, L"Shading and reflections"}, {3, L"Shadows"}, {4, L"Standard"}, {5, L"Full"}},
              L"Experimental. The first two run on any graphics card. Standard traces sun shadows and car reflections, and Full adds bounced "
              L"light and night lights; they need an RTX or RX 6000 card or newer.", PT5_INT(ray_tracing)},

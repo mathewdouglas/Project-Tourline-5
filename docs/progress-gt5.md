@@ -1,5 +1,44 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-28, `feature/0.8.9-record`: Frame Generation comes on while the game is slow, can go above the monitor's rate, and costs far less (`RSX_FG_ADAPT`, `RSX_FG_OVER`, `RSX_FG_PACE`, `RSX_FG_OVERLAP`).**
+
+- **Asked for by the user:** a 100 Hz monitor, 48 FPS with RT Full, and Frame Generation stayed paused, because 2x of 60 does not fit. It should come on below 50 and pause at 50; and an option to
+  run it above what the monitor shows.
+- **On while slow (`RSX_FG_ADAPT`: 1; 0 as before):** once a second `rsx_fg_fit.h` compares the game's rate with what the monitor can show. On below 0.98 of the limit, off after two seconds at the limit,
+  up to 16 when it keeps coming back. A hitch counts as 1.3 usual frames at most, or a capped game with hitches would never pause it again. The FPS indicator shows which.
+- **Above the monitor (`RSX_FG_OVER`: 0; F1 "More than the monitor shows"):** always on, and pictures go out without waiting for the monitor.
+- **Evenly spaced (`RSX_FG_PACE`: 2; 0 at once, 1 the old wait, 3 also logs):** without vsync the real picture used to replace the made-up one at once. A thread now shows it half a period later, counted
+  from when the GPU is done. Measured with the user's settings: 17.1 ms between them, 16.8 wanted.
+- **Cost (`RSX_FG_OVERLAP`: 1; 0 as before):** Frame Generation had switched frames in flight off, so processor and graphics card took turns. Now the frame goes to the card before the output pass, and only
+  that pass waits for the picture before it. The game then draws into its own picture, not into the swap chain's, also at equal size.
+- **Why the output pass waits:** commands that write a swap-chain buffer may not run before the buffer shown before it was presented. A first form did, and the device was removed with
+  `0x887A002B` at the main menu.
+- **Measured** on the same road, 02.11, RTX 4060, 3440x1440, DLAA, HDR, RT Full, MSAA 4x, one run each:
+
+  | Frame Generation | Game FPS | Shown |
+  | --- | --- | --- |
+  | off | 37.1 and 37.7 | the same |
+  | 2x, before | 21.9 | 43 |
+  | 2x, now | 27.4 and 28.7 | 57 |
+
+- **Checked** on 02.11 at 1080p with FSR, 100 Hz, frame rate unlocked, RTX 4060: with "More than the monitor shows" and Vsync on 57 to 77 game FPS (the monitor would hold it at 50), the real picture
+  6.5 to 9 ms after the made-up one, within 0.5 ms of what was wanted; without it paused above 50. No renderer errors.
+- **Tests:** `scripts/test/fg_adapt.py` (new), `fg_refresh_guard.py`.
+- **Not checked:** 3x and 4x (they need an RTX 50; their made-up pictures are not spaced among themselves). Turned on in F1 without HDR and at the output's size, the cheaper way starts with the next start of
+  the game or change of resolution. At a low rate signs with text still warp in the made-up pictures.
+
+**2026-12-28, `feature/0.8.9-record`: cars at speed left dark patches on the road behind them with ray tracing (`RSX_RT_CAR_SHADE`: 1, the default; 0 as before).**
+
+- **Reported by the user** with two debug reports: Sarthe 2009, about 150 mph, RT Full, 27 to 41 FPS, a dark patch several metres behind the car ahead.
+- **Seen again** with their settings (3440x1440, DLAA, MSAA 4x, Frame Generation paused) from the bonnet behind an AI car at 149 mph: strips of shade behind the car, detached from it and one frame's
+  way apart. The car's sun shadow was where it belongs. At 100 mph and less it is hard to see.
+- **Cause:** the corner shading (AO) and bounce light of a road pixel are averaged over about 11 earlier pictures that follow the road. A car covers a place on the road for two or three pictures
+  at that speed. Its shade there is taken into the average while the car is on it and fades long after it has gone.
+- **Now** each traced part carries how far it went since the last picture (`RtInst.b.z`). A road pixel whose AO rays meet something moving starts its average anew, and so do the next few pictures there:
+  the share is kept in the fourth channel of the normal and depth history, below the 0.5 that means "itself moving". The sun was already taken without an average.
+- **Checked** on 02.11 in the same drive with 0 and 1 in turn: patches with 0, none with 1. A first form kept 30% of the average and left a faint smudge. Paused: both the same (mean difference 0.1 of 255).
+  **Not checked:** 01.04 at speed, night races, the cost (two more numbers a ray, no more rays except where the average is new).
+
 **2026-12-28, `feature/0.8.9-record`: a few FPS on 2.11's starting grid page with HDR on (`RSX_HDR_KEEP`: 1, the default; 0 as before).**
 
 - **Reported by the user** with a debug report: 7.6 FPS on the page before the race (Sarthe 2009, 3440x1440, HDR, RT Full, MSAA 4x), and normal again in the race.

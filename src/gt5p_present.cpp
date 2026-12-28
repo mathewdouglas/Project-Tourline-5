@@ -979,11 +979,13 @@ extern "C" volatile LONG g_gt5p_game_speed = 1;
  * timer advanced 30.300 s over 30.30 s of wall time between window shots. */
 static volatile LONG s_flip_interval_live = 0;
 
+extern "C" void rsx_d3d12_set_fg_base_fps(int fps);   /* Frame Generation fits 30 or 60 to the monitor */
 extern "C" void gt5p_set_flip_interval(int interval)
 {
     if (interval < 1) interval = 1;
     if (interval > 4) interval = 4;
     InterlockedExchange(&s_flip_interval_live, interval);
+    rsx_d3d12_set_fg_base_fps(interval > 1 ? 30 : 60);
 }
 
 static unsigned flip_interval(void)
@@ -995,6 +997,7 @@ static unsigned flip_interval(void)
         if (v < 1) v = 1;
         if (v > 4) v = 4;
         InterlockedCompareExchange(&s_flip_interval_live, v, 0);
+        rsx_d3d12_set_fg_base_fps(v > 1 ? 30 : 60);
     }
     return (unsigned)v;
 }

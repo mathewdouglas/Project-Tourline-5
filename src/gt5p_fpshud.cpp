@@ -31,6 +31,7 @@
 #include "gt5p_menu_sign.h"
 
 extern "C" {
+int rsx_d3d12_fg_paused(void);
 extern volatile LONG g_rsx_fg_active_gen;   /* rsx_d3d12_backend.c: 0 off, 1=2x, 2=3x, 3=4x */
 }
 
@@ -127,22 +128,6 @@ int parse_fg(const char* e)
     if (!_stricmp(e, "3x") || !strcmp(e, "3")) return 2;
     if (!_stricmp(e, "4x") || !strcmp(e, "4")) return 3;
     return 0;
-}
-
-/* Mirrors the backend's refresh guard (fg_fit_for_hz, RSX_FG_REFRESH_GUARD):
- * generated frames per real frame a `hz` display shows at 60 FPS. */
-unsigned fg_fit_for_hz(unsigned hz)
-{
-    unsigned fit = hz * 103u / 6000u;
-    fit = fit > 0 ? fit - 1u : 0u;
-    return fit > 3u ? 3u : fit;
-}
-
-bool fg_guard_on()
-{
-    static int on = -1;
-    if (on < 0) { const char* e = getenv("RSX_FG_REFRESH_GUARD"); on = !(e && e[0] == '0'); }
-    return on != 0;
 }
 
 unsigned monitor_hz()
@@ -449,7 +434,7 @@ void sample_fg(unsigned hz)
         s_met.fg_fps = s_met.fps * (double)s_met.fg_mult;
     } else if (req <= 0) {
         s_met.fg_state = FG_OFF;
-    } else if (fg_guard_on() && hz && fg_fit_for_hz(hz) == 0) {
+    } else if (rsx_d3d12_fg_paused()) {      /* the display has no room for more (RSX_FG_REFRESH_GUARD) */
         s_met.fg_state = FG_PAUSED;
     } else {
         s_met.fg_state = FG_STANDBY;

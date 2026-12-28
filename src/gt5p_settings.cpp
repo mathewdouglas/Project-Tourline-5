@@ -253,7 +253,7 @@ bool gt5p_player_name_ok(const std::string& v)
 bool known_key(std::string_view section, std::string_view key)
 {
     static const struct { const char* section; const char* key; } kKnown[] = {
-        {"video", "resolution"},     {"video", "msaa"},           {"video", "dlss"}, {"video", "upscaler"}, {"video", "frame_gen"}, {"video", "frame_gen_type"}, {"video", "ray_tracing"}, {"video", "rt_quality"}, {"video", "aspect"},
+        {"video", "resolution"},     {"video", "msaa"},           {"video", "dlss"}, {"video", "upscaler"}, {"video", "frame_gen"}, {"video", "frame_gen_type"}, {"video", "frame_gen_over"}, {"video", "ray_tracing"}, {"video", "rt_quality"}, {"video", "aspect"},
         {"video", "window"}, {"video", "shader_compiler"},
         {"video", "vsync"}, {"video", "vrr"}, {"video", "vram_budget"}, {"video", "hdr"}, {"video", "hdr_paper_white"}, {"video", "hdr_peak"}, {"video", "shader_cache"},
         {"video", "shader_indicator"}, {"video", "preload_indicator"}, {"video", "fps_indicator"}, {"video", "shader_precompile"}, {"video", "shader_warmup"}, {"video", "shader_warmup_before_start"}, {"video", "disc_shaders"}, {"video", "pipeline_async"}, {"video", "race_preload"}, {"video", "shader_interp"},
@@ -516,6 +516,7 @@ void parse_into(const toml::table& tbl, Gt5pSettings& s)
     }
     read_bool(tbl["video"]["vsync"], "video.vsync", s.vsync);
     read_bool(tbl["video"]["vrr"], "video.vrr", s.vrr);
+    read_bool(tbl["video"]["frame_gen_over"], "video.frame_gen_over", s.frame_gen_over);
     read_bool(tbl["video"]["vram_budget"], "video.vram_budget", s.vram_budget);
     read_bool(tbl["video"]["hdr"], "video.hdr", s.hdr);
     read_int_range(tbl["video"]["hdr_paper_white"], "video.hdr_paper_white", 80, 500, s.hdr_paper_white);
@@ -817,6 +818,7 @@ void apply_env(const Gt5pSettings& s)
     if (s.borderless) set_default_env("RSX_WINDOW_MODE", "borderless");
     set_default_env("RSX_PRESENT_SYNC", s.vsync ? "1" : "0");
     if (s.vrr) set_default_env("RSX_VRR", "1");
+    if (s.frame_gen_over) set_default_env("RSX_FG_OVER", "1");
     if (s.vram_budget) set_default_env("RSX_VRAM_BUDGET", "1");
     if (s.hdr) set_default_env("RSX_HDR", "1");
     { char n[16]; snprintf(n, sizeof n, "%d", s.hdr_paper_white); set_default_env("RSX_HDR_PAPER_WHITE", n); }
@@ -991,6 +993,7 @@ void reflect_env(Gt5pSettings& s)
         else s.rt_quality = 0;
     }
     if (const char* e = getenv("RSX_PRESENT_SYNC")) s.vsync = atoi(e) != 0;   /* as the backend reads it */
+    if (const char* e = getenv("RSX_FG_OVER")) s.frame_gen_over = e[0] == '1';
     { const char* e = getenv("RSX_VRR"); s.vrr = e && e[0] == '1' && !e[1]; }   /* only "1", as the backend */
     { const char* e = getenv("RSX_VRAM_BUDGET"); s.vram_budget = e && e[0] == '1'; }
     { const char* e = getenv("RSX_HDR"); s.hdr = e && e[0] && e[0] != '0'; }
@@ -1235,12 +1238,16 @@ bool gt5p_settings_save(const Gt5pSettings& s, const std::string& path)
          "# All three share the same shaders and apply live. [RSX_UPSCALER]\n"
          "upscaler = \"" << (s.upscaler == 3 ? "xess" : s.upscaler == 2 ? "fsr" : s.upscaler == 1 ? "dlss" : "auto") << "\"\n"
          "# Frame Generation: shows made-up frames between the game's own.\n"
-         "# 2x needs a display of about 120 Hz (3x 175, 4x 240); below that it pauses.\n"
+         "# 2x fits a display of about 120 Hz at 60 FPS (3x 175, 4x 240); on a slower one it\n"
+         "# comes on by itself while the game is too slow to fill it.\n"
          "# \"off\", \"2x\", \"3x\" or \"4x\". [RSX_FG]\n"
          "frame_gen = \"" << kFgNames[s.frame_gen >= 0 && s.frame_gen < 4 ? s.frame_gen : 0] << "\"\n"
          "# Who makes them: \"auto\" (as the upscaler; AMD where NVIDIA's cannot run), \"dlss\" (RTX 40/50,\n"
          "# up to 4x, needs hardware-accelerated GPU scheduling) or \"fsr\" (any DirectX 12 GPU, 2x). [RSX_FG_BACKEND]\n"
          "frame_gen_type = \"" << (s.frame_gen_maker == 2 ? "fsr" : s.frame_gen_maker == 1 ? "dlss" : "auto") << "\"\n"
+         "# true: always make them, also when that is more than the monitor can show. The game is\n"
+         "# not held back by Vsync then. [RSX_FG_OVER]\n"
+         "frame_gen_over = " << (s.frame_gen_over ? "true" : "false") << "\n"
          "# Experimental ray tracing on the 3D scene before the HUD:\n"
          "# \"off\" (default), \"ao\" (screen-space contact AO), \"full\" (screen-space AO + reflections),\n"
          "# \"rt_shadows\" (hardware sun shadows + AO), \"rt_standard\" (+ car reflections)\n"

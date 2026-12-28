@@ -40,7 +40,7 @@ def compiler():
 def test_fit_table():
     src = backend_text(RUNTIME)
     start = src.index("static u32 fg_fit_for_hz(u32 hz)")
-    end = src.index("static u32 fg_refresh_fit(void)", start)
+    end = src.index("static u32 s_fg_base_fps", start)
     work = Path(tempfile.mkdtemp(prefix="fg-guard-", dir=ROOT / "scratch"))
     (work / "t.c").write_text(
         "#include <stdio.h>\n#include <stdint.h>\ntypedef uint32_t u32;\n"
@@ -68,7 +68,7 @@ def test_guard_wiring():
     src = backend_text(RUNTIME)
     assert 'getenv("RSX_FG_REFRESH_GUARD")' in src, "missing RSX_FG_REFRESH_GUARD rollback"
     ev = src.index("static int fg_eval_frame(u32 fi)")
-    guard = src.index("const u32 fit = fg_refresh_fit();", ev)
+    guard = src.index("u32 fit = fg_refresh_fit();", ev)
     init = src.index("if (!fg_ensure_init()) return 0;", ev)
     assert guard < init, "refresh guard must run before the FG feature is created"
     assert "if (gen > fit) gen = fit;" in src[ev:ev + 6000]

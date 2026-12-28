@@ -147,6 +147,7 @@ void rsx_d3d12_set_rt_quality(int quality);     /* rsx_d3d12_backend.c */
 int  rsx_d3d12_rt_status(char* buf, size_t n);  /* rsx_rt_dxr.h */
 void rsx_d3d12_set_fg_mode(int mode);           /* rsx_d3d12_backend.c */
 void rsx_d3d12_set_fg_backend(int which);
+void rsx_d3d12_set_fg_over(int on);
 void rsx_d3d12_set_resolution(int res_p);       /* rsx_d3d12_backend.c */
 void gt5p_shader_indicator_enable(int on);      /* gt5p_shaderbusy.cpp */
 void gt5p_preload_indicator_enable(int on);
@@ -478,9 +479,9 @@ const std::vector<Item>& items()
           [](int v) { rsx_d3d12_set_smaa(v == 6); rsx_d3d12_set_dlss_mode(v == 6 ? 0 : v); } },
         { L"VIDEO", L"Frame Generation",
           L"Shows extra, made-up frames between the game's own for smoother motion. 2x works on any "
-          L"DirectX 12 GPU; 3x and 4x need an RTX 50 GPU with NVIDIA's. Needs a fast display: 2x from "
-          L"about 120 Hz, 3x 175 Hz, 4x 240 Hz; below that it pauses, since it would hold the game "
-          L"under 60 FPS. Adds a little input delay. Applies live.",
+          L"DirectX 12 GPU; 3x and 4x need an RTX 50 GPU with NVIDIA's. Always on from about 120 Hz "
+          L"(3x 175 Hz, 4x 240 Hz). On a slower display it comes on while the game is too slow to fill it, "
+          L"and pauses at the limit (100 Hz: 50 FPS). Adds a little input delay. Applies live.",
           "RSX_FG", { {0, L"Off"}, {1, L"2x"}, {2, L"3x"}, {3, L"4x"} },
           [](const UiSettings& s) { return s.frame_gen; },
           [](UiSettings& s, int v) { s.frame_gen = v; },
@@ -493,6 +494,14 @@ const std::vector<Item>& items()
           [](const UiSettings& s) { return s.frame_gen_maker; },
           [](UiSettings& s, int v) { s.frame_gen_maker = v; },
           [](int v) { rsx_d3d12_set_fg_backend(v); } },
+        { L"VIDEO", L"Frame Generation above the refresh rate",
+          L"On: extra frames are always made, also when that is more than the display can show (70 FPS become "
+          L"140 on a 100 Hz display). It shows the newest one, the game is not held back, and Vsync does not "
+          L"wait. Off: Frame Generation pauses once the display is full. Applies live.",
+          "RSX_FG_OVER", kOnOff,
+          [](const UiSettings& s) { return s.frame_gen_over ? 1 : 0; },
+          [](UiSettings& s, int v) { s.frame_gen_over = v != 0; },
+          [](int v) { rsx_d3d12_set_fg_over(v); } },
         { L"VIDEO", L"Ray tracing (Experimental)",
           L"Experimental ray tracing on the 3D scene before the HUD (works with DLSS, FSR, XeSS, multisampling or SMAA). "
           L"Contact AO and AO + Reflections run on any DirectX 12 GPU. RT Shadows (sun shadows + AO), "
