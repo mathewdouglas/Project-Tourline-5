@@ -18,6 +18,8 @@
   No older pictures are used, so nothing lags behind the turning car.
 - **As strong as the game's:** its floor mirrors 15% at the flattest angle and 10% in front (measured in linear light, a Fresnel curve), of an upside-down car 19% as bright as the real one.
 - **Trap:** the page has a long lens. The middle of the picture at depth 0 is not the eye but metres in front of it; the first build's reflection was in the wrong place for that.
+- **Fault in the first build:** for half of the car's turn the game's floor came back. The two draws were looked for among those whose place could be told from their matrix, and the shadow's cannot be at
+  those angles. They are now found as they come. Taking pictures of both at twelve angles showed it; the first checks had all been of the good half. The log says when it changes over (`[rt-floor] frame`).
 - **Tests:** `RSX_RT_FLOOR_REFL` (1), `RSX_RT_FLOOR_SHADE` (0.9), `RSX_RT_FLOOR_REACH` (2 m) can be changed in the running game.
 - **Checked** on 02.11 with four cars (orange, white, black, metallic), the game's and ours in turn. 01.04 with the white CR-Z at 1080p with DLSS Quality: right too. All ray tracing on that page took 4 ms at 1440p. **Not checked:** dealerships and garages, which draw a real room with a floor of their own and are as before.
 

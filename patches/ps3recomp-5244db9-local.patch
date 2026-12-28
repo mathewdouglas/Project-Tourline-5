@@ -44924,10 +44924,10 @@ index 0000000..3614db7
 +
 diff --git a/libs/video/d3d12/scene.inc b/libs/video/d3d12/scene.inc
 new file mode 100644
-index 0000000..21d9e68
+index 0000000..06a1c4f
 --- /dev/null
 +++ b/libs/video/d3d12/scene.inc
-@@ -0,0 +1,1819 @@
+@@ -0,0 +1,1820 @@
 +/* Part of rsx_d3d12_backend.c: frames in flight; the 3D scene, jitter and motion vectors, walker side. */
 +
 +/* ---- [fif] RSX_FRAMES_IN_FLIGHT: replay a frame while the GPU still draws the one before ----
@@ -46410,6 +46410,7 @@ index 0000000..21d9e68
 +    }
 +    if (ray_dxr_on() && !FR->ray.has_light && rt_program_light_on()) rt_light_note(dr);
 +    if (ray_dxr_on() && rt_headlights_on()) rt_head_note(dr);
++    if (ray_dxr_on() && !s_dxr.world_on && dr->blend_key) ray_floor_note(FR->draw_count, dr);
 +    if (ray_dxr_on() && rt_sun_vote_on()) rt_sun_note(st->vertex_constants[466]);
 +    const float *c = &st->vertex_constants[0][0], *const world = c + 16;
 +    float steady[16];
@@ -77491,10 +77492,10 @@ index 0000000..e1d5a52
 +#endif
 diff --git a/libs/video/rsx_rt_dxr.h b/libs/video/rsx_rt_dxr.h
 new file mode 100644
-index 0000000..5084c34
+index 0000000..411bc67
 --- /dev/null
 +++ b/libs/video/rsx_rt_dxr.h
-@@ -0,0 +1,4801 @@
+@@ -0,0 +1,4802 @@
 +/*
 + * Stage 2+ Experimental Hardware DXR 1.1 Ray Tracing (RSX_RT=3).
 + *
@@ -78523,7 +78524,8 @@ index 0000000..5084c34
 +{
 +    return rt_env_int("RSX_RT_FLOOR", 1) && s_dxr.ok && s_dxr.refl_pso && dxr_car_only() && s_dxr.passed + 2u >= s_d3d.frame_count;
 +}
-+static void ray_floor_note(u32 d, const D3D12DrawRecord* dr, const float* M)
++/* From the draws as they come (scene_mv_note), before anything asks where they stand: for half of a turn the shadow's place cannot be told. */
++static void ray_floor_note(u32 d, const D3D12DrawRecord* dr)
 +{
 +    static u32 at;
 +    if (!d || !(dr->stencil & (1u << 31)) || !(dr->blend_key & 1u) || (u64)dr->vp_w * dr->vp_h * 2u < (u64)s_dxr_main_vp[2] * s_dxr_main_vp[3]) return;
@@ -78534,19 +78536,17 @@ index 0000000..5084c34
 +    if (!what) return;
 +    FR->ray.floor_n = what;
 +    if (what == 1) FR->ray.floor_own = s_ray_floor_was && ray_floor_on();
-+    else FR->ray.floor_y = M[7];
++    else FR->ray.floor_y = 0.0f;   /* the page's floor and its car stand at the origin */
 +    if (FR->ray.floor_own) {
 +        D3D12DrawRecord* w = &FR->draws[d];
 +        w->blend_key = (w->blend_key & ~(31u << 1)) | ((u32)D3D12_BLEND_ZERO << 1);
 +        if (what == 2) w->blend_key = (w->blend_key & ~(31u << 6)) | ((u32)D3D12_BLEND_ONE << 6);
 +    }
 +    static u32 said;
-+    if (said < 8u) { said++; fprintf(stderr, "[rt-floor] draw %u is %s: at (%.3f %.3f %.3f), %u vertices, constant %08X, ours %d\n", d, what == 1 ? "the floor" : "the shadow",
-+                                     M[3], M[7], M[11], dr->vertex_count, dr->blend_color, FR->ray.floor_own); }
++    if (said < 4u) { said++; fprintf(stderr, "[rt-floor] draw %u is %s: %u vertices, constant %08X, ours %d\n", d, what == 1 ? "the floor" : "the shadow", dr->vertex_count, dr->blend_color, FR->ray.floor_own); }
 +}
 +static void ray_dxr_record_draw(u32 d, const D3D12DrawRecord* dr, const rsx_state* st, const float* M, u32 obj)
 +{
-+    if (!s_dxr.world_on && dr->blend_key) ray_floor_note(d, dr, M);
 +    LARGE_INTEGER t0, t1;
 +    QueryPerformanceCounter(&t0);
 +    if (ray_dxr_on() && FR->ray.cube_rec < 0 && RSX_TEX_UNITS > 14 && dr->tex[14].set && dr->tex[14].cube &&
@@ -81780,6 +81780,8 @@ index 0000000..5084c34
 +            }
 +        }
 +    }
++    if (s_ray_floor_was != (FR->ray.floor_n == 2)) { static u32 said;
++        if (said < 24u) { said++; fprintf(stderr, "[rt-floor] frame %llu: %s\n", (unsigned long long)s_d3d.frame_count, FR->ray.floor_n == 2 ? "ours from the next on" : "the game's again"); } }
 +    s_ray_floor_was = FR->ray.floor_n == 2;
 +    const int own_floor = FR->ray.floor_own && FR->ray.floor_n == 2 && s_dxr.refl && s_dxr.refl_pso;
 +    cb[412] = FR->ray.floor_y; cb[413] = own_floor ? rt_env_float("RSX_RT_FLOOR_REFL", 1.0f, 0.0f, 5.0f) : -1.0f;
