@@ -23,6 +23,7 @@ HEAD = r'''
 #include <string.h>
 #include <thread>
 typedef uint32_t u32;
+volatile unsigned long long g_spurs_lane_unpark[16][8];   // gt5p_unpark.cpp: 0, no lane is moved
 '''
 
 
