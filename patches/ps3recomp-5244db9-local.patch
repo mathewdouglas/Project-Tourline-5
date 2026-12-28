@@ -77491,10 +77491,10 @@ index 0000000..e1d5a52
 +#endif
 diff --git a/libs/video/rsx_rt_dxr.h b/libs/video/rsx_rt_dxr.h
 new file mode 100644
-index 0000000..703ee05
+index 0000000..5084c34
 --- /dev/null
 +++ b/libs/video/rsx_rt_dxr.h
-@@ -0,0 +1,4792 @@
+@@ -0,0 +1,4801 @@
 +/*
 + * Stage 2+ Experimental Hardware DXR 1.1 Ray Tracing (RSX_RT=3).
 + *
@@ -79467,7 +79467,7 @@ index 0000000..703ee05
 +    "#endif\n"
 +    "  float primFade = 1.0f - smoothstep(45.0f, 75.0f, dist);\n"
 +    "  float3 P_exact = P;\n"
-+    "  if (primFade > 0.001f) {\n"
++    "  if (primFade > 0.001f && ((uint)fxPaint.z & 8u) == 0u) {\n"
 +    "    float pt; uint pmat; float3 pN;\n"
 +    "    float ptol = clamp(dist * 0.018f, 0.05f, 0.30f);\n"
 +    "    g_all_solid = true;   /* the picture shows this surface, so it is there */\n"
@@ -79563,6 +79563,7 @@ index 0000000..703ee05
 +    "#if RT_FIX\n"
 +    "  /* How many pictures this surface has been seen for, and its sun in the last one. */\n"
 +    "  float seenFor = 0.0f, sunWas = -1.0f;\n"
++    "  float4 k0 = 0, k1 = 0, km = 0; float kw = 0.0f, kc = 0.0f; bool looked = false;   /* and what those pictures had, for the end */\n"
 +    "  if (fxRays.y > 0.0f && params.w > 0.5f && fxStill.y < 0.5f) {\n"
 +    "    float4 sp = float4(P, 1.0f);\n"
 +    "    float sw = dot(prevVP[3], sp);\n"
@@ -79570,15 +79571,20 @@ index 0000000..703ee05
 +    "    float2 su = params.z > 0.5f ? uv + tMV.SampleLevel(sPnt, uv + RT_SNAP, 0) / dims.xy\n"
 +    "              : !sDyn && sw > 1e-4f ? float2(dot(prevVP[0], sp) / sw * 0.5f + 0.5f, 0.5f - dot(prevVP[1], sp) / sw * 0.5f) : float2(-1, -1);\n"
 +    "    if (all(su > 0.0f) && all(su < 1.0f)) {\n"
-+    "      int2 sb = int2(floor(su * dims.zw - 0.5f));\n"
++    "      looked = true;\n"
++    "      float2 sf = su * dims.zw - 0.5f; int2 sb = int2(floor(sf)); sf -= float2(sb);\n"
 +    "      float ew = sDyn ? dot(curVP[3], sp) : sw, tol = ew * (sDyn ? 0.10f : 0.02f + 0.004f / max(abs(dot(N, V)), 0.02f));\n"
 +    "      [unroll] for (int k = 0; k < 4; k++) {   /* the four it is blended from below: the longest known */\n"
-+    "        int3 sq = int3(clamp(sb + int2(k & 1, k >> 1), int2(0, 0), int2(dims.zw) - 1), 0);\n"
++    "        int2 sr = sb + int2(k & 1, k >> 1); int3 sq = int3(clamp(sr, int2(0, 0), int2(dims.zw) - 1), 0);\n"
 +    "        float4 g = tHistG.Load(sq);\n"
 +    "        if (g.z <= 0.0f || abs(g.z - ew) > tol || (g.w > 0.5f) != sDyn || dot(oct_dec(g.xy), N) < 0.80f) continue;\n"
-+    "        float a = tHist0.Load(sq).a;\n"
++    "        float4 z0 = tHist0.Load(sq), zm = tHistM.Load(sq); float a = z0.a;\n"
++    "        if (all(sr == sq.xy)) {\n"
++    "          float w = ((k & 1) != 0 ? sf.x : 1.0f - sf.x) * ((k >> 1) != 0 ? sf.y : 1.0f - sf.y) + 1e-4f;\n"
++    "          k0 += z0 * w; k1 += tHist1.Load(sq) * w; km += zm * w; kw += w; kc = max(kc, g.w > 0.5f ? 0.0f : g.w);\n"
++    "        }\n"
 +    "        sunWas = sunWas < 0.0f || abs(a - sunWas) < 0.02f ? a : 0.5f;   /* a shadow's edge among them */\n"
-+    "        seenFor = max(seenFor, g.w > 0.02f && g.w < 0.5f ? 1.0f : tHistM.Load(sq).z);\n"
++    "        seenFor = max(seenFor, g.w > 0.02f && g.w < 0.5f ? 1.0f : zm.z);\n"
 +    "      }\n"
 +    "    }\n"
 +    "  }\n"
@@ -79782,7 +79788,7 @@ index 0000000..703ee05
 +    "  /* --- 3. Dynamic Night/Dusk DXR Headlight & Tail-Light Shadowed Illumination --- */\n"
 +    "  uint nCars = (uint)extra.y;\n"
 +    "  float nightW = (hasOpenSky && isOutdoor) ? ((1.0f - dayFactor) * extra.z) : 0.0f;\n"
-+    "  if (!keep && nightW > 0.05f && nCars > 0u && dist < 110.0f && fxHead.y < 0.5f) {\n"
++    "  if (!keep && ((uint)fxPaint.z & 16u) == 0u && nightW > 0.05f && nCars > 0u && dist < 110.0f && fxHead.y < 0.5f) {\n"
 +    "    float3 carLightSum = float3(0, 0, 0);\n"
 +    "    uint maxCheck = min(nCars, 8u);\n"
 +    "    for (uint ci = 0u; ci < maxCheck; ci++) {\n"
@@ -79839,7 +79845,7 @@ index 0000000..703ee05
 +    "#else\n"
 +    "  float lampAct = max(1.0f - dayFactor, (isOutdoor && sunVis < 0.30f) ? 0.65f : 0.0f) * extra2.y;\n"
 +    "#endif\n"
-+    "  if (!keep && (featMask2 & 2u) != 0u && nLamps > 0u && lampAct > 0.05f && dist < 110.0f) {\n"
++    "  if (!keep && ((uint)fxPaint.z & 16u) == 0u && (featMask2 & 2u) != 0u && nLamps > 0u && lampAct > 0.05f && dist < 110.0f) {\n"
 +    "    float3 lampSum = float3(0, 0, 0);\n"
 +    "    uint maxL = min(nLamps, 16u);\n"
 +    "    for (uint li = 0u; li < maxL; li++) {\n"
@@ -80037,7 +80043,7 @@ index 0000000..703ee05
 +    "#if RT_MEM\n"
 +    "  /* A quarter of the pixels each frame leave their colour, shadow taken off, in the memory. */\n"
 +    "  bool memPix = fxNear.y > 0.0f && ((tid.x + (uint)params.y) & 1u) == 0u && ((tid.y + ((uint)params.y >> 1)) & 1u) == 0u;\n"
-+    "  if (memPix && !primHit && dist > 70.0f && dist < 200.0f) {\n"
++    "  if (((uint)fxPaint.z & 8u) == 0u && memPix && !primHit && dist > 70.0f && dist < 200.0f) {\n"
 +    "    float pt; uint pmat; float3 pN;\n"
 +    "    g_all_solid = true;\n"
 +    "    if (trace_closest_hit_ex(camPos, V, dist * 0.995f, dist * 1.005f, 0xBFu, pt, pmat, pN)) {\n"
@@ -80085,7 +80091,8 @@ index 0000000..703ee05
 +    "      int2 hb = int2(floor(hp));\n"
 +    "      float2 hf = hp - float2(hb);\n"
 +    "      float4 h0 = 0, h1 = 0, hm = 0; float hw = 0.0f, hc = 0.0f;\n"
-+    "      [unroll] for (int k = 0; k < 4; k++) {\n"
++    "      if (looked) { h0 = k0; h1 = k1; hm = km; hw = kw; hc = kc; }   /* the same four, by the same tests */\n"
++    "      else [unroll] for (int k = 0; k < 4; k++) {\n"
 +    "        int2 q = hb + int2(k & 1, k >> 1);\n"
 +    "        if (any(q < 0) || q.x >= (int)tw || q.y >= (int)th) continue;\n"
 +    "        float4 g = tHistG.Load(int3(q, 0));\n"
@@ -81308,7 +81315,7 @@ index 0000000..703ee05
 +
 +/* RSX_RT_AB=<letters> (tests): d RSX_RT_DENOISE, r RSX_RT_REACH, t RSX_RT_HIT_TEX, m RSX_RT_REFL_MOVE,
 + * h RSX_RT_HEADLIGHTS, l RSX_RT_TLAS_TRACE, u RSX_RT_SETTLED, g RSX_RT_GLASS, p RSX_RT_PLAIN_HITS, c RSX_RT_SUN_CAR, f RSX_RT_REFL_FAR; what rays cost: s no sun rays, a no corner and bounce rays,
-+ * e no reflections, o no screen lights; L RSX_RT_LEAF_RAYS, H RSX_RT_HALF, D RSX_RT_GLOW_DAY,
++ * e no reflections, o no screen lights, P no first ray to a pixel's own surface, n no lamps; L RSX_RT_LEAF_RAYS, H RSX_RT_HALF, D RSX_RT_GLOW_DAY,
 + * N RSX_RT_NEW_RAYS. Letters
 + * apart by a comma are groups: eight frames with everything on, eight without the first group, eight without the
 + * second, and again; [dxr-ab] says what the graphics card took for each. RSX_RT_TURNS=ab does it for any number. */
@@ -81651,7 +81658,9 @@ index 0000000..703ee05
 +    cb[329] = (float)(split && rt_env_int("RSX_RT_SUN_REPLACE", 1));
 +    cb[330] = (float)split;
 +    /* RSX_RT_SUN_FULL: rays for a pixel on a shadow's edge at the picture's own size; =0 as before. */
-+    const int sun_full = split && cb[329] > 0.5f && cb[308] > 0.5f && s_dxr.tw < r->w && s_dxr.refl && s_dxr.refl_pso;
++    /* RSX_RT_SUN_NATIVE (1; 0 as before): with a trace of the picture's own size (Ultra) too. It took the sun's shadows from older
++     * frames there: a fast car's was faint and came after it, which GT5's own shadow hid until RSX_RT_ONE_SHADOW. */
++    const int sun_full = split && cb[329] > 0.5f && cb[308] > 0.5f && (s_dxr.tw < r->w || rt_env_int("RSX_RT_SUN_NATIVE", 1)) && s_dxr.refl && s_dxr.refl_pso;
 +    cb[336] = sun_full ? (float)rt_env_int("RSX_RT_SUN_FULL", 2) : 0.0f;
 +    cb[337] = cb[336] > 0.5f && rt_env_int("RSX_RT_SUN_CRISP", 1) ? 1.0f : 0.0f;   /* =0 as before: older frames and the filter in the sun's shadows */
 +    /* RSX_RT_GLOW_KEEP: a pixel near white is a lamp, the driving line or fully lit, not a surface for more
@@ -81722,7 +81731,7 @@ index 0000000..703ee05
 +    cb[408] = rt_env_float("RSX_RT_REFL_NEAR", 0.05f, 0.0f, 1.0f);
 +    /* GT5's paint takes its cube three times (3 x Fresnel), and draws the track into it far darker than into the
 +     * picture: only the sky is as bright. What a ray meets has the picture's brightness. 1 = as before. */
-+    cb[410] = (float)((dxr_ab('s') ? 0 : 1) | (dxr_ab('a') ? 0 : 2) | (dxr_ab('e') ? 0 : 4) | (dxr_ab('o') ? 0 : 32) |
++    cb[410] = (float)((dxr_ab('s') ? 0 : 1) | (dxr_ab('a') ? 0 : 2) | (dxr_ab('e') ? 0 : 4) | (dxr_ab('P') ? 0 : 8) | (dxr_ab('n') ? 0 : 16) | (dxr_ab('o') ? 0 : 32) |
 +                      (rt_env_int("RSX_RT_LEAF_RAYS", 1) && dxr_ab('L') ? 64 : 0) | (rt_env_int("RSX_RT_HALF", 1) && dxr_ab('H') ? 128 : 0) |
 +                      (!rt_env_int("RSX_RT_GLOW_DAY", 0) && dxr_ab('D') ? 256 : 0) | (rt_env_int("RSX_RT_NEW_RAYS", 3) < 6 && dxr_ab('N') ? 512 : 0));
 +    cb[409] = is_outdoor ? rt_env_float("RSX_RT_REFL_LIGHT", 0.35f, 0.0f, 1.0f) : 1.0f;

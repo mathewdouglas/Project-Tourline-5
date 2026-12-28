@@ -1,5 +1,15 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-28, `feature/0.8.9-record`: the slow race is GT5's own demo: the Nordschleife at dawn (02.11). Where its rays' time goes; what did not help.**
+
+- **What it is:** left alone for about nine minutes after the start, the game shows this race by itself, always with the sun rising. The user came back to it twice; 15 to 28 game FPS at 3440x1440, DLAA, RT Full, Ultra.
+- **Cost of a picture's tracing there,** nine stretches of 600 pictures, letters of `RSX_RT_AB` in turn: 17.1 ms in all; corners and bounce light 7.1, the first ray to each pixel's own surface (`P`) 2.3, the sun's
+  shadows 1.6, reflections and lamps (`n`) about 0, and 5.2 with all of these off. In the user's log the same race took 24.5 ms before the entry below and 19.7 with it.
+- **Kept:** the four older texels of a pixel are looked up once, not twice (first to choose the number of rays, then to blend). The same tests, the same result; 0.4 ms.
+- **Not kept:** pixels without a surface in the rays' scene as leaves. Trees are cards that face the sun there, so their pixels find none; but one ray for them saved nothing (17.2 ms).
+- **What does help is fewer traced pixels.** Sarthe, the same 40 seconds of road, 3440x1440, MSAA 4x, RT Full, RTX 4060, one run each: DLAA with Ultra 41.0 FPS (13.1 ms of ray tracing), DLAA with Balanced 48.8 (9.7),
+  DLSS Quality with Ultra 55.9 (6.6).
+
 **2026-12-28, `feature/0.8.9-record`: the car selection page has a traced shadow and floor reflection (`RSX_RT_FLOOR`: 1, the default; 0 as before).**
 
 - **Asked for by the user.** The page so far (one frame written out, 02.11): a painted backdrop; a flat floor that adds a picture of the car upside down, drawn at 512x256; a shadow painted for each car, laid on it.
@@ -19,6 +29,8 @@
 - **Now** every lookup of that map in the main picture says "lit" while the sun is traced, through the constant that already carried the comparison (`fp_dyn_header`): no other shader text and no other pipeline.
   The rays also get the whole of the sun's part, where before they got none in the game's shadow.
 - **As before:** the rear mirror and the cockpit view (its inside is lit as GT5 has it), the car list, dealerships and split screen, and draws whose split program is not ready.
+- **`RSX_RT_SUN_NATIVE` (1; 0 as before):** at the "Ultra" quality the sun's shadows still came from several older frames, so a fast car's was faint and came after it. The game's own shadow had hidden that. The step
+  that makes them for each picture anew (`RSX_RT_SUN_CRISP`) now runs there too. At about 80 mph a car's shadow is sharp and in its place; 41.0 and 40.8 FPS, about 1 ms.
 - **Turning wheels** kept the game's shadow so far. They now take the traced one, from things more than 0.6 m off, so that the spokes under the blurred disc do not shade it.
 - **Checked** on 02.11 at Sarthe: three paused moments with 0 and 1 in turn, the same but for the second outline; with the sun of the rays low, wheels in the shade are dark (they shone white before).
   01.04, crowded Monza at 720p with DLSS Quality, one run each, this and the entry below on and off: 52.1 and 50.8 FPS, 8.0 and 8.8 ms of GPU time; the mirror has its shadows. The car list's floor is the same with
