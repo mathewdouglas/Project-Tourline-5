@@ -236,22 +236,37 @@ if [ "${{PT5_APPIMAGE_LOG:-1}}" != "0" ]; then
 fi
 
 # Initialize or refresh prefix on first run / AppImage upgrade, then install pinned VKD3D-Proton + DXVK DLLs.
+# Serialize with a lock directory and atomic renames so rapid double-clicks never race wineboot or truncate DLLs.
 SYS32="$WINEPREFIX/drive_c/windows/system32"
 STAMP_FILE="$WINEPREFIX/.pt5-dx-stamp"
+INIT_LOCK="$WINEPREFIX/.pt5-init.lock"
 if [ ! -f "$WINEPREFIX/system.reg" ] || [ ! -f "$STAMP_FILE" ] || [ "$(cat "$STAMP_FILE" 2>/dev/null || true)" != "$DX_STAMP" ]; then
-    if [ -n "$APPIMAGE_LOG" ]; then
-        echo "[AppRun] running wineboot -u" >> "$APPIMAGE_LOG"
-        "$WINE_DIR/bin/wineboot" -u >> "$APPIMAGE_LOG" 2>&1 || echo "[AppRun] wineboot -u exited $?" >> "$APPIMAGE_LOG"
-    else
-        "$WINE_DIR/bin/wineboot" -u || true
-    fi
-    "$WINE_DIR/bin/wineserver" -w 2>/dev/null || true
-    mkdir -p "$SYS32"
-    for dll in "$DX_DIR"/*.dll; do
-        [ -f "$dll" ] || continue
-        cp -f "$dll" "$SYS32/$(basename "$dll")"
+    waited=0
+    while ! mkdir "$INIT_LOCK" 2>/dev/null; do
+        if [ "$waited" -ge 60 ]; then
+            rmdir "$INIT_LOCK" 2>/dev/null || true
+            break
+        fi
+        sleep 1
+        waited=$((waited + 1))
     done
-    printf '%s\n' "$DX_STAMP" > "$STAMP_FILE"
+    if [ ! -f "$WINEPREFIX/system.reg" ] || [ ! -f "$STAMP_FILE" ] || [ "$(cat "$STAMP_FILE" 2>/dev/null || true)" != "$DX_STAMP" ]; then
+        if [ -n "$APPIMAGE_LOG" ]; then
+            echo "[AppRun] running wineboot -u" >> "$APPIMAGE_LOG"
+            "$WINE_DIR/bin/wineboot" -u >> "$APPIMAGE_LOG" 2>&1 || echo "[AppRun] wineboot -u exited $?" >> "$APPIMAGE_LOG"
+        else
+            "$WINE_DIR/bin/wineboot" -u || true
+        fi
+        "$WINE_DIR/bin/wineserver" -w 2>/dev/null || true
+        mkdir -p "$SYS32"
+        for dll in "$DX_DIR"/*.dll; do
+            [ -f "$dll" ] || continue
+            base="$(basename "$dll")"
+            cp -f "$dll" "$SYS32/$base.tmp.$$" && mv -f "$SYS32/$base.tmp.$$" "$SYS32/$base"
+        done
+        printf '%s\n' "$DX_STAMP" > "$STAMP_FILE.tmp.$$" && mv -f "$STAMP_FILE.tmp.$$" "$STAMP_FILE"
+    fi
+    rmdir "$INIT_LOCK" 2>/dev/null || true
 fi
 
 set +e

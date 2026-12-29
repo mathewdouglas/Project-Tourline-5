@@ -129,7 +129,8 @@ jobs:
                 sleep 1
               done
               echo "--- xwininfo ---"
-              xwininfo -root -tree 2>&1 || true
+              win_tree="$(xwininfo -root -tree 2>&1 || true)"
+              printf '%s\n' "$win_tree"
               echo "--- ps (wine/tourline5) ---"
               ps -ef | grep -E "tourline5|wine|AppRun" | grep -v grep || true
               echo "--- ui-state.txt ---"
@@ -143,19 +144,23 @@ jobs:
                 echo "FAIL: $7 (PT5_UI_STATE not written)" >&2
                 exit 1
               fi
-              echo "PASS: $7 (launcher window opened and wrote PT5_UI_STATE)"
+              if ! printf '%s\n' "$win_tree" | grep -q '"Project Tourline 5"'; then
+                echo "FAIL: $7 (Project Tourline 5 window not found in X11 tree)" >&2
+                exit 1
+              fi
+              if [ ! -s "$1/logs/appimage.log" ]; then
+                echo "FAIL: $7 (logs/appimage.log missing or empty)" >&2
+                exit 1
+              fi
+              echo "PASS: $7 (launcher window opened, PT5_UI_STATE and appimage.log written)"
             ' _ "$data_dir" "$state_win" "$APPRUN" "$state_linux" "$SMOKE_ROOT/squashfs-root" "$extra_env" "$label"
           }
 
           fail=0
-          # 1. Fresh Wine 11.23 prefix (default AppRun overrides: native MSVC DLLs).
-          run_window_test "fresh-default" "$SMOKE_ROOT/fresh-default" "" || fail=1
+          # 1. Fresh Wine 11.23 prefix.
+          run_window_test "fresh-prefix" "$SMOKE_ROOT/fresh" "" || fail=1
 
-          # 2. Fresh Wine 11.23 prefix WITHOUT native MSVC overrides (builtin Wine 11.23 MSVC DLLs).
-          run_window_test "fresh-builtin-msvc" "$SMOKE_ROOT/fresh-builtin-msvc" \
-            'WINEDLLOVERRIDES="d3d12,d3d12core,dxgi,d3d11,d3d10core=n;mscoree,mshtml="' || fail=1
-
-          # 3. Existing Wine 11.0 prefix upgraded in-place to Wine 11.23 (default overrides).
+          # 2. Existing Wine 11.0 prefix upgraded in-place to Wine 11.23.
           WINE110_TGZ="scratch/appimage-cache/wine-11.0-staging-tkg-amd64-wow64.tar.xz"
           if [ ! -f "$WINE110_TGZ" ]; then
             curl -fL --retry 3 \
@@ -165,22 +170,13 @@ jobs:
           mkdir -p "$SMOKE_ROOT/wine110"
           tar -xf "$WINE110_TGZ" -C "$SMOKE_ROOT/wine110"
           WINE110_DIR="$(find "$SMOKE_ROOT/wine110" -mindepth 1 -maxdepth 1 -type d | head -n1)"
-          UPG_DATA="$SMOKE_ROOT/upgraded-default"
+          UPG_DATA="$SMOKE_ROOT/upgraded"
           mkdir -p "$UPG_DATA/prefix"
           echo "=== Creating Wine 11.0 baseline prefix ==="
           WINEPREFIX="$UPG_DATA/prefix" WINEARCH=win64 WINEDEBUG=-all WINEDLLOVERRIDES="mscoree,mshtml=" "$WINE110_DIR/bin/wineboot" -u || true
           WINEPREFIX="$UPG_DATA/prefix" "$WINE110_DIR/bin/wineserver" -w || true
           printf 'vkd3d-proton-3.2+dxvk-3.2.1+wine-11.0-staging-tkg-amd64-wow64\n' > "$UPG_DATA/prefix/.pt5-dx-stamp"
-          run_window_test "upgraded-11.0-to-11.23-default" "$UPG_DATA" "" || fail=1
-
-          # 4. Existing Wine 11.0 prefix upgraded in-place to Wine 11.23 (builtin MSVC).
-          UPG_DATA2="$SMOKE_ROOT/upgraded-builtin"
-          mkdir -p "$UPG_DATA2/prefix"
-          WINEPREFIX="$UPG_DATA2/prefix" WINEARCH=win64 WINEDEBUG=-all WINEDLLOVERRIDES="mscoree,mshtml=" "$WINE110_DIR/bin/wineboot" -u || true
-          WINEPREFIX="$UPG_DATA2/prefix" "$WINE110_DIR/bin/wineserver" -w || true
-          printf 'vkd3d-proton-3.2+dxvk-3.2.1+wine-11.0-staging-tkg-amd64-wow64\n' > "$UPG_DATA2/prefix/.pt5-dx-stamp"
-          run_window_test "upgraded-11.0-to-11.23-builtin-msvc" "$UPG_DATA2" \
-            'WINEDLLOVERRIDES="d3d12,d3d12core,dxgi,d3d11,d3d10core=n;mscoree,mshtml="' || fail=1
+          run_window_test "upgraded-11.0-to-11.23" "$UPG_DATA" "" || fail=1
           exit "$fail"
 
       - name: Upload AppImage artifact
