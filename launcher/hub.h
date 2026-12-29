@@ -253,8 +253,9 @@ static void build_system() {
     }
     row(l, a, {L"Shaders", settings.disc_shaders == 2 ? L"Built again at the next start" : L"Built once from your disc, before the first start", L"", L"Shaders", L"Building them again helps after a graphics driver problem. It takes a few minutes at the next start.", {settings.disc_shaders == 2 ? L"Leave them" : L"Build again"}},
         {[] { settings.disc_shaders = settings.disc_shaders == 2 ? 1 : 2; save_settings(); ui::settings(settings); }});
-    row(l, a, {L"Desktop shortcut", L"", L"", L"Desktop shortcut", L"One starts the game right away, the other always opens this window.", {L"Play the game", L"Open the launcher"}},
-        {[] { shortcut(L"Gran Turismo 5", L"--play", L"Start Gran Turismo 5"); }, [] { shortcut(L"Project Tourline 5", L"--launcher", L"Open the Project Tourline 5 launcher"); }});
+    if (!pt5_appimage_active())
+        row(l, a, {L"Desktop shortcut", L"", L"", L"Desktop shortcut", L"One starts the game right away, the other always opens this window.", {L"Play the game", L"Open the launcher"}},
+            {[] { shortcut(L"Gran Turismo 5", L"--play", L"Start Gran Turismo 5"); }, [] { shortcut(L"Project Tourline 5", L"--launcher", L"Open the Project Tourline 5 launcher"); }});
     if (crash_report::enabled())
         row(l, a, {L"Report a problem", L"", L"", L"Report a problem", report_privacy, {L"Report on GitHub", L"Save a report", L"Open the logs"}}, {[] { manual_report(true); }, [] { manual_report(false); }, [] { open_folder(data/L"logs"); }});
     else row(l, a, {L"Logs", L"", L"", L"Logs", L"What the game and the launcher wrote during the last start.", {L"Open the logs"}}, {[] { open_folder(data/L"logs"); }});

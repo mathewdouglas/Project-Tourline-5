@@ -1,5 +1,15 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-29, `feature/0.8.10`: read-only install hardening and reproducible Linux AppImage packager (`PT5_APPIMAGE`, `RSX_UPSCALE_LOGS_IN_EXE=1` rollback).**
+
+- **Read-only install & AppImage fixes (`d3d12/upscale.inc`, `src/pt5_wine.h`, `launcher/hub.h`, `launcher/crash_report.h`, refreshed `patches/ps3recomp-5244db9-local.patch`):**
+  - Auditing exe-relative writes showed `tourline5.exe` already keeps `install` read-only (`PT5_LAUNCHER_HOME` + `target_data()`), except two `CreateDirectoryW(L"%s\\logs", exe_dir)` calls in `d3d12/upscale.inc` (`dlss_ensure_init()` and `fg_load()`) that passed `exe_dir\logs` to upscaler plug-ins. Added `upscale_logs_dir()` preferring `GT5P_ROOT\logs` (`RSX_UPSCALE_LOGS_IN_EXE=1` restores `exe_dir\logs`).
+  - Added `pt5_appimage_active()` (`src/pt5_wine.h`; auto from `APPIMAGE`, `PT5_APPIMAGE=0/1` override) to hide Windows `.lnk` desktop shortcuts pointing at ephemeral `/tmp/.mount_...` paths in `launcher/hub.h` and log `Packaging: Linux AppImage` in `launcher/crash_report.h`.
+- **Reproducible AppImage packager (`scripts/release/package_appimage.py`, `.github/workflows/appimage.yml`, `docs/linux-wine.md`):**
+  - Wraps a completed Windows player ZIP with pinned, SHA-256-verified upstream **Wine 11.0** (`Kron4ek/Wine-Builds` `wine-11.0-staging-tkg-amd64-wow64.tar.xz`), **VKD3D-Proton v3.2**, **DXVK v3.2.1**, and static **AppImage `type2-runtime` `20251108`** (no `libfuse2` dependency), plus LGPL-2.1/zlib notices and `AppRun` (`--pt5-check`, `--pt5-reset-prefix`, XDG `~/.local/share/tourline5` outside `WINEPREFIX`, `wineserver -w` unmount cleanup).
+  - Builds natively on Linux/WSL2, via `--docker` (`ubuntu:22.04`) on Windows, or via manual GitHub Actions workflow `.github/workflows/appimage.yml` (uploads `.AppImage` + `.sha256` artifact for tester validation before adding to Releases).
+- **Verified offline:** `scripts/test/appimage_package.py` (new; tests `AppDir` layout, Unix LF + `sh -n` syntax on `AppRun`, SHA-256 mismatch refusal, `FORBIDDEN_MAGIC`/path-traversal refusal, Type 2 ELF+SquashFS layout), `scripts/test/wine_compat.py` (extended for `PT5_APPIMAGE` and `upscale_logs_dir`), `scripts/test/launcher_ui.py`, full `clang-cl` compile of `rsx_d3d12_backend.c`, `setup_runtime.py --check`, and fresh `5244db9` `git apply --check`. **Not yet live-tested on a real Linux GPU** (awaiting community tester validation of the generated AppImage).
+
 **2026-12-29, `feature/0.8.10`: bundled missing `msvcp140_atomic_wait.dll` for `tourline5.exe` and added PE MSVC import guard (`scripts/release/package_player.py`).**
 
 - **Cause:** `llvm-readobj --coff-imports` on the `0.8.9` `tourline5.exe` confirmed a direct import of `MSVCP140_ATOMIC_WAIT.dll` (from C++20/STL atomic wait used by the launcher), whereas `VC_DLLS` in `scripts/release/package_player.py` only bundled `msvcp140.dll`, `vcruntime140.dll`, and `vcruntime140_1.dll`. PCs without a recent VC++ 2015–2022 Redistributable failed to start the launcher. (`gt5.exe`, `gt5_211.exe`, and the three upscaler plugins do not import any additional MSVC runtime DLLs.)

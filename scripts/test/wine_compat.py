@@ -87,16 +87,33 @@ def test_headers():
             'int main() {\n'
             '    char buf[128] = {};\n'
             '    int a = pt5_wine_active() ? 1 : 0;\n'
+            '    int ai = pt5_appimage_active() ? 1 : 0;\n'
             '    pt5_wine_describe(buf, sizeof buf);\n'
-            '    printf("%d|%s\\n", a, buf);\n'
+            '    printf("%d|%s|%d\\n", a, buf, ai);\n'
             '    return 0;\n'
             '}\n',
             encoding="utf-8",
         )
         compile_and_run(cxx_src, work / "test_cxx.exe", cxx=True, include_dirs=[ROOT / "src"])
+        for pt5_ai, appimage_env, want_ai in (
+            (None, None, 0),
+            (None, "/tmp/Project-Tourline-5.AppImage", 1),
+            ("1", None, 1),
+            ("0", "/tmp/Project-Tourline-5.AppImage", 0),
+        ):
+            env = os.environ.copy()
+            env.pop("PT5_APPIMAGE", None)
+            env.pop("APPIMAGE", None)
+            if pt5_ai is not None:
+                env["PT5_APPIMAGE"] = pt5_ai
+            if appimage_env is not None:
+                env["APPIMAGE"] = appimage_env
+            run = subprocess.run([str(work / "test_cxx.exe")], env=env, capture_output=True, text=True, check=True)
+            got_ai = int(run.stdout.strip().split("|")[2])
+            assert got_ai == want_ai, f"PT5_APPIMAGE={pt5_ai} APPIMAGE={appimage_env}: got {got_ai}, want {want_ai}"
     finally:
         shutil.rmtree(work, ignore_errors=True)
-    print("[PASS] pt5_wine.h (C++) and ps3emu/wine_host.h (C) compile and honor PT5_WINE=0/1/auto")
+    print("[PASS] pt5_wine.h (C++) and ps3emu/wine_host.h (C) compile and honor PT5_WINE/PT5_APPIMAGE")
 
 
 def test_wiring():
@@ -135,7 +152,15 @@ def test_wiring():
     assert 'LoadLibraryExA("dxgi.dll", nullptr, LOAD_LIBRARY_SEARCH_DEFAULT_DIRS)' in settings_cpp, \
         "gt5p_settings.cpp still restricts dxgi.dll to System32"
 
-    print("[PASS] all Wine/Proton runtime, src/, and launcher/ guards and rollback switches verified")
+    # 6. AppImage read-only install & desktop-shortcut guards
+    hub_h = (ROOT / "launcher/hub.h").read_text(encoding="utf-8")
+    assert "pt5_appimage_active()" in hub_h, "hub.h missing AppImage desktop-shortcut guard"
+    assert "pt5_appimage_active()" in cr_h, "crash_report.h missing AppImage tag"
+    up_inc = (RUNTIME / "libs/video/d3d12/upscale.inc").read_text(encoding="utf-8")
+    assert "upscale_logs_dir(" in up_inc and "RSX_UPSCALE_LOGS_IN_EXE" in up_inc, \
+        "upscale.inc missing read-only install logs redirect"
+
+    print("[PASS] all Wine/Proton/AppImage runtime, src/, and launcher/ guards and rollback switches verified")
 
 
 if __name__ == "__main__":

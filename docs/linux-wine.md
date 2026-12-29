@@ -70,6 +70,59 @@ Without `PROTON_ENABLE_NVAPI=1` on NVIDIA (or on any AMD/Intel GPU),
    handles DualSense, DualShock 4, Switch Pro, and generic gamepads directly.
    If a pad is double-read, try `PAD_NO_SDL=1` (XInput only) or `PAD_STEAM=0`.
 
+## Self-contained Linux AppImage (experimental)
+
+For Linux desktops without Steam, Lutris, or Heroic, Project Tourline 5 can be
+packaged as a single x86_64 `.AppImage` that bundles the unmodified Windows
+player release with pinned 64-bit Wine (`Kron4ek/Wine-Builds`
+`11.0-staging-tkg-amd64-wow64`), **VKD3D-Proton 3.2**, **DXVK 3.2.1**, and the
+static AppImage Type 2 runtime (`20251108`, no legacy `libfuse2` required).
+
+### Running the AppImage
+
+```sh
+chmod +x Project-Tourline-5-v0.8.10-x86_64.AppImage
+
+# Optional: verify bundled Wine, VKD3D-Proton, DXVK, and host Vulkan ICDs
+./Project-Tourline-5-v0.8.10-x86_64.AppImage --pt5-check
+
+# Launch Tourline 5
+./Project-Tourline-5-v0.8.10-x86_64.AppImage
+```
+
+- **Persistent user data:** saves, `gt5p_settings.toml`, mods, shaders, and
+  unpacked game data are stored in `~/.local/share/tourline5` (override with
+  `PT5_DATA_DIR=...`), outside the Wine prefix (`$PT5_DATA_DIR/prefix`).
+- **Resetting the Wine prefix safely:** run with `--pt5-reset-prefix` to
+  recreate only the Wine prefix while leaving saves, settings, mods, and game
+  data untouched.
+- **Read-only mount & rollback switches:** the AppImage sets `PT5_APPIMAGE=1`
+  (hiding Windows `.lnk` desktop shortcuts and tagging crash reports;
+  `PT5_APPIMAGE=0` restores Windows behaviour) and `PT5_STORAGE_LINK=0` (skips
+  NTFS junctions). Upscaler plug-in logs go to `GT5P_ROOT\logs` instead of the
+  read-only install directory (`RSX_UPSCALE_LOGS_IN_EXE=1` restores the old
+  path).
+
+### Building an AppImage from a Windows player ZIP
+
+- **GitHub Actions (no Linux machine needed):** run the manual
+  **Build Linux AppImage (experimental)** workflow
+  (`.github/workflows/appimage.yml`) with a `release_tag` (e.g. `v0.8.10`) or
+  `zip_url`. It builds the `.AppImage`, runs `--appimage-extract-and-run --pt5-check`,
+  and uploads the `.AppImage` + `.sha256` as a workflow artifact.
+- **Locally on Linux / WSL2:**
+  ```sh
+  python3 scripts/release/package_appimage.py \
+      --zip project-tourline-5-v0.8.10-windows-x64.zip \
+      --output out/Project-Tourline-5-v0.8.10-x86_64.AppImage
+  ```
+- **Locally on Windows with Docker Desktop:**
+  ```powershell
+  .venv\Scripts\python scripts\release\package_appimage.py `
+      --zip path\to\project-tourline-5-v0.8.10-windows-x64.zip `
+      --output out\Project-Tourline-5-v0.8.10-x86_64.AppImage --docker
+  ```
+
 ## Automatic Wine adaptations (`PT5_WINE`)
 
 When `ntdll!wine_get_version` is present, the following adjustments activate

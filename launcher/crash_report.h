@@ -308,6 +308,7 @@ inline std::string system_info() {
             snprintf(b, sizeof b, "Compatibility layer: %s\n", wine);
             s += b;
         }
+        if (pt5_appimage_active()) s += "Packaging: Linux AppImage\n";
     }
     int r[4]; char brand[49] = {};
     __cpuid(r, 0x80000000);

@@ -54469,10 +54469,10 @@ index 00000000..65f9d0c2
 +
 diff --git a/libs/video/d3d12/upscale.inc b/libs/video/d3d12/upscale.inc
 new file mode 100644
-index 00000000..f1ad43e3
+index 00000000..74db2a3f
 --- /dev/null
 +++ b/libs/video/d3d12/upscale.inc
-@@ -0,0 +1,3106 @@
+@@ -0,0 +1,3126 @@
 +/* Part of rsx_d3d12_backend.c: motion vectors, upscalers, SMAA, ray tracing's inputs and Frame Generation, replay side. */
 +
 +/* ---- [mv] Camera motion vectors (DLSS step 2), replay side ----
@@ -55376,6 +55376,29 @@ index 00000000..f1ad43e3
 +    return atoi(e);
 +}
 +
++/* Choose a writable logs folder for upscaler plug-in state (e.g. NGX data dir).
++ * Prefer GT5P_ROOT\logs so read-only install folders (Linux AppImage mounts,
++ * Program Files) never fail plug-in init. RSX_UPSCALE_LOGS_IN_EXE=1 restores
++ * the old exe_dir\logs path. */
++static void upscale_logs_dir(const wchar_t* exe_dir, wchar_t* out, size_t cap)
++{
++    const char* legacy = getenv("RSX_UPSCALE_LOGS_IN_EXE");
++    if (!(legacy && legacy[0] == '1')) {
++        wchar_t root[MAX_PATH * 2];
++        DWORD n = GetEnvironmentVariableW(L"GT5P_ROOT", root, (DWORD)(sizeof(root) / sizeof(root[0])));
++        if (n > 0 && n < (DWORD)(sizeof(root) / sizeof(root[0]))) {
++            while (n > 1 && (root[n - 1] == L'\\' || root[n - 1] == L'/')) root[--n] = L'\0';
++            _snwprintf(out, cap - 1, L"%s\\logs", root);
++            out[cap - 1] = L'\0';
++            CreateDirectoryW(out, NULL);
++            return;
++        }
++    }
++    _snwprintf(out, cap - 1, L"%s\\logs", exe_dir);
++    out[cap - 1] = L'\0';
++    CreateDirectoryW(out, NULL);
++}
++
 +static void dlss_shutdown_plugin(void);
 +static int dlss_ensure_init(void)
 +{
@@ -55461,9 +55484,7 @@ index 00000000..f1ad43e3
 +    }
 +
 +    wchar_t data_dir[MAX_PATH * 2];
-+    _snwprintf(data_dir, MAX_PATH * 2 - 1, L"%s\\logs", exe_dir);
-+    data_dir[MAX_PATH * 2 - 1] = L'\0';
-+    CreateDirectoryW(data_dir, NULL);
++    upscale_logs_dir(exe_dir, data_dir, sizeof(data_dir) / sizeof(data_dir[0]));
 +
 +    char reason[256] = {0};
 +    if (!s_dlss.init(s_d3d.device, data_dir, exe_dir, reason, sizeof reason)) {
@@ -56429,8 +56450,7 @@ index 00000000..f1ad43e3
 +        wchar_t* slash = n && n < MAX_PATH ? wcsrchr(dir, L'\\') : NULL;
 +        if (slash) *slash = 0; else wcscpy(dir, L".");
 +        _snwprintf(path, MAX_PATH * 2 - 1, L"%s\\%s", dir, dll);   path[MAX_PATH * 2 - 1] = 0;
-+        _snwprintf(data, MAX_PATH * 2 - 1, L"%s\\logs", dir);      data[MAX_PATH * 2 - 1] = 0;
-+        CreateDirectoryW(data, NULL);
++        upscale_logs_dir(dir, data, sizeof(data) / sizeof(data[0]));
 +        mod = LoadLibraryW(path);
 +        if (!mod) { snprintf(why, cap, "%ls not found", dll); return 0; }
 +        pt5_upscale_abi_version_fn abi = (pt5_upscale_abi_version_fn)GetProcAddress(mod, "pt5_upscale_abi_version");

@@ -61,6 +61,15 @@ inline bool pt5_wine_active()
     return pt5_wine_detected();
 }
 
+inline bool pt5_appimage_active()
+{
+    char b[8] = {};
+    DWORD n = GetEnvironmentVariableA("PT5_APPIMAGE", b, (DWORD)sizeof b);
+    if (n == 1 && b[0] == '0') return false;
+    if (n == 1 && b[0] == '1') return true;
+    return GetEnvironmentVariableA("APPIMAGE", nullptr, 0) > 1;
+}
+
 inline bool pt5_wine_describe(char* out, size_t cap)
 {
     if (!out || !cap) return false;
@@ -89,6 +98,14 @@ inline void pt5_wine_host_version(const char** sysname, const char** release)
 }
 inline bool pt5_wine_detected() { return false; }
 inline bool pt5_wine_active() { return false; }
+inline bool pt5_appimage_active()
+{
+    const char* e = getenv("PT5_APPIMAGE");
+    if (e && e[0] == '0' && !e[1]) return false;
+    if (e && e[0] == '1' && !e[1]) return true;
+    const char* a = getenv("APPIMAGE");
+    return a && a[0] != '\0';
+}
 inline bool pt5_wine_describe(char* out, size_t cap)
 {
     if (out && cap) out[0] = '\0';

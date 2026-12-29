@@ -1,0 +1,94 @@
+name: Build Linux AppImage (experimental)
+
+# Manual workflow: wraps an already-built Windows player ZIP (from a GitHub
+# Release tag or direct ZIP URL) with pinned 64-bit Wine, VKD3D-Proton, DXVK,
+# and the static AppImage Type 2 runtime, then uploads the .AppImage + .sha256
+# as a workflow artifact for community testing. Never publishes a release on
+# its own and never handles game files.
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "GitHub release tag to wrap (e.g. v0.8.10). Leave empty if using zip_url."
+        required: false
+        default: ""
+      zip_url:
+        description: "Optional direct URL to a Windows player ZIP (overrides release_tag)."
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  build-appimage:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install SquashFS and archive tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends squashfs-tools zstd xz-utils
+
+      - name: Cache pinned Wine / VKD3D-Proton / DXVK / AppImage runtime
+        uses: actions/cache@v4
+        with:
+          path: scratch/appimage-cache
+          key: pt5-appimage-deps-${{ hashFiles('scripts/release/package_appimage.py') }}
+
+      - name: Download Windows player ZIP
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+          ZIP_URL: ${{ inputs.zip_url }}
+        run: |
+          mkdir -p scratch/in scratch/out
+          if [ -n "$ZIP_URL" ]; then
+            curl -fL --retry 3 "$ZIP_URL" -o scratch/in/player.zip
+          elif [ -n "$RELEASE_TAG" ]; then
+            gh release download "$RELEASE_TAG" \
+              --repo "${{ github.repository }}" \
+              --pattern "project-tourline-5-*-windows-x64.zip" \
+              --dir scratch/in
+            mv scratch/in/project-tourline-5-*-windows-x64.zip scratch/in/player.zip
+          else
+            echo "Provide either release_tag or zip_url." >&2
+            exit 1
+          fi
+
+      - name: Determine output filename from player ZIP
+        id: ver
+        run: |
+          VERSION=$(python3 -c "
+          import re, zipfile
+          with zipfile.ZipFile('scratch/in/player.zip') as z:
+              ini = z.read('release.ini').decode('utf-8', 'replace')
+          m = re.search(r'^port_version\s*=\s*(\S+)', ini, re.M)
+          print(m.group(1) if m else 'dev')
+          ")
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "name=Project-Tourline-5-v${VERSION}-x86_64.AppImage" >> "$GITHUB_OUTPUT"
+
+      - name: Build Linux AppImage
+        run: |
+          python3 scripts/release/package_appimage.py \
+            --zip scratch/in/player.zip \
+            --cache-dir scratch/appimage-cache \
+            --output "scratch/out/${{ steps.ver.outputs.name }}"
+
+      - name: Smoke-check AppImage payload and bundled Wine binary
+        run: |
+          chmod +x "scratch/out/${{ steps.ver.outputs.name }}"
+          "scratch/out/${{ steps.ver.outputs.name }}" --appimage-extract-and-run --pt5-help
+          "scratch/out/${{ steps.ver.outputs.name }}" --appimage-extract-and-run --pt5-check
+
+      - name: Upload AppImage artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Project-Tourline-5-v${{ steps.ver.outputs.version }}-linux-x86_64-AppImage
+          path: |
+            scratch/out/${{ steps.ver.outputs.name }}
+            scratch/out/${{ steps.ver.outputs.name }}.sha256
+          retention-days: 30
