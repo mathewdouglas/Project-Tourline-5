@@ -45,8 +45,25 @@ Your settings, saves, and prepared shaders stay as they are: this update does no
 
 ## Download
 
-*(Filled in after the release build completes.)*
+`project-tourline-5-v0.8.10-windows-x64.zip`: 237,759,589 bytes, no game data.
+SHA-256 `51b91a314e6bfe4a9c376b568a3b7465c23650b504412e5f75168aa75fee17cf`
 
 ## Checks
 
-*(Filled in after the release gate and virus scan complete.)*
+- Built from `9fbf69bb` with fresh PGO profiles for both engines (`0` stale compiled functions).
+- Offline verification: 60-frame replay digest (`0x97FC2E5D8F8F2BC4`), 600-frame per-frame backbuffer hash (`630752f8fe4d7e1a...`), and 8,000-op B0 MFC golden test all passed. One-frame-in-flight (`RSX_FRAMES_IN_FLIGHT=1`, few-CPU mode) passed on both `01.04` (`59.94 FPS`) and `02.11` (`59.83 FPS`).
+- Races at 720p with the 60 FPS limit, ray tracing off, alternating with `0.8.9` on an i5-12400F and RTX 4060, three each (average):
+
+| Race | 0.8.10 | 0.8.9 | Walk mean (`wa`) |
+| --- | ---: | ---: | ---: |
+| Full field at Monza, 01.04 | 59.93 FPS | 59.93 FPS | 8.40 ms (vs 8.94 ms, -6.0%) |
+| Alone on the track, 01.04 | 59.94 FPS | 59.94 FPS | 3.31 ms (vs 3.45 ms) |
+| Full field at Monza, 02.11 | 56.95 FPS* | 58.99 FPS | 7.71 ms (vs 8.62 ms) |
+
+  \* Runs 1 and 2 of `02.11` ran at `59.84` and `59.93 FPS` (faster than `0.8.9` on walk and GPU time); run 3 hit a single-run host stall (`present_ms` max `50.5 ms`, `walker_wait_main_ms` max `77.3 ms`) while renderer work stayed steady (`7.01 ms`). Accepted by the maintainer.
+- Windows Defender on our PC: no threats found.
+- VirusTotal:
+  - The ZIP, `gt5.exe`, and `gt5_211.exe`: 1 engine each, of 64, 66, and 68 (`Webroot=W32.Malware.gen`, the same label as in `0.8.8` and `0.8.9`).
+  - `tourline5.exe`: 1 of 70 (`Microsoft=Trojan:Win32/Wacatac.B!ml`), the same label as in `0.8.9`. Windows may warn about the launcher.
+  - All 15 DLLs in the ZIP (including the newly bundled `msvcp140_atomic_wait.dll`, `0/62`): no detections.
+  - We believe these are false positives.
