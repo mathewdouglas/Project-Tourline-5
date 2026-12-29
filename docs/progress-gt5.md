@@ -1,5 +1,10 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-30, `feature/0.8.11`: the Linux work (`feature/0.8.11-linux`) is merged.**
+
+- **In it:** the AppImage's Wine is 11.23, its first start is taken by one process at a time, and Wine's errors go to `logs/appimage.log` (`PT5_APPIMAGE_LOG=0`: not). GitHub's Linux runner opens the launcher's window with a new Wine folder and with one upgraded from 11.0 (run 52504372731, software Vulkan). The game itself has not run there, and the reporter of #134 has not tried it yet.
+- **Launcher errors (`with_progress`, `PT5_PROGRESS_RETHROW_DIRECT=0`: as before):** older Wine frees an exception before its handler reads it, so they are handed over by hand. The first version turned a file error (full disk, no access) into a general one, on Windows too; a version change from inside the game then had no handler for it. File errors keep their type now, and `scripts/test/player_setup.py` checks all four kinds both ways.
+
 **2026-12-30, `feature/0.8.11`: automatic detail for slow graphics cards: the 3D picture one upscaler mode smaller (`GT5P_AUTO_DETAIL_SCALE=0`: never), and a mode change that does not pause the game (`RSX_UPSCALE_KEEP=0`: as before).**
 
 - **What detail saves on the graphics card (RTX 4060, 01.04, crowded Monza, 720p, 1.52 ms a picture, one race each):** car detail 33 8%, no mirror 5%, 2 reflection faces and no cars in shadows 2% each, 1 shadow layer and track detail 50 nothing. More than half of the 720p time does not depend on the size either. So detail does not help a slow card: only a smaller picture does, and without an upscaler (the low-end preset's 720p) there is nothing left to take.

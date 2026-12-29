@@ -162,6 +162,25 @@ int wmain(int argc, wchar_t** argv) {
     assert(cancelled.cancel);
     LARGE_INTEGER zero{};
     assert(copy_progress(zero,zero,zero,zero,0,0,nullptr,nullptr,&cancelled)==PROGRESS_CANCEL);
+    // What the work throws arrives as it was thrown: callers have their own words for each.
+    for(const wchar_t* direct : {L"", L"0"}) {
+        SetEnvironmentVariableW(L"PT5_PROGRESS_RETHROW_DIRECT", *direct ? direct : nullptr);
+        std::string got;
+        for(int k=0;k<4;k++) {
+            CopyState st;
+            try { with_progress(L"t", L"c", st, [&]{
+                if(k==0) throw Failure{L"no", true};
+                if(k==1) throw Cancelled{};
+                if(k==2) throw fs::filesystem_error("full", std::make_error_code(std::errc::no_space_on_device));
+                throw std::runtime_error("other"); }); got += '-'; }
+            catch(const Cancelled&) { got += 'c'; }
+            catch(const Failure& f) { got += f.mine && f.message==L"no" ? 'f' : '?'; }
+            catch(const fs::filesystem_error& e) { got += e.code()==std::errc::no_space_on_device ? 'd' : '?'; }
+            catch(const std::exception& e) { got += std::string(e.what())=="other" ? 'o' : '?'; }
+        }
+        assert(got=="fcdo");
+    }
+    SetEnvironmentVariableW(L"PT5_PROGRESS_RETHROW_DIRECT", nullptr);
     puts("PASS: temporary-copy RPCS3 protocol, quoting, original retention, failure and missing output");
 }
 '''.replace('@LAUNCHER@', (ROOT / 'launcher/launcher.cpp').as_posix()))

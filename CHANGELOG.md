@@ -10,6 +10,7 @@ versions follow [SemVer](https://semver.org/).
 - **Automatic detail helps slow graphics cards too (`01.04` and `2.11`):** with DLSS, FSR or XeSS on, it draws the 3D picture one mode smaller at a time (Quality, Balanced, Performance) while the graphics card cannot keep up, and returns to your mode when there is room. Rollback: `GT5P_AUTO_DETAIL_SCALE=0`.
 - **Changing the DLSS or FSR mode no longer pauses the game (`01.04` and `2.11`):** each change took 60 to 95 ms. Rollback: `RSX_UPSCALE_KEEP=0`.
 - **A rare crash right after the start (`01.04` and `2.11`):** the search for steering wheels and the search for controllers could get in each other's way inside Windows. They take turns now, and the wheel search no longer repeats all the time. A wheel plugged in later is still found within seconds. Rollback: `PS3_DINPUT_LOCK=0`.
+- **Linux AppImage (experimental):** newer Wine (11.23), with which setup and its error messages work; starting it twice during the first start no longer damages its Wine folder; and what Wine reports goes to `logs/appimage.log`, which problem reports include. Rollback: `PT5_APPIMAGE_LOG=0`, `PT5_PROGRESS_RETHROW_DIRECT=0`.
 
 ## [0.8.10] - 2026-12-29
 

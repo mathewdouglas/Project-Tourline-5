@@ -40,6 +40,7 @@ struct CopyState {
     // unwind before catch ran). PT5_PROGRESS_RETHROW_DIRECT=0 restores the old path.
     bool has_failure = false, has_cancelled = false, has_std_error = false;
     Failure failure;
+    std::unique_ptr<fs::filesystem_error> file_error;   // its own type: callers tell a full disk by it
     std::string std_error;
     std::exception_ptr error;
 };
@@ -119,6 +120,10 @@ static void with_progress(const wchar_t* title, const wchar_t* content, CopyStat
             if (direct_rethrow) state.has_cancelled = true;
             else state.error = std::current_exception();
         }
+        catch (const fs::filesystem_error& e) {
+            if (direct_rethrow) state.file_error = std::make_unique<fs::filesystem_error>(e);
+            else state.error = std::current_exception();
+        }
         catch (const std::exception& e) {
             if (direct_rethrow) { state.std_error = e.what() ? e.what() : ""; state.has_std_error = true; }
             else state.error = std::current_exception();
@@ -154,6 +159,7 @@ static void with_progress(const wchar_t* title, const wchar_t* content, CopyStat
     }
     if (state.has_failure) throw Failure(std::move(state.failure));
     if (state.has_cancelled) throw Cancelled{};
+    if (state.file_error) throw fs::filesystem_error(*state.file_error);
     if (state.has_std_error) throw std::runtime_error(state.std_error);
     if (state.error) std::rethrow_exception(state.error);
 }
