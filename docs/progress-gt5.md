@@ -1,11 +1,11 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
-**2026-12-29, `feature/0.8.10`: v0.8.10 release build ready (`9fbf69bb`, `D:\pt5-release\0.8.10-9fbf69bb`).**
+**2026-12-29, `feature/0.8.10`: v0.8.10 built from `9fbf69bb` and published (`D:\pt5-release\0.8.10-9fbf69bb`).**
 
 - **Artifact:** `project-tourline-5-v0.8.10-windows-x64.zip`, `237,759,589` bytes, SHA-256 `51b91a314e6bfe4a9c376b568a3b7465c23650b504412e5f75168aa75fee17cf`.
 - **Pipeline timings:** freeze phase `38.5 min` (`prepare-104` 5.8, `prepare-211` 5.6, `shaders` + 7 `tests-*` 2.4, `gen-104` 14.2, `boot-104` 1.5, `gen-211` 13.2, `boot-211` 1.4; RT window shots clean on both engines); post-freeze `78.5 min` (`play-104` 8.2, `play-211` 9.8, `build-211` 9.0, `build-104` 10.1, `bench` 0.0, `defender` 0.1 clean, `gate` 41.4, `scan` 26.8).
 - **Release gate (vs `0.8.9`):** Gates 0–3 (`hash_mismatch=0`, 60f `0x97FC2E5D8F8F2BC4`, 600f `630752f8fe4d7e1a...`, 8,000-op B0 golden `0` mismatches) and Gate 4b (`FIF=1`: `01.04` `59.94 FPS`, `02.11` `59.83 FPS`) all passed. Gate 4: `monza_104` `59.93 vs 59.93 FPS` (`wa 8.40 vs 8.94 ms`, `-6.0%`), `solo_tt_104` `59.94 vs 59.94 FPS` (`wa 3.31 vs 3.45 ms`), `monza_211` runs 1–2 `59.84`/`59.93 FPS` (`wa 7.56`/`7.27 ms`) with a single-run host stall on run 3 (`51.10 FPS`, `present_ms` max `50.5 ms`, `walker_wait_main_ms` max `77.3 ms`, average `56.95 vs 58.99 FPS`, `-3.45%`); accepted by the user.
-- **VirusTotal:** identical to `0.8.9` — ZIP (`1/64`), `gt5.exe` (`1/66`), `gt5_211.exe` (`1/68`) `Webroot=W32.Malware.gen`; `tourline5.exe` (`1/70`) `Microsoft=Trojan:Win32/Wacatac.B!ml`; all 15 DLLs including `msvcp140_atomic_wait.dll` (`0/62`) clean; accepted by the user. Not yet tagged or published.
+- **VirusTotal:** identical to `0.8.9` — ZIP (`1/64`), `gt5.exe` (`1/66`), `gt5_211.exe` (`1/68`) `Webroot=W32.Malware.gen`; `tourline5.exe` (`1/70`) `Microsoft=Trojan:Win32/Wacatac.B!ml`; all 15 DLLs including `msvcp140_atomic_wait.dll` (`0/62`) clean; accepted by the user. Tagged `v0.8.10` at `9fbf69bb` and published at `https://github.com/mathewdouglas/Project-Tourline-5/releases/tag/v0.8.10`.
 
 **2026-12-29, `feature/0.8.10`: read-only install hardening and reproducible Linux AppImage packager (`PT5_APPIMAGE`, `RSX_UPSCALE_LOGS_IN_EXE=1` rollback).**
 
