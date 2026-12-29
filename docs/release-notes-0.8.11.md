@@ -50,3 +50,25 @@ At 4K with ray tracing and FSR Quality, with the graphics card at its slower spe
 | DLSS and FSR mode change without a pause | `RSX_UPSCALE_KEEP=0` |
 | Wheel and controller searches in turn | `PS3_DINPUT_LOCK=0` |
 | AppImage log | `PT5_APPIMAGE_LOG=0` |
+
+## Download
+
+`project-tourline-5-v0.8.11-windows-x64.zip`: 237,853,726 bytes, no game data.
+SHA-256 `2058121bc1bd8afc01ca82cc37fe0efad1e0bec806858d84a08174deb324fcba`
+
+## Checks
+
+- Built from `1b1c59a2` with the PGO profiles of `0.8.10`: the game code of both engines is the same as then, and five of our own functions changed, none of them critical for speed.
+- The crash: with the graphics driver taken for a slow one, `0.8.10` closes while a 02.11 race loads. `0.8.11` reads all 32 files of the race and runs at 59.63 FPS. The same check passed on 01.04 (59.94 FPS).
+- Picture checks: the 60-frame and 600-frame replays are identical to earlier releases, and so is the 8,000-operation SPU test. One frame in flight, as with few CPUs: 59.93 FPS on both versions.
+- Races at 720p with the 60 FPS limit, ray tracing off, on an i5-12400F and RTX 4060, three each. `0.8.10` was raced the day before:
+
+| Race | 0.8.11 | 0.8.10 |
+| --- | ---: | ---: |
+| Full field at Monza, 01.04 | 59.93 FPS | 59.93 FPS |
+| Alone on the track, 01.04 | 59.94 FPS | 59.94 FPS |
+| Full field at Monza, 02.11 | 56.18 FPS* | 56.95 FPS* |
+
+  \* One of the three races was slow in each version. In `0.8.11` it was the first with a new shader folder (48.87 FPS; the others 59.75 and 59.92). Raced again that way, twice each, both versions are the same: 51.67 and 50.14 FPS against 50.89 and 50.22.
+- Windows Defender on our PC: no threats found.
+- VirusTotal: the ZIP, `gt5.exe` and `gt5_211.exe` have 1 detection each, of 67, 68 and 67 (`Webroot=W32.Malware.gen`, the same label as in `0.8.8` to `0.8.10`). `tourline5.exe` (0 of 70) and all 15 DLLs have none. We believe the detections are false positives.

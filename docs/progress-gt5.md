@@ -59,6 +59,14 @@
 - **A first version had the controller reads wait for the lock too:** a search was then seen to last 5 s now and then, in the test program. Reads never wait for it now.
 - **Test:** `scripts/test/dinput_race.py` (611 starts clean). `--unlocked` for the old way.
 
+**2026-12-30, `feature/0.8.11`: v0.8.11 built from `1b1c59a2` (`D:\pt5-release\0.8.11-1b1c59a2`), the first with `release.py --patch-of`. Not published yet.**
+
+- **Artifact:** `project-tourline-5-v0.8.11-windows-x64.zip`, `237,853,726` bytes, SHA-256 `2058121bc1bd8afc01ca82cc37fe0efad1e0bec806858d84a08174deb324fcba`.
+- **`--patch-of` (0.8.10's profiles and gate results):** 54 minutes from start to gate end instead of 2 hours. `prepare-*` compares the lifts by content. The lifts of 0.8.9, 0.8.10 and 0.8.11 are the same but for one dash in a comment, which depends on the console's code page. Five functions lost their counts (`wheel_thread`, `pad_sdl_dyn_init`, `dlss_want_mode`, `gt5p_autodetail_frame`, `gt5p_autodetail_init`).
+- **Gate:** passed. `monza_104` 59.93, `solo_tt_104` 59.94, `monza_211` 56.18 FPS (48.87, 59.75, 59.92) against 56.95; 4b 59.93 on both; 4c 32 files, 59.94 FPS. The final 02.11 engine also passes the players' crash case (32 files, 59.63 FPS).
+- **The first 02.11 race with a fresh copy of the shader folder is slow in every version:** 0.8.11 51.67 and 50.14, 0.8.10 50.89 and 50.22 FPS, with 9.5 to 10.1 ms GPU a picture instead of 3.9. Hypothesis, not tested: the shader interpreter draws while pipelines are missing. So the gate's first `monza_211` race says little; the next gate should race once before it counts. Whether players see this after the disc shaders are prepared is not known.
+- **VirusTotal:** `Webroot=W32.Malware.gen` on the ZIP and both engines; `tourline5.exe` 0 of 70 (1 in 0.8.10); DLLs clean.
+
 **2026-12-30, `feature/0.8.11`: #139 and #140 are the crash of #135 and #137, and 0.8.10 has a way around it: `GT5P_RACE_PIPELINES=0`.**
 
 - **Reports:** both 0.8.10 on 02.11, an RX 6700 XT without mods and an RX 7800 XT with Master Mod. Both logs end in the middle of the line `[race-predict-scan] #1`, the line that reads the freed buffer. The address in the engine is the same as in #135 and #137. So mods are not needed. `RSX_FRAMES_IN_FLIGHT=1` does not help (#139).
