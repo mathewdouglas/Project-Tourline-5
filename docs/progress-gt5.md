@@ -1,5 +1,25 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-30, `perf/spu-whole-program`: K2XPC and K3XPC (Killzone 2 and 3) read for ideas. Nothing built or run. Their repositories have no licence: learn from the documents, copy no code.**
+
+- **Their speeds are not ours to compare directly:** 208 to 245 FPS on an i7-13700KF and RTX 3080 (K2XPC, Corinth Sands); held to four fast cores 104 to 108 at 720p.
+  Ours on an i5-12400F: a time trial 183 FPS uncapped (2026-12-22), a crowded Monza 74 to 79.
+- **The idea worth taking: whole-program register analysis of the SPU code** (their `docs/SPU.md`, "Registers across calls" and "Scalars"). For each function: what it reads,
+  what it may change, what is read afterwards; only that goes through memory at a call. Addresses, counters and flags live in ordinary 32-bit registers.
+  Killzone 3's longest job went from 2.6 to 2.05 ms with the first part, and was 38% faster again with the second (all graphics jobs 31 to 33%).
+- **Where we stand:** `ppu_opt.py` does this for the PPU (`gFKsE` 8.90 to 5.18 ms). The SPU code still has every register in `ctx->gpr[]`. In 0.8.8's scene job (`b0173BF00`,
+  01.04), static instructions weighted by the race profile per function: 18.7% move SPU registers to or from memory, 5.3% other context fields, 1.8% thread-local reads,
+  1.5% fetch the local store's address again. Of its register writes 55% are never read when every jump target is known (looked into on 2026-12-24).
+- **Why our earlier tries lost** (`GT5P_SPU_REGPROMO`, lazy locals, System V calls; hypothesis): they kept registers in locals but still wrote and read all of them at each call.
+  AVX2 copies showed nothing either; with registers in memory there is little for them to save.
+- **What it could give (estimate):** the scene job's own code is 24 to 31 of about 212 Mcycles a picture. Half of that is 6% of the CPU work; the other lifted jobs and audio add
+  a little. Perhaps 3 to 8% FPS in a crowded race, more with few CPUs.
+- **Order:** (1) the analysis offline on `b0173BF00`, with jump targets followed through `selb` and return addresses; stop if fewer than 40% of the writes go. (2) New code against
+  the old on recorded jobs, same bytes, and once more with garbage in every register taken for dead. Stop if a recorded job is not at least 20% faster. (3) Only then the game.
+- **Smaller:** the game's waits for SPU lists sleep in steps of 100 us (`GT5P_SPIN_SLEEP_US`); theirs went from 100 to 3 us for +4%. Ours is one environment switch to test, but
+  `GT5P_CWAKE` found no gain on the same waits. `RSX_GPU_UPLOAD=1` (vertices written straight to video memory; +8% at 4K for them, nothing at 720p) was never measured here: this PC
+  has Resizable BAR off (BAR1 is 256 MiB). Their largest gain, post effects moved from the SPUs to the graphics card, has no counterpart in our profiles.
+
 **2026-12-30, `feature/0.8.12`: Ahrweiler - Winter with ray tracing, now really fixed (`RSX_RT_SPECK=0`: off). The guard of 0.8.10 never worked there.**
 
 - **Report:** the same player, on 0.8.11 (RTX 4070 SUPER, 4K without an upscaler, SMAA, RT Full Ultra, Master Mod): 24 FPS and falling, 120 without ray tracing. Their log has no line from the guard. With their save the place could be tested for the first time.
