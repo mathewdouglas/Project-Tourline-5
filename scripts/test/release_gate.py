@@ -281,7 +281,8 @@ def check_scan_mode(scene: str, exe: Path, out_dir: Path, run=None, log: Path | 
     Not a speed test: the files must have been scanned and the race clock must run through the window."""
     tag = f"rg-{scene}-scan"
     csv_out = out_dir / f"{scene}_scan.csv"
-    log = log or REPO_ROOT / "scratch" / "pv" / f"{tag}.err"
+    # 02.11 runs the staged harness, which logs beside itself. Its shader cache needs the disc's catalog.
+    log = log or (DEFAULT_STAGE_211 / "harness" if scene == "monza_211" else REPO_ROOT) / "scratch" / "pv" / f"{tag}.err"
     for old in (csv_out, log):
         old.unlink(missing_ok=True)   # never score an older run's file
     try:
