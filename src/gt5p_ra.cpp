@@ -138,6 +138,15 @@ int gt5p_ra_show(void)
     return 1;
 }
 
+/* 1 when GTInput::RaceInput ticked within the last 500 ms (actively driving a race),
+ * 0 when hooked and quiet (menus, grid, replay, or paused), -1 when unavailable. */
+extern "C" int gt5p_ra_active(void)
+{
+    if (!s_found) return -1;
+    const ULONGLONG t = s_told.load(std::memory_order_relaxed);
+    return t && GetTickCount64() - t < 500 ? 1 : 0;
+}
+
 void gt5p_ra_install()
 {
     const char* e = getenv("GT5P_RA");

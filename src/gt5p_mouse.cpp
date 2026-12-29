@@ -110,7 +110,6 @@ namespace {
 
 constexpr uint32_t kStart = 1u << 3, kUp = 1u << 4, kRight = 1u << 5, kDown = 1u << 6, kLeft = 1u << 7;
 constexpr uint32_t kCircle = 1u << 13, kCross = 1u << 14;
-constexpr uint32_t kOurs = kStart | kUp | kRight | kDown | kLeft | kCircle | kCross;
 
 uint32_t be32(const uint8_t* p) { uint32_t w; memcpy(&w, p, 4); return _byteswap_ulong(w); }
 void wbe32(uint8_t* p, uint32_t w) { w = _byteswap_ulong(w); memcpy(p, &w, 4); }
@@ -1290,10 +1289,14 @@ void rc_render_hook(ppu_context* ctx)
     }
 }
 
+uint32_t s_mouse_inject = 0;
+
 void set_inject(uint32_t bits)
 {
     if (bits & (kCross | kCircle)) s_nat_pressed.store(GetTickCount64(), std::memory_order_relaxed);
-    g_pad_inject_buttons = (g_pad_inject_buttons & ~kOurs) | bits;
+    /* Only clear bits this module injected, never F1's race-pause Start pulse. */
+    g_pad_inject_buttons = (g_pad_inject_buttons & ~s_mouse_inject) | bits;
+    s_mouse_inject = bits;
 }
 
 void give_back(bool snap)
@@ -1703,6 +1706,15 @@ void gt5p_mouse_install()
 
 /* The settings page (F1 > CONTROLLERS > Mouse pointer in menus). */
 extern "C" void gt5p_mouse_set_enabled(int on) { InterlockedExchange(&s_on, on ? 1 : 0); }
+
+/* Live menu visibility from mRenderContextPS3::render: 1 when an interactive UI context
+ * (pause bar, starting grid, popup, menu) was drawn within the last 250 ms, 0 when none is up,
+ * -1 when the render hook is not installed. */
+extern "C" int gt5p_mouse_menu_up(void)
+{
+    if (!s_lb.ready) return -1;
+    return top_rc(GetTickCount64()) != 0 ? 1 : 0;
+}
 
 /* What the mouse may do while a race is loaded (GT5P_MOUSE_RACE_MENUS). */
 enum RaceMouse { kRaceNone, kRaceMenu, kRaceReplay, kRaceGame };

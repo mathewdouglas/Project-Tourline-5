@@ -111,6 +111,9 @@ int  cellPad_keyboard_arrows(void);
 void gt5p_set_flip_interval(int interval);      /* gt5p_present.cpp */
 void gt5p_mouse_poll(void* game, int in_race, int page_up); /* gt5p_mouse.cpp */
 void gt5p_mouse_set_enabled(int on);            /* gt5p_mouse.cpp */
+int  gt5p_mouse_menu_up(void);                  /* gt5p_mouse.cpp: 1 menu drawn, 0 none, -1 hook off */
+int  gt5p_player_drives(void);                  /* gt5p_ai_driver.cpp: 1 player/AI, 2 game, 0 none, -1 off */
+int  gt5p_ra_active(void);                      /* gt5p_ra.cpp: 1 RaceInput ticking, 0 quiet, -1 off */
 struct WheelRawUi {
     int connected;
     char name[128];
@@ -3386,20 +3389,58 @@ int race_menu_shown()
 
 ULONGLONG s_inject_until;      /* press Start for the title until then */
 
-void pause_race_if_running()
+bool pause_live_on()
+{
+    static int on = -1;
+    if (on < 0) { const char* e = getenv("GT5P_SETTINGS_PAUSE_LIVE"); on = !(e && e[0] == '0'); }
+    return on != 0;
+}
+
+/* [f1-pause] (scripts/test/f1_pause.py) Decide whether opening F1 should send Start to pause a race.
+ * With GT5P_SETTINGS_PAUSE_LIVE=1 (default), prefer live hooks (gt5p_player_drives, gt5p_ra_active,
+ * gt5p_mouse_menu_up) over the PDIPFS RaceStart file marker and mListBox heap scan so modded or
+ * non-standard races still pause and already-open pause/grid menus never toggle off.
+ * GT5P_SETTINGS_PAUSE_LIVE=0 restores the file-marker + mListBox path only. */
+enum PauseAction { kPauseNo = 0, kPauseYes = 1, kPauseNeedScan = 2 };
+PauseAction decide_pause_live(int in_race, int drives, int ra, int menu_up, bool live_on)
+{
+    if (!live_on) return in_race ? kPauseNeedScan : kPauseNo;
+    if (menu_up > 0) return kPauseNo;                    /* pause bar, grid or popup is already drawn */
+    /* gt5p_ra_active() also ticks during the top-menu demo and while paused, so only consult it when
+     * gt5p_player_drives() is unavailable (GT5P_AI_DRIVER=0) and s_in_race is already set. */
+    const bool live_race = drives > 0 || (drives < 0 && in_race && ra > 0);
+    if (live_race) return menu_up == 0 ? kPauseYes : kPauseNeedScan;
+    return in_race ? kPauseNeedScan : kPauseNo;
+}
+/* [/f1-pause] */
+
+bool pause_race_if_running()
 {
     static int on = -1;
     if (on < 0) { const char* e = getenv("GT5P_SETTINGS_PAUSE"); on = !(e && e[0] == '0'); }
-    if (!on) return;
-    if (!s_in_race) {
-        fprintf(stderr, "[settings-ui] F1 open: not in race (s_in_race=0)\n");
-        return;
+    if (!on) return false;
+    const bool live = pause_live_on();
+    const int drives = live ? gt5p_player_drives() : -1;
+    const int ra = live ? gt5p_ra_active() : -1;
+    const int menu_up = live ? gt5p_mouse_menu_up() : -1;
+    const PauseAction act = decide_pause_live(s_in_race, drives, ra, menu_up, live);
+    if (act == kPauseNo) {
+        fprintf(stderr, "[settings-ui] F1 open: skip pause (in_race=%d drives=%d ra=%d menu_up=%d live=%d)\n",
+                (int)s_in_race, drives, ra, menu_up, (int)live);
+        return false;
     }
-    const int st = race_menu_state();
-    fprintf(stderr, "[settings-ui] F1 open: in_race=1 menu_state=%d (0=running 1=in_menu -1=unknown)\n", st);
-    if (st != kRaceRunning) return;
+    if (act == kPauseNeedScan) {
+        const int st = race_menu_state();
+        fprintf(stderr, "[settings-ui] F1 open: in_race=%d drives=%d ra=%d menu_up=%d menu_state=%d (0=running 1=in_menu -1=unknown)\n",
+                (int)s_in_race, drives, ra, menu_up, st);
+        if (st != kRaceRunning) return false;
+    } else {
+        fprintf(stderr, "[settings-ui] F1 open: live pause (in_race=%d drives=%d ra=%d menu_up=%d)\n",
+                (int)s_in_race, drives, ra, menu_up);
+    }
     s_inject_until = GetTickCount64() + 250;
-    g_pad_inject_buttons = kStart;
+    g_pad_inject_buttons |= kStart;
+    return true;
 }
 
 void set_open(bool open)
@@ -3410,7 +3451,8 @@ void set_open(bool open)
     /* Closing keeps the title's pads at rest until every button is let go
      * (the loop below): the Circle or Cross that closed the page must not
      * reach the game as a new press. */
-    if (open) { pause_race_if_running(); g_pad_input_blocked = 1; }
+    const bool paused_race = open ? pause_race_if_running() : false;
+    if (open) g_pad_input_blocked = 1;
     else s_release_wait = true;
     if (open) {
         s_edit = gt5p_settings_file();
@@ -3420,8 +3462,16 @@ void set_open(bool open)
         s_drop = false;
         s_status = gt5p_settings_enabled() ? L"" : L"GT5P_NO_SETTINGS is set: changes are not saved.";
         s_overlay = !legacy_ui_flag() && rsx_d3d12_overlay_available();
-        if (s_overlay && modern_wanted()) { modern_open(gt5p_menu::View::menu); return; }
-        if (s_overlay) { render_overlay(); return; }
+        if (s_overlay && modern_wanted()) {
+            modern_open(gt5p_menu::View::menu);
+            if (paused_race) s_inject_until = GetTickCount64() + 250;
+            return;
+        }
+        if (s_overlay) {
+            render_overlay();
+            if (paused_race) s_inject_until = GetTickCount64() + 250;
+            return;
+        }
         place(true);
         ShowWindow(s_wnd, SW_SHOW);
         SetForegroundWindow(s_wnd);
@@ -3971,7 +4021,16 @@ DWORD WINAPI ui_thread(LPVOID)
         if (s_style_changed) modern_switch();
         modern_tick();
 
-        if (s_inject_until && GetTickCount64() >= s_inject_until) { g_pad_inject_buttons = 0; s_inject_until = 0; }
+        if (s_inject_until && GetTickCount64() >= s_inject_until) { g_pad_inject_buttons &= ~kStart; s_inject_until = 0; }
+        if (pause_live_on() && !s_in_race && gt5p_mouse_menu_up() <= 0) {
+            const int drives = gt5p_player_drives();
+            if (drives > 0) {
+                s_in_race = 1;
+                s_race_lb_seen = 0;
+                gt5p_patches_set_in_race(1);
+                fprintf(stderr, "[settings-ui] live race detected (drives=%d) -> in_race=1\n", drives);
+            }
+        }
         memsnap_poll();
         watch_poll();
         poke_poll();
