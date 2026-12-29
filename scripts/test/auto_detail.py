@@ -14,6 +14,7 @@ REPO = pathlib.Path(__file__).resolve().parents[2]
 HARNESS = r"""
 #include <cstdio>
 #include <cstdlib>
+#include <cmath>
 #include "gt5p_lod.h"
 #include "gt5p_reflect.h"
 #include "gt5p_autodetail.h"
@@ -57,18 +58,18 @@ static int session(const char* path, double fps) {
     Result r = race(60, [fps](int s, double) { return fps + 6.0 * s; });
     leave(); printf("first %d last %d share %.3f\n", first, r.step, r.share); return 0;
 }
-/* A PC that does `power` pictures' work a second and is full at 87%: the work falls with the steps. */
+/* A PC that does `power` pictures' work a second and is full at 94%: the work falls with the steps. */
 static const double kWork[] = { 1, .94, .88, .83, .77, .70, .66, .56 };
 static Result cpu_race(double secs, double power, double wobble) {
     return race(secs, [=](int s, double t) {
-        const double w = kWork[s] * (1 + wobble * ((int)(t / 7) % 3 - 1)), f = power / w;
-        g_test_busy = 0.87 * (f > 59.94 ? 59.94 / f : 1.0); return f; });
+        const double w = kWork[s] * (1 + wobble * sin(t / 4)), f = power / w;
+        g_test_busy = 0.94 * (f > 59.94 ? 59.94 / f : 1.0); return f; });
 }
 /* h.exe gate: seconds behind in ten minutes. */
 static int gate() {
     _putenv_s("GT5P_AUTO_DETAIL_START", "0"); _putenv_s("GT5P_AUTO_DETAIL", "1"); gt5p_autodetail_init(nullptr);
     Result a = cpu_race(600, 51.0, 0.01); printf("steady PC: behind %.1f s, %d changes, step %d\n", a.behind, a.changes, a.step);
-    CHECK(a.step == 3 || a.step == 4); leave();
+    CHECK(a.step >= 3 && a.step <= 5); leave();
     Result b = cpu_race(200, 70.0, 0.01); CHECK(b.step == 0 && b.behind == 0); leave();        /* room again: all the way back */
     Result c = cpu_race(600, 47.0, 0.04); printf("uneven scene: behind %.1f s, %d changes, step %d\n", c.behind, c.changes, c.step);
     printf("behind %.2f\n", a.behind + c.behind); return bad;

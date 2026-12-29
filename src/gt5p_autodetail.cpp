@@ -5,6 +5,10 @@
  * down kSteps, two when far behind. On the beat for a while: one step back up;
  * if that step fails within a few seconds it is taken down again and the next
  * try waits twice as long, so the picture settles instead of swinging.
+ * The CPUs' load says it earlier: frames were only missed with more than 87% of them
+ * in use, and the load rose one to three seconds before the first one. So from there
+ * on it steps down while the frame rate still holds (GT5P_AUTO_DETAIL_EARLY=0: only
+ * after a miss), as many steps as the load asks for.
  * If even the lowest step does not raise the frame rate, all are undone:
  * something else is the limit, and simpler cars would be for nothing.
  *
@@ -24,6 +28,7 @@
  *   GT5P_AUTO_DETAIL_TARGET=N   frames a second to hold (default: the display
  *                               beat, 59.94, or half of it with the 30 cap)
  *   GT5P_AUTO_DETAIL_LADDER=1   the steps, and the tries back up, as before 0.8.11
+ *   GT5P_AUTO_DETAIL_EARLY=0    no step down before a frame is missed
  *   GT5P_AUTO_DETAIL_LOG=1      each half second: step, frame rate, how busy the CPUs are
  *   GT5P_AUTO_DETAIL_MONITOR=0  hold 59.94 on a slower monitor too. Default: with
  *                               vsync a 50 Hz monitor's 50 is all there is to hold
@@ -105,13 +110,16 @@ constexpr double kFailIn    = 6.0;    /* a step down this soon after one up: tha
 constexpr double kStall     = 90.0;   /* no steps down for this long after a run that did not help */
 constexpr double kGain      = 0.03;   /* what all the steps must have won, in share of the beat */
 constexpr double kLearnAt   = 20.0;   /* the step this long into a race is where the next one starts */
-constexpr double kRoom      = 0.96;   /* a try back up needs the CPUs to stay under this share of where they were too slow */
+constexpr double kFull      = 0.87;   /* share of the CPUs in use, over a second, from where frames get lost (2, 3 and 4 cores, 2026-12-30) */
+constexpr double kAim       = 0.84;   /* a run of steps down goes on until the load should be here */
+constexpr double kRoom      = 0.80;   /* a try back up needs it to stay below this */
+constexpr int    kMostSteps = 3;      /* at once; a race's first second is slow for other reasons too */
 constexpr double kJudge     = 4.0;    /* at the lowest step this long before saying it did not help */
 
 std::atomic<bool> s_on{false};
 std::atomic<int>  s_step{0};
 const Step* s_steps = kSteps;
-bool   s_log = false;
+bool   s_log = false, s_early = true;
 int    s_max = kN - 1, s_hold = -1, s_applied = 0;
 bool   s_remember = true;
 int    s_saved = -1;         /* what the file says */
@@ -145,7 +153,7 @@ struct State {
     int    start = 0;           /* this race's first step */
     double race = 0;            /* seconds of this race so far, at the game's full rate */
     double busy = 0;            /* share of the CPUs' time this process used in the last window; 0 = unknown */
-    double full = 0;            /* the same while the frame rate was missed */
+    double busy2 = 0;           /* and the one before */
 } st;
 
 /* The share of the CPUs this process may use that it did use since the last call. */
@@ -191,12 +199,18 @@ int down_from(int step, int by)
 }
 int up_from(int step) { return step > 1 && lowers(step - 1) ? step - 1 : 0; }
 
-/* Would the CPUs still keep up one step higher? Work grows by the steps' known ratio; what
- * "too much" is, this PC has shown itself when it last fell behind. */
+/* Would the CPUs still keep up one step higher? Work grows by the steps' known ratio. */
 bool room_above()
 {
-    if (s_steps == kStepsOld || st.full <= 0 || st.busy <= 0 || !s_applied) return true;
-    return st.busy * s_steps[s_applied - 1].work / s_steps[s_applied].work <= st.full * kRoom;
+    if (s_steps == kStepsOld || st.busy <= 0 || !s_applied) return true;
+    return (st.busy > st.busy2 ? st.busy : st.busy2) * s_steps[s_applied - 1].work / s_steps[s_applied].work <= kRoom;
+}
+/* The step that should bring `load` (of the CPUs, for the full frame rate) down to kAim. */
+int enough(double load)
+{
+    int n = down_from(s_applied, 1);
+    while (n < s_max && n < s_applied + kMostSteps && load * s_steps[n].work / s_steps[s_applied].work > kAim) n = down_from(n, 1);
+    return n;
 }
 
 /* A PC that has not raced yet starts where PCs of its size ended up (crowded Monza,
@@ -259,7 +273,6 @@ void window(double t, double share)
     const double last2 = 0.5 * (st.share[0] + st.share[1]);
 
     if (last2 < kBehind && share < kBehind && t >= st.stall_until) {
-        if (st.busy > 0) st.full = st.full > 0 ? 0.5 * (st.full + st.busy) : st.busy;
         if (t - st.last_change < kSettle) return;
         if (st.up_at > 0 && t - st.up_at < kFailIn && s_applied < s_max) {      /* the try back failed */
             st.up_wait = st.up_wait * 2 > kUpWaitMax ? kUpWaitMax : st.up_wait * 2;
@@ -284,7 +297,18 @@ void window(double t, double share)
         }
         if (s_applied >= s_max) return;
         if (st.run_from < 0) { st.run_from = s_applied; st.run_share = last2; }
-        apply(down_from(s_applied, last2 < kFar ? 2 : 1), t, last2);
+        const double load = 0.5 * (st.busy + st.busy2) / (last2 > 0.5 ? last2 : 0.5);
+        int next = down_from(s_applied, last2 < kFar ? 2 : 1);
+        if (s_steps != kStepsOld && load > kFull && enough(load) > next) next = enough(load);
+        apply(next, t, last2);
+        return;
+    }
+    /* The frame rate holds, but the CPUs are nearly full: one more car in the picture and it does not. */
+    const double load = 0.5 * (st.busy + st.busy2);
+    if (s_early && s_steps != kStepsOld && st.busy2 > 0 && load >= kFull && st.busy >= kFull - 0.02 && s_applied < s_max &&
+        t >= st.stall_until && t - st.last_change >= kSettle) {
+        st.up_at = 0;
+        apply(enough(load), t, last2);
         return;
     }
     if (st.n < kSteadyFor || !s_applied) return;
@@ -333,6 +357,7 @@ extern "C" void gt5p_autodetail_frame(void)
         if (!st.win_t0 && st.race == 0) st.start = s_applied;
         st.win_t0 = st.last = t; st.frames = 0; st.n = 0;
         busy_share();
+        st.busy = st.busy2 = 0;
         return;
     }
     if (st.race < kLearnAt && (st.race += t - st.last) >= kLearnAt) st.learned = s_applied;
@@ -346,8 +371,9 @@ extern "C" void gt5p_autodetail_frame(void)
     const double share = st.frames / span / beat;
     st.win_t0 = t;
     st.frames = 0;
+    st.busy2 = st.busy;
     st.busy = busy_share();
-    if (s_log) fprintf(stderr, "[auto-detail] race %.1f step %d share %.3f busy %.3f full %.3f\n", st.race, s_applied, share, st.busy, st.full);
+    if (s_log) fprintf(stderr, "[auto-detail] race %.1f step %d share %.3f busy %.3f\n", st.race, s_applied, share, st.busy);
     window(t, share > 1.0 ? 1.0 : share);
 }
 
@@ -369,6 +395,7 @@ void gt5p_autodetail_init(const char* settings_path)
         st.learned = v < 0 ? 0 : v < kN ? v : kN - 1;
     } else load_start();
     if (const char* e = getenv("GT5P_AUTO_DETAIL_LADDER")) if (e[0] == '1') s_steps = kStepsOld;
+    if (const char* e = getenv("GT5P_AUTO_DETAIL_EARLY")) s_early = e[0] != '0';
     if (const char* e = getenv("GT5P_AUTO_DETAIL_LOG")) s_log = e[0] == '1';
     if (const char* e = getenv("GT5P_AUTO_DETAIL_MAX"))    { const int v = atoi(e); s_max = v < 1 ? 1 : v < kN ? v : kN - 1; }
     if (const char* e = getenv("GT5P_AUTO_DETAIL_HOLD"))   { const int v = atoi(e); s_hold = v < 0 ? -1 : v < kN ? v : kN - 1; }

@@ -1,5 +1,42 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-30, `feature/0.8.11`: automatic detail for weaker PCs: simpler cars first, and a step down before frames are missed (`GT5P_AUTO_DETAIL_LADDER=1`: as in 0.8.10; `GT5P_AUTO_DETAIL_EARLY=0`: only after a miss). Still off by default.**
+
+- **What the work of a picture is made of (01.04, crowded Monza, 720p, 8 threads, 60 FPS):** 230 to 240 million cycles, about 96 ms over all threads. It is the same capped and uncapped, so little is lost by waiting: only less work per picture helps a slow PC.
+- **What each setting saves alone (CPU time a picture, one race each, spread between equal races about 2%):**
+
+| Setting | Saves | | Setting | Saves |
+| --- | ---: | --- | --- | ---: |
+| Car detail 50 | 6% | | Rear mirror off | 6% |
+| Car detail 40 | 12% | | Cars in shadows off | 5% |
+| Car detail 33 | 17% | | Cars in reflections off | 1% |
+| Car detail 25 | 21 to 24% | | Crowd off | 1% |
+| Car detail 18 | 25% | | Track detail 50, shadow distance 50, simple cars in shadows, 2 reflection faces | nothing measurable |
+
+  With car detail at 33, two shadow layers, 1 lamp shadow, no window effects or shadow distance 60 add nothing measurable either; the mirror another 6%.
+- **Pictures (720p):** car detail 33 cannot be told from 100 by eye; 25 loses a little window detail on a car 25 m ahead.
+- **New steps:** car detail 50, 40, 33, 25 (with track 60 and shadow distance 75), then the mirror, then crowd and cars in reflections; the lowest step is the old one. The presets Balanced, Light and Handheld follow the same order and keep the cars' shadows and reflections. Settings saved with an old preset stay as they are and are shown as "Your own".
+- **The CPUs' load tells it earlier:** in races on 2 and 3 cores frames were only missed with 87 to 95% of the CPUs' time in use, and the load often rose 1 to 3 seconds before the first missed frame. From 87% over a second it now steps down while 60 still holds, as many steps (up to 3) as the load asks for; a try back up needs room below 80%. Steps that give up nothing the player's own settings have not already are skipped. `GT5P_AUTO_DETAIL_LOG=1` prints it all.
+- **Whole races, 75 s from the start, AI at the wheel, full detail at the start, seconds below 58 FPS (half-second windows):**
+
+| Race | 0.8.10 | New steps only | New |
+| --- | ---: | ---: | ---: |
+| Monza, 3 cores / 6 threads (2 races each) | 3.0 (59.62 FPS) | 2.5 (59.61) | 1.0 (59.74) |
+| Monza, 2 cores / 4 threads (2 races each) | 4.8 (58.97) | 5.5 (58.88) | 3.8 (59.06) |
+| Rome, 3 cores / 6 threads (1 race each) | 4.5 (59.55) | | 3.0 (59.57) |
+
+  On 2 cores most of what is left is the first second, because the test starts at full detail; a player's next race starts at the step the last one settled at. These cores are an i5-12400F's: a slower core is still a guess.
+- **Tests:** `scripts/test/auto_detail.py` (a modelled PC: 10.2 s below 60 in 20 minutes before, 1.1 now).
+- **Tried and dropped, `GT5P_W4_RING_WAIT`:** the car jobs wait for room in their ring by reading the SPU's clock in a loop. A hook that sleeps until the command walker frees room took that loop out of the profile and gave 1% less work (four race sets, +0.0% FPS +- 0.6 capped, nothing beyond the spread uncapped). Not worth a hook in the walker.
+
+**2026-12-30, `feature/0.8.11`: a rare crash 2 s after the start: the wheel search and SDL listed the controllers through DirectInput at the same time (`PS3_DINPUT_LOCK=0`: as before).**
+
+- **Seen once, in a test run:** heap corruption (`0xC0000374`) in `dinput8.dll` under `SDL_Init`. The dump's record says "block not busy": DirectInput freed a block that was free already. The only other user of DirectInput is our wheel search, and it had just ended its own.
+- **Not reproduced:** 862 starts of both at once in a test program, no crash. So the cause is the best explanation, not proven.
+- **Change (`libs/hardware/ps3_dinput_lock.h`, `wheel_host_win.c`, `cellPad.c`):** `SDL_Init` and the wheel search take turns. The search runs 4 times in the half minute after the start, and after a device has come or gone, from 1.5 s on, when SDL has done its own; before, every 3 to 10 s for the whole session.
+- **A first version had the controller reads wait for the lock too:** a search was then seen to last 5 s now and then, in the test program. Reads never wait for it now.
+- **Test:** `scripts/test/dinput_race.py` (611 starts clean). `--unlocked` for the old way.
+
 **2026-12-29, `feature/0.8.11`: the crash while a race loads (#135, #137) is found and fixed: the race file scan read a file after giving its memory back.**
 
 - **Reports:** both 02.11 with Master Mod on 0.8.9, an RTX 3080 Ti and an RX 6700 XT, access violation at the same place (`ucrtbase+0x19748`, called from the engine's `fprintf`).
