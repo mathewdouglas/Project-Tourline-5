@@ -1678,14 +1678,17 @@ static bool target_ready(const Target& candidate, bool setup = true) {
     try { validate_engine(); if (setup) validate_setup(); target = previous; return true; }
     catch (...) { target = previous; return false; }
 }
-static void report(const std::wstring& message, bool mine = false) {
+static void report(std::wstring message, bool mine = false) {
     fwprintf(stderr, L"%ls\n", message.c_str());
+    std::string utf8;
     try {
+        const int n = WideCharToMultiByte(CP_UTF8, 0, message.c_str(), static_cast<int>(message.size()), nullptr, 0, nullptr, nullptr);
+        if (n > 0) {
+            utf8.assign(static_cast<size_t>(n), '\0');
+            WideCharToMultiByte(CP_UTF8, 0, message.c_str(), static_cast<int>(message.size()), utf8.data(), n, nullptr, nullptr);
+        }
         if (!data.empty() && fs::is_directory(data)) {
             fs::create_directories(data/L"logs");
-            const int n = WideCharToMultiByte(CP_UTF8, 0, message.c_str(), static_cast<int>(message.size()), nullptr, 0, nullptr, nullptr);
-            std::string utf8(n, '\0');
-            WideCharToMultiByte(CP_UTF8, 0, message.c_str(), static_cast<int>(message.size()), utf8.data(), n, nullptr, nullptr);
             std::ofstream(data/L"logs/setup.err") << utf8 << '\n';
         }
     } catch (...) {}
@@ -1698,7 +1701,7 @@ static void report(const std::wstring& message, bool mine = false) {
     const auto save = [&]() -> crash_report::Report* {
         static crash_report::Report r;
         try {
-            auto a = crash_report::setup_failure(crash_report::narrow(message, CP_UTF8));
+            auto a = crash_report::setup_failure(!utf8.empty() ? utf8 : crash_report::narrow(message, CP_UTF8));
             crash_report::attach_windows_events(a, 30 * 60000ull, 0, data);
             r = crash_report::write(data, a, target ? target_data() : fs::path{}); return &r;
         }

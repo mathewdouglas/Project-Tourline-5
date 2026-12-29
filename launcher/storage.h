@@ -35,6 +35,12 @@ struct CopyState {
     ULONGLONG last_progress_ms = 0;
     std::mutex mutex;
     std::wstring current;
+    // Direct transport avoids std::rethrow_exception for known launcher types
+    // (Wine <=11.2 built-in msvcp140 freed the exception_ptr object during
+    // unwind before catch ran). PT5_PROGRESS_RETHROW_DIRECT=0 restores the old path.
+    bool has_failure = false, has_cancelled = false, has_std_error = false;
+    Failure failure;
+    std::string std_error;
     std::exception_ptr error;
 };
 // While a whole setup runs in the launcher's window: its name, what it is doing now, and the steps it is made of.
@@ -102,8 +108,22 @@ static HRESULT CALLBACK copy_dialog(HWND window, UINT notice, WPARAM button, LPA
 // Runs work on a helper thread behind a cancellable progress dialog (inline when
 // setup has no UI). Work reports through state.copied/total/current.
 static void with_progress(const wchar_t* title, const wchar_t* content, CopyState& state, const std::function<void()>& body) {
+    const bool direct_rethrow = env(L"PT5_PROGRESS_RETHROW_DIRECT") != L"0";
     auto work = [&] {
-        try { body(); } catch (...) { state.error = std::current_exception(); }
+        try { body(); }
+        catch (const Failure& f) {
+            if (direct_rethrow) { state.failure = f; state.has_failure = true; }
+            else state.error = std::current_exception();
+        }
+        catch (const Cancelled&) {
+            if (direct_rethrow) state.has_cancelled = true;
+            else state.error = std::current_exception();
+        }
+        catch (const std::exception& e) {
+            if (direct_rethrow) { state.std_error = e.what() ? e.what() : ""; state.has_std_error = true; }
+            else state.error = std::current_exception();
+        }
+        catch (...) { state.error = std::current_exception(); }
         state.done = true;
     };
     if (silent_errors || quiet) work();
@@ -132,6 +152,9 @@ static void with_progress(const wchar_t* title, const wchar_t* content, CopyStat
         worker.join();
         if (FAILED(shown)) fail(L"Could not display progress. Your previous setup remains selected.");
     }
+    if (state.has_failure) throw Failure(std::move(state.failure));
+    if (state.has_cancelled) throw Cancelled{};
+    if (state.has_std_error) throw std::runtime_error(state.std_error);
     if (state.error) std::rethrow_exception(state.error);
 }
 // Always copy into a new staging/empty directory. Never move a source file.
