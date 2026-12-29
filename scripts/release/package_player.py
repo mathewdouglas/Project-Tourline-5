@@ -27,7 +27,8 @@ TARGET = 'BCUS98114-v104'
 TARGET_211 = 'BCUS98114-v211'
 ENGINE = 'gt5.exe'
 RUNTIME_DLLS = ('SDL2.dll', 'avcodec-61.dll', 'avutil-59.dll', 'swresample-5.dll', 'dxcompiler.dll', 'dxil.dll')
-VC_DLLS = ('msvcp140.dll', 'vcruntime140.dll', 'vcruntime140_1.dll')   # what gt5.exe imports
+VC_DLLS = ('msvcp140.dll', 'msvcp140_atomic_wait.dll', 'vcruntime140.dll', 'vcruntime140_1.dll')   # what gt5.exe and tourline5.exe import
+MSVC_IMPORT_RE = re.compile(r'^(msvcp140\w*|vcruntime140\w*|concrt140|vccorlib140)\.dll$', re.I)
 DXC_NOTICES = ('LICENSE-LLVM.txt', 'LICENSE-MIT.txt', 'LICENSE-MS.txt', 'VERSION.txt')
 # Leading bytes of files that must never be distributed: ELF (decrypted
 # executables, SPU images), SELF/SPRX, PARAM.SFO, PS3 package, PUP.
@@ -55,12 +56,13 @@ versions. scripts/get_ffmpeg.ps1 in the port's repository fetches them.
 MSVC_NOTICE = '''Microsoft Visual C++ runtime
 ============================
 
-msvcp140.dll, vcruntime140.dll and vcruntime140_1.dll are redistributable
-files of the Microsoft Visual C++ 2015-2022 runtime (x64), copied from the
-Visual Studio 2022 redistributable folder ({folder}) and distributed
-under the Visual Studio redistribution terms. They are Microsoft's and are
-not covered by this port's licence. If they are removed, install the
-"Microsoft Visual C++ Redistributable for Visual Studio 2015-2022 (x64)".
+msvcp140.dll, msvcp140_atomic_wait.dll, vcruntime140.dll and
+vcruntime140_1.dll are redistributable files of the Microsoft Visual C++
+2015-2022 runtime (x64), copied from the Visual Studio 2022 redistributable
+folder ({folder}) and distributed under the Visual Studio redistribution
+terms. They are Microsoft's and are not covered by this port's licence. If
+they are removed, install the "Microsoft Visual C++ Redistributable for
+Visual Studio 2015-2022 (x64)".
 '''
 
 AT3_NOTICE = '''ATRAC3 / ATRAC3plus decoder
@@ -141,6 +143,74 @@ def pe_x64(path):
         if f.read(6) != b'PE\0\0\x64\x86':
             raise ValueError(f'Expected an x64 PE binary: {path}')
     return path
+
+
+def pe_x64_imports(path):
+    """Return lowercased DLL names from a PE32+ import directory (empty for header-only stubs)."""
+    data = Path(path).read_bytes()
+    if len(data) < 64 or data[:2] != b'MZ':
+        return set()
+    pe_off = int.from_bytes(data[60:64], 'little')
+    if pe_off + 24 > len(data) or data[pe_off:pe_off + 6] != b'PE\0\0\x64\x86':
+        return set()
+    nsec = int.from_bytes(data[pe_off + 6:pe_off + 8], 'little')
+    opt_size = int.from_bytes(data[pe_off + 20:pe_off + 22], 'little')
+    opt_off = pe_off + 24
+    if opt_size < 128 or opt_off + opt_size > len(data):
+        return set()
+    if int.from_bytes(data[opt_off:opt_off + 2], 'little') != 0x20B:
+        return set()
+    if int.from_bytes(data[opt_off + 108:opt_off + 112], 'little') < 2:
+        return set()
+    imp_rva = int.from_bytes(data[opt_off + 120:opt_off + 124], 'little')
+    imp_size = int.from_bytes(data[opt_off + 124:opt_off + 128], 'little')
+    if not imp_rva or not imp_size:
+        return set()
+    sec_off = opt_off + opt_size
+    sections = []
+    for i in range(nsec):
+        s = sec_off + i * 40
+        if s + 40 > len(data):
+            break
+        vsize = int.from_bytes(data[s + 8:s + 12], 'little')
+        vaddr = int.from_bytes(data[s + 12:s + 16], 'little')
+        rsize = int.from_bytes(data[s + 16:s + 20], 'little')
+        rptr = int.from_bytes(data[s + 20:s + 24], 'little')
+        sections.append((vaddr, max(vsize, rsize), rptr, rsize))
+
+    def rva_to_off(rva):
+        for vaddr, span, rptr, rsize in sections:
+            if vaddr <= rva < vaddr + span and rva - vaddr < rsize:
+                return rptr + (rva - vaddr)
+        return None
+
+    off = rva_to_off(imp_rva)
+    if off is None:
+        return set()
+    names = set()
+    while off + 20 <= len(data):
+        desc = data[off:off + 20]
+        if desc == b'\0' * 20:
+            break
+        name_rva = int.from_bytes(desc[12:16], 'little')
+        name_off = rva_to_off(name_rva)
+        if name_off is not None:
+            end = data.find(b'\0', name_off)
+            if end > name_off:
+                names.add(data[name_off:end].decode('ascii', errors='replace').lower())
+        off += 20
+    return names
+
+
+def check_vc_imports(files):
+    """Refuse to package a binary that imports an MSVC runtime DLL missing from the package."""
+    bundled = {k.lower() for k in files}
+    for name, path in files.items():
+        if '/' in name or not name.lower().endswith(('.exe', '.dll')):
+            continue
+        for dll in sorted(pe_x64_imports(path)):
+            if MSVC_IMPORT_RE.match(dll) and dll not in bundled:
+                raise ValueError(f'{name} imports {dll}, which is missing from VC_DLLS')
 
 
 def text(path, limit=1_200_000):
@@ -435,6 +505,7 @@ def main():
     # volmap=1: the engine serves virtual-install records (launcher/volmap.h).
     generated['pt5-release.ini'] = f'[game]\ntarget={TARGET}\nengine_sha256={sha(files[ENGINE])}\nvolmap=1\n\n[{TARGET}]\nengine_sha256={sha(files[ENGINE])}\nvolmap=1\n' + additional
     release += additional
+    check_vc_imports(files)
     before = {n: (p.stat().st_size, p.stat().st_mtime_ns) for n, p in files.items()}
     if stage:
         # Prevent copying a source directory into itself (including via aliases).

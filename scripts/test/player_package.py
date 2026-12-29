@@ -200,7 +200,7 @@ else:
 
 # Optional Intel XeSS plug-in: Intel's pinned signed DLL + licence, refuses any other DLL.
 xess = ROOT/'third_party/xess'
-if (xess/'libxess.dll').is_file() and (xess/'LICENSE.txt').is_file():
+if (xess/'libxess.dll').is_file() and (xess/'LICENSE.txt').is_file() and (xess/'third-party-programs.txt').is_file():
     xess_build = work/'xess-build'; (xess_build/'licenses/xess').mkdir(parents=True)
     (xess_build/'pt5_upscale_xess.dll').write_bytes(bytes(pe) + b'XESS-PLUGIN')
     shutil.copyfile(xess/'libxess.dll', xess_build/'libxess.dll')
@@ -246,3 +246,54 @@ if (smaa_src/'SMAA.hlsl').is_file():
     print('PASS: SMAA packaging, pinned shader and licence, and clean skip when absent')
 else:
     print('SKIP: SMAA packaging (run scripts/get_smaa.py first)')
+
+# MSVC runtime DLL bundling + import guard (0.8.9 tourline5.exe needed msvcp140_atomic_wait.dll).
+assert 'msvcp140_atomic_wait.dll' in package.VC_DLLS
+assert 'msvcp140_atomic_wait.dll' in package.MSVC_NOTICE
+
+
+def synthetic_pe_with_imports(dll_names):
+    """Build a minimal valid PE32+ image with one .rdata section holding an import table."""
+    buf = bytearray(0x400)
+    buf[:2] = b'MZ'
+    pe_off = 0x80
+    buf[60:64] = pe_off.to_bytes(4, 'little')
+    buf[pe_off:pe_off + 6] = b'PE\0\0\x64\x86'
+    buf[pe_off + 6:pe_off + 8] = (1).to_bytes(2, 'little')       # NumberOfSections = 1
+    opt_size = 240
+    buf[pe_off + 20:pe_off + 22] = opt_size.to_bytes(2, 'little')
+    opt_off = pe_off + 24
+    buf[opt_off:opt_off + 2] = (0x20B).to_bytes(2, 'little')     # PE32+
+    buf[opt_off + 108:opt_off + 112] = (16).to_bytes(4, 'little')
+    imp_rva = 0x1000
+    imp_size = (len(dll_names) + 1) * 20
+    buf[opt_off + 120:opt_off + 124] = imp_rva.to_bytes(4, 'little')
+    buf[opt_off + 124:opt_off + 128] = imp_size.to_bytes(4, 'little')
+    sec_off = opt_off + opt_size
+    buf[sec_off:sec_off + 8] = b'.rdata\0\0'
+    buf[sec_off + 8:sec_off + 12] = (0x200).to_bytes(4, 'little')   # VirtualSize
+    buf[sec_off + 12:sec_off + 16] = (0x1000).to_bytes(4, 'little') # VirtualAddress
+    buf[sec_off + 16:sec_off + 20] = (0x200).to_bytes(4, 'little')  # SizeOfRawData
+    buf[sec_off + 20:sec_off + 24] = (0x200).to_bytes(4, 'little')  # PointerToRawData
+    str_pos = 0x200 + imp_size
+    for i, name in enumerate(dll_names):
+        desc = 0x200 + i * 20
+        name_rva = 0x1000 + (str_pos - 0x200)
+        buf[desc + 12:desc + 16] = name_rva.to_bytes(4, 'little')
+        raw = name.encode('ascii') + b'\0'
+        buf[str_pos:str_pos + len(raw)] = raw
+        str_pos += len(raw)
+    return bytes(buf)
+
+
+launcher_pe = work / 'launcher_imports.exe'
+launcher_pe.write_bytes(synthetic_pe_with_imports(['KERNEL32.dll', 'MSVCP140.dll', 'MSVCP140_ATOMIC_WAIT.dll']))
+assert package.pe_x64_imports(launcher_pe) == {'kernel32.dll', 'msvcp140.dll', 'msvcp140_atomic_wait.dll'}
+stub_dll = work / 'stub.dll'; stub_dll.write_bytes(pe)
+package.check_vc_imports({'tourline5.exe': launcher_pe, 'msvcp140.dll': stub_dll, 'msvcp140_atomic_wait.dll': stub_dll})
+try:
+    package.check_vc_imports({'tourline5.exe': launcher_pe, 'msvcp140.dll': stub_dll})
+    raise AssertionError('Expected refusal when msvcp140_atomic_wait.dll is missing')
+except ValueError as e:
+    assert 'msvcp140_atomic_wait.dll' in str(e), str(e)
+print('PASS: MSVC runtime import check catches missing msvcp140_atomic_wait.dll')

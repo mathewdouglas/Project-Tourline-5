@@ -1,5 +1,10 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-29, `feature/0.8.10`: bundled missing `msvcp140_atomic_wait.dll` for `tourline5.exe` and added PE MSVC import guard (`scripts/release/package_player.py`).**
+
+- **Cause:** `llvm-readobj --coff-imports` on the `0.8.9` `tourline5.exe` confirmed a direct import of `MSVCP140_ATOMIC_WAIT.dll` (from C++20/STL atomic wait used by the launcher), whereas `VC_DLLS` in `scripts/release/package_player.py` only bundled `msvcp140.dll`, `vcruntime140.dll`, and `vcruntime140_1.dll`. PCs without a recent VC++ 2015–2022 Redistributable failed to start the launcher. (`gt5.exe`, `gt5_211.exe`, and the three upscaler plugins do not import any additional MSVC runtime DLLs.)
+- **Fix (`scripts/release/package_player.py`, `scripts/test/player_package.py`):** added `msvcp140_atomic_wait.dll` to `VC_DLLS` and `MSVC_NOTICE`, and added `pe_x64_imports()` + `check_vc_imports()` to refuse packaging any binary that imports an unbundled `msvcp140*`/`vcruntime140*`/`concrt140`/`vccorlib140` DLL. Verified against `0.8.9` `tourline5.exe`/`gt5.exe`/`gt5_211.exe` and `scripts/test/player_package.py`.
+
 **2026-12-29, `feature/0.8.10`: renderer frame-prep and descriptor-table optimizations (`RSX_TEX_SNAP_FAST`, `RSX_VP_CB_TEX_CACHE`, `RSX_SRV_TABLE_POOL`, `RSX_SRV_FAST_DESC`, `RSX_SRV_MIRROR_LAZY`, `RSX_SPLIT_FPCB_PARTIAL`, all `1` by default; `0` each restores 0.8.9).**
 
 - **Motivation:** profiled warm crowded Monza on `01.04` (`GT5_PATCH_UNLOCK_FPS=1 RSX_PRESENT_SYNC=0 RSX_SCENE_PACE=0`) showed `rsx-prep` as the #1 hottest thread (`73–82%` core: `tex_snap 0.94 ms/f`, `constants 1.07 ms/f`), `present-replay` #2, and `present-tables` #3 (`34%` core, `3.1–4.8 ms/f` plus `0.23–0.41 ms/f` replay stall waiting for it). All six changes live in the shared D3D12 runtime (`01.04` and `2.11` get them equally) with zero shader, root-signature, or PSO-key changes (no shader cache rebuild).
