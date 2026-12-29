@@ -144,7 +144,7 @@ jobs:
                 echo "FAIL: $7 (PT5_UI_STATE not written)" >&2
                 exit 1
               fi
-              if ! printf '%s\n' "$win_tree" | grep -q '"Project Tourline 5"'; then
+              if ! printf '%s\n' "$win_tree" | grep -Fq "Project Tourline 5"; then
                 echo "FAIL: $7 (Project Tourline 5 window not found in X11 tree)" >&2
                 exit 1
               fi
