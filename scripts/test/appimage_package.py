@@ -118,6 +118,7 @@ def main():
         assert 'msvcp140_atomic_wait.dll' in apprun_text
         assert 'msvcp140,msvcp140_atomic_wait,vcruntime140,vcruntime140_1,concrt140=n,b' in apprun_text
         assert 'icuuc.dll' in apprun_text
+        assert 'PT5_APPIMAGE_LOG' in apprun_text and 'appimage.log' in apprun_text
         assert '--pt5-check' in apprun_text and '--pt5-reset-prefix' in apprun_text
 
         sh = find_posix_sh()
