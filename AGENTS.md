@@ -227,6 +227,7 @@ The source decides, not this table. Port defaults are the `defaults[]` table in
 | `RSX_PACKET_STATE`, `RSX_TS_HASH`, `RSX_IX_FAST`, `RSX_VCB_WB` | On |
 | `RSX_ASYNC_PREP` | On, except with few CPUs |
 | `RSX_COPY_SNAP_ALL` | 1: when the game moves textures, cubes and all levels are kept for the picture still being drawn, so the walker does not wait for it; `0` as before, `3` in turn for tests |
+| `RSX_TEX_SNAP_FAST`, `RSX_VP_CB_TEX_CACHE`, `RSX_SRV_TABLE_POOL`, `RSX_SRV_FAST_DESC`, `RSX_SRV_MIRROR_LAZY`, `RSX_SPLIT_FPCB_PARTIAL` | 1: volatile-texture snap skip, lazy per-unit CB cache, 2048-table static SRV pool (`scripts/test/srv_table_pool.py`), `GetDesc`-free SRV writes, lazy interpreter SRV mirror heap, partial split-submit FP CB copy (`0` each restores 0.8.9) |
 | `RSX_FRAMES_IN_FLIGHT` | Unset: replay overlaps the GPU's work on the frame before, with ray tracing on or above 1080p. `2` always, `1` never. 1 with few CPUs |
 | `GT5P_WALKER_CPUS` (the walker gets its own CPU) | The highest CPU, with 10 or more logical CPUs |
 | `GT5P_CAR_GATE`, `GT5P_EARLY_GEOMETRY` (01.04), `RSX_PREDRAW_THREAD` | On with 10 or more logical CPUs: car geometry starts as soon as it is safe; the replay's texture tables on their own thread |
@@ -291,8 +292,8 @@ of these were taken out of the code in 0.8.9.
 
 | Area | Off or dropped | Result |
 | --- | --- | --- |
-| Walker, vertices | `RSX_VP_REUSE`, `RSX_VRAW_BATCH`, `RSX_VCB_RANGE`, `RSX_VC_COMPACT`, `RSX_VC_WW`, `RSX_VTXCACHE_WRITE_WATCH`, `GCM_2D_DRAIN_EFFECTS` | No gain, or slower |
-| Shaders | `RSX_ZETA_IMPORT`, `RSX_SHADER_TIER`, `RSX_SHADER_WORKERS_RACE=auto`, `RSX_PSO_SEED_EARLY` and `_GATE` in a race, `RSX_MV_KEEP_BLEND`, a larger `RSX_FPHASH_CACHE` table | No gain; keep-blend made slow builds worse |
+| Walker, vertices | `RSX_VP_REUSE`, `RSX_VRAW_BATCH`, `RSX_VCB_RANGE`, `RSX_VC_COMPACT`, `RSX_VC_WW`, `RSX_VTXCACHE_WRITE_WATCH`, `GCM_2D_DRAIN_EFFECTS`, `RSX_TEX_UNIT_MEMO` | No gain, or slower |
+| Shaders | `RSX_ZETA_IMPORT`, `RSX_SHADER_TIER`, `RSX_SHADER_WORKERS_RACE=auto`, `RSX_PSO_SEED_EARLY` and `_GATE` in a race, `RSX_MV_KEEP_BLEND`, a larger `RSX_FPHASH_CACHE` table, `RSX_PSO_CROSS_MEMO` | No gain; keep-blend made slow builds worse |
 | Scheduling | `GT5P_W6_REENTER`, `GT5P_WALKER_PRIO`, thread priority changes for `9qstY`, completion wake (`GT5P_CWAKE`), the mirror every second frame, `GT5P_REFLECT_DETAIL` below 100, `RSX_PREP_SPIN`, `RSX_REPLAY_PARTS`, `RSX_RECORD_THREAD` | Race clock lost, or no gain shown |
 | Native SPU work | `GT5P_NATIVE_SKIN`, `GT5P_CAR_BATCH`, `GT5P_NATIVE_GEOMETRY`, `GT5P_W4_IX`, live native W6, `GT5P_CAR_KEEP_NEAR` (not exact: user's decision) | Exact offline, no gain in the game or not proven safe |
 | SPU code | `GT5P_SPU_REGPROMO`, `SPU_LS_DIRECT`, `SPU_MFC_FASTCOPY`, `GT5P_SPU_FMA`, `SPU_GATE`, `SPU_LABEL_WAIT`, `SPU_COH_ACK_LR` | Slower, no gain, or rounding differs |
