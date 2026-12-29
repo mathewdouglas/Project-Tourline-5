@@ -97,6 +97,7 @@ jobs:
           run_window_test() {
             label="$1"
             data_dir="$2"
+            extra_env="${3:-}"
             mkdir -p "$data_dir"
             state_linux="$data_dir/ui-state.txt"
             state_win="Z:$(printf '%s' "$state_linux" | tr '/' '\\')"
@@ -110,10 +111,16 @@ jobs:
               export PT5_NO_SETTINGS=1
               export VK_ICD_FILENAMES="$(ls /usr/share/vulkan/icd.d/lvp_icd*.json 2>/dev/null | head -n1)"
               export LIBGL_ALWAYS_SOFTWARE=1
+              if [ -n "$6" ]; then
+                eval "export $6"
+              fi
+              # Ensure winedbg prints a full backtrace to appimage.log instead of blocking on a GUI dialog.
+              WINEPREFIX="$1/prefix" "$5/opt/wine/bin/wine" reg add "HKCU\\Software\\Wine\\WineDbg" /v ShowCrashDialog /t REG_DWORD /d 0 /f >/dev/null 2>&1 || true
+              WINEPREFIX="$1/prefix" "$5/opt/wine/bin/wineserver" -w 2>/dev/null || true
               "$3" --launcher &
               app_pid=$!
               ok=0
-              for i in $(seq 1 60); do
+              for i in $(seq 1 45); do
                 if [ -s "$4" ]; then
                   ok=1
                   break
@@ -139,14 +146,18 @@ jobs:
                 exit 1
               fi
               echo "PASS: launcher window opened and wrote PT5_UI_STATE"
-            ' _ "$data_dir" "$state_win" "$APPRUN" "$state_linux" "$SMOKE_ROOT/squashfs-root"
+            ' _ "$data_dir" "$state_win" "$APPRUN" "$state_linux" "$SMOKE_ROOT/squashfs-root" "$extra_env"
           }
 
           fail=0
-          # 1. Fresh Wine 11.23 prefix.
-          run_window_test "fresh-prefix" "$SMOKE_ROOT/fresh" || fail=1
+          # 1. Fresh Wine 11.23 prefix (default AppRun overrides).
+          run_window_test "fresh-default" "$SMOKE_ROOT/fresh-default" "" || fail=1
 
-          # 2. Existing Wine 11.0 prefix upgraded in-place to Wine 11.23.
+          # 2. Fresh Wine 11.23 prefix WITHOUT native MSVC overrides (builtin Wine 11.23 msvcp140/vcruntime140).
+          run_window_test "fresh-builtin-msvc" "$SMOKE_ROOT/fresh-builtin-msvc" \
+            'WINEDLLOVERRIDES="d3d12,d3d12core,dxgi,d3d11,d3d10core=n;mscoree,mshtml="' || fail=1
+
+          # 3. Existing Wine 11.0 prefix upgraded in-place to Wine 11.23 (builtin MSVC).
           WINE110_TGZ="scratch/appimage-cache/wine-11.0-staging-tkg-amd64-wow64.tar.xz"
           if [ ! -f "$WINE110_TGZ" ]; then
             curl -fL --retry 3 \
@@ -162,7 +173,8 @@ jobs:
           WINEPREFIX="$UPG_DATA/prefix" WINEARCH=win64 WINEDEBUG=-all "$WINE110_DIR/bin/wineboot" -u || true
           WINEPREFIX="$UPG_DATA/prefix" "$WINE110_DIR/bin/wineserver" -w || true
           printf 'vkd3d-proton-3.2+dxvk-3.2.1+wine-11.0-staging-tkg-amd64-wow64\n' > "$UPG_DATA/prefix/.pt5-dx-stamp"
-          run_window_test "upgraded-11.0-to-11.23" "$UPG_DATA" || fail=1
+          run_window_test "upgraded-11.0-to-11.23-builtin-msvc" "$UPG_DATA" \
+            'WINEDLLOVERRIDES="d3d12,d3d12core,dxgi,d3d11,d3d10core=n;mscoree,mshtml="' || fail=1
           exit "$fail"
 
       - name: Upload AppImage artifact
