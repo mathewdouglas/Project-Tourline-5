@@ -36,13 +36,13 @@ FORBIDDEN_MAGIC = (b'\x7fELF', b'SCE\x00', b'\x00PSF', b'\x7fPKG', b'SCEUF')
 # Pinned immutable upstream Linux runtime components.
 COMPONENTS = {
     'wine': {
-        'name': 'Wine 11.0 (Kron4ek staging-tkg-amd64-wow64)',
-        'version': '11.0-staging-tkg-amd64-wow64',
-        'filename': 'wine-11.0-staging-tkg-amd64-wow64.tar.xz',
-        'url': 'https://github.com/Kron4ek/Wine-Builds/releases/download/11.0/wine-11.0-staging-tkg-amd64-wow64.tar.xz',
-        'sha256': '4cd7d6a7bd9aa1352ac1b16bed6ada696aee253beab2bde428b1944512fd9212',
+        'name': 'Wine 11.23 (Kron4ek staging-tkg-amd64-wow64)',
+        'version': '11.23-staging-tkg-amd64-wow64',
+        'filename': 'wine-11.23-staging-tkg-amd64-wow64.tar.xz',
+        'url': 'https://github.com/Kron4ek/Wine-Builds/releases/download/11.23/wine-11.23-staging-tkg-amd64-wow64.tar.xz',
+        'sha256': 'ff46fd9db0feeeadef682062eabfece270e3ef5da910a7092725a18505c07ab8',
         'license': 'GNU LGPL-2.1-or-later',
-        'source': 'https://github.com/Kron4ek/Wine-Builds/releases/tag/11.0',
+        'source': 'https://github.com/Kron4ek/Wine-Builds/releases/tag/11.23',
     },
     'vkd3d_proton': {
         'name': 'VKD3D-Proton',
@@ -154,6 +154,12 @@ EOF
                 exit 1
             fi
         done
+        if [ -f "$WINE_DIR/lib/wine/x86_64-windows/icuuc.dll" ] || [ -f "$WINE_DIR/lib64/wine/x86_64-windows/icuuc.dll" ]; then
+            echo "Wine ICU DLL: present (icuuc.dll)"
+        else
+            echo "Wine ICU DLL: MISSING (icuuc.dll; RPCS3 Qt6 setup needs Wine 11.5+)" >&2
+            exit 1
+        fi
         icd_found=""
         for d in /usr/share/vulkan/icd.d /etc/vulkan/icd.d /run/host/usr/share/vulkan/icd.d; do
             if [ -d "$d" ] && [ -n "$(ls -A "$d" 2>/dev/null || true)" ]; then
@@ -195,7 +201,7 @@ export WINEESYNC="${{WINEESYNC:-1}}"
 export WINEDEBUG="${{WINEDEBUG:--all}}"
 export DXVK_LOG_LEVEL="${{DXVK_LOG_LEVEL:-none}}"
 export VKD3D_DEBUG="${{VKD3D_DEBUG:-none}}"
-export WINEDLLOVERRIDES="${{WINEDLLOVERRIDES:-d3d12,d3d12core,dxgi,d3d11,d3d10core=n;mscoree,mshtml=}}"
+export WINEDLLOVERRIDES="${{WINEDLLOVERRIDES:-d3d12,d3d12core,dxgi,d3d11,d3d10core=n;msvcp140,msvcp140_atomic_wait,vcruntime140,vcruntime140_1,concrt140=n,b;mscoree,mshtml=}}"
 
 # AppImage-aware launcher paths: keep install dir strictly read-only.
 export PT5_APPIMAGE="${{PT5_APPIMAGE:-1}}"
@@ -209,14 +215,12 @@ if [ -z "${{GT5P_PICTURE_DIR:-}}" ] && [ -d "$HOME/Pictures" ]; then
     export GT5P_PICTURE_DIR="$PT5_WIN_PICS"
 fi
 
-# Initialize prefix on first run and install/refresh pinned VKD3D-Proton + DXVK DLLs.
+# Initialize or refresh prefix on first run / AppImage upgrade, then install pinned VKD3D-Proton + DXVK DLLs.
 SYS32="$WINEPREFIX/drive_c/windows/system32"
 STAMP_FILE="$WINEPREFIX/.pt5-dx-stamp"
-if [ ! -f "$WINEPREFIX/system.reg" ]; then
+if [ ! -f "$WINEPREFIX/system.reg" ] || [ ! -f "$STAMP_FILE" ] || [ "$(cat "$STAMP_FILE" 2>/dev/null || true)" != "$DX_STAMP" ]; then
     "$WINE_DIR/bin/wineboot" -u >/dev/null 2>&1 || true
     "$WINE_DIR/bin/wineserver" -w 2>/dev/null || true
-fi
-if [ ! -f "$STAMP_FILE" ] || [ "$(cat "$STAMP_FILE" 2>/dev/null || true)" != "$DX_STAMP" ]; then
     mkdir -p "$SYS32"
     for dll in "$DX_DIR"/*.dll; do
         [ -f "$dll" ] || continue
@@ -460,6 +464,8 @@ def assemble_appdir(appdir, player_zip, wine_archive, vkd3d_archive, dxvk_archiv
         shutil.move(str(wine_src), str(wine_dst))
         if not (wine_dst / 'bin' / 'wine').exists() or not (wine_dst / 'bin' / 'wineserver').exists():
             raise ValueError(f'Extracted Wine archive lacks bin/wine or bin/wineserver: {wine_dst}')
+        if not ((wine_dst / 'lib/wine/x86_64-windows/icuuc.dll').is_file() or (wine_dst / 'lib64/wine/x86_64-windows/icuuc.dll').is_file()):
+            raise ValueError(f'Extracted Wine archive lacks x86_64-windows/icuuc.dll (required by RPCS3 Qt6 setup): {wine_dst}')
 
         # VKD3D-Proton & DXVK x64 DLLs.
         dx_dst = appdir / 'opt' / 'dx-layers' / 'x64'

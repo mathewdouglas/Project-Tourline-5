@@ -75,9 +75,10 @@ def main():
 
         wine_tar = work / 'wine-test.tar.gz'
         make_tar_gz(wine_tar, {
-            'wine-11.0-test/bin/wine': b'#!/bin/sh\necho wine-11.0\n',
-            'wine-11.0-test/bin/wineserver': b'#!/bin/sh\nexit 0\n',
-            'wine-11.0-test/lib/wine/x86_64-unix/ntdll.so': b'stub',
+            'wine-11.23-test/bin/wine': b'#!/bin/sh\necho wine-11.23\n',
+            'wine-11.23-test/bin/wineserver': b'#!/bin/sh\nexit 0\n',
+            'wine-11.23-test/lib/wine/x86_64-unix/ntdll.so': b'stub',
+            'wine-11.23-test/lib/wine/x86_64-windows/icuuc.dll': pe,
         })
         vkd3d_tar = work / 'vkd3d-test.tar.gz'
         make_tar_gz(vkd3d_tar, {
@@ -115,6 +116,8 @@ def main():
         assert 'PT5_LAUNCHER_HOME=' in apprun_text
         assert 'PT5_STORAGE_LINK=' in apprun_text
         assert 'msvcp140_atomic_wait.dll' in apprun_text
+        assert 'msvcp140,msvcp140_atomic_wait,vcruntime140,vcruntime140_1,concrt140=n,b' in apprun_text
+        assert 'icuuc.dll' in apprun_text
         assert '--pt5-check' in apprun_text and '--pt5-reset-prefix' in apprun_text
 
         sh = find_posix_sh()
@@ -160,6 +163,17 @@ def main():
             raise AssertionError('Expected non-empty AppDir refusal')
         except ValueError as e:
             assert 'non-empty' in str(e), str(e)
+
+        bad_wine = work / 'wine-no-icu.tar.gz'
+        make_tar_gz(bad_wine, {
+            'wine-11.0-test/bin/wine': b'#!/bin/sh\necho wine-11.0\n',
+            'wine-11.0-test/bin/wineserver': b'#!/bin/sh\nexit 0\n',
+        })
+        try:
+            pkg.assemble_appdir(work / 'AppDir-no-icu', player_zip, bad_wine, vkd3d_tar, dxvk_tar)
+            raise AssertionError('Expected missing icuuc.dll refusal')
+        except ValueError as e:
+            assert 'icuuc.dll' in str(e), str(e)
 
         # 3. Synthetic Type 2 AppImage concatenation check (stubbing mksquashfs to emit 'hsqs' header).
         def fake_run(cmd, **kw):
