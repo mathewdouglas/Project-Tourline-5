@@ -59,6 +59,21 @@
 - **A first version had the controller reads wait for the lock too:** a search was then seen to last 5 s now and then, in the test program. Reads never wait for it now.
 - **Test:** `scripts/test/dinput_race.py` (611 starts clean). `--unlocked` for the old way.
 
+**2026-12-30, `feature/0.8.12`: the slow first 02.11 race is the release gate's old shader folder, not something players get. The gate now runs one race first that does not count.**
+
+- **Cause:** the gate copies a shader folder made by an old version. Most of the pipelines a race needs are missing in it, and until they are built the draws use the stand-in (interpreter) shaders: 372,000 to 445,000 such draws in a slow race against 95,000 in the next one on the same folder. The GPU then needs 9.5 to 10.6 ms a picture instead of 3.9.
+- **As a new player (0.8.11, 02.11, empty folder, `GT5P_DISC_SHADERS=1`, preparation about 6 minutes, 16 cars), each track from the same prepared folder nobody had raced on:**
+
+| Track | First race, 0 to 12 s | Second race | First race, 12 to 30 s |
+| --- | --- | --- | --- |
+| Monza | 58.63 FPS, 4 frames over 25 ms, worst 163 ms | 59.93 FPS, 0 | 58.71 FPS, 5 |
+| Rome | 59.25 FPS, 4, worst 30 ms | 59.92 FPS, 1 | 59.92 FPS, 2 |
+| Eiger Nordwand | 57.72 FPS, 16, worst 147 ms | 59.76 FPS, 3 | 59.78 FPS, 1 |
+
+  GPU 3.7 to 4.0 ms a picture in the first 12 s of all of them. One race each. The preparation's race profile was learned at Monza, but the other tracks do not need it.
+- **What is left for players:** one pause of about 0.15 s at two of three first starts, and up to 16 short ones. Not looked into. NVIDIA's own shader cache on this PC may already know some of these pipelines, so a real first install can be a little worse. A slow driver (#120) is another case.
+- **Change (`scripts/test/release_gate.py`):** a `monza_211` run on a newly copied folder races once before it, without counting it. `scripts/test/release_gate_warm.py`. No game code changed.
+
 **2026-12-30, `feature/0.8.11`: v0.8.11 built from `1b1c59a2` (`D:\pt5-release\0.8.11-1b1c59a2`), the first with `release.py --patch-of`, and published.**
 
 - **Artifact:** `project-tourline-5-v0.8.11-windows-x64.zip`, `237,853,726` bytes, SHA-256 `2058121bc1bd8afc01ca82cc37fe0efad1e0bec806858d84a08174deb324fcba`.

@@ -361,6 +361,11 @@ def run_scene_once(scene: str, exe: Path, tag: str, csv_out: Path, out_dir: Path
                 src_sc = data / "shadercache"
             if src_sc.exists():
                 shutil.copytree(src_sc, sc211, dirs_exist_ok=True)
+                # The copy is old and lacks most race pipelines: the first race on it draws with stand-in shaders at
+                # about 50 FPS, with every engine. A player's folder is prepared before the first race and does not
+                # do this (progress, 2026-12-30), so one race goes first and is not counted.
+                print("  monza_211: a new shader folder, so one race first that does not count", flush=True)
+                run_scene_once(scene, exe, f"{tag}-warm", csv_out.with_name(csv_out.stem + "_warm.csv"), out_dir, parse=False)
         disc_val = (stage / "disc.env").read_text(encoding="utf-8").strip()
         if disc_val.startswith("GT5P_GAME_DIR="):
             disc_val = disc_val[len("GT5P_GAME_DIR="):]
