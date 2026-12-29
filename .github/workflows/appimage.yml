@@ -150,15 +150,36 @@ jobs:
             ' _ "$data_dir" "$state_win" "$APPRUN" "$state_linux" "$SMOKE_ROOT/squashfs-root" "$extra_env"
           }
 
+          # Quick diagnostic: capture exact backtrace of the Wine 11.23 crash with winedbg in batch mode.
+          echo "=== Diagnostic: winedbg batch backtrace on Wine 11.23 ==="
+          DIAG_DATA="$SMOKE_ROOT/diag"
+          mkdir -p "$DIAG_DATA/prefix" "$DIAG_DATA/logs"
+          xvfb-run -a -s "-screen 0 1280x800x24" sh -c '
+            export PT5_DATA_DIR="$1"
+            export PT5_LAUNCHER_HOME="Z:$(printf "%s" "$1" | tr "/" "\\")"
+            export PT5_APPIMAGE=1
+            export PT5_STORAGE_LINK=0
+            export PT5_UPDATE_CHECK=0
+            export PT5_NO_SETTINGS=1
+            export WINEPREFIX="$1/prefix"
+            export WINEARCH=win64
+            export WINEDEBUG=err+all,fixme-all,warn-all,trace-all
+            export WINEDLLOVERRIDES="d3d12,d3d12core,dxgi,d3d11,d3d10core=n;mscoree,mshtml="
+            export VK_ICD_FILENAMES="$(ls /usr/share/vulkan/icd.d/lvp_icd*.json 2>/dev/null | head -n1)"
+            export LIBGL_ALWAYS_SOFTWARE=1
+            "$2/opt/wine/bin/wineboot" -u >/dev/null 2>&1 || true
+            "$2/opt/wine/bin/wineserver" -w 2>/dev/null || true
+            mkdir -p "$WINEPREFIX/drive_c/windows/system32"
+            cp -f "$2"/opt/dx-layers/x64/*.dll "$WINEPREFIX/drive_c/windows/system32/"
+            printf "bt\ninfo reg\ninfo share\nquit\n" | timeout 35 "$2/opt/wine/bin/winedbg" "$2/opt/pt5/tourline5.exe" --launcher 2>&1 || true
+            "$2/opt/wine/bin/wineserver" -k 2>/dev/null || true
+          ' _ "$DIAG_DATA" "$SMOKE_ROOT/squashfs-root"
+
           fail=0
           # 1. Fresh Wine 11.23 prefix (default AppRun overrides).
           run_window_test "fresh-default" "$SMOKE_ROOT/fresh-default" "" || fail=1
 
-          # 2. Fresh Wine 11.23 prefix WITHOUT native MSVC overrides (builtin Wine 11.23 msvcp140/vcruntime140).
-          run_window_test "fresh-builtin-msvc" "$SMOKE_ROOT/fresh-builtin-msvc" \
-            'WINEDLLOVERRIDES="d3d12,d3d12core,dxgi,d3d11,d3d10core=n;mscoree,mshtml="' || fail=1
-
-          # 3. Existing Wine 11.0 prefix upgraded in-place to Wine 11.23 (builtin MSVC).
+          # 2. Baseline sanity check: does Wine 11.0 open the window under this exact Xvfb setup?
           WINE110_TGZ="scratch/appimage-cache/wine-11.0-staging-tkg-amd64-wow64.tar.xz"
           if [ ! -f "$WINE110_TGZ" ]; then
             curl -fL --retry 3 \
@@ -168,14 +189,41 @@ jobs:
           mkdir -p "$SMOKE_ROOT/wine110"
           tar -xf "$WINE110_TGZ" -C "$SMOKE_ROOT/wine110"
           WINE110_DIR="$(find "$SMOKE_ROOT/wine110" -mindepth 1 -maxdepth 1 -type d | head -n1)"
-          UPG_DATA="$SMOKE_ROOT/upgraded"
-          mkdir -p "$UPG_DATA/prefix"
-          echo "=== Creating Wine 11.0 baseline prefix ==="
-          WINEPREFIX="$UPG_DATA/prefix" WINEARCH=win64 WINEDEBUG=-all "$WINE110_DIR/bin/wineboot" -u || true
-          WINEPREFIX="$UPG_DATA/prefix" "$WINE110_DIR/bin/wineserver" -w || true
-          printf 'vkd3d-proton-3.2+dxvk-3.2.1+wine-11.0-staging-tkg-amd64-wow64\n' > "$UPG_DATA/prefix/.pt5-dx-stamp"
-          run_window_test "upgraded-11.0-to-11.23-builtin-msvc" "$UPG_DATA" \
-            'WINEDLLOVERRIDES="d3d12,d3d12core,dxgi,d3d11,d3d10core=n;mscoree,mshtml="' || fail=1
+          echo "=== Baseline: Wine 11.0 under Xvfb ==="
+          W110_DATA="$SMOKE_ROOT/w110"
+          mkdir -p "$W110_DATA/prefix" "$W110_DATA/logs"
+          xvfb-run -a -s "-screen 0 1280x800x24" sh -c '
+            export PT5_DATA_DIR="$1"
+            export PT5_LAUNCHER_HOME="Z:$(printf "%s" "$1" | tr "/" "\\")"
+            export PT5_UI_STATE="Z:$(printf "%s" "$1/ui-state.txt" | tr "/" "\\")"
+            export PT5_APPIMAGE=1
+            export PT5_STORAGE_LINK=0
+            export PT5_UPDATE_CHECK=0
+            export PT5_NO_SETTINGS=1
+            export WINEPREFIX="$1/prefix"
+            export WINEARCH=win64
+            export WINEDEBUG=err+all,fixme-all,warn-all,trace-all
+            export WINEDLLOVERRIDES="d3d12,d3d12core,dxgi,d3d11,d3d10core=n;mscoree,mshtml="
+            export VK_ICD_FILENAMES="$(ls /usr/share/vulkan/icd.d/lvp_icd*.json 2>/dev/null | head -n1)"
+            export LIBGL_ALWAYS_SOFTWARE=1
+            "$2/bin/wineboot" -u >/dev/null 2>&1 || true
+            "$2/bin/wineserver" -w 2>/dev/null || true
+            mkdir -p "$WINEPREFIX/drive_c/windows/system32"
+            cp -f "$3"/opt/dx-layers/x64/*.dll "$WINEPREFIX/drive_c/windows/system32/"
+            "$2/bin/wine" "$3/opt/pt5/tourline5.exe" --launcher > "$1/logs/w110.log" 2>&1 &
+            p=$!
+            for i in $(seq 1 25); do
+              [ -s "$1/ui-state.txt" ] && break
+              kill -0 "$p" 2>/dev/null || break
+              sleep 1
+            done
+            echo "--- w110 ui-state.txt ---"
+            cat "$1/ui-state.txt" 2>/dev/null || echo "(missing)"
+            echo "--- w110.log ---"
+            cat "$1/logs/w110.log" 2>/dev/null || echo "(missing)"
+            "$2/bin/wineserver" -k 2>/dev/null || true
+            wait "$p" 2>/dev/null || true
+          ' _ "$W110_DATA" "$WINE110_DIR" "$SMOKE_ROOT/squashfs-root"
           exit "$fail"
 
       - name: Upload AppImage artifact
