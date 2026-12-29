@@ -1,5 +1,24 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-30, `feature/0.8.12`: Ahrweiler - Winter with ray tracing, now really fixed (`RSX_RT_SPECK=0`: off). The guard of 0.8.10 never worked there.**
+
+- **Report:** the same player, on 0.8.11 (RTX 4070 SUPER, 4K without an upscaler, SMAA, RT Full Ultra, Master Mod): 24 FPS and falling, 120 without ray tracing. Their log has no line from the guard. With their save the place could be tested for the first time.
+- **What the snow is:** two clouds, drawn six times, turned: 1,800 draws of `fp=0x0890E981` a frame. A draw is not one flake but about 40, up to 21 cm and strewn over 3 to 20 m. For the rays that is 1,800 large, nearly empty boxes, one in the other, all round the car. (The entry of 0.8.10 took a draw for one flake.)
+- **Why the guard failed:** it let everything in as soon as one draw had more than 128 triangles. Every third one has 129. Its offline test used 57, a number made from vertices, not triangles.
+- **Wrong on the way:** "the flakes have no matrix when they are drawn" (they have one), and "a flake is smaller than 30 cm" as the rule (a draw is many metres long). Both looked right in the code and in the offline test; only a log of the draws themselves settled it.
+- **Now (`ray_dxr_specks`, `dxr_speck_ask`):** a program with more than `RSX_RT_SWARM_CAP` (128) moving draws in a frame is measured for one frame, eight triangles a draw. When every draw has only small pieces (up to `RSX_RT_SPECK`, 30 cm) at least 16 times as far apart as they are long, and 2 m or more, all stay out, and are skipped at once from then on. One draw that is not like that, and all stay in for 600 frames. This replaces the old guard and its triangle limit.
+- **Measured (02.11 with the player's save, RTX 4060, one engine, only the switch changed, 45 s in the place):**
+
+| Setting | Off | On |
+| --- | ---: | ---: |
+| 1080p, DLSS Quality, RT Full Ultra | 16 to 43 FPS, up to 55.7 ms GPU | 60 FPS (the game's limit), 6.3 to 6.9 ms |
+| Ray tracing alone there | 32.5 ms | 3.0 ms |
+| 4K without an upscaler, SMAA, RT Full Ultra | 5 to 8 FPS, 115 to 181 ms | 21 to 24 FPS, 36 to 43 ms |
+
+  Without ray tracing the place takes 3.5 ms at 1080p DLSS Quality.
+- **Left alone, as it should be:** Bern - Market Street and its pedestrians (812 parts, 60 FPS), and a full-grid Monza race with ray tracing on both engines (`gt5_b136`, `gt5_211_b136`; 441 and 503 parts).
+- **Test:** `scripts/test/rt_snow_guard.py`, now with the measured numbers.
+
 **2026-12-30, `feature/0.8.12`: the backup repository's "No game files" check failed on every branch.**
 
 - **Cause:** `--history` reads all branches and tags of a repository. The backup keeps two old ones that `origin` does not have (`feature/shader-runtime-coverage`, `feature/shader-incremental-preparation`), and they hold the Prologue port's logo, `launcher/tourline-prologue.png` (817 KB). It was allowed when it was added (`607bd9f1`), but its name later left `BRAND_ICONS`.

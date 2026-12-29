@@ -5,6 +5,8 @@ versions follow [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+- **Ray tracing in Ahrweiler - Winter (`01.04` and `2.11`):** the falling snow made this Photo Travel place very slow with ray tracing on. 0.8.10 was meant to fix that but did not. On an RTX 4060 at 1080p with DLSS Quality it now holds 60 FPS, where it fell to 16. The snow still falls as before; only the rays pass through it. True 4K without DLSS, FSR or XeSS remains heavy. Rollback: `RSX_RT_SPECK=0`.
+
 ## [0.8.11] - 2026-12-30
 
 - **No more crash while a race loads (#135, #137, #139, #140; `01.04` and `2.11`):** on PCs whose graphics driver builds pipelines slowly, the game reads the race's cars and track ahead of time to prepare them. It read a file once more after giving its memory back, so a race with a car or track file over 8 MB could end the game with an access violation. Mods with detailed cars made this likely. In 0.8.7 to 0.8.10.
