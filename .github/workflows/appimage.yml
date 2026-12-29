@@ -115,8 +115,9 @@ jobs:
                 eval "export $6"
               fi
               # Ensure winedbg prints a full backtrace to appimage.log instead of blocking on a GUI dialog.
-              WINEPREFIX="$1/prefix" "$5/opt/wine/bin/wine" reg add "HKCU\\Software\\Wine\\WineDbg" /v ShowCrashDialog /t REG_DWORD /d 0 /f >/dev/null 2>&1 || true
-              WINEPREFIX="$1/prefix" "$5/opt/wine/bin/wineserver" -w 2>/dev/null || true
+              timeout 25 env WINEPREFIX="$1/prefix" WINEARCH=win64 WINEDEBUG=-all WINEDLLOVERRIDES="mscoree,mshtml=" \
+                "$5/opt/wine/bin/wine" reg add 'HKCU\Software\Wine\WineDbg' /v ShowCrashDialog /t REG_DWORD /d 0 /f >/dev/null 2>&1 || true
+              timeout 15 env WINEPREFIX="$1/prefix" "$5/opt/wine/bin/wineserver" -w 2>/dev/null || true
               "$3" --launcher &
               app_pid=$!
               ok=0
