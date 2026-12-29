@@ -30,6 +30,9 @@ BRAND_ICONS = {
     "assets/banner.png",
     "assets/branding/pt5-logo.png",
     "assets/branding/pt5.ico",
+    # The Prologue port's logo. No longer in the tree, but --history reads every
+    # branch, and the backup repository keeps two old ones that have it.
+    "launcher/tourline-prologue.png",
 }
 # The ps3recomp local-changes patch (patches/*.patch) is our own source diff and
 # passed 1 MB in Phase 60. Text diffs there get a larger limit; anything else

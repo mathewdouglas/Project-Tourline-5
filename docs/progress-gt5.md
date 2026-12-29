@@ -1,5 +1,11 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-30, `feature/0.8.12`: the backup repository's "No game files" check failed on every branch.**
+
+- **Cause:** `--history` reads all branches and tags of a repository. The backup keeps two old ones that `origin` does not have (`feature/shader-runtime-coverage`, `feature/shader-incremental-preparation`), and they hold the Prologue port's logo, `launcher/tourline-prologue.png` (817 KB). It was allowed when it was added (`607bd9f1`), but its name later left `BRAND_ICONS`.
+- **Fix:** the name is allowed again. The rules over everything the backup holds (142 refs, 7,134 files): 0 refused.
+- **Pushing many branches at once starts one run and, on failure, one mail each.** Add missing branches to the backup with Actions off, or a few at a time.
+
 **2026-12-30, `feature/0.8.11`: the Linux work (`feature/0.8.11-linux`) is merged.**
 
 - **In it:** the AppImage's Wine is 11.23, its first start is taken by one process at a time, and Wine's errors go to `logs/appimage.log` (`PT5_APPIMAGE_LOG=0`: not). GitHub's Linux runner opens the launcher's window with a new Wine folder and with one upgraded from 11.0 (run 52504372731, software Vulkan). The game itself has not run there, and the reporter of #134 has not tried it yet.
