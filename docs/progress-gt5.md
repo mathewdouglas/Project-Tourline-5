@@ -59,6 +59,12 @@
 - **A first version had the controller reads wait for the lock too:** a search was then seen to last 5 s now and then, in the test program. Reads never wait for it now.
 - **Test:** `scripts/test/dinput_race.py` (611 starts clean). `--unlocked` for the old way.
 
+**2026-12-30, `feature/0.8.11`: #139 and #140 are the crash of #135 and #137, and 0.8.10 has a way around it: `GT5P_RACE_PIPELINES=0`.**
+
+- **Reports:** both 0.8.10 on 02.11, an RX 6700 XT without mods and an RX 7800 XT with Master Mod. Both logs end in the middle of the line `[race-predict-scan] #1`, the line that reads the freed buffer. The address in the engine is the same as in #135 and #137. So mods are not needed. `RSX_FRAMES_IN_FLIGHT=1` does not help (#139).
+- **As on the players' PCs, 02.11 crowded Monza, driver check forced slow (`RSX_PSO_TEST_MS=50`, no `RSX_RACE_PREDICT`):** the published 0.8.10 crashes at the first file. With `GT5P_RACE_PIPELINES=0` it races (59.83 FPS, 0 files read). `gt5_211_b131` races and reads all 32 files (59.64 FPS). One race each.
+- **For such a test:** the driver check only runs with `GT5P_DISC_SHADERS=1`; the harnesses set 0.
+
 **2026-12-29, `feature/0.8.11`: the crash while a race loads (#135, #137) is found and fixed: the race file scan read a file after giving its memory back.**
 
 - **Reports:** both 02.11 with Master Mod on 0.8.9, an RTX 3080 Ti and an RX 6700 XT, access violation at the same place (`ucrtbase+0x19748`, called from the engine's `fprintf`).
