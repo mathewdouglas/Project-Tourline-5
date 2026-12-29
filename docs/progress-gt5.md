@@ -12,6 +12,8 @@
 | Slow | 49.97 FPS, 49.5 s below 58 | 58.61 FPS, 8.5 s |
 | Fast | 59.28 FPS, 4.5 s | 59.70 FPS, 0.5 s |
 
+  **02.11** (`gt5_211_b131`, same settings, one race each, the harness's short window): 58.10 against 50.91 FPS, graphics card 15.9 against 18.4 ms a picture. DLSS there keeps its feature through all three modes too.
+
 - **Found on the way:** this checkout had no NVIDIA SDK (`third_party/dlss`, not in Git), so `pt5_upscale_dlss.dll` was silently not rebuilt after a change to it. The release build brings its own.
 
 **2026-12-30, `feature/0.8.11`: automatic detail for weaker PCs: simpler cars first, and a step down before frames are missed (`GT5P_AUTO_DETAIL_LADDER=1`: as in 0.8.10; `GT5P_AUTO_DETAIL_EARLY=0`: only after a miss). Still off by default.**
