@@ -17,10 +17,11 @@ HARNESS = r"""
 #include "gt5p_lod.h"
 #include "gt5p_reflect.h"
 #include "gt5p_autodetail.h"
-double g_test_now = 1000.0;
+double g_test_now = 1000.0, g_test_busy = 0.0;
 static int in_race = 1, faces = 6; static Gt5pLodConfig caps;
 void gt5p_lod_set_caps(const Gt5pLodConfig& c) { caps = c; }
 void gt5p_reflect_cap_faces(int f) { faces = f; }
+static Gt5pLodConfig own; Gt5pLodConfig gt5p_lod_current() { return own; }
 extern "C" int gt5p_flip_interval(void) { return 1; }
 extern "C" int gt5p_patches_in_race(void) { return in_race; }
 static int interval = 1;
@@ -28,14 +29,14 @@ extern "C" int gt5p_game_frame_interval(void) { return interval; }
 extern "C" int gt5p_timing_asked(void) { return 0; }
 static double monitor_cap = 0;
 extern "C" double rsx_d3d12_monitor_cap(void) { return monitor_cap; }
-struct Result { double share; int step, changes, deepest; };
+struct Result { double share; int step, changes, deepest; double behind = 0; };
 /* fps(step, t): what the PC could reach; the display holds it to 59.94. */
 template <class F> static Result race(double secs, F fps) {
     const double t0 = g_test_now; int n = 0, last = gt5p_autodetail_step(); Result r = {};
     double tail = 0; int tailn = 0;
     while (g_test_now - t0 < secs) {
         double f = fps(gt5p_autodetail_step(), g_test_now - t0); if (f > 59.94) f = 59.94;
-        g_test_now += 1.0 / f; n++;
+        g_test_now += 1.0 / f; n++; if (f < 58.5) r.behind += 1.0 / f;
         if (g_test_now - t0 > secs / 2) { tail += 1.0 / f; tailn++; }
         gt5p_autodetail_frame();
         const int s = gt5p_autodetail_step();
@@ -56,7 +57,24 @@ static int session(const char* path, double fps) {
     Result r = race(60, [fps](int s, double) { return fps + 6.0 * s; });
     leave(); printf("first %d last %d share %.3f\n", first, r.step, r.share); return 0;
 }
+/* A PC that does `power` pictures' work a second and is full at 87%: the work falls with the steps. */
+static const double kWork[] = { 1, .94, .88, .83, .77, .73, .68, .56 };
+static Result cpu_race(double secs, double power, double wobble) {
+    return race(secs, [=](int s, double t) {
+        const double w = kWork[s] * (1 + wobble * ((int)(t / 7) % 3 - 1)), f = power / w;
+        g_test_busy = 0.87 * (f > 59.94 ? 59.94 / f : 1.0); return f; });
+}
+/* h.exe gate: seconds behind in ten minutes. */
+static int gate() {
+    _putenv_s("GT5P_AUTO_DETAIL_START", "0"); _putenv_s("GT5P_AUTO_DETAIL", "1"); gt5p_autodetail_init(nullptr);
+    Result a = cpu_race(600, 51.0, 0.01); printf("steady PC: behind %.1f s, %d changes, step %d\n", a.behind, a.changes, a.step);
+    CHECK(a.step == 3 || a.step == 4); leave();
+    Result b = cpu_race(200, 70.0, 0.01); CHECK(b.step == 0 && b.behind == 0); leave();        /* room again: all the way back */
+    Result c = cpu_race(600, 47.0, 0.04); printf("uneven scene: behind %.1f s, %d changes, step %d\n", c.behind, c.changes, c.step);
+    printf("behind %.2f\n", a.behind + c.behind); return bad;
+}
 int main(int argc, char** argv) {
+    if (argc == 2) return gate();
     if (argc > 2) return session(argv[1], atof(argv[2]));
     _putenv_s("GT5P_AUTO_DETAIL_START", "0");
     _putenv_s("GT5P_AUTO_DETAIL", "1"); gt5p_autodetail_init(nullptr);
@@ -85,6 +103,11 @@ int main(int argc, char** argv) {
     leave(); race(100, [](int, double) { return 50.0; }); leave(); monitor_cap = 0;
     r = race(80, [](int, double) { return 50.0; });
     show("50 fps on a 60 Hz monitor", r); CHECK(r.changes > 0); leave(); race(100, [](int, double) { return 90.0; }); leave();
+    /* The Handheld preset: the steps that only simplify cars have nothing to give. */
+    own.car_detail = 25; own.track_detail = 60; own.shadow_dist = 60; own.shadow_cascades = 2; own.light_shadows = 1; own.crowd = false;
+    r = race(1.2, [](int, double) { return 57.0; }); show("Handheld preset, slow", r); CHECK(r.step == 5);
+    r = race(300, [](int, double) { return 80.0; }); show("and with room again", r); CHECK(r.step == 0);
+    own = Gt5pLodConfig(); leave();
     r = race(1, [](int, double) { return 45.0; }); g_test_now += 5;   /* a pause */
     gt5p_autodetail_enable(false); gt5p_autodetail_frame(); CHECK(gt5p_autodetail_step() == 0);
     puts(bad ? "FAILED" : "PASS"); return bad;
@@ -107,6 +130,18 @@ def main():
         print(r.stdout, end="")
         if "-v" in sys.argv:
             print(r.stderr, end="")
+        # The CPUs' load says whether a step back up has room: fewer failed tries than without it.
+        behind = {}
+        for ladder in ("2", "1"):
+            g = subprocess.run([str(td / "h.exe"), "gate"], capture_output=True, text=True,
+                               env={**os.environ, "GT5P_AUTO_DETAIL_LADDER": ladder})
+            print("load looked at" if ladder == "2" else "as before 0.8.11", "|", g.stdout.strip().replace("\n", " | "))
+            behind[ladder] = float(g.stdout.split()[-1])
+            if ladder == "2" and g.returncode:
+                return 1
+        if behind["2"] > 0.8 * behind["1"]:
+            print("load FAILED")
+            return 1
         # The step a race settled at is where the next session starts.
         ini = td / "gt5p_settings.toml"
         kept = td / "gt5p_autodetail.txt"

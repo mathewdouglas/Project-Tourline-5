@@ -9,9 +9,11 @@ struct Gt5pDetailPreset {
 };
 inline constexpr Gt5pDetailPreset kGt5pDetailPresets[] = {
     { 100, 100, 100, -1, -1, 6, false, true,  true,  true,  true },
-    {  70, 100, 100, -1,  2, 2, true,  true,  true,  true,  true },
-    {  50,  60,  60,  2,  1, 1, true,  true,  true,  true,  false },
-    {  35,  35,  50,  2,  1, 1, true,  false, false, false, false },
+    /* Simpler cars save far more than anything else here, and are the hardest to see
+     * (progress-gt5.md, 2026-12-30). So shadows and reflections of cars stay in all three. */
+    {  50, 100, 100, -1,  2, 3, true,  true,  true,  true,  true },
+    {  33,  75,  75, -1,  1, 2, true,  true,  true,  true,  true },
+    {  25,  60,  60,  2,  1, 1, true,  true,  true,  false, false },
 };
 /* The preset these settings are, or -1. */
 inline int gt5p_detail_preset_of(const Gt5pSettings& s)

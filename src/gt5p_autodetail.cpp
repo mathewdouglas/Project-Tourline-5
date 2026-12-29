@@ -23,6 +23,8 @@
  *                               the settings; without that, a guess by CPU count
  *   GT5P_AUTO_DETAIL_TARGET=N   frames a second to hold (default: the display
  *                               beat, 59.94, or half of it with the 30 cap)
+ *   GT5P_AUTO_DETAIL_LADDER=1   the steps, and the tries back up, as before 0.8.11
+ *   GT5P_AUTO_DETAIL_LOG=1      each half second: step, frame rate, how busy the CPUs are
  *   GT5P_AUTO_DETAIL_MONITOR=0  hold 59.94 on a slower monitor too. Default: with
  *                               vsync a 50 Hz monitor's 50 is all there is to hold
  */
@@ -35,6 +37,7 @@
 #include <string>
 
 #include <windows.h>
+#include <intrin.h>
 
 #include "gt5p_lod.h"
 #include "gt5p_reflect.h"
@@ -46,13 +49,14 @@ extern "C" double rsx_d3d12_monitor_cap(void);  /* rsx_d3d12_backend.c */
 extern "C" int gt5p_timing_asked(void);        /* gt5p_guest_timing.cpp */
 
 #ifdef GT5P_AUTODETAIL_TEST
-extern double g_test_now;               /* scripts/test/auto_detail.py */
+extern double g_test_now, g_test_busy;  /* scripts/test/auto_detail.py */
 #endif
 
 namespace {
 
 struct Step {
     const char* what;
+    int  work;                /* percent of the full detail's CPU work (crowded Monza, 2026-12-30) */
     int  car, track;          /* percent */
     int  shadow_dist;         /* percent */
     int  cascades;            /* -1 = the game's */
@@ -61,18 +65,32 @@ struct Step {
     bool simple_shadow, crowd, window_fx, reflections, mirror, car_shadows;
 };
 
-/* Least visible first. Every step keeps what the one above gave up. */
+/* Least visible for its gain first; every step keeps what the one above gave up. The cars'
+ * models come before everything else: at a third of their distance they save three times
+ * what all shadows, reflections, crowd and scenery steps do together, and can hardly be seen. */
 const Step kSteps[] = {
-    {"your own detail",                       100, 100, 100, -1, -1, 6, false, true,  true,  true,  true,  true},
-    {"simple cars in shadows, far cars simpler", 70, 100, 100, -1, 2, 3, true,  true,  true,  true,  true,  true},
-    {"far cars and shadows shorter",           50,  80,  75, -1,  1, 2, true,  true,  true,  true,  true,  true},
-    {"two shadow layers, scenery simpler",     40,  60,  60,  2,  1, 2, true,  true,  false, true,  true,  true},
-    {"no crowd, reflections once in six",      35,  50,  50,  2,  1, 1, true,  false, false, true,  true,  true},
-    {"no cars in reflections",                 30,  40,  50,  2,  0, 1, true,  false, false, false, true,  true},
-    {"no mirror in the bumper view",           25,  35,  50,  2,  0, 1, true,  false, false, false, false, true},
-    {"the lowest: no car shadows",             15,  25,  30,  1,  0, 1, true,  false, false, false, false, false},
+    {"your own detail",                     100, 100, 100, 100, -1, -1, 6, false, true,  true,  true,  true,  true},
+    {"far cars simpler",                     94,  50, 100, 100, -1, -1, 6, false, true,  true,  true,  true,  true},
+    {"far cars simpler still",               88,  40, 100, 100, -1,  2, 3, false, true,  true,  true,  true,  true},
+    {"cars simpler from the middle distance", 83, 33, 100, 100, -1,  2, 3, false, true,  true,  true,  true,  true},
+    {"cars simpler, shadows shorter",        77,  25,  60,  75, -1,  1, 2, true,  true,  false, true,  true,  true},
+    {"two shadow layers, no crowd",          73,  22,  50,  60,  2,  1, 1, true,  false, false, true,  true,  true},
+    {"no mirror, no cars in reflections",    68,  20,  40,  50,  2,  0, 1, true,  false, false, false, false, true},
+    {"the lowest: no car shadows",           56,  15,  25,  30,  1,  0, 1, true,  false, false, false, false, false},
 };
 constexpr int kN = (int)(sizeof kSteps / sizeof kSteps[0]);
+/* GT5P_AUTO_DETAIL_LADDER=1: up to 0.8.10. */
+const Step kStepsOld[] = {
+    {"your own detail",                     100, 100, 100, 100, -1, -1, 6, false, true,  true,  true,  true,  true},
+    {"simple cars in shadows, far cars simpler", 96, 70, 100, 100, -1, 2, 3, true, true, true,  true,  true,  true},
+    {"far cars and shadows shorter",         92,  50,  80,  75, -1,  1, 2, true,  true,  true,  true,  true,  true},
+    {"two shadow layers, scenery simpler",   82,  40,  60,  60,  2,  1, 2, true,  true,  false, true,  true,  true},
+    {"no crowd, reflections once in six",    78,  35,  50,  50,  2,  1, 1, true,  false, false, true,  true,  true},
+    {"no cars in reflections",               74,  30,  40,  50,  2,  0, 1, true,  false, false, false, true,  true},
+    {"no mirror in the bumper view",         68,  25,  35,  50,  2,  0, 1, true,  false, false, false, false, true},
+    {"the lowest: no car shadows",           56,  15,  25,  30,  1,  0, 1, true,  false, false, false, false, false},
+};
+static_assert(sizeof kStepsOld == sizeof kSteps);
 
 constexpr double kWindow    = 0.5;    /* seconds */
 constexpr double kBehind    = 0.975;  /* share of the beat, over a second and in its newer half */
@@ -86,10 +104,13 @@ constexpr double kFailIn    = 6.0;    /* a step down this soon after one up: tha
 constexpr double kStall     = 90.0;   /* no steps down for this long after a run that did not help */
 constexpr double kGain      = 0.03;   /* what all the steps must have won, in share of the beat */
 constexpr double kLearnAt   = 20.0;   /* the step this long into a race is where the next one starts */
+constexpr double kRoom      = 0.96;   /* a try back up needs the CPUs to stay under this share of where they were too slow */
 constexpr double kJudge     = 4.0;    /* at the lowest step this long before saying it did not help */
 
 std::atomic<bool> s_on{false};
 std::atomic<int>  s_step{0};
+const Step* s_steps = kSteps;
+bool   s_log = false;
 int    s_max = kN - 1, s_hold = -1, s_applied = 0;
 bool   s_remember = true;
 int    s_saved = -1;         /* what the file says */
@@ -122,7 +143,60 @@ struct State {
     int    learned = 0;         /* where the next race starts */
     int    start = 0;           /* this race's first step */
     double race = 0;            /* seconds of this race so far, at the game's full rate */
+    double busy = 0;            /* share of the CPUs' time this process used in the last window; 0 = unknown */
+    double full = 0;            /* the same while the frame rate was missed */
 } st;
+
+/* The share of the CPUs this process may use that it did use since the last call. */
+#ifdef GT5P_AUTODETAIL_TEST
+double busy_share() { return ::g_test_busy; }
+#else
+double busy_share()
+{
+    static unsigned long long cyc0 = 0, tsc0 = 0;
+    static int cpus = 0;
+    if (!cpus) {
+        DWORD_PTR mine = 0, all = 0;
+        if (GetProcessAffinityMask(GetCurrentProcess(), &mine, &all)) for (; mine; mine &= mine - 1) cpus++;
+        if (!cpus) cpus = 1;
+    }
+    ULONG64 cyc = 0;
+    if (!QueryProcessCycleTime(GetCurrentProcess(), &cyc)) return 0;
+    const unsigned long long tsc = __rdtsc();
+    const double r = tsc0 && tsc > tsc0 ? (double)(cyc - cyc0) / ((double)(tsc - tsc0) * cpus) : 0;
+    cyc0 = cyc; tsc0 = tsc;
+    return r;
+}
+#endif
+
+/* Does the step give up anything the player's own settings have not given up already? With the
+ * Handheld preset the first steps are empty, and each would cost a second of a slow race. */
+bool lowers(int step)
+{
+    const Step& s = s_steps[step];
+    if (!step) return false;
+    if (s_steps == kStepsOld) return true;
+    const Gt5pLodConfig p = gt5p_lod_current();
+    auto cap = [](int mine, int theirs) { return mine >= 0 && (theirs < 0 || mine < theirs); };
+    return (s.car < 100 && s.car < p.car_detail && !p.simplest_models) || (s.track < 100 && s.track < p.track_detail && !p.simplest_models) ||
+           s.shadow_dist < p.shadow_dist || cap(s.cascades, p.shadow_cascades) || cap(s.lights, p.light_shadows) ||
+           (!s.crowd && p.crowd) || (!s.reflections && p.car_reflections) || (!s.mirror && p.mirror) || (!s.car_shadows && p.car_shadows);
+}
+int down_from(int step, int by)
+{
+    step += by;
+    while (step < s_max && !lowers(step)) step++;
+    return step > s_max ? s_max : step;
+}
+int up_from(int step) { return step > 1 && lowers(step - 1) ? step - 1 : 0; }
+
+/* Would the CPUs still keep up one step higher? Work grows by the steps' known ratio; what
+ * "too much" is, this PC has shown itself when it last fell behind. */
+bool room_above()
+{
+    if (s_steps == kStepsOld || st.full <= 0 || st.busy <= 0 || !s_applied) return true;
+    return st.busy * s_steps[s_applied - 1].work / s_steps[s_applied].work <= st.full * kRoom;
+}
 
 /* A PC that has not raced yet starts where PCs of its size ended up (crowded Monza,
  * 2026-12-24): the steps down in the first seconds are the slowest part of a race. */
@@ -158,7 +232,7 @@ void save_start()
 
 void apply(int step, double t, double share)
 {
-    const Step& s = kSteps[step];
+    const Step& s = s_steps[step];
     Gt5pLodConfig c;
     c.car_detail = s.car; c.track_detail = s.track; c.shadow_dist = s.shadow_dist;
     c.shadow_cascades = s.cascades; c.light_shadows = s.lights;
@@ -184,12 +258,13 @@ void window(double t, double share)
     const double last2 = 0.5 * (st.share[0] + st.share[1]);
 
     if (last2 < kBehind && share < kBehind && t >= st.stall_until) {
+        if (st.busy > 0) st.full = st.full > 0 ? 0.5 * (st.full + st.busy) : st.busy;
         if (t - st.last_change < kSettle) return;
         if (st.up_at > 0 && t - st.up_at < kFailIn && s_applied < s_max) {      /* the try back failed */
             st.up_wait = st.up_wait * 2 > kUpWaitMax ? kUpWaitMax : st.up_wait * 2;
             st.up_at = 0;
             st.run_from = -1;
-            apply(s_applied + 1, t, last2);
+            apply(down_from(s_applied, 1), t, last2);
             return;
         }
         /* Judged at the lowest step only: a few steps can be eaten up by the scene getting
@@ -208,8 +283,7 @@ void window(double t, double share)
         }
         if (s_applied >= s_max) return;
         if (st.run_from < 0) { st.run_from = s_applied; st.run_share = last2; }
-        const int next = s_applied + (last2 < kFar ? 2 : 1);
-        apply(next > s_max ? s_max : next, t, last2);
+        apply(down_from(s_applied, last2 < kFar ? 2 : 1), t, last2);
         return;
     }
     if (st.n < kSteadyFor || !s_applied) return;
@@ -222,7 +296,8 @@ void window(double t, double share)
         st.up_wait = st.up_wait * 0.5 < kUpWait ? kUpWait : st.up_wait * 0.5;
     }
     if (t - st.last_change < st.up_wait) return;
-    apply(s_applied - 1, t, sum / kSteadyFor);
+    if (!room_above() && t - st.last_change < kUpWaitMax) return;
+    apply(up_from(s_applied), t, sum / kSteadyFor);
     st.up_at = t;
 }
 
@@ -256,6 +331,7 @@ extern "C" void gt5p_autodetail_frame(void)
         if (!st.win_t0 && st.learned && !s_applied) apply(st.learned > s_max ? s_max : st.learned, t, 1.0);
         if (!st.win_t0 && st.race == 0) st.start = s_applied;
         st.win_t0 = st.last = t; st.frames = 0; st.n = 0;
+        busy_share();
         return;
     }
     if (st.race < kLearnAt && (st.race += t - st.last) >= kLearnAt) st.learned = s_applied;
@@ -269,6 +345,8 @@ extern "C" void gt5p_autodetail_frame(void)
     const double share = st.frames / span / beat;
     st.win_t0 = t;
     st.frames = 0;
+    st.busy = busy_share();
+    if (s_log) fprintf(stderr, "[auto-detail] race %.1f step %d share %.3f busy %.3f full %.3f\n", st.race, s_applied, share, st.busy, st.full);
     window(t, share > 1.0 ? 1.0 : share);
 }
 
@@ -289,6 +367,8 @@ void gt5p_autodetail_init(const char* settings_path)
         s_remember = false;
         st.learned = v < 0 ? 0 : v < kN ? v : kN - 1;
     } else load_start();
+    if (const char* e = getenv("GT5P_AUTO_DETAIL_LADDER")) if (e[0] == '1') s_steps = kStepsOld;
+    if (const char* e = getenv("GT5P_AUTO_DETAIL_LOG")) s_log = e[0] == '1';
     if (const char* e = getenv("GT5P_AUTO_DETAIL_MAX"))    { const int v = atoi(e); s_max = v < 1 ? 1 : v < kN ? v : kN - 1; }
     if (const char* e = getenv("GT5P_AUTO_DETAIL_HOLD"))   { const int v = atoi(e); s_hold = v < 0 ? -1 : v < kN ? v : kN - 1; }
     if (const char* e = getenv("GT5P_AUTO_DETAIL_TARGET")) s_target = atof(e);
