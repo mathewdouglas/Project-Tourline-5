@@ -1,5 +1,14 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-30, `feature/0.8.12`: Photo Mode, the picture while a photo is taken and the photo after it (#106; `RSX_PHOTO_SCREEN=0`, `RSX_TEX_PITCH_CHECK=0`: as before).**
+
+- **Reproduced exactly as reported** (02.11, Master Mod, Ahrweiler - Town Square): flashes of the bare 3D scene while the shutter is open, then two seconds of a red, shifted, smeared photo.
+- **How GT5 makes a photo:** 40 to 90 exposures. Each draws the scene at 1620x1080, copies it into one of the two display buffers *as scratch memory*, and adds it to a floating-point picture. The page itself (menu, fade, GT logo) is finished in the other display buffer. Here both buffers were the one back buffer, so scratch work was shown.
+- **Fix, `RSX_PHOTO_SCREEN` (`db_scan`, `db_begin`, `db_end` in `d3d12/replay.inc`):** the display buffers a batch of commands draws in are looked at first. A finished one is shown. One that is not finished is kept and goes on in the next batch. A batch with only scratch work shows the last picture again, never twice running. Each run of draws keeps its own size (at 720p the page came out at two thirds).
+- **The red photo, `RSX_TEX_PITCH_CHECK`:** the finished photo's texture starts inside the memory of an older render target, with 6,480 bytes a row where the target has 8,192. The target was bound in its place for 119 pictures. A texture with another row length is not that target now.
+- **The exposure was never wrong:** saved photos had the viewfinder's brightness before the fix too (mean 101/100/109 against 100/98/108). "Overexposed" was the picture on the screen.
+- **Measured on 02.11 only so far** (1080p, 720p, 4K with DLSS and Frame Generation, with Master Mod): flashes and the red photo are gone. 01.04 follows with the release build.
+
 **2026-12-30, `feature/0.8.12`: Ahrweiler - Winter with ray tracing, now really fixed (`RSX_RT_SPECK=0`: off). The guard of 0.8.10 never worked there.**
 
 - **Report:** the same player, on 0.8.11 (RTX 4070 SUPER, 4K without an upscaler, SMAA, RT Full Ultra, Master Mod): 24 FPS and falling, 120 without ray tracing. Their log has no line from the guard. With their save the place could be tested for the first time.
