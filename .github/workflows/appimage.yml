@@ -23,14 +23,15 @@ permissions:
 
 jobs:
   build-appimage:
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install SquashFS and archive tools
+      - name: Install SquashFS, archive, and Xvfb/Vulkan smoke-test tools
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq --no-install-recommends squashfs-tools zstd xz-utils
+          sudo apt-get install -y -qq --no-install-recommends \
+            squashfs-tools zstd xz-utils xvfb x11-utils mesa-vulkan-drivers libgl1-mesa-dri libegl1
 
       - name: Cache pinned Wine / VKD3D-Proton / DXVK / AppImage runtime
         uses: actions/cache@v4
@@ -83,6 +84,100 @@ jobs:
           chmod +x "scratch/out/${{ steps.ver.outputs.name }}"
           "scratch/out/${{ steps.ver.outputs.name }}" --appimage-extract-and-run --pt5-help
           "scratch/out/${{ steps.ver.outputs.name }}" --appimage-extract-and-run --pt5-check
+
+      - name: Smoke-test launcher window under Xvfb (fresh prefix + Wine 11.0 upgrade)
+        run: |
+          set -u
+          APPIMAGE="$(realpath "scratch/out/${{ steps.ver.outputs.name }}")"
+          SMOKE_ROOT="$(mktemp -d)"
+          # Extract once so both subtests run cleanly without FUSE on CI.
+          (cd "$SMOKE_ROOT" && "$APPIMAGE" --appimage-extract >/dev/null)
+          APPRUN="$SMOKE_ROOT/squashfs-root/AppRun"
+
+          run_window_test() {
+            label="$1"
+            data_dir="$2"
+            extra_env="${3:-}"
+            mkdir -p "$data_dir"
+            state_linux="$data_dir/ui-state.txt"
+            state_win="Z:$(printf '%s' "$state_linux" | tr '/' '\\')"
+            rm -f "$state_linux"
+
+            echo "=== Smoke test: $label ==="
+            xvfb-run -a -s "-screen 0 1280x800x24" sh -c '
+              export PT5_DATA_DIR="$1"
+              export PT5_UI_STATE="$2"
+              export PT5_UPDATE_CHECK=0
+              export PT5_NO_SETTINGS=1
+              export DXVK_LOG_LEVEL=warn
+              export VK_ICD_FILENAMES="$(ls /usr/share/vulkan/icd.d/lvp_icd*.json 2>/dev/null | head -n1)"
+              export LIBGL_ALWAYS_SOFTWARE=1
+              if [ -n "$6" ]; then
+                eval "export $6"
+              fi
+              "$3" --launcher &
+              app_pid=$!
+              ok=0
+              for i in $(seq 1 35); do
+                if [ -s "$4" ]; then
+                  ok=1
+                  break
+                fi
+                if ! kill -0 "$app_pid" 2>/dev/null; then
+                  break
+                fi
+                sleep 1
+              done
+              echo "--- xwininfo ---"
+              win_tree="$(xwininfo -root -tree 2>&1 || true)"
+              printf '%s\n' "$win_tree"
+              echo "--- ps (wine/tourline5) ---"
+              ps -ef | grep -E "tourline5|wine|AppRun" | grep -v grep || true
+              echo "--- ui-state.txt ---"
+              cat "$4" 2>/dev/null || echo "(missing)"
+              echo "--- appimage.log ---"
+              cat "$1/logs/appimage.log" 2>/dev/null || echo "(missing)"
+              WINEPREFIX="$1/prefix" "$5/opt/wine/bin/wineserver" -k 2>/dev/null || true
+              kill "$app_pid" 2>/dev/null || true
+              wait "$app_pid" 2>/dev/null || true
+              if [ "$ok" -ne 1 ]; then
+                echo "FAIL: $7 (PT5_UI_STATE not written)" >&2
+                exit 1
+              fi
+              if ! printf '%s\n' "$win_tree" | grep -Fq "Project Tourline 5"; then
+                echo "FAIL: $7 (Project Tourline 5 window not found in X11 tree)" >&2
+                exit 1
+              fi
+              if [ ! -s "$1/logs/appimage.log" ]; then
+                echo "FAIL: $7 (logs/appimage.log missing or empty)" >&2
+                exit 1
+              fi
+              echo "PASS: $7 (launcher window opened, PT5_UI_STATE and appimage.log written)"
+            ' _ "$data_dir" "$state_win" "$APPRUN" "$state_linux" "$SMOKE_ROOT/squashfs-root" "$extra_env" "$label"
+          }
+
+          fail=0
+          # 1. Fresh Wine 11.23 prefix.
+          run_window_test "fresh-prefix" "$SMOKE_ROOT/fresh" "" || fail=1
+
+          # 2. Existing Wine 11.0 prefix upgraded in-place to Wine 11.23.
+          WINE110_TGZ="scratch/appimage-cache/wine-11.0-staging-tkg-amd64-wow64.tar.xz"
+          if [ ! -f "$WINE110_TGZ" ]; then
+            curl -fL --retry 3 \
+              "https://github.com/Kron4ek/Wine-Builds/releases/download/11.0/wine-11.0-staging-tkg-amd64-wow64.tar.xz" \
+              -o "$WINE110_TGZ"
+          fi
+          mkdir -p "$SMOKE_ROOT/wine110"
+          tar -xf "$WINE110_TGZ" -C "$SMOKE_ROOT/wine110"
+          WINE110_DIR="$(find "$SMOKE_ROOT/wine110" -mindepth 1 -maxdepth 1 -type d | head -n1)"
+          UPG_DATA="$SMOKE_ROOT/upgraded"
+          mkdir -p "$UPG_DATA/prefix"
+          echo "=== Creating Wine 11.0 baseline prefix ==="
+          WINEPREFIX="$UPG_DATA/prefix" WINEARCH=win64 WINEDEBUG=-all WINEDLLOVERRIDES="mscoree,mshtml=" "$WINE110_DIR/bin/wineboot" -u || true
+          WINEPREFIX="$UPG_DATA/prefix" "$WINE110_DIR/bin/wineserver" -w || true
+          printf 'vkd3d-proton-3.2+dxvk-3.2.1+wine-11.0-staging-tkg-amd64-wow64\n' > "$UPG_DATA/prefix/.pt5-dx-stamp"
+          run_window_test "upgraded-11.0-to-11.23" "$UPG_DATA" "" || fail=1
+          exit "$fail"
 
       - name: Upload AppImage artifact
         uses: actions/upload-artifact@v4

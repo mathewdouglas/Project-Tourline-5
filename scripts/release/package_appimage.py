@@ -124,9 +124,10 @@ Useful environment variables:
   PT5_DATA_DIR         Persistent data folder (default: ~/.local/share/tourline5)
   WINEPREFIX           Wine prefix folder (default: $PT5_DATA_DIR/prefix)
   PT5_UI_D2D_SW=1      Force software Direct2D for the launcher window
+  PT5_APPIMAGE_LOG=0   Do not redirect AppImage/Wine stderr to logs/appimage.log
   PT5_WINE=0           Disable PT5's automatic Wine adaptations
   PROTON_ENABLE_NVAPI=1  (External Proton only; AppImage defaults to FSR 3.1 on auto)
-  WINEDEBUG=...        Override Wine debug channels (default: -all)
+  WINEDEBUG=...        Override Wine debug channels (default: fixme-all,warn-all,trace-all)
 EOF
         exit 0
         ;;
@@ -190,7 +191,7 @@ EOF
         ;;
 esac
 
-mkdir -p "$PT5_DATA_DIR" "$WINEPREFIX"
+mkdir -p "$PT5_DATA_DIR" "$PT5_DATA_DIR/logs" "$WINEPREFIX"
 
 export PATH="$WINE_DIR/bin:$PATH"
 export WINELOADER="$WINE_DIR/bin/wine"
@@ -198,7 +199,7 @@ export WINESERVER="$WINE_DIR/bin/wineserver"
 export WINEARCH="win64"
 export WINEFSYNC="${{WINEFSYNC:-1}}"
 export WINEESYNC="${{WINEESYNC:-1}}"
-export WINEDEBUG="${{WINEDEBUG:--all}}"
+export WINEDEBUG="${{WINEDEBUG:-fixme-all,warn-all,trace-all}}"
 export DXVK_LOG_LEVEL="${{DXVK_LOG_LEVEL:-none}}"
 export VKD3D_DEBUG="${{VKD3D_DEBUG:-none}}"
 export WINEDLLOVERRIDES="${{WINEDLLOVERRIDES:-d3d12,d3d12core,dxgi,d3d11,d3d10core=n;msvcp140,msvcp140_atomic_wait,vcruntime140,vcruntime140_1,concrt140=n,b;mscoree,mshtml=}}"
@@ -215,23 +216,69 @@ if [ -z "${{GT5P_PICTURE_DIR:-}}" ] && [ -d "$HOME/Pictures" ]; then
     export GT5P_PICTURE_DIR="$PT5_WIN_PICS"
 fi
 
+# Capture wineboot and Wine errors in $PT5_DATA_DIR/logs/appimage.log (PT5_APPIMAGE_LOG=0 off).
+APPIMAGE_LOG=""
+if [ "${{PT5_APPIMAGE_LOG:-1}}" != "0" ]; then
+    APPIMAGE_LOG="$PT5_DATA_DIR/logs/appimage.log"
+    if [ -f "$APPIMAGE_LOG" ]; then
+        cp -f "$APPIMAGE_LOG" "$PT5_DATA_DIR/logs/appimage.prev.log" 2>/dev/null || true
+    fi
+    {{
+        echo "=== Project Tourline 5 AppImage v$PT5_VERSION ==="
+        echo "date: $(date -u '+%Y-%m-%dT%H:%M:%SZ' 2>/dev/null || echo unknown)"
+        echo "dx_stamp: $DX_STAMP"
+        echo "data_dir: $PT5_DATA_DIR"
+        echo "wineprefix: $WINEPREFIX"
+        echo "display: DISPLAY=${{DISPLAY:-}} WAYLAND_DISPLAY=${{WAYLAND_DISPLAY:-}}"
+        echo "overrides: $WINEDLLOVERRIDES"
+        echo "winedebug: $WINEDEBUG"
+    }} > "$APPIMAGE_LOG" 2>/dev/null || APPIMAGE_LOG=""
+fi
+
 # Initialize or refresh prefix on first run / AppImage upgrade, then install pinned VKD3D-Proton + DXVK DLLs.
+# Serialize with a lock directory and atomic renames so rapid double-clicks never race wineboot or truncate DLLs.
 SYS32="$WINEPREFIX/drive_c/windows/system32"
 STAMP_FILE="$WINEPREFIX/.pt5-dx-stamp"
+INIT_LOCK="$WINEPREFIX/.pt5-init.lock"
 if [ ! -f "$WINEPREFIX/system.reg" ] || [ ! -f "$STAMP_FILE" ] || [ "$(cat "$STAMP_FILE" 2>/dev/null || true)" != "$DX_STAMP" ]; then
-    "$WINE_DIR/bin/wineboot" -u >/dev/null 2>&1 || true
-    "$WINE_DIR/bin/wineserver" -w 2>/dev/null || true
-    mkdir -p "$SYS32"
-    for dll in "$DX_DIR"/*.dll; do
-        [ -f "$dll" ] || continue
-        cp -f "$dll" "$SYS32/$(basename "$dll")"
+    waited=0
+    while ! mkdir "$INIT_LOCK" 2>/dev/null; do
+        if [ "$waited" -ge 60 ]; then
+            rmdir "$INIT_LOCK" 2>/dev/null || true
+            break
+        fi
+        sleep 1
+        waited=$((waited + 1))
     done
-    printf '%s\n' "$DX_STAMP" > "$STAMP_FILE"
+    if [ ! -f "$WINEPREFIX/system.reg" ] || [ ! -f "$STAMP_FILE" ] || [ "$(cat "$STAMP_FILE" 2>/dev/null || true)" != "$DX_STAMP" ]; then
+        if [ -n "$APPIMAGE_LOG" ]; then
+            echo "[AppRun] running wineboot -u" >> "$APPIMAGE_LOG"
+            "$WINE_DIR/bin/wineboot" -u >> "$APPIMAGE_LOG" 2>&1 || echo "[AppRun] wineboot -u exited $?" >> "$APPIMAGE_LOG"
+        else
+            "$WINE_DIR/bin/wineboot" -u || true
+        fi
+        "$WINE_DIR/bin/wineserver" -w 2>/dev/null || true
+        mkdir -p "$SYS32"
+        for dll in "$DX_DIR"/*.dll; do
+            [ -f "$dll" ] || continue
+            base="$(basename "$dll")"
+            cp -f "$dll" "$SYS32/$base.tmp.$$" && mv -f "$SYS32/$base.tmp.$$" "$SYS32/$base"
+        done
+        printf '%s\n' "$DX_STAMP" > "$STAMP_FILE.tmp.$$" && mv -f "$STAMP_FILE.tmp.$$" "$STAMP_FILE"
+    fi
+    rmdir "$INIT_LOCK" 2>/dev/null || true
 fi
 
 set +e
-"$WINE_DIR/bin/wine" "$PT5_DIR/tourline5.exe" "$@"
-rc=$?
+if [ -n "$APPIMAGE_LOG" ]; then
+    echo "[AppRun] launching tourline5.exe $*" >> "$APPIMAGE_LOG"
+    "$WINE_DIR/bin/wine" "$PT5_DIR/tourline5.exe" "$@" >> "$APPIMAGE_LOG" 2>&1
+    rc=$?
+    echo "[AppRun] tourline5.exe exited $rc" >> "$APPIMAGE_LOG"
+else
+    "$WINE_DIR/bin/wine" "$PT5_DIR/tourline5.exe" "$@"
+    rc=$?
+fi
 # Wait for Wine background helpers to release the read-only AppImage mount.
 "$WINE_DIR/bin/wineserver" -w 2>/dev/null || true
 exit $rc

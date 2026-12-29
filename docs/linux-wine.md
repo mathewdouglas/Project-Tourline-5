@@ -75,8 +75,10 @@ Without `PROTON_ENABLE_NVAPI=1` on NVIDIA (or on any AMD/Intel GPU),
 For Linux desktops without Steam, Lutris, or Heroic, Project Tourline 5 can be
 packaged as a single x86_64 `.AppImage` that bundles the unmodified Windows
 player release with pinned 64-bit Wine (`Kron4ek/Wine-Builds`
-`11.0-staging-tkg-amd64-wow64`), **VKD3D-Proton 3.2**, **DXVK 3.2.1**, and the
-static AppImage Type 2 runtime (`20251108`, no legacy `libfuse2` required).
+`11.23-staging-tkg-amd64-wow64`, which includes `icuuc.dll` for RPCS3's Qt6
+setup tool and Wine 11.3+'s `std::rethrow_exception` fix), **VKD3D-Proton 3.2**,
+**DXVK 3.2.1**, and the static AppImage Type 2 runtime (`20251108`, no legacy
+`libfuse2` required).
 
 ### Running the AppImage
 
@@ -96,11 +98,17 @@ chmod +x Project-Tourline-5-v0.8.10-x86_64.AppImage
 - **Resetting the Wine prefix safely:** run with `--pt5-reset-prefix` to
   recreate only the Wine prefix while leaving saves, settings, mods, and game
   data untouched.
+- **AppImage diagnostic log:** `AppRun` writes `wineboot -u` output and Wine
+  `err:` messages to `$PT5_DATA_DIR/logs/appimage.log` (rotating the previous
+  run to `appimage.prev.log`), and problem reports automatically include both
+  files. Set `PT5_APPIMAGE_LOG=0` to write directly to stderr instead.
 - **Read-only mount & rollback switches:** the AppImage sets `PT5_APPIMAGE=1`
   (hiding Windows `.lnk` desktop shortcuts and tagging crash reports;
   `PT5_APPIMAGE=0` restores Windows behaviour) and `PT5_STORAGE_LINK=0` (skips
   NTFS junctions). Upscaler plug-in logs go to `GT5P_ROOT\logs` instead of the
   read-only install directory (`RSX_UPSCALE_LOGS_IN_EXE=1` restores the old
+  path). Setup progress rethrows `Failure`/`Cancelled` directly without
+  `std::rethrow_exception` (`PT5_PROGRESS_RETHROW_DIRECT=0` restores the old
   path).
 
 ### Building an AppImage from a Windows player ZIP
@@ -109,7 +117,9 @@ chmod +x Project-Tourline-5-v0.8.10-x86_64.AppImage
   **Build Linux AppImage (experimental)** workflow
   (`.github/workflows/appimage.yml`) with a `release_tag` (e.g. `v0.8.10`) or
   `zip_url`. It builds the `.AppImage`, runs `--appimage-extract-and-run --pt5-check`,
-  and uploads the `.AppImage` + `.sha256` as a workflow artifact.
+  smoke-tests the launcher window under Xvfb + Mesa Lavapipe (both a fresh
+  prefix and an in-place Wine 11.0 → 11.23 prefix upgrade), and uploads the
+  `.AppImage` + `.sha256` as a workflow artifact.
 - **Locally on Linux / WSL2:**
   ```sh
   python3 scripts/release/package_appimage.py \
