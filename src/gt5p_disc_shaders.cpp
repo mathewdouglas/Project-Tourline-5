@@ -1468,6 +1468,7 @@ struct RacePredictor {
                 d = out.data(); n = out.size();
             }
             if (n < 64 || (memcmp(d, "MDL3", 4) && memcmp(d, "PACB", 4))) continue;
+            const bool is_pacb = !memcmp(d, "PACB", 4);
             pairs.clear();
             scan_pairs(d, n, pairs);
             unsigned matched = 0, added = 0;
@@ -1488,6 +1489,7 @@ struct RacePredictor {
                     added++;
                 }
             }
+            d = nullptr;   /* the file goes back here: the log line below read it after that (#135, #137) */
             const size_t cap_lim = trim_on ? (8u << 20) : (32u << 20);
             if (raw.capacity() > cap_lim) std::vector<uint8_t>().swap(raw);
             if (out.capacity() > cap_lim) std::vector<uint8_t>().swap(out);
@@ -1498,8 +1500,8 @@ struct RacePredictor {
                     const char* tail = strrchr(task.host_path.c_str(), '/');
                     const char* tail2 = strrchr(task.host_path.c_str(), '\\');
                     if (tail2 && (!tail || tail2 > tail)) tail = tail2;
-                    fprintf(stderr, "[race-predict-scan] #%u %.4s %s pairs=%zu matched=%u new=%u t=%llu ms\n",
-                            logged_files, (const char*)d, tail ? tail + 1 : task.host_path.c_str(),
+                    fprintf(stderr, "[race-predict-scan] #%u %s %s pairs=%zu matched=%u new=%u t=%llu ms\n",
+                            logged_files, is_pacb ? "PACB" : "MDL3", tail ? tail + 1 : task.host_path.c_str(),
                             pairs.size(), matched, added, (unsigned long long)(GetTickCount64() - race_t0));
                 }
             }

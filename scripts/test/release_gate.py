@@ -271,6 +271,31 @@ def check_one_frame_mode(scene: str, exe: Path, out_dir: Path, run=None) -> tupl
     return ok, f"FPS={m['fps']:.2f} clock to {m['clock_end_s']:.1f}s disjoint={m['disjoint']}"
 
 
+SCAN_KV = ["RSX_RACE_PREDICT=1", "GT5P_DISC_PAIRS=0"]
+MIN_SCANNED_FILES = 12   # a crowded Monza start reads 16 cars and the track; the crash of #137 was at the 11th
+
+
+def check_scan_mode(scene: str, exe: Path, out_dir: Path, run=None, log: Path | None = None) -> tuple[bool, str]:
+    """One race with the scan of the race's files on, as with a graphics driver that builds pipelines slowly
+    (0.8.7 to 0.8.10 crashed there, #135 and #137; no test PC is that slow, so nothing ever ran it).
+    Not a speed test: the files must have been scanned and the race clock must run through the window."""
+    tag = f"rg-{scene}-scan"
+    csv_out = out_dir / f"{scene}_scan.csv"
+    log = log or REPO_ROOT / "scratch" / "pv" / f"{tag}.err"
+    for old in (csv_out, log):
+        old.unlink(missing_ok=True)   # never score an older run's file
+    try:
+        m = (run or run_scene_once)(scene, exe, tag, csv_out, out_dir, extra_kv=SCAN_KV)
+    except (RuntimeError, OSError, ValueError, subprocess.TimeoutExpired) as e:
+        return False, f"the race did not run: {str(e)[:300]}"
+    text = log.read_text(encoding="utf-8", errors="replace") if log.exists() else ""
+    files = text.count("[race-predict-scan] #")
+    why = "" if files else next((f" ({l.strip()})" for l in text.splitlines() if "[race-predict] disabled" in l), "")
+    ok = files >= MIN_SCANNED_FILES and m["disjoint"] == 0 and m["clock_end_s"] >= 11.0
+    return ok, (f"files scanned={files} (min {MIN_SCANNED_FILES}){why} FPS={m['fps']:.2f} "
+                f"clock to {m['clock_end_s']:.1f}s disjoint={m['disjoint']}")
+
+
 # The game's AI drives the player's car in the crowded Monza scenes, so it stays
 # in the pack. main() turns this off when a build or a stored baseline in the
 # comparison is older than the AI driver: a lone car draws far less.
@@ -974,6 +999,15 @@ def main() -> int:
                 print(f"  {scene}: {line} -> {'PASS' if ok1f else 'FAIL'}", flush=True)
                 if not ok1f:
                     failures.append(f"Gate 4b {scene} with RSX_FRAMES_IN_FLIGHT=1 FAILED: {line}")
+
+            # One engine is enough: both are built from the same file.
+            print("[Gate 4c] The race's files scanned, as with a slow graphics driver (RSX_RACE_PREDICT=1)...", flush=True)
+            AI_DRIVER = has_ai_driver(args.exe)
+            oksc, line = check_scan_mode("monza_104", args.exe, args.out_dir)
+            report["scan_mode"] = {"monza_104": {"ok": oksc, "summary": line}}
+            print(f"  monza_104: {line} -> {'PASS' if oksc else 'FAIL'}", flush=True)
+            if not oksc:
+                failures.append(f"Gate 4c monza_104 with RSX_RACE_PREDICT=1 FAILED: {line}")
 
     AI_DRIVER = False   # the few-CPU scenes below keep the lone car their limits were set with
     report["scenes"] = scenes_report

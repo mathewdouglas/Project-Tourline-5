@@ -3,6 +3,10 @@
 All notable changes to this port. Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/);
 versions follow [SemVer](https://semver.org/).
 
+## [Unreleased]
+
+- **No more crash while a race loads (#135, #137; `01.04` and `2.11`):** on PCs whose graphics driver builds pipelines slowly, the game reads the race's cars and track ahead of time to prepare them. It read a file once more after giving its memory back, so a race with a car or track file over 8 MB could end the game with an access violation. Mods with detailed cars made this likely. In 0.8.7 to 0.8.10.
+
 ## [0.8.10] - 2026-12-29
 
 - **Linux Wine / Proton support and experimental AppImage packaging (`01.04` and `2.11`):** detects Wine automatically (`PT5_WINE=0` rollback) to avoid `MEM_WRITE_WATCH` page-fault overhead, skip Windows core-parking/Event Log calls, add Linux folder shortcuts in setup, fall back to software Direct2D if needed, and keep the install directory strictly read-only (`RSX_UPSCALE_LOGS_IN_EXE=1` rollback; `PT5_APPIMAGE=0` rollback). Added reproducible AppImage packaging (`scripts/release/package_appimage.py` and `.github/workflows/appimage.yml`) bundling pinned 64-bit Wine, VKD3D-Proton, and DXVK.
