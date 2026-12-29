@@ -24,6 +24,7 @@
 | Monza, 3 cores / 6 threads (2 races each) | 3.0 (59.62 FPS) | 2.5 (59.61) | 1.0 (59.74) |
 | Monza, 2 cores / 4 threads (2 races each) | 4.8 (58.97) | 5.5 (58.88) | 3.8 (59.06) |
 | Rome, 3 cores / 6 threads (1 race each) | 4.5 (59.55) | | 3.0 (59.57) |
+| 02.11, Monza, 3 cores / 6 threads, the first 20 s (2 races each) | 3.8 (58.02) | | 2.5 (59.33) |
 
   On 2 cores most of what is left is the first second, because the test starts at full detail; a player's next race starts at the step the last one settled at. These cores are an i5-12400F's: a slower core is still a guess.
 - **Tests:** `scripts/test/auto_detail.py` (a modelled PC: 10.2 s below 60 in 20 minutes before, 1.1 now).
