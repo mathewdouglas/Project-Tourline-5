@@ -241,6 +241,20 @@ PT5_EXPORT int pt5_upscale_optimal(uint32_t out_w, uint32_t out_h, int32_t mode,
     return 1;
 }
 
+/* The smallest picture a feature made for `mode` takes (NVIDIA's own answer), so that a
+ * smaller mode needs no new feature. Optional: the renderer asks for it by name. */
+PT5_EXPORT int pt5_upscale_min(uint32_t out_w, uint32_t out_h, int32_t mode, uint32_t* min_w_out, uint32_t* min_h_out)
+{
+    if (!s_inited || !s_cap_pars || !min_w_out || !min_h_out || !out_w || !out_h || mode == PT5_UPSCALE_DLAA) return 0;
+    unsigned int opt_w = 0, opt_h = 0, max_w = 0, max_h = 0, min_w = 0, min_h = 0;
+    float sharpness = 0.0f;
+    if (NVSDK_NGX_FAILED(NGX_DLSS_GET_OPTIMAL_SETTINGS(s_cap_pars, out_w, out_h, map_quality(mode),
+                         &opt_w, &opt_h, &max_w, &max_h, &min_w, &min_h, &sharpness)) || !min_w || !min_h) return 0;
+    *min_w_out = min_w;
+    *min_h_out = min_h;
+    return 1;
+}
+
 PT5_EXPORT void pt5_upscale_destroy_feature(void)
 {
     if (s_feature) {

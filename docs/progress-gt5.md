@@ -1,5 +1,19 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-30, `feature/0.8.11`: automatic detail for slow graphics cards: the 3D picture one upscaler mode smaller (`GT5P_AUTO_DETAIL_SCALE=0`: never), and a mode change that does not pause the game (`RSX_UPSCALE_KEEP=0`: as before).**
+
+- **What detail saves on the graphics card (RTX 4060, 01.04, crowded Monza, 720p, 1.52 ms a picture, one race each):** car detail 33 8%, no mirror 5%, 2 reflection faces and no cars in shadows 2% each, 1 shadow layer and track detail 50 nothing. More than half of the 720p time does not depend on the size either. So detail does not help a slow card: only a smaller picture does, and without an upscaler (the low-end preset's 720p) there is nothing left to take.
+- **New (`scale_window`, `src/gt5p_autodetail.cpp`, `rsx_d3d12_set_scale_drop`):** with DLSS, FSR or XeSS on, frames missed with the card over 88% and the CPUs not full, or the card over 96%, draws the scene one mode smaller, down to Performance (never Ultra Performance). Back up when the card's load, reckoned at the bigger size, is under 85% after 12 s, then 24 and so on. The next race starts at the mode this one ended with. The player's setting itself is not touched.
+- **A mode change paused the game for 60 to 95 ms:** the plug-in was made again after waiting for the GPU. FSR takes any size up to the one it was made for, and DLSS down to a size that NVIDIA's own query names (half, for Quality), so both stay. Six to eight changes in 30 s (`GT5P_AUTO_DETAIL_SCALE=3`: another mode every 4 s): 1080p and 1440p DLSS (the second with Frame Generation) no frame over 36 ms in the race; 1080p FSR at most two of 42 to 48 ms, not at every change; 59.94 against 59.42 FPS with Frame Generation (2 races each). With ray tracing at 4K about 40 ms are left: its own pictures are made again. XeSS is made again as before (not measured).
+- **Whole races, 50 s, 01.04, crowded Monza, 4K, FSR Quality, ray tracing 4.** The card ran at one of two speeds about 30% apart for a whole race, on either side and for no reason seen, so the races are compared by that:
+
+| Card | The chosen mode kept | Smaller when needed |
+| --- | ---: | ---: |
+| Slow | 49.97 FPS, 49.5 s below 58 | 58.61 FPS, 8.5 s |
+| Fast | 59.28 FPS, 4.5 s | 59.70 FPS, 0.5 s |
+
+- **Found on the way:** this checkout had no NVIDIA SDK (`third_party/dlss`, not in Git), so `pt5_upscale_dlss.dll` was silently not rebuilt after a change to it. The release build brings its own.
+
 **2026-12-30, `feature/0.8.11`: automatic detail for weaker PCs: simpler cars first, and a step down before frames are missed (`GT5P_AUTO_DETAIL_LADDER=1`: as in 0.8.10; `GT5P_AUTO_DETAIL_EARLY=0`: only after a miss). Still off by default.**
 
 - **What the work of a picture is made of (01.04, crowded Monza, 720p, 8 threads, 60 FPS):** 230 to 240 million cycles, about 96 ms over all threads. It is the same capped and uncapped, so little is lost by waiting: only less work per picture helps a slow PC.

@@ -30,6 +30,11 @@ extern "C" int gt5p_game_frame_interval(void) { return interval; }
 extern "C" int gt5p_timing_asked(void) { return 0; }
 static double monitor_cap = 0;
 extern "C" double rsx_d3d12_monitor_cap(void) { return monitor_cap; }
+static int drops = 0, drop = 0; extern "C" volatile double g_rsx_gpu_ms_last; volatile double g_rsx_gpu_ms_last = 0;
+static const double kPx[4] = { 1, 1 / 2.25, .3364, .25 };      /* DLAA, Quality, Balanced, Performance */
+extern "C" int rsx_d3d12_scale_drops(void) { return drops; }
+extern "C" double rsx_d3d12_scale_pixels(int d) { return kPx[3 - drops + d]; }
+extern "C" void rsx_d3d12_set_scale_drop(int d) { drop = d; }
 struct Result { double share; int step, changes, deepest; double behind = 0; };
 /* fps(step, t): what the PC could reach; the display holds it to 59.94. */
 template <class F> static Result race(double secs, F fps) {
@@ -109,6 +114,15 @@ int main(int argc, char** argv) {
     r = race(1.2, [](int, double) { return 57.0; }); show("Handheld preset, slow", r); CHECK(r.step == 5);
     r = race(300, [](int, double) { return 80.0; }); show("and with room again", r); CHECK(r.step == 0);
     own = Gt5pLodConfig(); leave();
+    /* The graphics card is the limit: a mode smaller, the detail stays; back when the scene gets lighter. */
+    { auto card = [](double fixed, double full) { return race(120, [=](int, double) {
+          const double ms = fixed + full * kPx[3 - drops + drop]; g_rsx_gpu_ms_last = ms; g_test_busy = 0.4; return 1000.0 / ms; }); };
+      for (int i = 0; i < 4; i++) { race(100, [](int, double) { return 90.0; }); leave(); }
+      drops = 2; r = card(5, 28); show("a slow graphics card, Quality", r); printf("  %d modes smaller\n", drop); CHECK(drop == 1 && r.step == 0 && r.share > 0.97);
+      r = card(4, 10); show("a lighter scene", r); CHECK(drop == 0 && r.step == 0 && r.share > 0.999);
+      r = card(5, 28); CHECK(drop == 1); leave(); CHECK(drop == 0); gt5p_autodetail_frame(); gt5p_autodetail_frame(); CHECK(drop == 1);   /* the next race starts there */
+      r = card(5, 90); CHECK(drop == 2); drops = 0; r = card(2, 5); CHECK(drop == 0); leave();
+      g_rsx_gpu_ms_last = 0; g_test_busy = 0; race(100, [](int, double) { return 90.0; }); leave(); }
     r = race(1, [](int, double) { return 45.0; }); g_test_now += 5;   /* a pause */
     gt5p_autodetail_enable(false); gt5p_autodetail_frame(); CHECK(gt5p_autodetail_step() == 0);
     puts(bad ? "FAILED" : "PASS"); return bad;

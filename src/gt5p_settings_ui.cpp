@@ -914,8 +914,9 @@ const std::vector<Item>& items()
           [](int v) { gt5p_patches_set_depth_of_field(v != 0); } },
         { L"DETAIL", L"Automatic detail",
           L"While a race cannot hold its frame rate, lowers the least visible detail step by step "
-          L"(far cars, shadows, reflections, crowd) and gives it back when there is room. Never "
-          L"raises what you set lower below. Applies live.",
+          L"(far cars, shadows, reflections, crowd) and gives it back when there is room. With DLSS, FSR "
+          L"or XeSS on and a graphics card that is too slow, it also draws the 3D picture smaller, down to "
+          L"Performance. Never raises what you set lower below. Applies live.",
           "GT5P_AUTO_DETAIL", kOnOff,
           [](const UiSettings& s) { return s.auto_detail ? 1 : 0; },
           [](UiSettings& s, int v) { s.auto_detail = v != 0; },

@@ -110,7 +110,7 @@ inline const Place kPlaces[] = {
       L"Sets everything on this page together. Handheld is for a Steam Deck, ROG Ally or a four-core PC.",
       'c', L"As the game|Balanced|Light|Handheld|Your own", nullptr },
     { L"Detail", L"Cars and track", L"DETAIL", L"Automatic detail", 0, L"Automatic detail", nullptr,
-      L"When a race cannot hold its frame rate, far cars, shadows and the crowd are simplified step by step. They come back when there is room.",
+      L"When a race cannot hold its frame rate, far cars, shadows and the crowd are simplified step by step. With DLSS, FSR or XeSS on, a slow graphics card also draws a smaller picture. It all comes back when there is room.",
       'c', nullptr, nullptr },
     { L"Detail", L"Cars and track", L"DETAIL", L"Car detail", 0, L"Car detail", nullptr,
       L"How far away cars change to simpler models. Lower helps most in a full field.",

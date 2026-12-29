@@ -9,6 +9,9 @@
  * in use, and the load rose one to three seconds before the first one. So from there
  * on it steps down while the frame rate still holds (GT5P_AUTO_DETAIL_EARLY=0: only
  * after a miss), as many steps as the load asks for.
+ * When the graphics card is what the race waits for and an upscaler is on, the scene is
+ * drawn one upscaler mode smaller instead, down to Performance, and the player's own
+ * mode comes back when there is clear room (GT5P_AUTO_DETAIL_SCALE=0: not).
  * If even the lowest step does not raise the frame rate, all are undone:
  * something else is the limit, and simpler cars would be for nothing.
  *
@@ -28,6 +31,8 @@
  *   GT5P_AUTO_DETAIL_TARGET=N   frames a second to hold (default: the display
  *                               beat, 59.94, or half of it with the 30 cap)
  *   GT5P_AUTO_DETAIL_LADDER=1   the steps, and the tries back up, as before 0.8.11
+ *   GT5P_AUTO_DETAIL_SCALE=0    never draws smaller than the upscaler mode chosen; 3: another mode
+ *                               every 4 s, for tests
  *   GT5P_AUTO_DETAIL_EARLY=0    no step down before a frame is missed
  *   GT5P_AUTO_DETAIL_LOG=1      each half second: step, frame rate, how busy the CPUs are
  *   GT5P_AUTO_DETAIL_MONITOR=0  hold 59.94 on a slower monitor too. Default: with
@@ -51,6 +56,10 @@ extern "C" int gt5p_flip_interval(void);      /* gt5p_present.cpp */
 extern "C" int gt5p_patches_in_race(void);    /* gt5p_patches.cpp */
 extern "C" int gt5p_game_frame_interval(void);
 extern "C" double rsx_d3d12_monitor_cap(void);  /* rsx_d3d12_backend.c */
+extern "C" int rsx_d3d12_scale_drops(void);     /* d3d12/upscale.inc */
+extern "C" double rsx_d3d12_scale_pixels(int drop);
+extern "C" void rsx_d3d12_set_scale_drop(int drop);
+extern "C" volatile double g_rsx_gpu_ms_last;
 extern "C" int gt5p_timing_asked(void);        /* gt5p_guest_timing.cpp */
 
 #ifdef GT5P_AUTODETAIL_TEST
@@ -119,7 +128,7 @@ constexpr double kJudge     = 4.0;    /* at the lowest step this long before say
 std::atomic<bool> s_on{false};
 std::atomic<int>  s_step{0};
 const Step* s_steps = kSteps;
-bool   s_log = false, s_early = true;
+bool   s_log = false, s_early = true, s_scale = true, s_scale_test = false;
 int    s_max = kN - 1, s_hold = -1, s_applied = 0;
 bool   s_remember = true;
 int    s_saved = -1;         /* what the file says */
@@ -154,6 +163,10 @@ struct State {
     double race = 0;            /* seconds of this race so far, at the game's full rate */
     double busy = 0;            /* share of the CPUs' time this process used in the last window; 0 = unknown */
     double busy2 = 0;           /* and the one before */
+    double gpu_sum = 0;         /* the graphics card's ms a picture: this window's sum so far, */
+    double gpu = 0, gpu2 = 0;   /* and as a share of a picture's time in the last two */
+    int    drop = 0, drop_learned = 0;
+    double drop_at = 0, drop_up_at = 0, drop_wait = 12.0;
 } st;
 
 /* The share of the CPUs this process may use that it did use since the last call. */
@@ -264,11 +277,46 @@ void apply(int step, double t, double share)
     st.n = 0;
 }
 
+void set_drop(int drop, double t, const char* why)
+{
+    fprintf(stderr, "[auto-detail] scene %d mode%s smaller than chosen (%s; graphics card %.0f%%)\n",
+            drop, drop == 1 ? "" : "s", why, 50.0 * (st.gpu + st.gpu2));
+    st.drop = drop; st.drop_at = t; st.n = 0;
+    rsx_d3d12_set_scale_drop(drop);
+}
+/* The graphics card's side of it. True when it changed something. */
+bool scale_window(double t, double share)
+{
+    const int most = s_scale ? rsx_d3d12_scale_drops() : 0;
+    if (st.drop > most) { set_drop(most, t, "another mode"); return true; }
+    if (s_scale_test) {
+        if (most && t - st.drop_at >= 4.0) set_drop((st.drop + 1) % (most + 1), t, "test");
+        return false;
+    }
+    if (!most || st.gpu <= 0 || st.gpu2 <= 0 || st.n < 2) return false;
+    const double load = 0.5 * (st.gpu + st.gpu2);
+    const bool behind = share < kBehind && 0.5 * (st.share[0] + st.share[1]) < kBehind;
+    /* Its time includes waiting for the picture's second part, so a miss is only its own when the CPUs are not full. */
+    if (st.drop < most && t - st.drop_at >= kSettle &&
+        ((behind && load > 0.88 && 0.5 * (st.busy + st.busy2) < kFull) || (s_early && load > 0.96 && st.gpu > 0.94))) {
+        if (st.drop_up_at > 0 && t - st.drop_up_at < 10.0) st.drop_wait = st.drop_wait * 2 > kUpWaitMax ? kUpWaitMax : st.drop_wait * 2;
+        st.drop_up_at = 0;
+        set_drop(st.drop + 1, t, behind ? "frames missed" : "nearly full");
+        return true;
+    }
+    if (!st.drop || st.n < kSteadyFor || t - st.drop_at < st.drop_wait) return false;
+    if (load * rsx_d3d12_scale_pixels(st.drop - 1) / rsx_d3d12_scale_pixels(st.drop) > 0.85) return false;
+    set_drop(st.drop - 1, t, "room again");
+    st.drop_up_at = t;
+    return true;
+}
+
 void window(double t, double share)
 {
     for (int i = kSteadyFor - 1; i > 0; i--) st.share[i] = st.share[i - 1];
     st.share[0] = share;
     if (st.n < kSteadyFor) st.n++;
+    if (scale_window(t, share)) return;
     if (st.n < 2) return;
     const double last2 = 0.5 * (st.share[0] + st.share[1]);
 
@@ -331,7 +379,7 @@ void window(double t, double share)
 extern "C" void gt5p_autodetail_frame(void)
 {
     const bool on = s_on.load(std::memory_order_relaxed) || s_hold >= 0;
-    if (!on && !s_applied) return;
+    if (!on && !s_applied && !st.drop) return;
     const double t = now_s();
     if (!on || !gt5p_patches_in_race()) {
         /* Menus, loading and replays keep the player's own detail. */
@@ -342,6 +390,7 @@ extern "C" void gt5p_autodetail_frame(void)
         if (on) save_start();
         st.run_from = -1;
         if (s_applied) apply(0, t, 1.0);
+        if (st.drop) { st.drop_learned = st.drop; set_drop(0, t, "no race"); }
         st.win_t0 = 0;
         return;
     }
@@ -355,25 +404,30 @@ extern "C" void gt5p_autodetail_frame(void)
     if (!st.win_t0 || t - st.last > 0.4) { 
         if (!st.win_t0 && st.learned && !s_applied) apply(st.learned > s_max ? s_max : st.learned, t, 1.0);
         if (!st.win_t0 && st.race == 0) st.start = s_applied;
+        if (!st.win_t0 && st.drop_learned) { const int d = st.drop_learned; st.drop_learned = 0; set_drop(d, t, "as in the last race"); }
         st.win_t0 = st.last = t; st.frames = 0; st.n = 0;
         busy_share();
-        st.busy = st.busy2 = 0;
+        st.busy = st.busy2 = st.gpu = st.gpu2 = st.gpu_sum = 0;
         return;
     }
     if (st.race < kLearnAt && (st.race += t - st.last) >= kLearnAt) st.learned = s_applied;
     st.last = t;
     st.frames++;
+    st.gpu_sum += g_rsx_gpu_ms_last;
     const double span = t - st.win_t0;
     if (span < kWindow) return;
     double beat = s_target > 0 ? s_target : 59.94 / gt5p_flip_interval();
     const double cap = s_target > 0 || !s_monitor ? 0.0 : rsx_d3d12_monitor_cap();
     if (cap >= 20.0 && cap < 59.0 && cap < beat) beat = cap;   /* Windows calls 59.94 Hz 59 */
     const double share = st.frames / span / beat;
+    st.gpu2 = st.gpu;
+    st.gpu = st.gpu_sum / st.frames * beat / 1000.0;
+    st.gpu_sum = 0;
     st.win_t0 = t;
     st.frames = 0;
     st.busy2 = st.busy;
     st.busy = busy_share();
-    if (s_log) fprintf(stderr, "[auto-detail] race %.1f step %d share %.3f busy %.3f\n", st.race, s_applied, share, st.busy);
+    if (s_log) fprintf(stderr, "[auto-detail] race %.1f step %d share %.3f busy %.3f gpu %.3f drop %d\n", st.race, s_applied, share, st.busy, st.gpu, st.drop);
     window(t, share > 1.0 ? 1.0 : share);
 }
 
@@ -394,7 +448,8 @@ void gt5p_autodetail_init(const char* settings_path)
         s_remember = false;
         st.learned = v < 0 ? 0 : v < kN ? v : kN - 1;
     } else load_start();
-    if (const char* e = getenv("GT5P_AUTO_DETAIL_LADDER")) if (e[0] == '1') s_steps = kStepsOld;
+    if (const char* e = getenv("GT5P_AUTO_DETAIL_LADDER")) if (e[0] == '1') { s_steps = kStepsOld; s_scale = false; }
+    if (const char* e = getenv("GT5P_AUTO_DETAIL_SCALE")) { s_scale = e[0] != '0'; s_scale_test = e[0] == '3'; }
     if (const char* e = getenv("GT5P_AUTO_DETAIL_EARLY")) s_early = e[0] != '0';
     if (const char* e = getenv("GT5P_AUTO_DETAIL_LOG")) s_log = e[0] == '1';
     if (const char* e = getenv("GT5P_AUTO_DETAIL_MAX"))    { const int v = atoi(e); s_max = v < 1 ? 1 : v < kN ? v : kN - 1; }
