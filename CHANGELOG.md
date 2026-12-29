@@ -3,7 +3,7 @@
 All notable changes to this port. Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/);
 versions follow [SemVer](https://semver.org/).
 
-## [Unreleased]
+## [0.8.10] - 2026-12-29
 
 - **Linux Wine / Proton support and experimental AppImage packaging (`01.04` and `2.11`):** detects Wine automatically (`PT5_WINE=0` rollback) to avoid `MEM_WRITE_WATCH` page-fault overhead, skip Windows core-parking/Event Log calls, add Linux folder shortcuts in setup, fall back to software Direct2D if needed, and keep the install directory strictly read-only (`RSX_UPSCALE_LOGS_IN_EXE=1` rollback; `PT5_APPIMAGE=0` rollback). Added reproducible AppImage packaging (`scripts/release/package_appimage.py` and `.github/workflows/appimage.yml`) bundling pinned 64-bit Wine, VKD3D-Proton, and DXVK.
 - **Launcher startup without a recent Visual C++ Redistributable (`tourline5.exe`):** bundled `msvcp140_atomic_wait.dll` alongside the other Visual C++ runtime DLLs in the player ZIP (0.8.9 omitted it, preventing `tourline5.exe` from launching on PCs without an up-to-date VC++ 2015–2022 Redistributable), and added an automated PE import check during packaging so missing VC++ runtime DLLs are caught before release.
