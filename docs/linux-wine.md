@@ -98,6 +98,10 @@ chmod +x Project-Tourline-5-v0.8.10-x86_64.AppImage
 - **Resetting the Wine prefix safely:** run with `--pt5-reset-prefix` to
   recreate only the Wine prefix while leaving saves, settings, mods, and game
   data untouched.
+- **Display driver (X11 / XWayland by default):** when `DISPLAY` is set,
+  `AppRun` unsets `WAYLAND_DISPLAY` so Wine 11.23 uses `winex11.drv` (XWayland)
+  instead of `winewayland.drv` (which can leave the Direct2D launcher window
+  unmapped). Set `PT5_WINE_WAYLAND=1` to opt into Wine's native Wayland driver.
 - **AppImage diagnostic log:** `AppRun` writes `wineboot -u` output and Wine
   `err:` messages to `$PT5_DATA_DIR/logs/appimage.log` (rotating the previous
   run to `appimage.prev.log`), and problem reports automatically include both

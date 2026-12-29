@@ -157,8 +157,8 @@ jobs:
           }
 
           fail=0
-          # 1. Fresh Wine 11.23 prefix.
-          run_window_test "fresh-prefix" "$SMOKE_ROOT/fresh" "" || fail=1
+          # 1. Fresh Wine 11.23 prefix (with WAYLAND_DISPLAY set alongside DISPLAY to verify XWayland fallback).
+          run_window_test "fresh-prefix" "$SMOKE_ROOT/fresh" 'WAYLAND_DISPLAY=wayland-1' || fail=1
 
           # 2. Existing Wine 11.0 prefix upgraded in-place to Wine 11.23.
           WINE110_TGZ="scratch/appimage-cache/wine-11.0-staging-tkg-amd64-wow64.tar.xz"
