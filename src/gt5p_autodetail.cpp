@@ -67,15 +67,16 @@ struct Step {
 
 /* Least visible for its gain first; every step keeps what the one above gave up. The cars'
  * models come before everything else: at a third of their distance they save three times
- * what all shadows, reflections, crowd and scenery steps do together, and can hardly be seen. */
+ * what all shadows, reflections, crowd and scenery steps do together, and can hardly be seen.
+ * Next is the mirror: 6%, where shadow layers, lamps, window effects and distance give 0 to 2 each. */
 const Step kSteps[] = {
     {"your own detail",                     100, 100, 100, 100, -1, -1, 6, false, true,  true,  true,  true,  true},
     {"far cars simpler",                     94,  50, 100, 100, -1, -1, 6, false, true,  true,  true,  true,  true},
     {"far cars simpler still",               88,  40, 100, 100, -1,  2, 3, false, true,  true,  true,  true,  true},
     {"cars simpler from the middle distance", 83, 33, 100, 100, -1,  2, 3, false, true,  true,  true,  true,  true},
     {"cars simpler, shadows shorter",        77,  25,  60,  75, -1,  1, 2, true,  true,  false, true,  true,  true},
-    {"two shadow layers, no crowd",          73,  22,  50,  60,  2,  1, 1, true,  false, false, true,  true,  true},
-    {"no mirror, no cars in reflections",    68,  20,  40,  50,  2,  0, 1, true,  false, false, false, false, true},
+    {"no mirror in the bumper view",         70,  25,  60,  75, -1,  1, 2, true,  true,  false, true,  false, true},
+    {"no crowd, no cars in reflections",     66,  20,  40,  50,  2,  0, 1, true,  false, false, false, false, true},
     {"the lowest: no car shadows",           56,  15,  25,  30,  1,  0, 1, true,  false, false, false, false, false},
 };
 constexpr int kN = (int)(sizeof kSteps / sizeof kSteps[0]);

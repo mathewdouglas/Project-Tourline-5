@@ -58,7 +58,7 @@ static int session(const char* path, double fps) {
     leave(); printf("first %d last %d share %.3f\n", first, r.step, r.share); return 0;
 }
 /* A PC that does `power` pictures' work a second and is full at 87%: the work falls with the steps. */
-static const double kWork[] = { 1, .94, .88, .83, .77, .73, .68, .56 };
+static const double kWork[] = { 1, .94, .88, .83, .77, .70, .66, .56 };
 static Result cpu_race(double secs, double power, double wobble) {
     return race(secs, [=](int s, double t) {
         const double w = kWork[s] * (1 + wobble * ((int)(t / 7) % 3 - 1)), f = power / w;
