@@ -31,6 +31,17 @@ ends as "not ready" until the step passes or is accepted with a reason:
 
     release.py --ref HEAD --accept scan "Webroot and VirIT, as in 0.8.1"
 
+A small update can lean on the release before it:
+
+    release.py --ref HEAD --patch-of D:/pt5-release/0.8.10-9fbf69bb
+
+Both engines are then built with that release's profiles, so nothing is
+compiled twice and no training races run; the boot races use the final engines.
+The gate runs its new engines only and compares them with that release's gate
+results. The lifted code must be the same, which prepare-* checks. A few functions may have changed since the profiles (PATCH_MAX_STALE),
+none of them hot. Only for a release that does not touch the lift or hot code.
+The choice is kept in state.json.
+
 --rehearsal leaves out the checks on the notes and on what is pushed, to try
 the process on an ordinary commit. Its folder ends in -rehearsal.
 
@@ -64,6 +75,7 @@ SOFT = ('gate', 'scan', 'defender')      # a failure waits for a decision; it do
 GAMES = ('gt5.exe', 'gt5_211.exe')
 COMPILERS = ('clang-cl.exe', 'ninja.exe', 'lld-link.exe')
 MIN_COMMIT_GB, MIN_DISK_GB = 8, 15
+PATCH_MAX_STALE = 100      # functions changed since the profiles of --patch-of
 BAD_LOG = re.compile(r'\[GT5P\] EXCEPTION|PSO FAIL|FATAL|falling back to Stage 1|device removed', re.I)
 
 
@@ -104,7 +116,7 @@ def env_file(path):
 
 
 class Release:
-    def __init__(self, cfg, version, commit, rehearsal):
+    def __init__(self, cfg, version, commit, rehearsal, patch_of=None):
         self.cfg, self.version, self.commit, self.rehearsal = cfg, version, commit, rehearsal
         self.dir = Path(cfg['out']) / f'{version}-{commit[:8]}{"-rehearsal" if rehearsal else ""}'
         self.logs = self.dir / 'logs'
@@ -115,6 +127,12 @@ class Release:
             self.state = json.loads(self.state_file.read_text(encoding='utf-8'))
             if self.state['commit'] != commit:
                 raise Failed(f'{self.state_file} belongs to {self.state["commit"]}')
+        if patch_of:
+            patch_of = str(Path(patch_of).resolve())
+            if self.state['steps'] and self.state.get('patch_of') != patch_of:
+                raise Failed('this release was started without --patch-of, or with another one')
+            self.state['patch_of'] = patch_of
+        self.patch_of = Path(self.state['patch_of']) if self.state.get('patch_of') else None
 
     # -- folders -------------------------------------------------------------
     def work(self, e):
@@ -130,7 +148,15 @@ class Release:
         return self.training(e) / 'build_pgo_gen' / EXE[e]
 
     def profile(self, e):
+        if self.patch_of:
+            found = sorted((self.patch_of / f'rc-{e}/pgo').glob('*.profdata'))
+            if len(found) != 1:
+                raise Failed(f'{self.patch_of} has {len(found)} profiles for {e}, not one')
+            return found[0]
         return self.training(e) / 'pgo' / EXE[e].replace('.exe', '.profdata')
+
+    def max_stale(self):
+        return PATCH_MAX_STALE if self.patch_of else 0
 
     def final_exe(self, e):
         return self.src(e) / 'build' / EXE[e]
@@ -208,6 +234,8 @@ class Release:
         tag = git('rev-parse', '--verify', '--quiet', f'refs/tags/v{self.version}^{{commit}}', check=False).stdout.strip()
         if tag and tag != self.commit:
             problems.append(f'the tag v{self.version} already names {tag[:8]}')
+        if self.patch_of:
+            problems += self.patch_problems()
         if git('diff', '--name-only', self.commit, '--', 'scripts', 'config'):
             problems.append('scripts/ or config/ here differ from the commit: check it out first')
         stale = handler_list_problem(self.commit)
@@ -217,10 +245,41 @@ class Release:
             raise Failed('; '.join(problems))
         return 'version, changelog, notes and push are in order'
 
+    def patch_problems(self):
+        """Why this commit cannot lean on the release in patch_of."""
+        try:
+            old = json.loads((self.patch_of / 'state.json').read_text(encoding='utf-8'))
+            for e in TARGET:
+                self.profile(e)
+            self.gate_reference(write=False)
+        except (OSError, ValueError, KeyError, Failed) as e:
+            return [f'--patch-of {self.patch_of}: {e}']
+        if not all(old['steps'].get(s, {}).get('status') in ('done', 'accepted') for s in ('build-104', 'build-211', 'gate')):
+            return [f'--patch-of {self.patch_of}: that release was not finished']
+        return []
+
+    def gate_reference(self, write=True):
+        """The release before this one's gate results, in the form of the gate's baseline file."""
+        ref = json.loads((HERE / 'config/release-gate-baseline.json').read_text(encoding='utf-8'))
+        old = json.loads((self.patch_of / 'gate/last_gate_report.json').read_text(encoding='utf-8'))
+        if set(ref['scenes']) - set(old['scenes']):
+            raise Failed('its gate did not race every scene')
+        ref.update(scenes=old['scenes'], recorded_at=old['timestamp'], git_head=self.patch_of.name)
+        path = self.dir / 'gate-reference.json'
+        if write:
+            path.write_text(json.dumps(ref, indent=1) + '\n', encoding='utf-8')
+        return path
+
     def prepare(self, step, e):
         self.aside(self.work(e))
         self.run(step, PY, 'scripts/release/clean_build.py', '--target', TARGET[e], '--prepare-only', '--repo', HERE,
                  '--ref', self.commit, '--private', self.cfg[f'private_{e}'], '--work', self.work(e))
+        if self.patch_of:
+            other = lift_differences(self.patch_of / f'rc-{e}/src/generated', self.src(e) / 'generated')
+            if other:
+                raise Failed(f'the lift is not the one the profiles were made with ({len(other)} files, first {other[0]}): '
+                             'start this release without --patch-of')
+            return f'the same lifted code as in {self.patch_of.name}'
 
     def s_shaders(self, step):
         self.run(step, PY, 'scripts/test/rt_shaders.py', '--runtime', self.work('104') / 'ps3recomp', cwd=self.src('104'),
@@ -237,13 +296,13 @@ class Release:
         self.run(step, PY, 'scripts/pgo/pgo.py', 'gen', '--jobs', self.cfg.get('jobs_gen', 2), cwd=self.src(e), env=self.env(e))
 
     def boot(self, step, e):
-        """A race on the instrumented engine with ray tracing on: 0.8.0 shipped a ray tracing shader that did not compile."""
+        """A race on the instrumented engine (--patch-of: the final one) with ray tracing on: 0.8.0 shipped a ray tracing shader that did not compile."""
         self.game_ready(step)
         game, tag = env_file(self.cfg[f'env_{e}']), f'release-boot-{e}'
         counts = self.dir / 'boot-counts'      # never into the training folder
         counts.mkdir(exist_ok=True)
         self.run(step, 'powershell', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', 'scripts/test/gt5boot.ps1',
-                 '-Tag', tag, '-Route', 'race', '-Settle', 20, '-Gap', 5, '-Exe', self.gen_exe(e),
+                 '-Tag', tag, '-Route', 'race', '-Settle', 20, '-Gap', 5, '-Exe', self.final_exe(e) if self.patch_of else self.gen_exe(e),
                  *[f'{k}={v}' for k, v in game.items()], 'RSX_RT=5',
                  f'LLVM_PROFILE_FILE={counts.as_posix()}/{e}-%p%c.profraw', cwd=self.src(e), env=self.env(e))
         pv = self.src(e) / 'scratch/pv'
@@ -277,7 +336,7 @@ class Release:
     def build(self, step, e, *more):
         self.run(step, PY, 'scripts/release/clean_build.py', '--target', TARGET[e], '--from-prepared', '--repo', HERE,
                  '--ref', self.commit, '--private', self.cfg[f'private_{e}'], '--work', self.work(e),
-                 '--jobs', self.cfg.get('jobs', 4), '--profile', self.profile(e), '--profile-max-stale', 0, *more)
+                 '--jobs', self.cfg.get('jobs', 4), '--profile', self.profile(e), '--profile-max-stale', self.max_stale(), *more)
 
     def s_bench(self, step):
         rt, build = self.work('104') / 'ps3recomp', self.src('104') / 'build'
@@ -302,12 +361,14 @@ class Release:
     def s_gate(self, step):
         self.game_ready(step)
         base = []
-        if self.cfg.get('baseline_104'):
+        if self.patch_of:
+            base = ['--baseline-json', self.gate_reference()]
+        elif self.cfg.get('baseline_104'):
             base = ['--baseline-exe', self.cfg['baseline_104'], '--baseline-exe211', self.cfg['baseline_211']]
         game = {k: v for k, v in env_file(self.cfg['env_104']).items() if not k.startswith('PAD_')}
         self.run(step, PY, 'scripts/test/release_gate.py', '--exe', self.final_exe('104'), '--exe211', self.final_exe('211'),
                  '--replay-bench', self.dir / 'bench/rsx_replay_bench.exe', '--pgo-log', self.work('104') / 'build.log',
-                 '--max-pgo-stale', 0, '--n', 3, *base, '--out-dir', self.dir / 'gate', env=self.env(**game))
+                 '--max-pgo-stale', self.max_stale(), '--n', 3, *base, '--out-dir', self.dir / 'gate', env=self.env(**game))
 
     def s_scan(self, step):
         env = self.env()
@@ -348,6 +409,9 @@ class Release:
         return rows
 
     def plan(self):
+        if self.patch_of:
+            return [['commit'], ['prepare-104', 'prepare-211'], ['shaders'] + [f'tests-{t}' for t in TESTS], ['freeze'],
+                    ['build-211'], ['build-104'], ['bench', 'defender'], ['boot-104'], ['boot-211'], ['gate', 'scan'], ['report']]
         return [['commit'], ['prepare-104', 'prepare-211'], ['shaders'] + [f'tests-{t}' for t in TESTS],
                 ['gen-104'], ['boot-104'], ['gen-211'], ['boot-211'], ['freeze'],
                 ['play-104'], ['play-211'], ['build-211'], ['build-104'], ['bench', 'defender'], ['gate', 'scan'], ['report']]
@@ -407,6 +471,16 @@ def check_boot(out, err, shots, where):
     return f'race reached with ray tracing on; look at the {shots} shots in {where}'
 
 
+def lift_differences(a, b):
+    """The files in which two lifts differ. Bytes above 127 are left out: a dash in a comment depends on the console."""
+    names = [{p.relative_to(d).as_posix() for p in d.rglob('*') if p.is_file()} for d in (a, b)]
+    if not names[0] or not names[1]:
+        raise Failed(f'no lifted code in {a if not names[0] else b}')
+    high = bytes(range(128, 256))
+    same = lambda n: (a / n).read_bytes().translate(None, high) == (b / n).read_bytes().translate(None, high)
+    return sorted(names[0] ^ names[1]) + sorted(n for n in names[0] & names[1] if not same(n))
+
+
 def handler_list_problem(commit):
     """src/gen/ppu_hle_nids.cpp in the commit against the runtime here, in a second. The clean lift makes the
     same check six minutes in (0.8.5 stopped there: a new cell* function without the regenerated list)."""
@@ -461,12 +535,13 @@ def main():
     ap.add_argument('--status', action='store_true', help='show the steps and stop')
     ap.add_argument('--until', help='stop after this step (and those that run with it)')
     ap.add_argument('--accept', nargs=2, metavar=('STEP', 'REASON'), help=f'accept a failed {", ".join(SOFT)}: the user decides')
+    ap.add_argument('--patch-of', type=Path, metavar='FOLDER', help="a small update: use this finished release's profiles and gate results")
     ap.add_argument('--rehearsal', action='store_true', help='try the process on a commit that is no release')
     a = ap.parse_args()
     cfg = json.loads(a.config.read_text(encoding='utf-8'))
     commit = git('rev-parse', '--verify', a.ref + '^{commit}')
     version = re.search(r'VERSION\s+(\d+\.\d+\.\d+)', git('show', f'{commit}:CMakeLists.txt'))[1]
-    r = Release(cfg, version, commit, a.rehearsal)
+    r = Release(cfg, version, commit, a.rehearsal, a.patch_of)
     if a.until and a.until not in [s for g in r.plan() for s in g]:
         raise Failed(f'no step is called {a.until}')
     if a.status:

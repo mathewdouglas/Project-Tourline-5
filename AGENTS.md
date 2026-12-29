@@ -210,7 +210,8 @@ See [docs/release-process.md](docs/release-process.md).
 2. `release.py --ref HEAD --until freeze`: clean lift, every shader, launcher
    tests, instrumented build and a short race per engine. Look at the shots. A
    fix after this point is a new commit and a new run.
-3. `release.py --ref HEAD`: fresh PGO profiles for both engines, final builds,
+3. `release.py --ref HEAD`: fresh PGO profiles for both engines (`--patch-of` takes
+   the last release's, for a small update with the same lift), final builds,
    ZIP, release gate and virus scan ([docs/release-av.md](docs/release-av.md)).
    Skip or accept a failed gate or scan only when the user says so (`--accept`).
 4. It stops with the tag and publish commands. Tag the built commit, and

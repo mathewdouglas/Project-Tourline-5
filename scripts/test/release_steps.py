@@ -38,8 +38,8 @@ def refused(fn, exc, words, what):
 
 class Fake(release.Release):
     """The real plan and bookkeeping; the steps only note that they ran."""
-    def __init__(self, tmp, fail=(), commit='a' * 40):
-        super().__init__({'out': str(tmp)}, '9.9.9', commit, False)
+    def __init__(self, tmp, fail=(), commit='a' * 40, patch_of=None):
+        super().__init__({'out': str(tmp)}, '9.9.9', commit, False, patch_of)
         self.logs.mkdir(parents=True, exist_ok=True)
         self.fail, self.ran, self.spans = set(fail), [], {}
 
@@ -102,6 +102,50 @@ def plan_and_resume(tmp):
     refused(lambda: release.only_one(tmp), release.Failed, 'another release run', 'two runs at once')
     a.close()
     release.only_one(tmp).close()
+
+
+def patch_of(tmp):
+    """--patch-of: the profiles and gate results of the release before."""
+    old = tmp / 'old'
+    for e in ('104', '211'):
+        (old / f'rc-{e}/pgo').mkdir(parents=True)
+        (old / f'rc-{e}/pgo/x{e}.profdata').write_text('x')
+    (old / 'gate').mkdir()
+    scenes = json.loads((ROOT / 'config/release-gate-baseline.json').read_text())['scenes']
+    for s in scenes.values():
+        s['fps_mean'] = 59.5
+    head = release.git('rev-parse', 'HEAD')
+    (old / 'gate/last_gate_report.json').write_text(json.dumps({'timestamp': 't', 'scenes': scenes}))
+    state = {'commit': head, 'steps': {s: {'status': 'done'} for s in ('build-104', 'build-211', 'gate')}}
+    (old / 'state.json').write_text(json.dumps(state))
+
+    r = Fake(tmp / 'new', commit=head, patch_of=old)
+    steps = [s for g in r.plan() for s in g]
+    ok(not [s for s in steps if s.startswith(('gen-', 'play-'))], 'no instrumented build and no training')
+    ok({'shaders', 'boot-104', 'boot-211', 'gate', 'scan', 'defender'} <= set(steps), 'every check stays')
+    ok(max(steps.index('build-104'), steps.index('build-211')) < steps.index('boot-104') < steps.index('gate'),
+       'the boot races use the final engines')
+    ok(not any(any(s.startswith(('boot', 'gate')) for s in g) and any(s.startswith(('build', 'bench')) for s in g) for g in r.plan()),
+       'no race runs beside a compile')
+    ok(r.patch_problems() == [] and r.profile('211').name == 'x211.profdata', 'a finished release can be leaned on')
+    ref = json.loads(r.gate_reference().read_text())
+    ok(ref['scenes']['monza_211']['fps_mean'] == 59.5 and ref['bb600']['combined_sha256'], 'the gate compares with its results')
+    ok(quiet(r.go)[0] == 0 and Fake(tmp / 'new', commit=head).patch_of == old.resolve(), 'the next start remembers it')
+    quiet(Fake(tmp / 'full').go, 'commit')
+    refused(lambda: Fake(tmp / 'full', patch_of=old), release.Failed, 'started without', 'a switch in the middle')
+    a, b = tmp / 'lift-a', tmp / 'lift-b'
+    for d, dash in ((a, b'\x97'), (b, b'\xe2\x80\x94')):
+        d.mkdir()
+        (d / 'f.cpp').write_bytes(b'/* x ' + dash + b' y */ r3 = 1;')
+    ok(release.lift_differences(a, b) == [], 'a comment saved in another code page is the same lift')
+    (b / 'f.cpp').write_bytes(b'/* x y */ r3 = 2;')
+    (b / 'g.cpp').write_bytes(b'')
+    ok(release.lift_differences(a, b) == ['g.cpp', 'f.cpp'], 'changed and new lifted files are found')
+    state['steps']['gate']['status'] = 'failed'
+    (old / 'state.json').write_text(json.dumps(state))
+    ok('not finished' in r.patch_problems()[0], 'an unfinished release is refused')
+    (old / 'rc-104/pgo/x104.profdata').unlink()
+    ok('0 profiles' in r.patch_problems()[0], 'a missing profile is refused')
 
 
 def boot_verdict():
@@ -173,7 +217,7 @@ def prepared(tmp):
 def main():
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as t:
         tmp = Path(t)
-        for d, fn in (('p', plan_and_resume), ('s', seeds), ('c', prepared)):
+        for d, fn in (('p', plan_and_resume), ('o', patch_of), ('s', seeds), ('c', prepared)):
             (tmp / d).mkdir()
             fn(tmp / d)
         boot_verdict()

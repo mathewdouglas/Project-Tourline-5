@@ -44,6 +44,11 @@ only on the user's go.
   `--accept scan "Webroot and VirIT, as in 0.8.1"`. The reason goes in the report.
 - **No overlap.** Races never run beside a compile, wait for another running
   game or compiler, and need 8 GiB of free commit and 15 GiB of free disk.
+- **`--patch-of <folder of the release before>`** is for a small update that
+  touches neither the lift nor hot code. It uses that release's profiles (no
+  instrumented builds, no training races), runs the boot races on the final
+  engines, and lets the gate race the new engines only, against that release's
+  gate results. Every other check stays. About 1 hour instead of 2.
 - **`--rehearsal`** tries the process on an ordinary commit.
 - The boot test's counts go to `boot-counts/`, never into the training profile.
 
