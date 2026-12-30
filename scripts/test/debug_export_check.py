@@ -1,10 +1,19 @@
-"""Exercise real log forwarding, opt-in, ZIP CRCs, bounds and failure handling."""
+"""Exercise real log forwarding, opt-in, ZIP CRCs, bounds, the settings in the report and failure handling.
+
+    python scripts/test/debug_export_check.py        builds the exporter (debug_export.ps1) and runs this on it"""
 import os
 from pathlib import Path
 import subprocess
 import sys
 import zipfile
 
+if len(sys.argv) == 1:
+    ps1 = Path(__file__).with_name('debug_export.ps1')
+    done = subprocess.run(['powershell', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', str(ps1)], capture_output=True, text=True,
+                          env=dict(os.environ, GT5P_TEST_PYTHON=sys.executable))
+    if done.returncode: sys.exit(done.stdout[-3000:] + done.stderr[-3000:])
+    print('PASS')
+    sys.exit()
 exe, root = map(Path, sys.argv[1:])
 for case, value, override, disabled, file_value, effective in (
     ('default', '', None, False, True, True),
@@ -125,7 +134,7 @@ for case in ("missing", "off", "force_on", "kill", "no_settings", "enabled", "hi
     folder = root / case
     folder.mkdir()
     settings = folder / "settings.toml"
-    settings.write_text('[debug]\n' + ('' if case == 'missing' else
+    settings.write_text('[game]\nplayer_name = "Secret Driver"\n[wheel]\nrotation = 540\n[debug]\n' + ('' if case == 'missing' else
         'export_enabled = ' + ('false' if case in ('off', 'force_on') else 'true') + '\n'))
     env = os.environ.copy()
     for key in ('GT5P_DEBUG_EXPORT', 'GT5P_NO_SETTINGS', 'GT5P_HITCH_CAPTURE'):
@@ -135,6 +144,8 @@ for case in ("missing", "off", "force_on", "kill", "no_settings", "enabled", "hi
                    'GT5P_STALL_MS': '350', 'GT5P_STALL_STACKS': '1', 'RSX_TEX_UPLOAD_KEEP': '240', 'RSX_SCISSORED_CLEAR': '0',
                    'RSX_PSO_RESIDENT_MAX': '2048', 'RSX_PSO_RECIPE_KEEP_DAYS': '21', 'AUDIO_HOTPLUG_POLL': '1', 'AUDIO_PEAK': '1', 'AUDIO_NONFINITE_SCRUB': '0', 'PS3_NO_AUDIO': '0'}
     env.update(diagnostics)
+    env.update(RSX_TEST_ONLY_SWITCH='set by hand', PS3_USER_NAME='Secret Driver', SOMEONE_ELSES_TOKEN='abc123', GT5P_TEST_PATH=os.environ['USERPROFILE'] + '\\x')
+    if case == 'hung': env['GT5P_DEBUG_SETTINGS'] = '0'
     if case == 'force_on': env['GT5P_DEBUG_EXPORT'] = '1'
     if case == 'kill': env['GT5P_DEBUG_EXPORT'] = '0'
     if case == 'no_settings': env['GT5P_NO_SETTINGS'] = '1'
@@ -154,8 +165,18 @@ for case in ("missing", "off", "force_on", "kill", "no_settings", "enabled", "hi
             assert z.testzip() is None
             names = set(z.namelist())
             if case == 'hung': names.discard('game-window.bmp')
-            assert names == {'README.txt', 'report.txt', 'hitches.txt', 'stdout.log', 'stderr.log'}
+            old = case == 'hung'   # GT5P_DEBUG_SETTINGS=0
+            assert names == {'README.txt', 'report.txt', 'hitches.txt', 'stdout.log', 'stderr.log'} | (set() if old else {'gt5p_settings.toml'})
             report = z.read('report.txt')
+            assert b'SOMEONE_ELSES_TOKEN' not in report and b'abc123' not in report and b'Secret Driver' not in report
+            assert (b'RSX_TEST_ONLY_SWITCH=set by hand' in report) != old
+            if not old:
+                before, after = report.split(b'SWITCHES SINCE THEN')
+                assert b'RSX_TEST_ONLY_SWITCH' in before and b'RSX_TEST_ONLY_SWITCH' not in after
+                assert b'GT5P_TEST_PATH=%USERPROFILE%' in before
+                assert b'RSX_PRESENT_SYNC=' in after   # what the file sets
+                toml = z.read('gt5p_settings.toml')
+                assert b'Secret Driver' not in toml and b'rotation = 540' in toml and b'export_enabled' in toml
             assert b'test snapshot marker' in report and b'test frame marker' in report
             for key, value in diagnostics.items():
                 assert (key + '=' + value).encode() in report

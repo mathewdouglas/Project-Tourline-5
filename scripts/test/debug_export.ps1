@@ -12,5 +12,6 @@ if errorlevel 1 exit /b 1
 "@ | Set-Content -LiteralPath $build -Encoding ASCII
 & cmd /c $build
 if ($LASTEXITCODE) { throw 'Debug exporter test build failed' }
-& "$root/.venv/Scripts/python.exe" "$PSScriptRoot/debug_export_check.py" "$dir/test.exe" $dir
+$py = if ($env:GT5P_TEST_PYTHON) { $env:GT5P_TEST_PYTHON } else { "$root/.venv/Scripts/python.exe" }
+& $py "$PSScriptRoot/debug_export_check.py" "$dir/test.exe" $dir
 if ($LASTEXITCODE) { throw 'Debug exporter integration checks failed' }

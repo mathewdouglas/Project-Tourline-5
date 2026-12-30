@@ -20,6 +20,7 @@ Your settings, saves, and prepared shaders stay as they are: this update does no
 
   The wheel also changes the value under the arrow and turns the car on the car map. The prompts show these keys, or your controller's buttons. If the mouse is too fast, set `GT5P_MOUSE_PHOTO_SPEED=50`.
 - **The log names what made a race stutter.** Once a minute a `[pace]` line has the FPS, the long pictures and what the three longest probably waited for. Please add the log to reports about stutter.
+- **Debug export includes all your settings.** It has the settings file, without your player name, and every switch that is set. Before, many were missing, such as Unlock FPS and automatic detail.
 
 ## Faster
 
@@ -57,5 +58,6 @@ Your settings, saves, and prepared shaders stay as they are: this update does no
 | Native file unpacking | `GT5P_UNPACK=0` |
 | Sound comes first | `PS3_SOUND_FIRST=0` |
 | Lines about stutter in the log | `GT5P_PACE_LOG=0` |
+| All settings in the debug export | `GT5P_DEBUG_SETTINGS=0` |
 | Larger buffers for photos | `RSX_VTXGPU_MB=48`, `RSX_VPIB_MB=16` |
 | Linux: window, first start | `PT5_WINE_WAYLAND=1`, `GT5P_DISC_PAIRS=1` |

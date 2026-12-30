@@ -620,7 +620,7 @@ index 0000000..a46f35f
 +}
 +#endif
 diff --git a/libs/audio/cellAudio.c b/libs/audio/cellAudio.c
-index b51fb7c..8b90bf3 100644
+index b51fb7c..ad16424 100644
 --- a/libs/audio/cellAudio.c
 +++ b/libs/audio/cellAudio.c
 @@ -14,7 +14,9 @@
@@ -1097,7 +1097,7 @@ index b51fb7c..8b90bf3 100644
 +/* Whether the title has put anything in a ring block since it was last
 + * consumed (and cleared). Check every channel and sample. */
 +static unsigned long long g_audio_underruns;
-+unsigned long long cellAudio_dry_count(void) { return g_audio_underruns; }
++unsigned long long audio_dry_count(void) { return g_audio_underruns; }
 +/* Per-port jitter buffer and concealment state (protected by s_audio_mutex).
 + * Kept at file scope so closing/stopping/reopening a port clears stale state. */
 +static u32          s_jb_rp[CELL_AUDIO_PORT_MAX];

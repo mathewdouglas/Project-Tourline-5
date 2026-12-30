@@ -718,7 +718,7 @@ void parse_into(const toml::table& tbl, Gt5pSettings& s)
     }
     if (auto n = tbl["game"]["player_name"]) {
         const auto v = n.value<std::string>();
-        if (v && gt5p_player_name_ok(*v)) s.player_name = *v;
+        if (v && (v->empty() || gt5p_player_name_ok(*v))) s.player_name = *v;   /* empty, as the default file has it: "User" */
         else warn("game.player_name must be 1 to 16 letters, digits, spaces or . - _ ' characters; keeping \"User\"");
     }
     if (auto n = tbl["game"]["language"]) {

@@ -24,7 +24,7 @@
 extern "C" int gt5p_patches_in_race(void);                  /* gt5p_patches.cpp */
 extern "C" volatile double g_rsx_gpu_ms_last;               /* d3d12/scene.inc */
 extern "C" void rsx_d3d12_pace_counters(uint64_t out[4]);   /* d3d12/draw_keys.inc */
-extern "C" unsigned long long cellAudio_dry_count(void);    /* cellAudio.c */
+extern "C" unsigned long long audio_dry_count(void);    /* cellAudio.c */
 
 namespace {
 
@@ -77,7 +77,7 @@ extern "C" void gt5p_pacelog_frame(void)
     }
     const Clock w = clock_now();
     uint64_t k[4]; rsx_d3d12_pace_counters(k);
-    const unsigned long long a = cellAudio_dry_count();
+    const unsigned long long a = audio_dry_count();
     if (running) {
         const double cyc = (double)(c - c0) * ncpu;
         gt5p_pace::Picture x;

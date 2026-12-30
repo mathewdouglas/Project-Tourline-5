@@ -21,6 +21,8 @@ versions follow [SemVer](https://semver.org/).
   The prompts show these keys, or your controller's buttons. `GT5P_MOUSE_PHOTO_SPEED=50` makes the mouse half as fast, `GT5P_MOUSE_PHOTO=0` goes back.
 - The log names what made a race stutter: once a minute a `[pace]` line has the FPS, the long pictures and what the three longest waited for. Please add the log to reports about stutter (`GT5P_PACE_LOG=0` turns it off).
 
+- Debug export (`F1` > System) includes all your settings: the settings file, without your player name, and every switch that is set. Before, many were missing, such as Unlock FPS and automatic detail (`GT5P_DEBUG_SETTINGS=0` goes back).
+
 ### Fixed
 
 - **More room for photos with Master Mod (`01.04` and `2.11`):** with more than 12 GB of memory the buffer for raw vertices is 64 MB, not 48; the photo we tested needs 45.6. And `RSX_VPIB_MB` works now: `0.8.12` named it but did not read it. Rollback: `RSX_VTXGPU_MB=48`, `RSX_VPIB_MB=16`.

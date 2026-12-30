@@ -37,6 +37,9 @@ int gt5p_glyphs_effective() { return 1; }            /* gt5p_glyphs.cpp */
 void gt5p_glyphs_keys_changed() {}
 extern "C" void pad_keyboard_set_vk(unsigned, int) {}   /* cellPad.c */
 extern "C" int rsx_d3d12_vrr_status(void) { return 3; }   /* rsx_d3d12_backend.c */
+extern "C" void gt5p_debug_toast(const char*) {}                                                          /* gt5p_shaderbusy.cpp */
+extern "C" int rsx_d3d12_rt_status(char* buf, size_t n) { snprintf(buf, n, "off"); return 0; }   /* rsx_rt_dxr.h */
+extern "C" void pad_host_report(char* out, size_t n) { snprintf(out, n, "none"); }                 /* cellPad.c */
 
 static void wait_report(int expected) {
     char message[256];

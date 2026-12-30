@@ -1,5 +1,12 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-31, `feature/0.8.13`: the debug export has all settings; the first release run of 0.8.13 (`befc1a84`) stopped.**
+
+- **Debug export (`GT5P_DEBUG_SETTINGS`, 1; `0` as before):** `gt5p_settings.toml` is in the ZIP with the player name taken out, and `report.txt` lists every variable of ours, in two parts: set before the game started (these win over the file) and set since. The hand-kept list had missed about 55 settings of the F1 page. Other programs' variables stay out.
+- **Its test had not linked for some time;** it is repaired and part of the release run now (`debug_export_check.py`, 25 s).
+- **A settings file without a player name, which is what the port writes, no longer warns at every start.**
+- **Why the release run stopped by itself:** `gen_hle_nids.py` takes any `cell...` function of the runtime for one of the PS3's, so the pace log's counter `cellAudio_dry_count` got an entry in `src/gen/ppu_hle_nids.cpp`, and the clean build saw a changed file. The counter is `audio_dry_count` now. Give helpers in the runtime no name that starts with `cell`.
+
 **2026-12-31, `feature/0.8.13`: mouse and W A S D in Photo Travel and Photo Mode, both versions (a tester's wish).**
 
 - **What:** `src/gt5p_mouse_photo.inc`, part of `gt5p_mouse.cpp`. `GT5P_MOUSE_PHOTO` 1 (`0` as before: these screens take no mouse), `GT5P_MOUSE_PHOTO_SPEED` 100 (%), `GT5P_MOUSE_PHOTO_DBG`. Offsets per version in `mouse_photo` of `config/targets.json` (`GT5P_MOUSE_PHOTO_AT`).

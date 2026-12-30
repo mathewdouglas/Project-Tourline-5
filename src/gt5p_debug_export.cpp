@@ -23,6 +23,8 @@ extern "C" int rsx_d3d12_rt_status(char* buf, size_t n);   /* rsx_rt_dxr.h */
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <mutex>
 #include <new>
 #include <stdexcept>
@@ -237,6 +239,56 @@ extern "C" void gt5p_debug_toast(const char* msg);  /* gt5p_shaderbusy.cpp */
 
 namespace {
 
+/* The player's settings, all of them (GT5P_DEBUG_SETTINGS=0: only the list of names in report(), as before 0.8.13). */
+bool all_settings() { const char* e = getenv("GT5P_DEBUG_SETTINGS"); return !(e && e[0] == '0'); }
+
+/* Our own variables only: never the rest of the process environment, and not the player's name. */
+bool our_switch(const std::string& name) {
+    static const char* const prefix[] = {"RSX_", "GT5P_", "GT5_", "PS3_", "SPU_", "SPURS_", "PAD_", "AUDIO_", "HLE_", "GCM_", "FS_", "PT5_"};
+    if (name.find("USER_NAME") != std::string::npos) return false;
+    for (const char* p : prefix) if (!name.compare(0, strlen(p), p)) return true;
+    return false;
+}
+std::vector<std::string> our_switches() {   /* "NAME=value", sorted, UTF-8 */
+    std::vector<std::string> out;
+    wchar_t* block = GetEnvironmentStringsW();
+    if (!block) return out;
+    for (const wchar_t* p = block; *p; p += wcslen(p) + 1) {
+        const int n = WideCharToMultiByte(CP_UTF8, 0, p, -1, nullptr, 0, nullptr, nullptr);
+        std::string s(n > 0 ? n - 1 : 0, 0);
+        if (n > 1) WideCharToMultiByte(CP_UTF8, 0, p, -1, s.data(), n, nullptr, nullptr);
+        const size_t eq = s.find('=');
+        if (eq == std::string::npos || !eq || !our_switch(s.substr(0, eq))) continue;
+        if (s.size() > 600) s = s.substr(0, 600) + "...";
+        out.push_back(s);
+    }
+    FreeEnvironmentStringsW(block);
+    std::sort(out.begin(), out.end());
+    return out;
+}
+/* Taken before main: what the launcher or the player set, which wins over the settings file. */
+const std::vector<std::string> s_switches_at_start = our_switches();
+
+/* gt5p_settings.toml as it is on disk, without the name the player gave themself in the game. */
+std::string settings_file() {
+    const std::string& name = gt5p_settings_path();
+    std::ifstream f(fs::path(std::u8string(name.begin(), name.end())), std::ios::binary);
+    std::string text((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+    if (text.size() > 256 * 1024) text.resize(256 * 1024);
+    for (size_t at = 0; at < text.size();) {
+        size_t end = text.find('\n', at);
+        if (end == std::string::npos) end = text.size();
+        const size_t key = text.find_first_not_of(" \t", at);
+        if (key < end && !text.compare(key, 11, "player_name")) {
+            const char* const left_out = "player_name = \"\" # left out of the report";
+            text.replace(at, end - at, left_out);
+            end = at + strlen(left_out);
+        }
+        at = end + 1;
+    }
+    return text;
+}
+
 std::string report(HWND game) {
     FILE* f = tmpfile();
     if (!f) throw std::runtime_error("Could not create report scratch file");
@@ -292,7 +344,7 @@ std::string report(HWND game) {
         const int v = rsx_d3d12_vrr_status();
         fprintf(f, "Allow-tearing path (RSX_VRR): %s; not evidence that the monitor runs variable refresh\n", vrr[v >= 0 && v < 6 ? v : 0]);
     }
-    /* Explicit allowlist: never dump the process environment, keys or game files. */
+    /* Names only: never dump the process environment, keys or game files. */
     static const char* names[] = {"GT5P_GAME_VERSION", "GT5P_DISC_CHECK", "PS3_FS_OVERLAY", "PT5_WINE", "PT5_UI_D2D_SW", "RSX_TEX_WRITE_WATCH",
         "GT5P_RESOLUTION", "RSX_MSAA", "RSX_AA", "RSX_FG", "RSX_FG_BACKEND", "RSX_FRAMES_IN_FLIGHT", "RSX_REFLECTION_SCALE", "GT5P_RT_SAVE", "GT5P_RT_SAVE_FACES", "SPU_COH_ACK_STRIPES", "GT5P_SPU_PM_CHAIN", "GT5P_SPU_MERGE", "GT5P_MIRROR_DETAIL", "GT5P_REFLECT_DETAIL", "RSX_SHADOW_SCALE", "RSX_DEPTH_COPY_OWN", "RSX_SCENE_COPY", "RSX_PART_TEX", "RSX_SCENE_PACE", "GT5P_UNLOCK_OWN_DT", "RSX_SCREEN_MARGIN", "RSX_SMOKE_SCALE", "RSX_RT", "RSX_RT_QUALITY", "RSX_RT_SCALE", "RSX_RT_WET_ROAD", "RSX_RT_MEMORY", "RSX_RT_AO_SKY", "RSX_DLAA", "RSX_DLSS_SCALE", "RSX_DLSS_PRESET", "RSX_SSAA", "RSX_PRESENT_SYNC", "RSX_DISPLAY_LOCK", "RSX_VRR", "RSX_UPSCALER", "RSX_SMAA_PRESET", "RSX_VRAM_BUDGET", "RSX_VRAM_BUDGET_PCT", "RSX_VRAM_REPORT",
         "RSX_SHADER_COMPILER", "RSX_SHADER_CACHE", "RSX_SHADER_ASYNC", "RSX_SHADER_WARMUP", "RSX_SHADER_WARMUP_BACKGROUND", "RSX_SHADER_WARMUP_STARTUP", "RSX_SHADER_WARMUP_THREADS", "RSX_PSO_GPU_STAMP", "RSX_PSO_GPU_STAMP_PRELOAD", "GT5P_PRELOAD_INDICATOR", "RSX_SHADER_INDICATOR_LEGACY", "RSX_PSO_RECIPES", "RSX_PSO_SCOPE_SWAP", "RSX_LOW_RAM_GB", "RSX_PSO_ASYNC", "RSX_RACE_PREWARM", "RSX_RACE_PREWARM_WAIT_MS", "RSX_SHADER_INTERP", "RSX_SHADER_INTERP_VP",
@@ -317,7 +369,17 @@ std::string report(HWND game) {
         "D3D12_DBG", "D3D12_IQ", "PAD_NO_SDL", "PAD_NO_KEYBOARD", "GT5P_MOUSE_POINTER", "GT5P_MOUSE_HW_CURSOR", "GT5P_MOUSE_HOVER_SELECT", "GT5P_MOUSE_SLIDERS", "GT5P_MOUSE_PAGE_SCROLL", "GT5P_MOUSE_PHOTO", "GT5P_MOUSE_PHOTO_SPEED", "RSX_SCISSORED_CLEAR",
         "PAD_HOTPLUG", "PAD_HOLD_MERGE", "SPU_FTZ", "SPU_CHAIN_BACK", "SPU_IRQSTAT", "SPU_EXP_AB", "GT5P_SPU_NATIVE", "GT5P_SPU_NATIVE_STATS", "SPU_IBHIST", "RSX_FP_SATLOG", "RSX_FP_SAT_OPS", "RSX_FP_SAT_PROG", "RSX_FP_SAT_VIS", "RSX_PSO_KEY_RS", "RSX_OVERLAY", "GT5P_SETTINGS_UI_LEGACY", "GT5P_SETTINGS_UI_ALPHA", "GT5P_OPTIONS_HINT", "GT5P_ESC_CONFIRM", "GT5P_QUIT_UI", "GT5P_SETTINGS_PAUSE", "GT5P_SETTINGS_PAUSE_LIVE", "GT5P_LISTBOX_VTABLE", "GT5P_SETTINGS_TOGGLE_AT", "GT5P_MEMSNAP", "GT5P_WATCH", "GT5P_POKE", "GT5P_ULTRAWIDE", "GT5P_ULTRAWIDE_UI", "GT5P_ULTRAWIDE_CAM", "RSX_ULTRAWIDE_PILLAR", "RSX_ULTRAWIDE_ASPECT", "RSX_WINDOW_MODE", "RSX_OUTPUT_SIZE", "RSX_OUTPUT_PASS", "RSX_OUTPUT_FILTER", "RSX_RENDER_HEIGHT", "GT5P_RENDER_NATIVE", "RSX_RACE_FULLWIDTH", "GT5P_UI_MASK_FIX", "RSX_WPOS_NOISE_HOST", "RSX_HIGH_PRECISION", "RSX_GAME_DITHER", "RSX_FINAL_DITHER", "RSX_STENCIL_MASK_ANY", "RSX_STENCIL_ZETA", "RSX_ANISO", "RSX_ULTRAWIDE_EDGES", "RSX_ULTRAWIDE_EDGEDBG", "RSX_ULTRAWIDE", "GT5P_POKE_BOOT", "RSX_CAP_VPFULL", "RSX_RT_OWN_DEPTH", "RSX_BLIT_READBACK", "RSX_BLIT_READBACK_DBG", "RSX_BLIT_READBACK_NOWRITE", "RSX_RT_WB_SIDE", "RSX_SKIPDBG_FP", "RSX_CUBE_RT_ONCE", "GT5P_GLYPHS", "PAD_KEYMAP", "GT5P_GLYPHS_DBG", "GT5P_GLYPHS_CYCLE", "RSX_TEX_REPLACE", "RSX_TEX_REPL_DUMP", "AUDIO_HOTPLUG", "AUDIO_HOTPLUG_POLL", "GT5P_AUDIO_NATIVE", "GT5P_SPU_FMA", "SPU_DRAIN_RET_FAST", "PS3_USLEEP_GCM_WAKE", "SPURS_LANE_STAGGER_MS", "SPURS_LANE_STAGGER_US", "SPURS_LANE_RETRY_MAX", "SPURS_LANE_KICK_WAKE", "SPURS_LANE_PIN_SCOPE", "SPURS_LANE_PIN_MENU", "SPURS_LANE_PIN_RACE", "SPURS_LANE_PIN_AB", "SPURS_LANE_PIN_AB_A", "SPURS_LANE_PIN_AB_B", "GT5P_SPU_REGION", "GT5P_SPU_CAPTURE", "GT5P_SPU_CAPTURE_AFTER_MS", "GT5P_SPU_CAPTURE_GAP_MS", "GT5P_SPU_CAPTURE_N","AUDIO_RATE", "AUDIO_PEAK", "AUDIO_NONFINITE_SCRUB", "PS3_NO_AUDIO", "AUDIO_GAPDBG", "AUDIO_LEADDBG",
         "SPURS_JC_STATS", "SPURS_JC_SAMPLE", "SPURS_JC_NORMAL_PRIO", "SPURS_JG_GAPDBG", "SCREEN_AS_TEX"};
-    for (const char* name : names) if (const char* value = getenv(name)) fprintf(f, "%s=%s\n", name, value);
+    const bool all = all_settings();
+    for (const char* name : names)
+        if (const char* value = getenv(name); value && !(all && our_switch(name))) fprintf(f, "%s=%s\n", name, value);
+    if (all) {
+        const std::vector<std::string> now = our_switches();
+        fprintf(f, "\nSWITCHES SET BEFORE THE GAME STARTED (launcher or player; they win over gt5p_settings.toml)\n");
+        for (const auto& s : s_switches_at_start) fprintf(f, "%s\n", s.c_str());
+        fprintf(f, "\nSWITCHES SINCE THEN (from gt5p_settings.toml, the F1 page and the port's defaults)\n");
+        for (const auto& s : now)
+            if (!std::binary_search(s_switches_at_start.begin(), s_switches_at_start.end(), s)) fprintf(f, "%s\n", s.c_str());
+    }
     fprintf(f, "\nCURRENT STATE\n"); guarded_snapshot(f);
     fprintf(f, "\nFRAME AND CPU HISTORY\n"); guarded_profiler(f);
     std::string result = from_file(f); fclose(f); return result;
@@ -446,6 +508,7 @@ DWORD WINAPI export_worker(void* ptr) {
         std::vector<Entry> entries;
         entries.push_back({"report.txt", scrub_pii(report(game))});
         entries.push_back({"hitches.txt", scrub_pii(hitch_history())});
+        if (all_settings()) entries.push_back({"gt5p_settings.toml", scrub_pii(settings_file())});
         std::string bmp = screenshot(game);
         if (!bmp.empty()) entries.push_back({"game-window.bmp", std::move(bmp)});
         entries.push_back({"stdout.log", scrub_pii(s_logs[0].snapshot())});
@@ -453,6 +516,7 @@ DWORD WINAPI export_worker(void* ptr) {
         entries.push_back({"README.txt", "Attach this ZIP and describe the track, screen, actions and wait time.\r\n"
             "Logs contain only recent output since Debug export was enabled (up to 2 MiB per stream).\r\n"
             "hitches.txt retains up to eight live state samples taken during gaps over 250 ms while enabled.\r\n"
+            "gt5p_settings.toml holds your settings, without the player name; report.txt also lists the port's switches.\r\n"
             "No game files, shader code, full memory dump or save data are included.\r\n"
             "The optional image is only the game client window; it may be unavailable or blank on a hung renderer.\r\n"
             "The snapshot does not pause the game; fields may change while being sampled.\r\n"});
