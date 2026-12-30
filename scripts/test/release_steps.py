@@ -139,7 +139,7 @@ def patch_of(tmp):
         (d / 'f.cpp').write_bytes(b'/* x ' + dash + b' y */ r3 = 1;')
     ok(release.lift_differences(a, b) == [], 'a comment saved in another code page is the same lift')
     (b / 'h.cpp').write_bytes(b'void f() {\n        if (gt5p_x(ctx)) return; /* ppu_native_patch */\r\n  r3 = 1;\n}\n')
-    (a / 'h.cpp').write_bytes(b'void f() {\n  r3 = 1;\n}\n')
+    (a / 'h.cpp').write_bytes(b'void f() {\r\n  r3 = 1;\r\n}\r\n')
     ok(release.lift_differences(a, b) == [], 'a new hook of our own is the same lift')
     (b / 'f.cpp').write_bytes(b'/* x y */ r3 = 2;')
     (b / 'g.cpp').write_bytes(b'')

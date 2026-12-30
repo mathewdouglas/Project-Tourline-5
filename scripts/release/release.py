@@ -473,13 +473,13 @@ def check_boot(out, err, shots, where):
 
 def lift_differences(a, b):
     """The files in which two lifts differ. Bytes above 127 are left out: a dash in a comment depends on the console.
-    So are the lines of ppu_native_patch.py: a new hook changes one function, which the build counts as out of date
+    So are line endings (that step rewrites a file it hooks) and the lines of ppu_native_patch.py: a new hook changes one function, which the build counts as out of date
     (PATCH_MAX_STALE)."""
     names = [{p.relative_to(d).as_posix() for p in d.rglob('*') if p.is_file()} for d in (a, b)]
     if not names[0] or not names[1]:
         raise Failed(f'no lifted code in {a if not names[0] else b}')
     high = bytes(range(128, 256))
-    text = lambda p: re.sub(rb'[^\n]*/\* ppu_native_patch \*/\r?\n', b'', p.read_bytes()).translate(None, high)
+    text = lambda p: re.sub(rb'[^\n]*/\* ppu_native_patch \*/\n', b'', p.read_bytes().replace(b'\r\n', b'\n')).translate(None, high)
     same = lambda n: text(a / n) == text(b / n)
     return sorted(names[0] ^ names[1]) + sorted(n for n in names[0] & names[1] if not same(n))
 
