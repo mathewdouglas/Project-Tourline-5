@@ -34,7 +34,7 @@ namespace {
 constexpr uint32_t kFixtureMagic   = 0x58463657u; /* "W6FX" */
 constexpr uint32_t kFixtureVersion = 1u;
 constexpr uint32_t kMaxJobBytes    = 8u * 1024u * 1024u;
-constexpr uint64_t kMaxTotalBytes  = 32ull * 1024ull * 1024ull;
+uint64_t           kMaxTotalBytes  = 32ull * 1024ull * 1024ull; /* with GT5P_W6_FIXTURE_EA: 256 MiB */
 constexpr uint32_t kW6SourceEa     = 0x0173BF00u;
 
 struct FixtureHeader {
@@ -82,6 +82,12 @@ std::atomic<void*> s_active_ctx{nullptr};
 double   s_start_s = 0.0;
 uint32_t s_target_count = 0;
 uint32_t s_captured_count = 0;
+/* GT5P_W6_FIXTURE_EA=<hex,hex,...>: jobs of these programs instead (address of the program), the wanted number of
+ * each, in a folder of its own. */
+uint32_t s_ea[24] = {kW6SourceEa};
+uint32_t s_ea_count[24];
+uint32_t s_ea_n = 1, s_ea_cur = 0;
+bool     s_ea_list = false;
 uint64_t s_total_bytes_written = 0;
 int      s_w5_only = 0;
 uint32_t s_hdr_size = 0;
@@ -294,6 +300,21 @@ void gt5p_w6_fixture_init(void) {
     if (n >= 3 && dir[0]) {
         std::snprintf(s_out_dir, sizeof(s_out_dir), "%s", dir);
     }
+    if (const char* e = std::getenv("GT5P_W6_FIXTURE_EA")) {
+        s_ea_n = 0;
+        for (char* end; s_ea_n < 24u; e = end + 1) {
+            const uint32_t v = (uint32_t)std::strtoul(e, &end, 16);
+            if (end == e) break;
+            s_ea[s_ea_n++] = v;
+            char sub[600];
+            std::snprintf(sub, sizeof(sub), "%s/%08X", s_out_dir, v);
+            CreateDirectoryA(s_out_dir, nullptr); CreateDirectoryA(sub, nullptr);
+            if (*end != ',') break;
+        }
+        s_ea_list = true;
+        s_target_count = cnt * s_ea_n;
+        kMaxTotalBytes = 256ull * 1024ull * 1024ull;
+    }
     HANDLE h = CreateThread(nullptr, 0, fixture_arm_thread, nullptr, 0, nullptr);
     if (h) CloseHandle(h);
 }
@@ -304,7 +325,13 @@ void gt5p_w6_fixture_on_body_start(spu_context* ctx, int cur_wid,
                                    uint32_t desc_size, int32_t body_img,
                                    uint32_t body_src_ea, uint32_t tok) {
     if (__builtin_expect(s_armed.load(std::memory_order_acquire) == 0, 1)) return;
-    if (cur_wid != 6 || body_src_ea != kW6SourceEa) return;
+    uint32_t which = 0;
+    if (!s_ea_list) {
+        if (cur_wid != 6 || body_src_ea != kW6SourceEa) return;
+    } else {
+        while (which < s_ea_n && s_ea[which] != body_src_ea) which++;
+        if (which == s_ea_n || s_ea_count[which] >= s_target_count / s_ea_n) return;
+    }
     if (s_hdr_size) { /* only jobs whose model-header input DMA has this size */
         const uint32_t eb = 0xEB0u + wws_slot * 256u;
         if (wws_slot >= 3u || ((ls_u32_be(ctx->ls, eb + 8u) >> 4) & 0xFFF00u) != s_hdr_size) return;
@@ -316,6 +343,7 @@ void gt5p_w6_fixture_on_body_start(spu_context* ctx, int cur_wid,
         return;
     }
 
+    s_ea_cur = which;
     JobCapture* cap = s_cap;
     std::memset(&cap->hdr, 0, sizeof(cap->hdr));
     cap->ops_blob.clear();
@@ -383,7 +411,8 @@ void gt5p_w6_fixture_on_body_end(spu_context* ctx, int cur_wid,
     }
 
     char path[600];
-    std::snprintf(path, sizeof(path), "%s/w6_job_%02u.bin", s_out_dir, cap->hdr.job_seq);
+    if (s_ea_list) std::snprintf(path, sizeof(path), "%s/%08X/w6_job_%02u.bin", s_out_dir, s_ea[s_ea_cur], s_ea_count[s_ea_cur]);
+    else std::snprintf(path, sizeof(path), "%s/w6_job_%02u.bin", s_out_dir, cap->hdr.job_seq);
     FILE* f = std::fopen(path, "wb");
     bool io_ok = false;
     if (f) {
@@ -411,6 +440,7 @@ void gt5p_w6_fixture_on_body_end(spu_context* ctx, int cur_wid,
             wall_us, (double)cap->hdr.thread_cpu_ns / 1000.0, (double)fbytes / 1024.0);
 
     s_captured_count++;
+    s_ea_count[s_ea_cur]++;
     if (s_captured_count >= s_target_count || s_total_bytes_written >= kMaxTotalBytes) {
         s_armed.store(0, std::memory_order_release);
         g_ps3_mfc_trace = nullptr;

@@ -1,7 +1,8 @@
-"""Whole recorded W6 jobs (GT5P_W6_FIXTURE, see w6_replay.py) through the scene program as it was and through the
+"""Whole recorded jobs (GT5P_W6_FIXTURE, for other programs than W6 also GT5P_W6_FIXTURE_EA; see w6_replay.py) through their program as it was and through the
 procedures of scripts/spu_regflow.py: the same transfers in the same order with the same bytes, the same end state.
 
     python scripts/test/spu_whole_replay.py FIXTURES --w6 <spu_recomp.c with both> --wws <wwsjob spu_recomp.c with gt5p_chain_body_end>
+        [--image b0173BF00]
         [--poison]  rubbish in every register that counts as dead, and jumps out to the old pieces at random
         [--time N]  cycles for a job, best of N, old and new
 """
@@ -11,8 +12,9 @@ R = Path(__file__).resolve().parents[2]; sys.path.insert(0, str(R / "scripts/tes
 ap = argparse.ArgumentParser(); ap.add_argument("dir", type=Path); ap.add_argument("--w6", required=True); ap.add_argument("--wws", required=True)
 ap.add_argument("--runtime", default=os.environ.get("PS3RECOMP_DIR") or str(R / "scratch/runtime")); ap.add_argument("--inc", action="append", default=[])
 ap.add_argument("--poison", action="store_true"); ap.add_argument("--time", type=int, default=0); ap.add_argument("--jobs", type=int, default=3); ap.add_argument("--keep", default="")
-ap.add_argument("--w6inc", required=True, help="folder of its spu_recomp.h"); ap.add_argument("--wwsinc", required=True); ap.add_argument("--cflags", default=""); A = ap.parse_args()
-h = W.HARNESS_C
+ap.add_argument("--image", default="b0173BF00", help="the program the jobs are of"); ap.add_argument("--w6inc", required=True, help="folder of its spu_recomp.h"); ap.add_argument("--wwsinc", required=True); ap.add_argument("--cflags", default=""); A = ap.parse_args()
+h = W.HARNESS_C.replace("gt5p_b0173BF00_", f"gt5p_{A.image}_")
+if A.image != "b0173BF00": h = h.replace("h->ea == 0x019E1700u && h->lsa == 0x00080u", "h->lsa == 0x00080u")   # the queue of another workload
 # RF_PROF=<file>: samples of the running thread, 5000 a second, as addresses in the exe (scripts/test/spu_whole_prof.py reads them)
 PROF = r"""
 #define WIN32_LEAN_AND_MEAN

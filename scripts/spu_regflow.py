@@ -1,15 +1,25 @@
 #!/usr/bin/env python3
-"""Whole-program register flow for a lifted SPU image (analysis part).
+"""Registers over whole SPU programs: a post-lift step (run after spu_pm_chain.py).
 
 The lifter writes every SPU register to ctx->gpr[] at every instruction, because a piece of code cannot see who reads
-the register next. This looks at the whole image at once: which piece jumps to which, which procedure calls which,
-and for every register which of its four words can still be read. What nothing reads need not be written.
+the register next. This looks at the whole program at once: which piece jumps to which, which procedure calls which,
+and for every register which of its four words can still be read. Then it writes one C function for each procedure
+with the registers in locals (a 32-bit one where only word 0 is read) and ctx->gpr[] only where a call, a return, an
+interrupt or native code can read it. The old pieces stay: they are the way out for interrupts, for jumps nobody can
+predict and for GT5P_SPU_WHOLE=0.
 
-Where a jump or call target is not known, every register counts as read (--known: only the targets the lifter found).
+All of local store stays the same, also stack that nobody should read again: W6 reads some.
+Test: scripts/test/spu_whole_replay.py, on recorded jobs, before a program is added to TARGETS.
 
-    python scripts/spu_regflow.py --report <spu_recomp.c before spu_w6_merge.py>
+    python scripts/spu_regflow.py            # patch (idempotent)
+    python scripts/spu_regflow.py --check    # report, change nothing; exit 1 if a file is not patched
+    python scripts/spu_regflow.py --restore  # undo (requires .regflow.orig)
+    python scripts/spu_regflow.py --one IMAGE OUT.c [--gen DIR] [--body FILE]    # one program, written elsewhere
+
+GT5P_SPU_WHOLE: 1 (default) on, 0 the old pieces, 3 follows a GT5P_AB test. GT5P_SPU_WHOLE_ONLY=<name,name>: that
+value only for these programs, the others stay on.
 """
-import re, sys, collections
+import re, sys, collections, hashlib
 from pathlib import Path
 
 ALL = (1 << 512) - 1
@@ -34,7 +44,7 @@ R = dict(
     ib=re.compile(rf"\{{ const uint32_t _ibt = {G}\._u32\[0\] & 0x3FFFCu; .*g_spu_trampoline_fn = spu_indirect_branch; return; \}}$"),
     ibold=re.compile(rf"\{{ ctx->pc = {G}\._u32\[0\]; g_spu_trampoline_fn = spu_indirect_branch; return; \}}$"),
     wrch=re.compile(rf"spu_wrch\(ctx, (\w+), {G}\);$"),
-    halt=re.compile(rf"if \(\((?:u?int32_t)\){G}\._u32\[0\] (\S+) \((?:u?int32_t)\)\((.*?)\)\) \{{ extern void spu_halt.*return; \}}$"),
+    halt=re.compile(rf"if \((?:\((?:u?int32_t)\))?{G}\._u32\[0\] (\S+) \((?:u?int32_t)\)\((.*?)\)\) \{{ extern void spu_halt.*return; \}}$"),
 )
 class Bad(Exception): pass
 
@@ -50,6 +60,11 @@ def addr(t):
 def parse_stmt(s):
     """One line of a lifted function -> list of IR statements."""
     s = re.sub(r"\s*/\*.*?\*/\s*", " ", s).strip()
+    # what the register holds was followed by the lifter already; it is followed here again
+    s = re.sub(r"^if \(g_spu_fast\) \{ ctx->pc = 0x[0-9A-F]+; __attribute__\(\(musttail\)\) return \w+\(ctx\); \} (?=\{ const uint32_t _ibt)", "", s)
+    if re.fullmatch(r"gt5p_\w+\(ctx\);", s): return [("hook", s)]
+    if re.fullmatch(r"ctx->pc = 0x[0-9A-F]+u?; g_spu_trampoline_fn = spu_indirect_branch; return;", s): return [("exit", s)]
+    if re.fullmatch(rf"ctx->pc = {G}\._u32\[0\]; g_spu_trampoline_fn = spu_indirect_branch; return;", s): s = "{ " + s + " }"
     if s in ("", ";"): return []
     if s == "ctx->int_enable = 0;": return [("ie", 0)]
     m = re.match(r"ctx->int_enable = ([01]); (.+)$", s)
@@ -343,7 +358,7 @@ class Image:
                     self.bb[cur][0].append(s); t = new(); self.bb[cur][1].append(t); todo.append((a, t, [("ret", 0) if s[2] is None else ("jmp", s[2], 0)]))
                     n = new(); self.bb[cur][1].append(n); cur = n; continue
                 self.bb[cur][0].append(s)
-                if s[0] in ("jmp", "goto", "ret", "ib", "stop", "opaque"):
+                if s[0] in ("jmp", "goto", "ret", "ib", "stop", "exit", "opaque"):
                     todo.append((a, cur, [s])); cur = None
         for a, b, st in todo:
             if self.bb[b][0][-1:] != st: self.bb[b][0] += st
@@ -530,7 +545,7 @@ class Image:
             elif k == "ib":
                 if self.unknown(s): L = G = ALL
                 L |= W(s[1], 1); G |= W(s[1], 1)
-            elif k in ("hook", "opaque"): L = G = ALL
+            elif k in ("hook", "exit", "opaque"): L = G = ALL
             elif k in ("stop", "unsup"): L = G = 0                                  # the job ends here
             elif k == "halt": L |= W(s[1], 1); G |= W(s[1], 1)
         return L, G
@@ -803,6 +818,7 @@ class Gen(Image):
             elif k == "fence": out.append("    spu_arch_fence();")
             elif k == "unsup": out.append("    " + s[1])
             elif k == "stop": out.append(f"    {flush(((1 << 320) - 1) & Lb, D)} {s[1]}")
+            elif k == "exit": out.append(f"    {flush(ALL, D)} {s[1]}")
             elif k == "halt": out.append("    " + re.sub(rf"ctx->gpr\[{s[1]}\]\._u32\[0\]", f"s{s[1]}", s[2]))
             elif k == "call":
                 need = self.need_at(s, La); t = s[1]
@@ -826,7 +842,8 @@ class Gen(Image):
                     if t not in S: S_t = True; raise Bad("hook target outside")
                     tx = re.sub(r"if \(_r > 0\) \{.*?\} (?=if \(_r < 0\))", lambda m: f"if (_r > 0) {{ {go} }} ", tx)
                 out.append(f"    {flush(ALL & Lb, D)} {tx}"); D = 0; killmem()
-                lin2 = {}
+                if k == "hook":                                               # native code in place of the program's: any register may be new
+                    out.append("    " + load_all(La)); lin.clear(); quad.clear(); ins.clear(); mask.clear()
                 continue
             elif k == "test":
                 pass
@@ -861,7 +878,7 @@ class Gen(Image):
             cp = (lin, quad, ins, mask, q_all)
             if npred[n] == 1: states[n] = cp
             return
-        if not last or last[0] not in ("jmp", "goto", "ret", "ib", "stop", "opaque"):
+        if not last or last[0] not in ("jmp", "goto", "ret", "ib", "stop", "exit", "opaque"):
             if succ: out.append(f"    goto L{succ[0]};")
         if last and last[0] in ("jmp", "goto") and len(succ) == 1 and npred[succ[0]] == 1: states[succ[0]] = (lin, quad, ins, mask, q_all)
 
@@ -926,11 +943,78 @@ static __forceinline void rf_std(uint8_t* ls, uint32_t a, uint32_t v, uint32_t w
 def apply(final, gen, code):
     """The image's file with the new procedures in front of the old pieces, and every procedure's piece going there first."""
     m = re.search(rf"^void {gen.prefix}[0-9A-F]{{8}}\(spu_context\* ctx\) \{{", final, re.M); i = m.start()
-    if "s_ib_fn" not in final[:i]: final = final[:i] + "static void (*s_ib_fn[0x10000])(spu_context*); /* spu_regflow */\n" + final[i:]; i = final.index(m.group(0))
+    if "RF_ICALL(" in code and "s_ib_fn[0x10000]" not in final[:i]:             # the table of spu_ib_direct.py, for calls through pointers
+        reg = "spu_register_function(e->addr, e->func);"; assert final.count(reg) == 1
+        final = final[:i] + "static void (*s_ib_fn[0x10000])(spu_context*);\n" + final[i:].replace(reg, "{ " + reg + " s_ib_fn[(e->addr >> 2) & 0xFFFFu] = e->func; }")
+        i = re.search(rf"^void {gen.prefix}[0-9A-F]{{8}}\(spu_context\* ctx\) \{{", final, re.M).start()
     head, rest = final[:i], final[i:]
     for e in gen.procs:
         h = f"void {gen.prefix}{e:08X}(spu_context* ctx) {{"; assert rest.count(h) == 1, h
-        rest = rest.replace(h, h + f" if (RF_ON()) RF_TAIL({gen.rf}{e:08X});")
+        k = rest.index(h) + len(h) + 1; go = f"        if (RF_ON()) RF_TAIL({gen.rf}{e:08X});\n"
+        while "/* spu_native_patch */" in (l := rest[k:rest.index("\n", k) + 1]):   # that step puts its line back right under the head
+            if "const int _r = " not in l: go = ""                               # not one that can decline: the old piece stays as it is
+            k += len(l)
+        rest = rest[:k] + go + rest[k:]
     r = re.search(r"void \w+_spu_recomp_register\(void\) \{", rest)
-    rest = rest[:r.end()] + ' { const char* e = getenv("GT5P_SPU_WHOLE"); s_rf_on = e && *e ? atoi(e) : 1; }' + rest[r.end():]
+    rest = rest[:r.end()] + ' { const char* e = getenv("GT5P_SPU_WHOLE"); const char* o = getenv("GT5P_SPU_WHOLE_ONLY"); s_rf_on = e && *e && (!o || strstr(o, "@@")) ? atoi(e) : 1; }'.replace("@@", gen.prefix[len("gt5p_"):-len("_spu_func_")]) + rest[r.end():]
     return head + PREAMBLE + code + "/* spu_regflow end */\n" + rest
+
+ROOT = Path(__file__).resolve().parent.parent
+GEN = ROOT / "generated" / "spu_lifted"
+# Programs whose recorded jobs come out the same (missing ones are skipped: the two versions have their own addresses).
+TARGETS = (
+    "b0173BF00",  # 01.04, W6: the scene
+)
+MARK = "/* spu_regflow "
+
+def before_merge(folder):
+    """The lifted text before spu_w6_merge.py and spu_selfloop.py rewrote it for speed."""
+    return next(f for f in (folder / ("spu_recomp.c" + x) for x in (".w6merge.orig", ".selfloop.orig", "")) if f.exists())
+
+def build(folder, body, final=None):
+    src = before_merge(folder); final = final or (folder / "spu_recomp.c").read_text(encoding="utf-8")
+    gen = Gen(src, body, 0x4000, True, [0x4000 + int.from_bytes(body[16:20], "big")])     # the entry is in the program's header
+    if gen.bad: raise Bad(f"{folder.name}: not understood: {list(gen.bad)[:3]}")
+    code = gen.generate()
+    return apply(final, gen, code), gen
+
+def patch(name, mode):
+    f = GEN / name / "spu_recomp.c"; o = f.with_name("spu_recomp.c.regflow.orig")
+    if mode == "--restore":
+        if o.exists(): f.write_bytes(o.read_bytes()); o.unlink(); return 0, f"{name}: restored"
+        return 0, f"{name}: nothing to restore"
+    text = f.read_text(encoding="utf-8"); done = MARK in text
+    base = o.read_text(encoding="utf-8") if done and o.exists() else text
+    body = (ROOT / "analysis" / "spu" / f"body_{name[1:]}.bin").read_bytes()
+    key = hashlib.sha256(Path(__file__).read_bytes() + before_merge(f.parent).read_bytes() + base.encode() + body).hexdigest()[:16]
+    head = f"{MARK}{key} */\n"
+    if text.startswith(head): return 0, f"{name}: up to date"
+    if mode == "--check": return 1, f"{name}: NOT PATCHED"
+    if done and not o.exists(): return 1, f"{name}: patched, but spu_recomp.c.regflow.orig is missing: lift again"
+    new, gen = build(f.parent, body, base)
+    o.write_text(base, encoding="utf-8", newline=""); f.write_text(head + new, encoding="utf-8", newline="")
+    return 0, f"{name}: {len(gen.procs)} procedures, {gen.nblocks} blocks"
+
+def main():
+    a = sys.argv[1:]
+    if a[:1] == ["--one"] and len(a) >= 3:
+        opt = dict(zip(a[3::2], a[4::2])); folder = Path(opt.get("--gen", GEN)) / a[1]
+        body = Path(opt.get("--body", ROOT / "analysis" / "spu" / f"body_{a[1][1:]}.bin")).read_bytes()
+        new, gen = build(folder, body); Path(a[2]).write_text(new, encoding="utf-8", newline="\n")
+        print(f"{a[1]}: {len(gen.procs)} procedures, {gen.nblocks} blocks, {gen.nib - gen.nresolved} jumps not known"); return 0
+    mode = a[0] if a else ""
+    if len(a) > 1 or mode not in ("", "--check", "--restore"): sys.exit(__doc__)
+    names = [t for t in TARGETS if (GEN / t / "spu_recomp.c").exists()]
+    for o in GEN.glob("*/spu_recomp.c.regflow.orig"):                          # patched by an older list
+        if o.parent.name not in TARGETS:
+            if mode == "--check": print(f"{o.parent.name}: patched but not listed"); return 1
+            print("no longer listed,", patch(o.parent.name, "--restore")[1])
+    from concurrent.futures import ProcessPoolExecutor
+    if len(names) > 1 and not mode:
+        with ProcessPoolExecutor(min(4, len(names))) as pool: res = list(pool.map(patch, names, [mode] * len(names)))
+    else: res = [patch(n, mode) for n in names]
+    for _, t in res: print("spu_regflow:", t)
+    return max((r for r, _ in res), default=0)
+
+if __name__ == "__main__":
+    sys.exit(main())
