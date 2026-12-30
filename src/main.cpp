@@ -1111,6 +1111,9 @@ static void apply_env_defaults()
 #ifndef GT5P_MOUSE_OPTIONS_DEF
 #define GT5P_MOUSE_OPTIONS_DEF ""
 #endif
+#ifndef GT5P_MOUSE_PHOTO_DEF
+#define GT5P_MOUSE_PHOTO_DEF ""
+#endif
 #ifndef GT5P_MOUSE_SCALE_DEF
 #define GT5P_MOUSE_SCALE_DEF ""
 #endif
@@ -1125,6 +1128,7 @@ static void apply_env_defaults()
         {"GT5P_MOUSE_LB_HOOKS",  GT5P_MOUSE_LB_HOOKS_DEF, true},
         {"GT5P_MOUSE_SLIDER",    GT5P_MOUSE_SLIDER_DEF, true},
         {"GT5P_MOUSE_OPTIONS",   GT5P_MOUSE_OPTIONS_DEF, true},
+        {"GT5P_MOUSE_PHOTO_AT",  GT5P_MOUSE_PHOTO_DEF, true},
         {"GT5P_MOUSE_SCALE",     GT5P_MOUSE_SCALE_DEF, true},
         {"GT5P_MOUSE_CLIP",      GT5P_MOUSE_CLIP_DEF, true},
         {"GT5P_MOUSE_VIEW",      GT5P_MOUSE_VIEW_DEF, true},

@@ -70,7 +70,7 @@ Direct developer launches remain supported:
 
 ## In-game settings (F1)
 
-Keyboard controls work when no controller is connected: arrows, `Z` Cross, `X` Circle, `A` Square, `S` Triangle, `Q`/`W` L1/R1, `1`/`2` L2/R2, `Enter` Start, `Tab` Select.
+Keyboard controls work when no controller is connected: arrows, `Z` Cross, `X` Circle, `A` Square, `S` Triangle, `Q`/`W` L1/R1, `1`/`2` L2/R2, `Enter` Start, `Tab` Select. In Photo Travel and Photo Mode (after 0.8.12) the mouse looks around, zooms and shoots, and `W` `A` `S` `D` walk; the prompts there show the keys.
 
 Press **F1** in-game to open settings (saved in `gt5p_settings.toml` in your storage folder). Press **F3** for the performance overlay, **F4** to toggle Ray Tracing live, and **F8** anytime to export a debug report ZIP (with a top-right confirmation toast).
 

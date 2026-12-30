@@ -70,6 +70,9 @@
  *                              the player's car (the results after a race) a click is Cross. 0: no mouse from the race's
  *                              start until the next screen outside it, as before.
  *
+ * Since 0.8.13:
+ *   GT5P_MOUSE_PHOTO=1         Photo Travel and Photo Mode take the mouse and W A S D (gt5p_mouse_photo.inc).
+ *
  * GT5P_MOUSE_PTR_LOG=<ms> prints the contexts' fields every <ms> ms;
  * GT5P_MOUSE_POINTER_DBG=1 logs taps and hand-overs. GT5P_MOUSE_TEST=
  * "<ms>:<x>,<y>[,L|R];..." replaces the cursor for tests: UI pixels from
@@ -84,6 +87,7 @@
 
 #include <atomic>
 #include <mutex>
+#include <string>
 #include <thread>
 #include <vector>
 
@@ -102,6 +106,9 @@ extern uint8_t* vm_base;
 extern volatile int g_pad_input_blocked;        /* cellPad.c */
 extern volatile uint32_t g_pad_menu_buttons;    /* cellPad.c: physical buttons */
 extern volatile uint32_t g_pad_inject_buttons;  /* cellPad.c: pressed for the title on port 0 */
+extern volatile uint32_t g_pad_keyboard_hide[8];   /* cellPad.c: keys that press nothing of their own now, a bit a key */
+extern int (*volatile g_pad_stick_hook)(unsigned char st[4], unsigned* buttons);   /* cellPad.c: port 0's sticks from here */
+int pad_keyboard_enabled(void);                 /* cellPad.c */
 int rsx_d3d12_take_mouse_wheel(void);           /* rsx_d3d12_backend.c */
 int rsx_d3d12_take_mouse_hwheel(void);          /* rsx_d3d12_backend.c */
 }
@@ -975,6 +982,8 @@ bool view_keep(GuestCalls& g, View& k, int n, int idx, int* notches, int* hnotch
     return can;
 }
 
+void photo_look(ppu_context* ctx, uint64_t toc, uint64_t sp, uint32_t rc);   /* gt5p_mouse_photo.inc */
+
 void rc_render_hook(ppu_context* ctx)
 {
     const uint32_t rc = (uint32_t)ctx->gpr[3];
@@ -1026,6 +1035,7 @@ void rc_render_hook(ppu_context* ctx)
         uint8_t* p = vm_base + rc;
         for (int i = 0; i < 3; i++) if (arrow[i] && !be32(p + kArrows[i])) wbe32(p + kArrows[i], arrow[i]);
     }
+    if (rc && is_rc(rc)) photo_look(ctx, saved_toc, saved_sp, rc);
     if (rc != s_nat_rc.load(std::memory_order_relaxed)) return;
     if (!s_lb.ready || !s_nat_active.load(std::memory_order_relaxed)) return;
     GuestCalls g(ctx, saved_toc, saved_sp);
@@ -1549,8 +1559,10 @@ void test_parse()
 /* GT5P_MOUSE_FILE=<path>: the scripted cursor, live. A line written to the file
  * is taken and the file emptied: "x,y" moves (UI pixels), ",L" / ",R" also
  * clicks, ",D" holds the left button and ",U" lets go, ",W<n>" turns the wheel
- * n notches, ",?" lists the widgets under the cursor and in focus. */
-struct Live { bool known = false; float x = 0, y = 0; bool held = false; ULONGLONG l_until = 0, r_until = 0; int wheel = 0; };
+ * n notches, ",?" lists the widgets under the cursor and in focus, ",K<n>" and ",J<n>"
+ * hold and let go of a key in the photo screens (its virtual key code), ",S<n>" and ",T<n>" hold
+ * the right stick there at n/127 of its way (0: let go), ",O1" with R1. */
+struct Live { bool known = false; float x = 0, y = 0; bool held = false; ULONGLONG l_until = 0, r_until = 0; int wheel = 0; bool keys[256] = {}; int raw_x = 0, raw_y = 0, raw_r1 = 0; };
 Live s_live;
 const char* live_path() { static const char* p = getenv("GT5P_MOUSE_FILE"); return p && *p ? p : nullptr; }
 bool live_on() { return live_path() != nullptr; }
@@ -1573,6 +1585,10 @@ void live_poll(ULONGLONG now)
     if (op == 'D') s_live.held = true;
     if (op == 'U') s_live.held = false;
     if (op == 'W') s_live.wheel += arg * 120;
+    if (op == 'K' || op == 'J') s_live.keys[arg & 255] = op == 'K';
+    if (op == 'S') s_live.raw_x = arg;
+    if (op == 'T') s_live.raw_y = arg;
+    if (op == 'O') s_live.raw_r1 = arg;
     if (op == '?') { s_nat_list.store(true, std::memory_order_relaxed); s_top_list.store(true, std::memory_order_relaxed); }
     fprintf(stderr, "[mouse-ptr] %llu live %s", now, b);
 }
@@ -1626,6 +1642,8 @@ void log_contexts(ULONGLONG now)
         }
     }
 }
+
+#include "gt5p_mouse_photo.inc"
 
 }  // namespace
 
@@ -1698,6 +1716,7 @@ void gt5p_mouse_install()
     }
     if (s_lb.num_containers > 0) {
         s_lb.ready = true;
+        photo_install();
         ppu_register_function(a_ren, rc_render_hook);
         fprintf(stderr, "[mouse-ptr] native hover hook installed on rc_render 0x%llX (%d container classes)\n",
                 a_ren, s_lb.num_containers);
@@ -1758,6 +1777,7 @@ extern "C" void gt5p_mouse_poll(void* game_hwnd, int in_race, int page_up)
         (void)rsx_d3d12_take_mouse_wheel();
         (void)rsx_d3d12_take_mouse_hwheel();
         if (s_p.mouse) give_back(true);
+        photo_leave();
         cursor_set((HWND)game_hwnd, CUR_WINDOWS);
         return;
     }
@@ -1773,6 +1793,11 @@ extern "C" void gt5p_mouse_poll(void* game_hwnd, int in_race, int page_up)
         }
     } cursor_sync{game, native_hover && hw_cursor(), testing && !env_int("GT5P_MOUSE_TEST_CURSOR", 0)};
     const bool fg = game && (testing || GetForegroundWindow() == game);
+    if (CursorKind kind; photo_poll(now, game, fg, testing, page_up || g_pad_input_blocked, dbg, &kind)) {
+        if (!cursor_sync.skip) cursor_set(game, kind);
+        cursor_sync.skip = true;
+        return;
+    }
     /* The title's own word for its top menu can end "a race is loaded" while the replay after a race still plays. Until
      * a menu has been on the screen since, it is the race's. */
     static bool loaded;

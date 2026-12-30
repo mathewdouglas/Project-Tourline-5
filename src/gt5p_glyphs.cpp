@@ -60,12 +60,14 @@ namespace {
 
 /* Actions a cell can show. */
 enum Btn { B_CROSS, B_CIRCLE, B_SQUARE, B_TRIANGLE, B_L1, B_R1, B_L2, B_R2, B_L3, B_R3,
-           B_START, B_SELECT, B_UP, B_DOWN, B_LEFT, B_RIGHT, B_LABEL, B_N };
+           B_START, B_SELECT, B_UP, B_DOWN, B_LEFT, B_RIGHT, B_LABEL,
+           B_LSTICK, B_RSTICK, B_ZOOM, B_N };     /* the photo screens' sticks; art for the keyboard only */
 const char* const kBtnName[B_N] = { "cross", "circle", "square", "triangle", "l1", "r1",
-    "l2", "r2", "l3", "r3", "start", "select", "up", "down", "left", "right", "label" };
+    "l2", "r2", "l3", "r3", "start", "select", "up", "down", "left", "right", "label",
+    "lstick", "rstick", "zoom" };
 /* The cellPad.h bit of each pad action, for the keyboard's bound key. */
 const unsigned kBtnPad[B_N] = { 1u << 14, 1u << 13, 1u << 15, 1u << 12, 1u << 10, 1u << 11,
-    1u << 8, 1u << 9, 1u << 1, 1u << 2, 1u << 3, 1u << 0, 1u << 4, 1u << 6, 1u << 7, 1u << 5, 0 };
+    1u << 8, 1u << 9, 1u << 1, 1u << 2, 1u << 3, 1u << 0, 1u << 4, 1u << 6, 1u << 7, 1u << 5, 0, 0, 0, 0 };
 
 /* Kenney files (assets/glyphs/kenney/<name>.png) per style; "" keeps the
  * game's art for that action. D-pad arms keep it on pads: the shape is the
@@ -85,7 +87,7 @@ struct Img {
     std::vector<uint8_t> px;   /* RGBA, straight alpha */
 };
 
-struct Cell { int btn, x, y, w, h, fx, fy, fw, fh; };   /* f*: box to fit the art in, 0 = the button's own */
+struct Cell { int btn, x, y, w, h, fx, fy, fw, fh; bool photo; };   /* f*: box to fit the art in, 0 = the button's own */
 /* A texture with button cells, or (outline) the game's highlight ring for one
  * button of a picture: cells[0] is then that button's box in the picture. */
 /* bgra: an uncompressed texture's bytes are B,G,R,A rather than A,R,G,B (the
@@ -94,6 +96,7 @@ struct Entry { unsigned w, h; std::vector<Cell> cells; int inset = 0, ring = 5; 
 
 std::map<unsigned long long, Entry> g_table;
 Img g_art[5][B_N];                     /* [style][button], empty = keep */
+Img g_photo[B_N];                      /* the keyboard's art in the photo screens, where mouse and keys have a job of their own */
 Img g_ps_select[2];                    /* Select on a DualShock 4 (Share), a DualSense (Create) */
 bool g_enabled;                        /* the module runs (GT5P_GLYPHS is not 0) */
 bool g_art_loaded[5];                  /* style's PNGs loaded (under g_cache_mu) */
@@ -545,6 +548,13 @@ std::vector<uint8_t> build(const Entry& e, int style, unsigned w, unsigned h, un
             changed = true;
             continue;
         }
+        if (c.photo && style == GT5P_GLYPHS_KEYBOARD && !g_photo[c.btn].px.empty()) {
+            for (int y = std::max(0, c.y); y < std::min(im.h, c.y + c.h); y++)
+                memset(&im.px[((size_t)y * im.w + c.x) * 4], 0, (size_t)std::min(c.w, im.w - c.x) * 4);
+            draw_fit(im, c.x + 1, c.y + 5, c.w - 2, c.h - 10, g_photo[c.btn]);
+            changed = true;
+            continue;
+        }
         const Img& art = g_art[style][c.btn];
         if (art.px.empty()) continue;
         int x0, y0, x1, y1;
@@ -618,7 +628,7 @@ int btn_from(const std::string& s)
     return -1;
 }
 
-/* assets/glyphs/textures.txt: "<hash> <w>x<h> [inset=N] [ring=N] [outline:]<button>@x,y,w,h[/x,y,w,h] ..." per line. */
+/* assets/glyphs/textures.txt: "<hash> <w>x<h> [inset=N] [ring=N] [outline:|photo:]<button>@x,y,w,h[/x,y,w,h] ..." per line. */
 void load_table()
 {
     std::ifstream f("assets/glyphs/textures.txt");
@@ -638,8 +648,9 @@ void load_table()
             if (cell == "order=bgra" || cell == "order=rgba") { e.bgra = true; continue; }   /* rgba: the same, misnamed until 0.8.6 */
             if (cell == "order=argb") { e.bgra = false; continue; }
             if (!cell.compare(0, 8, "outline:")) { e.outline = true; cell.erase(0, 8); }
-            const size_t at = cell.find('@');
             Cell c{};
+            if (!cell.compare(0, 6, "photo:")) { c.photo = true; cell.erase(0, 6); }
+            const size_t at = cell.find('@');
             if (at == std::string::npos || (c.btn = btn_from(cell.substr(0, at))) < 0 ||
                 sscanf(cell.c_str() + at + 1, "%d,%d,%d,%d/%d,%d,%d,%d", &c.x, &c.y, &c.w, &c.h,
                        &c.fx, &c.fy, &c.fw, &c.fh) < 4) {
@@ -652,11 +663,12 @@ void load_table()
     }
 }
 
-void load_one(int style, int b, const std::string& name, IWICImagingFactory* fac = nullptr)
+/* name: null or "" for a button this style has no art for (the lists above may end early). */
+void load_one(int style, int b, const char* name, IWICImagingFactory* fac = nullptr)
 {
     g_art[style][b] = Img();
-    if (name.empty()) return;
-    const std::string path = "assets/glyphs/kenney/" + name + ".png";
+    if (!name || !*name) return;
+    const std::string path = std::string("assets/glyphs/kenney/") + name + ".png";
     if (!load_png(path, g_art[style][b], fac)) fprintf(stderr, "[glyphs] cannot read %s%c", path.c_str(), 10);
 }
 
@@ -670,7 +682,14 @@ void load_keyboard_art(IWICImagingFactory* fac = nullptr)
     for (int b = 0; b < B_N; b++) {
         const int vk = kBtnPad[b] ? pad_keyboard_vk(kBtnPad[b]) : 0;
         const char* stem = vk ? gt5p_key_art(vk) : nullptr;
-        load_one(GT5P_GLYPHS_KEYBOARD, b, stem ? std::string("keyboard_") + stem : "", fac);
+        load_one(GT5P_GLYPHS_KEYBOARD, b, stem ? (std::string("keyboard_") + stem).c_str() : nullptr, fac);
+    }
+    /* The keys of gt5p_mouse_photo.inc; what is not here keeps the bound key. */
+    const char* mouse = getenv("GT5P_MOUSE_PHOTO"), *pointer = getenv("GT5P_MOUSE_POINTER");
+    if (!(mouse && mouse[0] == '0') && !(pointer && pointer[0] == '0') && g_photo[B_CROSS].px.empty()) {
+        static const struct { int btn; const char* name; } kPhoto[] = {{B_CROSS, "photo_space"}, {B_SQUARE, "keyboard_f"},
+            {B_TRIANGLE, "keyboard_c"}, {B_L1, "keyboard_v"}, {B_LSTICK, "photo_wasd"}, {B_RSTICK, "photo_mouse"}, {B_ZOOM, "photo_zoom"}};
+        for (const auto& p : kPhoto) load_png(std::string("assets/glyphs/kenney/") + p.name + ".png", g_photo[p.btn], fac);
     }
     if (own) own->Release();
     g_art_loaded[GT5P_GLYPHS_KEYBOARD] = true;

@@ -1,5 +1,32 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-31, `feature/0.8.13`: mouse and W A S D in Photo Travel and Photo Mode, both versions (a tester's wish).**
+
+- **What:** `src/gt5p_mouse_photo.inc`, part of `gt5p_mouse.cpp`. `GT5P_MOUSE_PHOTO` 1 (`0` as before: these screens take no mouse), `GT5P_MOUSE_PHOTO_SPEED` 100 (%), `GT5P_MOUSE_PHOTO_DBG`. Offsets per version in `mouse_photo` of `config/targets.json` (`GT5P_MOUSE_PHOTO_AT`).
+- **Controls:** drag looks around with the arrow held in place, click on the picture = Cross (shoot), right click = Circle, wheel = zoom, or the value under the arrow, or turns the car on the car map. W A S D walk, Shift slower, Q E tilt, Space shoot, F focus, C camera menu, V AE lock. Prompts, pins and the lists of the camera menu can be clicked.
+- **Why it is exact:** the mouse is turned into the stick position that gives the wanted angle at the next pad read. Measured, the same in 01.04 and 02.11: the stick is linear from 17.4 of 127; walking 46.3 degrees/s at full stick; viewfinder 428 picture pixels/s at every focal length; R1 + stick has a dead zone of 50 of 127 and a catch at level.
+  Checks: viewfinder 10 px = 0.44 degrees, 100 px = 4.45; walking 10, 30, 100, 300 px = 0.25, 0.79, 2.8, 8.4 degrees.
+- **Prompts:** follow the button style like the other menus (`photo:` cells in `assets/glyphs/textures.txt`); with the keyboard they show the mouse and the keys above. Four new pictures, put together from Kenney's CC0 keys.
+- **Runtime:** `cellPad.c` has a hook that moves the sticks at the read, and lets a photo screen hide keys that have another job there.
+- **Tested in the game:** both versions from the menu to a shot and back, the camera menu, the car map, the review of a photo; Photo Mode from a replay on 02.11 only; the real Windows cursor on 02.11. Every button style starts and shows its prompts, after one fix: the Xbox and Nintendo lists had no entry for the new stick prompts, and the game crashed at the start with those two styles (test builds only).
+- **Not tested:** other languages, mods that change these screens, other keyboard layouts (the keys go by letter, so on AZERTY W A S D do not lie together).
+
+**2026-12-31, `feature/0.8.13`: how much of a race picture is the same as in the picture before (the count the kept-scene idea needs). Counting only: nothing changed in the game.**
+
+- **How:** command recordings (`RSX_REPLAY_CAPTURE`, a build with `RSX_REPLAY_CAP_BUILD`), crowded Monza, 14 pictures each from 6 s and from 40 s of the race. Draws are compared by what they read (indices, vertices, program), not by address: the game writes most of the scene into two buffers in turn, and by address only 17% repeat.
+- **Share of a picture's draws that were in the picture before:**
+
+  | Recording | Draws | Same mesh and program | Same textures too | Everything but vertex constants the same | Same mesh in the same order, runs of 16 or more |
+  | --- | --- | --- | --- | --- | --- |
+  | 01.04, 6 s | 1,435 | 87% | 83% | 70% | 69% |
+  | 01.04, 40 s | 1,120 | 83% | 72% | 53% | 64% |
+  | 02.11, 6 s | 360 to 620 | 88 to 91% | 66 to 78% | 64 to 75% | 81% |
+  | 02.11, 40 s | 585 | 95% | 86% | 84% | 95% |
+
+  Nearly all otherwise equal draws differ in one register only, `0x0A7C` (part of the viewport's offsets). A draw takes about 130 command words; 12 to 18% of them are vertex constants, and 43 to 63% of those are unchanged.
+- **Read with care:** 02.11's recordings ran slowly (its pictures were up to 0.7 s apart), so its numbers from 6 s are rather too low. Car parts are in all numbers, and those are kept already (`GT5P_CAR_KEEP`).
+- **What it says:** the bar for the idea was 60%, and the scene is over it. What it does not say: whether the scene program can know, before it does the work, that a model comes out the same. That is the next question, and it is offline work (record the program's inputs, find what decides its output). The gain is still a hypothesis: a few percent, not ten.
+
 **2026-12-31, `feature/0.8.13`: from the ideas of the other ports: a native file unpacker, a log line that names stutter, sound first. Three others measured and dropped.**
 
 - **`GT5P_UNPACK` (1; `0` the game's own code, `2` both and compared):** gt5-recomp's inflate (MIT) in place of the game's. Offline test exact; in the game 564 pieces (01.04) and 463 (02.11) compared, none different, 262 against 1,832 ms and 154 against 2,337 ms.

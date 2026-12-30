@@ -46,3 +46,16 @@ A0FB2A82627E4998 52x36 ring=4 outline:start@275,437,51,35/278,440,44,28
 8C8F5CEF28A171D7 36x36 inset=2 order=bgra cross@0,0,36,36
 C4B5B533D8DF79A5 36x36 inset=2 order=bgra square@0,0,36,36
 D7DC3540C43ABFB8 68x52 inset=4 r1@0,0,68,52
+
+# The photo screens' prompts (Photo Travel and Photo Mode, image/gt5/photo/ph_btn_*.dds; 02.11 and 01.04), DXT5.
+# photo:<button> has other art with the keyboard: the mouse and W A S D have a job of their own there
+# (src/gt5p_mouse_photo.inc); lstick, rstick and zoom (R1 + right stick) have art for the keyboard only.
+3F5EFCF04247E2F3 48x56 inset=2 photo:square@0,0,48,56
+5AAFA83F642A4CE3 48x56 inset=2 photo:triangle@0,0,48,56
+C1DAB29E7F292478 48x56 inset=2 photo:circle@0,0,48,56
+E1F33C0D9A7654DB 48x56 inset=2 photo:cross@0,0,48,56
+05B0800E9024765B 68x56 inset=2 photo:l1@0,0,68,56
+FE48AA891241AEBB 68x56 inset=1 label@0,0,68,24 select@12,24,48,30/14,10,40,38
+4973CC75266C2DF7 60x56 photo:lstick@0,0,60,56
+6441D8CDE9E023FC 60x56 photo:rstick@0,0,60,56
+CC9F3D5FF7E6CEA3 144x56 photo:zoom@0,0,144,56

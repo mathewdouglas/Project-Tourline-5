@@ -23,6 +23,15 @@
 
 ---
 
+## Ideas From Players
+
+Not planned for a version yet. Each needs a look at the game's own code first.
+
+- Two maps in a race (a small one that turns with the car, and the whole track), and a race display whose parts can be moved, resized and hidden.
+- Pit stops: keep the tyres that are on the car, and end refuelling early.
+
+---
+
 ## 1.0.0 Definition of Done
 
 - **Measurement conditions:** 1080p, 60 Hz display with VSync on, Frame Generation off, on named routes and settings.
