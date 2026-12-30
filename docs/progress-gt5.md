@@ -1,6 +1,13 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
-**2026-12-30, `perf/0.8.12-spu`: read-only data and insert positions built into the whole-program SPU code. Written and generated, NOT compiled or tested yet (the PC belongs to the 0.8.12 release run).**
+**2026-12-30, `perf/0.8.12-spu`: read-only data and insert positions built into the whole-program SPU code; the step understands 18 more programs, all exact on recorded jobs. Speed not measured yet.**
+
+- **Exact, 01.04:** one crowded Monza race recorded jobs of 18 more programs (`b016CC680` and `b016D0480` did not run in it). Old and new code play each job: the same transfers in the same order with the same bytes, the same registers and
+  now also **all of local store** the same at the end. All 19 programs pass, also with rubbish in every dead register and jumps out at random (8 rounds a job).
+- **Three things the stricter test found:** functions called through a pointer save r80 and up on their stack, so those registers have to be right at such a call even when nobody wants them back (this was wrong in the scene program too,
+  only in dead stack, never in a transfer); `b01673D80` calls code that puts three words into a register it never set, so there every register is handed over (`CALLS_READ_ALL`); in `b01783080` an unused float lane holds a NaN whose bits depend on
+  the compiler (there the new code has what the race recorded and the old one has not), so a quadword may be the old code's or the recorded one.
+- **The replay had to learn** what the job manager's interrupt does in the middle of a job for every workload: its queue, the SPURS line, the next job's description and inputs. Before that only the scene program's jobs could be played.
 
 - **Shuffle masks:** a `shufb` with an unknown mask costs about nine instructions, with a known one one to three. In the scene program 393 masks were unknown; 345 of them are loads from the program's own read-only data,
   only 24 different ones. `spu_regflow.py` now turns loads from fixed addresses in the image into constants, unless a store to a known address writes there. In 30 recorded jobs only two 16-byte blocks of the image ever differ (`0x27380`, `0x27390`),

@@ -527,7 +527,8 @@ class Image:
         self.live = [0] * n; self.gen = [0] * n
         # a call through a pointer is made to the ABI's rules: arguments from r3 on (no more than nine), r80 and up kept.
         # (What the image's pointers lead to is no guide: most are the handlers of its byte-code interpreters.)
-        self.icall_use = (1 << (4 * 12)) - 1
+        # r80 and up it may put on its stack, so they have to be right even when nobody wants them back: local store stays the same.
+        self.icall_use = ALL if self.path.parent.name in CALLS_READ_ALL else (1 << (4 * 12)) - 1 | ALL >> 320 << 320
         deps = collections.defaultdict(list)
         for i, (st, _) in enumerate(bb):
             for s in st:
@@ -585,7 +586,7 @@ class Image:
                 u = call_use(s[1]); m = self.must[s[1]]; L = L & ~m | u; G = G & ~m | u
             elif k == "icall":
                 if after is not None: after[None] = after.get(None, 0) | L
-                u = self.icall_use | W(s[1], 1); L = u | L >> 320 << 320; G = u | G >> 320 << 320
+                L = G = self.icall_use | W(s[1], 1)
             elif k == "ib":
                 if self.unknown(s): L = G = ALL
                 L |= W(s[1], 1); G |= W(s[1], 1)
@@ -717,7 +718,7 @@ class Gen(Image):
     def need_at(self, s, L):
         """Words the other side of a call may read from ctx."""
         if s[0] == "call": return self.use[s[1]] | L & ~self.must[s[1]]
-        return self.icall_use | L >> 320 << 320 | W(s[1], 1)
+        return self.icall_use | W(s[1], 1)
 
     def block(self, i, S, A, D, out, temps, st, states, npred, used):
         bb = self.bb; stm = bb[i][0]; succ = bb[i][1]
@@ -1035,6 +1036,9 @@ GEN = ROOT / "generated" / "spu_lifted"
 TARGETS = (
     "b0173BF00",  # 01.04, W6: the scene
 )
+# What these call through pointers puts values into registers it never set (three words of four), so leftovers of the
+# caller end up in local store: every register has to be right at such a call.
+CALLS_READ_ALL = {"b01673D80"}
 MARK = "/* spu_regflow "
 
 def before_merge(folder):

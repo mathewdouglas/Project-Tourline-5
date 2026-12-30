@@ -82,6 +82,7 @@ PGO_HOT_FUNCS = (
     "gcm_rsx_process_fifo",
     "rsx_process_method",
     "render_frame_sync",
+    "render_frame_body_inner",
     "vp_record_cb",
     "spurs_pool_dispatch",
     "spurs_pool_lane",
@@ -355,7 +356,7 @@ def run_scene_once(scene: str, exe: Path, tag: str, csv_out: Path, out_dir: Path
         data = stage / "v211"
         sc211 = out_dir / "v211_shadercache"
         sc211.mkdir(parents=True, exist_ok=True)
-        if not list(sc211.glob("fplk*.bin")):
+        if not any(sc211.iterdir()):   # not one file by name: the copied folder may lack it, and the warm race asks too
             src_sc = Path(r"D:\pt5-replay\s6\v211_shadercache")
             if not src_sc.exists():
                 src_sc = data / "shadercache"
