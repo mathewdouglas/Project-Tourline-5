@@ -1,5 +1,10 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-30, `feature/0.8.12`: release run of 0.8.12 (`ac2ee9e3`, fresh profiles, ZIP SHA-256 `5ed70278...`).**
+
+- **Gate: PASS.** 59.94 / 59.94 / 59.93 FPS (0.8.8 in turn: 59.93 / 59.94 / 59.63). The walker's work per picture at Monza, 01.04: 8.51 ms against 9.60 for 0.8.8; 02.11: 7.62 against 8.61.
+- **Scan:** Webroot as always. New: `pt5_upscale_xess.dll`, Microsoft `Wacatac.B!ml`, in a second analysis `Wacatac.C!ml` (1 of 70). The file is the one of 0.8.11 (no detection) with another build date, and nothing else. The run before had the same kind of label on `tourline5.exe`, which has none now; 0.8.9 and 0.8.10 had it there too. Defender on this PC finds nothing in either.
+
 **2026-12-30, `feature/0.8.12`: why the release run with 0.8.11's profiles was thrown away.**
 
 - **Hot code had changed.** The Photo Mode fix is in the replay's main function. `render_frame_body_inner` and `render_frame_sync` no longer matched the reused profile and were compiled without one, in both engines. Gate 0 said so, 20 minutes after the builds. The 01.04 races were still at 59.8 to 59.9 FPS (the gate is not uncapped, so that does not show the cost). `--patch-of` was the wrong choice for this release: it now fails right after the build when a hot function does not match, and `render_frame_body_inner` is on the gate's list.

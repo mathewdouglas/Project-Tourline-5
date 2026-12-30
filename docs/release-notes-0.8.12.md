@@ -36,3 +36,27 @@ Measured in Ahrweiler - Winter on an i5-12400F and RTX 4060, ray tracing Full, U
 | Photo Mode's camera is kept for the picture | `GT5P_CAMERA_KEEP=0` |
 | Snow left out of the rays | `RSX_RT_SPECK=0` |
 
+## Download
+
+`project-tourline-5-v0.8.12-windows-x64.zip`: 237,801,685 bytes, no game data.
+SHA-256 `5ed70278b0a47f936045db7262b2e441702c6f58bc52442531ec5b8318eefb9b`
+
+## Checks
+
+- Built from `ac2ee9e3` with fresh PGO profiles for both engines.
+- Photo Mode on `02.11` with Master Mod, ray tracing off: 12 of 12 saved photos are right, and none crashed; with `0.8.11` the same 12 are black.
+- Picture checks: the 60-frame and 600-frame replays are identical to earlier releases, and so is the 8,000-operation SPU test. One frame in flight, as with few CPUs: 59.93 FPS on 01.04 and 59.94 FPS on 02.11.
+- Races at 720p with the 60 FPS limit, ray tracing off, on an i5-12400F and RTX 4060, three each, in turn with `0.8.8`:
+
+| Race | 0.8.12 | 0.8.8 |
+| --- | ---: | ---: |
+| Full field at Monza, 01.04 | 59.94 FPS | 59.93 FPS |
+| Alone on the track, 01.04 | 59.94 FPS | 59.94 FPS |
+| Full field at Monza, 02.11 | 59.93 FPS | 59.63 FPS |
+
+- Windows Defender on our PC: no threats found.
+- VirusTotal:
+  - The ZIP, `gt5.exe` and `gt5_211.exe`: 1 detection each, of 63, 67 and 68 (`Webroot=W32.Malware.gen`, the same label as in `0.8.8` to `0.8.11`).
+  - `pt5_upscale_xess.dll`, our small bridge to Intel XeSS: 1 of 70 (`Microsoft=Trojan:Win32/Wacatac.C!ml`), a label from machine learning. The file differs from the one in `0.8.11`, which had no detection, only in its build date.
+  - `tourline5.exe` (0 of 70) and the other 14 DLLs: no detections.
+  - We believe these are false positives.
