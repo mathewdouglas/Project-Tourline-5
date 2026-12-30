@@ -20,10 +20,10 @@ MAIN = r'''
 #include <stdlib.h>
 #include <string.h>
 static const uint32_t K[] = { GT5P_PIT_AT };
-enum { ORDER, STEP, STRIDE, REMOTE, END, COPY, LEFT, CLOCK };
+enum { ORDER, STEP, STRIDE, REMOTE, END, COPY, LEFT, CLOCK, BOX };
 extern "C" {
 uint8_t* vm_base; int gt5p_player_car(void) { return 2; }
-int gt5p_pit_order(void*); int gt5p_pit_step(void*); unsigned gt5p_pit_gain(void); void gt5p_pit_go(void);
+int gt5p_pit_order(void*); int gt5p_pit_step(void*); int gt5p_pit_crew(void*); unsigned gt5p_pit_gain(void); void gt5p_pit_go(void);
 }
 #define CHECK(x) do { if (!(x)) { printf("line %d: %s\n", __LINE__, #x); return 1; } } while (0)
 static void w32(uint32_t a, uint32_t v) { v = _byteswap_ulong(v); memcpy(vm_base + a, &v, 4); }
@@ -37,6 +37,8 @@ static ppu_context c;
 static uint32_t car(int i) { return CARS + i * K[STRIDE]; }
 static uint8_t* ord(int i) { return vm_base + ORDERS + i * 28 + 8; }
 static void step(uint64_t now) { w64(TIME + K[CLOCK], now); memset(&c, 0, sizeof c); c.gpr[3] = RACE; gt5p_pit_step(&c); }
+/* The game asks whether a box's crew is done: whether we answer. */
+static bool crew(int box, uint32_t race = RACE) { memset(&c, 0, sizeof c); c.gpr[3] = race; c.gpr[4] = box; const int r = gt5p_pit_crew(&c); return r && c.gpr[3] == 1; }
 /* The menu's order for car i, and the work starting at `now`, as the game has it. */
 static void stop(int i, int tires, int litres, int more_ms, uint64_t now) {
     uint8_t* o = vm_base + SENT; memset(o, 0, 28); o[1] = o[2] = (uint8_t)tires; o[5] = (uint8_t)litres;
@@ -45,12 +47,20 @@ static void stop(int i, int tires, int litres, int more_ms, uint64_t now) {
     memcpy(ord(i), o, 20);
     w64(car(i) + K[END], now + t * 100 + more_ms); if (K[COPY]) { w32(car(i) + K[COPY], COPIES + i * 16); w64(COPIES + i * 16 + 8, now + t * 100 + more_ms); }
     if (K[LEFT]) wf(car(i) + K[LEFT], (float)litres);
-    w32(car(i) + 8, 5);
+    w32(car(i) + 8, 5); vm_base[car(i) + K[BOX]] = (uint8_t)(i + 10);
 }
 int main(int n, char** v) {
     vm_base = (uint8_t*)VirtualAlloc(nullptr, 1 << 20, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
     w32(RACE + 0x234, CARS); w32(RACE + 0x93C, ORDERS); w32(RACE + 0x1C, TIME);
     const bool off = n > 1;
+    if (!off) {                                                                               /* the crew's animation */
+        stop(2, -1, 0, 0, 1000000); step(1000000); CHECK(gt5p_pit_gain() == 10700 && !crew(12)); step(1003000); CHECK(gt5p_pit_gain() == 7700);
+        gt5p_pit_go(); step(1003016); CHECK(crew(12) && !crew(13) && !crew(12, RACE + 16) && !gt5p_pit_gain()); step(1003032); CHECK(crew(12) && !gt5p_pit_gain());
+        w32(car(2) + 8, 4); step(1003048); CHECK(!crew(12));                                  /* over once it leaves */
+        stop(2, 7, 0, 0, 1100000); step(1100000); gt5p_pit_go(); step(1100016); CHECK(!crew(12)); w32(car(2) + 8, 3); step(1100032);     /* tires */
+        stop(2, -1, 0, 9000, 1200000); w32(ORDERS + 2 * 28 + 4, 9 << 16); step(1200000); gt5p_pit_go(); step(1200016); CHECK(!crew(12));  /* another driver */
+        w32(ORDERS + 2 * 28 + 4, 0); w32(car(2) + 8, 3); step(1200032);
+    }
     gt5p_pit_go(); step(1000); CHECK(gt5p_pit_gain() == 0);                                  /* no stop: nothing */
     stop(2, -1, 60, 0, 100000); stop(3, -1, 50, 0, 100000); stop(2, -1, 60, 0, 100000);      /* 30 s of fuel only; another car too */
     static uint8_t was[1 << 20]; memcpy(was, vm_base, sizeof was);

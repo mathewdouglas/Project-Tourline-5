@@ -10,13 +10,16 @@
  *    of the two), waits for that time and puts it all in at once at the end. Going early means: the order says the litres
  *    that would be in by now, and the time is up.
  *  - 02.11 pumps a little each step and counts down the litres still to come. Going early means: none are still to come.
+ * Both wait for the crew's animation too, however little there is to do: 10.7 s (measured in 01.04), so keeping the tires
+ * saved no time. When neither tires nor drivers are changed, a press ends that wait as well: the question whether the crew of
+ * the player's box is done is answered with yes (gt5p_pit_crew). With tires or another driver the animation plays to its end.
  * Both are written where the race looks next, on the thread that looks, before it does. Only a car whose stop was ordered by
  * the race's menu is touched: the opponents' stops are ordered elsewhere. Online races are left alone, their cars belong to
  * the other players' games too.
  *
  * "pit_stop" in config/targets.json: the order from the menu (r3 race, r4 car, r5 order), the race's look at the cars in the
  * pits (r3 race), then fields: bytes per car, its remote mark, end of the work, its copy's address, litres to come (0: all at
- * the end), the race's clock.
+ * the end), the race's clock, its box. The crew's question (r3 race, r4 box) is hooked in "ppu_native_hooks".
  *
  * GT5P_PIT_GO=0: as the game does. 2: also a line for every stop.
  * GT5P_PIT_TEST=<s>: that many seconds into a race the player's car is told to pit, as B-Spec's "Pit in" tells its driver.
@@ -24,6 +27,7 @@
  * rules are asked before the crew is loaded). A test. */
 #ifdef GT5P_PIT_AT
 #include "ppu_context.h"
+#include <algorithm>
 #include <atomic>
 #include <math.h>
 #include <stdint.h>
@@ -36,17 +40,19 @@ extern "C" uint8_t* vm_base;
 extern "C" int gt5p_player_car(void);
 
 namespace {
-constexpr uint32_t kAt[8] = { GT5P_PIT_AT };
-constexpr uint32_t kStride = kAt[2], kRemote = kAt[3], kEnd = kAt[4], kCopy = kAt[5], kLeft = kAt[6], kClock = kAt[7];
+constexpr uint32_t kAt[9] = { GT5P_PIT_AT };
+constexpr uint32_t kStride = kAt[2], kRemote = kAt[3], kEnd = kAt[4], kCopy = kAt[5], kLeft = kAt[6], kClock = kAt[7], kBox = kAt[8];
 constexpr uint32_t kCars = 0x234, kOrders = 0x93C, kState = 8, kOrderBytes = 28;   /* the race's two lists; the same in both */
 constexpr uint32_t kWorks = 5;
 constexpr uint64_t kLitre = 500, kTires = 8000;      /* 01.04: ms for a litre, for tires */
+constexpr uint64_t kCrew = 10700;                    /* about how long the crew's animation is */
 
 std::atomic<uint32_t> s_race{0};
 std::atomic<int> s_car{-1};
 std::atomic<uint32_t> s_gain{0};                     /* ms a press would save now, 0 when there is nothing to end */
 std::atomic<bool> s_go{false};
 uint64_t s_start, s_total;                           /* the race's thread only */
+int s_box = -1;                                      /* this box's crew counts as done; the same thread */
 
 int mode() {
     static const int m = [] { const char* e = getenv("GT5P_PIT_GO"); return e && *e ? atoi(e) : 1; }();
@@ -85,7 +91,17 @@ void test_pit_in(uint32_t race) {
     fprintf(stderr, "[pit] test: car %d is told to pit, %.1f s into the race\n", car, (now - from) / 1000.0);
 }
 
-void done() { s_gain.store(0); s_go.store(false); s_start = 0; }
+/* GT5P_PIT_GO=2: each change of the car's state and of the crew's part of it. */
+void trace(int car, uint64_t now, uint32_t v, uint32_t order) {
+    static uint64_t last;
+    const uint32_t state = rd32(v + kState), part = rd32(order + 4) >> 9 & 0x3F;
+    const uint64_t is = (uint64_t)state << 48 | (uint64_t)part << 40 | (kLeft ? 0 : (uint64_t)(rd32(v + 0x46C) & 0xFFFF) << 16 | vm_base[v + 0x470] << 8 | (rd32(v + 0x444) != 0));
+    if (is == last) return;
+    last = is;
+    fprintf(stderr, "[pit] car %d at %.2f s: state %u, part %u, %012llX\n", car, now / 1000.0, state, part, (unsigned long long)(is & 0xFFFFFFFFFFull));
+}
+
+void done() { s_gain.store(0); s_go.store(false); s_start = 0; s_box = -1; }
 }
 
 /* The menu's order for a car. Always lets the game's function run. */
@@ -104,17 +120,18 @@ extern "C" int gt5p_pit_order(void* c) {
     return 0;
 }
 
-/* Whether a race has pit stops (r3: its rules). Always lets the game's function run. */
+/* Whether a race has pit stops, and how fast its fuel goes (r3: its rules). Always lets the game's function run. */
 extern "C" int gt5p_pit_rules(void* c) {
     constexpr uint32_t kPits = 0x4E, kFuel = 0x54, kTire = 0x55;      /* pit stops, how fast fuel and tires go; the same in both versions */
     if (test_at() <= 0) return 0;
     const uint32_t at = (uint32_t)((ppu_context*)c)->gpr[3], rules = there(at, 4) ? rd32(at) : 0;
-    if (rules && there(rules, 0x60) && !vm_base[rules + kPits]) {
-        fprintf(stderr, "[pit] test: a race without pit stops gets them (fuel %d, tires %d)\n", (int8_t)vm_base[rules + kFuel], (int8_t)vm_base[rules + kTire]);
-        vm_base[rules + kPits] = 1;
-        if ((int8_t)vm_base[rules + kFuel] <= 0) vm_base[rules + kFuel] = 10;
-        if ((int8_t)vm_base[rules + kTire] <= 0) vm_base[rules + kTire] = 1;
-    }
+    if (!rules || !there(rules, 0x60)) return 0;
+    uint8_t* const r = vm_base + rules;
+    if (r[kPits] && (int8_t)r[kFuel] > 0 && (int8_t)r[kTire] > 0) return 0;
+    fprintf(stderr, "[pit] test: rules at %08X had pit stops %d, fuel %d, tires %d\n", rules, r[kPits], (int8_t)r[kFuel], (int8_t)r[kTire]);
+    r[kPits] = 1;
+    if ((int8_t)r[kFuel] <= 0) r[kFuel] = 127;
+    if ((int8_t)r[kTire] <= 0) r[kTire] = 1;
     return 0;
 }
 
@@ -129,6 +146,7 @@ extern "C" int gt5p_pit_step(void* c) {
     const uint32_t v = rd32(race + kCars) + (uint32_t)car * kStride, order = rd32(race + kOrders) + (uint32_t)car * kOrderBytes;
     const uint32_t clock = rd32(race + 0x1C);
     if (!there(v, kStride) || !there(order, kOrderBytes) || !there(clock, 0x20)) return 0;
+    if (mode() == 2) trace(car, rd64(clock + kClock), v, order);
     if (rd32(v + kState) != kWorks || rd32(v + kRemote)) { if (s_start) done(); return 0; }
     const uint64_t now = rd64(clock + kClock);
     if (!s_start) {
@@ -137,24 +155,32 @@ extern "C" int gt5p_pit_step(void* c) {
         s_go.store(false);
         if (mode() == 2) fprintf(stderr, "[pit] car %d: the work starts, %llu ms, %.1f litres to come\n", car, (unsigned long long)s_total, kLeft ? rdf(v + kLeft) : (float)vm_base[order + 8 + 5]);
     }
+    if (s_box >= 0) return 0;
     const uint64_t since = now - s_start;
+    uint8_t* const o = vm_base + order + 8;
+    const bool fuel_only = o[1] == 0xFF && o[2] == 0xFF && !(rd32(order + 4) & 0x007F0000);    /* neither tires nor another driver */
+    const uint32_t crew = fuel_only && since < kCrew ? (uint32_t)(kCrew - since) : 0;
+    const bool go = s_go.exchange(false);
+    if (go && fuel_only) {
+        s_box = (int8_t)vm_base[v + kBox];
+        fprintf(stderr, "[pit] car %d does not wait for the crew of box %d\n", car, s_box);
+    }
     if (kLeft) {
         const float left = rdf(v + kLeft);
-        s_gain.store(left > 1.f && left < 1000.f ? (uint32_t)(left * kLitre) : 0);
-        if (s_go.exchange(false) && left > 0.f) {
+        s_gain.store((std::max)(crew, left > 1.f && left < 1000.f ? (uint32_t)(left * kLitre) : 0u));
+        if (go && left > 0.f) {
             wr32(v + kLeft, 0);
             fprintf(stderr, "[pit] car %d goes, %.1f litres not taken\n", car, left);
-            s_gain.store(0);
         }
+        if (go) s_gain.store(0);
         return 0;
     }
-    uint8_t* const o = vm_base + order + 8;
     const uint64_t end = rd64(v + kEnd), planned = ((uint64_t)o[0xE] << 8 | o[0xF]) * 100;
-    if (end <= now || s_total > 600000 || s_total < planned) { s_gain.store(0); return 0; }
+    if (end <= now || s_total > 600000 || s_total < planned) { s_gain.store(go ? 0 : crew); return 0; }
     const uint64_t other = s_total - planned + (o[1] != 0xFF || o[2] != 0xFF ? kTires : 0);   /* another driver, tires */
     const uint64_t leave = since > other ? now : s_start + other;
-    s_gain.store(o[5] && end > leave ? (uint32_t)(end - leave) : 0);
-    if (s_go.exchange(false) && o[5] && end > leave) {
+    s_gain.store(go && fuel_only ? 0 : (std::max)(crew, o[5] && end > leave ? (uint32_t)(end - leave) : 0u));
+    if (go && o[5] && end > leave) {
         const uint64_t in = (leave - s_start) / kLitre;
         const int was = o[5];
         if (in < o[5]) o[5] = (uint8_t)in;
@@ -167,6 +193,14 @@ extern "C" int gt5p_pit_step(void* c) {
     return 0;
 }
 
+/* Whether the crew of a box is done (r3 race, r4 box). 1: answered here. */
+extern "C" int gt5p_pit_crew(void* c) {
+    ppu_context* const ctx = (ppu_context*)c;
+    if (s_box < 0 || (int32_t)ctx->gpr[4] != s_box || (uint32_t)ctx->gpr[3] != s_race.load(std::memory_order_relaxed)) return 0;
+    ctx->gpr[3] = 1;
+    return 1;
+}
+
 /* For the page's thread: the ms a press would save (0: nothing to end), and the press. */
 extern "C" unsigned gt5p_pit_gain(void) { return s_gain.load(std::memory_order_relaxed); }
 extern "C" void gt5p_pit_go(void) { if (s_gain.load()) s_go.store(true); }
@@ -174,6 +208,7 @@ extern "C" void gt5p_pit_go(void) { if (s_gain.load()) s_go.store(true); }
 extern "C" int gt5p_pit_order(void*) { return 0; }
 extern "C" int gt5p_pit_rules(void*) { return 0; }
 extern "C" int gt5p_pit_step(void*) { return 0; }
+extern "C" int gt5p_pit_crew(void*) { return 0; }
 extern "C" unsigned gt5p_pit_gain(void) { return 0; }
 extern "C" void gt5p_pit_go(void) {}
 #endif
