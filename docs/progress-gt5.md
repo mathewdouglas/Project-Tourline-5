@@ -73,10 +73,10 @@
 
 | Idea | What I think after reading |
 | --- | --- |
-| Sound threads first on weak PCs | Already there: `PS3_SOUND_FIRST` (`runtime/syscalls/sys_ppu_thread.c:40`), and Windows' audio class (`libs/audio/cellAudio.c:955`), with few CPUs too. What is missing is number 5 |
-| A little GPU work while loading | Worse: it ran away on slower cards, and K3XPC leaves it off on built-in graphics. No use for an Ally |
+| Sound threads first on weak PCs | **Corrected the same day:** I first wrote that `PS3_SOUND_FIRST` was already there. It is that thread's own new work, not committed yet, and is being tested with 4 and 6 CPUs. Only the mixer's high priority (`libs/audio/cellAudio.c:955`) was there before. Number 5 goes further |
+| A little GPU work while loading | Worse: it ran away on slower cards, and K3XPC leaves it off on built-in graphics. No use for an Ally. The other thread has since measured and dropped it: the card wakes in 1 to 3 pictures |
 | Leave out a shadow whose pipeline is not ready | Look first whether it happens here: depth-only draws can be drawn by our interpreter (`d3d12/replay.inc:3416`). They saw stops of 8 to 17 s only while a race loads |
-| A log line for each long frame | Yes, number 8 |
+| A log line for each long frame | Yes, number 8. The other thread has written it (`GT5P_PACE_LOG`); its build and game run are still to come |
 | Kept models for shadow, mirror and reflection too | Only as part of number 1, where each of the four is a record of its own. Not useful for car parts alone |
 | Memory reused after a fixed number of frames | Little suspicion. The kept-car store counts 8 pictures from the last use (`src/gt5p_native_carstore.h:9`), textures wait for the GPU. I did not check every other ring |
 | A timeline that finds the deciding stage | We have it: `scripts/diag/critpath.py` and `RSX_STAGE_DELAY` |
@@ -88,7 +88,7 @@
 - Culling and drawing decided by the graphics card (`RSX_CARD`, `GT5_CULL`): off by default for them too, and work moved to the part an Ally has least of.
 - A thread only for D3D12 recording, a faster way for the CPU to write into video memory on built-in graphics (their buffers are already read in place), RPCS3's RSX offload (memory copies only), native grass and trees (not exact).
 
-**What I would do first:** number 8, then the count for number 1 and the offline timing for number 2. All three are small, and the last two decide whether the only large change here is worth its size. Nothing is started before the user says so.
+**What I would do first:** number 8 (the other thread's), then the count for number 1 and the offline timing for number 2. All three are small, and the last two decide whether the only large change here is worth its size. Nothing is started before the user says so.
 
 **2026-12-30, `feature/0.8.13`: two lines of the black photo fix never got into 0.8.12 (found by a review with another assistant).**
 
