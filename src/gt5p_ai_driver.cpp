@@ -155,6 +155,9 @@ extern "C" int gt5p_ai_driver_ready(void)
     const uint32_t slot = t + 4 + ((uint32_t)car * 4 + kAiSeat) * 4;
     return gt5p_vm::readable(vm_base, slot, 4) && rd32(slot) == ai;
 }
+/* The player's car, -1 without one. */
+extern "C" int gt5p_player_car(void) { return s_car.load(std::memory_order_relaxed); }
+
 /* The player's car is being driven (by the player or for them): 1; by the game itself (before the start, after the finish): 2;
  * nobody drives: 0; not known (GT5P_AI_DRIVER=0, or no addresses): -1.
  * A replay has cars but no driver of a player, so the game never asks for one. */

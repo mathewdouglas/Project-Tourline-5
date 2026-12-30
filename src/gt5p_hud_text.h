@@ -5,24 +5,27 @@
 #include <string.h>
 #include <string>
 
-enum { GT5P_HUD_PARTS = 11, GT5P_HUD_NAMES = 10 };   /* the names stay over their cars: only shown or not */
+enum { GT5P_HUD_PARTS = 12, GT5P_HUD_MAP2 = 1, GT5P_HUD_NAMES = 11 };   /* the names stay over their cars: only shown or not */
 struct GT5PHudName { const char* key; const wchar_t* label; };
 inline const GT5PHudName kGt5pHudNames[GT5P_HUD_PARTS] = {
-    { "map", L"Course map" }, { "dials", L"Dials" }, { "tires", L"Tires" }, { "fuel", L"Fuel" }, { "gforce", L"G-force" },
+    { "map", L"Course map" }, { "map2", L"Map of the whole track" }, { "dials", L"Dials" }, { "tires", L"Tires" }, { "fuel", L"Fuel" }, { "gforce", L"G-force" },
     { "position", L"Position" }, { "lap", L"Lap" }, { "time", L"Lap time, middle" }, { "totals", L"Times, right" },
     { "drivers", L"List of drivers" }, { "names", L"Names over cars" },
 };
-/* x, y: pixels of the game's 1920x1080 page away from the usual place; size: percent; show: 0 leaves it out. */
+/* The second map is ours (gt5p_script_patch.cpp) and left out until the player asks for it.
+ * x, y: pixels of the game's 1920x1080 page away from the usual place; size: percent; show: 0 leaves it out. */
 struct GT5PHudPart {
     int x = 0, y = 0, size = 100, show = 1;
-    bool usual() const { return !x && !y && size == 100 && show; }
+    bool operator==(const GT5PHudPart&) const = default;
 };
 struct GT5PHud {
     GT5PHudPart part[GT5P_HUD_PARTS];
+    static GT5PHudPart usual(int i) { GT5PHudPart p; p.show = i != GT5P_HUD_MAP2; return p; }
+    GT5PHud() { read(""); }
     static int within(int v, int lo, int hi) { return v < lo ? lo : v > hi ? hi : v; }
     void read(const char* text) {
         for (int i = 0; i < GT5P_HUD_PARTS; i++) {
-            GT5PHudPart v;
+            GT5PHudPart v = usual(i);
             const size_t n = strlen(kGt5pHudNames[i].key);
             for (const char* p = text ? text : ""; *p;) {
                 const char* end = strchr(p, ';');
@@ -42,7 +45,7 @@ struct GT5PHud {
         std::string s; char b[64];
         for (int i = 0; i < GT5P_HUD_PARTS; i++) {
             const GT5PHudPart& p = part[i];
-            if (p.usual()) continue;
+            if (p == usual(i)) continue;
             snprintf(b, sizeof b, "%s%s:%d,%d,%d,%d", s.empty() ? "" : ";", kGt5pHudNames[i].key, p.x, p.y, p.size, p.show);
             s += b;
         }

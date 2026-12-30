@@ -18,7 +18,9 @@
  * pits (r3 race), then fields: bytes per car, its remote mark, end of the work, its copy's address, litres to come (0: all at
  * the end), the race's clock.
  *
- * GT5P_PIT_GO=0: as the game does. 2: also a line for every stop. */
+ * GT5P_PIT_GO=0: as the game does. 2: also a line for every stop.
+ * GT5P_PIT_TEST=<s>: that many seconds into a race the player's car is told to pit, as B-Spec's "Pit in" tells its driver.
+ * Only the game's AI listens (GT5P_AI_DRIVER=2). A test. */
 #ifdef GT5P_PIT_AT
 #include "ppu_context.h"
 #include <atomic>
@@ -30,6 +32,7 @@
 #include "gt5p_vm_check.h"
 
 extern "C" uint8_t* vm_base;
+extern "C" int gt5p_player_car(void);
 
 namespace {
 constexpr uint32_t kAt[8] = { GT5P_PIT_AT };
@@ -55,6 +58,26 @@ uint64_t rd64(uint32_t a) { uint64_t v; memcpy(&v, vm_base + a, 8); return _byte
 void wr64(uint32_t a, uint64_t v) { v = _byteswap_uint64(v); memcpy(vm_base + a, &v, 8); }
 float rdf(uint32_t a) { const uint32_t v = rd32(a); float f; memcpy(&f, &v, 4); return f; }
 
+/* The race's one-message letter box for a driver: what (5: pit in; 0: empty), which car. */
+constexpr uint32_t kMessage = 0x970, kPitIn = 5;
+void test_pit_in(uint32_t race) {
+    static const int at = [] { const char* e = getenv("GT5P_PIT_TEST"); return e ? atoi(e) : 0; }();
+    static uint32_t told;
+    static uint64_t from, before;
+    if (at <= 0 || !there(race, kOrders + 0x40)) return;
+    const uint32_t clock = rd32(race + 0x1C);
+    if (!there(clock, 0x20)) return;
+    const uint64_t now = rd64(clock + kClock);
+    if (now < before || !from) { from = now ? now : 1; told = 0; }      /* a new race */
+    before = now;
+    const int car = gt5p_player_car();
+    if (told || car < 0 || now - from < (uint64_t)at * 1000 || rd32(race + kMessage)) return;
+    wr32(race + kMessage + 4, (uint32_t)car);
+    wr32(race + kMessage, kPitIn);
+    told = 1;
+    fprintf(stderr, "[pit] test: car %d is told to pit, %.1f s into the race\n", car, (now - from) / 1000.0);
+}
+
 void done() { s_gain.store(0); s_go.store(false); s_start = 0; }
 }
 
@@ -77,6 +100,7 @@ extern "C" int gt5p_pit_order(void* c) {
 /* Before the race looks at the cars in the pits. Always lets the game's function run. */
 extern "C" int gt5p_pit_step(void* c) {
     ppu_context* const ctx = (ppu_context*)c;
+    test_pit_in((uint32_t)ctx->gpr[3]);
     const int car = s_car.load(std::memory_order_relaxed);
     if (car < 0 || !mode() || (uint32_t)ctx->gpr[3] != s_race.load(std::memory_order_relaxed)) return 0;
     const uint32_t race = (uint32_t)ctx->gpr[3];

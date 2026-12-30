@@ -12,8 +12,10 @@ clang = shutil.which("clang-cl") or r"C:\Program Files\LLVM\bin\clang-cl.exe"
 MAIN = r'''
 #include "gt5p_script_patch.h"
 #include <stdio.h>
+#include <stdlib.h>
 #include <vector>
 int main(int n, char** v) {
+    gt5p_script_second_map(getenv("TWO") != nullptr);
     for (int i = 1; i < n; i++) {
         FILE* f = fopen(v[i], "rb"); fseek(f, 0, 2); size_t k = ftell(f); rewind(f); std::vector<uint8_t> b(k); fread(b.data(), 1, k, f); fclose(f);
         printf("%d\n", gt5p_script_patch(b.data(), k));
@@ -52,6 +54,27 @@ def script(before, name="get_tire_list", jump=False, odd=False):
     code = body(main)
     return b"ADCH012\0" + num(len(n.t)) + b"".join(num(len(x)) + x.encode() for x in n.t) + code, n.t
 
+STATIC, METHOD, ATTR_PUSH, LEAVE, JFALSE = 28, 20, 3, 49, 15
+def race(before, one=True, places=24):
+    """The race display: a list of places for 4:3, and onInitialize with a map for one player or two."""
+    n = Names(before)
+    ve = lambda *w, slot=1: ins(20, VAR_EVAL, names(*[n(x) for x in w]) + i32(slot))
+    at = lambda *w: ins(20, ATTR_EVAL, names(*[n(x) for x in w]))
+    leave = ins(0, LEAVE, i32(0) + i32(3))
+    call = lambda first, clip, car, who: [*first, at("begin"), ve("ORG"), *clip, *car, ve("OP"), at("race_map_view_mode"), ve("map_scale"), ins(20, INT, i32(who)), ins(20, CALL, i32(6)), ins(20, POP)]
+    own = call([ve("MapClip", "CourseMapFace", "MapClip::CourseMapFace")], [ve("MapClip", "MapClip")], [ve("MapClip", "ComCar", "MapClip::ComCar")], 0)
+    two = [ve("DivWork"), at("appendChild"), ve("context"), ve("B"), at("doCopy"), ins(20, CALL, i32(0)), ins(20, CALL, i32(2)), ins(20, POP),
+           ins(20, BOOL, b"\x01"), ve("DivWork"), ins(20, ATTR_PUSH, names(n("visible"))), ins(20, ASSIGN_POP), *own,
+           *call([ve("DivWork"), at("MapClip", "CourseMapFace", "MapClip::CourseMapFace")], [ve("DivWork"), at("MapClip")], [ve("DivWork"), at("MapClip", "ComCar", "MapClip::ComCar")], 1), leave]
+    head = [ins(18, POP)] if not one else [ins(18, BOOL, b"\x00")]
+    k = 1 + 1 + len(two) + 1
+    code = [*head, ins(18, JFALSE, i32(k)), *two, ins(18, JUMP, i32(k + len(own) + 1)), *own, leave, ins(30, INT, i32(77)), ins(30, STATE, b"\x01")]
+    table = [ins(3, STATIC, n("sLayoutSD")), ins(3, ARR, i32(places))]
+    for i in range(places): table += [ins(4, ARR, i32(2)), ins(4, INT, i32(i)), ins(4, PUSH), ins(4, INT, i32(9)), ins(4, PUSH), ins(4, PUSH)]
+    table += [ins(3, VAR_PUSH, names(n("sLayoutSD")) + i32(5)), ins(3, ASSIGN_POP)]
+    main = body([*table, ins(9, METHOD, n("onInitialize") + body(code)), ins(9, INT, i32(1)), ins(9, STATE, b"\x01")])
+    return b"ADCH012\0" + num(len(n.t)) + b"".join(num(len(x)) + x.encode() for x in n.t) + main, n.t
+
 class Reader:
     def __init__(s, b): s.b, s.p = b, 8
     def u8(s): s.p += 1; return s.b[s.p - 1]
@@ -66,16 +89,17 @@ class Reader:
         code = []
         for _ in range(s.i32()):
             line, op = s.i32(), s.u8()
-            if op == FUNC: nm = s.num(); s.function(out, nm); code.append((op, nm))
+            if op in (FUNC, METHOD): nm = s.num(); s.function(out, nm); code.append((op, nm))
             elif op in (VAR_PUSH, VAR_EVAL): code.append((op, [s.num() for _ in range(s.i32())], s.i32()))
-            elif op == ATTR_EVAL: code.append((op, [s.num() for _ in range(s.i32())]))
-            elif op in (STR, BINARY): code.append((op, s.num()))
+            elif op == LEAVE: s.i32(); s.i32(); code.append((op,))
+            elif op in (ATTR_EVAL, ATTR_PUSH): code.append((op, [s.num() for _ in range(s.i32())]))
+            elif op in (STR, BINARY, STATIC): code.append((op, s.num()))
             elif op in (BOOL, STATE): code.append((op, s.u8()))
-            elif op in (INT, JUMP, ARR, CALL): code.append((op, s.i32()))
+            elif op in (INT, JUMP, JFALSE, ARR, CALL): code.append((op, s.i32()))
             else: assert op in (NIL, POP, PUSH, ASSIGN_POP), op; code.append((op,))
         out[name] = code
 
-def play(code, t):
+def play(code, t, did=None):
     st, var, pc, steps = [], {}, 0, 0
     while pc < len(code):
         c = code[pc]; pc += 1; steps += 1
@@ -85,14 +109,23 @@ def play(code, t):
         elif op == NIL: st.append(None)
         elif op in (INT, BOOL): st.append(c[1])
         elif op == STR: st.append(t[c[1]])
-        elif op == POP: st.pop()
+        elif op == POP:
+            v = st.pop()
+            if did is not None and isinstance(v, list): did.append(v)
         elif op == PUSH: v = st.pop(); st[-1].append(v)
         elif op == JUMP: assert c[1] >= pc; pc = c[1]
+        elif op == JFALSE:
+            assert c[1] >= pc
+            if not st.pop(): pc = c[1]
+        elif op in (LEAVE, STATIC, METHOD): pass
+        elif op == ATTR_PUSH: st.append(("ref", (st.pop(), t[c[1][0]])))
         elif op == VAR_PUSH: st.append(("ref", t[c[1][0]]))
-        elif op == ASSIGN_POP: r = st.pop(); var[r[1]] = st.pop()
+        elif op == ASSIGN_POP:
+            r = st.pop(); var[r[1]] = st.pop()
+            if did is not None: did.append((r[1], var[r[1]]))
         elif op == VAR_EVAL: st.append(var.get(t[c[1][0]], t[c[1][0]]))
         elif op == ATTR_EVAL: st.append((st.pop(), t[c[1][0]]))
-        elif op == CALL: a = [st.pop() for _ in range(c[1])]; f = st.pop(); st.append([f[1], *a])
+        elif op == CALL: a = [st.pop() for _ in range(c[1])][::-1]; f = st.pop(); st.append([f[1] if did is None else f, *a])
         elif op == BINARY: b = st.pop(); a = st.pop(); st.append(a + b)
         elif op == STATE: assert len(st) == 1, st; return st[0]
 
@@ -124,5 +157,35 @@ with tempfile.TemporaryDirectory(prefix="pt5-script-") as d:
         assert {x: old[x] for x in old if x != key} == {x: new[x] for x in new if x != key}, what
     for (what, (b, _)), f, k in zip(same, files[len(cases):], got[len(cases):]):
         assert k == 0 and f.read_bytes() == b, what
+    # The second map: one player gets it, everything else plays as before.
+    maps = [race(k) for k in (3, 100, 118, 120, 122, 124, 126, 128, 300, 16370, 17000)] + [race(5, places=40), race(200, places=15)]
+    small = [race(5, places=2)]
+    for f, (b, _) in zip(files, maps + small): f.write_bytes(b)
+    def tool(**env):
+        r = subprocess.run([str(d / "t.exe"), *map(str, files[:len(maps + small)])], capture_output=True, text=True, env={**os.environ, **env})
+        assert not r.returncode, r.stderr
+        return [int(x) for x in r.stdout.split()]
+    assert not any(tool()) and all(f.read_bytes() == b for f, (b, _) in zip(files, maps + small)), "not asked for"
+    got = tool(TWO="1")
+    assert got == [1] * len(maps) + [0], got
+    assert files[len(maps)].read_bytes() == small[0][0], "no room: left alone"
+    for (b, t), f in zip(maps, files):
+        a = f.read_bytes(); assert len(a) == len(b)
+        o = []
+        for x in (b, a):
+            r = Reader(x); e = {}
+            for _ in range(r.num()): k = r.num(); r.p += k
+            r.function(e, "main"); assert r.p == len(x)
+            did, top = [], []
+            assert play(e[t.index("onInitialize")], t, did) == 77 and play(e["main"], t, top) == 1
+            o.append((did, top, e[t.index("onInitialize")]))
+        (did0, top0, code0), (did1, top1, code1) = o
+        assert len(did0) == 1 and did1[0] == did0[0] and did1[1:] == [
+            [("DivWork", "appendChild"), "context", [("MapClip", "doCopy")]], (("DivWork", "visible"), 1),
+            [(("DivWork", "MapClip"), "begin"), "ORG", ("DivWork", "MapClip"), ("DivWork", "MapClip"), 3, "map_scale", 0]], did1
+        assert top0[-1][0] == "sLayoutSD" and top1[-1] == ("sLayoutSD", []) and len(top1) == 1
+        two = [list(c) for c in code0]; two[0] = [BOOL, 1]; new = [list(c) for c in code1]; new[0] = [BOOL, 1]     # two players
+        da, db = [], []
+        assert play(two, t, da) == 77 and play(new, t, db) == 77 and da == db and len(da) == 4
     assert not any(run(GT5P_PIT_KEEP_TIRES="0")) and all(f.read_bytes() == b for f, (b, _) in zip(files, every))
 print(f"script_patch: ok ({len(cases)} scripts changed, {len(same)} left alone)")

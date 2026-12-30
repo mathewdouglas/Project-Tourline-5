@@ -185,7 +185,7 @@ inline const Place kPlaces[] = {
       L"Yours: every part below can be moved, made larger or smaller, or left out. You see it at once in a race.",
       0, L"As the game|Your own", nullptr },
     { L"Driving", L"Race display", L"RACE DISPLAY", L"Part", 0, L"Part", nullptr,
-      L"The part the next settings are for.",
+      L"The part the next settings are for. The map of the whole track is a second one: turn it on before a race.",
       0, nullptr, L"RACE DISPLAY/Layout" },
     { L"Driving", L"Race display", L"RACE DISPLAY", L"Show part", 0, L"Show it", nullptr,
       L"Off leaves this part out.",

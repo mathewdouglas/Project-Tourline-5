@@ -1475,7 +1475,7 @@ bool gt5p_settings_save(const Gt5pSettings& s, const std::string& path)
          "cockpit_fov_add = " << s.cockpit_fov_add << "\n"
          "# The race display: false is the game's, true your own. part:x,y,size,show with ; between\n"
          "# the parts: pixels of a 1920x1080 picture away from the usual place, percent, and 0 to\n"
-         "# leave the part out. Parts: map dials tires fuel gforce position lap time totals drivers\n"
+         "# leave the part out. Parts: map map2 (the whole track) dials tires fuel gforce position lap time totals drivers\n"
          "# names. Applies live. [GT5P_HUD]\n"
          "race_display_own = " << (s.race_display_own ? "true" : "false") << "\n"
          "race_display = \"" << s.race_display << "\"\n"

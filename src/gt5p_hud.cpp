@@ -17,6 +17,7 @@
  * game's display, nothing is written. GT5P_HUD_EDIT=0: not hooked at all. GT5P_HUD_DBG=1: one line with the parts found. */
 #include "gt5p_hud.h"
 #include "gt5p_hud_text.h"
+#include "gt5p_script_patch.h"
 #include "ppu_context.h"
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
@@ -47,22 +48,24 @@ constexpr uint32_t kFirst = kAt[1], kShift = kAt[2], kSize = kAt[3], kCentre = k
                    kPlace = kAt[7], kText = kAt[8];
 constexpr uint32_t kName = 0x18, kParent = 0x48, kNext = 0x50;      /* the same in both versions */
 
-/* A part: where it grows from (the corner or edge it sits at) and the widgets that belong to it, "container/widget". */
+/* A part: the point it grows from (the corner or edge it sits at) and the widgets that belong to it, "container/widget". */
 struct Part { float px, py; const char* widgets[6]; };
 const Part kParts[GT5P_HUD_PARTS] = {     /* as kGt5pHudNames */
-    /* map      */ { 20, 160,   { "MapClip" } },
-    /* dials    */ { 960, 1052, { "Panel", "Parette/speed", "Parette/Indicator", "Parette/Tacho", "Parette/Boost", "Parette/Input" } },
-    /* tires    */ { 32, 1052,  { "Parette/Tire" } },
-    /* fuel     */ { 184, 1052, { "Parette/Gas" } },
-    /* gforce   */ { 960, 1066, { "Parette/Gmonitor" } },
-    /* position */ { 32, 32,    { "InfoLeft/RacePosition", "InfoLeft/DriftSection" } },
-    /* lap      */ { 256, 32,   { "InfoLeft/LapNumber" } },
-    /* time     */ { 960, 204,  { "Info/Current", "Info/SectionTime", "Info/DiffTime" } },
-    /* totals   */ { 1888, 32,  { "InfoRight/TotalTime", "InfoRight/BestLap", "InfoRight/LastLap", "InfoRight/ClearTime",
-                                                            "InfoRight/DriftBestScore", "InfoRight/DriftTotalScore" } },
-    /* drivers  */ { 1888, 591, { "InfoRight/RacerPane" } },
-    /* names    */ { 0, 0,      { "DriverName" } },
+    { 20, 160,   { "MapClip" } },
+    { 1888, 1052, { "DivWork/MapClip" } },
+    { 960, 1052, { "Panel", "Parette/speed", "Parette/Indicator", "Parette/Tacho", "Parette/Boost", "Parette/Input" } },
+    { 32, 1052,  { "Parette/Tire" } },
+    { 184, 1052, { "Parette/Gas" } },
+    { 960, 1066, { "Parette/Gmonitor" } },
+    { 32, 32,    { "InfoLeft/RacePosition", "InfoLeft/DriftSection" } },
+    { 256, 32,   { "InfoLeft/LapNumber" } },
+    { 960, 204,  { "Info/Current", "Info/SectionTime", "Info/DiffTime" } },
+    { 1888, 32,  { "InfoRight/TotalTime", "InfoRight/BestLap", "InfoRight/LastLap", "InfoRight/ClearTime", "InfoRight/DriftBestScore", "InfoRight/DriftTotalScore" } },
+    { 1888, 591, { "InfoRight/RacerPane" } },
+    { 0, 0,      { "DriverName" } },
 };
+/* The second map is made at the first one's place: at 75% its lower right corner goes from there to the picture's. */
+constexpr float kMap2Corner[2] = { 420, 560 }, kMap2Size = 0.75f;
 constexpr int kCount = GT5P_HUD_PARTS, kEach = 6;
 
 struct Want { std::atomic<int> x{0}, y{0}, size{100}, show{1}; };
@@ -97,7 +100,10 @@ uint32_t find(uint32_t page, const char* path) {
     return box ? child(box, slash + 1, strlen(slash + 1)) : 0;
 }
 
-void put(const Part& p, const Want& want, uint32_t w, Wrote& k) {
+void put(int part, uint32_t w, Wrote& k) {
+    const Part& p = kParts[part];
+    const Want& want = s_want[part];
+    const bool two = part == GT5P_HUD_MAP2;
     float shift[2], size[2];
     for (int i = 0; i < 2; i++) { shift[i] = rf(w + kShift + 4 * i); size[i] = rf(w + kSize + 4 * i); }
     /* What is there and is not ours is the widget's own: a new page, or the game has set it. */
@@ -107,12 +113,13 @@ void put(const Part& p, const Want& want, uint32_t w, Wrote& k) {
         memcpy(k.size, size, sizeof size);
     }
     const bool show = want.show.load(std::memory_order_relaxed) != 0;
-    const float s = show ? want.size.load(std::memory_order_relaxed) / 100.f : 0.f;
-    const float move[2] = { (float)want.x.load(std::memory_order_relaxed), (float)want.y.load(std::memory_order_relaxed) }, from[2] = { p.px, p.py };
+    const float s = show ? want.size.load(std::memory_order_relaxed) / 100.f * (two ? kMap2Size : 1.f) : 0.f;
+    const float move[2] = { (float)want.x.load(std::memory_order_relaxed), (float)want.y.load(std::memory_order_relaxed) }, to[2] = { p.px, p.py };
     for (int i = 0; i < 2; i++) {
-        if (s == 1.f && move[i] == 0.f) { k.by[i] = k.shift[i]; k.to[i] = k.size[i]; continue; }
+        const float from = two ? kMap2Corner[i] : to[i];
+        if (!two && s == 1.f && move[i] == 0.f) { k.by[i] = k.shift[i]; k.to[i] = k.size[i]; continue; }
         const float centre = rf(w + kPlace + 4 * i) + rf(w + kCentre + 4 * i) * rf(w + kPlace + 8 + 4 * i);
-        k.by[i] = from[i] + s * (centre + k.shift[i] - from[i]) + move[i] - centre;
+        k.by[i] = to[i] + s * (centre + k.shift[i] - from) + move[i] - centre;
         k.to[i] = k.size[i] * s;
     }
     if (shift[0] == k.by[0] && shift[1] == k.by[1] && size[0] == k.to[0] && size[1] == k.to[1]) return;
@@ -124,7 +131,7 @@ void put(const Part& p, const Want& want, uint32_t w, Wrote& k) {
 void draw_hook(ppu_context* c) {
     const uint32_t me = (uint32_t)c->gpr[3];
     static bool was;                                        /* one more time after the last change is taken back */
-    const bool any = s_any.load(std::memory_order_relaxed);
+    const bool any = s_any.load(std::memory_order_relaxed) || gt5p_script_has_second_map();
     if ((any || was) && there(me)) {
         const uint32_t page = rd(me + kParent);
         if (there(page) && rd(page + kFirst) == me) {
@@ -132,7 +139,7 @@ void draw_hook(ppu_context* c) {
             for (int i = 0; i < kCount; i++)
                 for (int j = 0; j < kEach && kParts[i].widgets[j]; j++) {
                     const uint32_t w = find(page, kParts[i].widgets[j]);
-                    if (w) put(kParts[i], s_want[i], w, s_wrote[i][j]); else s_wrote[i][j].w = 0;
+                    if (w) put(i, w, s_wrote[i][j]); else s_wrote[i][j].w = 0;
                 }
             static uint32_t told;
             static const bool dbg = [] { const char* e = getenv("GT5P_HUD_DBG"); return e && e[0] == '1'; }();
@@ -157,9 +164,10 @@ void gt5p_hud_read(const char* text) {
     for (int i = 0; i < kCount; i++) {
         const GT5PHudPart& p = h.part[i];
         s_want[i].x = p.x; s_want[i].y = p.y; s_want[i].size = p.size; s_want[i].show = p.show;
-        any |= !p.usual();
+        any |= !(p == GT5PHud::usual(i));
     }
     s_any.store(any);
+    gt5p_script_second_map(s_draw && h.part[GT5P_HUD_MAP2].show);
 }
 void gt5p_hud_install(void) {
     const char* e = getenv("GT5P_HUD_EDIT");

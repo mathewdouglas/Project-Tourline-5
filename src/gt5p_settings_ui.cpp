@@ -441,7 +441,7 @@ template <class F> void hud_set(UiSettings& s, F change) {
     GT5PHud h;
     h.read(s.race_display.c_str());
     change(h.part[s.hud_part]);
-    if (s.hud_part == GT5P_HUD_NAMES) { const int show = h.part[s.hud_part].show; h.part[s.hud_part] = {}; h.part[s.hud_part].show = show; }
+    if (s.hud_part == GT5P_HUD_NAMES) { const int show = h.part[s.hud_part].show; h.part[s.hud_part] = GT5PHud::usual(s.hud_part); h.part[s.hud_part].show = show; }
     s.race_display = h.text();
     s.race_display_own = true;
 }
@@ -1143,7 +1143,7 @@ const std::vector<Item>& items()
           [](UiSettings& s, int v) { s.race_display_own = v != 0; },
           [](int) { hud_apply(); } },
         { L"RACE DISPLAY", L"Part",
-          L"The part of the race display that the settings below are for.",
+          L"The part of the race display that the settings below are for. The map of the whole track is a second map: turn it on before a race.",
           "GT5P_HUD", hud_part_choices(),
           [](const UiSettings& s) { return s.hud_part; },
           [](UiSettings& s, int v) { s.hud_part = v; },

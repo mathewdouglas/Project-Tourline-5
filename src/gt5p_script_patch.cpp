@@ -16,11 +16,16 @@
  *    "Don't Change". The game knows that choice, -1, everywhere: its text is there, the time it takes (none), and the
  *    engine leaves the tires alone. Only the lists did not have it.
  *
+ *  - gt5p_script_second_map: the race display gets a second course map. The game makes one for the second player of a
+ *    two-player race and can show the whole track in the replay's map; the same calls are added to a race for one, after the
+ *    first map has begun. The room for them is taken from a list of places for 4:3 televisions, which nothing here uses.
+ *
  * scripts/test/script_patch.py after any change. */
 #include "gt5p_script_patch.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <atomic>
 #include <string>
 #include <vector>
 
@@ -196,6 +201,114 @@ int keep_tires(Script& s) {
     return done;
 }
 
+/* Instructions taken out of a function and others put in their place. */
+struct Edit { size_t fn, first, cut; const Code* code; };
+
+bool is_jump(uint8_t o) {
+    return o == JUMP || o == JUMP_IF_TRUE || o == JUMP_IF_FALSE || o == LOGICAL_AND || o == LOGICAL_OR || o == LOGICAL_AND_OLD ||
+           o == LOGICAL_OR_OLD || o == LOGICAL_OPTIONAL || o == TRY_CATCH;
+}
+
+/* Two changes at once in different functions. The file must come out as large as it was; otherwise nothing is written. */
+bool apply(Script& s, const Edit (&edits)[2]) {
+    std::vector<uint8_t> b(s.b, s.b + s.n);
+    size_t from[2], to[2];
+    for (int e = 0; e < 2; e++) {
+        const Fn& f = s.fns[edits[e].fn];
+        const size_t first = edits[e].first, end = first + edits[e].cut;
+        if (end >= f.ins.size()) return false;
+        from[e] = f.ins[first].at;
+        to[e] = f.ins[end].at;
+        const int more = edits[e].code->count - (int)edits[e].cut;
+        for (const Ins& k : f.ins) {
+            if (!is_jump(k.op) || (uint32_t)k.arg <= first) continue;
+            if ((uint32_t)k.arg < end) return false;             /* into what goes */
+            const int32_t arg = k.arg + more;
+            memcpy(&b[k.at + 5], &arg, 4);
+        }
+        uint32_t count;
+        memcpy(&count, &b[f.count_at], 4);
+        count += (uint32_t)more;
+        memcpy(&b[f.count_at], &count, 4);
+    }
+    const int a = from[0] < from[1] ? 0 : 1, z = 1 - a;
+    if (to[a] > from[z]) return false;
+    std::vector<uint8_t> out(b.begin(), b.begin() + from[a]);
+    out.insert(out.end(), edits[a].code->out.begin(), edits[a].code->out.end());
+    out.insert(out.end(), b.begin() + to[a], b.begin() + from[z]);
+    out.insert(out.end(), edits[z].code->out.begin(), edits[z].code->out.end());
+    out.insert(out.end(), b.begin() + to[z], b.end());
+    if (out.size() != s.n) return false;
+    memcpy(s.b, out.data(), s.n);
+    return true;
+}
+
+std::atomic<bool> s_two{false}, s_has_two{false};
+
+/* After the first map has begun in a race for one player:
+ *     DivWork.appendChild(context, MapClip.doCopy());
+ *     DivWork.visible = true;
+ *     DivWork.MapClip::CourseMapFace.begin(ORG, DivWork.MapClip, DivWork.MapClip::ComCar, 3, map_scale, 0);
+ * 3 is the map that shows the whole track. The instructions are those of the two-player race in the same function. */
+int second_map(Script& s) {
+    for (size_t fi = 0; fi < s.fns.size(); fi++) {
+        const Fn& f = s.fns[fi];
+        if (!s.is(f.name, "onInitialize")) continue;
+        const auto& k = f.ins;
+        const auto name = [&](size_t i, uint8_t op, const char* n, size_t at = 0) { return i < k.size() && k[i].op == op && at < k[i].syms.size() && s.is(k[i].syms[at], n); };
+        size_t append = 0, copy = 0, show = 0, begin = 0, begin_end = 0, mode = 0, map = 0, last = 0;
+        for (size_t i = 1; i + 8 < k.size(); i++) {
+            if (!append && name(i, VARIABLE_EVAL, "DivWork") && name(i + 1, ATTRIBUTE_EVAL, "appendChild") && name(i + 2, VARIABLE_EVAL, "context")) append = i;
+            if (!copy && name(i, ATTRIBUTE_EVAL, "doCopy") && k[i + 1].op == CALL && k[i + 1].arg == 0) copy = i;
+            if (!show && k[i].op == BOOL_CONST && k[i].arg == 1 && name(i + 1, VARIABLE_EVAL, "DivWork") && name(i + 2, ATTRIBUTE_PUSH, "visible") && k[i + 3].op == ASSIGN_POP) show = i;
+            const bool other = name(i, VARIABLE_EVAL, "DivWork") && name(i + 1, ATTRIBUTE_EVAL, "CourseMapFace", 1) && name(i + 2, ATTRIBUTE_EVAL, "begin");
+            const bool own = name(i, VARIABLE_EVAL, "CourseMapFace", 1) && name(i, VARIABLE_EVAL, "MapClip") && name(i + 1, ATTRIBUTE_EVAL, "begin");
+            if (!other && !own) continue;
+            size_t call = i, m = 0;
+            while (call + 1 < k.size() && call < i + 20 && k[call].op != CALL) { if (name(call, ATTRIBUTE_EVAL, "race_map_view_mode") && k[call - 1].op == VARIABLE_EVAL) m = call - 1; call++; }
+            if (k[call].op != CALL || k[call].arg != 6 || k[call + 1].op != POP || !m || k[call - 1].op != INT_CONST) continue;
+            if (other && !begin) { begin = i; begin_end = call; mode = m; }
+            if (own) {
+                last = call + 1;
+                for (size_t j = i + 2; j < call; j++) if (k[j].op == VARIABLE_EVAL && s.is(k[j].syms[0], "MapClip") && !name(j, VARIABLE_EVAL, "ComCar", 1)) map = j;
+            }
+        }
+        if (!append || !copy || !show || !begin || !map || !last || last < begin_end) continue;
+
+        Code c;
+        memcpy(&c.line, s.b + k[last].at, 4);
+        const auto same = [&](size_t i) { c.put(s.b + k[i].at, k[i].end - k[i].at); c.count++; };
+        for (size_t i = append; i < append + 3; i++) same(i);
+        same(map); same(copy); same(copy + 1);
+        c.op(CALL, 2); c.op(POP);
+        for (size_t i = show; i < show + 4; i++) same(i);
+        for (size_t i = begin; i < begin_end - 1; i++)
+            if (i == mode) c.op(INT_CONST, 3);
+            else if (i != mode + 1) same(i);
+        c.op(INT_CONST, 0);
+        same(begin_end); c.op(POP);
+
+        for (size_t gi = 0; gi < s.fns.size(); gi++) {
+            const auto& g = s.fns[gi].ins;
+            for (size_t i = 0; i + 2 < g.size(); i++) {
+                if (g[i].op != STATIC_DEFINE || !s.is((uint32_t)g[i].arg, "sLayoutSD")) continue;
+                size_t end = i + 1;
+                while (end < g.size() && !(g[end].op == VARIABLE_PUSH && s.is(g[end].syms[0], "sLayoutSD"))) end++;
+                if (end + 1 >= g.size() || g[end + 1].op != ASSIGN_POP) break;
+                const size_t room = g[end].at - g[i + 1].at, need = c.out.size() + 9;
+                Code less;
+                memcpy(&less.line, s.b + g[i + 1].at, 4);
+                const std::vector<uint8_t> text(s.b + g[i].at + 5, s.b + g[i].end);
+                if (room < need || !fill(less, room - need, (int)(i + 1), text)) break;
+                less.op(ARRAY_CONST, 0);
+                const Edit both[2] = { { gi, i + 1, end - i - 1, &less }, { fi, last + 1, 0, &c } };
+                return apply(s, both);
+            }
+        }
+    }
+    return 0;
+}
+
 bool wanted(const char* name) { const char* e = getenv(name); return !(e && e[0] == '0'); }
 bool has(const uint8_t* file, size_t size, const char* text) {
     const size_t k = strlen(text);
@@ -211,10 +324,25 @@ bool has(const uint8_t* file, size_t size, const char* text) {
 
 int gt5p_script_patch(uint8_t* file, size_t size) {
     if (size < 64 || memcmp(file, "ADCH012", 8)) return 0;
-    if (!wanted("GT5P_PIT_KEEP_TIRES") || !has(file, size, "getHavingTireList") || !has(file, size, "get_tire_list")) return 0;
+    const bool tires = wanted("GT5P_PIT_KEEP_TIRES") && has(file, size, "getHavingTireList") && has(file, size, "get_tire_list");
+    const bool map = s_two.load() && has(file, size, "sLayoutSD") && has(file, size, "race_map_view_mode");
+    if (!tires && !map) return 0;
     Script s(file, size);
     if (!s.ok) { fprintf(stderr, "[script] a race script of %zu bytes was not understood: left as it is\n", size); return 0; }
-    const int done = keep_tires(s);
-    fprintf(stderr, "[script] pit stops can keep the tires: %d lists of %zu functions\n", done, s.fns.size());
+    int done = 0;
+    if (map) {
+        done = second_map(s);
+        if (done) s_has_two.store(true);
+        fprintf(stderr, "[script] a second map with the whole track: %s\n", done ? "yes" : "no place for it found");
+    }
+    if (tires) {
+        Script now(file, size);                      /* the map has moved things */
+        const int lists = now.ok ? keep_tires(now) : 0;
+        fprintf(stderr, "[script] pit stops can keep the tires: %d lists of %zu functions\n", lists, now.fns.size());
+        done += lists;
+    }
     return done;
 }
+
+void gt5p_script_second_map(bool on) { s_two.store(on); }
+bool gt5p_script_has_second_map(void) { return s_has_two.load(); }
