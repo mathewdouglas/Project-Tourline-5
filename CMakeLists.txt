@@ -487,6 +487,7 @@ add_executable(gt5p
     src/gt5p_early_geometry.cpp
     src/gt5p_car_gate.cpp
     src/gt5p_camera_keep.cpp
+    src/gt5p_unpack.cpp
     src/gt5p_done_watch.cpp
     src/gt5p_unpark.cpp
     src/gt5p_controls.cpp
@@ -653,6 +654,13 @@ if(NOT GT5P_CAMERA_KEEP_ERR)
     string(JSON GT5P_CAMERA_KEEP_2 GET "${GT5P_T}" camera_keep 2)
     set_source_files_properties(src/gt5p_camera_keep.cpp PROPERTIES COMPILE_DEFINITIONS
         "GT5P_CAMERA_KEEP_ADDRS=${GT5P_CAMERA_KEEP_0}u,${GT5P_CAMERA_KEEP_1}u,${GT5P_CAMERA_KEEP_2}u")
+endif()
+string(JSON GT5P_UNPACK_0 ERROR_VARIABLE GT5P_UNPACK_ERR GET "${GT5P_T}" unpack 0)
+if(NOT GT5P_UNPACK_ERR)
+    string(JSON GT5P_UNPACK_1 GET "${GT5P_T}" unpack 1)
+    string(JSON GT5P_UNPACK_2 GET "${GT5P_T}" unpack 2)
+    set_source_files_properties(src/gt5p_unpack.cpp PROPERTIES COMPILE_DEFINITIONS
+        "GT5P_UNPACK_ADDRS=${GT5P_UNPACK_0}u,${GT5P_UNPACK_1}u,${GT5P_UNPACK_2}u")
 endif()
 set_source_files_properties(src/gt5p_guest_timing.cpp PROPERTIES COMPILE_DEFINITIONS
     "GT5P_GUEST_TIMING_ADDRS=${GT5P_GUEST_TIMING_ADDRS}")
