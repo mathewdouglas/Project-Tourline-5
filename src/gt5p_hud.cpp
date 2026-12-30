@@ -11,7 +11,11 @@
  *
  * "race_display" in config/targets.json: the function, then a widget's fields: first child, shift, size factor, centre, the word
  * with the "has changed" bit, that bit, place (x, y, width, height), and where the text is from its name's record: 8 bytes in
- * (01.04), or 0 for through the pointer at +4 (02.11).
+ * (01.04), or 0 for through the pointer at +4 (02.11), the word and bit for "shown", and the word and bit that say it was changed
+ * (0: not needed).
+ *
+ * The second map is a copy made while the game still has the first one hidden, and the game knows nothing of it: it is shown and
+ * hidden with the first.
  *
  * GT5P_HUD = "map:x,y,size,show;tires:..." (pixels of a 1920x1080 page away from the usual place, percent, 0 hides). Unset: the
  * game's display, nothing is written. GT5P_HUD_EDIT=0: not hooked at all. GT5P_HUD_DBG=1: one line with the parts found. */
@@ -39,13 +43,13 @@ extern uint8_t* vm_base;
 }
 
 #ifndef GT5P_HUD_AT
-#define GT5P_HUD_AT 0, 0, 0, 0, 0, 0, 0, 0, 0
+#define GT5P_HUD_AT 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
 #endif
 
 namespace {
-constexpr uint32_t kAt[9] = { GT5P_HUD_AT };
+constexpr uint32_t kAt[13] = { GT5P_HUD_AT };
 constexpr uint32_t kFirst = kAt[1], kShift = kAt[2], kSize = kAt[3], kCentre = kAt[4], kChanged = kAt[5], kBit = kAt[6],
-                   kPlace = kAt[7], kText = kAt[8];
+                   kPlace = kAt[7], kText = kAt[8], kShown = kAt[9], kShownBit = kAt[10], kTold = kAt[11], kToldBit = kAt[12];
 constexpr uint32_t kName = 0x18, kParent = 0x48, kNext = 0x50;      /* the same in both versions */
 
 /* A part: the point it grows from (the corner or edge it sits at) and the widgets that belong to it, "container/widget". */
@@ -79,6 +83,10 @@ Wrote s_wrote[kCount][kEach];                                               /* t
 uint32_t rd(uint32_t a) { uint32_t v; memcpy(&v, vm_base + a, 4); return _byteswap_ulong(v); }
 float rf(uint32_t a) { const uint32_t v = rd(a); float f; memcpy(&f, &v, 4); return f; }
 void wf(uint32_t a, float f) { uint32_t v; memcpy(&v, &f, 4); v = _byteswap_ulong(v); memcpy(vm_base + a, &v, 4); }
+void set(uint32_t a, uint32_t bit, bool on) {
+    if (on) InterlockedOr((volatile LONG*)(vm_base + a), (LONG)_byteswap_ulong(bit));
+    else InterlockedAnd((volatile LONG*)(vm_base + a), (LONG)_byteswap_ulong(~bit));
+}
 bool there(uint32_t w) { return w >= 0x10000u && !(w & 3) && gt5p_vm::readable(vm_base, w, 0x200); }
 
 bool named(uint32_t w, const char* name, size_t n) {
@@ -124,7 +132,14 @@ void put(int part, uint32_t w, Wrote& k) {
     }
     if (shift[0] == k.by[0] && shift[1] == k.by[1] && size[0] == k.to[0] && size[1] == k.to[1]) return;
     for (int i = 0; i < 2; i++) { wf(w + kShift + 4 * i, k.by[i]); wf(w + kSize + 4 * i, k.to[i]); }
-    InterlockedOr((volatile LONG*)(vm_base + w + kChanged), (LONG)_byteswap_ulong(kBit));
+    set(w + kChanged, kBit, true);
+}
+
+void show_as(uint32_t w, uint32_t other) {
+    const bool on = (rd(other + kShown) & kShownBit) != 0;
+    if (((rd(w + kShown) & kShownBit) != 0) == on) return;
+    set(w + kShown, kShownBit, on);
+    if (kTold) set(w + kTold, kToldBit, true);
 }
 
 /* r3 the page's first widget. */
@@ -140,6 +155,7 @@ void draw_hook(ppu_context* c) {
                 for (int j = 0; j < kEach && kParts[i].widgets[j]; j++) {
                     const uint32_t w = find(page, kParts[i].widgets[j]);
                     if (w) put(i, w, s_wrote[i][j]); else s_wrote[i][j].w = 0;
+                    if (w && i == GT5P_HUD_MAP2 && s_wrote[0][0].w) show_as(w, s_wrote[0][0].w);      /* 0: the first map */
                 }
             static uint32_t told;
             static const bool dbg = [] { const char* e = getenv("GT5P_HUD_DBG"); return e && e[0] == '1'; }();

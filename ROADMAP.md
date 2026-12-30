@@ -27,8 +27,8 @@
 
 Not planned for a version yet. Each needs a look at the game's own code first.
 
-- Two maps in a race (a small one that turns with the car, and the whole track), and a race display whose parts can be moved, resized and hidden.
-- Pit stops: keep the tyres that are on the car, and end refuelling early.
+- Two maps in a race and a race display whose parts can be moved, resized and hidden: being made for 0.9.0.
+- Pit stops that keep the tyres that are on the car, and refuelling that can be ended early: being made for 0.9.0.
 
 ---
 

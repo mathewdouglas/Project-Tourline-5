@@ -22,7 +22,7 @@ MAIN = r'''
 #include "gt5p_hud.h"
 #include "gt5p_hud_text.h"
 static const uint32_t K[] = { GT5P_HUD_AT };
-enum { FN, FIRST, SHIFT, SCALE, CENTRE, CHANGED, BIT, PLACE, TEXT };
+enum { FN, FIRST, SHIFT, SCALE, CENTRE, CHANGED, BIT, PLACE, TEXT, SHOWN, SHOWN_BIT, TOLD, TOLD_BIT };
 static bool two_wanted, two_there; void gt5p_script_second_map(bool on) { two_wanted = on; } bool gt5p_script_has_second_map(void) { return two_there; }
 extern "C" {
 typedef struct { uint64_t addr; void (*func)(ppu_context*); const char* name; } func_entry;
@@ -95,13 +95,17 @@ int main() {
     const uint32_t work = widget(page, "DivWork", 0, 0, 1920, 1080, .5f, .5f), two = widget(work, "MapClip", 20, 160, 400, 400, .5f, .5f);
     CHECK(!two_wanted);
     gt5p_hud_read("map2:0,0,100,1"); CHECK(two_wanted); two_there = true; hook(&c);
+    CHECK(!(r32(two + K[SHOWN]) & K[SHOWN_BIT]) && !(K[TOLD] && r32(two + K[TOLD])));        /* hidden, as the first one is */
+    w32(map + K[SHOWN], r32(map + K[SHOWN]) | K[SHOWN_BIT]); const uint32_t others = r32(two + K[SHOWN]); hook(&c);
+    CHECK(r32(two + K[SHOWN]) == (others | K[SHOWN_BIT]) && (!K[TOLD] || r32(two + K[TOLD]) == K[TOLD_BIT]));
+    w32(map + K[SHOWN], r32(map + K[SHOWN]) & ~K[SHOWN_BIT]); hook(&c); CHECK(r32(two + K[SHOWN]) == others);
     CHECK(near_(at(two, 0, 1), 1888) && near_(at(two, 0, 0), 1588) && near_(at(two, 1, 1), 1052) && near_(at(two, 1, 0), 752) && near_(at(map, 0, 0), 20));
     gt5p_hud_read("map2:-10,-20,200,1"); hook(&c); CHECK(near_(at(two, 0, 1), 1878) && near_(at(two, 0, 0), 1278) && near_(at(two, 1, 1), 1032));
     gt5p_hud_read(""); CHECK(!two_wanted); hook(&c); hook(&c); CHECK(rf(two + K[SCALE]) == 0);            /* a map that is there stays hidden */
     GT5PHud m; m.read("map2:0,0,100,1"); CHECK(m.text() == "map2:0,0,100,1"); m.read("map2:0,0,100,0"); CHECK(m.text().empty());
 
     gt5p_hud_read("map:5,5"); w32(page + K[FIRST], map); hook(&c); CHECK(near_(rf(map + K[SHIFT]), 0));    /* not the page's first */
-    c.gpr[3] = 0x7000; hook(&c); c.gpr[3] = 0; hook(&c); CHECK(drawn == 15);
+    c.gpr[3] = 0x7000; hook(&c); c.gpr[3] = 0; hook(&c); CHECK(drawn == 17);
 
     GT5PHud h; h.read("map:1,2,300,1;fuel:-5,0,100,0;lap:99999,-99999,9999,7;names:4,4,50,1;dials:x;time:3");
     CHECK(h.text() == "map:1,2,300,1;fuel:-5,0,100,0;lap:1920,-1080,300,1");

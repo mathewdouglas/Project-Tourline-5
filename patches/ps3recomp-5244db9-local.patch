@@ -6162,7 +6162,7 @@ index 0000000..e8aa9f7
 +
 +#endif
 diff --git a/libs/filesystem/cellFs.c b/libs/filesystem/cellFs.c
-index 5166a47..07fbe17 100644
+index 5166a47..bed542c 100644
 --- a/libs/filesystem/cellFs.c
 +++ b/libs/filesystem/cellFs.c
 @@ -6,6 +6,7 @@
@@ -6465,7 +6465,7 @@ index 5166a47..07fbe17 100644
      if (access == CELL_FS_O_RDONLY) {
          return "rb";
      } else if (access == CELL_FS_O_WRONLY) {
-@@ -404,16 +597,734 @@ static void ensure_parent_dirs(const char* path)
+@@ -404,16 +597,739 @@ static void ensure_parent_dirs(const char* path)
   * File operations
   * -----------------------------------------------------------------------*/
  
@@ -6903,9 +6903,14 @@ index 5166a47..07fbe17 100644
 +    return 0;
 +}
 +
-+static u64 vw_host_size(FILE* fp)
++/* written: the stream is one we write, so what stdio still holds counts. A stream that is only read must not be
++ * flushed: C leaves that undefined, and Wine's msvcrt drops the bytes it had read ahead without going back in the
++ * file, so the next read starts too late (music stopped after a second there). PS3_FS_READ_FLUSH=1: as before. */
++static u64 vw_host_size(FILE* fp, int written)
 +{
-+    fflush(fp);
++    static int s_all = -1;
++    if (s_all < 0) { const char* e = getenv("PS3_FS_READ_FLUSH"); s_all = e && *e == '1'; }
++    if (written || s_all) fflush(fp);
 +#ifdef _WIN32
 +    return (u64)_filelengthi64(_fileno(fp));
 +#else
@@ -6936,7 +6941,7 @@ index 5166a47..07fbe17 100644
 +    if (end < (s64)n) return;
 +    memcpy(tl_rd.copy, gptr((void*)(uintptr_t)buf), (size_t)n);
 +    tl_rd.buf = buf; tl_rd.n = n; tl_rd.voff = (u64)end - n;
-+    tl_rd.vsize = vw_host_size(s->host_fp);
++    tl_rd.vsize = vw_host_size(s->host_fp, 0);
 +    snprintf(tl_rd.vol, sizeof tl_rd.vol, "%s", s->path);
 +    tl_rd.valid = 1;
 +}
@@ -7045,7 +7050,7 @@ index 5166a47..07fbe17 100644
 + * other is written out. Closes host_fp. */
 +static void vw_close(FsFileSlot* s)
 +{
-+    if (s->vw_state == 1 && s->vw_len >= VW_MIN_SIZE && vw_host_size(s->host_fp) == s->vw_len) {
++    if (s->vw_state == 1 && s->vw_len >= VW_MIN_SIZE && vw_host_size(s->host_fp, 1) == s->vw_len) {
 +        char host_path[CELL_FS_MAX_FS_PATH_LENGTH];
 +        volmap_record rec;
 +        memset(&rec, 0, sizeof rec);
@@ -7200,7 +7205,7 @@ index 5166a47..07fbe17 100644
      if (translate_path(gpath(path), host_path, sizeof(host_path)) != 0) {
          /* gpath(), not the raw parameter: `path` is a GUEST address, and
           * printing it as a host string faults. The failure path was
-@@ -421,12 +1332,55 @@ s32 cellFsOpen(const char* path, s32 flags, CellFsFd* fd, const void* arg, u64 s
+@@ -421,12 +1337,55 @@ s32 cellFsOpen(const char* path, s32 flags, CellFsFd* fd, const void* arg, u64 s
          printf("[cellFs] Open: no path mapping for '%s'\n", gpath(path));
          return (s32)CELL_ENOENT;
      }
@@ -7256,7 +7261,7 @@ index 5166a47..07fbe17 100644
      const char* mode = flags_to_mode(flags);
      FILE* fp = fopen(host_path, mode);
  
-@@ -459,6 +1413,9 @@ s32 cellFsOpen(const char* path, s32 flags, CellFsFd* fd, const void* arg, u64 s
+@@ -459,6 +1418,9 @@ s32 cellFsOpen(const char* path, s32 flags, CellFsFd* fd, const void* arg, u64 s
  
      *(CellFsFd*)gptr(fd) = (CellFsFd)ps3_bswap32((u32)slot);   /* guest reads the fd big-endian */
      printf("[cellFs] Open: fd=%d -> '%s'\n", slot, host_path);
@@ -7266,7 +7271,7 @@ index 5166a47..07fbe17 100644
      return CELL_OK;
  }
  
-@@ -467,13 +1424,43 @@ s32 cellFsClose(CellFsFd fd)
+@@ -467,13 +1429,43 @@ s32 cellFsClose(CellFsFd fd)
  {
      printf("[cellFs] Close(fd=%d)\n", fd);
  
@@ -7314,7 +7319,7 @@ index 5166a47..07fbe17 100644
      s_files[fd].in_use = 0;
  
      return CELL_OK;
-@@ -490,17 +1477,67 @@ s32 cellFsRead(CellFsFd fd, void* buf, u64 nbytes, u64* nread)
+@@ -490,17 +1482,67 @@ s32 cellFsRead(CellFsFd fd, void* buf, u64 nbytes, u64* nread)
  
      u64 bytes_read = 0;
  
@@ -7384,7 +7389,7 @@ index 5166a47..07fbe17 100644
            { printf("[cellFs] Read(fd=%d, buf=0x%08X, %llu bytes) -> %llu", fd,
                     (uint32_t)(uintptr_t)buf,
                     (unsigned long long)nbytes, (unsigned long long)bytes_read);
-@@ -515,6 +1552,37 @@ s32 cellFsRead(CellFsFd fd, void* buf, u64 nbytes, u64* nread)
+@@ -515,6 +1557,37 @@ s32 cellFsRead(CellFsFd fd, void* buf, u64 nbytes, u64* nread)
              }
              printf("\n"); } }
  
@@ -7422,7 +7427,7 @@ index 5166a47..07fbe17 100644
      if (nread)
          *(u64*)gptr(nread) = ps3_bswap64(bytes_read);
  
-@@ -532,9 +1600,40 @@ s32 cellFsWrite(CellFsFd fd, const void* buf, u64 nbytes, u64* nwrite)
+@@ -532,9 +1605,40 @@ s32 cellFsWrite(CellFsFd fd, const void* buf, u64 nbytes, u64* nwrite)
  
      u64 bytes_written = 0;
  
@@ -7463,7 +7468,7 @@ index 5166a47..07fbe17 100644
      }
  
      if (nwrite)
-@@ -549,7 +1648,33 @@ s32 cellFsLseek(CellFsFd fd, s64 offset, s32 whence, u64* pos)
+@@ -549,7 +1653,33 @@ s32 cellFsLseek(CellFsFd fd, s64 offset, s32 whence, u64* pos)
      if (fd < 0 || fd >= MAX_OPEN_FILES || !s_files[fd].in_use)
          return CELL_FS_ERROR_EBADF;
  
@@ -7498,7 +7503,7 @@ index 5166a47..07fbe17 100644
          int host_whence = SEEK_SET;
          if (whence == CELL_FS_SEEK_CUR) host_whence = SEEK_CUR;
          if (whence == CELL_FS_SEEK_END) host_whence = SEEK_END;
-@@ -585,11 +1710,29 @@ s32 cellFsFstat(CellFsFd fd, CellFsStat* sb)
+@@ -585,11 +1715,29 @@ s32 cellFsFstat(CellFsFd fd, CellFsStat* sb)
      CellFsStat* sbh = (CellFsStat*)gptr(sb);
      if (!sbh) return CELL_EFAULT;
  
@@ -7516,7 +7521,7 @@ index 5166a47..07fbe17 100644
 +    }
 +#endif
 +    if (s_files[fd].host_fp && s_files[fd].vw_state == 1 &&
-+        vw_host_size(s_files[fd].host_fp) < s_files[fd].vw_len)
++        vw_host_size(s_files[fd].host_fp, 1) < s_files[fd].vw_len)
 +        vw_flush(&s_files[fd]);
      if (s_files[fd].host_fp) {
  #ifdef _WIN32
@@ -7528,7 +7533,7 @@ index 5166a47..07fbe17 100644
              fill_cellfs_stat(sbh, &hst);
              return CELL_OK;
          }
-@@ -597,6 +1740,8 @@ s32 cellFsFstat(CellFsFd fd, CellFsStat* sb)
+@@ -597,6 +1745,8 @@ s32 cellFsFstat(CellFsFd fd, CellFsStat* sb)
          int file_no = fileno(s_files[fd].host_fp);
          HOST_STAT_T hst;
          if (HOST_FSTAT(file_no, &hst) == 0) {
@@ -7537,7 +7542,7 @@ index 5166a47..07fbe17 100644
              fill_cellfs_stat(sbh, &hst);
              return CELL_OK;
          }
-@@ -615,6 +1760,7 @@ s32 cellFsFstat(CellFsFd fd, CellFsStat* sb)
+@@ -615,6 +1765,7 @@ s32 cellFsFstat(CellFsFd fd, CellFsStat* sb)
  s32 cellFsStat(const char* path, CellFsStat* sb)
  {
      printf("[cellFs] Stat(path='%s')\n", gpath(path) ? gpath(path) : "<null>");
@@ -7545,7 +7550,7 @@ index 5166a47..07fbe17 100644
  
      if (!path || !sb)
          return CELL_EFAULT;
-@@ -622,13 +1768,26 @@ s32 cellFsStat(const char* path, CellFsStat* sb)
+@@ -622,13 +1773,26 @@ s32 cellFsStat(const char* path, CellFsStat* sb)
      char host_path[CELL_FS_MAX_FS_PATH_LENGTH];
      if (translate_path(gpath(path), host_path, sizeof(host_path)) != 0)
          return (s32)CELL_ENOENT;
@@ -7572,7 +7577,7 @@ index 5166a47..07fbe17 100644
      /* Fill a host-local struct, then copy into guest memory: `sb` is a guest
       * address, so fill_cellfs_stat writing through it directly faults. */
      {
-@@ -655,6 +1814,13 @@ s32 cellFsTruncate(const char* path, u64 size)
+@@ -655,6 +1819,13 @@ s32 cellFsTruncate(const char* path, u64 size)
      if (translate_path(gpath(path), host_path, sizeof(host_path)) != 0)
          return (s32)CELL_ENOENT;
  
@@ -7586,7 +7591,7 @@ index 5166a47..07fbe17 100644
  #ifdef _WIN32
      HANDLE hFile = CreateFileA(host_path, GENERIC_WRITE, 0, NULL,
                                 OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
-@@ -682,7 +1848,11 @@ s32 cellFsFtruncate(CellFsFd fd, u64 size)
+@@ -682,7 +1853,11 @@ s32 cellFsFtruncate(CellFsFd fd, u64 size)
      if (fd < 0 || fd >= MAX_OPEN_FILES || !s_files[fd].in_use)
          return CELL_FS_ERROR_EBADF;
  
@@ -7598,7 +7603,7 @@ index 5166a47..07fbe17 100644
          fflush(s_files[fd].host_fp);
  #ifdef _WIN32
          int file_no = _fileno(s_files[fd].host_fp);
-@@ -696,6 +1866,41 @@ s32 cellFsFtruncate(CellFsFd fd, u64 size)
+@@ -696,6 +1871,41 @@ s32 cellFsFtruncate(CellFsFd fd, u64 size)
      return CELL_OK;
  }
  
@@ -7640,7 +7645,7 @@ index 5166a47..07fbe17 100644
  /* NID: 0xC1C507E7 */
  s32 cellFsGetBlockSize(const char* path, u64* sector_size, u64* block_size)
  {
-@@ -735,6 +1940,25 @@ s32 cellFsGetFreeSize(const char* path, u32* block_size, u64* free_block_count)
+@@ -735,6 +1945,25 @@ s32 cellFsGetFreeSize(const char* path, u32* block_size, u64* free_block_count)
      }
  #endif
  
@@ -7666,7 +7671,7 @@ index 5166a47..07fbe17 100644
      if (free_block_count) vm_write64((u32)(uintptr_t)free_block_count, free_blocks);
  
      return CELL_OK;
-@@ -869,7 +2093,32 @@ s32 cellFsClosedir(CellFsDir fd)
+@@ -869,7 +2098,32 @@ s32 cellFsClosedir(CellFsDir fd)
  {
      printf("[cellFs] Closedir(fd=%d)\n", fd);
  
@@ -7700,7 +7705,7 @@ index 5166a47..07fbe17 100644
          return CELL_FS_ERROR_EBADF;
  
  #ifdef _WIN32
-@@ -926,6 +2175,7 @@ s32 cellFsRename(const char* from, const char* to)
+@@ -926,6 +2180,7 @@ s32 cellFsRename(const char* from, const char* to)
      char host_from[CELL_FS_MAX_FS_PATH_LENGTH];
      char host_to[CELL_FS_MAX_FS_PATH_LENGTH];
  
@@ -7708,7 +7713,7 @@ index 5166a47..07fbe17 100644
      if (translate_path(gpath(from), host_from, sizeof(host_from)) != 0)
          return (s32)CELL_ENOENT;
      if (translate_path(gpath(to), host_to, sizeof(host_to)) != 0)
-@@ -933,6 +2183,23 @@ s32 cellFsRename(const char* from, const char* to)
+@@ -933,6 +2188,23 @@ s32 cellFsRename(const char* from, const char* to)
  
      ensure_parent_dirs(host_to);
  
@@ -7732,7 +7737,7 @@ index 5166a47..07fbe17 100644
      if (rename(host_from, host_to) != 0) {
          printf("[cellFs] Rename: rename('%s', '%s') failed: %s\n",
                 host_from, host_to, strerror(errno));
-@@ -954,6 +2221,7 @@ s32 cellFsUnlink(const char* path)
+@@ -954,6 +2226,7 @@ s32 cellFsUnlink(const char* path)
      if (translate_path(gpath(path), host_path, sizeof(host_path)) != 0)
          return (s32)CELL_ENOENT;
  
@@ -118913,7 +118918,7 @@ index 4f82063..e1139b0 100644
 +    return st;
 +}
 diff --git a/runtime/syscalls/lv2_register.c b/runtime/syscalls/lv2_register.c
-index bcb1df4..3e63bb9 100644
+index bcb1df4..8bad2ba 100644
 --- a/runtime/syscalls/lv2_register.c
 +++ b/runtime/syscalls/lv2_register.c
 @@ -88,7 +88,7 @@ static int64_t sys_tty_write(ppu_context* ctx)
@@ -118997,16 +119002,18 @@ index bcb1df4..3e63bb9 100644
                    fprintf(stderr, "[spu-speed] tid=0x%X %llu insns in %.3f s = %.1f M/s%c",
                            t->tid, (unsigned long long)g_spu_interp_steps, sec,
                            sec > 0 ? g_spu_interp_steps / sec / 1e6 : 0.0, 10); } }
-@@ -1452,10 +1454,11 @@ static int64_t sys_spu_thread_write_spu_mb_handler(ppu_context* ctx)
+@@ -1451,11 +1453,12 @@ static int64_t sys_spu_thread_write_spu_mb_handler(ppu_context* ctx)
+          * ponytail: reports success for a word it could not deliver. The
           * real fix is resident SPU threads, or a printf port that resolves
           * to its thread; this is the floor until one of those exists. */
-         static int warned = 0;
+-        static int warned = 0;
 -        if (warned++ < 8) {
-+        if ((warned < 8 && ++warned) || (warned & (warned - 1)) == 0) {
++        static unsigned warned = 0;                      /* the first eight, then at 16, 32, 64 ... */
++        if (++warned <= 8 || (warned & (warned - 1)) == 0) {
              fprintf(stderr, "[SPU] write_spu_mb: thread 0x%X not found -- "
 -                            "dropping the word and reporting CELL_OK, as the "
 -                            "unimplemented stub did\n", tid);
-+                            "dropping the word 0x%X (lr=0x%08X, #%d) and reporting "
++                            "dropping the word 0x%X (lr=0x%08X, #%u) and reporting "
 +                            "CELL_OK, as the unimplemented stub did\n",
 +                    tid, val, (uint32_t)ctx->lr, warned);
              fflush(stderr);

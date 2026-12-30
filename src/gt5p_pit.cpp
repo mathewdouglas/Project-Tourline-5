@@ -20,7 +20,8 @@
  *
  * GT5P_PIT_GO=0: as the game does. 2: also a line for every stop.
  * GT5P_PIT_TEST=<s>: that many seconds into a race the player's car is told to pit, as B-Spec's "Pit in" tells its driver.
- * Only the game's AI listens (GT5P_AI_DRIVER=2). A test. */
+ * Only the game's AI listens (GT5P_AI_DRIVER=2). A race without pit stops gets them (its
+ * rules are asked before the crew is loaded). A test. */
 #ifdef GT5P_PIT_AT
 #include "ppu_context.h"
 #include <atomic>
@@ -60,8 +61,12 @@ float rdf(uint32_t a) { const uint32_t v = rd32(a); float f; memcpy(&f, &v, 4); 
 
 /* The race's one-message letter box for a driver: what (5: pit in; 0: empty), which car. */
 constexpr uint32_t kMessage = 0x970, kPitIn = 5;
-void test_pit_in(uint32_t race) {
+int test_at() {
     static const int at = [] { const char* e = getenv("GT5P_PIT_TEST"); return e ? atoi(e) : 0; }();
+    return at;
+}
+void test_pit_in(uint32_t race) {
+    const int at = test_at();
     static uint32_t told;
     static uint64_t from, before;
     static bool runs;
@@ -95,6 +100,20 @@ extern "C" int gt5p_pit_order(void* c) {
     if (mode() == 2) {
         const uint8_t* o = vm_base + (uint32_t)ctx->gpr[5];
         fprintf(stderr, "[pit] car %d: tires %d and %d, %d litres ordered\n", car, (int8_t)o[1], (int8_t)o[2], o[5]);
+    }
+    return 0;
+}
+
+/* Whether a race has pit stops (r3: its rules). Always lets the game's function run. */
+extern "C" int gt5p_pit_rules(void* c) {
+    constexpr uint32_t kPits = 0x4E, kFuel = 0x54, kTire = 0x55;      /* pit stops, how fast fuel and tires go; the same in both versions */
+    if (test_at() <= 0) return 0;
+    const uint32_t at = (uint32_t)((ppu_context*)c)->gpr[3], rules = there(at, 4) ? rd32(at) : 0;
+    if (rules && there(rules, 0x60) && !vm_base[rules + kPits]) {
+        fprintf(stderr, "[pit] test: a race without pit stops gets them (fuel %d, tires %d)\n", (int8_t)vm_base[rules + kFuel], (int8_t)vm_base[rules + kTire]);
+        vm_base[rules + kPits] = 1;
+        if ((int8_t)vm_base[rules + kFuel] <= 0) vm_base[rules + kFuel] = 10;
+        if ((int8_t)vm_base[rules + kTire] <= 0) vm_base[rules + kTire] = 1;
     }
     return 0;
 }
@@ -153,6 +172,7 @@ extern "C" unsigned gt5p_pit_gain(void) { return s_gain.load(std::memory_order_r
 extern "C" void gt5p_pit_go(void) { if (s_gain.load()) s_go.store(true); }
 #else
 extern "C" int gt5p_pit_order(void*) { return 0; }
+extern "C" int gt5p_pit_rules(void*) { return 0; }
 extern "C" int gt5p_pit_step(void*) { return 0; }
 extern "C" unsigned gt5p_pit_gain(void) { return 0; }
 extern "C" void gt5p_pit_go(void) {}

@@ -5,6 +5,16 @@ versions follow [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- **Your own race display (`01.04` and `2.11`):** move, resize or hide the map, dials, tires, fuel, times, the list of drivers and the rest, in `F1` > Race display. It changes while you race.
+- **A second map with the whole track,** next to the small one that turns with the car (`F1` > Race display > Part > Map of the whole track; turn it on before a race).
+- **Pit stops:** "Don't Change" in the tire lists keeps the tires that are on the car (`GT5P_PIT_KEEP_TIRES=0` goes back), and Triangle ends the refuelling, so you leave with the fuel that is in by then (`GT5P_PIT_GO=0` goes back, `F1` > Controllers has the button).
+
+### Fixed
+
+- Linux (Wine): music no longer stops after about a second (`PS3_FS_READ_FLUSH=1` goes back). Not tested on Linux with this version yet.
+
 ## [0.8.13] - 2026-12-31
 
 ### Performance
