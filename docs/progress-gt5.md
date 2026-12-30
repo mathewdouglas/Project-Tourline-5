@@ -1,5 +1,11 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-31, `feature/0.8.13`: release run of 0.8.13 (`2b1b8d1b`, fresh profiles, ZIP SHA-256 `401cd968...`), published. Scan label accepted by the user.**
+
+- **Gate:** PASS. 60-frame digest, 600 of 600 frames, B0 golden; Monza 01.04 59.93 FPS (0.8.8: 59.94), solo 59.94 (59.95), Monza 02.11 59.87 (59.46); the game's CPU part of a picture on 02.11 7.75 ms (8.7). One frame in flight 59.93 and 59.63.
+- **Scan:** Webroot's `W32.Malware.gen` on the ZIP and both engines, as always. Nothing on `tourline5.exe` and the DLLs: Microsoft's label on `pt5_upscale_xess.dll` of 0.8.12 did not come back.
+- **For the next run:** T3 Code clears secret files after about a day, so the scan stops with a missing key file when a release takes longer. Ask for the VirusTotal key shortly before the scan.
+
 **2026-12-31, `feature/0.8.13`: the debug export has all settings; the first release run of 0.8.13 (`befc1a84`) stopped.**
 
 - **Debug export (`GT5P_DEBUG_SETTINGS`, 1; `0` as before):** `gt5p_settings.toml` is in the ZIP with the player name taken out, and `report.txt` lists every variable of ours, in two parts: set before the game started (these win over the file) and set since. The hand-kept list had missed about 55 settings of the F1 page. Other programs' variables stay out.
