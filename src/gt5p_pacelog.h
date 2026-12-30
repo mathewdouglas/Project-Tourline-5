@@ -36,7 +36,7 @@ struct gt5p_pace {
     {
         if (x.wait > x.ms * 0.3) return "waited for a shader";
         if (x.gpu > x.ms * 0.8) return "the graphics card was busy";
-        if (x.free < 0.05) return x.own < 0.7 ? "other programs used the processor" : "the processor was full";
+        if (x.free < 0.10) return x.own < 0.7 ? "other programs used the processor" : "the processor was full";
         if (x.mb > 32.0) return "many textures at once";
         return "the game itself, or the disk";
     }
@@ -54,7 +54,7 @@ struct gt5p_pace {
             unsigned left = n / 100 ? n / 100 : 1; int b = BINS - 1;
             for (; b > 0; b--) { if (hist[b] >= left) break; left -= hist[b]; }
             int o = snprintf(t, size, "%.0f to %.0f s of the race: %.1f FPS, the slowest hundredth over %.1f ms, %u long, processor %.0f%% (game %.0f%%), graphics card %.1f ms, sound ran dry %u times",
-                             race - sum.ms / 1000.0, race, n * 1000.0 / sum.ms, b / 4.0, count, 100.0 * (1.0 - sum.free / sum.ms), 100.0 * sum.own / sum.ms, sum.gpu / n, sum.dry);
+                             race - sum.ms / 1000.0 > 0.5 ? race - sum.ms / 1000.0 : 0.0, race, n * 1000.0 / sum.ms, b / 4.0, count, 100.0 * (1.0 - sum.free / sum.ms), 100.0 * sum.own / sum.ms, sum.gpu / n, sum.dry);
             for (int i = 0; i < 3 && worst[i].ms > 0 && o > 0 && (size_t)o < size; i++) {
                 char d[300]; describe(worst[i], d, sizeof d);
                 o += snprintf(t + o, size - (size_t)o, "; %s", d);
