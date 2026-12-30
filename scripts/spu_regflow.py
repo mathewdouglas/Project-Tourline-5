@@ -212,7 +212,7 @@ class Image:
         """body: the image's bytes, loaded at LS address base. entries: where code outside the image comes in."""
         self.path = path; self.known = known; self.body = body; self.base = base; self.ent = set(entries)
         self.prefix, self.pieces, self.bad = parse_file(path); self.src = self.pieces; self.keep = {}
-        self.words = set(); self.tab = {}; bad = set(); self.loose = set(); self.mut = set(); self.kq = {}; self.sp16 = known
+        self.words = set(); self.tab = {}; bad = set(); self.loose = set(); self.mut = set(); self.kq = {}; self.sp16 = known; seen = 0
         while True:                                 # until no more tables turn up, then with what is known about the calls
             self.pieces = self.src; nmut = len(self.mut), self.sp16
             self.consts(); self.build(); new = self.tables(body, base)
@@ -223,7 +223,8 @@ class Image:
             tt = {x for v in new.values() for x in v}
             loose = {a for a, st in self.pieces.items() if st and a not in self.calls and a not in self.jt and a not in self.rets and a not in self.words
                      and a not in tt and a not in self.ent and not (len(st) == 1 and st[0][0] == "jmp")}
-            if lost or new != self.tab or loose != self.loose or (len(self.mut), self.sp16) != nmut:
+            if lost or new != self.tab or loose != self.loose or (len(self.mut), self.sp16) != nmut or len(self.words) != seen:
+                seen = len(self.words)
                 self.tab = {a: v for a, v in new.items() if a not in lost}; self.loose = loose; continue
             done = bool(self.keep); self.solve()
             if done: break
@@ -355,7 +356,10 @@ class Image:
             o = a - base
             return int.from_bytes(body[o:o + 4], "big") if 0 <= o <= len(body) - 4 else None
         P = self.pieces; lo, hi = min(P), max(P)
-        self.words = {w for o in range(0, len(body) - 3, 4) for w in [int.from_bytes(body[o:o + 4], "big")] if w in P and lo < w}
+        # Pointers: words of the image, and addresses the code makes itself (ila) of pieces that something else leads to
+        # as well: a call by name (02.11's scene calls 18B88 by name and through such a pointer, and only the second reads
+        # what it returns), or the padding in front of a procedure, which runs into it.
+        self.words = self.taken & (self.calls | self.jt) | {w for o in range(0, len(body) - 3, 4) for w in [int.from_bytes(body[o:o + 4], "big")] if w in P and lo < w}
         self.nrel = 0; found = {}
         for a, st in P.items():
             if not st: continue
@@ -1038,7 +1042,7 @@ TARGETS = (
 )
 # What these call through pointers puts values into registers it never set (three words of four), so leftovers of the
 # caller end up in local store: every register has to be right at such a call.
-CALLS_READ_ALL = {"b01673D80"}
+CALLS_READ_ALL = {"b01673D80", "b014D6D00"}  # the same program in 01.04 and 02.11
 MARK = "/* spu_regflow "
 
 def before_merge(folder):
