@@ -1,5 +1,25 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-30, `perf/0.8.12-spu`: registers over the whole scene program (`b0173BF00`), offline: exact, 12% less time. Below the 20% asked for beforehand. Not in the build.**
+
+- **What was built:** `scripts/spu_regflow.py` reads the lifted program and writes one C function for each of its 682 procedures. A register lives in a local (a 32-bit one when only word 0 is
+  read); `ctx->gpr[]` is written only where a call, a return or an interrupt can read it. Jump tables are read from the image, the interrupt on/off sequences (`brsl .+4; ai; bid`) are followed.
+  The old pieces stay as the way out for interrupts and jumps nobody can predict. `GT5P_SPU_WHOLE` (1, `0` old, `3` follows `GT5P_AB`) exists only in code this script has made; no build step runs it yet.
+- **Exact:** `scripts/test/spu_whole_replay.py` plays 30 jobs recorded at a crowded Monza (0.8.11). 26 can be played (an interrupt falls into the other four), all 26 with the same transfers and bytes;
+  208 of 208 with rubbish in every register taken for dead and jumps out at random places.
+- **Two mistakes the recordings found:** what a procedure reads and what its callers read of its results have to be solved together (small functions looked as if they read nothing);
+  and saves of registers no caller needs cannot be left out, because W6 reads stack it never wrote. So all of local store stays the same, not only the results.
+- **Speed, both forms with a profile from the same jobs:** 17.2 to 15.1 Mcycles over the 26 jobs, 12% less (three comparisons: 10.6 to 12.2%). Without profiles 17%: most of that was the profile the new code does not have.
+  Register stores fell from 24% to 10% of the samples. What is left is loads that wait for loads and no hot place at all (the hottest 40 instructions have 1.4%).
+- **Why Killzone gained more (hypothesis):** their starting point had every register in memory. Ours already keeps them in locals inside each merged block (`spu_w6_merge.py`).
+- **Worth, estimated:** 12% of 24 to 31 Mcycles is 3 to 4 of about 220 a picture, 1.5%. One race with `GT5P_AB` decides whether it goes on.
+- **Ideas from a second review, checked:**
+  - "The multiply-add helpers work one lane at a time": not so. `spu_fma`, `spu_fms` and `spu_fnms` compile to two-lane `cvtps2pd`/`mulpd`/`addpd`.
+  - Folding `fi(frest)` into a division is not bit-exact. Not done.
+  - Windows stack cookies (`/GS`) are in all lifted SPU code; without them the old scene code is about 1% faster on the recordings. Not changed yet.
+  - Short transfers: the scene program's 24,000 small reads a picture take about 125 cycles each (2026-12-25). `SPU_MFC_FAST` is a short path for them, parked at +0.96 +/- 2.56 FPS; to be asked again with `GT5P_AB`.
+  - Not copying program code nobody reads: 1,640 loads a picture, 13.7 MB, 2.6 Mcycles (2026-12-25). At most 1.2%, and a wrong list of read bytes would be silent. First: which programs they are.
+
 **2026-12-30, `perf/spu-whole-program`: K2XPC and K3XPC (Killzone 2 and 3) read for ideas. Nothing built or run. Their repositories have no licence: learn from the documents, copy no code.**
 
 - **Their speeds are not ours to compare directly:** 208 to 245 FPS on an i7-13700KF and RTX 3080 (K2XPC, Corinth Sands); held to four fast cores 104 to 108 at 720p.
