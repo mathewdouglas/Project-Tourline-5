@@ -8,8 +8,6 @@
  * steps, so other guest threads run while the SPUs finish. Waking costs at
  * most about one step (GT5P_SPIN_SLEEP_US, default 100, 10..2000).
  * GT5P_SPIN_YIELD=0: pause only, close to the original spin.
- * GT5P_SPIN_KEEP_US=<us> (0, test): goes on yielding for that long before the
- * first sleep; GT5P_SPIN_KEEP_AB=1: only in the second state of GT5P_AB.
  *
  * GT5P_SPIN_PROF=1 (measurement): per host thread, every 5 s, the calls and
  * the thread's own CPU cycles (QueryThreadCycleTime) spent here in each phase
@@ -52,22 +50,15 @@ static void spin_prof_add(int phase, unsigned long long c0, unsigned long long w
     t_sp = SpinProf{}; t_sp.last_ms = now; t_sp.thr_cyc0 = c1;
 }
 
-extern "C" volatile int g_ps3_ab;   /* spu_coherency.c */
 extern "C" void gt5p_spin_pause(uint32_t* n)
 {
-    static int yield = -1, keep_ab = 0;
-    static unsigned long long keep_us;
+    static int yield = -1;
     static LONGLONG step_100ns;
     if (yield < 0) {
         const char* s = getenv("GT5P_SPIN_SLEEP_US");
         long us = s ? atol(s) : 100;
         step_100ns = (us < 10 ? 10 : us > 2000 ? 2000 : us) * 10;
         const char* e = getenv("GT5P_SPIN_YIELD");
-        const char* k = getenv("GT5P_SPIN_KEEP_US");
-        keep_us = k ? strtoull(k, nullptr, 10) : 0;
-        if (keep_us > 20000) keep_us = 20000;
-        const char* a = getenv("GT5P_SPIN_KEEP_AB");
-        keep_ab = a && *a == '1';
         yield = !(e && *e == '0');
     }
     const int prof = spin_prof_on();
@@ -76,12 +67,6 @@ extern "C" void gt5p_spin_pause(uint32_t* n)
     const uint32_t i = (*n)++;
     if (!yield || i < 32) { _mm_pause(); if (prof) spin_prof_add(0, c0, w0); return; }
     if (i < 64) { SwitchToThread(); if (prof) spin_prof_add(1, c0, w0); return; }
-    if (keep_us && (!keep_ab || g_ps3_ab > 0)) {
-        static thread_local unsigned long long since;
-        const unsigned long long now = ps3_tl_us();
-        if (i == 64) since = now;
-        if (now - since < keep_us) { SwitchToThread(); if (prof) spin_prof_add(1, c0, w0); return; }
-    }
     static thread_local HANDLE timer = CreateWaitableTimerExW(
         nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS);
     if (!timer) { Sleep(0); return; }

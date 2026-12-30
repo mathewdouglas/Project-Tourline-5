@@ -488,7 +488,7 @@ add_executable(gt5p
     src/gt5p_car_gate.cpp
     src/gt5p_camera_keep.cpp
     src/gt5p_unpack.cpp
-    src/gt5p_getenv.cpp
+    src/gt5p_pacelog.cpp
     src/gt5p_done_watch.cpp
     src/gt5p_unpark.cpp
     src/gt5p_controls.cpp

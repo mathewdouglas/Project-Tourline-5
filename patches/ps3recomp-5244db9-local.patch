@@ -620,7 +620,7 @@ index 0000000..a46f35f
 +}
 +#endif
 diff --git a/libs/audio/cellAudio.c b/libs/audio/cellAudio.c
-index b51fb7c..55249a3 100644
+index b51fb7c..8b90bf3 100644
 --- a/libs/audio/cellAudio.c
 +++ b/libs/audio/cellAudio.c
 @@ -14,7 +14,9 @@
@@ -1078,7 +1078,7 @@ index b51fb7c..55249a3 100644
          return -1;
      }
      return (int)(s_wasapi_buf_frames - padding);
-@@ -403,20 +623,68 @@ static inline float ld_be_f32(const float* p)
+@@ -403,20 +623,69 @@ static inline float ld_be_f32(const float* p)
      u32 v;
      memcpy(&v, p, 4);
      v = (v >> 24) | ((v >> 8) & 0xFF00u) | ((v << 8) & 0xFF0000u) | (v << 24);
@@ -1097,6 +1097,7 @@ index b51fb7c..55249a3 100644
 +/* Whether the title has put anything in a ring block since it was last
 + * consumed (and cleared). Check every channel and sample. */
 +static unsigned long long g_audio_underruns;
++unsigned long long cellAudio_dry_count(void) { return g_audio_underruns; }
 +/* Per-port jitter buffer and concealment state (protected by s_audio_mutex).
 + * Kept at file scope so closing/stopping/reopening a port clears stale state. */
 +static u32          s_jb_rp[CELL_AUDIO_PORT_MAX];
@@ -1147,7 +1148,7 @@ index b51fb7c..55249a3 100644
          /* Diagnostic: a port that HOLDS PCM but was never started is inaudible
           * by design -- flag it once so "no PortStart" vs "no data" is decidable
           * from the log (LBP's Bink movie audio port sat exactly there). */
-@@ -440,13 +708,81 @@ static void audio_mix_one_block(void)
+@@ -440,13 +709,81 @@ static void audio_mix_one_block(void)
          u32 nch    = (u32)port->param.nChannel;
          u32 nblock = (u32)port->param.nBlock;
          float level = port->param.level;
@@ -1231,7 +1232,7 @@ index b51fb7c..55249a3 100644
  
          /* AUDIO_PEAK diag: which blocks of this port's WHOLE ring hold data,
           * vs which block the read cursor is on -- distinguishes "writer never
-@@ -467,7 +803,44 @@ static void audio_mix_one_block(void)
+@@ -467,7 +804,44 @@ static void audio_mix_one_block(void)
                          p, (unsigned long long)port->read_index, block_idx, map);
              } } }
  
@@ -1277,7 +1278,7 @@ index b51fb7c..55249a3 100644
              float left, right;
              if (nch >= 2) {
                  left  = ld_be_f32(&src[s * nch + 0]) * level;
-@@ -489,14 +862,25 @@ static void audio_mix_one_block(void)
+@@ -489,14 +863,25 @@ static void audio_mix_one_block(void)
                  right += center + lfe + rr + sr;
              }
  
@@ -1306,7 +1307,7 @@ index b51fb7c..55249a3 100644
  
          /* Keep the monotonic counter for tags/timestamps, but publish the
           * ring slot to the guest. SurMixer multiplies this value by the block
-@@ -509,7 +893,7 @@ static void audio_mix_one_block(void)
+@@ -509,7 +894,7 @@ static void audio_mix_one_block(void)
      mutex_unlock(&s_audio_mutex);
  
      /* Clip to [-1.0, 1.0] */
@@ -1315,7 +1316,7 @@ index b51fb7c..55249a3 100644
          if (s_mix_buffer[i] > 1.0f) s_mix_buffer[i] = 1.0f;
          if (s_mix_buffer[i] < -1.0f) s_mix_buffer[i] = -1.0f;
      }
-@@ -525,6 +909,23 @@ static void audio_notify_event_queues(void)
+@@ -525,6 +910,23 @@ static void audio_notify_event_queues(void)
       * registered notify queue, so the game's audio loop (blocked on
       * sys_event_queue_receive) wakes once per block and writes the next one.
       * Resolve the queue by its ipc_key (set via cellAudioSetNotifyEventQueue). */
@@ -1339,7 +1340,7 @@ index b51fb7c..55249a3 100644
      for (int i = 0; i < CELL_AUDIO_MAX_NOTIFY_EVENT_QUEUES; i++) {
          if (!s_notify_queues[i].in_use) continue;
          uint32_t qid = sys_event_find_queue_by_key(s_notify_queues[i].key);
-@@ -535,10 +936,35 @@ static void audio_notify_event_queues(void)
+@@ -535,10 +937,35 @@ static void audio_notify_event_queues(void)
  }
  
  #ifdef _WIN32
@@ -1375,7 +1376,7 @@ index b51fb7c..55249a3 100644
  
      /* Pace to the device clock. The PS3 consumes one block every 5.33 ms;
       * the old Sleep(2)/Sleep(5) loop keyed on a queue depth the 1056-frame
-@@ -547,9 +973,64 @@ static unsigned __stdcall audio_mix_thread_func(void* arg)
+@@ -547,9 +974,64 @@ static unsigned __stdcall audio_mix_thread_func(void* arg)
       * (GH3's FMOD) that could not keep ahead of the read index played gaps.
       * With no device, pace on the performance counter instead. */
      LARGE_INTEGER qf, q0; QueryPerformanceFrequency(&qf); QueryPerformanceCounter(&q0);
@@ -1440,7 +1441,7 @@ index b51fb7c..55249a3 100644
          if (room >= 0 && room < CELL_AUDIO_BLOCK_SAMPLES) { audio_backend_wait(); continue; }
          if (room < 0) {
              LARGE_INTEGER now; QueryPerformanceCounter(&now);
-@@ -562,30 +1043,109 @@ static unsigned __stdcall audio_mix_thread_func(void* arg)
+@@ -562,30 +1044,109 @@ static unsigned __stdcall audio_mix_thread_func(void* arg)
                  q0.QuadPart = now.QuadPart -
                      (long long)(blocks * CELL_AUDIO_BLOCK_SAMPLES * qf.QuadPart / CELL_AUDIO_SAMPLE_RATE);
          }
@@ -1559,7 +1560,7 @@ index b51fb7c..55249a3 100644
                  fprintf(stderr, "[audio-rate] %.1f blocks/s (real time 187.5), silent %.1f%%, dropped %.0f frames/s, device buf %u%c",
                          n * 1000.0 / (now - t0), n ? 100.0 * z / n : 0.0, (g_audio_dropped - d0) * 1000.0 / (now - t0),
                  #if AUDIO_BACKEND_WASAPI
-@@ -593,12 +1153,19 @@ static unsigned __stdcall audio_mix_thread_func(void* arg)
+@@ -593,12 +1154,19 @@ static unsigned __stdcall audio_mix_thread_func(void* arg)
  #else
                          0u, 10);
  #endif
@@ -1580,7 +1581,7 @@ index b51fb7c..55249a3 100644
      printf("[cellAudio] Mixing thread stopped\n");
      return 0;
  }
-@@ -691,12 +1258,20 @@ s32 cellAudioInit(void)
+@@ -691,12 +1259,20 @@ s32 cellAudioInit(void)
  
      memset(s_ports, 0, sizeof(s_ports));
      memset(s_notify_queues, 0, sizeof(s_notify_queues));
@@ -1601,7 +1602,7 @@ index b51fb7c..55249a3 100644
  
  
  #ifdef _WIN32
-@@ -724,7 +1299,9 @@ s32 cellAudioQuit(void)
+@@ -724,7 +1300,9 @@ s32 cellAudioQuit(void)
          return CELL_AUDIO_ERROR_NOT_INIT;
  
      audio_stop_mix_thread();
@@ -1611,7 +1612,7 @@ index b51fb7c..55249a3 100644
  
      /* Port buffers live in the guest vm_base arena (bump-allocated, not host
       * malloc) -- just drop the references; never free() them. */
-@@ -732,6 +1309,7 @@ s32 cellAudioQuit(void)
+@@ -732,6 +1310,7 @@ s32 cellAudioQuit(void)
          s_ports[i].buffer = NULL;
          s_ports[i].in_use = 0;
          s_ports[i].running = 0;
@@ -1619,7 +1620,7 @@ index b51fb7c..55249a3 100644
      }
  
      mutex_destroy(&s_audio_mutex);
-@@ -753,6 +1331,7 @@ s32 cellAudioPortOpen(const CellAudioPortParam* param, u32* portNum)
+@@ -753,6 +1332,7 @@ s32 cellAudioPortOpen(const CellAudioPortParam* param, u32* portNum)
  
      u64 nch  = vm_read64(param_ea + 0);   /* nChannel */
      u64 nblk = vm_read64(param_ea + 8);   /* nBlock   */
@@ -1627,7 +1628,7 @@ index b51fb7c..55249a3 100644
      printf("[cellAudio] PortOpen(nChannel=%llu, nBlock=%llu)\n",
             (unsigned long long)nch, (unsigned long long)nblk);
  
-@@ -784,6 +1363,19 @@ s32 cellAudioPortOpen(const CellAudioPortParam* param, u32* portNum)
+@@ -784,6 +1364,19 @@ s32 cellAudioPortOpen(const CellAudioPortParam* param, u32* portNum)
      memset(&port->param, 0, sizeof(port->param));
      port->param.nChannel = nch;
      port->param.nBlock   = nblk;
@@ -1647,7 +1648,7 @@ index b51fb7c..55249a3 100644
      port->read_index  = 0;
      port->write_index = 0;
  
-@@ -843,6 +1435,7 @@ s32 cellAudioPortClose(u32 portNum)
+@@ -843,6 +1436,7 @@ s32 cellAudioPortClose(u32 portNum)
  
      s_ports[portNum].in_use  = 0;
      s_ports[portNum].running = 0;
@@ -1655,7 +1656,7 @@ index b51fb7c..55249a3 100644
  
      mutex_unlock(&s_audio_mutex);
      return CELL_OK;
-@@ -855,13 +1448,18 @@ s32 cellAudioPortStart(u32 portNum)
+@@ -855,13 +1449,18 @@ s32 cellAudioPortStart(u32 portNum)
      if (!s_audio_initialized)
          return CELL_AUDIO_ERROR_NOT_INIT;
  
@@ -1678,7 +1679,7 @@ index b51fb7c..55249a3 100644
      s_ports[portNum].running = 1;
      mutex_unlock(&s_audio_mutex);
  
-@@ -875,19 +1473,49 @@ s32 cellAudioPortStop(u32 portNum)
+@@ -875,19 +1474,49 @@ s32 cellAudioPortStop(u32 portNum)
      if (!s_audio_initialized)
          return CELL_AUDIO_ERROR_NOT_INIT;
  
@@ -1732,7 +1733,7 @@ index b51fb7c..55249a3 100644
  s32 cellAudioGetPortBlockTag(u32 portNum, u64 blockNo, u64* tag)
  {
      uint32_t tag_ea = (uint32_t)(uintptr_t)tag;
-@@ -895,12 +1523,14 @@ s32 cellAudioGetPortBlockTag(u32 portNum, u64 blockNo, u64* tag)
+@@ -895,12 +1524,14 @@ s32 cellAudioGetPortBlockTag(u32 portNum, u64 blockNo, u64* tag)
          return CELL_AUDIO_ERROR_NOT_INIT;
      if (portNum >= CELL_AUDIO_PORT_MAX)
          return CELL_AUDIO_ERROR_PARAM;
@@ -1749,7 +1750,7 @@ index b51fb7c..55249a3 100644
      AudioPortSlot* port = &s_ports[portNum];
      u64 nblk = port->param.nBlock ? port->param.nBlock : 1;
      if (blockNo >= nblk) {
-@@ -922,12 +1552,14 @@ s32 cellAudioGetPortTimestamp(u32 portNum, u64 tag, u64* stamp)
+@@ -922,12 +1553,14 @@ s32 cellAudioGetPortTimestamp(u32 portNum, u64 tag, u64* stamp)
          return CELL_AUDIO_ERROR_NOT_INIT;
      if (portNum >= CELL_AUDIO_PORT_MAX)
          return CELL_AUDIO_ERROR_PARAM;
@@ -1766,7 +1767,7 @@ index b51fb7c..55249a3 100644
      u64 global_counter = s_ports[portNum].read_index;
      mutex_unlock(&s_audio_mutex);
      if (tag > global_counter)
-@@ -1041,7 +1673,7 @@ s32 cellAudioGetPortConfig(u32 portNum, CellAudioPortConfig* config)
+@@ -1041,7 +1674,7 @@ s32 cellAudioGetPortConfig(u32 portNum, CellAudioPortConfig* config)
      if (!s_audio_initialized)
          return CELL_AUDIO_ERROR_NOT_INIT;
  
@@ -1775,7 +1776,7 @@ index b51fb7c..55249a3 100644
          return CELL_AUDIO_ERROR_PORT_NOT_OPEN;
  
      if (!config)
-@@ -1054,6 +1686,10 @@ s32 cellAudioGetPortConfig(u32 portNum, CellAudioPortConfig* config)
+@@ -1054,6 +1687,10 @@ s32 cellAudioGetPortConfig(u32 portNum, CellAudioPortConfig* config)
          return CELL_AUDIO_ERROR_PARAM;
  
      mutex_lock(&s_audio_mutex);
@@ -1786,7 +1787,7 @@ index b51fb7c..55249a3 100644
      AudioPortSlot* port = &s_ports[portNum];
  
      /* CellAudioPortConfig (cell/audio.h). sys_addr_t is uintptr_t, which on the
-@@ -1074,7 +1710,7 @@ s32 cellAudioGetPortConfig(u32 portNum, CellAudioPortConfig* config)
+@@ -1074,7 +1711,7 @@ s32 cellAudioGetPortConfig(u32 portNum, CellAudioPortConfig* config)
      vm_write32(cfg + 24, port->buf_size);                                   /* portSize */
      vm_write32(cfg + 28, (u32)port->port_addr);                             /* portAddr */
  
@@ -16306,7 +16307,7 @@ index 8be6664..524b56d 100644
                       host_recv_flags(flags), (struct sockaddr*)&a, &alen);
          if (n == HOST_SOCKET_ERROR) return host_fail();
 diff --git a/libs/spurs/cellSpurs.c b/libs/spurs/cellSpurs.c
-index 688ff04..bf72ad9 100644
+index 688ff04..0eb65d1 100644
 --- a/libs/spurs/cellSpurs.c
 +++ b/libs/spurs/cellSpurs.c
 @@ -10,11 +10,16 @@
@@ -18683,7 +18684,7 @@ index 688ff04..bf72ad9 100644
              printf("[cellSpurs] chain 0x%08X job %d done -> event queue %u "
                     "(data2=%llu rc=%d)\n",
                     jc_ea, job_index, s_spurs_event_queue[i],
-@@ -2582,10 +4461,83 @@ static void jc_signal_done(u32 jc_ea, int job_index)
+@@ -2582,10 +4461,84 @@ static void jc_signal_done(u32 jc_ea, int job_index)
      }
  }
  
@@ -18738,6 +18739,7 @@ index 688ff04..bf72ad9 100644
 +}
 +#endif
 +
++extern int ppu_sound_first(void);   /* sys_ppu_thread.c */
 +static void jc_execute(u32 entry_ea, u32 jc_ea, u32 size_desc, volatile long* stop)
  {
 +#ifdef _WIN32
@@ -18746,8 +18748,8 @@ index 688ff04..bf72ad9 100644
 +     * descheduled for a few milliseconds is an audible gap when the chain is
 +     * the sound mixer. SPURS_JC_NORMAL_PRIO=1: leave the priority alone. */
 +    { static int np = -1;
-+      if (np < 0) np = getenv("SPURS_JC_NORMAL_PRIO") ? 1 : 0;
-+      if (!np) SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL); }
++      if (np < 0) np = getenv("SPURS_JC_NORMAL_PRIO") ? 1 : ppu_sound_first() ? 2 : 0;
++      if (np != 1) SetThreadPriority(GetCurrentThread(), np == 2 ? THREAD_PRIORITY_HIGHEST : THREAD_PRIORITY_ABOVE_NORMAL); }
 +    { if (getenv("SPURS_JC_SAMPLE") && jc_ea == (u32)strtoul(getenv("SPURS_JC_SAMPLE"), NULL, 16) &&
 +          _InterlockedExchange(&s_jc_sampler_on, 1) == 0) {
 +          HANDLE th = NULL;
@@ -18768,7 +18770,7 @@ index 688ff04..bf72ad9 100644
      /* Bound IDLE steps, not total steps. A SPURS job chain is frequently a
       * SERVICE LOOP -- guard, job, sync, next, repeat -- and is meant to run for
       * the lifetime of the subsystem. A flat cap on total commands therefore
-@@ -2594,23 +4546,60 @@ static void jc_execute(u32 entry_ea, u32 jc_ea, u32 size_desc)
+@@ -2594,23 +4547,60 @@ static void jc_execute(u32 entry_ea, u32 jc_ea, u32 size_desc)
       * a malformed chain is spinning through commands WITHOUT running a job, so
       * count that instead and reset it whenever real work happens. */
      int idle = 0;
@@ -18831,7 +18833,7 @@ index 688ff04..bf72ad9 100644
              pc += 8; continue;
          }
          if (op == 1) { pc = (u32)(cmd & ~7ull); continue; }   /* RESET_PC */
-@@ -2619,7 +4608,11 @@ static void jc_execute(u32 entry_ea, u32 jc_ea, u32 size_desc)
+@@ -2619,7 +4609,11 @@ static void jc_execute(u32 entry_ea, u32 jc_ea, u32 size_desc)
          if (op == 7) {
              if (ext == (7 | (15 << 3))) {                     /* END */
                  printf("[cellSpurs] chain 0x%08X: END after %d job(s)\n", jc_ea, jobs);
@@ -18844,7 +18846,7 @@ index 688ff04..bf72ad9 100644
                  return;
              }
              if (ext == (7 | (14 << 3))) {                     /* RET */
-@@ -2633,7 +4626,9 @@ static void jc_execute(u32 entry_ea, u32 jc_ea, u32 size_desc)
+@@ -2633,7 +4627,9 @@ static void jc_execute(u32 entry_ea, u32 jc_ea, u32 size_desc)
          }
          if (op == 7 && ext == (7 | (1 << 3))) {           /* GUARD */
              u32 g_ea = (u32)(cmd & ~127ull);
@@ -18855,7 +18857,7 @@ index 688ff04..bf72ad9 100644
              pc += 8; continue;
          }
          /* NOP(0) / SYNC+LWSYNC(2, one virtual SPU: nothing to wait for) /
-@@ -2647,6 +4642,9 @@ static void jc_execute(u32 entry_ea, u32 jc_ea, u32 size_desc)
+@@ -2647,6 +4643,9 @@ static void jc_execute(u32 entry_ea, u32 jc_ea, u32 size_desc)
  
  static DWORD WINAPI jc_thread(LPVOID p)
  {
@@ -18865,7 +18867,7 @@ index 688ff04..bf72ad9 100644
      int slot = (int)(intptr_t)p;
      /* TIMING PROBE (SPURS_JC_DELAY=ms): the real jm2 chain walker is async and
       * picks up jobs as the PPU appends them + fills their descriptors. Our walk
-@@ -2655,12 +4653,16 @@ static DWORD WINAPI jc_thread(LPVOID p)
+@@ -2655,12 +4654,16 @@ static DWORD WINAPI jc_thread(LPVOID p)
       * Confirms timing-vs-never before committing to the async rewrite. */
      { const char* d = getenv("SPURS_JC_DELAY");
        if (d && *d) Sleep((unsigned)atoi(d)); }
@@ -18885,7 +18887,7 @@ index 688ff04..bf72ad9 100644
      return 0;
  }
  
-@@ -2691,8 +4693,13 @@ static s32 jc_start(u64 jc_ea, const char* who)
+@@ -2691,8 +4694,13 @@ static s32 jc_start(u64 jc_ea, const char* who)
              jc_dump_commands(who, s_jobchains[i].entry_ea, 16);
          }
          if (s_off || !s_jobchains[i].entry_ea) return CELL_OK;
@@ -18899,7 +18901,7 @@ index 688ff04..bf72ad9 100644
              HANDLE th = CreateThread(NULL, 1u << 20, jc_thread, (LPVOID)(intptr_t)i, 0, NULL);
              if (th) CloseHandle(th);
              else s_jobchains[i].running = 0;
-@@ -2724,10 +4731,17 @@ s32 cellSpursRunJobChain(u64 jc_ea)
+@@ -2724,10 +4732,17 @@ s32 cellSpursRunJobChain(u64 jc_ea)
  s32 cellSpursShutdownJobChain(u64 jc_ea)
  {
      static int _n = 0;
@@ -18919,7 +18921,7 @@ index 688ff04..bf72ad9 100644
              return CELL_OK;
          }
      }
-@@ -2739,7 +4753,7 @@ s32 cellSpursShutdownJobChain(u64 jc_ea)
+@@ -2739,7 +4754,7 @@ s32 cellSpursShutdownJobChain(u64 jc_ea)
  s32 cellSpursJoinJobChain(u64 jc_ea)
  {
      static int _n = 0;
@@ -18928,7 +18930,7 @@ index 688ff04..bf72ad9 100644
      /* Run/Kick walk the chain on a host thread, so Join has to wait for it.
       * Returning at once told the title its jobs were done while they were
       * still running. The Simpsons Arcade Game runs and joins a chain every
-@@ -2764,7 +4778,7 @@ s32 cellSpursJoinJobChain(u64 jc_ea)
+@@ -2764,7 +4779,7 @@ s32 cellSpursJoinJobChain(u64 jc_ea)
  s32 cellSpursJobChainGetError(u64 jc_ea, u64 cause_out_ea)
  {
      static int _n = 0;
@@ -18937,7 +18939,7 @@ index 688ff04..bf72ad9 100644
      if (cause_out_ea) vm_write32((u32)cause_out_ea, 0);
      return CELL_OK;
  }
-@@ -2827,7 +4841,7 @@ s32 _cellSpursQueueInitialize(u64 spurs_ea, u64 taskset_ea, u64 queue_ea,
+@@ -2827,7 +4842,7 @@ s32 _cellSpursQueueInitialize(u64 spurs_ea, u64 taskset_ea, u64 queue_ea,
      memset(vm_base + (uint32_t)buffer_ea, 0, (size_t)size * depth);
  
      static int _n = 0;
@@ -18946,7 +18948,7 @@ index 688ff04..bf72ad9 100644
          printf("[cellSpurs] _QueueInitialize(taskset=0x%08X q=0x%08X buf=0x%08X size=%u depth=%u dir=%u) -> BE line written\n",
                 (u32)taskset_ea, (u32)queue_ea, (u32)buffer_ea, size, depth, direction);
      return CELL_OK;
-@@ -2836,7 +4850,7 @@ s32 _cellSpursQueueInitialize(u64 spurs_ea, u64 taskset_ea, u64 queue_ea,
+@@ -2836,7 +4851,7 @@ s32 _cellSpursQueueInitialize(u64 spurs_ea, u64 taskset_ea, u64 queue_ea,
  s32 cellSpursQueueClear(u64 queue_ea)
  {
      static int _n = 0;
@@ -18955,7 +18957,7 @@ index 688ff04..bf72ad9 100644
      return CELL_OK;
  }
  
-@@ -2941,7 +4955,7 @@ s32 cellSpursQueuePushBody(u64 queue_ea, u64 data_ea, u32 isBlocking)
+@@ -2941,7 +4956,7 @@ s32 cellSpursQueuePushBody(u64 queue_ea, u64 data_ea, u32 isBlocking)
          spu_taskset_signal_task(tsp, (uint32_t)woke);
      }
  
@@ -18964,7 +18966,7 @@ index 688ff04..bf72ad9 100644
          printf("[cellSpurs] QueuePush#%d q=0x%08X slot=%u (cur=%u->%u) buf=0x%08X+0x%X "
                 "size=%u depth=%u waiters=%u woke=%d sync=%d/%d tail=%d->%d taskset=0x%08X\n",
                 _n, q, slot, cur, nxt, buf, slot * sz, sz, dep, waiters, woke, sync, nsync, tail, ntail, tsp);
-@@ -2955,7 +4969,7 @@ s32 cellSpursQueuePushBody(u64 queue_ea, u64 data_ea, u32 isBlocking)
+@@ -2955,7 +4970,7 @@ s32 cellSpursQueuePushBody(u64 queue_ea, u64 data_ea, u32 isBlocking)
  s32 cellSpursRequestIdleSpu(u64 spurs_ea)
  {
      static int _n = 0;
@@ -18973,7 +18975,7 @@ index 688ff04..bf72ad9 100644
      return CELL_OK;
  }
  
-@@ -2963,7 +4977,7 @@ s32 cellSpursGetInfo(u64 spurs_ea, u64 info_ea)
+@@ -2963,7 +4978,7 @@ s32 cellSpursGetInfo(u64 spurs_ea, u64 info_ea)
  {
      struct SpursInst* si = spurs_inst_find((u32)spurs_ea);
      static int _n = 0;
@@ -18982,7 +18984,7 @@ index 688ff04..bf72ad9 100644
      if (info_ea) {
          vm_write32((u32)info_ea, si ? si->nspus : 1);   /* nSpus */
          for (int o = 4; o < 0x28; o += 4) vm_write32((u32)info_ea + o, 0);
-@@ -2974,7 +4988,7 @@ s32 cellSpursGetInfo(u64 spurs_ea, u64 info_ea)
+@@ -2974,7 +4989,7 @@ s32 cellSpursGetInfo(u64 spurs_ea, u64 info_ea)
  s32 cellSpursSetExceptionEventHandler(u64 spurs_ea, u64 handler_ea, u64 arg_ea)
  {
      static int _n = 0;
@@ -18991,7 +18993,7 @@ index 688ff04..bf72ad9 100644
          printf("[cellSpurs] SetExceptionEventHandler(spurs=0x%08X handler=0x%08X)\n",
                 (u32)spurs_ea, (u32)handler_ea);
      return CELL_OK;
-@@ -2983,7 +4997,7 @@ s32 cellSpursSetExceptionEventHandler(u64 spurs_ea, u64 handler_ea, u64 arg_ea)
+@@ -2983,7 +4998,7 @@ s32 cellSpursSetExceptionEventHandler(u64 spurs_ea, u64 handler_ea, u64 arg_ea)
  s32 cellSpursGetWorkloadInfo(u64 spurs_ea, u32 wid, u64 info_ea)
  {
      static int _n = 0;
@@ -19000,7 +19002,7 @@ index 688ff04..bf72ad9 100644
  
      if (!spurs_ea || !info_ea)
          return CELL_SPURS_CORE_ERROR_NULL_POINTER;
-@@ -3009,26 +5023,77 @@ s32 cellSpursGetWorkloadInfo(u64 spurs_ea, u32 wid, u64 info_ea)
+@@ -3009,26 +5024,77 @@ s32 cellSpursGetWorkloadInfo(u64 spurs_ea, u32 wid, u64 info_ea)
  
      u32 se = (u32)spurs_ea;
      *(vm_base + base + 0x20) = *(vm_base + se + SPURS_WKL_CURCONT + wid);  /* contention   */
@@ -19080,7 +19082,7 @@ index 688ff04..bf72ad9 100644
      return CELL_OK;
  }
  
-@@ -3119,7 +5184,7 @@ s32 cellSpursTaskGetReadOnlyAreaPattern(u64 pattern_ea, u64 elf_ea)
+@@ -3119,7 +5185,7 @@ s32 cellSpursTaskGetReadOnlyAreaPattern(u64 pattern_ea, u64 elf_ea)
      vm_write64((uint32_t)pattern_ea + 8, word[1]);
  
      static int _n = 0;
@@ -19089,7 +19091,7 @@ index 688ff04..bf72ad9 100644
          printf("[cellSpurs] TaskGetReadOnlyAreaPattern(elf=0x%08X) -> %016llX %016llX\n",
                 (u32)elf_ea, (unsigned long long)word[0], (unsigned long long)word[1]);
      return CELL_OK;
-@@ -3146,7 +5211,7 @@ s32 cellSpursTaskGetContextSaveAreaSize(u64 size_out_ea, u64 pattern_ea)
+@@ -3146,7 +5212,7 @@ s32 cellSpursTaskGetContextSaveAreaSize(u64 size_out_ea, u64 pattern_ea)
      vm_write32((uint32_t)size_out_ea, size);
  
      static int _n = 0;
@@ -19098,7 +19100,7 @@ index 688ff04..bf72ad9 100644
          printf("[cellSpurs] TaskGetContextSaveAreaSize(ls=%016llX %016llX, %u blocks) -> %u (0x%X)\n",
                 (unsigned long long)hi, (unsigned long long)lo, blocks, size, size);
      return CELL_OK;
-@@ -3159,7 +5224,7 @@ s32 cellSpursTasksetAttributeSetTasksetSize(CellSpursTasksetAttribute* attr, u32
+@@ -3159,7 +5225,7 @@ s32 cellSpursTasksetAttributeSetTasksetSize(CellSpursTasksetAttribute* attr, u32
  {
      if (!attr) return CELL_SPURS_TASK_ERROR_NULL_POINTER;
      static int _n = 0;
@@ -19107,7 +19109,7 @@ index 688ff04..bf72ad9 100644
      return CELL_OK;
  }
  
-@@ -3169,7 +5234,7 @@ s32 cellSpursTasksetAttributeSetTasksetSize(CellSpursTasksetAttribute* attr, u32
+@@ -3169,7 +5235,7 @@ s32 cellSpursTasksetAttributeSetTasksetSize(CellSpursTasksetAttribute* attr, u32
  s32 cellSpursQueueAttachLv2EventQueue(u64 queue_ea)
  {
      static int _n = 0;
@@ -19116,7 +19118,7 @@ index 688ff04..bf72ad9 100644
      return CELL_OK;
  }
  
-@@ -3235,7 +5300,7 @@ s32 _cellSpursLFQueueInitialize(u64 owner_ea, u64 queue_ea, u64 buffer_ea,
+@@ -3235,7 +5301,7 @@ s32 _cellSpursLFQueueInitialize(u64 owner_ea, u64 queue_ea, u64 buffer_ea,
      memset(vm_base + (uint32_t)buffer_ea, 0, (size_t)size * depth);
  
      static int _n = 0;
@@ -19125,7 +19127,7 @@ index 688ff04..bf72ad9 100644
          printf("[cellSpurs] _LFQueueInitialize(owner=0x%08X q=0x%08X buf=0x%08X size=%u depth=%u dir=%u) -> BE line written\n",
                 (u32)owner_ea, (u32)queue_ea, (u32)buffer_ea, size, depth, direction);
      return CELL_OK;
-@@ -3244,6 +5309,6 @@ s32 _cellSpursLFQueueInitialize(u64 owner_ea, u64 queue_ea, u64 buffer_ea,
+@@ -3244,6 +5310,6 @@ s32 _cellSpursLFQueueInitialize(u64 owner_ea, u64 queue_ea, u64 buffer_ea,
  s32 cellSpursLFQueueAttachLv2EventQueue(u64 queue_ea)
  {
      static int _n = 0;
@@ -30696,10 +30698,10 @@ index 0000000..f6b3d73
 +
 diff --git a/libs/video/d3d12/draw_keys.inc b/libs/video/d3d12/draw_keys.inc
 new file mode 100644
-index 0000000..90fbd81
+index 0000000..f9496ea
 --- /dev/null
 +++ b/libs/video/d3d12/draw_keys.inc
-@@ -0,0 +1,1035 @@
+@@ -0,0 +1,1044 @@
 +/* Part of rsx_d3d12_backend.c: the game's render state as pipeline keys; changes to its shaders' text. */
 +
 +/* --- Guest blend state -> packed PSO key ----------------------------------
@@ -31022,6 +31024,15 @@ index 0000000..90fbd81
 +static void pso_warm_debug(FILE* out);
 +static void pso_queue_debug(FILE* out);
 +static volatile LONG64 s_driver_pso_calls, s_driver_pso_cached, s_driver_pso_us, s_driver_pso_max_us;
++/* Running totals for a title's log of long pictures: us waited for a pipeline
++ * at an offscreen draw, pipelines the driver was asked for, bytes of textures. */
++void rsx_d3d12_pace_counters(u64 out[4])
++{
++    out[0] = (u64)InterlockedCompareExchange64(&s_hitch_offwait_us, 0, 0);
++    out[1] = (u64)InterlockedCompareExchange64(&s_driver_pso_calls, 0, 0);
++    out[2] = s_pace_tex_bytes;
++    out[3] = 0;
++}
 +static u64 s_tex_up_bytes;   /* live texture staging bytes (tex_upload_sweep) */
 +static void spack_debug(FILE* out);
 +void rsx_d3d12_debug_dump_to(FILE* out)
@@ -52105,10 +52116,10 @@ index 0000000..286676f
 +
 diff --git a/libs/video/d3d12/textures.inc b/libs/video/d3d12/textures.inc
 new file mode 100644
-index 0000000..65f9d0c
+index 0000000..9fbc415
 --- /dev/null
 +++ b/libs/video/d3d12/textures.inc
-@@ -0,0 +1,2567 @@
+@@ -0,0 +1,2568 @@
 +/* Part of rsx_d3d12_backend.c: texture memory, uploads, write watch and the video memory budget. */
 +
 +/* ---- Placed textures and a staging ring (ported from Tourline Prologue Phase 221) ----
@@ -54216,6 +54227,7 @@ index 0000000..65f9d0c
 +            return -1;
 +        }
 +    }
++    s_pace_tex_bytes += chain_bytes*(cube?6u:1u);
 +    if (hitch_on()) {
 +        s_hitch_tex_alloc_ms += (perf_now()-alloc_begin)*1000.;
 +        s_hitch_uploads++; s_hitch_upload_bytes += chain_bytes*(cube?6u:1u);
@@ -62522,7 +62534,7 @@ index 4a791bb..d0823fa 100644
      /* Texture */
      void (*bind_texture)(void* userdata, u32 unit, const rsx_texture_state* tex);
 diff --git a/libs/video/rsx_d3d12_backend.c b/libs/video/rsx_d3d12_backend.c
-index 68929ed..2d11688 100644
+index 68929ed..b8d8998 100644
 --- a/libs/video/rsx_d3d12_backend.c
 +++ b/libs/video/rsx_d3d12_backend.c
 @@ -16,31 +16,129 @@
@@ -64090,7 +64102,7 @@ index 68929ed..2d11688 100644
              fprintf(stderr, "[SUBVP] captured %ux%u from (%u,%u)%c",
                      s_subvp[i].w, s_subvp[i].h, s_subvp[i].x, s_subvp[i].y, 10); }
      }
-@@ -458,22 +1716,861 @@ static u32 s_duck_off = 0;   /* as RESOLVED (what the uploader sees)   */
+@@ -458,22 +1716,862 @@ static u32 s_duck_off = 0;   /* as RESOLVED (what the uploader sees)   */
   * spend an afternoon optimising the wrong loop. */
  static double s_perf_tex = 0.0, s_perf_frame = 0.0, s_perf_vtx = 0.0, s_perf_rf = 0.0;
  static double s_perf_gpu = 0.0, s_perf_pre = 0.0, s_perf_srv = 0.0, s_perf_pso = 0.0;
@@ -64122,6 +64134,7 @@ index 68929ed..2d11688 100644
 +/* Offscreen pipeline waits (RSX_PSO_WAIT_OFFSCREEN_MS): total time and count; waits the interpreter ended. */
 +static volatile LONG64 s_hitch_offwait_interp;
 +static volatile LONG64 s_hitch_offwait_us, s_hitch_offwaits;
++static volatile u64 s_pace_tex_bytes;   /* textures sent to the card, for rsx_d3d12_pace_counters */
 +/* Set while the frame thread is blocked on one draw's pipeline: its shader
 + * compile and its pipeline job go to the front of their queues. A pending
 + * pipeline job also keeps its queue place when looked up again (it used to
@@ -64952,7 +64965,7 @@ index 68929ed..2d11688 100644
  /* DBG_LOCK: running clip-space centroid of the tracked mesh (RSX_DBG_VTX's
   * texture), so the debug camera can follow it. The ducks are driven by the
   * physics sim and drift every frame, so a fixed DBG_CENTER loses them as soon
-@@ -486,6207 +2583,369 @@ static int   s_lock_valid = 0;
+@@ -486,6207 +2584,369 @@ static int   s_lock_valid = 0;
  static double s_lock_sx = 0.0, s_lock_sy = 0.0;
  static u32    s_lock_n  = 0;
  
@@ -71483,7 +71496,7 @@ index 68929ed..2d11688 100644
      MSG msg;
      while (PeekMessageA(&msg, NULL, 0, 0, PM_REMOVE)) {
          if (msg.message == WM_QUIT) return -1;
-@@ -6698,9 +2957,11 @@ int rsx_d3d12_backend_pump_messages(void)
+@@ -6698,9 +2958,11 @@ int rsx_d3d12_backend_pump_messages(void)
  
  void rsx_d3d12_backend_present(void)
  {
@@ -71496,7 +71509,7 @@ index 68929ed..2d11688 100644
      s_dbg_clears_since_present = 0;
  
      /* Once frame-boundary presents are active (d3d12_clear presents each
-@@ -6709,8 +2970,22 @@ void rsx_d3d12_backend_present(void)
+@@ -6709,8 +2971,22 @@ void rsx_d3d12_backend_present(void)
       * that partial present right after the FIFO ring recycle was the visible
       * blink. Keep the ticker present solely as the boot-time fallback (before
       * the first framed clear arrives). */
@@ -71521,7 +71534,7 @@ index 68929ed..2d11688 100644
  
      /* Same display gate as d3d12_present: a batch of offscreen pass work only
       * (render-to-texture) keeps accumulating until its composite arrives.
-@@ -6718,9 +2993,12 @@ void rsx_d3d12_backend_present(void)
+@@ -6718,9 +2994,12 @@ void rsx_d3d12_backend_present(void)
       * empty present is a flip/drain race and wipes the screen for a frame
       * (wave: black flashes and layout flicker between frames). */
      static int s_seen_content = 0;
@@ -71537,7 +71550,7 @@ index 68929ed..2d11688 100644
              has_display = 1;
              break;
          }
-@@ -6729,7 +3007,7 @@ void rsx_d3d12_backend_present(void)
+@@ -6729,7 +3008,7 @@ void rsx_d3d12_backend_present(void)
        if (gfb < 0) { const char* e = getenv("GCM_GUEST_FB"); gfb = e ? 1 : 0; }
        if (gfb) has_display = 1; }
      if (s_composite_src) has_display = 1;
@@ -71546,7 +71559,7 @@ index 68929ed..2d11688 100644
  
      /* VP_SUBMIT=<N>: has_display gates render_frame() entirely, so a batch whose
       * records all target an OFFSCREEN rt (rt_off != 0) presents without ever
-@@ -6737,26 +3015,26 @@ void rsx_d3d12_backend_present(void)
+@@ -6737,26 +3016,26 @@ void rsx_d3d12_backend_present(void)
       * reads as "nothing rasterizes" from every downstream check. */
      { static int cap = -1, n = 0;
        if (cap < 0) { const char* e = getenv("VP_SUBMIT"); cap = e ? atoi(e) : 0; }
@@ -71583,7 +71596,7 @@ index 68929ed..2d11688 100644
              }
              /* The execution loop skips anything without is_vp, so a batch full
               * of !is_vp records is counted, gated and then never drawn. */
-@@ -6767,7 +3045,7 @@ void rsx_d3d12_backend_present(void)
+@@ -6767,7 +3046,7 @@ void rsx_d3d12_backend_present(void)
            fprintf(stderr, "%c", 10); }
          fprintf(stderr, "[PRESENTGATE] records=%u onscreen=%u offscreen=%u clears=%u"
                          " has_display=%d seen_content=%d -> render_frame=%s\n",
@@ -71592,7 +71605,7 @@ index 68929ed..2d11688 100644
                  s_seen_content, (s_d3d.initialized && has_display) ? "YES" : "SKIPPED"); } }
  
      /* Execute the batch whenever it has draws. Gating the whole call on
-@@ -6775,17 +3053,20 @@ void rsx_d3d12_backend_present(void)
+@@ -6775,17 +3054,20 @@ void rsx_d3d12_backend_present(void)
       * offscreen surface -- was DISCARDED rather than deferred, so the texture
       * it produces was never written and whatever sampled it later read an
       * empty resource. Only the Present needs onscreen content. */
@@ -71616,7 +71629,7 @@ index 68929ed..2d11688 100644
  #else /* !_WIN32 */
  
  #include <ps3emu/ps3types.h>   /* u32 (header includes above are inside the _WIN32 guard) */
-@@ -6799,7 +3080,36 @@ int rsx_d3d12_backend_init(u32 w, u32 h, const char* t)
+@@ -6799,7 +3081,36 @@ int rsx_d3d12_backend_init(u32 w, u32 h, const char* t)
      return -1;
  }
  void rsx_d3d12_backend_shutdown(void) {}
@@ -118879,7 +118892,7 @@ index 4f82063..e1139b0 100644
 +    return st;
 +}
 diff --git a/runtime/syscalls/lv2_register.c b/runtime/syscalls/lv2_register.c
-index bcb1df4..9978753 100644
+index bcb1df4..3e63bb9 100644
 --- a/runtime/syscalls/lv2_register.c
 +++ b/runtime/syscalls/lv2_register.c
 @@ -88,7 +88,7 @@ static int64_t sys_tty_write(ppu_context* ctx)
@@ -118918,7 +118931,18 @@ index bcb1df4..9978753 100644
              }
          }
          /* DIAGNOSTIC (FLOW_PSSGTRACE=1): when the title logs a PhyreEngine
-@@ -887,7 +887,7 @@ int spu_dispatch_frame_by_queue(uint32_t comp_queue, uint32_t work_ea)
+@@ -849,7 +849,9 @@ static int32_t spu_interp_fallback(uint32_t tid, uint32_t args_ea,
+  * and signals completion -- satisfying the PPU's wait. Returns 1 if dispatched. */
+ int spu_dispatch_frame_by_queue(uint32_t comp_queue, uint32_t work_ea)
+ {
+-    if (!getenv("RD_SPU_INTERP")) return 0;
++    static int on = -1;   /* asked at every event sent and every blocking wait: a real lookup takes 10 to 25 us */
++    if (on < 0) on = getenv("RD_SPU_INTERP") != NULL;
++    if (!on) return 0;
+     /* Two callers reach here: an event-port send, which carries the frame's
+      * work descriptor in data2, and the blocking-receive path, which has none
+      * and passes 0. A worker started without a descriptor reads an empty inbox,
+@@ -887,7 +889,7 @@ int spu_dispatch_frame_by_queue(uint32_t comp_queue, uint32_t work_ea)
           * only scratch is either reading the wrong descriptor or the descriptor
           * does not name the buffer we expect. */
          { static int _wd = -1; if (_wd < 0) _wd = getenv("SPU_WORKDESC_DUMP") ? 1 : 0;
@@ -118927,7 +118951,7 @@ index bcb1df4..9978753 100644
                fprintf(stderr, "[WORKDESC] tid=0x%X ea=0x%08X:%c", t->tid, work_ea, 10);
                for (int r = 0; r < 16; r++) {
                    fprintf(stderr, "  +0x%03X:", r * 16);
-@@ -896,13 +896,13 @@ int spu_dispatch_frame_by_queue(uint32_t comp_queue, uint32_t work_ea)
+@@ -896,13 +898,13 @@ int spu_dispatch_frame_by_queue(uint32_t comp_queue, uint32_t work_ea)
                    fprintf(stderr, "%c", 10);
                } } } }
          { static int _wh = -1; if (_wh < 0) _wh = getenv("SPU_WORKDESC_HDR") ? 1 : 0;
@@ -118943,7 +118967,7 @@ index bcb1df4..9978753 100644
                fprintf(stderr, "[SPU-SEED] tid=0x%X entry=0x%05X args=0x%08X seed=0x%08X%c",
                        t->tid, entry, t->args_ea, work_ea, 10); } }
          /* Do NOT seed the inbound mailbox. It is the reply channel for the
-@@ -916,7 +916,7 @@ int spu_dispatch_frame_by_queue(uint32_t comp_queue, uint32_t work_ea)
+@@ -916,7 +918,7 @@ int spu_dispatch_frame_by_queue(uint32_t comp_queue, uint32_t work_ea)
            if (_sp) { QueryPerformanceCounter(&_t1); QueryPerformanceFrequency(&_fq);
                extern uint64_t g_spu_interp_steps;
                double sec = (double)(_t1.QuadPart - _t0.QuadPart) / (double)_fq.QuadPart;
@@ -118952,7 +118976,7 @@ index bcb1df4..9978753 100644
                    fprintf(stderr, "[spu-speed] tid=0x%X %llu insns in %.3f s = %.1f M/s%c",
                            t->tid, (unsigned long long)g_spu_interp_steps, sec,
                            sec > 0 ? g_spu_interp_steps / sec / 1e6 : 0.0, 10); } }
-@@ -1452,10 +1452,11 @@ static int64_t sys_spu_thread_write_spu_mb_handler(ppu_context* ctx)
+@@ -1452,10 +1454,11 @@ static int64_t sys_spu_thread_write_spu_mb_handler(ppu_context* ctx)
           * real fix is resident SPU threads, or a printf port that resolves
           * to its thread; this is the floor until one of those exists. */
          static int warned = 0;
@@ -118967,7 +118991,7 @@ index bcb1df4..9978753 100644
              fflush(stderr);
          }
          ctx->gpr[3] = CELL_OK;
-@@ -1510,7 +1511,7 @@ static int64_t sys_spu_thread_write_spu_mb_handler(ppu_context* ctx)
+@@ -1510,7 +1513,7 @@ static int64_t sys_spu_thread_write_spu_mb_handler(ppu_context* ctx)
              }
              if (spu_channel_has_data(&c->ch_in_mbox)) {
                  static int _n = 0;
@@ -118976,7 +119000,7 @@ index bcb1df4..9978753 100644
                      fprintf(stderr, "[SPU] write_spu_mb tid=0x%X val=0x%08X -> BUSY after "
                              "%d ms (mailbox still holds 0x%08X)\n",
                              tid, val, waited, c->ch_in_mbox.value);
-@@ -1518,13 +1519,13 @@ static int64_t sys_spu_thread_write_spu_mb_handler(ppu_context* ctx)
+@@ -1518,13 +1521,13 @@ static int64_t sys_spu_thread_write_spu_mb_handler(ppu_context* ctx)
                  return (int64_t)(int32_t)CELL_EBUSY;
              }
              { static int _n = 0;
@@ -118992,7 +119016,7 @@ index bcb1df4..9978753 100644
                fprintf(stderr, "[SPU] write_spu_mb tid=0x%X val=0x%08X -> live worker\n",
                        tid, val); }
          spu_channel_write(&c->ch_in_mbox, val);
-@@ -1606,9 +1607,21 @@ static int spu_deliver_user_event(spu_context* spu, uint32_t value)
+@@ -1606,9 +1609,23 @@ static int spu_deliver_user_event(spu_context* spu, uint32_t value)
      unsigned code = value >> 24;
      /* No lv2 group: SPU code under SPURS. Only its user events route, through
       * the ports cellSpursAttachLv2EventQueue bound; the rest stays as it was. */
@@ -119007,7 +119031,9 @@ index bcb1df4..9978753 100644
 +    uint32_t spurs_ea = spurs_current_instance();
 +    if (!spurs_ea) spurs_ea = ((uint32_t)spu->ls[0x1C4] << 24) | ((uint32_t)spu->ls[0x1C5] << 16) |
 +                        ((uint32_t)spu->ls[0x1C6] << 8) | (uint32_t)spu->ls[0x1C7];
-+    if (!spu->spu_group_id && getenv("SPURS_PORT_DBG")) { static int n; if ((n < 24 && ++n))
++    static int port_dbg = -1;
++    if (port_dbg < 0) port_dbg = getenv("SPURS_PORT_DBG") != NULL;
++    if (!spu->spu_group_id && port_dbg) { static int n; if ((n < 24 && ++n))
 +        fprintf(stderr, "[spu-evt] img=%d code=%u LS[0x1C0..7]=%02X%02X%02X%02X %02X%02X%02X%02X -> queue %u\n",
 +                spu->image_id, code, spu->ls[0x1C0], spu->ls[0x1C1], spu->ls[0x1C2], spu->ls[0x1C3],
 +                spu->ls[0x1C4], spu->ls[0x1C5], spu->ls[0x1C6], spu->ls[0x1C7],
@@ -119017,7 +119043,7 @@ index bcb1df4..9978753 100644
              fprintf(stderr, "[spu-evt] SPURS user event on unbound port %u dropped (img=%d value=0x%08X)\n",
                      code & 63, spu->image_id, value); }
          return 0;
-@@ -1637,7 +1650,7 @@ static int spu_deliver_user_event(spu_context* spu, uint32_t value)
+@@ -1637,7 +1654,7 @@ static int spu_deliver_user_event(spu_context* spu, uint32_t value)
          unsigned port = code & 63;
          uint32_t queue = 0;
          if (!spu->spu_group_id) {
@@ -119026,7 +119052,7 @@ index bcb1df4..9978753 100644
          } else {
              AcquireSRWLockShared(&s_spu_port_lock);
              spu_group_t* group = spu_find_group(spu->spu_group_id);
-@@ -1723,7 +1736,7 @@ static void ydkj_spu_out_mbox_deliver(uint32_t group_id, uint32_t spu_id,
+@@ -1723,7 +1740,7 @@ static void ydkj_spu_out_mbox_deliver(uint32_t group_id, uint32_t spu_id,
      }
      if (!q && t && t->connected_queue) q = t->connected_queue;
      if (!q) { spu_group_t* g = spu_find_group(group_id); if (g) q = g->event_queue_id; }
@@ -119035,7 +119061,7 @@ index bcb1df4..9978753 100644
          fprintf(stderr, "[SPU->PPU] deliver? spu=0x%X intr=%d val=0x%08X q=%u (thread %s)\n",
                  spu_id, is_intr, value, q, t ? "found" : "MISSING"); }
      if (!q) return;
-@@ -1732,7 +1745,7 @@ static void ydkj_spu_out_mbox_deliver(uint32_t group_id, uint32_t spu_id,
+@@ -1732,7 +1749,7 @@ static void ydkj_spu_out_mbox_deliver(uint32_t group_id, uint32_t spu_id,
      sys_event_queue_push_by_id(q,
          ((uint64_t)spu_id << 32) | (is_intr ? 0x2u : 0x1u),
          (uint64_t)value, 0, 0);
@@ -119044,7 +119070,7 @@ index bcb1df4..9978753 100644
          fprintf(stderr, "[SPU->PPU] mbox deliver spu=0x%X intr=%d val=0x%08X -> q=%u\n",
                  spu_id, is_intr, value, q); }
  }
-@@ -1809,7 +1822,7 @@ static int64_t sys_spu_thread_read_ls_handler(ppu_context* ctx)
+@@ -1809,7 +1826,7 @@ static int64_t sys_spu_thread_read_ls_handler(ppu_context* ctx)
      uint32_t type      = (uint32_t)ctx->gpr[6];
      { static int s_t = -1; if (s_t < 0) s_t = getenv("SPU_LSREAD_TRACE") ? 1 : 0;
        static int n = 0;
@@ -119053,7 +119079,7 @@ index bcb1df4..9978753 100644
            { extern void ppu_guest_caller(char*, size_t);
              char who[64]; ppu_guest_caller(who, sizeof who);
              fprintf(stderr, "[spu-readls] tid=0x%08X off=0x%05X size=%u from %s\n",
-@@ -1830,7 +1843,7 @@ static int64_t sys_spu_thread_read_ls_handler(ppu_context* ctx)
+@@ -1830,7 +1847,7 @@ static int64_t sys_spu_thread_read_ls_handler(ppu_context* ctx)
                vm_base[value_ea + k] = (uint8_t)(v >> (56 - 8 * k));
            { static int s_t = -1; if (s_t < 0) s_t = getenv("SPU_LSREAD_TRACE") ? 1 : 0;
              static int n = 0;
@@ -119062,7 +119088,7 @@ index bcb1df4..9978753 100644
                  fprintf(stderr, "[spu-readls] chain 0x%08X off=0x%05X -> 0x%llX\n",
                          tid, ls_offset, (unsigned long long)v); }
            ctx->gpr[3] = 0;
-@@ -2046,7 +2059,7 @@ static int64_t sys_spu_image_import_handler(ppu_context* ctx)
+@@ -2046,7 +2063,7 @@ static int64_t sys_spu_image_import_handler(ppu_context* ctx)
       * it unsatisfied. Print the guest caller chain for the first few so the
       * retry loop can be identified. */
      { static int _bt_n = 0;
@@ -119071,7 +119097,7 @@ index bcb1df4..9978753 100644
            /* Matches func_entry in the generated ppu_recomp.h. */
            struct lv2_bt_fentry { uint64_t addr; void* func; const char* name; };
            extern const struct lv2_bt_fentry function_table[];
-@@ -2269,6 +2282,7 @@ static int64_t sys_process_get_sdk_version_handler(ppu_context* ctx)
+@@ -2269,6 +2286,7 @@ static int64_t sys_process_get_sdk_version_handler(ppu_context* ctx)
   * EINVAL; main memory, the sys_memory window and RSX local memory are
   * reservation-capable; PPU stacks and sys_vm regions are not, and answer
   * EPERM; anything outside those is EINVAL. */
@@ -119079,7 +119105,7 @@ index bcb1df4..9978753 100644
  static int64_t sys_process_is_spu_lock_line_reservation_address(ppu_context* ctx)
  {
      uint32_t addr  = (uint32_t)ctx->gpr[3];
-@@ -2279,7 +2293,8 @@ static int64_t sys_process_is_spu_lock_line_reservation_address(ppu_context* ctx
+@@ -2279,7 +2297,8 @@ static int64_t sys_process_is_spu_lock_line_reservation_address(ppu_context* ctx
          rc = (int64_t)(int32_t)CELL_EINVAL;
      } else if (addr >= VM_MAIN_MEM_BASE && addr < VM_MAIN_MEM_BASE + VM_MAIN_MEM_SIZE) {
          rc = 0;                                   /* main memory */
@@ -123183,7 +123209,7 @@ index 2e760ea..a430c54 100644
  
  #ifdef _WIN32
 diff --git a/runtime/syscalls/sys_ppu_thread.c b/runtime/syscalls/sys_ppu_thread.c
-index fb3906a..40e8cb7 100644
+index fb3906a..3b0e082 100644
 --- a/runtime/syscalls/sys_ppu_thread.c
 +++ b/runtime/syscalls/sys_ppu_thread.c
 @@ -14,8 +14,8 @@
@@ -123197,8 +123223,25 @@ index fb3906a..40e8cb7 100644
  
  #include <stddef.h>
  #include "sys_ppu_thread.h"
-@@ -44,6 +44,23 @@ static PPU_TLS int     s_exit_armed = 0;
+@@ -42,8 +42,40 @@ static PPU_TLS int     s_exit_armed = 0;
+  * Globals
+  * -----------------------------------------------------------------------*/
  ppu_thread_info       g_ppu_threads[PPU_THREAD_MAX];
++/* PS3_SOUND_FIRST (1, default; 0: as before): the title's sound comes before its pictures when
++ * processors are short. A sound engine's own thread ("audio" in its name) hardly works, but each
++ * time it waits for a processor a 5.33 ms block is not made; the job chain that mixes the block
++ * (cellSpurs.c) runs one step above the render lanes instead of beside them. On the console
++ * neither shares its processor with pictures. */
++int ppu_sound_first(void)
++{
++    static int on = -1;
++    if (on < 0) { const char* e = getenv("PS3_SOUND_FIRST"); on = !(e && e[0] == '0'); }
++    return on;
++}
++static int sound_thread(int slot)
++{
++    return slot >= 0 && slot < PPU_THREAD_MAX && ppu_sound_first() && strstr(g_ppu_threads[slot].name, "audio") != NULL;
++}
  vm_stack_alloc        g_vm_stack_alloc;
  ppu_thread_entry_fn   g_ppu_thread_entry_trampoline = NULL;
 +void                (*g_ppu_tls_free_fn)(uint32_t tp) = NULL;
@@ -123221,7 +123264,7 @@ index fb3906a..40e8cb7 100644
  
  /* Simple mutex for thread table access */
  #ifdef _WIN32
-@@ -123,6 +140,20 @@ static void* ppu_host_thread_proc(void* param)
+@@ -123,6 +155,20 @@ static void* ppu_host_thread_proc(void* param)
      fprintf(stderr, "[THREAD %llu] host thread started, entry=0x%08llX hosttid=%lu\n",
              (unsigned long long)info->ctx.thread_id,
              (unsigned long long)info->entry_addr, (unsigned long)GetCurrentThreadId());
@@ -123242,7 +123285,7 @@ index fb3906a..40e8cb7 100644
  
      /* Invoke the recompiled entry point */
      if (g_ppu_thread_entry_trampoline) {
-@@ -161,29 +192,70 @@ static void* ppu_host_thread_proc(void* param)
+@@ -161,29 +207,70 @@ static void* ppu_host_thread_proc(void* param)
                  (unsigned long long)info->ctx.thread_id);
      }
  
@@ -123287,7 +123330,12 @@ index fb3906a..40e8cb7 100644
 +                if (h_evt) CloseHandle(h_evt);
 +                if (h_thr) CloseHandle(h_thr);
 +                return 0;
-+#else
+ #else
+-    pthread_mutex_lock(&info->finish_mutex);
+-    info->finished = 1;
+-    pthread_cond_signal(&info->finish_cond);
+-    pthread_mutex_unlock(&info->finish_mutex);
+-    return NULL;
 +                pthread_mutex_destroy(&info->finish_mutex);
 +                pthread_cond_destroy(&info->finish_cond);
 +                info->state = PPU_THREAD_STATE_FREE;
@@ -123306,12 +123354,7 @@ index fb3906a..40e8cb7 100644
 +        table_unlock();
 +        if (!exit_fix && info->finish_event) SetEvent(info->finish_event);
 +        return 0;
- #else
--    pthread_mutex_lock(&info->finish_mutex);
--    info->finished = 1;
--    pthread_cond_signal(&info->finish_cond);
--    pthread_mutex_unlock(&info->finish_mutex);
--    return NULL;
++#else
 +        if (exit_fix) {
 +            pthread_mutex_lock(&info->finish_mutex);
 +            info->finished = 1;
@@ -123331,7 +123374,7 @@ index fb3906a..40e8cb7 100644
  }
  
  /* ---------------------------------------------------------------------------
-@@ -275,19 +347,28 @@ unsigned long long ppu_thread_cpu_us(unsigned tid)
+@@ -275,19 +362,28 @@ unsigned long long ppu_thread_cpu_us(unsigned tid)
      (void)tid; return 0;
  #endif
  }
@@ -123361,7 +123404,7 @@ index fb3906a..40e8cb7 100644
  
  int ppu_prof_snapshot(int idx, unsigned* tid, unsigned* cia, const char** name)
  {
-@@ -296,12 +377,14 @@ int ppu_prof_snapshot(int idx, unsigned* tid, unsigned* cia, const char** name)
+@@ -296,12 +392,14 @@ int ppu_prof_snapshot(int idx, unsigned* tid, unsigned* cia, const char** name)
      if (idx == 0 && t->state == PPU_THREAD_STATE_FREE) {
          /* slot 0 stays FREE (the main thread never registers) -- serve its
           * dispatcher breadcrumb here so the profiler sees tid 1. */
@@ -123379,7 +123422,7 @@ index fb3906a..40e8cb7 100644
      *name = t->name;
      return 1;
  }
-@@ -314,13 +397,317 @@ void ppu_prof_stamp(void* vctx, unsigned lr)
+@@ -314,13 +412,318 @@ void ppu_prof_stamp(void* vctx, unsigned lr)
      ppu_thread_info* t = (ppu_thread_info*)p;
      int in_range = (t >= g_ppu_threads && t < g_ppu_threads + PPU_THREAD_MAX);
      if (!in_range) { s_prof_main_pc = lr; return; }
@@ -123556,6 +123599,7 @@ index fb3906a..40e8cb7 100644
 +    }
 +    return s_prio_rest;
 +}
++static void host_apply_prio_ex(int slot, HANDLE h, int32_t prio, int may_skip);
 +static void host_apply_prio_ex(int slot, HANDLE h, int32_t prio, int may_skip)
 +{
 +    int n = host_sched_cores();
@@ -123581,7 +123625,7 @@ index fb3906a..40e8cb7 100644
 +            : e && !_stricmp(e, "highest") ? THREAD_PRIORITY_HIGHEST : THREAD_PRIORITY_IDLE;
 +        const char* m = getenv("PS3_PPU_PRIO_LOW_MAX"); low_max = m ? atoi(m) : 0;
 +    }
-+    const int lvl = prio <= 1    ? THREAD_PRIORITY_TIME_CRITICAL
++    const int lvl = prio <= 1 || sound_thread(slot) ? THREAD_PRIORITY_TIME_CRITICAL
 +                  : prio < band  ? THREAD_PRIORITY_HIGHEST
 +                  : prio < 400   ? THREAD_PRIORITY_ABOVE_NORMAL
 +                  : prio < 800   ? THREAD_PRIORITY_NORMAL
@@ -123700,7 +123744,7 @@ index fb3906a..40e8cb7 100644
  int64_t sys_ppu_thread_create(ppu_context* ctx)
  {
      uint32_t tid_out_addr = LV2_ARG_PTR(ctx, 0);
-@@ -404,9 +791,9 @@ int64_t sys_ppu_thread_create(ppu_context* ctx)
+@@ -404,9 +807,9 @@ int64_t sys_ppu_thread_create(ppu_context* ctx)
          *out = be_id;
      }
  
@@ -123712,7 +123756,7 @@ index fb3906a..40e8cb7 100644
      /* YDKJ: dump the worker arg-object: func_000750A8 (thread body) does
       * this=[arg+0x8], vtable=[arg+0xC], method=[vtable+0]. If this(+0x8) is null
       * the worker dispatches its job on a null object -> construction never runs. */
-@@ -441,6 +828,9 @@ int64_t sys_ppu_thread_create(ppu_context* ctx)
+@@ -441,6 +844,9 @@ int64_t sys_ppu_thread_create(ppu_context* ctx)
      unsigned _initflag = STACK_SIZE_PARAM_IS_A_RESERVATION;
      int _gate_this = (g_gate_on > 0 && entry >= 0x10000 && entry < 0x10000000);
      if (_gate_this) _initflag |= CREATE_SUSPENDED;
@@ -123722,17 +123766,19 @@ index fb3906a..40e8cb7 100644
      t->host_thread = (HANDLE)_beginthreadex(NULL, 256u * 1024 * 1024,
                                    (unsigned (__stdcall*)(void*))ppu_host_thread_proc, t,
                                    _initflag, (unsigned*)&t->host_tid);
-@@ -460,6 +850,9 @@ int64_t sys_ppu_thread_create(ppu_context* ctx)
+@@ -459,7 +865,10 @@ int64_t sys_ppu_thread_create(ppu_context* ctx)
+      * threads sleep between polls.
       * ponytail: two host levels only; map the full range if a title needs it. */
      if (priority < 256)
-         SetThreadPriority(t->host_thread, THREAD_PRIORITY_ABOVE_NORMAL);
+-        SetThreadPriority(t->host_thread, THREAD_PRIORITY_ABOVE_NORMAL);
++        SetThreadPriority(t->host_thread, sound_thread(slot) ? THREAD_PRIORITY_TIME_CRITICAL : THREAD_PRIORITY_ABOVE_NORMAL);
 +    s_host_prio_lvl[slot] = -999;
 +    host_apply_prio(slot, t->host_thread, priority);
 +    if (_sched_this) ResumeThread(t->host_thread);
  #else
      /* Same reservation, for the same reason. This is the HOST stack the
       * recompiled C frames run on, not the guest stack (allocated above out of
-@@ -499,6 +892,12 @@ int64_t sys_ppu_thread_create(ppu_context* ctx)
+@@ -499,6 +908,12 @@ int64_t sys_ppu_thread_create(ppu_context* ctx)
  #endif
  
      table_unlock();
@@ -123745,7 +123791,7 @@ index fb3906a..40e8cb7 100644
      return CELL_OK;
  }
  
-@@ -514,34 +913,41 @@ int64_t sys_ppu_thread_exit(ppu_context* ctx)
+@@ -514,34 +929,41 @@ int64_t sys_ppu_thread_exit(ppu_context* ctx)
      fprintf(stderr, "[SYS] sys_ppu_thread_exit(tid=%llu status=%llu)\n",
              (unsigned long long)tid, (unsigned long long)status);
  
@@ -123802,7 +123848,7 @@ index fb3906a..40e8cb7 100644
      return CELL_OK;
  }
  
-@@ -555,7 +961,7 @@ int64_t sys_ppu_thread_join(ppu_context* ctx)
+@@ -555,7 +977,7 @@ int64_t sys_ppu_thread_join(ppu_context* ctx)
  {
      uint64_t tid          = LV2_ARG_U64(ctx, 0);
      uint32_t status_addr  = LV2_ARG_PTR(ctx, 1);
@@ -123811,7 +123857,7 @@ index fb3906a..40e8cb7 100644
  
      table_lock();
      ppu_thread_info* t = find_thread(tid);
-@@ -600,8 +1006,17 @@ int64_t sys_ppu_thread_join(ppu_context* ctx)
+@@ -600,8 +1022,17 @@ int64_t sys_ppu_thread_join(ppu_context* ctx)
  #endif
      }
  
@@ -123830,7 +123876,7 @@ index fb3906a..40e8cb7 100644
      table_lock();
      CloseHandle(t->host_thread);
      CloseHandle(t->finish_event);
-@@ -684,7 +1099,13 @@ static unsigned long g_cdl_hits;
+@@ -684,7 +1115,13 @@ static unsigned long g_cdl_hits;
  static uint32_t g_yield_ctr;
  static uint32_t g_cdl_v0, g_cdl_s0, g_cdl_s1, g_cdl_s6;
  
@@ -123845,7 +123891,7 @@ index fb3906a..40e8cb7 100644
  {
      /* PS1_SPINWAIT=1: who is yielding, and what is it waiting for?
       *
-@@ -710,7 +1131,7 @@ int64_t sys_ppu_thread_yield(ppu_context* ctx)
+@@ -710,7 +1147,7 @@ int64_t sys_ppu_thread_yield(ppu_context* ctx)
            static unsigned long n;
            extern uint32_t vm_read32(uint64_t);
            const uint32_t r30 = (uint32_t)ctx->gpr[30];
@@ -123854,7 +123900,7 @@ index fb3906a..40e8cb7 100644
                fprintf(stderr, "[spinwait] n=%lu lr=%08X ctr=%08X r2=%08X"
                                " r30=%08X w0=%08X w88=%08X r31=%08X\n",
                        n, (uint32_t)ctx->lr, (uint32_t)ctx->ctr,
-@@ -891,7 +1312,7 @@ int64_t sys_ppu_thread_yield(ppu_context* ctx)
+@@ -891,7 +1328,7 @@ int64_t sys_ppu_thread_yield(ppu_context* ctx)
                        for (int z = 0; z < n1; z++) if (seen_a1[z] == a1) f1 = 1;
                        if (!f0 && n0 < 8) seen_a0[n0++] = a0;
                        if (!f1 && n1 < 8) seen_a1[n1++] = a1;
@@ -123863,7 +123909,7 @@ index fb3906a..40e8cb7 100644
                            fprintf(stderr, "[loopwatch] n=%lu pc=0x%08X"
                                            " a0=%08X a1=%08X a3=%08X"
                                            " distinct[a0=%d a1=%d]\n",
-@@ -906,31 +1327,17 @@ int64_t sys_ppu_thread_yield(ppu_context* ctx)
+@@ -906,31 +1343,17 @@ int64_t sys_ppu_thread_yield(ppu_context* ctx)
                      g_cdl_s1 = vm_read32(sb + 0x44u);
                      g_cdl_s6 = vm_read32(sb + 0x58u);
                  } }
@@ -123901,7 +123947,7 @@ index fb3906a..40e8cb7 100644
                          static const uint32_t probe[6] = {
                              0xBFC52B80u, 0xBFC52BC0u, 0xBFC52C00u, 0xBFC52C40u,
                              0xBFC04680u, 0xBFC046A0u };
-@@ -941,13 +1348,6 @@ int64_t sys_ppu_thread_yield(ppu_context* ctx)
+@@ -941,13 +1364,6 @@ int64_t sys_ppu_thread_yield(ppu_context* ctx)
                          for (int q = 0; q < 6; q++)
                              fprintf(stderr, " %08X=%d", probe[q],
                                      seen[(probe[q] - 0xBFC00000u) >> 6]);
@@ -123915,7 +123961,7 @@ index fb3906a..40e8cb7 100644
                          { static unsigned char gate[4];
                            const uint32_t phys = pc & 0x1FFFFFu;
                            if (phys < 0x100u) {
-@@ -958,14 +1358,6 @@ int64_t sys_ppu_thread_yield(ppu_context* ctx)
+@@ -958,14 +1374,6 @@ int64_t sys_ppu_thread_yield(ppu_context* ctx)
                            }
                            fprintf(stderr, "  A-gate=%d B-gate=%d C-gate=%d other-low=%d",
                                    gate[0], gate[1], gate[2], gate[3]); }
@@ -123930,7 +123976,7 @@ index fb3906a..40e8cb7 100644
                          { extern uint32_t vm_read32(uint64_t);
                            const uint32_t ram = vm_read32(0x001BC35Cu);
                            static const uint32_t sl[5] = { 0xB218u, 0xB21Cu, 0xB220u,
-@@ -974,33 +1366,12 @@ int64_t sys_ppu_thread_yield(ppu_context* ctx)
+@@ -974,33 +1382,12 @@ int64_t sys_ppu_thread_yield(ppu_context* ctx)
                            for (int q = 0; q < 5; q++)
                                fprintf(stderr, " %08X",
                                        __builtin_bswap32(vm_read32(ram + sl[q])));
@@ -123964,7 +124010,7 @@ index fb3906a..40e8cb7 100644
                            fprintf(stderr, "  in_cdloop=%lu", g_cdl_hits);
                            if (g_cdl_hits)
                                fprintf(stderr, " r3000[v0=%u s0=%d s1=%u s6=%u]%s",
-@@ -1040,16 +1411,6 @@ int64_t sys_ppu_thread_yield(ppu_context* ctx)
+@@ -1040,16 +1427,6 @@ int64_t sys_ppu_thread_yield(ppu_context* ctx)
                                100.0 * (double)cnt[best] / (double)total);
                        cnt[best] = 0;   /* consume for this report */
                    }
@@ -123981,7 +124027,7 @@ index fb3906a..40e8cb7 100644
                    { uint32_t top = 0; unsigned long tv = 0;
                      for (int q = 0; q < NB; q++)
                          if (cnt[q] > tv) { tv = cnt[q]; top = key[q]; }
-@@ -1076,6 +1437,15 @@ int64_t sys_ppu_thread_yield(ppu_context* ctx)
+@@ -1076,6 +1453,15 @@ int64_t sys_ppu_thread_yield(ppu_context* ctx)
                }
            }
        } }
@@ -123997,7 +124043,7 @@ index fb3906a..40e8cb7 100644
      (void)ctx;
  #ifdef _WIN32
      SwitchToThread();
-@@ -1155,6 +1525,9 @@ int64_t sys_ppu_thread_set_priority(ppu_context* ctx)
+@@ -1155,6 +1541,9 @@ int64_t sys_ppu_thread_set_priority(ppu_context* ctx)
      }
  
      t->priority = priority;
@@ -124007,7 +124053,7 @@ index fb3906a..40e8cb7 100644
      table_unlock();
      return CELL_OK;
  }
-@@ -1284,6 +1657,9 @@ void sys_ppu_thread_init(lv2_syscall_table* tbl)
+@@ -1284,6 +1673,9 @@ void sys_ppu_thread_init(lv2_syscall_table* tbl)
  
      /* Clear thread table */
      memset(g_ppu_threads, 0, sizeof(g_ppu_threads));
@@ -124017,7 +124063,7 @@ index fb3906a..40e8cb7 100644
  
  #ifdef _WIN32
      if (!s_table_lock_init) {
-@@ -1303,3 +1679,14 @@ void sys_ppu_thread_init(lv2_syscall_table* tbl)
+@@ -1303,3 +1695,14 @@ void sys_ppu_thread_init(lv2_syscall_table* tbl)
      lv2_syscall_register(tbl, SYS_PPU_THREAD_GET_STACK_INFORMATION, sys_ppu_thread_get_stack_information);
      lv2_syscall_register(tbl, SYS_PPU_THREAD_RENAME,              sys_ppu_thread_rename);
  }
