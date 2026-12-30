@@ -32,7 +32,7 @@ Measured in Ahrweiler - Winter on an i5-12400F and RTX 4060, ray tracing Full, U
 | Change | Switch |
 | --- | --- |
 | Photo Mode's picture | `RSX_PHOTO_SCREEN=0`, `RSX_TEX_PITCH_CHECK=0` |
-| Larger buffers for photos | `RSX_VPIB_MB=16`, `RSX_VTXGPU_MB=48` |
+| Larger index buffer for photos | none in this version (corrected: `RSX_VPIB_MB` was named here, but `0.8.12` does not read it) |
 | Photo Mode's camera is kept for the picture | `GT5P_CAMERA_KEEP=0` |
 | Snow left out of the rays | `RSX_RT_SPECK=0` |
 
