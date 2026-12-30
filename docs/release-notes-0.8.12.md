@@ -44,7 +44,7 @@ SHA-256 `5ed70278b0a47f936045db7262b2e441702c6f58bc52442531ec5b8318eefb9b`
 ## Checks
 
 - Built from `ac2ee9e3` with fresh PGO profiles for both engines.
-- Photo Mode on `02.11` with Master Mod, ray tracing off: 12 of 12 saved photos are right, and none crashed; with `0.8.11` the same 12 are black.
+- Photo Mode on `02.11` with Master Mod, ray tracing off: 12 of 12 saved photos are right, and none crashed; with `0.8.11` the same 12 are black. With the released engines, three more on each version (01.04 without the mod): all right.
 - Picture checks: the 60-frame and 600-frame replays are identical to earlier releases, and so is the 8,000-operation SPU test. One frame in flight, as with few CPUs: 59.93 FPS on 01.04 and 59.94 FPS on 02.11.
 - Races at 720p with the 60 FPS limit, ray tracing off, on an i5-12400F and RTX 4060, three each, in turn with `0.8.8`:
 
