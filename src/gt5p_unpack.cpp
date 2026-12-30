@@ -25,6 +25,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "gt5p_inflate.h"
+#include "gt5p_script_patch.h"
 #include "gt5p_vm_check.h"
 
 extern "C" {
@@ -208,6 +209,7 @@ extern "C" int gt5p_unpack_file(void* c) {
         s.game_us += (unsigned long long)((now_ms() - t1) * 1000.0);
         if (memcmp(copy.get(), vm_base + dst, (size_t)made)) { s.wrong++; differs("file", src, dst, made, copy.get()); }
     }
+    gt5p_script_patch(vm_base + dst, (size_t)made);
     return 1;
 }
 #endif

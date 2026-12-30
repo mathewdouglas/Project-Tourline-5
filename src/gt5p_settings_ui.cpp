@@ -70,6 +70,7 @@ void gt5p_seat_set(int part, int value);
 #include "gt5p_detail_preset.h"
 extern "C" { int gt5p_ai_driver_available(void); int gt5p_ai_driver_on(void); void gt5p_ai_driver_set(int on);  /* gt5p_ai_driver.cpp */
 int gt5p_ai_driver_ready(void);
+unsigned gt5p_pit_gain(void); void gt5p_pit_go(void);   /* gt5p_pit.cpp */
 void gt5p_key_toast(const char* msg);  /* gt5p_shaderbusy.cpp */
     void gt5p_picture_take(void);  /* gt5p_picture.cpp */ }
 #include "gt5p_glyphs.h"
@@ -3114,6 +3115,18 @@ void hotkeys_poll(bool game_fg, uint32_t pad, uint32_t pad_down)
         fprintf(stderr, "[rt] hotkey -> %d\n", next);
         gt5p_key_toast(next ? "Ray tracing: on" : "Ray tracing: off");
     }
+
+    /* A pit stop's refuelling ends early (gt5p_pit.cpp). The message comes once for each stop where it saves a second or more. */
+    static int pit_pad = -1;
+    static bool pit_told = false;
+    if (pit_pad < 0) { const char* e = getenv("GT5P_PIT_GO_PAD"); const int c = pad_btn_code(e && *e ? e : "triangle"); pit_pad = c > 0 ? c : 0; }
+    const unsigned pit_gain = pit_pad ? gt5p_pit_gain() : 0;
+    if (!pit_gain) pit_told = false;
+    else if (!pit_told && pit_gain > 1000) {
+        pit_told = true;
+        gt5p_key_toast(pit_pad == 1 << 12 ? "Triangle (Y): stop refuelling and go" : "Stop refuelling and go: your pit button");
+    }
+    if (pit_gain && ok && pad_chord_hit(pad, pad_down, (uint32_t)pit_pad)) gt5p_pit_go();
 
     /* The game's own AI drives the player's car, or gives it back. */
     static int ai_was = 0;
