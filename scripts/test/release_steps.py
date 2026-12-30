@@ -133,6 +133,10 @@ def patch_of(tmp):
     ok(quiet(r.go)[0] == 0 and Fake(tmp / 'new', commit=head).patch_of == old.resolve(), 'the next start remembers it')
     quiet(Fake(tmp / 'full').go, 'commit')
     refused(lambda: Fake(tmp / 'full', patch_of=old), release.Failed, 'started without', 'a switch in the middle')
+    log = ('warning: r.c: function control flow change detected (hash mismatch) {} Hash = 1 up to 0 count discarded\n'
+           'warning: no profile data available for function cold_one Hash = 2 up to 0 count discarded\n')
+    ok(release.hot_without_profile(log.format('fplk_load')) == [], 'a cold function may differ from its profile')
+    ok(release.hot_without_profile(log.format('render_frame_body_inner')) == ['render_frame_body_inner'], 'a hot one may not')
     a, b = tmp / 'lift-a', tmp / 'lift-b'
     for d, dash in ((a, b'\x97'), (b, b'\xe2\x80\x94')):
         d.mkdir()

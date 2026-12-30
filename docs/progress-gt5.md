@@ -1,5 +1,11 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-30, `feature/0.8.12`: why the release run with 0.8.11's profiles was thrown away.**
+
+- **Hot code had changed.** The Photo Mode fix is in the replay's main function. `render_frame_body_inner` and `render_frame_sync` no longer matched the reused profile and were compiled without one, in both engines. Gate 0 said so, 20 minutes after the builds. The 01.04 races were still at 59.8 to 59.9 FPS (the gate is not uncapped, so that does not show the cost). `--patch-of` was the wrong choice for this release: it now fails right after the build when a hot function does not match, and `render_frame_body_inner` is on the gate's list.
+- **The gate never ended:** the 02.11 warm-up race added earlier today asked for a warm-up race itself, because the copied shader folder has no `fplk*.bin`. It printed one line 254 times and started nothing, until the time limit two hours after the start. Now only an empty folder is filled and warmed up.
+- **The scan of that build** had a new label besides Webroot's: `Microsoft=Program:Win32/Wacapew.C!ml` on `tourline5.exe` (1 of 70; 0.8.11 had none). Defender on this PC found nothing. To be looked at in the next scan.
+
 **2026-12-30, `feature/0.8.12`: photos with Master Mod came out black (02.11; `RSX_VPIB_MB=16`, `RSX_VTXGPU_MB=48`: as before). Not new: 0.8.11 does the same.**
 
 - **Found by chance:** 19 photos saved by the #108 test rounds were black, while no check looked at the files. With Master Mod and ray tracing off every photo is black; without the mod, or with ray tracing on (the game then draws less), they are right.

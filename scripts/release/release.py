@@ -337,6 +337,11 @@ class Release:
         self.run(step, PY, 'scripts/release/clean_build.py', '--target', TARGET[e], '--from-prepared', '--repo', HERE,
                  '--ref', self.commit, '--private', self.cfg[f'private_{e}'], '--work', self.work(e),
                  '--jobs', self.cfg.get('jobs', 4), '--profile', self.profile(e), '--profile-max-stale', self.max_stale(), *more)
+        if self.patch_of:
+            hot = hot_without_profile((self.work(e) / 'build.log').read_text(encoding='utf-8', errors='replace'))
+            if hot:                       # the gate would say so an hour later
+                raise Failed(f'{", ".join(hot)} changed since the profiles of {self.patch_of.name}: too much for --patch-of, '
+                             'run without it for fresh profiles')
 
     def s_bench(self, step):
         rt, build = self.work('104') / 'ps3recomp', self.src('104') / 'build'
@@ -529,6 +534,14 @@ def only_one(folder):
     except OSError:
         raise Failed(f'another release run is using {folder}') from None
     return f
+
+
+def hot_without_profile(build_log):
+    """The functions the game spends its time in (the gate's list) that a build log names as not matching their profile."""
+    sys.path.insert(0, str(HERE / 'scripts/test'))
+    from release_gate import PGO_HOT_FUNCS
+    names = re.findall(r"(?:hash mismatch\)|no profile data available for function)\s+'?([^'\s]+)", build_log, re.I)
+    return sorted({n for n in names if any(h in n for h in PGO_HOT_FUNCS)})
 
 
 def main():
