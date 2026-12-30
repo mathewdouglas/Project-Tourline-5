@@ -45476,10 +45476,10 @@ index 0000000..834e02f
 +
 diff --git a/libs/video/d3d12/scene.inc b/libs/video/d3d12/scene.inc
 new file mode 100644
-index 0000000..acdc906
+index 0000000..1eb1232
 --- /dev/null
 +++ b/libs/video/d3d12/scene.inc
-@@ -0,0 +1,1831 @@
+@@ -0,0 +1,1849 @@
 +/* Part of rsx_d3d12_backend.c: frames in flight; the 3D scene, jitter and motion vectors, walker side. */
 +
 +/* ---- [fif] RSX_FRAMES_IN_FLIGHT: replay a frame while the GPU still draws the one before ----
@@ -46391,15 +46391,35 @@ index 0000000..acdc906
 +}
 +static u32 s_mvo_n, s_mvo_full, s_mvo_prev_n, s_mvo_prev_frame;
 +static int s_mvo_last = -1;
-+static MvReg s_mvr_prev[2];
++static MvReg s_mvr_prev[MV_VIEWS];
 +static u32 s_mvr_prev_n, s_mvr_prev_frame;
 +static u32 s_mv_st[9];          /* frames with vectors, reset, no object, object tables full, viewports dropped, mismatched;
 +                                 * objects matched, by camera, without T */
 +static const float* s_mv_draw_t;   /* the T of the draw vp_record_cb is filling, or NULL */
++/* RSX_MV_VIEWS (1): a view is the one of the picture before that was nearest, not only one at exactly the same place, and up
++ * to MV_VIEWS have motion of their own. A cockpit's mirrors move with the driver's head: most pictures they were new, and
++ * what they show had no motion; a second side mirror took the road's ahead. 0: as before; 3: follows GT5P_AB. */
++static int mv_views_on(void)
++{
++    static int v = -1;
++    if (v < 0) { const char* e = getenv("RSX_MV_VIEWS"); v = e && *e ? atoi(e) : 1; }
++    return v == 3 ? g_ps3_ab != 0 : v;
++}
++/* The view of the picture before that was at vp, or NULL. */
++static const MvReg* mv_view_prev(const u32 vp[4])
++{
++    const MvReg* best = NULL; float bd = 1e30f, d;
++    for (u32 q = 0; q < s_mvr_prev_n; q++) if (!memcmp(s_mvr_prev[q].vp, vp, 16)) return &s_mvr_prev[q];
++    for (u32 q = 1; mv_views_on() && q < s_mvr_prev_n; q++)      /* 0 is the main view: it stays where it is */
++        if (mvp_view_near(vp, s_mvr_prev[q].vp, &d) && d < bd) { bd = d; best = &s_mvr_prev[q]; }
++    return best;
++}
 +static void mv_object_t(MvObj* o)
 +{
++    memcpy(o->pvp, o->vp, sizeof o->pvp);
 +    o->t_ok = 0;
 +    if (!o->ok || s_mvo_prev_frame != s_scn.frame) return;
++    if (s_mvr_prev_frame == s_scn.frame) { const MvReg* v = mv_view_prev(o->vp); if (v) memcpy(o->pvp, v->vp, sizeof o->pvp); }
 +    double Cn[16], Ci[16], Mobj[16], A[16], MA[16];
 +    for (int i = 0; i < 16; i++) Cn[i] = o->C[i];
 +    if (!mv_inv4(Cn, Ci)) return;
@@ -46439,7 +46459,7 @@ index 0000000..acdc906
 +            if (!(near4 >> (i & 3u) & 1u)) { if (!near4) i |= 3u; continue; }
 +        }
 +        const MvObj* p = &s_mvo_prev[i];
-+        if (!p->ok || memcmp(p->vp, o->vp, sizeof o->vp)) continue;
++        if (!p->ok || memcmp(p->vp, o->pvp, sizeof o->pvp)) continue;
 +        double dt = 0, dr = 0;
 +        for (int r = 0; r < 3; r++)
 +            for (int c = 0; c < 4; c++) {
@@ -46462,7 +46482,7 @@ index 0000000..acdc906
 +        const double sc = dt + dr + wdc * dc;
 +        if (sc < bs) { bs = sc; best = p; bdt = dt; bdr = dr; bdc = dc; o->m_idx = (int)i; }
 +    }
-+    const u32* pvp = o->vp;
++    const u32* pvp = o->pvp;
 +    if (best) {
 +        if (!pair) for (int i = 0; i < 16; i++) Cp[i] = best->C[i];
 +        mv_mul4(Cp, Ci, Mobj);
@@ -46490,8 +46510,7 @@ index 0000000..acdc906
 +            }
 +        }
 +    } else {
-+        const MvReg* r = NULL;
-+        for (u32 q = 0; q < s_mvr_prev_n; q++) if (!memcmp(s_mvr_prev[q].vp, o->vp, sizeof o->vp)) r = &s_mvr_prev[q];
++        const MvReg* r = mv_view_prev(o->vp);
 +        double vi[16];
 +        if (!r || s_mvr_prev_frame != s_scn.frame || !mv_inv4(o->VP, vi)) { s_mv_st[8]++; return; }
 +        mv_mul4(r->VP, vi, Mobj);
@@ -47165,7 +47184,8 @@ index 0000000..acdc906
 +    if (s_mvo_n) memset(s_mvo_slot, 0, sizeof s_mvo_slot);
 +    if (!mv_on()) { s_mvo_n = 0; s_mvo_last = -1; s_mvo_full = 0; return; }
 +    const int scene = s_scn.kind == SCN_SCENE && !FR->split;
-+    MvReg cur[2]; u32 ncur = 0, dropped = 0;
++    MvReg cur[MV_VIEWS]; u32 ncur = 0, dropped = 0;
++    const u32 most = mv_views_on() ? MV_VIEWS : 2u;
 +    if (scene) {
 +        /* Viewports by their most-drawn object with a world matrix. */
 +        MvReg all[8]; u32 nall = 0;
@@ -47183,8 +47203,8 @@ index 0000000..acdc906
 +                all[k].vz[0] = o->vz[0]; all[k].vz[1] = o->vz[1];
 +            }
 +        }
-+        /* The two largest viewports, the larger first. */
-+        for (u32 pick = 0; pick < 2 && pick < nall; pick++) {
++        /* The largest viewports, the largest first. */
++        for (u32 pick = 0; pick < most && pick < nall; pick++) {
 +            int b = -1;
 +            for (u32 k = 0; k < nall; k++) {
 +                int taken = 0;
@@ -47194,7 +47214,7 @@ index 0000000..acdc906
 +            }
 +            if (b >= 0) { cur[ncur] = all[b]; if (mv_cam_world()) mv_camera(cur[ncur].vp, cur[ncur].VP, cur[ncur].vz); ncur++; }
 +        }
-+        if (nall > 2) dropped += nall - 2;
++        if (nall > most) dropped += nall - most;
 +    }
 +    const int consecutive = scene && s_mvr_prev_n && s_mvr_prev_frame + 1 == s_scn.frame;
 +    if (scene && ncur) {
@@ -47208,10 +47228,8 @@ index 0000000..acdc906
 +        int any = 0;
 +        for (u32 k = 0; k < ncur; k++) {
 +            const MvReg* r = &cur[k];
-+            const MvReg* p = NULL;
-+            for (u32 q = 0; consecutive && q < s_mvr_prev_n; q++)
-+                if (!memcmp(s_mvr_prev[q].vp, r->vp, sizeof r->vp)) p = &s_mvr_prev[q];
-+            for (int i = 0; i < 4; i++) { FR->mv.reg[k].rect[i] = (float)r->vp[i]; FR->mv.reg[k].prect[i] = (float)r->vp[i]; }
++            const MvReg* p = consecutive ? mv_view_prev(r->vp) : NULL;
++            for (int i = 0; i < 4; i++) { FR->mv.reg[k].rect[i] = (float)r->vp[i]; FR->mv.reg[k].prect[i] = (float)(p ? p : r)->vp[i]; }
 +            FR->mv.reg[k].vz[0] = r->vz[0]; FR->mv.reg[k].vz[1] = r->vz[1];
 +            if (k == 0) {
 +                for (int i = 0; i < 16; i++) FR->mv.vp[i] = (float)r->VP[i];
@@ -54716,10 +54734,10 @@ index 0000000..9fbc415
 +
 diff --git a/libs/video/d3d12/upscale.inc b/libs/video/d3d12/upscale.inc
 new file mode 100644
-index 0000000..2f6c5e5
+index 0000000..dc0807c
 --- /dev/null
 +++ b/libs/video/d3d12/upscale.inc
-@@ -0,0 +1,3179 @@
+@@ -0,0 +1,3180 @@
 +/* Part of rsx_d3d12_backend.c: motion vectors, upscalers, SMAA, ray tracing's inputs and Frame Generation, replay side. */
 +
 +/* ---- [mv] Camera motion vectors (DLSS step 2), replay side ----
@@ -54785,7 +54803,7 @@ index 0000000..2f6c5e5
 +    /* hdr = (viewports, host w / guest w, host h / guest h, view px); per
 +     * viewport 7 rows: rect (guest), previous rect, R rows 0-3, (vz0, vz1, ok, 0). */
 +    static const char src[] =
-+        "cbuffer MV : register(b1) { float4 hdr; float4 g[14]; float4 hdr2; };\n"
++        "cbuffer MV : register(b1) { float4 hdr; float4 g[28]; float4 hdr2; };\n"
 +        "#if OBJ == 1\nTexture2D<float2> mo : register(t4);\n#elif OBJ == 2\nTexture2DMS<float2> mo : register(t4);\n#endif\n"
 +        "Texture2D<float> z : register(t0);\n"
 +        "#if VIZ\nTexture2D sc : register(t1); Texture2D hi : register(t2); SamplerState lin : register(s1);\n"
@@ -55008,19 +55026,20 @@ index 0000000..2f6c5e5
 +    }
 +    s_mv_depth_cur = depth_res;
 +    ID3D12GraphicsCommandList* cl = s_d3d.cmd_list;
-+    /* Constants, one 256-byte block per frame set. */
-+    float* k = (float*)(s_mv_cb_map + (FR->parity ? 256 : 0));
-+    memset(k, 0, 256);
++    /* Constants, one 512-byte block per frame set: hdr, 7 rows a view (g), hdr2. */
++    float* k = (float*)(s_mv_cb_map + (FR->parity ? 512 : 0));
++    float* k2 = k + 4 + MV_VIEWS * 28;
++    memset(k, 0, 512);
 +    k[0] = (float)FR->mv.n;
 +    k[1] = FR->mv.gw ? (float)r->w / (float)FR->mv.gw : 1.0f;
 +    k[2] = FR->mv.gh ? (float)r->h / (float)FR->mv.gh : 1.0f;
 +    k[3] = mv_view_px() > 0.0f ? mv_view_px() : 16.0f;
 +    if (mv_view_check()) k[3] = s_mv_hist_ok ? -k[3] : 0.0001f;
-+    k[60] = mv_check_scale();
-+    k[61] = mv_view_diff();
-+    k[62] = FR->mv.jit[0];
-+    k[63] = FR->mv.jit[1];
-+    for (int i = 0; i < FR->mv.n && i < 2; i++) {
++    k2[0] = mv_check_scale();
++    k2[1] = mv_view_diff();
++    k2[2] = FR->mv.jit[0];
++    k2[3] = FR->mv.jit[1];
++    for (int i = 0; i < FR->mv.n && i < MV_VIEWS; i++) {
 +        float* g = k + 4 + i * 28;
 +        memcpy(g, FR->mv.reg[i].rect, 16); memcpy(g + 4, FR->mv.reg[i].prect, 16);
 +        memcpy(g + 8, FR->mv.reg[i].R, 64);
@@ -55100,7 +55119,7 @@ index 0000000..2f6c5e5
 +    cl->lpVtbl->SetPipelineState(cl, s_mv_psos[obj]);
 +    cl->lpVtbl->SetGraphicsRootDescriptorTable(cl, 1, gh);
 +    cl->lpVtbl->SetGraphicsRootConstantBufferView(cl, 2,
-+        s_mv_cb->lpVtbl->GetGPUVirtualAddress(s_mv_cb) + (FR->parity ? 256 : 0));
++        s_mv_cb->lpVtbl->GetGPUVirtualAddress(s_mv_cb) + (FR->parity ? 512 : 0));
 +    cl->lpVtbl->DrawInstanced(cl, 3, 1, 0, 0);
 +    for (UINT i = 0; i < mv_nrt; i++) {
 +        b[i].Transition.StateBefore = D3D12_RESOURCE_STATE_RENDER_TARGET;
@@ -62560,7 +62579,7 @@ index 4a791bb..d0823fa 100644
      /* Texture */
      void (*bind_texture)(void* userdata, u32 unit, const rsx_texture_state* tex);
 diff --git a/libs/video/rsx_d3d12_backend.c b/libs/video/rsx_d3d12_backend.c
-index 68929ed..b8d8998 100644
+index 68929ed..f00a955 100644
 --- a/libs/video/rsx_d3d12_backend.c
 +++ b/libs/video/rsx_d3d12_backend.c
 @@ -16,31 +16,129 @@
@@ -63674,7 +63693,7 @@ index 68929ed..b8d8998 100644
  
      /* Stats */
      u64 frame_count;
-@@ -348,6 +1216,129 @@ typedef struct {
+@@ -348,6 +1216,130 @@ typedef struct {
  } D3D12State;
  
  static D3D12State s_d3d;
@@ -63748,6 +63767,7 @@ index 68929ed..b8d8998 100644
 +    u32   ext_vb, ext_ib, ext_vraw, vper_lo, vper_hi;
 +    u32   fpcb_count;               /* unique b1 slots allocated this frame when RSX_FP_CB_DEDUP=1 */
 +    int   ext_set;
++#define MV_VIEWS 4              /* the road ahead and a cockpit's three mirrors */
 +    /* [mv] Camera motion vectors (RSX_MV), filled by scene_frame_scan on the
 +     * walker for the replay: where the scene is, after which record its depth
 +     * is final, which record and unit are the boundary, and per viewport the
@@ -63759,7 +63779,7 @@ index 68929ed..b8d8998 100644
 +        u32 last, disp, unit;       /* last depth-tested scene record, boundary record, its scene unit */
 +        int reset;                  /* nothing of the frame before belongs to this one */
 +        u32 frame, nobj, matched, camera, none;   /* for the check readback (RSX_MV_VIEW=c) */
-+        struct { float rect[4], prect[4], R[16], vz[2]; int ok; } reg[2];
++        struct { float rect[4], prect[4], R[16], vz[2]; int ok; } reg[MV_VIEWS];
 +        float vp[16];               /* [fg] main viewport's world->RSX clip matrix (cur[0].VP) */
 +        int   has_vp;
 +        float jit[2];               /* [jitter] the frame's scene offset in host pixels (0,0 = none) */
@@ -63804,7 +63824,7 @@ index 68929ed..b8d8998 100644
  char g_rsx_title_base[128] = "ps3recomp";
  static u32 s_dbg_last_draws = 0;
  static u64 s_req_verts = 0, s_req_draws = 0, s_drop_draws = 0;
-@@ -363,6 +1354,8 @@ static u64 s_req_verts = 0, s_req_draws = 0, s_drop_draws = 0;
+@@ -363,6 +1355,8 @@ static u64 s_req_verts = 0, s_req_draws = 0, s_drop_draws = 0;
   * Feeding it the previous frame costs one frame of latency, which for a water
   * reflection is not visible. */
  static ID3D12Resource* s_screen_copy = NULL;
@@ -63813,7 +63833,7 @@ index 68929ed..b8d8998 100644
  /* Sub-viewport render-to-texture. This title renders its reflection/refraction
   * pre-pass into a REGION of the same surface (vp 0,208 512x512 and 0,208
   * 1024x512, cmask=F) and then samples a texture of exactly that size. On
-@@ -376,14 +1369,272 @@ static ID3D12Resource* s_screen_copy = NULL;
+@@ -376,14 +1370,272 @@ static ID3D12Resource* s_screen_copy = NULL;
   * (see below), so binding them changes nothing observable. The capture and
   * binding themselves are confirmed working -- SUBVP_DBG shows the 512x512 and
   * 256x256 regions captured and handed to fp 0x5DB81/0x5EA81/0x5EF81/0x5E381. */
@@ -64088,7 +64108,7 @@ index 68929ed..b8d8998 100644
      for (int i = 0; i < s_subvp_n; i++)
          if (s_subvp[i].w == w && s_subvp[i].h == h) { s_subvp[i].x = x; s_subvp[i].y = y; return; }
      if (s_subvp_n >= SUBVP_SLOTS) return;
-@@ -416,6 +1667,17 @@ static void subvp_capture(u32 fi)
+@@ -416,6 +1668,17 @@ static void subvp_capture(u32 fi)
                      &IID_ID3D12Resource, (void**)&s_subvp[i].res)))
                  { s_subvp[i].res = NULL; continue; }
          }
@@ -64106,7 +64126,7 @@ index 68929ed..b8d8998 100644
          D3D12_RESOURCE_BARRIER bb[2] = {0};
          bb[0].Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
          bb[0].Transition.pResource   = s_d3d.render_targets[fi];
-@@ -433,11 +1695,7 @@ static void subvp_capture(u32 fi)
+@@ -433,11 +1696,7 @@ static void subvp_capture(u32 fi)
          dstl.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX; dstl.SubresourceIndex = 0;
          srcl.pResource = s_d3d.render_targets[fi];
          srcl.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX; srcl.SubresourceIndex = 0;
@@ -64119,7 +64139,7 @@ index 68929ed..b8d8998 100644
          s_d3d.cmd_list->lpVtbl->CopyTextureRegion(s_d3d.cmd_list, &dstl, 0, 0, 0, &srcl, &box);
  
          bb[0].Transition.StateBefore = D3D12_RESOURCE_STATE_COPY_SOURCE;
-@@ -445,7 +1703,7 @@ static void subvp_capture(u32 fi)
+@@ -445,7 +1704,7 @@ static void subvp_capture(u32 fi)
          bb[1].Transition.StateBefore = D3D12_RESOURCE_STATE_COPY_DEST;
          bb[1].Transition.StateAfter  = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
          s_d3d.cmd_list->lpVtbl->ResourceBarrier(s_d3d.cmd_list, 2, bb);
@@ -64128,7 +64148,7 @@ index 68929ed..b8d8998 100644
              fprintf(stderr, "[SUBVP] captured %ux%u from (%u,%u)%c",
                      s_subvp[i].w, s_subvp[i].h, s_subvp[i].x, s_subvp[i].y, 10); }
      }
-@@ -458,22 +1716,862 @@ static u32 s_duck_off = 0;   /* as RESOLVED (what the uploader sees)   */
+@@ -458,22 +1717,862 @@ static u32 s_duck_off = 0;   /* as RESOLVED (what the uploader sees)   */
   * spend an afternoon optimising the wrong loop. */
  static double s_perf_tex = 0.0, s_perf_frame = 0.0, s_perf_vtx = 0.0, s_perf_rf = 0.0;
  static double s_perf_gpu = 0.0, s_perf_pre = 0.0, s_perf_srv = 0.0, s_perf_pso = 0.0;
@@ -64991,7 +65011,7 @@ index 68929ed..b8d8998 100644
  /* DBG_LOCK: running clip-space centroid of the tracked mesh (RSX_DBG_VTX's
   * texture), so the debug camera can follow it. The ducks are driven by the
   * physics sim and drift every frame, so a fixed DBG_CENTER loses them as soon
-@@ -486,6207 +2584,369 @@ static int   s_lock_valid = 0;
+@@ -486,6207 +2585,369 @@ static int   s_lock_valid = 0;
  static double s_lock_sx = 0.0, s_lock_sy = 0.0;
  static u32    s_lock_n  = 0;
  
@@ -71522,7 +71542,7 @@ index 68929ed..b8d8998 100644
      MSG msg;
      while (PeekMessageA(&msg, NULL, 0, 0, PM_REMOVE)) {
          if (msg.message == WM_QUIT) return -1;
-@@ -6698,9 +2958,11 @@ int rsx_d3d12_backend_pump_messages(void)
+@@ -6698,9 +2959,11 @@ int rsx_d3d12_backend_pump_messages(void)
  
  void rsx_d3d12_backend_present(void)
  {
@@ -71535,7 +71555,7 @@ index 68929ed..b8d8998 100644
      s_dbg_clears_since_present = 0;
  
      /* Once frame-boundary presents are active (d3d12_clear presents each
-@@ -6709,8 +2971,22 @@ void rsx_d3d12_backend_present(void)
+@@ -6709,8 +2972,22 @@ void rsx_d3d12_backend_present(void)
       * that partial present right after the FIFO ring recycle was the visible
       * blink. Keep the ticker present solely as the boot-time fallback (before
       * the first framed clear arrives). */
@@ -71560,7 +71580,7 @@ index 68929ed..b8d8998 100644
  
      /* Same display gate as d3d12_present: a batch of offscreen pass work only
       * (render-to-texture) keeps accumulating until its composite arrives.
-@@ -6718,9 +2994,12 @@ void rsx_d3d12_backend_present(void)
+@@ -6718,9 +2995,12 @@ void rsx_d3d12_backend_present(void)
       * empty present is a flip/drain race and wipes the screen for a frame
       * (wave: black flashes and layout flicker between frames). */
      static int s_seen_content = 0;
@@ -71576,7 +71596,7 @@ index 68929ed..b8d8998 100644
              has_display = 1;
              break;
          }
-@@ -6729,7 +3008,7 @@ void rsx_d3d12_backend_present(void)
+@@ -6729,7 +3009,7 @@ void rsx_d3d12_backend_present(void)
        if (gfb < 0) { const char* e = getenv("GCM_GUEST_FB"); gfb = e ? 1 : 0; }
        if (gfb) has_display = 1; }
      if (s_composite_src) has_display = 1;
@@ -71585,7 +71605,7 @@ index 68929ed..b8d8998 100644
  
      /* VP_SUBMIT=<N>: has_display gates render_frame() entirely, so a batch whose
       * records all target an OFFSCREEN rt (rt_off != 0) presents without ever
-@@ -6737,26 +3016,26 @@ void rsx_d3d12_backend_present(void)
+@@ -6737,26 +3017,26 @@ void rsx_d3d12_backend_present(void)
       * reads as "nothing rasterizes" from every downstream check. */
      { static int cap = -1, n = 0;
        if (cap < 0) { const char* e = getenv("VP_SUBMIT"); cap = e ? atoi(e) : 0; }
@@ -71622,7 +71642,7 @@ index 68929ed..b8d8998 100644
              }
              /* The execution loop skips anything without is_vp, so a batch full
               * of !is_vp records is counted, gated and then never drawn. */
-@@ -6767,7 +3046,7 @@ void rsx_d3d12_backend_present(void)
+@@ -6767,7 +3047,7 @@ void rsx_d3d12_backend_present(void)
            fprintf(stderr, "%c", 10); }
          fprintf(stderr, "[PRESENTGATE] records=%u onscreen=%u offscreen=%u clears=%u"
                          " has_display=%d seen_content=%d -> render_frame=%s\n",
@@ -71631,7 +71651,7 @@ index 68929ed..b8d8998 100644
                  s_seen_content, (s_d3d.initialized && has_display) ? "YES" : "SKIPPED"); } }
  
      /* Execute the batch whenever it has draws. Gating the whole call on
-@@ -6775,17 +3054,20 @@ void rsx_d3d12_backend_present(void)
+@@ -6775,17 +3055,20 @@ void rsx_d3d12_backend_present(void)
       * offscreen surface -- was DISCARDED rather than deferred, so the texture
       * it produces was never written and whatever sampled it later read an
       * empty resource. Only the Present needs onscreen content. */
@@ -71655,7 +71675,7 @@ index 68929ed..b8d8998 100644
  #else /* !_WIN32 */
  
  #include <ps3emu/ps3types.h>   /* u32 (header includes above are inside the _WIN32 guard) */
-@@ -6799,7 +3081,36 @@ int rsx_d3d12_backend_init(u32 w, u32 h, const char* t)
+@@ -6799,7 +3082,36 @@ int rsx_d3d12_backend_init(u32 w, u32 h, const char* t)
      return -1;
  }
  void rsx_d3d12_backend_shutdown(void) {}
@@ -77061,10 +77081,10 @@ index 0000000..d2558cc
 +#endif
 diff --git a/libs/video/rsx_mv_pair.h b/libs/video/rsx_mv_pair.h
 new file mode 100644
-index 0000000..47a1c3c
+index 0000000..923971b
 --- /dev/null
 +++ b/libs/video/rsx_mv_pair.h
-@@ -0,0 +1,150 @@
+@@ -0,0 +1,163 @@
 +/* rsx_mv_pair.h: which object of the picture before is this one?
 + *
 + * The renderer knows an object by its matrices only, and motion vectors need the same object's matrices of the
@@ -77089,6 +77109,7 @@ index 0000000..47a1c3c
 +
 +typedef struct {
 +    float C[16], M[12]; double VP[16]; u32 vp[4]; float vz[2]; u32 draws; int ok;
++    u32 pvp[4];                 /* its view's place in the picture before (mvp_view_near) */
 +    float T[12]; int t_ok;      /* RSX_MV=2 */
 +    u32 prog, fp;               /* the programs of its first draw */
 +    int m_idx; float m_dt, m_dr, m_dc;   /* the previous object it was matched to (RSX_MV_LOG=4), -1 none */
@@ -77098,6 +77119,18 @@ index 0000000..47a1c3c
 +
 +typedef struct { float scale; int scale_ok; u32 how[6]; } MvPairFrame;   /* this picture's length against the one before */
 +
++/* A cockpit's mirrors are views of their own, and the driver's head moves: a mirror's place and size change by a few
++ * pixels from picture to picture (GT5: 203x152 at 1076,215, then 206x151 at 1073,220). 1: a and b may be the same
++ * view, and *d says how far apart they are. */
++static int mvp_view_near(const u32 a[4], const u32 b[4], float* d)
++{
++    const float aw = (float)a[2], ah = (float)a[3], bw = (float)b[2], bh = (float)b[3];
++    const float dw = fabsf(aw - bw), dh = fabsf(ah - bh);
++    const float dx = fabsf((float)a[0] + aw * 0.5f - (float)b[0] - bw * 0.5f), dy = fabsf((float)a[1] + ah * 0.5f - (float)b[1] - bh * 0.5f);
++    if (dw > 4.0f + aw * 0.25f || dh > 4.0f + ah * 0.25f || dx > aw * 0.5f || dy > ah * 0.5f) return 0;
++    *d = dw + dh + dx + dy;
++    return 1;
++}
 +static float mvp_max3(float a, float b, float c) { a = fabsf(a); b = fabsf(b); c = fabsf(c); return a > b ? (a > c ? a : c) : (b > c ? b : c); }
 +static float mvp_rot(const MvObj* o, const MvObj* p)
 +{
@@ -77135,7 +77168,7 @@ index 0000000..47a1c3c
 +            const u32 j = i + (u32)(m & 1u ? 0 : m & 2u ? 1 : m & 4u ? 2 : 3);
 +            if (j >= nprev) break;
 +            const MvObj* p = &prev[j];
-+            if (!p->ok || memcmp(p->vp, o->vp, sizeof o->vp)) continue;
++            if (!p->ok || memcmp(p->vp, o->pvp, sizeof o->pvp)) continue;
 +            const float dt = mvp_max3(x - p->M[3], y - p->M[7], z - p->M[11]);
 +            if (dt < 2e-3f && !(p->known && mvp_max3(p->step[0], p->step[1], p->step[2]) > 0.2f)) {      /* 0: still, and not moving before. The track's matrix and that of what is drawn in camera space are both the identity: the clip distance tells them apart */
 +                const float dr = mvp_rot(o, p);
