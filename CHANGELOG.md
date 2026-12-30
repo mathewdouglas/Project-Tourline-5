@@ -5,11 +5,12 @@ versions follow [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.8.13] - 2026-12-31
+
 ### Performance
 
 - Less CPU work in races: the code of 29 of the PS3's SPU programs, 16 in 01.04 and 13 in 02.11, is built in a new way that keeps values in the PC's registers.
   At a crowded Monza about 4% more FPS and 8% less CPU work in 01.04, about 5% and 9% in 02.11 (`GT5P_SPU_WHOLE=0` goes back).
-
 - `2.11` races load about half a second sooner on PCs with four logical CPUs: the game's files are unpacked by native code (`GT5P_UNPACK=0` goes back). No difference on faster PCs.
 - The game's sound work runs before its other work, so it keeps more in reserve when the PC is busy (`PS3_SOUND_FIRST=0` goes back).
 
