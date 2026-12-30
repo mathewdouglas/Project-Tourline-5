@@ -1,5 +1,95 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-30, `research/ports-0.8.13`: what four other ports and RPCS3 do that we do not. Reading only: nothing was built, run or timed here.**
+
+- **Read:** gt5-recomp v1.5.0 (`7989ea9`, MIT, the same game), K2XPC (`ebd461c`) and K3XPC (`0342251`) (no licence: ideas only), twisted-metal-2012-pc-recomp (`8e7ec38`, GPL-3.0: ideas only), RPCS3 (GPLv2: ideas only). Nothing of theirs was run.
+- **In short:** the one large thing we lack is gt5-recomp's kept scene: what the game's scene program wrote for a model is kept, and in the next picture neither that program nor the drawing threads work it out again. No idea here gives 50% by itself. On four CPUs (42.8 to 48.6 FPS at full detail) a locked 60 needs 19 to 29% less time a picture; only number 4 below could show 60 there without lower detail, and only half of those pictures would be the game's.
+- **Every gain for us below is a hypothesis.** Shares are of the 212 Mcycles a picture took at a crowded Monza in 0.8.5 (8 threads, all busy): the scene program 31 itself, texture preparation 16, walker 12, replay 21, car geometry about a fifth of the total. The native job manager, the kept car parts and the whole-program SPU code came later, so today's shares differ.
+- **Paths:** `libs/`, `runtime/` and `d3d12/` (= `libs/video/d3d12/`) are in our runtime.
+
+**The ideas, ranked by what they could give on a weak PC**
+
+1. **Keep the scene, not only car parts.**
+   - *Theirs:* gt5-recomp `GT5/src/native/native_skept.h` (the scene program asks, for each model, whether its commands are kept), its runtime's `libs/video/rsx_scene.h`, `rsx_scene_model.h` (one command draws a whole model), `rsx_draw_scene.inc`, `rsx_draw_models.inc`. A record counts after two equal recordings; matrices and other named values are filled in for each picture; every 8th picture is compared. About 13,600 lines with the kept cars. On by default since v1.3.0.
+   - *They measured* (i9-14900KF): the drawing thread 4.75 to 4.24 ms with 12 cars; kept scene and kept cars together 9% less time a picture in the first half minute of a race (v1.3.1), 102 to 110 FPS (v1.4.0, 14 races); nothing in the calm part. 130 million kept draws compared, none different.
+   - *Ours today:* everything is made and read again for every picture: the scene job (`b0173BF00`, 02.11 `b01599C80`), the walker (`libs/video/rsx_commands.c:830`), the prep worker (`d3d12/callbacks.inc:2446`, `:2772`), textures (`d3d12/textures.inc:1145`), replay (`d3d12/replay.inc:2101`).
+   - *For us:* it touches about 80 of the 212 Mcycles. If two thirds of the draws repeat and half of their cost goes, 10 to 15% less CPU work. That is more than their 9%, so take theirs as the likelier figure. A weak PC gains more than a fast one, because there all CPUs are full.
+   - *It fits:* I compared the 26 places where they hook the 02.11 scene program with our own image: all 26 are at the same addresses. 01.04 has the same code at other addresses, so it needs its own table.
+   - *Could go wrong:* the size; textures that change under a kept draw; ray tracing and motion vectors need each draw's own data, so a kept draw should become an ordinary, ready draw record before replay; two threads on one car (they had a crash there).
+   - *Cheapest test:* one short run that records about ten pictures' commands (`RSX_REPLAY_CAPTURE`, already there) and an offline script that counts the draws equal to the picture before but for vertex constants. **Under about 60%: stop.** After that, record and compare only, before anything is drawn from a record.
+2. **Their generated scene code in place of ours.**
+   - *Theirs:* `GT5/src/native/sgen_gen.py`, `native_sgen.h`: the whole scene program as single words instead of registers of four, values carried over jumps, and what a procedure saves on its stack is a C variable.
+   - *They measured:* about a third of the time of their lifted code, on 24 recorded jobs. Their lifted code keeps registers in memory, ours did not when we started, so the two figures cannot be compared.
+   - *Ours today:* `scripts/spu_regflow.py`: 12 to 17% fewer cycles on the recordings, 5% of all CPU work in the game. It keeps the stack saves, because this program reads stack it never wrote and we demand equal local store. They demand equal results only.
+   - *For us:* unknown, from nothing to about 5% of all CPU work. Mostly useful as the base for number 1, whose hooks are part of it.
+   - *Could go wrong:* a value read from old stack differs; the proof has to be by transfers and results, with rubbish in dead stack.
+   - *Cheapest test:* no game. Generate 02.11's scene from our image and time it on our recorded jobs against our code of today, results compared. Under 15% faster: drop it. It means running their script, so it needs a yes.
+3. **Car parts: never start the job, and keep parts that bend.**
+   - *Theirs:* `native_w018C3A80.c` (`GT5_CAR_KEEP_EARLY`: the stage before the car geometry writes the finished draw, so no job is made) and `native_carbend.h` (a part whose matrices change: only the sums that depend on them are done again).
+   - *They measured:* bending parts were 250 of the 395 jobs left in a first corner, 41 us each. The bent result is byte for byte the game's.
+   - *Ours today:* `src/gt5p_native_carkeep.h`, `gt5p_native_carstore.h`: the job starts, hashes its input and then stops early, for 9,000 to 21,000 cycles against 46,000 to 130,000 for a new part. 51% of the car work repeats exactly. "Without starting the job at all" is step D of [plan-kept-cars.md](plan-kept-cars.md), not done. Bending parts are made anew.
+   - *For us:* not drawing the exact repeats at all gave 6.9% (01.04) and 5.3% (02.11), so step D cannot give more than what is left of that. Bending parts come on top; parts equal within a loose rule were worth 14.3% and 10.4% at most, and an exact way to some of that is new.
+   - *Could go wrong:* the input changes without a new address, so its content must still be checked now and then; W5's program is another one in each version.
+   - *Cheapest test:* count, in the recorded car jobs, the parts where only matrices differ from the picture before. Under a third of the jobs we still make: no bending.
+   - *Not to take:* `native_carmorph.h` and their pose tolerance are not exact, and `GT5_CAR_SLIDE` changes the picture. The user wants exact parts only.
+4. **30 FPS from the game, 60 shown.**
+   - *Theirs:* gt5-recomp's "Frame rate 30" does a third less work and is meant to go with frame generation. On a Steam Deck a full grid ran at 33.5 FPS with the game's own detail and at 59.5 only with much lower detail.
+   - *Ours today:* both parts exist: `GT5P_FLIP_INTERVAL` (`src/gt5p_present.cpp:998`) and a Frame Generation that knows about the cap (`d3d12/upscale.inc:2326`). Nothing sets them up together, and automatic detail never uses them.
+   - *For us:* the only way I see for a 15 W handheld to show a steady 60 at good detail: as a choice in F1 and perhaps as automatic detail's last step.
+   - *Could go wrong:* more input delay and more visible faults than from 60; AMD's version costs GPU time a handheld may not have. It must be called what it is, not 60 FPS.
+   - *Cheapest test:* no build: both switches on, 4 CPUs, crowded Monza, then the user looks at it on the Ally.
+5. **Notice when the PC has too few free CPUs, and stop spinning then.**
+   - *Theirs:* K3XPC `runtime/src/pressure.cpp`, `gcm.cpp:226`: a thread sleeps 4 ms and looks how late it wakes. More than 2 ms late three times in half a second: waits sleep instead of spinning, sound goes first, the main thread before the job threads. RPCS3 decides spin or sleep from how long the last waits took (`SPUThread.cpp:4220` on) and uses the CPU's low-power wait instructions (`tpause`, `mwaitx`).
+   - *They measured* (i7-13700KF held to 4 and 3 slow CPUs): 17.8 to 13.2 ms and 28.5 to 19.2 ms a picture; late sound blocks 216 to 1.
+   - *Ours today:* decided once at the start from the number of CPUs (`src/main.cpp:1033`), not from how busy they are. Waits spin first: `src/gt5p_spin.cpp:40`, `rsx_async_prep.h:530`. No low-power waits.
+   - *For us:* perhaps 5% on 6 to 8 CPUs with other programs running; less than theirs, since many of our waits sleep already. On a handheld, power not spent on spinning goes to the GPU.
+   - *Could go wrong:* a late wake costs a whole picture; going to and fro between the two modes.
+   - *Cheapest test:* add up the time spent in those spin loops for one race with 4 and one with 8 CPUs. Under 2% of the CPU time: only the low-power waits are left to try.
+6. **Fewer SPU lanes when there are more lanes than free CPUs.**
+   - *Theirs:* RPCS3 `SPUThread.cpp:555` on: a limit on how many run the same program, and a short wait before one more starts; `:5985` on: idle ones wait 200 us longer when too many are busy.
+   - *Measured:* no figure in what I read.
+   - *Ours today:* `libs/spurs/cellSpurs.c:2965` limits only W6, to 3 lanes with 6 or more CPUs; the others wake up to eight, less those that were idle lately.
+   - *For us:* 2 to 5% on 4 to 8 CPUs from fewer thread changes, nothing on 12.
+   - *Could go wrong:* a chain of jobs waits for a lane that is not there and the race clock falls behind, as with earlier scheduling tests.
+   - *Cheapest test:* a limit for W4 and W5, `GT5P_AB=8f`, 4 and 8 CPUs, race clock watched.
+7. **Start work beside its predecessor where that is proven safe.**
+   - *Theirs:* K3XPC `chain.cpp`: some jobs only follow each other out of habit. A test mode notes what each reads and writes; where nothing overlaps, the second starts when the first starts. About 8% for them. Twisted Metal finds the stage worth doing this for by making one stage at a time slower.
+   - *Ours today:* one case, early car geometry (`src/gt5p_car_gate.cpp`), only with 10 or more CPUs.
+   - *For us:* shorter pictures where CPUs are free. **Nothing on a full 4-CPU PC**, as the work stays the same; it helps 12 threads, where the game's frame thread decides (2 ms more there: 7.7% slower).
+   - *Cheapest test:* log each workload's transfers for ten pictures and list the pairs that wait without sharing memory. None longer than 0.5 ms: stop.
+8. **A line in the log that names the cause of each long picture.**
+   - *Theirs:* K3XPC `state.cpp`: over 12 ms and 1.7 times the usual, at most one line a second: which stage was late, how many shaders were built, what was loaded.
+   - *Ours today:* `RSX_HITCH_LOG`, only when set, so players' logs do not have it.
+   - *For us:* no speed. It tells which of the ideas above a slow PC needs, and most of our reports come from PCs we do not have. Cheap: worth doing first.
+9. **The echo filter of the sound in native code.**
+   - *Theirs:* `GT5/src/native/native_j5DA19516.c`, bit-exact, 161 to 173 us a block down to 39 to 41.
+   - *Ours today:* lifted, the same program in both versions (`j5DA19516`).
+   - *For us:* about 0.3% of the CPU, but in the work that must never be late. Small and safe; replay recorded blocks to prove it.
+10. **Pictures in between, drawn again from the last command list with moved matrices.**
+    - *Theirs:* `rsx_between.inc` (`RSX_BETWEEN`), off by default and not finished: mirrors are a picture old, moving parts stand still in between.
+    - *For us:* only for a fast graphics card with a slow CPU. It costs the full GPU work, so nothing for a handheld. Frame Generation does the same job better today. Last for that reason.
+
+**On the list the other thread already has**
+
+| Idea | What I think after reading |
+| --- | --- |
+| Sound threads first on weak PCs | **Corrected the same day:** I first wrote that `PS3_SOUND_FIRST` was already there. It is that thread's own new work, not committed yet, and is being tested with 4 and 6 CPUs. Only the mixer's high priority (`libs/audio/cellAudio.c:955`) was there before. Number 5 goes further |
+| A little GPU work while loading | Worse: it ran away on slower cards, and K3XPC leaves it off on built-in graphics. No use for an Ally. The other thread has since measured and dropped it: the card wakes in 1 to 3 pictures |
+| Leave out a shadow whose pipeline is not ready | Look first whether it happens here: depth-only draws can be drawn by our interpreter (`d3d12/replay.inc:3416`). They saw stops of 8 to 17 s only while a race loads |
+| A log line for each long frame | Yes, number 8. The other thread has written it (`GT5P_PACE_LOG`); its build and game run are still to come |
+| Kept models for shadow, mirror and reflection too | Only as part of number 1, where each of the four is a record of its own. Not useful for car parts alone |
+| Memory reused after a fixed number of frames | Little suspicion. The kept-car store counts 8 pictures from the last use (`src/gt5p_native_carstore.h:9`), textures wait for the GPU. I did not check every other ring |
+| A timeline that finds the deciding stage | We have it: `scripts/diag/critpath.py` and `RSX_STAGE_DELAY` |
+
+**Looked at, and I would not do it**
+
+- Per-draw state kept apart (`LD_STATE_KEEP`): the same as our `RSX_PREP_DELTA`, `RSX_MATERIAL` and `RSX_SCENE_LIST` tests: -0.9, +0.2 and +2.6 FPS, within the spread.
+- More car workers (`GT5_CAR_WORKERS`): `GT5P_CAR_WORKERS=5` and `6` gave nothing on 12 and 8 threads. The scene's list before the car jobs (`GT5_MODEL_FIRST`) is for a shared pool of workers; we have lanes for each workload.
+- Culling and drawing decided by the graphics card (`RSX_CARD`, `GT5_CULL`): off by default for them too, and work moved to the part an Ally has least of.
+- A thread only for D3D12 recording, a faster way for the CPU to write into video memory on built-in graphics (their buffers are already read in place), RPCS3's RSX offload (memory copies only), native grass and trees (not exact).
+
+**What I would do first:** number 8 (the other thread's), then the count for number 1 and the offline timing for number 2. All three are small, and the last two decide whether the only large change here is worth its size. Nothing is started before the user says so.
+
 **2026-12-30, `feature/0.8.13`: two lines of the black photo fix never got into 0.8.12 (found by a review with another assistant).**
 
 - **What is missing in 0.8.12:** nothing reads `RSX_VPIB_MB`, and the raw vertex buffer is 48 MB on every PC, not 64 with more than 12 GB. The fix itself is there: 8.4 million indices. The entry below, the changelog and the release notes said more than the code did.
