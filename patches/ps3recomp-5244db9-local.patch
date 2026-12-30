@@ -57855,10 +57855,10 @@ index 0000000..2f6c5e5
 +/* ---- [fg] replay end ---- */
 diff --git a/libs/video/d3d12/window_device.inc b/libs/video/d3d12/window_device.inc
 new file mode 100644
-index 0000000..7b219cb
+index 0000000..2d99199
 --- /dev/null
 +++ b/libs/video/d3d12/window_device.inc
-@@ -0,0 +1,1989 @@
+@@ -0,0 +1,1992 @@
 +/* Part of rsx_d3d12_backend.c: the window, device and queue, frame resources and their waits, the start of a frame. */
 +
 +/* ---------------------------------------------------------------------------
@@ -59533,6 +59533,7 @@ index 0000000..7b219cb
 +        /* Index buffer for indexed draws. Without it they take the expanding
 +         * path, as with RSX_VTX_INDEXED=0. */
 +        { u64 vbw = bd.Width;
++          { const char* e = getenv("RSX_VPIB_MB"); if (e && atoi(e) >= 4 && atoi(e) <= 256) s_vp_ib_indices = (u32)atoi(e) << 18; }
 +          bd.Width = (u64)VP_IB_INDICES * 4u * 2u;
 +          void* ibm = NULL;
 +          if (SUCCEEDED(create_dyn_buffer(&hp, &bd, (ID3D12Resource**)&s_vp_ib)) &&
@@ -59560,7 +59561,9 @@ index 0000000..7b219cb
 +
 +        /* GPU vertex fetch: raw guest bytes and per-record descriptors. */
 +        { void* m = NULL;
-+          { const char* e = getenv("RSX_VTXGPU_MB"); if (e && atoi(e) >= 16) s_vraw_bytes = (u32)atoi(e) << 20; }
++          { MEMORYSTATUSEX ms = { sizeof ms };
++            if (GlobalMemoryStatusEx(&ms) && ms.ullTotalPhys > 12ull << 30) s_vraw_bytes = 64u << 20;
++            const char* e = getenv("RSX_VTXGPU_MB"); if (e && atoi(e) >= 16) s_vraw_bytes = (u32)atoi(e) << 20; }
 +          { const char* e = getenv("RSX_VTXCACHE");
 +            const char* mb = getenv("RSX_VTXCACHE_MB");
 +            const char* mx = getenv("RSX_VTXCACHE_MAX");
