@@ -5,6 +5,8 @@ versions follow [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.8.12] - 2026-12-30
+
 - **Ray tracing in Ahrweiler - Winter (`01.04` and `2.11`):** the falling snow made this Photo Travel place very slow with ray tracing on. 0.8.10 was meant to fix that but did not. On an RTX 4060 at 1080p with DLSS Quality it now holds 60 FPS, where it fell to 16. The snow still falls as before; only the rays pass through it. True 4K without DLSS, FSR or XeSS remains heavy. Rollback: `RSX_RT_SPECK=0`.
 - **Photo Mode shows the photo while it is taken and after (#106, `01.04` and `2.11`):** the picture flickered and looked far too bright while a photo was being taken, and the finished photo came up red, shifted and smeared for two seconds. Now the screen fades as on a PS3 and the photo appears as it is saved. The saved files were right before, too. Rollback: `RSX_PHOTO_SCREEN=0`, `RSX_TEX_PITCH_CHECK=0`.
 - **A possible crash after saving a photo in Photo Mode (#108, `01.04` and `2.11`):** the game could delete the photo's camera while a picture was still being prepared from it. The two wait for each other now. We found this in a player's crash report and in the game's code, but could not make the crash happen ourselves. Rollback: `GT5P_CAMERA_KEEP=0`.

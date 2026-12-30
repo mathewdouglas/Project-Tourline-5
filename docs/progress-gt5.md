@@ -17,7 +17,7 @@
 - **Fix, `RSX_PHOTO_SCREEN` (`db_scan`, `db_begin`, `db_end` in `d3d12/replay.inc`):** the display buffers a batch of commands draws in are looked at first. A finished one is shown. One that is not finished is kept and goes on in the next batch. A batch with only scratch work shows the last picture again, never twice running. Each run of draws keeps its own size (at 720p the page came out at two thirds).
 - **The red photo, `RSX_TEX_PITCH_CHECK`:** the finished photo's texture starts inside the memory of an older render target, with 6,480 bytes a row where the target has 8,192. The target was bound in its place for 119 pictures. A texture with another row length is not that target now.
 - **The exposure was never wrong:** saved photos had the viewfinder's brightness before the fix too (mean 101/100/109 against 100/98/108). "Overexposed" was the picture on the screen.
-- **Measured on 02.11 only so far** (1080p, 720p, 4K with DLSS and Frame Generation, with Master Mod): flashes and the red photo are gone. 01.04 follows with the release build.
+- **Checked on 02.11** (1080p, 720p, 4K with DLSS and Frame Generation, with Master Mod): flashes and the red photo are gone. 01.04 (1080p DLSS) and 02.11 with ray tracing on Full: three saved photos each, all right.
 
 **2026-12-30, `feature/0.8.12`: Ahrweiler - Winter with ray tracing, now really fixed (`RSX_RT_SPECK=0`: off). The guard of 0.8.10 never worked there.**
 
