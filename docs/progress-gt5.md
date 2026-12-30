@@ -1,6 +1,6 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
-**2026-12-30, `feature/0.8.12`: release run of 0.8.12 (`ac2ee9e3`, fresh profiles, ZIP SHA-256 `5ed70278...`).**
+**2026-12-30, `feature/0.8.12`: release run of 0.8.12 (`ac2ee9e3`, fresh profiles, ZIP SHA-256 `5ed70278...`), published. Both scan labels accepted by the user.**
 
 - **Gate: PASS.** 59.94 / 59.94 / 59.93 FPS (0.8.8 in turn: 59.93 / 59.94 / 59.63). The walker's work per picture at Monza, 01.04: 8.51 ms against 9.60 for 0.8.8; 02.11: 7.62 against 8.61.
 - **Photos with the final engines:** three on 02.11 with Master Mod, three on 01.04, all right (mean 132/140/139 and 106/113/113), three cameras removed in each, no errors.

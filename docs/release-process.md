@@ -13,7 +13,8 @@ only on the user's go.
 ## Before starting
 
 1. Set the version in `CMakeLists.txt`; write the CHANGELOG entry and
-   `docs/release-notes-<version>.md`; commit and push.
+   `docs/release-notes-<version>.md`; commit and push. When it is published,
+   put the new version in `README.md` (search for the old one) and `ROADMAP.md`.
 2. Check out that commit: the script refuses if `scripts/` or `config/` differ from it.
 3. Look at the boot test's window shots before going past `freeze`. The script
    checks the log (race reached, ray tracing ran, no error), not the picture.
