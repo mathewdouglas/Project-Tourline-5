@@ -1,5 +1,29 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-31, `fix/issue-142-0.9.0`, for 0.9.0: issue #142 (14 points about night lights, reflections, replays and sound), first look. Code and old logs only: a release was being built, so nothing was run and nothing is changed yet.**
+
+- **What the report leaves out:** our version, 01.04 or 02.11, the graphics card, ray tracing, the upscaler, track and car for most points. There are no pictures or logs. **Every cause below is a hypothesis** until the run beside it was made. Several of these may be the game's own look; that needs RPCS3 or a video of a PS3 beside it.
+
+| Point | What the code says | What would settle it |
+| --- | --- | --- |
+| 1. Night lights flicker, in a hard-edged box | GT5 sizes the sun's glare by a count of visible pixels (`d3d12/passes.inc`, `RSX_ZPASS_QUERY`). Whether its lamps do the same is not known. If they do, three weak places: a count comes a picture or more late, and until then the game gets the last count of the same report slot, which is another lamp's when slots move (`cellGcmSys.c`, `cellGcmProcessReportMethod`); from the 65th report or the 257th mark of a picture on the answer is "all visible" (`ZQ_REP_MAX`, `ZQ_MARK_MAX`); a lamp a few pixels wide counts differently with each step of the upscaler's camera shake. The box is not explained by any of these | Special Stage Route 5 (`-Tab 2 -Track 6`): `RSX_ZPASS_QUERY_DBG=3` for the number of reports; a paused race with `RSX_ZPASS_QUERY=0` and `1`, without and with an upscaler, without and with ray tracing |
+| 2. Cabin light jumps from light to dark | Not found | Cockpit view through Route 5's tunnel, brightness of the dashboard picture by picture, against RPCS3 |
+| 3. Windows of buildings show the car's reflections | A cube drawn by the game is copied once a picture, at the first draw that reads it (`rtcube_refresh`). Should the game draw a second cube into the same memory in that picture, its readers get the first. Or the game gives the windows the car's cube itself | Which cube address the windows' draws read, and how often its faces are drawn in a picture |
+| 4. Car mirror is "completely off" | Unclear which mirror: the one on the screen, the cabin's or the door's | Ask. Then each of the three with and without ray tracing |
+| 5. Other reflections "too zoomed in" | Nothing to go on | A picture from the player |
+| 6. A Yaris's headlamps show what is behind the car | Such glass reads the picture it is drawn into. Up to 0.8.8 it could get a copy from before the car was drawn; fixed in 0.8.9 (`RSX_SELF_FRESH`). In races `RSX_SELF_FAR` still leaves it so on purpose for cars further than about 30 m, where a lamp is 12 pixels at 1080p, and 24 at 4K | The player's version. A Yaris in a replay with `RSX_SELF_FAR=0` and as it is |
+| 7. The bottom of a replay is repeated as lines | `RSX_PART_TEX_LOW` (0.8.8) keeps the blur from reading below its picture, but only for a texture at least 640 wide that starts at the target's top left. Its 10 smaller levels lie below one another in the same target (1280x720 in 1280x1437, in old logs). A pass that reads one of those by its own address can still run into the next | Replays with cameras close to the ground: `RT_TEXDBG=128` for textures inside a target that are not at its top, and the last rows of the picture compared with those above |
+| 8. Engine and music start 3 to 4 s late | Nothing in our mixer waits that long: its buffer is 8 blocks, 43 ms. So the game itself starts them late, because it is still loading, or as a PS3 does | `AUDIO_WAV` over the start of a race and of a replay, against the file log and against RPCS3 |
+| 9. Sound hiccups after loading | Known kind. 0.8.13 runs the sound threads first (`PS3_SOUND_FIRST`), measured with 4 logical CPUs | `dry` count of the pace log in 0.8.13; the player's CPU |
+| 10. Stair-shaped shadow that jumps, standard cars only | Not found. The game's shadow maps are coarse; `RSX_SHADOW_SCALE` draws them at 2x with 5 GB of video memory or more | A standard and a premium car at one place, shadow scale 1, 2 and 4, and RPCS3 |
+| 10.5. Underside of a car is lit | Not found. The game has no shading there but its maps; ray tracing adds it | The same shots, ray tracing off and on |
+| 11. Damage marks on the windows | Not found | A damaged car, against RPCS3 |
+| 12. One black flash for each car taken at once | Not found | The gift screen, a picture dump (`RSX_CAP`) over two cars |
+| 13. Blur discs of the wheels look broken from some angles | The game draws a pair of flat discs a wheel. With an upscaler or Frame Generation they have no motion of their own | A replay close to a wheel, without upscaler, with it, with Frame Generation |
+
+- **Old pictures do not help:** none of a night track is left on this PC, and the reporter's first report is not public.
+- **Order of the runs, once the PC is free:** Route 5 at night (points 1, 2, 3, 4), then its replay (6, 7, 13), the sound of both starts (8, 9), then a standard car by day (10, 10.5). 11 and 12 need a save with a damaged car and with gifts waiting.
+
 **2026-12-31, `feature/0.9.0`: an own race display, a second map, and pit stops that keep the tires and end when the player wants (a tester's wishes). Both versions; partly seen in the game, see below.**
 
 - **How:** the race screens are scripts of the game (`.adc`), which it reads as a stream of 4 KB pieces. `gt5p_script_read` changes them on the way (`scripts/test/script_patch.py`, `script_load.py`); changing them after the unpacker did nothing, and reading past the last piece hung the game.
