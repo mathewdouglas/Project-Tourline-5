@@ -1,5 +1,35 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-31, `feature/0.8.13`: from the ideas of the other ports: a native file unpacker, a log line that names stutter, sound first. Three others measured and dropped.**
+
+- **`GT5P_UNPACK` (1; `0` the game's own code, `2` both and compared):** gt5-recomp's inflate (MIT) in place of the game's. Offline test exact; in the game 564 pieces (01.04) and 463 (02.11) compared, none different, 262 against 1,832 ms and 154 against 2,337 ms.
+  Race loading, race load only:
+
+  | CPUs | Version | Game's own | Native |
+  | --- | --- | --- | --- |
+  | 12 | 01.04 | 3.6 s | 3.6 s |
+  | 12 | 02.11 | 6.4 to 6.5 s | 6.4 to 6.5 s |
+  | 4 (`GT5P_CPU_MASK=F`) | 01.04 | 3.8, 3.6 s | 3.6, 3.6 s |
+  | 4 | 02.11 | 7.3, 7.2 s | 6.7, 6.8 s |
+
+  So unpacking is not what a race load waits for, except a little in 02.11 on a weak PC. What fills 02.11's 6.5 s is still open: the profile taken (`extprof`, 12 s from the `RaceLoad` milestone) ended before that part.
+- **`GT5P_PACE_LOG` (1; `0` off; `2` each long picture too), `src/gt5p_pacelog.cpp`:** one `[pace]` line a minute of race and one at its end. Long means over 25 ms, 1.6 times and 8 ms more than usual. The cause is a guess from four numbers, which are printed with it: processor share (only of the CPUs the process may use), graphics card, shader waits, textures. Works on both versions.
+- **`PS3_SOUND_FIRST` (1; `0` as before):** `sgx-audio-thr` runs at time-critical priority, also with few CPUs, and the sound's SPU job thread one step higher. Crowded Monza, 01.04, 2 runs a side:
+
+  | CPUs | Longest sound job, off | On | FPS, off | On |
+  | --- | --- | --- | --- | --- |
+  | 4 | 8.4, 9.4 ms | 2.7, 2.5 ms | 60.5, 62.3 | 61.5, 60.9 |
+  | 6 | 4.7, 5.2 ms | 4.8, 2.9 ms | 85.7, 86.3 | 86.0, 86.7 |
+
+  The sound never ran dry on either side, so this is reserve, not a repaired fault. Not measured: a PC whose CPUs other programs fill.
+- **Dropped, measured:** SPU waits cut to 400 us (`GT5P_SPIN_KEEP_US`, `GT5P_AB=8f`): 01.04 +0.17% +- 0.56, 02.11 +0.19% +- 0.53. A list of where a shader's constants are: the search it saves takes 0.28 ms a picture on `rsx-prep`. `GT5P_GETENV_FAST`: 470 calls a second were left, under 1% of one CPU, nearly all from two places in `lv2_register.c`, which now remember the answer.
+- **Not needed:** keeping the graphics card awake while a race loads (it wakes in 1 to 3 pictures; the first long one is CPU work), leaving out a shadow whose pipeline is not ready (waits are limited already, and the interpreter draws it).
+- **Open: one crash inside NVIDIA's driver while a race loaded** (02.11, test build, 2026-12-30 23:37, `nvwgf2umx.dll+0x21FE9B`, a read at a wild address).
+  A race pipeline helper (`pso_prewarm_helper`) was in `CreateGraphicsPipelineState`, two other helpers too. It was that exe's first start with these files, uncapped.
+  What we gave it was sound: recipe and both shaders are hashed just before the call, the stored pipelines when the file is read. So it is the driver, or memory something of ours wrote over; not known which.
+  The dump of 2026-12-28 with the same module is another place (`vp_record_cb`, on the replay thread).
+  Not seen again in 10 first starts capped (a copy of the exe under a new name: the driver then takes 2.4 to 2.9 s for the 4,096 pipelines instead of 1.1), nor in 6 races that made each pipeline 20 times more (80,000 a race; weak, the driver knows a pipeline that is still there).
+
 **2026-12-30, `research/ports-0.8.13`: what four other ports and RPCS3 do that we do not. Reading only: nothing was built, run or timed here.**
 
 - **Read:** gt5-recomp v1.5.0 (`7989ea9`, MIT, the same game), K2XPC (`ebd461c`) and K3XPC (`0342251`) (no licence: ideas only), twisted-metal-2012-pc-recomp (`8e7ec38`, GPL-3.0: ideas only), RPCS3 (GPLv2: ideas only). Nothing of theirs was run.

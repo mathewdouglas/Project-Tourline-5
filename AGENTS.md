@@ -242,6 +242,9 @@ The source decides, not this table. Port defaults are the `defaults[]` table in
 | `GT5P_SPU_WHOLE` | 1: the scene and 27 other SPU programs keep their registers in locals over the whole program (`scripts/spu_regflow.py`). `scripts/test/spu_regflow_helpers.py`, and `spu_whole_replay.py` on recorded jobs, after any change to it or to that lift; a new program gets into its list only that way |
 | `GT5P_NATIVE_WWSJOB` | 1: the SPU job manager in native code. `scripts/test/native_wws.py` must pass after any change to it or to its lift |
 | `HLE_FAST_DISPATCH`, `PS3_LWM_FAST`, `PS3_SYNC_FAST`, `SPURS_LANE_FAST`, `SPU_DMA_HOT_FAST`, `RSX_TEX_DECODE_SIMD`, `RSX_HASH_FAST`, `RSX_LAZY_TABLES`, `AUDIO_HRTIMER` and the rest of `perf/lighter-faster` | On. All of them: progress, 2026-12-26 |
+| `GT5P_UNPACK` | 1: the game's file unpacker in native code; 2 does both and compares. `scripts/test/unpack.py` after any change |
+| `GT5P_PACE_LOG` | 1: `[pace]` lines in the log, one a minute of race: FPS, long pictures and what the three longest waited for; 2 also each long picture (`scripts/test/pace_log.py`) |
+| `PS3_SOUND_FIRST` | 1: the game's sound thread and its SPU jobs run before the other work, with few CPUs too |
 | `GT5P_FEW_CPUS`, `GT5P_W6_SPLIT` | On: guest thread priorities are not mapped with few CPUs. 3 lanes, with 6 or more logical CPUs |
 | `RSX_SHADER_COMPILER` | DXC (`fxc` to go back) |
 | `GT5P_DISC_SHADERS` | 1: builds the game's shaders from the player's disc once, before the first start |
@@ -297,11 +300,11 @@ of these were taken out of the code in 0.8.9.
 | Area | Off or dropped | Result |
 | --- | --- | --- |
 | Walker, vertices | `RSX_VP_REUSE`, `RSX_VRAW_BATCH`, `RSX_VCB_RANGE`, `RSX_VC_COMPACT`, `RSX_VC_WW`, `RSX_VTXCACHE_WRITE_WATCH`, `GCM_2D_DRAIN_EFFECTS`, `RSX_TEX_UNIT_MEMO` | No gain, or slower |
-| Shaders | `RSX_ZETA_IMPORT`, `RSX_SHADER_TIER`, `RSX_SHADER_WORKERS_RACE=auto`, `RSX_PSO_SEED_EARLY` and `_GATE` in a race, `RSX_MV_KEEP_BLEND`, a larger `RSX_FPHASH_CACHE` table, `RSX_PSO_CROSS_MEMO` | No gain; keep-blend made slow builds worse |
-| Scheduling | `GT5P_W6_REENTER`, `GT5P_WALKER_PRIO`, thread priority changes for `9qstY`, completion wake (`GT5P_CWAKE`), the mirror every second frame, `GT5P_REFLECT_DETAIL` below 100, `RSX_PREP_SPIN`, `RSX_REPLAY_PARTS`, `RSX_RECORD_THREAD` | Race clock lost, or no gain shown |
+| Shaders | `RSX_ZETA_IMPORT`, `RSX_SHADER_TIER`, `RSX_SHADER_WORKERS_RACE=auto`, `RSX_PSO_SEED_EARLY` and `_GATE` in a race, `RSX_MV_KEEP_BLEND`, a larger `RSX_FPHASH_CACHE` table, `RSX_PSO_CROSS_MEMO`, a list of where a shader's constants are | No gain; keep-blend made slow builds worse |
+| Scheduling | `GT5P_W6_REENTER`, `GT5P_WALKER_PRIO`, thread priority changes for `9qstY`, completion wake (`GT5P_CWAKE`), the mirror every second frame, `GT5P_REFLECT_DETAIL` below 100, `RSX_PREP_SPIN`, `RSX_REPLAY_PARTS`, `RSX_RECORD_THREAD`, shorter SPU waits (`GT5P_SPIN_KEEP_US`) | Race clock lost, or no gain shown |
 | Native SPU work | `GT5P_W4_RING_WAIT`, `GT5P_NATIVE_SKIN`, `GT5P_CAR_BATCH`, `GT5P_NATIVE_GEOMETRY`, `GT5P_W4_IX`, live native W6, `GT5P_CAR_KEEP_NEAR` (not exact: user's decision) | Exact offline, no gain in the game or not proven safe |
 | SPU code | `GT5P_SPU_REGPROMO`, `SPU_LS_DIRECT`, `SPU_MFC_FASTCOPY`, `GT5P_SPU_FMA`, `SPU_GATE`, `SPU_LABEL_WAIT`, `SPU_COH_ACK_LR` | Slower, no gain, or rounding differs |
-| PPU | `GT5P_PPU_MEMMOVE`, `GT5P_NATIVE_FILL`, `GT5P_PGO_CG_SORT` | No FPS change, or slower |
+| PPU | `GT5P_PPU_MEMMOVE`, `GT5P_NATIVE_FILL`, `GT5P_PGO_CG_SORT`, `GT5P_GETENV_FAST` | No FPS change, or slower |
 
 ## Where things are
 
