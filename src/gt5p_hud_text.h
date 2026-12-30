@@ -1,0 +1,51 @@
+/* The player's race display as text: "map:x,y,size,show;tires:..." with the parts that are not the game's own.
+ * Used by gt5p_hud.cpp, the settings and scripts/test/race_display.py; nothing here touches the game. */
+#pragma once
+#include <stdio.h>
+#include <string.h>
+#include <string>
+
+enum { GT5P_HUD_PARTS = 11, GT5P_HUD_NAMES = 10 };   /* the names stay over their cars: only shown or not */
+struct GT5PHudName { const char* key; const wchar_t* label; };
+inline const GT5PHudName kGt5pHudNames[GT5P_HUD_PARTS] = {
+    { "map", L"Course map" }, { "dials", L"Dials" }, { "tires", L"Tires" }, { "fuel", L"Fuel" }, { "gforce", L"G-force" },
+    { "position", L"Position" }, { "lap", L"Lap" }, { "time", L"Lap time, middle" }, { "totals", L"Times, right" },
+    { "drivers", L"List of drivers" }, { "names", L"Names over cars" },
+};
+/* x, y: pixels of the game's 1920x1080 page away from the usual place; size: percent; show: 0 leaves it out. */
+struct GT5PHudPart {
+    int x = 0, y = 0, size = 100, show = 1;
+    bool usual() const { return !x && !y && size == 100 && show; }
+};
+struct GT5PHud {
+    GT5PHudPart part[GT5P_HUD_PARTS];
+    static int within(int v, int lo, int hi) { return v < lo ? lo : v > hi ? hi : v; }
+    void read(const char* text) {
+        for (int i = 0; i < GT5P_HUD_PARTS; i++) {
+            GT5PHudPart v;
+            const size_t n = strlen(kGt5pHudNames[i].key);
+            for (const char* p = text ? text : ""; *p;) {
+                const char* end = strchr(p, ';');
+                if (!strncmp(p, kGt5pHudNames[i].key, n) && p[n] == ':') {
+                    GT5PHudPart r;
+                    if (sscanf(p + n + 1, "%d,%d,%d,%d", &r.x, &r.y, &r.size, &r.show) >= 2) v = r;
+                }
+                if (!end) break;
+                p = end + 1;
+            }
+            part[i].x = within(v.x, -1920, 1920); part[i].y = within(v.y, -1080, 1080);
+            part[i].size = within(v.size, 25, 300); part[i].show = v.show != 0;
+            if (i == GT5P_HUD_NAMES) { part[i].x = part[i].y = 0; part[i].size = 100; }
+        }
+    }
+    std::string text() const {
+        std::string s; char b[64];
+        for (int i = 0; i < GT5P_HUD_PARTS; i++) {
+            const GT5PHudPart& p = part[i];
+            if (p.usual()) continue;
+            snprintf(b, sizeof b, "%s%s:%d,%d,%d,%d", s.empty() ? "" : ";", kGt5pHudNames[i].key, p.x, p.y, p.size, p.show);
+            s += b;
+        }
+        return s;
+    }
+};

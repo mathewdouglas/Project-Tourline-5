@@ -68,6 +68,7 @@ struct Gt5pSettings {
     int speed_hotkey_pad = 0;       /* controller buttons (CELL_PAD_CTRL_*, one or two together) for speed toggle, 0 off (#90) */
     int picture_key = 0x7B;         /* keyboard VK that saves the picture as a PNG (default VK_F12; 0 off, GT5P_PICTURE_KEY) */
     int picture_pad = 0;            /* controller buttons for the same, 0 off (GT5P_PICTURE_PAD) */
+    int pit_go_pad = 1 << 12;       /* controller buttons that end a pit stop's refuelling, 0 off (GT5P_PIT_GO_PAD) */
     int ai_driver_pad = 0;          /* controller buttons for the same, 0 off (GT5P_AI_DRIVER_PAD) */
     int ray_tracing_key = 0x73;     /* keyboard VK that turns ray tracing off and on (default VK_F4; 0 off, GT5P_RT_KEY) */
     int ray_tracing_pad = 0;        /* controller buttons for the same, 0 off (GT5P_RT_PAD) */
@@ -109,6 +110,8 @@ struct Gt5pSettings {
     bool cockpit_fov_relative = false; /* cockpit field of view mode: absolute or relative (GT5P_COCKPIT_FOV_MODE) */
     int cockpit_fov_deg = 0;          /* absolute: cockpit view's vertical field of view, 30..100 degrees; 0 = the game's (GT5P_COCKPIT_FOV_DEG) */
     int cockpit_fov_add = 0;          /* relative: degrees added to the game's, -30..60; 0 = the game's (GT5P_COCKPIT_FOV_ADD) */
+    bool race_display_own = false;    /* the race display as race_display says (GT5P_HUD) */
+    std::string race_display;         /* gt5p_hud_text.h; "" = the game's */
     int seat_height  = 0;             /* driver's seat, centimetres up, -15..25 (GT5P_SEAT_HEIGHT) */
     int seat_forward = 0;             /* centimetres toward the windscreen, -25..25 (GT5P_SEAT_FORWARD) */
     int seat_side    = 0;             /* centimetres to the right, -20..20 (GT5P_SEAT_SIDE) */

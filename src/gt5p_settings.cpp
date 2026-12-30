@@ -1,6 +1,7 @@
 /* Player settings: gt5p_settings.toml. See gt5p_settings.h. */
 #include "gt5p_settings.h"
 #include "gt5p_keymap.h"
+#include "gt5p_hud_text.h"
 
 #include <cstdio>
 #include <cstdlib>
@@ -43,7 +44,7 @@ const char* const kEnvNames[] = {
     "RSX_SHADER_COMPILER",
     "GT5P_RESOLUTION", "RSX_MSAA", "RSX_AA", "RSX_FG", "RSX_PRESENT_SYNC", "RSX_VRR", "RSX_SHADER_CACHE", "GT5P_SHADER_INDICATOR", "GT5P_PRELOAD_INDICATOR", "GT5P_FPS_INDICATOR", "GT5P_DISC_SHADERS",
     "PAD_MODERN_CONTROLS", "PAD_TRIGGER_DEADZONE", "PAD_TRIGGER_CURVE", "PAD_ADAPTIVE_TRIGGERS", "PAD_ADAPTIVE_STRENGTH", "PAD_DS_HAPTICS", "PAD_MENU_HAPTICS", "PAD_DS_LIGHTS", "PAD_TRIGGER_RUMBLE", "PAD_SDL_RUMBLE",
-    "PAD_RS_DPAD", "GT5P_FREE_LOOK", "GT5P_SPEED_PAD", "GT5P_SPEED_KEY",
+    "PAD_RS_DPAD", "GT5P_FREE_LOOK", "GT5P_SPEED_PAD", "GT5P_SPEED_KEY", "GT5P_PIT_GO_PAD", "GT5P_HUD",
     "PAD_NO_SDL", "PAD_NO_KEYBOARD", "GT5P_MOUSE_POINTER", "PS3_VERBOSE",
     "GT5P_VBLANK_HZ", "SPURS_LANE_PIN", "SPURS_JL_SPU3", "GT5P_FLIP_INTERVAL", "GT5P_LOW_END", "GT5P_AUTO_DETAIL", "RSX_SHADER_ASYNC", "RSX_SHADER_WARMUP", "RSX_SHADER_WARMUP_STARTUP", "RSX_PSO_ASYNC", "RSX_RACE_PREWARM", "PAD_SKIP_MOVIE", "RSX_SHADER_INTERP",
     "AUDIO_OUTPUT_CHANNELS", "PS3_USER_NAME", "PS3_SYSTEM_LANG", "GT5P_MOTION_BLUR", "GT5P_DEPTH_OF_FIELD",
@@ -270,7 +271,7 @@ bool known_key(std::string_view section, std::string_view key)
         {"input", "speed_hotkey_key"},
         {"input", "ai_driver_key"},
         {"input", "ai_driver_pad"}, {"input", "ray_tracing_key"}, {"input", "ray_tracing_pad"},
-        {"input", "picture_key"}, {"input", "picture_pad"},
+        {"input", "picture_key"}, {"input", "picture_pad"}, {"input", "pit_go_pad"},
         {"input", "ra_menu_key"}, {"input", "ra_menu_pad"},
         {"wheel", "enabled"}, {"wheel", "rotation"}, {"wheel", "ffb_strength"}, {"wheel", "ffb_invert"},
         {"wheel", "ffb_springs"}, {"wheel", "ffb_min_force"}, {"wheel", "ffb_pause"},
@@ -278,6 +279,7 @@ bool known_key(std::string_view section, std::string_view key)
         {"game", "skip_movie"},       {"game", "smooth_colour"},    {"game", "anisotropy"},
         {"game", "looser_chase_camera"}, {"game", "chase_cam_damper"}, {"game", "chase_cam_max_angle"},
         {"game", "cockpit_fov_mode"}, {"game", "cockpit_fov_deg"}, {"game", "cockpit_fov_add"},
+        {"game", "race_display_own"}, {"game", "race_display"},
         {"game", "seat_height"}, {"game", "seat_forward"}, {"game", "seat_side"}, {"game", "seat_tilt"},
         {"game", "bloom_all_views"}, {"game", "analogue_dials"}, {"game", "chase_cam_car5"},
         {"game", "unlock_fps"}, {"game", "throttle_linearity"}, {"game", "unlock_event_rules"},
@@ -638,6 +640,12 @@ void parse_into(const toml::table& tbl, Gt5pSettings& s)
         if (c >= 0) s.ai_driver_pad = c;
         else warn("input.ai_driver_pad: unknown controller button; keeping the default");
     }
+    if (auto n = tbl["input"]["pit_go_pad"]) {
+        auto v = n.value<std::string>();
+        int c = v ? pad_btn_code(v->c_str()) : -1;
+        if (c >= 0) s.pit_go_pad = c;
+        else warn("input.pit_go_pad: unknown controller button; keeping the default");
+    }
     if (auto n = tbl["input"]["ra_menu_key"]) {
         auto v = n.value<std::string>();
         int vk = v ? speed_key_code(v->c_str()) : -1;
@@ -702,6 +710,8 @@ void parse_into(const toml::table& tbl, Gt5pSettings& s)
         if (v && (*v == "absolute" || *v == "relative")) s.cockpit_fov_relative = *v == "relative";
         else warn("game.cockpit_fov_mode must be \"absolute\" or \"relative\"; keeping the default");
     }
+    if (auto v = tbl["game"]["race_display_own"].value<bool>()) s.race_display_own = *v;
+    if (auto v = tbl["game"]["race_display"].value<std::string>()) { GT5PHud h; h.read(v->c_str()); s.race_display = h.text(); }
     read_int_range(tbl["game"]["seat_height"], "game.seat_height", -15, 25, s.seat_height);
     read_int_range(tbl["game"]["seat_forward"], "game.seat_forward", -25, 25, s.seat_forward);
     read_int_range(tbl["game"]["seat_side"], "game.seat_side", -20, 20, s.seat_side);
@@ -856,6 +866,8 @@ void apply_env(const Gt5pSettings& s)
     set_default_env("GT5P_SPEED_PAD", pad_btn_name(s.speed_hotkey_pad).c_str());
     set_default_env("GT5P_SPEED_KEY", speed_key_name(s.speed_hotkey_key).c_str());
     set_default_env("GT5P_AI_DRIVER_KEY", speed_key_name(s.ai_driver_key).c_str());
+    set_default_env("GT5P_PIT_GO_PAD", pad_btn_name(s.pit_go_pad).c_str());
+    if (s.race_display_own && !s.race_display.empty()) set_default_env("GT5P_HUD", s.race_display.c_str());
     set_default_env("GT5P_AI_DRIVER_PAD", pad_btn_name(s.ai_driver_pad).c_str());
     set_default_env("GT5P_RA_KEY", speed_key_name(s.ra_menu_key).c_str());
     set_default_env("GT5P_RA_PAD", pad_btn_name(s.ra_menu_pad).c_str());
@@ -949,6 +961,8 @@ void hotkeys_env(Gt5pSettings& s)
     if (const char* e = getenv("GT5P_SPEED_PAD")) { int c = pad_btn_code(e); if (c >= 0) s.speed_hotkey_pad = c; }
     if (const char* e = getenv("GT5P_SPEED_KEY")) { int vk = speed_key_code(e); if (vk >= 0) s.speed_hotkey_key = vk; }
     if (const char* e = getenv("GT5P_AI_DRIVER_KEY")) { int vk = speed_key_code(e); if (vk >= 0) s.ai_driver_key = vk; }
+    if (const char* e = getenv("GT5P_PIT_GO_PAD")) { int c = pad_btn_code(e); if (c >= 0) s.pit_go_pad = c; }
+    if (const char* e = getenv("GT5P_HUD")) { GT5PHud h; h.read(e); s.race_display = h.text(); s.race_display_own = !s.race_display.empty(); }
     if (const char* e = getenv("GT5P_AI_DRIVER_PAD")) { int c = pad_btn_code(e); if (c >= 0) s.ai_driver_pad = c; }
     if (const char* e = getenv("GT5P_RA_KEY")) { int vk = speed_key_code(e); if (vk >= 0) s.ra_menu_key = vk; }
     if (const char* e = getenv("GT5P_RA_PAD")) { int c = pad_btn_code(e); if (c >= 0) s.ra_menu_pad = c; }
@@ -1374,6 +1388,8 @@ bool gt5p_settings_save(const Gt5pSettings& s, const std::string& path)
          "ai_driver_key = \"" << speed_key_name(s.ai_driver_key) << "\"\n"
          "# The same on the controller: a button or two together, as above. [GT5P_AI_DRIVER_PAD]\n"
          "ai_driver_pad = \"" << pad_btn_name(s.ai_driver_pad) << "\"\n"
+         "# Controller buttons that end the refuelling in a pit stop, so the car leaves at once (default \"triangle\", or \"off\"). [GT5P_PIT_GO_PAD]\n"
+         "pit_go_pad = \"" << pad_btn_name(s.pit_go_pad) << "\"\n"
          "# Key and buttons that open and close the game's RA menu (TCS, torque split, brake balance) in a race. [GT5P_RA_KEY, GT5P_RA_PAD]\n"
          "ra_menu_key = \"" << speed_key_name(s.ra_menu_key) << "\"\n"
          "ra_menu_pad = \"" << pad_btn_name(s.ra_menu_pad) << "\"\n"
@@ -1457,6 +1473,12 @@ bool gt5p_settings_save(const Gt5pSettings& s, const std::string& path)
          "# keeping the game's differences between cars. 0 is the game's own.\n"
          "# [GT5P_COCKPIT_FOV_ADD]\n"
          "cockpit_fov_add = " << s.cockpit_fov_add << "\n"
+         "# The race display: false is the game's, true your own. part:x,y,size,show with ; between\n"
+         "# the parts: pixels of a 1920x1080 picture away from the usual place, percent, and 0 to\n"
+         "# leave the part out. Parts: map dials tires fuel gforce position lap time totals drivers\n"
+         "# names. Applies live. [GT5P_HUD]\n"
+         "race_display_own = " << (s.race_display_own ? "true" : "false") << "\n"
+         "race_display = \"" << s.race_display << "\"\n"
          "# Driver's seat in the cockpit view, for every car: centimetres up (-15 to 25),\n"
          "# toward the windscreen (-25 to 25) and to the right (-20 to 20), and degrees the\n"
          "# view looks up (-15 to 15). 0 is the game's own. Applies live. [GT5P_SEAT_HEIGHT,\n"

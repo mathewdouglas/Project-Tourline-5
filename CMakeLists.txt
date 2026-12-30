@@ -494,6 +494,7 @@ add_executable(gt5p
     src/gt5p_unpack.cpp
     src/gt5p_script_patch.cpp
     src/gt5p_pit.cpp
+    src/gt5p_hud.cpp
     src/gt5p_pacelog.cpp
     src/gt5p_done_watch.cpp
     src/gt5p_unpark.cpp
@@ -681,6 +682,18 @@ list(LENGTH GT5P_PIT_AT GT5P_PIT_N)
 if(GT5P_PIT_N EQUAL 8)
     list(JOIN GT5P_PIT_AT "," GT5P_PIT_AT)
     set_source_files_properties(src/gt5p_pit.cpp PROPERTIES COMPILE_DEFINITIONS "GT5P_PIT_AT=${GT5P_PIT_AT}")
+endif()
+set(GT5P_HUD_AT "")
+foreach(i RANGE 8)
+    string(JSON value ERROR_VARIABLE GT5P_HUD_ERR GET "${GT5P_T}" race_display ${i})
+    if(NOT GT5P_HUD_ERR)
+        list(APPEND GT5P_HUD_AT "${value}u")
+    endif()
+endforeach()
+list(LENGTH GT5P_HUD_AT GT5P_HUD_N)
+if(GT5P_HUD_N EQUAL 9)
+    list(JOIN GT5P_HUD_AT "," GT5P_HUD_AT)
+    set_source_files_properties(src/gt5p_hud.cpp PROPERTIES COMPILE_DEFINITIONS "GT5P_HUD_AT=${GT5P_HUD_AT}")
 endif()
 set_source_files_properties(src/gt5p_guest_timing.cpp PROPERTIES COMPILE_DEFINITIONS
     "GT5P_GUEST_TIMING_ADDRS=${GT5P_GUEST_TIMING_ADDRS}")

@@ -130,7 +130,7 @@ struct Code {
     void flag(uint8_t o, uint8_t v) { op(o); out.push_back(v); }
 };
 
-/* Bytes that do nothing: a value made and dropped (a name's takes 10 and the length of its number, a flag's 11, a number's 14)
+/* Bytes that do nothing: a value made and dropped (nil takes 10, a name 10 and the length of its number, a flag 11, a number 14)
  * and jumps to the next instruction (9). `first` is the number of the first of them, `text` any name of the table as it is
  * written. False when `room` cannot be made up of these. */
 bool fill(Code& c, size_t room, int first, const std::vector<uint8_t>& text) {
@@ -138,9 +138,11 @@ bool fill(Code& c, size_t room, int first, const std::vector<uint8_t>& text) {
     for (size_t j = 0; j * 9 <= room; j++)
         for (size_t s = 0; j * 9 + s * named <= room; s++)
             for (size_t f = 0; j * 9 + s * named + f * 11 <= room; f++) {
-                const size_t rest = room - j * 9 - s * named - f * 11;
+                size_t rest = room - j * 9 - s * named - f * 11, nil = 0;
+                while (rest % 14 && rest >= 10) { rest -= 10; nil++; }
                 if (rest % 14) continue;
                 const int from = c.count;
+                for (size_t i = 0; i < nil; i++) { c.op(NIL_CONST); c.op(POP); }
                 for (size_t i = 0; i < rest / 14; i++) { c.op(INT_CONST, 0); c.op(POP); }
                 for (size_t i = 0; i < f; i++) { c.flag(BOOL_CONST, 0); c.op(POP); }
                 for (size_t i = 0; i < s; i++) { c.op(STRING_CONST); c.put(text.data(), text.size()); c.op(POP); }

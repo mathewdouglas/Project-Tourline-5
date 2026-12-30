@@ -75,6 +75,8 @@ void gt5p_key_toast(const char* msg);  /* gt5p_shaderbusy.cpp */
     void gt5p_picture_take(void);  /* gt5p_picture.cpp */ }
 #include "gt5p_glyphs.h"
 #include "gt5p_keymap.h"
+#include "gt5p_hud.h"
+#include "gt5p_hud_text.h"
 #include "gt5p_garage_repair.h"
 #include "gt5p_lod.h"
 #include "gt5p_reflect.h"
@@ -173,6 +175,7 @@ volatile LONG s_speed_pad = -1;
 volatile LONG s_speed_key = -1;
 volatile LONG s_ai_key = -1;
 volatile LONG s_ai_pad = -1;
+volatile LONG s_pit_pad = -1;
 volatile LONG s_rt_key = -1;
 volatile LONG s_rt_pad = -1;
 volatile LONG s_ra_key = -1;
@@ -192,6 +195,7 @@ struct Choice { int value; const wchar_t* label; };
 struct UiSettings : Gt5pSettings {
     int launcher_version = 104;
     int launcher_mod = 0;      /* index into GT5P_MOD_CHOICES, 0 = Off */
+    int hud_part = 0;          /* RACE DISPLAY: the part its rows are about */
     UiSettings& operator=(const Gt5pSettings& value) { Gt5pSettings::operator=(value); return *this; }
 };
 struct Item {
@@ -430,6 +434,32 @@ int name_value(const std::string& s)
 }
 
 extern bool s_style_changed;   /* gt5p_menu_host.h */
+
+/* RACE DISPLAY: the settings of the chosen part, kept as text (gt5p_hud_text.h). */
+GT5PHudPart hud_of(const UiSettings& s) { GT5PHud h; h.read(s.race_display.c_str()); return h.part[s.hud_part]; }
+template <class F> void hud_set(UiSettings& s, F change) {
+    GT5PHud h;
+    h.read(s.race_display.c_str());
+    change(h.part[s.hud_part]);
+    if (s.hud_part == GT5P_HUD_NAMES) { const int show = h.part[s.hud_part].show; h.part[s.hud_part] = {}; h.part[s.hud_part].show = show; }
+    s.race_display = h.text();
+    s.race_display_own = true;
+}
+std::vector<Choice> hud_part_choices() {
+    std::vector<Choice> c;
+    for (int i = 0; i < GT5P_HUD_PARTS; i++) c.push_back({ i, kGt5pHudNames[i].label });
+    return c;
+}
+std::vector<Choice> hud_move_choices(int most, const wchar_t* less, const wchar_t* more) {
+    static std::vector<std::wstring*> words;             /* the choices point into these */
+    std::vector<Choice> c;
+    for (int v = -most; v <= most; v += 20) {
+        words.push_back(new std::wstring(v ? std::to_wstring(v < 0 ? -v : v) + L" " + (v < 0 ? less : more) : L"The game's"));
+        c.push_back({ v, words.back()->c_str() });
+    }
+    return c;
+}
+void hud_apply();
 
 const std::vector<Item>& items()
 {
@@ -739,6 +769,12 @@ const std::vector<Item>& items()
           [](const UiSettings& s) { return s.speed_hotkey_pad; },
           [](UiSettings& s, int v) { s.speed_hotkey_pad = v; },
           [](int v) { InterlockedExchange(&s_speed_pad, v); } },
+        { L"HOTKEYS", L"Leave the pit (controller)",
+          L"Ends the refuelling in a pit stop: the car leaves at once with the fuel it has by then. Does nothing outside a pit stop. Applies live.",
+          "GT5P_PIT_GO_PAD", kPadHotkeys,
+          [](const UiSettings& s) { return s.pit_go_pad; },
+          [](UiSettings& s, int v) { s.pit_go_pad = v; },
+          [](int v) { InterlockedExchange(&s_pit_pad, v); } },
         { L"HOTKEYS", L"AI driver (keyboard)",
           L"Keyboard key that lets the game's own racing AI drive your car, and gives it back when pressed again. Works at any point in a race. Default F7. Applies live.",
           "GT5P_AI_DRIVER_KEY", { {VK_F7, L"F7"}, {VK_F5, L"F5"}, {VK_F6, L"F6"}, {0, L"Off"} },
@@ -1100,6 +1136,42 @@ const std::vector<Item>& items()
           [](const UiSettings& s) { return s.seat_tilt; },
           [](UiSettings& s, int v) { s.seat_tilt = v; },
           [](int v) { gt5p_seat_set(3, v); } },
+        { L"RACE DISPLAY", L"Layout",
+          L"The game's own race display, or yours: every part below can be moved, made larger or smaller, or left out. Applies live, best seen in a race.",
+          "GT5P_HUD", { {0, L"The game's"}, {1, L"Your own"} },
+          [](const UiSettings& s) { return s.race_display_own ? 1 : 0; },
+          [](UiSettings& s, int v) { s.race_display_own = v != 0; },
+          [](int) { hud_apply(); } },
+        { L"RACE DISPLAY", L"Part",
+          L"The part of the race display that the settings below are for.",
+          "GT5P_HUD", hud_part_choices(),
+          [](const UiSettings& s) { return s.hud_part; },
+          [](UiSettings& s, int v) { s.hud_part = v; },
+          [](int) { hud_apply(); } },
+        { L"RACE DISPLAY", L"Show part",
+          L"Off leaves the chosen part out.",
+          "GT5P_HUD", kOnOff,
+          [](const UiSettings& s) { return hud_of(s).show; },
+          [](UiSettings& s, int v) { hud_set(s, [&](GT5PHudPart& p) { p.show = v; }); },
+          [](int) { hud_apply(); } },
+        { L"RACE DISPLAY", L"Left or right",
+          L"Moves the chosen part. The numbers are for a picture 1920 wide, whatever yours is.",
+          "GT5P_HUD", hud_move_choices(1920, L"left", L"right"),
+          [](const UiSettings& s) { return hud_of(s).x; },
+          [](UiSettings& s, int v) { hud_set(s, [&](GT5PHudPart& p) { p.x = v; }); },
+          [](int) { hud_apply(); } },
+        { L"RACE DISPLAY", L"Up or down",
+          L"Moves the chosen part. The numbers are for a picture 1080 high, whatever yours is.",
+          "GT5P_HUD", hud_move_choices(1080, L"up", L"down"),
+          [](const UiSettings& s) { return hud_of(s).y; },
+          [](UiSettings& s, int v) { hud_set(s, [&](GT5PHudPart& p) { p.y = v; }); },
+          [](int) { hud_apply(); } },
+        { L"RACE DISPLAY", L"Size",
+          L"Makes the chosen part larger or smaller. It grows from the edge of the picture it sits at.",
+          "GT5P_HUD", { {25, L"25%"}, {40, L"40%"}, {50, L"50%"}, {60, L"60%"}, {70, L"70%"}, {80, L"80%"}, {90, L"90%"}, {100, L"The game's"}, {110, L"110%"}, {120, L"120%"}, {130, L"130%"}, {140, L"140%"}, {150, L"150%"}, {175, L"175%"}, {200, L"200%"}, {250, L"250%"}, {300, L"300%"} },
+          [](const UiSettings& s) { return hud_of(s).size; },
+          [](UiSettings& s, int v) { hud_set(s, [&](GT5PHudPart& p) { p.size = v; }); },
+          [](int) { hud_apply(); } },
         { L"PATCHES", L"Looser chase camera",
           L"RPCS3 Looser Chase Camera patch: lets the chase camera sway freely with steering "
           L"and drift instead of locking rigidly behind the car. Applies live.",
@@ -1280,6 +1352,7 @@ int s_section;                  /* the page shown */
 bool s_drop;                    /* the selected item's list is open */
 int s_drop_sel;                 /* the highlighted choice in it */
 UiSettings s_edit;   /* what the page shows and saves */
+void hud_apply() { gt5p_hud_read(s_edit.race_display_own ? s_edit.race_display.c_str() : ""); }
 UiSettings s_boot;   /* the file as this run started with it */
 std::wstring s_status;
 bool s_quit;                    /* the quit question is up */
@@ -1344,6 +1417,7 @@ bool item_shown(int i)
         ((!env_is(items()[i], "GT5P_COCKPIT_FOV_MODE") && !env_is(items()[i], "GT5P_COCKPIT_FOV_DEG") &&
           !env_is(items()[i], "GT5P_COCKPIT_FOV_ADD")) || gt5p_cockpit_fov_available()) &&
         (!env_is(items()[i], "GT5P_FREE_LOOK") || gt5p_free_look_available()) &&
+        (!env_is(items()[i], "GT5P_HUD") || gt5p_hud_available()) &&
         (!items()[i].env || strncmp(items()[i].env, "GT5P_SEAT_", 10) || gt5p_seat_available()) &&
         (!env_is(items()[i], "GT5P_COCKPIT_FOV_DEG") || !s_edit.cockpit_fov_relative) &&
         (!env_is(items()[i], "GT5P_COCKPIT_FOV_ADD") || s_edit.cockpit_fov_relative) &&
@@ -3117,9 +3191,9 @@ void hotkeys_poll(bool game_fg, uint32_t pad, uint32_t pad_down)
     }
 
     /* A pit stop's refuelling ends early (gt5p_pit.cpp). The message comes once for each stop where it saves a second or more. */
-    static int pit_pad = -1;
     static bool pit_told = false;
-    if (pit_pad < 0) { const char* e = getenv("GT5P_PIT_GO_PAD"); const int c = pad_btn_code(e && *e ? e : "triangle"); pit_pad = c > 0 ? c : 0; }
+    if (s_pit_pad < 0) InterlockedExchange(&s_pit_pad, gt5p_settings().pit_go_pad);
+    const int pit_pad = s_pit_pad;
     const unsigned pit_gain = pit_pad ? gt5p_pit_gain() : 0;
     if (!pit_gain) pit_told = false;
     else if (!pit_told && pit_gain > 1000) {
