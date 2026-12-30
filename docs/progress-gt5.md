@@ -28,7 +28,7 @@
   A race pipeline helper (`pso_prewarm_helper`) was in `CreateGraphicsPipelineState`, two other helpers too. It was that exe's first start with these files, uncapped.
   What we gave it was sound: recipe and both shaders are hashed just before the call, the stored pipelines when the file is read. So it is the driver, or memory something of ours wrote over; not known which.
   The dump of 2026-12-28 with the same module is another place (`vp_record_cb`, on the replay thread).
-  Not seen again in 10 first starts capped (a copy of the exe under a new name: the driver then takes 2.4 to 2.9 s for the 4,096 pipelines instead of 1.1), nor in 6 races that made each pipeline 20 times more (80,000 a race; weak, the driver knows a pipeline that is still there).
+  Not seen again in 20 first starts, 10 capped and 10 uncapped as in that run, all with `GT5P_UNPACK` on (a copy of the exe under a new name: the driver then takes 2.4 to 2.9 s for the 4,096 pipelines instead of 1.1), nor in 6 races that made each pipeline 20 times more (80,000 a race; weak, the driver knows a pipeline that is still there).
 
 **2026-12-30, `research/ports-0.8.13`: what four other ports and RPCS3 do that we do not. Reading only: nothing was built, run or timed here.**
 
