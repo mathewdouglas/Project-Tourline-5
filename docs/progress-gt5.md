@@ -6,6 +6,7 @@
 - **Why:** both lines belong in `window_device.inc`, which has CRLF line ends. The edit script looked for LF, stopped with an assertion after it had changed the other file, and ran in the background with the build, so the error was not seen. The 12 good photos were taken with 48 MB as well: the test was right about the released engine, the notes were not.
 - **How close:** the tested photo needs 45.6 of 48 MB. What does not fit goes on through the smaller buffer for expanded vertices, so a fuller photo is not black at once; how much more fits was not measured.
 - **Now:** both lines are in. `scripts/test/switches_exist.py` (a step of the release) checks that every switch in AGENTS.md's table and in the newest release notes is read somewhere; on 0.8.12's source it finds `RSX_VPIB_MB`, and nothing else among 205.
+- **Checked in the game** (02.11, Master Mod, ray tracing off): the log says 64 MB and two photos are right (mean 132/140/139); with `RSX_VPIB_MB=16 RSX_VTXGPU_MB=48` it says 48 MB and the photo is black, as in 0.8.11. So both switches work. 0.8.12's notes, on GitHub too, and its changelog are corrected.
 
 **2026-12-30, `feature/0.8.12`: release run of 0.8.12 (`ac2ee9e3`, fresh profiles, ZIP SHA-256 `5ed70278...`), published. Both scan labels accepted by the user.**
 
