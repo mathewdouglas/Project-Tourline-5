@@ -61,3 +61,25 @@ Your settings, saves, and prepared shaders stay as they are: this update does no
 | All settings in the debug export | `GT5P_DEBUG_SETTINGS=0` |
 | Larger buffers for photos | `RSX_VTXGPU_MB=48`, `RSX_VPIB_MB=16` |
 | Linux: window, first start | `PT5_WINE_WAYLAND=1`, `GT5P_DISC_PAIRS=1` |
+
+## Download
+
+`project-tourline-5-v0.8.13-windows-x64.zip`: 244,128,099 bytes, no game data.
+SHA-256 `401cd968afc13419a94b52b1c3a89ad58c739e2894d87ed64a5d227639395b92`
+
+## Checks
+
+- Built from `2b1b8d1b` with fresh PGO profiles for both engines.
+- Picture checks: the 60-frame and 600-frame replays are identical to earlier releases, and so is the 8,000-operation SPU test. One frame in flight, as with few CPUs: 59.93 FPS on 01.04 and 59.63 FPS on 02.11.
+- Races at 720p with the 60 FPS limit, ray tracing off, on an i5-12400F and RTX 4060, three each, in turn with `0.8.8`:
+
+| Race | 0.8.13 | 0.8.8 |
+| --- | ---: | ---: |
+| Full field at Monza, 01.04 | 59.93 FPS | 59.94 FPS |
+| Alone on the track, 01.04 | 59.94 FPS | 59.95 FPS |
+| Full field at Monza, 02.11 | 59.87 FPS | 59.46 FPS |
+
+- Windows Defender on our PC: no threats found.
+- VirusTotal:
+  - The ZIP, `gt5.exe` and `gt5_211.exe`: 1 detection each, of 63, 67 and 66 (`Webroot=W32.Malware.gen`, the same label as in `0.8.8` to `0.8.12`). We believe it is a false positive.
+  - `tourline5.exe` and all DLLs: no detections. The label on `pt5_upscale_xess.dll` in `0.8.12` is gone.

@@ -19,7 +19,7 @@
 
 An unofficial port of **Gran Turismo 5** (PS3, US disc `BCUS98114`) to Windows x64. It is a static recompilation: the game's own code, translated ahead of time to native x64, then run with a Direct3D 12 renderer. No emulator runs while you play.
 
-> **Status: Playable.** The latest release is **v0.8.12**. Both **01.04** (default) and **02.11** ship in one unified player ZIP. Solo races and menus run at a locked ~60 FPS (`solo_tt_104` ~59.95 FPS), and full 16-car crowded Monza starts run ~59.9 FPS on both versions (reference i5-12400F + RTX 4060) with game shaders built from your disc once before the first start. Features include **experimental Hardware DXR 1.1 Ray Tracing** (`RT Shadows`, `RT Standard`, `RT Full` + screen-space modes, live quality selector, and `F4` live toggle), **live resolution switching** without restart (`720p`–`4K`), **4× upscaled rain spray & tire smoke**, DirectInput steering wheels with force feedback ([docs/wheels.md](docs/wheels.md)), NVIDIA DLSS / DLAA / Frame Generation & AMD FSR 3.1, native hover-based mouse control in menus with wheel scrolling (**F1 > CONTROLLERS**), DualSense hardware adaptive triggers, in-game language selection (**F1 > GAME**), live Replay Motion Blur & Depth of Field toggles, multi-mod overlay stacking in `tourline5.exe`, a GT5-styled in-game FPS & telemetry indicator (**F1 > VIDEO**), RecompLauncher integration with achievements ([docs/recomplauncher.md](docs/recomplauncher.md)), live LOD/shadow controls (**F1 > DETAIL**), live cockpit FOV (**F1 > GAME**), a 30/60 FPS frame cap, and an in-game garage save repair tool (**F1 > SYSTEM**). Player builds are on the [Releases](https://github.com/mathewdouglas/Project-Tourline-5/releases) page; see the [v0.8.12 release notes](docs/release-notes-0.8.12.md), [CHANGELOG.md](CHANGELOG.md), and [ROADMAP.md](ROADMAP.md).
+> **Status: Playable.** The latest release is **v0.8.13**. Both **01.04** (default) and **02.11** ship in one unified player ZIP. Solo races and menus run at a locked ~60 FPS (`solo_tt_104` ~59.95 FPS), and full 16-car crowded Monza starts run ~59.9 FPS on both versions (reference i5-12400F + RTX 4060) with game shaders built from your disc once before the first start. Features include **experimental Hardware DXR 1.1 Ray Tracing** (`RT Shadows`, `RT Standard`, `RT Full` + screen-space modes, live quality selector, and `F4` live toggle), **live resolution switching** without restart (`720p`–`4K`), **4× upscaled rain spray & tire smoke**, DirectInput steering wheels with force feedback ([docs/wheels.md](docs/wheels.md)), NVIDIA DLSS / DLAA / Frame Generation & AMD FSR 3.1, native hover-based mouse control in menus with wheel scrolling (**F1 > CONTROLLERS**), DualSense hardware adaptive triggers, in-game language selection (**F1 > GAME**), live Replay Motion Blur & Depth of Field toggles, multi-mod overlay stacking in `tourline5.exe`, a GT5-styled in-game FPS & telemetry indicator (**F1 > VIDEO**), RecompLauncher integration with achievements ([docs/recomplauncher.md](docs/recomplauncher.md)), live LOD/shadow controls (**F1 > DETAIL**), live cockpit FOV (**F1 > GAME**), a 30/60 FPS frame cap, and an in-game garage save repair tool (**F1 > SYSTEM**). Player builds are on the [Releases](https://github.com/mathewdouglas/Project-Tourline-5/releases) page; see the [v0.8.13 release notes](docs/release-notes-0.8.13.md), [CHANGELOG.md](CHANGELOG.md), and [ROADMAP.md](ROADMAP.md).
 
 This tree continues [Tourline Prologue](https://github.com/mathewdouglas/Tourline-Prologue). Both are built with [ps3recomp](https://github.com/sp00nznet/ps3recomp), from the [sp00nznet/GT5P](https://github.com/sp00nznet/GT5P) port of Gran Turismo 5 Prologue.
 
@@ -34,7 +34,7 @@ This tree continues [Tourline Prologue](https://github.com/mathewdouglas/Tourlin
 
 ### With the player download
 
-1. Download the latest player ZIP (`project-tourline-5-v0.8.12-windows-x64.zip`) from [Releases](https://github.com/mathewdouglas/Project-Tourline-5/releases) and extract it anywhere, keeping the folder together.
+1. Download the latest player ZIP (`project-tourline-5-v0.8.13-windows-x64.zip`) from [Releases](https://github.com/mathewdouglas/Project-Tourline-5/releases) and extract it anywhere, keeping the folder together.
 2. Run **tourline5.exe**. Its window works with a controller, a keyboard or a mouse and lists what is still needed.
 3. Choose your extracted GT5 disc folder (the one containing `PS3_GAME`). Keep the default storage folder (`%LOCALAPPDATA%\ProjectTourline5`) or choose an empty one (including an external SSD): saves, settings, and shader caches live there.
 4. Choose **Set up**. It downloads the pinned official RPCS3 build, installs the 01.04 update from your disc, decrypts the executable, copies the verified files into storage, and deletes RPCS3 again.
@@ -70,7 +70,7 @@ Direct developer launches remain supported:
 
 ## In-game settings (F1)
 
-Keyboard controls work when no controller is connected: arrows, `Z` Cross, `X` Circle, `A` Square, `S` Triangle, `Q`/`W` L1/R1, `1`/`2` L2/R2, `Enter` Start, `Tab` Select. In Photo Travel and Photo Mode (after 0.8.12) the mouse looks around, zooms and shoots, and `W` `A` `S` `D` walk; the prompts there show the keys.
+Keyboard controls work when no controller is connected: arrows, `Z` Cross, `X` Circle, `A` Square, `S` Triangle, `Q`/`W` L1/R1, `1`/`2` L2/R2, `Enter` Start, `Tab` Select. In Photo Travel and Photo Mode the mouse looks around, zooms and shoots, and `W` `A` `S` `D` walk; the prompts there show the keys.
 
 Press **F1** in-game to open settings (saved in `gt5p_settings.toml` in your storage folder). Press **F3** for the performance overlay, **F4** to toggle Ray Tracing live, and **F8** anytime to export a debug report ZIP (with a top-right confirmation toast).
 
@@ -122,7 +122,7 @@ The default is **Off**. Existing enabled settings keep **Fixed** resistance. In 
 - **Online services:** PSN online features are not part of this port.
 - **Antivirus heuristics:** release builds are scanned with VirusTotal before publishing (see [docs/release-av.md](docs/release-av.md)), though generic ML heuristics on large unsigned recompiled binaries can occasionally trigger a single-vendor false positive.
 
-See [CHANGELOG.md](CHANGELOG.md), [docs/release-notes-0.8.12.md](docs/release-notes-0.8.12.md), [ROADMAP.md](ROADMAP.md), and [docs/progress-gt5.md](docs/progress-gt5.md) for details.
+See [CHANGELOG.md](CHANGELOG.md), [docs/release-notes-0.8.13.md](docs/release-notes-0.8.13.md), [ROADMAP.md](ROADMAP.md), and [docs/progress-gt5.md](docs/progress-gt5.md) for details.
 
 ## Building from source
 
