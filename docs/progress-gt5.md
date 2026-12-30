@@ -63,6 +63,45 @@
   `GT5P_CWAKE` found no gain on the same waits. `RSX_GPU_UPLOAD=1` (vertices written straight to video memory; +8% at 4K for them, nothing at 720p) was never measured here: this PC
   has Resizable BAR off (BAR1 is 256 MiB). Their largest gain, post effects moved from the SPUs to the graphics card, has no counterpart in our profiles.
 
+**2026-12-30, `feature/0.8.12`: release run of 0.8.12 (`ac2ee9e3`, fresh profiles, ZIP SHA-256 `5ed70278...`), published. Both scan labels accepted by the user.**
+
+- **Gate: PASS.** 59.94 / 59.94 / 59.93 FPS (0.8.8 in turn: 59.93 / 59.94 / 59.63). The walker's work per picture at Monza, 01.04: 8.51 ms against 9.60 for 0.8.8; 02.11: 7.62 against 8.61.
+- **Photos with the final engines:** three on 02.11 with Master Mod, three on 01.04, all right (mean 132/140/139 and 106/113/113), three cameras removed in each, no errors.
+- **Scan:** Webroot as always. New: `pt5_upscale_xess.dll`, Microsoft `Wacatac.B!ml`, in a second analysis `Wacatac.C!ml` (1 of 70). The file is the one of 0.8.11 (no detection) with another build date, and nothing else. The run before had the same kind of label on `tourline5.exe`, which has none now; 0.8.9 and 0.8.10 had it there too. Defender on this PC finds nothing in either.
+
+**2026-12-30, `feature/0.8.12`: why the release run with 0.8.11's profiles was thrown away.**
+
+- **Hot code had changed.** The Photo Mode fix is in the replay's main function. `render_frame_body_inner` and `render_frame_sync` no longer matched the reused profile and were compiled without one, in both engines. Gate 0 said so, 20 minutes after the builds. The 01.04 races were still at 59.8 to 59.9 FPS (the gate is not uncapped, so that does not show the cost). `--patch-of` was the wrong choice for this release: it now fails right after the build when a hot function does not match, and `render_frame_body_inner` is on the gate's list.
+- **The gate never ended:** the 02.11 warm-up race added earlier today asked for a warm-up race itself, because the copied shader folder has no `fplk*.bin`. It printed one line 254 times and started nothing, until the time limit two hours after the start. Now only an empty folder is filled and warmed up.
+- **The scan of that build** had a new label besides Webroot's: `Microsoft=Program:Win32/Wacapew.C!ml` on `tourline5.exe` (1 of 70; 0.8.11 had none). Defender on this PC found nothing. To be looked at in the next scan.
+
+**2026-12-30, `feature/0.8.12`: photos with Master Mod came out black (02.11; `RSX_VPIB_MB=16`, `RSX_VTXGPU_MB=48`: as before). Not new: 0.8.11 does the same.**
+
+- **Found by chance:** 19 photos saved by the #108 test rounds were black, while no check looked at the files. With Master Mod and ray tracing off every photo is black; without the mod, or with ray tracing on (the game then draws less), they are right.
+- **Cause:** a photo is drawn from the most detailed models. The index buffer (4.19 million a picture) ran full, the rest was expanded into the 16 MB vertex buffer, that ran full too, and what came last was left out: adding the exposure to the photo. The pass log shows it: 1 exposure added with the mod, 124 without.
+- **Now:** 8.4 million indices (`RSX_VPIB_MB` 32, was 16), and 64 MB of raw vertices with more than 12 GB of memory (48 before). The photo needs 5.76 million, 45.6 MB and 5,122 of 6,144 draws. Cost: 32 MB of system and 32 MB of video memory, twice that with more than 12 GB.
+- **Checked:** 12 photos with Master Mod and the settings of #108, all right (mean 132/140/138); 0.8.11 in the same test: 12 of 12 black. Ordinary races reach 3.2 to 3.7 million indices and never the old limit.
+- **`RSX_PASS_LOG`:** a number in the file logs that many batches of any size.
+
+**2026-12-30, `feature/0.8.12`: the crash after "X to Save" in Photo Mode (#108; `GT5P_CAMERA_KEEP=0`: as before).**
+
+- **Seen here, on 0.8.11 once in 13 photos**, with the player's settings and Master Mod: the same call (`0x0171D288`), the same dead camera (`016BD270`), the same thread as in the report. It came when the page of the saved photo closed.
+- **Cause:** the function that prepares a picture (02.11 `0x00186634`, 01.04 `0x00186BC8`) takes the photo's camera (`GTRender::FollowCameraAdapter`, at scene + 0x34EB0) without a reference of its own and uses it to its end. The owner's destructor (02.11 `0x00C41620`, `0x00C41724`; 01.04 `0x00DE71CC`, `0x00DE74D4`) clears the pointer and deletes the camera on another thread. A new picture cannot get a dead camera; one that is still running can.
+- **Now (`src/gt5p_camera_keep.cpp`):** the two never run at the same time. A removal that waits goes before the next picture, and nothing waits longer than a second. `GT5P_CAMERA_KEEP=2` logs each removal.
+- **How sure:** the crash is too rare to show the difference by counting. About 20 photos on test engines without the guard did not crash either, not even with every photo picture made 60 ms longer. That the guard covers it follows from the code: the camera is deleted only there.
+- **Wrong on the way:** the three interpolated cameras of a replay were taken for the cause, and then the follow camera was ruled out because of its name. 5,000 uses with the deletions counted, and watching the live objects, corrected both. An early "14 photos without a crash" was a script that drove a race instead; every screen is checked now.
+- **Test:** `scripts/test/camera_keep.py` runs the real file with a made-up game: without the guard about half of the pictures meet a dead camera, with it none. It also found that a busy picture thread kept the turn to itself.
+- **Release script:** `--patch-of` accepts a lift that differs only in lines of `ppu_native_patch.py`; the build counts those functions as changed.
+
+**2026-12-30, `feature/0.8.12`: Photo Mode, the picture while a photo is taken and the photo after it (#106; `RSX_PHOTO_SCREEN=0`, `RSX_TEX_PITCH_CHECK=0`: as before).**
+
+- **Reproduced exactly as reported** (02.11, Master Mod, Ahrweiler - Town Square): flashes of the bare 3D scene while the shutter is open, then two seconds of a red, shifted, smeared photo.
+- **How GT5 makes a photo:** 40 to 90 exposures. Each draws the scene at 1620x1080, copies it into one of the two display buffers *as scratch memory*, and adds it to a floating-point picture. The page itself (menu, fade, GT logo) is finished in the other display buffer. Here both buffers were the one back buffer, so scratch work was shown.
+- **Fix, `RSX_PHOTO_SCREEN` (`db_scan`, `db_begin`, `db_end` in `d3d12/replay.inc`):** the display buffers a batch of commands draws in are looked at first. A finished one is shown. One that is not finished is kept and goes on in the next batch. A batch with only scratch work shows the last picture again, never twice running. Each run of draws keeps its own size (at 720p the page came out at two thirds).
+- **The red photo, `RSX_TEX_PITCH_CHECK`:** the finished photo's texture starts inside the memory of an older render target, with 6,480 bytes a row where the target has 8,192. The target was bound in its place for 119 pictures. A texture with another row length is not that target now.
+- **The exposure was never wrong:** saved photos had the viewfinder's brightness before the fix too (mean 101/100/109 against 100/98/108). "Overexposed" was the picture on the screen.
+- **Checked on 02.11** (1080p, 720p, 4K with DLSS and Frame Generation, with Master Mod): flashes and the red photo are gone. 01.04 (1080p DLSS) and 02.11 with ray tracing on Full: three saved photos each, all right.
+
 **2026-12-30, `feature/0.8.12`: Ahrweiler - Winter with ray tracing, now really fixed (`RSX_RT_SPECK=0`: off). The guard of 0.8.10 never worked there.**
 
 - **Report:** the same player, on 0.8.11 (RTX 4070 SUPER, 4K without an upscaler, SMAA, RT Full Ultra, Master Mod): 24 FPS and falling, 120 without ray tracing. Their log has no line from the guard. With their save the place could be tested for the first time.

@@ -337,6 +337,11 @@ class Release:
         self.run(step, PY, 'scripts/release/clean_build.py', '--target', TARGET[e], '--from-prepared', '--repo', HERE,
                  '--ref', self.commit, '--private', self.cfg[f'private_{e}'], '--work', self.work(e),
                  '--jobs', self.cfg.get('jobs', 4), '--profile', self.profile(e), '--profile-max-stale', self.max_stale(), *more)
+        if self.patch_of:
+            hot = hot_without_profile((self.work(e) / 'build.log').read_text(encoding='utf-8', errors='replace'))
+            if hot:                       # the gate would say so an hour later
+                raise Failed(f'{", ".join(hot)} changed since the profiles of {self.patch_of.name}: too much for --patch-of, '
+                             'run without it for fresh profiles')
 
     def s_bench(self, step):
         rt, build = self.work('104') / 'ps3recomp', self.src('104') / 'build'
@@ -472,12 +477,15 @@ def check_boot(out, err, shots, where):
 
 
 def lift_differences(a, b):
-    """The files in which two lifts differ. Bytes above 127 are left out: a dash in a comment depends on the console."""
+    """The files in which two lifts differ. Bytes above 127 are left out: a dash in a comment depends on the console.
+    So are line endings (that step rewrites a file it hooks) and the lines of ppu_native_patch.py: a new hook changes one function, which the build counts as out of date
+    (PATCH_MAX_STALE)."""
     names = [{p.relative_to(d).as_posix() for p in d.rglob('*') if p.is_file()} for d in (a, b)]
     if not names[0] or not names[1]:
         raise Failed(f'no lifted code in {a if not names[0] else b}')
     high = bytes(range(128, 256))
-    same = lambda n: (a / n).read_bytes().translate(None, high) == (b / n).read_bytes().translate(None, high)
+    text = lambda p: re.sub(rb'[^\n]*/\* ppu_native_patch \*/\n', b'', p.read_bytes().replace(b'\r\n', b'\n')).translate(None, high)
+    same = lambda n: text(a / n) == text(b / n)
     return sorted(names[0] ^ names[1]) + sorted(n for n in names[0] & names[1] if not same(n))
 
 
@@ -526,6 +534,14 @@ def only_one(folder):
     except OSError:
         raise Failed(f'another release run is using {folder}') from None
     return f
+
+
+def hot_without_profile(build_log):
+    """The functions the game spends its time in (the gate's list) that a build log names as not matching their profile."""
+    sys.path.insert(0, str(HERE / 'scripts/test'))
+    from release_gate import PGO_HOT_FUNCS
+    names = re.findall(r"(?:hash mismatch\)|no profile data available for function)\s+'?([^'\s]+)", build_log, re.I)
+    return sorted({n for n in names if any(h in n for h in PGO_HOT_FUNCS)})
 
 
 def main():
