@@ -64,11 +64,13 @@ void test_pit_in(uint32_t race) {
     static const int at = [] { const char* e = getenv("GT5P_PIT_TEST"); return e ? atoi(e) : 0; }();
     static uint32_t told;
     static uint64_t from, before;
+    static bool runs;
     if (at <= 0 || !there(race, kOrders + 0x40)) return;
     const uint32_t clock = rd32(race + 0x1C);
     if (!there(clock, 0x20)) return;
     const uint64_t now = rd64(clock + kClock);
-    if (now < before || !from) { from = now ? now : 1; told = 0; }      /* a new race */
+    if (now >> 48) return;                                              /* the countdown: below zero */
+    if (now < before || !runs) { from = now; told = 0; runs = true; }    /* a new race */
     before = now;
     const int car = gt5p_player_car();
     if (told || car < 0 || now - from < (uint64_t)at * 1000 || rd32(race + kMessage)) return;

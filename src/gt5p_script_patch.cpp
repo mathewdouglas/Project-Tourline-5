@@ -1,7 +1,7 @@
-/* Changes to the game's own menu scripts, made in memory while a script is unpacked.
+/* Changes to the game's own menu scripts, made in memory while a script is read.
  *
- * GT5's menus and race screens are compiled scripts ("ADCH012"). gt5p_unpack.cpp has each file whole when it has unpacked
- * it, and hands it to gt5p_script_patch, which changes the copy in memory: nothing on the player's disc is touched, and a
+ * GT5's menus and race screens are compiled scripts ("ADCH012"). gt5p_script_load.cpp reads each one whole before
+ * the game does, and hands it to gt5p_script_patch, which changes the copy in memory: nothing on the player's disc is touched, and a
  * script this does not recognise (another version, a mod's) stays as it is. A change is found by what the code does, not by
  * an address, so one description serves 01.04 and 02.11. It keeps the file's size: what is replaced is filled up with
  * instructions that do nothing.
@@ -47,26 +47,38 @@ struct Ins { uint32_t at, end; uint8_t op; int32_t arg; std::vector<uint32_t> sy
 struct Fn { uint32_t name, count_at; std::vector<Ins> ins; };
 
 struct Script {
-    uint8_t* const b;
-    const size_t n;
+    uint8_t* b;
+    size_t n;
+    std::vector<uint8_t>* const all;             /* a script that is still coming in: more() adds to it */
+    bool (*const more)(void*);
+    void* const arg;
     size_t p = 8;
     bool ok = true;
     std::vector<std::string> str;
     std::vector<Fn> fns;
 
-    Script(uint8_t* file, size_t size) : b(file), n(size) {
+    Script(uint8_t* file, size_t size) : Script(file, size, nullptr, nullptr, nullptr) {}
+    Script(uint8_t* file, size_t size, std::vector<uint8_t>* v, bool (*m)(void*), void* a) : b(file), n(size), all(v), more(m), arg(a) {
         const uint32_t count = num();
         if (count > 200000) ok = false;
         for (uint32_t i = 0; ok && i < count; i++) {
             const uint32_t len = num();
-            if (!ok || p + len > n) { ok = false; break; }
+            if (!ok || !here(len)) break;
             str.emplace_back((const char*)b + p, len);
             p += len;
         }
         if (ok) function(0xFFFFFFFFu, 0);
     }
-    uint8_t u8() { if (p >= n) { ok = false; return 0; } return b[p++]; }
-    uint32_t u32() { if (p + 4 > n) { ok = false; return 0; } uint32_t v; memcpy(&v, b + p, 4); p += 4; return v; }
+    bool here(size_t k) {
+        while (p + k > n) {
+            if (!ok || !more || !more(arg)) return ok = false;
+            b = all->data();
+            n = all->size();
+        }
+        return true;
+    }
+    uint8_t u8() { return here(1) ? b[p++] : 0; }
+    uint32_t u32() { if (!here(4)) return 0; uint32_t v; memcpy(&v, b + p, 4); p += 4; return v; }
     uint32_t num() {
         const uint8_t c = u8();
         if (c < 0x80) return c;
@@ -93,7 +105,7 @@ struct Script {
         const size_t me = fns.size();
         fns.push_back({name, (uint32_t)p, {}});
         const uint32_t count = u32();
-        if (count > n) { ok = false; return; }
+        if (count > 1000000) { ok = false; return; }
         for (uint32_t i = 0; ok && i < count; i++) {
             Ins k = {(uint32_t)p, 0, 0, 0, {}};
             u32();
@@ -322,6 +334,11 @@ bool has(const uint8_t* file, size_t size, const char* text) {
 }
 }
 
+size_t gt5p_script_length(std::vector<uint8_t>& data, bool (*more)(void*), void* arg) {
+    Script s(data.data(), data.size(), &data, more, arg);
+    return s.ok ? s.p : 0;
+}
+
 int gt5p_script_patch(uint8_t* file, size_t size) {
     if (size < 64 || memcmp(file, "ADCH012", 8)) return 0;
     const bool tires = wanted("GT5P_PIT_KEEP_TIRES") && has(file, size, "getHavingTireList") && has(file, size, "get_tire_list");
@@ -344,5 +361,6 @@ int gt5p_script_patch(uint8_t* file, size_t size) {
     return done;
 }
 
+bool gt5p_script_patch_wanted(void) { return s_two.load() || wanted("GT5P_PIT_KEEP_TIRES"); }
 void gt5p_script_second_map(bool on) { s_two.store(on); }
 bool gt5p_script_has_second_map(void) { return s_has_two.load(); }
