@@ -6,8 +6,9 @@ Your settings, saves, and prepared shaders stay as they are: this update does no
 
 ## Repaired
 
-- **Photo Mode, while a photo is taken (#106):** the picture flashed and looked far too bright, and the finished photo came up red, shifted and smeared for two seconds. Now the screen fades to black and the photo appears as it will be saved. Photos you saved with an earlier version are fine: only the picture on the screen was wrong.
-- **A possible crash after saving a photo (#108):** the game could delete the photo's camera while a picture was still being prepared from it. They wait for each other now. We could not make this crash happen on our own PC, so if you still see it, please send a debug report.
+- **Photo Mode, while a photo is taken (#106):** the picture flashed and looked far too bright, and the finished photo came up red, shifted and smeared for two seconds. Now the screen fades to black and the photo appears as it will be saved. The saved file was right before, too, except with Master Mod (see below).
+- **Black photos with Master Mod (`02.11`):** with ray tracing off, every photo came out black, on the screen and in the saved file. They are right now. Photos that were saved black cannot be brought back.
+- **A crash after saving a photo (#108):** the game could delete the photo's camera while a picture was still being prepared from it. They wait for each other now. The crash is rare; if you still see it, please send a debug report.
 - **Ray tracing in Ahrweiler - Winter:** the falling snow made this Photo Travel place very slow with ray tracing on. The repair in `0.8.10` did not work there; this one was tested with the save of the player who reported it. The snow still falls as before.
 
 Measured in Ahrweiler - Winter on an i5-12400F and RTX 4060, ray tracing Full, Ultra:
@@ -31,6 +32,7 @@ Measured in Ahrweiler - Winter on an i5-12400F and RTX 4060, ray tracing Full, U
 | Change | Switch |
 | --- | --- |
 | Photo Mode's picture | `RSX_PHOTO_SCREEN=0`, `RSX_TEX_PITCH_CHECK=0` |
+| Larger buffers for photos | `RSX_VPIB_MB=16`, `RSX_VTXGPU_MB=48` |
 | Photo Mode's camera is kept for the picture | `GT5P_CAMERA_KEEP=0` |
 | Snow left out of the rays | `RSX_RT_SPECK=0` |
 

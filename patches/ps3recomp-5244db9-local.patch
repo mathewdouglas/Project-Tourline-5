@@ -40555,10 +40555,10 @@ index 0000000..94fd7ff
 +}
 diff --git a/libs/video/d3d12/replay.inc b/libs/video/d3d12/replay.inc
 new file mode 100644
-index 0000000..f34b5d4
+index 0000000..834e02f
 --- /dev/null
 +++ b/libs/video/d3d12/replay.inc
-@@ -0,0 +1,4874 @@
+@@ -0,0 +1,4878 @@
 +/* Part of rsx_d3d12_backend.c: a frame recorded and submitted: the replay. */
 +
 +static void render_frame(void)
@@ -40830,13 +40830,17 @@ index 0000000..f34b5d4
 +    db_copy(&s_d3d.render_targets[fi], s_db_shown, DB_RT, DB_REST);
 +}
 +/* RSX_PASS_LOG=<path>: when that file appears, the passes of the next picture: each run of draws into the same
-+ * target at the same size, viewport and depth buffer, and what those draws read of the picture's own targets. */
++ * target at the same size, viewport and depth buffer, and what those draws read of the picture's own targets.
++ * With a number in it: that many batches of any size, one after the other. */
 +static void rt_passlog(void)
 +{
 +    static const char* path = (const char*)1;
 +    if (path == (const char*)1) path = getenv("RSX_PASS_LOG");
-+    if (!path || FR->draw_count < 100 || GetFileAttributesA(path) == INVALID_FILE_ATTRIBUTES) return;
-+    DeleteFileA(path);
++    static int more;                     /* a number in the file: that many batches, small ones too */
++    if (!path || (more <= 0 && GetFileAttributesA(path) == INVALID_FILE_ATTRIBUTES)) return;
++    if (more <= 0) { FILE* f = fopen(path, "r"); if (f) { if (fscanf(f, "%d", &more) != 1) more = 0; fclose(f); } }
++    if (more > 1) more--;
++    else { if (FR->draw_count < 100 && !more) return; more = 0; DeleteFileA(path); }
 +    fprintf(stderr, "[passes] picture %llu, %u draws, display %ux%u\n", (unsigned long long)s_d3d.frame_count, FR->draw_count, s_gw, s_gh);
 +    u32 reads[24], nr = 0, first = 0, blends = 0, clears = 0, verts = 0;
 +    for (u32 d = 0; d <= FR->draw_count && d <= MAX_DRAWS; d++) {
@@ -62507,7 +62511,7 @@ index 4a791bb..d0823fa 100644
      /* Texture */
      void (*bind_texture)(void* userdata, u32 unit, const rsx_texture_state* tex);
 diff --git a/libs/video/rsx_d3d12_backend.c b/libs/video/rsx_d3d12_backend.c
-index 68929ed..8678607 100644
+index 68929ed..c0bd61a 100644
 --- a/libs/video/rsx_d3d12_backend.c
 +++ b/libs/video/rsx_d3d12_backend.c
 @@ -16,31 +16,129 @@
@@ -64075,7 +64079,7 @@ index 68929ed..8678607 100644
              fprintf(stderr, "[SUBVP] captured %ux%u from (%u,%u)%c",
                      s_subvp[i].w, s_subvp[i].h, s_subvp[i].x, s_subvp[i].y, 10); }
      }
-@@ -458,22 +1716,854 @@ static u32 s_duck_off = 0;   /* as RESOLVED (what the uploader sees)   */
+@@ -458,22 +1716,859 @@ static u32 s_duck_off = 0;   /* as RESOLVED (what the uploader sees)   */
   * spend an afternoon optimising the wrong loop. */
  static double s_perf_tex = 0.0, s_perf_frame = 0.0, s_perf_vtx = 0.0, s_perf_rf = 0.0;
  static double s_perf_gpu = 0.0, s_perf_pre = 0.0, s_perf_srv = 0.0, s_perf_pso = 0.0;
@@ -64239,7 +64243,11 @@ index 68929ed..8678607 100644
 + * Draw records are refilled field by field every frame, never cleared, so
 + * whether a slot is indexed lives beside them, stamped with a frame
 + * generation that every reset of the record list advances. */
-+#define VP_IB_INDICES (4u * 1024u * 1024u)        /* per frame, x2 parity */
++/* Per frame, x2 parity: RSX_VPIB_MB, four bytes an index. It was 16 MB until 0.8.12: a race takes up to 3.4 of the
++ * 4.2 million, but a photo is drawn from the most detailed models. With Master Mod it ran full, the rest filled the
++ * small vertex buffer too, and what came last was left out: adding the exposure to the photo, which stayed black. */
++static u32 s_vp_ib_indices = 8u * 1024u * 1024u;
++#define VP_IB_INDICES s_vp_ib_indices
 +static ID3D12Resource* s_vp_ib;
 +static u32*  s_vp_ib_mapped;
 +static u32   s_vp_ib_off;                         /* indices used this frame */
@@ -64264,8 +64272,9 @@ index 68929ed..8678607 100644
 + * the same raw region when it can, so batches of one mesh still merge into
 + * one draw. RSX_VTX_GPU=0: convert on the CPU as before. */
 +/* Raw guest vertex bytes per frame, x2 parity; RSX_VTXGPU_MB (96 until Phase
-+ * 104; race and showroom peaks 11-28 MB). A full region sends the upload down
-+ * the CPU conversion path instead. */
++ * 104; race and showroom peaks 11-28 MB, a photo with Master Mod 46). A full
++ * region sends the upload down the CPU conversion path instead. 64 with more
++ * than 12 GB of memory. */
 +static u32 s_vraw_bytes = 48u << 20;
 +#define VRAW_BYTES s_vraw_bytes
 +#define VFCB_STRIDE 512u             /* per record: vf_desc[16] (uint4), vf_def[16] (float4) */
@@ -64930,7 +64939,7 @@ index 68929ed..8678607 100644
  /* DBG_LOCK: running clip-space centroid of the tracked mesh (RSX_DBG_VTX's
   * texture), so the debug camera can follow it. The ducks are driven by the
   * physics sim and drift every frame, so a fixed DBG_CENTER loses them as soon
-@@ -486,6207 +2576,369 @@ static int   s_lock_valid = 0;
+@@ -486,6207 +2581,369 @@ static int   s_lock_valid = 0;
  static double s_lock_sx = 0.0, s_lock_sy = 0.0;
  static u32    s_lock_n  = 0;
  
@@ -71461,7 +71470,7 @@ index 68929ed..8678607 100644
      MSG msg;
      while (PeekMessageA(&msg, NULL, 0, 0, PM_REMOVE)) {
          if (msg.message == WM_QUIT) return -1;
-@@ -6698,9 +2950,11 @@ int rsx_d3d12_backend_pump_messages(void)
+@@ -6698,9 +2955,11 @@ int rsx_d3d12_backend_pump_messages(void)
  
  void rsx_d3d12_backend_present(void)
  {
@@ -71474,7 +71483,7 @@ index 68929ed..8678607 100644
      s_dbg_clears_since_present = 0;
  
      /* Once frame-boundary presents are active (d3d12_clear presents each
-@@ -6709,8 +2963,22 @@ void rsx_d3d12_backend_present(void)
+@@ -6709,8 +2968,22 @@ void rsx_d3d12_backend_present(void)
       * that partial present right after the FIFO ring recycle was the visible
       * blink. Keep the ticker present solely as the boot-time fallback (before
       * the first framed clear arrives). */
@@ -71499,7 +71508,7 @@ index 68929ed..8678607 100644
  
      /* Same display gate as d3d12_present: a batch of offscreen pass work only
       * (render-to-texture) keeps accumulating until its composite arrives.
-@@ -6718,9 +2986,12 @@ void rsx_d3d12_backend_present(void)
+@@ -6718,9 +2991,12 @@ void rsx_d3d12_backend_present(void)
       * empty present is a flip/drain race and wipes the screen for a frame
       * (wave: black flashes and layout flicker between frames). */
      static int s_seen_content = 0;
@@ -71515,7 +71524,7 @@ index 68929ed..8678607 100644
              has_display = 1;
              break;
          }
-@@ -6729,7 +3000,7 @@ void rsx_d3d12_backend_present(void)
+@@ -6729,7 +3005,7 @@ void rsx_d3d12_backend_present(void)
        if (gfb < 0) { const char* e = getenv("GCM_GUEST_FB"); gfb = e ? 1 : 0; }
        if (gfb) has_display = 1; }
      if (s_composite_src) has_display = 1;
@@ -71524,7 +71533,7 @@ index 68929ed..8678607 100644
  
      /* VP_SUBMIT=<N>: has_display gates render_frame() entirely, so a batch whose
       * records all target an OFFSCREEN rt (rt_off != 0) presents without ever
-@@ -6737,26 +3008,26 @@ void rsx_d3d12_backend_present(void)
+@@ -6737,26 +3013,26 @@ void rsx_d3d12_backend_present(void)
       * reads as "nothing rasterizes" from every downstream check. */
      { static int cap = -1, n = 0;
        if (cap < 0) { const char* e = getenv("VP_SUBMIT"); cap = e ? atoi(e) : 0; }
@@ -71561,7 +71570,7 @@ index 68929ed..8678607 100644
              }
              /* The execution loop skips anything without is_vp, so a batch full
               * of !is_vp records is counted, gated and then never drawn. */
-@@ -6767,7 +3038,7 @@ void rsx_d3d12_backend_present(void)
+@@ -6767,7 +3043,7 @@ void rsx_d3d12_backend_present(void)
            fprintf(stderr, "%c", 10); }
          fprintf(stderr, "[PRESENTGATE] records=%u onscreen=%u offscreen=%u clears=%u"
                          " has_display=%d seen_content=%d -> render_frame=%s\n",
@@ -71570,7 +71579,7 @@ index 68929ed..8678607 100644
                  s_seen_content, (s_d3d.initialized && has_display) ? "YES" : "SKIPPED"); } }
  
      /* Execute the batch whenever it has draws. Gating the whole call on
-@@ -6775,17 +3046,20 @@ void rsx_d3d12_backend_present(void)
+@@ -6775,17 +3051,20 @@ void rsx_d3d12_backend_present(void)
       * offscreen surface -- was DISCARDED rather than deferred, so the texture
       * it produces was never written and whatever sampled it later read an
       * empty resource. Only the Present needs onscreen content. */
@@ -71594,7 +71603,7 @@ index 68929ed..8678607 100644
  #else /* !_WIN32 */
  
  #include <ps3emu/ps3types.h>   /* u32 (header includes above are inside the _WIN32 guard) */
-@@ -6799,7 +3073,36 @@ int rsx_d3d12_backend_init(u32 w, u32 h, const char* t)
+@@ -6799,7 +3078,36 @@ int rsx_d3d12_backend_init(u32 w, u32 h, const char* t)
      return -1;
  }
  void rsx_d3d12_backend_shutdown(void) {}

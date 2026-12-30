@@ -1,11 +1,19 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
-**2026-12-30, `feature/0.8.12`: the crash after "X to Save" in Photo Mode (#108; `GT5P_CAMERA_KEEP=0`: as before). A hole is closed; the crash itself was not seen here.**
+**2026-12-30, `feature/0.8.12`: photos with Master Mod came out black (02.11; `RSX_VPIB_MB=16`, `RSX_VTXGPU_MB=48`: as before). Not new: 0.8.11 does the same.**
 
-- **What the player's report says:** the frame thread called function 0x68 of a camera whose memory held the empty base class: a camera already deleted. Its remaining numbers match a live `GTRender::FollowCameraAdapter`, which is the camera Photo Mode hangs in the scene while the shutter is open (scene + 0x34EB0).
-- **Why it can happen (read from the code):** the function that prepares a picture (02.11 `0x00186634`, 01.04 `0x00186BC8`) takes that pointer without a reference of its own and uses it to its end. The owner's destructor (02.11 `0x00C41620`, `0x00C41724`; 01.04 `0x00DE71CC`, `0x00DE74D4`) clears the pointer and deletes the camera on the game's thread. So a new picture cannot get a dead camera; one that is still running can.
+- **Found by chance:** 19 photos saved by the #108 test rounds were black, while no check looked at the files. With Master Mod and ray tracing off every photo is black; without the mod, or with ray tracing on (the game then draws less), they are right.
+- **Cause:** a photo is drawn from the most detailed models. The index buffer (4.19 million a picture) ran full, the rest was expanded into the 16 MB vertex buffer, that ran full too, and what came last was left out: adding the exposure to the photo. The pass log shows it: 1 exposure added with the mod, 124 without.
+- **Now:** 8.4 million indices (`RSX_VPIB_MB` 32, was 16), and 64 MB of raw vertices with more than 12 GB of memory (48 before). The photo needs 5.76 million, 45.6 MB and 5,122 of 6,144 draws. Cost: 32 MB of system and 32 MB of video memory, twice that with more than 12 GB.
+- **Checked:** 12 photos with Master Mod and the settings of #108, all right (mean 132/140/138); 0.8.11 in the same test: 12 of 12 black. Ordinary races reach 3.2 to 3.7 million indices and never the old limit.
+- **`RSX_PASS_LOG`:** a number in the file logs that many batches of any size.
+
+**2026-12-30, `feature/0.8.12`: the crash after "X to Save" in Photo Mode (#108; `GT5P_CAMERA_KEEP=0`: as before).**
+
+- **Seen here, on 0.8.11 once in 13 photos**, with the player's settings and Master Mod: the same call (`0x0171D288`), the same dead camera (`016BD270`), the same thread as in the report. It came when the page of the saved photo closed.
+- **Cause:** the function that prepares a picture (02.11 `0x00186634`, 01.04 `0x00186BC8`) takes the photo's camera (`GTRender::FollowCameraAdapter`, at scene + 0x34EB0) without a reference of its own and uses it to its end. The owner's destructor (02.11 `0x00C41620`, `0x00C41724`; 01.04 `0x00DE71CC`, `0x00DE74D4`) clears the pointer and deletes the camera on another thread. A new picture cannot get a dead camera; one that is still running can.
 - **Now (`src/gt5p_camera_keep.cpp`):** the two never run at the same time. A removal that waits goes before the next picture, and nothing waits longer than a second. `GT5P_CAMERA_KEEP=2` logs each removal.
-- **Not reproduced.** With the player's settings and Master Mod: about a dozen photos without the guard, five of them with each picture made 10 ms longer, and two photos (242 pictures) with each photo picture made 60 ms longer. No camera died in use. The removal comes when the photo's pictures are done, so it needs one that takes far longer than the others, for example one that waits for a shader. That is a hypothesis.
+- **How sure:** the crash is too rare to show the difference by counting. About 20 photos on test engines without the guard did not crash either, not even with every photo picture made 60 ms longer. That the guard covers it follows from the code: the camera is deleted only there.
 - **Wrong on the way:** the three interpolated cameras of a replay were taken for the cause, and then the follow camera was ruled out because of its name. 5,000 uses with the deletions counted, and watching the live objects, corrected both. An early "14 photos without a crash" was a script that drove a race instead; every screen is checked now.
 - **Test:** `scripts/test/camera_keep.py` runs the real file with a made-up game: without the guard about half of the pictures meet a dead camera, with it none. It also found that a busy picture thread kept the turn to itself.
 - **Release script:** `--patch-of` accepts a lift that differs only in lines of `ppu_native_patch.py`; the build counts those functions as changed.
