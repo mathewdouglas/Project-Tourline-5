@@ -8,6 +8,94 @@
 - **Now:** both lines are in. `scripts/test/switches_exist.py` (a step of the release) checks that every switch in AGENTS.md's table and in the newest release notes is read somewhere; on 0.8.12's source it finds `RSX_VPIB_MB`, and nothing else among 205.
 - **Checked in the game** (02.11, Master Mod, ray tracing off): the log says 64 MB and two photos are right (mean 132/140/139); with `RSX_VPIB_MB=16 RSX_VTXGPU_MB=48` it says 48 MB and the photo is black, as in 0.8.11. So both switches work. 0.8.12's notes, on GitHub too, and its changelog are corrected.
 
+**2026-12-30, `perf/0.8.12-spu`: whole-program SPU code for 16 programs of 01.04 and 13 of 02.11: +3.8% FPS and 8% less CPU work (01.04), +4.9% and 8.8% less (02.11) at a crowded Monza. In the build by default (`GT5P_SPU_WHOLE`).**
+
+- **Races** (0.8.11 with only these programs' objects changed, crowded Monza, 8 threads, 1080p, ray tracing off, `GT5P_AB=8f`, one race a line, 651 to 715 pairs; the +- is that of the one race):
+
+  | Version | New code for | FPS | CPU cycles |
+  | --- | --- | --- | --- |
+  | 01.04 | all 16 | +3.81% +- 0.82 | -7.95% +- 0.83 |
+  | 01.04 | the scene alone | +2.07% +- 0.48 | -5.25% +- 0.72 |
+  | 01.04 | the other 15 | +1.42% +- 0.45 | -4.27% +- 0.61 |
+  | 02.11 | all 13 | +4.91% +- 0.59 | -8.76% +- 0.55 |
+  | 02.11 | the scene alone | +3.96% +- 0.50 | -5.31% +- 0.48 |
+  | 02.11 | the other 12 | +1.54% +- 0.52 | -3.62% +- 0.50 |
+
+  Two rounds before, with other forms of the pointer rule below: 01.04 all +3.34% and +3.20%, 02.11 all +6.75% (one race; its parts added up to about 4%, so do not count on it). Not measured: ray tracing, few CPUs, other tracks.
+- **A wrong result in 02.11's scene** (`b01599C80`, 6 of 8 recorded jobs): procedure `18B88` is called by name, where nobody reads what it returns, and through a pointer, where that is read. The analysis knew only
+  pointers that lie in the image's data; this one is made by an instruction (`ila`). So the return value was left out. Now such addresses count as pointers too. 01.04's scene has no such procedure; `b01783080` and `b0168E680` have one each, without a fault on record.
+- **The rule was too wide at first:** `ila` of the next instruction is also how interrupts go on and off (`ila r2, next; bie r2`) and how a program finds its own address (`ila r2, next; brsl r126, next`). Taking those for pointers cut
+  the scene into 893 procedures instead of 706 and cost half of its gain (17% to 10% fewer cycles on the recordings, 2.9% to 1.5% FPS). Both are left out now.
+- **How the procedure was found:** old and new code mixed by address range until one procedure was left, then rubbish put into one register at a time after it returns. Both take a minute.
+- **Exact:** 19 programs of 01.04 and 16 of 02.11: transfers, bytes, registers and all of local store, also with rubbish in dead registers and random jumps out (8 rounds a job). `b014D6D00` is 02.11's `b01673D80` and needs every register at calls through pointers too.
+- **Exact but slower on the recordings, so left out:** `b016E1B00`, `b01673D80`, `b01711A80` (01.04), `b01547B80`, `b014D6D00`, `b0156EB80` (02.11), 3 to 8%. Not known why. The others take 3 to 35% fewer cycles.
+- **Not tested, so left out:** `b016CC680`, `b016D0480` (01.04), `b01530F00`, `b01534E80`, `b015C7D00` (02.11) did not run in the recorded races; `b015C4C00` (02.11) does not replay with the old code either.
+- **The step** (patch, `--check`, again, `--restore`) was run on copies of both release lifts: the same text as the raced one, and undone byte for byte. 0.8.12 has the same lift for all 29 programs. A full build from a clean lift has not been made yet.
+- **For the release:** the new functions have no counts in older PGO profiles. These races used 0.8.11's profile with counts from the recordings added; a release needs fresh ones, so no `--patch-of`.
+
+**2026-12-30, `perf/0.8.12-spu`: read-only data and insert positions built into the whole-program SPU code; the step understands 18 more programs, all exact on recorded jobs. Speed not measured yet.**
+
+- **Exact, 01.04:** one crowded Monza race recorded jobs of 18 more programs (`b016CC680` and `b016D0480` did not run in it). Old and new code play each job: the same transfers in the same order with the same bytes, the same registers and
+  now also **all of local store** the same at the end. All 19 programs pass, also with rubbish in every dead register and jumps out at random (8 rounds a job).
+- **Three things the stricter test found:** functions called through a pointer save r80 and up on their stack, so those registers have to be right at such a call even when nobody wants them back (this was wrong in the scene program too,
+  only in dead stack, never in a transfer); `b01673D80` calls code that puts three words into a register it never set, so there every register is handed over (`CALLS_READ_ALL`); in `b01783080` an unused float lane holds a NaN whose bits depend on
+  the compiler (there the new code has what the race recorded and the old one has not), so a quadword may be the old code's or the recorded one.
+- **The replay had to learn** what the job manager's interrupt does in the middle of a job for every workload: its queue, the SPURS line, the next job's description and inputs. Before that only the scene program's jobs could be played.
+
+- **Shuffle masks:** a `shufb` with an unknown mask costs about nine instructions, with a known one one to three. In the scene program 393 masks were unknown; 345 of them are loads from the program's own read-only data,
+  only 24 different ones. `spu_regflow.py` now turns loads from fixed addresses in the image into constants, unless a store to a known address writes there. In 30 recorded jobs only two 16-byte blocks of the image ever differ (`0x27380`, `0x27390`),
+  exactly the two that such a store writes. The program's entry compares the data used (47 blocks) once per job; on a difference it says so (`[spu-whole]`) and the old pieces run from then on.
+- **Insert positions:** most other masks come from `cwd rX, k(sp)`. The stack pointer is a multiple of 16 when every write of it adds one; the generator proves that for each program (`b01788E00` uses r1 for other things and is refused) and the entry checks it.
+  Then the position is a constant. Where it is not, `rf_insb/h/w/d` put the element in directly instead of making a mask and shuffling with it. `scripts/test/spu_regflow_helpers.py` compares them with the runtime's for every position.
+- **Count, scene program:** of 2,449 shuffles 1,623 now have a constant mask, 763 are direct inserts, about 60 are left. What that is worth in time is not known yet.
+- **All 21 programs listed for 01.04 and 20 for 02.11 generate** without a line the parser does not know, the scene program of 02.11 (`b01599C80`, 690 procedures) too.
+- **Looked at and left:** *reservations without locks*: they are split by line already, so a free one costs a single exchange; little to win, and a mistake is a hang. *Preserved PPU registers across calls*: `ppu_opt.py` keeps them in locals already,
+  only a store before a call and a load after it are left, and these threads do not limit a fast PC (2026-12-22). Both are judged from reading and older measurements, not from a new one.
+- **Next, in one batch when the PC is free:** the helper test, jobs of all programs recorded on both versions, strict and rubbish replays, times, a profile for the new functions, then races with `GT5P_AB=8f`: all programs, the new ones alone, the scene alone.
+
+**2026-12-30, `perf/0.8.12-spu`: registers over the whole scene program (`b0173BF00`), exact on recorded jobs, +2.7% FPS and 4.3% less CPU work at a crowded Monza. Now a post-lift step (`GT5P_SPU_WHOLE`).**
+
+- **What was built:** `scripts/spu_regflow.py` reads the lifted program and writes one C function for each of its 682 procedures. A register lives in a local (a 32-bit one when only word 0 is
+  read); `ctx->gpr[]` is written only where a call, a return or an interrupt can read it. Jump tables are read from the image, the interrupt on/off sequences (`brsl .+4; ai; bid`) are followed.
+  The old pieces stay as the way out for interrupts and jumps nobody can predict. `GT5P_SPU_WHOLE`: 1 on, `0` the old pieces, `3` follows `GT5P_AB`; `GT5P_SPU_WHOLE_ONLY=<names>` limits that to some programs.
+- **Exact:** `scripts/test/spu_whole_replay.py` plays 30 jobs recorded at a crowded Monza (0.8.11). 26 can be played (an interrupt falls into the other four), all 26 with the same transfers and bytes;
+  208 of 208 with rubbish in every register taken for dead and jumps out at random places.
+- **Two mistakes the recordings found:** what a procedure reads and what its callers read of its results have to be solved together (small functions looked as if they read nothing);
+  and saves of registers no caller needs cannot be left out, because W6 reads stack it never wrote. So all of local store stays the same, not only the results.
+- **Speed, both forms with a profile from the same jobs:** 17.2 to 15.1 Mcycles over the 26 jobs, 12% less (three comparisons: 10.6 to 12.2%). Without profiles 17%: most of that was the profile the new code does not have.
+  Register stores fell from 24% to 10% of the samples. What is left is loads that wait for loads and no hot place at all (the hottest 40 instructions have 1.4%).
+- **Why Killzone gained more (hypothesis):** their starting point had every register in memory. Ours already keeps them in locals inside each merged block (`spu_w6_merge.py`).
+- **In the game** (01.04, 0.8.11 with only this program's object changed, crowded Monza, 8 threads, 1080p, `GT5P_AB=8f`, 675 pairs): **+2.67% +- 0.89 FPS, -4.26% +- 1.03 cycles**. The race was run although the
+  recorded jobs were 12% faster and not the 20% asked for beforehand, because it cost one relinked exe. That is about 9 Mcycles a picture, a third of the program, far more than the replay shows. Hypothesis: the replay has a quiet core
+  with warm caches to itself; in the game two threads share one. So the replay is good for exactness, not for judging speed. 02.11 is not measured yet.
+- **Ideas from a second review, checked:**
+  - "The multiply-add helpers work one lane at a time": not so. `spu_fma`, `spu_fms` and `spu_fnms` compile to two-lane `cvtps2pd`/`mulpd`/`addpd`.
+  - Folding `fi(frest)` into a division is not bit-exact. Not done.
+  - Windows stack cookies (`/GS`) are in all lifted SPU code; without them the old scene code is about 1% faster on the recordings. Not changed yet.
+  - Short transfers: the scene program's 24,000 small reads a picture take about 125 cycles each (2026-12-25). `SPU_MFC_FAST` is a short path for them, parked at +0.96 +/- 2.56 FPS. Asked again with `GT5P_AB`: +0.13% +- 0.63 FPS, -0.01% +- 0.67 cycles, 659 pairs. No gain; stays off.
+  - Not copying program code nobody reads: 1,640 loads a picture, 13.7 MB, 2.6 Mcycles (2026-12-25). At most 1.2%, and a wrong list of read bytes would be silent. Counted (same race): half of the bytes are the scene program (about 50 loads a picture, 160 KB each, 1.1 Mcycles). Not done.
+- **Next:** the same step for other programs (`b016D2700`, `b016CC680`, `b01788E00`, W5 and more; the generator understands all of them now). `GT5P_W6_FIXTURE_EA=<hex,...>` records jobs of any program.
+
+**2026-12-30, `perf/spu-whole-program`: K2XPC and K3XPC (Killzone 2 and 3) read for ideas. Nothing built or run. Their repositories have no licence: learn from the documents, copy no code.**
+
+- **Their speeds are not ours to compare directly:** 208 to 245 FPS on an i7-13700KF and RTX 3080 (K2XPC, Corinth Sands); held to four fast cores 104 to 108 at 720p.
+  Ours on an i5-12400F: a time trial 183 FPS uncapped (2026-12-22), a crowded Monza 74 to 79.
+- **The idea worth taking: whole-program register analysis of the SPU code** (their `docs/SPU.md`, "Registers across calls" and "Scalars"). For each function: what it reads,
+  what it may change, what is read afterwards; only that goes through memory at a call. Addresses, counters and flags live in ordinary 32-bit registers.
+  Killzone 3's longest job went from 2.6 to 2.05 ms with the first part, and was 38% faster again with the second (all graphics jobs 31 to 33%).
+- **Where we stand:** `ppu_opt.py` does this for the PPU (`gFKsE` 8.90 to 5.18 ms). The SPU code still has every register in `ctx->gpr[]`. In 0.8.8's scene job (`b0173BF00`,
+  01.04), static instructions weighted by the race profile per function: 18.7% move SPU registers to or from memory, 5.3% other context fields, 1.8% thread-local reads,
+  1.5% fetch the local store's address again. Of its register writes 55% are never read when every jump target is known (looked into on 2026-12-24).
+- **Why our earlier tries lost** (`GT5P_SPU_REGPROMO`, lazy locals, System V calls; hypothesis): they kept registers in locals but still wrote and read all of them at each call.
+  AVX2 copies showed nothing either; with registers in memory there is little for them to save.
+- **What it could give (estimate):** the scene job's own code is 24 to 31 of about 212 Mcycles a picture. Half of that is 6% of the CPU work; the other lifted jobs and audio add
+  a little. Perhaps 3 to 8% FPS in a crowded race, more with few CPUs.
+- **Order:** (1) the analysis offline on `b0173BF00`, with jump targets followed through `selb` and return addresses; stop if fewer than 40% of the writes go. (2) New code against
+  the old on recorded jobs, same bytes, and once more with garbage in every register taken for dead. Stop if a recorded job is not at least 20% faster. (3) Only then the game.
+- **Smaller:** the game's waits for SPU lists sleep in steps of 100 us (`GT5P_SPIN_SLEEP_US`); theirs went from 100 to 3 us for +4%. Ours is one environment switch to test, but
+  `GT5P_CWAKE` found no gain on the same waits. `RSX_GPU_UPLOAD=1` (vertices written straight to video memory; +8% at 4K for them, nothing at 720p) was never measured here: this PC
+  has Resizable BAR off (BAR1 is 256 MiB). Their largest gain, post effects moved from the SPUs to the graphics card, has no counterpart in our profiles.
+
 **2026-12-30, `feature/0.8.12`: release run of 0.8.12 (`ac2ee9e3`, fresh profiles, ZIP SHA-256 `5ed70278...`), published. Both scan labels accepted by the user.**
 
 - **Gate: PASS.** 59.94 / 59.94 / 59.93 FPS (0.8.8 in turn: 59.93 / 59.94 / 59.63). The walker's work per picture at Monza, 01.04: 8.51 ms against 9.60 for 0.8.8; 02.11: 7.62 against 8.61.

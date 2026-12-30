@@ -4,7 +4,8 @@
 
 v0.8.12 named RSX_VPIB_MB as the way back from a change, but the line that reads it had never got into the renderer.
 Checked: the table "Current defaults" in AGENTS.md and the table "Going back" in the newest release notes. The name has
-to be a string in a source file (src/, launcher/, the runtime), or a CMake option."""
+to be a string in a source file (src/, launcher/, the runtime), a getenv() that a post-lift step (scripts/*.py) writes
+into the lifted code, or a CMake option."""
 import os
 from pathlib import Path
 import re
@@ -36,6 +37,8 @@ def main():
         code += [p.read_text(encoding='utf-8', errors='replace') for p in top.rglob('*')
                  if p.suffix in ('.c', '.cpp', '.h', '.hpp', '.inc', '.def') and p.is_file()]
     strings = set(re.findall(r'"([A-Z][A-Z0-9_]+)', '\n'.join(code)))
+    for p in (REPO / 'scripts').glob('*.py'):       # what the post-lift steps put into generated/
+        strings |= set(re.findall(r'getenv\("([A-Z][A-Z0-9_]+)"\)', p.read_text(encoding='utf-8', errors='replace')))
     options = set(re.findall(r'\b(GT5P_\w+)', code[0]))
     missing = sorted(n for n in wanted if n not in strings and n not in options)
     for n in missing:
