@@ -1,5 +1,18 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-30, `perf/0.8.12-spu`: read-only data and insert positions built into the whole-program SPU code. Written and generated, NOT compiled or tested yet (the PC belongs to the 0.8.12 release run).**
+
+- **Shuffle masks:** a `shufb` with an unknown mask costs about nine instructions, with a known one one to three. In the scene program 393 masks were unknown; 345 of them are loads from the program's own read-only data,
+  only 24 different ones. `spu_regflow.py` now turns loads from fixed addresses in the image into constants, unless a store to a known address writes there. In 30 recorded jobs only two 16-byte blocks of the image ever differ (`0x27380`, `0x27390`),
+  exactly the two that such a store writes. The program's entry compares the data used (47 blocks) once per job; on a difference it says so (`[spu-whole]`) and the old pieces run from then on.
+- **Insert positions:** most other masks come from `cwd rX, k(sp)`. The stack pointer is a multiple of 16 when every write of it adds one; the generator proves that for each program (`b01788E00` uses r1 for other things and is refused) and the entry checks it.
+  Then the position is a constant. Where it is not, `rf_insb/h/w/d` put the element in directly instead of making a mask and shuffling with it. `scripts/test/spu_regflow_helpers.py` compares them with the runtime's for every position.
+- **Count, scene program:** of 2,449 shuffles 1,623 now have a constant mask, 763 are direct inserts, about 60 are left. What that is worth in time is not known yet.
+- **All 21 programs listed for 01.04 and 20 for 02.11 generate** without a line the parser does not know, the scene program of 02.11 (`b01599C80`, 690 procedures) too.
+- **Looked at and left:** *reservations without locks*: they are split by line already, so a free one costs a single exchange; little to win, and a mistake is a hang. *Preserved PPU registers across calls*: `ppu_opt.py` keeps them in locals already,
+  only a store before a call and a load after it are left, and these threads do not limit a fast PC (2026-12-22). Both are judged from reading and older measurements, not from a new one.
+- **Next, in one batch when the PC is free:** the helper test, jobs of all programs recorded on both versions, strict and rubbish replays, times, a profile for the new functions, then races with `GT5P_AB=8f`: all programs, the new ones alone, the scene alone.
+
 **2026-12-30, `perf/0.8.12-spu`: registers over the whole scene program (`b0173BF00`), exact on recorded jobs, +2.7% FPS and 4.3% less CPU work at a crowded Monza. Now a post-lift step (`GT5P_SPU_WHOLE`).**
 
 - **What was built:** `scripts/spu_regflow.py` reads the lifted program and writes one C function for each of its 682 procedures. A register lives in a local (a 32-bit one when only word 0 is

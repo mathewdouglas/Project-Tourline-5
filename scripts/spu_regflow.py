@@ -8,6 +8,9 @@ with the registers in locals (a 32-bit one where only word 0 is read) and ctx->g
 interrupt or native code can read it. The old pieces stay: they are the way out for interrupts, for jumps nobody can
 predict and for GT5P_SPU_WHOLE=0.
 
+Loads from the program's own read-only data become constants (shuffle masks above all), when no store to a known address
+writes there; the program's entry checks that data once per job and goes back to the old pieces when it differs.
+
 All of local store stays the same, also stack that nobody should read again: W6 reads some.
 Test: scripts/test/spu_whole_replay.py, on recorded jobs, before a program is added to TARGETS.
 
@@ -150,7 +153,11 @@ LANE = set("""a ai ah ahi sf sfi sfh sfhi and andi andhi andbi or ori orhi orbi 
  avgb absdb sumb""".split())
 WORD0 = {"fsm", "fsmh", "fsmb"}                                  # result from word 0 of the source
 CWX = {"cbd", "chd", "cwd", "cdd", "cbx", "chx", "cwx", "cdx"}
-CONST = {"il", "ila", "ilh", "ilhu", "fsmbi", "link"}
+SIZE = {"b": 1, "h": 2, "w": 4, "d": 8}
+CONST = {"il", "ila", "ilh", "ilhu", "fsmbi", "link", "quad"}   # quad: a load from the program's own read-only data
+def word0(v):
+    """Word 0 of a value from Image.consts: a number (every word) or the 16 bytes of a quadword."""
+    return int.from_bytes(v[:4], "big") if isinstance(v, bytes) else v if isinstance(v, int) else None
 def bytes_words(want, sh, fill):
     """Words of the source holding result word bytes for a left byte shift/rotate by sh."""
     m = 0
@@ -161,12 +168,18 @@ def bytes_words(want, sh, fill):
                 if fill and not 0 <= p < 16: continue
                 m |= 1 << ((p & 15) >> 2)
     return m
+def mod16(v):
+    """A value from Image.consts modulo 16, None when not known. ("p", k): only that much is known, of word 0."""
+    if isinstance(v, tuple): return v[1]
+    v = word0(v); return None if v is None else v & 15
+def insert_mask(k, p):
+    """What cbd, chd, cwd and cdd make for position p."""
+    m = bytearray(range(16, 32)); n = SIZE[k]; p &= 16 - n; m[p:p + n] = {1: b"\3", 2: b"\2\3", 4: bytes(range(4)), 8: bytes(range(8))}[n]; return bytes(m)
 def shufwords(mask, want):
-    """Words of a and b a shufb reads, for an insert mask ('w', 'b', 'h', 'd') or a constant one (the same in every word)."""
+    """Words of a and b a shufb reads, for an insert mask ('w', 'b', 'h', 'd') or a constant one (a word for all, or 16 bytes)."""
     if isinstance(mask, str): return (3 if mask == "d" else 1), 15
     a = b = 0
-    for sh in (24, 16, 8, 0):
-        q = mask >> sh & 255
+    for q in [mask[i] for i in range(16) if want >> (i >> 2) & 1] if isinstance(mask, bytes) else [mask >> sh & 255 for sh in (24, 16, 8, 0)]:
         if not q & 0x80:
             if q & 16: b |= 1 << (q >> 2 & 3)
             else: a |= 1 << (q >> 2 & 3)
@@ -199,9 +212,9 @@ class Image:
         """body: the image's bytes, loaded at LS address base. entries: where code outside the image comes in."""
         self.path = path; self.known = known; self.body = body; self.base = base; self.ent = set(entries)
         self.prefix, self.pieces, self.bad = parse_file(path); self.src = self.pieces; self.keep = {}
-        self.words = set(); self.tab = {}; bad = set(); self.loose = set()
+        self.words = set(); self.tab = {}; bad = set(); self.loose = set(); self.mut = set(); self.kq = {}; self.sp16 = known
         while True:                                 # until no more tables turn up, then with what is known about the calls
-            self.pieces = self.src
+            self.pieces = self.src; nmut = len(self.mut), self.sp16
             self.consts(); self.build(); new = self.tables(body, base)
             new = {a: v for a, v in new.items() if a not in bad}
             lost = {a for a, v in self.tab.items() if new.get(a) != v}         # its base was a constant only while the table was unknown
@@ -210,7 +223,7 @@ class Image:
             tt = {x for v in new.values() for x in v}
             loose = {a for a, st in self.pieces.items() if st and a not in self.calls and a not in self.jt and a not in self.rets and a not in self.words
                      and a not in tt and a not in self.ent and not (len(st) == 1 and st[0][0] == "jmp")}
-            if lost or new != self.tab or loose != self.loose:
+            if lost or new != self.tab or loose != self.loose or (len(self.mut), self.sp16) != nmut:
                 self.tab = {a: v for a, v in new.items() if a not in lost}; self.loose = loose; continue
             done = bool(self.keep); self.solve()
             if done: break
@@ -229,17 +242,25 @@ class Image:
         for a in roots:
             if a in P: into[a] = {}; work.add(a)
         def run(a, out=None):
-            c = dict(into[a]); written = {s[1] for s in P[a] if s[0] in ("op", "ld", "rdch", "rchcnt")}
+            c = dict(into[a]); sp = self.sp16
+            if sp and mod16(c.get(1)) is None: c[1] = ("p", 0)                  # a multiple of 16 as long as every write of r1 below makes one
+            written = {s[1] for s in P[a] if s[0] in ("op", "ld", "rdch", "rchcnt")}
             for s in P[a]:
                 if s[0] == "label":                                             # a loop inside the piece
                     for r in written: c.pop(r, None)
                 r = self.resolve(s, c)
                 if out is not None: out.append(r)
+                if s[0] == "st":                                                # data the program writes is no constant
+                    q = self.fixed(s[1], c)
+                    if q is not None: self.mut.add(q & ~15)
                 for x in self.flat([r]):
                     if x[0] == "jmp" and x[1] in P and out is None: join(x[1], c)
                     if x[0] == "ib" and a in self.tab and out is None:
                         for q in self.tab[a]: join(q, c)
                 self.step(r, c)
+                if sp and mod16(c.get(1)) != 0:
+                    if r[0] in ("op", "ld", "rdch", "rchcnt") and r[1] == 1: self.sp16 = False
+                    c[1] = ("p", 0)
         while work:
             a = work.pop()
             if P[a]: run(a)
@@ -247,18 +268,36 @@ class Image:
         for a, st in P.items():
             if st and a in into: new[a] = []; run(a, new[a])
             else: new[a] = st
-        self.pieces = new
+        self.pieces = new; self.kq = {q: v for q, v in self.kq.items() if q not in self.mut}
         self.nresolved = self.nib - sum(s[0] == "ib" for st in new.values() if st for s in self.flat(st))
+
+    def fixed(self, a, c):
+        """The address of a load or store when it is known, else None."""
+        if a[0] == "c": return a[1] & 0x3FFFF
+        x = word0(c.get(a[1])); y = a[2] if a[0] == "ri" else word0(c.get(a[2]))
+        return None if x is None or y is None else (x + y) & 0x3FFFF
 
     def step(self, s, c):
         """Constants after a statement (all four words the same: ila, il, ilhu, iohl; a link has only word 0)."""
         k = s[0]
         if k == "op":
             d, fn, ar = s[1], s[2], s[3]; v = None; x = [c.get(q[1]) if q[0] == "r" else q[1] for q in ar]
-            if fn in CWX: c[d] = fn[1]; return
-            if None not in x and not any(isinstance(q, str) for q in x):
+            if fn in CWX:
+                p = [mod16(q) for q in x]; c[d] = fn[1] if None in p else insert_mask(fn[1], sum(p)); return
+            if any(isinstance(q, tuple) for q in x):                            # nothing known but the last four bits
+                p = [mod16(q) for q in x]; v = None
+                if None not in p: v = p[0] + p[1] if fn in ("a", "ai") else p[1] - p[0] if fn == "sf" else p[0] if fn == "ori" and x[1] == 0 else None
+                if v is None: c.pop(d, None)
+                else: c[d] = ("p", v & 15)
+                return
+            if fn in ("quad", "fsmbi"):
+                b = x[0].to_bytes(16, "big") if fn == "quad" else bytes(255 if x[0] >> (15 - i) & 1 else 0 for i in range(16))
+                c[d] = int.from_bytes(b[:4], "big") if b == b[:4] * 4 else b; return
+            if fn == "ori" and x[1] == 0 and isinstance(x[0], bytes): c[d] = x[0]; return
+            if None not in x and not any(isinstance(q, (str, bytes)) for q in x):
                 if fn in ("ila", "il", "link"): v = x[0]
                 elif fn == "ilhu": v = x[0] << 16
+                elif fn == "ilh": v = (x[0] & 0xFFFF) * 0x10001
                 elif fn == "iohl": v = x[0] | (x[1] & 0xFFFF)
                 elif fn == "ori": v = x[0] | x[1]
                 elif fn in ("ai", "a"): v = x[0] + x[1]
@@ -277,9 +316,14 @@ class Image:
         elif k in ("hook", "stop", "unsup"): c.clear()
 
     def resolve(self, s, c):
+        if s[0] == "ld" and self.body and self.known:
+            q = self.fixed(s[2], c)
+            if q is not None:
+                q &= ~15; b = self.body[q - self.base:q - self.base + 16] if q >= self.base else b""
+                if len(b) == 16 and q not in self.mut: self.kq[q] = bytes(b); return ("op", s[1], "quad", [("i", int.from_bytes(b, "big"))])
         if s[0] == "op" and s[2] == "shufb":
             m = c.get(s[3][2][1]) if s[3][2][0] == "r" else None
-            if m is not None and not isinstance(m, Word0): return s[:4] + (m,)
+            if m is not None and not isinstance(m, (Word0, tuple)): return s[:4] + (m,)
         if s[0] == "cj": return s[:4] + ([self.resolve(x, c) for x in s[4]],)
         if s[0] == "ib":
             t = c.get(s[1])
@@ -584,8 +628,6 @@ def shift_imm(fn, x, n):
     if fn == "rotmi": n = -n & 63; return "0u" if n > 31 else f"{x} >> {n}"
     if fn == "rotmai": n = -n & 63; return f"(uint32_t)((int32_t){x} >> {min(n, 31)})"
     if fn == "roti": n &= 31; return f"({x} << {n}) | ({x} >> {32 - n})" if n else x
-SIZE = {"b": 1, "h": 2, "w": 4, "d": 8}
-
 class Gen(Image):
     """prefix: rf_<image>_"""
     def generate(self, names=None):
@@ -742,6 +784,7 @@ class Gen(Image):
                 # values
                 nl = nq = ni = nm = None
                 if fn in ("ila", "il"): nl = ((), ar[0][1] & 0xFFFFFFFF)
+                elif fn == "quad": nl = ((), const_word(fn, ar[0][1]))
                 elif fn == "ilhu": nl = ((), ar[0][1] << 16 & 0xFFFFFFFF)
                 elif fn == "iohl" and not L_of(x[0])[0]: nl = ((), L_of(x[0])[1] | ar[1][1] & 0xFFFF)
                 elif fn == "ori" and ar[1][1] == 0: nl = L_of(x[0]); nq = quad.get(x[0]); ni = ins.get(x[0]); nm = mask.get(x[0])
@@ -778,11 +821,18 @@ class Gen(Image):
                         e = SCALAR[fn].format(*[f"s{q[1]}" if q[0] == "r" else f"0x{q[1] & 0xFFFFFFFF:X}u" for q in ar])
                     elif fn in ("shli", "rotmi", "rotmai", "roti"): e = shift_imm(fn, f"s{x[0]}", ar[1][1])
                     if e is not None: out.append(f"    s{d} = {e};"); done = True
+                elif want and fn == "quad": out.append(f"    v{d} = {quad_text(ar[0][1])}; s{d} = 0x{const_word(fn, ar[0][1]):X}u;"); done = True
                 if want and not done:
                     nd = dict()
                     for r, m in needs(fn, ar, want, s[4] if len(s) > 4 else None): nd[r] = nd.get(r, 0) | m
                     al = ", ".join((f"RF_U({arg(q[1], nd.get(q[1], 0))})" if q[1] in nd else "RF_U(RF_ZERO)") if q[0] == "r" else (f"0x{q[1]:X}" if q[1] > 9 else str(q[1])) for q in ar)
-                    if want == 1: out.append(f"    s{d} = RF_W0(RF_X(spu_{fn}({al})));")
+                    if fn == "shufb" and len(s) > 4 and not isinstance(s[4], str):   # the mask itself: the compiler makes one or two instructions of it
+                        k3 = s[4] if isinstance(s[4], bytes) else (s[4] & 0xFFFFFFFF).to_bytes(4, "big") * 4
+                        al = ", ".join(f"RF_U({arg(r, nd[r]) if r in nd else 'RF_ZERO'})" for r in x[:2]) + f", RF_U({quad_text(int.from_bytes(k3, 'big'))})"
+                    if fn == "shufb" and x[2] in mask and not (len(s) > 4 and isinstance(s[4], bytes)):   # one element put in at a position only known now
+                        m = mask[x[2]]; e = f"rf_ins{m[0]}({arg(x[1], nd.get(x[1], 0))}, {f'v{x[0]}' if m[0] == 'd' else f's{x[0]}'}, {m[2]})"
+                        out.append(f"    s{d} = RF_W0({e});" if want == 1 else f"    v{d} = {e}; s{d} = RF_W0(v{d});")
+                    elif want == 1: out.append(f"    s{d} = RF_W0(RF_X(spu_{fn}({al})));")
                     else: out.append(f"    v{d} = RF_X(spu_{fn}({al})); s{d} = RF_W0(v{d});")
                 forget(d)
                 if nl is not None: lin[d] = nl
@@ -892,7 +942,9 @@ class Gen(Image):
         return q["w"][c]
 
 def regs_of(m): return sum(1 << r for r in range(128) if m >> (4 * r) & 15)
+def quad_text(v): return "_mm_setr_epi32(" + ", ".join(f"(int)0x{v >> s & 0xFFFFFFFF:X}u" for s in (96, 64, 32, 0)) + ")"
 def const_word(fn, v):
+    if fn == "quad": return v >> 96
     if fn == "ilhu": return v << 16 & 0xFFFFFFFF
     if fn == "ilh": return (v & 0xFFFF) * 0x10001
     if fn == "fsmbi": return sum(255 << (8 * (3 - b)) for b in range(4) if v >> (15 - b) & 1)
@@ -935,10 +987,26 @@ static __forceinline uint32_t rf_ldr(const uint8_t* ls, uint32_t a) {
     memcpy(&w, ls + (a & 0x3FFF0u) + 12, 4); q = (uint64_t)__builtin_bswap32(w) << 32; memcpy(&w, ls + (a & 0x3FFF0u), 4); q |= __builtin_bswap32(w);
     return (uint32_t)(q >> (32 - 8 * (a & 3u)));
 }
+/* one element of b replaced, at the place byte address p has in a quadword: cbd/chd/cwd/cdd and shufb in one */
+static __forceinline __m128i rf_insw(__m128i b, uint32_t w, uint32_t p) { return _mm_blendv_epi8(b, _mm_set1_epi32((int)w), _mm_cmpeq_epi32(_mm_set1_epi32((int)(p >> 2 & 3u)), _mm_setr_epi32(0,1,2,3))); }
+static __forceinline __m128i rf_insh(__m128i b, uint32_t w, uint32_t p) { return _mm_blendv_epi8(b, _mm_set1_epi16((short)w), _mm_cmpeq_epi16(_mm_set1_epi16((short)((p >> 1 & 7u) ^ 1u)), _mm_setr_epi16(0,1,2,3,4,5,6,7))); }
+static __forceinline __m128i rf_insb(__m128i b, uint32_t w, uint32_t p) { return _mm_blendv_epi8(b, _mm_set1_epi8((char)w), _mm_cmpeq_epi8(_mm_set1_epi8((char)((p & 15u) ^ 3u)), _mm_setr_epi8(0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15))); }
+static __forceinline __m128i rf_insd(__m128i b, __m128i a, uint32_t p) { return _mm_blendv_epi8(b, _mm_unpacklo_epi64(a, a), _mm_cmpeq_epi32(_mm_set1_epi32((int)(p >> 3 & 1u)), _mm_setr_epi32(0,0,1,1))); }
 static __forceinline void rf_stw(uint8_t* ls, uint32_t a, uint32_t v) { v = __builtin_bswap32(v); memcpy(ls + (a & 0x3FFFCu), &v, 4); }
 static __forceinline void rf_sth(uint8_t* ls, uint32_t a, uint32_t v) { const uint16_t h = __builtin_bswap16((uint16_t)v); memcpy(ls + (a & 0x3FFFEu), &h, 2); }
 static __forceinline void rf_stb(uint8_t* ls, uint32_t a, uint32_t v) { ls[a & 0x3FFFFu] = (uint8_t)v; }
 static __forceinline void rf_std(uint8_t* ls, uint32_t a, uint32_t v, uint32_t w) { const uint64_t d = __builtin_bswap64((uint64_t)v << 32 | w); memcpy(ls + (a & 0x3FFF8u), &d, 8); }
+"""
+KCHECK = r"""/* The read-only data built into the procedures above: is it still what the program brought along? */
+static __declspec(noinline) int rf_consts_bad(uint32_t a) {
+    s_rf_on = 0; fprintf(stderr, "[spu-whole] @@: data at 0x%X is not the program's own, back to the old code\n", a); return 0;
+}
+static int rf_consts_ok(const spu_context* ctx) {                /* and the stack pointer: every write of it adds a multiple of 16 */
+    const uint8_t* const ls = ctx->ls;
+    if (ctx->gpr[1]._u32[0] & @SP@) return rf_consts_bad(ctx->gpr[1]._u32[0]);
+    for (unsigned i = 0; i < sizeof rf_k / sizeof *rf_k; i++) if (memcmp(ls + rf_k[i].a, rf_k[i].b, 16)) return rf_consts_bad(rf_k[i].a);
+    return 1;
+}
 """
 def apply(final, gen, code):
     """The image's file with the new procedures in front of the old pieces, and every procedure's piece going there first."""
@@ -947,10 +1015,12 @@ def apply(final, gen, code):
         reg = "spu_register_function(e->addr, e->func);"; assert final.count(reg) == 1
         final = final[:i] + "static void (*s_ib_fn[0x10000])(spu_context*);\n" + final[i:].replace(reg, "{ " + reg + " s_ib_fn[(e->addr >> 2) & 0xFFFFu] = e->func; }")
         i = re.search(rf"^void {gen.prefix}[0-9A-F]{{8}}\(spu_context\* ctx\) \{{", final, re.M).start()
-    head, rest = final[:i], final[i:]
+    head, rest = final[:i], final[i:]; ks = sorted(gen.kq.items())
+    if ks or gen.sp16:                                                          # looked at once for every job, where the program starts
+        code += "static const struct { uint32_t a; uint8_t b[16]; } rf_k[] = {\n" + "\n".join(f"    {{ 0x{a:X}u, {{ {', '.join(map(str, b))} }} }}," for a, b in ks or [next((q, gen.body[q - gen.base:q - gen.base + 16]) for q in range(gen.base, gen.base + 16, 16))]) + "\n};\n" + KCHECK.replace("@SP@", "15u" if gen.sp16 else "0u").replace("@@", gen.prefix[len("gt5p_"):-len("_spu_func_")])
     for e in gen.procs:
         h = f"void {gen.prefix}{e:08X}(spu_context* ctx) {{"; assert rest.count(h) == 1, h
-        k = rest.index(h) + len(h) + 1; go = f"        if (RF_ON()) RF_TAIL({gen.rf}{e:08X});\n"
+        k = rest.index(h) + len(h) + 1; go = f"        if (RF_ON(){' && rf_consts_ok(ctx)' if (ks or gen.sp16) and e in gen.ent else ''}) RF_TAIL({gen.rf}{e:08X});\n"
         while "/* spu_native_patch */" in (l := rest[k:rest.index("\n", k) + 1]):   # that step puts its line back right under the head
             if "const int _r = " not in l: go = ""                               # not one that can decline: the old piece stays as it is
             k += len(l)
