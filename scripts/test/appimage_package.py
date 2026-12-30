@@ -120,6 +120,7 @@ def main():
         assert 'icuuc.dll' in apprun_text
         assert 'PT5_APPIMAGE_LOG' in apprun_text and 'appimage.log' in apprun_text
         assert 'PT5_WINE_WAYLAND' in apprun_text and 'unset WAYLAND_DISPLAY' in apprun_text
+        assert 'GT5P_DISC_PAIRS=' in apprun_text
         assert '.pt5-init.lock' in apprun_text and '.tmp.$$' in apprun_text
         assert '--pt5-check' in apprun_text and '--pt5-reset-prefix' in apprun_text
 

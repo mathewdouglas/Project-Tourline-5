@@ -102,6 +102,13 @@ chmod +x Project-Tourline-5-v0.8.10-x86_64.AppImage
   `AppRun` unsets `WAYLAND_DISPLAY` so Wine 11.23 uses `winex11.drv` (XWayland)
   instead of `winewayland.drv` (which can leave the Direct2D launcher window
   unmapped). Set `PT5_WINE_WAYLAND=1` to opt into Wine's native Wayland driver.
+- **Fast first-launch shader preparation (`GT5P_DISC_PAIRS=0`):** `AppRun`
+  keeps the single-bundle disc shader pass (`dxbc-bundle`), live shader
+  interpreter (`[interp]`), and per-race pipeline prewarming enabled, while
+  skipping the 93k-item flat-folder PSO pair pre-build (`GT5P_DISC_PAIRS=0`)
+  because tens of thousands of `pso_*.bin` files in one folder trigger
+  quadratic case-insensitive directory scans in `wineserver` (3–4 hours).
+  Set `GT5P_DISC_PAIRS=1` to opt back in.
 - **AppImage diagnostic log:** `AppRun` writes `wineboot -u` output and Wine
   `err:` messages to `$PT5_DATA_DIR/logs/appimage.log` (rotating the previous
   run to `appimage.prev.log`), and problem reports automatically include both

@@ -215,6 +215,11 @@ fi
 # AppImage-aware launcher paths: keep install dir strictly read-only.
 export PT5_APPIMAGE="${{PT5_APPIMAGE:-1}}"
 export PT5_STORAGE_LINK="${{PT5_STORAGE_LINK:-0}}"
+# Skip the 93k-item flat-folder PSO pair pre-build under Wine by default:
+# VKD3D-Proton/Mesa keep their own Vulkan caches and live [interp]+[race-prewarm]
+# handle gameplay, whereas 70k+ pso_*.bin files in one directory trigger O(N^2)
+# case-insensitive scans in wineserver (3-4 hours). GT5P_DISC_PAIRS=1 restores it.
+export GT5P_DISC_PAIRS="${{GT5P_DISC_PAIRS:-0}}"
 if [ -z "${{PT5_LAUNCHER_HOME:-}}" ]; then
     PT5_WIN_DATA="Z:$(printf '%s' "$PT5_DATA_DIR" | tr '/' '\\')"
     export PT5_LAUNCHER_HOME="$PT5_WIN_DATA"
@@ -238,6 +243,7 @@ if [ "${{PT5_APPIMAGE_LOG:-1}}" != "0" ]; then
         echo "data_dir: $PT5_DATA_DIR"
         echo "wineprefix: $WINEPREFIX"
         echo "display: DISPLAY=${{DISPLAY:-}} WAYLAND_DISPLAY=${{WAYLAND_DISPLAY:-}} (orig_wayland=$PT5_ORIG_WAYLAND)"
+        echo "disc_pairs: $GT5P_DISC_PAIRS"
         echo "overrides: $WINEDLLOVERRIDES"
         echo "winedebug: $WINEDEBUG"
     }} > "$APPIMAGE_LOG" 2>/dev/null || APPIMAGE_LOG=""
