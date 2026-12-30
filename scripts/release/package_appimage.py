@@ -123,6 +123,7 @@ Launcher flags (passed straight to tourline5.exe):
 Useful environment variables:
   PT5_DATA_DIR         Persistent data folder (default: ~/.local/share/tourline5)
   WINEPREFIX           Wine prefix folder (default: $PT5_DATA_DIR/prefix)
+  PT5_WINE_WAYLAND=1   Use Wine's native Wayland driver instead of X11/XWayland
   PT5_UI_D2D_SW=1      Force software Direct2D for the launcher window
   PT5_APPIMAGE_LOG=0   Do not redirect AppImage/Wine stderr to logs/appimage.log
   PT5_WINE=0           Disable PT5's automatic Wine adaptations
@@ -204,9 +205,21 @@ export DXVK_LOG_LEVEL="${{DXVK_LOG_LEVEL:-none}}"
 export VKD3D_DEBUG="${{VKD3D_DEBUG:-none}}"
 export WINEDLLOVERRIDES="${{WINEDLLOVERRIDES:-d3d12,d3d12core,dxgi,d3d11,d3d10core=n;msvcp140,msvcp140_atomic_wait,vcruntime140,vcruntime140_1,concrt140=n,b;mscoree,mshtml=}}"
 
+# Wine 11.23's native Wayland driver can leave the D2D1 launcher window unmapped.
+# Prefer X11/XWayland whenever DISPLAY is available (PT5_WINE_WAYLAND=1 opts back in).
+PT5_ORIG_WAYLAND="${{WAYLAND_DISPLAY:-}}"
+if [ -n "${{DISPLAY:-}}" ] && [ -n "$PT5_ORIG_WAYLAND" ] && [ "${{PT5_WINE_WAYLAND:-0}}" != "1" ]; then
+    unset WAYLAND_DISPLAY
+fi
+
 # AppImage-aware launcher paths: keep install dir strictly read-only.
 export PT5_APPIMAGE="${{PT5_APPIMAGE:-1}}"
 export PT5_STORAGE_LINK="${{PT5_STORAGE_LINK:-0}}"
+# Skip the 93k-item flat-folder PSO pair pre-build under Wine by default:
+# VKD3D-Proton/Mesa keep their own Vulkan caches and live [interp]+[race-prewarm]
+# handle gameplay, whereas 70k+ pso_*.bin files in one directory trigger O(N^2)
+# case-insensitive scans in wineserver (3-4 hours). GT5P_DISC_PAIRS=1 restores it.
+export GT5P_DISC_PAIRS="${{GT5P_DISC_PAIRS:-0}}"
 if [ -z "${{PT5_LAUNCHER_HOME:-}}" ]; then
     PT5_WIN_DATA="Z:$(printf '%s' "$PT5_DATA_DIR" | tr '/' '\\')"
     export PT5_LAUNCHER_HOME="$PT5_WIN_DATA"
@@ -229,7 +242,8 @@ if [ "${{PT5_APPIMAGE_LOG:-1}}" != "0" ]; then
         echo "dx_stamp: $DX_STAMP"
         echo "data_dir: $PT5_DATA_DIR"
         echo "wineprefix: $WINEPREFIX"
-        echo "display: DISPLAY=${{DISPLAY:-}} WAYLAND_DISPLAY=${{WAYLAND_DISPLAY:-}}"
+        echo "display: DISPLAY=${{DISPLAY:-}} WAYLAND_DISPLAY=${{WAYLAND_DISPLAY:-}} (orig_wayland=$PT5_ORIG_WAYLAND)"
+        echo "disc_pairs: $GT5P_DISC_PAIRS"
         echo "overrides: $WINEDLLOVERRIDES"
         echo "winedebug: $WINEDEBUG"
     }} > "$APPIMAGE_LOG" 2>/dev/null || APPIMAGE_LOG=""
