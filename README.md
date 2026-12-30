@@ -13,11 +13,12 @@
 [![Release](https://img.shields.io/github/v/release/mathewdouglas/Project-Tourline-5?label=release)](https://github.com/mathewdouglas/Project-Tourline-5/releases)
 [![Downloads](https://img.shields.io/github/downloads/mathewdouglas/Project-Tourline-5/total)](https://github.com/mathewdouglas/Project-Tourline-5/releases)
 ![Windows x64](https://img.shields.io/badge/platform-Windows%20x64-0078D6)
+![Linux x86_64](https://img.shields.io/badge/platform-Linux%20x86__64-E95420)
 ![Direct3D 12](https://img.shields.io/badge/graphics-Direct3D%2012-555)
 
-**[Getting started](#getting-started)** · **[In-game settings (F1)](#in-game-settings-f1)** · **[Known issues](#known-issues)** · **[Roadmap](ROADMAP.md)** · **[Progress](docs/progress-gt5.md)**
+**[Getting started](#getting-started)** · **[Linux](#on-linux)** · **[In-game settings (F1)](#in-game-settings-f1)** · **[Known issues](#known-issues)** · **[Roadmap](ROADMAP.md)** · **[Progress](docs/progress-gt5.md)**
 
-An unofficial port of **Gran Turismo 5** (PS3, US disc `BCUS98114`) to Windows x64. It is a static recompilation: the game's own code, translated ahead of time to native x64, then run with a Direct3D 12 renderer. No emulator runs while you play.
+An unofficial port of **Gran Turismo 5** (PS3, US disc `BCUS98114`) to PC (Windows x64 and Linux x86_64). It is a static recompilation: the game's own code, translated ahead of time to native x64, then run with a Direct3D 12 renderer (translated to Vulkan via VKD3D-Proton on Linux). No emulator runs while you play.
 
 > **Status: Playable.** The latest release is **v0.8.13**. Both **01.04** (default) and **02.11** ship in one unified player ZIP. Solo races and menus run at a locked ~60 FPS (`solo_tt_104` ~59.95 FPS), and full 16-car crowded Monza starts run ~59.9 FPS on both versions (reference i5-12400F + RTX 4060) with game shaders built from your disc once before the first start. Features include **experimental Hardware DXR 1.1 Ray Tracing** (`RT Shadows`, `RT Standard`, `RT Full` + screen-space modes, live quality selector, and `F4` live toggle), **live resolution switching** without restart (`720p`–`4K`), **4× upscaled rain spray & tire smoke**, DirectInput steering wheels with force feedback ([docs/wheels.md](docs/wheels.md)), NVIDIA DLSS / DLAA / Frame Generation & AMD FSR 3.1, native hover-based mouse control in menus with wheel scrolling (**F1 > CONTROLLERS**), DualSense hardware adaptive triggers, in-game language selection (**F1 > GAME**), live Replay Motion Blur & Depth of Field toggles, multi-mod overlay stacking in `tourline5.exe`, a GT5-styled in-game FPS & telemetry indicator (**F1 > VIDEO**), RecompLauncher integration with achievements ([docs/recomplauncher.md](docs/recomplauncher.md)), live LOD/shadow controls (**F1 > DETAIL**), live cockpit FOV (**F1 > GAME**), a 30/60 FPS frame cap, and an in-game garage save repair tool (**F1 > SYSTEM**). Player builds are on the [Releases](https://github.com/mathewdouglas/Project-Tourline-5/releases) page; see the [v0.8.13 release notes](docs/release-notes-0.8.13.md), [CHANGELOG.md](CHANGELOG.md), and [ROADMAP.md](ROADMAP.md).
 
@@ -26,7 +27,7 @@ This tree continues [Tourline Prologue](https://github.com/mathewdouglas/Tourlin
 ## Requirements
 
 - **Your own US disc copy** of Gran Turismo 5, **BCUS98114** (disc version `02.00`; setup also takes the `04.00` XL Edition, for 02.11 with your own update packages; not tried on a real one yet), extracted to a folder containing `PS3_GAME` (with `PS3_GAME\INSDIR` and the full `USRDIR\GT.VOL`). ISO files must be extracted first. By default the port runs the **01.04 update** from your disc's `INSDIR/DATA000.PKG`; **02.11** is also supported when you supply your own 2.11 update installation.
-- **Windows 10 or 11, 64-bit** and a **Direct3D 12** GPU.
+- **Windows 10 or 11, 64-bit** with a **Direct3D 12** GPU, **or 64-bit Linux** with a **Vulkan 1.3** GPU (recent Mesa RADV/ANV or NVIDIA driver; see [docs/linux-wine.md](docs/linux-wine.md)).
 - **CPU:** 6-core / 12-thread or better for the 60 FPS tier; 4-core CPUs can use the 30 FPS cap (**F1 > SYSTEM > Frame cap**).
 - **Internet connection during first-time setup** (to fetch the pinned official RPCS3 build used only to unpack your disc's update). No game files, firmware, or keys are included, and your disc folder is never modified.
 
@@ -41,6 +42,27 @@ This tree continues [Tourline Prologue](https://github.com/mathewdouglas/Tourlin
 5. **Play**. Next time Play is chosen already. The launcher closes when the game opens and only comes back after a crash.
 
 To use your own RPCS3 instead of downloading it, or to import an existing `01.04` or `02.11` installation, use the buttons on the **Game data** row.
+
+### On Linux
+
+**Option 1 — Self-contained AppImage (recommended for standalone Linux, v0.9.0+):**
+
+1. Download `Project-Tourline-5-v<version>-linux-x86_64.AppImage` from [Releases](https://github.com/mathewdouglas/Project-Tourline-5/releases). It bundles Wine, VKD3D-Proton, and DXVK — no separate Wine or Steam setup is needed, only a Vulkan 1.3 GPU driver.
+2. Make it executable and launch it:
+   ```sh
+   chmod +x Project-Tourline-5-v*-linux-x86_64.AppImage
+   ./Project-Tourline-5-v*-linux-x86_64.AppImage
+   ```
+3. Choose your extracted GT5 disc folder (`PS3_GAME` — the controller file browser includes **Linux Home (`Z:\home`)** and **Removable / SD Card (`Z:\run\media`)** shortcuts), choose **Set up**, and then **Play**.
+4. Saves, `gt5p_settings.toml`, mods, shaders, and unpacked game data are stored in `~/.local/share/tourline5` (override with `PT5_DATA_DIR`), separate from the Wine prefix (`$PT5_DATA_DIR/prefix`). Pass `--pt5-check` to verify host Vulkan drivers or `--pt5-reset-prefix` to recreate only the Wine prefix.
+
+**Option 2 — Steam / Steam Deck (Proton), Lutris, or Heroic:**
+
+1. Download and extract the Windows player ZIP (`project-tourline-5-v*-windows-x64.zip`) from [Releases](https://github.com/mathewdouglas/Project-Tourline-5/releases).
+2. Add `tourline5.exe` as a Non-Steam Game in Steam and set **Properties → Compatibility** to **Proton Experimental** (or **Proton 9+**), or launch it in Lutris/Heroic with VKD3D-Proton and DXVK enabled.
+3. On NVIDIA RTX GPUs, add `PROTON_ENABLE_NVAPI=1 %command%` in Steam Launch Options to enable DLSS/DLAA (otherwise AMD FSR 3.1 is selected automatically).
+
+See [docs/linux-wine.md](docs/linux-wine.md) for full Linux details, environment switches, and troubleshooting.
 
 ### With RecompLauncher
 

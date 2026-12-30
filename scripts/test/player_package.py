@@ -57,7 +57,7 @@ assert {p.relative_to(stage).as_posix() for p in stage.rglob('*') if p.is_file()
 with zipfile.ZipFile(archive) as z:
     assert set(z.namelist()) == expected
     assert z.read('gt5.exe') == files['gt5.exe'].read_bytes()
-    assert json.loads(z.read('recomplauncher.json'))['start']['program'] == ['tourline5.exe']
+    assert json.loads(z.read('recomplauncher.json'))['start']['program'][0] == 'tourline5.exe'
     assert 'engine_sha256='+package.sha(files['gt5.exe']) in z.read('pt5-release.ini').decode()
     assert all(not z.read(name).startswith(b'\x7fELF') for name in z.namelist())
 run('--stage-dir',stage,fails=True)

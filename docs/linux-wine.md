@@ -70,34 +70,39 @@ Without `PROTON_ENABLE_NVAPI=1` on NVIDIA (or on any AMD/Intel GPU),
    handles DualSense, DualShock 4, Switch Pro, and generic gamepads directly.
    If a pad is double-read, try `PAD_NO_SDL=1` (XInput only) or `PAD_STEAM=0`.
 
-## Self-contained Linux AppImage (experimental)
+## Self-contained Linux AppImage
 
-For Linux desktops without Steam, Lutris, or Heroic, Project Tourline 5 can be
-packaged as a single x86_64 `.AppImage` that bundles the unmodified Windows
-player release with pinned 64-bit Wine (`Kron4ek/Wine-Builds`
-`11.23-staging-tkg-amd64-wow64`, which includes `icuuc.dll` for RPCS3's Qt6
-setup tool and Wine 11.3+'s `std::rethrow_exception` fix), **VKD3D-Proton 3.2**,
-**DXVK 3.2.1**, and the static AppImage Type 2 runtime (`20251108`, no legacy
-`libfuse2` required).
+Starting in `v0.9.0`, every GitHub Release ships a ready-to-run
+`Project-Tourline-5-v<version>-linux-x86_64.AppImage` (plus `.sha256`) alongside
+the Windows player ZIP. It packages the unmodified Windows player release with
+pinned 64-bit Wine (`Kron4ek/Wine-Builds` `11.23-staging-tkg-amd64-wow64`,
+which includes `icuuc.dll` for RPCS3's Qt6 setup tool and Wine 11.3+'s
+`std::rethrow_exception` fix), **VKD3D-Proton 3.2**, **DXVK 3.2.1**, and the
+static AppImage Type 2 runtime (`20251108`, no legacy `libfuse2` required).
 
 ### Running the AppImage
 
 ```sh
-chmod +x Project-Tourline-5-v0.8.10-x86_64.AppImage
+chmod +x Project-Tourline-5-v0.9.0-linux-x86_64.AppImage
 
 # Optional: verify bundled Wine, VKD3D-Proton, DXVK, and host Vulkan ICDs
-./Project-Tourline-5-v0.8.10-x86_64.AppImage --pt5-check
+./Project-Tourline-5-v0.9.0-linux-x86_64.AppImage --pt5-check
 
 # Launch Tourline 5
-./Project-Tourline-5-v0.8.10-x86_64.AppImage
+./Project-Tourline-5-v0.9.0-linux-x86_64.AppImage
 ```
 
 - **Persistent user data:** saves, `gt5p_settings.toml`, mods, shaders, and
   unpacked game data are stored in `~/.local/share/tourline5` (override with
-  `PT5_DATA_DIR=...`), outside the Wine prefix (`$PT5_DATA_DIR/prefix`).
+  `PT5_DATA_DIR=...`, or `RECOMPLAUNCHER_DATA` when launched by RecompLauncher),
+  outside the Wine prefix (`$PT5_DATA_DIR/prefix`).
 - **Resetting the Wine prefix safely:** run with `--pt5-reset-prefix` to
   recreate only the Wine prefix while leaving saves, settings, mods, and game
   data untouched.
+- **POSIX path arguments:** when Linux callers pass POSIX `/...` paths to
+  `--game`, `--game-data`, `--executable`, `--elf`, or `--updates`, `AppRun`
+  translates them to Wine `Z:\...` paths automatically (`PT5_APPIMAGE_MAP_ARGS=0`
+  disables this).
 - **Display driver (X11 / XWayland by default):** when `DISPLAY` is set,
   `AppRun` unsets `WAYLAND_DISPLAY` so Wine 11.23 uses `winex11.drv` (XWayland)
   instead of `winewayland.drv` (which can leave the Direct2D launcher window
@@ -124,24 +129,28 @@ chmod +x Project-Tourline-5-v0.8.10-x86_64.AppImage
 
 ### Building an AppImage from a Windows player ZIP
 
-- **GitHub Actions (no Linux machine needed):** run the manual
-  **Build Linux AppImage (experimental)** workflow
-  (`.github/workflows/appimage.yml`) with a `release_tag` (e.g. `v0.8.10`) or
-  `zip_url`. It builds the `.AppImage`, runs `--appimage-extract-and-run --pt5-check`,
+- **GitHub Actions (automatic on release, no Linux machine needed):**
+  `.github/workflows/appimage.yml` (**Build Linux AppImage**) triggers
+  automatically whenever a GitHub Release is published, builds
+  `Project-Tourline-5-v<version>-linux-x86_64.AppImage` from that release's
+  Windows player ZIP, runs `--appimage-extract-and-run --pt5-check`,
   smoke-tests the launcher window under Xvfb + Mesa Lavapipe (both a fresh
-  prefix and an in-place Wine 11.0 → 11.23 prefix upgrade), and uploads the
-  `.AppImage` + `.sha256` as a workflow artifact.
+  prefix and an in-place Wine 11.0 → 11.23 prefix upgrade), and attaches the
+  `.AppImage` and `.sha256` directly to the release. You can also run it
+  manually via **Actions → Build Linux AppImage → Run workflow** with a
+  `release_tag` or `zip_url` (set `attach_to_release` to `true` to upload to
+  an existing release).
 - **Locally on Linux / WSL2:**
   ```sh
   python3 scripts/release/package_appimage.py \
-      --zip project-tourline-5-v0.8.10-windows-x64.zip \
-      --output out/Project-Tourline-5-v0.8.10-x86_64.AppImage
+      --zip project-tourline-5-v0.9.0-windows-x64.zip \
+      --output out/Project-Tourline-5-v0.9.0-linux-x86_64.AppImage
   ```
 - **Locally on Windows with Docker Desktop:**
   ```powershell
   .venv\Scripts\python scripts\release\package_appimage.py `
-      --zip path\to\project-tourline-5-v0.8.10-windows-x64.zip `
-      --output out\Project-Tourline-5-v0.8.10-x86_64.AppImage --docker
+      --zip path\to\project-tourline-5-v0.9.0-windows-x64.zip `
+      --output out\Project-Tourline-5-v0.9.0-linux-x86_64.AppImage --docker
   ```
 
 ## Automatic Wine adaptations (`PT5_WINE`)
@@ -158,6 +167,7 @@ automatically:
 | Launcher UI (`launcher/ui/ui.cpp`, `draw.h`) | Automatic Direct2D software fallback if hardware `CreateHwndRenderTarget` or `EndDraw` fails; system font fallback probes `Segoe UI` → `Arial` → `Liberation Sans` → `DejaVu Sans` → `Tahoma` → `Noto Sans` when `IDWriteFactory5` is unavailable | `PT5_UI_D2D_SW=0` (disable fallback) or `=1` (force software) |
 | Controller file browser (`launcher/file_browser.h`) | Adds `Linux Home (Z:\home)` and `Removable / SD Card (Z:\run\media)` shortcuts when those folders exist | `PT5_WINE=0` |
 | DXGI / GPU detection (`gt5p_settings.cpp`, `hub.h`, `window_device.inc`) | Loads `dxgi.dll` with `LOAD_LIBRARY_SEARCH_DEFAULT_DIRS` (matching `d3d12.dll`) and falls back from `IDXGIFactory6` to `IDXGIFactory1::EnumAdapters1` so GPU vendor/VRAM detection works on every DXGI layer | Always on |
+| Read-only file size check (`cellFs.c`, v0.9.0+) | Skips `fflush` on read-only `/dev_bdvd/` streams (`GT.VOL`) so Wine's `msvcrt_flush_buffer` does not drop buffered AC3 audio reads | `PS3_FS_READ_FLUSH=1` |
 
 Set **`PT5_WINE=0`** to disable all Wine-specific guards and restore stock
 Windows behaviour, or **`PT5_WINE=1`** on Windows to exercise the Wine code

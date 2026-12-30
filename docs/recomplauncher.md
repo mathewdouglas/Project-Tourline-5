@@ -159,6 +159,29 @@ text in this repository:
 .venv\Scripts\python scripts/export_achievements_list.py "<disc>\PS3_GAME\TROPDIR\NPWR00651_00\TROPHY.TRP" -o project-tourline-5.json
 ```
 
+## Linux
+
+`launcher/recomplauncher.json` and `.recomp.json` support Linux in two ways:
+
+- **Windows player ZIP under Proton (Steam Deck / RecompLauncher store):**
+  `start.env` and `prepare.env` set
+  `WINEDLLOVERRIDES=msvcp140,msvcp140_atomic_wait,vcruntime140,vcruntime140_1,concrt140=n,b`
+  so Wine/Proton loads the bundled MSVC runtime DLLs beside `tourline5.exe`
+  instead of Wine's stubs (ignored on Windows). RecompLauncher's store lists
+  only native Linux executables as Linux builds, so store installs on Linux
+  run the Windows ZIP through Proton.
+- **Linux AppImage (standalone / Bring Your Games):**
+  `scripts/release/package_appimage.py` embeds `recomplauncher.json` at the
+  `AppDir` root, `start.program` and `prepare.program` list
+  `Project-Tourline-5-linux-x86_64.AppImage` after `tourline5.exe`, `AppRun`
+  honours `RECOMPLAUNCHER_DATA` when `PT5_DATA_DIR` is unset and converts
+  POSIX `/...` paths on setup flags (`--game`, `--game-data`, `--executable`,
+  `--elf`, `--updates`) to Wine `Z:\...` (`PT5_APPIMAGE_MAP_ARGS=0` disables),
+  and `config[0].file` / `folders.*` carry conditional `{ "if": "{data}/prefix" }`
+  entries that activate only for the AppImage layout. The AppImage save folders
+  are appended at `saves[2..3]` so Windows/Proton positional indices `0..1`
+  remain unchanged.
+
 ## Validation
 
 ```powershell

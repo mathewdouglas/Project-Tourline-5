@@ -100,8 +100,9 @@ PT5_VERSION="{version}"
 DX_STAMP="{dx_stamp}"
 
 # Persistent Linux-native user data (saves, settings, mods, shaders, unpacked game data).
-# Kept outside WINEPREFIX so resetting the Wine prefix never touches saves or game data.
-PT5_DATA_DIR="${{PT5_DATA_DIR:-${{XDG_DATA_HOME:-$HOME/.local/share}}/tourline5}}"
+# Honors PT5_DATA_DIR first, then RECOMPLAUNCHER_DATA (when unpacked by RecompLauncher),
+# then XDG_DATA_HOME/tourline5. Kept outside WINEPREFIX so resetting the Wine prefix never touches saves.
+PT5_DATA_DIR="${{PT5_DATA_DIR:-${{RECOMPLAUNCHER_DATA:-${{XDG_DATA_HOME:-$HOME/.local/share}}/tourline5}}}}"
 WINEPREFIX="${{WINEPREFIX:-$PT5_DATA_DIR/prefix}}"
 export WINEPREFIX
 
@@ -121,11 +122,12 @@ Launcher flags (passed straight to tourline5.exe):
   --setup              Run setup
 
 Useful environment variables:
-  PT5_DATA_DIR         Persistent data folder (default: ~/.local/share/tourline5)
+  PT5_DATA_DIR         Persistent data folder (default: $RECOMPLAUNCHER_DATA or ~/.local/share/tourline5)
   WINEPREFIX           Wine prefix folder (default: $PT5_DATA_DIR/prefix)
   PT5_WINE_WAYLAND=1   Use Wine's native Wayland driver instead of X11/XWayland
   PT5_UI_D2D_SW=1      Force software Direct2D for the launcher window
   PT5_APPIMAGE_LOG=0   Do not redirect AppImage/Wine stderr to logs/appimage.log
+  PT5_APPIMAGE_MAP_ARGS=0  Pass path flags verbatim instead of mapping /... to Z:\\...
   PT5_WINE=0           Disable PT5's automatic Wine adaptations
   PROTON_ENABLE_NVAPI=1  (External Proton only; AppImage defaults to FSR 3.1 on auto)
   WINEDEBUG=...        Override Wine debug channels (default: fixme-all,warn-all,trace-all)
@@ -281,6 +283,44 @@ if [ ! -f "$WINEPREFIX/system.reg" ] || [ ! -f "$STAMP_FILE" ] || [ "$(cat "$STA
         printf '%s\n' "$DX_STAMP" > "$STAMP_FILE.tmp.$$" && mv -f "$STAMP_FILE.tmp.$$" "$STAMP_FILE"
     fi
     rmdir "$INIT_LOCK" 2>/dev/null || true
+fi
+
+# Map POSIX /... paths passed to launcher path flags (e.g. from RecompLauncher's
+# prepare step) into Wine Z:\\... paths. PT5_APPIMAGE_MAP_ARGS=0 passes args verbatim.
+pt5_to_win() {{
+    case "$1" in
+        /*) printf 'Z:%s' "$(printf '%s' "$1" | tr '/' '\\')" ;;
+        *)  printf '%s' "$1" ;;
+    esac
+}}
+
+if [ "${{PT5_APPIMAGE_MAP_ARGS:-1}}" != "0" ] && [ "$#" -gt 0 ]; then
+    pt5_next_path=0
+    pt5_argc=$#
+    while [ "$pt5_argc" -gt 0 ]; do
+        arg="$1"
+        shift
+        pt5_argc=$((pt5_argc - 1))
+        if [ "$pt5_next_path" -eq 1 ]; then
+            pt5_next_path=0
+            set -- "$@" "$(pt5_to_win "$arg")"
+            continue
+        fi
+        case "$arg" in
+            --game|--game-data|--executable|--elf|--updates)
+                pt5_next_path=1
+                set -- "$@" "$arg"
+                ;;
+            --game=/*|--game-data=/*|--executable=/*|--elf=/*|--updates=/*)
+                key="${{arg%%=*}}"
+                val="${{arg#*=}}"
+                set -- "$@" "$key=$(pt5_to_win "$val")"
+                ;;
+            *)
+                set -- "$@" "$arg"
+                ;;
+        esac
+    done
 fi
 
 set +e
@@ -537,6 +577,13 @@ def assemble_appdir(appdir, player_zip, wine_archive, vkd3d_archive, dxvk_archiv
         dxvk_tmp = tmp / 'dxvk'
         extract_tar(dxvk_archive, dxvk_tmp)
         collect_dx_dlls(dxvk_tmp, DXVK_DLLS, dx_dst)
+
+    # Embed recomplauncher.json at the AppDir root (RecompLauncher reads /recomplauncher.json from type-2 AppImages).
+    rl_src = pt5_dir / 'recomplauncher.json'
+    if not rl_src.is_file():
+        rl_src = ROOT / 'launcher' / 'recomplauncher.json'
+    if rl_src.is_file():
+        shutil.copy2(rl_src, appdir / 'recomplauncher.json')
 
     # Icon + .desktop entry.
     icon_src = ROOT / 'assets' / 'branding' / 'pt5-logo.png'

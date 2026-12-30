@@ -53,6 +53,13 @@ only on the user's go.
   function no longer matches its profile, the build step fails: run without it.
 - **`--rehearsal`** tries the process on an ordinary commit.
 - The boot test's counts go to `boot-counts/`, never into the training profile.
+- **Linux AppImage (v0.9.0+):** once `gh release create v<version> ...`
+  publishes the Windows player ZIP on GitHub, `.github/workflows/appimage.yml`
+  (**Build Linux AppImage**) runs automatically on `release: [published]`,
+  packages the Linux x86_64 AppImage from that release's ZIP, smoke-tests the
+  launcher under Xvfb, and attaches
+  `Project-Tourline-5-v<version>-linux-x86_64.AppImage` and `.sha256` to the
+  release.
 
 ## Why it is quicker
 

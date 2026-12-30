@@ -230,7 +230,9 @@ def check_value(section, key, value):
 def main():
     doc = json.loads(MANIFEST.read_text(encoding='utf-8'))
     assert doc['format'] == 1
-    assert doc['start']['program'] == ['tourline5.exe'], 'Play must go through the Tourline launcher'
+    assert doc['start']['program'] == ['tourline5.exe', 'Project-Tourline-5-linux-x86_64.AppImage'], 'Play must go through the Tourline launcher (Windows exe or Linux AppImage)'
+    assert doc['start'].get('opens') == 'game'
+    assert 'msvcp140_atomic_wait' in doc['start'].get('env', {}).get('WINEDLLOVERRIDES', '')
     assert not doc['start'].get('args'), 'the Tourline launcher takes no arguments for a normal launch'
     assert 'game' not in doc, 'named inputs carry the disc and installed update separately'
     inputs = {item['id']: item for item in doc['inputs']}
@@ -241,12 +243,13 @@ def main():
     assert inputs['executable']['optional']
     assert inputs['executable']['formats'] == [{'type': 'file', 'extensions': ['elf', 'exe']}]
     assert all('destination' not in item for item in inputs.values()), 'keep sources outside the install'
-    assert doc['prepare']['program'] == ['tourline5.exe']
+    assert doc['prepare']['program'] == ['tourline5.exe', 'Project-Tourline-5-linux-x86_64.AppImage']
+    assert 'msvcp140_atomic_wait' in doc['prepare'].get('env', {}).get('WINEDLLOVERRIDES', '')
     assert doc['prepare']['args'] == ['--recomplauncher-prepare', '--game', '{input:disc}',
                                       '--game-data={input:update}', '--executable={input:executable}', '--updates={input:updates211}']
     assert doc['prepare']['timeout'] >= 3600
     print('Easy Setup: disc required; optional installed data; RPCS3/ELF; disc package preparation')
-    print('start: tourline5.exe')
+    print('start: tourline5.exe + Project-Tourline-5-linux-x86_64.AppImage')
     packages=json.loads((ROOT/'config/gt5-updates.json').read_text())['packages']
     header=(ROOT/'launcher/update_packages.h').read_text()
     assert len(packages)==21 and packages[-1]['version']=='02.11'
@@ -259,13 +262,21 @@ def main():
     (config,) = doc['config']
     assert config['id'] == 'main' and config['format'] == 'toml'
     link = '{local}/ProjectTourline5/selected-storage'
-    assert config['file'] == [{'path': link + '/gt5p_settings.toml', 'if': link},
+    assert config['file'] == [{'path': '{data}/gt5p_settings.toml', 'if': '{data}/prefix'},
+                              {'path': link + '/gt5p_settings.toml', 'if': link},
                               {'path': '{local}/ProjectTourline5/gt5p_settings.toml'}]
     for name, places in doc['folders'].items():
-        assert places[0]['if'] == link and places[0]['path'].startswith(link)
+        assert places[0]['if'] == '{data}/prefix' and places[0]['path'].startswith('{data}')
+        assert places[1]['if'] == link and places[1]['path'].startswith(link)
         assert 'if' not in places[-1] and places[-1]['path'].startswith('{local}/ProjectTourline5')
+    assert doc['saves'] == [
+        '{local}/ProjectTourline5/save-access-104/home',
+        '{local}/ProjectTourline5/save-access-211/home',
+        '{data}/gamedata/dev_hdd0/home',
+        '{data}/targets/BCUS98114-v211/gamedata/dev_hdd0/home',
+    ], 'preserve Windows save slot order (0..1) and append Linux AppImage data saves (2..3)'
     assert not config.get('always') and not config.get('ensure') and not config.get('game_path')
-    print('settings file: selected-storage link, then default storage')
+    print('settings file: Linux AppImage {data}, then selected-storage link, then default storage')
 
     known = known_keys()
     written = set(config['new']) | {k for s in doc['settings'] for c in s['choices'] for k in c['set']}

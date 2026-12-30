@@ -121,6 +121,8 @@ def main():
         assert 'PT5_APPIMAGE_LOG' in apprun_text and 'appimage.log' in apprun_text
         assert 'PT5_WINE_WAYLAND' in apprun_text and 'unset WAYLAND_DISPLAY' in apprun_text
         assert 'GT5P_DISC_PAIRS=' in apprun_text
+        assert 'RECOMPLAUNCHER_DATA' in apprun_text
+        assert 'PT5_APPIMAGE_MAP_ARGS' in apprun_text
         assert '.pt5-init.lock' in apprun_text and '.tmp.$$' in apprun_text
         assert '--pt5-check' in apprun_text and '--pt5-reset-prefix' in apprun_text
 
@@ -134,6 +136,7 @@ def main():
         assert b'Name=Project Tourline 5\n' in desktop
         assert (appdir / 'project-tourline-5.png').read_bytes().startswith(b'\x89PNG\r\n\x1a\n')
         assert (appdir / '.DirIcon').read_bytes() == (appdir / 'project-tourline-5.png').read_bytes()
+        assert (appdir / 'recomplauncher.json').is_file(), 'missing embedded recomplauncher.json at AppDir root'
         for dll in pkg.VKD3D_DLLS + pkg.DXVK_DLLS:
             assert (appdir / 'opt/dx-layers/x64' / dll).is_file(), f'missing {dll}'
         notice = (appdir / 'opt/licenses/APPIMAGE-THIRD-PARTY-NOTICE.txt').read_text(encoding='utf-8')
