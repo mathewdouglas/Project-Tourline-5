@@ -40592,10 +40592,10 @@ index 0000000..94fd7ff
 +}
 diff --git a/libs/video/d3d12/replay.inc b/libs/video/d3d12/replay.inc
 new file mode 100644
-index 0000000..834e02f
+index 0000000..64a7295
 --- /dev/null
 +++ b/libs/video/d3d12/replay.inc
-@@ -0,0 +1,4878 @@
+@@ -0,0 +1,4885 @@
 +/* Part of rsx_d3d12_backend.c: a frame recorded and submitted: the replay. */
 +
 +static void render_frame(void)
@@ -42213,17 +42213,21 @@ index 0000000..834e02f
 +                      }
 +                      if (!ok) kind = 0;
 +                  }
-+                  if (kind == 1 && _u < 4 && px == 0 && py == 0 && !(dr->tex[_u].fmt & 0x40u) &&
-+                      dr->tex[_u].w >= 640u && dr->tex[_u].mips > 1 && (float)dr->tex[_u].h < mh && part_tex_on() && part_tex_low_on() &&
++                  const int part_un = (dr->tex[_u].fmt & 0x40u) != 0;      /* its coordinates count texels */
++                  if (kind == 1 && _u < 4 && px == 0 && py == 0 && (float)dr->tex[_u].h < mh && part_tex_on() &&
++                      (part_un ? dr->tex[_u].mips <= 1 && dr->tex[_u].w >= 32u && dr->tex[_u].w <= 512u && (float)dr->tex[_u].w < mw && part_tex_glow_on()
++                               : dr->tex[_u].w >= 640u && dr->tex[_u].mips > 1 && part_tex_low_on()) &&
 +                      s_d3d.vp_fpcb_mapped && dr->cb_slot < s_draw_cap &&
 +                      !(dr->rt_off && off_rt_find(dr->rt_off) == rt) && !(dr->rt_mrt[0] && off_rt_find(dr->rt_mrt[0]) == rt) &&
 +                      !(dr->rt_mrt[1] && off_rt_find(dr->rt_mrt[1]) == rt) && !(dr->rt_mrt[2] && off_rt_find(dr->rt_mrt[2]) == rt)) {
 +                      const int pi = part_tex_get(raw, dr->tex[_u].w, dr->tex[_u].h, dr->tex[_u].mips, rt, 1);
 +                      if (pi >= 0) {
 +                          float* ts = fpcb_writable_ts(dr);
-+                          ts[_u*4+0] = 1.0f; ts[_u*4+1] = 1.0f; ts[_u*4+2] = 0.0f; ts[_u*4+3] = 0.0f;
++                          const float psx = part_un ? 1.0f / (float)dr->tex[_u].w : 1.0f, psy = part_un ? 1.0f / (float)dr->tex[_u].h : 1.0f;
++                          ts[_u*4+0] = psx; ts[_u*4+1] = psy; ts[_u*4+2] = 0.0f; ts[_u*4+3] = 0.0f;
 +                          s_ssh_cur_tsm |= (u8)(1u << _u);
-+                          s_ssh_cur_ts[_u][0] = s_ssh_cur_ts[_u][1] = 1.0f; s_ssh_cur_ts[_u][2] = s_ssh_cur_ts[_u][3] = 0.0f;
++                          s_ssh_cur_ts[_u][0] = psx; s_ssh_cur_ts[_u][1] = psy; s_ssh_cur_ts[_u][2] = s_ssh_cur_ts[_u][3] = 0.0f;
++                          if (part_un) dr->tex_sc |= (u8)(1u << _u);
 +                          dr->tex_rtcube |= 1u << (16 + pi);
 +                          POOL_FLUSH_DEFERRED();
 +                          part_tex_srv(wslot, pi, rt_is_rgba8_class(&s_d3d.off_rt[rt])
@@ -42248,15 +42252,18 @@ index 0000000..834e02f
 +                      { static int tdb = -1; static int _n = 0;
 +                        if (tdb < 0) { const char* e = getenv("RT_TEXDBG"); tdb = e ? atoi(e) : 0; }
 +                        /* one line per (program, unit, texture, target) */
-+                        static u32 seen[128]; int known = 0;
++                        static u32 seen[1024]; int known = 0;
++                        static u64 from = ~0ull;      /* RT_TEXDBG_FROM=<frame>: from there on */
++                        if (from == ~0ull) { const char* e = getenv("RT_TEXDBG_FROM"); from = e ? strtoull(e, NULL, 10) : 0; }
 +                        u32 key = dr->fp_addr * 31u + raw * 7u + (u32)_u + dr->rt_off * 131u;
-+                        for (int k = 0; k < _n && k < 128; k++) if (seen[k] == key) known = 1;
-+                        if (!known && _n < tdb && _n < 128) { seen[_n++] = key;
++                        for (int k = 0; k < _n && k < 1024; k++) if (seen[k] == key) known = 1;
++                        if (!known && _n < tdb && _n < 1024 && (u64)s_d3d.frame_count >= from) { seen[_n++] = key;
 +                            fprintf(stderr, "[RTTEX] fp=0x%X unit %d raw=0x%X %ux%u fmt=0x%02X -> %s"
-+                                    " scale %.4f,%.4f origin %.4f,%.4f%c",
++                                    " scale %.4f,%.4f origin %.4f,%.4f of %.0fx%.0f, drawn to 0x%X %u,%u %ux%u, frame %llu%c",
 +                                    dr->fp_addr, _u, raw, dr->tex[_u].w, dr->tex[_u].h, dr->tex[_u].fmt,
 +                                    kind == 1 ? "target" : kind == 2 ? "depth" : "display",
-+                                    (double)sx, (double)sy, (double)ox, (double)oy, 10); } }
++                                    (double)sx, (double)sy, (double)ox, (double)oy, (double)mw, (double)mh,
++                                    dr->rt_off, dr->vp_x, dr->vp_y, dr->vp_w, dr->vp_h, (unsigned long long)s_d3d.frame_count, 10); } }
 +                      POOL_FLUSH_DEFERRED();
 +                      if (kind == 1) {
 +                          ID3D12Resource* src = s_d3d.off_rt[rt].res;
@@ -48678,10 +48685,10 @@ index 0000000..4219a23
 +
 diff --git a/libs/video/d3d12/targets.inc b/libs/video/d3d12/targets.inc
 new file mode 100644
-index 0000000..286676f
+index 0000000..3bded94
 --- /dev/null
 +++ b/libs/video/d3d12/targets.inc
-@@ -0,0 +1,3476 @@
+@@ -0,0 +1,3481 @@
 +/* Part of rsx_d3d12_backend.c: the game's render targets, copies of them, constants and descriptors of a draw. */
 +
 +/* ---------------------------------------------------------------------------
@@ -49730,7 +49737,12 @@ index 0000000..286676f
 +    static int small_clip = -1;
 +    if (small_clip < 0) { const char* e = getenv("RSX_RT_SMALL_CLIP"); small_clip = !(e && e[0] == '0'); }
 +    const u32 lo = small_clip ? 1u : 16u;
-+    if (w < lo || w > 2048 || h < lo || h > 2048) { w = 0; h = 0; }
++    /* RSX_RT_TALL (1; 0 as before): a surface up to 4096 rows. In 1080p Gran Turismo 5 stacks the levels of a replay's
++     * blurred picture under it, 1280x1080 in a surface of 2160 rows. Read as unset, it became a target of 1080: the
++     * levels were drawn nowhere, and the blur read past the picture's end (bands along the bottom and the right, #142). */
++    static int tall = -1;
++    if (tall < 0) { const char* e = getenv("RSX_RT_TALL"); tall = !(e && e[0] == '0'); }
++    if (w < lo || w > 2048 || h < lo || h > (tall ? 4096u : 2048u)) { w = 0; h = 0; }
 +    if (split_size(w, h)) s_split_seen = 1;
 +    rs_unmargin(&w, &h);
 +    if (out_w) *out_w = w;
@@ -77250,10 +77262,10 @@ index 0000000..923971b
 +#endif
 diff --git a/libs/video/rsx_part_tex.h b/libs/video/rsx_part_tex.h
 new file mode 100644
-index 0000000..e65389e
+index 0000000..5866a7e
 --- /dev/null
 +++ b/libs/video/rsx_part_tex.h
-@@ -0,0 +1,149 @@
+@@ -0,0 +1,159 @@
 +/* rsx_part_tex.h: a texture that is only part of a picture the game drew, on units 4 to 15.
 + *
 + * GT5 keeps the smaller levels of a picture it draws below level 0 in the same surface. Its wet road's reflection
@@ -77269,7 +77281,11 @@ index 0000000..e65389e
 + * on the edge. The blur of a replay reads its 1280x720 picture that way, with the half-size level right below: a strip of it showed
 + * along the bottom of the picture, and noise at the right where the target is wider. So a large picture with levels gets the
 + * same copy there.
-+ * RSX_PART_TEX_LOW=0: the whole target, as before; 3: follows GT5P_AB, for tests. */
++ * RSX_PART_TEX_LOW=0: the whole target, as before; 3: follows GT5P_AB, for tests.
++ *
++ * The glow of bright parts is blurred in a corner of a large target: 512x256 and smaller, one level, coordinates in texels. On the PS3
++ * the texture ends there and its last pixels go on; here the blur read what other passes had left beside it, and that came into the
++ * picture along its right and bottom edges. RSX_PART_TEX_GLOW=0: as before; 3: follows GT5P_AB. */
 +#ifndef RSX_PART_TEX_H
 +#define RSX_PART_TEX_H
 +
@@ -77290,6 +77306,12 @@ index 0000000..e65389e
 +{
 +    static int on = -1;
 +    if (on < 0) { const char* e = getenv("RSX_PART_TEX_LOW"); on = e ? atoi(e) : 1; }
++    return on == 3 ? g_ps3_ab != 0 : on != 0;
++}
++static int part_tex_glow_on(void)
++{
++    static int on = -1;
++    if (on < 0) { const char* e = getenv("RSX_PART_TEX_GLOW"); on = e ? atoi(e) : 1; }
 +    return on == 3 ? g_ps3_ab != 0 : on != 0;
 +}
 +/* Target `rt` and up to three more were drawn to or cleared. */
