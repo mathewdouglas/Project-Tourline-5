@@ -1,5 +1,30 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-30, `perf/0.8.12-spu`: whole-program SPU code for 16 programs of 01.04 and 13 of 02.11: +3.8% FPS and 8% less CPU work (01.04), +4.9% and 8.8% less (02.11) at a crowded Monza. In the build by default (`GT5P_SPU_WHOLE`).**
+
+- **Races** (0.8.11 with only these programs' objects changed, crowded Monza, 8 threads, 1080p, ray tracing off, `GT5P_AB=8f`, one race a line, 651 to 715 pairs; the +- is that of the one race):
+
+  | Version | New code for | FPS | CPU cycles |
+  | --- | --- | --- | --- |
+  | 01.04 | all 16 | +3.81% +- 0.82 | -7.95% +- 0.83 |
+  | 01.04 | the scene alone | +2.07% +- 0.48 | -5.25% +- 0.72 |
+  | 01.04 | the other 15 | +1.42% +- 0.45 | -4.27% +- 0.61 |
+  | 02.11 | all 13 | +4.91% +- 0.59 | -8.76% +- 0.55 |
+  | 02.11 | the scene alone | +3.96% +- 0.50 | -5.31% +- 0.48 |
+  | 02.11 | the other 12 | +1.54% +- 0.52 | -3.62% +- 0.50 |
+
+  Two rounds before, with other forms of the pointer rule below: 01.04 all +3.34% and +3.20%, 02.11 all +6.75% (one race; its parts added up to about 4%, so do not count on it). Not measured: ray tracing, few CPUs, other tracks.
+- **A wrong result in 02.11's scene** (`b01599C80`, 6 of 8 recorded jobs): procedure `18B88` is called by name, where nobody reads what it returns, and through a pointer, where that is read. The analysis knew only
+  pointers that lie in the image's data; this one is made by an instruction (`ila`). So the return value was left out. Now such addresses count as pointers too. 01.04's scene has no such procedure; `b01783080` and `b0168E680` have one each, without a fault on record.
+- **The rule was too wide at first:** `ila` of the next instruction is also how interrupts go on and off (`ila r2, next; bie r2`) and how a program finds its own address (`ila r2, next; brsl r126, next`). Taking those for pointers cut
+  the scene into 893 procedures instead of 706 and cost half of its gain (17% to 10% fewer cycles on the recordings, 2.9% to 1.5% FPS). Both are left out now.
+- **How the procedure was found:** old and new code mixed by address range until one procedure was left, then rubbish put into one register at a time after it returns. Both take a minute.
+- **Exact:** 19 programs of 01.04 and 16 of 02.11: transfers, bytes, registers and all of local store, also with rubbish in dead registers and random jumps out (8 rounds a job). `b014D6D00` is 02.11's `b01673D80` and needs every register at calls through pointers too.
+- **Exact but slower on the recordings, so left out:** `b016E1B00`, `b01673D80`, `b01711A80` (01.04), `b01547B80`, `b014D6D00`, `b0156EB80` (02.11), 3 to 8%. Not known why. The others take 3 to 35% fewer cycles.
+- **Not tested, so left out:** `b016CC680`, `b016D0480` (01.04), `b01530F00`, `b01534E80`, `b015C7D00` (02.11) did not run in the recorded races; `b015C4C00` (02.11) does not replay with the old code either.
+- **The step** (patch, `--check`, again, `--restore`) was run on copies of both release lifts: the same text as the raced one, and undone byte for byte. 0.8.12 has the same lift for all 29 programs. A full build from a clean lift has not been made yet.
+- **For the release:** the new functions have no counts in older PGO profiles. These races used 0.8.11's profile with counts from the recordings added; a release needs fresh ones, so no `--patch-of`.
+
 **2026-12-30, `perf/0.8.12-spu`: read-only data and insert positions built into the whole-program SPU code; the step understands 18 more programs, all exact on recorded jobs. Speed not measured yet.**
 
 - **Exact, 01.04:** one crowded Monza race recorded jobs of 18 more programs (`b016CC680` and `b016D0480` did not run in it). Old and new code play each job: the same transfers in the same order with the same bytes, the same registers and

@@ -341,8 +341,15 @@ class Image:
                {s[3] for st in P.values() if st for s in self.flat(st) if s[0] == "icall"}
         self.jt, self.rets = jt, rets
         self.outside = {a for a in P if a not in self.calls and a not in jt and a not in rets}
-        # code addresses loaded as constants, other than for a branch resolved above
-        self.taken = {s[3][0][1] for st in P.values() if st for s in self.flat(st) if s[0] == "op" and s[2] == "ila" and s[3][0][1] in P}
+        # code addresses loaded as constants, other than for a branch resolved above: interrupts go on and off by
+        # `ila r2, next; bie r2`, and there the same piece jumps to the address through the same register. Nor for the base
+        # of position-independent code (`ila r2, next; brsl r126, next; next: sf r126, r2, r126`), only compared with a link.
+        self.taken = set(); here = set()
+        for st in P.values():
+            f = list(self.flat(st or [])); own = {(s[1], s[3]) for s in f if s[0] == "jmp" and len(s) > 3}
+            here |= {s[3][0][1] for s in f if s[0] == "op" and s[2] == "link"} & {s[1] for s in f if s[0] == "jmp"}
+            self.taken |= {s[3][0][1] for s in f if s[0] == "op" and s[2] == "ila" and s[3][0][1] in P and (s[3][0][1], s[1]) not in own}
+        self.taken -= here
 
     @staticmethod
     def flat(st):
@@ -1036,9 +1043,15 @@ def apply(final, gen, code):
 
 ROOT = Path(__file__).resolve().parent.parent
 GEN = ROOT / "generated" / "spu_lifted"
-# Programs whose recorded jobs come out the same (missing ones are skipped: the two versions have their own addresses).
+# Programs whose recorded jobs come out the same and take less time (missing ones are skipped: the two versions have
+# their own addresses). Exact but slower, so not here: b016E1B00, b01673D80, b01711A80 (01.04), b01547B80, b014D6D00, b0156EB80 (02.11).
 TARGETS = (
-    "b0173BF00",  # 01.04, W6: the scene
+    # 01.04; the first is the scene (W6)
+    "b0173BF00", "b016D2700", "b01788E00", "b0167A280", "b016AD700", "b01968CC0", "b01777C80", "b01764200",
+    "b01765480", "b01783080", "b0168E680", "b016B5B00", "b0165A700", "b0177D900", "b01769000", "b01708680",
+    # 02.11; the first is the scene (W6)
+    "b01599C80", "b01538880", "b014DD280", "b015DCC00", "b015DE780", "b01512080", "b015C3980", "b01564A80",
+    "b0151A400", "b015E9D80", "b015E5080", "b017B6500", "b015C8780",
 )
 # What these call through pointers puts values into registers it never set (three words of four), so leftovers of the
 # caller end up in local store: every register has to be right at such a call.

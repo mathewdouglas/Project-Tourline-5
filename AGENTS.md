@@ -239,7 +239,7 @@ The source decides, not this table. Port defaults are the `defaults[]` table in
 | `PS3_PPU_PRIO_REST` | `below`: the frame thread's low moments and its helpers run below normal, not idle, so other busy programs cannot stop the game; the builders in races are one step under them (`RSX_SHADER_WORKER_PRIO_RACE`, lowest). `idle` for both as in 0.8.9 |
 | `PS3_HOST_AVOID_PPU` | 0: SPU lanes, walker and replay may use the guest PPU threads' two cores |
 | `GT5P_NATIVE_W4_VM`, `GT5P_W4_VM_FMA`, `SPU_IB_DIRECT`, `SPU_WRCH_INLINE` | On |
-| `GT5P_SPU_WHOLE` | 1: the scene program keeps its registers in locals over the whole program (`scripts/spu_regflow.py`). `scripts/test/spu_regflow_helpers.py`, and `spu_whole_replay.py` on recorded jobs, after any change to it or to that lift; a new program gets into its list only that way |
+| `GT5P_SPU_WHOLE` | 1: the scene and 27 other SPU programs keep their registers in locals over the whole program (`scripts/spu_regflow.py`). `scripts/test/spu_regflow_helpers.py`, and `spu_whole_replay.py` on recorded jobs, after any change to it or to that lift; a new program gets into its list only that way |
 | `GT5P_NATIVE_WWSJOB` | 1: the SPU job manager in native code. `scripts/test/native_wws.py` must pass after any change to it or to its lift |
 | `HLE_FAST_DISPATCH`, `PS3_LWM_FAST`, `PS3_SYNC_FAST`, `SPURS_LANE_FAST`, `SPU_DMA_HOT_FAST`, `RSX_TEX_DECODE_SIMD`, `RSX_HASH_FAST`, `RSX_LAZY_TABLES`, `AUDIO_HRTIMER` and the rest of `perf/lighter-faster` | On. All of them: progress, 2026-12-26 |
 | `GT5P_FEW_CPUS`, `GT5P_W6_SPLIT` | On: guest thread priorities are not mapped with few CPUs. 3 lanes, with 6 or more logical CPUs |

@@ -5,6 +5,11 @@ versions follow [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+### Performance
+
+- Less CPU work in races: the code of 29 of the PS3's SPU programs, 16 in 01.04 and 13 in 02.11, is built in a new way that keeps values in the PC's registers.
+  At a crowded Monza about 4% more FPS and 8% less CPU work in 01.04, about 5% and 9% in 02.11 (`GT5P_SPU_WHOLE=0` goes back).
+
 ## [0.8.12] - 2026-12-30
 
 - **Ray tracing in Ahrweiler - Winter (`01.04` and `2.11`):** the falling snow made this Photo Travel place very slow with ray tracing on. 0.8.10 was meant to fix that but did not. On an RTX 4060 at 1080p with DLSS Quality it now holds 60 FPS, where it fell to 16. The snow still falls as before; only the rays pass through it. True 4K without DLSS, FSR or XeSS remains heavy. Rollback: `RSX_RT_SPECK=0`.
