@@ -48623,10 +48623,10 @@ index 0000000..4219a23
 +
 diff --git a/libs/video/d3d12/targets.inc b/libs/video/d3d12/targets.inc
 new file mode 100644
-index 0000000..d08006a
+index 0000000..286676f
 --- /dev/null
 +++ b/libs/video/d3d12/targets.inc
-@@ -0,0 +1,3468 @@
+@@ -0,0 +1,3476 @@
 +/* Part of rsx_d3d12_backend.c: the game's render targets, copies of them, constants and descriptors of a draw. */
 +
 +/* ---------------------------------------------------------------------------
@@ -49033,6 +49033,7 @@ index 0000000..d08006a
 +                }
 +                float fpk_l[FP_CB_CONSTS * 4];
 +                int kn = 0;
++                const unsigned long long _tk = DP_T0();
 +                if (dr && dr->fp_addr) {
 +                    extern uint8_t* vm_base;
 +                    extern u32 cellGcmResolveLocated(int, u32);
@@ -49043,7 +49044,10 @@ index 0000000..d08006a
 +                        if (kn < 0) { rsx_fp_extract_consts(vm_base + foff, FP_UCODE_MAX, fpk_l, FP_CB_CONSTS); kn = FP_CB_CONSTS; }
 +                    }
 +                }
++                DP_ADD(DP_CB_FPK, _tk);
++                const unsigned long long _td = DP_T0();
 +                s_fpcb_last_slot[FR->parity] = fpcb_dedup_commit(slot, ts_l, fog_l, exp_l, hi_l, mvt_l, has_mvt, fpk_l, kn);
++                DP_ADD(DP_CB_DEDUP, _td);
 +                goto fpcb_done;
 +            }
 +#endif
@@ -49238,6 +49242,7 @@ index 0000000..d08006a
 +                static int fast = -1;
 +                if (fast < 0) { const char* e = getenv("RSX_FPK_FAST"); fast = !(e && e[0] == '0'); }
 +                int kn;
++                const unsigned long long _tk = DP_T0();
 +                if (fast) kn = rsx_fp_collect_constants_to(vm_base + foff, FP_UCODE_MAX, (float (*)[4])&ts[20], FP_CB_CONSTS);
 +                else {
 +                    static rsx_fp_constant_block kb;
@@ -49246,6 +49251,7 @@ index 0000000..d08006a
 +                }
 +                if (kn > FP_CB_CONSTS) kn = FP_CB_CONSTS;
 +                if (kn < 0) rsx_fp_extract_consts(vm_base + foff, FP_UCODE_MAX, &ts[20], FP_CB_CONSTS);
++                DP_ADD(DP_CB_FPK, _tk);
 +                /* FPK_FP=<hex program>: its constants as uploaded, every
 +                 * 400th draw that uses it, twelve times. */
 +                { static u32 want = 1; static u32 seen = 0, shown = 0;
@@ -49406,6 +49412,7 @@ index 0000000..d08006a
 +                      st->viewport_x, st->viewport_y, st->viewport_w, st->viewport_h,
 +                      st->surface_clip_w, st->surface_clip_h); } } }
 +    if (wb_b0) {
++        const unsigned long long _tv = DP_T0();
 +        /* Classify garbage projection from WB CPU rsx_state (no WC readback,
 +         * no extra 8 KB staging copy). RSX_VCB_FAST_PROJ=0 restores always scanning
 +         * c[0..15] even when the vertex shader does not read c0..c3. */
@@ -49462,6 +49469,7 @@ index 0000000..d08006a
 +            memcpy(dst, st->vertex_constants[0], RSX_MAX_VERTEX_CONSTANTS * 16u);
 +        }
 +        memcpy(vpx, vpx_l, sizeof vpx_l);
++        DP_ADD(DP_CB_VC, _tv);
 +    } else {
 +    /* RSX_VCB_DBG=<hex VS hash>[,<n>]: c460..c467 as snapshot for the first n
 +     * (default 4) draws of that vertex program (vs_<slot>_<hash>.hlsl). */
@@ -62514,7 +62522,7 @@ index 4a791bb..d0823fa 100644
      /* Texture */
      void (*bind_texture)(void* userdata, u32 unit, const rsx_texture_state* tex);
 diff --git a/libs/video/rsx_d3d12_backend.c b/libs/video/rsx_d3d12_backend.c
-index 68929ed..c0bd61a 100644
+index 68929ed..2d11688 100644
 --- a/libs/video/rsx_d3d12_backend.c
 +++ b/libs/video/rsx_d3d12_backend.c
 @@ -16,31 +16,129 @@
@@ -64082,7 +64090,7 @@ index 68929ed..c0bd61a 100644
              fprintf(stderr, "[SUBVP] captured %ux%u from (%u,%u)%c",
                      s_subvp[i].w, s_subvp[i].h, s_subvp[i].x, s_subvp[i].y, 10); }
      }
-@@ -458,22 +1716,859 @@ static u32 s_duck_off = 0;   /* as RESOLVED (what the uploader sees)   */
+@@ -458,22 +1716,861 @@ static u32 s_duck_off = 0;   /* as RESOLVED (what the uploader sees)   */
   * spend an afternoon optimising the wrong loop. */
  static double s_perf_tex = 0.0, s_perf_frame = 0.0, s_perf_vtx = 0.0, s_perf_rf = 0.0;
  static double s_perf_gpu = 0.0, s_perf_pre = 0.0, s_perf_srv = 0.0, s_perf_pso = 0.0;
@@ -64145,9 +64153,11 @@ index 68929ed..c0bd61a 100644
 + * in ms and calls per frame, timed with the TSC (a few ns per probe; QPC
 + * pairs cost more than the shorter stages). */
 +enum { DP_TOTAL, DP_SNAP, DP_UPLOAD, DP_IXBEGIN, DP_IXEND, DP_VGPUFIN, DP_MERGE, DP_RECORD, DP_VS,
-+       DP_SURF, DP_CB, DP_DESC, DP_ARRAYS, DP_N };
++       DP_SURF, DP_CB, DP_DESC, DP_ARRAYS,
++       DP_CB_FPK, DP_CB_DEDUP, DP_CB_VC, DP_N };   /* the last three are parts of DP_CB */
 +static const char* const s_dp_name[DP_N] = { "draw_indexed", "tex_snap", "upload", "ix_begin", "ix_end",
-+    "vgpu_finish", "merge", "record", "vs_lookup", "surface", "constants", "fetch_desc", "draw_arrays" };
++    "vgpu_finish", "merge", "record", "vs_lookup", "surface", "constants", "fetch_desc", "draw_arrays",
++    "constants/fp_scan", "constants/dedup", "constants/vertex" };
 +static unsigned long long s_dp[DP_N]; static unsigned s_dp_n[DP_N];
 +static int dp_on(void)
 +{
@@ -64942,7 +64952,7 @@ index 68929ed..c0bd61a 100644
  /* DBG_LOCK: running clip-space centroid of the tracked mesh (RSX_DBG_VTX's
   * texture), so the debug camera can follow it. The ducks are driven by the
   * physics sim and drift every frame, so a fixed DBG_CENTER loses them as soon
-@@ -486,6207 +2581,369 @@ static int   s_lock_valid = 0;
+@@ -486,6207 +2583,369 @@ static int   s_lock_valid = 0;
  static double s_lock_sx = 0.0, s_lock_sy = 0.0;
  static u32    s_lock_n  = 0;
  
@@ -71473,7 +71483,7 @@ index 68929ed..c0bd61a 100644
      MSG msg;
      while (PeekMessageA(&msg, NULL, 0, 0, PM_REMOVE)) {
          if (msg.message == WM_QUIT) return -1;
-@@ -6698,9 +2955,11 @@ int rsx_d3d12_backend_pump_messages(void)
+@@ -6698,9 +2957,11 @@ int rsx_d3d12_backend_pump_messages(void)
  
  void rsx_d3d12_backend_present(void)
  {
@@ -71486,7 +71496,7 @@ index 68929ed..c0bd61a 100644
      s_dbg_clears_since_present = 0;
  
      /* Once frame-boundary presents are active (d3d12_clear presents each
-@@ -6709,8 +2968,22 @@ void rsx_d3d12_backend_present(void)
+@@ -6709,8 +2970,22 @@ void rsx_d3d12_backend_present(void)
       * that partial present right after the FIFO ring recycle was the visible
       * blink. Keep the ticker present solely as the boot-time fallback (before
       * the first framed clear arrives). */
@@ -71511,7 +71521,7 @@ index 68929ed..c0bd61a 100644
  
      /* Same display gate as d3d12_present: a batch of offscreen pass work only
       * (render-to-texture) keeps accumulating until its composite arrives.
-@@ -6718,9 +2991,12 @@ void rsx_d3d12_backend_present(void)
+@@ -6718,9 +2993,12 @@ void rsx_d3d12_backend_present(void)
       * empty present is a flip/drain race and wipes the screen for a frame
       * (wave: black flashes and layout flicker between frames). */
      static int s_seen_content = 0;
@@ -71527,7 +71537,7 @@ index 68929ed..c0bd61a 100644
              has_display = 1;
              break;
          }
-@@ -6729,7 +3005,7 @@ void rsx_d3d12_backend_present(void)
+@@ -6729,7 +3007,7 @@ void rsx_d3d12_backend_present(void)
        if (gfb < 0) { const char* e = getenv("GCM_GUEST_FB"); gfb = e ? 1 : 0; }
        if (gfb) has_display = 1; }
      if (s_composite_src) has_display = 1;
@@ -71536,7 +71546,7 @@ index 68929ed..c0bd61a 100644
  
      /* VP_SUBMIT=<N>: has_display gates render_frame() entirely, so a batch whose
       * records all target an OFFSCREEN rt (rt_off != 0) presents without ever
-@@ -6737,26 +3013,26 @@ void rsx_d3d12_backend_present(void)
+@@ -6737,26 +3015,26 @@ void rsx_d3d12_backend_present(void)
       * reads as "nothing rasterizes" from every downstream check. */
      { static int cap = -1, n = 0;
        if (cap < 0) { const char* e = getenv("VP_SUBMIT"); cap = e ? atoi(e) : 0; }
@@ -71573,7 +71583,7 @@ index 68929ed..c0bd61a 100644
              }
              /* The execution loop skips anything without is_vp, so a batch full
               * of !is_vp records is counted, gated and then never drawn. */
-@@ -6767,7 +3043,7 @@ void rsx_d3d12_backend_present(void)
+@@ -6767,7 +3045,7 @@ void rsx_d3d12_backend_present(void)
            fprintf(stderr, "%c", 10); }
          fprintf(stderr, "[PRESENTGATE] records=%u onscreen=%u offscreen=%u clears=%u"
                          " has_display=%d seen_content=%d -> render_frame=%s\n",
@@ -71582,7 +71592,7 @@ index 68929ed..c0bd61a 100644
                  s_seen_content, (s_d3d.initialized && has_display) ? "YES" : "SKIPPED"); } }
  
      /* Execute the batch whenever it has draws. Gating the whole call on
-@@ -6775,17 +3051,20 @@ void rsx_d3d12_backend_present(void)
+@@ -6775,17 +3053,20 @@ void rsx_d3d12_backend_present(void)
       * offscreen surface -- was DISCARDED rather than deferred, so the texture
       * it produces was never written and whatever sampled it later read an
       * empty resource. Only the Present needs onscreen content. */
@@ -71606,7 +71616,7 @@ index 68929ed..c0bd61a 100644
  #else /* !_WIN32 */
  
  #include <ps3emu/ps3types.h>   /* u32 (header includes above are inside the _WIN32 guard) */
-@@ -6799,7 +3078,36 @@ int rsx_d3d12_backend_init(u32 w, u32 h, const char* t)
+@@ -6799,7 +3080,36 @@ int rsx_d3d12_backend_init(u32 w, u32 h, const char* t)
      return -1;
  }
  void rsx_d3d12_backend_shutdown(void) {}
