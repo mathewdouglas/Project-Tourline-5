@@ -486,6 +486,7 @@ add_executable(gt5p
     src/gt5p_guest_timing.cpp
     src/gt5p_early_geometry.cpp
     src/gt5p_car_gate.cpp
+    src/gt5p_camera_keep.cpp
     src/gt5p_done_watch.cpp
     src/gt5p_unpark.cpp
     src/gt5p_controls.cpp
@@ -646,6 +647,13 @@ set_source_files_properties(src/gt5p_achievements.cpp PROPERTIES COMPILE_DEFINIT
     "GT5P_TITLE_ID=\"${GT5P_TITLE}\";GT5P_ACH_VERSION=\"${PROJECT_VERSION}\"")
 set_source_files_properties(src/gt5p_early_geometry.cpp PROPERTIES COMPILE_DEFINITIONS
     "GT5P_EARLY_GEOMETRY_ADDRS=${GT5P_EARLY_GEOMETRY_ADDRS}")
+string(JSON GT5P_CAMERA_KEEP_0 ERROR_VARIABLE GT5P_CAMERA_KEEP_ERR GET "${GT5P_T}" camera_keep 0)
+if(NOT GT5P_CAMERA_KEEP_ERR)
+    string(JSON GT5P_CAMERA_KEEP_1 GET "${GT5P_T}" camera_keep 1)
+    string(JSON GT5P_CAMERA_KEEP_2 GET "${GT5P_T}" camera_keep 2)
+    set_source_files_properties(src/gt5p_camera_keep.cpp PROPERTIES COMPILE_DEFINITIONS
+        "GT5P_CAMERA_KEEP_ADDRS=${GT5P_CAMERA_KEEP_0}u,${GT5P_CAMERA_KEEP_1}u,${GT5P_CAMERA_KEEP_2}u")
+endif()
 set_source_files_properties(src/gt5p_guest_timing.cpp PROPERTIES COMPILE_DEFINITIONS
     "GT5P_GUEST_TIMING_ADDRS=${GT5P_GUEST_TIMING_ADDRS}")
 # Headers shared with the runtime's controller code (pad_car.h, pad_chords.h).

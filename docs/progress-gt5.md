@@ -1,5 +1,15 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-30, `feature/0.8.12`: the crash after "X to Save" in Photo Mode (#108; `GT5P_CAMERA_KEEP=0`: as before). A hole is closed; the crash itself was not seen here.**
+
+- **What the player's report says:** the frame thread called function 0x68 of a camera whose memory held the empty base class: a camera already deleted. Its remaining numbers match a live `GTRender::FollowCameraAdapter`, which is the camera Photo Mode hangs in the scene while the shutter is open (scene + 0x34EB0).
+- **Why it can happen (read from the code):** the function that prepares a picture (02.11 `0x00186634`, 01.04 `0x00186BC8`) takes that pointer without a reference of its own and uses it to its end. The owner's destructor (02.11 `0x00C41620`, `0x00C41724`; 01.04 `0x00DE71CC`, `0x00DE74D4`) clears the pointer and deletes the camera on the game's thread. So a new picture cannot get a dead camera; one that is still running can.
+- **Now (`src/gt5p_camera_keep.cpp`):** the two never run at the same time. A removal that waits goes before the next picture, and nothing waits longer than a second. `GT5P_CAMERA_KEEP=2` logs each removal.
+- **Not reproduced.** With the player's settings and Master Mod: about a dozen photos without the guard, five of them with each picture made 10 ms longer, and two photos (242 pictures) with each photo picture made 60 ms longer. No camera died in use. The removal comes when the photo's pictures are done, so it needs one that takes far longer than the others, for example one that waits for a shader. That is a hypothesis.
+- **Wrong on the way:** the three interpolated cameras of a replay were taken for the cause, and then the follow camera was ruled out because of its name. 5,000 uses with the deletions counted, and watching the live objects, corrected both. An early "14 photos without a crash" was a script that drove a race instead; every screen is checked now.
+- **Test:** `scripts/test/camera_keep.py` runs the real file with a made-up game: without the guard about half of the pictures meet a dead camera, with it none. It also found that a busy picture thread kept the turn to itself.
+- **Release script:** `--patch-of` accepts a lift that differs only in lines of `ppu_native_patch.py`; the build counts those functions as changed.
+
 **2026-12-30, `feature/0.8.12`: Photo Mode, the picture while a photo is taken and the photo after it (#106; `RSX_PHOTO_SCREEN=0`, `RSX_TEX_PITCH_CHECK=0`: as before).**
 
 - **Reproduced exactly as reported** (02.11, Master Mod, Ahrweiler - Town Square): flashes of the bare 3D scene while the shutter is open, then two seconds of a red, shifted, smeared photo.
