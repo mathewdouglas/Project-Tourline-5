@@ -41107,10 +41107,10 @@ index 0000000..4f18e17
 +}
 diff --git a/libs/video/d3d12/replay.inc b/libs/video/d3d12/replay.inc
 new file mode 100644
-index 0000000..1397ca0
+index 0000000..3ed9dfb
 --- /dev/null
 +++ b/libs/video/d3d12/replay.inc
-@@ -0,0 +1,4957 @@
+@@ -0,0 +1,4960 @@
 +/* Part of rsx_d3d12_backend.c: a frame recorded and submitted: the replay. */
 +
 +static void render_frame(void)
@@ -45210,6 +45210,8 @@ index 0000000..1397ca0
 +                    rt_is_small_offscreen(cur_rt),
 +                    dr->zonly);
 +                const int _zq = zq_cur && !dr->is_clear ? zq_begin(zq_cur, cur_rt, d, dr->fp_addr) : -1;
++                const int _small = cur_m[0] < 0 && cur_z < 0 && small_pass_wanted(dr, cur_rt, cur_has_dsv, &last_vp) &&
++                                   small_pass_begin(cur_rt, &last_sc);
 +                if (dr->zonly && dr->rt_w == dr->rt_h && ray_replace_shadows_on()) {
 +                    /* [dxr] RSX_RT_REPLACE_SHADOWS=1: skip square in-game shadow-map draws so
 +                     * GT5's shadow maps stay cleared to 1.0 (unshadowed), while preserving
@@ -45234,6 +45236,7 @@ index 0000000..1397ca0
 +                    s_d3d.cmd_list->lpVtbl->OMSetRenderTargets(s_d3d.cmd_list, 1, &rtv_handle, FALSE, cur_has_dsv ? &dsv_main : NULL);
 +                }
 +                if (_zq >= 0) zq_end(_zq);
++                if (_small) { small_pass_end(cur_rt, &last_sc); D3D_SD_RESET(); }
 +                dt_end_draw(_dti);
 +                if (rp_on()) { s_rp_draws++; rp_run++; }
 +                RP_LAP(RP_DRAW, rp_t);
@@ -49278,10 +49281,10 @@ index 0000000..4219a23
 +
 diff --git a/libs/video/d3d12/targets.inc b/libs/video/d3d12/targets.inc
 new file mode 100644
-index 0000000..4277beb
+index 0000000..a2f3908
 --- /dev/null
 +++ b/libs/video/d3d12/targets.inc
-@@ -0,0 +1,3538 @@
+@@ -0,0 +1,3668 @@
 +/* Part of rsx_d3d12_backend.c: the game's render targets, copies of them, constants and descriptors of a draw. */
 +
 +/* ---------------------------------------------------------------------------
@@ -52738,6 +52741,136 @@ index 0000000..4277beb
 +    b.Transition.StateAfter = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
 +    s_d3d.cmd_list->lpVtbl->ResourceBarrier(s_d3d.cmd_list, 1, &b);
 +    return 1;
++}
++
++/* The game's bloom starts by taking the whole picture into 512x256 with one point sample per pixel, less a
++ * threshold: out of some 30 pixels of a 1440p picture it looks at one (of 9 at 720p). A tunnel's lamp is a few
++ * pixels large, so its glow came and went as the car drove. Such a pass is drawn SMALL_PASS_K times larger in both
++ * directions with the game's own pipeline and averaged into the game's target: the same light, but steady.
++ * RSX_BLOOM_STEADY=0: as the game does; 3: in turn, for tests. */
++#define SMALL_PASS_K 4u
++static struct { ID3D12Resource* tex; ID3D12DescriptorHeap* heap; ID3D12PipelineState* pso; u32 w, h, dxgi, pso_dxgi; int failed; } s_small;
++static int small_pass_wanted(const D3D12DrawRecord* dr, int rt, int has_dsv, const D3D12_VIEWPORT* vp)
++{
++    static int on = -1;
++    if (on < 0) on = ab_switch_parse(getenv("RSX_BLOOM_STEADY"), 1);
++    if (!on || s_small.failed || rt < 0 || has_dsv || dr->blend || dr->is_clear || dr->zonly || dr->vertex_count > 6u) return 0;
++    const int src = dr->tex_rt[0];
++    if (src < 0 || src == rt || dr->tex_self) return 0;
++    for (int u = 1; u < RSX_TEX_UNITS; u++) if (dr->tex_rt[u] >= 0) return 0;
++    const OffRT *r = &s_d3d.off_rt[rt], *s = &s_d3d.off_rt[src];
++    if (r->ms || r->dxgi != DXGI_FORMAT_R16G16B16A16_UNORM || r->w > 1024u || s->w <= r->w || s->h <= r->h) return 0;
++    /* In the game's sizes: with an upscaler the picture is still the smaller one here, moved by its camera shake. */
++    const u32 gw = rt_gw(src), gh = rt_gh(src);
++    if (gw < split_gw() || gh < s_gh || gw < rt_gw(rt) * 2u || gh < rt_gh(rt) * 2u) return 0;
++    if (vp->TopLeftX != 0.0f || vp->TopLeftY != 0.0f || vp->Width != (float)r->w || vp->Height != (float)r->h) return 0;
++    return ab_switch_eval(on);
++}
++static int small_pass_ensure(const OffRT* r)
++{
++    ID3D12Device* dev = s_d3d.device;
++    HRESULT hr = S_OK;
++    if (!s_small.pso || s_small.pso_dxgi != r->dxgi) {
++        static const char src[] =
++            "Texture2D t : register(t0);"
++            "float4 vs(uint i : SV_VertexID) : SV_Position { return float4(i == 1 ? 3 : -1, i == 2 ? -3 : 1, 0, 1); }"
++            "float4 ps(float4 p : SV_Position) : SV_Target { int2 o = int2(p.xy) * 4; float4 c = 0;"
++            " [unroll] for (int y = 0; y < 4; y++) [unroll] for (int x = 0; x < 4; x++) c += t.Load(int3(o + int2(x, y), 0));"
++            " return c / 16; }";
++        ID3DBlob *vs = NULL, *ps = NULL;
++        hr = D3DCompile(src, sizeof(src)-1, "small-pass", NULL, NULL, "vs", "vs_5_0", D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &vs, NULL);
++        if (SUCCEEDED(hr)) hr = D3DCompile(src, sizeof(src)-1, "small-pass", NULL, NULL, "ps", "ps_5_0", D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &ps, NULL);
++        if (SUCCEEDED(hr)) {
++            D3D12_GRAPHICS_PIPELINE_STATE_DESC pd = {0};
++            pd.pRootSignature = s_d3d.vp_root_sig;
++            pd.VS.pShaderBytecode = vs->lpVtbl->GetBufferPointer(vs); pd.VS.BytecodeLength = vs->lpVtbl->GetBufferSize(vs);
++            pd.PS.pShaderBytecode = ps->lpVtbl->GetBufferPointer(ps); pd.PS.BytecodeLength = ps->lpVtbl->GetBufferSize(ps);
++            pd.RasterizerState.FillMode = D3D12_FILL_MODE_SOLID;
++            pd.RasterizerState.CullMode = D3D12_CULL_MODE_NONE;
++            pd.BlendState.RenderTarget[0].RenderTargetWriteMask = 15;
++            pd.SampleMask = UINT_MAX;
++            pd.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
++            pd.NumRenderTargets = 1;
++            pd.RTVFormats[0] = (DXGI_FORMAT)r->dxgi;
++            pd.SampleDesc.Count = 1;
++            hr = dev->lpVtbl->CreateGraphicsPipelineState(dev, &pd, &IID_ID3D12PipelineState, (void**)&s_small.pso);
++            s_small.pso_dxgi = r->dxgi;
++        }
++        if (vs) vs->lpVtbl->Release(vs);
++        if (ps) ps->lpVtbl->Release(ps);
++    }
++    if (SUCCEEDED(hr) && !s_small.heap) {
++        D3D12_DESCRIPTOR_HEAP_DESC hd = {0};
++        hd.Type = D3D12_DESCRIPTOR_HEAP_TYPE_RTV; hd.NumDescriptors = 1;
++        hr = dev->lpVtbl->CreateDescriptorHeap(dev, &hd, &IID_ID3D12DescriptorHeap, (void**)&s_small.heap);
++    }
++    const u32 w = r->w * SMALL_PASS_K, h = r->h * SMALL_PASS_K;
++    if (SUCCEEDED(hr) && (!s_small.tex || s_small.w != w || s_small.h != h || s_small.dxgi != r->dxgi)) {
++        if (s_small.tex) { off_rt_defer_release(s_small.tex); s_small.tex = NULL; }
++        D3D12_HEAP_PROPERTIES hp = {0}; hp.Type = D3D12_HEAP_TYPE_DEFAULT;
++        D3D12_RESOURCE_DESC rd = {0};
++        rd.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D; rd.Width = w; rd.Height = h; rd.DepthOrArraySize = 1; rd.MipLevels = 1;
++        rd.Format = (DXGI_FORMAT)r->dxgi; rd.SampleDesc.Count = 1; rd.Flags = D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
++        hr = dev->lpVtbl->CreateCommittedResource(dev, &hp, D3D12_HEAP_FLAG_NONE, &rd, D3D12_RESOURCE_STATE_RENDER_TARGET, NULL,
++                                                  &IID_ID3D12Resource, (void**)&s_small.tex);
++        if (SUCCEEDED(hr)) {
++            D3D12_CPU_DESCRIPTOR_HANDLE rh;
++            s_small.heap->lpVtbl->GetCPUDescriptorHandleForHeapStart(s_small.heap, &rh);
++            dev->lpVtbl->CreateRenderTargetView(dev, s_small.tex, NULL, rh);
++            s_small.w = w; s_small.h = h; s_small.dxgi = r->dxgi;
++            fprintf(stderr, "[bloom] the %ux%u pass over the whole picture is drawn at %ux%u and averaged%c", r->w, r->h, w, h, 10);
++        }
++    }
++    if (FAILED(hr)) { s_small.failed = 1; fprintf(stderr, "[bloom] steady pass: FAILED (0x%08lX)%c", (unsigned long)hr, 10); return 0; }
++    return 1;
++}
++/* Before the game's draw: into the larger picture. After it: averaged into the target. */
++static int small_pass_begin(int rt, const D3D12_RECT* sc)
++{
++    ID3D12GraphicsCommandList* cl = s_d3d.cmd_list;
++    if (!small_pass_ensure(&s_d3d.off_rt[rt])) return 0;
++    D3D12_CPU_DESCRIPTOR_HANDLE rh;
++    s_small.heap->lpVtbl->GetCPUDescriptorHandleForHeapStart(s_small.heap, &rh);
++    const LONG k = (LONG)SMALL_PASS_K;
++    D3D12_VIEWPORT vp = {0, 0, (float)s_small.w, (float)s_small.h, 0, 1};
++    D3D12_RECT r = {sc->left * k, sc->top * k, sc->right * k, sc->bottom * k};
++    cl->lpVtbl->OMSetRenderTargets(cl, 1, &rh, FALSE, NULL);
++    cl->lpVtbl->RSSetViewports(cl, 1, &vp);
++    cl->lpVtbl->RSSetScissorRects(cl, 1, &r);
++    return 1;
++}
++static void small_pass_end(int rt, const D3D12_RECT* sc)
++{
++    ID3D12GraphicsCommandList* cl = s_d3d.cmd_list;
++    D3D12_RESOURCE_BARRIER b = {0};
++    b.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
++    b.Transition.pResource = s_small.tex;
++    b.Transition.StateBefore = D3D12_RESOURCE_STATE_RENDER_TARGET;
++    b.Transition.StateAfter = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
++    b.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
++    cl->lpVtbl->ResourceBarrier(cl, 1, &b);
++    D3D12_CPU_DESCRIPTOR_HANDLE ch; D3D12_GPU_DESCRIPTOR_HANDLE gh;
++    s_d3d.srv_heap->lpVtbl->GetCPUDescriptorHandleForHeapStart(s_d3d.srv_heap, &ch);
++    s_d3d.srv_heap->lpVtbl->GetGPUDescriptorHandleForHeapStart(s_d3d.srv_heap, &gh);
++    ch.ptr += (u64)BLOOM_SRV * s_d3d.srv_inc; gh.ptr += (u64)BLOOM_SRV * s_d3d.srv_inc;
++    D3D12_SHADER_RESOURCE_VIEW_DESC sv = {0};
++    sv.Format = (DXGI_FORMAT)s_small.dxgi;
++    sv.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
++    sv.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
++    sv.Texture2D.MipLevels = 1;
++    s_d3d.device->lpVtbl->CreateShaderResourceView(s_d3d.device, s_small.tex, &sv, ch);
++    D3D12_CPU_DESCRIPTOR_HANDLE rh = off_rt_rtv(rt);
++    D3D12_VIEWPORT vp = {0, 0, (float)s_d3d.off_rt[rt].w, (float)s_d3d.off_rt[rt].h, 0, 1};
++    cl->lpVtbl->OMSetRenderTargets(cl, 1, &rh, FALSE, NULL);
++    cl->lpVtbl->RSSetViewports(cl, 1, &vp);
++    cl->lpVtbl->RSSetScissorRects(cl, 1, sc);
++    interp_sig_restore();
++    cl->lpVtbl->SetPipelineState(cl, s_small.pso);
++    cl->lpVtbl->SetGraphicsRootDescriptorTable(cl, 1, gh);
++    cl->lpVtbl->DrawInstanced(cl, 3, 1, 0, 0);
++    b.Transition.StateBefore = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
++    b.Transition.StateAfter = D3D12_RESOURCE_STATE_RENDER_TARGET;
++    cl->lpVtbl->ResourceBarrier(cl, 1, &b);
 +}
 +
 +/* rtz: the target's own depth buffer, -1 for the shared one. */
@@ -63948,7 +64081,7 @@ index 4a791bb..6e662bc 100644
      /* Texture */
      void (*bind_texture)(void* userdata, u32 unit, const rsx_texture_state* tex);
 diff --git a/libs/video/rsx_d3d12_backend.c b/libs/video/rsx_d3d12_backend.c
-index 68929ed..e66ced1 100644
+index 68929ed..9737259 100644
 --- a/libs/video/rsx_d3d12_backend.c
 +++ b/libs/video/rsx_d3d12_backend.c
 @@ -16,31 +16,131 @@
@@ -64793,7 +64926,7 @@ index 68929ed..e66ced1 100644
  
  /* Offscreen render target (render-to-texture). Persistent across frames --
   * pass N's output is sampled by pass N+1 and possibly by later frames. */
-@@ -142,16 +859,79 @@ typedef struct {
+@@ -142,16 +859,80 @@ typedef struct {
      ID3D12Resource*       up;          /* init-upload staging (kept alive) */
      u32                   off, w, h;   /* raw RSX offset + dims */
      u32                   dxgi;        /* DXGI_FORMAT of the resource */
@@ -64860,7 +64993,8 @@ index 68929ed..e66ced1 100644
 +/* After rsx_hdr.h's 32: the port's small signs over the picture, a set per bank; a root table reads 16 on. */
 +#define OV_NOTE_SRV_BASE (FIX_SRV_BASE2 + 8u + 32u)
 +#define OV_STAGE_SRV     (OV_NOTE_SRV_BASE + 2 * RSX_OVERLAY_NOTES + s_fif_bank)   /* the copy under the page */
-+#define SRV_HEAP_ALLOC   (FIX_SRV_BASE2 + 8 + 32 + 2 * RSX_OVERLAY_NOTES + 2 + 16)
++#define BLOOM_SRV        (OV_NOTE_SRV_BASE + 2 * RSX_OVERLAY_NOTES + 2 + s_fif_bank)   /* small_pass_end */
++#define SRV_HEAP_ALLOC   (FIX_SRV_BASE2 + 8 + 32 + 2 * RSX_OVERLAY_NOTES + 2 + 2 + 16)
 +/* Carve SRV_POOL_N persistent static tables out of the unused upper tail of
 + * bank 0 (draws MAX_DRAWS-SRV_POOL_N .. MAX_DRAWS-1, disjoint from both banks
 + * whenever s_draw_cap <= MAX_DRAWS - SRV_POOL_N, default 6144 <= 10240).
@@ -64877,7 +65011,7 @@ index 68929ed..e66ced1 100644
  
  /* Per-frame VP texture slot: a guest texture uploaded for this frame's VP
   * draws (re-uploaded every frame -- gcm/cube's plasma animates in guest
-@@ -159,7 +939,7 @@ typedef struct {
+@@ -159,7 +940,7 @@ typedef struct {
  typedef struct {
      ID3D12Resource* res;
      ID3D12Resource* up;
@@ -64886,7 +65020,7 @@ index 68929ed..e66ced1 100644
      u32 csum;           /* sparse checksum of the source bytes last uploaded */
      int cube;           /* resource is a 6-face cube, sampled as TextureCube */
      u32 key;            /* the ORIGINAL bound offset -- the cache lookup key.
-@@ -167,13 +947,78 @@ typedef struct {
+@@ -167,13 +948,78 @@ typedef struct {
                           * shift it, so keying on off never matches the raw offset
                           * a later draw arrives with, and every draw re-uploads. */
      int used;           /* referenced this frame */
@@ -64966,7 +65100,7 @@ index 68929ed..e66ced1 100644
  
  /* Decompiled-VS cache: one entry per distinct vertex-program ucode seen at
   * draw time (hashed). Apps switch VPs between draws (gcm/cube: its MVP cube VP
-@@ -183,8 +1028,11 @@ typedef struct {
+@@ -183,8 +1029,11 @@ typedef struct {
      u32 hash;               /* FNV-1a of the ucode */
      ID3DBlob* vs;
      int uses_c03;
@@ -64979,7 +65113,7 @@ index 68929ed..e66ced1 100644
                           * thrashed every frame and eviction shifted slots
                           * under recorded vs_idx values -- the display mesh
                           * drew with the WRONG vertex program (sub-rect +
-@@ -201,24 +1049,48 @@ typedef struct {
+@@ -201,24 +1050,48 @@ typedef struct {
      int nrt;                /* bound colour target count (PSO key)       */
      u32 rtfmt;              /* DXGI format of the colour targets (PSO key) */
      int exp32;              /* 32-bit-exports control bit (PSO key)       */
@@ -65031,7 +65165,7 @@ index 68929ed..e66ced1 100644
  
  /* ---------------------------------------------------------------------------
   * Internal state
-@@ -311,7 +1183,8 @@ typedef struct {
+@@ -311,7 +1184,8 @@ typedef struct {
      int                   vp_fp_n;
      u32                   srv_inc;              /* CBV_SRV_UAV descriptor size   */
      /* VP path: latest texture bound per unit (t0-t3). */
@@ -65041,7 +65175,7 @@ index 68929ed..e66ced1 100644
  
      /* Render-to-texture: offscreen RT pool + their RTV heap. */
      OffRT                 off_rt[MAX_OFF_RTS];
-@@ -325,19 +1198,17 @@ typedef struct {
+@@ -325,19 +1199,17 @@ typedef struct {
      /* Frame-parity double buffering for the per-draw upload streams (vp_vb
       * vertices, vp_cb constants, vp_fpcb texscales): records for frame N+1
       * are written while frame N's GPU work may still be reading -- writes go
@@ -65065,7 +65199,7 @@ index 68929ed..e66ced1 100644
  
      /* Stats */
      u64 frame_count;
-@@ -348,6 +1219,130 @@ typedef struct {
+@@ -348,6 +1220,130 @@ typedef struct {
  } D3D12State;
  
  static D3D12State s_d3d;
@@ -65196,7 +65330,7 @@ index 68929ed..e66ced1 100644
  char g_rsx_title_base[128] = "ps3recomp";
  static u32 s_dbg_last_draws = 0;
  static u64 s_req_verts = 0, s_req_draws = 0, s_drop_draws = 0;
-@@ -363,6 +1358,8 @@ static u64 s_req_verts = 0, s_req_draws = 0, s_drop_draws = 0;
+@@ -363,6 +1359,8 @@ static u64 s_req_verts = 0, s_req_draws = 0, s_drop_draws = 0;
   * Feeding it the previous frame costs one frame of latency, which for a water
   * reflection is not visible. */
  static ID3D12Resource* s_screen_copy = NULL;
@@ -65205,7 +65339,7 @@ index 68929ed..e66ced1 100644
  /* Sub-viewport render-to-texture. This title renders its reflection/refraction
   * pre-pass into a REGION of the same surface (vp 0,208 512x512 and 0,208
   * 1024x512, cmask=F) and then samples a texture of exactly that size. On
-@@ -376,14 +1373,273 @@ static ID3D12Resource* s_screen_copy = NULL;
+@@ -376,14 +1374,273 @@ static ID3D12Resource* s_screen_copy = NULL;
   * (see below), so binding them changes nothing observable. The capture and
   * binding themselves are confirmed working -- SUBVP_DBG shows the 512x512 and
   * 256x256 regions captured and handed to fp 0x5DB81/0x5EA81/0x5EF81/0x5E381. */
@@ -65481,7 +65615,7 @@ index 68929ed..e66ced1 100644
      for (int i = 0; i < s_subvp_n; i++)
          if (s_subvp[i].w == w && s_subvp[i].h == h) { s_subvp[i].x = x; s_subvp[i].y = y; return; }
      if (s_subvp_n >= SUBVP_SLOTS) return;
-@@ -416,6 +1672,17 @@ static void subvp_capture(u32 fi)
+@@ -416,6 +1673,17 @@ static void subvp_capture(u32 fi)
                      &IID_ID3D12Resource, (void**)&s_subvp[i].res)))
                  { s_subvp[i].res = NULL; continue; }
          }
@@ -65499,7 +65633,7 @@ index 68929ed..e66ced1 100644
          D3D12_RESOURCE_BARRIER bb[2] = {0};
          bb[0].Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
          bb[0].Transition.pResource   = s_d3d.render_targets[fi];
-@@ -433,11 +1700,7 @@ static void subvp_capture(u32 fi)
+@@ -433,11 +1701,7 @@ static void subvp_capture(u32 fi)
          dstl.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX; dstl.SubresourceIndex = 0;
          srcl.pResource = s_d3d.render_targets[fi];
          srcl.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX; srcl.SubresourceIndex = 0;
@@ -65512,7 +65646,7 @@ index 68929ed..e66ced1 100644
          s_d3d.cmd_list->lpVtbl->CopyTextureRegion(s_d3d.cmd_list, &dstl, 0, 0, 0, &srcl, &box);
  
          bb[0].Transition.StateBefore = D3D12_RESOURCE_STATE_COPY_SOURCE;
-@@ -445,7 +1708,7 @@ static void subvp_capture(u32 fi)
+@@ -445,7 +1709,7 @@ static void subvp_capture(u32 fi)
          bb[1].Transition.StateBefore = D3D12_RESOURCE_STATE_COPY_DEST;
          bb[1].Transition.StateAfter  = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
          s_d3d.cmd_list->lpVtbl->ResourceBarrier(s_d3d.cmd_list, 2, bb);
@@ -65521,7 +65655,7 @@ index 68929ed..e66ced1 100644
              fprintf(stderr, "[SUBVP] captured %ux%u from (%u,%u)%c",
                      s_subvp[i].w, s_subvp[i].h, s_subvp[i].x, s_subvp[i].y, 10); }
      }
-@@ -458,22 +1721,875 @@ static u32 s_duck_off = 0;   /* as RESOLVED (what the uploader sees)   */
+@@ -458,22 +1722,875 @@ static u32 s_duck_off = 0;   /* as RESOLVED (what the uploader sees)   */
   * spend an afternoon optimising the wrong loop. */
  static double s_perf_tex = 0.0, s_perf_frame = 0.0, s_perf_vtx = 0.0, s_perf_rf = 0.0;
  static double s_perf_gpu = 0.0, s_perf_pre = 0.0, s_perf_srv = 0.0, s_perf_pso = 0.0;
@@ -66397,7 +66531,7 @@ index 68929ed..e66ced1 100644
  /* DBG_LOCK: running clip-space centroid of the tracked mesh (RSX_DBG_VTX's
   * texture), so the debug camera can follow it. The ducks are driven by the
   * physics sim and drift every frame, so a fixed DBG_CENTER loses them as soon
-@@ -486,6207 +2602,371 @@ static int   s_lock_valid = 0;
+@@ -486,6207 +2603,371 @@ static int   s_lock_valid = 0;
  static double s_lock_sx = 0.0, s_lock_sy = 0.0;
  static u32    s_lock_n  = 0;
  
@@ -72930,7 +73064,7 @@ index 68929ed..e66ced1 100644
      MSG msg;
      while (PeekMessageA(&msg, NULL, 0, 0, PM_REMOVE)) {
          if (msg.message == WM_QUIT) return -1;
-@@ -6698,9 +2978,11 @@ int rsx_d3d12_backend_pump_messages(void)
+@@ -6698,9 +2979,11 @@ int rsx_d3d12_backend_pump_messages(void)
  
  void rsx_d3d12_backend_present(void)
  {
@@ -72943,7 +73077,7 @@ index 68929ed..e66ced1 100644
      s_dbg_clears_since_present = 0;
  
      /* Once frame-boundary presents are active (d3d12_clear presents each
-@@ -6709,8 +2991,22 @@ void rsx_d3d12_backend_present(void)
+@@ -6709,8 +2992,22 @@ void rsx_d3d12_backend_present(void)
       * that partial present right after the FIFO ring recycle was the visible
       * blink. Keep the ticker present solely as the boot-time fallback (before
       * the first framed clear arrives). */
@@ -72968,7 +73102,7 @@ index 68929ed..e66ced1 100644
  
      /* Same display gate as d3d12_present: a batch of offscreen pass work only
       * (render-to-texture) keeps accumulating until its composite arrives.
-@@ -6718,9 +3014,12 @@ void rsx_d3d12_backend_present(void)
+@@ -6718,9 +3015,12 @@ void rsx_d3d12_backend_present(void)
       * empty present is a flip/drain race and wipes the screen for a frame
       * (wave: black flashes and layout flicker between frames). */
      static int s_seen_content = 0;
@@ -72984,7 +73118,7 @@ index 68929ed..e66ced1 100644
              has_display = 1;
              break;
          }
-@@ -6729,7 +3028,7 @@ void rsx_d3d12_backend_present(void)
+@@ -6729,7 +3029,7 @@ void rsx_d3d12_backend_present(void)
        if (gfb < 0) { const char* e = getenv("GCM_GUEST_FB"); gfb = e ? 1 : 0; }
        if (gfb) has_display = 1; }
      if (s_composite_src) has_display = 1;
@@ -72993,7 +73127,7 @@ index 68929ed..e66ced1 100644
  
      /* VP_SUBMIT=<N>: has_display gates render_frame() entirely, so a batch whose
       * records all target an OFFSCREEN rt (rt_off != 0) presents without ever
-@@ -6737,26 +3036,26 @@ void rsx_d3d12_backend_present(void)
+@@ -6737,26 +3037,26 @@ void rsx_d3d12_backend_present(void)
       * reads as "nothing rasterizes" from every downstream check. */
      { static int cap = -1, n = 0;
        if (cap < 0) { const char* e = getenv("VP_SUBMIT"); cap = e ? atoi(e) : 0; }
@@ -73030,7 +73164,7 @@ index 68929ed..e66ced1 100644
              }
              /* The execution loop skips anything without is_vp, so a batch full
               * of !is_vp records is counted, gated and then never drawn. */
-@@ -6767,7 +3066,7 @@ void rsx_d3d12_backend_present(void)
+@@ -6767,7 +3067,7 @@ void rsx_d3d12_backend_present(void)
            fprintf(stderr, "%c", 10); }
          fprintf(stderr, "[PRESENTGATE] records=%u onscreen=%u offscreen=%u clears=%u"
                          " has_display=%d seen_content=%d -> render_frame=%s\n",
@@ -73039,7 +73173,7 @@ index 68929ed..e66ced1 100644
                  s_seen_content, (s_d3d.initialized && has_display) ? "YES" : "SKIPPED"); } }
  
      /* Execute the batch whenever it has draws. Gating the whole call on
-@@ -6775,17 +3074,20 @@ void rsx_d3d12_backend_present(void)
+@@ -6775,17 +3075,20 @@ void rsx_d3d12_backend_present(void)
       * offscreen surface -- was DISCARDED rather than deferred, so the texture
       * it produces was never written and whatever sampled it later read an
       * empty resource. Only the Present needs onscreen content. */
@@ -73063,7 +73197,7 @@ index 68929ed..e66ced1 100644
  #else /* !_WIN32 */
  
  #include <ps3emu/ps3types.h>   /* u32 (header includes above are inside the _WIN32 guard) */
-@@ -6799,7 +3101,37 @@ int rsx_d3d12_backend_init(u32 w, u32 h, const char* t)
+@@ -6799,7 +3102,37 @@ int rsx_d3d12_backend_init(u32 w, u32 h, const char* t)
      return -1;
  }
  void rsx_d3d12_backend_shutdown(void) {}

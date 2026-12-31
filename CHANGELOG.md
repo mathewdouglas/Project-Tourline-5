@@ -15,6 +15,7 @@ versions follow [SemVer](https://semver.org/).
 ### Fixed
 
 - **Road signs and message boards no longer flicker at night (#142),** such as "Attention, junction ahead" and the green signs at Special Stage Route 5. (`RSX_DEPTH_EXACT=0` and `RSX_POLY_OFFSET_SIZE=0` go back)
+- **The glow around tunnel lamps no longer flashes on and off as you drive past (#142).** (`RSX_BLOOM_STEADY=0` goes back)
 - **Starting `gt5.exe` by itself opens `tourline5.exe`,** which knows where your game is, instead of stopping with "The game files were not found" (#138, `PT5_HANDOVER=0` goes back). If an antivirus removed `tourline5.exe`, the message says so.
 
 ## [0.9.0] - 2027-01-01
