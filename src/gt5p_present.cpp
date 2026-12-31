@@ -1030,27 +1030,6 @@ static unsigned flip_interval(void)
 }
 extern "C" int gt5p_flip_interval(void) { return (int)flip_interval(); }
 
-/* The cap is a rate, not a factor: on the pages the game itself runs at 30 (the one before a race) every second
- * vblank of the cap and the game's own two made four, 15 FPS (#120). There the cap has nothing to do. Read when the
- * game has a flip waiting, so its memory is there; the vblank thread uses the value from then.
- * GT5P_CAP_ONCE=0: both, as before 0.9.0. */
-extern "C" int gt5p_game_frame_interval(void);
-static volatile LONG s_cap_interval = 0;   /* 0: not known yet, the cap as it is */
-static unsigned cap_interval(void)
-{
-    const unsigned n = flip_interval();
-    const LONG v = s_cap_interval;
-    return v > 0 && (unsigned)v < n ? (unsigned)v : n;
-}
-static void cap_interval_update(void)
-{
-    static int on = -1;
-    if (on < 0) { const char* e = getenv("GT5P_CAP_ONCE"); on = !(e && *e == '0'); }
-    const unsigned n = flip_interval();
-    const unsigned game = on && n > 1 ? (unsigned)gt5p_game_frame_interval() : 1u;
-    InterlockedExchange(&s_cap_interval, (LONG)((n + game - 1) / game));
-}
-
 /* GT5 does not pace itself by flip completion (measured 2026-11-29: with only
  * the flip status held to every second vblank, Monza still presented 301
  * frames per 5 s). On hardware a flip with a vsync interval also holds the
@@ -1069,8 +1048,7 @@ static int flip_gate(int* hold)
 {
     *hold = 0;
     if (!s_flip_held && !cellGcm_take_flip_pending()) return 0;
-    cap_interval_update();
-    const unsigned n = cap_interval();
+    const unsigned n = flip_interval();
     if (n > 1 && (LONG)(s_vbl_total - s_flip_last_vbl) < (LONG)n) { s_flip_held = 1; *hold = 1; return 0; }
     s_flip_held = 0;
     s_flip_last_vbl = s_vbl_total;
@@ -1188,7 +1166,7 @@ static DWORD WINAPI vblank_thread(LPVOID p)
             period = q > own - own / 100 && q < own + own / 100 ? q : own;
         }
         cellGcmTickVBlank();
-        if (++vbl_n % cap_interval() == 0) cellGcmTickFlip();
+        if (++vbl_n % flip_interval() == 0) cellGcmTickFlip();
         InterlockedIncrement(&s_vbl_ticks);
         InterlockedIncrement(&s_vbl_total);
         ps3_tl('V', 0, 0);
@@ -1344,7 +1322,7 @@ static DWORD WINAPI present_thread(LPVOID)
         }
         while (!vbl_thread && now_q - next_tick >= 0 && fired < 240) {
             PROF_T(p_vbl, cellGcmTickVBlank());
-            { static unsigned long long n_; if (++n_ % cap_interval() == 0) PROF_T(p_flip, cellGcmTickFlip()); }
+            { static unsigned long long n_; if (++n_ % flip_interval() == 0) PROF_T(p_flip, cellGcmTickFlip()); }
             InterlockedIncrement(&s_vbl_total);
             int held = 0;
             if (rsx_ok && flip_gate(&held)) {
