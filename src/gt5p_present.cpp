@@ -1042,13 +1042,15 @@ static volatile LONG s_vbl_total = 0;
 extern "C" volatile LONG g_gt5p_frames = 0;   /* the game's own frames so far (gt5p_unpark.cpp) */
 static int s_flip_held = 0;
 static LONG s_flip_last_vbl = 0;
-/* GT5P_SHOW_EARLY (01.04 with more than four CPUs: 1, else 0, set in main.cpp; 0 off; 2 without the even pace; 3 follows GT5P_AB): GT5 writes a picture, waits for the next vertical
+/* GT5P_SHOW_EARLY (01.04 with more than four CPUs: 1, else 0, set in main.cpp; 0 off; 2 without the even pace; 3 follows GT5P_AB; 4 with ray tracing too): GT5 writes a picture, waits for the next vertical
  * blank and flips there; the picture has been finished for about 10 ms by then, and only at the flip does the renderer start on
  * it. With this on it is shown when the walker has read its last command (the marker cellGcmSetPrepareFlip leaves). To
  * keep the pace even it waits until the time after the blank by which 19 of 20 of the last 128 pictures were ready. The game's own
  * flip ends the wait, so a picture is never shown later than without this. Not with Unlock FPS, where the game flips as soon as it
  * is done and the wait would hold it at 60, and not with the 30 FPS cap, which spaces the pictures itself. When the renderer is
- * not free at that time (heavy ray tracing) the picture is left to the game's flip, and so are the next 60 to 480. */
+ * not free at that time the picture is left to the game's flip, and so are the next 60 to 480. Not while pictures are ray
+ * traced: 10 to 29 pictures of 3,600 came more than 25 ms after the one before, against 0 and 1. */
+extern "C" volatile long g_rsx_rt_takes;                      /* rsx_rt_dxr.h */
 extern "C" volatile int g_gcm_show_early;                     /* cellGcmSys.c */
 extern "C" int cellGcm_flip_is_early(void);
 extern "C" int cellGcm_flip_early_waiting(void);
@@ -1057,6 +1059,14 @@ extern "C" int rsx_d3d12_replay_busy(void);
 extern "C" volatile long long g_ps3_vblank_q, g_ps3_vblank_period_q;
 extern "C" volatile int g_ps3_ab;                             /* spu_coherency.c: the state of a GT5P_AB test */
 extern "C" int g_gt5_patch_unlock_fps;                            /* gt5p_patches.cpp */
+/* A picture was ray traced in the last half second. */
+static bool show_early_traced(void)
+{
+    static long last; static LONG at;
+    const long takes = g_rsx_rt_takes;                         /* counts the frames traced */
+    if (takes != last) { last = takes; at = s_vbl_total; }
+    return last && (LONG)(s_vbl_total - at) < 30;
+}
 static int s_show_early = -1;                                  /* read at the first flip: main.cpp sets the default */
 static int s_early_rest, s_early_rest_len = 60;                /* pictures without it, after the renderer was not free in time */
 /* 1: left to the game's own flip. */
@@ -1093,13 +1103,13 @@ static int show_early_pace(void)
 }
 
 /* A picture shown early has no refresh to spare: on a processor at its limit they come unevenly (four CPUs, crowded Monza:
- * 52 of 2,400 late, none without). About 12 of the last 200 more than 6 ms off the beat: the game's own flips for half a
+ * 52 of 2,400 late, none without). About 12 of the last 200 more than 6 ms off the beat, or three refreshes skipped: the game's own flips for a
  * minute, longer each time it comes back in the same race. Where it runs well that count stays at 6 or below. Only while a
  * race is driven: loading and some menu pages have a pace of their own. */
 extern "C" long long pad_milestone_age_ms(const char* label);
 static void show_early_watch(void)
 {
-    static long long last; static double off, qms; static int calm, len = 1800;
+    static long long last; static double off, qms; static int calm, len = 3600;
     LARGE_INTEGER q; QueryPerformanceCounter(&q);
     if (!qms) { LARGE_INTEGER f; QueryPerformanceFrequency(&f); qms = 1000.0 / (double)f.QuadPart; }
     const double gap = (double)(q.QuadPart - last) * qms, period = (double)g_ps3_vblank_period_q * qms;
@@ -1110,12 +1120,13 @@ static void show_early_watch(void)
         look = 15;
         const long long start = pad_milestone_age_ms("RaceStart"), load = pad_milestone_age_ms("RaceLoad");
         const int now = start >= 3000 && (load < 0 || load > start);
-        if (now && !driven) { s_early_rest = 0; len = 1800; calm = 0; }
+        if (now && !driven) { s_early_rest = 0; len = 3600; calm = 0; }
         driven = now;
     }
-    if (s_show_early != 1 || !driven || !g_gcm_show_early || s_early_rest || gap > 200.0 || period <= 0.0) { off = 0.0; return; }
-    off = off * 0.995 + (fabs(gap - period) > 6.0 ? 1.0 : 0.0);
-    if (off <= 12.0) { if (++calm > 7200) len = 1800; return; }
+    if ((s_show_early != 1 && s_show_early != 4) || !driven || !g_gcm_show_early || s_early_rest || gap > 200.0 || period <= 0.0) { off = 0.0; return; }
+    /* A whole refresh skipped is what one sees: three within a second are enough. */
+    off = off * 0.995 + (gap > period * 1.7 ? 5.0 : fabs(gap - period) > 6.0 ? 1.0 : 0.0);
+    if (off <= 12.0) { if (++calm > 7200) len = 3600; return; }
     fprintf(stderr, "[show-early] pictures came unevenly: left to the game's flips for %d s; RaceStart %.1f s ago, period %.1f, last (ms)", len / 60,
             pad_milestone_age_ms("RaceStart") * 0.001, period);
     for (unsigned i = 0; i < 24; i++) fprintf(stderr, " %.0f", gaps[(ng + i) % 24]);
@@ -1132,7 +1143,7 @@ static int flip_gate(int* hold)
     *hold = 0;
     const unsigned n = flip_interval();
     if (s_show_early < 0) { const char* e = getenv("GT5P_SHOW_EARLY"); s_show_early = e && *e ? atoi(e) : 0; }
-    if (s_show_early) g_gcm_show_early = n == 1 && !g_gt5_patch_unlock_fps && !s_early_rest && (s_show_early != 3 || g_ps3_ab > 0);
+    if (s_show_early) g_gcm_show_early = n == 1 && !g_gt5_patch_unlock_fps && !s_early_rest && (s_show_early != 3 || g_ps3_ab > 0) && (s_show_early == 4 || !show_early_traced());
     if (!s_flip_held && !cellGcm_take_flip_pending()) return 0;
     if (s_early_rest > 0 && !cellGcm_flip_is_early()) s_early_rest--;
     if (s_show_early && n == 1 && !s_flip_held && cellGcm_flip_is_early() && show_early_pace()) return 0;

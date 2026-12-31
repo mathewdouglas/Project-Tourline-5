@@ -1,5 +1,21 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2027-01-01, `feature/0.9.1`, for 0.9.1: `perf/0.9.1-ports` merged; pictures shown early made crowded races uneven, now not with ray tracing and with a quicker way back (`GT5P_SHOW_EARLY`).**
+
+- **The open check of the entry on `GT5P_SHOW_EARLY` below, run on the merge** (01.04, Monza, 16 cars, 1440p, DLSS Quality, 60 FPS lock, 3,581 pictures from 2 s after the start), pictures more than 25 ms after the one before:
+
+| Case | Early | Not early |
+| --- | --- | --- |
+| RT Full, as merged | 10, 29, 18 | 19 (first race with the new exe), 1, 0 |
+| RT Full, now (not early with ray tracing) | 8, 3 (the same code path as beside it) | 5 |
+| No ray tracing, as merged | 37, 19, 23 | 4, 1, 2 |
+| No ray tracing, now (quicker safeguard) | 5, 6 | 3, 3 |
+
+- **What it looks like:** whole refreshes skipped (33 ms) in the first 15 s with the grid close by. A picture shown early has no refresh to spare. The safeguard counted one as much as a 7 ms wobble and came after 24 s.
+- **Now:** a skipped refresh counts five times, so about three within a second turn it off, for 60 s at first (30 before). In both races it stepped back about 12 s into the measured minute. While pictures are ray traced it is off; it saved only 6 ms there. `GT5P_SHOW_EARLY=4` has it with ray tracing too.
+- **So in a crowded race most of the first minute has the old delay** minus the 5 ms of `PAD_READ_LATE`. The delay itself was not measured again.
+- **`RSX_PSO_VARIANTS` on 02.11** (one race with ray tracing off from an empty cache, then RT Full; new pipelines slowed to 20 ms each): with it 895 made in the menus in 26 s, 839 of the race's 977 scene pipelines ready, 59.3 FPS over the first minute, 52 long pictures; without it 44.6 FPS and 176. One race each. Until its pipeline is there a draw uses the interpreter, which costs the graphics card more: 18.7 ms a picture against 10.7.
+
 **2027-01-01, `feature/0.9.1`, for 0.9.1: the known race pipelines are made again when a graphics setting changes (`RSX_PSO_VARIANTS`).**
 
 - **What differs.** A pipeline of the 3D scene depends on the settings in three places: samples, the targets after the colour (motion vectors, ray tracing's three) and the end of the pixel program that writes them. In recorded races 929 of 930 scene pipelines of an RT-off race differ from the RT-on race's in nothing else. Only the upscaler being on or off counts, not its mode: the entry below is wrong there.
@@ -18,7 +34,7 @@
 - **A change in the menus** (hotkey in the track list): 920 made in 18 s, the race after it clean. That race was on another track (the scripted buttons moved the list), so what it covered (321 of 643) says nothing.
 - **Two earlier runs of this test were void:** in the first the code was off (it asked for `RSX_DRAW_SAMPLERS`, which the game does not use); in the second the store was opened only once a race was known, so the first race taught nothing. The test now checks the second.
 - **Tests that fail before and after, not looked into:** `draw_samplers`, `pso_scope_swap` and the end of `pso_async` (behind the code), `vp_fallback_pso` (needs files this checkout lacks).
-- **Not tried:** 02.11, a weak PC, an AMD card, a cache with hundreds of races.
+- **Not tried:** a weak PC, an AMD card, a cache with hundreds of races. 02.11: entry above.
 
 **2027-01-01, `feature/0.9.1`, for 0.9.1: 02.11's slow first seconds are pipelines made for the first time; with them known a crowded start holds 60 with RT Full.**
 
