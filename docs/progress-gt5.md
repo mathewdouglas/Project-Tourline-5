@@ -99,6 +99,67 @@
 - **Gate:** PASS. 60-frame digest, 600 of 600 frames, B0 golden; Monza 01.04 59.93 FPS (0.8.8: 59.93), solo 59.94 (59.94), Monza 02.11 59.84 (59.09). One frame in flight 59.93 and 59.93, slow driver 59.93.
 - **Scan:** Webroot's `W32.Malware.gen` on the ZIP and both engines, as always. New against 0.8.13: `Microsoft=Trojan:Win32/Wacatac.B!ml` on `tourline5.exe` (1 of 69, a rescan gave 1 of 66), as in 0.8.10 and earlier. Defender on this PC, signatures of the day and cloud on, finds nothing. A player's antivirus had removed the 0.8.9 `tourline5.exe` (#138), so the release page says what to do then.
 
+**2027-01-01, `perf/0.9.1-ports`, for 0.9.1: less delay from the controller to the screen (`GT5P_SHOW_EARLY`, `PAD_READ_LATE`), on by default on this branch.** Corrects the "none built or run yet" of the entry below.
+
+- **How it was measured:** `PAD_LAG_TEST` presses the view behind the car, `input_delay.py` takes the time from the press to the first picture with the other view on the monitor (`RSX_CAM_LOG`). Medians, 1440p, RTX 4060, i5-12400F, 100 Hz monitor with the 60 FPS lock:
+
+| Case | Before | With both |
+| --- | --- | --- |
+| 01.04 | 113, 115, 116 ms | 101, 102 ms (0 to 4 uneven pictures of 2,400; 0 to 2 before) |
+| 01.04, Frame Generation 2x | 115 ms | 101 ms |
+| 01.04, RT Full, DLSS Quality | 121 ms | 115 ms |
+| 01.04, Unlock FPS | 119 ms | 115 ms (`PAD_READ_LATE` only) |
+| 02.11, crowded Monza | 115, 117, 120 ms (1 to 6 pictures of 2,400 more than 25 ms apart) | 109, 109 ms (44 and 60 of them) |
+| 02.11, `PAD_READ_LATE` only | | 114, 115 ms (1 and 1) |
+
+- **Corrected on the same day: every second picture shown early was presented once more.** The game's flip (`cellGcmSetFlipImmediate`) passes the number `cellGcmSetPrepareFlip` returned, 0 here, and it was taken for a buffer: with buffer 1 the game's own flip asked for the picture again, 90 presents a second for 60 pictures, the extra ones empty. The table above is from before this. After it, crowded Monza:
+
+| Case | Delay | More than 25 ms apart, of 2,400 | Safeguard |
+| --- | --- | --- | --- |
+| 01.04, twelve logical CPUs | 100.7, 101.6 ms | 3, 1 | never |
+| 01.04, twelve, RT Full, DLSS Quality | 115.7 ms | 29, most in the first seconds (10 and 11 in the runs before, with and without) | once, after 31 s |
+| 01.04, eight | 103.8 ms | 1 | once, 34 s into the race |
+| 01.04, four, `GT5P_SHOW_EARLY=1` | 110.4 ms | 10 | twice, first after 14 s |
+| 02.11, `GT5P_SHOW_EARLY=1` | 112.1, 108.9 ms | 16, 30 | once each, after 40 and 30 s |
+| 02.11, default | 112.7 ms | 0 | |
+
+  So the double pictures were not why 02.11 and four CPUs are uneven: both stay off by default.
+- **The safeguard:** about 12 of the last 200 pictures more than 6 ms off the beat turn the early display off for 30 s, then 60 s and so on up to 4 minutes, in races only and afresh for each race. `[show-early]` in the log has the time and the last 24 distances.
+
+- **`GT5P_SHOW_EARLY` (01.04: 1; 02.11: 0, because of the uneven pictures in the table; `0` as before, `2` without the even pace, `3` turns it on and off with `GT5P_AB`):** a finished picture was kept until the game's own flip, one refresh later. Now the walker shows it when it reaches a mark behind the last drawing command, at a steady distance (the 95th percentile of the last 128 pictures). Off with Unlock FPS (it held it at 63) and with the 30 FPS cap. When the renderer is still busy at that moment (ray tracing) it stops for 60 to 480 pictures.
+- **`PAD_READ_LATE` (1.5 ms; `0` as before):** the thread that reads the controller wakes that much before the game's next step, not at any time in it. About 5 ms, and steadier.
+- **Tried and taken out:** `GT5P_DRAW_LATE`, the game drawing later in the refresh. No gain: it draws an older step on purpose.
+- **`RSX_PICTURE_QUEUE` stays 0:** 114 ms against 115 with Unlock FPS.
+- **`RSX_TEX_HEAP_AHEAD` stays 1:** 4 of 6 and 5 of 7 blocks were ready when they were needed; made on the spot at a start they took 5.5 ms each.
+- **What is drawn and never seen (`rdoc_hidden.py`):** 22 to 35% of a crowded race's draws leave no sample, but they cost little GPU time. Leaving them out can make things come into view late. Not worth it.
+- **A player's report from 0.8.10 (races stop for "almost a few seconds"): not reproduced.** Crowded Monza from an empty shader cache, with a copy of the exe the driver had not seen, longest picture around the start and on the track, one race each: this branch 66 ms; with a driver made slow (`RSX_PSO_TEST_MS=400`, and the new `RSX_PSO_TEST_INTERP_MS=1500` for the interpreter's own pipelines) 67 and 72 ms, on eight of the logical CPUs 66 ms; the released 0.8.10 with the slow driver 89 ms, on eight 88 ms. Its first 20 s are slower, though: 173 to 250 pictures in 5 s against 242 to 317. So shaders alone do not explain it here. The cause on that PC is not known; since 0.8.13 the `[pace]` lines in the log name it.
+- **The same report, "distortion in the music" on the page before a race, and #142's points 8 and 9 (late sound, hiccups after loading): nothing found that RPCS3 does not do too.** Compared with the sound RPCS3 wrote to a file (`Dump to file`) in its races and replays:
+  - Engine and music rise over about 3 s at a race start and 2.5 s at a replay's, after 1 to 1.5 s of silence, in both.
+  - No holes and no jumps in six recordings of ours (default, `GT5P_FAST_LOAD=1` with `GT5P_PAGE_SPEED=1`, empty shader cache, slow driver, 02.11 with a replay).
+  - Both have the same tiny steps in loud music, always on a boundary of 256 samples: the game's own mixer.
+  - The player's version is older than `PS3_SOUND_FIRST` (0.8.13), which puts the sound first when the processor is full. Whether that was it is not known.
+- **The same report, "distorted water" at Autumn Ring Mini:** a lap there and most of one on the long track, filmed on this branch: no water comes into view. A picture is needed. (Arcade > Original: the long track is `-Track 8`, the Mini `-Track 14`.)
+- **#142, points 3 and 5 (building windows show the player's reflections): most likely the game's own way.** `scripts/diag/rdoc_cubes.py` lists which cube maps a captured frame reads. At Special Stage Route 5 (02.11, night) the cube made around the player's car is read by about 470 draws, the cars' and most of the scenery's after them; it shows the lamps and the road around that car, not the car. In a daytime frame from RPCS3 one live cube is read by the cars and by draws after them too, and some scenery has a fixed cube of its own. Not compared: the same track on RPCS3.
+- **#142, point 6 (headlamps that show what is behind the car): not seen.** A replay at Tokyo R246 (02.11) with `RSX_SELF_FAR=40 RSX_SELF_FAR_REPLAY=3 GT5P_AB=8f`, 230 pictures of cars near and far, about a dozen looked at closely: the lamps are right in all of them. Whether the old way was really on in half of them was not checked, so this does not show that the rule of 0.9.0 repaired it.
+- **#142, point 13 (blur discs of the wheels):** the same on RPCS3, a blurred rim over a sharp brake disc.
+- **`RSX_PSO_WAIT_RACE_MS` (40; `4000` as before), found on the way:** a draw into a small target waits for its pipeline, up to 0.5 s each and 4 s a picture. On the track these waits now take at most 40 ms in a second, and targets drawn every picture do not wait. No race above logged such a wait, so this is a precaution and not shown to be the reported stop.
+
+**2026-12-31, `perf/0.9.1-ports`, for 0.9.1: the Killzone 2 and 3 ports read once more (K2XPC 1.2.1, K3XPC 1.2.4, the notes of a fork by BevelTipDrip). Most of it is here already; what is new is measured first. New switches, none built or run yet: `RSX_TEX_HEAP_AHEAD`, `RSX_PICTURE_QUEUE`; tests `PAD_LAG_TEST`, `scripts/test/input_delay.py`, `scripts/diag/rdoc_hidden.py`.**
+
+- **Rules:** none of the three has a licence file. K2XPC's author wrote in its issue 49 that anybody may use it; ideas only are taken all the same, no code.
+- **To measure and maybe use:**
+  1. **Delay from the controller to the screen. Never measured in this project.** Their game had one finished picture standing in the line for good: without it 50 ms became 34 at 60 pictures a second. `PAD_LAG_TEST=<milestone>,<ms>,<mask>,<presses>,<file>` presses the view behind and notes when the game reads it; `RSX_CAM_LOG` now also has when the monitor took each picture; `input_delay.py` puts the two together, stage by stage.
+  2. **`RSX_PICTURE_QUEUE` (0: as before; 1 to 3):** with vsync and a game faster than the monitor (Unlock FPS) Windows holds up to two finished pictures, a refresh each. With 1 a picture is given away only when at most that many wait. Not with generated frames or variable refresh. Hypothesis until (1) shows it.
+  3. **What is drawn and never seen.** They leave out what lay behind something else two or three pictures ago: lowest 1% 169 to 216 at a wall, nothing in an open view, and things can come into view late. `rdoc_hidden.py` counts it in a frame capture, with its GPU time. Only worth more thought when a crowded race has a large share.
+  4. **`RSX_TEX_HEAP_AHEAD` (1; 0 as before):** the next 64 MB of texture memory is asked for by a thread of its own at the moment the picture's own thread used to ask. They measured 0.2 to 0.9 ms on a PC and 7 to 10 ms on a Steam Deck for each. `[tex-heap]` (`RSX_TEXUPSTAT=1`) says how many were made ahead and how long the others took.
+  5. **Sound programs as native code on the game's memory without copies** (their mixer: 60 to 6 us a job). About 0.3% of the CPU here, but the first thing heard on a weak PC. Later.
+- **Looked at and not needed:**
+  - *Limits of fragment operands* (their smoke fault): of the disc's 49,000 fragment programs those that decode cleanly use saturate only; the other codes are as rare as codes that do not exist.
+  - *Vertices kept in video memory:* here since `RSX_VRAM_FRAME`, only what is new is copied. *Written straight into it:* `RSX_GPU_UPLOAD`, still not measured, it needs a PC with Resizable BAR.
+  - *Late sound heard twice:* `AUDIO_CONCEAL`. *Loaders that sleep:* `GT5P_FAST_LOAD` and the entries on race loading. *Jumps chosen by `selb`:* `GT5P_SPU_WHOLE`, `SPU_IB_DIRECT`. *Threads that wait at a high priority with few CPUs:* `PS3_PPU_PRIO_REST`, `PS3_SOUND_FIRST`.
+  - *Waking all lanes at once:* ours have an event each. *Counters shared by busy threads:* only in diagnostics. *Link-time optimisation, AVX-512, pinned threads, more workers:* no gain for them.
+  - *Work for the pictures between two steps of the game's logic, every second frame for particles, sound rays:* parts of their game that ours does not have.
+
 **2026-12-31, `feature/0.9.0`: 0.9.0 with the #142 fixes, run together (`ac60b4cd`, 1440p, RTX 4060, i5-12400F).** No error or lost card in eight runs, pictures looked at: RT Full with DLSS Quality through all cameras on both versions (the mirror of the SLS's cockpit is right), Special Stage Route 5 with HDR on 01.04 and with four logical CPUs on 02.11 (lamps have their rays), 01.04's menus to the car page, the Ferrari 512BB's dealership page with RT.
 
 - **The start of a crowded Monza with RT Full is below 60 for about 25 s, with and without the new switches:** frames per 5 s 219 to 270 with them, 239 to 270 with all of them at `0` (one run each, warm). The first run, with 400 new pipelines in that stretch, had 175 to 216.

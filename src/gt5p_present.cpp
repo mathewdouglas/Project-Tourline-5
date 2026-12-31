@@ -20,6 +20,7 @@
  */
 #include <stdio.h>
 #include <stdlib.h>
+#include <math.h>
 #include <windows.h>
 #include <psapi.h>
 #pragma comment(lib, "psapi.lib")
@@ -1041,17 +1042,104 @@ static volatile LONG s_vbl_total = 0;
 extern "C" volatile LONG g_gt5p_frames = 0;   /* the game's own frames so far (gt5p_unpark.cpp) */
 static int s_flip_held = 0;
 static LONG s_flip_last_vbl = 0;
+/* GT5P_SHOW_EARLY (01.04 with more than four CPUs: 1, else 0, set in main.cpp; 0 off; 2 without the even pace; 3 follows GT5P_AB): GT5 writes a picture, waits for the next vertical
+ * blank and flips there; the picture has been finished for about 10 ms by then, and only at the flip does the renderer start on
+ * it. With this on it is shown when the walker has read its last command (the marker cellGcmSetPrepareFlip leaves). To
+ * keep the pace even it waits until the time after the blank by which 19 of 20 of the last 128 pictures were ready. The game's own
+ * flip ends the wait, so a picture is never shown later than without this. Not with Unlock FPS, where the game flips as soon as it
+ * is done and the wait would hold it at 60, and not with the 30 FPS cap, which spaces the pictures itself. When the renderer is
+ * not free at that time (heavy ray tracing) the picture is left to the game's flip, and so are the next 60 to 480. */
+extern "C" volatile int g_gcm_show_early;                     /* cellGcmSys.c */
+extern "C" int cellGcm_flip_is_early(void);
+extern "C" int cellGcm_flip_early_waiting(void);
+extern "C" int cellGcm_flip_early_leave(void);
+extern "C" int rsx_d3d12_replay_busy(void);
+extern "C" volatile long long g_ps3_vblank_q, g_ps3_vblank_period_q;
+extern "C" volatile int g_ps3_ab;                             /* spu_coherency.c: the state of a GT5P_AB test */
+extern "C" int g_gt5_patch_unlock_fps;                            /* gt5p_patches.cpp */
+static int s_show_early = -1;                                  /* read at the first flip: main.cpp sets the default */
+static int s_early_rest, s_early_rest_len = 60;                /* pictures without it, after the renderer was not free in time */
+/* 1: left to the game's own flip. */
+static int show_early_pace(void)
+{
+    if (!cellGcm_flip_early_waiting()) return 0;
+    static unsigned char ring[128], count[64]; static unsigned n; static double qms;
+    if (!qms) { LARGE_INTEGER f; QueryPerformanceFrequency(&f); qms = 1000.0 / (double)f.QuadPart; }
+    LARGE_INTEGER q; QueryPerformanceCounter(&q);
+    const long long v = g_ps3_vblank_q;
+    const double ready = (double)(q.QuadPart - v) * qms, period = (double)g_ps3_vblank_period_q * qms;
+    int b = (int)(ready * 2.0); b = b < 0 ? 0 : b > 63 ? 63 : b;                   /* half a millisecond each */
+    if (n >= 128) count[ring[n & 127]]--;
+    ring[n++ & 127] = (unsigned char)b; count[b]++;
+    const unsigned have = n < 128 ? n : 128; unsigned seen = 0; int p = 0;
+    while (p < 63 && (seen += count[p]) * 20 < have * 19) p++;
+    const double at = s_show_early == 2 ? 0.0 : fmin((p + 1) * 0.5, period * 0.9);
+    static HANDLE t = CreateWaitableTimerExW(nullptr, nullptr, 0x00000002 /* HIGH_RESOLUTION */, TIMER_ALL_ACCESS);
+    while (cellGcm_flip_early_waiting()) {
+        QueryPerformanceCounter(&q);
+        const double left = at - (double)(q.QuadPart - v) * qms;
+        if (left <= 0.05 || left > 20.0) break;
+        LARGE_INTEGER due; due.QuadPart = -(LONGLONG)(fmin(left, 1.0) * 10000.0);
+        if (!t || !SetWaitableTimer(t, &due, 0, nullptr, nullptr, FALSE)) break;
+        WaitForSingleObject(t, 2);
+    }
+    static int fine;
+    if (rsx_d3d12_replay_busy()) {
+        fine = 0; s_early_rest = s_early_rest_len; if (s_early_rest_len < 480) s_early_rest_len *= 2;
+        return cellGcm_flip_early_leave();
+    }
+    if (++fine > 240) { fine = 0; s_early_rest_len = 60; }
+    return 0;
+}
+
+/* A picture shown early has no refresh to spare: on a processor at its limit they come unevenly (four CPUs, crowded Monza:
+ * 52 of 2,400 late, none without). About 12 of the last 200 more than 6 ms off the beat: the game's own flips for half a
+ * minute, longer each time it comes back in the same race. Where it runs well that count stays at 6 or below. Only while a
+ * race is driven: loading and some menu pages have a pace of their own. */
+extern "C" long long pad_milestone_age_ms(const char* label);
+static void show_early_watch(void)
+{
+    static long long last; static double off, qms; static int calm, len = 1800;
+    LARGE_INTEGER q; QueryPerformanceCounter(&q);
+    if (!qms) { LARGE_INTEGER f; QueryPerformanceFrequency(&f); qms = 1000.0 / (double)f.QuadPart; }
+    const double gap = (double)(q.QuadPart - last) * qms, period = (double)g_ps3_vblank_period_q * qms;
+    last = q.QuadPart;
+    static float gaps[24]; static unsigned ng; gaps[ng++ % 24] = (float)gap;
+    static int look, driven;
+    if (--look <= 0) {                                         /* four times a second: this asks by name */
+        look = 15;
+        const long long start = pad_milestone_age_ms("RaceStart"), load = pad_milestone_age_ms("RaceLoad");
+        const int now = start >= 3000 && (load < 0 || load > start);
+        if (now && !driven) { s_early_rest = 0; len = 1800; calm = 0; }
+        driven = now;
+    }
+    if (s_show_early != 1 || !driven || !g_gcm_show_early || s_early_rest || gap > 200.0 || period <= 0.0) { off = 0.0; return; }
+    off = off * 0.995 + (fabs(gap - period) > 6.0 ? 1.0 : 0.0);
+    if (off <= 12.0) { if (++calm > 7200) len = 1800; return; }
+    fprintf(stderr, "[show-early] pictures came unevenly: left to the game's flips for %d s; RaceStart %.1f s ago, period %.1f, last (ms)", len / 60,
+            pad_milestone_age_ms("RaceStart") * 0.001, period);
+    for (unsigned i = 0; i < 24; i++) fprintf(stderr, " %.0f", gaps[(ng + i) % 24]);
+    fputc('\n', stderr);
+    s_early_rest = len; off = 0.0; calm = 0;
+    if (len < 14400) len *= 2;
+}
+
 /* 1: a held or newly reached flip may be presented now (it is taken). 0: no
  * flip is waiting, or it waits for its vblank (then the FIFO must not be
  * walked). *hold tells the two apart. */
 static int flip_gate(int* hold)
 {
     *hold = 0;
-    if (!s_flip_held && !cellGcm_take_flip_pending()) return 0;
     const unsigned n = flip_interval();
+    if (s_show_early < 0) { const char* e = getenv("GT5P_SHOW_EARLY"); s_show_early = e && *e ? atoi(e) : 0; }
+    if (s_show_early) g_gcm_show_early = n == 1 && !g_gt5_patch_unlock_fps && !s_early_rest && (s_show_early != 3 || g_ps3_ab > 0);
+    if (!s_flip_held && !cellGcm_take_flip_pending()) return 0;
+    if (s_early_rest > 0 && !cellGcm_flip_is_early()) s_early_rest--;
+    if (s_show_early && n == 1 && !s_flip_held && cellGcm_flip_is_early() && show_early_pace()) return 0;
     if (n > 1 && (LONG)(s_vbl_total - s_flip_last_vbl) < (LONG)n) { s_flip_held = 1; *hold = 1; return 0; }
     s_flip_held = 0;
     s_flip_last_vbl = s_vbl_total;
+    if (s_show_early > 0) show_early_watch();
     return 1;
 }
 
