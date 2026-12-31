@@ -1,4 +1,4 @@
-"""The texture formats RSX_TEX_ALL_FORMATS lets through (#142, point 1).
+"""The texture formats RSX_TEX_ALL_FORMATS lets through (#142, point 1), and RSX_REMAP_ALL_ZERO (point 4).
 
 A format has to be known in three places: the bind (callbacks.inc), the upload (replay.inc) and the
 decoder with its channel order (rsx_texture_layout.c). Up to 0.8.13 the first two left out the packed
@@ -39,6 +39,11 @@ int main(void)
     order("Y16_X16",            0x95, 0xAAE4, 0, 1, 0, 1);
     order("Y16_X16 float",      0x9F, 0xAAE4, 0, 1, 0, 1);
     order("X32 float",          0x9C, 0xAAE4, 0, 0, 0, 0);
+    order("never set: as it is",            0x85, 0, 3, 0, 1, 2);
+    order("0 written: all zero",            0x85, rsx_control1_written(0), Z, Z, Z, Z);
+    order("another value stays as written", 0x85, rsx_control1_written(0xAA1B), 2, 1, 0, 3);
+    { const int c = rsx_control1_const(0) == 0 && rsx_control1_const(rsx_control1_written(0)) && rsx_control1_const(0x5500) && !rsx_control1_const(0xAAE4) && !rsx_control1_const(0x0200);
+      printf("%s which ones are constants\n", c ? "ok  " : "BAD "); bad += !c; }
     { const u8 s[2] = {0x12, 0x34}, w[2] = {0x34, 0x12}; texel("X16 is big-endian", 0x94, s, w, 2); }
     { const u8 s[4] = {0x00, 0x11, 0x22, 0x33}, w[4] = {0x11, 0x22, 0x33, 0xFF}; texel("D8R8G8B8 is opaque", 0x9E, s, w, 4); }
     return bad != 0;
