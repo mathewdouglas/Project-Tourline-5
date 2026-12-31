@@ -30734,7 +30734,7 @@ index 0000000..a2f56d1
 +
 diff --git a/libs/video/d3d12/draw_keys.inc b/libs/video/d3d12/draw_keys.inc
 new file mode 100644
-index 0000000..fb56274
+index 0000000..644f255
 --- /dev/null
 +++ b/libs/video/d3d12/draw_keys.inc
 @@ -0,0 +1,1202 @@
@@ -30801,14 +30801,14 @@ index 0000000..fb56274
 +    if (on < 0) { const char* e = getenv("RSX_CULL_FRONT_FACE_ALWAYS"); on = !(e && e[0] == '0'); }
 +    return on;
 +}
-+/* RSX_CLIP_UNTESTED (off for now; =1 on; =3 follows GT5P_AB): the near and far planes also cut draws without a depth test, as
++/* RSX_CLIP_UNTESTED (on; =0 as up to 0.8.13; =3 follows GT5P_AB): the near and far planes also cut draws without a depth test, as
 + * the RSX does. A hit draws the car's shape into its damage picture with the distance from the hit as depth, and relies on
 + * those planes: without them the far side of the car is scratched too, worst where it is farthest (#142). Draws with a
 + * stencil test stay as they are: the menus' vector font (#83). RSX_CLIP_UNTESTED_LOG=1 lists the draws, once each. */
 +static __attribute__((noinline)) int rsx_clip_untested(const rsx_state* st)
 +{
 +    static int on = -1, log; static u64 seen[256]; static int n;
-+    if (on < 0) { on = ab_switch_parse(getenv("RSX_CLIP_UNTESTED"), 0); log = getenv("RSX_CLIP_UNTESTED_LOG") != NULL; }
++    if (on < 0) { on = ab_switch_parse(getenv("RSX_CLIP_UNTESTED"), 1); log = getenv("RSX_CLIP_UNTESTED_LOG") != NULL; }
 +    if (log && n < 256) {
 +        u32 zs, zo; memcpy(&zs, &st->viewport_scale[2], 4); memcpy(&zo, &st->viewport_offset[2], 4);
 +        const u64 k = ((u64)st->shader_program << 32 | (st->surface_clip_w << 16 ^ st->surface_clip_h)) ^ (u64)zs << 9 ^ (u64)zo << 21 ^ (u64)st->stencil_test_enable << 60 ^ (u64)st->blend_enable << 61;
