@@ -12,13 +12,14 @@
 - **Launcher:** `launcher_update.py`, `player_setup.py` and `launcher_window.py` pass, the first two also without `tar.exe` (`PT5_UNZIP=1`).
 - **Race starts with the debug layer:** 01.04 and 02.11, one and two frames in flight, 8 MB of texture pool: no other error, no lost card. The same with `RSX_TEX_RELEASE_LATE=0`, the known fault, lost the card in the race, and DRED said "no page fault" there: so a report without a page fault does not rule out memory freed too early.
 
-**2026-12-31, `feature/0.9.0`: the lost graphics card at a race start: what is explained, what is not, and a report for the next one. Work in progress: the new report is not built yet.**
+**2026-12-31, `feature/0.9.0`: the lost graphics card at a race start: what is explained, what is not, and a report for the next one.**
 
 - **Windows counts for us:** the System log has an `nvlddmkm` 153 for every lost card on this PC, whatever became of our own logs. Since 2026-12-27 11:08 there is none, with at least 289 runs that reached a race since (239 logs in this worktree, 50 in the #142 thread's). Before that: 2026-12-24 08:05 and 08:25, the car list on 2026-12-25, 2026-12-26 07:38, and the hunt for the entry of 2026-12-27.
 - **2026-12-24 08:25 (02.11, the only one at a race start with breadcrumbs):** the first texture copy of the frame's list read memory that was already freed. The hang of 0.8.7 with one frame in flight left the same trace. Both ways to free a texture or its staging too early are closed (`RSX_TEX_SWEEP_LATE` since 0.8.2, `RSX_TEX_RELEASE_LATE` since 0.8.8). **Hypothesis: the first of them was the cause on 2026-12-24.** It was never brought back on purpose, so it is not proven.
 - **2026-12-26 07:38 (01.04) is NOT explained by that:** the build released late in that mode and waited for the graphics card between frames. No breadcrumbs were taken.
 - **Read and found safe:** the index list is read once and its range comes from that copy, so an unfinished list cannot send the vertex fetch out of its buffer; the interpreters' loops are limited; relative constant reads are masked to 512; the upload thread's lists are waited for.
 - **New (`RSX_DRED`, unset = 2):** page fault tracking and names are always on, without breadcrumbs or draw markers, so a player's debug report names what was freed too early. `0`: as before. `1`: everything, as before. `3`: breadcrumbs without markers.
+- **It costs nothing that can be measured:** crowded Monza, 01.04, no frame limit, three runs each in turn, the first minute: 111.2, 112.2, 110.0 FPS with `RSX_DRED=0` and 111.6, 111.5, 110.9 with it on; the slowest hundredth over 15.2 to 17.8 ms on both sides. So it stays on. A card taken away on purpose (`RSX_FAIL_TEST=remove:5000`) left the `[DRED]` lines in the log.
 
 **2026-12-31, `feature/0.9.0`: a decrypted ISO as the disc (#134) and a launcher that updates itself (#107).**
 
