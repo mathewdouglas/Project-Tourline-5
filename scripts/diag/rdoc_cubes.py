@@ -26,11 +26,12 @@ try:
     for c, t in T.items():
         if not (t.cubemap or t.arraysize == 6): continue   # Vulkan's are not always marked
         u = ctrl.GetUsage(c)
-        l = [acts[x.eventId] for x in u if "Resource" in str(x.usage) and x.eventId in acts]
+        kind = lambda x: str(x.usage).split(".")[-1]
+        l = [acts[x.eventId] for x in u if "Resource" in kind(x) and x.eventId in acts]
         if not l: continue
         used.append(c)
         say("cube %d '%s' %dx%d mips %d %s: read by %d draws" % (int(c), names.get(c, ""), t.width, t.height, t.mips, t.format.Name(), len(l)))
-        say("   written: " + " ".join("%d:%s" % (x.eventId, str(x.usage).split(".")[-1]) for x in u if "Resource" not in str(x.usage))[:900])
+        say("   written: " + " ".join("%d:%s" % (x.eventId, kind(x)) for x in u if "Resource" not in kind(x))[:900])
         by = {}
         for a in l:
             o = T.get(a.outputs[0]) if len(a.outputs) else None

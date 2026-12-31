@@ -10,8 +10,10 @@
 | 01.04, Frame Generation 2x | 115 ms | 101 ms |
 | 01.04, RT Full, DLSS Quality | 121 ms | 115 ms |
 | 01.04, Unlock FPS | 119 ms | 115 ms (`PAD_READ_LATE` only) |
+| 02.11, crowded Monza | 115, 117, 120 ms (1 to 6 pictures of 2,400 more than 25 ms apart) | 109, 109 ms (44 and 60 of them) |
+| 02.11, `PAD_READ_LATE` only | | 114, 115 ms (1 and 1) |
 
-- **`GT5P_SHOW_EARLY` (1; `0` as before, `2` without the even pace, `3` turns it on and off with `GT5P_AB`):** a finished picture was kept until the game's own flip, one refresh later. Now the walker shows it when it reaches a mark behind the last drawing command, at a steady distance (the 95th percentile of the last 128 pictures). Off with Unlock FPS (it held it at 63) and with the 30 FPS cap. When the renderer is still busy at that moment (ray tracing) it stops for 60 to 480 pictures.
+- **`GT5P_SHOW_EARLY` (01.04: 1; 02.11: 0, because of the uneven pictures in the table; `0` as before, `2` without the even pace, `3` turns it on and off with `GT5P_AB`):** a finished picture was kept until the game's own flip, one refresh later. Now the walker shows it when it reaches a mark behind the last drawing command, at a steady distance (the 95th percentile of the last 128 pictures). Off with Unlock FPS (it held it at 63) and with the 30 FPS cap. When the renderer is still busy at that moment (ray tracing) it stops for 60 to 480 pictures.
 - **`PAD_READ_LATE` (1.5 ms; `0` as before):** the thread that reads the controller wakes that much before the game's next step, not at any time in it. About 5 ms, and steadier.
 - **Tried and taken out:** `GT5P_DRAW_LATE`, the game drawing later in the refresh. No gain: it draws an older step on purpose.
 - **`RSX_PICTURE_QUEUE` stays 0:** 114 ms against 115 with Unlock FPS.
@@ -24,6 +26,9 @@
   - Both have the same tiny steps in loud music, always on a boundary of 256 samples: the game's own mixer.
   - The player's version is older than `PS3_SOUND_FIRST` (0.8.13), which puts the sound first when the processor is full. Whether that was it is not known.
 - **The same report, "distorted water" at Autumn Ring Mini:** a lap there and most of one on the long track, filmed on this branch: no water comes into view. A picture is needed. (Arcade > Original: the long track is `-Track 8`, the Mini `-Track 14`.)
+- **#142, points 3 and 5 (building windows show the player's reflections): most likely the game's own way.** `scripts/diag/rdoc_cubes.py` lists which cube maps a captured frame reads. At Special Stage Route 5 (02.11, night) the cube made around the player's car is read by about 470 draws, the cars' and most of the scenery's after them; it shows the lamps and the road around that car, not the car. In a daytime frame from RPCS3 one live cube is read by the cars and by draws after them too, and some scenery has a fixed cube of its own. Not compared: the same track on RPCS3.
+- **#142, point 6 (headlamps that show what is behind the car): not seen.** A replay at Tokyo R246 (02.11) with `RSX_SELF_FAR=40 RSX_SELF_FAR_REPLAY=3 GT5P_AB=8f`, 230 pictures of cars near and far, about a dozen looked at closely: the lamps are right in all of them. Whether the old way was really on in half of them was not checked, so this does not show that the rule of 0.9.0 repaired it.
+- **#142, point 13 (blur discs of the wheels):** the same on RPCS3, a blurred rim over a sharp brake disc.
 - **`RSX_PSO_WAIT_RACE_MS` (40; `4000` as before), found on the way:** a draw into a small target waits for its pipeline, up to 0.5 s each and 4 s a picture. On the track these waits now take at most 40 ms in a second, and targets drawn every picture do not wait. No race above logged such a wait, so this is a precaution and not shown to be the reported stop.
 
 **2026-12-31, `perf/0.9.1-ports`, for 0.9.1: the Killzone 2 and 3 ports read once more (K2XPC 1.2.1, K3XPC 1.2.4, the notes of a fork by BevelTipDrip). Most of it is here already; what is new is measured first. New switches, none built or run yet: `RSX_TEX_HEAP_AHEAD`, `RSX_PICTURE_QUEUE`; tests `PAD_LAG_TEST`, `scripts/test/input_delay.py`, `scripts/diag/rdoc_hidden.py`.**
