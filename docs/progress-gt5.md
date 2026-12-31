@@ -1,5 +1,12 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2027-01-01, `feature/0.9.1`, for 0.9.1: the rays' list of parts was read back from the upload buffer; made in ordinary memory it takes half the time, about 5% more FPS in a crowded start (`RSX_RT_LIST_OWN`).**
+
+- **Where the time went.** `RSX_REPLAYPROF=1` now also splits the `target` stage. Of the 5.8 ms at the start, 4.6 were the pass's list of meshes (`rtm_build`): 2.0 going through the parts, 2.2 finding out whether anything moved. That search compares each part's place with the picture before, and read it from the instance list in the upload buffer. Such memory is not cached, so every read goes to the memory itself.
+- **`RSX_RT_LIST_OWN` (default 1; `0` as before; `3` in turn for tests):** the list is made in ordinary memory and copied over once it is finished. The rays get the same list.
+- **Measured (01.04, Monza, 1440p, RT Full, DLSS Quality).** Two capped races, one each: the search 2.24 to 0.02 ms, the whole replay 11.1 to 9.0 and 10.0 to 8.1 ms at the start, 54 to 56.6 FPS in the first 5 s. One uncapped race with both in turn (`GT5P_AB=8f`): the list 3.36 to 1.71 ms, FPS +5.2% +- 2.0 over the crowded part (203 pairs) and +3.5% +- 1.6 over the whole race (282), CPU cycles a picture -2.1% +- 1.5. No race pictures were taken in these runs.
+- **What is left of the list** is the way through the parts: 0.3 to 2.3 ms with about the same number of parts. Hypothesis: the textures for hits and cut-outs, which are converted there (about 1.4 a picture at the start, and the 1,022 places are full, so they keep being made again). Timers for both are the next run.
+
 **2027-01-01, `feature/0.9.1`, for 0.9.1: what ray tracing costs the replay thread at a crowded start is in one stage, `target`: 4 to 9 ms a picture against 1 to 1.5 without.**
 
 - **Four races** (01.04, Monza, 1440p, DLSS Quality, capped, `RSX_REPLAYPROF=1 RSX_DRAWPROF=1`, one run each, all caches warm), the first 25 to 30 s:

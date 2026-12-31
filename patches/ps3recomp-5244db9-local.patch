@@ -40899,10 +40899,10 @@ index 0000000..94fd7ff
 +}
 diff --git a/libs/video/d3d12/replay.inc b/libs/video/d3d12/replay.inc
 new file mode 100644
-index 0000000..91110c6
+index 0000000..1dac767
 --- /dev/null
 +++ b/libs/video/d3d12/replay.inc
-@@ -0,0 +1,4926 @@
+@@ -0,0 +1,4936 @@
 +/* Part of rsx_d3d12_backend.c: a frame recorded and submitted: the replay. */
 +
 +static void render_frame(void)
@@ -43920,7 +43920,9 @@ index 0000000..91110c6
 +                const D3D12DrawRecord* dr = &FR->draws[d];
 +                while (zq_mi < FR->zq_mark_n && FR->zq_mark[zq_mi].d <= d) zq_cur = FR->zq_mark[zq_mi++].seg;
 +                if (!dr->is_vp) continue;
++                unsigned long long ri_t = rp_on() ? __rdtsc() : 0ull;
 +                pre_wait(d);
++                RI_LAP(RI_WAIT, ri_t);
 +                if (dr->readback) { pre_join(); rb_replay(dr, cur_rt, cur_m, fi); D3D_SD_RESET(); continue; }
 +                if (db_mode == 1 && d == db.cut) { pre_join(); db_copy(&s_db_shown, s_d3d.render_targets[fi], DB_REST, DB_RT); }
 +                /* The reduced-viewport passes (this title's reflection, drawn
@@ -43975,21 +43977,27 @@ index 0000000..91110c6
 +                 * draw: its depth is final, make the frame's vectors. */
 +                if (FR->mv.n && !mv_done && d > FR->mv.last && cur_rt >= 0 && want != cur_rt &&
 +                    s_d3d.off_rt[cur_rt].off == FR->mv.rt_off) {
++                    if (rp_on()) ri_t = __rdtsc();
 +                    pre_join();
++                    RI_LAP(RI_WAIT, ri_t);
 +                    mv_done = 1;
 +                    mv_scene_rt = cur_rt;
 +                    mv_pass(cur_rt, cur_rtz);
++                    RI_LAP(RI_MV, ri_t);
 +                    D3D_SD_RESET();
 +                }
 +                /* [rt] Stage 1 experimental ray tracing (RSX_RT): run right after
 +                 * leaving the 3D scene target (after mv_pass, before DLSS/SMAA/HUD). */
 +                if (FR->ray.ok && !rt_done && d > FR->ray.last && cur_rt >= 0 && want != cur_rt &&
 +                    s_d3d.off_rt[cur_rt].off == FR->ray.rt_off) {
++                    if (rp_on()) ri_t = __rdtsc();
 +                    pre_join();
++                    RI_LAP(RI_WAIT, ri_t);
 +                    rt_done = 1;
 +                    int rtok = 0;
 +                    if (ray_dxr_on()) rtok = ray_dxr_pass(cur_rt, cur_rtz, mv_done);
 +                    if (!rtok) rtok = ray_pass(cur_rt, cur_rtz, mv_done);
++                    RI_LAP(RI_RAYS, ri_t);
 +                    if (rtok) D3D_SD_RESET();
 +                }
 +                /* [dlss] At the scene/HUD boundary draw: evaluate DLAA/DLSS on
@@ -43997,8 +44005,10 @@ index 0000000..91110c6
 +                 * the boundary draw composites the scene + bloom onto display. */
 +                if (mv_done && !dlss_done && d == FR->mv.disp && mv_scene_rt >= 0 &&
 +                    dlss_want_mode() != PT5_UPSCALE_OFF && !s_dlss_disabled && mv_view_px() <= 0.0f) {
++                    if (rp_on()) ri_t = __rdtsc();
 +                    pre_join();
 +                    dlss_done = dlss_eval_frame(mv_scene_rt);
++                    RI_LAP(RI_UPSCALE, ri_t);
 +                    D3D_SD_RESET();
 +                    if (want == cur_rt && cur_rt < 0) {
 +                        s_d3d.cmd_list->lpVtbl->OMSetRenderTargets(
@@ -63068,7 +63078,7 @@ index 4a791bb..6e662bc 100644
      /* Texture */
      void (*bind_texture)(void* userdata, u32 unit, const rsx_texture_state* tex);
 diff --git a/libs/video/rsx_d3d12_backend.c b/libs/video/rsx_d3d12_backend.c
-index 68929ed..b1fe228 100644
+index 68929ed..11aa883 100644
 --- a/libs/video/rsx_d3d12_backend.c
 +++ b/libs/video/rsx_d3d12_backend.c
 @@ -16,31 +16,130 @@
@@ -64639,7 +64649,7 @@ index 68929ed..b1fe228 100644
              fprintf(stderr, "[SUBVP] captured %ux%u from (%u,%u)%c",
                      s_subvp[i].w, s_subvp[i].h, s_subvp[i].x, s_subvp[i].y, 10); }
      }
-@@ -458,22 +1719,862 @@ static u32 s_duck_off = 0;   /* as RESOLVED (what the uploader sees)   */
+@@ -458,22 +1719,875 @@ static u32 s_duck_off = 0;   /* as RESOLVED (what the uploader sees)   */
   * spend an afternoon optimising the wrong loop. */
  static double s_perf_tex = 0.0, s_perf_frame = 0.0, s_perf_vtx = 0.0, s_perf_rf = 0.0;
  static double s_perf_gpu = 0.0, s_perf_pre = 0.0, s_perf_srv = 0.0, s_perf_pso = 0.0;
@@ -64744,13 +64754,21 @@ index 68929ed..b1fe228 100644
 + * out). Also counted: draws issued, pipeline changes, target switches, and
 + * how many issued draws in a row share a pipeline -- the runs an
 + * ExecuteIndirect batch could cover. Timed with the TSC on the replay
-+ * thread only; unset, each probe is one predictable branch. */
++ * thread only; unset, each probe is one predictable branch.
++ * "in target" is what of that stage went to waiting for the texture tables,
++ * motion vectors, the ray tracing pass and the upscaler; "rays" splits the
++ * pass's list of meshes (rtm_build) into its steps, with how many meshes a
++ * frame were new and how many are made again every frame. */
 +enum { RP_TARGET, RP_PSO, RP_STATE, RP_TEX, RP_BIND, RP_DRAW, RP_REST, RP_N };
 +static const char* const s_rp_name[RP_N] = { "target", "pipeline", "state", "textures", "bind", "draw", "rest" };
 +static unsigned long long s_rp[RP_N];
 +static unsigned s_rp_draws, s_rp_pso_changes, s_rp_rt_switches;
 +static unsigned s_rp_runs[6];        /* same-pipeline runs: 1, 2-3, 4-7, 8-15, 16-63, 64+ */
 +static unsigned long long s_rp_run_draws[6];
++enum { RI_WAIT, RI_MV, RI_RAYS, RI_UPSCALE, RI_PARTS, RI_STILL, RI_KEEP, RI_BUILD, RI_TEX, RI_N };
++static const char* const s_ri_name[RI_N] = { "wait", "vectors", "rays", "upscaler", "parts", "moving", "kept", "build", "textures" };
++static unsigned long long s_ri[RI_N];
++static unsigned s_ri_new, s_ri_own;
 +static int rp_on(void)
 +{
 +    static int v = -1;
@@ -64758,6 +64776,7 @@ index 68929ed..b1fe228 100644
 +    return v;
 +}
 +#define RP_LAP(k, t) do { if (rp_on()) { const unsigned long long _n = __rdtsc(); s_rp[k] += _n - (t); (t) = _n; } } while (0)
++#define RI_LAP(k, t) do { if (rp_on()) { const unsigned long long _n = __rdtsc(); s_ri[k] += _n - (t); (t) = _n; } } while (0)
 +static void rp_run_end(unsigned run)
 +{
 +    if (!run) return;
@@ -64784,6 +64803,10 @@ index 68929ed..b1fe228 100644
 +            s_rp_runs[0] / frames, s_rp_run_draws[0] / frames, s_rp_runs[1] / frames, s_rp_run_draws[1] / frames,
 +            s_rp_runs[2] / frames, s_rp_run_draws[2] / frames, s_rp_runs[3] / frames, s_rp_run_draws[3] / frames,
 +            s_rp_runs[4] / frames, s_rp_run_draws[4] / frames, s_rp_runs[5] / frames, s_rp_run_draws[5] / frames, 10);
++    fprintf(stderr, "[replayprof] in target:");
++    for (int k = 0; k < RI_N; k++) fprintf(stderr, "%s %s %.2f", k == RI_PARTS ? " | rays:" : "", s_ri_name[k], (double)s_ri[k] / tsc_per_ms / frames);
++    fprintf(stderr, ", %.1f new meshes, %.1f made every frame%c", s_ri_new / frames, s_ri_own / frames, 10);
++    memset(s_ri, 0, sizeof s_ri); s_ri_new = s_ri_own = 0;
 +    memset(s_rp, 0, sizeof s_rp); memset(s_rp_runs, 0, sizeof s_rp_runs); memset(s_rp_run_draws, 0, sizeof s_rp_run_draws);
 +    s_rp_draws = s_rp_pso_changes = s_rp_rt_switches = 0;
 +    t0 = now; tsc0 = tsc; q0 = q; f0 = s_d3d.frame_count;
@@ -65502,7 +65525,7 @@ index 68929ed..b1fe228 100644
  /* DBG_LOCK: running clip-space centroid of the tracked mesh (RSX_DBG_VTX's
   * texture), so the debug camera can follow it. The ducks are driven by the
   * physics sim and drift every frame, so a fixed DBG_CENTER loses them as soon
-@@ -486,6207 +2587,369 @@ static int   s_lock_valid = 0;
+@@ -486,6207 +2600,369 @@ static int   s_lock_valid = 0;
  static double s_lock_sx = 0.0, s_lock_sy = 0.0;
  static u32    s_lock_n  = 0;
  
@@ -72033,7 +72056,7 @@ index 68929ed..b1fe228 100644
      MSG msg;
      while (PeekMessageA(&msg, NULL, 0, 0, PM_REMOVE)) {
          if (msg.message == WM_QUIT) return -1;
-@@ -6698,9 +2961,11 @@ int rsx_d3d12_backend_pump_messages(void)
+@@ -6698,9 +2974,11 @@ int rsx_d3d12_backend_pump_messages(void)
  
  void rsx_d3d12_backend_present(void)
  {
@@ -72046,7 +72069,7 @@ index 68929ed..b1fe228 100644
      s_dbg_clears_since_present = 0;
  
      /* Once frame-boundary presents are active (d3d12_clear presents each
-@@ -6709,8 +2974,22 @@ void rsx_d3d12_backend_present(void)
+@@ -6709,8 +2987,22 @@ void rsx_d3d12_backend_present(void)
       * that partial present right after the FIFO ring recycle was the visible
       * blink. Keep the ticker present solely as the boot-time fallback (before
       * the first framed clear arrives). */
@@ -72071,7 +72094,7 @@ index 68929ed..b1fe228 100644
  
      /* Same display gate as d3d12_present: a batch of offscreen pass work only
       * (render-to-texture) keeps accumulating until its composite arrives.
-@@ -6718,9 +2997,12 @@ void rsx_d3d12_backend_present(void)
+@@ -6718,9 +3010,12 @@ void rsx_d3d12_backend_present(void)
       * empty present is a flip/drain race and wipes the screen for a frame
       * (wave: black flashes and layout flicker between frames). */
      static int s_seen_content = 0;
@@ -72087,7 +72110,7 @@ index 68929ed..b1fe228 100644
              has_display = 1;
              break;
          }
-@@ -6729,7 +3011,7 @@ void rsx_d3d12_backend_present(void)
+@@ -6729,7 +3024,7 @@ void rsx_d3d12_backend_present(void)
        if (gfb < 0) { const char* e = getenv("GCM_GUEST_FB"); gfb = e ? 1 : 0; }
        if (gfb) has_display = 1; }
      if (s_composite_src) has_display = 1;
@@ -72096,7 +72119,7 @@ index 68929ed..b1fe228 100644
  
      /* VP_SUBMIT=<N>: has_display gates render_frame() entirely, so a batch whose
       * records all target an OFFSCREEN rt (rt_off != 0) presents without ever
-@@ -6737,26 +3019,26 @@ void rsx_d3d12_backend_present(void)
+@@ -6737,26 +3032,26 @@ void rsx_d3d12_backend_present(void)
       * reads as "nothing rasterizes" from every downstream check. */
      { static int cap = -1, n = 0;
        if (cap < 0) { const char* e = getenv("VP_SUBMIT"); cap = e ? atoi(e) : 0; }
@@ -72133,7 +72156,7 @@ index 68929ed..b1fe228 100644
              }
              /* The execution loop skips anything without is_vp, so a batch full
               * of !is_vp records is counted, gated and then never drawn. */
-@@ -6767,7 +3049,7 @@ void rsx_d3d12_backend_present(void)
+@@ -6767,7 +3062,7 @@ void rsx_d3d12_backend_present(void)
            fprintf(stderr, "%c", 10); }
          fprintf(stderr, "[PRESENTGATE] records=%u onscreen=%u offscreen=%u clears=%u"
                          " has_display=%d seen_content=%d -> render_frame=%s\n",
@@ -72142,7 +72165,7 @@ index 68929ed..b1fe228 100644
                  s_seen_content, (s_d3d.initialized && has_display) ? "YES" : "SKIPPED"); } }
  
      /* Execute the batch whenever it has draws. Gating the whole call on
-@@ -6775,17 +3057,20 @@ void rsx_d3d12_backend_present(void)
+@@ -6775,17 +3070,20 @@ void rsx_d3d12_backend_present(void)
       * offscreen surface -- was DISCARDED rather than deferred, so the texture
       * it produces was never written and whatever sampled it later read an
       * empty resource. Only the Present needs onscreen content. */
@@ -72166,7 +72189,7 @@ index 68929ed..b1fe228 100644
  #else /* !_WIN32 */
  
  #include <ps3emu/ps3types.h>   /* u32 (header includes above are inside the _WIN32 guard) */
-@@ -6799,7 +3084,37 @@ int rsx_d3d12_backend_init(u32 w, u32 h, const char* t)
+@@ -6799,7 +3097,37 @@ int rsx_d3d12_backend_init(u32 w, u32 h, const char* t)
      return -1;
  }
  void rsx_d3d12_backend_shutdown(void) {}
@@ -79119,10 +79142,10 @@ index 0000000..e1d5a52
 +#endif
 diff --git a/libs/video/rsx_rt_dxr.h b/libs/video/rsx_rt_dxr.h
 new file mode 100644
-index 0000000..f998cea
+index 0000000..d06f424
 --- /dev/null
 +++ b/libs/video/rsx_rt_dxr.h
-@@ -0,0 +1,4941 @@
+@@ -0,0 +1,4944 @@
 +/*
 + * Stage 2+ Experimental Hardware DXR 1.1 Ray Tracing (RSX_RT=3).
 + *
@@ -83959,6 +83982,9 @@ index 0000000..f998cea
 +                    "%.0f new tris a frame, %u flushes, %u draws waited; %u more out of view, %u measured, %u turning; replay %.2f ms\n",
 +                    s_rtm.ninst, s_rtm.tris_kept, s_rtm.tris_dyn, s_rtm.nmesh, s_rtm.pool_tris, s_rtm.pool_bytes / 1048576.0,
 +                    s_rtm.tris_new / rn, s_rtm.flushes, s_rtm.waiting, s_rtm.kept_out, s_rtm.nkeep, s_rtt.spinning, (double)s_rtm.ticks * 1000.0 / (double)f.QuadPart / rn);
++        if (rtm_on() && s_rtm.own_n[0] && s_rtm.own_n[1])
++            fprintf(stderr, "[dxr-mesh] so far, list in the upload buffer %.3f ms, own list %.3f ms\n",
++                    (double)s_rtm.own_ticks[0] * 1000.0 / (double)f.QuadPart / s_rtm.own_n[0], (double)s_rtm.own_ticks[1] * 1000.0 / (double)f.QuadPart / s_rtm.own_n[1]);
 +        if (htx_on()) { u32 used = 0; for (u32 i = 0; i < HTX_SLICES; i++) used += s_htx.t[i].off && s_htx.t[i].word;
 +            fprintf(stderr, "[dxr-tex] %u textures for hits held, %u made, %u refused, %u waited\n", used, s_htx.made, s_htx.refused, s_htx.late);
 +            s_htx.late = 0; }
@@ -84611,10 +84637,10 @@ index 0000000..5442f74
 +#endif
 diff --git a/libs/video/rsx_rt_mesh.h b/libs/video/rsx_rt_mesh.h
 new file mode 100644
-index 0000000..49d41cb
+index 0000000..152150b
 --- /dev/null
 +++ b/libs/video/rsx_rt_mesh.h
-@@ -0,0 +1,1146 @@
+@@ -0,0 +1,1171 @@
 +/* RSX_RT_MESH (on with RSX_RT_FIX; =0 the older copied triangles): the scene
 + * for hardware ray tracing as one structure per mesh.
 + *
@@ -84717,6 +84743,8 @@ index 0000000..49d41cb
 +    D3D12_RAYTRACING_GEOMETRY_DESC newg[RTM_DRAWS];
 +    struct { u64 va, scratch; } newb[RTM_DRAWS];
 +    u32 dyn_i[RTM_DYN_GEOMS];
++    D3D12_RAYTRACING_INSTANCE_DESC list[RTM_DRAWS];      /* RSX_RT_LIST_OWN */
++    u64 own_ticks[2]; u32 own_n[2];                      /* =3: the time with it off and on */
 +    RtmTurnState rtt;
 +} RsxRtmState;
 +static RsxRtmState* s_rtm_ptr;
@@ -84740,6 +84768,18 @@ index 0000000..49d41cb
 +    static int v = -1;
 +    if (v < 0) v = ray_fix_on() && rt_env_int("RSX_RT_MESH", 1);
 +    return v;
++}
++
++/* RSX_RT_LIST_OWN (default 1; 0 as before; 3 turns it on and off for tests, GT5P_AB): the list of the scene's parts is
++ * made in ordinary memory and copied to the graphics card's when it is finished. It was made in the upload buffer, and
++ * finding out what moved reads every part back from it, some of them many times: that memory is not cached, so each
++ * read went to the memory itself. */
++extern volatile int g_ps3_ab;
++static int rtm_list_own(void)
++{
++    static int v = -1;
++    if (v < 0) v = rt_env_int("RSX_RT_LIST_OWN", 1);
++    return v == 3 ? g_ps3_ab != 0 : v != 0;
 +}
 +
 +/* RSX_RT_NEW_MESHES (default 192; 0: uncapped RTM_DRAWS): cap separate PREFER_FAST_TRACE BLAS builds
@@ -85481,7 +85521,10 @@ index 0000000..49d41cb
 +    const u32 half = (2u - par) * VRAW_BYTES;          /* where the persistent vertices start, from this frame's half */
 +    const u64 blas_va = s_dxr.blas_stat->lpVtbl->GetGPUVirtualAddress(s_dxr.blas_stat);
 +    const u64 scr_va = s_dxr.scratch->lpVtbl->GetGPUVirtualAddress(s_dxr.scratch);
-+    D3D12_RAYTRACING_INSTANCE_DESC* inst = s_dxr.inst_map + (size_t)par * RTM_DRAWS;
++    const int own = rtm_list_own();
++    D3D12_RAYTRACING_INSTANCE_DESC* const inst_gpu = s_dxr.inst_map + (size_t)par * RTM_DRAWS;
++    D3D12_RAYTRACING_INSTANCE_DESC* inst = own ? s_rtm.list : inst_gpu;
++    unsigned long long ri_t = rp_on() ? __rdtsc() : 0ull;
 +    RtmInfo* info = s_rtm.info_map + (size_t)par * RTM_DRAWS;
 +    u32 ninfo = 0, ninst = 0, nnew = 0, ndyn = 0, new_tris = 0, dyn_tris = 0, kept = 0, waiting = 0, bound = 0;
 +    u32* const dyn_i = s_rtm.dyn_i;
@@ -85601,6 +85644,7 @@ index 0000000..49d41cb
 +        kept += tris;
 +    }
 +
++    RI_LAP(RI_PARTS, ri_t);
 +    if (s_live_env && rt_env_int("RSX_RT_ROOM_LOG", 0) > 0) {
 +        for (u32 i = 0; i < ninst; i++)
 +            fprintf(stderr, "[room-in] %u: mask %02X at (%.2f %.2f %.2f) y axis (%.2f %.2f %.2f)\n", i, inst[i].InstanceMask,
@@ -85680,9 +85724,11 @@ index 0000000..49d41cb
 +                ninst, waiting, nnew, new_tris, s_rtm.nmesh, s_rtm.pool_tris >> 10, (u32)(s_rtm.pool_bytes >> 20), s_rtm.flushes);
 +    s_rtm.seen = seen; s_rtm.seen_down = seen_down; s_rtm.seen_world = seen_world;
 +    s_rtm.nupside = nupside; s_rtm.nstill = 0; for (u32 i = 0; i < ninst; i++) if (inst[i].InstanceMask == 0x01) s_rtm.nstill++;
++    RI_LAP(RI_STILL, ri_t);
 +    if (s_rtm.box_n[par]) rtm_box_end(cl, par);
 +    if (rtm_keep_on() && !(rtm_keep_on() == 2 && (s_rtm.frame & 64u)) && FR->ray.has_vp && s_dxr.world_on) rtm_keep(inst, info, &ninst, &ninfo, gen);
 +    s_rtm.kept_out = ninst - drawn;
++    RI_LAP(RI_KEEP, ri_t);
 +    if (new_tris || dyn_tris) {
 +        D3D12_RESOURCE_BARRIER b[3] = {{0}, {0}, {0}};
 +        ID3D12Resource* br[3] = { s_rtm.pos, s_rtm.nrm, s_rtk.uv };
@@ -85739,6 +85785,8 @@ index 0000000..49d41cb
 +        ub[0].UAV.pResource = s_dxr.blas_stat; ub[1].UAV.pResource = s_dxr.blas_dyn;
 +        cl->lpVtbl->ResourceBarrier(cl, 2, ub);
 +    }
++    RI_LAP(RI_BUILD, ri_t);
++    if (rp_on()) { s_ri_new += nnew; s_ri_own += ndyn; }
 +    htx_upload(cl, par);
 +    if (s_rtk.n || s_rtk.ngpu) {
 +        for (u32 i = 0; i < s_rtk.n; i++)
@@ -85757,8 +85805,11 @@ index 0000000..49d41cb
 +    }
 +    s_rtm.tris_kept = kept; s_rtm.tris_dyn = dyn_tris; s_rtm.tris_new += new_tris; s_rtm.waiting += waiting;
 +    s_rtm.ninst = ninst - s_rtm.kept_out;      /* of this frame's own draws: dxr_sun_next() tells rooms by it */
++    if (own) memcpy(inst_gpu, inst, ninst * sizeof *inst);
++    RI_LAP(RI_TEX, ri_t);
 +    QueryPerformanceCounter(&t1);
 +    s_rtm.ticks += (u64)(t1.QuadPart - t0.QuadPart);
++    if (g_ps3_ab >= 0) { s_rtm.own_ticks[own] += (u64)(t1.QuadPart - t0.QuadPart); s_rtm.own_n[own]++; }
 +    return ninst;
 +}
 diff --git a/libs/video/rsx_rt_split.h b/libs/video/rsx_rt_split.h

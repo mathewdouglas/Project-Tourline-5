@@ -5,6 +5,10 @@ versions follow [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+
+- **Faster crowded races with ray tracing:** the list of car and track parts that the rays can hit is made in half the time (`RSX_RT_LIST_OWN=0` goes back).
+
 ### Fixed
 
 - **Starting `gt5.exe` by itself opens `tourline5.exe`,** which knows where your game is, instead of stopping with "The game files were not found" (#138, `PT5_HANDOVER=0` goes back). If an antivirus removed `tourline5.exe`, the message says so.
