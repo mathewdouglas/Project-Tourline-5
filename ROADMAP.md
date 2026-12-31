@@ -29,6 +29,7 @@ Not planned for a version yet. Each needs a look at the game's own code first.
 
 - Two maps in a race and a race display whose parts can be moved, resized and hidden: being made for 0.9.0.
 - Pit stops that keep the tyres that are on the car, and refuelling that can be ended early: being made for 0.9.0.
+- A decrypted ISO as the disc (#134) and a launcher that updates itself (#107): being made for 0.9.0.
 
 ---
 

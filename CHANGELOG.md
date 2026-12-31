@@ -11,6 +11,10 @@ versions follow [SemVer](https://semver.org/).
 - **A second map with the whole track,** next to the small one that turns with the car (`F1` > Race display > Part > Map of the whole track; turn it on before a race).
 - **Pit stops:** "Don't Change" in the tire lists keeps the tires that are on the car (`GT5P_PIT_KEEP_TIRES=0` goes back), and Triangle lets you leave at once with the fuel that is in by then. Without new tires or another driver it also ends the wait for the crew: about 2 seconds in the box instead of 11 (`GT5P_PIT_GO=0` goes back, `F1` > Controllers has the button).
 
+- **Your disc as an ISO:** the launcher takes a decrypted `.iso` as well as a folder. Nothing is unpacked: the game reads from the image, so it needs no second copy of 20 GB. Encrypted images are refused, and nothing here decrypts one (`PT5_DISC_ISO=0` goes back).
+- **The launcher can update itself:** "Update now" downloads the new version, checks it, puts it in place and starts again. Saves, settings and game data are not touched, and if anything goes wrong you keep the version you have. In the launcher under System > Updates it can also do so by itself; that is off until you turn it on (`PT5_SELF_UPDATE=0` goes back to the download page only). The first version that can be updated this way is this one.
+- **Linux AppImage with every release:** it is built, tested and added to the download page by itself, and RecompLauncher on Linux can use it.
+
 ### Fixed
 
 - Linux (Wine): music no longer stops after about a second (`PS3_FS_READ_FLUSH=1` goes back). Not tested on Linux with this version yet.

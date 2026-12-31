@@ -71,6 +71,7 @@
 #pragma clang diagnostic pop
 #endif
 
+#include "../libs/filesystem/volmap.h"
 extern "C" {
 extern uint8_t* vm_base;
 int cellfs_translate_path(const char* ps3_path, char* host_buf, size_t buf_size);
@@ -175,13 +176,14 @@ struct Entry { uint32_t index, comp, size, seg; bool compressed; };
 
 struct Volume {
     HANDLE h = INVALID_HANDLE_VALUE;
-    uint64_t size = 0, data = 0;
+    uint64_t size = 0, data = 0, base = 0;   /* base: where it starts in the file (a disc image) */
     VolKey key{};
     std::vector<Entry> entries;
     uint32_t ident = 0;   /* CRC-32 of the stored table of contents */
     ~Volume() { if (h != INVALID_HANDLE_VALUE) CloseHandle(h); }
     bool read(uint64_t off, void* buf, uint32_t n) const
     {
+        off += base;
         OVERLAPPED ov{}; ov.Offset = (DWORD)off; ov.OffsetHigh = (DWORD)(off >> 32);
         DWORD got = 0;
         return ReadFile(h, buf, n, &got, &ov) && got == n;
@@ -213,10 +215,17 @@ bool open_volume(Volume& vol, std::string& why)
     char path[1024];
     if (const char* e = getenv("GT5P_GT_VOL"); e && *e) snprintf(path, sizeof path, "%s", e);
     else if (cellfs_translate_path("/dev_bdvd/PS3_GAME/USRDIR/GT.VOL", path, sizeof path) != 0) { why = "no disc mapping"; return false; }
+    volmap_record in{};   /* the disc is an image: GT.VOL's place in it (libs/filesystem/volmap.h) */
+    const bool image = volmap_read_record(path, &in) > 0;
+    if (image && cellfs_translate_path(in.volume, path, sizeof path) != 0) { why = "no disc image mapping"; return false; }
     vol.h = CreateFileA(path, GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_FLAG_SEQUENTIAL_SCAN, nullptr);
     if (vol.h == INVALID_HANDLE_VALUE) { why = std::string("cannot open ") + path; return false; }
     LARGE_INTEGER sz; if (!GetFileSizeEx(vol.h, &sz)) { why = "size"; return false; }
     vol.size = (uint64_t)sz.QuadPart;
+    if (image) {
+        if (vol.size != in.volume_size) { why = "the disc image changed"; return false; }
+        vol.base = in.offset; vol.size = in.length;
+    }
 
     /* Key parameters from the player's executable, already in guest memory. */
     const char* ke = getenv("GT5P_DISC_VOLUME_KEY"); if (!ke || !*ke) ke = GT5P_VOLUME_KEY;

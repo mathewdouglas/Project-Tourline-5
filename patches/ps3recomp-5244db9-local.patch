@@ -1,5 +1,5 @@
 diff --git a/CMakeLists.txt b/CMakeLists.txt
-index f843504..3827293 100644
+index f843504e..3827293c 100644
 --- a/CMakeLists.txt
 +++ b/CMakeLists.txt
 @@ -44,6 +44,12 @@ file(GLOB_RECURSE HLE_SOURCES
@@ -45,7 +45,7 @@ index f843504..3827293 100644
  )
 diff --git a/include/ps3emu/chainrec.h b/include/ps3emu/chainrec.h
 new file mode 100644
-index 0000000..65fca3a
+index 00000000..65fca3af
 --- /dev/null
 +++ b/include/ps3emu/chainrec.h
 @@ -0,0 +1,30 @@
@@ -81,7 +81,7 @@ index 0000000..65fca3a
 +#endif
 diff --git a/include/ps3emu/framerec.h b/include/ps3emu/framerec.h
 new file mode 100644
-index 0000000..edfdd5f
+index 00000000..edfdd5fc
 --- /dev/null
 +++ b/include/ps3emu/framerec.h
 @@ -0,0 +1,57 @@
@@ -144,7 +144,7 @@ index 0000000..edfdd5f
 +#endif
 diff --git a/include/ps3emu/geotrace.h b/include/ps3emu/geotrace.h
 new file mode 100644
-index 0000000..451f074
+index 00000000..451f074b
 --- /dev/null
 +++ b/include/ps3emu/geotrace.h
 @@ -0,0 +1,34 @@
@@ -184,7 +184,7 @@ index 0000000..451f074
 +#endif
 diff --git a/include/ps3emu/getenv_cache.h b/include/ps3emu/getenv_cache.h
 new file mode 100644
-index 0000000..36e18e0
+index 00000000..36e18e04
 --- /dev/null
 +++ b/include/ps3emu/getenv_cache.h
 @@ -0,0 +1,24 @@
@@ -214,7 +214,7 @@ index 0000000..36e18e0
 +#endif
 diff --git a/include/ps3emu/log_first.h b/include/ps3emu/log_first.h
 new file mode 100644
-index 0000000..73cba23
+index 00000000..73cba23e
 --- /dev/null
 +++ b/include/ps3emu/log_first.h
 @@ -0,0 +1,13 @@
@@ -232,7 +232,7 @@ index 0000000..73cba23
 +
 +#endif /* PS3RECOMP_LOG_FIRST_H */
 diff --git a/include/ps3emu/milestone.h b/include/ps3emu/milestone.h
-index d5121c6..a57c9f7 100644
+index d5121c6e..a57c9f7a 100644
 --- a/include/ps3emu/milestone.h
 +++ b/include/ps3emu/milestone.h
 @@ -41,6 +41,17 @@
@@ -273,7 +273,7 @@ index d5121c6..a57c9f7 100644
  #endif
 diff --git a/include/ps3emu/pprof.h b/include/ps3emu/pprof.h
 new file mode 100644
-index 0000000..d0c8e61
+index 00000000..d0c8e61a
 --- /dev/null
 +++ b/include/ps3emu/pprof.h
 @@ -0,0 +1,28 @@
@@ -307,7 +307,7 @@ index 0000000..d0c8e61
 +#endif
 diff --git a/include/ps3emu/step2b_diag.h b/include/ps3emu/step2b_diag.h
 new file mode 100644
-index 0000000..21ab930
+index 00000000..21ab9305
 --- /dev/null
 +++ b/include/ps3emu/step2b_diag.h
 @@ -0,0 +1,61 @@
@@ -374,7 +374,7 @@ index 0000000..21ab930
 +#endif
 diff --git a/include/ps3emu/thread_name.h b/include/ps3emu/thread_name.h
 new file mode 100644
-index 0000000..25e3db3
+index 00000000..25e3db33
 --- /dev/null
 +++ b/include/ps3emu/thread_name.h
 @@ -0,0 +1,17 @@
@@ -397,7 +397,7 @@ index 0000000..25e3db3
 +#endif
 diff --git a/include/ps3emu/timeline.h b/include/ps3emu/timeline.h
 new file mode 100644
-index 0000000..5082dbd
+index 00000000..5082dbdd
 --- /dev/null
 +++ b/include/ps3emu/timeline.h
 @@ -0,0 +1,43 @@
@@ -446,7 +446,7 @@ index 0000000..5082dbd
 +#endif
 diff --git a/include/ps3emu/wine_host.h b/include/ps3emu/wine_host.h
 new file mode 100644
-index 0000000..97f8174
+index 00000000..97f81740
 --- /dev/null
 +++ b/include/ps3emu/wine_host.h
 @@ -0,0 +1,96 @@
@@ -548,7 +548,7 @@ index 0000000..97f8174
 +#endif /* PS3EMU_WINE_HOST_H */
 diff --git a/libs/audio/audio_conceal.h b/libs/audio/audio_conceal.h
 new file mode 100644
-index 0000000..a46f35f
+index 00000000..a46f35f7
 --- /dev/null
 +++ b/libs/audio/audio_conceal.h
 @@ -0,0 +1,67 @@
@@ -620,7 +620,7 @@ index 0000000..a46f35f
 +}
 +#endif
 diff --git a/libs/audio/cellAudio.c b/libs/audio/cellAudio.c
-index b51fb7c..ad16424 100644
+index b51fb7c4..ad164249 100644
 --- a/libs/audio/cellAudio.c
 +++ b/libs/audio/cellAudio.c
 @@ -14,7 +14,9 @@
@@ -1797,7 +1797,7 @@ index b51fb7c..ad16424 100644
                  portNum, port->running ? "RUN" : "READY",
                  (u32)port->port_addr, (u32)port->read_idx_addr); }
 diff --git a/libs/codec/cellAdec.c b/libs/codec/cellAdec.c
-index 3da7017..0bbf059 100644
+index 3da70179..0bbf0590 100644
 --- a/libs/codec/cellAdec.c
 +++ b/libs/codec/cellAdec.c
 @@ -97,7 +97,7 @@ static void adec_notify(CellAdecHandle handle, u32 msg_type, s32 msg_data)
@@ -2249,7 +2249,7 @@ index 3da7017..0bbf059 100644
 +    return CELL_OK;
 +}
 diff --git a/libs/codec/cellAdec.h b/libs/codec/cellAdec.h
-index 2282b24..5de0d5b 100644
+index 2282b242..5de0d5bf 100644
 --- a/libs/codec/cellAdec.h
 +++ b/libs/codec/cellAdec.h
 @@ -120,18 +120,23 @@ typedef struct CellAdecCb {
@@ -2289,7 +2289,7 @@ index 2282b24..5de0d5b 100644
  #ifdef __cplusplus
  }
 diff --git a/libs/codec/cellAtrac.c b/libs/codec/cellAtrac.c
-index 6138658..bc42bbd 100644
+index 61386584..bc42bbdb 100644
 --- a/libs/codec/cellAtrac.c
 +++ b/libs/codec/cellAtrac.c
 @@ -24,7 +24,43 @@
@@ -2544,7 +2544,7 @@ index 6138658..bc42bbd 100644
      return CELL_OK;
  }
 diff --git a/libs/codec/cellDmux.c b/libs/codec/cellDmux.c
-index b055385..1e60be3 100644
+index b0553858..1e60be3d 100644
 --- a/libs/codec/cellDmux.c
 +++ b/libs/codec/cellDmux.c
 @@ -1,290 +1,686 @@
@@ -3442,7 +3442,7 @@ index b055385..1e60be3 100644
      return CELL_OK;
  }
 diff --git a/libs/codec/cellDmux.h b/libs/codec/cellDmux.h
-index 8f1ecf3..018a026 100644
+index 8f1ecf39..018a0261 100644
 --- a/libs/codec/cellDmux.h
 +++ b/libs/codec/cellDmux.h
 @@ -1,10 +1,13 @@
@@ -3606,7 +3606,7 @@ index 8f1ecf3..018a026 100644
 -#endif /* PS3RECOMP_CELL_DMUX_H */
 +#endif
 diff --git a/libs/codec/cellPamf.c b/libs/codec/cellPamf.c
-index 1b6275d..1a69444 100644
+index 1b6275d3..1a69444e 100644
 --- a/libs/codec/cellPamf.c
 +++ b/libs/codec/cellPamf.c
 @@ -1,506 +1,480 @@
@@ -4489,7 +4489,7 @@ index 1b6275d..1a69444 100644
 +    return (s32)(to - index);
 +}
 diff --git a/libs/codec/cellPamf.h b/libs/codec/cellPamf.h
-index acf393c..7bbe885 100644
+index acf393ca..7bbe8850 100644
 --- a/libs/codec/cellPamf.h
 +++ b/libs/codec/cellPamf.h
 @@ -1,11 +1,13 @@
@@ -4698,7 +4698,7 @@ index acf393c..7bbe885 100644
 -#endif /* PS3RECOMP_CELL_PAMF_H */
 +#endif
 diff --git a/libs/codec/cellVdec.c b/libs/codec/cellVdec.c
-index 7adbb3e..f907954 100644
+index 7adbb3e0..f9079549 100644
 --- a/libs/codec/cellVdec.c
 +++ b/libs/codec/cellVdec.c
 @@ -1,307 +1,593 @@
@@ -5539,7 +5539,7 @@ index 7adbb3e..f907954 100644
 +    return vd_find(handle) ? CELL_OK : (s32)CELL_VDEC_ERROR_ARG;
 +}
 diff --git a/libs/codec/cellVdec.h b/libs/codec/cellVdec.h
-index e3d1a6a..1cd663d 100644
+index e3d1a6a9..1cd663d7 100644
 --- a/libs/codec/cellVdec.h
 +++ b/libs/codec/cellVdec.h
 @@ -1,10 +1,12 @@
@@ -5683,7 +5683,7 @@ index e3d1a6a..1cd663d 100644
 +#endif
 diff --git a/libs/codec/codec_ffmpeg.c b/libs/codec/codec_ffmpeg.c
 new file mode 100644
-index 0000000..c7a7274
+index 00000000..c7a72740
 --- /dev/null
 +++ b/libs/codec/codec_ffmpeg.c
 @@ -0,0 +1,260 @@
@@ -5949,7 +5949,7 @@ index 0000000..c7a7274
 +#endif
 diff --git a/libs/codec/codec_ffmpeg.h b/libs/codec/codec_ffmpeg.h
 new file mode 100644
-index 0000000..c8a1698
+index 00000000..c8a16985
 --- /dev/null
 +++ b/libs/codec/codec_ffmpeg.h
 @@ -0,0 +1,73 @@
@@ -6028,7 +6028,7 @@ index 0000000..c8a1698
 +#endif
 diff --git a/libs/codec/codec_host.h b/libs/codec/codec_host.h
 new file mode 100644
-index 0000000..e8aa9f7
+index 00000000..e8aa9f7a
 --- /dev/null
 +++ b/libs/codec/codec_host.h
 @@ -0,0 +1,129 @@
@@ -6162,7 +6162,7 @@ index 0000000..e8aa9f7
 +
 +#endif
 diff --git a/libs/filesystem/cellFs.c b/libs/filesystem/cellFs.c
-index 5166a47..bed542c 100644
+index 5166a47d..ddc70b1c 100644
 --- a/libs/filesystem/cellFs.c
 +++ b/libs/filesystem/cellFs.c
 @@ -6,6 +6,7 @@
@@ -6465,7 +6465,7 @@ index 5166a47..bed542c 100644
      if (access == CELL_FS_O_RDONLY) {
          return "rb";
      } else if (access == CELL_FS_O_WRONLY) {
-@@ -404,16 +597,739 @@ static void ensure_parent_dirs(const char* path)
+@@ -404,16 +597,761 @@ static void ensure_parent_dirs(const char* path)
   * File operations
   * -----------------------------------------------------------------------*/
  
@@ -6676,6 +6676,21 @@ index 5166a47..bed542c 100644
 +static void vm_cache_invalidate(const char* host_path) { (void)host_path; }
 +#endif
 +
++/* A record's volume that is a record itself (GT.VOL of a disc read from an
++ * image): rec and vol_host then name the image. 0, or negative (logged). */
++static int vm_nested(volmap_record* rec, char* vol_host, size_t cap)
++{
++    volmap_record outer;
++    int r = volmap_read_record(vol_host, &outer);
++    if (r <= 0) return r;
++    if (volmap_nest(rec, &outer) != 0) return -1;
++    if (translate_path(outer.volume, vol_host, cap) != 0) {
++        fprintf(stderr, "[volmap] no path mapping for the disc image '%s'\n", outer.volume);
++        return -1;
++    }
++    return 0;
++}
++
 +/* 1 when host_path is a record whose volume maps to a host path, 0 when it is
 + * not a record (or records are off), negative when it is a broken record. */
 +static int vm_lookup_ex(const char* host_path, volmap_record* rec, char* vol_host, size_t cap, int* out_verified)
@@ -6707,6 +6722,8 @@ index 5166a47..bed542c 100644
 +                rec->volume, host_path);
 +        return -1;
 +    }
++    if (vm_nested(rec, vol_host, cap) != 0)
++        return -1;
 +#ifdef _WIN32
 +    if (vm_fast_on()) {
 +        uint64_t h = vm_hash_path(host_path);
@@ -6794,7 +6811,7 @@ index 5166a47..bed542c 100644
 +          if ((n < 8 && ++n))
 +              printf("[volmap] Open(fast): fd=%d -> %s [0x%llX, +0x%llX)\n", slot, vol_host,
 +                     (unsigned long long)vr->offset, (unsigned long long)vr->length); }
-+        if (s_open_hook) s_open_hook(guest_path, host_path, vr->offset, vr->length);
++        if (s_open_hook && strncmp(guest_path, "/dev_bdvd/", 10) != 0) s_open_hook(guest_path, host_path, vr->offset - vr->base, vr->length);
 +        return CELL_OK;
 +    }
 +#endif
@@ -6833,7 +6850,7 @@ index 5166a47..bed542c 100644
 +      if ((n < 8 && ++n))
 +          printf("[volmap] Open: fd=%d -> %s [0x%llX, +0x%llX)\n", slot, vol_host,
 +                 (unsigned long long)vr->offset, (unsigned long long)vr->length); }
-+    if (s_open_hook) s_open_hook(guest_path, host_path, vr->offset, vr->length);
++    if (s_open_hook && strncmp(guest_path, "/dev_bdvd/", 10) != 0) s_open_hook(guest_path, host_path, vr->offset - vr->base, vr->length);
 +    return CELL_OK;
 +}
 +
@@ -6918,7 +6935,8 @@ index 5166a47..bed542c 100644
 +#endif
 +}
 +
-+/* After a read of n bytes into guest buf from a non-record descriptor. */
++/* After a read of n bytes into guest buf from a non-record descriptor, or from
++ * a disc file that is a range of the disc's image. */
 +static void vw_note_read(const FsFileSlot* s, u32 buf, u64 n)
 +{
 +    tl_rd.valid = 0;
@@ -6933,15 +6951,16 @@ index 5166a47..bed542c 100644
 +        if (!p) return;
 +        tl_rd.copy = p; tl_rd.cap = (size_t)n;
 +    }
++    s64 end = s->vmap == 2 ? (s64)s->vpos : s->vmap ? vm_tell(s) :
 +#ifdef _MSC_VER
-+    s64 end = (s64)_ftelli64(s->host_fp);
++        (s64)_ftelli64(s->host_fp);
 +#else
-+    s64 end = (s64)ftello(s->host_fp);
++        (s64)ftello(s->host_fp);
 +#endif
 +    if (end < (s64)n) return;
 +    memcpy(tl_rd.copy, gptr((void*)(uintptr_t)buf), (size_t)n);
 +    tl_rd.buf = buf; tl_rd.n = n; tl_rd.voff = (u64)end - n;
-+    tl_rd.vsize = vw_host_size(s->host_fp, 0);
++    tl_rd.vsize = s->vmap ? s->vlen : vw_host_size(s->host_fp, 0);
 +    snprintf(tl_rd.vol, sizeof tl_rd.vol, "%s", s->path);
 +    tl_rd.valid = 1;
 +}
@@ -6956,15 +6975,18 @@ index 5166a47..bed542c 100644
 +    __atomic_add_fetch(&s_vw_flushes, 1, __ATOMIC_RELAXED);
 +    char vol_host[CELL_FS_MAX_FS_PATH_LENGTH];
 +    FILE* vf = NULL;
-+    if (translate_path(s->vw_vol, vol_host, sizeof vol_host) == 0)
++    volmap_record from;   /* the range, in the disc's image when the volume is in one */
++    memset(&from, 0, sizeof from);
++    from.offset = s->vw_base; from.length = s->vw_len; from.volume_size = s->vw_vsize;
++    if (translate_path(s->vw_vol, vol_host, sizeof vol_host) == 0 && vm_nested(&from, vol_host, sizeof vol_host) == 0)
 +        vf = fopen(vol_host, "rb");
 +#ifdef _MSC_VER
 +    s64 keep = (s64)_ftelli64(s->host_fp);
-+    int ok = vf && _fseeki64(vf, (__int64)s->vw_base, SEEK_SET) == 0
++    int ok = vf && _fseeki64(vf, (__int64)from.offset, SEEK_SET) == 0
 +                && _fseeki64(s->host_fp, 0, SEEK_SET) == 0;
 +#else
 +    s64 keep = (s64)ftello(s->host_fp);
-+    int ok = vf && fseeko(vf, (off_t)s->vw_base, SEEK_SET) == 0
++    int ok = vf && fseeko(vf, (off_t)from.offset, SEEK_SET) == 0
 +                && fseeko(s->host_fp, 0, SEEK_SET) == 0;
 +#endif
 +    const size_t csz = 1u << 20;
@@ -7205,7 +7227,7 @@ index 5166a47..bed542c 100644
      if (translate_path(gpath(path), host_path, sizeof(host_path)) != 0) {
          /* gpath(), not the raw parameter: `path` is a GUEST address, and
           * printing it as a host string faults. The failure path was
-@@ -421,12 +1337,55 @@ s32 cellFsOpen(const char* path, s32 flags, CellFsFd* fd, const void* arg, u64 s
+@@ -421,12 +1359,55 @@ s32 cellFsOpen(const char* path, s32 flags, CellFsFd* fd, const void* arg, u64 s
          printf("[cellFs] Open: no path mapping for '%s'\n", gpath(path));
          return (s32)CELL_ENOENT;
      }
@@ -7261,7 +7283,7 @@ index 5166a47..bed542c 100644
      const char* mode = flags_to_mode(flags);
      FILE* fp = fopen(host_path, mode);
  
-@@ -459,6 +1418,9 @@ s32 cellFsOpen(const char* path, s32 flags, CellFsFd* fd, const void* arg, u64 s
+@@ -459,6 +1440,9 @@ s32 cellFsOpen(const char* path, s32 flags, CellFsFd* fd, const void* arg, u64 s
  
      *(CellFsFd*)gptr(fd) = (CellFsFd)ps3_bswap32((u32)slot);   /* guest reads the fd big-endian */
      printf("[cellFs] Open: fd=%d -> '%s'\n", slot, host_path);
@@ -7271,7 +7293,7 @@ index 5166a47..bed542c 100644
      return CELL_OK;
  }
  
-@@ -467,13 +1429,43 @@ s32 cellFsClose(CellFsFd fd)
+@@ -467,13 +1451,43 @@ s32 cellFsClose(CellFsFd fd)
  {
      printf("[cellFs] Close(fd=%d)\n", fd);
  
@@ -7319,7 +7341,7 @@ index 5166a47..bed542c 100644
      s_files[fd].in_use = 0;
  
      return CELL_OK;
-@@ -490,17 +1482,67 @@ s32 cellFsRead(CellFsFd fd, void* buf, u64 nbytes, u64* nread)
+@@ -490,17 +1504,69 @@ s32 cellFsRead(CellFsFd fd, void* buf, u64 nbytes, u64* nread)
  
      u64 bytes_read = 0;
  
@@ -7342,6 +7364,8 @@ index 5166a47..bed542c 100644
 +        if (want) {
 +            bytes_read = vvol_read_at(s_files[fd].vvol_h, s_files[fd].vbase + s_files[fd].vpos, gptr(buf), want);
 +            s_files[fd].vpos += bytes_read;
++            if (strncmp(s_files[fd].path, "/dev_bdvd/", 10) == 0)   /* a disc in an image */
++                vw_note_read(&s_files[fd], (u32)(uintptr_t)buf, bytes_read);
 +        }
 +    } else
 +#endif
@@ -7379,7 +7403,7 @@ index 5166a47..bed542c 100644
 +        }
 +        vm_pages_ready(vm_base, (u32)(uintptr_t)buf, want);
 +        bytes_read = want ? (u64)fread(gptr(buf), 1, (size_t)want, s_files[fd].host_fp) : 0;
-+        if (!s_files[fd].vmap)
++        if (!s_files[fd].vmap || strncmp(s_files[fd].path, "/dev_bdvd/", 10) == 0)
 +            vw_note_read(&s_files[fd], (u32)(uintptr_t)buf, bytes_read);
      }
  
@@ -7389,7 +7413,7 @@ index 5166a47..bed542c 100644
            { printf("[cellFs] Read(fd=%d, buf=0x%08X, %llu bytes) -> %llu", fd,
                     (uint32_t)(uintptr_t)buf,
                     (unsigned long long)nbytes, (unsigned long long)bytes_read);
-@@ -515,6 +1557,37 @@ s32 cellFsRead(CellFsFd fd, void* buf, u64 nbytes, u64* nread)
+@@ -515,6 +1581,37 @@ s32 cellFsRead(CellFsFd fd, void* buf, u64 nbytes, u64* nread)
              }
              printf("\n"); } }
  
@@ -7427,7 +7451,7 @@ index 5166a47..bed542c 100644
      if (nread)
          *(u64*)gptr(nread) = ps3_bswap64(bytes_read);
  
-@@ -532,9 +1605,40 @@ s32 cellFsWrite(CellFsFd fd, const void* buf, u64 nbytes, u64* nwrite)
+@@ -532,9 +1629,40 @@ s32 cellFsWrite(CellFsFd fd, const void* buf, u64 nbytes, u64* nwrite)
  
      u64 bytes_written = 0;
  
@@ -7468,7 +7492,7 @@ index 5166a47..bed542c 100644
      }
  
      if (nwrite)
-@@ -549,7 +1653,33 @@ s32 cellFsLseek(CellFsFd fd, s64 offset, s32 whence, u64* pos)
+@@ -549,7 +1677,33 @@ s32 cellFsLseek(CellFsFd fd, s64 offset, s32 whence, u64* pos)
      if (fd < 0 || fd >= MAX_OPEN_FILES || !s_files[fd].in_use)
          return CELL_FS_ERROR_EBADF;
  
@@ -7503,7 +7527,7 @@ index 5166a47..bed542c 100644
          int host_whence = SEEK_SET;
          if (whence == CELL_FS_SEEK_CUR) host_whence = SEEK_CUR;
          if (whence == CELL_FS_SEEK_END) host_whence = SEEK_END;
-@@ -585,11 +1715,29 @@ s32 cellFsFstat(CellFsFd fd, CellFsStat* sb)
+@@ -585,11 +1739,29 @@ s32 cellFsFstat(CellFsFd fd, CellFsStat* sb)
      CellFsStat* sbh = (CellFsStat*)gptr(sb);
      if (!sbh) return CELL_EFAULT;
  
@@ -7533,7 +7557,7 @@ index 5166a47..bed542c 100644
              fill_cellfs_stat(sbh, &hst);
              return CELL_OK;
          }
-@@ -597,6 +1745,8 @@ s32 cellFsFstat(CellFsFd fd, CellFsStat* sb)
+@@ -597,6 +1769,8 @@ s32 cellFsFstat(CellFsFd fd, CellFsStat* sb)
          int file_no = fileno(s_files[fd].host_fp);
          HOST_STAT_T hst;
          if (HOST_FSTAT(file_no, &hst) == 0) {
@@ -7542,7 +7566,7 @@ index 5166a47..bed542c 100644
              fill_cellfs_stat(sbh, &hst);
              return CELL_OK;
          }
-@@ -615,6 +1765,7 @@ s32 cellFsFstat(CellFsFd fd, CellFsStat* sb)
+@@ -615,6 +1789,7 @@ s32 cellFsFstat(CellFsFd fd, CellFsStat* sb)
  s32 cellFsStat(const char* path, CellFsStat* sb)
  {
      printf("[cellFs] Stat(path='%s')\n", gpath(path) ? gpath(path) : "<null>");
@@ -7550,7 +7574,7 @@ index 5166a47..bed542c 100644
  
      if (!path || !sb)
          return CELL_EFAULT;
-@@ -622,13 +1773,26 @@ s32 cellFsStat(const char* path, CellFsStat* sb)
+@@ -622,13 +1797,26 @@ s32 cellFsStat(const char* path, CellFsStat* sb)
      char host_path[CELL_FS_MAX_FS_PATH_LENGTH];
      if (translate_path(gpath(path), host_path, sizeof(host_path)) != 0)
          return (s32)CELL_ENOENT;
@@ -7577,7 +7601,7 @@ index 5166a47..bed542c 100644
      /* Fill a host-local struct, then copy into guest memory: `sb` is a guest
       * address, so fill_cellfs_stat writing through it directly faults. */
      {
-@@ -655,6 +1819,13 @@ s32 cellFsTruncate(const char* path, u64 size)
+@@ -655,6 +1843,13 @@ s32 cellFsTruncate(const char* path, u64 size)
      if (translate_path(gpath(path), host_path, sizeof(host_path)) != 0)
          return (s32)CELL_ENOENT;
  
@@ -7591,7 +7615,7 @@ index 5166a47..bed542c 100644
  #ifdef _WIN32
      HANDLE hFile = CreateFileA(host_path, GENERIC_WRITE, 0, NULL,
                                 OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
-@@ -682,7 +1853,11 @@ s32 cellFsFtruncate(CellFsFd fd, u64 size)
+@@ -682,7 +1877,11 @@ s32 cellFsFtruncate(CellFsFd fd, u64 size)
      if (fd < 0 || fd >= MAX_OPEN_FILES || !s_files[fd].in_use)
          return CELL_FS_ERROR_EBADF;
  
@@ -7603,7 +7627,7 @@ index 5166a47..bed542c 100644
          fflush(s_files[fd].host_fp);
  #ifdef _WIN32
          int file_no = _fileno(s_files[fd].host_fp);
-@@ -696,6 +1871,41 @@ s32 cellFsFtruncate(CellFsFd fd, u64 size)
+@@ -696,6 +1895,41 @@ s32 cellFsFtruncate(CellFsFd fd, u64 size)
      return CELL_OK;
  }
  
@@ -7645,7 +7669,7 @@ index 5166a47..bed542c 100644
  /* NID: 0xC1C507E7 */
  s32 cellFsGetBlockSize(const char* path, u64* sector_size, u64* block_size)
  {
-@@ -735,6 +1945,25 @@ s32 cellFsGetFreeSize(const char* path, u32* block_size, u64* free_block_count)
+@@ -735,6 +1969,25 @@ s32 cellFsGetFreeSize(const char* path, u32* block_size, u64* free_block_count)
      }
  #endif
  
@@ -7671,7 +7695,7 @@ index 5166a47..bed542c 100644
      if (free_block_count) vm_write64((u32)(uintptr_t)free_block_count, free_blocks);
  
      return CELL_OK;
-@@ -869,7 +2098,32 @@ s32 cellFsClosedir(CellFsDir fd)
+@@ -869,7 +2122,32 @@ s32 cellFsClosedir(CellFsDir fd)
  {
      printf("[cellFs] Closedir(fd=%d)\n", fd);
  
@@ -7705,7 +7729,7 @@ index 5166a47..bed542c 100644
          return CELL_FS_ERROR_EBADF;
  
  #ifdef _WIN32
-@@ -926,6 +2180,7 @@ s32 cellFsRename(const char* from, const char* to)
+@@ -926,6 +2204,7 @@ s32 cellFsRename(const char* from, const char* to)
      char host_from[CELL_FS_MAX_FS_PATH_LENGTH];
      char host_to[CELL_FS_MAX_FS_PATH_LENGTH];
  
@@ -7713,7 +7737,7 @@ index 5166a47..bed542c 100644
      if (translate_path(gpath(from), host_from, sizeof(host_from)) != 0)
          return (s32)CELL_ENOENT;
      if (translate_path(gpath(to), host_to, sizeof(host_to)) != 0)
-@@ -933,6 +2188,23 @@ s32 cellFsRename(const char* from, const char* to)
+@@ -933,6 +2212,23 @@ s32 cellFsRename(const char* from, const char* to)
  
      ensure_parent_dirs(host_to);
  
@@ -7737,7 +7761,7 @@ index 5166a47..bed542c 100644
      if (rename(host_from, host_to) != 0) {
          printf("[cellFs] Rename: rename('%s', '%s') failed: %s\n",
                 host_from, host_to, strerror(errno));
-@@ -954,6 +2226,7 @@ s32 cellFsUnlink(const char* path)
+@@ -954,6 +2250,7 @@ s32 cellFsUnlink(const char* path)
      if (translate_path(gpath(path), host_path, sizeof(host_path)) != 0)
          return (s32)CELL_ENOENT;
  
@@ -7746,7 +7770,7 @@ index 5166a47..bed542c 100644
          printf("[cellFs] Unlink: remove('%s') failed: %s\n", host_path, strerror(errno));
          return (s32)CELL_ENOENT;
 diff --git a/libs/filesystem/cellFs.h b/libs/filesystem/cellFs.h
-index a6262c9..160d907 100644
+index a6262c94..160d907d 100644
 --- a/libs/filesystem/cellFs.h
 +++ b/libs/filesystem/cellFs.h
 @@ -127,6 +127,10 @@ void cellfs_add_path_mapping(const char* ps3_prefix, const char* host_path);
@@ -7771,10 +7795,10 @@ index a6262c9..160d907 100644
  s32 cellFsGetBlockSize(const char* path, u64* sector_size, u64* block_size);
 diff --git a/libs/filesystem/volmap.c b/libs/filesystem/volmap.c
 new file mode 100644
-index 0000000..5488a2a
+index 00000000..44ef5a3a
 --- /dev/null
 +++ b/libs/filesystem/volmap.c
-@@ -0,0 +1,195 @@
+@@ -0,0 +1,208 @@
 +/* volmap.c -- see volmap.h. */
 +#include "volmap.h"
 +
@@ -7893,6 +7917,19 @@ index 0000000..5488a2a
 +    return 1;
 +}
 +
++int volmap_nest(volmap_record* rec, const volmap_record* outer)
++{
++    if (rec->volume_size != outer->length || rec->offset + rec->length > outer->length) {
++        vm_log("the volume inside the disc image is not the record's", rec->volume);
++        return -1;
++    }
++    rec->offset += outer->offset;
++    rec->base = outer->offset;
++    rec->volume_size = outer->volume_size;
++    memcpy(rec->volume, outer->volume, VOLMAP_PATH_MAX);
++    return 0;
++}
++
 +int volmap_check(FILE* vol, const volmap_record* rec, int full)
 +{
 +    if (VM_SEEK_END(vol) != 0 || (uint64_t)VM_TELL(vol) != rec->volume_size) {
@@ -7907,7 +7944,7 @@ index 0000000..5488a2a
 +        vm_log("volume bytes differ from the record's", rec->volume);
 +        return -2;
 +    }
-+    if (full) {
++    if (full && !(rec->crc & VOLMAP_NO_CRC)) {
 +        uint32_t h = 0;
 +        uint64_t left = rec->length;
 +        uint8_t* p = (uint8_t*)malloc(1 << 20);
@@ -7953,7 +7990,7 @@ index 0000000..5488a2a
 +    fclose(vol);
 +    ok = ok && fflush(out) == 0;
 +    ok = (fclose(out) == 0) && ok;
-+    if (ok && h != (uint32_t)rec->crc) {
++    if (ok && !(rec->crc & VOLMAP_NO_CRC) && h != (uint32_t)rec->crc) {
 +        vm_log("materialize: range hash differs from the record's", host_path);
 +        ok = 0;
 +    }
@@ -7972,10 +8009,10 @@ index 0000000..5488a2a
 +}
 diff --git a/libs/filesystem/volmap.h b/libs/filesystem/volmap.h
 new file mode 100644
-index 0000000..6baab80
+index 00000000..06c8afb4
 --- /dev/null
 +++ b/libs/filesystem/volmap.h
-@@ -0,0 +1,88 @@
+@@ -0,0 +1,98 @@
 +/* volmap.h -- installed files kept as records of a byte range of a game volume.
 + *
 + * GT5's first-boot install copies entries of the disc's GT.VOL into
@@ -7994,6 +8031,10 @@ index 0000000..6baab80
 + * No keys and no parsing of the volume's (encrypted) table of contents are
 + * involved: the converter matches bytes.
 + *
++ * A disc read from an image (.iso) uses the same records: each large file of
++ * the disc folder is one, with the image as its volume. The volume of an
++ * installed file is then a record itself; cellFs.c follows that one step.
++ *
 + * PS3_FS_VOLMAP=0 treats records as plain files (diagnostic only: the game
 + * then reads 256-byte stubs), 1 (default) serves them, 2 also checks the
 + * whole range's hash on every open.
@@ -8003,7 +8044,7 @@ index 0000000..6baab80
 + *   8   u32 version (1), u32 record size (256)
 + *   16  u64 offset into the volume
 + *   24  u64 length
-+ *   32  u64 CRC-32 (zlib) of the range, in the low 32 bits
++ *   32  u64 CRC-32 (zlib) of the range, in the low 32 bits; VOLMAP_NO_CRC: not known
 + *   40  16 bytes: the range's first 16 bytes (fewer if shorter, zero padded)
 + *   56  16 bytes: the range's last 16 bytes
 + *   72  u64 the volume's size when the record was made
@@ -8022,6 +8063,7 @@ index 0000000..6baab80
 +
 +#define VOLMAP_RECORD_SIZE 256
 +#define VOLMAP_PATH_MAX    176
++#define VOLMAP_NO_CRC      (1ull << 32)
 +
 +typedef struct {
 +    uint64_t offset;
@@ -8031,6 +8073,7 @@ index 0000000..6baab80
 +    uint8_t  tail[16];
 +    uint64_t volume_size;
 +    char     volume[VOLMAP_PATH_MAX];   /* guest path */
++    uint64_t base;    /* not stored: where the volume starts in its file (volmap_nest) */
 +} volmap_record;
 +
 +/* 0 off, 1 serve records (default), 2 serve and hash-check every open. */
@@ -8040,6 +8083,10 @@ index 0000000..6baab80
 + * (any ordinary file or a missing one); negative when it carries the record
 + * magic but is malformed (logged). */
 +int volmap_read_record(const char* host_path, volmap_record* rec);
++
++/* rec's volume is the range `outer` of another file: make rec a range of that
++ * file. 0, or negative when they do not belong together. */
++int volmap_nest(volmap_record* rec, const volmap_record* outer);
 +
 +/* Encode rec into out[VOLMAP_RECORD_SIZE]. */
 +void volmap_encode(const volmap_record* rec, uint8_t out[VOLMAP_RECORD_SIZE]);
@@ -8065,7 +8112,7 @@ index 0000000..6baab80
 +
 +#endif /* PS3RECOMP_VOLMAP_H */
 diff --git a/libs/hardware/cellUsbd.c b/libs/hardware/cellUsbd.c
-index c359680..6876693 100644
+index c359680f..6876693d 100644
 --- a/libs/hardware/cellUsbd.c
 +++ b/libs/hardware/cellUsbd.c
 @@ -1,106 +1,782 @@
@@ -8901,7 +8948,7 @@ index c359680..6876693 100644
 +    return CELL_OK;
  }
 diff --git a/libs/hardware/cellUsbd.h b/libs/hardware/cellUsbd.h
-index 6d8dd23..f2f478f 100644
+index 6d8dd233..f2f478fc 100644
 --- a/libs/hardware/cellUsbd.h
 +++ b/libs/hardware/cellUsbd.h
 @@ -1,8 +1,19 @@
@@ -9048,7 +9095,7 @@ index 6d8dd23..f2f478f 100644
  }
 diff --git a/libs/hardware/ps3_dinput_lock.h b/libs/hardware/ps3_dinput_lock.h
 new file mode 100644
-index 0000000..8e7c04e
+index 00000000..8e7c04e6
 --- /dev/null
 +++ b/libs/hardware/ps3_dinput_lock.h
 @@ -0,0 +1,34 @@
@@ -9088,7 +9135,7 @@ index 0000000..8e7c04e
 +#endif
 diff --git a/libs/hardware/wheel.h b/libs/hardware/wheel.h
 new file mode 100644
-index 0000000..f8d6d59
+index 00000000..f8d6d597
 --- /dev/null
 +++ b/libs/hardware/wheel.h
 @@ -0,0 +1,141 @@
@@ -9235,7 +9282,7 @@ index 0000000..f8d6d59
 +#endif /* PS3RECOMP_WHEEL_H */
 diff --git a/libs/hardware/wheel_g27.c b/libs/hardware/wheel_g27.c
 new file mode 100644
-index 0000000..71b8264
+index 00000000..71b8264a
 --- /dev/null
 +++ b/libs/hardware/wheel_g27.c
 @@ -0,0 +1,414 @@
@@ -9655,7 +9702,7 @@ index 0000000..71b8264
 +}
 diff --git a/libs/hardware/wheel_host_win.c b/libs/hardware/wheel_host_win.c
 new file mode 100644
-index 0000000..fefca88
+index 00000000..fefca883
 --- /dev/null
 +++ b/libs/hardware/wheel_host_win.c
 @@ -0,0 +1,1459 @@
@@ -11119,7 +11166,7 @@ index 0000000..fefca88
 +
 +#endif
 diff --git a/libs/input/cellKb.c b/libs/input/cellKb.c
-index 6b4cdbc..e71148c 100644
+index 6b4cdbc7..e71148c5 100644
 --- a/libs/input/cellKb.c
 +++ b/libs/input/cellKb.c
 @@ -279,3 +279,28 @@ s32 cellKbClearBuf(u32 port_no)
@@ -11152,7 +11199,7 @@ index 6b4cdbc..e71148c 100644
 +    return CELL_OK;
 +}
 diff --git a/libs/input/cellKb.h b/libs/input/cellKb.h
-index 49e1390..3f759a9 100644
+index 49e13905..3f759a9a 100644
 --- a/libs/input/cellKb.h
 +++ b/libs/input/cellKb.h
 @@ -152,6 +152,8 @@ s32 cellKbGetInfo(CellKbInfo* info);
@@ -11165,7 +11212,7 @@ index 49e1390..3f759a9 100644
  /* Internal: feed a key event from the host input system */
  void cellKb_keyEvent(u32 port, u16 keycode, int pressed);
 diff --git a/libs/input/cellMouse.c b/libs/input/cellMouse.c
-index 1dc2f95..ede7cdb 100644
+index 1dc2f955..ede7cdb3 100644
 --- a/libs/input/cellMouse.c
 +++ b/libs/input/cellMouse.c
 @@ -10,8 +10,14 @@
@@ -11375,7 +11422,7 @@ index 1dc2f95..ede7cdb 100644
          vm_write8((unsigned long long)info_ea + i, 0);
  
 diff --git a/libs/input/cellPad.c b/libs/input/cellPad.c
-index f2b4c11..18b5293 100644
+index f2b4c119..18b5293e 100644
 --- a/libs/input/cellPad.c
 +++ b/libs/input/cellPad.c
 @@ -4,7 +4,8 @@
@@ -14507,7 +14554,7 @@ index f2b4c11..18b5293 100644
 +    return handle;
 +}
 diff --git a/libs/input/cellPad.h b/libs/input/cellPad.h
-index 89c58ab..74f5188 100644
+index 89c58ab6..74f51887 100644
 --- a/libs/input/cellPad.h
 +++ b/libs/input/cellPad.h
 @@ -158,7 +158,7 @@ typedef struct CellPadPeriphInfo {
@@ -14560,7 +14607,7 @@ index 89c58ab..74f5188 100644
  #endif
 diff --git a/libs/input/ds_feel.h b/libs/input/ds_feel.h
 new file mode 100644
-index 0000000..105b7cc
+index 00000000..105b7ccb
 --- /dev/null
 +++ b/libs/input/ds_feel.h
 @@ -0,0 +1,516 @@
@@ -15082,7 +15129,7 @@ index 0000000..105b7cc
 +#endif
 diff --git a/libs/input/pad_car.h b/libs/input/pad_car.h
 new file mode 100644
-index 0000000..697e410
+index 00000000..697e4108
 --- /dev/null
 +++ b/libs/input/pad_car.h
 @@ -0,0 +1,53 @@
@@ -15141,7 +15188,7 @@ index 0000000..697e410
 +#endif
 diff --git a/libs/input/pad_chords.h b/libs/input/pad_chords.h
 new file mode 100644
-index 0000000..91cb86f
+index 00000000..91cb86f9
 --- /dev/null
 +++ b/libs/input/pad_chords.h
 @@ -0,0 +1,27 @@
@@ -15174,7 +15221,7 @@ index 0000000..91cb86f
 +#endif
 diff --git a/libs/input/pad_haptics.c b/libs/input/pad_haptics.c
 new file mode 100644
-index 0000000..d44fc4c
+index 00000000..d44fc4cc
 --- /dev/null
 +++ b/libs/input/pad_haptics.c
 @@ -0,0 +1,472 @@
@@ -15652,7 +15699,7 @@ index 0000000..d44fc4c
 +#endif
 diff --git a/libs/input/pad_ra_stick.h b/libs/input/pad_ra_stick.h
 new file mode 100644
-index 0000000..fb31ddd
+index 00000000..fb31dddb
 --- /dev/null
 +++ b/libs/input/pad_ra_stick.h
 @@ -0,0 +1,34 @@
@@ -15691,7 +15738,7 @@ index 0000000..fb31ddd
 +
 +#endif
 diff --git a/libs/misc/cellAvconfExt.c b/libs/misc/cellAvconfExt.c
-index 50e6fe8..6cb7488 100644
+index 50e6fe8c..6cb7488c 100644
 --- a/libs/misc/cellAvconfExt.c
 +++ b/libs/misc/cellAvconfExt.c
 @@ -19,6 +19,7 @@ extern u8* vm_base;
@@ -15743,7 +15790,7 @@ index 50e6fe8..6cb7488 100644
      vm_write8(ea + 11, 0);
      vm_write32(ea + 12, 0);
 diff --git a/libs/misc/cellMusicDecode2.c b/libs/misc/cellMusicDecode2.c
-index 2bbff7f..929d65c 100644
+index 2bbff7fc..929d65c0 100644
 --- a/libs/misc/cellMusicDecode2.c
 +++ b/libs/misc/cellMusicDecode2.c
 @@ -74,3 +74,96 @@ s32 cellMusicDecode2SetSelectionContext(const void* ctx)
@@ -15844,7 +15891,7 @@ index 2bbff7f..929d65c 100644
 +    return (s32)MUSIC2_ERROR_NO_ACTIVE_CONTENT;
 +}
 diff --git a/libs/misc/cellMusicDecode2.h b/libs/misc/cellMusicDecode2.h
-index 70d8c7c..6b9f01a 100644
+index 70d8c7c9..6b9f01a4 100644
 --- a/libs/misc/cellMusicDecode2.h
 +++ b/libs/misc/cellMusicDecode2.h
 @@ -44,6 +44,16 @@ s32 cellMusicDecode2GetInfo(CellMusicDecode2Info* info);
@@ -15865,7 +15912,7 @@ index 70d8c7c..6b9f01a 100644
  }
  #endif
 diff --git a/libs/network/cellHttpUtil.c b/libs/network/cellHttpUtil.c
-index 2c557f4..c890d64 100644
+index 2c557f4d..c890d64a 100644
 --- a/libs/network/cellHttpUtil.c
 +++ b/libs/network/cellHttpUtil.c
 @@ -38,167 +38,140 @@ static int is_unreserved(u8 c)
@@ -16220,7 +16267,7 @@ index 2c557f4..c890d64 100644
  }
  
 diff --git a/libs/network/cellHttpUtil.h b/libs/network/cellHttpUtil.h
-index a0d6dce..1f36e9b 100644
+index a0d6dce5..1f36e9b3 100644
 --- a/libs/network/cellHttpUtil.h
 +++ b/libs/network/cellHttpUtil.h
 @@ -27,16 +27,10 @@ extern "C" {
@@ -16254,7 +16301,7 @@ index a0d6dce..1f36e9b 100644
  /* Base64 encode/decode (used for HTTP Basic auth) */
  s32 cellHttpUtilBase64Encode(char* out, u32 outSize,
 diff --git a/libs/network/sceNp.c b/libs/network/sceNp.c
-index 8bb66db..7582d07 100644
+index 8bb66dbb..7582d07b 100644
 --- a/libs/network/sceNp.c
 +++ b/libs/network/sceNp.c
 @@ -9,6 +9,7 @@
@@ -16293,7 +16340,7 @@ index 8bb66db..7582d07 100644
  {
      if (!s_np_initialized)
 diff --git a/libs/network/sceNp.h b/libs/network/sceNp.h
-index ea160aa..789557d 100644
+index ea160aa4..789557de 100644
 --- a/libs/network/sceNp.h
 +++ b/libs/network/sceNp.h
 @@ -126,6 +126,7 @@ s32 sceNpGetMyLanguages(SceNpMyLanguages* langs);
@@ -16305,7 +16352,7 @@ index ea160aa..789557d 100644
  s32 sceNpManagerUnregisterCallback(void);
  s32 sceNpManagerGetNpId(SceNpId* npId);
 diff --git a/libs/network/sysNet.c b/libs/network/sysNet.c
-index 8be6664..524b56d 100644
+index 8be6664a..524b56db 100644
 --- a/libs/network/sysNet.c
 +++ b/libs/network/sysNet.c
 @@ -49,6 +49,7 @@
@@ -16333,7 +16380,7 @@ index 8be6664..524b56d 100644
                       host_recv_flags(flags), (struct sockaddr*)&a, &alen);
          if (n == HOST_SOCKET_ERROR) return host_fail();
 diff --git a/libs/spurs/cellSpurs.c b/libs/spurs/cellSpurs.c
-index 688ff04..0eb65d1 100644
+index 688ff041..0eb65d19 100644
 --- a/libs/spurs/cellSpurs.c
 +++ b/libs/spurs/cellSpurs.c
 @@ -10,11 +10,16 @@
@@ -19162,7 +19209,7 @@ index 688ff04..0eb65d1 100644
      return CELL_OK;
  }
 diff --git a/libs/spurs/cellSpurs.h b/libs/spurs/cellSpurs.h
-index 3023f1b..c68ac8e 100644
+index 3023f1b3..c68ac8e6 100644
 --- a/libs/spurs/cellSpurs.h
 +++ b/libs/spurs/cellSpurs.h
 @@ -268,6 +268,10 @@ s32 cellSpursReadyCountCompareAndSwap(CellSpurs* spurs,
@@ -19178,7 +19225,7 @@ index 3023f1b..c68ac8e 100644
   * Event flag functions
 diff --git a/libs/spurs/spurs_w6_reentry.h b/libs/spurs/spurs_w6_reentry.h
 new file mode 100644
-index 0000000..67f93a9
+index 00000000..67f93a9e
 --- /dev/null
 +++ b/libs/spurs/spurs_w6_reentry.h
 @@ -0,0 +1,155 @@
@@ -19338,7 +19385,7 @@ index 0000000..67f93a9
 +    return sent;
 +}
 diff --git a/libs/sync/cellSync.c b/libs/sync/cellSync.c
-index 8c70d74..9036f9d 100644
+index 8c70d74c..9036f9d5 100644
 --- a/libs/sync/cellSync.c
 +++ b/libs/sync/cellSync.c
 @@ -58,7 +58,7 @@ static int sync_trace(void){ static int v=-1; if(v<0){const char*e=getenv("SYNC_
@@ -19413,7 +19460,7 @@ index 8c70d74..9036f9d 100644
  
  static int sq_push_begin(uint32_t* x0, uint32_t* x4, uint32_t depth, uint32_t* pos)
 diff --git a/libs/system/cellGame.c b/libs/system/cellGame.c
-index 071b9ec..74fc692 100644
+index 071b9ecd..74fc6923 100644
 --- a/libs/system/cellGame.c
 +++ b/libs/system/cellGame.c
 @@ -529,13 +529,29 @@ s32 cellGameDataCheckCreate2(u32 version, const char* dirName, u32 errDialog,
@@ -19451,7 +19498,7 @@ index 071b9ec..74fc692 100644
  }
  
 diff --git a/libs/system/cellRtc.c b/libs/system/cellRtc.c
-index d1e776c..ae6b761 100644
+index d1e776ca..ae6b761e 100644
 --- a/libs/system/cellRtc.c
 +++ b/libs/system/cellRtc.c
 @@ -30,10 +30,19 @@
@@ -19622,7 +19669,7 @@ index d1e776c..ae6b761 100644
 +    return is_leap_year(year) ? 1 : 0;
 +}
 diff --git a/libs/system/cellRtc.h b/libs/system/cellRtc.h
-index 6392ccd..d3ac659 100644
+index 6392ccd4..d3ac6593 100644
 --- a/libs/system/cellRtc.h
 +++ b/libs/system/cellRtc.h
 @@ -51,6 +51,7 @@ typedef CellRtcDateTime CellRtcTime;
@@ -19634,7 +19681,7 @@ index 6392ccd..d3ac659 100644
  s32 cellRtcGetCurrentClockLocalTime(CellRtcDateTime* pClock);
  
 diff --git a/libs/system/cellSaveData.c b/libs/system/cellSaveData.c
-index 79ea8ca..6a86c3d 100644
+index 79ea8cab..6a86c3d0 100644
 --- a/libs/system/cellSaveData.c
 +++ b/libs/system/cellSaveData.c
 @@ -1,520 +1,539 @@
@@ -23097,7 +23144,7 @@ index 79ea8ca..6a86c3d 100644
 +                                funcStat, funcFile, container, NULL);
 +}
 diff --git a/libs/system/cellSysutil.c b/libs/system/cellSysutil.c
-index 252c3e8..8d1b096 100644
+index 252c3e8c..8d1b0963 100644
 --- a/libs/system/cellSysutil.c
 +++ b/libs/system/cellSysutil.c
 @@ -264,16 +264,51 @@ s32 cellSysutilGetSystemParamInt(s32 id, u32 value_ea)
@@ -23203,7 +23250,7 @@ index 252c3e8..8d1b096 100644
  
  s32 cellSysCacheClear(void)
 diff --git a/libs/system/cellUserInfo.c b/libs/system/cellUserInfo.c
-index c5ac35e..4597ddd 100644
+index c5ac35e6..4597ddd8 100644
 --- a/libs/system/cellUserInfo.c
 +++ b/libs/system/cellUserInfo.c
 @@ -6,6 +6,7 @@
@@ -23225,7 +23272,7 @@ index c5ac35e..4597ddd 100644
      return CELL_OK;
  }
 diff --git a/libs/system/sysPrxForUser.c b/libs/system/sysPrxForUser.c
-index f6e4e31..473d86e 100644
+index f6e4e31f..473d86e4 100644
 --- a/libs/system/sysPrxForUser.c
 +++ b/libs/system/sysPrxForUser.c
 @@ -485,7 +485,7 @@ s32 sys_ppu_thread_once(u32 once_ctrl_ea, u32 init_opd)
@@ -23256,7 +23303,7 @@ index f6e4e31..473d86e 100644
      vm_write32(user - 12, 0);                            /* poison: catch double free */
      slot_lock();
 diff --git a/libs/video/cellGcmSys.c b/libs/video/cellGcmSys.c
-index cdb0464..32d6928 100644
+index cdb04646..32d69285 100644
 --- a/libs/video/cellGcmSys.c
 +++ b/libs/video/cellGcmSys.c
 @@ -8,13 +8,26 @@
@@ -25577,7 +25624,7 @@ index cdb0464..32d6928 100644
 +
 +#include "rsx_replay_cap.inc"
 diff --git a/libs/video/cellGcmSys.h b/libs/video/cellGcmSys.h
-index 9684667..6c38015 100644
+index 96846675..6c38015c 100644
 --- a/libs/video/cellGcmSys.h
 +++ b/libs/video/cellGcmSys.h
 @@ -71,8 +71,11 @@ extern "C" {
@@ -25603,7 +25650,7 @@ index 9684667..6c38015 100644
  /* NID: 0xDB23E867 (disambiguation by context) */
  s32 cellGcmUnmapEaIoAddress(u32 ea);
 diff --git a/libs/video/cellResc.c b/libs/video/cellResc.c
-index f039abf..8dc5a4e 100644
+index f039abfc..8dc5a4eb 100644
 --- a/libs/video/cellResc.c
 +++ b/libs/video/cellResc.c
 @@ -204,7 +204,7 @@ s32 cellRescSetConvertAndFlip(s32 index)
@@ -25616,7 +25663,7 @@ index f039abf..8dc5a4e 100644
                   index, nbuf); }
  
 diff --git a/libs/video/cellVideoOut.c b/libs/video/cellVideoOut.c
-index c67a6ea..9ed35f3 100644
+index c67a6eaa..9ed35f37 100644
 --- a/libs/video/cellVideoOut.c
 +++ b/libs/video/cellVideoOut.c
 @@ -9,6 +9,7 @@
@@ -25678,7 +25725,7 @@ index c67a6ea..9ed35f3 100644
      info->availableModeCount = (u8)idx;
 diff --git a/libs/video/d3d12/callbacks.inc b/libs/video/d3d12/callbacks.inc
 new file mode 100644
-index 0000000..766072e
+index 00000000..766072ec
 --- /dev/null
 +++ b/libs/video/d3d12/callbacks.inc
 @@ -0,0 +1,3361 @@
@@ -29045,7 +29092,7 @@ index 0000000..766072e
 +
 diff --git a/libs/video/d3d12/capture.inc b/libs/video/d3d12/capture.inc
 new file mode 100644
-index 0000000..f80d457
+index 00000000..f80d4574
 --- /dev/null
 +++ b/libs/video/d3d12/capture.inc
 @@ -0,0 +1,787 @@
@@ -29838,7 +29885,7 @@ index 0000000..f80d457
 +
 diff --git a/libs/video/d3d12/disc_race.inc b/libs/video/d3d12/disc_race.inc
 new file mode 100644
-index 0000000..f6b3d73
+index 00000000..f6b3d737
 --- /dev/null
 +++ b/libs/video/d3d12/disc_race.inc
 @@ -0,0 +1,880 @@
@@ -30724,7 +30771,7 @@ index 0000000..f6b3d73
 +
 diff --git a/libs/video/d3d12/draw_keys.inc b/libs/video/d3d12/draw_keys.inc
 new file mode 100644
-index 0000000..f9496ea
+index 00000000..f9496ea9
 --- /dev/null
 +++ b/libs/video/d3d12/draw_keys.inc
 @@ -0,0 +1,1044 @@
@@ -31774,7 +31821,7 @@ index 0000000..f9496ea
 +
 diff --git a/libs/video/d3d12/passes.inc b/libs/video/d3d12/passes.inc
 new file mode 100644
-index 0000000..d63e1af
+index 00000000..d63e1aff
 --- /dev/null
 +++ b/libs/video/d3d12/passes.inc
 @@ -0,0 +1,2099 @@
@@ -33879,7 +33926,7 @@ index 0000000..d63e1af
 + * preparation thread, and the walker goes on. */
 diff --git a/libs/video/d3d12/pipeline_lookup.inc b/libs/video/d3d12/pipeline_lookup.inc
 new file mode 100644
-index 0000000..1f0fac3
+index 00000000..1f0fac35
 --- /dev/null
 +++ b/libs/video/d3d12/pipeline_lookup.inc
 @@ -0,0 +1,2919 @@
@@ -36804,7 +36851,7 @@ index 0000000..1f0fac3
 +
 diff --git a/libs/video/d3d12/pipelines.inc b/libs/video/d3d12/pipelines.inc
 new file mode 100644
-index 0000000..94fd7ff
+index 00000000..94fd7ff0
 --- /dev/null
 +++ b/libs/video/d3d12/pipelines.inc
 @@ -0,0 +1,3782 @@
@@ -40592,7 +40639,7 @@ index 0000000..94fd7ff
 +}
 diff --git a/libs/video/d3d12/replay.inc b/libs/video/d3d12/replay.inc
 new file mode 100644
-index 0000000..834e02f
+index 00000000..834e02f4
 --- /dev/null
 +++ b/libs/video/d3d12/replay.inc
 @@ -0,0 +1,4878 @@
@@ -45476,7 +45523,7 @@ index 0000000..834e02f
 +
 diff --git a/libs/video/d3d12/scene.inc b/libs/video/d3d12/scene.inc
 new file mode 100644
-index 0000000..acdc906
+index 00000000..acdc9062
 --- /dev/null
 +++ b/libs/video/d3d12/scene.inc
 @@ -0,0 +1,1831 @@
@@ -47313,7 +47360,7 @@ index 0000000..acdc906
 +
 diff --git a/libs/video/d3d12/shader_cache.inc b/libs/video/d3d12/shader_cache.inc
 new file mode 100644
-index 0000000..4219a23
+index 00000000..4219a23d
 --- /dev/null
 +++ b/libs/video/d3d12/shader_cache.inc
 @@ -0,0 +1,1341 @@
@@ -48660,7 +48707,7 @@ index 0000000..4219a23
 +
 diff --git a/libs/video/d3d12/targets.inc b/libs/video/d3d12/targets.inc
 new file mode 100644
-index 0000000..286676f
+index 00000000..286676f7
 --- /dev/null
 +++ b/libs/video/d3d12/targets.inc
 @@ -0,0 +1,3476 @@
@@ -52142,7 +52189,7 @@ index 0000000..286676f
 +
 diff --git a/libs/video/d3d12/textures.inc b/libs/video/d3d12/textures.inc
 new file mode 100644
-index 0000000..9fbc415
+index 00000000..9fbc415a
 --- /dev/null
 +++ b/libs/video/d3d12/textures.inc
 @@ -0,0 +1,2568 @@
@@ -54716,7 +54763,7 @@ index 0000000..9fbc415
 +
 diff --git a/libs/video/d3d12/upscale.inc b/libs/video/d3d12/upscale.inc
 new file mode 100644
-index 0000000..2f6c5e5
+index 00000000..2f6c5e5e
 --- /dev/null
 +++ b/libs/video/d3d12/upscale.inc
 @@ -0,0 +1,3179 @@
@@ -57901,7 +57948,7 @@ index 0000000..2f6c5e5
 +/* ---- [fg] replay end ---- */
 diff --git a/libs/video/d3d12/window_device.inc b/libs/video/d3d12/window_device.inc
 new file mode 100644
-index 0000000..2d99199
+index 00000000..2d991990
 --- /dev/null
 +++ b/libs/video/d3d12/window_device.inc
 @@ -0,0 +1,1992 @@
@@ -59899,7 +59946,7 @@ index 0000000..2d99199
 +
 diff --git a/libs/video/gcm_2d_fast.h b/libs/video/gcm_2d_fast.h
 new file mode 100644
-index 0000000..217f92b
+index 00000000..217f92b2
 --- /dev/null
 +++ b/libs/video/gcm_2d_fast.h
 @@ -0,0 +1,193 @@
@@ -60098,7 +60145,7 @@ index 0000000..217f92b
 +#endif /* GCM_2D_FAST_H */
 diff --git a/libs/video/rsx_async_prep.h b/libs/video/rsx_async_prep.h
 new file mode 100644
-index 0000000..c9b473c
+index 00000000..c9b473c8
 --- /dev/null
 +++ b/libs/video/rsx_async_prep.h
 @@ -0,0 +1,721 @@
@@ -60824,7 +60871,7 @@ index 0000000..c9b473c
 +#endif /* _WIN32 */
 +#endif /* RSX_ASYNC_PREP_H */
 diff --git a/libs/video/rsx_commands.c b/libs/video/rsx_commands.c
-index d8506de..a560287 100644
+index d8506de1..a5602872 100644
 --- a/libs/video/rsx_commands.c
 +++ b/libs/video/rsx_commands.c
 @@ -15,10 +15,16 @@
@@ -62445,7 +62492,7 @@ index d8506de..a560287 100644
          u32 header = buf[pos++];
          u32 type = (header >> 29) & 0x7;
 diff --git a/libs/video/rsx_commands.h b/libs/video/rsx_commands.h
-index 4a791bb..d0823fa 100644
+index 4a791bb1..d0823fa2 100644
 --- a/libs/video/rsx_commands.h
 +++ b/libs/video/rsx_commands.h
 @@ -93,6 +93,8 @@ extern "C" {
@@ -62560,7 +62607,7 @@ index 4a791bb..d0823fa 100644
      /* Texture */
      void (*bind_texture)(void* userdata, u32 unit, const rsx_texture_state* tex);
 diff --git a/libs/video/rsx_d3d12_backend.c b/libs/video/rsx_d3d12_backend.c
-index 68929ed..b8d8998 100644
+index 68929ed2..b8d8998b 100644
 --- a/libs/video/rsx_d3d12_backend.c
 +++ b/libs/video/rsx_d3d12_backend.c
 @@ -16,31 +16,129 @@
@@ -71693,7 +71740,7 @@ index 68929ed..b8d8998 100644
  
  #endif /* _WIN32 */
 diff --git a/libs/video/rsx_d3d12_backend.h b/libs/video/rsx_d3d12_backend.h
-index 67a3db3..03d9aa8 100644
+index 67a3db3a..03d9aa81 100644
 --- a/libs/video/rsx_d3d12_backend.h
 +++ b/libs/video/rsx_d3d12_backend.h
 @@ -43,11 +43,67 @@ int rsx_d3d12_backend_init(u32 width, u32 height, const char* title);
@@ -71766,7 +71813,7 @@ index 67a3db3..03d9aa8 100644
  }
 diff --git a/libs/video/rsx_d3d12_only.h b/libs/video/rsx_d3d12_only.h
 new file mode 100644
-index 0000000..587ba29
+index 00000000..587ba292
 --- /dev/null
 +++ b/libs/video/rsx_d3d12_only.h
 @@ -0,0 +1,14 @@
@@ -71785,7 +71832,7 @@ index 0000000..587ba29
 +#define rsx_draw_engine_set_display_buffer(...)   ((void)0)
 +#endif
 diff --git a/libs/video/rsx_dispatch.c b/libs/video/rsx_dispatch.c
-index d105230..d2736fb 100644
+index d105230b..d2736fb4 100644
 --- a/libs/video/rsx_dispatch.c
 +++ b/libs/video/rsx_dispatch.c
 @@ -311,7 +311,7 @@ void rsx_dispatch_method(rsx_dispatch* rsx, u32 method, u32 arg)
@@ -71799,7 +71846,7 @@ index d105230..d2736fb 100644
          return;
 diff --git a/libs/video/rsx_display_lock.h b/libs/video/rsx_display_lock.h
 new file mode 100644
-index 0000000..d3effb3
+index 00000000..d3effb30
 --- /dev/null
 +++ b/libs/video/rsx_display_lock.h
 @@ -0,0 +1,122 @@
@@ -71926,7 +71973,7 @@ index 0000000..d3effb3
 +}
 +#endif
 diff --git a/libs/video/rsx_draw_engine.c b/libs/video/rsx_draw_engine.c
-index 5c50e4a..39c6346 100644
+index 5c50e4a9..39c6346d 100644
 --- a/libs/video/rsx_draw_engine.c
 +++ b/libs/video/rsx_draw_engine.c
 @@ -532,7 +532,7 @@ static u32 eng_surface_get(u32 location, u32 offset, u32 want_w, u32 want_h,
@@ -71958,7 +72005,7 @@ index 5c50e4a..39c6346 100644
                  (unsigned long long)key, fixed ? "built-in" : "guest",
 diff --git a/libs/video/rsx_fg_fit.h b/libs/video/rsx_fg_fit.h
 new file mode 100644
-index 0000000..4348347
+index 00000000..43483477
 --- /dev/null
 +++ b/libs/video/rsx_fg_fit.h
 @@ -0,0 +1,37 @@
@@ -72000,7 +72047,7 @@ index 0000000..4348347
 +}
 +#endif
 diff --git a/libs/video/rsx_fp_decompiler.c b/libs/video/rsx_fp_decompiler.c
-index 545670f..d4e7913 100644
+index 545670f2..d4e79130 100644
 --- a/libs/video/rsx_fp_decompiler.c
 +++ b/libs/video/rsx_fp_decompiler.c
 @@ -13,6 +13,10 @@
@@ -73047,7 +73094,7 @@ index 545670f..d4e7913 100644
      return patched;
  }
 diff --git a/libs/video/rsx_fp_decompiler.h b/libs/video/rsx_fp_decompiler.h
-index cbec250..7f00bd4 100644
+index cbec250a..7f00bd49 100644
 --- a/libs/video/rsx_fp_decompiler.h
 +++ b/libs/video/rsx_fp_decompiler.h
 @@ -18,6 +18,8 @@
@@ -73097,7 +73144,7 @@ index cbec250..7f00bd4 100644
  #endif /* PS3RECOMP_RSX_FP_DECOMPILER_H */
 diff --git a/libs/video/rsx_fp_interp.h b/libs/video/rsx_fp_interp.h
 new file mode 100644
-index 0000000..30cd022
+index 00000000..30cd022a
 --- /dev/null
 +++ b/libs/video/rsx_fp_interp.h
 @@ -0,0 +1,459 @@
@@ -73562,7 +73609,7 @@ index 0000000..30cd022
 +#endif
 diff --git a/libs/video/rsx_fp_interp_backend.inc b/libs/video/rsx_fp_interp_backend.inc
 new file mode 100644
-index 0000000..bc80a27
+index 00000000..bc80a270
 --- /dev/null
 +++ b/libs/video/rsx_fp_interp_backend.inc
 @@ -0,0 +1,2050 @@
@@ -75618,7 +75665,7 @@ index 0000000..bc80a27
 +}
 diff --git a/libs/video/rsx_fp_interp_hlsl.inc b/libs/video/rsx_fp_interp_hlsl.inc
 new file mode 100644
-index 0000000..f21bd37
+index 00000000..f21bd37f
 --- /dev/null
 +++ b/libs/video/rsx_fp_interp_hlsl.inc
 @@ -0,0 +1,20 @@
@@ -75644,7 +75691,7 @@ index 0000000..f21bd37
 +".y * 0xd8163841u);\n        ds ^= ds >> 16; ds *= 0x7feb352du; ds ^= ds >> 15; ds *= 0x846ca68bu; ds ^= ds >> 16;\n        o0.rgb += ((float)(ds & 0xFFFFu) + (float)(ds >> 16)) * (1.0 / (65535.0 * 255.0)) - (1.0 / 255.0);\n    }\n    o0 = rsx_i_nan0(o0);\n    if ((flags & 1024u) != 0u) o0.rgb = rsx_i_l2s(o0.rgb);\n#if RSX_INTERP_MRT\n#if RSX_INTERP_TARGETS > 1\n    float4 o1 = RSX_IR(half, rsx_i_expidx(half, 1u));\n#endif\n#if RSX_INTERP_TARGETS > 2\n    float4 o2 = RSX_IR(half, rsx_i_expidx(half, 2u));\n#endif\n#if RSX_INTERP_TARGETS > 3\n    float4 o3 = RSX_IR(half, rsx_i_expidx(half, 3u));\n#endif\n    if ((flags & 1024u) != 0u) {\n#if RSX_INTERP_TARGETS > 1\n        o1.rgb = rsx_i_l2s(o1.rgb);\n#endif\n#if RSX_INTERP_TARGETS > 2\n        o2.rgb = rsx_i_l2s(o2.rgb);\n#endif\n#if RSX_INTERP_TARGETS > 3\n        o3.rgb = rsx_i_l2s(o3.rgb);\n#endif\n    }\n    RSXInterpOut o;\n    o.c0 = o0;\n#if RSX_INTERP_TARGETS > 1\n    o.c1 = rsx_i_nan0(o1);\n#endif\n#if RSX_INTERP_TARGETS > 2\n    o.c2 = rsx_i_nan0(o2);\n#endif\n#if RSX_INTERP_TARGETS > 3\n    o.c3 = rsx_i_nan0(o3);\n#endif\n    return o;\n#else\n    return o0;\n#endif\n}\n\n#if defined(RSX_INTERP_PROBE) && RSX_INTERP_PROBE == 7\n#undef main\n#if RSX_INTERP_MRT\nRSXInterpOut main(float4 position : SV_POSITION) { RSXInterpOut po = (RSXInterpOut)0; return po; }\n#else\nfloat4 main(float4 position : SV_POSITION) : SV_TARGET { return (float4)0; }\n#endif\n#endif\n";
 diff --git a/libs/video/rsx_gpu_wait.h b/libs/video/rsx_gpu_wait.h
 new file mode 100644
-index 0000000..f23aae2
+index 00000000..f23aae21
 --- /dev/null
 +++ b/libs/video/rsx_gpu_wait.h
 @@ -0,0 +1,35 @@
@@ -75685,7 +75732,7 @@ index 0000000..f23aae2
 +#endif
 diff --git a/libs/video/rsx_hdr.h b/libs/video/rsx_hdr.h
 new file mode 100644
-index 0000000..2cfc6be
+index 00000000..2cfc6be9
 --- /dev/null
 +++ b/libs/video/rsx_hdr.h
 @@ -0,0 +1,344 @@
@@ -76035,7 +76082,7 @@ index 0000000..2cfc6be
 +#endif
 diff --git a/libs/video/rsx_interp_classes_builtin.inc b/libs/video/rsx_interp_classes_builtin.inc
 new file mode 100644
-index 0000000..b7d3492
+index 00000000..b7d34925
 --- /dev/null
 +++ b/libs/video/rsx_interp_classes_builtin.inc
 @@ -0,0 +1,403 @@
@@ -76444,7 +76491,7 @@ index 0000000..b7d3492
 +    ;
 diff --git a/libs/video/rsx_ix_fast.h b/libs/video/rsx_ix_fast.h
 new file mode 100644
-index 0000000..af4422c
+index 00000000..af4422cb
 --- /dev/null
 +++ b/libs/video/rsx_ix_fast.h
 @@ -0,0 +1,314 @@
@@ -76764,7 +76811,7 @@ index 0000000..af4422c
 +#endif /* RSX_IX_FAST_H */
 diff --git a/libs/video/rsx_kept.h b/libs/video/rsx_kept.h
 new file mode 100644
-index 0000000..2ee8485
+index 00000000..2ee8485a
 --- /dev/null
 +++ b/libs/video/rsx_kept.h
 @@ -0,0 +1,35 @@
@@ -76804,7 +76851,7 @@ index 0000000..2ee8485
 +#endif
 +#endif
 diff --git a/libs/video/rsx_live_draw.c b/libs/video/rsx_live_draw.c
-index ef661c0..4065b89 100644
+index ef661c0e..4065b892 100644
 --- a/libs/video/rsx_live_draw.c
 +++ b/libs/video/rsx_live_draw.c
 @@ -2662,7 +2662,7 @@ static u32 vertex_texture_mask(void)
@@ -76935,7 +76982,7 @@ index ef661c0..4065b89 100644
                      "falling back to current surface %u\n",
 diff --git a/libs/video/rsx_mem_watch.h b/libs/video/rsx_mem_watch.h
 new file mode 100644
-index 0000000..d2558cc
+index 00000000..d2558cc9
 --- /dev/null
 +++ b/libs/video/rsx_mem_watch.h
 @@ -0,0 +1,120 @@
@@ -77061,7 +77108,7 @@ index 0000000..d2558cc
 +#endif
 diff --git a/libs/video/rsx_mv_pair.h b/libs/video/rsx_mv_pair.h
 new file mode 100644
-index 0000000..47a1c3c
+index 00000000..47a1c3c2
 --- /dev/null
 +++ b/libs/video/rsx_mv_pair.h
 @@ -0,0 +1,150 @@
@@ -77217,7 +77264,7 @@ index 0000000..47a1c3c
 +#endif
 diff --git a/libs/video/rsx_part_tex.h b/libs/video/rsx_part_tex.h
 new file mode 100644
-index 0000000..e65389e
+index 00000000..e65389ee
 --- /dev/null
 +++ b/libs/video/rsx_part_tex.h
 @@ -0,0 +1,149 @@
@@ -77372,7 +77419,7 @@ index 0000000..e65389e
 +#endif
 diff --git a/libs/video/rsx_race_states.inc b/libs/video/rsx_race_states.inc
 new file mode 100644
-index 0000000..1afa088
+index 00000000..1afa0888
 --- /dev/null
 +++ b/libs/video/rsx_race_states.inc
 @@ -0,0 +1,68 @@
@@ -77446,7 +77493,7 @@ index 0000000..1afa088
 +};
 diff --git a/libs/video/rsx_replay_cap.h b/libs/video/rsx_replay_cap.h
 new file mode 100644
-index 0000000..7c76c2a
+index 00000000..7c76c2a9
 --- /dev/null
 +++ b/libs/video/rsx_replay_cap.h
 @@ -0,0 +1,59 @@
@@ -77511,7 +77558,7 @@ index 0000000..7c76c2a
 +#endif /* PS3RECOMP_RSX_REPLAY_CAP_H */
 diff --git a/libs/video/rsx_replay_cap.inc b/libs/video/rsx_replay_cap.inc
 new file mode 100644
-index 0000000..44b114b
+index 00000000..44b114be
 --- /dev/null
 +++ b/libs/video/rsx_replay_cap.inc
 @@ -0,0 +1,424 @@
@@ -77941,7 +77988,7 @@ index 0000000..44b114b
 +}
 diff --git a/libs/video/rsx_rt_alpha.h b/libs/video/rsx_rt_alpha.h
 new file mode 100644
-index 0000000..e1d5a52
+index 00000000..e1d5a52c
 --- /dev/null
 +++ b/libs/video/rsx_rt_alpha.h
 @@ -0,0 +1,530 @@
@@ -78477,7 +78524,7 @@ index 0000000..e1d5a52
 +#endif
 diff --git a/libs/video/rsx_rt_dxr.h b/libs/video/rsx_rt_dxr.h
 new file mode 100644
-index 0000000..f998cea
+index 00000000..f998ceaa
 --- /dev/null
 +++ b/libs/video/rsx_rt_dxr.h
 @@ -0,0 +1,4941 @@
@@ -83424,7 +83471,7 @@ index 0000000..f998cea
 +#endif /* RSX_RT_DXR_H */
 diff --git a/libs/video/rsx_rt_headlight.h b/libs/video/rsx_rt_headlight.h
 new file mode 100644
-index 0000000..7e1db33
+index 00000000..7e1db339
 --- /dev/null
 +++ b/libs/video/rsx_rt_headlight.h
 @@ -0,0 +1,117 @@
@@ -83547,7 +83594,7 @@ index 0000000..7e1db33
 +#endif
 diff --git a/libs/video/rsx_rt_hittex.h b/libs/video/rsx_rt_hittex.h
 new file mode 100644
-index 0000000..4182d6a
+index 00000000..4182d6a4
 --- /dev/null
 +++ b/libs/video/rsx_rt_hittex.h
 @@ -0,0 +1,286 @@
@@ -83839,7 +83886,7 @@ index 0000000..4182d6a
 +#endif
 diff --git a/libs/video/rsx_rt_light.h b/libs/video/rsx_rt_light.h
 new file mode 100644
-index 0000000..5442f74
+index 00000000..5442f74b
 --- /dev/null
 +++ b/libs/video/rsx_rt_light.h
 @@ -0,0 +1,124 @@
@@ -83969,7 +84016,7 @@ index 0000000..5442f74
 +#endif
 diff --git a/libs/video/rsx_rt_mesh.h b/libs/video/rsx_rt_mesh.h
 new file mode 100644
-index 0000000..49d41cb
+index 00000000..49d41cb6
 --- /dev/null
 +++ b/libs/video/rsx_rt_mesh.h
 @@ -0,0 +1,1146 @@
@@ -85121,7 +85168,7 @@ index 0000000..49d41cb
 +}
 diff --git a/libs/video/rsx_rt_split.h b/libs/video/rsx_rt_split.h
 new file mode 100644
-index 0000000..5119c56
+index 00000000..5119c569
 --- /dev/null
 +++ b/libs/video/rsx_rt_split.h
 @@ -0,0 +1,204 @@
@@ -85331,7 +85378,7 @@ index 0000000..5119c56
 +#endif
 diff --git a/libs/video/rsx_rt_stage1.h b/libs/video/rsx_rt_stage1.h
 new file mode 100644
-index 0000000..9c88a8d
+index 00000000..9c88a8d4
 --- /dev/null
 +++ b/libs/video/rsx_rt_stage1.h
 @@ -0,0 +1,974 @@
@@ -86311,7 +86358,7 @@ index 0000000..9c88a8d
 +#endif /* RSX_RT_STAGE1_H */
 diff --git a/libs/video/rsx_scene_copy.h b/libs/video/rsx_scene_copy.h
 new file mode 100644
-index 0000000..493af02
+index 00000000..493af023
 --- /dev/null
 +++ b/libs/video/rsx_scene_copy.h
 @@ -0,0 +1,207 @@
@@ -86524,7 +86571,7 @@ index 0000000..493af02
 +#endif
 diff --git a/libs/video/rsx_shadow_scale.h b/libs/video/rsx_shadow_scale.h
 new file mode 100644
-index 0000000..485077e
+index 00000000..485077e5
 --- /dev/null
 +++ b/libs/video/rsx_shadow_scale.h
 @@ -0,0 +1,91 @@
@@ -86621,7 +86668,7 @@ index 0000000..485077e
 +#endif
 diff --git a/libs/video/rsx_shadow_sites.h b/libs/video/rsx_shadow_sites.h
 new file mode 100644
-index 0000000..9e3a0ee
+index 00000000..9e3a0ee9
 --- /dev/null
 +++ b/libs/video/rsx_shadow_sites.h
 @@ -0,0 +1,87 @@
@@ -86714,7 +86761,7 @@ index 0000000..9e3a0ee
 +#endif
 diff --git a/libs/video/rsx_step2b.inc b/libs/video/rsx_step2b.inc
 new file mode 100644
-index 0000000..7a2d5eb
+index 00000000..7a2d5eba
 --- /dev/null
 +++ b/libs/video/rsx_step2b.inc
 @@ -0,0 +1,895 @@
@@ -87615,7 +87662,7 @@ index 0000000..7a2d5eb
 +}
 diff --git a/libs/video/rsx_target_scale.h b/libs/video/rsx_target_scale.h
 new file mode 100644
-index 0000000..59040ca
+index 00000000..59040ca9
 --- /dev/null
 +++ b/libs/video/rsx_target_scale.h
 @@ -0,0 +1,193 @@
@@ -87813,7 +87860,7 @@ index 0000000..59040ca
 +}
 +#endif
 diff --git a/libs/video/rsx_texture_layout.c b/libs/video/rsx_texture_layout.c
-index 039ebb2..d5a5b51 100644
+index 039ebb28..d5a5b519 100644
 --- a/libs/video/rsx_texture_layout.c
 +++ b/libs/video/rsx_texture_layout.c
 @@ -5,6 +5,9 @@
@@ -88183,7 +88230,7 @@ index 039ebb2..d5a5b51 100644
 +    return 1;
 +}
 diff --git a/libs/video/rsx_texture_layout.h b/libs/video/rsx_texture_layout.h
-index ce99e68..8c997f6 100644
+index ce99e681..8c997f65 100644
 --- a/libs/video/rsx_texture_layout.h
 +++ b/libs/video/rsx_texture_layout.h
 @@ -169,6 +169,20 @@ u32 rsx_log2_ceil(u32 v);
@@ -88222,7 +88269,7 @@ index ce99e68..8c997f6 100644
   *
 diff --git a/libs/video/rsx_upscale_plugin.h b/libs/video/rsx_upscale_plugin.h
 new file mode 100644
-index 0000000..4d67cc7
+index 00000000..4d67cc7e
 --- /dev/null
 +++ b/libs/video/rsx_upscale_plugin.h
 @@ -0,0 +1,159 @@
@@ -88386,7 +88433,7 @@ index 0000000..4d67cc7
 +
 +#endif /* PS3RECOMP_RSX_UPSCALE_PLUGIN_H */
 diff --git a/libs/video/rsx_vertex_fetch.c b/libs/video/rsx_vertex_fetch.c
-index 3e46724..667cdaf 100644
+index 3e46724a..667cdafb 100644
 --- a/libs/video/rsx_vertex_fetch.c
 +++ b/libs/video/rsx_vertex_fetch.c
 @@ -68,7 +68,10 @@ void rsx_fetch_attrib(const rsx_state* st, int idx, u32 vi, float out[4])
@@ -88419,7 +88466,7 @@ index 3e46724..667cdaf 100644
          for (u32 k = 0; k < n; k++) out[k] = (float)p[k];
          break;
 diff --git a/libs/video/rsx_vp_decompiler.c b/libs/video/rsx_vp_decompiler.c
-index edd01d6..43aeb6f 100644
+index edd01d68..43aeb6f6 100644
 --- a/libs/video/rsx_vp_decompiler.c
 +++ b/libs/video/rsx_vp_decompiler.c
 @@ -31,6 +31,7 @@
@@ -88687,7 +88734,7 @@ index edd01d6..43aeb6f 100644
          "}\n");
  
 diff --git a/libs/video/rsx_vp_decompiler.h b/libs/video/rsx_vp_decompiler.h
-index ecc53fc..0b50bbb 100644
+index ecc53fce..0b50bbbc 100644
 --- a/libs/video/rsx_vp_decompiler.h
 +++ b/libs/video/rsx_vp_decompiler.h
 @@ -51,6 +51,9 @@ int rsx_vp_analyze_inputs(const u8* ucode, u32 max_bytes,
@@ -88702,7 +88749,7 @@ index ecc53fc..0b50bbb 100644
   * program start). Branch targets are absolute slots; this makes them relative
 diff --git a/libs/video/rsx_vp_interp.h b/libs/video/rsx_vp_interp.h
 new file mode 100644
-index 0000000..6886810
+index 00000000..68868104
 --- /dev/null
 +++ b/libs/video/rsx_vp_interp.h
 @@ -0,0 +1,22 @@
@@ -88730,7 +88777,7 @@ index 0000000..6886810
 +#endif
 diff --git a/libs/video/rsx_vp_interp_backend.inc b/libs/video/rsx_vp_interp_backend.inc
 new file mode 100644
-index 0000000..bfdd866
+index 00000000..bfdd8663
 --- /dev/null
 +++ b/libs/video/rsx_vp_interp_backend.inc
 @@ -0,0 +1,398 @@
@@ -89134,7 +89181,7 @@ index 0000000..bfdd866
 +}
 diff --git a/libs/video/rsx_vp_interp_hlsl.inc b/libs/video/rsx_vp_interp_hlsl.inc
 new file mode 100644
-index 0000000..3e466bf
+index 00000000..3e466bf2
 --- /dev/null
 +++ b/libs/video/rsx_vp_interp_hlsl.inc
 @@ -0,0 +1,329 @@
@@ -89469,7 +89516,7 @@ index 0000000..3e466bf
 +;
 diff --git a/libs/video/rsx_vrr.h b/libs/video/rsx_vrr.h
 new file mode 100644
-index 0000000..bfea3c4
+index 00000000..bfea3c4f
 --- /dev/null
 +++ b/libs/video/rsx_vrr.h
 @@ -0,0 +1,105 @@
@@ -89579,7 +89626,7 @@ index 0000000..bfea3c4
 +
 +#endif
 diff --git a/libs/video/sys_rsx.c b/libs/video/sys_rsx.c
-index 2a64c8e..d43fb42 100644
+index 2a64c8e1..d43fb42d 100644
 --- a/libs/video/sys_rsx.c
 +++ b/libs/video/sys_rsx.c
 @@ -217,7 +217,7 @@ void rsx_raise_user_cmd(uint32_t arg)
@@ -89592,7 +89639,7 @@ index 2a64c8e..d43fb42 100644
            fprintf(stderr, "[usercmd] #%lu arg=0x%08X handlers=0x%X qid=%u\n",
                    n, arg, mask, s_isr_qid); fflush(stderr); } }
 diff --git a/libs/video/tests/test_fp_decompiler.c b/libs/video/tests/test_fp_decompiler.c
-index b75424f..036c946 100644
+index b75424fe..036c9464 100644
 --- a/libs/video/tests/test_fp_decompiler.c
 +++ b/libs/video/tests/test_fp_decompiler.c
 @@ -300,6 +300,20 @@ int main(void)
@@ -89617,7 +89664,7 @@ index b75424f..036c946 100644
      printf("Results: %d passed, %d failed\n", g_pass, g_fail);
      return g_fail ? 1 : 0;
 diff --git a/libs/video/tests/test_texture_layout.c b/libs/video/tests/test_texture_layout.c
-index 5a825a0..0f7743d 100644
+index 5a825a0f..0f7743de 100644
 --- a/libs/video/tests/test_texture_layout.c
 +++ b/libs/video/tests/test_texture_layout.c
 @@ -679,8 +679,25 @@ static void test_remap_rejects_null(void)
@@ -89647,7 +89694,7 @@ index 5a825a0..0f7743d 100644
      test_g8b8();
      test_compressed();
 diff --git a/runtime/memory/vm.h b/runtime/memory/vm.h
-index 9ea87db..0118fbe 100644
+index 9ea87dbd..0118fbe2 100644
 --- a/runtime/memory/vm.h
 +++ b/runtime/memory/vm.h
 @@ -16,11 +16,15 @@
@@ -89772,7 +89819,7 @@ index 9ea87db..0118fbe 100644
      if (!VM_READY) return CELL_EFAULT;
 diff --git a/runtime/memory/vm_pages.h b/runtime/memory/vm_pages.h
 new file mode 100644
-index 0000000..240ba29
+index 00000000..240ba29d
 --- /dev/null
 +++ b/runtime/memory/vm_pages.h
 @@ -0,0 +1,135 @@
@@ -89912,7 +89959,7 @@ index 0000000..240ba29
 +#endif
 +#endif
 diff --git a/runtime/milestone.c b/runtime/milestone.c
-index 306df78..ef859b3 100644
+index 306df789..ef859b3c 100644
 --- a/runtime/milestone.c
 +++ b/runtime/milestone.c
 @@ -12,6 +12,7 @@
@@ -89964,7 +90011,7 @@ index 306df78..ef859b3 100644
          if (g_slots[i].state == 2 && g_slots[i].ord <= MS_CAP)
 diff --git a/runtime/ppu/ppu_fast.h b/runtime/ppu/ppu_fast.h
 new file mode 100644
-index 0000000..0cbc865
+index 00000000..0cbc8658
 --- /dev/null
 +++ b/runtime/ppu/ppu_fast.h
 @@ -0,0 +1,186 @@
@@ -90156,7 +90203,7 @@ index 0000000..0cbc865
 +#endif
 diff --git a/runtime/ppu/ppu_fast_abi.h b/runtime/ppu/ppu_fast_abi.h
 new file mode 100644
-index 0000000..b1d1227
+index 00000000..b1d1227b
 --- /dev/null
 +++ b/runtime/ppu/ppu_fast_abi.h
 @@ -0,0 +1,49 @@
@@ -90211,7 +90258,7 @@ index 0000000..b1d1227
 +#endif
 diff --git a/runtime/ppu/ppu_fp.h b/runtime/ppu/ppu_fp.h
 new file mode 100644
-index 0000000..ddbfff1
+index 00000000..ddbfff19
 --- /dev/null
 +++ b/runtime/ppu/ppu_fp.h
 @@ -0,0 +1,69 @@
@@ -90285,7 +90332,7 @@ index 0000000..ddbfff1
 +}
 +#endif
 diff --git a/runtime/ppu/ppu_fs.cpp b/runtime/ppu/ppu_fs.cpp
-index e8f6c2b..a7833ab 100644
+index e8f6c2bd..a7833abb 100644
 --- a/runtime/ppu/ppu_fs.cpp
 +++ b/runtime/ppu/ppu_fs.cpp
 @@ -406,7 +406,7 @@ static void cellFsRead(ppu_context* ctx)
@@ -90316,7 +90363,7 @@ index e8f6c2b..a7833ab 100644
  }
  
 diff --git a/runtime/ppu/ppu_hle.cpp b/runtime/ppu/ppu_hle.cpp
-index acbaf12..3c2f7a9 100644
+index acbaf126..3c2f7a98 100644
 --- a/runtime/ppu/ppu_hle.cpp
 +++ b/runtime/ppu/ppu_hle.cpp
 @@ -19,10 +19,15 @@
@@ -90770,7 +90817,7 @@ index acbaf12..3c2f7a9 100644
  
  /* Populated by the generated registration unit (gen_hle_nids.py). Weak so a
 diff --git a/runtime/ppu/ppu_loader.cpp b/runtime/ppu/ppu_loader.cpp
-index e73a151..106e455 100644
+index e73a1512..106e4553 100644
 --- a/runtime/ppu/ppu_loader.cpp
 +++ b/runtime/ppu/ppu_loader.cpp
 @@ -1,3870 +1,4793 @@
@@ -99438,7 +99485,7 @@ index e73a151..106e455 100644
 +}
 +
 diff --git a/runtime/ppu/ppu_memory.h b/runtime/ppu/ppu_memory.h
-index b3bc534..791a416 100644
+index b3bc534d..791a4168 100644
 --- a/runtime/ppu/ppu_memory.h
 +++ b/runtime/ppu/ppu_memory.h
 @@ -134,20 +134,50 @@ void        ppu_resv_break_store(uint64_t ea);
@@ -99566,7 +99613,7 @@ index b3bc534..791a416 100644
          ok = atomic_compare_exchange_strong_explicit(
              atom, &expected, desired,
 diff --git a/runtime/ppu/ppu_sysprx.cpp b/runtime/ppu/ppu_sysprx.cpp
-index d857f30..0c50c7e 100644
+index d857f308..0c50c7ef 100644
 --- a/runtime/ppu/ppu_sysprx.cpp
 +++ b/runtime/ppu/ppu_sysprx.cpp
 @@ -16,6 +16,9 @@
@@ -101032,7 +101079,7 @@ index d857f30..0c50c7e 100644
  }
 diff --git a/runtime/ppu/ppu_vfma.h b/runtime/ppu/ppu_vfma.h
 new file mode 100644
-index 0000000..fdc87ac
+index 00000000..fdc87ac2
 --- /dev/null
 +++ b/runtime/ppu/ppu_vfma.h
 @@ -0,0 +1,121 @@
@@ -101159,7 +101206,7 @@ index 0000000..fdc87ac
 +#endif
 diff --git a/runtime/ppu/ppu_vm_inline.h b/runtime/ppu/ppu_vm_inline.h
 new file mode 100644
-index 0000000..96051f6
+index 00000000..96051f6e
 --- /dev/null
 +++ b/runtime/ppu/ppu_vm_inline.h
 @@ -0,0 +1,170 @@
@@ -101335,7 +101382,7 @@ index 0000000..96051f6
 +#endif /* PPU_VM_INLINE_H */
 diff --git a/runtime/ppu/ppu_vshuf.h b/runtime/ppu/ppu_vshuf.h
 new file mode 100644
-index 0000000..ae450be
+index 00000000..ae450be7
 --- /dev/null
 +++ b/runtime/ppu/ppu_vshuf.h
 @@ -0,0 +1,95 @@
@@ -101435,7 +101482,7 @@ index 0000000..ae450be
 +
 +#endif /* PPU_VSHUF_H */
 diff --git a/runtime/prx/prx_loader.c b/runtime/prx/prx_loader.c
-index 9cc3670..e9726ff 100644
+index 9cc36701..e9726fff 100644
 --- a/runtime/prx/prx_loader.c
 +++ b/runtime/prx/prx_loader.c
 @@ -23,11 +23,16 @@ typedef struct { uint32_t nid; uint32_t guest_addr; } prx_export_reg_entry;
@@ -101456,7 +101503,7 @@ index 9cc3670..e9726ff 100644
          if (s_export_reg[i].nid == nid) {
              s_export_reg[i].guest_addr = guest_addr;
 diff --git a/runtime/spu/spu_channels.c b/runtime/spu/spu_channels.c
-index 0b235d0..b270ff7 100644
+index 0b235d02..b270ff73 100644
 --- a/runtime/spu/spu_channels.c
 +++ b/runtime/spu/spu_channels.c
 @@ -1,70 +1,169 @@
@@ -108406,7 +108453,7 @@ index 0b235d0..b270ff7 100644
 \ No newline at end of file
 diff --git a/runtime/spu/spu_codegen_helpers.h b/runtime/spu/spu_codegen_helpers.h
 new file mode 100644
-index 0000000..fd84a7e
+index 00000000..fd84a7e0
 --- /dev/null
 +++ b/runtime/spu/spu_codegen_helpers.h
 @@ -0,0 +1,128 @@
@@ -108539,7 +108586,7 @@ index 0000000..fd84a7e
 +#endif
 +#endif
 diff --git a/runtime/spu/spu_coherency.c b/runtime/spu/spu_coherency.c
-index 7ac619f..f1efbbb 100644
+index 7ac619f3..f1efbbb5 100644
 --- a/runtime/spu/spu_coherency.c
 +++ b/runtime/spu/spu_coherency.c
 @@ -15,6 +15,10 @@
@@ -109320,7 +109367,7 @@ index 7ac619f..f1efbbb 100644
  }
  #endif
 diff --git a/runtime/spu/spu_coherency.h b/runtime/spu/spu_coherency.h
-index ca76ccd..facbdb0 100644
+index ca76ccd1..facbdb0e 100644
 --- a/runtime/spu/spu_coherency.h
 +++ b/runtime/spu/spu_coherency.h
 @@ -1,81 +1,180 @@
@@ -109585,7 +109632,7 @@ index ca76ccd..facbdb0 100644
 +
 +#endif /* SPU_COHERENCY_H */
 diff --git a/runtime/spu/spu_context.h b/runtime/spu/spu_context.h
-index 8d8e4aa..413fbde 100644
+index 8d8e4aac..413fbde8 100644
 --- a/runtime/spu/spu_context.h
 +++ b/runtime/spu/spu_context.h
 @@ -1,43 +1,43 @@
@@ -111454,7 +111501,7 @@ index 8d8e4aa..413fbde 100644
 +
 +#endif /* SPU_CONTEXT_H */
 diff --git a/runtime/spu/spu_dma.h b/runtime/spu/spu_dma.h
-index 90f3221..edfb363 100644
+index 90f3221e..edfb363b 100644
 --- a/runtime/spu/spu_dma.h
 +++ b/runtime/spu/spu_dma.h
 @@ -16,12 +16,24 @@
@@ -112771,7 +112818,7 @@ index 90f3221..edfb363 100644
                        spu->image_id, value, spu->mfc_tag_mask, mfc->tag_completed,
                        spu->mfc_tag_status,
 diff --git a/runtime/spu/spu_drain.c b/runtime/spu/spu_drain.c
-index 931d3b3..f63bd6f 100644
+index 931d3b34..f63bd6f4 100644
 --- a/runtime/spu/spu_drain.c
 +++ b/runtime/spu/spu_drain.c
 @@ -1,471 +1,762 @@
@@ -113994,7 +114041,7 @@ index 931d3b3..f63bd6f 100644
 +}
 diff --git a/runtime/spu/spu_fpmode.h b/runtime/spu/spu_fpmode.h
 new file mode 100644
-index 0000000..55c1033
+index 00000000..55c10331
 --- /dev/null
 +++ b/runtime/spu/spu_fpmode.h
 @@ -0,0 +1,21 @@
@@ -114020,7 +114067,7 @@ index 0000000..55c1033
 +#endif
 +}
 diff --git a/runtime/spu/spu_helpers.h b/runtime/spu/spu_helpers.h
-index 0fca7f5..9e5908f 100644
+index 0fca7f55..9e5908fa 100644
 --- a/runtime/spu/spu_helpers.h
 +++ b/runtime/spu/spu_helpers.h
 @@ -1,191 +1,388 @@
@@ -116033,7 +116080,7 @@ index 0fca7f5..9e5908f 100644
 +
 +#endif /* SPU_HELPERS_H */
 diff --git a/runtime/spu/spu_interp.c b/runtime/spu/spu_interp.c
-index e9f59de..9957025 100644
+index e9f59deb..9957025e 100644
 --- a/runtime/spu/spu_interp.c
 +++ b/runtime/spu/spu_interp.c
 @@ -1,452 +1,475 @@
@@ -116959,7 +117006,7 @@ index e9f59de..9957025 100644
 +    }
 +}
 diff --git a/runtime/spu/spu_interp.h b/runtime/spu/spu_interp.h
-index 0266d46..893d7af 100644
+index 0266d469..893d7af0 100644
 --- a/runtime/spu/spu_interp.h
 +++ b/runtime/spu/spu_interp.h
 @@ -1,47 +1,51 @@
@@ -117059,7 +117106,7 @@ index 0266d46..893d7af 100644
 +#endif
 +#endif /* SPU_INTERP_H */
 diff --git a/runtime/spu/spu_lifted_job.h b/runtime/spu/spu_lifted_job.h
-index 58c9082..b13daee 100644
+index 58c9082e..b13daeea 100644
 --- a/runtime/spu/spu_lifted_job.h
 +++ b/runtime/spu/spu_lifted_job.h
 @@ -20,6 +20,14 @@
@@ -117094,7 +117141,7 @@ index 58c9082..b13daee 100644
      return 0;
  }
 diff --git a/runtime/spu/spu_raw.c b/runtime/spu/spu_raw.c
-index f6dc8be..f3a4e34 100644
+index f6dc8bef..f3a4e344 100644
 --- a/runtime/spu/spu_raw.c
 +++ b/runtime/spu/spu_raw.c
 @@ -27,7 +27,9 @@
@@ -117118,7 +117165,7 @@ index f6dc8be..f3a4e34 100644
      spu_context* c = s->ctx;
  
 diff --git a/runtime/spu/spu_vm_pagemap.c b/runtime/spu/spu_vm_pagemap.c
-index b6a5697..ab9c1ec 100644
+index b6a56972..ab9c1ecc 100644
 --- a/runtime/spu/spu_vm_pagemap.c
 +++ b/runtime/spu/spu_vm_pagemap.c
 @@ -11,4 +11,4 @@
@@ -117128,7 +117175,7 @@ index b6a5697..ab9c1ec 100644
 -unsigned char g_vm_page_bitmap[65536 / 8];
 +#include "../memory/vm_pages.h"   /* defines it; with g_vm_pages_exact set nothing asks */
 diff --git a/runtime/spu/spu_workload.c b/runtime/spu/spu_workload.c
-index 2a8dca1..6729605 100644
+index 2a8dca10..6729605a 100644
 --- a/runtime/spu/spu_workload.c
 +++ b/runtime/spu/spu_workload.c
 @@ -6,6 +6,8 @@
@@ -117313,7 +117360,7 @@ index 2a8dca1..6729605 100644
               * to see if the kernel-restored LS data lives here (real game data). */
 diff --git a/runtime/spu/spu_wrch_inline.h b/runtime/spu/spu_wrch_inline.h
 new file mode 100644
-index 0000000..65efbb7
+index 00000000..65efbb7c
 --- /dev/null
 +++ b/runtime/spu/spu_wrch_inline.h
 @@ -0,0 +1,141 @@
@@ -117459,7 +117506,7 @@ index 0000000..65efbb7
 +
 +#endif /* SPU_WRCH_INLINE_H */
 diff --git a/runtime/spu/spurs_job.c b/runtime/spu/spurs_job.c
-index 9e58833..03d0bd9 100644
+index 9e588334..03d0bd9c 100644
 --- a/runtime/spu/spurs_job.c
 +++ b/runtime/spu/spurs_job.c
 @@ -42,6 +42,9 @@
@@ -117652,7 +117699,7 @@ index 9e58833..03d0bd9 100644
      return 0;
  }
 diff --git a/runtime/spu/spurs_policy.c b/runtime/spu/spurs_policy.c
-index 4f82063..e1139b0 100644
+index 4f820630..e1139b0b 100644
 --- a/runtime/spu/spurs_policy.c
 +++ b/runtime/spu/spurs_policy.c
 @@ -1,271 +1,424 @@
@@ -118918,7 +118965,7 @@ index 4f82063..e1139b0 100644
 +    return st;
 +}
 diff --git a/runtime/syscalls/lv2_register.c b/runtime/syscalls/lv2_register.c
-index bcb1df4..8bad2ba 100644
+index bcb1df42..8bad2ba4 100644
 --- a/runtime/syscalls/lv2_register.c
 +++ b/runtime/syscalls/lv2_register.c
 @@ -88,7 +88,7 @@ static int64_t sys_tty_write(ppu_context* ctx)
@@ -119144,7 +119191,7 @@ index bcb1df4..8bad2ba 100644
      } else if (addr >= 0xC0000000u && addr < 0xD0000000u) {
          rc = 0;                                   /* RSX local memory */
 diff --git a/runtime/syscalls/lv2_syscall_table.h b/runtime/syscalls/lv2_syscall_table.h
-index a274395..c6fa047 100644
+index a274395b..c6fa047e 100644
 --- a/runtime/syscalls/lv2_syscall_table.h
 +++ b/runtime/syscalls/lv2_syscall_table.h
 @@ -139,6 +139,7 @@ extern uint32_t g_ps3_sdk_version;
@@ -119157,7 +119204,7 @@ index a274395..c6fa047 100644
  
 diff --git a/runtime/syscalls/syncwait.h b/runtime/syscalls/syncwait.h
 new file mode 100644
-index 0000000..5f94bba
+index 00000000..5f94bba9
 --- /dev/null
 +++ b/runtime/syscalls/syncwait.h
 @@ -0,0 +1,157 @@
@@ -119319,7 +119366,7 @@ index 0000000..5f94bba
 +
 +#endif
 diff --git a/runtime/syscalls/sys_cond.c b/runtime/syscalls/sys_cond.c
-index 45235ea..1f7fff4 100644
+index 45235ea6..1f7fff48 100644
 --- a/runtime/syscalls/sys_cond.c
 +++ b/runtime/syscalls/sys_cond.c
 @@ -10,6 +10,7 @@
@@ -119528,7 +119575,7 @@ index 45235ea..1f7fff4 100644
  void sys_cond_init(lv2_syscall_table* tbl)
  {
 diff --git a/runtime/syscalls/sys_event.c b/runtime/syscalls/sys_event.c
-index 4240edf..fc2420a 100644
+index 4240edf2..fc2420aa 100644
 --- a/runtime/syscalls/sys_event.c
 +++ b/runtime/syscalls/sys_event.c
 @@ -1,1520 +1,1770 @@
@@ -122815,7 +122862,7 @@ index 4240edf..fc2420a 100644
 +    lv2_syscall_register(tbl, SYS_EVENT_FLAG_GET,      sys_event_flag_get);
 +}
 diff --git a/runtime/syscalls/sys_event.h b/runtime/syscalls/sys_event.h
-index 14c6425..e7e7a66 100644
+index 14c64255..e7e7a662 100644
 --- a/runtime/syscalls/sys_event.h
 +++ b/runtime/syscalls/sys_event.h
 @@ -64,6 +64,8 @@ typedef struct sys_event_queue_info {
@@ -122828,7 +122875,7 @@ index 14c6425..e7e7a66 100644
  #ifdef _WIN32
      CRITICAL_SECTION lock;
 diff --git a/runtime/syscalls/sys_memory.c b/runtime/syscalls/sys_memory.c
-index bfbaac5..d76e366 100644
+index bfbaac50..d76e366e 100644
 --- a/runtime/syscalls/sys_memory.c
 +++ b/runtime/syscalls/sys_memory.c
 @@ -5,6 +5,7 @@
@@ -123128,7 +123175,7 @@ index bfbaac5..d76e366 100644
      lv2_syscall_register(tbl, SYS_MEMORY_GET_PAGE_ATTRIBUTE,   sys_memory_get_page_attribute);
      lv2_syscall_register(tbl, SYS_MEMORY_CONTAINER_CREATE,     sys_memory_container_create);
 diff --git a/runtime/syscalls/sys_memory.h b/runtime/syscalls/sys_memory.h
-index 7ae67ac..327e462 100644
+index 7ae67ac9..327e4628 100644
 --- a/runtime/syscalls/sys_memory.h
 +++ b/runtime/syscalls/sys_memory.h
 @@ -68,6 +68,11 @@ int64_t sys_mmapper_free_address(ppu_context* ctx);
@@ -123144,7 +123191,7 @@ index 7ae67ac..327e462 100644
  void sys_memory_init(lv2_syscall_table* tbl);
  
 diff --git a/runtime/syscalls/sys_mutex.c b/runtime/syscalls/sys_mutex.c
-index 2e760ea..a430c54 100644
+index 2e760ea5..a430c54b 100644
 --- a/runtime/syscalls/sys_mutex.c
 +++ b/runtime/syscalls/sys_mutex.c
 @@ -8,6 +8,7 @@
@@ -123237,7 +123284,7 @@ index 2e760ea..a430c54 100644
  
  #ifdef _WIN32
 diff --git a/runtime/syscalls/sys_ppu_thread.c b/runtime/syscalls/sys_ppu_thread.c
-index fb3906a..3b0e082 100644
+index fb3906ae..3b0e082b 100644
 --- a/runtime/syscalls/sys_ppu_thread.c
 +++ b/runtime/syscalls/sys_ppu_thread.c
 @@ -14,8 +14,8 @@
@@ -124107,7 +124154,7 @@ index fb3906a..3b0e082 100644
 +    return base;
 +}
 diff --git a/runtime/syscalls/sys_ppu_thread.h b/runtime/syscalls/sys_ppu_thread.h
-index a297bf5..ea7628e 100644
+index a297bf5c..ea7628e7 100644
 --- a/runtime/syscalls/sys_ppu_thread.h
 +++ b/runtime/syscalls/sys_ppu_thread.h
 @@ -80,6 +80,9 @@ extern vm_stack_alloc g_vm_stack_alloc;
@@ -124132,7 +124179,7 @@ index a297bf5..ea7628e 100644
  int64_t sys_ppu_thread_join(ppu_context* ctx);
  int64_t sys_ppu_thread_detach(ppu_context* ctx);
 diff --git a/runtime/syscalls/sys_semaphore.c b/runtime/syscalls/sys_semaphore.c
-index 19ecafc..90d8895 100644
+index 19ecafc8..90d88959 100644
 --- a/runtime/syscalls/sys_semaphore.c
 +++ b/runtime/syscalls/sys_semaphore.c
 @@ -182,6 +182,27 @@ void lbp_unstick_once(void)
@@ -124283,7 +124330,7 @@ index 19ecafc..90d8895 100644
          return (int64_t)(int32_t)CELL_EBUSY;
      }
 diff --git a/runtime/syscalls/sys_timer.c b/runtime/syscalls/sys_timer.c
-index d8f4081..14a4a0e 100644
+index d8f40814..14a4a0e2 100644
 --- a/runtime/syscalls/sys_timer.c
 +++ b/runtime/syscalls/sys_timer.c
 @@ -2,11 +2,14 @@
@@ -124891,7 +124938,7 @@ index d8f4081..14a4a0e 100644
 +    lv2_syscall_register(tbl, SYS_TIME_GET_TIMEZONE,       sys_time_get_timezone);
  }
 diff --git a/runtime/syscalls/sys_timer.h b/runtime/syscalls/sys_timer.h
-index 3588dce..e1da925 100644
+index 3588dcea..e1da9251 100644
 --- a/runtime/syscalls/sys_timer.h
 +++ b/runtime/syscalls/sys_timer.h
 @@ -52,6 +52,8 @@ typedef struct sys_timer_info {
@@ -124904,7 +124951,7 @@ index 3588dce..e1da925 100644
  #ifdef _WIN32
      HANDLE   timer_handle;
 diff --git a/tools/nid_database.py b/tools/nid_database.py
-index 794abe7..8caf8e3 100644
+index 794abe77..8caf8e34 100644
 --- a/tools/nid_database.py
 +++ b/tools/nid_database.py
 @@ -257,6 +257,7 @@ _BUILTIN_FUNCTIONS: list[tuple[str, str]] = [
@@ -124916,7 +124963,7 @@ index 794abe7..8caf8e3 100644
      # SPURS event flag
      ("cellSpurs", "cellSpursEventFlagInitializeIWL"),
 diff --git a/tools/ppu_lifter.py b/tools/ppu_lifter.py
-index b19e240..195e893 100644
+index b19e2408..195e8936 100644
 --- a/tools/ppu_lifter.py
 +++ b/tools/ppu_lifter.py
 @@ -17,6 +17,26 @@ import os
@@ -125716,7 +125763,7 @@ index b19e240..195e893 100644
      lifter.jump_tables = jt_dispatchers
  
 diff --git a/tools/spu_disasm.py b/tools/spu_disasm.py
-index 2630352..d29c28a 100644
+index 26303525..d29c28a8 100644
 --- a/tools/spu_disasm.py
 +++ b/tools/spu_disasm.py
 @@ -146,6 +146,9 @@ RI10_TABLE: dict[int, str] = {
@@ -125730,7 +125777,7 @@ index 2630352..d29c28a 100644
      0b01111100: "ceqi",   # compare equal word immediate
      0b01111101: "ceqhi",  # compare equal halfword immediate
 diff --git a/tools/spu_lifter.py b/tools/spu_lifter.py
-index bfc9af4..558923f 100644
+index bfc9af4f..558923f9 100644
 --- a/tools/spu_lifter.py
 +++ b/tools/spu_lifter.py
 @@ -456,9 +456,35 @@ def compute_link_returns(insns, bounds) -> set:

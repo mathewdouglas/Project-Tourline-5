@@ -253,6 +253,7 @@ static fs::path volume_of(const fs::path& game) {
     if (fs::is_regular_file(own, ec) || volume_parts(game).empty()) return own;
     return joined_volume();
 }
+#include "disc_iso.h"
 // The accepted disc versions, for messages. PT5_DISC_0400=0: 02.00 only (disc_0400.h).
 static bool disc_0400_enabled() { return env(L"PT5_DISC_0400") != L"0"; }
 static std::wstring disc_versions() { return disc_0400_enabled() ? L"02.00 or 04.00" : L"02.00"; }
@@ -271,7 +272,12 @@ static std::wstring game_name(const fs::path& sfo, const std::string& title_id) 
 static fs::path game_folder(fs::path p) {
     const bool strict = env(L"PT5_STRICT_GAME_FOLDER") == L"1";
     std::error_code ec;
+    // A disc image, or a folder with nothing but one: read in place (disc_iso.h).
+    if (disc_iso::named(p) && !fs::is_directory(p, ec)) p = disc_iso::folder_of(p);
+    else if (fs::is_directory(p, ec) && !fs::exists(p / L"PARAM.SFO", ec) && !fs::exists(p / L"PS3_GAME", ec))
+        if (const auto iso = disc_iso::only_image(p); !iso.empty()) p = disc_iso::folder_of(iso);
     if (!fs::exists(p / L"PARAM.SFO", ec) && fs::exists(p / L"PS3_GAME", ec)) p /= L"PS3_GAME";
+    const std::wstring here = disc_iso::image_of(p).empty() ? L"This folder holds " : L"This disc image holds ";
     if (!strict && !fs::exists(p / L"PARAM.SFO", ec) && fs::is_directory(p, ec)) {
         // Unwrap a single wrapping subfolder (e.g. archive extracted into an extra folder).
         std::vector<fs::path> subdirs;
@@ -289,17 +295,19 @@ static fs::path game_folder(fs::path p) {
                 auto ext = e.path().extension().wstring();
                 for (auto& ch : ext) ch = towlower(ch);
                 if (ext == L".iso" || ext == L".7z" || ext == L".zip" || ext == L".rar")
-                    wrong(L"This folder contains an unextracted disc image or archive (" + e.path().filename().wstring() +
-                          L"). Extract the ISO first, then select the extracted folder or its PS3_GAME folder.", L"Not extracted");
+                    wrong(ext == L".iso" && disc_iso::enabled()
+                        ? L"This folder holds more than one disc image. Choose the .iso file of your Gran Turismo 5 disc itself."
+                        : L"This folder contains an unextracted disc image or archive (" + e.path().filename().wstring() +
+                          L"). Extract it first, then select the extracted folder or its PS3_GAME folder.", L"Not extracted");
             }
         }
         wrong((fs::exists(p, ec) ? L"No PS3_GAME folder or PARAM.SFO was found in:\n\n" : L"This folder is not there now:\n\n") + p.wstring() +
-              L"\n\nSelect the extracted Gran Turismo 5 US disc folder (BCUS98114, disc version " + disc_versions() + L") or its PS3_GAME folder.", L"Not found");
+              L"\n\nSelect the extracted Gran Turismo 5 US disc folder (BCUS98114, disc version " + disc_versions() + L") or its PS3_GAME folder, or a decrypted disc image (.iso).", L"Not found");
     }
     const auto title_id = sfo_value(p / L"PARAM.SFO", "TITLE_ID");
     const auto version = sfo_value(p / L"PARAM.SFO", "VERSION");
     if (title_id != "BCUS98114")
-        wrong(L"This folder holds " + game_name(p / L"PARAM.SFO", title_id) + L".\n\nProject Tourline 5 works with the US disc of Gran Turismo 5 only: BCUS98114, disc version " + disc_versions() +
+        wrong(here + game_name(p / L"PARAM.SFO", title_id) + L".\n\nProject Tourline 5 works with the US disc of Gran Turismo 5 only: BCUS98114, disc version " + disc_versions() +
               L". Prologue and other regions are not supported by this build.", L"Wrong disc");
     if (version != "02.00" && !(version == "04.00" && disc_0400_enabled())) {
         if (!strict)
@@ -309,7 +317,7 @@ static fs::path game_folder(fs::path p) {
         wrong(L"Select the extracted Gran Turismo 5 US disc (BCUS98114, disc version " + disc_versions() + L"), or its PS3_GAME folder. Prologue and other regions are not supported by this build.", L"Wrong disc");
     }
     if ((!fs::is_regular_file(p / L"USRDIR" / L"GT.VOL") || !fs::file_size(p / L"USRDIR" / L"GT.VOL")) && volume_parts(p).empty())
-        wrong(L"The selected dump is missing USRDIR\\GT.VOL. Extract the ISO first. (A dump split for a FAT32 drive has "
+        wrong(L"The selected dump is missing USRDIR\\GT.VOL. Copy or extract the disc again. (A dump split for a FAT32 drive has "
               L"GT.VOL.66600, GT.VOL.66601, ... instead; setup joins those itself.)", L"Incomplete");
     p = fs::canonical(p); runtime_path(p); return p;
 }
@@ -600,12 +608,13 @@ struct Internet {
     Internet(const Internet&) = delete;
 };
 // HTTPS GET into a file. Follows redirects; progress through state.
-static void http_download(const std::wstring& url, const fs::path& destination, CopyState& state) {
+// again: what the player can do when it fails. plain_too: http is accepted as well (the updater's tests).
+static void http_download(const std::wstring& url, const fs::path& destination, CopyState& state, const std::wstring& again = L"run setup again", bool plain_too = false) {
     URL_COMPONENTS parts{}; parts.dwStructSize = sizeof parts;
     std::wstring host(256, L'\0'), path(2048, L'\0');
     parts.lpszHostName = host.data(); parts.dwHostNameLength = static_cast<DWORD>(host.size());
     parts.lpszUrlPath = path.data(); parts.dwUrlPathLength = static_cast<DWORD>(path.size());
-    if (!WinHttpCrackUrl(url.c_str(), 0, 0, &parts) || parts.nScheme != INTERNET_SCHEME_HTTPS)
+    if (!WinHttpCrackUrl(url.c_str(), 0, 0, &parts) || (parts.nScheme != INTERNET_SCHEME_HTTPS && !plain_too))
         fail(L"Invalid download address: " + url);
     host.resize(parts.dwHostNameLength); path.resize(parts.dwUrlPathLength);
 #ifndef WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY
@@ -617,9 +626,9 @@ static void http_download(const std::wstring& url, const fs::path& destination, 
                                             WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
     Internet connection(session.h ? WinHttpConnect(session.h, host.c_str(), parts.nPort, 0) : nullptr);
     Internet request(connection.h ? WinHttpOpenRequest(connection.h, L"GET", path.c_str(), nullptr, WINHTTP_NO_REFERER,
-        WINHTTP_DEFAULT_ACCEPT_TYPES, WINHTTP_FLAG_SECURE) : nullptr);
+        WINHTTP_DEFAULT_ACCEPT_TYPES, parts.nScheme == INTERNET_SCHEME_HTTPS ? WINHTTP_FLAG_SECURE : 0) : nullptr);
     const std::wstring offline = L"Could not download " + url +
-        L"\n\nCheck your internet connection, then run setup again. Windows error ";
+        L"\n\nCheck your internet connection, then " + again + L". Windows error ";
     // Stop is heard while the server does not answer too: closing the request ends the call that waits for it.
     struct Stopper {
         std::atomic<HINTERNET> live; std::atomic<bool> over{false}; std::thread watch;
@@ -635,7 +644,7 @@ static void http_download(const std::wstring& url, const fs::path& destination, 
     DWORD status = 0, size = sizeof status;
     WinHttpQueryHeaders(asked, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_HEADER_NAME_BY_INDEX,
                         &status, &size, WINHTTP_NO_HEADER_INDEX);
-    if (status != 200) fail(L"Could not download " + url + L" (server answered " + std::to_wstring(status) + L"). Run setup again later.");
+    if (status != 200) fail(L"Could not download " + url + L" (server answered " + std::to_wstring(status) + L"). Later, " + again + L".");
     std::ofstream out(destination, std::ios::binary | std::ios::trunc);
     if (!out) fail(L"Could not write " + destination.wstring());
     std::vector<char> buffer(1 << 16);
@@ -976,12 +985,40 @@ static fs::path executable_for(const fs::path& installed, const fs::path& tempor
 }
 static fs::path validate_engine();
 // The update on the 02.00 disc: there and complete. read: its contents too, once for the same file.
+// A real file with it, for hashing and for RPCS3. From a disc image it is copied out, beside the image's disc folder
+// (disc_iso.h); configure() removes the copy.
+static fs::path disc_package_file(const fs::path& disc) {
+    const auto package = disc/L"INSDIR/DATA000.PKG"; std::error_code ec;
+    const auto from = extent_of(package, ec);
+    if (ec || !from.image) return package;
+    const auto copy = disc.parent_path()/L"DATA000.PKG";
+    if (fs::file_size(copy, ec) == from.size && !ec) return copy;
+    if (fs::space(disc).available < from.size + (64ull << 20)) wrong(L"There is not enough free space in " + data.wstring() + L" to copy the update out of your disc image.");
+    const fs::path part = copy.wstring() + L".part";
+    CopyState state; state.total = from.size; state.current = L"Copying the game's update out of your disc image.";
+    const auto body = [&] {
+        std::ifstream in(from.host, std::ios::binary); in.seekg(static_cast<std::streamoff>(from.at));
+        std::ofstream out(part, std::ios::binary | std::ios::trunc); std::vector<char> b(4 << 20);
+        for (uint64_t left = from.size; left;) {
+            if (state.cancel || (package_progress && package_progress->cancel)) throw Cancelled{};
+            const auto n = static_cast<std::streamsize>(std::min<uint64_t>(left, b.size()));
+            if (!in.read(b.data(), n)) fail(L"Could not read " + from.host.wstring());
+            if (!out.write(b.data(), n)) fail(L"Could not write " + part.wstring() + L". Check free space.");
+            left -= n; state.copied += n;
+        }
+        out.close(); if (!out) fail(L"Could not write " + part.wstring() + L". Check free space.");
+    };
+    try { if (package_progress) body(); else with_progress(L"Preparing Gran Turismo 5", state.current.c_str(), state, body); }   // a worker has its own bar
+    catch (...) { fs::remove(part, ec); throw; }
+    fs::rename(part, copy); return copy;
+}
 static void disc_package(const fs::path& disc, bool read = true) {
-    const auto package = disc/L"INSDIR/DATA000.PKG"; std::error_code e;
-    const auto bytes = fs::file_size(package, e);
+    auto package = disc/L"INSDIR/DATA000.PKG"; std::error_code e;
+    const auto bytes = disc_size(package, e);
     if (e || !bytes)
         wrong(in_window(L"Your disc copy has no PS3_GAME\\INSDIR\\DATA000.PKG. That is the update stored on the disc, and the game needs it.\n\nCopy or extract the disc again with its INSDIR folder. Or keep this copy and choose a finished installation under \"Game data\".",
             L"Your disc dump is missing PS3_GAME\\INSDIR\\DATA000.PKG, which contains the required 01.04 files. Restore the INSDIR folder from your supported BCUS98114 v02.00 disc, or import an existing 01.04 installation. No separate update download is needed for this disc."), L"Incomplete");
+    if (read && bytes == PT5_DISC_PKG_BYTES) package = disc_package_file(disc);
     static std::wstring good; const auto id = disc_check::identity(package);
     if (bytes != PT5_DISC_PKG_BYTES || (read && (id.empty() || id != good) && hash(package) != PT5_DISC_PKG_SHA256))
         wrong(in_window(L"The update stored on your disc (PS3_GAME\\INSDIR\\DATA000.PKG) is damaged or incomplete in this copy.\n\nCopy or extract the disc again. Or keep this copy and choose a finished installation under \"Game data\".",
@@ -1014,7 +1051,7 @@ static fs::path disc_update(const fs::path& disc, const fs::path& rpcs3, bool ma
     if (const auto there = rpcs3_installation(rpcs3, managed); !there.empty()) return there;
     const auto game = rpcs3.parent_path()/L"dev_hdd0/game/BCUS98114";
     disc_package(disc);
-    const auto package = disc/L"INSDIR/DATA000.PKG";
+    const auto package = disc_package_file(disc);
     if (!silent_errors && !managed) {
         TASKDIALOGCONFIG td{}; td.cbSize = sizeof td;
         td.dwFlags = TDF_ALLOW_DIALOG_CANCELLATION;
@@ -1164,7 +1201,7 @@ static void install_updates_0400(const fs::path& disc, const disc0400::Bundled& 
         loose = &expect;
         { std::lock_guard<std::mutex> guard(progress.mutex); progress.current = base ? L"Installing update " + wide + L" from your disc" : L"Installing GT5 update " + wide; }
         setup_progress(0.06 + 0.035 * step / (1 + count - first), ((base ? "Installing from your disc: update " : "Installing GT5 update ") + version).c_str());
-        const auto package = base ? disc/L"INSDIR/DATA000.PKG" : package_files[first + step - 1];
+        const auto package = base ? disc_package_file(disc) : package_files[first + step - 1];
         if (install_package(rpc, L"--allow-any-location --installpkg " + quote(package), game) != 0 || !package_installed(game))
             fail(L"RPCS3 did not finish GT5 update " + wide + (base ? L" from your disc" : L"") + L". See logs\\install-package.err and retry. Existing playable installations are unchanged.");
         loose = nullptr;
@@ -1431,7 +1468,7 @@ static std::wstring check_disc(const fs::path& game, DiscCheck mode) {
 // from_disc: the launcher's window already asked how (hub.h): everything from the disc and package_folder.
 static void configure(fs::path disc, fs::path installed, fs::path executable, bool from_disc = false) {
     setup_progress(0.02, "Checking GT5 disc and update folders");
-    if (disc.empty()) disc = pick(true, L"Select your extracted Gran Turismo 5 disc or PS3_GAME folder");
+    if (disc.empty()) disc = pick(true, L"Select your Gran Turismo 5 disc: the extracted folder, or the folder with your decrypted .iso");
     if (disc.empty()) throw Cancelled{};
     disc = game_folder(disc);
     const bool disc04 = disc0400::is(disc);
@@ -1582,7 +1619,7 @@ static void configure(fs::path disc, fs::path installed, fs::path executable, bo
         if (!reuse) { fs::rename(staging.path/L"game", game); new_game = true; }
         if (fs::exists(elf)) { fs::create_directories(backup); fs::rename(elf, backup/L"EMAIN.ELF"); old_elf = true; }
         fs::rename(staging.path/L"EMAIN.ELF", elf); new_elf = true;
-        atomic_ini(target_data()/L"setup.ini", {{L"directory", disc}, {L"target", target->id}});
+        atomic_ini(target_data()/L"setup.ini", {{L"directory", disc_iso::stored(disc)}, {L"target", target->id}});
     } catch (...) {
         if (new_elf) fs::rename(elf, staging.path/L"EMAIN.ELF");
         if (old_elf) fs::rename(backup/L"EMAIN.ELF", elf);
@@ -1591,6 +1628,7 @@ static void configure(fs::path disc, fs::path installed, fs::path executable, bo
         throw;
     }
     // Setup's RPCS3 and its install have served their purpose; a failed setup keeps them for the retry.
+    if (!disc_iso::image_of(disc).empty()) { std::error_code ec; fs::remove(disc.parent_path()/L"DATA000.PKG", ec); }   // its copy of the update
     if (managed && env(L"PT5_KEEP_RPCS3") != L"1") {
         setup_progress(0.97, "Removing setup's temporary RPCS3");
         try { remove_tools(); } catch (...) {} // Leftovers are harmless and reused next time.
@@ -1861,6 +1899,7 @@ static int play(const fs::path& home, bool offer_update, const std::wstring& cac
     start_status::step(L"Checking your game folder");
     const auto selected_game = game_folder(profile(target_data()/L"setup.ini", L"game", L"directory"));
     setenv(L"GT5P_GAME_DIR", selected_game.wstring()+L"/");
+    setenv(L"GT5P_DISC_IMAGE", disc_iso::image_of(selected_game).wstring());   // empty: an ordinary disc folder
     // Once per launcher run and disc folder; a version change keeps the result.
     static fs::path disc_checked;
     if (disc_checked != selected_game) {
@@ -1985,7 +2024,8 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
     silent_errors = env(L"PT5_SETUP_UI") == L"0";
     try {
         bool force = false, open = false, change_storage = false, configure_only = false, copy_save = false, mods_ui = false, verify_disc = false, restore_save = false, check_updates = false, straight = false, launcher = false;
-        fs::path storage, disc, installed, elf, mod_zip;
+        fs::path storage, disc, installed, elf, mod_zip; DWORD updated_by = 0;
+        self_update::remember_environment();
         std::wstring mod_remove, restore_name;
         bool explicit_target = false;
         int argc = 0; auto argv = CommandLineToArgvW(GetCommandLineW(), &argc);
@@ -1993,6 +2033,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
         struct Arguments { LPWSTR* value; ~Arguments() { LocalFree(value); } } arguments{argv};
         for (int i = 1; i < argc; ++i) {
             const std::wstring arg = argv[i];
+            if (arg == L"--play" || arg == L"--direct" || arg == L"--launcher" || arg.rfind(L"--target=", 0) == 0) self_update::arguments += L" " + arg;
             if (arg.rfind(L"--target=",0)==0) { target=find_target(arg.substr(9)); explicit_target=true; }
             else if (arg.rfind(L"--updates=",0)==0) {
                 if(arg.size()==10) fail(L"The update packages input is empty.");
@@ -2010,6 +2051,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
             else if (arg == L"--check-updates") check_updates = true;
             else if (arg == L"--play" || arg == L"--direct") straight = true;
             else if (arg == L"--launcher") launcher = true;
+            else if (arg.rfind(L"--after-update=", 0) == 0) updated_by = wcstoul(arg.c_str() + 15, nullptr, 10);   // from updater.h
             else if (arg == L"--mods") mods_ui = true;
             else if (arg == L"--install-mod" && i+1 < argc) mod_zip = fs::absolute(argv[++i]);
             else if (arg == L"--remove-mod" && i+1 < argc) mod_remove = argv[++i];
@@ -2051,6 +2093,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
         const DWORD length = GetModuleFileNameW(nullptr, module.data(), static_cast<DWORD>(module.size()));
         if (!length || length >= module.size()) fail(L"Could not locate the launcher.");
         install = fs::canonical(fs::path(module.data()).parent_path()); runtime_path(install);
+        self_update::news = self_update::recover(updated_by);
         PWSTR local = nullptr;
         if (FAILED(SHGetKnownFolderPath(FOLDERID_LocalAppData, 0, nullptr, &local))) fail(L"Could not locate Local AppData.");
         const auto home = fs::weakly_canonical(env(L"PT5_LAUNCHER_HOME").empty() ? fs::path(local)/L"ProjectTourline5" : fs::absolute(env(L"PT5_LAUNCHER_HOME")));
@@ -2107,7 +2150,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
         if (!override_data) link_storage(home);
         if (copy_save) { copy_104_save_command(); return 0; }
         if (restore_save) { save_backups::restore_command(restore_name, explicit_target); return 0; }
-        if (play_start) update_check::start(home);
+        if (play_start) { update_check::by_itself(home); update_check::start(home); }
         if (verify_disc) {   // "Verify game files": reads every disc file again
             validate_setup();
             check_disc(game_folder(profile(target_data()/L"setup.ini", L"game", L"directory")), DiscCheck::verify);
@@ -2165,6 +2208,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
         const auto overlay_override = env(L"PS3_FS_OVERLAY");   // a developer's own overlay wins over the mod selection
         return play(home, play_start, cache_override, overlay_override);
     } catch (const Cancelled&) { return 0; }
+      catch (const self_update::Restarting&) { return 0; }
       catch (const DiscRefused&) { return disc_refused_exit; }
       catch (const Failure& e) { report(e.message); }
       catch (const std::exception&) { report(L"A file operation failed. Check free space and folder access, then run tourline5.exe --setup again. Your original game files are unchanged."); }

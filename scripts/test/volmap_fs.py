@@ -4,12 +4,14 @@ Builds a synthetic disc volume and install (no game data), converts the
 install with volmap.py, then compiles the runtime's real cellFs.c and
 volmap.c with scripts/test/volmap_harness.c and checks reads, seeks, stat,
 copy on write, truncation, refusal of writes, a changed or missing volume,
+a volume that is itself a part of a disc image (GT5P_DISC_IMAGE),
 PS3_FS_VOLMAP=0/2, and volmap.py restore/verify.
 """
 import os
 from pathlib import Path
 import random
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
@@ -113,6 +115,23 @@ harness('headbad')
 volume.rename(volume.with_suffix('.away'))
 harness('nodisc')
 volume.with_suffix('.away').rename(volume)
+volume.write_bytes(pristine)
+# A disc image: the disc's large files are records into it (launcher/disc_iso.h), and so is the volume that the
+# install's records point into. The same reads give the same bytes, and a changed or missing image is noticed.
+image = work / 'disc.iso'; lead = blob(0x9000)
+image.write_bytes(lead + pristine + blob(5000))
+def part(at, size, data):
+    r = bytearray(256); r[:8] = b'PT5VMAP1'; struct.pack_into('<IIQQQ', r, 8, 1, 256, at, size, 1 << 32)
+    r[40:56] = data[:16]; r[56:72] = data[-16:]; struct.pack_into('<Q', r, 72, image.stat().st_size); name = b'/dev_bdvd/disc.iso'; r[80:80 + len(name)] = name
+    return bytes(r)
+volume.write_bytes(part(len(lead), len(pristine), pristine))
+for fast in '01':
+    harness('image', PS3_FS_VOLMAP_FAST=fast)
+harness('image', PS3_FS_VOLMAP='2')
+harness('install'); shutil.rmtree(pfs / 'I')   # the game's own install, read from the image
+changed = bytearray(image.read_bytes()); changed[len(lead) + offsets[0]] ^= 0xFF; image.write_bytes(changed)
+harness('headbad')
+image.rename(image.with_suffix('.away')); harness('nodisc'); image.with_suffix('.away').unlink()
 volume.write_bytes(pristine)
 # Test rollback path (PS3_FS_VOLMAP_FAST=0) first on a copy of A/1 and A/2,
 # then restore records and test the default fast pooled/cached path.

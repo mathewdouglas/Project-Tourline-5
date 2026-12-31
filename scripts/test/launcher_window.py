@@ -30,6 +30,7 @@ import threading
 import time
 import zipfile
 import launcher_build
+from iso_image import iso as make_iso
 
 ROOT = Path(__file__).resolve().parents[2]
 if '--inner' not in sys.argv:
@@ -146,6 +147,7 @@ def build():
     engine = sha((WORK / 'gt5.exe').read_bytes())
     (WORK / 'pt5-release.ini').write_text(f'[BCUS98114-v104]\nengine_sha256={engine}\n[BCUS98114-v211]\nengine_sha256={engine}\n')
     shutil.copytree(ROOT / 'assets/glyphs', WORK / 'assets/glyphs')
+    (WORK / 'release.ini').write_text('[release]\nport_version=0.8.1\n'); (WORK / 'player-files.txt').write_text('tourline5.exe\n')   # as an unpacked player ZIP
     page.write_text(f'@echo opened>>"{page_marker}"\n')
 
 
@@ -246,7 +248,7 @@ class Launcher:
             while time.time() < end and self.state() == before and self.p.poll() is None: time.sleep(.01)
 
     def go(self, label):   # to the row that starts with this
-        for _ in range(60):
+        for _ in range(400):
             s = self.state(); rows = s['rows']; at = next((i for i, r in enumerate(rows) if r.startswith(label)), None)
             assert at is not None, (label, rows)
             if int(s['row']) == at: return s
@@ -396,7 +398,17 @@ if PART == 'looks':
         sfo(disc / 'PARAM.SFO', TITLE_ID=id, VERSION=version, TITLE='Gran Turismo 5')
         l = Launcher(pad=True); l.on('setup'); s = choose(l, 'Your disc', disc.parent); assert value(s, 'Your disc') == 'Wrong disc' and words in s['text'] and id in s['text'], s; finish(l)
     iso = BASE / 'iso'; iso.mkdir(); (iso / 'gt5.iso').write_text('x')
-    l = Launcher(pad=True); l.on('setup'); s = choose(l, 'Your disc', iso); assert value(s, 'Your disc') == 'Not extracted' and 'gt5.iso' in s['text'], s
+    l = Launcher(pad=True); l.on('setup'); s = choose(l, 'Your disc', iso); assert value(s, 'Your disc') == 'Not a disc image' and 'gt5.iso' in s['text'], s
+    (iso / 'other.iso').write_text('x'); s = choose(l, 'Your disc', iso); assert value(s, 'Your disc') == 'Not extracted' and 'more than one disc image' in s['text'], s
+    # A decrypted image, chosen as a file: everything the folder has, read in place.
+    files = {'PS3_GAME/' + p.relative_to(disc).as_posix(): p.read_bytes() for p in disc.rglob('*') if p.is_file()}
+    files['PS3_GAME/PARAM.SFO'] = (sfo(BASE / 'us.sfo', TITLE_ID='BCUS98114', VERSION='02.00', APP_VER='01.00'), (BASE / 'us.sfo').read_bytes())[1]; volume = files['PS3_GAME/USRDIR/GT.VOL']
+    def image(name, first):
+        (BASE / 'images').mkdir(exist_ok=True); files['PS3_GAME/USRDIR/GT.VOL'] = first + volume + b'v' * 100; (BASE / 'images' / name).write_bytes(make_iso(files)[0])
+    image('encrypted.iso', b'zzzz'); image('gt5.iso', b'\x49\xC1\x69\x50'); image('other.iso', b'')
+    def choose_iso(name): l.pick('Your disc', 'X'); browse(l, BASE / 'images'); l.pick(name); return l.on('setup')
+    s = choose_iso('encrypted.iso'); assert value(s, 'Your disc') == 'Encrypted' and 'does not decrypt' in s['text'] and 'Set up' not in s['rows'], s
+    s = choose_iso('gt5.iso'); assert value(s, 'Your disc') == 'Ready' and 'Set up' in s['rows'], s
     sfo(disc / 'PARAM.SFO', TITLE_ID='BCUS98114', VERSION='04.00', APP_VER='01.00'); s = choose(l, 'Your disc', disc.parent)
     assert value(s, 'Version') == '02.11', s
     s = l.go('Version'); assert 'XL Edition' in s['text'] and '01.04' not in s['actions'], s; finish(l)
@@ -457,8 +469,13 @@ if PART == 'lists':
     l = Launcher(**net); l.on('play'); l.until('update shown', lambda s: s['update'] == '0.8.2 is out')
     l.tab('system'); l.pick('Updates'); s = l.asked('0.8.2'); assert any('Later' in r for r in s['rows']) and any('Skip' in r for r in s['rows']), s
     l.pick('Later'); s = l.on('system'); assert s['update'] == '', s
-    l.pick('Updates'); l.asked('0.8.2'); l.pick('Open the download page'); time.sleep(1)
-    assert page_marker.exists() or any('page.cmd' in x for x in logged()), 'download page'
+    l.pick('Updates'); l.asked('0.8.2'); l.pick('Open the download page'); end = time.time() + 15   # Windows may look at the .cmd first
+    while not page_marker.exists(): assert time.time() < end, 'download page'; time.sleep(.05)
+    # Update by itself: only when asked for (what it does: launcher_update.py)
+    said = lambda: (home / 'update.ini').read_text(encoding='utf-16')
+    l.on('system'); s = l.go('Updates'); assert 'Update by itself' in s['actions'] and 'auto=0' in said() and 'by itself' in s['text'], s
+    l.press('Y'); s = l.until('by itself', lambda s: s['waiting'] == '0' and 'Ask me first' in s['actions']); assert 'auto=1' in said()
+    l.press('Y'); l.until('ask', lambda s: s['waiting'] == '0' and 'Update by itself' in s['actions']); assert 'auto=0' in said()
     l.press('esc'); l.on('play'); s = l.tab('settings')
     assert s['rows'][0] == 'Preset [Your own]', s
     l.go('Resolution'); l.press('right'); time.sleep(.4)

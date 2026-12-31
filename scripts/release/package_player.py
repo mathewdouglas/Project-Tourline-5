@@ -511,6 +511,8 @@ def main():
     # volmap=1: the engine serves virtual-install records (launcher/volmap.h).
     generated['pt5-release.ini'] = f'[game]\ntarget={TARGET}\nengine_sha256={sha(files[ENGINE])}\nvolmap=1\n\n[{TARGET}]\nengine_sha256={sha(files[ENGINE])}\nvolmap=1\n' + additional
     release += additional
+    # What this release consists of: the launcher's updater (launcher/updater.h) replaces, adds and removes only these.
+    generated['player-files.txt'] = ''.join(f'{n}\n' for n in sorted({*files, *generated, 'release.ini', 'player-files.txt'}))
     check_vc_imports(files)
     before = {n: (p.stat().st_size, p.stat().st_mtime_ns) for n, p in files.items()}
     if stage:

@@ -257,6 +257,7 @@ The source decides, not this table. Port defaults are the `defaults[]` table in
 | `GT5P_NOTES_IN_PICTURE`, `GT5P_PICTURE_KEY` | 1: messages, speed sign and FPS counter are drawn in the picture (Steam Link); `0`: windows over the game. `F12` saves the picture as a PNG in `Pictures\Tourline 5` (`GT5P_PICTURE_DIR`); `off` removes it |
 | `GT5P_MENU_STYLE` | `modern`: the F1 page in the launcher's look; `original` as before 0.8.9 (F1 > System > Menu style). A new setting needs a row in `items()` and a line in `src/gt5p_menu_map.h`: `scripts/test/menu_modern.py`. `GT5P_SETTINGS_PAUSE_LIVE` 1: F1 race pause uses live driving and menu-render hooks instead of only the `RaceStart` file marker and `mListBox` scan (`0` as before; `scripts/test/f1_pause.py`) |
 | `PT5_LAUNCHER_UI` | 1: the launcher opens its window, closes it when the game opens and shows it again only after a crash. `0`: as in 0.8.8. `[launcher] skip`, `--play` and `RL_SESSION` start the game without it, `--launcher` and Shift or Start held open it. `PT5_LAUNCHER_SDL=0`: Xbox controllers only |
+| `PT5_DISC_ISO`, `PT5_SELF_UPDATE` | 1: a decrypted `.iso` is a disc too, read in place (`disc_iso.py`, `volmap_fs.py`). 1: the launcher offers "Update now", and updates by itself only when turned on (`update.ini`, `auto`); a file that ships must be in `player-files.txt`, which `package_player.py` writes (`launcher_update.py`) |
 | `RSX_HDR` | 0, opt-in (F1 > HDR): 1 HDR10 output when the monitor is in HDR mode, 2 always (tests). `RSX_HDR_PAPER_WHITE` 200, `RSX_HDR_PEAK` 0: the monitor's. `RSX_HDR_SCENE` 1: the 3D picture is drawn in floats, `0` cuts it at white as the PS3 does. `RSX_HDR_KEEP` 1: small pictures drawn into the same memory do not take its target away |
 | `RSX_TEX_RELEASE_LATE` | 1: textures are released once the GPU is done with them with one frame in flight too; `0` hangs races with few CPUs |
 | `GT5P_SEAT_ADJUST` | 1: F1 > COCKPIT moves the driver's eye (`GT5P_SEAT_HEIGHT`, `_FORWARD`, `_SIDE` in cm, `GT5P_SEAT_TILT` in degrees, all 0). `0` leaves the camera alone |
@@ -317,7 +318,7 @@ of these were taken out of the code in 0.8.9.
 | `src/gt5p_settings*.cpp`, `src/gt5p_menu_*` | `gt5p_settings.toml` and the F1 page; its Modern style |
 | `src/gt5p_native_*`, `src/gt5p_spu_native.c` | Native replacements of SPU code |
 | `src/pt5_upscale_*.cpp` | DLSS, FSR and XeSS plug-ins, one shared interface |
-| `launcher/` | `tourline5.exe`: setup, mods, storage, crash reports. `ui/` draws its window, `hub.h` fills it, `dialogs.h` shows every question in it. Tests: `launcher_ui.py`, `launcher_window.py`, `launcher_saves_updates.py`, `player_setup.py` |
+| `launcher/` | `tourline5.exe`: setup, mods, storage, crash reports. `ui/` draws its window, `hub.h` fills it, `dialogs.h` shows every question in it. `disc_iso.h` reads disc images, `updater.h` updates it. Tests: `launcher_ui.py`, `launcher_window.py`, `launcher_saves_updates.py`, `player_setup.py` |
 | `<runtime>/libs/video/rsx_d3d12_backend.c`, `d3d12/*.inc` | The renderer: one program in parts. `scripts/diag/backend_text.py` gives its whole text |
 | `<runtime>/libs/video/cellGcmSys.c`, `rsx_commands.c` | The command walker |
 | `<runtime>/libs/spurs/`, `<runtime>/runtime/spu/` | SPURS, SPU execution and coherency |

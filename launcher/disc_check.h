@@ -68,9 +68,13 @@ inline std::wstring native(const std::wstring& path) {
 inline std::wstring sha256(const fs::path& p, const std::atomic<bool>& cancel,
                            const std::function<void(uint64_t)>& advance, bool* unreadable) {
     *unreadable = false;
-    HANDLE h = CreateFileW(p.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+    std::error_code ec; const Extent from = extent_of(p, ec);   // perhaps a part of a disc image
+    if (ec) { *unreadable = true; return {}; }
+    HANDLE h = CreateFileW(from.host.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
                            nullptr, OPEN_EXISTING, FILE_FLAG_SEQUENTIAL_SCAN, nullptr);
     if (h == INVALID_HANDLE_VALUE) { *unreadable = true; return {}; }
+    { LARGE_INTEGER at; at.QuadPart = static_cast<LONGLONG>(from.at); if (from.image) SetFilePointerEx(h, at, nullptr, FILE_BEGIN); }
+    uint64_t left = from.image ? from.size : UINT64_MAX;
     BCRYPT_ALG_HANDLE alg = nullptr; BCRYPT_HASH_HANDLE ctx = nullptr;
     DWORD object = 0, got = 0;
     NTSTATUS rc = BCryptOpenAlgorithmProvider(&alg, BCRYPT_SHA256_ALGORITHM, nullptr, 0);
@@ -78,11 +82,12 @@ inline std::wstring sha256(const fs::path& p, const std::atomic<bool>& cancel,
     std::vector<unsigned char> state(object), block(4u << 20);
     if (rc >= 0) rc = BCryptCreateHash(alg, &ctx, state.data(), object, nullptr, 0, 0);
     bool ok = rc >= 0;
-    while (ok) {
+    while (ok && left) {
         if (cancel) { ok = false; break; }
         DWORD n = 0;
-        if (!ReadFile(h, block.data(), static_cast<DWORD>(block.size()), &n, nullptr)) { ok = false; *unreadable = true; break; }
+        if (!ReadFile(h, block.data(), static_cast<DWORD>(std::min<uint64_t>(block.size(), left)), &n, nullptr)) { ok = false; *unreadable = true; break; }
         if (!n) break;
+        left -= n;
         if (BCryptHashData(ctx, block.data(), n, 0) < 0) { ok = false; *unreadable = true; break; }
         advance(n);
     }
@@ -100,6 +105,8 @@ inline std::wstring sha256(const fs::path& p, const std::atomic<bool>& cancel,
 // The stored SHA-256 of a file, when it is the same file (path, size, time).
 inline std::wstring identity(const fs::path& p) {
     std::error_code ec;
+    if (const auto e = extent_of(p, ec); !ec && e.image) return identity(e.host) + L"@" + std::to_wstring(e.at) + L"|";
+    ec.clear();
     const auto size = fs::file_size(p, ec);
     const auto time = ec ? 0 : fs::last_write_time(p, ec).time_since_epoch().count();
     if (ec) return {};
@@ -118,7 +125,7 @@ inline uint64_t pending(const fs::path& game, const fs::path& cache, bool refres
     for (const auto& e : reference()) {
         const auto p = file_of(game, e);
         std::error_code ec;
-        if (fs::file_size(p, ec) != e.bytes || ec) continue;
+        if (disc_size(p, ec) != e.bytes || ec) continue;
         if (refresh || stored(cache, e, identity(p)).empty()) total += e.bytes;
     }
     return total;
@@ -128,7 +135,9 @@ inline uint64_t pending(const fs::path& game, const fs::path& cache, bool refres
 // is smaller): scripts/disc_manifest.py's sample_sha256. Empty if unreadable.
 inline std::wstring sample_sha256(const fs::path& p, uint64_t size) {
     constexpr uint64_t samples = 8, chunk = 65536;
-    HANDLE h = CreateFileW(p.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+    std::error_code ec; const Extent from = extent_of(p, ec);
+    if (ec) return {};
+    HANDLE h = CreateFileW(from.host.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
                            nullptr, OPEN_EXISTING, 0, nullptr);
     if (h == INVALID_HANDLE_VALUE) return {};
     BCRYPT_ALG_HANDLE alg = nullptr; BCRYPT_HASH_HANDLE ctx = nullptr;
@@ -140,7 +149,7 @@ inline std::wstring sample_sha256(const fs::path& p, uint64_t size) {
     bool ok = rc >= 0;
     const uint64_t n = size <= samples * chunk ? 1 : samples, length = size <= samples * chunk ? size : chunk;
     for (uint64_t i = 0; ok && i < n; ++i) {
-        LARGE_INTEGER at; at.QuadPart = static_cast<LONGLONG>(n == 1 ? 0 : i * (size - chunk) / (samples - 1));
+        LARGE_INTEGER at; at.QuadPart = static_cast<LONGLONG>(from.at + (n == 1 ? 0 : i * (size - chunk) / (samples - 1)));
         DWORD read = 0;
         ok = SetFilePointerEx(h, at, nullptr, FILE_BEGIN) && ReadFile(h, block.data(), static_cast<DWORD>(length), &read, nullptr) &&
              read == length && BCryptHashData(ctx, block.data(), read, 0) >= 0;
@@ -164,7 +173,7 @@ inline Result screen(const fs::path& game, const fs::path& cache) {
     for (const auto& e : reference()) {
         const auto p = file_of(game, e);
         std::error_code ec;
-        const auto size = fs::file_size(p, ec);
+        const auto size = disc_size(p, ec);
         if (ec) { r.problems.push_back({e.path, Problem::missing, e.bytes}); continue; }
         if (size != e.bytes) { r.problems.push_back({e.path, Problem::size, e.bytes, size}); continue; }
         const auto hash = stored(cache, e, identity(p));
@@ -190,7 +199,7 @@ inline Result full(const fs::path& game, const fs::path& cache, bool refresh,
     for (const auto& e : reference()) {
         const auto p = file_of(game, e);
         std::error_code ec;
-        const auto size = fs::file_size(p, ec);
+        const auto size = disc_size(p, ec);
         if (ec) { r.problems.push_back({e.path, Problem::missing, e.bytes}); continue; }
         if (size != e.bytes) { r.problems.push_back({e.path, Problem::size, e.bytes, size}); continue; }
         const auto id = identity(p);

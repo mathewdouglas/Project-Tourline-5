@@ -14,6 +14,7 @@ folder. Setup follows Tourline Prologue's storage and file-selection flow:
 2. Select the extracted **GT5 US disc, BCUS98114, disc version 02.00**, or its
    `PS3_GAME` folder. (Disc 04.00, the XL Edition, plays as 2.11 only: see
    [setup-v211.md](setup-v211.md).) The disc stays in place; `GT.VOL` is not copied.
+   A decrypted `.iso` works too: see "Disc images" below.
 3. Choose **Prepare from my disc**. Nothing else is selected or clicked:
    setup downloads one pinned official RPCS3 build (37 MB, SHA-256 checked)
    into `<storage>\tools\rpcs3`, opens the disc's bundled
@@ -151,6 +152,24 @@ copying, and the folder is renamed into place only when complete.
   While one waits to be put in place, no backup is made, and restoring sets it
   aside.
 
+## Disc images
+
+`launcher/disc_iso.h`. A decrypted `.iso` (or a folder with nothing but one) is
+read in place. `<storage>\disc-iso\<id>\PS3_GAME` stands in for the disc folder:
+files up to 8 MB are copied out of the image, and larger ones (`GT.VOL`, the
+videos) are 256-byte records of where their bytes are in it, the same records a
+virtual install uses. The engine follows them (`GT5P_DISC_IMAGE`, runtime
+`cellFs.c`). The folder is made again when the image's size or write time
+changes; `setup.ini` keeps the path of the image. The update package on the
+disc is copied out for RPCS3 during setup and removed again.
+
+- Nothing decrypts an image. One whose `PARAM.SFO`, `EBOOT.BIN` or `GT.VOL` does
+  not start as it should is refused as still encrypted.
+- ISO 9660, with long names (Joliet) or without, and files stored in several
+  parts that follow each other. Every number in the image is checked first.
+- `PT5_DISC_ISO=0`: images are not accepted. Tests: `scripts/test/disc_iso.py`
+  (launcher), `volmap_fs.py` (engine).
+
 ## Update notice
 
 `launcher/update_check.h`. While the game starts, a background thread asks
@@ -160,6 +179,18 @@ an answer that comes too late is kept in `update.ini`, beside `storage.ini`, for
 the next start. A newer version shows a notice before the game starts: open the
 download page, play now (reminder in 3 days), skip this version, or don't check.
 The page opened is fixed at build time, not taken from the answer.
+
+**Update now** (`launcher/updater.h`) downloads the release's ZIP, checks its
+size and SHA-256 against GitHub's answer and the files against the release's own
+lists, and renames them into place from `<launcher folder>\.update`. A step that
+fails is taken back at once, one that the PC cut off at the next start. Only
+files named in a release's `player-files.txt` are replaced, added or removed.
+**Update by itself** (System > Updates, `auto=1` in `update.ini`, off by default)
+does the same at a start of the launcher once a newer version is known; after a
+failure the version you have starts, and it is tried again a day later.
+It is not offered under RecompLauncher, in the AppImage, in a folder that cannot
+be written in or is not an unpacked player ZIP, and with `PT5_SELF_UPDATE=0`.
+Test: `scripts/test/launcher_update.py`.
 
 **Check for updates.cmd** (`--check-updates`) checks at once and clears "don't
 check" and "skip". No automatic check runs with `PT5_UPDATE_CHECK=0`, without UI

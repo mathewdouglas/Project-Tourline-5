@@ -37,7 +37,7 @@ not found there. This route supports custom RPCS3 game-data locations.
 
 The supported disc includes the required 01.04 package at
 `PS3_GAME/INSDIR/DATA000.PKG`; no separate update download is required.
-ISO files must be extracted with INSDIR included. 02.11 is supported as an experimental second target through the optional
+Extract the whole disc, INSDIR included. (The port's own launcher also takes a decrypted `.iso`; here the input is a folder.) 02.11 is supported as an experimental second target through the optional
 update-packages input or an existing installation. Other versions, regions
 and the original disc executable are refused by native setup.
 Disc preparation installs that package into RPCS3 before importing its data

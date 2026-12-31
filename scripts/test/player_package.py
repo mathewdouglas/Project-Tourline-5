@@ -52,10 +52,10 @@ def run(*args, fails=False):
 
 stage=work/'player'; archive=work/'player.zip'
 run('--stage-dir',stage,'--output',archive)
-expected={*files,*generated,'release.ini','pt5-release.ini'}
+expected={*files,*generated,'release.ini','pt5-release.ini','player-files.txt'}
 assert {p.relative_to(stage).as_posix() for p in stage.rglob('*') if p.is_file()} == expected
 with zipfile.ZipFile(archive) as z:
-    assert set(z.namelist()) == expected
+    assert set(z.namelist()) == expected == set(z.read('player-files.txt').decode().split('\n')) - {''}   # the updater's list
     assert z.read('gt5.exe') == files['gt5.exe'].read_bytes()
     assert json.loads(z.read('recomplauncher.json'))['start']['program'][0] == 'tourline5.exe'
     assert 'engine_sha256='+package.sha(files['gt5.exe']) in z.read('pt5-release.ini').decode()

@@ -23,6 +23,9 @@ inline bool is(const fs::path& game) {
            sfo_value(game / L"PARAM.SFO", "VERSION") == version;
 }
 
+}
+static fs::path disc_package_file(const fs::path& disc);   // launcher.cpp
+namespace disc0400 {
 struct Bundled { std::string app_ver; uint64_t items = 0, data = 0; };
 
 inline uint64_t be(const std::vector<unsigned char>& b, size_t at, size_t n) {
@@ -36,10 +39,11 @@ inline uint64_t be(const std::vector<unsigned char>& b, size_t at, size_t n) {
 inline Bundled bundled(const fs::path& disc, bool verify = true) {
     const auto package = disc / L"INSDIR" / L"DATA000.PKG";
     std::error_code ec;
-    const uint64_t size = fs::file_size(package, ec);
+    const Extent from = extent_of(package, ec);   // in a disc image: a part of it
+    const uint64_t size = from.size;
     if (ec || !size) fail(L"Your disc copy is missing PS3_GAME\\INSDIR\\DATA000.PKG, the update stored on the disc. Extract or dump the disc again with its INSDIR folder.");
     std::vector<unsigned char> b(static_cast<size_t>(std::min<uint64_t>(size, 4096)));
-    std::ifstream f(package, std::ios::binary);
+    std::ifstream f(from.host, std::ios::binary); f.seekg(static_cast<std::streamoff>(from.at));
     if (!f.read(reinterpret_cast<char*>(b.data()), static_cast<std::streamsize>(b.size()))) fail(L"Could not read " + package.wstring());
     f.close();
     const std::wstring damaged = L"The update package on your disc (PS3_GAME\\INSDIR\\DATA000.PKG) is damaged or incomplete. Extract or dump the disc again.";
@@ -63,12 +67,13 @@ inline Bundled bundled(const fs::path& disc, bool verify = true) {
     if (r.app_ver.empty() || !r.data) fail(L"Setup could not read the version of the update on your disc (PS3_GAME\\INSDIR\\DATA000.PKG). Please report this with \"Save a problem report\".");
     if (verify) {
         std::vector<unsigned char> tail(32);
-        std::ifstream t(package, std::ios::binary);
+        const auto whole = disc_package_file(disc);
+        std::ifstream t(whole, std::ios::binary);
         t.seekg(-32, std::ios::end);
         if (!t.read(reinterpret_cast<char*>(tail.data()), 32)) fail(damaged);
         std::wstring own;
         for (int i = 0; i < 20; ++i) { own += L"0123456789abcdef"[tail[i] >> 4]; own += L"0123456789abcdef"[tail[i] & 15]; }
-        if (hash(package, true, 32) != own) fail(damaged);
+        if (hash(whole, true, 32) != own) fail(damaged);
     }
     return r;
 }
@@ -91,7 +96,8 @@ inline std::wstring wanted(size_t first) {
 // Every GT5 volume starts with these bytes; one from an encrypted image does not.
 inline bool volume_header_ok(const fs::path& volume) {
     unsigned char b[4] = {};
-    std::ifstream f(volume, std::ios::binary);
+    std::error_code ec; const Extent from = extent_of(volume, ec);
+    std::ifstream f(from.host, std::ios::binary); f.seekg(static_cast<std::streamoff>(from.at));
     return f.read(reinterpret_cast<char*>(b), 4) && b[0] == 0x49 && b[1] == 0xC1 && b[2] == 0x69 && b[3] == 0x50;
 }
 
@@ -108,7 +114,7 @@ inline void describe(const fs::path& game, const fs::path& volume, const fs::pat
         std::ofstream f(out, std::ios::binary);
         f << "Gran Turismo 5 disc 04.00: file sizes and sample hashes (disc_check::sample_sha256). No file contents.\n";
         for (const auto& [name, path] : files) {
-            const uint64_t size = fs::file_size(path, ec);
+            const uint64_t size = disc_size(path, ec);
             const auto sample = size ? disc_check::sample_sha256(path, size) : std::wstring(L"-");
             f << size << ' ' << crash_report::narrow(sample.empty() ? L"unreadable" : sample, CP_UTF8) << ' ' << name << '\n';
         }

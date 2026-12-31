@@ -293,11 +293,15 @@ static uint64_t tree_bytes(const fs::path& dir) {
         if (it->is_regular_file(ec)) n += it->file_size(ec);
     return n;
 }
-static fs::path tar_exe() {
-    std::array<wchar_t, MAX_PATH> system{};
+static fs::path tar_path() {   // Windows' own; empty when it is missing
+    std::array<wchar_t, MAX_PATH> system{}; std::error_code e;
     const UINT length = GetSystemDirectoryW(system.data(), static_cast<UINT>(system.size()));
     const fs::path tar = length ? fs::path(system.data()) / L"tar.exe" : fs::path{};
-    if (tar.empty() || !fs::is_regular_file(tar)) fail(L"Windows' tar.exe is missing; installing a mod needs Windows 10 (version 1803) or later.");
+    return !tar.empty() && fs::is_regular_file(tar, e) ? tar : fs::path{};
+}
+static fs::path tar_exe() {
+    const fs::path tar = tar_path();
+    if (tar.empty()) fail(L"Windows' tar.exe is missing; installing a mod needs Windows 10 (version 1803) or later.");
     return tar;
 }
 static bool same_bytes(const fs::path& a, const fs::path& b) {

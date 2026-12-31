@@ -6,15 +6,16 @@ the official RPCS3 build (37 MB), uses it only to unpack the 01.04 update
 already on your disc and decrypt its executable, then removes it. An RPCS3
 window opens and closes by itself; leave it alone. Setup then imports and
 verifies the required files. No separate update download, firmware or game
-boot in RPCS3 is needed. Extract ISO files first, including PS3_GAME\INSDIR
-(not just USRDIR).
+boot in RPCS3 is needed. The folder needs PS3_GAME\INSDIR too, not just
+USRDIR.
 
 Without RecompLauncher:
 
 1. Run tourline5.exe. Its window works with a controller, a keyboard or a
    mouse and shows what is still needed.
 2. Your disc: choose your extracted Gran Turismo 5 US disc dump (BCUS98114,
-   version 02.00), or its PS3_GAME folder. ISO files must be extracted first.
+   version 02.00), or its PS3_GAME folder. A decrypted disc image (.iso) works
+   too and does not have to be extracted. An encrypted image does not work.
 3. Storage: keep the default folder, or choose an empty folder on another
    drive (including an external SSD).
 4. Set up. The launcher downloads RPCS3 as described above, installs the
@@ -34,7 +35,7 @@ Your original disc dump stays where it is. Disc preparation installs the
 bundled package into RPCS3, then imports a verified copy into your storage.
 An existing newer GT5 installation is not replaced: use a separate RPCS3
 folder or import matching 01.04 data. For custom RPCS3 game-data locations,
-use the existing-installation route. Keep the disc folder available to play.
+use the existing-installation route. Keep the disc folder or image: the game reads from it.
 No game data, decryption keys, firmware or RPCS3 are included; setup's
 temporary RPCS3 is the unmodified official build, checked against a pinned
 SHA-256, and is deleted after a successful setup.
@@ -44,6 +45,10 @@ updates and problem reports are pages of it. L1/R1 (Q/E) turn the pages. To
 start the game without it, turn on "Skip this window next time"; hold Shift, or
 Start on a controller, while starting to get it back. The .cmd files beside
 tourline5.exe do the same jobs as before and will be removed in a later version.
+
+Updates: when a new version is out the launcher says so, and "Update now" puts
+it in place. System > Updates can also do that by itself. Files you added to
+this folder, your saves, settings and game data are not touched.
 
 Saves, settings, shaders, installed data and logs use the selected storage.
 Default: %LOCALAPPDATA%\ProjectTourline5

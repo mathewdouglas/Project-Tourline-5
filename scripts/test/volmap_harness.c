@@ -142,6 +142,8 @@ int main(int argc, char** argv)
     cellfs_set_root_path(root);
     snprintf(p, sizeof p, "%s/disc/PS3_GAME/", root);
     cellfs_add_path_mapping("/dev_bdvd/PS3_GAME/", p);
+    snprintf(p, sizeof p, "%s/disc.iso", root);
+    cellfs_add_path_mapping("/dev_bdvd/disc.iso", p);
     const char* A1 = "/dev_hdd0/game/BCUS98114/USRDIR/PDIPFS/A/1";
     const char* A2 = "/dev_hdd0/game/BCUS98114/USRDIR/PDIPFS/A/2";
     const char* B3 = "/dev_hdd0/game/BCUS98114/USRDIR/PDIPFS/B/3";
@@ -202,6 +204,24 @@ int main(int argc, char** argv)
         d = slurp(p, &m);
         CHECK(m == 50 && d && !memcmp(d, e1, 50), "A1 truncated to 50 bytes of the real contents (%ld)", m);
         free(d);
+    } else if (!strcmp(mode, "image")) {        /* the disc's volume is a part of an image */
+        const char* V = "/dev_bdvd/PS3_GAME/USRDIR/GT.VOL";
+        unsigned long long o1 = 0, o4 = 0;
+        snprintf(p, sizeof p, "%s/expected/offsets", root);
+        FILE* f = fopen(p, "r");
+        CHECK(f && fscanf(f, "%llu %llu", &o1, &o4) == 2, "offsets");
+        if (f) fclose(f);
+        u64 size = stat_size(V, &rc);
+        CHECK(rc == CELL_OK && size > 0x9E800, "the volume's size is its own: %llu", (unsigned long long)size);
+        s32 v = open_fd(V, CELL_FS_O_RDONLY), a = open_fd(A1, CELL_FS_O_RDONLY);
+        CHECK(v >= 0 && a >= 0, "open the volume and a file in it");
+        CHECK(seek(v, 0, CELL_FS_SEEK_END) == (s64)size && rd(v, 10, &rc) == 0, "the volume ends where it ends");
+        CHECK(seek(v, (s64)o1, CELL_FS_SEEK_SET) == (s64)o1, "seek in the volume");
+        CHECK(rd(v, (u64)n1, &rc) == (u64)n1 && !memcmp(vm_base + G_BUF, e1, n1), "an entry read from the volume");
+        CHECK(rd(a, 1 << 20, &rc) == (u64)n1 && !memcmp(vm_base + G_BUF, e1, n1), "the same entry through the install's record");
+        CHECK(seek(a, 5000, CELL_FS_SEEK_SET) == 5000 && rd(a, 100, &rc) == 100 && !memcmp(vm_base + G_BUF, e1 + 5000, 100), "a part of it");
+        cellFsClose(v); cellFsClose(a);
+        CHECK(stat_size(A1, &rc) == (u64)n1 && rc == CELL_OK, "stat A1");
     } else if (!strcmp(mode, "install")) {      /* install recording */
         unsigned long long o1 = 0, o4 = 0;
         snprintf(p, sizeof p, "%s/expected/offsets", root);

@@ -33,7 +33,7 @@ launcher stays; players set up by RecompLauncher never see a setup step, or only
 - **Save backup** when the window opens, so Play is quick; checked again before the start.
 - **Presets:** section 7's idea, with the PC's monitor as the upper limit; built-in graphics use the
   same low-end values as the game's first start. Not measured on other PCs.
-- **Not built:** the save overview cards, "open mods folder", the disc's ISO reading.
+- **Not built:** the save overview cards, "open mods folder", the disc's ISO reading (built for 0.9.0: `launcher/disc_iso.h`).
 - **Tests:** `scripts/test/launcher_ui.py` (every page as a picture, every button),
   `launcher_window.py` (the real window on an invisible desktop with a stand-in game; it reads
   `PT5_UI_STATE`, and `PT5_OPEN_LOG` keeps Explorer and the browser closed).

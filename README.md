@@ -26,7 +26,7 @@ This tree continues [Tourline Prologue](https://github.com/mathewdouglas/Tourlin
 
 ## Requirements
 
-- **Your own US disc copy** of Gran Turismo 5, **BCUS98114** (disc version `02.00`; setup also takes the `04.00` XL Edition, for 02.11 with your own update packages; not tried on a real one yet), extracted to a folder containing `PS3_GAME` (with `PS3_GAME\INSDIR` and the full `USRDIR\GT.VOL`). ISO files must be extracted first. By default the port runs the **01.04 update** from your disc's `INSDIR/DATA000.PKG`; **02.11** is also supported when you supply your own 2.11 update installation.
+- **Your own US disc copy** of Gran Turismo 5, **BCUS98114** (disc version `02.00`; setup also takes the `04.00` XL Edition, for 02.11 with your own update packages; not tried on a real one yet), as a folder containing `PS3_GAME` (with `PS3_GAME\INSDIR` and the full `USRDIR\GT.VOL`) or as a **decrypted** `.iso`, which is read in place. Encrypted images do not work, and the port does not decrypt them. By default the port runs the **01.04 update** from your disc's `INSDIR/DATA000.PKG`; **02.11** is also supported when you supply your own 2.11 update installation.
 - **Windows 10 or 11, 64-bit** with a **Direct3D 12** GPU, **or 64-bit Linux** with a **Vulkan 1.3** GPU (recent Mesa RADV/ANV or NVIDIA driver; see [docs/linux-wine.md](docs/linux-wine.md)).
 - **CPU:** 6-core / 12-thread or better for the 60 FPS tier; 4-core CPUs can use the 30 FPS cap (**F1 > SYSTEM > Frame cap**).
 - **Internet connection during first-time setup** (to fetch the pinned official RPCS3 build used only to unpack your disc's update). No game files, firmware, or keys are included, and your disc folder is never modified.
@@ -37,7 +37,7 @@ This tree continues [Tourline Prologue](https://github.com/mathewdouglas/Tourlin
 
 1. Download the latest player ZIP (`project-tourline-5-v0.8.13-windows-x64.zip`) from [Releases](https://github.com/mathewdouglas/Project-Tourline-5/releases) and extract it anywhere, keeping the folder together.
 2. Run **tourline5.exe**. Its window works with a controller, a keyboard or a mouse and lists what is still needed.
-3. Choose your extracted GT5 disc folder (the one containing `PS3_GAME`). Keep the default storage folder (`%LOCALAPPDATA%\ProjectTourline5`) or choose an empty one (including an external SSD): saves, settings, and shader caches live there.
+3. Choose your extracted GT5 disc folder (the one containing `PS3_GAME`) or your decrypted `.iso`. Keep the default storage folder (`%LOCALAPPDATA%\ProjectTourline5`) or choose an empty one (including an external SSD): saves, settings, and shader caches live there.
 4. Choose **Set up**. It downloads the pinned official RPCS3 build, installs the 01.04 update from your disc, decrypts the executable, copies the verified files into storage, and deletes RPCS3 again.
 5. **Play**. Next time Play is chosen already. The launcher closes when the game opens and only comes back after a crash.
 
@@ -75,7 +75,7 @@ The launcher's pages:
 - **Settings**: picture, detail, controllers and sound before you start, with presets that suit your PC. All settings are in the game, `F1`.
 - **Mods**: add ZIP files (or drop one on the window), order them, turn them off.
 - **Saves**: go back to an earlier career save. The launcher backs your save up when it has changed (the newest 10, plus one a day for up to 7 days).
-- **System**: check or choose the game files, move storage, look for a newer release (checked once a day, never installed by itself), report a problem.
+- **System**: check or choose the game files, move storage, look for a newer release (checked once a day; **Update now** puts it in place, and it can do that by itself if you turn it on), report a problem.
 - **After a crash** it comes back with safe mode and a problem report.
 - "Skip this window next time" starts the game right away; hold `Shift`, or Start on a controller, to get the window back. RecompLauncher never shows it.
 - The `.cmd` files beside it (**Change storage**, **Change game files**, **Restore a save**, **Check for updates** and others) still work and will be removed in a later version.

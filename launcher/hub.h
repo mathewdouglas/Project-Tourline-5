@@ -244,11 +244,17 @@ static void build_system() {
     row(l, a, std::move(store), std::move(f));
     const auto info = update_check::load(home); const auto latest = crash_report::widen(update_check::number(crash_report::narrow(info.latest, CP_UTF8)));
     if (env(L"RL_SESSION").empty() && env(L"PT5_UPDATE_CHECK") != L"0") {
-        ui::Row r{L"Updates", info.off ? L"Not checked by itself" : L"Checked once a day. Nothing is installed by itself.", update_known ? latest + L" is out" : L"", L"Updates",
+        const bool can = self_update::obstacle().empty();
+        ui::Row r{L"Updates", info.off ? L"Not checked by itself" : info.automatic && can ? L"Checked once a day. Installed by itself." : L"Checked once a day. Nothing is installed by itself.", update_known ? latest + L" is out" : L"", L"Updates",
                   update_known ? L"You have version " PT5_WIDE_VERSION L"." : L"Asks GitHub for the newest version number.", {update_known ? L"See what is new" : L"Check now"}};
         std::vector<Action> g{update_known ? Action([] { update_check::notice(home); }) : Action([] { update_check::command(home); })};
         r.actions.push_back(info.off ? L"Check every day" : L"Stop checking");
         g.push_back([off = info.off] { auto i = update_check::load(home); i.off = !off; update_check::save(home, i); });
+        if (can && !info.off) {
+            r.text += L" It can also update by itself: a new version is put in place at the next start of the launcher. Your saves, settings and game data are not touched.";
+            r.actions.push_back(info.automatic ? L"Ask me first" : L"Update by itself");
+            g.push_back([on = !info.automatic] { auto i = update_check::load(home); i.automatic = on; i.failed = 0; update_check::save(home, i); });
+        }
         row(l, a, std::move(r), std::move(g));
     }
     row(l, a, {L"Shaders", settings.disc_shaders == 2 ? L"Built again at the next start" : L"Built once from your disc, before the first start", L"", L"Shaders", L"Building them again helps after a graphics driver problem. It takes a few minutes at the next start.", {settings.disc_shaders == 2 ? L"Leave them" : L"Build again"}},
@@ -286,7 +292,7 @@ static void choose_disc(const fs::path& p) {
     if (!checks() || !disc_check::enabled() || !problem_of([&] { game = game_folder(p); }).message.empty()) return;   // build_setup says what is wrong
     CopyState state;
     with_progress(L"Looking at your disc", L"Comparing file sizes and a few samples with the retail disc. Your files are only read.", state, [&] {
-        const bool split = !fs::is_regular_file(game/L"USRDIR/GT.VOL");   // in parts: setup joins and checks them
+        const bool split = !fs::is_regular_file(game/L"USRDIR/GT.VOL"), image = !disc_iso::image_of(game).empty();   // in parts: setup joins and checks them
         if (disc0400::is(game)) {
             if (!split && !disc0400::volume_header_ok(game/L"USRDIR/GT.VOL")) setup.damage = L"USRDIR\\GT.VOL is damaged: it does not start like a Gran Turismo 5 volume.\n";
             return;
@@ -295,7 +301,7 @@ static void choose_disc(const fs::path& p) {
         auto found = disc_check::screen(game, data/L"disc-check.ini");
         if (split) std::erase_if(found.problems, [](const auto& f) { return f.path == L"USRDIR/GT.VOL"; });
         setup.damage = disc_check::describe(found, 4);
-        if (disc_check::same_size_different_bytes(found)) setup.damage += L"\nFiles taken from an encrypted disc image look like this. Extract them from a decrypted image, or dump the disc again.";
+        if (disc_check::same_size_different_bytes(found) && !image) setup.damage += L"\nFiles taken from an encrypted disc image look like this. Extract them from a decrypted image, or dump the disc again.";
     });
 }
 // The folder or RPCS3 the player chose for the game data.
@@ -371,10 +377,11 @@ static void build_setup() {
     int missing = 0;
     const bool disc = !setup.disc.empty() && problem.message.empty();
     if (!disc) ++missing;
-    row(l, a, {L"Your disc", setup.disc.empty() ? L"The folder of your own copy, with PS3_GAME in it" : setup.disc.wstring(), setup.disc.empty() ? L"Choose" : !disc ? problem.label : setup.damage.empty() ? L"Ready" : L"Has a problem", L"Your disc",
+    row(l, a, {L"Your disc", setup.disc.empty() ? L"The folder of your own copy, or its decrypted .iso" : setup.disc.wstring(), setup.disc.empty() ? L"Choose" : !disc ? problem.label : setup.damage.empty() ? L"Ready" : L"Has a problem", L"Your disc",
                !problem.message.empty() ? problem.message : !setup.damage.empty() ? L"This copy does not match the retail disc:\n\n" + setup.damage + L"\nYou can go on with it, but the game may freeze or crash."
-               : L"The US disc of Gran Turismo 5 (BCUS98114). Extract an ISO file first. The folder stays where it is and nothing in it is changed; keep it, the game reads from it.", {L"Choose the folder"}},
-        {[] { const auto p = pick(true, L"Select your extracted Gran Turismo 5 disc or PS3_GAME folder", L"", L"", setup.disc); if (!p.empty()) choose_disc(p); }});
+               : L"The US disc of Gran Turismo 5 (BCUS98114): a folder with its files, or a disc image (.iso) that is already decrypted. An encrypted image does not work.\n\nIt stays where it is and nothing in it is changed; keep it, the game reads from it.", {L"Choose the folder", disc_iso::enabled() ? L"Choose an ISO" : L""}},
+        {[] { const auto p = pick(true, L"Select your extracted Gran Turismo 5 disc or PS3_GAME folder", L"", L"", disc_iso::named(setup.disc) ? setup.disc.parent_path() : setup.disc); if (!p.empty()) choose_disc(p); },
+         [] { const auto p = pick(false, L"Select your decrypted Gran Turismo 5 disc image", L"Decrypted disc image", L"*.iso", disc_iso::named(setup.disc) ? setup.disc.parent_path() : setup.disc); if (!p.empty()) choose_disc(p); }});
     if (!has) {
         if (xl) row(l, a, {L"Version", L"The only one for your disc", version, L"Version " + version, L"Your disc is the XL Edition (disc version 04.00). It has no 01.04 on it, so it is set up as 02.11.", {}}, {});
         else if (engine_here(*other))
@@ -458,7 +465,7 @@ static void run_setup() {
         if (setup_has_data()) {   // for example the disc folder was moved: nothing to install
             const auto disc = game_folder(setup.disc);
             check_disc(disc, DiscCheck::setup);
-            atomic_ini(target_data()/L"setup.ini", {{L"directory", disc}, {L"target", target->id}});
+            atomic_ini(target_data()/L"setup.ini", {{L"directory", disc_iso::stored(disc)}, {L"target", target->id}});
             try { validate_setup(); } catch (const Failure&) { setup.again = true; throw; }   // offer the whole setup next
         } else {
             struct Packages { ~Packages() { package_folder.clear(); } } packages;
@@ -479,8 +486,8 @@ static void run_setup() {
 static void dropped(const fs::path& p, int v) {
     std::error_code e; auto kind = p.extension().wstring(); for (auto& c : kind) c = static_cast<wchar_t>(towlower(c));
     if (model.versions[v].ready && mods::enabled() && kind == L".zip") { go(ui::Page::mods); mod_errors([&] { add_mod(v, p); }); }
-    else if (fs::is_directory(p, e) && wanted == ui::Page::setup) choose_disc(p);
-    else ui::say(kind == L".zip" ? L"Set up the game first, then add mods" : kind == L".iso" ? L"Extract the ISO file first, then choose its folder" : L"Drop a mod's ZIP file here");
+    else if ((fs::is_directory(p, e) || (kind == L".iso" && disc_iso::enabled())) && wanted == ui::Page::setup) choose_disc(p);
+    else ui::say(kind == L".zip" ? L"Set up the game first, then add mods" : kind == L".iso" ? L"Your disc is set up already. System > Game files changes it" : L"Drop a mod's ZIP file here");
 }
 
 // ---- After a crash ----------------------------------------------------------------------------------
@@ -543,6 +550,7 @@ static End run(ui::Page page, DWORD crash_code, bool play_after_setup, bool* saf
     ui::settings(settings); ui::starting(L"", L""); ui::show(page);
     if (page != ui::Page::crash) for (int v = 0; v < 2; ++v) if (model.versions[v].ready) { As as(targets[v]); backed_up[v] = save_backups::before_play(); }
     build(crash_code); ui::set(model);
+    if (!self_update::news.empty()) ui::say(std::exchange(self_update::news, {}));
     for (;;) {
         const bool checking = update_check::pending != nullptr;
         auto c = ui::wait(checking ? 500 : INFINITE);

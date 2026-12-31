@@ -1409,6 +1409,14 @@ int main(int argc, char* argv[])
             cellfs_add_path_mapping("/app_home/USRDIR/GT.VOL",          gt_vol);
             printf("[GT5P] GT.VOL -> %s (joined split dump)\n", gt_vol);
         }
+        /* GT5P_DISC_IMAGE: the player's decrypted disc image (.iso). The game folder then holds the disc's small
+         * files, and a record (volmap.h) for each large one that says where in the image it is. */
+        static char image[512];
+        if (const char* v = getenv("GT5P_DISC_IMAGE"); v && *v) {
+            snprintf(image, sizeof image, "%s", v);
+            cellfs_add_path_mapping("/dev_bdvd/disc.iso", image);
+            printf("[GT5P] disc image -> %s\n", image);
+        }
 #ifdef GT5P_HDD_TITLE
         cellfs_add_path_mapping("/dev_hdd0/game/" GT5P_TITLE_ID "/", game_dir);
 #endif

@@ -66,8 +66,8 @@ inline bool same_as_record(const fs::path& file, const fs::path& record) {
 // For each file of at least min_size under root: a 0x800-aligned position of
 // the volume whose first 64 bytes equal the file's. Verified later.
 struct Plan {
-    fs::path volume;
-    uint64_t volume_size = 0, bytes = 0, candidates = 0;   // candidates: files newer than the cutoff
+    fs::path volume;                                     // the file it is in: GT.VOL itself, or the player's disc image
+    uint64_t volume_at = 0, volume_size = 0, bytes = 0, candidates = 0;   // candidates: files newer than the cutoff
     std::unordered_map<std::wstring, uint64_t> offset;   // by absolute file path
     uint64_t at(const fs::path& p) const {
         const auto it = offset.find(p.lexically_normal().wstring());
@@ -82,8 +82,8 @@ struct Plan {
 // (25 s with a warm cache on the 0.1.10 smoke storage, converting nothing).
 inline Plan plan(const fs::path& root, const fs::path& volume, const std::atomic<bool>& cancel,
                  const std::function<void(double)>& progress, long long newer_than = 0) {
-    Plan result; result.volume = volume;
-    result.volume_size = fs::file_size(volume);
+    Plan result;
+    { std::error_code ec; const Extent v = extent_of(volume, ec); if (ec) fail(L"Cannot read the disc volume: " + volume.wstring()); result.volume = v.host; result.volume_at = v.at; result.volume_size = v.size; }
     struct Candidate { std::wstring path; uint64_t size; std::string key; };
     std::unordered_map<size_t, std::vector<Candidate>> by_key;
     size_t pending = 0;
@@ -107,14 +107,14 @@ inline Plan plan(const fs::path& root, const fs::path& volume, const std::atomic
         ++pending;
     }
     if (!pending) return result;
-    std::ifstream vol(volume, std::ios::binary);
+    std::ifstream vol(result.volume, std::ios::binary);
     if (!vol) fail(L"Cannot read the disc volume: " + volume.wstring());
     constexpr uint64_t chunk = 64ull << 20;
     std::vector<char> buffer(chunk + key_size);
     for (uint64_t pos = 0; pos < result.volume_size && pending; pos += chunk) {
         if (cancel) return result;
-        vol.clear(); vol.seekg(static_cast<std::streamoff>(pos));
-        vol.read(buffer.data(), static_cast<std::streamsize>(buffer.size()));
+        vol.clear(); vol.seekg(static_cast<std::streamoff>(result.volume_at + pos));
+        vol.read(buffer.data(), static_cast<std::streamsize>(std::min<uint64_t>(buffer.size(), result.volume_size - pos)));
         const uint64_t got = static_cast<uint64_t>(vol.gcount());
         if (got < key_size) break;
         const uint64_t limit = std::min<uint64_t>(chunk, got - key_size + 1);
@@ -145,7 +145,7 @@ inline bool make_record(const fs::path& file, uint64_t offset, const Plan& plan,
     if (ec || offset == no_offset || offset + size > plan.volume_size) return false;
     std::ifstream a(file, std::ios::binary), b(plan.volume, std::ios::binary);
     if (!a || !b) return false;
-    b.seekg(static_cast<std::streamoff>(offset));
+    b.seekg(static_cast<std::streamoff>(plan.volume_at + offset));
     std::vector<char> x(8u << 20), y(8u << 20);
     unsigned char head[16] = {}, tail[16] = {};
     const size_t edge = static_cast<size_t>(std::min<uint64_t>(16, size));
