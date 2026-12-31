@@ -30729,7 +30729,7 @@ index 0000000..a2f56d1
 +
 diff --git a/libs/video/d3d12/draw_keys.inc b/libs/video/d3d12/draw_keys.inc
 new file mode 100644
-index 0000000..34c1a21
+index 0000000..59b91b1
 --- /dev/null
 +++ b/libs/video/d3d12/draw_keys.inc
 @@ -0,0 +1,1160 @@
@@ -30840,12 +30840,12 @@ index 0000000..34c1a21
 +/* RSX_POLY_OFFSET (on; =0 as up to 0.8.13; =3 follows GT5P_AB): the game's polygon offset, which was read and never used.
 + * GT5 draws its sun shadow maps with a slope factor of 1, so that a surface does not shade itself in stripes, a few parts
 + * that lie flat on another with a negative one, and pulls some towards the eye by a bias it works out anew for each
-+ * picture (#142). The slope factor and a bias of up to 8 steps of the depth buffer belong to the pipeline: bits 8 to 15
-+ * of the cull key are the factor in eighths, 16 to 20 the bias + 8. A draw without them keeps the pipeline it had. Any
++ * picture (#142). The slope factor and a bias of up to 2 steps of the depth buffer belong to the pipeline: bits 8 to 15
++ * of the cull key are the factor in eighths, 16 to 20 the bias + 2. A draw without them keeps the pipeline it had. Any
 + * other bias is added to the viewport's depth offset (pofs_shift), because pipelines are kept for good.
 + * The register counts the bias in half steps of the 24-bit depth buffer (seen beside RPCS3: -4 here, -2 there).
 + * RSX_POLY_OFFSET_LOG=1 lists what comes, up to 64 lines. */
-+#define POFS_BIAS_MAX 8
++#define POFS_BIAS_MAX 2
 +static int pofs_small(float bias) { return fabsf(bias) <= (float)POFS_BIAS_MAX + 0.5f && (int)fabsf(bias) <= POFS_BIAS_MAX; }
 +static u32 pofs_pack(float factor, float bias)
 +{

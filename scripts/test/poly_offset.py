@@ -41,7 +41,7 @@ int main(void)
         if (j == n && n < 64) seen[n++] = q;
     }
     ok(!wrong, "pipeline and shift together are the bias, to a step of the depth buffer"); ok(!low, "the cull bits stay free");
-    ok(n == 17, "a bias that changes all the time asks for 17 pipelines at most");
+    ok(n == 5, "a bias that changes all the time asks for 5 pipelines at most");
     puts(bad ? "poly_offset: FAILED" : "poly_offset: ok");
     return bad != 0;
 }
