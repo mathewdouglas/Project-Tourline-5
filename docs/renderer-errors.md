@@ -44,8 +44,11 @@ Existing opt-in diagnostics remain available:
 - `D3D12_DBG=1`: request the Windows graphics debug layer.
 - `D3D12_IQ=1`: drain validation messages during normal rendering. Fatal handling
   also records the last available messages without this switch.
-- `RSX_DRED=1`: collect breadcrumbs/page faults from device creation onward.
-  If disabled, the report explicitly says breadcrumbs were not collected.
+- `RSX_DRED` unset: page faults only. When the graphics card is lost, `[DRED]` lines
+  name what was read after it was freed (with the frames it was made and freed in)
+  and the last 16 submissions. `0` turns it off.
+- `RSX_DRED=1`: also breadcrumbs and a marker for each draw, so the draw that hung is
+  named. Costs CPU time. `3`: breadcrumbs without the markers.
 
 Reports retain the existing privacy scrubber and exclude game files, saves,
 screenshots and shader code. A graphics error with reporting disabled is not

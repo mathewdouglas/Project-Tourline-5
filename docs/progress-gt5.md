@@ -1,5 +1,13 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-31, `feature/0.9.0`: the lost graphics card at a race start: what is explained, what is not, and a report for the next one. Work in progress: the new report is not built yet.**
+
+- **Windows counts for us:** the System log has an `nvlddmkm` 153 for every lost card on this PC, whatever became of our own logs. Since 2026-12-27 11:08 there is none, with at least 289 runs that reached a race since (239 logs in this worktree, 50 in the #142 thread's). Before that: 2026-12-24 08:05 and 08:25, the car list on 2026-12-25, 2026-12-26 07:38, and the hunt for the entry of 2026-12-27.
+- **2026-12-24 08:25 (02.11, the only one at a race start with breadcrumbs):** the first texture copy of the frame's list read memory that was already freed. The hang of 0.8.7 with one frame in flight left the same trace. Both ways to free a texture or its staging too early are closed (`RSX_TEX_SWEEP_LATE` since 0.8.2, `RSX_TEX_RELEASE_LATE` since 0.8.8). **Hypothesis: the first of them was the cause on 2026-12-24.** It was never brought back on purpose, so it is not proven.
+- **2026-12-26 07:38 (01.04) is NOT explained by that:** the build released late in that mode and waited for the graphics card between frames. No breadcrumbs were taken.
+- **Read and found safe:** the index list is read once and its range comes from that copy, so an unfinished list cannot send the vertex fetch out of its buffer; the interpreters' loops are limited; relative constant reads are masked to 512; the upload thread's lists are waited for.
+- **New (`RSX_DRED`, unset = 2):** page fault tracking and names are always on, without breadcrumbs or draw markers, so a player's debug report names what was freed too early. `0`: as before. `1`: everything, as before. `3`: breadcrumbs without markers.
+
 **2026-12-31, `feature/0.9.0`: a decrypted ISO as the disc (#134) and a launcher that updates itself (#107).**
 
 - **ISO (`launcher/disc_iso.h`, `PT5_DISC_ISO` 1, `0` as before):** read in place. The storage gets a disc folder of a few MB in which every file over 8 MB is a volume record (`volmap.h`) into the image, guest path `/dev_bdvd/disc.iso` (`GT5P_DISC_IMAGE`). The records of the installed data point into `GT.VOL`, which is itself such a record now, so the runtime follows one step more (`volmap_nest`, `vm_nested`). The race predictor still gets offsets of `GT.VOL` (`base`), not of the image.
