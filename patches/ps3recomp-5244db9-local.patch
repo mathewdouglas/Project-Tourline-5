@@ -29842,10 +29842,10 @@ index 0000000..f80d457
 +
 diff --git a/libs/video/d3d12/disc_race.inc b/libs/video/d3d12/disc_race.inc
 new file mode 100644
-index 0000000..f6b3d73
+index 0000000..a2f56d1
 --- /dev/null
 +++ b/libs/video/d3d12/disc_race.inc
-@@ -0,0 +1,880 @@
+@@ -0,0 +1,881 @@
 +/* Part of rsx_d3d12_backend.c: shaders from the player's disc; the pipelines a race will need. */
 +
 +/* ---- 0.6.3: shaders from the player's disc ----
@@ -30521,6 +30521,7 @@ index 0000000..f6b3d73
 +    pd->RasterizerState.CullMode = (D3D12_CULL_MODE)st->cull;
 +    pd->RasterizerState.FrontCounterClockwise = st->ccw ? TRUE : FALSE;
 +    pd->RasterizerState.DepthClipEnable = TRUE;
++    if (!st->mask && !st->scene && poly_offset_shadow_on()) pd->RasterizerState.SlopeScaledDepthBias = 1.0f;   /* the sun's shadow maps, as the game draws them */
 +    pd->BlendState.RenderTarget[0].BlendEnable = st->blend ? TRUE : FALSE;
 +    pd->BlendState.RenderTarget[0].SrcBlend = (D3D12_BLEND)st->src;
 +    pd->BlendState.RenderTarget[0].DestBlend = (D3D12_BLEND)st->dst;
@@ -30728,10 +30729,10 @@ index 0000000..f6b3d73
 +
 diff --git a/libs/video/d3d12/draw_keys.inc b/libs/video/d3d12/draw_keys.inc
 new file mode 100644
-index 0000000..e12c921
+index 0000000..bfb8676
 --- /dev/null
 +++ b/libs/video/d3d12/draw_keys.inc
-@@ -0,0 +1,1104 @@
+@@ -0,0 +1,1149 @@
 +/* Part of rsx_d3d12_backend.c: the game's render state as pipeline keys; changes to its shaders' text. */
 +
 +/* --- Guest blend state -> packed PSO key ----------------------------------
@@ -30836,9 +30837,46 @@ index 0000000..e12c921
 +}
 +/* what a cull key leaves out, in the same numbers */
 +static inline u32 rsx_cull_key_culls(u32 k) { return !(k & 1u) ? 0u : (k >> 2 & 1u) ^ (k >> 1 & 1u) ? 1u : 2u; }
++/* RSX_POLY_OFFSET (on; =0 as up to 0.8.13; =3 follows GT5P_AB): the game's polygon offset, which was read and never used.
++ * GT5 draws its sun shadow maps with a slope factor of 1, so that a surface does not shade itself in stripes, and a few
++ * parts that lie flat on another with a negative one (#142). It goes into the upper bits of the cull key, so a draw
++ * without one keeps the pipeline it had: bits 8 to 15 the factor in eighths, 16 to 25 the bias' digits, 26 to 30 its
++ * binary exponent, 31 its sign. The bias counts steps of the 24-bit depth buffer, as Direct3D's does.
++ * RSX_POLY_OFFSET_LOG=1 lists each one once. Pipelines are kept for good, so a bias that never repeats must not make one
++ * each time: after POFS_MAX different ones a new one is rounded to a power of two. */
++#define POFS_MAX 64
++static u32 pofs_pack(float factor, float bias, int digits)
++{
++    const float f = factor * 8.0f, a = fabsf(bias);
++    if (!(fabsf(f) < 1.0e9f) || !(a < 1.0e9f)) return 0;   /* not a number */
++    const int s = f > 127.0f ? 127 : f < -127.0f ? -127 : (int)lrintf(f);
++    u32 n = a > 8388607.0f ? 8388607u : (u32)lrintf(a), e = 0;
++    const u32 top = 1u << digits;
++    while (n >= top) { n = (n + 1u) >> 1; e++; }
++    return ((u32)(s & 0xFF) << 8) | (n << 16) | (e << 26) | (n && bias < 0.0f ? 0x80000000u : 0u);
++}
++static inline float pofs_factor_of(u32 k) { return (float)(signed char)(k >> 8 & 0xFFu) / 8.0f; }
++static inline int pofs_bias_of(u32 k) { const int n = (int)((k >> 16 & 0x3FFu) << (k >> 26 & 31u)); return k >> 31 ? -n : n; }
++/* The pipelines made before a race (disc_race.inc) are for the default. */
++static int poly_offset_shadow_on(void) { const char* e = getenv("RSX_POLY_OFFSET"); return !(e && e[0] == '0'); }
++static __attribute__((noinline)) u32 rsx_pofs_key(const rsx_state* st)
++{
++    static int on = -1, log; static u32 seen[POFS_MAX]; static int n;
++    if (on < 0) { log = getenv("RSX_POLY_OFFSET_LOG") != NULL; on = ab_switch_parse(getenv("RSX_POLY_OFFSET"), 1); }
++    if (!on || !ab_switch_eval(on)) return 0;
++    const u32 k = pofs_pack(st->poly_offset_factor, st->poly_offset_bias, 10);
++    if (!k) return 0;
++    for (int i = 0; i < n; i++) if (seen[i] == k) return k;
++    if (n == POFS_MAX) return pofs_pack(st->poly_offset_factor, st->poly_offset_bias, 1);
++    seen[n++] = k;
++    if (log) fprintf(stderr, "[poly-offset] frame %llu: factor %g bias %g -> %g %d (target %u, program 0x%X)%c", (unsigned long long)s_d3d.frame_count,
++                     (double)st->poly_offset_factor, (double)st->poly_offset_bias, (double)pofs_factor_of(k), pofs_bias_of(k), st->color_target, st->shader_program, 10);
++    return k;
++}
 +static u32 rsx_cull_key(const rsx_state* st)
 +{
-+    const u32 k = rsx_cull_key_game(st);
++    u32 k = rsx_cull_key_game(st);
++    if (__builtin_expect(st && st->poly_offset_fill, 0)) k |= rsx_pofs_key(st);
 +    if (__builtin_expect(!st || !RSX_KEPT_FACING_IS(st->index_array_dma), 1)) return k;
 +    const u32 job = rsx_kept_culls(st);
 +    if (!job || (k & 1u)) return k;
@@ -31012,12 +31050,20 @@ index 0000000..e12c921
 +/* RSX_SELF_FAR (5.5; =0 never): in a race the glass of a car so far off that a metre of it fills less than this many
 + * hundredths of half the picture's height keeps sharing a picture taken before the car was drawn. Its lamps are some
 + * pixels wide, and a new picture of the whole target for each such car cost half a millisecond. `c`: the draw's first
-+ * four constants, the rows of its matrix to the screen; the last of them is the distance. */
++ * four constants, the rows of its matrix to the screen; the last of them is the distance.
++ * Not in a replay, where the picture is looked at and such a car stays in it for seconds (#142: lamps that showed what
++ * was behind the car). RSX_SELF_FAR_REPLAY=1: there too, as up to 0.8.13. */
++static int self_far_replay(void)
++{
++    static int on = -1;
++    if (on < 0) { const char* e = getenv("RSX_SELF_FAR_REPLAY"); on = e && atoi(e) > 0; }
++    return on || !g_rsx_in_replay;
++}
 +static int self_far_at(const float* c)
 +{
 +    static float lim = -1.0f;
 +    if (lim < 0.0f) { const char* e = getenv("RSX_SELF_FAR"); lim = e && *e ? (float)atof(e) / 100.0f : 0.055f; if (!(lim >= 0.0f)) lim = 0.0f; }
-+    if (lim == 0.0f || !g_rsx_in_race || !(c[15] > 0.0f)) return 0;
++    if (lim == 0.0f || !g_rsx_in_race || !(c[15] > 0.0f) || !self_far_replay()) return 0;
 +    return c[4] * c[4] + c[5] * c[5] + c[6] * c[6] < lim * lim * c[15] * c[15];
 +}
 +static void dr_set_scissor(D3D12DrawRecord* dr, const rsx_state* st)
@@ -31838,10 +31884,10 @@ index 0000000..e12c921
 +
 diff --git a/libs/video/d3d12/passes.inc b/libs/video/d3d12/passes.inc
 new file mode 100644
-index 0000000..d63e1af
+index 0000000..cff103e
 --- /dev/null
 +++ b/libs/video/d3d12/passes.inc
-@@ -0,0 +1,2099 @@
+@@ -0,0 +1,2139 @@
 +/* Part of rsx_d3d12_backend.c: clears, dynamic resolution, the display copy and output, readback. */
 +
 +
@@ -31852,8 +31898,21 @@ index 0000000..d63e1af
 + * saw it. Each such surface now has a depth buffer of its own, kept from frame
 + * to frame, and a unit bound to it with a depth format compares against it
 + * (rsx_shd<u> in the fragment program). RSX_ZONLY=0: as before. */
-+static struct { u32 off, w, h; ID3D12Resource* res; D3D12_RESOURCE_STATES st; int fresh; u32 gw, gh; int ls, sm; } s_zb[ZB_MAX];   /* ls: made for an enlarged picture; sm: an enlarged shadow map */
++static struct { u32 off, w, h; ID3D12Resource* res; D3D12_RESOURCE_STATES st; int fresh; u32 gw, gh; int ls, sm; u64 pass; } s_zb[ZB_MAX];   /* ls: made for an enlarged picture; sm: an enlarged shadow map; pass: frame + 1 of its last depth-only pass */
 +static u64 s_zb_first;   /* frame of the first depth-only pass, 0 = none yet */
++/* RSX_DEPTH_PASS_KEEP (on; =0 as up to 0.8.13; =3 follows GT5P_AB): a depth-only pass began with a buffer cleared by us, every
++ * time one began. GT5 draws the cars into the sun's shadow map, then the track with it, then adds the trees and buildings to
++ * the same map without clearing it, and draws the cars with that. Ours held no car by then: a car had no shadow of its own
++ * mirrors, spoiler or roof on it, nor that of another car (#142). Now only the first pass of a picture is cleared by us; the
++ * game's own clears are done as ever. 1: this pass goes on with what the buffer holds. */
++static int zb_pass_keep(int i)
++{
++    static int on = -1;
++    if (on < 0) on = ab_switch_parse(getenv("RSX_DEPTH_PASS_KEEP"), 1);
++    const int again = !s_zb[i].fresh && s_zb[i].pass == (u64)s_d3d.frame_count + 1u;
++    s_zb[i].pass = (u64)s_d3d.frame_count + 1u;
++    return again && on && ab_switch_eval(on);
++}
 +
 +static int zb_size(int z, u32* w, u32* h) { *w = s_zb[z].w; *h = s_zb[z].h; return s_zb[z].res != NULL; }
 +static int zb_on(void)
@@ -31972,7 +32031,7 @@ index 0000000..d63e1af
 +    dv.ViewDimension = D3D12_DSV_DIMENSION_TEXTURE2D;
 +    s_d3d.device->lpVtbl->CreateDepthStencilView(s_d3d.device, r, &dv, zb_dsv(i));
 +    s_zb[i].off = off; s_zb[i].w = w; s_zb[i].h = h; s_zb[i].res = r;
-+    s_zb[i].st = D3D12_RESOURCE_STATE_DEPTH_WRITE; s_zb[i].fresh = 1;
++    s_zb[i].st = D3D12_RESOURCE_STATE_DEPTH_WRITE; s_zb[i].fresh = 1; s_zb[i].pass = 0;
 +    fprintf(stderr, "[ZONLY] depth-only surface 0x%X: %ux%u depth buffer in slot %d%c",
 +            off, w, h, i, 10);
 +    return i;
@@ -33565,8 +33624,35 @@ index 0000000..d63e1af
 +    cl->lpVtbl->DrawInstanced(cl, 3, 1, 0, 0);
 +}
 +
++/* RSX_SPLIT_KEEP (on; =0 as before): when the game reads back what the GPU drew (a car's small picture, a photo's tiles),
++ * the draws so far are run at once and not shown, and the rest of the same picture follows in the next batch. That
++ * one began with a cleared back buffer: the page behind GT5's "Creating thumbnail..." was black for one picture
++ * per car (#142). The buffer index stays the same while nothing is shown, so its picture only has to be left alone. */
++static struct { int on; u32 fi, off; } s_split_keep;
++static int split_keep_on(void)
++{
++    static int on = -1;
++    if (on < 0) { const char* e = getenv("RSX_SPLIT_KEEP"); on = !(e && e[0] == '0'); }
++    return on;
++}
++/* At a batch's start: does the back buffer already hold the first part of this picture? first: the game's display
++ * buffer the batch draws into first, if it draws into one. A picture begun in the game's other buffer is another one. */
++static int split_keep_take(u32 fi, u32 have, u32 first)
++{
++    const int k = s_split_keep.on && s_split_keep.fi == fi && (!have || first == s_split_keep.off);
++    s_split_keep.on = 0;
++    return k;
++}
++/* At its end. held: it began with such a part; off: the display buffer it drew into last, if any (have). */
++static void split_keep_note(u32 fi, int held, u32 have, u32 off)
++{
++    s_split_keep.on = !FR->present && (held || have) && split_keep_on();
++    s_split_keep.fi = fi;
++    if (have) s_split_keep.off = off;
++}
 +static void overlay_present(u32 fi)
 +{
++    if (!FR->present && split_keep_on()) return;   /* once a picture, when it is whole */
 +    if (FR->present) ov_stage_draw(fi);
 +    for (int i = 0; i < OV_LAYERS; i++) overlay_draw(&s_ov[i], fi);
 +}
@@ -33943,10 +34029,10 @@ index 0000000..d63e1af
 + * preparation thread, and the walker goes on. */
 diff --git a/libs/video/d3d12/pipeline_lookup.inc b/libs/video/d3d12/pipeline_lookup.inc
 new file mode 100644
-index 0000000..1f0fac3
+index 0000000..9411dc4
 --- /dev/null
 +++ b/libs/video/d3d12/pipeline_lookup.inc
-@@ -0,0 +1,2919 @@
+@@ -0,0 +1,2920 @@
 +/* Part of rsx_d3d12_backend.c: a draw's pipeline found by its state, and made when it is new. */
 +
 +/* ---- Persistent fast pipeline lookup (ported from Tourline Prologue Phase 221) ----
@@ -36290,7 +36376,8 @@ index 0000000..1f0fac3
 +      static int _cfl = -1; if (_cfl < 0) _cfl = getenv("CULL_FLIP") ? 1 : 0;
 +      pd.RasterizerState.FrontCounterClockwise =
 +          (((cull & 4u) ? 1 : 0) ^ _cfl) ? TRUE : FALSE;
-+      pd.RasterizerState.DepthClipEnable = (cull & 8u) ? FALSE : TRUE; }
++      pd.RasterizerState.DepthClipEnable = (cull & 8u) ? FALSE : TRUE;
++      pd.RasterizerState.DepthBias = pofs_bias_of(cull); pd.RasterizerState.SlopeScaledDepthBias = pofs_factor_of(cull); }
 +    /* Blend per the guest's packed key (see rsx_blend_key): dbgfont text needs
 +     * straight alpha; demosaic's effect passes blend OFF; DeferredShading's
 +     * light accumulation is additive ONE,ONE. */
@@ -40656,10 +40743,10 @@ index 0000000..94fd7ff
 +}
 diff --git a/libs/video/d3d12/replay.inc b/libs/video/d3d12/replay.inc
 new file mode 100644
-index 0000000..61dfd96
+index 0000000..91110c6
 --- /dev/null
 +++ b/libs/video/d3d12/replay.inc
-@@ -0,0 +1,4924 @@
+@@ -0,0 +1,4926 @@
 +/* Part of rsx_d3d12_backend.c: a frame recorded and submitted: the replay. */
 +
 +static void render_frame(void)
@@ -41489,7 +41576,7 @@ index 0000000..61dfd96
 +    if (s_screen_copy) { s_screen_copy->lpVtbl->Release(s_screen_copy); s_screen_copy = NULL; }
 +    if (s_db_shown) { s_db_shown->lpVtbl->Release(s_db_shown); s_db_shown = NULL; }
 +    if (s_db_carry) { s_db_carry->lpVtbl->Release(s_db_carry); s_db_carry = NULL; }
-+    s_db_carry_ok = 0;
++    s_db_carry_ok = 0; s_split_keep.on = 0;
 +    if (s_depth_copy)  { s_depth_copy->lpVtbl->Release(s_depth_copy);   s_depth_copy = NULL; }
 +    if (s_ms_depth)    { s_ms_depth->lpVtbl->Release(s_ms_depth);       s_ms_depth = NULL; s_ms_w = s_ms_h = s_ms_n = 0; }
 +    if (s_mv_depth)    { s_mv_depth->lpVtbl->Release(s_mv_depth);       s_mv_depth = NULL; s_mv_depth_w = s_mv_depth_h = 0; }
@@ -43442,7 +43529,8 @@ index 0000000..61dfd96
 +    s_d3d.cmd_list->lpVtbl->OMSetRenderTargets(s_d3d.cmd_list, 1, &rtv_handle, FALSE, &dsv_handle);
 +
 +    /* Clear color and depth */
-+    s_d3d.cmd_list->lpVtbl->ClearRenderTargetView(
++    const int held = split_keep_take(fi, db.have, db.first_off);
++    if (!held) s_d3d.cmd_list->lpVtbl->ClearRenderTargetView(
 +        s_d3d.cmd_list, rtv_handle, FR->clear_color, 0, NULL);
 +    s_d3d.cmd_list->lpVtbl->ClearDepthStencilView(
 +        s_d3d.cmd_list, dsv_handle,
@@ -43829,7 +43917,7 @@ index 0000000..61dfd96
 +                    D3D12_RECT zsc = {0, 0, (LONG)s_zb[wantz].w, (LONG)s_zb[wantz].h};
 +                    s_d3d.cmd_list->lpVtbl->RSSetViewports(s_d3d.cmd_list, 1, &zvp);
 +                    s_d3d.cmd_list->lpVtbl->RSSetScissorRects(s_d3d.cmd_list, 1, &zsc);
-+                    s_d3d.cmd_list->lpVtbl->ClearDepthStencilView(s_d3d.cmd_list, dsv_handle,
++                    if (!zb_pass_keep(wantz)) s_d3d.cmd_list->lpVtbl->ClearDepthStencilView(s_d3d.cmd_list, dsv_handle,
 +                        D3D12_CLEAR_FLAG_DEPTH | D3D12_CLEAR_FLAG_STENCIL, 1.0f, 0, 0, NULL);
 +                    s_zb[wantz].fresh = 0;
 +                    if (!s_zb_first) s_zb_first = s_d3d.frame_count;
@@ -45062,6 +45150,7 @@ index 0000000..61dfd96
 +    if (s_d3d.dump_skip_left > 0 && s_d3d.dump_frames_left > 0) s_d3d.dump_skip_left--;
 +skip_dump_consider: ;
 +    if (db_mode) db_end(&db, fi);
++    split_keep_note(fi, held, db.have, db.off);
 +    guest_fb_present(fi);
 +    composite_present(fi);
 +    picture_copy(fi);
@@ -62741,7 +62830,7 @@ index 4a791bb..d0823fa 100644
      /* Texture */
      void (*bind_texture)(void* userdata, u32 unit, const rsx_texture_state* tex);
 diff --git a/libs/video/rsx_d3d12_backend.c b/libs/video/rsx_d3d12_backend.c
-index 68929ed..f00a955 100644
+index 68929ed..a4bad27 100644
 --- a/libs/video/rsx_d3d12_backend.c
 +++ b/libs/video/rsx_d3d12_backend.c
 @@ -16,31 +16,129 @@
@@ -63995,7 +64084,7 @@ index 68929ed..f00a955 100644
  /* Sub-viewport render-to-texture. This title renders its reflection/refraction
   * pre-pass into a REGION of the same surface (vp 0,208 512x512 and 0,208
   * 1024x512, cmask=F) and then samples a texture of exactly that size. On
-@@ -376,14 +1370,272 @@ static ID3D12Resource* s_screen_copy = NULL;
+@@ -376,14 +1370,273 @@ static ID3D12Resource* s_screen_copy = NULL;
   * (see below), so binding them changes nothing observable. The capture and
   * binding themselves are confirmed working -- SUBVP_DBG shows the 512x512 and
   * 256x256 regions captured and handed to fp 0x5DB81/0x5EA81/0x5EF81/0x5E381. */
@@ -64219,6 +64308,7 @@ index 68929ed..f00a955 100644
 +void rsx_d3d12_set_smoke_scale(int v)      { InterlockedExchange(&s_ts_smoke_choice, v < 0 || v > 4 ? 0 : v); }
 +void rsx_d3d12_set_reflection_scale(int v) { InterlockedExchange(&s_ts_cube_choice, v == 1 || v == 2 || v == 4 ? v : 0); }
 +volatile long g_rsx_in_race;   /* 1 in a race: gt5p_patches_set_in_race() */
++volatile long g_rsx_in_replay; /* 1 while a race is shown that nobody drives: the settings page's thread */
 +/* Replay, before a frame's targets are made. */
 +static void ts_begin(void)
 +{
@@ -64270,7 +64360,7 @@ index 68929ed..f00a955 100644
      for (int i = 0; i < s_subvp_n; i++)
          if (s_subvp[i].w == w && s_subvp[i].h == h) { s_subvp[i].x = x; s_subvp[i].y = y; return; }
      if (s_subvp_n >= SUBVP_SLOTS) return;
-@@ -416,6 +1668,17 @@ static void subvp_capture(u32 fi)
+@@ -416,6 +1669,17 @@ static void subvp_capture(u32 fi)
                      &IID_ID3D12Resource, (void**)&s_subvp[i].res)))
                  { s_subvp[i].res = NULL; continue; }
          }
@@ -64288,7 +64378,7 @@ index 68929ed..f00a955 100644
          D3D12_RESOURCE_BARRIER bb[2] = {0};
          bb[0].Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
          bb[0].Transition.pResource   = s_d3d.render_targets[fi];
-@@ -433,11 +1696,7 @@ static void subvp_capture(u32 fi)
+@@ -433,11 +1697,7 @@ static void subvp_capture(u32 fi)
          dstl.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX; dstl.SubresourceIndex = 0;
          srcl.pResource = s_d3d.render_targets[fi];
          srcl.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX; srcl.SubresourceIndex = 0;
@@ -64301,7 +64391,7 @@ index 68929ed..f00a955 100644
          s_d3d.cmd_list->lpVtbl->CopyTextureRegion(s_d3d.cmd_list, &dstl, 0, 0, 0, &srcl, &box);
  
          bb[0].Transition.StateBefore = D3D12_RESOURCE_STATE_COPY_SOURCE;
-@@ -445,7 +1704,7 @@ static void subvp_capture(u32 fi)
+@@ -445,7 +1705,7 @@ static void subvp_capture(u32 fi)
          bb[1].Transition.StateBefore = D3D12_RESOURCE_STATE_COPY_DEST;
          bb[1].Transition.StateAfter  = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
          s_d3d.cmd_list->lpVtbl->ResourceBarrier(s_d3d.cmd_list, 2, bb);
@@ -64310,7 +64400,7 @@ index 68929ed..f00a955 100644
              fprintf(stderr, "[SUBVP] captured %ux%u from (%u,%u)%c",
                      s_subvp[i].w, s_subvp[i].h, s_subvp[i].x, s_subvp[i].y, 10); }
      }
-@@ -458,22 +1717,862 @@ static u32 s_duck_off = 0;   /* as RESOLVED (what the uploader sees)   */
+@@ -458,22 +1718,862 @@ static u32 s_duck_off = 0;   /* as RESOLVED (what the uploader sees)   */
   * spend an afternoon optimising the wrong loop. */
  static double s_perf_tex = 0.0, s_perf_frame = 0.0, s_perf_vtx = 0.0, s_perf_rf = 0.0;
  static double s_perf_gpu = 0.0, s_perf_pre = 0.0, s_perf_srv = 0.0, s_perf_pso = 0.0;
@@ -65173,7 +65263,7 @@ index 68929ed..f00a955 100644
  /* DBG_LOCK: running clip-space centroid of the tracked mesh (RSX_DBG_VTX's
   * texture), so the debug camera can follow it. The ducks are driven by the
   * physics sim and drift every frame, so a fixed DBG_CENTER loses them as soon
-@@ -486,6207 +2585,369 @@ static int   s_lock_valid = 0;
+@@ -486,6207 +2586,369 @@ static int   s_lock_valid = 0;
  static double s_lock_sx = 0.0, s_lock_sy = 0.0;
  static u32    s_lock_n  = 0;
  
@@ -71704,7 +71794,7 @@ index 68929ed..f00a955 100644
      MSG msg;
      while (PeekMessageA(&msg, NULL, 0, 0, PM_REMOVE)) {
          if (msg.message == WM_QUIT) return -1;
-@@ -6698,9 +2959,11 @@ int rsx_d3d12_backend_pump_messages(void)
+@@ -6698,9 +2960,11 @@ int rsx_d3d12_backend_pump_messages(void)
  
  void rsx_d3d12_backend_present(void)
  {
@@ -71717,7 +71807,7 @@ index 68929ed..f00a955 100644
      s_dbg_clears_since_present = 0;
  
      /* Once frame-boundary presents are active (d3d12_clear presents each
-@@ -6709,8 +2972,22 @@ void rsx_d3d12_backend_present(void)
+@@ -6709,8 +2973,22 @@ void rsx_d3d12_backend_present(void)
       * that partial present right after the FIFO ring recycle was the visible
       * blink. Keep the ticker present solely as the boot-time fallback (before
       * the first framed clear arrives). */
@@ -71742,7 +71832,7 @@ index 68929ed..f00a955 100644
  
      /* Same display gate as d3d12_present: a batch of offscreen pass work only
       * (render-to-texture) keeps accumulating until its composite arrives.
-@@ -6718,9 +2995,12 @@ void rsx_d3d12_backend_present(void)
+@@ -6718,9 +2996,12 @@ void rsx_d3d12_backend_present(void)
       * empty present is a flip/drain race and wipes the screen for a frame
       * (wave: black flashes and layout flicker between frames). */
      static int s_seen_content = 0;
@@ -71758,7 +71848,7 @@ index 68929ed..f00a955 100644
              has_display = 1;
              break;
          }
-@@ -6729,7 +3009,7 @@ void rsx_d3d12_backend_present(void)
+@@ -6729,7 +3010,7 @@ void rsx_d3d12_backend_present(void)
        if (gfb < 0) { const char* e = getenv("GCM_GUEST_FB"); gfb = e ? 1 : 0; }
        if (gfb) has_display = 1; }
      if (s_composite_src) has_display = 1;
@@ -71767,7 +71857,7 @@ index 68929ed..f00a955 100644
  
      /* VP_SUBMIT=<N>: has_display gates render_frame() entirely, so a batch whose
       * records all target an OFFSCREEN rt (rt_off != 0) presents without ever
-@@ -6737,26 +3017,26 @@ void rsx_d3d12_backend_present(void)
+@@ -6737,26 +3018,26 @@ void rsx_d3d12_backend_present(void)
       * reads as "nothing rasterizes" from every downstream check. */
      { static int cap = -1, n = 0;
        if (cap < 0) { const char* e = getenv("VP_SUBMIT"); cap = e ? atoi(e) : 0; }
@@ -71804,7 +71894,7 @@ index 68929ed..f00a955 100644
              }
              /* The execution loop skips anything without is_vp, so a batch full
               * of !is_vp records is counted, gated and then never drawn. */
-@@ -6767,7 +3047,7 @@ void rsx_d3d12_backend_present(void)
+@@ -6767,7 +3048,7 @@ void rsx_d3d12_backend_present(void)
            fprintf(stderr, "%c", 10); }
          fprintf(stderr, "[PRESENTGATE] records=%u onscreen=%u offscreen=%u clears=%u"
                          " has_display=%d seen_content=%d -> render_frame=%s\n",
@@ -71813,7 +71903,7 @@ index 68929ed..f00a955 100644
                  s_seen_content, (s_d3d.initialized && has_display) ? "YES" : "SKIPPED"); } }
  
      /* Execute the batch whenever it has draws. Gating the whole call on
-@@ -6775,17 +3055,20 @@ void rsx_d3d12_backend_present(void)
+@@ -6775,17 +3056,20 @@ void rsx_d3d12_backend_present(void)
       * offscreen surface -- was DISCARDED rather than deferred, so the texture
       * it produces was never written and whatever sampled it later read an
       * empty resource. Only the Present needs onscreen content. */
@@ -71837,7 +71927,7 @@ index 68929ed..f00a955 100644
  #else /* !_WIN32 */
  
  #include <ps3emu/ps3types.h>   /* u32 (header includes above are inside the _WIN32 guard) */
-@@ -6799,7 +3082,36 @@ int rsx_d3d12_backend_init(u32 w, u32 h, const char* t)
+@@ -6799,7 +3083,37 @@ int rsx_d3d12_backend_init(u32 w, u32 h, const char* t)
      return -1;
  }
  void rsx_d3d12_backend_shutdown(void) {}
@@ -71861,6 +71951,7 @@ index 68929ed..f00a955 100644
 +void rsx_d3d12_set_smoke_scale(int v) { (void)v; }
 +void rsx_d3d12_set_reflection_scale(int v) { (void)v; }
 +volatile long g_rsx_in_race;
++volatile long g_rsx_in_replay;
 +void rsx_d3d12_set_smaa(int on) { (void)on; }
 +void rsx_d3d12_set_rt(int mode) { (void)mode; }
 +int rsx_d3d12_rt_status(char* buf, size_t n) { if (n) buf[0] = 0; return 0; }
@@ -73810,10 +73901,10 @@ index 0000000..30cd022
 +#endif
 diff --git a/libs/video/rsx_fp_interp_backend.inc b/libs/video/rsx_fp_interp_backend.inc
 new file mode 100644
-index 0000000..bc80a27
+index 0000000..26eb3d9
 --- /dev/null
 +++ b/libs/video/rsx_fp_interp_backend.inc
-@@ -0,0 +1,2050 @@
+@@ -0,0 +1,2051 @@
 +/* Fragment-interpreter replay. Included at the bottom of rsx_d3d12_backend.c
 + * so it can call that file's static helpers. RSX_SHADER_INTERP unset or 0
 + * returns before any allocation, signature, or binding. This file also owns
@@ -75319,7 +75410,8 @@ index 0000000..bc80a27
 +          ? ((cull & 2u) ? D3D12_CULL_MODE_FRONT : D3D12_CULL_MODE_BACK)
 +          : D3D12_CULL_MODE_NONE;
 +      pd.RasterizerState.FrontCounterClockwise = (((cull & 4u) ? 1 : 0) ^ cfl) ? TRUE : FALSE;
-+      pd.RasterizerState.DepthClipEnable = (cull & 8u) ? FALSE : TRUE; }
++      pd.RasterizerState.DepthClipEnable = (cull & 8u) ? FALSE : TRUE;
++      pd.RasterizerState.DepthBias = pofs_bias_of(cull); pd.RasterizerState.SlopeScaledDepthBias = pofs_factor_of(cull); }
 +    pd.BlendState.RenderTarget[0].BlendEnable = (blend & 1) ? TRUE : FALSE;
 +    pd.BlendState.RenderTarget[0].SrcBlend = (blend & 1) ? (D3D12_BLEND)((blend >> 1) & 0x1F) : D3D12_BLEND_ONE;
 +    pd.BlendState.RenderTarget[0].DestBlend = (blend & 1) ? (D3D12_BLEND)((blend >> 6) & 0x1F) : D3D12_BLEND_ZERO;

@@ -115,6 +115,7 @@ void gt5p_set_flip_interval(int interval);      /* gt5p_present.cpp */
 void gt5p_mouse_poll(void* game, int in_race, int page_up); /* gt5p_mouse.cpp */
 void gt5p_mouse_set_enabled(int on);            /* gt5p_mouse.cpp */
 int  gt5p_mouse_menu_up(void);                  /* gt5p_mouse.cpp: 1 menu drawn, 0 none, -1 hook off */
+extern volatile long g_rsx_in_replay;           /* rsx_d3d12_backend.c: glass of far cars */
 int  gt5p_player_drives(void);                  /* gt5p_ai_driver.cpp: 1 player/AI, 2 game, 0 none, -1 off */
 int  gt5p_ra_active(void);                      /* gt5p_ra.cpp: 1 RaceInput ticking, 0 quiet, -1 off */
 struct WheelRawUi {
@@ -4127,6 +4128,7 @@ DWORD WINAPI ui_thread(LPVOID)
         cellPad_set_in_race(s_in_race);
         cellPad_set_race_menu(cellPad_keyboard_arrows() ? race_menu_shown() : 0);
         gt5p_patches_set_in_race(s_in_race);
+        g_rsx_in_replay = s_in_race && gt5p_player_drives() == 0;
         game_speed_poll(GetForegroundWindow() == s_game, pad, down);
         hotkeys_poll(GetForegroundWindow() == s_game, pad, down);
         top_menu_poll();
