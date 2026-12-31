@@ -487,6 +487,7 @@ add_executable(gt5p
     src/gt5p_rt_save.cpp
     src/gt5p_ab.cpp
     src/gt5p_picture.cpp
+    src/gt5p_clip.cpp
     src/gt5p_guest_timing.cpp
     src/gt5p_early_geometry.cpp
     src/gt5p_car_gate.cpp

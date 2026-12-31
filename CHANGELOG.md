@@ -5,6 +5,10 @@ versions follow [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- **Problem reports with video:** with `F1` > System > Help > Record for a report turned on, `F8` also saves the last 10 seconds as a video, and the game's own replay of the race, so we can see what you saw. Nothing is sent anywhere: the ZIP stays on your PC until you attach it. (`GT5P_REPORT_VIDEO=0` and `GT5P_REPORT_REPLAY=0` leave them out)
+
 ### Changed
 
 - **Turning ray tracing or the upscaler on or off no longer costs a slow race:** the shaders the game knows from your races are made for the new setting while you are in the menus, about 20 seconds for a few races (`RSX_PSO_VARIANTS=0` goes back).

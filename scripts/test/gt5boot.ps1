@@ -128,7 +128,7 @@ foreach ($v in $Vars) {
 # These legacy diagnostics enable on getenv() presence, including value "0".
 # An explicit zero must remove the inherited variable as well as -Monza's
 # default, so the child genuinely runs without per-draw profiling.
-foreach ($k in @("GT5P_PRESENT_PROF", "RSX_DRAWPROF", "RSX_REPLAYPROF")) {
+foreach ($k in @("GT5P_NO_SETTINGS", "GT5P_PRESENT_PROF", "RSX_DRAWPROF", "RSX_REPLAYPROF")) {
     if ($set.ContainsKey($k) -and $set[$k] -eq "0") {
         $set.Remove($k)
         Remove-Item "Env:$k" -ErrorAction SilentlyContinue

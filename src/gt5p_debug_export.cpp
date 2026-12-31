@@ -3,6 +3,7 @@
  * reaches its original console/file/pipe. No guest memory dump or shader data.
  */
 #include "gt5p_debug_export.h"
+#include "gt5p_clip.h"
 #include "gt5p_settings.h"
 #include "gt5p_glyphs.h"
 #include "gt5p_build_info.h"
@@ -10,6 +11,7 @@
 
 extern "C" volatile int g_pad_device_family;   /* cellPad.c */
 extern "C" void pad_host_report(char* out, size_t n);
+extern "C" int cellfs_translate_path(const char* ps3_path, char* host_buf, size_t buf_size);
 extern "C" int rsx_d3d12_vrr_status(void);          /* rsx_d3d12_backend.c */
 extern "C" int rsx_d3d12_rt_status(char* buf, size_t n);   /* rsx_rt_dxr.h */
 #include <shellapi.h>
@@ -349,7 +351,7 @@ std::string report(HWND game) {
         "GT5P_RESOLUTION", "RSX_MSAA", "RSX_AA", "RSX_FG", "RSX_FG_BACKEND", "RSX_FRAMES_IN_FLIGHT", "RSX_REFLECTION_SCALE", "GT5P_RT_SAVE", "GT5P_RT_SAVE_FACES", "SPU_COH_ACK_STRIPES", "GT5P_SPU_PM_CHAIN", "GT5P_SPU_MERGE", "GT5P_MIRROR_DETAIL", "GT5P_REFLECT_DETAIL", "RSX_SHADOW_SCALE", "RSX_DEPTH_COPY_OWN", "RSX_SCENE_COPY", "RSX_PART_TEX", "RSX_SCENE_PACE", "GT5P_UNLOCK_OWN_DT", "RSX_SCREEN_MARGIN", "RSX_SMOKE_SCALE", "RSX_RT", "RSX_RT_QUALITY", "RSX_RT_SCALE", "RSX_RT_WET_ROAD", "RSX_RT_MEMORY", "RSX_RT_AO_SKY", "RSX_DLAA", "RSX_DLSS_SCALE", "RSX_DLSS_PRESET", "RSX_SSAA", "RSX_PRESENT_SYNC", "RSX_DISPLAY_LOCK", "RSX_VRR", "RSX_UPSCALER", "RSX_SMAA_PRESET", "RSX_VRAM_BUDGET", "RSX_VRAM_BUDGET_PCT", "RSX_VRAM_REPORT",
         "RSX_SHADER_COMPILER", "RSX_SHADER_CACHE", "RSX_SHADER_ASYNC", "RSX_SHADER_WARMUP", "RSX_SHADER_WARMUP_BACKGROUND", "RSX_SHADER_WARMUP_STARTUP", "RSX_SHADER_WARMUP_THREADS", "RSX_PSO_GPU_STAMP", "RSX_PSO_GPU_STAMP_PRELOAD", "GT5P_PRELOAD_INDICATOR", "RSX_SHADER_INDICATOR_LEGACY", "RSX_PSO_RECIPES", "RSX_PSO_SCOPE_SWAP", "RSX_LOW_RAM_GB", "RSX_PSO_ASYNC", "RSX_RACE_PREWARM", "RSX_RACE_PREWARM_WAIT_MS", "RSX_SHADER_INTERP", "RSX_SHADER_INTERP_VP",
         "RSX_FP_REG_SIZE", "RSX_VFETCH_LOOP", "RSX_FP_SAMPLE_SHARE", "RSX_FP_GAMMA_LAZY", "RSX_FP_MASK_ENCODE", "RSX_TEX_LRU", "RSX_PSO_FAST_LOOKUP", "RSX_TEX_PLACED", "RSX_TEX_RING_MB", "RSX_TEX_HEAP_MB", "RSX_TEX_HEAP_MAX", "RSX_TEX_HEAP_PRE", "PAD_PRESS_FORCE_FULL", "PS3_PPU_JOIN_WAIT_HOST",
-        "PAD_CONTROLS_POLISH", "PAD_MENU_CLICK", "PAD_STEAM", "PAD_SDL_STEAM_HIDAPI", "GT5P_SPEED_PAD", "GT5P_AI_DRIVER_PAD", "GT5P_RT_PAD", "GT5P_RA", "GT5P_RA_KEY", "GT5P_RA_PAD", "PAD_RS_DPAD", "GT5P_FREE_LOOK", "GT5P_NOTES_IN_PICTURE", "GT5P_PICTURE_KEY", "GT5P_PICTURE_PAD", "GT5P_RT_KEY", "PAD_TRIGGER_DEADZONE", "PAD_TRIGGER_CURVE", "PAD_ADAPTIVE_TRIGGERS", "PAD_ADAPTIVE_STRENGTH", "PAD_DS_HAPTICS", "PAD_MENU_HAPTICS", "PAD_DS_LIGHTS", "PAD_DS_CAR", "GT5P_CAR_DATA", "GT5P_TELEMETRY", "PAD_TRIGGER_RUMBLE", "PAD_SDL_RUMBLE", "PAD_CAPABILITY_INFO_FIX", "RSX_DXBC_BUNDLE", "RSX_DXBC_BUNDLE_IMPORT", "GT5P_PRIORITY_CLASS", "PS3_PPU_PRIO_LOW", "PS3_PPU_PRIO_LOW_MAX", "RSX_SHADER_WORKER_PRIO", "RSX_SHADER_WORKER_PRIO_RACE", "RSX_PSO_DEMAND_THREADS",
+        "GT5P_REPORT_VIDEO", "GT5P_REPORT_REPLAY", "PAD_CONTROLS_POLISH", "PAD_MENU_CLICK", "PAD_STEAM", "PAD_SDL_STEAM_HIDAPI", "GT5P_SPEED_PAD", "GT5P_AI_DRIVER_PAD", "GT5P_RT_PAD", "GT5P_RA", "GT5P_RA_KEY", "GT5P_RA_PAD", "PAD_RS_DPAD", "GT5P_FREE_LOOK", "GT5P_NOTES_IN_PICTURE", "GT5P_PICTURE_KEY", "GT5P_PICTURE_PAD", "GT5P_RT_KEY", "PAD_TRIGGER_DEADZONE", "PAD_TRIGGER_CURVE", "PAD_ADAPTIVE_TRIGGERS", "PAD_ADAPTIVE_STRENGTH", "PAD_DS_HAPTICS", "PAD_MENU_HAPTICS", "PAD_DS_LIGHTS", "PAD_DS_CAR", "GT5P_CAR_DATA", "GT5P_TELEMETRY", "PAD_TRIGGER_RUMBLE", "PAD_SDL_RUMBLE", "PAD_CAPABILITY_INFO_FIX", "RSX_DXBC_BUNDLE", "RSX_DXBC_BUNDLE_IMPORT", "GT5P_PRIORITY_CLASS", "PS3_PPU_PRIO_LOW", "PS3_PPU_PRIO_LOW_MAX", "RSX_SHADER_WORKER_PRIO", "RSX_SHADER_WORKER_PRIO_RACE", "RSX_PSO_DEMAND_THREADS",
         "RSX_SHADER_LIBRARY", "RSX_SHADER_LIBRARY_LIMIT", "RSX_SHADER_LIBRARY_PROFILES", "RSX_SHADER_PROFILES",
         "RSX_SHADER_LIBRARY_PROFILE_LIMIT", "RSX_SHADER_LIBRARY_BROAD", "RSX_SHADER_ERRORS", "RSX_SHADER_JOB_SLOTS",
         "RSX_TEX_SLOTS", "RSX_DEPTH_KEEP", "RSX_TEX3D", "RSX_TEX_DIMDBG", "RSX_PSO_HITCH_MS", "RSX_DEPTH_CLEAR_REUSE", "RSX_CLEAR_TRACE", "RSX_TEX_EXPAND",
@@ -380,6 +382,7 @@ std::string report(HWND game) {
         for (const auto& s : now)
             if (!std::binary_search(s_switches_at_start.begin(), s_switches_at_start.end(), s)) fprintf(f, "%s\n", s.c_str());
     }
+    fprintf(f, "Video: %s\n", gt5p_clip_state().c_str());
     fprintf(f, "\nCURRENT STATE\n"); guarded_snapshot(f);
     fprintf(f, "\nFRAME AND CPU HISTORY\n"); guarded_profiler(f);
     std::string result = from_file(f); fclose(f); return result;
@@ -501,11 +504,39 @@ std::string scrub_pii(std::string text) {
     return text;
 }
 
+/* The game writes the race being driven into replay2.dat as it goes, and Replay Theater plays an unfinished one, also with
+ * another player's save: put it over a replay that save lists. Only one written since this start. GT5P_REPORT_REPLAY=0: not. */
+std::string race_replay() {
+    const char* e = getenv("GT5P_REPORT_REPLAY");
+    char path[1024];
+    if ((e && *e == '0') || cellfs_translate_path("/dev_hdd0/game/BCUS98114/USRDIR/replay/replay2.dat", path, sizeof path) != 0) return {};
+    HANDLE f = CreateFileA(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, 0, nullptr);
+    if (f == INVALID_HANDLE_VALUE) return {};
+    FILETIME w{}, born{}, x{}, y{}, z{}; LARGE_INTEGER n{};
+    std::string d;
+    if (GetFileTime(f, nullptr, nullptr, &w) && GetProcessTimes(GetCurrentProcess(), &born, &x, &y, &z) && CompareFileTime(&w, &born) > 0 &&
+        GetFileSizeEx(f, &n) && n.QuadPart > 0 && n.QuadPart <= 24 * 1000 * 1000) {
+        d.resize((size_t)n.QuadPart); DWORD got = 0;
+        if (!ReadFile(f, &d[0], (DWORD)d.size(), &got, nullptr)) got = 0;
+        d.resize(got);
+    }
+    CloseHandle(f); return d;
+}
+/* GitHub takes 25 MB. The window's picture goes first (the video shows more), then the replay. */
+void fit(std::vector<Entry>& entries) {
+    for (const char* drop : { "game-window.bmp", "race-replay.dat", "last-seconds.mp4" }) {
+        size_t n = 0; for (const auto& e : entries) n += e.data.size() + 200;
+        if (n <= 24u * 1000 * 1000) return;
+        entries.erase(std::remove_if(entries.begin(), entries.end(), [&](const Entry& e) { return e.name == drop; }), entries.end());
+    }
+}
+
 DWORD WINAPI export_worker(void* ptr) {
     try {
         if (!s_enabled.load()) { s_busy = 0; return 0; }
         HWND game = static_cast<HWND>(ptr);
         std::vector<Entry> entries;
+        std::string video = gt5p_clip_mp4(), replay = race_replay();      /* before anything that takes time */
         entries.push_back({"report.txt", scrub_pii(report(game))});
         entries.push_back({"hitches.txt", scrub_pii(hitch_history())});
         if (all_settings()) entries.push_back({"gt5p_settings.toml", scrub_pii(settings_file())});
@@ -519,7 +550,13 @@ DWORD WINAPI export_worker(void* ptr) {
             "gt5p_settings.toml holds your settings, without the player name; report.txt also lists the port's switches.\r\n"
             "No game files, shader code, full memory dump or save data are included.\r\n"
             "The optional image is only the game client window; it may be unavailable or blank on a hung renderer.\r\n"
+            "last-seconds.mp4 is the game's picture before you pressed F8, without sound (about 10 seconds; GT5P_REPORT_VIDEO=0 leaves it out).\r\n"
+            "race-replay.dat is the game's own replay of the race so far, with your driver name (GT5P_REPORT_REPLAY=0 leaves it out).\r\n"
+            "What would make the ZIP too large for GitHub is left out.\r\n"
             "The snapshot does not pause the game; fields may change while being sampled.\r\n"});
+        if (!video.empty()) entries.push_back({"last-seconds.mp4", std::move(video)});
+        if (!replay.empty()) entries.push_back({"race-replay.dat", std::move(replay)});
+        fit(entries);
         /* Serialize the final write with Off: once the setting is off, a
          * pending request cannot publish a new archive. */
         std::lock_guard<std::mutex> control(s_control);
@@ -553,6 +590,7 @@ void gt5p_debug_enable(int on) {
     bool enabled = on && gt5p_settings_enabled() && gt5p_settings_file().debug_export && !(kill && *kill == '0');
     if (!enabled) {
         s_enabled = false;
+        gt5p_clip_enable(false);
         ++s_generation;
         for (auto& log : s_logs) log.clear();
         { std::lock_guard<std::mutex> lock(s_hitch_lock); s_hitches.clear(); }
@@ -570,6 +608,7 @@ void gt5p_debug_enable(int on) {
     }
     if (!s_capture_ok) { status(-1, "Could not start recent-log capture"); return; }
     s_since = GetTickCount64(); s_enabled = true;
+    gt5p_clip_enable(true);
     status(1, "Ready - recent logs are being kept");
 }
 bool gt5p_debug_enabled() { return s_enabled.load(); }
@@ -602,7 +641,7 @@ void gt5p_debug_shutdown() {
 }
 void gt5p_debug_request(HWND game) {
     if (!s_enabled.load()) {   /* F8 did nothing at all here (#127) */
-        gt5p_debug_toast("Turn on F1 > SYSTEM > Debug export first");
+        gt5p_debug_toast("Turn on F1 > System > Record for a report first");
         return;
     }
     if (s_busy.exchange(1)) return;

@@ -387,7 +387,7 @@ inline const Place kPlaces[] = {
       L"Off starts the game right away. Hold Shift or Start while it starts to see the launcher.",
       0, nullptr, nullptr },
     { L"System", L"Help", L"SYSTEM", L"Debug export", 0, L"Record for a report", nullptr,
-      L"Keeps the last minutes ready. After a problem press F8, and a file for your report is saved.",
+      L"Keeps the last minutes ready, and 10 seconds of video. After a problem press F8 to save it all.",
       0, nullptr, nullptr },
     { L"System", L"Help", L"SYSTEM", L"Runtime log", 0, L"Full log", nullptr,
       L"Writes down everything the game does. On makes it stutter.",

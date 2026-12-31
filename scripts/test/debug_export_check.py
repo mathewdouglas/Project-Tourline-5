@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+import time
 import zipfile
 
 if len(sys.argv) == 1:
@@ -130,7 +131,7 @@ for case, text, override, disabled, file_value, effective in (
         assert ('race_preload = ' + str(not file_value).lower()) in saved
     print('pipeline_' + case + ': passed')
 
-for case in ("missing", "off", "force_on", "kill", "no_settings", "enabled", "hitch_off", "epoch", "fault", "hung", "failure"):
+for case in ("missing", "off", "force_on", "kill", "no_settings", "enabled", "hitch_off", "epoch", "fault", "hung", "failure", "race", "race_old", "race_long", "race_off"):
     folder = root / case
     folder.mkdir()
     settings = folder / "settings.toml"
@@ -155,16 +156,27 @@ for case in ("missing", "off", "force_on", "kill", "no_settings", "enabled", "hi
         (folder / 'logs/debug').write_text('block reports directory')
     mode = 'off' if case in ('missing', 'off', 'force_on', 'kill', 'no_settings') else case
     if case == 'hitch_off': mode = 'enabled'
+    race = case.startswith('race')      # what the report has of the race: the video and the game's own replay
+    if race:
+        mode = 'epoch'; env['TEST_VIDEO_MB'] = '10'
+        (folder / 'replay2.dat').write_bytes(b'r' * (15_000_000 if case == 'race_long' else 2_000_000))
+        when = time.time() + (-60 if case == 'race_old' else 60); os.utime(folder / 'replay2.dat', (when, when))
+        if case == 'race_off': env['GT5P_REPORT_REPLAY'] = '0'
     with (folder / 'forwarded-out.log').open('wb') as out, (folder / 'forwarded-err.log').open('wb') as err:
         subprocess.run([str(exe), mode], cwd=folder, env=env, stdout=out, stderr=err, timeout=20, check=True)
     archives = sorted((folder / 'logs/debug').glob('*.zip')) if case != 'failure' else []
-    expected = 3 if mode == 'enabled' else 1 if case in ('epoch', 'fault', 'hung') else 0
+    expected = 3 if mode == 'enabled' else 1 if race or case in ('epoch', 'fault', 'hung') else 0
     assert len(archives) == expected, (case, archives)
     for n, archive in enumerate(archives):
         with zipfile.ZipFile(archive) as z:
             assert z.testzip() is None
             names = set(z.namelist())
             if case == 'hung': names.discard('game-window.bmp')
+            if race:
+                want = {'last-seconds.mp4'} | ({'race-replay.dat'} if case == 'race' else set())
+                assert names & {'last-seconds.mp4', 'race-replay.dat'} == want, (case, names)
+                assert archive.stat().st_size < 24_100_000
+                names -= want
             old = case == 'hung'   # GT5P_DEBUG_SETTINGS=0
             assert names == {'README.txt', 'report.txt', 'hitches.txt', 'stdout.log', 'stderr.log'} | (set() if old else {'gt5p_settings.toml'})
             report = z.read('report.txt')

@@ -32,6 +32,12 @@ extern "C" void gt5p_debug_snapshot(FILE* out) {
     if (s_fault) RaiseException(0xE0424242, 0, 0, nullptr);
 }
 extern "C" void gt5p_pv_export(FILE* out) { fprintf(out, "test frame marker\n"); }
+/* gt5p_clip.cpp: TEST_VIDEO_MB of video while it is on. The race's replay is replay2.dat in the current folder. */
+static bool s_clip_on;
+void gt5p_clip_enable(bool on) { s_clip_on = on; }
+std::string gt5p_clip_mp4() { const char* e = getenv("TEST_VIDEO_MB"); return s_clip_on && e ? std::string((size_t)atoi(e) * 1000000, 'v') : std::string(); }
+std::string gt5p_clip_state() { return s_clip_on ? "test clip on" : "off"; }
+extern "C" int cellfs_translate_path(const char*, char* host, size_t n) { snprintf(host, n, "replay2.dat"); return 0; }
 extern "C" volatile int g_pad_device_family = 0;   /* cellPad.c */
 int gt5p_glyphs_effective() { return 1; }            /* gt5p_glyphs.cpp */
 void gt5p_glyphs_keys_changed() {}

@@ -362,6 +362,9 @@ DWORD WINAPI view_thread(LPVOID)
                 gt5p_debug_request(s_game);
         }
         f8_was = f8;
+        /* GT5P_REPORT_FILE=<path> (tests): F8 without the keyboard, once whenever that file appears. */
+        { static const char* rf = getenv("GT5P_REPORT_FILE");
+          if (rf && *rf && DeleteFileA(rf)) gt5p_debug_request(s_game); }
         ULONGLONG t = GetTickCount64();
         if (t - last_sample >= 1000) { sample_threads(); last_sample = t; }
         LONG frames = s_fr_n;

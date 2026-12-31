@@ -1,5 +1,22 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2027-01-01, `feature/0.9.1-report-video` (from `feature/0.9.1`), for 0.9.1: F8 reports hold the last 10 seconds as a video and the game's own replay of the race (`GT5P_REPORT_VIDEO`, `GT5P_REPORT_REPLAY`); asked for on #142.**
+
+- **Only while F1 > System > Help > Record for a report (Debug export) is on.** Nothing is made otherwise, and nothing leaves the PC.
+- **`GT5P_REPORT_VIDEO` (1; `0` none; `2` the encoder in software; `3` follows `GT5P_AB`):**
+  - The renderer makes a 1280 wide copy of each finished picture on the graphics card, as NV12, before the port's page, messages and FPS counter go on (`d3d12/clip.inc`). It is in the shape seen on the screen: 21:9 gives 1280x536. Three pictures later it goes to a thread of our own; a picture is left out when all six buffers are taken, so nothing waits.
+  - `src/gt5p_clip.cpp` gives it to Windows' own H.264 encoder (Media Foundation): the graphics card's, at 60 a second. Without one, the software encoder at 30, and only with 12 or more logical CPUs. No library is shipped; Windows' N editions and set-ups without Media Foundation have no video, and the report says so.
+  - 8 Mbit/s: 10 seconds are about 10 MB, kept in memory only. Each picture keeps the time it was recorded at, so a flicker of single pictures and a standstill both show. No sound. The MP4 is written by the port itself.
+  - Pictures come unevenly (10 to 30 ms apart at a steady 60). A first limit of one per 11 ms threw early ones away, 80 of 660 in one report; now it is 62 a second on average.
+- **`GT5P_REPORT_REPLAY` (1; `0`):** the game writes `USRDIR/replay/replay2.dat` during every race, from the start on (about 0.55 MB after 13 s) and as it goes; how large a long race gets was not measured. It goes into the ZIP as `race-replay.dat` when it was written since the start.
+- **To watch a reporter's replay:** put the file over one that the test save lists (`USRDIR/replay/replay0002.dat`) and open that entry in the game's replay theater. The list shows the old entry's name; the track, cars and drive are the reporter's. Tried with an unfinished race recorded with a new profile and played from another save. Not tried: a replay from a car or track that the player's mod changes, and 02.11's in 01.04.
+- **Size:** GitHub takes 25 MB. Above 24 MB the ZIP leaves out `game-window.bmp`, then the replay, then the video.
+- **Seen:** 02.11, Special Stage Route 5 at 1440p: ZIP of 16.4 MB, 606 pictures in 10.2 s, sharp and with the right colours, the replay beside it. 01.04 at 3440x1440 (16:9 inside it), in the menu and in the race; with ray tracing (Full), DLSS and Unlock FPS: 619 pictures in 10.4 s.
+- **Cost while it is on:** one race on 01.04 at 4K with ray tracing (Full), DLSS and no frame limit, turned on and off every 8 pictures: FPS -0.37% +- 1.77 (192 pairs), so none seen. CPU: 0.9 ms a picture on threads of its own (`report_clip.cpp`'s pictures, less the test's own work); in a race on 02.11 cycles +5.3% +- 3.1 with the setting changed every 60 pictures. Memory: about 10 MB of packets and 8 MB of buffers, and 16 MB of video memory at 1440p (worked out, not measured).
+- **Tests:** `scripts/test/report_clip.py` (new: card, software, 21:9, off; reads the MP4 back with Windows' reader), `debug_export_check.py` (replay there, old, too long, off). `GT5P_REPORT_FILE=<path>` with `GT5P_PROFVIEW=1`: when that file appears it is deleted and a report saved. `gt5boot.ps1`: `GT5P_NO_SETTINGS=0` now takes the variable away; it counted as set.
+- **Not tried:** AMD's and Intel's encoders. An encoder that fails three times is given up, with its error in the report.
+- The message on F8 with the option off now names it as the F1 page does. `settings_pages.py` expected 21 groups in the Modern style; there are 22 since 0.9.0's Race display.
+
 **2027-01-01, `fix/issue-142-r3` (from `feature/0.9.1`), for 0.9.1: signs and boards at night no longer flicker (`RSX_DEPTH_EXACT`, `RSX_POLY_OFFSET_SIZE`), nor the glow of tunnel lamps (`RSX_BLOOM_STEADY`); the other points of the reporter's second list on #142.**
 
 - **Their setup:** 0.9.0, 02.11, 1440p, MSAA 2x, no ray tracing, no upscaler, shadow, reflection and smoke size all set to 1. Nine F8 reports. Tests here on 02.11 with the same settings, unless said.
