@@ -34185,10 +34185,10 @@ index 0000000..cff103e
 + * preparation thread, and the walker goes on. */
 diff --git a/libs/video/d3d12/pipeline_lookup.inc b/libs/video/d3d12/pipeline_lookup.inc
 new file mode 100644
-index 0000000..b3cebc1
+index 0000000..af5c064
 --- /dev/null
 +++ b/libs/video/d3d12/pipeline_lookup.inc
-@@ -0,0 +1,2920 @@
+@@ -0,0 +1,2933 @@
 +/* Part of rsx_d3d12_backend.c: a draw's pipeline found by its state, and made when it is new. */
 +
 +/* ---- Persistent fast pipeline lookup (ported from Tourline Prologue Phase 221) ----
@@ -34422,6 +34422,9 @@ index 0000000..b3cebc1
 +            (unsigned long long)s_fplk_stat.checked, (unsigned long long)s_fplk_stat.mismatch, (unsigned long long)s_fpb_deferred);
 +}
 +
++static void var_base_keep(const char* hlsl, u32 units, u64 bank);     /* d3d12/variants.inc */
++static void var_text_note(u64 shc);
++static void var_link_note(u64 native, u64 shc, u32 cmask, int nrt, u32 samples);
 +/* [mv] Pipeline variant bits in the colour-mask key (cmask), so every cache,
 + * recipe and pack that keys on it keeps the variant: MV_CMASK_RT, the draw
 + * has the motion-vector target bound after its colour targets; MV_CMASK_WR,
@@ -34587,6 +34590,28 @@ index 0000000..b3cebc1
 +}
 +
 +#include "rsx_step2b.inc"
++
++/* The last change to a program's text without per-draw banks. RSX_FP_DYN_UNITS: a per-draw unit's sampler register
++ * is read from b6 (units: a bit each); the others get the register their state has in the bank. 0: no room. */
++static int fp_samplers_lower(char* hlsl, size_t cap, u32 units, u64 bank)
++{
++    for (int u = 0; u < RSX_TEX_UNITS; u++) {
++        if (!(units & (1u << u))) continue;
++        char from[24], to[40];
++        snprintf(from, sizeof from, "rsx_samp[%d]", u);
++        snprintf(to, sizeof to, "rsx_dsamp[rsx_dsmp(%du)]", u);
++        hlsl_replace_all(hlsl, cap, from, to);
++        snprintf(from, sizeof from, "rsx_samp%d,", u);
++        snprintf(to, sizeof to, "rsx_dsamp[rsx_dsmp(%du)],", u);
++        hlsl_replace_all(hlsl, cap, from, to);
++        /* A reference left (buffer full) would take bank entry 0. */
++        char left[24]; snprintf(left, sizeof left, "rsx_samp[%d]", u);
++        if (strstr(hlsl, from) || strstr(hlsl, left)) return 0;
++    }
++    if (bank) rsx_fp_apply_sampler_map(hlsl, (u32)cap, bank);
++    return 1;
++}
++/* End sampler registers. */
 +
 +/* Late lowering keeps the original sample sites visible to the gamma,
 + * border, texel-coordinate and shadow rewrites. The index is draw-uniform.
@@ -36319,6 +36344,7 @@ index 0000000..b3cebc1
 +              }
 +          }
 +      } }
++    if (!s_library_fp) var_base_keep(hlsl, s_fp_dyn_samp ? s_pso_dsamp : 0u, samp_key);     /* RSX_PSO_VARIANTS: the text before anything a graphics setting adds */
 +    /* [dlss] 1080p anamorphic boundary copy: 2-tap floor() resolve -> 1-tap. */
 +    if (cmask & DLSS_CMASK_UPRES) {
 +        const int exact = scene_copy_on() && scene_copy_apply(hlsl, sizeof hlsl, scene_copy_shape(fp_code, rsx_fp_program_size(fp_code, FP_UCODE_MAX)));
@@ -36359,22 +36385,7 @@ index 0000000..b3cebc1
 +            return NULL;
 +        }
 +    } else {
-+        /* RSX_FP_DYN_UNITS: a per-draw unit's sampler register is read from b6. */
-+        if (s_pso_dsamp && s_fp_dyn_samp)
-+            for (int u = 0; u < RSX_TEX_UNITS; u++) {
-+                if (!(s_pso_dsamp & (1u << u))) continue;
-+                char from[24], to[40];
-+                snprintf(from, sizeof from, "rsx_samp[%d]", u);
-+                snprintf(to, sizeof to, "rsx_dsamp[rsx_dsmp(%du)]", u);
-+                hlsl_replace_all(hlsl, sizeof hlsl, from, to);
-+                snprintf(from, sizeof from, "rsx_samp%d,", u);
-+                snprintf(to, sizeof to, "rsx_dsamp[rsx_dsmp(%du)],", u);
-+                hlsl_replace_all(hlsl, sizeof hlsl, from, to);
-+                /* A reference left (buffer full) would take bank entry 0. */
-+                char left[24]; snprintf(left, sizeof left, "rsx_samp[%d]", u);
-+                if (strstr(hlsl, from) || strstr(hlsl, left)) return NULL;
-+            }
-+        if (samp_key) rsx_fp_apply_sampler_map(hlsl, sizeof hlsl, samp_key);
++        if (!fp_samplers_lower(hlsl, sizeof hlsl, s_fp_dyn_samp ? s_pso_dsamp : 0u, samp_key)) return NULL;
 +    }
 +    if (pso_timing_on()) s_pt_map += pt_ms_since(&pt_mark);
 +    ULONGLONG fp_t0 = GetTickCount64();
@@ -36434,6 +36445,7 @@ index 0000000..b3cebc1
 +        if (e) e->lpVtbl->Release(e);
 +        return NULL;
 +    }
++    var_text_note(fp_shc);
 +    if (pso_timing_on()) s_pt_dxbc += pt_ms_since(&s_pt_t0);
 +    /* A literal fallback can bake values omitted by code_identity. Never
 +     * publish it, or a result that changed the unnormalised-coordinate key. */
@@ -36654,6 +36666,7 @@ index 0000000..b3cebc1
 +    if (pso_timing_on()) pt_ms_since(&s_pt_t0);
 +    u64 native_hash = guest_pso_hash(&pd);
 +    pso_race_learn(native_hash);
++    var_link_note(native_hash, fp_shc, cmask, nrt, pd.SampleDesc.Count);
 +    if (fplk) fplk_put(fplk, native_hash);
 +    hr = pso_async_on() ? pso_queue_get(native_hash, &pd, &pso) : create_guest_pso_job(&pd, &pso);
 +    if (pso_timing_on()) s_pt_pso += pt_ms_since(&s_pt_t0);
@@ -37111,10 +37124,10 @@ index 0000000..b3cebc1
 +
 diff --git a/libs/video/d3d12/pipelines.inc b/libs/video/d3d12/pipelines.inc
 new file mode 100644
-index 0000000..94fd7ff
+index 0000000..2e3bc6b
 --- /dev/null
 +++ b/libs/video/d3d12/pipelines.inc
-@@ -0,0 +1,3782 @@
+@@ -0,0 +1,3814 @@
 +/* Part of rsx_d3d12_backend.c: pipelines: driver cache, recipes, warm-up and packs. */
 +
 +static u64 pso_hash_bytes(u64 h, const void* bytes, size_t size)
@@ -38115,6 +38128,16 @@ index 0000000..94fd7ff
 +
 +
 +/* PSO_ASYNC_BEGIN: ownership/queue helpers are also compiled by the WARP test. */
++/* RSX_PSO_VARIANTS (d3d12/variants.inc): the known race pipelines made again for changed settings. All NULL without it. */
++static struct {
++    void (*set_begin)(const char* dir);     /* a race set is about to be built */
++    u64 (*member)(u64 hash);                /* what it lists for a member; 0: nothing that fits yet */
++    int (*poll)(int idle);                  /* work for the worker? (queue lock held) */
++    int (*step)(const char* dir, int idle); /* one turn; 1: the race set has changed */
++    u32 (*race)(const char* dir);           /* a race load begins; how many are still being made */
++    int (*busy)(void);
++    void (*stop)(void);
++} s_var;
 +/* Draw-miss pipeline queue. 0.1.5: 1024 jobs (was 256) found through a hash
 + * index, built by the pso-worker plus RSX_PSO_DEMAND_THREADS helpers, busiest
 + * first (RSX_PSO_PRIORITY_USES); the learning ring is drained in batches
@@ -38824,6 +38847,12 @@ index 0000000..94fd7ff
 +    const char* e = getenv("RSX_RACE_SET");
 +    return !(e && e[0] == '0');
 +}
++static volatile LONG s_gate_sets, s_gate_passed;   /* the race's list is prepared; the gate has let the race go on */
++/* sets 1: the list is done. The gate opens once the pipelines made for changed settings are done as well. */
++static void pso_gate_open(int sets) {
++    if (sets) InterlockedExchange(&s_gate_sets, 1);
++    if (s_race_ready && InterlockedCompareExchange(&s_gate_sets, 0, 0) && !(s_var.busy && s_var.busy())) SetEvent(s_race_ready);
++}
 +static volatile LONG s_race_set_n;   /* members of the last race set written, 0 when off */
 +/* Preload slots the menu phases of the startup preparation leave for the race
 + * set: the menu set (16,384 learned) used to fill the shared cap first, by
@@ -38851,6 +38880,7 @@ index 0000000..94fd7ff
 +static int pso_race_set_build(const char* dir) {
 +    char index[640], out[640], tmp[700], sdir[600], pattern[640], path[700];
 +    if (!dir || !dir[0]) return 0;
++    if (s_var.set_begin) s_var.set_begin(dir);      /* before the first race too: that one is what it learns from */
 +    snprintf(out, sizeof out, "%s/race-set-v1.txt", dir);
 +    if (!pso_race_set_on()) { DeleteFileA(out); InterlockedExchange(&s_race_set_n, 0); return 0; }   /* a stale set must not outlive the switch */
 +    snprintf(index, sizeof index, "%s/race-v1.txt", dir);
@@ -38868,10 +38898,13 @@ index 0000000..94fd7ff
 +    }
 +    memcpy(sorted, idx, sizeof(u64) * n); qsort(sorted, n, sizeof(u64), u64_cmp);
 +    const u32 max = pso_race_set_max();
-+    u32 count = 0, from_sessions = 0; int sessions = 0;
++    u32 count = 0, from_sessions = 0, later_n = 0; int sessions = 0;
++    u64* later = s_var.member ? (u64*)malloc(sizeof(u64) * PSO_RACE_SEEN) : NULL;   /* made for other settings: only where there is room */
 +#define RACE_SET_TAKE(h) do { u64 _h = (h); u32 _k = (u32)(_h ^ (_h >> 29)) & (TAKEN - 1); \
 +        while (taken[_k] && taken[_k] != _h) _k = (_k + 1) & (TAKEN - 1); \
 +        if (!taken[_k]) { taken[_k] = _h; list[count++] = _h; } } while (0)
++#define RACE_SET_MEMBER(h) do { const u64 _m = (h), _f = later ? s_var.member(_m) : _m; \
++        if (_f) RACE_SET_TAKE(_f); else if (later_n < PSO_RACE_SEEN) later[later_n++] = _m; } while (0)
 +    snprintf(sdir, sizeof sdir, "%s/race-sessions", dir);
 +    snprintf(pattern, sizeof pattern, "%s/s-*.txt", sdir);
 +    int count_names = 0; WIN32_FIND_DATAA fd; HANDLE h = FindFirstFileA(pattern, &fd);
@@ -38881,16 +38914,19 @@ index 0000000..94fd7ff
 +        FindClose(h);
 +    }
 +    qsort(names, count_names, 64, pso_session_cmp_name_desc);   /* newest first */
-+    for (int i = 0; i < count_names && count < max; i++) {
++    for (int i = 0; i < count_names && count + later_n < max; i++) {
 +        snprintf(path, sizeof path, "%s/%s", sdir, names[i]);
 +        FILE* f = fopen(path, "r"); if (!f) continue;
 +        char line[96]; unsigned long long v; sessions++;
-+        while (count < max && fgets(line, sizeof line, f))
-+            if (sscanf(line, "%llx", &v) == 1 && v && bsearch(&(u64){(u64)v}, sorted, n, sizeof(u64), u64_cmp)) RACE_SET_TAKE((u64)v);
++        while (count + later_n < max && fgets(line, sizeof line, f))
++            if (sscanf(line, "%llx", &v) == 1 && v && bsearch(&(u64){(u64)v}, sorted, n, sizeof(u64), u64_cmp)) RACE_SET_MEMBER((u64)v);
 +        fclose(f);
 +    }
 +    from_sessions = count;
-+    for (u32 i = 0; i < n && count < max; i++) RACE_SET_TAKE(idx[i]);
++    for (u32 i = 0; i < n && count + later_n < max; i++) RACE_SET_MEMBER(idx[i]);
++    for (u32 i = 0; i < later_n && count < max; i++) RACE_SET_TAKE(later[i]);
++    free(later);
++#undef RACE_SET_MEMBER
 +#undef RACE_SET_TAKE
 +    snprintf(tmp, sizeof tmp, "%s.%lu.tmp", out, (unsigned long)GetCurrentThreadId());
 +    FILE* o = fopen(tmp, "w"); int ok = o != NULL;
@@ -39152,6 +39188,7 @@ index 0000000..94fd7ff
 +    if (!strcmp(name, "RaceStart")) pso_pred_race_start();
 +    if (!strcmp(name, "LoadingRoot.gpb")) {
 +        AcquireSRWLockExclusive(&s_pso_queue_lock);
++        if (!InterlockedCompareExchange(&s_pso_race_active, 0, 0)) { InterlockedExchange(&s_gate_passed, 0); InterlockedExchange(&s_gate_sets, 0); }
 +        int first = InterlockedExchange(&s_pso_race_active, 1) == 0;
 +        int started = pso_worker_start_locked();
 +        if (started) {
@@ -39174,6 +39211,7 @@ index 0000000..94fd7ff
 +            DWORD result=WaitForSingleObject(s_race_ready,(DWORD)ms);
 +            if(first || result!=WAIT_OBJECT_0)
 +                fprintf(stderr,"[race-prewarm] loading gate %s (budget %d ms)\n",result==WAIT_OBJECT_0?"ready":"timed out",ms);
++            InterlockedExchange(&s_gate_passed, 1);
 +            InterlockedDecrement(&g_rsx_race_load_waiting);
 +            InterlockedDecrement(&s_race_waiters);
 +        }
@@ -40069,7 +40107,7 @@ index 0000000..94fd7ff
 +        InterlockedIncrement(&g_rsx_race_load_done);
 +    }
 +    if (InterlockedDecrement(&s_prewarm_active) == 0 && s_prewarm_gen == gen) {
-+        if (s_race_ready) SetEvent(s_race_ready);
++        pso_gate_open(1);
 +        fprintf(stderr,"[race-prewarm] finished: ready=%ld rejected=%ld elapsed_ms=%llu threads=%u (%s)\n",
 +                (long)s_prewarm_loaded,(long)s_prewarm_rejected,(unsigned long long)(GetTickCount64()-s_prewarm_began),
 +                s_prewarm_helpers,s_pack_hit?"pack":"files");
@@ -40134,7 +40172,7 @@ index 0000000..94fd7ff
 +     * not reach zero, so the gate is released here in that case; the pack is
 +     * then written or dropped by the next load instead. */
 +    if (InterlockedDecrement(&s_prewarm_active) == 0) {
-+        if (s_race_ready) SetEvent(s_race_ready);
++        pso_gate_open(1);
 +        fprintf(stderr,"[race-prewarm] finished: ready=%ld rejected=%ld elapsed_ms=%llu threads=%u (%s)\n",
 +                (long)s_prewarm_loaded,(long)s_prewarm_rejected,(unsigned long long)(GetTickCount64()-s_prewarm_began),
 +                s_prewarm_helpers,s_pack_hit?"pack":"files");
@@ -40210,7 +40248,10 @@ index 0000000..94fd7ff
 +        const int bake_request = InterlockedExchange(&s_bake_request,0);
 +        const int bake_step = s_bake_i < s_bake_n && !job && !learn_n && !preload && !s_pack_walk && !begin_race && !startup.phase &&
 +            !InterlockedCompareExchange(&s_pso_race_active,0,0) && !InterlockedCompareExchange(&g_rsx_shaders_pending,0,0);
-+        if(!job && !rec_n && !defer_ready && !learn_n && !preload && !s_pack_walk && !begin_race && !begin_startup && !release_pack && !menu_bg_done && !startup_step_ready && !session_flush && !scope_menu && !bake_request && !bake_step) {
++        const int var_idle = !preload && !s_pack_walk && !begin_race && !begin_startup && !startup.phase && !session_flush &&
++            !InterlockedCompareExchange(&s_pso_race_active,0,0);
++        const int var_turn = s_var.poll && dir[0] && !begin_race && s_var.poll(var_idle);
++        if(!var_turn && !job && !rec_n && !defer_ready && !learn_n && !preload && !s_pack_walk && !begin_race && !begin_startup && !release_pack && !menu_bg_done && !startup_step_ready && !session_flush && !scope_menu && !bake_request && !bake_step) {
 +            /* A bake list waiting on the shader pool looks again within 250 ms. */
 +            if (s_bake_i < s_bake_n && !InterlockedCompareExchange(&s_pso_race_active,0,0)) {
 +                SleepConditionVariableSRW(&s_pso_queue_cv,&s_pso_queue_lock,250,0);
@@ -40248,6 +40289,7 @@ index 0000000..94fd7ff
 +                    rdy, rej, (unsigned long long)el, nthr);
 +        }
 +        if(session_flush) { pso_session_write(dir); pso_race_set_build(dir); pso_bake_open(dir); }   /* the next race load uses this race too */
++        if(var_turn && s_var.step(dir, var_idle)) pso_bake_open(dir);
 +        if(bake_request) pso_bake_open(dir);
 +        if(bake_step && !session_flush) {
 +            ULONGLONG t0 = GetTickCount64();
@@ -40279,6 +40321,7 @@ index 0000000..94fd7ff
 +            s_pack_walk=0;
 +            if(index[0])pso_warm_keep_only(index);
 +            loaded=rejected=visited=0; began=GetTickCount64();
++            const u32 var_left = s_var.race && dir[0] ? s_var.race(dir) : 0;
 +            if(dir[0]) pso_race_list_path(dir,race_list,sizeof race_list);
 +            fprintf(stderr,"[race-prewarm] loading known race pipeline set: %s\n",race_list[0]?race_list:"none learned yet");
 +            if (race_list[0] && pso_prewarm_start(dir, race_list)) {
@@ -40289,7 +40332,7 @@ index 0000000..94fd7ff
 +                InterlockedExchange(&g_rsx_race_load_total, (LONG)s_pack_n);
 +            } else {
 +                preload=race_list[0]?fopen(race_list,"r"):NULL;
-+                if (!preload) SetEvent(s_race_ready);
++                if (!preload) pso_gate_open(1);
 +                else {
 +                    u32 lines=0;
 +                    while(lines<PSO_RACE_SEEN && fgets(line,sizeof line,preload)) if(sscanf(line,"%llx",&h)==1 && h) lines++;
@@ -40298,6 +40341,7 @@ index 0000000..94fd7ff
 +                    InterlockedExchange(&g_rsx_race_load_total, (LONG)lines);
 +                }
 +            }
++            InterlockedAdd(&g_rsx_race_load_total, (LONG)var_left);
 +        }
 +        if(learn_n && index[0]) {
 +            FILE* append[2]={NULL,NULL};
@@ -40336,7 +40380,7 @@ index 0000000..94fd7ff
 +                InterlockedIncrement(&g_rsx_race_load_done);
 +            } else {
 +                s_pack_walk=0;
-+                SetEvent(s_race_ready);
++                pso_gate_open(1);
 +                fprintf(stderr,"[race-prewarm] finished: ready=%u rejected=%u elapsed_ms=%llu threads=1 (pack)\n",loaded,rejected,(unsigned long long)(GetTickCount64()-began));
 +                pso_prep_split_print();
 +                pso_prewarm_single_done();
@@ -40350,7 +40394,7 @@ index 0000000..94fd7ff
 +                }
 +            } else {
 +                fclose(preload);preload=NULL;
-+                SetEvent(s_race_ready);
++                pso_gate_open(1);
 +                fprintf(stderr,"[race-prewarm] finished: ready=%u rejected=%u elapsed_ms=%llu\n",loaded,rejected,(unsigned long long)(GetTickCount64()-began));
 +                pso_prep_split_print();
 +                pso_prewarm_single_done();
@@ -40376,6 +40420,7 @@ index 0000000..94fd7ff
 +        FILE* append=path[0]?fopen(path,"a"):NULL;
 +        if(append) {fprintf(append,"%016llx\n",(unsigned long long)s_race_ring[slot]);fclose(append);InterlockedIncrement(s_race_scope[slot]?&s_race_recorded:&s_menu_recorded);}
 +    }
++    if (s_var.stop) s_var.stop();
 +    pso_session_write(dir);   /* the game closed in a race: what it drew so far */
 +    free(s_session_list); free(s_session_ms); s_session_list=NULL; s_session_ms=NULL;
 +    return 0;
@@ -40899,10 +40944,10 @@ index 0000000..94fd7ff
 +}
 diff --git a/libs/video/d3d12/replay.inc b/libs/video/d3d12/replay.inc
 new file mode 100644
-index 0000000..1dac767
+index 0000000..028a60a
 --- /dev/null
 +++ b/libs/video/d3d12/replay.inc
-@@ -0,0 +1,4936 @@
+@@ -0,0 +1,4937 @@
 +/* Part of rsx_d3d12_backend.c: a frame recorded and submitted: the replay. */
 +
 +static void render_frame(void)
@@ -45812,6 +45857,7 @@ index 0000000..1dac767
 +
 +    s_d3d.frame_count++;
 +    shc_race_cap_frame();
++    var_frame();
 +    { extern void rsx_rcap_on_present(void); rsx_rcap_on_present(); }
 +
 +    /* RPCS3-style titlebar stats, refreshed once a second: presented FPS,
@@ -58318,12 +58364,533 @@ index 0000000..dc0807c
 +            mode == 0 ? "off" : mode == 1 ? "2x" : mode == 2 ? "3x" : "4x");
 +}
 +/* ---- [fg] replay end ---- */
+diff --git a/libs/video/d3d12/variants.inc b/libs/video/d3d12/variants.inc
+new file mode 100644
+index 0000000..9d92c23
+--- /dev/null
++++ b/libs/video/d3d12/variants.inc
+@@ -0,0 +1,515 @@
++/* Part of rsx_d3d12_backend.c: a race's known pipelines made again when a graphics setting changes. */
++
++/* RSX_PSO_VARIANTS (1; 0 as before). A pipeline that draws the 3D scene depends on the settings in three
++ * places: the samples, the targets after the colour (motion vectors; ray tracing's three) and the end of the
++ * pixel program that writes them. So with ray tracing or an upscaler turned on or off, or another MSAA, none of
++ * the learned scene pipelines fits, and the next race made about 940 new ones while it ran: 39 to 56 FPS for
++ * its first 25 s. Of those 930 drew the scene, and 929 differ from one of the race before in nothing else.
++ *
++ * So the program's text without that end is kept (scene-text-v1.bin; its first line has what the sampler
++ * registers need, which are put in last), and which pipeline came from which text
++ * under which settings (scene-link-v1.bin). When the settings differ from those a race-set member was drawn
++ * with, threads below normal make the one that fits now, in the menus and, for what is left, behind the
++ * race's loading gate (its own budget: RSX_RACE_PREWARM_WAIT_MS). The race set then lists that one instead.
++ * A member drawn with samples or targets other than its settings ask for (two players' halves) is left alone.
++ * Two more switches: RSX_PSO_VARIANTS_THREADS, and RSX_PSO_VARIANTS_MB (96), the most the texts may take. */
++#define VAR_SCENE  0x80000000u    /* made for the scene, though nothing else in its class says so */
++#define VAR_TARGETS (MV_CMASK_RT | RT_CMASK_SPLIT)
++#define VAR_ROWS   65536u         /* power of two; filled to three quarters */
++#define VAR_TEXTS  32768u
++#define VAR_CAP    131072u        /* a program's text, as in vp_get_fp_pso */
++#define VAR_LINE   24u            /* its first line: "//<bank> <units>" */
++#define VAR_THREADS_MAX 6
++#define VAR_GATE   1536           /* a race load waits for this many: the newest race and more */
++#define VAR_TEXT_MAGIC 0x3154585452415633ull
++#define VAR_LINK_MAGIC 0x314B4E4C52415633ull
++/* A class: the target bits (MV_CMASK_RT, RT_CMASK_SPLIT) and the samples << 16. */
++typedef struct { u64 a, b; u32 cls, ctx, kind, nrt; u64 sum; } VarRow;   /* 1: pipeline a, text b, its class, the settings' class; 2: a made for ctx is b */
++typedef struct { u64 base; u64 off; u32 raw, packed; } VarText;
++typedef struct { u64 base; u32 raw, packed; u64 magic; } VarTextHead;
++typedef struct VarNote { struct VarNote* next; VarRow row; char* text; u32 len; u64 base; } VarNote;
++
++static SRWLOCK s_var_lk = SRWLOCK_INIT;
++static VarRow* s_var_link;        /* by pipeline */
++static VarRow* s_var_alias;       /* by pipeline and class */
++static VarText* s_var_text;       /* by text */
++static u32 s_var_link_n, s_var_alias_n, s_var_text_n;
++static struct { u64 shc, base; } s_var_shc[VAR_ROWS];   /* this run: compiled text -> kept text */
++static u32 s_var_shc_n;
++static VarNote *s_var_notes, **s_var_notes_end = &s_var_notes;
++static volatile LONG s_var_note_n, s_var_want, s_var_done_req, s_var_active, s_var_gen, s_var_next, s_var_made, s_var_had, s_var_failed;
++static u32 s_var_set_want;        /* the class the race set was last built for */
++static u64* s_var_todo; static u32 s_var_todo_n;
++static u64 s_var_busy_base[VAR_THREADS_MAX];
++static HANDLE s_var_thr[VAR_THREADS_MAX]; static u32 s_var_thr_n;
++static ULONGLONG s_var_began;
++static char s_var_dir[512];
++static int s_var_loaded;
++static char s_var_base[VAR_CAP]; static u32 s_var_base_n;   /* the program being built, before its end is added */
++
++static int var_on(void)
++{
++    static int on = -1;
++    if (on < 0) { const char* e = getenv("RSX_PSO_VARIANTS"); const char* o = getenv("RSX_FP_OPT"); on = !(e && e[0] == '0') && !(o && *o); }
++    return on && !s_draw_samplers;
++}
++/* The class of a scene pipeline under the settings as they are now. */
++static u32 var_class_now(void)
++{
++    const unsigned s = rsx_d3d12_backend_disc_settings();
++    return ((s & 32u) ? MV_CMASK_RT : 0u) | ((s & 128u) ? RT_CMASK_SPLIT : 0u) | ((s & 15u) << 16);
++}
++static u64 var_sum(const VarRow* r) { return pso_hash_bytes(1469598103934665603ull, r, offsetof(VarRow, sum)); }
++static u32 var_slot(u64 a, u32 ctx, u32 cap) { a ^= (u64)ctx * 0x9E3779B97F4A7C15ull; return (u32)(a ^ (a >> 29)) & (cap - 1); }
++/* Under the lock. alias: the class counts too. */
++static VarRow* var_find(VarRow* t, u64 a, u32 ctx, int alias)
++{
++    for (u32 i = var_slot(a, alias ? ctx : 0, VAR_ROWS), n = 0; t && n < VAR_ROWS; n++, i = (i + 1) & (VAR_ROWS - 1))
++        if (!t[i].a || (t[i].a == a && (!alias || t[i].ctx == ctx))) return &t[i];
++    return NULL;
++}
++/* Under the lock. 1: new or changed. */
++static int var_put(const VarRow* r)
++{
++    const int alias = r->kind == 2;
++    u32* n = alias ? &s_var_alias_n : &s_var_link_n;
++    VarRow* at = var_find(alias ? s_var_alias : s_var_link, r->a, r->ctx, alias);
++    if (!at) return 0;
++    if (at->a) { if (at->b == r->b && at->cls == r->cls && at->ctx == r->ctx && at->nrt == r->nrt) return 0; }
++    else { if (*n >= VAR_ROWS * 3 / 4) return 0; ++*n; }
++    *at = *r;
++    return 1;
++}
++static VarText* var_text_find(u64 base)
++{
++    for (u32 i = var_slot(base, 0, VAR_TEXTS), n = 0; s_var_text && n < VAR_TEXTS; n++, i = (i + 1) & (VAR_TEXTS - 1))
++        if (!s_var_text[i].base || s_var_text[i].base == base) return &s_var_text[i];
++    return NULL;
++}
++/* Windows' own LZ (Wine has it too). */
++typedef LONG (NTAPI *VarPack)(USHORT, PUCHAR, ULONG, PUCHAR, ULONG, ULONG, PULONG, PVOID);
++typedef LONG (NTAPI *VarUnpack)(USHORT, PUCHAR, ULONG, PUCHAR, ULONG, PULONG);
++typedef LONG (NTAPI *VarPackSize)(USHORT, PULONG, PULONG);
++static VarPack s_var_pack; static VarUnpack s_var_unpack; static void* s_var_pack_mem;
++static void var_paths(char* text, char* link, size_t n)
++{
++    snprintf(text, n, "%s/scene-text-v1.bin", s_var_dir); snprintf(link, n, "%s/scene-link-v1.bin", s_var_dir);
++}
++/* Once, before the race set is first built (one thread then). */
++static void var_load(const char* dir)
++{
++    if (s_var_loaded || !var_on() || !dir || !dir[0]) return;
++    s_var_loaded = 1;
++    HMODULE nt = GetModuleHandleA("ntdll.dll");
++    VarPackSize size = nt ? (VarPackSize)(void*)GetProcAddress(nt, "RtlGetCompressionWorkSpaceSize") : NULL;
++    VarPack pack = nt ? (VarPack)(void*)GetProcAddress(nt, "RtlCompressBuffer") : NULL;
++    VarUnpack unpack = nt ? (VarUnpack)(void*)GetProcAddress(nt, "RtlDecompressBuffer") : NULL;
++    ULONG work = 0, frag = 0;
++    if (!size || !pack || !unpack || size(2, &work, &frag) < 0) return;   /* 2: LZNT1 */
++    s_var_pack_mem = malloc(work ? work : 65536);
++    s_var_link = (VarRow*)calloc(VAR_ROWS, sizeof(VarRow)); s_var_alias = (VarRow*)calloc(VAR_ROWS, sizeof(VarRow));
++    s_var_text = (VarText*)calloc(VAR_TEXTS, sizeof(VarText)); s_var_todo = (u64*)malloc(sizeof(u64) * PSO_RACE_SEEN);
++    if (!s_var_pack_mem || !s_var_link || !s_var_alias || !s_var_text || !s_var_todo) { free(s_var_link); s_var_link = NULL; return; }
++    snprintf(s_var_dir, sizeof s_var_dir, "%s", dir);
++    s_var_pack = pack; s_var_unpack = unpack;
++    char tp[640], lp[640]; var_paths(tp, lp, sizeof tp);
++    const char* e = getenv("RSX_PSO_VARIANTS_MB");
++    const u64 cap = (u64)(e && atoi(e) > 0 ? atoi(e) : 96) << 20;
++    WIN32_FILE_ATTRIBUTE_DATA a; u64 bytes = 0; u32 rows = 0; int bad = 0;
++    if (GetFileAttributesExA(tp, GetFileExInfoStandard, &a)) bytes = ((u64)a.nFileSizeHigh << 32) | a.nFileSizeLow;
++    if (bytes > cap) { DeleteFileA(tp); DeleteFileA(lp); fprintf(stderr, "[variants] texts over %llu MB: begun again\n", (unsigned long long)(cap >> 20)); bytes = 0; }
++    FILE* f = bytes ? fopen(tp, "rb") : NULL;
++    if (f) {
++        VarTextHead h; u64 off = 0;
++        while (fread(&h, 1, sizeof h, f) == sizeof h) {
++            off += sizeof h;
++            if (h.magic != VAR_TEXT_MAGIC || !h.raw || h.raw >= VAR_CAP || !h.packed || h.packed > h.raw || off + h.packed > bytes) { bad = 1; break; }
++            VarText* t = s_var_text_n < VAR_TEXTS * 3 / 4 ? var_text_find(h.base) : NULL;
++            if (t && !t->base) { *t = (VarText){ h.base, off, h.raw, h.packed }; s_var_text_n++; }
++            off += h.packed;
++            if (_fseeki64(f, (long long)off, SEEK_SET)) { bad = 1; break; }
++        }
++        fclose(f);
++        if (bad || off != bytes) {   /* cut off by a crash: what was read stays, the rest goes */
++            HANDLE w = CreateFileA(tp, GENERIC_WRITE, 0, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
++            u64 good = 0;
++            for (u32 i = 0; i < VAR_TEXTS; i++) if (s_var_text[i].base && s_var_text[i].off + s_var_text[i].packed > good) good = s_var_text[i].off + s_var_text[i].packed;
++            LARGE_INTEGER to; to.QuadPart = (LONGLONG)good;
++            if (w != INVALID_HANDLE_VALUE) { if (SetFilePointerEx(w, to, NULL, FILE_BEGIN)) SetEndOfFile(w); CloseHandle(w); }
++        }
++    }
++    f = fopen(lp, "rb");
++    if (f) {
++        VarRow r;
++        while (fread(&r, 1, sizeof r, f) == sizeof r) {
++            rows++;
++            if (r.sum != var_sum(&r) || !r.a || !r.b || (r.kind != 1 && r.kind != 2) || r.nrt > 4) continue;
++            var_put(&r);
++        }
++        fclose(f);
++        if (rows > VAR_ROWS && rows > 2 * (s_var_link_n + s_var_alias_n)) {   /* many repeats: written again */
++            char tmp[660]; snprintf(tmp, sizeof tmp, "%s.%lu.tmp", lp, (unsigned long)GetCurrentThreadId());
++            FILE* o = fopen(tmp, "wb"); int ok = o != NULL;
++            for (int k = 0; k < 2; k++) for (u32 i = 0; ok && i < VAR_ROWS; i++) {
++                const VarRow* q = k ? &s_var_alias[i] : &s_var_link[i];
++                if (q->a) ok = fwrite(q, 1, sizeof *q, o) == sizeof *q;
++            }
++            if (o && fclose(o)) ok = 0;
++            if (!ok || !MoveFileExA(tmp, lp, MOVEFILE_REPLACE_EXISTING)) DeleteFileA(tmp);
++        }
++    }
++    s_var_loaded = 2;
++    InterlockedExchange(&s_var_want, (LONG)var_class_now());
++    fprintf(stderr, "[variants] %u scene pipelines known from %u texts (%.1f MB), %u made for other settings; now class %X\n",
++            s_var_link_n, s_var_text_n, bytes / 1048576.0, s_var_alias_n, (unsigned)s_var_want);
++}
++static int var_ready(void) { return s_var_loaded == 2; }
++
++/* ---- What draws leave (the thread that builds pipelines for draws) ---- */
++static void var_base_keep(const char* hlsl, u32 units, u64 bank)
++{
++    s_var_base_n = 0;
++    if (!var_ready()) return;
++    const size_t n = strlen(hlsl);
++    if (n + VAR_LINE >= VAR_CAP) return;
++    snprintf(s_var_base, VAR_LINE + 1u, "//%016llx %04x\n", (unsigned long long)bank, units & 0xFFFFu);
++    memcpy(s_var_base + VAR_LINE, hlsl, n + 1); s_var_base_n = (u32)n + VAR_LINE;
++}
++static void var_note_add(VarNote* v)
++{
++    v->next = NULL;
++    AcquireSRWLockExclusive(&s_var_lk);
++    *s_var_notes_end = v; s_var_notes_end = &v->next;
++    const int first = InterlockedIncrement(&s_var_note_n) == 1;
++    ReleaseSRWLockExclusive(&s_var_lk);
++    if (first) { AcquireSRWLockExclusive(&s_pso_queue_lock); WakeAllConditionVariable(&s_pso_queue_cv); ReleaseSRWLockExclusive(&s_pso_queue_lock); }
++}
++/* The compiled text shc was made from the kept one. */
++static void var_text_note(u64 shc)
++{
++    if (!s_var_base_n || !shc) return;
++    u32 i = var_slot(shc, 0, VAR_ROWS);
++    for (; s_var_shc[i].shc; i = (i + 1) & (VAR_ROWS - 1)) if (s_var_shc[i].shc == shc) return;
++    if (s_var_shc_n >= VAR_ROWS * 3 / 4) return;
++    const u64 base = pso_hash_bytes(1469598103934665603ull, s_var_base, s_var_base_n);
++    s_var_shc[i].shc = shc; s_var_shc[i].base = base; s_var_shc_n++;
++    AcquireSRWLockShared(&s_var_lk);
++    const VarText* t = var_text_find(base); const int known = !t || t->base;
++    ReleaseSRWLockShared(&s_var_lk);
++    if (known) return;
++    VarNote* v = (VarNote*)calloc(1, sizeof *v); char* c = (char*)malloc(s_var_base_n);
++    if (!v || !c) { free(v); free(c); return; }
++    memcpy(c, s_var_base, s_var_base_n);
++    v->text = c; v->len = s_var_base_n; v->base = base;
++    var_note_add(v);
++}
++static void var_link_note(u64 native, u64 shc, u32 cmask, int nrt, u32 samples)
++{
++    if (!var_ready() || !shc || nrt < 1 || nrt > 4 || (cmask & DLSS_CMASK_UPRES)) return;
++    if (!(cmask & MV_CMASK_RT) && samples < 2u) return;      /* not the scene, or nothing says so */
++    u32 i = var_slot(shc, 0, VAR_ROWS);
++    for (; s_var_shc[i].shc && s_var_shc[i].shc != shc; i = (i + 1) & (VAR_ROWS - 1)) {}
++    if (!s_var_shc[i].shc) return;
++    VarRow r; memset(&r, 0, sizeof r);
++    r.a = native; r.b = s_var_shc[i].base; r.cls = (cmask & VAR_TARGETS) | samples << 16; r.ctx = (u32)s_var_want; r.kind = 1; r.nrt = (u32)nrt;
++    r.sum = var_sum(&r);
++    AcquireSRWLockExclusive(&s_var_lk);
++    const int fresh = var_put(&r);
++    ReleaseSRWLockExclusive(&s_var_lk);
++    if (!fresh) return;
++    VarNote* v = (VarNote*)calloc(1, sizeof *v);
++    if (v) { v->row = r; var_note_add(v); }
++}
++/* Once a frame: tells the worker when the settings ask for other pipelines, once they stay so for a second. */
++static void var_frame(void)
++{
++    static u32 seen, same;
++    if ((s_d3d.frame_count & 31u) || !var_ready()) return;
++    const u32 now = var_class_now();
++    if (now != seen) { seen = now; same = 0; return; }
++    if (now == (u32)s_var_want || ++same < 2u) return;
++    fprintf(stderr, "[variants] the settings ask for class %X, not %X\n", now, (unsigned)s_var_want);
++    InterlockedExchange(&s_var_want, (LONG)now);
++    AcquireSRWLockExclusive(&s_pso_queue_lock); WakeAllConditionVariable(&s_pso_queue_cv); ReleaseSRWLockExclusive(&s_pso_queue_lock);
++}
++
++/* ---- A pipeline made for another class ---- */
++/* The state: samples and the targets after the colours. 0: not one of ours. */
++static int var_desc(D3D12_GRAPHICS_PIPELINE_STATE_DESC* d, u32 nrt, u32 from, u32 to)
++{
++    const u32 have = nrt + ((from & MV_CMASK_RT) ? 1u : 0u) + ((from & RT_CMASK_SPLIT) ? 3u : 0u);
++    if (!nrt || d->NumRenderTargets != have || d->SampleDesc.Count != ((from >> 16) & 15u)) return 0;
++    if ((to & RT_CMASK_SPLIT) && !(to & MV_CMASK_RT)) return 0;
++    const int writes = (from & MV_CMASK_RT) ? d->BlendState.RenderTarget[nrt].RenderTargetWriteMask != 0
++        : !d->BlendState.RenderTarget[0].BlendEnable && d->DSVFormat != DXGI_FORMAT_UNKNOWN && d->DepthStencilState.DepthWriteMask != D3D12_DEPTH_WRITE_MASK_ZERO;
++    for (u32 k = nrt; k < 8; k++) { memset(&d->BlendState.RenderTarget[k], 0, sizeof d->BlendState.RenderTarget[k]); d->RTVFormats[k] = DXGI_FORMAT_UNKNOWN; }
++    d->BlendState.IndependentBlendEnable = FALSE;
++    d->NumRenderTargets = nrt;
++    d->SampleDesc.Count = (to >> 16) & 15u;
++    if (to & MV_CMASK_RT) mv_pipeline_target(d, (int)nrt, writes);
++    if (to & RT_CMASK_SPLIT) rt_split_pipeline_targets(d, (int)nrt + 1, d->BlendState.RenderTarget[0].RenderTargetWriteMask & 0xFu);
++    return 1;
++}
++/* A kept text into buf (VAR_CAP). */
++static int var_text_read(u64 base, char* buf)
++{
++    AcquireSRWLockShared(&s_var_lk);
++    const VarText* p = var_text_find(base); const VarText t = p ? *p : (VarText){0};
++    ReleaseSRWLockShared(&s_var_lk);
++    if (!t.base) return 0;
++    char tp[640], lp[640]; var_paths(tp, lp, sizeof tp);
++    HANDLE f = CreateFileA(tp, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
++    if (f == INVALID_HANDLE_VALUE) return 0;
++    void* m = malloc(t.packed); OVERLAPPED o = {0}; DWORD got = 0; ULONG n = 0;
++    o.Offset = (DWORD)t.off; o.OffsetHigh = (DWORD)(t.off >> 32);
++    int ok = m && ReadFile(f, m, t.packed, &got, &o) && got == t.packed;
++    CloseHandle(f);
++    if (ok && t.packed == t.raw) { memcpy(buf, m, t.raw); n = t.raw; }
++    else if (ok) ok = s_var_unpack(2, (PUCHAR)buf, VAR_CAP - 1, (PUCHAR)m, t.packed, &n) >= 0;
++    free(m);
++    if (!ok || n != t.raw || pso_hash_bytes(1469598103934665603ull, buf, n) != base) return 0;
++    buf[n] = 0;
++    return 1;
++}
++/* 1 made, 2 it was there already, 0 not possible. */
++static int var_make(const VarRow* row, u32 to, char* buf, int hold)
++{
++    char path[640]; PsoWarmRecipe r; unsigned long long bank = 0; unsigned units = 0;
++    snprintf(path, sizeof path, "%s/pso_%016llx.recipe", s_var_dir, (unsigned long long)row->a);
++    if (!pso_warm_read_recipe(path, &r) || r.hash != row->a || !var_text_read(row->b, buf)) return 0;
++    if (!var_desc(&r.desc, row->nrt, row->cls & ~VAR_SCENE, to)) return 0;
++    if (sscanf(buf, "//%16llx %4x", &bank, &units) != 2) return 0;
++    memmove(buf, buf + VAR_LINE, strlen(buf + VAR_LINE) + 1);
++    if ((to & MV_CMASK_RT) && !mv_wrap_hlsl(buf, VAR_CAP, (int)row->nrt)) return 0;
++    if ((to & RT_CMASK_SPLIT) && !rt_split_hlsl(buf, VAR_CAP, (int)row->nrt, r.desc.RTVFormats[0] != DXGI_FORMAT_R16G16B16A16_FLOAT, rt_headlights_on())) return 0;
++    if (!fp_samplers_lower(buf, VAR_CAP, units, bank)) return 0;
++    const char* text = buf;
++    const char* target = shader_target("ps_5_0");
++    const UINT flags = target[3] == '6' ? D3DCOMPILE_IEEE_STRICTNESS : 0;
++    ID3DBlob *pb = NULL, *err = NULL; int result = 0;
++    const HRESULT hc = d3d_compile_cached_file(text, strlen(text), "guest_fp", target, flags, &pb, &err, shader_source_key(text, strlen(text), target, flags));
++    if (err) err->lpVtbl->Release(err);
++    void* vs = SUCCEEDED(hc) && pb ? pso_warm_read_code(s_var_dir, r.vs_hash, r.vs_bytes) : NULL;
++    if (vs) {
++        D3D12_INPUT_ELEMENT_DESC inputs[PSO_WARM_INPUTS];
++        for (u32 i = 0; i < r.desc.InputLayout.NumElements; i++) { inputs[i] = r.input[i].desc; inputs[i].SemanticName = r.input[i].name; }
++        r.desc.pRootSignature = s_d3d.vp_root_sig; r.desc.InputLayout.pInputElementDescs = inputs;
++        r.desc.VS.pShaderBytecode = vs;
++        r.desc.PS.pShaderBytecode = pb->lpVtbl->GetBufferPointer(pb); r.desc.PS.BytecodeLength = pb->lpVtbl->GetBufferSize(pb);
++        const u64 h = guest_pso_hash(&r.desc);
++        const char* cache = shader_cache_dir();
++        snprintf(path, sizeof path, "%s/pso_%016llx.recipe", s_var_dir, (unsigned long long)h);
++        int there = GetFileAttributesA(path) != INVALID_FILE_ATTRIBUTES;
++        if (there) { snprintf(path, sizeof path, "%s/pso_%016llx.bin", cache, (unsigned long long)h);
++                     there = GetFileAttributesA(path) != INVALID_FILE_ATTRIBUTES && !pso_file_predates_driver(path); }
++        if (there && !hold) result = 2;
++        else {
++            ID3D12PipelineState* pso = NULL;
++            t_shader_quiet = 1;
++            if (SUCCEEDED(create_guest_pso_cached_ex(&r.desc, &pso, hold)) && pso) result = there ? 2 : 1;
++            t_shader_quiet = 0;
++            if (pso) pso->lpVtbl->Release(pso);
++        }
++        if (result) {
++            VarRow a; memset(&a, 0, sizeof a);
++            a.a = row->a; a.b = h; a.cls = to | VAR_SCENE; a.ctx = to; a.kind = 2; a.nrt = row->nrt; a.sum = var_sum(&a);
++            VarRow l; memset(&l, 0, sizeof l);
++            l.a = h; l.b = row->b; l.cls = to | VAR_SCENE; l.ctx = to; l.kind = 1; l.nrt = row->nrt; l.sum = var_sum(&l);
++            AcquireSRWLockExclusive(&s_var_lk);
++            const int fa = var_put(&a), fl = var_put(&l);
++            ReleaseSRWLockExclusive(&s_var_lk);
++            VarNote* v;
++            if (fl && (v = (VarNote*)calloc(1, sizeof *v)) != NULL) { v->row = l; var_note_add(v); }
++            if (fa && (v = (VarNote*)calloc(1, sizeof *v)) != NULL) { v->row = a; var_note_add(v); }
++        }
++    }
++    free(vs); if (pb) pb->lpVtbl->Release(pb);
++    return result;
++}
++
++/* ---- The race set ---- */
++/* What the set lists for a member: itself, the one made for the settings now, or 0: neither fits (it is
++ * queued to be made when its text is kept). Called while the set is built, newest race first. */
++static u64 var_member(u64 h)
++{
++    if (!var_ready()) return h;
++    const u32 want = s_var_set_want; u64 to = 0; int queue = 0;
++    AcquireSRWLockShared(&s_var_lk);
++    const VarRow* r = var_find(s_var_link, h, 0, 0);
++    if (!r || !r->a || r->ctx == want || (r->cls & ~VAR_SCENE) != r->ctx || (r->cls & ~VAR_SCENE) == want) to = h;
++    else {
++        const VarRow* a = var_find(s_var_alias, h, want, 1);
++        if (a && a->a) to = a->b == a->a ? 0 : a->b;      /* its own hash: could not be made */
++        else { const VarText* t = var_text_find(r->b); queue = t && t->base; }
++    }
++    ReleaseSRWLockShared(&s_var_lk);
++    if (to && to != h) {
++        char path[640]; snprintf(path, sizeof path, "%s/pso_%016llx.recipe", s_var_dir, (unsigned long long)to);
++        if (GetFileAttributesA(path) == INVALID_FILE_ATTRIBUTES) { to = 0; queue = 1; }   /* cleared away as unused */
++    }
++    if (queue && s_var_todo_n < PSO_RACE_SEEN) {
++        for (u32 i = s_var_todo_n; i && i + 64 > s_var_todo_n; i--) if (s_var_todo[i - 1] == h) return 0;
++        s_var_todo[s_var_todo_n++] = h;
++    }
++    return to;
++}
++static void var_join(void)
++{
++    InterlockedIncrement(&s_var_gen);
++    for (u32 i = 0; i < s_var_thr_n; i++) { WaitForSingleObject(s_var_thr[i], INFINITE); CloseHandle(s_var_thr[i]); }
++    s_var_thr_n = 0; InterlockedExchange(&s_var_done_req, 0);
++}
++/* Before a set is built: no thread may read the list of what is left. */
++static void var_set_begin(const char* dir)
++{
++    var_load(dir);
++    if (!var_ready()) return;
++    var_join();
++    s_var_todo_n = 0; s_var_set_want = (u32)s_var_want;
++}
++static int var_busy(void) { return s_var_active > 0 && s_var_next < VAR_GATE; }
++static DWORD WINAPI var_helper(LPVOID arg)
++{
++    const LONG gen = (LONG)(LONG_PTR)arg;
++    ps3_name_thread(L"pso-variants");
++    SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL); rsx_bg_affinity(GetCurrentThread());
++    char* buf = (char*)malloc(VAR_CAP);
++    t_shader_preload = 1;
++    int slot = -1;
++    AcquireSRWLockExclusive(&s_var_lk);
++    for (int k = 0; k < VAR_THREADS_MAX && slot < 0; k++) if (!s_var_busy_base[k]) { s_var_busy_base[k] = 1; slot = k; }
++    ReleaseSRWLockExclusive(&s_var_lk);
++    while (buf && slot >= 0 && !s_pso_stopping && !s_device_lost && s_var_gen == gen && !rsx_mem_low()) {
++        const int race = rsx_race_scope_now();
++        if (race && s_gate_passed) break;                                      /* it runs: its own draws come first */
++        if (!race && g_rsx_shaders_pending > 0) { Sleep(1); continue; }        /* the menu waits for something */
++        const LONG i = InterlockedIncrement(&s_var_next) - 1;
++        if (i < 0 || (u32)i >= s_var_todo_n) break;
++        AcquireSRWLockShared(&s_var_lk);
++        const VarRow* p = var_find(s_var_link, s_var_todo[i], 0, 0); const VarRow row = p ? *p : (VarRow){0};
++        ReleaseSRWLockShared(&s_var_lk);
++        /* Several pipelines share a program: one thread compiles it, the others find it done. */
++        for (int wait = row.a != 0; wait; ) {
++            wait = 0;
++            AcquireSRWLockExclusive(&s_var_lk);
++            for (int k = 0; k < VAR_THREADS_MAX; k++) if (k != slot && s_var_busy_base[k] == row.b) wait = 1;
++            if (!wait) s_var_busy_base[slot] = row.b;
++            ReleaseSRWLockExclusive(&s_var_lk);
++            if (wait) Sleep(2);
++        }
++        const int made = row.a ? var_make(&row, s_var_set_want, buf, race) : 0;
++        AcquireSRWLockExclusive(&s_var_lk);
++        s_var_busy_base[slot] = 1;
++        if (!made && row.a) { VarRow a = {0}; a.a = a.b = row.a; a.ctx = s_var_set_want; a.kind = 2; var_put(&a); }   /* not again in this run */
++        ReleaseSRWLockExclusive(&s_var_lk);
++        InterlockedIncrement(made == 1 ? &s_var_made : made ? &s_var_had : &s_var_failed);
++        if (race) { InterlockedIncrement(&g_rsx_race_load_done); if (i >= VAR_GATE) pso_gate_open(0); }
++    }
++    if (slot >= 0) { AcquireSRWLockExclusive(&s_var_lk); s_var_busy_base[slot] = 0; ReleaseSRWLockExclusive(&s_var_lk); }
++    free(buf);
++    if (InterlockedDecrement(&s_var_active) == 0) {
++        pso_gate_open(0);
++        AcquireSRWLockExclusive(&s_pso_queue_lock);
++        InterlockedExchange(&s_var_done_req, 1);
++        WakeAllConditionVariable(&s_pso_queue_cv);
++        ReleaseSRWLockExclusive(&s_pso_queue_lock);
++    }
++    return 0;
++}
++/* Worker: threads for what the last set left. */
++static u32 var_start(void)
++{
++    if (!var_ready() || !s_var_todo_n || s_var_thr_n || s_pso_stopping) return 0;
++    SYSTEM_INFO si; GetSystemInfo(&si);
++    const char* e = getenv("RSX_PSO_VARIANTS_THREADS");
++    int n = e ? atoi(e) : 0;
++    if (n < 1) n = si.dwNumberOfProcessors <= 4 ? 1 : (int)si.dwNumberOfProcessors / 2;
++    if (n > VAR_THREADS_MAX) n = VAR_THREADS_MAX;
++    s_var_made = s_var_had = s_var_failed = 0; s_var_began = GetTickCount64();
++    InterlockedExchange(&s_var_next, 0);
++    InterlockedExchange(&s_var_active, n + 1);
++    for (int i = 0; i < n; i++) {
++        HANDLE t = CreateThread(NULL, 0, var_helper, (LPVOID)(LONG_PTR)s_var_gen, 0, NULL);
++        if (t) s_var_thr[s_var_thr_n++] = t; else InterlockedDecrement(&s_var_active);
++    }
++    fprintf(stderr, "[variants] %u race pipelines to make for class %X on %u threads%s\n", s_var_todo_n, s_var_set_want, s_var_thr_n,
++            rsx_race_scope_now() ? " while the race loads" : "");
++    if (InterlockedDecrement(&s_var_active) == 0) { InterlockedExchange(&s_var_done_req, 1); pso_gate_open(0); }
++    return s_var_todo_n;
++}
++/* Worker, under the queue lock: is there something to do? idle: no race and no start-up preparation. */
++static int var_poll(int idle)
++{
++    if (!var_ready()) return 0;
++    return s_var_note_n > 0 || s_var_done_req || (idle && (u32)s_var_want != s_var_set_want) || (idle && s_var_todo_n && !s_var_thr_n);
++}
++static void var_write_notes(void)
++{
++    AcquireSRWLockExclusive(&s_var_lk);
++    VarNote* v = s_var_notes; s_var_notes = NULL; s_var_notes_end = &s_var_notes; InterlockedExchange(&s_var_note_n, 0);
++    ReleaseSRWLockExclusive(&s_var_lk);
++    if (!v) return;
++    char tp[640], lp[640]; var_paths(tp, lp, sizeof tp);
++    CreateDirectoryA(s_var_dir, NULL);
++    FILE *t = NULL, *l = NULL; static unsigned char packed[VAR_CAP + 4096];
++    while (v) {
++        VarNote* next = v->next;
++        if (v->text) {
++            AcquireSRWLockShared(&s_var_lk);
++            const VarText* k = var_text_find(v->base); const int want = k && !k->base && s_var_text_n < VAR_TEXTS * 3 / 4;
++            ReleaseSRWLockShared(&s_var_lk);
++            if (want && (t || (t = fopen(tp, "ab")) != NULL)) {
++                ULONG n = 0;
++                const void* data = packed;
++                if (s_var_pack(2, (PUCHAR)v->text, v->len, packed, sizeof packed, 4096, &n, s_var_pack_mem) < 0 || !n || n >= v->len) { data = v->text; n = v->len; }
++                const VarTextHead h = { v->base, v->len, (u32)n, VAR_TEXT_MAGIC };
++                _fseeki64(t, 0, SEEK_END);
++                const u64 at = (u64)_ftelli64(t);
++                if (fwrite(&h, 1, sizeof h, t) == sizeof h && fwrite(data, 1, n, t) == n && !fflush(t)) {
++                    AcquireSRWLockExclusive(&s_var_lk);
++                    VarText* k2 = var_text_find(v->base);
++                    if (k2 && !k2->base) { *k2 = (VarText){ v->base, at + sizeof h, v->len, (u32)n }; s_var_text_n++; }
++                    ReleaseSRWLockExclusive(&s_var_lk);
++                }
++            }
++            free(v->text);
++        } else if (l || (l = fopen(lp, "ab")) != NULL) fwrite(&v->row, 1, sizeof v->row, l);
++        free(v); v = next;
++    }
++    if (t) fclose(t);
++    if (l) fclose(l);
++}
++/* Worker: one turn. 1: the race set has changed. */
++static int var_step(const char* dir, int idle)
++{
++    if (!var_ready()) return 0;
++    int built = 0;
++    var_write_notes();
++    if (InterlockedExchange(&s_var_done_req, 0)) {
++        const u32 left = s_var_todo_n > (u32)(s_var_made + s_var_had + s_var_failed) ? s_var_todo_n - (u32)(s_var_made + s_var_had + s_var_failed) : 0;
++        var_join();
++        fprintf(stderr, "[variants] class %X: made %ld, already there %ld, not possible %ld, left %u, %llu ms\n", s_var_set_want,
++                (long)s_var_made, (long)s_var_had, (long)s_var_failed, left, (unsigned long long)(GetTickCount64() - s_var_began));
++        var_write_notes();
++        if (!left || idle) s_var_todo_n = 0;      /* stopped early in the menus: no memory, or no device */
++        if (idle && s_var_made + s_var_had) { pso_race_set_build(dir); built = 1; }
++    }
++    if (idle && (u32)s_var_want != s_var_set_want) { pso_race_set_build(dir); built = 1; }
++    if (idle) var_start();
++    return built;
++}
++/* Worker, as a race load begins: the set with what is made by now, and threads for the rest. Their number. */
++static u32 var_race(const char* dir)
++{
++    if (!var_ready() || (!s_var_thr_n && !s_var_todo_n && (u32)s_var_want == s_var_set_want)) return 0;
++    var_write_notes();
++    pso_race_set_build(dir);
++    return var_start();
++}
++static void var_stop(void) { if (var_ready()) { var_join(); var_write_notes(); } }
++/* The worker of pipelines.inc finds these through s_var, so a test that compiles that part alone needs none of them. */
++static void var_init(void)
++{
++    s_var.set_begin = var_set_begin; s_var.member = var_member; s_var.poll = var_poll; s_var.step = var_step;
++    s_var.race = var_race; s_var.busy = var_busy; s_var.stop = var_stop;
++}
 diff --git a/libs/video/d3d12/window_device.inc b/libs/video/d3d12/window_device.inc
 new file mode 100644
-index 0000000..3edd313
+index 0000000..e34aece
 --- /dev/null
 +++ b/libs/video/d3d12/window_device.inc
-@@ -0,0 +1,2022 @@
+@@ -0,0 +1,2023 @@
 +/* Part of rsx_d3d12_backend.c: the window, device and queue, frame resources and their waits, the start of a frame. */
 +
 +/* ---------------------------------------------------------------------------
@@ -59974,6 +60541,7 @@ index 0000000..3edd313
 +        if (s_draw_samplers)
 +            heap->lpVtbl->GetGPUDescriptorHandleForHeapStart(heap, &s_draw_bank);
 +        if (ds) fprintf(stderr, "[draw-samplers] enabled=%d\n", s_draw_samplers);
++        var_init();
 +        s_fp_dyn_rs = fp_dyn_mode() && s_d3d.vp_root_sig;
 +        if (!s_fp_dyn_rs) s_fp_dyn_samp = 0;
 +        if (s_fp_dyn_samp) heap->lpVtbl->GetGPUDescriptorHandleForHeapStart(heap, &s_fp_dyn_bank);
@@ -63078,7 +63646,7 @@ index 4a791bb..6e662bc 100644
      /* Texture */
      void (*bind_texture)(void* userdata, u32 unit, const rsx_texture_state* tex);
 diff --git a/libs/video/rsx_d3d12_backend.c b/libs/video/rsx_d3d12_backend.c
-index 68929ed..5406bb8 100644
+index 68929ed..d5f4120 100644
 --- a/libs/video/rsx_d3d12_backend.c
 +++ b/libs/video/rsx_d3d12_backend.c
 @@ -16,31 +16,130 @@
@@ -65525,12 +66093,13 @@ index 68929ed..5406bb8 100644
  /* DBG_LOCK: running clip-space centroid of the tracked mesh (RSX_DBG_VTX's
   * texture), so the debug camera can follow it. The ducks are driven by the
   * physics sim and drift every frame, so a fixed DBG_CENTER loses them as soon
-@@ -486,6207 +2600,369 @@ static int   s_lock_valid = 0;
+@@ -486,6207 +2600,371 @@ static int   s_lock_valid = 0;
  static double s_lock_sx = 0.0, s_lock_sy = 0.0;
  static u32    s_lock_n  = 0;
  
 +/* The renderer is one program made of these parts, in this order: each uses what stands before it. They are not
 + * compiled by themselves. scripts/diag/backend_text.py gives the whole text to tests and tools. */
++static void var_init(void);              /* d3d12/variants.inc */
 +#include "d3d12/window_device.inc"       /* the window, device and queue, frame resources and their waits, the start of a frame */
 +#include "d3d12/capture.inc"             /* one frame written out for study (RSX_CAP) */
 +#include "d3d12/draw_keys.inc"           /* the game's render state as pipeline keys; changes to its shaders' text */
@@ -65538,6 +66107,7 @@ index 68929ed..5406bb8 100644
 +#include "d3d12/pipelines.inc"           /* pipelines: driver cache, recipes, warm-up and packs */
 +#include "d3d12/pipeline_lookup.inc"     /* a draw's pipeline found by its state, and made when it is new */
 +#include "d3d12/disc_race.inc"           /* shaders from the player's disc; the pipelines a race will need */
++#include "d3d12/variants.inc"            /* a race's known pipelines made again when a graphics setting changes */
 +#include "d3d12/textures.inc"            /* texture memory, uploads, write watch and the video memory budget */
 +#include "d3d12/targets.inc"             /* the game's render targets, copies of them, constants and descriptors of a draw */
 +#include "d3d12/upscale.inc"             /* motion vectors, upscalers, SMAA, ray tracing's inputs and Frame Generation, replay side */
@@ -72056,7 +72626,7 @@ index 68929ed..5406bb8 100644
      MSG msg;
      while (PeekMessageA(&msg, NULL, 0, 0, PM_REMOVE)) {
          if (msg.message == WM_QUIT) return -1;
-@@ -6698,9 +2974,11 @@ int rsx_d3d12_backend_pump_messages(void)
+@@ -6698,9 +2976,11 @@ int rsx_d3d12_backend_pump_messages(void)
  
  void rsx_d3d12_backend_present(void)
  {
@@ -72069,7 +72639,7 @@ index 68929ed..5406bb8 100644
      s_dbg_clears_since_present = 0;
  
      /* Once frame-boundary presents are active (d3d12_clear presents each
-@@ -6709,8 +2987,22 @@ void rsx_d3d12_backend_present(void)
+@@ -6709,8 +2989,22 @@ void rsx_d3d12_backend_present(void)
       * that partial present right after the FIFO ring recycle was the visible
       * blink. Keep the ticker present solely as the boot-time fallback (before
       * the first framed clear arrives). */
@@ -72094,7 +72664,7 @@ index 68929ed..5406bb8 100644
  
      /* Same display gate as d3d12_present: a batch of offscreen pass work only
       * (render-to-texture) keeps accumulating until its composite arrives.
-@@ -6718,9 +3010,12 @@ void rsx_d3d12_backend_present(void)
+@@ -6718,9 +3012,12 @@ void rsx_d3d12_backend_present(void)
       * empty present is a flip/drain race and wipes the screen for a frame
       * (wave: black flashes and layout flicker between frames). */
      static int s_seen_content = 0;
@@ -72110,7 +72680,7 @@ index 68929ed..5406bb8 100644
              has_display = 1;
              break;
          }
-@@ -6729,7 +3024,7 @@ void rsx_d3d12_backend_present(void)
+@@ -6729,7 +3026,7 @@ void rsx_d3d12_backend_present(void)
        if (gfb < 0) { const char* e = getenv("GCM_GUEST_FB"); gfb = e ? 1 : 0; }
        if (gfb) has_display = 1; }
      if (s_composite_src) has_display = 1;
@@ -72119,7 +72689,7 @@ index 68929ed..5406bb8 100644
  
      /* VP_SUBMIT=<N>: has_display gates render_frame() entirely, so a batch whose
       * records all target an OFFSCREEN rt (rt_off != 0) presents without ever
-@@ -6737,26 +3032,26 @@ void rsx_d3d12_backend_present(void)
+@@ -6737,26 +3034,26 @@ void rsx_d3d12_backend_present(void)
       * reads as "nothing rasterizes" from every downstream check. */
      { static int cap = -1, n = 0;
        if (cap < 0) { const char* e = getenv("VP_SUBMIT"); cap = e ? atoi(e) : 0; }
@@ -72156,7 +72726,7 @@ index 68929ed..5406bb8 100644
              }
              /* The execution loop skips anything without is_vp, so a batch full
               * of !is_vp records is counted, gated and then never drawn. */
-@@ -6767,7 +3062,7 @@ void rsx_d3d12_backend_present(void)
+@@ -6767,7 +3064,7 @@ void rsx_d3d12_backend_present(void)
            fprintf(stderr, "%c", 10); }
          fprintf(stderr, "[PRESENTGATE] records=%u onscreen=%u offscreen=%u clears=%u"
                          " has_display=%d seen_content=%d -> render_frame=%s\n",
@@ -72165,7 +72735,7 @@ index 68929ed..5406bb8 100644
                  s_seen_content, (s_d3d.initialized && has_display) ? "YES" : "SKIPPED"); } }
  
      /* Execute the batch whenever it has draws. Gating the whole call on
-@@ -6775,17 +3070,20 @@ void rsx_d3d12_backend_present(void)
+@@ -6775,17 +3072,20 @@ void rsx_d3d12_backend_present(void)
       * offscreen surface -- was DISCARDED rather than deferred, so the texture
       * it produces was never written and whatever sampled it later read an
       * empty resource. Only the Present needs onscreen content. */
@@ -72189,7 +72759,7 @@ index 68929ed..5406bb8 100644
  #else /* !_WIN32 */
  
  #include <ps3emu/ps3types.h>   /* u32 (header includes above are inside the _WIN32 guard) */
-@@ -6799,7 +3097,37 @@ int rsx_d3d12_backend_init(u32 w, u32 h, const char* t)
+@@ -6799,7 +3099,37 @@ int rsx_d3d12_backend_init(u32 w, u32 h, const char* t)
      return -1;
  }
  void rsx_d3d12_backend_shutdown(void) {}

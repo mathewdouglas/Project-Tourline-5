@@ -1,5 +1,25 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2027-01-01, `feature/0.9.1`, for 0.9.1: the known race pipelines are made again when a graphics setting changes (`RSX_PSO_VARIANTS`).**
+
+- **What differs.** A pipeline of the 3D scene depends on the settings in three places: samples, the targets after the colour (motion vectors, ray tracing's three) and the end of the pixel program that writes them. In recorded races 929 of 930 scene pipelines of an RT-off race differ from the RT-on race's in nothing else. Only the upscaler being on or off counts, not its mode: the entry below is wrong there.
+- **`RSX_PSO_VARIANTS` (default 1; `0` as before):** the program's text without that end is kept (`warmup-v1/scene-text-v1.bin`, about 5 MB packed), with which pipeline came from which text (`scene-link-v1.bin`). When the settings differ from those a race-set member was drawn with, threads below normal make the one that fits, in the menus and, for the first 1,536, behind the loading gate. `RSX_PSO_VARIANTS_THREADS`, `RSX_PSO_VARIANTS_MB` (96). Code: `d3d12/variants.inc`.
+- **Offline:** `scripts/test/pso_variants.py`: six changes (ray tracing on and off, upscaler on and off, MSAA 4 to 8, ray tracing without an upscaler), 400 pipelines each, byte for byte what the game would have made; also from files cut off in the middle.
+- **In the game** (01.04, Monza, 1440p, one race to learn from an empty cache, then the changed setting; every new race pipeline slowed to 20 ms with `RSX_PSO_TEST_MS`, as this card's driver knows them all):
+
+| Change | Made in the menus | Scene pipelines of the race that were ready | New ones in the race, with / without | Built in the run, with / without |
+| --- | --- | --- | --- | --- |
+| Ray tracing off to on | 925 in 20 s | 859 of 1,044 | 122 / 449 | 603 / 956 |
+| Ray tracing on to off | 694 in 18 s | 651 of 1,072 | 193 / 416 | 915 / 1,208 |
+| Ray tracing on, DLSS to neither | 693 in 15 s | 642 of 1,075 | 189 / 387 | 893 / 1,345 |
+
+- **Why on to off covers less:** 237 of the about 250 programs not covered were the same in both races, and most had never been drawn in the race before. With ray tracing on the game draws its own shadows and reflections in a simpler form (`GT5P_RT_SAVE`), so that is the likely reason, not checked by itself. One race with ray tracing off teaches them.
+- **FPS on this PC, first minute, one race each, so no proof of a gain:** 58.5 with, 56.9 without (off to on); 58.8 and 58.7 (on to off); 58.7 and 57.5 (neither). The number of pipelines is the result here.
+- **A change in the menus** (hotkey in the track list): 920 made in 18 s, the race after it clean. That race was on another track (the scripted buttons moved the list), so what it covered (321 of 643) says nothing.
+- **Two earlier runs of this test were void:** in the first the code was off (it asked for `RSX_DRAW_SAMPLERS`, which the game does not use); in the second the store was opened only once a race was known, so the first race taught nothing. The test now checks the second.
+- **Tests that fail before and after, not looked into:** `draw_samplers`, `pso_scope_swap` and the end of `pso_async` (behind the code), `vp_fallback_pso` (needs files this checkout lacks).
+- **Not tried:** 02.11, a weak PC, an AMD card, a cache with hundreds of races.
+
 **2027-01-01, `feature/0.9.1`, for 0.9.1: 02.11's slow first seconds are pipelines made for the first time; with them known a crowded start holds 60 with RT Full.**
 
 - **Three capped races** (02.11, Monza, 16 cars, bumper view, 1440p, DLSS Quality, both new ray tracing switches on), pictures per 5 s from the start:

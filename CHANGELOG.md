@@ -7,6 +7,7 @@ versions follow [SemVer](https://semver.org/).
 
 ### Changed
 
+- **Turning ray tracing or the upscaler on or off no longer costs a slow race:** the shaders the game knows from your races are made for the new setting while you are in the menus, about 20 seconds for a few races (`RSX_PSO_VARIANTS=0` goes back).
 - **Faster crowded races with ray tracing:** the list of car and track parts that the rays can hit is made in half the time (`RSX_RT_LIST_OWN=0` goes back).
 - **Fewer small stutters with ray tracing:** the holes in leaves, fences and grilles are worked out about 45 times as fast. Before, each new texture of that kind took 6 ms or more of one picture (`RSX_RT_MASK_FAST=0` goes back).
 
