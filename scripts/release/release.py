@@ -71,7 +71,7 @@ TARGET = {'104': T104, '211': T211}
 ROUTES = {'104': ('hsr,rome,monza', []), '211': ('hsr,rome,monza,carlist', [])}
 TESTS = ('player_setup', 'launcher_saves_updates', 'player_package', 'pgo_target', 'vt_not_scanned',
          'recomplauncher_manifest', 'release_steps', 'switches_exist', 'debug_export_check',
-         'script_patch', 'script_load', 'race_display', 'pit_stop', 'disc_iso', 'launcher_update', 'unzip')
+         'script_patch', 'script_load', 'race_display', 'pit_stop', 'disc_iso', 'launcher_update', 'unzip', 'handover')
 SOFT = ('gate', 'scan', 'defender')      # a failure waits for a decision; it does not stop the other steps
 GAMES = ('gt5.exe', 'gt5_211.exe')
 COMPILERS = ('clang-cl.exe', 'ninja.exe', 'lld-link.exe')
