@@ -25678,7 +25678,7 @@ index c67a6ea..9ed35f3 100644
      info->availableModeCount = (u8)idx;
 diff --git a/libs/video/d3d12/callbacks.inc b/libs/video/d3d12/callbacks.inc
 new file mode 100644
-index 0000000..b5fcffc
+index 0000000..3e3f2b5
 --- /dev/null
 +++ b/libs/video/d3d12/callbacks.inc
 @@ -0,0 +1,3363 @@
@@ -28225,7 +28225,7 @@ index 0000000..b5fcffc
 +                dr->vs_shc = dr->vs_idx == VS_PENDING ? s_vs_pend_shc_last : 0; dr->vs_gpu = 0;
 +                dr->vp_hash = vp_interp_last_hash();
 +                dr->is_clear = 0; dr->readback = 0;
-+                dr->blend = s_d3d.current_rsx_state ? s_d3d.current_rsx_state->blend_enable : 1;
++                dr->blend = s_d3d.current_rsx_state ? s_d3d.current_rsx_state->blend_enable || blur_soft(s_d3d.current_rsx_state) : 1;
 +                dr->blend_key = rsx_blend_key(s_d3d.current_rsx_state, dr->blend);
 +                dr->blend_color = s_d3d.current_rsx_state ? s_d3d.current_rsx_state->blend_color : 0;
 +                dr->blend_cfa = s_d3d.current_rsx_state && (((s_d3d.current_rsx_state->blend_sfactor & 0xFFFFu) - 0x8003u <= 1u) ||
@@ -28370,7 +28370,7 @@ index 0000000..b5fcffc
 +                dr->vs_shc = dr->vs_idx == VS_PENDING ? s_vs_pend_shc_last : 0; dr->vs_gpu = 0;
 +                dr->vp_hash = vp_interp_last_hash();
 +            dr->is_clear = 0; dr->readback = 0;
-+            dr->blend = s_d3d.current_rsx_state ? s_d3d.current_rsx_state->blend_enable : 1;
++            dr->blend = s_d3d.current_rsx_state ? s_d3d.current_rsx_state->blend_enable || blur_soft(s_d3d.current_rsx_state) : 1;
 +            dr->blend_key = rsx_blend_key(s_d3d.current_rsx_state, dr->blend);
 +            dr->blend_color = s_d3d.current_rsx_state ? s_d3d.current_rsx_state->blend_color : 0;
 +            dr->blend_cfa = s_d3d.current_rsx_state && (((s_d3d.current_rsx_state->blend_sfactor & 0xFFFFu) - 0x8003u <= 1u) ||
@@ -28680,7 +28680,7 @@ index 0000000..b5fcffc
 +            return;
 +        }
 +        dr->is_clear = 0; dr->readback = 0;
-+        dr->blend = s_d3d.current_rsx_state ? s_d3d.current_rsx_state->blend_enable : 1;
++        dr->blend = s_d3d.current_rsx_state ? s_d3d.current_rsx_state->blend_enable || blur_soft(s_d3d.current_rsx_state) : 1;
 +        dr->blend_key = rsx_blend_key(s_d3d.current_rsx_state, dr->blend);
 +        dr->blend_color = s_d3d.current_rsx_state ? s_d3d.current_rsx_state->blend_color : 0;
 +        dr->blend_cfa = s_d3d.current_rsx_state && (((s_d3d.current_rsx_state->blend_sfactor & 0xFFFFu) - 0x8003u <= 1u) ||
@@ -30726,10 +30726,10 @@ index 0000000..f6b3d73
 +
 diff --git a/libs/video/d3d12/draw_keys.inc b/libs/video/d3d12/draw_keys.inc
 new file mode 100644
-index 0000000..235452b
+index 0000000..e12c921
 --- /dev/null
 +++ b/libs/video/d3d12/draw_keys.inc
-@@ -0,0 +1,1083 @@
+@@ -0,0 +1,1104 @@
 +/* Part of rsx_d3d12_backend.c: the game's render state as pipeline keys; changes to its shaders' text. */
 +
 +/* --- Guest blend state -> packed PSO key ----------------------------------
@@ -30863,8 +30863,8 @@ index 0000000..235452b
 +                     e = e ? strchr(e + 1, ',') : NULL; if (e) from = (u32)atoi(e + 1); }
 +    if (!want || !st || st->shader_program != want || s_d3d.frame_count < from || seen++ % nth || said >= 60) return;
 +    said++;
-+    fprintf(stderr, "[fp-state] frame %llu fp 0x%X into 0x%X clip %ux%u vp %u,%u %ux%u z %g+%g | depth %d func 0x%X mask %d | alpha %d func 0x%X ref 0x%X | blend %d %X %X eq %X | stencil %d func %X ref %X mask %X | colour mask %X\n",
-+            (unsigned long long)s_d3d.frame_count, want, st->surface_color_offset[0], st->surface_clip_w, st->surface_clip_h,
++    fprintf(stderr, "[fp-state] frame %llu fp 0x%X into 0x%X (depth 0x%X) clip %ux%u vp %u,%u %ux%u z %g+%g | depth %d func 0x%X mask %d | alpha %d func 0x%X ref 0x%X | blend %d %X %X eq %X | stencil %d func %X ref %X mask %X | colour mask %X\n",
++            (unsigned long long)s_d3d.frame_count, want, st->surface_color_offset[0], st->surface_zeta_offset, st->surface_clip_w, st->surface_clip_h,
 +            st->viewport_x, st->viewport_y, st->viewport_w, st->viewport_h, (double)st->viewport_scale[2], (double)st->viewport_offset[2],
 +            st->depth_test_enable, st->depth_func, st->depth_mask, st->alpha_test_enable, st->alpha_func, st->alpha_ref,
 +            st->blend_enable, st->blend_sfactor, st->blend_dfactor, st->blend_equation,
@@ -30891,9 +30891,29 @@ index 0000000..235452b
 +        if (w[0] & 1u) break;
 +    }
 +}
++/* RSX_BLUR_SOFT (on; =0 as up to 0.8.13; =3 follows GT5P_AB): a replay's motion blur is one draw over the 3D picture. It reads
++ * the picture's depth and a copy at half the height, and its alpha is the square of how far a pixel moves. The game draws it
++ * with alpha to coverage, so on a PS3 the samples of a pixel share out the sharp and the blurred picture and the blur fades
++ * in. rsx_alpha_ctl stands in for that with a test at one half: a hard edge along one distance (#142, Cape Ring). Here the
++ * alpha mixes the two. Told by its state: alpha to coverage, unit 0 is the picture's own depth, no blending, no alpha
++ * test, every depth passes and none is written. Not with float targets: their blending takes alpha above 1. */
++static int blur_soft(const rsx_state* st)
++{
++    static int on = -1;
++    if (on < 0) on = ab_switch_parse(getenv("RSX_BLUR_SOFT"), 1);
++    if (!on || !st || st->blend_enable || st->alpha_test_enable || !(st->aa_control & 0x10u) || !st->surface_zeta_offset ||
++        st->textures[0].offset != st->surface_zeta_offset || s_hdr_scene) return 0;
++    if (st->depth_test_enable && ((st->depth_func & 7u) != 7u || st->depth_mask)) return 0;
++    if (!ab_switch_eval(on)) return 0;
++    { static u32 said; if (said != st->shader_program) { said = st->shader_program; fprintf(stderr, "[blur] program 0x%X fades in%c", said, 10); } }
++    return 1;
++}
 +static u32 rsx_blend_key(const rsx_state* st, int enable)
 +{
 +    fp_state_log(st);
++    if (enable && blur_soft(st))
++        return 1u | ((u32)D3D12_BLEND_SRC_ALPHA << 1) | ((u32)D3D12_BLEND_INV_SRC_ALPHA << 6) | ((u32)D3D12_BLEND_SRC_ALPHA << 11) |
++               ((u32)D3D12_BLEND_INV_SRC_ALPHA << 16) | ((u32)D3D12_BLEND_OP_ADD << 21) | ((u32)D3D12_BLEND_OP_ADD << 24);
 +    { static int _bd = -1; if (_bd < 0) _bd = getenv("BLENDDBG") ? 1 : 0;
 +      if (_bd) { static u32 seen[32]; static int ns=0;
 +        u32 sk = (enable?0x80000000u:0u) | (st ? (st->blend_sfactor & 0xFFFFu) : 0u);
@@ -31236,6 +31256,7 @@ index 0000000..235452b
 +
 +static u32 rsx_alpha_ctl(const rsx_state* st)
 +{
++    if (blur_soft(st)) return 0;
 +    const u32 glow = rsx_is_sun_glow(st) ? 1u << 24 : 0u;
 +    static int off = -1, require_aa = -1;
 +    if (off < 0) off = getenv("RSX_NO_A2C") ? 1 : 0;
@@ -40633,10 +40654,10 @@ index 0000000..94fd7ff
 +}
 diff --git a/libs/video/d3d12/replay.inc b/libs/video/d3d12/replay.inc
 new file mode 100644
-index 0000000..32b6ab2
+index 0000000..97f1e9a
 --- /dev/null
 +++ b/libs/video/d3d12/replay.inc
-@@ -0,0 +1,4919 @@
+@@ -0,0 +1,4924 @@
 +/* Part of rsx_d3d12_backend.c: a frame recorded and submitted: the replay. */
 +
 +static void render_frame(void)
@@ -40955,7 +40976,12 @@ index 0000000..32b6ab2
 +                    else if (r && r[0] == 's') { if (sscanf(r + 1, "%ux%u", &want_w, &want_h) != 2) want_w = want_h = 0; }
 +                    else want = r ? (u32)strtoul(r, NULL, 16) : 0; }
 +    void** api = NULL;
-+    if (mode == 3 && !(s_d3d.frame_count & 15) && GetFileAttributesA(getenv("RSX_RDOC_FILE")) != INVALID_FILE_ATTRIBUTES) {
++    /* RSX_RDOC_FP=<hex program>: the file then waits for a picture that draws with it. */
++    static u32 with_fp = 1;
++    if (with_fp == 1) { const char* e = getenv("RSX_RDOC_FP"); with_fp = e ? (u32)strtoul(e, NULL, 16) : 0; }
++    int due = mode == 3 && (with_fp || !(s_d3d.frame_count & 15));
++    if (due && with_fp) { u32 d = 0; while (d < FR->draw_count && d < MAX_DRAWS && FR->draws[d].fp_addr != with_fp) d++; due = d < FR->draw_count && d < MAX_DRAWS; }
++    if (due && GetFileAttributesA(getenv("RSX_RDOC_FILE")) != INVALID_FILE_ATTRIBUTES) {
 +        DeleteFileA(getenv("RSX_RDOC_FILE"));
 +        if ((api = rdoc_api()) != NULL) {
 +            ((void (__cdecl*)(void*, void*))api[19])(NULL, NULL);   /* StartFrameCapture */

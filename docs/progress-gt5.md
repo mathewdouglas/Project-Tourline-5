@@ -1,5 +1,13 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-31, `fix/issue-142-0.9.0`, for 0.9.0: issue #142, the hard edge where a replay's motion blur starts (Cape Ring picture) was ours: the game fades the blur in with alpha to coverage, and we cut it at one half (`RSX_BLUR_SOFT`).**
+
+- **How the blur works, read from a RenderDoc capture (02.11, Monza replay):** the game draws the track, makes a copy of it at 1280x540, draws that back over the picture with eight steps along each pixel's motion (`0x581BE01` on 02.11, `0x581BA41` on 01.04), then draws the cars. The alpha of that draw is the square of the motion. The game has no alpha test and no blending there, but alpha to coverage is on, so on a PS3 a pixel's samples share out the sharp and the blurred picture. `rsx_alpha_ctl` stands in for alpha to coverage with a test at one half. So everything a little slower stayed fully sharp and everything a little faster was fully blurred, along one distance.
+- **The fix, `RSX_BLUR_SOFT` (1; `0` as before, `3` follows `GT5P_AB`):** for this draw the alpha mixes the two pictures. It is known by its state (alpha to coverage, the picture's own depth on unit 0, no test, no depth). Not with HDR's float targets. The pipeline of that one draw is new and is built once.
+- **Seen:** with `GT5P_AB=2f` in replays of both versions the boundary across the road is there in the pictures of the old side and gone in the new ones.
+- **A better test picture:** `RSX_RDOC_FP=<program>` makes `RSX_RDOC_FILE` wait for a picture that draws with that program. `RSX_FP_STATE` also gives the depth surface.
+- **Point 3, windows of buildings:** in the recorded pictures of Route 5 at night and Tokyo R246 by day the buildings read fixed cubes from the track's own data (256x256, BC1 and BC3), none the car's cube. Not reproduced so far.
+
 **2026-12-31, `fix/issue-142-0.9.0`, for 0.9.0: issue #142, point 1 (night lights with hard edges) is fixed on both versions: ten texture formats were read by the decoder but never given to a draw (`RSX_TEX_ALL_FORMATS`).**
 
 - **The cause:** the glow of a street lamp (program `0x5805941` on 02.11, `0x5806881` on 01.04) takes the angle of its rays from a 512x256 table in the format X16. The bind (`d3d12_bind_texture`) and the upload each had a list of formats, and X16 was in neither. A unit whose bind is refused keeps the texture of the draw before. On 02.11 that was a 64x64 piece of fence, so the glow became a box with stripes; on 01.04 it happened to be smooth and only the rays were missing. A leftover that changes with the draw before would also explain the flicker; that was not proved by itself.
