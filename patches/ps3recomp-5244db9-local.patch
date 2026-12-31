@@ -40624,10 +40624,10 @@ index 0000000..94fd7ff
 +}
 diff --git a/libs/video/d3d12/replay.inc b/libs/video/d3d12/replay.inc
 new file mode 100644
-index 0000000..64a7295
+index 0000000..a012fd7
 --- /dev/null
 +++ b/libs/video/d3d12/replay.inc
-@@ -0,0 +1,4885 @@
+@@ -0,0 +1,4909 @@
 +/* Part of rsx_d3d12_backend.c: a frame recorded and submitted: the replay. */
 +
 +static void render_frame(void)
@@ -40939,13 +40939,20 @@ index 0000000..64a7295
 +{
 +    static int mode = -1; static u32 want = 0, want_w = 0, want_h = 0; static int done = 0;
 +    if (mode < 0) { const char* e = getenv("RSX_RDOC"); const char* r = getenv("RSX_CAP_RT");
-+                    mode = (e && e[0] == '2' && r) ? 2 : 0;
++                    mode = (e && e[0] == '2' && r) ? 2 : getenv("RSX_RDOC_FILE") ? 3 : 0;
 +                    /* "s<w>x<h>": the first frame that draws into any surface of that size. */
 +                    /* "r<lo>-<hi>": the first frame that draws into a surface in that range. */
 +                    if (r && r[0] == 'r') { if (sscanf(r + 1, "%x-%x", &want_w, &want_h) != 2) want_w = want_h = 0; else want_w |= 0x80000000u; }
 +                    else if (r && r[0] == 's') { if (sscanf(r + 1, "%ux%u", &want_w, &want_h) != 2) want_w = want_h = 0; }
 +                    else want = r ? (u32)strtoul(r, NULL, 16) : 0; }
 +    void** api = NULL;
++    if (mode == 3 && !(s_d3d.frame_count & 15) && GetFileAttributesA(getenv("RSX_RDOC_FILE")) != INVALID_FILE_ATTRIBUTES) {
++        DeleteFileA(getenv("RSX_RDOC_FILE"));
++        if ((api = rdoc_api()) != NULL) {
++            ((void (__cdecl*)(void*, void*))api[19])(NULL, NULL);   /* StartFrameCapture */
++            fprintf(stderr, "[rdoc] frame capture started (frame %llu)%c", (unsigned long long)s_d3d.frame_count, 10);
++        }
++    }
 +    if (mode == 2 && !done) {
 +        int hit = 0;
 +        if (want_w & 0x80000000u) {
@@ -41630,7 +41637,29 @@ index 0000000..64a7295
 +/* Depth surfaces drawn with this frame, and the size of what was drawn.
 + * Kept from frame to frame: the title may draw the scene in one batch
 + * and the passes that read its depth in the next. */
-+static struct { u32 off, rt, w, h, aa; } s_zs[8]; static int s_nzs;
++#include "rsx_depth_list.h"
++static ZsEnt s_zs[ZS_MAX]; static int s_nzs;      /* rsx_depth_list.h */
++/* RSX_ZS_LIVE (on; =0 as up to 0.8.13): depth surfaces leave the list again.
++ * RSX_ZS_LOG=1 says what comes in, and what is no longer read as depth. */
++static int zs_live(void)
++{
++    static int on = -1;
++    if (on < 0) { const char* e = getenv("RSX_ZS_LIVE"); on = !(e && e[0] == '0'); }
++    return on;
++}
++static int zs_log(void)
++{
++    static int on = -1;
++    if (on < 0) { const char* e = getenv("RSX_ZS_LOG"); on = e && e[0] == '1'; }
++    return on;
++}
++static int zs_in_target(u32 raw)
++{
++    u32 x, y;
++    const int j = off_rt_find_in(raw, &x, &y);
++    return j >= 0 && s_d3d.off_rt[j].used;
++}
++static int zs_find(u32 raw) { return zs_lookup(s_zs, s_nzs, zs_live(), (u64)s_d3d.frame_count, raw, zs_in_target); }
 +struct DbScan;
 +typedef struct { const struct DbScan* db; int mat_mode, list_mode; } PreCtx;
 +static inline void pre_publish(LONG n) { if (t_pre) __atomic_store_n(&s_pre.done, n, __ATOMIC_RELEASE); }
@@ -42177,11 +42206,19 @@ index 0000000..64a7295
 +                  { static int df = -1;
 +                    if (df < 0) { const char* e = getenv("RT_DEPTH_FIRST"); df = !(e && e[0] == '0'); }
 +                    if (df && rt >= 0 && !s_d3d.off_rt[rt].used)
-+                        for (int k = 0; k < s_nzs; k++)
-+                            if (s_zs[k].off == raw) { rt = -1; break; } }
++                        if (zs_find(raw) >= 0) rt = -1; }
 +                  if (rt < 0) {
-+                      for (int k = 0; k < s_nzs; k++)
-+                          if (s_zs[k].off == raw) {
++                      if (zs_log()) {
++                          static int n; u32 x = 0, y = 0;
++                          for (int k = 0; k < s_nzs; k++)
++                              if (s_zs[k].off == raw && zs_find(raw) < 0 && n < 60 && ++n) {
++                                  const int j = off_rt_find_in(raw, &x, &y);
++                                  fprintf(stderr, "[zs] frame %llu: 0x%X %ux%u is not the depth surface of frame %llu (target 0x%X %ux%u); it is in target 0x%X at row %u%c",
++                                          (unsigned long long)s_d3d.frame_count, raw, dr->tex[_u].w, dr->tex[_u].h, (unsigned long long)s_zs[k].fr,
++                                          s_zs[k].rt, s_zs[k].w, s_zs[k].h, j >= 0 ? s_d3d.off_rt[j].off : 0u, y, 10);
++                              }
++                      }
++                      for (int k = zs_find(raw); k >= 0; k = -1) {
 +                              depth_copy_ensure();
 +                              if (!s_depth_copy) break;
 +                              rsx_aa_factor(s_zs[k].aa, &ax, &ay);
@@ -42628,9 +42665,7 @@ index 0000000..64a7295
 +        if (!dr->is_vp || dr->is_clear) continue;
 +        for (int u = 3; u >= 0; u--) {
 +            if (!dr->tex[u].set) continue;
-+            int k = 0;
-+            while (k < s_nzs && s_zs[k].off != dr->tex[u].raw) k++;
-+            if (k == s_nzs || dr->tex[u].depth || !dr->tex[u].w || !dr->tex[u].h || !texture_can_alias_rt(dr->tex[u].local)) continue;
++            if (dr->tex[u].depth || !dr->tex[u].w || !dr->tex[u].h || !texture_can_alias_rt(dr->tex[u].local)) continue;
 +            if (!(srv_used_units(dr) & (1u << u))) continue;
 +            const u32 f = dr->tex[u].fmt & 0x9Fu, c1 = dr->tex[u].ctrl1;
 +            if (zb_on() && !dr->tex[u].cube && f >= 0x90u && f <= 0x93u) {
@@ -42641,6 +42676,8 @@ index 0000000..64a7295
 +            if (dr->tex[u].cube && (cube_units16(dr_cube_mask(dr)) & (1u << u))) continue;
 +            const int rt = off_rt_find(dr->tex[u].raw);
 +            if (rt >= 0 && s_d3d.off_rt[rt].used) continue;      /* a colour target drawn this frame */
++            const int k = zs_find(dr->tex[u].raw);
++            if (k < 0) continue;
 +            s_pre.dz_want = s_zs[k].off; s_pre.dz_src = s_zs[k].rt;
 +            return;
 +        }
@@ -43230,23 +43267,10 @@ index 0000000..64a7295
 +            s_px_off = dr->rt_off; s_px_x = dr->vp_x; s_px_y = dr->vp_y; s_px_pitch = dr->rt_pitch;
 +        }
 +        if (dr->is_vp && !dr->is_clear && dr->zeta_off && dr->zeta_off != dr->rt_off) {
-+            int k = 0;
-+            while (k < s_nzs && s_zs[k].off != dr->zeta_off) k++;
-+            /* The display is drawn with the same depth surface still bound;
-+             * the offscreen target is the one whose depth a texture means. */
-+            if (k < s_nzs && (!s_zs[k].rt || s_zs[k].rt == dr->rt_off) && dr->rt_off) {
-+                s_zs[k].rt = dr->rt_off;
-+                s_zs[k].w = dr->rt_w ? dr->rt_w : s_gw;
-+                s_zs[k].h = dr->rt_h ? dr->rt_h : s_gh;
-+                s_zs[k].aa = (dr->rt_fmt >> 12) & 0xFu;
-+            }
-+            if (k == s_nzs && s_nzs < 8) {
-+                s_zs[s_nzs].off = dr->zeta_off; s_zs[s_nzs].rt = dr->rt_off;
-+                s_zs[s_nzs].w = (dr->rt_off && dr->rt_w) ? dr->rt_w : s_gw;
-+                s_zs[s_nzs].h = (dr->rt_off && dr->rt_h) ? dr->rt_h : s_gh;
-+                s_zs[s_nzs].aa = (dr->rt_fmt >> 12) & 0xFu;
-+                s_nzs++;
-+            }
++            const u32 zw = dr->rt_off && dr->rt_w ? dr->rt_w : s_gw, zh = dr->rt_off && dr->rt_h ? dr->rt_h : s_gh;
++            if (zs_note(s_zs, &s_nzs, zs_live(), (u64)s_d3d.frame_count, dr->zeta_off, dr->rt_off, zw, zh, (dr->rt_fmt >> 12) & 0xFu) && zs_log())
++                fprintf(stderr, "[zs] frame %llu: depth surface 0x%X with target 0x%X %ux%u (%d)%c", (unsigned long long)s_d3d.frame_count,
++                        dr->zeta_off, dr->rt_off, zw, zh, s_nzs, 10);
 +        }
 +        u32 ew, eh;
 +        rt_draw_extent(dr, &ew, &eh);
@@ -57964,10 +57988,10 @@ index 0000000..dc0807c
 +/* ---- [fg] replay end ---- */
 diff --git a/libs/video/d3d12/window_device.inc b/libs/video/d3d12/window_device.inc
 new file mode 100644
-index 0000000..2d99199
+index 0000000..d7c6572
 --- /dev/null
 +++ b/libs/video/d3d12/window_device.inc
-@@ -0,0 +1,1992 @@
+@@ -0,0 +1,2016 @@
 +/* Part of rsx_d3d12_backend.c: the window, device and queue, frame resources and their waits, the start of a frame. */
 +
 +/* ---------------------------------------------------------------------------
@@ -58831,9 +58855,33 @@ index 0000000..2d99199
 +    return 1;
 +}
 +
++/* RSX_RDOC_DLL=<path of renderdoc.dll>: loads RenderDoc before the device is made, so an ordinary start of the game can
++ * be captured without renderdoccmd. With it RSX_RDOC_FILE=<path>: whenever that file appears it is removed and one
++ * picture is captured, to RSX_RDOC_OUT (a path without its ending). */
++static void** rdoc_api(void)
++{
++    typedef int (__cdecl *rd_get_api)(int, void**);
++    HMODULE rd = GetModuleHandleA("renderdoc.dll");
++    rd_get_api ga = rd ? (rd_get_api)(void*)GetProcAddress(rd, "RENDERDOC_GetAPI") : NULL;
++    void** api = NULL;
++    return ga && ga(10600, (void**)&api) ? api : NULL;
++}
++static void rdoc_load(void)
++{
++    const char* e = getenv("RSX_RDOC_DLL"), *o = getenv("RSX_RDOC_OUT");
++    if (!e || !*e) return;
++    void** api = LoadLibraryA(e) ? rdoc_api() : NULL;
++    if (api) {
++        ((void (__cdecl*)(void*, int))api[6])(NULL, 0);              /* SetCaptureKeys: none */
++        ((void (__cdecl*)(unsigned, unsigned))api[8])(0, 0);         /* MaskOverlayBits: no text in the picture */
++        if (o && *o) ((void (__cdecl*)(const char*))api[11])(o);     /* SetCaptureFilePathTemplate */
++    }
++    fprintf(stderr, "[rdoc] %s%c", api ? "loaded" : "could not be loaded", 10);
++}
 +static int init_d3d12(u32 width, u32 height)
 +{
 +    HRESULT hr;
++    rdoc_load();
 +
 +    /* Enable debug layer in debug builds */
 +    /* Debug layer: on in debug builds, or in any build when D3D12_DBG is set
@@ -71847,6 +71895,72 @@ index 0000000..587ba29
 +#define rsx_draw_engine_enabled()                 0
 +#define rsx_draw_engine_method(m, v)              ((void)0)
 +#define rsx_draw_engine_set_display_buffer(...)   ((void)0)
++#endif
+diff --git a/libs/video/rsx_depth_list.h b/libs/video/rsx_depth_list.h
+new file mode 100644
+index 0000000..29a84c5
+--- /dev/null
++++ b/libs/video/rsx_depth_list.h
+@@ -0,0 +1,60 @@
++/* The depth surfaces a game draws with, by address: a texture at one of these
++ * addresses means the depth buffer. Kept from frame to frame, because the
++ * title may draw the scene in one batch and the passes that read its depth in
++ * the next. Used by d3d12/replay.inc; scripts/test/depth_list.py tests it.
++ *
++ * live = 0 is what the renderer did up to 0.8.13 (RSX_ZS_LIVE=0): the first
++ * eight surfaces since the start stayed in the list for good, so memory the
++ * game later used for something else still read as depth. In GT5 the cube with
++ * the car's reflections has sides of 128 pixels in one race and 256 in the
++ * next. The depth buffer of the small one lay where the big one keeps the last
++ * but one level of its upward side; the last level was then made from the
++ * screen's depth, and bevels and chrome edges, which read that level, came out
++ * yellow or green (issue #142).
++ *
++ * live = 1: a surface counts for ZS_KEEP frames after its last draw, as long as
++ * a colour target does. One not drawn for more than ZS_NEAR frames gives way to
++ * a colour target drawn in this one (not sooner: when GT5 changes scenes, a
++ * later target's empty rows lie over the scene's depth, which is still read in
++ * the next frame). The one drawn longest ago makes room for a ninth. */
++#ifndef RSX_DEPTH_LIST_H
++#define RSX_DEPTH_LIST_H
++#define ZS_MAX  8
++#define ZS_KEEP 120u
++#define ZS_NEAR 2u
++typedef struct { u32 off, rt, w, h, aa; u64 fr; } ZsEnt;
++
++/* A draw with the depth surface off into the target rt (0: the display). Returns 1 for a new entry. */
++static int zs_note(ZsEnt* z, int* n, int live, u64 now, u32 off, u32 rt, u32 w, u32 h, u32 aa)
++{
++    int k = 0;
++    while (k < *n && z[k].off != off) k++;
++    if (live && k < *n && z[k].fr + ZS_KEEP < now) z[k].rt = 0;      /* another use of this memory */
++    if (live && k == ZS_MAX) {
++        int o = 0;
++        for (int q = 1; q < ZS_MAX; q++) if (z[q].fr < z[o].fr) o = q;
++        if (z[o].fr < now) { z[o] = z[ZS_MAX - 1]; k = *n = ZS_MAX - 1; }
++    }
++    if (k == ZS_MAX) return 0;
++    const int fresh = k == *n;
++    /* The display is drawn with the same depth surface still bound; the
++     * offscreen target is the one whose depth a texture means. */
++    if (fresh || ((!z[k].rt || z[k].rt == rt) && rt)) {
++        z[k].off = off; z[k].rt = rt; z[k].w = w; z[k].h = h; z[k].aa = aa;
++        if (fresh) ++*n;
++    }
++    z[k].fr = now;
++    return fresh;
++}
++/* The surface a texture at raw means, or -1. in_target(raw): a colour target drawn in this frame covers raw. */
++static int zs_lookup(const ZsEnt* z, int n, int live, u64 now, u32 raw, int (*in_target)(u32))
++{
++    for (int k = 0; k < n; k++) {
++        if (z[k].off != raw) continue;
++        if (!live || z[k].fr + ZS_NEAR >= now) return k;
++        if (z[k].fr + ZS_KEEP < now) return -1;
++        return in_target(raw) ? -1 : k;
++    }
++    return -1;
++}
 +#endif
 diff --git a/libs/video/rsx_dispatch.c b/libs/video/rsx_dispatch.c
 index d105230..d2736fb 100644
