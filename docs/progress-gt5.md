@@ -1,5 +1,11 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-31, `feature/0.9.1`, for 0.9.1: an engine started without its launcher (#138, also #141) starts `tourline5.exe` or says that it is gone. Written, NOT COMPILED yet.**
+
+- **#138:** the player's antivirus had removed `tourline5.exe` (told to the user by the player, who has fixed it). RecompLauncher then ran `gt5.exe`, which does not know the storage folder: "The game files were not found". #141 and a report from 0.3.2 have the same message; whether an antivirus was behind those is not known. RecompLauncher without its Easy Setup also runs whichever program of the ZIP was picked.
+- **Now (`src/pt5_handover.h`, `PT5_HANDOVER=0` as before):** with no argument, no `GT5P_ROOT` and no `input/EMAIN.ELF` near, the engine starts the launcher and passes on how it ended. When the launcher is gone from a player package, the message says so and names the antivirus. `scripts/test/handover.py`.
+- **#122 (length error, Nuerburgring, Master Mod):** no newer report of it. The player was asked for a new issue if it comes again; since 0.7.0 the log names the place.
+
 **2026-12-31, `feature/0.9.1`, for 0.9.1: the slow start of a crowded race with RT Full (01.04, Monza, 1440p, DLSS Quality): loading pipelines sooner would not fix it. From the logs of three runs; nothing was changed and nothing new was run.**
 
 | Per 5 s of the start | FPS | Replay, ms | GPU, ms | Built | Stand-in draws a picture |

@@ -11,7 +11,7 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[2]
 WORK = Path(tempfile.mkdtemp(prefix='handover-'))
 (WORK / 'engine.cpp').write_text(f'''#include "{(ROOT / 'src/pt5_handover.h').as_posix()}"
-int main(int argc, char**) {{ int code = 0; if (pt5_handover::run(argc, code)) return code; puts("engine"); return 1; }}
+int main(int argc, char**) {{ int code = 0; if (pt5_handover::run(argc, code)) return code; puts(pt5_handover::launcher_gone(pt5_handover::own_folder()) ? "engine, launcher gone" : "engine"); return 1; }}
 ''')
 # The stand-in launcher notes where it runs and starts the engine again, as a launcher with a fault might.
 (WORK / 'launcher.cpp').write_text('''#include <cstdio>
@@ -33,7 +33,7 @@ clean = {k: v for k, v in os.environ.items() if k.upper() not in ('GT5P_ROOT', '
 count = 0
 
 
-def case(name, engine, launcher, code, launched, files=(), args=(), cwd='.', **env):
+def case(name, engine, launcher, code, launched, files=(), args=(), cwd='.', gone=False, **env):
     """`engine` and `launcher`: where they lie in the package (launcher None: there is none)."""
     global count
     count += 1
@@ -47,7 +47,7 @@ def case(name, engine, launcher, code, launched, files=(), args=(), cwd='.', **e
     note = (home / launcher).parent / 'launched.txt' if launcher else None
     said = note.read_text().split('\n')[:-1] if note and note.exists() else []
     assert p.returncode == code and said == launched, (name, p.returncode, said, p.stdout, p.stderr)
-    assert ('engine' in p.stdout) == (not launched), (name, p.stdout)
+    assert ('engine' in p.stdout) == (not launched) and ('gone' in p.stdout) == gone, (name, p.stdout)
 
 
 over = ['1 0']
@@ -57,6 +57,7 @@ case('2.11', 'runtime/gt5_211.exe', 'tourline5.exe', 42, over)
 case('source build', 'build/gt5.exe', 'build/tourline5.exe', 42, over)
 case('no circle', 'runtime/gt5.exe', 'tourline5.exe', 77, over, AGAIN='1')
 case('no launcher', 'runtime/gt5.exe', None, 1, [])
+case('an antivirus took it', 'runtime/gt5.exe', None, 1, [], files=['pt5-release.ini'], gone=True)
 case('a launcher above another folder is not ours', 'bin/gt5.exe', 'tourline5.exe', 1, [])
 case('switched off', 'runtime/gt5.exe', 'tourline5.exe', 1, [], PT5_HANDOVER='0')
 case('the launcher named the folder', 'runtime/gt5.exe', 'tourline5.exe', 1, [], GT5P_ROOT='.')

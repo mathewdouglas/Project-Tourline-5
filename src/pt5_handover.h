@@ -34,6 +34,27 @@ inline std::wstring launcher_of(const std::wstring& dir)
     return {};
 }
 
+/* The engine of a player package whose tourline5.exe is gone: antivirus
+ * programs take it away (#138). `dir` is the engine's folder. */
+inline bool launcher_gone(const std::wstring& dir)
+{
+    const size_t cut = dir.find_last_of(L'\\');
+    return cut != std::wstring::npos && !_wcsicmp(dir.c_str() + cut + 1, L"runtime") &&
+           is_file(dir.substr(0, cut) + L"\\pt5-release.ini") && !is_file(dir.substr(0, cut) + L"\\tourline5.exe");
+}
+
+inline std::wstring own_folder()
+{
+    wchar_t self[32768];
+    const DWORD n = GetModuleFileNameW(nullptr, self, 32768);
+    if (!n || n >= 32768) return {};
+    std::wstring dir(self, n);
+    const size_t cut = dir.find_last_of(L'\\');
+    if (cut == std::wstring::npos) return {};
+    dir.resize(cut);
+    return dir;
+}
+
 inline bool game_known(std::wstring dir)
 {
     if (is_file(L"input\\EMAIN.ELF")) return true;
@@ -52,14 +73,8 @@ inline bool run(int argc, int& code)
     const char* off = getenv("PT5_HANDOVER");
     const char* root = getenv("GT5P_ROOT");
     if (argc > 1 || (off && *off == '0') || (root && *root)) return false;
-    wchar_t self[32768];
-    const DWORD n = GetModuleFileNameW(nullptr, self, 32768);
-    if (!n || n >= 32768) return false;
-    std::wstring dir(self, n);
-    const size_t cut = dir.find_last_of(L'\\');
-    if (cut == std::wstring::npos) return false;
-    dir.resize(cut);
-    if (game_known(dir)) return false;
+    const std::wstring dir = own_folder();
+    if (dir.empty() || game_known(dir)) return false;
     const std::wstring exe = launcher_of(dir);
     if (exe.empty()) return false;
 

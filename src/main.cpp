@@ -1239,7 +1239,10 @@ int main(int argc, char* argv[])
     if (!getenv("PS3_VERBOSE")) _putenv_s("PS3_VERBOSE", "0");
 
     if (argc <= 1 && !locate_project_root()) {
-        const char* msg =
+        const char* msg = pt5_handover::launcher_gone(pt5_handover::own_folder()) ?
+            "tourline5.exe is missing from the game's folder. It starts the game.\n\n"
+            "Your antivirus may have removed it. Restore it there, or extract the\n"
+            "ZIP again, and then start tourline5.exe. Your saves and settings are kept." :
             "The game files were not found.\n\n"
             "Run tourline5.exe to select your storage and game files.\n"
             "It is beside this engine in a source build, or one folder above\n"
