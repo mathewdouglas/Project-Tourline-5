@@ -125156,7 +125156,7 @@ index 19ecafc..90d8895 100644
          return (int64_t)(int32_t)CELL_EBUSY;
      }
 diff --git a/runtime/syscalls/sys_timer.c b/runtime/syscalls/sys_timer.c
-index d8f4081..80eca50 100644
+index d8f4081..cd848c4 100644
 --- a/runtime/syscalls/sys_timer.c
 +++ b/runtime/syscalls/sys_timer.c
 @@ -2,11 +2,14 @@
@@ -125350,7 +125350,7 @@ index d8f4081..80eca50 100644
          if (timer) {
              LARGE_INTEGER due;
              due.QuadPart = -((LONGLONG)usec * 10); /* 100ns units, negative = relative */
-+            /* PAD_READ_LATE=<ms> (0; an experiment): the thread that reads the controller sleeps 12.5 ms at a time, on a
++            /* PAD_READ_LATE=<ms> (0; GT5: 1.5): the thread that reads the controller sleeps 12.5 ms at a time, on a
 +             * clock of its own; what it read was up to 13 ms old when the game's step took it. It wakes this long before the next
 +             * vertical blank here, where GT5's step begins. */
 +            if (g_ps3_pad_thread && g_ps3_pad_thread == GetCurrentThreadId() && usec >= 8000 && usec <= 17000) {

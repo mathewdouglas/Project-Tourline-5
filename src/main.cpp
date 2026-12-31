@@ -1093,6 +1093,8 @@ static void apply_env_defaults()
         {"PS3_PPU_PRIO_LOW",     "above",            gt5},
         {"PS3_PPU_PRIO_LOW_MAX", "2240",             gt5},
         {"PS3_PPU_PRIO_REST",    "below",            gt5},
+        /* The controller is read this many ms before the game's step begins (sys_timer.c); 0 on its own clock. */
+        {"PAD_READ_LATE",        "1.5",              gt5},
         {"PS3_USLEEP_SKIP_LR",   GT5P_PACER_LR,      pacer},
         {"PAD_MILESTONE_FILES",  GT5P_SCREEN_FILES,  race_scope},
         {"RSX_SCOPE_LABELS",     GT5P_SCOPE_LABELS,  race_scope},
