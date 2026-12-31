@@ -61,6 +61,10 @@
 - **What it does explain** is the first race with cars that are new to the cache: about 10 FPS less for 25 s (one run).
 - **The limit is the replay thread,** 15 to 17 ms a picture with the whole grid in view. Whether that is ray tracing or the number of draws is open. Next: `RSX_REPLAYPROF=1` with RT Full and without, in the bumper and the cockpit view.
 - **Found on the way:** of the 4,096 pipelines loaded before a race, 851 and 1,035 were turned away (`desc=`). They were recorded with another root signature: the upscaler's mode and `RSX_ANISO` are part of it. Who changes the upscaler takes such members along until newer races push them out. This cache is used by many tests, so a player's share is not known. Idea: leave them out when the list is made (`pipelines.inc`, `[race-set]`).
+**2027-01-01, `feature/0.9.0`: release run of 0.9.0 (`9e466e47`, fresh profiles, ZIP SHA-256 `d316019e...`), published. Scan labels accepted by the user.**
+
+- **Gate:** PASS. 60-frame digest, 600 of 600 frames, B0 golden; Monza 01.04 59.93 FPS (0.8.8: 59.93), solo 59.94 (59.94), Monza 02.11 59.84 (59.09). One frame in flight 59.93 and 59.93, slow driver 59.93.
+- **Scan:** Webroot's `W32.Malware.gen` on the ZIP and both engines, as always. New against 0.8.13: `Microsoft=Trojan:Win32/Wacatac.B!ml` on `tourline5.exe` (1 of 69, a rescan gave 1 of 66), as in 0.8.10 and earlier. Defender on this PC, signatures of the day and cloud on, finds nothing. A player's antivirus had removed the 0.8.9 `tourline5.exe` (#138), so the release page says what to do then.
 
 **2026-12-31, `feature/0.9.0`: 0.9.0 with the #142 fixes, run together (`ac60b4cd`, 1440p, RTX 4060, i5-12400F).** No error or lost card in eight runs, pictures looked at: RT Full with DLSS Quality through all cameras on both versions (the mirror of the SLS's cockpit is right), Special Stage Route 5 with HDR on 01.04 and with four logical CPUs on 02.11 (lamps have their rays), 01.04's menus to the car page, the Ferrari 512BB's dealership page with RT.
 
