@@ -1,5 +1,13 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2027-01-01, `feature/0.9.1`, for 0.9.1: `fix/issue-142-r3` and `feature/0.9.1-report-video` merged; first ordinary builds of both.**
+
+- Both were fast-forwards, so the code is what their entries below tested. Built with `scripts/build.cmd` (01.04) and `pgo.py use` (02.11).
+- **An F8 report from a race on each** (Monza, 16 cars, 1440p, ray tracing Full, DLSS Quality): ZIPs of 19.7 and 19.1 MB with video (11.0 and 10.2 s, 1280x720, NVIDIA's encoder), replay, picture and logs. Windows' own player code opens both videos. 01.04 ran with `RSX_HDR=2`, not tried before: the video's colours are the normal ones, as it is taken before the HDR output.
+- **FPS** over the first minute 55.0 (01.04, HDR, other programs busy) and 59.8 (02.11). One race each, only to see that they run.
+- **Tests:** `depth_exact`, `srv_table_pool`, `report_clip`, `debug_export_check` (needs a build folder: `gt5p_build_info.h`), `menu_modern`, `switches_exist`, `pso_variants` pass. `settings_pages` not run.
+- The replay in a report holds the player's driver name; the ZIP's README and the changelog say so.
+
 **2027-01-01, `feature/0.9.1-report-video` (from `feature/0.9.1`), for 0.9.1: F8 reports hold the last 10 seconds as a video and the game's own replay of the race (`GT5P_REPORT_VIDEO`, `GT5P_REPORT_REPLAY`); asked for on #142.**
 
 - **Only while F1 > System > Help > Record for a report (Debug export) is on.** Nothing is made otherwise, and nothing leaves the PC.
