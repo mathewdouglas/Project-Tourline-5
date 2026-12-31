@@ -406,7 +406,7 @@ def main():
     prod_pool = code[p0:p1]
 
     t0 = code.index("static float s_tex_cb_exp[")
-    t1 = code.index("static u32 vp_record_cb(", t0)
+    t1 = min(i for i in (code.find("/* RSX_DEPTH_EXACT (1;", t0), code.find("static u32 vp_record_cb(", t0)) if i > 0)
     prod_tex_cb = code[t0:t1]
 
     c_src = SOURCE.replace("/* PROD_POOL */", prod_pool).replace("/* PROD_TEX_CB */", prod_tex_cb)
