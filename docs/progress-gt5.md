@@ -1,5 +1,10 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-31, `feature/0.9.0`: 0.9.0 with the #142 fixes, run together (`ac60b4cd`, 1440p, RTX 4060, i5-12400F).** No error or lost card in eight runs, pictures looked at: RT Full with DLSS Quality through all cameras on both versions (the mirror of the SLS's cockpit is right), Special Stage Route 5 with HDR on 01.04 and with four logical CPUs on 02.11 (lamps have their rays), 01.04's menus to the car page, the Ferrari 512BB's dealership page with RT.
+
+- **The start of a crowded Monza with RT Full is below 60 for about 25 s, with and without the new switches:** frames per 5 s 219 to 270 with them, 239 to 270 with all of them at `0` (one run each, warm). The first run, with 400 new pipelines in that stretch, had 175 to 216.
+- **Not run:** two-player split screen.
+
 **2026-12-31, `feature/0.9.0`: the #142 branch (`765d510f`) is merged for 0.9.0; the version is 0.9.0.** The runtime was merged as three trees (the patch before both branches, ours, theirs): no conflict. What each fix was seen to do is in the entries of that branch below. Not run on that branch: ray tracing, HDR, split screen, few CPUs.
 
 **2026-12-31, `feature/0.9.0`: #143 (mods under Wine), #144 (Moza R9), #120 (15 FPS with the 30 FPS cap, open), and descriptors read from the wrong heap.**
