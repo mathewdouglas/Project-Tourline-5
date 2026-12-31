@@ -1042,7 +1042,7 @@ static volatile LONG s_vbl_total = 0;
 extern "C" volatile LONG g_gt5p_frames = 0;   /* the game's own frames so far (gt5p_unpark.cpp) */
 static int s_flip_held = 0;
 static LONG s_flip_last_vbl = 0;
-/* GT5P_SHOW_EARLY (01.04: 1, 02.11: 0, set in main.cpp; 0 off; 2 without the even pace; 3 follows GT5P_AB): GT5 writes a picture, waits for the next vertical
+/* GT5P_SHOW_EARLY (01.04 with more than four CPUs: 1, else 0, set in main.cpp; 0 off; 2 without the even pace; 3 follows GT5P_AB): GT5 writes a picture, waits for the next vertical
  * blank and flips there; the picture has been finished for about 10 ms by then, and only at the flip does the renderer start on
  * it. With this on it is shown when the walker has read its last command (the marker cellGcmSetPrepareFlip leaves). To
  * keep the pace even it waits until the time after the blank by which 19 of 20 of the last 128 pictures were ready. The game's own
@@ -1092,6 +1092,24 @@ static int show_early_pace(void)
     return 0;
 }
 
+/* A picture shown early has no refresh to spare: on a processor at its limit they come unevenly (four CPUs, crowded Monza:
+ * 52 of 2,400 late, none without). About 12 of the last 200 more than 6 ms off the beat: the game's own flips for half a
+ * minute, longer each time it comes back. Where it runs well that count stays at 6 or below. */
+static void show_early_watch(void)
+{
+    static long long last; static double off, qms; static int calm, len = 1800;
+    LARGE_INTEGER q; QueryPerformanceCounter(&q);
+    if (!qms) { LARGE_INTEGER f; QueryPerformanceFrequency(&f); qms = 1000.0 / (double)f.QuadPart; }
+    const double gap = (double)(q.QuadPart - last) * qms, period = (double)g_ps3_vblank_period_q * qms;
+    last = q.QuadPart;
+    if (s_show_early != 1 || !g_gcm_show_early || s_early_rest || gap > 200.0 || period <= 0.0) { off = 0.0; return; }
+    off = off * 0.995 + (fabs(gap - period) > 6.0 ? 1.0 : 0.0);
+    if (off <= 12.0) { if (++calm > 7200) len = 1800; return; }
+    fprintf(stderr, "[show-early] pictures came unevenly: left to the game's flips for %d s\n", len / 60);
+    s_early_rest = len; off = 0.0; calm = 0;
+    if (len < 14400) len *= 2;
+}
+
 /* 1: a held or newly reached flip may be presented now (it is taken). 0: no
  * flip is waiting, or it waits for its vblank (then the FIFO must not be
  * walked). *hold tells the two apart. */
@@ -1107,6 +1125,7 @@ static int flip_gate(int* hold)
     if (n > 1 && (LONG)(s_vbl_total - s_flip_last_vbl) < (LONG)n) { s_flip_held = 1; *hold = 1; return 0; }
     s_flip_held = 0;
     s_flip_last_vbl = s_vbl_total;
+    if (s_show_early > 0) show_early_watch();
     return 1;
 }
 
