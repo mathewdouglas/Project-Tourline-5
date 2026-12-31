@@ -13,6 +13,20 @@
 | 02.11, crowded Monza | 115, 117, 120 ms (1 to 6 pictures of 2,400 more than 25 ms apart) | 109, 109 ms (44 and 60 of them) |
 | 02.11, `PAD_READ_LATE` only | | 114, 115 ms (1 and 1) |
 
+- **Corrected on the same day: every second picture shown early was presented once more.** The game's flip (`cellGcmSetFlipImmediate`) passes the number `cellGcmSetPrepareFlip` returned, 0 here, and it was taken for a buffer: with buffer 1 the game's own flip asked for the picture again, 90 presents a second for 60 pictures, the extra ones empty. The table above is from before this. After it, crowded Monza:
+
+| Case | Delay | More than 25 ms apart, of 2,400 | Safeguard |
+| --- | --- | --- | --- |
+| 01.04, twelve logical CPUs | 100.7, 101.6 ms | 3, 1 | never |
+| 01.04, twelve, RT Full, DLSS Quality | 115.7 ms | 29, most in the first seconds (10 and 11 in the runs before, with and without) | once, after 31 s |
+| 01.04, eight | 103.8 ms | 1 | once, 34 s into the race |
+| 01.04, four, `GT5P_SHOW_EARLY=1` | 110.4 ms | 10 | twice, first after 14 s |
+| 02.11, `GT5P_SHOW_EARLY=1` | 112.1, 108.9 ms | 16, 30 | once each, after 40 and 30 s |
+| 02.11, default | 112.7 ms | 0 | |
+
+  So the double pictures were not why 02.11 and four CPUs are uneven: both stay off by default.
+- **The safeguard:** about 12 of the last 200 pictures more than 6 ms off the beat turn the early display off for 30 s, then 60 s and so on up to 4 minutes, in races only and afresh for each race. `[show-early]` in the log has the time and the last 24 distances.
+
 - **`GT5P_SHOW_EARLY` (01.04: 1; 02.11: 0, because of the uneven pictures in the table; `0` as before, `2` without the even pace, `3` turns it on and off with `GT5P_AB`):** a finished picture was kept until the game's own flip, one refresh later. Now the walker shows it when it reaches a mark behind the last drawing command, at a steady distance (the 95th percentile of the last 128 pictures). Off with Unlock FPS (it held it at 63) and with the 30 FPS cap. When the renderer is still busy at that moment (ray tracing) it stops for 60 to 480 pictures.
 - **`PAD_READ_LATE` (1.5 ms; `0` as before):** the thread that reads the controller wakes that much before the game's next step, not at any time in it. About 5 ms, and steadier.
 - **Tried and taken out:** `GT5P_DRAW_LATE`, the game drawing later in the refresh. No gain: it draws an older step on purpose.

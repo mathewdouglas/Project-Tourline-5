@@ -23382,7 +23382,7 @@ index f6e4e31..473d86e 100644
      vm_write32(user - 12, 0);                            /* poison: catch double free */
      slot_lock();
 diff --git a/libs/video/cellGcmSys.c b/libs/video/cellGcmSys.c
-index cdb0464..5808a11 100644
+index cdb0464..e308181 100644
 --- a/libs/video/cellGcmSys.c
 +++ b/libs/video/cellGcmSys.c
 @@ -8,13 +8,26 @@
@@ -25725,7 +25725,19 @@ index cdb0464..5808a11 100644
      memset(s_labels, 0, sizeof(s_labels));
      memset(s_io_address_table, 0xFF, sizeof(s_io_address_table));
      memset(s_ea_address_table, 0xFF, sizeof(s_ea_address_table));
-@@ -3299,10 +4776,50 @@ void cellGcmSetUserCommand(u32 cmd)
+@@ -3251,7 +4728,10 @@ u32 cellGcmGetDefaultSegmentWordSize(void)
+ s32 cellGcmSetFlipImmediate(u32 bufferId)
+ {
+     printf("[cellGcmSys] SetFlipImmediate(bufferId=%u)\n", bufferId);
+-    return cellGcmSetFlipCommand(bufferId);
++    /* The number is what cellGcmSetPrepareFlip returned (0 here), not a buffer: it means the picture prepared last. Taken as a
++     * buffer, every second picture shown early was presented once more at the game's own flip. */
++    const int early = s_early_id;
++    return cellGcmSetFlipCommand(early >= 0 ? (u32)early : bufferId);
+ }
+ 
+ /* Set flip status directly */
+@@ -3299,10 +4779,50 @@ void cellGcmSetUserCommand(u32 cmd)
   * Like the driver cause register, multiple pending commands coalesce. */
  void cellGcmQueueUserCommand(u32 cmd)
  {
@@ -25776,7 +25788,7 @@ index cdb0464..5808a11 100644
  /* Invalidate a tile region (unbind + clear) */
  s32 cellGcmSetInvalidateTile(u8 index)
  {
-@@ -3439,7 +4956,7 @@ void cellGcm_syscall_iomap(u32 ea, u32 io, u32 size)
+@@ -3439,7 +4959,7 @@ void cellGcm_syscall_iomap(u32 ea, u32 io, u32 size)
  void cellGcm_syscall_iounmap(u32 io, u32 size)
  {
      u32 page = io >> 20;
@@ -25785,7 +25797,7 @@ index cdb0464..5808a11 100644
               ? ((u32)s_ea_address_table[page] << 20) : 0;
      if (ea) clear_offset_table(ea, io, size);
  }
-@@ -3454,3 +4971,5 @@ void cellGcm_syscall_set_fifo(u32 put, u32 get)
+@@ -3454,3 +4974,5 @@ void cellGcm_syscall_set_fifo(u32 put, u32 get)
      s_fifo_getoff  = get;
      s_fifo_calloff = 0;
  }

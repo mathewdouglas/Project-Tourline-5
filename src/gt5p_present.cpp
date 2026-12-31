@@ -1094,7 +1094,9 @@ static int show_early_pace(void)
 
 /* A picture shown early has no refresh to spare: on a processor at its limit they come unevenly (four CPUs, crowded Monza:
  * 52 of 2,400 late, none without). About 12 of the last 200 more than 6 ms off the beat: the game's own flips for half a
- * minute, longer each time it comes back. Where it runs well that count stays at 6 or below. */
+ * minute, longer each time it comes back in the same race. Where it runs well that count stays at 6 or below. Only while a
+ * race is driven: loading and some menu pages have a pace of their own. */
+extern "C" long long pad_milestone_age_ms(const char* label);
 static void show_early_watch(void)
 {
     static long long last; static double off, qms; static int calm, len = 1800;
@@ -1102,10 +1104,22 @@ static void show_early_watch(void)
     if (!qms) { LARGE_INTEGER f; QueryPerformanceFrequency(&f); qms = 1000.0 / (double)f.QuadPart; }
     const double gap = (double)(q.QuadPart - last) * qms, period = (double)g_ps3_vblank_period_q * qms;
     last = q.QuadPart;
-    if (s_show_early != 1 || !g_gcm_show_early || s_early_rest || gap > 200.0 || period <= 0.0) { off = 0.0; return; }
+    static float gaps[24]; static unsigned ng; gaps[ng++ % 24] = (float)gap;
+    static int look, driven;
+    if (--look <= 0) {                                         /* four times a second: this asks by name */
+        look = 15;
+        const long long start = pad_milestone_age_ms("RaceStart"), load = pad_milestone_age_ms("RaceLoad");
+        const int now = start >= 3000 && (load < 0 || load > start);
+        if (now && !driven) { s_early_rest = 0; len = 1800; calm = 0; }
+        driven = now;
+    }
+    if (s_show_early != 1 || !driven || !g_gcm_show_early || s_early_rest || gap > 200.0 || period <= 0.0) { off = 0.0; return; }
     off = off * 0.995 + (fabs(gap - period) > 6.0 ? 1.0 : 0.0);
     if (off <= 12.0) { if (++calm > 7200) len = 1800; return; }
-    fprintf(stderr, "[show-early] pictures came unevenly: left to the game's flips for %d s\n", len / 60);
+    fprintf(stderr, "[show-early] pictures came unevenly: left to the game's flips for %d s; RaceStart %.1f s ago, period %.1f, last (ms)", len / 60,
+            pad_milestone_age_ms("RaceStart") * 0.001, period);
+    for (unsigned i = 0; i < 24; i++) fprintf(stderr, " %.0f", gaps[(ng + i) % 24]);
+    fputc('\n', stderr);
     s_early_rest = len; off = 0.0; calm = 0;
     if (len < 14400) len *= 2;
 }
