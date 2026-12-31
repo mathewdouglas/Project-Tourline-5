@@ -1,25 +1,33 @@
-name: Build Linux AppImage (experimental)
+name: Build Linux AppImage
 
-# Manual workflow: wraps an already-built Windows player ZIP (from a GitHub
-# Release tag or direct ZIP URL) with pinned 64-bit Wine, VKD3D-Proton, DXVK,
-# and the static AppImage Type 2 runtime, then uploads the .AppImage + .sha256
-# as a workflow artifact for community testing. Never publishes a release on
-# its own and never handles game files.
+# Builds the self-contained Linux x86_64 AppImage by wrapping a Windows player
+# ZIP (from a published GitHub Release or manual input) with pinned 64-bit Wine,
+# VKD3D-Proton, DXVK, and the static AppImage Type 2 runtime, smoke-tests the
+# launcher window under Xvfb, uploads a workflow artifact, and attaches the
+# .AppImage + .sha256 to published releases (from v0.9.0 onward). Never handles
+# game files.
 
 on:
+  release:
+    types: [published]
   workflow_dispatch:
     inputs:
       release_tag:
-        description: "GitHub release tag to wrap (e.g. v0.8.10). Leave empty if using zip_url."
+        description: "GitHub release tag to wrap (e.g. v0.9.0). Leave empty if using zip_url."
         required: false
         default: ""
       zip_url:
         description: "Optional direct URL to a Windows player ZIP (overrides release_tag)."
         required: false
         default: ""
+      attach_to_release:
+        description: "Attach the built AppImage + .sha256 to release_tag (only for manual runs)."
+        type: boolean
+        required: false
+        default: false
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build-appimage:
@@ -42,17 +50,29 @@ jobs:
       - name: Download Windows player ZIP
         env:
           GH_TOKEN: ${{ github.token }}
-          RELEASE_TAG: ${{ inputs.release_tag }}
+          RELEASE_TAG: ${{ github.event_name == 'release' && github.event.release.tag_name || inputs.release_tag }}
           ZIP_URL: ${{ inputs.zip_url }}
         run: |
           mkdir -p scratch/in scratch/out
           if [ -n "$ZIP_URL" ]; then
             curl -fL --retry 3 "$ZIP_URL" -o scratch/in/player.zip
           elif [ -n "$RELEASE_TAG" ]; then
-            gh release download "$RELEASE_TAG" \
-              --repo "${{ github.repository }}" \
-              --pattern "project-tourline-5-*-windows-x64.zip" \
-              --dir scratch/in
+            downloaded=0
+            for attempt in $(seq 1 10); do
+              if gh release download "$RELEASE_TAG" \
+                --repo "${{ github.repository }}" \
+                --pattern "project-tourline-5-*-windows-x64.zip" \
+                --dir scratch/in --clobber; then
+                downloaded=1
+                break
+              fi
+              echo "Windows player ZIP not yet attached to $RELEASE_TAG (attempt $attempt/10); retrying in 15s..."
+              sleep 15
+            done
+            if [ "$downloaded" -ne 1 ]; then
+              echo "Failed to download project-tourline-5-*-windows-x64.zip from release $RELEASE_TAG." >&2
+              exit 1
+            fi
             mv scratch/in/project-tourline-5-*-windows-x64.zip scratch/in/player.zip
           else
             echo "Provide either release_tag or zip_url." >&2
@@ -70,7 +90,8 @@ jobs:
           print(m.group(1) if m else 'dev')
           ")
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
-          echo "name=Project-Tourline-5-v${VERSION}-x86_64.AppImage" >> "$GITHUB_OUTPUT"
+          echo "name=Project-Tourline-5-v${VERSION}-linux-x86_64.AppImage" >> "$GITHUB_OUTPUT"
+          echo "release_tag=${{ github.event_name == 'release' && github.event.release.tag_name || inputs.release_tag }}" >> "$GITHUB_OUTPUT"
 
       - name: Build Linux AppImage
         run: |
@@ -187,3 +208,16 @@ jobs:
             scratch/out/${{ steps.ver.outputs.name }}
             scratch/out/${{ steps.ver.outputs.name }}.sha256
           retention-days: 30
+
+      - name: Attach AppImage to GitHub Release
+        if: >-
+          (github.event_name == 'release' || (github.event_name == 'workflow_dispatch' && inputs.attach_to_release))
+          && steps.ver.outputs.release_tag != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release upload "${{ steps.ver.outputs.release_tag }}" \
+            "scratch/out/${{ steps.ver.outputs.name }}" \
+            "scratch/out/${{ steps.ver.outputs.name }}.sha256" \
+            --repo "${{ github.repository }}" \
+            --clobber

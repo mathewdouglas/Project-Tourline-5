@@ -280,7 +280,7 @@ original_disc = snapshot(disc); original_data = snapshot(installed)
 
 # Drive preparation from the shipped manifest, including omitted optional arguments.
 manifest = json.loads((ROOT/'launcher/recomplauncher.json').read_text())
-assert manifest['prepare']['program'] == ['tourline5.exe']
+assert manifest['prepare']['program'][0] == 'tourline5.exe'
 easy_home = WORK/'Easy Setup profile'
 easy_env = {'PT5_LAUNCHER_HOME': str(easy_home), 'PT5_SETUP_UI': '1'}
 

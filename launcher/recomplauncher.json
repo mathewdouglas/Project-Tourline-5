@@ -5,8 +5,13 @@
   "repo": "mathewdouglas/Project-Tourline-5",
   "start": {
     "program": [
-      "tourline5.exe"
-    ]
+      "tourline5.exe",
+      "Project-Tourline-5-linux-x86_64.AppImage"
+    ],
+    "opens": "game",
+    "env": {
+      "WINEDLLOVERRIDES": "msvcp140,msvcp140_atomic_wait,vcruntime140,vcruntime140_1,concrt140=n,b"
+    }
   },
   "exit_codes": {
     "3": "Your Gran Turismo 5 disc copy does not match the retail disc, so the game was not started. The damaged or missing files are listed in logs/disc-check.txt (Open Logs). Extract or dump the disc again, then choose the new folder as your copy and run setup."
@@ -16,6 +21,10 @@
       "id": "main",
       "format": "toml",
       "file": [
+        {
+          "path": "{data}/gt5p_settings.toml",
+          "if": "{data}/prefix"
+        },
         {
           "path": "{local}/ProjectTourline5/selected-storage/gt5p_settings.toml",
           "if": "{local}/ProjectTourline5/selected-storage"
@@ -34,10 +43,16 @@
   ],
   "saves": [
     "{local}/ProjectTourline5/save-access-104/home",
-    "{local}/ProjectTourline5/save-access-211/home"
+    "{local}/ProjectTourline5/save-access-211/home",
+    "{data}/gamedata/dev_hdd0/home",
+    "{data}/targets/BCUS98114-v211/gamedata/dev_hdd0/home"
   ],
   "folders": {
     "logs": [
+      {
+        "path": "{data}/logs",
+        "if": "{data}/prefix"
+      },
       {
         "path": "{local}/ProjectTourline5/selected-storage/logs",
         "if": "{local}/ProjectTourline5/selected-storage"
@@ -48,6 +63,10 @@
     ],
     "mods": [
       {
+        "path": "{data}/mods",
+        "if": "{data}/prefix"
+      },
+      {
         "path": "{local}/ProjectTourline5/selected-storage/mods",
         "if": "{local}/ProjectTourline5/selected-storage"
       },
@@ -57,6 +76,10 @@
     ],
     "mods-211": [
       {
+        "path": "{data}/targets/BCUS98114-v211/mods",
+        "if": "{data}/prefix"
+      },
+      {
         "path": "{local}/ProjectTourline5/selected-storage/targets/BCUS98114-v211/mods",
         "if": "{local}/ProjectTourline5/selected-storage"
       },
@@ -65,6 +88,10 @@
       }
     ],
     "storage": [
+      {
+        "path": "{data}",
+        "if": "{data}/prefix"
+      },
       {
         "path": "{local}/ProjectTourline5/selected-storage",
         "if": "{local}/ProjectTourline5/selected-storage"
@@ -1128,7 +1155,8 @@
   ],
   "prepare": {
     "program": [
-      "tourline5.exe"
+      "tourline5.exe",
+      "Project-Tourline-5-linux-x86_64.AppImage"
     ],
     "args": [
       "--recomplauncher-prepare",
@@ -1138,6 +1166,9 @@
       "--executable={input:executable}",
       "--updates={input:updates211}"
     ],
+    "env": {
+      "WINEDLLOVERRIDES": "msvcp140,msvcp140_atomic_wait,vcruntime140,vcruntime140_1,concrt140=n,b"
+    },
     "label": "Preparing GT5 game files",
     "timeout": 14400
   }

@@ -237,8 +237,14 @@ def ffmpeg_pin():
 def recomplauncher_manifest():
     path = text(ROOT / 'launcher/recomplauncher.json')
     document = json.loads(path.read_text(encoding='utf-8'))
-    if (not isinstance(document, dict) or document.get('format') != 1 or
-            document.get('start', {}).get('program') != ['tourline5.exe']):
+    programs = document.get('start', {}).get('program') if isinstance(document, dict) else None
+    valid_programs = (
+        isinstance(programs, list)
+        and len(programs) >= 1
+        and programs[0] == 'tourline5.exe'
+        and all(isinstance(p, str) and p.endswith('.AppImage') for p in programs[1:])
+    )
+    if not isinstance(document, dict) or document.get('format') != 1 or not valid_programs:
         raise ValueError('recomplauncher.json must start tourline5.exe')
     return path
 
