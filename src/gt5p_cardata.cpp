@@ -225,6 +225,40 @@ void udp_send(const PadCar& c, const Extra& x)
 }
 
 /* ---- */
+/* GT5P_INPUT_TRACE=<file>: where the player's controls are on their way, for the delay between the controller and the screen
+ * (for scripts/test/input_delay.py). A thread looks twice a millisecond and notes, in ms of the same clock as
+ * PAD_LAG_TEST's and RSX_CAM_LOG's, when each of these changed: pad (what the game keeps of the controller), brake and steer (in the
+ * car's own numbers) and speed. A test only. */
+enum { kPadObject = 0x3348, kPadState = 0x284 };                /* 01.04 */
+std::atomic<uint32_t> s_watch_driver{0}, s_watch_state{0};
+FILE* s_watch;
+DWORD WINAPI watch_thread(LPVOID)
+{
+    HANDLE t = CreateWaitableTimerExW(nullptr, nullptr, 0x00000002 /* HIGH_RESOLUTION */, TIMER_ALL_ACCESS);
+    uint8_t pad[0x40] = {}, now[0x40];
+    uint32_t brake = 0, steer = 0, pos = 0; unsigned n = 0;
+    for (;;) {
+        LARGE_INTEGER due; due.QuadPart = -5000;
+        if (!t || !SetWaitableTimer(t, &due, 0, nullptr, nullptr, FALSE)) return 0;
+        WaitForSingleObject(t, 100);
+        const uint32_t d = s_watch_driver.load(), p = s_watch_state.load();
+        if (!d || !p || !pointer(d, kPadObject + 4) || !pointer(p, kSteer + 4)) continue;
+        const uint32_t o = rd32(d + kPadObject), q = pointer(o, kPadState + 4) ? rd32(o + kPadState) : 0;
+        const double ms = now_s() * 1000.0;
+        if (pointer(q, 4 + sizeof now)) {
+            memcpy(now, vm_base + q + 4, sizeof now);
+            for (unsigned i = 0; i < sizeof now; i++) if (now[i] != pad[i]) fprintf(s_watch, "%.3f pad %u %u\n", ms, i, now[i]);
+            memcpy(pad, now, sizeof pad);
+        }
+        const uint32_t b = rd32(p + kBrake), s = rd32(p + kSteer), v = rd32(p + kSpeed);
+        if (b != brake) fprintf(s_watch, "%.3f brake 0 %.4f\n", ms, rdf(p + kBrake));
+        if (s != steer) fprintf(s_watch, "%.3f steer 0 %.5f\n", ms, rdf(p + kSteer));
+        if (v != pos) fprintf(s_watch, "%.3f speed 0 %.4f\n", ms, rdf(p + kSpeed));
+        brake = b; steer = s; pos = v;
+        if (++n % 1000 == 0) fflush(s_watch);
+    }
+}
+
 FILE* s_trace;
 bool s_ai_felt;
 
@@ -244,6 +278,7 @@ void update(uint32_t driver)
     if ((driver == s_who || now - s_last > 0.5) && now - s_last >= 0.004 && read_car(driver, &c, &x, &p)) {
         const bool again = driver != s_who || now - s_last > 2.0;
         s_who = driver; s_last = now;
+        if (s_watch) { s_watch_driver.store(driver); s_watch_state.store(p); }
         c.t = now;
         read_wheels(p, x, &c, again);
         const int ai = gt5p_ai_driver_on();
@@ -282,6 +317,8 @@ void gt5p_car_data_install()
     }
     s_ai_felt = (e = getenv("GT5P_CAR_AI")) && !strcmp(e, "1");
     if ((e = getenv("GT5P_CAR_TRACE")) && *e) s_trace = fopen(e, "w");
+    if ((e = getenv("GT5P_INPUT_TRACE")) && *e && (s_watch = fopen(e, "w")))
+        if (HANDLE h = CreateThread(nullptr, 64 * 1024, watch_thread, nullptr, 0, nullptr)) CloseHandle(h);
     udp_open();
     ppu_register_function(code, getter_hook);
     s_on = true;

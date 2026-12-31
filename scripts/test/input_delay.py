@@ -1,12 +1,17 @@
 """How long a button takes to the screen.
 
     python scripts/test/input_delay.py PAD.txt CAM.txt
+    python scripts/test/input_delay.py --steer PAD.txt CAM.txt
     python scripts/test/input_delay.py --self-test
 
 PAD.txt comes from PAD_LAG_TEST=<milestone>,<ms>,<mask>,<presses>,<file> and CAM.txt from
 RSX_CAM_LOG=<milestone>,<ms>,<pictures>,<file>, both of one run and with a button that turns the camera at once (the
 view behind). Each press and each release is followed: pressed, read by the game, the first picture made with the
 turned camera, ready, given to Windows, shown by the monitor.
+
+--steer: the buttons were left and right in turn (mask 0x00200080), the car turns slowly and one press alone says
+little. The camera's turning rate after all presses is laid over each other; the delay ends where it leaves what it
+was before the press. Without the AI at the wheel, on a straight.
 """
 import math
 import statistics
@@ -84,6 +89,39 @@ def report(rows, cam, period):
             print("  %-46s median %6.1f   from %6.1f to %6.1f" % (name, statistics.median(v), v[0], v[-1]))
 
 
+def steer(pad, cam):
+    """[(ms after the read, mean change of the turning rate towards the pressed side)], one entry a picture."""
+    step = statistics.median(b["made"] - a["made"] for a, b in zip(cam, cam[1:]))
+    rate = []
+    for a, b in zip(cam, cam[1:]):
+        d = math.atan2(b["fwd"][0], b["fwd"][2]) - math.atan2(a["fwd"][0], a["fwd"][2])
+        d = (d + math.pi) % (2 * math.pi) - math.pi
+        rate.append((b["made"], d / (b["made"] - a["made"])))
+    rows = []
+    for n, (down, _, read) in enumerate(p for p in pad if p[0]):
+        near = [(t - read, r) for t, r in rate if -150.0 < t - read < 330.0]
+        before = [r for t, r in near if t < 0]
+        if read <= 0 or len(before) < 5:
+            continue
+        base = statistics.mean(before)
+        rows.append((-1 if n % 2 else 1, [(t, r - base) for t, r in near]))
+    bins = {}
+    for side, near in rows:
+        for t, r in near:
+            bins.setdefault(math.floor(t / step), []).append(side * r)
+    out = [((k + 0.5) * step, statistics.mean(v)) for k, v in sorted(bins.items()) if len(v) >= len(rows) // 2]
+    end = statistics.mean(r for t, r in out if t > 250.0)
+    return [(t, r / end) for t, r in out], len(rows)
+
+
+def onset(curve):
+    noise = max(3.0 * statistics.pstdev([r for t, r in curve if t < 0]), 0.02)
+    for i, (t, r) in enumerate(curve):
+        if t > 0 and all(x > noise for _, x in curve[i:i + 3]):
+            return t, noise
+    return None, noise
+
+
 def self_test():
     # 60 pictures a second, each 5 ms to make and 3 ms to record; what the game reads turns up two pictures later,
     # and the monitor shows a picture at the second refresh after it was given.
@@ -110,12 +148,32 @@ def self_test():
         assert 0.0 <= r["press_read"] <= per + 1e-6, r
     # A press nobody read, and one after the last picture, are left out.
     assert follow([(1, 1000.0, 0.0), (0, 1e6, 1e6 + 1)], cam) == []
+    # A car that starts to turn 50 ms after the read, in turn to both sides, on a road that bends a little.
+    yaw, cam, pad = 0.0, [], [(1, 1000.0 + n * 1000.0, 1003.0 + n * 1000.0) for n in range(16)]
+    for k in range(1100):
+        t = k * per
+        turn = 1e-6
+        for n, (_, _, r) in enumerate(pad):
+            if r + 50.0 < t < r + 400.0:
+                turn += (-1 if n % 2 else 1) * min(1.0, (t - r - 50.0) / 100.0) * 1e-3
+        yaw += turn * per
+        cam.append(dict(made=t, fwd=[math.sin(yaw), 0.0, math.cos(yaw)]))
+    curve, n = steer(pad, cam)
+    at, _ = onset(curve)
+    assert n == 16 and at and 50.0 <= at <= 50.0 + 2.5 * per, (n, at)
     print("input_delay: ok")
 
 
 if __name__ == "__main__":
     if sys.argv[1:] == ["--self-test"]:
         self_test()
+    elif len(sys.argv) == 4 and sys.argv[1] == "--steer":
+        pictures, _ = load_cam(sys.argv[3])
+        line, presses = steer(load_pad(sys.argv[2]), pictures)
+        start, floor = onset(line)
+        print("%d presses; the car begins to turn %s ms after the read (over %.3f of its full rate)" % (
+            presses, "%.0f" % start if start else "?", floor))
+        print("  " + "  ".join("%.0f:%.2f" % p for p in line if p[0] > -40.0))
     elif len(sys.argv) == 3:
         pictures, refresh = load_cam(sys.argv[2])
         report(follow(load_pad(sys.argv[1]), pictures), pictures, refresh)
