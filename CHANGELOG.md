@@ -7,7 +7,7 @@ versions follow [SemVer](https://semver.org/).
 
 ### Added
 
-- **Problem reports with video:** with `F1` > System > Help > Record for a report turned on, `F8` also saves the last 10 seconds as a video, and the game's own replay of the race, so we can see what you saw. Nothing is sent anywhere: the ZIP stays on your PC until you attach it. (`GT5P_REPORT_VIDEO=0` and `GT5P_REPORT_REPLAY=0` leave them out)
+- **Problem reports with video:** with `F1` > System > Help > Record for a report turned on, `F8` also saves the last 10 seconds as a video, and the game's own replay of the race, so we can see what you saw. Nothing is sent anywhere: the ZIP stays on your PC until you attach it. The replay holds your driver name. (`GT5P_REPORT_VIDEO=0` and `GT5P_REPORT_REPLAY=0` leave them out)
 
 ### Changed
 
