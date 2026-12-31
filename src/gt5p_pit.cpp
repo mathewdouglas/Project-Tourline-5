@@ -176,8 +176,9 @@ extern "C" int gt5p_pit_step(void* c) {
         return 0;
     }
     const uint64_t end = rd64(v + kEnd), planned = ((uint64_t)o[0xE] << 8 | o[0xF]) * 100;
-    if (end <= now || s_total > 600000 || s_total < planned) { s_gain.store(go ? 0 : crew); return 0; }
-    const uint64_t other = s_total - planned + (o[1] != 0xFF || o[2] != 0xFF ? kTires : 0);   /* another driver, tires */
+    if (end <= now || s_total > 600000 || s_total + 500 < planned) { s_gain.store(go ? 0 : crew); return 0; }
+    /* The first look is a picture after the work began, so what is left is a little less than planned. */
+    const uint64_t other = (s_total > planned + 100 ? s_total - planned : 0) + (o[1] != 0xFF || o[2] != 0xFF ? kTires : 0);   /* another driver, tires */
     const uint64_t leave = since > other ? now : s_start + other;
     s_gain.store(go && fuel_only ? 0 : (std::max)(crew, o[5] && end > leave ? (uint32_t)(end - leave) : 0u));
     if (go && o[5] && end > leave) {

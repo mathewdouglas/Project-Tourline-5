@@ -5,10 +5,19 @@
 - **How:** the race screens are scripts of the game (`.adc`), which it reads as a stream of 4 KB pieces. `gt5p_script_read` changes them on the way (`scripts/test/script_patch.py`, `script_load.py`); changing them after the unpacker did nothing, and reading past the last piece hung the game.
 - **Race display (`src/gt5p_hud.cpp`):** `GT5P_HUD` moves, scales or hides parts by the offsets in their widgets, live; `GT5P_HUD_EDIT` 1, `0` leaves the display alone; `GT5P_HUD_DBG` logs. F1 > Driving > Race display. `race_display.py` checks the offsets against the game's code.
 - **Second map:** a copy of the race's map widget, made by the script, so it needs a race start. It was there but not drawn: the copy is made while the game still hides the first map, and keeps that state. Each picture the second one is now shown or hidden with the first (visible bits: 01.04 `+0x140`, `0x20000` own and `0x40000` in effect, with the change mark at `+0x144`; 02.11 `+0x10C`, `0x4000` and `0x2000`).
-- **Pit stops (`src/gt5p_pit.cpp`):** `GT5P_PIT_KEEP_TIRES` 1 puts the game's own "Don't Change" (-1) in both tire lists; `GT5P_PIT_GO` 1 lets Triangle (`GT5P_PIT_GO_PAD`) end the refuelling. `0` each as the game does.
-- **Testing a stop:** `GT5P_PIT_TEST=<seconds>` turns pit stops, fuel use and tire wear on in a race that has none, and tells the car to pit. The rules (first word of the race + `0x4E`, `+0x54`, `+0x55`) must change before the race loads: the crew is loaded there, and switching pit stops on halfway through loading froze the game. The AI refuses a stop before it has crossed the line and in the last lap.
-- **Seen in the game:** 02.11: parts moved, enlarged and hidden, the second map with all cars after its bit was set by hand. 01.04: both maps with the fix, a whole stop by the AI with the game's menu, tires changed as preset.
-- **Not seen yet (offline tests only):** "Don't Change" chosen in the menu, Triangle during refuelling, a stop on 02.11, the second map's fix on 02.11.
+- **Pit stops (`src/gt5p_pit.cpp`):** `GT5P_PIT_KEEP_TIRES` 1 puts the game's own "Don't Change" (-1) in both tire lists; `GT5P_PIT_GO` 1 lets Triangle (`GT5P_PIT_GO_PAD`) send the car off. `0` each as the game does; `GT5P_PIT_GO=2` logs each step of a stop.
+- **Why keeping the tires saved no time at first:** the car waits for the work (8 s for tires, half a second a litre) and also for the crew's animation, 10.7 s however little there is to do. A stop with new tires and one without both left at 2:31. So a press now answers the game's question whether the crew of the player's box is done with yes (`gt5p_pit_crew`: 01.04 `0x0040EA50`, 02.11 `0x0038220C`). Only when neither tires nor another driver are ordered: then the animation plays to its end. The crew still carries wheels to a car that keeps its tires; that is the game's one animation.
+- **Testing a stop:** `GT5P_PIT_TEST=<seconds>` turns pit stops, fuel use and tire wear on in a race that has none, and tells the car to pit. The rules (first word of the race + `0x4E`, `+0x54`, `+0x55`) must change before the race loads: the crew is loaded there, and switching pit stops on halfway through loading froze the game. The fuel rule is copied anew after that, so its getter is hooked too (01.04 `0x002C4D38`, 02.11 `0x0027179C`). The AI refuses a stop before it has crossed the line and in the last lap. Hotkeys see `PAD_FILE2`, not `PAD_FILE`.
+- **Seen in the game, time in the box:**
+
+  | Version | Ordered | Without a press | Triangle |
+  | --- | --- | --- | --- |
+  | 01.04 | no tires, 4 litres | 10.7 s | 1.1 s, with 2 of the 4 litres |
+  | 02.11 | no tires, 12 and 15 litres | 10.7 s | 2.0 s, 14.9 litres not taken |
+
+  The tires stayed on, the car drove off past the crew and the race went on. In 01.04 the first try did not end the refuelling: the end of the work is first seen a picture late, so it was 17 ms shorter than planned and taken for something else (the offline test has the case now).
+- **Also seen:** both maps with the fix in both versions; in 02.11 parts moved, enlarged and hidden.
+- **Not seen (offline test only):** a press with new tires or another driver ordered; a second stop in the same race after one that ended early.
 - **Runtime, both found by the Linux work:** the size of a file that is only read no longer flushes its stream. C leaves that undefined, and Wine drops what it had read ahead, so music stopped (`PS3_FS_READ_FLUSH=1` as before). And the "dropping the word" warning for SPU mailboxes really gets rarer now. The music fix is not yet tried on Wine.
 
 **2026-12-31, `feature/0.8.13`: release run of 0.8.13 (`2b1b8d1b`, fresh profiles, ZIP SHA-256 `401cd968...`), published. Scan label accepted by the user.**

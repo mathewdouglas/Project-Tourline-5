@@ -3198,7 +3198,7 @@ void hotkeys_poll(bool game_fg, uint32_t pad, uint32_t pad_down)
     if (!pit_gain) pit_told = false;
     else if (!pit_told && pit_gain > 1000) {
         pit_told = true;
-        gt5p_key_toast(pit_pad == 1 << 12 ? "Triangle (Y): stop refuelling and go" : "Stop refuelling and go: your pit button");
+        gt5p_key_toast(pit_pad == 1 << 12 ? "Triangle (Y): leave the pits now" : "Leave the pits now: your pit button");
     }
     if (pit_gain && ok && pad_chord_hit(pad, pad_down, (uint32_t)pit_pad)) gt5p_pit_go();
 

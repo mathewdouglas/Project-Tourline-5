@@ -9,7 +9,7 @@ versions follow [SemVer](https://semver.org/).
 
 - **Your own race display (`01.04` and `2.11`):** move, resize or hide the map, dials, tires, fuel, times, the list of drivers and the rest, in `F1` > Race display. It changes while you race.
 - **A second map with the whole track,** next to the small one that turns with the car (`F1` > Race display > Part > Map of the whole track; turn it on before a race).
-- **Pit stops:** "Don't Change" in the tire lists keeps the tires that are on the car (`GT5P_PIT_KEEP_TIRES=0` goes back), and Triangle ends the refuelling, so you leave with the fuel that is in by then (`GT5P_PIT_GO=0` goes back, `F1` > Controllers has the button).
+- **Pit stops:** "Don't Change" in the tire lists keeps the tires that are on the car (`GT5P_PIT_KEEP_TIRES=0` goes back), and Triangle lets you leave at once with the fuel that is in by then. Without new tires or another driver it also ends the wait for the crew: about 2 seconds in the box instead of 11 (`GT5P_PIT_GO=0` goes back, `F1` > Controllers has the button).
 
 ### Fixed
 

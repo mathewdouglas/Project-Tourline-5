@@ -90,6 +90,11 @@ int main(int n, char** v) {
     stop(2, -1, 100, 12000, 400000); step(400000); step(405000); CHECK(gt5p_pit_gain() == 50000);   /* another driver: 12 s */
     gt5p_pit_go(); step(405016); CHECK(r64(car(2) + K[END]) == 412000 && ord(2)[5] == 24);
     w32(car(2) + 8, 3); step(412016);
+    stop(2, -1, 60, 0, 600000); step(600017); step(605000); CHECK(gt5p_pit_gain() == 25000);                  /* first seen a picture late, as in the game */
+    gt5p_pit_go(); step(605017); CHECK(r64(car(2) + K[END]) == 605017 && ord(2)[5] == 10);
+    w32(car(2) + 8, 3); step(605032);
+    stop(2, 7, 60, 0, 700000); step(700017); step(702017); gt5p_pit_go(); step(702034); CHECK(r64(car(2) + K[END]) == 708017 && ord(2)[5] == 16);
+    w32(car(2) + 8, 3); step(708032);
     stop(2, -1, 60, 0, 500000); w32(car(2) + K[REMOTE], 1); step(500000); gt5p_pit_go(); step(501000); CHECK(ord(2)[5] == 60 && !gt5p_pit_gain());
     printf("ok\n");
 }
