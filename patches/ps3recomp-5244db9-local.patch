@@ -11473,7 +11473,7 @@ index 1dc2f95..ede7cdb 100644
          vm_write8((unsigned long long)info_ea + i, 0);
  
 diff --git a/libs/input/cellPad.c b/libs/input/cellPad.c
-index f2b4c11..18b5293 100644
+index f2b4c11..215bed9 100644
 --- a/libs/input/cellPad.c
 +++ b/libs/input/cellPad.c
 @@ -4,7 +4,8 @@
@@ -12548,47 +12548,11 @@ index f2b4c11..18b5293 100644
          u16 btns = 0;
          if (SDL_GameControllerGetButton(gc, SDL_CONTROLLER_BUTTON_BACK))          btns |= CELL_PAD_CTRL_SELECT;
          if (SDL_GameControllerGetButton(gc, SDL_CONTROLLER_BUTTON_LEFTSTICK))     btns |= CELL_PAD_CTRL_L3;
-@@ -327,68 +1192,1103 @@ static void pad_poll_sdl2(void)
-         if (SDL_GameControllerGetButton(gc, SDL_CONTROLLER_BUTTON_A))             btns |= CELL_PAD_CTRL_CROSS;
-         if (SDL_GameControllerGetButton(gc, SDL_CONTROLLER_BUTTON_X))             btns |= CELL_PAD_CTRL_SQUARE;
+@@ -359,36 +1224,1071 @@ static void pad_poll_sdl2(void)
+     }
+ }
  
--        /* Triggers via axis */
--        int lt = SDL_GameControllerGetAxis(gc, SDL_CONTROLLER_AXIS_TRIGGERLEFT);
--        int rt = SDL_GameControllerGetAxis(gc, SDL_CONTROLLER_AXIS_TRIGGERRIGHT);
--        if (lt > 3000) btns |= CELL_PAD_CTRL_L2;
--        if (rt > 3000) btns |= CELL_PAD_CTRL_R2;
-+        /* Triggers via axis */
-+        int lt = SDL_GameControllerGetAxis(gc, SDL_CONTROLLER_AXIS_TRIGGERLEFT);
-+        int rt = SDL_GameControllerGetAxis(gc, SDL_CONTROLLER_AXIS_TRIGGERRIGHT);
-+        if (lt > 3000) btns |= CELL_PAD_CTRL_L2;
-+        if (rt > 3000) btns |= CELL_PAD_CTRL_R2;
-+
-+        s_host_state[i].buttons = btns;
-+
-+        /* Analog sticks */
-+        s_host_state[i].analog_lx = pad_sdl_axis_to_u8(SDL_GameControllerGetAxis(gc, SDL_CONTROLLER_AXIS_LEFTX));
-+        s_host_state[i].analog_ly = pad_sdl_axis_to_u8(SDL_GameControllerGetAxis(gc, SDL_CONTROLLER_AXIS_LEFTY));
-+        s_host_state[i].analog_rx = pad_sdl_axis_to_u8(SDL_GameControllerGetAxis(gc, SDL_CONTROLLER_AXIS_RIGHTX));
-+        s_host_state[i].analog_ry = pad_sdl_axis_to_u8(SDL_GameControllerGetAxis(gc, SDL_CONTROLLER_AXIS_RIGHTY));
-+
-+        /* Triggers */
-+        s_host_state[i].trigger_l2 = pad_sdl_trigger_to_u8(lt);
-+        s_host_state[i].trigger_r2 = pad_sdl_trigger_to_u8(rt);
-+
-+        /* Pressure: SDL has digital buttons, so 0 or 255 */
-+        s_host_state[i].press_up       = (btns & CELL_PAD_CTRL_UP)       ? 255 : 0;
-+        s_host_state[i].press_down     = (btns & CELL_PAD_CTRL_DOWN)     ? 255 : 0;
-+        s_host_state[i].press_left     = (btns & CELL_PAD_CTRL_LEFT)     ? 255 : 0;
-+        s_host_state[i].press_right    = (btns & CELL_PAD_CTRL_RIGHT)    ? 255 : 0;
-+        s_host_state[i].press_triangle = (btns & CELL_PAD_CTRL_TRIANGLE) ? 255 : 0;
-+        s_host_state[i].press_circle   = (btns & CELL_PAD_CTRL_CIRCLE)   ? 255 : 0;
-+        s_host_state[i].press_cross    = (btns & CELL_PAD_CTRL_CROSS)    ? 255 : 0;
-+        s_host_state[i].press_square   = (btns & CELL_PAD_CTRL_SQUARE)   ? 255 : 0;
-+        s_host_state[i].press_l1       = (btns & CELL_PAD_CTRL_L1)       ? 255 : 0;
-+        s_host_state[i].press_r1       = (btns & CELL_PAD_CTRL_R1)       ? 255 : 0;
-+    }
-+}
-+
+-static void pad_init_backend(void)
 +static void pad_init_backend(void)
 +{
 +    if (!s_sdl_inited) {
@@ -13341,7 +13305,10 @@ index f2b4c11..18b5293 100644
 +}
 +
 +static void pad_sdl_clear_feedback(int i)
-+{
+ {
+-    if (!s_sdl_inited) {
+-        if (SDL_WasInit(SDL_INIT_GAMECONTROLLER) == 0) {
+-            SDL_InitSubSystem(SDL_INIT_GAMECONTROLLER);
 +    if (s_sdl_port[i] >= 0) __atomic_store_n(&s_effect_request[s_sdl_port[i]],0,__ATOMIC_RELAXED);
 +    s_effect_last[i]=0; s_effect_sent[i]=0;
 +    s_effect_adaptive[i]=s_effect_failed[i]=0;
@@ -13357,16 +13324,10 @@ index f2b4c11..18b5293 100644
 +    /* the same dead zone the XInput path uses */
 +    return pad_xinput_stick_to_u8((short)raw, PAD_STICK_DEADZONE);
 +}
- 
--        s_host_state[i].buttons = btns;
++
 +static unsigned s_guide;   /* ports whose PS/guide button is down this poll */
 +static unsigned s_sdl_guide;
- 
--        /* Analog sticks */
--        s_host_state[i].analog_lx = pad_sdl_axis_to_u8(SDL_GameControllerGetAxis(gc, SDL_CONTROLLER_AXIS_LEFTX));
--        s_host_state[i].analog_ly = pad_sdl_axis_to_u8(SDL_GameControllerGetAxis(gc, SDL_CONTROLLER_AXIS_LEFTY));
--        s_host_state[i].analog_rx = pad_sdl_axis_to_u8(SDL_GameControllerGetAxis(gc, SDL_CONTROLLER_AXIS_RIGHTX));
--        s_host_state[i].analog_ry = pad_sdl_axis_to_u8(SDL_GameControllerGetAxis(gc, SDL_CONTROLLER_AXIS_RIGHTY));
++
 +static void pad_poll_sdl_dyn(void)
 +{
 +    s_sdl_guide = 0;
@@ -13384,13 +13345,17 @@ index f2b4c11..18b5293 100644
 +            last_scan = 0;
 +            printf("[cellPad] port %d: controller removed\n", i);
 +            fflush(stdout);
-+        }
-+    }
+         }
+-        s_sdl_inited = 1;
+     }
+-    memset(s_sdl_controllers, 0, sizeof(s_sdl_controllers));
 +    if (!last_scan || now - last_scan >= 1000) { last_scan = now; pad_sdl_dyn_scan(); }
  
--        /* Triggers */
--        s_host_state[i].trigger_l2 = pad_sdl_trigger_to_u8(lt);
--        s_host_state[i].trigger_r2 = pad_sdl_trigger_to_u8(rt);
+-    /* Open any controllers already connected */
+-    int num = SDL_NumJoysticks();
+-    for (int i = 0; i < num && i < PAD_MAX_HOST_PORTS; i++) {
+-        if (SDL_IsGameController(i)) {
+-            s_sdl_controllers[i] = SDL_GameControllerOpen(i);
 +    for (int i = 0; i < PAD_MAX_HOST_PORTS; i++) {
 +        void* gc = s_sdl_pad[i];
 +        PadHostState* hs = &s_sdl_state[i];
@@ -13426,18 +13391,7 @@ index f2b4c11..18b5293 100644
 +        /* SDL_CONTROLLER_BUTTON_GUIDE (the PS button): not a game button, for
 +         * the port's own overlay (g_pad_menu_buttons). */
 +        if (s_sdl.GameControllerGetButton(gc, 5)) s_sdl_guide |= 1u << i;
- 
--        /* Pressure: SDL has digital buttons, so 0 or 255 */
--        s_host_state[i].press_up       = (btns & CELL_PAD_CTRL_UP)       ? 255 : 0;
--        s_host_state[i].press_down     = (btns & CELL_PAD_CTRL_DOWN)     ? 255 : 0;
--        s_host_state[i].press_left     = (btns & CELL_PAD_CTRL_LEFT)     ? 255 : 0;
--        s_host_state[i].press_right    = (btns & CELL_PAD_CTRL_RIGHT)    ? 255 : 0;
--        s_host_state[i].press_triangle = (btns & CELL_PAD_CTRL_TRIANGLE) ? 255 : 0;
--        s_host_state[i].press_circle   = (btns & CELL_PAD_CTRL_CIRCLE)   ? 255 : 0;
--        s_host_state[i].press_cross    = (btns & CELL_PAD_CTRL_CROSS)    ? 255 : 0;
--        s_host_state[i].press_square   = (btns & CELL_PAD_CTRL_SQUARE)   ? 255 : 0;
--        s_host_state[i].press_l1       = (btns & CELL_PAD_CTRL_L1)       ? 255 : 0;
--        s_host_state[i].press_r1       = (btns & CELL_PAD_CTRL_R1)       ? 255 : 0;
++
 +        hs->connected = 1;
 +        hs->buttons = btns;
 +        hs->analog_lx = pad_sdl_dyn_axis(s_sdl.GameControllerGetAxis(gc, 0));
@@ -13461,21 +13415,18 @@ index f2b4c11..18b5293 100644
 +            /* In use: a button, a trigger, or a stick off its middle. */
 +            if (btns || hs->trigger_l2 > 12 || hs->trigger_r2 > 12 || hs->analog_lx != 128 || hs->analog_ly != 128) pad_haptics_used();
 +            pad_haptics_allow(active & 1, active & 2);
-+        }
+         }
 +        pad_sdl_effects(i, now, pad_effects_active(now));
      }
  }
  
--static void pad_init_backend(void)
+-static void pad_shutdown_backend(void)
 +/* SDL's device/event handling has one owner, including initialization. Guest
 + * threads only copy a snapshot; none can close a handle another is reading.
 + * Pump and drain events even with no SDL window (the game uses a Win32 one).
 + * This worker, like the dynamically loaded SDL subsystem, lives until exit. */
 +static int pad_src_live(int src)
  {
--    if (!s_sdl_inited) {
--        if (SDL_WasInit(SDL_INIT_GAMECONTROLLER) == 0) {
--            SDL_InitSubSystem(SDL_INIT_GAMECONTROLLER);
 +    if (src >= PAD_SRC_XI) return s_xi_direct && s_xi_state[src - PAD_SRC_XI].connected;
 +    return s_sdl_state[src - PAD_SRC_SDL].connected && !s_sdl_quiet[src - PAD_SRC_SDL];
 +}
@@ -13490,7 +13441,10 @@ index f2b4c11..18b5293 100644
 +        return;
 +    }
 +    if (s_xi_direct) pad_poll_xinput_to(s_xi_state);
-+    for (int i = 0; i < PAD_MAX_HOST_PORTS; i++) {
+     for (int i = 0; i < PAD_MAX_HOST_PORTS; i++) {
+-        if (s_sdl_controllers[i]) {
+-            SDL_GameControllerClose(s_sdl_controllers[i]);
+-            s_sdl_controllers[i] = NULL;
 +        const PadHostState* hs = &s_sdl_state[i];
 +        if (s_sdl_quiet[i] && hs->connected &&
 +            (hs->buttons || hs->trigger_l2 || hs->trigger_r2 || hs->analog_lx != 128 || hs->analog_ly != 128 ||
@@ -13523,16 +13477,8 @@ index f2b4c11..18b5293 100644
 +        if (src >= PAD_SRC_XI) {
 +            printf("[cellPad] port %d: XInput controller %d %s%c", spare, src - PAD_SRC_XI, s_xi_name[src - PAD_SRC_XI], 10);
 +            fflush(stdout);
-         }
--        s_sdl_inited = 1;
-     }
--    memset(s_sdl_controllers, 0, sizeof(s_sdl_controllers));
--
--    /* Open any controllers already connected */
--    int num = SDL_NumJoysticks();
--    for (int i = 0; i < num && i < PAD_MAX_HOST_PORTS; i++) {
--        if (SDL_IsGameController(i)) {
--            s_sdl_controllers[i] = SDL_GameControllerOpen(i);
++        }
++    }
 +    for (int i = 0; i < PAD_MAX_HOST_PORTS; i++) s_sdl_port[i] = -1;
 +    for (int p = 0; p < PAD_MAX_HOST_PORTS; p++) {
 +        const int src = s_port_src[p];
@@ -13555,7 +13501,7 @@ index f2b4c11..18b5293 100644
      }
  }
  
--static void pad_shutdown_backend(void)
+-#endif /* PAD_BACKEND_SDL2 */
 +static SRWLOCK s_sdl_snapshot_lock = SRWLOCK_INIT;
 +static unsigned s_sdl_snapshot_guide;
 +static PadHostState s_sdl_snapshot[PAD_MAX_HOST_PORTS];
@@ -13565,12 +13511,7 @@ index f2b4c11..18b5293 100644
 +static int s_host_type[PAD_MAX_HOST_PORTS];     /* and its SDL type */
 +static char s_port_text[PAD_MAX_HOST_PORTS][PAD_SRC_NAME + 64];   /* for pad_host_report; snapshot lock */
 +static void pad_describe_ports(void)
- {
--    for (int i = 0; i < PAD_MAX_HOST_PORTS; i++) {
--        if (s_sdl_controllers[i]) {
--            SDL_GameControllerClose(s_sdl_controllers[i]);
--            s_sdl_controllers[i] = NULL;
--        }
++{
 +    static int was[PAD_MAX_HOST_PORTS], named;
 +    const int again = named != s_xi_named;
 +    named = s_xi_named;
@@ -13607,13 +13548,12 @@ index f2b4c11..18b5293 100644
 +        ReleaseSRWLockExclusive(&s_sdl_snapshot_lock);
 +        if (ready) { SetEvent((HANDLE)ready); ready = NULL; }
 +        Sleep(PAD_POLL_INTERVAL_MS);
-     }
++    }
 +    for (int i = 0; i < PAD_MAX_HOST_PORTS; i++) pad_sdl_effects(i, GetTickCount64(), 0);
 +    pad_xi_effects(GetTickCount64(), 0);
 +    return 0;
- }
- 
--#endif /* PAD_BACKEND_SDL2 */
++}
++
 +static int pad_sdl_dyn_read(void)
 +{
 +    static int started;
@@ -14069,7 +14009,68 @@ index f2b4c11..18b5293 100644
  void cellPad_poll(void)
  {
      if (s_pad_initialized) {
-@@ -516,6 +2719,25 @@ s32 cellPadGetData(u32 port_no, CellPadData* data_guest)
+@@ -502,6 +2705,60 @@ void cellPad_poll(void)
+  * were fixed.) These used to be redeclared here with a 64-bit address
+  * parameter, which conflicts with the header now that it is included. */
+ 
++/* PAD_LAG_TEST=<milestone>,<ms>,<mask>,<presses>,<file>: how long a button takes to the screen. From <ms> after
++ * that screen came up a button that turns the camera at once (the view behind) is held for 400 ms, <presses>
++ * times, 900 ms and a bit more apart so that it falls anywhere in a frame. The file gets, for each press and each
++ * release, when it happened and when the game first read it, in ms of the same clock as RSX_CAM_LOG's.
++ * scripts/test/input_delay.py puts the two together. A test only. */
++typedef struct { double at, read; int down; } PadLag;
++static PadLag* s_lag; static int s_lag_n, s_lag_want, s_lag_state; static u32 s_lag_bits; static char s_lag_path[260];
++static double pad_lag_ms(void)
++{
++#ifdef _WIN32
++    LARGE_INTEGER f, c;
++    QueryPerformanceFrequency(&f); QueryPerformanceCounter(&c);
++    return (double)c.QuadPart / (double)f.QuadPart * 1000.0;
++#else
++    return (double)GetTickCount64();
++#endif
++}
++static u32 pad_lag_mask(void)
++{
++    static char name[48]; static long long after; static double next;
++    if (s_lag_state < 0) return 0;
++    if (!s_lag_state) {
++        const char* e = getenv("PAD_LAG_TEST");
++        s_lag_state = e && sscanf(e, "%47[^,],%lld,%x,%d,%259[^\n]", name, &after, &s_lag_bits, &s_lag_want, s_lag_path) == 5 &&
++                      s_lag_want > 0 && (s_lag = (PadLag*)calloc((size_t)s_lag_want * 2u, sizeof *s_lag)) ? 1 : -1;
++        if (s_lag_state < 0) return 0;
++    }
++    if (s_lag_state == 1) {
++        if (pad_milestone_age_ms(name) < after) return 0;
++        s_lag_state = 2; next = pad_lag_ms() + 500.0;
++    }
++    const double now = pad_lag_ms();
++    if (now >= next) {
++        const int down = !(s_lag_n & 1);
++        if (s_lag_n >= s_lag_want * 2) { s_lag_state = -1; return 0; }
++        s_lag[s_lag_n].at = next; s_lag[s_lag_n].down = down; s_lag_n++;
++        next += down ? 400.0 : 900.0 + (double)(s_lag_n * 37 % 50);   /* 37 ms on each time: any place in a frame */
++    }
++    return s_lag_n & 1 ? s_lag_bits : 0u;
++}
++/* A report the game takes: the first one with the change in it. */
++static void pad_lag_read(u32 press)
++{
++    if (s_lag_state != 2 || !s_lag_n) return;
++    PadLag* r = &s_lag[s_lag_n - 1];
++    if (r->read > 0.0 || r->down != (press != 0)) return;
++    r->read = pad_lag_ms();
++    if (s_lag_n < s_lag_want * 2) return;
++    FILE* f = fopen(s_lag_path, "w");
++    for (int i = 0; f && i < s_lag_n; i++) fprintf(f, "%d %.3f %.3f\n", s_lag[i].down, s_lag[i].at, s_lag[i].read);
++    if (f) fclose(f);
++    fprintf(stderr, "[pad-lag] %d presses written to %s\n", s_lag_want, s_lag_path);
++}
++
+ s32 cellPadGetData(u32 port_no, CellPadData* data_guest)
+ {
+     { static int _once = 0;
+@@ -516,6 +2773,25 @@ s32 cellPadGetData(u32 port_no, CellPadData* data_guest)
      CellPadData _d; CellPadData* data = &_d;
      memset(data, 0, sizeof(CellPadData));
  
@@ -14095,7 +14096,15 @@ index f2b4c11..18b5293 100644
      /* Poll fresh state */
      pad_poll_backend();
  
-@@ -581,6 +2803,17 @@ skip_inject: ;
+@@ -562,6 +2838,7 @@ s32 cellPadGetData(u32 port_no, CellPadData* data_guest)
+         }
+     }
+ skip_inject: ;
++    const u32 lag_press = port_no == 0 ? pad_lag_mask() : 0u;
+ 
+     if (port_no >= PAD_MAX_HOST_PORTS || (!s_host_state[port_no].connected && port_no != 0)) {
+         goto emit;   /* data stays zeroed -> len=0 */
+@@ -581,6 +2858,17 @@ skip_inject: ;
          len = CELL_PAD_LEN_CHANGE_PRESS_ON;
  
      data->len = len;
@@ -14113,7 +14122,20 @@ index f2b4c11..18b5293 100644
      /* button[0] is reserved and 0 on hardware; button[1] carries the pad mode
       * in its high nibble (0x7) and len/2 in its low one. GH3 drops any packet
       * whose button[0] is non-zero -- with len (8) there, every press was
-@@ -610,7 +2843,7 @@ skip_inject: ;
+@@ -596,6 +2884,12 @@ skip_inject: ;
+     data->button[CELL_PAD_BTN_OFFSET_DIGITAL1] = (u16)(hs->buttons & 0xFF);
+     data->button[CELL_PAD_BTN_OFFSET_DIGITAL2] = (u16)((hs->buttons >> 8) & 0xFF);
+ 
++    if (lag_press) {
++        data->button[CELL_PAD_BTN_OFFSET_DIGITAL1] |= (u16)(lag_press & 0xFF);
++        data->button[CELL_PAD_BTN_OFFSET_DIGITAL2] |= (u16)((lag_press >> 8) & 0xFF);
++    }
++    if (port_no == 0 && data->len > 0) pad_lag_read(lag_press);
++
+     /* PAD_AUTOPRESS: headless bring-up input -- pulse CROSS then START every few
+      * seconds of polling so boot screens that wait for input advance without a
+      * human at the pad. Env-gated test scaffolding, off by default. */
+@@ -610,7 +2904,7 @@ skip_inject: ;
        } }
  
      /* PAD_SCRIPT="<sec>:<mask>,<sec>:<mask>,..." -- press a NAMED button at a
@@ -14122,7 +14144,7 @@ index f2b4c11..18b5293 100644
       * CROSS and START, which is enough to clear a "press start" screen but not
       * to navigate a menu: You Don't Know Jack needs DOWN to move off its name
       * field before CROSS means anything. Masks are CELL_PAD_CTRL_* packed as
-@@ -618,7 +2851,7 @@ skip_inject: ;
+@@ -618,7 +2912,7 @@ skip_inject: ;
       * LEFT 0x0080, RIGHT 0x0020, CROSS 0x4000, CIRCLE 0x2000, TRIANGLE 0x1000.
       * Legit input simulation on the same footing as PAD_AUTOPRESS/PAD_STICK. */
      { static int s_sc = -1;
@@ -14131,7 +14153,7 @@ index f2b4c11..18b5293 100644
        static unsigned long long t0 = 0;   /* not ULONGLONG: this builds on POSIX too */
        if (s_sc < 0) {
            s_sc = 0;
-@@ -626,32 +2859,33 @@ skip_inject: ;
+@@ -626,32 +2920,33 @@ skip_inject: ;
            if (e && *e) {
                s_sc = 1; t0 = GetTickCount64();
                const char* p = e;
@@ -14170,7 +14192,7 @@ index f2b4c11..18b5293 100644
                    if (!said[i]) { said[i] = 1;
                        printf("[cellPad] PAD_SCRIPT t=%.1fs press 0x%04X\n", ev[i].t, ev[i].mask); }
                }
-@@ -660,14 +2894,15 @@ skip_inject: ;
+@@ -660,14 +2955,15 @@ skip_inject: ;
  
      /* PAD_FILE=<path> -- closed-loop input. Each poll, if the file holds a
       * button mask (same encoding as PAD_SCRIPT), press it for a fixed number
@@ -14189,7 +14211,7 @@ index f2b4c11..18b5293 100644
       *                            # long hold; the default is 40)
       */
      { static int s_pf = -1; static char pf_path[512];
-@@ -691,7 +2926,8 @@ skip_inject: ;
+@@ -691,7 +2987,8 @@ skip_inject: ;
                    if (held_n > 0) { FILE* w = fopen(pf_path, "wb"); if (w) fclose(w); }
                }
            }
@@ -14199,7 +14221,7 @@ index f2b4c11..18b5293 100644
                data->button[CELL_PAD_BTN_OFFSET_DIGITAL1] |= (u16)(held_mask & 0xFF);
                data->button[CELL_PAD_BTN_OFFSET_DIGITAL2] |= (u16)((held_mask >> 8) & 0xFF); }
        } }
-@@ -714,7 +2950,7 @@ skip_inject: ;
+@@ -714,7 +3011,7 @@ skip_inject: ;
                   sscanf(e, "%d,%d,%d,%d,%lf,%lf", &a,&b,&c,&d,&s_from,&s_until);
                   s_v[0]=(unsigned char)a; s_v[1]=(unsigned char)b;
                   s_v[2]=(unsigned char)c; s_v[3]=(unsigned char)d; } }
@@ -14208,7 +14230,7 @@ index f2b4c11..18b5293 100644
                    hs->analog_rx = s_v[2]; hs->analog_ry = s_v[3];
                    hs->connected = 1; }
        /* PAD_SWEEP=<seconds per step>: walk the sticks through a fixed set of
-@@ -744,8 +2980,45 @@ skip_inject: ;
+@@ -744,8 +3041,45 @@ skip_inject: ;
                  fprintf(stderr, "[PADSWEEP] step %d: l=(%u,%u) r=(%u,%u)%c", k,
                          steps[k][0], steps[k][1], steps[k][2], steps[k][3], 10); } }
          } } }
@@ -14256,7 +14278,7 @@ index f2b4c11..18b5293 100644
      data->button[CELL_PAD_BTN_OFFSET_ANALOG_LEFT_X]  = hs->analog_lx;
      data->button[CELL_PAD_BTN_OFFSET_ANALOG_LEFT_Y]  = hs->analog_ly;
  
-@@ -781,8 +3054,16 @@ skip_inject: ;
+@@ -781,8 +3115,16 @@ skip_inject: ;
              { CELL_PAD_BTN_OFFSET_DIGITAL2, 0x08, CELL_PAD_BTN_OFFSET_PRESS_R1 },
              { CELL_PAD_BTN_OFFSET_DIGITAL2, 0x01, CELL_PAD_BTN_OFFSET_PRESS_L2 },
              { CELL_PAD_BTN_OFFSET_DIGITAL2, 0x02, CELL_PAD_BTN_OFFSET_PRESS_R2 } };
@@ -14274,7 +14296,7 @@ index f2b4c11..18b5293 100644
                  data->button[pm[k].off] = 255;
      }
  
-@@ -808,7 +3089,8 @@ emit:
+@@ -808,7 +3150,8 @@ emit:
       * call made that loop infinite: the main thread pegged one core inside
       * libpad and the title never got past its first rendered screen.
       *
@@ -14284,7 +14306,7 @@ index f2b4c11..18b5293 100644
       * after that until the next one arrives (pad_poll_backend sets the flag when
       * it actually re-polls, every PAD_POLL_INTERVAL_MS). That is what the
       * hardware does: a pad streams reports at a fixed rate whether or not
-@@ -821,14 +3103,6 @@ emit:
+@@ -821,14 +3164,6 @@ emit:
       * attack firing once.
       *
       * PAD_ALWAYS_CHANGE=1 restores the old always-a-packet behaviour. */
@@ -14299,7 +14321,7 @@ index f2b4c11..18b5293 100644
      {
          unsigned int ea = (unsigned int)(uintptr_t)data_guest;
          vm_write32((unsigned long long)ea + 0, (unsigned int)data->len);   /* len (s32) */
-@@ -866,8 +3140,8 @@ s32 cellPadGetInfo(CellPadInfo2* info)
+@@ -866,8 +3201,8 @@ s32 cellPadGetInfo(CellPadInfo2* info)
       * it ever finished booting. Both entry points describe the same hardware
       * and have to answer the same way. */
      u32 connected = 0;
@@ -14310,7 +14332,7 @@ index f2b4c11..18b5293 100644
  
      vm_write32(gaddr + 0x00, s_max_connect);
      vm_write32(gaddr + 0x04, connected);
-@@ -877,11 +3151,12 @@ s32 cellPadGetInfo(CellPadInfo2* info)
+@@ -877,11 +3212,12 @@ s32 cellPadGetInfo(CellPadInfo2* info)
       * Packed for 7 ports, status landed at 0x28 and GH3 -- which reads
       * info+0x208+port -- saw port 0 disconnected and never polled the pad. */
      for (u32 i = 0; i < CELL_PAD_MAX_PORT_NUM; i++) {
@@ -14328,7 +14350,7 @@ index f2b4c11..18b5293 100644
      }
      return CELL_OK;
  }
-@@ -903,12 +3178,26 @@ s32 cellPadGetInfo2(CellPadInfo2* info_guest)
+@@ -903,12 +3239,26 @@ s32 cellPadGetInfo2(CellPadInfo2* info_guest)
      info->max_connect = s_max_connect;
  
      u32 connected = 0;
@@ -14357,7 +14379,7 @@ index f2b4c11..18b5293 100644
              info->port_setting[i]      = s_port_setting[i];
              info->device_capability[i] = CELL_PAD_CAPABILITY_PS3_CONFORMITY
                                         | CELL_PAD_CAPABILITY_PRESS_MODE
-@@ -918,7 +3207,7 @@ s32 cellPadGetInfo2(CellPadInfo2* info_guest)
+@@ -918,7 +3268,7 @@ s32 cellPadGetInfo2(CellPadInfo2* info_guest)
              info->device_type[i]       = CELL_PAD_DEV_TYPE_STANDARD;
              connected++;
          } else {
@@ -14366,7 +14388,7 @@ index f2b4c11..18b5293 100644
          }
      }
      info->now_connect = connected;
-@@ -960,10 +3249,21 @@ s32 cellPadPeriphGetInfo(CellPadPeriphInfo* info_guest)
+@@ -960,10 +3310,21 @@ s32 cellPadPeriphGetInfo(CellPadPeriphInfo* info_guest)
  
      u32 connected = 0;
      for (u32 i = 0; i < s_max_connect && i < CELL_PAD_MAX_PORT_NUM; i++) {
@@ -14389,7 +14411,7 @@ index f2b4c11..18b5293 100644
              info->port_setting[i]      = s_port_setting[i];
              info->device_capability[i] = CELL_PAD_CAPABILITY_PS3_CONFORMITY
                                         | CELL_PAD_CAPABILITY_PRESS_MODE
-@@ -975,7 +3275,7 @@ s32 cellPadPeriphGetInfo(CellPadPeriphInfo* info_guest)
+@@ -975,7 +3336,7 @@ s32 cellPadPeriphGetInfo(CellPadPeriphInfo* info_guest)
              info->pclass_profile[i]    = 0;
              connected++;
          } else {
@@ -14398,7 +14420,7 @@ index f2b4c11..18b5293 100644
          }
      }
      info->now_connect = connected;
-@@ -985,7 +3285,7 @@ s32 cellPadPeriphGetInfo(CellPadPeriphInfo* info_guest)
+@@ -985,7 +3346,7 @@ s32 cellPadPeriphGetInfo(CellPadPeriphInfo* info_guest)
            vm_write32((unsigned long long)ea + _o, *(u32*)((char*)info + _o)); }
  
      { static int _n = 0;
@@ -14407,7 +14429,7 @@ index f2b4c11..18b5293 100644
            printf("[cellPad] PeriphGetInfo(max=%u now=%u) -> STANDARD class\n",
                   info->max_connect, connected); }
      return CELL_OK;
-@@ -1039,6 +3339,39 @@ s32 cellPadSetPressMode(u32 port_no, u32 mode)
+@@ -1039,6 +3400,39 @@ s32 cellPadSetPressMode(u32 port_no, u32 mode)
      return CELL_OK;
  }
  
@@ -14447,7 +14469,7 @@ index f2b4c11..18b5293 100644
  s32 cellPadGetCapabilityInfo(u32 port_no, CellPadCapabilityInfo* info)
  {
      if (!s_pad_initialized)
-@@ -1048,8 +3381,12 @@ s32 cellPadGetCapabilityInfo(u32 port_no, CellPadCapabilityInfo* info)
+@@ -1048,8 +3442,12 @@ s32 cellPadGetCapabilityInfo(u32 port_no, CellPadCapabilityInfo* info)
          return CELL_PAD_ERROR_INVALID_PARAMETER;
  
      u32 info_ea = (u32)(uintptr_t)info;
@@ -14462,7 +14484,7 @@ index f2b4c11..18b5293 100644
  
      /* Report standard DualShock 3 capabilities */
      vm_write32(info_ea, CELL_PAD_CAPABILITY_PS3_CONFORMITY
-@@ -1071,25 +3408,46 @@ s32 cellPadSetActDirect(u32 port_no, CellPadActParam* param)
+@@ -1071,25 +3469,46 @@ s32 cellPadSetActDirect(u32 port_no, CellPadActParam* param)
  
      param = GUEST_PTR(param, CellPadActParam*);
  
@@ -14522,7 +14544,7 @@ index f2b4c11..18b5293 100644
  #endif
  
      return CELL_OK;
-@@ -1106,3 +3464,81 @@ s32 cellPadClearBuf(u32 port_no)
+@@ -1106,3 +3525,81 @@ s32 cellPadClearBuf(u32 port_no)
      /* Nothing to clear in our implementation -- state is polled fresh */
      return CELL_OK;
  }
@@ -40899,10 +40921,10 @@ index 0000000..94fd7ff
 +}
 diff --git a/libs/video/d3d12/replay.inc b/libs/video/d3d12/replay.inc
 new file mode 100644
-index 0000000..91110c6
+index 0000000..9e8fa5c
 --- /dev/null
 +++ b/libs/video/d3d12/replay.inc
-@@ -0,0 +1,4926 @@
+@@ -0,0 +1,4927 @@
 +/* Part of rsx_d3d12_backend.c: a frame recorded and submitted: the replay. */
 +
 +static void render_frame(void)
@@ -41787,7 +41809,7 @@ index 0000000..91110c6
 +
 +    const u32 sc_w = s_out_on ? s_out_w : new_w;
 +    const u32 sc_h = s_out_on ? s_out_h : new_h;
-+    const UINT sc_flags = s_vrr.flagged ? DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING : 0;
++    const UINT sc_flags = (s_vrr.flagged ? DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING : 0u) | pic_queue_flag();
 +    fg_pace_join();
 +    HRESULT hr = s_d3d.swap_chain->lpVtbl->ResizeBuffers(
 +        s_d3d.swap_chain, FRAME_COUNT, sc_w, sc_h,
@@ -45702,6 +45724,7 @@ index 0000000..91110c6
 +        const int dl = hurry ? 0 : dl_on(fg_gen);
 +        const UINT first_sync = (fg_gen > 0 || hurry) ? 0u : dl && dl != 3 ? dl_sync(&s_dl) : (UINT)s_psync;
 +        const double cam_ready = FR->cam_i ? perf_now() * 1000.0 : 0.0;
++        pic_queue_wait(first_sync, fg_gen);
 +        scene_pace(hurry || !FR->paced ? 0.0f : FR->step_ms, first_sync, fg_gen);
 +        cam_log_shown(FR->cam_i, cam_ready);
 +        LARGE_INTEGER dl_t0 = {0};
@@ -52550,10 +52573,10 @@ index 0000000..7137388
 +
 diff --git a/libs/video/d3d12/textures.inc b/libs/video/d3d12/textures.inc
 new file mode 100644
-index 0000000..9fbc415
+index 0000000..ecde570
 --- /dev/null
 +++ b/libs/video/d3d12/textures.inc
-@@ -0,0 +1,2568 @@
+@@ -0,0 +1,2611 @@
 +/* Part of rsx_d3d12_backend.c: texture memory, uploads, write watch and the video memory budget. */
 +
 +/* ---- Placed textures and a staging ring (ported from Tourline Prologue Phase 221) ----
@@ -52588,7 +52611,7 @@ index 0000000..9fbc415
 +#define TEXH_PEND_MAX 8192
 +static struct { u32 heap, bank; u64 off, size; } s_texh_pend[TEXH_PEND_MAX];
 +static u32 s_texh_pend_n;
-+static struct { u64 placed, committed_fallback, heaps, released, pend_overflow; double heap_ms, place_ms; } s_texh_stat;
++static struct { u64 placed, committed_fallback, heaps, ahead, released, pend_overflow; double heap_ms, place_ms; } s_texh_stat;
 +static u64 texh_bytes(void)
 +{
 +    static u64 b = 0;
@@ -52601,6 +52624,50 @@ index 0000000..9fbc415
 +    if (n < 0) { const char* e = getenv("RSX_TEX_HEAP_MAX"); n = e ? atol(e) : 32; if (n < 1) n = 1; if (n > TEXH_MAX) n = TEXH_MAX; }
 +    return (u32)n;
 +}
++/* RSX_TEX_HEAP_AHEAD (1; 0: as before): the next block of texture memory is asked for by a thread of its own as soon
++ * as the last one runs low. Windows clears and maps it first, 0.2 to 10 ms, which was taken out of the picture
++ * being made. It is asked for at the same moment as before, so no more memory is held. */
++static HANDLE s_texh_want; static ID3D12Heap* volatile s_texh_spare; static volatile LONG s_texh_asked, s_texh_none;
++static void texh_desc(D3D12_HEAP_DESC* hd)
++{
++    memset(hd, 0, sizeof *hd);
++    hd->SizeInBytes = texh_bytes();
++    hd->Properties.Type = D3D12_HEAP_TYPE_DEFAULT;
++    hd->Alignment = D3D12_DEFAULT_RESOURCE_PLACEMENT_ALIGNMENT;
++    hd->Flags = D3D12_HEAP_FLAG_ALLOW_ONLY_NON_RT_DS_TEXTURES;
++}
++static DWORD WINAPI texh_thread(LPVOID arg)
++{
++    (void)arg;
++    for (;;) {
++        WaitForSingleObject(s_texh_want, INFINITE);
++        D3D12_HEAP_DESC hd; ID3D12Heap* h = NULL;
++        texh_desc(&hd);
++        /* No memory: nothing is offered from here on, and who needs it finds out itself. */
++        if (!s_device_lost && SUCCEEDED(s_d3d.device->lpVtbl->CreateHeap(s_d3d.device, &hd, &IID_ID3D12Heap, (void**)&h)) && h)
++            InterlockedExchangePointer((void* volatile*)&s_texh_spare, h);
++        else InterlockedExchange(&s_texh_none, 1);
++        InterlockedExchange(&s_texh_asked, 0);
++    }
++}
++/* Asks for one, or 0: who calls makes it itself. */
++static int texh_ahead(void)
++{
++    static int on = -1;
++    if (on < 0) {
++        const char* e = getenv("RSX_TEX_HEAP_AHEAD"); on = 0;
++        if (!(e && e[0] == '0') && (s_texh_want = CreateEventW(NULL, FALSE, FALSE, NULL))) {
++            HANDLE t = CreateThread(NULL, 64 * 1024, texh_thread, NULL, STACK_SIZE_PARAM_IS_A_RESERVATION, NULL);
++            if (t) { SetThreadPriority(t, THREAD_PRIORITY_BELOW_NORMAL); CloseHandle(t); on = 1; }
++        }
++    }
++    if (s_texh_none) return 0;
++    u32 live = 0;
++    for (u32 i = 0; i < s_texh_n; i++) live += s_texh[i].heap != NULL;
++    if (live >= texh_max()) return on;      /* no place for another */
++    if (on && !s_texh_spare && !InterlockedCompareExchange(&s_texh_asked, 1, 0)) SetEvent(s_texh_want);
++    return on;
++}
 +static int texh_new(void)
 +{
 +    if (s_texh_failed) return 0;
@@ -52609,13 +52676,12 @@ index 0000000..9fbc415
 +    for (u32 i = 0; i < s_texh_n; i++) { if (s_texh[i].heap) live++; else if (slot == s_texh_n) slot = i; }
 +    if (live >= texh_max() || slot >= TEXH_MAX) return 0;
 +    double t0 = perf_now();
-+    D3D12_HEAP_DESC hd = {0};
-+    hd.SizeInBytes = texh_bytes();
-+    hd.Properties.Type = D3D12_HEAP_TYPE_DEFAULT;
-+    hd.Alignment = D3D12_DEFAULT_RESOURCE_PLACEMENT_ALIGNMENT;
-+    hd.Flags = D3D12_HEAP_FLAG_ALLOW_ONLY_NON_RT_DS_TEXTURES;
++    D3D12_HEAP_DESC hd;
++    texh_desc(&hd);
 +    TexHeap* h = &s_texh[slot];
-+    if (FAILED(s_d3d.device->lpVtbl->CreateHeap(s_d3d.device, &hd, &IID_ID3D12Heap, (void**)&h->heap)) || !h->heap) {
++    h->heap = (ID3D12Heap*)InterlockedExchangePointer((void* volatile*)&s_texh_spare, NULL);
++    if (h->heap) s_texh_stat.ahead++;
++    else if (FAILED(s_d3d.device->lpVtbl->CreateHeap(s_d3d.device, &hd, &IID_ID3D12Heap, (void**)&h->heap)) || !h->heap) {
 +        h->heap = NULL; s_texh_failed = 1;
 +        fprintf(stderr, "[tex-heap] texture heap unavailable; committed textures kept\n");
 +        return 0;
@@ -52727,7 +52793,7 @@ index 0000000..9fbc415
 +                    s_texh_stat.placed++;
 +                    DRED_NAME(r, d.Alignment == 4096 ? "placed-4k texture" : "placed texture", d.Width, d.Height);
 +                    /* Keep a heap's worth of headroom so the next burst does not wait for CreateHeap. */
-+                    if (texh_free_total() < texh_bytes() && !s_vram_pressure) texh_new();
++                    if (texh_free_total() < texh_bytes() && !s_vram_pressure && (s_texh_spare || !texh_ahead())) texh_new();
 +                    s_texh_stat.place_ms += (perf_now() - t0) * 1000.;
 +                    return r;
 +                }
@@ -52841,10 +52907,10 @@ index 0000000..9fbc415
 +    ULONGLONG now = GetTickCount64();
 +    if (last && now - last < 5000) return;
 +    last = now;
-+    fprintf(stderr, "[tex-heap] placed %llu committed %llu released %llu heaps %llu (%.0f ms) place %.0f ms free %llu MB; "
++    fprintf(stderr, "[tex-heap] placed %llu committed %llu released %llu heaps %llu (%llu made ahead, %.0f ms) place %.0f ms free %llu MB; "
 +        "ring uploads %llu fallback %llu peak %llu KB\n",
 +        (unsigned long long)s_texh_stat.placed, (unsigned long long)s_texh_stat.committed_fallback,
-+        (unsigned long long)s_texh_stat.released, (unsigned long long)s_texh_stat.heaps, s_texh_stat.heap_ms,
++        (unsigned long long)s_texh_stat.released, (unsigned long long)s_texh_stat.heaps, (unsigned long long)s_texh_stat.ahead, s_texh_stat.heap_ms,
 +        s_texh_stat.place_ms, (unsigned long long)(texh_free_total() >> 20), (unsigned long long)s_tex_ring_stat.up,
 +        (unsigned long long)s_tex_ring_stat.fallback, (unsigned long long)(s_tex_ring_stat.peak >> 10));
 +}
@@ -55124,10 +55190,10 @@ index 0000000..9fbc415
 +
 diff --git a/libs/video/d3d12/upscale.inc b/libs/video/d3d12/upscale.inc
 new file mode 100644
-index 0000000..dc0807c
+index 0000000..eec9ea2
 --- /dev/null
 +++ b/libs/video/d3d12/upscale.inc
-@@ -0,0 +1,3180 @@
+@@ -0,0 +1,3199 @@
 +/* Part of rsx_d3d12_backend.c: motion vectors, upscalers, SMAA, ray tracing's inputs and Frame Generation, replay side. */
 +
 +/* ---- [mv] Camera motion vectors (DLSS step 2), replay side ----
@@ -57895,22 +57961,41 @@ index 0000000..dc0807c
 +}
 +static u32 s_pace_n, s_pace_late; static double s_pace_wait;
 +/* RSX_CAM_LOG, the end of a picture: when it was ready and when it was given to the screen; the file after the last. */
-+typedef struct { u32 frame; double ms, ready, shown, m[16]; float step; } CamLogRec;
++typedef struct { u32 frame; double ms, ready, shown, m[16]; float step; UINT pid; double sync; UINT sref, pref; } CamLogRec;
 +static CamLogRec* s_cam_r; static u32 s_cam_want; static char s_cam_path[260];
 +static void cam_log_shown(u32 i, double ready)
 +{
 +    if (!i || !s_cam_r) return;
 +    s_cam_r[i - 1u].ready = ready; s_cam_r[i - 1u].shown = perf_now() * 1000.0;
++    /* When the monitor took it: Windows says so for a picture some Presents back, by its number. */
++    DXGI_FRAME_STATISTICS fs = {0}; UINT last = 0; LARGE_INTEGER hz;
++    if (SUCCEEDED(s_d3d.swap_chain->lpVtbl->GetLastPresentCount(s_d3d.swap_chain, &last))) s_cam_r[i - 1u].pid = last + 1u;
++    if (SUCCEEDED(s_d3d.swap_chain->lpVtbl->GetFrameStatistics(s_d3d.swap_chain, &fs)) && fs.SyncQPCTime.QuadPart) {
++        QueryPerformanceFrequency(&hz);
++        for (u32 k = i; k-- > 0u && i - k < 16u;)
++            if (s_cam_r[k].pid == fs.PresentCount && !s_cam_r[k].sref) {
++                s_cam_r[k].sync = (double)fs.SyncQPCTime.QuadPart / (double)hz.QuadPart * 1000.0;
++                s_cam_r[k].sref = fs.SyncRefreshCount; s_cam_r[k].pref = fs.PresentRefreshCount;
++            }
++    }
 +    if (i < s_cam_want) return;
 +    FILE* f = fopen(s_cam_path, "w");
 +    for (u32 k = 0; f && k < s_cam_want; k++) {
 +        const CamLogRec* r = &s_cam_r[k];
 +        fprintf(f, "%u %.3f %.3f %.3f %.3f", r->frame, r->ms, r->ready, r->shown, r->step);
 +        for (int c = 0; c < 16; c++) fprintf(f, " %.12g", r->m[c]);
-+        fputc('\n', f);
++        fprintf(f, " %u %.3f %u %u\n", r->pid, r->sync, r->sref, r->pref);
 +    }
 +    if (f) fclose(f);
 +    fprintf(stderr, "[cam-log] %u pictures written to %s\n", s_cam_want, s_cam_path);
++}
++static void pic_queue_wait(UINT sync, int fg_gen)
++{
++    if (!s_pq_ready) return;
++    if (!sync || fg_gen > 0) { s_pq_on = 0; return; }
++    /* Pictures given away without asking left their turns behind: they are used up first. */
++    if (!s_pq_on) { for (int i = 0; i < 64 && WaitForSingleObject(s_pq_ready, 0) == WAIT_OBJECT_0; i++) ; s_pq_on = 1; return; }
++    WaitForSingleObject(s_pq_ready, 100);   /* a minimised window or a monitor that sleeps gives no turns */
 +}
 +static void scene_pace(float step_ms, UINT sync, int fg_gen)
 +{
@@ -58310,10 +58395,10 @@ index 0000000..dc0807c
 +/* ---- [fg] replay end ---- */
 diff --git a/libs/video/d3d12/window_device.inc b/libs/video/d3d12/window_device.inc
 new file mode 100644
-index 0000000..3edd313
+index 0000000..f716309
 --- /dev/null
 +++ b/libs/video/d3d12/window_device.inc
-@@ -0,0 +1,2022 @@
+@@ -0,0 +1,2046 @@
 +/* Part of rsx_d3d12_backend.c: the window, device and queue, frame resources and their waits, the start of a frame. */
 +
 +/* ---------------------------------------------------------------------------
@@ -59188,6 +59273,28 @@ index 0000000..3edd313
 +    void** api = NULL;
 +    return ga && ga(10600, (void**)&api) ? api : NULL;
 +}
++
++/* RSX_PICTURE_QUEUE (0): with vsync, how many finished pictures may wait for the monitor behind the one being
++ * shown. 0: as many as Windows takes, which is up to two with three buffers once the game makes them faster than the monitor
++ * shows them (Unlock FPS): each is a refresh between the wheel and the screen. 1 (to 3): the next picture is given away only when
++ * so few are left. The swap chain is made for it, so it cannot change while the game runs. Not with generated frames
++ * or variable refresh. */
++static HANDLE s_pq_ready; static int s_pq_on;
++static UINT pic_queue_flag(void)
++{
++    static int n = -1;
++    if (n < 0) { const char* e = getenv("RSX_PICTURE_QUEUE"); n = e ? atoi(e) : 0; if (n < 0 || s_vrr.requested) n = 0; if (n > 3) n = 3; }
++    return n ? DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT : 0u;
++}
++static void pic_queue_init(void)
++{
++    if (!pic_queue_flag()) return;
++    const char* e = getenv("RSX_PICTURE_QUEUE");
++    const int n = e ? atoi(e) : 1;
++    s_d3d.swap_chain->lpVtbl->SetMaximumFrameLatency(s_d3d.swap_chain, (UINT)(n > 3 ? 3 : n));
++    s_pq_ready = s_d3d.swap_chain->lpVtbl->GetFrameLatencyWaitableObject(s_d3d.swap_chain);
++    fprintf(stderr, "[picture-queue] at most %d picture(s) wait for the monitor%s%c", n > 3 ? 3 : n, s_pq_ready ? "" : ": not available", 10);
++}
 +static void rdoc_load(void)
 +{
 +    const char* e = getenv("RSX_RDOC_DLL"), *o = getenv("RSX_RDOC_OUT");
@@ -59371,6 +59478,7 @@ index 0000000..3edd313
 +
 +    IDXGISwapChain1* swap_chain1 = NULL;
 +    rsx_vrr_init(&s_vrr, factory);
++    sc_desc.Flags = pic_queue_flag();
 +    hr = rsx_vrr_create_chain(&s_vrr, factory, (IUnknown*)s_d3d.cmd_queue, s_d3d.hwnd, &sc_desc, &swap_chain1);
 +    vrr_publish(0);
 +    if (s_vrr.requested)
@@ -59395,6 +59503,7 @@ index 0000000..3edd313
 +        printf("[D3D12] ERROR: QueryInterface for SwapChain3 failed\n");
 +        return -1;
 +    }
++    pic_queue_init();
 +    hdr_colour_space();
 +
 +    s_d3d.frame_index = s_d3d.swap_chain->lpVtbl->GetCurrentBackBufferIndex(s_d3d.swap_chain);

@@ -1,5 +1,21 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-31, `perf/0.9.1-ports`, for 0.9.1: the Killzone 2 and 3 ports read once more (K2XPC 1.2.1, K3XPC 1.2.4, the notes of a fork by BevelTipDrip). Most of it is here already; what is new is measured first. New switches, none built or run yet: `RSX_TEX_HEAP_AHEAD`, `RSX_PICTURE_QUEUE`; tests `PAD_LAG_TEST`, `scripts/test/input_delay.py`, `scripts/diag/rdoc_hidden.py`.**
+
+- **Rules:** none of the three has a licence file. K2XPC's author wrote in its issue 49 that anybody may use it; ideas only are taken all the same, no code.
+- **To measure and maybe use:**
+  1. **Delay from the controller to the screen. Never measured in this project.** Their game had one finished picture standing in the line for good: without it 50 ms became 34 at 60 pictures a second. `PAD_LAG_TEST=<milestone>,<ms>,<mask>,<presses>,<file>` presses the view behind and notes when the game reads it; `RSX_CAM_LOG` now also has when the monitor took each picture; `input_delay.py` puts the two together, stage by stage.
+  2. **`RSX_PICTURE_QUEUE` (0: as before; 1 to 3):** with vsync and a game faster than the monitor (Unlock FPS) Windows holds up to two finished pictures, a refresh each. With 1 a picture is given away only when at most that many wait. Not with generated frames or variable refresh. Hypothesis until (1) shows it.
+  3. **What is drawn and never seen.** They leave out what lay behind something else two or three pictures ago: lowest 1% 169 to 216 at a wall, nothing in an open view, and things can come into view late. `rdoc_hidden.py` counts it in a frame capture, with its GPU time. Only worth more thought when a crowded race has a large share.
+  4. **`RSX_TEX_HEAP_AHEAD` (1; 0 as before):** the next 64 MB of texture memory is asked for by a thread of its own at the moment the picture's own thread used to ask. They measured 0.2 to 0.9 ms on a PC and 7 to 10 ms on a Steam Deck for each. `[tex-heap]` (`RSX_TEXUPSTAT=1`) says how many were made ahead and how long the others took.
+  5. **Sound programs as native code on the game's memory without copies** (their mixer: 60 to 6 us a job). About 0.3% of the CPU here, but the first thing heard on a weak PC. Later.
+- **Looked at and not needed:**
+  - *Limits of fragment operands* (their smoke fault): of the disc's 49,000 fragment programs those that decode cleanly use saturate only; the other codes are as rare as codes that do not exist.
+  - *Vertices kept in video memory:* here since `RSX_VRAM_FRAME`, only what is new is copied. *Written straight into it:* `RSX_GPU_UPLOAD`, still not measured, it needs a PC with Resizable BAR.
+  - *Late sound heard twice:* `AUDIO_CONCEAL`. *Loaders that sleep:* `GT5P_FAST_LOAD` and the entries on race loading. *Jumps chosen by `selb`:* `GT5P_SPU_WHOLE`, `SPU_IB_DIRECT`. *Threads that wait at a high priority with few CPUs:* `PS3_PPU_PRIO_REST`, `PS3_SOUND_FIRST`.
+  - *Waking all lanes at once:* ours have an event each. *Counters shared by busy threads:* only in diagnostics. *Link-time optimisation, AVX-512, pinned threads, more workers:* no gain for them.
+  - *Work for the pictures between two steps of the game's logic, every second frame for particles, sound rays:* parts of their game that ours does not have.
+
 **2026-12-31, `feature/0.9.0`: 0.9.0 with the #142 fixes, run together (`ac60b4cd`, 1440p, RTX 4060, i5-12400F).** No error or lost card in eight runs, pictures looked at: RT Full with DLSS Quality through all cameras on both versions (the mirror of the SLS's cockpit is right), Special Stage Route 5 with HDR on 01.04 and with four logical CPUs on 02.11 (lamps have their rays), 01.04's menus to the car page, the Ferrari 512BB's dealership page with RT.
 
 - **The start of a crowded Monza with RT Full is below 60 for about 25 s, with and without the new switches:** frames per 5 s 219 to 270 with them, 239 to 270 with all of them at `0` (one run each, warm). The first run, with 400 new pipelines in that stretch, had 175 to 216.
