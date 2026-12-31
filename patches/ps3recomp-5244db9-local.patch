@@ -45574,10 +45574,10 @@ index 0000000..834e02f
 +
 diff --git a/libs/video/d3d12/scene.inc b/libs/video/d3d12/scene.inc
 new file mode 100644
-index 0000000..acdc906
+index 0000000..63ee823
 --- /dev/null
 +++ b/libs/video/d3d12/scene.inc
-@@ -0,0 +1,1831 @@
+@@ -0,0 +1,1835 @@
 +/* Part of rsx_d3d12_backend.c: frames in flight; the 3D scene, jitter and motion vectors, walker side. */
 +
 +/* ---- [fif] RSX_FRAMES_IN_FLIGHT: replay a frame while the GPU still draws the one before ----
@@ -45665,6 +45665,7 @@ index 0000000..acdc906
 +    memset(s_fif_waits, 0, sizeof s_fif_waits); memset(s_fif_why, 0, sizeof s_fif_why);
 +}
 +static volatile u64 s_rt_gate_want; static double s_rt_t_gate;
++static double s_gpu_busy_ms, s_gpu_busy_max; static u32 s_gpu_busy_n;   /* the GPU's own time in the 5 s line */
 +static int rt_gate_on(void)
 +{
 +    static int on = -1;
@@ -45771,12 +45772,13 @@ index 0000000..acdc906
 +          LONG64 sb = InterlockedExchange64(&s_self_bytes, 0);
 +          LONG sr = InterlockedExchange(&s_self_resolved, 0);
 +          LONG ss = InterlockedExchange(&s_self_shared, 0), sg = InterlockedExchange(&s_self_again, 0);
-+          fprintf(stderr, "[present-thread] 5 s: %u frames; per frame replay %.2f ms, walker waited %.2f ms for it and %.2f ms for the GPU (first draw %.2f); caches: %d pipelines, %d vertex shaders; peaks vb %u KiB ib %u raw %u KiB draws %u; constant banks %.0f/%.0f per frame (%.0f KiB); self copies %.1f (%.0f MiB, %.1f resolved into the copy, %.1f shared, %.1f out of date) per frame; copy waits %.2f (%.2f ms; cube %u, full %u, short %u, no memory %u), replay copies %.2f per frame%c",
++          fprintf(stderr, "[present-thread] 5 s: %u frames; per frame replay %.2f ms, walker waited %.2f ms for it and %.2f ms for the GPU (first draw %.2f); caches: %d pipelines, %d vertex shaders; peaks vb %u KiB ib %u raw %u KiB draws %u; constant banks %.0f/%.0f per frame (%.0f KiB); self copies %.1f (%.0f MiB, %.1f resolved into the copy, %.1f shared, %.1f out of date) per frame; copy waits %.2f (%.2f ms; cube %u, full %u, short %u, no memory %u), replay copies %.2f per frame; GPU busy %.2f ms per frame (most %.2f)%c",
 +                  s_rt_n, 1e3 * s_rt_t_replay / n, 1e3 * s_rt_t_idle / n, 1e3 * s_rt_t_gpu / n, 1e3 * s_rt_t_gate / n,
 +                  s_d3d.vp_fp_n, s_d3d.vp_vs_n, s_peak_vb >> 10, s_peak_ib, s_peak_vraw >> 10, s_peak_draws,
 +                  s_vcb_copies / n, s_vcb_calls / n, (double)s_vcb_bytes / 1024.0 / n, (double)sc / n, (double)sb / n / 1048576.0, (double)sr / n, (double)ss / n, (double)sg / n,
 +                  s_copysnap_waits / n, 1e3 * s_copysnap_wait_s / n, s_copysnap_why[0], s_copysnap_why[1], s_copysnap_why[2], s_copysnap_why[3],
-+                  s_copysnap_replay / n, 10);
++                  s_copysnap_replay / n, s_gpu_busy_n ? s_gpu_busy_ms / s_gpu_busy_n : 0.0, s_gpu_busy_max, 10);
++          s_gpu_busy_ms = s_gpu_busy_max = 0.0; s_gpu_busy_n = 0;
 +          s_copysnap_waits = 0; s_copysnap_wait_s = 0; memset(s_copysnap_why, 0, sizeof s_copysnap_why); s_copysnap_replay = 0;
 +          fif_report();
 +          if (lkp_on()) {
@@ -45968,6 +45970,8 @@ index 0000000..acdc906
 +                const double ms = (double)(t[1] - t[0]) * 1000.0 / (double)s_gt_freq;
 +                g_rsx_gpu_ms_last = ms;
 +                g_rsx_gpu_ms_sum += ms;
++                s_gpu_busy_ms += ms; s_gpu_busy_n++;
++                if (ms > s_gpu_busy_max) s_gpu_busy_max = ms;
 +                if (ms > g_rsx_gpu_ms_max) g_rsx_gpu_ms_max = ms;
 +                g_rsx_gpu_n++;
 +            }
