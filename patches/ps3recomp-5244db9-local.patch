@@ -30734,10 +30734,10 @@ index 0000000..a2f56d1
 +
 diff --git a/libs/video/d3d12/draw_keys.inc b/libs/video/d3d12/draw_keys.inc
 new file mode 100644
-index 0000000..21f08dc
+index 0000000..fb56274
 --- /dev/null
 +++ b/libs/video/d3d12/draw_keys.inc
-@@ -0,0 +1,1179 @@
+@@ -0,0 +1,1202 @@
 +/* Part of rsx_d3d12_backend.c: the game's render state as pipeline keys; changes to its shaders' text. */
 +
 +/* --- Guest blend state -> packed PSO key ----------------------------------
@@ -30801,6 +30801,24 @@ index 0000000..21f08dc
 +    if (on < 0) { const char* e = getenv("RSX_CULL_FRONT_FACE_ALWAYS"); on = !(e && e[0] == '0'); }
 +    return on;
 +}
++/* RSX_CLIP_UNTESTED (off for now; =1 on; =3 follows GT5P_AB): the near and far planes also cut draws without a depth test, as
++ * the RSX does. A hit draws the car's shape into its damage picture with the distance from the hit as depth, and relies on
++ * those planes: without them the far side of the car is scratched too, worst where it is farthest (#142). Draws with a
++ * stencil test stay as they are: the menus' vector font (#83). RSX_CLIP_UNTESTED_LOG=1 lists the draws, once each. */
++static __attribute__((noinline)) int rsx_clip_untested(const rsx_state* st)
++{
++    static int on = -1, log; static u64 seen[256]; static int n;
++    if (on < 0) { on = ab_switch_parse(getenv("RSX_CLIP_UNTESTED"), 0); log = getenv("RSX_CLIP_UNTESTED_LOG") != NULL; }
++    if (log && n < 256) {
++        u32 zs, zo; memcpy(&zs, &st->viewport_scale[2], 4); memcpy(&zo, &st->viewport_offset[2], 4);
++        const u64 k = ((u64)st->shader_program << 32 | (st->surface_clip_w << 16 ^ st->surface_clip_h)) ^ (u64)zs << 9 ^ (u64)zo << 21 ^ (u64)st->stencil_test_enable << 60 ^ (u64)st->blend_enable << 61;
++        int i = 0; while (i < n && seen[i] != k) i++;
++        if (i == n) { seen[n++] = k;
++            fprintf(stderr, "[clip] frame %llu: program 0x%X into 0x%X %ux%u z %g+%g stencil %d blend %d control 0x%X%c", (unsigned long long)s_d3d.frame_count, st->shader_program,
++                    st->surface_color_offset[0], st->surface_clip_w, st->surface_clip_h, (double)st->viewport_scale[2], (double)st->viewport_offset[2], st->stencil_test_enable, st->blend_enable, st->zmin_max_control, 10); }
++    }
++    return on && !st->stencil_test_enable && ab_switch_eval(on);
++}
 +static u32 rsx_cull_key_game(const rsx_state* st)
 +{
 +    u32 dc = 0u;
@@ -30808,7 +30826,7 @@ index 0000000..21f08dc
 +        dc = 8u;
 +    } else if (st) {
 +        const u32 zc = st->zmin_max_control;
-+        if (!(zc & 1u) || (zc & 0x10u) || !st->depth_test_enable) dc = 8u;
++        if (!(zc & 1u) || (zc & 0x10u) || (!st->depth_test_enable && !rsx_clip_untested(st))) dc = 8u;
 +    }
 +    const u32 ff = (st && st->front_face == 0x0901u) ? 4u : 0u;         /* CCW */
 +    /* When culling is off, #30's inverted SV_IsFrontFace expects
@@ -30928,18 +30946,21 @@ index 0000000..21f08dc
 +    return none;
 +}
 +
-+/* RSX_FP_STATE=<hex program>[,<every nth draw>[,<from frame>]]: how the game draws with that fragment program, up to 60 draws: its tests, blending and
-+ * viewport, the textures of units 0 to 3 with a sum of their first 4 KB, and the constants written into the program. */
++/* RSX_FP_STATE=<hex program>[+<hex program>..][,<every nth draw>[,<from frame>]]: how the game draws with those fragment programs (up to 4), up to 60 draws: its tests, blending and
++ * viewport, the textures of units 0 to 3 with a sum of their first 4 KB, and the constants written into the program.
++ * RSX_FP_STATE_VC=<first>,<count>: that many vertex constants too. */
 +static void fp_state_log(const rsx_state* st)
 +{
-+    static u32 want = 1, nth = 1, from, seen, said;
-+    if (want == 1) { const char* e = getenv("RSX_FP_STATE"); want = e ? (u32)strtoul(e, NULL, 16) : 0;
++    static u32 want = 1, more[3], nth = 1, from, seen, said, vc0, vcn;
++    if (want == 1) { const char* e = getenv("RSX_FP_STATE"); char* q = NULL; want = e ? (u32)strtoul(e, &q, 16) : 0;
++                     for (int i = 0; i < 3 && q && *q == '+'; i++) more[i] = (u32)strtoul(q + 1, &q, 16);
++                     { const char* v = getenv("RSX_FP_STATE_VC"); if (v) sscanf(v, "%u,%u", &vc0, &vcn); if (vcn > 64 || vc0 + vcn > 468) vcn = 0; }
 +                     e = e ? strchr(e, ',') : NULL; if (e) nth = (u32)atoi(e + 1) ? (u32)atoi(e + 1) : 1;
 +                     e = e ? strchr(e + 1, ',') : NULL; if (e) from = (u32)atoi(e + 1); }
-+    if (!want || !st || st->shader_program != want || s_d3d.frame_count < from || seen++ % nth || said >= 60) return;
++    if (!want || !st || (st->shader_program != want && st->shader_program != more[0] && st->shader_program != more[1] && st->shader_program != more[2]) || !st->shader_program || s_d3d.frame_count < from || seen++ % nth || said >= 60) return;
 +    said++;
 +    fprintf(stderr, "[fp-state] frame %llu fp 0x%X into 0x%X (depth 0x%X) clip %ux%u vp %u,%u %ux%u z %g+%g | depth %d func 0x%X mask %d | alpha %d func 0x%X ref 0x%X | blend %d %X %X eq %X | stencil %d func %X ref %X mask %X | colour mask %X\n",
-+            (unsigned long long)s_d3d.frame_count, want, st->surface_color_offset[0], st->surface_zeta_offset, st->surface_clip_w, st->surface_clip_h,
++            (unsigned long long)s_d3d.frame_count, st->shader_program, st->surface_color_offset[0], st->surface_zeta_offset, st->surface_clip_w, st->surface_clip_h,
 +            st->viewport_x, st->viewport_y, st->viewport_w, st->viewport_h, (double)st->viewport_scale[2], (double)st->viewport_offset[2],
 +            st->depth_test_enable, st->depth_func, st->depth_mask, st->alpha_test_enable, st->alpha_func, st->alpha_ref,
 +            st->blend_enable, st->blend_sfactor, st->blend_dfactor, st->blend_equation,
@@ -30949,10 +30970,12 @@ index 0000000..21f08dc
 +        const rsx_texture_state* t = &st->textures[u];
 +        const u8* q = vm_base + cellGcmResolveLocated((t->format & 3u) == 1, t->offset); u32 sum = 0;
 +        for (int i = 0; i < 4096; i++) sum = sum * 31u + q[i];
-+        fprintf(stderr, "[fp-state]   t%d %s 0x%X format 0x%X rect 0x%X control 0x%X 0x%X 0x%X filter 0x%X bytes %08X: %02X%02X%02X%02X %02X%02X%02X%02X\n", u, (t->format & 3u) == 1 ? "local" : "main",
-+                t->offset, t->format, t->image_rect, t->control0, t->control1, t->control3, t->filter, sum, q[0], q[1], q[2], q[3], q[4], q[5], q[6], q[7]);
++        fprintf(stderr, "[fp-state]   t%d %s 0x%X format 0x%X rect 0x%X control 0x%X 0x%X 0x%X filter 0x%X address 0x%X border 0x%08X bytes %08X: %02X%02X%02X%02X %02X%02X%02X%02X\n", u, (t->format & 3u) == 1 ? "local" : "main",
++                t->offset, t->format, t->image_rect, t->control0, t->control1, t->control3, t->filter, t->address, t->border_color, sum, q[0], q[1], q[2], q[3], q[4], q[5], q[6], q[7]);
 +    }
-+    const u8* p = vm_base + cellGcmResolveLocated((want & 3u) == 1, want & ~3u);
++    for (u32 i = 0; i < vcn; i++) { const float* f = (const float*)&st->vertex_constants[vc0 + i][0]; fprintf(stderr, "[fp-state]   v%u %g %g %g %g\n", vc0 + i, (double)f[0], (double)f[1], (double)f[2], (double)f[3]); }
++    const u32 at = st->shader_program;
++    const u8* p = vm_base + cellGcmResolveLocated((at & 3u) == 1, at & ~3u);
 +    for (u32 o = 0, k = 0; o < 4096u; ) {
 +        u32 w[4];
 +        for (int i = 0; i < 4; i++) { const u8* b = p + o + 4 * i; w[i] = (u32)b[2] << 24 | (u32)b[3] << 16 | (u32)b[0] << 8 | b[1]; }
