@@ -1047,17 +1047,22 @@ static LONG s_flip_last_vbl = 0;
  * it. With this on it is shown when the walker has read its last command (the marker cellGcmSetPrepareFlip leaves). To
  * keep the pace even it waits until the time after the blank by which 19 of 20 of the last 128 pictures were ready. The game's own
  * flip ends the wait, so a picture is never shown later than without this. Not with Unlock FPS, where the game flips as soon as it
- * is done and the wait would hold it at 60, and not with the 30 FPS cap, which spaces the pictures itself. */
+ * is done and the wait would hold it at 60, and not with the 30 FPS cap, which spaces the pictures itself. When the renderer is
+ * not free at that time (heavy ray tracing) the picture is left to the game's flip, and so are the next 60 to 480. */
 extern "C" volatile int g_gcm_show_early;                     /* cellGcmSys.c */
 extern "C" int cellGcm_flip_is_early(void);
 extern "C" int cellGcm_flip_early_waiting(void);
+extern "C" int cellGcm_flip_early_leave(void);
+extern "C" int rsx_d3d12_replay_busy(void);
 extern "C" volatile long long g_ps3_vblank_q, g_ps3_vblank_period_q;
 extern "C" volatile int g_ps3_ab;                             /* spu_coherency.c: the state of a GT5P_AB test */
 extern "C" int g_gt5_patch_unlock_fps;                            /* gt5p_patches.cpp */
 static const int s_show_early = [] { const char* e = getenv("GT5P_SHOW_EARLY"); return e && *e ? atoi(e) : 1; }();
-static void show_early_pace(void)
+static int s_early_rest, s_early_rest_len = 60;                /* pictures without it, after the renderer was not free in time */
+/* 1: left to the game's own flip. */
+static int show_early_pace(void)
 {
-    if (s_show_early == 2 || !cellGcm_flip_early_waiting()) return;
+    if (!cellGcm_flip_early_waiting()) return 0;
     static unsigned char ring[128], count[64]; static unsigned n; static double qms;
     if (!qms) { LARGE_INTEGER f; QueryPerformanceFrequency(&f); qms = 1000.0 / (double)f.QuadPart; }
     LARGE_INTEGER q; QueryPerformanceCounter(&q);
@@ -1068,7 +1073,7 @@ static void show_early_pace(void)
     ring[n++ & 127] = (unsigned char)b; count[b]++;
     const unsigned have = n < 128 ? n : 128; unsigned seen = 0; int p = 0;
     while (p < 63 && (seen += count[p]) * 20 < have * 19) p++;
-    const double at = fmin((p + 1) * 0.5, period * 0.9);
+    const double at = s_show_early == 2 ? 0.0 : fmin((p + 1) * 0.5, period * 0.9);
     static HANDLE t = CreateWaitableTimerExW(nullptr, nullptr, 0x00000002 /* HIGH_RESOLUTION */, TIMER_ALL_ACCESS);
     while (cellGcm_flip_early_waiting()) {
         QueryPerformanceCounter(&q);
@@ -1078,6 +1083,13 @@ static void show_early_pace(void)
         if (!t || !SetWaitableTimer(t, &due, 0, nullptr, nullptr, FALSE)) break;
         WaitForSingleObject(t, 2);
     }
+    static int fine;
+    if (rsx_d3d12_replay_busy()) {
+        fine = 0; s_early_rest = s_early_rest_len; if (s_early_rest_len < 480) s_early_rest_len *= 2;
+        return cellGcm_flip_early_leave();
+    }
+    if (++fine > 240) { fine = 0; s_early_rest_len = 60; }
+    return 0;
 }
 
 /* 1: a held or newly reached flip may be presented now (it is taken). 0: no
@@ -1087,9 +1099,10 @@ static int flip_gate(int* hold)
 {
     *hold = 0;
     const unsigned n = flip_interval();
-    if (s_show_early) g_gcm_show_early = n == 1 && !g_gt5_patch_unlock_fps && (s_show_early != 3 || g_ps3_ab > 0);
+    if (s_show_early) g_gcm_show_early = n == 1 && !g_gt5_patch_unlock_fps && !s_early_rest && (s_show_early != 3 || g_ps3_ab > 0);
     if (!s_flip_held && !cellGcm_take_flip_pending()) return 0;
-    if (s_show_early && n == 1 && !s_flip_held && cellGcm_flip_is_early()) show_early_pace();
+    if (s_early_rest > 0 && !cellGcm_flip_is_early()) s_early_rest--;
+    if (s_show_early && n == 1 && !s_flip_held && cellGcm_flip_is_early() && show_early_pace()) return 0;
     if (n > 1 && (LONG)(s_vbl_total - s_flip_last_vbl) < (LONG)n) { s_flip_held = 1; *hold = 1; return 0; }
     s_flip_held = 0;
     s_flip_last_vbl = s_vbl_total;
