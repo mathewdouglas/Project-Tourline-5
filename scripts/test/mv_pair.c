@@ -40,6 +40,7 @@ static float* const PT[3] = { pt[0], pt[1], pt[2] };
 
 /* ---- made up cars ---- */
 static float cam[3];
+static u32 view[4] = { 0, 0, 1280, 720 };
 static void clip(MvObj* o)
 {
     float V[12]; memcpy(V, o->M, sizeof V);
@@ -51,10 +52,10 @@ static void add(int id, float x, float y, float z, float spin, u32 prog, u32 fp)
     MvObj* o = &now[nnow]; memset(o, 0, sizeof *o);
     const float c = cosf(spin), s = sinf(spin);
     const float M[12] = { 1, 0, 0, x, 0, c, -s, y, 0, s, c, z };
-    memcpy(o->M, M, sizeof M); o->ok = 1; o->prog = prog; o->fp = fp; o->vp[2] = 1280; o->vp[3] = 720; o->m_idx = -1; o->how = 5;
+    memcpy(o->M, M, sizeof M); o->ok = 1; o->prog = prog; o->fp = fp; memcpy(o->vp, view, 16); memcpy(o->pvp, view, 16); o->m_idx = -1; o->how = 5;
     clip(o); tn[nnow++] = id;
 }
-static int made_up(float speed, int cut, int late)
+static int made_up(float speed, int cut, int late, int mirror)      /* mirror: the view moves with the driver's head */
 {
     int bad[2] = { 0, 0 }, n = 0; float z = 0, spin = 0; MvPairFrame f = { 0 };
     nnow = nprev = 0;
@@ -64,6 +65,8 @@ static int made_up(float speed, int cut, int late)
         z += v * dt; spin += v * dt / 0.33f;
         cam[0] = 0.4f; cam[1] = 1.5f; cam[2] = z - 6.0f;
         f.scale_ok = 0;
+        u32 was_at[4]; memcpy(was_at, view, 16);
+        if (mirror) { view[0] = 1070u + (u32)(k * 7 % 9); view[1] = 173u + (u32)(k * 13 % 71); view[2] = 1280u - view[0]; view[3] = 148u + (u32)(k % 11); }
         for (int i = 0; i < 40; i++) add(1000 + i, 5.0f + (i & 1), 0, 4.0f * i, 0, 7, 70);      /* cones */
         for (int c = 0; c < 4; c++) {
             const float cx = c == 3 ? 9.0f : 3.0f * (c & 1), cz = z * (c == 3 ? 0.9f : 1.0f) + 7.0f * c, sp = spin * (c == 3 ? 0.9f : 1.0f);
@@ -77,6 +80,7 @@ static int made_up(float speed, int cut, int late)
         }
         for (u32 i = 0; i < nnow; i++) {
             MvObj* o = &now[i];
+            float d; if (mirror && nprev && mvp_view_near(o->vp, was_at, &d)) memcpy(o->pvp, was_at, 16);
             const int b = mv_pair_find(o, prev, nprev, PT, now, i, &f), a = nearest(o);
             if (k < 2) continue;
             int was = -1; for (u32 j = 0; j < nprev; j++) if (tp[j] == tn[i]) was = (int)j;
@@ -121,7 +125,7 @@ static int recorded(const char* path, int say)
         for (u32 i = 0; i < nnow; i++) {
             MvObj* o = &now[i]; u32 m[4]; memset(o, 0, sizeof *o);
             if (fread(m, 16, 1, f) != 1 || fread(o->vp, 16, 1, f) != 1 || fread(o->vz, 8, 1, f) != 1 || fread(o->C, 64, 1, f) != 1 || fread(o->M, 48, 1, f) != 1) goto end;
-            o->prog = m[0]; o->fp = m[1]; o->draws = m[2]; o->ok = (int)m[3]; o->m_idx = -1; o->how = 5;
+            memcpy(o->pvp, o->vp, 16); o->prog = m[0]; o->fp = m[1]; o->draws = m[2]; o->ok = (int)m[3]; o->m_idx = -1; o->how = 5;
         }
         if (h[1] != last + 1) nprev = 0;
         last = h[1]; frames++; parts += nnow; fr.scale_ok = 0;
@@ -153,9 +157,17 @@ int main(int c, char** v)
     int bad = 0;
     if (c > 1) return recorded(v[1], c > 2 ? atoi(v[2]) : 0);
     const float s[] = { 0.0f, 0.2f, 0.5f, 0.8f, 1.0f, 1.25f, 1.4f };
-    for (int i = 0; i < 7; i++) { bad += made_up(s[i], 0, 0); bad += made_up(s[i], 1, 1); }
+    for (int i = 0; i < 7; i++) { bad += made_up(s[i], 0, 0, 0); bad += made_up(s[i], 1, 1, 0); }
+    puts("in a cockpit's mirror:");
+    int mb = 0;
+    for (int i = 0; i < 7; i++) { mb += made_up(s[i], 0, 0, 1); mb += made_up(s[i], 1, 1, 1); }
+    {   /* one mirror is not another, and none is the road ahead */
+        const u32 ahead[4] = { 0, 0, 1280, 720 }, left[4] = { 10, 300, 200, 150 }, mid[4] = { 416, 63, 448, 129 }, right[4] = { 1076, 215, 203, 152 }, moved[4] = { 1070, 244, 209, 148 };
+        float d;
+        mb += 100 * (mvp_view_near(left, right, &d) + mvp_view_near(mid, right, &d) + mvp_view_near(right, ahead, &d) + mvp_view_near(ahead, right, &d) + mvp_view_near(mid, ahead, &d) + !mvp_view_near(moved, right, &d));
+    }
     /* a part that was not there before can only be guessed */
-    bad = bad > 3;
+    bad = bad > 3 || mb > 3;
     puts(bad ? "FAIL" : "PASS");
     return bad != 0;
 }

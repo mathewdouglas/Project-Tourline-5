@@ -5,6 +5,8 @@ versions follow [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.9.0] - 2027-01-01
+
 ### Added
 
 - **Your own race display (`01.04` and `2.11`):** move, resize or hide the map, dials, tires, fuel, times, the list of drivers and the rest, in `F1` > Race display. It changes while you race.
@@ -17,6 +19,13 @@ versions follow [SemVer](https://semver.org/).
 
 ### Fixed
 
+- **Street lamps glow as they should (#142).** Their rays were missing, and on 2.11 the glow was a box with hard edges. (`RSX_TEX_ALL_FORMATS=0` goes back)
+- **Door mirrors and other reflections are no longer black in the shade (#142).** (`RSX_REMAP_ALL_ZERO=0` goes back)
+- **No yellow-green outlines on badges, chrome and mirrors any more (#142).** (`RSX_ZS_LIVE=0` goes back)
+- **Cars throw shadows on themselves again,** such as the mirror's on the door, and the sun no longer shines through a car's floor (#142). (`RSX_DEPTH_PASS_KEEP=0` goes back)
+- **No more stair-shaped stripes of shade on the paint (#142).** (`RSX_POLY_OFFSET=0` goes back)
+- **Replays in 1080p and above:** no bright bands at the bottom and right edge, and the motion blur fades in instead of starting at a hard line (#142). (`RSX_RT_TALL=0`, `RSX_BLUR_SOFT=0` goes back)
+- **No black flash for each car when you take several gift cars at once (#142).** (`RSX_SPLIT_KEEP=0` goes back)
 - **Moza R9 and other direct drive wheels are found (#144):** Windows lists some as a joystick without "wheel" in the name, and they were passed over. Now Moza, Fanatec, Simucube, Simagic, Cammus and Asetek bases count as wheels (`PS3_WHEEL_MAKES=0` goes back). Not tried with a real R9 yet.
   When no wheel is found, `F1` > Wheel says what Windows lists instead.
 - **Linux (Wine): mods can be installed and the launcher can update itself (#143).** Both needed `tar.exe`, which Wine does not have; the launcher unpacks ZIPs itself there (`PT5_UNZIP=0` goes back, `1` always).
