@@ -1,5 +1,13 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-31, `fix/issue-142-0.9.0`, for 0.9.0: issue #142, point 1 (night lights with hard edges) is fixed on both versions: ten texture formats were read by the decoder but never given to a draw (`RSX_TEX_ALL_FORMATS`).**
+
+- **The cause:** the glow of a street lamp (program `0x5805941` on 02.11, `0x5806881` on 01.04) takes the angle of its rays from a 512x256 table in the format X16. The bind (`d3d12_bind_texture`) and the upload each had a list of formats, and X16 was in neither. A unit whose bind is refused keeps the texture of the draw before. On 02.11 that was a 64x64 piece of fence, so the glow became a box with stripes; on 01.04 it happened to be smooth and only the rays were missing. A leftover that changes with the draw before would also explain the flicker; that was not proved by itself.
+- **The fix, `RSX_TEX_ALL_FORMATS` (1; `0` as up to 0.8.13):** R5G6B5, A1R5G5B5 and its two relatives, A4R4G4B4, D8R8G8B8, X16, Y16_X16, its half-float form and X32_FLOAT are bound and uploaded. The channel order of the 16-bit and float ones is new in `rsx_texture_component_remap`.
+- **Seen, Special Stage Route 5, 1440p, the reporter's settings:** 02.11 with the switch at `0` has the boxes, with it on star-shaped rays on every lamp; 01.04 has the rays too, in the tunnel as well. `scripts/test/tex_formats.py` checks the lists and the channel order.
+- **What else was refused** (`RSX_TEXREJ=1`, a race at Route 5 and at Monza): two D8R8G8B8 textures of 4x34 and 5x47, not found in a picture. They are taken now. The depth formats in that log are taken by their own rule.
+- **Point 7 on 02.11:** no brighter steps at the bottom or the right edge in 14 pictures of a night replay with `RSX_RT_TALL`.
+
 **2026-12-31, `fix/issue-142-0.9.0`, for 0.9.0: issue #142, point 14 (yellow-green outlines) has a cause and a fix: the renderer never forgot a depth surface (`RSX_ZS_LIVE`). Point 4 is the door mirrors seen from the chase camera; their black glass is the game's own dark reflection cube as far as we can tell.**
 
 - **Point 14, the cause, read from a RenderDoc capture (02.11, 1440p, MSAA 2x, Tokyo R246, Civic Type R '97):** the green rim of the badge is one draw (event 5573) that reads the car's reflection cube. Bevels and chrome edges read its last level (1x1). That level of the upward face was (0.18, 0.83, 0.0); every other level and face was right. It had been made from the depth buffer's copy instead of the face's own 2x2 level.

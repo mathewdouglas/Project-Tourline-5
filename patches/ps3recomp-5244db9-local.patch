@@ -25678,10 +25678,10 @@ index c67a6ea..9ed35f3 100644
      info->availableModeCount = (u8)idx;
 diff --git a/libs/video/d3d12/callbacks.inc b/libs/video/d3d12/callbacks.inc
 new file mode 100644
-index 0000000..766072e
+index 0000000..b5fcffc
 --- /dev/null
 +++ b/libs/video/d3d12/callbacks.inc
-@@ -0,0 +1,3361 @@
+@@ -0,0 +1,3363 @@
 +/* Part of rsx_d3d12_backend.c: what the command walker calls: draws, clears, targets, vertices. */
 +
 +/* ---------------------------------------------------------------------------
@@ -28728,6 +28728,7 @@ index 0000000..766072e
 +    case 0x86: return ((w + 3) / 4) * ((h + 3) / 4) * 8;    /* DXT1 */
 +    case 0x87: case 0x88: return ((w + 3) / 4) * ((h + 3) / 4) * 16;  /* DXT23/45 */
 +    case 0x81: return w * h;                                 /* B8 */
++    case 0x82: case 0x83: case 0x84: case 0x94: case 0x97: case 0x9D:   /* packed 16-bit colours, X16 */
 +    case 0x8B: return w * h * 2;                             /* G8B8 */
 +    case 0x9A: return w * h * 8;                             /* W16Z16Y16X16 */
 +    default:   return w * h * 4;                             /* A8R8G8B8, depth */
@@ -28863,7 +28864,7 @@ index 0000000..766072e
 +     * does not take. Such a unit keeps whatever it held before. */
 +    { static int rj = -1; if (rj < 0) rj = getenv("RSX_TEXREJ") ? 1 : 0;
 +      if (rj && !(base_fmt == 0x81 || base_fmt == 0x85 || base_fmt == 0x8B ||
-+                  (base_fmt >= 0x86 && base_fmt <= 0x88) || base_fmt == 0x9A)) {
++                  (base_fmt >= 0x86 && base_fmt <= 0x88) || base_fmt == 0x9A || tex_more_format(base_fmt))) {
 +          static u32 seen[128]; static int ns = 0; int f = 0;
 +          u32 k = (unit << 24) ^ (format << 16) ^ (width << 4) ^ height;
 +          for (int i = 0; i < ns; i++) if (seen[i] == k) f = 1;
@@ -28879,6 +28880,7 @@ index 0000000..766072e
 +         base_fmt == 0x8B /* G8B8: LBP's font atlas */ ||
 +         (base_fmt >= 0x86 && base_fmt <= 0x88) /* DXT1/23/45 */ ||
 +         base_fmt == 0x9A /* W16Z16Y16X16 half-float: RTT intermediates */ ||
++         tex_more_format(base_fmt) /* X16, packed 16-bit and float ones */ ||
 +         (base_fmt >= 0x90 && base_fmt <= 0x93 && zb_on()) /* depth: a depth-only pass's buffer */)) {
 +        /* TEX_RESOLVE_AUTO=1: resolve through the page tables (local-page map
 +         * then IO table) instead of trusting the format's location bits. A
@@ -30724,10 +30726,10 @@ index 0000000..f6b3d73
 +
 diff --git a/libs/video/d3d12/draw_keys.inc b/libs/video/d3d12/draw_keys.inc
 new file mode 100644
-index 0000000..8ae202a
+index 0000000..235452b
 --- /dev/null
 +++ b/libs/video/d3d12/draw_keys.inc
-@@ -0,0 +1,1076 @@
+@@ -0,0 +1,1083 @@
 +/* Part of rsx_d3d12_backend.c: the game's render state as pipeline keys; changes to its shaders' text. */
 +
 +/* --- Guest blend state -> packed PSO key ----------------------------------
@@ -30852,7 +30854,7 @@ index 0000000..8ae202a
 +}
 +
 +/* RSX_FP_STATE=<hex program>[,<every nth draw>[,<from frame>]]: how the game draws with that fragment program, up to 60 draws: its tests, blending and
-+ * viewport, and the constants written into the program. */
++ * viewport, the textures of units 0 to 3 with a sum of their first 4 KB, and the constants written into the program. */
 +static void fp_state_log(const rsx_state* st)
 +{
 +    static u32 want = 1, nth = 1, from, seen, said;
@@ -30868,6 +30870,13 @@ index 0000000..8ae202a
 +            st->blend_enable, st->blend_sfactor, st->blend_dfactor, st->blend_equation,
 +            st->stencil_test_enable, st->stencil_func, st->stencil_ref, st->stencil_mask, st->color_mask);
 +    extern u32 cellGcmResolveLocated(int local, u32 offset);
++    for (int u = 0; u < 4; u++) {
++        const rsx_texture_state* t = &st->textures[u];
++        const u8* q = vm_base + cellGcmResolveLocated((t->format & 3u) == 1, t->offset); u32 sum = 0;
++        for (int i = 0; i < 4096; i++) sum = sum * 31u + q[i];
++        fprintf(stderr, "[fp-state]   t%d %s 0x%X format 0x%X rect 0x%X control 0x%X 0x%X 0x%X filter 0x%X bytes %08X: %02X%02X%02X%02X %02X%02X%02X%02X\n", u, (t->format & 3u) == 1 ? "local" : "main",
++                t->offset, t->format, t->image_rect, t->control0, t->control1, t->control3, t->filter, sum, q[0], q[1], q[2], q[3], q[4], q[5], q[6], q[7]);
++    }
 +    const u8* p = vm_base + cellGcmResolveLocated((want & 3u) == 1, want & ~3u);
 +    for (u32 o = 0, k = 0; o < 4096u; ) {
 +        u32 w[4];
@@ -40624,10 +40633,10 @@ index 0000000..94fd7ff
 +}
 diff --git a/libs/video/d3d12/replay.inc b/libs/video/d3d12/replay.inc
 new file mode 100644
-index 0000000..a012fd7
+index 0000000..32b6ab2
 --- /dev/null
 +++ b/libs/video/d3d12/replay.inc
-@@ -0,0 +1,4909 @@
+@@ -0,0 +1,4919 @@
 +/* Part of rsx_d3d12_backend.c: a frame recorded and submitted: the replay. */
 +
 +static void render_frame(void)
@@ -42504,9 +42513,10 @@ index 0000000..a012fd7
 +                 * zero -- GT5's irradiance cubes, so its cars drew black. */
 +                static int half_up = -1;
 +                if (half_up < 0) { const char* e = getenv("RSX_TEX_HALF_UPLOAD"); half_up = !(e && *e == '0'); }
++                const int more = tex_more_format(_bf);   /* RSX_TEX_ALL_FORMATS */
 +                if (dr->tex[_u].off &&
 +                    (_bf == 0x81 || _bf == 0x85 || _bf == 0x8B ||
-+                     (_bf >= 0x86 && _bf <= 0x88) || (half_up && _bf == 0x9A))) {
++                     (_bf >= 0x86 && _bf <= 0x88) || (half_up && _bf == 0x9A) || more)) {
 +                    double _tt = perf_on() ? perf_now() : 0.0;
 +                    int _cube = (dr_cubes16 & (1u << _u)) ? dr->tex[_u].cube : 0;
 +                    int ts = vp_upload_tex_slot(dr->tex[_u].off, dr->tex[_u].w,
@@ -42526,7 +42536,12 @@ index 0000000..a012fd7
 +                            (_bf == 0x87) ? DXGI_FORMAT_BC2_UNORM :
 +                            (_bf == 0x88) ? DXGI_FORMAT_BC3_UNORM :
 +                            (_bf == 0x9A) ? DXGI_FORMAT_R16G16B16A16_FLOAT :
-+                                            DXGI_FORMAT_R8_UNORM;
++                            (_bf == 0x94) ? DXGI_FORMAT_R16_UNORM :
++                            (_bf == 0x95) ? DXGI_FORMAT_R16G16_UNORM :
++                            (_bf == 0x9F) ? DXGI_FORMAT_R16G16_FLOAT :
++                            (_bf == 0x9C) ? DXGI_FORMAT_R32_FLOAT :
++                            (_bf == 0x81) ? DXGI_FORMAT_R8_UNORM :
++                                            DXGI_FORMAT_R8G8B8A8_UNORM;     /* the packed 16-bit colours, unpacked */
 +                        const UINT smap = (_bf == 0x81) ? 0x1000u
 +                                        : (_bf == 0x9A) ? (UINT)D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING
 +                                                        : rsx_remap_to_d3d(dr->tex[_u].ctrl1, _bf);
@@ -42543,10 +42558,14 @@ index 0000000..a012fd7
 +             * which renders as a solid black object. */
 +            { static int cap = -1, n = 0;
 +              if (cap < 0) { const char* e = getenv("TEX_BINDDBG"); cap = e ? atoi(e) : 0; }
-+              if (cap && n < cap && dr->tex[_u].set) { n++;
++              static u32 seen[64];          /* one line a format and program */
++              const u32 key = dr->fp_addr * 31u + (u32)_u * 7u + dr->tex[_u].fmt;
++              if (cap && n < cap && n < 64 && dr->tex[_u].set) for (int q = 0; q < n; q++) if (seen[q] == key) goto known;
++              if (cap && n < cap && dr->tex[_u].set) { if (n < 64) seen[n] = key; n++;
 +                fprintf(stderr, "[TEXBIND] null SRV unit=%d raw=0x%X off=0x%X %ux%u fmt=0x%02X%c",
 +                        _u, dr->tex[_u].raw, dr->tex[_u].off, dr->tex[_u].w,
-+                        dr->tex[_u].h, dr->tex[_u].fmt, 10); } }
++                        dr->tex[_u].h, dr->tex[_u].fmt, 10); }
++              known:; }
 +            POOL_EMIT_STATIC(NULL, DXGI_FORMAT_R8G8B8A8_UNORM,
 +                             D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING, 0, 1, 0,
 +                             DXGI_FORMAT_R8G8B8A8_UNORM);
@@ -48741,10 +48760,10 @@ index 0000000..4219a23
 +
 diff --git a/libs/video/d3d12/targets.inc b/libs/video/d3d12/targets.inc
 new file mode 100644
-index 0000000..3bded94
+index 0000000..5e47f51
 --- /dev/null
 +++ b/libs/video/d3d12/targets.inc
-@@ -0,0 +1,3481 @@
+@@ -0,0 +1,3496 @@
 +/* Part of rsx_d3d12_backend.c: the game's render targets, copies of them, constants and descriptors of a draw. */
 +
 +/* ---------------------------------------------------------------------------
@@ -48757,6 +48776,20 @@ index 0000000..3bded94
 + * RGBA8 for every RT (even half-float guest surfaces) keeps the existing
 + * PSO/RTV formats -- values clamp to [0,1], which demosaic's RGB data fits.
 + * -----------------------------------------------------------------------*/
++
++/* RSX_TEX_ALL_FORMATS (on; =0 as up to 0.8.13): the packed 16-bit colours,
++ * D8R8G8B8, X16, Y16_X16, its half-float form and X32_FLOAT are textures too. They were
++ * decoded, but neither the bind nor the upload took them: the unit kept the
++ * texture of the draw before, or read zero. GT5's street lamps take the angle
++ * of their rays from an X16 table, 512x256 (#142, point 1). `bf` is the format
++ * byte without LN and UN. */
++static int tex_more_format(u32 bf)
++{
++    static int on = -1;
++    if (on < 0) { const char* e = getenv("RSX_TEX_ALL_FORMATS"); on = !(e && *e == '0'); }
++    return on && (bf == 0x82 || bf == 0x83 || bf == 0x84 || bf == 0x97 || bf == 0x9D ||
++                  bf == 0x94 || bf == 0x95 || bf == 0x9C || bf == 0x9F || bf == 0x9E);
++}
 +
 +/* Snapshot the VP constant bank + viewport epilogue for one draw into its
 + * vp_cb slot. Runs at record time so every draw keeps the constants that
@@ -50097,7 +50130,8 @@ index 0000000..3bded94
 +{
 +    const u32 f = fmt & 0x9Fu;
 +    const u64 px = (u64)w * h;
-+    u64 n = f == 0x81u ? px : (f == 0x82u || f == 0x83u || f == 0x84u || f == 0x8Bu) ? px * 2u :
++    u64 n = f == 0x81u ? px : (f == 0x82u || f == 0x83u || f == 0x84u || f == 0x8Bu ||
++                                       f == 0x94u || f == 0x97u || f == 0x9Du) ? px * 2u :
 +            f == 0x86u ? px / 2u : (f == 0x87u || f == 0x88u) ? px : f == 0x9Au ? px * 8u : f == 0x9Bu ? px * 16u : px * 4u;
 +    return n > 0xFFFFFFFFull ? 0xFFFFFFFFu : (u32)n;
 +}
@@ -88014,7 +88048,7 @@ index 0000000..59040ca
 +}
 +#endif
 diff --git a/libs/video/rsx_texture_layout.c b/libs/video/rsx_texture_layout.c
-index 039ebb2..d5a5b51 100644
+index 039ebb2..9c96c22 100644
 --- a/libs/video/rsx_texture_layout.c
 +++ b/libs/video/rsx_texture_layout.c
 @@ -5,6 +5,9 @@
@@ -88290,7 +88324,25 @@ index 039ebb2..d5a5b51 100644
          u8* drow = d + (size_t)y * dst_pitch;
          for (u32 x = 0; x < w; x++) {
              const u8* s = tl->swizzled
-@@ -326,3 +545,92 @@ void rsx_texture_component_remap(u32 control1, u32 rsx_fmt, u8 out[4])
+@@ -313,7 +532,16 @@ void rsx_texture_component_remap(u32 control1, u32 rsx_fmt, u8 out[4])
+      * and the sampler presents them as {G,R,G,R}. */
+     static const u8 lanes_argb[4] = {3, 0, 1, 2};
+     static const u8 lanes_g8b8[4] = {1, 0, 1, 0};
+-    const u8* src2res = ((rsx_fmt & 0x9Fu) == 0x8Bu) ? lanes_g8b8 : lanes_argb;
++    /* The 16-bit pairs follow the same pattern: the half stored first at A and G, the other at R and B. X16 has no
++     * second half; those two lanes read 1. GT5 takes its street lamps' angle table (X16) through G. */
++    static const u8 lanes_x16[4]    = {0, RSX_REMAP_ONE, 0, RSX_REMAP_ONE};
++    static const u8 lanes_y16x16[4] = {0, 1, 0, 1};
++    static const u8 lanes_x32[4]    = {0, 0, 0, 0};
++    const u32 base = rsx_fmt & 0x9Fu;
++    const u8* src2res = base == 0x8Bu ? lanes_g8b8
++                      : base == 0x94u ? lanes_x16
++                      : base == 0x95u || base == 0x9Fu ? lanes_y16x16
++                      : base == 0x9Cu ? lanes_x32 : lanes_argb;
+ 
+     if (!(control1 & 0xFFFFu)) control1 = 0xAAE4u;   /* unset -> identity */
+ 
+@@ -326,3 +554,92 @@ void rsx_texture_component_remap(u32 control1, u32 rsx_fmt, u8 out[4])
                             : src2res[s];
      }
  }
