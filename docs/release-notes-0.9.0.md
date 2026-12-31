@@ -23,6 +23,7 @@ Your settings, saves and prepared shaders stay as they are. A few parts of the p
 - **Cars throw shadows on themselves again,** such as the mirror's on the door, and the sun no longer shines through a car's floor (#142).
 - **No more stair-shaped stripes of shade on the paint (#142).**
 - **Replays in 1080p and above:** no bright bands at the bottom and right edge, and the motion blur fades in instead of starting at a hard line (#142).
+- **Scratches stay on the side of the car that was hit (#142).** They used to show on the other side too.
 - **No black flash for each car when you take several gift cars at once (#142).**
 - **Moza R9 and other direct drive wheels are found (#144).** Windows lists some of them as a joystick, and they were passed over. Moza, Fanatec, Simucube, Simagic, Cammus and Asetek bases now count as wheels. We have no R9 to try it with. If no wheel is found, `F1` > Wheel says what Windows lists instead.
 - **Linux: mods can be installed and the launcher can update itself (#143).** Both needed a Windows tool that Wine does not have.
@@ -35,7 +36,7 @@ Your settings, saves and prepared shaders stay as they are. A few parts of the p
 - **A rare graphics error at a race start** (from 0.8.2, cause not known). If it happens to you, please send a debug report.
 - **15 FPS on the page before a race with Frame Generation, on an RX 570 (#120).** We could not reproduce it. If it happens to you, turn Frame Generation off, and please send a debug export: the log now has the graphics card's own time.
 - **Ray tracing on Full is heavy in dense forests**, such as the Nordschleife demo, and at true 4K. DLSS or FSR Quality helps most.
-- **Still open from #142:** car reflections in the windows of buildings, scratches seen on the far side of a car, and sound that starts late or drops out. We could not reproduce the first and the last.
+- **Still open from #142:** car reflections in the windows of buildings, and sound that starts late or drops out. We could not reproduce either.
 - **With ray tracing, white lines in a reflection can break into dashes.**
 - **At a low frame rate, text on signs can warp in generated frames.**
 - Ray tracing and upscalers do not run in two-player races.
@@ -56,6 +57,7 @@ Your settings, saves and prepared shaders stay as they are. A few parts of the p
 | Cars' own shadows | `RSX_DEPTH_PASS_KEEP=0` |
 | Stripes of shade | `RSX_POLY_OFFSET=0` |
 | Replays | `RSX_RT_TALL=0`, `RSX_BLUR_SOFT=0` |
+| Scratches | `RSX_CLIP_UNTESTED=0` |
 | Gift cars | `RSX_SPLIT_KEEP=0` |
 | More makes of wheel | `PS3_WHEEL_MAKES=0` |
 | Own ZIP reader | `PT5_UNZIP=0` |

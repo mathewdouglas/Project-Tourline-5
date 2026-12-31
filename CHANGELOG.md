@@ -25,6 +25,7 @@ versions follow [SemVer](https://semver.org/).
 - **Cars throw shadows on themselves again,** such as the mirror's on the door, and the sun no longer shines through a car's floor (#142). (`RSX_DEPTH_PASS_KEEP=0` goes back)
 - **No more stair-shaped stripes of shade on the paint (#142).** (`RSX_POLY_OFFSET=0` goes back)
 - **Replays in 1080p and above:** no bright bands at the bottom and right edge, and the motion blur fades in instead of starting at a hard line (#142). (`RSX_RT_TALL=0`, `RSX_BLUR_SOFT=0` goes back)
+- **Scratches stay on the side of the car that was hit (#142).** They used to show on the other side too. (`RSX_CLIP_UNTESTED=0` goes back)
 - **No black flash for each car when you take several gift cars at once (#142).** (`RSX_SPLIT_KEEP=0` goes back)
 - **Moza R9 and other direct drive wheels are found (#144):** Windows lists some as a joystick without "wheel" in the name, and they were passed over. Now Moza, Fanatec, Simucube, Simagic, Cammus and Asetek bases count as wheels (`PS3_WHEEL_MAKES=0` goes back). Not tried with a real R9 yet.
   When no wheel is found, `F1` > Wheel says what Windows lists instead.
