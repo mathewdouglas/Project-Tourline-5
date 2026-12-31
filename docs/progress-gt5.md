@@ -1,5 +1,18 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2027-01-01, `feature/0.9.1`, for 0.9.1: 02.11's slow first seconds are pipelines made for the first time; with them known a crowded start holds 60 with RT Full.**
+
+- **Three capped races** (02.11, Monza, 16 cars, bumper view, 1440p, DLSS Quality, both new ray tracing switches on), pictures per 5 s from the start:
+
+| Run | Pictures per 5 s | New pipelines (`learned`) |
+| --- | --- | --- |
+| RT Full, the first run after the one below | 313 302 301 300 301 | 13 |
+| RT Full again | 291 298 301 292 302 | 2 |
+| RT off, not raced with this cache for a while | 194 278 261 230 250 301 | 940 |
+
+- **With ray tracing on, the scene's pipelines are others** (it draws into more targets), so turning it on or off, like a change of the upscaler's mode, means one slow race while they are built. In the RT-off run the replay's `pipeline` stage was 5.4 to 6.0 ms, against 2 to 2.7. The processor was full for part of that run and other programs took up to 40% of it, so its FPS are too low by an unknown amount.
+- **Not done, an idea for 0.9.1:** when such a setting changes, make the known race set again for the new targets while the menus are open. What it takes, and whether the members can be carried over, is not looked at yet.
+
 **2027-01-01, `feature/0.9.1`, for 0.9.1: both ray tracing changes together: 19% more FPS in the first 15 s of a crowded race, 11% over 35 s.**
 
 - **Six uncapped races in turn** (01.04, Monza, 16 cars, bumper view, 1440p, RT Full, DLSS Quality, the same exe, `RSX_RT_LIST_OWN` and `RSX_RT_MASK_FAST` both `0` or both `1`), pictures per 5 s from the start:
