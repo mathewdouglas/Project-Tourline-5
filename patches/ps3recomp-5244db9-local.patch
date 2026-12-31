@@ -25678,10 +25678,10 @@ index c67a6ea..9ed35f3 100644
      info->availableModeCount = (u8)idx;
 diff --git a/libs/video/d3d12/callbacks.inc b/libs/video/d3d12/callbacks.inc
 new file mode 100644
-index 0000000..37519a9
+index 0000000..8a87fb4
 --- /dev/null
 +++ b/libs/video/d3d12/callbacks.inc
-@@ -0,0 +1,3365 @@
+@@ -0,0 +1,3370 @@
 +/* Part of rsx_d3d12_backend.c: what the command walker calls: draws, clears, targets, vertices. */
 +
 +/* ---------------------------------------------------------------------------
@@ -25825,6 +25825,11 @@ index 0000000..37519a9
 +     * still use the colour substitute above. RSX_DEPTH_KEEP=0: legacy path. */
 +    { const rsx_state* st = s_d3d.current_rsx_state;
 +      u32 real_flags = depth_clear_flags(st, flags);
++      /* A clear leaves those bits alone too, which Direct3D's cannot. RSX_STENCIL_LOG=1 says so when the game asks for it. */
++      if ((real_flags & 2u) && st->stencil_keep) {
++          static int log = -1, n; if (log < 0) log = getenv("RSX_STENCIL_LOG") != NULL;
++          if (log && n < 40) { n++; fprintf(stderr, "[stencil] frame %llu: clear flags 0x%X to 0x%X writes only 0x%X, zeta 0x%X%c", (unsigned long long)s_d3d.frame_count, flags, stencil, ~st->stencil_keep & 0xFFu, st->surface_zeta_offset, 10); }
++      }
 +      if (depth_keep_on() && real_flags && FR->draw_count < s_draw_cap) {
 +          u32 zw = 0, zh = 0, zm[3] = {0, 0, 0};
 +          u32 zrt = current_rt_off(&zw, &zh, zm);
@@ -30729,10 +30734,10 @@ index 0000000..a2f56d1
 +
 diff --git a/libs/video/d3d12/draw_keys.inc b/libs/video/d3d12/draw_keys.inc
 new file mode 100644
-index 0000000..59b91b1
+index 0000000..21f08dc
 --- /dev/null
 +++ b/libs/video/d3d12/draw_keys.inc
-@@ -0,0 +1,1160 @@
+@@ -0,0 +1,1179 @@
 +/* Part of rsx_d3d12_backend.c: the game's render state as pipeline keys; changes to its shaders' text. */
 +
 +/* --- Guest blend state -> packed PSO key ----------------------------------
@@ -30855,7 +30860,7 @@ index 0000000..59b91b1
 +    return !s && !n ? 0u : (u32)(s & 0xFF) << 8 | (u32)(n + POFS_BIAS_MAX) << 16;
 +}
 +static inline float pofs_factor_of(u32 k) { return (float)(signed char)(k >> 8 & 0xFFu) / 8.0f; }
-+static inline int pofs_bias_of(u32 k) { return k >> 8 ? (int)(k >> 16 & 31u) - POFS_BIAS_MAX : 0; }
++static inline int pofs_bias_of(u32 k) { return k & 0x1FFF00u ? (int)(k >> 16 & 31u) - POFS_BIAS_MAX : 0; }
 +/* The bias the pipeline does not have, as a share of the depth range (24 bits). */
 +static float pofs_shift(float bias) { return !(fabsf(bias) < 1.0e9f) || pofs_small(bias) ? 0.0f : bias / 16777216.0f; }
 +/* The pipelines made before a race (disc_race.inc) are for the default. */
@@ -30868,6 +30873,24 @@ index 0000000..59b91b1
 +}
 +static float pofs_steps(const rsx_state* st) { return st->poly_offset_bias * 0.5f; }
 +static float rsx_pofs_shift(const rsx_state* st) { return st->poly_offset_fill && pofs_on() ? pofs_shift(pofs_steps(st)) : 0.0f; }
++/* RSX_STENCIL_KEEP (on; =0 as up to 0.8.13; =3 follows GT5P_AB): the game's stencil write mask, which was never read: each
++ * draw that wrote one bit of the stencil buffer wiped the others (#142). The bits to leave alone are 24 to 31 of the cull
++ * key. RSX_STENCIL_LOG=1 lists how the game uses the stencil buffer, once each. */
++static __attribute__((noinline)) u32 rsx_stencil_keep_key(const rsx_state* st)
++{
++    static int on = -1, log; static u64 seen[128]; static int n;
++    if (on < 0) { on = ab_switch_parse(getenv("RSX_STENCIL_KEEP"), 1); log = getenv("RSX_STENCIL_LOG") != NULL; }
++    if (log && n < 128) {
++        const u64 k = (u64)st->shader_program << 32 ^ (u64)st->stencil_keep << 24 ^ (st->stencil_ref & 0xFFu) << 16 ^ (st->stencil_mask & 0xFFu) << 8 ^ (st->stencil_func & 7u) ^ st->stencil_op_zpass << 3;
++        int i = 0; while (i < n && seen[i] != k) i++;
++        if (i == n) { seen[n++] = k;
++            fprintf(stderr, "[stencil] frame %llu: func 0x%X ref 0x%X read 0x%X write 0x%X ops 0x%X 0x%X 0x%X colour 0x%X depth %d/%d zeta 0x%X target %u program 0x%X%c", (unsigned long long)s_d3d.frame_count,
++                    st->stencil_func, st->stencil_ref, st->stencil_mask, ~st->stencil_keep & 0xFFu, st->stencil_op_fail, st->stencil_op_zfail, st->stencil_op_zpass,
++                    st->color_mask, st->depth_test_enable, st->depth_mask, st->surface_zeta_offset, st->color_target, st->shader_program, 10); }
++    }
++    return on && ab_switch_eval(on) ? st->stencil_keep << 24 : 0u;
++}
++static inline u8 stencil_write_of(u32 k) { return (u8)~(k >> 24); }
 +static __attribute__((noinline)) u32 rsx_pofs_key(const rsx_state* st)
 +{
 +    static int log = -1; static struct { u32 k, fp; } seen[64]; static int n;
@@ -30888,6 +30911,7 @@ index 0000000..59b91b1
 +{
 +    u32 k = rsx_cull_key_game(st);
 +    if (__builtin_expect(st && st->poly_offset_fill, 0)) k |= rsx_pofs_key(st);
++    if (__builtin_expect(st && st->stencil_test_enable, 0)) k |= rsx_stencil_keep_key(st);
 +    if (__builtin_expect(!st || !RSX_KEPT_FACING_IS(st->index_array_dma), 1)) return k;
 +    const u32 job = rsx_kept_culls(st);
 +    if (!job || (k & 1u)) return k;
@@ -34040,7 +34064,7 @@ index 0000000..cff103e
 + * preparation thread, and the walker goes on. */
 diff --git a/libs/video/d3d12/pipeline_lookup.inc b/libs/video/d3d12/pipeline_lookup.inc
 new file mode 100644
-index 0000000..9411dc4
+index 0000000..b3cebc1
 --- /dev/null
 +++ b/libs/video/d3d12/pipeline_lookup.inc
 @@ -0,0 +1,2920 @@
@@ -36471,7 +36495,7 @@ index 0000000..9411dc4
 +        so.StencilPassOp      = (D3D12_STENCIL_OP)((stencil >> 13) & 0xF);
 +        pd.DepthStencilState.StencilEnable    = TRUE;
 +        pd.DepthStencilState.StencilReadMask  = (UINT8)((stencil >> 17) & 0xFF);
-+        pd.DepthStencilState.StencilWriteMask = 0xFF;
++        pd.DepthStencilState.StencilWriteMask = stencil_write_of(cull);
 +        pd.DepthStencilState.FrontFace = so;
 +        pd.DepthStencilState.BackFace  = so;
 +        /* With the guest's depth test off every fragment reaches the pass op;
@@ -61100,7 +61124,7 @@ index 0000000..c9b473c
 +#endif /* _WIN32 */
 +#endif /* RSX_ASYNC_PREP_H */
 diff --git a/libs/video/rsx_commands.c b/libs/video/rsx_commands.c
-index d8506de..95b81c0 100644
+index d8506de..263ea50 100644
 --- a/libs/video/rsx_commands.c
 +++ b/libs/video/rsx_commands.c
 @@ -15,10 +15,17 @@
@@ -61232,7 +61256,15 @@ index d8506de..95b81c0 100644
      memset(state, 0, sizeof(rsx_state));
      /* RSX reset value for the constant vertex attributes is (0,0,0,1); a zeroed
       * struct would leave w at 0. */
-@@ -72,6 +173,7 @@ void rsx_state_init(rsx_state* state)
+@@ -59,7 +160,6 @@ void rsx_state_init(rsx_state* state)
+     state->viewport_w = 1280;
+     state->viewport_h = 720;
+     state->clip_min = 0.0f;
+-    state->clip_max = 1.0f;
+ 
+     /* Default scissor */
+     state->scissor_w = 4096;
+@@ -72,6 +172,7 @@ void rsx_state_init(rsx_state* state)
      /* Default cull */
      state->cull_face = 1; /* BACK */
      state->front_face = 0; /* CW */
@@ -61240,7 +61272,7 @@ index d8506de..95b81c0 100644
  
      /* Default color mask: all channels writable (A|R|G|B) */
      state->color_mask = 0x01010101;
-@@ -109,10 +211,32 @@ void rsx_state_init(rsx_state* state)
+@@ -109,10 +210,32 @@ void rsx_state_init(rsx_state* state)
   * Method processing
   * -----------------------------------------------------------------------*/
  
@@ -61273,7 +61305,7 @@ index d8506de..95b81c0 100644
          state->surface_format = data;
          state->surface_dirty = 1;
          return 0;
-@@ -152,7 +276,7 @@ static int process_surface_method(rsx_state* state, u32 method, u32 data)
+@@ -152,7 +275,7 @@ static int process_surface_method(rsx_state* state, u32 method, u32 data)
          state->surface_dirty = 1;
          return 0;
      case NV4097_SET_SURFACE_COLOR_TARGET:
@@ -61282,7 +61314,7 @@ index d8506de..95b81c0 100644
              fprintf(stderr, "[RSXCT] color_target=0x%X offA=0x%X offB=0x%X offC=0x%X offD=0x%X%s",
                      data, state->surface_color_offset[0], state->surface_color_offset[1],
                      state->surface_color_offset[2], state->surface_color_offset[3], "\n"); }
-@@ -199,6 +323,7 @@ static int process_texture_method(rsx_state* state, u32 method, u32 data)
+@@ -199,6 +322,7 @@ static int process_texture_method(rsx_state* state, u32 method, u32 data)
      if (unit >= RSX_MAX_TEXTURES)
          return -1;
  
@@ -61290,7 +61322,7 @@ index d8506de..95b81c0 100644
      rsx_texture_state* tex = &state->textures[unit];
  
      switch (reg) {
-@@ -208,14 +333,21 @@ static int process_texture_method(rsx_state* state, u32 method, u32 data)
+@@ -208,14 +332,21 @@ static int process_texture_method(rsx_state* state, u32 method, u32 data)
      case 0x04: /* TEXTURE_FORMAT */
          tex->format = data;
          break;
@@ -61314,7 +61346,7 @@ index d8506de..95b81c0 100644
          break;
      case 0x14: /* TEXTURE_FILTER (bias, min/mag filter) */
          tex->filter = data;
-@@ -247,6 +379,7 @@ static int process_vertex_texture_method(rsx_state* state, u32 method, u32 data)
+@@ -247,6 +378,7 @@ static int process_vertex_texture_method(rsx_state* state, u32 method, u32 data)
      if (unit >= RSX_MAX_VERTEX_TEXTURES)
          return -1;
  
@@ -61322,7 +61354,7 @@ index d8506de..95b81c0 100644
      rsx_texture_state* tex = &state->vertex_textures[unit];
  
      switch (reg) {
-@@ -274,6 +407,7 @@ static int process_texture_control3(rsx_state* state, u32 method, u32 data)
+@@ -274,6 +406,7 @@ static int process_texture_control3(rsx_state* state, u32 method, u32 data)
      u32 unit = (method - NV4097_SET_TEXTURE_CONTROL3) / 4;
      if (unit >= RSX_MAX_TEXTURES)
          return -1;
@@ -61330,7 +61362,7 @@ index d8506de..95b81c0 100644
      state->textures[unit].control3 = data;
      state->textures[unit].dirty = 1;
      state->texture_dirty = 1;
-@@ -292,6 +426,7 @@ static int process_vertex_attrib_method(rsx_state* state, u32 method, u32 data)
+@@ -292,6 +425,7 @@ static int process_vertex_attrib_method(rsx_state* state, u32 method, u32 data)
      if (method >= NV4097_SET_VERTEX_DATA_ARRAY_FORMAT &&
          method < NV4097_SET_VERTEX_DATA_ARRAY_FORMAT + RSX_MAX_VERTEX_ATTRIBS * 4) {
          u32 index = (method - NV4097_SET_VERTEX_DATA_ARRAY_FORMAT) / 4;
@@ -61338,7 +61370,7 @@ index d8506de..95b81c0 100644
          rsx_vertex_attrib* attr = &state->vertex_attribs[index];
  
          /*
-@@ -320,6 +455,7 @@ static int process_vertex_attrib_method(rsx_state* state, u32 method, u32 data)
+@@ -320,6 +454,7 @@ static int process_vertex_attrib_method(rsx_state* state, u32 method, u32 data)
      if (method >= NV4097_SET_VERTEX_DATA_ARRAY_OFFSET &&
          method < NV4097_SET_VERTEX_DATA_ARRAY_OFFSET + RSX_MAX_VERTEX_ATTRIBS * 4) {
          u32 index = (method - NV4097_SET_VERTEX_DATA_ARRAY_OFFSET) / 4;
@@ -61346,7 +61378,7 @@ index d8506de..95b81c0 100644
          state->vertex_attribs[index].offset = data;
          state->vertex_dirty = 1;
          return 0;
-@@ -332,14 +468,655 @@ static int process_vertex_attrib_method(rsx_state* state, u32 method, u32 data)
+@@ -332,14 +467,655 @@ static int process_vertex_attrib_method(rsx_state* state, u32 method, u32 data)
   * Main method dispatch
   * -----------------------------------------------------------------------*/
  
@@ -62006,7 +62038,7 @@ index d8506de..95b81c0 100644
      /* Back-end write label / semaphore (cellGcmSetWriteBackEndLabel): the RSX
       * writes a value to a report/label the CPU polls for CPU<->RSX sync (double
       * buffering). Real hardware DOES this; without it the game's frame-fence
-@@ -354,7 +1131,20 @@ int rsx_process_method(rsx_state* state, u32 method, u32 data)
+@@ -354,7 +1130,20 @@ int rsx_process_method(rsx_state* state, u32 method, u32 data)
  
      { static u32 s_sem_off = 0;
        if (method == 0x1D6C) { s_sem_off = data; return 0; }
@@ -62027,7 +62059,7 @@ index d8506de..95b81c0 100644
          extern void vm_write32(uint32_t a, uint32_t v);
          /* The RSX back-end semaphore write swaps bytes 0<->2 of the value (hw
           * quirk); libgcm's cellGcmSetWriteBackEndLabel PRE-swaps to compensate
-@@ -364,13 +1154,45 @@ int rsx_process_method(rsx_state* state, u32 method, u32 data)
+@@ -364,13 +1153,45 @@ int rsx_process_method(rsx_state* state, u32 method, u32 data)
           * 0x00010000 != 1 and spun forever (gcm/cube sample hang after init).
           * Apply the same swap the hardware does so the pre-swap cancels out. */
          u32 val = (data & 0xff00ff00u) | ((data >> 16) & 0xffu) | ((data & 0xffu) << 16);
@@ -62076,7 +62108,7 @@ index d8506de..95b81c0 100644
          return 0;
        } }
      if ((method >= 0x200 && method <= 0x23C) ||
-@@ -415,289 +1237,179 @@ int rsx_process_method(rsx_state* state, u32 method, u32 data)
+@@ -415,289 +1236,183 @@ int rsx_process_method(rsx_state* state, u32 method, u32 data)
          return 0;
      }
  
@@ -62227,6 +62259,10 @@ index d8506de..95b81c0 100644
          return 0;
 -    }
 -    if (method == NV4097_SET_STENCIL_FUNC) {
++    case 0x032C: /* SET_STENCIL_MASK: the bits a draw writes */
++        state->stencil_keep = ~data & 0xFFu;
++        state->stencil_dirty = 1;
++        return 0;
 +    case NV4097_SET_STENCIL_FUNC:
          state->stencil_func = data;
          state->stencil_dirty = 1;
@@ -62434,7 +62470,7 @@ index d8506de..95b81c0 100644
  
              /* Flush dirty state to backend before drawing */
              if (s_backend) {
-@@ -723,6 +1435,7 @@ int rsx_process_method(rsx_state* state, u32 method, u32 data)
+@@ -723,6 +1438,7 @@ int rsx_process_method(rsx_state* state, u32 method, u32 data)
                      for (u32 i = 0; i < RSX_MAX_TEXTURES; i++) {
                          if (state->textures[i].dirty) {
                              s_backend->bind_texture(s_backend->userdata, i, &state->textures[i]);
@@ -62442,7 +62478,7 @@ index d8506de..95b81c0 100644
                              state->textures[i].dirty = 0;
                          }
                      }
-@@ -740,22 +1453,21 @@ int rsx_process_method(rsx_state* state, u32 method, u32 data)
+@@ -740,22 +1456,21 @@ int rsx_process_method(rsx_state* state, u32 method, u32 data)
                  state->texture_dirty = 0;
              }
          } else {
@@ -62472,7 +62508,7 @@ index d8506de..95b81c0 100644
          static int s_mvp = -1; if (s_mvp < 0) s_mvp = getenv("MVPDBG") ? 1 : 0;
          if (s_mvp && state->surface_color_offset[0] == 0xCC0000) {
              static int _once = 0;
-@@ -773,58 +1485,221 @@ int rsx_process_method(rsx_state* state, u32 method, u32 data)
+@@ -773,58 +1488,240 @@ int rsx_process_method(rsx_state* state, u32 method, u32 data)
              s_backend->draw_arrays(s_backend->userdata, state->primitive_type, first, count);
          return 0;
      }
@@ -62658,6 +62694,25 @@ index d8506de..95b81c0 100644
 +        return 0;
 +    }
 +
++    /* NV4097_SET_VERTEX_DATA4S_M (0x1980): four signed 16-bit numbers as they are, in two words. GT5 sends the corners of
++     * its stencil marks so (#142); with the method ignored they were never drawn. RSX_VDATA4S=0: ignored, as before. */
++    if (method >= 0x1980u && method < 0x1980u + RSX_MAX_VERTEX_ATTRIBS * 8u) {
++        static int on = -1, log; static u32 said;
++        if (on < 0) { const char* e = getenv("RSX_VDATA4S"); on = !(e && e[0] == '0'); log = getenv("RSX_VDATA4S_LOG") != NULL; }
++        if (on) {
++            const u32 idx = (method - 0x1980u) >> 3, hi = (method >> 2 & 1u) * 2u;
++            rsx_mark_written(state, 1u << (24 + idx/4));
++            state->vertex_data4f[idx][hi]      = (float)(s16)(data & 0xFFFFu);
++            state->vertex_data4f[idx][hi + 1u] = (float)(s16)(data >> 16);
++            if (hi && idx == 0) rsx_imm_emit(state);
++            if (log && hi && said < 200) { said++;
++                const float* v = state->vertex_data4f[idx];
++                fprintf(stderr, "[vdata4s] attr %u = %g %g %g %g (vertex %u, primitive %u, program 0x%X)%c", idx, (double)v[0], (double)v[1], (double)v[2], (double)v[3],
++                        state->imm_count, state->primitive_type, state->shader_program, 10); }
++            return 0;
++        }
++    }
++
 +    /* NV4097_SET_VERTEX_DATA2F_M (0x1880): two floats per attribute, z = 0 and
 +     * w = 1. Inside BEGIN/END, completing attribute 0 emits a vertex. GT5
 +     * Prologue wipes each glyph cell of its stencil mask with a quad sent this
@@ -62719,7 +62774,27 @@ index d8506de..95b81c0 100644
  
      /* Unrecognized method -- log in debug builds */
  #ifndef NDEBUG
-@@ -848,7 +1723,7 @@ int rsx_process_command_buffer(rsx_state* state, const u32* buf, u32 size)
+@@ -834,6 +1731,19 @@ int rsx_process_method(rsx_state* state, u32 method, u32 data)
+         s_unknown_count++;
+     }
+ #endif
++    /* RSX_UNKNOWN_LOG=1: each command the game sends and nothing here reads, with up to six of its values. */
++    { static int on = -1;
++      if (on < 0) on = getenv("RSX_UNKNOWN_LOG") != NULL;
++      if (__builtin_expect(on, 0) && method < 0x2000u) {
++          static u32 seen[0x800][6]; static u8 n[0x800];
++          const u32 m = method >> 2; int k = 0;
++          while (k < n[m] && seen[m][k] != data) k++;
++          if (k == n[m] && k < 6) {
++              seen[m][n[m]++] = data;
++              float f; memcpy(&f, &data, 4);
++              fprintf(stderr, "[unknown] 0x%04X = 0x%08X (%g) program 0x%X target %u%c", method, data, (double)f, state->shader_program, state->color_target, 10);
++          }
++      } }
+ 
+     return -1;
+ }
+@@ -848,7 +1758,7 @@ int rsx_process_command_buffer(rsx_state* state, const u32* buf, u32 size)
      u32 pos = 0;
      u32 count = size / 4; /* size in dwords */
  
@@ -62729,7 +62804,7 @@ index d8506de..95b81c0 100644
          u32 header = buf[pos++];
          u32 type = (header >> 29) & 0x7;
 diff --git a/libs/video/rsx_commands.h b/libs/video/rsx_commands.h
-index 4a791bb..d0823fa 100644
+index 4a791bb..6e662bc 100644
 --- a/libs/video/rsx_commands.h
 +++ b/libs/video/rsx_commands.h
 @@ -93,6 +93,8 @@ extern "C" {
@@ -62757,7 +62832,17 @@ index 4a791bb..d0823fa 100644
  
  /* Primitive types */
  #define RSX_PRIMITIVE_POINTS             1
-@@ -273,6 +277,10 @@ typedef struct rsx_state {
+@@ -254,7 +258,8 @@ typedef struct rsx_state {
+ 
+     /* Viewport */
+     u32 viewport_x, viewport_y, viewport_w, viewport_h;
+-    float clip_min, clip_max;
++    float clip_min;
++    u32 stencil_keep;   /* the stencil bits a draw or clear must leave alone: the write mask (0x032C) turned round */
+ 
+     /* Scissor */
+     u32 scissor_x, scissor_y, scissor_w, scissor_h;
+@@ -273,6 +278,10 @@ typedef struct rsx_state {
      int depth_test_enable;
      u32 depth_func;
      int depth_mask;
@@ -62768,7 +62853,7 @@ index 4a791bb..d0823fa 100644
  
      /* Stencil */
      int stencil_test_enable;
-@@ -283,6 +291,7 @@ typedef struct rsx_state {
+@@ -283,6 +292,7 @@ typedef struct rsx_state {
      int cull_face_enable;
      u32 cull_face;
      u32 front_face;
@@ -62776,7 +62861,7 @@ index 4a791bb..d0823fa 100644
  
      /* Color mask — bits: [0] B, [8] G, [16] R, [24] A */
      u32 color_mask;
-@@ -293,6 +302,8 @@ typedef struct rsx_state {
+@@ -293,6 +303,8 @@ typedef struct rsx_state {
      u32 alpha_func;
      u32 alpha_ref;
      int alpha_dirty;
@@ -62785,7 +62870,7 @@ index 4a791bb..d0823fa 100644
  
      /* Textures */
      rsx_texture_state textures[RSX_MAX_TEXTURES];
-@@ -328,7 +339,30 @@ typedef struct rsx_state {
+@@ -328,7 +340,30 @@ typedef struct rsx_state {
       * BEGIN/END; the backend concatenates those and must not merge across a
       * boundary, where the transform constants can change. */
      u32 begin_epoch;
@@ -62816,7 +62901,7 @@ index 4a791bb..d0823fa 100644
      u32 index_array_dma;
  
      /* Shader state */
-@@ -366,6 +400,9 @@ typedef struct rsx_state {
+@@ -366,6 +401,9 @@ typedef struct rsx_state {
      u32 vp_ucode_write;       /* byte write cursor (from SET_TRANSFORM_PROGRAM_LOAD) */
      u32 vp_ucode_bytes;       /* highest byte written + 1 */
      int vp_dirty;             /* program changed since last translate */
@@ -62826,7 +62911,7 @@ index 4a791bb..d0823fa 100644
  
      /* Dirty flags for incremental state updates */
      int surface_dirty;
-@@ -375,6 +412,7 @@ typedef struct rsx_state {
+@@ -375,6 +413,7 @@ typedef struct rsx_state {
      int stencil_dirty;
      int texture_dirty;
      int vertex_dirty;
@@ -62834,7 +62919,7 @@ index 4a791bb..d0823fa 100644
  } rsx_state;
  
  /* ---------------------------------------------------------------------------
-@@ -428,6 +466,8 @@ typedef struct rsx_backend {
+@@ -428,6 +467,8 @@ typedef struct rsx_backend {
      /* Draw */
      void (*draw_arrays)(void* userdata, u32 primitive, u32 first, u32 count);
      void (*draw_indexed)(void* userdata, u32 primitive, u32 index_offset, u32 count);
@@ -73915,7 +74000,7 @@ index 0000000..30cd022
 +#endif
 diff --git a/libs/video/rsx_fp_interp_backend.inc b/libs/video/rsx_fp_interp_backend.inc
 new file mode 100644
-index 0000000..26eb3d9
+index 0000000..a7b4b75
 --- /dev/null
 +++ b/libs/video/rsx_fp_interp_backend.inc
 @@ -0,0 +1,2051 @@
@@ -75481,7 +75566,7 @@ index 0000000..26eb3d9
 +        so.StencilPassOp = (D3D12_STENCIL_OP)((stencil >> 13) & 0xF);
 +        pd.DepthStencilState.StencilEnable = TRUE;
 +        pd.DepthStencilState.StencilReadMask = (UINT8)((stencil >> 17) & 0xFF);
-+        pd.DepthStencilState.StencilWriteMask = 0xFF;
++        pd.DepthStencilState.StencilWriteMask = stencil_write_of(cull);
 +        pd.DepthStencilState.FrontFace = so;
 +        pd.DepthStencilState.BackFace = so;
 +        if (stencil & (1u << 25)) {

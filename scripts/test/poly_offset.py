@@ -29,6 +29,7 @@ int main(void)
     ok(pofs_pack(-1.0f, -13308.5f) == pofs_pack(-1.0f, 0.0f) && fabsf(pofs_shift(-13308.5f) * 16777216.0f + 13308.5f) < 0.01f, "-1, -13308.5: the bias is not in the key");
     ok(!pofs_pack(0.0f, 0.0f) && !pofs_pack(0.01f, -0.4f) && !pofs_pack(0.0f, 5000.0f), "nothing for the pipeline: no key bits");
     ok(pofs_bias_of(5u) == 0 && pofs_factor_of(5u) == 0.0f, "a key without an offset has none");
+    ok(pofs_bias_of(0xEF000005u) == 0 && pofs_factor_of(0xEF000005u) == 0.0f, "nor has one with a stencil write mask (bits 24 to 31)");
     ok(!pofs_pack(NAN, NAN) && pofs_shift(NAN) == 0.0f && pofs_shift(INFINITY) == 0.0f, "not a number: nothing");
     ok(pofs_factor_of(pofs_pack(1000.0f, 0.0f)) == 127.0f / 8 && pofs_factor_of(pofs_pack(-1000.0f, 0.0f)) == -127.0f / 8, "factor clamped");
     int wrong = 0, low = 0; u32 seen[64]; int n = 0;
