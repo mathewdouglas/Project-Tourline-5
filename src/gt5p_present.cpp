@@ -1042,7 +1042,7 @@ static volatile LONG s_vbl_total = 0;
 extern "C" volatile LONG g_gt5p_frames = 0;   /* the game's own frames so far (gt5p_unpark.cpp) */
 static int s_flip_held = 0;
 static LONG s_flip_last_vbl = 0;
-/* GT5P_SHOW_EARLY (1; 0 off; 2 without the even pace; 3 follows GT5P_AB): GT5 writes a picture, waits for the next vertical
+/* GT5P_SHOW_EARLY (01.04: 1, 02.11: 0, set in main.cpp; 0 off; 2 without the even pace; 3 follows GT5P_AB): GT5 writes a picture, waits for the next vertical
  * blank and flips there; the picture has been finished for about 10 ms by then, and only at the flip does the renderer start on
  * it. With this on it is shown when the walker has read its last command (the marker cellGcmSetPrepareFlip leaves). To
  * keep the pace even it waits until the time after the blank by which 19 of 20 of the last 128 pictures were ready. The game's own
@@ -1057,7 +1057,7 @@ extern "C" int rsx_d3d12_replay_busy(void);
 extern "C" volatile long long g_ps3_vblank_q, g_ps3_vblank_period_q;
 extern "C" volatile int g_ps3_ab;                             /* spu_coherency.c: the state of a GT5P_AB test */
 extern "C" int g_gt5_patch_unlock_fps;                            /* gt5p_patches.cpp */
-static const int s_show_early = [] { const char* e = getenv("GT5P_SHOW_EARLY"); return e && *e ? atoi(e) : 1; }();
+static int s_show_early = -1;                                  /* read at the first flip: main.cpp sets the default */
 static int s_early_rest, s_early_rest_len = 60;                /* pictures without it, after the renderer was not free in time */
 /* 1: left to the game's own flip. */
 static int show_early_pace(void)
@@ -1099,6 +1099,7 @@ static int flip_gate(int* hold)
 {
     *hold = 0;
     const unsigned n = flip_interval();
+    if (s_show_early < 0) { const char* e = getenv("GT5P_SHOW_EARLY"); s_show_early = e && *e ? atoi(e) : 0; }
     if (s_show_early) g_gcm_show_early = n == 1 && !g_gt5_patch_unlock_fps && !s_early_rest && (s_show_early != 3 || g_ps3_ab > 0);
     if (!s_flip_held && !cellGcm_take_flip_pending()) return 0;
     if (s_early_rest > 0 && !cellGcm_flip_is_early()) s_early_rest--;

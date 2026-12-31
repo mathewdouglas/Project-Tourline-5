@@ -1095,6 +1095,9 @@ static void apply_env_defaults()
         {"PS3_PPU_PRIO_REST",    "below",            gt5},
         /* The controller is read this many ms before the game's step begins (sys_timer.c); 0 on its own clock. */
         {"PAD_READ_LATE",        "1.5",              gt5},
+        /* A finished picture is shown at once (gt5p_present.cpp). 02.11: 9 ms less delay too, but 44 to 60 of 2,400
+         * pictures late against 1 to 6 (Monza, 2027-01-01). */
+        {"GT5P_SHOW_EARLY",      strcmp(GT5P_TARGET_KEY, "BCUS98114-v211") ? "1" : "0", gt5},
         {"PS3_USLEEP_SKIP_LR",   GT5P_PACER_LR,      pacer},
         {"PAD_MILESTONE_FILES",  GT5P_SCREEN_FILES,  race_scope},
         {"RSX_SCOPE_LABELS",     GT5P_SCOPE_LABELS,  race_scope},

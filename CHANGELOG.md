@@ -7,7 +7,7 @@ versions follow [SemVer](https://semver.org/).
 
 ### Changed
 
-- **Less delay between the controller and the picture (`01.04` and `2.11`):** about 12 ms less at 60 FPS (101 instead of 113 ms from the button to the screen, measured on `01.04`). A finished picture is shown at once instead of one refresh later, and the controller is read just before the game needs it. Not with Unlock FPS or the 30 FPS cap, where only the second part applies. (`GT5P_SHOW_EARLY=0` and `PAD_READ_LATE=0` go back)
+- **Less delay between the controller and the picture (`01.04`):** about 12 ms less at 60 FPS (101 instead of 113 ms from the button to the screen). A finished picture is shown at once instead of one refresh later, and the controller is read just before the game needs it. Not with Unlock FPS or the 30 FPS cap, where only the second part applies. On `2.11` pictures are not shown early yet, because they came less evenly there; `GT5P_SHOW_EARLY=1` turns it on. (`GT5P_SHOW_EARLY=0` and `PAD_READ_LATE=0` go back)
 
 ## [0.9.0] - 2027-01-01
 
