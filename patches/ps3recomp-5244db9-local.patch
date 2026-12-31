@@ -29281,10 +29281,10 @@ index 0000000..8a87fb4
 +
 diff --git a/libs/video/d3d12/capture.inc b/libs/video/d3d12/capture.inc
 new file mode 100644
-index 0000000..f80d457
+index 0000000..1756760
 --- /dev/null
 +++ b/libs/video/d3d12/capture.inc
-@@ -0,0 +1,787 @@
+@@ -0,0 +1,789 @@
 +/* Part of rsx_d3d12_backend.c: one frame written out for study (RSX_CAP). */
 +
 +/* ---------------------------------------------------------------------------
@@ -29910,6 +29910,7 @@ index 0000000..f80d457
 +        s_d3d.vp_vs[slot].vs   = memo_vb;
 +        s_d3d.vp_vs[slot].gpu  = gpu;
 +        s_d3d.vp_vs[slot].uses_c03 = (u8)memo_c03;
++        s_d3d.vp_vs[slot].zrow = rsx_vp_depth_rows(vuc, hlen);
 +        if (!s_d3d.vp_ready && st && st->vp_ucode_bytes >= 16) {
 +            const rsx_state* prev = s_d3d.current_rsx_state;
 +            s_d3d.current_rsx_state = st;
@@ -30053,6 +30054,7 @@ index 0000000..f80d457
 +          snprintf(path, sizeof path, "%s/vs_%02d_%08X.hlsl", dd, slot, hash);
 +          FILE* f = fopen(path, "w");
 +          if (f) { fprintf(f, "/* slot %d, %d instrs, start %u */%c%s", slot, ni, vstart / 16u, 10, hlsl); fclose(f); } } }
++    s_d3d.vp_vs[slot].zrow = rsx_vp_depth_rows(vuc, hlen);
 +    s_d3d.vp_vs[slot].uses_c03 =
 +        (strstr(hlsl, "vp_c[0]") || strstr(hlsl, "vp_c[1]") ||
 +         strstr(hlsl, "vp_c[2]") || strstr(hlsl, "vp_c[3]")) ? 1 : 0;
@@ -30961,10 +30963,10 @@ index 0000000..a2f56d1
 +
 diff --git a/libs/video/d3d12/draw_keys.inc b/libs/video/d3d12/draw_keys.inc
 new file mode 100644
-index 0000000..3261049
+index 0000000..11f240c
 --- /dev/null
 +++ b/libs/video/d3d12/draw_keys.inc
-@@ -0,0 +1,1202 @@
+@@ -0,0 +1,1219 @@
 +/* Part of rsx_d3d12_backend.c: the game's render state as pipeline keys; changes to its shaders' text. */
 +
 +/* --- Guest blend state -> packed PSO key ----------------------------------
@@ -31136,12 +31138,29 @@ index 0000000..3261049
 +    return on && ab_switch_eval(on) ? st->stencil_keep << 24 : 0u;
 +}
 +static inline u8 stencil_write_of(u32 k) { return (u8)~(k >> 24); }
++/* RSX_POLY_OFFSET_SIZE (on; =0 as in 0.9.0; =3 follows GT5P_AB): the slope factor counts the depth from one pixel to the
++ * next, and a pixel is smaller here than the game's: at 1440p it pulled the letters of a road sign half as far out of the
++ * sign as on the PS3, and they came and went (#142). It is multiplied by how many of our pixels are in one of the game's.
++ * Shadow maps keep the game's number: with more pixels they shade themselves less in the same measure. */
++static float pofs_size(const rsx_state* st)
++{
++    static int on = -1;
++    if (on < 0) on = ab_switch_parse(getenv("RSX_POLY_OFFSET_SIZE"), 1);
++    if (!on || !ab_switch_eval(on)) return 1.0f;
++    u32 w = st->surface_clip_w, h = st->surface_clip_h;
++    if (!w || !h) return 1.0f;
++    rs_unmargin(&w, &h);
++    if (!rs_guest_scaled(w, h)) return 1.0f;
++    const float hw = (float)uw_host_w(w, h), hh = (float)uw_host_h(w, h), wide = hh * (16.0f / 9.0f);   /* ultrawide shows more, not finer */
++    const float x = (hw < wide ? hw : wide) / (float)w, y = hh / (float)h, k = x > y ? x : y;
++    return k > 1.0f ? k : 1.0f;
++}
 +static __attribute__((noinline)) u32 rsx_pofs_key(const rsx_state* st)
 +{
 +    static int log = -1; static struct { u32 k, fp; } seen[64]; static int n;
 +    if (log < 0) log = getenv("RSX_POLY_OFFSET_LOG") != NULL;
 +    if (!pofs_on()) return 0;
-+    const u32 k = pofs_pack(st->poly_offset_factor, pofs_steps(st));
++    const u32 k = pofs_pack(st->poly_offset_factor * (st->poly_offset_factor != 0.0f ? pofs_size(st) : 1.0f), pofs_steps(st));
 +    if (log && n < 64) {
 +        int i = 0;
 +        while (i < n && (seen[i].k != k || seen[i].fp != st->shader_program)) i++;
@@ -49259,10 +49278,10 @@ index 0000000..4219a23
 +
 diff --git a/libs/video/d3d12/targets.inc b/libs/video/d3d12/targets.inc
 new file mode 100644
-index 0000000..7137388
+index 0000000..4277beb
 --- /dev/null
 +++ b/libs/video/d3d12/targets.inc
-@@ -0,0 +1,3507 @@
+@@ -0,0 +1,3538 @@
 +/* Part of rsx_d3d12_backend.c: the game's render targets, copies of them, constants and descriptors of a draw. */
 +
 +/* ---------------------------------------------------------------------------
@@ -49515,6 +49534,30 @@ index 0000000..7137388
 +        }
 +    }
 +}
++/* RSX_DEPTH_EXACT (1; 0 as up to 0.9.0; 3 follows GT5P_AB): z from the same row as w (rsx_depth_exact.h, #142).
++ * RSX_DEPTH_EXACT_LOG=1: how many draws took part, every 5 s. */
++static u32 depth_exact_rows(const rsx_state* st, int vs_idx)
++{
++    static int on = -1;
++    if (on < 0) on = ab_switch_parse(getenv("RSX_DEPTH_EXACT"), 1);
++    if (!on || !ab_switch_eval(on)) return 0;
++    if (vs_idx >= 0 && vs_idx < s_d3d.vp_vs_n) return s_d3d.vp_vs[vs_idx].zrow;
++    u32 at = st->transform_program_start * 16u;              /* its shader is being built: the interpreter draws it */
++    if (at >= st->vp_ucode_bytes) at = 0;
++    return st->vp_ucode_bytes < 16u ? 0u : rsx_vp_depth_rows(st->vp_ucode + at, st->vp_ucode_bytes - at);
++}
++static void depth_exact_note(int took)
++{
++    static int log = -1; static u32 n[3]; static ULONGLONG t;
++    if (log < 0) log = getenv("RSX_DEPTH_EXACT_LOG") != NULL;
++    if (!log) return;
++    n[took]++;
++    const ULONGLONG now = GetTickCount64();
++    if (now - t < 5000) return;
++    fprintf(stderr, "[depth-exact] constants written %u: z from w %u, the program does not allow it %u, the matrix does not %u%c", n[0] + n[1] + n[2], n[2], n[0], n[1], 10);
++    t = now; n[0] = n[1] = n[2] = 0;
++}
++static RsxDepthViews s_depth_views;
 +static u32 vp_record_cb(u32 slot, int vs_idx, const D3D12DrawRecord* dr)
 +{
 +    s_vcb_calls++;
@@ -50032,7 +50075,8 @@ index 0000000..7137388
 +    const int c03 = (vs_idx >= 0 && vs_idx < s_d3d.vp_vs_n) ? s_d3d.vp_vs[vs_idx].uses_c03 : s_d3d.vp_uses_c03;
 +    const float pofs = rsx_pofs_shift(st);   /* a polygon offset that is not the pipeline's */
 +    const float vz0 = st->viewport_scale[2], vz1 = st->viewport_offset[2] + pofs;
-+    if (vreuse && l_ok && l_st == st && l_gen == st->vc_gen && l_fgen == FR->ix_gen &&
++    static u32 l_zrow; const u32 zrow = depth_exact_rows(st, vs_idx);
++    if (vreuse && l_ok && l_zrow == zrow && l_st == st && l_gen == st->vc_gen && l_fgen == FR->ix_gen &&
 +        l_c03 == (u32)c03 && l_vz[0] == vz0 && l_vz[1] == vz1 && l_uw == uw_edge && l_slot < slot &&
 +        l_jon == jit_xy_on && l_jit[0] == jit_xy[0] && l_jit[1] == jit_xy[1])
 +        return l_slot;
@@ -50043,7 +50087,7 @@ index 0000000..7137388
 +    const int wb_b0 = wb && !vcb_dbg;
 +    if (!wb_b0) memcpy(dst, st->vertex_constants[0], RSX_MAX_VERTEX_CONSTANTS * 16u);
 +    s_vcb_copies++; s_vcb_bytes += RSX_MAX_VERTEX_CONSTANTS * 16u;
-+    l_ok = 1; l_st = st; l_gen = st->vc_gen; l_fgen = FR->ix_gen; l_c03 = (u32)c03; l_vz[0] = vz0; l_vz[1] = vz1; l_slot = slot; l_uw = uw_edge;
++    l_ok = 1; l_zrow = zrow; l_st = st; l_gen = st->vc_gen; l_fgen = FR->ix_gen; l_c03 = (u32)c03; l_vz[0] = vz0; l_vz[1] = vz1; l_slot = slot; l_uw = uw_edge;
 +    l_jon = jit_xy_on; l_jit[0] = jit_xy[0]; l_jit[1] = jit_xy[1];
 +
 +    float* vpx = (float*)(dst + RSX_MAX_VERTEX_CONSTANTS * 16);
@@ -50119,6 +50163,12 @@ index 0000000..7137388
 +            memcpy(dst + 64u, st->vertex_constants[4], (RSX_MAX_VERTEX_CONSTANTS - 4u) * 16u);
 +        } else {
 +            memcpy(dst, st->vertex_constants[0], RSX_MAX_VERTEX_CONSTANTS * 16u);
++            const u32 zr = zrow & 0x1FFu, wr = zrow >> 16 & 0x1FFu; float row[4];
++            static const void* pic; static u32 pic_gen, pic_no;
++            if (pic != (const void*)FR || pic_gen != FR->ix_gen) { pic = FR; pic_gen = FR->ix_gen; pic_no++; }
++            const int took = zrow && rsx_depth_exact(&s_depth_views, pic_no, st->vertex_constants[zr], st->vertex_constants[wr], &vpx_l[2], &vpx_l[6], row);
++            if (took) memcpy(dst + zr * 16u, row, sizeof row);
++            depth_exact_note(took ? 2 : zrow ? 1 : 0);
 +        }
 +        memcpy(vpx, vpx_l, sizeof vpx_l);
 +        DP_ADD(DP_CB_VC, _tv);
@@ -63898,10 +63948,10 @@ index 4a791bb..6e662bc 100644
      /* Texture */
      void (*bind_texture)(void* userdata, u32 unit, const rsx_texture_state* tex);
 diff --git a/libs/video/rsx_d3d12_backend.c b/libs/video/rsx_d3d12_backend.c
-index 68929ed..fd716db 100644
+index 68929ed..e66ced1 100644
 --- a/libs/video/rsx_d3d12_backend.c
 +++ b/libs/video/rsx_d3d12_backend.c
-@@ -16,31 +16,130 @@
+@@ -16,31 +16,131 @@
  
  #ifdef _WIN32
  
@@ -63917,6 +63967,7 @@ index 68929ed..fd716db 100644
  #include "rsx_vertex_fetch.h"
 +#include "rsx_ix_fast.h"
 +#include "rsx_kept.h"
++#include "rsx_depth_exact.h"
  #include "rsx_texture_layout.h"
  #include <stdio.h>
  #include <string.h>
@@ -64032,7 +64083,7 @@ index 68929ed..fd716db 100644
  /* Link libraries */
  #pragma comment(lib, "d3d12.lib")
  #pragma comment(lib, "dxgi.lib")
-@@ -50,14 +149,33 @@
+@@ -50,14 +150,33 @@
   * Constants
   * -----------------------------------------------------------------------*/
  
@@ -64074,7 +64125,7 @@ index 68929ed..fd716db 100644
  /* Per-draw VP constant-buffer slot: vp_c[512] + posscale + posoffset
   * (514 vec4 = 8224 B) rounded up to D3D12's 256-byte CBV alignment.
   * Constants are snapshotted at RECORD time -- wave's passes each set their
-@@ -66,11 +184,415 @@
+@@ -66,11 +185,415 @@
  #define VP_CB_STRIDE      8448
  /* b1 per-draw FP slot: rsx_texscale[4] + rsx_alphatest + fp_k[64]
   * = 69 float4 = 1104 B, rounded to D3D12's 256-byte CBV alignment. */
@@ -64491,7 +64542,7 @@ index 68929ed..fd716db 100644
      u32 vertex_count;
      u32 topology;       /* rsx_topology (NOT a D3D value; see topo_to_d3d) */
      int textured;       /* 1 = sample the bound font/atlas texture (dbgfont) */
-@@ -85,6 +607,8 @@ typedef struct {
+@@ -85,6 +608,8 @@ typedef struct {
                           * faces on most solid geometry; rendering everything
                           * double-sided lets a shell's interior faces show
                           * through and shade unlit (black). */
@@ -64500,7 +64551,7 @@ index 68929ed..fd716db 100644
      u32 cmask;          /* D3D write mask from SET_COLOR_MASK at draw time
                           * (wave's sim passes write single lanes of the height
                           * maps; ignoring the mask stomped persistent state) */
-@@ -93,7 +617,7 @@ typedef struct {
+@@ -93,7 +618,7 @@ typedef struct {
      struct {
          u32 off;        /* resolved vm offset (guest upload source), 0 = none */
          u32 raw;        /* raw RSX offset (offscreen-RT matching) */
@@ -64509,7 +64560,7 @@ index 68929ed..fd716db 100644
          u32 ctrl1;      /* NV4097 TEXTURE_CONTROL1: component remap crossbar */
          u32 mips;       /* SET_TEXTURE_FORMAT bits 16..31: mipmap level count.
                           * Cube faces sit one whole mip pyramid apart, so this
-@@ -103,12 +627,17 @@ typedef struct {
+@@ -103,12 +628,17 @@ typedef struct {
                           * one as 2D is what makes an environment-mapped chrome
                           * surface come out with black patches and banding. */
          int set;
@@ -64529,7 +64580,7 @@ index 68929ed..fd716db 100644
      /* Render-to-texture: which colour surface this op targets. 0 = a display
       * buffer (the swap-chain backbuffer); else the resolved vm offset of an
       * offscreen surface (demosaic chains its effect passes through local-
-@@ -116,24 +645,211 @@ typedef struct {
+@@ -116,24 +646,211 @@ typedef struct {
      u32 rt_off;
      /* Which per-draw constant slot this record's constants were written to.
       * vp_record_cb writes them keyed by the RECORD index, so any pass that
@@ -64742,7 +64793,7 @@ index 68929ed..fd716db 100644
  
  /* Offscreen render target (render-to-texture). Persistent across frames --
   * pass N's output is sampled by pass N+1 and possibly by later frames. */
-@@ -142,16 +858,79 @@ typedef struct {
+@@ -142,16 +859,79 @@ typedef struct {
      ID3D12Resource*       up;          /* init-upload staging (kept alive) */
      u32                   off, w, h;   /* raw RSX offset + dims */
      u32                   dxgi;        /* DXGI_FORMAT of the resource */
@@ -64826,7 +64877,7 @@ index 68929ed..fd716db 100644
  
  /* Per-frame VP texture slot: a guest texture uploaded for this frame's VP
   * draws (re-uploaded every frame -- gcm/cube's plasma animates in guest
-@@ -159,7 +938,7 @@ typedef struct {
+@@ -159,7 +939,7 @@ typedef struct {
  typedef struct {
      ID3D12Resource* res;
      ID3D12Resource* up;
@@ -64835,7 +64886,7 @@ index 68929ed..fd716db 100644
      u32 csum;           /* sparse checksum of the source bytes last uploaded */
      int cube;           /* resource is a 6-face cube, sampled as TextureCube */
      u32 key;            /* the ORIGINAL bound offset -- the cache lookup key.
-@@ -167,13 +946,78 @@ typedef struct {
+@@ -167,13 +947,78 @@ typedef struct {
                           * shift it, so keying on off never matches the raw offset
                           * a later draw arrives with, and every draw re-uploads. */
      int used;           /* referenced this frame */
@@ -64915,10 +64966,11 @@ index 68929ed..fd716db 100644
  
  /* Decompiled-VS cache: one entry per distinct vertex-program ucode seen at
   * draw time (hashed). Apps switch VPs between draws (gcm/cube: its MVP cube VP
-@@ -183,8 +1027,10 @@ typedef struct {
+@@ -183,8 +1028,11 @@ typedef struct {
      u32 hash;               /* FNV-1a of the ucode */
      ID3DBlob* vs;
      int uses_c03;
++    u32 zrow;               /* rsx_vp_depth_rows: the rows for z and w */
 +    int gpu;                /* fetches its own inputs (rsx_vp_decompile_gpufetch) */
  } VPVSEntry;
 -#define VP_VS_CACHE 16  /* wave uses 5+ distinct VPs; at 4 the cache
@@ -64927,7 +64979,7 @@ index 68929ed..fd716db 100644
                           * thrashed every frame and eviction shifted slots
                           * under recorded vs_idx values -- the display mesh
                           * drew with the WRONG vertex program (sub-rect +
-@@ -201,24 +1047,48 @@ typedef struct {
+@@ -201,24 +1049,48 @@ typedef struct {
      int nrt;                /* bound colour target count (PSO key)       */
      u32 rtfmt;              /* DXGI format of the colour targets (PSO key) */
      int exp32;              /* 32-bit-exports control bit (PSO key)       */
@@ -64979,7 +65031,7 @@ index 68929ed..fd716db 100644
  
  /* ---------------------------------------------------------------------------
   * Internal state
-@@ -311,7 +1181,8 @@ typedef struct {
+@@ -311,7 +1183,8 @@ typedef struct {
      int                   vp_fp_n;
      u32                   srv_inc;              /* CBV_SRV_UAV descriptor size   */
      /* VP path: latest texture bound per unit (t0-t3). */
@@ -64989,7 +65041,7 @@ index 68929ed..fd716db 100644
  
      /* Render-to-texture: offscreen RT pool + their RTV heap. */
      OffRT                 off_rt[MAX_OFF_RTS];
-@@ -325,19 +1196,17 @@ typedef struct {
+@@ -325,19 +1198,17 @@ typedef struct {
      /* Frame-parity double buffering for the per-draw upload streams (vp_vb
       * vertices, vp_cb constants, vp_fpcb texscales): records for frame N+1
       * are written while frame N's GPU work may still be reading -- writes go
@@ -65013,7 +65065,7 @@ index 68929ed..fd716db 100644
  
      /* Stats */
      u64 frame_count;
-@@ -348,6 +1217,130 @@ typedef struct {
+@@ -348,6 +1219,130 @@ typedef struct {
  } D3D12State;
  
  static D3D12State s_d3d;
@@ -65144,7 +65196,7 @@ index 68929ed..fd716db 100644
  char g_rsx_title_base[128] = "ps3recomp";
  static u32 s_dbg_last_draws = 0;
  static u64 s_req_verts = 0, s_req_draws = 0, s_drop_draws = 0;
-@@ -363,6 +1356,8 @@ static u64 s_req_verts = 0, s_req_draws = 0, s_drop_draws = 0;
+@@ -363,6 +1358,8 @@ static u64 s_req_verts = 0, s_req_draws = 0, s_drop_draws = 0;
   * Feeding it the previous frame costs one frame of latency, which for a water
   * reflection is not visible. */
  static ID3D12Resource* s_screen_copy = NULL;
@@ -65153,7 +65205,7 @@ index 68929ed..fd716db 100644
  /* Sub-viewport render-to-texture. This title renders its reflection/refraction
   * pre-pass into a REGION of the same surface (vp 0,208 512x512 and 0,208
   * 1024x512, cmask=F) and then samples a texture of exactly that size. On
-@@ -376,14 +1371,273 @@ static ID3D12Resource* s_screen_copy = NULL;
+@@ -376,14 +1373,273 @@ static ID3D12Resource* s_screen_copy = NULL;
   * (see below), so binding them changes nothing observable. The capture and
   * binding themselves are confirmed working -- SUBVP_DBG shows the 512x512 and
   * 256x256 regions captured and handed to fp 0x5DB81/0x5EA81/0x5EF81/0x5E381. */
@@ -65429,7 +65481,7 @@ index 68929ed..fd716db 100644
      for (int i = 0; i < s_subvp_n; i++)
          if (s_subvp[i].w == w && s_subvp[i].h == h) { s_subvp[i].x = x; s_subvp[i].y = y; return; }
      if (s_subvp_n >= SUBVP_SLOTS) return;
-@@ -416,6 +1670,17 @@ static void subvp_capture(u32 fi)
+@@ -416,6 +1672,17 @@ static void subvp_capture(u32 fi)
                      &IID_ID3D12Resource, (void**)&s_subvp[i].res)))
                  { s_subvp[i].res = NULL; continue; }
          }
@@ -65447,7 +65499,7 @@ index 68929ed..fd716db 100644
          D3D12_RESOURCE_BARRIER bb[2] = {0};
          bb[0].Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
          bb[0].Transition.pResource   = s_d3d.render_targets[fi];
-@@ -433,11 +1698,7 @@ static void subvp_capture(u32 fi)
+@@ -433,11 +1700,7 @@ static void subvp_capture(u32 fi)
          dstl.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX; dstl.SubresourceIndex = 0;
          srcl.pResource = s_d3d.render_targets[fi];
          srcl.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX; srcl.SubresourceIndex = 0;
@@ -65460,7 +65512,7 @@ index 68929ed..fd716db 100644
          s_d3d.cmd_list->lpVtbl->CopyTextureRegion(s_d3d.cmd_list, &dstl, 0, 0, 0, &srcl, &box);
  
          bb[0].Transition.StateBefore = D3D12_RESOURCE_STATE_COPY_SOURCE;
-@@ -445,7 +1706,7 @@ static void subvp_capture(u32 fi)
+@@ -445,7 +1708,7 @@ static void subvp_capture(u32 fi)
          bb[1].Transition.StateBefore = D3D12_RESOURCE_STATE_COPY_DEST;
          bb[1].Transition.StateAfter  = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
          s_d3d.cmd_list->lpVtbl->ResourceBarrier(s_d3d.cmd_list, 2, bb);
@@ -65469,7 +65521,7 @@ index 68929ed..fd716db 100644
              fprintf(stderr, "[SUBVP] captured %ux%u from (%u,%u)%c",
                      s_subvp[i].w, s_subvp[i].h, s_subvp[i].x, s_subvp[i].y, 10); }
      }
-@@ -458,22 +1719,875 @@ static u32 s_duck_off = 0;   /* as RESOLVED (what the uploader sees)   */
+@@ -458,22 +1721,875 @@ static u32 s_duck_off = 0;   /* as RESOLVED (what the uploader sees)   */
   * spend an afternoon optimising the wrong loop. */
  static double s_perf_tex = 0.0, s_perf_frame = 0.0, s_perf_vtx = 0.0, s_perf_rf = 0.0;
  static double s_perf_gpu = 0.0, s_perf_pre = 0.0, s_perf_srv = 0.0, s_perf_pso = 0.0;
@@ -66345,7 +66397,7 @@ index 68929ed..fd716db 100644
  /* DBG_LOCK: running clip-space centroid of the tracked mesh (RSX_DBG_VTX's
   * texture), so the debug camera can follow it. The ducks are driven by the
   * physics sim and drift every frame, so a fixed DBG_CENTER loses them as soon
-@@ -486,6207 +2600,371 @@ static int   s_lock_valid = 0;
+@@ -486,6207 +2602,371 @@ static int   s_lock_valid = 0;
  static double s_lock_sx = 0.0, s_lock_sy = 0.0;
  static u32    s_lock_n  = 0;
  
@@ -72878,7 +72930,7 @@ index 68929ed..fd716db 100644
      MSG msg;
      while (PeekMessageA(&msg, NULL, 0, 0, PM_REMOVE)) {
          if (msg.message == WM_QUIT) return -1;
-@@ -6698,9 +2976,11 @@ int rsx_d3d12_backend_pump_messages(void)
+@@ -6698,9 +2978,11 @@ int rsx_d3d12_backend_pump_messages(void)
  
  void rsx_d3d12_backend_present(void)
  {
@@ -72891,7 +72943,7 @@ index 68929ed..fd716db 100644
      s_dbg_clears_since_present = 0;
  
      /* Once frame-boundary presents are active (d3d12_clear presents each
-@@ -6709,8 +2989,22 @@ void rsx_d3d12_backend_present(void)
+@@ -6709,8 +2991,22 @@ void rsx_d3d12_backend_present(void)
       * that partial present right after the FIFO ring recycle was the visible
       * blink. Keep the ticker present solely as the boot-time fallback (before
       * the first framed clear arrives). */
@@ -72916,7 +72968,7 @@ index 68929ed..fd716db 100644
  
      /* Same display gate as d3d12_present: a batch of offscreen pass work only
       * (render-to-texture) keeps accumulating until its composite arrives.
-@@ -6718,9 +3012,12 @@ void rsx_d3d12_backend_present(void)
+@@ -6718,9 +3014,12 @@ void rsx_d3d12_backend_present(void)
       * empty present is a flip/drain race and wipes the screen for a frame
       * (wave: black flashes and layout flicker between frames). */
      static int s_seen_content = 0;
@@ -72932,7 +72984,7 @@ index 68929ed..fd716db 100644
              has_display = 1;
              break;
          }
-@@ -6729,7 +3026,7 @@ void rsx_d3d12_backend_present(void)
+@@ -6729,7 +3028,7 @@ void rsx_d3d12_backend_present(void)
        if (gfb < 0) { const char* e = getenv("GCM_GUEST_FB"); gfb = e ? 1 : 0; }
        if (gfb) has_display = 1; }
      if (s_composite_src) has_display = 1;
@@ -72941,7 +72993,7 @@ index 68929ed..fd716db 100644
  
      /* VP_SUBMIT=<N>: has_display gates render_frame() entirely, so a batch whose
       * records all target an OFFSCREEN rt (rt_off != 0) presents without ever
-@@ -6737,26 +3034,26 @@ void rsx_d3d12_backend_present(void)
+@@ -6737,26 +3036,26 @@ void rsx_d3d12_backend_present(void)
       * reads as "nothing rasterizes" from every downstream check. */
      { static int cap = -1, n = 0;
        if (cap < 0) { const char* e = getenv("VP_SUBMIT"); cap = e ? atoi(e) : 0; }
@@ -72978,7 +73030,7 @@ index 68929ed..fd716db 100644
              }
              /* The execution loop skips anything without is_vp, so a batch full
               * of !is_vp records is counted, gated and then never drawn. */
-@@ -6767,7 +3064,7 @@ void rsx_d3d12_backend_present(void)
+@@ -6767,7 +3066,7 @@ void rsx_d3d12_backend_present(void)
            fprintf(stderr, "%c", 10); }
          fprintf(stderr, "[PRESENTGATE] records=%u onscreen=%u offscreen=%u clears=%u"
                          " has_display=%d seen_content=%d -> render_frame=%s\n",
@@ -72987,7 +73039,7 @@ index 68929ed..fd716db 100644
                  s_seen_content, (s_d3d.initialized && has_display) ? "YES" : "SKIPPED"); } }
  
      /* Execute the batch whenever it has draws. Gating the whole call on
-@@ -6775,17 +3072,20 @@ void rsx_d3d12_backend_present(void)
+@@ -6775,17 +3074,20 @@ void rsx_d3d12_backend_present(void)
       * offscreen surface -- was DISCARDED rather than deferred, so the texture
       * it produces was never written and whatever sampled it later read an
       * empty resource. Only the Present needs onscreen content. */
@@ -73011,7 +73063,7 @@ index 68929ed..fd716db 100644
  #else /* !_WIN32 */
  
  #include <ps3emu/ps3types.h>   /* u32 (header includes above are inside the _WIN32 guard) */
-@@ -6799,7 +3099,37 @@ int rsx_d3d12_backend_init(u32 w, u32 h, const char* t)
+@@ -6799,7 +3101,37 @@ int rsx_d3d12_backend_init(u32 w, u32 h, const char* t)
      return -1;
  }
  void rsx_d3d12_backend_shutdown(void) {}
@@ -73140,6 +73192,123 @@ index 0000000..587ba29
 +#define rsx_draw_engine_enabled()                 0
 +#define rsx_draw_engine_method(m, v)              ((void)0)
 +#define rsx_draw_engine_set_display_buffer(...)   ((void)0)
++#endif
+diff --git a/libs/video/rsx_depth_exact.h b/libs/video/rsx_depth_exact.h
+new file mode 100644
+index 0000000..fb7eee9
+--- /dev/null
++++ b/libs/video/rsx_depth_exact.h
+@@ -0,0 +1,111 @@
++/* Depth without the large numbers (RSX_DEPTH_EXACT).
++ *
++ * A game that places its scenery in the coordinates of the whole track multiplies a point some hundred metres from the
++ * origin by a matrix that takes those metres away again. In 32-bit floats the two rows for z and w each lose a few hundredths
++ * of a millimetre in their own way, and z / w shows that difference: 5 to 40 steps of a 24-bit depth buffer at 50 m, another
++ * one for each triangle and each picture. Letters that lie flat on a road sign then come and go (#142).
++ *
++ * For a perspective picture the z row is the w row times k, plus d. So z is made from the same row as w: the vertex program
++ * gets the w row in place of its z row, with d added to the last number. Both products are then rounded alike, the
++ * difference is d exactly, and the viewport's depth scale and offset put k and d right. Only constants change, no shader.
++ *
++ * Only plain numbers in and out: scripts/test/depth_exact.py runs this file by itself. */
++#ifndef RSX_DEPTH_EXACT_H
++#define RSX_DEPTH_EXACT_H
++#include <math.h>
++#include <string.h>
++
++/* Which constants a vertex program multiplies its position with for z and w: 0 none that can be exchanged, else
++ * 1 << 31 | w row << 16 | z row. Both must be one DP4 (or DPH, whose point ends in 1) of the same source with a whole constant, without a
++ * condition, and nothing else may read the z row. ucode: host words, as rsx_vp_decompiler.c reads them. */
++#ifndef RSX_DEPTH_NO
++#define RSX_DEPTH_NO(why) return 0                /* the test tells the reasons apart */
++#endif
++static unsigned rsx_vp_depth_rows(const unsigned char* ucode, unsigned max_bytes)
++{
++    unsigned row[2] = { ~0u, ~0u }, other[2] = { 0, 0 }, input[2] = { 0, 0 }, op[2] = { 0, 0 }, gen_at[2] = { 0, 0 }, gen[32] = { 0 };
++    unsigned char reads[512]; unsigned lowest_indexed = ~0u;
++    memset(reads, 0, sizeof reads);
++    for (unsigned off = 0; off + 16 <= max_bytes; off += 16) {
++        unsigned d[4]; memcpy(d, ucode + off, 16);
++        const unsigned vec = d[1] >> 22 & 31u, sca = d[1] >> 27 & 31u, in = d[1] >> 8 & 15u, c = d[1] >> 12 & 0x3FFu;
++        const unsigned s[3] = { (d[2] >> 23 & 0x1FFu) | (d[1] & 0xFFu) << 9, d[2] >> 6 & 0x1FFFFu, (d[3] >> 21 & 0x7FFu) | (d[2] & 0x3Fu) << 11 };
++        const unsigned vm = d[3] >> 13 & 15u, sm = d[3] >> 17 & 15u, out = d[3] >> 2 & 31u, tmp = d[0] >> 15 & 63u, stmp = d[3] >> 7 & 63u;   /* masks: x 8, y 4, z 2, w 1 */
++        const int vec_out = (int)(d[0] >> 30 & 1u), cond = (d[0] >> 13 & 1u) && (d[0] >> 10 & 7u) != 7u;
++        if (sca >= 8u && sca <= 0x0Cu) RSX_DEPTH_NO(1);                                  /* branches and calls */
++        if (sca > 0x10u) RSX_DEPTH_NO(2);
++        const unsigned use = !vec || !vm ? 0u : vec == 1 || vec == 0x0D || vec == 0x0E || vec == 0x0F || vec == 0x16 || vec == 0x19 ? 1u : vec == 3 ? 5u : vec == 4 ? 7u : 3u;
++        const unsigned all = use | (sca && sm ? 4u : 0u);
++        int k = 0;
++        for (int i = 0; i < 3; i++) k += (all >> i & 1u) && (s[i] & 3u) == 3u;
++        if (k && (d[3] >> 1 & 1u)) { if (c < lowest_indexed) lowest_indexed = c; }
++        else if (k) { unsigned char* r = &reads[c & 511u]; *r = (unsigned char)(*r + 1u); }
++        const unsigned to_pos = (vec && vm && vec_out && !out ? vm : 0u) | (sca && sm && !vec_out && !out ? sm : 0u);
++        if (to_pos & 3u) {
++            const int w = (int)(to_pos & 1u);
++            if ((to_pos & 3u) == 3u || vm != to_pos || (vec != 7u && vec != 6u) || !vec_out || cond || (d[0] >> 26 & 1u) || row[w] != ~0u || (d[3] >> 1 & 1u)) RSX_DEPTH_NO(3);
++            const int at = vec == 6u || (s[1] & 3u) == 3u ? 1 : 0;
++            const unsigned whole = 0u << 14 | 1u << 12 | 2u << 10 | 3u << 8;      /* .xyzw, not negated */
++            if ((s[at] & 3u) != 3u || (s[!at] & 3u) == 3u || (s[at] & 0x1FF00u) != whole || (d[0] >> 21 & 3u)) RSX_DEPTH_NO(4);
++            row[w] = c & 511u; op[w] = vec; other[w] = s[!at]; input[w] = in; gen_at[w] = (s[!at] & 3u) == 2u ? 0u : gen[s[!at] >> 2 & 31u];
++        }
++        if (vec && vm && tmp != 63u) gen[tmp & 31u]++;
++        if (sca && sm && stmp != 63u) gen[stmp & 31u]++;
++        if (d[3] & 1u) {
++            if (row[0] == ~0u || row[1] == ~0u || row[0] == row[1] || reads[row[0]] != 1u || other[0] != other[1] || op[0] != op[1] || gen_at[0] != gen_at[1]) RSX_DEPTH_NO(5);
++            if ((other[0] & 3u) == 2u && input[0] != input[1]) RSX_DEPTH_NO(6);
++            if (lowest_indexed <= row[0]) RSX_DEPTH_NO(7);                               /* a matrix chosen by the vertex could be this one */
++            return 1u << 31 | row[1] << 16 | row[0];
++        }
++    }
++    RSX_DEPTH_NO(8);
++}
++
++/* k and d of the views drawn lately. All draws of a view use the same two numbers, taken from the matrix that shows them best
++ * (the one with the smallest last number), so that two draws of the same thing keep the same depth. A better one counts from
++ * the next picture on: within one, a second pass over a car has to meet the depth of the first. */
++#define RSX_DEPTH_VIEWS 16
++typedef struct { double k, d, err, bk, bd, berr; unsigned frame; } RsxDepthView;
++typedef struct { RsxDepthView v[RSX_DEPTH_VIEWS]; int n; unsigned frame; } RsxDepthViews;
++
++/* z, w: the two rows. scale, offset: depth = z * scale + w * offset, exchanged for the new ones. 1: out is the new z row. */
++static int rsx_depth_exact(RsxDepthViews* t, unsigned frame, const float z[4], const float w[4], float* scale, float* offset, float out[4])
++{
++    const double ww = (double)w[0] * w[0] + (double)w[1] * w[1] + (double)w[2] * w[2];
++    if (!(ww > 1e-12) || !(ww < 1e12)) return 0;                                   /* no perspective */
++    double k = ((double)z[0] * w[0] + (double)z[1] * w[1] + (double)z[2] * w[2]) / ww;
++    const double len = sqrt(ww);
++    if (!(fabs(k) > 0.5 && fabs(k) < 2.0)) return 0;
++    for (int i = 0; i < 3; i++) if (!(fabs(z[i] - k * w[i]) <= 3e-7 * len)) return 0;
++    double d = z[3] - k * w[3];
++    const double err = 1.2e-7 * (fabs((double)w[3]) + 1e-3 * len);
++    if (!(fabs(d) > 8.0 * err)) return 0;                                          /* too little left to know d */
++    if (t->frame != frame) {
++        int n = 0;
++        for (int i = 0; i < t->n; i++) {
++            RsxDepthView* v = &t->v[i];
++            if (t->frame != v->frame) continue;                                    /* not seen in the last picture */
++            if (v->berr < 0.5 * v->err) { v->k = v->bk; v->d = v->bd; v->err = v->berr; }
++            t->v[n++] = *v;
++        }
++        t->n = n; t->frame = frame;
++    }
++    /* d belongs to the scale of the rows: a car's own matrix may be scaled, the view is the same. */
++    const double dn = d / len, en = err / len;
++    RsxDepthView* v = NULL;
++    for (int i = 0; i < t->n && !v; i++)
++        if (fabs(k - t->v[i].k) < 6e-7 && fabs(dn - t->v[i].d) <= 2.0 * (en + t->v[i].err) + 6e-7 * fabs(w[3]) / len) v = &t->v[i];
++    if (!v) {
++        if (t->n == RSX_DEPTH_VIEWS) return 0;
++        v = &t->v[t->n++]; v->k = v->bk = k; v->d = v->bd = dn; v->err = v->berr = en;
++    } else if (en < v->berr) { v->bk = k; v->bd = dn; v->berr = en; }
++    v->frame = frame; k = v->k; d = v->d * len;
++    const float last = (float)((double)w[3] + d);
++    const double got = (double)last - (double)w[3];
++    if (!(fabs(got) > 0.5 * fabs(d) && fabs(got) < 2.0 * fabs(d))) return 0;
++    const double s = (double)*scale * d / got, o = (double)*offset + (double)*scale * k - s;
++    out[0] = w[0]; out[1] = w[1]; out[2] = w[2]; out[3] = last;
++    *scale = (float)s; *offset = (float)o;
++    return 1;
++}
 +#endif
 diff --git a/libs/video/rsx_depth_list.h b/libs/video/rsx_depth_list.h
 new file mode 100644
