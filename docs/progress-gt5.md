@@ -16,8 +16,8 @@
   | 02.11 | no tires, 12 and 15 litres | 10.7 s | 2.0 s, 14.9 litres not taken |
 
   The tires stayed on, the car drove off past the crew and the race went on. In 01.04 the first try did not end the refuelling: the end of the work is first seen a picture late, so it was 17 ms shorter than planned and taken for something else (the offline test has the case now).
-- **Also seen:** both maps with the fix in both versions; in 02.11 parts moved, enlarged and hidden.
-- **Not seen (offline test only):** a press with new tires or another driver ordered; a second stop in the same race after one that ended early.
+- **Also seen:** both maps with the fix in both versions; in 02.11 parts moved, enlarged and hidden, and the course map moved (120 right, 60 down) and enlarged (130%) through F1 in a running race.
+- **Not seen (offline test only):** a press with new tires or another driver ordered; a second stop in the same race after one that ended early; F1 > Race display in a 01.04 race; other languages.
 - **Runtime, both found by the Linux work:** the size of a file that is only read no longer flushes its stream. C leaves that undefined, and Wine drops what it had read ahead, so music stopped (`PS3_FS_READ_FLUSH=1` as before). And the "dropping the word" warning for SPU mailboxes really gets rarer now. The music fix is not yet tried on Wine.
 
 **2026-12-31, `feature/0.8.13`: release run of 0.8.13 (`2b1b8d1b`, fresh profiles, ZIP SHA-256 `401cd968...`), published. Scan label accepted by the user.**
