@@ -1,5 +1,16 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-31, `feature/0.9.0`: a decrypted ISO as the disc (#134) and a launcher that updates itself (#107).**
+
+- **ISO (`launcher/disc_iso.h`, `PT5_DISC_ISO` 1, `0` as before):** read in place. The storage gets a disc folder of a few MB in which every file over 8 MB is a volume record (`volmap.h`) into the image, guest path `/dev_bdvd/disc.iso` (`GT5P_DISC_IMAGE`). The records of the installed data point into `GT.VOL`, which is itself such a record now, so the runtime follows one step more (`volmap_nest`, `vm_nested`). The race predictor still gets offsets of `GT.VOL` (`base`), not of the image.
+- **Decrypted only:** nothing decrypts an image. It is refused as encrypted when `PARAM.SFO`, `EBOOT.BIN` or (for BCUS98114) `GT.VOL` does not start as it should.
+- **Seen with a real-size image** (20.1 GB, made from the retail dump, `GT.VOL` in three parts): setup of 01.04 from the image alone 57 s, all 18.44 GiB match the retail disc, 172 MB in the storage. The game's own first install (13,900 openings of `GT.VOL`), a race with 16 cars at Monza with 01.04 and one with 02.11 at 60 FPS, and the shader pass, which found the same 36,450 entries, 5,012 vertex and 22,863 fragment programs as from the folder (12.4 s, folder 11.6 s). The opening movie plays (it needs the FFmpeg headers at build time; without them it is grey from a folder too).
+- **Not tested:** an image made by someone else's tool, disc 04.00, an image on a slow USB or network drive, Linux. RecompLauncher's disc input is still a folder.
+- **Updater (`launcher/updater.h`, `PT5_SELF_UPDATE` 1, `0`: download page only):** "Update now" in the notice, "Update by itself" on the System page (`auto` in `update.ini`, off). The ZIP must come from this project's releases and match the size and SHA-256 in GitHub's answer; its files are checked against `player-files.txt` (new, written by `package_player.py`) and `pt5-release.ini` before anything is touched. Files are renamed, with a journal, so a failure or a power cut ends with one complete version.
+- **Found by its test:** after an automatic update failed, the notice asked about the same version before the same start, which would have held up a `--play` start; it waits a day now. Stop did nothing while GitHub was asked.
+- **Not tested:** the download from GitHub itself (a local server stands in), since no release has the new list yet. The first one that can be updated by itself is 0.9.0, so 0.9.1 will be its first real use.
+- **Tests:** `disc_iso.py` (24 cases), `launcher_update.py` (36), `volmap_fs.py`, `launcher_window.py`; the first two run with every release. The window test's folder browser gave up after 60 rows, which failed in folders with many neighbours.
+
 **2026-12-31, `feature/0.9.0`: an own race display, a second map, and pit stops that keep the tires and end when the player wants (a tester's wishes). Both versions; partly seen in the game, see below.**
 
 - **How:** the race screens are scripts of the game (`.adc`), which it reads as a stream of 4 KB pieces. `gt5p_script_read` changes them on the way (`scripts/test/script_patch.py`, `script_load.py`); changing them after the unpacker did nothing, and reading past the last piece hung the game.
