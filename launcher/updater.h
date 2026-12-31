@@ -119,7 +119,7 @@ static std::wstring obstacle() {
     std::error_code e;
     if (!fs::is_regular_file(install / list_name, e) || !fs::is_regular_file(install / L"release.ini", e)) return L"not an unpacked player ZIP";
     if (link(install) || link(work())) return L"the folder is a link";
-    if (mods::tar_path().empty()) return L"tar.exe is missing";
+    if (mods::tar_path().empty() && !mods::own_unzip()) return L"tar.exe is missing";
     const auto probe = install / (L".tourline5-" + unique_name());
     Handle test(CreateFileW(probe.c_str(), GENERIC_WRITE | DELETE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_TEMPORARY | FILE_FLAG_DELETE_ON_CLOSE, nullptr));
     return test.h == INVALID_HANDLE_VALUE ? L"the folder cannot be written in" : L"";
@@ -204,7 +204,12 @@ static std::wstring recover(DWORD updated_by) {
 static void unpack(const fs::path& zip, const Release& r, CopyState& state) {
     const auto fresh = work() / L"new";
     fs::create_directories(fresh);
-    { Handle job(INVALID_HANDLE_VALUE), process(INVALID_HANDLE_VALUE);
+    if (mods::own_unzip()) {
+        std::atomic<uint64_t> done{0};
+        const auto why = unzip::extract(zip, fresh, state.cancel, done);
+        if (state.cancel) throw Cancelled{};
+        if (!why.empty()) fail(L"The new version could not be unpacked. " + why);
+    } else { Handle job(INVALID_HANDLE_VALUE), process(INVALID_HANDLE_VALUE);
       start_child(mods::tar_path(), L"-xf " + quote(zip) + L" -C " + quote(fresh), fresh, L"unpack-update", job, process);
       while (WaitForSingleObject(process.h, 100) == WAIT_TIMEOUT) if (state.cancel) { TerminateJobObject(job.h, 1); WaitForSingleObject(process.h, 5000); throw Cancelled{}; }
       DWORD code = 1; GetExitCodeProcess(process.h, &code);

@@ -827,6 +827,7 @@ mods_root=both_home/'targets/BCUS98114-v211/mods'
 run('--install-mod',other,'--target=02.11',success=False,extra=env_both)
 run('--install-mod',nodata,'--target=02.11',success=False,extra=env_both)
 run('--install-mod',escape,'--target=02.11',success=False,extra=env_both)
+for z in (nodata,escape): run('--install-mod',z,'--target=02.11',success=False,extra={**env_both,'PT5_UNZIP':'1'})   # without tar.exe (Wine, #143)
 # On a virtual install a replaced file can be a record of the disc's (launcher/volmap.h): its length and CRC count.
 import zlib
 on_disc=bytes(range(256))*20
@@ -835,7 +836,7 @@ on_disc=bytes(range(256))*20
 for n,d in (('Same_Length',on_disc[:-1]+b'x'),('Longer',on_disc+b'x')):
     run('--install-mod',mod_zip(n+'_Mod.zip',{'PDIPFS/K/4E':b'x','PDIPFS_ORIGINAL/K/4E':d}),'--target=02.11',success=False,extra=env_both)
 assert not [p for p in mods_root.iterdir() if p.is_dir()]
-run('--install-mod',mod_zip('Disc_File_Mod.zip',{'PDIPFS/K/4E':b'x','PDIPFS_ORIGINAL/K/4E':on_disc}),'--target=02.11',extra=env_both)
+run('--install-mod',mod_zip('Disc_File_Mod.zip',{'PDIPFS/K/4E':b'x','PDIPFS_ORIGINAL/K/4E':on_disc}),'--target=02.11',extra={**env_both,'PT5_UNZIP':'1'})
 run('--remove-mod','disc-file-mod','--target=02.11',extra=env_both)
 (pdipfs211/'K/4E').unlink();shutil.rmtree(mods_root)
 for b in (both_home/'backups').glob('save-before-mod-*'): shutil.rmtree(b)

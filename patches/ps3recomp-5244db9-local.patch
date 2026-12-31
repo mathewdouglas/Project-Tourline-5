@@ -9702,7 +9702,7 @@ index 0000000..71b8264
 +}
 diff --git a/libs/hardware/wheel_host_win.c b/libs/hardware/wheel_host_win.c
 new file mode 100644
-index 0000000..fefca88
+index 0000000..bff806b
 --- /dev/null
 +++ b/libs/hardware/wheel_host_win.c
 @@ -0,0 +1,1459 @@
@@ -9758,6 +9758,7 @@ index 0000000..fefca88
 + * feedback tuning and muting are this port's.
 + */
 +#include "wheel.h"
++#include "wheel_pick.h"
 +#include <stdio.h>
 +#include <stdlib.h>
 +#include <string.h>
@@ -10121,15 +10122,10 @@ index 0000000..fefca88
 +    if (s_mode == MODE_MATCH) {
 +        c.score = (contains_ci(c.name, s_match) || strstr(vp, s_match)) ? 10 : 0;
 +    } else {
-+        if (driving) c.score += 4;
-+        if (ff) c.score += 1;
-+        /* Some wheels call themselves a joystick and have no force feedback (the
-+         * Genius Speed Wheel 3 Vibration): "wheel" in the name is enough. */
-+        if (contains_ci(c.name, "wheel") || contains_ci(c.name, "driving force"))
-+            c.score += 3;
-+        else if (contains_ci(c.name, "racing"))
-+            c.score += 2;
-+        if (c.score < 3) c.score = 0;   /* a pad with rumble is not a wheel */
++        /* PS3_WHEEL_MAKES=0: makers' bases that Windows lists as a joystick are not known, as before 0.9.0. */
++        static int makes = -1;
++        if (makes < 0) { const char* e = getenv("PS3_WHEEL_MAKES"); makes = !(e && *e == '0'); }
++        c.score = wheel_score(c.name, c.vid, c.pid, driving, ff, makes);
 +    }
 +    if (ec->n_all < 16) ec->all[ec->n_all++] = c;
 +    if (c.score > ec->best.score) ec->best = c;
@@ -10214,9 +10210,9 @@ index 0000000..fefca88
 +    ReleaseSRWLockExclusive(&s_pub_lock);
 +}
 +
-+/* Detect Logitech G29/G923 sitting in pre-init PS4 USB mode (046D:C260 / C266)
++/* Why no wheel was found, for F1 > WHEEL. Detect Logitech G29/G923 sitting in pre-init PS4 USB mode (046D:C260 / C266)
 + * when DirectInput sees no wheel, so F1 > WHEEL can tell the player to open G HUB. */
-+static void check_ps4_mode_hint(void)
++static void no_wheel_hint(const EnumCtx* ec)
 +{
 +    typedef DWORD (WINAPI *GetSizeFn)(PULONG, PCSTR, ULONG);
 +    typedef DWORD (WINAPI *GetListFn)(PCSTR, PSTR, ULONG, ULONG);
@@ -10254,6 +10250,10 @@ index 0000000..fefca88
 +            }
 +        }
 +    }
++    /* What Windows does list, so a player with a wheel we do not know sees (and can report) its name. */
++    for (int i = 0; i < ec->n_all && !hint[0]; i++)
++        if (ec->all[i].devtype != DI8DEVTYPE_GAMEPAD)
++            snprintf(hint, sizeof hint, "none recognised; Windows lists \"%.60s\" (%04X:%04X)", ec->all[i].name, ec->all[i].vid, ec->all[i].pid);
 +    static int logged;
 +    if (hint[0] && !logged) {
 +        logged = 1;
@@ -10272,7 +10272,7 @@ index 0000000..fefca88
 +        return 0;
 +    if (s_list && !s_enum_count) fprintf(stderr, "[wheel] DirectInput sees no game controllers\n");
 +    s_list = 0;   /* list once */
-+    if (!ec.best.score) { check_ps4_mode_hint(); return 0; }
++    if (!ec.best.score) { no_wheel_hint(&ec); return 0; }
 +    Cand best = ec.best;
 +    s_ffb_hint[0] = 0;
 +    if (FAILED(IDirectInput8_CreateDevice(s_di, &best.inst, &s_dev, NULL))) { s_dev = NULL; return 0; }
@@ -11164,6 +11164,57 @@ index 0000000..fefca88
 +void wheel_host_set_ffb_mute(int on) { (void)on; }
 +void wheel_host_set_map(const char* steer, const char* pedals, const char* buttons) { (void)steer; (void)pedals; (void)buttons; }
 +
++#endif
+diff --git a/libs/hardware/wheel_pick.h b/libs/hardware/wheel_pick.h
+new file mode 100644
+index 0000000..12e699d
+--- /dev/null
++++ b/libs/hardware/wheel_pick.h
+@@ -0,0 +1,45 @@
++/* Which game controller is the steering wheel (wheel_host_win.c). Apart, so scripts/test/wheel_g27.py can check it. */
++#ifndef WHEEL_PICK_H
++#define WHEEL_PICK_H
++#include <ctype.h>
++#include <string.h>
++
++static int wheel_name_has(const char* name, const char* small_letters)
++{
++    const size_t n = strlen(small_letters);
++    for (; *name; name++) {
++        size_t i = 0;
++        while (i < n && name[i] && tolower((unsigned char)name[i]) == small_letters[i]) i++;
++        if (i == n) return 1;
++    }
++    return 0;
++}
++
++/* Bases that Windows lists as a joystick, under a name without "wheel" ("MOZA R9 Base", #144). Their makers' pedals,
++ * shifters and handbrakes have the same vendor id and no force feedback, so force feedback is asked for; Moza's bases
++ * are known by their product ids too (the open Linux drivers list them): 0x10 more is the same base's newer firmware. */
++static int wheel_known_base(const char* name, unsigned vid, unsigned pid, int ff)
++{
++    static const char* const makes[] = { "moza", "fanatec", "simucube", "simagic", "cammus", "asetek", "directforce",
++                                         "openffboard", "ffbeast", "accuforce", "wheelbase", "wheel base" };
++    if (vid == 0x346E && (pid & ~0x10u) <= 6 && (pid & ~0x10u) != 1 && (pid & ~0x10u) != 3) return 1;   /* R3 to R21 */
++    if (!ff) return 0;
++    if (vid == 0x346E || vid == 0x0EB7 || vid == 0x3416 || vid == 0x3670 || vid == 0x2433) return 1;    /* Moza, Fanatec, Cammus, Simagic, Asetek */
++    for (unsigned i = 0; i < sizeof makes / sizeof makes[0]; i++) if (wheel_name_has(name, makes[i])) return 1;
++    return 0;
++}
++
++/* 0: not a wheel; the highest is taken. driving: Windows calls it a driving device. makes: PS3_WHEEL_MAKES. */
++static int wheel_score(const char* name, unsigned vid, unsigned pid, int driving, int ff, int makes)
++{
++    int score = 0;
++    if (driving) score += 4;
++    if (ff) score += 1;
++    /* Some wheels call themselves a joystick and have no force feedback (the
++     * Genius Speed Wheel 3 Vibration): "wheel" in the name is enough. */
++    if (wheel_name_has(name, "wheel") || wheel_name_has(name, "driving force")) score += 3;
++    else if (wheel_name_has(name, "racing")) score += 2;
++    if (makes && score < 4 && wheel_known_base(name, vid, pid, ff)) score = 4;
++    return score < 3 ? 0 : score;   /* a pad with rumble is not a wheel */
++}
 +#endif
 diff --git a/libs/input/cellKb.c b/libs/input/cellKb.c
 index 6b4cdbc..e71148c 100644
@@ -48707,10 +48758,10 @@ index 0000000..4219a23
 +
 diff --git a/libs/video/d3d12/targets.inc b/libs/video/d3d12/targets.inc
 new file mode 100644
-index 0000000..5f3b5e9
+index 0000000..16cc213
 --- /dev/null
 +++ b/libs/video/d3d12/targets.inc
-@@ -0,0 +1,3476 @@
+@@ -0,0 +1,3484 @@
 +/* Part of rsx_d3d12_backend.c: the game's render targets, copies of them, constants and descriptors of a draw. */
 +
 +/* ---------------------------------------------------------------------------
@@ -51095,8 +51146,16 @@ index 0000000..5f3b5e9
 + * 39 us a draw. Created by fp_interp_init_views; NULL when off. */
 +static ID3D12DescriptorHeap* s_srv_mirror;
 +static u32 s_srv_mirror_n;
++/* Without that heap (RSX_SRV_MIRROR_LAZY): what each slot's view is made from, in plain memory, so an interpreter
++ * draw makes its views again. It copied them out of the shader-visible heap, which D3D12 does not allow (debug
++ * layer id 654; what is read there is up to the driver). RSX_SRV_SHADOW=0: copied, as in 0.8.10 to 0.8.13. */
++typedef struct { ID3D12Resource* res; D3D12_SHADER_RESOURCE_VIEW_DESC sv; } SrvShadow;
++static SrvShadow* s_srv_shadow;
++static u32 s_srv_shadow_n;
++static ID3D12DescriptorHeap* s_interp_null;     /* the 48 empty views each interpreter table starts from */
 +static void srv_mirror_write(u32 heap_slot, ID3D12Resource* res, const D3D12_SHADER_RESOURCE_VIEW_DESC* sv)
 +{
++    if (s_srv_shadow && heap_slot < s_srv_shadow_n) { s_srv_shadow[heap_slot].res = res; s_srv_shadow[heap_slot].sv = *sv; return; }
 +    if (!s_srv_mirror || heap_slot >= s_srv_mirror_n) return;
 +    D3D12_CPU_DESCRIPTOR_HANDLE h;
 +    s_srv_mirror->lpVtbl->GetCPUDescriptorHandleForHeapStart(s_srv_mirror, &h);
@@ -73616,10 +73675,10 @@ index 0000000..30cd022
 +#endif
 diff --git a/libs/video/rsx_fp_interp_backend.inc b/libs/video/rsx_fp_interp_backend.inc
 new file mode 100644
-index 0000000..bc80a27
+index 0000000..8911b35
 --- /dev/null
 +++ b/libs/video/rsx_fp_interp_backend.inc
-@@ -0,0 +1,2050 @@
+@@ -0,0 +1,2090 @@
 +/* Fragment-interpreter replay. Included at the bottom of rsx_d3d12_backend.c
 + * so it can call that file's static helpers. RSX_SHADER_INTERP unset or 0
 + * returns before any allocation, signature, or binding. This file also owns
@@ -73966,6 +74025,29 @@ index 0000000..bc80a27
 +    return h;
 +}
 +
++/* Interpreter draws without the CPU-only mirror: 48 empty views to copy from, and what the draws' views are made of. */
++static void fp_interp_shadow_init(const D3D12_SHADER_RESOURCE_VIEW_DESC* cube, const D3D12_SHADER_RESOURCE_VIEW_DESC* vol)
++{
++    const char* e = getenv("RSX_SRV_SHADOW");
++    if ((e && e[0] == '0') || s_srv_shadow) return;
++    D3D12_DESCRIPTOR_HEAP_DESC hd = {0};
++    hd.Type = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;
++    hd.NumDescriptors = 48u;
++    if (FAILED(s_d3d.device->lpVtbl->CreateDescriptorHeap(s_d3d.device, &hd, &IID_ID3D12DescriptorHeap,
++                                                          (void**)&s_interp_null))) { s_interp_null = NULL; return; }
++    D3D12_SHADER_RESOURCE_VIEW_DESC flat = {0};
++    flat.Format = DXGI_FORMAT_R8_UNORM;
++    flat.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
++    flat.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
++    flat.Texture2D.MipLevels = 1;
++    D3D12_CPU_DESCRIPTOR_HANDLE h;
++    s_interp_null->lpVtbl->GetCPUDescriptorHandleForHeapStart(s_interp_null, &h);
++    for (u32 i = 0; i < 48u; i++, h.ptr += s_d3d.srv_inc)
++        s_d3d.device->lpVtbl->CreateShaderResourceView(s_d3d.device, NULL, i < 16u ? &flat : i < 32u ? cube : vol, h);
++    s_srv_shadow = (SrvShadow*)calloc(SRV_HEAP_ALLOC, sizeof *s_srv_shadow);
++    if (s_srv_shadow) s_srv_shadow_n = SRV_HEAP_ALLOC;
++}
++
 +static void fp_interp_init_views(void)
 +{
 +    if (!fp_interp_cfg() || !s_d3d.srv_heap || !s_d3d.device) return;
@@ -73993,11 +74075,11 @@ index 0000000..bc80a27
 +     * SRV write unless forced interpreter mode (2) or RSX_SHADER_INTERP_SRV_MIRROR=1
 +     * is explicitly requested. fp_interp_bind() falls back cleanly without it. */
 +    const char* me = getenv("RSX_SHADER_INTERP_SRV_MIRROR");
-+    if (me && me[0] == '0') return;
++    if (me && me[0] == '0') { fp_interp_shadow_init(&cube, &vol); return; }
 +    if (!(me && me[0] == '1')) {
 +        const char* lz = getenv("RSX_SRV_MIRROR_LAZY");
 +        const int lazy = !(lz && lz[0] == '0');
-+        if (lazy && fp_interp_mode() != 2) return;
++        if (lazy && fp_interp_mode() != 2) { fp_interp_shadow_init(&cube, &vol); return; }
 +    }
 +    D3D12_DESCRIPTOR_HEAP_DESC hd = {0};
 +    hd.Type = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;
@@ -75635,6 +75717,23 @@ index 0000000..bc80a27
 +                fp_interp_cpu(base + range + u),
 +                fp_interp_mirror_cpu(srv_draw_heap_slot(dr, draw_i) + u),
 +                D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
++        }
++        goto bound;
++    }
++    if (s_srv_shadow && srvc_on()) {
++        D3D12_CPU_DESCRIPTOR_HANDLE none;
++        s_interp_null->lpVtbl->GetCPUDescriptorHandleForHeapStart(s_interp_null, &none);
++        s_d3d.device->lpVtbl->CopyDescriptorsSimple(s_d3d.device, 48, fp_interp_cpu(base), none,
++                                                   D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
++        /* Units this draw's table was not written for stay empty: a shared table (srv_pool) may hold an old view there,
++         * of a texture that is gone. A draw's own table keeps its textures alive (s_srvc). */
++        const u32 sshape = fp_interp_shape(dr);
++        const u32 have = tmask & (dr->srv_src1 & SRV_POOL_TAG ? s_srv_pool[dr->srv_src1 & ~SRV_POOL_TAG].mask : 0xFFFFu);
++        for (u32 u = 0; u < RSX_TEX_UNITS; u++) {
++            const u32 slot = srv_draw_heap_slot(dr, draw_i) + u, s = (sshape >> (u * 2)) & 3u;
++            if (!(have & (1u << u)) || slot >= s_srv_shadow_n || !s_srv_shadow[slot].sv.ViewDimension) continue;
++            s_d3d.device->lpVtbl->CreateShaderResourceView(s_d3d.device, s_srv_shadow[slot].res, &s_srv_shadow[slot].sv,
++                                                           fp_interp_cpu(base + (s == 1u ? 16u : s == 2u ? 32u : 0u) + u));
 +        }
 +        goto bound;
 +    }

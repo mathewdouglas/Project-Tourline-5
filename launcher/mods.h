@@ -299,6 +299,11 @@ static fs::path tar_path() {   // Windows' own; empty when it is missing
     const fs::path tar = length ? fs::path(system.data()) / L"tar.exe" : fs::path{};
     return !tar.empty() && fs::is_regular_file(tar, e) ? tar : fs::path{};
 }
+// Whether a ZIP is unpacked by the launcher itself (unzip.h): without tar.exe, or when asked (PT5_UNZIP).
+static bool own_unzip() {
+    const auto how = env(L"PT5_UNZIP");
+    return how == L"1" || (how != L"0" && tar_path().empty());
+}
 static fs::path tar_exe() {
     const fs::path tar = tar_path();
     if (tar.empty()) fail(L"Windows' tar.exe is missing; installing a mod needs Windows 10 (version 1803) or later.");
@@ -338,6 +343,13 @@ static std::wstring install(const fs::path& zip) {
         {
             std::lock_guard<std::mutex> guard(state.mutex);
             state.current = L"Unpacking " + zip.filename().wstring() + L". Your installed game data is not changed.";
+        }
+        if (own_unzip()) {
+            const auto why = unzip::extract(zip, staging, state.cancel, state.copied);
+            if (state.cancel) throw Cancelled{};
+            if (!why.empty()) fail(why + L" Nothing was installed.");
+            state.copied = state.total;
+            return;
         }
         Handle job(INVALID_HANDLE_VALUE), process(INVALID_HANDLE_VALUE);
         start_child(tar_exe(), L"-xf " + quote(zip) + L" -C " + quote(staging), staging, L"unpack-mod", job, process);

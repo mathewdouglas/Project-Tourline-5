@@ -1857,6 +1857,7 @@ static void copy_104_save_command() {
     atomic_ini(data/L"targets"/targets[1].id/L"save-copy.ini", {{L"save_copy", L"copied"}});
     if (!silent_errors) message_box(L"Your 01.04 save was copied to GT5 2.11.", L"Project Tourline 5", MB_OK | MB_ICONINFORMATION);
 }
+#include "unzip.h"
 #include "mods.h"
 #include "save_backups.h"
 #include "update_check.h"

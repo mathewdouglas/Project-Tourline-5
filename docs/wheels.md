@@ -8,6 +8,15 @@ Windows, Logitech G29/G923 require **Logitech G HUB** (not Logitech Gaming
 Software) to switch out of PS4 mode (`046D:C260`) and serve DirectInput FFB;
 `F1 > WHEEL` now detects both conditions and shows an explicit hint.
 
+## Which device is taken
+
+`wheel_pick.h` gives each controller Windows lists a score; the highest is the wheel, and below 3 it is none: a
+driving device 4, "wheel" or "driving force" in the name 3, "racing" 2, force feedback 1. A known maker's base
+(Moza, Fanatec, Simucube, Simagic, Cammus, Asetek and others) counts 4 when it has force feedback, Moza's also by
+product id (`PS3_WHEEL_MAKES=0`: not). Pedals, shifters and handbrakes of the same makers have none and stay extra
+devices. `PS3_WHEEL=<part of the name>` or `=<vid:pid>` in the environment names the wheel by hand. The log has a
+`[wheel] found` line for each device, and `F1` > Wheel names one when none was taken.
+
 ## How GT5 uses a wheel
 
 On a PS3, GT5 drives Logitech wheels itself. It registers its own USB driver

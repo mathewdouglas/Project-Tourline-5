@@ -17,6 +17,11 @@ versions follow [SemVer](https://semver.org/).
 
 ### Fixed
 
+- **30 FPS cap: the page before a race runs at 30 again, not 15 (`01.04` and `2.11`, #120).** The game itself runs that page at 30, and the cap halved it once more (`GT5P_CAP_ONCE=0` goes back).
+- **Moza R9 and other direct drive wheels are found (#144):** Windows lists some as a joystick without "wheel" in the name, and they were passed over. Now Moza, Fanatec, Simucube, Simagic, Cammus and Asetek bases count as wheels (`PS3_WHEEL_MAKES=0` goes back). Not tried with a real R9 yet.
+  When no wheel is found, `F1` > Wheel says what Windows lists instead.
+- **Linux (Wine): mods can be installed and the launcher can update itself (#143).** Both needed `tar.exe`, which Wine does not have; the launcher unpacks ZIPs itself there (`PT5_UNZIP=0` goes back, `1` always).
+- Pictures drawn with the stand-in shader while the real one is still being built no longer read graphics memory that must not be read (new in 0.8.10). NVIDIA's driver put up with it; on other cards the result was up to the driver (`RSX_SRV_SHADOW=0` goes back).
 - Linux (Wine): music no longer stops after about a second (`PS3_FS_READ_FLUSH=1` goes back). Not tested on Linux with this version yet.
 
 ## [0.8.13] - 2026-12-31

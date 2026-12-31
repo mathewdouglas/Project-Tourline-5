@@ -202,8 +202,8 @@ def updated(c, p, before=0):
     assert r[1] == str(c.home / 'shadercache') and not r[2], ('the environment is the one of the first start', r)
 
 
-def automatic(name):
-    answer(name); c = Case(name, auto=1); updated(c, c.start('--play')); assert c.ini()['auto'] == '1'
+def automatic(name, **extra):
+    answer(name); c = Case(name, auto=1); updated(c, c.start('--play', **extra)); assert c.ini()['auto'] == '1'
     p = c.start('--play'); c.end(p); assert [r[0] for r in c.runs()] == [NEW, NEW]; c.same(new)
 
 
@@ -348,6 +348,7 @@ other = listed({**new, 'release.ini': b'[release]\nport_version=0.8.3\n'})
 outside = {**new, 'player-files.txt': new['player-files.txt'] + b'../x.txt\n'}
 jobs = {
     'by itself': lambda: automatic('auto'),
+    'without tar.exe': lambda: automatic('unzip', PT5_UNZIP='1'),
     'wrong hash': lambda: refused('hash', digest='sha256:' + '0' * 64), 'wrong size': lambda: refused('size', size=len(good) + 1),
     'cut-off download': lambda: refused('cutoff', cut=1), 'no hash': lambda: refused('nohash', drop=('digest',)),
     'another address': lambda: refused('address', browser_download_url='http://127.0.0.2/x.zip'),

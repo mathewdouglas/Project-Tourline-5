@@ -119,7 +119,7 @@ DWORD WINAPI watch(LPVOID arg)
         QueryPerformanceCounter(&t1);
         const double sec = (double)(t1.QuadPart - t0.QuadPart) / (double)f.QuadPart; t0 = t1;
         const LONG frames = g_gt5p_frames;
-        UnparkSecond s = {(double)(frames - frames0) / sec, 59.94 / (gt5p_flip_interval() * gt5p_game_frame_interval()), 0, 0};
+        UnparkSecond s = {(double)(frames - frames0) / sec, 59.94 / (std::max)(gt5p_flip_interval(), gt5p_game_frame_interval()), 0, 0};
         frames0 = frames;
         DWORD_PTR pm = 0, sm = 0; GetProcessAffinityMask(GetCurrentProcess(), &pm, &sm);
         const DWORD_PTR mask = g_spurs_lane_allowed_mask ? g_spurs_lane_allowed_mask : pm;

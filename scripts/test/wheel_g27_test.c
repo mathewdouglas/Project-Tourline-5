@@ -2,6 +2,7 @@
  * its USB descriptors, the 11-byte input report GT5's driver decodes, and the
  * force-feedback command decoder. No game, no wheel. Built by wheel_g27.py. */
 #include "wheel.h"
+#include "wheel_pick.h"
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
@@ -108,6 +109,28 @@ int main(void)
     s_changed = 0;
     send(0xF8, 0x12, 0x1F, 0, 0, 0, 0);                 /* rev lights: no effect change */
     CHECK(s_changed == 0, "rev lights change no effect");
+
+    /* ---- which controller is the wheel (wheel_pick.h) ---- */
+    static const struct { const char* name; unsigned vid, pid; int driving, ff, was, is; } k_pick[] = {
+        { "MOZA R9 Base", 0x346E, 0x0002, 0, 1, 0, 1 },                 /* #144 */
+        { "MOZA R9 Base", 0x346E, 0x0012, 0, 0, 0, 1 },                 /* newer firmware, no force feedback driver */
+        { "MOZA R3 Racing Wheel and Pedals", 0x346E, 0x0005, 0, 1, 1, 1 },
+        { "MOZA SRP Pedals", 0x346E, 0x0003, 0, 0, 0, 0 },
+        { "MOZA HBP Handbrake", 0x346E, 0x0022, 0, 0, 0, 0 },
+        { "FANATEC Podium", 0x0EB7, 0x0006, 0, 1, 0, 1 },
+        { "Fanatec ClubSport Pedals V3", 0x0EB7, 0x183B, 0, 0, 0, 0 },
+        { "Simucube 2 Pro", 0x16D0, 0x0D60, 0, 1, 0, 1 },
+        { "G29 Driving Force Racing Wheel", 0x046D, 0xC24F, 1, 1, 1, 1 },
+        { "Genius Speed Wheel 3 Vibration", 0x0458, 0x1012, 0, 0, 1, 1 },
+        { "Controller (XBOX 360 For Windows)", 0x045E, 0x028E, 0, 1, 0, 0 },
+        { "SideWinder Force Feedback 2 Joystick", 0x045E, 0x001B, 0, 1, 0, 0 },
+        { "Wireless Controller", 0x054C, 0x0CE6, 0, 0, 0, 0 },
+    };
+    for (int i = 0; i < (int)(sizeof k_pick / sizeof k_pick[0]); i++)
+        for (int makes = 0; makes < 2; makes++) {
+            const int s = wheel_score(k_pick[i].name, k_pick[i].vid, k_pick[i].pid, k_pick[i].driving, k_pick[i].ff, makes);
+            CHECK((s > 0) == (makes ? k_pick[i].is : k_pick[i].was), "\"%s\" scores %d (makes %d)", k_pick[i].name, s, makes);
+        }
 
     if (s_fail) { printf("%d check(s) failed\n", s_fail); return 1; }
     printf("wheel_g27: all checks passed\n");
