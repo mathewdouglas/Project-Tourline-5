@@ -9,9 +9,9 @@
 | Both off | 297 300 294 | 312 324 314 | 331 321 318 | 298 305 311 | 341 358 351 | 416 431 437 | 431 418 413 |
 | Both on | 345 348 347 | 399 404 408 | 365 368 367 | 321 321 324 | 378 377 376 | 440 443 442 | 453 454 447 |
 
-- The first 15 s: 62.5 to 74.4 FPS. The three races with both on also lie much closer together.
+- The first 15 s: 62.5 to 74.5 FPS. The three races with both on also lie much closer together.
 - **Pictures:** five from one race on 01.04 (on) and from two on 02.11 (off, on) looked at, all clean; an earlier pair on 01.04 (off, on) alike too.
-- **02.11, capped, one race each:** the first two 5 s windows 32 and 42 FPS with both off, 48 and 53 with both on, then 60 from 10 s on, against 25 s later. The off race ran first, with an engine just built, and the other cars differ, so take this as a hint. The first seconds are still slow on 02.11.
+- **02.11, capped, one race each:** the first two 5 s windows 32 and 42 FPS with both off, 48 and 53 with both on, then about 60 from 10 s on, against 30 s with both off. The off race ran first, with an engine just built, and the other cars differ, so take this as a hint. The first seconds are still slow on 02.11.
 - **Not tried:** snow, night, two players, 4 CPUs, an AMD card.
 
 **2027-01-01, `feature/0.9.1`, for 0.9.1: the cells of a cut-out (leaves, fences) took 6.5 ms each on the replay thread, now 0.14 (`RSX_RT_MASK_FAST`).**
