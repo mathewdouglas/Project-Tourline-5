@@ -1,5 +1,19 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2027-01-01, `feature/0.9.1`, for 0.9.1: what ray tracing costs the replay thread at a crowded start is in one stage, `target`: 4 to 9 ms a picture against 1 to 1.5 without.**
+
+- **Four races** (01.04, Monza, 1440p, DLSS Quality, capped, `RSX_REPLAYPROF=1 RSX_DRAWPROF=1`, one run each, all caches warm), the first 25 to 30 s:
+
+| View | Ray tracing | FPS per 5 s | Replay, ms | `target`, ms | `pipeline`, ms |
+| --- | --- | --- | --- | --- | --- |
+| Bumper | Full | 54 to 59 | 9 to 15 | 2.2 to 8.9 | 2.1 to 3.2 |
+| Bumper | off | 48 to 60 | 7 to 15 | 1.0 to 1.5 | 2.7 to 4.9 |
+| Second view | Full | 56 to 59 | 9 to 14 | 3.1 to 7.8 | 1.9 to 2.9 |
+| Second view | off | 59 to 60 | 7 to 10 | 0.9 to 1.4 | 2.1 to 3.4 |
+
+- **Faster than in the entry below** (44 to 54): those runs changed the camera four times and had more new pipelines. The one bad window without ray tracing (48 FPS) had many new ones too.
+- **`target` is the time at a change of the render target,** and the ray tracing passes are recorded there. Which part of them it is (meshes built or refitted, the scene's list, the passes themselves) is not measured. Next: laps inside it, then see what can go to another thread or be skipped for cars that have not changed.
+
 **2026-12-31, `feature/0.9.1`, for 0.9.1: an engine started without its launcher (#138, also #141) starts `tourline5.exe` or says that it is gone. Its test passes (13 cases, with stand-ins for both programs); not built into the game yet.**
 
 - **#138:** the player's antivirus had removed `tourline5.exe` (told to the user by the player, who has fixed it). RecompLauncher then ran `gt5.exe`, which does not know the storage folder: "The game files were not found". #141 and a report from 0.3.2 have the same message; whether an antivirus was behind those is not known. RecompLauncher without its Easy Setup also runs whichever program of the ZIP was picked.
