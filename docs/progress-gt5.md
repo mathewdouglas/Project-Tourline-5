@@ -1,5 +1,25 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2027-01-01, `perf/0.9.1-ports`, for 0.9.1: less delay from the controller to the screen (`GT5P_SHOW_EARLY`, `PAD_READ_LATE`), on by default on this branch.** Corrects the "none built or run yet" of the entry below.
+
+- **How it was measured:** `PAD_LAG_TEST` presses the view behind the car, `input_delay.py` takes the time from the press to the first picture with the other view on the monitor (`RSX_CAM_LOG`). Medians, 1440p, RTX 4060, i5-12400F, 100 Hz monitor with the 60 FPS lock:
+
+| Case | Before | With both |
+| --- | --- | --- |
+| 01.04 | 113, 115, 116 ms | 101, 102 ms (0 to 4 uneven pictures of 2,400; 0 to 2 before) |
+| 01.04, Frame Generation 2x | 115 ms | 101 ms |
+| 01.04, RT Full, DLSS Quality | 121 ms | 115 ms |
+| 01.04, Unlock FPS | 119 ms | 115 ms (`PAD_READ_LATE` only) |
+
+- **`GT5P_SHOW_EARLY` (1; `0` as before, `2` without the even pace, `3` turns it on and off with `GT5P_AB`):** a finished picture was kept until the game's own flip, one refresh later. Now the walker shows it when it reaches a mark behind the last drawing command, at a steady distance (the 95th percentile of the last 128 pictures). Off with Unlock FPS (it held it at 63) and with the 30 FPS cap. When the renderer is still busy at that moment (ray tracing) it stops for 60 to 480 pictures.
+- **`PAD_READ_LATE` (1.5 ms; `0` as before):** the thread that reads the controller wakes that much before the game's next step, not at any time in it. About 5 ms, and steadier.
+- **Tried and taken out:** `GT5P_DRAW_LATE`, the game drawing later in the refresh. No gain: it draws an older step on purpose.
+- **`RSX_PICTURE_QUEUE` stays 0:** 114 ms against 115 with Unlock FPS.
+- **`RSX_TEX_HEAP_AHEAD` stays 1:** 4 of 6 and 5 of 7 blocks were ready when they were needed; made on the spot at a start they took 5.5 ms each.
+- **What is drawn and never seen (`rdoc_hidden.py`):** 22 to 35% of a crowded race's draws leave no sample, but they cost little GPU time. Leaving them out can make things come into view late. Not worth it.
+- **A player's report from 0.8.10 (races stop for "almost a few seconds"): not reproduced.** Crowded Monza from an empty shader cache, with a copy of the exe the driver had not seen, longest picture on the track, one race each: this branch 54 ms; with a driver made slow (`RSX_PSO_TEST_MS=400`, and the new `RSX_PSO_TEST_INTERP_MS=1500` for the interpreter's own pipelines) 67 and 72 ms; the released 0.8.10 with the slow driver 89 ms. So shaders alone do not explain it here. The cause on that PC is not known; since 0.8.13 the `[pace]` lines in the log name it.
+- **`RSX_PSO_WAIT_RACE_MS` (40; `4000` as before), found on the way:** a draw into a small target waits for its pipeline, up to 0.5 s each and 4 s a picture. On the track these waits now take at most 40 ms in a second, and targets drawn every picture do not wait. No race above logged such a wait, so this is a precaution and not shown to be the reported stop.
+
 **2026-12-31, `perf/0.9.1-ports`, for 0.9.1: the Killzone 2 and 3 ports read once more (K2XPC 1.2.1, K3XPC 1.2.4, the notes of a fork by BevelTipDrip). Most of it is here already; what is new is measured first. New switches, none built or run yet: `RSX_TEX_HEAP_AHEAD`, `RSX_PICTURE_QUEUE`; tests `PAD_LAG_TEST`, `scripts/test/input_delay.py`, `scripts/diag/rdoc_hidden.py`.**
 
 - **Rules:** none of the three has a licence file. K2XPC's author wrote in its issue 49 that anybody may use it; ideas only are taken all the same, no code.

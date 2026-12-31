@@ -37228,10 +37228,10 @@ index 0000000..b3cebc1
 +
 diff --git a/libs/video/d3d12/pipelines.inc b/libs/video/d3d12/pipelines.inc
 new file mode 100644
-index 0000000..94fd7ff
+index 0000000..fa06378
 --- /dev/null
 +++ b/libs/video/d3d12/pipelines.inc
-@@ -0,0 +1,3782 @@
+@@ -0,0 +1,3797 @@
 +/* Part of rsx_d3d12_backend.c: pipelines: driver cache, recipes, warm-up and packs. */
 +
 +static u64 pso_hash_bytes(u64 h, const void* bytes, size_t size)
@@ -39245,6 +39245,21 @@ index 0000000..94fd7ff
 +    }
 +    return PSO_SCOPE_NONE;
 +}
++/* A race is on the track: three seconds after its start, until the next one loads. What a race draws only once
++ * (the names of its position list) is drawn before that. */
++static int race_is_driven(void) {
++    extern long long pad_milestone_age_ms(const char* label);
++    if (!InterlockedCompareExchange(&s_pso_race_active, 0, 0)) return 0;
++    const long long start = pad_milestone_age_ms("RaceStart");
++    if (start < 3000) return 0;
++    const long long load = pad_milestone_age_ms("RaceLoad");
++    return load < 0 || load > start;
++}
++static int pso_wait_race_ms(void) {
++    static int ms = -1;
++    if (ms < 0) { const char* e = getenv("RSX_PSO_WAIT_RACE_MS"); ms = e && *e ? atoi(e) : 40; if (ms < 0) ms = 0; }
++    return ms;
++}
 +static void pso_race_notify(const char* name) {
 +    if (!name) return;
 +    const int role = pso_scope_role(name);
@@ -41016,10 +41031,10 @@ index 0000000..94fd7ff
 +}
 diff --git a/libs/video/d3d12/replay.inc b/libs/video/d3d12/replay.inc
 new file mode 100644
-index 0000000..9e8fa5c
+index 0000000..39acb88
 --- /dev/null
 +++ b/libs/video/d3d12/replay.inc
-@@ -0,0 +1,4927 @@
+@@ -0,0 +1,4946 @@
 +/* Part of rsx_d3d12_backend.c: a frame recorded and submitted: the replay. */
 +
 +static void render_frame(void)
@@ -44573,6 +44588,23 @@ index 0000000..9e8fa5c
 +                  }
 +                  if (wframe != s_d3d.frame_count) { wframe = s_d3d.frame_count; wspent = 0; }
 +                  int skip = 0;
++                  /* RSX_PSO_WAIT_RACE_MS (default 40; 4000 or more: as before): while a race is driven, these waits
++                   * together take at most this long in a second. On a card whose driver needs a second for a
++                   * pipeline, the full wait stopped a race for up to four seconds. A target drawn again and again
++                   * does not wait at all: it has the draw as soon as the pipeline is there. */
++                  static ULONGLONG rwin; static u64 rspent; static u64 rleft[MAX_OFF_RTS];
++                  const int race_ms = pso_wait_race_ms();
++                  const int racing = race_ms < 4000 && race_is_driven();
++                  if (racing) {
++                      const ULONGLONG now = GetTickCount64();
++                      if (now - rwin >= 1000) { rwin = now; rspent = 0; }
++                      if (rspent >= (u64)race_ms) skip = 1;
++                      if (cur_rt >= 0 && cur_rt < MAX_OFF_RTS) {
++                          if (rleft[cur_rt] && s_d3d.frame_count - rleft[cur_rt] <= 2) skip = 1;
++                          rleft[cur_rt] = s_d3d.frame_count;
++                      }
++                      if (skip && _small_rt) InterlockedIncrement64(&s_hitch_offwait_race);
++                  }
 +                  for (int g = 0; g < ngu; g++) if (gave_up[g][0] == dr->fp_addr && gave_up[g][1] == dr->rt_off) { skip = 1; break; }
 +                  const int photo_init = dr->rt_off == 0x03860000u &&
 +                      dr->fp_addr == 0x0FFFFDC1u && _rtfmt == DXGI_FORMAT_R16G16B16A16_FLOAT &&
@@ -44581,7 +44613,8 @@ index 0000000..9e8fa5c
 +                      wait_ms > 0 && frame_ms > 0 && !skip && wspent < (ULONGLONG)frame_ms) {
 +                      const ULONGLONG w0 = GetTickCount64();
 +                      const ULONGLONG rem_frame = (ULONGLONG)frame_ms - wspent;
-+                      const ULONGLONG lim = rem_frame < (ULONGLONG)wait_ms ? rem_frame : (ULONGLONG)wait_ms;
++                      ULONGLONG lim = rem_frame < (ULONGLONG)wait_ms ? rem_frame : (ULONGLONG)wait_ms;
++                      if (racing && lim > (ULONGLONG)race_ms - rspent) lim = (ULONGLONG)race_ms - rspent;
 +                      const double wq0 = perf_now();
 +                      t_pso_urgent = 1; InterlockedExchange(&s_frame_waiting, 1);
 +                      WakeAllConditionVariable(&s_shc_cv);
@@ -44627,11 +44660,12 @@ index 0000000..9e8fa5c
 +                      InterlockedIncrement64(&s_hitch_offwaits);
 +                      const ULONGLONG took = GetTickCount64() - w0;
 +                      wspent += took;
++                      if (racing) rspent += took;
 +                      if (!dpso && took >= (ULONGLONG)wait_ms && ngu < 64) { gave_up[ngu][0] = dr->fp_addr; gave_up[ngu][1] = dr->rt_off; ngu++; }
 +                      { static int n = 0, nt = 0;
 +                        if ((dpso && took && (n < 16 && ++n)) || (!dpso && (nt < 32 && ++nt)))
-+                          fprintf(stderr, "[PSO] offscreen draw (rt 0x%X, fp 0x%08X) waited %llu ms for its pipeline: %s%c",
-+                                  dr->rt_off, dr->fp_addr, (unsigned long long)took, dpso ? "ready" : "still pending, left out", 10); }
++                          fprintf(stderr, "[PSO] offscreen draw (rt 0x%X, fp 0x%08X) waited %llu ms for its pipeline%s: %s%c",
++                                  dr->rt_off, dr->fp_addr, (unsigned long long)took, racing ? " in a race" : "", dpso ? "ready" : "still pending, left out", 10); }
 +                  } }
 +#undef DR_GET_FP_PSO
 +                /* [hdr] The draw that puts the 3D picture on the display is made again into a float target. */
@@ -63274,7 +63308,7 @@ index 4a791bb..6e662bc 100644
      /* Texture */
      void (*bind_texture)(void* userdata, u32 unit, const rsx_texture_state* tex);
 diff --git a/libs/video/rsx_d3d12_backend.c b/libs/video/rsx_d3d12_backend.c
-index 68929ed..b1fe228 100644
+index 68929ed..9468b73 100644
 --- a/libs/video/rsx_d3d12_backend.c
 +++ b/libs/video/rsx_d3d12_backend.c
 @@ -16,31 +16,130 @@
@@ -64876,7 +64910,7 @@ index 68929ed..b1fe228 100644
 +static __declspec(thread) int t_frame_thread;
 +/* Offscreen pipeline waits (RSX_PSO_WAIT_OFFSCREEN_MS): total time and count; waits the interpreter ended. */
 +static volatile LONG64 s_hitch_offwait_interp;
-+static volatile LONG64 s_hitch_offwait_us, s_hitch_offwaits;
++static volatile LONG64 s_hitch_offwait_us, s_hitch_offwaits, s_hitch_offwait_race;
 +static volatile u64 s_pace_tex_bytes;   /* textures sent to the card, for rsx_d3d12_pace_counters */
 +/* Set while the frame thread is blocked on one draw's pipeline: its shader
 + * compile and its pipeline job go to the front of their queues. A pending
@@ -74346,10 +74380,10 @@ index 0000000..30cd022
 +#endif
 diff --git a/libs/video/rsx_fp_interp_backend.inc b/libs/video/rsx_fp_interp_backend.inc
 new file mode 100644
-index 0000000..eef7b3b
+index 0000000..4e7dc47
 --- /dev/null
 +++ b/libs/video/rsx_fp_interp_backend.inc
-@@ -0,0 +1,2091 @@
+@@ -0,0 +1,2098 @@
 +/* Fragment-interpreter replay. Included at the bottom of rsx_d3d12_backend.c
 + * so it can call that file's static helpers. RSX_SHADER_INTERP unset or 0
 + * returns before any allocation, signature, or binding. This file also owns
@@ -75442,6 +75476,13 @@ index 0000000..eef7b3b
 +    }
 +    free(cached);
 +    if (FAILED(hr)) {
++        /* RSX_PSO_TEST_INTERP_MS=<n> (tests): as RSX_PSO_TEST_MS, for the interpreter's own pipelines. */
++        { static int slow = -1;
++          if (slow < 0) { const char* e = getenv("RSX_PSO_TEST_INTERP_MS"); slow = e ? atoi(e) : 0; }
++          if (slow > 0 && InterlockedCompareExchange(&s_pso_race_active, 0, 0)) {
++              const ULONGLONG t0 = GetTickCount64();
++              while (GetTickCount64() - t0 < (ULONGLONG)slow) for (int i = 0; i < 64; i++) YieldProcessor();
++          } }
 +        hr = s_d3d.device->lpVtbl->CreateGraphicsPipelineState(s_d3d.device, pd, &IID_ID3D12PipelineState, (void**)out);
 +        ID3DBlob* blob = NULL;
 +        if (SUCCEEDED(hr) && *out && SUCCEEDED((*out)->lpVtbl->GetCachedBlob(*out, &blob)) && blob) {
