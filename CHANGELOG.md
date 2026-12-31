@@ -21,7 +21,7 @@ versions follow [SemVer](https://semver.org/).
   When no wheel is found, `F1` > Wheel says what Windows lists instead.
 - **Linux (Wine): mods can be installed and the launcher can update itself (#143).** Both needed `tar.exe`, which Wine does not have; the launcher unpacks ZIPs itself there (`PT5_UNZIP=0` goes back, `1` always).
 - Pictures drawn with the stand-in shader while the real one is still being built no longer read graphics memory that must not be read (new in 0.8.10). NVIDIA's driver put up with it; on other cards the result was up to the driver (`RSX_SRV_SHADOW=0` goes back).
-- When the graphics card is lost ("graphics error"), the log now always says what it was reading, so your report can show the cause. No cost in FPS measured (`RSX_DRED=0` turns it off).
+- When the graphics card is lost ("graphics error"), the log now says whether it was reading memory that had already been freed, and which. No cost in FPS measured (`RSX_DRED=0` turns it off).
 - Linux (Wine): music no longer stops after about a second (`PS3_FS_READ_FLUSH=1` goes back). Not tested on Linux with this version yet.
 
 ## [0.8.13] - 2026-12-31
