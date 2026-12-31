@@ -9,7 +9,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[2]
 RT = pathlib.Path(os.environ.get("PS3RECOMP_DIR") or ROOT.parent / "ps3recomp-tourline5")
 clang = next((p for p in (r"C:\Program Files\LLVM\bin\clang.exe", "clang") if p == "clang" or os.path.exists(p)))
 text = (RT / "libs/video/d3d12/draw_keys.inc").read_text(encoding="utf-8")
-part = re.search(r"static u32 pofs_pack\(.*?\nstatic inline int pofs_bias_of[^\n]*\n", text, re.S)
+part = re.search(r"#define POFS_BIAS_MAX.*?\nstatic float pofs_shift[^\n]*\n", text, re.S)
 if not part:
     sys.exit("FAIL: pofs_pack is not in d3d12/draw_keys.inc")
 SRC = r"""
@@ -22,26 +22,26 @@ static int bad;
 static void ok(int c, const char* what) { if (!c) { bad++; printf("FAIL: %s\n", what); } }
 int main(void)
 {
-    u32 k = pofs_pack(1.0f, 0.01f, 10);
-    ok(k == 8u << 8, "the shadow maps' offset (1, 0.01) is a slope factor of 1 and no bias: what disc_race.inc builds before a race");
-    ok(pofs_factor_of(k) == 1.0f && pofs_bias_of(k) == 0, "and reads back so");
-    k = pofs_pack(-2.0f, -2.0f, 10);
-    ok(pofs_factor_of(k) == -2.0f && pofs_bias_of(k) == -2, "-2, -2");
-    k = pofs_pack(-1.0f, -13308.5f, 10);
-    ok(pofs_factor_of(k) == -1.0f && pofs_bias_of(k) <= -13300 && pofs_bias_of(k) >= -13320, "-1, -13308.5 within 0.1%");
-    ok(!pofs_pack(0.0f, 0.0f, 10) && !pofs_pack(0.01f, -0.4f, 10), "nothing to apply: no key bits");
-    ok(!pofs_pack(NAN, 1.0f, 10) && !pofs_pack(1.0f, INFINITY, 10), "not a number: no key bits");
-    ok(pofs_factor_of(pofs_pack(1000.0f, 0.0f, 10)) == 127.0f / 8 && pofs_factor_of(pofs_pack(-1000.0f, 0.0f, 10)) == -127.0f / 8, "factor clamped");
-    ok(pofs_bias_of(pofs_pack(0.0f, 9.0e8f, 10)) >= 8388607, "bias clamped to half the depth range, sign kept");
-    int far = 0, low = 0, two = 0;
-    for (int b = -8000000; b <= 8000000; b += 37) {
-        const u32 q = pofs_pack(-1.0f, (float)b, 10), r = pofs_pack(-1.0f, (float)b, 1);
-        const int v = pofs_bias_of(q), w = pofs_bias_of(r) < 0 ? -pofs_bias_of(r) : pofs_bias_of(r);
-        if (fabs((double)v - b) > fabs((double)b) * 0.002 + 0.5) far++;
-        if ((q | r) & 0xFFu) low++;
-        if (w & (w - 1)) two++;
+    u32 k = pofs_pack(1.0f, 0.01f);
+    ok(pofs_factor_of(k) == 1.0f && pofs_bias_of(k) == 0 && pofs_shift(0.01f) == 0.0f, "the shadow maps' offset (1, 0.01) is a slope factor of 1 alone, as disc_race.inc builds it before a race");
+    k = pofs_pack(-2.0f, -2.0f);
+    ok(pofs_factor_of(k) == -2.0f && pofs_bias_of(k) == -2 && pofs_shift(-2.0f) == 0.0f, "-2, -2 is all in the pipeline");
+    ok(pofs_pack(-1.0f, -13308.5f) == pofs_pack(-1.0f, 0.0f) && fabsf(pofs_shift(-13308.5f) * 16777216.0f + 13308.5f) < 0.01f, "-1, -13308.5: the bias is not in the key");
+    ok(!pofs_pack(0.0f, 0.0f) && !pofs_pack(0.01f, -0.4f) && !pofs_pack(0.0f, 5000.0f), "nothing for the pipeline: no key bits");
+    ok(pofs_bias_of(5u) == 0 && pofs_factor_of(5u) == 0.0f, "a key without an offset has none");
+    ok(!pofs_pack(NAN, NAN) && pofs_shift(NAN) == 0.0f && pofs_shift(INFINITY) == 0.0f, "not a number: nothing");
+    ok(pofs_factor_of(pofs_pack(1000.0f, 0.0f)) == 127.0f / 8 && pofs_factor_of(pofs_pack(-1000.0f, 0.0f)) == -127.0f / 8, "factor clamped");
+    int wrong = 0, low = 0; u32 seen[64]; int n = 0;
+    for (int i = -2000000; i <= 2000000; i++) {
+        const float b = (float)i / 100.0f; const u32 q = pofs_pack(-1.0f, b);
+        const double all = pofs_bias_of(q) + (double)pofs_shift(b) * 16777216.0;
+        if (fabs(all - b) >= 1.0 + fabs(b) * 1e-5) wrong++;
+        if (q & 0xFFu) low++;
+        int j = 0; while (j < n && seen[j] != q) j++;
+        if (j == n && n < 64) seen[n++] = q;
     }
-    ok(!far, "a bias is kept within 0.2%"); ok(!low, "the cull bits stay free"); ok(!two, "the coarse form is a power of two");
+    ok(!wrong, "pipeline and shift together are the bias, to a step of the depth buffer"); ok(!low, "the cull bits stay free");
+    ok(n == 17, "a bias that changes all the time asks for 17 pipelines at most");
     puts(bad ? "poly_offset: FAILED" : "poly_offset: ok");
     return bad != 0;
 }

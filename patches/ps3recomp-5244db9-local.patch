@@ -30729,10 +30729,10 @@ index 0000000..a2f56d1
 +
 diff --git a/libs/video/d3d12/draw_keys.inc b/libs/video/d3d12/draw_keys.inc
 new file mode 100644
-index 0000000..bfb8676
+index 0000000..34c1a21
 --- /dev/null
 +++ b/libs/video/d3d12/draw_keys.inc
-@@ -0,0 +1,1149 @@
+@@ -0,0 +1,1160 @@
 +/* Part of rsx_d3d12_backend.c: the game's render state as pipeline keys; changes to its shaders' text. */
 +
 +/* --- Guest blend state -> packed PSO key ----------------------------------
@@ -30838,39 +30838,50 @@ index 0000000..bfb8676
 +/* what a cull key leaves out, in the same numbers */
 +static inline u32 rsx_cull_key_culls(u32 k) { return !(k & 1u) ? 0u : (k >> 2 & 1u) ^ (k >> 1 & 1u) ? 1u : 2u; }
 +/* RSX_POLY_OFFSET (on; =0 as up to 0.8.13; =3 follows GT5P_AB): the game's polygon offset, which was read and never used.
-+ * GT5 draws its sun shadow maps with a slope factor of 1, so that a surface does not shade itself in stripes, and a few
-+ * parts that lie flat on another with a negative one (#142). It goes into the upper bits of the cull key, so a draw
-+ * without one keeps the pipeline it had: bits 8 to 15 the factor in eighths, 16 to 25 the bias' digits, 26 to 30 its
-+ * binary exponent, 31 its sign. The bias counts steps of the 24-bit depth buffer, as Direct3D's does.
-+ * RSX_POLY_OFFSET_LOG=1 lists each one once. Pipelines are kept for good, so a bias that never repeats must not make one
-+ * each time: after POFS_MAX different ones a new one is rounded to a power of two. */
-+#define POFS_MAX 64
-+static u32 pofs_pack(float factor, float bias, int digits)
++ * GT5 draws its sun shadow maps with a slope factor of 1, so that a surface does not shade itself in stripes, a few parts
++ * that lie flat on another with a negative one, and pulls some towards the eye by a bias it works out anew for each
++ * picture (#142). The slope factor and a bias of up to 8 steps of the depth buffer belong to the pipeline: bits 8 to 15
++ * of the cull key are the factor in eighths, 16 to 20 the bias + 8. A draw without them keeps the pipeline it had. Any
++ * other bias is added to the viewport's depth offset (pofs_shift), because pipelines are kept for good.
++ * The register counts the bias in half steps of the 24-bit depth buffer (seen beside RPCS3: -4 here, -2 there).
++ * RSX_POLY_OFFSET_LOG=1 lists what comes, up to 64 lines. */
++#define POFS_BIAS_MAX 8
++static int pofs_small(float bias) { return fabsf(bias) <= (float)POFS_BIAS_MAX + 0.5f && (int)fabsf(bias) <= POFS_BIAS_MAX; }
++static u32 pofs_pack(float factor, float bias)
 +{
-+    const float f = factor * 8.0f, a = fabsf(bias);
-+    if (!(fabsf(f) < 1.0e9f) || !(a < 1.0e9f)) return 0;   /* not a number */
-+    const int s = f > 127.0f ? 127 : f < -127.0f ? -127 : (int)lrintf(f);
-+    u32 n = a > 8388607.0f ? 8388607u : (u32)lrintf(a), e = 0;
-+    const u32 top = 1u << digits;
-+    while (n >= top) { n = (n + 1u) >> 1; e++; }
-+    return ((u32)(s & 0xFF) << 8) | (n << 16) | (e << 26) | (n && bias < 0.0f ? 0x80000000u : 0u);
++    const float f = factor * 8.0f;
++    const int s = !(fabsf(f) < 1.0e9f) ? 0 : f > 127.0f ? 127 : f < -127.0f ? -127 : (int)lrintf(f);
++    const int n = pofs_small(bias) ? (int)bias : 0;
++    return !s && !n ? 0u : (u32)(s & 0xFF) << 8 | (u32)(n + POFS_BIAS_MAX) << 16;
 +}
 +static inline float pofs_factor_of(u32 k) { return (float)(signed char)(k >> 8 & 0xFFu) / 8.0f; }
-+static inline int pofs_bias_of(u32 k) { const int n = (int)((k >> 16 & 0x3FFu) << (k >> 26 & 31u)); return k >> 31 ? -n : n; }
++static inline int pofs_bias_of(u32 k) { return k >> 8 ? (int)(k >> 16 & 31u) - POFS_BIAS_MAX : 0; }
++/* The bias the pipeline does not have, as a share of the depth range (24 bits). */
++static float pofs_shift(float bias) { return !(fabsf(bias) < 1.0e9f) || pofs_small(bias) ? 0.0f : bias / 16777216.0f; }
 +/* The pipelines made before a race (disc_race.inc) are for the default. */
 +static int poly_offset_shadow_on(void) { const char* e = getenv("RSX_POLY_OFFSET"); return !(e && e[0] == '0'); }
++static int pofs_on(void)
++{
++    static int on = -1;
++    if (on < 0) on = ab_switch_parse(getenv("RSX_POLY_OFFSET"), 1);
++    return on && ab_switch_eval(on);
++}
++static float pofs_steps(const rsx_state* st) { return st->poly_offset_bias * 0.5f; }
++static float rsx_pofs_shift(const rsx_state* st) { return st->poly_offset_fill && pofs_on() ? pofs_shift(pofs_steps(st)) : 0.0f; }
 +static __attribute__((noinline)) u32 rsx_pofs_key(const rsx_state* st)
 +{
-+    static int on = -1, log; static u32 seen[POFS_MAX]; static int n;
-+    if (on < 0) { log = getenv("RSX_POLY_OFFSET_LOG") != NULL; on = ab_switch_parse(getenv("RSX_POLY_OFFSET"), 1); }
-+    if (!on || !ab_switch_eval(on)) return 0;
-+    const u32 k = pofs_pack(st->poly_offset_factor, st->poly_offset_bias, 10);
-+    if (!k) return 0;
-+    for (int i = 0; i < n; i++) if (seen[i] == k) return k;
-+    if (n == POFS_MAX) return pofs_pack(st->poly_offset_factor, st->poly_offset_bias, 1);
-+    seen[n++] = k;
-+    if (log) fprintf(stderr, "[poly-offset] frame %llu: factor %g bias %g -> %g %d (target %u, program 0x%X)%c", (unsigned long long)s_d3d.frame_count,
-+                     (double)st->poly_offset_factor, (double)st->poly_offset_bias, (double)pofs_factor_of(k), pofs_bias_of(k), st->color_target, st->shader_program, 10);
++    static int log = -1; static struct { u32 k, fp; } seen[64]; static int n;
++    if (log < 0) log = getenv("RSX_POLY_OFFSET_LOG") != NULL;
++    if (!pofs_on()) return 0;
++    const u32 k = pofs_pack(st->poly_offset_factor, pofs_steps(st));
++    if (log && n < 64) {
++        int i = 0;
++        while (i < n && (seen[i].k != k || seen[i].fp != st->shader_program)) i++;
++        if (i == n) { seen[n].k = k; seen[n++].fp = st->shader_program;
++            fprintf(stderr, "[poly-offset] frame %llu: factor %g bias %g -> %g %d and %g of the depth (target %u, program 0x%X, blend %d)%c", (unsigned long long)s_d3d.frame_count,
++                    (double)st->poly_offset_factor, (double)st->poly_offset_bias, (double)pofs_factor_of(k), pofs_bias_of(k), (double)pofs_shift(pofs_steps(st)),
++                    st->color_target, st->shader_program, st->blend_enable, 10); }
++    }
 +    return k;
 +}
 +static u32 rsx_cull_key(const rsx_state* st)
@@ -48877,10 +48888,10 @@ index 0000000..4219a23
 +
 diff --git a/libs/video/d3d12/targets.inc b/libs/video/d3d12/targets.inc
 new file mode 100644
-index 0000000..5e47f51
+index 0000000..6161b63
 --- /dev/null
 +++ b/libs/video/d3d12/targets.inc
-@@ -0,0 +1,3496 @@
+@@ -0,0 +1,3499 @@
 +/* Part of rsx_d3d12_backend.c: the game's render targets, copies of them, constants and descriptors of a draw. */
 +
 +/* ---------------------------------------------------------------------------
@@ -49648,7 +49659,8 @@ index 0000000..5e47f51
 +    const int jit_xy_on = jit_draw(dr, jit_xy);
 +    if (dr) ((D3D12DrawRecord*)dr)->uw_edge = uw_edge > 0.0f;   /* every draw: records are reused */
 +    const int c03 = (vs_idx >= 0 && vs_idx < s_d3d.vp_vs_n) ? s_d3d.vp_vs[vs_idx].uses_c03 : s_d3d.vp_uses_c03;
-+    const float vz0 = st->viewport_scale[2], vz1 = st->viewport_offset[2];
++    const float pofs = rsx_pofs_shift(st);   /* a polygon offset that is not the pipeline's */
++    const float vz0 = st->viewport_scale[2], vz1 = st->viewport_offset[2] + pofs;
 +    if (vreuse && l_ok && l_st == st && l_gen == st->vc_gen && l_fgen == FR->ix_gen &&
 +        l_c03 == (u32)c03 && l_vz[0] == vz0 && l_vz[1] == vz1 && l_uw == uw_edge && l_slot < slot &&
 +        l_jon == jit_xy_on && l_jit[0] == jit_xy[0] && l_jit[1] == jit_xy[1])
@@ -49707,6 +49719,7 @@ index 0000000..5e47f51
 +        vpx_l[7] = uw_edge;
 +        if (vs_[2] != 0.0f) { vpx_l[2] = vs_[2]; vpx_l[6] = vo_[2]; }
 +        else                { vpx_l[2] = 1.0f;   vpx_l[6] = 0.0f;   }
++        vpx_l[6] += pofs;
 +        { static int z = -1; static float k = 1.0f, cx = 0.0f, cy = 0.0f;
 +          if (z < 0) { const char* e = getenv("DBG_ZOOM");
 +                       k = e ? (float)atof(e) : 1.0f;
@@ -49797,6 +49810,7 @@ index 0000000..5e47f51
 +    vpx[7] = uw_edge;
 +    if (vs_[2] != 0.0f) { vpx[2] = vs_[2]; vpx[6] = vo_[2]; }
 +    else                { vpx[2] = 1.0f;   vpx[6] = 0.0f;   }
++    vpx[6] += pofs;
 +    /* DBG_ZOOM=<k> with DBG_CENTER="cx,cy": a debug camera applied in CLIP space,
 +     * not a framebuffer crop -- the geometry is re-rasterized at full resolution.
 +     * The shader epilogue already computes
