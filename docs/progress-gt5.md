@@ -1,5 +1,13 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2027-01-01, `feature/0.9.1`, for 0.9.1: the cells of a cut-out (leaves, fences) took 6.5 ms each on the replay thread, now 0.14 (`RSX_RT_MASK_FAST`).**
+
+- **What was left of the list** (entry below) was not the textures for hits, as guessed there (0.02 to 0.04 ms a picture), but `rtm_mask`: 0.2 to 2.3 ms a picture over the whole race. The 256 places are full after the start with 30 to 70 in use, so textures that come back into view are made again: 30 to 260 in 600 pictures. Each texel was put into its cell with four divisions.
+- **`RSX_RT_MASK_FAST` (default 1; `0` as before):** for DXT textures whose sides are powers of two the cells are counted by block, with tables. `scripts/test/rt_alpha.py` compares both ways for 1,089 textures (every size from 2 to 2048, three formats, three limits): all the same. 2048 x 2048: 20.6 to 3.3 ms on random bytes, which are the worst case.
+- **Measured (01.04, Monza, 1440p, RT Full, DLSS Quality, capped, one race each):** 233 masks in 1,518 ms before, 264 in 37 ms now, in the 600 pictures of the start. The rays' part of the replay thread 2.5 to 0.85 ms at the start and 0.8 to 2.4 down to 0.5 to 0.6 later. Seven of the nine 5 s windows after the start hold 60, as against two.
+- **New in the log:** `[dxr-tex] cut-outs:` every 600 pictures, with places taken and in use, how many were made and their time.
+- **Not done:** more places, or more than two new ones a picture (up to 340 draws waited in 600 pictures at the start: those leaves let light through evenly until their turn).
+
 **2027-01-01, `feature/0.9.1`, for 0.9.1: the rays' list of parts was read back from the upload buffer; made in ordinary memory it takes half the time, about 5% more FPS in a crowded start (`RSX_RT_LIST_OWN`).**
 
 - **Where the time went.** `RSX_REPLAYPROF=1` now also splits the `target` stage. Of the 5.8 ms at the start, 4.6 were the pass's list of meshes (`rtm_build`): 2.0 going through the parts, 2.2 finding out whether anything moved. That search compares each part's place with the picture before, and read it from the instance list in the upload buffer. Such memory is not cached, so every read goes to the memory itself.

@@ -63078,7 +63078,7 @@ index 4a791bb..6e662bc 100644
      /* Texture */
      void (*bind_texture)(void* userdata, u32 unit, const rsx_texture_state* tex);
 diff --git a/libs/video/rsx_d3d12_backend.c b/libs/video/rsx_d3d12_backend.c
-index 68929ed..11aa883 100644
+index 68929ed..5406bb8 100644
 --- a/libs/video/rsx_d3d12_backend.c
 +++ b/libs/video/rsx_d3d12_backend.c
 @@ -16,31 +16,130 @@
@@ -64765,8 +64765,8 @@ index 68929ed..11aa883 100644
 +static unsigned s_rp_draws, s_rp_pso_changes, s_rp_rt_switches;
 +static unsigned s_rp_runs[6];        /* same-pipeline runs: 1, 2-3, 4-7, 8-15, 16-63, 64+ */
 +static unsigned long long s_rp_run_draws[6];
-+enum { RI_WAIT, RI_MV, RI_RAYS, RI_UPSCALE, RI_PARTS, RI_STILL, RI_KEEP, RI_BUILD, RI_TEX, RI_N };
-+static const char* const s_ri_name[RI_N] = { "wait", "vectors", "rays", "upscaler", "parts", "moving", "kept", "build", "textures" };
++enum { RI_WAIT, RI_MV, RI_RAYS, RI_UPSCALE, RI_PARTS, RI_STILL, RI_KEEP, RI_BUILD, RI_TEX, RI_CUT, RI_HIT, RI_N };
++static const char* const s_ri_name[RI_N] = { "wait", "vectors", "rays", "upscaler", "parts", "moving", "kept", "build", "copy", "(in parts: cut-outs", "colours)" };
 +static unsigned long long s_ri[RI_N];
 +static unsigned s_ri_new, s_ri_own;
 +static int rp_on(void)
@@ -78606,10 +78606,10 @@ index 0000000..44b114b
 +}
 diff --git a/libs/video/rsx_rt_alpha.h b/libs/video/rsx_rt_alpha.h
 new file mode 100644
-index 0000000..e1d5a52
+index 0000000..c409ea6
 --- /dev/null
 +++ b/libs/video/rsx_rt_alpha.h
-@@ -0,0 +1,530 @@
+@@ -0,0 +1,614 @@
 +/* RSX_RT_ALPHA (on with RSX_RT_MESH; =0: RSX_RT_CUTOUT's average): real holes in fences and leaves for the rays.
 + *
 + * A hit needs the texture coordinate the game's own programs would give it. Most cut-out draws take it from one
@@ -78631,6 +78631,7 @@ index 0000000..e1d5a52
 +    ID3D12Resource *buf, *up;
 +    u8* map;
 +    u32 slot[2], n, made, late;       /* this frame's uploads */
++    u64 ticks; u32 texels;            /* of the masks made since the last line in the log */
 +    ID3D12Resource* uv;
 +    /* Pictures the graphics card draws itself (GT5's trees): their cells are made there too. */
 +    struct { u32 slot, ref; int rt; } gpu[RTM_MASK_GPU];
@@ -78955,8 +78956,87 @@ index 0000000..e1d5a52
 +    for (u32 c = 0; c < n; c++) out[c >> 1] |= (u8)((all[c] ? (pass[c] * 15u + all[c] / 2u) / all[c] : 15u) << ((c & 1u) * 4u));
 +}
 +static u32 rtm_log2(u32 v) { u32 l = 0; while (l < 8u && (2u << l) <= v) l++; return l; }
++/* RSX_RT_MASK_FAST (default 1; 0 as before): the cells of a DXT texture whose sides are powers of two are counted by
++ * block, not texel by texel with a division each. The same cells (scripts/test/rt_alpha.py), in a fraction of the time. */
++static int s_rtk_fast = -1;
++static int rtm_mask_fast_on(void)
++{
++    if (s_rtk_fast < 0) s_rtk_fast = rt_env_int("RSX_RT_MASK_FAST", 1) != 0;
++    return s_rtk_fast;
++}
++static u32 rtm_pop16(u32 m)
++{
++    m -= (m >> 1) & 0x5555u; m = (m & 0x3333u) + ((m >> 2) & 0x3333u); m = (m + (m >> 4)) & 0x0F0Fu;
++    return (m + (m >> 8)) & 31u;
++}
++static int rtm_mask_blocks(const RtmTex* t, u32 lw, u32 lh, u8* out)
++{
++    static u8 pair[256][64];                      /* DXT5: which of two texels pass, by the 8 steps that do and their 6 bits */
++    static int have_pair;
++    const u32 ow = 1u << lw, oh = 1u << lh, w = t->w, h = t->h;
++    if (w < 4u || h < 4u || (w & (w - 1u)) || (h & (h - 1u))) return 0;
++    u16* all = NULL;
++    u16* pass = rtm_mask_scratch(&all);
++    if (!pass) return 0;
++    if (!have_pair) {
++        for (u32 p = 0; p < 256u; p++) for (u32 b = 0; b < 64u; b++) pair[p][b] = (u8)(((p >> (b & 7u)) & 1u) | (((p >> (b >> 3)) & 1u) << 1));
++        have_pair = 1;
++    }
++    const u32 cw = w / ow, ch = h / oh, nx = cw >= 4u ? 1u : 4u / cw, ny = ch >= 4u ? 1u : 4u / ch;      /* cells across a block */
++    u32 sel[16], at[16], ns = 0;
++    for (u32 y = 0; y < ny; y++) for (u32 x = 0; x < nx; x++) {
++        u32 m = 0;
++        for (u32 i = 0; i < 16u; i++) m |= (u32)((i & 3u) * nx / 4u == x && (i >> 2) * ny / 4u == y) << i;
++        sel[ns] = m; at[ns++] = (y << lw) + x;
++    }
++    const u32 bw = w / 4u, bh = h / 4u, fmt = t->fmt, ref = t->ref, bs = fmt == 0x86u ? 8u : 16u;
++    const u8* b = vm_base + t->off;
++    u32 last = ~0u, ps = 0;
++    memset(pass, 0, sizeof(u16) * ow * oh);
++    for (u32 y = 0; y < bh; y++)
++        for (u32 x = 0; x < bw; x++, b += bs) {
++            u32 m;
++            if (fmt == 0x86u) {                   /* a texel is a hole when both its bits are set, and only in a block with holes */
++                m = 0xFFFFu;
++                if ((u32)(b[0] | (b[1] << 8)) <= (u32)(b[2] | (b[3] << 8))) {
++                    u32 z = b[4] | ((u32)b[5] << 8) | ((u32)b[6] << 16) | ((u32)b[7] << 24);
++                    z &= (z >> 1) & 0x55555555u;
++                    z = (z | (z >> 1)) & 0x33333333u; z = (z | (z >> 2)) & 0x0F0F0F0Fu; z = (z | (z >> 4)) & 0x00FF00FFu;
++                    m = ~(z | (z >> 8)) & 0xFFFFu;
++                }
++            } else if (fmt == 0x87u) m = rtm_block(b, fmt, ref);
++            else {
++                const u32 a0 = b[0], a1 = b[1];
++                if ((a0 | (a1 << 8)) != last) {
++                    last = a0 | (a1 << 8); ps = 0;
++                    for (u32 c = 0; c < 8u; c++) {
++                        const u32 a = c == 0 ? a0 : c == 1 ? a1 : a0 > a1 ? ((8u - c) * a0 + (c - 1u) * a1) / 7u :
++                                      c == 6 ? 0u : c == 7 ? 255u : ((6u - c) * a0 + (c - 1u) * a1) / 5u;
++                        ps |= (u32)(a >= ref) << c;
++                    }
++                }
++                if (ps == 255u) m = 0xFFFFu;
++                else if (!ps) continue;
++                else {
++                    const u8* q = pair[ps];
++                    const u32 lo = b[2] | ((u32)b[3] << 8) | ((u32)b[4] << 16), hi = b[5] | ((u32)b[6] << 8) | ((u32)b[7] << 16);
++                    m = q[lo & 63u] | (u32)q[(lo >> 6) & 63u] << 2 | (u32)q[(lo >> 12) & 63u] << 4 | (u32)q[lo >> 18] << 6 |
++                        (u32)q[hi & 63u] << 8 | (u32)q[(hi >> 6) & 63u] << 10 | (u32)q[(hi >> 12) & 63u] << 12 | (u32)q[hi >> 18] << 14;
++                }
++            }
++            if (!m) continue;
++            u16* p = pass + (((y * 4u / ch) << lw) + x * 4u / cw);
++            if (ns == 1u) *p = (u16)(*p + rtm_pop16(m));
++            else for (u32 i = 0; i < ns; i++) p[at[i]] = (u16)(p[at[i]] + rtm_pop16(m & sel[i]));
++        }
++    const u32 n = cw * ch;
++    for (u32 c = 0; c < ow * oh; c += 2u)
++        out[c >> 1] = (u8)((pass[c] * 15u + n / 2u) / n | (c + 1u < ow * oh ? (pass[c + 1u] * 15u + n / 2u) / n << 4 : 0u));
++    return 1;
++}
 +static void rtm_mask_make(const RtmTex* t, u32 lw, u32 lh, u8* out)
 +{
++    if ((t->fmt & 0x1Fu) != 5u && rtm_mask_fast_on() && rtm_mask_blocks(t, lw, lh, out)) return;
 +    if ((t->fmt & 0x1Fu) == 5u) { rtm_mask_argb(t, lw, lh, out); return; }
 +    u16* all = NULL;
 +    u16* pass = rtm_mask_scratch(&all);
@@ -79127,7 +79207,11 @@ index 0000000..e1d5a52
 +        if (!have) at = old;
 +        s_rtk.t[at].off = t->off; s_rtk.t[at].key = key; s_rtk.t[at].sum = rtm_tex_sum(t);
 +        s_rtk.t[at].lw = (u8)rtm_log2(t->w); s_rtk.t[at].lh = (u8)rtm_log2(t->h);
++        LARGE_INTEGER t0, t1;
++        QueryPerformanceCounter(&t0);
 +        rtm_mask_make(t, s_rtk.t[at].lw, s_rtk.t[at].lh, s_rtk.map + (size_t)(par * RTM_MASK_NEW + s_rtk.n) * RTM_MASK_BYTES);
++        QueryPerformanceCounter(&t1);
++        s_rtk.ticks += (u64)(t1.QuadPart - t0.QuadPart); s_rtk.texels += t->w * t->h >> 10;
 +        s_rtk.slot[s_rtk.n++] = at; s_rtk.made++;
 +    }
 +    s_rtk.t[at].frame = frame; s_rtk.t[at].epoch = epoch;
@@ -79142,10 +79226,10 @@ index 0000000..e1d5a52
 +#endif
 diff --git a/libs/video/rsx_rt_dxr.h b/libs/video/rsx_rt_dxr.h
 new file mode 100644
-index 0000000..d06f424
+index 0000000..4b461b1
 --- /dev/null
 +++ b/libs/video/rsx_rt_dxr.h
-@@ -0,0 +1,4944 @@
+@@ -0,0 +1,4949 @@
 +/*
 + * Stage 2+ Experimental Hardware DXR 1.1 Ray Tracing (RSX_RT=3).
 + *
@@ -83985,6 +84069,11 @@ index 0000000..d06f424
 +        if (rtm_on() && s_rtm.own_n[0] && s_rtm.own_n[1])
 +            fprintf(stderr, "[dxr-mesh] so far, list in the upload buffer %.3f ms, own list %.3f ms\n",
 +                    (double)s_rtm.own_ticks[0] * 1000.0 / (double)f.QuadPart / s_rtm.own_n[0], (double)s_rtm.own_ticks[1] * 1000.0 / (double)f.QuadPart / s_rtm.own_n[1]);
++        if (rtm_alpha_on()) {
++            u32 used = 0, now = 0; for (u32 i = 0; i < RTM_MASKS; i++) { used += s_rtk.t[i].off != 0; now += s_rtk.t[i].off && s_rtm.frame - s_rtk.t[i].frame < 8u; }
++            fprintf(stderr, "[dxr-tex] cut-outs: %u of %u places taken, %u of them in use, %u made (%u K texels, %.2f ms in all), %u by the graphics card, %u waited\n",
++                    used, RTM_MASKS, now, s_rtk.made, s_rtk.texels, (double)s_rtk.ticks * 1000.0 / (double)f.QuadPart, s_rtk.gmade, s_rtk.late);
++            s_rtk.made = s_rtk.texels = s_rtk.late = 0; s_rtk.ticks = 0; }
 +        if (htx_on()) { u32 used = 0; for (u32 i = 0; i < HTX_SLICES; i++) used += s_htx.t[i].off && s_htx.t[i].word;
 +            fprintf(stderr, "[dxr-tex] %u textures for hits held, %u made, %u refused, %u waited\n", used, s_htx.made, s_htx.refused, s_htx.late);
 +            s_htx.late = 0; }
@@ -84637,10 +84726,10 @@ index 0000000..5442f74
 +#endif
 diff --git a/libs/video/rsx_rt_mesh.h b/libs/video/rsx_rt_mesh.h
 new file mode 100644
-index 0000000..152150b
+index 0000000..9f3ac41
 --- /dev/null
 +++ b/libs/video/rsx_rt_mesh.h
-@@ -0,0 +1,1171 @@
+@@ -0,0 +1,1174 @@
 +/* RSX_RT_MESH (on with RSX_RT_FIX; =0 the older copied triangles): the scene
 + * for hardware ray tracing as one structure per mesh.
 + *
@@ -85628,10 +85717,13 @@ index 0000000..152150b
 +        }
 +        m->frame = s_rtm.frame; memcpy(m->M, g->M, sizeof m->M);
 +        m->mat = g->mat; m->gen = g->gen;
++        unsigned long long rx_t = rp_on() ? __rdtsc() : 0ull;
 +        m->tex = g->tex.off; m->solid = g->solid | (m->has_uv ? rtm_mask(&g->tex, par, s_rtm.frame, s_rtm.epoch) : 0u); m->epoch = s_rtm.epoch;
++        RI_LAP(RI_CUT, rx_t);
 +        if (g->gen > gen) gen = g->gen;
 +        if (ninst >= RTM_DRAWS - 1u || ninfo >= RTM_DRAWS - RTM_DYN_GEOMS) { waiting++; continue; }
 +        m->col = g->col.off; m->hit = m->has_uv ? htx_slice(&g->col, par, s_rtm.frame, s_rtm.epoch) : 0u;
++        RI_LAP(RI_HIT, rx_t);
 +        const u32 obj = rtm_obj_id(g, s_rtm.frame);
 +        const RtmInfo in = { m->noff, g->mat, m->solid, obj, m->hit, (u32)g->glass, { rtm_step_word() } };
 +        info[ninfo] = in;

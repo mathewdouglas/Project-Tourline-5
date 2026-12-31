@@ -3,6 +3,8 @@
   python scripts/test/rt_alpha.py [--runtime scratch/runtime]
 
  - rtm_block: which texels of random DXT1/3/5 blocks pass, against a plain decoder written here.
+ - rtm_mask_blocks: the cells counted by block (RSX_RT_MASK_FAST) against those counted texel by texel, for every
+   size from 4 to 2048 and all three formats; prints the time of both for the largest.
  - rtm_card: a program that turns a card to the eye is known, others are not.
  - vpl_run: the texture coordinate of small vertex programs, against running them on random input.
 """
@@ -30,13 +32,35 @@ static int rt_env_int(const char* n, int d) { (void)n; return d; }
 static u64 dxr_hash_u64(u64 h, u64 v) { return (h ^ v) * 1099511628211ull; }
 static u32 rsx_fp_read_word(const u8* p) { u32 b = ((u32)p[0] << 24) | ((u32)p[1] << 16) | ((u32)p[2] << 8) | p[3]; return (b << 16) | (b >> 16); }
 u32 cellGcmResolveLocated(int l, u32 o) { (void)l; return o; }
+#include <time.h>
 #include "rsx_rt_alpha.h"
+/* The old way, with the switch off. */
+static void slow(const RtmTex* t, u32 lw, u32 lh, u8* out) { s_rtk_fast = 0; rtm_mask_make(t, lw, lh, out); s_rtk_fast = 1; }
 int main(int argc, char** argv)
 {
     FILE* f = fopen(argv[1], "rb");
     static u8 b[1 << 22];
     const size_t n = fread(b, 1, sizeof b, f);
     fclose(f);
+    if (argv[2][0] == 'm') {                 /* by block against texel by texel */
+        static u8 tex[16 + 2048 * 2048], x[RTM_MASK_BYTES], y[RTM_MASK_BYTES];
+        static const u32 F[3] = { 0x86, 0x87, 0x88 };
+        u32 bad = 0, cases = 0; double ts[2] = { 0, 0 };
+        u64 s = 88172645463325252ull;
+        vm_base = tex;
+        for (u32 f = 0; f < 3; f++) for (u32 w = 2; w <= 2048; w *= 2) for (u32 h = 2; h <= 2048; h *= 2) for (u32 k = 0; k < 3; k++) {
+            const u32 ref = k == 0 ? 128 : k == 1 ? 1 : 255, bs = F[f] == 0x86u ? 8u : 16u, n = (w + 3) / 4 * ((h + 3) / 4) * bs;
+            for (u32 i = 0; i < n; i += 8) { s ^= s << 13; s ^= s >> 7; s ^= s << 17; memcpy(tex + 16 + i, &s, 8); if (bs == 16 && !(i & 8) && k == 1) tex[16 + i] = tex[17 + i] = (u8)(s >> 60); }
+            const RtmTex t = { 16, F[f], w, h, ref };
+            const u32 lw = rtm_log2(w), lh = rtm_log2(h), z = ((1u << (lw + lh)) + 1) / 2;
+            memset(x, 0xAA, sizeof x); memset(y, 0xAA, sizeof y);
+            clock_t a = clock(); slow(&t, lw, lh, x); clock_t b2 = clock(); rtm_mask_make(&t, lw, lh, y); clock_t c = clock();
+            if (w == 2048 && h == 2048) { ts[0] += b2 - a; ts[1] += c - b2; }
+            bad += memcmp(x, y, z) != 0; cases++;
+        }
+        printf("%u %u %.2f %.2f\n", cases, bad, ts[0] * 1000 / CLOCKS_PER_SEC / 9, ts[1] * 1000 / CLOCKS_PER_SEC / 9);
+        return 0;
+    }
     if (argv[2][0] == 'a') {                 /* format, width, height, ref, then the texels */
         u32 h[4]; memcpy(h, b, 16);
         static u8 out[RTM_MASK_BYTES];
@@ -114,7 +138,7 @@ def main():
         tmp = Path(tmp)
         (tmp / 't.c').write_text(HARNESS)
         exe = tmp / 't.exe'
-        subprocess.run([shutil.which('clang') or r'C:\Program Files\LLVM\bin\clang.exe', '-O1', '-w', '-I', str((a.runtime / 'libs/video').resolve()), str(tmp / 't.c'), '-o', str(exe)], check=True)
+        subprocess.run([shutil.which('clang') or r'C:\Program Files\LLVM\bin\clang.exe', '-O2', '-w', '-I', str((a.runtime / 'libs/video').resolve()), str(tmp / 't.c'), '-o', str(exe)], check=True)
         def go(data, *args):
             (tmp / 'd').write_bytes(data)
             return subprocess.run([str(exe), str(tmp / 'd'), *args], capture_output=True, text=True, check=True).stdout.split('\n')
@@ -122,6 +146,9 @@ def main():
         got = go(b''.join(struct.pack('<II', f, r) + b for f, r, b in cases), 'b')
         wrong = sum(int(g) != passes(*c) for g, c in zip(got, cases))
         print(f'blocks: {len(cases)} random, {wrong} wrong'); bad += wrong
+
+        n, wrong, old, new = go(b'\0' * 16, 'm')[0].split()
+        print(f'{"ok  " if wrong == "0" else "FAIL"} masks by block: {n} textures, {wrong} differ; 2048x2048 {old} ms before, {new} ms now'); bad += int(wrong)
 
         for fmt, w, h in ((0xA5, 64, 32), (0x85, 64, 32), (0x85, 16, 128), (0x85, 512, 256)):
             al = [[rnd.choice((0, 255)) for _ in range(w)] for _ in range(h)]
