@@ -1,5 +1,18 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2026-12-31, `feature/0.9.1`, for 0.9.1: the slow start of a crowded race with RT Full (01.04, Monza, 1440p, DLSS Quality): loading pipelines sooner would not fix it. From the logs of three runs; nothing was changed and nothing new was run.**
+
+| Per 5 s of the start | FPS | Replay, ms | GPU, ms | Built | Stand-in draws a picture |
+| --- | --- | --- | --- | --- | --- |
+| First run | 35 to 43 | 14 to 24 | 11 to 22 | 445 | 66 to 530 |
+| Repeat | 44 to 54 | 16 to 17 | 12 to 17 | 352 | 0.5 to 27 |
+| Repeat, the #142 switches at `0` | 48 to 52 | 15 to 16 | 14 to 17 | 45 | 2 to 43 |
+
+- **The idea was:** the pipelines a race needs come too late, stand-in shaders are drawn meanwhile, and those are slow. **What speaks against it:** the repeat has 49 FPS in a window with 0.5 stand-in draws a picture, the third run 52 in two windows in which nothing was built. After the start all three hold 58 to 60 with 7 to 11 ms of replay.
+- **What it does explain** is the first race with cars that are new to the cache: about 10 FPS less for 25 s (one run).
+- **The limit is the replay thread,** 15 to 17 ms a picture with the whole grid in view. Whether that is ray tracing or the number of draws is open. Next: `RSX_REPLAYPROF=1` with RT Full and without, in the bumper and the cockpit view.
+- **Found on the way:** of the 4,096 pipelines loaded before a race, 851 and 1,035 were turned away (`desc=`). They were recorded with another root signature: the upscaler's mode and `RSX_ANISO` are part of it. Who changes the upscaler takes such members along until newer races push them out. This cache is used by many tests, so a player's share is not known. Idea: leave them out when the list is made (`pipelines.inc`, `[race-set]`).
+
 **2026-12-31, `feature/0.9.0`: 0.9.0 with the #142 fixes, run together (`ac60b4cd`, 1440p, RTX 4060, i5-12400F).** No error or lost card in eight runs, pictures looked at: RT Full with DLSS Quality through all cameras on both versions (the mirror of the SLS's cockpit is right), Special Stage Route 5 with HDR on 01.04 and with four logical CPUs on 02.11 (lamps have their rays), 01.04's menus to the car page, the Ferrari 512BB's dealership page with RT.
 
 - **The start of a crowded Monza with RT Full is below 60 for about 25 s, with and without the new switches:** frames per 5 s 219 to 270 with them, 239 to 270 with all of them at `0` (one run each, warm). The first run, with 400 new pipelines in that stretch, had 175 to 216.
