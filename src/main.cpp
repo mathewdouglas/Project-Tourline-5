@@ -41,6 +41,7 @@
 #include "gt5p_glyphs.h"
 #include "gt5p_keymap.h"
 #include "gt5p_dpi.h"
+#include "pt5_handover.h"
 #include "pt5_wine.h"
 #include "gt5p_lod.h"
 #include "gt5p_reflect.h"
@@ -1210,6 +1211,10 @@ int main(int argc, char* argv[])
     static char out_buf[1 << 16], err_buf[1 << 16];
     setvbuf(stdout, out_buf, _IOFBF, sizeof out_buf);
     setvbuf(stderr, err_buf, _IOFBF, sizeof err_buf);
+
+    /* Started without the launcher, and the game is nowhere: the launcher takes
+     * over (PT5_HANDOVER=0: not). Before the settings, which it reads itself. */
+    { int code = 0; if (pt5_handover::run(argc, code)) return code; }
 
     /* gt5p_settings.toml, before anything below reads the environment: the
      * settings are handed to the runtime as environment variables that are
