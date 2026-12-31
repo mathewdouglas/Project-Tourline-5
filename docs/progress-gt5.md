@@ -1,5 +1,10 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2027-01-01, `feature/0.9.0`: release run of 0.9.0 (`9e466e47`, fresh profiles, ZIP SHA-256 `d316019e...`), published. Scan labels accepted by the user.**
+
+- **Gate:** PASS. 60-frame digest, 600 of 600 frames, B0 golden; Monza 01.04 59.93 FPS (0.8.8: 59.93), solo 59.94 (59.94), Monza 02.11 59.84 (59.09). One frame in flight 59.93 and 59.93, slow driver 59.93.
+- **Scan:** Webroot's `W32.Malware.gen` on the ZIP and both engines, as always. New against 0.8.13: `Microsoft=Trojan:Win32/Wacatac.B!ml` on `tourline5.exe` (1 of 69, a rescan gave 1 of 66), as in 0.8.10 and earlier. Defender on this PC, signatures of the day and cloud on, finds nothing. A player's antivirus had removed the 0.8.9 `tourline5.exe` (#138), so the release page says what to do then.
+
 **2026-12-31, `feature/0.9.0`: 0.9.0 with the #142 fixes, run together (`ac60b4cd`, 1440p, RTX 4060, i5-12400F).** No error or lost card in eight runs, pictures looked at: RT Full with DLSS Quality through all cameras on both versions (the mirror of the SLS's cockpit is right), Special Stage Route 5 with HDR on 01.04 and with four logical CPUs on 02.11 (lamps have their rays), 01.04's menus to the car page, the Ferrari 512BB's dealership page with RT.
 
 - **The start of a crowded Monza with RT Full is below 60 for about 25 s, with and without the new switches:** frames per 5 s 219 to 270 with them, 239 to 270 with all of them at `0` (one run each, warm). The first run, with 400 new pipelines in that stretch, had 175 to 216.

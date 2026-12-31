@@ -1,8 +1,8 @@
 # Project Tourline 5 — Roadmap (0.4.x to 1.0.0)
 
-**Current release:** **v0.8.13** (2026-12-31) — see [v0.8.13 release notes](docs/release-notes-0.8.13.md) and [CHANGELOG.md](CHANGELOG.md).
+**Current release:** **v0.9.0** (2027-01-01) — see [v0.9.0 release notes](docs/release-notes-0.9.0.md) and [CHANGELOG.md](CHANGELOG.md).
 
-**Next:** locked 60 FPS on a crowded grid (planned for 0.8.0, still open) and the rare graphics error at a race start.
+**Next:** faster crowded race starts with ray tracing (0.9.1), locked 60 FPS on a crowded grid and the rare graphics error at a race start.
 
 **Guiding principle:** 1.0 means a newcomer with a US disc can set up, race, and file a reproducible bug. We measure before optimizing, fix what stops people from playing first, decide the supported engine before per-engine work, then widen reach and freeze.
 
@@ -18,7 +18,7 @@
 | **0.6.0** | **2.11 decision gate** (decided early: 2.11 is no longer experimental from 0.5.0, judged on par with 01.04)**:** ~~Resolve remaining 2.11 blockers (#102/#103)~~ (#103 closed), soak migrated saves, and promote 2.11 only if it meets the 1.0 stability and pacing bars. **Outcome:** both engines are supported. The 0.6.x line also shipped the large CPU work (native car-geometry VM, async draw preparation; Monza 01.04 49.3 -> 59.3 FPS on the gate), render-only Unlock FPS on both engines (0.6.1), mouse in menus and gear binding on any device (0.6.2, #82, #119), and the disc shader pass with saved race pipelines (0.6.3), with its Frame Generation/DLSS hotfix (0.6.4). | **Released** (0.6.0 2026-12-14; 0.6.1 2026-12-14; 0.6.2 2026-12-16; 0.6.3 and 0.6.4 2026-12-17) |
 | **0.7.x** | **Upscaling for all GPUs, QoL, mode coverage & language:** **0.7.0** shipped AMD FSR 3.1 upscaling/Native AA (`pt5_upscale_fsr.dll`, community-verified on RX 570 in #120), SMAA (`RSX_AA=smaa`), SPU lane decrementer wait at 30 FPS cap, disc-pass & race-profile fixes, opt-in DualSense triggers, and DXGI VRAM budget. **0.7.1** shipped native hover-based menu mouse + wheel scrolling, 9 live-swappable F1 settings, dynamic DualSense hardware triggers with Low/Medium/Strong strength, PS3 language selector (#50), multi-mod overlay stacking (#125), and friendlier storage/disc setup (#116, #126). **0.7.2** adds offscreen RT pool expansion + sample-aware LRU (#49), scissored offscreen RT colour clears (#107), live replay motion blur & depth-of-field toggles (#118), Steam Controller HIDAPI (#78), auto VRAM budget on `<=6 GB` GPUs (#120), RecompLauncher parity, and the mode status matrix in `README.md`. Deferred: FSR Frame Generation, XeSS. | **Released** (0.7.0 2026-12-20; 0.7.1 & 0.7.2 2026-12-21) |
 | **0.8.0** | **Locked 60 FPS on a crowded grid:** Resume crowded-grid Monza performance work behind the regression gate. Start with static + sampling SPU job profiling to rank W6 workloads, then cut W6 ms/frame by >=15% while keeping bit-exact offline replay digests unchanged. Build free-after-warmup / low-RAM sizing here if the 0.4.1 measurement shows 3–10% warmup share or >=1 GB resident (and it was not pulled into 0.5.0). **Bar:** crowded Monza on the reference PC (60 Hz display, VSync on) with zero Present intervals over 25 ms and zero dropped frames. | Planned |
-| **0.9.0** | **Release Candidate freeze:** Bug fixes only; clean-VM Windows 10 & 11 setup tests; gamepad, steering wheel, Steam Controller, and DualShock 4 Bluetooth smoke tests; antivirus vendor submissions. | Planned |
+| **0.9.0** | **Release Candidate freeze:** Bug fixes only; clean-VM Windows 10 & 11 setup tests; gamepad, steering wheel, Steam Controller, and DualShock 4 Bluetooth smoke tests; antivirus vendor submissions. | Version 0.9.0 was **released** (2027-01-01) with a race display you can edit, pit stop choices, ISO discs and a launcher that updates itself. The clean-VM tests and most controller tests of this row are still to do. |
 | **1.0.0** | **1.0 release:** Definition of done met, no new features. | Planned |
 
 ---
@@ -27,9 +27,9 @@
 
 Not planned for a version yet. Each needs a look at the game's own code first.
 
-- Two maps in a race and a race display whose parts can be moved, resized and hidden: being made for 0.9.0.
-- Pit stops that keep the tyres that are on the car, and refuelling that can be ended early: being made for 0.9.0.
-- A decrypted ISO as the disc (#134) and a launcher that updates itself (#107): being made for 0.9.0.
+- Two maps in a race and a race display whose parts can be moved, resized and hidden: **in 0.9.0.**
+- Pit stops that keep the tyres that are on the car, and refuelling that can be ended early: **in 0.9.0.**
+- A decrypted ISO as the disc (#134) and a launcher that updates itself (#107): **in 0.9.0.**
 
 ---
 
