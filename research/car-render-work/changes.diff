@@ -1,0 +1,1510 @@
+diff --git a/docs/progress-gt5.md b/docs/progress-gt5.md
+index a973cd67..f134a55d 100644
+--- a/docs/progress-gt5.md
++++ b/docs/progress-gt5.md
+@@ -24,6 +24,860 @@ This log records measurements for the retail US disc build of Gran Turismo 5,
+ separately from both GT5 Prologue targets. The working branch is `gt5`.
+ Machine-specific dump and RPCS3 paths are in the ignored `AGENTS.local.md`.
+ 
++## Crowded-start car work: shader constant layout screen (2026-12-04, 01.04)
++
++Park caching fragment constant offsets at draw recording. The saved Monza
++`m95-vprof-1` profile reports `b1_fpk` at **0.364–0.552 ms per frame** in four
++heavy windows (`scratch/pv/m95-vprof-1.err`, lines 3809–3836). That bucket
++includes the scan, value reads, numeric sanitization, the per-draw snapshot,
++and profiler overhead. The m95 build also had one PGO mismatch in
++`vp_record_cb`. The offset scan is an unmeasured fraction of the bucket,
++and m95 does not establish a saving on the current live dependency chain.
++The m146 count of 30,044 slot visits per opening frame measures frequency.
++It cannot price the scan or the preceding W6 parameter preparation.
++
++At record time `vp_record_cb` resolves the guest program address and calls
++`rsx_fp_collect_constants_to`. The collector copies up to 256 slots to the
++draw's `b1` snapshot and keeps parsing to the end, subject to the 32 KiB
++scan bound and 2,048-slot limit. Failure falls back to
++`rsx_fp_extract_consts`, which has different slot recognition. The
++recorded values have to remain tied to the draw. Later inline patches can
++change the program before replay.
++
++`SET_SHADER_PROGRAM` records the address without a program generation.
++The existing `rsx_fp_code_identity_cached` is owned by the replay thread.
++It checks the program's instruction bytes against a stored copy to detect
++rewrites or address reuse and combines the marks from the size and hash
++walks. Those marks cannot substitute for the collector's layout and error
++handling. A separate record-time cache could validate the bytes again, but
++would retain the instruction reads. No verified record-time generation
++or invalidation path was found that would avoid them. The broader
++producer-to-draw parameter route remains unpriced by this screen.
++
++Grok's separate owner/view audit also leaves the distant-opponent detail
++route parked. The render manager passes a provider-returned vehicle status
++to `Impl+0x1124`, but no source link ties the organizer's human driver slot
++to the manager's index across driver replacement. Shadow and environment
++invocations use the same scene traversal, and the active main camera and
++target were not traced through to the wheels callback. The current evidence
++supports neither a classified uptake measurement nor a quality change.
++This update used existing source and saved profiles. No build or game run.
++
++## Optional distant-opponent detail in the normal callbacks (2026-12-04, 01.04)
++
++Stop before a private runtime diagnostic. The source shows an existing
++projected-size decision and a cheaper-looking submission path, with a
++replacement model list and a driver mode change to price. The captures cannot
++show whether a protected opponent switches during Monza's slow opening.
++The local-control owner and primary race camera/target have separate source
++anchors, but neither is joined to the render callback at a proven lifetime.
++Keep this as an optional quality tradeoff. The normal wheels path is the
++first candidate if those joins can be resolved.
++
++### What the title measures
++
++`0x00303924` takes `CarGraphics::Impl` in `r3`, a render-context scale in
++`f1`, and a low-byte cache policy in `r5`. The only direct calls in the
++01.04 lift and ELF are `0x0030E9D0` (`CallNormalRender`, `r5=1`) and
++`0x0030FE64` (`CallNormalRenderWithWheels`, `r5=0`). Both obtain `f1` via
++`0x00D94CE8 → 0x009FB5FC`, which reads `(*scene_context)+0xA4`.
++
++* `Impl+0xC10 != 0` returns false. The cached path can return
++  `Impl+0x1B19` when `r5 != 0` and `Impl+0x1B18` is set. On the fresh path,
++  the model reached through `Impl+0x2C → +8` must have a node table at
++  `+0x30`, count at `+0x10` greater than 5, and a nonzero byte reached
++  through node 5's `+0x18` pointer. These checks establish a usable detail
++  resource on that model. They neither count geometry nor establish that
++  the alternate selected wrapper is the same asset.
++* The PPU call at `0x00303A0C` enters `0x00D94558 → 0x00D0FFB0 →
++  0x00D0FDF4` with `r3=node_table+4`. The helper loads a position from the
++  record, applies the current modelview and projection from VM render
++  context `+0x1A48` and `+0x1A58`, and projects a displacement along the
++  view Y axis. The correct PDIScene TOC after the stub gives offset
++  `(0,1,0,0)` and a zero second/radius parameter. On the ordinary path it
++  refines a reciprocal of the base clip W, uses that **same W for both
++  endpoints**, then returns the length of their XY difference times
++  render context `+0x1B90`. `0x00D0FDE0` stores half its incoming scalar in
++  `+0x1B90`; the frame setup has a source call at `0x004CCAAC`. In ideal
++  arithmetic with a finite nonzero W, this is
++  `render_scale * hypot(projected_Y.x, projected_Y.y) / abs(clip_w)`.
++  The depth-clip branch at `0x00D0FED8` can instead return `FLT_MAX`.
++  There is no Euclidean distance computation or whole-car projected box
++  here. It is an internal projected-size score, with nonnegative ordinary
++  results for positive scales and no verified conversion to pixels or metres.
++* `0x00303A28`–`0x00303A3C` multiplies that result by the first float of
++  the node table, a renderer tuning float at `0x01995680+4`, and the scene
++  scalar from `+0xA4`. A fresh decision is true on ordered `score < 1.0f`.
++  The comparison constant is file-backed. The runtime tuning and view
++  scales were not captured. A valid fresh comparison writes `Impl+0x1B19`
++  with either cache policy. `r5=1` also writes validity byte `+0x1B18`.
++  Neither field has a pass key, so changing the stored decision risks reuse
++  by another invocation. The wheels caller computes its effective reduced
++  result as `predicate || context_mode == 3`. `0x00D91F58 → 0x009FBBE0`
++  reads mode at `(*scene_context)+0x74`; `0x0030EFBC` records the mode-3
++  test before calling the predicate. A true effective result need not be
++  due to apparent size. Mode is not a verified primary-camera tag.
++
++### Which work each outcome issues
++
++The table counts **PPU selector submissions** in the shown branches. Both
++callbacks already have a clip/resource gate earlier. Their resources are
++chosen at `0x0030E718`–`0x0030E7AC` and `0x0030EE04`–`0x0030EEB0`.
++The selector-6 wrapper comes from `Impl+0x2C → +8 → +0x68`. The
++selector-0/5 wrapper comes from that route or `Impl+0x5C → +0x68`,
++depending on callback byte `+8`. The wrappers can alias. Use the actual
++wrapper selected for selector 5 when checking its availability and contents.
++
++| Scope | Normal/full branch | Reduced branch |
++| --- | --- | --- |
++| `CallNormalRender` body | Selector 6 then 0 at `0x0030EA04`/`0x0030EA20`, or 0 then 6 at `0x0030EAF8`/`0x0030EB14`, around the driver call according to `callback+8`. | Omits both calls. This callback does not directly submit selector 5. Its body/pixel role must be checked in the actual pass before changing it. |
++| `CallNormalRenderWithWheels` late body | Selector 0 then 6 at `0x0030FF6C`/`0x0030FF88`, or 6 then 0 at `0x0030FFA8`/`0x0030FFC4`. Executes the two optional wheel-related helpers `0x003032A8` and `0x00305270` afterward. Their resource and status checks can lead to separate model submissions at `0x003034A4` and `0x00305510`. | Submits selector **5** once at `0x0030FFF4` with flags 0 and bypasses both helpers. This is a replacement list. Earlier wheel/per-part submissions, including selector 8 at `0x0030FB4C`, precede the predicate and can run in either outcome. |
++| Driver at `Impl+0x1BA0` when present | No-wheels passes `r5=1` at `0x0030EAA4`. Wheels passes `r5=1` in context mode 0 and `-1` in other non-forced modes at `0x0030FF10`. | Both still call the driver and pass `r5=0`. Set-up/restore around it still run. |
++
++The secondary `CarDriverRenderObj` vtable `+8` resolves through the `-4`
++thunk `0x00E6BF0C` into `0x002CE5B8`; m50 observes that body below both
++normal callbacks. Mode `0` is not a skip. For the render-flags case tested
++at `0x002CE668`, `r5=-1` and `r5=0` both initially select mode 3, but
++`r5=0` reaches the optional `driver+0x580C` override that writes mode 0
++(`0x002CE688`–`0x002CE698`). A positive mode takes the separate mode
++selection at `0x002CE6A0`. The processing of up to two enabled driver
++slots reaches `0x002EDF44` with that result. Thus an alternate driver
++or material contribution is possible. Its sign and draw count are unknown.
++The mode helpers also set or restore posture and render state. Do not infer
++the skipped PPU helper count from a triangle delta or treat a forced return
++as an isolated body-list change.
++
++Selectors 6/0/5 go through `0x0116BA40 → 0x00A2FCC8` and the model-scope
++setup/close. `0x00A2E8D4` determines SPU versus PPU routing. The writer
++validates the selector and accepts an entry when count advances at
++`0x00A56438`; a call to the wrapper or writer alone cannot count one.
++The wheels path has two original requests versus one replacement before
++the helper and driver deltas. If all three are accepted, this is one fewer
++body entry. If routing differs, the W6 delta can differ. W6 selection and
++mode drive later node and submesh/material traversal. The job count falls
++only if a header publication disappears at `0x00A55FCC`. W5 contributions
++are staged at `0x1BB60`; the flush at `0x1BAF0` emits no job when its staging
++count is zero. A smaller stage can still issue one job. Material draws are
++separate still. Selector lists, material count, and W5 contributions for
++the same scoped car under both outcomes have no saved comparison.
++
++### Guards and crowded-opening evidence
++
++* **Local control.** The `CarDriverHuman` RTTI vtable is installed by
++  `0x002C24E4` at `0x002C2530`; `0x0016F4F0` constructs it with a pointer
++  from the owner's `+0xACC` and an index from its caller. The current roster update keys the
++  renderer and vehicle status together at `0x00276540`, ending at
++  `Impl+0x1124`. The missing link is the **same race entry's currently
++  bound local controller** between these two paths, including reassignment
++  or disconnection. A human controller type by itself proves neither its
++  current roster attachment nor local ownership. A defensible filter must
++  positively identify an AI opponent and exclude every active locally
++  controlled entry. Unknown, stale, or mismatched identity must decline.
++* **Actual view.** The PPU callback receives the active context through
++  the scene walk (`0x009F7538`). A primary-view discriminator would bind
++  the original race camera instance and scene colour target/viewport to
++  its scoped `PassScene` invocation before the callback. `PassScene` can
++  be called under the shadow path (`0x00A19424`) or depth ranges. m50's
++  `0x004CD73C` has two `0x009F90E4` calls and a `DynamicEnvMapRender` call
++  per wrapped root invocation. The environment map enters that same scene
++  renderer and temporarily changes the context mode (`0x00A153FC` then
++  restores at `0x00A15458`). `MirrorCameraAdapter` has its own source
++  update at `0x00F90168`; mirrors can share a colour target with a
++  different viewport/camera. The scope identity plus view and target
++  is needed. A generic normal callback, mode 3, target EA, root address,
++  `PassScene` class or W6 flags is insufficient alone. The positive
++  primary-race-view binding remains unresolved.
++* **Near protection and transition.** If the two identity guards are
++  resolved, use a conservative whole-car projected bound in the actual
++  primary viewport alongside the title score. Require every corner of a
++  proven body/wheel envelope to have finite clip coordinates, positive W
++  with margin, and pass the actual near-plane test. Decline if the bound is
++  incomplete or crosses the near plane. Use the maximum screen extent,
++  plus a near-distance guard
++  calibrated in the same view rather than assuming the score is distance.
++  Enter only below a smaller extent after stability over successive build
++  cycles. Exit at a larger extent while still below the near safety limit,
++  or immediately on near, player, camera-cut or invalid-identity conditions.
++  Reset the pending state on actor/view lifetime changes. The hysteresis
++  prevents repeated toggling; the existing geometry switch can still pop.
++  The permissible extent and the visibility of that pop need a same-car
++  visual check before assigning numerical thresholds.
++
++In m50 there are 2,955 no-wheels calls and 5,910 wheels calls across the
++reported 194 build cycles (15.2 and 30.5 per cycle). The observed driver
++scope accounts for 2,679 and 3,118 of those callback edges, respectively.
++If every callback had the full body path and became eligible, body list
++requests alone would drop by at most 30.5/cycle in each class. This arithmetic
++excludes the extra helpers and driver and assumes every full body callback
++can switch. It gives no accepted-entry, W6-job, W5-job or draw bound. In the
++four Variant B W6 fixtures there are 171 accepted entries, of which 8 have
++selector 0, 16 selector 5 and 9 selector 6. The existing fixture reader
++and chain layout give these counts, but owner, semantic pass, paired selector
++submissions, and original predicate operands are absent. The selector totals
++cannot classify a car. m140 shows 49.55–50.37 FPS and roughly 2,290 indexed
++draws/frame at guest 2–12 s versus 59.83–59.95 FPS and about 1,190 at 22–32 s.
++Its window and lane/draw totals contain no per-actor projected sizes or
++qualified decisions. **Whether the change would engage in the opening is
++unresolved.** Uptake only in the already-capped window would reject this
++direction for the opening.
++
++### Smallest counterfactual after the anchors are resolved
++
++Start with `CallNormalRenderWithWheels` and one primary race camera. A
++private default-off observer would preserve the original comparison, cached
++bytes, driver mode and all publications. At `0x0030FE68` and the effective
++branch at `0x0030FF44`, count original versus hypothetical decisions in
++projected-size and original-score bins. For a proposed score threshold
++`T > 1`, the newly eligible score band starts at `1.0` and ends below `T`;
++apply the independent guards before a count and exclude unchanged outcomes.
++Capture the scored operands at
++`0x00303A38` and mark cached/early-return/forced-mode cases separately.
++Require verified actor and pass scope for any candidate count. Aggregate
++separately over guest 2–12 s and 22–32 s. Check unknown/changed owners,
++two views for the same actor, protected near cars, threshold hysteresis,
++and the engine's pre-existing reduced branch offline before enabling any
++observer.
++
++Within that same callback scope, count selector calls separately from
++actual `0x00A56438` appends. Distinguish 6/0, replacement 5, the two late
++helpers, and driver submissions by call origin. For successful published
++headers, the existing writer ordinal and scoped slot-store boundary
++(`0x00D1C1B8`) would show whether candidate entries are the whole header
++or share it. Count a replacement as unknown when its selected wrapper
++or route is unproved. This first counterfactual gives entry uptake and
++the original accepted work. It cannot price the unexecuted alternative.
++If opening uptake warrants it, take one identified actor/pass sample per
++existing outcome, with model and routing controlled, and use the existing
++W6 replay to compare `0x1BB60` staged contributions, successful W5 slots,
++and the material/command emissions. Count only attributed draws; use
++existing body and commit identities for any job or FIFO claims. There is
++no need for an end-to-end recorder to screen uptake.
++
++Reflection selector 5 at `0x0030D7E0` stays a separate follow-up with its
++own target and visual cost. No diagnostic was added, no game was launched,
++and no quality branch or production default was changed.
++
++## W6 model and node reuse across passes (2026-12-04, 01.04)
++
++Park this exact reuse unit. The four saved Variant B bodies contain repeated
++original model headers and node data, including a model reload with identical
++relocation results in two W6 bodies. A complete node record is mutable in
++every conflict observed. The verified reusable projection leaves the shared
++flag read and updates in place. No cross-pass asset lifetime guard is known.
++Even pricing the repeated headers and nodes at their **entire** offline
++fetch-and-decode cost gives a small screening result.
++
++### Data and effects
++
++* `0x4B58` reads the entry's optional 16-byte model prefix. The PPU writer
++  records model EA, span from `model+0xB4` and builder control byte at
++  `0x00A565DC`–`0x00A565EC`. `0x53C4 → 0x4890 → 0x23298` loads the original
++  guest-memory image into model LS via tag 8, followed by the tag wait.
++  It uses the size from the prefix. The captured image starts with `MDL3`.
++  Its `+0x08` is the source EA in all 62 recorded loads. Raw `+0x10` gives
++  the node count and `+0x30` the guest node-table EA. Those last two fields
++  survive relocation. The initial job model is manager DMA1, with setup at
++  `0x42DC → 0x4688`. Its preparation is outside the nested-load timing.
++* `0x53D0 → 0x4688` replaces `+0x08` with the model LS and writes the
++  LS-minus-EA delta to `0x273B0`. It relocates references at header `+0x44`,
++  `+0x4C`, `+0x64`, optional `+0x78`, and `+0x94`. If present, the block at
++  `+0x4C` uses `0x4528`/`0x4440`, including a separate delta at `0x273C0`;
++  optional tables go through `0xF640` and `0x19AE0 → 0x19A60`. These helpers
++  adjust embedded pointers. They changed **7–38** 32-bit words per fetched
++  image. There were zero further transcript operations between the model
++  GET and relocation return in these 62 cases. A cached relocated blob
++  would still have to reproduce the LS-base-dependent words, global deltas,
++  and any live LS or MFC state. The rest of the load's bytes came from the
++  captured guest image. That provenance alone gives no immutability guarantee.
++* At `0x12A44`–`0x12A98`, W6 checks the node index against the count, then
++  requests the aligned 48-byte record at the node table plus `48*index`.
++  The narrow static projection is model node count/table and node bound
++  count at `+0x13` and bound pointer at `+0x14`. Bound points are a separate
++  fetch (`0x12B64`) and are outside this test. The flag halfword at `+0x2E`
++  is read for mode/routing at `0x12AAC`–`0x12ACC`. At `0x12C60 → 0x23808`
++  the job reserves the covering guest line, ORs the requested flag mask
++  into the word, retries `PUTLLC` as needed, and tests the prior seen bit
++  `0x2000` at `0x12C74`. The fetched flag and the later atomic return are
++  both live inputs. Reusing a copy of the whole record would stale them.
++* The entry's selected model, transform, selector/mode, camera/clip
++  decisions (`0x12BE4`/`0x12BF8`), node seen state, material inputs and
++  evaluation, W5 staging, allocator/queue transitions and FIFO effects
++  are per invocation. Reusing a node pointer or derived topology cannot
++  skip them. Shared model contents, two instances' state, and two pass targets
++  are independent inputs. The offline probe leaves every original operation
++  in the replay and only samples the two source boundaries.
++
++### Offline witness and cost
++
++`scripts/diag/w6_asset_replay.py` uses the existing `w6_replay.py` fixture
++reader and ordered transcript/handoff oracle. It validates the observed
++GETs and compares the original bytes, relocation differences and static
++node projection. All four Variant B bodies passed, with 192 nested-header
++node projections checked. The other 106 node visits remain in the node
++count below. The tool reports counts, recorded operation numbers and decoded
++flag values. Payload dumps and guest addresses stay private.
++
++| Unit | Reads | Same EA/size/bytes revisits | Equal versions in multiple fixtures | EA/size keys with conflicting bytes |
++| --- | ---: | ---: | ---: | ---: |
++| Nested original model image | 62 / 160,128 bytes | 15 / 32,640 bytes | 6 | 0 |
++| Node record | 298 / 14,304 bytes | 64 / 3,072 bytes | 14 | 27 |
++
++`w6_job_01` iteration 3 GET **153** and `w6_job_03` iterations 4 and 17
++GETs **3326** and **7331** read one identical 640-byte original at the same
++EA. The complete post-relocation bytes match at the same LS base. The
++following node GET in each case matches too, including its decoded bound
++fields. These are different entries in separately captured pass records,
++without a recorded pin, queue generation, semantic pass or actor. There are
++no byte-identical aliases at different EAs in these two scoped read classes.
++Sharing an original pointer across entries is the observed alias.
++
++All 27 node conflict keys differ solely in bytes `+0x2E..+0x2F`. For
++example, `w6_job_03` ops **575** and **9701** read the same record with
++flags changing from `0x4006` to `0x8006`. There are 27 same-fixture revisit
++intervals with an overlapping successful store command in the recorded
++transcript for the node class and zero for the model class. This check
++cannot see foreign writers or writes outside the supplied captures. The
++synthetic control accepts the same bounds projection for two synthetic actors
++sharing a supplied generation even when their live flag differs. It declines
++unknown generation, an identical same-address replacement generation, and a
++changed bound pointer. It exercises the discriminator with the live flag left
++out of the candidate and verifies no actual allocation lifetime.
++
++The gross replay brackets include command setup, synchronous served payload
++and header relocation at `0x53C4`–`0x53D4`, and bounds-check/address/GET/first
++node flags decode at `0x12A44`–`0x12ACC`. Run medians were
++**587–736 ns/header** and **85–87 ns/node** after subtracting an empty clock
++pair. The 15+64 exact revisits together took **16.3–18.8 µs** across the four
++bodies. These measurements use a transcript-served copy and include no
++cache lookup, substituted operation or real runtime DMA/coherence. The
++node bracket includes an observer callback, and the clock tick is 100 ns.
++The later extraction of the bounds pointer/count at `0x12B08`–`0x12B24`
++uses eight instructions, including two LS reads, before the independent
++bounds fetch. Omitting all measured revisit brackets at the same mix,
++using the independent m105 rate of roughly 42 W6 bodies per 20 ms, gives a
++gross **0.17–0.20 ms/frame scenario**.
++It is neither a live estimate of eligible work nor a ceiling on another asset
++preparation boundary. The safely removable share established here is zero.
++This gives no evidence of shortening the release that delays a crowded frame.
++
++### Lifetime and next lever
++
++The strongest current key is the actual loaded original EA and span, scoped
++to the pass's validated GET and active W6 body. The writer's `+0x2C`
++comparison already suppresses a reload while its chosen model remains current.
++The builder byte copied from `+0x39` is cleared at `0x00A565FC` and gives no
++asset generation. The PPU queue bank sequence and W6 body token describe
++job publication and execution. They do not cover model allocation reuse or
++the node table's flag writes. A cross-pass key would need a pinned asset
++generation covering the header and node spans until both jobs finish, plus
++mutability boundaries for any fields passed to consumers. No create/retire
++source edge for that asset is established. Since the measured unit is small
++and no qualifying lifetime anchor exists, the private tool remains an offline
++replay check. No live observer, W5 hooks, production change or game launch.
++
++**Next feasibility candidate is optional distant-opponent detail.** The
++normal `0x00303924` predicate already has a view-dependent threshold. When
++true it omits a pair of normal selector 6/0 submissions at `0x0030EA04`/
++`0x0030EA20` or `0x0030EAF8`/`0x0030EB14`, depending on callback `+8`, and
++changes the driver subcallback argument. Where those two calls would both
++take the SPU route and append, this removes two W6 entries before traversal.
++An empty header does not submit at `0x00A55FCC`. In a mixed header its job
++survives, and W5/W4 and material-draw savings depend on which work the skipped
++lists generate and what the alternative callback emits. The W5 flush at
++`0x1BAF0` skips the descriptor producer when the staging counter is zero
++(`0x1BB14`). Removing all contributions to that flush could therefore remove
++a job. Removing one contributor may only shrink the descriptor. Reflection
++already selects 5 at `0x0030D7E0`. An opt-in omission at that call could remove one
++auxiliary entry and its descendants if the pass takes the SPU route, or the
++corresponding PPU draw path otherwise. Selector 5's mesh and downstream draw
++counts remain unpriced. Start with the normal detail pair because it has a
++known submission-count change. Count entries, W5 contributions and material
++draws before proceeding. Gate any override on authoritative local-control
++identity, a conservative main-view distance/projected-size test with
++hysteresis, and a positively identified pass target. Preserve the player,
++nearby cars, and unclassified mirror, reflection and shadow paths.
++
++## PPU source of W6 car entries (2026-12-04, 01.04)
++
++The car callbacks reach a shared chain writer at PPU `0x00A56308`. The vehicle
++roster supplies an instance identity, and the scene traversal supplies an
++actual pass invocation. The saved captures associate neither with a specific
++entry and do not identify the human-controlled roster member. Four replay
++fixtures verify the record layout and consumption. They yield zero classified
++opponent entries. Park earlier exact car rejection for the paths mapped here.
++
++### From the roster and scene to the writer
++
++* `AsyncVehicleRenderManager` (`0x0027640C`) gets the roster size via virtual
++  `+0x28`. It uses index `r27` at `0x002764C4` to retrieve a renderer handle
++  with virtual `+0x2C`. It uses the same index at `0x00276500` to look up the
++  vehicle-status object with virtual `+0x28` on the input in original `r6` of
++  the renderer call. At `0x00276540` it calls renderer virtual `+0x1C` with
++  `r5 = status`, `r6 = status provider`, and `r7 = roster index`.
++  `0x0031D5BC` forwards these to `0x003175CC`. On the examined refresh branch,
++  `0x00319204` passes the status to `0x003056E8`, whose store at `0x00305794`
++  puts it at `CarGraphics::Impl+0x1124`. The render callbacks dereference
++  `callback+4` to get that `Impl`. This gives a source path to distinguish
++  two actors that use the same model, scoped to the roster update and live
++  object generation. The status provider's local-control accessor or mapping
++  to the human's slot is still missing. Roster index zero, camera focus,
++  callback byte `+8`, and model identity do not establish that role.
++* `0x009FA988` (`PassScene`) runs the sortable/scene walk. `0x009F7538`
++  forwards its incoming scene context through virtual callbacks at
++  `0x009F7598` and `0x009F75EC`. The enclosing pass object and the invocation
++  with its active target/view are the pass identity. For example, `PassShadowLV`
++  (`0x00A1920C`) sets shadow state/target before its `0x00A19424` call into
++  `PassScene`. A shadow callback identifies shadow work at the source, but
++  the callback or pass class alone cannot identify which invocation or target.
++  The corresponding mirror path remains unattributed. Reflection has a
++  distinct RTTI callback and source entry, as shown below.
++* In the saved **m50** five-second `gFKsE` window, the nearest wrapped parent
++  edges in `m50-nar.csv` give 2,955 `PassSortable → CallNormalRender` calls,
++  2,955 each from `Pass` and `PassSortable` into `CallNormalRenderWithWheels`,
++  and 8,865 `Pass → CallShadowRender` calls. There are 1,182
++  `PassShadowLV → PassScene` calls and 3,152 manager-to-`CarRenderer+0x1C`
++  calls. The profile's 194 build cycles give 15.2/30.5/45.7 normal/wheels/shadow
++  callbacks per cycle. These counts describe wrapped scopes, without the
++  arguments, routing results, pass targets, or W6 jobs.
++
++| Car callback | Example surviving source path |
++| --- | --- |
++| `CallNormalRender` `0x0030E690` | When its detail test is false and `callback+8` is set, calls `0x0030EA04` and `0x0030EA20` submit selectors 6 and 0 via `0x0116BA40 → 0x00A2FCC8 → 0x00A2F868`. |
++| `CallNormalRenderWithWheels` `0x0030ECF4` | The wheel loop uses the owner's wheel data at `+0x1340` and posture state. `0x0030FB4C` submits selector 8 through `0x0116B740 → 0x00A2F868`. |
++| `CallShadowRender` `0x00309740` | `0x00309870 → 0x00304F58` submits body selector 1 at `0x00304FD8` and can submit child selectors at `0x003050EC`, after the corresponding resource/visibility checks. |
++| `CallReflectRender` `0x0030D4D8` | `0x0030D7E0` submits selector 5 through `0x0116BA40`. The callback was outside the m50 wrapper set. |
++
++`0x00A2F8B8` checks eligibility via `0x00A2E8D4` before entering the SPU
++route. This route calls `0x00A56308` at `0x00A2F92C`, with `r7 = 0` for
++these calls. The other route calls `0x00A2DF38`. The writer is shared with
++the `ModelSetRender<NullPosture>` route (`0x00F04004 → 0x00A30BB0`, writer
++call at `0x00A30C58`). A hit on the shared writer alone cannot classify car work.
++
++### What is written, published and consumed
++
++* `0x00A56128`–`0x00A56230` allocates a 0xB0 header, copies current pass
++  state and descriptor state, stores the context pointer at `+0x70`, and
++  initializes the chain pointer `+0xA4` and total count `+0xA8`. The writer's
++  inputs are the builder (`r3`), model wrapper (`r4`), signed draw selector
++  (`r5`), low flag nibble (`r6`) and optional override data (`r7`). It puts
++  the first entry at header `+0x9C`, then uses 0x100-byte blocks with up to
++  31 entries, a `+0xF8` next pointer and `+0xFC` count. In each eight-byte
++  BE entry, `+0` is the optional packed payload EA (`0x00A565C8`), `+4` is
++  the flag word (`0x00A56478` and `0x00A56908`), and `+6` is the draw
++  selector (`0x00A56460`, `FFFF` for a negative selector). Header `+0xA0`
++  is therefore the **inline entry's flags**. Earlier fixture labels `0050`,
++  `0413`, and `0411` refer to those flags. They cannot identify pass semantics.
++  When the active model changes, the payload includes the new model EA, a
++  span from model header `+0xB4`, and a builder control byte (`0x00A565DC`–
++  `0x00A565EC`). The optional override copies 0x54 bytes into a 0x60-byte
++  slice. Neither the entry fields nor this decoded prefix carry the roster
++  slot or the pass invocation.
++* The entry count increases before payload initialization. The first
++  publication boundary is the flush of a nonempty header at scope depth zero
++  (`0x00A55FCC`, dispatch at `0x00A56038`). `0x00A35548 → 0x00A35378` builds
++  the job descriptor and copies the pass header EA into inline `userData[0]`
++  at `0x00A354D8`–`0x00A354EC`. `0x00A35324` calls the generic queue insert.
++  The scoped successful write is `0x00D1C1B8`, an eight-byte slot store between
++  the `lwsync` at `0x00D1C198` and `0x00D1C1BC`; the ready request follows
++  at `0x00A35340`. Allocation starts in the context arena (`0x00D3121C`).
++  `0x00A5605C` clears the builder pointer after submission. The records must
++  outlive that clear. The saved GETs verify consumption; the arena's complete
++  retirement/reuse contract is open. The queue switches rows and advances
++  its sequence at `0x00A35158`/`0x00A35160`, so addresses can recur.
++* W6 copies the fetched pass to LS, follows the block pointers at
++  `0x4A54`/`0x4AB8`–`0x4B18`, and loads the iteration state at `0x525C`.
++  `0x5290` selects `r80 = inline entry` or `block LS + 8*index`. `0x4B58`
++  decodes the optional payload. `0x53C4` can load another model for the
++  selected entry. Record ownership has to survive that model switch.
++
++The read-only check used `scripts/test/w6_replay.py`'s fixture reader and
++the existing Variant B captures under `scratch/pv/w6_fixtures_w5`. All four
++are complete. For each, saved `userData[0]` matches the 176-byte pass GET
++to LS `0x273D0`; every linked 256-byte block appears once in the transcript,
++the last link is null, and block counts plus the inline entry match the
++header count. Fixture 01's second chained entry is `13F1/FFFF`. The model EA
++in its 16-byte payload at GET **118** matches the model GET at **153**. The
++prior replay follows this entry into staging and W5 slot commit **242**. The
++same nested asset also appears in fixture 03. That demonstrates the nested
++switch and the limits of an asset join. There is no owner at either end of
++that saved comparison, so it cannot demonstrate a particular opponent, the
++player, a same-asset pair of actors, or their semantic passes.
++The existing `scripts/diag/w6_reject_replay.py` replay also passed the
++ordered transcript and handoff oracle for all four in this phase.
++
++| Fixture | Inline flags / selector | Total entries | Block counts |
++| --- | --- | ---: | --- |
++| 00 | `0050/0002` | 15 | 14 |
++| 01 | `0050/0002` | 4 | 3 |
++| 02 | `0413/FFFF` | 114 | 31, 31, 31, 20 |
++| 03 | `0411/FFFF` | 38 | 31, 6 |
++
++### Decision and next proof
++
++1. **Park earlier exact culling on the mapped paths.** Normal, wheels,
++   shadow and reflection call `0x00307D70` at `0x0030E708`, `0x0030EDF4`,
++   `0x00309828`, and `0x0030D560`. The helper forms a padded box and uses
++   `0x00D94A38 → 0x00D123A8` for an eight-corner clip test in current view
++   state. A failed result exits ahead of the shared writer, so the associated
++   W6 entry work, any W5 staging and later draw work are already avoided.
++   This pass found no earlier conservative bound that rejects more, and the
++   prior W6 shadow found zero missed clearly outside nodes. There is no
++   redundancy proof across different mirror, shadow or reflection targets.
++2. **First exact candidate: reuse immutable W6 model records across passes.**
++   Start with the nested-model prefix/header and the first fetched node
++   record (`0x53C4`/`0x12A98`). The smallest useful check is a same-generation
++   byte comparison for these reads across two passes of one actor, followed by
++   counting recurring reads and pricing the fetch plus decode. Include two
++   actors on one model as a control. Model identity and immutable fields can
++   be shared if their lifetimes are proved. Keep transforms, clip state, node
++   seen and dirty state, material selection, DMA ordering, and W5/W4/FIFO
++   output per invocation. The earlier m108 result (17,004 equal reads out of
++   20,051) came from track-model pairs and gives no live car eligible rate or
++   time saved. The frame-time question is whether reuse shortens the W6 work
++   that feeds a late downstream release, beyond improving the read count.
++3. **Optional quality candidate: the existing reflection representation.**
++   The reflector submits selector 5 while shadow already takes a distinct
++   body/child route. The normal detail branch (`0x00303924`) checks that model
++   selector 5 exists, evaluates a view-dependent scalar threshold, and can
++   omit the normal 6/0 pair and change the driver subcallback argument.
++   The status/distance-related state at `Impl+0xF70` is another quality lead;
++   its values and their geometry consequences are unresolved. These are
++   existing selection points. There is no proof that an opponent-specific
++   policy is active, or how many draws/triangles a cheaper auxiliary selection
++   would save. Confirm selector contents and per-pass costs before considering
++   any opt-in change, with main view, mirrors and shadow silhouettes checked.
++
++No hook was added. First recover the active human-control discriminator from
++the status provider/roster and verify the target/view tag in scene scope. A
++bounded observer would then carry that owner and pass from the callback to
++one successful append's header EA and ordinal at `0x00A56438`, following it
++to the scoped PPU slot store above. At W6 join
++that queue generation, slot and header to the existing `0x31B0` body token
++and the selected ordinal at `0x525C`/`0x5290`. Observing this entry ends at W6.
++If a later proof needs W5, use successful `PUTLLC` status at the fall-through
++`0x23558` following the store/check/retry at `0x2354C`/`0x23550`/`0x23554`.
++Treat the optional header advance (`0x235DC`/`0x235E0`/`0x235E4`) separately.
++Use the exact WWS `0x3080` claim-address capture with the `0x31B0` queue and
++job index/body token. Require an unambiguous queue generation through rollover.
++An address or push attempt can pair with a different job. No game, benchmark,
++production change, or skip was run in this phase.
++
++## Exact early opponent rejection: first offline proof (2026-12-04, 01.04)
++
++The four Variant B captures establish a W6 node-to-W5 publication witness and
++show where the existing node reject happens. No opponent instance eligible
++for an earlier exact reject is verified. The captures carry scene
++records and replayed bounds. They lack a vehicle or scene-owner identity and a
++semantic pass tag. The two nine-node entry models reach other MDL3 models before
++staging W5 work. A model header or a pass-family number cannot supply those tags.
++
++### One complete W6-to-W5 witness
++
++Use Variant B `w6_job_01.bin`, one `0x0050`-family pass in `b0173BF00`
++and one W5 publication. Operation numbers are the saved MFC transcript's
++zero-based sequence. Offsets below are for 01.04.
++
++| Earliest verified boundary | Source and captured observation |
++| --- | --- |
++| W6 pass and chained entry | `0x5158` receives pass EA in r3 and model LS in r4. The fetched header's `+0xA0` supplies the pass-family flags. `0x525C` selects a chained entry and `0x4B58` prepares its context. At `0x53C4` the branch can change the model resident at LS `0x2C400`, through `0x4890` and tag 8. The captured GET at op **153** loads a different MDL3 header. Later op 284 restores the outer model. Track the actual GET to LS and the node visit, since the relocated header's `+8` field is unreliable for this attribution. The same nested asset EA appears in fixture 03 under `0x0411`. Neither observation identifies a driver or opponent. |
++| Node and bounds | The third `0x129E0` visit, node index **0** and mode **1**, starts before op **154**. r3 is model LS, r4 is node index, r5 is the per-entry pass context, r6 is mode. `0x12A44`–`0x12A98` bounds-check the index and fetch the 48-byte node record; its `+0x14` bounds pointer and count select the packed float3 points fetched at op **155**. The trace has eight corners. Source also branches on mode, node flags and LOD before the normal clip predicate. |
++| Transform and existing reject | `0x12BF8 → 0x10BA8` uses the pass/camera context and the node's loaded points. `0x10BA8` gates the test on a camera flag. `0x1C488 → 0x1E3E0` obtains the current modelview/projection product, refreshing the cached value at `0x39400` if dirty. The point test `0x1C3A8` takes count, points and product in r3/r4/r5 and intersects six homogeneous clip outcodes. At `0x12BFC` the result is in r3. `0x12C04` sends a zero result to `0x15084`, before this node's seen-bit operation or W5 staging. The reference keeps this node, and the double-precision shadow using the exact replayed points and product finds no common outside plane. The alternate test at `0x12BE4` and disabled/no-bound paths are outside this shadow. |
++| Seen test and W5 staging | `0x12C14` prepares node state. `0x12C60 → 0x23808` atomically reads/updates the node's flag word and `0x12C74` rejects a returned seen bit `0x2000`. The captured op **156/157** pair succeeds with identical line bytes. It still performs a reservation and store. After that, node program/material traversal reaches staging at `0x1AB10 → 0x1BB60`. Both observed staging calls are inside this visit, which advances the counter at LS `0x2B3EC` from **0 to 2**. Counter units are kept as observed. |
++| Descriptor and commit | The next entry's flush path `0x19B20 → 0x1BAF0 → 0x1B700` observes counter **2**. The 240-byte descriptor/inline payload is PUT at op **239**, followed by type 1/size 80 at `0x1BA94 → 0x1B668`. Real guest code reserves the queue-list line, stores the eight-byte entry at `0x2354C`, tests status at `0x23550` and retries on failure. Captured op **242** succeeds and changes precisely one empty slot to the descriptor and type. Op **244** succeeds on the queue header, advancing its high halfword from 63 to 64. These are captured post-command results, checked against the lifted replay, with no W5 execution in this fixture. |
++| Remaining publication effects | After the push, `0x1BA98` leads into the `0x238C8` path. Ops **245–246** update the W4 dependency count, and **247–248** update another lock line before later command-stream work. Shared allocator reserve/free-list effects and stream flushes occur on both sides of this node. The pass must still complete its own ready/count, allocator tail, barrier and final FIFO jump as the original operation does. Captured W5 output is one descriptor, not an observed downstream W4 invocation or draw. |
++
++In this witness, the earliest source-backed **node** reject edge is the one
++the title already takes for a failed bounds test. At an earlier proposed edge
++such as `0x525C`, the chained model, applied transform and authoritative bounds
++are not all available. The check before this node already follows 137 ordinary
++GETs, four reservations, three store attempts and a PUT in the same pass after
++header setup. Skipping the pass or its entry setup from there would omit work
++for other nodes or change the state they inherit.
++
++For genuine out-of-bounds nodes, the game's current branch already avoids
++the node's seen update, its program/material/submesh traversal and its W5
++contribution. An earlier implementation could save some of the front-end work
++to read and test those same bounds, if equally conservative bounds were
++available at that point and the matrix cache, tag/reservation and other live
++state were reproduced where needed. The captured kept node proceeds through
++56 ordinary GETs, nine PUTs and nine atomic pairs before the descriptor PUT.
++Those are the intervening effects, not listed as removable. A new rejection
++of a **kept** subtree would have to explain each seen/dirty state update and
++which staged commands, allocator reservations, dependency increments and
++committed queue jobs disappear together. Any surviving items keep their
++order, DMA tags, barrier ordering, labels and FIFO publication/wakes. Preserve
++the original release and abort behavior of any slot that is already reserved.
++Keep the predicate per actual render pass, including mirror, shadow and
++reflection. A main-view box result gives no result for those passes.
++
++### Replayed evidence and the remaining discriminator
++
++| Variant B fixture | Entry pass family | Node visits | Normal node box results | Game rejects | Shadow outside and already rejected | Successful W5 slot commits |
++| --- | --- | ---: | ---: | ---: | ---: | ---: |
++| 00 | `0x0050` | 15 | 15 | 0 | 0 | 9 |
++| 01 | `0x0050` | 4 | 4 | 0 | 0 | 1 |
++| 02 | `0x0413` | 187 | 177 | 91 | 43 | 14 |
++| 03 | `0x0411` | 92 | 71 | 15 | 1 | 10 |
++
++All four pass the existing ordered transcript and checked handoff oracle with
++the private probe. The shadow compared 167 eight-corner calls on the normal
++matrix path using the points and product the lift actually provided. It uses
++double arithmetic and a margin to identify clearly outside cases. It does not
++certify SPU rounding at a boundary or that a box encloses all descendant
++geometry. All 44 clearly outside calls already reject. None of the observed
++W5-staging node visits has such an outside result. Replay injects captured
++atomic results, skips the oracle's classified IRQ-prefetch operations and
++does not execute concurrently with W5. The reported slot commits have a
++captured successful `PUTLLC`, a matching preceding reservation and exactly
++one changed eight-byte slot. Four pushes also advance the queue header in
++their bracketed span. A header update is separate from a descriptor-slot commit.
++
++`m97` identifies the immediate W4 publisher and estimates the time before
++the presumed release. `m100` binds 252 covering PUTs to W4 body tokens and
++captures 13 committed W5 dependency releases. `m105` relates 1,157 W6 push
++attempts to W5 starts by descriptor address and chronology, with three
++attempts missing a W6 token and recycled descriptor addresses. The Variant B
++fixture spans are from a different QPC interval and have no recorded body
++tokens. The saved data cannot join the example node to a live W5 consumer,
++W4 publication, semantic pass, or player/opponent slot.
++
++**Prepared observation.** `scripts/diag/w6_reject_replay.py <source-root>
++<fixtures-dir>` inserts the scoped probes into a temporary lift and reuses
++`w6_replay.py` for the oracle. It reports the node's actual model load, visit
++and clip result, staging, and matching successful captured queue-slot changes.
++It emits fixture ordinals and operation numbers. Neither generated sources
++nor the runtime under the supplied root is written. A fixture-backed check
++also rejected five planted wrong commit cases. The probe has no live build
++or environment switch.
++
++**Next decision.** Require the PPU's pass/owner binding for one actual scene
++entry before adding a live observer. The missing discriminator is the source
++vehicle slot and pass of the chain entry that is selected at `0x525C`, mapped
++from the PPU render submission to the actual child-model GET and node visit.
++The older `m50` PPU trace supplies separate car normal/shadow renderer entries,
++but no originating chain-entry identity. A later private probe could attach
++one owner/pass ID to that entry at its writer, then carry it with the existing
++W6 active body token and a local node ordinal. On the commit side, capture the
++successful branch at `0x23554` with the actual queue-list generation and slot
++index, and capture that same slot generation at W5 claim before linking its
++body token. Capture header publication separately when the push crosses a
++block. A narrow capture can stop after one attributed opponent in one pass
++and its matching W5 consumer. If its authoritative bound is already tested by
++the guest, compare only an earlier placement that provably removes work
++before that test. There is no basis for a reject patch from these four fixtures.
++
++**Kept-count provenance.** The original `e06b4a33` reader used `K.b` and kept
++the last K per entry. It reproduces 3,051. `9e9a41df` switched to the first K
++and accidentally read `K.c`, yielding 6,240 occurrences of pattern zero.
++Re-reading both binary captures with `K.b` gives identical first and last
++counts for every paired entry. The Monza 3,051 is the same measurement, with
++51,442 paired entries. The car-list measurement is 1,188 / 63,833.
++
++## Crowded Monza opening: car rendering work audit (2026-12-04, 01.04)
++
++Independent offline review at `eb73dcd`. The matching `v0.3.4` worktree supplied saved captures,
++generated code and runtime source through read-only access. The strongest candidate for frame time
++is **rejecting a whole opponent subtree for one pass before W6 compiles it and queues W5 work**.
++Its eligible share is unknown. A pass-specific shadow census is the first experiment. W4-only
++optimizations and replay batching have weaker evidence for reaching 60 FPS on this route.
++
++### Which part of the opening can delay a frame
++
++| m140, guest time | Presented FPS | W4, four lanes | W6, one lane | Walker | Replay |
++| --- | ---: | ---: | ---: | ---: | ---: |
++| 2–12 s | 50.4 | 2.44 cores | 0.91 core | 0.68 core | 0.71 core |
++| 22–32 s | 59.9 | 0.34 core | 0.50 core | 0.37 core | 0.38 core |
++
++The m140 control gives about 18 ms of W6 CPU per opening frame and about 48 ms of aggregate W4
++CPU per frame across four lanes. Those occupy overlapping intervals. From the m140 and m146
++controls, the opening's mean frame interval is about 2.5–3.2 ms above 16.67 ms. Closing that gap
++requires accelerating the work that gates presentation. CPU savings across lanes cannot be
++added to estimate wall time. See `m140-c1.opening.json` and `m146-c1.live.json`.
++
++- **Visibility and time.** Indexed callbacks fall from roughly 2,290 to 1,190 per frame, with
++  roughly constant cost per callback. The largest CPU change is in W4, whose source is the car
++  geometry body. The later window also changes track position, camera content, field spacing,
++  pass mix and possibly LOD and cache state. These runs have no per-car, per-pass ID or matched
++  camera change. They support the user's observation as a lead. They cannot assign the difference
++  to visible opponents, distinguish on-screen count from distance or identify a causal 60 FPS
++  threshold. The m146 seed controls reduce shader-cache variation across arms only.
++- **Producer dependency.** The `m97` reader reproduces W4 `b0196FF40:0x4170` as the
++  immediate covering writer for 2,660 SPU-ring stall episodes. Its heuristic gives 3.61
++  ms/cycle before the candidate W4 release and 0.72 ms/cycle during W4 execution. The upstream
++  split uses the latest preceding ready event. The 3.61 ms and the late-tail share are candidate
++  associations. `m100` matches 13 committed W5 dependency releases to completing W5 body tokens.
++  `m105` matches 1,157 W6 push attempts to W5 starts by address and chronology, with 135 reused
++  addresses and three attempts lacking a W6 body token. It records attempts at `0x1B668` before
++  commit. The controlling item from PPU/W1 through W6/W5 to a specific W4 publication remains open.
++- **Renderer intervention.** `RSX_VTX_SKIP=1` suppresses draw upload/records and their downstream
++  replay/GPU work globally. FIFO methods, guest writers and much state/texture work still run.
++  At `m36`, walk time fell from about 12 to 4.35 ms with Monza FPS unchanged. In older `m70`,
++  walker residual fell 14.89 → 5.30 ms/cycle, producer-ring idle rose 4.17 → 11.62 ms/cycle,
++  and total cycle fell 22.82 → 20.35 ms. That configuration had real renderer headroom and a
++  producer limit exposed by removing renderer work. Neither result bounds a combined upstream
++  change. m143c shows ~48 walks per frame early vs ~7.5 late, also consistent with a fed walker.
++- **GPU and replay.** The older premium-field RTX 4060 reproduction measured 7–9 ms in the GPU
++  span at 25–37 FPS, with ~18 ms walker CPU and 10–13 ms replay CPU. On m140's profile the walker's
++  replay/fence waits averaged 0.14/0.28 ms across the report's sampled windows. There is no matched
++  current per-pass GPU busy trace. The main-list timestamp can include the mid-frame submission
++  gap, and fence wait is the residual at handoff. Early copies and one mid-frame split previously
++  helped modestly. On weaker GPUs or higher resolution, a pass can still limit performance. The
++  older DLAA + FG 2x result at 100 Hz also hit a separate present-rate cap.
++
++### Ranked routes
++
++1. **Exact whole-subtree rejection in the scene producer.** Test one opponent rigid subassembly
++   in one confirmed pass of `b0173BF00:0x5158`, at the first visit that has the pass and object
++   transform, before descending into submeshes and building its W5 payload. The already decoded
++   W6 `0x129E0` node-list family has an existing pass-space box test, entry LOD, seen bits and a
++   submesh test. The offline depth example `trk_05` already visits 74 entries and tests out all
++   but two nodes. This shows how much of that pass is already culled. Its track-only flags are
++   no basis for treating an opponent payload as the same shape. The W5-producing branch needs
++   its own verified object/pass record and a pre-effect rejection edge. In the lift, W6
++   `0x1B700` is the downstream W5 payload/descriptor finalizer, which calls `0x23340` to publish
++   and calls the queue push at `0x1BA94` (LR `0x1BA98`). Observe there to identify emitted work.
++   Move any proven rejection before that construction, not to the push itself. W5 `b01968CC0`
++   consumes the descriptor and prepares W4 items; W4 `b0196FF40` publishes geometry and commands
++   to the FIFO walker. Eligible work could disappear from W6 traversal, W5/W4 geometry work
++   and FIFO patch/state setup. A W4 batch that already keeps zero has no associated draw to save
++   on the GPU. A projected-invisible draw can be removed only if all downstream effects are
++   unchanged, including depth/stencil, query/label behavior and later draws' state.
++
++   **Measured scope.** A reader audit corrected `GEOTRC1` field `K.b` (kept) versus `K.c` (sample
++   pattern). Among 51,442 paired entries in the old Monza `m40-gt` window, 3,051 (5.9%) kept zero.
++   They account for 1,030,235/18,617,917 input triangles (5.5%) and 925,888/14,167,711 input vertices
++   (6.5%). 4,607 entries had no matching kept record. In `m40-gtcl`, 1,188/63,833 paired entries kept
++   zero. Neither file has per-frame, per-car or pass tags. The 5.9% is a measured batch count in
++   that old capture, with unknown cost weight and unknown pre-W5 rejection eligibility. Even a
++   perfect predictor of these batches would address a minority of the paired W4 inputs. The more
++   promising unit is an entire expensive subtree that would otherwise trigger several such items.
++   No material exact reject or frame-time saving has been established.
++
++2. **Reuse pass-independent mesh/material preparation.** Specialize one decoded W6 asset record
++   or packet template feeding the same W5 output boundary. Reuse immutable topology, formats and
++   material/program parsing across passes/frames where ownership and identity are proven. The
++   `m108` track-model fixture pairs `trk_00..14` and `_15..29` have corresponding queue job indices
++   80 apart. Across the second set, 17,004 of 20,051 recorded ordinary GETs (85%, 1.26/1.58 MB)
++   had identical bytes at the same EA and size in both jobs and did not vary at that exact key
++   within either. The two large pairs (`02/17` and `03/18`) contribute 9,415 of the equal reads.
++   Different-sized overlaps, unseen writes, changes restored between reads and allocation/queue
++   state are outside this test. These are track-model fixtures and a reuse lead, with unknown
++   live car ownership, hit rate and removable cost. Copy specialization alone screened at only
++   ~0.04–0.05 ms/frame. Cache enough invariant *work* to matter. Keep cull and instance decisions,
++   matrix/deformation payloads, material expressions and global effects per invocation.
++
++   At the renderer, `RSX_VTXCACHE` already persists static streams, and `gf_ring_place` reuses
++   matching per-frame raw regions. The persistent cache's compare-once-per-frame shortcut has a
++   documented same-frame rewrite blind spot, and write-watch was previously slower. Do not key
++   dynamic car geometry by ring EA, car model alone, or equal bytes at one sampled position.
++   A rigid shared mesh needs asset generation, LOD, stream/index layout and unmodified content.
++   Cache pre-view inputs and bind per-car transforms, wheel pose, deformation/damage and material
++   independently. Sharing final W4 output needs identical inputs and view-dependent cull output.
++   Shadow, mirror and reflection passes may share input topology without sharing kept indices.
++
++3. **Direct producer material/geometry data.** For fragment parameters, start with the W6
++   side-list emit and the walker's `vp_record_cb` actual inline-constant copy into `ts[20]`.
++   m144's 2.71 ms/frame is the observed subchannel category including observer cost. m145's ~0.35
++   ms/frame is a synthetic dispatch estimate, and m146's ~0.25 ms/frame uses word redundancy as an
++   assumed transfer share. Neither prices the full handoff. m146 observes ~4,992 patches/frame,
++   96.4% of words at draw-visited slots and 65.3% same-value stores in the opening. The strict
++   reader rejects the late window by 12 words. Address visits with the retrospective tolerance
++   do not say which values the collector used, how much is car-specific, or which guest writes
++   can be dropped. A PUT scan found the aligned nine-word signature in 23/32 track-model fixtures
++   (seven also had W5 descriptors) and 4/4 of the separate W5-emitting fixtures. This is offline
++   pattern evidence. It strengthens W6 as a source candidate and weakens treating the traffic
++   as uniquely car-driven. A direct route needs producing generation, shader code identity,
++   actual slot/value/order agreement and an immutable per-draw snapshot until replay retirement.
++   Account for other writers, guest readers, copy/label visibility and replay's per-draw texture
++   scale fixups before considering a write bypass.
++
++   For geometry, `b0196FF40:0x1036C` receives completed LS geometry, allocates/fixes up the
++   ring range, emits geometry and optional semaphore metadata, then issues an MFC barrier and
++   publishes the command block over the FIFO self-jump (`0x4128`/`0x4170` helpers). The walker
++   decodes indexed triangles via `upload_tris_vp_indexed` and stages vertex bytes through
++   `vraw_put`. In `m40`, 57,195/184,639 indexed callbacks had candidate W4 command/index writers
++   (~31%), with 126,119 command addresses associated with W6. Callback packets are not D3D12
++   draws or per-frame IDs. The m98 shadow found zero byte mismatches on its compared copies
++   (12,902 matched candidate draws, 8.24 MiB indices and 65.68 MiB vertex bytes) and 7.15 MiB of
++   unobserved cache-hit reads. The command/index checks re-read guest bytes and the WB vertex
++   hook sees the actual copy. Repeated comparisons do not measure unique coverage or ownership.
++   A renderer-only bridge starts after the producer delay and would still owe allocator,
++   semaphore, IRQ, abort-NOP and shared-reader contracts. It has no established material payoff.
++
++4. **Batch compatible submissions within an ordered run.** Existing FIFO coalescing and
++   backend BEGIN/END indexed merging already join many 256-index packets. Older Monza replay
++   profiles found ~790–860 PSO changes/frame, ~600 draws in singleton PSO runs and ~0.13 ms/frame
++   in the draw-call bucket compared with ~1.75–1.9 ms for PSO lookup and binding. Same-PSO runs
++   are an upper population for adjacent indirect batching. Count runs with the same targets,
++   topology, root/descriptor layout and compatible resources after current merging before
++   prototyping. Each item must preserve its constants, resource generations, blend and depth/
++   stencil order, barriers, clears, texture copies, reports and labels. Cross-car instancing
++   needs identical geometry and material binding plus correct per-instance data. Sorting draws
++   across headlamp glass, mirror layers or self-read snapshots can change the frame. Batching
++   presumes the same primitives and does not inherently save any upstream or GPU work.
++
++**Parked work.** The m39 W4 batch path removes glue around already-native cull and transform
++kernels. It reached about 90% of ~25k batches/s after the IRQ fix, lowered full-host W4 lane CPU
++by about 3%, and showed no frame-time gain. The m65 skinning routine's offline 1.76–3.3× kernel
++ratios yielded no repeatable W4 or FPS gain. The estimated saving was about 0.3 ms of lane CPU
++per frame and the resume path still has an output-slot/real-handler caveat. m141 halved W4
++trampoline hops without a measurable W4 CPU change. W6 missed the hop gate and m142 located
++the target-set mismatch. Native W6's supported passes were estimated at ~4% of W6 body wall
++and ~0.57 ms/cycle after applying offline ratios, with no established live benefit. W6 re-entry
++traded apparent FPS for worse race-clock progress and higher CPU per simulated second. These
++experiments do not support another arithmetic, dispatch, or scheduling rewrite for this goal.
++
++**Optional quality tradeoff.** If the screen finds that opponent work is genuinely large but
++mostly survives the exact reject, a separate opt-in could bias the game's own selected opponent
++LOD in one pass, or use the asset's existing cheaper distant shadow/reflection representation.
++Select it at scene/pass preparation so smaller meshes remove producer work and GPU primitives.
++Dropping triangles at replay misses the producer cost. Start with a distant-only threshold and
++hysteresis, retain protected player/nearby cars, and measure actual pass jobs/draws as well as
++triangles. A lower LOD that emits the same material draw count may have little CPU effect. Compare
++main view, cockpit/mirror, shadow silhouette and reflected cars under motion, plus lighting,
++alpha-cutout, motion vectors/history, and LOD transition/popping. Exact mode requires agreement
++in every consumer pass. A visible car in a mirror, shadow receiver or reflection can be outside
++the main camera. A blanket auxiliary-pass trim and a distance-based LOD change both change output.
++There is no verified 01.04 opponent LOD hook or measured payoff here.
++
++### Smallest proof worth running, if a later live session is authorized
++
++1. **Attribute one subtree and one pass.** In saved W6/W5 fixtures, identify the source pass,
++   opponent/asset instance, bounds and final pre-allocation branch. Map one W5 payload and its
++   W4 output; treat track, player and unmatched jobs as separate observations. Use an offline
++   shadow predicate against the lifted operation. If the saved program reaches an unrecorded
++   read or side effect, leave that path unknown. Avoid adding native-pass coverage just to
++   manufacture a fixture match.
++2. **Count rejection opportunity and causal placement.** In one short, private, default-off
++   observer window, log per-pass instances by identity, screen coverage/distance, existing W6
++   rejects, counterfactual rejects and zero-output W4 batches. Join one representative class
++   using committed queue-slot generations, W5 dependency generations, W4 publications and
++   FIFO draw/frame tags. Take thread CPU and elapsed spans separately. Tag main, mirror,
++   shadow cascade and reflection target generations from the producer and confirm at the
++   consumer. Compare the same race clock/lineup and same auxiliary pass enables with two
++   camera orientations or camera selections. Measure any camera-driven pass changes before
++   interpreting the contrast. A fixed replay at the same clock can isolate visual work and
++   guide selection. A same-route live control is required for a live FPS claim. Include a
++   late window with opponents visible where available, and one quiet, matched unarmed control.
++3. **Prove output and timing for one class.** The first narrow A/B should preserve guest queue
++   and allocator accounting, seen/dirty flags, DMA/barrier/tag/IRQ and publish/wake order, and
++   the observable command state at continuation. Check all relevant render target generations
++   for color/depth/stencil, resolves and later reads, including mirrors, shadows and reflections.
++   Unsupported or ambiguous state goes through the original path. On a source-matched exe and
++   equal warm caches, measure committed release → awaited PUT → walker resume plus frame
++   deadline, p99, CPU per simulated second and race clock. Use per-pass GPU timestamps and
++   submission timing to distinguish GPU work from queue gaps. I would advance a prototype only
++   if the census and verified savings point to about **1 ms per frame on the awaited chain**,
++   then require that magnitude to reproduce in the A/B with the race clock intact. The opening
++   mean budget gap is larger, so this is a materiality gate, not a 60 FPS prediction. If coverage
++   is limited to already cheap/empty work or arrives after the frame waited, stop that path.
++
++Evidence re-read offline: `m40-gt.bin`, `m40-gtcl.bin`, `m97-frec-race.csv`, `m98` shadow summaries,
++`m105-w6w5.csv`, `w6_fixtures*`, and `m140`–`m146` logs. Relevant runtime boundaries are in
++`cellGcmSys.c`, `rsx_commands.c` and `rsx_d3d12_backend.c` in the matched private runtime, with
++source contracts in [the scene producer report](v035-scene-producer-contract.md). The only code
++change is the offline `scripts/diag/geotrace.py` reader correction. No game execution or benchmark.
++
+ ## m146: where the opening's 16-byte writes land and who reads them (live Monza opening, 2026-12-04)
+ 
+ **Offline first (no run):**
+@@ -1664,8 +2518,10 @@ written by an SPU put, from two images:
+   candidate batch's kept count (169,332), or the candidate has no kept count (2,331, window edges);
+   none fall between a batch's entry and its kept count. Each draw has at most one candidate batch;
+   48,422 of 56,049 batches have a draw, 44,036 one draw and the rest 2-11 (256-index packets). Of
+-  51,442 batches with a kept count, 6,240 kept nothing (first kept count after the entry; the first
+-  analysis took the last one and reported 3,051). Put-to-draw-call lag median 2.2 ms, p90 7.1 ms.
++  51,442 batches with a matched kept count, 3,051 kept nothing. The previously reported 6,240
++  counted sample pattern 0 (`K.c`) rather than kept triangles (`K.b`). The offline audit above
++  re-ran both captures with a reader that checks image, list address and count bounds.
++  Put-to-draw-call lag median 2.2 ms, p90 7.1 ms.
+   This is consistent with one batch -> one command block, index and vertex data -> one draw (in
+   packets), with in-order completion, but the generation is not proven.
+ - *Image 36* (one SPU context; the putting pc lies in `b0173BF00`'s range, so most likely that body):
+diff --git a/scripts/diag/geotrace.py b/scripts/diag/geotrace.py
+index 9013ee5c..d5b3aa2e 100644
+--- a/scripts/diag/geotrace.py
++++ b/scripts/diag/geotrace.py
+@@ -24,6 +24,8 @@ What the trace can and cannot show (read this before quoting a result):
+   same SPU context before it. With buffered or delayed puts that is an assumption; the
+   trace has no job, pass or generation id. The report counts puts that follow their
+   candidate's kept count (K, consistent with in-order completion) and those that do not.
++  K carries the list address, kept count and sample pattern in a, b and c, respectively.
++  An entry without a matching K does not contribute to the cull counts.
+ * Lag is time from the producing put to the draw call. It is not by itself evidence of
+   whether a producer is on the frame's critical path.
+ """
+@@ -143,6 +145,7 @@ def range_cover(lo, hi, before):
+ # --- candidate batch links -------------------------------------------------------------
+ batches_by_ctx = collections.defaultdict(list)          # ctx -> [sorted index of B]
+ kept_by_batch = {}                                       # B index -> (K index, kept)
++kept_rejects = collections.Counter()
+ for i, e in enumerate(ev):
+     if e[K] == ord('B'):
+         batches_by_ctx[e[CTX]].append(i)
+@@ -150,8 +153,17 @@ for i, e in enumerate(ev):
+     if e[K] == ord('K'):
+         lst = batches_by_ctx.get(e[CTX], [])
+         j = bisect.bisect_left(lst, i) - 1
+-        if j >= 0 and lst[j] not in kept_by_batch:
+-            kept_by_batch[lst[j]] = (i, e[C])
++        if j < 0:
++            kept_rejects['no preceding entry'] += 1
++            continue
++        batch = lst[j]
++        entry = ev[batch]
++        if e[IMG] != entry[IMG] or e[A] != entry[A] or e[B] > entry[B]:
++            kept_rejects['identity or count mismatch'] += 1
++        elif batch in kept_by_batch:
++            kept_rejects['additional result for the same entry'] += 1
++        else:
++            kept_by_batch[batch] = (i, e[B])
+ link_kind = collections.Counter()
+ def batch_of(pi):
+     """Candidate batch of a car put: the latest B on its context before it."""
+@@ -269,8 +281,17 @@ dpb = collections.Counter(len(s) for s in batch_draws.values())
+ print(f"car batches: {nb} entries; {len(batch_draws)} candidate-linked to a draw; draws per linked batch: " +
+       ", ".join(f"{k2}: {v2}" for k2, v2 in sorted(dpb.items())[:12]))
+ kept0 = sum(1 for b, (_, kk) in kept_by_batch.items() if kk == 0)
++verts = sum(ev[b][C] for b in kept_by_batch)
++tris = sum(ev[b][B] for b in kept_by_batch)
++empty_verts = sum(ev[b][C] for b, (_, kk) in kept_by_batch.items() if not kk)
++empty_tris = sum(ev[b][B] for b, (_, kk) in kept_by_batch.items() if not kk)
+ print(f"batches with a kept count: {len(kept_by_batch)}, of which kept nothing: {kept0}; "
+       f"unlinked with kept > 0: {sum(1 for b, (_, kk) in kept_by_batch.items() if kk and b not in batch_draws)}")
++print(f"paired inputs: {tris} triangles and {verts} vertices; "
++      f"empty-result inputs: {empty_tris} triangles and {empty_verts} vertices; "
++      f"entries without matched result: {nb - len(kept_by_batch)}")
++for reason, count in kept_rejects.items():
++    print(f"  unused kept-count records: {count} ({reason})")
+ def pct(v, p):
+     v = sorted(v)
+     return v[min(len(v) - 1, int(p * len(v)))] if v else 0
+diff --git a/scripts/diag/w6_asset_replay.py b/scripts/diag/w6_asset_replay.py
+new file mode 100644
+index 00000000..1879f21b
+--- /dev/null
++++ b/scripts/diag/w6_asset_replay.py
+@@ -0,0 +1,281 @@
++"""Compare the model and node loads made by the real W6 fixture replay.
++
++Uses a temporary lift and writes no guest state. Only aggregate counts and
++fixture-local witnesses are printed. Addresses and raw bytes stay in memory.
++"""
++import argparse
++from collections import Counter, defaultdict
++from pathlib import Path
++from statistics import median
++import struct
++import subprocess
++import tempfile
++
++from w6_reject_replay import build, replace_one, replay
++
++
++PROBE = r"""
++#define WIN32_LEAN_AND_MEAN
++#include <windows.h>
++
++static unsigned entry, model_start, model_ls, model_size, node_start, node_index;
++static unsigned node_ea, node_ls, node_get;
++static long long model_ticks, node_ticks;
++
++static long long ticks(void) {
++    LARGE_INTEGER value;
++    QueryPerformanceCounter(&value);
++    return value.QuadPart;
++}
++
++void w6asset(spu_context* ctx, unsigned pc) {
++    if (pc == 0x525C) {
++        ++entry;
++    } else if (pc == 0x5158) {
++        LARGE_INTEGER freq;
++        QueryPerformanceFrequency(&freq);
++        long long sum = 0;
++        for (unsigned i = 0; i < 1024; ++i) {
++            long long before = ticks();
++            sum += ticks() - before;
++        }
++        printf("CLOCK %lld %lld\n", freq.QuadPart, sum);
++    } else if (pc == 0x53C4) {
++        model_start = s_op_idx;
++        model_ls = ctx->gpr[3]._u32[0];
++        model_size = ctx->gpr[5]._u32[0];
++        model_ticks = ticks();
++    } else if (pc == 0x53D4) {
++        long long elapsed = ticks() - model_ticks;
++        printf("MODEL %u %u %u %u %u %lld", entry, model_start, s_op_idx,
++               model_ls, model_size, elapsed);
++        if (model_start < s_num_ops && model_size >= 0x38 && model_size <= 0x4000 &&
++            !(model_size & 3) && model_ls <= 0x40000 - model_size &&
++            s_ops[model_start].h.cmd == 0x40 && s_ops[model_start].h.lsa == model_ls &&
++            s_ops[model_start].h.payload_bytes == model_size) {
++            printf(" %u %u %u", ls_be32(ctx->ls, model_ls + 8),
++                   ls_be32(ctx->ls, model_ls + 0x30),
++                   ls_be32(ctx->ls, 0x273B0u));
++            const uint8_t* raw = s_ops[model_start].payload;
++            for (unsigned i = 0; i < model_size; i += 4) {
++                if (memcmp(raw + i, ctx->ls + model_ls + i, 4))
++                    printf(" %u %u", i, ls_be32(ctx->ls, model_ls + i));
++            }
++        }
++        putchar('\n');
++    } else if (pc == 0x12A44) {
++        node_index = ctx->gpr[4]._u32[0];
++        node_get = 0;
++        node_ticks = ticks();
++    } else if (pc == 0x12A98) {
++        node_start = s_op_idx;
++        node_ea = ctx->gpr[82]._u32[0];
++        node_ls = ctx->gpr[80]._u32[0];
++        node_get = 1;
++    } else if (pc == 0x12ACC && node_get) {
++        long long elapsed = ticks() - node_ticks;
++        unsigned flags = ctx->gpr[3]._u32[0];
++        unsigned model = ctx->gpr[90]._u32[0] - ls_be32(ctx->ls, 0x273B0u);
++        printf("NODE %u %u %u %u %u %u %u %u %lld\n", entry, node_start,
++               s_op_idx, model, node_index, node_ea, node_ls, flags, elapsed);
++        node_get = 0;
++    }
++}
++"""
++
++
++def instrument_lift(source):
++    markers = {
++        0x5158: 'void gt5p_b0173BF00_spu_func_00005158(spu_context* ctx) {',
++        0x525C: 'void gt5p_b0173BF00_spu_func_0000525C(spu_context* ctx) {',
++        0x53C4: '        ctx->gpr[0] = spu_link(0x53C8);',
++        0x12A98: '        ctx->gpr[0] = spu_link(0x12A9C);',
++    }
++    for pc, anchor in markers.items():
++        hook = f'        w6asset(ctx, 0x{pc:X});\n'
++        replacement = anchor + '\n' + hook if anchor.startswith('void ') else hook + anchor
++        source = replace_one(source, anchor, replacement)
++    anchor, = [line for line in source.splitlines() if 'spu_drain_call(ctx, 0x53D4)' in line]
++    source = replace_one(source, anchor, anchor + '\n        w6asset(ctx, 0x53D4);')
++    start = source.index('void gt5p_b0173BF00_spu_func_00012A10(spu_context* ctx) {')
++    end = source.index('void gt5p_b0173BF00_spu_func_00012AD4(spu_context* ctx) {', start)
++    node_scope = source[start:end]
++    anchor = '        ctx->gpr[7] = spu_ls_read128(ctx, ctx->gpr[3]._u32[0] + 0x10);'
++    node_scope = replace_one(node_scope, anchor, '        w6asset(ctx, 0x12A44);\n' + anchor)
++    anchor = '        ctx->gpr[17] = spu_or(ctx->gpr[18], ctx->gpr[19]);'
++    node_scope = replace_one(node_scope, anchor, anchor + '\n        w6asset(ctx, 0x12ACC);')
++    source = source[:start] + node_scope + source[end:]
++    return '#include "spu_context.h"\nvoid w6asset(spu_context*, unsigned);\n' + source
++
++
++def projection(header, node, index):
++    if len(header) < 0x34 or header[:4] != b'MDL3' or len(node) != 48:
++        raise ValueError('unsupported record')
++    count = struct.unpack_from('>H', header, 0x10)[0]
++    table = struct.unpack_from('>I', header, 0x30)[0]
++    if not 0 <= index < count or not table:
++        raise ValueError('unsupported record')
++    return index, table + 48 * index, node[0x13], struct.unpack_from('>I', node, 0x14)[0]
++
++
++def observations(path, stdout):
++    _, _, _, ops, _, _ = replay.load_fixture(path)
++    loads, clock = [], None
++    for line in stdout.splitlines():
++        if not line.strip():
++            continue
++        kind, *fields = line.split()
++        if kind == 'CLOCK':
++            frequency, ticks = map(int, fields)
++            clock = (1e9 / frequency, ticks / 1024)
++        if kind == 'MODEL':
++            entry, start, end, ls, size, ticks, self_ls, node_table, delta, *changes = map(int, fields)
++            op = ops[start]
++            assert start < end and op[1:3] == (0x40, ls) and op[4:6] == (size, 8)
++            ea, raw = op[3], op[-1]
++            assert len(raw) == size and raw[:4] == b'MDL3'
++            assert self_ls == ls and (ls - delta) & 0xffffffff == int.from_bytes(raw[8:12], 'big')
++            assert node_table == int.from_bytes(raw[0x30:0x34], 'big')
++            loads.append(dict(kind=kind, path=path, entry=entry, op=op[0], ea=ea, size=size, raw=raw,
++                              ns=(ticks - clock[1]) * clock[0], base=(ls - delta) & 0xffffffff,
++                              changes=tuple(zip(changes[::2], changes[1::2], strict=True)), extra=end-start-1))
++        if kind == 'NODE':
++            entry, start, end, model, idx, ea, ls, flags, ticks = map(int, fields)
++            op, = [o for o in ops[start:end] if o[1:6] == (0x40, ls & ~15, ea & ~15, 48, 8)]
++            assert ls % 16 == ea % 16 == 0 and len(op[-1]) == 48
++            raw = op[-1]
++            assert flags == int.from_bytes(raw[46:48], 'big')
++            loads.append(dict(kind=kind, path=path, entry=entry, op=op[0], ea=ea, size=48, raw=raw,
++                              ns=(ticks - clock[1]) * clock[0], base=model, index=idx))
++    if clock is None:
++        raise ValueError('missing pass boundary')
++    # Check the decoded static projection wherever a nested header is actually
++    # available. Matching it is only an offline content observation.
++    current = None
++    for row in loads:
++        if row['kind'] == 'MODEL':
++            current = row
++        elif current and current['base'] == row['base']:
++            row['projection'] = projection(current['raw'], row['raw'], row['index'])
++            assert row['projection'][1] == row['ea']
++    return loads, ops
++
++
++def main():
++    parser = argparse.ArgumentParser(description=__doc__)
++    parser.add_argument('source_root', type=Path)
++    parser.add_argument('fixtures', type=Path)
++    args = parser.parse_args()
++    fixtures = sorted(args.fixtures.resolve().glob('w6_job_*.bin'))
++    if not fixtures:
++        parser.error('no w6_job_*.bin fixtures')
++    rows, transcripts = [], {}
++    with tempfile.TemporaryDirectory(prefix='w6_asset_replay_') as directory:
++        exe = build(args.source_root.resolve(), Path(directory), instrument=instrument_lift, probe=PROBE)
++        for path in fixtures:
++            run = subprocess.run([str(exe), str(path)], capture_output=True, text=True, check=True, timeout=30)
++            if 'TRANSCRIPT_HANDOFF_MATCH' not in run.stdout:
++                raise ValueError(f'{path.name}: missing oracle result')
++            loads, ops = observations(path, run.stdout)
++            rows.extend(loads)
++            transcripts[path] = ops
++            print(f"{path.stem}: oracle passed, {dict(Counter(r['kind'] for r in loads))}")
++    summarize(rows, transcripts)
++
++
++def summarize(rows, transcripts):
++    for kind in ('MODEL', 'NODE'):
++        part = [r for r in rows if r['kind'] == kind]
++        if not part:
++            continue
++        by_address = defaultdict(list)
++        for row in part:
++            by_address[row['ea'], row['size']].append(row)
++        conflicts, versions = [], defaultdict(list)
++        prior_in_fixture = {}
++        overlaps = 0
++        for key, group in by_address.items():
++            if len({r['raw'] for r in group}) > 1:
++                conflicts.append(group)
++            for row in group:
++                versions[key, row['raw']].append(row)
++                fixture_key = row['path'], key
++                previous = prior_in_fixture.get(fixture_key)
++                if previous:
++                    overlaps += any(overlapping_write(o, row) for o in transcripts[row['path']][previous['op']+1:row['op']])
++                prior_in_fixture[fixture_key] = row
++        revisits = [r for group in versions.values() for r in group[1:]]
++        cross_fixture = [g for g in versions.values() if len({r['path'] for r in g}) > 1]
++        raw_aliases = defaultdict(set)
++        for row in part:
++            raw_aliases[row['raw']].add(row['ea'])
++        print(f'{kind}: {len(part)} reads / {sum(r["size"] for r in part)} bytes; '
++              f'{len(by_address)} address/size keys, {len(revisits)} exact revisits '
++              f'({sum(r["size"] for r in revisits)} bytes), {len(conflicts)} conflicting keys, '
++              f'{len(cross_fixture)} cross-fixture equal versions, {overlaps} same-fixture revisit intervals '
++              'with overlapping stores; '
++              f'{sum(len(eas) > 1 for eas in raw_aliases.values())} equal byte strings at multiple EAs')
++        print(f'  gross replay bracket median {median(r["ns"] for r in part):.0f} ns; '
++              f'all brackets {sum(r["ns"] for r in part) / 1000:.1f} us; '
++              f'exact revisit brackets {sum(r["ns"] for r in revisits) / 1000:.1f} us')
++        if kind == 'MODEL':
++            print(f'  {sum(r["extra"] for r in part)} other transcript records in model brackets; '
++                  f'{min(len(r["changes"]) for r in part)}–{max(len(r["changes"]) for r in part)} changed words per image; '
++                  f'{sum(r["ea"] != r["base"] for r in part)} raw self bases differ from GET EA')
++            example = next((g for g in cross_fixture if any(r['op'] == 153 and r['path'].stem.endswith('01') for r in g)), None)
++            if example:
++                print(f'  fixture 01 op 153 ({example[0]["size"]} bytes) equals '
++                      + ', '.join(witness(r) for r in example)
++                      + f'; post-relocation words match: {len({r["changes"] for r in example}) == 1}')
++                print('  changed word offsets in 01 op 153: ' + ' '.join(hex(o) for o, _ in example[0]['changes']))
++                next_nodes = [n for r in example for n in rows if n['kind'] == 'NODE'
++                              and (n['path'], n['op']) == (r['path'], r['op'] + 1)]
++                print(f'  immediately following nodes: {len(next_nodes)} loads, '
++                      f'{len({r["raw"] for r in next_nodes})} raw versions, '
++                      f'{len({r.get("projection") for r in next_nodes})} static projections')
++        else:
++            tail_only = sum(len({r['raw'][:46] for r in group}) == 1 for group in conflicts)
++            print(f'  {tail_only}/{len(conflicts)} conflicting keys differ only in the atomic flags halfword')
++            sample = next((g for g in conflicts if len({r['raw'][:46] for r in g}) == 1), None)
++            if sample:
++                print('  flag conflict: ' + ', '.join(f'{witness(r)} flags {r["raw"][46:].hex()}' for r in sample))
++    print(f'{sum("projection" in r for r in rows)} nested-header/node projections checked')
++    paired = next((r for r in rows if r['kind'] == 'NODE' and 'projection' in r), None)
++    if paired:
++        header = next(r['raw'] for r in rows if r['kind'] == 'MODEL' and r['base'] == paired['base'])
++        check_controls(header, paired['raw'], paired['index'])
++
++
++def witness(row):
++    return f'{row["path"].stem} entry {row["entry"]} op {row["op"]}'
++
++
++def overlapping_write(op, row):
++    _, cmd, _, ea, size, _, status, _ = op
++    if cmd not in (0x20, 0x21, 0x22, 0x120, 0x121, 0x122, 0xB0, 0xB4, 0xB8):
++        return False
++    return (cmd != 0xB4 or status == 0) and ea < row['ea'] + row['size'] and row['ea'] < ea + size
++
++
++def check_controls(header, node, index):
++    # The generation is supplied by this synthetic fixture. The game's holder
++    # and generation have not been established by the observer.
++    asset = projection(header, node, index)
++    cached = (1, asset)
++
++    def same_preparation(generation, raw):
++        return generation is not None and cached == (generation, projection(header, raw, index))
++
++    other_actor = bytearray(node)
++    other_actor[46] ^= 0x20  # A live seen flag must still be read independently.
++    assert same_preparation(1, other_actor) and node != other_actor
++    assert not same_preparation(None, node)
++    assert not same_preparation(2, node)
++    mutated = bytearray(other_actor)
++    mutated[0x17] ^= 0x10  # Change the bounds pointer at +0x14.
++    assert not same_preparation(1, mutated)
++    print('synthetic same-model actor, live flag, unknown/renewed generation and bounds-mutation checks passed')
++
++
++if __name__ == '__main__':
++    main()
+diff --git a/scripts/diag/w6_reject_replay.py b/scripts/diag/w6_reject_replay.py
+new file mode 100644
+index 00000000..071d281e
+--- /dev/null
++++ b/scripts/diag/w6_reject_replay.py
+@@ -0,0 +1,280 @@
++"""Observe W6's existing cull and W5 publication during private fixture replay.
++
++Only a temporary copy of the 01.04 lift is instrumented. The replay's
++ordered transcript and handoff must pass before its observations are reported.
++Model identifiers in the report are local ordinals, not actor identities.
++"""
++import argparse
++from collections import Counter
++import pathlib
++import struct
++import subprocess
++import sys
++import tempfile
++
++ROOT = pathlib.Path(__file__).resolve().parents[2]
++sys.path.insert(0, str(ROOT / "scripts" / "test"))
++import w6_replay as replay
++
++SITES = (0x5158, 0x5204, 0x129E0, 0x10BA8, 0x1C3A8, 0x12BFC,
++         0x15114, 0x1BB60, 0x1BFDC, 0x1B700, 0x1B668, 0x235F8)
++
++PROBE = r"""
++#include <math.h>
++
++static unsigned active_node, node_serial, node_box;
++static float ls_float(spu_context* ctx, unsigned addr) {
++    uint32_t bits = ls_be32(ctx->ls, addr);
++    float result;
++    memcpy(&result, &bits, sizeof(result));
++    return result;
++}
++void w6reject_observe(spu_context* ctx, unsigned pc) {
++    const unsigned r0 = ctx->gpr[0]._u32[0], r3 = ctx->gpr[3]._u32[0];
++    const unsigned r4 = ctx->gpr[4]._u32[0], r5 = ctx->gpr[5]._u32[0];
++    const unsigned r6 = ctx->gpr[6]._u32[0];
++    if (pc == 0x5158u)
++        printf("PASS %u %X\n", s_op_idx, r3);
++    if (pc == 0x5204u)
++        printf("FLAGS %X\n", ls_be32(ctx->ls, 0x27470u) >> 16);
++    if (pc == 0x129E0u) {
++        active_node = ++node_serial;
++        printf("NODE %u %u %X %u %u\n", s_op_idx, active_node, r3, r4, r6);
++    }
++    if (pc == 0x10BA8u) node_box = active_node && r0 == 0x12BFCu;
++    if (pc == 0x1C3A8u && node_box && r0 == 0x1C4C0u &&
++        r3 == 8 && !(r4 & 3) && !(r5 & 15) && r4 <= 0x3FFA0u && r5 <= 0x3FFC0u) {
++        unsigned common = 63, certain = 63;
++        for (unsigned p = 0; p < r3; ++p) {
++            double clip[4], scale[4];
++            for (unsigned k = 0; k < 4; ++k) {
++                const double t0 = (double)ls_float(ctx, r4 + p*12) * ls_float(ctx, r5 + k*4);
++                const double t1 = (double)ls_float(ctx, r4 + p*12 + 4) * ls_float(ctx, r5 + 16 + k*4);
++                const double t2 = (double)ls_float(ctx, r4 + p*12 + 8) * ls_float(ctx, r5 + 32 + k*4);
++                const double t3 = ls_float(ctx, r5 + 48 + k*4);
++                clip[k] = t0 + t1 + t2 + t3;
++                scale[k] = fabs(t0) + fabs(t1) + fabs(t2) + fabs(t3);
++            }
++            unsigned code = 0, robust = 0;
++            for (unsigned k = 0; k < 3; ++k) {
++                const double margin = 1e-5 * (1.0 + scale[k] + scale[3]);
++                if (clip[k] > clip[3]) code |= 1u << (2*k);
++                if (-clip[k] > clip[3]) code |= 2u << (2*k);
++                if (clip[k] - clip[3] > margin) robust |= 1u << (2*k);
++                if (-clip[k] - clip[3] > margin) robust |= 2u << (2*k);
++            }
++            common &= code;
++            certain &= robust;
++        }
++        printf("BOX %u %X %X\n", active_node, common, certain);
++    }
++    if (pc == 0x12BFCu) {
++        printf("CULL %u %u %u\n", s_op_idx, active_node, r3 & 255u);
++        node_box = 0;
++    }
++    if (pc == 0x15114u) {
++        printf("END %u %u %u\n", s_op_idx, active_node, r3 & 255u);
++        active_node = node_box = 0;
++    }
++    if (pc == 0x1BB60u && r3 == 0x2B3D0u)
++        printf("STAGE %u %u %u\n", s_op_idx, active_node, ls_be32(ctx->ls, r3 + 28));
++    if (pc == 0x1BFDCu && ctx->gpr[80]._u32[0] == 0x2B3D0u)
++        printf("STAGED %u %u %u\n", s_op_idx, active_node, ls_be32(ctx->ls, 0x2B3ECu));
++    if (pc == 0x1B700u && r3 == 0x2B3D0u)
++        printf("FLUSH %u %X %u\n", s_op_idx, r0, ls_be32(ctx->ls, r3 + 28));
++    if (pc == 0x1B668u && r0 == 0x1BA98u && ls_be32(ctx->ls, r4) == 0x00500001u)
++        printf("PUSH %u %X %X\n", s_op_idx, ls_be32(ctx->ls, r3 + 4), ls_be32(ctx->ls, r4 + 4));
++    if (pc == 0x235F8u && r0 == 0x1BA98u)
++        printf("PUSH_END %u\n", s_op_idx);
++}
++"""
++
++
++def replace_one(text, old, new):
++    if text.count(old) != 1:
++        raise ValueError(f"expected one replay source anchor {old!r}")
++    return text.replace(old, new)
++
++
++def instrument_lift(source):
++    source = '#include "spu_context.h"\nvoid w6reject_observe(spu_context*, unsigned);\n' + source
++    for pc in SITES:
++        anchor = f"void gt5p_b0173BF00_spu_func_{pc:08X}(spu_context* ctx) {{"
++        source = replace_one(source, anchor, f"{anchor}\n    w6reject_observe(ctx, 0x{pc:X}u);")
++    return source
++
++
++def build(source_root, directory, *, instrument=instrument_lift, probe=PROBE):
++    lift = source_root / "generated" / "spu_lifted"
++    w6 = lift / "b0173BF00" / "spu_recomp.c"
++    copied = directory / "w6.c"
++    copied.write_text(instrument(w6.read_text()), encoding="utf-8")
++    harness = directory / "harness.c"
++    anchor = "static void check_or_serve_single("
++    harness.write_text(replace_one(replay.HARNESS_C, anchor, "#include <math.h>\n" + probe + anchor),
++                       encoding="utf-8")
++    runtime = source_root / "scratch" / "runtime"
++    includes = [runtime / "include", runtime / "runtime/spu", runtime / "runtime/ppu", w6.parent]
++    include_args = " ".join(f'"-I{x}"' for x in includes)
++    vcvars = r"C:\Program Files\Microsoft Visual Studio\2022\Community\VC\Auxiliary\Build\vcvars64.bat"
++    exe = directory / "w6_reject_replay.exe"
++    build_file = directory / "build.cmd"
++    wws = lift / "wwsjob" / "spu_recomp.c"
++    build_file.write_text(
++        f'@echo off\ncall "{vcvars}" >nul\nif errorlevel 1 exit /b 1\n'
++        f'"{replay.CLANG_CL}" /nologo /O2 /Ob2 /DNDEBUG /std:c17 -MD -msse4.1 '
++        f'-D_CRT_SECURE_NO_WARNINGS -DSPU_CODEGEN_HELPERS -DSPU_LS_NO_PROBES {include_args} '
++        f'"{harness}" "{wws}" "{copied}" /Fe:"{exe}"\n', encoding="utf-8")
++    result = subprocess.run(["cmd", "/c", str(build_file)], cwd=directory,
++                            capture_output=True, text=True, timeout=180)
++    if result.returncode:
++        raise RuntimeError(result.stdout + result.stderr)
++    return exe
++
++
++def slot_put(op, prior, entry):
++    """With one captured reservation, require exactly one changed 8-byte slot."""
++    _, cmd, lsa, ea, size, _, status, payload = op
++    if (cmd, lsa, size, status) != (0xB4, 0x80, 128, 0) or len(payload) != 128:
++        return False
++    if prior[1:5] != (0xD0, lsa, ea, size) or len(prior[-1]) != 128:
++        return False
++    before = prior[-1]
++    changed = [off for off in range(0, 128, 8) if payload[off:off+8] != before[off:off+8]]
++    return len(changed) == 1 and before[changed[0]:changed[0]+8] == b"\0" * 8 and (
++        payload[changed[0]:changed[0]+8] == entry)
++
++
++def report(fixture, stdout):
++    _, initial_ls, _, ops, _, _ = replay.load_fixture(fixture)
++    model_ls = 0x2C400
++    initial_model = replay.be32(initial_ls, model_ls + 8)
++    active_model = initial_model if initial_ls[model_ls:model_ls+4] == b"MDL3" else None
++    next_op = 0
++    models, nodes, boxes, tested, staged = {}, {}, {}, {}, Counter()
++    summary = Counter()
++    pending = None
++    flush = None
++    stage = None
++    for line in filter(str.strip, stdout.splitlines()):
++        kind, *fields = line.split()
++        if kind == "PASS":
++            summary["passes"] += 1
++        elif kind == "FLAGS":
++            summary[f"flags_{fields[0]}"] += 1
++        elif kind == "NODE":
++            seq, token, ls, index, mode = fields
++            seq = int(seq)
++            for _, cmd, lsa, ea, _, _, _, payload in ops[next_op:seq]:
++                if lsa == model_ls and cmd in (0x40, 0x41, 0x42):
++                    active_model = ea if payload[:4] == b"MDL3" else None
++            next_op = seq
++            model = active_model if int(ls, 16) == model_ls else None
++            if model is not None:
++                models.setdefault(model, len(models) + 1)
++            nodes[int(token)] = (seq, models.get(model, "unknown"), int(index), int(mode))
++        elif kind == "BOX":
++            token, common, robust = fields
++            boxes[int(token)] = (int(common, 16), int(robust, 16))
++        elif kind == "CULL":
++            seq, token, kept = map(int, fields)
++            tested[token] = (seq, bool(kept))
++        elif kind == "END":
++            _, token, result = map(int, fields)
++            if token:
++                summary["zero_node_returns"] += result == 0
++        elif kind == "STAGE":
++            if stage is not None:
++                raise ValueError("nested staging call")
++            _, token, before = map(int, fields)
++            stage = (token, before)
++            summary["stage_calls"] += 1
++            summary["unattributed_stage_calls"] += token == 0
++        elif kind == "STAGED":
++            _, token, after = map(int, fields)
++            if stage is None or stage[0] != token:
++                raise ValueError("unmatched staging return")
++            if token and after > stage[1]:
++                staged[token] += after - stage[1]
++            stage = None
++        elif kind == "FLUSH":
++            if flush is not None:
++                raise ValueError("previous W5 flush was not paired with a queue commit")
++            when, lr, count = fields
++            flush = (int(when), int(lr, 16), int(count))
++        elif kind == "PUSH":
++            if pending is not None:
++                raise ValueError("nested queue push")
++            seq, queue, desc = fields
++            pending = (int(seq), int(queue, 16), int(desc, 16))
++        elif kind == "PUSH_END":
++            if pending is None or flush is None:
++                raise ValueError("queue return has no observed entry or W5 flush")
++            start, queue, desc = pending
++            end = int(fields[0])
++            entry = struct.pack(">II", 0x00500001, desc)
++            put = ops[start-1]
++            if not (put[1] in (0x20, 0x21, 0x22) and put[3] == desc and
++                    put[-1][0x14:0x18] == struct.pack(">I", 0x01968CC0) and
++                    flush[0] <= start-1):
++                raise ValueError("missing descriptor PUT before queue call")
++            slot = [i for i in range(start+1, end) if ops[i][3] != queue and slot_put(ops[i], ops[i-1], entry)]
++            if len(slot) != 1:
++                raise ValueError("missing or ambiguous successful descriptor-slot PUTLLC")
++            tail = [op for op in ops[slot[0]+1:end] if op[1] == 0xB4 and op[3] == queue and not op[6]]
++            if len(tail) > 1:
++                raise ValueError("ambiguous successful queue-header PUTLLC")
++            summary["slot_commits"] += 1
++            summary["header_commits"] += len(tail)
++            print(f"  W5 descriptor op={put[0]} bytes={put[4]} slot commit op={ops[slot[0]][0]} "
++                  f"header commit op={tail[0][0] if tail else '-'} "
++                  f"flush LR={flush[1]:#x} stage_counter={flush[2]}")
++            pending = None
++            flush = None
++    if pending is not None or stage is not None or flush is not None:
++        raise ValueError("unfinished observation")
++    if summary["passes"] != 1 or not summary["slot_commits"]:
++        raise ValueError("expected one W6 pass with at least one observed W5 commit")
++    summary["models"] = len(models)
++    summary["nodes"] = len(nodes)
++    summary["checked_boxes"] = len(boxes)
++    summary["guest_box_tests"] = len(tested)
++    summary["guest_box_rejects"] = sum(not kept for _, kept in tested.values())
++    robust_outside = {token for token, (_, mask) in boxes.items() if mask}
++    summary["robust_outside_boxes"] = len(robust_outside)
++    summary["robust_already_rejected"] = sum(token in tested and not tested[token][1]
++                                           for token in robust_outside)
++    summary["robust_unobserved"] = len(robust_outside - tested.keys())
++    contradictions = [token for token in robust_outside if token in tested and tested[token][1]]
++    if contradictions:
++        raise ValueError("robust shadow plane rejected a node the guest box test kept")
++    for token, count in sorted(staged.items()):
++        seq, model, index, mode = nodes[token]
++        _, common = boxes.get(token, (0, 0))
++        cull = tested[token][1] if token in tested else "unobserved"
++        print(f"  W5 staged node visit={token} op={seq} model={model} index={index} mode={mode} "
++              f"stage_counter+={count} guest_kept={cull} robust_plane_mask={common:#x}")
++    print(" ", dict(summary))
++
++
++def main():
++    parser = argparse.ArgumentParser(description=__doc__)
++    parser.add_argument("source_root", type=pathlib.Path)
++    parser.add_argument("fixtures", type=pathlib.Path)
++    args = parser.parse_args()
++    fixtures = sorted(args.fixtures.resolve().glob("w6_job_*.bin"))
++    if not fixtures:
++        parser.error("no w6_job_*.bin fixtures")
++    with tempfile.TemporaryDirectory(prefix="w6_reject_replay_") as directory:
++        exe = build(args.source_root.resolve(), pathlib.Path(directory))
++        for fixture in fixtures:
++            result = subprocess.run([str(exe), str(fixture)], capture_output=True, text=True,
++                                    check=True, timeout=30)
++            if "TRANSCRIPT_HANDOFF_MATCH" not in result.stdout:
++                raise ValueError(f"missing transcript result for {fixture.name}")
++            print(f"{fixture.name}: transcript and handoff matched")
++            report(fixture, result.stdout)
++
++
++if __name__ == "__main__":
++    main()

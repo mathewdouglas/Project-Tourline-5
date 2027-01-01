@@ -1,0 +1,1 @@
+b19ba35f 2026-12-13 Implement AVX2 W4 geometry opcodes and verify them at lifted VM dispatch

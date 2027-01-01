@@ -1,0 +1,3388 @@
+diff --git a/docs/pipeline-first-use-audit.md b/docs/pipeline-first-use-audit.md
+new file mode 100644
+index 00000000..27534e1f
+--- /dev/null
++++ b/docs/pipeline-first-use-audit.md
+@@ -0,0 +1,134 @@
++# Pipeline loading and per-draw first use in the live Monza opening
++
++Audit only, on `research/grok-pipeline-first-use` from `ba806f5`. No engine change, no launch, no cache write.
++Private backend read at `a7ac927d` in
++`C:\Users\GGPC\.t3\worktrees\GT5-work\v0.3.4\scratch\runtime`. Evidence is `scratch\pv\m143c-{c1,o1,c2}.*`
++in that checkout. Walk accounting numbers are the conserved o1 split in `docs/progress-gt5.md`.
++
++**Finding.** The 4096-pipeline race pack is built on four unnamed helpers and the loading gate returns ready
++before the race (wall 672-797 ms). During guest 2-12 s the named pipeline threads are about 0.03-0.05 core,
++shader-compile sums to 0.0000 core, and `[pso-queue] built` moves by 0 to +12. Guest 2-12 s is still about
++50 FPS when the learned fast lookup is warm (o1 50.6, c2 49.7) and when it is cold (c1 50.5). The opening's
++extra CPU lines up with more draws, more constant-bank copies and busier W4/W6, on every arm. That is a
++consistent geometry story. It is not a per-car proof, and one cold/warm sequence is not a controlled cause.
++
++## 1. Paths, threads, and the counter that already exists
++
++Backend file: `libs\video\rsx_d3d12_backend.c` at `a7ac927d`. Walker: `src\gt5p_present.cpp` in this tree.
++
++| What | Thread | Existing counter |
++|---|---|---|
++| Race-pack create | Four unnamed below-normal helpers (`pso_prewarm_helper`, default `RSX_RACE_PREWARM_THREADS` 4). They call `pso_prepare_packed`, which sets preload and creates from the pack blob. | `[race-prewarm] N helper threads`, `finished: ready= elapsed_ms=`, then the split line. Gate: `[race-prewarm] loading gate ready`. |
++| Gate wait | The guest loader that opened `LoadingRoot.gpb`. The comment and the call site say this is neither the render thread nor the window thread. Budget `RSX_RACE_PREWARM_WAIT_MS`, default 30000. | The gate line. `elapsed_ms` on `finished` is wall. |
++| Async demand build | `pso-worker` plus `pso-demand` (default 3 when the machine has at least 8 processors). `pso_queue_get` on the replay thread returns `E_PENDING` without `CreateGraphicsPipelineState`. | `[pso-queue]` every 5 s **while a job finishes**. `built` is `s_pso_done`. `helpers` is demand-pool completions. Opening-window CPU is the 1 Hz poller. |
++| Driver `CreateGraphicsPipelineState`, including a cached blob | Whichever thread calls `create_guest_pso_driver`: a prewarm helper at the gate, or a demand worker later. | `[pso-hitch]` when the call is at least `RSX_PSO_HITCH_MS` (default 50), with `hosttid` and `cached_blob`. `g_rsx_pipelines_built` counts calls, not time. |
++| Disk PSO blob | Same create path. `fopen` of `pso_<hash>.bin`, then the driver call. | `[pso-disk]` only if `RSX_PSO_TIMING=1`. The split's "blob reads, all callers" is summed QPC across every caller and every phase, so it can exceed the gate's wall. |
++| HLSL / DXBC | The thread that misses. A disk `.dxbc` hit returns and does **not** increment `g_rsx_shaders_compiled`. A miss calls `shader_compile` and increments it. | Six `shader-compile` threads in the poller. `[pso-time]` only if `RSX_PSO_TIMING=1`. |
++| Learned fast lookup | Replay thread, inside the fragment-pipeline getter, after the in-process `s_fpi` probe. A hit installs one `vp_fp` entry and returns the resident PSO. Absent, or mapped but not in `s_pso_warm`, falls through. `fplk_put` runs before `pso_queue_get`, so a mapping can be stored for a PSO that `RSX_PSO_RETAIN_DEMAND` (default off) does not keep. | `[fast-lookup] N entries loaded (tag …)` once. Then every 5 s a **cumulative** `hit / absent / not-resident / recorded / entries`. |
++| In-process key cache | Replay thread. `s_fpi` hits return before fast lookup. | `[present-thread]` `caches: N pipelines` is `vp_fp_n`, a level, not a driver-create count. |
++| Draw recording and constant banks | Walker, named `present` (`present_thread`). `vp_record_cb` memcpy's a bank when the reuse key misses, and increments `s_vcb_*`. Walk accounting wraps this walk. | `[present-thread]` `constant banks copies/calls (KiB)` is a 5 s rate. o1's `draw_ix` bucket contains it. |
++| Replay | `present-replay` (`rt_main` calls `render_frame_sync`). | `[present-thread]` `replay ms` and `walker waited ms for it`, 5 s rates. No guest timestamp on the line. |
++| Screen draw whose PSO is pending | Replay skips it (`continue`). Screen-sized targets are redrawn next frame. Only a small offscreen target waits (`RSX_PSO_WAIT_OFFSCREEN_MS` default 500, frame cap default 4000). | `[PSO] offscreen draw … waited`. No matching wait line for the race scene. |
++| Badge | Badge thread. Preload sets `t_shader_preload` and does not feed "Compiling shaders". | `[shader-badge] shown …: N shaders and pipelines`. `N` is demand shader compiles **and** demand pipeline builds finished in the burst. |
++
++`[present-thread]` peaks (`vb`, `ib`, `raw`, `draws`) are session peaks. The printer resets banks, replay time, walker wait and self-copy bytes. It does not reset peaks. Self-copy MiB is GPU copy size recorded during replay. The CPU copy-wait on that line stayed under 1.4 ms.
++
++These were off in the m143 logs (no matching lines in the three `err` files): `[replayprof]`, `[drawprof]`, `[pso-disk]`, `[pso-time]`, `[tex-ww]`, `[D3D12] frame took`. `RSX_REPLAYPROF` would split the replay loop into target, pipeline (lookup and `SetPipelineState`), state, textures, bind, draw and rest (`rsx_d3d12_backend.c` around the `RP_*` enum). `RSX_HITCH_LOG` opens with `fopen(..., "wx")`, caps at 32768 rows, and adds per-batch `pso_ms`, `cb_ms`, `tex_ms` plus replay-thread-only `rt_driver_us` / `rt_driver_calls` / `rt_cache_us`. The non-`rt` driver totals include helpers. Both names are in `fplk_env_ignored`, with `RSX_SHADER_CACHE`, `RSX_PSO_TIMING`, `RSX_DRAWPROF`, `RSX_VCB_RANGE` and `RSX_RACE_`. The fast-lookup tag still hashes the exe's size and last-write time.
++
++Line anchors in `rsx_d3d12_backend.c`: hitch and replayprof 1079-1206; shader busy versus preload 4896-4930; DXBC disk hit 5716-5738; `shader-compile` name 5952; driver call and `[pso-hitch]` 6131-6166; disk blob 6531-6604; retain default 6640-6645; `[pso-queue]` 6824-6844; demand-thread count 6765-6773; `pso_queue_get` 6901-6950; gate 7302-7348; `pso_prepare_packed` 7608-7658; split print 8024-8028; helpers 8030-8136; `pso-worker` name 8157-8160; tag ignore list and epoch 8774-8791; fast-lookup load and 5 s totals 8850 and 8942-8951; in-process hit, then hit / absent / not-resident 9229-9287; `fplk_put` then `pso_queue_get` 10517-10531; `vp_record_cb` copies 13208-13223; `[present-thread]` 18126-18140; `present-replay` and `t_frame_thread` 18019-18031 and 19055-19063; hitch CSV 19010-19051; screen-sized skip versus small-target wait 20912-21004. Walker name and walk wrap: `src\gt5p_present.cpp` 976-1031. Badge burst: `src\gt5p_shaderbusy.cpp` 209-232 in the private checkout.
++
++`[pso-queue] built` of 1290-1394 is the async demand table (`s_pso_done`). The race pack is the separate `ready=4096`. Prewarm does not increment `s_pso_done`.
++
++## 2. What m143 can support
++
++Same tag on all three arms: `9ee240de50b985cb`. c1 loaded 0 entries and wrote the file (it ends near 3591). o1 then loaded 3583. c2 loaded 4274. A new exe changes the tag by size, last-write time and the RSX environment. The arms share a process-local driver cache and they were run in that order. o1 carries the walk-accounting observer.
++
++Guest windows from `opening.json` (poller cores are samples of thread time, not simulated work and not a critical path):
++
++| arm | guest s | FPS | cores | late % | frames | walk wall / cpu ms | present | replay | pso-worker | pso-demand | shader-compile | W4 sum (4) | W6 sum |
++|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
++| c1 cold | 2-12 | 50.47 | 7.58 | 36.6 | 506 | 13.12 / 13.13 | 0.676 | 0.688 | 0.0329 | 0.0032 | 0.0000 | 2.27 | 0.89 |
++| c1 | 12-22 | 59.60 | 5.73 | 3.0 | 596 | 8.84 / 8.78 | 0.517 | 0.500 | 0.0007 | 0.0000 | 0.0000 | 1.17 | 0.67 |
++| c1 | 22-32 | 59.94 | 4.36 | 0.0 | 600 | 6.37 / 6.37 | 0.393 | 0.379 | 0.0009 | 0.0000 | 0.0000 | 0.36 | 0.49 |
++| o1 warm | 2-12 | 50.64 | 7.66 | 44.5 | 507 | 13.20 / 12.92 | 0.682 | 0.708 | 0.0352 | 0.0000 | 0.0000 | 2.41 | 0.89 |
++| o1 | 12-22 | 57.84 | 5.90 | 7.8 | 579 | 9.46 / 9.11 | 0.532 | 0.531 | 0.0020 | 0.0031 | 0.0000 | 1.23 | 0.70 |
++| o1 | 22-32 | 59.94 | 4.31 | 0.0 | 600 | 6.51 / 6.37 | 0.380 | 0.370 | 0.0011 | 0.0000 | 0.0000 | 0.37 | 0.49 |
++| c2 warm | 2-12 | 49.73 | 7.71 | 43.6 | 499 | 13.24 / 12.97 | 0.647 | 0.709 | 0.0472 | 0.0031 | 0.0000 | 2.44 | 0.90 |
++| c2 | 12-22 | 59.64 | 5.94 | 2.9 | 597 | 8.92 / 8.67 | 0.547 | 0.533 | 0.0040 | 0.0000 | 0.0000 | 1.24 | 0.67 |
++| c2 | 22-32 | 59.94 | 4.48 | 0.2 | 600 | 6.42 / 6.27 | 0.377 | 0.408 | 0.0016 | 0.0000 | 0.0000 | 0.36 | 0.51 |
++
++c1's opening W6 sum is one thread at 0.885 plus a few idle names. Shader-compile is six threads. Demand is three.
++
++The opening is a sustained stretch: about 500 frames near 50 FPS, late share 37-45%, p99 in the tens of ms (`docs/progress-gt5.md`). It is not a hitch storm. The only `[pso-hitch]` in the three logs is c1 at the gate: `frame=5008 driver_ms=86.763 cached_blob=1 hosttid=100684`. That tid is neither present (`60376`) nor present-replay (`107920`).
++
++Gate, before racing:
++
++| arm | wall ms | ready | summed create ms | summed blob-read ms | pack read ms |
++|---|---:|---:|---:|---:|---:|
++| c1 | 797 | 4096 | 2459 | 1288 | 123 |
++| o1 | 672 | 4096 | 2161 | 3544 | 118 |
++| c2 | 672 | 4096 | 2186 | 1109 | 133 |
++
++o1's blob sum is larger than the gate wall because the split is cumulative across phases and callers. Four helpers make summed create time larger than wall. The pack file itself was read in about 120 ms.
++
++`[present-thread]` has no guest clock. These are the post-gate 5 s windows whose replay is above 12 ms, then the last window. Deltas are from the previous fast-lookup total.
++
++| arm | replay ms in the high cluster | walker waited for replay | bank copies | fast-lookup delta | `caches` across the cluster | last window |
++|---|---|---|---:|---|---|---|
++| c1 | 17.31, 13.17, 16.17, 13.51 | 1.07, 0.40, 1.06, 0.28 | 1187, 1101, 1138, 1111 | absent +744, +172, +484, +36 (hits +10, +0, +0, +0; not-resident +4, +0, +2, +2) | 2313 → 3005 | replay 5.29, banks 586, caches 3030 |
++| o1 | 14.75, 12.66, 15.31, 13.34 | 0.40, 0.09, 0.17, 0.05 | 1192, 1092, 1158, 1093 | hits +718, +168, +474, +42 (absent +12, +6, +2, +0; not-resident +2, +0, +0, +0) | 2395 → 3085 | replay 5.12, banks 580, caches 3110 |
++| c2 | 15.09, 13.20, 16.29, 13.07 | 0.54, 0.30, 0.38, 0.26 | 1194, 1086, 1161, 1086 | hits +719, +164, +470, +40 (absent +28, +12, +12, +6; not-resident +6, +2, +0, +0) | 2329 → 3031 | replay 5.41, banks 579, caches 3054 |
++
++The not-resident totals at the first sample after the gate are already 801 / 1492 / 1883. That pile is menus and loading. The race adds a handful per window.
++
++`[pso-queue]` after the gate: c1 `built` 1388 → 1392 → 1394 (helpers 1320 → 1326); o1 one line, `built=1290` (helpers 1213); c2 `pending` 3 → 1 and `built` 1346 → 1358. Badge bursts in those same stretches are 1-4 items on c1, 2 and 3 on o1, and 8, 1, 5, 1 on c2.
++
++In-process `caches` climbs by about 1500 pipelines on every arm, including the warm ones, while `built` moves by a handful. Those admissions are `vp_fp` installs of pipelines already resident (a fast-lookup hit on o1/c2, the full path then a warm hit on c1). Count growth here is residency in the process, not compilation.
++
++o1 walk accounting, guest seconds, from `docs/progress-gt5.md`: 2-12 s is 13.26 ms = residual 6.77 + indexed 6.08 at 2330 draws (48.3 walks/frame); 12-22 s is 8.94 = 3.87 + 4.66 at 1738 draws; 22-32 s is 6.44 = 2.81 + 3.27 at 1262 draws (7.5 walks/frame). Indexed recording is about 2.6 us/draw. The residual is unsplit; the command-layer split belongs to the other checkout and is not repeated here. Walker CPU is not shown to be the critical path.
++
++The replay's 13-17 ms runs beside the walker. In those windows the walker waited 0.05-1.07 ms for the replay thread. The 13-17 ms is real work on `present-replay`. It is not a multi-millisecond stall of the FIFO walker. Nothing in these logs splits that replay time into `SetPipelineState`, textures and binds.
++
++Observer, already recorded: guest 12-22 s on o1 is the adverse segment (FPS 57.84 against 59.60 / 59.64, late 7.8% against 3.0 / 2.9, walk wall 9.46 against 8.84 / 8.92). Guest 2-12 s FPS sits inside the two controls. This audit does not treat o1 as a clean control, and it does not claim the observer's overhead has been excluded.
++
++Visible car identity and LOD were not measured. The cross-arm facts that move together are indexed draws (o1 only), constant-bank copies (about 1190 then about 580 on all three), W4 (about 2.3-2.4 cores down to 0.36) and W6 (about 0.9 down to 0.5). Frames in the opening window are 506 / 507 / 499, so the races were close and not identical.
++
++## 3. No host change is justified
++
++No redundant host path in this opening has a measured payoff around 1 ms/frame and a correctness bound.
++
++The candidate that source review keeps finding is: a fast-lookup mapping whose PSO is not in `s_pso_warm` still builds HLSL, and `fplk_put` records a mapping even when retain is off. On this opening that path is the wrong size. The warm arms already take the hit path through the high-replay windows and stay near 50 FPS with bank counts matched to the cold arm. Not-resident growth during those windows is a handful per 5 s. The 0.3-0.5 ms figure in the source comment is an older note about rebuilding one HLSL string, not a measurement of these frames. A skip would also be wrong unless the recipe still matches the draw key, and retain-off means the blob may exist while the resident table does not.
++
++Constant-bank copies sit inside the indexed-draw bucket. `RSX_VCB_WB` is already the desktop default. `RSX_VCB_RANGE` stays off after an earlier no-gain result. Indexed recording at 2.6 us/draw was conserved in m143 and had no block of 1 ms or more left over. Parked and left parked: W6 native and re-entry, completion wake, `SPU_LS_DIRECT`, fastcopy, VRAW direct, and `SPU_IB_DIRECT`.
++
++No isolated microbench was added. There is no extracted kernel whose time is known to be both redundant and around 1 ms/frame.
++
++**The measurement that is still missing** is one pair, on the same exe, with the instruments that already exist and are default off:
++
++- `RSX_REPLAYPROF=1`, so the 13-17 ms replay is split into pipeline, textures, bind, draw and rest, with draws and pipeline changes per frame.
++- `RSX_HITCH_LOG` to a fresh file per arm, for `pso_ms`, `cb_ms`, `tex_ms`, and the replay-thread `rt_driver_*` columns.
++
++Use that pair as a measurement. Both instruments perturb. Keep the m143 no-log arms as the FPS record. Do not compare an instrumented FPS to m143 and call the difference an effect.
++
++## 4. Controlled cache and scene comparison
++
++Do not run it in this thread. Do not write `D:\Games\Tourline 5 Save Data\shadercache`. Do not write `D:\pt5-replay-session`. Do not copy or touch the exe: the fast-lookup tag hashes that file's size and last-write time, so the arm must be the same path.
++
++1. Point `RSX_SHADER_CACHE` at a new directory this experiment owns. One throwaway warm launch of that same exe fills it. Snapshot the directory after the process exits.
++2. Each arm gets its own fresh copy of that snapshot. Arms must not share a live directory. A race appends to the learned set, so the next gate is a different set.
++3. A cold-lookup arm deletes only its own copy of `fp-lookup-gt5-v1-<tag>.bin`. Do not hand-write a tag or a lookup file.
++4. Leave the user's directory and the driver cache untouched. Say so in the arm notes. Three warmths stay distinct even then: disk blobs in the snapshot, the driver PSO cache (the gate still calls `CreateGraphicsPipelineState` for the pack, and c1's 87 ms hitch was a cached blob), and the in-process `vp_fp` table, which starts empty every process. The 4096 prewarm still runs at every launch because of that empty table.
++5. Exclude, up front, everything through `[race-prewarm] loading gate ready`, and guest 0-2 s. Score guest 2-12 s against guest 22-32 s only.
++6. Validity band, taken from the agreement already seen: indexed draws in 2-12 s within 10% of 2330 and in 22-32 s within 10% of 1262, and constant-bank copies in the high-replay windows within 10% of 1190 and in the late window within 10% of 580. Outside the band, the arm is a different scene. A retry is not the same content. 01.04 live Monza still changes roster and camera. Car identity is still unlogged; draw count and bank copies are the proxies these binaries already print. `RSX_DRAWPROF=1` is how a non-walkacct exe reports the draw count, and it perturbs (m140: walk about +0.4 ms/frame, FPS about -0.6 to -0.9).
++7. A walk-accounting arm is not a control. Guest 12-22 s on o1 was adverse. Keep that segment out of a loading comparison even when 2-12 s looks calm.
++
++`RSX_SHADER_CACHE`, `RSX_HITCH_LOG` and `RSX_REPLAYPROF` are ignored by the tag, so those settings do not by themselves fork the lookup file. Changing any other `RSX_` / `FP_` / `VP_` name, or replacing the exe, does.
++
++## 5. Limits
++
++- Heartbeats are 5 s and unaligned to guest seconds. The cluster above is ordered after the gate. It is not a claim that a given line is guest 2.0-12.0 s.
++- c1 still took the full key path on absent, so "cold" here means an empty learned lookup, not an empty disk cache and not an empty driver cache.
++- One sequence of three launches cannot separate cache warmth from opponent, camera, or the observer.
++- Poller cores are not frame-critical CPU. Low `pso-worker` CPU does not by itself prove the replay thread never waited on the driver. The positive evidence on that point is the single gate hitch, the sub-millisecond to 1 ms walker-for-replay waits, and the skip of pending screen draws.
++- Residual FIFO time remains unsplit on purpose.
++- No game was launched for this audit. The experiment in section 4 has not been run.
+diff --git a/docs/walkacct-command-readiness.md b/docs/walkacct-command-readiness.md
+new file mode 100644
+index 00000000..3f59d3a6
+--- /dev/null
++++ b/docs/walkacct-command-readiness.md
+@@ -0,0 +1,75 @@
++# Command-layer accounting: review and readiness
++
++2026-12-03. Private diagnostics only, following `dabddc34`. No game launched,
++optimization, production patch change, default change, or release build.
++
++The review repaired cache ownership/reparse checks and counter validation.
++Only a directory carrying this helper's exact ownership marker can become a
++seed. Copies reject ancestor/descendant overlap, reparse points anywhere in
++the tree, and overlap with the user's cache. Invalid plans are rejected before
++creating arm directories. The reader now checks every consecutive dump, so an
++intermediate counter reversal cannot be hidden by recovered endpoints. Frame
++timestamps must strictly advance.
++
++`walkacct_set.py` and `walkacct_arm.ps1` provide the operational runner missing
++from the earlier checkpoint. The cache helper itself remains preparation-only.
++Without `--execute`, the set checks identities and prints a plan without a
++launch, fixture restore, gate sample or cache creation. With it:
++
++1. Create an empty, marked, owned cache and run one excluded Monza warmup.
++2. Validate that run, then copy its populated cache into three byte-identical
++   arm directories. The seed stays unchanged.
++3. Run control/observer/control using the same executable path. Each arm gets
++   a fresh cache copy; the observer is the only enabled accounting profiler.
++4. Apply PRE/POST host CPU <=18%, free commit >=8 GiB and C:/D: free space
++   >=15 GiB. Check clock, errors, identities and observer activation after each
++   run. Validate exclusive command accounting before the last control.
++5. Stop on the first refusal, with no retry or user-process termination.
++
++Guest windows remain 2-12, 12-22 and 22-32 seconds. The thread poller is present
++in every arm, as in m143. Opponents, driver-managed caches and OS disk caching
++remain uncontrolled. Proxies do not discard inconvenient windows. This is an
++accounting/observer-cost comparison, not a performance-gain experiment.
++
++## Verified artifacts
++
++Private diagnostic directory: `D:\pt5-walkacct-review`.
++
++- Exe: `536A9654887BFA577797A15C1600AD1C2C7411589DB1FCEA743ABCF134BA7331`.
++- Map: `816ECD88E803432D75147D659D7B0CB8A4A029B73ED075BDD265A19961EA344F`.
++- Reference: `007FB68D...`, unchanged; 109 original objects plus the private
++  present/observer/command objects. Paired DXC DLLs are recorded by the runner.
++- All three inactive assembly provenance checks pass. Macro compilation adds
++  no profile warnings relative to the inactive private copy. Existing indirect
++  call/value-profile warnings remain in `build.json`; this is not a clean
++  release-performance comparison.
++- `walkacct.py D:\pt5-walkacct-review`: passes on the linked observer object,
++  synthetic core and real production FIFO/command harness, including both draw
++  paths. The FIFO harness uses fake backend callbacks, not a D3D12 device.
++- Reader tests: pass, including real m143c data, intermediate counter reversal,
++  reordered/duplicate frames and previous refusal cases.
++- Cache tests: pass, including ownership, overlap, reparse, empty seed and
++  invalid-plan refusals.
++- Set tests: pass for sequence/failure stops, activation, and real PowerShell
++  preflight without launching a game. The complete runner has not run a game.
++
++The reader retains its stated 25 ms tolerance for an unsynchronized counter
++dump and its outer-walk/frame-log tolerance. Command categories are coarse
++packet classes; they do not identify an object or prove critical-path cost.
++
++Claude's four unfinished files in the original worktree still match the import
++manifest byte for byte. The reference exe hash is unchanged. The original
++runtime, original shader cache, fixtures and protected builds were not edited.
++
++## Next live invocation
++
++The PC should be free of competing activity. Inspect the printed plan first;
++append `--execute` only for the actual set. No live set has been started here.
++
++```powershell
++python scripts/diag/walkacct_set.py --exe D:\pt5-walkacct-review\gt5.exe --work D:\pt5-walkacct-live-review --stem m144-review
++```
++
++Use the repository Python environment. Existing work/evidence paths are
++refused, rather than removed or reused after a failure. The remaining test is
++live activation and conservation with the real present thread and D3D12 backend.
+diff --git a/scripts/diag/walkacct_arm.ps1 b/scripts/diag/walkacct_arm.ps1
+new file mode 100644
+index 00000000..e799d169
+--- /dev/null
++++ b/scripts/diag/walkacct_arm.ps1
+@@ -0,0 +1,95 @@
++# One live Monza arm. Called only by walkacct_set.py --execute; no retries.
++param(
++    [Parameter(Mandatory=$true)][string]$Tag,
++    [Parameter(Mandatory=$true)][string]$RunStem,
++    [Parameter(Mandatory=$true)][string]$Exe,
++    [Parameter(Mandatory=$true)][string]$ExeSha256,
++    [Parameter(Mandatory=$true)][string]$CacheDir,
++    [Parameter(Mandatory=$true)][string]$Python,
++    [Parameter(Mandatory=$true)][string]$Fixture,
++    [Parameter(Mandatory=$true)][string]$ClockTool,
++    [Parameter(Mandatory=$true)][string]$ClockSha256,
++    [ValidateSet(0,1)][int]$Observe=0,
++    [switch]$PreflightOnly
++)
++$ErrorActionPreference='Stop'
++$src=Split-Path (Split-Path $PSScriptRoot -Parent) -Parent;$pv="$src\scratch\pv"
++$tool=$ClockTool
++Set-Location $src
++if($RunStem -notmatch '^[a-zA-Z0-9_-]+$' -or $Tag -notmatch ('^'+[regex]::Escape($RunStem)+'-(warmup|c1|o1|c2)$')){throw 'Unexpected tag'}
++if($ExeSha256 -notmatch '^[0-9A-Fa-f]{64}$' -or $ClockSha256 -notmatch '^[0-9A-Fa-f]{64}$'){throw 'Missing identity hashes'}
++if((Get-FileHash -LiteralPath $tool).Hash -ne $ClockSha256){throw 'Clock helper changed'}
++& $Python "$src\scripts\diag\walkacct_cache_run.py" --check-owned $CacheDir
++if($LASTEXITCODE -ne 0){throw 'Cache ownership check failed'}
++if(@(Get-Process gt5,gt5_211 -EA SilentlyContinue).Count){throw 'A game is running'}
++if((Get-PSDrive C).Free -lt 15GB -or (Get-PSDrive D).Free -lt 15GB){throw 'Disk-space floor'}
++if((Get-FileHash -LiteralPath $exe).Hash -ne $ExeSha256){throw 'Observer exe changed'}
++if((Test-Path -LiteralPath $pv) -and @(Get-ChildItem -LiteralPath $pv -Filter "$Tag.*" -File).Count){throw 'Evidence exists'}
++if($PreflightOnly){Write-Output 'PASS preflight only; no launch, gates, fixture restore or cache write';return}
++New-Item -ItemType Directory -Path $pv -Force|Out-Null
++Get-ChildItem Env: | Where-Object Name -Match '^(GT5P_|RSX_|SPU_|SPURS_|PS3_|PAD_|GCM_|AUDIO_|LLVM_PROFILE|CELLMARK_)' |
++    ForEach-Object{if($_.Name -ne 'PS3RECOMP_DIR'){Remove-Item "Env:$($_.Name)"}}
++. "$src\scripts\test\gt5replay.ps1"
++
++function Host-Once([string]$Label){
++    $samples=@((Get-Counter '\Processor(_Total)\% Processor Time' -SampleInterval 3 -MaxSamples 3).CounterSamples|ForEach-Object CookedValue)
++    $mean=($samples|Measure-Object -Average).Average
++    [ordered]@{label=$Label;utc=[DateTime]::UtcNow.ToString('o');cpu_mean=$mean;cpu=$samples}|ConvertTo-Json -Compress|Add-Content -LiteralPath "$pv\$RunStem-host.jsonl"
++    Write-Host "host $Label CPU=$([math]::Round($mean,2))%";return(-not[double]::IsNaN($mean) -and $mean -ge 0 -and $mean -le 18)
++}
++function Mem-Once([string]$Label){
++    $m=(Get-Counter '\Memory\Committed Bytes','\Memory\Commit Limit','\Memory\Available MBytes').CounterSamples
++    $used=$m[0].CookedValue;$limit=$m[1].CookedValue
++    [ordered]@{label=$Label;utc=[DateTime]::UtcNow.ToString('o');commit_free_gib=($limit-$used)/1GB;ram_available_gib=$m[2].CookedValue/1024}|ConvertTo-Json -Compress|Add-Content -LiteralPath "$pv\$RunStem-mem.jsonl"
++    Write-Host "memory $Label free commit=$([math]::Round(($limit-$used)/1GB,2)) GiB RAM=$([math]::Round($m[2].CookedValue/1024,2)) GiB";return(($limit-$used) -ge 8GB)
++}
++if(-not(Mem-Once "PRE $Tag")){throw 'Commit gate'}
++if(-not(Host-Once "PRE $Tag")){throw 'Quiet gate; no retry'}
++$fixture=Initialize-GT5Replay $Fixture
++$job=Start-Job -ArgumentList $src,$pv,$Tag,$exe,$tool -ScriptBlock{
++    param($src,$pv,$Tag,$exe,$tool)
++    $ErrorActionPreference='Stop';. "$src\scripts\test\milestone.ps1"
++    $tail=New-LogTail "$pv\$Tag.out";$timer=[Diagnostics.Stopwatch]::StartNew()
++    while($timer.Elapsed.TotalSeconds -lt 330){
++        Read-LogTail $tail|Out-Null
++        if($tail.Text -match '\[milestone\] RaceStart at'){break}
++        Start-Sleep -Milliseconds 200
++    }
++    if($tail.Text -notmatch '\[milestone\] RaceStart at'){throw 'Clock recorder: RaceStart not reached'}
++    if($tail.Text -notmatch 'VM initialised \(base=([0-9A-Fa-f]+)\)'){throw 'Clock recorder: no VM base'}
++    $base=$Matches[1]
++    $games=@(Get-Process gt5 -EA SilentlyContinue|Where-Object{$_.Path -eq $exe})
++    if($games.Count -ne 1){throw 'Clock recorder: ambiguous/missing process'}
++    $capture=Start-Process -FilePath $tool -ArgumentList @('rec-quiet',"$($games[0].Id)",$base,'421850BC',"$pv\$Tag.clk.csv",'75','34000') `
++        -WindowStyle Hidden -PassThru -RedirectStandardOutput "$pv\$Tag.rec.out" -RedirectStandardError "$pv\$Tag.rec.err"
++    $captureHandle=$capture.Handle;$capture.WaitForExit();$capture.Refresh()
++    [ordered]@{mode='rec-quiet';pid=$games[0].Id;exit_code=$capture.ExitCode;sampler_cpu_seconds=$capture.TotalProcessorTime.TotalSeconds}|
++        ConvertTo-Json|Set-Content -LiteralPath "$pv\$Tag.rec.json"
++    if($capture.ExitCode -ne 0){throw 'Clock recorder failed'}
++}
++$thrJob=Start-Job -ArgumentList $src,$pv,$Tag,$exe -ScriptBlock{
++    param($src,$pv,$Tag,$exe)
++    $ErrorActionPreference='Stop';$t=[Diagnostics.Stopwatch]::StartNew();$g=$null
++    while(-not $g -and $t.Elapsed.TotalSeconds -lt 120){$g=@(Get-Process gt5 -EA SilentlyContinue|Where-Object{$_.Path -eq $exe})|Select-Object -First 1;if(-not $g){Start-Sleep -Milliseconds 200}}
++    if(-not $g){throw 'Thread poller: game not found'}
++    & "$src\scripts\diag\thread_poll.ps1" -ProcId $g.Id -Out "$pv\$Tag.thr.csv" -PeriodMs 1000
++}
++$routeFailure=$null;$captureFailure=$null;$postHost=$false;$postMem=$false
++try{
++    $v=@('RSX_DRAWPROF=0','RSX_REPLAYPROF=0','GT5P_PRESENT_PROF=0','PAD_HOLD_MERGE=0',
++        "GT5P_ROOT=$($fixture.run_root)","PS3_VFS_ROOT=$($fixture.run_root)","GT5P_GAME_DIR=$($fixture.game_dir)","RSX_SHADER_CACHE=$CacheDir","GT5P_WALKACCT=$Observe")
++    & "$src\scripts\test\gt5boot.ps1" -Monza -Tag $Tag -Exe $exe -FrameTest -Cpu -SampleDelay 2 -Settle 50 -Gap 50 @v *>&1|
++        Tee-Object -FilePath "$pv\$Tag.run.txt"
++}catch{$routeFailure=$_}finally{
++    try{
++        if(-not(Wait-Job $job -Timeout 15)){throw 'Clock recorder did not exit with game'}
++        Receive-Job $job -ErrorAction Stop|Out-File -LiteralPath "$pv\$Tag.rec.job.txt"
++        if($job.State -ne 'Completed'){throw 'Clock recorder job failed'}
++    }catch{$captureFailure=$_}finally{Stop-Job $job -EA SilentlyContinue;Remove-Job $job -Force -EA SilentlyContinue}
++    try{ if(Wait-Job $thrJob -Timeout 20){Receive-Job $thrJob -ErrorAction Stop|Out-File -LiteralPath "$pv\$Tag.thr.json"}else{$captureFailure='Thread poller did not exit'} }catch{$captureFailure=$_}finally{Stop-Job $thrJob -EA SilentlyContinue;Remove-Job $thrJob -Force -EA SilentlyContinue}
++    $postHost=Host-Once "POST $Tag";$postMem=Mem-Once "POST $Tag"
++}
++if($routeFailure){throw $routeFailure};if($captureFailure){throw $captureFailure}
++if(-not $postHost -or -not $postMem){throw 'POST gate failed'}
++
++
+diff --git a/scripts/diag/walkacct_build.py b/scripts/diag/walkacct_build.py
+index 06b3b967..09911517 100644
+--- a/scripts/diag/walkacct_build.py
++++ b/scripts/diag/walkacct_build.py
+@@ -5,9 +5,22 @@ Relinks a candidate build's own objects into a new folder; no runtime change:
+     disassemble identically to the candidate's own gt5p_present.cpp.obj, else the build stops;
+   - src/gt5p_present.cpp with -DGT5P_WALKACCT_BUILD replaces that object (walk_fifo brackets the FIFO walk);
+   - src/gt5p_walkacct.cpp, new (wraps the renderer backend table when switched on).
+-The candidate folder is only read.
++With --rt, also the command layer (m144), from a PRIVATE patched copy of the runtime's libs/video/cellGcmSys.c
++(scripts/diag/walkacct_rt_patch.py); the runtime file is only read:
++  - gate A: the runtime's cellGcmSys.c with the candidate's flags and profile launcher must disassemble identically to
++    the candidate's cellGcmSys.c.obj (the candidate was built from this source);
++  - gate B: the patched copy compiled WITHOUT GT5P_WALKACCT_RT must disassemble identically too (the hooks compile out,
++    and the copy's static functions still match their profile records: pgocc keys them by file name only);
++  - profile check: the copy compiled WITH the macro must give no profile warning that gate B's compile did not (the
++    hooks are bare calls, which add no CFG edge);
++  - that object is linked ahead of the runtime library, so the library's member is not pulled.
++The candidate folder, the runtime tree, and the source checkout named by --reference / --runtime
++are only read. Every object and the optional exe are written under --out. --jobs must be 1.
++--objects-only stops after the provenance compiles (no exe link, no DLL copy).
+ 
+-  walkacct_build.py --cand D:\pt5-pgo128\build_pgo_use --out D:\pt5-walkacct143
++  walkacct_build.py --cand D:\pt5-pgo128\build_pgo_use --out <owned dir> [--rt]
++                    [--source <repo>] [--runtime <scratch/runtime>] [--reference <cand>]
++                    [--objects-only] [--jobs 1]
+ """
+ import argparse
+ import json
+@@ -30,27 +43,59 @@ def disasm(obj):
+     return [l for l in out.splitlines()[2:] if l.strip()]
+ 
+ 
++def _under(child, parent):
++    try:
++        child.resolve().relative_to(parent.resolve())
++        return True
++    except (ValueError, OSError):
++        return False
++
++
+ def main():
+-    ap = argparse.ArgumentParser(); ap.add_argument('--cand', required=True); ap.add_argument('--out', required=True)
++    ap = argparse.ArgumentParser(); ap.add_argument('--cand'); ap.add_argument('--out', required=True)
++    ap.add_argument('--source', default=str(ROOT), help='repo root that holds src/ (read with the outputs elsewhere)')
++    ap.add_argument('--runtime', default='', help='read-only scratch/runtime; default is the candidate ninja include')
++    ap.add_argument('--reference', default='', help='read-only candidate build; alias of --cand')
++    ap.add_argument('--rt', action='store_true', help='also the command-layer scopes (private cellGcmSys.c copy)')
++    ap.add_argument('--objects-only', action='store_true', help='provenance compiles only; do not link an exe')
++    ap.add_argument('--jobs', type=int, default=1)
+     a = ap.parse_args()
+-    cand = pathlib.Path(a.cand); out = pathlib.Path(a.out)
++    if a.jobs != 1:
++        sys.exit('--jobs must be 1')
++    if a.reference and a.cand and pathlib.Path(a.reference).resolve() != pathlib.Path(a.cand).resolve():
++        sys.exit('--cand and --reference differ')
++    if not a.cand and not a.reference:
++        sys.exit('need --cand or --reference')
++    source = pathlib.Path(a.source)
++    cand = pathlib.Path(a.reference or a.cand)
++    out = pathlib.Path(a.out)
++    ninja = (cand / 'build.ninja').read_text(errors='replace')
++    _, v_present = stmt(ninja, r'src\gt5p_present.cpp.obj')
++    inferred = re.search(r'-I(\S+?\\scratch\\runtime)\\include', v_present['INCLUDES']).group(1)
++    rt = pathlib.Path(a.runtime) if a.runtime else pathlib.Path(inferred)
++    protected = [cand, rt, pathlib.Path(r'C:\Users\GGPC\.t3\worktrees\GT5-work\v0.3.4'),
++                 pathlib.Path(r'D:\Games\Tourline 5 Save Data')]
++    for p in protected:
++        if _under(out, p):
++            sys.exit(f'--out {out} is inside a read-only root {p}')
+     if out.exists():
+         sys.exit(f'{out} exists')
+     out.mkdir(parents=True)
+-    ninja = (cand / 'build.ninja').read_text(errors='replace')
+     venv = os.environ.copy(); venv.update(env_vc())
+-    rec = {'candidate': str(cand), 'candidate_exe_sha256': sha(cand / 'gt5.exe'), 'commands': []}
++    rec = {'candidate': str(cand), 'source': str(source), 'candidate_exe_sha256': sha(cand / 'gt5.exe'),
++           'jobs': 1, 'commands': []}
+ 
+     def run(cmd, cwd):
+         rec['commands'].append(cmd)
+         r = subprocess.run(cmd, cwd=cwd, env=venv, shell=True, capture_output=True, text=True)
+         if r.returncode:
+             print(r.stdout[-4000:], r.stderr[-4000:]); raise SystemExit(f'failed: {cmd[:200]}')
++        return r
+ 
+-    _, v = stmt(ninja, r'src\gt5p_present.cpp.obj')
+-    src = ROOT / 'src' / 'gt5p_present.cpp'
++    v = v_present
++    src = source / 'src' / 'gt5p_present.cpp'
+     o0 = out / 'gt5p_present.nomacro.obj'
+-    run(f'{v["LAUNCHER"]} "{CLANG}" /nologo -TP {v.get("DEFINES", "")} {v["INCLUDES"]} {v["FLAGS"]} /Fo{o0} -c -- {src}', cand)
++    run(f'{v["LAUNCHER"]} "{CLANG}" /nologo -TP {v.get("DEFINES", "")} {v["INCLUDES"]} {v["FLAGS"]} /Fo{o0} -c -- {src}', out)
+     cobj = cand / 'CMakeFiles' / 'gt5p.dir' / 'src' / 'gt5p_present.cpp.obj'
+     same = disasm(o0) == disasm(cobj)
+     rec['provenance_present_obj_identical'] = same
+@@ -58,12 +103,50 @@ def main():
+         raise SystemExit('provenance gate failed: gt5p_present.cpp without the macro does not reproduce the candidate object')
+     o0.unlink()
+     o1 = out / 'gt5p_present.cpp.obj'
+-    run(f'{v["LAUNCHER"]} "{CLANG}" /nologo -TP {v.get("DEFINES", "")} -DGT5P_WALKACCT_BUILD {v["INCLUDES"]} {v["FLAGS"]} /Fo{o1} -c -- {src}', cand)
+-    rt = re.search(r'-I(\S+?\\scratch\\runtime)\\include', v['INCLUDES']).group(1)
+-    o2 = out / 'gt5p_walkacct.cpp.obj'; s2 = ROOT / 'src' / 'gt5p_walkacct.cpp'
+-    run(f'{v["LAUNCHER"]} "{CLANG}" /nologo -TP {v.get("DEFINES", "")} {v["INCLUDES"]} -I{rt}\\libs\\video -I{ROOT / "src"} {v["FLAGS"]} /Fo{o2} -c -- {s2}', cand)
+-    for k, p in (('gt5p_present_cpp', src), ('gt5p_walkacct_cpp', s2), ('gt5p_walkacct_core_h', ROOT / 'src' / 'gt5p_walkacct_core.h')):
++    run(f'{v["LAUNCHER"]} "{CLANG}" /nologo -TP {v.get("DEFINES", "")} -DGT5P_WALKACCT_BUILD {v["INCLUDES"]} {v["FLAGS"]} /Fo{o1} -c -- {src}', out)
++    rec['runtime'] = str(rt)
++    o2 = out / 'gt5p_walkacct.cpp.obj'; s2 = source / 'src' / 'gt5p_walkacct.cpp'
++    run(f'{v["LAUNCHER"]} "{CLANG}" /nologo -TP {v.get("DEFINES", "")} {v["INCLUDES"]} -I{rt}\\libs\\video -I{source / "src"} {v["FLAGS"]} /Fo{o2} -c -- {s2}', out)
++    for k, p in (('gt5p_present_cpp', src), ('gt5p_walkacct_cpp', s2), ('gt5p_walkacct_core_h', source / 'src' / 'gt5p_walkacct_core.h')):
+         rec[k + '_sha256'] = sha(p)
++    rtobj = []
++    if a.rt:
++        _, vr = stmt(ninja, r'libs\video\cellGcmSys.c.obj')
++        rsrc = pathlib.Path(rt) / 'libs' / 'video' / 'cellGcmSys.c'
++        cobj_r = cand / 'ps3recomp' / 'CMakeFiles' / 'ps3recomp_runtime.dir' / 'libs' / 'video' / 'cellGcmSys.c.obj'
++
++        def cc(extra, csource, obj):
++            return run(f'{vr["LAUNCHER"]} "{CLANG}" /nologo -TC {vr.get("DEFINES", "")} {extra} {vr["INCLUDES"]} '
++                       f'{vr["FLAGS"]} /Fo{obj} -c -- {csource}', out)
++        ga = out / 'cellGcmSys.orig.obj'; cc('', rsrc, ga)
++        rec['rt_gate_a_identical'] = disasm(ga) == disasm(cobj_r)
++        if not rec['rt_gate_a_identical']:
++            raise SystemExit('gate A failed: the runtime cellGcmSys.c does not reproduce the candidate object')
++        cdir = out / 'rtsrc'; cdir.mkdir()
++        csrc = cdir / 'cellGcmSys.c'
++        run(f'"{sys.executable}" "{source / "scripts" / "diag" / "walkacct_rt_patch.py"}" "{rsrc}" "{csrc}"', out)
++        gb = out / 'cellGcmSys.nomacro.obj'; rb = cc('', csrc, gb)
++        rec['rt_gate_b_identical'] = disasm(gb) == disasm(cobj_r)
++        if not rec['rt_gate_b_identical']:
++            raise SystemExit('gate B failed: the patched copy without the macro does not reproduce the candidate object')
++        o3 = out / 'cellGcmSys.c.obj'; rm = cc(f'-DGT5P_WALKACCT_RT -I{source / "src"}', csrc, o3)
++
++        def warn(r):
++            return sorted(set(l.strip() for l in (r.stdout + r.stderr).splitlines()
++                              if 'profile' in l.lower() or 'hash mismatch' in l.lower() or 'out of date' in l.lower()))
++        new = [l for l in warn(rm) if l not in warn(rb)]
++        rec['rt_profile_warnings_nomacro'] = warn(rb); rec['rt_profile_warnings_new'] = new
++        if new:
++            raise SystemExit(f'profile check failed: new warnings with the macro: {new[:5]}')
++        rec['rt_runtime_source_sha256'] = sha(rsrc); rec['rt_copy_sha256'] = sha(csrc)
++        rec['rt_patch_script_sha256'] = sha(source / 'scripts' / 'diag' / 'walkacct_rt_patch.py')
++        ga.unlink(); gb.unlink()
++        rtobj = [str(o3)]
++    if a.objects_only:
++        rec['objects_only'] = True
++        (out / 'build.json').write_text(json.dumps(rec, indent=1))
++        print(json.dumps({k: rec[k] for k in rec if k != 'commands'}, indent=1))
++        return
+     ins, v = stmt(ninja, 'gt5.exe')
+     objs = [str(cand / x) for x in ins if not x.endswith('.lib')]
+     hit = [o for o in objs if o.replace('/', '\\').endswith(r'src\gt5p_present.cpp.obj')]
+@@ -72,7 +155,7 @@ def main():
+     objs.remove(hit[0]); rec['replaced_objects'] = hit
+     libs = [str(cand / x) if x.endswith('.lib') and '\\' in x else x for x in v['LINK_LIBRARIES'].split()]
+     rsp = out / 'link.rsp'
+-    rsp.write_text('\n'.join([str(o1), str(o2)] + objs + libs) + '\n')
++    rsp.write_text('\n'.join([str(o1), str(o2)] + rtobj + objs + libs) + '\n')
+     run(f'"{LLD}" /nologo @{rsp} /out:{out / "gt5.exe"} /MAP:{out / "gt5.map"} /version:0.0 {v["LINK_FLAGS"]}', out)
+     for f in cand.iterdir():
+         if f.suffix.lower() == '.dll':
+diff --git a/scripts/diag/walkacct_cache_run.py b/scripts/diag/walkacct_cache_run.py
+new file mode 100644
+index 00000000..c47caf1e
+--- /dev/null
++++ b/scripts/diag/walkacct_cache_run.py
+@@ -0,0 +1,288 @@
++r"""Cache-controlled diagnostic plan for the command-layer walk observer.
++
++This prepares a run. It does not start the game, copy the exe, change the
++exe's timestamps, or touch the user shader cache.
++
++Warmth is three different things. The disk snapshot is a byte copy of a cache
++directory this runner created (the throwaway warmup's output), one fresh copy
++per measured arm. Resident PSO objects and the in-process key table start
++empty in each process. Driver-managed disk/system caching can persist across
++launches and is neither reset nor controlled here. The warmup launch is a
++seed, not a measured arm; this helper does not verify that a seed was warmed.
++Guest windows stay 2-12, 12-22 and 22-32 seconds. The middle window is scored.
++Scene-proxy bands (indexed draws near 2330 or 1262, bank copies near 1190 or
++580, each +/- 10 percent) are a heuristic note because the opponent field
++varies; they do not discard an arm.
++
++One of RSX_REPLAYPROF, RSX_DRAWPROF, RSX_HITCH_LOG, GT5P_WALKACCT may be set.
++GT5P_WALKACCT is the observer, not an FPS control. PRE/POST host CPU must be
++0..18, free commit at least 8 GiB, and each disk at least 15 GiB free. The
++first invalid arm stops the plan. There are no retries and no user-app kills.
++The cold arm may delete only its own fp-lookup-gt5-v1-*.bin, and only inside a
++directory this runner marked. The epoch tag is the exe's size and mtime, so
++the plan keeps one exe path and never rewrites that file.
++"""
++import argparse
++import ctypes
++import hashlib
++import json
++import math
++import os
++import shutil
++import sys
++from pathlib import Path
++
++USER_SHADER_CACHE = Path(r'D:\Games\Tourline 5 Save Data\shadercache')
++PROFILERS = ('RSX_REPLAYPROF', 'RSX_DRAWPROF', 'RSX_HITCH_LOG', 'GT5P_WALKACCT')
++GUEST_WINDOWS_MS = ((2000, 12000), (12000, 22000), (22000, 32000))
++INDEXED_BANDS = (2330, 1262)
++BANK_BANDS = (1190, 580)
++BAND_FRACTION = 0.10
++CPU_MAX = 18.0
++COMMIT_MIN_GIB = 8.0
++DISK_MIN_GIB = 15.0
++OWNED_MARK = '.walkacct-cache-owned'
++OWNED_TEXT = 'owned by walkacct_cache_run.py\n'
++LOOKUP_GLOB = 'fp-lookup-gt5-v1-*.bin'
++
++
++class Refuse(Exception):
++    pass
++
++
++def _need(ok, reason):
++    if not ok:
++        raise Refuse(reason)
++
++
++def _on(env, key):
++    v = env.get(key)
++    return bool(v) and v not in ('0', '')
++
++
++def one_profiler(env):
++    on = [k for k in PROFILERS if _on(env, k)]
++    _need(len(on) <= 1, 'one profiler at a time, got ' + ','.join(on))
++    return on[0] if on else None
++
++
++def host_gates(cpu_pre, cpu_post, commit_free_gib, disk_free_gib):
++    for label, v in (('PRE', cpu_pre), ('POST', cpu_post)):
++        _need(v == v and 0 <= v <= CPU_MAX, f'{label} host CPU {v} is outside 0..{CPU_MAX:g}')
++    _need(math.isfinite(commit_free_gib) and commit_free_gib >= COMMIT_MIN_GIB,
++          f'free commit {commit_free_gib} GiB is below {COMMIT_MIN_GIB:g}')
++    _need(disk_free_gib, 'no disk free-space sample')
++    for name, gib in disk_free_gib.items():
++        _need(math.isfinite(gib) and gib >= DISK_MIN_GIB, f'{name} has {gib} GiB free, need {DISK_MIN_GIB:g}')
++
++
++def scene_proxy(indexed_draws, bank_copies):
++    """Heuristic only. Never a reason to drop guest 12-22 or any other window."""
++    def near(value, bands):
++        return any(abs(value - b) <= BAND_FRACTION * b for b in bands)
++    return {'indexed_draws': indexed_draws, 'bank_copies': bank_copies,
++            'indexed_near_opening_or_field': near(indexed_draws, INDEXED_BANDS),
++            'banks_near_opening_or_field': near(bank_copies, BANK_BANDS),
++            'discards_window': False, 'opponents_variable': True}
++
++
++def _is_user_cache(path):
++    try:
++        p = Path(path).resolve()
++        u = USER_SHADER_CACHE.resolve()
++    except OSError as e:
++        raise Refuse(f'cannot resolve cache path: {e}') from e
++    return p == u or u in p.parents or p in u.parents
++
++
++def _plain(path):
++    """Refuse symbolic links, junctions and other Windows reparse points."""
++    p = Path(path)
++    st = p.lstat()
++    _need(not p.is_symlink() and not (getattr(st, 'st_file_attributes', 0) & 0x400),
++          f'reparse point or symlink refused: {p}')
++
++
++def _owned(path):
++    p = Path(path)
++    _need(p.is_dir() and not _is_user_cache(p), f'not an owned cache directory: {p}')
++    for a in (p, *p.parents):
++        _plain(a)
++    marker = p / OWNED_MARK
++    _need(marker.is_file(), f'cache ownership marker missing: {p}')
++    _plain(marker)
++    _need(marker.read_text(encoding='utf-8') == OWNED_TEXT, f'wrong ownership marker: {p}')
++
++
++def create_seed(path):
++    """Create an empty marked cache for an externally run, excluded warmup."""
++    p = Path(path)
++    _need(not p.exists() and not p.is_symlink(), f'seed directory already exists: {p}')
++    _need(not _is_user_cache(p), 'seed overlaps the user shader cache')
++    for a in p.parents:
++        if a.exists():
++            _plain(a)
++    p.mkdir(parents=True)
++    (p / OWNED_MARK).write_text(OWNED_TEXT, encoding='utf-8')
++    return p
++
++
++def _sha256(path):
++    h = hashlib.sha256()
++    with open(path, 'rb') as f:
++        for chunk in iter(lambda: f.read(1 << 20), b''):
++            h.update(chunk)
++    return h.hexdigest().upper()
++
++
++def _overlap(a, b):
++    a, b = Path(a).resolve(), Path(b).resolve()
++    return a == b or a in b.parents or b in a.parents
++
++
++def _tree_hashes(root):
++    root = Path(root)
++    _owned(root)
++    out = {}
++    for dirpath, dirs, names in os.walk(root, followlinks=False):
++        _plain(dirpath)
++        for name in dirs:
++            _plain(Path(dirpath) / name)
++        for name in sorted(names):
++            _plain(Path(dirpath) / name)
++            if name == OWNED_MARK:
++                continue
++            p = Path(dirpath) / name
++            rel = p.relative_to(root).as_posix()
++            out[rel] = {'sha256': _sha256(p), 'bytes': p.stat().st_size}
++    return out
++
++
++def snapshot(src, dst):
++    """Byte-copy an owned seed into a new arm directory. Does not delete src."""
++    src, dst = Path(src), Path(dst)
++    _need(not _overlap(src, dst), 'seed and arm paths overlap')
++    _need(src.is_dir(), f'seed is not a directory: {src}')
++    _need(not _is_user_cache(src) and not _is_user_cache(dst), 'refuse to read or write the user shader cache')
++    _need(not dst.exists() and not dst.is_symlink(), f'arm directory already exists: {dst}')
++    before = _tree_hashes(src)  # Validate ownership and all entries BEFORE copytree follows anything.
++    for a in dst.parents:
++        if a.exists():
++            _plain(a)
++    shutil.copytree(src, dst)
++    hashes = _tree_hashes(dst)
++    _need(before == hashes and before == _tree_hashes(src), 'seed changed while copying')
++    return hashes
++
++
++def hashes_match(a, b):
++    return a == b
++
++
++def cold_strip_lookup(arm_dir):
++    """Delete the one fast-lookup file in an arm this runner created."""
++    arm = Path(arm_dir)
++    _owned(arm)
++    _tree_hashes(arm)  # Reject nested reparse points before locating a file for removal.
++    found = [p for p in arm.rglob(LOOKUP_GLOB) if p.is_file()]
++    _need(len(found) == 1, f'cold arm needs exactly one {LOOKUP_GLOB}, found {len(found)}')
++    rel = found[0].relative_to(arm).as_posix()
++    found[0].unlink()
++    _need(not found[0].exists(), 'lookup file was not removed from the arm copy')
++    return rel
++
++
++def exe_record(path):
++    p = Path(path)
++    _need(p.is_file(), f'exe is not a file: {p}')
++    st = p.stat()
++    return {'path': str(p), 'bytes': st.st_size, 'mtime_ns': st.st_mtime_ns, 'sha256': _sha256(p)}
++
++
++def build_plan(exe, seed, arm_root, envs):
++    """Describe the arms. Copies the seed once per measured arm and does not launch."""
++    exe_info = exe_record(exe)
++    envs = list(envs)
++    _need(bool(envs), 'no arms')
++    for env in envs:
++        one_profiler(env)
++    seed_hashes = _tree_hashes(seed)
++    _need(bool(seed_hashes), 'seed has no cache files; run the excluded warmup first')
++    arm_root = Path(arm_root)
++    _need(not _overlap(seed, arm_root), 'seed and arm root overlap')
++    _need(not _is_user_cache(arm_root), 'arm root is the user shader cache')
++    create_seed(arm_root)
++    arms = []
++    for i, env in enumerate(envs):
++        which = one_profiler(env)
++        dst = arm_root / f'arm{i}'
++        copied = snapshot(seed, dst)
++        _need(hashes_match(seed_hashes, copied), f'arm{i} snapshot is not byte-identical to the seed')
++        arms.append({'name': f'arm{i}', 'dir': str(dst), 'env': dict(env), 'profiler': which,
++                     'exe': exe_info['path'], 'snapshot_sha256': copied, 'scored_windows_ms': list(GUEST_WINDOWS_MS),
++                     'warmup': False})
++    return {'exe': exe_info, 'seed': str(Path(seed)), 'seed_sha256': seed_hashes, 'arms': arms,
++            'warmup_scored': False, 'retries': 0, 'stop_first_invalid': True, 'kill_user_apps': False,
++            'same_exe_path': True, 'exe_timestamp_changed': False, 'user_cache_preserved': str(USER_SHADER_CACHE),
++            'warmth': {'disk': 'per-arm byte copy of the warmup seed',
++                       'driver': 'persistent driver-managed caching is uncontrolled',
++                       'in_process': 'PSO objects and key table start empty at each launch'},
++            'seed_warmup_verified': False,
++            'guest_windows_ms': list(GUEST_WINDOWS_MS), 'exclude_through_guest_ms': 2000,
++            'scene_proxy': 'heuristic; opponents vary; no window is discarded after the fact'}
++
++
++def live_host(drives=('C:\\', 'D:\\', 'H:\\')):
++    class MEMORYSTATUSEX(ctypes.Structure):
++        _fields_ = [('dwLength', ctypes.c_ulong), ('dwMemoryLoad', ctypes.c_ulong),
++                    ('ullTotalPhys', ctypes.c_ulonglong), ('ullAvailPhys', ctypes.c_ulonglong),
++                    ('ullTotalPageFile', ctypes.c_ulonglong), ('ullAvailPageFile', ctypes.c_ulonglong),
++                    ('ullTotalVirtual', ctypes.c_ulonglong), ('ullAvailVirtual', ctypes.c_ulonglong),
++                    ('ullAvailExtendedVirtual', ctypes.c_ulonglong)]
++    st = MEMORYSTATUSEX()
++    st.dwLength = ctypes.sizeof(st)
++    _need(ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(st)), 'GlobalMemoryStatusEx failed')
++    disks = {}
++    for d in drives:
++        if os.path.exists(d):
++            disks[d] = shutil.disk_usage(d).free / (1024 ** 3)
++    return {'commit_free_gib': st.ullAvailPageFile / (1024 ** 3), 'disk_free_gib': disks}
++
++
++def launch(_plan):
++    raise SystemExit('launch refused: cache runner is prepared and was not started')
++
++
++def main():
++    ap = argparse.ArgumentParser(description='Prepare a cache-controlled walkacct diagnostic. Does not launch.')
++    ap.add_argument('--launch', action='store_true')
++    ap.add_argument('--host', action='store_true', help='print live commit and disk free space')
++    ap.add_argument('--create-seed', help='create a marked empty cache for the excluded warmup')
++    ap.add_argument('--check-owned', help='validate an owned cache without modifying it')
++    ap.add_argument('--prepare', action='store_true', help='copy a populated owned seed into three arm directories')
++    ap.add_argument('--exe')
++    ap.add_argument('--seed')
++    ap.add_argument('--arm-root')
++    ap.add_argument('--plan-out')
++    a = ap.parse_args()
++    if a.launch:
++        launch(None)
++    if a.check_owned:
++        print(json.dumps({'owned': str(Path(a.check_owned)), 'files': len(_tree_hashes(a.check_owned))}))
++    elif a.create_seed:
++        print(create_seed(a.create_seed))
++    elif a.prepare:
++        _need(all((a.exe, a.seed, a.arm_root, a.plan_out)), '--prepare requires --exe/--seed/--arm-root/--plan-out')
++        _need(not Path(a.plan_out).exists(), 'plan output exists')
++        plan = build_plan(a.exe, a.seed, a.arm_root, [{}, {'GT5P_WALKACCT': '1'}, {}])
++        Path(a.plan_out).write_text(json.dumps(plan, indent=2), encoding='utf-8')
++        print(a.plan_out)
++    elif a.host:
++        print(json.dumps(live_host(), indent=1))
++    else:
++        print('walkacct_cache_run: plan helpers only; pass --host to sample gates, never --launch')
++    return 0
++
++
++if __name__ == '__main__':
++    sys.exit(main())
+diff --git a/scripts/diag/walkacct_import/gates.json b/scripts/diag/walkacct_import/gates.json
+new file mode 100644
+index 00000000..004746ee
+--- /dev/null
++++ b/scripts/diag/walkacct_import/gates.json
+@@ -0,0 +1,35 @@
++{
++ "candidate": "D:\\pt5-pgo128\\build_pgo_use",
++ "source": "C:\\Users\\GGPC\\.t3\\worktrees\\GT5-work\\research-grok-pipeline--b89320b75839defd",
++ "candidate_exe_sha256": "007FB68DEFCF888E9CB80F8B5CA59CA143C7874AED37C0A7ECA46F71657E3720",
++ "jobs": 1,
++ "provenance_present_obj_identical": true,
++ "runtime": "C:\\Users\\GGPC\\.t3\\worktrees\\GT5-work\\v0.3.4\\scratch\\runtime",
++ "gt5p_present_cpp_sha256": "BFEB8DC4DD505F0B66A03B2A197BB760F402E302534CC5234F6EA38CDBADB1D5",
++ "gt5p_walkacct_cpp_sha256": "7726EE455EEEC707B5D945133F2FCCD409460AE6772C535AE879CD59FB6DF2C5",
++ "gt5p_walkacct_core_h_sha256": "8D17871937BEA85A27D8F780D211213F735281FFE934D9597C04A34767439F6F",
++ "rt_gate_a_identical": true,
++ "rt_gate_b_identical": true,
++ "rt_profile_warnings_nomacro": [
++  "warning: C:\\Users\\GGPC\\AppData\\Local\\Temp\\wa-gates-obj\\rtsrc\\cellGcmSys.c: Inconsistent number of value sites for indirect call target profiling in \"cellGcmQueueUserCommand\", possibly due to the use of a stale profile. [-Wbackend-plugin]",
++  "warning: C:\\Users\\GGPC\\AppData\\Local\\Temp\\wa-gates-obj\\rtsrc\\cellGcmSys.c: Inconsistent number of value sites for indirect call target profiling in \"cellGcmSetPrepareFlip\", possibly due to the use of a stale profile. [-Wbackend-plugin]",
++  "warning: C:\\Users\\GGPC\\AppData\\Local\\Temp\\wa-gates-obj\\rtsrc\\cellGcmSys.c: Inconsistent number of value sites for indirect call target profiling in \"cellGcmSetupContext\", possibly due to the use of a stale profile. [-Wbackend-plugin]",
++  "warning: C:\\Users\\GGPC\\AppData\\Local\\Temp\\wa-gates-obj\\rtsrc\\cellGcmSys.c: Inconsistent number of value sites for indirect call target profiling in \"cellGcmTickVBlank\", possibly due to the use of a stale profile. [-Wbackend-plugin]",
++  "warning: C:\\Users\\GGPC\\AppData\\Local\\Temp\\wa-gates-obj\\rtsrc\\cellGcmSys.c: Inconsistent number of value sites for indirect call target profiling in \"cellGcm_fifo_kick_wait\", possibly due to the use of a stale profile. [-Wbackend-plugin]",
++  "warning: C:\\Users\\GGPC\\AppData\\Local\\Temp\\wa-gates-obj\\rtsrc\\cellGcmSys.c: Inconsistent number of value sites for indirect call target profiling in \"gcm_flip_request\", possibly due to the use of a stale profile. [-Wbackend-plugin]",
++  "warning: C:\\Users\\GGPC\\AppData\\Local\\Temp\\wa-gates-obj\\rtsrc\\cellGcmSys.c: Inconsistent number of value sites for indirect call target profiling in \"gcm_note_spu_put\", possibly due to the use of a stale profile. [-Wbackend-plugin]",
++  "warning: C:\\Users\\GGPC\\AppData\\Local\\Temp\\wa-gates-obj\\rtsrc\\cellGcmSys.c: Inconsistent number of value sites for indirect call target profiling in \"gcm_rsx_process_fifo_unlocked\", possibly due to the use of a stale profile. [-Wbackend-plugin]",
++  "warning: C:\\Users\\GGPC\\AppData\\Local\\Temp\\wa-gates-obj\\rtsrc\\cellGcmSys.c: Inconsistent number of value sites for indirect call target profiling in \"ppu_gcm_pump\", possibly due to the use of a stale profile. [-Wbackend-plugin]",
++  "warning: C:\\Users\\GGPC\\AppData\\Local\\Temp\\wa-gates-obj\\rtsrc\\cellGcmSys.c: Inconsistent number of value sites for memory intrinsic functions size profiling in \"gcm_rsx_process_fifo_unlocked\", possibly due to the use of a stale profile. [-Wbackend-plugin]",
++  "warning: C:\\Users\\GGPC\\AppData\\Local\\Temp\\wa-gates-obj\\rtsrc\\cellGcmSys.c: Inconsistent number of value sites for memory intrinsic functions size profiling in \"nv3089_blit\", possibly due to the use of a stale profile. [-Wbackend-plugin]",
++  "warning: C:\\Users\\GGPC\\AppData\\Local\\Temp\\wa-gates-obj\\rtsrc\\cellGcmSys.c: Inconsistent number of value sites for memory intrinsic functions size profiling in \"ppu_gcm_pump\", possibly due to the use of a stale profile. [-Wbackend-plugin]"
++ ],
++ "rt_profile_warnings_new": [],
++ "rt_runtime_source_sha256": "97648008C8FCFCADECDDFDC1E0F0EF59C7E8D96313E546FF0D598BF3026966AA",
++ "rt_copy_sha256": "A7FE17CB277BF86589D8C2E4A830C9971511916E58036CA1346972D9A2501912",
++ "rt_patch_script_sha256": "2E127D24FB2FB68AC83AAA44B0286A1F25BCB4D48B57D22107FD55392C2E2881",
++ "objects_only": true,
++ "exe_linked": false,
++ "candidate_objects_untouched": true,
++ "note": "objects-only. Gate B disassembly matched the candidate even though the patched copy (a different path) prints the stale-profile warnings listed under rt_profile_warnings_nomacro. The macro compile added none of those warnings. orig and nomacro objects were deleted after the compare. No gt5.exe was linked."
++}
+diff --git a/scripts/diag/walkacct_import/gt5p_walkacct.cpp.orig b/scripts/diag/walkacct_import/gt5p_walkacct.cpp.orig
+new file mode 100644
+index 00000000..fa2cef0a
+--- /dev/null
++++ b/scripts/diag/walkacct_import/gt5p_walkacct.cpp.orig
+@@ -0,0 +1,159 @@
++/* FIFO walk accounting (diagnostic; default off; private builds only, never in CMakeLists).
++ *
++ * Partitions the present thread's FIFO walk (walk_fifo in src/gt5p_present.cpp: cellGcm_rsx_process_fifo, including
++ * its SRW lock) into nonoverlapping categories that sum to the walk's own interval: the calls the walk makes through
++ * the renderer's backend table (rsx_get_backend(): draw_indexed, draw_arrays, draw_immediate, clear, the set_* state
++ * calls, bind_texture, begin_frame/end_frame/present) and the residual (FIFO parsing, method handlers, the walker's
++ * direct calls such as the blit/copy notes, report methods, and lock waits). Built only by
++ * scripts/diag/walkacct_build.py, which compiles src/gt5p_present.cpp with -DGT5P_WALKACCT_BUILD (walk_fifo then calls
++ * gt5p_wa_walk_begin/end) and this file. Switched on with GT5P_WALKACCT=1; unset, the hooks return at once and the
++ * backend table is never touched.
++ *
++ * Cost per switch: one RDTSC and a few stores on the walker thread; no allocation, no lock, no OS call. Wrapped calls
++ * from any other thread, or outside a walk, go straight to the original and are only counted.
++ * Output: a separate thread prints cumulative counters every GT5P_WALKACCT_MS (default 1000) with UTC and TSC:
++ * "[walkacct] unix_ms ... tsc ... walks ... walk_ticks ... other ... refused ... cmd_other ... <cat> <ticks> <calls> ...". scripts/diag/walkacct_read.py
++ * differences them over clock-aligned windows. */
++#include <windows.h>
++#include <intrin.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++#include "gt5p_walkacct_core.h"
++#include "rsx_commands.h"   /* has its own extern "C" guards */
++
++extern "C" volatile int g_wa_on = 0;
++static WaAcct s_a;
++static volatile DWORD s_owner;
++static rsx_backend s_orig;
++static volatile LONG s_wrapped;
++
++static inline bool mine() { return s_owner == GetCurrentThreadId() && s_a.cur != WA_OUTSIDE; }
++
++#define WA_WRAP(cat, call)                                                          \
++    do {                                                                            \
++        if (!mine()) { InterlockedIncrement64((volatile LONG64*)&s_a.other_thread); call; return; } \
++        const int _p = wa_enter(&s_a, cat, __rdtsc());                              \
++        call;                                                                       \
++        wa_leave(&s_a, _p, __rdtsc());                                              \
++    } while (0)
++
++static void w_begin_frame(void* u) { WA_WRAP(WA_FRAME, s_orig.begin_frame(u)); }
++static void w_end_frame(void* u) { WA_WRAP(WA_FRAME, s_orig.end_frame(u)); }
++static void w_present(void* u, u32 b) { WA_WRAP(WA_FRAME, s_orig.present(u, b)); }
++static void w_set_rt(void* u, const rsx_state* s) { WA_WRAP(WA_STATE, s_orig.set_render_target(u, s)); }
++static void w_set_vp(void* u, const rsx_state* s) { WA_WRAP(WA_STATE, s_orig.set_viewport(u, s)); }
++static void w_set_blend(void* u, const rsx_state* s) { WA_WRAP(WA_STATE, s_orig.set_blend(u, s)); }
++static void w_set_ds(void* u, const rsx_state* s) { WA_WRAP(WA_STATE, s_orig.set_depth_stencil(u, s)); }
++static void w_set_cm(void* u, const rsx_state* s) { WA_WRAP(WA_STATE, s_orig.set_color_mask(u, s)); }
++static void w_set_at(void* u, const rsx_state* s) { WA_WRAP(WA_STATE, s_orig.set_alpha_test(u, s)); }
++static void w_set_sh(void* u, const rsx_state* s) { WA_WRAP(WA_STATE, s_orig.set_shader(u, s)); }
++static void w_set_va(void* u, const rsx_state* s) { WA_WRAP(WA_STATE, s_orig.set_vertex_attribs(u, s)); }
++static void w_clear(void* u, u32 f, u32 c, float d, u8 st) { WA_WRAP(WA_CLEAR, s_orig.clear(u, f, c, d, st)); }
++static void w_draw_arrays(void* u, u32 p, u32 f, u32 n) { WA_WRAP(WA_DRAW_ARR, s_orig.draw_arrays(u, p, f, n)); }
++static void w_draw_indexed(void* u, u32 p, u32 f, u32 n) { WA_WRAP(WA_DRAW_IX, s_orig.draw_indexed(u, p, f, n)); }
++static void w_draw_imm(void* u, u32 p, const float (*pos)[4], u32 n) { WA_WRAP(WA_DRAW_IMM, s_orig.draw_immediate(u, p, pos, n)); }
++static void w_bind_tex(void* u, u32 unit, const rsx_texture_state* t) { WA_WRAP(WA_TEX, s_orig.bind_texture(u, unit, t)); }
++
++/* Swap each present entry for its wrapper, once, on the walker before its first walk. A NULL entry stays NULL (the
++ * command layer tests for NULL), so behaviour differs only by the wrapper's own cost. */
++static void wrap_backend(void)
++{
++    rsx_backend* b = rsx_get_backend();
++    if (!b) return;
++    s_orig = *b;
++#define SWAP(f, w) if (b->f) b->f = w
++    SWAP(begin_frame, w_begin_frame); SWAP(end_frame, w_end_frame); SWAP(present, w_present);
++    SWAP(set_render_target, w_set_rt); SWAP(set_viewport, w_set_vp); SWAP(set_blend, w_set_blend);
++    SWAP(set_depth_stencil, w_set_ds); SWAP(set_color_mask, w_set_cm); SWAP(set_alpha_test, w_set_at);
++    SWAP(set_shader, w_set_sh); SWAP(set_vertex_attribs, w_set_va); SWAP(clear, w_clear);
++    SWAP(draw_arrays, w_draw_arrays); SWAP(draw_indexed, w_draw_indexed); SWAP(draw_immediate, w_draw_imm);
++    SWAP(bind_texture, w_bind_tex);
++#undef SWAP
++    MemoryBarrier();
++    s_wrapped = 1;
++    fprintf(stderr, "[walkacct] wrapped backend table %p on walker %lu\n", (void*)b, (unsigned long)GetCurrentThreadId());
++}
++
++extern "C" void gt5p_wa_walk_begin(void)
++{
++    if (!g_wa_on) return;
++    if (!s_wrapped) { if (!rsx_get_backend()) return; s_owner = GetCurrentThreadId(); wrap_backend(); }
++    if (s_owner != GetCurrentThreadId()) return;
++    wa_walk_begin(&s_a, __rdtsc());
++}
++extern "C" void gt5p_wa_walk_end(void)
++{
++    if (!g_wa_on || !s_wrapped || s_owner != GetCurrentThreadId() || s_a.cur == WA_OUTSIDE) return;
++    wa_walk_end(&s_a, __rdtsc());
++}
++
++/* Command-layer scopes (private compile of cellGcmSys.c, scripts/diag/walkacct_rt_patch.py). Plain calls with no
++ * control flow at the call site, so the patched walk keeps its profile records (IR PGO hashes the CFG; a direct call
++ * adds no edge). Off: one load and return. On another thread: counted only. At depth > 0 or outside a walk: refused
++ * and counted. The clock is read only when the category changes. */
++static volatile LONG64 s_cmd_other;
++static inline void wa_sw_on(int cat)
++{
++    if (s_owner != GetCurrentThreadId()) { InterlockedIncrement64(&s_cmd_other); return; }
++    const int c = wa_scope_check(&s_a, cat);
++    if (c < 0) { s_a.refused++; return; }
++    wa_scope_apply(&s_a, cat, c, c ? __rdtsc() : 0);
++}
++extern "C" void gt5p_wa_sw(int cat)
++{
++    if (!g_wa_on) return;
++    if (cat <= WA_OUTSIDE || cat >= WA_N) cat = WA_RESIDUAL;
++    wa_sw_on(cat);
++}
++extern "C" void gt5p_wa_pkt(uint32_t type, uint32_t subch, uint32_t method, uint32_t count)
++{
++    if (!g_wa_on) return;
++    wa_sw_on(wa_packet_class(type, subch, method, count));
++}
++extern "C" void gt5p_wa_hdrp(const void* header)
++{
++    if (!g_wa_on) return;
++    uint32_t w; memcpy(&w, header, 4);
++    wa_sw_on(wa_header_class(_byteswap_ulong(w)));
++}
++
++namespace {
++const char* const k_name[WA_N] = { "outside", "residual", "draw_ix", "draw_arr", "draw_imm", "clear", "state", "tex", "frame",
++                                   "lock", "flip", "tail", "m_xconst", "m_xprog", "m_draw", "m_vtxarr", "m_vtximm", "m_tex",
++                                   "m_frag", "m_surf", "m_sync", "m_report", "m_subch", "m_state" };
++static_assert(sizeof(k_name) / sizeof(k_name[0]) == WA_N, "category names");
++char s_buf[4096];
++DWORD WINAPI dumper(void*)
++{
++    const char* e = getenv("GT5P_WALKACCT_MS");
++    const DWORD ms = e && atoi(e) >= 100 ? (DWORD)atoi(e) : 1000;
++    for (;;) {
++        Sleep(ms);
++        FILETIME ft; GetSystemTimePreciseAsFileTime(&ft);
++        const double unix_ms = (((uint64_t)ft.dwHighDateTime << 32 | ft.dwLowDateTime) - 116444736000000000ull) / 1e4;
++        const volatile WaAcct* a = &s_a;
++        int o = snprintf(s_buf, sizeof s_buf, "[walkacct] unix_ms %.3f tsc %llu walks %llu walk_ticks %llu other %llu refused %llu cmd_other %llu",
++                         unix_ms, (unsigned long long)__rdtsc(), (unsigned long long)a->walks,
++                         (unsigned long long)a->walk_ticks, (unsigned long long)a->other_thread,
++                         (unsigned long long)a->refused, (unsigned long long)s_cmd_other);
++        for (int k = 1; k < WA_N; k++)
++            o += snprintf(s_buf + o, sizeof s_buf - o, " %s %llu %llu", k_name[k], (unsigned long long)a->ticks[k],
++                          (unsigned long long)a->calls[k]);
++        s_buf[o++] = '\n';
++        fwrite(s_buf, 1, (size_t)o, stderr); fflush(stderr);
++    }
++}
++struct Start {
++    Start()
++    {
++        const char* m = getenv("GT5P_WALKACCT");
++        if (!m || !*m || !strcmp(m, "0")) return;
++        if (strcmp(m, "1")) { fprintf(stderr, "[walkacct] invalid, off: GT5P_WALKACCT must be 0 or 1\n"); return; }
++        g_wa_on = 1;
++        fprintf(stderr, "[walkacct] on\n");
++        HANDLE h = CreateThread(nullptr, 0, dumper, nullptr, 0, nullptr);
++        if (h) { SetThreadDescription(h, L"walkacct-dump"); CloseHandle(h); }
++    }
++} g_start;
++}
+diff --git a/scripts/diag/walkacct_import/gt5p_walkacct_core.h.orig b/scripts/diag/walkacct_import/gt5p_walkacct_core.h.orig
+new file mode 100644
+index 00000000..83175179
+--- /dev/null
++++ b/scripts/diag/walkacct_import/gt5p_walkacct_core.h.orig
+@@ -0,0 +1,137 @@
++/* Exclusive time accounting for the FIFO walk (src/gt5p_walkacct.cpp; private diagnostic builds only).
++ *
++ * One owner thread (the walker). The walk is partitioned into nonoverlapping categories: at every switch the ticks
++ * since the previous switch go to the category that was current, so the categories of one walk sum exactly to the
++ * walk's own interval (begin .. end). Nested wrappers switch to their category and back to the caller's on return.
++ * Counters are written only by the owner; another thread reads them racily (each 64-bit value atomic). No
++ * allocation, no lock, no OS call: one TSC read per switch. */
++#pragma once
++#include <stdint.h>
++
++enum {
++    WA_OUTSIDE = 0,   /* not inside a walk (never accumulated) */
++    WA_RESIDUAL,      /* the walk minus the wrapped backend calls: FIFO parsing, method handlers, direct calls */
++    WA_DRAW_IX, WA_DRAW_ARR, WA_DRAW_IMM, WA_CLEAR, WA_STATE, WA_TEX, WA_FRAME,
++    /* Command-layer scopes, set only by a private compile of cellGcmSys.c (GT5P_WALKACCT_RT; see
++     * scripts/diag/walkacct_rt_patch.py). Switch-only: each packet's handling is charged to its class (first method,
++     * or WA_M_REPORT) until the next header of the walk's main loop switches back to WA_RESIDUAL (then: header decode,
++     * jumps/calls/returns, parks, unknown words, the preamble). Inside the fast path's multi-header burst there is no
++     * switch back: a burst header's decode is charged to the previous packet's class, and the clock is read only when
++     * the class changes. Backend calls made inside a packet still nest into their own categories above. */
++    WA_LOCK,          /* acquiring the FIFO walk's SRW lock */
++    WA_FLIP,          /* a flip word (0xFEADxxxx): flip request and the catch-up decision */
++    WA_TAIL,          /* after the walk loop: watchdogs, get/ref publication, lock release */
++    WA_M_XCONST,      /* transform constants 0x1EFC, 0x1F00-0x1F7F */
++    WA_M_XPROG,       /* transform program 0x0B80-0x0BFF, load/start 0x1E9C/0x1EA0 */
++    WA_M_DRAW,        /* begin/end, draw arrays, index array, draw index 0x1808-0x1827 */
++    WA_M_VTXARR,      /* vertex array offset/format 0x1680-0x16BF, 0x1740-0x177F */
++    WA_M_VTXIMM,      /* immediate vertex data 0x1500-0x15FF, 0x1880-0x19FF, 0x1C00-0x1CFF, 0x1E40-0x1E7F */
++    WA_M_TEX,         /* textures 0x1A00-0x1BFF, vertex textures 0x0900-0x09FF */
++    WA_M_FRAG,        /* shader program 0x08E4, shader control 0x1D60 */
++    WA_M_SURF,        /* context DMAs and surfaces 0x0180-0x02FF */
++    WA_M_SYNC,        /* semaphores 0x64-0x6C, reference 0x50, back-end semaphores 0x1D6C/0x1D70 */
++    WA_M_REPORT,      /* a packet that writes NV4097_GET_REPORT (0x1800): the general (slow) body */
++    WA_M_SUBCH,       /* subchannels 1-7: copies, blits, user commands */
++    WA_M_STATE,       /* every other subchannel-0 method */
++    WA_N
++};
++
++typedef struct WaAcct WaAcct;
++struct WaAcct {
++    uint64_t ticks[WA_N];      /* exclusive ticks per category */
++    uint64_t calls[WA_N];      /* entries per category (WA_RESIDUAL: header decodes in the main loop) */
++    uint64_t walks;
++    uint64_t refused;          /* command-layer switches refused (inside a wrapped call, or outside a walk) */
++    uint64_t walk_ticks;       /* sum of whole-walk intervals (begin .. end) */
++    uint64_t other_thread;     /* wrapped calls made on a thread other than the owner, or outside a walk */
++    uint64_t t_last, walk_t0;
++    int cur;
++    int depth;                 /* nesting depth inside the walk (0 = only the walk itself) */
++};
++
++static inline void wa_switch(WaAcct* a, int to, uint64_t now)
++{
++    a->ticks[a->cur] += now - a->t_last;
++    a->t_last = now;
++    a->cur = to;
++}
++static inline void wa_walk_begin(WaAcct* a, uint64_t now)
++{
++    a->t_last = now; a->cur = WA_RESIDUAL; a->depth = 0; a->walks++;
++    a->walk_t0 = now;
++}
++static inline void wa_walk_end(WaAcct* a, uint64_t now)
++{
++    wa_switch(a, WA_OUTSIDE, now);
++    a->ticks[WA_OUTSIDE] = 0;       /* outside time is not accounted */
++    a->walk_ticks += now - a->walk_t0;
++}
++/* Enter a wrapped call: returns the category to restore on exit. */
++static inline int wa_enter(WaAcct* a, int cat, uint64_t now)
++{
++    const int prev = a->cur;
++    wa_switch(a, cat, now);
++    a->calls[cat]++; a->depth++;
++    return prev;
++}
++static inline void wa_leave(WaAcct* a, int prev, uint64_t now)
++{
++    wa_switch(a, prev, now);
++    a->depth--;
++}
++/* Command-layer switch (no stack): only at nesting depth 0 inside a walk; otherwise refused and counted.
++ * wa_scope_check: -1 refuse, 0 same category (no clock read needed), 1 switch. */
++static inline int wa_scope_check(const WaAcct* a, int cat)
++{
++    if (a->cur == WA_OUTSIDE || a->depth != 0) return -1;
++    return cat != a->cur;
++}
++static inline void wa_scope_apply(WaAcct* a, int cat, int sw, uint64_t now)
++{
++    if (sw) wa_switch(a, cat, now);
++    a->calls[cat]++;
++}
++static inline int wa_scope(WaAcct* a, int cat, uint64_t now)
++{
++    const int c = wa_scope_check(a, cat);
++    if (c < 0) { a->refused++; return 0; }
++    wa_scope_apply(a, cat, c, now);
++    return 1;
++}
++/* Packet class from the first method of a header (subchannel, method offset). */
++static inline int wa_method_class(uint32_t subch, uint32_t m)
++{
++    if (subch != 0) return WA_M_SUBCH;
++    if (m == 0x1EFCu || (m >= 0x1F00u && m < 0x1F80u)) return WA_M_XCONST;
++    if ((m >= 0x0B80u && m < 0x0C00u) || m == 0x1E9Cu || m == 0x1EA0u) return WA_M_XPROG;
++    if (m >= 0x1808u && m < 0x1828u) return WA_M_DRAW;
++    if ((m >= 0x1680u && m < 0x16C0u) || (m >= 0x1740u && m < 0x1780u)) return WA_M_VTXARR;
++    if ((m >= 0x1500u && m < 0x1600u) || (m >= 0x1880u && m < 0x1A00u) || (m >= 0x1C00u && m < 0x1D00u) ||
++        (m >= 0x1E40u && m < 0x1E80u)) return WA_M_VTXIMM;
++    if ((m >= 0x1A00u && m < 0x1C00u) || (m >= 0x0900u && m < 0x0A00u)) return WA_M_TEX;
++    if (m == 0x08E4u || m == 0x1D60u) return WA_M_FRAG;
++    if (m >= 0x0180u && m < 0x0300u) return WA_M_SURF;
++    if (m == 0x1800u) return WA_M_REPORT;
++    if (m == 0x0050u || (m >= 0x0064u && m <= 0x006Cu) || m == 0x1D6Cu || m == 0x1D70u) return WA_M_SYNC;
++    return WA_M_STATE;
++}
++/* Class of a whole packet (header type 0 incrementing / 2 non-incrementing): a data-less header (NOP) stays
++ * WA_RESIDUAL; a subchannel-0 packet whose methods include 0x1800 is a report packet (the walk sends it through the
++ * general body); otherwise the first method's class. */
++static inline int wa_packet_class(uint32_t type, uint32_t subch, uint32_t method, uint32_t count)
++{
++    if (!count) return WA_RESIDUAL;
++    if (subch == 0 && (type == 0 ? (method <= 0x1800u && 0x1800u < method + count * 4u) : method == 0x1800u))
++        return WA_M_REPORT;
++    return wa_method_class(subch, method);
++}
++/* Class of a raw (host-order) FIFO word that a burst iteration is about to decode: a method header's packet class;
++ * anything else (jump, call, return, flip word, unfilled block, other type) is WA_RESIDUAL. */
++static inline int wa_header_class(uint32_t w)
++{
++    const uint32_t type = w >> 29;
++    if ((w & 3u) != 0u || w == 0x00020000u || (w & 0xFFFF0000u) == 0xFEAD0000u || w == 0xFFFFFFFFu ||
++        (type != 0u && type != 2u))
++        return WA_RESIDUAL;
++    return wa_packet_class(type, (w >> 13) & 7u, w & 0x1FFCu, (w >> 18) & 0x7FFu);
++}
+diff --git a/scripts/diag/walkacct_import/manifest.json b/scripts/diag/walkacct_import/manifest.json
+new file mode 100644
+index 00000000..6223ab54
+--- /dev/null
++++ b/scripts/diag/walkacct_import/manifest.json
+@@ -0,0 +1,44 @@
++{
++  "copied_from": "C:\\Users\\GGPC\\.t3\\worktrees\\GT5-work\\v0.3.4",
++  "source_branch": "perf/v0.3.5-draw-prep",
++  "source_head": "65854316193888afa5ecf81dccfd3c5bdce55416",
++  "copied_into": "research/grok-pipeline-first-use",
++  "note": "Byte copies of Claude's unfinished private accounting. The .orig files are those bytes. Working copies of the core, the cpp, and the patch script stayed those bytes. walkacct_build.py was then extended in this branch. The v0.3.4 checkout was not written.",
++  "files": [
++    {
++      "path": "scripts/diag/walkacct_build.py",
++      "v034_status": "modified",
++      "bytes": 7556,
++      "sha256": "80f6d8c7557e105f8b62d26d1b38c1b2008583db7c68b09141390d3ae686d968",
++      "orig": "scripts/diag/walkacct_import/walkacct_build.py.orig"
++    },
++    {
++      "path": "src/gt5p_walkacct.cpp",
++      "v034_status": "modified",
++      "bytes": 9072,
++      "sha256": "7726ee455eeec707b5d945133f2fccd409460ae6772c535ae879cd59fb6df2c5",
++      "orig": "scripts/diag/walkacct_import/gt5p_walkacct.cpp.orig"
++    },
++    {
++      "path": "src/gt5p_walkacct_core.h",
++      "v034_status": "modified",
++      "bytes": 7396,
++      "sha256": "8d17871937bea85a27d8f780d211213f735281ffe934d9597c04a34767439f6f",
++      "orig": "scripts/diag/walkacct_import/gt5p_walkacct_core.h.orig"
++    },
++    {
++      "path": "scripts/diag/walkacct_rt_patch.py",
++      "v034_status": "untracked new",
++      "bytes": 5318,
++      "sha256": "2e127d24fb2fb68ac83aaa44b0286a1f25bcb4d48b57d22107fd55392c2e2881",
++      "orig": "scripts/diag/walkacct_import/walkacct_rt_patch.py.orig"
++    }
++  ],
++  "v034_diff": {
++    "path": "scripts/diag/walkacct_import/v034.diff",
++    "command": "git -C v0.3.4 diff --output=<this file> -- scripts/diag/walkacct_build.py src/gt5p_walkacct.cpp src/gt5p_walkacct_core.h",
++    "bytes": 16284,
++    "sha256": "bc3612f0c079602106a60a28b6d452a05639a7c499bcb47541ddf039f2983536",
++    "untracked": "scripts/diag/walkacct_rt_patch.py has no diff; it was an untracked new file"
++  }
++}
+diff --git a/scripts/diag/walkacct_import/v034.diff b/scripts/diag/walkacct_import/v034.diff
+new file mode 100644
+index 00000000..1536ea6f
+--- /dev/null
++++ b/scripts/diag/walkacct_import/v034.diff
+@@ -0,0 +1,270 @@
++diff --git a/scripts/diag/walkacct_build.py b/scripts/diag/walkacct_build.py
++index 06b3b96..ce345b5 100644
++--- a/scripts/diag/walkacct_build.py
+++++ b/scripts/diag/walkacct_build.py
++@@ -5,9 +5,18 @@ Relinks a candidate build's own objects into a new folder; no runtime change:
++     disassemble identically to the candidate's own gt5p_present.cpp.obj, else the build stops;
++   - src/gt5p_present.cpp with -DGT5P_WALKACCT_BUILD replaces that object (walk_fifo brackets the FIFO walk);
++   - src/gt5p_walkacct.cpp, new (wraps the renderer backend table when switched on).
+++With --rt, also the command layer (m144), from a PRIVATE patched copy of the runtime's libs/video/cellGcmSys.c
+++(scripts/diag/walkacct_rt_patch.py); the runtime file is only read:
+++  - gate A: the runtime's cellGcmSys.c with the candidate's flags and profile launcher must disassemble identically to
+++    the candidate's cellGcmSys.c.obj (the candidate was built from this source);
+++  - gate B: the patched copy compiled WITHOUT GT5P_WALKACCT_RT must disassemble identically too (the hooks compile out,
+++    and the copy's static functions still match their profile records: pgocc keys them by file name only);
+++  - profile check: the copy compiled WITH the macro must give no profile warning that gate B's compile did not (the
+++    hooks are bare calls, which add no CFG edge);
+++  - that object is linked ahead of the runtime library, so the library's member is not pulled.
++ The candidate folder is only read.
++ 
++-  walkacct_build.py --cand D:\pt5-pgo128\build_pgo_use --out D:\pt5-walkacct143
+++  walkacct_build.py --cand D:\pt5-pgo128\build_pgo_use --out D:\pt5-walkacct143 [--rt]
++ """
++ import argparse
++ import json
++@@ -32,6 +41,7 @@ def disasm(obj):
++ 
++ def main():
++     ap = argparse.ArgumentParser(); ap.add_argument('--cand', required=True); ap.add_argument('--out', required=True)
+++    ap.add_argument('--rt', action='store_true', help='also the command-layer scopes (private cellGcmSys.c copy)')
++     a = ap.parse_args()
++     cand = pathlib.Path(a.cand); out = pathlib.Path(a.out)
++     if out.exists():
++@@ -46,6 +56,7 @@ def main():
++         r = subprocess.run(cmd, cwd=cwd, env=venv, shell=True, capture_output=True, text=True)
++         if r.returncode:
++             print(r.stdout[-4000:], r.stderr[-4000:]); raise SystemExit(f'failed: {cmd[:200]}')
+++        return r
++ 
++     _, v = stmt(ninja, r'src\gt5p_present.cpp.obj')
++     src = ROOT / 'src' / 'gt5p_present.cpp'
++@@ -64,6 +75,39 @@ def main():
++     run(f'{v["LAUNCHER"]} "{CLANG}" /nologo -TP {v.get("DEFINES", "")} {v["INCLUDES"]} -I{rt}\\libs\\video -I{ROOT / "src"} {v["FLAGS"]} /Fo{o2} -c -- {s2}', cand)
++     for k, p in (('gt5p_present_cpp', src), ('gt5p_walkacct_cpp', s2), ('gt5p_walkacct_core_h', ROOT / 'src' / 'gt5p_walkacct_core.h')):
++         rec[k + '_sha256'] = sha(p)
+++    rtobj = []
+++    if a.rt:
+++        _, vr = stmt(ninja, r'libs\video\cellGcmSys.c.obj')
+++        rsrc = pathlib.Path(rt) / 'libs' / 'video' / 'cellGcmSys.c'
+++        cobj_r = cand / 'ps3recomp' / 'CMakeFiles' / 'ps3recomp_runtime.dir' / 'libs' / 'video' / 'cellGcmSys.c.obj'
+++
+++        def cc(extra, csource, obj):
+++            return run(f'{vr["LAUNCHER"]} "{CLANG}" /nologo -TC {vr.get("DEFINES", "")} {extra} {vr["INCLUDES"]} '
+++                       f'{vr["FLAGS"]} /Fo{obj} -c -- {csource}', cand)
+++        ga = out / 'cellGcmSys.orig.obj'; cc('', rsrc, ga)
+++        rec['rt_gate_a_identical'] = disasm(ga) == disasm(cobj_r)
+++        if not rec['rt_gate_a_identical']:
+++            raise SystemExit('gate A failed: the runtime cellGcmSys.c does not reproduce the candidate object')
+++        cdir = out / 'rtsrc'; cdir.mkdir()
+++        csrc = cdir / 'cellGcmSys.c'
+++        run(f'"{sys.executable}" "{ROOT / "scripts" / "diag" / "walkacct_rt_patch.py"}" "{rsrc}" "{csrc}"', cand)
+++        gb = out / 'cellGcmSys.nomacro.obj'; rb = cc('', csrc, gb)
+++        rec['rt_gate_b_identical'] = disasm(gb) == disasm(cobj_r)
+++        if not rec['rt_gate_b_identical']:
+++            raise SystemExit('gate B failed: the patched copy without the macro does not reproduce the candidate object')
+++        o3 = out / 'cellGcmSys.c.obj'; rm = cc(f'-DGT5P_WALKACCT_RT -I{ROOT / "src"}', csrc, o3)
+++
+++        def warn(r):
+++            return sorted(set(l.strip() for l in (r.stdout + r.stderr).splitlines()
+++                              if 'profile' in l.lower() or 'hash mismatch' in l.lower() or 'out of date' in l.lower()))
+++        new = [l for l in warn(rm) if l not in warn(rb)]
+++        rec['rt_profile_warnings_nomacro'] = warn(rb); rec['rt_profile_warnings_new'] = new
+++        if new:
+++            raise SystemExit(f'profile check failed: new warnings with the macro: {new[:5]}')
+++        rec['rt_runtime_source_sha256'] = sha(rsrc); rec['rt_copy_sha256'] = sha(csrc)
+++        rec['rt_patch_script_sha256'] = sha(ROOT / 'scripts' / 'diag' / 'walkacct_rt_patch.py')
+++        ga.unlink(); gb.unlink()
+++        rtobj = [str(o3)]
++     ins, v = stmt(ninja, 'gt5.exe')
++     objs = [str(cand / x) for x in ins if not x.endswith('.lib')]
++     hit = [o for o in objs if o.replace('/', '\\').endswith(r'src\gt5p_present.cpp.obj')]
++@@ -72,7 +116,7 @@ def main():
++     objs.remove(hit[0]); rec['replaced_objects'] = hit
++     libs = [str(cand / x) if x.endswith('.lib') and '\\' in x else x for x in v['LINK_LIBRARIES'].split()]
++     rsp = out / 'link.rsp'
++-    rsp.write_text('\n'.join([str(o1), str(o2)] + objs + libs) + '\n')
+++    rsp.write_text('\n'.join([str(o1), str(o2)] + rtobj + objs + libs) + '\n')
++     run(f'"{LLD}" /nologo @{rsp} /out:{out / "gt5.exe"} /MAP:{out / "gt5.map"} /version:0.0 {v["LINK_FLAGS"]}', out)
++     for f in cand.iterdir():
++         if f.suffix.lower() == '.dll':
++diff --git a/src/gt5p_walkacct.cpp b/src/gt5p_walkacct.cpp
++index 21bf34e..fa2cef0 100644
++--- a/src/gt5p_walkacct.cpp
+++++ b/src/gt5p_walkacct.cpp
++@@ -12,7 +12,7 @@
++  * Cost per switch: one RDTSC and a few stores on the walker thread; no allocation, no lock, no OS call. Wrapped calls
++  * from any other thread, or outside a walk, go straight to the original and are only counted.
++  * Output: a separate thread prints cumulative counters every GT5P_WALKACCT_MS (default 1000) with UTC and TSC:
++- * "[walkacct] unix_ms ... tsc ... walks ... walk_ticks ... <cat> <ticks> <calls> ...". scripts/diag/walkacct_read.py
+++ * "[walkacct] unix_ms ... tsc ... walks ... walk_ticks ... other ... refused ... cmd_other ... <cat> <ticks> <calls> ...". scripts/diag/walkacct_read.py
++  * differences them over clock-aligned windows. */
++ #include <windows.h>
++ #include <intrin.h>
++@@ -88,8 +88,41 @@ extern "C" void gt5p_wa_walk_end(void)
++     wa_walk_end(&s_a, __rdtsc());
++ }
++ 
+++/* Command-layer scopes (private compile of cellGcmSys.c, scripts/diag/walkacct_rt_patch.py). Plain calls with no
+++ * control flow at the call site, so the patched walk keeps its profile records (IR PGO hashes the CFG; a direct call
+++ * adds no edge). Off: one load and return. On another thread: counted only. At depth > 0 or outside a walk: refused
+++ * and counted. The clock is read only when the category changes. */
+++static volatile LONG64 s_cmd_other;
+++static inline void wa_sw_on(int cat)
+++{
+++    if (s_owner != GetCurrentThreadId()) { InterlockedIncrement64(&s_cmd_other); return; }
+++    const int c = wa_scope_check(&s_a, cat);
+++    if (c < 0) { s_a.refused++; return; }
+++    wa_scope_apply(&s_a, cat, c, c ? __rdtsc() : 0);
+++}
+++extern "C" void gt5p_wa_sw(int cat)
+++{
+++    if (!g_wa_on) return;
+++    if (cat <= WA_OUTSIDE || cat >= WA_N) cat = WA_RESIDUAL;
+++    wa_sw_on(cat);
+++}
+++extern "C" void gt5p_wa_pkt(uint32_t type, uint32_t subch, uint32_t method, uint32_t count)
+++{
+++    if (!g_wa_on) return;
+++    wa_sw_on(wa_packet_class(type, subch, method, count));
+++}
+++extern "C" void gt5p_wa_hdrp(const void* header)
+++{
+++    if (!g_wa_on) return;
+++    uint32_t w; memcpy(&w, header, 4);
+++    wa_sw_on(wa_header_class(_byteswap_ulong(w)));
+++}
+++
++ namespace {
++-const char* const k_name[WA_N] = { "outside", "residual", "draw_ix", "draw_arr", "draw_imm", "clear", "state", "tex", "frame" };
+++const char* const k_name[WA_N] = { "outside", "residual", "draw_ix", "draw_arr", "draw_imm", "clear", "state", "tex", "frame",
+++                                   "lock", "flip", "tail", "m_xconst", "m_xprog", "m_draw", "m_vtxarr", "m_vtximm", "m_tex",
+++                                   "m_frag", "m_surf", "m_sync", "m_report", "m_subch", "m_state" };
+++static_assert(sizeof(k_name) / sizeof(k_name[0]) == WA_N, "category names");
++ char s_buf[4096];
++ DWORD WINAPI dumper(void*)
++ {
++@@ -100,9 +133,10 @@ DWORD WINAPI dumper(void*)
++         FILETIME ft; GetSystemTimePreciseAsFileTime(&ft);
++         const double unix_ms = (((uint64_t)ft.dwHighDateTime << 32 | ft.dwLowDateTime) - 116444736000000000ull) / 1e4;
++         const volatile WaAcct* a = &s_a;
++-        int o = snprintf(s_buf, sizeof s_buf, "[walkacct] unix_ms %.3f tsc %llu walks %llu walk_ticks %llu other %llu",
++-                         unix_ms, (unsigned long long)__rdtsc(), (unsigned long long)a->calls[WA_RESIDUAL],
++-                         (unsigned long long)a->walk_ticks, (unsigned long long)a->other_thread);
+++        int o = snprintf(s_buf, sizeof s_buf, "[walkacct] unix_ms %.3f tsc %llu walks %llu walk_ticks %llu other %llu refused %llu cmd_other %llu",
+++                         unix_ms, (unsigned long long)__rdtsc(), (unsigned long long)a->walks,
+++                         (unsigned long long)a->walk_ticks, (unsigned long long)a->other_thread,
+++                         (unsigned long long)a->refused, (unsigned long long)s_cmd_other);
++         for (int k = 1; k < WA_N; k++)
++             o += snprintf(s_buf + o, sizeof s_buf - o, " %s %llu %llu", k_name[k], (unsigned long long)a->ticks[k],
++                           (unsigned long long)a->calls[k]);
++diff --git a/src/gt5p_walkacct_core.h b/src/gt5p_walkacct_core.h
++index a9c6e38..8317517 100644
++--- a/src/gt5p_walkacct_core.h
+++++ b/src/gt5p_walkacct_core.h
++@@ -12,12 +12,36 @@ enum {
++     WA_OUTSIDE = 0,   /* not inside a walk (never accumulated) */
++     WA_RESIDUAL,      /* the walk minus the wrapped backend calls: FIFO parsing, method handlers, direct calls */
++     WA_DRAW_IX, WA_DRAW_ARR, WA_DRAW_IMM, WA_CLEAR, WA_STATE, WA_TEX, WA_FRAME,
+++    /* Command-layer scopes, set only by a private compile of cellGcmSys.c (GT5P_WALKACCT_RT; see
+++     * scripts/diag/walkacct_rt_patch.py). Switch-only: each packet's handling is charged to its class (first method,
+++     * or WA_M_REPORT) until the next header of the walk's main loop switches back to WA_RESIDUAL (then: header decode,
+++     * jumps/calls/returns, parks, unknown words, the preamble). Inside the fast path's multi-header burst there is no
+++     * switch back: a burst header's decode is charged to the previous packet's class, and the clock is read only when
+++     * the class changes. Backend calls made inside a packet still nest into their own categories above. */
+++    WA_LOCK,          /* acquiring the FIFO walk's SRW lock */
+++    WA_FLIP,          /* a flip word (0xFEADxxxx): flip request and the catch-up decision */
+++    WA_TAIL,          /* after the walk loop: watchdogs, get/ref publication, lock release */
+++    WA_M_XCONST,      /* transform constants 0x1EFC, 0x1F00-0x1F7F */
+++    WA_M_XPROG,       /* transform program 0x0B80-0x0BFF, load/start 0x1E9C/0x1EA0 */
+++    WA_M_DRAW,        /* begin/end, draw arrays, index array, draw index 0x1808-0x1827 */
+++    WA_M_VTXARR,      /* vertex array offset/format 0x1680-0x16BF, 0x1740-0x177F */
+++    WA_M_VTXIMM,      /* immediate vertex data 0x1500-0x15FF, 0x1880-0x19FF, 0x1C00-0x1CFF, 0x1E40-0x1E7F */
+++    WA_M_TEX,         /* textures 0x1A00-0x1BFF, vertex textures 0x0900-0x09FF */
+++    WA_M_FRAG,        /* shader program 0x08E4, shader control 0x1D60 */
+++    WA_M_SURF,        /* context DMAs and surfaces 0x0180-0x02FF */
+++    WA_M_SYNC,        /* semaphores 0x64-0x6C, reference 0x50, back-end semaphores 0x1D6C/0x1D70 */
+++    WA_M_REPORT,      /* a packet that writes NV4097_GET_REPORT (0x1800): the general (slow) body */
+++    WA_M_SUBCH,       /* subchannels 1-7: copies, blits, user commands */
+++    WA_M_STATE,       /* every other subchannel-0 method */
++     WA_N
++ };
++ 
+++typedef struct WaAcct WaAcct;
++ struct WaAcct {
++     uint64_t ticks[WA_N];      /* exclusive ticks per category */
++-    uint64_t calls[WA_N];      /* entries per category (WA_RESIDUAL: walks) */
+++    uint64_t calls[WA_N];      /* entries per category (WA_RESIDUAL: header decodes in the main loop) */
+++    uint64_t walks;
+++    uint64_t refused;          /* command-layer switches refused (inside a wrapped call, or outside a walk) */
++     uint64_t walk_ticks;       /* sum of whole-walk intervals (begin .. end) */
++     uint64_t other_thread;     /* wrapped calls made on a thread other than the owner, or outside a walk */
++     uint64_t t_last, walk_t0;
++@@ -33,7 +57,7 @@ static inline void wa_switch(WaAcct* a, int to, uint64_t now)
++ }
++ static inline void wa_walk_begin(WaAcct* a, uint64_t now)
++ {
++-    a->t_last = now; a->cur = WA_RESIDUAL; a->depth = 0; a->calls[WA_RESIDUAL]++;
+++    a->t_last = now; a->cur = WA_RESIDUAL; a->depth = 0; a->walks++;
++     a->walk_t0 = now;
++ }
++ static inline void wa_walk_end(WaAcct* a, uint64_t now)
++@@ -55,3 +79,59 @@ static inline void wa_leave(WaAcct* a, int prev, uint64_t now)
++     wa_switch(a, prev, now);
++     a->depth--;
++ }
+++/* Command-layer switch (no stack): only at nesting depth 0 inside a walk; otherwise refused and counted.
+++ * wa_scope_check: -1 refuse, 0 same category (no clock read needed), 1 switch. */
+++static inline int wa_scope_check(const WaAcct* a, int cat)
+++{
+++    if (a->cur == WA_OUTSIDE || a->depth != 0) return -1;
+++    return cat != a->cur;
+++}
+++static inline void wa_scope_apply(WaAcct* a, int cat, int sw, uint64_t now)
+++{
+++    if (sw) wa_switch(a, cat, now);
+++    a->calls[cat]++;
+++}
+++static inline int wa_scope(WaAcct* a, int cat, uint64_t now)
+++{
+++    const int c = wa_scope_check(a, cat);
+++    if (c < 0) { a->refused++; return 0; }
+++    wa_scope_apply(a, cat, c, now);
+++    return 1;
+++}
+++/* Packet class from the first method of a header (subchannel, method offset). */
+++static inline int wa_method_class(uint32_t subch, uint32_t m)
+++{
+++    if (subch != 0) return WA_M_SUBCH;
+++    if (m == 0x1EFCu || (m >= 0x1F00u && m < 0x1F80u)) return WA_M_XCONST;
+++    if ((m >= 0x0B80u && m < 0x0C00u) || m == 0x1E9Cu || m == 0x1EA0u) return WA_M_XPROG;
+++    if (m >= 0x1808u && m < 0x1828u) return WA_M_DRAW;
+++    if ((m >= 0x1680u && m < 0x16C0u) || (m >= 0x1740u && m < 0x1780u)) return WA_M_VTXARR;
+++    if ((m >= 0x1500u && m < 0x1600u) || (m >= 0x1880u && m < 0x1A00u) || (m >= 0x1C00u && m < 0x1D00u) ||
+++        (m >= 0x1E40u && m < 0x1E80u)) return WA_M_VTXIMM;
+++    if ((m >= 0x1A00u && m < 0x1C00u) || (m >= 0x0900u && m < 0x0A00u)) return WA_M_TEX;
+++    if (m == 0x08E4u || m == 0x1D60u) return WA_M_FRAG;
+++    if (m >= 0x0180u && m < 0x0300u) return WA_M_SURF;
+++    if (m == 0x1800u) return WA_M_REPORT;
+++    if (m == 0x0050u || (m >= 0x0064u && m <= 0x006Cu) || m == 0x1D6Cu || m == 0x1D70u) return WA_M_SYNC;
+++    return WA_M_STATE;
+++}
+++/* Class of a whole packet (header type 0 incrementing / 2 non-incrementing): a data-less header (NOP) stays
+++ * WA_RESIDUAL; a subchannel-0 packet whose methods include 0x1800 is a report packet (the walk sends it through the
+++ * general body); otherwise the first method's class. */
+++static inline int wa_packet_class(uint32_t type, uint32_t subch, uint32_t method, uint32_t count)
+++{
+++    if (!count) return WA_RESIDUAL;
+++    if (subch == 0 && (type == 0 ? (method <= 0x1800u && 0x1800u < method + count * 4u) : method == 0x1800u))
+++        return WA_M_REPORT;
+++    return wa_method_class(subch, method);
+++}
+++/* Class of a raw (host-order) FIFO word that a burst iteration is about to decode: a method header's packet class;
+++ * anything else (jump, call, return, flip word, unfilled block, other type) is WA_RESIDUAL. */
+++static inline int wa_header_class(uint32_t w)
+++{
+++    const uint32_t type = w >> 29;
+++    if ((w & 3u) != 0u || w == 0x00020000u || (w & 0xFFFF0000u) == 0xFEAD0000u || w == 0xFFFFFFFFu ||
+++        (type != 0u && type != 2u))
+++        return WA_RESIDUAL;
+++    return wa_packet_class(type, (w >> 13) & 7u, w & 0x1FFCu, (w >> 18) & 0x7FFu);
+++}
+diff --git a/scripts/diag/walkacct_import/walkacct_build.py.orig b/scripts/diag/walkacct_import/walkacct_build.py.orig
+new file mode 100644
+index 00000000..ce345b53
+--- /dev/null
++++ b/scripts/diag/walkacct_import/walkacct_build.py.orig
+@@ -0,0 +1,132 @@
++r"""Private diagnostic build for FIFO walk accounting (src/gt5p_walkacct.cpp; default off, GT5P_WALKACCT=1).
++
++Relinks a candidate build's own objects into a new folder; no runtime change:
++  - provenance gate: src/gt5p_present.cpp compiled WITHOUT the macro (candidate flags and profile launcher) must
++    disassemble identically to the candidate's own gt5p_present.cpp.obj, else the build stops;
++  - src/gt5p_present.cpp with -DGT5P_WALKACCT_BUILD replaces that object (walk_fifo brackets the FIFO walk);
++  - src/gt5p_walkacct.cpp, new (wraps the renderer backend table when switched on).
++With --rt, also the command layer (m144), from a PRIVATE patched copy of the runtime's libs/video/cellGcmSys.c
++(scripts/diag/walkacct_rt_patch.py); the runtime file is only read:
++  - gate A: the runtime's cellGcmSys.c with the candidate's flags and profile launcher must disassemble identically to
++    the candidate's cellGcmSys.c.obj (the candidate was built from this source);
++  - gate B: the patched copy compiled WITHOUT GT5P_WALKACCT_RT must disassemble identically too (the hooks compile out,
++    and the copy's static functions still match their profile records: pgocc keys them by file name only);
++  - profile check: the copy compiled WITH the macro must give no profile warning that gate B's compile did not (the
++    hooks are bare calls, which add no CFG edge);
++  - that object is linked ahead of the runtime library, so the library's member is not pulled.
++The candidate folder is only read.
++
++  walkacct_build.py --cand D:\pt5-pgo128\build_pgo_use --out D:\pt5-walkacct143 [--rt]
++"""
++import argparse
++import json
++import os
++import pathlib
++import re
++import shutil
++import subprocess
++import sys
++
++sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
++from cwake_build import CLANG, LLD, env_vc, sha, stmt  # noqa: E402
++
++ROOT = pathlib.Path(__file__).resolve().parents[2]
++OBJDUMP = r'C:\Program Files\LLVM\bin\llvm-objdump.exe'
++
++
++def disasm(obj):
++    out = subprocess.run([OBJDUMP, '-d', '--no-show-raw-insn', str(obj)], capture_output=True, text=True, check=True).stdout
++    return [l for l in out.splitlines()[2:] if l.strip()]
++
++
++def main():
++    ap = argparse.ArgumentParser(); ap.add_argument('--cand', required=True); ap.add_argument('--out', required=True)
++    ap.add_argument('--rt', action='store_true', help='also the command-layer scopes (private cellGcmSys.c copy)')
++    a = ap.parse_args()
++    cand = pathlib.Path(a.cand); out = pathlib.Path(a.out)
++    if out.exists():
++        sys.exit(f'{out} exists')
++    out.mkdir(parents=True)
++    ninja = (cand / 'build.ninja').read_text(errors='replace')
++    venv = os.environ.copy(); venv.update(env_vc())
++    rec = {'candidate': str(cand), 'candidate_exe_sha256': sha(cand / 'gt5.exe'), 'commands': []}
++
++    def run(cmd, cwd):
++        rec['commands'].append(cmd)
++        r = subprocess.run(cmd, cwd=cwd, env=venv, shell=True, capture_output=True, text=True)
++        if r.returncode:
++            print(r.stdout[-4000:], r.stderr[-4000:]); raise SystemExit(f'failed: {cmd[:200]}')
++        return r
++
++    _, v = stmt(ninja, r'src\gt5p_present.cpp.obj')
++    src = ROOT / 'src' / 'gt5p_present.cpp'
++    o0 = out / 'gt5p_present.nomacro.obj'
++    run(f'{v["LAUNCHER"]} "{CLANG}" /nologo -TP {v.get("DEFINES", "")} {v["INCLUDES"]} {v["FLAGS"]} /Fo{o0} -c -- {src}', cand)
++    cobj = cand / 'CMakeFiles' / 'gt5p.dir' / 'src' / 'gt5p_present.cpp.obj'
++    same = disasm(o0) == disasm(cobj)
++    rec['provenance_present_obj_identical'] = same
++    if not same:
++        raise SystemExit('provenance gate failed: gt5p_present.cpp without the macro does not reproduce the candidate object')
++    o0.unlink()
++    o1 = out / 'gt5p_present.cpp.obj'
++    run(f'{v["LAUNCHER"]} "{CLANG}" /nologo -TP {v.get("DEFINES", "")} -DGT5P_WALKACCT_BUILD {v["INCLUDES"]} {v["FLAGS"]} /Fo{o1} -c -- {src}', cand)
++    rt = re.search(r'-I(\S+?\\scratch\\runtime)\\include', v['INCLUDES']).group(1)
++    o2 = out / 'gt5p_walkacct.cpp.obj'; s2 = ROOT / 'src' / 'gt5p_walkacct.cpp'
++    run(f'{v["LAUNCHER"]} "{CLANG}" /nologo -TP {v.get("DEFINES", "")} {v["INCLUDES"]} -I{rt}\\libs\\video -I{ROOT / "src"} {v["FLAGS"]} /Fo{o2} -c -- {s2}', cand)
++    for k, p in (('gt5p_present_cpp', src), ('gt5p_walkacct_cpp', s2), ('gt5p_walkacct_core_h', ROOT / 'src' / 'gt5p_walkacct_core.h')):
++        rec[k + '_sha256'] = sha(p)
++    rtobj = []
++    if a.rt:
++        _, vr = stmt(ninja, r'libs\video\cellGcmSys.c.obj')
++        rsrc = pathlib.Path(rt) / 'libs' / 'video' / 'cellGcmSys.c'
++        cobj_r = cand / 'ps3recomp' / 'CMakeFiles' / 'ps3recomp_runtime.dir' / 'libs' / 'video' / 'cellGcmSys.c.obj'
++
++        def cc(extra, csource, obj):
++            return run(f'{vr["LAUNCHER"]} "{CLANG}" /nologo -TC {vr.get("DEFINES", "")} {extra} {vr["INCLUDES"]} '
++                       f'{vr["FLAGS"]} /Fo{obj} -c -- {csource}', cand)
++        ga = out / 'cellGcmSys.orig.obj'; cc('', rsrc, ga)
++        rec['rt_gate_a_identical'] = disasm(ga) == disasm(cobj_r)
++        if not rec['rt_gate_a_identical']:
++            raise SystemExit('gate A failed: the runtime cellGcmSys.c does not reproduce the candidate object')
++        cdir = out / 'rtsrc'; cdir.mkdir()
++        csrc = cdir / 'cellGcmSys.c'
++        run(f'"{sys.executable}" "{ROOT / "scripts" / "diag" / "walkacct_rt_patch.py"}" "{rsrc}" "{csrc}"', cand)
++        gb = out / 'cellGcmSys.nomacro.obj'; rb = cc('', csrc, gb)
++        rec['rt_gate_b_identical'] = disasm(gb) == disasm(cobj_r)
++        if not rec['rt_gate_b_identical']:
++            raise SystemExit('gate B failed: the patched copy without the macro does not reproduce the candidate object')
++        o3 = out / 'cellGcmSys.c.obj'; rm = cc(f'-DGT5P_WALKACCT_RT -I{ROOT / "src"}', csrc, o3)
++
++        def warn(r):
++            return sorted(set(l.strip() for l in (r.stdout + r.stderr).splitlines()
++                              if 'profile' in l.lower() or 'hash mismatch' in l.lower() or 'out of date' in l.lower()))
++        new = [l for l in warn(rm) if l not in warn(rb)]
++        rec['rt_profile_warnings_nomacro'] = warn(rb); rec['rt_profile_warnings_new'] = new
++        if new:
++            raise SystemExit(f'profile check failed: new warnings with the macro: {new[:5]}')
++        rec['rt_runtime_source_sha256'] = sha(rsrc); rec['rt_copy_sha256'] = sha(csrc)
++        rec['rt_patch_script_sha256'] = sha(ROOT / 'scripts' / 'diag' / 'walkacct_rt_patch.py')
++        ga.unlink(); gb.unlink()
++        rtobj = [str(o3)]
++    ins, v = stmt(ninja, 'gt5.exe')
++    objs = [str(cand / x) for x in ins if not x.endswith('.lib')]
++    hit = [o for o in objs if o.replace('/', '\\').endswith(r'src\gt5p_present.cpp.obj')]
++    if len(hit) != 1:
++        raise SystemExit(f'candidate gt5p_present.cpp.obj not found exactly once: {hit}')
++    objs.remove(hit[0]); rec['replaced_objects'] = hit
++    libs = [str(cand / x) if x.endswith('.lib') and '\\' in x else x for x in v['LINK_LIBRARIES'].split()]
++    rsp = out / 'link.rsp'
++    rsp.write_text('\n'.join([str(o1), str(o2)] + rtobj + objs + libs) + '\n')
++    run(f'"{LLD}" /nologo @{rsp} /out:{out / "gt5.exe"} /MAP:{out / "gt5.map"} /version:0.0 {v["LINK_FLAGS"]}', out)
++    for f in cand.iterdir():
++        if f.suffix.lower() == '.dll':
++            shutil.copy2(f, out / f.name)
++    rec['exe_sha256'] = sha(out / 'gt5.exe'); rec['map_sha256'] = sha(out / 'gt5.map')
++    rec['objects_from_candidate'] = len(objs)
++    (out / 'build.json').write_text(json.dumps(rec, indent=1))
++    rsp.unlink()
++    print(json.dumps({k: rec[k] for k in rec if k != 'commands'}, indent=1))
++
++
++if __name__ == '__main__':
++    main()
+diff --git a/scripts/diag/walkacct_import/walkacct_rt_patch.py.orig b/scripts/diag/walkacct_import/walkacct_rt_patch.py.orig
+new file mode 100644
+index 00000000..113a0c9e
+--- /dev/null
++++ b/scripts/diag/walkacct_import/walkacct_rt_patch.py.orig
+@@ -0,0 +1,90 @@
++r"""Copy-patch the FIFO walk (runtime libs/video/cellGcmSys.c) with command-layer accounting scopes.
++
++  walkacct_rt_patch.py <runtime cellGcmSys.c> <output .c>
++
++Writes a PRIVATE copy; the runtime file is only read. Every hook is a bare call statement behind GT5P_WALKACCT_RT
++(compiled out to ((void)0) without it, so the copy compiled without the macro must reproduce the production object:
++scripts/diag/walkacct_build.py checks that). Positions are chosen so that, WITH the macro, the walk function's PGO
++CFG hash is unchanged (its profile is kept; checked by the build): a call placed before a loop, or anywhere in the
++burst loop but its first statement, changed the hash in tests, so those hooks sit at the start of loop bodies.
++Hooks (src/gt5p_walkacct_core.h categories):
++  lock     before the SRW acquire in cellGcm_rsx_process_fifo; back to residual after it
++  residual top of every main-loop iteration (header fetch/decode, jumps/calls/returns, parks, unknown words)
++  flip     a flip word (0xFEADxxxx)
++  m_sync   each data word of a semaphore packet (0x64/0x68/0x6C)
++  packet   the fast path once per packet; the general (slow) body once per data word (same class, no clock read
++           after the first); data-less headers stay residual
++  burst    top of each multi-header burst iteration: the class of the header word about to be decoded (a header
++           that ends the burst is classified too, and its few instructions are charged to that class until the
++           main loop's next residual switch)
++  tail     after the main loop (watchdogs, publication, lock release)
++Each anchor must occur exactly once in the source, else nothing is written.
++"""
++import hashlib
++import sys
++
++DECL = """#ifdef GT5P_WALKACCT_RT
++#include "gt5p_walkacct_core.h"
++void gt5p_wa_sw(int cat);
++void gt5p_wa_pkt(u32 type, u32 subch, u32 method, u32 count);
++void gt5p_wa_hdrp(const void* header);
++#define WA_SW(c) gt5p_wa_sw(c)
++#define WA_PKT(t, s, m, n) gt5p_wa_pkt((t), (s), (m), (n))
++#define WA_HDRP(p) gt5p_wa_hdrp(p)
++#else
++#define WA_SW(c) ((void)0)
++#define WA_PKT(t, s, m, n) ((void)0)
++#define WA_HDRP(p) ((void)0)
++#endif
++"""
++
++# (name, anchor, replacement); the anchor's text is kept verbatim inside the replacement.
++EDITS = [
++    ('decl', 'static void gcm_rsx_process_fifo_unlocked(void);\n',
++     DECL + 'static void gcm_rsx_process_fifo_unlocked(void);\n'),
++    ('lock', '    AcquireSRWLockExclusive(&s_gcm_fifo_lock);\n    gcm_rsx_process_fifo_unlocked();\n',
++     '    WA_SW(WA_LOCK);\n    AcquireSRWLockExclusive(&s_gcm_fifo_lock);\n    WA_SW(WA_RESIDUAL);\n    gcm_rsx_process_fifo_unlocked();\n'),
++    ('residual', '    while (s_fifo_getoff != put && budget-- > 0) {\n        u32 ea = gcm_io2ea(s_fifo_getoff);\n',
++     '    while (s_fifo_getoff != put && budget-- > 0) {\n        WA_SW(WA_RESIDUAL);\n        u32 ea = gcm_io2ea(s_fifo_getoff);\n'),
++    ('flip', '        if ((w & 0xFFFF0000u) == 0xFEAD0000u) {\n',
++     '        if ((w & 0xFFFF0000u) == 0xFEAD0000u) {\n            WA_SW(WA_FLIP);\n'),
++    ('sync', '                int sem_blocked = 0;\n                for (u32 i = 0; i < count; i++) {\n',
++     '                int sem_blocked = 0;\n                for (u32 i = 0; i < count; i++) {\n                    WA_SW(WA_M_SYNC);\n'),
++    ('fast', '              if (fast && count && !report && (subch == 0 || (subch == 1 && !s1_2d_fast))) {\n',
++     '              if (fast && count && !report && (subch == 0 || (subch == 1 && !s1_2d_fast))) {\n                  WA_PKT(type, subch, method, count);\n'),
++    ('burst', '                            while (s_fifo_getoff + 4u <= lim && budget > 0) {\n',
++     '                            while (s_fifo_getoff + 4u <= lim && budget > 0) {\n                                WA_HDRP(vm_base + cur_ea);\n'),
++    ('slow', '            for (u32 i = 0; i < count; i++) {\n                u32 dea = gcm_io2ea(s_fifo_getoff + 4 + i * 4);\n'
++             '                if (!dea) break;\n                u32 m = (type == 0) ? method + i * 4 : method;\n'
++             '                /* GCM_SET_USER_COMMAND',
++     '            for (u32 i = 0; i < count; i++) {\n                WA_PKT(type, subch, method, count);\n'
++     '                u32 dea = gcm_io2ea(s_fifo_getoff + 4 + i * 4);\n'
++     '                if (!dea) break;\n                u32 m = (type == 0) ? method + i * 4 : method;\n'
++     '                /* GCM_SET_USER_COMMAND'),
++    ('tail', '        s_fifo_getoff += 4;                    /* unknown word: skip */\n    }\n',
++     '        s_fifo_getoff += 4;                    /* unknown word: skip */\n    }\n    WA_SW(WA_TAIL);\n'),
++]
++
++
++def patch(text):
++    crlf = '\r\n' in text
++    s = text.replace('\r\n', '\n')
++    for name, a, r in EDITS:
++        n = s.count(a)
++        if n != 1:
++            raise SystemExit(f'anchor {name!r} found {n} times (need exactly 1); nothing written')
++        s = s.replace(a, r)
++    return s.replace('\n', '\r\n') if crlf else s
++
++
++def main():
++    src, dst = sys.argv[1], sys.argv[2]
++    raw = open(src, 'rb').read()
++    out = patch(raw.decode('utf-8')).encode('utf-8')
++    open(dst, 'wb').write(out)
++    print(f'patched {len(EDITS)} sites; source sha256 {hashlib.sha256(raw).hexdigest().upper()}, '
++          f'copy sha256 {hashlib.sha256(out).hexdigest().upper()}')
++
++
++if __name__ == '__main__':
++    main()
+diff --git a/scripts/diag/walkacct_read.py b/scripts/diag/walkacct_read.py
+index 0c4a474c..228ff2cc 100644
+--- a/scripts/diag/walkacct_read.py
++++ b/scripts/diag/walkacct_read.py
+@@ -1,74 +1,295 @@
+-r"""FIFO walk accounting (src/gt5p_walkacct.cpp) over clock-aligned segments.
++r"""Fail-closed reader for FIFO walk accounting over clock-aligned segments.
+ 
+   walkacct_read.py <pv dir> <tag> [--json OUT]
+ 
+-Segments come from TAG.live.json (scripts/diag/cwake_live.py; guest 2-12/12-22/22-32 s with unix endpoints). The
+-observer prints cumulative counters about every second; for each segment this takes the first dump at or after its
+-start and the last at or before its end (so the covered interval lies inside the segment and is printed), and
+-differences them. TSC ticks become ms with the rate between those two dumps (TSC against UTC). Frames are the
+-presents in TAG.frames.csv (GT5P_FRAME_LOG) inside the same interval, and their logged walk wall/CPU are summed there
+-too: the observer's whole-walk total must agree with the frame log's walk wall over the same interval (it brackets
+-the same call), which checks conservation against an independent outer measure.
++Segments come from TAG.live.json (guest 2-12, 12-22, 22-32, with unix endpoints).
++The observer prints cumulative counters about once a second. For each segment
++this takes the first dump at or after the segment start and the last dump at
++or before the segment end, so the covered interval lies inside the segment.
++
++Boundary. A frame at unix t is inside the covered dumps when d0 < t <= d1
++(half-open on the left). A frame that lands exactly on a dump shared by two
++segments is counted only in the earlier segment. Frames outside the covered
++dumps are not scored. A covered interval with no frame is refused.
++
++Timestamp. TSC ticks become milliseconds by (tsc1-tsc0)/(unix1-unix0). That
++rate must sit in [500e3, 20e6] ticks per millisecond, and the rates of the
++segments of one capture must agree within 1 percent of their median. When
++TAG.clk.csv is present, its QPC frequency must be a positive constant, QPC
++must strictly advance, UTC must be finite and non-decreasing, and the QPC
++wall of the covered interval must match its UTC length within 50 ms or 2
++percent, whichever is larger. Category counters and walk_ticks must not move
++backwards. The category tick delta and the walk_ticks delta must agree within
++25 ms (one torn in-flight walk across the unsynchronised dump). The observer's walk
++milliseconds per frame must match the frame log's walk wall over the same
++frames within 0.15 ms or 2 percent, whichever is larger.
++
++Old dumps (eight categories, no refused/cmd_other) and new dumps (those eight
++plus the command-layer categories, optional refused and cmd_other) are both
++accepted. A partial category set is malformed. Exit status is nonzero when
++any segment or the capture is refused.
+ """
+ import argparse
++import csv
+ import json
++import math
+ import os
+ import re
++import sys
++
++OLD = ('residual', 'draw_ix', 'draw_arr', 'draw_imm', 'clear', 'state', 'tex', 'frame')
++NEW = OLD + ('lock', 'flip', 'tail', 'm_xconst', 'm_xprog', 'm_draw', 'm_vtxarr', 'm_vtximm',
++             'm_tex', 'm_frag', 'm_surf', 'm_sync', 'm_report', 'm_subch', 'm_state')
++OPTIONAL = ('refused', 'cmd_other')
++PREFIX = ('tsc', 'walks', 'walk_ticks', 'other')
++
++# Stated gates. See the module docstring.
++TSC_PER_MS_MIN = 500_000.0
++TSC_PER_MS_MAX = 20_000_000.0
++RATE_AGREE = 0.01
++QPC_UTC_ABS_S = 0.050
++QPC_UTC_REL = 0.02
++OUTER_ABS_MS = 0.15
++OUTER_REL = 0.02
++# A live dump reads each counter on its own, so the two snapshots can disagree by one
++# in-flight walk. 25 ms covers that tear. A dropped category over a 10 s window is
++# hundreds of milliseconds and still fails.
++TICK_SLACK_MS = 25.0
++
++
++class Refuse(Exception):
++    pass
+ 
+-CATS = ('residual', 'draw_ix', 'draw_arr', 'draw_imm', 'clear', 'state', 'tex', 'frame')
++
++def _need(ok, reason):
++    if not ok:
++        raise Refuse(reason)
+ 
+ 
+ def dumps(path):
+     out = []
+-    for l in open(path, errors='replace'):
+-        if not l.startswith('[walkacct] unix_ms'):
+-            continue
+-        d = {'unix': float(re.search(r'unix_ms ([\d.]+)', l).group(1))}
+-        for k in ('tsc', 'walks', 'walk_ticks', 'other'):
+-            d[k] = int(re.search(rf' {k} (\d+)', l).group(1))
+-        for m in re.finditer(r' (' + '|'.join(CATS) + r') (\d+) (\d+)', l):
+-            d[m.group(1)] = (int(m.group(2)), int(m.group(3)))
+-        out.append(d)
++    with open(path, errors='replace') as f:
++        for lineno, line in enumerate(f, 1):
++            if not line.startswith('[walkacct] unix_ms'):
++                continue
++            try:
++                out.append(_dump(line, lineno))
++            except Refuse as e:
++                raise Refuse(f'{os.path.basename(path)}:{lineno}: {e}') from e
+     return out
+ 
+ 
+-def main():
+-    ap = argparse.ArgumentParser(); ap.add_argument('pv'); ap.add_argument('tag'); ap.add_argument('--json')
+-    a = ap.parse_args()
+-    p = lambda ext: os.path.join(a.pv, a.tag + ext)
+-    live = json.load(open(p('.live.json')))
++def _dump(line, lineno):
++    if re.search(r' -\d', line):
++        raise Refuse('negative counter')
++    um = re.search(r'unix_ms ([\d.]+)', line)
++    _need(um is not None, 'missing unix_ms')
++    unix = float(um.group(1))
++    _need(math.isfinite(unix) and unix > 0, 'unix_ms not a positive finite timestamp')
++    d = {'unix': unix, 'line': lineno}
++    for k in PREFIX:
++        m = re.search(rf'(?<![A-Za-z0-9_]){k} (\d+)', line)
++        _need(m is not None, f'missing {k}')
++        d[k] = int(m.group(1))
++    for k in OPTIONAL:
++        m = re.search(rf'(?<![A-Za-z0-9_]){k} (\d+)', line)
++        if m:
++            d[k] = int(m.group(1))
++    found = {}
++    for m in re.finditer(r'(?<![A-Za-z0-9_])([a-z_]+) (\d+) (\d+)', line):
++        name = m.group(1)
++        if name not in NEW:
++            continue
++        _need(name not in found, f'duplicate {name}')
++        found[name] = (int(m.group(2)), int(m.group(3)))
++    new_names = [n for n in found if n not in OLD]
++    if new_names:
++        missing = [n for n in NEW if n not in found]
++        _need(not missing, 'partial command-layer category set, missing ' + ','.join(missing))
++        d['cats'] = [found[n] for n in NEW]
++        d['cat_names'] = NEW
++    else:
++        missing = [n for n in OLD if n not in found]
++        _need(not missing, 'partial category set, missing ' + ','.join(missing))
++        d['cats'] = [found[n] for n in OLD]
++        d['cat_names'] = OLD
++    return d
++
++
++def _clock(path):
++    with open(path, newline='') as f:
++        rows = list(csv.DictReader(f))
++    _need(len(rows) >= 2, 'clock file has fewer than two rows')
++    parsed = []
++    for i, r in enumerate(rows):
++        try:
++            u = float(r['unix_ms'])
++            q = int(r['qpc'])
++            freq = int(r['qpc_freq'])
++        except (KeyError, ValueError) as e:
++            raise Refuse(f'clock row {i + 1} is malformed') from e
++        _need(math.isfinite(u), f'clock row {i + 1} UTC is not finite')
++        _need(freq > 0, 'QPC frequency is not positive')
++        parsed.append((u, q, freq))
++    freqs = {p[2] for p in parsed}
++    _need(len(freqs) == 1, 'QPC frequency is not constant')
++    _need(all(b[1] > a[1] for a, b in zip(parsed, parsed[1:])), 'QPC is not strictly increasing')
++    _need(all(b[0] >= a[0] for a, b in zip(parsed, parsed[1:])), 'clock UTC moved backwards')
++    return parsed
++
++
++def _qpc_at(rows, unix):
++    _need(rows[0][0] <= unix <= rows[-1][0], 'dump timestamp is outside the QPC/UTC clock')
++    for i in range(1, len(rows)):
++        u0, q0, _ = rows[i - 1]
++        u1, q1, _ = rows[i]
++        if u0 <= unix <= u1:
++            if u1 == u0:
++                return q0
++            return q0 + (q1 - q0) * (unix - u0) / (u1 - u0)
++    raise Refuse('dump timestamp is outside the QPC/UTC clock')
++
++
++def _frames(path):
++    rows = []
++    with open(path, errors='replace') as f:
++        for lineno, line in enumerate(f, 1):
++            if not line.strip():
++                continue
++            parts = line.split(',')
++            _need(len(parts) >= 3, f'frames.csv:{lineno} has fewer than 3 columns')
++            try:
++                u, wall, cpu = float(parts[0]), float(parts[1]), float(parts[2])
++            except ValueError as e:
++                raise Refuse(f'frames.csv:{lineno} is not numeric') from e
++            _need(math.isfinite(u) and math.isfinite(wall) and math.isfinite(cpu), f'frames.csv:{lineno} is not finite')
++            _need(wall >= 0 and cpu >= 0, f'frames.csv:{lineno} has a negative walk time')
++            _need(not rows or u > rows[-1][0], f'frames.csv:{lineno} UTC is not strictly increasing')
++            rows.append((u, wall, cpu))
++    return rows
++
++
++def _delta(d1, d0, key):
++    v = d1[key] - d0[key]
++    _need(v >= 0, f'{key} moved backwards')
++    return v
++
++
++def evaluate(pv, tag):
++    """Return one dict per segment. Raise Refuse when the capture is unusable."""
++    p = lambda ext: os.path.join(pv, tag + ext)
++    for ext in ('.live.json', '.err', '.frames.csv'):
++        _need(os.path.isfile(p(ext)), f'missing {tag}{ext}')
++    try:
++        live = json.load(open(p('.live.json'), encoding='utf-8-sig'))
++    except (OSError, json.JSONDecodeError) as e:
++        raise Refuse(f'live.json is malformed: {e}') from e
++    segs = live.get('segments') if isinstance(live, dict) else None
++    _need(isinstance(segs, list) and segs, 'live.json has no segments')
+     ds = dumps(p('.err'))
+-    frames = [list(map(float, l.split(','))) for l in open(p('.frames.csv')) if l.strip()]
++    _need(len(ds) >= 2, 'fewer than two walkacct dumps')
++    for a, b in zip(ds, ds[1:]):
++        _need(b['unix'] > a['unix'] and b['tsc'] > a['tsc'], 'dump timestamps are not strictly increasing')
++        _need(a['cat_names'] == b['cat_names'], 'category set changed in capture')
++        for k in PREFIX + OPTIONAL:
++            if k in a and k in b:
++                _need(b[k] >= a[k], f'{k} moved backwards in capture')
++        for name, ca, cb in zip(a['cat_names'], a['cats'], b['cats']):
++            _need(cb[0] >= ca[0] and cb[1] >= ca[1], f'{name} moved backwards in capture')
++    frames = _frames(p('.frames.csv'))
++    clock = _clock(p('.clk.csv')) if os.path.isfile(p('.clk.csv')) else None
+     res = []
+-    for s in live['segments']:
+-        d0 = next((d for d in ds if d['unix'] >= s['sample_start_ms']), None)
+-        d1 = next((d for d in reversed(ds) if d['unix'] <= s['sample_end_ms']), None)
+-        if not d0 or not d1 or d1['unix'] <= d0['unix']:
+-            res.append({'guest': [s['guest_start_ms'], s['guest_end_ms']], 'error': 'no dump pair inside'}); continue
+-        tpms = (d1['tsc'] - d0['tsc']) / (d1['unix'] - d0['unix'])
++    rates = []
++    for s in segs:
++        try:
++            u0 = float(s['sample_start_ms'])
++            u1 = float(s['sample_end_ms'])
++            g0 = int(s['guest_start_ms'])
++            g1 = int(s['guest_end_ms'])
++        except (KeyError, TypeError, ValueError) as e:
++            raise Refuse(f'segment is malformed: {e}') from e
++        _need(math.isfinite(u0) and math.isfinite(u1) and u1 > u0, f'guest {g0}-{g1}: sample window is empty or not finite')
++        inside = [d for d in ds if u0 <= d['unix'] <= u1]
++        _need(len(inside) >= 2, f'guest {g0}-{g1}: no dump pair inside the segment')
++        for a, b in zip(inside, inside[1:]):
++            _need(b['unix'] > a['unix'], f'guest {g0}-{g1}: dump UTC is not strictly increasing')
++            _need(b['tsc'] > a['tsc'], f'guest {g0}-{g1}: dump TSC is not strictly increasing')
++            for k in PREFIX:
++                if k == 'tsc':
++                    continue
++                _need(b[k] >= a[k], f'guest {g0}-{g1}: {k} moved backwards inside the window')
++            _need(a['cat_names'] == b['cat_names'], f'guest {g0}-{g1}: category set changed inside the window')
++        d0, d1 = inside[0], inside[-1]
++        span = d1['unix'] - d0['unix']
++        _need(span > 0, f'guest {g0}-{g1}: covered dump interval is empty')
++        tpms = (d1['tsc'] - d0['tsc']) / span
++        _need(TSC_PER_MS_MIN <= tpms <= TSC_PER_MS_MAX, f'guest {g0}-{g1}: TSC rate {tpms:.0f} ticks/ms is outside [{TSC_PER_MS_MIN:.0f}, {TSC_PER_MS_MAX:.0f}]')
++        if clock is not None:
++            q0 = _qpc_at(clock, d0['unix'])
++            q1 = _qpc_at(clock, d1['unix'])
++            _need(q1 > q0, f'guest {g0}-{g1}: QPC did not advance across the covered dumps')
++            qpc_s = (q1 - q0) / clock[0][2]
++            utc_s = span / 1000.0
++            tol = max(QPC_UTC_ABS_S, QPC_UTC_REL * utc_s)
++            _need(abs(qpc_s - utc_s) <= tol, f'guest {g0}-{g1}: QPC wall {qpc_s:.3f}s disagrees with UTC {utc_s:.3f}s by more than {tol:.3f}s')
+         fr = [r for r in frames if d0['unix'] < r[0] <= d1['unix']]
++        _need(fr, f'guest {g0}-{g1}: zero frames in the covered dump interval ({d0["unix"]:.3f}, {d1["unix"]:.3f}]')
+         n = len(fr)
+-        walk_ms = (d1['walk_ticks'] - d0['walk_ticks']) / tpms
+-        r = {'guest': [s['guest_start_ms'], s['guest_end_ms']], 'covered_unix': [d0['unix'], d1['unix']],
+-             'covered_s': (d1['unix'] - d0['unix']) / 1000, 'frames': n, 'walks': d1['walks'] - d0['walks'],
+-             'walk_ms_per_frame': walk_ms / n, 'framelog_walk_wall_ms_per_frame': sum(x[1] for x in fr) / n,
+-             'framelog_walk_cpu_ms_per_frame': sum(x[2] for x in fr) / n, 'other_calls': d1['other'] - d0['other'], 'cats': {}}
+-        tot = 0.0
+-        for c in CATS:
+-            t = (d1[c][0] - d0[c][0]) / tpms; tot += t
+-            r['cats'][c] = {'ms_per_frame': t / n, 'calls_per_frame': (d1[c][1] - d0[c][1]) / n}
+-        r['sum_cats_ms_per_frame'] = tot / n
+-        res.append(r)
++        walk_ticks = _delta(d1, d0, 'walk_ticks')
++        tick_sum = 0
++        cats = {}
++        for name, a, b in zip(d0['cat_names'], d0['cats'], d1['cats']):
++            dt = b[0] - a[0]
++            dc = b[1] - a[1]
++            _need(dt >= 0 and dc >= 0, f'guest {g0}-{g1}: {name} moved backwards')
++            tick_sum += dt
++            cats[name] = {'ms_per_frame': (dt / tpms) / n, 'calls_per_frame': dc / n, 'ticks': dt, 'calls': dc}
++        gap_ms = abs(tick_sum - walk_ticks) / tpms
++        _need(gap_ms <= TICK_SLACK_MS,
++              f'guest {g0}-{g1}: category ticks disagree with walk_ticks by {gap_ms:.3f} ms (slack {TICK_SLACK_MS:.0f} ms)')
++        walk_ms = (walk_ticks / tpms) / n
++        wall_ms = sum(r[1] for r in fr) / n
++        cpu_ms = sum(r[2] for r in fr) / n
++        outer_tol = max(OUTER_ABS_MS, OUTER_REL * wall_ms)
++        _need(abs(walk_ms - wall_ms) <= outer_tol,
++              f'guest {g0}-{g1}: walk {walk_ms:.3f} ms/frame disagrees with frame-log wall {wall_ms:.3f} by more than {outer_tol:.3f} ms')
++        row = {'guest': [g0, g1], 'covered_unix': [d0['unix'], d1['unix']], 'covered_s': span / 1000.0,
++               'frames': n, 'walks': _delta(d1, d0, 'walks'), 'tsc_per_ms': tpms,
++               'walk_ms_per_frame': walk_ms, 'framelog_walk_wall_ms_per_frame': wall_ms,
++               'framelog_walk_cpu_ms_per_frame': cpu_ms, 'other_calls': _delta(d1, d0, 'other'),
++               'sum_cats_ms_per_frame': (tick_sum / tpms) / n, 'cats': cats}
++        for k in OPTIONAL:
++            if k in d0 and k in d1:
++                row[k] = _delta(d1, d0, k)
++        res.append(row)
++        rates.append(tpms)
++    med = sorted(rates)[len(rates) // 2]
++    for row, rate in zip(res, rates):
++        _need(abs(rate - med) / med <= RATE_AGREE,
++              f"guest {row['guest'][0]}-{row['guest'][1]}: TSC rate disagrees with the capture median by more than {RATE_AGREE:.0%}")
++    return res
++
++
++def main():
++    ap = argparse.ArgumentParser()
++    ap.add_argument('pv')
++    ap.add_argument('tag')
++    ap.add_argument('--json')
++    a = ap.parse_args()
++    try:
++        res = evaluate(a.pv, a.tag)
++    except Refuse as e:
++        print(f'REFUSE {e}', file=sys.stderr)
++        return 1
+     if a.json:
+         json.dump(res, open(a.json, 'w'), indent=1)
+     for r in res:
+-        if 'error' in r:
+-            print(r['guest'], r['error']); continue
+-        print(f"guest {r['guest'][0]}-{r['guest'][1]} ms (covered {r['covered_s']:.1f} s, {r['frames']} frames, {r['walks'] / r['frames']:.1f} walks/frame): "
+-              f"walk {r['walk_ms_per_frame']:.2f} ms/f (frame log wall {r['framelog_walk_wall_ms_per_frame']:.2f}, CPU {r['framelog_walk_cpu_ms_per_frame']:.2f}); "
+-              f"categories sum {r['sum_cats_ms_per_frame']:.2f}")
+-        print('   ' + ', '.join(f"{c} {v['ms_per_frame']:.2f} ms ({v['calls_per_frame']:.0f})" for c, v in r['cats'].items()))
++        print(f"PASS guest {r['guest'][0]}-{r['guest'][1]} ms "
++              f"(covered {r['covered_s']:.3f} s, {r['frames']} frames, {r['walks'] / r['frames']:.2f} walks/frame): "
++              f"walk {r['walk_ms_per_frame']:.3f} ms/f, frame-log wall {r['framelog_walk_wall_ms_per_frame']:.3f}, "
++              f"categories {r['sum_cats_ms_per_frame']:.3f}, tsc {r['tsc_per_ms']:.0f}/ms")
++    return 0
+ 
+ 
+ if __name__ == '__main__':
+-    main()
++    sys.exit(main())
+diff --git a/scripts/diag/walkacct_rt_patch.py b/scripts/diag/walkacct_rt_patch.py
+new file mode 100644
+index 00000000..113a0c9e
+--- /dev/null
++++ b/scripts/diag/walkacct_rt_patch.py
+@@ -0,0 +1,90 @@
++r"""Copy-patch the FIFO walk (runtime libs/video/cellGcmSys.c) with command-layer accounting scopes.
++
++  walkacct_rt_patch.py <runtime cellGcmSys.c> <output .c>
++
++Writes a PRIVATE copy; the runtime file is only read. Every hook is a bare call statement behind GT5P_WALKACCT_RT
++(compiled out to ((void)0) without it, so the copy compiled without the macro must reproduce the production object:
++scripts/diag/walkacct_build.py checks that). Positions are chosen so that, WITH the macro, the walk function's PGO
++CFG hash is unchanged (its profile is kept; checked by the build): a call placed before a loop, or anywhere in the
++burst loop but its first statement, changed the hash in tests, so those hooks sit at the start of loop bodies.
++Hooks (src/gt5p_walkacct_core.h categories):
++  lock     before the SRW acquire in cellGcm_rsx_process_fifo; back to residual after it
++  residual top of every main-loop iteration (header fetch/decode, jumps/calls/returns, parks, unknown words)
++  flip     a flip word (0xFEADxxxx)
++  m_sync   each data word of a semaphore packet (0x64/0x68/0x6C)
++  packet   the fast path once per packet; the general (slow) body once per data word (same class, no clock read
++           after the first); data-less headers stay residual
++  burst    top of each multi-header burst iteration: the class of the header word about to be decoded (a header
++           that ends the burst is classified too, and its few instructions are charged to that class until the
++           main loop's next residual switch)
++  tail     after the main loop (watchdogs, publication, lock release)
++Each anchor must occur exactly once in the source, else nothing is written.
++"""
++import hashlib
++import sys
++
++DECL = """#ifdef GT5P_WALKACCT_RT
++#include "gt5p_walkacct_core.h"
++void gt5p_wa_sw(int cat);
++void gt5p_wa_pkt(u32 type, u32 subch, u32 method, u32 count);
++void gt5p_wa_hdrp(const void* header);
++#define WA_SW(c) gt5p_wa_sw(c)
++#define WA_PKT(t, s, m, n) gt5p_wa_pkt((t), (s), (m), (n))
++#define WA_HDRP(p) gt5p_wa_hdrp(p)
++#else
++#define WA_SW(c) ((void)0)
++#define WA_PKT(t, s, m, n) ((void)0)
++#define WA_HDRP(p) ((void)0)
++#endif
++"""
++
++# (name, anchor, replacement); the anchor's text is kept verbatim inside the replacement.
++EDITS = [
++    ('decl', 'static void gcm_rsx_process_fifo_unlocked(void);\n',
++     DECL + 'static void gcm_rsx_process_fifo_unlocked(void);\n'),
++    ('lock', '    AcquireSRWLockExclusive(&s_gcm_fifo_lock);\n    gcm_rsx_process_fifo_unlocked();\n',
++     '    WA_SW(WA_LOCK);\n    AcquireSRWLockExclusive(&s_gcm_fifo_lock);\n    WA_SW(WA_RESIDUAL);\n    gcm_rsx_process_fifo_unlocked();\n'),
++    ('residual', '    while (s_fifo_getoff != put && budget-- > 0) {\n        u32 ea = gcm_io2ea(s_fifo_getoff);\n',
++     '    while (s_fifo_getoff != put && budget-- > 0) {\n        WA_SW(WA_RESIDUAL);\n        u32 ea = gcm_io2ea(s_fifo_getoff);\n'),
++    ('flip', '        if ((w & 0xFFFF0000u) == 0xFEAD0000u) {\n',
++     '        if ((w & 0xFFFF0000u) == 0xFEAD0000u) {\n            WA_SW(WA_FLIP);\n'),
++    ('sync', '                int sem_blocked = 0;\n                for (u32 i = 0; i < count; i++) {\n',
++     '                int sem_blocked = 0;\n                for (u32 i = 0; i < count; i++) {\n                    WA_SW(WA_M_SYNC);\n'),
++    ('fast', '              if (fast && count && !report && (subch == 0 || (subch == 1 && !s1_2d_fast))) {\n',
++     '              if (fast && count && !report && (subch == 0 || (subch == 1 && !s1_2d_fast))) {\n                  WA_PKT(type, subch, method, count);\n'),
++    ('burst', '                            while (s_fifo_getoff + 4u <= lim && budget > 0) {\n',
++     '                            while (s_fifo_getoff + 4u <= lim && budget > 0) {\n                                WA_HDRP(vm_base + cur_ea);\n'),
++    ('slow', '            for (u32 i = 0; i < count; i++) {\n                u32 dea = gcm_io2ea(s_fifo_getoff + 4 + i * 4);\n'
++             '                if (!dea) break;\n                u32 m = (type == 0) ? method + i * 4 : method;\n'
++             '                /* GCM_SET_USER_COMMAND',
++     '            for (u32 i = 0; i < count; i++) {\n                WA_PKT(type, subch, method, count);\n'
++     '                u32 dea = gcm_io2ea(s_fifo_getoff + 4 + i * 4);\n'
++     '                if (!dea) break;\n                u32 m = (type == 0) ? method + i * 4 : method;\n'
++     '                /* GCM_SET_USER_COMMAND'),
++    ('tail', '        s_fifo_getoff += 4;                    /* unknown word: skip */\n    }\n',
++     '        s_fifo_getoff += 4;                    /* unknown word: skip */\n    }\n    WA_SW(WA_TAIL);\n'),
++]
++
++
++def patch(text):
++    crlf = '\r\n' in text
++    s = text.replace('\r\n', '\n')
++    for name, a, r in EDITS:
++        n = s.count(a)
++        if n != 1:
++            raise SystemExit(f'anchor {name!r} found {n} times (need exactly 1); nothing written')
++        s = s.replace(a, r)
++    return s.replace('\n', '\r\n') if crlf else s
++
++
++def main():
++    src, dst = sys.argv[1], sys.argv[2]
++    raw = open(src, 'rb').read()
++    out = patch(raw.decode('utf-8')).encode('utf-8')
++    open(dst, 'wb').write(out)
++    print(f'patched {len(EDITS)} sites; source sha256 {hashlib.sha256(raw).hexdigest().upper()}, '
++          f'copy sha256 {hashlib.sha256(out).hexdigest().upper()}')
++
++
++if __name__ == '__main__':
++    main()
+diff --git a/scripts/diag/walkacct_set.py b/scripts/diag/walkacct_set.py
+new file mode 100644
+index 00000000..8d8cfed5
+--- /dev/null
++++ b/scripts/diag/walkacct_set.py
+@@ -0,0 +1,169 @@
++"""One excluded warmup, then cache-matched live Monza control/observe/control.
++
++No launch without --execute. Each arm uses one unchanged exe path and its own
++owned cache. The warmup starts empty; the user's cache is never read. PRE/POST
++gates and live clock validation run for every arm. Stop on first failure, no
++retry. This measures accounting and observer cost, not an optimization gain.
++Driver/disk caches and the variable opponent field remain uncontrolled.
++"""
++import argparse
++import json
++from pathlib import Path
++import re
++import subprocess
++import sys
++
++import walkacct_cache_run as cache
++import cwake_live
++import walkacct_read
++
++ROOT = Path(__file__).resolve().parents[2]
++CANDIDATE_SHA = '007FB68DEFCF888E9CB80F8B5CA59CA143C7874AED37C0A7ECA46F71657E3720'
++CLOCK_SHA = 'A3191E9890343380AE09A3CA3B0E5BAF1D11EC938B52CDC957ACF13BD732BC6A'
++
++
++def observer_check(err, observe):
++    lines = [s for s in err.splitlines() if s.startswith('[walkacct]')]
++    if not observe:
++        cache._need(not lines, 'accounting active in control')
++        return
++    cache._need(lines.count('[walkacct] on') == 1, 'observer not enabled exactly once')
++    cache._need(sum(s.startswith('[walkacct] wrapped backend table ') for s in lines) == 1,
++                'backend wrapping missing or repeated')
++    cache._need(not any('invalid' in s for s in lines), 'observer invalid switch')
++
++
++def check_identity(plan):
++    cache._need(cache.exe_record(plan['exe']['path']) == plan['exe'], 'exe identity or timestamp changed')
++    cache._need(cache.exe_record(plan['map']['path']) == plan['map'], 'map identity changed')
++    cache._need(cache._sha256(plan['clock']) == CLOCK_SHA, 'clock helper changed')
++    cache._need(cache._sha256(plan['fixture']) == plan['fixture_sha256'], 'fixture manifest changed')
++    for p, expected in plan['dlls'].items():
++        cache._need(cache._sha256(p) == expected, f'paired DLL changed: {p}')
++    for p, expected in plan['scripts'].items():
++        cache._need(cache._sha256(p) == expected, f'runner/reader changed: {p}')
++
++
++def sequence(arm, prepare, identity, record):
++    """Dependency injection lets tests verify stop-before-next-arm behavior."""
++    identity()
++    record('warmup', 'starting')
++    arm('warmup', None, False)
++    record('warmup', 'valid')
++    arms = prepare()
++    cache._need(len(arms) == 3, 'expected exactly three measured arms')
++    for name, item in zip(('c1', 'o1', 'c2'), arms):
++        identity()
++        record(name, 'starting')
++        arm(name, item, name == 'o1')  # A failure propagates before any subsequent arm.
++        record(name, 'valid')
++
++
++def run(plan):
++    pv = ROOT / 'scratch' / 'pv'
++    work = Path(plan['work'])
++    cache.create_seed(work)
++    seed = cache.create_seed(work / 'seed')
++    (work / 'predeclared.json').write_text(json.dumps(plan, indent=2), encoding='utf-8')
++    results = {}
++
++    def record(name, status):
++        with (work / 'events.jsonl').open('a', encoding='utf-8') as f:
++            f.write(json.dumps({'arm': name, 'status': status}) + '\n')
++
++    def arm(name, item, observe):
++        path = seed if item is None else Path(item['dir'])
++        if item is not None:
++            cache._need(cache._tree_hashes(path) == item['snapshot_sha256'], 'arm cache changed before launch')
++        tag = plan['stem'] + '-' + name
++        cmd = ['powershell', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File',
++               str(ROOT / 'scripts' / 'diag' / 'walkacct_arm.ps1'), '-Tag', tag,
++               '-RunStem', plan['stem'], '-Exe', plan['exe']['path'], '-ExeSha256', plan['exe']['sha256'],
++               '-CacheDir', str(path), '-Python', sys.executable, '-Fixture', plan['fixture'],
++               '-ClockTool', plan['clock'], '-ClockSha256', CLOCK_SHA, '-Observe', str(int(observe))]
++        subprocess.run(cmd, cwd=ROOT, check=True)
++        result = cwake_live.validate(pv, tag, 'off', pv / (plan['stem'] + '-host.jsonl'),
++                                     pv / (plan['stem'] + '-mem.jsonl'))
++        observer_check((pv / (tag + '.err')).read_text(errors='replace'), observe)
++        (pv / (tag + '.live.json')).write_text(json.dumps(result, indent=2), encoding='utf-8')
++        if observe:
++            rows = walkacct_read.evaluate(pv, tag)
++            cache._need(all(set(row['cats']) == set(walkacct_read.NEW) for row in rows),
++                        'command-layer categories absent')
++            cache._need(all(row['cats']['lock']['calls'] > 0 and
++                            sum(v['calls'] for k, v in row['cats'].items() if k.startswith('m_')) > 0
++                            for row in rows), 'command-layer accounting did not activate')
++            (pv / (tag + '.accounting.json')).write_text(json.dumps(rows, indent=2), encoding='utf-8')
++        check_identity(plan)
++        results[name] = result
++        (work / 'results.json').write_text(json.dumps(results, indent=2), encoding='utf-8')
++
++    def prepare():
++        ready = cache.build_plan(plan['exe']['path'], seed, work / 'arms', [{}, {'GT5P_WALKACCT': '1'}, {}])
++        ready['seed_warmup_verified'] = True
++        (work / 'cache-plan.json').write_text(json.dumps(ready, indent=2), encoding='utf-8')
++        return ready['arms']
++
++    try:
++        sequence(arm, prepare, lambda: check_identity(plan), record)
++    except Exception as e:
++        record('set', 'STOPPED: ' + str(e))
++        raise
++    record('set', 'complete')
++
++
++def make_plan(a):
++    cache._need(re.fullmatch(r'[A-Za-z0-9_-]+', a.stem), 'invalid run stem')
++    exe = Path(a.exe).resolve()
++    rec = json.loads((exe.parent / 'build.json').read_text(encoding='utf-8-sig'))
++    cache._need(rec.get('candidate_exe_sha256') == CANDIDATE_SHA, 'wrong reference candidate')
++    cache._need(all(rec.get(k) is True for k in
++                    ('provenance_present_obj_identical', 'rt_gate_a_identical', 'rt_gate_b_identical')),
++                'missing provenance gate')
++    cache._need(rec.get('rt_profile_warnings_new') == [], 'new instrumentation profile warnings')
++    info, map_info = cache.exe_record(exe), cache.exe_record(exe.with_suffix('.map'))
++    cache._need(info['sha256'] == rec['exe_sha256'] and map_info['sha256'] == rec['map_sha256'],
++                'exe/map differs from build record')
++    cache._need(cache._sha256(a.clock) == CLOCK_SHA, 'wrong clock helper')
++    fixture = Path(a.fixture).resolve()
++    cache._need(fixture.is_file(), 'fixture missing')
++    pv = ROOT / 'scratch' / 'pv'
++    cache._need(not list(pv.glob(a.stem + '-*')), 'run stem already has evidence')
++    work = Path(a.work).resolve()
++    cache._need(work.drive.upper() == 'D:', 'this runner checks cache-drive space on D: only')
++    cache._need(not work.exists() and not cache._is_user_cache(work), 'work path exists or overlaps user cache')
++    cache._need(not cache._overlap(work, exe.parent), 'work overlaps build')
++    scripts = [ROOT / 'scripts' / 'diag' / n for n in
++               ('walkacct_set.py', 'walkacct_arm.ps1', 'walkacct_cache_run.py', 'walkacct_read.py',
++                'cwake_live.py', 'cwake_validate.py', 'thread_poll.ps1')]
++    scripts += [ROOT / 'scripts' / 'test' / n for n in ('gt5boot.ps1', 'gt5replay.ps1', 'milestone.ps1')]
++    dlls = [exe.parent / n for n in ('dxcompiler.dll', 'dxil.dll')]
++    return {'stem': a.stem, 'work': str(work), 'exe': info, 'map': map_info,
++            'clock': str(Path(a.clock).resolve()), 'fixture': str(fixture),
++            'fixture_sha256': cache._sha256(fixture), 'scripts': {str(p): cache._sha256(p) for p in scripts},
++            'dlls': {str(p): cache._sha256(p) for p in dlls},
++            'order': ['warmup (excluded)', 'c1', 'o1', 'c2'], 'guest_windows_ms': cache.GUEST_WINDOWS_MS,
++            'cpu_limit_percent': 18, 'free_commit_min_gib': 8, 'free_disk_min_gib': 15,
++            'retries': 0, 'stop_first_invalid': True, 'purpose': 'exclusive accounting and observer perturbation',
++            'driver_cache': 'uncontrolled', 'opponents': 'variable; report all windows without proxy exclusions'}
++
++
++def main():
++    p = argparse.ArgumentParser(description=__doc__)
++    p.add_argument('--execute', action='store_true')
++    p.add_argument('--exe', required=True)
++    p.add_argument('--work', required=True)
++    p.add_argument('--stem', required=True)
++    p.add_argument('--fixture', default=r'D:\pt5-replay-session\monza-v104.json')
++    p.add_argument('--clock', default=r'D:\pt5-cwake-live136\ext_clock.exe')
++    a = p.parse_args()
++    plan = make_plan(a)
++    if not a.execute:
++        print(json.dumps(plan, indent=2))
++        print('CHECK ONLY: no launch, cache creation, fixture restore or gate sampling')
++        return
++    run(plan)
++
++
++if __name__ == '__main__':
++    main()
+diff --git a/scripts/test/walkacct.py b/scripts/test/walkacct.py
+index c034333b..efc72b20 100644
+--- a/scripts/test/walkacct.py
++++ b/scripts/test/walkacct.py
+@@ -1,6 +1,9 @@
+ r"""Checks of the FIFO walk accounting (src/gt5p_walkacct_core.h, src/gt5p_walkacct.cpp).
+ 
+-  walkacct.py <private build dir, e.g. D:\pt5-walkacct143b>
++  walkacct.py [private build dir]
++
++The private build dir is optional. Without it, the backend harness compiles src/gt5p_walkacct.cpp.
++Either way the command-layer checks compile the production FIFO and rsx_process_method_run.
+ 
+ A. Core, synthetic timestamps: 20,000 random walks with random nested enter/leave sequences; per walk the
+    categories sum exactly to the walk interval, each category's time is its own time minus its children's, time
+@@ -25,7 +28,9 @@ HERE = os.path.dirname(os.path.abspath(__file__))
+ ROOT = os.path.dirname(os.path.dirname(HERE))
+ CLANG = r'C:\Program Files\LLVM\bin\clang-cl.exe'
+ VCVARS = r'C:\Program Files\Microsoft Visual Studio\2022\Community\VC\Auxiliary\Build\vcvars64.bat'
+-RT = os.path.join(ROOT, 'scratch', 'runtime')
++# This worktree has no scratch/runtime. The production headers stay read-only in the v0.3.4 checkout.
++RUNTIME = os.environ.get('WALKACCT_RUNTIME') or os.path.join(
++    r'C:\Users\GGPC\.t3\worktrees\GT5-work\v0.3.4', 'scratch', 'runtime')
+ 
+ CORE = r'''
+ #include <stdio.h>
+@@ -54,7 +59,32 @@ int main() {
+         uint64_t sum = 0; for (int k = 1; k < WA_N; k++) { uint64_t d = a.ticks[k] - before[k]; sum += d; if (d != own[k]) fails++; }
+         if (sum != t - b || a.walk_ticks - wt0 != t - b || a.depth != 0 || a.ticks[WA_OUTSIDE] != 0) fails++;
+     }
+-    printf("%s core: 20000 nested walks, exact exclusive partition and conservation\n", fails ? "FAIL" : "PASS");
++    /* Command-layer scopes. Same category does not read a clock. Nested and outside switches are refused. */
++    {
++        WaAcct b = {};
++        if (wa_scope_check(&b, WA_LOCK) != -1) fails++;
++        wa_scope(&b, WA_LOCK, 0);
++        if (b.refused != 1 || b.ticks[WA_LOCK] != 0) fails++;
++        wa_walk_begin(&b, 100);
++        if (wa_scope_check(&b, WA_RESIDUAL) != 0) fails++;
++        uint64_t rt = b.ticks[WA_RESIDUAL];
++        wa_scope_apply(&b, WA_RESIDUAL, 0, 999999);
++        if (b.ticks[WA_RESIDUAL] != rt || b.calls[WA_RESIDUAL] != 1 || b.cur != WA_RESIDUAL) fails++;
++        wa_scope(&b, WA_LOCK, 140);
++        if (b.ticks[WA_RESIDUAL] != 40 || b.cur != WA_LOCK) fails++;
++        int prev = wa_enter(&b, WA_DRAW_IX, 150);
++        if (wa_scope_check(&b, WA_M_TEX) != -1) fails++;
++        wa_scope(&b, WA_M_TEX, 150);
++        if (b.refused != 2 || b.ticks[WA_M_TEX] != 0 || b.cur != WA_DRAW_IX) fails++;
++        wa_leave(&b, prev, 180);
++        wa_walk_end(&b, 200);
++        uint64_t sum = 0; for (int k = 1; k < WA_N; k++) sum += b.ticks[k];
++        if (sum != 100 || b.walk_ticks != 100 || b.depth != 0 || b.ticks[WA_OUTSIDE] != 0) fails++;
++        if (b.ticks[WA_LOCK] != 30 || b.ticks[WA_DRAW_IX] != 30 || b.ticks[WA_RESIDUAL] != 40) fails++;
++        wa_walk_begin(&b, 300); wa_walk_end(&b, 310);
++        if (b.depth != 0 || b.cur != WA_OUTSIDE || b.walk_ticks != 110) fails++;
++    }
++    printf("%s core: 20000 nested walks plus command-layer scope rules, exact exclusive partition\n", fails ? "FAIL" : "PASS");
+     return fails != 0;
+ }
+ '''
+@@ -109,9 +139,103 @@ def vcenv():
+     return e
+ 
+ 
++def fifo_checks(env, d):
++    """Compile the patched production walker and run it. Returns the number of failed checks."""
++    rt = RUNTIME
++    patch = os.path.join(ROOT, 'scripts', 'diag', 'walkacct_rt_patch.py')
++    src_c = os.path.join(rt, 'libs', 'video', 'cellGcmSys.c')
++    patched = os.path.join(d, 'cellGcmSys.c')
++    r = subprocess.run([sys.executable, patch, src_c, patched], capture_output=True, text=True)
++    if r.returncode:
++        print(r.stdout, r.stderr); return 1
++    text = open(patched, encoding='utf-8').read()
++    fails = 0
++
++    def check(n, ok):
++        nonlocal fails
++        print(('PASS ' if ok else 'FAIL ') + n); fails += not ok
++    check('patched source still assigns g_spu_put_hook', text.count('g_spu_put_hook = gcm_note_spu_put') == 1)
++    burst = text.split('while (s_fifo_getoff + 4u <= lim && budget > 0) {', 1)[1]
++    check('burst hook is the first statement of the burst body', burst.lstrip().startswith('WA_HDRP('))
++    check('hooks are bare calls', 'return WA_' not in text and 'WA_SW' in text)
++    fifo_inc = [f'-I{os.path.join(ROOT, "src")}', f'-I{rt}\\include', f'-I{rt}\\runtime', f'-I{rt}\\libs\\video']
++    objs = []
++    units = [
++        ('gcm', [CLANG, '/nologo', '/O2', '-MD', '/std:c11', '/D_CRT_SECURE_NO_WARNINGS', '-DGT5P_WALKACCT_RT', *fifo_inc,
++                 '/c', patched, f'/Fo{os.path.join(d, "cellGcmSys.obj")}']),
++        ('rsx', [CLANG, '/nologo', '/O2', '-MD', '/std:c11', '/D_CRT_SECURE_NO_WARNINGS', *fifo_inc,
++                 '/c', os.path.join(rt, 'libs', 'video', 'rsx_commands.c'), f'/Fo{os.path.join(d, "rsx_commands.obj")}']),
++        ('wa', [CLANG, '/nologo', '/O2', '-MD', '/EHsc', '/std:c++20', '/D_CRT_SECURE_NO_WARNINGS', *fifo_inc,
++                '/c', os.path.join(ROOT, 'src', 'gt5p_walkacct.cpp'), f'/Fo{os.path.join(d, "gt5p_walkacct.cpp.obj")}']),
++        ('sup', [CLANG, '/nologo', '/O2', '-MD', '/std:c11', '/c', os.path.join(HERE, 'walkacct_support.c'),
++                 f'/Fo{os.path.join(d, "support.obj")}']),
++        ('main', [CLANG, '/nologo', '/O2', '-MD', '/EHsc', '/std:c++20', '/D_CRT_SECURE_NO_WARNINGS', *fifo_inc,
++                  '/c', os.path.join(HERE, 'walkacct_fifo.cpp'), f'/Fo{os.path.join(d, "fifo.obj")}']),
++    ]
++    for name, cmd in units:
++        c = subprocess.run(cmd, env=env, capture_output=True, text=True)
++        produced = [x[3:] for x in cmd if x.startswith('/Fo')][0]
++        if c.returncode or not os.path.exists(produced):
++            print(name, c.stdout[-2000:], c.stderr[-2000:]); return fails + 1
++        objs.append(produced)
++    exe = os.path.join(d, 'fifo.exe')
++    link = subprocess.run([CLANG, '/nologo', '/O2', '-MD', *objs, f'/Fe{exe}', '/link', '/INCREMENTAL:NO'],
++                          env=env, capture_output=True, text=True)
++    if not os.path.exists(exe):
++        print(link.stdout[-2000:], link.stderr[-2000:]); return fails + 1
++
++    def run(extra):
++        e = dict(env); e.update(extra)
++        for k in list(e):
++            if k.startswith(('GT5P_', 'RSX_', 'GCM_')) and k not in extra:
++                del e[k]
++        q = subprocess.run([exe], env=e, capture_output=True, text=True, timeout=60)
++        return q.returncode, q.stdout, q.stderr
++
++    def accounting(se, slow):
++        lines = [l for l in se.splitlines() if l.startswith('[walkacct] unix_ms')]
++        if not lines:
++            check('dump produced', False); return
++        last = lines[-1]
++        cats = dict((m.group(1), (int(m.group(2)), int(m.group(3)))) for m in re.finditer(
++            r'(?<![A-Za-z0-9_])([a-z_]+) (\d+) (\d+)', last))
++        kv = dict(re.findall(r'(?<![A-Za-z0-9_])([a-z_]+) (\d+)', last))
++        names = ('residual', 'draw_ix', 'draw_arr', 'draw_imm', 'clear', 'state', 'tex', 'frame',
++                 'lock', 'flip', 'tail', 'm_xconst', 'm_xprog', 'm_draw', 'm_vtxarr', 'm_vtximm',
++                 'm_tex', 'm_frag', 'm_surf', 'm_sync', 'm_report', 'm_subch', 'm_state')
++        total = sum(cats[n][0] for n in names)
++        walks = int(kv['walks']); ticks = int(kv['walk_ticks'])
++        check(f'exclusive sum equals walk_ticks ({total} vs {ticks})', total == ticks and ticks > 0)
++        check('lock once per walk, tail skips only the two early returns',
++              cats['lock'][1] == walks and cats['tail'][1] == walks - 2 and walks > 2)
++        check('flip marker counted', cats['flip'][1] >= 1)
++        check('method packets counted', cats['m_sync'][1] >= 3)
++        check('draw class matches the path', cats['m_draw'][1] == (3 if slow else 2))
++        check('outside-walk and nested command switches were refused', int(kv.get('refused', '0')) >= 1)
++        check('other thread did not enter the owner categories', int(kv.get('cmd_other', '0')) > 0)
++
++    rc, so, se = run({})
++    check('disabled (unset): production FIFO still runs, observer silent',
++          rc == 0 and 'RESULT fail=0' in so and '[walkacct]' not in se
++          and 'PASS rsx_process_method_run' in so and 'PASS cellGcmInit still installs' in so)
++    rc, so, se = run({'GT5P_WALKACCT': '0'})
++    check('GT5P_WALKACCT=0 stays off', rc == 0 and '[walkacct]' not in se and 'invalid' not in se)
++    rc, so, se = run({'GT5P_WALKACCT': '2'})
++    check('invalid switch refused and the FIFO still runs', rc == 0 and 'invalid, off' in se and 'RESULT fail=0' in so)
++    rc, so, se = run({'GT5P_WALKACCT': '1', 'GT5P_WALKACCT_MS': '100'})
++    print(so)
++    check('fast path process exit', rc == 0)
++    accounting(se, slow=False)
++    rc, so, se = run({'GT5P_WALKACCT': '1', 'GT5P_WALKACCT_MS': '100', 'GCM_WALK_FAST': '0', 'GCM_FIFO_BURST': '0'})
++    print(so)
++    check('slow path process exit', rc == 0)
++    accounting(se, slow=True)
++    return fails
++
++
+ def main():
+-    pdir = sys.argv[1]
+-    d = tempfile.mkdtemp(prefix='walkacct-', dir=os.path.join(ROOT, 'scratch'))
++    pdir = sys.argv[1] if len(sys.argv) > 1 else ''
++    d = tempfile.mkdtemp(prefix='walkacct-')
+     env = vcenv()
+     for k in list(env):
+         if k.startswith(('GT5P_', 'RSX_')):
+@@ -121,9 +245,11 @@ def main():
+     def check(n, ok):
+         nonlocal fails
+         print(('PASS ' if ok else 'FAIL ') + n); fails += not ok
+-    inc = [f'-I{os.path.join(ROOT, "src")}', f'-I{RT}\\include', f'-I{RT}\\libs\\video']
++    core_inc = [f'-I{os.path.join(ROOT, "src")}']
++    # rsx_commands.h lives in the private runtime. The core unit does not include it.
++    harn_inc = [f'-I{os.path.join(ROOT, "src")}', f'-I{RUNTIME}\\include', f'-I{RUNTIME}\\libs\\video']
+ 
+-    def build(name, srcs):
++    def build(name, srcs, inc):
+         exe = os.path.join(d, name + '.exe')
+         r = subprocess.run([CLANG, '/nologo', '/O2', '-MD', '/EHsc', '-std:c++20', '/D_CRT_SECURE_NO_WARNINGS', *inc, *srcs,
+                             f'/Fe{exe}', f'/Fo{d}\\', '/link', '/INCREMENTAL:NO'], env=env, capture_output=True, text=True)
+@@ -132,10 +258,11 @@ def main():
+         return exe
+     try:
+         src = os.path.join(d, 'core.cpp'); open(src, 'w').write(CORE)
+-        p = subprocess.run([build('core', [src])], env=env, capture_output=True, text=True, timeout=120)
++        p = subprocess.run([build('core', [src], core_inc)], env=env, capture_output=True, text=True, timeout=120)
+         print(p.stdout.strip()); fails += p.returncode != 0
+         hsrc = os.path.join(d, 'harn.cpp'); open(hsrc, 'w').write(HARN)
+-        hexe = build('harn', [hsrc, os.path.join(pdir, 'gt5p_walkacct.cpp.obj')])
++        wa_src = os.path.join(pdir, 'gt5p_walkacct.cpp.obj') if pdir else os.path.join(ROOT, 'src', 'gt5p_walkacct.cpp')
++        hexe = build('harn', [hsrc, wa_src], harn_inc)
+ 
+         def run(envs):
+             e = dict(env); e.update(envs)
+@@ -147,8 +274,8 @@ def main():
+         check('invalid switch refused, off', 'invalid, off' in se and 'wrapped 0' in so)
+         rc, so, se = run({'GT5P_WALKACCT': '1', 'GT5P_WALKACCT_MS': '200'})
+         last = [l for l in se.splitlines() if l.startswith('[walkacct] unix_ms')][-1]
+-        kv = dict(re.findall(r' ([a-z_]+) (\d+)', last))
+-        cats = dict((m.group(1), (int(m.group(2)), int(m.group(3)))) for m in re.finditer(r' (residual|draw_ix|draw_arr|draw_imm|clear|state|tex|frame) (\d+) (\d+)', last))
++        kv = dict(re.findall(r'(?<![A-Za-z0-9_])([a-z_]+) (\d+)', last))
++        cats = dict((m.group(1), (int(m.group(2)), int(m.group(3)))) for m in re.finditer(r'(?<![A-Za-z0-9_])([a-z_]+) (\d+) (\d+)', last))
+         total = sum(t for t, _ in cats.values())
+         check('on: table wrapped once, NULL entries kept, every original reached', 'wrapped 1 null_kept 1' in so and se.count('wrapped backend table') == 1
+               and 'orig_calls 2500' in so)
+@@ -161,6 +288,7 @@ def main():
+         check(f"calls counted per category (walks {kv.get('walks')}, draw_ix {cats['draw_ix'][1]}, clear {cats['clear'][1]})",
+               kv.get('walks') == '400' and cats['draw_ix'][1] == 400 and cats['clear'][1] == 400 and cats['draw_arr'][1] == 400)
+         check(f"walker calls outside a walk and other-thread calls only counted (other {kv.get('other')})", kv.get('other') == '500')
++        fails += fifo_checks(env, d)
+     finally:
+         shutil.rmtree(d, ignore_errors=True)
+     if fails:
+diff --git a/scripts/test/walkacct_cache.py b/scripts/test/walkacct_cache.py
+new file mode 100644
+index 00000000..e1d00867
+--- /dev/null
++++ b/scripts/test/walkacct_cache.py
+@@ -0,0 +1,137 @@
++r"""Cache-runner gates. Temp directories only; nothing is launched and the user cache is not opened."""
++import os
++import shutil
++import sys
++import tempfile
++from pathlib import Path
++from unittest.mock import patch
++
++HERE = os.path.dirname(os.path.abspath(__file__))
++sys.path.insert(0, os.path.join(HERE, '..', 'diag'))
++import walkacct_cache_run as C  # noqa: E402
++
++SRC = open(os.path.join(HERE, '..', 'diag', 'walkacct_cache_run.py'), encoding='utf-8').read()
++
++
++def main():
++    fails = 0
++
++    def check(name, ok):
++        nonlocal fails
++        print(('PASS ' if ok else 'FAIL ') + name)
++        fails += not ok
++
++    check('runner source does not kill processes or retouch the exe',
++          'taskkill' not in SRC and 'SetFileTime' not in SRC and 'os.kill' not in SRC and 'os.utime' not in SRC)
++    try:
++        C.one_profiler({'RSX_REPLAYPROF': '1', 'GT5P_WALKACCT': '1'})
++        check('two profilers refused', False)
++    except C.Refuse:
++        check('two profilers refused', True)
++    check('observer alone is the one profiler', C.one_profiler({'GT5P_WALKACCT': '1'}) == 'GT5P_WALKACCT')
++    check('a control arm can carry no profiler', C.one_profiler({}) is None)
++    try:
++        C.host_gates(19, 1, 20, {'C:\\': 40})
++        check('PRE above 18 refused', False)
++    except C.Refuse:
++        check('PRE above 18 refused', True)
++    try:
++        C.host_gates(1, 1, 7, {'C:\\': 40})
++        check('commit below 8 GiB refused', False)
++    except C.Refuse:
++        check('commit below 8 GiB refused', True)
++    try:
++        C.host_gates(1, 1, 20, {'D:\\': 14})
++        check('disk below 15 GiB refused', False)
++    except C.Refuse:
++        check('disk below 15 GiB refused', True)
++    C.host_gates(0, 18, 8, {'C:\\': 15})
++    check('gates accept the stated boundaries', True)
++    note = C.scene_proxy(2330, 580)
++    check('scene proxy is a heuristic and does not discard a window', note['discards_window'] is False and note['opponents_variable'] is True)
++    check('middle-window draws are not required to hit the opening band', C.scene_proxy(1800, 900)['discards_window'] is False)
++
++    d = tempfile.mkdtemp(prefix='walkacct-cache-')
++    try:
++        seed = os.path.join(d, 'seed')
++        C.create_seed(seed)
++        blob = os.path.join(seed, 'fp-lookup-gt5-v1-0123456789abcdef.bin')
++        open(blob, 'wb').write(b'warmup-seed-bytes')
++        open(os.path.join(seed, 'blob.bin'), 'wb').write(b'pipeline-bytes')
++        exe = os.path.join(d, 'gt5.exe')
++        open(exe, 'wb').write(b'not-a-real-exe')
++        before = os.stat(exe).st_mtime_ns
++        plan = C.build_plan(exe, seed, os.path.join(d, 'arms'), [{'GT5P_WALKACCT': '1'}, {}])
++        check('two arms, no retries, warmup not scored, same exe',
++              plan['retries'] == 0 and plan['stop_first_invalid'] and plan['kill_user_apps'] is False
++              and plan['warmup_scored'] is False and len(plan['arms']) == 2
++              and plan['arms'][0]['exe'] == plan['arms'][1]['exe'] == exe
++              and plan['guest_windows_ms'] == list(C.GUEST_WINDOWS_MS))
++        check('exe bytes and mtime were not changed', os.stat(exe).st_mtime_ns == before and os.path.getsize(exe) == len(b'not-a-real-exe'))
++        check('arm snapshot matches the seed', plan['arms'][0]['snapshot_sha256'] == plan['seed_sha256'])
++        removed = C.cold_strip_lookup(plan['arms'][0]['dir'])
++        check('cold arm deletes only its own lookup file', removed.endswith('.bin') and not os.path.exists(os.path.join(plan['arms'][0]['dir'], os.path.basename(blob))))
++        check('seed lookup is still there', os.path.exists(blob))
++        try:
++            unmarked = os.path.join(d, 'unmarked')
++            os.makedirs(unmarked)
++            C.cold_strip_lookup(unmarked)
++            check('unmarked directory is not stripped', False)
++        except C.Refuse:
++            check('unmarked directory is not stripped', True)
++        try:
++            C.snapshot(seed, os.path.join(seed, 'recursive'))
++            check('copy into own source refused', False)
++        except C.Refuse:
++            check('copy into own source refused', not os.path.exists(os.path.join(seed, 'recursive')))
++        try:
++            C.host_gates(1, 1, float('inf'), {'D:\\': 30})
++            check('nonfinite free commit refused', False)
++        except C.Refuse:
++            check('nonfinite free commit refused', True)
++        try:
++            C.build_plan(exe, seed, os.path.join(d, 'invalid-arms'), [{'RSX_DRAWPROF': '1', 'GT5P_WALKACCT': '1'}])
++            check('invalid plan refused before directory creation', False)
++        except C.Refuse:
++            check('invalid plan refused before directory creation', not os.path.exists(os.path.join(d, 'invalid-arms')))
++        try:
++            empty = C.create_seed(os.path.join(d, 'empty'))
++            C.build_plan(exe, empty, os.path.join(d, 'empty-arms'), [{}])
++            check('empty warmup seed refused', False)
++        except C.Refuse:
++            check('empty warmup seed refused', not os.path.exists(os.path.join(d, 'empty-arms')))
++        # Exercise the Windows reparse attribute even when symbolic-link privileges are unavailable.
++        real_lstat = Path.lstat
++        def reparse_lstat(p, *args, **kwargs):
++            st = real_lstat(p, *args, **kwargs)
++            if p == Path(blob):
++                class ReparseStat:
++                    st_file_attributes = 0x400
++                    st_mode = st.st_mode
++                return ReparseStat()
++            return st
++        try:
++            with patch.object(Path, 'lstat', reparse_lstat):
++                C.snapshot(seed, os.path.join(d, 'bad-reparse'))
++            check('nested reparse refused before copying', False)
++        except C.Refuse:
++            check('nested reparse refused before copying', not os.path.exists(os.path.join(d, 'bad-reparse')))
++        try:
++            C.snapshot(C.USER_SHADER_CACHE, os.path.join(d, 'nope'))
++            check('user shader cache is not copied', False)
++        except C.Refuse:
++            check('user shader cache is not copied', True)
++        try:
++            C.launch(plan)
++            check('launch is refused', False)
++        except SystemExit as e:
++            check('launch is refused', 'not started' in str(e))
++    finally:
++        shutil.rmtree(d, ignore_errors=True)
++    if fails:
++        sys.exit(f'{fails} cache check(s) failed')
++    print('walkacct_cache: all PASS')
++
++
++if __name__ == '__main__':
++    main()
+diff --git a/scripts/test/walkacct_fifo.cpp b/scripts/test/walkacct_fifo.cpp
+new file mode 100644
+index 00000000..2517d96a
+--- /dev/null
++++ b/scripts/test/walkacct_fifo.cpp
+@@ -0,0 +1,204 @@
++/* Drive the production FIFO walker (cellGcm_rsx_process_fifo) and rsx_process_method_run.
++
++   The patched cellGcmSys.c and rsx_commands.c are the real functions. This file supplies a guest
++   arena and checks side effects those functions already publish (reference value, draw callback,
++   get/put, the SPU put hook cellGcmInit installs). Accounting totals are checked from the dump. */
++#include <windows.h>
++#include <intrin.h>
++#include <stdint.h>
++#include <stdio.h>
++#include <string.h>
++#include <stdlib.h>
++
++#include "rsx_commands.h"
++extern "C" {
++void cellGcm_rsx_process_fifo(void);
++uint32_t cellGcm_syscall_bringup(uint32_t local_size);
++void cellGcm_syscall_iomap(uint32_t ea, uint32_t io, uint32_t size);
++void cellGcm_syscall_set_fifo(uint32_t put, uint32_t get);
++void gcm_note_spu_put(uint32_t ea, uint32_t size);
++void gt5p_wa_walk_begin(void);
++void gt5p_wa_walk_end(void);
++void gt5p_wa_sw(int cat);
++uint32_t rsx_process_method_run(rsx_state* state, uint32_t method, const uint8_t* be, uint32_t n);
++}
++
++#include "gt5p_walkacct_core.h"
++
++extern "C" uint32_t ppu_hle_inject_base;
++extern "C" uint8_t* vm_base;
++extern "C" uint32_t g_rsx_last_reference;
++typedef void (*spu_put_fn)(uint32_t, uint32_t);
++extern "C" spu_put_fn g_spu_put_hook;
++
++static uint8_t g_arena[8u << 20];
++static int g_fail;
++static volatile long g_draws;
++static volatile long g_stop_other;
++
++static void expect(int ok, const char* what)
++{
++    printf("%s %s\n", ok ? "PASS" : "FAIL", what);
++    if (!ok) g_fail = 1;
++}
++
++extern "C" uint32_t vm_read32(uint32_t addr)
++{
++    uint32_t raw;
++    memcpy(&raw, vm_base + addr, 4);
++    return _byteswap_ulong(raw);
++}
++extern "C" void vm_write32(uint32_t addr, uint32_t value)
++{
++    uint32_t be = _byteswap_ulong(value);
++    memcpy(vm_base + addr, &be, 4);
++}
++
++static void store(uint32_t io, uint32_t host)
++{
++    uint32_t be = _byteswap_ulong(host);
++    memcpy(vm_base + 0x400000u + io, &be, 4);
++}
++static uint32_t hdr(uint32_t type, uint32_t count, uint32_t method)
++{
++    return (type << 29) | (count << 18) | (method & 0x1FFCu);
++}
++static void walk(void)
++{
++    gt5p_wa_walk_begin();
++    cellGcm_rsx_process_fifo();
++    gt5p_wa_walk_end();
++}
++static uint32_t published_get(void)
++{
++    return vm_read32(ppu_hle_inject_base + 0x2000u + 4u);
++}
++
++static void on_draw(void*, u32, u32, u32)
++{
++    g_draws++;
++    gt5p_wa_sw(WA_M_TEX); /* depth > 0: the command layer must refuse this */
++}
++
++static DWORD WINAPI other_thread(void*)
++{
++    while (!g_stop_other) gt5p_wa_sw(WA_LOCK);
++    return 0;
++}
++
++static void method_run_check(void)
++{
++    rsx_state st;
++    rsx_state_init(&st);
++    uint8_t be[12];
++    uint32_t one;
++    float f = 1.0f;
++    memcpy(&one, &f, 4);
++    uint32_t words[3] = {8u, one, one};
++    for (int i = 0; i < 3; i++) {
++        uint32_t b = _byteswap_ulong(words[i]);
++        memcpy(be + 4 * i, &b, 4);
++    }
++    uint32_t n = rsx_process_method_run(&st, 0x1EFCu, be, 3);
++    expect(n == 3 && st.vertex_constants[8][0] == 1.0f && st.vertex_constants[8][1] == 1.0f,
++           "rsx_process_method_run consumes a transform-constant header");
++}
++
++int main(void)
++{
++    vm_base = g_arena;
++    ppu_hle_inject_base = 0x10000u;
++    static rsx_backend backend;
++    backend.draw_indexed = on_draw;
++    rsx_set_backend(&backend);
++
++    /* Lock path, parser not entered: no context and not yet in syscall mode. */
++    walk();
++    walk();
++
++    uint32_t local = cellGcm_syscall_bringup(0);
++    expect(local != 0, "syscall bringup returns a local-memory base");
++    expect(g_spu_put_hook == gcm_note_spu_put, "cellGcmInit still installs gcm_note_spu_put");
++    cellGcm_syscall_iomap(0x400000u, 0, 0x100000u);
++    method_run_check();
++
++    g_rsx_last_reference = 0;
++    store(0, hdr(0, 1, 0x50u));
++    store(4, 0xABCu);
++    cellGcm_syscall_set_fifo(8, 0);
++    walk();
++    expect(g_rsx_last_reference == 0xABCu, "SET_REFERENCE packet reaches rsx_process_method");
++
++    store(0, 0x20000000u | 0x100u);
++    store(0x100, hdr(0, 1, 0x50u));
++    store(0x104, 0x11u);
++    cellGcm_syscall_set_fifo(0x108, 0);
++    walk();
++    expect(g_rsx_last_reference == 0x11u && published_get() == 0x108u, "JUMP lands on the target packet");
++
++    store(0, 0x200u | 2u);
++    store(0x200, hdr(0, 1, 0x50u));
++    store(0x204, 0x22u);
++    store(0x208, 0x00020000u);
++    cellGcm_syscall_set_fifo(4, 0);
++    walk();
++    expect(g_rsx_last_reference == 0x22u && published_get() == 4u, "CALL/RET runs the callee and returns");
++
++    g_rsx_last_reference = 0x111u;
++    store(0xFFFFC, hdr(0, 2, 0x50u));
++    cellGcm_syscall_set_fifo(0x100008u, 0xFFFFCu);
++    walk();
++    expect(g_rsx_last_reference == 0x111u && published_get() == 0x100008u,
++           "partial packet does not read the unmapped data words");
++
++    store(0, 0xFFFFFFFFu);
++    cellGcm_syscall_set_fifo(16, 0);
++    walk();
++    expect(published_get() == 0u, "0xFFFFFFFF parks the walker on that word");
++
++    store(0, 0x20000000u);
++    cellGcm_syscall_set_fifo(4, 0);
++    walk();
++    expect(published_get() == 4u, "jump-to-self in the put ring resyncs to put");
++
++    store(0, 0);
++    cellGcm_syscall_set_fifo(4, 0);
++    walk();
++    expect(published_get() == 4u, "data-less header is consumed as a NOP");
++
++    const char* fast_env = getenv("GCM_WALK_FAST");
++    const int slow = fast_env && fast_env[0] == '0';
++    g_draws = 0;
++    store(0, hdr(0, 1, 0x1808u));
++    store(4, 5u);                              /* triangles */
++    store(8, hdr(2, 2, 0x1824u));              /* non-incrementing DRAW_INDEX_ARRAY */
++    store(12, 0x00000000u);                    /* first 0, count 1 */
++    store(16, 0x00000001u);                    /* first 1, count 1: one coalesced run */
++    cellGcm_syscall_set_fifo(20, 0);
++    walk();
++    expect(g_draws == (slow ? 2 : 1), slow ? "slow path calls draw_indexed per word" : "fast path coalesces the index run");
++
++    store(0, 0xFEAD0100u);
++    cellGcm_syscall_set_fifo(4, 0);
++    walk();
++    expect(published_get() == 4u, "flip marker is consumed");
++
++    g_stop_other = 0;
++    HANDLE th = CreateThread(nullptr, 0, other_thread, nullptr, 0, nullptr);
++    gt5p_wa_walk_begin();
++    Sleep(30);
++    store(0, 0);
++    cellGcm_syscall_set_fifo(4, 0);
++    cellGcm_rsx_process_fifo();
++    gt5p_wa_walk_end();
++    g_stop_other = 1;
++    WaitForSingleObject(th, 2000);
++    CloseHandle(th);
++    expect(1, "cross-thread command switch ran beside the walk");
++
++    gt5p_wa_sw(WA_LOCK); /* owner, outside the walk */
++    printf("RESULT fail=%d draws=%ld slow=%d\n", g_fail, g_draws, slow);
++    fflush(stdout);
++    Sleep(280);
++    return g_fail;
++}
+diff --git a/scripts/test/walkacct_read.py b/scripts/test/walkacct_read.py
+new file mode 100644
+index 00000000..76150347
+--- /dev/null
++++ b/scripts/test/walkacct_read.py
+@@ -0,0 +1,193 @@
++r"""Reader gates: real m143c-o1 plus adversarial windows.
++
++  walkacct_read.py
++"""
++import os
++import shutil
++import sys
++import tempfile
++
++HERE = os.path.dirname(os.path.abspath(__file__))
++sys.path.insert(0, os.path.join(HERE, '..', 'diag'))
++import walkacct_read as R  # noqa: E402
++
++M143 = os.path.join(r'C:\Users\GGPC\.t3\worktrees\GT5-work\v0.3.4', 'scratch', 'pv')
++OLD = ('residual', 'draw_ix', 'draw_arr', 'draw_imm', 'clear', 'state', 'tex', 'frame')
++
++
++def line(unix, tsc, walks, ticks, cats, other=0, refused=None):
++    s = f'[walkacct] unix_ms {unix:.3f} tsc {tsc} walks {walks} walk_ticks {ticks} other {other}'
++    if refused is not None:
++        s += f' refused {refused} cmd_other 0'
++    for name in cats:
++        t, c = cats[name]
++        s += f' {name} {t} {c}'
++    return s + '\n'
++
++
++def cats(ticks, names=OLD):
++    d = {n: (0, 0) for n in names}
++    d['residual'] = (ticks, 1)
++    return d
++
++
++def write_case(root, err, frames, segments, clock=None):
++    os.makedirs(root, exist_ok=True)
++    open(os.path.join(root, 't.err'), 'w').write(err)
++    open(os.path.join(root, 't.frames.csv'), 'w').write(frames)
++    import json
++    json.dump({'segments': segments}, open(os.path.join(root, 't.live.json'), 'w'))
++    if clock is not None:
++        open(os.path.join(root, 't.clk.csv'), 'w').write(clock)
++
++
++def seg(a, b, u0, u1):
++    return {'guest_start_ms': a, 'guest_end_ms': b, 'sample_start_ms': u0, 'sample_end_ms': u1}
++
++
++def main():
++    fails = 0
++
++    def check(name, fn, refuse):
++        nonlocal fails
++        try:
++            fn()
++            ok = not refuse
++            got = 'accepted'
++        except R.Refuse as e:
++            ok = refuse
++            got = f'refused ({e})'
++        print(('PASS ' if ok else 'FAIL ') + f'{name}: {got}')
++        fails += not ok
++
++    base = tempfile.mkdtemp(prefix='walkacct-read-')
++    try:
++        # Two segments share unix 2000. The frame on that dump belongs to the earlier one only.
++        err = (line(1000, 3_000_000_000, 0, 0, cats(0))
++               + line(2000, 6_000_000_000, 10, 3_000_000, cats(3_000_000))
++               + line(3000, 9_000_000_000, 20, 6_000_000, cats(6_000_000)))
++        frames = '1000.0,0.5,0.5\n1500.0,0.5,0.5\n2000.0,0.5,0.5\n2500.0,0.5,0.5\n3000.0,0.5,0.5\n'
++        clock = 'unix_ms,qpc,qpc_freq\n1000,100000000,10000000\n2000,110000000,10000000\n3000,120000000,10000000\n'
++        segs = [seg(0, 1000, 1000, 2000), seg(1000, 2000, 2000, 3000)]
++        write_case(base, err, frames, segs, clock)
++
++        def accept():
++            res = R.evaluate(base, 't')
++            assert res[0]['frames'] == 2 and res[1]['frames'] == 2, res
++            assert abs(res[0]['walk_ms_per_frame'] - 0.5) < 1e-6
++        check('half-open boundary counts a shared frame once, QPC agrees', accept, False)
++
++        def zero_frames():
++            d = os.path.join(base, 'zero')
++            write_case(d, err, '1000.0,0.5,0.5\n', segs, clock)
++            R.evaluate(d, 't')
++        check('zero frames in the covered interval', zero_frames, True)
++
++        def backwards():
++            d = os.path.join(base, 'back')
++            bad = line(1000, 6_000_000_000, 0, 0, cats(0)) + line(2000, 3_000_000_000, 1, 10, cats(10))
++            write_case(d, bad, '1500.0,0.5,0.5\n', [segs[0]], clock)
++            R.evaluate(d, 't')
++        check('TSC moved backwards', backwards, True)
++
++        def transient_dip():
++            d = os.path.join(base, 'dip')
++            errd = (line(1000, 3_000_000_000, 0, 0, cats(0))
++                    + line(1500, 4_500_000_000, 5, 2_000_000, cats(2_000_000))
++                    + line(1750, 5_250_000_000, 6, 2_500_000, cats(1_000_000))
++                    + line(2000, 6_000_000_000, 10, 3_000_000, cats(3_000_000)))
++            write_case(d, errd, frames, [segs[0]], clock)
++            R.evaluate(d, 't')
++        check('intermediate category dip cannot hide behind recovered endpoints', transient_dip, True)
++
++        def frame_order():
++            d = os.path.join(base, 'frame-order')
++            write_case(d, err, '2000,0.5,0.5\n1500,0.5,0.5\n', [segs[0]], clock)
++            R.evaluate(d, 't')
++        check('reordered frame timestamps', frame_order, True)
++
++        def frame_duplicate():
++            d = os.path.join(base, 'frame-duplicate')
++            write_case(d, err, '1500,0.5,0.5\n1500,0.5,0.5\n', [segs[0]], clock)
++            R.evaluate(d, 't')
++        check('duplicate frame timestamps', frame_duplicate, True)
++
++        def negative():
++            d = os.path.join(base, 'neg')
++            write_case(d, '[walkacct] unix_ms 1000.000 tsc 1 walks 0 walk_ticks -1 other 0 residual 0 0\n',
++                       '1500,0.5,0.5\n', [segs[0]])
++            R.evaluate(d, 't')
++        check('negative counter', negative, True)
++
++        def missing():
++            d = os.path.join(base, 'miss')
++            write_case(d, '[walkacct] unix_ms 1000.000 walks 0\n', '1500,0.5,0.5\n', [segs[0]])
++            R.evaluate(d, 't')
++        check('missing fields', missing, True)
++
++        def partial():
++            d = os.path.join(base, 'part')
++            names = OLD + ('lock',)
++            errp = line(1000, 3_000_000_000, 0, 0, cats(0, names)) + line(2000, 6_000_000_000, 1, 100, cats(100, names))
++            write_case(d, errp, '1500,0.5,0.5\n', [segs[0]], clock)
++            R.evaluate(d, 't')
++        check('partial command-layer category set', partial, True)
++
++        def conserve():
++            d = os.path.join(base, 'cons')
++            badc = cats(0)
++            badc['residual'] = (1, 1)
++            # 200e6 ticks at 3e6 ticks/ms is 67 ms, past the 25 ms tear slack.
++            errc = line(1000, 3_000_000_000, 0, 0, cats(0)) + line(2000, 6_000_000_000, 1, 200_000_000, badc)
++            write_case(d, errc, '1500,66.7,66.7\n', [segs[0]], clock)
++            R.evaluate(d, 't')
++        check('category ticks disagree with walk_ticks by more than 25 ms', conserve, True)
++
++        def tear():
++            d = os.path.join(base, 'tear')
++            # 1 ms tear (3e6 ticks) stays inside the slack; the frame log matches walk_ticks.
++            errt = line(1000, 3_000_000_000, 0, 0, cats(0)) + line(2000, 6_000_000_000, 1, 6_000_000, cats(3_000_000))
++            write_case(d, errt, '1500,2.0,2.0\n', [segs[0]], clock)
++            R.evaluate(d, 't')
++        check('a 1 ms torn dump is inside the stated slack', tear, False)
++
++        def outer():
++            d = os.path.join(base, 'outer')
++            write_case(d, err, '1500.0,5.0,5.0\n2000.0,5.0,5.0\n', [segs[0]], clock)
++            R.evaluate(d, 't')
++        check('frame-log wall disagrees by more than the stated tolerance', outer, True)
++
++        def rate():
++            d = os.path.join(base, 'rate')
++            errr = line(1000, 100, 0, 0, cats(0)) + line(2000, 200, 1, 1000, cats(1000))
++            write_case(d, errr, '1500,0.5,0.5\n', [segs[0]], clock)
++            R.evaluate(d, 't')
++        check('TSC rate outside the stated band', rate, True)
++
++        def qpc():
++            d = os.path.join(base, 'qpc')
++            badq = 'unix_ms,qpc,qpc_freq\n1000,100000000,10000000\n2000,100000001,10000000\n3000,100000002,10000000\n'
++            write_case(d, err, frames, segs, badq)
++            R.evaluate(d, 't')
++        check('QPC wall disagrees with UTC', qpc, True)
++
++        def empty():
++            d = os.path.join(base, 'empty')
++            write_case(d, err, frames, [{'guest_start_ms': 0, 'guest_end_ms': 1, 'sample_start_ms': 5000, 'sample_end_ms': 4000}])
++            R.evaluate(d, 't')
++        check('empty sample window', empty, True)
++
++        def m143():
++            res = R.evaluate(M143, 'm143c-o1')
++            assert [r['guest'] for r in res] == [[2000, 12000], [12000, 22000], [22000, 32000]], res
++            assert all(r['frames'] > 0 for r in res)
++        check('m143c-o1 real capture, all three guest windows', m143, False)
++    finally:
++        shutil.rmtree(base, ignore_errors=True)
++    if fails:
++        sys.exit(f'{fails} reader check(s) failed')
++    print('walkacct_read: all PASS')
++
++
++if __name__ == '__main__':
++    main()
+diff --git a/scripts/test/walkacct_set.py b/scripts/test/walkacct_set.py
+new file mode 100644
+index 00000000..2f1e4a3c
+--- /dev/null
++++ b/scripts/test/walkacct_set.py
+@@ -0,0 +1,82 @@
++"""No-game tests of set ordering, failure stops, activation and PS preflight."""
++import importlib.util
++from pathlib import Path
++import subprocess
++import sys
++import tempfile
++
++ROOT = Path(__file__).resolve().parents[2]
++sys.path.insert(0, str(ROOT / 'scripts' / 'diag'))
++spec = importlib.util.spec_from_file_location('wa_set', ROOT / 'scripts' / 'diag' / 'walkacct_set.py')
++S = importlib.util.module_from_spec(spec)
++spec.loader.exec_module(S)
++
++
++def main():
++    for stop in (None, 'warmup', 'prepare', 'c1', 'o1', 'c2', 'identity'):
++        calls = []
++
++        def identity():
++            if stop == 'identity':
++                raise ValueError('identity rejected')
++
++        def prepare():
++            calls.append('prepare')
++            if stop == 'prepare':
++                raise ValueError('seed rejected')
++            return [{}, {}, {}]
++
++        def arm(name, _, observe):
++            assert observe == (name == 'o1')
++            calls.append(name)
++            if stop == name:
++                raise ValueError('arm rejected')
++
++        try:
++            S.sequence(arm, prepare, identity, lambda *_: None)
++            assert stop is None
++        except ValueError:
++            assert stop is not None
++        expected = ['warmup', 'prepare', 'c1', 'o1', 'c2']
++        if stop == 'identity':
++            expected = []
++        elif stop:
++            expected = expected[:expected.index(stop) + 1]
++        assert calls == expected, (stop, calls)
++        print('PASS stop/order:', stop)
++
++    S.observer_check('', False)
++    S.observer_check('[walkacct] on\n[walkacct] wrapped backend table 1 on walker 2\n', True)
++    for text, on in (('[walkacct] on\n', False), ('', True),
++                     ('[walkacct] on\n[walkacct] wrapped backend table 1\n[walkacct] wrapped backend table 2\n', True),
++                     ('[walkacct] on\n[walkacct] wrapped backend table 1\n[walkacct] invalid\n', True)):
++        try:
++            S.observer_check(text, on)
++            raise AssertionError('activation accepted')
++        except S.cache.Refuse:
++            pass
++    print('PASS missing/repeated/invalid activation rejected; controls silent')
++
++    with tempfile.TemporaryDirectory(prefix='wa-set-test-') as tmp:
++        owned = S.cache.create_seed(Path(tmp) / 'owned')
++        exe = ROOT / 'scripts' / 'diag' / 'walkacct_set.py'  # Hash checked; preflight never executes it.
++        helper = ROOT / 'scripts' / 'diag' / 'walkacct_cache_run.py'
++        script = ROOT / 'scripts' / 'diag' / 'walkacct_arm.ps1'
++        cmd = ['powershell', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', str(script),
++               '-Tag', 'wa_test-c1', '-RunStem', 'wa_test', '-Exe', str(exe),
++               '-ExeSha256', S.cache._sha256(exe), '-CacheDir', str(owned), '-Python', sys.executable,
++               '-Fixture', str(Path(tmp) / 'does-not-exist'), '-ClockTool', str(helper),
++               '-ClockSha256', S.cache._sha256(helper), '-PreflightOnly']
++        r = subprocess.run(cmd, capture_output=True, text=True)
++        assert r.returncode == 0 and 'PASS preflight only' in r.stdout, (r.stdout, r.stderr)
++        assert list(owned.iterdir()) == [owned / S.cache.OWNED_MARK]
++        print('PASS real PowerShell preflight: no fixture access, cache write or launch')
++        cmd[cmd.index('-ExeSha256') + 1] = '0' * 64
++        r = subprocess.run(cmd, capture_output=True, text=True)
++        assert r.returncode != 0 and 'Observer exe changed' in r.stderr, (r.stdout, r.stderr)
++        print('PASS real PowerShell preflight rejects changed exe')
++    print('walkacct_set: all PASS (no game launched)')
++
++
++if __name__ == '__main__':
++    main()
+diff --git a/scripts/test/walkacct_support.c b/scripts/test/walkacct_support.c
+new file mode 100644
+index 00000000..d5262070
+--- /dev/null
++++ b/scripts/test/walkacct_support.c
+@@ -0,0 +1,43 @@
++/* Symbols the production objects reference and this harness does not exercise.
++   A predicate the fast path consults returns 0. Anything else aborts if called. */
++#include <stdint.h>
++#include <stdio.h>
++#include <stdlib.h>
++
++#define ABORT(name) void name(void) { fprintf(stderr, "UNEXPECTED %s\n", #name); fflush(stderr); abort(); }
++
++__declspec(thread) void* g_active_ctx;
++int g_resv_store_active;
++volatile int g_spu_fast;
++void (*g_spu_put_hook)(uint32_t, uint32_t);
++volatile int g_tl_on;
++uint32_t g_ww_lo = 1, g_ww_hi;
++void* g_ps3_guest_caller;
++uint8_t* vm_base;
++
++int rsx_live_draw_enabled(void) { return 0; }
++int rsx_draw_engine_enabled(void) { return 0; }
++void ps3_ms(const char* key) { (void)key; }
++long long pad_milestone_age_ms(const char* key) { (void)key; return 0; }
++
++ABORT(rsx_d3d12_before_guest_copy)
++ABORT(rsx_d3d12_note_blit_copy)
++ABORT(rsx_d3d12_note_blit_read)
++ABORT(rsx_draw_engine_method)
++ABORT(rsx_draw_engine_set_display_buffer)
++ABORT(rsx_live_draw_blit)
++ABORT(rsx_live_draw_method)
++ABORT(rsx_live_draw_note_resolve)
++ABORT(rsx_live_draw_resolve_blit)
++ABORT(rsx_live_draw_set_display_buffer)
++ABORT(rsx_raise_user_cmd)
++ABORT(ppu_dump_bctrl_ring)
++ABORT(ppu_dump_guest_stack)
++ABORT(ppu_resv_break_store)
++ABORT(ps3_tl_rec)
++ABORT(ps3_ww_report_inline)
++/* Every inline guest store calls this. Zero is the idle state: no SPU reservation. */
++int spu_coh_is_reserved(uint32_t addr) { (void)addr; return 0; }
++void spu_coh_notify_write(uint32_t addr) { (void)addr; }
++void spu_lockline_lock(void) {}
++void spu_lockline_unlock(void) {}
+diff --git a/src/gt5p_walkacct.cpp b/src/gt5p_walkacct.cpp
+index 21bf34e7..fa2cef0a 100644
+--- a/src/gt5p_walkacct.cpp
++++ b/src/gt5p_walkacct.cpp
+@@ -12,7 +12,7 @@
+  * Cost per switch: one RDTSC and a few stores on the walker thread; no allocation, no lock, no OS call. Wrapped calls
+  * from any other thread, or outside a walk, go straight to the original and are only counted.
+  * Output: a separate thread prints cumulative counters every GT5P_WALKACCT_MS (default 1000) with UTC and TSC:
+- * "[walkacct] unix_ms ... tsc ... walks ... walk_ticks ... <cat> <ticks> <calls> ...". scripts/diag/walkacct_read.py
++ * "[walkacct] unix_ms ... tsc ... walks ... walk_ticks ... other ... refused ... cmd_other ... <cat> <ticks> <calls> ...". scripts/diag/walkacct_read.py
+  * differences them over clock-aligned windows. */
+ #include <windows.h>
+ #include <intrin.h>
+@@ -88,8 +88,41 @@ extern "C" void gt5p_wa_walk_end(void)
+     wa_walk_end(&s_a, __rdtsc());
+ }
+ 
++/* Command-layer scopes (private compile of cellGcmSys.c, scripts/diag/walkacct_rt_patch.py). Plain calls with no
++ * control flow at the call site, so the patched walk keeps its profile records (IR PGO hashes the CFG; a direct call
++ * adds no edge). Off: one load and return. On another thread: counted only. At depth > 0 or outside a walk: refused
++ * and counted. The clock is read only when the category changes. */
++static volatile LONG64 s_cmd_other;
++static inline void wa_sw_on(int cat)
++{
++    if (s_owner != GetCurrentThreadId()) { InterlockedIncrement64(&s_cmd_other); return; }
++    const int c = wa_scope_check(&s_a, cat);
++    if (c < 0) { s_a.refused++; return; }
++    wa_scope_apply(&s_a, cat, c, c ? __rdtsc() : 0);
++}
++extern "C" void gt5p_wa_sw(int cat)
++{
++    if (!g_wa_on) return;
++    if (cat <= WA_OUTSIDE || cat >= WA_N) cat = WA_RESIDUAL;
++    wa_sw_on(cat);
++}
++extern "C" void gt5p_wa_pkt(uint32_t type, uint32_t subch, uint32_t method, uint32_t count)
++{
++    if (!g_wa_on) return;
++    wa_sw_on(wa_packet_class(type, subch, method, count));
++}
++extern "C" void gt5p_wa_hdrp(const void* header)
++{
++    if (!g_wa_on) return;
++    uint32_t w; memcpy(&w, header, 4);
++    wa_sw_on(wa_header_class(_byteswap_ulong(w)));
++}
++
+ namespace {
+-const char* const k_name[WA_N] = { "outside", "residual", "draw_ix", "draw_arr", "draw_imm", "clear", "state", "tex", "frame" };
++const char* const k_name[WA_N] = { "outside", "residual", "draw_ix", "draw_arr", "draw_imm", "clear", "state", "tex", "frame",
++                                   "lock", "flip", "tail", "m_xconst", "m_xprog", "m_draw", "m_vtxarr", "m_vtximm", "m_tex",
++                                   "m_frag", "m_surf", "m_sync", "m_report", "m_subch", "m_state" };
++static_assert(sizeof(k_name) / sizeof(k_name[0]) == WA_N, "category names");
+ char s_buf[4096];
+ DWORD WINAPI dumper(void*)
+ {
+@@ -100,9 +133,10 @@ DWORD WINAPI dumper(void*)
+         FILETIME ft; GetSystemTimePreciseAsFileTime(&ft);
+         const double unix_ms = (((uint64_t)ft.dwHighDateTime << 32 | ft.dwLowDateTime) - 116444736000000000ull) / 1e4;
+         const volatile WaAcct* a = &s_a;
+-        int o = snprintf(s_buf, sizeof s_buf, "[walkacct] unix_ms %.3f tsc %llu walks %llu walk_ticks %llu other %llu",
+-                         unix_ms, (unsigned long long)__rdtsc(), (unsigned long long)a->calls[WA_RESIDUAL],
+-                         (unsigned long long)a->walk_ticks, (unsigned long long)a->other_thread);
++        int o = snprintf(s_buf, sizeof s_buf, "[walkacct] unix_ms %.3f tsc %llu walks %llu walk_ticks %llu other %llu refused %llu cmd_other %llu",
++                         unix_ms, (unsigned long long)__rdtsc(), (unsigned long long)a->walks,
++                         (unsigned long long)a->walk_ticks, (unsigned long long)a->other_thread,
++                         (unsigned long long)a->refused, (unsigned long long)s_cmd_other);
+         for (int k = 1; k < WA_N; k++)
+             o += snprintf(s_buf + o, sizeof s_buf - o, " %s %llu %llu", k_name[k], (unsigned long long)a->ticks[k],
+                           (unsigned long long)a->calls[k]);
+diff --git a/src/gt5p_walkacct_core.h b/src/gt5p_walkacct_core.h
+index a9c6e38e..83175179 100644
+--- a/src/gt5p_walkacct_core.h
++++ b/src/gt5p_walkacct_core.h
+@@ -12,12 +12,36 @@ enum {
+     WA_OUTSIDE = 0,   /* not inside a walk (never accumulated) */
+     WA_RESIDUAL,      /* the walk minus the wrapped backend calls: FIFO parsing, method handlers, direct calls */
+     WA_DRAW_IX, WA_DRAW_ARR, WA_DRAW_IMM, WA_CLEAR, WA_STATE, WA_TEX, WA_FRAME,
++    /* Command-layer scopes, set only by a private compile of cellGcmSys.c (GT5P_WALKACCT_RT; see
++     * scripts/diag/walkacct_rt_patch.py). Switch-only: each packet's handling is charged to its class (first method,
++     * or WA_M_REPORT) until the next header of the walk's main loop switches back to WA_RESIDUAL (then: header decode,
++     * jumps/calls/returns, parks, unknown words, the preamble). Inside the fast path's multi-header burst there is no
++     * switch back: a burst header's decode is charged to the previous packet's class, and the clock is read only when
++     * the class changes. Backend calls made inside a packet still nest into their own categories above. */
++    WA_LOCK,          /* acquiring the FIFO walk's SRW lock */
++    WA_FLIP,          /* a flip word (0xFEADxxxx): flip request and the catch-up decision */
++    WA_TAIL,          /* after the walk loop: watchdogs, get/ref publication, lock release */
++    WA_M_XCONST,      /* transform constants 0x1EFC, 0x1F00-0x1F7F */
++    WA_M_XPROG,       /* transform program 0x0B80-0x0BFF, load/start 0x1E9C/0x1EA0 */
++    WA_M_DRAW,        /* begin/end, draw arrays, index array, draw index 0x1808-0x1827 */
++    WA_M_VTXARR,      /* vertex array offset/format 0x1680-0x16BF, 0x1740-0x177F */
++    WA_M_VTXIMM,      /* immediate vertex data 0x1500-0x15FF, 0x1880-0x19FF, 0x1C00-0x1CFF, 0x1E40-0x1E7F */
++    WA_M_TEX,         /* textures 0x1A00-0x1BFF, vertex textures 0x0900-0x09FF */
++    WA_M_FRAG,        /* shader program 0x08E4, shader control 0x1D60 */
++    WA_M_SURF,        /* context DMAs and surfaces 0x0180-0x02FF */
++    WA_M_SYNC,        /* semaphores 0x64-0x6C, reference 0x50, back-end semaphores 0x1D6C/0x1D70 */
++    WA_M_REPORT,      /* a packet that writes NV4097_GET_REPORT (0x1800): the general (slow) body */
++    WA_M_SUBCH,       /* subchannels 1-7: copies, blits, user commands */
++    WA_M_STATE,       /* every other subchannel-0 method */
+     WA_N
+ };
+ 
++typedef struct WaAcct WaAcct;
+ struct WaAcct {
+     uint64_t ticks[WA_N];      /* exclusive ticks per category */
+-    uint64_t calls[WA_N];      /* entries per category (WA_RESIDUAL: walks) */
++    uint64_t calls[WA_N];      /* entries per category (WA_RESIDUAL: header decodes in the main loop) */
++    uint64_t walks;
++    uint64_t refused;          /* command-layer switches refused (inside a wrapped call, or outside a walk) */
+     uint64_t walk_ticks;       /* sum of whole-walk intervals (begin .. end) */
+     uint64_t other_thread;     /* wrapped calls made on a thread other than the owner, or outside a walk */
+     uint64_t t_last, walk_t0;
+@@ -33,7 +57,7 @@ static inline void wa_switch(WaAcct* a, int to, uint64_t now)
+ }
+ static inline void wa_walk_begin(WaAcct* a, uint64_t now)
+ {
+-    a->t_last = now; a->cur = WA_RESIDUAL; a->depth = 0; a->calls[WA_RESIDUAL]++;
++    a->t_last = now; a->cur = WA_RESIDUAL; a->depth = 0; a->walks++;
+     a->walk_t0 = now;
+ }
+ static inline void wa_walk_end(WaAcct* a, uint64_t now)
+@@ -55,3 +79,59 @@ static inline void wa_leave(WaAcct* a, int prev, uint64_t now)
+     wa_switch(a, prev, now);
+     a->depth--;
+ }
++/* Command-layer switch (no stack): only at nesting depth 0 inside a walk; otherwise refused and counted.
++ * wa_scope_check: -1 refuse, 0 same category (no clock read needed), 1 switch. */
++static inline int wa_scope_check(const WaAcct* a, int cat)
++{
++    if (a->cur == WA_OUTSIDE || a->depth != 0) return -1;
++    return cat != a->cur;
++}
++static inline void wa_scope_apply(WaAcct* a, int cat, int sw, uint64_t now)
++{
++    if (sw) wa_switch(a, cat, now);
++    a->calls[cat]++;
++}
++static inline int wa_scope(WaAcct* a, int cat, uint64_t now)
++{
++    const int c = wa_scope_check(a, cat);
++    if (c < 0) { a->refused++; return 0; }
++    wa_scope_apply(a, cat, c, now);
++    return 1;
++}
++/* Packet class from the first method of a header (subchannel, method offset). */
++static inline int wa_method_class(uint32_t subch, uint32_t m)
++{
++    if (subch != 0) return WA_M_SUBCH;
++    if (m == 0x1EFCu || (m >= 0x1F00u && m < 0x1F80u)) return WA_M_XCONST;
++    if ((m >= 0x0B80u && m < 0x0C00u) || m == 0x1E9Cu || m == 0x1EA0u) return WA_M_XPROG;
++    if (m >= 0x1808u && m < 0x1828u) return WA_M_DRAW;
++    if ((m >= 0x1680u && m < 0x16C0u) || (m >= 0x1740u && m < 0x1780u)) return WA_M_VTXARR;
++    if ((m >= 0x1500u && m < 0x1600u) || (m >= 0x1880u && m < 0x1A00u) || (m >= 0x1C00u && m < 0x1D00u) ||
++        (m >= 0x1E40u && m < 0x1E80u)) return WA_M_VTXIMM;
++    if ((m >= 0x1A00u && m < 0x1C00u) || (m >= 0x0900u && m < 0x0A00u)) return WA_M_TEX;
++    if (m == 0x08E4u || m == 0x1D60u) return WA_M_FRAG;
++    if (m >= 0x0180u && m < 0x0300u) return WA_M_SURF;
++    if (m == 0x1800u) return WA_M_REPORT;
++    if (m == 0x0050u || (m >= 0x0064u && m <= 0x006Cu) || m == 0x1D6Cu || m == 0x1D70u) return WA_M_SYNC;
++    return WA_M_STATE;
++}
++/* Class of a whole packet (header type 0 incrementing / 2 non-incrementing): a data-less header (NOP) stays
++ * WA_RESIDUAL; a subchannel-0 packet whose methods include 0x1800 is a report packet (the walk sends it through the
++ * general body); otherwise the first method's class. */
++static inline int wa_packet_class(uint32_t type, uint32_t subch, uint32_t method, uint32_t count)
++{
++    if (!count) return WA_RESIDUAL;
++    if (subch == 0 && (type == 0 ? (method <= 0x1800u && 0x1800u < method + count * 4u) : method == 0x1800u))
++        return WA_M_REPORT;
++    return wa_method_class(subch, method);
++}
++/* Class of a raw (host-order) FIFO word that a burst iteration is about to decode: a method header's packet class;
++ * anything else (jump, call, return, flip word, unfilled block, other type) is WA_RESIDUAL. */
++static inline int wa_header_class(uint32_t w)
++{
++    const uint32_t type = w >> 29;
++    if ((w & 3u) != 0u || w == 0x00020000u || (w & 0xFFFF0000u) == 0xFEAD0000u || w == 0xFFFFFFFFu ||
++        (type != 0u && type != 2u))
++        return WA_RESIDUAL;
++    return wa_packet_class(type, (w >> 13) & 7u, w & 0x1FFCu, (w >> 18) & 0x7FFu);
++}

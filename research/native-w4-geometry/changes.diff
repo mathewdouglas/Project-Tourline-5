@@ -1,0 +1,1615 @@
+diff --git a/docs/progress.md b/docs/progress.md
+index c7cc759b..1e123f37 100644
+--- a/docs/progress.md
++++ b/docs/progress.md
+@@ -9,6 +9,31 @@ wrong far more often than the measurements under them. Before a conclusion goes
+ in here, run the one command that would falsify it; label anything untested as a
+ hypothesis in the text itself.
+ 
++## GT5 W4 geometry opcodes, offline (2026-12-13)
++
++`python scripts/test/native_w4_vm.py --geom` substitutes three handlers from
++`src/gt5p_native_w4_geom.c` at the 01.04 b0196FF40 opcode dispatch. Both
++arms use the lifted VM, its existing hooks, mock WWS and mock DMA, with
++`GT5P_NATIVE_GEOMETRY` unset. The native opcode boundary is the W4 workspace.
++The handlers leave the SPU stack and registers to the caller.
++
++All 384 Monza jobs matched after each target opcode (64 KiB workspace) and
++at publication (PUT commands, addresses, sizes and bytes, including 2,723,184
++geometry bytes and 40,832 command bytes). Nine unchanged-state decline checks
++passed. Median of seven runs' mean TSC ticks per call in the same executable,
++with `PS3_VERBOSE=0 PS3_HEADLESS=1` and contraction disabled:
++
++| Opcode | Handled | Lifted | Native |
++|---|---:|---:|---:|
++| 21 skin | 284/284 | 15,385.6 | 9,840.1 |
++| 25 cull | 362/362 | 11,393.6 | 7,943.5 |
++| 2C dynamic | 250/250 | 12,748.8 | 6,667.3 |
++
++C778 also transforms tangents (49 calls). Control zero after a shared blend
++reuses its rounded cofactors. The dynamic pass projects occluder quads and
++removes triangles whose vertices share an occluder bit. No live hook or
++default change. Live timing and interrupt behavior remain untested.
++
+ ## GT5 car geometry (2026-12-12)
+ 
+ The 01.04 W4 batch has an opt-in native projection, coverage and compaction
+diff --git a/scripts/test/native_w4_vm.py b/scripts/test/native_w4_vm.py
+index 5ace3f80..ced75c36 100644
+--- a/scripts/test/native_w4_vm.py
++++ b/scripts/test/native_w4_vm.py
+@@ -5,7 +5,11 @@ Replays all 384 pre-0x1F real Monza captures in D:\pt5-geom104\unpackcap\{9400,9
+ from func_00005340 entry all the way through op 0x00 (func_0001036C publication),
+ comparing lifted b0196FF40 (with all existing native hooks) vs src/gt5p_native_w4_vm.c
+ byte-for-byte on every emitted geometry PUT and RSX command block PUT.
++
++--geom keeps the lifted VM in both runs. Substitute just the three geometry
++opcodes in the second run and also compare the 64 KiB W4 workspace after each.
+ """
++import argparse
+ import os
+ import subprocess
+ import sys
+@@ -82,6 +86,26 @@ static uint64_t s_op_cyc[48];
+ static uint32_t s_op_cnt[48];
+ static int s_profile_ops = 0;
+ 
++#ifdef TEST_GEOM
++extern int gt5p_w4_op_21_skin(spu_context*, uint32_t, uint32_t);
++extern int gt5p_w4_op_25_cull(spu_context*, uint32_t);
++extern int gt5p_w4_op_2c_dyn(spu_context*, uint32_t);
++static const unsigned ops[] = {0x21, 0x25, 0x2c};
++static uint8_t workspace[48][65536];
++static unsigned handled_op[48], mismatches[48], seen[48];
++static uint64_t native_cycles[48];
++static int substitute;
++
++static int geom(spu_context* ctx, unsigned op, uint32_t base) {
++    switch (op) {
++    case 0x21: return gt5p_w4_op_21_skin(ctx, base, ctx->gpr[4]._u32[0]);
++    case 0x25: return gt5p_w4_op_25_cull(ctx, base);
++    case 0x2c: return gt5p_w4_op_2c_dyn(ctx, base);
++    default: return 0;
++    }
++}
++#endif
++
+ /* Mock MFC DMA & guest-RAM capture buffer */
+ typedef struct {
+     uint32_t ea;
+@@ -134,6 +158,37 @@ static inline uint16_t rd16_be(const uint8_t* p) {
+     uint16_t v; memcpy(&v, p, 2); return _byteswap_ushort(v);
+ }
+ 
++#ifdef TEST_GEOM
++/* Exercise declines on a private copy of each real entry. The skin NaN
++ * case forces rollback after the kernel has written the output streams. */
++static unsigned decline_checks;
++static void check_declines(spu_context* ctx, unsigned op, uint32_t base) {
++    static spu_context probe, before;
++    for (int test = 0; test < 3; ++test) {
++        probe = *ctx;
++        probe.ls = probe.ls_store;
++        uint8_t* w = probe.ls + base;
++        if (test == 0) {
++            probe.int_enable = probe.event_mask = probe.event_status = 1;
++        } else if (test == 1) {
++            wr32_be(w + 0x2b0, 0xfffffff0u);
++        } else if (op == 0x21) {
++            wr32_be(probe.ls + rd32_be(w + 0x2b0), 0x7fc12345);
++        } else if (op == 0x25) {
++            wr32_be(w + 0x240, 16);
++        } else {
++            wr32_be(probe.ls + rd32_be(w + 0x244), 32);
++        }
++        memcpy(&before, &probe, sizeof probe);
++        if (geom(&probe, op, base) || memcmp(&probe, &before, sizeof probe)) {
++            fprintf(stderr, "bad decline op=%02x case=%d\n", op, test);
++            exit(1);
++        }
++        ++decline_checks;
++    }
++}
++#endif
++
+ void spu_wrch_impl(spu_context* ctx, uint32_t ch, u128 val) {
+     uint32_t v = val._u32[0];
+     switch (ch) {
+@@ -152,7 +207,9 @@ void spu_wrch_impl(spu_context* ctx, uint32_t ch, u128 val) {
+         s_bus.mfc_lsa = s_bus.mfc_eal = s_bus.mfc_size = 0;
+         if (cmd == 0x20 || cmd == 0x21 || cmd == 0x22 || cmd == 0x24 || cmd == 0x28) {
+             /* MFC_PUT / PUTB / PUTF */
+-            if (s_bus.n_puts < 64 && s_bus.data_used + sz <= s_bus.data_cap) {
++            if (s_bus.n_puts >= 64 || sz > s_bus.data_cap - s_bus.data_used ||
++                sz > SPU_LS_SIZE - lsa) abort();
++            {
+                 PutRec* r = &s_bus.puts[s_bus.n_puts++];
+                 r->ea = ea;
+                 r->size = sz;
+@@ -296,8 +353,26 @@ void spu_indirect_branch(spu_context* ctx) {
+     /* Profile top-level bytecode opcode calls from 0x53D8 (lr == 0x5548) */
+     if (s_profile_ops && ctx->gpr[0]._u32[0] == 0x5548u) {
+         uint8_t op = (uint8_t)(ctx->gpr[80]._u32[0] & 0xFFu);
+-        static int s_dbg = 0;
+-        (void)s_dbg;
++#ifdef TEST_GEOM
++        int check = op == 0x21 || op == 0x25 || op == 0x2c;
++        uint32_t base = ctx->gpr[3]._u32[0];
++        if (op >= 48 || (check && base != 0x1f000)) abort();
++        if (substitute && check) {
++            if (s_op_cnt[op] == 1) check_declines(ctx, op, base);
++            uint64_t start = __rdtsc();
++            int ok = geom(ctx, op, base);
++            uint64_t dt = __rdtsc() - start;
++            if (ok) {
++                native_cycles[op] += dt;
++                handled_op[op]++;
++                if (seen[op] != 1 || memcmp(workspace[op], ctx->ls + base, 65536))
++                    mismatches[op]++;
++                seen[op]++;
++                ctx->pc = 0x5548;
++                return;
++            }
++        }
++#endif
+         uint64_t t0 = __rdtsc();
+         fn(ctx);
+         uint32_t tr_n = 0;
+@@ -312,7 +387,18 @@ void spu_indirect_branch(spu_context* ctx) {
+                 return;
+             }
+         }
+-        s_op_cyc[op] += __rdtsc() - t0;
++        uint64_t elapsed = __rdtsc() - t0;
++#ifdef TEST_GEOM
++        if (substitute) {
++            if (check) seen[op]++;
++            return;
++        }
++        if (check) {
++            if (seen[op]++) abort(); /* one call per opcode in these programs */
++            memcpy(workspace[op], ctx->ls + base, 65536);
++        }
++#endif
++        s_op_cyc[op] += elapsed;
+         s_op_cnt[op]++;
+         return;
+     }
+@@ -421,9 +507,14 @@ static void run_lifted_5340(spu_context* ctx) {
+ }
+ 
+ int main(void) {
++#ifdef TEST_GEOM
++    _putenv("GT5P_NATIVE_GEOMETRY=");
++    _putenv("GT5P_NATIVE_W4_VM=");
++#else
++    _putenv("GT5P_NATIVE_W4_VM=1");
++#endif
+     _putenv("GT5P_NATIVE_W4_UNPACK=1");
+     _putenv("GT5P_NATIVE_W4_PACK=1");
+-    _putenv("GT5P_NATIVE_W4_VM=1");
+     gt5p_b0196FF40_spu_recomp_register();
+ 
+     s_bus.data_cap = 4 * 1024 * 1024;
+@@ -445,6 +536,10 @@ int main(void) {
+             total++;
+ 
+             /* 1. Lifted reference run (with per-opcode profiling) */
++#ifdef TEST_GEOM
++            substitute = 0;
++            memset(seen, 0, sizeof seen);
++#endif
+             a = orig; a.ls = a.ls_store;
+             bus_reset(0x41000000u, 0x41800000u);
+             s_profile_ops = 1;
+@@ -465,24 +560,32 @@ int main(void) {
+             uint32_t ref_bytes = s_bus.data_used;
+             memcpy(ref_puts, s_bus.puts, sizeof(PutRec) * ref_n);
+             memcpy(ref_data, s_bus.data, ref_bytes);
+-            if (ref_n >= 2) {
+-                total_geom_bytes += ref_puts[0].size;
+-                total_cmd_bytes  += ref_puts[ref_n - 1].size;
+-            }
++            total_cmd_bytes += ref_puts[ref_n - 1].size;
++            total_geom_bytes += ref_bytes - ref_puts[ref_n - 1].size;
+ 
+             /* 2. Native VM candidate run */
+             b = orig; b.ls = b.ls_store;
+             bus_reset(0x41000000u, 0x41800000u);
+             uint64_t t1 = __rdtsc();
++#ifdef TEST_GEOM
++            substitute = s_profile_ops = 1;
++            run_lifted_5340(&b);
++            s_profile_ops = 0;
++            int handled = 1;
++            for (unsigned j = 0; j < 3; ++j)
++                if (seen[ops[j]] == 1) bad++;
++#else
+             int handled = gt5p_native_w4_vm(&b);
++#endif
+             uint64_t dt_nat = __rdtsc() - t1;
+             if (handled) {
+                 nat_handled++;
+                 total_nat_cyc += dt_nat;
+-                int diff = (s_bus.n_puts != ref_n) || (s_bus.data_used != ref_bytes) ||
++                int diff = (a.status != b.status) || (s_bus.n_puts != ref_n) || (s_bus.data_used != ref_bytes) ||
+                            (memcmp(s_bus.data, ref_data, ref_bytes) != 0);
+                 for (int k = 0; !diff && k < ref_n; k++) {
+-                    if (s_bus.puts[k].ea != ref_puts[k].ea || s_bus.puts[k].size != ref_puts[k].size)
++                    if (s_bus.puts[k].cmd != ref_puts[k].cmd || s_bus.puts[k].ea != ref_puts[k].ea ||
++                        s_bus.puts[k].size != ref_puts[k].size)
+                         diff = 1;
+                 }
+                 if (diff) {
+@@ -495,6 +598,18 @@ int main(void) {
+         }
+     }
+ done:
++#ifdef TEST_GEOM
++    const unsigned expected[] = {284, 362, 250};
++    printf("GEOMETRY_ORACLE: jobs=%d compared=%d bad=%d geometry=%llu B commands=%llu B declines=%u\n",
++           total, nat_handled, bad, total_geom_bytes, total_cmd_bytes, decline_checks);
++    if (total != 384 || nat_handled != total || decline_checks != 9) bad++;
++    for (unsigned j = 0; j < 3; ++j) {
++        unsigned op = ops[j], n = s_op_cnt[op], h = handled_op[op];
++        printf("  0x%02X handled=%u/%u workspace_diffs=%u lifted=%.1f native=%.1f cyc/call\n",
++               op, h, n, mismatches[op], n ? (double)s_op_cyc[op]/n : 0, h ? (double)native_cycles[op]/h : 0);
++        if (n != expected[j] || 100*h < 95*n || mismatches[op]) bad++;
++    }
++#else
+     printf("WHOLE_JOB_ORACLE: total=%d lifted_ok=%d native_handled=%d bad=%d\n",
+         total, ok_lift, nat_handled, bad);
+     printf("  avg_lifted=%.1f cyc/job  avg_geom=%.0f B  avg_cmd=%.0f B\n",
+@@ -516,6 +631,7 @@ done:
+                 op_sum ? 100.0 * (double)s_op_cyc[op] / (double)op_sum : 0.0);
+         }
+     }
++#endif
+     free(s_bus.data);
+     free(ref_data);
+     return (bad == 0 && ok_lift == total) ? 0 : 1;
+@@ -524,6 +640,9 @@ done:
+ 
+ 
+ def main():
++    parser = argparse.ArgumentParser(description=__doc__)
++    parser.add_argument("--geom", action="store_true")
++    args = parser.parse_args()
+     cc = r"C:\Program Files\LLVM\bin\clang-cl.exe"
+     cache_dir = Path("D:/pt5-geom104/w4_vm_obj")
+     cache_dir.mkdir(parents=True, exist_ok=True)
+@@ -543,6 +662,8 @@ def main():
+     ]
+     objs = []
+     for src, obj in cached_srcs:
++        if args.geom and src.name == "gt5p_native_cull.c":
++            continue  # rebuild against this checkout's shared kernel headers
+         if not obj.exists() or obj.stat().st_mtime < src.stat().st_mtime:
+             r = subprocess.run(common + ["/c", str(src), f"/Fo:{obj}"], capture_output=True, text=True)
+             if r.returncode != 0:
+@@ -554,7 +675,15 @@ def main():
+         hpath = Path(td) / "test_w4_vm.c"
+         epath = Path(td) / "test_w4_vm.exe"
+         hpath.write_text(HARNESS)
+-        cmd = common + [str(hpath), str(ROOT / "src/gt5p_native_w4_vm.c")] + objs + [f"/Fe:{epath}"]
++        if args.geom:
++            geom_obj = Path(td) / "geom.obj"
++            flags = [f for f in common if f != "/clang:-mavx2"]
++            subprocess.run(flags + ["/std:c11", "/c", str(ROOT / "src/gt5p_native_w4_geom.c"),
++                                    f"/Fo:{geom_obj}"], check=True)
++            objs.extend(["/DTEST_GEOM", str(ROOT / "src/gt5p_native_cull.c"), str(geom_obj)])
++        else:
++            objs.append(str(ROOT / "src/gt5p_native_w4_vm.c"))
++        cmd = common + [str(hpath)] + objs + [f"/Fe:{epath}"]
+         r = subprocess.run(cmd, capture_output=True, text=True)
+         if r.returncode != 0:
+             print(r.stdout + r.stderr)
+diff --git a/src/gt5p_native_cull.c b/src/gt5p_native_cull.c
+index 19d4eeac..38c1c2ac 100644
+--- a/src/gt5p_native_cull.c
++++ b/src/gt5p_native_cull.c
+@@ -106,234 +106,10 @@ static __attribute__((noinline)) int nc_init(void)
+     return on;
+ }
+ 
+-typedef struct {
+-    float bias, k1, k2, xlim, ylim;
+-    uint32_t flip;          /* r36: 0, or the sign bit */
+-    int two_sided;          /* r10 == 16 */
+-    uint32_t cover_mask;    /* r58 */
+-    uint32_t near_off;      /* r50: ~0 = no near-plane test */
+-} nc_consts;
+-
+-/* One worker's projection cache. A batch can pass the host-order lines directly
+- * to the cull, but only within this call and for the exact LS range produced. */
+-typedef struct {
+-    uint32_t* lines;
+-    uint32_t base, count;
+-} nc_projection;
+-
+-static uint32_t* nc_lines(uint32_t nv4)
+-{
+-    static NC_TLS uint32_t* lines;
+-    static NC_TLS uint32_t capacity;
+-    if (nv4 > capacity) {
+-        uint32_t* next = (uint32_t*)_mm_malloc(16u * nv4, 32);
+-        if (!next) return NULL;
+-        _mm_free(lines);
+-        lines = next;
+-        capacity = nv4;
+-    }
+-    return lines;
+-}
++#include "gt5p_native_cull_kernel.h"
+ 
+ #pragma clang attribute push (__attribute__((target("avx2,fma"))), apply_to = function)
+ 
+-/* SPU cflts(x, 172): x * 2 truncated toward zero, saturated to int32 */
+-static inline __m256i nc_cflts2(__m256 x)
+-{
+-    const __m256 t = _mm256_add_ps(x, x);
+-    __m256i r = _mm256_cvttps_epi32(t);
+-    const __m256 pos_over = _mm256_cmp_ps(t, _mm256_set1_ps(2147483648.0f), _CMP_GE_OQ);
+-    return _mm256_blendv_epi8(r, _mm256_set1_epi32(0x7FFFFFFF), _mm256_castps_si256(pos_over));
+-}
+-static inline __m256i nc_cflts8(__m256 x)
+-{
+-    const __m256 t = _mm256_mul_ps(x, _mm256_set1_ps(8.0f));
+-    const __m256i r = _mm256_cvttps_epi32(t);
+-    return _mm256_blendv_epi8(r, _mm256_set1_epi32(0x7FFFFFFF),
+-        _mm256_castps_si256(_mm256_cmp_ps(t, _mm256_set1_ps(2147483648.0f), _CMP_GE_OQ)));
+-}
+-/* a * b + c as the lifted copy computes it: fused, or (float)((double)a * b + c) */
+-static inline __m256 nc_fma(__m256 a, __m256 b, __m256 c, int fused)
+-{
+-    if (fused) return _mm256_fmadd_ps(a, b, c);
+-    const __m256d lo = _mm256_add_pd(_mm256_mul_pd(_mm256_cvtps_pd(_mm256_castps256_ps128(a)), _mm256_cvtps_pd(_mm256_castps256_ps128(b))),
+-                                     _mm256_cvtps_pd(_mm256_castps256_ps128(c)));
+-    const __m256d hi = _mm256_add_pd(_mm256_mul_pd(_mm256_cvtps_pd(_mm256_extractf128_ps(a, 1)), _mm256_cvtps_pd(_mm256_extractf128_ps(b, 1))),
+-                                     _mm256_cvtps_pd(_mm256_extractf128_ps(c, 1)));
+-    return _mm256_set_m128(_mm256_cvtpd_ps(hi), _mm256_cvtpd_ps(lo));
+-}
+-/* c - a * b: spu_fnms(a, b, c) = fmaf(a, -b, c) */
+-static inline __m256 nc_fnms(__m256 a, __m256 b, __m256 c, int fused)
+-{
+-    if (fused) return _mm256_fnmadd_ps(a, b, c);
+-    const __m256 nb = _mm256_xor_ps(b, _mm256_set1_ps(-0.0f));
+-    return nc_fma(a, nb, c, 0);
+-}
+-/* a * b - c: spu_fms(a, b, c) = fmaf(a, b, -c) */
+-static inline __m256 nc_fms(__m256 a, __m256 b, __m256 c, int fused)
+-{
+-    if (fused) return _mm256_fmsub_ps(a, b, c);
+-    const __m256 nc = _mm256_xor_ps(c, _mm256_set1_ps(-0.0f));
+-    return nc_fma(a, b, nc, 0);
+-}
+-/* the 16-byte host-order lines (x y near far) of 8 vertices -> x[8], y[8], near[8], far[8] */
+-static inline void nc_role(const uint32_t* soa, const int32_t* idx, __m256* x, __m256* y, __m256i* nn, __m256i* ff)
+-{
+-    const __m128i* L = (const __m128i*)soa;
+-    const __m256i r0 = _mm256_setr_m128i(_mm_load_si128(L + idx[0]), _mm_load_si128(L + idx[4]));
+-    const __m256i r1 = _mm256_setr_m128i(_mm_load_si128(L + idx[1]), _mm_load_si128(L + idx[5]));
+-    const __m256i r2 = _mm256_setr_m128i(_mm_load_si128(L + idx[2]), _mm_load_si128(L + idx[6]));
+-    const __m256i r3 = _mm256_setr_m128i(_mm_load_si128(L + idx[3]), _mm_load_si128(L + idx[7]));
+-    const __m256i t0 = _mm256_unpacklo_epi32(r0, r1), t1 = _mm256_unpackhi_epi32(r0, r1);
+-    const __m256i t2 = _mm256_unpacklo_epi32(r2, r3), t3 = _mm256_unpackhi_epi32(r2, r3);
+-    *x = _mm256_castsi256_ps(_mm256_unpacklo_epi64(t0, t2)); *y = _mm256_castsi256_ps(_mm256_unpackhi_epi64(t0, t2));
+-    *nn = _mm256_unpacklo_epi64(t1, t3); *ff = _mm256_unpackhi_epi64(t1, t3);
+-}
+-/* Pattern 5 coverage. A byte at rotated offset q is selected from a
+- * 16-byte line. Gather its containing dword so even offset 511 is in range. */
+-static inline __m256i nc_coverage8(const uint8_t* table, __m256i x, __m256i y, __m256i dx, __m256i dy)
+-{
+-    const __m256i seven = _mm256_set1_epi32(7), low = _mm256_set1_epi32(15);
+-    const __m256i row = _mm256_slli_epi32(_mm256_min_epu32(dy, seven), 6);
+-    const __m256i phases = _mm256_or_si256(_mm256_slli_epi32(_mm256_and_si256(y, seven), 3),
+-                                          _mm256_and_si256(x, seven));
+-    const __m256i q = _mm256_or_si256(row, phases);
+-    const __m256i offset = _mm256_or_si256(_mm256_andnot_si256(low, q),
+-        _mm256_and_si256(low, _mm256_add_epi32(q, _mm256_set1_epi32(3))));
+-    const __m256i words = _mm256_i32gather_epi32((const int*)table, _mm256_srli_epi32(offset, 2), 4);
+-    const __m256i shift = _mm256_slli_epi32(_mm256_and_si256(offset, _mm256_set1_epi32(3)), 3);
+-    const __m256i threshold = _mm256_and_si256(_mm256_srlv_epi32(words, shift), _mm256_set1_epi32(255));
+-    return _mm256_xor_si256(_mm256_cmpgt_epi32(threshold, dx), _mm256_set1_epi32(-1));
+-}
+-
+-/* keep: bit (t & 7) of byte t >> 3 = triangle t kept. The number kept, or -1 for a value
+- * outside what the x86 operations reproduce (the lifted loop then runs). */
+-static int nc_decide(const uint8_t* ls, uint32_t list, uint32_t scratch, uint32_t ntri, uint32_t nvert,
+-                     const nc_consts* k, uint8_t* keep, int fused, const uint8_t* coverage,
+-                     const uint32_t* projected)
+-{
+-    const __m256 bias = _mm256_set1_ps(k->bias), k1 = _mm256_set1_ps(k->k1), k2 = _mm256_set1_ps(k->k2);
+-    const __m256 xlim = _mm256_set1_ps(k->xlim), ylim = _mm256_set1_ps(k->ylim);
+-    const __m256 absm = _mm256_castsi256_ps(_mm256_set1_epi32(0x7FFFFFFF));
+-    const __m256i flip = _mm256_set1_epi32((int)k->flip);
+-    const __m256i expmask = _mm256_set1_epi32(0x7F800000);
+-    __m256i bad = _mm256_setzero_si256();
+-    int kept = 0;
+-    const uint32_t nv4 = (nvert + 3u) & ~3u;
+-    if (scratch > SPU_LS_SIZE - 16u * nv4 || (scratch & 15u)) return -1;
+-    if ((list & 7u) || list > SPU_LS_SIZE - 8u * ((ntri + 7u) & ~7u)) return -1;
+-    const uint32_t* soa = projected;
+-    if (!soa) {
+-        uint32_t* dst = nc_lines(nv4);
+-        if (!dst) return -1;
+-        const __m256i bsw = _mm256_setr_epi8(3, 2, 1, 0, 7, 6, 5, 4, 11, 10, 9, 8, 15, 14, 13, 12, 3, 2, 1, 0, 7, 6, 5, 4, 11, 10, 9, 8, 15, 14, 13, 12);
+-        for (uint32_t v = 0; v < nv4; v += 2)
+-            _mm256_store_si256((__m256i*)(dst + 4u * v), _mm256_shuffle_epi8(_mm256_loadu_si256((const __m256i*)(ls + scratch + 16u * v)), bsw));
+-        soa = dst;
+-    }
+-    for (uint32_t t0 = 0; t0 < ntri; t0 += 8) {
+-        int32_t i0v[8], i1v[8], i2v[8];
+-        const uint32_t n = ntri - t0 < 8 ? ntri - t0 : 8;
+-        {
+-            const __m256i hsw = _mm256_setr_epi8(1, 0, 3, 2, 5, 4, 7, 6, 9, 8, 11, 10, 13, 12, 15, 14, 1, 0, 3, 2, 5, 4, 7, 6, 9, 8, 11, 10, 13, 12, 15, 14);
+-            const uint8_t* e = ls + list + 8u * t0;
+-            const __m256i v0 = _mm256_shuffle_epi8(_mm256_loadu_si256((const __m256i*)e), hsw);
+-            const __m256i v1 = _mm256_shuffle_epi8(_mm256_loadu_si256((const __m256i*)(e + 32)), hsw);
+-            const __m256i ev = _mm256_setr_epi32(0, 2, 4, 6, 1, 3, 5, 7);
+-            const __m256i p0 = _mm256_permutevar8x32_epi32(v0, ev), p1 = _mm256_permutevar8x32_epi32(v1, ev);
+-            const __m256i E = _mm256_permute2x128_si256(p0, p1, 0x20), O = _mm256_permute2x128_si256(p0, p1, 0x31);
+-            const __m256i lo = _mm256_set1_epi32(0xFFFF);
+-            __m256i I0 = _mm256_and_si256(E, lo), I1 = _mm256_srli_epi32(E, 16), I2 = _mm256_and_si256(O, lo);
+-            if (n < 8) {
+-                const __m256i lane = _mm256_setr_epi32(0, 1, 2, 3, 4, 5, 6, 7), valid = _mm256_cmpgt_epi32(_mm256_set1_epi32((int)n), lane);
+-                I0 = _mm256_blendv_epi8(_mm256_permutevar8x32_epi32(I0, _mm256_setzero_si256()), I0, valid);
+-                I1 = _mm256_blendv_epi8(_mm256_permutevar8x32_epi32(I1, _mm256_setzero_si256()), I1, valid);
+-                I2 = _mm256_blendv_epi8(_mm256_permutevar8x32_epi32(I2, _mm256_setzero_si256()), I2, valid);
+-            }
+-            const __m256i lim = _mm256_set1_epi32((int)nv4 - 1);
+-            const __m256i over = _mm256_or_si256(_mm256_cmpgt_epi32(I0, lim), _mm256_or_si256(_mm256_cmpgt_epi32(I1, lim), _mm256_cmpgt_epi32(I2, lim)));
+-            if (!_mm256_testz_si256(over, over)) return -1;
+-            _mm256_storeu_si256((__m256i*)i0v, I0); _mm256_storeu_si256((__m256i*)i1v, I1); _mm256_storeu_si256((__m256i*)i2v, I2);
+-        }
+-        __m256 Ax, Ay, Bx, By, Cx, Cy; __m256i An, Bn, Cn, Af, Bf, Cf;
+-        nc_role(soa, i0v, &Ax, &Ay, &An, &Af);
+-        nc_role(soa, i1v, &Bx, &By, &Bn, &Bf);
+-        nc_role(soa, i2v, &Cx, &Cy, &Cn, &Cf);
+-        bad = _mm256_or_si256(bad, _mm256_cmpeq_epi32(_mm256_and_si256(_mm256_castps_si256(Ax), expmask), expmask));
+-        bad = _mm256_or_si256(bad, _mm256_cmpeq_epi32(_mm256_and_si256(_mm256_castps_si256(Ay), expmask), expmask));
+-        bad = _mm256_or_si256(bad, _mm256_cmpeq_epi32(_mm256_and_si256(_mm256_castps_si256(Bx), expmask), expmask));
+-        bad = _mm256_or_si256(bad, _mm256_cmpeq_epi32(_mm256_and_si256(_mm256_castps_si256(By), expmask), expmask));
+-        bad = _mm256_or_si256(bad, _mm256_cmpeq_epi32(_mm256_and_si256(_mm256_castps_si256(Cx), expmask), expmask));
+-        bad = _mm256_or_si256(bad, _mm256_cmpeq_epi32(_mm256_and_si256(_mm256_castps_si256(Cy), expmask), expmask));
+-        const __m256 dxb = _mm256_sub_ps(Bx, Ax), dxc = _mm256_sub_ps(Cx, Ax), dyb = _mm256_sub_ps(By, Ay), dyc = _mm256_sub_ps(Cy, Ay);
+-        const __m256 s = _mm256_add_ps(_mm256_add_ps(_mm256_and_ps(dxb, absm), _mm256_and_ps(dxc, absm)),
+-                                       _mm256_add_ps(_mm256_and_ps(dyb, absm), _mm256_and_ps(dyc, absm)));
+-        const __m256 eps = nc_fma(s, k1, k2, fused);
+-        const __m256 tt = nc_fnms(dyc, dxb, eps, fused);
+-        const __m256 uu = nc_fma(dxc, dyb, tt, fused);
+-        bad = _mm256_or_si256(bad, _mm256_cmpeq_epi32(_mm256_and_si256(_mm256_castps_si256(s), expmask), expmask));
+-        bad = _mm256_or_si256(bad, _mm256_cmpeq_epi32(_mm256_and_si256(_mm256_castps_si256(uu), expmask), expmask));
+-        const __m256i degenerate = _mm256_cmpeq_epi32(_mm256_castps_si256(uu), _mm256_castps_si256(eps));
+-        const __m256 gx = _mm256_cmp_ps(Ax, Bx, _CMP_GT_OQ), gy = _mm256_cmp_ps(Ay, By, _CMP_GT_OQ);
+-        const __m256 mxAB = _mm256_blendv_ps(Bx, Ax, gx), mnAB = _mm256_blendv_ps(Ax, Bx, gx);
+-        const __m256 myAB = _mm256_blendv_ps(By, Ay, gy), nyAB = _mm256_blendv_ps(Ay, By, gy);
+-        const __m256 xmax = _mm256_blendv_ps(mxAB, Cx, _mm256_cmp_ps(Cx, mxAB, _CMP_GT_OQ));
+-        const __m256 xmin = _mm256_blendv_ps(Cx, mnAB, _mm256_cmp_ps(Cx, mnAB, _CMP_GT_OQ));
+-        const __m256 ymax = _mm256_blendv_ps(myAB, Cy, _mm256_cmp_ps(Cy, myAB, _CMP_GT_OQ));
+-        const __m256 ymin = _mm256_blendv_ps(Cy, nyAB, _mm256_cmp_ps(Cy, nyAB, _CMP_GT_OQ));
+-        const __m256 xmaxb = _mm256_add_ps(xmax, bias), ymaxb = _mm256_add_ps(ymax, bias);
+-        const __m256i cmask = _mm256_set1_epi32((int)k->cover_mask);
+-        __m256i cover = _mm256_and_si256(_mm256_sub_epi32(nc_cflts2(xmin), _mm256_and_si256(nc_cflts2(xmaxb), cmask)),
+-                                               _mm256_sub_epi32(nc_cflts2(ymin), _mm256_and_si256(nc_cflts2(ymaxb), cmask)));
+-        if (coverage && projected) {
+-            const __m256i X = nc_cflts8(xmin), Y = nc_cflts8(ymin);
+-            cover = nc_coverage8(coverage, X, Y, _mm256_sub_epi32(nc_cflts8(xmaxb), X),
+-                                 _mm256_sub_epi32(nc_cflts8(ymaxb), Y));
+-        } else if (coverage) {
+-            uint32_t ix[8], iy[8], dx[8], dy[8], hit[8];
+-            const __m256i X = nc_cflts8(xmin), Y = nc_cflts8(ymin);
+-            _mm256_storeu_si256((__m256i*)ix, X); _mm256_storeu_si256((__m256i*)iy, Y);
+-            _mm256_storeu_si256((__m256i*)dx, _mm256_sub_epi32(nc_cflts8(xmaxb), X));
+-            _mm256_storeu_si256((__m256i*)dy, _mm256_sub_epi32(nc_cflts8(ymaxb), Y));
+-            for (unsigned j = 0; j < 8; j++) {
+-                /* The guest indexes by Y span and Y/X phases, then compares
+-                 * the threshold with the X span. Its rotate stays in a line. */
+-                const uint32_t q = ((dy[j] > 7u ? 7u : dy[j]) << 6) + ((iy[j] & 7u) << 3) + (ix[j] & 7u);
+-                const unsigned threshold = coverage[(q & ~15u) | ((q + 3u) & 15u)];
+-                hit[j] = (int32_t)dx[j] >= (int32_t)threshold ? ~0u : 0u;
+-            }
+-            cover = _mm256_loadu_si256((const __m256i*)hit);
+-        }
+-        const __m256i top = _mm256_set1_epi32((int)0xFF000000u);
+-        const __m256i nA = _mm256_cmpeq_epi32(_mm256_and_si256(An, top), top), nB = _mm256_cmpeq_epi32(_mm256_and_si256(Bn, top), top);
+-        const __m256i nC = _mm256_cmpeq_epi32(_mm256_and_si256(Cn, top), top);
+-        const __m256i zA = _mm256_cmpeq_epi32(_mm256_and_si256(An, top), _mm256_setzero_si256());
+-        const __m256i zB = _mm256_cmpeq_epi32(_mm256_and_si256(Bn, top), _mm256_setzero_si256());
+-        const __m256i zC = _mm256_cmpeq_epi32(_mm256_and_si256(Cn, top), _mm256_setzero_si256());
+-        const __m256i noff = _mm256_set1_epi32((int)k->near_off);
+-        const __m256i allnear = _mm256_andnot_si256(noff, _mm256_and_si256(nA, _mm256_and_si256(nB, nC)));
+-        const __m256i nonenear = _mm256_or_si256(noff, _mm256_and_si256(zA, _mm256_and_si256(zB, zC)));
+-        const __m256i facing_on = _mm256_or_si256(allnear, nonenear);
+-        const __m256i allfar = _mm256_and_si256(Af, _mm256_and_si256(Bf, Cf));
+-        __m256i facing = _mm256_xor_si256(_mm256_castps_si256(uu), flip);
+-        if (k->two_sided) facing = _mm256_setzero_si256();
+-        facing = _mm256_and_si256(facing, facing_on);
+-        __m256i rej = _mm256_or_si256(degenerate, _mm256_andnot_si256(cover, _mm256_set1_epi32(-1)));
+-        rej = _mm256_or_si256(rej, facing);
+-        rej = _mm256_or_si256(rej, allnear);
+-        rej = _mm256_or_si256(rej, allfar);
+-        rej = _mm256_or_si256(rej, _mm256_castps_si256(xmaxb));
+-        rej = _mm256_or_si256(rej, _mm256_castps_si256(ymaxb));
+-        rej = _mm256_or_si256(rej, _mm256_castps_si256(_mm256_cmp_ps(xmin, xlim, _CMP_GT_OQ)));
+-        rej = _mm256_or_si256(rej, _mm256_castps_si256(_mm256_cmp_ps(ymin, ylim, _CMP_GT_OQ)));
+-        const uint32_t km = (~(uint32_t)_mm256_movemask_ps(_mm256_castsi256_ps(rej))) & ((1u << n) - 1u);
+-        keep[t0 >> 3] = (uint8_t)km;
+-        kept += __builtin_popcount(km);
+-    }
+-    if (_mm256_movemask_ps(_mm256_castsi256_ps(bad))) return -1;
+-    return kept;
+-}
+-
+ /* Native AVX2 vertex transform for b0196FF40 0xAD30..0xAEB4.
+  * Transforms nv4 (multiple of 4) 16-byte vertices at ls[src_base] into
+  * {screen_x, screen_y, near, far} at ls[dst_base], bit-exact with 0xAD30. */
+@@ -598,42 +374,6 @@ static int nc_f970_transform(uint8_t* ls, uint32_t src_base, uint32_t dst_base,
+     return 1;
+ }
+ 
+-/* Stable in-place compaction of four opaque 8-byte records at a time. Each
+- * selector lists the retained pairs of 32-bit words in source order. The
+- * destination never runs ahead of the loaded quad. Only the retained prefix
+- * and the final aligned pair may change, even if the whole batch is culled. */
+-static void nc_compact(uint8_t* data, const uint8_t* keep, uint32_t ntri)
+-{
+-    static const uint8_t select[16][8] = {
+-        {0},         {0,1},           {2,3},           {0,1,2,3},
+-        {4,5},       {0,1,4,5},       {2,3,4,5},       {0,1,2,3,4,5},
+-        {6,7},       {0,1,6,7},       {2,3,6,7},       {0,1,2,3,6,7},
+-        {4,5,6,7},   {0,1,4,5,6,7},   {2,3,4,5,6,7},   {0,1,2,3,4,5,6,7}
+-    };
+-    const uint32_t end = (ntri + 3u) & ~3u;
+-    uint64_t tail[2];
+-    memcpy(tail, data + 8u * (end - 2u), sizeof tail);
+-    uint32_t pos = 0, mask = 0;
+-    for (uint32_t i = 0; i < end; i += 4) {
+-        mask = (keep[i >> 3] >> (i & 4u)) & 15u; /* padding bits are zero */
+-        const __m256i idx = _mm256_cvtepu8_epi32(_mm_loadl_epi64((const __m128i*)select[mask]));
+-        const __m256i quad = _mm256_loadu_si256((const __m256i*)(data + 8u * i));
+-        const int n = __builtin_popcount(mask);
+-        const __m256i write = _mm256_cmpgt_epi64(_mm256_set1_epi64x(n), _mm256_setr_epi64x(0, 1, 2, 3));
+-        _mm256_maskstore_epi64((long long*)(data + 8u * pos), write, _mm256_permutevar8x32_epi32(quad, idx));
+-        pos += n;
+-    }
+-    /* The last physical lane stores even if rejected or padding. At an even
+-     * position it shifts the previous low half into the high half. That low
+-     * half came from the penultimate lane if rejected, otherwise from the
+-     * preceding completed pair (the penultimate lane filled its high half). */
+-    const uint32_t before = pos - (mask >> 3);
+-    memcpy(data + 8u * before, &tail[1], 8);
+-    if (!(before & 1u)) {
+-        if (mask & 4u) memcpy(&tail[0], data + 8u * (before - 2u), 8);
+-        memcpy(data + 8u * (before + 1u), &tail[0], 8);
+-    }
+-}
+ #pragma clang attribute pop
+ 
+ /* the loop's stores. 0 when its counters are not the shape this model knows (nothing written). */
+diff --git a/src/gt5p_native_cull_kernel.h b/src/gt5p_native_cull_kernel.h
+new file mode 100644
+index 00000000..35714c55
+--- /dev/null
++++ b/src/gt5p_native_cull_kernel.h
+@@ -0,0 +1,290 @@
++/* Shared triangle decisions and compaction. See gt5p_native_cull.c for
++ * provenance and the lifted contract. Based on gt5-recomp nx_decide / nx_pack
++ * (MIT License, Copyright (c) 2026 MormonFTP-hub). */
++#pragma once
++
++typedef struct {
++    float bias, k1, k2, xlim, ylim;
++    uint32_t flip;          /* r36: 0, or the sign bit */
++    int two_sided;          /* r10 == 16 */
++    uint32_t cover_mask;    /* r58 */
++    uint32_t near_off;      /* r50: ~0 = no near-plane test */
++} nc_consts;
++
++#ifndef NC_DOUBLE_ONLY
++/* One worker's projection cache. A batch can pass the host-order lines directly
++ * to the cull, but only within this call and for the exact LS range produced. */
++typedef struct {
++    uint32_t* lines;
++    uint32_t base, count;
++} nc_projection;
++
++static uint32_t* nc_lines(uint32_t nv4)
++{
++    static NC_TLS uint32_t* lines;
++    static NC_TLS uint32_t capacity;
++    if (nv4 > capacity) {
++        uint32_t* next = (uint32_t*)_mm_malloc(16u * nv4, 32);
++        if (!next) return NULL;
++        _mm_free(lines);
++        lines = next;
++        capacity = nv4;
++    }
++    return lines;
++}
++
++#pragma clang attribute push (__attribute__((target("avx2,fma"))), apply_to = function)
++#else
++#pragma clang attribute push (__attribute__((target("avx2"))), apply_to = function)
++#endif
++
++/* SPU cflts(x, 172): x * 2 truncated toward zero, saturated to int32 */
++static inline __m256i nc_cflts2(__m256 x)
++{
++    const __m256 t = _mm256_add_ps(x, x);
++    __m256i r = _mm256_cvttps_epi32(t);
++    const __m256 pos_over = _mm256_cmp_ps(t, _mm256_set1_ps(2147483648.0f), _CMP_GE_OQ);
++    return _mm256_blendv_epi8(r, _mm256_set1_epi32(0x7FFFFFFF), _mm256_castps_si256(pos_over));
++}
++static inline __m256i nc_cflts8(__m256 x)
++{
++    const __m256 t = _mm256_mul_ps(x, _mm256_set1_ps(8.0f));
++    const __m256i r = _mm256_cvttps_epi32(t);
++    return _mm256_blendv_epi8(r, _mm256_set1_epi32(0x7FFFFFFF),
++        _mm256_castps_si256(_mm256_cmp_ps(t, _mm256_set1_ps(2147483648.0f), _CMP_GE_OQ)));
++}
++/* a * b + c as the lifted copy computes it: fused, or (float)((double)a * b + c) */
++static inline __m256 nc_fma(__m256 a, __m256 b, __m256 c, int fused)
++{
++#ifndef NC_DOUBLE_ONLY
++    if (fused) return _mm256_fmadd_ps(a, b, c);
++#else
++    (void)fused;
++#endif
++    const __m256d lo = _mm256_add_pd(_mm256_mul_pd(_mm256_cvtps_pd(_mm256_castps256_ps128(a)), _mm256_cvtps_pd(_mm256_castps256_ps128(b))),
++                                     _mm256_cvtps_pd(_mm256_castps256_ps128(c)));
++    const __m256d hi = _mm256_add_pd(_mm256_mul_pd(_mm256_cvtps_pd(_mm256_extractf128_ps(a, 1)), _mm256_cvtps_pd(_mm256_extractf128_ps(b, 1))),
++                                     _mm256_cvtps_pd(_mm256_extractf128_ps(c, 1)));
++    return _mm256_set_m128(_mm256_cvtpd_ps(hi), _mm256_cvtpd_ps(lo));
++}
++/* c - a * b: spu_fnms(a, b, c) = fmaf(a, -b, c) */
++static inline __m256 nc_fnms(__m256 a, __m256 b, __m256 c, int fused)
++{
++#ifndef NC_DOUBLE_ONLY
++    if (fused) return _mm256_fnmadd_ps(a, b, c);
++#else
++    (void)fused;
++#endif
++    const __m256 nb = _mm256_xor_ps(b, _mm256_set1_ps(-0.0f));
++    return nc_fma(a, nb, c, 0);
++}
++/* a * b - c: spu_fms(a, b, c) = fmaf(a, b, -c) */
++static inline __m256 nc_fms(__m256 a, __m256 b, __m256 c, int fused)
++{
++#ifndef NC_DOUBLE_ONLY
++    if (fused) return _mm256_fmsub_ps(a, b, c);
++#else
++    (void)fused;
++#endif
++    const __m256 nc = _mm256_xor_ps(c, _mm256_set1_ps(-0.0f));
++    return nc_fma(a, b, nc, 0);
++}
++/* the 16-byte host-order lines (x y near far) of 8 vertices -> x[8], y[8], near[8], far[8] */
++static inline void nc_role(const uint32_t* soa, const int32_t* idx, __m256* x, __m256* y, __m256i* nn, __m256i* ff)
++{
++    const __m128i* L = (const __m128i*)soa;
++    const __m256i r0 = _mm256_setr_m128i(_mm_load_si128(L + idx[0]), _mm_load_si128(L + idx[4]));
++    const __m256i r1 = _mm256_setr_m128i(_mm_load_si128(L + idx[1]), _mm_load_si128(L + idx[5]));
++    const __m256i r2 = _mm256_setr_m128i(_mm_load_si128(L + idx[2]), _mm_load_si128(L + idx[6]));
++    const __m256i r3 = _mm256_setr_m128i(_mm_load_si128(L + idx[3]), _mm_load_si128(L + idx[7]));
++    const __m256i t0 = _mm256_unpacklo_epi32(r0, r1), t1 = _mm256_unpackhi_epi32(r0, r1);
++    const __m256i t2 = _mm256_unpacklo_epi32(r2, r3), t3 = _mm256_unpackhi_epi32(r2, r3);
++    *x = _mm256_castsi256_ps(_mm256_unpacklo_epi64(t0, t2)); *y = _mm256_castsi256_ps(_mm256_unpackhi_epi64(t0, t2));
++    *nn = _mm256_unpacklo_epi64(t1, t3); *ff = _mm256_unpackhi_epi64(t1, t3);
++}
++/* Pattern 5 coverage. A byte at rotated offset q is selected from a
++ * 16-byte line. Gather its containing dword so even offset 511 is in range. */
++static inline __m256i nc_coverage8(const uint8_t* table, __m256i x, __m256i y, __m256i dx, __m256i dy)
++{
++    const __m256i seven = _mm256_set1_epi32(7), low = _mm256_set1_epi32(15);
++    const __m256i row = _mm256_slli_epi32(_mm256_min_epu32(dy, seven), 6);
++    const __m256i phases = _mm256_or_si256(_mm256_slli_epi32(_mm256_and_si256(y, seven), 3),
++                                          _mm256_and_si256(x, seven));
++    const __m256i q = _mm256_or_si256(row, phases);
++    const __m256i offset = _mm256_or_si256(_mm256_andnot_si256(low, q),
++        _mm256_and_si256(low, _mm256_add_epi32(q, _mm256_set1_epi32(3))));
++    const __m256i words = _mm256_i32gather_epi32((const int*)table, _mm256_srli_epi32(offset, 2), 4);
++    const __m256i shift = _mm256_slli_epi32(_mm256_and_si256(offset, _mm256_set1_epi32(3)), 3);
++    const __m256i threshold = _mm256_and_si256(_mm256_srlv_epi32(words, shift), _mm256_set1_epi32(255));
++    return _mm256_xor_si256(_mm256_cmpgt_epi32(threshold, dx), _mm256_set1_epi32(-1));
++}
++
++/* keep: bit (t & 7) of byte t >> 3 = triangle t kept. The number kept, or -1 for a value
++ * outside what the x86 operations reproduce (the lifted loop then runs). */
++static int nc_decide(const uint8_t* ls, uint32_t list, uint32_t scratch, uint32_t ntri, uint32_t nvert,
++                     const nc_consts* k, uint8_t* keep, int fused, const uint8_t* coverage,
++                     const uint32_t* projected)
++{
++    const __m256 bias = _mm256_set1_ps(k->bias), k1 = _mm256_set1_ps(k->k1), k2 = _mm256_set1_ps(k->k2);
++    const __m256 xlim = _mm256_set1_ps(k->xlim), ylim = _mm256_set1_ps(k->ylim);
++    const __m256 absm = _mm256_castsi256_ps(_mm256_set1_epi32(0x7FFFFFFF));
++    const __m256i flip = _mm256_set1_epi32((int)k->flip);
++    const __m256i expmask = _mm256_set1_epi32(0x7F800000);
++    __m256i bad = _mm256_setzero_si256();
++    int kept = 0;
++    const uint32_t nv4 = (nvert + 3u) & ~3u;
++    if (scratch > SPU_LS_SIZE - 16u * nv4 || (scratch & 15u)) return -1;
++    if ((list & 7u) || list > SPU_LS_SIZE - 8u * ((ntri + 7u) & ~7u)) return -1;
++    const uint32_t* soa = projected;
++#ifdef NC_DOUBLE_ONLY
++    if (!soa) return -1;
++#else
++    if (!soa) {
++        uint32_t* dst = nc_lines(nv4);
++        if (!dst) return -1;
++        const __m256i bsw = _mm256_setr_epi8(3, 2, 1, 0, 7, 6, 5, 4, 11, 10, 9, 8, 15, 14, 13, 12, 3, 2, 1, 0, 7, 6, 5, 4, 11, 10, 9, 8, 15, 14, 13, 12);
++        for (uint32_t v = 0; v < nv4; v += 2)
++            _mm256_store_si256((__m256i*)(dst + 4u * v), _mm256_shuffle_epi8(_mm256_loadu_si256((const __m256i*)(ls + scratch + 16u * v)), bsw));
++        soa = dst;
++    }
++#endif
++    for (uint32_t t0 = 0; t0 < ntri; t0 += 8) {
++        int32_t i0v[8], i1v[8], i2v[8];
++        const uint32_t n = ntri - t0 < 8 ? ntri - t0 : 8;
++        {
++            const __m256i hsw = _mm256_setr_epi8(1, 0, 3, 2, 5, 4, 7, 6, 9, 8, 11, 10, 13, 12, 15, 14, 1, 0, 3, 2, 5, 4, 7, 6, 9, 8, 11, 10, 13, 12, 15, 14);
++            const uint8_t* e = ls + list + 8u * t0;
++            const __m256i v0 = _mm256_shuffle_epi8(_mm256_loadu_si256((const __m256i*)e), hsw);
++            const __m256i v1 = _mm256_shuffle_epi8(_mm256_loadu_si256((const __m256i*)(e + 32)), hsw);
++            const __m256i ev = _mm256_setr_epi32(0, 2, 4, 6, 1, 3, 5, 7);
++            const __m256i p0 = _mm256_permutevar8x32_epi32(v0, ev), p1 = _mm256_permutevar8x32_epi32(v1, ev);
++            const __m256i E = _mm256_permute2x128_si256(p0, p1, 0x20), O = _mm256_permute2x128_si256(p0, p1, 0x31);
++            const __m256i lo = _mm256_set1_epi32(0xFFFF);
++            __m256i I0 = _mm256_and_si256(E, lo), I1 = _mm256_srli_epi32(E, 16), I2 = _mm256_and_si256(O, lo);
++            if (n < 8) {
++                const __m256i lane = _mm256_setr_epi32(0, 1, 2, 3, 4, 5, 6, 7), valid = _mm256_cmpgt_epi32(_mm256_set1_epi32((int)n), lane);
++                I0 = _mm256_blendv_epi8(_mm256_permutevar8x32_epi32(I0, _mm256_setzero_si256()), I0, valid);
++                I1 = _mm256_blendv_epi8(_mm256_permutevar8x32_epi32(I1, _mm256_setzero_si256()), I1, valid);
++                I2 = _mm256_blendv_epi8(_mm256_permutevar8x32_epi32(I2, _mm256_setzero_si256()), I2, valid);
++            }
++            const __m256i lim = _mm256_set1_epi32((int)nv4 - 1);
++            const __m256i over = _mm256_or_si256(_mm256_cmpgt_epi32(I0, lim), _mm256_or_si256(_mm256_cmpgt_epi32(I1, lim), _mm256_cmpgt_epi32(I2, lim)));
++            if (!_mm256_testz_si256(over, over)) return -1;
++            _mm256_storeu_si256((__m256i*)i0v, I0); _mm256_storeu_si256((__m256i*)i1v, I1); _mm256_storeu_si256((__m256i*)i2v, I2);
++        }
++        __m256 Ax, Ay, Bx, By, Cx, Cy; __m256i An, Bn, Cn, Af, Bf, Cf;
++        nc_role(soa, i0v, &Ax, &Ay, &An, &Af);
++        nc_role(soa, i1v, &Bx, &By, &Bn, &Bf);
++        nc_role(soa, i2v, &Cx, &Cy, &Cn, &Cf);
++        bad = _mm256_or_si256(bad, _mm256_cmpeq_epi32(_mm256_and_si256(_mm256_castps_si256(Ax), expmask), expmask));
++        bad = _mm256_or_si256(bad, _mm256_cmpeq_epi32(_mm256_and_si256(_mm256_castps_si256(Ay), expmask), expmask));
++        bad = _mm256_or_si256(bad, _mm256_cmpeq_epi32(_mm256_and_si256(_mm256_castps_si256(Bx), expmask), expmask));
++        bad = _mm256_or_si256(bad, _mm256_cmpeq_epi32(_mm256_and_si256(_mm256_castps_si256(By), expmask), expmask));
++        bad = _mm256_or_si256(bad, _mm256_cmpeq_epi32(_mm256_and_si256(_mm256_castps_si256(Cx), expmask), expmask));
++        bad = _mm256_or_si256(bad, _mm256_cmpeq_epi32(_mm256_and_si256(_mm256_castps_si256(Cy), expmask), expmask));
++        const __m256 dxb = _mm256_sub_ps(Bx, Ax), dxc = _mm256_sub_ps(Cx, Ax), dyb = _mm256_sub_ps(By, Ay), dyc = _mm256_sub_ps(Cy, Ay);
++        const __m256 s = _mm256_add_ps(_mm256_add_ps(_mm256_and_ps(dxb, absm), _mm256_and_ps(dxc, absm)),
++                                       _mm256_add_ps(_mm256_and_ps(dyb, absm), _mm256_and_ps(dyc, absm)));
++        const __m256 eps = nc_fma(s, k1, k2, fused);
++        const __m256 tt = nc_fnms(dyc, dxb, eps, fused);
++        const __m256 uu = nc_fma(dxc, dyb, tt, fused);
++        bad = _mm256_or_si256(bad, _mm256_cmpeq_epi32(_mm256_and_si256(_mm256_castps_si256(s), expmask), expmask));
++        bad = _mm256_or_si256(bad, _mm256_cmpeq_epi32(_mm256_and_si256(_mm256_castps_si256(uu), expmask), expmask));
++        const __m256i degenerate = _mm256_cmpeq_epi32(_mm256_castps_si256(uu), _mm256_castps_si256(eps));
++        const __m256 gx = _mm256_cmp_ps(Ax, Bx, _CMP_GT_OQ), gy = _mm256_cmp_ps(Ay, By, _CMP_GT_OQ);
++        const __m256 mxAB = _mm256_blendv_ps(Bx, Ax, gx), mnAB = _mm256_blendv_ps(Ax, Bx, gx);
++        const __m256 myAB = _mm256_blendv_ps(By, Ay, gy), nyAB = _mm256_blendv_ps(Ay, By, gy);
++        const __m256 xmax = _mm256_blendv_ps(mxAB, Cx, _mm256_cmp_ps(Cx, mxAB, _CMP_GT_OQ));
++        const __m256 xmin = _mm256_blendv_ps(Cx, mnAB, _mm256_cmp_ps(Cx, mnAB, _CMP_GT_OQ));
++        const __m256 ymax = _mm256_blendv_ps(myAB, Cy, _mm256_cmp_ps(Cy, myAB, _CMP_GT_OQ));
++        const __m256 ymin = _mm256_blendv_ps(Cy, nyAB, _mm256_cmp_ps(Cy, nyAB, _CMP_GT_OQ));
++        const __m256 xmaxb = _mm256_add_ps(xmax, bias), ymaxb = _mm256_add_ps(ymax, bias);
++        const __m256i cmask = _mm256_set1_epi32((int)k->cover_mask);
++        __m256i cover = _mm256_and_si256(_mm256_sub_epi32(nc_cflts2(xmin), _mm256_and_si256(nc_cflts2(xmaxb), cmask)),
++                                               _mm256_sub_epi32(nc_cflts2(ymin), _mm256_and_si256(nc_cflts2(ymaxb), cmask)));
++        if (coverage && projected) {
++            const __m256i X = nc_cflts8(xmin), Y = nc_cflts8(ymin);
++            cover = nc_coverage8(coverage, X, Y, _mm256_sub_epi32(nc_cflts8(xmaxb), X),
++                                 _mm256_sub_epi32(nc_cflts8(ymaxb), Y));
++        } else if (coverage) {
++            uint32_t ix[8], iy[8], dx[8], dy[8], hit[8];
++            const __m256i X = nc_cflts8(xmin), Y = nc_cflts8(ymin);
++            _mm256_storeu_si256((__m256i*)ix, X); _mm256_storeu_si256((__m256i*)iy, Y);
++            _mm256_storeu_si256((__m256i*)dx, _mm256_sub_epi32(nc_cflts8(xmaxb), X));
++            _mm256_storeu_si256((__m256i*)dy, _mm256_sub_epi32(nc_cflts8(ymaxb), Y));
++            for (unsigned j = 0; j < 8; j++) {
++                /* The guest indexes by Y span and Y/X phases, then compares
++                 * the threshold with the X span. Its rotate stays in a line. */
++                const uint32_t q = ((dy[j] > 7u ? 7u : dy[j]) << 6) + ((iy[j] & 7u) << 3) + (ix[j] & 7u);
++                const unsigned threshold = coverage[(q & ~15u) | ((q + 3u) & 15u)];
++                hit[j] = (int32_t)dx[j] >= (int32_t)threshold ? ~0u : 0u;
++            }
++            cover = _mm256_loadu_si256((const __m256i*)hit);
++        }
++        const __m256i top = _mm256_set1_epi32((int)0xFF000000u);
++        const __m256i nA = _mm256_cmpeq_epi32(_mm256_and_si256(An, top), top), nB = _mm256_cmpeq_epi32(_mm256_and_si256(Bn, top), top);
++        const __m256i nC = _mm256_cmpeq_epi32(_mm256_and_si256(Cn, top), top);
++        const __m256i zA = _mm256_cmpeq_epi32(_mm256_and_si256(An, top), _mm256_setzero_si256());
++        const __m256i zB = _mm256_cmpeq_epi32(_mm256_and_si256(Bn, top), _mm256_setzero_si256());
++        const __m256i zC = _mm256_cmpeq_epi32(_mm256_and_si256(Cn, top), _mm256_setzero_si256());
++        const __m256i noff = _mm256_set1_epi32((int)k->near_off);
++        const __m256i allnear = _mm256_andnot_si256(noff, _mm256_and_si256(nA, _mm256_and_si256(nB, nC)));
++        const __m256i nonenear = _mm256_or_si256(noff, _mm256_and_si256(zA, _mm256_and_si256(zB, zC)));
++        const __m256i facing_on = _mm256_or_si256(allnear, nonenear);
++        const __m256i allfar = _mm256_and_si256(Af, _mm256_and_si256(Bf, Cf));
++        __m256i facing = _mm256_xor_si256(_mm256_castps_si256(uu), flip);
++        if (k->two_sided) facing = _mm256_setzero_si256();
++        facing = _mm256_and_si256(facing, facing_on);
++        __m256i rej = _mm256_or_si256(degenerate, _mm256_andnot_si256(cover, _mm256_set1_epi32(-1)));
++        rej = _mm256_or_si256(rej, facing);
++        rej = _mm256_or_si256(rej, allnear);
++        rej = _mm256_or_si256(rej, allfar);
++        rej = _mm256_or_si256(rej, _mm256_castps_si256(xmaxb));
++        rej = _mm256_or_si256(rej, _mm256_castps_si256(ymaxb));
++        rej = _mm256_or_si256(rej, _mm256_castps_si256(_mm256_cmp_ps(xmin, xlim, _CMP_GT_OQ)));
++        rej = _mm256_or_si256(rej, _mm256_castps_si256(_mm256_cmp_ps(ymin, ylim, _CMP_GT_OQ)));
++        const uint32_t km = (~(uint32_t)_mm256_movemask_ps(_mm256_castsi256_ps(rej))) & ((1u << n) - 1u);
++        keep[t0 >> 3] = (uint8_t)km;
++        kept += __builtin_popcount(km);
++    }
++    if (_mm256_movemask_ps(_mm256_castsi256_ps(bad))) return -1;
++    return kept;
++}
++
++/* Stable in-place compaction of four opaque 8-byte records at a time. Each
++ * selector lists the retained pairs of 32-bit words in source order. The
++ * destination never runs ahead of the loaded quad. Only the retained prefix
++ * and the final aligned pair may change, even if the whole batch is culled. */
++static void nc_compact(uint8_t* data, const uint8_t* keep, uint32_t ntri)
++{
++    static const uint8_t select[16][8] = {
++        {0},         {0,1},           {2,3},           {0,1,2,3},
++        {4,5},       {0,1,4,5},       {2,3,4,5},       {0,1,2,3,4,5},
++        {6,7},       {0,1,6,7},       {2,3,6,7},       {0,1,2,3,6,7},
++        {4,5,6,7},   {0,1,4,5,6,7},   {2,3,4,5,6,7},   {0,1,2,3,4,5,6,7}
++    };
++    const uint32_t end = (ntri + 3u) & ~3u;
++    uint64_t tail[2];
++    memcpy(tail, data + 8u * (end - 2u), sizeof tail);
++    uint32_t pos = 0, mask = 0;
++    for (uint32_t i = 0; i < end; i += 4) {
++        mask = (keep[i >> 3] >> (i & 4u)) & 15u; /* padding bits are zero */
++        const __m256i idx = _mm256_cvtepu8_epi32(_mm_loadl_epi64((const __m128i*)select[mask]));
++        const __m256i quad = _mm256_loadu_si256((const __m256i*)(data + 8u * i));
++        const int n = __builtin_popcount(mask);
++        const __m256i write = _mm256_cmpgt_epi64(_mm256_set1_epi64x(n), _mm256_setr_epi64x(0, 1, 2, 3));
++        _mm256_maskstore_epi64((long long*)(data + 8u * pos), write, _mm256_permutevar8x32_epi32(quad, idx));
++        pos += n;
++    }
++    /* The last physical lane stores even if rejected or padding. At an even
++     * position it shifts the previous low half into the high half. That low
++     * half came from the penultimate lane if rejected, otherwise from the
++     * preceding completed pair (the penultimate lane filled its high half). */
++    const uint32_t before = pos - (mask >> 3);
++    memcpy(data + 8u * before, &tail[1], 8);
++    if (!(before & 1u)) {
++        if (mask & 4u) memcpy(&tail[0], data + 8u * (before - 2u), 8);
++        memcpy(data + 8u * (before + 1u), &tail[0], 8);
++    }
++}
++#pragma clang attribute pop
+diff --git a/src/gt5p_native_skin.c b/src/gt5p_native_skin.c
+index 9bc0bca2..ea8c55f3 100644
+--- a/src/gt5p_native_skin.c
++++ b/src/gt5p_native_skin.c
+@@ -47,45 +47,7 @@
+  * local store and every register but r2 and r4-r79 the same as the lifted run).
+  */
+ 
+-typedef struct { uint32_t r1, r3, r4, r5, r6, r7, r8, r9; int variant; } sk_args;
+-typedef struct { uint32_t groups; uint8_t kind[4096]; } sk_plan;
+-
+-static inline __m128 sk_ld(const uint8_t* p)
+-{
+-    const __m128i bswap = _mm_setr_epi8(3, 2, 1, 0, 7, 6, 5, 4, 11, 10, 9, 8, 15, 14, 13, 12);
+-    return _mm_castsi128_ps(_mm_shuffle_epi8(_mm_load_si128((const __m128i*)p), bswap));
+-}
+-static inline void sk_st(uint8_t* p, __m128 v)
+-{
+-    const __m128i bswap = _mm_setr_epi8(3, 2, 1, 0, 7, 6, 5, 4, 11, 10, 9, 8, 15, 14, 13, 12);
+-    _mm_store_si128((__m128i*)p, _mm_shuffle_epi8(_mm_castps_si128(v), bswap));
+-}
+-static inline void sk_st_q(uint8_t* ls, uint32_t a, const u128* q)
+-{
+-    __m128 v; memcpy(&v, q, 16);
+-    sk_st(ls + (a & 0x3FFF0u), v);
+-}
+-static inline __m128 sk_splat(__m128 v, int j)
+-{
+-    switch (j) {
+-    case 0: return _mm_shuffle_ps(v, v, 0x00);
+-    case 1: return _mm_shuffle_ps(v, v, 0x55);
+-    case 2: return _mm_shuffle_ps(v, v, 0xAA);
+-    default: return _mm_shuffle_ps(v, v, 0xFF);
+-    }
+-}
+-static inline uint32_t sk_hw(const uint8_t* ls, uint32_t p)
+-{
+-    p &= 0x3FFFEu;
+-    return ((uint32_t)ls[p] << 8) | ls[p + 1];
+-}
+-/* the shared stream's address word is (previous halfword : this one), read from the quad
+- * holding p + 2 rotated by p: the previous halfword is at p - 2, or at p + 14 when p starts
+- * a quad. Only its two low bits reach the 18-bit address. */
+-static inline uint32_t sk_hioff(const uint8_t* ls, uint32_t p)
+-{
+-    return (sk_hw(ls, (p & 15u) ? p - 2u : p + 14u) & 3u) << 16;
+-}
++#include "gt5p_native_skin_stream.h"
+ 
+ /* the double-rounded arithmetic of the plain lifted copy: (float)((double)a * b + c) */
+ static inline __m128 sk_fma_d(__m128 a, __m128 b, __m128 c)
+diff --git a/src/gt5p_native_skin_kernel.h b/src/gt5p_native_skin_kernel.h
+index fe3eda60..bae526de 100644
+--- a/src/gt5p_native_skin_kernel.h
++++ b/src/gt5p_native_skin_kernel.h
+@@ -6,6 +6,7 @@
+  *   SK_FMA(a,b,c)  a*b + c     as the lifted copy computes spu_fma
+  *   SK_FMS(a,b,c)  a*b - c     spu_fms
+  *   SK_FNMS(a,b,c) c - a*b     spu_fnms
++ *   SK_VM (optional) use the VM cofactor cache and tangent variant
+  * fm is a plain multiply in both modes; frsqest and fi are the runtime's helpers.
+  * Layout: a group's matrices are built per vertex as row quads (lanes = components),
+  * then transposed so the transform, cofactors and normalisation run with one vertex
+@@ -18,6 +19,9 @@ static SK_TARGET int SK_NAME(uint8_t* ls, const sk_args* A, const sk_plan* pl)
+ {
+     __m128 nan = _mm_setzero_ps();  /* any NaN produced (see gt5p_native_skin.c) */
+     __m128 acc[4][3];               /* the current group's matrices: [vertex][row], lanes = columns */
++#ifdef SK_VM
++    __m128 m[3][4], cofactor[3][3];
++#endif
+     uint32_t wp = A->r4, sp = A->r5, vp = A->r6;
+     for (uint32_t g = 0; g < pl->groups; g++) {
+         const unsigned kind = pl->kind[g];
+@@ -67,14 +71,22 @@ static SK_TARGET int SK_NAME(uint8_t* ls, const sk_args* A, const sk_plan* pl)
+                 wp += 16u; n++;
+                 if (!(h[3] & 4u)) break;
+             }
+-        }   /* kind 0: the previous (one-bone) group's matrices again */
+-        const int rigid = kind == 4u || kind == 0u;
+-
++        }   /* kind 0: the previous shared group's matrices again */
+         /* m[r][c]: one vertex per lane */
++#ifndef SK_VM
++        const int rigid = kind == 4u || kind == 0u;
+         __m128 m[3][4];
+-        for (int r = 0; r < 3; r++) {
+-            m[r][0] = acc[0][r]; m[r][1] = acc[1][r]; m[r][2] = acc[2][r]; m[r][3] = acc[3][r];
+-            _MM_TRANSPOSE4_PS(m[r][0], m[r][1], m[r][2], m[r][3]);
++        {
++#else
++        if (kind) {
++#endif
++            for (int r = 0; r < 3; r++) {
++                m[r][0] = acc[0][r]; m[r][1] = acc[1][r]; m[r][2] = acc[2][r]; m[r][3] = acc[3][r];
++                _MM_TRANSPOSE4_PS(m[r][0], m[r][1], m[r][2], m[r][3]);
++            }
++#ifdef SK_VM
++            if (A->variant) cofactors(cofactor, m, kind == 4u, A->variant == 2);
++#endif
+         }
+         uint8_t* pp = ls + A->r8 + 64u * g;
+         __m128 px = sk_ld(pp), py = sk_ld(pp + 16), pz = sk_ld(pp + 32), pw = sk_ld(pp + 48);
+@@ -96,6 +108,16 @@ static SK_TARGET int SK_NAME(uint8_t* ls, const sk_args* A, const sk_plan* pl)
+         uint8_t* np = ls + A->r9 + 64u * g;
+         __m128 nx = sk_ld(np), ny = sk_ld(np + 16), nz = sk_ld(np + 32), nw = sk_ld(np + 48);
+         _MM_TRANSPOSE4_PS(nx, ny, nz, nw);
++#ifdef SK_VM
++        if (A->variant == 2)
++            nan = _mm_or_ps(nan, transform_tangent(ls + A->r10 + 64u*g, m));
++        /* CF38 (repeat) always starts on Z, even when CD30 formed
++         * the matrix by blending shared bones. */
++        int x_first = A->variant == 1 && kind && kind != 4u;
++        __m128 NXo = normal_dot(cofactor[0], nx, ny, nz, x_first);
++        __m128 NYo = normal_dot(cofactor[1], nx, ny, nz, x_first);
++        __m128 NZo = normal_dot(cofactor[2], nx, ny, nz, x_first);
++#else
+         const __m128 m00 = m[0][0], m01 = m[0][1], m02 = m[0][2];
+         const __m128 m10 = m[1][0], m11 = m[1][1], m12 = m[1][2];
+         const __m128 m20 = m[2][0], m21 = m[2][1], m22 = m[2][2];
+@@ -115,6 +137,7 @@ static SK_TARGET int SK_NAME(uint8_t* ls, const sk_args* A, const sk_plan* pl)
+             NZo = SK_DOT(SK_FNMS(m02, m11, _mm_mul_ps(m01, m12)), SK_FNMS(m00, m12, _mm_mul_ps(m02, m10)), SK_FNMS(m01, m10, _mm_mul_ps(m00, m11)));
+ #undef SK_DOT
+         }
++#endif
+         const __m128 l2 = SK_FMA(NZo, NZo, SK_FMA(NYo, NYo, _mm_mul_ps(NXo, NXo)));
+         u128 l2u, rsu;
+         memcpy(&l2u, &l2, 16);
+diff --git a/src/gt5p_native_skin_stream.h b/src/gt5p_native_skin_stream.h
+new file mode 100644
+index 00000000..2d623de7
+--- /dev/null
++++ b/src/gt5p_native_skin_stream.h
+@@ -0,0 +1,42 @@
++/* Shared by the lifted skin hooks and the W4 VM opcode. */
++#pragma once
++
++typedef struct { uint32_t r1, r3, r4, r5, r6, r7, r8, r9; int variant; uint32_t r10; } sk_args;
++typedef struct { uint32_t groups; uint8_t kind[4096]; } sk_plan;
++
++static inline __m128 sk_ld(const uint8_t* p)
++{
++    const __m128i bswap = _mm_setr_epi8(3, 2, 1, 0, 7, 6, 5, 4, 11, 10, 9, 8, 15, 14, 13, 12);
++    return _mm_castsi128_ps(_mm_shuffle_epi8(_mm_load_si128((const __m128i*)p), bswap));
++}
++static inline void sk_st(uint8_t* p, __m128 v)
++{
++    const __m128i bswap = _mm_setr_epi8(3, 2, 1, 0, 7, 6, 5, 4, 11, 10, 9, 8, 15, 14, 13, 12);
++    _mm_store_si128((__m128i*)p, _mm_shuffle_epi8(_mm_castps_si128(v), bswap));
++}
++static inline void sk_st_q(uint8_t* ls, uint32_t a, const u128* q)
++{
++    __m128 v; memcpy(&v, q, 16);
++    sk_st(ls + (a & 0x3FFF0u), v);
++}
++static inline __m128 sk_splat(__m128 v, int j)
++{
++    switch (j) {
++    case 0: return _mm_shuffle_ps(v, v, 0x00);
++    case 1: return _mm_shuffle_ps(v, v, 0x55);
++    case 2: return _mm_shuffle_ps(v, v, 0xAA);
++    default: return _mm_shuffle_ps(v, v, 0xFF);
++    }
++}
++static inline uint32_t sk_hw(const uint8_t* ls, uint32_t p)
++{
++    p &= 0x3FFFEu;
++    return ((uint32_t)ls[p] << 8) | ls[p + 1];
++}
++/* the shared stream's address word is (previous halfword : this one), read from the quad
++ * holding p + 2 rotated by p: the previous halfword is at p - 2, or at p + 14 when p starts
++ * a quad. Only its two low bits reach the 18-bit address. */
++static inline uint32_t sk_hioff(const uint8_t* ls, uint32_t p)
++{
++    return (sk_hw(ls, (p & 15u) ? p - 2u : p + 14u) & 3u) << 16;
++}
+diff --git a/src/gt5p_native_w4_geom.c b/src/gt5p_native_w4_geom.c
+new file mode 100644
+index 00000000..489050fa
+--- /dev/null
++++ b/src/gt5p_native_w4_geom.c
+@@ -0,0 +1,549 @@
++/* 01.04 b0196FF40, opcodes called by the whole-job VM. The boundary is
++ * the W4 workspace, not the SPU register file or the lifted stack frame.
++ * No channel operations or hook switches. Use the caller's rounding mode.
++ * Build with -ffp-contract=off. */
++#include "spu_context.h"
++#include "spu_helpers.h"
++#include <immintrin.h>
++#include <intrin.h>
++#include <stdint.h>
++#include <string.h>
++
++#define NC_DOUBLE_ONLY
++#include "gt5p_native_cull_kernel.h"
++#undef NC_DOUBLE_ONLY
++#include "gt5p_native_skin_stream.h"
++
++#define AVX __attribute__((target("avx2")))
++#define INLINE static inline AVX __attribute__((always_inline))
++
++static int cpu_mode;
++
++__attribute__((target("xsave"), noinline)) static int check_cpu(void)
++{
++    int r[4], ok = 0;
++    __cpuid(r, 0);
++    if (r[0] >= 7) {
++        __cpuidex(r, 1, 0);
++        if ((r[2] & 0x18000000) == 0x18000000 && (_xgetbv(0) & 6) == 6) {
++            __cpuidex(r, 7, 0);
++            ok = r[1] & 32;
++        }
++    }
++    __atomic_store_n(&cpu_mode, ok ? 1 : -1, __ATOMIC_RELAXED);
++    return ok;
++}
++
++static int ready(const spu_context* ctx, uint32_t base)
++{
++    if (!ctx || !ctx->ls || (((uintptr_t)ctx->ls | base) & 15) || base < 0x11900 ||
++        base > SPU_LS_SIZE - 0x10000 || (ctx->int_enable && (ctx->event_status & ctx->event_mask)))
++        return 0;
++    uint32_t limit;
++    memcpy(&limit, ctx->ls + base + 0xb0, 4);
++    if (__builtin_bswap32(limit) != base + 0x10000) return 0;
++    int mode = __atomic_load_n(&cpu_mode, __ATOMIC_RELAXED);
++    return mode ? mode > 0 : check_cpu();
++}
++
++static inline uint32_t word(const uint8_t* p)
++{
++    uint32_t v;
++    memcpy(&v, p, 4);
++    return __builtin_bswap32(v);
++}
++
++static inline void put(uint8_t* p, uint32_t v)
++{
++    v = __builtin_bswap32(v);
++    memcpy(p, &v, 4);
++}
++
++static inline int span(uint32_t lo, uint32_t hi, uint32_t a, uint32_t len)
++{
++    return !(a & 15) && a >= lo && a <= hi && len <= hi - a;
++}
++
++/* Four single-precision products are exact in double. Round once back
++ * to float at each SPU instruction, including in nested expressions. */
++INLINE __m128 madd(__m128 a, __m128 b, __m128 c)
++{
++    return _mm256_cvtpd_ps(
++        _mm256_add_pd(_mm256_mul_pd(_mm256_cvtps_pd(a), _mm256_cvtps_pd(b)), _mm256_cvtps_pd(c)));
++}
++INLINE __m128 neg(__m128 a)
++{
++    return _mm_xor_ps(a, _mm_set1_ps(-0.0f));
++}
++
++/* CD30 and D318 leave their rounded cofactors live for subsequent
++ * control-zero groups. In a rigid group the rounding depends on the
++ * variant (D098 vs D808). The operand selected for the plain multiply
++ * matters, even though the three formulas are algebraically identical. */
++INLINE void cofactors(__m128 c[3][3], __m128 m[3][4], int rigid, int tangent)
++{
++    for (int i = 0; i < 3; ++i) {
++        const __m128* a = m[(i + 1) % 3];
++        const __m128* b = m[(i + 2) % 3];
++        for (int j = 0; j < 3; ++j) {
++            int k = (j + 1) % 3, l = (j + 2) % 3;
++            /* Bit 3*i+j selects which product is rounded first. */
++            unsigned subtract = rigid ? (tangent ? 0 : 0x00a) : 0x0dc;
++            if ((subtract >> (3 * i + j)) & 1)
++                c[i][j] = madd(a[k], b[l], neg(_mm_mul_ps(a[l], b[k])));
++            else
++                c[i][j] = madd(a[l], neg(b[k]), _mm_mul_ps(a[k], b[l]));
++        }
++    }
++}
++
++INLINE __m128 normal_dot(const __m128* r, __m128 x, __m128 y, __m128 z, int x_first)
++{
++    __m128 xz = x_first ? madd(z, r[2], _mm_mul_ps(x, r[0])) : madd(x, r[0], _mm_mul_ps(z, r[2]));
++    return madd(y, r[1], xz);
++}
++
++/* C778 also normalizes the tangent after applying the original linear
++ * transform (not its cofactor). The fourth component passes through. */
++INLINE __m128 transform_tangent(uint8_t* p, __m128 m[3][4])
++{
++    __m128 x = sk_ld(p), y = sk_ld(p + 16), z = sk_ld(p + 32), w = sk_ld(p + 48);
++    _MM_TRANSPOSE4_PS(x, y, z, w);
++    __m128 u = normal_dot(m[0], x, y, z, 0);
++    __m128 v = normal_dot(m[1], x, y, z, 0);
++    __m128 t = normal_dot(m[2], x, y, z, 0);
++    __m128 len = madd(t, t, madd(v, v, _mm_mul_ps(u, u)));
++    u128 a, b;
++    memcpy(&a, &len, 16);
++    b = spu_fi(a, spu_frsqest(a));
++    __m128 scale;
++    memcpy(&scale, &b, 16);
++    u = _mm_mul_ps(u, scale);
++    v = _mm_mul_ps(v, scale);
++    t = _mm_mul_ps(t, scale);
++    __m128 nan = _mm_or_ps(_mm_cmpunord_ps(u, v), _mm_cmpunord_ps(t, len));
++    _MM_TRANSPOSE4_PS(u, v, t, w);
++    sk_st(p, u);
++    sk_st(p + 16, v);
++    sk_st(p + 32, t);
++    sk_st(p + 48, w);
++    return nan;
++}
++
++#define SK_VM
++#define SK_TARGET AVX
++#define SK_FMA(a, b, c) madd((a), (b), (c))
++#define SK_NAME skin
++#include "gt5p_native_skin_kernel.h"
++#undef SK_NAME
++#undef SK_TARGET
++#undef SK_FMA
++#undef SK_VM
++
++/* Op 18 lays the streams out consecutively, followed by op 19's bone
++ * table. Validate their individual bounds and continuation bits once.
++ * All offsets must name a complete matrix in this job. */
++static AVX int plan_skin(const uint8_t* ls, const sk_args* a, uint32_t groups, uint32_t hi, sk_plan* plan)
++{
++    uint32_t shared = a->r5, per_vertex = a->r6, weight = a->r4;
++    if (a->r7 + groups + 1 > shared || shared > per_vertex || per_vertex > weight || weight > a->r3) return 0;
++    const uint32_t limit = hi - a->r3 - 48;
++    int repeat = 0;
++    for (uint32_t g = 0; g < groups; ++g) {
++        unsigned kind = ls[a->r7 + g];
++        plan->kind[g] = (uint8_t)kind;
++        if (!kind) {
++            if (!repeat) return 0;
++            continue;
++        }
++        repeat = kind == 4 || kind == 6;
++        if (!repeat && kind != 2 && kind != 10) return 0;
++        int blend = kind == 6 || kind == 10;
++        for (unsigned step = 0;; ++step) {
++            unsigned last;
++            if (repeat) {
++                if (shared + 2 > a->r6) return 0;
++                if (sk_hioff(ls, shared)) return 0;
++                last = sk_hw(ls, shared);
++                shared += 2;
++                if ((last & 3) || (last & ~15u) > limit) return 0;
++            } else {
++                if (per_vertex + 8 > a->r4) return 0;
++                __m128i h = _mm_loadl_epi64((const __m128i*)(ls + per_vertex));
++                h = _mm_or_si128(_mm_slli_epi16(h, 8), _mm_srli_epi16(h, 8));
++                __m128i off = _mm_and_si128(h, _mm_set1_epi16(-16));
++                if (!_mm_testz_si128(h, _mm_set1_epi16(3)) ||
++                    !_mm_testz_si128(_mm_subs_epu16(off, _mm_set1_epi16((short)limit)), _mm_set1_epi32(-1)))
++                    return 0;
++                last = _mm_extract_epi16(h, 3);
++                per_vertex += 8;
++            }
++            if (!blend) break;
++            if (step >= 64 || weight + 16 > a->r3 || (!step && !(last & 4))) return 0;
++            weight += 16;
++            if (!(last & 4)) break;
++        }
++    }
++    plan->groups = groups;
++    return ls[a->r7 + groups] == 8;
++}
++
++/* 8E80 rotates the four stream pointers into control, shared offsets,
++ * per-vertex offsets and weights. C778 adds a third output to C760. */
++static AVX int skin_op(uint8_t* ls, uint32_t base, unsigned streams)
++{
++    uint8_t* w = ls + base;
++    uint32_t lo = base + 0x500, hi = word(w + 0xa0);
++    uint32_t n = word(w + 0x104);
++    if (!n || n > 2048 || hi > base + 0x10000 || hi < lo) return 0;
++    sk_args a = {0,
++                 word(w + 0x160),
++                 word(w + 0x15c),
++                 word(w + 0x154),
++                 word(w + 0x158),
++                 word(w + 0x150),
++                 word(w + 0x2b0),
++                 word(w + 0x2b4),
++                 streams - 1,
++                 word(w + 0x2b8)};
++    if (!span(lo, hi, a.r3, 48) || !span(lo, hi, a.r4, 0) || !span(lo, hi, a.r5, 0) ||
++        !span(lo, hi, a.r6, 0) || !span(lo, hi, a.r7, (n + 3) / 4 + 1))
++        return 0;
++    sk_plan plan;
++    if (!plan_skin(ls, &a, (n + 3) / 4, hi, &plan)) return 0;
++    const uint32_t size = plan.groups * 64;
++    uint32_t out[3] = {a.r8, a.r9, a.r10};
++    for (unsigned i = 0; i < streams; ++i) {
++        if (!span(lo, a.r7, out[i], size)) return 0;
++        for (unsigned j = 0; j < i; ++j)
++            if (out[i] < out[j] + size && out[j] < out[i] + size) return 0;
++    }
++    /* A NaN may have a compiler-dependent sign/payload. Restore the
++     * original streams before declining, just as the leaf hooks do. */
++    static _Thread_local uint8_t save[65536];
++    for (unsigned i = 0; i < streams; ++i) memcpy(save + i * size, ls + out[i], size);
++    if (skin(ls, &a, &plan)) {
++        for (unsigned i = 0; i < streams; ++i) memcpy(ls + out[i], save + i * size, size);
++        return 0;
++    }
++    /* 8EE8 selects all four lanes of the bump checkpoint independently. */
++    for (unsigned i = 0; i < 16; i += 4)
++        memcpy(w + 0xa0 + i, w + (word(w + 0x230 + i) ? 0x210 : 0x150) + i, 4);
++    return 1;
++}
++
++int gt5p_w4_op_21_skin(spu_context* ctx, uint32_t w4_ctx, uint32_t cmd_w0)
++{
++    unsigned mode = (cmd_w0 >> 16) & 7;
++    if (cmd_w0 >> 24 != 0x21 || (mode != 1 && mode != 3 && mode != 7) || !ready(ctx, w4_ctx)) return 0;
++    return skin_op(ctx->ls, w4_ctx, mode == 7 ? 3 : mode == 3 ? 2 : 1);
++}
++
++typedef struct {
++    uint32_t nv, padded, nt, scratch, list, pos, view, model;
++} Batch;
++
++/* Both opcodes allocate a rounded vertex array at the bump pointer,
++ * then restore the pointer. The triangle records are four BE halfwords. */
++static int batch(const uint8_t* w, uint32_t base, Batch* b)
++{
++    uint32_t lo = base + 0x500, end = word(w + 0xa0);
++    uint32_t count = word(w + 0x114);
++    b->nv = word(w + 0x104);
++    b->padded = (b->nv + 3) & ~3u;
++    b->nt = count / 3;
++    b->scratch = end;
++    b->list = word(w + 0x110);
++    b->pos = word(w + 0x2b0);
++    b->view = word(w + 0x1e0);
++    b->model = word(w + 0x1f0);
++    /* F970 uses a negative signed halfword byte displacement. */
++    return b->nv && b->nv <= 2044 && !word(w + 0x118) && count <= 3 * 8192 && count % 3 == 0 &&
++           span(lo, base + 0x10000, end, b->padded * 16) && span(lo, end, b->list, ((b->nt + 3) & ~3u) * 8) &&
++           span(lo, end, b->pos, b->padded * 16) && span(lo, end, b->view, 112) &&
++           span(lo, end, b->model, 64);
++}
++
++typedef struct {
++    __m128 row[4];
++} Matrix;
++
++INLINE Matrix product(const uint8_t* view, const uint8_t* model)
++{
++    Matrix m;
++    for (int i = 0; i < 4; ++i) {
++        __m128 v = sk_ld(view + 16 + 16 * i);
++        __m128 r = _mm_mul_ps(sk_ld(model), sk_splat(v, 0));
++        for (int j = 1; j < 4; ++j) r = madd(sk_ld(model + 16 * j), sk_splat(v, j), r);
++        m.row[i] = r;
++    }
++    return m;
++}
++
++INLINE __m128 dot(__m128 r, __m128 x, __m128 y, __m128 z)
++{
++    return madd(z, sk_splat(r, 2), madd(y, sk_splat(r, 1), madd(x, sk_splat(r, 0), sk_splat(r, 3))));
++}
++
++INLINE __m128 reciprocal(__m128 x)
++{
++    u128 a, b;
++    memcpy(&a, &x, 16);
++    b = spu_fi(a, spu_frest(a));
++    __m128 f;
++    memcpy(&f, &b, 16);
++    return madd(madd(f, neg(x), _mm_set1_ps(1)), f, f);
++}
++
++INLINE void load4(const uint8_t* p, __m128* x, __m128* y, __m128* z)
++{
++    __m128 a = sk_ld(p), b = sk_ld(p + 16), c = sk_ld(p + 32), d = sk_ld(p + 48);
++    _MM_TRANSPOSE4_PS(a, b, c, d);
++    *x = a;
++    *y = b;
++    *z = c;
++}
++
++/* AD30: project into host order until the decision pass has validated all
++ * indices. Commit scratch only after the last possible decline. */
++static AVX int cull(uint8_t* ls, uint32_t base, const Batch* b)
++{
++    const uint8_t* view = ls + b->view;
++    if (view[0] != 5 && view[0] != 0) return 0;
++    Matrix m = product(view, ls + b->model);
++    __m128 bounds =
++        _mm_cvtepi32_ps(_mm_setr_epi32(sk_hw(view, 8), sk_hw(view, 10), sk_hw(view, 12), sk_hw(view, 14)));
++    __m128 origin =
++        _mm_blend_ps(_mm_castsi128_ps(_mm_slli_si128(_mm_castps_si128(bounds), 4)), _mm_setzero_ps(), 5);
++    __m128 ext = _mm_sub_ps(_mm_castsi128_ps(_mm_srli_si128(_mm_castps_si128(bounds), 4)), bounds);
++    /* AB00 forms a bias from ilh 0xBE80 and the sample pattern. */
++    __m128 bias = view[0] ? _mm_add_ps(_mm_set1_ps(0.3125f), _mm_castsi128_ps(_mm_set1_epi32(0xbe80be80)))
++                          : _mm_set1_ps(0.5f);
++    __m128 scale = _mm_add_ps(_mm_sub_ps(sk_ld(view + 80), origin), _mm_blend_ps(bias, _mm_setzero_ps(), 5));
++    for (int i = 0; i < 2; ++i)
++        m.row[i] = madd(m.row[3], sk_splat(scale, 2 * i + 1), _mm_mul_ps(m.row[i], sk_splat(scale, 2 * i)));
++
++    _Alignas(32) uint32_t projected[2048 * 4];
++    uint8_t keep[8192 / 8];
++    for (uint32_t i = 0; i < b->padded; i += 4) {
++        __m128 x, y, z;
++        load4(ls + b->pos + 16 * i, &x, &y, &z);
++        __m128 w = dot(m.row[3], x, y, z), depth = dot(m.row[2], x, y, z);
++        __m128 aw = _mm_andnot_ps(_mm_set1_ps(-0.0f), w);
++        __m128 inv = reciprocal(aw);
++        __m128 behind = _mm_blendv_ps(_mm_setzero_ps(), _mm_set1_ps(1), w);
++        __m128 u = madd(behind, sk_splat(ext, 0), madd(dot(m.row[0], x, y, z), inv, _mm_set1_ps(-0.015625f)));
++        __m128 v = madd(behind, sk_splat(ext, 2), madd(dot(m.row[1], x, y, z), inv, _mm_set1_ps(-0.015625f)));
++        if (_mm_movemask_ps(_mm_cmpunord_ps(u, v))) return 0;
++        __m128 near_clip = _mm_cmpgt_ps(neg(aw), depth), far_clip = _mm_cmpgt_ps(depth, aw);
++        _MM_TRANSPOSE4_PS(u, v, near_clip, far_clip);
++        __m128* p = (__m128*)(projected + 4 * i);
++        p[0] = u;
++        p[1] = v;
++        p[2] = near_clip;
++        p[3] = far_clip;
++    }
++    nc_consts k = {0.03125f,
++                   0x1p-23f,
++                   0x1p-46f,
++                   _mm_cvtss_f32(ext),
++                   _mm_cvtss_f32(sk_splat(ext, 2)),
++                   (int8_t)view[1] > 0 ? 0x80000000u : 0,
++                   0,
++                   view[0] ? ~0u : ~1u,
++                   (int8_t)view[2] > 0 ? ~0u : 0};
++    int kept = nc_decide(ls, b->list, b->scratch, b->nt, b->nv, &k, keep, 0, view[0] ? ls + 0x10d40 : NULL,
++                         projected);
++    if (kept < 0) return 0;
++    for (uint32_t i = 0; i < b->padded; ++i)
++        sk_st(ls + b->scratch + 16 * i, _mm_load_ps((const float*)(projected + 4 * i)));
++    nc_compact(ls + b->list, keep, b->nt);
++    put(ls + base + 0x114, 3u * kept);
++    return 1;
++}
++
++int gt5p_w4_op_25_cull(spu_context* ctx, uint32_t w4_ctx)
++{
++    Batch b;
++    if (!ready(ctx, w4_ctx) || !batch(ctx->ls + w4_ctx, w4_ctx, &b) || word(ctx->ls + w4_ctx + 0x240))
++        return 0;
++    return !b.nt || cull(ctx->ls, w4_ctx, &b);
++}
++
++/* F828 projects the four world-space corners of each occluder. F970
++ * projects model vertices, with an absolute reciprocal only for these. */
++typedef struct {
++    __m128 x, y, z, mask;
++} Quad;
++
++INLINE int invalid(Quad q)
++{
++    return _mm_movemask_ps(_mm_or_ps(_mm_cmpunord_ps(q.x, q.y), _mm_cmpunord_ps(q.z, q.z)));
++}
++
++INLINE Quad project(const Matrix* m, const uint8_t* p, int vertex)
++{
++    __m128 x, y, z;
++    load4(p, &x, &y, &z);
++    __m128 inv = reciprocal(dot(m->row[3], x, y, z));
++    if (vertex) inv = _mm_andnot_ps(_mm_set1_ps(-0.0f), inv);
++    __m128 bias = _mm_set1_ps(-0x1p-23f);
++    return (Quad){madd(dot(m->row[0], x, y, z), inv, bias), madd(dot(m->row[1], x, y, z), inv, bias),
++                  madd(dot(m->row[2], x, y, z), inv, bias), _mm_setzero_ps()};
++}
++
++INLINE void store4(uint8_t* p, Quad q)
++{
++    _MM_TRANSPOSE4_PS(q.x, q.y, q.z, q.mask);
++    sk_st(p, q.x);
++    sk_st(p + 16, q.y);
++    sk_st(p + 32, q.z);
++    sk_st(p + 48, q.mask);
++}
++
++INLINE __m128 edge(__m128 x, __m128 y, __m128 dx, __m128 dy)
++{
++    return madd(y, neg(dx), _mm_mul_ps(x, dy));
++}
++
++INLINE __m128 same_sign(__m128 a, __m128 b, __m128 c, __m128 d)
++{
++    __m128 diff = _mm_or_ps(_mm_xor_ps(a, b), _mm_or_ps(_mm_xor_ps(b, c), _mm_xor_ps(c, d)));
++    return _mm_castsi128_ps(_mm_srai_epi32(_mm_castps_si128(neg(diff)), 31));
++}
++
++enum Occlusion { MISS, PARTIAL, FULL, EARLY_OUT };
++
++/* FB40: compare the four corners of the screen-space bounding box with
++ * each directed edge. FD60 tests the remaining vertices against the
++ * edges and the plane. A common bit on all three corners drops a triangle. */
++static AVX enum Occlusion occlude(Quad* v, uint32_t groups, Quad q, __m128 lo, __m128 hi, uint32_t bit)
++{
++    const __m128 eps = _mm_set1_ps(0x1p-23f);
++    if (!_mm_movemask_ps(_mm_cmpgt_ps(sk_splat(hi, 2), _mm_sub_ps(q.z, eps)))) return MISS;
++    __m128 dx = _mm_sub_ps(_mm_shuffle_ps(q.x, q.x, 0x39), q.x);
++    __m128 dy = _mm_sub_ps(_mm_shuffle_ps(q.y, q.y, 0x39), q.y);
++    __m128 dz = _mm_sub_ps(_mm_shuffle_ps(q.z, q.z, 0x39), q.z);
++    __m128 bx = _mm_shuffle_ps(lo, hi, _MM_SHUFFLE(0, 0, 0, 0));
++    __m128 by = _mm_shuffle_ps(lo, hi, _MM_SHUFFLE(1, 1, 1, 1));
++    by = _mm_shuffle_ps(by, by, _MM_SHUFFLE(0, 2, 2, 0));
++    __m128 e[4];
++    int uniform = 0;
++    for (int j = 0; j < 4; ++j) {
++        e[j] = edge(_mm_sub_ps(bx, sk_splat(q.x, j)), _mm_sub_ps(by, sk_splat(q.y, j)), sk_splat(dx, j),
++                    sk_splat(dy, j));
++        int signs = _mm_movemask_ps(e[j]);
++        uniform |= signs == 0 || signs == 15;
++    }
++    int inside = _mm_movemask_ps(same_sign(e[0], e[1], e[2], e[3]));
++    if (!inside && !(uniform && _mm_movemask_ps(_mm_cmpgt_ps(sk_splat(hi, 0), q.x)) &&
++                     _mm_movemask_ps(_mm_cmpgt_ps(q.x, sk_splat(lo, 0))) &&
++                     _mm_movemask_ps(_mm_cmpgt_ps(sk_splat(hi, 1), q.y)) &&
++                     _mm_movemask_ps(_mm_cmpgt_ps(q.y, sk_splat(lo, 1)))))
++        return MISS;
++    if (inside == 15 && !_mm_movemask_ps(_mm_cmpgt_ps(_mm_add_ps(q.z, eps), sk_splat(lo, 2))))
++        return EARLY_OUT;
++
++    __m128 nx = edge(sk_splat(dz, 1), sk_splat(dz, 0), sk_splat(dy, 1), sk_splat(dy, 0));
++    __m128 ny = edge(sk_splat(dz, 0), sk_splat(dz, 1), sk_splat(dx, 0), sk_splat(dx, 1));
++    __m128 nz = edge(sk_splat(dx, 0), sk_splat(dx, 1), sk_splat(dy, 0), sk_splat(dy, 1));
++    int all = 15, any = 0;
++    for (uint32_t i = 0; i < groups; ++i) {
++        __m128 x = v[i].x, y = v[i].y, z = v[i].z;
++        for (int j = 0; j < 4; ++j)
++            e[j] = edge(_mm_sub_ps(x, sk_splat(q.x, j)), _mm_sub_ps(y, sk_splat(q.y, j)), sk_splat(dx, j),
++                        sk_splat(dy, j));
++        __m128 plane =
++            madd(_mm_sub_ps(z, sk_splat(q.z, 0)), nz,
++                 madd(ny, _mm_sub_ps(y, sk_splat(q.y, 0)), _mm_mul_ps(_mm_sub_ps(x, sk_splat(q.x, 0)), nx)));
++        __m128 match = _mm_andnot_ps(_mm_or_ps(z, _mm_xor_ps(plane, nz)), same_sign(e[0], e[1], e[2], e[3]));
++        int hits = _mm_movemask_ps(match);
++        all &= hits;
++        any |= hits;
++        __m128i mask = _mm_srai_epi32(_mm_castps_si128(match), 31);
++        v[i].mask = _mm_or_ps(v[i].mask, _mm_castsi128_ps(_mm_and_si128(mask, _mm_set1_epi32(bit))));
++    }
++    return all == 15 ? FULL : any ? PARTIAL : MISS;
++}
++
++static AVX int dynamic_pass(uint8_t* ls, uint32_t base, const Batch* b, uint32_t addr, uint32_t count)
++{
++    Matrix m = product(ls + b->view, ls + b->model);
++    Matrix world;
++    for (unsigned i = 0; i < 4; ++i) world.row[i] = sk_ld(ls + b->view + 16 + 16 * i);
++    Quad vertices[512], occluders[31];
++    __m128 lo = _mm_set1_ps(0x1p127f), hi = neg(lo);
++    for (uint32_t i = 0; i < count; ++i) {
++        occluders[i] = project(&world, ls + addr + 16 + 64 * i, 0);
++        if (invalid(occluders[i])) return 0;
++    }
++    for (uint32_t i = 0; i < b->padded; i += 4) {
++        Quad q = project(&m, ls + b->pos + 16 * i, 1);
++        if (i + 4 > b->nv) {
++            __m128 pad =
++                _mm_castsi128_ps(_mm_cmpgt_epi32(_mm_setr_epi32(1, 2, 3, 4), _mm_set1_epi32(b->nv - i)));
++            q.x = _mm_blendv_ps(q.x, sk_splat(q.x, 0), pad);
++            q.y = _mm_blendv_ps(q.y, sk_splat(q.y, 0), pad);
++            q.z = _mm_blendv_ps(q.z, sk_splat(q.z, 0), pad);
++        }
++        if (invalid(q)) return 0;
++        vertices[i / 4] = q;
++        _MM_TRANSPOSE4_PS(q.x, q.y, q.z, q.mask);
++        lo = _mm_min_ps(lo, _mm_min_ps(_mm_min_ps(q.x, q.y), _mm_min_ps(q.z, q.mask)));
++        hi = _mm_max_ps(hi, _mm_max_ps(_mm_max_ps(q.x, q.y), _mm_max_ps(q.z, q.mask)));
++    }
++    enum Occlusion hit = MISS;
++    for (uint32_t i = 0; i < count; ++i) {
++        enum Occlusion r = occlude(vertices, b->padded / 4, occluders[i], lo, hi, 1u << i);
++        /* A plane covering all vertices suppresses the triangle loop, but
++         * later planes still update the scratch masks unless FB40 exits. */
++        if (r > hit) hit = r;
++        if (r == EARLY_OUT) break;
++    }
++    uint8_t keep[8192 / 8];
++    uint32_t kept = b->nt;
++    if (hit >= FULL) kept = 0;
++    if (hit == PARTIAL) {
++        uint32_t masks[2048];
++        for (uint32_t i = 0; i < b->padded; i += 4)
++            _mm_storeu_si128((__m128i*)(masks + i), _mm_castps_si128(vertices[i / 4].mask));
++        kept = 0;
++        memset(keep, 0, (b->nt + 7) / 8);
++        for (uint32_t t = 0; t < b->nt; ++t) {
++            uint32_t mask = ~0u;
++            for (int j = 0; j < 3; ++j) {
++                uint32_t ix = sk_hw(ls, b->list + 8 * t + 2 * j);
++                if (ix >= b->padded) return 0;
++                mask &= masks[ix];
++            }
++            if (!mask) {
++                keep[t >> 3] |= 1u << (t & 7);
++                ++kept;
++            }
++        }
++        nc_compact(ls + b->list, keep, b->nt);
++    }
++    for (uint32_t i = 0; i < count; ++i) store4(ls + addr + 16 + 64 * i, occluders[i]);
++    for (uint32_t i = 0; i < b->padded / 4; ++i) store4(ls + b->scratch + 64 * i, vertices[i]);
++    put(ls + base + 0x114, 3 * kept);
++    return 1;
++}
++
++int gt5p_w4_op_2c_dyn(spu_context* ctx, uint32_t w4_ctx)
++{
++    Batch b;
++    if (!ready(ctx, w4_ctx) || !batch(ctx->ls + w4_ctx, w4_ctx, &b)) return 0;
++    uint32_t addr = word(ctx->ls + w4_ctx + 0x244);
++    if (!span(w4_ctx + 0x500, b.scratch, addr, 16)) return 0;
++    uint32_t n = word(ctx->ls + addr);
++    if (!n) return 1;
++    if (n > 31 || !b.nt || word(ctx->ls + addr + 4) || !span(w4_ctx + 0x500, b.scratch, addr, 16 + n * 64))
++        return 0;
++    /* F828 overwrites the corners before F970 reads the vertex stream
++     * and before FF00 compacts the list. Decline overlapping inputs. */
++    uint32_t end = addr + 16 + n * 64;
++    if ((addr < b.pos + b.padded * 16 && b.pos < end) ||
++        (addr < b.list + ((b.nt + 3) & ~3u) * 8 && b.list < end))
++        return 0;
++    return dynamic_pass(ctx->ls, w4_ctx, &b, addr, n);
++}

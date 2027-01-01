@@ -1,0 +1,6 @@
+ad1c8616 2026-12-26 docs: add 2026-12 research codebase review
+14e0068f 2026-12-26 docs: add 5 follow-up deep dives to 2026-12 codebase review
+da8716d7 2026-12-26 docs: add 01.04/02.11 parity audit, new bugs, and improvement ideas
+ae560dc2 2026-12-26 docs: add second-pass subsystem audit (BUG-19 to BUG-22)
+43706f6e 2026-12-26 docs: complete codebase review Section 16 and add feature-ideas-2026-12.md
+552862ad 2026-12-26 docs: reconcile review with 0.8.7-rt and mark resolved bugs by commit

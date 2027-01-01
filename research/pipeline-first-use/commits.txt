@@ -1,0 +1,3 @@
+d0e2c1cd 2026-12-03 pipeline first-use audit: prewarm ends at the gate; no >=1 ms redundant host path
+dabddc34 2026-12-03 command-layer walk accounting: fail-closed reader, real FIFO tests, unlaunched cache runner
+00b78c1d 2026-12-03 diag: finish cache-controlled command accounting runner

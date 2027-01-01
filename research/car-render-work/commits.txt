@@ -1,0 +1,6 @@
+a769261c 2026-12-04 Audit crowded Monza car rendering work and correct geometry counts
+0b26efbf 2026-12-04 Map W6 node culling and W5 commits in saved Monza fixtures
+84938085 2026-12-04 Map PPU vehicle scene entries through W6 publication
+9898a64c 2026-12-04 Measure W6 model and node reuse in saved replay
+d223c049 2026-12-04 Trace normal car detail routing and opening eligibility limits
+9c4eaf95 2026-12-04 Record crowded-start fragment constant cache assessment
