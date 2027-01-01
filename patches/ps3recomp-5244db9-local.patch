@@ -49781,10 +49781,10 @@ index 0000000..4219a23
 +
 diff --git a/libs/video/d3d12/targets.inc b/libs/video/d3d12/targets.inc
 new file mode 100644
-index 0000000..a81d177
+index 0000000..a1879eb
 --- /dev/null
 +++ b/libs/video/d3d12/targets.inc
-@@ -0,0 +1,3709 @@
+@@ -0,0 +1,3724 @@
 +/* Part of rsx_d3d12_backend.c: the game's render targets, copies of them, constants and descriptors of a draw. */
 +
 +/* ---------------------------------------------------------------------------
@@ -51148,6 +51148,21 @@ index 0000000..a81d177
 +    *ay = (aa == 4 || aa == 5) ? 2u : 1u;
 +}
 +
++/* RSX_RT_GUEST_EXTENT (1; 0 as before): how much guest memory a target covers follows the size the game gave it. With
++ * the picture drawn larger than the game's, the size held here was taken, except for targets with a scale of their
++ * own, so what lies behind a target in memory counted as part of it. In GT5 2.11 the table that makes the lamps'
++ * star-shaped glow lies behind the 256x144 smoke picture: above 1080p, once cars threw up spray or smoke, lamps read
++ * the smoke and were round, striped or half (#142). */
++static u32 rt_gw(int i);
++static u32 rt_gh(int i);
++static void rt_guest_size(int i, u32* w, u32* h)
++{
++    static int on = -1;
++    if (on < 0) { const char* e = getenv("RSX_RT_GUEST_EXTENT"); on = !(e && e[0] == '0'); }
++    const OffRT* r = &s_d3d.off_rt[i];
++    *w = on ? rt_gw(i) : r->ls ? r->gw : r->w;
++    *h = on ? rt_gh(i) : r->ls ? r->gh : r->h;
++}
 +/* The target whose guest-memory extent contains `raw`, and where in it (in
 + * guest samples). Gran Turismo 5 Prologue keeps a whole mip chain in one
 + * surface and binds each level as a texture by its own address. */
@@ -51159,7 +51174,7 @@ index 0000000..a81d177
 +        if (!r->res || !r->pitch || raw <= r->off) continue;
 +        u32 ax, ay; rsx_aa_factor(r->aa, &ax, &ay);
 +        u32 d = raw - r->off;
-+        const u32 rw = r->ls ? r->gw : r->w, rh = r->ls ? r->gh : r->h;   /* guest memory, not the enlarged size */
++        u32 rw, rh; rt_guest_size(i, &rw, &rh);   /* guest memory, not the enlarged size */
 +        if ((u64)d >= (u64)r->pitch * (u64)(rh * ay)) continue;
 +        u32 bpp = (r->dxgi == (u32)DXGI_FORMAT_R16G16B16A16_FLOAT) ? (r->wide ? 4u : 8u) :
 +                  (r->dxgi == (u32)DXGI_FORMAT_R32G32B32A32_FLOAT) ? 16u : 4u;
@@ -51219,7 +51234,7 @@ index 0000000..a81d177
 +    const u32 base = cellGcmResolveLocated(1, r->off);
 +    if (!vm_base || base < 0xC0000000u || tex_ea < base) return 0;
 +    u32 ax, ay; rsx_aa_factor(r->aa, &ax, &ay);
-+    const u32 rw = r->ls ? r->gw : r->w, rh = r->ls ? r->gh : r->h;
++    u32 rw, rh; rt_guest_size(slot, &rw, &rh);
 +    const u64 ext = r->pitch ? (u64)r->pitch * rh * ay : (u64)rw * ax * rh * ay * 4u;
 +    if ((u64)base + ext > 0x100000000ull || (u64)(tex_ea - base) >= ext) return 0;
 +    const u32 n = (u32)((ext + 4095u) / 4096u);

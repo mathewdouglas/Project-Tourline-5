@@ -1,5 +1,13 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2027-01-02, `feature/0.9.2`, for 0.9.2: #142 (0.9.1 feedback), round, striped or half-cut street lamps and headlights in the rain above 1080p: the enlarged smoke target covered the lamps' angle table behind it in memory (`RSX_RT_GUEST_EXTENT`).**
+
+- **The report (02.11, reports 13 to 16, 1440p, rain at night):** headlights jumped between round glows and stars, broke into vertical stripes or cut in half, and street lamps showed half-glows with moving vertical stripes.
+- **Reproduced** on 02.11 at 1440p in a wet Special Stage Route 7 race (`wu2`, and replay pair `wv0`/`wv1` on `D:/pt5-perf/i142b/wet/ov/replay/replay2.dat`). Lamps are additive quads (`0x5805941`) whose unit 0 is a 512x256 X16 angle table at raw `0xDCC9000` (pitch 1024).
+- **Cause (`[glowd]` and `[extlog]`):** in `wv0` (`RSX_RT_GUEST_EXTENT=0`), unit 0 at `0xDCC9000` was matched to render target 69/70 (guest 256x144 smoke buffer, held enlarged at 1024x576; resolved to target 17 with scale `2 x 1.77778`, origin y `2.0`). `off_rt_find_in_slow` and `off_rt_guest_moved` used `r->ls ? r->gh : r->h`, which fell back to the enlarged height (`r->h`) for targets that have `gw/gh` without a per-target `ls`, so guest memory past row 144 of the smoke buffer counted as part of it.
+- **Now** `rt_guest_size()` uses `rt_gw(i)` / `rt_gh(i)` (the guest extent) in both functions. `RSX_RT_GUEST_EXTENT=0` restores the old behaviour.
+- **Verified (02.11, 1440p, same exe and recorded wet race):** `wv0` (`=0`, `s/m121.png`, `s/z121.png`) hit the hijack 10 times in `[glowd]` and showed striped/cut lamp glows; `wv1` (`=1`, `s/m122.png`, `s/z122.png`) had 0 hijacks (unit 0 stayed on the table `FFFFFFFF`, scale `1 x 1`) and every lamp stayed a steady star. 01.04 race/menu check still to run.
+
 **2027-01-02, `feature/0.9.2`, for 0.9.2: game threads that wait no longer wake every 2 ms (`PS3_LWCOND_PUMP_WAKE`): +3% FPS at a crowded Monza with 4 CPUs (01.04).**
 
 - **Found with** a profile from outside at Monza, 01.04, 4 CPUs, 1080p, no ray tracing, no frame limit (49.8 FPS, 174 million cycles a picture). It is flat: SPU lanes 48%, walker 11%, sound 10%, replay 10%, frame thread 9%, simulation 7%; the largest single function has 4%.
