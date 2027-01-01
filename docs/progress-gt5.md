@@ -1,5 +1,20 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2027-01-02, `feature/0.9.2`, for 0.9.2: "Rays only" was wrong in the rain at night too (fixed), and is right with the smaller tiers and without an upscaler.**
+
+- **Seen:** Special Stage Route 7 (01.04, night, rain): cars ahead shone white and the spray in front of them was gone.
+- **Cause:** the painted light is kept at night, but only when no sun is traced, and that goes by the sky's brightness alone. Rain lit by street lamps reaches 0.05 to 0.077, enough for a "sun" (0.055), so the option took the night for a day.
+- **Now** a sky below 0.085 is a night whether there is a sun or not (days: 0.10 and more). At a race's start that is decided at once; later ten dark seconds are needed, so a tunnel by day changes nothing. `RSX_RT_OWN_NIGHT=1` as in daylight.
+- **Looked at with the option on:** Monza with RT Shadows, RT Standard, and RT Full without an upscaler (MSAA); Route 7 in the rain, on and off in one paused picture, the same; Deep Forest by day, through its tunnel and out (lamps yellow in it, daylight shade outside, nothing jumps).
+
+**2027-01-02, `feature/0.9.2`, for 0.9.2: spray, dust and tyre smoke of cars further away (#142, point 9): `F1` > Detail > Spray and dust distance (`GT5P_SPRAY_DISTANCE`, 100 to 400 percent, 100).**
+
+- **The game's limit:** for each car it takes the distance to the camera and leaves out its effects one by one, at 96, 128, 384 and 512 m, thinning them from 64 m (gone at 128) and from 128 m (gone at 384). The numbers stand beside each other in its data, and one function reads them (`0044CC6C` in 01.04, `003CC704` on in 02.11). With replay cameras, and a flag not followed up, the distance counts as a fifth, so replays were not short of dust.
+- **Now** the numbers are multiplied. They are found by their values at the start; if they are not there exactly once, nothing is changed.
+- **Seen on 01.04:** Special Stage Route 7 in the rain, 16 cars, one race each: as the game, the road between the cars ahead is clear and the row of lamps shows to its end; at 400% spray lies along the whole field. Toscana's replay looks the same both ways. 02.11 finds its numbers too.
+- **Cost:** none that shows. The same rain race for 50 s, two runs each in turn, no pictures taken: 59.2 and 59.4 FPS as the game, 59.0 and 59.2 at 400%; pictures over 25 ms 151 and 81 against 98 and 95 (menus and loading included); graphics card 5.5 and 5.3 ms against 5.5 and 5.6. Not measured with few CPUs. Off by default because the game's look is the default.
+- The particle buffer (256 KB) and the thinning with many cars (`reductionRate` and its `EntryCount`s) are as in the game.
+
 **2027-01-02, `feature/0.9.2`, for 0.9.2: wheel offset (#147): `F1` > Driving > Car (`GT5P_WHEEL_FRONT`, `GT5P_WHEEL_REAR`, `GT5P_WHEEL_CARS`).**
 
 - **Where the picture takes a wheel's place from:** `N9GTVehicle20DirectCarWheelStatusE`, slot `0x10`. It asks the car's numbers through one small function for the side, height and place along the car, and turns that by the car's matrix. The numbers are 0x14C bytes a wheel (front left, front right, rear left, rear right) from 0x70, with the side at 0x0C. Only the two functions for the picture call it (`0058E4C0` in 01.04, `004CBEF4` in 02.11); the forces read the numbers themselves.

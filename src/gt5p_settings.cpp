@@ -66,7 +66,7 @@ const char* const kEnvNames[] = {
     "GT5P_ULTRAWIDE", "GT5P_WINDOW_FX", "GT5_PATCH_ACCURATE_THROTTLE_LINEARITY",
     "PAD_KEYMAP", "RSX_ANISO", "RSX_FG_BACKEND", "RSX_HIGH_PRECISION",
     "RSX_REFLECTION_SCALE", "RSX_RT", "RSX_RT_QUALITY", "RSX_RT_OWN_LIGHT", "RSX_SHADER_INTERP_VP",
-    "RSX_SHADOW_SCALE", "RSX_SMOKE_SCALE", "RSX_UPSCALER", "RSX_VRAM_BUDGET",
+    "RSX_SHADOW_SCALE", "RSX_SMOKE_SCALE", "GT5P_SPRAY_DISTANCE", "RSX_UPSCALER", "RSX_VRAM_BUDGET",
     "RSX_WINDOW_MODE", "SPURS_LANE_PRUNE", "GT5P_MENU_STYLE",
 };
 constexpr size_t kLegacyEnvNameCount = sizeof kEnvNames / sizeof kEnvNames[0] - 30;
@@ -294,7 +294,7 @@ bool known_key(std::string_view section, std::string_view key)
         {"detail", "car_shadows"}, {"detail", "car_reflections"},
         {"detail", "shadow_dist"}, {"detail", "shadow_cascades"},
         {"detail", "car_shadow_simple"}, {"detail", "light_shadows"}, {"detail", "reflect_faces"},
-        {"detail", "reflection_scale"}, {"detail", "shadow_scale"}, {"detail", "smoke_scale"},
+        {"detail", "reflection_scale"}, {"detail", "shadow_scale"}, {"detail", "smoke_scale"}, {"detail", "spray_distance"},
         {"detail", "crowd"}, {"detail", "window_fx"}, {"detail", "mirror"}, {"detail", "auto"},
         {"performance", "lane_cores"},   /* the old key (off by default then): read no more */
         {"debug", "verbose_log"},
@@ -802,6 +802,7 @@ void parse_into(const toml::table& tbl, Gt5pSettings& s)
     read_int_range(tbl["detail"]["shadow_scale"], "detail.shadow_scale", 0, 4, s.shadow_scale);
     if (s.shadow_scale == 3) s.shadow_scale = 2;
     read_int_range(tbl["detail"]["smoke_scale"], "detail.smoke_scale", 0, 4, s.smoke_scale);
+    read_int_range(tbl["detail"]["spray_distance"], "detail.spray_distance", 100, 400, s.spray_distance);
     read_bool(tbl["detail"]["crowd"], "detail.crowd", s.crowd);
     read_bool(tbl["detail"]["window_fx"], "detail.window_fx", s.window_fx);
     read_bool(tbl["detail"]["mirror"], "detail.mirror", s.mirror);
@@ -965,6 +966,7 @@ void apply_env(const Gt5pSettings& s)
     if (s.reflection_scale) { snprintf(buf, sizeof buf, "%d", s.reflection_scale); set_default_env("RSX_REFLECTION_SCALE", buf); }
     if (s.shadow_scale) { snprintf(buf, sizeof buf, "%d", s.shadow_scale); set_default_env("RSX_SHADOW_SCALE", buf); }
     if (s.smoke_scale) { snprintf(buf, sizeof buf, "%d", s.smoke_scale); set_default_env("RSX_SMOKE_SCALE", buf); }
+    if (s.spray_distance != 100) { snprintf(buf, sizeof buf, "%d", s.spray_distance); set_default_env("GT5P_SPRAY_DISTANCE", buf); }
     if (!s.crowd) set_default_env("GT5P_CROWD", "0");
     if (!s.window_fx) set_default_env("GT5P_WINDOW_FX", "0");
     if (!s.mirror) set_default_env("GT5P_MIRROR", "0");
@@ -1193,6 +1195,7 @@ void reflect_env(Gt5pSettings& s)
     if (const char* e = getenv("RSX_REFLECTION_SCALE")) { int v = atoi(e); s.reflection_scale = v == 1 || v == 2 || v == 4 ? v : 0; }
     if (const char* e = getenv("RSX_SHADOW_SCALE")) { int v = atoi(e); s.shadow_scale = v == 1 || v == 2 || v == 4 ? v : 0; }
     if (const char* e = getenv("RSX_SMOKE_SCALE")) { int v = atoi(e); s.smoke_scale = v < 0 || v > 4 ? 0 : v; }
+    if (const char* e = getenv("GT5P_SPRAY_DISTANCE")) { int v = atoi(e); s.spray_distance = v < 100 ? 100 : v > 400 ? 400 : v; }
     if (const char* e = getenv("GT5P_CROWD")) s.crowd = e[0] != '0';
     if (const char* e = getenv("GT5P_WINDOW_FX")) s.window_fx = e[0] != '0';
     if (const char* e = getenv("GT5P_MIRROR")) s.mirror = e[0] != '0';
@@ -1613,6 +1616,9 @@ bool gt5p_settings_save(const Gt5pSettings& s, const std::string& path)
          "# Thick tyre smoke, dust and spray: 0 = automatic (about as sharp as the 3D picture),\n"
          "# 1 = the game's size, 2 to 4 = at most this many times it. [RSX_SMOKE_SCALE]\n"
          "smoke_scale = " << s.smoke_scale << "\n"
+         "# How far away cars throw up spray, dust and smoke, percent of the game's own distance,\n"
+         "# 100 to 400. [GT5P_SPRAY_DISTANCE]\n"
+         "spray_distance = " << s.spray_distance << "\n"
          "crowd = " << (s.crowd ? "true" : "false") << "\n"
          "window_fx = " << (s.window_fx ? "true" : "false") << "\n"
          "mirror = " << (s.mirror ? "true" : "false") << "\n"

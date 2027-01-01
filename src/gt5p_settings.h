@@ -157,6 +157,7 @@ struct Gt5pSettings {
     int  shadow_scale    = 0;   /* shadow maps: 0 automatic, 1 the game's size, 2 or 4 times (RSX_SHADOW_SCALE) */
     int  smoke_scale     = 0;   /* thick smoke, dust, spray: 0 automatic, 1 the game's size, 2..4 at most (RSX_SMOKE_SCALE) */
     bool crowd           = true;  /* spectators (GT5P_CROWD) */
+    int  spray_distance  = 100; /* how far away cars throw up spray, dust, smoke: 100..400 percent (GT5P_SPRAY_DISTANCE) */
     bool window_fx       = true;  /* rain and dirt particles on the cockpit glass (GT5P_WINDOW_FX) */
     bool mirror          = true;  /* the bumper view's rear-view mirror (GT5P_MIRROR) */
     bool auto_detail     = false; /* lower detail while a race misses its frame rate (GT5P_AUTO_DETAIL) */

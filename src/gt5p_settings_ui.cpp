@@ -66,6 +66,8 @@ void gt5p_free_look_set(int mode);
 int  gt5p_ra_show(void);              /* gt5p_ra.cpp: open or close the game's adjustments menu */
 bool gt5p_seat_available();       /* the driver's seat, same file: 0 height, 1 forward, 2 side, 3 tilt */
 void gt5p_seat_set(int part, int value);
+bool gt5p_spray_available();          /* gt5p_spray.cpp */
+void gt5p_spray_set(int percent);
 bool gt5p_wheel_offset_available();   /* gt5p_wheels.cpp: 0 front, 1 rear (mm), 2 every car */
 void gt5p_wheel_offset_set(int part, int value);
 #include "gt5p_debug_export.h"
@@ -1078,6 +1080,13 @@ const std::vector<Item>& items()
           [](const UiSettings& s) { return s.smoke_scale; },
           [](UiSettings& s, int v) { s.smoke_scale = v; },
           [](int v) { rsx_d3d12_set_smoke_scale(v); } },
+        { L"DETAIL", L"Spray and dust distance",
+          L"How far away cars still throw up spray, dust and tyre smoke. In the game most of it is gone "
+          L"at 130 m, which shows in replays and in the rain. Applies live.",
+          "GT5P_SPRAY_DISTANCE", { {100, L"As the game"}, {150, L"1.5x"}, {200, L"2x"}, {300, L"3x"}, {400, L"4x"} },
+          [](const UiSettings& s) { return s.spray_distance; },
+          [](UiSettings& s, int v) { s.spray_distance = v; },
+          [](int v) { gt5p_spray_set(v); } },
         { L"DETAIL", L"Light shadows",
           L"How many of a track's extra lights (floodlights, headlights at night) cast shadows. "
           L"Auto = game default. Applies live.",
@@ -1462,6 +1471,7 @@ bool item_shown(int i)
           !env_is(items()[i], "GT5P_COCKPIT_FOV_ADD")) || gt5p_cockpit_fov_available()) &&
         (!env_is(items()[i], "GT5P_FREE_LOOK") || gt5p_free_look_available()) &&
         (!env_is(items()[i], "GT5P_HUD") || gt5p_hud_available()) &&
+        (!env_is(items()[i], "GT5P_SPRAY_DISTANCE") || gt5p_spray_available()) &&
         (!items()[i].env || strncmp(items()[i].env, "GT5P_SEAT_", 10) || gt5p_seat_available()) &&
         (!items()[i].env || strncmp(items()[i].env, "GT5P_WHEEL_", 11) || gt5p_wheel_offset_available()) &&
         (!env_is(items()[i], "GT5P_COCKPIT_FOV_DEG") || !s_edit.cockpit_fov_relative) &&

@@ -80878,10 +80878,10 @@ index 0000000..c409ea6
 +#endif
 diff --git a/libs/video/rsx_rt_dxr.h b/libs/video/rsx_rt_dxr.h
 new file mode 100644
-index 0000000..5cee8e4
+index 0000000..b47d58a
 --- /dev/null
 +++ b/libs/video/rsx_rt_dxr.h
-@@ -0,0 +1,5187 @@
+@@ -0,0 +1,5191 @@
 +/*
 + * Stage 2+ Experimental Hardware DXR 1.1 Ray Tracing (RSX_RT=3).
 + *
@@ -81140,13 +81140,17 @@ index 0000000..5cee8e4
 +        at = s_d3d.frame_count + 1u;
 +        on = s_own_ready && s_dxr.ok && s_dxr.world_on && s_dxr.passed + 2u >= s_d3d.frame_count && s_dxr.sky_valid && FR->ray.ok && FR->ray.has_vp && ray_is_outdoor();
 +        if (on && ray_sun_traced()) on |= 16;
-+        /* RSX_RT_OWN_NIGHT (0; 1 as in daylight): without a sun under a dark sky the game's "light of the sky" stands for street lamps, lit
++        /* RSX_RT_OWN_NIGHT (0; 1 as in daylight): under a dark sky the game's "light of the sky" stands for street lamps, lit
 +         * windows and a tunnel's tubes. The rays know none of them: cars shone and the driving line went dark. What is painted stays
-+         * then; the headlights, their shadows and RSX_RT_ALL_LIGHTS are the rays'. */
-+        static int dark;
++         * then; the headlights, their shadows and RSX_RT_ALL_LIGHTS are the rays'.
++         * Whether there is a sun does not say it: rain lit by street lamps is bright enough for one (Special Stage Route 7, up to
++         * 0.077; by day 0.1 and more). A tunnel by day is dark for a few seconds: only ten of them make a night, but for a race's start. */
++        static int dark; static u32 seen, turn;
 +        const float l = 0.299f * s_dxr.sky[0] + 0.587f * s_dxr.sky[1] + 0.114f * s_dxr.sky[2];
-+        dark = l < (dark ? 0.10f : 0.06f);
-+        if (on && !(on & 16) && dark && !rt_env_int("RSX_RT_OWN_NIGHT", 0)) on |= 64;
++        seen = s_dxr.world_on ? seen + 1u : 0u;
++        if ((l < (dark ? 0.10f : 0.085f)) == dark) turn = 0;
++        else if (++turn >= (seen < 240u ? 4u : dark ? 60u : 600u)) { dark = !dark; turn = 0; }
++        if (on && dark && !rt_env_int("RSX_RT_OWN_NIGHT", 0)) on = (on & ~16) | 64;
 +    }
 +    return on;
 +}
