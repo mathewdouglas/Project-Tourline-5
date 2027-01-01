@@ -1,5 +1,12 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2027-01-01, `feature/0.9.1`: release run of 0.9.1 (`db8edd40`, fresh profiles, ZIP SHA-256 `a61e3ecf...`), published. Scan labels accepted by the user.**
+
+- **Gate:** PASS. 60-frame digest, 600 of 600 frames, B0 golden; Monza 01.04 59.91 FPS (0.8.8: 59.75), solo 60.02 (59.95), Monza 02.11 59.62 (59.46). One frame in flight 59.73 and 59.93, slow driver 59.98. Monza 01.04 had one picture over 25 ms in each race, 0.8.8 none.
+- **Scan:** Webroot's `W32.Malware.gen` on the ZIP and both engines, as always. New: `Microsoft=Trojan:Win32/Wacatac.B!ml` on `pt5_upscale_dlss.dll` (1 of 69); `tourline5.exe`, which had it in 0.9.0, has none. Defender on this PC finds nothing.
+- **The first run stopped at the lift:** four new runtime helpers began with `cell`, and the generator listed them as PS3 functions. They are `gcm_flip_*` now.
+- The ZIP's own changelog gives 2027-01-02 as the date; it was published on the 1st.
+
 **2027-01-01, `feature/0.9.1`, for 0.9.1: the two ray tracing speedups (`RSX_RT_LIST_OWN`, `RSX_RT_MASK_FAST`) at night, with 4 CPUs and in snow: no harm, and no gain at night or in snow.**
 
 - **Night** (01.04, Special Stage Route 5, 16 cars, 1440p, RT Full, DLSS Quality):

@@ -1,8 +1,8 @@
 # Project Tourline 5 — Roadmap (0.4.x to 1.0.0)
 
-**Current release:** **v0.9.0** (2027-01-01) — see [v0.9.0 release notes](docs/release-notes-0.9.0.md) and [CHANGELOG.md](CHANGELOG.md).
+**Current release:** **v0.9.1** (2027-01-01) — see [v0.9.1 release notes](docs/release-notes-0.9.1.md) and [CHANGELOG.md](CHANGELOG.md).
 
-**Next:** faster crowded race starts with ray tracing (0.9.1), locked 60 FPS on a crowded grid and the rare graphics error at a race start.
+**Next:** locked 60 FPS on a crowded grid and the rare graphics error at a race start.
 
 **Guiding principle:** 1.0 means a newcomer with a US disc can set up, race, and file a reproducible bug. We measure before optimizing, fix what stops people from playing first, decide the supported engine before per-engine work, then widen reach and freeze.
 

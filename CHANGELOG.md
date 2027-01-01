@@ -5,7 +5,7 @@ versions follow [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
-## [0.9.1] - 2027-01-02
+## [0.9.1] - 2027-01-01
 
 ### Added
 
