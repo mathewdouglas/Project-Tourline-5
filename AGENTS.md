@@ -117,7 +117,8 @@ Needs Visual Studio 2022 (C++), LLVM, CMake, Ninja and Python. Run Python as
 against `5244db9` with `core.autocrlf=false` and raw bytes (Git Bash `>`;
 PowerShell's `>` re-encodes the file), and include new files with `git add -N`.
 Then run `setup_runtime.py --check`, and check that the patch applies to a fresh
-`5244db9`. `patches/incremental/` holds single changes that are already in the
+`5244db9`. Names of our own functions must not begin with `cell` or `sys_`: the
+release's lift lists those as PS3 functions and then stops. `patches/incremental/` holds single changes that are already in the
 main patch; `patches/experiments/` is not applied.
 
 ## Tools: lifting and post-lift steps

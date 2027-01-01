@@ -23382,7 +23382,7 @@ index f6e4e31..473d86e 100644
      vm_write32(user - 12, 0);                            /* poison: catch double free */
      slot_lock();
 diff --git a/libs/video/cellGcmSys.c b/libs/video/cellGcmSys.c
-index cdb0464..f253817 100644
+index cdb0464..d000b4f 100644
 --- a/libs/video/cellGcmSys.c
 +++ b/libs/video/cellGcmSys.c
 @@ -8,13 +8,26 @@
@@ -23447,7 +23447,7 @@ index cdb0464..f253817 100644
 +#define GCM_FLIP_EARLY_BIT 0x80u
 +volatile int g_gcm_show_early = 0;
 +static volatile int s_early_marked = 0;          /* the pending flip came from such a marker */
-+int cellGcm_flip_is_early(void) { return s_early_marked; }
++int gcm_flip_is_early(void) { return s_early_marked; }
 +/* Once showing early was on, every prepared picture has its marker, also while none is shown early, and is shown once: at the
 + * marker, or at the game's flip when the marker was left to it. Prepare returns the picture's number, which the game hands to
 + * cellGcmSetFlipImmediate. */
@@ -23458,7 +23458,7 @@ index cdb0464..f253817 100644
 +static volatile int s_prep_used;                 /* showing early was on at least once; nothing of this runs before */
 +static int s_early_no;                           /* the marker reached last */
 +/* The renderer: a picture's end is known from its marker, so a clear of the screen does not end one. */
-+int cellGcm_flip_marked_ends(void) { return s_prep_used; }
++int gcm_flip_marked_ends(void) { return s_prep_used; }
 +/* GCM_EARLY_LOG=1: a line for each prepare (P), marker read (M) and flip (F). */
 +static void gcm_early_trace(char k, u32 no)
 +{
@@ -23471,11 +23471,11 @@ index cdb0464..f253817 100644
 +}
 +/* The renderer is not free yet. Waiting here would keep the commands behind the marker from the game, which then misses its
 + * vertical blank. 1: left to the game's flip; 0: that has come already, so present now. */
-+int cellGcm_flip_early_leave(void)
++int gcm_flip_early_leave(void)
 +{
 +    return InterlockedCompareExchange(&s_prep_state[s_early_no], PREP_LEFT, PREP_BY_MARKER) == PREP_BY_MARKER;
 +}
-+int cellGcm_flip_early_waiting(void) { return s_prep_state[s_early_no] == PREP_BY_MARKER; }   /* 0: the game has flipped too, nothing left to wait for */
++int gcm_flip_early_waiting(void) { return s_prep_state[s_early_no] == PREP_BY_MARKER; }   /* 0: the game has flipped too, nothing left to wait for */
 +
  int cellGcm_take_flip_pending(void)
  {
@@ -25949,7 +25949,7 @@ index c67a6ea..9ed35f3 100644
      info->availableModeCount = (u8)idx;
 diff --git a/libs/video/d3d12/callbacks.inc b/libs/video/d3d12/callbacks.inc
 new file mode 100644
-index 0000000..05eb493
+index 0000000..0240a0e
 --- /dev/null
 +++ b/libs/video/d3d12/callbacks.inc
 @@ -0,0 +1,3375 @@
@@ -26171,8 +26171,8 @@ index 0000000..05eb493
 +
 +    /* The command stream says where a picture ends (GT5P_SHOW_EARLY). Ending one here too cut pictures in two: the
 +     * last part came on black as the next one (GT5's car list and the page before a race). */
-+    { extern int cellGcm_flip_marked_ends(void);
-+      if (cellGcm_flip_marked_ends()) return; }
++    { extern int gcm_flip_marked_ends(void);
++      if (gcm_flip_marked_ends()) return; }
 +
 +    /* A DISPLAY clear marks the start of a new visible frame. If a completed
 +     * frame is still accumulated (the drain gulped across a frame boundary --
@@ -64346,7 +64346,7 @@ index 4a791bb..6e662bc 100644
      /* Texture */
      void (*bind_texture)(void* userdata, u32 unit, const rsx_texture_state* tex);
 diff --git a/libs/video/rsx_d3d12_backend.c b/libs/video/rsx_d3d12_backend.c
-index 68929ed..78e783a 100644
+index 68929ed..f2be29c 100644
 --- a/libs/video/rsx_d3d12_backend.c
 +++ b/libs/video/rsx_d3d12_backend.c
 @@ -16,31 +16,131 @@
@@ -73362,8 +73362,8 @@ index 68929ed..78e783a 100644
 +     * boundary, about half. So this path comes back once four flips have
 +     * passed without a clear-driven present. RSX_CLEAR_PRESENT_STICKY=1: off
 +     * for good, as before. */
-+    extern int cellGcm_flip_marked_ends(void);   /* d3d12_clear() presents nothing then */
-+    if (s_clear_presents > 0 && !cellGcm_flip_marked_ends()) {
++    extern int gcm_flip_marked_ends(void);   /* d3d12_clear() presents nothing then */
++    if (s_clear_presents > 0 && !gcm_flip_marked_ends()) {
 +        extern unsigned cellGcm_flip_request_count(void);
 +        static int sticky = -1;
 +        if (sticky < 0) sticky = getenv("RSX_CLEAR_PRESENT_STICKY") ? 1 : 0;

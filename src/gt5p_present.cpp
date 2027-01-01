@@ -1052,9 +1052,9 @@ static LONG s_flip_last_vbl = 0;
  * traced: 10 to 29 pictures of 3,600 came more than 25 ms after the one before, against 0 and 1. */
 extern "C" volatile long g_rsx_rt_takes;                      /* rsx_rt_dxr.h */
 extern "C" volatile int g_gcm_show_early;                     /* cellGcmSys.c */
-extern "C" int cellGcm_flip_is_early(void);
-extern "C" int cellGcm_flip_early_waiting(void);
-extern "C" int cellGcm_flip_early_leave(void);
+extern "C" int gcm_flip_is_early(void);
+extern "C" int gcm_flip_early_waiting(void);
+extern "C" int gcm_flip_early_leave(void);
 extern "C" int rsx_d3d12_replay_busy(void);
 extern "C" volatile long long g_ps3_vblank_q, g_ps3_vblank_period_q;
 extern "C" volatile int g_ps3_ab;                             /* spu_coherency.c: the state of a GT5P_AB test */
@@ -1072,7 +1072,7 @@ static int s_early_rest, s_early_rest_len = 60;                /* pictures witho
 /* 1: left to the game's own flip. */
 static int show_early_pace(void)
 {
-    if (!cellGcm_flip_early_waiting()) return 0;
+    if (!gcm_flip_early_waiting()) return 0;
     static unsigned char ring[128], count[64]; static unsigned n; static double qms;
     if (!qms) { LARGE_INTEGER f; QueryPerformanceFrequency(&f); qms = 1000.0 / (double)f.QuadPart; }
     LARGE_INTEGER q; QueryPerformanceCounter(&q);
@@ -1085,7 +1085,7 @@ static int show_early_pace(void)
     while (p < 63 && (seen += count[p]) * 20 < have * 19) p++;
     const double at = s_show_early == 2 ? 0.0 : fmin((p + 1) * 0.5, period * 0.9);
     static HANDLE t = CreateWaitableTimerExW(nullptr, nullptr, 0x00000002 /* HIGH_RESOLUTION */, TIMER_ALL_ACCESS);
-    while (cellGcm_flip_early_waiting()) {
+    while (gcm_flip_early_waiting()) {
         QueryPerformanceCounter(&q);
         const double left = at - (double)(q.QuadPart - v) * qms;
         if (left <= 0.05 || left > 20.0) break;
@@ -1096,7 +1096,7 @@ static int show_early_pace(void)
     static int fine;
     if (rsx_d3d12_replay_busy()) {
         fine = 0; s_early_rest = s_early_rest_len; if (s_early_rest_len < 480) s_early_rest_len *= 2;
-        return cellGcm_flip_early_leave();
+        return gcm_flip_early_leave();
     }
     if (++fine > 240) { fine = 0; s_early_rest_len = 60; }
     return 0;
@@ -1145,10 +1145,10 @@ static int flip_gate(int* hold)
     if (s_show_early < 0) { const char* e = getenv("GT5P_SHOW_EARLY"); s_show_early = e && *e ? atoi(e) : 0; }
     if (s_show_early) g_gcm_show_early = n == 1 && !g_gt5_patch_unlock_fps && !s_early_rest && (s_show_early != 3 || g_ps3_ab > 0) && (s_show_early == 4 || !show_early_traced());
     if (!s_flip_held && !cellGcm_take_flip_pending()) return 0;
-    if (s_show_early && !s_flip_held && cellGcm_flip_is_early()) {
+    if (s_show_early && !s_flip_held && gcm_flip_is_early()) {
         /* The marker of a picture. Shown now, or at the game's flip: so always while none is shown early. */
         if (n == 1 && g_gcm_show_early) { if (show_early_pace()) return 0; }
-        else if (cellGcm_flip_early_waiting() && cellGcm_flip_early_leave()) return 0;
+        else if (gcm_flip_early_waiting() && gcm_flip_early_leave()) return 0;
     }
     if (n > 1 && (LONG)(s_vbl_total - s_flip_last_vbl) < (LONG)n) { s_flip_held = 1; *hold = 1; return 0; }
     s_flip_held = 0;
