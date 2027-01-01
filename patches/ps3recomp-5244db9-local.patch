@@ -41536,10 +41536,10 @@ index 0000000..5abdb44
 +}
 diff --git a/libs/video/d3d12/replay.inc b/libs/video/d3d12/replay.inc
 new file mode 100644
-index 0000000..b979a7e
+index 0000000..a91fe33
 --- /dev/null
 +++ b/libs/video/d3d12/replay.inc
-@@ -0,0 +1,4970 @@
+@@ -0,0 +1,4981 @@
 +/* Part of rsx_d3d12_backend.c: a frame recorded and submitted: the replay. */
 +
 +static void render_frame(void)
@@ -43574,13 +43574,24 @@ index 0000000..b979a7e
 +    extern uint8_t* vm_base;
 +    extern u32 cellGcmResolveLocated(int local, u32 offset);
 +    if (!dr->fp_addr || !vm_base) return 0xFFFFu;
-+    static struct { u32 addr; u64 head; u32 mask; } s_umc[1024];
-+    const u32 slot = (dr->fp_addr >> 4) & 1023u;
++    /* The first eight bytes are not enough: a menu puts another program at the same place whose first instruction is the
++     * same, and the units only the new one reads kept the views of an older draw. So each is read again at its first use
++     * in a frame (#148). RSX_SRV_UNITS_FRESH=0: as before. */
++    static int fresh = -1;
++    if (fresh < 0) { const char* e = getenv("RSX_SRV_UNITS_FRESH"); fresh = !(e && e[0] == '0'); }
++    static struct { u32 addr; u64 head; u32 mask, frame; } s_umc[1024];
++    const u32 slot = (dr->fp_addr >> 4) & 1023u, now = (u32)s_d3d.frame_count;
 +    const u32 off = cellGcmResolveLocated((dr->fp_addr & 3u) == 1, dr->fp_addr & ~3u);
 +    if (off == 0xFFFFFFFFu) return 0xFFFFu;
 +    u64 hd = 0; memcpy(&hd, vm_base + off, 8);
-+    if (s_umc[slot].addr != dr->fp_addr || s_umc[slot].head != hd) {
-+        s_umc[slot].mask = rsx_fp_texture_mask(vm_base + off, FP_UCODE_MAX);
++    if (s_umc[slot].addr != dr->fp_addr || s_umc[slot].head != hd || (fresh && s_umc[slot].frame != now)) {
++        const u32 mask = rsx_fp_texture_mask(vm_base + off, FP_UCODE_MAX);
++        if (s_umc[slot].addr == dr->fp_addr && s_umc[slot].head == hd && s_umc[slot].mask != mask) {
++            static u32 n;
++            if (++n <= 8 || n % 1000 == 0)
++                fprintf(stderr, "[srv-units] another program at 0x%X with the same start: units %04X, were %04X (%u so far)%c", dr->fp_addr, mask, s_umc[slot].mask, n, 10);
++        }
++        s_umc[slot].mask = mask; s_umc[slot].frame = now;
 +        s_umc[slot].addr = dr->fp_addr; s_umc[slot].head = hd;
 +    }
 +    return s_umc[slot].mask;
@@ -49732,10 +49743,10 @@ index 0000000..4219a23
 +
 diff --git a/libs/video/d3d12/targets.inc b/libs/video/d3d12/targets.inc
 new file mode 100644
-index 0000000..a2f3908
+index 0000000..8ee9c57
 --- /dev/null
 +++ b/libs/video/d3d12/targets.inc
-@@ -0,0 +1,3668 @@
+@@ -0,0 +1,3697 @@
 +/* Part of rsx_d3d12_backend.c: the game's render targets, copies of them, constants and descriptors of a draw. */
 +
 +/* ---------------------------------------------------------------------------
@@ -52160,12 +52171,25 @@ index 0000000..a2f3908
 +    }
 +    r->lpVtbl->Release(r);
 +}
++static void srv_shadow_clear(u32 heap_slot);
++static int s_srv_shadow_any;                    /* RSX_SRV_SHADOW=2: views of textures that may be gone are made too, as in 0.9.0 and 0.9.1 */
 +static void srv_slot_forget(u32 heap_slot)
 +{
++    srv_shadow_clear(heap_slot);                               /* what it names may go with the reference */
 +    if (!s_srvc || heap_slot < DRAW_SRV_BASE || heap_slot >= SRV_HEAP_SIZE) return;
 +    SrvSlot* c = &s_srvc[heap_slot - DRAW_SRV_BASE];
 +    if (c->valid && c->res) srvc_drop(c->res);
 +    c->valid = 0; c->res = NULL;
++}
++/* A view written past srv_write_ex_desc: the slot holds its resource like any other, under a format no request has, so
++ * the next request writes the slot anew. */
++static void srv_slot_hold(u32 heap_slot, ID3D12Resource* res)
++{
++    if (!res || s_srv_shadow_any || !s_srvc || heap_slot < DRAW_SRV_BASE || heap_slot >= SRV_HEAP_SIZE) return;
++    SrvSlot* c = &s_srvc[heap_slot - DRAW_SRV_BASE];
++    res->lpVtbl->AddRef(res);
++    if (c->valid && c->res) srvc_drop(c->res);
++    c->res = res; c->fmt = 0xFFFFFFFFu; c->map = 0; c->cube = 0; c->valid = 1;
 +}
 +/* CPU-only copy of the per-draw texture views and the interpreter's template
 + * views (RSX_SHADER_INTERP_SRV_MIRROR, default on while the interpreter is
@@ -52180,6 +52204,21 @@ index 0000000..a2f3908
 +typedef struct { ID3D12Resource* res; D3D12_SHADER_RESOURCE_VIEW_DESC sv; } SrvShadow;
 +static SrvShadow* s_srv_shadow;
 +static u32 s_srv_shadow_n;
++static int s_srv_shadow_audit;                  /* 3: 2, and every such view is looked up and counted (tests) */
++static void srv_shadow_clear(u32 heap_slot)
++{
++    if (s_srv_shadow && !s_srv_shadow_any && heap_slot < s_srv_shadow_n) memset(&s_srv_shadow[heap_slot], 0, sizeof *s_srv_shadow);
++}
++/* 1: the texture this slot's entry names is there. Entries hold no reference; the slot's own record (s_srvc) does. A
++ * texture that was gone crashed the driver on the way back from a race (#148). */
++static int srv_shadow_alive(u32 heap_slot)
++{
++    const ID3D12Resource* r = s_srv_shadow[heap_slot].res;
++    if (!r) return 1;
++    if (!s_srvc || heap_slot < DRAW_SRV_BASE || heap_slot >= SRV_HEAP_SIZE) return 0;
++    const SrvSlot* c = &s_srvc[heap_slot - DRAW_SRV_BASE];
++    return c->valid && c->res == r;
++}
 +static ID3D12DescriptorHeap* s_interp_null;     /* the 48 empty views each interpreter table starts from */
 +static void srv_mirror_write(u32 heap_slot, ID3D12Resource* res, const D3D12_SHADER_RESOURCE_VIEW_DESC* sv)
 +{
@@ -52937,6 +52976,7 @@ index 0000000..a2f3908
 +    h.ptr += (u64)heap_slot * s_d3d.srv_inc;
 +    srv_slot_forget(heap_slot);
 +    srv_write_pair(heap_slot, s_rtcube[i].res, &sv, h);
++    srv_slot_hold(heap_slot, s_rtcube[i].res);
 +}
 +/* Copy the six faces into cube i, once a frame. A face that is one of the
 + * targets bound right now is skipped (it cannot be a copy source mid-pass). */
@@ -56023,10 +56063,10 @@ index 0000000..7b4ed0f
 +
 diff --git a/libs/video/d3d12/upscale.inc b/libs/video/d3d12/upscale.inc
 new file mode 100644
-index 0000000..dcc767d
+index 0000000..9943f56
 --- /dev/null
 +++ b/libs/video/d3d12/upscale.inc
-@@ -0,0 +1,3211 @@
+@@ -0,0 +1,3214 @@
 +/* Part of rsx_d3d12_backend.c: motion vectors, upscalers, SMAA, ray tracing's inputs and Frame Generation, replay side. */
 +
 +/* ---- [mv] Camera motion vectors (DLSS step 2), replay side ----
@@ -56878,8 +56918,9 @@ index 0000000..dcc767d
 +    sv.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
 +    sv.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
 +    sv.Texture2D.MipLevels = 1;
-+    s_d3d.device->lpVtbl->CreateShaderResourceView(s_d3d.device, s_mv_viz, &sv, ch);
 +    srv_slot_forget(slot);
++    srv_write_pair(slot, s_mv_viz, &sv, ch);
++    srv_slot_hold(slot, s_mv_viz);
 +}
 +/* ---- [mv] replay end ---- */
 +
@@ -57353,8 +57394,9 @@ index 0000000..dcc767d
 +    sv.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
 +    sv.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
 +    sv.Texture2D.MipLevels = 1;
-+    s_d3d.device->lpVtbl->CreateShaderResourceView(s_d3d.device, s_dlss.out_res, &sv, ch);
 +    srv_slot_forget(slot);
++    srv_write_pair(slot, s_dlss.out_res, &sv, ch);
++    srv_slot_hold(slot, s_dlss.out_res);
 +}
 +
 +/* ---- [smaa] SMAA 1x pass (replay side) ----
@@ -57750,8 +57792,9 @@ index 0000000..dcc767d
 +    sv.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
 +    sv.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
 +    sv.Texture2D.MipLevels = 1;
-+    s_d3d.device->lpVtbl->CreateShaderResourceView(s_d3d.device, s_smaa.out, &sv, ch);
 +    srv_slot_forget(slot);
++    srv_write_pair(slot, s_smaa.out, &sv, ch);
++    srv_slot_hold(slot, s_smaa.out);
 +}
 +void rsx_d3d12_set_smaa(int on)
 +{
@@ -75782,10 +75825,10 @@ index 0000000..30cd022
 +#endif
 diff --git a/libs/video/rsx_fp_interp_backend.inc b/libs/video/rsx_fp_interp_backend.inc
 new file mode 100644
-index 0000000..4e7dc47
+index 0000000..f94842c
 --- /dev/null
 +++ b/libs/video/rsx_fp_interp_backend.inc
-@@ -0,0 +1,2098 @@
+@@ -0,0 +1,2141 @@
 +/* Fragment-interpreter replay. Included at the bottom of rsx_d3d12_backend.c
 + * so it can call that file's static helpers. RSX_SHADER_INTERP unset or 0
 + * returns before any allocation, signature, or binding. This file also owns
@@ -76153,6 +76196,8 @@ index 0000000..4e7dc47
 +        s_d3d.device->lpVtbl->CreateShaderResourceView(s_d3d.device, NULL, i < 16u ? &flat : i < 32u ? cube : vol, h);
 +    s_srv_shadow = (SrvShadow*)calloc(SRV_HEAP_ALLOC, sizeof *s_srv_shadow);
 +    if (s_srv_shadow) s_srv_shadow_n = SRV_HEAP_ALLOC;
++    s_srv_shadow_any = e && (e[0] == '2' || e[0] == '3');
++    s_srv_shadow_audit = e && e[0] == '3';
 +}
 +
 +static void fp_interp_init_views(void)
@@ -77808,6 +77853,38 @@ index 0000000..4e7dc47
 +    return (s_fif_bank ^ 1u) * half + (i - half);
 +}
 +
++/* RSX_SRV_SHADOW=3 (tests): does this texture still belong to anything? Textures on their way out count as there. */
++static int srv_shadow_owned(const ID3D12Resource* r)
++{
++    for (u32 i = 0; i < VP_TEX_SLOTS; i++) if (s_d3d.vp_tex[i].res == r) return 1;
++    for (u32 i = 0; i < MAX_OFF_RTS; i++) {
++        const OffRT* o = &s_d3d.off_rt[i];
++        if (o->res == r || o->ms == r || o->self == r || o->up == r) return 1;
++    }
++    for (u32 i = 0; i < sizeof s_rtcube / sizeof s_rtcube[0]; i++) if (s_rtcube[i].res == r) return 1;
++    for (u32 i = 0; i < PART_TEX_MAX; i++) if (s_part_tex[i].res == r) return 1;
++    for (u32 i = 0; i < sizeof s_zb / sizeof s_zb[0]; i++) if (s_zb[i].res == r) return 1;
++    int found = 0;
++    AcquireSRWLockExclusive(&s_grave_lk);
++    for (int b = 0; b < 2 && !found; b++) for (int i = 0; i < s_off_rt_grave_nb[b] && !found; i++) found = s_off_rt_graveb[b][i] == r;
++    ReleaseSRWLockExclusive(&s_grave_lk);
++    return found;
++}
++static void srv_shadow_audit(const D3D12DrawRecord* dr, u32 draw_i, u32 u, u32 slot, int pooled)
++{
++    const ID3D12Resource* r = s_srv_shadow[slot].res;
++    static u32 n[3][2], all; static const ID3D12Resource* ok[4096]; static u64 okf[4096];      /* asked once a frame */
++    if (!r) return;
++    const u32 h = (u32)((uintptr_t)r >> 8) * 2654435761u >> 20;
++    const int held = !pooled && srv_shadow_alive(slot);
++    int owned = ok[h] == r && okf[h] == s_d3d.frame_count;
++    if (!owned && srv_shadow_owned(r)) { ok[h] = r; okf[h] = s_d3d.frame_count; owned = 1; }
++    const int k = pooled ? 2 : held;
++    n[k][owned]++;
++    if ((!owned && !held && n[k][0] <= 6) || ++all % 1000000 == 0)
++        fprintf(stderr, "[srv-audit] draw %u program 0x%X unit %u %s: %s | views read whose texture belongs to nothing: unheld %u, held %u, pooled %u; that belongs: %u, %u, %u%c", draw_i, dr->fp_addr, u,
++                pooled ? "pooled" : held ? "held" : "unheld", owned ? "fine" : "GONE", n[0][0], n[1][0], n[2][0], n[0][1], n[1][1], n[2][1], 10);
++}
 +static void fp_interp_bind(const D3D12DrawRecord* dr, u32 draw_i, u32 hdr_off)
 +{
 +    if (!dr || draw_i >= MAX_DRAWS || !s_d3d.srv_heap || !s_d3d.cmd_list) return;
@@ -77843,10 +77920,19 @@ index 0000000..4e7dc47
 +        /* Units this draw's table was not written for stay empty: a shared table (srv_pool) may hold an old view there,
 +         * of a texture that is gone. A draw's own table keeps its textures alive (s_srvc). */
 +        const u32 sshape = fp_interp_shape(dr);
-+        const u32 have = tmask & (dr->srv_src1 & SRV_POOL_TAG ? s_srv_pool[dr->srv_src1 & ~SRV_POOL_TAG].mask : 0xFFFFu);
++        const int pooled = (dr->srv_src1 & SRV_POOL_TAG) != 0;
++        const u32 have = tmask & (pooled ? s_srv_pool[dr->srv_src1 & ~SRV_POOL_TAG].mask : 0xFFFFu);
 +        for (u32 u = 0; u < RSX_TEX_UNITS; u++) {
 +            const u32 slot = srv_draw_heap_slot(dr, draw_i) + u, s = (sshape >> (u * 2)) & 3u;
-+            if (!(have & (1u << u)) || slot >= s_srv_shadow_n || !s_srv_shadow[slot].sv.ViewDimension) continue;
++            if (!(have & (1u << u)) || slot >= s_srv_shadow_n) continue;
++            if (s_srv_shadow_audit) srv_shadow_audit(dr, draw_i, u, slot, pooled);
++            if (!s_srv_shadow[slot].sv.ViewDimension || (!pooled && !s_srv_shadow_any && !srv_shadow_alive(slot))) {
++                static u32 n;
++                if (++n <= 8 || n % 1000 == 0)
++                    fprintf(stderr, "[srv-shadow] draw %u, program 0x%X, unit %u: %s, left empty (%u so far)%c", draw_i, dr->fp_addr, u,
++                            s_srv_shadow[slot].sv.ViewDimension ? "its texture may be gone" : "no view was written", n, 10);
++                continue;
++            }
 +            s_d3d.device->lpVtbl->CreateShaderResourceView(s_d3d.device, s_srv_shadow[slot].res, &s_srv_shadow[slot].sv,
 +                                                           fp_interp_cpu(base + (s == 1u ? 16u : s == 2u ? 32u : 0u) + u));
 +        }
@@ -79498,10 +79584,10 @@ index 0000000..923971b
 +#endif
 diff --git a/libs/video/rsx_part_tex.h b/libs/video/rsx_part_tex.h
 new file mode 100644
-index 0000000..bfe0432
+index 0000000..2f4415a
 --- /dev/null
 +++ b/libs/video/rsx_part_tex.h
-@@ -0,0 +1,185 @@
+@@ -0,0 +1,186 @@
 +/* rsx_part_tex.h: a texture that is only part of a picture the game drew, on units 4 to 15.
 + *
 + * GT5 keeps the smaller levels of a picture it draws below level 0 in the same surface. Its wet road's reflection
@@ -79648,6 +79734,7 @@ index 0000000..bfe0432
 +    h.ptr += (u64)heap_slot * s_d3d.srv_inc;
 +    srv_slot_forget(heap_slot);
 +    srv_write_pair(heap_slot, s_part_tex[i].res, &sv, h);
++    srv_slot_hold(heap_slot, s_part_tex[i].res);
 +}
 +/* Before a draw that samples place i: the target's newest picture. Not from a target bound right now. */
 +static void part_tex_refresh(int i, int cur_rt, const int* cur_m)

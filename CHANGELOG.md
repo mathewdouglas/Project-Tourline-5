@@ -19,6 +19,7 @@ versions follow [SemVer](https://semver.org/).
 
 ### Fixed
 
+- **A crash on the way from a race back to the menus (#148, new in 0.9.0):** while a new shader was being built, the game could be drawn with a picture that had just been thrown away, and the graphics driver crashed (`nvwgf2umx.dll` on NVIDIA). Rare, and more likely with reflections set to 2x or 4x.
 - **With ray tracing the top left corner of the picture was left out:** in an area of about 40% by 24% of the picture there were no traced shadows, reflections or corner shading, with a straight edge where it ended (`RSX_RT_CORNER=0` goes back).
 
 ## [0.9.1] - 2027-01-01
