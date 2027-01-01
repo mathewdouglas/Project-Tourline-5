@@ -496,6 +496,7 @@ add_executable(gt5p
     src/gt5p_script_patch.cpp
     src/gt5p_script_load.cpp
     src/gt5p_pit.cpp
+    src/gt5p_wheels.cpp
     src/gt5p_hud.cpp
     src/gt5p_pacelog.cpp
     src/gt5p_done_watch.cpp

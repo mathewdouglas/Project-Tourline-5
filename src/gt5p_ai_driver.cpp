@@ -158,6 +158,15 @@ extern "C" int gt5p_ai_driver_ready(void)
 /* The player's car, -1 without one. */
 extern "C" int gt5p_player_car(void) { return s_car.load(std::memory_order_relaxed); }
 
+/* The numbers of the player's car (the wheels are at +8 in them): 0 without one. person -> its car -> the car's state -> these. */
+extern "C" uint32_t gt5p_player_body(void)
+{
+    const uint32_t person = s_person_obj.load(std::memory_order_relaxed);
+    if (!person || !gt5p_vm::readable(vm_base, person, 8)) return 0;
+    const uint32_t car = rd32(person + 0x04);
+    return (car & 3) || !gt5p_vm::readable(vm_base, car, 0x38) ? 0 : rd32(car + 0x34);
+}
+
 /* The player's car is being driven (by the player or for them): 1; by the game itself (before the start, after the finish): 2;
  * nobody drives: 0; not known (GT5P_AI_DRIVER=0, or no addresses): -1.
  * A replay has cars but no driver of a player, so the game never asks for one. */

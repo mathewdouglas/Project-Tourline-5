@@ -1,5 +1,20 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2027-01-02, `feature/0.9.2`, for 0.9.2: wheel offset (#147): `F1` > Driving > Car (`GT5P_WHEEL_FRONT`, `GT5P_WHEEL_REAR`, `GT5P_WHEEL_CARS`).**
+
+- **Where the picture takes a wheel's place from:** `N9GTVehicle20DirectCarWheelStatusE`, slot `0x10`. It asks the car's numbers through one small function for the side, height and place along the car, and turns that by the car's matrix. The numbers are 0x14C bytes a wheel (front left, front right, rear left, rear right) from 0x70, with the side at 0x0C. Only the two functions for the picture call it (`0058E4C0` in 01.04, `004CBEF4` in 02.11); the forces read the numbers themselves.
+- **Now** that function answers with some millimetres more, away from the middle of the car. So the wheels, brakes, shadow and traced reflections move, and the car drives as before. -60 to 120 mm each for front and rear, your car only or every car, live. `GT5P_WHEEL_OFFSET=0` leaves the game's function alone, `3` turns it on and off every 4 seconds for tests.
+- **Seen** with 100 and 120 mm (far too much, to see it well): 01.04 and 02.11, Autumn Ring Mini, 16 cars, RT Full, from the chase view and in the replay after the race; "every car" on 01.04. A paused picture keeps what it had.
+- **Not changed:** the cars in the menus, which are drawn from the model's own places. Not tried: a saved replay with "your car" only, Photo Travel.
+- **Tests:** `menu_modern`, `settings_pages` (23 groups, the new one looked at), `recomplauncher_manifest`, `switches_exist`.
+
+**2027-01-02, `feature/0.9.2`: pipeline lookups borrowed from the lists of other versions and settings (`RSX_PSO_OLD_LOOKUP`): right, but no gain, so not kept.**
+
+- **The idea:** the list that leads from a draw's state to its pipeline (`fp-lookup-gt5-v1-<tag>.bin`) starts empty after every update and most settings changes. Until it is filled, the replay thread builds shader text to find a pipeline it already has. The experiment read the four newest lists of other tags, trusted a kind of entry once six of them had been right, and checked the rest a little later.
+- **It was right:** 7,600 borrowed answers checked on 01.04 and 02.11, none wrong. With shaders that really differ (`RSX_FP_SAFE_DIV=1`) it stopped trusting the lists in the menus.
+- **It did not help.** 01.04, Monza, 16 cars, vsync, the first 330 pictures, two races each in turn: lookup 1.7 and 2.1 ms without, 1.8 and 1.5 with; pictures over 20 ms 27 and 29 without, 33 and 16 with. The first second costs 3.3 to 4.6 ms a picture in every case, even with the right list from a race before: that list has most of its entries before the race is drawn, and what is left is the first use of each pipeline.
+- **Taken out again**, because it changed pipelines in place for nothing.
+
 **2027-01-02, `feature/0.9.2`, for 0.9.2: a draw's pipeline is remembered from one frame to the next (`RSX_PSO_KEEP_MEMO`, 1).**
 
 - **Where the time went:** crowded Monza has about 2,000 draws a frame and 900 pipeline changes. The replay's `pipeline` step took 2.5 to 3.4 ms of 6.4 to 7.8: 1.3 to 2.1 ms in the lookup, 0.7 to 0.9 in `SetPipelineState` (the driver). `RSX_PSO_FRAME_MEMO` answered 1,250 draws a frame; the other 700 were the first use in that frame and went the whole way, about 2 us each. Any new pipeline emptied that memo, and every lookup hashed 88 bytes one at a time for a list of waiting pipelines that is empty once a race is warm.

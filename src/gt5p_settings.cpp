@@ -51,6 +51,7 @@ const char* const kEnvNames[] = {
     "GT5_PATCH_LOOSER_CHASE_CAMERA", "GT5_CHASE_CAM_DAMPER", "GT5_CHASE_CAM_MAX_ANGLE", "GT5_PATCH_UNLOCK_FPS", "GT5_PATCH_UNLOCK_EVENT_RULES",
     "GT5P_COCKPIT_FOV_MODE", "GT5P_COCKPIT_FOV_DEG", "GT5P_COCKPIT_FOV_ADD",
     "GT5P_SEAT_HEIGHT", "GT5P_SEAT_FORWARD", "GT5P_SEAT_SIDE", "GT5P_SEAT_TILT",
+    "GT5P_WHEEL_FRONT", "GT5P_WHEEL_REAR", "GT5P_WHEEL_CARS",
     "GT5_PATCH_ENABLE_BLOOM_AND_LENS_FLARES_IN_ALL_CAMERAS", "GT5_PATCH_ANALOGUE_DIALS_IN_ALL_CAMERAS", "GT5_PATCH_CHASE_CAMERA_CAR5_FOV_AND_PITCH",
     "RSX_HDR", "RSX_HDR_PAPER_WHITE", "RSX_HDR_PEAK",
     "PS3_WHEEL", "PS3_WHEEL_RANGE", "PS3_WHEEL_FFB", "PS3_WHEEL_FFB_INVERT", "PS3_WHEEL_FFB_SPRING",
@@ -281,6 +282,7 @@ bool known_key(std::string_view section, std::string_view key)
         {"game", "cockpit_fov_mode"}, {"game", "cockpit_fov_deg"}, {"game", "cockpit_fov_add"},
         {"game", "race_display_own"}, {"game", "race_display"},
         {"game", "seat_height"}, {"game", "seat_forward"}, {"game", "seat_side"}, {"game", "seat_tilt"},
+        {"game", "wheel_front"}, {"game", "wheel_rear"}, {"game", "wheel_every_car"},
         {"game", "bloom_all_views"}, {"game", "analogue_dials"}, {"game", "digital_dials"}, {"game", "chase_cam_car5"},
         {"game", "unlock_fps"}, {"game", "throttle_linearity"}, {"game", "unlock_event_rules"},
         {"game", "player_name"}, {"game", "language"}, {"game", "motion_blur"}, {"game", "depth_of_field"},
@@ -721,6 +723,9 @@ void parse_into(const toml::table& tbl, Gt5pSettings& s)
     read_int_range(tbl["game"]["seat_forward"], "game.seat_forward", -25, 25, s.seat_forward);
     read_int_range(tbl["game"]["seat_side"], "game.seat_side", -20, 20, s.seat_side);
     read_int_range(tbl["game"]["seat_tilt"], "game.seat_tilt", -15, 15, s.seat_tilt);
+    read_int_range(tbl["game"]["wheel_front"], "game.wheel_front", -60, 120, s.wheel_front);
+    read_int_range(tbl["game"]["wheel_rear"], "game.wheel_rear", -60, 120, s.wheel_rear);
+    read_bool(tbl["game"]["wheel_every_car"], "game.wheel_every_car", s.wheel_every_car);
     read_bool(tbl["game"]["bloom_all_views"], "game.bloom_all_views", s.bloom_all_views);
     read_bool(tbl["game"]["analogue_dials"], "game.analogue_dials", s.analogue_dials);
     read_bool(tbl["game"]["digital_dials"], "game.digital_dials", s.digital_dials);
@@ -925,6 +930,9 @@ void apply_env(const Gt5pSettings& s)
     if (s.seat_forward) { snprintf(buf, sizeof buf, "%d", s.seat_forward); set_default_env("GT5P_SEAT_FORWARD", buf); }
     if (s.seat_side) { snprintf(buf, sizeof buf, "%d", s.seat_side); set_default_env("GT5P_SEAT_SIDE", buf); }
     if (s.seat_tilt) { snprintf(buf, sizeof buf, "%d", s.seat_tilt); set_default_env("GT5P_SEAT_TILT", buf); }
+    if (s.wheel_front) { snprintf(buf, sizeof buf, "%d", s.wheel_front); set_default_env("GT5P_WHEEL_FRONT", buf); }
+    if (s.wheel_rear) { snprintf(buf, sizeof buf, "%d", s.wheel_rear); set_default_env("GT5P_WHEEL_REAR", buf); }
+    if (s.wheel_every_car) set_default_env("GT5P_WHEEL_CARS", "1");
     if (s.bloom_all_views) set_default_env("GT5_PATCH_ENABLE_BLOOM_AND_LENS_FLARES_IN_ALL_CAMERAS", "1");
     if (s.analogue_dials) set_default_env("GT5_PATCH_ANALOGUE_DIALS_IN_ALL_CAMERAS", "1");
     if (s.digital_dials) set_default_env("GT5_PATCH_DIGITAL_DIALS_IN_ALL_CAMERAS", "1");
@@ -1151,6 +1159,12 @@ void reflect_env(Gt5pSettings& s)
         char* end; const long n = strtol(e, &end, 10);
         if (*e && !*end) s.seat_tilt = n < -15 ? -15 : n > 15 ? 15 : (int)n;
     }
+    for (int rear = 0; rear < 2; rear++)
+        if (const char* e = getenv(rear ? "GT5P_WHEEL_REAR" : "GT5P_WHEEL_FRONT")) {
+            char* end; const long n = strtol(e, &end, 10);
+            if (*e && !*end) (rear ? s.wheel_rear : s.wheel_front) = n < -60 ? -60 : n > 120 ? 120 : (int)n;
+        }
+    if (const char* e = getenv("GT5P_WHEEL_CARS")) s.wheel_every_car = e[0] && e[0] != '0';
     { const char* e = getenv("GT5_PATCH_ENABLE_BLOOM_AND_LENS_FLARES_IN_ALL_CAMERAS"); s.bloom_all_views = e && e[0] && e[0] != '0'; }
     { const char* e = getenv("GT5_PATCH_ANALOGUE_DIALS_IN_ALL_CAMERAS"); s.analogue_dials = e && e[0] && e[0] != '0'; }
     { const char* e = getenv("GT5_PATCH_DIGITAL_DIALS_IN_ALL_CAMERAS"); s.digital_dials = e && e[0] && e[0] != '0'; }
@@ -1500,6 +1514,12 @@ bool gt5p_settings_save(const Gt5pSettings& s, const std::string& path)
          "seat_forward = " << s.seat_forward << "\n"
          "seat_side = " << s.seat_side << "\n"
          "seat_tilt = " << s.seat_tilt << "\n"
+         "# Wheel offset: millimetres the wheels stand further out (negative: in), -60 to 120, 0 is\n"
+         "# the game's own. For looks only. Your car, or every car. Applies live. [GT5P_WHEEL_FRONT,\n"
+         "# GT5P_WHEEL_REAR, GT5P_WHEEL_CARS]\n"
+         "wheel_front = " << s.wheel_front << "\n"
+         "wheel_rear = " << s.wheel_rear << "\n"
+         "wheel_every_car = " << (s.wheel_every_car ? "true" : "false") << "\n"
          "# Bloom and lens flares in every view (RPCS3 patch). Applies live.\n"
          "# [GT5_PATCH_ENABLE_BLOOM_AND_LENS_FLARES_IN_ALL_CAMERAS]\n"
          "bloom_all_views = " << (s.bloom_all_views ? "true" : "false") << "\n"

@@ -9,6 +9,7 @@ versions follow [SemVer](https://semver.org/).
 
 - **Ray tracing: shadows and light from the rays alone.** Gran Turismo 5 has shadows and shade painted on its tracks and cars, and ray tracing came on top of them. `F1` > Picture > Ray tracing > Shadows and light > Rays only leaves the painted ones out: every shadow, and how much of the sky each surface sees, is traced. On the track, for RT Shadows, Standard and Full; it costs 0.2 to 0.4 ms a picture on an RTX 4060. Off as before by default. The first race with it builds its shaders once.
 - **At night every car in view lights the road (#142):** the game has room for four cars' headlights, so cars a little further ahead drove without. With Shadows and light > Rays only, the rest get theirs from the rays, with shadows (`RSX_RT_ALL_LIGHTS=0` leaves them out).
+- **Wheel offset (#147):** moves the wheels of your car, or of every car, further out or in, front and rear on their own, from 40 mm in to 100 mm out (`F1` > Driving > Car). For looks only: the car drives the same. On the track and in replays, not in the menus. (`GT5P_WHEEL_OFFSET=0` removes it)
 
 ### Changed
 

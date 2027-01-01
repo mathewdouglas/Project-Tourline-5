@@ -88,7 +88,7 @@ def modern():
             turn("C")
         turn("E")
     print(f"{len(seen)} groups:", ", ".join(seen))
-    if len(seen) != 22: bad.append(f"{len(seen)} groups, not 22")
+    if len(seen) != 23: bad.append(f"{len(seen)} groups, not 23")
     post(KEY, ord("X")); time.sleep(1); shot("x1 see the picture"); post(KEY, ord("X"))
     post(KEY, 0x1B); time.sleep(1); shot("x2 closed")
     post(KEY, 0x1B, to="ps3recomp_d3d12"); time.sleep(1); shot("x3 quit question")

@@ -66,6 +66,8 @@ void gt5p_free_look_set(int mode);
 int  gt5p_ra_show(void);              /* gt5p_ra.cpp: open or close the game's adjustments menu */
 bool gt5p_seat_available();       /* the driver's seat, same file: 0 height, 1 forward, 2 side, 3 tilt */
 void gt5p_seat_set(int part, int value);
+bool gt5p_wheel_offset_available();   /* gt5p_wheels.cpp: 0 front, 1 rear (mm), 2 every car */
+void gt5p_wheel_offset_set(int part, int value);
 #include "gt5p_debug_export.h"
 #include "gt5p_detail_preset.h"
 extern "C" { int gt5p_ai_driver_available(void); int gt5p_ai_driver_on(void); void gt5p_ai_driver_set(int on);  /* gt5p_ai_driver.cpp */
@@ -1260,6 +1262,24 @@ const std::vector<Item>& items()
           [](const UiSettings& s) { return s.unlock_event_rules; },
           [](UiSettings& s, int v) { s.unlock_event_rules = v; },
           [](int v) { gt5p_patches_apply_event_rules(v); } },
+        { L"GAME", L"Front wheel offset",
+          L"How far the front wheels of your car stand out of their arches, as with wheel spacers. For looks only: the car drives the same. On the track and in replays, not in the menus. Applies live.",
+          "GT5P_WHEEL_FRONT", { {-40, L"40 mm in"}, {-30, L"30 mm in"}, {-20, L"20 mm in"}, {-15, L"15 mm in"}, {-10, L"10 mm in"}, {-5, L"5 mm in"}, {0, L"The game's"}, {5, L"5 mm out"}, {10, L"10 mm out"}, {15, L"15 mm out"}, {20, L"20 mm out"}, {25, L"25 mm out"}, {30, L"30 mm out"}, {40, L"40 mm out"}, {50, L"50 mm out"}, {60, L"60 mm out"}, {80, L"80 mm out"}, {100, L"100 mm out"} },
+          [](const UiSettings& s) { return s.wheel_front; },
+          [](UiSettings& s, int v) { s.wheel_front = v; },
+          [](int v) { gt5p_wheel_offset_set(0, v); } },
+        { L"GAME", L"Rear wheel offset",
+          L"How far the rear wheels of your car stand out of their arches, as with wheel spacers. For looks only: the car drives the same. On the track and in replays, not in the menus. Applies live.",
+          "GT5P_WHEEL_REAR", { {-40, L"40 mm in"}, {-30, L"30 mm in"}, {-20, L"20 mm in"}, {-15, L"15 mm in"}, {-10, L"10 mm in"}, {-5, L"5 mm in"}, {0, L"The game's"}, {5, L"5 mm out"}, {10, L"10 mm out"}, {15, L"15 mm out"}, {20, L"20 mm out"}, {25, L"25 mm out"}, {30, L"30 mm out"}, {40, L"40 mm out"}, {50, L"50 mm out"}, {60, L"60 mm out"}, {80, L"80 mm out"}, {100, L"100 mm out"} },
+          [](const UiSettings& s) { return s.wheel_rear; },
+          [](UiSettings& s, int v) { s.wheel_rear = v; },
+          [](int v) { gt5p_wheel_offset_set(1, v); } },
+        { L"GAME", L"Wheel offset for",
+          L"Whether the other cars get the wheel offset too. Applies live.",
+          "GT5P_WHEEL_CARS", { {0, L"Your car"}, {1, L"Every car"} },
+          [](const UiSettings& s) { return s.wheel_every_car ? 1 : 0; },
+          [](UiSettings& s, int v) { s.wheel_every_car = v != 0; },
+          [](int v) { gt5p_wheel_offset_set(2, v); } },
         { L"GAME", L"Sound output",
           L"GT5 mixes 5.1 surround. Stereo folds it down. 5.1 or 7.1 sends it to surround "
           L"speakers (7.1's side pair stays silent); Auto follows the Windows speaker setup. Restart to apply.",
@@ -1443,6 +1463,7 @@ bool item_shown(int i)
         (!env_is(items()[i], "GT5P_FREE_LOOK") || gt5p_free_look_available()) &&
         (!env_is(items()[i], "GT5P_HUD") || gt5p_hud_available()) &&
         (!items()[i].env || strncmp(items()[i].env, "GT5P_SEAT_", 10) || gt5p_seat_available()) &&
+        (!items()[i].env || strncmp(items()[i].env, "GT5P_WHEEL_", 11) || gt5p_wheel_offset_available()) &&
         (!env_is(items()[i], "GT5P_COCKPIT_FOV_DEG") || !s_edit.cockpit_fov_relative) &&
         (!env_is(items()[i], "GT5P_COCKPIT_FOV_ADD") || s_edit.cockpit_fov_relative) &&
         (gt5p_patches_has_chase_cam() || !(env_is(items()[i], "GT5_PATCH_LOOSER_CHASE_CAMERA") ||
