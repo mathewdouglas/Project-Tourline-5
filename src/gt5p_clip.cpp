@@ -6,7 +6,10 @@
  * and only for KEEP_S seconds. F8 puts them into an MP4 (written here: one track, no sound) in the report's ZIP.
  * Each picture carries the time it was drawn at, so the video stutters where the game did.
  *
- * GT5P_REPORT_VIDEO: 1 (default), 0 none, 2 the software encoder (tests), 3 follows GT5P_AB (tests). */
+ * GT5P_REPORT_VIDEO: 1 (default), 0 none, 2 the software encoder (tests), 3 follows GT5P_AB (tests).
+ *
+ * GT5P_CLIP_LUMA=<file> (tests, also without the settings page): a line for each picture, its time in ms and how bright
+ * it is, 16 to 235. A picture much darker than the one before, and that one, go to <file>_<number>.pgm, the first 24. */
 #define NOMINMAX
 #define WIN32_LEAN_AND_MEAN
 #include <initguid.h>
@@ -293,12 +296,39 @@ DWORD WINAPI clip_thread(void*)
     }
 }
 
+/* GT5P_CLIP_LUMA. On the renderer's thread: 3600 of a picture's points. */
+void luma_log(const uint8_t* p, unsigned w, unsigned h, int64_t t)
+{
+    static const char* name = getenv("GT5P_CLIP_LUMA");
+    static FILE* f; static std::vector<uint8_t> last; static double before = -1; static int64_t t0; static int n, kept;
+    if (!name || !*name) return;
+    if (!f && !(f = fopen(name, "w"))) { name = nullptr; return; }
+    double sum = 0; int c = 0;
+    for (unsigned y = h / 90; y < h; y += h / 45) for (unsigned x = w / 160; x < w; x += w / 80) { sum += p[(size_t)y * w + x]; c++; }
+    const double l = c ? sum / c : 0;
+    if (!t0) t0 = t;
+    const bool dark = before > 30 && l - 16 < (before - 16) * 0.5;
+    fprintf(f, "%d %.1f %.1f%s\n", n, (double)(t - t0) / 10000.0, l, dark ? " dark" : "");
+    if (!(n & 31) || dark) fflush(f);
+    if (dark && kept < 24) {
+        for (int k = 0; k < 2; k++) {
+            char out[600]; snprintf(out, sizeof out, "%s_%d.pgm", name, n - 1 + k);
+            const uint8_t* q = k ? p : last.data();
+            if (!k && last.size() != (size_t)w * h) continue;
+            if (FILE* g = fopen(out, "wb")) { fprintf(g, "P5 %u %u 255\n", w, h); fwrite(q, 1, (size_t)w * h, g); fclose(g); }
+        }
+        kept++;
+    }
+    last.assign(p, p + (size_t)w * h); before = l; n++;
+}
+
 /* From the renderer, once the graphics card is done with the picture. */
 void ready(int slot, const void* nv12, unsigned w, unsigned h, long long qpc)
 {
     static LARGE_INTEGER f;
     if (!f.QuadPart) QueryPerformanceFrequency(&f);
     const int64_t t = qpc / f.QuadPart * SEC + qpc % f.QuadPart * SEC / f.QuadPart;
+    luma_log((const uint8_t*)nv12, w, h, t);
     { std::lock_guard<std::mutex> g(s_lock); s_in.push_back({slot, (const uint8_t*)nv12, w, h, t}); }
     s_wake.notify_one();
 }

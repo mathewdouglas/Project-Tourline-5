@@ -583,7 +583,11 @@ DWORD WINAPI export_worker(void* ptr) {
 }
 } // namespace
 
-void gt5p_debug_init() { gt5p_debug_enable(gt5p_settings_file().debug_export ? 1 : 0); }
+void gt5p_debug_init()
+{
+    gt5p_debug_enable(gt5p_settings_file().debug_export ? 1 : 0);
+    if (getenv("GT5P_CLIP_LUMA")) gt5p_clip_enable(true);      /* tests */
+}
 void gt5p_debug_enable(int on) {
     std::lock_guard<std::mutex> control(s_control);
     const char* kill = getenv("GT5P_DEBUG_EXPORT");

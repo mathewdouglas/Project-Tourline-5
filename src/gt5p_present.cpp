@@ -1145,11 +1145,15 @@ static int flip_gate(int* hold)
     if (s_show_early < 0) { const char* e = getenv("GT5P_SHOW_EARLY"); s_show_early = e && *e ? atoi(e) : 0; }
     if (s_show_early) g_gcm_show_early = n == 1 && !g_gt5_patch_unlock_fps && !s_early_rest && (s_show_early != 3 || g_ps3_ab > 0) && (s_show_early == 4 || !show_early_traced());
     if (!s_flip_held && !cellGcm_take_flip_pending()) return 0;
-    if (s_early_rest > 0 && !cellGcm_flip_is_early()) s_early_rest--;
-    if (s_show_early && n == 1 && !s_flip_held && cellGcm_flip_is_early() && show_early_pace()) return 0;
+    if (s_show_early && !s_flip_held && cellGcm_flip_is_early()) {
+        /* The marker of a picture. Shown now, or at the game's flip: so always while none is shown early. */
+        if (n == 1 && g_gcm_show_early) { if (show_early_pace()) return 0; }
+        else if (cellGcm_flip_early_waiting() && cellGcm_flip_early_leave()) return 0;
+    }
     if (n > 1 && (LONG)(s_vbl_total - s_flip_last_vbl) < (LONG)n) { s_flip_held = 1; *hold = 1; return 0; }
     s_flip_held = 0;
     s_flip_last_vbl = s_vbl_total;
+    if (s_early_rest > 0) s_early_rest--;
     if (s_show_early > 0) show_early_watch();
     return 1;
 }
