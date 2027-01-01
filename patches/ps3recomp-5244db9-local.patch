@@ -34680,10 +34680,10 @@ index 0000000..cff103e
 + * preparation thread, and the walker goes on. */
 diff --git a/libs/video/d3d12/pipeline_lookup.inc b/libs/video/d3d12/pipeline_lookup.inc
 new file mode 100644
-index 0000000..ca35801
+index 0000000..31039e6
 --- /dev/null
 +++ b/libs/video/d3d12/pipeline_lookup.inc
-@@ -0,0 +1,2940 @@
+@@ -0,0 +1,3014 @@
 +/* Part of rsx_d3d12_backend.c: a draw's pipeline found by its state, and made when it is new. */
 +
 +/* ---- Persistent fast pipeline lookup (ported from Tourline Prologue Phase 221) ----
@@ -35295,6 +35295,19 @@ index 0000000..ca35801
 +    }
 +}
 +
++/* RSX_PSO_KEEP_MEMO (1; 0: as before; 2: answers the full way and compares): the frame memo below also answers for
++ * later frames. What a draw's inputs lead to only changes when the pipeline table is emptied or a program joins the
++ * list of those without texel addressing (both counted in s_lp_gen), or when the game patches the program: that is
++ * compared once a frame as before. Each first use in a frame went the whole way, 700 of 2,000 draws at Monza. */
++static int pso_keep_memo(void) { static int m = -1; if (m < 0) { const char* e = getenv("RSX_PSO_KEEP_MEMO"); m = e ? atoi(e) : 1; } return m; }
++static u32 s_lp_gen;
++static volatile LONG s_pred_gen;             /* d3d12/disc_race.inc */
++static u64 s_lp_checked, s_lp_bad, s_lp_hit, s_lp_kept, s_lp_full;   /* answered from the memo, of these first in a frame, the full way */
++static u32 pso_learn_scope(void)      /* changes when a drawn pipeline has to be noted again */
++{
++    return (u32)(InterlockedCompareExchange(&s_pso_race_active, 0, 0) != 0) | (u32)(InterlockedCompareExchange(&s_menu_active, 0, 0) != 0) << 1 |
++           (u32)s_session_gen << 2 | (u32)s_pred_gen << 17;
++}
 +static ID3D12PipelineState* vp_get_fp_pso_core(int vs_idx, u32 fp_addr, u32 blend, int nrt,
 +                                          DXGI_FORMAT rtfmt, int exp32, u32 cmask, u32 cull,
 +                                          u32 cube_mask, u32 stencil,
@@ -35339,13 +35352,13 @@ index 0000000..ca35801
 +     * frame and cache generation; skips FP hashing, mask trimming and s_fpi probe. */
 +    static int s_last_fast_on = -1;
 +    if (s_last_fast_on < 0) { const char* e = getenv("RSX_PSO_LAST_FAST"); s_last_fast_on = (e && e[0] == '0') ? 0 : 1; }
-+    enum { LP_N = 2048 };
++    enum { LP_N = 4096 };
 +    static struct {
 +        u64 frame; int vp_fp_n; u32 gen;
 +        int vs_idx; u32 vs_hash, fp_addr, blend; int nrt; u32 rtfmt; int exp32;
 +        u32 cmask, cull, cube_mask, stencil, unnorm_mask; u64 samp_key;
 +        u32 vmask, ghi, unhi, shd, border; u32 bcol[16];
-+        ID3D12PipelineState* pso; ID3DBlob* ps_keep; u64 native_hash;
++        ID3D12PipelineState* pso; ID3DBlob* ps_keep; u64 native_hash, code; u32 flush, scope, off; u64 learned;
 +    } s_lps[LP_N];
 +    /* RSX_PSO_FRAME_MEMO (1; 0: only the last draw's, as before): this frame's lookups by all their
 +     * raw inputs, not only the last one's. Materials alternate, so a frame asks for the same few
@@ -35361,8 +35374,18 @@ index 0000000..ca35801
 +        lpi = (u32)(h >> 40) & (LP_N - 1u);
 +    }
 +#define s_lp (s_lps[lpi])
++    const int keep = pso_keep_memo();
++    ID3D12PipelineState* keep_want = NULL;
++    /* Two places for each: two pipelines that share one took it from each other in every frame. */
++#define LP_SAME(e) ((e).fp_addr == fp_addr && (e).vs_idx == vs_idx && (e).vs_hash == vs_hash && (e).blend == blend && (e).cmask == cmask && \
++        (e).cull == cull && (e).cube_mask == cube_mask && (e).stencil == stencil && (e).unnorm_mask == unnorm_mask && (e).samp_key == samp_key && \
++        (e).vmask == s_pso_vmask && (e).ghi == s_pso_ghi && (e).unhi == s_pso_unhi && (e).shd == s_pso_shd && (e).rtfmt == (u32)rtfmt)
++    if (keep && s_lp_many && !LP_SAME(s_lps[lpi])) {
++        const u32 other = lpi ^ 1u;
++        if (LP_SAME(s_lps[other]) || (s_lps[lpi].pso && s_lps[other].frame < s_lps[lpi].frame)) lpi = other;   /* there, or the older one goes */
++    }
 +    if (s_last_fast_on && !s_library_fp && s_lp.pso &&
-+        s_lp.frame == s_d3d.frame_count && s_lp.vp_fp_n == s_d3d.vp_fp_n &&
++        (keep ? s_lp.flush == s_lp_gen : s_lp.frame == s_d3d.frame_count && s_lp.vp_fp_n == s_d3d.vp_fp_n) &&
 +        s_lp.fp_addr == fp_addr && s_lp.vs_idx == vs_idx && s_lp.vs_hash == vs_hash &&
 +        (vs_idx >= 0 || s_lp.gen == s_d3d.vp_gen) &&
 +        s_lp.blend == blend && s_lp.nrt == nrt && s_lp.rtfmt == (u32)rtfmt && s_lp.exp32 == exp32 &&
@@ -35371,8 +35394,26 @@ index 0000000..ca35801
 +        s_lp.vmask == s_pso_vmask && s_lp.ghi == s_pso_ghi && s_lp.unhi == s_pso_unhi &&
 +        s_lp.shd == s_pso_shd && s_lp.border == s_pso_border &&
 +        (!s_pso_border || memcmp(s_lp.bcol, s_pso_border_col, sizeof s_lp.bcol) == 0)) {
-+        vp_ps_hold_set(s_lp.ps_keep);
-+        return s_lp.pso;
++        int same = 1;
++        if (keep && s_lp.frame != s_d3d.frame_count) {
++            extern u32 cellGcmResolveLocated(int local, u32 offset);
++            const u32 at = cellGcmResolveLocated((fp_addr & 0x3u) == 1, fp_addr & ~0x3u);
++            u32 usz = 0, uh = 0;
++            same = at == s_lp.off && at != 0xFFFFFFFFu && s_lp.code &&
++                   rsx_fp_code_identity_cached(at, vm_base + at, FP_UCODE_MAX, &usz, &uh) == s_lp.code;
++            if (same) {
++                s_lp.frame = s_d3d.frame_count; s_lp_kept++;
++                const u32 sc = pso_learn_scope();
++                if (sc != s_lp.scope || s_d3d.frame_count - s_lp.learned >= 30) {
++                    s_lp.scope = sc; s_lp.learned = s_d3d.frame_count; pso_race_learn(s_lp.native_hash);
++                }
++            }
++        }
++        if (same && keep == 2) keep_want = s_lp.pso;
++        else if (same) {
++            vp_ps_hold_set(s_lp.ps_keep); s_lp_hit++;
++            return s_lp.pso;
++        }
 +    }
 +    /* Save raw inputs before mask trimming mutates them, for populating s_lp on hit. */
 +    const u32 s2b_raw_cube = cube_mask, s2b_raw_sten = stencil, s2b_raw_unm = unnorm_mask;
@@ -35633,8 +35674,15 @@ index 0000000..ca35801
 +                      s_lp.vmask = s2b_raw_vm; s_lp.ghi = s2b_raw_ghi; s_lp.unhi = s2b_raw_unhi; s_lp.shd = s2b_raw_shd; s_lp.border = s2b_raw_bdr;
 +                      if (s2b_raw_bdr) memcpy(s_lp.bcol, s_pso_border_col, sizeof s_lp.bcol);
 +                      s_lp.pso = s_d3d.vp_fp[e - 1].pso; s_lp.ps_keep = s_d3d.vp_fp[e - 1].ps_keep;
++                      s_lp.native_hash = s_d3d.vp_fp[e - 1].native_hash; s_lp.code = code_identity; s_lp.off = off; s_lp.flush = s_lp_gen;
++                      s_lp.scope = pso_learn_scope(); s_lp.learned = s_d3d.frame_count;
++                      if (keep_want) {
++                          s_lp_checked++;
++                          if (keep_want != s_lp.pso && s_lp_bad++ < 16) fprintf(stderr, "[pso-memo] WRONG: fp 0x%08X vs %d%c", fp_addr, vs_idx, 10);
++                          if (!(s_lp_checked & 0xFFFFFu)) fprintf(stderr, "[pso-memo] %llu compared, %llu wrong%c", (unsigned long long)s_lp_checked, (unsigned long long)s_lp_bad, 10);
++                      }
 +                  }
-+                  vp_ps_hold_set(s_d3d.vp_fp[e - 1].ps_keep); pso_race_learn(s_d3d.vp_fp[e-1].native_hash); return s_d3d.vp_fp[e - 1].pso;
++                  s_lp_full++; vp_ps_hold_set(s_d3d.vp_fp[e - 1].ps_keep); pso_race_learn(s_d3d.vp_fp[e-1].native_hash); return s_d3d.vp_fp[e - 1].pso;
 +              }
 +          }
 +          if (matched || raw_hit) s_material_bad++; /* index absent from reference lookup */
@@ -36140,12 +36188,12 @@ index 0000000..ca35801
 +        }
 +        if (np == 0) {
 +            if (!s_unkf) {
-+                if (s_unnorm_none_n < 128) s_unnorm_none[s_unnorm_none_n++] = unnorm_id;
++                if (s_unnorm_none_n < 128) { s_unnorm_none[s_unnorm_none_n++] = unnorm_id; s_lp_gen++; }
 +                unnorm = 0;   /* this entry serves every texture */
 +            } else if (s_unnorm_none_n < UNNORM_NONE_N * 3 / 4) {
 +                for (u32 h = (unnorm_id * 0x85EBCA6Bu) >> 21; ; h = (h + 1) & (UNNORM_NONE_N - 1))
 +                    if (!s_unnorm_none[h] || s_unnorm_none[h] == unnorm_id) {
-+                        if (!s_unnorm_none[h]) { s_unnorm_none[h] = unnorm_id; s_unnorm_none_n++; }
++                        if (!s_unnorm_none[h]) { s_unnorm_none[h] = unnorm_id; s_unnorm_none_n++; s_lp_gen++; }
 +                        break;
 +                    }
 +                unnorm = 0;   /* this entry serves every texture: lookups find it under 0 */
@@ -37276,7 +37324,14 @@ index 0000000..ca35801
 +}
 +#define PSO_PMEMO_N 4096u
 +static struct { u64 h, frame; } s_pmemo[PSO_PMEMO_N];
-+static u64 s_pmemo_hits;
++static u64 s_pmemo_hits, s_pmemo_last;     /* the last frame that found a pipeline pending */
++static u64 pmemo_hash(const u64* in, int n)
++{
++    if (!pso_keep_memo()) return pso_hash_bytes(1469598103934665603ull, in, (size_t)n * sizeof(u64));
++    u64 h = 1469598103934665603ull;
++    for (int i = 0; i < n; i++) { h = (h ^ in[i]) * 0x9E3779B97F4A7C15ull; h ^= h >> 32; }
++    return h;
++}
 +static ID3D12PipelineState* vp_get_fp_pso(int vs_idx, u32 fp_addr, u32 blend, int nrt,
 +                                          DXGI_FORMAT rtfmt, int exp32, u32 cmask, u32 cull,
 +                                          u32 cube_mask, u32 stencil,
@@ -37286,6 +37341,25 @@ index 0000000..ca35801
 +    const int mf = pso_pending_memo_frames();
 +    if (!mf || s_library_fp || t_pso_urgent)
 +        return vp_get_fp_pso_core(vs_idx, fp_addr, blend, nrt, rtfmt, exp32, cmask, cull, cube_mask, stencil, unnorm_mask, unnorm_dim, samp_key);
++    /* Nothing was pending lately: there is nothing to look up, and the inputs are only hashed if this one is. */
++    const int quiet = pso_keep_memo() && s_d3d.frame_count - s_pmemo_last >= (u64)mf;
++    ID3D12PipelineState* p = NULL;
++    if (quiet) {
++        p = vp_get_fp_pso_core(vs_idx, fp_addr, blend, nrt, rtfmt, exp32, cmask, cull, cube_mask, stencil, unnorm_mask, unnorm_dim, samp_key);
++        if (p || !s_fp_pending) {
++            if (s_fpb_t0.QuadPart) {
++                LARGE_INTEGER t; QueryPerformanceCounter(&t);
++                s_fpb_used += t.QuadPart - s_fpb_t0.QuadPart; s_fpb_t0.QuadPart = 0;
++            }
++            return p;
++        }
++        s_pmemo_last = s_d3d.frame_count;      /* not noted itself: the next frame asks again and notes it */
++        if (s_fpb_t0.QuadPart) {
++            LARGE_INTEGER t; QueryPerformanceCounter(&t);
++            s_fpb_used += t.QuadPart - s_fpb_t0.QuadPart; s_fpb_t0.QuadPart = 0;
++        }
++        return p;
++    }
 +    u64 in[16];
 +    in[0] = (u64)(u32)vs_idx | ((u64)fp_addr << 32);
 +    in[1] = (vs_idx >= 0 && vs_idx < s_d3d.vp_vs_n) ? s_d3d.vp_vs[vs_idx].hash : ((u64)s_d3d.vp_gen << 32);
@@ -37298,7 +37372,7 @@ index 0000000..ca35801
 +    in[8] = (u64)s_pso_ghi | ((u64)s_pso_unhi << 32);
 +    in[9] = (u64)s_pso_shd | ((u64)s_pso_border << 32);
 +    in[10] = s_d3d.vp_gen;
-+    u64 h = pso_hash_bytes(1469598103934665603ull, in, 11 * sizeof(u64));
++    u64 h = pmemo_hash(in, 11);
 +    if (s_pso_border) h = pso_hash_bytes(h, s_pso_border_col, sizeof s_pso_border_col);
 +    h |= 1;
 +    const u32 slot = (u32)(h ^ (h >> 29)) & (PSO_PMEMO_N - 1u);
@@ -37308,13 +37382,13 @@ index 0000000..ca35801
 +        s_fp_pending = 1; s_pmemo_hits++;
 +        return NULL;
 +    }
-+    ID3D12PipelineState* p = vp_get_fp_pso_core(vs_idx, fp_addr, blend, nrt, rtfmt, exp32, cmask, cull, cube_mask, stencil, unnorm_mask, unnorm_dim, samp_key);
++    p = vp_get_fp_pso_core(vs_idx, fp_addr, blend, nrt, rtfmt, exp32, cmask, cull, cube_mask, stencil, unnorm_mask, unnorm_dim, samp_key);
 +    if (s_fpb_t0.QuadPart) {
 +        LARGE_INTEGER t; QueryPerformanceCounter(&t);
 +        s_fpb_used += t.QuadPart - s_fpb_t0.QuadPart; s_fpb_t0.QuadPart = 0;
 +    }
 +    if (!p && s_fp_pending && s_fpb_over) return p;   /* over the frame's limit: asked again next frame */
-+    if (!p && s_fp_pending) { s_pmemo[slot].h = h; s_pmemo[slot].frame = fr; }
++    if (!p && s_fp_pending) { s_pmemo[slot].h = h; s_pmemo[slot].frame = fr; s_pmemo_last = fr; }
 +    else if (s_pmemo[slot].h == h) s_pmemo[slot].h = 0;
 +    return p;
 +}
@@ -46438,7 +46512,7 @@ index 0000000..b979a7e
 +
 diff --git a/libs/video/d3d12/scene.inc b/libs/video/d3d12/scene.inc
 new file mode 100644
-index 0000000..b31699c
+index 0000000..c7831e9
 --- /dev/null
 +++ b/libs/video/d3d12/scene.inc
 @@ -0,0 +1,1867 @@
@@ -46652,7 +46726,7 @@ index 0000000..b31699c
 +              fprintf(stderr, "[pso-lookup] per frame: ready %.0f calls %.2f ms, pending %.0f calls %.2f ms (memo %.0f), none %.0f calls %.2f ms; pipeline block %.2f ms%c",
 +                      s_lkp_n[0] / n, s_lkp_tsc[0] / tpu / 1e3 / n, s_lkp_n[1] / n, s_lkp_tsc[1] / tpu / 1e3 / n, s_pmemo_hits / n,
 +                      s_lkp_n[2] / n, s_lkp_tsc[2] / tpu / 1e3 / n, s_lkp_blk_tsc / tpu / 1e3 / n, 10);
-+              s_pmemo_hits = 0;
++              s_pmemo_hits = 0; fprintf(stderr, "[pso-lookup] memo %.0f (first in a frame %.0f), full way %.0f%c", s_lp_hit / n, s_lp_kept / n, s_lp_full / n, 10); s_lp_hit = s_lp_kept = s_lp_full = 0;
 +              memset(s_lkp_tsc, 0, sizeof s_lkp_tsc); memset(s_lkp_n, 0, sizeof s_lkp_n); s_lkp_blk_tsc = 0;
 +          }
 +          s_vcb_copies = s_vcb_calls = 0; s_vcb_bytes = 0;
@@ -53332,7 +53406,7 @@ index 0000000..a2f3908
 +
 diff --git a/libs/video/d3d12/textures.inc b/libs/video/d3d12/textures.inc
 new file mode 100644
-index 0000000..ecde570
+index 0000000..7b4ed0f
 --- /dev/null
 +++ b/libs/video/d3d12/textures.inc
 @@ -0,0 +1,2611 @@
@@ -53939,7 +54013,7 @@ index 0000000..ecde570
 +        if (s_d3d.vp_fp[i].ps_keep) { s_d3d.vp_fp[i].ps_keep->lpVtbl->Release(s_d3d.vp_fp[i].ps_keep); s_d3d.vp_fp[i].ps_keep = NULL; }
 +    }
 +    for (int i = 0; i < s_fp_orphan_n; i++) s_fp_orphan[i]->lpVtbl->Release(s_fp_orphan[i]);
-+    s_d3d.vp_fp_n = 0; s_fp_orphan_n = 0; s_fp_full = 0;
++    s_d3d.vp_fp_n = 0; s_fp_orphan_n = 0; s_fp_full = 0; s_lp_gen++;
 +    if (s_resolved) memset(s_resolved, 0, 2048 * sizeof(ResolvedMaterial));
 +    memset(s_material_pso, 0, sizeof s_material_pso);
 +    memset(s_fpi, 0, sizeof s_fpi);

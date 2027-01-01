@@ -227,7 +227,7 @@ The source decides, not this table. Port defaults are the `defaults[]` table in
 
 | Switch | Default |
 | --- | --- |
-| `RSX_PACKET_STATE`, `RSX_TS_HASH`, `RSX_IX_FAST`, `RSX_VCB_WB` | On |
+| `RSX_PSO_KEEP_MEMO` (2 compares), `RSX_PACKET_STATE`, `RSX_TS_HASH`, `RSX_IX_FAST`, `RSX_VCB_WB` | On |
 | `RSX_ASYNC_PREP` | On, except with few CPUs |
 | `RSX_COPY_SNAP_ALL` | 1: when the game moves textures, cubes and all levels are kept for the picture still being drawn, so the walker does not wait for it; `0` as before, `3` in turn for tests |
 | `RSX_TEX_SNAP_FAST`, `RSX_VP_CB_TEX_CACHE`, `RSX_SRV_TABLE_POOL`, `RSX_SRV_FAST_DESC`, `RSX_SRV_MIRROR_LAZY`, `RSX_SPLIT_FPCB_PARTIAL` | 1: volatile-texture snap skip, lazy per-unit CB cache, 2048-table static SRV pool (`scripts/test/srv_table_pool.py`), `GetDesc`-free SRV writes, lazy interpreter SRV mirror heap, partial split-submit FP CB copy (`0` each restores 0.8.9) |

@@ -13,6 +13,7 @@ versions follow [SemVer](https://semver.org/).
 ### Changed
 
 - **Smoother first moments of a race:** the graphics card slows itself down while a race loads and then needs up to half a second to wake, which made five pictures in a row late. It is woken a moment before the race is drawn now (`RSX_GPU_WARM=0` goes back). Not on battery, and not for graphics built into the processor.
+- **Less processor work in crowded races:** handing a picture to the graphics card takes about 8% less time with 16 cars, because what each car and track part needs is remembered from one picture to the next (`RSX_PSO_KEEP_MEMO=0` goes back).
 
 ### Fixed
 

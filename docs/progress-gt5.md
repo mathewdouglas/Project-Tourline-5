@@ -1,5 +1,13 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2027-01-02, `feature/0.9.2`, for 0.9.2: a draw's pipeline is remembered from one frame to the next (`RSX_PSO_KEEP_MEMO`, 1).**
+
+- **Where the time went:** crowded Monza has about 2,000 draws a frame and 900 pipeline changes. The replay's `pipeline` step took 2.5 to 3.4 ms of 6.4 to 7.8: 1.3 to 2.1 ms in the lookup, 0.7 to 0.9 in `SetPipelineState` (the driver). `RSX_PSO_FRAME_MEMO` answered 1,250 draws a frame; the other 700 were the first use in that frame and went the whole way, about 2 us each. Any new pipeline emptied that memo, and every lookup hashed 88 bytes one at a time for a list of waiting pipelines that is empty once a race is warm.
+- **Now** an answer stays until the pipeline table is emptied or a program joins the list of those without texel addressing. The program is compared with the one in the game's memory at its first use in each frame, as before. Each entry has two places, and the hash is only made while a pipeline is or was just waited for. Noting a pipeline as used in this race happens when the race changes and every 30 frames.
+- **01.04, 16 cars, 1440p, RT Full, uncapped, two runs each in turn:** lookup 1.92, 1.33 and 1.74 ms before, 1.07, 0.80 and 1.02 now (the same stretches of the race); the whole replay 7.47, 6.56 and 7.70 before, 6.88, 6.12 and 6.98 now. Full lookups 700 before, 50 now. On this PC the replay does not hold the picture back, so the frame rate does not show it; not measured on a slow processor.
+- **`RSX_PSO_KEEP_MEMO`** `0` as before, `2` answers the full way and compares: 17 million comparisons, none different, at Monza and Special Stage Route 5 from the menus into the race, on 01.04 and 02.11. `RSX_PSO_LOOKUP_PROF=1` also prints how many were remembered.
+- **What is left of that step** is the driver's. The `target` step beside it (2.2 ms) is 0.6 waiting for the texture tables' thread, 0.9 ray tracing's lists and 0.2 the upscaler.
+
 **2027-01-02, `feature/0.9.2`, for 0.9.2: the graphics card is awake when a race starts (`RSX_GPU_WARM`, 1), and with "Rays only" every car in view has headlights (`RSX_RT_ALL_LIGHTS`, 1). "Rays only" itself was wrong at night and is fixed.**
 
 - **Late pictures about 2.6 s after `RaceStart`:** five in a row in which the card took 40 to 58 ms (27 to 46 ms without ray tracing). `nvidia-smi` beside it: 210 to 840 MHz and the memory at 5001 MHz while the race loads, 2820 and 8501 only half a second after its first picture. Fewer new meshes a picture (`RSX_RT_NEW_MESHES=24`) did not help.
