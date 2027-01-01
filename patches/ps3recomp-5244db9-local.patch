@@ -94418,10 +94418,10 @@ index acbaf12..3c2f7a9 100644
  
  /* Populated by the generated registration unit (gen_hle_nids.py). Weak so a
 diff --git a/runtime/ppu/ppu_loader.cpp b/runtime/ppu/ppu_loader.cpp
-index e73a151..6e82ee0 100644
+index e73a151..4d93c60 100644
 --- a/runtime/ppu/ppu_loader.cpp
 +++ b/runtime/ppu/ppu_loader.cpp
-@@ -1,3870 +1,4804 @@
+@@ -1,3870 +1,4806 @@
 -/*
 - * ps3recomp - PPU runtime loader
 - *
@@ -100018,10 +100018,12 @@ index e73a151..6e82ee0 100644
 +{
 +    if (g_vm_fast < 0) vm_fast_init();
 +    const int st_ok = (g_vm_inline_span != 0);
++    const char* pk = getenv("PS3RECOMP_GCM_PPU_PUT_KICK");
++    const uint32_t pk_pg = (pk && pk[0] == '1') ? ((ppu_hle_inject_base + 0x2000u) >> 12) : 0u;
 +    unsigned char* const f = vm_base - PPU_ST_FLAGS_BELOW;
 +    for (uint32_t i = 0; i < PPU_ST_FLAGS_BYTES; i++) {
 +        const unsigned char v = (unsigned char)(g_ppu_st_page[i] |
-+            (i < 0x10u || i >= 0xE0000u ? PPU_ST_PAGE_FIXED : 0u) |
++            (i < 0x10u || i >= 0xE0000u || (pk_pg && i == pk_pg) ? PPU_ST_PAGE_FIXED : 0u) |
 +            (st_ok ? 0u : PPU_ST_PAGE_WATCH));
 +        if (v) f[i] = v;
 +    }

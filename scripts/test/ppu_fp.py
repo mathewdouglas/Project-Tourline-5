@@ -25,7 +25,7 @@ def main():
     text = (RUNTIME / "tools/ppu_lifter.py").read_text(encoding="utf-8")
     m = ppu_opt.FPHELP.search(text)
     assert m, "the lifter's helpers are not where ppu_opt.py looks for them"
-    old = re.sub(r"\bppu_f(?!ma1\b)", "old_f", m[0])
+    old = re.sub(r"\bppu_(?!fma1\b)", "old_", m[0])
     line = "_f1 = ppu_fp_single(ppu_fmul(_f2, -_f3)); _f4 = ppu_fp_single(ppu_fmadd_core(_f1, _f2, _f3, 1, 0));\n"
     got = ppu_opt.scalar_fp("x", m[0] + line)
     assert got == '#include "ppu_fp.h"\n_f1 = ppu_fmuls(_f2, -_f3); _f4 = ppu_fmadd_cores(_f1, _f2, _f3, 1, 0);\n', got
