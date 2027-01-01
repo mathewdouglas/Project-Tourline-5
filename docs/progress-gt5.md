@@ -1,5 +1,24 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2027-01-02, `feature/0.9.2`, for 0.9.2: game threads that wait no longer wake every 2 ms (`PS3_LWCOND_PUMP_WAKE`): +3% FPS at a crowded Monza with 4 CPUs (01.04).**
+
+- **Found with** a profile from outside at Monza, 01.04, 4 CPUs, 1080p, no ray tracing, no frame limit (49.8 FPS, 174 million cycles a picture). It is flat: SPU lanes 48%, walker 11%, sound 10%, replay 10%, frame thread 9%, simulation 7%; the largest single function has 4%.
+  Left over were some 65 threads of the game that only wait, with 5% together.
+- **Why they ran:** the handlers for the vertical blank, a shown picture and the game's own commands run on whichever game thread calls in. In case all of them wait, every thread in `sys_lwcond_wait` woke each 2 ms to look.
+- **Now** they sleep, and whoever raises a handler wakes one of them, the one with the highest priority. A thread turned away because another was just delivering is made up for when that one is done; every wait still looks 4 times a second. `0` as before, `3` in turn with `GT5P_AB`.
+- **Measured, on against off within one race (Monza, no frame limit, 95% limits):**
+
+  | | FPS | CPU work |
+  | --- | --- | --- |
+  | 01.04, 4 CPUs | +2.6% +- 1.3, +3.5% +- 1.4 | -2.0% +- 1.4, -2.9% +- 1.6 |
+  | 01.04, 8 CPUs | +0.1% +- 1.0 | -1.0% +- 1.2 |
+  | 02.11, 4 CPUs | 0.0% +- 1.2, +1.1% +- 1.1 | -0.1% +- 1.2, -1.1% +- 1.0 |
+
+  Played normally at Trial Mountain with 4 CPUs, two runs each: 51.7 and 51.0 against 50.9 and 50.6 FPS, pictures over 25 ms 889 and 908 against 973 and 985. Wakes of all threads with 8 CPUs: 33,400 against 43,400 a second. 02.11 has fewer such threads.
+- **Tested:** race, replay, pause, restart and menus on both engines looked at.
+- **Still to run:** `scripts/test/lwcond_pump_wake.py`, the real waits under load (no handler, signal or time limit may be lost). Written, not run yet; the build with #142's `RSX_RT_ALIAS_LAYOUT` is made but not played.
+- **Left alone:** `spurs-kernel` wakes 9,000 times a second, but mostly for real jobs, and costs 0.5%. The sound programs and the rest of the profile have no single large cost.
+
 **2027-01-02, `feature/0.9.2`, for 0.9.2: #142 (0.9.1 feedback), cars in the wrong colour in the car lists: a car's textures were taken for the last car's damage map (`RSX_RT_ALIAS_LAYOUT`).**
 
 - **The report (02.11, reports 1 to 3):** Arcade Only list, from the GT-R '07 to the Corvette '60 beside it and back: the GT-R is bright blue for a second. The Cobra 427's white stripes and wheels were blue too.
