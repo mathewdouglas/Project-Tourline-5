@@ -1,5 +1,16 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2027-01-01, `feature/0.9.1`, for 0.9.1: the two ray tracing speedups (`RSX_RT_LIST_OWN`, `RSX_RT_MASK_FAST`) at night, with 4 CPUs and in snow: no harm, and no gain at night or in snow.**
+
+- **Night** (01.04, Special Stage Route 5, 16 cars, 1440p, RT Full, DLSS Quality):
+  - One uncapped race with `RSX_RT_LIST_OWN=3 GT5P_AB=8f`, 65 to 125 FPS: FPS +0.25% +- 1.94, cycles +0.34% +- 2.12 (298 pairs). `RSX_RT_MASK_FAST` has no switch inside a race and was not measured there.
+  - Four races with both on and off in turn were held at 60 by mistake (the variable is `GT5_PATCH_UNLOCK_FPS`, without the P): 57.7 and 59.7 FPS on, 58.9 and 59.1 off.
+- **Four CPUs** (the game held to logical CPUs 0 to 3 of an i5-12400F, Monza, 16 cars, the same settings, 60 FPS limit): 47.3 FPS with both, 44.1 without. One race each, so a hint.
+- **Snow** (02.11, Ahrweiler - Winter with the player's save, 1080p, RT Full Ultra, DLSS Quality): 60 FPS and about 7 ms of the graphics card both ways; the snow stays out of the rays' scene.
+- **Pictures** compared with both on and off (night, Monza, snow): nothing wrong seen.
+- On Route 5 the game's AI, which drives for these tests, stops at the same barrier about 32 s in, in both races looked at, and drives on. Not looked into.
+- **Not tried:** two players, an AMD card.
+
 **2027-01-01, `feature/0.9.1`, for 0.9.1: black flashes in the car list and on the page before a race, from `GT5P_SHOW_EARLY`; never in a release.**
 
 - **Seen by the user** in a test build: single black pictures, often with the last lines of text or buttons on them. Counted with the new `GT5P_CLIP_LUMA=<file>` (a line for each finished picture with its brightness, `dark` where it suddenly drops; the first 24 dark ones and the ones before them as `.pgm`). From the start of the game to a race at Autumn Ring Mini, 01.04, 1080p, DLSS Quality, about 6,300 pictures: 12 as merged, 1 with `GT5P_SHOW_EARLY=0` (a normal fade), 0 now.
