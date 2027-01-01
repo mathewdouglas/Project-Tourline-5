@@ -15,7 +15,11 @@ def backend_text(runtime):
     def read(p):
         return p.read_text(encoding="utf-8").replace("\r\n", "\n")
 
-    return re.sub(r'^#include "(d3d12/\w+\.inc)".*\n', lambda m: read(video / m[1]).split("\n\n", 1)[1],
+    def part(m):                       # without its head, if it has one that a blank line ends
+        text = read(video / m[1])
+        return text.split("\n\n", 1)[-1]
+
+    return re.sub(r'^#include "(d3d12/\w+\.inc)".*\n', part,
                   read(video / "rsx_d3d12_backend.c"), flags=re.M)
 
 

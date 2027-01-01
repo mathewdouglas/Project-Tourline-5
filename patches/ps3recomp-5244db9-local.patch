@@ -41536,10 +41536,10 @@ index 0000000..5abdb44
 +}
 diff --git a/libs/video/d3d12/replay.inc b/libs/video/d3d12/replay.inc
 new file mode 100644
-index 0000000..a91fe33
+index 0000000..bff4fe6
 --- /dev/null
 +++ b/libs/video/d3d12/replay.inc
-@@ -0,0 +1,4981 @@
+@@ -0,0 +1,4982 @@
 +/* Part of rsx_d3d12_backend.c: a frame recorded and submitted: the replay. */
 +
 +static void render_frame(void)
@@ -43166,6 +43166,7 @@ index 0000000..a91fe33
 +                          }
 +                      }
 +                      if (!kind) rt = off_rt_find_in(raw, &px, &py);
++                      if (!kind && rt >= 0 && alias_layout_on() && tex_not_rows(dr->tex[_u].fmt, dr->tex[_u].h)) rt = -1;
 +                      if (!kind && rt >= 0 && dr->tex[_u].h > 1u && dr->tex_pitch16[_u] && tex_pitch_check_on() &&
 +                          (u32)dr->tex_pitch16[_u] * 16u != s_d3d.off_rt[rt].pitch) rt = -1;
 +                      if (!kind && rt >= 0 && off_rt_guest_moved(rt, dr->tex[_u].off,
@@ -49743,10 +49744,10 @@ index 0000000..4219a23
 +
 diff --git a/libs/video/d3d12/targets.inc b/libs/video/d3d12/targets.inc
 new file mode 100644
-index 0000000..8ee9c57
+index 0000000..a81d177
 --- /dev/null
 +++ b/libs/video/d3d12/targets.inc
-@@ -0,0 +1,3697 @@
+@@ -0,0 +1,3709 @@
 +/* Part of rsx_d3d12_backend.c: the game's render targets, copies of them, constants and descriptors of a draw. */
 +
 +/* ---------------------------------------------------------------------------
@@ -51151,6 +51152,18 @@ index 0000000..8ee9c57
 +                                       f == 0x94u || f == 0x97u || f == 0x9Du) ? px * 2u :
 +            f == 0x86u ? px / 2u : (f == 0x87u || f == 0x88u) ? px : f == 0x9Au ? px * 8u : f == 0x9Bu ? px * 16u : px * 4u;
 +    return n > 0xFFFFFFFFull ? 0xFFFFFFFFu : (u32)n;
++}
++/* RSX_RT_ALIAS_LAYOUT (1; 0 as before): a texture that starts part of the way into a target, and is swizzled or block
++ * compressed, is not that target. The game's pictures are rows of pixels, so nothing it drew can be read that way there
++ * (a swizzled picture it does read is its own target and starts at its first byte). The check below cannot see all of
++ * these: it compares with what the memory held at the first look, and by then the next car's textures may be in the
++ * damage map the last car left. The arcade car list showed a blue GT-R for a second: its 64x4 paint table and some
++ * compressed textures came from that map (#142). */
++static int alias_layout_on(void) { static int m = -1; if (m < 0) { const char* e = getenv("RSX_RT_ALIAS_LAYOUT"); m = !(e && e[0] == '0'); } return m; }
++static int tex_not_rows(u32 fmt, u32 h)
++{
++    const u32 f = fmt & 0x9Fu;
++    return f == 0x86u || f == 0x87u || f == 0x88u || (!(fmt & 0x20u) && h > 1u);
 +}
 +static u64 rt_page_hash(const u8* p)
 +{

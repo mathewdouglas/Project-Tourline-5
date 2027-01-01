@@ -1,5 +1,14 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2027-01-02, `feature/0.9.2`, for 0.9.2: #142 (0.9.1 feedback), cars in the wrong colour in the car lists: a car's textures were taken for the last car's damage map (`RSX_RT_ALIAS_LAYOUT`).**
+
+- **The report (02.11, reports 1 to 3):** Arcade Only list, from the GT-R '07 to the Corvette '60 beside it and back: the GT-R is bright blue for a second. The Cobra 427's white stripes and wheels were blue too.
+- **Made here** with an empty shader folder (`RSX_SHADER_CACHE`) and keys sent by script, on 0.9.1 and on this branch with the fix for #148: blue at each return. With every draw by the stand-in shader it was blue as well, so that shader is not it.
+- **Cause (`RT_TEXDBG=1000`):** the list frees a car's damage map (256x512) when it shows the next car, and that car's textures are loaded there. The GT-R's paint table, 64x4 at `0x5E16000`, and six compressed textures were read from that map until it was set aside, 120 pictures after it was last drawn. The same as the black cars of #93. The check made then (`RSX_RT_ALIAS_GUEST`) compares the memory with what it held when the map was first looked at after its last draw; here that first look came when the next car was already in it. `RSX_TEX_PITCH_CHECK` (#106) only covers textures stored in rows.
+- **Now** a texture that starts part of the way into a target and is swizzled or block compressed is not that target: the game's pictures are rows of pixels. Swizzled pictures the game does read back start at their target's first byte, in every log here, and are left alone. `RSX_RT_ALIAS_LAYOUT=0`: as before.
+- **Seen:** one build, the same keys: grey at all three returns with it and no such texture read from a target (14 without it), blue at both later returns with `=0`.
+- **Not covered:** a texture in rows, with the same row length as the old picture, loaded there before the first look.
+
 **2027-01-02, `feature/0.9.2`, for 0.9.2: #148, a crash inside NVIDIA's driver: ours, since 0.9.0. Stand-in draws made views of textures that were gone (`RSX_SRV_SHADOW`).**
 
 - **The report:** 02.11 with Master Mod, no ray tracing, reflections at 4x, over an hour in, a few seconds after a race was left: a read at 0x2C in `nvwgf2umx.dll` on `present-replay`, called from `exe+0x2698FD1`. That is `CreateShaderResourceView` in `fp_interp_bind`, the draws shown with the stand-in shader while the real one is built.
