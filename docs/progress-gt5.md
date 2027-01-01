@@ -1,5 +1,22 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2027-01-02, `feature/0.9.2`, for 0.9.2: an option for shadows and sky light from the rays alone (`RSX_RT_OWN_LIGHT`, off; `F1` > Picture > Ray tracing > Shadows and light), and ray tracing in the top left corner of the picture (`RSX_RT_CORNER`).**
+
+- **Asked for by the user:** without the game's own shadows and light. `RSX_RT_ONE_SHADOW` (0.8.x) had only taken the shadow map away. What is painted into the models stayed.
+- **What GT5 paints, and where:**
+  - **Cars and objects** (programs with a sky cube on unit 11): `[sky cube(N) * shade + sun * N.L * shadow map + lamps] * texture`. The shade is the first colour's x, or its w in a program with a second colour. True for 743 of 769 dumped programs on 01.04 and 618 of 638 on 02.11 (`scripts/diag/rt_ambient_coverage.py`).
+  - **The track** (no cube): one input, tc1 to tc3, has the sun's light in rgb, already with its shadows, and the share of the sky's light in w. `(rgb * sun colour [* texture | * N.L | * shadow map] + w * sky colour) * texture`, then fog. The texture holds finer painted shadows (`scripts/diag/rt_track_light.py`). The vertex program only hands the input on.
+- **How:** the split (`rsx_rt_split.h`) runs the scene's programs once more. With the switch on, the painted shade counts as 1, the track's sun is what its angle gives with nothing in the way, and a run without the sky's light tells its share of the colour (in the alpha of the sun's part). The composite takes that share away and puts back what the rays saw of the sky (150 m, `RSX_RT_OWN_REACH`), what other surfaces throw (`RSX_RT_OWN_BOUNCE`, 1) and 3% for places with no light at all (`RSX_RT_OWN_LEAST`).
+  - The angle comes from the place in the world that these programs have for the fog, so it is a whole triangle's. Where the painted light is about as bright, the painted value stays: its shading is smooth.
+  - Leaves, fences and grass (alpha test) keep what is painted: a flat picture of a tree has no angle. So do the rear mirror, the inside of the car in the cockpit view and everything off the track.
+  - At night, without a sun, the painted light (the lamps') stays and only the sky's share is traced.
+- **With the switch off nothing changes:** the split's text is the same byte for byte as in 0.9.1 for all 4,802 dumped programs, so no shader is built again. With it on a race's scene shaders are built once more.
+- **Seen (01.04, 1080p, RT Full Ultra, DLSS Quality), both ways in one paused picture:** Autumn Ring Mini, Monza (also from the cockpit), Special Stage Route 5. In the sun the brightness is the game's. The traced shadows of trees and bridges fall where the painted ones do, so the sun's direction is right. Gone: a painted shadow whose tree has not been drawn yet (one on the grass at Autumn Ring), and thin ones of fence posts on a wall. **02.11:** Autumn Ring Mini in the same way, as good; 98 of the 4,000 programs it drew have the track's painted light, in the same forms, and the 51 rebuilt for the option had no error.
+- **Cost:** graphics card 7.53 to 7.90 ms at Autumn Ring, 14.55 to 14.72 ms at Monza, each measured twice, in turn, in one paused picture.
+- **The corner (`RSX_RT_CORNER`, 1; `0` as before):** GT5 draws a 512x256 picture of the track into the scene's memory, copies it out and clears the whole target. Ray tracing took every smaller view in that memory for a rear mirror and left its place alone: 40% x 24% at the top left at 1280x1080, in races and replays, since ray tracing came. It was hard to see until the option above made the edge plain. Views from before the last full clear do not count now.
+- **Debug pictures:** `RSX_RT_DEBUG=21` the sky's light without shade, `22` how much of the sky is seen, `23` what other surfaces throw, `24` the share, `25` the sun's part.
+- **Tests:** `rt_split.py --own` (88 programs of 02.11, 186 of 01.04 and the 88 with painted light: all fit and compile, x1.7 to 2.6 instructions), `rt_shaders`, `switches_exist`, `menu_modern`, `recomplauncher_manifest`.
+
 **2027-01-01, `feature/0.9.1`: release run of 0.9.1 (`db8edd40`, fresh profiles, ZIP SHA-256 `a61e3ecf...`), published. Scan labels accepted by the user.**
 
 - **Gate:** PASS. 60-frame digest, 600 of 600 frames, B0 golden; Monza 01.04 59.91 FPS (0.8.8: 59.75), solo 60.02 (59.95), Monza 02.11 59.62 (59.46). One frame in flight 59.73 and 59.93, slow driver 59.98. Monza 01.04 had one picture over 25 ms in each race, 0.8.8 none.
