@@ -32432,6 +32432,107 @@ index 0000000..11f240c
 +    ReleaseSRWLockExclusive(&s_dxbc_mem_lk);
 +}
 +
+diff --git a/libs/video/d3d12/gpu_warm.inc b/libs/video/d3d12/gpu_warm.inc
+new file mode 100644
+index 0000000..add79ae
+--- /dev/null
++++ b/libs/video/d3d12/gpu_warm.inc
+@@ -0,0 +1,95 @@
++/* ---- RSX_GPU_WARM: the graphics card is awake when a race starts ----
++ * While a race loads the card draws a still picture and its clock goes down (an RTX 4060: from 2800 to 210 MHz). The
++ * first pictures of the race came at that clock, 40 to 58 ms each, for the third of a second until the driver had
++ * noticed. So from the moment the race is about to start (the RaceStart milestone, 2 to 3 s before its first picture)
++ * a thread gives the card short pieces of work on a queue of its own, until the race is drawn.
++ *   RSX_GPU_WARM  1 (default); 0 as before; 2 also with graphics that share the processor's memory and on battery,
++ *                 where the power is needed elsewhere. */
++#define WARM_MOST_MS 15000u
++static volatile LONG s_warm_busy;
++static volatile LONG s_warm_draws;      /* draws of the newest picture (gpu_time_end) */
++static const char k_warm_hlsl[] =
++    "RWByteAddressBuffer o : register(u0);\n"
++    "[numthreads(64, 1, 1)] void main(uint3 i : SV_DispatchThreadID) {\n"
++    "  float4 a = float4(i.x, i.x * 0.7f, 1, 2) * 0.001f;\n"
++    "  [loop] for (int k = 0; k < 512; k++) a = frac(a.yzwx * 1.7f + a * a.zwxy + 0.31f);\n"
++    "  if (a.x + a.y > 9.0f) o.Store(0, asuint(a.x));\n"      /* never: nothing is written */
++    "}\n";
++static DWORD WINAPI gpu_warm_main(LPVOID unused)
++{
++    (void)unused;
++    ID3D12Device* dev = s_d3d.device;
++    static ID3D12RootSignature* rs; static ID3D12PipelineState* pso;
++    static ID3D12CommandQueue* q; static ID3D12CommandAllocator* al; static ID3D12GraphicsCommandList* cl;
++    static ID3D12Fence* fence; static ID3D12Resource* buf; static HANDLE ev; static u64 at; static int failed;
++    const ULONGLONG t0 = GetTickCount64();
++    if (!cl && !failed) {
++        ID3DBlob *cs = NULL, *sig = NULL, *err = NULL;
++        D3D12_ROOT_PARAMETER rp = {0}; rp.ParameterType = D3D12_ROOT_PARAMETER_TYPE_UAV;
++        D3D12_ROOT_SIGNATURE_DESC rd = { 1, &rp, 0, NULL, D3D12_ROOT_SIGNATURE_FLAG_NONE };
++        D3D12_COMMAND_QUEUE_DESC qd = {0}; qd.Type = D3D12_COMMAND_LIST_TYPE_COMPUTE;
++        D3D12_HEAP_PROPERTIES hp = {0}; hp.Type = D3D12_HEAP_TYPE_DEFAULT;
++        D3D12_RESOURCE_DESC bd = {0};
++        bd.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER; bd.Width = 256; bd.Height = 1; bd.DepthOrArraySize = 1; bd.MipLevels = 1;
++        bd.SampleDesc.Count = 1; bd.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR; bd.Flags = D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
++        int ok = SUCCEEDED(shader_compile(k_warm_hlsl, sizeof k_warm_hlsl - 1, "rsx_gpu_warm", "cs_5_0", D3DCOMPILE_OPTIMIZATION_LEVEL1, &cs, &err)) && cs &&
++                 SUCCEEDED(D3D12SerializeRootSignature(&rd, D3D_ROOT_SIGNATURE_VERSION_1, &sig, NULL)) &&
++                 SUCCEEDED(dev->lpVtbl->CreateRootSignature(dev, 0, sig->lpVtbl->GetBufferPointer(sig), sig->lpVtbl->GetBufferSize(sig), &IID_ID3D12RootSignature, (void**)&rs));
++        if (ok) {
++            D3D12_COMPUTE_PIPELINE_STATE_DESC pd = {0};
++            pd.pRootSignature = rs; pd.CS.pShaderBytecode = cs->lpVtbl->GetBufferPointer(cs); pd.CS.BytecodeLength = cs->lpVtbl->GetBufferSize(cs);
++            ok = SUCCEEDED(dev->lpVtbl->CreateComputePipelineState(dev, &pd, &IID_ID3D12PipelineState, (void**)&pso)) &&
++                 SUCCEEDED(dev->lpVtbl->CreateCommittedResource(dev, &hp, D3D12_HEAP_FLAG_NONE, &bd, D3D12_RESOURCE_STATE_COMMON, NULL, &IID_ID3D12Resource, (void**)&buf)) &&
++                 SUCCEEDED(dev->lpVtbl->CreateCommandQueue(dev, &qd, &IID_ID3D12CommandQueue, (void**)&q)) &&
++                 SUCCEEDED(dev->lpVtbl->CreateCommandAllocator(dev, qd.Type, &IID_ID3D12CommandAllocator, (void**)&al)) &&
++                 SUCCEEDED(dev->lpVtbl->CreateFence(dev, 0, D3D12_FENCE_FLAG_NONE, &IID_ID3D12Fence, (void**)&fence)) &&
++                 (ev = CreateEventA(NULL, FALSE, FALSE, NULL)) != NULL &&
++                 SUCCEEDED(dev->lpVtbl->CreateCommandList(dev, 0, qd.Type, al, NULL, &IID_ID3D12GraphicsCommandList, (void**)&cl)) &&
++                 SUCCEEDED(cl->lpVtbl->Close(cl));
++        }
++        if (cs) cs->lpVtbl->Release(cs);
++        if (sig) sig->lpVtbl->Release(sig);
++        if (err) err->lpVtbl->Release(err);
++        failed = !ok;
++        if (failed) fprintf(stderr, "[gpu-warm] not available%c", 10);
++    }
++    /* Pieces of about 3 ms: short enough that the first picture hardly waits for the last one. */
++    u32 groups = 256, jobs = 0; double last = 0;
++    LARGE_INTEGER f, a, b; QueryPerformanceFrequency(&f);
++    while (!failed && GetTickCount64() - t0 < WARM_MOST_MS && InterlockedCompareExchange(&s_warm_draws, 0, 0) < 300) {
++        ID3D12CommandList* l = (ID3D12CommandList*)cl;
++        if (FAILED(al->lpVtbl->Reset(al)) || FAILED(cl->lpVtbl->Reset(cl, al, pso))) break;
++        cl->lpVtbl->SetComputeRootSignature(cl, rs);
++        cl->lpVtbl->SetComputeRootUnorderedAccessView(cl, 0, buf->lpVtbl->GetGPUVirtualAddress(buf));
++        cl->lpVtbl->Dispatch(cl, groups, 1, 1);
++        if (FAILED(cl->lpVtbl->Close(cl))) break;
++        QueryPerformanceCounter(&a);
++        q->lpVtbl->ExecuteCommandLists(q, 1, &l);
++        if (FAILED(q->lpVtbl->Signal(q, fence, ++at)) || FAILED(fence->lpVtbl->SetEventOnCompletion(fence, at, ev)) ||
++            WaitForSingleObject(ev, 2000) != WAIT_OBJECT_0) { failed = 1; break; }      /* a lost card: the renderer says so */
++        QueryPerformanceCounter(&b);
++        last = (double)(b.QuadPart - a.QuadPart) * 1000.0 / (double)f.QuadPart;
++        if (last < 2.0 && groups < 65535u) groups = groups * 2u < 65535u ? groups * 2u : 65535u;
++        else if (last > 5.0 && groups > 64u) groups /= 2u;
++        jobs++;
++    }
++    if (jobs) fprintf(stderr, "[gpu-warm] %.1f s before the race was drawn: %u pieces of work, the last %.1f ms%c", (GetTickCount64() - t0) / 1000.0, jobs, last, 10);
++    InterlockedExchange(&s_warm_busy, 0);
++    return 0;
++}
++/* The race is about to start (rsx_d3d12 gets the milestones from the files the game reads). */
++static void gpu_warm_start(void)
++{
++    static int on = -1;
++    if (on < 0) { const char* e = getenv("RSX_GPU_WARM"); on = e && e[0] ? atoi(e) : 1; }
++    if (!on || !s_d3d.device) return;
++    if (on != 2) {
++        D3D12_FEATURE_DATA_ARCHITECTURE arch = {0}; SYSTEM_POWER_STATUS p;
++        if (SUCCEEDED(s_d3d.device->lpVtbl->CheckFeatureSupport(s_d3d.device, D3D12_FEATURE_ARCHITECTURE, &arch, sizeof arch)) && arch.UMA) return;
++        if (GetSystemPowerStatus(&p) && p.ACLineStatus == 0) return;
++    }
++    if (InterlockedCompareExchange(&s_warm_busy, 1, 0)) return;
++    InterlockedExchange(&s_warm_draws, 0);
++    HANDLE h = CreateThread(NULL, 0, gpu_warm_main, NULL, 0, NULL);
++    if (h) CloseHandle(h); else InterlockedExchange(&s_warm_busy, 0);
++}
 diff --git a/libs/video/d3d12/passes.inc b/libs/video/d3d12/passes.inc
 new file mode 100644
 index 0000000..cff103e
@@ -37525,10 +37626,10 @@ index 0000000..ca35801
 +
 diff --git a/libs/video/d3d12/pipelines.inc b/libs/video/d3d12/pipelines.inc
 new file mode 100644
-index 0000000..4f18e17
+index 0000000..5abdb44
 --- /dev/null
 +++ b/libs/video/d3d12/pipelines.inc
-@@ -0,0 +1,3829 @@
+@@ -0,0 +1,3830 @@
 +/* Part of rsx_d3d12_backend.c: pipelines: driver cache, recipes, warm-up and packs. */
 +
 +static u64 pso_hash_bytes(u64 h, const void* bytes, size_t size)
@@ -39600,6 +39701,7 @@ index 0000000..4f18e17
 +    else if (!strcmp(name,"LoadingRoot.gpb") || !strcmp(name,"CourseSelectRoot.gpb") ||
 +             !strcmp(name,"PitSceneRoot.gpb") || !strcmp(name,"DrivingOptionRoot.gpb") ||
 +             !strcmp(name,"DealerSelectRoot.gpb")) InterlockedExchange(&s_menu_active,0);
++    if (!strcmp(name, "RaceStart")) gpu_warm_start();
 +    if (!pso_race_on()) return;
 +    if (!strcmp(name, "RaceStart")) pso_pred_race_start();
 +    if (!strcmp(name, "LoadingRoot.gpb")) {
@@ -46336,10 +46438,10 @@ index 0000000..b979a7e
 +
 diff --git a/libs/video/d3d12/scene.inc b/libs/video/d3d12/scene.inc
 new file mode 100644
-index 0000000..e4ad967
+index 0000000..b31699c
 --- /dev/null
 +++ b/libs/video/d3d12/scene.inc
-@@ -0,0 +1,1866 @@
+@@ -0,0 +1,1867 @@
 +/* Part of rsx_d3d12_backend.c: frames in flight; the 3D scene, jitter and motion vectors, walker side. */
 +
 +/* ---- [fif] RSX_FRAMES_IN_FLIGHT: replay a frame while the GPU still draws the one before ----
@@ -46748,6 +46850,7 @@ index 0000000..e4ad967
 +}
 +static void gpu_time_end(void)
 +{
++    InterlockedExchange(&s_warm_draws, (LONG)FR->draw_count);
 +    if (s_gt_on <= 0 || !s_gt_heap) return;
 +    s_d3d.cmd_list->lpVtbl->EndQuery(s_d3d.cmd_list, s_gt_heap, D3D12_QUERY_TYPE_TIMESTAMP, 1);
 +    s_d3d.cmd_list->lpVtbl->ResolveQueryData(s_d3d.cmd_list, s_gt_heap, D3D12_QUERY_TYPE_TIMESTAMP, 0, 2, s_gt_rb, s_fif_bank * 16u);
@@ -64387,7 +64490,7 @@ index 4a791bb..6e662bc 100644
      /* Texture */
      void (*bind_texture)(void* userdata, u32 unit, const rsx_texture_state* tex);
 diff --git a/libs/video/rsx_d3d12_backend.c b/libs/video/rsx_d3d12_backend.c
-index 68929ed..1d6ab99 100644
+index 68929ed..8a77000 100644
 --- a/libs/video/rsx_d3d12_backend.c
 +++ b/libs/video/rsx_d3d12_backend.c
 @@ -16,31 +16,131 @@
@@ -66838,7 +66941,7 @@ index 68929ed..1d6ab99 100644
  /* DBG_LOCK: running clip-space centroid of the tracked mesh (RSX_DBG_VTX's
   * texture), so the debug camera can follow it. The ducks are driven by the
   * physics sim and drift every frame, so a fixed DBG_CENTER loses them as soon
-@@ -486,6207 +2604,372 @@ static int   s_lock_valid = 0;
+@@ -486,6207 +2604,373 @@ static int   s_lock_valid = 0;
  static double s_lock_sx = 0.0, s_lock_sy = 0.0;
  static u32    s_lock_n  = 0;
  
@@ -66849,6 +66952,7 @@ index 68929ed..1d6ab99 100644
 +#include "d3d12/capture.inc"             /* one frame written out for study (RSX_CAP) */
 +#include "d3d12/draw_keys.inc"           /* the game's render state as pipeline keys; changes to its shaders' text */
 +#include "d3d12/shader_cache.inc"        /* compiled shaders: the files, the compilers and their threads */
++#include "d3d12/gpu_warm.inc"            /* the card's clock up when a race starts */
 +#include "d3d12/pipelines.inc"           /* pipelines: driver cache, recipes, warm-up and packs */
 +#include "d3d12/pipeline_lookup.inc"     /* a draw's pipeline found by its state, and made when it is new */
 +#include "d3d12/disc_race.inc"           /* shaders from the player's disc; the pipelines a race will need */
@@ -73372,7 +73476,7 @@ index 68929ed..1d6ab99 100644
      MSG msg;
      while (PeekMessageA(&msg, NULL, 0, 0, PM_REMOVE)) {
          if (msg.message == WM_QUIT) return -1;
-@@ -6698,9 +2981,14 @@ int rsx_d3d12_backend_pump_messages(void)
+@@ -6698,9 +2982,14 @@ int rsx_d3d12_backend_pump_messages(void)
  
  void rsx_d3d12_backend_present(void)
  {
@@ -73388,7 +73492,7 @@ index 68929ed..1d6ab99 100644
      s_dbg_clears_since_present = 0;
  
      /* Once frame-boundary presents are active (d3d12_clear presents each
-@@ -6709,8 +2997,23 @@ void rsx_d3d12_backend_present(void)
+@@ -6709,8 +2998,23 @@ void rsx_d3d12_backend_present(void)
       * that partial present right after the FIFO ring recycle was the visible
       * blink. Keep the ticker present solely as the boot-time fallback (before
       * the first framed clear arrives). */
@@ -73414,7 +73518,7 @@ index 68929ed..1d6ab99 100644
  
      /* Same display gate as d3d12_present: a batch of offscreen pass work only
       * (render-to-texture) keeps accumulating until its composite arrives.
-@@ -6718,9 +3021,12 @@ void rsx_d3d12_backend_present(void)
+@@ -6718,9 +3022,12 @@ void rsx_d3d12_backend_present(void)
       * empty present is a flip/drain race and wipes the screen for a frame
       * (wave: black flashes and layout flicker between frames). */
      static int s_seen_content = 0;
@@ -73430,7 +73534,7 @@ index 68929ed..1d6ab99 100644
              has_display = 1;
              break;
          }
-@@ -6729,7 +3035,7 @@ void rsx_d3d12_backend_present(void)
+@@ -6729,7 +3036,7 @@ void rsx_d3d12_backend_present(void)
        if (gfb < 0) { const char* e = getenv("GCM_GUEST_FB"); gfb = e ? 1 : 0; }
        if (gfb) has_display = 1; }
      if (s_composite_src) has_display = 1;
@@ -73439,7 +73543,7 @@ index 68929ed..1d6ab99 100644
  
      /* VP_SUBMIT=<N>: has_display gates render_frame() entirely, so a batch whose
       * records all target an OFFSCREEN rt (rt_off != 0) presents without ever
-@@ -6737,26 +3043,26 @@ void rsx_d3d12_backend_present(void)
+@@ -6737,26 +3044,26 @@ void rsx_d3d12_backend_present(void)
       * reads as "nothing rasterizes" from every downstream check. */
      { static int cap = -1, n = 0;
        if (cap < 0) { const char* e = getenv("VP_SUBMIT"); cap = e ? atoi(e) : 0; }
@@ -73476,7 +73580,7 @@ index 68929ed..1d6ab99 100644
              }
              /* The execution loop skips anything without is_vp, so a batch full
               * of !is_vp records is counted, gated and then never drawn. */
-@@ -6767,7 +3073,7 @@ void rsx_d3d12_backend_present(void)
+@@ -6767,7 +3074,7 @@ void rsx_d3d12_backend_present(void)
            fprintf(stderr, "%c", 10); }
          fprintf(stderr, "[PRESENTGATE] records=%u onscreen=%u offscreen=%u clears=%u"
                          " has_display=%d seen_content=%d -> render_frame=%s\n",
@@ -73485,7 +73589,7 @@ index 68929ed..1d6ab99 100644
                  s_seen_content, (s_d3d.initialized && has_display) ? "YES" : "SKIPPED"); } }
  
      /* Execute the batch whenever it has draws. Gating the whole call on
-@@ -6775,17 +3081,20 @@ void rsx_d3d12_backend_present(void)
+@@ -6775,17 +3082,20 @@ void rsx_d3d12_backend_present(void)
       * offscreen surface -- was DISCARDED rather than deferred, so the texture
       * it produces was never written and whatever sampled it later read an
       * empty resource. Only the Present needs onscreen content. */
@@ -73509,7 +73613,7 @@ index 68929ed..1d6ab99 100644
  #else /* !_WIN32 */
  
  #include <ps3emu/ps3types.h>   /* u32 (header includes above are inside the _WIN32 guard) */
-@@ -6799,7 +3108,38 @@ int rsx_d3d12_backend_init(u32 w, u32 h, const char* t)
+@@ -6799,7 +3109,38 @@ int rsx_d3d12_backend_init(u32 w, u32 h, const char* t)
      return -1;
  }
  void rsx_d3d12_backend_shutdown(void) {}
@@ -80700,10 +80804,10 @@ index 0000000..c409ea6
 +#endif
 diff --git a/libs/video/rsx_rt_dxr.h b/libs/video/rsx_rt_dxr.h
 new file mode 100644
-index 0000000..726dbd9
+index 0000000..5cee8e4
 --- /dev/null
 +++ b/libs/video/rsx_rt_dxr.h
-@@ -0,0 +1,5041 @@
+@@ -0,0 +1,5187 @@
 +/*
 + * Stage 2+ Experimental Hardware DXR 1.1 Ray Tracing (RSX_RT=3).
 + *
@@ -80954,7 +81058,7 @@ index 0000000..726dbd9
 +}
 +
 +/* RSX_RT_OWN_LIGHT (rt_own_want): the draws whose light the rays make this frame, as ray_one_shadow_draw. The bits of rsx_rt_split.h;
-+ * 16: the rays make the sun's shadow in this frame too. */
++ * 16: the rays make the sun's shadow in this frame too. 64: no daylight, see below. */
 +static int ray_own_light(void)
 +{
 +    static u64 at; static int on;
@@ -80962,16 +81066,24 @@ index 0000000..726dbd9
 +        at = s_d3d.frame_count + 1u;
 +        on = s_own_ready && s_dxr.ok && s_dxr.world_on && s_dxr.passed + 2u >= s_d3d.frame_count && s_dxr.sky_valid && FR->ray.ok && FR->ray.has_vp && ray_is_outdoor();
 +        if (on && ray_sun_traced()) on |= 16;
++        /* RSX_RT_OWN_NIGHT (0; 1 as in daylight): without a sun under a dark sky the game's "light of the sky" stands for street lamps, lit
++         * windows and a tunnel's tubes. The rays know none of them: cars shone and the driving line went dark. What is painted stays
++         * then; the headlights, their shadows and RSX_RT_ALL_LIGHTS are the rays'. */
++        static int dark;
++        const float l = 0.299f * s_dxr.sky[0] + 0.587f * s_dxr.sky[1] + 0.114f * s_dxr.sky[2];
++        dark = l < (dark ? 0.10f : 0.06f);
++        if (on && !(on & 16) && dark && !rt_env_int("RSX_RT_OWN_NIGHT", 0)) on |= 64;
 +    }
 +    return on;
 +}
++static u64 s_many_at;                   /* RSX_RT_ALL_LIGHTS: the last picture with a car whose headlights the game leaves out */
 +static u32 ray_own_bits(const D3D12DrawRecord* dr)
 +{
 +    if (!(mv_draw_bits(dr) & RT_CMASK_OWN)) return 0;
-+    const int all = ray_own_light(), ours = all && (u64)dr->vp_w * dr->vp_h * 2u >= FR->ray.main_area &&
++    const int all = ray_own_light(), day = all && !(all & 64), ours = all && (u64)dr->vp_w * dr->vp_h * 2u >= FR->ray.main_area &&
 +        (!FR->ray.cockpit || (dr->rt_obj && dr->rt_obj <= sizeof FR->ray.not_ours * 8u && (FR->ray.not_ours[(dr->rt_obj - 1u) >> 3] >> ((dr->rt_obj - 1u) & 7u) & 1u)));
 +    /* 16: the rays make the sun's shadow too, so the one painted on the track goes (ray_own_sun) */
-+    return (ours ? (u32)all & 16u : 0u) | (dr->blend ? (ours ? 2u : 0u) : 8u | (ours ? 6u : 0u));
++    return (ours ? (u32)all & 16u : 0u) | (ours && s_many_at && s_many_at + 2u >= s_d3d.frame_count ? 32u : 0u) | (dr->blend ? (ours && day ? 2u : 0u) : 8u | (ours && day ? 6u : 0u));
 +}
 +static void ray_own_sun(u32 o[2])
 +{
@@ -81300,6 +81412,18 @@ index 0000000..726dbd9
 +/* The scene's largest viewport last frame (guest pixels), walker only. */
 +static u32 s_dxr_main_vp[4];
 +
++/* RSX_RT_ALL_LIGHTS: which way a car looks, flat on the ground. Its parts come one by one and some are tilted or turned: the way
++ * most of them share (Boyer and Moore's vote). */
++static struct { float x, z; int n; } s_car_way[2][DXR_MAX_CAR_LIGHTS];
++static void rt_car_vote(u32 par, u32 c, const float* M)
++{
++    const float l = sqrtf(M[2] * M[2] + M[10] * M[10]);
++    if (l < 1e-3f || fabsf(M[6]) > 0.35f * sqrtf(l * l + M[6] * M[6])) return;
++    const float x = M[2] / l, z = M[10] / l;
++    if (s_car_way[par][c].n <= 0) { s_car_way[par][c].x = x; s_car_way[par][c].z = z; s_car_way[par][c].n = 1; }
++    else s_car_way[par][c].n += x * s_car_way[par][c].x + z * s_car_way[par][c].z > 0.999f ? 1 : -1;
++}
++
 +/* Compact bright static meshes (streetlamps, tunnel fixtures, floodlights) light the scene. */
 +static int dxr_lamp_colour(const D3D12DrawRecord* dr, u32 mat)
 +{
@@ -81521,7 +81645,7 @@ index 0000000..726dbd9
 +    }
 +
 +    /* Record dynamic glossy car light source (deduped within 2.8m) for Night headlights/tail-lights. */
-+    if (is_glossy && is_dyn && s_dxr.car_count[par] < DXR_MAX_CAR_LIGHTS) {
++    if (is_glossy && is_dyn) {
 +        const float cx = M[3], cy = M[7] + 0.65f, cz = M[11];
 +        if (fabsf(cx) < 10000.0f && fabsf(cy) < 10000.0f && fabsf(cz) < 10000.0f) {
 +            int dup = 0;
@@ -81529,9 +81653,11 @@ index 0000000..726dbd9
 +                float dx = s_dxr.cars[par][ci].pos[0] - cx;
 +                float dy = s_dxr.cars[par][ci].pos[1] - cy;
 +                float dz = s_dxr.cars[par][ci].pos[2] - cz;
-+                if (dx*dx + dy*dy + dz*dz < 7.84f) { dup = 1; break; }
++                if (dx*dx + dy*dy + dz*dz < 7.84f) { dup = 1; rt_car_vote(par, ci, M); break; }
 +            }
-+            if (!dup) {
++            if (!dup && s_dxr.car_count[par] < DXR_MAX_CAR_LIGHTS) {
++                s_car_way[par][s_dxr.car_count[par]].n = 0;
++                rt_car_vote(par, s_dxr.car_count[par], M);
 +                /* Forward axis is column 2 of M (M[2], M[6], M[10]) normalized. */
 +                float fx = M[2], fy = M[6], fz = M[10];
 +                float fl = sqrtf(fx*fx + fy*fy + fz*fz);
@@ -81970,6 +82096,9 @@ index 0000000..726dbd9
 +    "  float4 fxPaint;    /* x = a reflection starts that far from the paint, metres (RSX_RT_REFL_NEAR); y = how much of what a ray meets comes back (RSX_RT_REFL_LIGHT) */\n"
 +    "  float4 fxFloor;    /* RSX_RT_FLOOR: x = how high the floor lies, y = how much it reflects, below 0: it is the game's own, z = how dark its shadow gets, w = how far up it looks for one, metres */\n"
 +    "  float4 fxOwn;      /* RSX_RT_OWN_LIGHT: x = 1 on, y = light of the sky that is always there, z = what the light from other surfaces counts */\n"
++    "  float4 fxMany;     /* RSX_RT_ALL_LIGHTS: x = cars whose headlights the game leaves out */\n"
++    "  float4 manyPos[10];/* xyz place, w = how bright, 0 to 1 */\n"
++    "  float4 manyRot[10];/* xy = cos and sin of the turn to the car whose lamps they are shown with, z = its number in headPos */\n"
 +    "};\n"
 +    "RaytracingAccelerationStructure gScene : register(t0);\n"
 +    "Texture2D<float4> tColor    : register(t1);\n"
@@ -82651,6 +82780,32 @@ index 0000000..726dbd9
 +    "  return -(1.0f + round(saturate(vis) * 63.0f) + 64.0f * round(count * 15.0f));\n"
 +    "}\n"
 +    "\n"
++    "/* RSX_RT_ALL_LIGHTS: what the headlights of the cars the game lights nothing with throw here, each with a ray for what stands between. */\n"
++    "float3 many_lamps(uint2 px) {\n"
++    "  float2 uv = (float2(px) + 0.5f) / dims.xy;\n"
++    "  float dC = sample_depth(uv);\n"
++    "  if (dC >= 0.99999f || dC <= 1e-6f) return 0;\n"
++    "  float3 camPos = uv_to_world(float2(0.5f, 0.5f), 0.0f), P = uv_to_world(uv, dC), s = 0;\n"
++    "  float dist = length(P - camPos);\n"
++    "  if (dist >= 200.0f || dist < 1e-3f) return 0;\n"
++    "  float3 V = (P - camPos) / dist, N = reconstruct_world_normal(uv, dC, P, camPos);\n"
++    "  float3 orig = P + N * clamp((0.0035f * dist + 0.055f) / max(abs(dot(N, -V)), 0.14f), 0.055f, 0.6f);\n"
++    "  float a = ign(float2(px) + float2(17.0f, 53.0f), params.y) * 2.0f * PI, b = ign(float2(px) + float2(71.0f, 29.0f), params.y) * 2.0f - 1.0f;\n"
++    "  [loop] for (uint j = 0u; j < (uint)fxMany.x; j++) {\n"
++    "    uint k = (uint)manyRot[j].z;\n"
++    "    float3 d = P - manyPos[j].xyz;\n"
++    "    float d2 = max(dot(d, d), 1e-4f), ndl = -dot(N, d) * rsqrt(d2), cs = manyRot[j].x, sn = manyRot[j].y;\n"
++    "    if (ndl <= 0.0f || d2 > 14400.0f) continue;\n"
++    "    d = float3(cs * d.x - sn * d.z, d.y, sn * d.x + cs * d.z) * headScl[k].xyz;\n"
++    "    float3 l = max(tHead[NonUniformResourceIndex(k)].SampleLevel(sLin, d, 0).rgb, 0.0f) * (saturate(ndl) * manyPos[j].w / max(headPos[k].w + headScl[k].w * d2, 1e-3f));\n"
++    "    if (max(l.r, max(l.g, l.b)) < 0.004f) continue;\n"
++    "    float3 to = manyPos[j].xyz + float3(cos(a), b * 0.3f, sin(a)) * fxHead.w - orig;\n"
++    "    float td = length(to), ht; uint hm;\n"
++    "    if (td <= fxHead.z + 0.2f || !trace_any_hit(orig, to / td, 0.06f, td - fxHead.z, ht, hm)) s += l;\n"
++    "  }\n"
++    "  return s;\n"
++    "}\n"
++    "\n"
 +    "#if RT_MESH\n"
 +    "/* RSX_RT_FLOOR: the floor under a car on a selection page. rgb: what it mirrors; a: 3, and for one pixel in four 4 + how much of the\n"
 +    " * room's light gets there, by sixteen rays up to where the car would be in the way. The composite averages those. */\n"
@@ -82712,6 +82867,10 @@ index 0000000..726dbd9
 +    "    if (fl.a > 0.0f) { uOut1[tid.xy] = fl; uMask[tid.xy] = any(fl.rgb > 0.0f) ? 0.4f : 0.0f; return; }\n"
 +    "  }\n"
 +    "#endif\n"
++    "  [branch] if (fxMany.x > 0.5f) {\n"
++    "    float md = tSpD.Load(int3(tid.xy, 0)).x;\n"
++    "    if (md >= 1.5f && md < 3.0f && any(tSpW.Load(int3(tid.xy, 0)).rgb > 1e-5f)) { uOut1[tid.xy] = float4(many_lamps(tid.xy), sun); return; }\n"
++    "  }\n"
 +    "  if (fxSplit.x < 1.5f) return;\n"
 +    "  int3 px = int3(tid.xy, 0);\n"
 +    "  float2 spDir = tSpD.Load(px).xy, uv = (float2(tid.xy) + 0.5f) / dims.xy;\n"
@@ -83892,6 +84051,7 @@ index 0000000..726dbd9
 +    "  float4 fxRest[18];\n"
 +    "  float4 fxFloor;    /* RSX_RT_FLOOR: y = how much the floor reflects, below 0: not ours */\n"
 +    "  float4 fxOwn;      /* RSX_RT_OWN_LIGHT: x = 1 on, y = light of the sky that is always there, z = what the light from other surfaces counts */\n"
++    "  float4 fxMany;     /* RSX_RT_ALL_LIGHTS: x = cars whose headlights the game leaves out */\n"
 +    "};\n"
 +    "Texture2D<float4> tColor  : register(t0);\n"
 +    "Texture2D<float>  tDepth  : register(t1);\n"
@@ -83984,7 +84144,10 @@ index 0000000..726dbd9
 +    "  /* Sample glossy reflection crisply at center pixel to avoid halo/blur on car paint */\n"
 +    "  float3 reflCol = tTrace1.SampleLevel(sLin, i.uv, 0).gba;\n"
 +    "#if RT_FIX\n"
-+    "  if (split && fxSplit.x > 1.5f && any(tSpW.Load(int3(i.pos.xy, 0)).rgb > 0.004f)) reflCol = tRefl.Load(int3(i.pos.xy, 0)).rgb;\n"
++    "  /* Below 1.5 a direction of the reflection cube; else the other use of tSpW: what more light of lamps makes of a surface (RSX_RT_ALL_LIGHTS) */\n"
++    "  float3 spW = split ? tSpW.Load(int3(i.pos.xy, 0)).rgb : 0, manyCol = 0;\n"
++    "  if (split && tSpD.Load(int3(i.pos.xy, 0)).x >= 1.5f) { if (fxMany.x > 0.5f) manyCol = spW * tRefl.Load(int3(i.pos.xy, 0)).rgb; spW = 0; }\n"
++    "  if (split && fxSplit.x > 1.5f && any(spW > 0.004f)) reflCol = tRefl.Load(int3(i.pos.xy, 0)).rgb;\n"
 +    "#endif\n"
 +    "  float sunVis = saturate(r0.a);\n"
 +    "#if RT_FIX\n"
@@ -84069,7 +84232,7 @@ index 0000000..726dbd9
 +    "  col += (base.rgb + float3(0.04f, 0.04f, 0.04f)) * r0.rgb * tuning.y;\n"
 +    "#endif\n"
 +    "#if RT_FIX\n"
-+    "  col += reflCol * (split && fxSplit.x > 0.5f && any(tSpW.Load(int3(i.pos.xy, 0)).rgb > 0.004f) ? tSpW.Load(int3(i.pos.xy, 0)).rgb : extra.x);\n"
++    "  col += reflCol * (split && fxSplit.x > 0.5f && any(spW > 0.004f) ? spW : extra.x) + manyCol;\n"
 +    "#else\n"
 +    "  col += reflCol * extra.x;\n"
 +    "#endif\n"
@@ -84789,6 +84952,84 @@ index 0000000..726dbd9
 +    return ok ? s_dxr.mask : NULL;
 +}
 +
++/* RSX_RT_ALL_LIGHTS (1; 0: the game's own only): with RSX_RT_OWN_LIGHT the headlights of every car in view. The game's programs have room
++ * for four cars' lamps, so a car a little further on lights nothing. Each lamp is a small cube with what it throws in every direction
++ * of the world from the car's place; another car gets the same one, turned by the difference of their two directions. A car
++ * stays for a moment after it has left the picture, and comes and goes by degrees. How many, into the constants. */
++static struct { float p[3], v[3], x, z, w; u64 at; int lit; } s_many[24];
++static u32 rt_many_lamps(u32 par, float* cb, const RtHead* const* head, u32 nhead)
++{
++    static int sign; static u32 was_raw; static u64 last;
++    const float *iv = FR->ray.inv_vp, ew = iv[14], fw = iv[14] * 0.8f + iv[15];
++    const u64 now = s_d3d.frame_count;
++    if (fabsf(ew) < 1e-9f || fabsf(fw) < 1e-9f) return 0;
++    const float eye[3] = { iv[2] / ew, iv[6] / ew, iv[10] / ew };
++    if (now - last > 30u) memset(s_many, 0, sizeof s_many);
++    last = now;
++    for (u32 c = 0; c < s_dxr.car_count[par]; c++) {
++        const float* p = s_dxr.cars[par][c].pos; float bd = 12.0f; int b = -1, old = 0;
++        if (s_car_way[par][c].n <= 0) continue;
++        const float x = s_car_way[par][c].x, z = s_car_way[par][c].z;
++        for (int i = 0; i < 24; i++) {
++            if (s_many[i].at < s_many[old].at) old = i;
++            if (!s_many[i].at || s_many[i].at == now) continue;
++            const float t = (float)(now - s_many[i].at), e[3] = { s_many[i].p[0] + s_many[i].v[0] * t - p[0], s_many[i].p[1] + s_many[i].v[1] * t - p[1], s_many[i].p[2] + s_many[i].v[2] * t - p[2] };
++            const float d = e[0] * e[0] + e[1] * e[1] + e[2] * e[2];
++            if (d < bd) { bd = d; b = i; }
++        }
++        if (b < 0) { b = old; memset(&s_many[b], 0, sizeof s_many[b]); s_many[b].x = x; s_many[b].z = z; }
++        else {
++            const float t = (float)(now - s_many[b].at);
++            for (int k = 0; k < 3; k++) s_many[b].v[k] += 0.25f * ((p[k] - s_many[b].p[k]) / t - s_many[b].v[k]);
++            s_many[b].x += 0.3f * (x - s_many[b].x); s_many[b].z += 0.3f * (z - s_many[b].z);
++            const float l = sqrtf(s_many[b].x * s_many[b].x + s_many[b].z * s_many[b].z);
++            if (l > 0.1f) { s_many[b].x /= l; s_many[b].z /= l; } else { s_many[b].x = x; s_many[b].z = z; }
++            /* Does the parts' own axis point ahead or back? The same for all cars, and cars drive ahead. */
++            const float *v = s_many[b].v, sp = sqrtf(v[0] * v[0] + v[2] * v[2]), a = sp > 0.1f ? (v[0] * x + v[2] * z) / sp : 0.0f;
++            if (a > 0.9f && sign < 200) sign++; else if (a < -0.9f && sign > -200) sign--;
++        }
++        memcpy(s_many[b].p, p, sizeof s_many[b].p); s_many[b].at = now;
++    }
++    /* Whose lamps to show: one of the game's that stands on a car whose direction is known, the same one as long as it can be */
++    int donor = -1; float dx = 0, dz = 0, dy = 0, best = 2.25f;
++    for (u32 k = 0; k < nhead; k++)
++        for (int i = 0; i < 24; i++) if (s_many[i].at == now) {
++            const float ex = head[k]->pos[0] - s_many[i].p[0], ez = head[k]->pos[2] - s_many[i].p[2], d = (ex * ex + ez * ez) * (head[k]->raw == was_raw ? 0.01f : 1.0f);
++            if (d < best) { best = d; donor = (int)k; dx = s_many[i].x; dz = s_many[i].z; dy = head[k]->pos[1] - s_many[i].p[1]; }
++        }
++    if (donor < 0 && sign) {   /* none in the picture: the player's own, seen from its seat */
++        float fx = (iv[2] * 0.8f + iv[3]) / fw - eye[0], fz = (iv[10] * 0.8f + iv[11]) / fw - eye[2], l = sqrtf(fx * fx + fz * fz); best = 16.0f;
++        for (u32 k = 0; k < nhead && l > 1e-4f; k++) {
++            const float ex = head[k]->pos[0] - eye[0], ez = head[k]->pos[2] - eye[2], d = ex * ex + ez * ez;
++            if (d < best) { best = d; donor = (int)k; dx = fx / l * (sign > 0 ? 1.0f : -1.0f); dz = fz / l * (sign > 0 ? 1.0f : -1.0f); dy = -0.25f; }
++        }
++    }
++    struct { float pos[4], rot[4], d; } o[10]; u32 n = 0;
++    for (int i = 0; i < 24; i++) {
++        if (!s_many[i].at) continue;
++        const float t = (float)(now - s_many[i].at); float q[3], d; int lit = 0;
++        for (int k = 0; k < 3; k++) q[k] = s_many[i].p[k] + s_many[i].v[k] * t;
++        for (u32 k = 0; k < nhead; k++) { const float ex = head[k]->pos[0] - q[0], ez = head[k]->pos[2] - q[2]; if (ex * ex + ez * ez < 9.0f) lit = 1; }
++        if (lit) s_many[i].w = 1.0f;
++        else if (t < 0.5f) s_many[i].w = fminf(s_many[i].w + 0.07f, 1.0f);
++        else if ((s_many[i].w -= 0.07f) <= 0.0f) { s_many[i].at = 0; continue; }
++        if (lit || donor < 0) continue;
++        d = (q[0] - eye[0]) * (q[0] - eye[0]) + (q[1] - eye[1]) * (q[1] - eye[1]) + (q[2] - eye[2]) * (q[2] - eye[2]);
++        u32 at = n < 10u ? n++ : 10u;
++        while (at && (at == 10u || o[at - 1].d > d)) { if (at < 10u) o[at] = o[at - 1]; else if (o[9].d <= d) break; at--; }
++        if (at == 10u) continue;
++        o[at].d = d; o[at].pos[0] = q[0]; o[at].pos[1] = q[1] + dy; o[at].pos[2] = q[2]; o[at].pos[3] = s_many[i].w;
++        o[at].rot[0] = s_many[i].x * dx + s_many[i].z * dz; o[at].rot[1] = s_many[i].x * dz - s_many[i].z * dx; o[at].rot[2] = (float)donor; o[at].rot[3] = 0.0f;
++    }
++    if (donor >= 0) was_raw = head[donor]->raw;
++    for (u32 j = 0; j < n; j++) { memcpy(cb + 424 + j * 4, o[j].pos, 16); memcpy(cb + 464 + j * 4, o[j].rot, 16); }
++    if (rt_env_int("RSX_RT_HEAD_LOG", 0) && !(now % 60u)) {
++        fprintf(stderr, "[head-log] %llu: %u more, shown with lamp %d, axis %d\n", (unsigned long long)now, n, donor, sign);
++        for (u32 j = 0; j < n; j++) fprintf(stderr, "[head-log]   at %.1f %.1f %.1f, %.2f bright, turned %.0f\n", o[j].pos[0], o[j].pos[1], o[j].pos[2], o[j].pos[3], 57.29578f * atan2f(o[j].rot[1], o[j].rot[0]));
++    }
++    return n;
++}
++
 +static int ray_dxr_pass(int rt, int rtz, int mv_ran)
 +{
 +    if (!ray_dxr_on() || rt < 0 || !s_d3d.cmd_list) return 0;
@@ -85108,7 +85349,7 @@ index 0000000..726dbd9
 +        if (rt_env_int("RSX_RT_REFL_AA", 1)) rays += 10;   /* =0: all rays from the pixel's middle, as before */
 +        cb[339] = 10.0f * (float)rays + powf(2.0f, s_dlss_disabled ? 0.0f : mip_bias_of(dlss_want_mode()));
 +    }
-+    const int full_pass = refl_full || cb[336] > 0.5f || (FR->ray.floor_own && FR->ray.floor_n == 2 && s_dxr.refl && s_dxr.refl_pso);
++    int full_pass = refl_full || cb[336] > 0.5f || (FR->ray.floor_own && FR->ray.floor_n == 2 && s_dxr.refl && s_dxr.refl_pso);
 +    g_rsx_rt_takes = (long)((((u32)g_rsx_rt_takes & ~3u) + 4u) |
 +        (s_dxr.world_on && cb[308] > 0.5f && ray_on() >= 3 ? 1u : 0u) | (s_dxr.world_on && refl_full && refl_rep == 1 ? 2u : 0u));
 +    cb[332] = FR->ray.cockpit ? rt_env_float("RSX_RT_COCKPIT_REACH", 2.4f, 0.0f, 10.0f) : 0.0f;
@@ -85146,7 +85387,7 @@ index 0000000..726dbd9
 +     * outdoors, and throw their own colour on it. It was 5 to 9 m. */
 +    /* RSX_RT_OWN_LIGHT: RSX_RT_OWN_REACH metres (150), and RSX_RT_OWN_BOUNCE times what other surfaces throw (1). RSX_RT_OWN_LEAST: that
 +     * much of the sky's light is always there, for tunnels whose lamps GT5 only has in the painted shade (0.03). */
-+    const int own = split && ray_own_light() && is_outdoor;
++    const int own_any = split && ray_own_light() && is_outdoor, own = own_any && !(ray_own_light() & 64);
 +    if (own && !want_gi) cb[9] = 0.002f;   /* RT Shadows and Standard: the light of other surfaces is found too, and only counts in place of GT5's */
 +    cb[342] = is_outdoor && dxr_ab('r') ? (own ? rt_env_float("RSX_RT_OWN_REACH", 150.0f, 0.0f, 1000.0f) : rt_env_float("RSX_RT_REACH", 24.0f, 0.0f, 200.0f)) : 0.0f;
 +    cb[343] = rt_env_float("RSX_RT_REACH_DARK", 0.30f, 0.0f, 1.0f);
@@ -85186,7 +85427,7 @@ index 0000000..726dbd9
 +    /* RSX_RT_REFL_FAR (metres, 600; 200 as before): how far a reflection looks. Beyond that GT5's cube shows trees
 +     * as dark patches. */
 +    cb[407] = dxr_ab('f') ? rt_env_float("RSX_RT_REFL_FAR", 600.0f, 200.0f, 5000.0f) : 200.0f;
-+    int head_i[RT_HEADS], nhead = 0;
++    int head_i[RT_HEADS], nhead = 0; const RtHead* head_h[RT_HEADS];
 +    if (split && rt_headlights_on() && rt_env_int("RSX_RT_HEADLIGHTS", 1)) {
 +        for (int k = 0; k < FR->ray.nhead && k < RT_HEADS; k++) {
 +            const RtHead* h = &FR->ray.head[k];
@@ -85195,12 +85436,16 @@ index 0000000..726dbd9
 +            if (ci < 0) continue;
 +            float* q = cb + 352 + nhead * 4; q[0] = h->pos[0]; q[1] = h->pos[1]; q[2] = h->pos[2]; q[3] = h->a;
 +            q = cb + 376 + nhead * 4; q[0] = h->scale[0]; q[1] = h->scale[1]; q[2] = h->scale[2]; q[3] = h->b;
-+            head_i[nhead++] = ci;
++            head_h[nhead] = h; head_i[nhead++] = ci;
 +        }
 +        cb[348] = dxr_ab('h') ? (float)nhead : 0.0f; cb[349] = 1.0f;
 +        cb[350] = rt_env_float("RSX_RT_HEAD_CLEAR", 2.6f, 0.0f, 10.0f);
 +        cb[351] = rt_env_float("RSX_RT_HEAD_SIZE", 0.25f, 0.0f, 3.0f);
 +        static int had = -1; static u32 said;
++        if (rt_env_int("RSX_RT_HEAD_LOG", 0) && !(s_d3d.frame_count % 60u)) {
++            for (int k = 0; k < FR->ray.nhead; k++) { const RtHead* h = &FR->ray.head[k]; fprintf(stderr, "[head-log] %llu lamp %X at %.2f %.2f %.2f scale %.3f %.3f %.3f a %.4f b %.6f\n", (unsigned long long)s_d3d.frame_count, h->raw, h->pos[0], h->pos[1], h->pos[2], h->scale[0], h->scale[1], h->scale[2], h->a, h->b); }
++            for (u32 c = 0; c < s_dxr.car_count[par]; c++) { const DxrCarLight* q = &s_dxr.cars[par][c]; fprintf(stderr, "[head-log] %llu car %u at %.2f %.2f %.2f dir %.3f %.3f %.3f\n", (unsigned long long)s_d3d.frame_count, c, q->pos[0], q->pos[1], q->pos[2], q->dir[0], q->dir[1], q->dir[2]); }
++        }
 +        if (nhead != had && said < 40u) {
 +            said++; had = nhead;
 +            fprintf(stderr, "[dxr-head] frame %llu: %d cars' lamps from the game's programs (%d found)\n", (unsigned long long)s_d3d.frame_count, nhead, FR->ray.nhead);
@@ -85216,6 +85461,11 @@ index 0000000..726dbd9
 +                        h->raw, h->pos[0], h->pos[1], h->pos[2], h->scale[0], h->scale[1], h->scale[2], h->a, h->b, h->draws, bi, best);
 +            }
 +        }
++    }
++    if (own_any && nhead && cb[348] > 0.5f && s_dxr.refl && s_dxr.refl_pso && rt_env_int("RSX_RT_ALL_LIGHTS", 1)) {
++        const u32 n = rt_many_lamps(par, cb, head_h, (u32)nhead);
++        cb[420] = (float)n;
++        if (n) { s_many_at = s_d3d.frame_count; full_pass = 1; }
 +    }
 +    if (s_ray_floor_was != (FR->ray.floor_n == 2)) { static u32 said;
 +        if (said < 24u) { said++; fprintf(stderr, "[rt-floor] frame %llu: %s\n", (unsigned long long)s_d3d.frame_count, FR->ray.floor_n == 2 ? "ours from the next on" : "the game's again"); } }
@@ -87472,10 +87722,10 @@ index 0000000..9f3ac41
 +}
 diff --git a/libs/video/rsx_rt_split.h b/libs/video/rsx_rt_split.h
 new file mode 100644
-index 0000000..74334f0
+index 0000000..64f9fee
 --- /dev/null
 +++ b/libs/video/rsx_rt_split.h
-@@ -0,0 +1,393 @@
+@@ -0,0 +1,460 @@
 +/* [rt] Splitting GT5's pixel programs (ray tracing, RSX_RT_SPLIT).
 + *
 + * A scene draw's program returns one finished colour. Ray tracing has to
@@ -87506,6 +87756,10 @@ index 0000000..74334f0
 + * With bit 16 (the rays make the sun's shadow in this frame; z and w are its direction's x and z) rgb becomes the
 + * sun's light with nothing in its way, and s gets it. Leaves and fences (alpha test) keep what is painted.
 + *
++ * With bit 32 (RSX_RT_ALL_LIGHTS: cars near the camera whose headlights the game leaves out) a program without a
++ * cube says in w how its surface takes light: the colour with one unit more light, minus the colour. rt_sp_surface()
++ * finds the place where the light meets the texture.
++ *
 + * All work that does not depend on the changed lookup is shared: the
 + * per-draw sRGB branches become selects, and the first run keeps what its
 + * texture reads and shadow filter returned for the other two.
@@ -87515,6 +87769,7 @@ index 0000000..74334f0
 +#ifndef RSX_RT_SPLIT_H
 +#define RSX_RT_SPLIT_H
 +#include <stdio.h>
++#include <stdlib.h>
 +#include <string.h>
 +
 +#define RT_SP_NONE   "4.0"
@@ -87661,6 +87916,64 @@ index 0000000..74334f0
 +    return 0;
 +}
 +
++/* Where a program multiplies its light by its texture: "light.rgb += rsx_sp_q;" goes in ahead of the last such line.
++ * What a register holds is followed down the program: light (the headlights' cubes, tc1 to tc3) or a texture.
++ * 0: no such line. 1: done. -1: no room. */
++static int rt_sp_surface(char* text, size_t cap, char* body)
++{
++    enum { LIT = 1, TEXTURE = 2 };
++    unsigned char has[2][64][2];         /* of h and r: its rgb, its w */
++    char *stop = strstr(body, "\n}"), *at = NULL, light[8] = "", ins[48];
++    if (!stop || strstr(body, "[loop]")) return 0;
++    memset(has, 0, sizeof has);
++    for (char* l = body; l && l < stop; l = strchr(l, '\n'), l = l ? l + 1 : NULL) {
++        char* nl = strchr(l, '\n'); char* e = strstr(l, "{ float4 _v = (float4)("); char dst[8], a[8], b[8];
++        if (!nl) break;
++        if (!e || e > nl) continue;
++        e += 22;                                            /* at the expression's own bracket */
++        char* semi = strchr(e, ';'); char* d = NULL;
++        for (char* q = e; (q = strstr(q, " = _v.")) != NULL && q < nl; q++) d = q;
++        if (!semi || semi > nl || !d) continue;
++        char* m = d; while (m > e && m[-1] != '.') m--;     /* "h[0].xyz = _v.xyz" */
++        char* r = m; while (r > e && r[-1] != ' ') r--;
++        if (!rt_sp_reg(r, dst)) continue;
++        const int rgb = memchr(m, 'x', (size_t)(d - m)) != NULL, w = memchr(m, 'w', (size_t)(d - m)) != NULL;
++        unsigned char now = 0;
++        const char* smp = strstr(e, ".Sample");
++        if (smp && smp < semi) {
++            const char* x = smp; while (x > e && strncmp(x, "rsx_tex", 7)) x--;
++            int u = -1; char nm[40];
++            if (sscanf(x, "rsx_tex%d", &u) != 1) sscanf(x, "rsx_tex[%d]", &u);
++            snprintf(nm, sizeof nm, "TextureCube rsx_tex%d ", u);
++            now = strstr(text, nm) ? LIT : TEXTURE;
++        } else if (!(strstr(e, "normalize(") && strstr(e, "normalize(") < semi) && !(strstr(e, "dot(") && strstr(e, "dot(") < semi)) {
++            for (char* q = e; q < semi; q++) {
++                char o[8];
++                if (*q == '(' && rt_sp_reg(q + 1, o) && !strncmp(q + 1 + strlen(o), ").", 2)) {
++                    const char* s = q + 3 + strlen(o);
++                    const int i = atoi(o + 2) & 63;
++                    now |= has[o[0] == 'r'][i][!strncmp(s, "wwww", 4) || (!rgb && !strncmp(s, "xyzw", 4))];
++                }
++                else if (rgb && !strncmp(q, "(input.tc", 9) && q[9] >= '1' && q[9] <= '3' && !strncmp(q + 10, ").xyzw", 6)) now |= LIT;
++            }
++            if (rgb && !strncmp(e, "(((", 3) && rt_sp_reg(e + 3, a)) {
++                const char* q = e + 3 + strlen(a);
++                if (!strncmp(q, ").xyzw) * ((", 12) && rt_sp_reg(q + 12, b) && !strncmp(q + 12 + strlen(b), ").xyzw)", 7)) {
++                    const int A = has[a[0] == 'r'][atoi(a + 2) & 63][0], B = has[b[0] == 'r'][atoi(b + 2) & 63][0];
++                    if ((A & LIT) && B == TEXTURE) { at = l; memcpy(light, a, sizeof light); }
++                    else if ((B & LIT) && A == TEXTURE) { at = l; memcpy(light, b, sizeof light); }
++                }
++            }
++        }
++        const int i = atoi(dst + 2) & 63;
++        if (rgb) has[dst[0] == 'r'][i][0] = now;
++        if (w) has[dst[0] == 'r'][i][1] = now;
++    }
++    if (!at) return 0;
++    snprintf(ins, sizeof ins, "    %s.rgb += rsx_sp_q;\n", light);
++    return rt_sp_insert(text, cap, at, ins) ? 1 : -1;
++}
++
 +/* The text as mv_wrap_hlsl() left it, with three more outputs after the
 + * vector at SV_TARGET<nrt>. clip: the colour target holds 0..1, so the sun's
 + * part is what it adds to the clipped colour. heads: also split what headlights add. 0: unexpected shape, text spoilt. */
@@ -87746,7 +88059,7 @@ index 0000000..74334f0
 +    }
 +
 +    /* The sky's light: the cube on unit 11 times the painted shade, or the shade times a constant. */
-+    int sky = 0, trk = 0, pos = 0;
++    int sky = 0, trk = 0, pos = 0, srf = 0;
 +    if (own && (p = strstr(hlsl, " rsx_mv_inner(PSInput input) {")) != NULL) {
 +        static const char col[] = "saturate(input.col0)";
 +        const int cube11 = strstr(hlsl, "TextureCube rsx_tex11 ") != NULL;
@@ -87770,8 +88083,9 @@ index 0000000..74334f0
 +            if (!rt_sp_insert(hlsl, cap, q + sizeof col - 1, ")") || !rt_sp_insert(hlsl, cap, q, "rsx_sp_c0(")) return 0;
 +        if (!cube11 && (trk = rt_sp_track(hlsl, cap, p, &pos)) < 0) return 0;
 +        sky |= trk;
++        if (!cube && !cube11 && (srf = rt_sp_surface(hlsl, cap, p)) < 0) return 0;
 +        while (p > hlsl && p[-1] != '\n') p--;
-+        snprintf(t, sizeof t, "%sstatic float rsx_sp_a = 1, rsx_sp_e = 1;\n"
++        snprintf(t, sizeof t, "%sstatic float rsx_sp_a = 1, rsx_sp_e = 1, rsx_sp_q = 0;\n"
 +                 "float4 rsx_sp_c0(float4 c) { if ((rsx_dyn[5].y & 2u) != 0u) c.%c = rsx_sp_a; return c; }\n",
 +                 strstr(hlsl, "cbuffer RsxDyn") ? "" : "cbuffer RsxDyn : register(b6) { uint4 rsx_dyn[6]; };\n", two ? 'w' : 'x');
 +        if (!rt_sp_insert(hlsl, cap, p, t)) return 0;
@@ -87798,7 +88112,7 @@ index 0000000..74334f0
 +
 +    /* Texture reads: made by the first run only. Not with a loop, where one site reads more than once. */
 +    int reads = 0;
-+    if ((sun || cube || head || sky) && (p = strstr(hlsl, " rsx_mv_inner(PSInput input) {")) && !strstr(p, "[loop]")) {
++    if ((sun || cube || head || sky || srf) && (p = strstr(hlsl, " rsx_mv_inner(PSInput input) {")) && !strstr(p, "[loop]")) {
 +        char* stop;
 +        while ((stop = strstr(p, "\n}")) != NULL && (q = strstr(p, "rsx_tex")) != NULL && q < stop) {
 +            p = q + 7;
@@ -87855,6 +88169,9 @@ index 0000000..74334f0
 +    if (sky)
 +        n += snprintf(t + n, sizeof t - (size_t)n, " [branch] if ((rsx_dyn[5].y & 4u) != 0u%s) { rsx_sp_n = 0; rsx_sp_m = 2; rsx_sp_c = 0; rsx_sp_h = 1; rsx_sp_a = rsx_sp_e = 0;"
 +                      " float3 k = float3(0.299, 0.587, 0.114), c = %so.t0.rgb); o.s.a = clamp(dot(max(c - %s%s), 0), k) / max(dot(max(c - o.s.rgb, 0), k), 0.0001), 0.004, 1); }", trk ? " && !(rsx_alphatest.x > 0.5)" : "", c0, c0, in);
++    if (srf)
++        n += snprintf(t + n, sizeof t - (size_t)n, " [branch] if ((rsx_dyn[5].y & 32u) != 0u) { rsx_sp_n = 0; rsx_sp_m = 2; rsx_sp_c = 0; rsx_sp_h = rsx_sp_a = rsx_sp_e = rsx_sp_q = 1;"
++                      " o.w.rgb = saturate(%s - o.t0.rgb); }", in);
 +    if (n <= 0 || (size_t)n >= sizeof t || !rt_sp_insert(hlsl, cap, p + strlen(" o.mv = rsx_mv(input.position);"), t)) return 0;
 +    if (reads) {
 +        snprintf(t, sizeof t, "static float4 rsx_sp_t[%d];\n"

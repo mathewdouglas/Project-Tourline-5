@@ -59,7 +59,7 @@ def main():
         for f in [*sorted(d.glob('*.txt')), *sorted(d.glob('*.hlsl'))]:
             s = f.read_bytes()
             if b'main(PSInput input)' in s and b' s : SV_TARGET' not in s and (b'struct RsxMvOut' in s or b'rsx_tex13.Sample' in s or b'rsx_tex11.Sample' in s
-                                                                                         or a.own and b').wwww) * ((fp_constants[' in s):
+                                                                                         or a.own and (b').wwww) * ((fp_constants[' in s or re.search(rb'^TextureCube rsx_tex[1-9] ', s, re.M))):
                 texts.setdefault(s, f.name)
     items = list(texts.items())[::a.every]
     with tempfile.TemporaryDirectory() as tmp:

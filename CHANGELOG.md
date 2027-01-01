@@ -8,6 +8,11 @@ versions follow [SemVer](https://semver.org/).
 ### Added
 
 - **Ray tracing: shadows and light from the rays alone.** Gran Turismo 5 has shadows and shade painted on its tracks and cars, and ray tracing came on top of them. `F1` > Picture > Ray tracing > Shadows and light > Rays only leaves the painted ones out: every shadow, and how much of the sky each surface sees, is traced. On the track, for RT Shadows, Standard and Full; it costs 0.2 to 0.4 ms a picture on an RTX 4060. Off as before by default. The first race with it builds its shaders once.
+- **At night every car in view lights the road (#142):** the game has room for four cars' headlights, so cars a little further ahead drove without. With Shadows and light > Rays only, the rest get theirs from the rays, with shadows (`RSX_RT_ALL_LIGHTS=0` leaves them out).
+
+### Changed
+
+- **Smoother first moments of a race:** the graphics card slows itself down while a race loads and then needs up to half a second to wake, which made five pictures in a row late. It is woken a moment before the race is drawn now (`RSX_GPU_WARM=0` goes back). Not on battery, and not for graphics built into the processor.
 
 ### Fixed
 
