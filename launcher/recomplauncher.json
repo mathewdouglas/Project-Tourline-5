@@ -423,6 +423,29 @@
       }
     },
     {
+      "id": "rt_light",
+      "label": "Ray Tracing Shadows and Light",
+      "group": "Video",
+      "help": "Rays only leaves out the shade the game painted on its tracks and cars: every shadow and the light of the sky are then traced. Needs RT Shadows, RT Standard or RT Full. Applies live in F1.",
+      "choices": [
+        {
+          "label": "Game and rays",
+          "set": {
+            "video/rt_light": "\"game\""
+          }
+        },
+        {
+          "label": "Rays only",
+          "set": {
+            "video/rt_light": "\"traced\""
+          }
+        }
+      ],
+      "defaults": {
+        "video/rt_light": "\"game\""
+      }
+    },
+    {
       "id": "vsync",
       "label": "V-Sync",
       "group": "Video",

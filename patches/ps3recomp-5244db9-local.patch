@@ -25949,10 +25949,10 @@ index c67a6ea..9ed35f3 100644
      info->availableModeCount = (u8)idx;
 diff --git a/libs/video/d3d12/callbacks.inc b/libs/video/d3d12/callbacks.inc
 new file mode 100644
-index 0000000..0240a0e
+index 0000000..95d60dd
 --- /dev/null
 +++ b/libs/video/d3d12/callbacks.inc
-@@ -0,0 +1,3375 @@
+@@ -0,0 +1,3376 @@
 +/* Part of rsx_d3d12_backend.c: what the command walker calls: draws, clears, targets, vertices. */
 +
 +/* ---------------------------------------------------------------------------
@@ -26163,6 +26163,7 @@ index 0000000..0240a0e
 +            { static int rcs = -1;
 +              if (rcs < 0) { const char* e = getenv("RSX_RT_CLEAR_SCISSOR"); rcs = !(e && e[0] == '0'); }
 +              if (!rt || rcs) dr_set_scissor(dr, s_d3d.current_rsx_state); }
++            scene_cleared(dr);
 +        }
 +        return;
 +    }
@@ -30319,10 +30320,10 @@ index 0000000..de8d66d
 +}
 diff --git a/libs/video/d3d12/disc_race.inc b/libs/video/d3d12/disc_race.inc
 new file mode 100644
-index 0000000..a2f56d1
+index 0000000..7ad6495
 --- /dev/null
 +++ b/libs/video/d3d12/disc_race.inc
-@@ -0,0 +1,881 @@
+@@ -0,0 +1,883 @@
 +/* Part of rsx_d3d12_backend.c: shaders from the player's disc; the pipelines a race will need. */
 +
 +/* ---- 0.6.3: shaders from the player's disc ----
@@ -30351,6 +30352,7 @@ index 0000000..a2f56d1
 + * scene draws use then. =0: plain variant only (0.6.3). */
 +static int mv_on(void);
 +static int rt_split_want(void);
++static int rt_own_want(void);
 +static int disc_mv_on(void)
 +{
 +    static int env = -1;
@@ -30363,14 +30365,14 @@ index 0000000..a2f56d1
 +    return (dlss_want_mode() != PT5_UPSCALE_OFF && !s_dlss_disabled) || smaa_on();
 +}
 +/* Low nibble: scene sample count. 16: wide vertex variant. 32: motion target.
-+ * 64: guest colour stored at 8 bits. 128: ray tracing's split targets (RSX_RT_SPLIT). Keep in sync with load_pipeline. */
++ * 64: guest colour stored at 8 bits. 128: ray tracing's split targets (RSX_RT_SPLIT), 256: with the sky's light apart (RSX_RT_OWN_LIGHT). Keep in sync with load_pipeline. */
 +unsigned rsx_d3d12_backend_disc_settings(void)
 +{
 +    const char* force = getenv("RSX_MSAA_FORCE");
 +    const int single = disc_dlss_scene() || (s_gh == 1080 && force && force[0] == '0');
 +    return (single ? 1u : rsx_msaa_samples()) | (rsx_ultrawide() ? 16u : 0u) |
 +           (disc_mv_on() ? 32u : 0u) | (rsx_hp() ? 0u : 64u) |
-+           (disc_mv_on() && rt_split_want() ? 128u : 0u);
++           (disc_mv_on() && rt_split_want() ? 128u | (rt_own_want() ? 256u : 0u) : 0u);
 +}
 +static int disc_resolve_on(void)
 +{
@@ -30399,6 +30401,7 @@ index 0000000..a2f56d1
 +    if (disc_resolve_on()) h = fplk_mix(h, 0x55505231ull);
 +    if (disc_mv_on()) h = fplk_mix(h, 0x4D5631ull);
 +    if (disc_mv_on() && rt_split_want()) h = fplk_mix(h, 0x53504C31ull);   /* ray tracing only: scene draws use the split variant */
++    if (disc_mv_on() && rt_split_want() && rt_own_want()) h = fplk_mix(h, 0x4F574E31ull);
 +    h = fplk_fnv(s_gpu_stamp, h);   /* a new driver empties its own cache: seed again */
 +    return h;
 +}
@@ -30427,7 +30430,7 @@ index 0000000..a2f56d1
 +    s_library_fp = buf;
 +    s_library_key_only = key_only ? 1 : 0;
 +    s_disc_dyn_hint = (vol >> 16) & textures & ~(cube | vol) & 0xFFFFu;
-+    const u32 split = rt_split_want() ? RT_CMASK_SPLIT : 0u;
++    const u32 split = rt_split_want() ? RT_CMASK_SPLIT | (rt_own_want() ? RT_CMASK_OWN : 0u) : 0u;
 +    const int mv = disc_mv_on(), resolve = key_only ? 0 : disc_resolve_on();
 +    const u32 limit = key_only ? (n ? 1u : 0u) : n;
 +    for (u32 i = 0; i < limit; i++) {
@@ -31018,7 +31021,7 @@ index 0000000..a2f56d1
 +    pd->DepthStencilState.StencilEnable = FALSE;
 +    pd->SampleDesc.Count = st->scene ? samples : 1u;
 +    if (use_mv) mv_pipeline_target(pd, 1, !st->blend);
-+    if (use_mv && (settings & 128u)) rt_split_pipeline_targets(pd, 2, st->mask);
++    if (use_mv && (settings & 128u)) rt_split_pipeline_targets(pd, 2, st->mask, (settings & 256u) != 0);
 +}
 +
 +static DWORD WINAPI pso_pred_worker(LPVOID arg)
@@ -34576,10 +34579,10 @@ index 0000000..cff103e
 + * preparation thread, and the walker goes on. */
 diff --git a/libs/video/d3d12/pipeline_lookup.inc b/libs/video/d3d12/pipeline_lookup.inc
 new file mode 100644
-index 0000000..af5c064
+index 0000000..ca35801
 --- /dev/null
 +++ b/libs/video/d3d12/pipeline_lookup.inc
-@@ -0,0 +1,2933 @@
+@@ -0,0 +1,2940 @@
 +/* Part of rsx_d3d12_backend.c: a draw's pipeline found by its state, and made when it is new. */
 +
 +/* ---- Persistent fast pipeline lookup (ported from Tourline Prologue Phase 221) ----
@@ -34823,6 +34826,7 @@ index 0000000..af5c064
 +#define MV_CMASK_RT 0x100u
 +#define MV_CMASK_WR 0x200u
 +#define RT_CMASK_SPLIT 0x800u    /* [rt] three more targets after the vector: what the sun and the reflection cube added (rsx_rt_split.h) */
++#define RT_CMASK_OWN 0x2000u     /* [rt] and the sky's light apart, without the game's painted shade (RSX_RT_OWN_LIGHT) */
 +#define DLSS_CMASK_UPRES 0x400u  /* [dlss] 1080p anamorphic boundary copy: 2-tap floor() resolve -> every column of the picture */
 +#define HDR_CMASK_WIDE 0x1000u    /* [hdr] the target holds floats where the title has 8 bits: cut the output as it did, but not at white */
 +#define MV_SENTINEL "30000.0"   /* in the target: no draw wrote a vector here */
@@ -34892,7 +34896,7 @@ index 0000000..af5c064
 +/* [rt] The three targets of a RT_CMASK_SPLIT pipeline, from slot t. A draw that replaces the colour replaces
 + * them; a blended one blends the two parts just as the colour, and its direction where it has a reflection.
 + * With factors that need another target's colour it leaves them alone. */
-+static void rt_split_pipeline_targets(D3D12_GRAPHICS_PIPELINE_STATE_DESC* pd, int t, u32 cmask)
++static void rt_split_pipeline_targets(D3D12_GRAPHICS_PIPELINE_STATE_DESC* pd, int t, u32 cmask, int own)
 +{
 +    const D3D12_RENDER_TARGET_BLEND_DESC c = pd->BlendState.RenderTarget[0];
 +    const int fs = c.SrcBlend == D3D12_BLEND_ZERO || c.SrcBlend == D3D12_BLEND_ONE || c.SrcBlend == D3D12_BLEND_SRC_ALPHA || c.SrcBlend == D3D12_BLEND_INV_SRC_ALPHA;
@@ -34905,6 +34909,7 @@ index 0000000..af5c064
 +        if (k == 2) { b->SrcBlend = D3D12_BLEND_SRC_ALPHA; b->DestBlend = D3D12_BLEND_INV_SRC_ALPHA; b->BlendOp = D3D12_BLEND_OP_ADD; }
 +        b->SrcBlendAlpha = D3D12_BLEND_ONE; b->DestBlendAlpha = D3D12_BLEND_ZERO; b->BlendOpAlpha = D3D12_BLEND_OP_ADD;
 +        b->RenderTargetWriteMask = on ? D3D12_COLOR_WRITE_ENABLE_ALL : 0;
++        if (!k && on && own && c.BlendEnable) b->RenderTargetWriteMask = 7;   /* the share of what it lies on stays */
 +        pd->RTVFormats[t + k] = rt_split_format(k, pd->RTVFormats[0]);
 +    }
 +    pd->NumRenderTargets = (UINT)t + 3;
@@ -35144,6 +35149,9 @@ index 0000000..af5c064
 +/* The draw's b6 values: shadow units | compare << 16, border axes, colours.
 + * RSX_FP_DYN_FAST (1, default; =0 rollback): bit-scan sharp/border masks and
 + * skip zeroing/comparing v[4..19] when neither this draw nor last_dyn has border. */
++static u32 s_own_ready;                                    /* RSX_RT_OWN_LIGHT, for this frame's scene: rt_split_prepare */
++static u32 ray_own_bits(const D3D12DrawRecord* dr);         /* rsx_rt_dxr.h */
++static void ray_own_sun(u32 o[2]);
 +static inline void fp_dyn_header(const D3D12DrawRecord* dr, int sh_off, u32* o0, u32* o2, u32* o3, u32* o20, u32* o21)
 +{
 +    *o0 = dr->tex_shd ? ((u32)dr->tex_shd | ((sh_off ? 7u : (u32)(dr->shd_func & 7u)) << 16)) : 0u;
@@ -35161,7 +35169,7 @@ index 0000000..af5c064
 +    }
 +    *o2 = w2; *o3 = w3;
 +    *o20 = (u32)(dr->tex_gamma & 0xFu) | ((u32)dr->tex_gamma_hi & 0xFFF0u);
-+    *o21 = (u32)(dr->srgb_wr & 1u);
++    *o21 = (u32)(dr->srgb_wr & 1u) | (__builtin_expect(s_own_ready != 0u, 0) ? ray_own_bits(dr) : 0u);
 +}
 +static int fp_dyn_sh_off(void)
 +{
@@ -35175,6 +35183,8 @@ index 0000000..af5c064
 +    const int sh_off = fp_dyn_sh_off() || (dr->tex_shd && ray_one_shadow_draw(dr));
 +    fp_dyn_header(dr, sh_off, &v[0], &v[2], &v[3], &v[20], &v[21]);
 +    v[1] = dr->tex_border;
++    v[22] = v[23] = 0u;
++    if (__builtin_expect(v[21] & 16u, 0)) ray_own_sun(&v[22]);
 +    memset(v + 4, 0, 16u * sizeof(u32));
 +    if (__builtin_expect(dr->tex_border != 0, 0)) {
 +        for (u32 m = (dr->tex_border | (dr->tex_border >> 16)) & 0xFFFFu; m; m &= m - 1u) {
@@ -36760,7 +36770,7 @@ index 0000000..af5c064
 +        if (said++ < 8) fprintf(stderr, "[mv] fp 0x%08X: no motion-vector variant (unexpected shader shape)%c", fp_addr, 10);
 +        return NULL;
 +    }
-+    if ((cmask & RT_CMASK_SPLIT) && !rt_split_hlsl(hlsl, sizeof hlsl, nrt, rtfmt != DXGI_FORMAT_R16G16B16A16_FLOAT, rt_headlights_on())) {
++    if ((cmask & RT_CMASK_SPLIT) && !rt_split_hlsl(hlsl, sizeof hlsl, nrt, rtfmt != DXGI_FORMAT_R16G16B16A16_FLOAT, rt_headlights_on(), (cmask & RT_CMASK_OWN) != 0)) {
 +        static int said;
 +        if (said++ < 8) fprintf(stderr, "[rt-split] fp 0x%08X: unexpected shader shape, draw left out%c", fp_addr, 10);
 +        return NULL;
@@ -36973,7 +36983,7 @@ index 0000000..af5c064
 +    if ((cmask & MV_CMASK_RT) && nrt < 8)
 +        mv_pipeline_target(&pd, nrt, cmask & MV_CMASK_WR);
 +    if ((cmask & RT_CMASK_SPLIT) && nrt < 5)
-+        rt_split_pipeline_targets(&pd, nrt + 1, cmask);
++        rt_split_pipeline_targets(&pd, nrt + 1, cmask, (cmask & RT_CMASK_OWN) != 0);
 +    pd.DSVFormat = DXGI_FORMAT_D24_UNORM_S8_UINT;
 +    pd.DepthStencilState.DepthEnable = TRUE;
 +    pd.DepthStencilState.DepthWriteMask = D3D12_DEPTH_WRITE_MASK_ALL;
@@ -41350,10 +41360,10 @@ index 0000000..4f18e17
 +}
 diff --git a/libs/video/d3d12/replay.inc b/libs/video/d3d12/replay.inc
 new file mode 100644
-index 0000000..4221065
+index 0000000..b979a7e
 --- /dev/null
 +++ b/libs/video/d3d12/replay.inc
-@@ -0,0 +1,4962 @@
+@@ -0,0 +1,4970 @@
 +/* Part of rsx_d3d12_backend.c: a frame recorded and submitted: the replay. */
 +
 +static void render_frame(void)
@@ -41638,6 +41648,13 @@ index 0000000..4221065
 +    else { if (FR->draw_count < 100 && !more) return; more = 0; DeleteFileA(path); }
 +    fprintf(stderr, "[passes] picture %llu, %u draws, display %ux%u\n", (unsigned long long)s_d3d.frame_count, FR->draw_count, s_gw, s_gh);
 +    u32 reads[24], nr = 0, first = 0, blends = 0, clears = 0, verts = 0;
++    if (getenv("RSX_PASS_LOG_DRAWS"))    /* and the programs of each draw into the scene, by the names VP_DUMP_DIR and FP_HLSL_DUMP give them */
++        for (u32 d = 0; d < FR->draw_count && d < MAX_DRAWS; d++) {
++            const D3D12DrawRecord* q = &FR->draws[d];
++            if (!mv_draw_bits(q)) continue;
++            fprintf(stderr, "[draw] %u fp %08X vs %08X verts %u blend %X vp %ux%u obj %u shadow %X own %X\n", d, q->fp_addr,
++                    q->vs_idx >= 0 ? s_d3d.vp_vs[q->vs_idx].hash : 0u, q->vertex_count, q->blend, q->vp_w, q->vp_h, q->rt_obj, (unsigned)q->tex_shd, s_own_ready ? ray_own_bits(q) : 0u);
++        }
 +    for (u32 d = 0; d <= FR->draw_count && d <= MAX_DRAWS; d++) {
 +        const D3D12DrawRecord* a = &FR->draws[first], *dr = d < FR->draw_count && d < MAX_DRAWS ? &FR->draws[d] : NULL;
 +        if (!dr || dr->rt_off != a->rt_off || dr->rt_w != a->rt_w || dr->rt_h != a->rt_h || dr->zeta_off != a->zeta_off ||
@@ -45330,6 +45347,7 @@ index 0000000..4221065
 +                            w20 != last_dyn[20] || w21 != last_dyn[21]) {
 +                            last_dyn[0] = w0; last_dyn[2] = w2; last_dyn[3] = w3;
 +                            last_dyn[20] = w20; last_dyn[21] = w21;
++                            if (__builtin_expect(w21 & 16u, 0)) ray_own_sun(last_dyn + 22);
 +                            s_d3d.cmd_list->lpVtbl->SetGraphicsRoot32BitConstants(s_d3d.cmd_list, fp_dyn_root(use_vp), FP_DYN_DWORDS, last_dyn, 0);
 +                        }
 +                    } else {
@@ -46318,10 +46336,10 @@ index 0000000..4221065
 +
 diff --git a/libs/video/d3d12/scene.inc b/libs/video/d3d12/scene.inc
 new file mode 100644
-index 0000000..9af743a
+index 0000000..e4ad967
 --- /dev/null
 +++ b/libs/video/d3d12/scene.inc
-@@ -0,0 +1,1855 @@
+@@ -0,0 +1,1866 @@
 +/* Part of rsx_d3d12_backend.c: frames in flight; the 3D scene, jitter and motion vectors, walker side. */
 +
 +/* ---- [fif] RSX_FRAMES_IN_FLIGHT: replay a frame while the GPU still draws the one before ----
@@ -46810,6 +46828,7 @@ index 0000000..9af743a
 +    return v;
 +}
 +static void scene_mv_note(const D3D12DrawRecord* dr, const rsx_state* st);
++static void scene_cleared(const D3D12DrawRecord* dr);
 +static int mv_log_on(void);
 +static u64 s_mvo_cyc; static u32 s_mvo_calls;   /* RSX_MV_LOG: the time noting takes */
 +static void scene_consts_note(const D3D12DrawRecord* dr, const rsx_state* st)
@@ -47823,6 +47842,15 @@ index 0000000..9af743a
 +    }
 +    memset(&s_rts, 0, sizeof s_rts);
 +}
++/* RSX_RT_CORNER (1; 0 as before): GT5 draws a 512x256 picture of the track into the scene's memory, takes it away and
++ * clears the whole target for the scene. It counted as a second rear mirror, and the top left corner of the picture
++ * (40% x 24%) had no ray tracing. Views from before such a clear are not in the picture. */
++static u32 s_mvo_from;
++static void scene_cleared(const D3D12DrawRecord* dr)
++{
++    if (!dr->rt_off || dr->rt_off != s_scn.last_off || !dr->rt_w || !dr->rt_h) return;
++    if (!dr->sc_w || !dr->sc_h || (u64)dr->sc_w * dr->sc_h * 4u >= (u64)dr->rt_w * dr->rt_h * 3u) s_mvo_from = s_mvo_n;
++}
 +static void scene_mv_note(const D3D12DrawRecord* dr, const rsx_state* st)
 +{
 +    s_mv_draw_t = NULL;
@@ -48014,7 +48042,7 @@ index 0000000..9af743a
 +                    memcpy(s_dxr_main_vp, s_mvo[best_i].vp, sizeof s_dxr_main_vp);
 +                    FR->ray.main_area = best_area;
 +                    FR->ray.nrect = 0;
-+                    for (u32 i = 0; i < s_mvo_n && FR->ray.nrect < 4 && s_scn.w && s_scn.h; i++) {
++                    for (u32 i = rt_env_int("RSX_RT_CORNER", 1) ? s_mvo_from : 0u; i < s_mvo_n && FR->ray.nrect < 4 && s_scn.w && s_scn.h; i++) {
 +                        const u32* v = s_mvo[i].vp;
 +                        if (!s_mvo[i].ok || !v[2] || !v[3] || (u64)v[2] * v[3] * 2u >= best_area) continue;
 +                        const float q[4] = { (float)v[0] / s_scn.w, (float)v[1] / s_scn.h,
@@ -48029,6 +48057,7 @@ index 0000000..9af743a
 +    }
 +    if (s_mvo_n > s_mvo_peak) s_mvo_peak = s_mvo_n;
 +    s_mvo_frames++;
++    s_mvo_from = 0;
 +    if (s_mvo_n) memset(s_mvo_slot, 0, sizeof s_mvo_slot);
 +    if (!mv_on()) { s_mvo_n = 0; s_mvo_last = -1; s_mvo_full = 0; return; }
 +    const int scene = s_scn.kind == SCN_SCENE && !FR->split;
@@ -55817,10 +55846,10 @@ index 0000000..ecde570
 +
 diff --git a/libs/video/d3d12/upscale.inc b/libs/video/d3d12/upscale.inc
 new file mode 100644
-index 0000000..eec9ea2
+index 0000000..dcc767d
 --- /dev/null
 +++ b/libs/video/d3d12/upscale.inc
-@@ -0,0 +1,3199 @@
+@@ -0,0 +1,3211 @@
 +/* Part of rsx_d3d12_backend.c: motion vectors, upscalers, SMAA, ray tracing's inputs and Frame Generation, replay side. */
 +
 +/* ---- [mv] Camera motion vectors (DLSS step 2), replay side ----
@@ -56326,6 +56355,7 @@ index 0000000..eec9ea2
 +static u32 s_split_w, s_split_h, s_split_fmt;
 +static int s_split_ready, s_split_cleared, s_split_failed;
 +static int rt_split_want(void);
++static int rt_own_want(void);
 +static D3D12_CPU_DESCRIPTOR_HANDLE rt_split_rtv(int k)
 +{
 +    D3D12_CPU_DESCRIPTOR_HANDLE r;
@@ -56391,6 +56421,7 @@ index 0000000..eec9ea2
 +        fprintf(stderr, "[rt-split] targets %ux%u, scene format %u, %u sample%s\n", r->w, r->h, (unsigned)r->dxgi, n, n > 1u ? "s" : "");
 +    }
 +    s_split_ready = 1;
++    s_own_ready = (u32)rt_own_want();
 +}
 +/* RSX_RT_MSAA: the three targets brought down to one sample a pixel. The two colour parts are averaged, as the picture
 + * is; the direction is that of the sample nearest to the camera, whose depth the rays start from
@@ -56594,7 +56625,7 @@ index 0000000..eec9ea2
 +static void mv_obj_prepare(void)
 +{
 +    s_mv_obj_ready = 0; s_mv_obj_cleared = 0; s_mv_obj_slot = -1;
-+    s_split_ready = s_split_cleared = 0;
++    s_split_ready = s_split_cleared = 0; s_own_ready = 0;
 +    memset(s_mvc, 0, sizeof s_mvc);
 +    if (mv_on() < 2 || !FR->mv.n || s_mv_failed) return;
 +    const int slot = off_rt_find(FR->mv.rt_off);
@@ -56629,7 +56660,7 @@ index 0000000..eec9ea2
 +{
 +    if (!s_mv_obj_ready || !dr->rt_off || dr->rt_off != FR->mv.rt_off || dr->zonly || dr->is_clear) return 0;
 +    const int writes = !dr->blend && dr->zeta_off && !(dr->stencil & (1u << 31));
-+    return MV_CMASK_RT | (writes ? MV_CMASK_WR : 0u) | (s_split_ready ? RT_CMASK_SPLIT : 0u);
++    return MV_CMASK_RT | (writes ? MV_CMASK_WR : 0u) | (s_split_ready ? RT_CMASK_SPLIT | (s_own_ready ? RT_CMASK_OWN : 0u) : 0u);
 +}
 +static u32 dlss_upres_bit(u32 d)
 +{
@@ -57568,6 +57599,16 @@ index 0000000..eec9ea2
 +               o.RaytracingTier >= D3D12_RAYTRACING_TIER_1_1;
 +    }
 +    return tier;
++}
++
++/* RSX_RT_OWN_LIGHT (0; 1 on): on the track GT5's own shadows and shade are left out, the ones painted on the track too, and the
++ * light of the sky is what the rays see of it. */
++static volatile int s_rt_own_live = -1;   /* the settings page */
++static int rt_own_want(void) { return (s_rt_own_live >= 0 ? s_rt_own_live : rt_env_int("RSX_RT_OWN_LIGHT", 0)) > 0 && rt_split_want(); }
++void rsx_d3d12_set_rt_light(int own)
++{
++    s_rt_own_live = own > 0;
++    fprintf(stderr, "[rt] live light -> %s\n", own > 0 ? "the rays' alone" : "the game's and the rays'");
 +}
 +
 +static void fg_shutdown(void);
@@ -59022,7 +59063,7 @@ index 0000000..eec9ea2
 +/* ---- [fg] replay end ---- */
 diff --git a/libs/video/d3d12/variants.inc b/libs/video/d3d12/variants.inc
 new file mode 100644
-index 0000000..9d92c23
+index 0000000..1f1dfee
 --- /dev/null
 +++ b/libs/video/d3d12/variants.inc
 @@ -0,0 +1,515 @@
@@ -59042,7 +59083,7 @@ index 0000000..9d92c23
 + * A member drawn with samples or targets other than its settings ask for (two players' halves) is left alone.
 + * Two more switches: RSX_PSO_VARIANTS_THREADS, and RSX_PSO_VARIANTS_MB (96), the most the texts may take. */
 +#define VAR_SCENE  0x80000000u    /* made for the scene, though nothing else in its class says so */
-+#define VAR_TARGETS (MV_CMASK_RT | RT_CMASK_SPLIT)
++#define VAR_TARGETS (MV_CMASK_RT | RT_CMASK_SPLIT | RT_CMASK_OWN)
 +#define VAR_ROWS   65536u         /* power of two; filled to three quarters */
 +#define VAR_TEXTS  32768u
 +#define VAR_CAP    131072u        /* a program's text, as in vp_get_fp_pso */
@@ -59085,7 +59126,7 @@ index 0000000..9d92c23
 +static u32 var_class_now(void)
 +{
 +    const unsigned s = rsx_d3d12_backend_disc_settings();
-+    return ((s & 32u) ? MV_CMASK_RT : 0u) | ((s & 128u) ? RT_CMASK_SPLIT : 0u) | ((s & 15u) << 16);
++    return ((s & 32u) ? MV_CMASK_RT : 0u) | ((s & 128u) ? RT_CMASK_SPLIT : 0u) | ((s & 256u) ? RT_CMASK_OWN : 0u) | ((s & 15u) << 16);
 +}
 +static u64 var_sum(const VarRow* r) { return pso_hash_bytes(1469598103934665603ull, r, offsetof(VarRow, sum)); }
 +static u32 var_slot(u64 a, u32 ctx, u32 cap) { a ^= (u64)ctx * 0x9E3779B97F4A7C15ull; return (u32)(a ^ (a >> 29)) & (cap - 1); }
@@ -59275,7 +59316,7 @@ index 0000000..9d92c23
 +    d->NumRenderTargets = nrt;
 +    d->SampleDesc.Count = (to >> 16) & 15u;
 +    if (to & MV_CMASK_RT) mv_pipeline_target(d, (int)nrt, writes);
-+    if (to & RT_CMASK_SPLIT) rt_split_pipeline_targets(d, (int)nrt + 1, d->BlendState.RenderTarget[0].RenderTargetWriteMask & 0xFu);
++    if (to & RT_CMASK_SPLIT) rt_split_pipeline_targets(d, (int)nrt + 1, d->BlendState.RenderTarget[0].RenderTargetWriteMask & 0xFu, (to & RT_CMASK_OWN) != 0);
 +    return 1;
 +}
 +/* A kept text into buf (VAR_CAP). */
@@ -59309,7 +59350,7 @@ index 0000000..9d92c23
 +    if (sscanf(buf, "//%16llx %4x", &bank, &units) != 2) return 0;
 +    memmove(buf, buf + VAR_LINE, strlen(buf + VAR_LINE) + 1);
 +    if ((to & MV_CMASK_RT) && !mv_wrap_hlsl(buf, VAR_CAP, (int)row->nrt)) return 0;
-+    if ((to & RT_CMASK_SPLIT) && !rt_split_hlsl(buf, VAR_CAP, (int)row->nrt, r.desc.RTVFormats[0] != DXGI_FORMAT_R16G16B16A16_FLOAT, rt_headlights_on())) return 0;
++    if ((to & RT_CMASK_SPLIT) && !rt_split_hlsl(buf, VAR_CAP, (int)row->nrt, r.desc.RTVFormats[0] != DXGI_FORMAT_R16G16B16A16_FLOAT, rt_headlights_on(), (to & RT_CMASK_OWN) != 0)) return 0;
 +    if (!fp_samplers_lower(buf, VAR_CAP, units, bank)) return 0;
 +    const char* text = buf;
 +    const char* target = shader_target("ps_5_0");
@@ -64346,7 +64387,7 @@ index 4a791bb..6e662bc 100644
      /* Texture */
      void (*bind_texture)(void* userdata, u32 unit, const rsx_texture_state* tex);
 diff --git a/libs/video/rsx_d3d12_backend.c b/libs/video/rsx_d3d12_backend.c
-index 68929ed..f2be29c 100644
+index 68929ed..1d6ab99 100644
 --- a/libs/video/rsx_d3d12_backend.c
 +++ b/libs/video/rsx_d3d12_backend.c
 @@ -16,31 +16,131 @@
@@ -73468,7 +73509,7 @@ index 68929ed..f2be29c 100644
  #else /* !_WIN32 */
  
  #include <ps3emu/ps3types.h>   /* u32 (header includes above are inside the _WIN32 guard) */
-@@ -6799,7 +3108,37 @@ int rsx_d3d12_backend_init(u32 w, u32 h, const char* t)
+@@ -6799,7 +3108,38 @@ int rsx_d3d12_backend_init(u32 w, u32 h, const char* t)
      return -1;
  }
  void rsx_d3d12_backend_shutdown(void) {}
@@ -73497,6 +73538,7 @@ index 68929ed..f2be29c 100644
 +void rsx_d3d12_set_rt(int mode) { (void)mode; }
 +int rsx_d3d12_rt_status(char* buf, size_t n) { if (n) buf[0] = 0; return 0; }
 +void rsx_d3d12_set_rt_quality(int quality) { (void)quality; }
++void rsx_d3d12_set_rt_light(int own) { (void)own; }
 +void rsx_d3d12_set_fg_mode(int mode) { (void)mode; }
 +void rsx_d3d12_set_fg_over(int on) { (void)on; }
 +void rsx_d3d12_set_fg_base_fps(int fps) { (void)fps; }
@@ -80658,10 +80700,10 @@ index 0000000..c409ea6
 +#endif
 diff --git a/libs/video/rsx_rt_dxr.h b/libs/video/rsx_rt_dxr.h
 new file mode 100644
-index 0000000..4b461b1
+index 0000000..726dbd9
 --- /dev/null
 +++ b/libs/video/rsx_rt_dxr.h
-@@ -0,0 +1,4949 @@
+@@ -0,0 +1,5041 @@
 +/*
 + * Stage 2+ Experimental Hardware DXR 1.1 Ray Tracing (RSX_RT=3).
 + *
@@ -80909,6 +80951,33 @@ index 0000000..4b461b1
 +    return dr->tex_shd == (1u << 13) && ray_one_shadow() && (mv_draw_bits(dr) & RT_CMASK_SPLIT) &&
 +           (u64)dr->vp_w * dr->vp_h * 2u >= FR->ray.main_area &&
 +           (!FR->ray.cockpit || (dr->rt_obj && dr->rt_obj <= sizeof FR->ray.not_ours * 8u && (FR->ray.not_ours[(dr->rt_obj - 1u) >> 3] >> ((dr->rt_obj - 1u) & 7u) & 1u)));
++}
++
++/* RSX_RT_OWN_LIGHT (rt_own_want): the draws whose light the rays make this frame, as ray_one_shadow_draw. The bits of rsx_rt_split.h;
++ * 16: the rays make the sun's shadow in this frame too. */
++static int ray_own_light(void)
++{
++    static u64 at; static int on;
++    if (at != s_d3d.frame_count + 1u) {
++        at = s_d3d.frame_count + 1u;
++        on = s_own_ready && s_dxr.ok && s_dxr.world_on && s_dxr.passed + 2u >= s_d3d.frame_count && s_dxr.sky_valid && FR->ray.ok && FR->ray.has_vp && ray_is_outdoor();
++        if (on && ray_sun_traced()) on |= 16;
++    }
++    return on;
++}
++static u32 ray_own_bits(const D3D12DrawRecord* dr)
++{
++    if (!(mv_draw_bits(dr) & RT_CMASK_OWN)) return 0;
++    const int all = ray_own_light(), ours = all && (u64)dr->vp_w * dr->vp_h * 2u >= FR->ray.main_area &&
++        (!FR->ray.cockpit || (dr->rt_obj && dr->rt_obj <= sizeof FR->ray.not_ours * 8u && (FR->ray.not_ours[(dr->rt_obj - 1u) >> 3] >> ((dr->rt_obj - 1u) & 7u) & 1u)));
++    /* 16: the rays make the sun's shadow too, so the one painted on the track goes (ray_own_sun) */
++    return (ours ? (u32)all & 16u : 0u) | (dr->blend ? (ours ? 2u : 0u) : 8u | (ours ? 6u : 0u));
++}
++static void ray_own_sun(u32 o[2])
++{
++    const float l = sqrtf(FR->ray.sun[0] * FR->ray.sun[0] + FR->ray.sun[1] * FR->ray.sun[1] + FR->ray.sun[2] * FR->ray.sun[2]);
++    const float d[2] = { l > 0.0f ? FR->ray.sun[0] / l : 0.0f, l > 0.0f ? FR->ray.sun[2] / l : 0.0f };
++    memcpy(o, d, sizeof d);
 +}
 +
 +static int ray_replace_shadows_on(void)
@@ -81900,6 +81969,7 @@ index 0000000..4b461b1
 +    "  float4 fxGlass;    /* RSX_RT_GLASS: x = 1: a car part never seen yet has its plain colour; y = 1: so has the track (RSX_RT_PLAIN_HITS); z = rays for a shadow's edge on a near car (RSX_RT_SUN_CAR); w = how far a reflection looks, metres (RSX_RT_REFL_FAR) */\n"
 +    "  float4 fxPaint;    /* x = a reflection starts that far from the paint, metres (RSX_RT_REFL_NEAR); y = how much of what a ray meets comes back (RSX_RT_REFL_LIGHT) */\n"
 +    "  float4 fxFloor;    /* RSX_RT_FLOOR: x = how high the floor lies, y = how much it reflects, below 0: it is the game's own, z = how dark its shadow gets, w = how far up it looks for one, metres */\n"
++    "  float4 fxOwn;      /* RSX_RT_OWN_LIGHT: x = 1 on, y = light of the sky that is always there, z = what the light from other surfaces counts */\n"
 +    "};\n"
 +    "RaytracingAccelerationStructure gScene : register(t0);\n"
 +    "Texture2D<float4> tColor    : register(t1);\n"
@@ -82393,14 +82463,28 @@ index 0000000..4b461b1
 +    "bool is_head(float x) { return fxHead.x > 0.5f && x > 2.25f && x < 3.0f; }\n"
 +    "/* What the screen shows at a world point. GT5's shadow maps are left out while the sun is traced,\n"
 +    " * so its picture is sunlit all over: the shadow last frame's rays found there comes off again. */\n"
++    "/* RSX_RT_OWN_LIGHT: GT5's light of the sky comes without any shade then, and this much of it is left: what gets here of the sky\n"
++    " * (sky), and what other surfaces throw (gi), against the sky's own brightness. */\n"
++    "bool own_light() { return fxOwn.x > 0.5f; }\n"
++    "float3 own_part(float sky, float3 gi) {\n"
++    "  float3 ref = max(lerp(dot(fxSky.rgb, float3(0.299f, 0.587f, 0.114f)).xxx, fxSky.rgb, 0.5f), 0.02f);\n"
++    "  return max(sky, 0.0f) + min(gi * fxOwn.z / ref, 3.0f) + fxOwn.y;\n"
++    "}\n"
 +    "float3 seen_colour(float2 uv, float3 wp) {\n"
 +    "  float3 c = tColor.SampleLevel(sLin, uv, 0).rgb;\n"
 +    "#if RT_MEM\n"
 +    "  int3 px = int3(uv * dims.xy, 0);\n"
-+    "  if (fxSplit.y > 0.5f && params.w > 0.5f && (fxSun.x > 0.5f ? tSpD.Load(px).x < 3.0f : is_head(tSpD.Load(px).x))) {\n"
++    "  bool own = own_light() && tSpD.Load(px).x < 3.0f, sun = fxSplit.y > 0.5f && (fxSun.x > 0.5f ? tSpD.Load(px).x < 3.0f : is_head(tSpD.Load(px).x));\n"
++    "  if (params.w > 0.5f && (sun || own)) {\n"
 +    "    float4 p = float4(wp, 1.0f);\n"
 +    "    float3 pc = float3(dot(prevVP[0], p), dot(prevVP[1], p), dot(prevVP[3], p));\n"
-+    "    if (pc.z > 1e-4f) c = max(c - (1.0f - saturate(tHist0.SampleLevel(sLin, float2(pc.x / pc.z * 0.5f + 0.5f, 0.5f - pc.y / pc.z * 0.5f), 0).a)) * tSpS.Load(px).rgb, 0.0f);\n"
++    "    if (pc.z > 1e-4f) {\n"
++    "      float2 pu = float2(pc.x / pc.z * 0.5f + 0.5f, 0.5f - pc.y / pc.z * 0.5f);\n"
++    "      float4 h0 = tHist0.SampleLevel(sLin, pu, 0), sp = tSpS.Load(px);\n"
++    "      float3 sky = sp.a * max(c - sp.rgb, 0.0f);\n"
++    "      if (sun) c = max(c - (1.0f - saturate(h0.a)) * sp.rgb, 0.0f);\n"
++    "      if (own) c = max(c - sky * (1.0f - own_part(tHist1.SampleLevel(sLin, pu, 0).r, h0.rgb)), 0.0f);\n"
++    "    }\n"
 +    "  }\n"
 +    "#endif\n"
 +    "  return c;\n"
@@ -82993,6 +83077,7 @@ index 0000000..4b461b1
 +    "  float reach = aoRange;\n"
 +    "#if RT_FIX\n"
 +    "  if (isTrueOutdoor && fxStill.z > aoRange) reach = fxStill.z;\n"
++    "  const bool own = own_light() && isTrueOutdoor;\n"
 +    "#endif\n"
 +    "  bool doGi = (tuning.y > 0.001f), keep = false;\n"
 +    "  int giRays = adaptRays ? ((dist > 110.0f) ? 2 : ((dist > 45.0f) ? 3 : 6)) : 6;\n"
@@ -83009,6 +83094,9 @@ index 0000000..4b461b1
 +    "   * a chessboard's fields in turn, which then counts about twice. In the others it keeps what it has. */\n"
 +    "  keep = ((uint)fxPaint.z & 128u) != 0u && fxRays.y > 0.0f && seenFor >= fxRays.y && ((tid.x + tid.y + (uint)params.y) & 1u) != 0u;\n"
 +    "  if (keep) { giRays = 0; aoVis = 1.0f; }\n"
++    "#endif\n"
++    "#if RT_FIX\n"
++    "  if (own && dist > 320.0f) giRays = min(giRays, 1); else\n"
 +    "#endif\n"
 +    "  if (dist > 320.0f || ((uint)fxPaint.z & 2u) != 0u) giRays = 0;   /* faded out by then: only the sun is left */\n"
 +    "  float invGi = 1.0f / float(max(giRays, 1));\n"
@@ -83035,16 +83123,23 @@ index 0000000..4b461b1
 +    "#if RT_FIX\n"
 +    "      /* A wall, a bridge or trees further off take a part of the sky too */\n"
 +    "      if (ht < aoRange) carShade += saturate(g_hit_step * 2.5f - 0.05f) * (1.0f - ht / aoRange) * invGi;\n"
-+    "      if (reach > aoRange) open *= 1.0f - fxStill.w * lerp(fxUp.w, 1.0f, dayFactor) * (1.0f - smoothstep(0.0f, reach, ht));\n"
++    "      if (own) open = smoothstep(reach * 0.5f, reach, ht);   /* no sky that way, and what is there shines instead */\n"
++    "      else if (reach > aoRange) open *= 1.0f - fxStill.w * lerp(fxUp.w, 1.0f, dayFactor) * (1.0f - smoothstep(0.0f, reach, ht));\n"
 +    "#endif\n"
 +    "      aoVis += open * invGi;\n"
 +    "      if (doGi) {\n"
 +    "        float bounceAtt = 1.0f - saturate(ht / reach);\n"
 +    "        if (reach > aoRange) bounceAtt *= bounceAtt;\n"
++    "#if RT_FIX\n"
++    "        if (own) bounceAtt = 1.0f - open;\n"
++    "#endif\n"
 +    "        float3 hitP = orig + hdir * ht;\n"
 +    "        float2 hitUV;\n"
 +    "        float3 offBounce = unpack_albedo(hm) * lerp(0.18f, 0.78f, dayFactor);\n"
 +    "        if ((featMask2 & 8u) != 0u) offBounce += unpack_albedo(hm) * skyTint * 0.35f;\n"
++    "#if RT_FIX\n"
++    "        if (own) offBounce = unpack_albedo(hm) * skySample * 0.5f;   /* nothing known of it: half in the open */\n"
++    "#endif\n"
 +    "#if RT_MEM\n"
 +    "        float3 mc;\n"
 +    "        if (dot(hn, hdir) > 0.0f) hn = -hn;\n"
@@ -83062,12 +83157,18 @@ index 0000000..4b461b1
 +    "          float emBoost = 1.0f + lerp(1.2f, 0.35f, dayFactor) * smoothstep(0.60f, 1.40f, scLuma);\n"
 +    "          float3 onBounce = min(sc * emBoost, float3(1.8f, 1.8f, 1.8f));\n"
 +    "          /* 2nd-bounce GI: feed previous frame's indirect radiance back into bounce hits */\n"
++    "#if RT_FIX\n"
++    "          if (!own)   /* in the colour already */\n"
++    "#endif\n"
 +    "          if ((featMask2 & 8u) != 0u && params.w > 0.5f) {\n"
 +    "            float3 prevGi = min(tHist0.SampleLevel(sLin, hitUV, 0).rgb, float3(1.2f, 1.2f, 1.2f));\n"
 +    "            onBounce += unpack_albedo(hm) * prevGi * 0.55f;\n"
 +    "          }\n"
 +    "          bounceCol = lerp(offBounce, onBounce, bedge.x * bedge.y);\n"
 +    "        }\n"
++    "#if RT_FIX\n"
++    "        if (own) giCol += bounceCol * bounceAtt * invGi; else\n"
++    "#endif\n"
 +    "        giCol += bounceCol * bounceAtt * lerp(0.75f, 0.45f + 0.75f * sunVis, dayFactor) * invGi;\n"
 +    "      }\n"
 +    "    } else {\n"
@@ -83331,6 +83432,9 @@ index 0000000..4b461b1
 +    "\n"
 +    "  /* Attenuate AO/GI on thin sky-adjacent silhouettes (e.g. overhead bridge cables) so they don't get smudged with dark dots. */\n"
 +    "  float2 dTexel = 1.0f / max(dims.xy, float2(1.0f, 1.0f));\n"
++    "#if RT_FIX\n"
++    "  if (!own)\n"
++    "#endif\n"
 +    "  if (sample_depth(uv + float2(dTexel.x, 0)) >= 0.9985f || sample_depth(uv - float2(dTexel.x, 0)) >= 0.9985f ||\n"
 +    "      sample_depth(uv + float2(0, dTexel.y)) >= 0.9985f || sample_depth(uv - float2(0, dTexel.y)) >= 0.9985f) {\n"
 +    "    aoVis = lerp(1.0f, aoVis, 0.25f);\n"
@@ -83341,6 +83445,9 @@ index 0000000..4b461b1
 +    "  if (!isTrueOutdoor && dist > 14.0f) aoVis = lerp(aoVis, 1.0f, smoothstep(14.0f, 24.0f, dist));\n"
 +    "  float sunFade = volDims.z > 0.0f ? 1.0f - smoothstep(volDims.z * 0.5f, volDims.z, dist) : distFade;\n"
 +    "  sunVis = lerp(1.0f, sunVis, sunFade);\n"
++    "#if RT_FIX\n"
++    "  if (own) distFade = sunFade;\n"
++    "#endif\n"
 +    "  aoVis  = lerp(1.0f, aoVis, distFade);\n"
 +    "  giCol *= distFade;\n"
 +    "\n"
@@ -83359,6 +83466,11 @@ index 0000000..4b461b1
 +    "    float3 mc = tColor.Load(spPx).rgb;\n"
 +    "    if (is_head(spDir.x)) mc = max(mc - tSpS.Load(spPx).rgb, 0.0f);   /* lamps move on: a hit works their light out */\n"
 +    "    else if (spSun && fxSun.x > 0.5f) mc = max(mc - (1.0f - sunVis) * tSpS.Load(spPx).rgb, 0.0f);\n"
++    "    if (own && spDir.x < 3.0f) {\n"
++    "      float4 sp = tSpS.Load(spPx);\n"
++    "      float3 sky = sp.a * max(tColor.Load(spPx).rgb - sp.rgb, 0.0f);\n"
++    "      mc = max(mc - sky * (1.0f - (keep && kw > 0.02f ? own_part(k1.r / kw, k0.rgb / kw) : own_part(aoVis, giCol))), 0.0f);\n"
++    "    }\n"
 +    "    uint lv_mem = min((dist < 25.0f ? 0u : dist < 50.0f ? 1u : dist < 100.0f ? 2u : 3u) + (g_rnd < 0.25f ? 1u : 0u), 3u);\n"
 +    "#if RT_TEX\n"
 +    "    mc /= hit_detail(at_mem, pixel_angle() * dist / sqrt(max(abs(dot(N_mem, V)), 0.1f)), obj_mem != 0u ? 1e4f : mem_cell(lv_mem));\n"
@@ -83779,6 +83891,7 @@ index 0000000..4b461b1
 +    "  float4 fxMore;     /* x = sun shadows at the picture's own size, z = no bounce light on what is near white */\n"
 +    "  float4 fxRest[18];\n"
 +    "  float4 fxFloor;    /* RSX_RT_FLOOR: y = how much the floor reflects, below 0: not ours */\n"
++    "  float4 fxOwn;      /* RSX_RT_OWN_LIGHT: x = 1 on, y = light of the sky that is always there, z = what the light from other surfaces counts */\n"
 +    "};\n"
 +    "Texture2D<float4> tColor  : register(t0);\n"
 +    "Texture2D<float>  tDepth  : register(t1);\n"
@@ -83889,6 +84002,12 @@ index 0000000..4b461b1
 +    "    return any(rest < -0.02f) ? float4(1, 0, 1, 1) : float4(max(rest, 0), 1);\n"
 +    "  }\n"
 +    "#endif\n"
++    "#if RT_FIX\n"
++    "  if (tuning.z > 20.5f) {   /* 21: the sky's light without any shade, 22: how much of the sky is seen, 23: the light other surfaces throw, 24: its share of the colour */\n"
++    "    float4 sp = split ? tSpS.Load(int3(i.pos.xy, 0)) : 0;\n"
++    "    return float4(tuning.z > 24.5f ? sp.rgb : tuning.z > 23.5f ? sp.aaa : tuning.z > 22.5f ? r0.rgb : tuning.z > 21.5f ? aoVis.xxx : sp.a * max(base.rgb - sp.rgb, 0), 1);\n"
++    "  }\n"
++    "#endif\n"
 +    "  if (tuning.z > 2.5f && tuning.z < 19.5f) return float4(r0.rgb, 1.0f);\n"
 +    "  if (tuning.z > 1.5f && tuning.z < 19.5f) return float4((r0.rgb + reflCol) * 1.2f, 1.0f);\n"
 +    "  if (tuning.z > 0.5f && tuning.z < 19.5f) return float4(sunVis * 0.25f, sunVis * 0.25f, sunVis * 0.25f, 1);\n"
@@ -83917,10 +84036,16 @@ index 0000000..4b461b1
 +    "    shTint = 1.0f;\n"
 +    "  }\n"
 +    "#endif\n"
++    "#if RT_FIX\n"
++    "  /* RSX_RT_OWN_LIGHT: the light of the sky as the rays see it, in place of all of it */\n"
++    "  float4 ownS = fxOwn.x > 0.5f && split ? tSpS.Load(int3(i.pos.xy, 0)) : 0;\n"
++    "  bool own = ownS.a > 0.001f;\n"
++    "  float3 ownSky = ownS.a * max(surface - ownS.rgb, 0);\n"
++    "#endif\n"
 +    "  float aoStr = tuning.x * (1.0f - 0.35f * smoothstep(0.65f, 1.30f, luma));\n"
 +    "  float aoFactor = lerp(1.0f, pow(saturate(aoVis), 1.35f), saturate(aoStr));\n"
 +    "#if RT_FIX\n"
-+    "  if (isWheel) aoFactor = 1.0f;\n"
++    "  if (isWheel || own) aoFactor = 1.0f;\n"
 +    "  float3 col = sunPart + (base.rgb - sunPart) * shTint * aoFactor;\n"
 +    "#else\n"
 +    "  float3 col = base.rgb * shTint * aoFactor;\n"
@@ -83932,7 +84057,11 @@ index 0000000..4b461b1
 +    "  float white = fxSky.w > 0.5f ? clamp(4.0f * dot(fxSky.rgb, float3(0.299f, 0.587f, 0.114f)), 0.25f, 1.0f) : 1.0f;\n"
 +    "  float glow = fxMore.z > 0.5f ? 1.0f - smoothstep(0.40f * white, 0.90f * white, max(surface.r, max(surface.g, surface.b))) : 1.0f;\n"
 +    "  if (tuning.z > 19.5f) { float m = max(surface.r, max(surface.g, surface.b)); return float4(m > 0.05f, m > 0.1f, m > 0.2f, 1); }\n"
-+    "  if (fxNear.w > 1.5f) col += surface * r0.rgb * (tuning.y * glow); else\n"
++    "  if (own) {\n"
++    "    float3 ref = max(lerp(dot(fxSky.rgb, float3(0.299f, 0.587f, 0.114f)).xxx, fxSky.rgb, 0.5f), 0.02f);\n"
++    "    col = max(col - ownSky, 0) + ownSky * (saturate(aoVis) + min(r0.rgb * fxOwn.z / ref, 3.0f) + fxOwn.y);\n"
++    "  }\n"
++    "  else if (fxNear.w > 1.5f) col += surface * r0.rgb * (tuning.y * glow); else\n"
 +    "#endif\n"
 +    "#if RT_FIX\n"
 +    "  col += (base.rgb + float3(0.04f, 0.04f, 0.04f)) * r0.rgb * (tuning.y * glow);\n"
@@ -85015,7 +85144,11 @@ index 0000000..4b461b1
 +    cb[340] = still ? 128.0f : denoise ? 32.0f : 24.0f; cb[341] = (float)still;
 +    /* RSX_RT_REACH (metres, 24; 0 as before): how far off a wall, a bridge or trees still take light from a place
 +     * outdoors, and throw their own colour on it. It was 5 to 9 m. */
-+    cb[342] = is_outdoor && dxr_ab('r') ? rt_env_float("RSX_RT_REACH", 24.0f, 0.0f, 200.0f) : 0.0f;
++    /* RSX_RT_OWN_LIGHT: RSX_RT_OWN_REACH metres (150), and RSX_RT_OWN_BOUNCE times what other surfaces throw (1). RSX_RT_OWN_LEAST: that
++     * much of the sky's light is always there, for tunnels whose lamps GT5 only has in the painted shade (0.03). */
++    const int own = split && ray_own_light() && is_outdoor;
++    if (own && !want_gi) cb[9] = 0.002f;   /* RT Shadows and Standard: the light of other surfaces is found too, and only counts in place of GT5's */
++    cb[342] = is_outdoor && dxr_ab('r') ? (own ? rt_env_float("RSX_RT_OWN_REACH", 150.0f, 0.0f, 1000.0f) : rt_env_float("RSX_RT_REACH", 24.0f, 0.0f, 200.0f)) : 0.0f;
 +    cb[343] = rt_env_float("RSX_RT_REACH_DARK", 0.30f, 0.0f, 1.0f);
 +    /* RSX_RT_REACH_NIGHT (0 to 1, 0; 1 as before): how much of that counts at night, when no light comes from the
 +     * sky that a wall could be in the way of. It made Route 5's tunnel up to a sixth darker. */
@@ -85089,6 +85222,7 @@ index 0000000..4b461b1
 +    s_ray_floor_was = FR->ray.floor_n == 2;
 +    const int own_floor = FR->ray.floor_own && FR->ray.floor_n == 2 && s_dxr.refl && s_dxr.refl_pso;
 +    cb[412] = FR->ray.floor_y; cb[413] = own_floor ? rt_env_float("RSX_RT_FLOOR_REFL", 1.0f, 0.0f, 5.0f) : -1.0f;
++    cb[416] = (float)own; cb[417] = rt_env_float("RSX_RT_OWN_LEAST", 0.03f, 0.0f, 1.0f); cb[418] = rt_env_float("RSX_RT_OWN_BOUNCE", 1.0f, 0.0f, 5.0f);
 +    cb[414] = rt_env_float("RSX_RT_FLOOR_SHADE", 0.90f, 0.0f, 1.0f); cb[415] = rt_env_float("RSX_RT_FLOOR_REACH", 2.0f, 0.2f, 10.0f);
 +    s_dxr.ab_of[par] = (u8)dxr_ab_turn();
 +    cb[331] = (float)(rt_env_int("RSX_RT_REFL_MASK", 255) & (car_only ? 0xFE : 0xFF) & (glass ? 0xFF : 0xBF));   /* 1: only what stands still is reflected */
@@ -87338,10 +87472,10 @@ index 0000000..9f3ac41
 +}
 diff --git a/libs/video/rsx_rt_split.h b/libs/video/rsx_rt_split.h
 new file mode 100644
-index 0000000..5119c56
+index 0000000..74334f0
 --- /dev/null
 +++ b/libs/video/rsx_rt_split.h
-@@ -0,0 +1,204 @@
+@@ -0,0 +1,393 @@
 +/* [rt] Splitting GT5's pixel programs (ray tracing, RSX_RT_SPLIT).
 + *
 + * A scene draw's program returns one finished colour. Ray tracing has to
@@ -87359,6 +87493,18 @@ index 0000000..5119c56
 + *      program has no cube, RT_SP_NONE (the clear) when no such draw wrote.
 + *      RT_SP_HEAD: a program with neither, lit by cars' headlights at night
 + *      (cubes on units 1 to 9, rsx_rt_headlight.h); s is then what those added.
++ *
++ * With `own` (RSX_RT_OWN_LIGHT) the program also runs without the sky's light, and s.a says which share of the
++ * colour (the sun's part not counted) that is: 0 = not known. The shade painted on the track and the cars, a
++ * number of the vertex in front of that light (the first colour's x, or its w in a program with a second one:
++ * scripts/diag/rt_ambient_coverage.py), is then left out: the rays find it. rsx_dyn[5].y says so per draw:
++ * 2 without that shade, 4 the share is wanted, 8 the draw replaces what is there.
++ *
++ * The track's programs have no cube and mostly no shadow lookup: one input (tc1 to tc3) holds the light painted on
++ * each corner, rgb what comes from the sun, with its shadows, and w how much of the sky's. Some multiply rgb by a
++ * texture with finer painted shadows, some by the sun's angle. rt_sp_track() finds it (scripts/diag/rt_track_light.py).
++ * With bit 16 (the rays make the sun's shadow in this frame; z and w are its direction's x and z) rgb becomes the
++ * sun's light with nothing in its way, and s gets it. Leaves and fences (alpha test) keep what is painted.
 + *
 + * All work that does not depend on the changed lookup is shared: the
 + * per-draw sRGB branches become selects, and the first run keeps what its
@@ -87397,12 +87543,130 @@ index 0000000..5119c56
 +    return NULL;
 +}
 +
++/* Where in [from, end) is "<reg>.<mask> = " with one of `want` in the mask? NULL: nowhere. */
++static char* rt_sp_writes(char* from, const char* end, const char* reg, const char* want)
++{
++    const size_t n = strlen(reg);
++    for (char* p = from; (p = strstr(p, reg)) != NULL && p < end; p += n) {
++        if (p[n] != '.') continue;
++        const char* m = p + n + 1;
++        const size_t ml = strspn(m, "xyzw");
++        if (!ml || strncmp(m + ml, " = ", 3)) continue;
++        for (size_t i = 0; i < ml; i++) if (strchr(want, m[i])) return p;
++    }
++    return NULL;
++}
++/* The start of the line that last wrote one of `want` of reg before `at`. */
++static char* rt_sp_last_write(char* from, char* at, const char* reg, const char* want)
++{
++    char *l = NULL, *p = from;
++    while ((p = rt_sp_writes(p, at, reg, want)) != NULL) { l = p; p++; }
++    while (l && l > from && l[-1] != '\n') l--;
++    return l;
++}
++static int rt_sp_line_has(const char* line, const char* what)
++{
++    const char* e = strchr(line, '\n'); const char* f = strstr(line, what);
++    return f && e && f < e;
++}
++/* A register's name at p ("h[3]", "r[12]"). */
++static int rt_sp_reg(const char* p, char out[8])
++{
++    if ((*p != 'h' && *p != 'r') || p[1] != '[') return 0;
++    const char* e = strchr(p, ']');
++    if (!e || e - p > 5) return 0;
++    memcpy(out, p, (size_t)(e + 1 - p)); out[e + 1 - p] = 0;
++    return 1;
++}
++/* The light painted on the track: rsx_sp_l() behind the line that takes it, rsx_sp_lm() behind the one that reads
++ * the texture with finer shadows. 0: no such program. 1: found. -1: no room. `body`: the program's first line.
++ * pos: has the place in the world and the eye ("-pos + eye"), which the sun's angle needs. */
++static int rt_sp_track(char* text, size_t cap, char* body, int* pos)
++{
++    char* stop = strstr(body, "\n}");
++    char in[96], eye[200] = "", ins[260];
++    if (!stop || strstr(body, "[loop]")) return 0;
++    *pos = 0;
++    for (char* p = body; (p = strstr(p, "(-((input.tc")) != NULL && p < stop; p++) {
++        static const char a[] = ").xyzw)) + ((fp_constants[";
++        const char u = p[12];
++        if (strncmp(p + 13, a, sizeof a - 1)) continue;
++        const char* k = p + 13 + sizeof a - 1; const char* ke = strchr(k, ']');
++        if (!ke || ke - k > 3 || strncmp(ke, "]).xyzw)", 8)) continue;
++        snprintf(eye, sizeof eye, "input.tc%c.xyz, fp_constants[%.*s].xyz", u, (int)(ke - k), k);
++        *pos = 1;
++        break;
++    }
++    for (int u = 1; u <= 8; u++) {
++        snprintf(in, sizeof in, "((input.tc%d).xyzw); ", u);
++        for (char* p = body; (p = strstr(p, in)) != NULL && p < stop; p++) {
++            char reg[8], use[40];
++            char* d = p + strlen(in);
++            if (!rt_sp_reg(d, reg) || strncmp(d + strlen(reg), ".xyzw = _v.xyzw;", 16)) continue;
++            char* nl = strchr(d, '\n');
++            if (!nl) return 0;
++            char* wend = rt_sp_writes(nl, stop, reg, "w");       /* the sky's part is read before this */
++            if (!wend) wend = stop; else { wend = strchr(wend, '\n'); if (!wend) wend = stop; }
++            snprintf(use, sizeof use, "(((%s).wwww) * ((fp_constants[", reg);
++            char* w = nl;
++            for (; (w = strstr(w, use)) != NULL && w < wend; w++) {      /* "w * the sky's colour + ((the sun's part" */
++                const char* ce = strchr(w + strlen(use), ']');
++                if (ce && !strncmp(ce, "]).", 3) && !strncmp(ce + 3 + strspn(ce + 3, "xyzw"), ") + ((", 6)) break;
++            }
++            if (!w || w >= wend) continue;
++            /* What rgb is multiplied by on the way: a texture (painted shadows), or the sun's angle. */
++            int angle = 0, used = 0; char* tex = NULL;
++            snprintf(use, sizeof use, "((%s).xyzw)", reg);
++            for (char* m = nl; (m = strstr(m, use)) != NULL && m < w; m++) {
++                char o[8]; const size_t ul = strlen(use);
++                char* after = m + ul;
++                used |= !strncmp(after, " * ((", 5) || !strncmp(m - 3, " * ", 3);
++                if (!strncmp(after, " * ((", 5)) { if (!rt_sp_reg(after + 5, o)) continue; }
++                else if (m - body > 24 && !strncmp(m - 3, " * ", 3)) {
++                    char* b = m - 3; while (b > body && b[-1] != '(' && *b != '\n') b--;      /* "((h[2]).xyzw) * " */
++                    if (!rt_sp_reg(b, o)) continue;
++                } else continue;
++                char* def = rt_sp_last_write(body, m, o, "x");
++                if (!def) continue;
++                if (strstr(def, ".Sample(") && rt_sp_line_has(def, ".Sample(")) { if (!rt_sp_line_has(def, "rsx_expand_tex")) tex = def; }
++                else if (rt_sp_line_has(def, "dot(")) angle = 1;
++                else if (rt_sp_line_has(def, "* ((fp_constants[")) {
++                    char* z = strstr(def, "((h["); char* z2 = strstr(def, "((r["); char zr[8];
++                    if (!z || (z2 && z2 < z)) z = z2;
++                    if (z && z < strchr(def, '\n') && rt_sp_reg(z + 2, zr)) {
++                        char* dz = rt_sp_last_write(body, def, zr, "x");
++                        if (dz && rt_sp_line_has(dz, "dot(")) angle = 1;
++                        else if (dz && rt_sp_line_has(dz, ".Sample(")) tex = dz;
++                    }
++                }
++                break;
++            }
++            if (!used) continue;
++            snprintf(ins, sizeof ins, " rsx_sp_l(%s, %s, %d);", reg, *pos ? eye : "0, 0", angle ? 2 : *pos);
++            /* The later place first: the earlier one stays where it is. */
++            char* tl = tex ? strchr(tex, '\n') : NULL;
++            char lm[40], tr[8] = "";
++            if (tl) {                                           /* the register that line writes */
++                char* q = strstr(tex, " = _v."); 
++                char* b = q; while (b && b > tex && b[-1] != ' ') b--;
++                if (!b || !rt_sp_reg(b, tr)) tl = NULL;
++                else snprintf(lm, sizeof lm, " rsx_sp_lm(%s);", tr);
++            }
++            if (tl && tl > nl && !rt_sp_insert(text, cap, tl, lm)) return -1;
++            if (!rt_sp_insert(text, cap, nl, ins)) return -1;
++            if (tl && tl < nl && !rt_sp_insert(text, cap, tl, lm)) return -1;
++            return 1;
++        }
++    }
++    return 0;
++}
++
 +/* The text as mv_wrap_hlsl() left it, with three more outputs after the
 + * vector at SV_TARGET<nrt>. clip: the colour target holds 0..1, so the sun's
 + * part is what it adds to the clipped colour. heads: also split what headlights add. 0: unexpected shape, text spoilt. */
-+static int rt_split_hlsl(char* hlsl, size_t cap, int nrt, int clip, int heads)
++static int rt_split_hlsl(char* hlsl, size_t cap, int nrt, int clip, int heads, int own)
 +{
-+    char t[2600];
++    char t[3600];
 +    char *p, *q;
 +    if (!strstr(hlsl, " rsx_mv_inner(PSInput input) {") || !(p = strstr(hlsl, "struct RsxMvOut {"))) return 0;
 +    const int one = strstr(hlsl, "float4 rsx_mv_inner(PSInput input) {") != NULL;
@@ -87481,9 +87745,60 @@ index 0000000..5119c56
 +        }
 +    }
 +
++    /* The sky's light: the cube on unit 11 times the painted shade, or the shade times a constant. */
++    int sky = 0, trk = 0, pos = 0;
++    if (own && (p = strstr(hlsl, " rsx_mv_inner(PSInput input) {")) != NULL) {
++        static const char col[] = "saturate(input.col0)";
++        const int cube11 = strstr(hlsl, "TextureCube rsx_tex11 ") != NULL;
++        const int two = strstr(p, "input.col1") != NULL;
++        int plain = sun && !cube11 && strstr(p, col) != NULL;   /* no sky cube: only when no more than x and y are used (y: how open a reflection is) */
++        for (q = p; plain && (q = strstr(q, col)) != NULL; q += sizeof col - 1) {
++            const char* e = strstr(q, " = _v."); const char* nl = strchr(q, '\n');
++            if (two || !e || !nl || e > nl) plain = 0;
++            else for (const char* c = e + 6; *c && *c != ';'; c++) if (*c != 'x' && *c != 'y') plain = 0;
++        }
++        for (q = p; cube11 && (q = strstr(q, "rsx_tex11.Sample")) != NULL; ) {
++            char* cl = strchr(q, '(');
++            if (!cl) return 0;
++            for (cl = rt_sp_arg_end(cl + 1); cl && *cl == ','; ) cl = rt_sp_arg_end(cl + 1);
++            if (!cl || !rt_sp_insert(hlsl, cap, cl + 1, " * rsx_sp_e)") || !rt_sp_insert(hlsl, cap, q, "(")) return 0;
++            q += 17;
++            sky = 1;
++        }
++        sky |= plain;
++        for (q = p; sky && (q = strstr(q, col)) != NULL; q += sizeof col + 11)
++            if (!rt_sp_insert(hlsl, cap, q + sizeof col - 1, ")") || !rt_sp_insert(hlsl, cap, q, "rsx_sp_c0(")) return 0;
++        if (!cube11 && (trk = rt_sp_track(hlsl, cap, p, &pos)) < 0) return 0;
++        sky |= trk;
++        while (p > hlsl && p[-1] != '\n') p--;
++        snprintf(t, sizeof t, "%sstatic float rsx_sp_a = 1, rsx_sp_e = 1;\n"
++                 "float4 rsx_sp_c0(float4 c) { if ((rsx_dyn[5].y & 2u) != 0u) c.%c = rsx_sp_a; return c; }\n",
++                 strstr(hlsl, "cbuffer RsxDyn") ? "" : "cbuffer RsxDyn : register(b6) { uint4 rsx_dyn[6]; };\n", two ? 'w' : 'x');
++        if (!rt_sp_insert(hlsl, cap, p, t)) return 0;
++        /* kind: 0 the sun's angle is not known, 1 from the place, 2 the program has it itself. What is painted stays
++         * where it is as bright as the sun makes it there: its shading is smooth, the angle is a whole triangle's. */
++        if (trk && !rt_sp_insert(hlsl, cap, p + strlen(t),
++            "bool rsx_sp_sunny() { return (rsx_dyn[5].y & 16u) != 0u && !(rsx_alphatest.x > 0.5); }\n"
++            "void rsx_sp_lm(inout float4 c) { if (rsx_sp_sunny()) c.rgb = 1; }\n"
++            "void rsx_sp_l(inout float4 c, float3 at, float3 eye, int kind) {\n"
++            " if (rsx_alphatest.x > 0.5) return;\n"
++            " if ((rsx_dyn[5].y & 2u) != 0u) c.w = rsx_sp_a;\n"
++            " if (!rsx_sp_sunny()) return;\n"
++            " if (kind == 2) c.rgb = 1;\n"
++            " else if (kind == 1) {\n"
++            "  float3 n = cross(ddx(at), ddy(at)), L = float3(asfloat(rsx_dyn[5].z), 0, asfloat(rsx_dyn[5].w)); L.y = sqrt(saturate(1 - dot(L, L)));\n"
++            "  n /= max(length(n), 1e-12); if (dot(n, eye - at) < 0) n = -n;\n"
++            "  float a = saturate(dot(n, L)), b = max(c.r, max(c.g, c.b));\n"
++            "  c.rgb = lerp(a.xxx, c.rgb, smoothstep(0.4, 0.8, b / max(a, 0.02)));\n"
++            " }\n"
++            " if (rsx_sp_m == 1) c.rgb = 0;\n"
++            "}\n")) return 0;
++        if ((p = strstr(hlsl, "uint4 rsx_dyn[5];")) != NULL) p[14] = '6';
++    }
++
 +    /* Texture reads: made by the first run only. Not with a loop, where one site reads more than once. */
 +    int reads = 0;
-+    if ((sun || cube || head) && (p = strstr(hlsl, " rsx_mv_inner(PSInput input) {")) && !strstr(p, "[loop]")) {
++    if ((sun || cube || head || sky) && (p = strstr(hlsl, " rsx_mv_inner(PSInput input) {")) && !strstr(p, "[loop]")) {
 +        char* stop;
 +        while ((stop = strstr(p, "\n}")) != NULL && (q = strstr(p, "rsx_tex")) != NULL && q < stop) {
 +            p = q + 7;
@@ -87526,12 +87841,20 @@ index 0000000..5119c56
 +    if (sun)
 +        n += snprintf(t + n, sizeof t - (size_t)n, " rsx_sp_n = 0; rsx_sp_m = 1;"
 +                      " o.s.rgb = max(%so.t0.rgb) - %s%s), 0);", c0, c0, in);
++    else if (trk)
++        n += snprintf(t + n, sizeof t - (size_t)n, " [branch] if ((rsx_dyn[5].y & 16u) != 0u) { rsx_sp_m = 1;"
++                      " o.s.rgb = max(%so.t0.rgb) - %s%s), 0); }", c0, c0, in);
 +    if (cube)
 +        n += snprintf(t + n, sizeof t - (size_t)n, " rsx_sp_n = 0; rsx_sp_m = 2; rsx_sp_c = 1;"
 +                      " o.w.rgb = max(%s - o.t0.rgb, 0); o.d = float4(rsx_sp_oct(rsx_sp_dir), 0, any(o.w.rgb > 0.002) ? 1 : 0);", in);
 +    if (head)
 +        n += snprintf(t + n, sizeof t - (size_t)n, " rsx_sp_n = 0; rsx_sp_m = 1; rsx_sp_h = 0;"
 +                      " o.s.rgb = max(%so.t0.rgb) - %s%s), 0); o.d.x = " RT_SP_HEAD ";", c0, c0, in);
++    if (own)
++        n += snprintf(t + n, sizeof t - (size_t)n, " if ((rsx_dyn[5].y & 8u) != 0u) o.s.a = 0;");
++    if (sky)
++        n += snprintf(t + n, sizeof t - (size_t)n, " [branch] if ((rsx_dyn[5].y & 4u) != 0u%s) { rsx_sp_n = 0; rsx_sp_m = 2; rsx_sp_c = 0; rsx_sp_h = 1; rsx_sp_a = rsx_sp_e = 0;"
++                      " float3 k = float3(0.299, 0.587, 0.114), c = %so.t0.rgb); o.s.a = clamp(dot(max(c - %s%s), 0), k) / max(dot(max(c - o.s.rgb, 0), k), 0.0001), 0.004, 1); }", trk ? " && !(rsx_alphatest.x > 0.5)" : "", c0, c0, in);
 +    if (n <= 0 || (size_t)n >= sizeof t || !rt_sp_insert(hlsl, cap, p + strlen(" o.mv = rsx_mv(input.position);"), t)) return 0;
 +    if (reads) {
 +        snprintf(t, sizeof t, "static float4 rsx_sp_t[%d];\n"

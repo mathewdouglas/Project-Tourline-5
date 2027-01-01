@@ -151,6 +151,7 @@ void rsx_d3d12_set_smoke_scale(int v);          /* 0 automatic, 1 to 4 */
 void rsx_d3d12_set_smaa(int on);                /* rsx_d3d12_backend.c */
 void rsx_d3d12_set_rt(int mode);                /* rsx_d3d12_backend.c */
 void rsx_d3d12_set_rt_quality(int quality);     /* rsx_d3d12_backend.c */
+void rsx_d3d12_set_rt_light(int own);
 int  rsx_d3d12_rt_status(char* buf, size_t n);  /* rsx_rt_dxr.h */
 void rsx_d3d12_set_fg_mode(int mode);           /* rsx_d3d12_backend.c */
 void rsx_d3d12_set_fg_backend(int which);
@@ -569,6 +570,14 @@ const std::vector<Item>& items()
           [](const UiSettings& s) { return s.rt_quality; },
           [](UiSettings& s, int v) { s.rt_quality = v; },
           [](int v) { rsx_d3d12_set_rt_quality(v); } },
+        { L"VIDEO", L"Ray tracing shadows and light",
+          L"Game and rays: the shade Gran Turismo 5 has painted on its tracks and cars stays, and the rays add to it. "
+          L"Rays only: that shade is left out, and every shadow and the light of the sky come from the rays, on the "
+          L"track only. Needs RT Shadows, RT Standard or RT Full. Shaders are built once more for it. Applies live.",
+          "RSX_RT_OWN_LIGHT", { {0, L"Game and rays"}, {1, L"Rays only"} },
+          [](const UiSettings& s) { return s.rt_light; },
+          [](UiSettings& s, int v) { s.rt_light = v; },
+          [](int v) { rsx_d3d12_set_rt_light(v); } },
         { L"VIDEO", L"Vsync",
           L"Synchronize presentation with the monitor's refresh. Off requests unsynchronized "
           L"presentation; other frame limits still apply.",

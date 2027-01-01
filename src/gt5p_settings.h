@@ -70,6 +70,7 @@ struct Gt5pSettings {
     int picture_pad = 0;            /* controller buttons for the same, 0 off (GT5P_PICTURE_PAD) */
     int pit_go_pad = 1 << 12;       /* controller buttons that end a pit stop's refuelling, 0 off (GT5P_PIT_GO_PAD) */
     int ai_driver_pad = 0;          /* controller buttons for the same, 0 off (GT5P_AI_DRIVER_PAD) */
+    int rt_light = 0;               /* with ray tracing on the track: 0 the game's painted shade and the rays', 1 only the rays' (RSX_RT_OWN_LIGHT) */
     int ray_tracing_key = 0x73;     /* keyboard VK that turns ray tracing off and on (default VK_F4; 0 off, GT5P_RT_KEY) */
     int ray_tracing_pad = 0;        /* controller buttons for the same, 0 off (GT5P_RT_PAD) */
     int ra_menu_key = 0;            /* keyboard VK that opens and closes the game's adjustments menu in a race, 0 off (GT5P_RA_KEY) */

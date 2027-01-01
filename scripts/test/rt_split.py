@@ -1,11 +1,12 @@
 """Splits dumped pixel programs as ray tracing does (rsx_rt_split.h) and compiles them.
 
-    .venv/Scripts/python scripts/test/rt_split.py <FP_HLSL_DUMP folder>... [--every N] [--runtime DIR]
+    .venv/Scripts/python scripts/test/rt_split.py <FP_HLSL_DUMP folder>... [--every N] [--runtime DIR] [--own]
 
 Builds the text transform into a small program, runs it on every different scene
 program of the dumps, compiles the plain and the split text with DXC, and reports
 what does not fit, what does not compile, and how many instructions and texture
-reads the split adds. The dumps come from the game: keep them out of git.
+reads the split adds. --own: as RSX_RT_OWN_LIGHT has them. Dumped programs without the
+motion vector (menus' settings) get it here, by the renderer's own function. The dumps come from the game: keep them out of git.
 """
 import argparse
 import os
@@ -22,14 +23,17 @@ ROOT = Path(__file__).resolve().parents[2]
 KITS = Path(r'C:\Program Files (x86)\Windows Kits\10\bin')
 C = '''#include "rsx_rt_split.h"
 #include <stdlib.h>
+#include "wrap.inc"
 int main(int n, char** v) {
+    const int own = atoi(v[1]);
     static char b[1 << 20];
     int bad = 0;
-    for (int i = 1; i < n; i++) {
+    for (int i = 2; i < n; i++) {
         FILE* f = fopen(v[i], "rb"); if (!f) return 2;
         b[fread(b, 1, sizeof b - 1, f)] = 0; fclose(f);
+        if (!strstr(b, "struct RsxMvOut")) { if (!mv_wrap_hlsl(b, sizeof b, 1)) { printf("%s\\n", v[i]); bad++; continue; } f = fopen(v[i], "wb"); fputs(b, f); fclose(f); }
         char* m = strstr(b, "float2 mv : SV_TARGET"); if (!m) { bad++; continue; }
-        if (!rt_split_hlsl(b, sizeof b, atoi(m + 21), 1, 1)) { printf("%s\\n", v[i]); bad++; continue; }
+        if (!rt_split_hlsl(b, sizeof b, atoi(m + 21), 1, 1, own)) { printf("%s\\n", v[i]); bad++; continue; }
         char o[600]; snprintf(o, sizeof o, "%s.split", v[i]);
         f = fopen(o, "wb"); fputs(b, f); fclose(f);
     }
@@ -44,6 +48,7 @@ def main():
     ap.add_argument('--every', type=int, default=1)
     ap.add_argument('--keep', type=Path, help='keep the texts here')
     ap.add_argument('--runtime', type=Path, default=Path(os.environ.get('PS3RECOMP_DIR') or ROOT / 'scratch' / 'runtime'))
+    ap.add_argument('--own', action='store_true')
     a = ap.parse_args()
     dxc = next(iter(sorted(KITS.glob('10.*/x64/dxc.exe'), reverse=True)), None)
     if not dxc:
@@ -51,14 +56,18 @@ def main():
     clang = shutil.which('clang-cl') or r'C:\Program Files\LLVM\bin\clang-cl.exe'
     texts = {}
     for d in a.dumps:
-        for f in sorted(d.glob('*.txt')):
+        for f in [*sorted(d.glob('*.txt')), *sorted(d.glob('*.hlsl'))]:
             s = f.read_bytes()
-            if b'struct RsxMvOut' in s and b' s : SV_TARGET' not in s:
+            if b'main(PSInput input)' in s and b' s : SV_TARGET' not in s and (b'struct RsxMvOut' in s or b'rsx_tex13.Sample' in s or b'rsx_tex11.Sample' in s
+                                                                                         or a.own and b').wwww) * ((fp_constants[' in s):
                 texts.setdefault(s, f.name)
     items = list(texts.items())[::a.every]
     with tempfile.TemporaryDirectory() as tmp:
         tmp = a.keep or Path(tmp)
         tmp.mkdir(exist_ok=True)
+        src = (a.runtime / 'libs' / 'video' / 'd3d12' / 'pipeline_lookup.inc').read_text(encoding='utf-8')
+        fn = re.search(r'^static int mv_wrap_hlsl.*?^}', src, re.S | re.M)[0]
+        (tmp / 'wrap.inc').write_text('#define MV_SENTINEL "30000.0"\n' + fn + '\n')
         (tmp / 't.c').write_text(C)
         subprocess.run([clang, '/nologo', '/W3', '/D_CRT_SECURE_NO_WARNINGS', f'/I{a.runtime / "libs" / "video"}',
                         't.c', '/Fe:t.exe'], cwd=tmp, check=True, stdout=subprocess.DEVNULL)
@@ -68,7 +77,7 @@ def main():
             names.append(f'{i}.hlsl')
         misfit = []
         for i in range(0, len(names), 400):
-            misfit += subprocess.run([tmp / 't.exe', *names[i:i + 400]], cwd=tmp, capture_output=True, text=True).stdout.split()
+            misfit += subprocess.run([tmp / 't.exe', '1' if a.own else '0', *names[i:i + 400]], cwd=tmp, capture_output=True, text=True).stdout.split()
 
         def comp(f):
             r = subprocess.run([dxc, '-nologo', '-HV', '2018', '-Gis', '-T', 'ps_6_0', '-E', 'main', f], cwd=tmp, capture_output=True, text=True)

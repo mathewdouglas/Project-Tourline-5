@@ -43,6 +43,8 @@ inline const std::vector<Group>& groups() {
              L"light and night lights; they need an RTX or RX 6000 card or newer.", PT5_INT(ray_tracing)},
             {L"Ray tracing quality", {{0, L"Performance"}, {1, L"Balanced"}, {2, L"Ultra"}},
              L"How finely shadows and reflections are traced.", PT5_INT(rt_quality)},
+            {L"Ray tracing light", {{0, L"Game and rays"}, {1, L"Rays only"}},
+             L"Rays only leaves out the shade the game painted on its tracks and cars: every shadow and the light of the sky are then traced.", PT5_INT(rt_light)},
             {L"HDR", kSwitch, L"The sun, lamps and reflections on paint shine brighter than white. Turn HDR on in Windows first.", PT5_BOOL(hdr), true},
             {L"Vsync", kSwitch, L"Shows each picture in step with the monitor, so it never tears.", PT5_BOOL(vsync), true},
             {L"Variable refresh", kSwitch, L"For a G-SYNC or FreeSync monitor: shows each picture as soon as it is ready. Takes the place of Vsync.", PT5_BOOL(vrr), true}}},

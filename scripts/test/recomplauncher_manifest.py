@@ -34,6 +34,7 @@ ACCEPTED = {
     ('performance', 'frame_cap'): {30, 60},                  # read_frame_cap()
     ('video', 'ray_tracing'): {'off', 'ao', 'full', 'rt_shadows', 'rt_standard', 'rt_full'},
     ('video', 'rt_quality'): {'performance', 'balanced', 'ultra'},
+    ('video', 'rt_light'): {'game', 'traced'},
     ('input', 'adaptive_triggers'): {False, True, 'responsive'},
     ('input', 'adaptive_trigger_strength'): {'low', 'medium', 'strong'},
     ('input', 'sdl_rumble'): {False, True, 'car'},
@@ -57,6 +58,7 @@ window = "windowed"
 msaa = 4
 ray_tracing = "off"
 rt_quality = "performance"
+rt_light = "game"
 vsync = true
 vrr = false
 shader_cache = true
