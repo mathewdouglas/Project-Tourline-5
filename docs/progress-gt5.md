@@ -16,7 +16,7 @@
 
   Played normally at Trial Mountain with 4 CPUs, two runs each: 51.7 and 51.0 against 50.9 and 50.6 FPS, pictures over 25 ms 889 and 908 against 973 and 985. Wakes of all threads with 8 CPUs: 33,400 against 43,400 a second. 02.11 has fewer such threads.
 - **Tested:** race, replay, pause, restart and menus on both engines looked at.
-- **Still to run:** `scripts/test/lwcond_pump_wake.py`, the real waits under load (no handler, signal or time limit may be lost). Written, not run yet; the build with #142's `RSX_RT_ALIAS_LAYOUT` is made but not played.
+- **Also tested:** `scripts/test/lwcond_pump_wake.py`, the real waits under load: all 6,266 pieces of work done, all 3,441 handlers delivered, the slowest after 2.6 ms (4.9 with `0`), a time limit still ends a wait. Still to play: a build that also has #142's `RSX_RT_ALIAS_LAYOUT`.
 - **Left alone:** `spurs-kernel` wakes 9,000 times a second, but mostly for real jobs, and costs 0.5%. The sound programs and the rest of the profile have no single large cost.
 
 **2027-01-02, `feature/0.9.2`, for 0.9.2: #142 (0.9.1 feedback), cars in the wrong colour in the car lists: a car's textures were taken for the last car's damage map (`RSX_RT_ALIAS_LAYOUT`).**
