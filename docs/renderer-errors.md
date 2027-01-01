@@ -49,6 +49,11 @@ Existing opt-in diagnostics remain available:
   and the last 16 submissions. `0` turns it off.
 - `RSX_DRED=1`: also breadcrumbs and a marker for each draw, so the draw that hung is
   named. Costs CPU time. `3`: breadcrumbs without the markers.
+  The launcher sets it by itself for the start after a graphics error, until a start
+  ends without one (`PT5_LAUNCHER_DRED=0`: never), so a second report names the draw.
+- A page fault also prints where the address is among the per-frame buffers. Shaders read
+  those by plain address, without limits: a fault just after the end of "raw vertices" is a
+  vertex number that is too high.
 
 Reports retain the existing privacy scrubber and exclude game files, saves,
 screenshots and shader code. A graphics error with reporting disabled is not

@@ -9,12 +9,17 @@ versions follow [SemVer](https://semver.org/).
 
 - **Problem reports with video:** with `F1` > System > Help > Record for a report turned on, `F8` also saves the last 10 seconds as a video, and the game's own replay of the race, so we can see what you saw. Nothing is sent anywhere: the ZIP stays on your PC until you attach it. The replay holds your driver name. (`GT5P_REPORT_VIDEO=0` and `GT5P_REPORT_REPLAY=0` leave them out)
 
+- **Each dial on its own (#145):** the round speedometer, the speed in numbers, the rev counter, the gear and warning lights, the pedals and the boost gauge can be moved, resized or hidden one by one, besides all together as before (`F1` > Race display > Part).
+- **Round or digital dials in every view (#145):** the game picks them by the view. Now you can choose one kind for all, also in the hood and chase views (`F1` > On screen > Speedometer and rev counter).
+
 ### Changed
 
+- **Race display, finer (#145):** parts move by single pixels and sizes change by 1% instead of 20 pixels and 10%. Hold the button to go faster; it stops by itself at the game's own place. (`GT5P_HUD_FINE=0` goes back)
 - **Turning ray tracing or the upscaler on or off no longer costs a slow race:** the shaders the game knows from your races are made for the new setting while you are in the menus, about 20 seconds for a few races (`RSX_PSO_VARIANTS=0` goes back).
 - **Faster crowded races with ray tracing:** the list of car and track parts that the rays can hit is made in half the time (`RSX_RT_LIST_OWN=0` goes back).
 - **Fewer small stutters with ray tracing:** the holes in leaves, fences and grilles are worked out about 45 times as fast. Before, each new texture of that kind took 6 ms or more of one picture (`RSX_RT_MASK_FAST=0` goes back).
 - **Less delay between the controller and the picture (`01.04`):** about 12 ms less at 60 FPS (101 instead of 113 ms from the button to the screen). A finished picture is shown at once instead of one refresh later, and the controller is read just before the game needs it. Not with ray tracing, Unlock FPS, the 30 FPS cap or four or fewer CPU threads, where only the second part applies, and it pauses by itself when pictures come unevenly. On `2.11` pictures are not shown early yet, because they came less evenly there; `GT5P_SHOW_EARLY=1` turns it on. (`GT5P_SHOW_EARLY=0` and `PAD_READ_LATE=0` go back)
+- **After a graphics error the next start writes down what the graphics card is drawing,** so that a second report shows where it stopped (#146). That start runs a little slower (`PT5_LAUNCHER_DRED=0` goes back).
 
 ### Fixed
 

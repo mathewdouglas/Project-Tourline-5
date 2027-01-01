@@ -281,7 +281,7 @@ bool known_key(std::string_view section, std::string_view key)
         {"game", "cockpit_fov_mode"}, {"game", "cockpit_fov_deg"}, {"game", "cockpit_fov_add"},
         {"game", "race_display_own"}, {"game", "race_display"},
         {"game", "seat_height"}, {"game", "seat_forward"}, {"game", "seat_side"}, {"game", "seat_tilt"},
-        {"game", "bloom_all_views"}, {"game", "analogue_dials"}, {"game", "chase_cam_car5"},
+        {"game", "bloom_all_views"}, {"game", "analogue_dials"}, {"game", "digital_dials"}, {"game", "chase_cam_car5"},
         {"game", "unlock_fps"}, {"game", "throttle_linearity"}, {"game", "unlock_event_rules"},
         {"game", "player_name"}, {"game", "language"}, {"game", "motion_blur"}, {"game", "depth_of_field"},
         {"audio", "output"},
@@ -718,6 +718,7 @@ void parse_into(const toml::table& tbl, Gt5pSettings& s)
     read_int_range(tbl["game"]["seat_tilt"], "game.seat_tilt", -15, 15, s.seat_tilt);
     read_bool(tbl["game"]["bloom_all_views"], "game.bloom_all_views", s.bloom_all_views);
     read_bool(tbl["game"]["analogue_dials"], "game.analogue_dials", s.analogue_dials);
+    read_bool(tbl["game"]["digital_dials"], "game.digital_dials", s.digital_dials);
     read_bool(tbl["game"]["chase_cam_car5"], "game.chase_cam_car5", s.chase_cam_car5);
     read_bool(tbl["game"]["unlock_fps"], "game.unlock_fps", s.unlock_fps);
     read_bool(tbl["game"]["throttle_linearity"], "game.throttle_linearity", s.throttle_linearity);
@@ -920,6 +921,7 @@ void apply_env(const Gt5pSettings& s)
     if (s.seat_tilt) { snprintf(buf, sizeof buf, "%d", s.seat_tilt); set_default_env("GT5P_SEAT_TILT", buf); }
     if (s.bloom_all_views) set_default_env("GT5_PATCH_ENABLE_BLOOM_AND_LENS_FLARES_IN_ALL_CAMERAS", "1");
     if (s.analogue_dials) set_default_env("GT5_PATCH_ANALOGUE_DIALS_IN_ALL_CAMERAS", "1");
+    if (s.digital_dials) set_default_env("GT5_PATCH_DIGITAL_DIALS_IN_ALL_CAMERAS", "1");
     if (s.chase_cam_car5) set_default_env("GT5_PATCH_CHASE_CAMERA_CAR5_FOV_AND_PITCH", "1");
     if (s.unlock_fps) set_default_env("GT5_PATCH_UNLOCK_FPS", "1");
     if (s.throttle_linearity) set_default_env("GT5_PATCH_ACCURATE_THROTTLE_LINEARITY", "1");
@@ -1144,6 +1146,7 @@ void reflect_env(Gt5pSettings& s)
     }
     { const char* e = getenv("GT5_PATCH_ENABLE_BLOOM_AND_LENS_FLARES_IN_ALL_CAMERAS"); s.bloom_all_views = e && e[0] && e[0] != '0'; }
     { const char* e = getenv("GT5_PATCH_ANALOGUE_DIALS_IN_ALL_CAMERAS"); s.analogue_dials = e && e[0] && e[0] != '0'; }
+    { const char* e = getenv("GT5_PATCH_DIGITAL_DIALS_IN_ALL_CAMERAS"); s.digital_dials = e && e[0] && e[0] != '0'; }
     { const char* e = getenv("GT5_PATCH_CHASE_CAMERA_CAR5_FOV_AND_PITCH"); s.chase_cam_car5 = e && e[0] && e[0] != '0'; }
     { const char* e = getenv("GT5_PATCH_UNLOCK_FPS"); s.unlock_fps = e && e[0] && e[0] != '0'; }
     { const char* e = getenv("GT5_PATCH_ACCURATE_THROTTLE_LINEARITY"); s.throttle_linearity = e && e[0] && e[0] != '0'; }
@@ -1493,6 +1496,9 @@ bool gt5p_settings_save(const Gt5pSettings& s, const std::string& path)
          "# Analogue dials in every view (RPCS3 patch). Applies live.\n"
          "# [GT5_PATCH_ANALOGUE_DIALS_IN_ALL_CAMERAS]\n"
          "analogue_dials = " << (s.analogue_dials ? "true" : "false") << "\n"
+         "# Digital dials in every view; wins over analogue_dials. Applies live.\n"
+         "# [GT5_PATCH_DIGITAL_DIALS_IN_ALL_CAMERAS]\n"
+         "digital_dials = " << (s.digital_dials ? "true" : "false") << "\n"
          "# Chase view with CAR5's field of view and pitch (RPCS3 patch). Applies from the\n"
          "# next race. [GT5_PATCH_CHASE_CAMERA_CAR5_FOV_AND_PITCH]\n"
          "chase_cam_car5 = " << (s.chase_cam_car5 ? "true" : "false") << "\n"

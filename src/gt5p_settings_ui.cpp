@@ -216,6 +216,7 @@ struct Item {
 /* Whether an item is overridden by variable `name`. Some items have no
  * variable (env is nullptr): never pass it to strcmp (issue #17, the DEBUG
  * page crashed on open in 0.1.6). */
+bool many_choices(const Item& it) { return (int)it.choices.size() > Gt5pFineStep::kMany; }
 bool env_is(const Item& it, const char* name) { return it.env && !strcmp(it.env, name); }
 
 /* Items the launcher owns: the game version and the mod. Never in the TOML;
@@ -451,10 +452,23 @@ std::vector<Choice> hud_part_choices() {
     for (int i = 0; i < GT5P_HUD_PARTS; i++) c.push_back({ i, kGt5pHudNames[i].label });
     return c;
 }
+/* GT5P_HUD_FINE=0: steps of 20 pixels and about 10%, as in 0.9.0. Else every pixel and percent (gt5p_fine_step.h). */
+bool hud_fine() { static const bool on = [] { const char* e = getenv("GT5P_HUD_FINE"); return !e || e[0] != '0'; }(); return on; }
+std::vector<Choice> hud_size_choices() {
+    static std::vector<std::wstring*> words;
+    std::vector<Choice> c;
+    for (int v = 25; v <= 300; v++) {
+        if (!hud_fine() && v != 25 && (v > 150 ? v % 50 && v != 175 : v % 10 || v == 30)) continue;
+        words.push_back(new std::wstring(v == 100 ? L"The game's" : std::to_wstring(v) + L"%"));
+        c.push_back({ v, words.back()->c_str() });
+    }
+    return c;
+}
 std::vector<Choice> hud_move_choices(int most, const wchar_t* less, const wchar_t* more) {
     static std::vector<std::wstring*> words;             /* the choices point into these */
     std::vector<Choice> c;
-    for (int v = -most; v <= most; v += 20) {
+    const int by = hud_fine() ? 1 : 20;
+    for (int v = -most; v <= most; v += by) {
         words.push_back(new std::wstring(v ? std::to_wstring(v < 0 ? -v : v) + L" " + (v < 0 ? less : more) : L"The game's"));
         c.push_back({ v, words.back()->c_str() });
     }
@@ -1144,7 +1158,7 @@ const std::vector<Item>& items()
           [](UiSettings& s, int v) { s.race_display_own = v != 0; },
           [](int) { hud_apply(); } },
         { L"RACE DISPLAY", L"Part",
-          L"The part of the race display that the settings below are for. The map of the whole track is a second map: turn it on before a race.",
+          L"The part of the race display that the settings below are for. The dials can be moved all together and one by one. The map of the whole track is a second map: turn it on before a race.",
           "GT5P_HUD", hud_part_choices(),
           [](const UiSettings& s) { return s.hud_part; },
           [](UiSettings& s, int v) { s.hud_part = v; },
@@ -1168,8 +1182,8 @@ const std::vector<Item>& items()
           [](UiSettings& s, int v) { hud_set(s, [&](GT5PHudPart& p) { p.y = v; }); },
           [](int) { hud_apply(); } },
         { L"RACE DISPLAY", L"Size",
-          L"Makes the chosen part larger or smaller. It grows from the edge of the picture it sits at.",
-          "GT5P_HUD", { {25, L"25%"}, {40, L"40%"}, {50, L"50%"}, {60, L"60%"}, {70, L"70%"}, {80, L"80%"}, {90, L"90%"}, {100, L"The game's"}, {110, L"110%"}, {120, L"120%"}, {130, L"130%"}, {140, L"140%"}, {150, L"150%"}, {175, L"175%"}, {200, L"200%"}, {250, L"250%"}, {300, L"300%"} },
+          L"Makes the chosen part larger or smaller. It grows from the edge of the picture it sits at, a single dial from its middle.",
+          "GT5P_HUD", hud_size_choices(),
           [](const UiSettings& s) { return hud_of(s).size; },
           [](UiSettings& s, int v) { hud_set(s, [&](GT5PHudPart& p) { p.size = v; }); },
           [](int) { hud_apply(); } },
@@ -1209,12 +1223,12 @@ const std::vector<Item>& items()
           [](const UiSettings& s) { return s.bloom_all_views ? 1 : 0; },
           [](UiSettings& s, int v) { s.bloom_all_views = v != 0; },
           [](int v) { g_gt5_patch_enable_bloom_and_lens_flares_in_all_cameras = v != 0; } },
-        { L"PATCHES", L"Analogue dials in every view",
-          L"Shows the round speedometer and rev counter in every view that has the race display. RPCS3 patch. Applies live.",
-          "GT5_PATCH_ANALOGUE_DIALS_IN_ALL_CAMERAS", kOnOff,
-          [](const UiSettings& s) { return s.analogue_dials ? 1 : 0; },
-          [](UiSettings& s, int v) { s.analogue_dials = v != 0; },
-          [](int v) { g_gt5_patch_analogue_dials_in_all_cameras = v != 0; } },
+        { L"PATCHES", L"Dials in every view",
+          L"The game shows the round speedometer and rev counter in some views and digital ones in others. Choose one of them for every view that has the race display. Applies live.",
+          "GT5_PATCH_ANALOGUE_DIALS_IN_ALL_CAMERAS", { {0, L"The game's"}, {1, L"Round"}, {2, L"Digital"} },
+          [](const UiSettings& s) { return s.digital_dials ? 2 : s.analogue_dials ? 1 : 0; },
+          [](UiSettings& s, int v) { s.analogue_dials = v == 1; s.digital_dials = v == 2; },
+          [](int v) { g_gt5_patch_analogue_dials_in_all_cameras = v == 1; g_gt5_patch_digital_dials_in_all_cameras = v == 2; } },
         { L"PATCHES", L"Chase view of CAR5",
           L"Gives the chase view the field of view and tilt of the game's CAR5 preset: lower and closer to the road. RPCS3 patch. Applies from the next race.",
           "GT5_PATCH_CHASE_CAMERA_CAR5_FOV_AND_PITCH", kOnOff,
@@ -1537,6 +1551,14 @@ int choice_index(const Item& it)
     return 0;
 }
 
+int usual_index(const Item& it)
+{
+    static const UiSettings def;
+    const int v = it.get(def);
+    for (int i = 0; i < (int)it.choices.size(); i++) if (it.choices[i].value == v) return i;
+    return 0;
+}
+
 std::wstring widen(const std::string& s)
 {
     int n = MultiByteToWideChar(CP_UTF8, 0, s.c_str(), -1, nullptr, 0);
@@ -1703,8 +1725,14 @@ void change(int id, int dir)
     if (id == kRowDefaults) { if (wheel_map_page()) reset_wheel_map(); else reset_keys(); return; }
     const Item& it = items()[id];
     if (it.key >= 0 || it.wmap >= 0 || it.text || it.choices.empty()) return;
-    const int n = (int)it.choices.size();
-    set_value(id, it.choices[(choice_index(it) + dir + n) % n].value);
+    const int n = (int)it.choices.size(), now = choice_index(it);
+    if (many_choices(it)) {
+        static Gt5pFineStep fine;
+        const int to = fine.go(id, now, usual_index(it), n, dir, GetTickCount64());
+        if (to != now) set_value(id, it.choices[to].value);
+        return;
+    }
+    set_value(id, it.choices[(now + dir + n) % n].value);
 }
 
 /* Store an item's new value, apply it when it can be live, and say so. */
@@ -2328,6 +2356,15 @@ void drop_button(HDC dc, int x, int y, bool sel)
  * pale blue gradient, a dash before the current value. Placed so the
  * current value sits on the value box. */
 const int kDropItemH = 29;
+/* A list with more entries than fit shows those around the highlighted one: `n` becomes how many, returned is the first. */
+int drop_window(int& n)
+{
+    const int all = n, fit = (kRule2 - kRule1) / kDropItemH;
+    if (all <= fit) return 0;
+    n = fit;
+    const int first = s_drop_sel - fit / 2;
+    return first < 0 ? 0 : first > all - fit ? all - fit : first;
+}
 int drop_top(int row_y, int cur, int n)
 {
     int y = row_y - 2 - cur * kDropItemH;
@@ -2338,19 +2375,20 @@ int drop_top(int row_y, int cur, int n)
 void drop_list(HDC dc, const Item& it, int row_y)
 {
     static HFONT f = font(16, FW_NORMAL);
-    const int n = (int)it.choices.size(), cur = choice_index(it);
-    const int y0 = drop_top(row_y, cur, n);
+    const int cur = choice_index(it);
+    int n = (int)it.choices.size();
+    const int first = drop_window(n), y0 = drop_top(row_y, cur - first, n);
     const int x0 = kFieldX, x1 = kFieldX + kFieldW;
     fill(dc, x0 + 3, y0 + 3, x1 + 3, y0 + n * kDropItemH + 3, grey(14));   /* shadow */
     for (int i = 0; i < n; i++) {
         const int y = y0 + i * kDropItemH;
-        if (i == s_drop_sel)
+        if (first + i == s_drop_sel)
             vgrad(dc, x0, y, x1, y + kDropItemH, [](double t) {
                 return RGB(lerp(154, 222, t), lerp(181, 244, t), lerp(206, 250, t)); });
         else fill(dc, x0, y, x1, y + kDropItemH, grey(204));
         fill(dc, x0, y + kDropItemH - 1, x1, y + kDropItemH, grey(127));
-        if (i == cur) fill(dc, x0 + 11, y + kDropItemH / 2, x0 + 18, y + kDropItemH / 2 + 2, grey(115));
-        text_in(dc, f, x0 + 26, y, x1 - 8, y + kDropItemH - 2, grey(51), it.choices[i].label, DT_LEFT);
+        if (first + i == cur) fill(dc, x0 + 11, y + kDropItemH / 2, x0 + 18, y + kDropItemH / 2 + 2, grey(115));
+        text_in(dc, f, x0 + 26, y, x1 - 8, y + kDropItemH - 2, grey(51), it.choices[first + i].label, DT_LEFT);
     }
 }
 
@@ -2545,8 +2583,9 @@ void paint(HDC dc)
     if (drop_row >= 0) {
         const Item& it = items()[r[drop_row]];
         drop_list(dc, it, sl[drop_row].y);
-        const int y0 = drop_top(sl[drop_row].y, choice_index(it), (int)it.choices.size());
-        cursor(dc, kFieldX + kFieldW - 64, y0 + s_drop_sel * kDropItemH + kDropItemH / 2);
+        int n = (int)it.choices.size();
+        const int first = drop_window(n), y0 = drop_top(sl[drop_row].y, choice_index(it) - first, n);
+        cursor(dc, kFieldX + kFieldW - 64, y0 + (s_drop_sel - first) * kDropItemH + kDropItemH / 2);
     }
 }
 
@@ -2581,9 +2620,10 @@ void click(int mx, int my)
     if (s_drop) {
         if (s_sel >= 0 && s_sel < (int)r.size() && r[s_sel] >= 0) {
             const Item& it = items()[r[s_sel]];
-            const int n = (int)it.choices.size(), y0 = drop_top(sl[s_sel].y, choice_index(it), n);
+            int n = (int)it.choices.size();
+            const int first = drop_window(n), y0 = drop_top(sl[s_sel].y, choice_index(it) - first, n);
             if (mx >= kFieldX && mx < kFieldX + kFieldW && my >= y0 && my < y0 + n * kDropItemH) {
-                s_drop_sel = (my - y0) / kDropItemH;
+                s_drop_sel = first + (my - y0) / kDropItemH;
                 drop_pick();
                 return;
             }
@@ -3611,7 +3651,9 @@ void move_sel(int d)
     if (s_drop) {
         const std::vector<int> r = rows();
         const int n = (int)items()[r[s_sel]].choices.size();
-        s_drop_sel = (s_drop_sel + d + n) % n;
+        static Gt5pFineStep fine;
+        const Item& it = items()[r[s_sel]];
+        s_drop_sel = many_choices(it) ? fine.go(r[s_sel], s_drop_sel, usual_index(it), n, d, GetTickCount64()) : (s_drop_sel + d + n) % n;
         return;
     }
     const std::vector<int> r = rows();

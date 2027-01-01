@@ -73,7 +73,7 @@ void swap_text(std::wstring& s, const wchar_t* from, const wchar_t* to)
 }
 
 /* An item's choices in Modern's words. */
-std::vector<std::wstring> modern_choices(const Item& it, const gt5p_menu::Place& p)
+std::vector<std::wstring> modern_choices(const Item& it, const gt5p_menu::Place& p, int now, int usual)
 {
     std::vector<std::wstring> v;
     if (p.choices) {
@@ -86,8 +86,9 @@ std::vector<std::wstring> modern_choices(const Item& it, const gt5p_menu::Place&
         if (v.size() == it.choices.size()) return v;
         v.clear();
     }
-    for (const Choice& c : it.choices) {
-        std::wstring s = c.label;
+    const int n = (int)it.choices.size(), some[] = { 0, now, usual, n - 1 };
+    for (int i = 0; i < (many_choices(it) ? 4 : n); i++) {       /* of hundreds only what the page shows: it asks every picture */
+        std::wstring s = it.choices[many_choices(it) ? some[i] : i].label;
         swap_text(s, L" (Default)", L"");
         if (s == L"Auto") s = L"Automatic";
         else if (s == L"The game's" || s == L"Game default") s = L"As the game";
@@ -180,7 +181,8 @@ gt5p_menu::Row modern_row(const ModernPlace& e)
         r.kind = Kind::onoff; r.on = now == L"On" || now == L"Yes"; r.verb = r.on ? L"Turn off" : L"Turn on";
         if (group == L"Wheel") r.value = L"wheel";
     } else {
-        r.verb = L"Next choice"; r.choices = modern_choices(it, p);
+        r.verb = L"Next choice"; r.choices = modern_choices(it, p, r.at, r.def);
+        if (many_choices(it)) r.many = n;
         static const wchar_t* const scales[] = { L"Trigger dead zone", L"Wheel rotation", L"Minimum force", L"Chase cam damper", L"Chase cam max angle", L"Shadow distance", L"Paper white" };
         r.slider = n > 7 && wcscmp(it.section, L"HOTKEYS") && wcscmp(it.section, L"GAME");
         for (const wchar_t* s : scales) r.slider |= !wcscmp(it.label, s);

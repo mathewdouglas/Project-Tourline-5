@@ -92,7 +92,7 @@ int main(int argc, char** argv) {
     std::string todo; { std::ifstream f(getenv("T_PLAN")); for (int i = 0; std::getline(f, todo) && i < n; ++i) todo.clear(); }
     auto v = [](const char* k) { return std::string(getenv(k) ? getenv(k) : "-"); };
     std::ofstream(runs, std::ios::app) << v("GT5P_GAME_VERSION") << " rt=" << v("RSX_RT") << " fg=" << v("RSX_FG") << " aa=" << v("RSX_AA") << " mod=" << v("GT5P_MOD_ACTIVE")
-        << " overlay=" << (getenv("PS3_FS_OVERLAY") ? 1 : 0) << " args=" << argc << "\n";
+        << " overlay=" << (getenv("PS3_FS_OVERLAY") ? 1 : 0) << " args=" << argc << " dred=" << v("RSX_DRED") << "\n";
     Sleep(500);
     HWND h = CreateWindowExW(0, L"STATIC", L"stand-in game", WS_OVERLAPPEDWINDOW | WS_VISIBLE, 0, 0, 300, 200, nullptr, nullptr, nullptr, nullptr);
     const int hold = getenv("T_HOLD") ? atoi(getenv("T_HOLD")) : 10;
@@ -102,6 +102,7 @@ int main(int argc, char** argv) {
         fprintf(stderr, "[milestone] RaceStart\n\n[GT5P] ACCESS VIOLATION: read at host 0x10 (thread 5)\n[GT5P]   faulting module: gt5.exe+0x1234\n");
         fflush(stderr); ExitProcess(0xC0000005);
     }
+    if (todo == "gfx") { fprintf(stderr, "[renderer-fatal] frame 562 Present failed: hr=0x887A0005\n"); fflush(stderr); ExitProcess(0x50543547); }
     if (todo == "freeze") { fprintf(stderr, "[milestone] RaceStart\n[stall] no present for 3001 ms after 900 presents\n[stall] no present for 11007 ms after 900 presents\n"); return 0; }
     if (todo.rfind("exit ", 0) == 0) { fprintf(stderr, "fatal: something went wrong\n"); return atoi(todo.c_str() + 5); }
     return 0;
@@ -301,7 +302,7 @@ ini = lambda text: (home / 'selection.ini').write_text(f'[game]\ntarget={text}\n
 logged = lambda: opened.read_text(encoding='utf-8').splitlines() if opened.exists() else []
 
 if PART == 'play':
-    configured('104', '01.04'); plan.write_text('ok\ncrash\nok\nfreeze\ncrash\nexit 3\nok\nok\nok\ncrash\nok\n')
+    configured('104', '01.04'); plan.write_text('ok\ncrash\nok\nfreeze\ncrash\nexit 3\nok\nok\nok\ncrash\nok\ngfx\ngfx\nok\nok\ngfx\nok\n')
     l = Launcher(); s = l.on('play'); assert s['row'] == '0' and s['status'].startswith('Ready'), s
     l.press('enter'); l.until('starting', lambda s: 'start' in s); l.gone()
     assert l.p.poll() is None, 'the launcher waits for the game without a window'
@@ -335,6 +336,13 @@ if PART == 'play':
     l = Launcher(RL_SESSION='x'); s = l.on('crash'); assert s['rows'][-2] == 'Close', s; l.press('esc'); l.end(1)
     l = Launcher(PT5_LAUNCHER_UI='0'); l.end(0); assert len(runs()) == 11 and not state_file.exists()
     print('PASS: a crash shows the page under RecompLauncher too; PT5_LAUNCHER_UI=0 starts as before')
+    for more, want in (({}, '-'), ({}, '1'), ({}, '1'), ({}, '-'), ({}, '-'), ({'PT5_LAUNCHER_DRED': '0'}, '-')):   # gfx, gfx, ok, ok, gfx, ok
+        bad = plan.read_text().splitlines()[len(runs())] == 'gfx'
+        l = Launcher(RL_SESSION='x', **more)
+        if bad: s = l.on('crash'); assert s['title'] == 'Graphics rendering stopped', s; l.press('esc'); l.end(1)
+        else: l.end(0)
+        assert runs()[-1].endswith(f'dred={want}'), (want, runs()[-1])
+    print('PASS: the start after a graphics error keeps notes of what the card draws, until one goes well')
 
 if PART == 'setup':
     l = Launcher(pad=True); s = l.on('setup'); assert s['rows'][0] == 'Your disc [Choose]' and not any(r.startswith('Preset') for r in s['rows']), s

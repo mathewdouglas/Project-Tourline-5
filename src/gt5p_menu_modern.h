@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <functional>
 #include "rsx_stage.h"
+#include "gt5p_fine_step.h"
 
 namespace gt5p_menu {
 using namespace ui;
@@ -22,6 +23,9 @@ struct Row {
     std::wstring value;                    /* a key's name, typed text, or what to show instead of the choice */
     std::vector<std::wstring> choices;
     int at = 0, def = 0;                   /* chosen; as the game or the port sets it */
+    int many = 0;                          /* hundreds of choices, a slider: how many; `choices` are then the first, the chosen, the usual and the last */
+    int count() const { return many ? many : (int)choices.size(); }
+    std::wstring chosen() const { const int k = many ? 1 : at; return k < (int)choices.size() ? choices[k] : L""; }
     bool on = false, slider = false, cell = false, unset = false, waiting = false, see = false;
     bool restart = false, changed = false; /* counts after a restart; was changed since the start */
     char load = 0;
@@ -136,9 +140,14 @@ struct Menu {
     }
     void step(int i, const Row& r, int d) {
         if (r.kind == Kind::onoff) host.act(i);
-        else if (r.kind == Kind::list && !r.choices.empty()) { const int n = (int)r.choices.size(); host.choose(i, (r.at + d + n) % n); }
+        else if (r.kind == Kind::list && !r.choices.empty()) {
+            const int n = r.count();
+            if (!r.many) host.choose(i, (r.at + d + n) % n);
+            else if (const int to = fine.go(page * 10000 + group_now() * 100 + i, r.at, r.def, n, d, GetTickCount64()); to != r.at) host.choose(i, to);
+        }
         dirty = true;
     }
+    Gt5pFineStep fine;
     void next_page(int d) { const int n = (int)host.pages.size(); page = (page + d + n) % n; }
     void next_group(int d) { const int n = groups(); if (n > 1) group[page] = (group_now() + d + n) % n; }
 
@@ -164,8 +173,9 @@ struct Menu {
     void release() { grab = false; }
     void drag() {
         const int n = track_n - 1; if (n < 1) return;
-        const int to = (int)std::lround(std::clamp((mouse_x - track.x) / track.w, 0.f, 1.f) * n);
+        int to = (int)std::lround(std::clamp((mouse_x - track.x) / track.w, 0.f, 1.f) * n);
         const auto R = rows();
+        if (track_row < (int)R.size() && R[track_row].many && std::abs(to - R[track_row].def) <= n / 200) to = R[track_row].def;   /* the usual value is easy to hit */
         if (track_row < (int)R.size() && R[track_row].at != to) { host.choose(track_row, to); dirty = true; }
     }
     void wheel(float notches) { if (view != View::menu) return; scroll_free = true; scroll_to -= notches * 100; dirty = true; }
@@ -221,8 +231,8 @@ struct Menu {
     }
     /* A row's value with its arrows, ending at right. Returns how far to the left it goes. */
     float value(const Row& r, int i, float right, float cy, bool chosen, bool live) {
-        const std::wstring& t = r.value.empty() && r.at < (int)r.choices.size() ? r.choices[r.at] : r.value;
-        const int n = (int)r.choices.size();
+        const std::wstring t = r.value.empty() ? r.chosen() : r.value;
+        const int n = r.count();
         const float vr = right - 20, w = c.width(t, kVal);
         const Color ink = !r.needs.empty() ? kOff : chosen ? kInk : hex(0xcfd1d4);
         const bool marks = chosen && (r.slider || n <= 10);
@@ -294,7 +304,7 @@ struct Menu {
         }
         if (!r.state.empty()) lines.push_back({r.state, kDim});
         if (!note.empty() && note_key == where()) lines.push_back({note, kAmber});
-        const int n = r.kind == Kind::list ? (int)r.choices.size() : 0;
+        const int n = r.kind == Kind::list ? r.count() : 0;
         float widest = 0; for (const auto& ch : r.choices) widest = std::max(widest, c.width(ch, kText));
         const int cols = r.slider || n <= 5 ? 1 : n > 10 && widest < w / 3 - 24 ? 3 : widest < w / 2 - 40 ? 2 : 1;
         const float line = cols == 3 ? 26.f : 30.f;
@@ -315,7 +325,7 @@ struct Menu {
         for (const auto& l : lines) { c.paragraph(l.first, kSmallest, kEdge, y + 7, w, l.second); y += 7 + c.height(l.first, kSmallest, w); }
         if (r.slider) {
             y += 18;
-            c.text(r.at < n ? r.choices[r.at] : L"", kNumber, kEdge, y + 16, kInk); y += 40;
+            c.text(r.chosen(), kNumber, kEdge, y + 16, kInk); y += 40;
             const Rect t{kEdge, y, w, 20}; const float k = n > 1 ? (float)r.at / (n - 1) : 0, d = n > 1 ? (float)r.def / (n - 1) : 0;
             auto [it, first] = knobs.try_emplace(key + L"track", k); if (!first) go_to(it->second, k, .035f);
             c.fill({t.x, t.y + 8.5f, t.w, 3}, white(.2f), 1.5f); c.fill({t.x, t.y + 8.5f, t.w * it->second, 3}, kInk, 1.5f);

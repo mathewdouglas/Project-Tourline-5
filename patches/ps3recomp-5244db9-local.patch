@@ -59493,10 +59493,10 @@ index 0000000..9d92c23
 +}
 diff --git a/libs/video/d3d12/window_device.inc b/libs/video/d3d12/window_device.inc
 new file mode 100644
-index 0000000..ebf5019
+index 0000000..db94086
 --- /dev/null
 +++ b/libs/video/d3d12/window_device.inc
-@@ -0,0 +1,2047 @@
+@@ -0,0 +1,2067 @@
 +/* Part of rsx_d3d12_backend.c: the window, device and queue, frame resources and their waits, the start of a frame. */
 +
 +/* ---------------------------------------------------------------------------
@@ -59829,6 +59829,25 @@ index 0000000..ebf5019
 +    s_dred_sub[k].mk0 = mk_from; s_dred_sub[k].mk1 = mk_from = s_dred_mk_n;
 +}
 +
++/* Where an address is among the per-frame buffers the shaders read by plain address: the GPU checks no limits there, so a
++ * read past the end of one faults at an address that belongs to nothing (#146). */
++static void dred_near(unsigned long long va)
++{
++    const struct { const char* name; ID3D12Resource *up, *gpu; } b[] = {
++        { "vertices", s_d3d.vp_vb, s_vb_gpu }, { "indices", s_vp_ib, s_ib_gpu }, { "constants", s_d3d.vp_cb, s_cb_gpu },
++        { "pixel constants", s_d3d.vp_fpcb, s_fpcb_gpu }, { "raw vertices", s_vraw, s_vraw_gpu }, { "vertex layouts", s_vfcb, s_vfcb_gpu } };
++    for (unsigned i = 0; i < sizeof b / sizeof *b; i++)
++        for (int m = 0; m < 2; m++) {
++            ID3D12Resource* r = m ? b[i].gpu : b[i].up;
++            if (!r) continue;
++            D3D12_RESOURCE_DESC d; r->lpVtbl->GetDesc(r, &d);
++            const unsigned long long a = r->lpVtbl->GetGPUVirtualAddress(r), e = a + d.Width;
++            fprintf(stderr, "[DRED]   %s (%s) 0x%llX to 0x%llX: ", b[i].name, m ? "video memory" : "upload", a, e);
++            if (va >= a && va < e) fprintf(stderr, "the fault is in it, at 0x%llX\n", va - a);
++            else fprintf(stderr, "the fault is %llu KB %s\n", (va < a ? a - va : va - e) >> 10, va < a ? "before it" : "after its end");
++        }
++}
++
 +/* Print what DRED recorded at a device removal: the last submissions, with RSX_DRED=1 or 3 for each
 + * command list the GPU had not finished, the operations around the last one
 + * it completed, and the draw marker before it; then the page fault, if any. */
@@ -59918,6 +59937,7 @@ index 0000000..ebf5019
 +    D3D12_DRED_PAGE_FAULT_OUTPUT1 pf = {0};
 +    if (SUCCEEDED(dred->lpVtbl->GetPageFaultAllocationOutput1(dred, &pf)) && pf.PageFaultVA) {
 +        fprintf(stderr, "[DRED] page fault at GPU VA 0x%llX\n", (unsigned long long)pf.PageFaultVA);
++        dred_near((unsigned long long)pf.PageFaultVA);
 +        for (const D3D12_DRED_ALLOCATION_NODE1* a = pf.pHeadExistingAllocationNode; a; a = a->pNext)
 +            fprintf(stderr, "[DRED]   existing: %ls type %d\n", a->ObjectNameW ? a->ObjectNameW : L"?", (int)a->AllocationType);
 +        for (const D3D12_DRED_ALLOCATION_NODE1* a = pf.pHeadRecentFreedAllocationNode; a; a = a->pNext)

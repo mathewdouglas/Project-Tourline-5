@@ -5,13 +5,18 @@
 #include <string.h>
 #include <string>
 
-enum { GT5P_HUD_PARTS = 12, GT5P_HUD_MAP2 = 1, GT5P_HUD_NAMES = 11 };   /* the names stay over their cars: only shown or not */
+enum { GT5P_HUD_PARTS = 18, GT5P_HUD_MAP2 = 1, GT5P_HUD_DIALS = 2, GT5P_HUD_DIAL_PARTS = 6, GT5P_HUD_NAMES = 17 };   /* the names stay over their cars: only shown or not */
 struct GT5PHudName { const char* key; const wchar_t* label; };
 inline const GT5PHudName kGt5pHudNames[GT5P_HUD_PARTS] = {
-    { "map", L"Course map" }, { "map2", L"Map of the whole track" }, { "dials", L"Dials" }, { "tires", L"Tires" }, { "fuel", L"Fuel" }, { "gforce", L"G-force" },
+    { "map", L"Course map" }, { "map2", L"Map of the whole track" }, { "dials", L"Dials, all together" },
+    { "speedo", L"Dials: round speedometer" }, { "speed", L"Dials: speed in numbers" }, { "revs", L"Dials: rev counter" },
+    { "gear", L"Dials: gear and lights" }, { "pedals", L"Dials: pedals" }, { "boost", L"Dials: boost" },
+    { "tires", L"Tires" }, { "fuel", L"Fuel" }, { "gforce", L"G-force" },
     { "position", L"Position" }, { "lap", L"Lap" }, { "time", L"Lap time, middle" }, { "totals", L"Times, right" },
     { "drivers", L"List of drivers" }, { "names", L"Names over cars" },
 };
+/* The part that one of the dials moves with besides its own settings; -1: none. */
+inline int gt5p_hud_group(int part) { return part > GT5P_HUD_DIALS && part <= GT5P_HUD_DIALS + GT5P_HUD_DIAL_PARTS ? GT5P_HUD_DIALS : -1; }
 /* The second map is ours (gt5p_script_patch.cpp) and left out until the player asks for it.
  * x, y: pixels of the game's 1920x1080 page away from the usual place; size: percent; show: 0 leaves it out. */
 struct GT5PHudPart {

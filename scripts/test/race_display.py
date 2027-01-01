@@ -21,6 +21,7 @@ MAIN = r'''
 #include <string>
 #include "gt5p_hud.h"
 #include "gt5p_hud_text.h"
+#include "gt5p_fine_step.h"
 static const uint32_t K[] = { GT5P_HUD_AT };
 enum { FN, FIRST, SHIFT, SCALE, CENTRE, CHANGED, BIT, PLACE, TEXT, SHOWN, SHOWN_BIT, TOLD, TOLD_BIT };
 static bool two_wanted, two_there; void gt5p_script_second_map(bool on) { two_wanted = on; } bool gt5p_script_has_second_map(void) { return two_there; }
@@ -104,13 +105,39 @@ int main() {
     gt5p_hud_read(""); CHECK(!two_wanted); hook(&c); hook(&c); CHECK(rf(two + K[SCALE]) == 0);            /* a map that is there stays hidden */
     GT5PHud m; m.read("map2:0,0,100,1"); CHECK(m.text() == "map2:0,0,100,1"); m.read("map2:0,0,100,0"); CHECK(m.text().empty());
 
+    const uint32_t panel = widget(page, "Panel", 580, 840, 760, 212, .5f, .5f), round = widget(panel, "Tachometer", .6f, 0, 304, 212, .5f, .5f);
+    const uint32_t row = widget(page, "Parette", 0, 0, 1920, 1080, .5f, .5f), flat = widget(row, "Tacho", 1432, 944, 304, 108, .5f, .5f), flat2 = widget(row, "speed", 488, 944, 152, 108, .5f, .5f);
+    gt5p_hud_read("dials:100,-200,50,1"); for (int k = 0; k < 3; k++) hook(&c);              /* all together, as in 0.9.0 */
+    CHECK(near_(at(panel, 0, .5f), 1060) && near_(at(panel, 1, 1), 852) && rf(round + K[SHIFT]) == 0 && rf(round + K[SCALE]) == 1);
+    CHECK(near_(at(flat, 0, 0), 960 + 472 * .5f + 100) && near_(at(flat, 1, 1), 852) && near_(rf(flat + K[SCALE]), .5f));
+    gt5p_hud_read("dials:100,-200,50,1;revs:-30,8,200,1"); for (int k = 0; k < 3; k++) hook(&c);   /* and one of them more */
+    CHECK(near_(rf(round + K[SHIFT]), -30) && near_(rf(round + K[SHIFT] + 4), 8) && rf(round + K[SCALE]) == 2 && near_(at(panel, 0, .5f), 1060));
+    CHECK(near_(at(flat, 0, .5f), 960 + .5f * (1584 - 30 - 960) + 100) && near_(at(flat, 1, .5f), 1052 + .5f * (998 + 8 - 1052) - 200) && near_(rf(flat + K[SCALE]), 1));
+    CHECK(near_(at(flat2, 0, .5f), 960 + .5f * (564 - 960) + 100));
+    gt5p_hud_read("revs:0,0,100,0;speed:5,0,100,1"); hook(&c); CHECK(rf(round + K[SCALE]) == 0 && rf(flat + K[SCALE]) == 0 && near_(at(flat2, 0, 0), 493) && near_(at(panel, 0, 0), 580));
+    gt5p_hud_read("dials:0,0,100,0;speed:5,0,100,1"); hook(&c); CHECK(rf(panel + K[SCALE]) == 0 && rf(flat + K[SCALE]) == 0 && rf(flat2 + K[SCALE]) == 0);
+    const uint32_t num = widget(panel, "DigitalSpeed", 0, 0, 128, 128, .5f, .5f), plate = widget(panel, "BaseCenter", .3f, 0, .4f, 1, .5f, .5f);
+    gt5p_hud_read("speed:-200,-300,150,1"); for (int k = 0; k < 2; k++) hook(&c);           /* the number, 2.5 boxes to the right, stays on its plate */
+    CHECK(near_(at(num, 0, 380 / 128.f), 180) && near_(at(num, 1, 106 / 128.f), -194) && rf(plate + K[SHIFT]) == -200 && rf(plate + K[SHIFT] + 4) == -300 && rf(plate + K[SCALE]) == 1.5f);
+    CHECK(near_(at(flat2, 0, .5f), 364) && near_(at(flat2, 1, .5f), 698));
+    gt5p_hud_read(""); hook(&c); for (uint32_t w : { panel, round, flat, flat2, num, plate }) CHECK(rf(w + K[SHIFT]) == 0 && rf(w + K[SHIFT] + 4) == 0 && rf(w + K[SCALE]) == 1);
     gt5p_hud_read("map:5,5"); w32(page + K[FIRST], map); hook(&c); CHECK(near_(rf(map + K[SHIFT]), 0));    /* not the page's first */
-    c.gpr[3] = 0x7000; hook(&c); c.gpr[3] = 0; hook(&c); CHECK(drawn == 17);
+    c.gpr[3] = 0x7000; hook(&c); c.gpr[3] = 0; hook(&c); CHECK(drawn == 28);
 
     GT5PHud h; h.read("map:1,2,300,1;fuel:-5,0,100,0;lap:99999,-99999,9999,7;names:4,4,50,1;dials:x;time:3");
     CHECK(h.text() == "map:1,2,300,1;fuel:-5,0,100,0;lap:1920,-1080,300,1");
     GT5PHud g; g.read(h.text().c_str()); CHECK(g.text() == h.text());
     g.read(""); CHECK(g.text().empty()); g.read(";;map:;:"); CHECK(g.text().empty());
+
+    Gt5pFineStep f; int v = 100; unsigned long long ms = 10000;                            /* 0..200, the usual value 100 */
+    v = f.go(1, v, 100, 201, 1, ms); CHECK(v == 101); ms += 400; v = f.go(1, v, 100, 201, 1, ms); CHECK(v == 102);
+    for (int i = 0; i < 5; i++) v = f.go(1, v, 100, 201, 1, ms += 100); CHECK(v == 107);     /* held: one at a time, then faster */
+    v = f.go(1, v, 100, 201, 1, ms += 100); CHECK(v == 112);
+    for (int i = 0; i < 90; i++) v = f.go(1, v, 100, 201, 1, ms += 100); CHECK(v == 200);    /* the end: no way round */
+    for (int i = 0; i < 90; i++) v = f.go(1, v, 100, 201, -1, ms += 100); CHECK(v == 100);   /* stops at the usual value */
+    v = f.go(1, v, 100, 201, -1, ms += 300); CHECK(v == 99); v = f.go(1, v, 100, 201, 1, ms += 50); CHECK(v == 100);
+    v = f.go(2, 0, 100, 201, -1, ms += 50); CHECK(v == 0); v = f.go(3, 98, 100, 201, 1, ms += 50); CHECK(v == 99);
+    v = f.go(3, v, 100, 201, 1, ms += 50); CHECK(v == 100); v = f.go(3, v, 100, 201, 1, ms += 50); CHECK(v == 100);
     printf("ok\n");
 }
 '''

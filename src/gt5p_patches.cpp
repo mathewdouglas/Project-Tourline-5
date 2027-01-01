@@ -45,6 +45,7 @@ int g_gt5_patch_disable_dithering = 0;
 int g_gt5_patch_enable_bloom_and_lens_flares_in_all_cameras = 0;
 int g_gt5_patch_chase_camera_car5_fov_and_pitch = 0;
 int g_gt5_patch_analogue_dials_in_all_cameras = 0;
+int g_gt5_patch_digital_dials_in_all_cameras = 0;
 int g_gt5_patch_use_2x_msaa_in_720p_mode = 0;
 int g_gt5_patch_unlock_fps = 0;
 int g_gt5_patch_accurate_throttle_linearity = 0;
@@ -234,6 +235,12 @@ extern "C" void gt5p_patch_throttle_linearity_hook(ppu_context* ctx)
     ctx->gpr[3] = (uint64_t)v;
 }
 
+/* Digital dials in every view (#145). The race display reads a byte of the view, 0 for the round dials and 1 for the digital
+ * ones, in two places (01.04 func_0004DC1C, 02.11 the function of the same patch as the round ones); each of these runs right
+ * after one of them, before the byte is used. */
+extern "C" void gt5p_patch_digital_dials_9(ppu_context* ctx) { ctx->gpr[9] = 1; }
+extern "C" void gt5p_patch_digital_dials_29(ppu_context* ctx) { ctx->gpr[29] = 1; }
+
 /* Unlock Event Rules (issue #104). Runs at the common exit of the game's
  * event Constraint reader (01.04 func_000F1820 at 0x000F2C94, `this` in r27;
  * 02.11 func_000F2568 at 0x000F3FAC, `this` in r26). Each XML field is a
@@ -414,6 +421,7 @@ extern "C" void gt5p_patches_apply_boot(void)
         { &g_gt5_patch_enable_bloom_and_lens_flares_in_all_cameras, "GT5_PATCH_ENABLE_BLOOM_AND_LENS_FLARES_IN_ALL_CAMERAS", "Enable Bloom and Lens Flares in All Cameras" },
         { &g_gt5_patch_chase_camera_car5_fov_and_pitch, "GT5_PATCH_CHASE_CAMERA_CAR5_FOV_AND_PITCH", "Chase Camera - CAR5 FOV and Pitch" },
         { &g_gt5_patch_analogue_dials_in_all_cameras, "GT5_PATCH_ANALOGUE_DIALS_IN_ALL_CAMERAS", "Analogue Dials in All Cameras" },
+        { &g_gt5_patch_digital_dials_in_all_cameras, "GT5_PATCH_DIGITAL_DIALS_IN_ALL_CAMERAS", "Digital Dials in All Cameras" },
         { &g_gt5_patch_use_2x_msaa_in_720p_mode, "GT5_PATCH_USE_2X_MSAA_IN_720P_MODE", "Use 2x MSAA in 720p Mode" },
     };
     for (const auto& p : extra) {

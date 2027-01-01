@@ -118,6 +118,7 @@ struct Gt5pSettings {
     int seat_tilt    = 0;             /* degrees, + looks up, -15..15 (GT5P_SEAT_TILT) */
     bool bloom_all_views = false;     /* bloom and lens flares in every view (GT5_PATCH_ENABLE_BLOOM_AND_LENS_FLARES_IN_ALL_CAMERAS) */
     bool analogue_dials = false;      /* analogue dials in every view (GT5_PATCH_ANALOGUE_DIALS_IN_ALL_CAMERAS) */
+    bool digital_dials = false;       /* digital dials in every view (GT5_PATCH_DIGITAL_DIALS_IN_ALL_CAMERAS) */
     bool chase_cam_car5 = false;      /* chase view with CAR5's field of view and pitch (GT5_PATCH_CHASE_CAMERA_CAR5_FOV_AND_PITCH) */
     bool unlock_fps = false;          /* RPCS3 Unlock FPS patch (GT5_PATCH_UNLOCK_FPS, 02.11) */
     bool throttle_linearity = false;  /* RPCS3 Accurate Throttle Linearity patch (GT5_PATCH_ACCURATE_THROTTLE_LINEARITY) */

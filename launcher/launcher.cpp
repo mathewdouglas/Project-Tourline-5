@@ -1873,6 +1873,25 @@ struct SafeMode {
     }
     ~SafeMode() { for (const auto& [key, value] : before) SetEnvironmentVariableW(key, value.empty() ? nullptr : value.c_str()); }
 };
+// After a graphics error the next start writes down what the graphics card is doing (RSX_DRED=1, a little slower), so a second
+// error names the thing it was drawing. Kept in a file: the next start can be another launcher. PT5_LAUNCHER_DRED=0: never.
+struct GraphicsNotes {
+    bool on = false;
+    static fs::path mark() { return target_data()/L"graphics-error.ini"; }
+    GraphicsNotes() {
+        std::error_code e;
+        on = fs::exists(mark(), e) && env(L"RSX_DRED").empty() && env(L"PT5_LAUNCHER_DRED") != L"0";
+        if (!on) return;
+        fwprintf(stderr, L"[launcher] the last start ended with a graphics error: this one keeps notes for a report (RSX_DRED=1)\n");
+        SetEnvironmentVariableW(L"RSX_DRED", L"1");
+    }
+    void ended(DWORD code) {
+        std::error_code e;
+        if (code != pt5_restart::renderer_error) fs::remove(mark(), e);
+        else try { atomic_ini(mark(), {{L"graphics_error", L"1"}}); } catch (...) {}
+    }
+    ~GraphicsNotes() { if (on) SetEnvironmentVariableW(L"RSX_DRED", nullptr); }
+};
 // Starts the game, and again after each restart it asks for (F1). With stopped (the launcher's window),
 // a game that crashed, froze or failed is not asked about here: -1, its exit code and last_stop.
 // safe: safe mode for the first start.
@@ -1937,9 +1956,11 @@ static int play(const fs::path& home, bool offer_update, const std::wstring& cac
         save_backups::before_play();
         mods::apply_environment(overlay_override);
         const SafeMode safe_mode(std::exchange(safe, false));
+        GraphicsNotes graphics_notes;
         if (start_status::active()) start_status::step(L"Starting the game");
         else start_status::begin(L"Starting the game");   // F1 restarts and mod changes
         const auto code = run(engine, quote(target_data()/L"input/EMAIN.ELF"), target_data(), L"play");
+        graphics_notes.ended(code);
         update_check::collect(home);
         if (code == pt5_restart::exit_code) continue;
         if (code == pt5_restart::mods_manage || (code & pt5_restart::mod_select_mask) == pt5_restart::mod_select) {

@@ -254,6 +254,20 @@
       "note": "Analogue Dials in All Cameras (2.11: 0x0004F588)"
     },
     {
+      "addr": "0x0004DD7C",
+      "orig": "0x3929FFFF",
+      "hook": "gt5p_patch_digital_dials_9",
+      "guard": "g_gt5_patch_digital_dials_in_all_cameras",
+      "note": "Digital Dials in All Cameras (2.11: 0x0004F540)"
+    },
+    {
+      "addr": "0x0004DD98",
+      "orig": "0x807F00B8",
+      "hook": "gt5p_patch_digital_dials_29",
+      "guard": "g_gt5_patch_digital_dials_in_all_cameras",
+      "note": "Digital Dials in All Cameras (2.11: 0x0004F58C)"
+    },
+    {
       "addr": "0x00549724",
       "orig": "0x901C0000",
       "new": "0x60000000",

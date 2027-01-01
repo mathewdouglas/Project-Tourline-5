@@ -18,7 +18,8 @@
  * hidden with the first.
  *
  * GT5P_HUD = "map:x,y,size,show;tires:..." (pixels of a 1920x1080 page away from the usual place, percent, 0 hides). Unset: the
- * game's display, nothing is written. GT5P_HUD_EDIT=0: not hooked at all. GT5P_HUD_DBG=1: one line with the parts found. */
+ * game's display, nothing is written. GT5P_HUD_EDIT=0: not hooked at all. GT5P_HUD_DBG=1: one line with the parts found; 2: now and then the whole page,
+ * every widget with its place. */
 #include "gt5p_hud.h"
 #include "gt5p_hud_text.h"
 #include "gt5p_script_patch.h"
@@ -57,7 +58,13 @@ struct Part { float px, py; const char* widgets[6]; };
 const Part kParts[GT5P_HUD_PARTS] = {     /* as kGt5pHudNames */
     { 20, 160,   { "MapClip" } },
     { 1888, 1052, { "DivWork/MapClip" } },
-    { 960, 1052, { "Panel", "Parette/speed", "Parette/Indicator", "Parette/Tacho", "Parette/Boost", "Parette/Input" } },
+    { 960, 1052, { "Panel" } },                          /* the round ones; the digital ones are moved one by one below */
+    { 0, 0,      { "Panel/Speedmeter" } },                /* the single dials grow from their own centre; with numbers here from that point of the panel */
+    { 380, 106,  { "Panel/DigitalSpeed", "Panel/BaseCenter", "Parette/speed" } },
+    { 0, 0,      { "Panel/Tachometer", "Parette/Tacho" } },
+    { 0, 0,      { "Panel/Indicator", "Parette/Indicator" } },
+    { 380, 106,  { "Panel/input", "Parette/Input" } },
+    { 0, 0,      { "Parette/Boost" } },
     { 32, 1052,  { "Parette/Tire" } },
     { 184, 1052, { "Parette/Gas" } },
     { 960, 1066, { "Parette/Gmonitor" } },
@@ -108,7 +115,7 @@ uint32_t find(uint32_t page, const char* path) {
     return box ? child(box, slash + 1, strlen(slash + 1)) : 0;
 }
 
-void put(int part, uint32_t w, Wrote& k) {
+void put(int part, uint32_t w, Wrote& k, bool in_panel) {
     const Part& p = kParts[part];
     const Want& want = s_want[part];
     const bool two = part == GT5P_HUD_MAP2;
@@ -120,15 +127,24 @@ void put(int part, uint32_t w, Wrote& k) {
         memcpy(k.shift, shift, sizeof shift);
         memcpy(k.size, size, sizeof size);
     }
-    const bool show = want.show.load(std::memory_order_relaxed) != 0;
-    const float s = show ? want.size.load(std::memory_order_relaxed) / 100.f * (two ? kMap2Size : 1.f) : 0.f;
+    const auto size_of = [](const Want& v) { return v.show.load(std::memory_order_relaxed) ? v.size.load(std::memory_order_relaxed) / 100.f : 0.f; };
+    const float s = size_of(want) * (two ? kMap2Size : 1.f);
     const float move[2] = { (float)want.x.load(std::memory_order_relaxed), (float)want.y.load(std::memory_order_relaxed) }, to[2] = { p.px, p.py };
+    /* One of the dials: what is chosen for it, and then what is chosen for all of them together. The round ones are inside
+     * the panel that is moved for all, so theirs is done by the game. */
+    const bool dial = gt5p_hud_group(part) >= 0;
+    const int all = dial && !in_panel ? gt5p_hud_group(part) : -1;
+    const float gs = all < 0 ? 1.f : size_of(s_want[all]), ga[2] = { all < 0 ? 0 : kParts[all].px, all < 0 ? 0 : kParts[all].py };
+    const float gm[2] = { all < 0 ? 0.f : (float)s_want[all].x.load(std::memory_order_relaxed), all < 0 ? 0.f : (float)s_want[all].y.load(std::memory_order_relaxed) };
     for (int i = 0; i < 2; i++) {
         const float from = two ? kMap2Corner[i] : to[i];
-        if (!two && s == 1.f && move[i] == 0.f) { k.by[i] = k.shift[i]; k.to[i] = k.size[i]; continue; }
+        if (!two && s == 1.f && move[i] == 0.f && gs == 1.f && gm[i] == 0.f) { k.by[i] = k.shift[i]; k.to[i] = k.size[i]; continue; }
         const float centre = rf(w + kPlace + 4 * i) + rf(w + kCentre + 4 * i) * rf(w + kPlace + 8 + 4 * i);
-        k.by[i] = to[i] + s * (centre + k.shift[i] - from) + move[i] - centre;
-        k.to[i] = k.size[i] * s;
+        /* What these two draw is not around their own centre, and their places are pixels in the panel (the plate's are parts of it). */
+        const bool point = !dial || (in_panel && to[0] != 0.f && rf(w + kPlace + 8) > 1.5f);
+        const float own = point ? to[i] + s * (centre + k.shift[i] - from) + move[i] : centre + k.shift[i] + move[i];
+        k.by[i] = ga[i] + gs * (own - ga[i]) + gm[i] - centre;
+        k.to[i] = k.size[i] * s * gs;
     }
     if (shift[0] == k.by[0] && shift[1] == k.by[1] && size[0] == k.to[0] && size[1] == k.to[1]) return;
     for (int i = 0; i < 2; i++) { wf(w + kShift + 4 * i, k.by[i]); wf(w + kSize + 4 * i, k.to[i]); }
@@ -140,6 +156,22 @@ void show_as(uint32_t w, uint32_t other) {
     if (((rd(w + kShown) & kShownBit) != 0) == on) return;
     set(w + kShown, kShownBit, on);
     if (kTold) set(w + kTold, kToldBit, true);
+}
+
+/* GT5P_HUD_DBG=2 */
+void tell(uint32_t of, int deep) {
+    uint32_t c = rd(of + kFirst);
+    for (int i = 0; i < 64 && there(c) && rd(c + kParent) == of; i++, c = rd(c + kNext)) {
+        char name[40] = "?";
+        uint32_t s = rd(c + kName);
+        if (s >= 0x10000u && gt5p_vm::readable(vm_base, s, 8)) {
+            s = kText ? s + kText : rd(s + 4);
+            if (s >= 0x10000u && gt5p_vm::readable(vm_base, s, 40)) { memcpy(name, vm_base + s, 39); name[39] = 0; }
+        }
+        fprintf(stderr, "[hud]%*s%s %s %.0f,%.0f %.0fx%.0f centre %.2f,%.2f size %.2f shift %.0f,%.0f\n", 2 + 2 * deep, "", name, rd(c + kShown) & kShownBit ? "+" : "-",
+                rf(c + kPlace), rf(c + kPlace + 4), rf(c + kPlace + 8), rf(c + kPlace + 12), rf(c + kCentre), rf(c + kCentre + 4), rf(c + kSize), rf(c + kShift), rf(c + kShift + 4));
+        if (deep < 5) tell(c, deep + 1);
+    }
 }
 
 /* r3 the page's first widget. */
@@ -154,11 +186,11 @@ void draw_hook(ppu_context* c) {
             for (int i = 0; i < kCount; i++)
                 for (int j = 0; j < kEach && kParts[i].widgets[j]; j++) {
                     const uint32_t w = find(page, kParts[i].widgets[j]);
-                    if (w) put(i, w, s_wrote[i][j]); else s_wrote[i][j].w = 0;
+                    if (w) put(i, w, s_wrote[i][j], !strncmp(kParts[i].widgets[j], "Panel/", 6)); else s_wrote[i][j].w = 0;
                     if (w && i == GT5P_HUD_MAP2 && s_wrote[0][0].w) show_as(w, s_wrote[0][0].w);      /* 0: the first map */
                 }
             static uint32_t told;
-            static const bool dbg = [] { const char* e = getenv("GT5P_HUD_DBG"); return e && e[0] == '1'; }();
+            static const bool dbg = [] { const char* e = getenv("GT5P_HUD_DBG"); return e && e[0] >= '1'; }();
             if (dbg && told != page) {
                 told = page;
                 fprintf(stderr, "[hud] page %08X:", page);
@@ -168,6 +200,9 @@ void draw_hook(ppu_context* c) {
             }
         }
     }
+    static const bool whole = [] { const char* e = getenv("GT5P_HUD_DBG"); return e && e[0] == '2'; }();
+    static unsigned seen;
+    if (whole && seen++ % 1800 == 300 && there(me) && there(rd(me + kParent))) { fprintf(stderr, "[hud] page:\n"); tell(rd(me + kParent), 0); }
     s_draw(c);
 }
 }

@@ -13,6 +13,7 @@ extern int g_gt5_patch_disable_dithering;
 extern int g_gt5_patch_enable_bloom_and_lens_flares_in_all_cameras;
 extern int g_gt5_patch_chase_camera_car5_fov_and_pitch;
 extern int g_gt5_patch_analogue_dials_in_all_cameras;
+extern int g_gt5_patch_digital_dials_in_all_cameras;      /* wins over the one above */
 extern int g_gt5_patch_use_2x_msaa_in_720p_mode;
 extern int g_gt5_patch_unlock_fps;
 extern int g_gt5_patch_accurate_throttle_linearity;
