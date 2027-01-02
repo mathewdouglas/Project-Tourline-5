@@ -93,6 +93,7 @@
 
 #include "ppu_context.h"
 #include "gt5p_vm_check.h"
+#include "gt5p_vr.h"
 
 extern "C" {
 int gt5p_player_drives(void);   /* gt5p_ai_driver.cpp */
@@ -1029,7 +1030,9 @@ void rc_render_hook(ppu_context* ctx)
         }
     }
 
+    const int vr_hud_marked = gt5p_vr_hud_begin();
     call_ppu_sync(s_lb.orig_render, ctx);
+    if (vr_hud_marked) gt5p_vr_hud_end();
 
     if (hid) {
         uint8_t* p = vm_base + rc;

@@ -25,3 +25,8 @@ void gt5p_vr_set_sharpen(int pct);        /* 0..100 percent contrast-adaptive sh
 bool  gt5p_vr_cull_head_enabled();
 float gt5p_vr_cull_yaw();
 void  gt5p_vr_note_cull_yaw(float yaw);
+
+/* Deterministic in-race 2D HUD pass bracketing (called by mRenderContextPS3::render
+ * hook in gt5p_mouse.cpp; GT5P_VR_HUD_HOOK=0 disables). */
+int   gt5p_vr_hud_begin();
+void  gt5p_vr_hud_end();

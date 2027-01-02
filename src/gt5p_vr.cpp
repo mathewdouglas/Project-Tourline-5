@@ -337,6 +337,7 @@ bool s_cfg_cam_on = true;
 bool s_auto_recenter = true;
 bool s_cull_head_on = false;
 bool s_pose_lock_on = true;
+bool s_hud_hook_on = true;
 std::atomic<int> s_world_scale_pct{100};
 std::atomic<int> s_horizon_lock_pct{0};
 std::atomic<int> s_cockpit_driver{0}; /* 0=as the game, 1=hide driver, 2=hide helmet */
@@ -867,6 +868,7 @@ void gt5p_vr_configure_env()
     if (const char* d = getenv("GT5P_VR_6DOF")) s_6dof_on = (d[0] != '0');
     if (const char* cc = getenv("GT5P_VR_CFG_CAM")) s_cfg_cam_on = (cc[0] != '0');
     if (const char* pl = getenv("GT5P_VR_POSE_LOCK")) s_pose_lock_on = (pl[0] != '0');
+    if (const char* hh = getenv("GT5P_VR_HUD_HOOK")) s_hud_hook_on = (hh[0] != '0');
     if (const char* a = getenv("GT5P_VR_AUTO_RECENTER")) s_auto_recenter = (a[0] != '0');
     if (const char* ch = getenv("GT5P_VR_CULL_HEAD")) s_cull_head_on = (ch[0] && ch[0] != '0');
     if (const char* w = getenv("GT5P_VR_WORLD_SCALE")) {
@@ -1044,6 +1046,18 @@ float gt5p_vr_cull_yaw()
 void gt5p_vr_note_cull_yaw(float yaw)
 {
     s_cull_yaw_applied.store(yaw, std::memory_order_relaxed);
+}
+
+int gt5p_vr_hud_begin()
+{
+    if (!s_enabled || !s_hud_hook_on || !g_rsx_in_race || !rsx_vr_active() || rsx_vr_in_quad_mode())
+        return 0;
+    return rsx_vr_emit_hud_marker(1);
+}
+
+void gt5p_vr_hud_end()
+{
+    rsx_vr_emit_hud_marker(0);
 }
 
 void gt5p_vr_tick()
