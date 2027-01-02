@@ -405,20 +405,29 @@ bool get_eye_view(int eye, VrPose* out_rel_pose, VrFov* out_fov)
                            fv.eye[0].pose.px, fv.eye[0].pose.py, fv.eye[0].pose.pz };
     const VrPose raw_r = { fv.eye[1].pose.qx, fv.eye[1].pose.qy, fv.eye[1].pose.qz, fv.eye[1].pose.qw,
                            fv.eye[1].pose.px, fv.eye[1].pose.py, fv.eye[1].pose.pz };
-    VrOrigin orig;
-    {
-        std::lock_guard<std::mutex> g(s_origin_lock);
-        if (s_want_recenter.exchange(false, std::memory_order_acq_rel) || !s_origin.valid) {
-            s_origin = vr_make_origin(raw_l, raw_r);
-            rsx_vr_set_quad_origin(s_origin.px, s_origin.py, s_origin.pz, s_origin.yaw);
-            fprintf(stderr, "[VR] recentered origin: pos=(%.3f, %.3f, %.3f) yaw=%.1f deg\n",
-                    s_origin.px, s_origin.py, s_origin.pz, s_origin.yaw * 57.2957795f);
-        }
-        orig = s_origin;
-    }
     const float wscale = (float)s_world_scale_pct.load(std::memory_order_relaxed) * 0.01f;
     const VrPose& raw = (eye == 0) ? raw_l : raw_r;
-    if (out_rel_pose) *out_rel_pose = vr_recenter_pose(raw, orig, wscale);
+    if (rsx_vr_uses_local_origin()) {
+        /* Single OpenXR LOCAL reference space already carries the seated origin. */
+        if (out_rel_pose) {
+            VrPose p = raw;
+            p.px *= wscale; p.py *= wscale; p.pz *= wscale;
+            *out_rel_pose = p;
+        }
+    } else {
+        VrOrigin orig;
+        {
+            std::lock_guard<std::mutex> g(s_origin_lock);
+            if (s_want_recenter.exchange(false, std::memory_order_acq_rel) || !s_origin.valid) {
+                s_origin = vr_make_origin(raw_l, raw_r);
+                rsx_vr_set_quad_origin(s_origin.px, s_origin.py, s_origin.pz, s_origin.yaw);
+                fprintf(stderr, "[VR] recentered origin: pos=(%.3f, %.3f, %.3f) yaw=%.1f deg\n",
+                        s_origin.px, s_origin.py, s_origin.pz, s_origin.yaw * 57.2957795f);
+            }
+            orig = s_origin;
+        }
+        if (out_rel_pose) *out_rel_pose = vr_recenter_pose(raw, orig, wscale);
+    }
     if (out_fov) {
         out_fov->angle_left  = fv.eye[eye].fov.angle_left;
         out_fov->angle_right = fv.eye[eye].fov.angle_right;
@@ -951,6 +960,10 @@ void gt5p_vr_install()
 
 void gt5p_vr_recenter()
 {
+    if (rsx_vr_uses_local_origin()) {
+        rsx_vr_recenter_now();
+        return;
+    }
     s_want_recenter.store(true, std::memory_order_release);
     /* Also recenter immediately when in a floating 2D menu (where CameraParallaxAdapter
      * isn't running) so pressing F6 in the menus snaps the floating cinema quad straight ahead. */
@@ -1005,18 +1018,21 @@ float gt5p_vr_cull_yaw()
     if (!s_enabled || !s_cull_head_on || !rsx_vr_active() || rsx_vr_in_quad_mode() || !g_rsx_in_race) return 0.0f;
     RsxVrFrameViews fv = {};
     if (!rsx_vr_get_views(&fv) || !fv.valid) return 0.0f;
-    VrOrigin orig;
-    {
-        std::lock_guard<std::mutex> g(s_origin_lock);
-        if (!s_origin.valid) return 0.0f;
-        orig = s_origin;
-    }
     const VrPose raw_l = { fv.eye[0].pose.qx, fv.eye[0].pose.qy, fv.eye[0].pose.qz, fv.eye[0].pose.qw,
                            fv.eye[0].pose.px, fv.eye[0].pose.py, fv.eye[0].pose.pz };
     const VrPose raw_r = { fv.eye[1].pose.qx, fv.eye[1].pose.qy, fv.eye[1].pose.qz, fv.eye[1].pose.qw,
                            fv.eye[1].pose.px, fv.eye[1].pose.py, fv.eye[1].pose.pz };
-    const VrPose rel_l = vr_recenter_pose(raw_l, orig, 1.0f);
-    const VrPose rel_r = vr_recenter_pose(raw_r, orig, 1.0f);
+    VrPose rel_l = raw_l, rel_r = raw_r;
+    if (!rsx_vr_uses_local_origin()) {
+        VrOrigin orig;
+        {
+            std::lock_guard<std::mutex> g(s_origin_lock);
+            if (!s_origin.valid) return 0.0f;
+            orig = s_origin;
+        }
+        rel_l = vr_recenter_pose(raw_l, orig, 1.0f);
+        rel_r = vr_recenter_pose(raw_r, orig, 1.0f);
+    }
     float rl[9], rr[9];
     vr_quat_to_mat3(rel_l.qx, rel_l.qy, rel_l.qz, rel_l.qw, rl);
     vr_quat_to_mat3(rel_r.qx, rel_r.qy, rel_r.qz, rel_r.qw, rr);

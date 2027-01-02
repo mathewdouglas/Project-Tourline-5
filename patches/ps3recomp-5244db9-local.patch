@@ -60123,10 +60123,10 @@ index 00000000..1f1dfeee
 +}
 diff --git a/libs/video/d3d12/vr.inc b/libs/video/d3d12/vr.inc
 new file mode 100644
-index 00000000..ba4446b7
+index 00000000..2e8e1890
 --- /dev/null
 +++ b/libs/video/d3d12/vr.inc
-@@ -0,0 +1,2149 @@
+@@ -0,0 +1,2251 @@
 +/* Part of rsx_d3d12_backend.c: OpenXR VR session, D3D12 swapchains, stereo eye blit, and pose snapshot.
 + *
 + * Opt-in via RSX_VR=1 (GT5P_VR=1 sets this). When off or when built without
@@ -60192,6 +60192,7 @@ index 00000000..ba4446b7
 +    int        in_frame;        /* xrWaitFrame + xrBeginFrame called, awaiting xrEndFrame */
 +    int        recorded_eyes;   /* 1=eye0 only (quad), 2=both eyes (stereo projection) */
 +    int        async_submit_on; /* RSX_VR_ASYNC_SUBMIT=1: dedicated 90 Hz OpenXR presenter thread */
++    int        local_origin_on; /* RSX_VR_LOCAL_ORIGIN=1: single OpenXR LOCAL space recenter */
 +    volatile LONG mirror_mode;  /* 0=left, 1=right, 2=both, 3=off */
 +    volatile LONG sharpen_pct;  /* GT5P_VR_SHARPEN: 0..100 contrast-adaptive sharpen */
 +    u32        mirror_div;      /* GT5P_VR_MIRROR_DIV: desktop mirror every Nth VR frame (default 2) */
@@ -60262,7 +60263,10 @@ index 00000000..ba4446b7
 +    XrSystemId     system_id;
 +    XrSession      session;
 +    XrSessionState session_state;
-+    XrSpace        local_space;
++    XrSpace        raw_local_space; /* permanent identity LOCAL space for sampling recenter origin */
++    XrSpace        local_space;     /* active seated LOCAL space (recreated on recenter) */
++    u32            space_gen;       /* incremented each time local_space is recreated */
++    volatile LONG  recenter_space_req;
 +    LUID           adapter_luid;
 +    int            have_luid;
 +    D3D_FEATURE_LEVEL min_fl;
@@ -60296,6 +60300,7 @@ index 00000000..ba4446b7
 +    int            slot_is_quad[VR_KEEP_SLOTS];
 +    RsxVrView   slot_pose[VR_KEEP_SLOTS][2];
 +    int            slot_has_pose[VR_KEEP_SLOTS][2];
++    u32            slot_space_gen[VR_KEEP_SLOTS][2];
 +    u64            slot_keep_fv[VR_KEEP_SLOTS];
 +    u64            slot_pres_fv[VR_KEEP_SLOTS];
 +    int            keep_write_slot;
@@ -60522,6 +60527,8 @@ index 00000000..ba4446b7
 +    s_vr.pres_reading_slot = -1;
 +    { const char* e = getenv("RSX_VR_ASYNC_SUBMIT");
 +      s_vr.async_submit_on = !(e && e[0] == '0'); }
++    { const char* e = getenv("RSX_VR_LOCAL_ORIGIN");
++      s_vr.local_origin_on = !(e && e[0] == '0'); }
 +    s_vr.mirror_mode = vr_parse_mirror();
 +    { const char* e = getenv("GT5P_VR_SHARPEN");
 +      if (e && e[0]) { int v = atoi(e); s_vr.sharpen_pct = v < 0 ? 0 : v > 100 ? 100 : v; } }
@@ -60920,12 +60927,19 @@ index 00000000..ba4446b7
 +    XrReferenceSpaceCreateInfo rsci = { XR_TYPE_REFERENCE_SPACE_CREATE_INFO };
 +    rsci.referenceSpaceType = XR_REFERENCE_SPACE_TYPE_LOCAL;
 +    rsci.poseInReferenceSpace.orientation.w = 1.0f;
++    xr = s_vr.xrCreateReferenceSpace(s_vr.session, &rsci, &s_vr.raw_local_space);
++    if (XR_FAILED(xr)) {
++        fprintf(stderr, "[VR] ERROR: xrCreateReferenceSpace(raw LOCAL) failed (%d)\n", (int)xr);
++        s_vr.active = 0;
++        return 0;
++    }
 +    xr = s_vr.xrCreateReferenceSpace(s_vr.session, &rsci, &s_vr.local_space);
 +    if (XR_FAILED(xr)) {
 +        fprintf(stderr, "[VR] ERROR: xrCreateReferenceSpace(LOCAL) failed (%d)\n", (int)xr);
 +        s_vr.active = 0;
 +        return 0;
 +    }
++    s_vr.space_gen = 1u;
 +
 +    /* Choose swapchain format: prefer R8G8B8A8_UNORM_SRGB, else R8G8B8A8_UNORM. */
 +    uint32_t nf = 0;
@@ -61310,6 +61324,7 @@ index 00000000..ba4446b7
 +    s_vr.latest_views.valid = valid;
 +    s_vr.latest_views.session_running = s_vr.session_running;
 +    s_vr.latest_views.predicted_time = predicted_time;
++    s_vr.latest_views.space_gen = s_vr.space_gen;
 +    if (valid) {
 +        for (int e = 0; e < 2; e++) {
 +            s_vr.latest_views.eye[e].pose.qx = views[e].pose.orientation.x;
@@ -61353,10 +61368,14 @@ index 00000000..ba4446b7
 +                if (space_rec < 0) { const char* e = getenv("RSX_VR_SPACE_RECENTER"); space_rec = !(e && e[0] == '0'); }
 +                if (space_rec && !s_vr.ever_focused) {
 +                    s_vr.ever_focused = 1;
-+                    AcquireSRWLockExclusive(&s_vr.views_lock);
-+                    s_vr.quad_origin_set = 0;
-+                    ReleaseSRWLockExclusive(&s_vr.views_lock);
-+                    rsx_vr_request_recenter();
++                    if (s_vr.local_origin_on) {
++                        InterlockedExchange(&s_vr.recenter_space_req, 1);
++                    } else {
++                        AcquireSRWLockExclusive(&s_vr.views_lock);
++                        s_vr.quad_origin_set = 0;
++                        ReleaseSRWLockExclusive(&s_vr.views_lock);
++                        rsx_vr_request_recenter();
++                    }
 +                    fprintf(stderr, "[VR] first focus — recentering seated view\n");
 +                }
 +            } else if (sc->state == XR_SESSION_STATE_STOPPING && s_vr.session_running) {
@@ -61746,6 +61765,7 @@ index 00000000..ba4446b7
 +
 +                s_vr.slot_valid[w][e] = 1;
 +                s_vr.slot_has_pose[w][e] = use_marked;
++                s_vr.slot_space_gen[w][e] = use_marked ? used.space_gen : 0u;
 +                if (use_marked) s_vr.slot_pose[w][e] = used.eye[e];
 +            } else if (prev >= 0 && !s_vr.slot_is_quad[prev] && s_vr.slot_valid[prev][e]) {
 +                /* Carry forward the last complete image & exact render pose for this eye. */
@@ -61765,10 +61785,12 @@ index 00000000..ba4446b7
 +
 +                s_vr.slot_valid[w][e] = 1;
 +                s_vr.slot_has_pose[w][e] = s_vr.slot_has_pose[prev][e];
++                s_vr.slot_space_gen[w][e] = s_vr.slot_space_gen[prev][e];
 +                s_vr.slot_pose[w][e] = s_vr.slot_pose[prev][e];
 +            } else {
 +                s_vr.slot_valid[w][e] = 0;
 +                s_vr.slot_has_pose[w][e] = 0;
++                s_vr.slot_space_gen[w][e] = 0u;
 +            }
 +        }
 +    }
@@ -61777,6 +61799,65 @@ index 00000000..ba4446b7
 +    b.Transition.StateAfter  = D3D12_RESOURCE_STATE_PRESENT;
 +    cl->lpVtbl->ResourceBarrier(cl, 1, &b);
 +    s_vr.keep_write_slot = w;
++}
++
++/* Recreate s_vr.local_space with a yaw-only + position poseInReferenceSpace
++ * sampled in s_vr.raw_local_space so render views, menu quad, and HUD quad all
++ * share ONE single OpenXR origin. Only runs once the headset is FOCUSED so we
++ * never latch a sideways desk pose during boot. */
++static void vr_maybe_recenter_local_space(XrTime display_time)
++{
++    if (!s_vr.local_origin_on || !s_vr.raw_local_space) return;
++    if (s_vr.space_change_time &&
++        (s_vr.space_change_time == 1 || display_time >= s_vr.space_change_time)) {
++        s_vr.space_change_time = 0;
++        InterlockedExchange(&s_vr.recenter_space_req, 1);
++    }
++    if (!InterlockedCompareExchange(&s_vr.recenter_space_req, 0, 0)) return;
++    if (s_vr.session_state != XR_SESSION_STATE_FOCUSED) return;
++
++    XrViewLocateInfo rvli = { XR_TYPE_VIEW_LOCATE_INFO };
++    rvli.viewConfigurationType = XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO;
++    rvli.displayTime = display_time;
++    rvli.space = s_vr.raw_local_space;
++    XrViewState rvs = { XR_TYPE_VIEW_STATE };
++    XrView rviews[2] = { { XR_TYPE_VIEW }, { XR_TYPE_VIEW } };
++    uint32_t rvc = 0;
++    const XrResult xr = s_vr.xrLocateViews(s_vr.session, &rvli, &rvs, 2, &rvc, rviews);
++    if (XR_FAILED(xr) || rvc != 2 ||
++        !(rvs.viewStateFlags & XR_VIEW_STATE_ORIENTATION_VALID_BIT) ||
++        !(rvs.viewStateFlags & XR_VIEW_STATE_POSITION_VALID_BIT))
++        return;
++
++    const XrPosef* pl = &rviews[0].pose;
++    const XrPosef* pr = &rviews[1].pose;
++    const float ox = 0.5f * (pl->position.x + pr->position.x);
++    const float oy = 0.5f * (pl->position.y + pr->position.y);
++    const float oz = 0.5f * (pl->position.z + pr->position.z);
++    const float xl = pl->orientation.x, yl = pl->orientation.y, zl = pl->orientation.z, wl = pl->orientation.w;
++    const float xr_ = pr->orientation.x, yr = pr->orientation.y, zr = pr->orientation.z, wr = pr->orientation.w;
++    const float fx = -((xl * zl + wl * yl) + (xr_ * zr + wr * yr));
++    const float fz = -0.5f * ((1.0f - 2.0f * (xl * xl + yl * yl)) + (1.0f - 2.0f * (xr_ * xr_ + yr * yr)));
++    const float oyaw = atan2f(-fx, -fz);
++
++    XrReferenceSpaceCreateInfo rsci = { XR_TYPE_REFERENCE_SPACE_CREATE_INFO };
++    rsci.referenceSpaceType = XR_REFERENCE_SPACE_TYPE_LOCAL;
++    rsci.poseInReferenceSpace.orientation.x = 0.0f;
++    rsci.poseInReferenceSpace.orientation.y = sinf(0.5f * oyaw);
++    rsci.poseInReferenceSpace.orientation.z = 0.0f;
++    rsci.poseInReferenceSpace.orientation.w = cosf(0.5f * oyaw);
++    rsci.poseInReferenceSpace.position.x = ox;
++    rsci.poseInReferenceSpace.position.y = oy;
++    rsci.poseInReferenceSpace.position.z = oz;
++    XrSpace new_space = XR_NULL_HANDLE;
++    if (XR_SUCCEEDED(s_vr.xrCreateReferenceSpace(s_vr.session, &rsci, &new_space)) && new_space != XR_NULL_HANDLE) {
++        if (s_vr.local_space != XR_NULL_HANDLE) s_vr.xrDestroySpace(s_vr.local_space);
++        s_vr.local_space = new_space;
++        s_vr.space_gen++;
++        InterlockedExchange(&s_vr.recenter_space_req, 0);
++        fprintf(stderr, "[VR] recentered LOCAL space: pos=(%.3f, %.3f, %.3f) yaw=%.1f deg (gen=%u)\n",
++                ox, oy, oz, oyaw * 57.2957795f, s_vr.space_gen);
++    }
 +}
 +
 +/* Execute one complete OpenXR frame (xrWaitFrame -> xrBeginFrame -> xrLocateViews
@@ -61796,6 +61877,8 @@ index 00000000..ba4446b7
 +
 +    XrFrameBeginInfo fbi = { XR_TYPE_FRAME_BEGIN_INFO };
 +    if (XR_FAILED(s_vr.xrBeginFrame(s_vr.session, &fbi))) return;
++
++    vr_maybe_recenter_local_space(fs.predictedDisplayTime);
 +
 +    XrViewLocateInfo vli = { XR_TYPE_VIEW_LOCATE_INFO };
 +    vli.viewConfigurationType = XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO;
@@ -61817,7 +61900,7 @@ index 00000000..ba4446b7
 +            vr_hm_update_vb(1, &views[1].fov);
 +        }
 +        vr_publish_views(views, 1, (int64_t)fs.predictedDisplayTime);
-+        if (s_vr.space_change_time &&
++        if (!s_vr.local_origin_on && s_vr.space_change_time &&
 +            (s_vr.space_change_time == 1 || fs.predictedDisplayTime >= s_vr.space_change_time)) {
 +            s_vr.space_change_time = 0;
 +            AcquireSRWLockExclusive(&s_vr.views_lock);
@@ -61830,6 +61913,7 @@ index 00000000..ba4446b7
 +
 +    int pub = -1, is_quad = 0;
 +    int valid[2] = {0, 0}, has_pose[2] = {0, 0};
++    u32 pose_gen[2] = {0, 0};
 +    RsxVrView pose[2];
 +    u64 need_fv = 0;
 +    memset(pose, 0, sizeof(pose));
@@ -61855,6 +61939,8 @@ index 00000000..ba4446b7
 +        valid[1] = s_vr.slot_valid[pub][1];
 +        has_pose[0] = s_vr.slot_has_pose[pub][0];
 +        has_pose[1] = s_vr.slot_has_pose[pub][1];
++        pose_gen[0] = s_vr.slot_space_gen[pub][0];
++        pose_gen[1] = s_vr.slot_space_gen[pub][1];
 +        pose[0] = s_vr.slot_pose[pub][0];
 +        pose[1] = s_vr.slot_pose[pub][1];
 +    }
@@ -61935,8 +62021,6 @@ index 00000000..ba4446b7
 +    fei.environmentBlendMode = XR_ENVIRONMENT_BLEND_MODE_OPAQUE;
 +
 +    if (rec_eyes == 1) {
-+        float ox, oy, oz, oyaw;
-+        vr_get_seated_origin(&ox, &oy, &oz, &oyaw);
 +        quad_layer.space = s_vr.local_space;
 +        quad_layer.eyeVisibility = XR_EYE_VISIBILITY_BOTH;
 +        quad_layer.subImage.swapchain = s_vr.eye[0].handle;
@@ -61944,13 +62028,25 @@ index 00000000..ba4446b7
 +        quad_layer.subImage.imageRect.offset.y = 0;
 +        quad_layer.subImage.imageRect.extent.width  = (int32_t)s_vr.eye_w;
 +        quad_layer.subImage.imageRect.extent.height = (int32_t)s_vr.eye_h;
-+        quad_layer.pose.orientation.x = 0.0f;
-+        quad_layer.pose.orientation.y = sinf(0.5f * oyaw);
-+        quad_layer.pose.orientation.z = 0.0f;
-+        quad_layer.pose.orientation.w = cosf(0.5f * oyaw);
-+        quad_layer.pose.position.x = ox - sinf(oyaw) * s_vr.quad_dist;
-+        quad_layer.pose.position.y = oy;
-+        quad_layer.pose.position.z = oz - cosf(oyaw) * s_vr.quad_dist;
++        if (s_vr.local_origin_on) {
++            quad_layer.pose.orientation.x = 0.0f;
++            quad_layer.pose.orientation.y = 0.0f;
++            quad_layer.pose.orientation.z = 0.0f;
++            quad_layer.pose.orientation.w = 1.0f;
++            quad_layer.pose.position.x = 0.0f;
++            quad_layer.pose.position.y = 0.0f;
++            quad_layer.pose.position.z = -s_vr.quad_dist;
++        } else {
++            float ox, oy, oz, oyaw;
++            vr_get_seated_origin(&ox, &oy, &oz, &oyaw);
++            quad_layer.pose.orientation.x = 0.0f;
++            quad_layer.pose.orientation.y = sinf(0.5f * oyaw);
++            quad_layer.pose.orientation.z = 0.0f;
++            quad_layer.pose.orientation.w = cosf(0.5f * oyaw);
++            quad_layer.pose.position.x = ox - sinf(oyaw) * s_vr.quad_dist;
++            quad_layer.pose.position.y = oy;
++            quad_layer.pose.position.z = oz - cosf(oyaw) * s_vr.quad_dist;
++        }
 +        quad_layer.size.width  = s_vr.quad_width;
 +        quad_layer.size.height = s_vr.quad_width * (9.0f / 16.0f);
 +        layers[0] = (const XrCompositionLayerBaseHeader*)&quad_layer;
@@ -61960,7 +62056,8 @@ index 00000000..ba4446b7
 +        for (int e = 0; e < 2; e++) {
 +            memset(&proj_views[e], 0, sizeof(proj_views[e]));
 +            proj_views[e].type = XR_TYPE_COMPOSITION_LAYER_PROJECTION_VIEW;
-+            if (has_pose[e]) {
++            const int pose_matches_space = has_pose[e] && (!s_vr.local_origin_on || pose_gen[e] == s_vr.space_gen);
++            if (pose_matches_space) {
 +                proj_views[e].pose.orientation.x = pose[e].pose.qx;
 +                proj_views[e].pose.orientation.y = pose[e].pose.qy;
 +                proj_views[e].pose.orientation.z = pose[e].pose.qz;
@@ -62085,6 +62182,7 @@ index 00000000..ba4446b7
 +    if (s_vr.hud_dsv_heap) { s_vr.hud_dsv_heap->lpVtbl->Release(s_vr.hud_dsv_heap); s_vr.hud_dsv_heap = NULL; }
 +    if (s_vr.pso_hud)      { s_vr.pso_hud->lpVtbl->Release(s_vr.pso_hud);           s_vr.pso_hud = NULL; }
 +    if (s_vr.local_space) { s_vr.xrDestroySpace(s_vr.local_space); s_vr.local_space = XR_NULL_HANDLE; }
++    if (s_vr.raw_local_space) { s_vr.xrDestroySpace(s_vr.raw_local_space); s_vr.raw_local_space = XR_NULL_HANDLE; }
 +    if (s_vr.session) { s_vr.xrDestroySession(s_vr.session); s_vr.session = XR_NULL_HANDLE; }
 +    if (s_vr.instance) { s_vr.xrDestroyInstance(s_vr.instance); s_vr.instance = XR_NULL_HANDLE; }
 +    for (int e = 0; e < 2; e++) {
@@ -62229,6 +62327,8 @@ index 00000000..ba4446b7
 +
 +void rsx_vr_request_recenter(void) { InterlockedExchange(&s_vr.recenter_req, 1); }
 +int  rsx_vr_take_recenter_request(void) { return (int)InterlockedExchange(&s_vr.recenter_req, 0); }
++int  rsx_vr_uses_local_origin(void) { return s_vr.active && s_vr.local_origin_on; }
++void rsx_vr_recenter_now(void) { InterlockedExchange(&s_vr.recenter_space_req, 1); }
 +
 +#else /* !PS3RECOMP_HAVE_OPENXR */
 +
@@ -62274,6 +62374,8 @@ index 00000000..ba4446b7
 +void rsx_vr_set_sharpen(int pct) { (void)pct; }
 +void rsx_vr_request_recenter(void) {}
 +int  rsx_vr_take_recenter_request(void) { return 0; }
++int  rsx_vr_uses_local_origin(void) { return 0; }
++void rsx_vr_recenter_now(void) {}
 +
 +#endif /* PS3RECOMP_HAVE_OPENXR */
 diff --git a/libs/video/d3d12/window_device.inc b/libs/video/d3d12/window_device.inc
@@ -95078,10 +95180,10 @@ index 00000000..3e466bf2
 +;
 diff --git a/libs/video/rsx_vr.h b/libs/video/rsx_vr.h
 new file mode 100644
-index 00000000..01b89b37
+index 00000000..2f5e83ea
 --- /dev/null
 +++ b/libs/video/rsx_vr.h
-@@ -0,0 +1,101 @@
+@@ -0,0 +1,106 @@
 +/*
 + * ps3recomp - OpenXR VR bridge shared between the D3D12 RSX backend and ports.
 + *
@@ -95118,6 +95220,7 @@ index 00000000..01b89b37
 +    int       valid;
 +    int       session_running;
 +    int64_t   predicted_time;
++    uint32_t  space_gen;    /* monotonic generation of s_vr.local_space */
 +    RsxVrView eye[2];       /* 0 = Left, 1 = Right */
 +} RsxVrFrameViews;
 +
@@ -95174,9 +95277,13 @@ index 00000000..01b89b37
 +void rsx_vr_set_menu_quad_mode(int mode);   /* 0=stereo, 1=quad in menus, 2=quad in 2D only */
 +void rsx_vr_set_sharpen(int pct);           /* 0..100 contrast-adaptive sharpening on HMD eyes */
 +
-+/* Request a seated recenter on the next camera read. */
++/* Request a seated recenter on the next camera read / OpenXR frame. */
 +void rsx_vr_request_recenter(void);
 +int  rsx_vr_take_recenter_request(void);
++
++/* Single-origin OpenXR LOCAL reference space recenter (RSX_VR_LOCAL_ORIGIN=1). */
++int  rsx_vr_uses_local_origin(void);
++void rsx_vr_recenter_now(void);
 +
 +#ifdef __cplusplus
 +}

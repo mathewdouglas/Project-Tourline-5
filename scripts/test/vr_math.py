@@ -254,6 +254,50 @@ int main() {
         }
     }
 
+    /* 11. Single-origin OpenXR LOCAL reference space (RSX_VR_LOCAL_ORIGIN=1):
+     * poseInReferenceSpace = (pos=midpoint, ori=RotY(oyaw)) transforms a fixed
+     * quad at (0, 0, -dist) in the new space straight ahead of the user and
+     * maps raw eyes (even with pitch + roll) to (+/-IPD/2, 0, 0) with yaw=0. */
+    {
+        const float degs[] = { -135.0f, -28.2f, 0.0f, 22.6f, 90.0f, 180.0f };
+        for (float deg : degs) {
+            const float yaw = deg * 3.14159265f / 180.0f;
+            const float pitch = 0.21f; /* looking slightly up when recentering */
+            /* q_raw = RotY(yaw) * RotX(pitch) */
+            const float cy = cosf(0.5f * yaw), sy = sinf(0.5f * yaw);
+            const float cp = cosf(0.5f * pitch), sp = sinf(0.5f * pitch);
+            const float qx = cy * sp, qy = sy * cp, qz = -sy * sp, qw = cy * cp;
+            float R_raw[9]; vr_quat_to_mat3(qx, qy, qz, qw, R_raw);
+            const float cx = -0.35f, cy_p = 1.05f, cz = 0.42f;
+            VrPose pl = { qx, qy, qz, qw, cx - 0.033f * R_raw[0], cy_p - 0.033f * R_raw[1], cz - 0.033f * R_raw[2] };
+            VrPose pr = { qx, qy, qz, qw, cx + 0.033f * R_raw[0], cy_p + 0.033f * R_raw[1], cz + 0.033f * R_raw[2] };
+            /* Exact formula from vr_maybe_recenter_local_space() */
+            const float ox = 0.5f * (pl.px + pr.px);
+            const float oy = 0.5f * (pl.py + pr.py);
+            const float oz = 0.5f * (pl.pz + pr.pz);
+            const float fx = -((pl.qx * pl.qz + pl.qw * pl.qy) + (pr.qx * pr.qz + pr.qw * pr.qy));
+            const float fz = -0.5f * ((1.0f - 2.0f * (pl.qx * pl.qx + pl.qy * pl.qy)) +
+                                      (1.0f - 2.0f * (pr.qx * pr.qx + pr.qy * pr.qy)));
+            const float oyaw = atan2f(-fx, -fz);
+            const float qoy = sinf(0.5f * oyaw), qow = cosf(0.5f * oyaw);
+            float R_orig[9]; vr_quat_to_mat3(0, qoy, 0, qow, R_orig);
+            /* Quad at (0, 0, -2.0) in new LOCAL space -> world pos = orig + R_orig * (0, 0, -2.0) */
+            const float qwx = ox + R_orig[6] * (-2.0f), qwz = oz + R_orig[8] * (-2.0f);
+            const float dx = qwx - cx, dz = qwz - cz;
+            /* Horizontal forward direction of R_raw is (-R_raw[6], -R_raw[8]) normalized */
+            const float flen = hypotf(-R_raw[6], -R_raw[8]);
+            const float hfx = -R_raw[6] / flen, hfz = -R_raw[8] / flen;
+            check(near(dx * hfx + dz * hfz, 2.0f, 1e-3f), "LOCAL-space quad (0,0,-2) sits 2m straight ahead");
+            check(near(dx * (-hfz) + dz * hfx, 0.0f, 1e-3f), "LOCAL-space quad has zero lateral offset");
+            /* Inverse transform T_orig^{-1} * p_raw must yield yaw=0 while preserving pitch */
+            VrOrigin o = { true, oyaw, ox, oy, oz };
+            VrPose rl = vr_recenter_pose(pl, o, 1.0f);
+            VrPose rr = vr_recenter_pose(pr, o, 1.0f);
+            check(near(vr_pose_yaw(rl), 0.0f, 1e-3f) && near(rl.px, -0.033f, 1e-3f) && near(rr.px, +0.033f, 1e-3f),
+                  "LOCAL-space recenter zeros yaw and preserves IPD even with head pitched");
+        }
+    }
+
     if (fails) {
         fprintf(stderr, "vr_math: %d failure(s)\n", fails);
         return 1;
