@@ -46,6 +46,7 @@
 #include "gt5p_lod.h"
 #include "gt5p_reflect.h"
 #include "gt5p_autodetail.h"
+#include "gt5p_vr.h"
 
 /* The lifter's function table, defined in the generated sources. Declared here
  * rather than including generated/ppu_recomp.h: that header defines its own
@@ -1461,36 +1462,44 @@ int main(int argc, char* argv[])
         }
     }
 
-    /* video.resolution = "1080p": tell the game the display is 1080p. The
-     * runtime reports 720p unless told otherwise, and the game renders at what
-     * it is told; it supported 1080p on the console. The present window
-     * follows (gt5p_present.cpp). */
-    if (gt5p_settings().resolution >= 1080) {
-        cellVideoOut_set_resolution(1 /* CELL_VIDEO_OUT_RESOLUTION_1080 */);
-        printf("[GT5P] reporting a 1920x1080 display\n");
-    }
-    /* 1440p and 2160p (4K): the game is told 1080p and lays out and frames
-     * everything as it would there; the backend renders its full-screen
-     * surfaces that many rows tall (RSX_RENDER_HEIGHT), so the picture is the
-     * same, natively sharper. The window is 2560x1440 / 3440x1440 ultrawide,
-     * or 3840x2160 / 5120x2160. GT5P_RENDER_NATIVE=0: render at 1080p and let
-     * the output pass scale it up instead. */
+    /* GT5P_VR=1: configure OpenXR VR (720p 3D Frame Packing 1280x1470).
+     * When off (default), video resolution behaves identically to 2D. */
+    gt5p_vr_configure_env();
     const int res = gt5p_settings().resolution;
     const bool res1440 = res == 1440, res_hi = res > 1080;
-    if (res_hi && !getenv("RSX_OUTPUT_SIZE")) {
-        const char* uw = getenv("GT5P_ULTRAWIDE");
-        const bool w = uw && uw[0] && uw[0] != '0';
-        _putenv_s("RSX_OUTPUT_SIZE", res1440 ? (w ? "3440x1440" : "2560x1440") : (w ? "5120x2160" : "3840x2160"));
+    if (gt5p_vr_enabled()) {
+        cellVideoOut_set_resolution(0x81 /* CELL_VIDEO_OUT_RESOLUTION_720_3D_FRAME_PACKING */);
+        printf("[GT5P] reporting a 1280x1470 3D display (OpenXR VR)\n");
+    } else {
+        /* video.resolution = "1080p": tell the game the display is 1080p. The
+         * runtime reports 720p unless told otherwise, and the game renders at what
+         * it is told; it supported 1080p on the console. The present window
+         * follows (gt5p_present.cpp). */
+        if (res >= 1080) {
+            cellVideoOut_set_resolution(1 /* CELL_VIDEO_OUT_RESOLUTION_1080 */);
+            printf("[GT5P] reporting a 1920x1080 display\n");
+        }
+        /* 1440p and 2160p (4K): the game is told 1080p and lays out and frames
+         * everything as it would there; the backend renders its full-screen
+         * surfaces that many rows tall (RSX_RENDER_HEIGHT), so the picture is the
+         * same, natively sharper. The window is 2560x1440 / 3440x1440 ultrawide,
+         * or 3840x2160 / 5120x2160. GT5P_RENDER_NATIVE=0: render at 1080p and let
+         * the output pass scale it up instead. */
+        if (res_hi && !getenv("RSX_OUTPUT_SIZE")) {
+            const char* uw = getenv("GT5P_ULTRAWIDE");
+            const bool w = uw && uw[0] && uw[0] != '0';
+            _putenv_s("RSX_OUTPUT_SIZE", res1440 ? (w ? "3440x1440" : "2560x1440") : (w ? "5120x2160" : "3840x2160"));
+        }
+        { const char* nat = getenv("GT5P_RENDER_NATIVE");
+          if (res_hi && !(nat && nat[0] == '0') && !getenv("RSX_RENDER_HEIGHT"))
+              _putenv_s("RSX_RENDER_HEIGHT", res1440 ? "1440" : "2160"); }
+        /* GT5 at 1080p draws its race into a 1280x1080 surface and stretches it
+         * to 1920: soft, stair-stepped edges. With the scaling paths on at 1080
+         * rows (no extra rows) the backend draws that surface 1920 wide
+         * (RSX_RACE_FULLWIDTH; =0 keeps 1280). docs/progress-gt5.md, Phase 27. */
+        if (!strcmp(GT5P_TITLE_ID, "BCUS98114") && res == 1080 && !getenv("RSX_RENDER_HEIGHT"))
+            _putenv_s("RSX_RENDER_HEIGHT", "1080");
     }
-    { const char* nat = getenv("GT5P_RENDER_NATIVE");
-      if (res_hi && !(nat && nat[0] == '0') && !getenv("RSX_RENDER_HEIGHT"))
-          _putenv_s("RSX_RENDER_HEIGHT", res1440 ? "1440" : "2160"); }
-    /* GT5 at 1080p draws its race into a 1280x1080 surface and stretches it
-     * to 1920: soft, stair-stepped edges. With the scaling paths on at 1080
-     * rows (no extra rows) the backend draws that surface 1920 wide
-     * (RSX_RACE_FULLWIDTH; =0 keeps 1280). docs/progress-gt5.md, Phase 27. */
-    if (!strcmp(GT5P_TITLE_ID, "BCUS98114") && res == 1080 && !getenv("RSX_RENDER_HEIGHT"))
-        _putenv_s("RSX_RENDER_HEIGHT", "1080");
 
     lv2_register_all_syscalls(&g_lv2_syscalls);
 
@@ -1589,6 +1598,7 @@ int main(int argc, char* argv[])
     gt5p_cockpit_fov_install();
     extern void gt5p_free_look_install();
     gt5p_free_look_install();
+    gt5p_vr_install();
     extern void gt5p_wheels_install();
     gt5p_wheels_install();
     extern void gt5p_spray_install();

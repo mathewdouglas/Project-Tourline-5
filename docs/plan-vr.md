@@ -1,0 +1,127 @@
+# OpenXR VR Support for Project Tourline 5
+
+This document describes the architecture and implementation plan for native **OpenXR VR** support in Project Tourline 5, targeting **Gran Turismo 5 Update 02.11 (`BCUS98114-v211` / `gt5_211.exe`)** first, with `BCUS98114-v104` to follow once 02.11 is verified.
+
+All VR functionality is **strictly opt-in** (`GT5P_VR=0` / unset by default) so non-VR gameplay, builds, and release gates remain bit-identical when VR is disabled.
+
+---
+
+## 1. Key Discovery: GT5 02.11 Has a Complete Native Dual-Eye Stereo Pipeline
+
+Static analysis of `BCUS98114-v211` (`EMAIN.ELF`) shows that Gran Turismo 5 already contains a full dual-eye stereoscopic 3D rendering pipeline originally built for HDMI 1.4 3DTVs (`CELL_VIDEO_OUT_RESOLUTION_720_3D_FRAME_PACKING = 0x81`, `1280x1470`):
+
+| Mechanism | GT5 `02.11` Address | Verified Behaviour |
+| --- | --- | --- |
+| 3DTV capability check | `0x00731568` (OPD `0x01755880`) -> `0x00BB1A4C(0x81, 0)` -> `0x00BB127C` | Scans cached `CellVideoOutDeviceInfo.availableModes[]` (`0x0193A180 + 0x50`) for resolution ID `0x81` (`1280x1470`). |
+| 3DTV user enable struct | `0x017E2584` (getter `0x0016C188`, setter `0x0016C1C0`) | Runtime BSS struct (separate from the save-data copy at `r9 + 0x32A19` written by `0x0016C1F0`). Byte `+0x00` enables stereo output; read at `0x00183EF0`, `0x00184044`, and `0x00184894`. |
+| Frame-packed display config | `0x00183F20` -> `0x008B3398` / `0x008B3460` | When `0x81` is available and `*(u8*)0x017E2584 != 0`, configures `cellVideoOutConfigure` with resolution `0x81`, aspect 16:9 (`2`), 3 display buffers, stereo flag `1`. Output layout is `1280x1470`: top `1280x720` (`y = 0..719`) = Left Eye, 30 px blanking (`y = 720..749`), bottom `1280x720` (`y = 750..1469`) = Right Eye. |
+| Dual-eye scene render loop | `0x001A1CE0` -> `0x00C4E0E4` (loop `0x00C4E348..0x00C4E654`) | Queries `StereoViewState::getEyeCount` (`0x0041E9FC` -> `2`). Loops `r29 = 0, 1`, updates `PDIScene::CameraParallaxAdapter` on the stack (`+0x0C` signed `eye_offset_x`, `+0x10` convergence, `+0x14` scale, `+0x18` y-shift), sets per-eye viewport (`0x008DED58`), and renders the full 3D scene for each eye (`0x004294C4`: cars, track, cockpit, mirrors, shadows, reflections, sky, weather, post-processing, HUD). |
+| `PDIScene::CameraParallaxAdapter` | vtable `0x0170B548` | Wraps the active scene camera for each eye pass. |
+| `CameraParallaxAdapter::getProjectionMatrix` | Slot 2: OPD `0x0175AF50` -> `0x008A44F4` | Calls wrapped camera slot 2 (`+0x08`), then shifts `M[2][0]` (`+0x20`) and `M[2][1]` (`+0x24`) for off-axis stereo parallax. |
+| `CameraParallaxAdapter::getViewMatrix` | Slot 3: OPD `0x0175AF58` -> `0x008A4658` | Calls wrapped camera slot 3 (`+0x0C`), then subtracts `this->eye_offset_x` (`+0x0C`) from `M[3][0]` (`+0x30`). |
+| `makePerspective` | `0x00B34514` (constants `0x014B1378..0x014B1384`: `0.5, 1.0, -1.0, -2.0`) | Confirms GT5's exact projection matrix convention (see Section 2). |
+| `GTCamera::CameraOnboard::update` | vtable `0x016EADC8`, slot 29 OPD `0x017450E0` -> `0x004885CC` | Already hooked by `src/gt5p_free_look.cpp` (with `gt5p_free_look_chain_camera`). Provides cockpit mount detection (`kind == 1`) and car world transform. |
+
+Because GT5 already executes a native two-eye render loop in mode `0x81`, VR does **not** require duplicating RSX draw commands or replaying the scene twice on the host. Instead, we let GT5 drive its own stereo loop while replacing its 3DTV camera math with OpenXR's 6DoF poses and asymmetric frustums, scaling the render targets to the headset's native eye resolution, and presenting both eyes directly to OpenXR D3D12 swapchains.
+
+---
+
+## 2. Verified Matrix Conventions (GT5 `02.11` vs OpenXR)
+
+Disassembly of `makePerspective` (`0x00B34514`) and `CameraParallaxAdapter` (`0x008A44F4`, `0x008A4658`) confirms that GT5 uses **SCE `vectormath` right-handed, column-major 4x4 matrices** (`M[col][row]` stored at guest byte offset `(col * 4 + row) * 4`, big-endian IEEE-754 float), matching OpenXR's coordinate system (`+X` right, `+Y` up, `-Z` forward):
+
+### Projection Matrix (`CameraParallaxAdapter::getProjectionMatrix`)
+`makePerspective` produces:
+
+- `M[0][0]` (`+0x00`) = `2 / (tanRight - tanLeft)`
+- `M[1][1]` (`+0x14`) = `2 / (tanUp - tanDown)`
+- `M[2][0]` (`+0x20`) = `(tanRight + tanLeft) / (tanRight - tanLeft)`
+- `M[2][1]` (`+0x24`) = `(tanUp + tanDown) / (tanUp - tanDown)`
+- `M[2][2]` (`+0x28`) = `-(zFar + zNear) / (zFar - zNear)`
+- `M[2][3]` (`+0x2C`) = `-1.0f`
+- `M[3][2]` (`+0x38`) = `-2 * zNear * zFar / (zFar - zNear)`
+- All other entries = `0.0f`
+
+Notice that `M[2][2]`, `M[2][3]`, and `M[3][2]` depend **only** on `zNear` and `zFar`, while `M[0][0]`, `M[1][1]`, `M[2][0]`, and `M[2][1]` depend **only** on the FOV tangents (`tan(fov.angleLeft)`, `tan(fov.angleRight)`, `tan(fov.angleUp)`, `tan(fov.angleDown)`). By calling GT5's original `getProjectionMatrix` first and overwriting only those four entries when `M[2][3] == -1.0f` (perspective, not orthographic), GT5's exact near/far planes and Z precision are preserved across cockpit, replays, dealerships, and skyboxes.
+
+### View Matrix (`CameraParallaxAdapter::getViewMatrix`)
+In `0x008A4658`:
+- `eye_offset_x = *(float*)(this + 0x0C)`:
+  - `eye_offset_x < -1e-6f` -> **Left Eye (OpenXR view 0)**
+  - `eye_offset_x > +1e-6f` -> **Right Eye (OpenXR view 1)**
+  - `|eye_offset_x| <= 1e-6f` -> **Mono / center** (untouched)
+- GT5 computes `M_orig[3][0] = V_base[3][0] - eye_offset_x`. Adding `eye_offset_x` back to `M_orig[3][0]` recovers the exact un-shifted mono view matrix `V_base`.
+- Let the recentered OpenXR eye pose in seated local space be `(R_eye, t_eye)` (from `XrView[eye].pose`, with recenter origin `(R_origin, t_origin)` removed and `t_eye` scaled by `GT5P_VR_WORLD_SCALE`).
+- The world-to-eye view matrix is:
+
+  `V_eye = T_eye^{-1} * V_base`
+
+  where `T_eye^{-1} = [ R_eye^T , -R_eye^T * t_eye ; 0 , 1 ]`.
+
+This automatically supports full 6DoF head rotation (yaw/pitch/roll), leaning/translation in the cockpit, exact user IPD, and canted VR displays (such as PSVR2) where Left and Right eyes have slightly distinct orientations.
+
+---
+
+## 3. D3D12 Renderer & OpenXR Integration
+
+### OpenXR Loader Strategy
+- Official **Khronos OpenXR SDK** headers (`release-1.1.67`, Apache-2.0) are fetched by `scripts/get_openxr.py` into `third_party/openxr/` (gitignored). License notice is in `third_party_notices/openxr-LICENSE.txt`.
+- **Zero link-time dependency**: `openxr_loader.dll` is loaded dynamically at runtime only when `RSX_VR=1`. Search order:
+  1. `RSX_VR_LOADER` environment override (full path to DLL)
+  2. `openxr_loader.dll` beside the executable or in system `PATH`
+  3. `<ActiveRuntime dir>\bin\win64\openxr_loader.dll` (covers SteamVR out of the box)
+  4. Direct `xrNegotiateLoaderRuntimeInterface` fallback from `XR_RUNTIME_JSON` / `HKLM\SOFTWARE\Khronos\OpenXR\1\ActiveRuntime` if no loader DLL is installed.
+
+### Runtime Hooks (`scratch/runtime` -> `patches/ps3recomp-5244db9-local.patch`)
+1. **`libs/video/cellVideoOut.h` & `cellVideoOut.c`:**
+   - Add `CELL_VIDEO_OUT_RESOLUTION_720_3D_FRAME_PACKING = 0x81` (`1280x1470`).
+   - Gated by `PS3_VIDEOOUT_3D=1` (or `RSX_VR=1`): advertise `0x81` in `cellVideoOutGetDeviceInfo` and return `1280x1470` from `cellVideoOutGetResolution`.
+2. **`libs/video/rsx_vr.h` & `libs/video/d3d12/vr.inc`:**
+   - **Pre-device (`window_device.inc`):** When `RSX_VR=1`, create `XrInstance` with `XR_KHR_D3D12_enable`, query `XrSystemId` (`XR_FORM_FACTOR_HEAD_MOUNTED_DISPLAY`), call `xrGetD3D12GraphicsRequirementsKHR` to get `adapterLuid`, and select the matching `IDXGIAdapter1` before `D3D12CreateDevice`. Query `xrEnumerateViewConfigurationViews` for recommended per-eye width/height (scaled by `GT5P_VR_SCALE`%).
+   - **Post-device (`window_device.inc`):** Bind `s_d3d.device` and `s_d3d.cmd_queue` via `XrGraphicsBindingD3D12KHR`, create `XrSession`, create `XR_REFERENCE_SPACE_TYPE_LOCAL` space, and create two `XrSwapchain`s (`eye 0`, `eye 1`) at `vr_eye_w x vr_eye_h` (`DXGI_FORMAT_R8G8B8A8_UNORM_SRGB` preferred, fallback `DXGI_FORMAT_R8G8B8A8_UNORM`).
+   - **Resolution scaling (`rsx_d3d12_backend.c`):** With `s_gw = 1280, s_gh = 1470`, set host render buffer dimensions to `s_d3d.width = vr_eye_w` and `s_d3d.height = (vr_eye_h * 1470 / 720)` (rounded even) so Left Eye `[0..1280, 0..720]` maps directly to `[0..vr_eye_w, 0..vr_eye_h]` and Right Eye `[0..1280, 750..1470]` maps directly to `[0..vr_eye_w, y_right..y_right+vr_eye_h]`. Also scale per-eye offscreen targets (`1280x720`, `640x720`, etc.) to `vr_eye_w x vr_eye_h` once exact `0x81` guest RT sizes are confirmed on first live boot.
+   - **Frame submission (`replay.inc` & `passes.inc`):**
+     - Poll OpenXR session events (`READY` -> `xrBeginSession`, `STOPPING` -> `xrEndSession`).
+     - Before recording `output_present(fi)`: acquire both OpenXR swapchain images (`xrAcquireSwapchainImage` + `xrWaitSwapchainImage`), record a GPU fullscreen shader pass splitting `s_d3d.render_targets[fi]` top (`v in [0, 720/1470]`) -> Left Eye swapchain and bottom (`v in [750/1470, 1]`) -> Right Eye swapchain.
+     - In `output_present(fi)`: render the chosen desktop mirror (`left`, `right`, `both`, or `off`) into the desktop window swapchain `s_out_bufs[fi]`.
+     - After `ExecuteCommandLists`: release both OpenXR swapchain images and call `xrEndFrame` with `XrCompositionLayerProjection` carrying the exact `XrPosef` and `XrFovf` that were used to render that frame.
+     - Force desktop `swap_present` sync interval to `0` while VR is active so the desktop monitor's VSync never stalls the HMD's refresh cadence.
+   - **Shared pose interface (`rsx_vr.h`):** Thread-safe snapshot (`rsx_vr_get_views` / `rsx_vr_recenter` / `rsx_vr_mark_frame_views`) bridging the D3D12/OpenXR runtime and PT5's PPU camera hooks.
+
+---
+
+## 4. Environment Switches (All Default Off / Backward Compatible)
+
+| Switch | Default | Purpose |
+| --- | --- | --- |
+| `GT5P_VR` | `0` | Master switch (`1` enables OpenXR VR, sets `RSX_VR=1` and `PS3_VIDEOOUT_3D=1`, disables desktop upscalers/FG/HDR/ultrawide for VR compatibility). |
+| `RSX_VR` | `0` | Enables OpenXR D3D12 runtime session, adapter LUID selection, stereo swapchains, and HMD frame submission. |
+| `PS3_VIDEOOUT_3D` | `0` | Advertises `CELL_VIDEO_OUT_RESOLUTION_720_3D_FRAME_PACKING (0x81, 1280x1470)` in `cellVideoOut`. |
+| `GT5P_VR_SCALE` | `100` | Per-eye resolution percentage (`50..150`) of OpenXR's recommended eye resolution. |
+| `GT5P_VR_MIRROR` | `left` | Desktop window mirror mode: `left`, `right`, `both`, or `off`. |
+| `GT5P_VR_6DOF` | `1` | `1`: apply OpenXR 6DoF head rotation + translation + per-eye pose; `0`: keep GT5's stereo IPD only (debug rollback). |
+| `GT5P_VR_PROJ` | `1` | `1`: inject OpenXR asymmetric per-eye frustum into `CameraParallaxAdapter::getProjectionMatrix`; `0`: keep GT5's default projection (debug rollback). |
+| `GT5P_VR_WORLD_SCALE` | `1.0` | World-scale multiplier for head translation and IPD (`0.5..2.0`). |
+| `GT5P_VR_RECENTER_KEY` | `F6` | Keyboard key to recenter seated VR view (yaw + XYZ origin). |
+| `RSX_VR_LOADER` | unset | Optional explicit path to `openxr_loader.dll`. |
+
+---
+
+## 5. Implementation Milestones
+
+1. **Milestone 1 — OpenXR Bootstrap & Native Stereo Plumbing:**
+   - `scripts/get_openxr.py` + `third_party_notices/openxr-LICENSE.txt`.
+   - Isolated `scratch/runtime` setup + `cellVideoOut` `0x81` (`1280x1470`) support.
+   - `libs/video/rsx_vr.h` and `libs/video/d3d12/vr.inc` wired into `window_device.inc`, `passes.inc`, `replay.inc`, `rsx_d3d12_backend.c`.
+   - Boot-time forcing of GT5 `02.11`'s stereo flag (`0x017E2584` + `0x0016C1C0` guard) when `GT5P_VR=1`.
+2. **Milestone 2 — 6DoF Head Tracking & Asymmetric Projection:**
+   - `src/gt5p_vr.h` & `src/gt5p_vr.cpp` hooking `PDIScene::CameraParallaxAdapter` slots 2 and 3 (addresses in `config/targets.json`).
+   - Recenter hotkey (`F6`), world scale, exact render-to-submit pose tagging.
+   - Offline verification test `scripts/test/vr_math.py` testing the exact C++ projection & 6DoF view matrix math against GT5's conventions.
+3. **Milestone 3 — Resolution Scaling, Culling & UI Polish:**
+   - Inspect exact guest RT dimensions in `0x81` mode on live boot and extend `rs_guest_scaled` so all per-eye 3D targets render at full native OpenXR resolution.
+   - Verify whether 90° head turns trigger SPU/PPU frustum culling; if so, chain head rotation onto `GTCamera::CameraOnboard::update` (`gt5p_free_look_chain_camera`).
+   - Optional `XrCompositionLayerQuad` floating cinema layer for 2D menus and F1 menu entries (`src/gt5p_menu_map.h`).
+4. **Milestone 4 — Build, Patch Refresh & Live Testing on `gt5_211.exe`:**
+   - Refresh `patches/ps3recomp-5244db9-local.patch` cleanly (`core.autocrlf=false`, `setup_runtime.py --check`, fresh apply check).
+   - Build `BCUS98114-v211` and run live checks under `D:/pt5-perf/shared/turn.sh` (verify both `GT5P_VR=0` zero-regression and `GT5P_VR=1` under SteamVR OpenXR).

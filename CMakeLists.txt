@@ -34,6 +34,13 @@ if(EXISTS "${GT5P_FFMPEG_DIR}/include/libavcodec/avcodec.h")
     set(PS3RECOMP_FFMPEG_INCLUDE "${GT5P_FFMPEG_DIR}/include")
 endif()
 
+# OpenXR headers for opt-in VR (GT5P_VR=1). scripts/get_openxr.py fetches them
+# into third_party/openxr (gitignored). Without them the VR backend is a stub.
+set(GT5P_OPENXR_DIR "${CMAKE_SOURCE_DIR}/third_party/openxr")
+if(EXISTS "${GT5P_OPENXR_DIR}/include/openxr/openxr.h")
+    set(PS3RECOMP_OPENXR_INCLUDE "${GT5P_OPENXR_DIR}/include")
+endif()
+
 # GT5 draws with the Direct3D 12 backend; the runtime's other renderers stay out of the build.
 set(PS3RECOMP_RSX_D3D12_ONLY ON CACHE BOOL "Leave the runtime's other renderers out")
 add_subdirectory(${PS3RECOMP_DIR} ps3recomp EXCLUDE_FROM_ALL)
@@ -505,6 +512,7 @@ add_executable(gt5p
     src/gt5p_controls.cpp
     src/gt5p_cockpit_fov.cpp
     src/gt5p_free_look.cpp
+    src/gt5p_vr.cpp
     src/gt5p_ra.cpp
     src/gt5p_achievements.cpp
     src/gt5p_profview.cpp
@@ -646,6 +654,19 @@ foreach(key IN ITEMS vtable update_opd update mounts)
     list(APPEND GT5P_FREE_LOOK_DEFS "GT5P_FREE_LOOK_${upper}=${value}u")
 endforeach()
 set_source_files_properties(src/gt5p_free_look.cpp PROPERTIES COMPILE_DEFINITIONS "${GT5P_FREE_LOOK_DEFS}")
+# OpenXR VR stereo & 6DoF camera hooks (GT5P_VR=1): this executable's parallax adapter, checked at boot.
+set(GT5P_VR_DEFS "")
+foreach(key IN ITEMS stereo_flag parallax_vtable parallax_proj_opd parallax_proj parallax_view_opd parallax_view)
+    string(JSON value ERROR_VARIABLE missing GET "${GT5P_T}" "vr_${key}")
+    if(missing)
+        set(value 0)
+    endif()
+    string(TOUPPER "${key}" upper)
+    list(APPEND GT5P_VR_DEFS "GT5P_VR_${upper}=${value}u")
+endforeach()
+set_source_files_properties(src/gt5p_vr.cpp PROPERTIES
+    COMPILE_DEFINITIONS "${GT5P_VR_DEFS}"
+    INCLUDE_DIRECTORIES "${PS3RECOMP_DIR}/libs/video")
 # The game's adjustments menu (RA): this executable's race controls, checked at boot.
 set(GT5P_RACE_INPUT_DEFS "")
 foreach(key IN ITEMS vtable read_opd read)

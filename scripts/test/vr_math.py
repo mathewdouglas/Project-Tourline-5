@@ -1,0 +1,178 @@
+"""Offline unit tests for the VR camera math in src/gt5p_vr.cpp ([vr-math]).
+
+Extracts the [vr-math] section directly from src/gt5p_vr.cpp, compiles it with
+clang-cl/cl/clang++, and verifies:
+  1. Asymmetric OpenXR projection matches GT5's makePerspective (0x00B34514)
+     column-major convention while preserving near/far depth entries verbatim
+     and rejecting orthographic matrices (M[2][3] != -1).
+  2. Pure IPD offset (R = I, t = (-ipd/2, 0, 0)) reproduces GT5's exact
+     CameraParallaxAdapter::getViewMatrix (0x008A46E4: M[3][0] -= eye_offset_x).
+  3. 90-degree left/right yaw, pitch, roll, forward lean, seated recentering
+     (yaw-only horizon preservation), canted displays, and world scale all
+     transform world points to expected eye-space coordinates.
+"""
+import math
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[2]
+SRC = ROOT / "src/gt5p_vr.cpp"
+
+HARNESS = r'''
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+
+__VR_MATH__
+
+static int fails = 0;
+static void check(bool cond, const char* msg) {
+    if (!cond) { fprintf(stderr, "FAIL: %s\n", msg); fails++; }
+}
+static bool near(float a, float b, float eps = 1e-4f) { return fabsf(a - b) <= eps; }
+
+static void mat4_mul_vec(const float M[16], const float v[4], float out[4]) {
+    for (int r = 0; r < 4; r++) {
+        out[r] = M[0*4+r]*v[0] + M[1*4+r]*v[1] + M[2*4+r]*v[2] + M[3*4+r]*v[3];
+    }
+}
+
+int main() {
+    /* 1. Projection test: symmetric 90 deg FOV, near=0.1, far=1000 */
+    float n = 0.1f, f = 1000.0f;
+    float P[16] = {0};
+    P[0]  = 1.0f;
+    P[5]  = 1.0f;
+    P[10] = -(f + n) / (f - n);
+    P[11] = -1.0f;
+    P[14] = -2.0f * n * f / (f - n);
+
+    VrFov asym = { -0.8f, 0.6f, 0.75f, -0.85f };
+    check(vr_apply_projection(P, asym), "perspective accepted");
+    check(near(P[10], -(f + n) / (f - n), 1e-6f), "M[2][2] near/far preserved");
+    check(near(P[11], -1.0f, 1e-6f), "M[2][3] = -1 preserved");
+    check(near(P[14], -2.0f * n * f / (f - n), 1e-6f), "M[3][2] near/far preserved");
+
+    /* Left frustum edge at z = -1 -> x = tan(angle_left) must project to NDC x = -1 */
+    float pt_l[4] = { tanf(asym.angle_left), 0.0f, -1.0f, 1.0f }, clip[4];
+    mat4_mul_vec(P, pt_l, clip);
+    check(near(clip[0] / clip[3], -1.0f), "left edge maps to NDC x=-1");
+    float pt_r[4] = { tanf(asym.angle_right), 0.0f, -1.0f, 1.0f };
+    mat4_mul_vec(P, pt_r, clip);
+    check(near(clip[0] / clip[3], +1.0f), "right edge maps to NDC x=+1");
+    float pt_u[4] = { 0.0f, tanf(asym.angle_up), -1.0f, 1.0f };
+    mat4_mul_vec(P, pt_u, clip);
+    check(near(clip[1] / clip[3], +1.0f), "top edge maps to NDC y=+1");
+    float pt_d[4] = { 0.0f, tanf(asym.angle_down), -1.0f, 1.0f };
+    mat4_mul_vec(P, pt_d, clip);
+    check(near(clip[1] / clip[3], -1.0f), "bottom edge maps to NDC y=-1");
+
+    /* Orthographic matrix must be rejected */
+    float O[16] = {0};
+    O[0] = 1.0f; O[5] = 1.0f; O[10] = -1.0f; O[15] = 1.0f;
+    check(!vr_apply_projection(O, asym), "orthographic rejected");
+
+    /* 2. View test: pure left-eye IPD shift matches GT5 0x8a46e4 (M[3][0] -= eye_off) */
+    float I[16] = { 1,0,0,0, 0,1,0,0, 0,0,1,0, 2.0f, -1.5f, -5.0f, 1.0f };
+    VrPose left_ipd = { 0, 0, 0, 1, -0.032f, 0.0f, 0.0f };
+    float V[16];
+    vr_apply_view(I, left_ipd, V);
+    check(near(V[12], 2.0f + 0.032f), "left IPD shifts view X by +0.032");
+    check(near(V[13], -1.5f) && near(V[14], -5.0f), "left IPD keeps Y/Z");
+
+    /* 3. View test: head turned 90 deg LEFT (+pi/2 around +Y) -> point straight ahead (0,0,-10) is at (+10,0,0) */
+    float I0[16] = { 1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1 };
+    const float h = 0.25f * 3.14159265f; /* 45 deg */
+    VrPose yaw_left = { 0.0f, sinf(h), 0.0f, cosf(h), 0.0f, 0.0f, 0.0f };
+    vr_apply_view(I0, yaw_left, V);
+    float ahead[4] = { 0.0f, 0.0f, -10.0f, 1.0f }, eye_pt[4];
+    mat4_mul_vec(V, ahead, eye_pt);
+    check(near(eye_pt[0], 10.0f) && near(eye_pt[1], 0.0f) && near(eye_pt[2], 0.0f),
+          "90 deg left head turn moves straight-ahead object to right (+X)");
+
+    /* 4. View test: leaning forward 0.2m (-Z) moves dashboard at (0,0,-0.8) to (0,0,-0.6) */
+    VrPose lean = { 0, 0, 0, 1, 0.0f, 0.0f, -0.2f };
+    vr_apply_view(I0, lean, V);
+    float dash[4] = { 0.0f, 0.0f, -0.8f, 1.0f };
+    mat4_mul_vec(V, dash, eye_pt);
+    check(near(eye_pt[2], -0.6f), "forward lean brings dashboard closer");
+
+    /* 5. Seated recenter test: user facing 60 deg right at (1, 1.2, 0.5) with 64mm IPD */
+    const float u_yaw = -1.04719755f; /* -60 deg */
+    const float qy = sinf(0.5f * u_yaw), qw = cosf(0.5f * u_yaw);
+    /* Right vector for -60 deg yaw: (cos(-60), 0, -sin(-60)) = (0.5, 0, +0.866) */
+    float R_u[9]; vr_quat_to_mat3(0, qy, 0, qw, R_u);
+    VrPose raw_l = { 0, qy, 0, qw, 1.0f - 0.032f * R_u[0], 1.2f, 0.5f - 0.032f * R_u[2] };
+    VrPose raw_r = { 0, qy, 0, qw, 1.0f + 0.032f * R_u[0], 1.2f, 0.5f + 0.032f * R_u[2] };
+    VrOrigin orig = vr_make_origin(raw_l, raw_r);
+    VrPose rel_l = vr_recenter_pose(raw_l, orig, 1.0f);
+    VrPose rel_r = vr_recenter_pose(raw_r, orig, 1.0f);
+    check(near(rel_l.px, -0.032f) && near(rel_l.py, 0.0f) && near(rel_l.pz, 0.0f),
+          "recentered left eye sits at (-0.032, 0, 0)");
+    check(near(rel_r.px, +0.032f) && near(rel_r.py, 0.0f) && near(rel_r.pz, 0.0f),
+          "recentered right eye sits at (+0.032, 0, 0)");
+    check(near(vr_pose_yaw(rel_l), 0.0f), "recentered left eye yaw is 0");
+
+    /* World scale 1.5x multiplies IPD and translation */
+    VrPose rel_l_scaled = vr_recenter_pose(raw_l, orig, 1.5f);
+    check(near(rel_l_scaled.px, -0.048f), "world_scale scales eye separation");
+
+    if (fails) {
+        fprintf(stderr, "vr_math: %d failure(s)\n", fails);
+        return 1;
+    }
+    printf("vr_math: all checks passed\n");
+    return 0;
+}
+'''
+
+
+def find_compiler():
+    for name in ("clang++", "clang-cl", "g++", "cl"):
+        p = shutil.which(name)
+        if p:
+            return name, p
+    for cand in (
+        r"C:\Program Files\LLVM\bin\clang++.exe",
+        r"C:\Program Files\LLVM\bin\clang-cl.exe",
+    ):
+        if Path(cand).is_file():
+            return Path(cand).stem, cand
+    raise SystemExit("No C++ compiler found for vr_math test")
+
+
+def main():
+    text = SRC.read_text(encoding="utf-8")
+    a = text.index("/* [vr-math] */")
+    b = text.index("/* [/vr-math] */")
+    math_block = text[a:b]
+
+    kind, cc = find_compiler()
+    with tempfile.TemporaryDirectory() as td:
+        td_p = Path(td)
+        cpp = td_p / "vr_math_test.cpp"
+        exe = td_p / ("vr_math_test.exe" if os.name == "nt" else "vr_math_test")
+        cpp.write_text(HARNESS.replace("__VR_MATH__", math_block), encoding="utf-8")
+        if kind in ("clang-cl", "cl"):
+            cmd = [cc, "/nologo", "/EHsc", "/O2", str(cpp), f"/Fe:{exe}"]
+        else:
+            cmd = [cc, "-std=c++20", "-O2", str(cpp), "-o", str(exe)]
+        r = subprocess.run(cmd, capture_output=True, text=True)
+        if r.returncode != 0:
+            print(r.stdout)
+            print(r.stderr, file=sys.stderr)
+            return r.returncode
+        run = subprocess.run([str(exe)], capture_output=True, text=True)
+        print(run.stdout, end="")
+        if run.stderr:
+            print(run.stderr, end="", file=sys.stderr)
+        return run.returncode
+
+
+if __name__ == "__main__":
+    sys.exit(main())

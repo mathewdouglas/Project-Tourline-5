@@ -39,6 +39,7 @@
 #include "pt5_resources.h"
 #include "pt5_restart.h"
 #include "gt5p_build_info.h"
+#include "gt5p_vr.h"
 #include "ps3emu/timeline.h"
 
 #ifndef GT5P_DEFAULT_WINDOW_TITLE
@@ -185,6 +186,9 @@ int  cellGcm_take_flip_pending(void);
 static int backend_init(const char* title)
 {
     /* Window and swap chain at the display mode main() reported to the game. */
+    if (gt5p_vr_enabled()) {
+        return rsx_d3d12_backend_init(1280, 1470, title);
+    }
     const uint32_t w = gt5p_settings().resolution >= 1080 ? 1920 : 1280;
     const uint32_t h = gt5p_settings().resolution >= 1080 ? 1080 : 720;
     return rsx_d3d12_backend_init(w, h, title);
@@ -192,6 +196,7 @@ static int backend_init(const char* title)
 
 static void backend_present(void)
 {
+    gt5p_vr_tick();
     rsx_d3d12_backend_present();
     /* GT5P_KEEP_SMALL_TRIS (1; 0 as the game does; 2 far cars too): the car jobs keep triangles too small
      * for a 720p pixel while the picture is finer than that. */
