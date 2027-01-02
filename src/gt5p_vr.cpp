@@ -422,6 +422,12 @@ void proj_hook(ppu_context* ctx)
     if (self_ea < kImageLo || self_ea >= 0xF0000000u - 32u) return;
 
     const float eye_off = rdf(self_ea + 0x0Cu);
+    static int proj_dbg = 0;
+    if (proj_dbg < 6) {
+        proj_dbg++;
+        fprintf(stderr, "[VR-DBG] proj_hook #%d: self=0x%08X eye_off=%.5f quad=%d active=%d\n",
+                proj_dbg, self_ea, eye_off, rsx_vr_in_quad_mode(), rsx_vr_active());
+    }
     const int eye = (eye_off < -1e-6f) ? 0 : (eye_off > 1e-6f) ? 1 : -1;
     if (eye < 0) return;
 
@@ -460,6 +466,12 @@ void view_hook(ppu_context* ctx)
     if (self_ea < kImageLo || self_ea >= 0xF0000000u - 32u) return;
 
     const float eye_off = rdf(self_ea + 0x0Cu);
+    static int view_dbg = 0;
+    if (view_dbg < 6) {
+        view_dbg++;
+        fprintf(stderr, "[VR-DBG] view_hook #%d: self=0x%08X eye_off=%.5f quad=%d active=%d\n",
+                view_dbg, self_ea, eye_off, rsx_vr_in_quad_mode(), rsx_vr_active());
+    }
     const int eye = (eye_off < -1e-6f) ? 0 : (eye_off > 1e-6f) ? 1 : -1;
     if (eye < 0) return;
 
@@ -600,13 +612,30 @@ void gt5p_vr_configure_env()
 
     if (!getenv("RSX_VR"))           _putenv_s("RSX_VR", "1");
     if (!getenv("PS3_VIDEOOUT_3D"))  _putenv_s("PS3_VIDEOOUT_3D", "1");
-    /* Keep VR on the clean stereo path until upscalers/FG/HDR are ported to dual-eye VR. */
-    if (!getenv("RSX_UPSCALER"))     _putenv_s("RSX_UPSCALER", "off");
-    if (!getenv("RSX_FG"))           _putenv_s("RSX_FG", "off");
-    if (!getenv("RSX_HDR"))          _putenv_s("RSX_HDR", "0");
-    if (!getenv("RSX_ULTRAWIDE"))    _putenv_s("RSX_ULTRAWIDE", "0");
-    if (!getenv("GT5P_ULTRAWIDE"))   _putenv_s("GT5P_ULTRAWIDE", "0");
-    if (!getenv("RSX_PRESENT_SYNC")) _putenv_s("RSX_PRESENT_SYNC", "0");
+    /* Keep VR on the clean stereo path even when gt5p_settings.toml has 2D
+     * upscalers/FG/HDR/ultrawide/vsync enabled (those run before us in main). */
+    _putenv_s("RSX_UPSCALER", "off");
+    _putenv_s("RSX_FG", "off");
+    _putenv_s("RSX_HDR", "0");
+    _putenv_s("RSX_ULTRAWIDE", "0");
+    _putenv_s("GT5P_ULTRAWIDE", "0");
+    _putenv_s("RSX_PRESENT_SYNC", "0");
+    _putenv_s("RSX_FRAMES_IN_FLIGHT", "1");
+    _putenv_s("GT5P_SHOW_EARLY", "0");
+    /* Dual-eye stereo renders ~2x the draws, vertices, and indices per frame
+     * compared to mono 2D (mono defaults of 6144 draws / 16 MB VB / 8M IB
+     * overflow in races and drop cars/Right Eye). Keep RSX_DRAW_CAP <= 10240
+     * so it stays disjoint from SRV_POOL_BASE (MAX_DRAWS - 2048). */
+    if (!getenv("RSX_DRAW_CAP"))     _putenv_s("RSX_DRAW_CAP", "10240");
+    if (!getenv("RSX_VPVB_MB"))      _putenv_s("RSX_VPVB_MB", "48");
+    if (!getenv("RSX_VPIB_MB"))      _putenv_s("RSX_VPIB_MB", "64");
+    if (!getenv("RSX_VTXGPU_MB"))    _putenv_s("RSX_VTXGPU_MB", "96");
+    /* Sensible VR GPU defaults (still overridable via env or F1): 2x MSAA and
+     * 1x smoke/shadow/reflection keep 8 GB GPUs smooth across dual VR eyes. */
+    if (!getenv("RSX_MSAA"))             _putenv_s("RSX_MSAA", "2");
+    if (!getenv("RSX_SMOKE_SCALE"))      _putenv_s("RSX_SMOKE_SCALE", "1");
+    if (!getenv("RSX_SHADOW_SCALE"))     _putenv_s("RSX_SHADOW_SCALE", "1");
+    if (!getenv("RSX_REFLECTION_SCALE")) _putenv_s("RSX_REFLECTION_SCALE", "1");
     /* Motion blur and DoF cause stereo mismatch/nausea in VR and burn per-eye fillrate;
      * default them off in VR unless the user explicitly overrides via env. */
     if (!getenv("GT5P_MOTION_BLUR"))    _putenv_s("GT5P_MOTION_BLUR", "0");
@@ -633,20 +662,27 @@ void gt5p_vr_configure_env()
 void ensure_stereo_bss_active()
 {
     if (!GT5P_VR_STEREO_FLAG || !vm_base) return;
-    /* Keep GT5's runtime BSS stereo struct active even on a save file that has
-     * never enabled 3DTV (save-data copy is separate, so user saves stay untouched).
-     * +0x00 = enable byte, +0x08 = parallax (default 0.03), +0x40 = computed
-     * half-IPD (default 0.015) which GT5 zeros whenever 3DTV is off. A non-zero
-     * +0x40 guarantees CameraParallaxAdapter +0x0C is strictly -/+ for L/R eyes. */
-    if (vm_base[GT5P_VR_STEREO_FLAG] == 0) {
-        vm_base[GT5P_VR_STEREO_FLAG] = 1;
+    /* Keep GT5's runtime StereoViewState BSS struct in dual-eye Top-Bottom
+     * Frame-Packing mode (mode 6 -> eye_count = 2, +0x14 = 1, +0x15 = 0) even
+     * on a save file that never enabled 3DTV (save-data copy is separate).
+     * Without mode=6 / eye_count=2, GT5 defaults to mode=7 (single-eye alternating)
+     * and sets CameraParallaxAdapter +0x0C = 0.0f. */
+    static bool dumped = false;
+    if (!dumped && g_rsx_in_race) {
+        dumped = true;
+        fprintf(stderr, "[VR-DBG] StereoViewState before race fix: en=%u eye=%u count=%u par=%.4f mode=%u f14=%u f15=%u f40=%.4f\n",
+                (unsigned)vm_base[GT5P_VR_STEREO_FLAG], (unsigned)vm_base[GT5P_VR_STEREO_FLAG + 1u],
+                rd32(GT5P_VR_STEREO_FLAG + 0x04u), rdf(GT5P_VR_STEREO_FLAG + 0x08u),
+                rd32(GT5P_VR_STEREO_FLAG + 0x0Cu), (unsigned)vm_base[GT5P_VR_STEREO_FLAG + 0x14u],
+                (unsigned)vm_base[GT5P_VR_STEREO_FLAG + 0x15u], rdf(GT5P_VR_STEREO_FLAG + 0x40u));
     }
-    if (fabsf(rdf(GT5P_VR_STEREO_FLAG + 0x08u)) < 1e-4f) {
-        wrf(GT5P_VR_STEREO_FLAG + 0x08u, 0.03f);
-    }
-    if (fabsf(rdf(GT5P_VR_STEREO_FLAG + 0x40u)) < 1e-4f) {
-        wrf(GT5P_VR_STEREO_FLAG + 0x40u, 0.015f);
-    }
+    if (vm_base[GT5P_VR_STEREO_FLAG] == 0) vm_base[GT5P_VR_STEREO_FLAG] = 1;
+    if (rd32(GT5P_VR_STEREO_FLAG + 0x0Cu) != 6u) wr32(GT5P_VR_STEREO_FLAG + 0x0Cu, 6u);
+    if (rd32(GT5P_VR_STEREO_FLAG + 0x04u) != 2u) wr32(GT5P_VR_STEREO_FLAG + 0x04u, 2u);
+    if (vm_base[GT5P_VR_STEREO_FLAG + 0x14u] != 1) vm_base[GT5P_VR_STEREO_FLAG + 0x14u] = 1;
+    if (vm_base[GT5P_VR_STEREO_FLAG + 0x15u] != 0) vm_base[GT5P_VR_STEREO_FLAG + 0x15u] = 0;
+    if (fabsf(rdf(GT5P_VR_STEREO_FLAG + 0x08u)) < 1e-4f) wrf(GT5P_VR_STEREO_FLAG + 0x08u, 0.03f);
+    if (fabsf(rdf(GT5P_VR_STEREO_FLAG + 0x40u)) < 1e-4f) wrf(GT5P_VR_STEREO_FLAG + 0x40u, 0.015f);
 }
 
 void gt5p_vr_install()
