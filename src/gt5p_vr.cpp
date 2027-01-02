@@ -591,9 +591,9 @@ void cfg_proj_hook(ppu_context* ctx)
     wrf(out_ea + 0x20u, M[8]);
     wrf(out_ea + 0x24u, M[9]);
 
-    static bool logged = false;
-    if (!logged) {
-        logged = true;
+    static bool logged[2] = { false, false };
+    if (!logged[eye]) {
+        logged[eye] = true;
         fprintf(stderr, "[VR] CameraConfigurable asymmetric projection active (eye %d: L=%.1f R=%.1f U=%.1f D=%.1f deg)\n",
                 eye, fov.angle_left * 57.2958f, fov.angle_right * 57.2958f,
                 fov.angle_up * 57.2958f, fov.angle_down * 57.2958f);
@@ -668,9 +668,9 @@ void cfg_view_hook(ppu_context* ctx)
     vr_apply_view(V_base, rel_eye, V_out);
     for (int i = 0; i < 16; i++) wrf(out_ea + (uint32_t)(i * 4), V_out[i]);
 
-    static bool logged = false;
-    if (!logged) {
-        logged = true;
+    static bool logged[2] = { false, false };
+    if (!logged[eye]) {
+        logged[eye] = true;
         fprintf(stderr, "[VR] CameraConfigurable 6DoF view hook active (eye %d: rel_pos=(%.3f, %.3f, %.3f))\n",
                 eye, rel_eye.px, rel_eye.py, rel_eye.pz);
     }
@@ -862,26 +862,34 @@ void gt5p_vr_configure_env()
 void ensure_stereo_bss_active()
 {
     if (!GT5P_VR_STEREO_FLAG || !vm_base) return;
-    /* Keep GT5's runtime StereoViewState BSS struct in dual-eye Top-Bottom
-     * Frame-Packing mode (mode 6 -> eye_count = 2, +0x14 = 1, +0x15 = 0) even
-     * on a save file that never enabled 3DTV (save-data copy is separate).
-     * Without mode=6 / eye_count=2, GT5 defaults to mode=7 (single-eye alternating)
-     * and sets CameraParallaxAdapter +0x0C = 0.0f. */
+    /* Keep GT5's runtime StereoViewState BSS struct in native 720p 3D Frame
+     * Packing mode (mode 7 -> count = 1, +0x14 = 1, +0x15 = 0; outer loop
+     * 0x00186738 calls func_0041EBAC(0) for Left Eye / (1) for Right Eye,
+     * flipping +0x01 between 1 [-parallax] and 0 [+parallax] cleanly).
+     * Note: mode 6 is red/cyan anaglyph (count = 2 inside each outer eye = 4x
+     * renders where Eye 1 overwrote Eye 0 in both halves). GT5P_VR_STEREO_MODE=6
+     * restores the old mode for comparison. */
+    static uint32_t want_mode = 0u;
+    if (!want_mode) {
+        const char* e = getenv("GT5P_VR_STEREO_MODE");
+        want_mode = (e && atoi(e) == 6) ? 6u : 7u;
+    }
+    const uint32_t want_count = (want_mode == 6u) ? 2u : 1u;
     static bool dumped = false;
     if (!dumped && g_rsx_in_race) {
         dumped = true;
-        fprintf(stderr, "[VR-DBG] StereoViewState before race fix: en=%u eye=%u count=%u par=%.4f mode=%u f14=%u f15=%u f40=%.4f\n",
+        fprintf(stderr, "[VR-DBG] StereoViewState at race start: en=%u eye=%u count=%u par=%.4f mode=%u f14=%u f15=%u f40=%.4f\n",
                 (unsigned)vm_base[GT5P_VR_STEREO_FLAG], (unsigned)vm_base[GT5P_VR_STEREO_FLAG + 1u],
                 rd32(GT5P_VR_STEREO_FLAG + 0x04u), rdf(GT5P_VR_STEREO_FLAG + 0x08u),
                 rd32(GT5P_VR_STEREO_FLAG + 0x0Cu), (unsigned)vm_base[GT5P_VR_STEREO_FLAG + 0x14u],
                 (unsigned)vm_base[GT5P_VR_STEREO_FLAG + 0x15u], rdf(GT5P_VR_STEREO_FLAG + 0x40u));
     }
     if (vm_base[GT5P_VR_STEREO_FLAG] == 0) vm_base[GT5P_VR_STEREO_FLAG] = 1;
-    if (rd32(GT5P_VR_STEREO_FLAG + 0x0Cu) != 6u) wr32(GT5P_VR_STEREO_FLAG + 0x0Cu, 6u);
-    if (rd32(GT5P_VR_STEREO_FLAG + 0x04u) != 2u) wr32(GT5P_VR_STEREO_FLAG + 0x04u, 2u);
+    if (rd32(GT5P_VR_STEREO_FLAG + 0x0Cu) != want_mode) wr32(GT5P_VR_STEREO_FLAG + 0x0Cu, want_mode);
+    if (rd32(GT5P_VR_STEREO_FLAG + 0x04u) != want_count) wr32(GT5P_VR_STEREO_FLAG + 0x04u, want_count);
     if (vm_base[GT5P_VR_STEREO_FLAG + 0x14u] != 1) vm_base[GT5P_VR_STEREO_FLAG + 0x14u] = 1;
     if (vm_base[GT5P_VR_STEREO_FLAG + 0x15u] != 0) vm_base[GT5P_VR_STEREO_FLAG + 0x15u] = 0;
-    if (fabsf(rdf(GT5P_VR_STEREO_FLAG + 0x08u)) < 1e-4f) wrf(GT5P_VR_STEREO_FLAG + 0x08u, 0.03f);
+    if (fabsf(rdf(GT5P_VR_STEREO_FLAG + 0x08u)) < 1e-4f) wrf(GT5P_VR_STEREO_FLAG + 0x08u, 0.0325f);
     if (fabsf(rdf(GT5P_VR_STEREO_FLAG + 0x40u)) < 1e-4f) wrf(GT5P_VR_STEREO_FLAG + 0x40u, 0.015f);
 }
 
