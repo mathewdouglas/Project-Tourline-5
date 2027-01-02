@@ -298,6 +298,49 @@ int main() {
         }
     }
 
+    /* 12. Stage 4 outer-loop pose latch state machine + fresh-locate displayTime
+     * prediction clamping (GT5P_VR_LOOP_LATCH / RSX_VR_FRESH_LOCATE). */
+    {
+        auto run_seq = [](const int* seq, int n) {
+            bool active = false;
+            unsigned mask = 0;
+            int latches = 0;
+            for (int i = 0; i < n; i++) {
+                const unsigned bit = 1u << (unsigned)seq[i];
+                const bool need = !active || mask == 3u || (mask & bit) != 0u;
+                if (need) { active = true; mask = bit; latches++; }
+                else { mask |= bit; }
+            }
+            return latches;
+        };
+        const int s_lr[] = { 0, 1, 0, 1, 0, 1 };
+        const int s_rl[] = { 1, 0, 1, 0, 1, 0 };
+        const int s_mono[] = { 0, 0, 0, 0 };
+        check(run_seq(s_lr, 6) == 3, "outer-loop latch takes 1 pose pair per L->R stereo frame");
+        check(run_seq(s_rl, 6) == 3, "outer-loop latch takes 1 pose pair per R->L stereo frame");
+        check(run_seq(s_mono, 4) == 4, "outer-loop latch refreshes every frame in single-eye mode");
+
+        /* Prediction time clamp: always within [pred_time, pred_time + 5*period]. */
+        const long long period = 11111111LL;
+        const long long pred = 1000000000000LL;
+        auto clamp_lead = [&](long long dt_ns, long long pipe_ns) {
+            if (dt_ns < 0) dt_ns = 0;
+            if (dt_ns > period * 4) dt_ns = period * 4;
+            long long delay = pipe_ns > 0 ? pipe_ns : (period * 3) / 2;
+            if (delay < 0) delay = 0;
+            if (delay > period * 3) delay = period * 3;
+            long long lead = dt_ns + delay;
+            if (lead > period * 5) lead = period * 5;
+            return pred + lead;
+        };
+        const long long t_neg = clamp_lead(-5000000LL, 0LL);
+        const long long t_huge = clamp_lead(500000000LL, 200000000LL);
+        const long long t_norm = clamp_lead(4000000LL, 22000000LL);
+        check(t_neg == pred + (period * 3) / 2, "negative QPC delta clamps to 0 + default 1.5 periods");
+        check(t_huge == pred + period * 5, "stalled frame lead time clamps strictly to 5 periods");
+        check(t_norm == pred + 26000000LL, "normal 4ms dt + 22ms pipe predicts 26ms ahead");
+    }
+
     if (fails) {
         fprintf(stderr, "vr_math: %d failure(s)\n", fails);
         return 1;

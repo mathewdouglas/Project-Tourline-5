@@ -338,6 +338,7 @@ bool s_auto_recenter = true;
 bool s_cull_head_on = false;
 bool s_pose_lock_on = true;
 bool s_hud_hook_on = true;
+bool s_loop_latch_on = true;
 std::atomic<int> s_world_scale_pct{100};
 std::atomic<int> s_horizon_lock_pct{0};
 std::atomic<int> s_cockpit_driver{0}; /* 0=as the game, 1=hide driver, 2=hide helmet */
@@ -362,6 +363,8 @@ std::atomic<bool> s_want_recenter{true}; /* auto-center on first valid pose */
 std::mutex s_frame_lock;
 RsxVrFrameViews s_cur_views = {};
 bool s_have_cur_views = false;
+bool s_loop_active = false;
+unsigned s_loop_eye_mask = 0;
 unsigned s_cur_eye_mask = 0;
 int s_last_eye = -1;
 
@@ -380,24 +383,30 @@ bool get_eye_view(int eye, VrPose* out_rel_pose, VrFov* out_fov)
     RsxVrFrameViews fv = {};
     {
         std::lock_guard<std::mutex> g(s_frame_lock);
-        const unsigned bit = 1u << (unsigned)eye;
-        const bool need_fresh = s_pose_lock_on
-            ? (!s_have_cur_views || (eye != s_last_eye && s_cur_eye_mask == 3u))
-            : (eye == 0 || !s_have_cur_views);
-        if (need_fresh) {
-            if (rsx_vr_get_views(&fv) && fv.valid) {
-                s_cur_views = fv;
-                s_have_cur_views = true;
-                s_cur_eye_mask = bit;
-                s_last_eye = eye;
-                rsx_vr_mark_render_views(&fv);
-            } else {
-                return false;
-            }
-        } else {
+        if (s_loop_latch_on && s_loop_active && s_have_cur_views) {
+            /* Stereo outer loop (gt5p_vr_on_camera_picture) already latched
+             * ONE exact pose pair for both eyes and all sub-passes this frame. */
             fv = s_cur_views;
-            s_cur_eye_mask |= bit;
-            s_last_eye = eye;
+        } else {
+            const unsigned bit = 1u << (unsigned)eye;
+            const bool need_fresh = s_pose_lock_on
+                ? (!s_have_cur_views || (eye != s_last_eye && s_cur_eye_mask == 3u))
+                : (eye == 0 || !s_have_cur_views);
+            if (need_fresh) {
+                if (rsx_vr_locate_fresh_views(&fv) && fv.valid) {
+                    s_cur_views = fv;
+                    s_have_cur_views = true;
+                    s_cur_eye_mask = bit;
+                    s_last_eye = eye;
+                    rsx_vr_mark_render_views(&fv);
+                } else {
+                    return false;
+                }
+            } else {
+                fv = s_cur_views;
+                s_cur_eye_mask |= bit;
+                s_last_eye = eye;
+            }
         }
     }
     if (!fv.valid) return false;
@@ -869,6 +878,7 @@ void gt5p_vr_configure_env()
     if (const char* cc = getenv("GT5P_VR_CFG_CAM")) s_cfg_cam_on = (cc[0] != '0');
     if (const char* pl = getenv("GT5P_VR_POSE_LOCK")) s_pose_lock_on = (pl[0] != '0');
     if (const char* hh = getenv("GT5P_VR_HUD_HOOK")) s_hud_hook_on = (hh[0] != '0');
+    if (const char* ll = getenv("GT5P_VR_LOOP_LATCH")) s_loop_latch_on = (ll[0] != '0');
     if (const char* a = getenv("GT5P_VR_AUTO_RECENTER")) s_auto_recenter = (a[0] != '0');
     if (const char* ch = getenv("GT5P_VR_CULL_HEAD")) s_cull_head_on = (ch[0] && ch[0] != '0');
     if (const char* w = getenv("GT5P_VR_WORLD_SCALE")) {
@@ -1060,6 +1070,53 @@ void gt5p_vr_hud_end()
     rsx_vr_emit_hud_marker(0);
 }
 
+void gt5p_vr_on_camera_picture(int eye_index)
+{
+    if (!s_enabled || !s_loop_latch_on || !rsx_vr_active() || rsx_vr_in_quad_mode()) {
+        std::lock_guard<std::mutex> g(s_frame_lock);
+        s_loop_active = false;
+        s_loop_eye_mask = 0;
+        return;
+    }
+    if (eye_index < 0 || eye_index > 1) return;
+    const unsigned bit = 1u << (unsigned)eye_index;
+    bool need_latch = false;
+    {
+        std::lock_guard<std::mutex> g(s_frame_lock);
+        need_latch = !s_loop_active || s_loop_eye_mask == 3u || (s_loop_eye_mask & bit) != 0u;
+    }
+    static int saw_mask = 0;
+    if (need_latch) {
+        RsxVrFrameViews fv = {};
+        if (rsx_vr_locate_fresh_views(&fv) && fv.valid) {
+            {
+                std::lock_guard<std::mutex> g(s_frame_lock);
+                s_cur_views = fv;
+                s_have_cur_views = true;
+                s_loop_active = true;
+                s_loop_eye_mask = bit;
+                s_cur_eye_mask = 0;
+                s_last_eye = -1;
+            }
+            rsx_vr_mark_render_views(&fv);
+            if (!(saw_mask & 1)) {
+                saw_mask |= 1;
+                fprintf(stderr, "[VR] stereo outer-loop pose latch active (first eye=%d, t=%lld, gen=%u)\n",
+                        eye_index, (long long)fv.predicted_time, fv.space_gen);
+            }
+        }
+    } else {
+        {
+            std::lock_guard<std::mutex> g(s_frame_lock);
+            s_loop_eye_mask |= bit;
+        }
+        if (!(saw_mask & 2)) {
+            saw_mask |= 2;
+            fprintf(stderr, "[VR] stereo outer-loop reusing latched pose pair (second eye=%d)\n", eye_index);
+        }
+    }
+}
+
 void gt5p_vr_tick()
 {
     if (!s_enabled) return;
@@ -1071,6 +1128,8 @@ void gt5p_vr_tick()
         s_cull_yaw_applied.store(0.0f, std::memory_order_relaxed);
         std::lock_guard<std::mutex> g(s_frame_lock);
         s_have_cur_views = false;
+        s_loop_active = false;
+        s_loop_eye_mask = 0;
         s_cur_eye_mask = 0;
         s_last_eye = -1;
     }

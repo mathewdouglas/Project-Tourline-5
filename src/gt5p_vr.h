@@ -30,3 +30,8 @@ void  gt5p_vr_note_cull_yaw(float yaw);
  * hook in gt5p_mouse.cpp; GT5P_VR_HUD_HOOK=0 disables). */
 int   gt5p_vr_hud_begin();
 void  gt5p_vr_hud_end();
+
+/* Exact stereo outer-loop pose latch (called once per eye pass from
+ * gt5p_camera_picture at 0x00186634 [v211] / 0x00186BC8 [v104];
+ * GT5P_VR_LOOP_LATCH=0 restores legacy eye-mask heuristic). */
+void  gt5p_vr_on_camera_picture(int eye_index);

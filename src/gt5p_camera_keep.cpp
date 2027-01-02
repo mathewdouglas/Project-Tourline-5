@@ -15,6 +15,7 @@
  * GT5P_CAMERA_KEEP=0: as before. 2: as 1, with a line for every camera taken away. */
 #ifdef GT5P_CAMERA_KEEP_ADDRS
 #include "ppu_context.h"
+#include "gt5p_vr.h"
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
@@ -87,7 +88,11 @@ int run_alone(ppu_context* ctx, int which) {
 }
 }
 
-extern "C" int gt5p_camera_picture(void* ctx) { return run_alone((ppu_context*)ctx, 0); }
+extern "C" int gt5p_camera_picture(void* ctx) {
+    ppu_context* c = (ppu_context*)ctx;
+    if (t_pass != 1) gt5p_vr_on_camera_picture((int)(int32_t)c->gpr[5]);
+    return run_alone(c, 0);
+}
 extern "C" int gt5p_camera_drop(void* ctx) { return run_alone((ppu_context*)ctx, 1); }
 extern "C" int gt5p_camera_drop_delete(void* ctx) { return run_alone((ppu_context*)ctx, 2); }
 #endif
