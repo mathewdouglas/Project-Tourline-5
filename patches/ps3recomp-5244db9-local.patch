@@ -26076,10 +26076,10 @@ index 5aa7e27f..1e76ef3f 100644
  #define CELL_VIDEO_OUT_SCAN_MODE_INTERLACE   0
 diff --git a/libs/video/d3d12/callbacks.inc b/libs/video/d3d12/callbacks.inc
 new file mode 100644
-index 00000000..c205bf0f
+index 00000000..c7a7c570
 --- /dev/null
 +++ b/libs/video/d3d12/callbacks.inc
-@@ -0,0 +1,3449 @@
+@@ -0,0 +1,3459 @@
 +/* Part of rsx_d3d12_backend.c: what the command walker calls: draws, clears, targets, vertices. */
 +
 +/* ---------------------------------------------------------------------------
@@ -26152,6 +26152,31 @@ index 00000000..c205bf0f
 +    }
 +    return mask;
 +}
++static double s_vr_half_t0 = 0.0;
++/* Return 1 only when the current 1280x1470 batch contains BOTH Left and Right
++ * eyes (emask == 3), hits the draw cap safety valve, or exceeds a 120 ms
++ * wall-clock timeout (for genuinely single-eye early boot logos). Prevents
++ * 60 Hz flips and mid-frame clears from slicing race or loading frames in half. */
++static int vr_batch_ready_to_flush(void)
++{
++    if (FR->draw_count == 0u) {
++        s_vr_half_t0 = 0.0;
++        return (s_d3d.frame_count == 0u || s_ov_shown) ? 1 : 0;
++    }
++    const int emask = vr_batch_eye_mask();
++    if (emask == 0) return 0;
++    if (emask == 3 || s_ov_shown || FR->draw_count + 1024u >= s_draw_cap) {
++        s_vr_half_t0 = 0.0;
++        return 1;
++    }
++    const double now = perf_now();
++    if (s_vr_half_t0 == 0.0) s_vr_half_t0 = now;
++    if ((now - s_vr_half_t0) >= 0.120) {
++        s_vr_half_t0 = 0.0;
++        return 1;
++    }
++    return 0;
++}
 +
 +static void d3d12_present(void* ud, u32 buffer_id)
 +{
@@ -26171,25 +26196,7 @@ index 00000000..c205bf0f
 +     * order, in one command list. Empty batches still present (boot/idle). */
 +    int flip_has_display = (FR->draw_count == 0);
 +    if (vr_complete_frame_on()) {
-+        static u32 s_vr_half_flips = 0;
-+        const int emask = vr_batch_eye_mask();
-+        if (FR->draw_count == 0u) {
-+            flip_has_display = (s_d3d.frame_count == 0u || s_ov_shown);
-+            s_vr_half_flips = 0;
-+        } else if (!rsx_vr_in_quad_mode() && !s_ov_shown) {
-+            if (emask == 3 || FR->draw_count + 1024u >= s_draw_cap) {
-+                flip_has_display = 1;
-+                s_vr_half_flips = 0;
-+            } else if (emask != 0 && ++s_vr_half_flips >= 3u) {
-+                flip_has_display = 1;
-+                s_vr_half_flips = 0;
-+            } else {
-+                flip_has_display = 0;
-+            }
-+        } else {
-+            flip_has_display = (emask != 0);
-+            s_vr_half_flips = 0;
-+        }
++        flip_has_display = vr_batch_ready_to_flush();
 +    } else {
 +        for (u32 _i = 0; _i < FR->draw_count && _i < MAX_DRAWS; _i++)
 +            if (!FR->draws[_i].is_clear && FR->draws[_i].rt_off == 0) {
@@ -26229,9 +26236,10 @@ index 00000000..c205bf0f
 +            const int sel = (st->color_target == 2) ? 1 : 0;
 +            const int eye = cellGcmDisplayEyeInfo(st->surface_color_offset[sel],
 +                                                  st->surface_color_pitch[sel], NULL, NULL);
-+            if (vr_complete_frame_on() && !rsx_vr_in_quad_mode() && !s_ov_shown) {
-+                /* In stereo 3D races, keep accumulating until BOTH eyes have
-+                 * drawn into FR regardless of whether GT5 draws L->R or R->L. */
++            if (vr_complete_frame_on() && !s_ov_shown) {
++                /* In 3D Frame Packing VR (both races and loading/menu screens),
++                 * keep accumulating until BOTH eyes have drawn into FR regardless
++                 * of whether GT5 draws Left->Right or Right->Left. */
 +                const int emask = vr_batch_eye_mask();
 +                if (emask != 3 && FR->draw_count + 1024u < s_draw_cap) return 1;
 +                if (eye == 1 || eye == 2)
@@ -26390,6 +26398,8 @@ index 00000000..c205bf0f
 +        }
 +    if (!have_display_draws)
 +        return;   /* keep accumulating the in-progress frame */
++    if (vr_complete_frame_on() && !vr_batch_ready_to_flush())
++        return;   /* keep accumulating until both eyes complete */
 +
 +    /* A title that DOUBLE-BUFFERS the display (DeferredShading clears both
 +     * 0x0 and 0x440000 per frame, plus a HUD pass) issues several display
@@ -41807,10 +41817,10 @@ index 00000000..5abdb44d
 +}
 diff --git a/libs/video/d3d12/replay.inc b/libs/video/d3d12/replay.inc
 new file mode 100644
-index 00000000..6db89f73
+index 00000000..71c20600
 --- /dev/null
 +++ b/libs/video/d3d12/replay.inc
-@@ -0,0 +1,5037 @@
+@@ -0,0 +1,5040 @@
 +/* Part of rsx_d3d12_backend.c: a frame recorded and submitted: the replay. */
 +
 +static void render_frame(void)
@@ -44895,10 +44905,13 @@ index 00000000..6db89f73
 +                int want  = dr->rt_off  ? off_rt_find(dr->rt_off)  : -1;
 +                int want_vr_hud = 0;
 +                if (vr_hud_en && want < 0 && !dr->zonly && !dr->is_clear) {
-+                    if (dr->disp_y_off != 0 && vr_hud_comp_r != ~0u && d > vr_hud_comp_r)
-+                        continue; /* skip duplicate Right Eye in-race HUD */
-+                    if (dr->disp_y_off == 0 && d > vr_hud_comp_l)
-+                        want_vr_hud = 1;
++                    const int opaque_full = !dr->blend && (dr->vp_w == 0u || (dr->vp_w >= 1200u && dr->vp_h >= 700u));
++                    if (!opaque_full) {
++                        if (dr->disp_y_off != 0 && vr_hud_comp_r != ~0u && d > vr_hud_comp_r)
++                            continue; /* skip duplicate Right Eye in-race HUD */
++                        if (dr->disp_y_off == 0 && d > vr_hud_comp_l)
++                            want_vr_hud = 1;
++                    }
 +                }
 +                /* Remember where geometry actually went: off_rt_find() matches
 +                 * on offset alone and slots share offsets at different sizes,
@@ -60170,10 +60183,10 @@ index 00000000..1f1dfeee
 +}
 diff --git a/libs/video/d3d12/vr.inc b/libs/video/d3d12/vr.inc
 new file mode 100644
-index 00000000..6b8b80e2
+index 00000000..2efe822f
 --- /dev/null
 +++ b/libs/video/d3d12/vr.inc
-@@ -0,0 +1,1926 @@
+@@ -0,0 +1,1948 @@
 +/* Part of rsx_d3d12_backend.c: OpenXR VR session, D3D12 swapchains, stereo eye blit, and pose snapshot.
 + *
 + * Opt-in via RSX_VR=1 (GT5P_VR=1 sets this). When off or when built without
@@ -61462,6 +61475,24 @@ index 00000000..6b8b80e2
 +    }
 +    if (cl == ~0u) cl = fb_l;
 +    if (cr == ~0u) cr = fb_r;
++    /* Advance past any post-process / tonemap fullscreen passes (e.g. 0xE60000)
++     * that follow the 3D scene resolve: opaque 1280x720 display draws sampling
++     * a local VRAM RT (and any immediate blended bloom pass from that same RT)
++     * belong to the 3D eyes, NOT the transparent floating HUD layer! */
++    u32 comp_tex_l = 0, comp_tex_r = 0;
++    for (u32 d = 0; d < n; d++) {
++        const D3D12DrawRecord* dr = &FR->draws[d];
++        if (!dr->is_vp || dr->is_clear || dr->readback || dr->zonly || dr->rt_off || dr->zeta_off) continue;
++        const int is_full = (dr->vp_w == 0u || (dr->vp_w >= 1200u && dr->vp_h >= 700u));
++        const u32 t0 = (dr->tex[0].set && dr->tex[0].local) ? dr->tex[0].raw : 0u;
++        if (dr->disp_y_off == 0 && cl != ~0u && d > cl) {
++            if (!dr->blend && is_full && t0) { cl = d; comp_tex_l = t0; }
++            else if (comp_tex_l && is_full && t0 == comp_tex_l) { cl = d; }
++        } else if (dr->disp_y_off != 0 && cr != ~0u && d > cr) {
++            if (!dr->blend && is_full && t0) { cr = d; comp_tex_r = t0; }
++            else if (comp_tex_r && is_full && t0 == comp_tex_r) { cr = d; }
++        }
++    }
 +    { static int logged = 0;
 +      if (!logged && disp_n >= 4u) {
 +          logged = 1;
@@ -61581,6 +61612,20 @@ index 00000000..6b8b80e2
 +              return;
 +          }
 +      } }
++    const int stereo_seen = (int)InterlockedExchange(&s_vr.stereo_cam_seen, 0);
++    const int use_quad = vr_want_quad_now(stereo_seen);
++    InterlockedExchange(&s_vr.quad_active, use_quad);
++    const int eye_count = use_quad ? 1 : 2;
++    /* Never begin/submit a half-black stereo frame to OpenXR (calling xrEndFrame
++     * with layerCount=0 drops SteamVR to the flat-screen void!). Check BEFORE
++     * vr_ensure_frame_begun() so we keep the prior valid VR frame reprojecting. */
++    { static int eg2 = -1;
++      if (eg2 < 0) { const char* e = getenv("RSX_VR_EYE_GUARD"); eg2 = !(e && e[0] == '0'); }
++      if (eg2 && eye_count == 2 && s_gh == 1470u && !s_ov_shown && !(has_left && has_right)) {
++          s_vr.recorded_eyes = 0;
++          s_vr.hud_recorded = 0;
++          return;
++      } }
 +    /* Decide whether this frame should also update the desktop mirror window.
 +     * Off (mode 3) skips desktop blit + swap_present entirely; otherwise mirror
 +     * every mirror_div-th VR frame (default 1). */
@@ -61591,19 +61636,6 @@ index 00000000..6b8b80e2
 +    s_vr.recorded_eyes = 0;
 +    s_vr.hud_recorded = 0;
 +    if (!s_vr.in_frame || !s_vr.frame_state.shouldRender || !vr_pso_ensure()) return;
-+
-+    const int stereo_seen = (int)InterlockedExchange(&s_vr.stereo_cam_seen, 0);
-+    const int use_quad = vr_want_quad_now(stereo_seen);
-+    InterlockedExchange(&s_vr.quad_active, use_quad);
-+    const int eye_count = use_quad ? 1 : 2;
-+    /* Never submit a half-black stereo frame to OpenXR when only one eye drew. */
-+    { static int eg2 = -1;
-+      if (eg2 < 0) { const char* e = getenv("RSX_VR_EYE_GUARD"); eg2 = !(e && e[0] == '0'); }
-+      if (eg2 && eye_count == 2 && s_gh == 1470u && !s_ov_shown && !(has_left && has_right)) {
-+          s_vr.recorded_eyes = 0;
-+          s_vr.hud_recorded = 0;
-+          return;
-+      } }
 +
 +    for (int e = 0; e < eye_count; e++) {
 +        XrSwapchainImageAcquireInfo ai = { XR_TYPE_SWAPCHAIN_IMAGE_ACQUIRE_INFO };
@@ -61734,7 +61766,10 @@ index 00000000..6b8b80e2
 +static void vr_present_submit(void)
 +{
 +    if (!s_vr.session_ready || !s_vr.in_frame || !FR->present) return;
-+    if (FR->draw_count == 0u && !s_ov_shown && s_vr.recorded_eyes == 0) return;
++    /* Never submit an empty layerCount=0 frame to OpenXR — SteamVR flashes the
++     * flat-screen compositor void whenever layerCount == 0 is submitted! Keep
++     * s_vr.in_frame open until the next valid frame has recorded_eyes >= 1. */
++    if (s_vr.recorded_eyes == 0 && s_vr.frame_state.shouldRender) return;
 +
 +    for (int e = 0; e < 2; e++) {
 +        if (s_vr.eye[e].acquired) {
