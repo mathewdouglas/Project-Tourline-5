@@ -164,3 +164,35 @@ This automatically supports full 6DoF head rotation (yaw/pitch/roll), leaning/tr
 4. **Milestone 4 — Build, Patch Refresh & Live Testing on `gt5_211.exe`:**
    - Refresh `patches/ps3recomp-5244db9-local.patch` cleanly (`core.autocrlf=false`, `setup_runtime.py --check`, fresh apply check).
    - Build `BCUS98114-v211` and run live checks under `D:/pt5-perf/shared/turn.sh` (verify both `GT5P_VR=0` zero-regression and `GT5P_VR=1` under SteamVR OpenXR).
+
+## Current Implementation Status (`feature/vr`)
+
+All four core architectural stages have been implemented, offline-tested (`vr_math.py`, `vr_preflight.py` across `v104` and `v211`, fresh `5244db9` patch apply), and verified in automated 02.11 Arcade race runs (`CLEAN_EXIT rc=0`, steady `90.0 Hz` OpenXR submission):
+
+| Stage | Commit | Summary | Env Switch (Default / Rollback) |
+| --- | --- | --- | --- |
+| 1 | `8f5d49b3` | Persistent per-eye GPU textures (`eye_keep[3][2]`) + dedicated OpenXR presenter thread (always pairs `xrBeginFrame`/`xrEndFrame`, carries forward undrawn eye + render pose) | `RSX_VR_ASYNC_SUBMIT=1` (`0` = sync present) |
+| 2 | `5f220eaa` | Single-origin OpenXR `LOCAL` reference space recenter (yaw-only + position `poseInReferenceSpace`, deferred until `XR_SESSION_STATE_FOCUSED` so boot desk poses are never latched) | `RSX_VR_LOCAL_ORIGIN=1` (`0` = legacy software origin) |
+| 3 | `67885fd9` | Deterministic game-code in-race floating HUD: `mRenderContextPS3::render` emits 1-word in-band RSX FIFO markers (`0xFEAE0001`/`0xFEAE0000`), tagging HUD draws (`102/104` display draws per eye in lap 1 with zero opaque post-process leaks) into persistent `hud_keep[3]` -> OpenXR `XrCompositionLayerQuad` | `GT5P_VR_FLOAT_HUD=1` (`0` = off), `GT5P_VR_HUD_HOOK=1` (`0` = disable marker hook) |
+| 4 | `9e66aa16` | Exact stereo outer-loop pose latch via existing `gt5p_camera_picture` hook (`0x00186634` v211 / `0x00186BC8` v104, order-independent `L->R` or `R->L`) + fresh camera-hook `xrLocateViews()` predicted forward using measured PPU-to-present latency EMA (`~40–50 ms`, clamped to `<= 5` periods) | `GT5P_VR_LOOP_LATCH=1` (`0` = legacy eye-mask heuristic), `RSX_VR_FRESH_LOCATE=1` (`0` = cached presenter views), `RSX_VR_PREDICT_PERIODS` (optional manual lead in periods) |
+
+### Static Audit: GT5 3D-TV Parallax (`StereoViewState` `+0x08` / `+0x40`)
+
+Audited every reader of `StereoViewState` (`0x017E2584` on `v211`) across lifted code:
+- `+0x08` (`parallax`): read only by `func_0041EBD4` (called solely by `0x00C3C71C` and `0x00C4E45C`, feeding the two hooked camera adapters `CameraParallaxAdapter` and `CameraConfigurable`) and `func_0016C148` (which computes `+0x40`).
+- `+0x40` (`0x017E25C4`): zero readers in the executable.
+- Result: no sky, particle, or post-effect pass reads GT5's 3D-TV parallax directly.
+
+### Recommended Headset Refresh Rate (PSVR2 / SteamVR)
+
+GT5 runs at up to 60 fps. Running PSVR2 at **90 Hz** against a 60 fps game produces uneven 3:2 frame pacing (alternating 1-frame and 2-frame holds) that feels like micro-judder during head turns.
+- **Recommended:** Set SteamVR PSVR2 refresh rate to **120 Hz** so GT5 at 60 fps runs at an exact **2:1** cadence (every game frame held for 2 HMD refreshes with OpenXR reprojection in between).
+- **Alternative (90 Hz):** If keeping 90 Hz, cap the game at 45 fps for an even 2:1 cadence.
+
+### Next Queue (Pending Live Headset Check & Design Input)
+
+1. Live-test Stages 1–4 in PSVR2 (`build/gt5_211.exe` in `scratch/vr_test_211/`).
+2. Frustum culling FOV union (expand GT5's culling FOV to match the union of both OpenXR eyes).
+3. Resolution & aspect ratio choice (internal resolution vs 16:9 vertical trim, since each eye's `1280x720` frame-packed half stretches over an almost square ~105°×106° FOV).
+4. Comfort defaults (whether to default Horizon Lock on in VR and offer a rigidly car-locked chase cam).
+5. Skip dual-eye stereo rendering during floating quad menus (halving menu GPU cost and removing baked 3D-TV shift in menus).
