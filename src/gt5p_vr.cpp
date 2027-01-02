@@ -336,6 +336,7 @@ bool s_6dof_on = true;
 bool s_cfg_cam_on = true;
 bool s_auto_recenter = true;
 bool s_cull_head_on = false;
+bool s_pose_lock_on = true;
 std::atomic<int> s_world_scale_pct{100};
 std::atomic<int> s_horizon_lock_pct{0};
 std::atomic<int> s_cockpit_driver{0}; /* 0=as the game, 1=hide driver, 2=hide helmet */
@@ -353,11 +354,15 @@ std::mutex s_origin_lock;
 VrOrigin s_origin = {};
 std::atomic<bool> s_want_recenter{true}; /* auto-center on first valid pose */
 
-/* Per-frame view snapshot locked on eye 0 so both Left and Right eyes within
- * the same GT5 stereo loop use the exact same OpenXR predicted pose pair. */
+/* Per-frame view snapshot locked across the active stereo eye pair so BOTH
+ * Left and Right eyes (and all proj/view sub-calls within each eye) use the
+ * exact same OpenXR predicted pose pair, regardless of whether GT5 renders
+ * Eye 0->1 or Eye 1->0. GT5P_VR_POSE_LOCK=0 restores the old eye==0 refresh. */
 std::mutex s_frame_lock;
 RsxVrFrameViews s_cur_views = {};
 bool s_have_cur_views = false;
+unsigned s_cur_eye_mask = 0;
+int s_last_eye = -1;
 
 uint32_t rd32(uint32_t ea) { uint32_t v; memcpy(&v, vm_base + ea, 4); return __builtin_bswap32(v); }
 void wr32(uint32_t ea, uint32_t v) { v = __builtin_bswap32(v); memcpy(vm_base + ea, &v, 4); }
@@ -365,24 +370,33 @@ float rdf(uint32_t ea) { const uint32_t u = rd32(ea); float f; memcpy(&f, &u, 4)
 void wrf(uint32_t ea, float f) { uint32_t u; memcpy(&u, &f, 4); wr32(ea, u); }
 bool in_image(uint32_t ea, uint32_t n = 4) { return ea >= kImageLo && ea <= kImageHi - n; }
 
-/* Sample or reuse the current stereo pair of OpenXR views. Eye 0 refreshes
- * from OpenXR and marks the views for xrEndFrame; eye 1 reuses the exact same
- * pair so Left and Right eyes never tear across a pose update. */
+/* Sample or reuse the current stereo pair of OpenXR views. Refreshes once at
+ * the start of a new stereo pair (when switching eyes after both eyes have
+ * already rendered with the previous snapshot) and marks the pair for
+ * xrEndFrame; all remaining calls for both eyes reuse the exact same pair. */
 bool get_eye_view(int eye, VrPose* out_rel_pose, VrFov* out_fov)
 {
     RsxVrFrameViews fv = {};
     {
         std::lock_guard<std::mutex> g(s_frame_lock);
-        if (eye == 0 || !s_have_cur_views) {
+        const unsigned bit = 1u << (unsigned)eye;
+        const bool need_fresh = s_pose_lock_on
+            ? (!s_have_cur_views || (eye != s_last_eye && s_cur_eye_mask == 3u))
+            : (eye == 0 || !s_have_cur_views);
+        if (need_fresh) {
             if (rsx_vr_get_views(&fv) && fv.valid) {
                 s_cur_views = fv;
                 s_have_cur_views = true;
+                s_cur_eye_mask = bit;
+                s_last_eye = eye;
                 rsx_vr_mark_render_views(&fv);
             } else {
                 return false;
             }
         } else {
             fv = s_cur_views;
+            s_cur_eye_mask |= bit;
+            s_last_eye = eye;
         }
     }
     if (!fv.valid) return false;
@@ -843,6 +857,7 @@ void gt5p_vr_configure_env()
     if (const char* p = getenv("GT5P_VR_PROJ")) s_proj_on = (p[0] != '0');
     if (const char* d = getenv("GT5P_VR_6DOF")) s_6dof_on = (d[0] != '0');
     if (const char* cc = getenv("GT5P_VR_CFG_CAM")) s_cfg_cam_on = (cc[0] != '0');
+    if (const char* pl = getenv("GT5P_VR_POSE_LOCK")) s_pose_lock_on = (pl[0] != '0');
     if (const char* a = getenv("GT5P_VR_AUTO_RECENTER")) s_auto_recenter = (a[0] != '0');
     if (const char* ch = getenv("GT5P_VR_CULL_HEAD")) s_cull_head_on = (ch[0] && ch[0] != '0');
     if (const char* w = getenv("GT5P_VR_WORLD_SCALE")) {
@@ -1022,7 +1037,13 @@ void gt5p_vr_tick()
     /* Auto-recenter seated origin whenever entering a race so the player starts
      * squarely in the driver's seat. */
     const long in_race = g_rsx_in_race;
-    if (!in_race) s_cull_yaw_applied.store(0.0f, std::memory_order_relaxed);
+    if (!in_race) {
+        s_cull_yaw_applied.store(0.0f, std::memory_order_relaxed);
+        std::lock_guard<std::mutex> g(s_frame_lock);
+        s_have_cur_views = false;
+        s_cur_eye_mask = 0;
+        s_last_eye = -1;
+    }
     if (s_auto_recenter && in_race && !s_was_in_race) {
         gt5p_vr_recenter();
     }

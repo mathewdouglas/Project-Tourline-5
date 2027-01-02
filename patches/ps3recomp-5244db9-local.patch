@@ -26076,10 +26076,10 @@ index 5aa7e27f..1e76ef3f 100644
  #define CELL_VIDEO_OUT_SCAN_MODE_INTERLACE   0
 diff --git a/libs/video/d3d12/callbacks.inc b/libs/video/d3d12/callbacks.inc
 new file mode 100644
-index 00000000..3aef2886
+index 00000000..c205bf0f
 --- /dev/null
 +++ b/libs/video/d3d12/callbacks.inc
-@@ -0,0 +1,3395 @@
+@@ -0,0 +1,3449 @@
 +/* Part of rsx_d3d12_backend.c: what the command walker calls: draws, clears, targets, vertices. */
 +
 +/* ---------------------------------------------------------------------------
@@ -26129,6 +26129,30 @@ index 00000000..3aef2886
 +    return v;
 +}
 +
++/* In 720p 3D Frame Packing VR (1280x1470), track which eye halves (bit 0 =
++ * Left disp_y_off==0, bit 1 = Right disp_y_off!=0) have display draws in FR.
++ * Keeping both eyes in one atomic batch prevents 60 Hz flips or Eye-0 clears
++ * from slicing a 45 FPS stereo frame into alternating 1-eye black frames.
++ * RSX_VR_COMPLETE_FRAME=0 restores the old per-draw flip/clear behavior. */
++static int vr_complete_frame_on(void)
++{
++    static int on = -1;
++    if (on < 0) { const char* e = getenv("RSX_VR_COMPLETE_FRAME"); on = !(e && e[0] == '0'); }
++    return on && s_gh == 1470u && vr_is_active();
++}
++static int vr_batch_eye_mask(void)
++{
++    int mask = 0;
++    const u32 n = FR->draw_count < MAX_DRAWS ? FR->draw_count : MAX_DRAWS;
++    for (u32 i = 0; i < n; i++) {
++        const D3D12DrawRecord* dr = &FR->draws[i];
++        if (dr->is_clear || dr->readback || dr->zonly || dr->rt_off) continue;
++        mask |= dr->disp_y_off ? 2 : 1;
++        if (mask == 3) break;
++    }
++    return mask;
++}
++
 +static void d3d12_present(void* ud, u32 buffer_id)
 +{
 +    (void)ud;
@@ -26146,11 +26170,33 @@ index 00000000..3aef2886
 +     * composite draw that targets the display presents the whole chain, in
 +     * order, in one command list. Empty batches still present (boot/idle). */
 +    int flip_has_display = (FR->draw_count == 0);
-+    for (u32 _i = 0; _i < FR->draw_count && _i < MAX_DRAWS; _i++)
-+        if (!FR->draws[_i].is_clear && FR->draws[_i].rt_off == 0) {
-+            flip_has_display = 1;
-+            break;
++    if (vr_complete_frame_on()) {
++        static u32 s_vr_half_flips = 0;
++        const int emask = vr_batch_eye_mask();
++        if (FR->draw_count == 0u) {
++            flip_has_display = (s_d3d.frame_count == 0u || s_ov_shown);
++            s_vr_half_flips = 0;
++        } else if (!rsx_vr_in_quad_mode() && !s_ov_shown) {
++            if (emask == 3 || FR->draw_count + 1024u >= s_draw_cap) {
++                flip_has_display = 1;
++                s_vr_half_flips = 0;
++            } else if (emask != 0 && ++s_vr_half_flips >= 3u) {
++                flip_has_display = 1;
++                s_vr_half_flips = 0;
++            } else {
++                flip_has_display = 0;
++            }
++        } else {
++            flip_has_display = (emask != 0);
++            s_vr_half_flips = 0;
 +        }
++    } else {
++        for (u32 _i = 0; _i < FR->draw_count && _i < MAX_DRAWS; _i++)
++            if (!FR->draws[_i].is_clear && FR->draws[_i].rt_off == 0) {
++                flip_has_display = 1;
++                break;
++            }
++    }
 +
 +    if (s_d3d.initialized && flip_has_display)
 +        render_frame();
@@ -26183,6 +26229,14 @@ index 00000000..3aef2886
 +            const int sel = (st->color_target == 2) ? 1 : 0;
 +            const int eye = cellGcmDisplayEyeInfo(st->surface_color_offset[sel],
 +                                                  st->surface_color_pitch[sel], NULL, NULL);
++            if (vr_complete_frame_on() && !rsx_vr_in_quad_mode() && !s_ov_shown) {
++                /* In stereo 3D races, keep accumulating until BOTH eyes have
++                 * drawn into FR regardless of whether GT5 draws L->R or R->L. */
++                const int emask = vr_batch_eye_mask();
++                if (emask != 3 && FR->draw_count + 1024u < s_draw_cap) return 1;
++                if (eye == 1 || eye == 2)
++                    return st->scissor_x || st->scissor_y || st->scissor_w < s_gw || st->scissor_h < 720u;
++            }
 +            if (eye == 2) return 1; /* Right Eye clear is always mid-frame */
 +            if (eye == 1)
 +                return st->scissor_x || st->scissor_y || st->scissor_w < s_gw || st->scissor_h < 720u;
@@ -41753,16 +41807,17 @@ index 00000000..5abdb44d
 +}
 diff --git a/libs/video/d3d12/replay.inc b/libs/video/d3d12/replay.inc
 new file mode 100644
-index 00000000..5064c1fb
+index 00000000..6db89f73
 --- /dev/null
 +++ b/libs/video/d3d12/replay.inc
-@@ -0,0 +1,5036 @@
+@@ -0,0 +1,5037 @@
 +/* Part of rsx_d3d12_backend.c: a frame recorded and submitted: the replay. */
 +
 +static void render_frame(void)
 +{
 +    if (s_device_lost) return;
 +    if (FR->present) { FR->step_ms = scene_step_now(); FR->paced = scene_pace_turn(); } else FR->step_ms = 0.0f;
++    vr_snapshot_frame_views();
 +    scene_frame_scan();
 +    if (rt_on() && (s_rt_thr || rt_start())) { rt_submit(); return; }
 +    render_frame_sync();
@@ -60115,10 +60170,10 @@ index 00000000..1f1dfeee
 +}
 diff --git a/libs/video/d3d12/vr.inc b/libs/video/d3d12/vr.inc
 new file mode 100644
-index 00000000..1ee7e8f4
+index 00000000..6b8b80e2
 --- /dev/null
 +++ b/libs/video/d3d12/vr.inc
-@@ -0,0 +1,1827 @@
+@@ -0,0 +1,1926 @@
 +/* Part of rsx_d3d12_backend.c: OpenXR VR session, D3D12 swapchains, stereo eye blit, and pose snapshot.
 + *
 + * Opt-in via RSX_VR=1 (GT5P_VR=1 sets this). When off or when built without
@@ -60280,6 +60335,8 @@ index 00000000..1ee7e8f4
 +    RsxVrFrameViews latest_views;
 +    RsxVrFrameViews render_views;
 +    int            have_render_views;
++    RsxVrFrameViews pose_q[4];
++    u32            pose_q_head, pose_q_tail;
 +    volatile LONG  recenter_req;
 +} s_vr = {0};
 +
@@ -61360,18 +61417,73 @@ index 00000000..1ee7e8f4
 +    if (!s_vr.session_ready || !s_vr.float_hud_on || !s_vr.hud_rt || !s_vr.hud_ds ||
 +        !s_vr.hud_chain.handle || !g_rsx_in_race || rsx_vr_in_quad_mode() || s_ov_shown || s_gh != 1470u)
 +        return 0;
-+    /* Find the last non-blended full-eye composite draw onto the display buffer
-+     * for Left Eye (disp_y_off == 0) and Right Eye (disp_y_off != 0). Every
-+     * display draw after that is GT5's 2D in-race HUD / pause menu. */
++    /* Identify the 3D scene offscreen targets (depth-tested RTs with >= 4 draws,
++     * matching scene_frame_scan), then find the FIRST display draw per eye that
++     * composites a 3D scene target onto the display buffer. Fallback: the FIRST
++     * non-blended full-eye display draw after the first 3D RT draw. Everything
++     * drawn to the display buffer AFTER that per eye is GT5's 2D race HUD. */
++    u32 rts_off[48], rts_n[48], nrt = 0;
++    u32 first_3d = ~0u;
++    const u32 n = FR->draw_count < MAX_DRAWS ? FR->draw_count : MAX_DRAWS;
++    for (u32 d = 0; d < n; d++) {
++        const D3D12DrawRecord* dr = &FR->draws[d];
++        if (!dr->is_vp || dr->is_clear || dr->readback || dr->zonly || !dr->rt_off || !dr->zeta_off) continue;
++        if (first_3d == ~0u) first_3d = d;
++        u32 k = 0;
++        while (k < nrt && rts_off[k] != dr->rt_off) k++;
++        if (k == nrt && nrt < 48u) { rts_off[nrt] = dr->rt_off; rts_n[nrt] = 0; nrt++; }
++        if (k < nrt) rts_n[k]++;
++    }
 +    u32 cl = ~0u, cr = ~0u;
-+    for (u32 d = 0; d < FR->draw_count && d < MAX_DRAWS; d++) {
++    u32 fb_l = ~0u, fb_r = ~0u;
++    u32 disp_n = 0;
++    for (u32 d = 0; d < n; d++) {
 +        const D3D12DrawRecord* dr = &FR->draws[d];
 +        if (!dr->is_vp || dr->is_clear || dr->readback || dr->zonly || dr->rt_off) continue;
-+        if (!dr->blend && dr->vp_w >= 1200u && dr->vp_h >= 700u) {
-+            if (dr->disp_y_off == 0) cl = d;
-+            else cr = d;
++        disp_n++;
++        if (dr->zeta_off) continue;
++        if (!dr->blend) {
++            int hits_3d = 0;
++            for (u32 u = 0; u < RSX_TEX_UNITS && !hits_3d; u++) {
++                if (!dr->tex[u].set || !dr->tex[u].local) continue;
++                for (u32 k = 0; k < nrt; k++) {
++                    if (rts_n[k] >= 4u && dr->tex[u].raw == rts_off[k]) { hits_3d = 1; break; }
++                }
++            }
++            if (hits_3d) {
++                if (dr->disp_y_off == 0) { if (cl == ~0u) cl = d; }
++                else { if (cr == ~0u) cr = d; }
++            }
++            if (first_3d != ~0u && d > first_3d && (dr->vp_w == 0u || (dr->vp_w >= 640u && dr->vp_h >= 680u))) {
++                if (dr->disp_y_off == 0) { if (fb_l == ~0u) fb_l = d; }
++                else { if (fb_r == ~0u) fb_r = d; }
++            }
 +        }
 +    }
++    if (cl == ~0u) cl = fb_l;
++    if (cr == ~0u) cr = fb_r;
++    { static int logged = 0;
++      if (!logged && disp_n >= 4u) {
++          logged = 1;
++          u32 hl = 0, hr = 0;
++          for (u32 d = 0; d < n; d++) {
++              const D3D12DrawRecord* dr = &FR->draws[d];
++              if (!dr->is_vp || dr->is_clear || dr->readback || dr->zonly || dr->rt_off) continue;
++              if (dr->disp_y_off == 0 && cl != ~0u && d > cl) hl++;
++              if (dr->disp_y_off != 0 && cr != ~0u && d > cr) hr++;
++          }
++          fprintf(stderr, "[VR-HUD] race frame: draws=%u disp=%u 3d_rts=%u comp_l=%d comp_r=%d hud_l=%u hud_r=%u\n",
++                  n, disp_n, nrt, cl == ~0u ? -1 : (int)cl, cr == ~0u ? -1 : (int)cr, hl, hr);
++          u32 shown = 0;
++          for (u32 d = 0; d < n && shown < 10u; d++) {
++              const D3D12DrawRecord* dr = &FR->draws[d];
++              if (!dr->is_vp || dr->is_clear || dr->readback || dr->zonly || dr->rt_off) continue;
++              fprintf(stderr, "[VR-HUD]   d=%u y=%u bl=%d z=0x%X vp=%ux%u t0=0x%X(%d) fp=0x%X\n",
++                      d, dr->disp_y_off, dr->blend, dr->zeta_off, dr->vp_w, dr->vp_h,
++                      dr->tex[0].set ? dr->tex[0].raw : 0u, dr->tex[0].set ? dr->tex[0].local : 0, dr->fp_addr);
++              shown++;
++          }
++      } }
 +    if (cl == ~0u) return 0;
 +    *out_comp_l = cl;
 +    *out_comp_r = cr;
@@ -61484,6 +61596,14 @@ index 00000000..1ee7e8f4
 +    const int use_quad = vr_want_quad_now(stereo_seen);
 +    InterlockedExchange(&s_vr.quad_active, use_quad);
 +    const int eye_count = use_quad ? 1 : 2;
++    /* Never submit a half-black stereo frame to OpenXR when only one eye drew. */
++    { static int eg2 = -1;
++      if (eg2 < 0) { const char* e = getenv("RSX_VR_EYE_GUARD"); eg2 = !(e && e[0] == '0'); }
++      if (eg2 && eye_count == 2 && s_gh == 1470u && !s_ov_shown && !(has_left && has_right)) {
++          s_vr.recorded_eyes = 0;
++          s_vr.hud_recorded = 0;
++          return;
++      } }
 +
 +    for (int e = 0; e < eye_count; e++) {
 +        XrSwapchainImageAcquireInfo ai = { XR_TYPE_SWAPCHAIN_IMAGE_ACQUIRE_INFO };
@@ -61665,12 +61785,19 @@ index 00000000..1ee7e8f4
 +    } else if (s_vr.recorded_eyes == 2 && s_vr.frame_views_valid) {
 +        RsxVrFrameViews used = {0};
 +        int use_marked = 0;
-+        AcquireSRWLockShared(&s_vr.views_lock);
-+        if (s_vr.have_render_views && s_vr.render_views.valid) {
-+            used = s_vr.render_views;
++        static int pfp = -1;
++        if (pfp < 0) { const char* e = getenv("RSX_VR_PER_FRAME_POSE"); pfp = !(e && e[0] == '0'); }
++        if (pfp && FR->vr_views_valid && FR->vr_views.valid) {
++            used = FR->vr_views;
 +            use_marked = 1;
++        } else {
++            AcquireSRWLockShared(&s_vr.views_lock);
++            if (s_vr.have_render_views && s_vr.render_views.valid) {
++                used = s_vr.render_views;
++                use_marked = 1;
++            }
++            ReleaseSRWLockShared(&s_vr.views_lock);
 +        }
-+        ReleaseSRWLockShared(&s_vr.views_lock);
 +
 +        for (int e = 0; e < 2; e++) {
 +            memset(&proj_views[e], 0, sizeof(proj_views[e]));
@@ -61859,6 +61986,32 @@ index 00000000..1ee7e8f4
 +    AcquireSRWLockExclusive(&s_vr.views_lock);
 +    s_vr.render_views = *used;
 +    s_vr.have_render_views = used->valid ? 1 : 0;
++    if (used->valid) {
++        /* Keep a short 2-slot FIFO so Frame N+1 on PPU does not clobber
++         * Frame N's pose before the walker snapshots FR->vr_views. */
++        if ((u32)(s_vr.pose_q_head - s_vr.pose_q_tail) >= 2u)
++            s_vr.pose_q_tail = s_vr.pose_q_head - 1u;
++        s_vr.pose_q[s_vr.pose_q_head++ & 3u] = *used;
++    }
++    ReleaseSRWLockExclusive(&s_vr.views_lock);
++}
++
++/* Called on the walker thread right before FR is dispatched to the replay
++ * thread, attaching the exact OpenXR view pair that rendered this frame. */
++static void vr_snapshot_frame_views(void)
++{
++    FR->vr_views_valid = 0;
++    if (!s_vr.session_ready || !FR->present) return;
++    AcquireSRWLockExclusive(&s_vr.views_lock);
++    if (rsx_vr_in_quad_mode()) {
++        s_vr.pose_q_tail = s_vr.pose_q_head;
++    } else if (s_vr.pose_q_tail != s_vr.pose_q_head) {
++        FR->vr_views = s_vr.pose_q[s_vr.pose_q_tail++ & 3u];
++        FR->vr_views_valid = FR->vr_views.valid ? 1 : 0;
++    } else if (s_vr.have_render_views && s_vr.render_views.valid) {
++        FR->vr_views = s_vr.render_views;
++        FR->vr_views_valid = 1;
++    }
 +    ReleaseSRWLockExclusive(&s_vr.views_lock);
 +}
 +
@@ -61925,6 +62078,7 @@ index 00000000..1ee7e8f4
 +static int  vr_hud_begin_frame(u32* l, u32* r) { *l = ~0u; *r = ~0u; return 0; }
 +static void vr_hud_start_rt(ID3D12GraphicsCommandList* cl) { (void)cl; }
 +static void vr_hud_finish_rt(ID3D12GraphicsCommandList* cl) { (void)cl; }
++static void vr_snapshot_frame_views(void) {}
 +static u32 vr_eye_w(void) { return 0; }
 +static u32 vr_eye_h(void) { return 0; }
 +static u32 vr_right_eye_y(void) { return 0; }
@@ -66779,7 +66933,7 @@ index 4a791bb1..6e662bcd 100644
      /* Texture */
      void (*bind_texture)(void* userdata, u32 unit, const rsx_texture_state* tex);
 diff --git a/libs/video/rsx_d3d12_backend.c b/libs/video/rsx_d3d12_backend.c
-index 68929ed2..61accbb6 100644
+index 68929ed2..58ab9d20 100644
 --- a/libs/video/rsx_d3d12_backend.c
 +++ b/libs/video/rsx_d3d12_backend.c
 @@ -16,31 +16,145 @@
@@ -67913,7 +68067,7 @@ index 68929ed2..61accbb6 100644
  
      /* Stats */
      u64 frame_count;
-@@ -348,6 +1236,130 @@ typedef struct {
+@@ -348,6 +1236,133 @@ typedef struct {
  } D3D12State;
  
  static D3D12State s_d3d;
@@ -68027,6 +68181,9 @@ index 68929ed2..61accbb6 100644
 +    struct { u32 off, gen; u16 s0, s1; } zq_rep[ZQ_REP_MAX];
 +    u32 zq_rep_n;
 +    u16 zq_seg;                     /* last segment number used this frame */
++    /* [vr] Exact OpenXR view pair used by the guest to render this frame. */
++    RsxVrFrameViews vr_views;
++    int vr_views_valid;
 +} FrameSet;
 +static FrameSet s_frs[2];
 +static FrameSet* s_fr_rec = &s_frs[0];
@@ -68044,7 +68201,7 @@ index 68929ed2..61accbb6 100644
  char g_rsx_title_base[128] = "ps3recomp";
  static u32 s_dbg_last_draws = 0;
  static u64 s_req_verts = 0, s_req_draws = 0, s_drop_draws = 0;
-@@ -363,6 +1375,8 @@ static u64 s_req_verts = 0, s_req_draws = 0, s_drop_draws = 0;
+@@ -363,6 +1378,8 @@ static u64 s_req_verts = 0, s_req_draws = 0, s_drop_draws = 0;
   * Feeding it the previous frame costs one frame of latency, which for a water
   * reflection is not visible. */
  static ID3D12Resource* s_screen_copy = NULL;
@@ -68053,7 +68210,7 @@ index 68929ed2..61accbb6 100644
  /* Sub-viewport render-to-texture. This title renders its reflection/refraction
   * pre-pass into a REGION of the same surface (vp 0,208 512x512 and 0,208
   * 1024x512, cmask=F) and then samples a texture of exactly that size. On
-@@ -376,14 +1390,292 @@ static ID3D12Resource* s_screen_copy = NULL;
+@@ -376,14 +1393,292 @@ static ID3D12Resource* s_screen_copy = NULL;
   * (see below), so binding them changes nothing observable. The capture and
   * binding themselves are confirmed working -- SUBVP_DBG shows the 512x512 and
   * 256x256 regions captured and handed to fp 0x5DB81/0x5EA81/0x5EF81/0x5E381. */
@@ -68348,7 +68505,7 @@ index 68929ed2..61accbb6 100644
      for (int i = 0; i < s_subvp_n; i++)
          if (s_subvp[i].w == w && s_subvp[i].h == h) { s_subvp[i].x = x; s_subvp[i].y = y; return; }
      if (s_subvp_n >= SUBVP_SLOTS) return;
-@@ -416,6 +1708,17 @@ static void subvp_capture(u32 fi)
+@@ -416,6 +1711,17 @@ static void subvp_capture(u32 fi)
                      &IID_ID3D12Resource, (void**)&s_subvp[i].res)))
                  { s_subvp[i].res = NULL; continue; }
          }
@@ -68366,7 +68523,7 @@ index 68929ed2..61accbb6 100644
          D3D12_RESOURCE_BARRIER bb[2] = {0};
          bb[0].Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
          bb[0].Transition.pResource   = s_d3d.render_targets[fi];
-@@ -433,11 +1736,7 @@ static void subvp_capture(u32 fi)
+@@ -433,11 +1739,7 @@ static void subvp_capture(u32 fi)
          dstl.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX; dstl.SubresourceIndex = 0;
          srcl.pResource = s_d3d.render_targets[fi];
          srcl.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX; srcl.SubresourceIndex = 0;
@@ -68379,7 +68536,7 @@ index 68929ed2..61accbb6 100644
          s_d3d.cmd_list->lpVtbl->CopyTextureRegion(s_d3d.cmd_list, &dstl, 0, 0, 0, &srcl, &box);
  
          bb[0].Transition.StateBefore = D3D12_RESOURCE_STATE_COPY_SOURCE;
-@@ -445,7 +1744,7 @@ static void subvp_capture(u32 fi)
+@@ -445,7 +1747,7 @@ static void subvp_capture(u32 fi)
          bb[1].Transition.StateBefore = D3D12_RESOURCE_STATE_COPY_DEST;
          bb[1].Transition.StateAfter  = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
          s_d3d.cmd_list->lpVtbl->ResourceBarrier(s_d3d.cmd_list, 2, bb);
@@ -68388,7 +68545,7 @@ index 68929ed2..61accbb6 100644
              fprintf(stderr, "[SUBVP] captured %ux%u from (%u,%u)%c",
                      s_subvp[i].w, s_subvp[i].h, s_subvp[i].x, s_subvp[i].y, 10); }
      }
-@@ -458,22 +1757,875 @@ static u32 s_duck_off = 0;   /* as RESOLVED (what the uploader sees)   */
+@@ -458,22 +1760,875 @@ static u32 s_duck_off = 0;   /* as RESOLVED (what the uploader sees)   */
   * spend an afternoon optimising the wrong loop. */
  static double s_perf_tex = 0.0, s_perf_frame = 0.0, s_perf_vtx = 0.0, s_perf_rf = 0.0;
  static double s_perf_gpu = 0.0, s_perf_pre = 0.0, s_perf_srv = 0.0, s_perf_pso = 0.0;
@@ -69264,7 +69421,7 @@ index 68929ed2..61accbb6 100644
  /* DBG_LOCK: running clip-space centroid of the tracked mesh (RSX_DBG_VTX's
   * texture), so the debug camera can follow it. The ducks are driven by the
   * physics sim and drift every frame, so a fixed DBG_CENTER loses them as soon
-@@ -486,6207 +2638,383 @@ static int   s_lock_valid = 0;
+@@ -486,6207 +2641,383 @@ static int   s_lock_valid = 0;
  static double s_lock_sx = 0.0, s_lock_sy = 0.0;
  static u32    s_lock_n  = 0;
  
@@ -75809,7 +75966,7 @@ index 68929ed2..61accbb6 100644
      MSG msg;
      while (PeekMessageA(&msg, NULL, 0, 0, PM_REMOVE)) {
          if (msg.message == WM_QUIT) return -1;
-@@ -6698,9 +3026,14 @@ int rsx_d3d12_backend_pump_messages(void)
+@@ -6698,9 +3029,14 @@ int rsx_d3d12_backend_pump_messages(void)
  
  void rsx_d3d12_backend_present(void)
  {
@@ -75825,7 +75982,7 @@ index 68929ed2..61accbb6 100644
      s_dbg_clears_since_present = 0;
  
      /* Once frame-boundary presents are active (d3d12_clear presents each
-@@ -6709,8 +3042,23 @@ void rsx_d3d12_backend_present(void)
+@@ -6709,8 +3045,23 @@ void rsx_d3d12_backend_present(void)
       * that partial present right after the FIFO ring recycle was the visible
       * blink. Keep the ticker present solely as the boot-time fallback (before
       * the first framed clear arrives). */
@@ -75851,7 +76008,7 @@ index 68929ed2..61accbb6 100644
  
      /* Same display gate as d3d12_present: a batch of offscreen pass work only
       * (render-to-texture) keeps accumulating until its composite arrives.
-@@ -6718,9 +3066,12 @@ void rsx_d3d12_backend_present(void)
+@@ -6718,9 +3069,12 @@ void rsx_d3d12_backend_present(void)
       * empty present is a flip/drain race and wipes the screen for a frame
       * (wave: black flashes and layout flicker between frames). */
      static int s_seen_content = 0;
@@ -75867,7 +76024,7 @@ index 68929ed2..61accbb6 100644
              has_display = 1;
              break;
          }
-@@ -6729,7 +3080,7 @@ void rsx_d3d12_backend_present(void)
+@@ -6729,7 +3083,7 @@ void rsx_d3d12_backend_present(void)
        if (gfb < 0) { const char* e = getenv("GCM_GUEST_FB"); gfb = e ? 1 : 0; }
        if (gfb) has_display = 1; }
      if (s_composite_src) has_display = 1;
@@ -75876,7 +76033,7 @@ index 68929ed2..61accbb6 100644
  
      /* VP_SUBMIT=<N>: has_display gates render_frame() entirely, so a batch whose
       * records all target an OFFSCREEN rt (rt_off != 0) presents without ever
-@@ -6737,26 +3088,26 @@ void rsx_d3d12_backend_present(void)
+@@ -6737,26 +3091,26 @@ void rsx_d3d12_backend_present(void)
       * reads as "nothing rasterizes" from every downstream check. */
      { static int cap = -1, n = 0;
        if (cap < 0) { const char* e = getenv("VP_SUBMIT"); cap = e ? atoi(e) : 0; }
@@ -75913,7 +76070,7 @@ index 68929ed2..61accbb6 100644
              }
              /* The execution loop skips anything without is_vp, so a batch full
               * of !is_vp records is counted, gated and then never drawn. */
-@@ -6767,7 +3118,7 @@ void rsx_d3d12_backend_present(void)
+@@ -6767,7 +3121,7 @@ void rsx_d3d12_backend_present(void)
            fprintf(stderr, "%c", 10); }
          fprintf(stderr, "[PRESENTGATE] records=%u onscreen=%u offscreen=%u clears=%u"
                          " has_display=%d seen_content=%d -> render_frame=%s\n",
@@ -75922,7 +76079,7 @@ index 68929ed2..61accbb6 100644
                  s_seen_content, (s_d3d.initialized && has_display) ? "YES" : "SKIPPED"); } }
  
      /* Execute the batch whenever it has draws. Gating the whole call on
-@@ -6775,17 +3126,20 @@ void rsx_d3d12_backend_present(void)
+@@ -6775,17 +3129,20 @@ void rsx_d3d12_backend_present(void)
       * offscreen surface -- was DISCARDED rather than deferred, so the texture
       * it produces was never written and whatever sampled it later read an
       * empty resource. Only the Present needs onscreen content. */
@@ -75946,7 +76103,7 @@ index 68929ed2..61accbb6 100644
  #else /* !_WIN32 */
  
  #include <ps3emu/ps3types.h>   /* u32 (header includes above are inside the _WIN32 guard) */
-@@ -6799,7 +3153,38 @@ int rsx_d3d12_backend_init(u32 w, u32 h, const char* t)
+@@ -6799,7 +3156,38 @@ int rsx_d3d12_backend_init(u32 w, u32 h, const char* t)
      return -1;
  }
  void rsx_d3d12_backend_shutdown(void) {}
