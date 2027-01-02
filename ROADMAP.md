@@ -1,6 +1,6 @@
 # Project Tourline 5 — Roadmap (0.4.x to 1.0.0)
 
-**Current release:** **v0.9.1** (2027-01-01) — see [v0.9.1 release notes](docs/release-notes-0.9.1.md) and [CHANGELOG.md](CHANGELOG.md).
+**Current release:** **v0.9.2** (2027-01-02) — see [v0.9.2 release notes](docs/release-notes-0.9.2.md) and [CHANGELOG.md](CHANGELOG.md).
 
 **Next:** locked 60 FPS on a crowded grid and the rare graphics error at a race start.
 

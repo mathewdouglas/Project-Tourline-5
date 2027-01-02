@@ -49,3 +49,31 @@ Your settings, saves and prepared shaders stay as they are. From 0.9.0 the launc
 | Wrong colours in car lists | `RSX_RT_ALIAS_LAYOUT=0` |
 | Stand-in shader texture lifetime (#148) | `RSX_SRV_SHADOW=0`, `RSX_SRV_UNITS_FRESH=0` |
 | Ray tracing top-left corner | `RSX_RT_CORNER=0` |
+
+## Download
+
+`project-tourline-5-v0.9.2-windows-x64.zip`: 244,629,402 bytes, no game data.
+SHA-256 `b31fce03f9651eeec4f1c4150730794fe0faef7d6035f4a1c860e1afe1a18ad5`
+
+**If your antivirus removes a file, such as `pt5_upscale_fsr.dll` or `tourline5.exe`:** this is most likely a false alarm. Restore the file in your antivirus, or extract the ZIP again. Your saves and settings are kept.
+
+The Linux AppImage is built from this ZIP after the release and appears here a little later.
+
+## Checks
+
+- Built from `33e5917c` with fresh PGO profiles for both engines (`0` stale functions).
+- Picture checks: the 60-frame and 600-frame replays are identical to earlier releases, and so is the 8,000-operation SPU test. One frame in flight, as with few CPUs: 59.96 FPS on 01.04 and 59.53 FPS on 02.11. Slow graphics driver (`RSX_RACE_PREDICT=1`): 60.00 FPS (32 files scanned).
+- Races at 720p with the 60 FPS limit, ray tracing off, on an i5-12400F and RTX 4060, three each, in turn with `0.9.1`:
+
+| Race | 0.9.2 | 0.9.1 |
+| --- | ---: | ---: |
+| Full field at Monza, 01.04 | 59.98 FPS | 59.80 FPS |
+| Alone on the track, 01.04 | 60.02 FPS | 59.99 FPS |
+| Full field at Monza, 02.11 | 59.90 FPS | 59.66 FPS |
+
+- Not tested with this version: two-player races, and "Rays only" on an AMD card.
+- Windows Defender on our PC: no threats found (on both the ZIP and `pt5_upscale_fsr.dll` individually).
+- VirusTotal, 1 detection each on four files, which we believe to be false positives:
+  - The ZIP, `gt5.exe` and `gt5_211.exe` (of 67, 68 and 67): `Webroot=W32.Malware.gen`, the same label as in `0.8.8` to `0.9.1`.
+  - `pt5_upscale_fsr.dll` (of 69): `Microsoft=Trojan:Win32/Wacatac.B!ml`, a guess by a machine-learning model. `pt5_upscale_dlss.dll` had it in `0.9.1`, `tourline5.exe` in `0.9.0`, and `pt5_upscale_xess.dll` in `0.8.12`; all three have no detections now.
+  - All other files: no detections.

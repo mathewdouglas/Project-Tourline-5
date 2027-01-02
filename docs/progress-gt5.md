@@ -1,5 +1,11 @@
 # Gran Turismo 5 (BCUS98114) bring-up
 
+**2027-01-02, `feature/0.9.2`: release run of 0.9.2 (`33e5917c`, fresh profiles, ZIP SHA-256 `b31fce03...`), published. Scan labels accepted by the user.**
+
+- **Gate:** PASS. 0 PGO stale mismatches, 60-frame digest (`0x97FC2E5D8F8F2BC4`), 600 of 600 frames (`630752f8fe4d7e1a...`), B0 golden (8,000 ops, 0 mismatches); Monza 01.04 59.98 FPS (0.9.1: 59.80, +0.29%), solo 60.02 (59.99, +0.05%), Monza 02.11 59.90 (59.66, +0.39%). One frame in flight 59.96 and 59.53, slow driver (`RSX_RACE_PREDICT=1`) 60.00 (32 files scanned).
+- **Scan:** Webroot's `W32.Malware.gen` on the ZIP and both engines, as in 0.8.8–0.9.1. `Microsoft=Trojan:Win32/Wacatac.B!ml` on `pt5_upscale_fsr.dll` (1 of 69); `pt5_upscale_dlss.dll` (flagged in 0.9.1), `tourline5.exe`, `pt5_upscale_xess.dll`, and all other bundled DLLs have 0 detections. Local Defender finds no threats on the ZIP or `pt5_upscale_fsr.dll`.
+- **First `boot-104` attempt** timed out before `MusicDecode` while another branch searched `D:` for a disc dump; once that stopped, `boot-104` (1.6m) and `boot-211` (1.7m) both passed cleanly with RT Full enabled.
+
 **2027-01-02, `feature/0.9.2`, for 0.9.2: #142 (0.9.1 feedback), round, striped or half-cut street lamps and headlights in the rain above 1080p: the enlarged smoke target covered the lamps' angle table behind it in memory (`RSX_RT_GUEST_EXTENT`).**
 
 - **The report (02.11, reports 13 to 16, 1440p, rain at night):** headlights jumped between round glows and stars, broke into vertical stripes or cut in half, and street lamps showed half-glows with moving vertical stripes.
