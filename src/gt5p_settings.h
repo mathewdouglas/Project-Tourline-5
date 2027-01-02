@@ -42,6 +42,7 @@ struct Gt5pSettings {
     int vr_mirror = 0;          /* desktop mirror: 0 left eye, 1 right eye, 2 top and bottom, 3 off (GT5P_VR_MIRROR) */
     int vr_horizon_lock = 0;    /* cockpit horizon lock comfort, 0..100% (GT5P_VR_LOCK_HORIZON) */
     int vr_world_scale = 100;   /* cockpit world scale, 70..130% (GT5P_VR_WORLD_SCALE) */
+    int vr_cockpit_driver = 0;  /* cockpit driver body in VR: 0 as the game, 1 hide driver, 2 hide helmet (GT5P_VR_COCKPIT_DRIVER) */
     bool vram_budget  = false;  /* trim textures when over the DXGI video memory budget (RSX_VRAM_BUDGET) */
     bool shader_cache = true;   /* keep compiled shaders in shadercache/ between runs */
     bool shader_dxc = true;     /* guest SM 6.0 (default since 0.1.0); "fxc" selects SM 5.0 */

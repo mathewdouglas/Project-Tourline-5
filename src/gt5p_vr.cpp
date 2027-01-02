@@ -44,6 +44,9 @@
 #define GT5P_VR_PARALLAX_PROJ 0u
 #define GT5P_VR_PARALLAX_VIEW_OPD 0u
 #define GT5P_VR_PARALLAX_VIEW 0u
+#define GT5P_VR_DRIVER_VTABLE 0u
+#define GT5P_VR_DRIVER_DRAW_OPD 0u
+#define GT5P_VR_DRIVER_DRAW 0u
 #endif
 
 extern "C" {
@@ -60,8 +63,10 @@ namespace {
 
 constexpr uint32_t kImageLo = 0x00010000u, kImageHi = 0x02000000u;
 constexpr char kTypeName[] = "N8PDIScene21CameraParallaxAdapterE";
+constexpr char kDriverTypeName[] = "N8GTRender18CarDriverRenderObjE";
 constexpr int kSlotProj = 2;
 constexpr int kSlotView = 3;
+constexpr int kSlotDriverDraw = 7;
 
 /* ---- VR camera math (scripts/test/vr_math.py builds this part on its own) ---- */
 /* [vr-math] */
@@ -301,10 +306,12 @@ bool s_6dof_on = true;
 bool s_auto_recenter = true;
 std::atomic<int> s_world_scale_pct{100};
 std::atomic<int> s_horizon_lock_pct{0};
+std::atomic<int> s_cockpit_driver{0}; /* 0=as the game, 1=hide driver, 2=hide helmet */
 long s_was_in_race = 0;
 
 void (*s_orig_proj)(ppu_context*) = nullptr;
 void (*s_orig_view)(ppu_context*) = nullptr;
+void (*s_orig_driver_draw)(ppu_context*) = nullptr;
 
 std::mutex s_origin_lock;
 VrOrigin s_origin = {};
@@ -462,6 +469,56 @@ void view_hook(ppu_context* ctx)
     }
 }
 
+/* CarDriverRenderObj::slot7 (0x00277350): mode word at +0x08 == 1 identifies
+ * the player's own cockpit car (AI cars, chase cam, replays, and mirrors use
+ * mode 0). Mode 1 hides the whole cockpit driver; mode 2 hides sub-model 1
+ * (helmet/head) while preserving the animated steering hands & arms. */
+void driver_draw_hook(ppu_context* ctx)
+{
+    const int mode = s_cockpit_driver.load(std::memory_order_relaxed);
+    const uint32_t obj = (uint32_t)ctx->gpr[3];
+    if (mode > 0 && obj >= kImageLo && obj < 0xF0000000u - 0x6000u && rd32(obj + 0x08u) == 1u) {
+        if (mode == 1) {
+            return; /* skip drawing player cockpit driver completely */
+        }
+        if (mode == 2) {
+            const uint32_t sub = rd32(obj + 0x5908u);
+            if (sub < 2u) {
+                const uint32_t flag_ea = obj + 0x5900u + sub;
+                const uint8_t prev = vm_base[flag_ea];
+                vm_base[flag_ea] = 0;
+                s_orig_driver_draw(ctx);
+                drain_trampolines(ctx);
+                vm_base[flag_ea] = prev;
+                return;
+            }
+        }
+    }
+    s_orig_driver_draw(ctx);
+    drain_trampolines(ctx);
+}
+
+const char* verify_driver_target()
+{
+    const uint32_t vt = GT5P_VR_DRIVER_VTABLE;
+    const uint32_t opd = GT5P_VR_DRIVER_DRAW_OPD, fn = GT5P_VR_DRIVER_DRAW;
+    if (!vt || !opd || !fn) return "not measured for this executable";
+    if (!vm_base) return "guest memory not mapped";
+    if (!in_image(vt, 8 + (kSlotDriverDraw + 1) * 4) || !in_image(opd, 8))
+        return "an address is outside the executable";
+    if (rd32(vt) != 0) return "vtable header";
+    const uint32_t ti = rd32(vt + 4);
+    if (!in_image(ti, 8)) return "type information";
+    const uint32_t name = rd32(ti + 4);
+    if (!in_image(name, sizeof kDriverTypeName) || memcmp(vm_base + name, kDriverTypeName, sizeof kDriverTypeName) != 0)
+        return "vtable is not GTRender::CarDriverRenderObj's";
+    if (rd32(vt + 8 + kSlotDriverDraw * 4) != opd || rd32(opd) != fn) return "draw slot";
+    for (uint64_t i = 0; i < function_table_count; i++) {
+        if (function_table[i].addr == fn) { s_orig_driver_draw = function_table[i].func; break; }
+    }
+    return s_orig_driver_draw ? nullptr : "lifted driver draw function not found";
+}
+
 const char* verify_target()
 {
     const uint32_t vt = GT5P_VR_PARALLAX_VTABLE;
@@ -507,6 +564,10 @@ void gt5p_vr_configure_env()
     if (!getenv("RSX_ULTRAWIDE"))    _putenv_s("RSX_ULTRAWIDE", "0");
     if (!getenv("GT5P_ULTRAWIDE"))   _putenv_s("GT5P_ULTRAWIDE", "0");
     if (!getenv("RSX_PRESENT_SYNC")) _putenv_s("RSX_PRESENT_SYNC", "0");
+    /* Motion blur and DoF cause stereo mismatch/nausea in VR and burn per-eye fillrate;
+     * default them off in VR unless the user explicitly overrides via env. */
+    if (!getenv("GT5P_MOTION_BLUR"))    _putenv_s("GT5P_MOTION_BLUR", "0");
+    if (!getenv("GT5P_DEPTH_OF_FIELD")) _putenv_s("GT5P_DEPTH_OF_FIELD", "0");
 
     if (const char* p = getenv("GT5P_VR_PROJ")) s_proj_on = (p[0] != '0');
     if (const char* d = getenv("GT5P_VR_6DOF")) s_6dof_on = (d[0] != '0');
@@ -518,8 +579,10 @@ void gt5p_vr_configure_env()
         gt5p_vr_set_world_scale(pct);
     }
     if (const char* h = getenv("GT5P_VR_LOCK_HORIZON")) gt5p_vr_set_horizon_lock(atoi(h));
-    printf("[VR] GT5P_VR=1 enabled (proj=%d 6dof=%d world_scale=%d%% horizon_lock=%d%% auto_recenter=%d)\n",
-           (int)s_proj_on, (int)s_6dof_on, s_world_scale_pct.load(), s_horizon_lock_pct.load(), (int)s_auto_recenter);
+    if (const char* cd = getenv("GT5P_VR_COCKPIT_DRIVER")) gt5p_vr_set_cockpit_driver(atoi(cd));
+    printf("[VR] GT5P_VR=1 enabled (proj=%d 6dof=%d world_scale=%d%% horizon_lock=%d%% cockpit_driver=%d auto_recenter=%d)\n",
+           (int)s_proj_on, (int)s_6dof_on, s_world_scale_pct.load(), s_horizon_lock_pct.load(),
+           s_cockpit_driver.load(), (int)s_auto_recenter);
 }
 
 void gt5p_vr_install()
@@ -541,6 +604,14 @@ void gt5p_vr_install()
     wr32(GT5P_VR_PARALLAX_VIEW_OPD, GT5P_VR_PARALLAX_VIEW_OPD);
     printf("[VR] hooked PDIScene::CameraParallaxAdapter (proj=0x%08X, view=0x%08X)\n",
            GT5P_VR_PARALLAX_PROJ, GT5P_VR_PARALLAX_VIEW);
+
+    if (const char* why = verify_driver_target()) {
+        fprintf(stderr, "[VR] cockpit driver hook unavailable: %s\n", why);
+    } else {
+        ppu_register_function(GT5P_VR_DRIVER_DRAW_OPD, driver_draw_hook);
+        wr32(GT5P_VR_DRIVER_DRAW_OPD, GT5P_VR_DRIVER_DRAW_OPD);
+        printf("[VR] hooked GTRender::CarDriverRenderObj::slot7 (0x%08X)\n", GT5P_VR_DRIVER_DRAW);
+    }
 }
 
 void gt5p_vr_recenter()
@@ -581,6 +652,13 @@ void gt5p_vr_set_world_scale(int pct)
     if (pct < 70) pct = 70;
     if (pct > 130) pct = 130;
     s_world_scale_pct.store(pct, std::memory_order_relaxed);
+}
+
+void gt5p_vr_set_cockpit_driver(int mode)
+{
+    if (mode < 0) mode = 0;
+    if (mode > 2) mode = 2;
+    s_cockpit_driver.store(mode, std::memory_order_relaxed);
 }
 
 void gt5p_vr_tick()

@@ -17,3 +17,4 @@ void gt5p_vr_set_menu_mode(int mode);     /* 0=stereo, 1=floating in menus, 2=fl
 void gt5p_vr_set_mirror_mode(int mode);   /* 0=left, 1=right, 2=both, 3=off */
 void gt5p_vr_set_horizon_lock(int pct);   /* 0..100 percent */
 void gt5p_vr_set_world_scale(int pct);    /* 70..130 percent */
+void gt5p_vr_set_cockpit_driver(int mode); /* 0=as the game, 1=hide driver, 2=hide helmet */

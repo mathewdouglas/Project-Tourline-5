@@ -103,11 +103,22 @@ This automatically supports full 6DoF head rotation (yaw/pitch/roll), leaning/tr
 | `GT5P_VR_PROJ` | `1` | `1`: inject OpenXR asymmetric per-eye frustum into `CameraParallaxAdapter::getProjectionMatrix`; `0`: keep GT5's default projection (debug rollback). |
 | `GT5P_VR_WORLD_SCALE` | `100` (%) | World-scale percentage (`70..130`, or float `0.7..1.3`) for head translation and IPD. Live in F1. |
 | `GT5P_VR_LOCK_HORIZON` | `0` (%) | Cockpit horizon lock comfort (`0..100`): levels car roll against world up and damps pitch bumps by half while preserving exact driver's seat position. Live in F1. |
+| `GT5P_VR_COCKPIT_DRIVER` | `0` | Player driver body in cockpit view (`GTRender::CarDriverRenderObj` hook, mode `1` only; AI drivers/mirrors/replays untouched): `0` as the game, `1` hide driver, `2` hide helmet sub-model. Live in F1. |
 | `GT5P_VR_MENU_QUAD` | `1` | `1`: world-locked floating 16:9 `XrCompositionLayerQuad` cinema screen in menus/loading and full 3D stereo in races; `2`: floating quad for 2D menus only (stereo in 3D dealership/photo); `0`: native 3D stereo everywhere. F1 settings always float on a crisp quad while open. Live in F1. |
 | `GT5P_VR_MENU_DIST` / `_SIZE` | `2.0` / `2.2` m | Distance and width (16:9 height) of the floating cinema quad in front of the player's seated origin. |
+| `GT5P_VR_MIRROR_DIV` | `2` | Desktop mirror frame divider (`1..8`): mirrors every Nth VR frame (default `2` = half-rate desktop mirror, cutting DWM composition overhead while keeping full HMD cadence; `1` = every frame). |
+| `RSX_VR_HIDDEN_MASK` | `0` | Opt-in (`1`): queries `XR_KHR_visibility_mask` (`HIDDEN_TRIANGLE_MESH_KHR`), transforms tan-angle coordinates to eye NDC, and pre-populates Early-Z (`z = 0.0`) after full frame-packed depth clears so lens-baffle corner pixels skip pixel shading. |
+| `GT5P_VR_STATS` | `0` | `1`: logs HMD refresh rate, eye size, stereo/quad mode, `xrWaitFrame` and `xrEndFrame` timings every 600 frames. |
 | `GT5P_VR_AUTO_RECENTER` | `1` | Automatically recenters seated origin whenever entering a race. |
 | `GT5P_VR_RECENTER_KEY` / `_PAD` | `F6` / off | Keyboard key or controller button chord (hidden from game via `pad_chords.h`) to recenter seated VR position and yaw in both races and menus. Live in F1. |
 | `RSX_VR_LOADER` | unset | Optional explicit path to `openxr_loader.dll`. |
+
+### VR-Specific Optimizations
+- **Single-pass native stereo:** GT5's `0x81` render loop (`0x00C4E0E4`) renders both eyes natively while passing `r28 = (eye == 0)` to `0x004294C4` (hypothesis to confirm live with `RSX_PASS_LOG=1`: view-independent shadow/reflection work runs once per frame on eye 0).
+- **Automatic VR post-FX defaults:** When `GT5P_VR=1`, `GT5P_MOTION_BLUR=0` and `GT5P_DEPTH_OF_FIELD=0` are defaulted when unset (user env overrides still win), avoiding stereo blur mismatch and saving two full-screen per-eye post-FX passes.
+- **Throttled / Zero-cost desktop mirror:** `GT5P_VR_MIRROR_DIV` (default `2`) skips desktop blit and DXGI `Present()` on alternate VR frames (`GT5P_VR_MIRROR=off` skips both on every frame), eliminating unnecessary DWM wakeups.
+- **OpenXR hidden-area mesh Early-Z (`RSX_VR_HIDDEN_MASK=1`):** Negotiates `XR_KHR_visibility_mask` when supported by the runtime and populates `z = 0.0` in invisible lens baffle corners on frame-packed depth clears.
+- **HMD-aware Auto Detail & HUD:** `rsx_d3d12_monitor_cap()` reports the HMD's live refresh rate (`1e9 / predictedDisplayPeriod`), allowing `GT5P_AUTO_DETAIL` to target native HMD Hz when paired with `GT5_PATCH_UNLOCK_FPS=1`. The full FPS bar (`GT5P_FPS_INDICATOR=2`) displays live HMD Hz and `Quad` mode in place of the disabled Frame Generation cell.
 
 ### Switching Between VR and Normal (2D) Mode
 - **Launcher (`tourline5.exe`):** Toggle **VR mode (OpenXR)** under Picture before starting, or create separate desktop shortcuts with `--play --vr` and `--play --no-vr`. Safe Mode automatically forces `GT5P_VR=0` for recovery.

@@ -32,6 +32,9 @@
 
 extern "C" {
 int rsx_d3d12_fg_paused(void);
+int rsx_vr_active(void);
+double rsx_vr_display_hz(void);
+int rsx_vr_in_quad_mode(void);
 extern volatile LONG g_rsx_fg_active_gen;   /* rsx_d3d12_backend.c: 0 off, 1=2x, 2=3x, 3=4x */
 }
 
@@ -88,6 +91,9 @@ struct Metrics {
     double  cpu_pct;
     bool    have_fps;
     bool    have_cpu;
+    bool    vr_on;
+    bool    vr_quad;
+    double  vr_hz;
 };
 Metrics s_met = {};
 
@@ -244,9 +250,20 @@ void draw_text(HDC dc)
     }
     x += s_lay.cell_ft;
 
-    /* Frame Generation */
+    /* Frame Generation (or OpenXR VR status when VR is active) */
     x += kCellGap;
-    {
+    if (s_met.vr_on) {
+        Piece p[3] = { { s_f.lbl, kGrey, L"VR" } };
+        int n = 2;
+        if (s_met.vr_hz >= 20.0) swprintf(a, 32, L"%.0f Hz", s_met.vr_hz);
+        else wcscpy(a, L"On");
+        p[1] = { s_f.val, kWhite, a };
+        if (s_met.vr_quad) {
+            p[2] = { s_f.lbl, kGrey, L"Quad" };
+            n = 3;
+        }
+        draw_run(dc, x, base, p, n, sp);
+    } else {
         Piece p[3] = { { s_f.lbl, kGrey, L"Frame Gen" } };
         int n = 2;
         switch (s_met.fg_state) {
@@ -423,6 +440,9 @@ void place(UINT flags, bool force_size)
 
 void sample_fg(unsigned hz)
 {
+    s_met.vr_on = rsx_vr_active() != 0;
+    s_met.vr_quad = s_met.vr_on && rsx_vr_in_quad_mode() != 0;
+    s_met.vr_hz = s_met.vr_on ? rsx_vr_display_hz() : 0.0;
     const LONG gen = g_rsx_fg_active_gen;
     const int req = (int)s_fg_req;
     s_met.refresh_hz = hz;

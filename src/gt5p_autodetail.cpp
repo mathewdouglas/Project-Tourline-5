@@ -135,6 +135,7 @@ int    s_saved = -1;         /* what the file says */
 std::string s_file;
 double s_target = 0.0;
 bool   s_monitor = true;
+bool   s_vr_unlock = false;
 
 #ifdef GT5P_AUTODETAIL_TEST
 double now_s() { return ::g_test_now; }
@@ -418,7 +419,8 @@ extern "C" void gt5p_autodetail_frame(void)
     if (span < kWindow) return;
     double beat = s_target > 0 ? s_target : 59.94 / gt5p_flip_interval();
     const double cap = s_target > 0 || !s_monitor ? 0.0 : rsx_d3d12_monitor_cap();
-    if (cap >= 20.0 && cap < 59.0 && cap < beat) beat = cap;   /* Windows calls 59.94 Hz 59 */
+    if (s_vr_unlock && cap >= 20.0) beat = cap;
+    else if (cap >= 20.0 && cap < 59.0 && cap < beat) beat = cap;   /* Windows calls 59.94 Hz 59 */
     const double share = st.frames / span / beat;
     st.gpu2 = st.gpu;
     st.gpu = st.gpu_sum / st.frames * beat / 1000.0;
@@ -456,6 +458,11 @@ void gt5p_autodetail_init(const char* settings_path)
     if (const char* e = getenv("GT5P_AUTO_DETAIL_HOLD"))   { const int v = atoi(e); s_hold = v < 0 ? -1 : v < kN ? v : kN - 1; }
     if (const char* e = getenv("GT5P_AUTO_DETAIL_TARGET")) s_target = atof(e);
     if (const char* e = getenv("GT5P_AUTO_DETAIL_MONITOR")) s_monitor = e[0] != '0';
+    {
+        const char* vr = getenv("GT5P_VR");
+        const char* uf = getenv("GT5_PATCH_UNLOCK_FPS");
+        s_vr_unlock = (vr && vr[0] && vr[0] != '0') && (uf && uf[0] && uf[0] != '0');
+    }
     const char* e = getenv("GT5P_AUTO_DETAIL");
     s_on.store(e && e[0] == '1', std::memory_order_relaxed);
 }

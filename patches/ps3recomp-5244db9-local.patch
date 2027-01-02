@@ -32634,10 +32634,10 @@ index 00000000..add79ae1
 +}
 diff --git a/libs/video/d3d12/passes.inc b/libs/video/d3d12/passes.inc
 new file mode 100644
-index 00000000..0b4b6d9f
+index 00000000..cdc63dec
 --- /dev/null
 +++ b/libs/video/d3d12/passes.inc
-@@ -0,0 +1,2178 @@
+@@ -0,0 +1,2179 @@
 +/* Part of rsx_d3d12_backend.c: clears, dynamic resolution, the display copy and output, readback. */
 +
 +
@@ -34500,7 +34500,7 @@ index 00000000..0b4b6d9f
 +static void output_present(u32 fi)
 +{
 +    if (s_hdr_on) { hdr_present(fi); return; }
-+    if (vr_is_active() && vr_mirror_mode() == 3) return;
++    if (vr_is_active() && (vr_mirror_mode() == 3 || !vr_should_mirror_frame())) return;
 +    if (!s_out_on || !output_pso_ensure()) return;
 +    ID3D12PipelineState* out_pso = vr_is_active() ? vr_mirror_pso() : NULL;
 +    if (!out_pso) out_pso = s_out_pso;
@@ -34706,6 +34706,7 @@ index 00000000..0b4b6d9f
 +    extern volatile LONG g_rsx_fg_active_gen;
 +    static ULONGLONG t_last;
 +    static u32 hz;
++    if (vr_is_active()) return rsx_vr_display_hz();
 +    const int sync = s_psync;
 +    if (sync < 1 || g_rsx_fg_active_gen > 0 || !s_d3d.hwnd) return 0.0;
 +    const ULONGLONG now = GetTickCount64();
@@ -41674,10 +41675,10 @@ index 00000000..5abdb44d
 +}
 diff --git a/libs/video/d3d12/replay.inc b/libs/video/d3d12/replay.inc
 new file mode 100644
-index 00000000..010c2d85
+index 00000000..58aab19a
 --- /dev/null
 +++ b/libs/video/d3d12/replay.inc
-@@ -0,0 +1,4984 @@
+@@ -0,0 +1,4993 @@
 +/* Part of rsx_d3d12_backend.c: a frame recorded and submitted: the replay. */
 +
 +static void render_frame(void)
@@ -44952,6 +44953,8 @@ index 00000000..010c2d85
 +                        if (s_zb[wantrz].fresh) {
 +                            s_d3d.cmd_list->lpVtbl->ClearDepthStencilView(s_d3d.cmd_list, dsv_handle,
 +                                D3D12_CLEAR_FLAG_DEPTH | D3D12_CLEAR_FLAG_STENCIL, 1.0f, 0, 0, NULL);
++                            if (vr_draw_hidden_mask(s_d3d.cmd_list, dsv_handle, s_zb[wantrz].w, s_zb[wantrz].h, 0))
++                                D3D_SD_RESET();
 +                            s_zb[wantrz].fresh = 0;
 +                        }
 +                    }
@@ -44974,6 +44977,12 @@ index 00000000..010c2d85
 +                    if (cur_has_dsv && !same_depth && (!dk_zeta || dr_wants_depth(dr))) {
 +                        s_d3d.cmd_list->lpVtbl->ClearDepthStencilView(s_d3d.cmd_list, dsv_handle,
 +                            D3D12_CLEAR_FLAG_DEPTH | D3D12_CLEAR_FLAG_STENCIL, 1.0f, 0, 0, NULL);
++                        if (vr_draw_hidden_mask(s_d3d.cmd_list, dsv_handle, (u32)vp.Width, (u32)vp.Height, depth_ms)) {
++                            s_d3d.cmd_list->lpVtbl->OMSetRenderTargets(s_d3d.cmd_list, nrt, rh, FALSE, &dsv_handle);
++                            s_d3d.cmd_list->lpVtbl->RSSetViewports(s_d3d.cmd_list, 1, &vp);
++                            s_d3d.cmd_list->lpVtbl->RSSetScissorRects(s_d3d.cmd_list, 1, &sc);
++                            D3D_SD_RESET();
++                        }
 +                        depth_owner_rt[depth_ms] = want;
 +                        depth_owner_z[depth_ms] = dr->zeta_off;
 +                    }
@@ -46545,7 +46554,8 @@ index 00000000..010c2d85
 +            s_s2b_present_enter_qpc = s2b_t_pr0.QuadPart;
 +            InterlockedExchange(&s_s2b_in_present, 1);
 +        }
-+        HRESULT present_hr = fail_test_due(FAIL_TEST_PRESENT) ? DXGI_ERROR_DEVICE_HUNG
++        HRESULT present_hr = (vr_is_active() && !vr_should_mirror_frame()) ? S_OK
++            : fail_test_due(FAIL_TEST_PRESENT) ? DXGI_ERROR_DEVICE_HUNG
 +            : swap_present(first_sync, fg_gen);
 +        if (g_s2b_frame_csv_on) {
 +            QueryPerformanceCounter(&s2b_t_pr1);
@@ -59972,10 +59982,10 @@ index 00000000..1f1dfeee
 +}
 diff --git a/libs/video/d3d12/vr.inc b/libs/video/d3d12/vr.inc
 new file mode 100644
-index 00000000..602df221
+index 00000000..abc609e5
 --- /dev/null
 +++ b/libs/video/d3d12/vr.inc
-@@ -0,0 +1,1064 @@
+@@ -0,0 +1,1352 @@
 +/* Part of rsx_d3d12_backend.c: OpenXR VR session, D3D12 swapchains, stereo eye blit, and pose snapshot.
 + *
 + * Opt-in via RSX_VR=1 (GT5P_VR=1 sets this). When off or when built without
@@ -60038,6 +60048,8 @@ index 00000000..602df221
 +    int        in_frame;        /* xrWaitFrame + xrBeginFrame called, awaiting xrEndFrame */
 +    int        recorded_eyes;   /* 1=eye0 only (quad), 2=both eyes (stereo projection) */
 +    volatile LONG mirror_mode;  /* 0=left, 1=right, 2=both, 3=off */
++    u32        mirror_div;      /* GT5P_VR_MIRROR_DIV: desktop mirror every Nth VR frame (default 2) */
++    int        mirror_this_frame; /* 1 if current frame should blit & present to desktop window */
 +    volatile LONG quad_mode;    /* 0=stereo, 1=floating quad in menus, 2=floating quad in 2D only */
 +    volatile LONG stereo_cam_seen; /* bumped by port when 3D stereo camera renders */
 +    volatile LONG quad_active;  /* 1 when current frame is presented as a floating quad */
@@ -60045,15 +60057,34 @@ index 00000000..602df221
 +    float      quad_width;      /* metres wide (GT5P_VR_MENU_SIZE, 16:9 height) */
 +    int        quad_origin_set;
 +    float      quad_ox, quad_oy, quad_oz, quad_oyaw;
++    int        has_vis_mask;    /* XR_KHR_visibility_mask negotiated */
++    int        hidden_mask_on;  /* RSX_VR_HIDDEN_MASK=1 */
++    XrVector2f* hm_raw_verts[2];
++    u32        hm_vcount[2];
++    XrFovf     hm_fov[2];
++    int        hm_vb_valid[2];
++    ID3D12Resource* hm_vb[2];
++    ID3D12Resource* hm_ib[2];
++    u32        hm_icount[2];
++    ID3D12RootSignature* hm_rs;
++    ID3D12PipelineState* hm_pso[2]; /* [0]=1x, [1]=MSAA */
++    int        hm_pso_failed;
++    double     display_hz;
++    double     last_wait_ms;
++    double     last_submit_ms;
++    u64        submitted_frames;
++    int        stats_log;       /* GT5P_VR_STATS=1 */
 +
 +    HMODULE    loader_dll;
 +    PFN_xrGetInstanceProcAddr xrGetInstanceProcAddr;
++    PFN_xrEnumerateInstanceExtensionProperties xrEnumerateInstanceExtensionProperties;
 +    PFN_xrCreateInstance xrCreateInstance;
 +    PFN_xrDestroyInstance xrDestroyInstance;
 +    PFN_xrGetSystem xrGetSystem;
 +    PFN_xrGetSystemProperties xrGetSystemProperties;
 +    PFN_xrEnumerateViewConfigurationViews xrEnumerateViewConfigurationViews;
 +    PFN_xrGetD3D12GraphicsRequirementsKHR xrGetD3D12GraphicsRequirementsKHR;
++    PFN_xrGetVisibilityMaskKHR xrGetVisibilityMaskKHR;
 +    PFN_xrCreateSession xrCreateSession;
 +    PFN_xrDestroySession xrDestroySession;
 +    PFN_xrBeginSession xrBeginSession;
@@ -60286,6 +60317,13 @@ index 00000000..602df221
 +    if (!s_vr.requested) return 0;
 +    InitializeSRWLock(&s_vr.views_lock);
 +    s_vr.mirror_mode = vr_parse_mirror();
++    s_vr.mirror_div  = 2u; /* half-rate desktop mirror by default (saves 50% DWM overhead at 90/120 Hz) */
++    { const char* e = getenv("GT5P_VR_MIRROR_DIV");
++      if (e && e[0]) { int d = atoi(e); s_vr.mirror_div = (d >= 1 && d <= 8) ? (u32)d : 1u; } }
++    { const char* e = getenv("RSX_VR_HIDDEN_MASK");
++      s_vr.hidden_mask_on = (e && e[0] && e[0] != '0') ? 1 : 0; }
++    { const char* e = getenv("GT5P_VR_STATS");
++      s_vr.stats_log = (e && e[0] && e[0] != '0') ? 1 : 0; }
 +    s_vr.quad_mode   = vr_parse_quad_mode();
 +    s_vr.quad_dist   = 2.0f;
 +    s_vr.quad_width  = 2.2f;
@@ -60300,14 +60338,38 @@ index 00000000..602df221
 +        return 0;
 +    }
 +
-+    const char* exts[] = { XR_KHR_D3D12_ENABLE_EXTENSION_NAME };
++    /* Probe optional XR_KHR_visibility_mask support before creating instance. */
++    s_vr.has_vis_mask = 0;
++    if (VR_LOAD_PROC(XR_NULL_HANDLE, xrEnumerateInstanceExtensionProperties)) {
++        uint32_t ne = 0;
++        if (XR_SUCCEEDED(s_vr.xrEnumerateInstanceExtensionProperties(NULL, 0, &ne, NULL)) && ne > 0) {
++            XrExtensionProperties* ep = (XrExtensionProperties*)calloc(ne, sizeof(XrExtensionProperties));
++            if (ep) {
++                for (uint32_t i = 0; i < ne; i++) ep[i].type = XR_TYPE_EXTENSION_PROPERTIES;
++                if (XR_SUCCEEDED(s_vr.xrEnumerateInstanceExtensionProperties(NULL, ne, &ne, ep))) {
++                    for (uint32_t i = 0; i < ne; i++) {
++                        if (!strcmp(ep[i].extensionName, XR_KHR_VISIBILITY_MASK_EXTENSION_NAME)) {
++                            s_vr.has_vis_mask = 1;
++                            break;
++                        }
++                    }
++                }
++                free(ep);
++            }
++        }
++    }
++
++    const char* exts[2];
++    uint32_t ext_count = 0;
++    exts[ext_count++] = XR_KHR_D3D12_ENABLE_EXTENSION_NAME;
++    if (s_vr.has_vis_mask) exts[ext_count++] = XR_KHR_VISIBILITY_MASK_EXTENSION_NAME;
 +    XrInstanceCreateInfo ici = { XR_TYPE_INSTANCE_CREATE_INFO };
 +    snprintf(ici.applicationInfo.applicationName, sizeof(ici.applicationInfo.applicationName), "Project Tourline 5");
 +    ici.applicationInfo.applicationVersion = 1;
 +    snprintf(ici.applicationInfo.engineName, sizeof(ici.applicationInfo.engineName), "ps3recomp");
 +    ici.applicationInfo.engineVersion = 1;
 +    ici.applicationInfo.apiVersion = XR_API_VERSION_1_0;
-+    ici.enabledExtensionCount = 1;
++    ici.enabledExtensionCount = ext_count;
 +    ici.enabledExtensionNames = exts;
 +
 +    XrResult xr = s_vr.xrCreateInstance(&ici, &s_vr.instance);
@@ -60343,6 +60405,9 @@ index 00000000..602df221
 +        if (s_vr.xrDestroyInstance) s_vr.xrDestroyInstance(s_vr.instance);
 +        s_vr.instance = XR_NULL_HANDLE;
 +        return 0;
++    }
++    if (s_vr.has_vis_mask && !VR_LOAD_PROC(s_vr.instance, xrGetVisibilityMaskKHR)) {
++        s_vr.has_vis_mask = 0;
 +    }
 +
 +    XrSystemGetInfo sgi = { XR_TYPE_SYSTEM_GET_INFO };
@@ -60581,8 +60646,183 @@ index 00000000..602df221
 +    }
 +
 +    s_vr.session_ready = 1;
-+    fprintf(stderr, "[VR] OpenXR session + D3D12 swapchains created (%ux%u x2, fmt=%d, imgs=%u/%u)\n",
-+            s_vr.eye_w, s_vr.eye_h, (int)s_vr.swap_fmt, s_vr.eye[0].img_count, s_vr.eye[1].img_count);
++    /* Query OpenXR hidden-area mesh (XR_KHR_visibility_mask) if supported so
++     * Early-Z corner masking can skip invisible lens baffle pixels when enabled. */
++    if (s_vr.has_vis_mask && s_vr.xrGetVisibilityMaskKHR) {
++        for (int e = 0; e < 2; e++) {
++            XrVisibilityMaskKHR vm = { XR_TYPE_VISIBILITY_MASK_KHR };
++            if (XR_SUCCEEDED(s_vr.xrGetVisibilityMaskKHR(s_vr.session,
++                    XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO, (uint32_t)e,
++                    XR_VISIBILITY_MASK_TYPE_HIDDEN_TRIANGLE_MESH_KHR, &vm)) &&
++                vm.vertexCountOutput > 0 && vm.indexCountOutput >= 3) {
++                XrVector2f* verts = (XrVector2f*)malloc(vm.vertexCountOutput * sizeof(XrVector2f));
++                uint32_t*   idxs  = (uint32_t*)malloc(vm.indexCountOutput * sizeof(uint32_t));
++                if (verts && idxs) {
++                    vm.vertexCapacityInput = vm.vertexCountOutput;
++                    vm.indexCapacityInput  = vm.indexCountOutput;
++                    vm.vertices = verts;
++                    vm.indices  = idxs;
++                    if (XR_SUCCEEDED(s_vr.xrGetVisibilityMaskKHR(s_vr.session,
++                            XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO, (uint32_t)e,
++                            XR_VISIBILITY_MASK_TYPE_HIDDEN_TRIANGLE_MESH_KHR, &vm))) {
++                        D3D12_HEAP_PROPERTIES hp = {0}; hp.Type = D3D12_HEAP_TYPE_UPLOAD;
++                        D3D12_RESOURCE_DESC bd = {0};
++                        bd.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER; bd.Height = 1;
++                        bd.DepthOrArraySize = 1; bd.MipLevels = 1; bd.SampleDesc.Count = 1;
++                        bd.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
++                        bd.Width = (UINT64)vm.vertexCountOutput * sizeof(XrVector2f);
++                        if (SUCCEEDED(s_d3d.device->lpVtbl->CreateCommittedResource(s_d3d.device, &hp,
++                                D3D12_HEAP_FLAG_NONE, &bd, D3D12_RESOURCE_STATE_GENERIC_READ, NULL,
++                                &IID_ID3D12Resource, (void**)&s_vr.hm_vb[e]))) {
++                            s_vr.hm_raw_verts[e] = (XrVector2f*)malloc((size_t)bd.Width);
++                            if (s_vr.hm_raw_verts[e]) {
++                                memcpy(s_vr.hm_raw_verts[e], verts, (size_t)bd.Width);
++                                s_vr.hm_vcount[e] = vm.vertexCountOutput;
++                            }
++                        }
++                        bd.Width = (UINT64)vm.indexCountOutput * sizeof(uint32_t);
++                        if (SUCCEEDED(s_d3d.device->lpVtbl->CreateCommittedResource(s_d3d.device, &hp,
++                                D3D12_HEAP_FLAG_NONE, &bd, D3D12_RESOURCE_STATE_GENERIC_READ, NULL,
++                                &IID_ID3D12Resource, (void**)&s_vr.hm_ib[e]))) {
++                            void* m = NULL;
++                            if (SUCCEEDED(s_vr.hm_ib[e]->lpVtbl->Map(s_vr.hm_ib[e], 0, NULL, &m)) && m) {
++                                memcpy(m, idxs, (size_t)bd.Width);
++                                s_vr.hm_ib[e]->lpVtbl->Unmap(s_vr.hm_ib[e], 0, NULL);
++                            }
++                        }
++                        if (s_vr.hm_vb[e] && s_vr.hm_ib[e] && s_vr.hm_raw_verts[e]) s_vr.hm_icount[e] = vm.indexCountOutput;
++                    }
++                }
++                free(verts);
++                free(idxs);
++            }
++        }
++        if (s_vr.hm_icount[0] || s_vr.hm_icount[1]) {
++            fprintf(stderr, "[VR] hidden-area mesh loaded (L=%u tris, R=%u tris; RSX_VR_HIDDEN_MASK=%d)\n",
++                    s_vr.hm_icount[0] / 3u, s_vr.hm_icount[1] / 3u, s_vr.hidden_mask_on);
++        }
++    }
++    fprintf(stderr, "[VR] OpenXR session + D3D12 swapchains created (%ux%u x2, fmt=%d, imgs=%u/%u, mirror_div=%u)\n",
++            s_vr.eye_w, s_vr.eye_h, (int)s_vr.swap_fmt, s_vr.eye[0].img_count, s_vr.eye[1].img_count, s_vr.mirror_div);
++    return 1;
++}
++
++/* Convert OpenXR view-space unit-Z tan-angle vertices into D3D12 clip-space
++ * NDC [-1, 1] using the eye's active asymmetric FOV tangents. */
++static void vr_hm_update_vb(int e, const XrFovf* fov)
++{
++    if (!s_vr.hm_raw_verts[e] || !s_vr.hm_vb[e] || !s_vr.hm_vcount[e]) return;
++    if (s_vr.hm_vb_valid[e] &&
++        fabsf(fov->angleLeft  - s_vr.hm_fov[e].angleLeft)  < 1e-5f &&
++        fabsf(fov->angleRight - s_vr.hm_fov[e].angleRight) < 1e-5f &&
++        fabsf(fov->angleUp    - s_vr.hm_fov[e].angleUp)    < 1e-5f &&
++        fabsf(fov->angleDown  - s_vr.hm_fov[e].angleDown)  < 1e-5f) return;
++    const float tl = tanf(fov->angleLeft),  tr = tanf(fov->angleRight);
++    const float td = tanf(fov->angleDown),  tu = tanf(fov->angleUp);
++    if (tr <= tl || tu <= td) return;
++    const float sx = 2.0f / (tr - tl), ox = -(tr + tl) / (tr - tl);
++    const float sy = 2.0f / (tu - td), oy = -(tu + td) / (tu - td);
++    XrVector2f* dst = NULL;
++    if (SUCCEEDED(s_vr.hm_vb[e]->lpVtbl->Map(s_vr.hm_vb[e], 0, NULL, (void**)&dst)) && dst) {
++        for (u32 i = 0; i < s_vr.hm_vcount[e]; i++) {
++            dst[i].x = s_vr.hm_raw_verts[e][i].x * sx + ox;
++            dst[i].y = s_vr.hm_raw_verts[e][i].y * sy + oy;
++        }
++        s_vr.hm_vb[e]->lpVtbl->Unmap(s_vr.hm_vb[e], 0, NULL);
++        s_vr.hm_fov[e] = *fov;
++        s_vr.hm_vb_valid[e] = 1;
++    }
++}
++
++static int vr_hm_pso_ensure(int ms)
++{
++    const int slot = ms ? 1 : 0;
++    if (s_vr.hm_pso[slot]) return 1;
++    if (s_vr.hm_pso_failed || !s_d3d.device) return 0;
++
++    if (!s_vr.hm_rs) {
++        D3D12_ROOT_SIGNATURE_DESC rsd = {0};
++        rsd.Flags = D3D12_ROOT_SIGNATURE_FLAG_ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT;
++        ID3DBlob *sig = NULL, *err = NULL;
++        HRESULT hr = D3D12SerializeRootSignature(&rsd, D3D_ROOT_SIGNATURE_VERSION_1, &sig, &err);
++        if (err) { err->lpVtbl->Release(err); err = NULL; }
++        if (SUCCEEDED(hr)) {
++            hr = s_d3d.device->lpVtbl->CreateRootSignature(s_d3d.device, 0,
++                sig->lpVtbl->GetBufferPointer(sig), sig->lpVtbl->GetBufferSize(sig),
++                &IID_ID3D12RootSignature, (void**)&s_vr.hm_rs);
++        }
++        if (sig) sig->lpVtbl->Release(sig);
++        if (FAILED(hr) || !s_vr.hm_rs) { s_vr.hm_pso_failed = 1; return 0; }
++    }
++
++    static const char src[] = "float4 vs(float2 p : POSITION) : SV_Position { return float4(p, 0.0f, 1.0f); }";
++    ID3DBlob *vs = NULL, *err = NULL;
++    HRESULT hr = D3DCompile(src, sizeof(src) - 1, "vr_hm", NULL, NULL, "vs", "vs_5_0", 0, 0, &vs, &err);
++    if (err) { err->lpVtbl->Release(err); err = NULL; }
++    if (FAILED(hr)) { s_vr.hm_pso_failed = 1; return 0; }
++
++    D3D12_INPUT_ELEMENT_DESC ie = { "POSITION", 0, DXGI_FORMAT_R32G32_FLOAT, 0, 0, D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0 };
++    D3D12_GRAPHICS_PIPELINE_STATE_DESC pd = {0};
++    pd.pRootSignature = s_vr.hm_rs;
++    pd.VS.pShaderBytecode = vs->lpVtbl->GetBufferPointer(vs);
++    pd.VS.BytecodeLength  = vs->lpVtbl->GetBufferSize(vs);
++    pd.InputLayout.pInputElementDescs = &ie;
++    pd.InputLayout.NumElements = 1;
++    pd.RasterizerState.FillMode = D3D12_FILL_MODE_SOLID;
++    pd.RasterizerState.CullMode = D3D12_CULL_MODE_NONE;
++    pd.DepthStencilState.DepthEnable = TRUE;
++    pd.DepthStencilState.DepthWriteMask = D3D12_DEPTH_WRITE_MASK_ALL;
++    pd.DepthStencilState.DepthFunc = D3D12_COMPARISON_FUNC_ALWAYS;
++    pd.SampleMask = UINT_MAX;
++    pd.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
++    pd.NumRenderTargets = 0;
++    pd.DSVFormat = DXGI_FORMAT_D24_UNORM_S8_UINT;
++    pd.SampleDesc.Count = ms ? rsx_msaa_samples() : 1u;
++    hr = s_d3d.device->lpVtbl->CreateGraphicsPipelineState(s_d3d.device, &pd,
++        &IID_ID3D12PipelineState, (void**)&s_vr.hm_pso[slot]);
++    vs->lpVtbl->Release(vs);
++    if (FAILED(hr)) { s_vr.hm_pso_failed = 1; return 0; }
++    return 1;
++}
++
++/* Pre-populate Early-Z with z = 0.0 inside the OpenXR hidden-area mesh for a
++ * full frame-packed stereo depth target. Returns 1 if pipeline state changed. */
++static int vr_draw_hidden_mask(ID3D12GraphicsCommandList* cl, D3D12_CPU_DESCRIPTOR_HANDLE dsv,
++                               u32 w, u32 h, int ms)
++{
++    if (!s_vr.hidden_mask_on || !s_vr.session_ready || rsx_vr_in_quad_mode()) return 0;
++    if (w != s_d3d.width || h != s_d3d.height) return 0;
++    if (!s_vr.hm_icount[0] && !s_vr.hm_icount[1]) return 0;
++    if (!s_vr.hm_vb_valid[0] && !s_vr.hm_vb_valid[1]) return 0;
++    if (!vr_hm_pso_ensure(ms)) return 0;
++
++    cl->lpVtbl->OMSetRenderTargets(cl, 0, NULL, FALSE, &dsv);
++    cl->lpVtbl->SetGraphicsRootSignature(cl, s_vr.hm_rs);
++    cl->lpVtbl->SetPipelineState(cl, s_vr.hm_pso[ms ? 1 : 0]);
++    cl->lpVtbl->IASetPrimitiveTopology(cl, D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
++
++    const u32 ew = s_vr.eye_w, eh = s_vr.eye_h, ry = vr_right_eye_y();
++    for (int e = 0; e < 2; e++) {
++        if (!s_vr.hm_icount[e] || !s_vr.hm_vb_valid[e]) continue;
++        const float y0 = (e == 0) ? 0.0f : (float)ry;
++        D3D12_VIEWPORT vp = { 0.0f, y0, (float)ew, (float)eh, 0.0f, 1.0f };
++        D3D12_RECT     sc = { 0, (LONG)y0, (LONG)ew, (LONG)(y0 + (float)eh) };
++        D3D12_VERTEX_BUFFER_VIEW vbv = {
++            s_vr.hm_vb[e]->lpVtbl->GetGPUVirtualAddress(s_vr.hm_vb[e]),
++            s_vr.hm_vcount[e] * (UINT)sizeof(XrVector2f),
++            (UINT)sizeof(XrVector2f)
++        };
++        D3D12_INDEX_BUFFER_VIEW ibv = {
++            s_vr.hm_ib[e]->lpVtbl->GetGPUVirtualAddress(s_vr.hm_ib[e]),
++            s_vr.hm_icount[e] * (UINT)sizeof(uint32_t),
++            DXGI_FORMAT_R32_UINT
++        };
++        cl->lpVtbl->RSSetViewports(cl, 1, &vp);
++        cl->lpVtbl->RSSetScissorRects(cl, 1, &sc);
++        cl->lpVtbl->IASetVertexBuffers(cl, 0, 1, &vbv);
++        cl->lpVtbl->IASetIndexBuffer(cl, &ibv);
++        cl->lpVtbl->DrawIndexedInstanced(cl, s_vr.hm_icount[e], 1, 0, 0, 0);
++    }
 +    return 1;
 +}
 +
@@ -60651,11 +60891,16 @@ index 00000000..602df221
 +static void vr_ensure_frame_begun(void)
 +{
 +    if (!s_vr.session_running || s_vr.in_frame) return;
++    const double t0 = perf_now();
 +    XrFrameWaitInfo fwi = { XR_TYPE_FRAME_WAIT_INFO };
 +    memset(&s_vr.frame_state, 0, sizeof(s_vr.frame_state));
 +    s_vr.frame_state.type = XR_TYPE_FRAME_STATE;
 +    XrResult xr = s_vr.xrWaitFrame(s_vr.session, &fwi, &s_vr.frame_state);
++    s_vr.last_wait_ms = (perf_now() - t0) * 1000.0;
 +    if (XR_FAILED(xr)) return;
++    if (s_vr.frame_state.predictedDisplayPeriod > 0) {
++        s_vr.display_hz = 1e9 / (double)s_vr.frame_state.predictedDisplayPeriod;
++    }
 +
 +    XrFrameBeginInfo fbi = { XR_TYPE_FRAME_BEGIN_INFO };
 +    xr = s_vr.xrBeginFrame(s_vr.session, &fbi);
@@ -60677,6 +60922,10 @@ index 00000000..602df221
 +        s_vr.frame_xr_views[0] = views[0];
 +        s_vr.frame_xr_views[1] = views[1];
 +        s_vr.frame_views_valid = 1;
++        if (s_vr.hidden_mask_on) {
++            vr_hm_update_vb(0, &views[0].fov);
++            vr_hm_update_vb(1, &views[1].fov);
++        }
 +        vr_publish_views(views, 1, (int64_t)s_vr.frame_state.predictedDisplayTime);
 +    }
 +}
@@ -60686,6 +60935,12 @@ index 00000000..602df221
 +static void vr_present_record(u32 fi)
 +{
 +    if (!s_vr.session_ready || !FR->present) return;
++    /* Decide whether this frame should also update the desktop mirror window.
++     * Off (mode 3) skips desktop blit + swap_present entirely; otherwise mirror
++     * every mirror_div-th VR frame (default 2 -> 45/60 Hz desktop mirror on a
++     * 90/120 Hz headset, cutting DWM composition overhead in half). */
++    const int mm = (int)InterlockedCompareExchange(&s_vr.mirror_mode, 0, 0);
++    s_vr.mirror_this_frame = (mm != 3) && (s_vr.mirror_div <= 1u || (s_vr.submitted_frames % (u64)s_vr.mirror_div) == 0u || s_ov_shown);
 +    vr_poll_events();
 +    vr_ensure_frame_begun();
 +    s_vr.recorded_eyes = 0;
@@ -60889,7 +61144,16 @@ index 00000000..602df221
 +        fei.layers = NULL;
 +    }
 +
++    const double t_sub0 = perf_now();
 +    s_vr.xrEndFrame(s_vr.session, &fei);
++    s_vr.last_submit_ms = (perf_now() - t_sub0) * 1000.0;
++    s_vr.submitted_frames++;
++    if (s_vr.stats_log && (s_vr.submitted_frames % 600u) == 0u) {
++        fprintf(stderr, "[VR] frame %llu: HMD %.1f Hz, eye %ux%u, mode=%s, wait=%.2f ms, submit=%.2f ms\n",
++                (unsigned long long)s_vr.submitted_frames, s_vr.display_hz,
++                s_vr.eye_w, s_vr.eye_h, s_vr.recorded_eyes == 1 ? "quad" : "stereo",
++                s_vr.last_wait_ms, s_vr.last_submit_ms);
++    }
 +    s_vr.in_frame = 0;
 +    s_vr.recorded_eyes = 0;
 +
@@ -60930,6 +61194,17 @@ index 00000000..602df221
 +    if (s_vr.local_space) { s_vr.xrDestroySpace(s_vr.local_space); s_vr.local_space = XR_NULL_HANDLE; }
 +    if (s_vr.session) { s_vr.xrDestroySession(s_vr.session); s_vr.session = XR_NULL_HANDLE; }
 +    if (s_vr.instance) { s_vr.xrDestroyInstance(s_vr.instance); s_vr.instance = XR_NULL_HANDLE; }
++    for (int e = 0; e < 2; e++) {
++        if (s_vr.hm_raw_verts[e]) { free(s_vr.hm_raw_verts[e]); s_vr.hm_raw_verts[e] = NULL; }
++        if (s_vr.hm_vb[e]) { s_vr.hm_vb[e]->lpVtbl->Release(s_vr.hm_vb[e]); s_vr.hm_vb[e] = NULL; }
++        if (s_vr.hm_ib[e]) { s_vr.hm_ib[e]->lpVtbl->Release(s_vr.hm_ib[e]); s_vr.hm_ib[e] = NULL; }
++        s_vr.hm_vcount[e] = 0;
++        s_vr.hm_icount[e] = 0;
++        s_vr.hm_vb_valid[e] = 0;
++    }
++    if (s_vr.hm_pso[0])   { s_vr.hm_pso[0]->lpVtbl->Release(s_vr.hm_pso[0]);     s_vr.hm_pso[0] = NULL; }
++    if (s_vr.hm_pso[1])   { s_vr.hm_pso[1]->lpVtbl->Release(s_vr.hm_pso[1]);     s_vr.hm_pso[1] = NULL; }
++    if (s_vr.hm_rs)       { s_vr.hm_rs->lpVtbl->Release(s_vr.hm_rs);             s_vr.hm_rs = NULL; }
 +    if (s_vr.pso_top)     { s_vr.pso_top->lpVtbl->Release(s_vr.pso_top);         s_vr.pso_top = NULL; }
 +    if (s_vr.pso_bot)     { s_vr.pso_bot->lpVtbl->Release(s_vr.pso_bot);         s_vr.pso_bot = NULL; }
 +    if (s_vr.pso_mir_top) { s_vr.pso_mir_top->lpVtbl->Release(s_vr.pso_mir_top); s_vr.pso_mir_top = NULL; }
@@ -60943,6 +61218,7 @@ index 00000000..602df221
 +
 +static int vr_is_active(void) { return s_vr.active; }
 +static int vr_mirror_mode(void) { return (int)InterlockedCompareExchange(&s_vr.mirror_mode, 0, 0); }
++static int vr_should_mirror_frame(void) { return !s_vr.session_ready || s_vr.mirror_this_frame; }
 +static u32 vr_eye_w(void) { return s_vr.eye_w; }
 +static u32 vr_eye_h(void) { return s_vr.eye_h; }
 +static u32 vr_right_eye_y(void) { return (u32)(((u64)s_d3d.height * 750u + 735u) / 1470u); }
@@ -60953,6 +61229,24 @@ index 00000000..602df221
 +{
 +    if (w) *w = s_vr.eye_w;
 +    if (h) *h = s_vr.eye_h;
++}
++
++double rsx_vr_display_hz(void) { return s_vr.active ? s_vr.display_hz : 0.0; }
++
++void rsx_vr_get_stats(RsxVrStats* out)
++{
++    if (!out) return;
++    memset(out, 0, sizeof(*out));
++    out->active = s_vr.active;
++    out->quad_mode = rsx_vr_in_quad_mode();
++    out->eye_w = s_vr.eye_w;
++    out->eye_h = s_vr.eye_h;
++    out->display_hz = s_vr.display_hz;
++    out->wait_ms = s_vr.last_wait_ms;
++    out->submit_ms = s_vr.last_submit_ms;
++    out->submitted_frames = s_vr.submitted_frames;
++    out->hidden_mask_tris[0] = s_vr.hm_icount[0] / 3u;
++    out->hidden_mask_tris[1] = s_vr.hm_icount[1] / 3u;
 +}
 +
 +int rsx_vr_get_views(RsxVrFrameViews* out)
@@ -61023,12 +61317,16 @@ index 00000000..602df221
 +
 +static int vr_is_active(void) { return 0; }
 +static int vr_mirror_mode(void) { return 0; }
++static int vr_should_mirror_frame(void) { return 1; }
++static int vr_draw_hidden_mask(ID3D12GraphicsCommandList* cl, D3D12_CPU_DESCRIPTOR_HANDLE dsv, u32 w, u32 h, int ms) { (void)cl; (void)dsv; (void)w; (void)h; (void)ms; return 0; }
 +static u32 vr_eye_w(void) { return 0; }
 +static u32 vr_eye_h(void) { return 0; }
 +static u32 vr_right_eye_y(void) { return 0; }
 +
 +int  rsx_vr_active(void) { return 0; }
 +void rsx_vr_get_eye_size(unsigned* w, unsigned* h) { if (w) *w = 0; if (h) *h = 0; }
++double rsx_vr_display_hz(void) { return 0.0; }
++void rsx_vr_get_stats(RsxVrStats* out) { if (out) memset(out, 0, sizeof(*out)); }
 +int  rsx_vr_get_views(RsxVrFrameViews* out) { if (out) memset(out, 0, sizeof(*out)); return 0; }
 +void rsx_vr_mark_render_views(const RsxVrFrameViews* used) { (void)used; }
 +void rsx_vr_set_quad_origin(float px, float py, float pz, float yaw) { (void)px; (void)py; (void)pz; (void)yaw; }
@@ -65873,10 +66171,10 @@ index 4a791bb1..6e662bcd 100644
      /* Texture */
      void (*bind_texture)(void* userdata, u32 unit, const rsx_texture_state* tex);
 diff --git a/libs/video/rsx_d3d12_backend.c b/libs/video/rsx_d3d12_backend.c
-index 68929ed2..1e00f08f 100644
+index 68929ed2..e8aa6d2e 100644
 --- a/libs/video/rsx_d3d12_backend.c
 +++ b/libs/video/rsx_d3d12_backend.c
-@@ -16,31 +16,144 @@
+@@ -16,31 +16,145 @@
  
  #ifdef _WIN32
  
@@ -65937,6 +66235,7 @@ index 68929ed2..1e00f08f 100644
 +static void vr_shutdown(void);
 +static int vr_is_active(void);
 +static int vr_mirror_mode(void);
++static int vr_should_mirror_frame(void);
 +static u32 vr_eye_w(void);
 +static u32 vr_eye_h(void);
 +static u32 vr_right_eye_y(void);
@@ -66021,7 +66320,7 @@ index 68929ed2..1e00f08f 100644
  /* Link libraries */
  #pragma comment(lib, "d3d12.lib")
  #pragma comment(lib, "dxgi.lib")
-@@ -50,14 +163,33 @@
+@@ -50,14 +164,33 @@
   * Constants
   * -----------------------------------------------------------------------*/
  
@@ -66063,7 +66362,7 @@ index 68929ed2..1e00f08f 100644
  /* Per-draw VP constant-buffer slot: vp_c[512] + posscale + posoffset
   * (514 vec4 = 8224 B) rounded up to D3D12's 256-byte CBV alignment.
   * Constants are snapshotted at RECORD time -- wave's passes each set their
-@@ -66,11 +198,415 @@
+@@ -66,11 +199,415 @@
  #define VP_CB_STRIDE      8448
  /* b1 per-draw FP slot: rsx_texscale[4] + rsx_alphatest + fp_k[64]
   * = 69 float4 = 1104 B, rounded to D3D12's 256-byte CBV alignment. */
@@ -66480,7 +66779,7 @@ index 68929ed2..1e00f08f 100644
      u32 vertex_count;
      u32 topology;       /* rsx_topology (NOT a D3D value; see topo_to_d3d) */
      int textured;       /* 1 = sample the bound font/atlas texture (dbgfont) */
-@@ -85,6 +621,8 @@ typedef struct {
+@@ -85,6 +622,8 @@ typedef struct {
                           * faces on most solid geometry; rendering everything
                           * double-sided lets a shell's interior faces show
                           * through and shade unlit (black). */
@@ -66489,7 +66788,7 @@ index 68929ed2..1e00f08f 100644
      u32 cmask;          /* D3D write mask from SET_COLOR_MASK at draw time
                           * (wave's sim passes write single lanes of the height
                           * maps; ignoring the mask stomped persistent state) */
-@@ -93,7 +631,7 @@ typedef struct {
+@@ -93,7 +632,7 @@ typedef struct {
      struct {
          u32 off;        /* resolved vm offset (guest upload source), 0 = none */
          u32 raw;        /* raw RSX offset (offscreen-RT matching) */
@@ -66498,7 +66797,7 @@ index 68929ed2..1e00f08f 100644
          u32 ctrl1;      /* NV4097 TEXTURE_CONTROL1: component remap crossbar */
          u32 mips;       /* SET_TEXTURE_FORMAT bits 16..31: mipmap level count.
                           * Cube faces sit one whole mip pyramid apart, so this
-@@ -103,12 +641,17 @@ typedef struct {
+@@ -103,12 +642,17 @@ typedef struct {
                           * one as 2D is what makes an environment-mapped chrome
                           * surface come out with black patches and banding. */
          int set;
@@ -66518,7 +66817,7 @@ index 68929ed2..1e00f08f 100644
      /* Render-to-texture: which colour surface this op targets. 0 = a display
       * buffer (the swap-chain backbuffer); else the resolved vm offset of an
       * offscreen surface (demosaic chains its effect passes through local-
-@@ -116,24 +659,211 @@ typedef struct {
+@@ -116,24 +660,211 @@ typedef struct {
      u32 rt_off;
      /* Which per-draw constant slot this record's constants were written to.
       * vp_record_cb writes them keyed by the RECORD index, so any pass that
@@ -66731,7 +67030,7 @@ index 68929ed2..1e00f08f 100644
  
  /* Offscreen render target (render-to-texture). Persistent across frames --
   * pass N's output is sampled by pass N+1 and possibly by later frames. */
-@@ -142,16 +872,81 @@ typedef struct {
+@@ -142,16 +873,81 @@ typedef struct {
      ID3D12Resource*       up;          /* init-upload staging (kept alive) */
      u32                   off, w, h;   /* raw RSX offset + dims */
      u32                   dxgi;        /* DXGI_FORMAT of the resource */
@@ -66817,7 +67116,7 @@ index 68929ed2..1e00f08f 100644
  
  /* Per-frame VP texture slot: a guest texture uploaded for this frame's VP
   * draws (re-uploaded every frame -- gcm/cube's plasma animates in guest
-@@ -159,7 +954,7 @@ typedef struct {
+@@ -159,7 +955,7 @@ typedef struct {
  typedef struct {
      ID3D12Resource* res;
      ID3D12Resource* up;
@@ -66826,7 +67125,7 @@ index 68929ed2..1e00f08f 100644
      u32 csum;           /* sparse checksum of the source bytes last uploaded */
      int cube;           /* resource is a 6-face cube, sampled as TextureCube */
      u32 key;            /* the ORIGINAL bound offset -- the cache lookup key.
-@@ -167,13 +962,78 @@ typedef struct {
+@@ -167,13 +963,78 @@ typedef struct {
                           * shift it, so keying on off never matches the raw offset
                           * a later draw arrives with, and every draw re-uploads. */
      int used;           /* referenced this frame */
@@ -66906,7 +67205,7 @@ index 68929ed2..1e00f08f 100644
  
  /* Decompiled-VS cache: one entry per distinct vertex-program ucode seen at
   * draw time (hashed). Apps switch VPs between draws (gcm/cube: its MVP cube VP
-@@ -183,8 +1043,11 @@ typedef struct {
+@@ -183,8 +1044,11 @@ typedef struct {
      u32 hash;               /* FNV-1a of the ucode */
      ID3DBlob* vs;
      int uses_c03;
@@ -66919,7 +67218,7 @@ index 68929ed2..1e00f08f 100644
                           * thrashed every frame and eviction shifted slots
                           * under recorded vs_idx values -- the display mesh
                           * drew with the WRONG vertex program (sub-rect +
-@@ -201,24 +1064,48 @@ typedef struct {
+@@ -201,24 +1065,48 @@ typedef struct {
      int nrt;                /* bound colour target count (PSO key)       */
      u32 rtfmt;              /* DXGI format of the colour targets (PSO key) */
      int exp32;              /* 32-bit-exports control bit (PSO key)       */
@@ -66971,7 +67270,7 @@ index 68929ed2..1e00f08f 100644
  
  /* ---------------------------------------------------------------------------
   * Internal state
-@@ -311,7 +1198,8 @@ typedef struct {
+@@ -311,7 +1199,8 @@ typedef struct {
      int                   vp_fp_n;
      u32                   srv_inc;              /* CBV_SRV_UAV descriptor size   */
      /* VP path: latest texture bound per unit (t0-t3). */
@@ -66981,7 +67280,7 @@ index 68929ed2..1e00f08f 100644
  
      /* Render-to-texture: offscreen RT pool + their RTV heap. */
      OffRT                 off_rt[MAX_OFF_RTS];
-@@ -325,19 +1213,17 @@ typedef struct {
+@@ -325,19 +1214,17 @@ typedef struct {
      /* Frame-parity double buffering for the per-draw upload streams (vp_vb
       * vertices, vp_cb constants, vp_fpcb texscales): records for frame N+1
       * are written while frame N's GPU work may still be reading -- writes go
@@ -67005,7 +67304,7 @@ index 68929ed2..1e00f08f 100644
  
      /* Stats */
      u64 frame_count;
-@@ -348,6 +1234,130 @@ typedef struct {
+@@ -348,6 +1235,130 @@ typedef struct {
  } D3D12State;
  
  static D3D12State s_d3d;
@@ -67136,7 +67435,7 @@ index 68929ed2..1e00f08f 100644
  char g_rsx_title_base[128] = "ps3recomp";
  static u32 s_dbg_last_draws = 0;
  static u64 s_req_verts = 0, s_req_draws = 0, s_drop_draws = 0;
-@@ -363,6 +1373,8 @@ static u64 s_req_verts = 0, s_req_draws = 0, s_drop_draws = 0;
+@@ -363,6 +1374,8 @@ static u64 s_req_verts = 0, s_req_draws = 0, s_drop_draws = 0;
   * Feeding it the previous frame costs one frame of latency, which for a water
   * reflection is not visible. */
  static ID3D12Resource* s_screen_copy = NULL;
@@ -67145,7 +67444,7 @@ index 68929ed2..1e00f08f 100644
  /* Sub-viewport render-to-texture. This title renders its reflection/refraction
   * pre-pass into a REGION of the same surface (vp 0,208 512x512 and 0,208
   * 1024x512, cmask=F) and then samples a texture of exactly that size. On
-@@ -376,14 +1388,287 @@ static ID3D12Resource* s_screen_copy = NULL;
+@@ -376,14 +1389,287 @@ static ID3D12Resource* s_screen_copy = NULL;
   * (see below), so binding them changes nothing observable. The capture and
   * binding themselves are confirmed working -- SUBVP_DBG shows the 512x512 and
   * 256x256 regions captured and handed to fp 0x5DB81/0x5EA81/0x5EF81/0x5E381. */
@@ -67435,7 +67734,7 @@ index 68929ed2..1e00f08f 100644
      for (int i = 0; i < s_subvp_n; i++)
          if (s_subvp[i].w == w && s_subvp[i].h == h) { s_subvp[i].x = x; s_subvp[i].y = y; return; }
      if (s_subvp_n >= SUBVP_SLOTS) return;
-@@ -416,6 +1701,17 @@ static void subvp_capture(u32 fi)
+@@ -416,6 +1702,17 @@ static void subvp_capture(u32 fi)
                      &IID_ID3D12Resource, (void**)&s_subvp[i].res)))
                  { s_subvp[i].res = NULL; continue; }
          }
@@ -67453,7 +67752,7 @@ index 68929ed2..1e00f08f 100644
          D3D12_RESOURCE_BARRIER bb[2] = {0};
          bb[0].Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
          bb[0].Transition.pResource   = s_d3d.render_targets[fi];
-@@ -433,11 +1729,7 @@ static void subvp_capture(u32 fi)
+@@ -433,11 +1730,7 @@ static void subvp_capture(u32 fi)
          dstl.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX; dstl.SubresourceIndex = 0;
          srcl.pResource = s_d3d.render_targets[fi];
          srcl.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX; srcl.SubresourceIndex = 0;
@@ -67466,7 +67765,7 @@ index 68929ed2..1e00f08f 100644
          s_d3d.cmd_list->lpVtbl->CopyTextureRegion(s_d3d.cmd_list, &dstl, 0, 0, 0, &srcl, &box);
  
          bb[0].Transition.StateBefore = D3D12_RESOURCE_STATE_COPY_SOURCE;
-@@ -445,7 +1737,7 @@ static void subvp_capture(u32 fi)
+@@ -445,7 +1738,7 @@ static void subvp_capture(u32 fi)
          bb[1].Transition.StateBefore = D3D12_RESOURCE_STATE_COPY_DEST;
          bb[1].Transition.StateAfter  = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
          s_d3d.cmd_list->lpVtbl->ResourceBarrier(s_d3d.cmd_list, 2, bb);
@@ -67475,7 +67774,7 @@ index 68929ed2..1e00f08f 100644
              fprintf(stderr, "[SUBVP] captured %ux%u from (%u,%u)%c",
                      s_subvp[i].w, s_subvp[i].h, s_subvp[i].x, s_subvp[i].y, 10); }
      }
-@@ -458,22 +1750,875 @@ static u32 s_duck_off = 0;   /* as RESOLVED (what the uploader sees)   */
+@@ -458,22 +1751,875 @@ static u32 s_duck_off = 0;   /* as RESOLVED (what the uploader sees)   */
   * spend an afternoon optimising the wrong loop. */
  static double s_perf_tex = 0.0, s_perf_frame = 0.0, s_perf_vtx = 0.0, s_perf_rf = 0.0;
  static double s_perf_gpu = 0.0, s_perf_pre = 0.0, s_perf_srv = 0.0, s_perf_pso = 0.0;
@@ -68351,7 +68650,7 @@ index 68929ed2..1e00f08f 100644
  /* DBG_LOCK: running clip-space centroid of the tracked mesh (RSX_DBG_VTX's
   * texture), so the debug camera can follow it. The ducks are driven by the
   * physics sim and drift every frame, so a fixed DBG_CENTER loses them as soon
-@@ -486,6207 +2631,383 @@ static int   s_lock_valid = 0;
+@@ -486,6207 +2632,383 @@ static int   s_lock_valid = 0;
  static double s_lock_sx = 0.0, s_lock_sy = 0.0;
  static u32    s_lock_n  = 0;
  
@@ -74896,7 +75195,7 @@ index 68929ed2..1e00f08f 100644
      MSG msg;
      while (PeekMessageA(&msg, NULL, 0, 0, PM_REMOVE)) {
          if (msg.message == WM_QUIT) return -1;
-@@ -6698,9 +3019,14 @@ int rsx_d3d12_backend_pump_messages(void)
+@@ -6698,9 +3020,14 @@ int rsx_d3d12_backend_pump_messages(void)
  
  void rsx_d3d12_backend_present(void)
  {
@@ -74912,7 +75211,7 @@ index 68929ed2..1e00f08f 100644
      s_dbg_clears_since_present = 0;
  
      /* Once frame-boundary presents are active (d3d12_clear presents each
-@@ -6709,8 +3035,23 @@ void rsx_d3d12_backend_present(void)
+@@ -6709,8 +3036,23 @@ void rsx_d3d12_backend_present(void)
       * that partial present right after the FIFO ring recycle was the visible
       * blink. Keep the ticker present solely as the boot-time fallback (before
       * the first framed clear arrives). */
@@ -74938,7 +75237,7 @@ index 68929ed2..1e00f08f 100644
  
      /* Same display gate as d3d12_present: a batch of offscreen pass work only
       * (render-to-texture) keeps accumulating until its composite arrives.
-@@ -6718,9 +3059,12 @@ void rsx_d3d12_backend_present(void)
+@@ -6718,9 +3060,12 @@ void rsx_d3d12_backend_present(void)
       * empty present is a flip/drain race and wipes the screen for a frame
       * (wave: black flashes and layout flicker between frames). */
      static int s_seen_content = 0;
@@ -74954,7 +75253,7 @@ index 68929ed2..1e00f08f 100644
              has_display = 1;
              break;
          }
-@@ -6729,7 +3073,7 @@ void rsx_d3d12_backend_present(void)
+@@ -6729,7 +3074,7 @@ void rsx_d3d12_backend_present(void)
        if (gfb < 0) { const char* e = getenv("GCM_GUEST_FB"); gfb = e ? 1 : 0; }
        if (gfb) has_display = 1; }
      if (s_composite_src) has_display = 1;
@@ -74963,7 +75262,7 @@ index 68929ed2..1e00f08f 100644
  
      /* VP_SUBMIT=<N>: has_display gates render_frame() entirely, so a batch whose
       * records all target an OFFSCREEN rt (rt_off != 0) presents without ever
-@@ -6737,26 +3081,26 @@ void rsx_d3d12_backend_present(void)
+@@ -6737,26 +3082,26 @@ void rsx_d3d12_backend_present(void)
       * reads as "nothing rasterizes" from every downstream check. */
      { static int cap = -1, n = 0;
        if (cap < 0) { const char* e = getenv("VP_SUBMIT"); cap = e ? atoi(e) : 0; }
@@ -75000,7 +75299,7 @@ index 68929ed2..1e00f08f 100644
              }
              /* The execution loop skips anything without is_vp, so a batch full
               * of !is_vp records is counted, gated and then never drawn. */
-@@ -6767,7 +3111,7 @@ void rsx_d3d12_backend_present(void)
+@@ -6767,7 +3112,7 @@ void rsx_d3d12_backend_present(void)
            fprintf(stderr, "%c", 10); }
          fprintf(stderr, "[PRESENTGATE] records=%u onscreen=%u offscreen=%u clears=%u"
                          " has_display=%d seen_content=%d -> render_frame=%s\n",
@@ -75009,7 +75308,7 @@ index 68929ed2..1e00f08f 100644
                  s_seen_content, (s_d3d.initialized && has_display) ? "YES" : "SKIPPED"); } }
  
      /* Execute the batch whenever it has draws. Gating the whole call on
-@@ -6775,17 +3119,20 @@ void rsx_d3d12_backend_present(void)
+@@ -6775,17 +3120,20 @@ void rsx_d3d12_backend_present(void)
       * offscreen surface -- was DISCARDED rather than deferred, so the texture
       * it produces was never written and whatever sampled it later read an
       * empty resource. Only the Present needs onscreen content. */
@@ -75033,7 +75332,7 @@ index 68929ed2..1e00f08f 100644
  #else /* !_WIN32 */
  
  #include <ps3emu/ps3types.h>   /* u32 (header includes above are inside the _WIN32 guard) */
-@@ -6799,7 +3146,38 @@ int rsx_d3d12_backend_init(u32 w, u32 h, const char* t)
+@@ -6799,7 +3147,38 @@ int rsx_d3d12_backend_init(u32 w, u32 h, const char* t)
      return -1;
  }
  void rsx_d3d12_backend_shutdown(void) {}
@@ -93832,10 +94131,10 @@ index 00000000..3e466bf2
 +;
 diff --git a/libs/video/rsx_vr.h b/libs/video/rsx_vr.h
 new file mode 100644
-index 00000000..29a94425
+index 00000000..e4f9cb98
 --- /dev/null
 +++ b/libs/video/rsx_vr.h
-@@ -0,0 +1,79 @@
+@@ -0,0 +1,96 @@
 +/*
 + * ps3recomp - OpenXR VR bridge shared between the D3D12 RSX backend and ports.
 + *
@@ -93875,11 +94174,28 @@ index 00000000..29a94425
 +    RsxVrView eye[2];       /* 0 = Left, 1 = Right */
 +} RsxVrFrameViews;
 +
++typedef struct RsxVrStats {
++    int      active;
++    int      quad_mode;
++    unsigned eye_w, eye_h;
++    double   display_hz;
++    double   wait_ms;
++    double   submit_ms;
++    uint64_t submitted_frames;
++    unsigned hidden_mask_tris[2];
++} RsxVrStats;
++
 +/* 1 when OpenXR VR session is initialized and active. */
 +int  rsx_vr_active(void);
 +
 +/* Recommended per-eye swapchain dimensions (after GT5P_VR_SCALE). */
 +void rsx_vr_get_eye_size(unsigned* w, unsigned* h);
++
++/* HMD refresh rate reported by OpenXR's predictedDisplayPeriod (0 if unknown). */
++double rsx_vr_display_hz(void);
++
++/* Snapshot of live VR telemetry (refresh rate, timings, hidden mask info). */
++void rsx_vr_get_stats(RsxVrStats* out);
 +
 +/* Thread-safe snapshot of the latest predicted OpenXR eye views.
 + * Returns 1 if valid views are populated, 0 otherwise. */

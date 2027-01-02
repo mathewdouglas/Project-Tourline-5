@@ -666,6 +666,12 @@ const std::vector<Item>& items()
           [](const UiSettings& s) { return s.vr_world_scale; },
           [](UiSettings& s, int v) { s.vr_world_scale = v; },
           [](int v) { gt5p_vr_set_world_scale(v); } },
+        { L"VR", L"VR cockpit driver",
+          L"Controls your own driver body in cockpit view in VR. Hide driver removes the torso and helmet so leaning forward never clips into them; Hide helmet keeps the hands and wheel. AI drivers and replays are unchanged. Applies live.",
+          "GT5P_VR_COCKPIT_DRIVER", { {0, L"As the game"}, {1, L"Hide driver"}, {2, L"Hide helmet"} },
+          [](const UiSettings& s) { return s.vr_cockpit_driver; },
+          [](UiSettings& s, int v) { s.vr_cockpit_driver = v; },
+          [](int v) { gt5p_vr_set_cockpit_driver(v); } },
         { L"SHADERS", L"Shader cache",
           L"Keep compiled shaders in the shadercache folder, so a screen seen before does not "
           L"stutter while they are rebuilt.",

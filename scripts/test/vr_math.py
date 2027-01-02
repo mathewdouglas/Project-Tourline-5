@@ -165,6 +165,23 @@ int main() {
     check(fabsf(V_hill[6]) < fabsf(sp) && fabsf(V_hill[6]) > 0.1f, "50% pitch lock damps hill pitch without zeroing it");
     check(near(V_hill[0], 1.0f) && near(V_hill[4], 0.0f) && near(V_hill[8], 0.0f), "pitch damping keeps right axis level");
 
+    /* 8. OpenXR hidden-area mesh view-space unit-Z tan-angle -> D3D12 NDC transform (matches vr.inc vr_hm_update_vb) */
+    {
+        const float al = -0.82f, ar = 0.71f, ad = -0.78f, au = 0.85f;
+        const float tl = tanf(al), tr = tanf(ar), td = tanf(ad), tu = tanf(au);
+        const float sx = 2.0f / (tr - tl), ox = -(tr + tl) / (tr - tl);
+        const float sy = 2.0f / (tu - td), oy = -(tu + td) / (tu - td);
+        check(near(tl * sx + ox, -1.0f), "hidden mesh tanLeft -> NDC -1");
+        check(near(tr * sx + ox, +1.0f), "hidden mesh tanRight -> NDC +1");
+        check(near(td * sy + oy, -1.0f), "hidden mesh tanDown -> NDC -1");
+        check(near(tu * sy + oy, +1.0f), "hidden mesh tanUp -> NDC +1");
+        /* Optical axis (0, 0) maps to (-ox/sx == 0 -> ox, oy) which equals -M[2][0], -M[2][1] */
+        float P_asym[16] = {};
+        P_asym[11] = -1.0f;
+        vr_apply_projection(P_asym, VrFov{ al, ar, au, ad });
+        check(near(ox, -P_asym[8]) && near(oy, -P_asym[9]), "hidden mesh optical axis matches asymmetric projection");
+    }
+
     if (fails) {
         fprintf(stderr, "vr_math: %d failure(s)\n", fails);
         return 1;

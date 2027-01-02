@@ -69,9 +69,10 @@ const char* const kEnvNames[] = {
     "RSX_SHADOW_SCALE", "RSX_SMOKE_SCALE", "GT5P_SPRAY_DISTANCE", "RSX_UPSCALER", "RSX_VRAM_BUDGET",
     "RSX_WINDOW_MODE", "SPURS_LANE_PRUNE", "GT5P_MENU_STYLE",
     "GT5P_VR", "GT5P_VR_SCALE", "GT5P_VR_MENU_QUAD", "GT5P_VR_MIRROR",
-    "GT5P_VR_LOCK_HORIZON", "GT5P_VR_WORLD_SCALE", "GT5P_VR_RECENTER_KEY", "GT5P_VR_RECENTER_PAD",
+    "GT5P_VR_LOCK_HORIZON", "GT5P_VR_WORLD_SCALE", "GT5P_VR_COCKPIT_DRIVER",
+    "GT5P_VR_RECENTER_KEY", "GT5P_VR_RECENTER_PAD",
 };
-constexpr size_t kLegacyEnvNameCount = sizeof kEnvNames / sizeof kEnvNames[0] - 38;
+constexpr size_t kLegacyEnvNameCount = sizeof kEnvNames / sizeof kEnvNames[0] - 39;
 bool g_env_set[sizeof kEnvNames / sizeof kEnvNames[0]];
 
 /* fs::path <-> UTF-8 std::string, the same in C++17 and C++20 (where
@@ -278,7 +279,7 @@ bool known_key(std::string_view section, std::string_view key)
         {"input", "ra_menu_key"}, {"input", "ra_menu_pad"},
         {"input", "vr_recenter_key"}, {"input", "vr_recenter_pad"},
         {"vr", "enabled"}, {"vr", "scale"}, {"vr", "menus"}, {"vr", "mirror"},
-        {"vr", "horizon_lock"}, {"vr", "world_scale"},
+        {"vr", "horizon_lock"}, {"vr", "world_scale"}, {"vr", "cockpit_driver"},
         {"wheel", "enabled"}, {"wheel", "rotation"}, {"wheel", "ffb_strength"}, {"wheel", "ffb_invert"},
         {"wheel", "ffb_springs"}, {"wheel", "ffb_min_force"}, {"wheel", "ffb_pause"},
         {"wheel", "preset"}, {"wheel", "steer"}, {"wheel", "pedals"}, {"wheel", "buttons"}, {"wheel", "aux_devices"},
@@ -561,6 +562,16 @@ void parse_into(const toml::table& tbl, Gt5pSettings& s)
     }
     read_int_range(tbl["vr"]["horizon_lock"], "vr.horizon_lock", 0, 100, s.vr_horizon_lock);
     read_int_range(tbl["vr"]["world_scale"], "vr.world_scale", 70, 130, s.vr_world_scale);
+    if (auto n = tbl["vr"]["cockpit_driver"]) {
+        if (auto v = n.value<std::string>()) {
+            if (*v == "game") s.vr_cockpit_driver = 0;
+            else if (*v == "hide_driver") s.vr_cockpit_driver = 1;
+            else if (*v == "hide_helmet") s.vr_cockpit_driver = 2;
+            else warn("vr.cockpit_driver must be \"game\", \"hide_driver\" or \"hide_helmet\"; keeping the default");
+        } else if (auto v = n.value_exact<int64_t>()) {
+            if (*v >= 0 && *v <= 2) s.vr_cockpit_driver = (int)*v;
+        }
+    }
     read_bool(tbl["video"]["shader_cache"], "video.shader_cache", s.shader_cache);
     read_bool(tbl["video"]["shader_indicator"], "video.shader_indicator", s.shader_indicator);
     read_bool(tbl["video"]["preload_indicator"], "video.preload_indicator", s.preload_indicator);
@@ -895,6 +906,7 @@ void apply_env(const Gt5pSettings& s)
       set_default_env("GT5P_VR_MIRROR", kMir[s.vr_mirror >= 0 && s.vr_mirror <= 3 ? s.vr_mirror : 0]); }
     { char n[16]; snprintf(n, sizeof n, "%d", s.vr_horizon_lock); set_default_env("GT5P_VR_LOCK_HORIZON", n); }
     { char n[16]; snprintf(n, sizeof n, "%d", s.vr_world_scale); set_default_env("GT5P_VR_WORLD_SCALE", n); }
+    { char n[16]; snprintf(n, sizeof n, "%d", s.vr_cockpit_driver); set_default_env("GT5P_VR_COCKPIT_DRIVER", n); }
     /* "0" turns the cache off; when on, leave RSX_SHADER_CACHE unset so the
      * backend keeps its own default folder. */
     set_default_env("RSX_SHADER_COMPILER", s.shader_dxc ? "dxc" : "fxc");
@@ -1111,6 +1123,11 @@ void reflect_env(Gt5pSettings& s)
         float v = (float)atof(e);
         int pct = (v > 5.0f) ? (int)(v + 0.5f) : (int)(v * 100.0f + 0.5f);
         s.vr_world_scale = pct < 70 ? 70 : pct > 130 ? 130 : pct;
+    }
+    if (const char* e = getenv("GT5P_VR_COCKPIT_DRIVER")) {
+        if (!_stricmp(e, "hide_driver") || !_stricmp(e, "driver") || e[0] == '1') s.vr_cockpit_driver = 1;
+        else if (!_stricmp(e, "hide_helmet") || !_stricmp(e, "helmet") || e[0] == '2') s.vr_cockpit_driver = 2;
+        else s.vr_cockpit_driver = 0;
     }
     { const char* e = getenv("GT5P_ULTRAWIDE"); s.ultrawide = e && e[0] && e[0] != '0'; }
     { const char* e = getenv("RSX_WINDOW_MODE"); s.borderless = e && (e[0] == 'b' || e[0] == 'B'); }
@@ -1733,7 +1750,9 @@ bool gt5p_settings_save(const Gt5pSettings& s, const std::string& path)
          "# Cockpit horizon lock comfort in percent (0..100). Levels car roll and damps pitch bumps. [GT5P_VR_LOCK_HORIZON]\n"
          "horizon_lock = " << s.vr_horizon_lock << "\n"
          "# Cockpit world scale in percent (70..130). [GT5P_VR_WORLD_SCALE]\n"
-         "world_scale = " << s.vr_world_scale << "\n";
+         "world_scale = " << s.vr_world_scale << "\n"
+         "# Driver body in cockpit view in VR: \"game\", \"hide_driver\" or \"hide_helmet\". [GT5P_VR_COCKPIT_DRIVER]\n"
+         "cockpit_driver = \"" << (s.vr_cockpit_driver == 1 ? "hide_driver" : s.vr_cockpit_driver == 2 ? "hide_helmet" : "game") << "\"\n";
     return (bool)f.flush();
 }
 
