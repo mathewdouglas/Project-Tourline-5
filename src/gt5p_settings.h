@@ -36,6 +36,12 @@ struct Gt5pSettings {
     bool hdr = false;           /* HDR10 output on a monitor in HDR mode (RSX_HDR) */
     int hdr_paper_white = 200;  /* nits of the game's white: HUD, menus, a white wall (RSX_HDR_PAPER_WHITE) */
     int hdr_peak = 0;           /* nits of the brightest highlights; 0 = what the monitor reports (RSX_HDR_PEAK) */
+    bool vr = false;            /* OpenXR VR mode on 02.11 (GT5P_VR, docs/plan-vr.md) */
+    int vr_scale = 100;         /* OpenXR per-eye resolution scale, 60..130% (GT5P_VR_SCALE) */
+    int vr_menu_mode = 1;       /* 0 stereo 3D, 1 floating cinema quad in menus, 2 floating in 2D only (GT5P_VR_MENU_QUAD) */
+    int vr_mirror = 0;          /* desktop mirror: 0 left eye, 1 right eye, 2 top and bottom, 3 off (GT5P_VR_MIRROR) */
+    int vr_horizon_lock = 0;    /* cockpit horizon lock comfort, 0..100% (GT5P_VR_LOCK_HORIZON) */
+    int vr_world_scale = 100;   /* cockpit world scale, 70..130% (GT5P_VR_WORLD_SCALE) */
     bool vram_budget  = false;  /* trim textures when over the DXGI video memory budget (RSX_VRAM_BUDGET) */
     bool shader_cache = true;   /* keep compiled shaders in shadercache/ between runs */
     bool shader_dxc = true;     /* guest SM 6.0 (default since 0.1.0); "fxc" selects SM 5.0 */
@@ -68,6 +74,8 @@ struct Gt5pSettings {
     int speed_hotkey_pad = 0;       /* controller buttons (CELL_PAD_CTRL_*, one or two together) for speed toggle, 0 off (#90) */
     int picture_key = 0x7B;         /* keyboard VK that saves the picture as a PNG (default VK_F12; 0 off, GT5P_PICTURE_KEY) */
     int picture_pad = 0;            /* controller buttons for the same, 0 off (GT5P_PICTURE_PAD) */
+    int vr_recenter_key = 0x75;     /* keyboard VK that recenters the seated VR view (default VK_F6; 0 off, GT5P_VR_RECENTER_KEY) */
+    int vr_recenter_pad = 0;        /* controller buttons for the same, 0 off (GT5P_VR_RECENTER_PAD) */
     int pit_go_pad = 1 << 12;       /* controller buttons that end a pit stop's refuelling, 0 off (GT5P_PIT_GO_PAD) */
     int ai_driver_pad = 0;          /* controller buttons for the same, 0 off (GT5P_AI_DRIVER_PAD) */
     int rt_light = 0;               /* with ray tracing on the track: 0 the game's painted shade and the rays', 1 only the rays' (RSX_RT_OWN_LIGHT) */

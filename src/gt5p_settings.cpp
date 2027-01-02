@@ -68,8 +68,10 @@ const char* const kEnvNames[] = {
     "RSX_REFLECTION_SCALE", "RSX_RT", "RSX_RT_QUALITY", "RSX_RT_OWN_LIGHT", "RSX_SHADER_INTERP_VP",
     "RSX_SHADOW_SCALE", "RSX_SMOKE_SCALE", "GT5P_SPRAY_DISTANCE", "RSX_UPSCALER", "RSX_VRAM_BUDGET",
     "RSX_WINDOW_MODE", "SPURS_LANE_PRUNE", "GT5P_MENU_STYLE",
+    "GT5P_VR", "GT5P_VR_SCALE", "GT5P_VR_MENU_QUAD", "GT5P_VR_MIRROR",
+    "GT5P_VR_LOCK_HORIZON", "GT5P_VR_WORLD_SCALE", "GT5P_VR_RECENTER_KEY", "GT5P_VR_RECENTER_PAD",
 };
-constexpr size_t kLegacyEnvNameCount = sizeof kEnvNames / sizeof kEnvNames[0] - 30;
+constexpr size_t kLegacyEnvNameCount = sizeof kEnvNames / sizeof kEnvNames[0] - 38;
 bool g_env_set[sizeof kEnvNames / sizeof kEnvNames[0]];
 
 /* fs::path <-> UTF-8 std::string, the same in C++17 and C++20 (where
@@ -274,6 +276,9 @@ bool known_key(std::string_view section, std::string_view key)
         {"input", "ai_driver_pad"}, {"input", "ray_tracing_key"}, {"input", "ray_tracing_pad"},
         {"input", "picture_key"}, {"input", "picture_pad"}, {"input", "pit_go_pad"},
         {"input", "ra_menu_key"}, {"input", "ra_menu_pad"},
+        {"input", "vr_recenter_key"}, {"input", "vr_recenter_pad"},
+        {"vr", "enabled"}, {"vr", "scale"}, {"vr", "menus"}, {"vr", "mirror"},
+        {"vr", "horizon_lock"}, {"vr", "world_scale"},
         {"wheel", "enabled"}, {"wheel", "rotation"}, {"wheel", "ffb_strength"}, {"wheel", "ffb_invert"},
         {"wheel", "ffb_springs"}, {"wheel", "ffb_min_force"}, {"wheel", "ffb_pause"},
         {"wheel", "preset"}, {"wheel", "steer"}, {"wheel", "pedals"}, {"wheel", "buttons"}, {"wheel", "aux_devices"},
@@ -531,6 +536,31 @@ void parse_into(const toml::table& tbl, Gt5pSettings& s)
     read_int_range(tbl["video"]["hdr_paper_white"], "video.hdr_paper_white", 80, 500, s.hdr_paper_white);
     read_int_range(tbl["video"]["hdr_peak"], "video.hdr_peak", 0, 10000, s.hdr_peak);
     if (s.hdr_peak && s.hdr_peak < 250) s.hdr_peak = 250;   /* 0 = the monitor's */
+    read_bool(tbl["vr"]["enabled"], "vr.enabled", s.vr);
+    read_int_range(tbl["vr"]["scale"], "vr.scale", 50, 150, s.vr_scale);
+    if (auto n = tbl["vr"]["menus"]) {
+        if (auto v = n.value<std::string>()) {
+            if (*v == "stereo") s.vr_menu_mode = 0;
+            else if (*v == "floating") s.vr_menu_mode = 1;
+            else if (*v == "floating_2d") s.vr_menu_mode = 2;
+            else warn("vr.menus must be \"floating\", \"floating_2d\" or \"stereo\"; keeping the default");
+        } else if (auto v = n.value_exact<int64_t>()) {
+            if (*v >= 0 && *v <= 2) s.vr_menu_mode = (int)*v;
+        }
+    }
+    if (auto n = tbl["vr"]["mirror"]) {
+        if (auto v = n.value<std::string>()) {
+            if (*v == "left") s.vr_mirror = 0;
+            else if (*v == "right") s.vr_mirror = 1;
+            else if (*v == "both") s.vr_mirror = 2;
+            else if (*v == "off") s.vr_mirror = 3;
+            else warn("vr.mirror must be \"left\", \"right\", \"both\" or \"off\"; keeping the default");
+        } else if (auto v = n.value_exact<int64_t>()) {
+            if (*v >= 0 && *v <= 3) s.vr_mirror = (int)*v;
+        }
+    }
+    read_int_range(tbl["vr"]["horizon_lock"], "vr.horizon_lock", 0, 100, s.vr_horizon_lock);
+    read_int_range(tbl["vr"]["world_scale"], "vr.world_scale", 70, 130, s.vr_world_scale);
     read_bool(tbl["video"]["shader_cache"], "video.shader_cache", s.shader_cache);
     read_bool(tbl["video"]["shader_indicator"], "video.shader_indicator", s.shader_indicator);
     read_bool(tbl["video"]["preload_indicator"], "video.preload_indicator", s.preload_indicator);
@@ -689,6 +719,18 @@ void parse_into(const toml::table& tbl, Gt5pSettings& s)
         if (c >= 0) s.picture_pad = c;
         else warn("input.picture_pad: unknown controller button; keeping the default");
     }
+    if (auto n = tbl["input"]["vr_recenter_key"]) {
+        auto v = n.value<std::string>();
+        int vk = v ? speed_key_code(v->c_str()) : -1;
+        if (vk >= 0) s.vr_recenter_key = vk;
+        else warn("input.vr_recenter_key: unknown key; keeping the default");
+    }
+    if (auto n = tbl["input"]["vr_recenter_pad"]) {
+        auto v = n.value<std::string>();
+        int c = v ? pad_btn_code(v->c_str()) : -1;
+        if (c >= 0) s.vr_recenter_pad = c;
+        else warn("input.vr_recenter_pad: unknown controller button; keeping the default");
+    }
     read_prompts(tbl["input"]["button_prompts"], s.button_prompts);
     for (int i = 0; i < GT5P_KEY_BUTTONS; i++) {
         const char* k = gt5p_key_button(i).key;
@@ -846,6 +888,13 @@ void apply_env(const Gt5pSettings& s)
     if (s.hdr) set_default_env("RSX_HDR", "1");
     { char n[16]; snprintf(n, sizeof n, "%d", s.hdr_paper_white); set_default_env("RSX_HDR_PAPER_WHITE", n); }
     if (s.hdr_peak) { char n[16]; snprintf(n, sizeof n, "%d", s.hdr_peak); set_default_env("RSX_HDR_PEAK", n); }
+    if (s.vr) set_default_env("GT5P_VR", "1");
+    { char n[16]; snprintf(n, sizeof n, "%d", s.vr_scale); set_default_env("GT5P_VR_SCALE", n); }
+    { char n[16]; snprintf(n, sizeof n, "%d", s.vr_menu_mode); set_default_env("GT5P_VR_MENU_QUAD", n); }
+    { static const char* const kMir[] = {"left", "right", "both", "off"};
+      set_default_env("GT5P_VR_MIRROR", kMir[s.vr_mirror >= 0 && s.vr_mirror <= 3 ? s.vr_mirror : 0]); }
+    { char n[16]; snprintf(n, sizeof n, "%d", s.vr_horizon_lock); set_default_env("GT5P_VR_LOCK_HORIZON", n); }
+    { char n[16]; snprintf(n, sizeof n, "%d", s.vr_world_scale); set_default_env("GT5P_VR_WORLD_SCALE", n); }
     /* "0" turns the cache off; when on, leave RSX_SHADER_CACHE unset so the
      * backend keeps its own default folder. */
     set_default_env("RSX_SHADER_COMPILER", s.shader_dxc ? "dxc" : "fxc");
@@ -888,6 +937,8 @@ void apply_env(const Gt5pSettings& s)
     set_default_env("GT5P_RT_PAD", pad_btn_name(s.ray_tracing_pad).c_str());
     set_default_env("GT5P_PICTURE_KEY", speed_key_name(s.picture_key).c_str());
     set_default_env("GT5P_PICTURE_PAD", pad_btn_name(s.picture_pad).c_str());
+    set_default_env("GT5P_VR_RECENTER_KEY", speed_key_name(s.vr_recenter_key).c_str());
+    set_default_env("GT5P_VR_RECENTER_PAD", pad_btn_name(s.vr_recenter_pad).c_str());
     set_default_env("PAD_KEYMAP", gt5p_keymap_format(s.keys).c_str());
     set_default_env("GT5P_GLYPHS", kPromptNames[s.button_prompts >= 0 && s.button_prompts < 5 ? s.button_prompts : 0]);
     /* The steering wheel (ps3recomp libs/hardware/wheel_host_win.c). */
@@ -988,6 +1039,8 @@ void hotkeys_env(Gt5pSettings& s)
     if (const char* e = getenv("GT5P_RT_PAD")) { int c = pad_btn_code(e); if (c >= 0) s.ray_tracing_pad = c; }
     if (const char* e = getenv("GT5P_PICTURE_KEY")) { int vk = speed_key_code(e); if (vk >= 0) s.picture_key = vk; }
     if (const char* e = getenv("GT5P_PICTURE_PAD")) { int c = pad_btn_code(e); if (c >= 0) s.picture_pad = c; }
+    if (const char* e = getenv("GT5P_VR_RECENTER_KEY")) { int vk = speed_key_code(e); if (vk >= 0) s.vr_recenter_key = vk; }
+    if (const char* e = getenv("GT5P_VR_RECENTER_PAD")) { int c = pad_btn_code(e); if (c >= 0) s.vr_recenter_pad = c; }
 }
 
 /* After apply_env: make the struct say what is actually in effect, so code
@@ -1037,6 +1090,27 @@ void reflect_env(Gt5pSettings& s)
     if (const char* e = getenv("RSX_HDR_PEAK")) {
         char* end; const long n = strtol(e, &end, 10);
         if (*e && !*end) s.hdr_peak = n < 0 ? 0 : n > 10000 ? 10000 : (int)n;
+    }
+    { const char* e = getenv("GT5P_VR"); s.vr = e && e[0] && e[0] != '0'; }
+    if (const char* e = getenv("GT5P_VR_SCALE")) {
+        int v = atoi(e); s.vr_scale = v < 50 ? 50 : v > 150 ? 150 : v;
+    }
+    if (const char* e = getenv("GT5P_VR_MENU_QUAD")) {
+        int v = atoi(e); s.vr_menu_mode = v < 0 ? 0 : v > 2 ? 2 : v;
+    }
+    if (const char* e = getenv("GT5P_VR_MIRROR")) {
+        if (!_stricmp(e, "right") || e[0] == '1') s.vr_mirror = 1;
+        else if (!_stricmp(e, "both") || e[0] == '2') s.vr_mirror = 2;
+        else if (!_stricmp(e, "off") || e[0] == '3') s.vr_mirror = 3;
+        else s.vr_mirror = 0;
+    }
+    if (const char* e = getenv("GT5P_VR_LOCK_HORIZON")) {
+        int v = atoi(e); s.vr_horizon_lock = v < 0 ? 0 : v > 100 ? 100 : v;
+    }
+    if (const char* e = getenv("GT5P_VR_WORLD_SCALE")) {
+        float v = (float)atof(e);
+        int pct = (v > 5.0f) ? (int)(v + 0.5f) : (int)(v * 100.0f + 0.5f);
+        s.vr_world_scale = pct < 70 ? 70 : pct > 130 ? 130 : pct;
     }
     { const char* e = getenv("GT5P_ULTRAWIDE"); s.ultrawide = e && e[0] && e[0] != '0'; }
     { const char* e = getenv("RSX_WINDOW_MODE"); s.borderless = e && (e[0] == 'b' || e[0] == 'B'); }
@@ -1429,6 +1503,9 @@ bool gt5p_settings_save(const Gt5pSettings& s, const std::string& path)
          "# Key and buttons that save the game's picture as a PNG in Pictures\\Tourline 5. [GT5P_PICTURE_KEY, GT5P_PICTURE_PAD]\n"
          "picture_key = \"" << speed_key_name(s.picture_key) << "\"\n"
          "picture_pad = \"" << pad_btn_name(s.picture_pad) << "\"\n"
+         "# Key and buttons that recenter the seated VR view. [GT5P_VR_RECENTER_KEY, GT5P_VR_RECENTER_PAD]\n"
+         "vr_recenter_key = \"" << speed_key_name(s.vr_recenter_key) << "\"\n"
+         "vr_recenter_pad = \"" << pad_btn_name(s.vr_recenter_pad) << "\"\n"
          "\n"
          "[keyboard]\n"
          "# The key for each button when playing with the keyboard (also the F1 page's\n"
@@ -1641,7 +1718,22 @@ bool gt5p_settings_save(const Gt5pSettings& s, const std::string& path)
          "[launcher]\n"
          "# true = tourline5.exe starts the game right away. Hold Shift, or Start on a\n"
          "# controller, while it starts to get its window back.\n"
-         "skip = " << (s.launcher_skip ? "true" : "false") << "\n";
+         "skip = " << (s.launcher_skip ? "true" : "false") << "\n"
+         "\n"
+         "[vr]\n"
+         "# OpenXR VR mode (02.11 first). Restart to switch between VR and normal mode. [GT5P_VR]\n"
+         "enabled = " << (s.vr ? "true" : "false") << "\n"
+         "# Per-eye resolution scale as a percentage of OpenXR's recommendation (50..150). Restart to apply. [GT5P_VR_SCALE]\n"
+         "scale = " << s.vr_scale << "\n"
+         "# How menus appear in VR: \"floating\" (cinema screen in menus, 3D in races),\n"
+         "# \"floating_2d\" (cinema screen for 2D menus only, stereo in 3D dealership/photo), or \"stereo\". [GT5P_VR_MENU_QUAD]\n"
+         "menus = \"" << (s.vr_menu_mode == 0 ? "stereo" : s.vr_menu_mode == 2 ? "floating_2d" : "floating") << "\"\n"
+         "# Desktop window mirror in VR: \"left\", \"right\", \"both\" or \"off\". [GT5P_VR_MIRROR]\n"
+         "mirror = \"" << (s.vr_mirror == 1 ? "right" : s.vr_mirror == 2 ? "both" : s.vr_mirror == 3 ? "off" : "left") << "\"\n"
+         "# Cockpit horizon lock comfort in percent (0..100). Levels car roll and damps pitch bumps. [GT5P_VR_LOCK_HORIZON]\n"
+         "horizon_lock = " << s.vr_horizon_lock << "\n"
+         "# Cockpit world scale in percent (70..130). [GT5P_VR_WORLD_SCALE]\n"
+         "world_scale = " << s.vr_world_scale << "\n";
     return (bool)f.flush();
 }
 

@@ -2,8 +2,8 @@
 /* OpenXR VR integration for Gran Turismo 5 (opt-in: GT5P_VR=1).
  *
  * Hooks PDIScene::CameraParallaxAdapter (slots 2 & 3) to inject OpenXR
- * asymmetric per-eye projection and 6DoF head tracking into GT5's native
- * dual-eye stereo render loop (CELL_VIDEO_OUT_RESOLUTION_720_3D_FRAME_PACKING).
+ * asymmetric per-eye projection, 6DoF head tracking, and cockpit horizon lock
+ * into GT5's native dual-eye stereo render loop.
  * See docs/plan-vr.md. */
 
 bool gt5p_vr_enabled();
@@ -11,3 +11,9 @@ void gt5p_vr_configure_env();
 void gt5p_vr_install();
 void gt5p_vr_tick();
 void gt5p_vr_recenter();
+
+/* Live tuning controls (safe to call from the F1 settings page). */
+void gt5p_vr_set_menu_mode(int mode);     /* 0=stereo, 1=floating in menus, 2=floating in 2D only */
+void gt5p_vr_set_mirror_mode(int mode);   /* 0=left, 1=right, 2=both, 3=off */
+void gt5p_vr_set_horizon_lock(int pct);   /* 0..100 percent */
+void gt5p_vr_set_world_scale(int pct);    /* 70..130 percent */

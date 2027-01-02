@@ -101,9 +101,18 @@ This automatically supports full 6DoF head rotation (yaw/pitch/roll), leaning/tr
 | `GT5P_VR_MIRROR` | `left` | Desktop window mirror mode: `left`, `right`, `both`, or `off`. |
 | `GT5P_VR_6DOF` | `1` | `1`: apply OpenXR 6DoF head rotation + translation + per-eye pose; `0`: keep GT5's stereo IPD only (debug rollback). |
 | `GT5P_VR_PROJ` | `1` | `1`: inject OpenXR asymmetric per-eye frustum into `CameraParallaxAdapter::getProjectionMatrix`; `0`: keep GT5's default projection (debug rollback). |
-| `GT5P_VR_WORLD_SCALE` | `1.0` | World-scale multiplier for head translation and IPD (`0.5..2.0`). |
-| `GT5P_VR_RECENTER_KEY` | `F6` | Keyboard key to recenter seated VR view (yaw + XYZ origin). |
+| `GT5P_VR_WORLD_SCALE` | `100` (%) | World-scale percentage (`70..130`, or float `0.7..1.3`) for head translation and IPD. Live in F1. |
+| `GT5P_VR_LOCK_HORIZON` | `0` (%) | Cockpit horizon lock comfort (`0..100`): levels car roll against world up and damps pitch bumps by half while preserving exact driver's seat position. Live in F1. |
+| `GT5P_VR_MENU_QUAD` | `1` | `1`: world-locked floating 16:9 `XrCompositionLayerQuad` cinema screen in menus/loading and full 3D stereo in races; `2`: floating quad for 2D menus only (stereo in 3D dealership/photo); `0`: native 3D stereo everywhere. F1 settings always float on a crisp quad while open. Live in F1. |
+| `GT5P_VR_MENU_DIST` / `_SIZE` | `2.0` / `2.2` m | Distance and width (16:9 height) of the floating cinema quad in front of the player's seated origin. |
+| `GT5P_VR_AUTO_RECENTER` | `1` | Automatically recenters seated origin whenever entering a race. |
+| `GT5P_VR_RECENTER_KEY` / `_PAD` | `F6` / off | Keyboard key or controller button chord (hidden from game via `pad_chords.h`) to recenter seated VR position and yaw in both races and menus. Live in F1. |
 | `RSX_VR_LOADER` | unset | Optional explicit path to `openxr_loader.dll`. |
+
+### Switching Between VR and Normal (2D) Mode
+- **Launcher (`tourline5.exe`):** Toggle **VR mode (OpenXR)** under Picture before starting, or create separate desktop shortcuts with `--play --vr` and `--play --no-vr`. Safe Mode automatically forces `GT5P_VR=0` for recovery.
+- **In-game (`F1 > Picture > VR`):** Flip **VR mode (OpenXR)** and select **Restart now** (persisted in `gt5p_settings.toml` `[vr]`). All tuning controls (VR menus, desktop mirror, horizon lock, world scale, and recenter hotkeys) apply live without restarting.
+- **F1 Overlay & HUD in VR:** `rsx_d3d12_backbuffer_size()` reports single-eye dimensions (`vr_eye_w x vr_eye_h`) in VR so F1 and HUD badges lay out cleanly inside the top eye instead of splitting across the `1280x1470` top/bottom frame-packed buffer; while F1 is open, the OpenXR compositor switches automatically to a world-locked floating cinema quad. Small HUD badges (FPS, speed, shader status) duplicate into both eyes during 3D stereo races.
 
 ---
 

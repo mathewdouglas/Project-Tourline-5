@@ -15276,7 +15276,7 @@ index 00000000..697e4108
 +#endif
 diff --git a/libs/input/pad_chords.h b/libs/input/pad_chords.h
 new file mode 100644
-index 00000000..91cb86f9
+index 00000000..3a1d1623
 --- /dev/null
 +++ b/libs/input/pad_chords.h
 @@ -0,0 +1,27 @@
@@ -15289,7 +15289,7 @@ index 00000000..91cb86f9
 +#ifndef PAD_CHORDS_H
 +#define PAD_CHORDS_H
 +
-+#define PAD_CHORDS 5   /* game speed, AI driver, ray tracing, picture, adjustments menu */
++#define PAD_CHORDS 6   /* game speed, AI driver, ray tracing, picture, adjustments menu, VR recenter */
 +
 +/* Pressed now: every button of the mask is held, and one of them is new. */
 +static inline int pad_chord_hit(unsigned held, unsigned down, unsigned mask)
@@ -32634,10 +32634,10 @@ index 00000000..add79ae1
 +}
 diff --git a/libs/video/d3d12/passes.inc b/libs/video/d3d12/passes.inc
 new file mode 100644
-index 00000000..16eb0745
+index 00000000..0b4b6d9f
 --- /dev/null
 +++ b/libs/video/d3d12/passes.inc
-@@ -0,0 +1,2155 @@
+@@ -0,0 +1,2178 @@
 +/* Part of rsx_d3d12_backend.c: clears, dynamic resolution, the display copy and output, readback. */
 +
 +
@@ -33926,7 +33926,15 @@ index 00000000..16eb0745
 +    return on && s_d3d.device && s_d3d.vp_root_sig;
 +}
 +
-+void rsx_d3d12_backbuffer_size(int* w, int* h) { *w = (int)s_d3d.width; *h = (int)s_d3d.height; }
++void rsx_d3d12_backbuffer_size(int* w, int* h)
++{
++    if (vr_is_active() && vr_eye_w() && vr_eye_h()) {
++        *w = (int)vr_eye_w();
++        *h = (int)vr_eye_h();
++        return;
++    }
++    *w = (int)s_d3d.width; *h = (int)s_d3d.height;
++}
 +
 +/* px NULL (or w/h 0) hides it. The pixels are copied. */
 +static void ov_set(ov_layer* o, const void* px, int w, int h, int x, int y)
@@ -34192,12 +34200,24 @@ index 00000000..16eb0745
 +    cl->lpVtbl->SetGraphicsRootSignature(cl, s_d3d.vp_root_sig);
 +    cl->lpVtbl->SetPipelineState(cl, s_ov_pso);
 +    cl->lpVtbl->SetGraphicsRootDescriptorTable(cl, 1, gh);
++    const u32 ov_w = (vr_is_active() && vr_eye_w()) ? vr_eye_w() : s_d3d.width;
++    const u32 ov_h = (vr_is_active() && vr_eye_h()) ? vr_eye_h() : s_d3d.height;
 +    D3D12_VIEWPORT vp = { (float)x, (float)y, (float)w, (float)h, 0, 1 };
-+    D3D12_RECT sc = { 0, 0, (LONG)s_d3d.width, (LONG)s_d3d.height };
++    D3D12_RECT sc = { 0, 0, (LONG)ov_w, (LONG)ov_h };
 +    cl->lpVtbl->RSSetViewports(cl, 1, &vp);
 +    cl->lpVtbl->RSSetScissorRects(cl, 1, &sc);
 +    cl->lpVtbl->IASetPrimitiveTopology(cl, D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
 +    cl->lpVtbl->DrawInstanced(cl, 3, 1, 0, 0);
++    /* In VR stereo projection mode, duplicate small HUD notes (FPS, speed,
++     * shader badge) into the bottom eye so they don't flicker in one eye only. */
++    if (vr_is_active() && o != s_ov && !rsx_vr_in_quad_mode() && vr_right_eye_y() + ov_h <= s_d3d.height) {
++        const u32 ry = vr_right_eye_y();
++        D3D12_VIEWPORT vp2 = { (float)x, (float)(y + (int)ry), (float)w, (float)h, 0, 1 };
++        D3D12_RECT sc2 = { 0, (LONG)ry, (LONG)ov_w, (LONG)(ry + ov_h) };
++        cl->lpVtbl->RSSetViewports(cl, 1, &vp2);
++        cl->lpVtbl->RSSetScissorRects(cl, 1, &sc2);
++        cl->lpVtbl->DrawInstanced(cl, 3, 1, 0, 0);
++    }
 +}
 +
 +/* What is under the page (rsx_d3d12_overlay_stage). The picture is copied and drawn back moved to the upper left,
@@ -34277,17 +34297,19 @@ index 00000000..16eb0745
 +                NULL, &IID_ID3D12Resource, (void**)&s_ov_st.cb);
 +        if (SUCCEEDED(hr)) hr = s_ov_st.cb->lpVtbl->Map(s_ov_st.cb, 0, NULL, (void**)&s_ov_st.cb_map);
 +    }
-+    if (SUCCEEDED(hr) && (!s_ov_st.copy || s_ov_st.w != s_d3d.width || s_ov_st.h != s_d3d.height)) {
++    const u32 st_w = (vr_is_active() && vr_eye_w()) ? vr_eye_w() : s_d3d.width;
++    const u32 st_h = (vr_is_active() && vr_eye_h()) ? vr_eye_h() : s_d3d.height;
++    if (SUCCEEDED(hr) && (!s_ov_st.copy || s_ov_st.w != st_w || s_ov_st.h != st_h)) {
 +        if (s_ov_st.dead) s_ov_st.dead->lpVtbl->Release(s_ov_st.dead);
 +        s_ov_st.dead = s_ov_st.copy; s_ov_st.dead_age = 1; s_ov_st.copy = NULL;
 +        D3D12_HEAP_PROPERTIES hp = {0}; hp.Type = D3D12_HEAP_TYPE_DEFAULT;
 +        D3D12_RESOURCE_DESC td = {0};
 +        td.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
-+        td.Width = s_d3d.width; td.Height = s_d3d.height; td.DepthOrArraySize = 1; td.MipLevels = 1;
++        td.Width = st_w; td.Height = st_h; td.DepthOrArraySize = 1; td.MipLevels = 1;
 +        td.Format = DXGI_FORMAT_R8G8B8A8_UNORM; td.SampleDesc.Count = 1;
 +        hr = dev->lpVtbl->CreateCommittedResource(dev, &hp, D3D12_HEAP_FLAG_NONE, &td, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
 +                NULL, &IID_ID3D12Resource, (void**)&s_ov_st.copy);
-+        s_ov_st.w = s_d3d.width; s_ov_st.h = s_d3d.height;
++        s_ov_st.w = st_w; s_ov_st.h = st_h;
 +    }
 +    if (FAILED(hr)) {
 +        s_ov_st.failed = 1;
@@ -34335,16 +34357,17 @@ index 00000000..16eb0745
 +    D3D12_TEXTURE_COPY_LOCATION dl = {0}, sl = {0};
 +    dl.pResource = s_ov_st.copy; dl.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
 +    sl.pResource = bb;           sl.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
++    D3D12_BOX st_box = { 0, 0, 0, s_ov_st.w, s_ov_st.h, 1 };
 +    DRED_MARK_COPY(cl);
-+    cl->lpVtbl->CopyTextureRegion(cl, &dl, 0, 0, 0, &sl, NULL);
++    cl->lpVtbl->CopyTextureRegion(cl, &dl, 0, 0, 0, &sl, &st_box);
 +    b[0].Transition.StateBefore = D3D12_RESOURCE_STATE_COPY_SOURCE; b[0].Transition.StateAfter = D3D12_RESOURCE_STATE_RENDER_TARGET;
 +    b[1].Transition.StateBefore = D3D12_RESOURCE_STATE_COPY_DEST;   b[1].Transition.StateAfter = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
 +    cl->lpVtbl->ResourceBarrier(cl, 2, b);
 +
 +    const u32 at = 256u * (s_ov_st.slot++ & 3u);   /* two frames in flight at most */
-+    const float w = (float)s_d3d.width, h = (float)s_d3d.height;
++    const float w = (float)s_ov_st.w, h = (float)s_ov_st.h;
 +    /* Seen shape: ultrawide's first form draws the picture squeezed. */
-+    const float shape = s_out_vp.Height >= 1.0f ? s_out_vp.Width / s_out_vp.Height : w / h;
++    const float shape = vr_is_active() ? (16.0f / 9.0f) : (s_out_vp.Height >= 1.0f ? s_out_vp.Width / s_out_vp.Height : w / h);
 +    s_ov_moved[0] = (int)(s_ov_st.v[0] / shape * w + 0.5f); s_ov_moved[1] = (int)(s_ov_st.v[1] * h + 0.5f);
 +    float* k = (float*)(s_ov_st.cb_map + at);
 +    k[0] = (float)s_ov_moved[0] / w; k[1] = (float)s_ov_moved[1] / h;
@@ -34367,7 +34390,7 @@ index 00000000..16eb0745
 +    cl->lpVtbl->SetGraphicsRootDescriptorTable(cl, 1, gh);
 +    cl->lpVtbl->SetGraphicsRootConstantBufferView(cl, 2, s_ov_st.cb->lpVtbl->GetGPUVirtualAddress(s_ov_st.cb) + at);
 +    D3D12_VIEWPORT vp = { 0, 0, w, h, 0, 1 };
-+    D3D12_RECT sc = { 0, 0, (LONG)s_d3d.width, (LONG)s_d3d.height };
++    D3D12_RECT sc = { 0, 0, (LONG)s_ov_st.w, (LONG)s_ov_st.h };
 +    cl->lpVtbl->RSSetViewports(cl, 1, &vp);
 +    cl->lpVtbl->RSSetScissorRects(cl, 1, &sc);
 +    cl->lpVtbl->IASetPrimitiveTopology(cl, D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
@@ -59949,10 +59972,10 @@ index 00000000..1f1dfeee
 +}
 diff --git a/libs/video/d3d12/vr.inc b/libs/video/d3d12/vr.inc
 new file mode 100644
-index 00000000..871ae03b
+index 00000000..602df221
 --- /dev/null
 +++ b/libs/video/d3d12/vr.inc
-@@ -0,0 +1,933 @@
+@@ -0,0 +1,1064 @@
 +/* Part of rsx_d3d12_backend.c: OpenXR VR session, D3D12 swapchains, stereo eye blit, and pose snapshot.
 + *
 + * Opt-in via RSX_VR=1 (GT5P_VR=1 sets this). When off or when built without
@@ -60013,8 +60036,15 @@ index 00000000..871ae03b
 +    int        session_ready;   /* XrSession + swapchains ready (post-device) */
 +    int        session_running; /* xrBeginSession called */
 +    int        in_frame;        /* xrWaitFrame + xrBeginFrame called, awaiting xrEndFrame */
-+    int        recorded_eyes;   /* both eye swapchains blitted on current cmd_list */
-+    int        mirror_mode;     /* 0=left, 1=right, 2=both, 3=off */
++    int        recorded_eyes;   /* 1=eye0 only (quad), 2=both eyes (stereo projection) */
++    volatile LONG mirror_mode;  /* 0=left, 1=right, 2=both, 3=off */
++    volatile LONG quad_mode;    /* 0=stereo, 1=floating quad in menus, 2=floating quad in 2D only */
++    volatile LONG stereo_cam_seen; /* bumped by port when 3D stereo camera renders */
++    volatile LONG quad_active;  /* 1 when current frame is presented as a floating quad */
++    float      quad_dist;       /* metres in front of seated origin (GT5P_VR_MENU_DIST) */
++    float      quad_width;      /* metres wide (GT5P_VR_MENU_SIZE, 16:9 height) */
++    int        quad_origin_set;
++    float      quad_ox, quad_oy, quad_oz, quad_oyaw;
 +
 +    HMODULE    loader_dll;
 +    PFN_xrGetInstanceProcAddr xrGetInstanceProcAddr;
@@ -60088,10 +60118,30 @@ index 00000000..871ae03b
 +{
 +    const char* e = getenv("GT5P_VR_MIRROR");
 +    if (!e || !e[0]) return 0; /* left */
-+    if (!_stricmp(e, "right") || e[0] == 'r' || e[0] == 'R') return 1;
-+    if (!_stricmp(e, "both")  || e[0] == 'b' || e[0] == 'B') return 2;
-+    if (!_stricmp(e, "off")   || !_stricmp(e, "none") || e[0] == '0') return 3;
++    if (!_stricmp(e, "right") || e[0] == 'r' || e[0] == 'R' || e[0] == '1') return 1;
++    if (!_stricmp(e, "both")  || e[0] == 'b' || e[0] == 'B' || e[0] == '2') return 2;
++    if (!_stricmp(e, "off")   || !_stricmp(e, "none") || e[0] == '3') return 3;
 +    return 0;
++}
++
++static int vr_parse_quad_mode(void)
++{
++    const char* e = getenv("GT5P_VR_MENU_QUAD");
++    if (!e || !e[0]) return 1; /* default: floating quad in menus/F1, stereo 3D in races */
++    int v = atoi(e);
++    return v < 0 ? 0 : v > 2 ? 2 : v;
++}
++
++/* Decide whether the current frame should present as a world-locked floating
++ * cinema quad (XrCompositionLayerQuad) or full stereo 6DoF projection. */
++static int vr_want_quad_now(int stereo_seen)
++{
++    if (s_ov_shown) return 1;  /* F1 settings page always floats cleanly for legibility */
++    const int qm = (int)InterlockedCompareExchange(&s_vr.quad_mode, 0, 0);
++    if (qm == 0) return 0;
++    if (qm == 1) return g_rsx_in_race == 0;
++    /* qm == 2: floating quad only when no 3D stereo camera rendered this frame */
++    return !stereo_seen && g_rsx_in_race == 0;
 +}
 +
 +static int vr_read_active_runtime_json_path(char* out, size_t cap)
@@ -60236,6 +60286,13 @@ index 00000000..871ae03b
 +    if (!s_vr.requested) return 0;
 +    InitializeSRWLock(&s_vr.views_lock);
 +    s_vr.mirror_mode = vr_parse_mirror();
++    s_vr.quad_mode   = vr_parse_quad_mode();
++    s_vr.quad_dist   = 2.0f;
++    s_vr.quad_width  = 2.2f;
++    { const char* e = getenv("GT5P_VR_MENU_DIST");
++      if (e) { float d = (float)atof(e); if (d >= 0.6f && d <= 8.0f) s_vr.quad_dist = d; } }
++    { const char* e = getenv("GT5P_VR_MENU_SIZE");
++      if (e) { float w = (float)atof(e); if (w >= 0.6f && w <= 6.0f) s_vr.quad_width = w; } }
 +
 +    if (!vr_load_openxr()) return 0;
 +    if (!VR_LOAD_PROC(XR_NULL_HANDLE, xrCreateInstance)) {
@@ -60348,9 +60405,9 @@ index 00000000..871ae03b
 +    s_vr.eye_w = ew;
 +    s_vr.eye_h = eh;
 +    s_vr.active = 1;
-+    fprintf(stderr, "[VR] OpenXR ready: recommended %ux%u, scale %d%% -> per-eye %ux%u (mirror=%d)\n",
++    fprintf(stderr, "[VR] OpenXR ready: recommended %ux%u, scale %d%% -> per-eye %ux%u (mirror=%ld, menu_quad=%ld)\n",
 +            vcv[0].recommendedImageRectWidth, vcv[0].recommendedImageRectHeight,
-+            scale_pct, s_vr.eye_w, s_vr.eye_h, s_vr.mirror_mode);
++            scale_pct, s_vr.eye_w, s_vr.eye_h, (long)s_vr.mirror_mode, (long)s_vr.quad_mode);
 +    return 1;
 +}
 +
@@ -60634,7 +60691,12 @@ index 00000000..871ae03b
 +    s_vr.recorded_eyes = 0;
 +    if (!s_vr.in_frame || !s_vr.frame_state.shouldRender || !vr_pso_ensure()) return;
 +
-+    for (int e = 0; e < 2; e++) {
++    const int stereo_seen = (int)InterlockedExchange(&s_vr.stereo_cam_seen, 0);
++    const int use_quad = vr_want_quad_now(stereo_seen);
++    InterlockedExchange(&s_vr.quad_active, use_quad);
++    const int eye_count = use_quad ? 1 : 2;
++
++    for (int e = 0; e < eye_count; e++) {
 +        XrSwapchainImageAcquireInfo ai = { XR_TYPE_SWAPCHAIN_IMAGE_ACQUIRE_INFO };
 +        uint32_t idx = 0;
 +        if (XR_FAILED(s_vr.xrAcquireSwapchainImage(s_vr.eye[e].handle, &ai, &idx))) {
@@ -60693,7 +60755,7 @@ index 00000000..871ae03b
 +    cl->lpVtbl->RSSetViewports(cl, 1, &vp);
 +    cl->lpVtbl->RSSetScissorRects(cl, 1, &sc);
 +
-+    for (int e = 0; e < 2; e++) {
++    for (int e = 0; e < eye_count; e++) {
 +        D3D12_CPU_DESCRIPTOR_HANDLE rtv = rtv_base;
 +        rtv.ptr += (SIZE_T)(e * VR_MAX_SWAP_IMGS + (int)s_vr.eye[e].acquired_idx) * s_d3d.rtv_descriptor_size;
 +        cl->lpVtbl->OMSetRenderTargets(cl, 1, &rtv, FALSE, NULL);
@@ -60705,7 +60767,7 @@ index 00000000..871ae03b
 +    b.Transition.StateBefore = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
 +    b.Transition.StateAfter  = D3D12_RESOURCE_STATE_PRESENT;
 +    cl->lpVtbl->ResourceBarrier(cl, 1, &b);
-+    s_vr.recorded_eyes = 1;
++    s_vr.recorded_eyes = eye_count;
 +}
 +
 +/* Release OpenXR swapchains and submit the stereo projection layer right after
@@ -60725,13 +60787,63 @@ index 00000000..871ae03b
 +
 +    XrCompositionLayerProjectionView proj_views[2];
 +    XrCompositionLayerProjection proj_layer = { XR_TYPE_COMPOSITION_LAYER_PROJECTION };
-+    const XrCompositionLayerBaseHeader* layers[1] = { (const XrCompositionLayerBaseHeader*)&proj_layer };
++    XrCompositionLayerQuad quad_layer = { XR_TYPE_COMPOSITION_LAYER_QUAD };
++    const XrCompositionLayerBaseHeader* layers[1] = { NULL };
 +
 +    XrFrameEndInfo fei = { XR_TYPE_FRAME_END_INFO };
 +    fei.displayTime = s_vr.frame_state.predictedDisplayTime;
 +    fei.environmentBlendMode = XR_ENVIRONMENT_BLEND_MODE_OPAQUE;
 +
-+    if (s_vr.recorded_eyes && s_vr.frame_views_valid) {
++    if (s_vr.recorded_eyes == 1) {
++        /* World-locked floating 16:9 cinema quad in front of seated origin (menus & F1). */
++        float ox = 0.0f, oy = 0.0f, oz = 0.0f, oyaw = 0.0f;
++        AcquireSRWLockShared(&s_vr.views_lock);
++        if (s_vr.quad_origin_set) {
++            ox = s_vr.quad_ox; oy = s_vr.quad_oy; oz = s_vr.quad_oz; oyaw = s_vr.quad_oyaw;
++        } else if (s_vr.frame_views_valid) {
++            /* Capture an initial seated origin from the first valid HMD pose (yaw-only). */
++            const XrPosef* pl = &s_vr.frame_xr_views[0].pose;
++            const XrPosef* pr = &s_vr.frame_xr_views[1].pose;
++            ox = 0.5f * (pl->position.x + pr->position.x);
++            oy = 0.5f * (pl->position.y + pr->position.y);
++            oz = 0.5f * (pl->position.z + pr->position.z);
++            const float x = pl->orientation.x, y = pl->orientation.y, z = pl->orientation.z, w = pl->orientation.w;
++            const float fx = -2.0f * (x * z + w * y);
++            const float fz = -(1.0f - 2.0f * (x * x + y * y));
++            oyaw = atan2f(-fx, -fz);
++            ReleaseSRWLockShared(&s_vr.views_lock);
++            AcquireSRWLockExclusive(&s_vr.views_lock);
++            if (!s_vr.quad_origin_set) {
++                s_vr.quad_ox = ox; s_vr.quad_oy = oy; s_vr.quad_oz = oz; s_vr.quad_oyaw = oyaw;
++                s_vr.quad_origin_set = 1;
++            } else {
++                ox = s_vr.quad_ox; oy = s_vr.quad_oy; oz = s_vr.quad_oz; oyaw = s_vr.quad_oyaw;
++            }
++            ReleaseSRWLockExclusive(&s_vr.views_lock);
++            goto have_quad_origin;
++        }
++        ReleaseSRWLockShared(&s_vr.views_lock);
++have_quad_origin:
++        quad_layer.space = s_vr.local_space;
++        quad_layer.eyeVisibility = XR_EYE_VISIBILITY_BOTH;
++        quad_layer.subImage.swapchain = s_vr.eye[0].handle;
++        quad_layer.subImage.imageRect.offset.x = 0;
++        quad_layer.subImage.imageRect.offset.y = 0;
++        quad_layer.subImage.imageRect.extent.width  = (int32_t)s_vr.eye_w;
++        quad_layer.subImage.imageRect.extent.height = (int32_t)s_vr.eye_h;
++        quad_layer.pose.orientation.x = 0.0f;
++        quad_layer.pose.orientation.y = sinf(0.5f * oyaw);
++        quad_layer.pose.orientation.z = 0.0f;
++        quad_layer.pose.orientation.w = cosf(0.5f * oyaw);
++        quad_layer.pose.position.x = ox - sinf(oyaw) * s_vr.quad_dist;
++        quad_layer.pose.position.y = oy;
++        quad_layer.pose.position.z = oz - cosf(oyaw) * s_vr.quad_dist;
++        quad_layer.size.width  = s_vr.quad_width;
++        quad_layer.size.height = s_vr.quad_width * (9.0f / 16.0f);
++        layers[0] = (const XrCompositionLayerBaseHeader*)&quad_layer;
++        fei.layerCount = 1;
++        fei.layers = layers;
++    } else if (s_vr.recorded_eyes == 2 && s_vr.frame_views_valid) {
 +        RsxVrFrameViews used = {0};
 +        int use_marked = 0;
 +        AcquireSRWLockShared(&s_vr.views_lock);
@@ -60769,6 +60881,7 @@ index 00000000..871ae03b
 +        proj_layer.space = s_vr.local_space;
 +        proj_layer.viewCount = 2;
 +        proj_layer.views = proj_views;
++        layers[0] = (const XrCompositionLayerBaseHeader*)&proj_layer;
 +        fei.layerCount = 1;
 +        fei.layers = layers;
 +    } else {
@@ -60788,8 +60901,9 @@ index 00000000..871ae03b
 +static ID3D12PipelineState* vr_mirror_pso(void)
 +{
 +    if (!s_vr.session_ready || !vr_pso_ensure()) return NULL;
-+    if (s_vr.mirror_mode == 0) return s_vr.pso_mir_top;
-+    if (s_vr.mirror_mode == 1) return s_vr.pso_mir_bot;
++    const int mm = (int)InterlockedCompareExchange(&s_vr.mirror_mode, 0, 0);
++    if (mm == 0) return s_vr.pso_mir_top;
++    if (mm == 1) return s_vr.pso_mir_bot;
 +    return NULL; /* 2=both uses standard s_out_pso, 3=off skips output_present */
 +}
 +
@@ -60828,9 +60942,10 @@ index 00000000..871ae03b
 +}
 +
 +static int vr_is_active(void) { return s_vr.active; }
-+static int vr_mirror_mode(void) { return s_vr.mirror_mode; }
++static int vr_mirror_mode(void) { return (int)InterlockedCompareExchange(&s_vr.mirror_mode, 0, 0); }
 +static u32 vr_eye_w(void) { return s_vr.eye_w; }
 +static u32 vr_eye_h(void) { return s_vr.eye_h; }
++static u32 vr_right_eye_y(void) { return (u32)(((u64)s_d3d.height * 750u + 735u) / 1470u); }
 +
 +int rsx_vr_active(void) { return s_vr.active; }
 +
@@ -60859,6 +60974,39 @@ index 00000000..871ae03b
 +    ReleaseSRWLockExclusive(&s_vr.views_lock);
 +}
 +
++void rsx_vr_set_quad_origin(float px, float py, float pz, float yaw)
++{
++    if (!s_vr.active) return;
++    AcquireSRWLockExclusive(&s_vr.views_lock);
++    s_vr.quad_ox = px; s_vr.quad_oy = py; s_vr.quad_oz = pz; s_vr.quad_oyaw = yaw;
++    s_vr.quad_origin_set = 1;
++    ReleaseSRWLockExclusive(&s_vr.views_lock);
++}
++
++void rsx_vr_note_stereo_frame(void)
++{
++    InterlockedExchange(&s_vr.stereo_cam_seen, 1);
++}
++
++int rsx_vr_in_quad_mode(void)
++{
++    return s_vr.active && InterlockedCompareExchange(&s_vr.quad_active, 0, 0) != 0;
++}
++
++void rsx_vr_set_mirror_mode(int mode)
++{
++    if (mode < 0) mode = 0;
++    if (mode > 3) mode = 3;
++    InterlockedExchange(&s_vr.mirror_mode, (LONG)mode);
++}
++
++void rsx_vr_set_menu_quad_mode(int mode)
++{
++    if (mode < 0) mode = 0;
++    if (mode > 2) mode = 2;
++    InterlockedExchange(&s_vr.quad_mode, (LONG)mode);
++}
++
 +void rsx_vr_request_recenter(void) { InterlockedExchange(&s_vr.recenter_req, 1); }
 +int  rsx_vr_take_recenter_request(void) { return (int)InterlockedExchange(&s_vr.recenter_req, 0); }
 +
@@ -60877,11 +61025,17 @@ index 00000000..871ae03b
 +static int vr_mirror_mode(void) { return 0; }
 +static u32 vr_eye_w(void) { return 0; }
 +static u32 vr_eye_h(void) { return 0; }
++static u32 vr_right_eye_y(void) { return 0; }
 +
 +int  rsx_vr_active(void) { return 0; }
 +void rsx_vr_get_eye_size(unsigned* w, unsigned* h) { if (w) *w = 0; if (h) *h = 0; }
 +int  rsx_vr_get_views(RsxVrFrameViews* out) { if (out) memset(out, 0, sizeof(*out)); return 0; }
 +void rsx_vr_mark_render_views(const RsxVrFrameViews* used) { (void)used; }
++void rsx_vr_set_quad_origin(float px, float py, float pz, float yaw) { (void)px; (void)py; (void)pz; (void)yaw; }
++void rsx_vr_note_stereo_frame(void) {}
++int  rsx_vr_in_quad_mode(void) { return 0; }
++void rsx_vr_set_mirror_mode(int mode) { (void)mode; }
++void rsx_vr_set_menu_quad_mode(int mode) { (void)mode; }
 +void rsx_vr_request_recenter(void) {}
 +int  rsx_vr_take_recenter_request(void) { return 0; }
 +
@@ -65719,10 +65873,10 @@ index 4a791bb1..6e662bcd 100644
      /* Texture */
      void (*bind_texture)(void* userdata, u32 unit, const rsx_texture_state* tex);
 diff --git a/libs/video/rsx_d3d12_backend.c b/libs/video/rsx_d3d12_backend.c
-index 68929ed2..be4c45fd 100644
+index 68929ed2..1e00f08f 100644
 --- a/libs/video/rsx_d3d12_backend.c
 +++ b/libs/video/rsx_d3d12_backend.c
-@@ -16,31 +16,143 @@
+@@ -16,31 +16,144 @@
  
  #ifdef _WIN32
  
@@ -65785,6 +65939,7 @@ index 68929ed2..be4c45fd 100644
 +static int vr_mirror_mode(void);
 +static u32 vr_eye_w(void);
 +static u32 vr_eye_h(void);
++static u32 vr_right_eye_y(void);
  #include <d3dcompiler.h>
  
 +/* Fatal rendering errors are process-lifetime state. Never join a driver worker
@@ -65866,7 +66021,7 @@ index 68929ed2..be4c45fd 100644
  /* Link libraries */
  #pragma comment(lib, "d3d12.lib")
  #pragma comment(lib, "dxgi.lib")
-@@ -50,14 +162,33 @@
+@@ -50,14 +163,33 @@
   * Constants
   * -----------------------------------------------------------------------*/
  
@@ -65908,7 +66063,7 @@ index 68929ed2..be4c45fd 100644
  /* Per-draw VP constant-buffer slot: vp_c[512] + posscale + posoffset
   * (514 vec4 = 8224 B) rounded up to D3D12's 256-byte CBV alignment.
   * Constants are snapshotted at RECORD time -- wave's passes each set their
-@@ -66,11 +197,415 @@
+@@ -66,11 +198,415 @@
  #define VP_CB_STRIDE      8448
  /* b1 per-draw FP slot: rsx_texscale[4] + rsx_alphatest + fp_k[64]
   * = 69 float4 = 1104 B, rounded to D3D12's 256-byte CBV alignment. */
@@ -66325,7 +66480,7 @@ index 68929ed2..be4c45fd 100644
      u32 vertex_count;
      u32 topology;       /* rsx_topology (NOT a D3D value; see topo_to_d3d) */
      int textured;       /* 1 = sample the bound font/atlas texture (dbgfont) */
-@@ -85,6 +620,8 @@ typedef struct {
+@@ -85,6 +621,8 @@ typedef struct {
                           * faces on most solid geometry; rendering everything
                           * double-sided lets a shell's interior faces show
                           * through and shade unlit (black). */
@@ -66334,7 +66489,7 @@ index 68929ed2..be4c45fd 100644
      u32 cmask;          /* D3D write mask from SET_COLOR_MASK at draw time
                           * (wave's sim passes write single lanes of the height
                           * maps; ignoring the mask stomped persistent state) */
-@@ -93,7 +630,7 @@ typedef struct {
+@@ -93,7 +631,7 @@ typedef struct {
      struct {
          u32 off;        /* resolved vm offset (guest upload source), 0 = none */
          u32 raw;        /* raw RSX offset (offscreen-RT matching) */
@@ -66343,7 +66498,7 @@ index 68929ed2..be4c45fd 100644
          u32 ctrl1;      /* NV4097 TEXTURE_CONTROL1: component remap crossbar */
          u32 mips;       /* SET_TEXTURE_FORMAT bits 16..31: mipmap level count.
                           * Cube faces sit one whole mip pyramid apart, so this
-@@ -103,12 +640,17 @@ typedef struct {
+@@ -103,12 +641,17 @@ typedef struct {
                           * one as 2D is what makes an environment-mapped chrome
                           * surface come out with black patches and banding. */
          int set;
@@ -66363,7 +66518,7 @@ index 68929ed2..be4c45fd 100644
      /* Render-to-texture: which colour surface this op targets. 0 = a display
       * buffer (the swap-chain backbuffer); else the resolved vm offset of an
       * offscreen surface (demosaic chains its effect passes through local-
-@@ -116,24 +658,211 @@ typedef struct {
+@@ -116,24 +659,211 @@ typedef struct {
      u32 rt_off;
      /* Which per-draw constant slot this record's constants were written to.
       * vp_record_cb writes them keyed by the RECORD index, so any pass that
@@ -66576,7 +66731,7 @@ index 68929ed2..be4c45fd 100644
  
  /* Offscreen render target (render-to-texture). Persistent across frames --
   * pass N's output is sampled by pass N+1 and possibly by later frames. */
-@@ -142,16 +871,81 @@ typedef struct {
+@@ -142,16 +872,81 @@ typedef struct {
      ID3D12Resource*       up;          /* init-upload staging (kept alive) */
      u32                   off, w, h;   /* raw RSX offset + dims */
      u32                   dxgi;        /* DXGI_FORMAT of the resource */
@@ -66662,7 +66817,7 @@ index 68929ed2..be4c45fd 100644
  
  /* Per-frame VP texture slot: a guest texture uploaded for this frame's VP
   * draws (re-uploaded every frame -- gcm/cube's plasma animates in guest
-@@ -159,7 +953,7 @@ typedef struct {
+@@ -159,7 +954,7 @@ typedef struct {
  typedef struct {
      ID3D12Resource* res;
      ID3D12Resource* up;
@@ -66671,7 +66826,7 @@ index 68929ed2..be4c45fd 100644
      u32 csum;           /* sparse checksum of the source bytes last uploaded */
      int cube;           /* resource is a 6-face cube, sampled as TextureCube */
      u32 key;            /* the ORIGINAL bound offset -- the cache lookup key.
-@@ -167,13 +961,78 @@ typedef struct {
+@@ -167,13 +962,78 @@ typedef struct {
                           * shift it, so keying on off never matches the raw offset
                           * a later draw arrives with, and every draw re-uploads. */
      int used;           /* referenced this frame */
@@ -66751,7 +66906,7 @@ index 68929ed2..be4c45fd 100644
  
  /* Decompiled-VS cache: one entry per distinct vertex-program ucode seen at
   * draw time (hashed). Apps switch VPs between draws (gcm/cube: its MVP cube VP
-@@ -183,8 +1042,11 @@ typedef struct {
+@@ -183,8 +1043,11 @@ typedef struct {
      u32 hash;               /* FNV-1a of the ucode */
      ID3DBlob* vs;
      int uses_c03;
@@ -66764,7 +66919,7 @@ index 68929ed2..be4c45fd 100644
                           * thrashed every frame and eviction shifted slots
                           * under recorded vs_idx values -- the display mesh
                           * drew with the WRONG vertex program (sub-rect +
-@@ -201,24 +1063,48 @@ typedef struct {
+@@ -201,24 +1064,48 @@ typedef struct {
      int nrt;                /* bound colour target count (PSO key)       */
      u32 rtfmt;              /* DXGI format of the colour targets (PSO key) */
      int exp32;              /* 32-bit-exports control bit (PSO key)       */
@@ -66816,7 +66971,7 @@ index 68929ed2..be4c45fd 100644
  
  /* ---------------------------------------------------------------------------
   * Internal state
-@@ -311,7 +1197,8 @@ typedef struct {
+@@ -311,7 +1198,8 @@ typedef struct {
      int                   vp_fp_n;
      u32                   srv_inc;              /* CBV_SRV_UAV descriptor size   */
      /* VP path: latest texture bound per unit (t0-t3). */
@@ -66826,7 +66981,7 @@ index 68929ed2..be4c45fd 100644
  
      /* Render-to-texture: offscreen RT pool + their RTV heap. */
      OffRT                 off_rt[MAX_OFF_RTS];
-@@ -325,19 +1212,17 @@ typedef struct {
+@@ -325,19 +1213,17 @@ typedef struct {
      /* Frame-parity double buffering for the per-draw upload streams (vp_vb
       * vertices, vp_cb constants, vp_fpcb texscales): records for frame N+1
       * are written while frame N's GPU work may still be reading -- writes go
@@ -66850,7 +67005,7 @@ index 68929ed2..be4c45fd 100644
  
      /* Stats */
      u64 frame_count;
-@@ -348,6 +1233,130 @@ typedef struct {
+@@ -348,6 +1234,130 @@ typedef struct {
  } D3D12State;
  
  static D3D12State s_d3d;
@@ -66981,7 +67136,7 @@ index 68929ed2..be4c45fd 100644
  char g_rsx_title_base[128] = "ps3recomp";
  static u32 s_dbg_last_draws = 0;
  static u64 s_req_verts = 0, s_req_draws = 0, s_drop_draws = 0;
-@@ -363,6 +1372,8 @@ static u64 s_req_verts = 0, s_req_draws = 0, s_drop_draws = 0;
+@@ -363,6 +1373,8 @@ static u64 s_req_verts = 0, s_req_draws = 0, s_drop_draws = 0;
   * Feeding it the previous frame costs one frame of latency, which for a water
   * reflection is not visible. */
  static ID3D12Resource* s_screen_copy = NULL;
@@ -66990,7 +67145,7 @@ index 68929ed2..be4c45fd 100644
  /* Sub-viewport render-to-texture. This title renders its reflection/refraction
   * pre-pass into a REGION of the same surface (vp 0,208 512x512 and 0,208
   * 1024x512, cmask=F) and then samples a texture of exactly that size. On
-@@ -376,14 +1387,287 @@ static ID3D12Resource* s_screen_copy = NULL;
+@@ -376,14 +1388,287 @@ static ID3D12Resource* s_screen_copy = NULL;
   * (see below), so binding them changes nothing observable. The capture and
   * binding themselves are confirmed working -- SUBVP_DBG shows the 512x512 and
   * 256x256 regions captured and handed to fp 0x5DB81/0x5EA81/0x5EF81/0x5E381. */
@@ -67280,7 +67435,7 @@ index 68929ed2..be4c45fd 100644
      for (int i = 0; i < s_subvp_n; i++)
          if (s_subvp[i].w == w && s_subvp[i].h == h) { s_subvp[i].x = x; s_subvp[i].y = y; return; }
      if (s_subvp_n >= SUBVP_SLOTS) return;
-@@ -416,6 +1700,17 @@ static void subvp_capture(u32 fi)
+@@ -416,6 +1701,17 @@ static void subvp_capture(u32 fi)
                      &IID_ID3D12Resource, (void**)&s_subvp[i].res)))
                  { s_subvp[i].res = NULL; continue; }
          }
@@ -67298,7 +67453,7 @@ index 68929ed2..be4c45fd 100644
          D3D12_RESOURCE_BARRIER bb[2] = {0};
          bb[0].Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
          bb[0].Transition.pResource   = s_d3d.render_targets[fi];
-@@ -433,11 +1728,7 @@ static void subvp_capture(u32 fi)
+@@ -433,11 +1729,7 @@ static void subvp_capture(u32 fi)
          dstl.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX; dstl.SubresourceIndex = 0;
          srcl.pResource = s_d3d.render_targets[fi];
          srcl.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX; srcl.SubresourceIndex = 0;
@@ -67311,7 +67466,7 @@ index 68929ed2..be4c45fd 100644
          s_d3d.cmd_list->lpVtbl->CopyTextureRegion(s_d3d.cmd_list, &dstl, 0, 0, 0, &srcl, &box);
  
          bb[0].Transition.StateBefore = D3D12_RESOURCE_STATE_COPY_SOURCE;
-@@ -445,7 +1736,7 @@ static void subvp_capture(u32 fi)
+@@ -445,7 +1737,7 @@ static void subvp_capture(u32 fi)
          bb[1].Transition.StateBefore = D3D12_RESOURCE_STATE_COPY_DEST;
          bb[1].Transition.StateAfter  = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
          s_d3d.cmd_list->lpVtbl->ResourceBarrier(s_d3d.cmd_list, 2, bb);
@@ -67320,7 +67475,7 @@ index 68929ed2..be4c45fd 100644
              fprintf(stderr, "[SUBVP] captured %ux%u from (%u,%u)%c",
                      s_subvp[i].w, s_subvp[i].h, s_subvp[i].x, s_subvp[i].y, 10); }
      }
-@@ -458,22 +1749,875 @@ static u32 s_duck_off = 0;   /* as RESOLVED (what the uploader sees)   */
+@@ -458,22 +1750,875 @@ static u32 s_duck_off = 0;   /* as RESOLVED (what the uploader sees)   */
   * spend an afternoon optimising the wrong loop. */
  static double s_perf_tex = 0.0, s_perf_frame = 0.0, s_perf_vtx = 0.0, s_perf_rf = 0.0;
  static double s_perf_gpu = 0.0, s_perf_pre = 0.0, s_perf_srv = 0.0, s_perf_pso = 0.0;
@@ -68196,7 +68351,7 @@ index 68929ed2..be4c45fd 100644
  /* DBG_LOCK: running clip-space centroid of the tracked mesh (RSX_DBG_VTX's
   * texture), so the debug camera can follow it. The ducks are driven by the
   * physics sim and drift every frame, so a fixed DBG_CENTER loses them as soon
-@@ -486,6207 +2630,383 @@ static int   s_lock_valid = 0;
+@@ -486,6207 +2631,383 @@ static int   s_lock_valid = 0;
  static double s_lock_sx = 0.0, s_lock_sy = 0.0;
  static u32    s_lock_n  = 0;
  
@@ -74741,7 +74896,7 @@ index 68929ed2..be4c45fd 100644
      MSG msg;
      while (PeekMessageA(&msg, NULL, 0, 0, PM_REMOVE)) {
          if (msg.message == WM_QUIT) return -1;
-@@ -6698,9 +3018,14 @@ int rsx_d3d12_backend_pump_messages(void)
+@@ -6698,9 +3019,14 @@ int rsx_d3d12_backend_pump_messages(void)
  
  void rsx_d3d12_backend_present(void)
  {
@@ -74757,7 +74912,7 @@ index 68929ed2..be4c45fd 100644
      s_dbg_clears_since_present = 0;
  
      /* Once frame-boundary presents are active (d3d12_clear presents each
-@@ -6709,8 +3034,23 @@ void rsx_d3d12_backend_present(void)
+@@ -6709,8 +3035,23 @@ void rsx_d3d12_backend_present(void)
       * that partial present right after the FIFO ring recycle was the visible
       * blink. Keep the ticker present solely as the boot-time fallback (before
       * the first framed clear arrives). */
@@ -74783,7 +74938,7 @@ index 68929ed2..be4c45fd 100644
  
      /* Same display gate as d3d12_present: a batch of offscreen pass work only
       * (render-to-texture) keeps accumulating until its composite arrives.
-@@ -6718,9 +3058,12 @@ void rsx_d3d12_backend_present(void)
+@@ -6718,9 +3059,12 @@ void rsx_d3d12_backend_present(void)
       * empty present is a flip/drain race and wipes the screen for a frame
       * (wave: black flashes and layout flicker between frames). */
      static int s_seen_content = 0;
@@ -74799,7 +74954,7 @@ index 68929ed2..be4c45fd 100644
              has_display = 1;
              break;
          }
-@@ -6729,7 +3072,7 @@ void rsx_d3d12_backend_present(void)
+@@ -6729,7 +3073,7 @@ void rsx_d3d12_backend_present(void)
        if (gfb < 0) { const char* e = getenv("GCM_GUEST_FB"); gfb = e ? 1 : 0; }
        if (gfb) has_display = 1; }
      if (s_composite_src) has_display = 1;
@@ -74808,7 +74963,7 @@ index 68929ed2..be4c45fd 100644
  
      /* VP_SUBMIT=<N>: has_display gates render_frame() entirely, so a batch whose
       * records all target an OFFSCREEN rt (rt_off != 0) presents without ever
-@@ -6737,26 +3080,26 @@ void rsx_d3d12_backend_present(void)
+@@ -6737,26 +3081,26 @@ void rsx_d3d12_backend_present(void)
       * reads as "nothing rasterizes" from every downstream check. */
      { static int cap = -1, n = 0;
        if (cap < 0) { const char* e = getenv("VP_SUBMIT"); cap = e ? atoi(e) : 0; }
@@ -74845,7 +75000,7 @@ index 68929ed2..be4c45fd 100644
              }
              /* The execution loop skips anything without is_vp, so a batch full
               * of !is_vp records is counted, gated and then never drawn. */
-@@ -6767,7 +3110,7 @@ void rsx_d3d12_backend_present(void)
+@@ -6767,7 +3111,7 @@ void rsx_d3d12_backend_present(void)
            fprintf(stderr, "%c", 10); }
          fprintf(stderr, "[PRESENTGATE] records=%u onscreen=%u offscreen=%u clears=%u"
                          " has_display=%d seen_content=%d -> render_frame=%s\n",
@@ -74854,7 +75009,7 @@ index 68929ed2..be4c45fd 100644
                  s_seen_content, (s_d3d.initialized && has_display) ? "YES" : "SKIPPED"); } }
  
      /* Execute the batch whenever it has draws. Gating the whole call on
-@@ -6775,17 +3118,20 @@ void rsx_d3d12_backend_present(void)
+@@ -6775,17 +3119,20 @@ void rsx_d3d12_backend_present(void)
       * offscreen surface -- was DISCARDED rather than deferred, so the texture
       * it produces was never written and whatever sampled it later read an
       * empty resource. Only the Present needs onscreen content. */
@@ -74878,7 +75033,7 @@ index 68929ed2..be4c45fd 100644
  #else /* !_WIN32 */
  
  #include <ps3emu/ps3types.h>   /* u32 (header includes above are inside the _WIN32 guard) */
-@@ -6799,7 +3145,38 @@ int rsx_d3d12_backend_init(u32 w, u32 h, const char* t)
+@@ -6799,7 +3146,38 @@ int rsx_d3d12_backend_init(u32 w, u32 h, const char* t)
      return -1;
  }
  void rsx_d3d12_backend_shutdown(void) {}
@@ -93677,10 +93832,10 @@ index 00000000..3e466bf2
 +;
 diff --git a/libs/video/rsx_vr.h b/libs/video/rsx_vr.h
 new file mode 100644
-index 00000000..a871844b
+index 00000000..29a94425
 --- /dev/null
 +++ b/libs/video/rsx_vr.h
-@@ -0,0 +1,63 @@
+@@ -0,0 +1,79 @@
 +/*
 + * ps3recomp - OpenXR VR bridge shared between the D3D12 RSX backend and ports.
 + *
@@ -93734,8 +93889,24 @@ index 00000000..a871844b
 + * xrEndFrame submits matching poses/FOVs for clean compositor reprojection. */
 +void rsx_vr_mark_render_views(const RsxVrFrameViews* used);
 +
-+/* Request a seated recenter on the next camera read (port-side) or reset
-+ * pose tracking origin. */
++/* Update the seated recenter origin (OpenXR local space) used to position the
++ * world-locked floating menu / F1 cinema quad in front of the player. */
++void rsx_vr_set_quad_origin(float px, float py, float pz, float yaw);
++
++/* Notify the VR compositor that a 3D stereo camera rendered this frame
++ * (used by GT5P_VR_MENU_QUAD=2 to keep 3D dealership/photo mode in stereo
++ * while showing pure 2D menus/movies on the floating cinema quad). */
++void rsx_vr_note_stereo_frame(void);
++
++/* 1 when the VR backend is currently presenting a floating 2D quad layer
++ * (e.g. F1 settings open or 2D menu screen), 0 for full 3D stereo projection. */
++int  rsx_vr_in_quad_mode(void);
++
++/* Live configuration setters (safe to call from F1 UI thread). */
++void rsx_vr_set_mirror_mode(int mode);      /* 0=left, 1=right, 2=both, 3=off */
++void rsx_vr_set_menu_quad_mode(int mode);   /* 0=stereo, 1=quad in menus, 2=quad in 2D only */
++
++/* Request a seated recenter on the next camera read. */
 +void rsx_vr_request_recenter(void);
 +int  rsx_vr_take_recenter_request(void);
 +

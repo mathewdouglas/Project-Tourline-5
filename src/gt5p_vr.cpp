@@ -1,4 +1,4 @@
-/* OpenXR VR camera and stereo hooks for Gran Turismo 5 (opt-in: GT5P_VR=1).
+/* OpenXR VR camera, cockpit comfort, and stereo hooks for Gran Turismo 5 (GT5P_VR=1).
  *
  * GT5 02.11 has a complete native dual-eye stereoscopic 3D render loop
  * (CELL_VIDEO_OUT_RESOLUTION_720_3D_FRAME_PACKING = 0x81, 1280x1470) driven
@@ -7,15 +7,15 @@
  *   - Slot 3 (getViewMatrix): shifts M[3][0] by -this->eye_offset_x (+0x0C).
  *     eye_offset_x < 0 is Left Eye (0), eye_offset_x > 0 is Right Eye (1).
  *
- * When GT5P_VR=1:
- *   1. gt5p_vr_configure_env() enables RSX_VR=1 and PS3_VIDEOOUT_3D=1 and
- *      disables incompatible 2D output passes (upscaler/FG/HDR/ultrawide).
- *   2. gt5p_vr_install() verifies the CameraParallaxAdapter vtable/RTTI in
- *      guest memory, forces the runtime stereo BSS byte (never touching save
- *      files), and wraps slots 2 & 3 via self-pointing OPDs.
- *   3. Each stereo eye call replaces projection FOV/asymmetry (preserving
- *      GT5's exact near/far planes) and composes V_eye = T_rel^{-1} * V_base
- *      with full 6DoF head rotation, translation, exact IPD, and canted eyes.
+ * Cockpit behaviour:
+ *   - Inherits F1 > COCKPIT seat height/forward/side/tilt automatically
+ *     because GTCamera::CameraOnboard::update runs before CameraParallaxAdapter.
+ *   - Optional Horizon Lock (GT5P_VR_LOCK_HORIZON=0..100%) levels roll against
+ *     world up and damps suspension pitch bumps while keeping eye position
+ *     locked to the driver's seat.
+ *   - Auto-recenters seated origin on race start (GT5P_VR_AUTO_RECENTER=1) and
+ *     syncs the seated origin to the OpenXR compositor so floating 2D menus
+ *     and the F1 settings page hover straight ahead of the driver.
  *
  * All addresses live in config/targets.json (vr_*). */
 #include "gt5p_vr.h"
@@ -51,6 +51,7 @@ typedef struct { uint64_t addr; void (*func)(ppu_context*); const char* name; } 
 extern const gt5p_vr_entry function_table[];
 extern const uint64_t function_table_count;
 extern uint8_t* vm_base;
+extern volatile long g_rsx_in_race;
 void ppu_register_function(uint64_t, void (*)(ppu_context*));
 extern PPU_THREAD_LOCAL void (*g_trampoline_fn)(void*);
 }
@@ -167,6 +168,82 @@ inline VrPose vr_recenter_pose(const VrPose& in, const VrOrigin& origin, float w
     return out;
 }
 
+/* Level car roll and damp suspension pitch bumps on a column-major GT5 view
+ * matrix V_base while keeping the camera's exact world position (driver's seat)
+ * and heading unchanged. roll_lock, pitch_lock in [0, 1]. */
+inline void vr_apply_horizon_lock(float V[16], float roll_lock, float pitch_lock)
+{
+    if (roll_lock <= 1e-4f && pitch_lock <= 1e-4f) return;
+    if (roll_lock > 1.0f) roll_lock = 1.0f;
+    if (pitch_lock > 1.0f) pitch_lock = 1.0f;
+
+    /* Rows of V's 3x3 are the camera's world right, up, back unit vectors. */
+    const float r_cam[3] = { V[0], V[4], V[8] };
+    const float u_cam[3] = { V[1], V[5], V[9] };
+    const float b_cam[3] = { V[2], V[6], V[10] };
+
+    /* Recover exact camera world position: eye = -R^T * t */
+    float eye[3];
+    for (int k = 0; k < 3; k++) {
+        eye[k] = -(V[k * 4 + 0] * V[12] + V[k * 4 + 1] * V[13] + V[k * 4 + 2] * V[14]);
+    }
+
+    /* Skip near-vertical singularities. */
+    const float b_horiz = hypotf(b_cam[0], b_cam[2]);
+    if (b_horiz < 0.05f) return;
+
+    /* Blend back vector's Y component toward horizontal by pitch_lock. */
+    float b_new[3] = { b_cam[0], b_cam[1] * (1.0f - pitch_lock), b_cam[2] };
+    const float bl = sqrtf(b_new[0] * b_new[0] + b_new[1] * b_new[1] + b_new[2] * b_new[2]);
+    if (bl < 1e-5f) return;
+    b_new[0] /= bl; b_new[1] /= bl; b_new[2] /= bl;
+
+    /* Fully roll-leveled basis from world up (0, 1, 0) and b_new:
+     * r_level = normalize(W_up x b_new) = normalize((b_new.z, 0, -b_new.x)) */
+    const float rl_len = hypotf(b_new[2], b_new[0]);
+    if (rl_len < 1e-5f) return;
+    const float r_lvl[3] = { b_new[2] / rl_len, 0.0f, -b_new[0] / rl_len };
+    /* u_lvl = b_new x r_lvl */
+    const float u_lvl[3] = {
+        b_new[1] * r_lvl[2] - b_new[2] * r_lvl[1],
+        b_new[2] * r_lvl[0] - b_new[0] * r_lvl[2],
+        b_new[0] * r_lvl[1] - b_new[1] * r_lvl[0]
+    };
+
+    /* Blend up vector between car up and horizon-level up. */
+    float u_mix[3] = {
+        u_cam[0] * (1.0f - roll_lock) + u_lvl[0] * roll_lock,
+        u_cam[1] * (1.0f - roll_lock) + u_lvl[1] * roll_lock,
+        u_cam[2] * (1.0f - roll_lock) + u_lvl[2] * roll_lock
+    };
+    /* r_out = normalize(u_mix x b_new) */
+    float r_out[3] = {
+        u_mix[1] * b_new[2] - u_mix[2] * b_new[1],
+        u_mix[2] * b_new[0] - u_mix[0] * b_new[2],
+        u_mix[0] * b_new[1] - u_mix[1] * b_new[0]
+    };
+    const float ro_len = sqrtf(r_out[0] * r_out[0] + r_out[1] * r_out[1] + r_out[2] * r_out[2]);
+    if (ro_len < 1e-5f) return;
+    r_out[0] /= ro_len; r_out[1] /= ro_len; r_out[2] /= ro_len;
+    /* Ensure right didn't flip against r_cam */
+    if (r_out[0] * r_cam[0] + r_out[1] * r_cam[1] + r_out[2] * r_cam[2] < 0.0f) {
+        r_out[0] = -r_out[0]; r_out[1] = -r_out[1]; r_out[2] = -r_out[2];
+    }
+    /* u_out = b_new x r_out */
+    const float u_out[3] = {
+        b_new[1] * r_out[2] - b_new[2] * r_out[1],
+        b_new[2] * r_out[0] - b_new[0] * r_out[2],
+        b_new[0] * r_out[1] - b_new[1] * r_out[0]
+    };
+
+    V[0] = r_out[0]; V[4] = r_out[1]; V[8]  = r_out[2];
+    V[1] = u_out[0]; V[5] = u_out[1]; V[9]  = u_out[2];
+    V[2] = b_new[0]; V[6] = b_new[1]; V[10] = b_new[2];
+    V[12] = -(r_out[0] * eye[0] + r_out[1] * eye[1] + r_out[2] * eye[2]);
+    V[13] = -(u_out[0] * eye[0] + u_out[1] * eye[1] + u_out[2] * eye[2]);
+    V[14] = -(b_new[0] * eye[0] + b_new[1] * eye[1] + b_new[2] * eye[2]);
+}
+
 /* Inject OpenXR asymmetric FOV tangents into a GT5 column-major perspective
  * projection matrix, preserving GT5's exact near/far depth entries (M[10], M[11], M[14]).
  * Returns false if the matrix is not a standard GT5 perspective projection. */
@@ -221,9 +298,10 @@ inline void vr_apply_view(const float V_base[16], const VrPose& rel_eye, float V
 bool s_enabled = false;
 bool s_proj_on = true;
 bool s_6dof_on = true;
-float s_world_scale = 1.0f;
-int s_recenter_vk = 0x75; /* VK_F6 */
-bool s_recenter_prev = false;
+bool s_auto_recenter = true;
+std::atomic<int> s_world_scale_pct{100};
+std::atomic<int> s_horizon_lock_pct{0};
+long s_was_in_race = 0;
 
 void (*s_orig_proj)(ppu_context*) = nullptr;
 void (*s_orig_view)(ppu_context*) = nullptr;
@@ -243,19 +321,6 @@ void wr32(uint32_t ea, uint32_t v) { v = __builtin_bswap32(v); memcpy(vm_base + 
 float rdf(uint32_t ea) { const uint32_t u = rd32(ea); float f; memcpy(&f, &u, 4); return f; }
 void wrf(uint32_t ea, float f) { uint32_t u; memcpy(&u, &f, 4); wr32(ea, u); }
 bool in_image(uint32_t ea, uint32_t n = 4) { return ea >= kImageLo && ea <= kImageHi - n; }
-
-int parse_vk(const char* s)
-{
-    if (!s || !s[0]) return 0x75; /* VK_F6 */
-    if ((s[0] == 'F' || s[0] == 'f') && s[1] >= '1' && s[1] <= '9') {
-        int n = atoi(s + 1);
-        if (n >= 1 && n <= 12) return 0x70 + (n - 1);
-    }
-    if (!_stricmp(s, "home")) return 0x24;
-    if (!_stricmp(s, "space")) return 0x20;
-    if (!_stricmp(s, "off") || !_stricmp(s, "none")) return 0;
-    return 0x75;
-}
 
 /* Sample or reuse the current stereo pair of OpenXR views. Eye 0 refreshes
  * from OpenXR and marks the views for xrEndFrame; eye 1 reuses the exact same
@@ -288,13 +353,15 @@ bool get_eye_view(int eye, VrPose* out_rel_pose, VrFov* out_fov)
         std::lock_guard<std::mutex> g(s_origin_lock);
         if (s_want_recenter.exchange(false, std::memory_order_acq_rel) || !s_origin.valid) {
             s_origin = vr_make_origin(raw_l, raw_r);
+            rsx_vr_set_quad_origin(s_origin.px, s_origin.py, s_origin.pz, s_origin.yaw);
             fprintf(stderr, "[VR] recentered origin: pos=(%.3f, %.3f, %.3f) yaw=%.1f deg\n",
                     s_origin.px, s_origin.py, s_origin.pz, s_origin.yaw * 57.2957795f);
         }
         orig = s_origin;
     }
+    const float wscale = (float)s_world_scale_pct.load(std::memory_order_relaxed) * 0.01f;
     const VrPose& raw = (eye == 0) ? raw_l : raw_r;
-    if (out_rel_pose) *out_rel_pose = vr_recenter_pose(raw, orig, s_world_scale);
+    if (out_rel_pose) *out_rel_pose = vr_recenter_pose(raw, orig, wscale);
     if (out_fov) {
         out_fov->angle_left  = fv.eye[eye].fov.angle_left;
         out_fov->angle_right = fv.eye[eye].fov.angle_right;
@@ -326,6 +393,10 @@ void proj_hook(ppu_context* ctx)
     const float eye_off = rdf(self_ea + 0x0Cu);
     const int eye = (eye_off < -1e-6f) ? 0 : (eye_off > 1e-6f) ? 1 : -1;
     if (eye < 0) return;
+
+    rsx_vr_note_stereo_frame();
+    /* On floating 16:9 cinema quad frames (menus / F1), keep GT5's 16:9 projection. */
+    if (rsx_vr_in_quad_mode()) return;
 
     VrFov fov;
     if (!get_eye_view(eye, nullptr, &fov)) return;
@@ -361,6 +432,9 @@ void view_hook(ppu_context* ctx)
     const int eye = (eye_off < -1e-6f) ? 0 : (eye_off > 1e-6f) ? 1 : -1;
     if (eye < 0) return;
 
+    rsx_vr_note_stereo_frame();
+    if (rsx_vr_in_quad_mode()) return;
+
     VrPose rel_eye;
     if (!get_eye_view(eye, &rel_eye, nullptr)) return;
 
@@ -369,6 +443,13 @@ void view_hook(ppu_context* ctx)
     /* Undo GT5's scalar 3DTV eye shift (0x008A46E4: M[3][0] -= eye_offset_x)
      * to recover the clean mono view matrix V_base. */
     V_base[12] += eye_off;
+
+    /* Optional cockpit horizon lock (levels roll and damps pitch bumps). */
+    const int hlock = s_horizon_lock_pct.load(std::memory_order_relaxed);
+    if (hlock > 0 && g_rsx_in_race) {
+        const float r = (float)hlock * 0.01f;
+        vr_apply_horizon_lock(V_base, r, 0.5f * r);
+    }
 
     vr_apply_view(V_base, rel_eye, V_out);
     for (int i = 0; i < 16; i++) wrf(out_ea + (uint32_t)(i * 4), V_out[i]);
@@ -429,13 +510,16 @@ void gt5p_vr_configure_env()
 
     if (const char* p = getenv("GT5P_VR_PROJ")) s_proj_on = (p[0] != '0');
     if (const char* d = getenv("GT5P_VR_6DOF")) s_6dof_on = (d[0] != '0');
+    if (const char* a = getenv("GT5P_VR_AUTO_RECENTER")) s_auto_recenter = (a[0] != '0');
     if (const char* w = getenv("GT5P_VR_WORLD_SCALE")) {
         float v = (float)atof(w);
-        if (v >= 0.25f && v <= 4.0f) s_world_scale = v;
+        /* Accept either multiplier (0.7..1.3) or percentage (70..130). */
+        int pct = (v > 5.0f) ? (int)(v + 0.5f) : (int)(v * 100.0f + 0.5f);
+        gt5p_vr_set_world_scale(pct);
     }
-    s_recenter_vk = parse_vk(getenv("GT5P_VR_RECENTER_KEY"));
-    printf("[VR] GT5P_VR=1 enabled (proj=%d 6dof=%d world_scale=%.2f recenter_vk=0x%X)\n",
-           (int)s_proj_on, (int)s_6dof_on, s_world_scale, s_recenter_vk);
+    if (const char* h = getenv("GT5P_VR_LOCK_HORIZON")) gt5p_vr_set_horizon_lock(atoi(h));
+    printf("[VR] GT5P_VR=1 enabled (proj=%d 6dof=%d world_scale=%d%% horizon_lock=%d%% auto_recenter=%d)\n",
+           (int)s_proj_on, (int)s_6dof_on, s_world_scale_pct.load(), s_horizon_lock_pct.load(), (int)s_auto_recenter);
 }
 
 void gt5p_vr_install()
@@ -462,6 +546,41 @@ void gt5p_vr_install()
 void gt5p_vr_recenter()
 {
     s_want_recenter.store(true, std::memory_order_release);
+    /* Also recenter immediately when in a floating 2D menu (where CameraParallaxAdapter
+     * isn't running) so pressing F6 in the menus snaps the floating cinema quad straight ahead. */
+    RsxVrFrameViews fv = {};
+    if (rsx_vr_get_views(&fv) && fv.valid) {
+        const VrPose raw_l = { fv.eye[0].pose.qx, fv.eye[0].pose.qy, fv.eye[0].pose.qz, fv.eye[0].pose.qw,
+                               fv.eye[0].pose.px, fv.eye[0].pose.py, fv.eye[0].pose.pz };
+        const VrPose raw_r = { fv.eye[1].pose.qx, fv.eye[1].pose.qy, fv.eye[1].pose.qz, fv.eye[1].pose.qw,
+                               fv.eye[1].pose.px, fv.eye[1].pose.py, fv.eye[1].pose.pz };
+        VrOrigin o = vr_make_origin(raw_l, raw_r);
+        {
+            std::lock_guard<std::mutex> g(s_origin_lock);
+            s_origin = o;
+            s_want_recenter.store(false, std::memory_order_release);
+        }
+        rsx_vr_set_quad_origin(o.px, o.py, o.pz, o.yaw);
+        fprintf(stderr, "[VR] recentered origin: pos=(%.3f, %.3f, %.3f) yaw=%.1f deg\n",
+                o.px, o.py, o.pz, o.yaw * 57.2957795f);
+    }
+}
+
+void gt5p_vr_set_menu_mode(int mode) { rsx_vr_set_menu_quad_mode(mode); }
+void gt5p_vr_set_mirror_mode(int mode) { rsx_vr_set_mirror_mode(mode); }
+
+void gt5p_vr_set_horizon_lock(int pct)
+{
+    if (pct < 0) pct = 0;
+    if (pct > 100) pct = 100;
+    s_horizon_lock_pct.store(pct, std::memory_order_relaxed);
+}
+
+void gt5p_vr_set_world_scale(int pct)
+{
+    if (pct < 70) pct = 70;
+    if (pct > 130) pct = 130;
+    s_world_scale_pct.store(pct, std::memory_order_relaxed);
 }
 
 void gt5p_vr_tick()
@@ -472,14 +591,14 @@ void gt5p_vr_tick()
     if (GT5P_VR_STEREO_FLAG && vm_base && vm_base[GT5P_VR_STEREO_FLAG] == 0) {
         vm_base[GT5P_VR_STEREO_FLAG] = 1;
     }
+    /* Auto-recenter seated origin whenever entering a race so the player starts
+     * squarely in the driver's seat. */
+    const long in_race = g_rsx_in_race;
+    if (s_auto_recenter && in_race && !s_was_in_race) {
+        gt5p_vr_recenter();
+    }
+    s_was_in_race = in_race;
     if (rsx_vr_take_recenter_request()) {
         gt5p_vr_recenter();
     }
-#ifdef _WIN32
-    if (s_recenter_vk) {
-        const bool down = (GetAsyncKeyState(s_recenter_vk) & 0x8000) != 0;
-        if (down && !s_recenter_prev) gt5p_vr_recenter();
-        s_recenter_prev = down;
-    }
-#endif
 }

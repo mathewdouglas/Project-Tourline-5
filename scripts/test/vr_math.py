@@ -122,6 +122,49 @@ int main() {
     VrPose rel_l_scaled = vr_recenter_pose(raw_l, orig, 1.5f);
     check(near(rel_l_scaled.px, -0.048f), "world_scale scales eye separation");
 
+    /* 6. Horizon lock test: car at world (10, 2, -5) rolled 30 deg on a banked oval, facing -Z */
+    const float roll = 30.0f * 3.14159265f / 180.0f;
+    const float cr = cosf(roll), sr = sinf(roll);
+    const float car_eye[3] = { 10.0f, 2.0f, -5.0f };
+    /* Camera basis: right = (cr, sr, 0), up = (-sr, cr, 0), back = (0, 0, 1) */
+    float V_bank[16] = {
+        cr, -sr, 0.0f, 0.0f,
+        sr,  cr, 0.0f, 0.0f,
+        0.0f, 0.0f, 1.0f, 0.0f,
+        -(cr*car_eye[0] + sr*car_eye[1]),
+        -(-sr*car_eye[0] + cr*car_eye[1]),
+        -car_eye[2],
+        1.0f
+    };
+    float V_zero[16]; memcpy(V_zero, V_bank, sizeof V_bank);
+    vr_apply_horizon_lock(V_zero, 0.0f, 0.0f);
+    for (int i = 0; i < 16; i++) check(near(V_zero[i], V_bank[i], 1e-6f), "horizon lock 0% is exact identity");
+
+    float V_lvl[16]; memcpy(V_lvl, V_bank, sizeof V_bank);
+    vr_apply_horizon_lock(V_lvl, 1.0f, 0.5f);
+    /* Up row (V[1], V[5], V[9]) must be exact world up (0, 1, 0), right row (1, 0, 0) */
+    check(near(V_lvl[0], 1.0f) && near(V_lvl[4], 0.0f) && near(V_lvl[8], 0.0f), "100% roll lock levels right axis");
+    check(near(V_lvl[1], 0.0f) && near(V_lvl[5], 1.0f) && near(V_lvl[9], 0.0f), "100% roll lock levels up axis");
+    /* Exact driver's seat world position (10, 2, -5) must still map to view origin (0, 0, 0) */
+    float seat_w[4] = { car_eye[0], car_eye[1], car_eye[2], 1.0f };
+    mat4_mul_vec(V_lvl, seat_w, eye_pt);
+    check(near(eye_pt[0], 0.0f) && near(eye_pt[1], 0.0f) && near(eye_pt[2], 0.0f),
+          "horizon lock preserves exact driver's seat world position");
+
+    /* 7. Horizon lock pitch damping: car pitched 20 deg nose-up facing -Z -> 50% pitch lock halves back.y */
+    const float pitch = 20.0f * 3.14159265f / 180.0f;
+    const float cp = cosf(pitch), sp = sinf(pitch);
+    /* Camera pitched +20 deg nose-up: forward = (0, sp, -cp), back = (0, -sp, cp), up = (0, cp, sp), right = (1, 0, 0) */
+    float V_hill[16] = {
+        1.0f, 0.0f, 0.0f, 0.0f,
+        0.0f, cp,  -sp,   0.0f,
+        0.0f, sp,   cp,   0.0f,
+        0.0f, 0.0f, 0.0f, 1.0f
+    };
+    vr_apply_horizon_lock(V_hill, 1.0f, 0.5f);
+    check(fabsf(V_hill[6]) < fabsf(sp) && fabsf(V_hill[6]) > 0.1f, "50% pitch lock damps hill pitch without zeroing it");
+    check(near(V_hill[0], 1.0f) && near(V_hill[4], 0.0f) && near(V_hill[8], 0.0f), "pitch damping keeps right axis level");
+
     if (fails) {
         fprintf(stderr, "vr_math: %d failure(s)\n", fails);
         return 1;

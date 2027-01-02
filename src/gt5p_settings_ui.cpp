@@ -80,6 +80,7 @@ void gt5p_key_toast(const char* msg);  /* gt5p_shaderbusy.cpp */
 #include "gt5p_glyphs.h"
 #include "gt5p_keymap.h"
 #include "gt5p_hud.h"
+#include "gt5p_vr.h"
 #include "gt5p_hud_text.h"
 #include "gt5p_garage_repair.h"
 #include "gt5p_lod.h"
@@ -188,6 +189,8 @@ volatile LONG s_ra_key = -1;
 volatile LONG s_ra_pad = -1;
 volatile LONG s_pic_key = -1;
 volatile LONG s_pic_pad = -1;
+volatile LONG s_vr_recenter_key = -1;
+volatile LONG s_vr_recenter_pad = -1;
 
 /* CELL_PAD_CTRL_* (cellPad.h) */
 const uint32_t kSelect = 1u << 0, kStart = 1u << 3, kUp = 1u << 4, kRight = 1u << 5, kDown = 1u << 6, kLeft = 1u << 7,
@@ -629,6 +632,40 @@ const std::vector<Item>& items()
           [](const UiSettings& s) { return s.hdr_peak; },
           [](UiSettings& s, int v) { s.hdr_peak = v; },
           [](int v) { rsx_d3d12_set_hdr_levels(-1, v); } },
+        { L"VR", L"VR mode (OpenXR)",
+          L"Play in stereoscopic 6DoF VR using your OpenXR headset (SteamVR, Quest Link, PSVR2, Virtual Desktop). GT5 02.11 first. Takes effect after a restart.",
+          "GT5P_VR", kOnOff,
+          [](const UiSettings& s) { return s.vr ? 1 : 0; },
+          [](UiSettings& s, int v) { s.vr = v != 0; }, nullptr },
+        { L"VR", L"VR resolution scale",
+          L"Per-eye render resolution as a percentage of your headset's recommended size. Lower helps frame rate; higher sharpens the cockpit. Takes effect after a restart.",
+          "GT5P_VR_SCALE", { {60, L"60%"}, {75, L"75%"}, {85, L"85%"}, {100, L"100%"}, {115, L"115%"}, {130, L"130%"} },
+          [](const UiSettings& s) { return s.vr_scale; },
+          [](UiSettings& s, int v) { s.vr_scale = v; }, nullptr },
+        { L"VR", L"VR menus",
+          L"Floating screen displays menus and the F1 page on a comfortable virtual cinema screen in front of you and switches to full 3D VR in races. Applies live.",
+          "GT5P_VR_MENU_QUAD", { {1, L"Floating screen"}, {2, L"Floating (2D only)"}, {0, L"Stereo 3D"} },
+          [](const UiSettings& s) { return s.vr_menu_mode; },
+          [](UiSettings& s, int v) { s.vr_menu_mode = v; },
+          [](int v) { gt5p_vr_set_menu_mode(v); } },
+        { L"VR", L"VR desktop mirror",
+          L"What the PC window shows while you are in VR. Off saves a little GPU work. Applies live.",
+          "GT5P_VR_MIRROR", { {0, L"Left eye"}, {1, L"Right eye"}, {2, L"Top and bottom"}, {3, L"Off"} },
+          [](const UiSettings& s) { return s.vr_mirror; },
+          [](UiSettings& s, int v) { s.vr_mirror = v; },
+          [](int v) { gt5p_vr_set_mirror_mode(v); } },
+        { L"VR", L"VR horizon lock",
+          L"Levels the cockpit view against car roll and softens bumpy pitch for VR comfort on banked or rough tracks. Applies live.",
+          "GT5P_VR_LOCK_HORIZON", { {0, L"Off"}, {25, L"25%"}, {50, L"50%"}, {75, L"75%"}, {100, L"100%"} },
+          [](const UiSettings& s) { return s.vr_horizon_lock; },
+          [](UiSettings& s, int v) { s.vr_horizon_lock = v; },
+          [](int v) { gt5p_vr_set_horizon_lock(v); } },
+        { L"VR", L"VR world scale",
+          L"Adjusts the apparent size of the cockpit and car around you. 100% uses real-world 1:1 metres. Applies live.",
+          "GT5P_VR_WORLD_SCALE", { {80, L"80%"}, {90, L"90%"}, {95, L"95%"}, {100, L"100%"}, {105, L"105%"}, {110, L"110%"}, {120, L"120%"} },
+          [](const UiSettings& s) { return s.vr_world_scale; },
+          [](UiSettings& s, int v) { s.vr_world_scale = v; },
+          [](int v) { gt5p_vr_set_world_scale(v); } },
         { L"SHADERS", L"Shader cache",
           L"Keep compiled shaders in the shadercache folder, so a screen seen before does not "
           L"stutter while they are rebuilt.",
@@ -851,6 +888,18 @@ const std::vector<Item>& items()
           [](const UiSettings& s) { return s.picture_pad; },
           [](UiSettings& s, int v) { s.picture_pad = v; },
           [](int v) { InterlockedExchange(&s_pic_pad, v); } },
+        { L"HOTKEYS", L"VR recenter (keyboard)",
+          L"Keyboard key that recenters your seated VR view straight ahead in the cockpit and menus. Default F6. Applies live.",
+          "GT5P_VR_RECENTER_KEY", { {VK_F6, L"F6"}, {VK_F5, L"F5"}, {VK_F8, L"F8"}, {VK_HOME, L"Home"}, {0, L"Off"} },
+          [](const UiSettings& s) { return s.vr_recenter_key; },
+          [](UiSettings& s, int v) { s.vr_recenter_key = v; },
+          [](int v) { InterlockedExchange(&s_vr_recenter_key, v); } },
+        { L"HOTKEYS", L"VR recenter (controller)",
+          L"Controller buttons that recenter your seated VR view while driving or in menus. Applies live.",
+          "GT5P_VR_RECENTER_PAD", kPadHotkeys,
+          [](const UiSettings& s) { return s.vr_recenter_pad; },
+          [](UiSettings& s, int v) { s.vr_recenter_pad = v; },
+          [](int v) { InterlockedExchange(&s_vr_recenter_pad, v); } },
         { L"WHEEL", L"Steering wheel",
           L"A steering wheel (Logitech, Thrustmaster, Fanatec and others) is shown to the game as a "
           L"Logitech G27, with force feedback. Plug it in before starting; a controller or the keyboard "
@@ -3241,11 +3290,14 @@ void hotkeys_poll(bool game_fg, uint32_t pad, uint32_t pad_down)
     if (s_ra_pad < 0) InterlockedExchange(&s_ra_pad, gt5p_settings().ra_menu_pad);
     if (s_pic_key < 0) InterlockedExchange(&s_pic_key, gt5p_settings().picture_key);
     if (s_pic_pad < 0) InterlockedExchange(&s_pic_pad, gt5p_settings().picture_pad);
+    if (s_vr_recenter_key < 0) InterlockedExchange(&s_vr_recenter_key, gt5p_settings().vr_recenter_key);
+    if (s_vr_recenter_pad < 0) InterlockedExchange(&s_vr_recenter_pad, gt5p_settings().vr_recenter_pad);
     g_pad_chords[0] = (unsigned)(s_speed_pad > 0 ? s_speed_pad : 0);
     g_pad_chords[1] = (unsigned)(s_ai_pad > 0 ? s_ai_pad : 0);
     g_pad_chords[2] = (unsigned)(s_rt_pad > 0 ? s_rt_pad : 0);
     g_pad_chords[3] = (unsigned)(s_pic_pad > 0 ? s_pic_pad : 0);
     g_pad_chords[4] = (unsigned)(s_ra_pad > 0 ? s_ra_pad : 0);
+    g_pad_chords[5] = (unsigned)(s_vr_recenter_pad > 0 ? s_vr_recenter_pad : 0);
     /* GT5P_PAD_HOTKEYS_ANYWHERE=1 (tests): the controller's work without the focus, as its presses do. */
     static int anywhere = -1;
     if (anywhere < 0) { const char* e = getenv("GT5P_PAD_HOTKEYS_ANYWHERE"); anywhere = e && e[0] == '1'; }
@@ -3254,6 +3306,13 @@ void hotkeys_poll(bool game_fg, uint32_t pad, uint32_t pad_down)
 
     static int pic_was = 0;
     if (hotkey_pressed(&s_pic_key, &s_pic_pad, &pic_was, ok, pad, pad_down)) gt5p_picture_take();
+
+    /* VR seated view recenter (gt5p_vr.cpp). Works in races and menus. */
+    static int vr_rec_was = 0;
+    if (gt5p_vr_enabled() && hotkey_pressed(&s_vr_recenter_key, &s_vr_recenter_pad, &vr_rec_was, ok, pad, pad_down)) {
+        gt5p_vr_recenter();
+        gt5p_key_toast("VR view recentered");
+    }
 
     /* The game's adjustments menu (gt5p_ra.cpp). */
     static int ra_was = 0;

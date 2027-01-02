@@ -1867,7 +1867,7 @@ struct SafeMode {
     explicit SafeMode(bool on) {
         if (!on) return;
         fwprintf(stderr, L"[launcher] safe mode: no mods, ray tracing, upscaling or Frame Generation\n");
-        for (const auto& [key, value] : {std::pair{L"PS3_FS_OVERLAY", L""}, {L"GT5P_MOD_ACTIVE", L"0"}, {L"RSX_RT", L"0"}, {L"RSX_FG", L"0"}, {L"RSX_AA", L"off"}}) {
+        for (const auto& [key, value] : {std::pair{L"PS3_FS_OVERLAY", L""}, {L"GT5P_MOD_ACTIVE", L"0"}, {L"RSX_RT", L"0"}, {L"RSX_FG", L"0"}, {L"RSX_AA", L"off"}, {L"GT5P_VR", L"0"}}) {
             before.push_back({key, env(key)}); SetEnvironmentVariableW(key, *value ? value : nullptr);
         }
     }
@@ -2055,7 +2055,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
         struct Arguments { LPWSTR* value; ~Arguments() { LocalFree(value); } } arguments{argv};
         for (int i = 1; i < argc; ++i) {
             const std::wstring arg = argv[i];
-            if (arg == L"--play" || arg == L"--direct" || arg == L"--launcher" || arg.rfind(L"--target=", 0) == 0) self_update::arguments += L" " + arg;
+            if (arg == L"--play" || arg == L"--direct" || arg == L"--launcher" || arg == L"--vr" || arg == L"--no-vr" || arg.rfind(L"--target=", 0) == 0) self_update::arguments += L" " + arg;
             if (arg.rfind(L"--target=",0)==0) { target=find_target(arg.substr(9)); explicit_target=true; }
             else if (arg.rfind(L"--updates=",0)==0) {
                 if(arg.size()==10) fail(L"The update packages input is empty.");
@@ -2073,6 +2073,8 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
             else if (arg == L"--check-updates") check_updates = true;
             else if (arg == L"--play" || arg == L"--direct") straight = true;
             else if (arg == L"--launcher") launcher = true;
+            else if (arg == L"--vr") setenv(L"GT5P_VR", L"1");
+            else if (arg == L"--no-vr") setenv(L"GT5P_VR", L"0");
             else if (arg.rfind(L"--after-update=", 0) == 0) updated_by = wcstoul(arg.c_str() + 15, nullptr, 10);   // from updater.h
             else if (arg == L"--mods") mods_ui = true;
             else if (arg == L"--install-mod" && i+1 < argc) mod_zip = fs::absolute(argv[++i]);
