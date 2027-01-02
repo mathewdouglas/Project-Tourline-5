@@ -15,6 +15,7 @@
 ![Windows x64](https://img.shields.io/badge/platform-Windows%20x64-0078D6)
 ![Linux x86_64](https://img.shields.io/badge/platform-Linux%20x86__64-E95420)
 ![Direct3D 12](https://img.shields.io/badge/graphics-Direct3D%2012-555)
+[![Ko-fi](https://img.shields.io/badge/Ko--fi-Support-FF5E5B?logo=ko-fi&logoColor=white)](https://ko-fi.com/mdoug)
 
 **[Getting started](#getting-started)** · **[Linux](#on-linux)** · **[In-game settings (F1)](#in-game-settings-f1)** · **[Known issues](#known-issues)** · **[Roadmap](ROADMAP.md)** · **[Progress](docs/progress-gt5.md)**
 
