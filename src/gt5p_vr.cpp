@@ -48,6 +48,12 @@
 #define GT5P_VR_DRIVER_DRAW_OPD 0u
 #define GT5P_VR_DRIVER_DRAW 0u
 #endif
+#ifndef GT5P_VR_DRIVER_SLOT
+#define GT5P_VR_DRIVER_SLOT 0u
+#endif
+#ifndef GT5P_VR_DRIVER_ENABLE_OFF
+#define GT5P_VR_DRIVER_ENABLE_OFF 0u
+#endif
 
 extern "C" {
 typedef struct { uint64_t addr; void (*func)(ppu_context*); const char* name; } gt5p_vr_entry;
@@ -66,7 +72,8 @@ constexpr char kTypeName[] = "N8PDIScene21CameraParallaxAdapterE";
 constexpr char kDriverTypeName[] = "N8GTRender18CarDriverRenderObjE";
 constexpr int kSlotProj = 2;
 constexpr int kSlotView = 3;
-constexpr int kSlotDriverDraw = 7;
+constexpr uint32_t kSlotDriverDraw = GT5P_VR_DRIVER_SLOT;
+constexpr uint32_t kDriverEnableOff = GT5P_VR_DRIVER_ENABLE_OFF;
 
 /* ---- VR camera math (scripts/test/vr_math.py builds this part on its own) ---- */
 /* [vr-math] */
@@ -249,6 +256,21 @@ inline void vr_apply_horizon_lock(float V[16], float roll_lock, float pitch_lock
     V[14] = -(b_new[0] * eye[0] + b_new[1] * eye[1] + b_new[2] * eye[2]);
 }
 
+/* Undo an in-place head yaw rotation applied earlier to CameraOnboard's world
+ * matrix (turn_head(eye, +yaw)) on the resulting column-major view matrix V.
+ * Left-multiplies V by RotY(+yaw), restoring the exact pre-turn view matrix. */
+inline void vr_unrotate_yaw(float V[16], float yaw)
+{
+    if (fabsf(yaw) <= 1e-6f) return;
+    const float c = cosf(yaw), s = sinf(yaw);
+    for (int col = 0; col < 4; col++) {
+        const float v0 = V[col * 4 + 0];
+        const float v2 = V[col * 4 + 2];
+        V[col * 4 + 0] =  c * v0 + s * v2;
+        V[col * 4 + 2] = -s * v0 + c * v2;
+    }
+}
+
 /* Inject OpenXR asymmetric FOV tangents into a GT5 column-major perspective
  * projection matrix, preserving GT5's exact near/far depth entries (M[10], M[11], M[14]).
  * Returns false if the matrix is not a standard GT5 perspective projection. */
@@ -304,9 +326,11 @@ bool s_enabled = false;
 bool s_proj_on = true;
 bool s_6dof_on = true;
 bool s_auto_recenter = true;
+bool s_cull_head_on = false;
 std::atomic<int> s_world_scale_pct{100};
 std::atomic<int> s_horizon_lock_pct{0};
 std::atomic<int> s_cockpit_driver{0}; /* 0=as the game, 1=hide driver, 2=hide helmet */
+std::atomic<float> s_cull_yaw_applied{0.0f};
 long s_was_in_race = 0;
 
 void (*s_orig_proj)(ppu_context*) = nullptr;
@@ -451,6 +475,13 @@ void view_hook(ppu_context* ctx)
      * to recover the clean mono view matrix V_base. */
     V_base[12] += eye_off;
 
+    /* If GT5P_VR_CULL_HEAD=1 pre-rotated CameraOnboard for SPU frustum culling,
+     * undo that exact yaw before horizon lock and 6DoF view composition. */
+    if (s_cull_head_on && g_rsx_in_race) {
+        const float cyaw = s_cull_yaw_applied.load(std::memory_order_relaxed);
+        if (fabsf(cyaw) > 1e-6f) vr_unrotate_yaw(V_base, cyaw);
+    }
+
     /* Optional cockpit horizon lock (levels roll and damps pitch bumps). */
     const int hlock = s_horizon_lock_pct.load(std::memory_order_relaxed);
     if (hlock > 0 && g_rsx_in_race) {
@@ -481,10 +512,10 @@ void driver_draw_hook(ppu_context* ctx)
         if (mode == 1) {
             return; /* skip drawing player cockpit driver completely */
         }
-        if (mode == 2) {
-            const uint32_t sub = rd32(obj + 0x5908u);
+        if (mode == 2 && kDriverEnableOff) {
+            const uint32_t sub = rd32(obj + kDriverEnableOff + 8u);
             if (sub < 2u) {
-                const uint32_t flag_ea = obj + 0x5900u + sub;
+                const uint32_t flag_ea = obj + kDriverEnableOff + sub;
                 const uint8_t prev = vm_base[flag_ea];
                 vm_base[flag_ea] = 0;
                 s_orig_driver_draw(ctx);
@@ -502,7 +533,7 @@ const char* verify_driver_target()
 {
     const uint32_t vt = GT5P_VR_DRIVER_VTABLE;
     const uint32_t opd = GT5P_VR_DRIVER_DRAW_OPD, fn = GT5P_VR_DRIVER_DRAW;
-    if (!vt || !opd || !fn) return "not measured for this executable";
+    if (!vt || !opd || !fn || !kSlotDriverDraw) return "not measured for this executable";
     if (!vm_base) return "guest memory not mapped";
     if (!in_image(vt, 8 + (kSlotDriverDraw + 1) * 4) || !in_image(opd, 8))
         return "an address is outside the executable";
@@ -572,6 +603,7 @@ void gt5p_vr_configure_env()
     if (const char* p = getenv("GT5P_VR_PROJ")) s_proj_on = (p[0] != '0');
     if (const char* d = getenv("GT5P_VR_6DOF")) s_6dof_on = (d[0] != '0');
     if (const char* a = getenv("GT5P_VR_AUTO_RECENTER")) s_auto_recenter = (a[0] != '0');
+    if (const char* ch = getenv("GT5P_VR_CULL_HEAD")) s_cull_head_on = (ch[0] && ch[0] != '0');
     if (const char* w = getenv("GT5P_VR_WORLD_SCALE")) {
         float v = (float)atof(w);
         /* Accept either multiplier (0.7..1.3) or percentage (70..130). */
@@ -580,9 +612,28 @@ void gt5p_vr_configure_env()
     }
     if (const char* h = getenv("GT5P_VR_LOCK_HORIZON")) gt5p_vr_set_horizon_lock(atoi(h));
     if (const char* cd = getenv("GT5P_VR_COCKPIT_DRIVER")) gt5p_vr_set_cockpit_driver(atoi(cd));
-    printf("[VR] GT5P_VR=1 enabled (proj=%d 6dof=%d world_scale=%d%% horizon_lock=%d%% cockpit_driver=%d auto_recenter=%d)\n",
+    printf("[VR] GT5P_VR=1 enabled (proj=%d 6dof=%d world_scale=%d%% horizon_lock=%d%% cockpit_driver=%d cull_head=%d auto_recenter=%d)\n",
            (int)s_proj_on, (int)s_6dof_on, s_world_scale_pct.load(), s_horizon_lock_pct.load(),
-           s_cockpit_driver.load(), (int)s_auto_recenter);
+           s_cockpit_driver.load(), (int)s_cull_head_on, (int)s_auto_recenter);
+}
+
+void ensure_stereo_bss_active()
+{
+    if (!GT5P_VR_STEREO_FLAG || !vm_base) return;
+    /* Keep GT5's runtime BSS stereo struct active even on a save file that has
+     * never enabled 3DTV (save-data copy is separate, so user saves stay untouched).
+     * +0x00 = enable byte, +0x08 = parallax (default 0.03), +0x40 = computed
+     * half-IPD (default 0.015) which GT5 zeros whenever 3DTV is off. A non-zero
+     * +0x40 guarantees CameraParallaxAdapter +0x0C is strictly -/+ for L/R eyes. */
+    if (vm_base[GT5P_VR_STEREO_FLAG] == 0) {
+        vm_base[GT5P_VR_STEREO_FLAG] = 1;
+    }
+    if (fabsf(rdf(GT5P_VR_STEREO_FLAG + 0x08u)) < 1e-4f) {
+        wrf(GT5P_VR_STEREO_FLAG + 0x08u, 0.03f);
+    }
+    if (fabsf(rdf(GT5P_VR_STEREO_FLAG + 0x40u)) < 1e-4f) {
+        wrf(GT5P_VR_STEREO_FLAG + 0x40u, 0.015f);
+    }
 }
 
 void gt5p_vr_install()
@@ -590,8 +641,8 @@ void gt5p_vr_install()
     if (!s_enabled) return;
 
     if (GT5P_VR_STEREO_FLAG && vm_base) {
-        vm_base[GT5P_VR_STEREO_FLAG] = 1;
-        printf("[VR] enabled runtime 3DTV stereo flag at 0x%08X (save file untouched)\n", GT5P_VR_STEREO_FLAG);
+        ensure_stereo_bss_active();
+        printf("[VR] enabled runtime 3DTV stereo struct at 0x%08X (save file untouched)\n", GT5P_VR_STEREO_FLAG);
     }
 
     if (const char* why = verify_target()) {
@@ -610,7 +661,8 @@ void gt5p_vr_install()
     } else {
         ppu_register_function(GT5P_VR_DRIVER_DRAW_OPD, driver_draw_hook);
         wr32(GT5P_VR_DRIVER_DRAW_OPD, GT5P_VR_DRIVER_DRAW_OPD);
-        printf("[VR] hooked GTRender::CarDriverRenderObj::slot7 (0x%08X)\n", GT5P_VR_DRIVER_DRAW);
+        printf("[VR] hooked GTRender::CarDriverRenderObj::slot%u (0x%08X, enable=+0x%X)\n",
+               kSlotDriverDraw, GT5P_VR_DRIVER_DRAW, kDriverEnableOff);
     }
 }
 
@@ -661,17 +713,46 @@ void gt5p_vr_set_cockpit_driver(int mode)
     s_cockpit_driver.store(mode, std::memory_order_relaxed);
 }
 
+bool gt5p_vr_cull_head_enabled() { return s_enabled && s_cull_head_on; }
+
+float gt5p_vr_cull_yaw()
+{
+    if (!s_enabled || !s_cull_head_on || !rsx_vr_active() || rsx_vr_in_quad_mode() || !g_rsx_in_race) return 0.0f;
+    RsxVrFrameViews fv = {};
+    if (!rsx_vr_get_views(&fv) || !fv.valid) return 0.0f;
+    VrOrigin orig;
+    {
+        std::lock_guard<std::mutex> g(s_origin_lock);
+        if (!s_origin.valid) return 0.0f;
+        orig = s_origin;
+    }
+    const VrPose raw_l = { fv.eye[0].pose.qx, fv.eye[0].pose.qy, fv.eye[0].pose.qz, fv.eye[0].pose.qw,
+                           fv.eye[0].pose.px, fv.eye[0].pose.py, fv.eye[0].pose.pz };
+    const VrPose raw_r = { fv.eye[1].pose.qx, fv.eye[1].pose.qy, fv.eye[1].pose.qz, fv.eye[1].pose.qw,
+                           fv.eye[1].pose.px, fv.eye[1].pose.py, fv.eye[1].pose.pz };
+    const VrPose rel_l = vr_recenter_pose(raw_l, orig, 1.0f);
+    const VrPose rel_r = vr_recenter_pose(raw_r, orig, 1.0f);
+    float rl[9], rr[9];
+    vr_quat_to_mat3(rel_l.qx, rel_l.qy, rel_l.qz, rel_l.qw, rl);
+    vr_quat_to_mat3(rel_r.qx, rel_r.qy, rel_r.qz, rel_r.qw, rr);
+    const float fx = -0.5f * (rl[6] + rr[6]);
+    const float fz = -0.5f * (rl[8] + rr[8]);
+    return atan2f(-fx, -fz);
+}
+
+void gt5p_vr_note_cull_yaw(float yaw)
+{
+    s_cull_yaw_applied.store(yaw, std::memory_order_relaxed);
+}
+
 void gt5p_vr_tick()
 {
     if (!s_enabled) return;
-    /* Keep GT5's runtime BSS stereo byte on even after a save file loads
-     * (GT5's save-data copy is separate, so user saves are never altered). */
-    if (GT5P_VR_STEREO_FLAG && vm_base && vm_base[GT5P_VR_STEREO_FLAG] == 0) {
-        vm_base[GT5P_VR_STEREO_FLAG] = 1;
-    }
+    ensure_stereo_bss_active();
     /* Auto-recenter seated origin whenever entering a race so the player starts
      * squarely in the driver's seat. */
     const long in_race = g_rsx_in_race;
+    if (!in_race) s_cull_yaw_applied.store(0.0f, std::memory_order_relaxed);
     if (s_auto_recenter && in_race && !s_was_in_race) {
         gt5p_vr_recenter();
     }

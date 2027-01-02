@@ -18,3 +18,9 @@ void gt5p_vr_set_mirror_mode(int mode);   /* 0=left, 1=right, 2=both, 3=off */
 void gt5p_vr_set_horizon_lock(int pct);   /* 0..100 percent */
 void gt5p_vr_set_world_scale(int pct);    /* 70..130 percent */
 void gt5p_vr_set_cockpit_driver(int mode); /* 0=as the game, 1=hide driver, 2=hide helmet */
+
+/* Optional cockpit frustum-cull head yaw alignment (GT5P_VR_CULL_HEAD=1).
+ * Shared with gt5p_free_look.cpp's GTCamera::CameraOnboard::update hook. */
+bool  gt5p_vr_cull_head_enabled();
+float gt5p_vr_cull_yaw();
+void  gt5p_vr_note_cull_yaw(float yaw);

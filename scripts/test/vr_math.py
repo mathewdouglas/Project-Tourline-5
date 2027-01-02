@@ -182,6 +182,47 @@ int main() {
         check(near(ox, -P_asym[8]) && near(oy, -P_asym[9]), "hidden mesh optical axis matches asymmetric projection");
     }
 
+    /* 9. GT5P_VR_CULL_HEAD: CameraOnboard turn_head(+psi) -> view matrix -> vr_unrotate_yaw(+psi)
+     * recovers the EXACT original banked/pitched car view matrix (even at arbitrary world pos). */
+    {
+        /* Banked + pitched car at (12.5, 3.2, -48.7): construct orthonormal (r, u, b) */
+        const float bank2 = 0.25f, pitch2 = -0.15f;
+        const float r0[3] = { cosf(bank2), sinf(bank2), 0.0f };
+        const float u_tmp[3] = { -sinf(bank2), cosf(bank2), 0.0f };
+        const float b_tmp[3] = { 0.0f, 0.0f, 1.0f };
+        /* Pitch about r0 */
+        const float u0[3] = { u_tmp[0]*cosf(pitch2) + b_tmp[0]*sinf(pitch2),
+                              u_tmp[1]*cosf(pitch2) + b_tmp[1]*sinf(pitch2),
+                              u_tmp[2]*cosf(pitch2) + b_tmp[2]*sinf(pitch2) };
+        const float b0[3] = { -u_tmp[0]*sinf(pitch2) + b_tmp[0]*cosf(pitch2),
+                              -u_tmp[1]*sinf(pitch2) + b_tmp[1]*cosf(pitch2),
+                              -u_tmp[2]*sinf(pitch2) + b_tmp[2]*cosf(pitch2) };
+        const float p0[3] = { 12.5f, 3.2f, -48.7f };
+
+        /* Simulate CameraOnboard::turn_head(eye, +psi) rotating r0 and b0 about u0 by +psi:
+         * r1 = cos(psi)*r0 - sin(psi)*b0, b1 = sin(psi)*r0 + cos(psi)*b0, u1 = u0 */
+        const float psi = 1.42f; /* ~81 deg head turn left */
+        const float cp2 = cosf(psi), sp2 = sinf(psi);
+        float r1[3], b1[3];
+        for (int k = 0; k < 3; k++) {
+            r1[k] = cp2 * r0[k] - sp2 * b0[k];
+            b1[k] = sp2 * r0[k] + cp2 * b0[k];
+        }
+        auto make_view = [](const float r[3], const float u[3], const float b[3], const float p[3], float V[16]) {
+            V[0]=r[0]; V[4]=r[1]; V[8]=r[2];  V[12]=-(r[0]*p[0]+r[1]*p[1]+r[2]*p[2]);
+            V[1]=u[0]; V[5]=u[1]; V[9]=u[2];  V[13]=-(u[0]*p[0]+u[1]*p[1]+u[2]*p[2]);
+            V[2]=b[0]; V[6]=b[1]; V[10]=b[2]; V[14]=-(b[0]*p[0]+b[1]*p[1]+b[2]*p[2]);
+            V[3]=0.0f; V[7]=0.0f; V[11]=0.0f; V[15]=1.0f;
+        };
+        float V_orig[16], V_turned[16];
+        make_view(r0, u0, b0, p0, V_orig);
+        make_view(r1, u0, b1, p0, V_turned);
+        vr_unrotate_yaw(V_turned, psi);
+        for (int i = 0; i < 16; i++) {
+            check(near(V_turned[i], V_orig[i], 1e-4f), "vr_unrotate_yaw recovers exact pre-turn banked car view");
+        }
+    }
+
     if (fails) {
         fprintf(stderr, "vr_math: %d failure(s)\n", fails);
         return 1;

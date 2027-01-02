@@ -33,6 +33,7 @@
  * the vtable call lands in the wrapper registered under that address (as gt5p_cockpit_fov.cpp).
  * Addresses: free_look_* in config/targets.json, checked against guest memory first. */
 #include "ppu_context.h"
+#include "gt5p_vr.h"
 
 #include <atomic>
 #include <chrono>
@@ -234,6 +235,7 @@ std::atomic<CameraPostFn> s_ext_post{nullptr};
 bool s_want_freelook = false;
 bool s_want_external = false;
 bool s_want_seat = false;
+bool s_want_vr_cull = false;
 
 std::atomic_flag s_lock = ATOMIC_FLAG_INIT;   /* a split screen's two updates may come from two threads */
 std::atomic<bool> s_active{false};            /* turned, or a copy still holds a turned eye */
@@ -289,7 +291,7 @@ void put(uint32_t st, const float m[16], uint32_t raw[16])
     }
 }
 
-void turn_copy(uint32_t st)
+void turn_copy(uint32_t st, double vr_yaw, double& vr_applied_out)
 {
     Copy* c = nullptr;
     for (Copy& x : s_copy) if (x.st == st) c = &x;
@@ -315,12 +317,25 @@ void turn_copy(uint32_t st)
     c->turned = false;
     const int kind = mount_kind((int32_t)rd32(st + kStateMount));
     const Seat seat = kind == kKindCockpit ? seat_now() : Seat{};
-    const bool ok = seat.any() ? sit(eye, seat, s_yaw, out)
-                               : s_yaw != 0.0 && kind >= 0 && (kind == kKindChase ? turn_about(eye, car, s_yaw, out) : turn_head(eye, s_yaw, out));
+    const double use_vr = (vr_yaw != 0.0 && kind >= 0 && kind != kKindChase) ? vr_yaw : 0.0;
+    bool ok = false;
+    if (seat.any()) {
+        float tmp[16];
+        ok = sit(eye, seat, s_yaw, tmp);
+        if (ok) {
+            if (use_vr != 0.0) ok = turn_head(tmp, use_vr, out);
+            else memcpy(out, tmp, sizeof out);
+        }
+    } else if (kind >= 0 && kind == kKindChase) {
+        ok = s_yaw != 0.0 && turn_about(eye, car, s_yaw, out);
+    } else if (kind >= 0 && (s_yaw != 0.0 || use_vr != 0.0)) {
+        ok = turn_head(eye, s_yaw + use_vr, out);
+    }
     if (!ok) {
         if (stale) put(st, eye, nullptr);
         return;
     }
+    if (use_vr != 0.0) vr_applied_out = use_vr;
     put(st, out, c->written);
     memcpy(c->game, eye, sizeof eye);
     memcpy(c->car, car, sizeof car);
@@ -352,12 +367,16 @@ void update_hook(ppu_context* ctx)
     }
     if (post) post(self, ext_state);
     if (self < kImageLo || self >= 0xF0000000u - 0x4000u) return;
-    if (!s_mode.load(std::memory_order_relaxed) && !s_active.load(std::memory_order_relaxed) && !seat_moved()) return;
+    const bool vr_cull = gt5p_vr_cull_head_enabled();
+    if (!s_mode.load(std::memory_order_relaxed) && !s_active.load(std::memory_order_relaxed) && !seat_moved() && !vr_cull) return;
     while (s_lock.test_and_set(std::memory_order_acquire)) {}
     step();
-    turn_copy(self + kCopy[0]);
-    turn_copy(self + kCopy[1]);
-    bool any = s_yaw != 0.0;
+    const double vr_yaw = vr_cull ? (double)gt5p_vr_cull_yaw() : 0.0;
+    double vr_applied = 0.0;
+    turn_copy(self + kCopy[0], vr_yaw, vr_applied);
+    turn_copy(self + kCopy[1], vr_yaw, vr_applied);
+    if (vr_cull) gt5p_vr_note_cull_yaw((float)vr_applied);
+    bool any = s_yaw != 0.0 || vr_applied != 0.0;
     for (const Copy& c : s_copy) any = any || c.turned;
     s_active.store(any, std::memory_order_relaxed);
     s_lock.clear(std::memory_order_release);
@@ -409,7 +428,7 @@ void gt5p_free_look_need_camera(bool want)
     if (!s_found) return;
     std::lock_guard<std::mutex> g(s_opd_lock);
     s_want_external = want;
-    if ((s_want_freelook || s_want_external || s_want_seat) && !s_wrapped) {
+    if ((s_want_freelook || s_want_external || s_want_seat || s_want_vr_cull) && !s_wrapped) {
         wr32(GT5P_FREE_LOOK_UPDATE_OPD, GT5P_FREE_LOOK_UPDATE_OPD);
         s_wrapped = true;
     }
@@ -422,7 +441,7 @@ void gt5p_free_look_set(int mode)
     {
         std::lock_guard<std::mutex> g(s_opd_lock);
         s_want_freelook = (mode != 0);
-        if ((s_want_freelook || s_want_external || s_want_seat) && !s_wrapped) {
+        if ((s_want_freelook || s_want_external || s_want_seat || s_want_vr_cull) && !s_wrapped) {
             wr32(GT5P_FREE_LOOK_UPDATE_OPD, GT5P_FREE_LOOK_UPDATE_OPD);
             s_wrapped = true;
         }
@@ -463,6 +482,15 @@ void gt5p_free_look_install()
     static const char* const kSeatEnv[kSeatParts] = {"GT5P_SEAT_HEIGHT", "GT5P_SEAT_FORWARD", "GT5P_SEAT_SIDE", "GT5P_SEAT_TILT"};
     for (int i = 0; i < kSeatParts; i++)
         if (const char* v = getenv(kSeatEnv[i])) gt5p_seat_set(i, atoi(v));
+    if (gt5p_vr_cull_head_enabled()) {
+        std::lock_guard<std::mutex> g(s_opd_lock);
+        s_want_vr_cull = true;
+        if (!s_wrapped) {
+            wr32(GT5P_FREE_LOOK_UPDATE_OPD, GT5P_FREE_LOOK_UPDATE_OPD);
+            s_wrapped = true;
+        }
+        printf("[free-look] VR frustum-cull head yaw alignment active (GT5P_VR_CULL_HEAD=1)\n");
+    }
     if (seat_moved())
         printf("[free-look] driver's seat: %+d cm up, %+d cm forward, %+d cm right, %+d degrees up\n", s_seat[kSeatHeight].load(),
                s_seat[kSeatForward].load(), s_seat[kSeatSide].load(), s_seat[kSeatTilt].load());

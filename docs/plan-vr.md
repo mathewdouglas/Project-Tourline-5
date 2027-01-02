@@ -1,6 +1,6 @@
 # OpenXR VR Support for Project Tourline 5
 
-This document describes the architecture and implementation plan for native **OpenXR VR** support in Project Tourline 5, targeting **Gran Turismo 5 Update 02.11 (`BCUS98114-v211` / `gt5_211.exe`)** first, with `BCUS98114-v104` to follow once 02.11 is verified.
+This document describes the architecture and implementation plan for native **OpenXR VR** support in Project Tourline 5, supporting both **Gran Turismo 5 Update 02.11 (`BCUS98114-v211` / `gt5_211.exe`)** and **Update 01.04 (`BCUS98114-v104` / `gt5.exe`)** (with 02.11 live-tested first).
 
 All VR functionality is **strictly opt-in** (`GT5P_VR=0` / unset by default) so non-VR gameplay, builds, and release gates remain bit-identical when VR is disabled.
 
@@ -21,6 +21,20 @@ Static analysis of `BCUS98114-v211` (`EMAIN.ELF`) shows that Gran Turismo 5 alre
 | `CameraParallaxAdapter::getViewMatrix` | Slot 3: OPD `0x0175AF58` -> `0x008A4658` | Calls wrapped camera slot 3 (`+0x0C`), then subtracts `this->eye_offset_x` (`+0x0C`) from `M[3][0]` (`+0x30`). |
 | `makePerspective` | `0x00B34514` (constants `0x014B1378..0x014B1384`: `0.5, 1.0, -1.0, -2.0`) | Confirms GT5's exact projection matrix convention (see Section 2). |
 | `GTCamera::CameraOnboard::update` | vtable `0x016EADC8`, slot 29 OPD `0x017450E0` -> `0x004885CC` | Already hooked by `src/gt5p_free_look.cpp` (with `gt5p_free_look_chain_camera`). Provides cockpit mount detection (`kind == 1`) and car world transform. |
+| `GTRender::CarDriverRenderObj` | vtable `0x016D52E8`, slot 7 OPD `0x01733A08` -> `0x00277350` | Draws the driver body & helmet (enable flags `+0x5900`/`+0x5901`, sub-model indices `+0x5904`/`+0x5908`, cockpit mode `*(u32*)(this + 0x08) == 1`). |
+
+### Independently Verified `BCUS98114-v104` (`gt5.exe`) Addresses
+All addresses were located independently on the `01.04` `EMAIN.ELF` and disassembled to confirm identical logic (note that `CarDriverRenderObj` uses **slot 6** and offset **`+0x5800`** on `01.04`, vs slot 7 and `+0x5900` on `02.11`; both are parameterized via `vr_driver_slot` and `vr_driver_enable_off` in `config/targets.json`):
+
+| Key (`config/targets.json`) | `BCUS98114-v104` (`gt5.exe`) | `BCUS98114-v211` (`gt5_211.exe`) |
+| --- | --- | --- |
+| `vr_stereo_flag` | `0x01994CCC` (via `0x0016AEFC`, TOC `0x018E9B58`, checked at `0x00184F40..0x00184F7C`) | `0x017E2584` (via `0x0016C188`) |
+| `vr_parallax_vtable` | `0x018866D0` (`N8PDIScene21CameraParallaxAdapterE`) | `0x0170B548` |
+| `vr_parallax_proj_opd` -> `vr_parallax_proj` | `0x018D22D8` -> `0x009FC618` (slot 2) | `0x0175AF50` -> `0x008A44F4` (slot 2) |
+| `vr_parallax_view_opd` -> `vr_parallax_view` | `0x018D22E0` -> `0x009FC784` (slot 3) | `0x0175AF58` -> `0x008A4658` (slot 3) |
+| `vr_driver_vtable` | `0x018523C8` (`N8GTRender18CarDriverRenderObjE`) | `0x016D52E8` |
+| `vr_driver_slot` / `vr_driver_enable_off` | `6` / `0x5800` | `7` / `0x5900` |
+| `vr_driver_draw_opd` -> `vr_driver_draw` | `0x018AC778` -> `0x002CE5B8` | `0x01733A08` -> `0x00277350` |
 
 Because GT5 already executes a native two-eye render loop in mode `0x81`, VR does **not** require duplicating RSX draw commands or replaying the scene twice on the host. Instead, we let GT5 drive its own stereo loop while replacing its 3DTV camera math with OpenXR's 6DoF poses and asymmetric frustums, scaling the render targets to the headset's native eye resolution, and presenting both eyes directly to OpenXR D3D12 swapchains.
 
@@ -104,6 +118,7 @@ This automatically supports full 6DoF head rotation (yaw/pitch/roll), leaning/tr
 | `GT5P_VR_WORLD_SCALE` | `100` (%) | World-scale percentage (`70..130`, or float `0.7..1.3`) for head translation and IPD. Live in F1. |
 | `GT5P_VR_LOCK_HORIZON` | `0` (%) | Cockpit horizon lock comfort (`0..100`): levels car roll against world up and damps pitch bumps by half while preserving exact driver's seat position. Live in F1. |
 | `GT5P_VR_COCKPIT_DRIVER` | `0` | Player driver body in cockpit view (`GTRender::CarDriverRenderObj` hook, mode `1` only; AI drivers/mirrors/replays untouched): `0` as the game, `1` hide driver, `2` hide helmet sub-model. Live in F1. |
+| `GT5P_VR_CULL_HEAD` | `0` | Opt-in (`1`): rotates `GTCamera::CameraOnboard`'s non-chase eye copies by the player's recentered head yaw before GT5's SPU/PPU frustum culler runs, then undoes that exact yaw in `CameraParallaxAdapter::getViewMatrix` so 90° side-window head turns never get frustum-culled. |
 | `GT5P_VR_MENU_QUAD` | `1` | `1`: world-locked floating 16:9 `XrCompositionLayerQuad` cinema screen in menus/loading and full 3D stereo in races; `2`: floating quad for 2D menus only (stereo in 3D dealership/photo); `0`: native 3D stereo everywhere. F1 settings always float on a crisp quad while open. Live in F1. |
 | `GT5P_VR_MENU_DIST` / `_SIZE` | `2.0` / `2.2` m | Distance and width (16:9 height) of the floating cinema quad in front of the player's seated origin. |
 | `GT5P_VR_MIRROR_DIV` | `2` | Desktop mirror frame divider (`1..8`): mirrors every Nth VR frame (default `2` = half-rate desktop mirror, cutting DWM composition overhead while keeping full HMD cadence; `1` = every frame). |
