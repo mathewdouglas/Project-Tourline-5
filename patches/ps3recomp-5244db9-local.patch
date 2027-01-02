@@ -26076,10 +26076,10 @@ index 5aa7e27f..1e76ef3f 100644
  #define CELL_VIDEO_OUT_SCAN_MODE_INTERLACE   0
 diff --git a/libs/video/d3d12/callbacks.inc b/libs/video/d3d12/callbacks.inc
 new file mode 100644
-index 00000000..c7a7c570
+index 00000000..3aef2886
 --- /dev/null
 +++ b/libs/video/d3d12/callbacks.inc
-@@ -0,0 +1,3459 @@
+@@ -0,0 +1,3395 @@
 +/* Part of rsx_d3d12_backend.c: what the command walker calls: draws, clears, targets, vertices. */
 +
 +/* ---------------------------------------------------------------------------
@@ -26129,55 +26129,6 @@ index 00000000..c7a7c570
 +    return v;
 +}
 +
-+/* In 720p 3D Frame Packing VR (1280x1470), track which eye halves (bit 0 =
-+ * Left disp_y_off==0, bit 1 = Right disp_y_off!=0) have display draws in FR.
-+ * Keeping both eyes in one atomic batch prevents 60 Hz flips or Eye-0 clears
-+ * from slicing a 45 FPS stereo frame into alternating 1-eye black frames.
-+ * RSX_VR_COMPLETE_FRAME=0 restores the old per-draw flip/clear behavior. */
-+static int vr_complete_frame_on(void)
-+{
-+    static int on = -1;
-+    if (on < 0) { const char* e = getenv("RSX_VR_COMPLETE_FRAME"); on = !(e && e[0] == '0'); }
-+    return on && s_gh == 1470u && vr_is_active();
-+}
-+static int vr_batch_eye_mask(void)
-+{
-+    int mask = 0;
-+    const u32 n = FR->draw_count < MAX_DRAWS ? FR->draw_count : MAX_DRAWS;
-+    for (u32 i = 0; i < n; i++) {
-+        const D3D12DrawRecord* dr = &FR->draws[i];
-+        if (dr->is_clear || dr->readback || dr->zonly || dr->rt_off) continue;
-+        mask |= dr->disp_y_off ? 2 : 1;
-+        if (mask == 3) break;
-+    }
-+    return mask;
-+}
-+static double s_vr_half_t0 = 0.0;
-+/* Return 1 only when the current 1280x1470 batch contains BOTH Left and Right
-+ * eyes (emask == 3), hits the draw cap safety valve, or exceeds a 120 ms
-+ * wall-clock timeout (for genuinely single-eye early boot logos). Prevents
-+ * 60 Hz flips and mid-frame clears from slicing race or loading frames in half. */
-+static int vr_batch_ready_to_flush(void)
-+{
-+    if (FR->draw_count == 0u) {
-+        s_vr_half_t0 = 0.0;
-+        return (s_d3d.frame_count == 0u || s_ov_shown) ? 1 : 0;
-+    }
-+    const int emask = vr_batch_eye_mask();
-+    if (emask == 0) return 0;
-+    if (emask == 3 || s_ov_shown || FR->draw_count + 1024u >= s_draw_cap) {
-+        s_vr_half_t0 = 0.0;
-+        return 1;
-+    }
-+    const double now = perf_now();
-+    if (s_vr_half_t0 == 0.0) s_vr_half_t0 = now;
-+    if ((now - s_vr_half_t0) >= 0.120) {
-+        s_vr_half_t0 = 0.0;
-+        return 1;
-+    }
-+    return 0;
-+}
-+
 +static void d3d12_present(void* ud, u32 buffer_id)
 +{
 +    (void)ud;
@@ -26195,15 +26146,11 @@ index 00000000..c7a7c570
 +     * composite draw that targets the display presents the whole chain, in
 +     * order, in one command list. Empty batches still present (boot/idle). */
 +    int flip_has_display = (FR->draw_count == 0);
-+    if (vr_complete_frame_on()) {
-+        flip_has_display = vr_batch_ready_to_flush();
-+    } else {
-+        for (u32 _i = 0; _i < FR->draw_count && _i < MAX_DRAWS; _i++)
-+            if (!FR->draws[_i].is_clear && FR->draws[_i].rt_off == 0) {
-+                flip_has_display = 1;
-+                break;
-+            }
-+    }
++    for (u32 _i = 0; _i < FR->draw_count && _i < MAX_DRAWS; _i++)
++        if (!FR->draws[_i].is_clear && FR->draws[_i].rt_off == 0) {
++            flip_has_display = 1;
++            break;
++        }
 +
 +    if (s_d3d.initialized && flip_has_display)
 +        render_frame();
@@ -26236,15 +26183,6 @@ index 00000000..c7a7c570
 +            const int sel = (st->color_target == 2) ? 1 : 0;
 +            const int eye = cellGcmDisplayEyeInfo(st->surface_color_offset[sel],
 +                                                  st->surface_color_pitch[sel], NULL, NULL);
-+            if (vr_complete_frame_on() && !s_ov_shown) {
-+                /* In 3D Frame Packing VR (both races and loading/menu screens),
-+                 * keep accumulating until BOTH eyes have drawn into FR regardless
-+                 * of whether GT5 draws Left->Right or Right->Left. */
-+                const int emask = vr_batch_eye_mask();
-+                if (emask != 3 && FR->draw_count + 1024u < s_draw_cap) return 1;
-+                if (eye == 1 || eye == 2)
-+                    return st->scissor_x || st->scissor_y || st->scissor_w < s_gw || st->scissor_h < 720u;
-+            }
 +            if (eye == 2) return 1; /* Right Eye clear is always mid-frame */
 +            if (eye == 1)
 +                return st->scissor_x || st->scissor_y || st->scissor_w < s_gw || st->scissor_h < 720u;
@@ -26398,8 +26336,6 @@ index 00000000..c7a7c570
 +        }
 +    if (!have_display_draws)
 +        return;   /* keep accumulating the in-progress frame */
-+    if (vr_complete_frame_on() && !vr_batch_ready_to_flush())
-+        return;   /* keep accumulating until both eyes complete */
 +
 +    /* A title that DOUBLE-BUFFERS the display (DeferredShading clears both
 +     * 0x0 and 0x440000 per frame, plus a HUD pass) issues several display
@@ -41817,10 +41753,10 @@ index 00000000..5abdb44d
 +}
 diff --git a/libs/video/d3d12/replay.inc b/libs/video/d3d12/replay.inc
 new file mode 100644
-index 00000000..71c20600
+index 00000000..dd5726a3
 --- /dev/null
 +++ b/libs/video/d3d12/replay.inc
-@@ -0,0 +1,5040 @@
+@@ -0,0 +1,5044 @@
 +/* Part of rsx_d3d12_backend.c: a frame recorded and submitted: the replay. */
 +
 +static void render_frame(void)
@@ -46416,8 +46352,12 @@ index 00000000..71c20600
 +    if (s_device_lost) return;
 +    ID3D12CommandList* cmd_lists[] = {(ID3D12CommandList*)s_d3d.cmd_list};
 +    if (fg_tail) fg_tail_wait(); else fg_pace_join();
-+    if (!s_device_lost) s_d3d.cmd_queue->lpVtbl->ExecuteCommandLists(s_d3d.cmd_queue, 1, cmd_lists);
-+    if (!s_device_lost) vr_present_submit();
++    if (!s_device_lost) {
++        vr_queue_lock();
++        s_d3d.cmd_queue->lpVtbl->ExecuteCommandLists(s_d3d.cmd_queue, 1, cmd_lists);
++        vr_present_submit();
++        vr_queue_unlock();
++    }
 +    dred_note_submit(2, s_fif_overlap, s_fif_no);
 +    /* The frame's own work ends here; Present and the pace of the display do not hold its buffers. */
 +    if (t_fr && s_rt_fence && fif_on() && (fg_gen <= 0 || fg_overlap()) && !s_device_lost) {
@@ -60183,10 +60123,10 @@ index 00000000..1f1dfeee
 +}
 diff --git a/libs/video/d3d12/vr.inc b/libs/video/d3d12/vr.inc
 new file mode 100644
-index 00000000..2efe822f
+index 00000000..ba4446b7
 --- /dev/null
 +++ b/libs/video/d3d12/vr.inc
-@@ -0,0 +1,1948 @@
+@@ -0,0 +1,2149 @@
 +/* Part of rsx_d3d12_backend.c: OpenXR VR session, D3D12 swapchains, stereo eye blit, and pose snapshot.
 + *
 + * Opt-in via RSX_VR=1 (GT5P_VR=1 sets this). When off or when built without
@@ -60241,6 +60181,8 @@ index 00000000..2efe822f
 +    int              acquired;
 +} VrEyeChain;
 +
++#define VR_KEEP_SLOTS 3
++
 +static struct {
 +    int        init_tried;      /* vr_pre_device_init already ran */
 +    int        requested;       /* RSX_VR=1 */
@@ -60249,6 +60191,7 @@ index 00000000..2efe822f
 +    int        session_running; /* xrBeginSession called */
 +    int        in_frame;        /* xrWaitFrame + xrBeginFrame called, awaiting xrEndFrame */
 +    int        recorded_eyes;   /* 1=eye0 only (quad), 2=both eyes (stereo projection) */
++    int        async_submit_on; /* RSX_VR_ASYNC_SUBMIT=1: dedicated 90 Hz OpenXR presenter thread */
 +    volatile LONG mirror_mode;  /* 0=left, 1=right, 2=both, 3=off */
 +    volatile LONG sharpen_pct;  /* GT5P_VR_SHARPEN: 0..100 contrast-adaptive sharpen */
 +    u32        mirror_div;      /* GT5P_VR_MIRROR_DIV: desktop mirror every Nth VR frame (default 2) */
@@ -60344,6 +60287,37 @@ index 00000000..2efe822f
 +    XrView         frame_xr_views[2];
 +    int            frame_views_valid;
 +
++    /* Persistent per-eye GPU textures (3 slots x 2 eyes, COPY_SOURCE at rest)
++     * so an eye not drawn in a batch carries forward its last complete image
++     * and exact render pose, and the 90 Hz presenter thread can resubmit at
++     * full HMD refresh without blocking GT5's replay thread. */
++    ID3D12Resource* eye_keep[VR_KEEP_SLOTS][2];
++    int            slot_valid[VR_KEEP_SLOTS][2];
++    int            slot_is_quad[VR_KEEP_SLOTS];
++    RsxVrView   slot_pose[VR_KEEP_SLOTS][2];
++    int            slot_has_pose[VR_KEEP_SLOTS][2];
++    u64            slot_keep_fv[VR_KEEP_SLOTS];
++    u64            slot_pres_fv[VR_KEEP_SLOTS];
++    int            keep_write_slot;
++    int            keep_pub_slot;
++    int            keep_prev_slot;
++    int            pres_reading_slot;
++    ID3D12Fence*   keep_fence;
++    u64            keep_fv;
++    ID3D12Fence*   pres_fence;
++    u64            pres_fv;
++    HANDLE         pres_event;
++    HANDLE         keep_event;
++    ID3D12CommandAllocator*    pres_alloc[2];
++    u64                        pres_alloc_fv[2];
++    u32                        pres_alloc_idx;
++    ID3D12GraphicsCommandList* pres_cl;
++    HANDLE         pres_thr;
++    volatile LONG  pres_stop;
++    CRITICAL_SECTION keep_cs;
++    CRITICAL_SECTION queue_cs;
++    int            cs_ready;
++
 +    SRWLOCK        views_lock;
 +    RsxVrFrameViews latest_views;
 +    RsxVrFrameViews render_views;
@@ -60352,6 +60326,9 @@ index 00000000..2efe822f
 +    u32            pose_q_head, pose_q_tail;
 +    volatile LONG  recenter_req;
 +} s_vr = {0};
++
++static void vr_queue_lock(void)   { if (s_vr.cs_ready) EnterCriticalSection(&s_vr.queue_cs); }
++static void vr_queue_unlock(void) { if (s_vr.cs_ready) LeaveCriticalSection(&s_vr.queue_cs); }
 +
 +static int vr_env_on(void)
 +{
@@ -60536,6 +60513,15 @@ index 00000000..2efe822f
 +    if (!s_vr.requested) return 0;
 +    s_vr.init_tried = 1;
 +    InitializeSRWLock(&s_vr.views_lock);
++    InitializeCriticalSection(&s_vr.keep_cs);
++    InitializeCriticalSection(&s_vr.queue_cs);
++    s_vr.cs_ready = 1;
++    s_vr.keep_write_slot = -1;
++    s_vr.keep_pub_slot = -1;
++    s_vr.keep_prev_slot = -1;
++    s_vr.pres_reading_slot = -1;
++    { const char* e = getenv("RSX_VR_ASYNC_SUBMIT");
++      s_vr.async_submit_on = !(e && e[0] == '0'); }
 +    s_vr.mirror_mode = vr_parse_mirror();
 +    { const char* e = getenv("GT5P_VR_SHARPEN");
 +      if (e && e[0]) { int v = atoi(e); s_vr.sharpen_pct = v < 0 ? 0 : v > 100 ? 100 : v; } }
@@ -60554,7 +60540,7 @@ index 00000000..2efe822f
 +    { const char* e = getenv("GT5P_VR_MENU_SIZE");
 +      if (e) { float w = (float)atof(e); if (w >= 0.6f && w <= 6.0f) s_vr.quad_width = w; } }
 +    { const char* e = getenv("GT5P_VR_FLOAT_HUD");
-+      s_vr.float_hud_on = !(e && e[0] == '0'); }
++      s_vr.float_hud_on = (e && e[0] && e[0] != '0') ? 1 : 0; }
 +    s_vr.hud_dist    = 1.65f;
 +    s_vr.hud_width   = 1.30f;
 +    s_vr.hud_y       = -0.04f;
@@ -60911,6 +60897,8 @@ index 00000000..2efe822f
 +    return !s_vr.pso_failed;
 +}
 +
++static DWORD WINAPI vr_presenter_thread_proc(LPVOID arg);
++
 +static int vr_post_device_init(void)
 +{
 +    if (!s_vr.active || !s_d3d.device || !s_d3d.cmd_queue) return 0;
@@ -60957,7 +60945,7 @@ index 00000000..2efe822f
 +
 +    D3D12_DESCRIPTOR_HEAP_DESC hd = {0};
 +    hd.Type = D3D12_DESCRIPTOR_HEAP_TYPE_RTV;
-+    hd.NumDescriptors = 3 * VR_MAX_SWAP_IMGS + 1;
++    hd.NumDescriptors = 3 * VR_MAX_SWAP_IMGS + 1 + (VR_KEEP_SLOTS * 2);
 +    if (FAILED(s_d3d.device->lpVtbl->CreateDescriptorHeap(s_d3d.device, &hd,
 +            &IID_ID3D12DescriptorHeap, (void**)&s_vr.rtv_heap))) {
 +        fprintf(stderr, "[VR] ERROR: RTV heap creation failed\n");
@@ -61084,6 +61072,51 @@ index 00000000..2efe822f
 +        }
 +    }
 +
++    /* Create persistent per-eye textures (VR_KEEP_SLOTS x 2) + fences + presenter command list. */
++    {
++        D3D12_HEAP_PROPERTIES hp = {0}; hp.Type = D3D12_HEAP_TYPE_DEFAULT;
++        D3D12_RESOURCE_DESC td = {0};
++        td.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
++        td.Width = s_vr.eye_w; td.Height = s_vr.eye_h;
++        td.DepthOrArraySize = 1; td.MipLevels = 1;
++        td.Format = s_vr.swap_fmt; td.SampleDesc.Count = 1;
++        td.Flags = D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
++        D3D12_RENDER_TARGET_VIEW_DESC rv = {0};
++        rv.Format = s_vr.swap_fmt;
++        rv.ViewDimension = D3D12_RTV_DIMENSION_TEXTURE2D;
++        for (int s = 0; s < VR_KEEP_SLOTS; s++) {
++            for (int e = 0; e < 2; e++) {
++                if (FAILED(s_d3d.device->lpVtbl->CreateCommittedResource(s_d3d.device, &hp,
++                        D3D12_HEAP_FLAG_NONE, &td, D3D12_RESOURCE_STATE_COPY_SOURCE, NULL,
++                        &IID_ID3D12Resource, (void**)&s_vr.eye_keep[s][e]))) {
++                    fprintf(stderr, "[VR] ERROR: eye_keep[%d][%d] creation failed\n", s, e);
++                    s_vr.active = 0;
++                    return 0;
++                }
++                D3D12_CPU_DESCRIPTOR_HANDLE h = rtv_base;
++                h.ptr += (SIZE_T)(3 * VR_MAX_SWAP_IMGS + 1 + s * 2 + e) * s_d3d.rtv_descriptor_size;
++                s_d3d.device->lpVtbl->CreateRenderTargetView(s_d3d.device, s_vr.eye_keep[s][e], &rv, h);
++            }
++        }
++        if (FAILED(s_d3d.device->lpVtbl->CreateFence(s_d3d.device, 0, D3D12_FENCE_FLAG_NONE,
++                &IID_ID3D12Fence, (void**)&s_vr.keep_fence)) ||
++            FAILED(s_d3d.device->lpVtbl->CreateFence(s_d3d.device, 0, D3D12_FENCE_FLAG_NONE,
++                &IID_ID3D12Fence, (void**)&s_vr.pres_fence)) ||
++            FAILED(s_d3d.device->lpVtbl->CreateCommandAllocator(s_d3d.device, D3D12_COMMAND_LIST_TYPE_DIRECT,
++                &IID_ID3D12CommandAllocator, (void**)&s_vr.pres_alloc[0])) ||
++            FAILED(s_d3d.device->lpVtbl->CreateCommandAllocator(s_d3d.device, D3D12_COMMAND_LIST_TYPE_DIRECT,
++                &IID_ID3D12CommandAllocator, (void**)&s_vr.pres_alloc[1])) ||
++            FAILED(s_d3d.device->lpVtbl->CreateCommandList(s_d3d.device, 0, D3D12_COMMAND_LIST_TYPE_DIRECT,
++                s_vr.pres_alloc[0], NULL, &IID_ID3D12GraphicsCommandList, (void**)&s_vr.pres_cl))) {
++            fprintf(stderr, "[VR] ERROR: presenter D3D12 resources creation failed\n");
++            s_vr.active = 0;
++            return 0;
++        }
++        s_vr.pres_cl->lpVtbl->Close(s_vr.pres_cl);
++        s_vr.pres_event = CreateEventA(NULL, FALSE, FALSE, NULL);
++        s_vr.keep_event = CreateEventA(NULL, FALSE, FALSE, NULL);
++    }
++
 +    s_vr.session_ready = 1;
 +    /* Query OpenXR hidden-area mesh (XR_KHR_visibility_mask) if supported so
 +     * Early-Z corner masking can skip invisible lens baffle pixels when enabled. */
@@ -61141,8 +61174,14 @@ index 00000000..2efe822f
 +                    s_vr.hm_icount[0] / 3u, s_vr.hm_icount[1] / 3u, s_vr.hidden_mask_on);
 +        }
 +    }
-+    fprintf(stderr, "[VR] OpenXR session + D3D12 swapchains created (%ux%u x2, fmt=%d, imgs=%u/%u, mirror_div=%u)\n",
-+            s_vr.eye_w, s_vr.eye_h, (int)s_vr.swap_fmt, s_vr.eye[0].img_count, s_vr.eye[1].img_count, s_vr.mirror_div);
++    fprintf(stderr, "[VR] OpenXR session + D3D12 swapchains created (%ux%u x2, fmt=%d, imgs=%u/%u, mirror_div=%u, async=%d)\n",
++            s_vr.eye_w, s_vr.eye_h, (int)s_vr.swap_fmt, s_vr.eye[0].img_count, s_vr.eye[1].img_count,
++            s_vr.mirror_div, s_vr.async_submit_on);
++    if (s_vr.async_submit_on) {
++        s_vr.pres_stop = 0;
++        s_vr.pres_thr = CreateThread(NULL, 0, vr_presenter_thread_proc, NULL, 0, NULL);
++        if (s_vr.pres_thr) SetThreadPriority(s_vr.pres_thr, THREAD_PRIORITY_ABOVE_NORMAL);
++    }
 +    return 1;
 +}
 +
@@ -61353,57 +61392,6 @@ index 00000000..2efe822f
 +    }
 +}
 +
-+static void vr_ensure_frame_begun(void)
-+{
-+    if (!s_vr.session_running || s_vr.in_frame) return;
-+    const double t0 = perf_now();
-+    XrFrameWaitInfo fwi = { XR_TYPE_FRAME_WAIT_INFO };
-+    memset(&s_vr.frame_state, 0, sizeof(s_vr.frame_state));
-+    s_vr.frame_state.type = XR_TYPE_FRAME_STATE;
-+    XrResult xr = s_vr.xrWaitFrame(s_vr.session, &fwi, &s_vr.frame_state);
-+    s_vr.last_wait_ms = (perf_now() - t0) * 1000.0;
-+    if (XR_FAILED(xr)) return;
-+    if (s_vr.frame_state.predictedDisplayPeriod > 0) {
-+        s_vr.display_hz = 1e9 / (double)s_vr.frame_state.predictedDisplayPeriod;
-+    }
-+
-+    XrFrameBeginInfo fbi = { XR_TYPE_FRAME_BEGIN_INFO };
-+    xr = s_vr.xrBeginFrame(s_vr.session, &fbi);
-+    if (XR_FAILED(xr)) return;
-+    s_vr.in_frame = 1;
-+
-+    XrViewLocateInfo vli = { XR_TYPE_VIEW_LOCATE_INFO };
-+    vli.viewConfigurationType = XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO;
-+    vli.displayTime = s_vr.frame_state.predictedDisplayTime;
-+    vli.space = s_vr.local_space;
-+    XrViewState vs = { XR_TYPE_VIEW_STATE };
-+    XrView views[2] = { { XR_TYPE_VIEW }, { XR_TYPE_VIEW } };
-+    uint32_t vc = 0;
-+    xr = s_vr.xrLocateViews(s_vr.session, &vli, &vs, 2, &vc, views);
-+    const int ok = XR_SUCCEEDED(xr) && vc == 2 &&
-+        (vs.viewStateFlags & XR_VIEW_STATE_ORIENTATION_VALID_BIT) &&
-+        (vs.viewStateFlags & XR_VIEW_STATE_POSITION_VALID_BIT);
-+    if (ok) {
-+        s_vr.frame_xr_views[0] = views[0];
-+        s_vr.frame_xr_views[1] = views[1];
-+        s_vr.frame_views_valid = 1;
-+        if (s_vr.hidden_mask_on) {
-+            vr_hm_update_vb(0, &views[0].fov);
-+            vr_hm_update_vb(1, &views[1].fov);
-+        }
-+        vr_publish_views(views, 1, (int64_t)s_vr.frame_state.predictedDisplayTime);
-+        if (s_vr.space_change_time &&
-+            (s_vr.space_change_time == 1 || s_vr.frame_state.predictedDisplayTime >= s_vr.space_change_time)) {
-+            s_vr.space_change_time = 0;
-+            AcquireSRWLockExclusive(&s_vr.views_lock);
-+            s_vr.quad_origin_set = 0;
-+            ReleaseSRWLockExclusive(&s_vr.views_lock);
-+            rsx_vr_request_recenter();
-+            fprintf(stderr, "[VR] reference space change applied — recentering on fresh views\n");
-+        }
-+    }
-+}
-+
 +/* Helpers for redirecting GT5's in-race 2D HUD draws onto s_vr.hud_rt (1280x720)
 + * so OpenXR composites them as a crisp, world-locked floating quad in front of
 + * the driver rather than pinned to the extreme edges of the HMD eyes. */
@@ -61553,14 +61541,14 @@ index 00000000..2efe822f
 +    if (s_vr.quad_origin_set) {
 +        ox = s_vr.quad_ox; oy = s_vr.quad_oy; oz = s_vr.quad_oz; oyaw = s_vr.quad_oyaw;
 +        ReleaseSRWLockShared(&s_vr.views_lock);
-+    } else if (s_vr.frame_views_valid) {
-+        const XrPosef* pl = &s_vr.frame_xr_views[0].pose;
-+        const XrPosef* pr = &s_vr.frame_xr_views[1].pose;
-+        ox = 0.5f * (pl->position.x + pr->position.x);
-+        oy = 0.5f * (pl->position.y + pr->position.y);
-+        oz = 0.5f * (pl->position.z + pr->position.z);
-+        const float xl = pl->orientation.x, yl = pl->orientation.y, zl = pl->orientation.z, wl = pl->orientation.w;
-+        const float xr = pr->orientation.x, yr = pr->orientation.y, zr = pr->orientation.z, wr = pr->orientation.w;
++    } else if (s_vr.latest_views.valid) {
++        const RsxVrPose* pl = &s_vr.latest_views.eye[0].pose;
++        const RsxVrPose* pr = &s_vr.latest_views.eye[1].pose;
++        ox = 0.5f * (pl->px + pr->px);
++        oy = 0.5f * (pl->py + pr->py);
++        oz = 0.5f * (pl->pz + pr->pz);
++        const float xl = pl->qx, yl = pl->qy, zl = pl->qz, wl = pl->qw;
++        const float xr = pr->qx, yr = pr->qy, zr = pr->qz, wr = pr->qw;
 +        const float fx = -((xl * zl + wl * yl) + (xr * zr + wr * yr));
 +        const float fz = -0.5f * ((1.0f - 2.0f * (xl * xl + yl * yl)) + (1.0f - 2.0f * (xr * xr + yr * yr)));
 +        oyaw = atan2f(-fx, -fz);
@@ -61579,88 +61567,87 @@ index 00000000..2efe822f
 +    *out_x = ox; *out_y = oy; *out_z = oz; *out_yaw = oyaw;
 +}
 +
-+/* Record GPU blits from s_d3d.render_targets[fi] (in PRESENT state) into the
-+ * two OpenXR eye swapchains. Called right before output_present(fi). */
++static D3D12_CPU_DESCRIPTOR_HANDLE vr_keep_rtv(int slot, int eye)
++{
++    D3D12_CPU_DESCRIPTOR_HANDLE h = {0};
++    if (s_vr.rtv_heap) {
++        s_vr.rtv_heap->lpVtbl->GetCPUDescriptorHandleForHeapStart(s_vr.rtv_heap, &h);
++        h.ptr += (SIZE_T)(3 * VR_MAX_SWAP_IMGS + 1 + slot * 2 + eye) * s_d3d.rtv_descriptor_size;
++    }
++    return h;
++}
++
++static void vr_fence_wait(ID3D12Fence* fence, HANDLE ev, u64 target)
++{
++    if (!fence || target == 0u) return;
++    if (fence->lpVtbl->GetCompletedValue(fence) >= target) return;
++    if (ev) {
++        fence->lpVtbl->SetEventOnCompletion(fence, target, ev);
++        WaitForSingleObject(ev, 500);
++    } else {
++        while (fence->lpVtbl->GetCompletedValue(fence) < target) Sleep(0);
++    }
++}
++
++/* Record GPU blits from s_d3d.render_targets[fi] (in PRESENT state) into an
++ * internal persistent eye slot (eye_keep[w][0..1]). Any eye not drawn in this
++ * batch carries forward its last complete image and render pose so neither eye
++ * ever flashes black on 1-eye batches or loading screens. */
 +static void vr_present_record(u32 fi)
 +{
++    s_vr.keep_write_slot = -1;
 +    if (!s_vr.session_ready || !FR->present) return;
-+    /* Ignore empty 0-draw flip requests (e.g. SetFlipImmediate with no scene
-+     * draws) so blank clears never overwrite the HMD swapchain and flash. */
-+    if (FR->draw_count == 0u && !s_ov_shown) {
-+        s_vr.recorded_eyes = 0;
-+        s_vr.hud_recorded = 0;
-+        return;
-+    }
-+    /* RSX_VR_EYE_GUARD (default 1; =0 off): check which eyes actually received
-+     * display draws this batch so a mid-frame flush on loading screens never
-+     * overwrites the floating quad with a blank black Left Eye half. */
++    const int mm = (int)InterlockedCompareExchange(&s_vr.mirror_mode, 0, 0);
++    s_vr.mirror_this_frame = (mm != 3) && (s_vr.mirror_div <= 1u || (s_vr.submitted_frames % (u64)s_vr.mirror_div) == 0u || s_ov_shown);
++    if (FR->draw_count == 0u && !s_ov_shown) return;
++    if (!vr_pso_ensure()) return;
++
 +    int has_left = 1, has_right = 1;
-+    { static int eg = -1;
-+      if (eg < 0) { const char* e = getenv("RSX_VR_EYE_GUARD"); eg = !(e && e[0] == '0'); }
-+      if (eg && s_gh == 1470u && !s_ov_shown) {
-+          has_left = 0; has_right = 0;
-+          for (u32 d = 0; d < FR->draw_count && d < MAX_DRAWS; d++) {
-+              const D3D12DrawRecord* dr = &FR->draws[d];
-+              if (!dr->is_vp || dr->is_clear || dr->readback || dr->zonly || dr->rt_off) continue;
-+              if (dr->disp_y_off == 0) has_left = 1;
-+              else has_right = 1;
-+              if (has_left && has_right) break;
-+          }
-+          if (!has_left && !has_right) {
-+              s_vr.recorded_eyes = 0;
-+              s_vr.hud_recorded = 0;
-+              return;
-+          }
-+      } }
++    if (s_gh == 1470u && !s_ov_shown) {
++        has_left = 0; has_right = 0;
++        const u32 n = FR->draw_count < MAX_DRAWS ? FR->draw_count : MAX_DRAWS;
++        for (u32 d = 0; d < n; d++) {
++            const D3D12DrawRecord* dr = &FR->draws[d];
++            if (!dr->is_vp || dr->is_clear || dr->readback || dr->zonly || dr->rt_off) continue;
++            if (dr->disp_y_off == 0) has_left = 1;
++            else has_right = 1;
++            if (has_left && has_right) break;
++        }
++        if (!has_left && !has_right) return;
++    }
++
 +    const int stereo_seen = (int)InterlockedExchange(&s_vr.stereo_cam_seen, 0);
 +    const int use_quad = vr_want_quad_now(stereo_seen);
 +    InterlockedExchange(&s_vr.quad_active, use_quad);
-+    const int eye_count = use_quad ? 1 : 2;
-+    /* Never begin/submit a half-black stereo frame to OpenXR (calling xrEndFrame
-+     * with layerCount=0 drops SteamVR to the flat-screen void!). Check BEFORE
-+     * vr_ensure_frame_begun() so we keep the prior valid VR frame reprojecting. */
-+    { static int eg2 = -1;
-+      if (eg2 < 0) { const char* e = getenv("RSX_VR_EYE_GUARD"); eg2 = !(e && e[0] == '0'); }
-+      if (eg2 && eye_count == 2 && s_gh == 1470u && !s_ov_shown && !(has_left && has_right)) {
-+          s_vr.recorded_eyes = 0;
-+          s_vr.hud_recorded = 0;
-+          return;
-+      } }
-+    /* Decide whether this frame should also update the desktop mirror window.
-+     * Off (mode 3) skips desktop blit + swap_present entirely; otherwise mirror
-+     * every mirror_div-th VR frame (default 1). */
-+    const int mm = (int)InterlockedCompareExchange(&s_vr.mirror_mode, 0, 0);
-+    s_vr.mirror_this_frame = (mm != 3) && (s_vr.mirror_div <= 1u || (s_vr.submitted_frames % (u64)s_vr.mirror_div) == 0u || s_ov_shown);
-+    vr_poll_events();
-+    vr_ensure_frame_begun();
-+    s_vr.recorded_eyes = 0;
-+    s_vr.hud_recorded = 0;
-+    if (!s_vr.in_frame || !s_vr.frame_state.shouldRender || !vr_pso_ensure()) return;
 +
-+    for (int e = 0; e < eye_count; e++) {
-+        XrSwapchainImageAcquireInfo ai = { XR_TYPE_SWAPCHAIN_IMAGE_ACQUIRE_INFO };
-+        uint32_t idx = 0;
-+        if (XR_FAILED(s_vr.xrAcquireSwapchainImage(s_vr.eye[e].handle, &ai, &idx))) {
-+            if (e == 1 && s_vr.eye[0].acquired) {
-+                XrSwapchainImageReleaseInfo ri = { XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO };
-+                s_vr.xrReleaseSwapchainImage(s_vr.eye[0].handle, &ri);
-+                s_vr.eye[0].acquired = 0;
-+            }
-+            return;
++    /* Pick a free keep slot not currently published or being copied by the presenter. */
++    int w = -1, prev = -1;
++    u64 wait_pres_fv = 0;
++    EnterCriticalSection(&s_vr.keep_cs);
++    prev = s_vr.keep_pub_slot;
++    for (int i = 0; i < VR_KEEP_SLOTS; i++) {
++        if (i != s_vr.keep_pub_slot && i != s_vr.pres_reading_slot) { w = i; break; }
++    }
++    if (w >= 0) wait_pres_fv = s_vr.slot_pres_fv[w];
++    LeaveCriticalSection(&s_vr.keep_cs);
++    if (w < 0) return;
++    vr_fence_wait(s_vr.pres_fence, s_vr.keep_event, wait_pres_fv);
++
++    /* Resolve the exact OpenXR pose pair that rendered this frame's eyes. */
++    RsxVrFrameViews used = {0};
++    int use_marked = 0;
++    static int pfp = -1;
++    if (pfp < 0) { const char* e = getenv("RSX_VR_PER_FRAME_POSE"); pfp = !(e && e[0] == '0'); }
++    if (pfp && FR->vr_views_valid && FR->vr_views.valid) {
++        used = FR->vr_views;
++        use_marked = 1;
++    } else {
++        AcquireSRWLockShared(&s_vr.views_lock);
++        if (s_vr.have_render_views && s_vr.render_views.valid) {
++            used = s_vr.render_views;
++            use_marked = 1;
 +        }
-+        XrSwapchainImageWaitInfo wi = { XR_TYPE_SWAPCHAIN_IMAGE_WAIT_INFO };
-+        wi.timeout = 100000000LL; /* 100 ms */
-+        if (XR_FAILED(s_vr.xrWaitSwapchainImage(s_vr.eye[e].handle, &wi))) {
-+            XrSwapchainImageReleaseInfo ri = { XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO };
-+            s_vr.xrReleaseSwapchainImage(s_vr.eye[e].handle, &ri);
-+            if (e == 1 && s_vr.eye[0].acquired) {
-+                s_vr.xrReleaseSwapchainImage(s_vr.eye[0].handle, &ri);
-+                s_vr.eye[0].acquired = 0;
-+            }
-+            return;
-+        }
-+        s_vr.eye[e].acquired_idx = idx;
-+        s_vr.eye[e].acquired = 1;
++        ReleaseSRWLockShared(&s_vr.views_lock);
 +    }
 +
 +    ID3D12GraphicsCommandList* cl = s_d3d.cmd_list;
@@ -61684,9 +61671,6 @@ index 00000000..2efe822f
 +    sv.Texture2D.MipLevels = 1;
 +    s_d3d.device->lpVtbl->CreateShaderResourceView(s_d3d.device, s_d3d.render_targets[fi], &sv, ch);
 +
-+    D3D12_CPU_DESCRIPTOR_HANDLE rtv_base;
-+    s_vr.rtv_heap->lpVtbl->GetCPUDescriptorHandleForHeapStart(s_vr.rtv_heap, &rtv_base);
-+
 +    rsx_set_present_heaps(cl);
 +    cl->lpVtbl->SetGraphicsRootSignature(cl, s_vr.split_rs);
 +    cl->lpVtbl->SetPipelineState(cl, s_vr.pso_eye);
@@ -61699,11 +61683,18 @@ index 00000000..2efe822f
 +
 +    const float sharp = (float)InterlockedCompareExchange(&s_vr.sharpen_pct, 0, 0) * 0.01f;
 +    const float srgb_f = s_vr.swap_is_srgb ? 1.0f : 0.0f;
-+    for (int e = 0; e < eye_count; e++) {
-+        D3D12_CPU_DESCRIPTOR_HANDLE rtv = rtv_base;
-+        rtv.ptr += (SIZE_T)(e * VR_MAX_SWAP_IMGS + (int)s_vr.eye[e].acquired_idx) * s_d3d.rtv_descriptor_size;
-+        /* In quad mode, if a mid-frame flush drew only Right Eye, sample it instead of blank Left Eye. */
-+        const int src_bot = (e == 1) || (eye_count == 1 && !has_left && has_right);
++
++    if (use_quad) {
++        const int src_bot = (!has_left && has_right && !s_ov_shown);
++        D3D12_RESOURCE_BARRIER kb = {0};
++        kb.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
++        kb.Transition.pResource = s_vr.eye_keep[w][0];
++        kb.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
++        kb.Transition.StateBefore = D3D12_RESOURCE_STATE_COPY_SOURCE;
++        kb.Transition.StateAfter  = D3D12_RESOURCE_STATE_RENDER_TARGET;
++        cl->lpVtbl->ResourceBarrier(cl, 1, &kb);
++
++        D3D12_CPU_DESCRIPTOR_HANDLE rtv = vr_keep_rtv(w, 0);
 +        const float cb[4] = {
 +            src_bot ? (750.0f / 1470.0f) : 0.0f,
 +            (720.0f / 1470.0f),
@@ -61714,88 +61705,236 @@ index 00000000..2efe822f
 +        cl->lpVtbl->SetGraphicsRoot32BitConstants(cl, 0, 4, cb, 0);
 +        cl->lpVtbl->SetGraphicsRootDescriptorTable(cl, 1, gh);
 +        cl->lpVtbl->DrawInstanced(cl, 3, 1, 0, 0);
++
++        kb.Transition.StateBefore = D3D12_RESOURCE_STATE_RENDER_TARGET;
++        kb.Transition.StateAfter  = D3D12_RESOURCE_STATE_COPY_SOURCE;
++        cl->lpVtbl->ResourceBarrier(cl, 1, &kb);
++
++        s_vr.slot_is_quad[w] = 1;
++        s_vr.slot_valid[w][0] = 1;
++        s_vr.slot_valid[w][1] = 0;
++        s_vr.slot_has_pose[w][0] = 0;
++        s_vr.slot_has_pose[w][1] = 0;
++    } else {
++        s_vr.slot_is_quad[w] = 0;
++        for (int e = 0; e < 2; e++) {
++            const int drawn = (e == 0) ? has_left : has_right;
++            if (drawn) {
++                D3D12_RESOURCE_BARRIER kb = {0};
++                kb.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
++                kb.Transition.pResource = s_vr.eye_keep[w][e];
++                kb.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
++                kb.Transition.StateBefore = D3D12_RESOURCE_STATE_COPY_SOURCE;
++                kb.Transition.StateAfter  = D3D12_RESOURCE_STATE_RENDER_TARGET;
++                cl->lpVtbl->ResourceBarrier(cl, 1, &kb);
++
++                D3D12_CPU_DESCRIPTOR_HANDLE rtv = vr_keep_rtv(w, e);
++                const float cb[4] = {
++                    (e == 1) ? (750.0f / 1470.0f) : 0.0f,
++                    (720.0f / 1470.0f),
++                    sharp,
++                    srgb_f
++                };
++                cl->lpVtbl->OMSetRenderTargets(cl, 1, &rtv, FALSE, NULL);
++                cl->lpVtbl->SetGraphicsRoot32BitConstants(cl, 0, 4, cb, 0);
++                cl->lpVtbl->SetGraphicsRootDescriptorTable(cl, 1, gh);
++                cl->lpVtbl->DrawInstanced(cl, 3, 1, 0, 0);
++
++                kb.Transition.StateBefore = D3D12_RESOURCE_STATE_RENDER_TARGET;
++                kb.Transition.StateAfter  = D3D12_RESOURCE_STATE_COPY_SOURCE;
++                cl->lpVtbl->ResourceBarrier(cl, 1, &kb);
++
++                s_vr.slot_valid[w][e] = 1;
++                s_vr.slot_has_pose[w][e] = use_marked;
++                if (use_marked) s_vr.slot_pose[w][e] = used.eye[e];
++            } else if (prev >= 0 && !s_vr.slot_is_quad[prev] && s_vr.slot_valid[prev][e]) {
++                /* Carry forward the last complete image & exact render pose for this eye. */
++                D3D12_RESOURCE_BARRIER kb = {0};
++                kb.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
++                kb.Transition.pResource = s_vr.eye_keep[w][e];
++                kb.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
++                kb.Transition.StateBefore = D3D12_RESOURCE_STATE_COPY_SOURCE;
++                kb.Transition.StateAfter  = D3D12_RESOURCE_STATE_COPY_DEST;
++                cl->lpVtbl->ResourceBarrier(cl, 1, &kb);
++
++                cl->lpVtbl->CopyResource(cl, s_vr.eye_keep[w][e], s_vr.eye_keep[prev][e]);
++
++                kb.Transition.StateBefore = D3D12_RESOURCE_STATE_COPY_DEST;
++                kb.Transition.StateAfter  = D3D12_RESOURCE_STATE_COPY_SOURCE;
++                cl->lpVtbl->ResourceBarrier(cl, 1, &kb);
++
++                s_vr.slot_valid[w][e] = 1;
++                s_vr.slot_has_pose[w][e] = s_vr.slot_has_pose[prev][e];
++                s_vr.slot_pose[w][e] = s_vr.slot_pose[prev][e];
++            } else {
++                s_vr.slot_valid[w][e] = 0;
++                s_vr.slot_has_pose[w][e] = 0;
++            }
++        }
 +    }
 +
 +    b.Transition.StateBefore = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
 +    b.Transition.StateAfter  = D3D12_RESOURCE_STATE_PRESENT;
 +    cl->lpVtbl->ResourceBarrier(cl, 1, &b);
-+    s_vr.recorded_eyes = eye_count;
-+
-+    /* Blit the captured 1280x720 in-race HUD into its OpenXR swapchain for
-+     * world-locked floating composition over the 3D stereo eyes. */
-+    if (eye_count == 2 && s_vr.hud_has_frame && s_vr.hud_rt && s_vr.hud_chain.handle && s_vr.pso_hud) {
-+        XrSwapchainImageAcquireInfo ai = { XR_TYPE_SWAPCHAIN_IMAGE_ACQUIRE_INFO };
-+        uint32_t hidx = 0;
-+        if (XR_SUCCEEDED(s_vr.xrAcquireSwapchainImage(s_vr.hud_chain.handle, &ai, &hidx))) {
-+            XrSwapchainImageWaitInfo wi = { XR_TYPE_SWAPCHAIN_IMAGE_WAIT_INFO };
-+            wi.timeout = 100000000LL;
-+            if (XR_SUCCEEDED(s_vr.xrWaitSwapchainImage(s_vr.hud_chain.handle, &wi))) {
-+                s_vr.hud_chain.acquired_idx = hidx;
-+                s_vr.hud_chain.acquired = 1;
-+                D3D12_CPU_DESCRIPTOR_HANDLE hch; D3D12_GPU_DESCRIPTOR_HANDLE hgh;
-+                s_d3d.srv_heap->lpVtbl->GetCPUDescriptorHandleForHeapStart(s_d3d.srv_heap, &hch);
-+                s_d3d.srv_heap->lpVtbl->GetGPUDescriptorHandleForHeapStart(s_d3d.srv_heap, &hgh);
-+                /* Use slot 22 (unused in stereo race mode when F1 overlay is closed) so we don't clobber slot 23! */
-+                hch.ptr += (u64)FIX_SRV_AT(22u) * s_d3d.srv_inc;
-+                hgh.ptr += (u64)FIX_SRV_AT(22u) * s_d3d.srv_inc;
-+                s_d3d.device->lpVtbl->CreateShaderResourceView(s_d3d.device, s_vr.hud_rt, &sv, hch);
-+                D3D12_CPU_DESCRIPTOR_HANDLE hrtv = rtv_base;
-+                hrtv.ptr += (SIZE_T)(2 * VR_MAX_SWAP_IMGS + (int)hidx) * s_d3d.rtv_descriptor_size;
-+                D3D12_VIEWPORT hvp = { 0.0f, 0.0f, 1280.0f, 720.0f, 0.0f, 1.0f };
-+                D3D12_RECT     hsc = { 0, 0, 1280, 720 };
-+                const float hcb[4] = { 0.0f, 1.0f, 0.0f, srgb_f };
-+                cl->lpVtbl->SetPipelineState(cl, s_vr.pso_hud);
-+                cl->lpVtbl->RSSetViewports(cl, 1, &hvp);
-+                cl->lpVtbl->RSSetScissorRects(cl, 1, &hsc);
-+                cl->lpVtbl->OMSetRenderTargets(cl, 1, &hrtv, FALSE, NULL);
-+                cl->lpVtbl->SetGraphicsRoot32BitConstants(cl, 0, 4, hcb, 0);
-+                cl->lpVtbl->SetGraphicsRootDescriptorTable(cl, 1, hgh);
-+                cl->lpVtbl->DrawInstanced(cl, 3, 1, 0, 0);
-+                s_vr.hud_recorded = 1;
-+            } else {
-+                XrSwapchainImageReleaseInfo ri = { XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO };
-+                s_vr.xrReleaseSwapchainImage(s_vr.hud_chain.handle, &ri);
-+            }
-+        }
-+    }
++    s_vr.keep_write_slot = w;
 +}
 +
-+/* Release OpenXR swapchains and submit the stereo projection layer (plus
-+ * optional floating world-locked in-race HUD quad) right after
-+ * ExecuteCommandLists(), then immediately begin the next OpenXR frame. */
-+static void vr_present_submit(void)
++/* Execute one complete OpenXR frame (xrWaitFrame -> xrBeginFrame -> xrLocateViews
++ * -> CopyResource from latest published eye_keep -> xrEndFrame). Always pairs
++ * xrBeginFrame with xrEndFrame and completes in < 1 ms so SteamVR never stalls. */
++static void vr_submit_one_openxr_frame(int queue_locked)
 +{
-+    if (!s_vr.session_ready || !s_vr.in_frame || !FR->present) return;
-+    /* Never submit an empty layerCount=0 frame to OpenXR — SteamVR flashes the
-+     * flat-screen compositor void whenever layerCount == 0 is submitted! Keep
-+     * s_vr.in_frame open until the next valid frame has recorded_eyes >= 1. */
-+    if (s_vr.recorded_eyes == 0 && s_vr.frame_state.shouldRender) return;
++    if (!s_vr.session_ready || !s_vr.session_running) return;
 +
-+    for (int e = 0; e < 2; e++) {
-+        if (s_vr.eye[e].acquired) {
-+            XrSwapchainImageReleaseInfo ri = { XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO };
-+            s_vr.xrReleaseSwapchainImage(s_vr.eye[e].handle, &ri);
-+            s_vr.eye[e].acquired = 0;
++    const double tw0 = perf_now();
++    XrFrameWaitInfo fwi = { XR_TYPE_FRAME_WAIT_INFO };
++    XrFrameState fs = { XR_TYPE_FRAME_STATE };
++    if (XR_FAILED(s_vr.xrWaitFrame(s_vr.session, &fwi, &fs))) return;
++    s_vr.last_wait_ms = (perf_now() - tw0) * 1000.0;
++    if (fs.predictedDisplayPeriod > 0)
++        s_vr.display_hz = 1e9 / (double)fs.predictedDisplayPeriod;
++
++    XrFrameBeginInfo fbi = { XR_TYPE_FRAME_BEGIN_INFO };
++    if (XR_FAILED(s_vr.xrBeginFrame(s_vr.session, &fbi))) return;
++
++    XrViewLocateInfo vli = { XR_TYPE_VIEW_LOCATE_INFO };
++    vli.viewConfigurationType = XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO;
++    vli.displayTime = fs.predictedDisplayTime;
++    vli.space = s_vr.local_space;
++    XrViewState vs = { XR_TYPE_VIEW_STATE };
++    XrView views[2] = { { XR_TYPE_VIEW }, { XR_TYPE_VIEW } };
++    uint32_t vc = 0;
++    const XrResult lxr = s_vr.xrLocateViews(s_vr.session, &vli, &vs, 2, &vc, views);
++    const int views_ok = XR_SUCCEEDED(lxr) && vc == 2 &&
++        (vs.viewStateFlags & XR_VIEW_STATE_ORIENTATION_VALID_BIT) &&
++        (vs.viewStateFlags & XR_VIEW_STATE_POSITION_VALID_BIT);
++    if (views_ok) {
++        s_vr.frame_xr_views[0] = views[0];
++        s_vr.frame_xr_views[1] = views[1];
++        s_vr.frame_views_valid = 1;
++        if (s_vr.hidden_mask_on) {
++            vr_hm_update_vb(0, &views[0].fov);
++            vr_hm_update_vb(1, &views[1].fov);
++        }
++        vr_publish_views(views, 1, (int64_t)fs.predictedDisplayTime);
++        if (s_vr.space_change_time &&
++            (s_vr.space_change_time == 1 || fs.predictedDisplayTime >= s_vr.space_change_time)) {
++            s_vr.space_change_time = 0;
++            AcquireSRWLockExclusive(&s_vr.views_lock);
++            s_vr.quad_origin_set = 0;
++            ReleaseSRWLockExclusive(&s_vr.views_lock);
++            rsx_vr_request_recenter();
++            fprintf(stderr, "[VR] reference space change applied — recentering on fresh views\n");
 +        }
 +    }
-+    if (s_vr.hud_chain.acquired) {
-+        XrSwapchainImageReleaseInfo ri = { XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO };
-+        s_vr.xrReleaseSwapchainImage(s_vr.hud_chain.handle, &ri);
-+        s_vr.hud_chain.acquired = 0;
++
++    int pub = -1, is_quad = 0;
++    int valid[2] = {0, 0}, has_pose[2] = {0, 0};
++    RsxVrView pose[2];
++    u64 need_fv = 0;
++    memset(pose, 0, sizeof(pose));
++
++    EnterCriticalSection(&s_vr.keep_cs);
++    pub = s_vr.keep_pub_slot;
++    if (pub >= 0) {
++        need_fv = s_vr.slot_keep_fv[pub];
++        /* Prefer an already GPU-completed slot if the newest replay frame is still in flight. */
++        if (s_vr.keep_fence &&
++            s_vr.keep_fence->lpVtbl->GetCompletedValue(s_vr.keep_fence) < need_fv &&
++            s_vr.keep_prev_slot >= 0 &&
++            s_vr.keep_fence->lpVtbl->GetCompletedValue(s_vr.keep_fence) >= s_vr.slot_keep_fv[s_vr.keep_prev_slot]) {
++            const int prev = s_vr.keep_prev_slot;
++            if (s_vr.slot_is_quad[prev] ? s_vr.slot_valid[prev][0] : (s_vr.slot_valid[prev][0] && s_vr.slot_valid[prev][1])) {
++                pub = prev;
++                need_fv = s_vr.slot_keep_fv[pub];
++            }
++        }
++        s_vr.pres_reading_slot = pub;
++        is_quad = s_vr.slot_is_quad[pub];
++        valid[0] = s_vr.slot_valid[pub][0];
++        valid[1] = s_vr.slot_valid[pub][1];
++        has_pose[0] = s_vr.slot_has_pose[pub][0];
++        has_pose[1] = s_vr.slot_has_pose[pub][1];
++        pose[0] = s_vr.slot_pose[pub][0];
++        pose[1] = s_vr.slot_pose[pub][1];
 +    }
++    LeaveCriticalSection(&s_vr.keep_cs);
++
++    int rec_eyes = 0;
++    const int have_imgs = (pub >= 0) && (is_quad ? valid[0] : (valid[0] && valid[1]));
++    if (fs.shouldRender && have_imgs && !s_device_lost) {
++        const int ec = is_quad ? 1 : 2;
++        uint32_t idx[2] = {0, 0};
++        int acq = 0;
++        for (int e = 0; e < ec; e++) {
++            XrSwapchainImageAcquireInfo ai = { XR_TYPE_SWAPCHAIN_IMAGE_ACQUIRE_INFO };
++            if (XR_FAILED(s_vr.xrAcquireSwapchainImage(s_vr.eye[e].handle, &ai, &idx[e]))) break;
++            XrSwapchainImageWaitInfo wi = { XR_TYPE_SWAPCHAIN_IMAGE_WAIT_INFO };
++            wi.timeout = 100000000LL;
++            if (XR_FAILED(s_vr.xrWaitSwapchainImage(s_vr.eye[e].handle, &wi))) {
++                XrSwapchainImageReleaseInfo ri = { XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO };
++                s_vr.xrReleaseSwapchainImage(s_vr.eye[e].handle, &ri);
++                break;
++            }
++            acq++;
++        }
++        if (acq == ec) {
++            const u32 ai = s_vr.pres_alloc_idx & 1u;
++            vr_fence_wait(s_vr.pres_fence, s_vr.pres_event, s_vr.pres_alloc_fv[ai]);
++            if (SUCCEEDED(s_vr.pres_alloc[ai]->lpVtbl->Reset(s_vr.pres_alloc[ai])) &&
++                SUCCEEDED(s_vr.pres_cl->lpVtbl->Reset(s_vr.pres_cl, s_vr.pres_alloc[ai], NULL))) {
++                for (int e = 0; e < ec; e++) {
++                    ID3D12Resource* dst = s_vr.eye[e].imgs[idx[e]];
++                    D3D12_RESOURCE_BARRIER rb = {0};
++                    rb.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
++                    rb.Transition.pResource = dst;
++                    rb.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
++                    rb.Transition.StateBefore = D3D12_RESOURCE_STATE_RENDER_TARGET;
++                    rb.Transition.StateAfter  = D3D12_RESOURCE_STATE_COPY_DEST;
++                    s_vr.pres_cl->lpVtbl->ResourceBarrier(s_vr.pres_cl, 1, &rb);
++                    s_vr.pres_cl->lpVtbl->CopyResource(s_vr.pres_cl, dst, s_vr.eye_keep[pub][e]);
++                    rb.Transition.StateBefore = D3D12_RESOURCE_STATE_COPY_DEST;
++                    rb.Transition.StateAfter  = D3D12_RESOURCE_STATE_RENDER_TARGET;
++                    s_vr.pres_cl->lpVtbl->ResourceBarrier(s_vr.pres_cl, 1, &rb);
++                }
++                if (SUCCEEDED(s_vr.pres_cl->lpVtbl->Close(s_vr.pres_cl))) {
++                    ID3D12CommandList* lists[1] = { (ID3D12CommandList*)s_vr.pres_cl };
++                    if (!queue_locked) vr_queue_lock();
++                    if (!s_device_lost) {
++                        if (need_fv > 0u && s_vr.keep_fence)
++                            s_d3d.cmd_queue->lpVtbl->Wait(s_d3d.cmd_queue, s_vr.keep_fence, need_fv);
++                        s_d3d.cmd_queue->lpVtbl->ExecuteCommandLists(s_d3d.cmd_queue, 1, lists);
++                        s_vr.pres_fv++;
++                        s_d3d.cmd_queue->lpVtbl->Signal(s_d3d.cmd_queue, s_vr.pres_fence, s_vr.pres_fv);
++                        s_vr.pres_alloc_fv[ai] = s_vr.pres_fv;
++                        s_vr.pres_alloc_idx++;
++                        rec_eyes = ec;
++                    }
++                    if (!queue_locked) vr_queue_unlock();
++                }
++            }
++        }
++        for (int e = 0; e < acq; e++) {
++            XrSwapchainImageReleaseInfo ri = { XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO };
++            s_vr.xrReleaseSwapchainImage(s_vr.eye[e].handle, &ri);
++        }
++    }
++
++    EnterCriticalSection(&s_vr.keep_cs);
++    if (pub >= 0 && rec_eyes > 0) s_vr.slot_pres_fv[pub] = s_vr.pres_fv;
++    s_vr.pres_reading_slot = -1;
++    LeaveCriticalSection(&s_vr.keep_cs);
 +
 +    XrCompositionLayerProjectionView proj_views[2];
 +    XrCompositionLayerProjection proj_layer = { XR_TYPE_COMPOSITION_LAYER_PROJECTION };
 +    XrCompositionLayerQuad quad_layer = { XR_TYPE_COMPOSITION_LAYER_QUAD };
-+    XrCompositionLayerQuad hud_layer = { XR_TYPE_COMPOSITION_LAYER_QUAD };
-+    const XrCompositionLayerBaseHeader* layers[2] = { NULL, NULL };
++    const XrCompositionLayerBaseHeader* layers[1] = { NULL };
 +
 +    XrFrameEndInfo fei = { XR_TYPE_FRAME_END_INFO };
-+    fei.displayTime = s_vr.frame_state.predictedDisplayTime;
++    fei.displayTime = fs.predictedDisplayTime;
 +    fei.environmentBlendMode = XR_ENVIRONMENT_BLEND_MODE_OPAQUE;
 +
-+    if (s_vr.recorded_eyes == 1) {
-+        /* World-locked floating 16:9 cinema quad in front of seated origin (menus & F1). */
++    if (rec_eyes == 1) {
 +        float ox, oy, oz, oyaw;
 +        vr_get_seated_origin(&ox, &oy, &oz, &oyaw);
 +        quad_layer.space = s_vr.local_space;
@@ -61817,38 +61956,22 @@ index 00000000..2efe822f
 +        layers[0] = (const XrCompositionLayerBaseHeader*)&quad_layer;
 +        fei.layerCount = 1;
 +        fei.layers = layers;
-+    } else if (s_vr.recorded_eyes == 2 && s_vr.frame_views_valid) {
-+        RsxVrFrameViews used = {0};
-+        int use_marked = 0;
-+        static int pfp = -1;
-+        if (pfp < 0) { const char* e = getenv("RSX_VR_PER_FRAME_POSE"); pfp = !(e && e[0] == '0'); }
-+        if (pfp && FR->vr_views_valid && FR->vr_views.valid) {
-+            used = FR->vr_views;
-+            use_marked = 1;
-+        } else {
-+            AcquireSRWLockShared(&s_vr.views_lock);
-+            if (s_vr.have_render_views && s_vr.render_views.valid) {
-+                used = s_vr.render_views;
-+                use_marked = 1;
-+            }
-+            ReleaseSRWLockShared(&s_vr.views_lock);
-+        }
-+
++    } else if (rec_eyes == 2 && s_vr.frame_views_valid) {
 +        for (int e = 0; e < 2; e++) {
 +            memset(&proj_views[e], 0, sizeof(proj_views[e]));
 +            proj_views[e].type = XR_TYPE_COMPOSITION_LAYER_PROJECTION_VIEW;
-+            if (use_marked) {
-+                proj_views[e].pose.orientation.x = used.eye[e].pose.qx;
-+                proj_views[e].pose.orientation.y = used.eye[e].pose.qy;
-+                proj_views[e].pose.orientation.z = used.eye[e].pose.qz;
-+                proj_views[e].pose.orientation.w = used.eye[e].pose.qw;
-+                proj_views[e].pose.position.x    = used.eye[e].pose.px;
-+                proj_views[e].pose.position.y    = used.eye[e].pose.py;
-+                proj_views[e].pose.position.z    = used.eye[e].pose.pz;
-+                proj_views[e].fov.angleLeft      = used.eye[e].fov.angle_left;
-+                proj_views[e].fov.angleRight     = used.eye[e].fov.angle_right;
-+                proj_views[e].fov.angleUp        = used.eye[e].fov.angle_up;
-+                proj_views[e].fov.angleDown      = used.eye[e].fov.angle_down;
++            if (has_pose[e]) {
++                proj_views[e].pose.orientation.x = pose[e].pose.qx;
++                proj_views[e].pose.orientation.y = pose[e].pose.qy;
++                proj_views[e].pose.orientation.z = pose[e].pose.qz;
++                proj_views[e].pose.orientation.w = pose[e].pose.qw;
++                proj_views[e].pose.position.x    = pose[e].pose.px;
++                proj_views[e].pose.position.y    = pose[e].pose.py;
++                proj_views[e].pose.position.z    = pose[e].pose.pz;
++                proj_views[e].fov.angleLeft      = pose[e].fov.angle_left;
++                proj_views[e].fov.angleRight     = pose[e].fov.angle_right;
++                proj_views[e].fov.angleUp        = pose[e].fov.angle_up;
++                proj_views[e].fov.angleDown      = pose[e].fov.angle_down;
 +            } else {
 +                proj_views[e].pose = s_vr.frame_xr_views[e].pose;
 +                proj_views[e].fov  = s_vr.frame_xr_views[e].fov;
@@ -61864,29 +61987,6 @@ index 00000000..2efe822f
 +        proj_layer.views = proj_views;
 +        layers[0] = (const XrCompositionLayerBaseHeader*)&proj_layer;
 +        fei.layerCount = 1;
-+        if (s_vr.hud_recorded && s_vr.hud_chain.handle) {
-+            float ox, oy, oz, oyaw;
-+            vr_get_seated_origin(&ox, &oy, &oz, &oyaw);
-+            hud_layer.layerFlags = XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT;
-+            hud_layer.space = s_vr.local_space;
-+            hud_layer.eyeVisibility = XR_EYE_VISIBILITY_BOTH;
-+            hud_layer.subImage.swapchain = s_vr.hud_chain.handle;
-+            hud_layer.subImage.imageRect.offset.x = 0;
-+            hud_layer.subImage.imageRect.offset.y = 0;
-+            hud_layer.subImage.imageRect.extent.width  = 1280;
-+            hud_layer.subImage.imageRect.extent.height = 720;
-+            hud_layer.pose.orientation.x = 0.0f;
-+            hud_layer.pose.orientation.y = sinf(0.5f * oyaw);
-+            hud_layer.pose.orientation.z = 0.0f;
-+            hud_layer.pose.orientation.w = cosf(0.5f * oyaw);
-+            hud_layer.pose.position.x = ox - sinf(oyaw) * s_vr.hud_dist;
-+            hud_layer.pose.position.y = oy + s_vr.hud_y;
-+            hud_layer.pose.position.z = oz - cosf(oyaw) * s_vr.hud_dist;
-+            hud_layer.size.width  = s_vr.hud_width;
-+            hud_layer.size.height = s_vr.hud_width * (9.0f / 16.0f);
-+            layers[1] = (const XrCompositionLayerBaseHeader*)&hud_layer;
-+            fei.layerCount = 2;
-+        }
 +        fei.layers = layers;
 +    } else {
 +        fei.layerCount = 0;
@@ -61898,19 +61998,50 @@ index 00000000..2efe822f
 +    s_vr.last_submit_ms = (perf_now() - t_sub0) * 1000.0;
 +    s_vr.submitted_frames++;
 +    if (s_vr.stats_log && (s_vr.submitted_frames % 600u) == 0u) {
-+        fprintf(stderr, "[VR] frame %llu: HMD %.1f Hz, eye %ux%u, mode=%s, hud=%d, wait=%.2f ms, submit=%.2f ms\n",
++        fprintf(stderr, "[VR] frame %llu: HMD %.1f Hz, eye %ux%u, mode=%s, hud=0, wait=%.2f ms, submit=%.2f ms\n",
 +                (unsigned long long)s_vr.submitted_frames, s_vr.display_hz,
 +                s_vr.eye_w, s_vr.eye_h,
-+                s_vr.recorded_eyes == 1 ? "quad" : s_vr.recorded_eyes == 2 ? "stereo" : "idle",
-+                s_vr.hud_recorded, s_vr.last_wait_ms, s_vr.last_submit_ms);
++                rec_eyes == 1 ? "quad" : rec_eyes == 2 ? "stereo" : "idle",
++                s_vr.last_wait_ms, s_vr.last_submit_ms);
 +    }
-+    s_vr.in_frame = 0;
-+    s_vr.recorded_eyes = 0;
-+    s_vr.hud_recorded = 0;
++}
 +
-+    /* Immediately pace and refresh predicted eye poses for the next frame. */
-+    vr_poll_events();
-+    vr_ensure_frame_begun();
++static DWORD WINAPI vr_presenter_thread_proc(LPVOID arg)
++{
++    (void)arg;
++    ps3_name_thread(L"vr-presenter");
++    while (!InterlockedCompareExchange(&s_vr.pres_stop, 0, 0)) {
++        vr_poll_events();
++        if (!s_vr.session_running) {
++            Sleep(5);
++            continue;
++        }
++        vr_submit_one_openxr_frame(0);
++    }
++    return 0;
++}
++
++/* Publish the just-executed eye_keep slot (caller holds vr_queue_lock).
++ * In async mode (default), returns immediately so GT5 never stalls on xrWaitFrame. */
++static void vr_present_submit(void)
++{
++    if (!s_vr.session_ready || !FR->present) return;
++    const int w = s_vr.keep_write_slot;
++    s_vr.keep_write_slot = -1;
++    if (w >= 0) {
++        s_vr.keep_fv++;
++        if (s_vr.keep_fence)
++            s_d3d.cmd_queue->lpVtbl->Signal(s_d3d.cmd_queue, s_vr.keep_fence, s_vr.keep_fv);
++        EnterCriticalSection(&s_vr.keep_cs);
++        s_vr.slot_keep_fv[w] = s_vr.keep_fv;
++        s_vr.keep_prev_slot = s_vr.keep_pub_slot;
++        s_vr.keep_pub_slot = w;
++        LeaveCriticalSection(&s_vr.keep_cs);
++    }
++    if (!s_vr.async_submit_on) {
++        vr_poll_events();
++        vr_submit_one_openxr_frame(1);
++    }
 +}
 +
 +static ID3D12PipelineState* vr_mirror_pso(void)
@@ -61925,23 +62056,29 @@ index 00000000..2efe822f
 +static void vr_shutdown(void)
 +{
 +    if (!s_vr.active && !s_vr.instance) return;
-+    if (s_vr.session_ready && s_vr.in_frame) {
-+        for (int e = 0; e < 2; e++) {
-+            if (s_vr.eye[e].acquired) {
-+                XrSwapchainImageReleaseInfo ri = { XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO };
-+                s_vr.xrReleaseSwapchainImage(s_vr.eye[e].handle, &ri);
-+                s_vr.eye[e].acquired = 0;
-+            }
-+        }
-+        XrFrameEndInfo fei = { XR_TYPE_FRAME_END_INFO };
-+        fei.displayTime = s_vr.frame_state.predictedDisplayTime;
-+        fei.environmentBlendMode = XR_ENVIRONMENT_BLEND_MODE_OPAQUE;
-+        s_vr.xrEndFrame(s_vr.session, &fei);
-+        s_vr.in_frame = 0;
++    if (s_vr.pres_thr) {
++        InterlockedExchange(&s_vr.pres_stop, 1);
++        WaitForSingleObject(s_vr.pres_thr, 3000);
++        CloseHandle(s_vr.pres_thr);
++        s_vr.pres_thr = NULL;
 +    }
++    vr_fence_wait(s_vr.pres_fence, s_vr.pres_event, s_vr.pres_fv);
++    vr_fence_wait(s_vr.keep_fence, s_vr.keep_event, s_vr.keep_fv);
 +    for (int e = 0; e < 2; e++) {
 +        if (s_vr.eye[e].handle) { s_vr.xrDestroySwapchain(s_vr.eye[e].handle); s_vr.eye[e].handle = XR_NULL_HANDLE; }
 +    }
++    for (int s = 0; s < VR_KEEP_SLOTS; s++) {
++        for (int e = 0; e < 2; e++) {
++            if (s_vr.eye_keep[s][e]) { s_vr.eye_keep[s][e]->lpVtbl->Release(s_vr.eye_keep[s][e]); s_vr.eye_keep[s][e] = NULL; }
++        }
++    }
++    if (s_vr.pres_cl)       { s_vr.pres_cl->lpVtbl->Release(s_vr.pres_cl);             s_vr.pres_cl = NULL; }
++    if (s_vr.pres_alloc[0]) { s_vr.pres_alloc[0]->lpVtbl->Release(s_vr.pres_alloc[0]); s_vr.pres_alloc[0] = NULL; }
++    if (s_vr.pres_alloc[1]) { s_vr.pres_alloc[1]->lpVtbl->Release(s_vr.pres_alloc[1]); s_vr.pres_alloc[1] = NULL; }
++    if (s_vr.pres_fence)    { s_vr.pres_fence->lpVtbl->Release(s_vr.pres_fence);       s_vr.pres_fence = NULL; }
++    if (s_vr.keep_fence)    { s_vr.keep_fence->lpVtbl->Release(s_vr.keep_fence);       s_vr.keep_fence = NULL; }
++    if (s_vr.pres_event)    { CloseHandle(s_vr.pres_event); s_vr.pres_event = NULL; }
++    if (s_vr.keep_event)    { CloseHandle(s_vr.keep_event); s_vr.keep_event = NULL; }
 +    if (s_vr.hud_chain.handle) { s_vr.xrDestroySwapchain(s_vr.hud_chain.handle); s_vr.hud_chain.handle = XR_NULL_HANDLE; }
 +    if (s_vr.hud_rt)       { s_vr.hud_rt->lpVtbl->Release(s_vr.hud_rt);             s_vr.hud_rt = NULL; }
 +    if (s_vr.hud_ds)       { s_vr.hud_ds->lpVtbl->Release(s_vr.hud_ds);             s_vr.hud_ds = NULL; }
@@ -62097,6 +62234,8 @@ index 00000000..2efe822f
 +
 +static int vr_pre_device_init(void) { return 0; }
 +static int vr_wants_adapter_luid(LUID* out_luid) { (void)out_luid; return 0; }
++static DWORD WINAPI vr_presenter_thread_proc(LPVOID arg);
++
 +static int vr_post_device_init(void) { return 0; }
 +static void vr_present_record(u32 fi) { (void)fi; }
 +static void vr_present_submit(void) {}
@@ -62114,6 +62253,8 @@ index 00000000..2efe822f
 +static void vr_hud_start_rt(ID3D12GraphicsCommandList* cl) { (void)cl; }
 +static void vr_hud_finish_rt(ID3D12GraphicsCommandList* cl) { (void)cl; }
 +static void vr_snapshot_frame_views(void) {}
++static void vr_queue_lock(void) {}
++static void vr_queue_unlock(void) {}
 +static u32 vr_eye_w(void) { return 0; }
 +static u32 vr_eye_h(void) { return 0; }
 +static u32 vr_right_eye_y(void) { return 0; }
