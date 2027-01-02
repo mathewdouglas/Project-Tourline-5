@@ -862,9 +862,16 @@ void gt5p_vr_configure_env()
     if (!getenv("RSX_VPVB_MB"))      _putenv_s("RSX_VPVB_MB", "48");
     if (!getenv("RSX_VPIB_MB"))      _putenv_s("RSX_VPIB_MB", "64");
     if (!getenv("RSX_VTXGPU_MB"))    _putenv_s("RSX_VTXGPU_MB", "96");
-    /* Sensible VR GPU defaults (still overridable via env or F1): 2x MSAA and
-     * 1x smoke/shadow/reflection keep 8 GB GPUs smooth across dual VR eyes. */
-    if (!getenv("RSX_MSAA"))             _putenv_s("RSX_MSAA", "2");
+    /* Sensible VR GPU defaults (still overridable via env or F1): cap MSAA at 2x
+     * in VR unless GT5P_VR_ALLOW_MSAA4=1 so a 2D settings file with 4x MSAA
+     * does not starve dual-eye VR resolution and frame rate on 8 GB GPUs. */
+    {
+        const char* cur_msaa = getenv("RSX_MSAA");
+        const char* allow4 = getenv("GT5P_VR_ALLOW_MSAA4");
+        const bool ok4 = (allow4 && allow4[0] && allow4[0] != '0');
+        if (!cur_msaa || !cur_msaa[0] || (!ok4 && atoi(cur_msaa) > 2))
+            _putenv_s("RSX_MSAA", "2");
+    }
     if (!getenv("RSX_SMOKE_SCALE"))      _putenv_s("RSX_SMOKE_SCALE", "1");
     if (!getenv("RSX_SHADOW_SCALE"))     _putenv_s("RSX_SHADOW_SCALE", "1");
     if (!getenv("RSX_REFLECTION_SCALE")) _putenv_s("RSX_REFLECTION_SCALE", "1");
