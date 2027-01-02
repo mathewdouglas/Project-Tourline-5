@@ -59982,10 +59982,10 @@ index 00000000..1f1dfeee
 +}
 diff --git a/libs/video/d3d12/vr.inc b/libs/video/d3d12/vr.inc
 new file mode 100644
-index 00000000..abc609e5
+index 00000000..b10ab4ca
 --- /dev/null
 +++ b/libs/video/d3d12/vr.inc
-@@ -0,0 +1,1352 @@
+@@ -0,0 +1,1469 @@
 +/* Part of rsx_d3d12_backend.c: OpenXR VR session, D3D12 swapchains, stereo eye blit, and pose snapshot.
 + *
 + * Opt-in via RSX_VR=1 (GT5P_VR=1 sets this). When off or when built without
@@ -60041,6 +60041,7 @@ index 00000000..abc609e5
 +} VrEyeChain;
 +
 +static struct {
++    int        init_tried;      /* vr_pre_device_init already ran */
 +    int        requested;       /* RSX_VR=1 */
 +    int        active;          /* OpenXR instance+system ready (pre-device) */
 +    int        session_ready;   /* XrSession + swapchains ready (post-device) */
@@ -60048,6 +60049,7 @@ index 00000000..abc609e5
 +    int        in_frame;        /* xrWaitFrame + xrBeginFrame called, awaiting xrEndFrame */
 +    int        recorded_eyes;   /* 1=eye0 only (quad), 2=both eyes (stereo projection) */
 +    volatile LONG mirror_mode;  /* 0=left, 1=right, 2=both, 3=off */
++    volatile LONG sharpen_pct;  /* GT5P_VR_SHARPEN: 0..100 contrast-adaptive sharpen */
 +    u32        mirror_div;      /* GT5P_VR_MIRROR_DIV: desktop mirror every Nth VR frame (default 2) */
 +    int        mirror_this_frame; /* 1 if current frame should blit & present to desktop window */
 +    volatile LONG quad_mode;    /* 0=stereo, 1=floating quad in menus, 2=floating quad in 2D only */
@@ -60118,8 +60120,8 @@ index 00000000..abc609e5
 +    int            swap_is_srgb;
 +    VrEyeChain     eye[2];
 +    ID3D12DescriptorHeap* rtv_heap;
-+    ID3D12PipelineState*  pso_top;
-+    ID3D12PipelineState*  pso_bot;
++    ID3D12RootSignature*  split_rs;
++    ID3D12PipelineState*  pso_eye;
 +    ID3D12PipelineState*  pso_mir_top;
 +    ID3D12PipelineState*  pso_mir_bot;
 +    int                   pso_failed;
@@ -60311,12 +60313,16 @@ index 00000000..abc609e5
 +#define VR_LOAD_PROC(inst, fn) \
 +    (XR_SUCCEEDED(s_vr.xrGetInstanceProcAddr((inst), #fn, (PFN_xrVoidFunction*)&s_vr.fn)) && s_vr.fn != NULL)
 +
-+static int vr_pre_device_init(void)
++static int vr_pre_device_init_ex(int force)
 +{
-+    s_vr.requested = vr_env_on();
++    if (s_vr.init_tried) return s_vr.active;
++    s_vr.requested = force ? 1 : vr_env_on();
 +    if (!s_vr.requested) return 0;
++    s_vr.init_tried = 1;
 +    InitializeSRWLock(&s_vr.views_lock);
 +    s_vr.mirror_mode = vr_parse_mirror();
++    { const char* e = getenv("GT5P_VR_SHARPEN");
++      if (e && e[0]) { int v = atoi(e); s_vr.sharpen_pct = v < 0 ? 0 : v > 100 ? 100 : v; } }
 +    s_vr.mirror_div  = 2u; /* half-rate desktop mirror by default (saves 50% DWM overhead at 90/120 Hz) */
 +    { const char* e = getenv("GT5P_VR_MIRROR_DIV");
 +      if (e && e[0]) { int d = atoi(e); s_vr.mirror_div = (d >= 1 && d <= 8) ? (u32)d : 1u; } }
@@ -60470,11 +60476,15 @@ index 00000000..abc609e5
 +    s_vr.eye_w = ew;
 +    s_vr.eye_h = eh;
 +    s_vr.active = 1;
-+    fprintf(stderr, "[VR] OpenXR ready: recommended %ux%u, scale %d%% -> per-eye %ux%u (mirror=%ld, menu_quad=%ld)\n",
++    fprintf(stderr, "[VR] OpenXR ready: recommended %ux%u, scale %d%% -> per-eye %ux%u (mirror=%ld, menu_quad=%ld, sharpen=%ld%%)\n",
 +            vcv[0].recommendedImageRectWidth, vcv[0].recommendedImageRectHeight,
-+            scale_pct, s_vr.eye_w, s_vr.eye_h, (long)s_vr.mirror_mode, (long)s_vr.quad_mode);
++            scale_pct, s_vr.eye_w, s_vr.eye_h, (long)s_vr.mirror_mode, (long)s_vr.quad_mode, (long)s_vr.sharpen_pct);
 +    return 1;
 +}
++
++static int vr_pre_device_init(void) { return vr_pre_device_init_ex(0); }
++
++int rsx_vr_early_init(void) { return vr_pre_device_init_ex(1); }
 +
 +static int vr_wants_adapter_luid(LUID* out_luid)
 +{
@@ -60485,11 +60495,54 @@ index 00000000..abc609e5
 +
 +static int vr_pso_ensure(void)
 +{
-+    if (s_vr.pso_top && s_vr.pso_bot && s_vr.pso_mir_top && s_vr.pso_mir_bot) return 1;
++    if (s_vr.split_rs && s_vr.pso_eye && s_vr.pso_mir_top && s_vr.pso_mir_bot) return 1;
 +    if (s_vr.pso_failed || !s_d3d.device || !s_d3d.vp_root_sig) return 0;
 +
-+    static const char src[] =
-+        "Texture2D t : register(t0); SamplerState s : register(s15);"
++    /* Dedicated minimal root signature for HMD eye blit + optional 5-tap CAS sharpening:
++     * param 0 = 4 inline 32-bit constants (y_off, y_sc, sharpen, srgb_flag) at b0,
++     * param 1 = SRV descriptor table at t0, static linear clamp sampler at s0. */
++    if (!s_vr.split_rs) {
++        D3D12_DESCRIPTOR_RANGE rng = {0};
++        rng.RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_SRV;
++        rng.NumDescriptors = 1;
++        rng.BaseShaderRegister = 0;
++        D3D12_ROOT_PARAMETER params[2];
++        memset(params, 0, sizeof(params));
++        params[0].ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
++        params[0].Constants.ShaderRegister = 0;
++        params[0].Constants.Num32BitValues = 4;
++        params[0].ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
++        params[1].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
++        params[1].DescriptorTable.NumDescriptorRanges = 1;
++        params[1].DescriptorTable.pDescriptorRanges = &rng;
++        params[1].ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
++        D3D12_STATIC_SAMPLER_DESC samp = {0};
++        samp.Filter = D3D12_FILTER_MIN_MAG_MIP_LINEAR;
++        samp.AddressU = D3D12_TEXTURE_ADDRESS_MODE_CLAMP;
++        samp.AddressV = D3D12_TEXTURE_ADDRESS_MODE_CLAMP;
++        samp.AddressW = D3D12_TEXTURE_ADDRESS_MODE_CLAMP;
++        samp.ShaderRegister = 0;
++        samp.ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
++        D3D12_ROOT_SIGNATURE_DESC rsd = {0};
++        rsd.NumParameters = 2;
++        rsd.pParameters = params;
++        rsd.NumStaticSamplers = 1;
++        rsd.pStaticSamplers = &samp;
++        ID3DBlob *sig = NULL, *serr = NULL;
++        HRESULT hr = D3D12SerializeRootSignature(&rsd, D3D_ROOT_SIGNATURE_VERSION_1, &sig, &serr);
++        if (serr) { serr->lpVtbl->Release(serr); serr = NULL; }
++        if (SUCCEEDED(hr)) {
++            hr = s_d3d.device->lpVtbl->CreateRootSignature(s_d3d.device, 0,
++                sig->lpVtbl->GetBufferPointer(sig), sig->lpVtbl->GetBufferSize(sig),
++                &IID_ID3D12RootSignature, (void**)&s_vr.split_rs);
++        }
++        if (sig) sig->lpVtbl->Release(sig);
++        if (FAILED(hr) || !s_vr.split_rs) { s_vr.pso_failed = 1; return 0; }
++    }
++
++    static const char eye_src[] =
++        "cbuffer VrEyeCB : register(b0) { float y_off, y_sc, sharpen, srgb_flag; };"
++        "Texture2D t : register(t0); SamplerState s : register(s0);"
 +        "struct V { float4 p : SV_Position; float2 uv : TEXCOORD0; };"
 +        "V vs(uint i : SV_VertexID) { V o; float2 c = float2(i == 1 ? 2 : 0, i == 2 ? 2 : 0);"
 +        " o.uv = c; o.p = float4(c.x * 2 - 1, 1 - c.y * 2, 0, 1); return o; }"
@@ -60497,25 +60550,71 @@ index 00000000..abc609e5
 +        " float3 lo = c / 12.92;"
 +        " float3 hi = pow(max((c + 0.055) / 1.055, 0.0), 2.4);"
 +        " return lerp(lo, hi, step(0.04045, c)); }"
++        "float4 ps_eye(V v) : SV_Target {"
++        " float2 uv = float2(v.uv.x, y_off + v.uv.y * y_sc);"
++        " float3 e = t.SampleLevel(s, uv, 0).rgb;"
++        " if (sharpen > 0.001) {"
++        "  uint tw, th; t.GetDimensions(tw, th);"
++        "  float2 px = float2(1.0 / max((float)tw, 1.0), 1.0 / max((float)th, 1.0));"
++        "  float y_lo = y_off + 0.5 * px.y, y_hi = y_off + y_sc - 0.5 * px.y;"
++        "  float3 b = t.SampleLevel(s, float2(uv.x, max(uv.y - px.y, y_lo)), 0).rgb;"
++        "  float3 d = t.SampleLevel(s, float2(max(uv.x - px.x, 0.0), uv.y), 0).rgb;"
++        "  float3 f = t.SampleLevel(s, float2(min(uv.x + px.x, 1.0), uv.y), 0).rgb;"
++        "  float3 h = t.SampleLevel(s, float2(uv.x, min(uv.y + px.y, y_hi)), 0).rgb;"
++        "  float3 mn = min(e, min(min(b, h), min(d, f)));"
++        "  float3 mx = max(e, max(max(b, h), max(d, f)));"
++        "  float3 amp = sqrt(saturate(min(mn, 1.0 - mx) * rcp(max(mx, 1e-4))));"
++        "  float3 w = amp * (-0.125 * sharpen);"
++        "  e = saturate((e + (b + d + f + h) * w) * rcp(1.0 + 4.0 * w));"
++        " }"
++        " if (srgb_flag > 0.5) e = srgb_to_lin(e);"
++        " return float4(e, 1.0); }";
++
++    static const char mir_src[] =
++        "Texture2D t : register(t0); SamplerState s : register(s15);"
++        "struct V { float4 p : SV_Position; float2 uv : TEXCOORD0; };"
++        "V vs(uint i : SV_VertexID) { V o; float2 c = float2(i == 1 ? 2 : 0, i == 2 ? 2 : 0);"
++        " o.uv = c; o.p = float4(c.x * 2 - 1, 1 - c.y * 2, 0, 1); return o; }"
 +        "float4 ps_top_unorm(V v) : SV_Target { float2 uv = float2(v.uv.x, v.uv.y * (720.0 / 1470.0)); return float4(t.SampleLevel(s, uv, 0).rgb, 1); }"
-+        "float4 ps_bot_unorm(V v) : SV_Target { float2 uv = float2(v.uv.x, (750.0 / 1470.0) + v.uv.y * (720.0 / 1470.0)); return float4(t.SampleLevel(s, uv, 0).rgb, 1); }"
-+        "float4 ps_top_srgb(V v) : SV_Target { float2 uv = float2(v.uv.x, v.uv.y * (720.0 / 1470.0)); return float4(srgb_to_lin(t.SampleLevel(s, uv, 0).rgb), 1); }"
-+        "float4 ps_bot_srgb(V v) : SV_Target { float2 uv = float2(v.uv.x, (750.0 / 1470.0) + v.uv.y * (720.0 / 1470.0)); return float4(srgb_to_lin(t.SampleLevel(s, uv, 0).rgb), 1); }";
++        "float4 ps_bot_unorm(V v) : SV_Target { float2 uv = float2(v.uv.x, (750.0 / 1470.0) + v.uv.y * (720.0 / 1470.0)); return float4(t.SampleLevel(s, uv, 0).rgb, 1); }";
 +
-+    ID3DBlob *vs = NULL, *err = NULL;
-+    HRESULT hr = D3DCompile(src, sizeof(src) - 1, "vr_split", NULL, NULL, "vs", "vs_5_0", 0, 0, &vs, &err);
++    ID3DBlob *vs = NULL, *ps = NULL, *err = NULL;
++    HRESULT hr = D3DCompile(eye_src, sizeof(eye_src) - 1, "vr_eye", NULL, NULL, "vs", "vs_5_0", 0, 0, &vs, &err);
 +    if (err) { err->lpVtbl->Release(err); err = NULL; }
-+    if (FAILED(hr)) { s_vr.pso_failed = 1; return 0; }
++    if (SUCCEEDED(hr)) hr = D3DCompile(eye_src, sizeof(eye_src) - 1, "vr_eye", NULL, NULL, "ps_eye", "ps_5_0", 0, 0, &ps, &err);
++    if (err) { err->lpVtbl->Release(err); err = NULL; }
++    if (SUCCEEDED(hr)) {
++        D3D12_GRAPHICS_PIPELINE_STATE_DESC pd = {0};
++        pd.pRootSignature = s_vr.split_rs;
++        pd.VS.pShaderBytecode = vs->lpVtbl->GetBufferPointer(vs);
++        pd.VS.BytecodeLength  = vs->lpVtbl->GetBufferSize(vs);
++        pd.PS.pShaderBytecode = ps->lpVtbl->GetBufferPointer(ps);
++        pd.PS.BytecodeLength  = ps->lpVtbl->GetBufferSize(ps);
++        pd.BlendState.RenderTarget[0].RenderTargetWriteMask = D3D12_COLOR_WRITE_ENABLE_ALL;
++        pd.RasterizerState.FillMode = D3D12_FILL_MODE_SOLID;
++        pd.RasterizerState.CullMode = D3D12_CULL_MODE_NONE;
++        pd.SampleMask = UINT_MAX;
++        pd.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
++        pd.NumRenderTargets = 1;
++        pd.RTVFormats[0] = s_vr.swap_fmt;
++        pd.SampleDesc.Count = 1;
++        hr = s_d3d.device->lpVtbl->CreateGraphicsPipelineState(s_d3d.device, &pd,
++            &IID_ID3D12PipelineState, (void**)&s_vr.pso_eye);
++    }
++    if (ps) { ps->lpVtbl->Release(ps); ps = NULL; }
++    if (FAILED(hr)) {
++        fprintf(stderr, "[VR] ERROR: PSO ps_eye creation failed (0x%08lX)\n", (unsigned long)hr);
++        if (vs) vs->lpVtbl->Release(vs);
++        s_vr.pso_failed = 1;
++        return 0;
++    }
 +
-+    struct { const char* entry; DXGI_FORMAT fmt; ID3D12PipelineState** out; } specs[4] = {
-+        { s_vr.swap_is_srgb ? "ps_top_srgb" : "ps_top_unorm", s_vr.swap_fmt,               &s_vr.pso_top     },
-+        { s_vr.swap_is_srgb ? "ps_bot_srgb" : "ps_bot_unorm", s_vr.swap_fmt,               &s_vr.pso_bot     },
-+        { "ps_top_unorm",                                     DXGI_FORMAT_R8G8B8A8_UNORM,  &s_vr.pso_mir_top },
-+        { "ps_bot_unorm",                                     DXGI_FORMAT_R8G8B8A8_UNORM,  &s_vr.pso_mir_bot },
++    struct { const char* entry; ID3D12PipelineState** out; } mspecs[2] = {
++        { "ps_top_unorm", &s_vr.pso_mir_top },
++        { "ps_bot_unorm", &s_vr.pso_mir_bot },
 +    };
-+    for (int i = 0; i < 4; i++) {
-+        ID3DBlob* ps = NULL;
-+        hr = D3DCompile(src, sizeof(src) - 1, "vr_split", NULL, NULL, specs[i].entry, "ps_5_0", 0, 0, &ps, &err);
++    for (int i = 0; i < 2; i++) {
++        hr = D3DCompile(mir_src, sizeof(mir_src) - 1, "vr_mir", NULL, NULL, mspecs[i].entry, "ps_5_0", 0, 0, &ps, &err);
 +        if (err) { err->lpVtbl->Release(err); err = NULL; }
 +        if (SUCCEEDED(hr)) {
 +            D3D12_GRAPHICS_PIPELINE_STATE_DESC pd = {0};
@@ -60530,14 +60629,14 @@ index 00000000..abc609e5
 +            pd.SampleMask = UINT_MAX;
 +            pd.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
 +            pd.NumRenderTargets = 1;
-+            pd.RTVFormats[0] = specs[i].fmt;
++            pd.RTVFormats[0] = DXGI_FORMAT_R8G8B8A8_UNORM;
 +            pd.SampleDesc.Count = 1;
 +            hr = s_d3d.device->lpVtbl->CreateGraphicsPipelineState(s_d3d.device, &pd,
-+                &IID_ID3D12PipelineState, (void**)specs[i].out);
++                &IID_ID3D12PipelineState, (void**)mspecs[i].out);
 +        }
-+        if (ps) ps->lpVtbl->Release(ps);
++        if (ps) { ps->lpVtbl->Release(ps); ps = NULL; }
 +        if (FAILED(hr)) {
-+            fprintf(stderr, "[VR] ERROR: PSO %s creation failed (0x%08lX)\n", specs[i].entry, (unsigned long)hr);
++            fprintf(stderr, "[VR] ERROR: PSO %s creation failed (0x%08lX)\n", mspecs[i].entry, (unsigned long)hr);
 +            s_vr.pso_failed = 1;
 +            break;
 +        }
@@ -61002,7 +61101,8 @@ index 00000000..abc609e5
 +    s_vr.rtv_heap->lpVtbl->GetCPUDescriptorHandleForHeapStart(s_vr.rtv_heap, &rtv_base);
 +
 +    rsx_set_present_heaps(cl);
-+    cl->lpVtbl->SetGraphicsRootSignature(cl, s_d3d.vp_root_sig);
++    cl->lpVtbl->SetGraphicsRootSignature(cl, s_vr.split_rs);
++    cl->lpVtbl->SetPipelineState(cl, s_vr.pso_eye);
 +    cl->lpVtbl->IASetPrimitiveTopology(cl, D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
 +
 +    D3D12_VIEWPORT vp = { 0.0f, 0.0f, (float)s_vr.eye_w, (float)s_vr.eye_h, 0.0f, 1.0f };
@@ -61010,11 +61110,19 @@ index 00000000..abc609e5
 +    cl->lpVtbl->RSSetViewports(cl, 1, &vp);
 +    cl->lpVtbl->RSSetScissorRects(cl, 1, &sc);
 +
++    const float sharp = (float)InterlockedCompareExchange(&s_vr.sharpen_pct, 0, 0) * 0.01f;
++    const float srgb_f = s_vr.swap_is_srgb ? 1.0f : 0.0f;
 +    for (int e = 0; e < eye_count; e++) {
 +        D3D12_CPU_DESCRIPTOR_HANDLE rtv = rtv_base;
 +        rtv.ptr += (SIZE_T)(e * VR_MAX_SWAP_IMGS + (int)s_vr.eye[e].acquired_idx) * s_d3d.rtv_descriptor_size;
++        const float cb[4] = {
++            (e == 0) ? 0.0f : (750.0f / 1470.0f),
++            (720.0f / 1470.0f),
++            sharp,
++            srgb_f
++        };
 +        cl->lpVtbl->OMSetRenderTargets(cl, 1, &rtv, FALSE, NULL);
-+        cl->lpVtbl->SetPipelineState(cl, e == 0 ? s_vr.pso_top : s_vr.pso_bot);
++        cl->lpVtbl->SetGraphicsRoot32BitConstants(cl, 0, 4, cb, 0);
 +        cl->lpVtbl->SetGraphicsRootDescriptorTable(cl, 1, gh);
 +        cl->lpVtbl->DrawInstanced(cl, 3, 1, 0, 0);
 +    }
@@ -61205,8 +61313,8 @@ index 00000000..abc609e5
 +    if (s_vr.hm_pso[0])   { s_vr.hm_pso[0]->lpVtbl->Release(s_vr.hm_pso[0]);     s_vr.hm_pso[0] = NULL; }
 +    if (s_vr.hm_pso[1])   { s_vr.hm_pso[1]->lpVtbl->Release(s_vr.hm_pso[1]);     s_vr.hm_pso[1] = NULL; }
 +    if (s_vr.hm_rs)       { s_vr.hm_rs->lpVtbl->Release(s_vr.hm_rs);             s_vr.hm_rs = NULL; }
-+    if (s_vr.pso_top)     { s_vr.pso_top->lpVtbl->Release(s_vr.pso_top);         s_vr.pso_top = NULL; }
-+    if (s_vr.pso_bot)     { s_vr.pso_bot->lpVtbl->Release(s_vr.pso_bot);         s_vr.pso_bot = NULL; }
++    if (s_vr.pso_eye)     { s_vr.pso_eye->lpVtbl->Release(s_vr.pso_eye);         s_vr.pso_eye = NULL; }
++    if (s_vr.split_rs)    { s_vr.split_rs->lpVtbl->Release(s_vr.split_rs);       s_vr.split_rs = NULL; }
 +    if (s_vr.pso_mir_top) { s_vr.pso_mir_top->lpVtbl->Release(s_vr.pso_mir_top); s_vr.pso_mir_top = NULL; }
 +    if (s_vr.pso_mir_bot) { s_vr.pso_mir_bot->lpVtbl->Release(s_vr.pso_mir_bot); s_vr.pso_mir_bot = NULL; }
 +    if (s_vr.rtv_heap)    { s_vr.rtv_heap->lpVtbl->Release(s_vr.rtv_heap);       s_vr.rtv_heap = NULL; }
@@ -61301,6 +61409,13 @@ index 00000000..abc609e5
 +    InterlockedExchange(&s_vr.quad_mode, (LONG)mode);
 +}
 +
++void rsx_vr_set_sharpen(int pct)
++{
++    if (pct < 0) pct = 0;
++    if (pct > 100) pct = 100;
++    InterlockedExchange(&s_vr.sharpen_pct, (LONG)pct);
++}
++
 +void rsx_vr_request_recenter(void) { InterlockedExchange(&s_vr.recenter_req, 1); }
 +int  rsx_vr_take_recenter_request(void) { return (int)InterlockedExchange(&s_vr.recenter_req, 0); }
 +
@@ -61323,6 +61438,7 @@ index 00000000..abc609e5
 +static u32 vr_eye_h(void) { return 0; }
 +static u32 vr_right_eye_y(void) { return 0; }
 +
++int  rsx_vr_early_init(void) { return 0; }
 +int  rsx_vr_active(void) { return 0; }
 +void rsx_vr_get_eye_size(unsigned* w, unsigned* h) { if (w) *w = 0; if (h) *h = 0; }
 +double rsx_vr_display_hz(void) { return 0.0; }
@@ -61334,6 +61450,7 @@ index 00000000..abc609e5
 +int  rsx_vr_in_quad_mode(void) { return 0; }
 +void rsx_vr_set_mirror_mode(int mode) { (void)mode; }
 +void rsx_vr_set_menu_quad_mode(int mode) { (void)mode; }
++void rsx_vr_set_sharpen(int pct) { (void)pct; }
 +void rsx_vr_request_recenter(void) {}
 +int  rsx_vr_take_recenter_request(void) { return 0; }
 +
@@ -94131,10 +94248,10 @@ index 00000000..3e466bf2
 +;
 diff --git a/libs/video/rsx_vr.h b/libs/video/rsx_vr.h
 new file mode 100644
-index 00000000..e4f9cb98
+index 00000000..01b89b37
 --- /dev/null
 +++ b/libs/video/rsx_vr.h
-@@ -0,0 +1,96 @@
+@@ -0,0 +1,101 @@
 +/*
 + * ps3recomp - OpenXR VR bridge shared between the D3D12 RSX backend and ports.
 + *
@@ -94185,6 +94302,10 @@ index 00000000..e4f9cb98
 +    unsigned hidden_mask_tris[2];
 +} RsxVrStats;
 +
++/* Probe & initialize OpenXR instance/HMD early (before cellVideoOut/D3D12).
++ * Idempotent: returns 1 if an OpenXR HMD is ready, 0 to fall back cleanly to 2D. */
++int  rsx_vr_early_init(void);
++
 +/* 1 when OpenXR VR session is initialized and active. */
 +int  rsx_vr_active(void);
 +
@@ -94221,6 +94342,7 @@ index 00000000..e4f9cb98
 +/* Live configuration setters (safe to call from F1 UI thread). */
 +void rsx_vr_set_mirror_mode(int mode);      /* 0=left, 1=right, 2=both, 3=off */
 +void rsx_vr_set_menu_quad_mode(int mode);   /* 0=stereo, 1=quad in menus, 2=quad in 2D only */
++void rsx_vr_set_sharpen(int pct);           /* 0..100 contrast-adaptive sharpening on HMD eyes */
 +
 +/* Request a seated recenter on the next camera read. */
 +void rsx_vr_request_recenter(void);

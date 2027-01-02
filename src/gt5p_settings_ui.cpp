@@ -672,6 +672,12 @@ const std::vector<Item>& items()
           [](const UiSettings& s) { return s.vr_cockpit_driver; },
           [](UiSettings& s, int v) { s.vr_cockpit_driver = v; },
           [](int v) { gt5p_vr_set_cockpit_driver(v); } },
+        { L"VR", L"VR sharpening",
+          L"Contrast-adaptive sharpening applied inside the headset eye blit before lens warp. Crispens cockpit gauges and distant braking markers at nearly zero GPU cost. Applies live.",
+          "GT5P_VR_SHARPEN", { {0, L"Off"}, {25, L"25%"}, {50, L"50%"}, {75, L"75%"}, {100, L"100%"} },
+          [](const UiSettings& s) { return s.vr_sharpen; },
+          [](UiSettings& s, int v) { s.vr_sharpen = v; },
+          [](int v) { gt5p_vr_set_sharpen(v); } },
         { L"SHADERS", L"Shader cache",
           L"Keep compiled shaders in the shadercache folder, so a screen seen before does not "
           L"stutter while they are rebuilt.",

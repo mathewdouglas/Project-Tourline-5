@@ -586,6 +586,18 @@ void gt5p_vr_configure_env()
     s_enabled = (e && e[0] && e[0] != '0');
     if (!s_enabled) return;
 
+    /* Probe OpenXR HMD before altering cellVideoOut (0x81) or disabling 2D
+     * upscalers/FG/HDR so launching with the headset unplugged falls back
+     * cleanly to normal 2D mode instead of a squished 1280x1470 3DTV window.
+     * GT5P_VR_FORCE_3D=1 bypasses the probe for headless 3DTV debugging. */
+    const char* f3d = getenv("GT5P_VR_FORCE_3D");
+    const bool force_3d = (f3d && f3d[0] && f3d[0] != '0');
+    if (!force_3d && !rsx_vr_early_init()) {
+        fprintf(stderr, "[VR] No OpenXR headset detected — falling back cleanly to 2D mode\n");
+        s_enabled = false;
+        return;
+    }
+
     if (!getenv("RSX_VR"))           _putenv_s("RSX_VR", "1");
     if (!getenv("PS3_VIDEOOUT_3D"))  _putenv_s("PS3_VIDEOOUT_3D", "1");
     /* Keep VR on the clean stereo path until upscalers/FG/HDR are ported to dual-eye VR. */
@@ -612,6 +624,7 @@ void gt5p_vr_configure_env()
     }
     if (const char* h = getenv("GT5P_VR_LOCK_HORIZON")) gt5p_vr_set_horizon_lock(atoi(h));
     if (const char* cd = getenv("GT5P_VR_COCKPIT_DRIVER")) gt5p_vr_set_cockpit_driver(atoi(cd));
+    if (const char* sh = getenv("GT5P_VR_SHARPEN")) gt5p_vr_set_sharpen(atoi(sh));
     printf("[VR] GT5P_VR=1 enabled (proj=%d 6dof=%d world_scale=%d%% horizon_lock=%d%% cockpit_driver=%d cull_head=%d auto_recenter=%d)\n",
            (int)s_proj_on, (int)s_6dof_on, s_world_scale_pct.load(), s_horizon_lock_pct.load(),
            s_cockpit_driver.load(), (int)s_cull_head_on, (int)s_auto_recenter);
@@ -712,6 +725,8 @@ void gt5p_vr_set_cockpit_driver(int mode)
     if (mode > 2) mode = 2;
     s_cockpit_driver.store(mode, std::memory_order_relaxed);
 }
+
+void gt5p_vr_set_sharpen(int pct) { rsx_vr_set_sharpen(pct); }
 
 bool gt5p_vr_cull_head_enabled() { return s_enabled && s_cull_head_on; }
 
