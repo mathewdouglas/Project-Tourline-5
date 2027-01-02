@@ -656,7 +656,7 @@ endforeach()
 set_source_files_properties(src/gt5p_free_look.cpp PROPERTIES COMPILE_DEFINITIONS "${GT5P_FREE_LOOK_DEFS}")
 # OpenXR VR stereo & 6DoF camera hooks (GT5P_VR=1): this executable's parallax adapter, checked at boot.
 set(GT5P_VR_DEFS "")
-foreach(key IN ITEMS stereo_flag parallax_vtable parallax_proj_opd parallax_proj parallax_view_opd parallax_view driver_vtable driver_slot driver_draw_opd driver_draw driver_enable_off)
+foreach(key IN ITEMS stereo_flag parallax_vtable parallax_proj_opd parallax_proj parallax_view_opd parallax_view cfg_vtable cfg_proj_opd cfg_proj cfg_view_opd cfg_view driver_vtable driver_slot driver_draw_opd driver_draw driver_enable_off)
     string(JSON value ERROR_VARIABLE missing GET "${GT5P_T}" "vr_${key}")
     if(missing)
         set(value 0)

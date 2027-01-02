@@ -26076,10 +26076,10 @@ index 5aa7e27f..1e76ef3f 100644
  #define CELL_VIDEO_OUT_SCAN_MODE_INTERLACE   0
 diff --git a/libs/video/d3d12/callbacks.inc b/libs/video/d3d12/callbacks.inc
 new file mode 100644
-index 00000000..e404bec6
+index 00000000..3aef2886
 --- /dev/null
 +++ b/libs/video/d3d12/callbacks.inc
-@@ -0,0 +1,3377 @@
+@@ -0,0 +1,3395 @@
 +/* Part of rsx_d3d12_backend.c: what the command walker calls: draws, clears, targets, vertices. */
 +
 +/* ---------------------------------------------------------------------------
@@ -26169,8 +26169,26 @@ index 00000000..e404bec6
 +{
 +    static int on = -1;
 +    if (on < 0) { const char* e = getenv("RSX_SCISSORED_CLEAR"); on = !(e && e[0] == '0'); }
-+    return on && st && st->scissor_w && st->scissor_h &&
-+        (st->scissor_x || st->scissor_y || st->scissor_w < s_gw || st->scissor_h < s_gh);
++    if (!on || !st || !st->scissor_w || !st->scissor_h) return 0;
++    /* In 720p 3D Frame Packing (1280x1470), GT5 clears Left Eye with 1280x720
++     * (disp_y_off = 0) at the start of each frame and Right Eye (disp_y_off = 750)
++     * mid-frame. Comparing scissor_h < 1470 treated every Left Eye clear as a
++     * mid-frame rect clear so frames piled up across flips (db.cut every frame,
++     * draw-cap overflow, and flashing). RSX_3D_CLEAR_BOUNDARY=0 restores old. */
++    if (s_gh == 1470u) {
++        static int bd3 = -1;
++        if (bd3 < 0) { const char* e = getenv("RSX_3D_CLEAR_BOUNDARY"); bd3 = !(e && e[0] == '0'); }
++        if (bd3) {
++            extern int cellGcmDisplayEyeInfo(u32 offset, u32 pitch, u32* base_out, u32* y_off_out);
++            const int sel = (st->color_target == 2) ? 1 : 0;
++            const int eye = cellGcmDisplayEyeInfo(st->surface_color_offset[sel],
++                                                  st->surface_color_pitch[sel], NULL, NULL);
++            if (eye == 2) return 1; /* Right Eye clear is always mid-frame */
++            if (eye == 1)
++                return st->scissor_x || st->scissor_y || st->scissor_w < s_gw || st->scissor_h < 720u;
++        }
++    }
++    return st->scissor_x || st->scissor_y || st->scissor_w < s_gw || st->scissor_h < s_gh;
 +}
 +
 +static void d3d12_clear(void* ud, u32 flags, u32 color, float depth, u8 stencil)
@@ -32663,10 +32681,10 @@ index 00000000..add79ae1
 +}
 diff --git a/libs/video/d3d12/passes.inc b/libs/video/d3d12/passes.inc
 new file mode 100644
-index 00000000..cdc63dec
+index 00000000..7fcfd82c
 --- /dev/null
 +++ b/libs/video/d3d12/passes.inc
-@@ -0,0 +1,2179 @@
+@@ -0,0 +1,2210 @@
 +/* Part of rsx_d3d12_backend.c: clears, dynamic resolution, the display copy and output, readback. */
 +
 +
@@ -33955,11 +33973,30 @@ index 00000000..cdc63dec
 +    return on && s_d3d.device && s_d3d.vp_root_sig;
 +}
 +
++/* RSX_VR_OV_16_9 (default 1; =0 square eye): lay out the F1 overlay and notes
++ * in a 16:9 virtual space (eye_w x eye_w*9/16) and stretch Y into the eye
++ * texture so the 16:9 OpenXR floating quad shows F1 unstretched, matching GT5's
++ * own 16:9 UI aspect ratio. */
++static int vr_ov_16_9_on(void)
++{
++    static int on = -1;
++    if (on < 0) { const char* e = getenv("RSX_VR_OV_16_9"); on = !(e && e[0] == '0'); }
++    return on;
++}
++static u32 vr_ov_virt_h(u32 ew, u32 eh)
++{
++    if (vr_is_active() && vr_ov_16_9_on() && ew) {
++        const u32 h16 = (ew * 9u + 8u) / 16u;
++        if (h16 >= 200u) return h16;
++    }
++    return eh;
++}
++
 +void rsx_d3d12_backbuffer_size(int* w, int* h)
 +{
 +    if (vr_is_active() && vr_eye_w() && vr_eye_h()) {
 +        *w = (int)vr_eye_w();
-+        *h = (int)vr_eye_h();
++        *h = (int)vr_ov_virt_h(vr_eye_w(), vr_eye_h());
 +        return;
 +    }
 +    *w = (int)s_d3d.width; *h = (int)s_d3d.height;
@@ -34231,7 +34268,10 @@ index 00000000..cdc63dec
 +    cl->lpVtbl->SetGraphicsRootDescriptorTable(cl, 1, gh);
 +    const u32 ov_w = (vr_is_active() && vr_eye_w()) ? vr_eye_w() : s_d3d.width;
 +    const u32 ov_h = (vr_is_active() && vr_eye_h()) ? vr_eye_h() : s_d3d.height;
-+    D3D12_VIEWPORT vp = { (float)x, (float)y, (float)w, (float)h, 0, 1 };
++    const u32 ov_vh = vr_ov_virt_h(ov_w, ov_h);
++    const float sy = (vr_is_active() && vr_ov_16_9_on() && ov_vh && ov_vh != ov_h)
++                   ? ((float)ov_h / (float)ov_vh) : 1.0f;
++    D3D12_VIEWPORT vp = { (float)x, (float)y * sy, (float)w, (float)h * sy, 0, 1 };
 +    D3D12_RECT sc = { 0, 0, (LONG)ov_w, (LONG)ov_h };
 +    cl->lpVtbl->RSSetViewports(cl, 1, &vp);
 +    cl->lpVtbl->RSSetScissorRects(cl, 1, &sc);
@@ -34241,7 +34281,7 @@ index 00000000..cdc63dec
 +     * shader badge) into the bottom eye so they don't flicker in one eye only. */
 +    if (vr_is_active() && o != s_ov && !rsx_vr_in_quad_mode() && vr_right_eye_y() + ov_h <= s_d3d.height) {
 +        const u32 ry = vr_right_eye_y();
-+        D3D12_VIEWPORT vp2 = { (float)x, (float)(y + (int)ry), (float)w, (float)h, 0, 1 };
++        D3D12_VIEWPORT vp2 = { (float)x, (float)y * sy + (float)ry, (float)w, (float)h * sy, 0, 1 };
 +        D3D12_RECT sc2 = { 0, (LONG)ry, (LONG)ov_w, (LONG)(ry + ov_h) };
 +        cl->lpVtbl->RSSetViewports(cl, 1, &vp2);
 +        cl->lpVtbl->RSSetScissorRects(cl, 1, &sc2);
@@ -34603,14 +34643,23 @@ index 00000000..cdc63dec
 +    float disp = (float)w / (float)h;
 +    s_out_w = w; s_out_h = h;
 +    if (vr_is_active()) {
-+        /* Desktop mirror window for VR: default 960x960 (or 1280x720) with the
-+         * single eye's aspect ratio unless GT5P_VR_MIRROR=both or RSX_OUTPUT_SIZE. */
++        /* Desktop mirror window for VR: default 1280x720 (16:9, matching GT5's
++         * menus and F1 overlay; RSX_VR_MIRROR_16_9=0 restores raw eye aspect)
++         * unless GT5P_VR_MIRROR=both or RSX_OUTPUT_SIZE. */
++        static int mir169 = -1;
++        if (mir169 < 0) { const char* e = getenv("RSX_VR_MIRROR_16_9"); mir169 = !(e && e[0] == '0'); }
 +        if (vr_mirror_mode() != 2 && vr_eye_w() && vr_eye_h()) {
-+            disp = (float)vr_eye_w() / (float)vr_eye_h();
-+            s_out_h = 720u;
-+            s_out_w = (u32)(720.0f * disp + 0.5f);
-+            if (s_out_w < 480u) s_out_w = 480u;
-+            if (s_out_w > 1920u) s_out_w = 1920u;
++            if (mir169) {
++                disp = 16.0f / 9.0f;
++                s_out_w = 1280u;
++                s_out_h = 720u;
++            } else {
++                disp = (float)vr_eye_w() / (float)vr_eye_h();
++                s_out_h = 720u;
++                s_out_w = (u32)(720.0f * disp + 0.5f);
++                if (s_out_w < 480u) s_out_w = 480u;
++                if (s_out_w > 1920u) s_out_w = 1920u;
++            }
 +        } else {
 +            s_out_w = 960u; s_out_h = 1102u;
 +        }
@@ -60045,10 +60094,10 @@ index 00000000..1f1dfeee
 +}
 diff --git a/libs/video/d3d12/vr.inc b/libs/video/d3d12/vr.inc
 new file mode 100644
-index 00000000..48da0bc1
+index 00000000..5c6f4174
 --- /dev/null
 +++ b/libs/video/d3d12/vr.inc
-@@ -0,0 +1,1477 @@
+@@ -0,0 +1,1516 @@
 +/* Part of rsx_d3d12_backend.c: OpenXR VR session, D3D12 swapchains, stereo eye blit, and pose snapshot.
 + *
 + * Opt-in via RSX_VR=1 (GT5P_VR=1 sets this). When off or when built without
@@ -60121,6 +60170,8 @@ index 00000000..48da0bc1
 +    float      quad_dist;       /* metres in front of seated origin (GT5P_VR_MENU_DIST) */
 +    float      quad_width;      /* metres wide (GT5P_VR_MENU_SIZE, 16:9 height) */
 +    int        quad_origin_set;
++    int        ever_focused;
++    XrTime     space_change_time;
 +    float      quad_ox, quad_oy, quad_oz, quad_oyaw;
 +    int        has_vis_mask;    /* XR_KHR_visibility_mask negotiated */
 +    int        hidden_mask_on;  /* RSX_VR_HIDDEN_MASK=1 */
@@ -61030,6 +61081,19 @@ index 00000000..48da0bc1
 +                    s_vr.session_running = 1;
 +                    fprintf(stderr, "[VR] session started\n");
 +                }
++            } else if (sc->state == XR_SESSION_STATE_FOCUSED) {
++                /* First time the headset is put on / focused, discard any desk
++                 * pose latched during boot so the view starts straight ahead. */
++                static int space_rec = -1;
++                if (space_rec < 0) { const char* e = getenv("RSX_VR_SPACE_RECENTER"); space_rec = !(e && e[0] == '0'); }
++                if (space_rec && !s_vr.ever_focused) {
++                    s_vr.ever_focused = 1;
++                    AcquireSRWLockExclusive(&s_vr.views_lock);
++                    s_vr.quad_origin_set = 0;
++                    ReleaseSRWLockExclusive(&s_vr.views_lock);
++                    rsx_vr_request_recenter();
++                    fprintf(stderr, "[VR] first focus — recentering seated view\n");
++                }
 +            } else if (sc->state == XR_SESSION_STATE_STOPPING && s_vr.session_running) {
 +                if (s_vr.in_frame) {
 +                    XrFrameEndInfo fei = { XR_TYPE_FRAME_END_INFO };
@@ -61045,6 +61109,19 @@ index 00000000..48da0bc1
 +            } else if (sc->state == XR_SESSION_STATE_EXITING || sc->state == XR_SESSION_STATE_LOSS_PENDING) {
 +                s_vr.session_running = 0;
 +                vr_publish_views(s_vr.frame_xr_views, 0, 0);
++            }
++        } else if (ev.type == XR_TYPE_EVENT_DATA_REFERENCE_SPACE_CHANGE_PENDING) {
++            /* SteamVR / PSVR2 Options button recentered LOCAL space: defer
++             * recentering until xrLocateViews has sampled at or after
++             * changeTime so we never latch the stale pre-reset yaw. */
++            static int space_rec = -1;
++            if (space_rec < 0) { const char* e = getenv("RSX_VR_SPACE_RECENTER"); space_rec = !(e && e[0] == '0'); }
++            if (space_rec) {
++                const XrEventDataReferenceSpaceChangePending* rc =
++                    (const XrEventDataReferenceSpaceChangePending*)&ev;
++                s_vr.space_change_time = (rc->changeTime > 0) ? rc->changeTime : 1;
++                fprintf(stderr, "[VR] reference space change pending (t=%lld)\n",
++                        (long long)rc->changeTime);
 +            }
 +        }
 +    }
@@ -61089,6 +61166,15 @@ index 00000000..48da0bc1
 +            vr_hm_update_vb(1, &views[1].fov);
 +        }
 +        vr_publish_views(views, 1, (int64_t)s_vr.frame_state.predictedDisplayTime);
++        if (s_vr.space_change_time &&
++            (s_vr.space_change_time == 1 || s_vr.frame_state.predictedDisplayTime >= s_vr.space_change_time)) {
++            s_vr.space_change_time = 0;
++            AcquireSRWLockExclusive(&s_vr.views_lock);
++            s_vr.quad_origin_set = 0;
++            ReleaseSRWLockExclusive(&s_vr.views_lock);
++            rsx_vr_request_recenter();
++            fprintf(stderr, "[VR] reference space change applied — recentering on fresh views\n");
++        }
 +    }
 +}
 +
@@ -61234,15 +61320,17 @@ index 00000000..48da0bc1
 +        if (s_vr.quad_origin_set) {
 +            ox = s_vr.quad_ox; oy = s_vr.quad_oy; oz = s_vr.quad_oz; oyaw = s_vr.quad_oyaw;
 +        } else if (s_vr.frame_views_valid) {
-+            /* Capture an initial seated origin from the first valid HMD pose (yaw-only). */
++            /* Capture an initial seated origin from the midpoint of both eyes
++             * (averaging forward vectors symmetrically for canted HMDs). */
 +            const XrPosef* pl = &s_vr.frame_xr_views[0].pose;
 +            const XrPosef* pr = &s_vr.frame_xr_views[1].pose;
 +            ox = 0.5f * (pl->position.x + pr->position.x);
 +            oy = 0.5f * (pl->position.y + pr->position.y);
 +            oz = 0.5f * (pl->position.z + pr->position.z);
-+            const float x = pl->orientation.x, y = pl->orientation.y, z = pl->orientation.z, w = pl->orientation.w;
-+            const float fx = -2.0f * (x * z + w * y);
-+            const float fz = -(1.0f - 2.0f * (x * x + y * y));
++            const float xl = pl->orientation.x, yl = pl->orientation.y, zl = pl->orientation.z, wl = pl->orientation.w;
++            const float xr = pr->orientation.x, yr = pr->orientation.y, zr = pr->orientation.z, wr = pr->orientation.w;
++            const float fx = -((xl * zl + wl * yl) + (xr * zr + wr * yr));
++            const float fz = -0.5f * ((1.0f - 2.0f * (xl * xl + yl * yl)) + (1.0f - 2.0f * (xr * xr + yr * yr)));
 +            oyaw = atan2f(-fx, -fz);
 +            ReleaseSRWLockShared(&s_vr.views_lock);
 +            AcquireSRWLockExclusive(&s_vr.views_lock);

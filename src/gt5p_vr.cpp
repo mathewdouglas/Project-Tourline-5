@@ -54,6 +54,13 @@
 #ifndef GT5P_VR_DRIVER_ENABLE_OFF
 #define GT5P_VR_DRIVER_ENABLE_OFF 0u
 #endif
+#ifndef GT5P_VR_CFG_VTABLE
+#define GT5P_VR_CFG_VTABLE 0u
+#define GT5P_VR_CFG_PROJ_OPD 0u
+#define GT5P_VR_CFG_PROJ 0u
+#define GT5P_VR_CFG_VIEW_OPD 0u
+#define GT5P_VR_CFG_VIEW 0u
+#endif
 
 extern "C" {
 typedef struct { uint64_t addr; void (*func)(ppu_context*); const char* name; } gt5p_vr_entry;
@@ -69,6 +76,7 @@ namespace {
 
 constexpr uint32_t kImageLo = 0x00010000u, kImageHi = 0x02000000u;
 constexpr char kTypeName[] = "N8PDIScene21CameraParallaxAdapterE";
+constexpr char kCfgTypeName[] = "N8PDIScene18CameraConfigurableE";
 constexpr char kDriverTypeName[] = "N8GTRender18CarDriverRenderObjE";
 constexpr int kSlotProj = 2;
 constexpr int kSlotView = 3;
@@ -325,6 +333,7 @@ inline void vr_apply_view(const float V_base[16], const VrPose& rel_eye, float V
 bool s_enabled = false;
 bool s_proj_on = true;
 bool s_6dof_on = true;
+bool s_cfg_cam_on = true;
 bool s_auto_recenter = true;
 bool s_cull_head_on = false;
 std::atomic<int> s_world_scale_pct{100};
@@ -335,7 +344,10 @@ long s_was_in_race = 0;
 
 void (*s_orig_proj)(ppu_context*) = nullptr;
 void (*s_orig_view)(ppu_context*) = nullptr;
+void (*s_orig_cfg_proj)(ppu_context*) = nullptr;
+void (*s_orig_cfg_view)(ppu_context*) = nullptr;
 void (*s_orig_driver_draw)(ppu_context*) = nullptr;
+uint32_t s_cfg_clean_self = 0;
 
 std::mutex s_origin_lock;
 VrOrigin s_origin = {};
@@ -512,6 +524,184 @@ void view_hook(ppu_context* ctx)
     }
 }
 
+/* PDIScene::CameraConfigurable (used by GT5's race stereo render loop):
+ *   +0x30/+0x34/+0x38: stereo eye offset (x < 0 Left Eye, x > 0 Right Eye)
+ *   +0x50: cached 4x4 view matrix
+ *   +0x90: cached 4x4 projection matrix
+ *   +0xD0: cache-valid byte (cleared by setEyeOffset between eyes)
+ * Temporarily zeroing +0x30..+0x38 while func_008A4BAC rebuilds the cache
+ * produces the exact clean mono V_base and near/far projection with zero
+ * 3DTV toe-in or scalar eye shift, while keeping +0x30 intact for callers. */
+void cfg_proj_hook(ppu_context* ctx)
+{
+    const uint32_t out_ea  = (uint32_t)ctx->gpr[3];
+    const uint32_t self_ea = (uint32_t)ctx->gpr[4];
+    const bool valid_ptrs = (out_ea >= kImageLo && out_ea < 0xF0000000u - 64u &&
+                             self_ea >= kImageLo && self_ea < 0xF0000000u - 0xE0u);
+    if (!s_cfg_cam_on || !s_proj_on || !rsx_vr_active() || !valid_ptrs) {
+        s_cfg_clean_self = 0;
+        s_orig_cfg_proj(ctx);
+        drain_trampolines(ctx);
+        return;
+    }
+
+    const float eye_x = rdf(self_ea + 0x30u);
+    const int eye = (eye_x < -1e-6f) ? 0 : (eye_x > 1e-6f) ? 1 : -1;
+    if (eye < 0) {
+        s_cfg_clean_self = 0;
+        s_orig_cfg_proj(ctx);
+        drain_trampolines(ctx);
+        return;
+    }
+
+    rsx_vr_note_stereo_frame();
+    if (rsx_vr_in_quad_mode()) {
+        s_cfg_clean_self = 0;
+        s_orig_cfg_proj(ctx);
+        drain_trampolines(ctx);
+        return;
+    }
+
+    const float eye_y = rdf(self_ea + 0x34u);
+    const float eye_z = rdf(self_ea + 0x38u);
+    const bool need_clean = (vm_base[self_ea + 0xD0u] == 0) || (s_cfg_clean_self != self_ea);
+    if (need_clean) {
+        wrf(self_ea + 0x30u, 0.0f);
+        wrf(self_ea + 0x34u, 0.0f);
+        wrf(self_ea + 0x38u, 0.0f);
+        vm_base[self_ea + 0xD0u] = 0;
+    }
+    s_orig_cfg_proj(ctx);
+    drain_trampolines(ctx);
+    if (need_clean) {
+        wrf(self_ea + 0x30u, eye_x);
+        wrf(self_ea + 0x34u, eye_y);
+        wrf(self_ea + 0x38u, eye_z);
+        s_cfg_clean_self = self_ea;
+    }
+
+    VrFov fov;
+    if (!get_eye_view(eye, nullptr, &fov)) return;
+
+    float M[16];
+    for (int i = 0; i < 16; i++) M[i] = rdf(out_ea + (uint32_t)(i * 4));
+    if (!vr_apply_projection(M, fov)) return;
+    wrf(out_ea + 0x00u, M[0]);
+    wrf(out_ea + 0x14u, M[5]);
+    wrf(out_ea + 0x20u, M[8]);
+    wrf(out_ea + 0x24u, M[9]);
+
+    static bool logged = false;
+    if (!logged) {
+        logged = true;
+        fprintf(stderr, "[VR] CameraConfigurable asymmetric projection active (eye %d: L=%.1f R=%.1f U=%.1f D=%.1f deg)\n",
+                eye, fov.angle_left * 57.2958f, fov.angle_right * 57.2958f,
+                fov.angle_up * 57.2958f, fov.angle_down * 57.2958f);
+    }
+}
+
+void cfg_view_hook(ppu_context* ctx)
+{
+    const uint32_t out_ea  = (uint32_t)ctx->gpr[3];
+    const uint32_t self_ea = (uint32_t)ctx->gpr[4];
+    const bool valid_ptrs = (out_ea >= kImageLo && out_ea < 0xF0000000u - 64u &&
+                             self_ea >= kImageLo && self_ea < 0xF0000000u - 0xE0u);
+    if (!s_cfg_cam_on || !s_6dof_on || !rsx_vr_active() || !valid_ptrs) {
+        s_cfg_clean_self = 0;
+        s_orig_cfg_view(ctx);
+        drain_trampolines(ctx);
+        return;
+    }
+
+    const float eye_x = rdf(self_ea + 0x30u);
+    const int eye = (eye_x < -1e-6f) ? 0 : (eye_x > 1e-6f) ? 1 : -1;
+    if (eye < 0) {
+        s_cfg_clean_self = 0;
+        s_orig_cfg_view(ctx);
+        drain_trampolines(ctx);
+        return;
+    }
+
+    rsx_vr_note_stereo_frame();
+    if (rsx_vr_in_quad_mode()) {
+        s_cfg_clean_self = 0;
+        s_orig_cfg_view(ctx);
+        drain_trampolines(ctx);
+        return;
+    }
+
+    const float eye_y = rdf(self_ea + 0x34u);
+    const float eye_z = rdf(self_ea + 0x38u);
+    const bool need_clean = (vm_base[self_ea + 0xD0u] == 0) || (s_cfg_clean_self != self_ea);
+    if (need_clean) {
+        wrf(self_ea + 0x30u, 0.0f);
+        wrf(self_ea + 0x34u, 0.0f);
+        wrf(self_ea + 0x38u, 0.0f);
+        vm_base[self_ea + 0xD0u] = 0;
+    }
+    s_orig_cfg_view(ctx);
+    drain_trampolines(ctx);
+    if (need_clean) {
+        wrf(self_ea + 0x30u, eye_x);
+        wrf(self_ea + 0x34u, eye_y);
+        wrf(self_ea + 0x38u, eye_z);
+        s_cfg_clean_self = self_ea;
+    }
+
+    VrPose rel_eye;
+    if (!get_eye_view(eye, &rel_eye, nullptr)) return;
+
+    float V_base[16], V_out[16];
+    for (int i = 0; i < 16; i++) V_base[i] = rdf(out_ea + (uint32_t)(i * 4));
+
+    if (s_cull_head_on && g_rsx_in_race) {
+        const float cyaw = s_cull_yaw_applied.load(std::memory_order_relaxed);
+        if (fabsf(cyaw) > 1e-6f) vr_unrotate_yaw(V_base, cyaw);
+    }
+
+    const int hlock = s_horizon_lock_pct.load(std::memory_order_relaxed);
+    if (hlock > 0 && g_rsx_in_race) {
+        const float r = (float)hlock * 0.01f;
+        vr_apply_horizon_lock(V_base, r, 0.5f * r);
+    }
+
+    vr_apply_view(V_base, rel_eye, V_out);
+    for (int i = 0; i < 16; i++) wrf(out_ea + (uint32_t)(i * 4), V_out[i]);
+
+    static bool logged = false;
+    if (!logged) {
+        logged = true;
+        fprintf(stderr, "[VR] CameraConfigurable 6DoF view hook active (eye %d: rel_pos=(%.3f, %.3f, %.3f))\n",
+                eye, rel_eye.px, rel_eye.py, rel_eye.pz);
+    }
+}
+
+const char* verify_cfg_target()
+{
+    const uint32_t vt = GT5P_VR_CFG_VTABLE;
+    const uint32_t proj_opd = GT5P_VR_CFG_PROJ_OPD, proj_fn = GT5P_VR_CFG_PROJ;
+    const uint32_t view_opd = GT5P_VR_CFG_VIEW_OPD, view_fn = GT5P_VR_CFG_VIEW;
+    if (!vt || !proj_opd || !proj_fn || !view_opd || !view_fn)
+        return "not measured for this executable";
+    if (!vm_base) return "guest memory not mapped";
+    if (!in_image(vt, 8 + (kSlotView + 1) * 4) || !in_image(proj_opd, 8) || !in_image(view_opd, 8))
+        return "an address is outside the executable";
+    if (rd32(vt) != 0) return "vtable header";
+    const uint32_t ti = rd32(vt + 4);
+    if (!in_image(ti, 8)) return "type information";
+    const uint32_t name = rd32(ti + 4);
+    if (!in_image(name, sizeof kCfgTypeName) || memcmp(vm_base + name, kCfgTypeName, sizeof kCfgTypeName) != 0)
+        return "vtable is not PDIScene::CameraConfigurable's";
+    if (rd32(vt + 8 + kSlotProj * 4) != proj_opd || rd32(proj_opd) != proj_fn) return "getProjectionMatrix slot";
+    if (rd32(vt + 8 + kSlotView * 4) != view_opd || rd32(view_opd) != view_fn) return "getViewMatrix slot";
+    for (uint64_t i = 0; i < function_table_count; i++) {
+        if (function_table[i].addr == proj_fn) s_orig_cfg_proj = function_table[i].func;
+        if (function_table[i].addr == view_fn) s_orig_cfg_view = function_table[i].func;
+    }
+    if (!s_orig_cfg_proj || !s_orig_cfg_view) return "lifted CameraConfigurable functions not found";
+    return nullptr;
+}
+
 /* CarDriverRenderObj::slot7 (0x00277350): mode word at +0x08 == 1 identifies
  * the player's own cockpit car (AI cars, chase cam, replays, and mirrors use
  * mode 0). Mode 1 hides the whole cockpit driver; mode 2 hides sub-model 1
@@ -622,6 +812,15 @@ void gt5p_vr_configure_env()
     _putenv_s("RSX_PRESENT_SYNC", "0");
     _putenv_s("RSX_FRAMES_IN_FLIGHT", "1");
     _putenv_s("GT5P_SHOW_EARLY", "0");
+    /* Mono car-geometry accelerators (car-gate, early-geometry, car-keep) assume
+     * one car pass per frame and race/overflow across dual-eye stereo passes
+     * (GT5P_VR_CAR_OPTS=1 re-enables them for testing). */
+    const char* car_opts = getenv("GT5P_VR_CAR_OPTS");
+    if (!(car_opts && car_opts[0] && car_opts[0] != '0')) {
+        _putenv_s("GT5P_CAR_GATE", "0");
+        _putenv_s("GT5P_EARLY_GEOMETRY", "0");
+        _putenv_s("GT5P_CAR_KEEP", "0");
+    }
     /* Dual-eye stereo renders ~2x the draws, vertices, and indices per frame
      * compared to mono 2D (mono defaults of 6144 draws / 16 MB VB / 8M IB
      * overflow in races and drop cars/Right Eye). Keep RSX_DRAW_CAP <= 10240
@@ -643,6 +842,7 @@ void gt5p_vr_configure_env()
 
     if (const char* p = getenv("GT5P_VR_PROJ")) s_proj_on = (p[0] != '0');
     if (const char* d = getenv("GT5P_VR_6DOF")) s_6dof_on = (d[0] != '0');
+    if (const char* cc = getenv("GT5P_VR_CFG_CAM")) s_cfg_cam_on = (cc[0] != '0');
     if (const char* a = getenv("GT5P_VR_AUTO_RECENTER")) s_auto_recenter = (a[0] != '0');
     if (const char* ch = getenv("GT5P_VR_CULL_HEAD")) s_cull_head_on = (ch[0] && ch[0] != '0');
     if (const char* w = getenv("GT5P_VR_WORLD_SCALE")) {
@@ -704,6 +904,17 @@ void gt5p_vr_install()
     wr32(GT5P_VR_PARALLAX_VIEW_OPD, GT5P_VR_PARALLAX_VIEW_OPD);
     printf("[VR] hooked PDIScene::CameraParallaxAdapter (proj=0x%08X, view=0x%08X)\n",
            GT5P_VR_PARALLAX_PROJ, GT5P_VR_PARALLAX_VIEW);
+
+    if (const char* why = verify_cfg_target()) {
+        fprintf(stderr, "[VR] CameraConfigurable hooks unavailable: %s\n", why);
+    } else {
+        ppu_register_function(GT5P_VR_CFG_PROJ_OPD, cfg_proj_hook);
+        ppu_register_function(GT5P_VR_CFG_VIEW_OPD, cfg_view_hook);
+        wr32(GT5P_VR_CFG_PROJ_OPD, GT5P_VR_CFG_PROJ_OPD);
+        wr32(GT5P_VR_CFG_VIEW_OPD, GT5P_VR_CFG_VIEW_OPD);
+        printf("[VR] hooked PDIScene::CameraConfigurable (proj=0x%08X, view=0x%08X)\n",
+               GT5P_VR_CFG_PROJ, GT5P_VR_CFG_VIEW);
+    }
 
     if (const char* why = verify_driver_target()) {
         fprintf(stderr, "[VR] cockpit driver hook unavailable: %s\n", why);

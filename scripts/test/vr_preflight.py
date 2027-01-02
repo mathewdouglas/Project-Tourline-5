@@ -133,6 +133,22 @@ def verify_elf_target(target_name, cfg, elf_path):
     check(rd32(pvt + 8 + 2 * 4) == popd and rd32(popd) == pfn, "parallax slot 2 proj OPD/code mismatch")
     check(rd32(pvt + 8 + 3 * 4) == vopd and rd32(vopd) == vfn, "parallax slot 3 view OPD/code mismatch")
 
+    # CameraConfigurable (used by GT5's race stereo loop)
+    cvt = parse_u32(cfg["vr_cfg_vtable"])
+    cpopd = parse_u32(cfg["vr_cfg_proj_opd"])
+    cpfn = parse_u32(cfg["vr_cfg_proj"])
+    cvopd = parse_u32(cfg["vr_cfg_view_opd"])
+    cvfn = parse_u32(cfg["vr_cfg_view"])
+    check(rd32(cvt) == 0, f"CameraConfigurable vtable header at 0x{cvt:08X} != 0")
+    cti = rd32(cvt + 4)
+    cnm = rd32(cti + 4) if cti else None
+    cnm_o = va_to_off(cnm) if cnm else None
+    expect_c = b"N8PDIScene18CameraConfigurableE\x00"
+    check(cnm_o is not None and data[cnm_o:cnm_o + len(expect_c)] == expect_c,
+          f"CameraConfigurable RTTI mismatch at 0x{cvt:08X}")
+    check(rd32(cvt + 8 + 2 * 4) == cpopd and rd32(cpopd) == cpfn, "CameraConfigurable slot 2 proj OPD/code mismatch")
+    check(rd32(cvt + 8 + 3 * 4) == cvopd and rd32(cvopd) == cvfn, "CameraConfigurable slot 3 view OPD/code mismatch")
+
     # CarDriverRenderObj
     dvt = parse_u32(cfg["vr_driver_vtable"])
     dslot = parse_u32(cfg["vr_driver_slot"])
@@ -151,7 +167,7 @@ def verify_elf_target(target_name, cfg, elf_path):
     check(den in (0x5800, 0x5900), f"unexpected vr_driver_enable_off 0x{den:X}")
 
     if ok:
-        print(f"[OK]   {target_name}: all 11 VR target entries verified against {elf_path}")
+        print(f"[OK]   {target_name}: all 16 VR target entries verified against {elf_path}")
     return ok
 
 

@@ -3319,9 +3319,9 @@ void hotkeys_poll(bool game_fg, uint32_t pad, uint32_t pad_down)
     static int pic_was = 0;
     if (hotkey_pressed(&s_pic_key, &s_pic_pad, &pic_was, ok, pad, pad_down)) gt5p_picture_take();
 
-    /* VR seated view recenter (gt5p_vr.cpp). Works in races and menus. */
+    /* VR seated view recenter (gt5p_vr.cpp). Works in races, menus, and F1 page. */
     static int vr_rec_was = 0;
-    if (gt5p_vr_enabled() && hotkey_pressed(&s_vr_recenter_key, &s_vr_recenter_pad, &vr_rec_was, ok, pad, pad_down)) {
+    if (gt5p_vr_enabled() && hotkey_pressed(&s_vr_recenter_key, &s_vr_recenter_pad, &vr_rec_was, !s_quit, pad, pad_down)) {
         gt5p_vr_recenter();
         gt5p_key_toast("VR view recentered");
     }

@@ -223,6 +223,37 @@ int main() {
         }
     }
 
+    /* 10. Floating quad placement & recenter across arbitrary seated yaws
+     * (-28.2 deg right, +45 deg left, 180 deg behind, and 0 deg after SteamVR space reset). */
+    {
+        const float degs[] = { -28.2f, 45.0f, 180.0f, 0.0f };
+        for (float deg : degs) {
+            const float rad = deg * 3.14159265f / 180.0f;
+            const float qy2 = sinf(0.5f * rad), qw2 = cosf(0.5f * rad);
+            float R2[9]; vr_quat_to_mat3(0, qy2, 0, qw2, R2);
+            const float cx = 0.25f, cy = 1.1f, cz = -0.4f;
+            VrPose pl = { 0, qy2, 0, qw2, cx - 0.032f * R2[0], cy, cz - 0.032f * R2[2] };
+            VrPose pr = { 0, qy2, 0, qw2, cx + 0.032f * R2[0], cy, cz + 0.032f * R2[2] };
+            VrOrigin o = vr_make_origin(pl, pr);
+            /* Quad placed 2.0m ahead along (-sin(o.yaw), 0, -cos(o.yaw)) must lie
+             * directly on the HMD's forward ray (-R2[6], 0, -R2[8]) at distance 2.0m. */
+            const float dist = 2.0f;
+            const float qx_pos = o.px - sinf(o.yaw) * dist;
+            const float qz_pos = o.pz - cosf(o.yaw) * dist;
+            const float dx = qx_pos - cx, dz = qz_pos - cz;
+            const float fwd_dot = dx * (-R2[6]) + dz * (-R2[8]);
+            const float side_dot = dx * R2[0] + dz * R2[2];
+            check(near(fwd_dot, dist, 1e-3f) && near(side_dot, 0.0f, 1e-3f),
+                  "floating quad sits straight ahead of recentered gaze");
+            /* Recentered eye poses must point straight ahead (0 yaw) at (-/+0.032, 0, 0). */
+            VrPose rl = vr_recenter_pose(pl, o, 1.0f);
+            VrPose rr = vr_recenter_pose(pr, o, 1.0f);
+            check(near(rl.px, -0.032f, 1e-3f) && near(rr.px, +0.032f, 1e-3f) &&
+                  near(rl.pz, 0.0f, 1e-3f) && near(vr_pose_yaw(rl), 0.0f, 1e-3f),
+                  "recentered stereo eyes face straight ahead with exact IPD");
+        }
+    }
+
     if (fails) {
         fprintf(stderr, "vr_math: %d failure(s)\n", fails);
         return 1;
