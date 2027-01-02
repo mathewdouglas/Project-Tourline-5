@@ -306,3 +306,57 @@ isolated `PS3_FS_OVERLAY` folder, with zero game assets committed to git.
 2. Add optional launcher/CLI integration (`GT5P_GT6_IMPORT` / overlay generator)
    that reads the user's local GT6 dump once and generates a standard Tourline 5
    mod folder under `targets/BCUS98114-v211/mods/`.
+
+---
+
+## Packaging & Architecture Decision: Separate Project vs Launcher
+
+**Recommendation: Build the converter as a separate standalone project**, outputting
+a standard GT5 `02.11` `PDIPFS/` mod ZIP that Tourline 5's existing launcher Mod
+Manager (`launcher/mods.h`, **F1 > Game > Mods**) installs without modifying
+`tourline5.exe` or the game engine.
+
+- **Zero engine/launcher changes required to load cars:** `PS3_FS_OVERLAY` and the
+  Mod Manager already support non-destructive `PDIPFS/` overlays, automatic save
+  backups, and in-game toggling (proven by GT5 Master Mod 2.0.0).
+- **Clean dependency & release boundary:** `tourline5.exe` is a lean,
+  zero-dependency Win32 C++ launcher whose release ZIP is AV-scanned and
+  self-updated (`player-files.txt`). A GT6 car converter needs SQLite decryption,
+  `PMSH`/`body_s` unpacking, mesh/FVF/shader remapping, Catmull-Clark subdivision
+  baking, `SpecDB` `.dbt`/`.idi`/`.sdb` rebuilding, and `PDIPFS` TOC generation —
+  better built in Python/Rust/standalone C++ outside Tourline 5's release gate.
+- **Independent GT6 version/region matrix:** GT6 has multiple regions
+  (`NPEA00502`, `BCUS98296`, `BCES01893`, `BCJS37016`), disc vs PSN layouts, and
+  updates `01.00`–`01.22`; keeping the converter independent avoids coupling PT5
+  releases to GT6 patch/region differences.
+- **Master Mod composability & cross-platform output:** A standalone tool can
+  merge onto either stock GT5 `02.11` or `02.11` + Master Mod, and its output
+  `PDIPFS/` overlay also works on RPCS3 and real PS3 hardware.
+
+---
+
+## Reference Addresses & Format Checkpoints (Verified on Local Dumps)
+
+No keys or game assets are stored here; addresses are recorded so a future
+standalone converter can read parameters dynamically from the user's own
+executables:
+
+- **GT5 `BCUS98114` `02.11` (`EMAIN.ELF`):**
+  - `volume_key` (string VA, 4-poly array VA): `0x013DEF28`, `0x0176D240` (same
+    as `config/targets.json`).
+  - VolHeader decryptor / `[tQb` check: `0x00A745FC` -> `0x00A7BC48` (4-LFSR XOR)
+    and `0x00A74610` -> `0x00A7C44C` -> `0x00A7C37C` -> `0x00A7C33C` (word-chained
+    `~crc32_04c11db7` via `0x00A9B188`).
+  - `PDIPFS` base-36 path encoder: `0x00A7BD90` (alphabet at `0x013BAF70`,
+    scrambler `0x00A7B774` with polynomials `0x499`/10b for `K/`, `0x8891`/15b
+    for `5*/`, `0x111889`/20b for `9/`).
+- **GT5 `BCUS98114` `01.04` (`EMAIN.ELF`):**
+  - `volume_key`: `0x015973C8`, `0x01921240` (`config/targets.json`).
+- **GT6 `NPEA00502` `01.05` (`EMAIN.SELF` decrypted locally):**
+  - `volume_key` struct at `0x014C0F9C`: string VA `0x01019060` (18 bytes),
+    4-poly array VA `0x0159859C`.
+  - VolHeader decryptor / `[tQb` check: `0x00A2BAF0` -> `0x00A33F84`,
+    `0x00A2BB04` -> `0x00A3485C` -> `0x00A3478C`.
+  - SQLite VFS stream RTTI (`pdiFileStream`, `sqlite_methods.cxx`): `0x0110A9C4`
+    (starting point for Stage 3 `DB0106.dat` decryption).
+
