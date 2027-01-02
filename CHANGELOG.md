@@ -5,6 +5,8 @@ versions follow [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.9.2] - 2027-01-02
+
 ### Added
 
 - **Ray tracing: shadows and light from the rays alone.** Gran Turismo 5 has shadows and shade painted on its tracks and cars, and ray tracing came on top of them. `F1` > Picture > Ray tracing > Shadows and light > Rays only leaves the painted ones out: every shadow, and how much of the sky each surface sees, is traced. On the track, for RT Shadows, Standard and Full; it costs 0.2 to 0.4 ms a picture on an RTX 4060. Off as before by default. The first race with it builds its shaders once.
